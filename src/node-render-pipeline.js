@@ -3,6 +3,11 @@ import { float, max, mix, pass, uniform, vec4 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { VOLUME_LAYER } from './volumetric-pass.js';
 
+// Reusable scratch layers set to avoid per-frame allocation.
+const _volumeLayers = new THREE.Layers();
+_volumeLayers.set(VOLUME_LAYER);
+const _scratchSize = new THREE.Vector2();
+
 function over(base, overlay) {
   // Render-pass textures store premultiplied RGB.  Multiplying overlay.rgb by
   // alpha here a second time attenuated the atmosphere and soft cloud edges
@@ -25,11 +30,19 @@ export class GameNodePipeline {
     createRiftDistortionNode,
   } = {}) {
     this.renderer = renderer;
+    this.scene = scene;
+    this.camera = camera;
+    this._volumeScale = volumeScale;
     this.pipeline = new THREE.RenderPipeline(renderer);
-    this.scenePass = pass(scene, camera, { samples: 4 });
+    this.scenePass = pass(scene, camera, { samples: 1 });
     this.scenePass.name = 'Main scene';
     this.scenePass.setLayers(new THREE.Layers());
     const sceneColor = this.scenePass.getTextureNode('output');
+    // Ping-pong the scene depth so the half-resolution volume pass samples a
+    // finished frame instead of the depth attachment still being written by the
+    // main pass. WebGPU forbids reading a depth attachment while it is bound as
+    // a writable render attachment in the same command encoder.
+    this._prevDepthNode = this.scenePass.getPreviousTextureNode('depth');
     const warp = createWarpDriveNode(sceneColor);
     this.warp = {
       enabled: false,
@@ -52,7 +65,7 @@ export class GameNodePipeline {
     if (volume) {
       const layers = new THREE.Layers();
       layers.set(VOLUME_LAYER);
-      this.volumePass = pass(scene, camera, { depthBuffer: false, samples: 0 });
+      this.volumePass = pass(scene, camera, { depthBuffer: false, samples: 1 });
       this.volumePass.name = 'Local volume layer';
       this.volumePass.setLayers(layers);
       this.volumePass.setResolutionScale(volumeScale);
@@ -61,7 +74,7 @@ export class GameNodePipeline {
 
     const foregroundLayers = new THREE.Layers();
     foregroundLayers.set(foregroundLayer);
-    this.foregroundPass = pass(scene, camera, { depthBuffer: true, samples: 0 });
+    this.foregroundPass = pass(scene, camera, { depthBuffer: true, samples: 1 });
     this.foregroundPass.name = 'Cockpit foreground';
     this.foregroundPass.setLayers(foregroundLayers);
     colorNode = over(colorNode, this.foregroundPass.getTextureNode('output'));
@@ -75,7 +88,15 @@ export class GameNodePipeline {
       this._bloomRadius,
       this._bloomThreshold);
     const bloomed = colorNode.add(this.bloomNode);
-    this.pipeline.outputNode = mix(colorNode, bloomed, this._bloomEnabled);
+    // Force opaque output. RenderPipeline.outputColorTransform wraps outputNode
+    // with unpremultiplyAlpha → toneMapping → premultiplyAlpha. When the scene
+    // background is null and renderer.alpha is true, space pixels have alpha=0,
+    // and unpremultiplyAlpha returns vec4(0) for those pixels — zeroing RGB and
+    // defeating tone mapping + bloom. The screen framebuffer is always opaque,
+    // so clamping alpha to 1 here is correct and matches the WebGL OutputPass,
+    // which does not perform the premultiply round trip.
+    const finalColor = mix(colorNode, bloomed, this._bloomEnabled);
+    this.pipeline.outputNode = vec4(finalColor.rgb, 1);
 
     this.bloom = {
       get enabled() { return this._owner._bloomEnabled.value > 0.5; },
@@ -90,15 +111,53 @@ export class GameNodePipeline {
     };
   }
 
-  setSize() {
-    // PassNode and BloomNode follow the renderer drawing-buffer size.
+  setSize(width, height, dpr) {
+    // Avoid mid-frame 1x1 -> drawing-buffer resize that destroys the pass
+    // textures while a pending command buffer still references them.
+    const w = Math.floor(width * dpr);
+    const h = Math.floor(height * dpr);
+    this.scenePass.setSize(w, h);
+    this.volumePass?.setSize(w, h);
+    this.foregroundPass.setSize(w, h);
+  }
+
+  _ensureVolumeLayers() {
+    if (!this.volumePass) return;
+    this.scene.layers.enable(VOLUME_LAYER);
+    this.scene.traverse((o) => {
+      if (o.isGroup) o.layers.enable(VOLUME_LAYER);
+    });
+  }
+
+  _bindVolumeDepth() {
+    if (!this.volumePass) return;
+    const depthTex = this.scenePass.renderTarget?.depthTexture;
+    if (!depthTex) return;
+    this.scene.traverse((o) => {
+      if (!o.isMesh || !o.layers.test(_volumeLayers)) return;
+      const u = o.material?.uniforms;
+      if (!u) return;
+      if (u.tSceneDepth && u.tSceneDepth.value !== depthTex) {
+        u.tSceneDepth.value = depthTex;
+        u.uDepthReady.value = 1;
+      }
+      if (u.uCameraFar) u.uCameraFar.value = this.camera.far;
+      if (u.uCameraNear) u.uCameraNear.value = this.camera.near;
+      if (u.uVolumeSize?.value?.set) {
+        const size = this.renderer.getDrawingBufferSize(_scratchSize);
+        u.uVolumeSize.value.set(size.width * this._volumeScale, size.height * this._volumeScale);
+      }
+    });
   }
 
   render() {
+    this._ensureVolumeLayers();
+    this._bindVolumeDepth();
     this.pipeline.render();
   }
 
   async compileAsync() {
+    this._ensureVolumeLayers();
     await this.scenePass.compileAsync(this.renderer);
     if (this.volumePass) await this.volumePass.compileAsync(this.renderer);
     await this.foregroundPass.compileAsync(this.renderer);
