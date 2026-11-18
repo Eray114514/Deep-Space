@@ -1,24 +1,23 @@
-// Unified surface gameplay coordinator integrating earlier prototypes ports:
+// Unified surface gameplay coordinator:
 //  - Surface raycast hit model (robots, K9, Voronoi destructible glass, Verlet
 //    physics props, static outpost props, ocean water, and planetary terrain)
-//  - prototype GPU impact/explosion/decal FX (`fx.js`) with floating-origin shifts
-//  - Frontier Survey & Habitation Outpost (prototype industrial props + Golden
-//    Hour furnished pavilion + shootable destructible glass & explosive props +
-//    Colonist crew + K9 unit)
+//  - GPU impact/explosion/decal FX (`fx.js`) with floating-origin shifts
+//  - Frontier Survey & Habitation Outpost (industrial props, furnished pavilion,
+//    shootable destructible glass & explosive props, Colonist crew & K9 unit)
 //  - Outpost robot patrols & active Hound/Gull combat encounters (`robots.js`)
 //  - First-person explorer lower body (`FirstPersonBody` from `k9-and-body.js`)
 //  - Throwable Frag Grenades (`KeyQ`) with terrain bounce & blast physics
-//  - Walk-mode tactical HUD (`CombatHud`) & D-03 surface footsteps/wind/sea audio
+//  - Walk-mode tactical HUD (`CombatHud`) & surface footsteps/wind/sea audio
 
 import * as THREE from 'three';
 import { createSurfaceFx } from './fx.js';
 import { createOutpostProps } from './props.js';
-import { RAIN_WET_UNIFORMS, patchShaderWithRainWetness } from './wet-ground.js';
+import { RAIN_WET_UNIFORMS, patchShaderWithRainWetness } from '../weather/wet-ground.js';
 import { SurveyUnits } from './robots.js';
 import { CombatHud } from './combat-hud.js';
-import { createHabitatFurniture } from '../arsenal/furniture.js';
-import { OutpostDestructibles } from '../arsenal/destructibles.js';
-import { SurveyK9, ColonistRig, FirstPersonBody } from '../arsenal/k9-and-body.js';
+import { createHabitatFurniture } from './furniture.js';
+import { OutpostDestructibles } from './destructibles.js';
+import { SurveyK9, ColonistRig, FirstPersonBody } from './k9-and-body.js';
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -364,7 +363,7 @@ export class SurfaceGameplay {
       });
     }
 
-    // Exterior prototype industrial yard props placed on real planet groundHeight!
+    // Exterior industrial yard props placed on real planet groundHeight!
     const yardSpecs = [
       ['guard_booth', -9.2, 4.8, 0.35, 'halcyon'],
       ['generator', 10.6, -3.5, -0.4, 'industrial'],
@@ -1100,7 +1099,7 @@ export class SurfaceGameplay {
       this.fx.update(dt, camWorld);
     }
 
-    // D-03 Surface wind & ocean surf loops via ProceduralSfx
+    // Surface wind & ocean surf loops via ProceduralSfx
     const audio = this.getAudio();
     if (audio?.ready && audio.sfx) {
       let windGain = 0;

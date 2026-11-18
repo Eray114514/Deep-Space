@@ -1,17 +1,17 @@
-// Plays the earlier prototype's synthesized sounds (sfx-generators.js) on the game's
-// AudioContext: renders lazily, caches one AudioBuffer per variant, rotates
+// Plays procedural synthesized sounds (sfx-generators.js + weapon-sfx.js) on the
+// game's AudioContext: renders lazily, caches one AudioBuffer per variant, rotates
 // variants, caps voices per sound, and pre-renders a warm list during idle
 // time so the first shot never stalls the frame.
 import { renderSound, SOUND_TABLE } from './sfx-generators.js';
-import { renderWeaponSound, GH_SOUND_TABLE } from '../arsenal/weapon-sfx.js';
+import { renderWeaponSound, WEAPON_SOUND_TABLE } from '../weapons/weapon-sfx.js';
 
 function lookupSoundDef(name) {
-  return SOUND_TABLE[name] || GH_SOUND_TABLE[name] || null;
+  return SOUND_TABLE[name] || WEAPON_SOUND_TABLE[name] || null;
 }
 
 function synthesizeSound(name, variant) {
   if (SOUND_TABLE[name]) return renderSound(name, variant);
-  if (GH_SOUND_TABLE[name]) return renderWeaponSound(name, variant);
+  if (WEAPON_SOUND_TABLE[name]) return renderWeaponSound(name, variant);
   return null;
 }
 

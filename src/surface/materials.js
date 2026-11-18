@@ -1,13 +1,9 @@
-// prototype material library: 27 procedural texture sets (concrete, paint,
-// galvanised/bare/rusted steel, gun finishes, polymer, fabric, wood, rubber,
-// glass…) baked on the GPU at first use into albedo / ORM / normal maps, and
-// ~50 named materials on top of them. One shared onBeforeCompile patch adds
-// triplanar mapping, macro variation, grime and rain wetness (darker, glossier
-// up-facing faces, streaks on verticals, beads). No image files.
-//
-// Produced by
-// (`async` dropped from the factory: it never awaited). Shader and recipe code
-// is kept as generated.
+// Procedural surface material library: 27 GPU-baked texture sets (concrete,
+// paint, galvanised/bare/rusted steel, gun finishes, polymer, fabric, wood,
+// rubber, glass…) into albedo / ORM / normal maps, and ~50 named materials on
+// top of them. One shared onBeforeCompile patch adds triplanar mapping, macro
+// variation, grime and rain wetness (darker, glossier up-facing faces, streaks
+// on verticals, beads). No image files.
 //
 //   const mats = createSurfaceMaterials({ renderer, params: { tex: 1024, wet: 0 } });
 //   mats.get('paint_orange', { triplanar, vertexColors, scale, doubleSide, interior, color })
@@ -1033,7 +1029,7 @@ float metalnessFactor = metalness * slORM.b;
     normal = normalize(tbn * mapN); }
 #endif
 `, PATCH_AO_FRAGMENT = THREE.ShaderChunk.aomap_fragment.replace("texture2D( aoMap, vAoMapUv ).r", "slORM.r");
-function applySurfacePatch(i, e) {
+function applySurfaceMaterialPatch(i, e) {
   Object.assign(i.uniforms, e), i.vertexShader = i.vertexShader.replace("#include <common>", `#include <common>
 ` + PATCH_VERT_PARS).replace("#include <project_vertex>", `#include <project_vertex>
 ` + PATCH_VERT_MAIN), i.fragmentShader = i.fragmentShader.replace("#include <common>", `#include <common>
@@ -1094,7 +1090,7 @@ function createSurfaceMaterials(i) {
     let G = !!q.triplanar, j = !D.transparent && !D.alphaCut;
     T = new THREE.MeshStandardMaterial({ map: C.albedo, normalMap: C.normal, roughnessMap: C.orm, metalnessMap: C.orm, aoMap: C.orm, color: q.color !== void 0 ? q.color : D.color, roughness: D.rough, metalness: D.metal, vertexColors: !!q.vertexColors }), T.normalScale.set(D.nrm, D.nrm), T.name = O, (q.doubleSide || D.side === 2) && (T.side = THREE.DoubleSide), D.transparent && (T.transparent = true, T.depthWrite = false, T.envMapIntensity = 1.4), D.alphaCut && (T.alphaTest = 0.5), T.defines = { ...T.defines, SL_TINT: D.tint }, G && (T.defines.SL_TRIPLANAR = ""), j && (T.defines.SL_FX = ""), D.alphaCut && !G && (T.defines.SL_ACUT = "");
     let N = { uSlWet: r.wet, uSlWetP: { value: new THREE.Vector4(...D.wet) }, uSlMacro: { value: new THREE.Vector4(...D.macro) }, uSlUv: { value: new THREE.Vector3(1, 1, G ? (q.scale || 1) / C.tile[0] : C.size) }, uSlX: { value: new THREE.Vector2(q.interior ? 0.12 : 1, 0) } };
-    T.userData.sl = N, T.userData.set = C.key, T.userData.tile = C.tile, q.interior && (T.userData.interior = true), T.onBeforeCompile = (K) => applySurfacePatch(K, N);
+    T.userData.sl = N, T.userData.set = C.key, T.userData.tile = C.tile, q.interior && (T.userData.interior = true), T.onBeforeCompile = (K) => applySurfaceMaterialPatch(K, N);
     let Q = "sl2|" + D.tint + (G ? "t" : "") + (j ? "f" : "") + (D.alphaCut ? "a" : "");
     return T.customProgramCacheKey = () => Q, M.set(U, T), T;
   }

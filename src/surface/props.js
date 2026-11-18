@@ -1,10 +1,10 @@
-// prototype industrial prop & port megastructure library for Deep Space.
+// Industrial outpost prop & spaceport megastructure library.
 //
-// Wraps the 36 procedural harbor/outpost props (`$g`) plus 5 standalone port
-// megastructures (`Eb`: `port_crane`, `rtg_crane`, `cargo_ship`, `rigid_boat`,
-// `comms_tower`). Works both with a live GPU-baked `createSurfaceMaterials`
-// instance in WebGL2 and in pure Node (`materials = null`), with support for
-// `'industrial'`, `'frontier'`, and `'halcyon'` color palettes.
+// Wraps 36 procedural industrial/outpost props plus 5 standalone megastructures
+// (`port_crane`, `rtg_crane`, `cargo_ship`, `rigid_boat`, `comms_tower`).
+// Works both with a live GPU-baked `createSurfaceMaterials` instance in WebGL2
+// and in pure Node (`materials = null`), with `'industrial'`, `'frontier'`,
+// and `'halcyon'` color palettes.
 
 import * as THREE from 'three';
 import {
@@ -21,7 +21,7 @@ export const OUTPOST_PROP_SIZES = Object.freeze(
 
 const VALID_SURFACES = new Set(['metal', 'concrete', 'wood', 'rubber', 'dirt']);
 
-// Physically-plausible base PBR recipes matching the earlier prototype's `MATERIALS` table
+// Physically-plausible base PBR recipes matching the procedural material table
 // when `materials = null` (pure Node tests or unbaked fallback).
 const FALLBACK_MATERIALS = {
   asphalt: { color: 0x2a2b2d, roughness: 0.88, metalness: 0.0 },

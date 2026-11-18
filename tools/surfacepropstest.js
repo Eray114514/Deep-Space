@@ -1,9 +1,9 @@
-// Pure-Node verification suite for prototype procedural world modules:
-//  1. src/prototype/props.js (+ src/prototype/props-engine.js): all 36 Gi props +
+// Pure-Node verification suite for procedural surface world modules:
+//  1. src/surface/props.js (+ src/surface/props-engine.js): all 36 industrial props +
 //     5 standalone backdrop megastructures across palettes
-//  2. src/prototype/fx.js: surface impacts, sparks, muzzleSmoke, explosion,
+//  2. src/surface/fx.js: surface impacts, sparks, muzzleSmoke, explosion,
 //     dynamic lighting, floating-origin shiftOrigin, logdepth shader contract
-//  3. src/prototype/wet-ground.js: RAIN_WET_UNIFORMS, RAIN_RIPPLE_GLSL, and
+//  3. src/weather/wet-ground.js: RAIN_WET_UNIFORMS, RAIN_RIPPLE_GLSL, and
 //     patchShaderWithRainWetness on standard & planet-terrain shaders
 
 import * as THREE from 'three';
@@ -11,14 +11,14 @@ import {
   OUTPOST_PROP_SIZES,
   OUTPOST_PROP_PALETTES,
   createOutpostProps,
-} from '../src/prototype/props.js';
-import { createSurfaceFx } from '../src/prototype/fx.js';
+} from '../src/surface/props.js';
+import { createSurfaceFx } from '../src/surface/fx.js';
 import {
   RAIN_WET_UNIFORMS,
   RAIN_RIPPLE_GLSL,
   createRainWetUniforms,
   patchShaderWithRainWetness,
-} from '../src/prototype/wet-ground.js';
+} from '../src/weather/wet-ground.js';
 
 let failures = 0;
 function check(condition, message) {
@@ -109,7 +109,7 @@ function validatePropGroup(group, expectedName, expectedScale = 1) {
 }
 
 // ============================================================================
-// 1. Test prototype Props (`src/prototype/props.js`)
+// 1. Test Outpost Props (`src/surface/props.js`)
 // ============================================================================
 {
   const props = createOutpostProps({ materials: null, palette: 'industrial' });
@@ -119,7 +119,7 @@ function validatePropGroup(group, expectedName, expectedScale = 1) {
   check(JSON.stringify(props.names) === JSON.stringify(sortedCopy), 'props.names is sorted alphabetically');
 
   const missingOrig = ORIGINAL_36_PROPS.filter((n) => !props.names.includes(n) || !OUTPOST_PROP_SIZES[n]);
-  check(missingOrig.length === 0, `all 36 original prototype Gi props registered (missing: ${missingOrig.length})`);
+  check(missingOrig.length === 0, `all 36 industrial props registered (missing: ${missingOrig.length})`);
 
   const missingBackdrop = BACKDROP_PROPS.filter((n) => !props.names.includes(n) || !OUTPOST_PROP_SIZES[n]);
   check(missingBackdrop.length === 0, `all 5 backdrop megastructures registered (${BACKDROP_PROPS.join(', ')})`);
@@ -194,7 +194,7 @@ function validatePropGroup(group, expectedName, expectedScale = 1) {
 }
 
 // ============================================================================
-// 2. Test prototype FX (`src/prototype/fx.js`)
+// 2. Test Surface FX (`src/surface/fx.js`)
 // ============================================================================
 {
   const scene = new THREE.Scene();
@@ -289,7 +289,7 @@ function validatePropGroup(group, expectedName, expectedScale = 1) {
 }
 
 // ============================================================================
-// 3. Test Ground Rain-Wetness & Ripples (`src/prototype/wet-ground.js`)
+// 3. Test Ground Rain-Wetness & Ripples (`src/weather/wet-ground.js`)
 // ============================================================================
 function braceCounts(glsl) {
   let curly = 0;
@@ -399,4 +399,4 @@ if (failures > 0) {
   console.error(`\n${failures} check(s) FAILED.`);
   process.exit(1);
 }
-console.log('\noutpostpropstest: ALL CHECKS PASSED (100%).');
+console.log('\nsurfacepropstest: ALL CHECKS PASSED (100%).');

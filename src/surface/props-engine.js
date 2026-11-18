@@ -1,8 +1,6 @@
-// prototype procedural prop & port megastructure geometry builders.
-// Extracted from `$g` (36 industrial props: Gi, Yg, M3..B3, J3, eb, sb) and
-// `Eb` (5 standalone port/megastructure models: port_crane, rtg_crane,
-// cargo_ship, rigid_boat, comms_tower).
-// See src/prototype/props.js for the public palette & Node-safe material adapter.
+// Procedural outpost prop & spaceport megastructure geometry builders
+// (36 industrial props + 5 standalone megastructures).
+// See src/surface/props.js for the public palette & Node-safe material adapter.
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 const sa = mergeGeometries;

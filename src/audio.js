@@ -3,7 +3,7 @@
 // follow actual simulation state continuously.
 
 import { makeRng } from './rng.js';
-import { ProceduralSfx } from './prototype/sfx.js';
+import { ProceduralSfx } from './audio/sfx.js';
 import { SkydiveAudio } from './skydive-audio.js';
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
@@ -63,7 +63,7 @@ export class FlightAudio {
     this.compressor.release.value = 0.18;
     this.master.connect(this.compressor).connect(ctx.destination);
 
-    // the earlier prototype's synthesized foley (weapon, rain, thunder) on its own bus.
+    // Procedural synthesized foley (weapon, rain, thunder) on its own bus.
     this.sfx = new ProceduralSfx();
     this.sfx.attach(ctx, this.master, 1.15);
     this.sfx.prewarm(['rifle_shot', 'rifle_tail_out', 'rifle_dry', 'reload_magout', 'reload_magin',

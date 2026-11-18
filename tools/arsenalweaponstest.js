@@ -1,5 +1,5 @@
-// Pure-Node verification suite for the shared prototype viewmodel kit and the
-// ported prototype weapon arsenal, frag grenade, and 48 kHz stereo weapon SFX:
+// Pure-Node verification suite for the shared viewmodel kit and the
+// surface weapon arsenal, frag grenade, and 48 kHz stereo weapon SFX:
 //   node tools/arsenalweaponstest.js
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -12,14 +12,14 @@ import {
   buildOpticLens,
   buildMagnifiedScopeDisplay,
   rectWindowPoly,
-} from '../src/prototype/viewmodel-kit.js';
+} from '../src/weapons/viewmodel-kit.js';
 import {
   buildProceduralWeapon,
   buildFragGrenade,
-  GH_WEAPON_SPECS,
-  GH_ATTACHMENTS,
-  GH_CAMOS,
-} from '../src/arsenal/weapons-engine.js';
+  WEAPON_SPECS,
+  WEAPON_ATTACHMENTS,
+  WEAPON_CAMOS,
+} from '../src/weapons/weapons-engine.js';
 import {
   createKr7CarbineViewmodel,
   createKr7VantageViewmodel,
@@ -32,11 +32,11 @@ import {
   M12_SPEC,
   STRIX9_SPEC,
   ARSENAL_WEAPONS,
-} from '../src/arsenal/viewmodels.js';
+} from '../src/weapons/viewmodels.js';
 import {
-  GH_SOUND_TABLE,
+  WEAPON_SOUND_TABLE,
   renderWeaponSound,
-} from '../src/arsenal/weapon-sfx.js';
+} from '../src/weapons/weapon-sfx.js';
 import { SurfaceWeapons } from '../src/surface-weapons.js';
 
 let passed = 0;
@@ -65,9 +65,9 @@ function assertFiniteGeometryAndHands(root, label, { requireHands = true } = {})
   root.traverse((obj) => {
     if (obj.isSkinnedMesh) skinnedCount++;
     if (obj.isBone) boneCount++;
-    if (obj.name === 'prototype-right-glove') rightGloveFound = true;
-    if (obj.name === 'prototype-trigger-finger') triggerFingerFound = true;
-    if (obj.name === 'prototype-left-glove') leftGloveFound = true;
+    if (obj.name === 'fp-right-glove') rightGloveFound = true;
+    if (obj.name === 'fp-trigger-finger') triggerFingerFound = true;
+    if (obj.name === 'fp-left-glove') leftGloveFound = true;
     if (obj.isMesh && obj.geometry) {
       meshCount++;
       for (const attrName of ['position', 'normal']) {
@@ -87,9 +87,9 @@ function assertFiniteGeometryAndHands(root, label, { requireHands = true } = {})
     && size.length() > 0.05 && size.length() < 5;
 
   check(meshCount > 0 && nonFiniteVerts === 0 && finiteBox, `${label}: finite non-NaN geometry bounds (${meshCount} meshes, size ${size.toArray().map((v) => v.toFixed(3)).join('x')}m)`);
-  check(skinnedCount === 0 && boneCount === 0, `${label}: zero prototype SkinnedMesh/Bone rig remnants`);
+  check(skinnedCount === 0 && boneCount === 0, `${label}: zero SkinnedMesh/Bone rig remnants`);
   if (requireHands) {
-    check(rightGloveFound && triggerFingerFound && leftGloveFound, `${label}: uses prototype articulated gloved right+left hands with morphing trigger finger`);
+    check(rightGloveFound && triggerFingerFound && leftGloveFound, `${label}: uses articulated gloved right+left hands with morphing trigger finger`);
   }
 }
 
@@ -132,9 +132,9 @@ function stepSeconds(vm, seconds, input = {}, dt = 1 / 120) {
 }
 
 // ----------------------------------------------------------------------------
-// 1. Shared prototype Viewmodel Kit & Lens Environment / Wetness Shader Checks
+// 1. Shared Viewmodel Kit & Lens Environment / Wetness Shader Checks
 // ----------------------------------------------------------------------------
-console.log('\n--- 1. prototype Viewmodel Kit ---');
+console.log('\n--- 1. Viewmodel Kit ---');
 {
   const parts = [];
   const hand = buildHand({
@@ -178,12 +178,12 @@ console.log('\n--- 1. prototype Viewmodel Kit ---');
 }
 
 // ----------------------------------------------------------------------------
-// 2. prototype Weapons Engine & Frag Grenade
+// 2. Weapons Engine & Frag Grenade
 // ----------------------------------------------------------------------------
-console.log('\n--- 2. prototype Weapons Engine & Frag Grenade ---');
+console.log('\n--- 2. Weapons Engine & Frag Grenade ---');
 {
-  check(Object.keys(GH_WEAPON_SPECS).length === 4 && Object.keys(GH_ATTACHMENTS).length === 5 && GH_CAMOS.length >= 8,
-    `GH_WEAPON_SPECS (4), GH_ATTACHMENTS (5 slots), GH_CAMOS (${GH_CAMOS.length} finishes) exported`);
+  check(Object.keys(WEAPON_SPECS).length === 4 && Object.keys(WEAPON_ATTACHMENTS).length === 5 && WEAPON_CAMOS.length >= 8,
+    `WEAPON_SPECS (4), WEAPON_ATTACHMENTS (5 slots), WEAPON_CAMOS (${WEAPON_CAMOS.length} finishes) exported`);
 
   const frag = buildFragGrenade();
   check(frag.tris > 2000, `buildFragGrenade() has >2,000 triangles (${frag.tris} tris)`);
@@ -490,9 +490,9 @@ for (const [label, factory] of [['KR-7 CARBINE', createKr7CarbineViewmodel], ['V
 }
 
 // ----------------------------------------------------------------------------
-// 5. prototype Synthesized Stereo 48 kHz Weapon Audio (`GH_SOUND_TABLE`)
+// 5. Synthesized Stereo 48 kHz Weapon Audio (`WEAPON_SOUND_TABLE`)
 // ----------------------------------------------------------------------------
-console.log('\n--- 5. prototype Synthesized Weapon Audio ---');
+console.log('\n--- 5. Synthesized Weapon Audio ---');
 
 const EXPECTED_SOUNDS = [
   'kr7_shot',

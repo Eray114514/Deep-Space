@@ -1,5 +1,5 @@
-// Surface & combat visual effects ported from the earlier prototype (`Cf` in module `Sv`,
-//).
+// Surface & combat visual effects (GPU particle pools, sparks, smoke,
+// explosions, tracers, debris, and world decals).
 //
 // Adapted for Deep Space:
 //  - WebGL2 logarithmic depth buffer chunks in both instanced particle shaders
@@ -1689,7 +1689,7 @@ export function createSurfaceFx({
   const decals = new DecalRingBuffer(decalCap, rng);
 
   const root = new THREE.Group();
-  root.name = 'prototype-fx';
+  root.name = 'surface-fx';
   root.frustumCulled = false;
   root.add(decals.mesh, debris.mesh, litBatch.mesh, addBatch.mesh);
   if (scene) scene.add(root);

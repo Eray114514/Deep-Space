@@ -1,13 +1,13 @@
-// Pure-Node verification suite for prototype world systems ported to Deep Space:
-//   1. src/arsenal/furniture.js     — 44 procedural furniture/habitation props & materials
-//   2. src/arsenal/destructibles.js — shattering Voronoi glass panes & Verlet physics props
-//   3. src/arsenal/k9-and-body.js   — SurveyK9, ColonistRig, FirstPersonBody
+// Pure-Node verification suite for surface outpost & world systems:
+//   1. src/surface/furniture.js     — 44 procedural furniture/habitation props & materials
+//   2. src/surface/destructibles.js — shattering Voronoi glass panes & Verlet physics props
+//   3. src/surface/k9-and-body.js   — SurveyK9, ColonistRig, FirstPersonBody
 
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createHabitatMaterials, createHabitatFurniture } from '../src/arsenal/furniture.js';
-import { OutpostDestructibles } from '../src/arsenal/destructibles.js';
-import { SurveyK9, ColonistRig, FirstPersonBody } from '../src/arsenal/k9-and-body.js';
+import { createHabitatMaterials, createHabitatFurniture } from '../src/surface/furniture.js';
+import { OutpostDestructibles } from '../src/surface/destructibles.js';
+import { SurveyK9, ColonistRig, FirstPersonBody } from '../src/surface/k9-and-body.js';
 
 let failures = 0;
 const test = (name, work) => {
@@ -424,5 +424,5 @@ if (failures > 0) {
   console.error(`\n${failures} test(s) failed.`);
   process.exit(1);
 } else {
-  console.log('\nPASS: all prototype world tests passed.');
+  console.log('\nPASS: all surface world tests passed.');
 }

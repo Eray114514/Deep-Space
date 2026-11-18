@@ -1,9 +1,4 @@
-// PAC-9 Longshore first-person viewmodel, ported from the earlier prototype.
-//
-// This file was produced by
-// and adapted for the game's controllers and shared first-person glove rig.
-// The procedural weapon geometry and micro-detail shader retain their original
-// generated local names.
+// PAC-9 Longshore first-person viewmodel and animation controller.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildHand, SHARED_LENS_SUN, SHARED_LENS_SKY } from './viewmodel-kit.js';
@@ -535,10 +530,8 @@ var quatEuler = (i, e, t, n = "XYZ") => new Quaternion().setFromEuler(new THREE.
 
 // ---------------------------------------------------------------- controller
 //
-// Rewritten from the earlier prototype's `dm`. Geometry, poses, reload keyframes, spring
-// constants and the recoil pattern are unchanged; the game-specific plumbing
-// (the earlier prototype's material library, player, input, combat and fx singletons) is
-// replaced by an explicit context and a per-frame input record.
+// Geometry, poses, reload keyframes, spring constants and recoil pattern are
+// driven by an explicit context and a per-frame input record.
 //
 // ctx:
 //   camera, viewCamera   world camera and the camera the viewmodel layer is
@@ -554,18 +547,14 @@ var quatEuler = (i, e, t, n = "XYZ") => new Quaternion().setFromEuler(new THREE.
 //   input = { fire, ads, reload, move:{x,y}, look:{dx,dy}, speed, onGround,
 //             velY, sprinting, crouching, eye: Vector3, vel?: Vector3 }
 
-const VIEWMODEL_BASE_COLOURS = {
-  // From the earlier prototype's material table: brass = brushed metal 0xc29a45,
-  // glove_fabric = woven fabric 0x23262a. Their vertex colours are multipliers
-  // on these bases, so the base value matters more than any texture.
+const FALLBACK_BASE_COLOURS = {
+  // Base metal/fabric recipes; vertex colours act as multipliers on these bases.
   brass: () => new THREE.MeshStandardMaterial({ color: 0xc29a45, roughness: 0.42, metalness: 1, vertexColors: true }),
-  // the earlier prototype's fabric also multiplies a dark weave albedo (~0.5) we do not
-  // bake, so the plain base is halved to keep the glove from reading white.
+  // Plain glove base is halved to match the dark woven albedo without a texture.
   glove_fabric: () => new THREE.MeshStandardMaterial({ color: new THREE.Color(0x23262a).multiplyScalar(0.5), roughness: 0.93, metalness: 0, vertexColors: true }),
 };
 
-// Draw/holster and relaxed-carry poses, added here (prototype never holsters):
-// offsets layered on top of the hip pose like the earlier prototype's sprint/reload poses.
+// Draw/holster and relaxed-carry poses layered on top of the hip pose.
 const POSE_HOLSTER = { p: [0.07, -0.34, 0.1], r: [-0.85, 0.6, 0.55] };
 const POSE_LOWER = { p: [-0.01, -0.028, 0.02], r: [-0.22, 0.26, 0.15] };
 
@@ -579,7 +568,7 @@ export function createPac9Viewmodel(ctx) {
   const root = new THREE.Group();
   root.name = 'viewmodel-pac9';
   const geo = buildPac9Geometry();
-  const material = (name) => ctx.material?.(name) || VIEWMODEL_BASE_COLOURS[name]();
+  const material = (name) => ctx.material?.(name) || FALLBACK_BASE_COLOURS[name]();
   const mesh = (g, m) => {
     const out = new THREE.Mesh(g, m);
     out.castShadow = false;
@@ -794,7 +783,7 @@ export function createPac9Viewmodel(ctx) {
 
   // Viewmodel-local point -> world point as the player perceives it: the
   // viewmodel is drawn with its own (narrower) fov, so re-project from the
-  // view frustum into the world camera frustum like the earlier prototype did.
+  // view frustum into the world camera frustum.
   function viewToWorld(local, out) {
     out.fromArray(local);
     root.updateWorldMatrix(true, false);

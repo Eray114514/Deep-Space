@@ -1,7 +1,7 @@
-// First-person viewmodel controllers for the 5 prototype surface weapons,
-// combining the earlier prototype's high-detail procedural receivers/parts/attachments/camos
-// (`./weapons-engine.js`) with the earlier prototype's articulated gloved hands, optic shaders,
-// magnified scope display, and 9-spring weapon dynamics (`../prototype/viewmodel-kit.js`).
+// First-person viewmodel controllers for the modular surface arsenal,
+// combining procedural receivers/parts/attachments/camos (`./weapons-engine.js`)
+// with articulated gloved hands, optic shaders, magnified scope display, and
+// 9-spring weapon dynamics (`./viewmodel-kit.js`).
 import * as THREE from 'three';
 import {
   SHARED_RAIN_WETNESS,
@@ -24,7 +24,7 @@ import {
   saturate,
   quatEuler,
   countObjectTriangles,
-} from '../prototype/viewmodel-kit.js';
+} from './viewmodel-kit.js';
 import { buildProceduralWeapon } from './weapons-engine.js';
 
 const Vec3 = THREE.Vector3;
@@ -348,7 +348,7 @@ function createArPlatformViewmodel(ctx = {}, variant = 'carbine') {
   flash.visible = false;
   root.add(flash);
 
-  // ---- prototype Gloved Hands
+  // ---- Articulated Gloved Hands
   const gloveMat = makeGloveMaterial(ctx, wetUniform);
   const gripQ = quatEuler(-0.26, 0, 0).multiply(quatEuler(0, 0, -Math.PI / 2));
   const rightRig = createRightHandRig({
@@ -1962,7 +1962,7 @@ export function createStrix9Viewmodel(ctx = {}) {
   flash.visible = false;
   root.add(flash);
 
-  // Two-handed thumbs-forward prototype gloved pistol grip!
+  // Two-handed thumbs-forward gloved pistol grip!
   const gloveMat = makeGloveMaterial(ctx, wetUniform);
   const gripQ = quatEuler(-0.26, 0, 0).multiply(quatEuler(0, 0, -Math.PI / 2));
   const rightRig = createRightHandRig({

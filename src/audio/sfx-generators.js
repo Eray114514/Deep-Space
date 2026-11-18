@@ -1,9 +1,5 @@
-// the earlier prototype's synthesized sound library: every effect is rendered offline from
+// Procedural synthesized sound library: every effect is rendered offline from
 // noise, modal resonators and filtered bursts — there are no audio files.
-//
-// Produced by
-// and kept as generated (the generator bodies are synthesis recipes; treat
-// their local names as data).
 //
 // renderSound(name, variant = 0, sampleRate?) -> { sr, ch: Float32Array[], loop }
 //   channels are peak-normalised to the table's `peak`; SOUND_TABLE lists every
