@@ -1,7 +1,6 @@
 // PAC-9 Longshore first-person viewmodel, ported from the earlier prototype.
 //
-// The prototype only ships
-// as a minified bundle. This file was produced by
+// This file was produced by
 // and adapted for the game's controllers and shared first-person glove rig.
 // The procedural weapon geometry and micro-detail shader retain their original
 // generated local names.

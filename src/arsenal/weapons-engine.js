@@ -1,4 +1,4 @@
-// Procedural weapon & attachment geometry engine ported from the earlier prototype
+// Procedural weapon & attachment geometry engine ported from the earlier prototype.
 //
 // Keeps all high-detail receivers, barrels, handguards, stocks, rails, moving
 // parts, modular optics/muzzles/underbarrels, procedural camo/wear shaders, and
