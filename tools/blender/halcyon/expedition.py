@@ -141,6 +141,17 @@ def ellipse(name,pos,dims,mat):
     for p in o.data.polygons: p.use_smooth=True
     return finish(o,name,mat)
 
+def drum(name,pos,r,depth,mat,normal=(0,0,1),bevel=.018,verts=32):
+    bpy.ops.mesh.primitive_cylinder_add(vertices=verts,radius=r,depth=depth,location=pos)
+    o=bpy.context.object
+    o.rotation_euler=V(normal).to_track_quat('Z','Y').to_euler()
+    return finish(o,name,mat,bevel)
+
+def gasket(name,pos,r,minor,mat):
+    bpy.ops.mesh.primitive_torus_add(major_segments=64,minor_segments=8,location=pos,
+                                   major_radius=r,minor_radius=minor)
+    return finish(bpy.context.object,name,mat)
+
 # Longitudinal pressure hull. Each station holds half-width, keel and roof.
 stations = [
     (-18.4,.36,2.77,3.07),(-17.0,1.63,2.42,3.35),(-13.8,2.23,2.04,3.76),
@@ -188,6 +199,77 @@ for s in [-1,1]:
         inward.y = 0
         panel('Recessed jamb',[lip[j],lip[j]-V((0,.62,0)),lip[j+1]-V((0,.62,0)),lip[j+1]],dark,.10,outward=inward)
 
+    # Sculpted swept aft stern buttresses flanking the cargo ramp (|x| >= 2.48 so ramp opens freely).
+    # Replaces the abrupt flat stern bulkhead with a deeply recessed hangar alcove (~0.95 m deep).
+    chk_fwd = [V((s*2.48,15.48,4.62)),V((s*3.08,15.48,4.68)),V((s*3.30,15.48,3.60)),
+               V((s*3.22,15.48,2.24)),V((s*2.68,15.48,1.64)),V((s*2.48,15.48,1.72))]
+    chk_aft = [V((s*2.52,16.52,4.58)),V((s*2.92,16.46,4.52)),V((s*3.08,16.36,3.56)),
+               V((s*3.00,16.22,2.28)),V((s*2.64,16.05,1.78)),V((s*2.50,16.02,1.82))]
+    chk_mid = sum(chk_fwd + chk_aft, V()) / 12
+    for j in range(6):
+        k = (j + 1) % 6
+        q = [chk_fwd[j], chk_fwd[k], chk_aft[k], chk_aft[j]]
+        out = (chk_fwd[j]+chk_fwd[k]+chk_aft[k]+chk_aft[j])*0.25 - chk_mid
+        panel('Stern buttress', q, ivory if j in (0,1) else navy if j==2 else dark, .07, .016, outward=out)
+    panel('Stern buttress cap', chk_aft, grey, .06, .014, outward=(0,1,0))
+    # Recessed aft vernier / maneuvering RCS pods on the beveled stern cheek face.
+    for vz in (2.42, 4.02):
+        box('Stern RCS housing', (s*2.78, 16.36 if vz>3 else 16.24, vz), (.34, .18, .44), dark, .014)
+        box('Stern RCS cavity', (s*2.78, 16.44 if vz>3 else 16.32, vz), (.24, .06, .34), black, .006)
+        for dz in (-.085, .085):
+            drum('Stern RCS nozzle', (s*2.78, (16.46 if vz>3 else 16.34), vz+dz), .046, .06, bronze, (0,1,0))
+            drum('Stern RCS throat', (s*2.78, (16.485 if vz>3 else 16.365), vz+dz), .028, .03, black, (0,1,0))
+    # Precision vertical micro-LED docking guide strips tucked inside the recessed stern cheek.
+    for iz in range(5):
+        gz = 3.12 + iz * .155
+        box('Docking strip bezel', (s*2.47, 16.06, gz), (.05, .14, .065), dark, .006)
+        box('Docking guide LED', (s*2.445, 16.12, gz), (.024, .04, .028), warm if iz < 3 else cold, .003)
+
+# Cantilevered dorsal stern hood / spoiler arch extending ~1.6 m past the cargo ramp plane.
+# Casts deep shadow over the ramp alcove and eliminates the flat-wall rear silhouette.
+group = 'Roof'
+for s in (-1, 1):
+    # Multi-station swept roof visor arching cleanly from station[-2] (y=13.6) past y=17.25.
+    hd_a = [V((0,14.20,5.28)), V((s*1.92,14.20,5.24)), V((s*2.96,14.40,4.78))]
+    hd_b = [V((0,15.65,5.12)), V((s*1.96,15.65,5.08)), V((s*2.96,15.65,4.66))]
+    hd_c = [V((0,17.32,4.88)), V((s*1.84,17.05,4.85)), V((s*2.82,16.52,4.58))]
+    for r0, r1 in ((hd_a, hd_b), (hd_b, hd_c)):
+        for j in range(2):
+            q = [r0[j], r0[j+1], r1[j+1], r1[j]]
+            if s < 0: q = q[::-1]
+            panel('Stern dorsal hood', q, ivory if j==0 else navy, .11, .020, outward=(0,0,1))
+    # Shadowed dark graphite mechanical soffit closing the underside of the overhanging hood.
+    sf_a = [V((0,15.58,4.68)), V((s*1.88,15.58,4.68)), V((s*2.62,15.58,4.52))]
+    sf_b = [V((0,17.24,4.76)), V((s*1.82,16.98,4.74)), V((s*2.74,16.48,4.52))]
+    for j in range(2):
+        q = [sf_a[j], sf_a[j+1], sf_b[j+1], sf_b[j]]
+        if s < 0: q = q[::-1]
+        panel('Stern hood soffit', q, dark, .06, .010, outward=(0,0,-1))
+    # Sharp chamfered trailing visor lip + slim micro-formation light strip.
+    lip_u = [hd_c[0], hd_c[1], hd_c[2]]
+    lip_d = [sf_b[0], sf_b[1], sf_b[2]]
+    for j in range(2):
+        panel('Stern visor lip', [lip_u[j], lip_u[j+1], lip_d[j+1], lip_d[j]], grey, .055, .010, outward=(0,1,0))
+    # Swept dorsal aerodynamic strake fences crowning the stern overhang.
+    strake = [V((s*1.82,13.55,5.26)), V((s*1.82,16.96,4.84)), V((s*1.82,16.62,5.32)), V((s*1.82,14.20,5.52))]
+    panel('Stern dorsal strake', strake, navy, .09, .016, outward=(s,0,0))
+    bar('Strake cap rail', (s*1.82,14.22,5.52), (s*1.82,16.64,5.33), .055, .065, grey)
+    # Recessed under-hood cargo floodlight pod & fine louver vents.
+    box('Hood floodlight shroud', (s*1.28, 16.38, 4.70), (.36, .22, .08), dark, .010)
+    box('Hood floodlight lens', (s*1.28, 16.40, 4.655), (.26, .10, .022), warm, .004)
+    # Crisp thin formation marker strip embedded along the overhanging visor trailing edge.
+    bar('Stern visor light strip', (s*.34, 17.24, 4.82), (s*1.62, 17.02, 4.80), .024, .032, cold)
+    # Fine recessed heat-rejection louver bank across the center stern hood deck.
+    for li in range(8):
+        ly = 15.82 + li * .135
+        lz = 5.10 - li * .022
+        box('Stern hood louver', (s*.78, ly, lz), (1.18, .042, .048), grey if li%2 else dark, .005)
+# Centerline aft optical approach / docking camera fairing nestled under the dorsal visor.
+box('Aft sensor fairing', (0, 16.58, 4.71), (.38, .48, .14), grey, .016)
+drum('Aft camera bezel', (0, 16.82, 4.70), .058, .08, dark, (0,1,0))
+drum('Aft camera lens', (0, 16.865, 4.70), .038, .024, glass, (0,1,0))
+box('Aft transponder beacon', (0, 17.28, 4.84), (.18, .04, .036), ochre, .005)
+
 # Swept engine shoulders. Both top skins and exhaust tunnels use the same stations.
 def pod_ring(s,y,x,w,z,h):
     return [V((s*(x+w*u),y,z+h*v)) for u,v in
@@ -215,51 +297,101 @@ for s in [-1,1]:
             patch('Nacelle shield',q,.01,.99,.008,.992,m,.043,
                   print_row=0 if i==3 and j==0 else None)
             if j==0 and i==4:
-                patch('Intake well',q,.16,.83,.09,.93,dark,.082)
-                for louver in range(8):
-                    f=.13+louver*.094
-                    patch('Intake vane',q,.19,.80,f,f+.038,grey,.11)
+                patch('Intake well',q,.14,.85,.07,.93,dark,.078)
+                for louver in range(16):
+                    f=.10+louver*.050
+                    patch('Intake vane',q,.17,.82,f,f+.022,grey if louver%4 else bronze,.102)
             if j==0 and i==6:
-                patch('Thermal shield',q,.15,.86,.1,.91,bronze,.065)
-                for n in range(5): patch('Cooling slot',q,.21,.8,.18+n*.14,.21+n*.14,dark,.084)
+                patch('Thermal shield',q,.14,.86,.08,.92,bronze,.060)
+                for n in range(12): patch('Cooling slot',q,.19,.82,.12+n*.066,.142+n*.066,dark,.078)
     last=rings[-1]
-    inner=pod_ring(s,17.4,6.56,1.28,2.91,.62)
+    inner=pod_ring(s,17.40,6.56,1.28,2.91,.62)
     throat=pod_ring(s,16.05,6.56,1.12,2.91,.52)
-    pod_center=V((s*6.56,16.8,2.91))
     for j in range(8):
         k=(j+1)%8
-        panel('Nozzle lip',[last[j],inner[j],inner[k],last[k]],bronze,.09,.028,outward=(0,1,0))
+        panel('Nozzle lip',[last[j],inner[j],inner[k],last[k]],bronze,.08,.020,outward=(0,1,0))
         mid=(inner[j]+inner[k]+throat[j]+throat[k])*0.25
         inward=V((s*6.56,mid.y,2.91))-mid
-        panel('Exhaust tunnel',[inner[j],throat[j],throat[k],inner[k]],dark,.09,.022,outward=inward)
-    panel('Exhaust plenum',throat,black,.09,.02,outward=(0,1,0))
-    for dx in [-.82,-.55,-.27,0,.27,.55,.82]:
-        bar('Exhaust guide',(s*(6.56+dx),16.5,2.47),(s*(6.56+dx+.08),16.93,3.32),.065,.28,bronze)
-    for z in [2.68,2.91,3.14]:
-        box('Thermal element',(s*6.56,16.16,z),(1.82,.06,.042),ochre,.012)
-    # Articulated convergent-divergent nozzle petals (animated via petals-0/1 iris scale).
-    # Root sits deep inside the nozzle lip and slightly proud of the throat so iris=0.93 never leaves a gap.
+        panel('Exhaust tunnel',[inner[j],throat[j],throat[k],inner[k]],dark,.08,.016,outward=inward)
+        # 32 fine regenerative-cooling acoustic liner ribs lining the exhaust tunnel walls.
+        for sub in range(4):
+            f=(sub+.5)/4
+            p_f=throat[j].lerp(throat[k],f)
+            p_a=inner[j].lerp(inner[k],f)
+            c_f=V((s*6.56,p_f.y,2.91))
+            c_a=V((s*6.56,p_a.y,2.91))
+            in_dir=((c_f-p_f).normalized()+(c_a-p_a).normalized()).normalized()
+            bar('Exhaust liner rib',p_f+in_dir*.014,p_a+in_dir*.014,.024,.032,bronze if sub%2 else grey)
+    panel('Exhaust plenum',throat,black,.08,.012,outward=(0,1,0))
+    # Precision turbine afterburner assembly: concentric annular V-gutter flameholder rings,
+    # 16 fine radial fuel-injector spray bars (replacing the 7 oversized toy slabs) and central acoustic cone.
+    # Seated at y=16.97..17.05 right aft of the throat dish (y=16.81..16.96) with <12% aperture blockage
+    # so incandescent engine fire silhouettes crisp aerospace machinery without dimming full-circumference glow.
+    cx_e, cz_e = s*6.56, 2.91
+    for rx, rz, ring_w, ring_y, rmat in ((.84,.38,.026,16.99,dark),(.48,.22,.024,17.01,bronze)):
+        nseg = 24
+        for iseg in range(nseg):
+            a0 = iseg * math.tau / nseg
+            a1 = (iseg + 1) * math.tau / nseg
+            p0 = V((cx_e + rx*math.cos(a0), ring_y, cz_e + rz*math.sin(a0)))
+            p1 = V((cx_e + rx*math.cos(a1), ring_y, cz_e + rz*math.sin(a1)))
+            bar('Flameholder ring', p0, p1, ring_w, .042, rmat)
+    for isp in range(16):
+        ang = isp * math.tau / 16
+        ca, sa = math.cos(ang), math.sin(ang)
+        p_in = V((cx_e + .18*ca, 17.02, cz_e + .12*sa))
+        p_out = V((cx_e + 1.14*ca, 16.98, cz_e + .53*sa))
+        bar('Injector spray bar', p_in, p_out, .019, .036, dark if isp%2 else bronze)
+    # Recessed deep thermal turbine stator vanes behind the throat glow (visible when engine is shut down).
+    for isp in range(12):
+        ang = (isp + .5) * math.tau / 12
+        ca, sa = math.cos(ang), math.sin(ang)
+        bar('Turbine stator', (cx_e + .24*ca, 16.32, cz_e + .15*sa),
+            (cx_e + 1.06*ca, 16.36, cz_e + .48*sa), .028, .08, grey)
+    # Central machined titanium acoustic centerbody cone (slim so full throat fire shines around it).
+    from . import prims as _eprims
+    cone_prof = [(0,0),(.18,0),(.19,.16),(.15,.36),(.09,.56),(.035,.72),(0,.76)]
+    o_cone = _eprims.revolve('Exhaust centerbody', scene.collection, cone_prof,
+                             (cx_e, cz_e, -16.18), (0,0,-1), 24, bronze)
+    o_cone['section'] = group
+    # 32-petal high-precision variable-geometry convergent-divergent nozzle (animated via petals-0/1 iris).
+    # Dual interleaved primary (outer) and seal (inner) leaves give true 36m-class turbine density.
     petal_group='petals-0' if s<0 else 'petals-1'
     group=petal_group
-    p_root=pod_ring(s,17.20,6.56,1.38,2.91,.69)
-    p_tip=pod_ring(s,17.56,6.56,1.24,2.91,.59)
+    p_root=pod_ring(s,17.08,6.56,1.40,2.91,.71)
+    p_mid=pod_ring(s,17.44,6.56,1.32,2.91,.65)
+    p_tip=pod_ring(s,17.70,6.56,1.22,2.91,.58)
     for j in range(8):
         k=(j+1)%8
-        for frac0,frac1,layer in ((.02,.52,0),(.48,.98,1)):
-            p0=p_root[j].lerp(p_root[k],frac0)
-            p1=p_root[j].lerp(p_root[k],frac1)
-            q0=p_tip[j].lerp(p_tip[k],frac0)
-            q1=p_tip[j].lerp(p_tip[k],frac1)
+        # 4 precision interlocking petals per face -> 32 petals total per engine.
+        for ip in range(4):
+            f0 = ip * 0.25 - 0.015
+            f1 = (ip + 1) * 0.25 + 0.015
+            f0c, f1c = max(0.0, f0), min(1.0, f1)
+            layer = ip % 2
+            p0=p_root[j].lerp(p_root[k],f0c)
+            p1=p_root[j].lerp(p_root[k],f1c)
+            m0=p_mid[j].lerp(p_mid[k],f0c)
+            m1=p_mid[j].lerp(p_mid[k],f1c)
+            q0=p_tip[j].lerp(p_tip[k],f0c+.02)
+            q1=p_tip[j].lerp(p_tip[k],f1c-.02)
             c0=V((s*6.56,p0.y,2.91))
+            cm=V((s*6.56,m0.y,2.91))
             c1=V((s*6.56,q0.y,2.91))
             out0=(p0-c0).normalized()
+            outm=(m0-cm).normalized()
             out1=(q0-c1).normalized()
-            off = .018 if layer else 0.0
-            pts=[p0+out0*off,p1+out0*off,q1+out1*off,q0+out1*off]
-            panel('Nozzle petal',pts,bronze if layer==0 else dark,.038,.008,outward=(out0+out1)*.5)
-            mid_a=(pts[0]+pts[1])*.5+out0*.018
-            mid_b=(pts[2]+pts[3])*.5+out1*.014
-            bar('Petal stiffener',mid_a,mid_b,.042,.028,grey)
+            off = .020 if layer else 0.0
+            # Two-segment bent feather petal: convergent collar -> tapered divergent tip.
+            pts_a=[p0+out0*off, p1+out0*off, m1+outm*off, m0+outm*off]
+            pts_b=[m0+outm*off, m1+outm*off, q1+out1*off, q0+out1*off]
+            pmat = bronze if layer==0 else dark
+            panel('Nozzle petal base', pts_a, pmat, .024, .005, outward=(out0+outm)*.5)
+            panel('Nozzle petal tip', pts_b, grey if layer==0 else dark, .020, .004, outward=(outm+out1)*.5)
+            if layer == 0:
+                mid_a=(pts_a[0]+pts_a[1])*.5+out0*.014
+                mid_b=(pts_b[2]+pts_b[3])*.5+out1*.010
+                bar('Petal rib', mid_a, mid_b, .020, .016, grey)
     group = 'Port' if s<0 else 'Starboard'
     # A continuous cranked chine grows from the pressure hull into the propulsion bays.
     rib=[(4.0,-5.4,13.8,2.01,.47),(4.7,-4.0,14.0,2.01,.56),
@@ -379,17 +511,6 @@ for s in [-1,1]:
     # Hull identifiers are carried on the flat dorsal and engine panels.
 
 # Roof equipment sits on a stepped saddle rather than raising the entire roof.
-def drum(name,pos,r,depth,mat,normal=(0,0,1)):
-    bpy.ops.mesh.primitive_cylinder_add(vertices=48,radius=r,depth=depth,location=pos)
-    o=bpy.context.object
-    o.rotation_euler=V(normal).to_track_quat('Z','Y').to_euler()
-    return finish(o,name,mat,.025)
-
-def gasket(name,pos,r,minor,mat):
-    bpy.ops.mesh.primitive_torus_add(major_segments=64,minor_segments=8,location=pos,
-                                   major_radius=r,minor_radius=minor)
-    return finish(bpy.context.object,name,mat)
-
 group='Roof'
 spine=[(-3.94, .35,6.46,6.52),(-2.62,1.02,6.28,6.81),
        (1.75,1.17,6.02,6.78),(4.15,1.03,5.80,6.69),(5.80,.73,5.69,6.21)]
@@ -403,19 +524,27 @@ for y,r,z in [(-.82,.57,6.81),(1.25,.39,6.79)]:
     drum('Conformal scanner',(-.44,y,z),r,.12,dark)
     gasket('Scanner mount',(-.44,y,z+.07),r-.055,.035,bronze)
     drum('Radome',(-.44,y,z+.081),r*.77,.08,grey)
-for j in range(9):
-    box('Avionics cooler',(-.44,3.17+j*.20,6.74-j*.018),(.95,.085,.10),grey,.018)
-# Short dorsal fin sits off the centreline above the field bay, with a faired root collar.
+# High-density 18-fin avionics heat exchanger recessed inside armored side rails (replaces 9 chunky bars).
+box('Avionics cooler well',(-.44,4.08,6.64),(1.06,1.88,.08),black,.012)
+for j in range(18):
+    box('Avionics cooler fin',(-.44,3.20+j*.102,6.73-j*.0092),(.92,.024,.095),grey if j%3 else bronze,.004)
+for sx in (-.48,.48):
+    bar('Avionics cooler rail',(-.44+sx,3.14,6.77),(-.44+sx,4.96,6.60),.055,.065,dark)
+# Short dorsal fin sits off the centreline above the field bay, with a faired root collar & trim details.
 for x in (1.33,):
     a=[(x,4.34,5.84),(x,8.84,7.42),(x,10.05,7.34),(x,9.42,5.48)]
-    panel('Starboard antenna fairing',a,navy,.16,.042,outward=(1,0,0))
-    panel('Antenna dielectric tip',[(x+.012,8.29,7.21),(x+.012,8.85,7.41),(x+.012,10.03,7.33),(x+.012,9.99,7.17)],ivory,.18,.025,outward=(1,0,0))
-    bar('Dorsal fin collar',(x-.08,4.42,5.88),(x-.08,9.48,5.54),.26,.22,grey)
-    drum('Dorsal beacon housing',(x-.08,9.46,7.42),.052,.07,dark,(0,0,1))
-    drum('Dorsal beacon lens',(x-.08,9.46,7.46),.036,.04,ochre,(0,0,1))
+    panel('Starboard antenna fairing',a,navy,.14,.028,outward=(1,0,0))
+    panel('Antenna dielectric tip',[(x+.012,8.29,7.21),(x+.012,8.85,7.41),(x+.012,10.03,7.33),(x+.012,9.99,7.17)],ivory,.16,.020,outward=(1,0,0))
+    bar('Dorsal fin collar',(x-.07,4.42,5.88),(x-.07,9.48,5.54),.24,.20,grey)
+    # Trailing-edge static discharge wicks & micro tip strobe on dorsal fin.
+    for tz in (6.10, 6.72, 7.22):
+        ty = 9.42 + (tz - 5.48) * (10.05 - 9.42) / (7.34 - 5.48)
+        bar('Dorsal static wick', (x-.07, ty, tz), (x-.07, ty+.36, tz-.02), .014, .016, pale)
+    drum('Dorsal beacon housing',(x-.07,9.46,7.42),.046,.065,dark,(0,0,1))
+    drum('Dorsal beacon lens',(x-.07,9.46,7.46),.030,.035,ochre,(0,0,1))
 for s in [-1,1]:
     group='Port' if s<0 else 'Starboard'
-    # Canted outer stabilizer, built as a symmetric foil with a heel collar and swept cap.
+    # Canted outer stabilizer, built as a symmetric foil with trim tab seams, root intake scoop & static wicks.
     root=[V((s*x,y,z)) for x,y,z in [(7.45,7.80,4.18),(7.87,8.36,4.28),(8.02,13.96,3.55),(7.4,14.28,3.51)]]
     tip=[V((s*x,y,z)) for x,y,z in [(9.64,12.3,6.72),(9.76,12.39,6.75),(9.85,14.24,6.52),(9.64,14.40,6.48)]]
     fin_mid=sum(root+tip,V())/8
@@ -426,62 +555,157 @@ for s in [-1,1]:
         out=face_mid-fin_mid
         if (q[1]-q[0]).cross(q[3]-q[0]).dot(out) < 0:
             q.reverse()
-        panel('Canted stabilizer',q,navy if j in (1,3) else grey,.075,.020,outward=out)
+        panel('Canted stabilizer',q,navy if j in (1,3) else grey,.072,.018,outward=out)
         if j in (1,3):
-            patch('Fin flash',q,.04,.94,.72,.85,ochre,.034)
-            patch('Fin cap',q,.04,.94,.87,.99,ivory,.038)
-    panel('Tip fairing',tip,dark,.06,.016,outward=(s*.4,0,1))
-    bar('Stabilizer root fillet',(s*7.65,7.95,4.14),(s*7.72,14.12,3.49),.52,.26,dark)
-    # Tightly spaced thermal shroud ribs clear of the crowned nacelle skin, with longitudinal tie bars.
-    for n in range(11):
-        y=14.82+n*.245
-        t=(y-14.8)/2.65
-        w,h=1.73-.20*t,1.06-.20*t
-        a=pod_ring(s,y,6.70-.14*t,w+.096,2.97-.06*t,h+.096)
-        b=pod_ring(s,y+.070,6.70-.14*t,w+.090,2.97-.06*t,h+.090)
-        for j in range(8):
-            k=(j+1)%8
-            mid=(a[j]+a[k]+b[k]+b[j])*.25
-            out=mid-V((s*(6.70-.14*t),mid.y,2.97-.06*t))
-            panel('Engine cooling jacket',[a[j],a[k],b[k],b[j]],grey if n in (0,5,10) else bronze,.068,.014,outward=out)
-    for ang_j in (0,2,4,6):
-        a0=pod_ring(s,14.84,6.70,1.825,2.97,1.155)[ang_j]
-        a1=pod_ring(s,17.34,6.56,1.625,2.91,.955)[ang_j]
-        bar('Engine shroud stringer',a0,a1,.11,.085,dark)
-    # Visible paired hydraulic vectoring actuators with silver piston rods and clevis mounts.
-    for side in (-1,1):
-        p_fwd=V((s*(6.67+side*1.65),14.82,2.94))
-        p_mid=V((s*(6.58+side*1.53),16.45,2.94))
-        p_aft=V((s*(6.54+side*1.46),17.38,2.95))
-        bar('Nozzle actuator barrel',p_fwd,p_mid,.17,.22,grey)
-        bar('Nozzle actuator rod',p_mid,p_aft,.085,.085,pale)
-        box('Actuator fwd mount',p_fwd,(.22,.22,.28),dark,.025)
-        box('Actuator aft clevis',p_aft,(.18,.18,.22),bronze,.022)
+            patch('Fin flash',q,.04,.94,.72,.83,ochre,.032)
+            patch('Fin cap',q,.04,.94,.85,.99,ivory,.036)
+            # Recessed rudder/trim tab hinge seam & actuator pocket for realistic aircraft scale.
+            patch('Fin trim seam',q,.74,.77,.12,.68,dark,.034)
+            patch('Fin actuator blister',q,.68,.78,.36,.44,grey,.042)
+    panel('Tip fairing',tip,dark,.055,.014,outward=(s*.4,0,1))
+    bar('Stabilizer root fillet',(s*7.65,7.95,4.14),(s*7.72,14.12,3.49),.48,.24,dark)
+    # Recessed root cooling intake scoop at the stabilizer heel & 3 trailing-edge static wicks.
+    box('Stabilizer heel scoop',(s*7.62,8.12,4.34),(.24,.58,.18),grey,.016)
+    box('Stabilizer scoop intake',(s*7.62,7.84,4.34),(.16,.08,.11),black,.006)
+    for wf in (.26, .58, .86):
+        wp = root[3].lerp(tip[3], wf)
+        bar('Stabilizer static wick', wp, wp + V((s*.04, .42, .02)), .014, .016, pale)
+    # Crisp micro anti-collision formation light on the stabilizer tip trailing edge.
+    tip_lt = (tip[2] + tip[3]) * .5 + V((0, .02, -.02))
+    box('Stabilizer tip strobe', tip_lt, (.06, .10, .07), cold if s>0 else ochre, .008)
+
+    # =========================================================================
+    # PRECISION 36M-CLASS PROPULSION NACELLE TAIL (replaces 11 slinky wrap rings)
+    # 1) Exposed recessed mechanical service bays with 22-fin micro radiators &
+    #    flanged propellant manifolds (y = 14.88..16.62)
+    # 2) Circumferential unison actuation ring + 16 precision hydraulic pushrods
+    #    visibly driving the 32 interlocking nozzle petals (y = 16.50..17.34)
+    # 3) Stepped asymmetric thrust-vectoring cowling hoods (upper hood to y=18.06,
+    #    outboard armor cheek to y=17.82, lower chin diffuser to y=17.64)
+    # =========================================================================
+    def pod_pt(y, u_idx, dr=0.0):
+        t = (y - 14.8) / 2.65
+        cx = 6.70 - .14 * t
+        cz = 2.97 - .06 * t
+        w = 1.73 - .20 * t
+        h = 1.06 - .20 * t
+        pt = pod_ring(s, y, cx, w, cz, h)[u_idx]
+        if dr:
+            out = (pt - V((s*cx, y, cz))).normalized()
+            pt = pt + out * dr
+        return pt
+
+    # Exposed micro-fin heat-exchanger bays recessed on top (j=0), outboard (j=2) and inboard (j=6) faces.
+    # Arch lift compensates for the underlying Nacelle shield crown so every fin sits 100% clean above the skin.
+    for fj in (0, 2, 6):
+        fk = (fj + 1) % 8
+        lift_base = .092 if fj == 0 else .064
+        a0, a1 = pod_pt(14.86, fj, lift_base), pod_pt(14.86, fk, lift_base)
+        b0, b1 = pod_pt(16.46, fj, lift_base), pod_pt(16.46, fk, lift_base)
+        bay_mid = (a0 + a1 + b0 + b1) * .25
+        bay_out = (bay_mid - V((s*6.65, bay_mid.y, 2.95))).normalized()
+        # Dark recessed radiator bay frame & side rails.
+        panel('Engine bay coaming', [a0, a1, b1, b0], black, .048, .006, outward=bay_out)
+        for edge_u in (.05, .95):
+            bar('Engine bay rail', a0.lerp(a1, edge_u)+bay_out*.032, b0.lerp(b1, edge_u)+bay_out*.032, .055, .055, grey)
+        # 22 razor-thin micro radiator fins per bay (true 36m-scale mechanical precision).
+        n_fins = 22 if fj == 0 else 18
+        for fi in range(n_fins):
+            fv = (fi + .5) / n_fins
+            arch = (.022 if fj == 0 else .012) * math.sin(math.pi * fv)
+            p0 = a0.lerp(b0, fv).lerp(a1.lerp(b1, fv), .09) + bay_out * (.038 + arch)
+            p1 = a0.lerp(b0, fv).lerp(a1.lerp(b1, fv), .91) + bay_out * (.038 + arch)
+            bar('Engine micro radiator fin', p0, p1, .016, .046, bronze if fi%4==0 else grey)
+        # Longitudinal titanium propellant collector tube with bolted flange collars running beside the bay.
+        for edge_u in (.18, .82) if fj == 0 else (.50,):
+            t_pts = [a0.lerp(a1, edge_u).lerp(b0.lerp(b1, edge_u), tv) + bay_out * (.074 + (.018 if fj==0 else .008)*math.sin(math.pi*tv)) for tv in (0.0, .33, .67, 1.0)]
+            o_pipe = _eprims.tube('Engine propellant pipe', scene.collection,
+                                  [(p.x, p.z, -p.y) for p in t_pts], .032, grey, 10)
+            o_pipe['section'] = group
+            for tv in (.16, .50, .84):
+                cp = a0.lerp(a1, edge_u).lerp(b0.lerp(b1, edge_u), tv) + bay_out * (.074 + (.018 if fj==0 else .008)*math.sin(math.pi*tv))
+                box('Pipe union clamp', cp, (.09, .065, .09), bronze, .008)
+
+    # Circumferential structural unison actuator ring at y=16.62..16.84 + 16 fine hydraulic petal pushrods.
+    # Pushrods stay cleanly inside the radial envelope underneath the stepped outer cowlings (zero poke-through).
+    u_a = pod_ring(s, 16.62, 6.60, 1.69, 2.93, 1.01)
+    u_b = pod_ring(s, 16.84, 6.59, 1.67, 2.92, .99)
+    for j in range(8):
+        k = (j + 1) % 8
+        mid = (u_a[j]+u_a[k]+u_b[k]+u_b[j]) * .25
+        out = (mid - V((s*6.60, mid.y, 2.93))).normalized()
+        panel('Unison actuator ring', [u_a[j], u_a[k], u_b[k], u_b[j]], dark, .075, .014, outward=out)
+        # 2 fine hydraulic petal actuators per octagonal side -> 16 precision pushrods around each nozzle!
+        for frac in (.28, .72):
+            p_fwd = pod_pt(16.26, j, .042).lerp(pod_pt(16.26, k, .042), frac)
+            p_mid = u_b[j].lerp(u_b[k], frac) + out * .018
+            p_aft = pod_pt(17.28, j, .006).lerp(pod_pt(17.28, k, .006), frac)
+            bar('Petal actuator cylinder', p_fwd, p_mid, .044, .048, grey)
+            bar('Petal actuator piston', p_mid, p_aft, .022, .022, pale)
+            box('Petal clevis block', p_aft, (.058, .058, .058), bronze, .008)
+
+    # Stepped asymmetric thrust-vectoring outer cowling hoods starting cleanly from the aft edge of the unison ring (y=16.84).
+    # Upper overhanging aero-hood (faces 7, 0, 1): sweeps from y=16.84 out to beveled chevron lip at y=18.08!
+    hood_y_fwd = [16.84, 16.84, 16.84, 16.84]
+    hood_y_aft = [17.78, 18.08, 18.08, 17.88]
+    hood_idxs = [7, 0, 1, 2]
+    hf = [pod_pt(yf, idx, .128) for yf, idx in zip(hood_y_fwd, hood_idxs)]
+    ha = [pod_pt(ya, idx, .105) for ya, idx in zip(hood_y_aft, hood_idxs)]
+    for hi in range(3):
+        q = [hf[hi], hf[hi+1], ha[hi+1], ha[hi]]
+        out = ((hf[hi]+hf[hi+1]+ha[hi]+ha[hi+1])*.25 - V((s*6.56, 17.3, 2.91))).normalized()
+        panel('Upper vectoring cowl', q, ivory if hi==1 else navy, .064, .014, outward=out)
+        # Thermal ceramic heat-liner inset on the underside of the overhanging hood.
+        q_in = [hf[hi]-out*.050, hf[hi+1]-out*.050, ha[hi+1]-out*.050, ha[hi]-out*.050]
+        panel('Cowl heat liner', q_in, bronze, .020, .004, outward=-out)
+    # Sculpted dorsal stiffener ribs along the overhanging upper vectoring cowl.
+    for u_r in (.24, .76):
+        bar('Cowl aero rib', hf[1].lerp(hf[2], u_r)+V((0,0,.035)), ha[1].lerp(ha[2], u_r)+V((0,0,.02)), .070, .064, dark)
+    # Outboard stepped armor cheek (face 2->3) sweeping cleanly from y=16.84 to y=17.86 / 17.68.
+    ob_f = [pod_pt(16.84, 2, .122), pod_pt(16.84, 3, .122)]
+    ob_a = [pod_pt(17.86, 2, .098), pod_pt(17.68, 3, .098)]
+    ob_out = ((ob_f[0]+ob_f[1]+ob_a[0]+ob_a[1])*.25 - V((s*6.56, 17.2, 2.91))).normalized()
+    panel('Outboard nozzle cheek', [ob_f[0], ob_f[1], ob_a[1], ob_a[0]], navy, .062, .014, outward=ob_out)
+    # Lower stepped chin diffuser paddle (faces 3->4->5->6) ending shorter at y=17.64 for crisp asymmetric stagger!
+    ch_idxs = [3, 4, 5, 6]
+    ch_yf = [16.84, 16.84, 16.84, 16.84]
+    ch_ya = [17.52, 17.64, 17.64, 17.48]
+    cf = [pod_pt(yf, idx, .118) for yf, idx in zip(ch_yf, ch_idxs)]
+    ca = [pod_pt(ya, idx, .095) for ya, idx in zip(ch_ya, ch_idxs)]
+    for ci in range(3):
+        q = [cf[ci], cf[ci+1], ca[ci+1], ca[ci]]
+        out = ((cf[ci]+cf[ci+1]+ca[ci]+ca[ci+1])*.25 - V((s*6.56, 17.2, 2.91))).normalized()
+        panel('Lower diffuser cowl', q, dark, .058, .012, outward=out)
     # Recessed twin approach lamps set in outboard fairing pods flanking the intake duct.
     for dx,dz in ((s*.42,-.06),(s*.42,.10)):
         drum('Lamp surround',(s*3.92+dx,-6.29,2.10+dz),.072,.10,dark,(0,-1,0))
         drum('Approach lamp',(s*3.92+dx,-6.34,2.10+dz),.048,.024,warm,(0,-1,0))
-# Field-survey VTOL unit. An exposed impeller in a raised, faired annulus
-# gives the working shoulder a mechanical focus at approach distance.
+# Field-survey VTOL unit. High-precision 24-blade impeller with radial stator struts & 16 human-scale bolts.
 for s in (-1,1):
     group='Port' if s<0 else 'Starboard'
     x,y,z = s*6.45,6.04,4.78
     drum('Lift housing',(x,y,z),1.45,.32,navy)
-    gasket('Lift inlet rolled lip',(x,y,z+.19),1.34,.104,ivory)
-    drum('Lift inlet shadow',(x,y,z+.17),1.24,.06,black)
+    gasket('Lift inlet rolled lip',(x,y,z+.19),1.34,.096,ivory)
+    drum('Lift inlet inner ring',(x,y,z+.18),1.27,.07,grey)
+    drum('Lift inlet shadow',(x,y,z+.16),1.23,.06,black)
+    # 3 slim fixed radial inlet debris-guard stator struts spanning the intake ring.
+    for n in range(3):
+        a = n * math.tau / 3 + .35
+        bar('Lift inlet strut', (x+.38*math.cos(a), y+.38*math.sin(a), z+.33),
+            (x+1.26*math.cos(a), y+1.26*math.sin(a), z+.27), .036, .048, dark)
     group='rotor-stbd' if s>0 else 'rotor-port'
-    for n in range(15):
-        a=n*math.tau/15
+    for n in range(24):
+        a=n*math.tau/24
         def fanpt(radius,angle,lift):
             return (x+radius*math.cos(a+angle),y+radius*math.sin(a+angle),z+lift)
-        panel('Swept stator',[fanpt(.38,0,.25),fanpt(1.20,.38,.24),
-              fanpt(1.20,.57,.27),fanpt(.43,.46,.30)],grey,.028,.012)
-    drum('Hub fairing',(x,y,z+.28),.39,.14,bronze)
-    drum('Hub cap',(x,y,z+.36),.25,.035,dark)
+        panel('Swept stator',[fanpt(.36,0,.24),fanpt(1.20,.26,.22),
+              fanpt(1.20,.39,.25),fanpt(.40,.30,.28)],grey,.018,.004)
+    drum('Hub fairing',(x,y,z+.27),.37,.14,bronze)
+    drum('Hub cap',(x,y,z+.35),.22,.038,dark)
     group='Hull'
-    for n in range(6):
-        a=n*math.tau/6
-        drum('Inlet fastener',(x+1.33*math.cos(a),y+1.33*math.sin(a),z+.288),.044,.022,dark)
+    for n in range(16):
+        a=n*math.tau/16
+        drum('Inlet fastener',(x+1.34*math.cos(a),y+1.34*math.sin(a),z+.284),.022,.016,dark,(0,0,1),.004,12)
     # Door opening sits inside a weather hood, with hydraulic rods down each reveal.
     group='Port liner' if s<0 else 'Cabin'
     box('Portal rub rail',(s*2.64,13.63,2.27),(.08,2.96,.09),dark,.016)
@@ -494,17 +718,51 @@ for s in (-1,1):
     bpy.context.object.data.color=(1,.70,.40)
     bpy.context.object.data.size=2.1
 group='Roof'
-# Recessed shell courses and a maintenance hatch break up the cargo roof.
+# Segmented aerospace roof access cassettes + dorsal engineering conduit spine & EVA hatch.
 for s in (-1,1):
     for i in (9,10,11):
         f=section(stations[i],s)
         t=section(stations[i+1],s)
         q=[f[0],f[1],t[1],t[0]]
         if s<0:q=q[::-1]
-        patch('Roof cassette gasket',q,.12,.92,.07,.92,grey,.055)
-        patch('Roof cassette',q,.13,.91,.08,.91,ivory,.074)
-        for u in (.23,.66):
-            patch('Flush quarter-turn latch',q,u,u+.095,.76,.79,dark,.088)
+        # Split each large roof bay into paired precision service sub-cassettes instead of one giant slab.
+        for v0,v1 in ((.06,.47),(.53,.94)):
+            patch('Roof cassette gasket',q,.18,.90,v0,v1,grey,.048)
+            patch('Roof cassette',q,.195,.885,v0+.015,v1-.015,ivory,.064)
+            for u in (.26,.76):
+                patch('Flush micro latch',q,u,u+.055,v1-.075,v1-.042,dark,.074)
+# Centerline dorsal engineering conduit trough (y=5.8..15.2) with twin cryo/power pipes & clamps.
+def roof_z_at(y_q):
+    for a_st, b_st in zip(stations, stations[1:]):
+        if a_st[0] <= y_q <= b_st[0]:
+            u_t = (y_q - a_st[0]) / max(1e-5, b_st[0] - a_st[0])
+            return a_st[3] + (b_st[3] - a_st[3]) * u_t
+    return 5.12
+bar('Dorsal conduit trough', (0, 5.90, roof_z_at(5.90)+.02), (0, 15.10, roof_z_at(15.10)+.02), .54, .09, dark)
+for sx in (-.14, .14):
+    c_pts = [(sx, roof_z_at(cy)+.085, -cy) for cy in (6.0, 8.2, 10.6, 13.0, 15.0)]
+    o_dc = _eprims.tube('Dorsal cryo conduit', scene.collection, c_pts, .036, grey if sx<0 else bronze, 10)
+    o_dc['section'] = 'Roof'
+for cy in (6.6, 7.8, 9.2, 10.6, 12.0, 13.4, 14.6):
+    rz = roof_z_at(cy)
+    box('Conduit clamp bridge', (0, cy, rz+.10), (.60, .14, .09), grey, .010)
+    for sx in (-.25, .25):
+        drum('Clamp bolt', (sx, cy, rz+.148), .016, .012, dark, (0,0,1), .003, 10)
+# Recessed dorsal EVA / docking maintenance hatch at y=8.45 (human-scale ~0.95 m diameter).
+hz_dock = roof_z_at(8.45) + .05
+drum('Dorsal docking coaming', (0, 8.45, hz_dock), .54, .12, dark, (0,0,1), .016, 32)
+drum('Dorsal docking ring', (0, 8.45, hz_dock+.055), .48, .05, grey, (0,0,1), .010, 32)
+drum('Dorsal hatch lid', (0, 8.45, hz_dock+.078), .40, .04, navy, (0,0,1), .010, 32)
+gasket('Dorsal hatch seal', (0, 8.45, hz_dock+.095), .41, .016, bronze)
+for ih in range(12):
+    ha = ih * math.tau / 12
+    drum('Hatch dog bolt', (.44*math.cos(ha), 8.45+.44*math.sin(ha), hz_dock+.085), .014, .014, dark, (0,0,1), .003, 8)
+# Slim flush dorsal formation light strips flanking the spine (key Star Citizen large-ship scale cues).
+for sx in (-1, 1):
+    for ly in (6.8, 11.2, 14.2):
+        rz = roof_z_at(ly)
+        box('Dorsal strip bezel', (sx*.34, ly, rz+.042), (.045, .42, .028), dark, .004)
+        box('Dorsal strip LED', (sx*.34, ly, rz+.056), (.020, .34, .014), warm if ly<12 else cold, .002)
 # Door and telescopic lower landing. Model both leaves in the closed basis.
 group='ramp'
 hinge=V((0,15.15,1.62))
@@ -604,14 +862,51 @@ for s in (-1,1):
         if s<0: q.reverse()
         patch('Shoulder ribbon',q,.55,.73,.01,.99,navy if i in (3,4,6) else pale,.081)
         patch('Ribbon pinstripe',q,.75,.78,.01,.99,ochre,.083)
-    # From below the wing, the two rear engine mounts carry their loads into the belly.
-    for y in (8.30,12.30):
-        bar('Engine root web',(s*3.42,y,2.33),(s*5.48,y+.48,2.62),.48,.34,dark)
-        bar('Root web flange',(s*3.49,y-.12,2.38),(s*5.48,y+.36,2.67),.105,.42,grey)
-    # On the aft jamb, a recessed load lug, running lights and ramp ram each have a mount.
+    # Sculpted inter-hull structural engine pylons, exposed propellant transfer bays & auxiliary vernier thrusters.
+    # Bridges the hollow gap between central fuselage (x≈3.4) and nacelles (x≈5.05) with layered aerospace depth.
+    # 1) Upper swept pylon fairing bridge (y=11.0..15.75, z=3.70..3.92) + recessed cooling vents.
+    py_u = [V((s*3.52,11.2,3.92)), V((s*5.02,11.6,3.96)), V((s*4.98,15.75,3.72)), V((s*3.26,15.65,3.76))]
+    if s < 0: py_u.reverse()
+    panel('Engine pylon upper deck', py_u, navy, .14, .018, outward=(0,0,1))
+    for vi in range(8):
+        vy = 12.0 + vi * .42
+        box('Pylon deck louver', (s*4.18, vy, 3.89 - vi*.022), (.92, .055, .045), dark, .005)
+    # 2) Lower swept structural load web & diagonal titanium X-truss bracing.
+    for y in (8.30, 12.10, 14.95):
+        bar('Engine root web',(s*3.38,y,2.28),(s*5.32,y+.38,2.52),.36,.26,dark)
+        bar('Root web flange',(s*3.44,y-.10,2.33),(s*5.32,y+.28,2.57),.085,.32,grey)
+    bar('Pylon X-brace A', (s*3.40,12.2,2.45), (s*5.08,15.0,3.58), .11, .11, grey)
+    bar('Pylon X-brace B', (s*3.30,15.1,2.48), (s*5.08,12.3,3.58), .11, .11, grey)
+    # 3) Exposed inter-hull propellant & cryo transfer pipes spanning from fuselage to engine core.
+    for iz, pz, pmat in ((0, 2.86, grey), (1, 3.08, bronze), (2, 3.30, grey)):
+        py_y = 13.4 + iz * .52
+        p_bridge = [(s*3.20, pz, -py_y), (s*3.85, pz+.04, -(py_y+.12)),
+                    (s*4.50, pz+.02, -(py_y+.24)), (s*5.18, pz-.04, -(py_y+.30))]
+        o_bp = _eprims.tube('Inter-hull fuel manifold', scene.collection, p_bridge, .055, pmat, 12)
+        o_bp['section'] = group
+        for fx in (3.72, 4.62):
+            drum('Manifold flange', (s*fx, py_y+.14*(fx-3.2), pz+.02), .088, .065, dark, (1,0,0), .008, 16)
+    # 4) Twin sleek cylindrical vernier / retro thruster nacelles cradled on an armored pylon spine!
+    # Replaces blocky square housings with precision cylindrical turbine pods + horizontal structural mount struts.
+    bar('Aux pylon spine', (s*4.18, 15.32, 2.42), (s*4.18, 15.32, 3.74), .14, .76, dark)
+    for vz, vr in ((2.74, .24), (3.36, .20)):
+        # Horizontal mount bridge linking fuselage cheek <-> vernier barrel <-> main engine nacelle.
+        bar('Aux mount strut', (s*3.26, 15.42, vz), (s*5.06, 15.48, vz), .18, .12, grey)
+        # Sleek stepped cylindrical vernier barrel with recessed cooling collars.
+        drum('Aux vernier barrel', (s*4.18, 15.32, vz), vr*1.16, 1.12, dark, (0,1,0), .016, 28)
+        for cy_r in (15.05, 15.35, 15.65):
+            drum('Aux cooling collar', (s*4.18, cy_r, vz), vr*1.23, .055, grey, (0,1,0), .008, 24)
+        drum('Aux thruster shroud', (s*4.18, 15.92, vz), vr*1.08, .22, grey, (0,1,0), .010, 24)
+        drum('Aux thruster bell', (s*4.18, 16.06, vz), vr*.90, .18, bronze, (0,1,0), .008, 24)
+        drum('Aux thruster throat', (s*4.18, 16.12, vz), vr*.68, .10, black, (0,1,0), .004, 20)
+        # Fine interior cross vane & concentric pilot ring inside each vernier nozzle.
+        box('Aux nozzle vane H', (s*4.18, 16.08, vz), (vr*1.32, .04, .016), grey, .003)
+        box('Aux nozzle vane V', (s*4.18, 16.08, vz), (.016, .04, vr*1.32), grey, .003)
+        drum('Aux center pin', (s*4.18, 16.08, vz), vr*.18, .08, bronze, (0,1,0), .004, 12)
+    # On the aft jamb, a recessed load lug and ramp hydraulic ram each have a mount.
     for z in (2.55,3.57):
-        box('Aft latch casting',(s*2.60,15.59,z),(.37,.23,.31),dark,.044)
-        box('Recessed keeper',(s*2.60,15.724,z),(.21,.048,.105),bronze,.018)
+        box('Aft latch casting',(s*2.42,15.54,z),(.20,.20,.26),dark,.024)
+        box('Recessed keeper',(s*2.42,15.65,z),(.12,.04,.09),bronze,.012)
     bar('Ramp jack',(s*2.46,14.43,3.63),(s*2.31,15.10,2.29),.18,.19,grey)
     bar('Ram rod',(s*2.31,15.10,2.29),(s*2.19,15.22,1.77),.091,.088,pale)
 
@@ -631,40 +926,43 @@ for x,r in [(-.17,.173),(.18,.11)]:
     drum('Sensor lens retaining ring',(x,-14.52,1.80),r*.82,.034,grey,(0,-1,0))
     drum('Survey objective',(x,-14.55,1.80),r*.68,.021,glass,(0,-1,0))
 
-# A service spine for the port half of the field bay. Two shoulder fairings
-# protect the slatted exchanger without hiding the recessed pipework.
+# High-precision 36-blade port service heat exchanger with exposed titanium coolant headers.
 group='Roof'
 for y,z in [(9.82,5.65),(11.62,5.55)]:
-    box('Heat exchanger well',(-1.57,y,z),(1.00,1.69,.14),black,.072)
-    for i in range(9):
-        blade=box('Exchanger vane',(-1.57,y-.66+i*.165,z+.096),(.81,.090,.12),grey,.026)
-        blade.rotation_euler.x=.31
+    box('Heat exchanger well',(-1.57,y,z),(1.00,1.69,.12),black,.024)
+    for i in range(18):
+        blade=box('Exchanger vane',(-1.57,y-.72+i*.084,z+.082),(.86,.024,.095),grey if i%3 else bronze,.005)
+        blade.rotation_euler.x=.34
 for s in (-1,1):
-    bar('Exchanger shoulder',(-1.57+s*.50,8.77,5.78),(-1.57+s*.50,12.54,5.55),.10,.15,ivory)
-    group='Port' if s<0 else 'Starboard'
-    for z in (3.92,4.18):
-        bar('Aft light casting',(s*2.48,15.60,z),(s*2.74,15.60,z),.10,.17,dark)
-        bar('Aft guide light',(s*2.49,15.699,z),(s*2.70,15.699,z),.034,.045,warm)
-    group='Roof'
+    bar('Exchanger shoulder',(-1.57+s*.50,8.77,5.76),(-1.57+s*.50,12.54,5.53),.09,.13,ivory)
+    e_pts = [(-1.57+s*.42, 5.76 - (py-8.8)*.058, -py) for py in (8.85, 10.65, 12.45)]
+    o_ep = _eprims.tube('Exchanger header pipe', scene.collection, e_pts, .026, grey, 10)
+    o_ep['section'] = 'Roof'
 
 
-# Outboard elevons carry the wing's trailing curve across two exposed bearings.
+# Outboard elevons carry the wing's trailing curve across three streamlined actuator canoe fairings.
 flap_axes={}
 for s,tag in [(-1,'port'),(1,'stbd')]:
     a=V((s*9.08,14.10,2.85))
     b=V((s*12.62,14.87,3.76))
     group='Port' if s<0 else 'Starboard'
-    for t in (.16,.79):
+    for t in (.15, .50, .83):
         h=a.lerp(b,t)
-        bar('Elevon hinge bracket',h+V((0,-.29,.04)),h+V((0,.07,.03)),.20,.11,grey)
-        drum('Elevon pivot pin',h+.07*V((0,1,0)),.084,.20,bronze,(b-a).normalized())
+        bar('Elevon canoe fairing',h+V((0,-.52,.04)),h+V((0,.22,-.03)),.13,.11,dark)
+        bar('Elevon hinge bracket',h+V((0,-.24,.04)),h+V((0,.07,.03)),.12,.09,grey)
+        drum('Elevon pivot pin',h+.07*V((0,1,0)),.052,.15,bronze,(b-a).normalized(),.006,16)
     a.y+=.073
     b.y+=.073
     group='flap-'+tag
     corners=[a,b,b+V((0,.34,-.065)),a+V((0,.84,-.11))]
     if s<0: corners.reverse()
-    panel('Elevon torsion box',corners,navy,.091,.024)
-    patch('Elevon upper skin',corners,.02,.98,.04,.94,ivory,.023)
+    panel('Elevon torsion box',corners,navy,.085,.020)
+    patch('Elevon upper skin',corners,.02,.98,.04,.94,ivory,.021)
+    # Recessed trim-tab break & trailing static wicks on each elevon.
+    patch('Elevon trim seam',corners,.30,.72,.68,.72,dark,.025)
+    for wf in (.25, .75):
+        wp = corners[3].lerp(corners[2], wf) if s>0 else corners[0].lerp(corners[1], wf)
+        bar('Elevon static wick', wp, wp+V((0,.28,-.02)), .012, .012, pale)
     pivot,end=(a,b) if s>0 else (b,a)
     flap_axes[tag]=[(v.x,v.z-1.68,v.y) for v in (pivot,end)]
 

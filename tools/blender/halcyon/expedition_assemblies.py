@@ -526,18 +526,43 @@ def ramp_outer_face(k):
         for x in (.32,1.50):
             k.box('metalDark',(.22,.14,.084),skin(side*x,.185,.043),rot=orient,bevel=.018)
         k.rev('metal',[(0,0),(.055,0),(.055,1.20),(0,1.20)],skin(side*.31,.17,.089),(side,0,0),32)
-    # External vertical structural stiffeners, centre lock gearbox and rubber bumper pads.
-    for x in (-.11,.11):
-        k.box('metalDark',(.075,.72,.065),skin(x,1.42,.042),rot=orient,bevel=.010)
-    for x in (-1.05,1.05):
-        k.box('rubber',(.52,.11,.085),skin(x,.095,.055),rot=orient,bevel=.014)
-    # An externally accessible release is recessed in a high-contrast rectangular bezel.
-    pos=skin(-1.39,1.64,.050)
-    k.box('metalDark',(.44,.32,.057),pos,rot=orient,bevel=.018)
-    k.box('panelGrey',(.38,.26,.024),pos+normal*.022,rot=orient,bevel=.008)
-    k.box('paintYellow',(.32,.041,.060),pos+up*.036+normal*.045,rot=orient,bevel=.010)
-    k.label('ACCESS',.044,pos-up*.068+normal*.040,(1,0,0),up,'decalLight')
-    k.label('RAMP   /   07',.082,skin(1.04,2.41,.082),(1,0,0),up,'decalLight')
+    # Split structural vertical box-beam stiffeners framing a clean recessed horizontal nameplate transom
+    # (y=1.40..2.00 stays 100% clear so HALCYON VII & registry markings read crisply without clipping!).
+    for s in (-1, 1):
+        for y0, y1 in ((.28, 1.32), (2.06, 2.66)):
+            ym, yh = (y0 + y1) * .5, y1 - y0
+            k.box('metalDark', (.13, yh, .072), skin(s*.76, ym, .036), rot=orient, bevel=.010)
+            k.box('panelGrey', (.072, yh-.08, .022), skin(s*.76, ym, .074), rot=orient, bevel=.005)
+            k.bolt(skin(s*.76, y0+.09, .086), normal, .013)
+            k.bolt(skin(s*.76, y1-.09, .086), normal, .013)
+    # Slim horizontal structural transom framing bars above and below the HALCYON VII nameplate band.
+    for hy in (1.36, 2.02):
+        k.box('metalDark', (3.34, .048, .042), skin(0, hy, .046), rot=orient, bevel=.006)
+        k.box('panelGrey', (3.18, .022, .018), skin(0, hy, .068), rot=orient, bevel=.003)
+    # Recessed industrial micro-chevron warning threshold along the bottom ramp skirt.
+    k.box('rubber', (3.72, .11, .035), skin(0, .14, .038), rot=orient, bevel=.006)
+    for ci in range(16):
+        cx_c = -1.65 + ci * .22
+        k.box('paintYellow', (.085, .068, .014), skin(cx_c, .14, .060), rot=orient, bevel=.002)
+    # Centerline lower twin structural latch beams & heavy rubber bumper pads (below the transom).
+    for x in (-.095, .095):
+        k.box('metalDark', (.058, .82, .064), skin(x, .86, .042), rot=orient, bevel=.008)
+    for x in (-1.18, 1.18):
+        k.box('rubber', (.44, .095, .082), skin(x, .085, .058), rot=orient, bevel=.012)
+    # Externally accessible airlock release + illuminated status keypad bezel (human-scale cue!).
+    pos=skin(-1.42,1.68,.050)
+    k.box('metalDark',(.46,.34,.058),pos,rot=orient,bevel=.014)
+    k.box('panelGrey',(.40,.28,.024),pos+normal*.022,rot=orient,bevel=.006)
+    k.box('paintYellow',(.22,.038,.056),pos-Vector((.06,0,0))+up*.042+normal*.045,rot=orient,bevel=.008)
+    # Illuminated status keypad & green pressurized indicator right beside the pull handle.
+    k.box('panelDark',(.12,.14,.024),pos+Vector((.11,0,0))+up*.02+normal*.036,rot=orient,bevel=.004)
+    k.box('btnGreen',(.032,.018,.010),pos+Vector((.11,0,0))+up*.068+normal*.050,rot=orient,bevel=.002)
+    for kr in range(3):
+        for kc in range(3):
+            k.box('panelGrey',(.018,.018,.008),pos+Vector((.082+kc*.028,0,0))+up*(.032-kr*.026)+normal*.050,rot=orient,bevel=.001)
+    k.label('MANUAL RELEASE',.024,pos-up*.078+normal*.040,(1,0,0),up,'decalLight')
+    k.label('BAY 01  /  18.4T',.052,skin(1.24,2.44,.088),(1,0,0),up,'decalLight')
+    k.label('PRESSURIZED',.044,skin(-1.24,2.44,.088),(1,0,0),up,'decalLight')
 
 
 def pedestal_controls(k):

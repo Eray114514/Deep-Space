@@ -212,24 +212,35 @@ def install():
             for v in (.27,.41,.55,.69):
                 wall.frame('Rack extraction slot',.31,.70,v,v+.047,.162,h.grey,.013)
         # The shoulder radiator lives between the lift fan and the exhaust duct.
+        # High-density 2x18 fine thermal blades + twin coolant header rails for 36m-class aerospace scale.
         a,b=(h.pod_ring(side,*st) for st in h.pod[5:7])
         quad=[a[0],a[1],b[1],b[0]]
         top=Skin(quad if side>0 else quad[::-1])
-        top.frame('Radiator coaming',.06,.95,.055,.947,.076,h.dark,.12)
-        top.frame('Heat exchange matrix',.092,.923,.085,.916,.098,h.black,.079)
+        top.frame('Radiator coaming',.05,.95,.05,.95,.072,h.dark,.10)
+        top.frame('Heat exchange matrix',.085,.915,.08,.92,.092,h.black,.070)
         for bank in (0,1):
-            start=.12+bank*.393
-            for j in range(10):
-                v=start+j*.035
-                # Each louvre has an underside and two planes catching opposing light.
-                top.plate('Sloped heat exchanger blade',[(.18,v),(.84,v),(.84,v+.024),(.18,v+.024)],
-                          .126,h.bronze if j%4==0 else h.grey,.037)
-                pts=[top.point(.18,v+.008,.159),top.point(.84,v+.008,.159),
-                     top.point(.84,v+.026,.124),top.point(.18,v+.026,.124)]
-                h.panel('Folded radiator lip',pts,h.grey,.016,.003)
-        for u in (.137,.886):
-            top.frame('Radiator side rail',u-.021,u+.021,.092,.91,.149,h.navy,.013)
-            for v in (.13,.48,.86):top.fastener(u,v,.168,.031)
+            start=.105+bank*.405
+            for j in range(18):
+                v=start+j*.0205
+                top.plate('Sloped heat exchanger blade',[(.17,v),(.83,v),(.83,v+.012),(.17,v+.012)],
+                          .118,h.bronze if j%5==0 else h.grey,.026)
+                pts=[top.point(.17,v+.004,.140),top.point(.83,v+.004,.140),
+                     top.point(.83,v+.014,.116),top.point(.17,v+.014,.116)]
+                h.panel('Folded radiator lip',pts,h.grey,.010,.002)
+        for u in (.132,.868):
+            top.frame('Radiator side rail',u-.020,u+.020,.088,.912,.142,h.navy,.012)
+            for v in (.12,.36,.62,.88): top.fastener(u,v,.158,.019)
+        # Central divider manifold bar between the two radiator banks.
+        top.frame('Radiator centre header',.14,.86,.485,.515,.138,h.grey,.010)
+        for fu in (.24,.50,.76): top.fastener(fu,.50,.150,.017)
+        # Fine human-scale formation strip & recessed micro-louver vent on nacelle outboard shoulder.
+        ob_quad=[a[1],a[2],b[2],b[1]]
+        ob_skin=Skin(ob_quad if side>0 else ob_quad[::-1])
+        ob_skin.frame('Nacelle bleed recess',.20,.48,.16,.84,.062,h.black,.035)
+        for lv in range(12):
+            vv=.20+lv*.052
+            ob_skin.frame('Nacelle bleed louver',.23,.45,vv,vv+.024,.074,h.grey,.006)
+        ob_skin.frame('Nacelle marker strip',.81,.85,.28,.72,.068,h.cold,.006)
         # Notched wing skins are separated at their actual rib lines. A short
         # anti-slip service path leads from the outboard fan to the inboard bay.
         ribs=[h.wing_station(row,side) for row in h.rib]
