@@ -585,10 +585,17 @@ export class Ship {
     // Turbopumps spool up quickly and decay with stored pressure.  Smoothing
     // the render state removes single-frame flame pops without delaying input
     // or feeding anything back into the flight simulation.
+    const prevPower = this.enginePower;
     const powerResponse = targetPower > this.enginePower ? 9.5 : 3.2;
     const power = THREE.MathUtils.lerp(this.enginePower, targetPower,
       1 - Math.exp(-Math.max(0, dt) * powerResponse));
     this.enginePower = power;
+    /* Short pressure ignition flare whenever the pilot punches thrust/boost upward */
+    const surgeKick = Math.max(0, (power - prevPower) * 7.5);
+    this.engineSurge = Math.min(1, Math.max(surgeKick, (this.engineSurge ?? 0) * Math.exp(-Math.max(0, dt) * 4.5)));
+    const boostNorm = THREE.MathUtils.clamp(boost + warp * 1.1, 0, 1);
+    this.engineBoostSmoothed = THREE.MathUtils.lerp(
+      this.engineBoostSmoothed ?? 0, boostNorm, 1 - Math.exp(-Math.max(0, dt) * 6.5));
     // All plume phase multipliers are integer cycles, so a 2π wrap is visually
     // seamless and keeps the GPU uniform precise during arbitrarily long runs.
     this.t = (this.t + Math.max(0, dt)) % (Math.PI * 2);
@@ -600,16 +607,22 @@ export class Ship {
     /* Two shared instanced rigs (integrated plume/throat) replace per-engine mesh
        scaling.  Their nozzle roots never move; length, pressure cells and
        camera-axis safety are evaluated analytically in the shaders. */
+    const deflectX = THREE.MathUtils.clamp(-(this.lookYaw ?? 0) * 18.0, -0.55, 0.55);
+    const deflectZ = THREE.MathUtils.clamp((this.lookPitch ?? 0) * 16.0, -0.45, 0.45);
     for (const p of this.ext.plumes) {
       if (visibilityChanged) p.visible = exhaustVisible;
       const m = p.material;
       m.uniforms.uTime.value = t;
       m.uniforms.uPower.value = power;
+      if (m.uniforms.uBoost) m.uniforms.uBoost.value = this.engineBoostSmoothed;
+      if (m.uniforms.uSurge) m.uniforms.uSurge.value = this.engineSurge;
+      if (m.uniforms.uDeflect) m.uniforms.uDeflect.value.set(deflectX, deflectZ);
     }
     for (const r of this.ext.glowRings) {
       if (visibilityChanged) r.visible = exhaustVisible;
       r.material.uniforms.uPower.value = power;
       r.material.uniforms.uTime.value = t;
+      if (r.material.uniforms.uBoost) r.material.uniforms.uBoost.value = this.engineBoostSmoothed;
     }
     if (this.mats.engineCore) this.mats.engineCore.emissiveIntensity = 0.72 + power * 0.88;
     shipEngine.uShipEnginePower.value = power;
