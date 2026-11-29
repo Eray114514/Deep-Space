@@ -29,7 +29,7 @@ const FINISH = {
   cap:         { tint: 0.0, rough: 0.0, grime: 0.15, noise: 0.10 },
   metal:       { tint: 0.10, rough: 0.14, grime: 0.14, noise: 0.14, relief: 'brushed', wear: 0.3, bare: [0.6, 0.6, 0.62], bareMetal: 1 },
   metalDark:   { tint: 0.14, rough: 0.14, grime: 0.16, noise: 0.14, relief: 'brushed', wear: 0.9, bare: [0.5, 0.5, 0.52], bareMetal: 1 },
-  heat:        { tint: 0.30, rough: 0.16, grime: 0.24, noise: 0.16, relief: 'brushed', wear: 0.4, bare: [0.5, 0.45, 0.4], bareMetal: 1, temper: 0.55 },
+  heat:        { tint: 0.30, rough: 0.16, grime: 0.24, noise: 0.16, relief: 'brushed', wear: 0.4, bare: [0.5, 0.45, 0.4], bareMetal: 1, temper: 0.12 },
   chrome:      { tint: 0.0, rough: 0.0, grime: 0.04, noise: 0.04 },
   rubber:      { tint: 0.0, rough: 0.0, grime: 0.08, noise: 0.06, relief: 'ribs' },
   // interior
@@ -58,9 +58,13 @@ const RELIEF = {
   studs:   { span: 0.05, glsl: 'shipStuds(p)' },
   quilt:   { span: 0.26, glsl: 'shipQuilt(p)' },
 };
+FINISH['ceramic-print'] = FINISH.hull;
 FINISH.bellInner = { tint: 0, rough: 0, grime: 0.1, noise: 0.12, relief: 'brushed', glow: true };
 FINISH.foliage = { tint: 0.15, rough: 0.08, grime: 0, noise: 0.05, side: THREE.DoubleSide };
 FINISH.linen = { tint: 0.05, rough: 0.04, grime: 0.06, noise: 0.08, relief: 'weave' };
+FINISH['core-basalt'] = { tint: 0, rough: 0.1, grime: 0, noise: 0.21, core: true, relief: 'leather' };
+FINISH['equipment-enamel'] = { tint: 0.06, rough: 0.07, grime: 0.035, noise: 0.07, relief: 'peel' };
+FINISH['Bamboo composite'] = { tint: 0.06, rough: 0.12, grime: 0.02, noise: 0.10, laminate: true };
 const DEFAULT_FINISH = { tint: 0.1, rough: 0.1, grime: 0.1, noise: 0.08 };
 
 /* display intensities: the file's values are tuned as Cycles light sources */
@@ -127,7 +131,7 @@ vec3 shipBump(vec3 pos, vec3 n, float h) {
 function install(material, spec, name) {
   const tile = spec.tile ? 2 / spec.tile : 0;   // uv is metres / 2
   const relief = RELIEF[spec.relief];
-  const wear = (spec.wear || 0) * (spec.interior ? 0.48 : 1);
+  const wear = (spec.wear || 0) * (spec.interior ? 0.10 : 0.52);
   const bare = spec.bare || [0.4, 0.4, 0.42];
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shipAmbient, shipEngine);
@@ -180,6 +184,32 @@ ${RELIEF_LIB}`)
       1.0 - smoothstep(0.05, 0.16, footprint));
     shipBreakup = broad * 0.6 + fine * 0.4;
     vec3 c = diffuseColor.rgb;
+    ${spec.core ? `{
+      vec3 sampleP = vShipPos * 19.;
+      float strata = sampleP.z * 3.65 + sampleP.y + shipNoise(sampleP * .86) * 3.8;
+      float grain = shipNoise(sampleP * 5.5);
+      float vein = 1. - smoothstep(.025, .15, abs(sin(strata)));
+      c *= .37 + .59 * grain + .33 * sin(strata * .49);
+      c = mix(c, vec3(.55,.47,.34), vein * (.52 + .30 * grain));
+    }` : ''}
+    ${spec.relief === 'weave' ? `{
+      // Millimetre-scale yarns merge into a mottled dyed cloth at cabin distance.
+      vec3 an = abs(vShipNrm);
+      vec2 cloth = an.y > max(an.x, an.z) ? vShipPos.xz : an.x > an.z ? vShipPos.zy : vShipPos.xy;
+      float grain = shipNoise(vec3(cloth * vec2(23.0, 96.0), 1.7));
+      float threads = sin(cloth.x * 2100.0) * cos(cloth.y * 1540.0);
+      float resolve = 1.0 - smoothstep(.0008,.0028,footprint);
+      c *= .90 + .20 * grain + .055 * threads * resolve;
+    }` : ''}
+    ${spec.laminate ? `{
+      // Long fibres run along the counter. Its cut edge exposes the laminate plies.
+      float bend = .030 * sin(vShipPos.z * 2.8) + .015 * sin(vShipPos.z * 6.5);
+      float grain = shipNoise(vec3((vShipPos.x + bend) * 72.0, vShipPos.y * 28.0, vShipPos.z * 3.0));
+      float plies = cos(vShipPos.y * 1400.0) * (1.0 - abs(normalize(vShipNrm).y));
+      c *= vec3(.72,.75,.78) + grain * vec3(.48,.40,.33);
+      c *= 1.0 + .10 * plies * (1.0 - smoothstep(.001,.005,footprint));
+      shipBreakup = grain;
+    }` : ''}
     c *= 1.0 + (tint - 0.5) * ${glsl(spec.tint)};
     c *= 1.0 - ${glsl(spec.grime)} * (0.55 * smoothstep(0.52, 0.95, streak) + 0.30 * (1.0 - broad));
     ${tile ? `{
@@ -192,9 +222,12 @@ ${RELIEF_LIB}`)
       c *= mix(0.45, 1.0, seam) * (0.78 + 0.44 * tone);
       shipBreakup = mix(shipBreakup, tone, 0.6);
     }` : ''}
-    /* chipped paint: proud edges first, broken up so it never reads as an outline */
-    shipChip = ${glsl(wear)} * smoothstep(0.22, 0.50, vShipWear
-      * (0.50 + 0.95 * mix(0.5, shipNoise(vShipPos * 85.0), fineFade) + 0.45 * broad));
+    /* chipped paint: proud edges first, multi-octave breakup so close-ups never turn blocky */
+    float chipNoise = 0.50 * shipNoise(vShipPos * 62.0)
+      + 0.32 * shipNoise(vShipPos * 165.0)
+      + 0.18 * shipNoise(vShipPos * 410.0);
+    shipChip = ${glsl(wear)} * smoothstep(0.26, 0.56, vShipWear
+      * (0.48 + 0.92 * mix(0.5, chipNoise, fineFade) + 0.42 * broad));
     c = mix(c, vec3(${bare.map(glsl).join(', ')}), shipChip);
     c *= 1.0 - shipGroove * 0.82;
     ${spec.temper ? `{
@@ -205,7 +238,7 @@ ${RELIEF_LIB}`)
     }` : ''}
     /* baked contact occlusion and exhaust staining (paint B): wing roots,
        nacelle joints, gear bays, the skin aft of every thruster */
-    c *= 1.0 - vShipPaint.b * 0.58;
+    c *= 1.0 - vShipPaint.b * 0.42;
     diffuseColor.rgb = c;
   }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
@@ -241,13 +274,13 @@ ${RELIEF_LIB}`)
     vec3 hemiUp = normalize((viewMatrix * vec4(uShipHemiUp, 0.0)).xyz);
     float hemi = dot(normal, hemiUp) * 0.5 + 0.5;
     vec3 hemiIrradiance = mix(uShipHemiGround, uShipHemiSky, hemi) * (1.0 - shipGroove * 0.7)
-      * (1.0 - vShipPaint.b * 0.75);
+      * (1.0 - vShipPaint.b * 0.46);
     reflectedLight.indirectDiffuse += hemiIrradiance * BRDF_Lambert(material.diffuseColor);
     /* metals have no diffuse term: give them the same hemisphere as a broad sheen */
     reflectedLight.indirectSpecular += hemiIrradiance * material.specularColor * 0.22;
   }`);
   };
-  material.customProgramCacheKey = () => `halcyon-surface-10|${name}|${JSON.stringify(spec)}`;
+  material.customProgramCacheKey = () => `halcyon-surface-11|${name}|${JSON.stringify(spec)}`;
   /* three's Material.clone() does not carry onBeforeCompile, and the ship's
      radiance zones clone every interior material — keep the finish on the copy */
   const baseClone = Object.getPrototypeOf(material).clone;
@@ -323,6 +356,7 @@ export function createSurfaceLibrary() {
         : new THREE.MeshStandardMaterial();
       material.name = name;
       material.color.copy(source.color);
+      material.map = source.map;
       material.roughness = source.roughness;
       material.metalness = source.metalness;
       material.side = spec.side ?? THREE.FrontSide;

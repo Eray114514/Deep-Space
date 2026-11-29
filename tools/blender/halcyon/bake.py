@@ -13,7 +13,7 @@ import numpy as np
 RANGE = 8.0
 
 
-def refine(obj, max_edge=0.28, passes=5):
+def refine(obj, max_edge=0.22, passes=4):
     """Split long edges so a flat face has enough vertices to carry lighting."""
     bm = bmesh.new()
     bm.from_mesh(obj.data)
@@ -52,7 +52,24 @@ def bake_wear(obj, gain=2.4):
     vert = np.zeros(len(me.loops), dtype=np.int64)
     me.loops.foreach_get('vertex_index', vert)
     paint = _paint(me)
-    paint[:, 3] = wear[vert]
+    # Convexity belongs to the rolled edge, not to every face meeting it.
+    # Interpolating a corner's wear across a metre-wide skin produced large
+    # peppered outlines on every otherwise smooth cover and cabinet.
+    starts = np.empty(len(me.polygons), np.int32)
+    counts = np.empty_like(starts)
+    area = np.empty(len(starts), np.float32)
+    me.polygons.foreach_get('loop_start', starts)
+    me.polygons.foreach_get('loop_total', counts)
+    me.polygons.foreach_get('area', area)
+    co = np.empty(len(me.vertices) * 3, np.float32)
+    me.vertices.foreach_get('co', co)
+    corners = co.reshape(-1,3)[vert]
+    following = np.roll(np.arange(len(vert)), -1)
+    following[starts + counts - 1] = starts
+    longest = np.maximum.reduceat(np.linalg.norm(corners[following]-corners, axis=1), starts)
+    breadth = 2 * area / np.maximum(longest, 1e-7)
+    edge_weight = np.minimum(1, .016 / np.maximum(breadth, .016)) ** 2
+    paint[:, 3] = wear[vert] * np.repeat(edge_weight, counts)
     me.color_attributes['Color'].data.foreach_set('color', paint.ravel())
     print('  wear %-21s mean %.3f' % (obj.name, float(paint[:, 3].mean())))
 

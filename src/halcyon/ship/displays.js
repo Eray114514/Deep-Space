@@ -32,9 +32,9 @@ function rng(seed) {
 
 /** plan outline of the ship, starboard half: [x, z] in metres, nose at -z */
 export const SHIP_PLAN = [
-  [0, -16.4], [0.12, -15.6], [1.0, -14.2], [2.1, -11.0], [2.3, -8.6], [4.6, -6.6], [4.6, -5.6],
-  [2.75, -5.1], [3.3, -1.0], [3.55, 0.4], [4.5, 0.5], [4.8, 1.6], [10.7, 7.9], [10.8, 9.5],
-  [10.6, 9.3], [4.8, 8.0], [4.8, 10.5], [4.5, 11.7], [2.75, 11.7], [2.45, 10.4], [2.5, 11.0], [0, 11.0],
+  [0,-18.4],[.36,-18.4],[1.63,-17],[2.62,-11.6],[3.55,-6.6],[4.34,-6.3],
+  [6.21,-2.2],[7.96,3.25],[10.1,5.9],[12.8,11.8],[13,12.5],[13,14.91],
+  [8.15,14.25],[8.09,17.45],[5.03,17.45],[4.95,14],[3.24,15.60],[0,15.60],
 ];
 
 function planPath(g, cx, cy, scale) {
@@ -126,8 +126,8 @@ function attitude(g, W, H, s = IDLE) {
   tape(cx - R * 1.25 - W * 0.13 - 14, 'SPD', s.speed < 1e4 ? s.speed : fmtSpd(s.speed), s.speed < 1e4 ? 20 : 1, 'M/S');
   tape(cx + R * 1.25 + 14, 'ALT', fmtAlt(s.alt), 1, 'KM');
   text(g, `HDG ${String(Math.round((s.heading % 360 + 360) % 360)).padStart(3, '0')}`, cx, cy + R + 24, 22, GREEN, 'center');
-  text(g, 'AP  ATT HOLD', 24, 78, 19, GREEN);
-  text(g, 'G 1.02', W - 24, 78, 19, INK, 'right');
+  text(g, s.mode === 'landed' ? 'PARK' : 'ATT REF', 24, 78, 19, GREEN);
+  text(g, s.atmosphere > .02 ? 'ATM' : 'VAC', W - 24, 78, 19, INK, 'right');
 }
 
 function radar(g, W, H, s = IDLE) {
@@ -167,70 +167,37 @@ function radar(g, W, H, s = IDLE) {
 }
 
 function nav(g, W, H, s = IDLE) {
-  frame(g, W, H, 'NAV  /  SYSTEM', ['SYS', '*ROUTE', 'WPT', 'ORB', 'FUEL', 'MENU']);
-  const sx = W * 0.26, sy = H * 0.52;
-  const glow = g.createRadialGradient(sx, sy, 0, sx, sy, 60);
-  glow.addColorStop(0, 'rgba(255,214,150,0.95)'); glow.addColorStop(0.3, 'rgba(255,180,84,0.45)'); glow.addColorStop(1, 'rgba(255,180,84,0)');
-  g.fillStyle = glow; g.beginPath(); g.arc(sx, sy, 60, 0, 7); g.fill();
-  const orbits = [[0.20, 2.0, 5], [0.34, 4.1, 8], [0.50, 0.7, 12], [0.70, 5.3, 7]];
-  const pts = [];
-  orbits.forEach(([k, a, r], i) => {
-    const rx = W * k, ry = H * k * 0.62;
-    g.strokeStyle = DIM; g.lineWidth = 1.5;
-    g.beginPath(); g.ellipse(sx, sy, rx, ry, 0, 0, 7); g.stroke();
-    const x = sx + Math.cos(a) * rx, y = sy + Math.sin(a) * ry;
-    pts.push([x, y]);
-    g.fillStyle = i === 2 ? GREEN : INK; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
-    text(g, ['I', 'II', 'III', 'IV'][i], x + r + 8, y - r - 4, 17, DIM);
-  });
-  // route: own ship -> target
-  const [ox, oy] = [pts[1][0] + 46, pts[1][1] - 30], [tx, ty] = pts[2];
-  g.strokeStyle = AMBER; g.lineWidth = 2.5; g.setLineDash([12, 8]);
-  g.beginPath(); g.moveTo(ox, oy); g.quadraticCurveTo((ox + tx) / 2, Math.min(oy, ty) - 70, tx, ty); g.stroke();
-  g.setLineDash([]);
-  g.beginPath(); g.moveTo(ox, oy - 11); g.lineTo(ox + 9, oy + 8); g.lineTo(ox - 9, oy + 8); g.closePath(); g.fillStyle = AMBER; g.fill();
-  g.strokeRect(tx - 22, ty - 22, 44, 44);
-  const lx = W * 0.72;
-  g.fillStyle = 'rgba(2,7,11,0.82)'; g.fillRect(lx - 14, 70, W - lx, H - 140);
-  text(g, 'ROUTE', lx, 92, 19, INK);
-  [['DEP', 'II  ORBIT', DIM], ['WPT 1', '0.42 AU', INK], ['*DEST', 'III  0.91 AU', AMBER], ['ETA', '00:14:32', GREEN], ['dV', '3.18 KM/S', INK], ['FUEL', '71 %', GREEN]]
-    .forEach(([k, v, col], i) => {
-      text(g, k.replace('*', ''), lx, 132 + i * 44, 17, DIM);
-      text(g, v, lx, 152 + i * 44, 21, col, 'left', 700);
-    });
+  frame(g, W, H, 'SURVEY NAVIGATION', ['POSITION', '*TRACK', 'ALT']);
+  text(g, s.body || 'DEEP SPACE', 40, H * .29, 62, '#daebec');
+  text(g, s.system || 'LOCAL FRAME', 42, H * .42, 30, DIM);
+  g.save();
+  g.beginPath(); g.rect(38,H*.53,W-76,H*.32); g.clip();
+  const heading = s.heading || 0;
+  for (let i = -7; i <= 7; i++) {
+    const tick = Math.floor(heading / 10) * 10 + i * 10;
+    const x = W / 2 + (tick - heading) * W / 120;
+    const major = tick % 30 === 0;
+    g.fillStyle = major ? INK : DIM;
+    g.fillRect(x,H*.58,2,major ? 24 : 12);
+    if (major) text(g, String((tick + 720) % 360).padStart(3,'0'),x,H*.74,27,INK,'center');
+  }
+  g.restore();
+  g.fillStyle=AMBER;
+  g.beginPath(); g.moveTo(W*.5-10,H*.53); g.lineTo(W*.5+10,H*.53); g.lineTo(W*.5,H*.57); g.fill();
 }
 
 function systems(g, W, H, s = IDLE) {
-  frame(g, W, H, 'SHIP  STATUS', ['*SYS', 'PWR', 'ECLSS', 'HULL', 'DOORS', 'MENU']);
-  const cx = W * 0.30, cy = H * 0.50 + 6, sc = (H - 150) / 28.5;
-  planPath(g, cx, cy + 2.3 * sc, sc);
-  g.fillStyle = 'rgba(111,227,255,0.10)'; g.fill();
-  g.strokeStyle = INK; g.lineWidth = 2.5; g.stroke();
-  const zone = (x, z, w, h, col, label) => {
-    const X = cx + x * sc, Y = cy + (z + 2.3) * sc;
-    g.strokeStyle = col; g.lineWidth = 2; g.strokeRect(X - w * sc / 2, Y - h * sc / 2, w * sc, h * sc);
-    g.globalAlpha = 0.18; g.fillStyle = col; g.fillRect(X - w * sc / 2, Y - h * sc / 2, w * sc, h * sc); g.globalAlpha = 1;
-    text(g, label, X, Y, 14, col, 'center');
-  };
-  zone(0, -8.0, 3.6, 4.4, GREEN, 'FLT');
-  zone(0, -3.2, 2.6, 4.2, GREEN, 'MID');
-  zone(0, 2.8, 4.2, 6.6, GREEN, 'HOLD');
-  zone(0, 7.4, 3.4, 2.2, AMBER, 'RAMP');
-  zone(-3.6, 6.0, 2.0, 9.0, GREEN, 'E1');
-  zone(3.6, 6.0, 2.0, 9.0, GREEN, 'E2');
-  const lx = W * 0.60, bw = W * 0.34;
-  const pct = (v) => `${Math.round(v * 100)} %`;
-  const reactor = Math.min(1, 0.35 + s.power * 0.4);
-  const coolant = Math.min(1, 0.30 + s.power * 0.32);
-  [['MAIN BUS', 0.92, GREEN, '28.1 V'], ['REACTOR', reactor, reactor > 0.85 ? AMBER : GREEN, pct(reactor)],
-    ['PULSE CELL', s.fuel, s.fuel < 0.25 ? AMBER : GREEN, pct(s.fuel)], ['COOLANT', coolant, coolant > 0.7 ? AMBER : GREEN, pct(coolant)],
-    ['CABIN O2', 0.98, GREEN, '20.9 %'], ['HULL', s.hull, s.hull < 0.5 ? RED : GREEN, pct(s.hull)],
-    ['SHIELD', s.shield, INK, pct(s.shield)]].forEach(([k, v, col, val], i) => {
-    const y = 96 + i * ((H - 190) / 7);
-    text(g, k, lx, y, 18, DIM);
-    text(g, val, lx + bw, y, 19, col, 'right', 700);
-    g.strokeStyle = GRID; g.lineWidth = 1; g.strokeRect(lx, y + 14, bw, 12);
-    g.fillStyle = col; g.fillRect(lx + 2, y + 16, (bw - 4) * v, 8);
+  frame(g, W, H, 'VEHICLE SYSTEMS', ['*STATUS', 'FUEL', 'GEAR']);
+  const values = [
+    ['PULSE CELL',s.fuel], ['HULL',s.hull], ['GEAR TRAVEL',s.gear || 0], ['RAMP TRAVEL',s.ramp || 0],
+  ];
+  values.forEach(([caption, raw], i) => {
+    const v = Math.max(0, Math.min(1, raw));
+    const y = H * (.24 + i*.153);
+    text(g,caption,38,y,33,'#b6cdd1');
+    text(g,`${Math.round(v * 100)}%`,W-38,y,44,INK,'right');
+    g.fillStyle = GRID; g.fillRect(40,y+26,W-82,7);
+    g.fillStyle = i===0 && v<.22 ? AMBER : INK; g.fillRect(40,y+26,(W-82)*v,7);
   });
 }
 
@@ -278,6 +245,7 @@ export function displayTexture(page, aspect = 1.5) {
   };
   draw(IDLE);
   const texture = new THREE.CanvasTexture(canvas);
+  texture.flipY = false;
   /* live pages: Ship redraws one display at a time from flight telemetry */
   texture.userData.redraw = (state) => {
     draw({ ...IDLE, ...state });

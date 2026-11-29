@@ -100,13 +100,17 @@ def tube(name, col, pts, r, mat=None, segs=10, tint=None):
     bm = bmesh.new()
     rings = []
     P = [Vector(p) for p in pts]
-    up = Vector((0, 1, 0))
+    previous = None
     for i, p in enumerate(P):
         d = (P[min(i + 1, len(P) - 1)] - P[max(i - 1, 0)]).normalized()
-        a = d.cross(up)
-        if a.length < 1e-4:
-            a = d.cross(Vector((1, 0, 0)))
-        a.normalize()
+        if previous is None:
+            ref = Vector((0, 1, 0)) if abs(d.y) < .95 else Vector((1, 0, 0))
+            a = d.cross(ref).normalized()
+        else:
+            # Transport the section through bends. Recomputing from world up
+            # twists a vertical jamb by half a turn at its second elbow.
+            a = (previous.rotation_difference(d) @ a).normalized()
+        previous = d
         b = d.cross(a)
         rings.append([bm.verts.new(G(*(p + (a * math.cos(t) + b * math.sin(t)) * r)))
                       for t in (2 * math.pi * k / segs for k in range(segs))])
@@ -150,10 +154,14 @@ def revolve(name, col, profile, origin, direction, segs=24, mat=None, tint=None,
     bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=1e-6)
     obj = _finish(name, bm, col, mat, tint=tint)
     sharp_by_angle(obj, sharp_deg)
+    axis_normal = Gv(d)
+    for face in obj.data.polygons:
+        if abs(face.normal.dot(axis_normal)) > .99998:
+            face.use_smooth = False
     return obj
 
 
-def text(name, col, body, height, place, mat=None, tint=0.5, align='CENTER', outward=None):
+def text(name, col, body, height, place, mat=None, tint=0.5, align='CENTER', outward=None, bold=0.0):
     """Flat lettering as real geometry.  place(u, v) -> game-space point, with
     u along the baseline and v up the cap height, both in metres."""
     cu = bpy.data.curves.new(name + '-font', 'FONT')
@@ -162,6 +170,8 @@ def text(name, col, body, height, place, mat=None, tint=0.5, align='CENTER', out
     cu.align_x = align
     cu.resolution_u = 6
     cu.fill_mode = 'FRONT'
+    if bold:
+        cu.offset = bold
     tmp = bpy.data.objects.new(name + '-tmp', cu)
     col.objects.link(tmp)
     bpy.context.view_layer.update()
@@ -171,6 +181,14 @@ def text(name, col, body, height, place, mat=None, tint=0.5, align='CENTER', out
     bm.from_mesh(src)
     tmp.to_mesh_clear()
     bpy.data.objects.remove(tmp)
+    # Subdivide long glyph edges before mapping onto curved surfaces so straight
+    # strokes follow the hull crown instead of dipping underneath it.
+    for _ in range(2):
+        long_edges = [e for e in bm.edges if e.calc_length() > max(0.035, height * 0.45)]
+        if not long_edges:
+            break
+        bmesh.ops.subdivide_edges(bm, edges=long_edges, cuts=1)
+        bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
     # the mapping may be left-handed; decide winding from the mapped normal
     for vtx in bm.verts:
         p = place(vtx.co.x, vtx.co.y)

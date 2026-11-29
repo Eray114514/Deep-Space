@@ -21,19 +21,20 @@ const clamp = THREE.MathUtils.clamp;
 const smoothstep = THREE.MathUtils.smoothstep;
 const damp = (a, b, l, dt) => THREE.MathUtils.lerp(a, b, 1 - Math.exp(-l * dt));
 /** seconds the sit / stand camera move takes */
-const SEAT_MOVE = 0.8;
+const SEAT_MOVE = 1.29;
 /** eye height while standing/walking, matched to WalkControls.eyeHeight (1.7 m) */
 export const SHIP_WALK_EYE_HEIGHT = 1.70;
-/** maximum cargo-ramp swing (rad); 1.23 rad brings the tip flush to flat ground */
-export const RAMP_MAX_SWING = 1.23;
+/** maximum cargo-ramp swing (rad); ground contact limits the combined rotation and extension */
+export const RAMP_MAX_SWING = 1.94;
 
 /* walkable region, inset by the player radius */
 const PR = 0.26;
 function isRampThresholdBlock(b) {
-  return b.z0 > 5.5 && Math.abs(b.x0 + b.x1) < 0.1;
+  return b.gate === true;
 }
 function walkVolumes(def) {
   return {
+    threshold: (def.dims?.rampHingeZ ?? Infinity) - 0.75,
     walk: (def.rooms || []).map((r) => ({ x0: r.x0 + PR, x1: r.x1 - PR, z0: r.z0 + PR, z1: r.z1 - PR })),
     block: (def.blocks || []).filter((b) => !isRampThresholdBlock(b))
       .map((b) => ({ x0: b.x0 - PR, x1: b.x1 + PR, z0: b.z0 - PR, z1: b.z1 + PR })),
@@ -44,7 +45,7 @@ function walkVolumes(def) {
 function walkableIn(V, x, z, allowRampExit = false, rampHalfW = 1.42, rampMaxZ = 6.0) {
   let inside = false;
   for (const r of V.walk) if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) { inside = true; break; }
-  if (!inside && allowRampExit && Math.abs(x) < rampHalfW && z > 5.2 && z < rampMaxZ) {
+  if (!inside && allowRampExit && Math.abs(x) < rampHalfW && z > V.threshold && z < rampMaxZ) {
     inside = true;
   }
   if (!inside) return false;
@@ -241,8 +242,9 @@ export class ShipView {
   rampTipAt(swingFraction = this.rampT) {
     const D = this.def.dims;
     if (!D) return { y: -1.5, z: 9.4 };
-    const dy = D.rampTopY - D.rampHingeY;
-    const dz = D.rampTopZ - D.rampHingeZ;
+    const extension = smootherstep01(clamp((swingFraction - 0.24) / 0.52, 0, 1)) * D.rampTravel;
+    const dy = D.rampTopY - D.rampHingeY + extension;
+    const dz = D.rampTopZ - D.rampHingeZ + extension * 0.145;
     const theta = clamp(swingFraction, 0, 1) * RAMP_MAX_SWING;
     const c = Math.cos(theta);
     const s = Math.sin(theta);
@@ -272,15 +274,16 @@ export class ShipView {
 
   rampFloorY(z) {
     const D = this.def.dims;
-    if (!D || z <= D.rampHingeZ) return 0;
+    if (!D) return 0;
+    if (z <= D.rampHingeZ) return clamp((D.stairBaseZ - z) / (D.stairBaseZ - D.stairTopZ), 0, 1) * D.seatY;
     const tip = this.rampTipLocal();
     const u = clamp((z - D.rampHingeZ) / Math.max(0.25, tip.z - D.rampHingeZ), 0, 1);
-    return u * tip.y;
+    return (1 - u) * D.rampHingeY + u * tip.y;
   }
 
   toggleRamp() {
     this.rampTarget = this.rampTarget > 0.5 ? 0 : 1;
-    this.ship.emit?.(this.rampTarget > 0.5 ? 'ramp-open' : 'ramp-close', [0, 1.2, 6.6]);
+    this.ship.emit?.(this.rampTarget > 0.5 ? 'ramp-open' : 'ramp-close', [0, 1.2, this.def.dims.rampHingeZ]);
     return this.rampTarget > 0.5;
   }
 
@@ -291,7 +294,8 @@ export class ShipView {
     if (this.shipwalk) return false;
     if (!landed && !this.isCockpit()) return false;
     const seatZ = this.def.dims?.seatZ ?? -7.35;
-    const x = 0.0, z = seatZ + 1.15;
+    const x = 0.0, z = seatZ + 1.46;
+    const fromChase = this.viewMode === 'chase';
     if (landed && this.ship.parkedPosUniv) {
       this.anchorPos.copy(this.ship.parkedPosUniv);
       this.anchorQuat.copy(this.ship.parkedQuat);
@@ -312,6 +316,7 @@ export class ShipView {
     this.eyeOffset = 0;
     this.pendingSurfaceExit = false;
     this.beginSeatMove(nav, this.walkPose(x, z, Math.PI, -0.05), 'walk');
+    if (fromChase) this.seatFrom = this.seatedPose();
     return true;
   }
 
@@ -328,7 +333,7 @@ export class ShipView {
       this.beginSeatMove(nav, this.seatedPose(), 'cockpit');
       return true;
     }
-    if (p.z > 3.2) {
+    if (p.z > this.def.dims.rampControlZ) {
       this.toggleRamp();
       return true;
     }
@@ -366,16 +371,16 @@ export class ShipView {
     const pitch = this.parkedOrbitPitch;
     if (Math.abs(yaw) < 1e-4 && Math.abs(pitch) < 1e-4) {
       return {
-        p: new THREE.Vector3(0, 6.5, 30),
+        p: new THREE.Vector3(0, 8.1, 39),
         q: new THREE.Quaternion(),
       };
     }
     const pivotY = 1.2, pivotZ = -1.5;
-    const dist = 31.8;
+    const dist = 40.8;
     const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
     const localP = new THREE.Vector3(
       Math.sin(yaw) * cosP * dist,
-      pivotY + 5.3 + sinP * dist * 0.72,
+      pivotY + 6.9 + sinP * dist * 0.72,
       pivotZ + Math.cos(yaw) * cosP * dist,
     );
     if (planet && this.ship.parkedPosUniv) {
@@ -424,8 +429,25 @@ export class ShipView {
     this.seatT = 0;
   }
 
+  evalSeatMove(outP, outQ) {
+    const exiting = this.seatArrived === 'walk';
+    const phase = exiting ? this.seatT : 1 - this.seatT;
+    const eye = exiting ? this.seatFrom : this.seatTo;
+    const aisle = exiting ? this.seatTo : this.seatFrom;
+    const slide = smoothstep(phase, 0, 0.49);
+    const rise = smoothstep(phase, 0.35, 0.72);
+    const step = smoothstep(phase, 0.61, 1);
+    const side = aisle.p.x > 0.12 ? 1 : -1;
+    outP.copy(eye.p);
+    outP.z += slide * 0.48;
+    outP.x += side * rise * 0.65;
+    outP.y += rise * 0.30;
+    outP.lerp(aisle.p, step);
+    outQ.slerpQuaternions(eye.q, aisle.q, smoothstep(phase, 0.38, 1));
+  }
+
   /** Boarding hands over a parked anchor and a spawn stance inside the hold. */
-  enterShipwalk(anchorPos, anchorQuat, { x = 0, z = 4.6, yaw = 0, pitch = 0 } = {}) {
+  enterShipwalk(anchorPos, anchorQuat, { x = 0, z = this.def.dims.holdEndZ - 1.6, yaw = 0, pitch = 0 } = {}) {
     this.shipwalk = true;
     this.parkedSeated = false;
     this.anchorPos.copy(anchorPos);
@@ -441,7 +463,7 @@ export class ShipView {
   }
 
   /** Continuous handoff when walking up the open cargo ramp from the surface. */
-  enterFromRamp(anchorPos, anchorQuat, { x = 0, z = 8.4, yaw = 0, pitch = 0, roll = 0, eyeOffset = 0 } = {}) {
+  enterFromRamp(anchorPos, anchorQuat, { x = 0, z = this.def.dims.rampTopZ, yaw = 0, pitch = 0, roll = 0, eyeOffset = 0 } = {}) {
     this.shipwalk = true;
     this.parkedSeated = false;
     this.anchorPos.copy(anchorPos);
@@ -508,6 +530,11 @@ export class ShipView {
     if (this.ship.ext?.rampPivot) {
       this.ship.ext.rampPivot.rotation.x = swing * RAMP_MAX_SWING;
     }
+    const extension = this.ship.ext?.rampExtension;
+    if (extension) {
+      extension.position.y = this.def.dims.rampTravel * smootherstep01(clamp((swing - 0.24) / 0.52, 0, 1));
+      extension.position.z = extension.position.y * 0.145;
+    }
     this.ship.rampT = swing;
 
     if (this.parkedCamBlend < 1) {
@@ -531,10 +558,7 @@ export class ShipView {
     /* --- the sit / stand move: input locked for its duration ------------- */
     if (this.seatT < 1) {
       this.seatT = Math.min(1, this.seatT + dt / SEAT_MOVE);
-      const e = smootherstep01(this.seatT);
-      _v.lerpVectors(this.seatFrom.p, this.seatTo.p, e);
-      _v.y += Math.sin(e * Math.PI) * 0.06;
-      _q.slerpQuaternions(this.seatFrom.q, this.seatTo.q, e);
+      this.evalSeatMove(_v, _q);
       if (this.seatT >= 1) {
         if (this.seatArrived === 'walk') {
           this.walkPos.set(this.seatTo.p.x, 0, this.seatTo.p.z);
@@ -693,15 +717,12 @@ export class ShipView {
     if (ownsCamera) {
       if (this.shipwalk) {
         if (this.seatT < 1) {
-          const e = smootherstep01(this.seatT);
-          _v.lerpVectors(this.seatFrom.p, this.seatTo.p, e);
-          _v.y += Math.sin(e * Math.PI) * 0.06;
-          _q.slerpQuaternions(this.seatFrom.q, this.seatTo.q, e);
+          this.evalSeatMove(_v, _q);
         } else {
           const p = this.walkPos;
           const bobY = Math.sin(this.bob * 2) * 0.028;
           const bobX = Math.sin(this.bob) * 0.022;
-          _v.set(p.x + bobX * 0.4, SHIP_WALK_EYE_HEIGHT + bobY, p.z);
+          _v.set(p.x + bobX * 0.4, SHIP_WALK_EYE_HEIGHT + this.rampFloorY(p.z) + bobY, p.z);
           _q.setFromEuler(_e.set(this.walkPitch, this.walkYaw, bobX * 0.35, 'YXZ'));
         }
       } else {
@@ -756,7 +777,7 @@ export class ShipView {
     const seatZ = this.def.dims?.seatZ ?? -7.35;
     const dSeat = Math.hypot(p.x, p.z - seatZ);
     if (dSeat < 1.9 && p.z < -5.5) return '[F] 坐入驾驶座';
-    if (p.z > 3.2) {
+    if (p.z > this.def.dims.rampControlZ) {
       if (this.ship.hoverMode === 'high') {
         if (this.rampTarget > 0.5) {
           return this.rampWalkable(true)
@@ -787,7 +808,7 @@ export class ShipView {
    * under the tip. Cached to avoid per-frame high-frequency terrain sampling.
    */
   groundClampedRampMax() {
-    if (this.ship.hoverMode === 'high') return 0.58;
+    if (this.ship.hoverMode === 'high') return 0.81;
     const planet = this.ship.parkedPlanet;
     const D = this.def.dims;
     if (!planet || !this.ship.parkedLocal || !this.ship.parkedLocalQuat || !D) return 1;

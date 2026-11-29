@@ -5,26 +5,37 @@
 //   node tools/ship-shots.js [view,view,...]
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
-import { launchBrowser } from './browser.js';
+import { launchBrowser, launchHardwareBrowser, resolveSystemChromePath } from './browser.js';
 
 const OUT = 'screenshots/ship';
 await mkdir(OUT, { recursive: true });
 const VIEWS = {
   // name: [yaw°, pitch°, roll°, distance, right, up]   (ship pose relative to the camera)
-  chase: [0, 14, 0, 30, 0, -3],
-  rear34: [-32, 16, 0, 27, 0, -1],
-  side: [-90, 5, 0, 30, 0, 0],
-  front34: [-150, 14, 0, 27, 0, -1],
-  front: [180, 9, 0, 26, 0, -1],
-  top: [-90, 80, 0, 34, 0, 0],
-  belly: [-140, -40, 0, 30, 0, 0],
-  canopy: [-150, 12, 0, 13, 2.5, -1.2],
-  engines: [-22, 8, 0, 13, -3, -1],
+  chase: [0, 14, 0, 42, 0, -3],
+  rear34: [-34, 22, 0, 32, 0, -1],
+  side: [-90, 5, 0, 42, 0, 0],
+  front34: [-145, 21, 0, 32, 0, -1],
+  front: [180, 9, 0, 39, 0, -1],
+  top: [-90, 80, 0, 43, 0, 0],
+  belly: [-140, -40, 0, 42, 0, 0],
+  canopy: [-150, 12, 0, 23, 2.5, -1.2],
+  engines: [-22, 8, 0, 23, -3, -1],
 };
 const wanted = (process.argv[2] || Object.keys(VIEWS).join(',')).split(',');
+// Ship-local eye and aim point, in metres. Preserve a repeatable viewing distance
+// when inspecting actual fittings rather than moving the whole ship to screen centre.
+const DETAIL_VIEWS = {
+  'foredeck-detail': { eye: [-5, 5.0, -16.4], aim: [-.5, 1.98, -13.5] },
+  'shoulder-detail': { eye: [10.1, 7.1, 15.7], aim: [6.5, 2.9, 9.2] },
+  'service-flank': { eye: [-4.72, .93, 13.22], aim: [-3.82, 1.08, 11.67] },
+  'survey-head': { eye: [-6.70, 3.68, -4.84], aim: [-3.90, 3.10, -2.84] },
+  'ramp-detail': { eye: [-2.6, 2.15, 22.0], aim: [0, 1.35, 15.47] },
+  'nose-rcs': { eye: [-5.6, 1.35, -16.8], aim: [-1.4, 1.05, -13.2] },
+  'nozzle-petals': { eye: [10.6, 2.55, 20.6], aim: [6.56, 1.25, 16.4] },
+};
 
 const { server, port } = await startServer(0);
-const browser = await launchBrowser();
+const browser = process.env.SHIP_GPU ? await launchHardwareBrowser({ executablePath: resolveSystemChromePath() }) : await launchBrowser();
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 page.on('pageerror', (e) => console.error('PAGEERROR:', String(e).split('\n')[0]));
 page.on('console', (m) => { if (m.type() === 'error') console.error('CONSOLE:', m.text().slice(0, 300)); });
@@ -32,8 +43,9 @@ await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&farf
 await page.waitForFunction('window.NMS?.booted', null, { timeout: 120000 });
 await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
 await page.evaluate(() => {
+  // Day-side grazing orbit puts the actual sun above the flight path and the limb below.
+  NMS.teleport(0, 0.13, { horizon: true, pitch: -0.27 });
   const { ship } = NMS._internals;
-  const THREE = NMS._internals.THREE || window.THREE;
   const original = ship.update.bind(ship);
   window.__shipPose = null;
   ship.update = (dt, nav, ...rest) => {
@@ -42,6 +54,14 @@ await page.evaluate(() => {
     if (!pose) return;
     const q = nav.quat;
     const Q = q.constructor, V = ship.group.position.constructor;
+    if (pose.eye) {
+      const eye = new V(...pose.eye), aim = new V(...pose.aim);
+      const localCamera = new NMS._THREE.Matrix4().lookAt(eye, aim, new V(0,1,0));
+      const orient = new Q().setFromRotationMatrix(localCamera).invert();
+      ship.group.quaternion.copy(q).multiply(orient);
+      ship.group.position.copy(eye).negate().applyQuaternion(ship.group.quaternion);
+      return;
+    }
     const rad = Math.PI / 180;
     const rel = new Q().setFromAxisAngle(new V(1, 0, 0), pose[1] * rad)
       .multiply(new Q().setFromAxisAngle(new V(0, 1, 0), pose[0] * rad))
@@ -51,8 +71,9 @@ await page.evaluate(() => {
   };
 });
 for (const name of wanted) {
-  if (!VIEWS[name]) { console.error('unknown view', name); continue; }
-  await page.evaluate((pose) => { window.__shipPose = pose; }, VIEWS[name]);
+  const view = VIEWS[name] || DETAIL_VIEWS[name];
+  if (!view) { console.error('unknown view', name); continue; }
+  await page.evaluate((pose) => { window.__shipPose = pose; }, view);
   await page.waitForTimeout(2600);
   await page.screenshot({ path: `${OUT}/${name}.png` });
   console.log('✓', name);

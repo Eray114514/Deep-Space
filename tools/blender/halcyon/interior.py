@@ -61,6 +61,12 @@ class Kit:
         if max(size) > 0.5:
             refine(o)
             prims.sharp_by_angle(o, 40)
+        # A flat sheet reflects in a single plane, even where a triangulated
+        # face shares vertices with the little fillet round its perimeter.
+        axes = [G(*(rot @ Vector(a) if rot is not None else a)) for a in ((1,0,0),(0,1,0),(0,0,1))]
+        for face in o.data.polygons:
+            if any(abs(face.normal.dot(axis)) > .99998 for axis in axes):
+                face.use_smooth = False
         self.parts.append(o)
         return o
 
@@ -86,8 +92,8 @@ class Kit:
         """stencilled lettering lying on a surface; right x up faces the reader"""
         r, u, o = Vector(right).normalized(), Vector(up).normalized(), Vector(origin)
         n = r.cross(u)
-        obj = prims.text('label', self.col, body, height, lambda a, b: o + r * a + u * b + n * 0.003,
-                         self.M[key], align=align, outward=n)
+        obj = prims.text('label', self.col, body, height, lambda a, b: o + r * a + u * b + n * 0.004,
+                         self.M[key], align=align, outward=n, bold=height * 0.026)
         self.parts.append(obj)
         return obj
 
@@ -205,7 +211,7 @@ def sewn_pad(kit, name, material, centre, width, length, loft, phase, quilt=Fals
     """Closed sewn envelope: a pinched perimeter, lofted fill and local compression."""
     x, base, z = centre
     bm = bmesh.new()
-    nx, nz = 24, 40 if quilt else 24
+    nx, nz = (48, 76) if quilt else (32, 36)
     rows = []
     for j in range(nz + 1):
         v = 2 * j / nz - 1
@@ -217,7 +223,11 @@ def sewn_pad(kit, name, material, centre, width, length, loft, phase, quilt=Fals
             pz = z + length * 0.5 * v * (1 - 0.06 * u**8)
             if quilt:
                 stitch = math.cos(math.pi * (2.5*v + 0.18*u + 0.08*math.sin(3*u + phase))) ** 12
-                height = loft * fullness * (1 - 0.65*stitch)
+                fold = math.sin(10*u + 3*v + .7*math.sin(5*v))*math.exp(-((v-.78)/.33)**2)
+                tuck = math.sin(19*v - 4*u + phase)*abs(u)**3
+                height = loft * fullness * (1 - 0.62*stitch + .28*fold + .18*tuck)
+                px += .028*math.sin(5*v+.55*u+phase)*(u*u+.16)
+                pz += .026*math.sin(5*u+phase)*(v*v+.15)
                 # The bound side falls over the mattress edge.
                 height -= 0.055 * abs(u)**6
                 pz += 0.020 * math.sin(3*u + phase) * v*v

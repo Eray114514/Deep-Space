@@ -16,16 +16,17 @@ Preview renders while modelling (Cycles, a few seconds per view):
 blender -b --factory-startup --python tools/blender/build_halcyon.py -- --preview <abs-dir> --views front34,rear34,mid,hold,pilot
 ```
 
-Back faces render magenta in previews: Cycles shades both sides, the game culls them.
-
-| file | owns |
+| File | Production geometry |
 |---|---|
-| `halcyon/design.py` | section tables and dimensions (keep `DIMS` in step with `src/halcyon/ship/ships/halcyon.js`) |
-| `halcyon/loft.py` | parametric section loft with real panel seams and per-panel ids |
-| `halcyon/exterior.py`, `exterior_detail.py` | hull, wings, nacelles, engines; gear, RCS, antennas, lettering |
-| `halcyon/cockpit.py`, `interior.py` | flight deck; mid-deck, cargo hold, bulkheads, labels |
-| `halcyon/bake.py`, `probe.py` | per-vertex irradiance / occlusion / wear; zone reflection panoramas |
-| `halcyon/export.py`, `pack-ship.mjs` | node contract and GLB packing |
+| `halcyon/expedition.py` | Pressure hull, engine shoulders, lifting surfaces, gear, telescopic ramp and split decks |
+| `halcyon/expedition_skin.py` | Surface-conforming service covers, glazed retainers, radiator, optical head and wing markings |
+| `halcyon/expedition_fitout.py` | Flight pedestal, hinged instrument, cockpit controls, workbenches and berth |
+| `halcyon/expedition_trim.py` | Cabin liners, atlas plates, automatic pressure door and hinged sample lockers |
+| `halcyon/expedition_assemblies.py` | Instrument bearings, windshield sill, berth drape, core scanner and ramp pressings |
+| `halcyon/cockpit.py`, `interior.py` | Shared fitting primitives, display quads and pilot seat |
+| `halcyon/bake.py`, `probe.py` | Per-vertex irradiance, occlusion, wear and reflection panoramas |
+| `halcyon/export.py`, `pack-ship.mjs` | Moving nodes, display anchors and meshopt packing |
 
-Everything is authored in game coordinates (−Z forward, +Y up, y = 0 the deck) and converted by `common.G`.
-Vertex colour: R per-panel tint, G seam groove, B baked occlusion, A baked edge wear.
+Hull stations use longitudinal Y and height Z above the parked datum. Fit-out uses game metres, +Y up and −Z forward, with the main deck at zero. The build converts geometry before joining it. Keep the walking and animation dimensions in `src/halcyon/ship/ships/halcyon.js` in step with the authored sections.
+
+The baked GLB embeds `survey-plates.png`, `equipment-plates.png` and `hull-markings.png`. To regenerate the original print artwork, run `python tools/blender/halcyon/survey_atlas.py` with Pillow and the Windows Consolas fonts.

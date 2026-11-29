@@ -1199,3 +1199,14 @@ body.walking #app, body.walking #app * { cursor: none !important; }
 @media (prefers-reduced-motion: reduce) {
   .fold-readout, .fold-traces, .fold-wave { animation: none; }
 }
+
+/* The pilot reads the panel at arm's length. Keep the sightline open, and
+   recall the power panel at full brightness while the pilot is routing power. */
+.flight-director-pip { display: none; }
+.on-flight-deck #ship-hud-svg > :not(.flight-director-pip),
+.on-flight-deck .ship-hud-label,
+.on-flight-deck #ship-hud-altitude,
+.on-flight-deck #ship-hud-context { display: none; }
+.on-flight-deck .flight-director-pip { display: block; filter: drop-shadow(0 1px 2px #091016); }
+.on-flight-deck #ship-hud-integrity { scale: .66; transform-origin: bottom right; }
+.on-flight-deck #ship-hud-power { scale: .66; transform-origin: bottom left; }

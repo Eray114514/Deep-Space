@@ -113,13 +113,10 @@ export function plumeMaterial() {
           * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
         vec3 basisZ = (modelMatrix * instance
           * vec4(0.0, 0.0, 1.0, 0.0)).xyz;
-        float engineRadius = max(length(basisX), 0.0001);
-        basisX /= engineRadius;
-        basisY = normalize(basisY);
-        basisZ = normalize(basisZ);
         vec3 cameraDelta = cameraPosition - rootWorld;
         vCameraLocal = vec3(dot(cameraDelta, basisX),
-          dot(cameraDelta, basisY), dot(cameraDelta, basisZ)) / engineRadius;
+          dot(cameraDelta, basisY), dot(cameraDelta, basisZ))
+          / max(vec3(dot(basisX, basisX), dot(basisY, basisY), dot(basisZ, basisZ)), vec3(1e-8));
         vLocalSurface = localPosition;
         vLengthScale = lengthScale;
         vec4 wp = modelMatrix * instance * vec4(localPosition, 1.0);

@@ -5,24 +5,24 @@
 // Coordinates:
 //   - Planet-local space: origin at planet center, rotates with frameOrientation.
 //   - Ship-local space: y = 0 is cabin deck, -Z = nose, +Z = aft, +Y = dorsal.
-//   - Physical landing gear pads (tools/blender/halcyon/exterior_detail.py):
-//     nose (0, -1.60, -9.30), stbd (+2.45, -1.60, +3.60), port (-2.45, -1.60, +3.60).
+//   - Physical landing gear pads (tools/blender/halcyon/expedition.py):
+//     a forked nose skid and independent port/starboard main oleos.
 
 import * as THREE from 'three';
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 
-export const GEAR_GROUND_Y = -1.60;
+export const GEAR_GROUND_Y = -1.54;
 export const MAX_LANDING_SLOPE_DEG = 15.5;
 const MAX_LANDING_SLOPE_RAD = (MAX_LANDING_SLOPE_DEG * Math.PI) / 180;
 
 // Exact (x, z) positions of the 3 landing gear footpads in ship-local space,
 // matching the ['gear-nose', 'gear-main-stbd', 'gear-main-port'] array order.
 export const GEAR_PADS = Object.freeze([
-  Object.freeze([0.0, -9.30]),
-  Object.freeze([2.45, 3.60]),
-  Object.freeze([-2.45, 3.60]),
+  Object.freeze([0.0, -7.60]),
+  Object.freeze([6.15, 9.70]),
+  Object.freeze([-6.15, 9.70]),
 ]);
 
 // Hull underbody, chine, nose sensor, nacelle and wingtip clearance checkpoints:
@@ -30,24 +30,12 @@ export const GEAR_PADS = Object.freeze([
 // everywhere) prevents elevated wingtips from falsely lifting the landing gear
 // off sloped ground while still preventing any part of the hull from clipping.
 const HULL_CLEARANCE_POINTS = Object.freeze([
-  [0.0, -0.98, -6.5],
-  [0.0, -1.03, -2.0],
-  [0.0, -1.03, 1.5],
-  [2.5, -0.92, -1.5],
-  [-2.5, -0.92, -1.5],
-  [3.2, -0.88, 2.8],
-  [-3.2, -0.88, 2.8],
-  [0.0, -0.58, 5.4],
-  [0.0, -1.18, -12.6], // ventral sensor ball
-  [0.0, -0.26, -15.3], // nose cone
-  [3.6, -0.48, 6.2],   // stbd nacelle belly
-  [-3.6, -0.48, 6.2],  // port nacelle belly
-  [3.6, -0.22, 10.9],  // stbd nozzle lip
-  [-3.6, -0.22, 10.9], // port nozzle lip
-  [7.2, 0.12, 6.5],    // mid wing
-  [-7.2, 0.12, 6.5],
-  [10.6, 0.24, 8.6],   // wingtip rail
-  [-10.6, 0.24, 8.6],
+  [0, 1.07, -18.35], [0, 0.2, -11.6], [0, -0.30, -3.8],
+  [0, -0.32, 5], [0, -0.2, 15.3],
+  ...[-1, 1].flatMap(s => [
+    [s * 5.3, 0.13, -2.2],
+    [s * 6.8, 0.14, 11], [s * 6.56, 0.43, 17.45], [s * 13, 2.2, 13.2],
+  ]),
 ]);
 
 const _v1 = new THREE.Vector3();
@@ -110,7 +98,7 @@ export function evaluateTripodPad(planet, candDir, fwdHint, {
   horizonQuat,
   allowSubmerged = false,
   maxSlopeRad = MAX_LANDING_SLOPE_RAD,
-  rampExitZ = 9.45,
+  rampExitZ = 19.6,
 }) {
   const centerH = planet.height(candDir, planet.fullMaxFreq);
   if (!allowSubmerged && planet.hasLiquid && centerH < planet.seaLevel + 0.8) {
@@ -159,9 +147,9 @@ export function evaluateTripodPad(planet, candDir, fwdHint, {
   _m1.makeBasis(_planeRight, _planeUp, _planeBack);
   const parkedLocalQuat = new THREE.Quaternion().setFromRotationMatrix(_m1);
 
-  // Place ship origin so main-gear midpoint (0, GEAR_GROUND_Y, 3.60) sits right on _mainMid.
+  // Place ship origin so main-gear midpoint (0, GEAR_GROUND_Y, GEAR_PADS[1][1]) sits right on _mainMid.
   const padLocal = _mainMid.clone().sub(
-    _v1.set(0, GEAR_GROUND_Y, 3.60).applyQuaternion(parkedLocalQuat),
+    _v1.set(0, GEAR_GROUND_Y, GEAR_PADS[1][1]).applyQuaternion(parkedLocalQuat),
   );
 
   // 3. Check hull belly, nose, nacelles & wingtips against actual terrain.
@@ -401,6 +389,9 @@ export function createLandingSequence({
   const camStartShipQuat = invShipStart.clone().multiply(camStartLocalQuat).normalize();
 
   const upLocal = landing.padLocal.clone().normalize();
+  const strutAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(landing.parkedLocalQuat);
+  const restingOffsets = landing.gearOffsets || [0, 0, 0];
+  ship.gearOffsets = [...restingOffsets];
   const deltaStart = shipStartLocal.clone().sub(landing.padLocal);
   const startVert = deltaStart.dot(upLocal);
   const horizStart = deltaStart.clone().addScaledVector(upLocal, -startVert);
@@ -414,7 +405,7 @@ export function createLandingSequence({
 
   const eyeLocalP = new THREE.Vector3(0, D.eyeY, D.eyeZ);
   const eyeLocalQ = new THREE.Quaternion();
-  const heroShipOffset = new THREE.Vector3(side * 18.2, 4.3, 11.6);
+  const heroShipOffset = new THREE.Vector3(side * 24.8, 7.4, 16.5);
 
   const shipLocal = new THREE.Vector3();
   const shipWorld = new THREE.Vector3();
@@ -453,10 +444,12 @@ export function createLandingSequence({
 
     // Continuous terrain-contour clearance guard across approach: prevent the
     // belly or unfolding gear from clipping any intermediate hillock or slope.
+    let checkShoes = false;
     if (!allowSubmerged && k <= touchdownK) {
       const curR = shipLocal.length();
       _v2.copy(shipLocal).multiplyScalar(1 / Math.max(curR, 1));
       const localGroundR = planet.surfaceRadius(_v2);
+      checkShoes = curR - localGroundR < 6;
       const approachMargin = 0.45 * (1 - smootherstep01((u - 0.52) / 0.48));
       const minClearR = localGroundR - GEAR_GROUND_Y + approachMargin;
       if (curR < minClearR) {
@@ -466,8 +459,13 @@ export function createLandingSequence({
 
     if (k > touchdownK) {
       const settle = (k - touchdownK) / Math.max(1e-4, 1 - touchdownK);
-      const comp = -0.055 * Math.sin(Math.PI * Math.min(1, settle * 1.45)) * Math.exp(-2.6 * settle);
-      shipLocal.addScaledVector(upLocal, comp);
+      const compression = 0.055 * Math.sin(Math.PI * Math.min(1, settle * 1.45)) * Math.exp(-2.6 * settle);
+      // The oleos shorten under load. The pressure hull settles along their
+      // common axis while the three shoes remain planted on their own contours.
+      shipLocal.addScaledVector(strutAxis, -compression);
+      for (let i = 0; i < restingOffsets.length; i++) {
+        ship.gearOffsets[i] = restingOffsets[i] + compression;
+      }
     }
 
     const uRot = smootherstep01(Math.min(1, u * 1.06));
@@ -476,6 +474,20 @@ export function createLandingSequence({
     shipLocalQuat.copy(shipStartLocalQuat).slerp(landing.parkedLocalQuat, uRot);
     if (Math.abs(flarePitch) > 1e-5) {
       shipLocalQuat.multiply(_q1.setFromAxisAngle(X_AXIS, flarePitch)).normalize();
+    }
+
+    if (checkShoes) {
+      // While the hull levels, the outboard shoe sweeps a different contour
+      // from the belly. Probe each deployed footprint at its current attitude.
+      let lift = 0;
+      for (const [i, [x, z]] of GEAR_PADS.entries()) {
+        const y = GEAR_GROUND_Y + (landing.gearOffsets?.[i] ?? 0);
+        _v1.set(x, y, z).applyQuaternion(shipLocalQuat).add(shipLocal);
+        const r = _v1.length();
+        const ground = planet.surfaceRadius(_v1.multiplyScalar(1 / r));
+        lift = Math.max(lift, ground - r);
+      }
+      shipLocal.addScaledVector(upLocal, lift);
     }
 
     planet.localPositionToWorld(shipLocal, shipWorld);
@@ -545,11 +557,12 @@ export function createLandingSequence({
         glideFromQ.copy(_q1).multiply(_q2).normalize();
       }
       const rawG = (k - touchdownK) / Math.max(1e-4, 1 - touchdownK);
-      const g = smootherstep01(rawG);
+      const cross = smootherstep01(rawG / 0.79);
+      const descend = smootherstep01((rawG - 0.55) / 0.45);
       _v1.set(
-        glideFromP.x * Math.pow(1 - g, 1.45),
-        lerp(glideFromP.y, eyeLocalP.y, g) + Math.sin(Math.PI * g) * 1.12,
-        lerp(glideFromP.z, eyeLocalP.z, g),
+        glideFromP.x * (1 - cross),
+        lerp(glideFromP.y, eyeLocalP.y, descend) + Math.sin(Math.PI * cross) * 1.12,
+        lerp(glideFromP.z, eyeLocalP.z, cross),
       );
       _q2.copy(glideFromQ).slerp(eyeLocalQ, smootherstep01(Math.pow(rawG, 0.92)));
 
@@ -634,7 +647,7 @@ export function createHoverEntrySequence({
   const camLocalQuat = new THREE.Quaternion();
 
   const duration = wasCockpit ? 0.55 : 1.25;
-  // Clear HALCYON's 6.6 m dorsal fin, then reach the overhead pane above
+  // Clear HALCYON's dorsal fin, then reach the overhead pane above
   // the pilot before dropping to eye height. A straight push cuts through
   // the fin and enters the hull behind the cockpit liner.
   const flyoverY = Math.max(camStartShipOffset.y, 8.1);
@@ -765,7 +778,7 @@ export function findRecallSite(planet, playerPosLocal, playerLookFwd, {
   // Place the open ramp tip (swing = 0.88) ~6.4 m from the player at +0.18 m
   // above the slope, picking the azimuth where terrain falls away under the nose.
   const extractSwing = 0.88;
-  const tipLocal = rampTipAt ? rampTipAt(extractSwing) : { y: -1.42, z: 9.48 };
+  const tipLocal = rampTipAt ? rampTipAt(extractSwing) : { y: -1.54, z: 19.59 };
   let bestHover = null;
   let bestHoverScore = -Infinity;
 

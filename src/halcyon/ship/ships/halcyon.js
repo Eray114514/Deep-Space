@@ -1,76 +1,38 @@
-/* ==================================================================== *
- *  "HALCYON VII"  —  long range exploration corvette
- *  --------------------------------------------------------------------
- *  Convention:  −Z = forward,  +Y = up,  y = 0 is the interior deck.
- *  Overall: 27.9 m long · 21.6 m span · 4.0 m tall (hull) / 6.6 m w/ fin
- *
- *  The vessel itself is authored in Blender (tools/blender/halcyon/) and
- *  shipped as assets/halcyon/halcyon.glb.  This file is the part of the
- *  design the GAME needs as numbers: where the pilot's eye is, where a
- *  person can stand, where the ramp hinges.  Keep it in step with
- *  tools/blender/halcyon/design.py (DIMS) and interior.py / cockpit.py.
- * ==================================================================== */
-
-const DIMS = {
-  noseZ: -15.6,
-  tailZ: 11.3,
-  /* canopy glazing band, in Z */
-  canopyFront: -10.4,
-  canopyRear: -5.4,
-  /* cargo ramp */
-  rampHingeZ: 6.2,
-  rampHingeY: -0.16,
-  rampTopZ: 8.66,
-  rampTopY: 2.3,
-  rampHalfW: 1.78,
-  /* interior */
-  deckY: 0,
-  cockpitFrontZ: -10.3,
-  bulkheadZ: -5.4,
-  holdStartZ: -0.6,
-  holdEndZ: 6.2,
-  /* pilot */
-  seatZ: -7.35,
-  seatY: 0.0,
-  eyeY: 1.50,
-  eyeZ: -7.70,
-  /* nacelles */
-  nacX: 3.6,
+// Expedition layout in metres, cabin deck at y=0 and bow toward -Z.
+// Authoring counterparts: expedition.py and expedition_fitout.py.
+const dims = {
+  noseZ: -18.4, tailZ: 17.45, canopyFront: -11.6, canopyRear: -6.6,
+  rampHingeZ: 15.15, rampHingeY: -0.06, rampTopZ: 15.58, rampTopY: 2.91,
+  rampHalfW: 2.09, rampTravel: 1.66, rampControlZ: 12.4,
+  deckY: 0, cockpitFrontZ: -10.4, bulkheadZ: -4.85, holdStartZ: 5.4, holdEndZ: 15.15,
+  stairBaseZ: -3.34, stairTopZ: -4.96,
+  seatZ: -7.10, seatY: 1.04, eyeY: 2.54, eyeZ: -7.42, nacX: 6.56,
 };
 
-/** walkable volumes (axis aligned, ship local). y is floor height.
- *  ship-view.js insets every room by the walker's radius (0.26 m) on all four
- *  sides, so two rooms only connect if they OVERLAP by more than 0.52 m along
- *  the way through — a doorway is a room that reaches well into both of its
- *  neighbours, not a slab the thickness of the bulkhead. */
-const ROOMS = [
-  /* the aisle between the side consoles, then the open deck behind the seat */
-  { name: 'cockpit-aisle', x0: -0.50, x1: 0.50, z0: -8.45, z1: -5.50 },
-  { name: 'cockpit-aft', x0: -1.28, x1: 1.28, z0: -6.52, z1: -5.52 },
-  { name: 'door', x0: -0.72, x1: 0.72, z0: -6.40, z1: -4.50 },
-  { name: 'corridor', x0: -1.24, x1: 1.24, z0: -5.36, z1: -1.00 },
-  { name: 'throat', x0: -0.94, x1: 0.94, z0: -2.00, z1: 0.40 },
-  { name: 'hold', x0: -2.08, x1: 2.08, z0: -0.60, z1: 6.05 },
+const rooms = [
+  { name: 'flight-deck', x0: -2.04, x1: 2.04, z0: -9.95, z1: -4.57 },
+  { name: 'steps', x0: -0.79, x1: 0.79, z0: -5.45, z1: -2.85 },
+  { name: 'hab', x0: -3.25, x1: 3.25, z0: -3.45, z1: 5.34 },
+  { name: 'pressure-door', x0: -0.93, x1: 0.93, z0: 4.52, z1: 6.24 },
+  { name: 'field-bay', x0: -2.70, x1: 2.70, z0: 5.50, z1: 15.48 },
 ];
 
-/** solid furniture footprints, ship local — see ShipDef.blocks */
-const BLOCKS = [
-  { x0: -0.36, x1: 0.36, z0: -8.10, z1: -7.22 },   // pilot seat
-  { x0: -2.05, x1: -0.82, z0: -0.42, z1: 0.90 },   // port crate stack
-  { x0: -2.02, x1: -0.90, z0: 1.02, z1: 2.22 },    // port crate
-  { x0: 0.78, x1: 2.05, z0: -0.36, z1: 1.04 },     // starboard crate
-  { x0: 0.98, x1: 2.05, z0: 1.26, z1: 2.24 },      // starboard crate
-  { x0: -2.10, x1: -1.48, z0: 3.20, z1: 4.95 },    // pressure tanks
-  { x0: 1.34, x1: 2.12, z0: 3.42, z1: 5.18 },      // workbench
-  { x0: -1.35, x1: 1.35, z0: 5.75, z1: 6.60 },     // ramp threshold / field
+const blocks = [
+  { x0: -0.36, x1: 0.36, z0: -7.42, z1: -6.23 },
+  { x0: -1.25, x1: -0.64, z0: -8.75, z1: -7.08 },
+  { x0: 0.64, x1: 1.25, z0: -8.75, z1: -7.08 },
+  { x0: -3.30, x1: -0.80, z0: -2.00, z1: -1.84 },
+  { x0: -3.31, x1: -1.69, z0: 1.56, z1: 1.72 },
+  { x0: -3.05, x1: -1.85, z0: -1.40, z1: 0.80 },
+  { x0: 1.10, x1: 3.02, z0: -0.88, z1: 1.47 },
+  { x0: 2.10, x1: 3.14, z0: 2.27, z1: 4.35 },
+  { x0: -2.84, x1: -1.42, z0: 4.82, z1: 5.34 },
+  ...[-1, 1].map(s => ({ x0: s * 2.03 - 0.53, x1: s * 2.03 + 0.53, z0: 6.06, z1: 8.54 })),
+  ...[-1, 1].map(s => ({ x0: s * 2.07 - 0.45, x1: s * 2.07 + 0.45, z0: 9.40, z1: 11.24 })),
+  { gate: true, x0: -2.65, x1: 2.65, z0: 15.01, z1: 15.69 },
 ];
 
 export const HALCYON = {
-  id: 'halcyon',
-  name: 'HALCYON VII',
-  klass: 'EXPLORATION CORVETTE',
-  reg: 'REG HX-2291',
-  dims: DIMS,
-  rooms: ROOMS,
-  blocks: BLOCKS,
+  id: 'halcyon', name: 'HALCYON VII', klass: 'EXPEDITION SURVEYOR',
+  reg: 'REG HX-2291', dims, rooms, blocks,
 };

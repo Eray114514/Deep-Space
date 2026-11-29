@@ -6,7 +6,7 @@
 // flight model, ship view, ramp, engine FX and radiance zones are untouched:
 //
 //   ext.group / ext.rampPivot / ext.plumes / ext.glowRings / ext.strobes / ext.gear
-//   int.group / int.barrier / int.lights / int.cockpit { group, holo, glass, screens }
+//   int.group / int.barrier / int.lights / int.cockpit { group, seat, cassette, glass, screens }
 //
 // Node contract with the exporter is documented in tools/blender/halcyon/export.py.
 import * as THREE from 'three';
@@ -15,12 +15,11 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { displayTexture } from './displays.js';
 import { getSharedPmremGenerator } from '../../shared-pmrem.js';
-import { makeCanopyGlass, bindGlass } from './cockpit/glass.js';
-import { buildInstruments } from './cockpit/holo.js';
+import { makeCanopyGlass, bindGlass, reflectDisplay } from './cockpit/glass.js';
 import {
   barrierMaterial, haloMaterial, nozzleGlowGeometry, plumeGeometry, plumeMaterial,
 } from './fx.js';
-import { createSurfaceLibrary } from './surfaces.js';
+import { createSurfaceLibrary, shipAmbient } from './surfaces.js';
 
 export const SHIP_MODEL_URL = '/assets/halcyon/halcyon.glb';
 
@@ -44,44 +43,24 @@ export async function loadShipProbes(renderer, base = '/assets/halcyon/') {
     const equirect = await hdr.loadAsync(`${base}probe-${zone}.hdr`);
     equirect.mapping = THREE.EquirectangularReflectionMapping;
     const target = pmrem.fromEquirectangular(equirect);
-    equirect.dispose();
+    equirect.wrapS = THREE.RepeatWrapping;
     target.texture.name = `halcyon-${zone}-probe`;
-    return target.texture;
+    return { filtered: target.texture, panorama: equirect };
   };
   const [cockpit, cabin] = await Promise.all([load('cockpit'), load('cabin')]);
-  return { cockpit, cabin };
+  return { cockpit: cockpit.filtered, cabin: cabin.filtered, cockpitPanorama: cockpit.panorama, cabinPanorama: cabin.panorama };
 }
-
-/* the bell lip sits this many radii aft of the engine node (see build_engine) */
-const BELL_LIP = 0.625;
-/* and the throat this many radii FORWARD of it */
-const BELL_THROAT = -0.775;
 
 /* Cabin fixtures.  Positions follow the lamps modelled in Blender, so the
    dynamic highlights land where the emissive strips are. */
 const CABIN_LIGHTS = [
-  [0, 1.95, -8.1, 0xffd9b0, 2.6, 4.2],
-  [0, 1.15, -9.05, 0x8fd0ff, 1.5, 3.0],
+  [0, 3.12, -7.6, 0xffd9b0, 2.6, 4.2],
+  [0, 2.52, -8.85, 0x8fd0ff, 1.5, 3.0],
   [0, 2.02, -4.1, 0xffdcb4, 5.2, 6.0],
   [0, 2.02, -2.3, 0xffdcb4, 5.2, 6.0],
-  [0, 2.32, 1.0, 0xdfeaff, 6.0, 7.0],
-  [0, 2.32, 3.8, 0xdfeaff, 6.0, 7.0],
+  [0, 2.7, 8.7, 0xdfeaff, 6.0, 7.0],
+  [0, 2.7, 13.3, 0xdfeaff, 6.0, 7.0],
   [0, 1.3, 6.7, 0x66aaff, 6.0, 5.0],
-];
-
-const lamp = (a, b, hexColor, gain, sig) => ({
-  a: new THREE.Vector3(...a),
-  b: new THREE.Vector3(...b),
-  c: new THREE.Color(hexColor).convertSRGBToLinear().multiplyScalar(gain),
-  sig,
-});
-
-/* what the canopy glass reflects: the panel flood strip, the overhead spots
-   and the three main displays */
-const CANOPY_LAMPS = [
-  lamp([-0.75, 1.03, -9.27], [0.75, 1.03, -9.27], 0xfff0da, 0.16, 0.20),
-  lamp([-0.30, 2.0, -8.14], [0.30, 2.0, -8.14], 0xffd7b0, 0.9, 0.07),
-  lamp([-0.8, 0.83, -9.17], [0.8, 0.83, -9.17], 0x7fd8ff, 0.22, 0.16),
 ];
 
 /* Baked cabin light arrives as sqrt(E / 8) in 8 bits (tools/blender/halcyon/bake.py). */
@@ -116,7 +95,7 @@ function preparePaint(geometry) {
   }
 }
 
-export function assembleShip(gltf, def) {
+export function assembleShip(gltf, def, probes = null) {
   const surface = createSurfaceLibrary();
   const root = gltf.scene;
   const take = (name) => {
@@ -129,10 +108,7 @@ export function assembleShip(gltf, def) {
   const glassPanes = [];
   let glass = null;
   let bakedLight = false;
-  const glassMaterial = makeCanopyGlass(CANOPY_LAMPS, {
-    spanU: 2.6, spanV: 2.0, rim: 0.30, envGain: 0.92,
-    lamp: 1.15, cover: 0.23, coverLum: 0.76, sheen: 1.12,
-  });
+  const glassMaterial = makeCanopyGlass(probes);
   /* the head-up combiner: a faint cyan-coated plate */
   const hudGlass = new THREE.MeshBasicMaterial({
     name: 'hud-glass', color: 0x6fd8f0, transparent: true, opacity: 0.085,
@@ -170,10 +146,25 @@ export function assembleShip(gltf, def) {
      cockpit shader on its inner face only, and a tinted coat on the outer. */
   glassMaterial.side = THREE.BackSide;
   const glassCoat = new THREE.MeshPhysicalMaterial({
-    name: 'glass-coat', color: 0x06090d, metalness: 0.0, roughness: 0.05,
+    name: 'glass-coat', color: 0x183238, metalness: 0.12, roughness: 0.115,
     transparent: true, opacity: 0.80, depthWrite: false, side: THREE.FrontSide,
     envMapIntensity: 1.6, clearcoat: 1, clearcoatRoughness: 0.03,
   });
+  glassCoat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, shipAmbient);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform vec3 uShipHemiUp;
+        uniform vec3 uShipHemiSky;
+        uniform vec3 uShipHemiGround;`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        vec3 hemiUp = normalize((viewMatrix * vec4(uShipHemiUp, 0.0)).xyz);
+        vec3 reflection = reflect(-normalize(vViewPosition), normal);
+        float skyWeight = smoothstep(-0.25, 0.35, dot(reflection, hemiUp));
+        float fresnel = 0.055 + 0.945 * pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 5.0);
+        reflectedLight.indirectSpecular += mix(uShipHemiGround, uShipHemiSky, skyWeight) * fresnel;
+      `);
+  };
   for (const pane of glassPanes) {
     const coat = new THREE.Mesh(pane.geometry, glassCoat);
     coat.name = 'canopy-coat';
@@ -187,6 +178,10 @@ export function assembleShip(gltf, def) {
   extGroup.add(take('exterior'));
   const rampPivot = take('ramp');
   extGroup.add(rampPivot);
+  const rampExtension = take('ramp-extension');
+  rampPivot.attach(rampExtension);
+  const rotors = ['port', 'stbd'].map(side => take(`rotor-${side}`));
+  extGroup.add(...rotors);
   /* moving parts are named nodes re-origined on their pivots in Blender
      (tools/blender/halcyon/export.py); a missing one simply does not move */
   const optional = (name) => root.getObjectByName(name) || null;
@@ -239,7 +234,7 @@ export function assembleShip(gltf, def) {
     engines.push({ x: node.position.x, y: node.position.y, z: node.position.z, r: node.scale.x });
   }
   const plumeRoot = (engine) => new THREE.Vector3(
-    engine.x, engine.y, engine.z + engine.r * (BELL_LIP - 0.30));
+    engine.x, engine.y, engine.z + engine.r * 0.325);
   const plumeRotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
   const instanceMatrix = new THREE.Matrix4();
   const instanceScale = new THREE.Vector3();
@@ -250,9 +245,13 @@ export function assembleShip(gltf, def) {
     mesh.frustumCulled = false;
     engines.forEach((engine, index) => {
       const origin = inThroat
-        ? new THREE.Vector3(engine.x, engine.y, engine.z + engine.r * (BELL_THROAT + 0.30))
+        ? new THREE.Vector3(engine.x, engine.y, engine.z - engine.r * 0.18)
         : plumeRoot(engine);
-      instanceScale.setScalar(inThroat ? engine.r * 0.52 : engine.r);
+      // The octagonal slot is wider than it is high. The dish is built in
+      // XY, while the downstream axis of the jet mesh is local Y.
+      if (inThroat) instanceScale.set(1.36, 0.66, 0.47);
+      else instanceScale.set(1.42, 1, 0.76);
+      instanceScale.multiplyScalar(engine.r);
       instanceMatrix.compose(origin, inThroat ? new THREE.Quaternion() : plumeRotation, instanceScale);
       mesh.setMatrixAt(index, instanceMatrix);
     });
@@ -342,7 +341,11 @@ export function assembleShip(gltf, def) {
   cockpitGroup.name = 'cockpit';
   cockpitGroup.add(take('cockpit'));
   const stick = optional('stick'), throttle = optional('throttle');
-  if (stick) cockpitGroup.add(stick);
+  const seat = take('pilot-seat');
+  const cassette = take('flight-cassette');
+  cockpitGroup.add(seat, cassette);
+  seat.userData.drivingZ = seat.position.z;
+  if (stick) seat.attach(stick);
   if (throttle) cockpitGroup.add(throttle);
   // Sealed cabin bulkheads, bunks, lockers and fans sit completely inside the
   // exterior hull (cabin lighting is baked per-vertex + frozen spot shadow maps);
@@ -376,6 +379,7 @@ export function assembleShip(gltf, def) {
     child.traverse((object) => {
       if (!object.isMesh) return;
       object.material = page;
+      if (match[2] === 'attitude') reflectDisplay(glassMaterial, object);
       object.castShadow = false;
       object.receiveShadow = false;
     });
@@ -384,10 +388,10 @@ export function assembleShip(gltf, def) {
       w: scale.x, h: scale.z, kind,
       role: match[2] === 'radar' ? 'mfd-centre' : match[2] === 'systems' ? 'pedestal' : `mfd-${match[2]}`,
     });
-    cockpitGroup.add(child);
+    if (match[2] === 'attitude') cassette.attach(child);
+    else cockpitGroup.add(child);
   }
-  const holo = buildInstruments(screens);
-  cockpitGroup.add(holo.group);
+
 
   const lights = [];
   const fixtureGain = bakedLight ? 0.12 : 1;
@@ -426,11 +430,11 @@ export function assembleShip(gltf, def) {
   intGroup.add(barrier);
 
   return {
-    ext: { group: extGroup, rampPivot, plumes, glowRings, strobes, strobeGlows, gear, engines, petals, flaps, sensor },
+    ext: { group: extGroup, rampPivot, rampExtension, rotors, plumes, glowRings, strobes, strobeGlows, gear, engines, petals, flaps, sensor },
     bakedLight,
     int: {
       group: intGroup, barrier, lights, doors: cabinDoors, fans, hook, lightSwitch, lockers, bunkLamps,
-      cockpit: { group: cockpitGroup, holo, glass, screens, lights: [], stick, throttle },
+      cockpit: { group: cockpitGroup, seat, cassette, glass, screens, lights: [], stick, throttle },
     },
     mats: { ...Object.fromEntries(surface.materials), screens: screenMaterials, glass: glassMaterial, glassCoat },
   };
