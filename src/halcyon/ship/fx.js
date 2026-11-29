@@ -21,8 +21,8 @@ import * as THREE from 'three';
   * keep the exhaust instead of losing the whole volume to front-face culling.
  */
 export function plumeGeometry() {
-  const geometry = new THREE.BoxGeometry(2.32, 7.6, 2.32, 1, 1, 1);
-  geometry.translate(0, 3.8, 0);
+  const geometry = new THREE.BoxGeometry(2.44, 9.6, 2.44, 1, 1, 1);
+  geometry.translate(0, 4.8, 0);
   geometry.name = 'engine plume raymarch bounds';
   return geometry;
 }
@@ -77,6 +77,9 @@ export function plumeMaterial() {
     uniforms: {
       uTime: { value: 0 },
       uPower: { value: 0.1 },
+      uBoost: { value: 0 },
+      uSurge: { value: 0 },
+      uDeflect: { value: new THREE.Vector2() },
     },
     transparent: true,
     premultipliedAlpha: true,
@@ -88,13 +91,14 @@ export function plumeMaterial() {
     vertexShader: `
       #include <common>
       #include <logdepthbuf_pars_vertex>
-      uniform float uTime; uniform float uPower;
+      uniform float uTime; uniform float uPower; uniform float uBoost; uniform float uSurge;
       varying vec3 vLocalSurface; varying vec3 vCameraLocal;
       varying float vLengthScale;
       void main(){
         float drive = smoothstep(0.06, 1.7, uPower);
-        float response = pow(drive, 0.72);
-        float lengthScale = mix(0.62, 1.18, response);
+        float response = pow(drive, 0.74);
+        /* Compact crisp idle torch (0.28) expanding into a sleek supersonic lance under thrust & boost */
+        float lengthScale = mix(0.28, 0.96, response) + uBoost * 0.18 + uSurge * 0.08;
         mat4 instance = mat4(1.0);
         #ifdef USE_INSTANCING
           instance = instanceMatrix;
@@ -102,7 +106,7 @@ export function plumeMaterial() {
         /* Small manoeuvring bells need enough physical reach to remain legible
            beside the main nacelles, but keep the same radius and temperature. */
         float authoredRadius = length(instance[0].xyz);
-        lengthScale *= mix(1.28, 1.0, smoothstep(0.34, 0.92, authoredRadius));
+        lengthScale *= mix(1.24, 1.0, smoothstep(0.34, 0.92, authoredRadius));
         vec3 localPosition = position;
         localPosition.y *= lengthScale;
         vec3 rootWorld = (modelMatrix * instance
@@ -125,86 +129,161 @@ export function plumeMaterial() {
       }`,
     fragmentShader: `
       #include <logdepthbuf_pars_fragment>
-      uniform float uTime; uniform float uPower;
+      uniform float uTime; uniform float uPower; uniform float uBoost; uniform float uSurge;
+      uniform vec2 uDeflect;
       varying vec3 vLocalSurface; varying vec3 vCameraLocal;
       varying float vLengthScale;
-      /* Units are engine radii; y runs downstream from a root 0.3 R inside
-         the bell, so the jet is born in the glowing throat, not at the lip.
-         Three parts, each with its own job:
-           core    a hot ivory potential core that lengthens with power
-           knots   shock diamonds on the axis, only under real thrust
-           mantle  a wider, golden shear layer that carries the length
-         The result is premultiplied light over a light veil: it brightens what
-         is behind it but never paints a flat sheet over the stars. */
+
+      /* Seamless 2*pi-periodic hypersonic axial plasma striations & shear turbulence.
+         Elongated along the jet axis (low y-freq, higher angular/radial freq) so it reads
+         as supersonic ionised plasma streaks, never puffy clouds. */
+      float plumeStreak(vec3 p, float t) {
+        float a = atan(p.z, p.x);
+        float r = length(p.xz);
+        float y = p.y;
+        float s1 = sin(y * 2.0 - t * 18.0 + a * 3.0) * cos(y * 1.0 - t * 13.0 - a * 5.0 + r * 5.0);
+        float s2 = sin(y * 4.0 - t * 31.0 - a * 7.0 + r * 8.5) * cos(y * 3.0 - t * 23.0 + a * 4.0);
+        float s3 = sin(y * 9.0 - t * 43.0 + a * 9.0);
+        return 0.50 * s1 + 0.34 * s2 + 0.16 * s3;
+      }
+
+      /* Volumetric Star Citizen-grade supersonic plasma propulsion raymarch:
+           - Optically thin self-luminous plasma (low veil alpha -> crisp glowing gas, zero grey smoke)
+           - Pure saturated electric sapphire-cyan shear sheath framing blazing white-cyan Mach diamonds
+           - Razor-sharp 3D oblique X-shock cones + incandescent compression discs
+           - Warm golden-amber combustion ignition at idle (2 m/s), transitioning to electric plasma under drive */
       void main(){
         #include <logdepthbuf_fragment>
-        float drive = smoothstep(0.06, 1.7, uPower);
+        float drive = smoothstep(0.05, 1.7, uPower);
+        float thrust = smoothstep(0.14, 0.68, drive);
+        float boostMix = clamp(uBoost + smoothstep(0.68, 1.0, drive) * 0.60, 0.0, 1.0);
+
         vec3 rayVector = vLocalSurface - vCameraLocal;
         float rayVectorLength = length(rayVector);
         if (rayVectorLength < 0.0001) discard;
         vec3 dir = rayVector / rayVectorLength;
         vec3 sgn = mix(vec3(1.0), sign(dir), greaterThan(abs(dir), vec3(0.0001)));
         vec3 inv = sgn / max(abs(dir), vec3(0.0001));
-        float L = 7.6 * vLengthScale;
-        vec3 hitA = (vec3(-1.16, 0.0, -1.16) - vCameraLocal) * inv;
-        vec3 hitB = (vec3(1.16, L, 1.16) - vCameraLocal) * inv;
+        float L = 9.6 * vLengthScale;
+        vec3 hitA = (vec3(-1.22, 0.0, -1.22) - vCameraLocal) * inv;
+        vec3 hitB = (vec3(1.22, L, 1.22) - vCameraLocal) * inv;
         vec3 nearHit = min(hitA, hitB), farHit = max(hitA, hitB);
         float enter = max(max(nearHit.x, nearHit.y), max(nearHit.z, 0.0));
         float exit = min(min(farHit.x, farHit.y), farHit.z);
         if (exit <= enter) discard;
-        const int STEPS = 22;
+
+        const int STEPS = 44;
         float stepLength = (exit - enter) / float(STEPS);
-        float jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-        float coreLen = mix(1.10, 2.6, drive);
-        float coreR = mix(0.32, 0.42, drive);
-        float cell = mix(1.35, 1.0, drive);
-        float knotGain = smoothstep(0.38, 1.0, drive);
-        float mantleLen = L * mix(0.34, 0.46, drive);
-        /* End-on, a jet is optically thin: the downstream gas is a column you
-           look along, not a sheet you look across.  Without this the chase
-           camera, which sits nearly on the axis, sees every metre of plume
-           stacked into one blob. */
-        float axial = smoothstep(0.62, 0.97, abs(dir.y));
+        float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+
+        float cellLen = mix(1.05, 1.18, drive) * (1.0 + uBoost * 0.14);
+        float shockVis = smoothstep(0.12, 0.52, drive);
+        float coreLen = mix(0.85, 3.30, drive) * (1.0 + uBoost * 0.22);
+        float sheathLen = L * mix(0.38, 0.62, drive);
+        float axial = smoothstep(0.56, 0.95, abs(dir.y));
+
+        /* Saturated plasma palette:
+           Idle (2 m/s): warm molten amber-gold torch inside the nozzle petals.
+           Cruise / High Thrust: electric sapphire-blue outer plasma sheath + razor cyan oblique shocks
+           + blazing white-cyan Mach compression discs + warm gold-white ignition root inside the throat! */
+        vec3 colRoot    = mix(vec3(1.0, 0.56, 0.12), vec3(0.85, 0.94, 1.0), thrust * 0.72);
+        vec3 colCore    = mix(vec3(1.0, 0.72, 0.24), mix(vec3(0.42, 0.86, 1.0), vec3(0.55, 0.80, 1.0), boostMix * 0.5), thrust);
+        vec3 colShock   = mix(vec3(1.0, 0.86, 0.48), vec3(0.26, 0.82, 1.0), thrust);
+        vec3 colDisc    = mix(vec3(1.0, 0.94, 0.72), vec3(0.88, 0.97, 1.0), thrust);
+        vec3 colSheath  = mix(vec3(1.0, 0.42, 0.06), mix(vec3(0.05, 0.34, 1.0), vec3(0.18, 0.28, 1.0), boostMix * 0.55), thrust);
+        vec3 colOuter   = mix(vec3(0.85, 0.28, 0.04), vec3(0.04, 0.20, 0.92), thrust);
+
         vec3 light = vec3(0.0);
         float veil = 0.0;
+
         for (int i = 0; i < STEPS; i++) {
           vec3 q = vCameraLocal + dir * (enter + (float(i) + jitter) * stepLength);
           float y = q.y;
           float t = clamp(y / L, 0.0, 1.0);
-          float rr = dot(q.xz, q.xz);
-          float born = smoothstep(0.0, 0.32, y) * (1.0 - smoothstep(0.55, 1.0, t))
-            * mix(1.0, 0.48, axial * smoothstep(0.6, 2.2, y));
-          float flicker = 0.9 + 0.1 * sin(uTime * 37.0 + y * 3.1);
-          /* the potential core CONTRACTS downstream, as a real one does */
-          float cr = coreR * (1.0 - 0.45 * smoothstep(0.0, coreLen * 1.8, y));
-          float core = exp(-rr / (cr * cr)) * exp(-max(y - 0.15, 0.0) / coreLen) * born;
-          float ph = fract((y - 0.45) / cell);
-          float cellOffset = (ph - 0.5) / 0.12;
-          float knot = exp(-cellOffset * cellOffset) * exp(-rr / 0.045)
-            * exp(-y / coreLen) * step(0.45, y) * (1.0 - smoothstep(coreLen * 1.6, coreLen * 2.4, y)) * knotGain;
-          float sr = (0.48 + 0.55 * t + 0.06 * drive)
-            * (1.0 - 0.20 * knotGain * (0.5 + 0.5 * cos(y * 6.2832 / cell)));
-          float roll = 0.72 + 0.28 * sin(q.x * 5.0 + y * 2.3 - uTime * 9.0)
-            * cos(q.z * 4.6 - y * 1.7 + uTime * 7.0);
-          float mantle = exp(-rr / (sr * sr) * 2.2) * exp(-y / mantleLen) * roll * born;
-          light += (vec3(1.0, 0.88, 0.58) * core * 3.8 + vec3(1.0, 0.96, 0.83) * knot * 4.0
-            + vec3(1.0, 0.57, 0.14) * mantle * 1.35) * flicker * stepLength;
-          veil += (core * 0.5 + mantle * 0.2) * stepLength;
+
+          vec2 qxz = q.xz - uDeflect * (y * y * 0.015);
+          float rCirc = length(qxz);
+          vec2 aq = abs(qxz);
+          float rOct = pow(pow(aq.x, 2.8) + pow(aq.y, 2.8) + 1e-6, 1.0 / 2.8);
+          float r = mix(rOct, rCirc, smoothstep(0.12, 0.95, y));
+          float rr = r * r;
+
+          float birth = smoothstep(0.0, 0.22, y) * (1.0 - smoothstep(0.68, 1.0, t));
+          /* Keep end-on chase crisp & strictly bounded so bloom never smears across the hull */
+          float axialFade = mix(1.0, 0.32, axial * smoothstep(0.32, 1.75, y));
+          float env = birth * axialFade;
+          if (env < 0.001) continue;
+
+          /* Standing supersonic Mach-diamond shock cells */
+          float cellCoord = max(0.0, y - 0.18) / cellLen;
+          float cellIdx = floor(cellCoord);
+          float ph = fract(cellCoord);
+          float cellDecay = exp(-cellIdx * mix(0.62, 0.38, drive)) * step(0.18, y) * (1.0 - smoothstep(0.60, 0.94, t));
+
+          /* Sleek collimated jet envelope tapering to a supersonic lance point, scalloped by shock cells */
+          float taper = mix(1.0, 0.18, pow(t, 1.15));
+          float pinch = 1.0 - 0.23 * shockVis * cos(6.2832 * ph) * cellDecay;
+          float jetR = max(0.07, mix(0.56, 0.64, drive) * taper * (1.0 + 0.07 * uBoost) * pinch);
+          float rNorm = r / jetR;
+
+          /* Hypersonic axial plasma striations & subtle 16-vane injector wakes near the petals */
+          float streak = plumeStreak(vec3(qxz, y), uTime);
+          float ang = atan(qxz.y, qxz.x);
+          float vaneWake = 1.0 + 0.18 * cos(ang * 16.0) * (1.0 - smoothstep(0.20, 1.35, y));
+          float flicker = 0.94 + 0.06 * sin(uTime * 36.0 + y * 5.0);
+          float filament = clamp(0.68 + 0.45 * streak, 0.18, 1.32);
+
+          /* 1) Compact ignition root right at the nozzle exit */
+          float rootGlow = exp(-rr / (0.50 * 0.50)) * exp(-y / mix(0.55, 0.90, drive)) * vaneWake;
+
+          /* 2) Narrow electric inner potential core (never bloats into a foggy tube) */
+          float cr = jetR * mix(0.36, 0.26, smoothstep(0.0, 0.65, t));
+          float core = exp(-rr / (cr * cr + 0.004)) * exp(-max(y - 0.12, 0.0) / coreLen) * (0.86 + 0.20 * streak);
+
+          /* 3) Razor-sharp 3D hollow oblique Mach shock cones (X-chevrons) + focal Mach discs */
+          float vCone = abs(ph - 0.5) * 2.0;
+          float rCone = mix(0.06, 0.86, vCone) * jetR;
+          float shockCone = exp(-pow((r - rCone) / (0.062 * jetR + 0.018), 2.0))
+            * smoothstep(0.05, 0.20, vCone) * (1.0 - smoothstep(0.86, 1.0, vCone)) * cellDecay * shockVis;
+          float machDisc = exp(-pow((ph - 0.5) / 0.085, 2.0))
+            * exp(-rr / (0.13 * jetR * jetR + 0.008)) * cellDecay * shockVis;
+
+          /* 4) Crisp limb-brightened electric sapphire-cyan ionized shear sheath */
+          float sheathWall = exp(-pow((rNorm - 0.82) / 0.19, 2.0)) * filament;
+          float sheathFill = exp(-rNorm * rNorm * 2.4) * (0.34 + 0.26 * filament);
+          float sheath = (sheathWall * 0.92 + sheathFill * 0.36) * exp(-y / sheathLen);
+
+          /* 5) Faint crisp supersonic ion tail corona */
+          float outerHalo = exp(-rNorm * rNorm * 1.15) * (1.0 - exp(-rNorm * rNorm * 3.0))
+            * smoothstep(0.06, 0.35, t) * (1.0 - t) * (0.65 + 0.45 * streak);
+
+          vec3 emit = colRoot * rootGlow * 2.1
+            + colCore * core * (2.3 + uBoost * 1.2 + uSurge * 0.9)
+            + colShock * shockCone * (2.6 + uBoost * 1.5)
+            + colDisc * machDisc * (4.2 + uBoost * 2.2 + uSurge * 1.6)
+            + colSheath * sheath * (1.45 + thrust * 0.85 + uBoost * 0.55)
+            + colOuter * outerHalo * (0.65 + thrust * 0.55);
+
+          light += emit * env * flicker * stepLength;
+          /* Optically thin plasma veil: translucent sapphire fire instead of opaque grey smoke */
+          veil += (rootGlow * 0.32 + core * 0.18 + machDisc * 0.22 + sheath * 0.07) * env * stepLength;
         }
-        float gain = mix(1.0, 1.65, drive);
-        // Compress the brightest end-on column before bloom, preserving its hue.
-        float peak = max(light.r, max(light.g, light.b)) * gain;
-        vec3 col = light * gain / (1.0 + peak / 1.20);
-        // Gas at the mouth also attenuates the bright metal and injector behind it.
-        float alpha = min(0.94, 1.0 - exp(-veil * gain * 1.65));
-        if (peak < 0.00005) discard;
+
+        float gain = mix(0.82, 1.22, drive) + uBoost * 0.24 + uSurge * 0.22;
+        vec3 scaled = light * gain;
+        /* Soft luminance shoulder keeps Mach discs crisp & avoids wide screen-space bloom bleed */
+        float peak = max(scaled.r, max(scaled.g, scaled.b));
+        float ceiling = mix(1.08, 1.26, 1.0 - axial * 0.45) + uBoost * 0.18;
+        vec3 col = scaled / (1.0 + peak / ceiling);
+        float alpha = min(0.76, 1.0 - exp(-veil * gain * 1.15));
+        if (peak < 0.0001) discard;
         gl_FragColor = vec4(col, alpha);
       }`,
   });
 }
 export function haloMaterial() {
   return new THREE.ShaderMaterial({
-    uniforms: { uPower: { value: 0.1 }, uTime: { value: 0 } },
+    uniforms: { uPower: { value: 0.1 }, uTime: { value: 0 }, uBoost: { value: 0 } },
     transparent: true,
     premultipliedAlpha: true,
     depthWrite: false,
@@ -230,20 +309,31 @@ export function haloMaterial() {
       }`,
     fragmentShader: `
       #include <logdepthbuf_pars_fragment>
-      uniform float uPower; uniform float uTime;
+      uniform float uPower; uniform float uTime; uniform float uBoost;
       varying float vRadius;
       varying vec2 vDisc;
-      /* the hot throat at the bottom of the bell: an ivory-to-amber
-         dish, no rings, seen through the flame-holder struts */
+      /* Recessed afterburner combustion dish behind the 16 radial injector struts & flameholder rings */
       void main(){
         #include <logdepthbuf_fragment>
         float drive = smoothstep(0.06, 1.7, uPower);
-        float g = 1.0 - smoothstep(0.0, 0.88, vRadius);
-        vec3 color = mix(vec3(1.0, 0.45, 0.09), vec3(1.0, 0.93, 0.72), g * g);
-        float flicker = 0.94 + 0.06 * sin(uTime * 23.0 + vDisc.x * 3.0);
-        float alpha = clamp((0.45 + drive * 0.45) * g, 0.0, 0.9);
-        float radiance = (1.65 + drive * 1.4) * flicker;
-        gl_FragColor = clamp(vec4(color * radiance * alpha, alpha), 0.0, 4.0);
+        float thrust = smoothstep(0.18, 0.72, drive);
+        float boostMix = clamp(uBoost + smoothstep(0.68, 1.0, drive) * 0.55, 0.0, 1.0);
+        float rNorm = clamp(vRadius / 0.88, 0.0, 1.0);
+        float g = 1.0 - smoothstep(0.0, 1.0, rNorm);
+        float ang = atan(vDisc.y, vDisc.x);
+        float turb = 0.5 + 0.5 * sin(ang * 7.0 - uTime * 19.0 + rNorm * 8.0) * cos(ang * 11.0 + uTime * 13.0);
+        float flameRing = exp(-pow((rNorm - 0.54) / 0.20, 2.0)) * (0.72 + 0.28 * turb);
+        /* Warm golden-amber turbine heart at idle (2 m/s), shifting to incandescent cyan-rimmed plasma at cruise/boost */
+        vec3 outerIdle = vec3(1.0, 0.44, 0.08);
+        vec3 outerDrive = mix(vec3(0.18, 0.62, 1.0), vec3(0.28, 0.52, 1.0), boostMix * 0.5);
+        vec3 outerCol = mix(outerIdle, outerDrive, thrust * 0.82);
+        vec3 coreCol = mix(vec3(1.0, 0.86, 0.50), vec3(0.84, 0.96, 1.0), thrust * 0.72);
+        vec3 color = mix(outerCol, coreCol, clamp(g * g * 1.1 + flameRing * 0.40, 0.0, 1.0));
+        float flicker = 0.94 + 0.06 * sin(uTime * 29.0 + vDisc.x * 4.0) + 0.04 * (turb - 0.5);
+        float alpha = clamp((0.50 + drive * 0.36) * (0.28 + 0.72 * g) * (1.0 - smoothstep(0.84, 1.0, rNorm)), 0.0, 0.88);
+        /* Keep dish radiance crisp and bounded below wide screen-space bloom blowout */
+        float radiance = (1.35 + drive * 0.72 + boostMix * 0.28) * (0.86 + 0.24 * flameRing) * flicker;
+        gl_FragColor = clamp(vec4(color * radiance * alpha, alpha), 0.0, 2.2);
         if (alpha < 0.002) discard;
       }`,
   });
