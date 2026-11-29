@@ -1,7 +1,7 @@
 // Fixed-camera surface captures for the planet-surface rewrite (batch T).
 // One hardware-GPU Chrome page walks the same ladder every run — far orbit,
 // approach, high and low flight, standing on the ground — so before/after
-// pairs line up shot for shot. See docs/planet-surface-rewrite.md.
+// pairs line up shot for shot. See docs/_archive/2026-11-28/planet-surface-rewrite.md.
 //
 //   node tools/surface-shots.js [--out test-results/surface-shots/<name>]
 //     [--planet 0] [--only orbit,walk] [--hud] [--clouds] [--query "a=1&b=2"]

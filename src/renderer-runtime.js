@@ -3,7 +3,7 @@ import { actualRendererBackend, rendererAdapterLabel } from './renderer-policy.j
 import { installProgramRetirement } from './program-retirement.js';
 import { installRenderContextResources } from './render-context-resources.js';
 
-// WebGL 2 is the only production backend (see docs/optimization-roadmap.md,
+// WebGL 2 is the only production backend (see docs/_archive/2026-11-28/optimization-roadmap.md,
 // 2026-08-15 decision). Keeping renderer creation in one place prevents
 // gameplay code from accidentally touching backend state before it exists.
 export function classifyWebGLCreationError(statusMessage = '', error = null) {

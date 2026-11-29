@@ -1,7 +1,7 @@
 // WebGL 2 baseline: the authored natural-material shader deck in
 // shaders-webgl.js is the only implementation. The TSL port (shaders-node.js)
 // was shelved with the WebGPU line — see git history and
-// docs/optimization-roadmap.md (2026-08-15 decision).
+// docs/_archive/2026-11-28/optimization-roadmap.md (2026-08-15 decision).
 //
 // The apply* wrappers below are load-bearing: the WebGL appliers mutate the
 // material in place and may return undefined, so the facade guarantees the

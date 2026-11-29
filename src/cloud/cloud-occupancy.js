@@ -2,7 +2,7 @@
 // (phase 3, D2 + D3).
 //
 // This is the module that fixes the measured root cause in
-// docs/cloud-atmosphere-rewrite.md §1. Restating it, because every design
+// docs/_archive/2026-11-28/cloud-atmosphere-rewrite.md §1. Restating it, because every design
 // choice here follows from it: the old marcher spread a fixed step budget over
 // the whole 400–14000 m shell, so step length scaled with the ray's traversal
 // length rather than with the cloud being resolved. At an 80 degree view angle
