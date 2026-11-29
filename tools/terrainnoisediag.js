@@ -1,5 +1,5 @@
 // Batch A root-cause harness (no browser): quantifies the terrain/LOD/noise
-// claims in docs/optimization-roadmap.md 2.1 and 2.3 against the canonical
+// claims in docs/_archive/2026-11-28/optimization-roadmap.md 2.1 and 2.3 against the canonical
 // home planet so the roadmap's "推测根因" can be confirmed or refuted with
 // numbers instead of guesses. `node tools/terrainnoisediag.js`
 

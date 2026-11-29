@@ -673,7 +673,7 @@ export class Planet extends TerrainHeightField {
     // and deep sea #050f26 as #00010a — black. That is the arithmetic behind
     // the "one flat cheap blue ocean" report: with the water body colour at
     // zero, the only thing left on screen was the shader's constant sky wash.
-    // See docs/optimization-roadmap.md 2.3.
+    // See docs/_archive/2026-11-28/optimization-roadmap.md 2.3.
     this.pal = p;
 
     // each world's species tint its forests: a planet covered in purple

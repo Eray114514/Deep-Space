@@ -1,6 +1,6 @@
 // Cloud sampling gate + density-contract invariants (phase 3).
 //
-// docs/cloud-atmosphere-rewrite.md §4 phase 3. This is the phase's acceptance
+// docs/_archive/2026-11-28/cloud-atmosphere-rewrite.md §4 phase 3. This is the phase's acceptance
 // gate: through the REAL machinery (fields -> occupancy -> clip -> plan),
 // the thinnest shell species (400 m vertical feature) must receive at least
 // MIN_SAMPLES_PER_FEATURE samples at every tested view angle, and the

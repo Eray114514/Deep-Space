@@ -10,7 +10,7 @@
 // rendered deck. Keep it importable from anywhere, including tests.
 //
 // This table is CPU input data, not proof that production draws these species.
-// See docs/cloud-weather-contract.md and docs/cloud-atmosphere-rewrite.md.
+// See docs/_archive/2026-11-28/cloud-weather-contract.md and docs/_archive/2026-11-28/cloud-atmosphere-rewrite.md.
 
 // Cloud-base reference frame.
 //
@@ -570,7 +570,7 @@ export const CLOUD_SHELL_SPECIES = Object.freeze(
 // step budget is derived from this: the marcher must place at least
 // CLOUD_MIN_SAMPLES_PER_FEATURE samples across it. This replaces the
 // shell-thickness-percentage stride that produced 0.9 samples per deck at 80
-// degrees (docs/cloud-atmosphere-rewrite.md §1).
+// degrees (docs/_archive/2026-11-28/cloud-atmosphere-rewrite.md §1).
 //
 // This is the FLOOR on step length, not the step length everywhere. Phase 3
 // derives its per-segment budget from the species actually present in that

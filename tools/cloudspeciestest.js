@@ -1,6 +1,6 @@
 // Cloud species table invariants.
 //
-// docs/cloud-atmosphere-rewrite.md phase 0. The species table is read as ground
+// docs/_archive/2026-11-28/cloud-atmosphere-rewrite.md phase 0. The species table is read as ground
 // truth by the weather system (phase 1 species weights), the density function
 // (phase 3 vertical bands) and the step budget (phase 3 sampling gate). A
 // malformed entry there would silently produce either an invisible species or

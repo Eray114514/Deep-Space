@@ -1,7 +1,7 @@
 // Planet-scale weather model. planet-weather.js now bakes a real-terrain
 // snapshot into the production atlas; this model's full storm evolution is
 // still CPU-only. Passing these CPU tests does not prove rendered C1/C5.
-// See docs/cloud-weather-contract.md for the staged consumer/coordinate contract.
+// See docs/_archive/2026-11-28/cloud-weather-contract.md for the staged consumer/coordinate contract.
 // This model uses a body-local +Y pole, absolute celestial hours and a
 // 350-4200 m LCL range. Its default terrain is synthetic, not Planet.height.
 //
