@@ -25,41 +25,25 @@ const _fallbackSunColor = new THREE.Color(1.0, 0.93, 0.84);
 
 // One authored size contract drives landing clearance and walk collision.
 // Values follow the HALCYON VII definition (src/halcyon/ship/ships/halcyon.js):
-// 27.9 m long (pitot z -16.5 .. nozzle lips 11.7), 21.6 m span (tip rails at
-// x ±10.8), hull belly at y -1.05, fin tip at y ~6.55. The ship flies at 1:1
-// scale; y = 0 is the interior deck, so the belly sits ~1 m under the deck and
-// the landing gear pads reach y -1.60 (belly minus groundClearance).
+// Metres, +Y up, cabin floor at zero. The deployed shoes reach y = -1.54.
 export const SHIP_LANDING_PROFILE = Object.freeze({
   scale: 1,
   bounds: Object.freeze({
-    minY: -1.05,
-    maxY: 7.3,
-    halfX: 10.7,
-    halfZ: 15.6,
+    minY: -1.54, maxY: 5.74, halfX: 13.0, halfZ: 18.4,
   }),
   groundClearance: 0.55,
-  footprint: Object.freeze([
-    Object.freeze([0, -15.6]),
-    Object.freeze([-2.2, -12.0]), Object.freeze([2.2, -12.0]),
-    Object.freeze([-3.6, -3.0]), Object.freeze([3.6, -3.0]),
-    Object.freeze([-3.4, 6.2]), Object.freeze([3.4, 6.2]),
-    Object.freeze([-10.7, 7.3]), Object.freeze([10.7, 7.3]),
-    Object.freeze([-10.7, 2.0]), Object.freeze([10.7, 2.0]),
-    Object.freeze([0, 11.3]),
-  ]),
-  colliders: Object.freeze([
-    // Central fuselage forward of the cargo ramp (nose z=-15.6 .. bulkhead z=6.15),
-    // raised upper tail boom above the open ramp (y >= 2.32 so a walker passes
-    // cleanly underneath it), ramp-tunnel side cheeks, wings and nacelles.
-    Object.freeze({ center: Object.freeze([0, 1.15, -4.725]), half: Object.freeze([3.55, 2.2, 10.875]) }),
-    Object.freeze({ center: Object.freeze([0, 2.84, 8.725]), half: Object.freeze([3.1, 0.52, 2.575]) }),
-    Object.freeze({ center: Object.freeze([2.56, 1.08, 7.42]), half: Object.freeze([0.78, 1.28, 1.28]) }),
-    Object.freeze({ center: Object.freeze([-2.56, 1.08, 7.42]), half: Object.freeze([0.78, 1.28, 1.28]) }),
-    Object.freeze({ center: Object.freeze([6.9, 0.45, 6.3]), half: Object.freeze([3.8, 0.75, 4.4]) }),
-    Object.freeze({ center: Object.freeze([-6.9, 0.45, 6.3]), half: Object.freeze([3.8, 0.75, 4.4]) }),
-    Object.freeze({ center: Object.freeze([3.6, 0.7, 5.2]), half: Object.freeze([1.25, 1.25, 6.1]) }),
-    Object.freeze({ center: Object.freeze([-3.6, 0.7, 5.2]), half: Object.freeze([1.25, 1.25, 6.1]) }),
-  ]),
+  footprint: [[0,-18.4],[-2.8,-7.6],[2.8,-7.6],[-4.22,-1.8],[4.22,-1.8],[-6.15,9.7],[6.15,9.7],[-13,14],[13,14],[0,19.6]],
+  colliders: [
+    { center:[0,1.1,-14.8], half:[1.7,.83,3.35] },
+    { center:[0,1.87,-7.85], half:[2.77,1.72,3.62] },
+    { center:[0,1.98,4.75], half:[3.52,2.04,8.98] },
+    { center:[0,3.1,14.8], half:[2.8,.25,1.08] },
+    ...[-1,1].flatMap(s => [
+      { center:[s*3.02,1.4,14.72], half:[.62,1.45,1.2] },
+      { center:[s*6.40,1.52,9.20], half:[1.61,1.11,8.20] },
+      { center:[s*9.9,1.59,10.30], half:[1.38,.40,3.00] },
+    ]),
+  ],
 });
 
 // Fast initial descent with a long, readable touchdown settle.
@@ -238,7 +222,7 @@ export class Ship {
   mountShip(scene, renderer, radiance = null, model = null) {
     if (!model) throw new Error('Ship needs the loaded HALCYON model (loadShipModel)');
     this.separateInterior = Boolean(radiance?.enabled);
-    const built = assembleShip(model, this.def);
+    const built = assembleShip(model, this.def, this.probes);
     this.mats = built.mats;
     this.ext = built.ext;
     this.int = built.int;
@@ -595,7 +579,8 @@ export class Ship {
   updateEngineFx(dt, speed, warp, boost) {
     // the FX rig is absent on headless test doubles
     if (!this.ext) return;
-    const targetPower = THREE.MathUtils.clamp(
+    const parked = this.parkAmt > .98 && !this.hoverMode && !this.landingPose;
+    const targetPower = parked ? 0 : THREE.MathUtils.clamp(
       speed / 7e5 * 0.8 + boost * 1.0 + warp * 1.12, 0.1, 1.7);
     // Turbopumps spool up quickly and decay with stored pressure.  Smoothing
     // the render state removes single-frame flame pops without delaying input
@@ -608,16 +593,21 @@ export class Ship {
     // seamless and keeps the GPU uniform precise during arbitrarily long runs.
     this.t = (this.t + Math.max(0, dt)) % (Math.PI * 2);
     const t = this.t;
+    const exhaustVisible = !parked || power > .032;
+    const visibilityChanged = this.exhaustVisible !== exhaustVisible;
+    this.exhaustVisible = exhaustVisible;
 
     /* Two shared instanced rigs (integrated plume/throat) replace per-engine mesh
        scaling.  Their nozzle roots never move; length, pressure cells and
        camera-axis safety are evaluated analytically in the shaders. */
     for (const p of this.ext.plumes) {
+      if (visibilityChanged) p.visible = exhaustVisible;
       const m = p.material;
       m.uniforms.uTime.value = t;
       m.uniforms.uPower.value = power;
     }
     for (const r of this.ext.glowRings) {
+      if (visibilityChanged) r.visible = exhaustVisible;
       r.material.uniforms.uPower.value = power;
       r.material.uniforms.uTime.value = t;
     }
@@ -637,8 +627,6 @@ export class Ship {
     bm.uniforms.uOpen.value = THREE.MathUtils.clamp((this.rampT - 0.15) / 0.6, 0, 1) * vacuumField;
     this.int.barrier.visible = bm.uniforms.uOpen.value > 0.01;
 
-    /* the holo instruments: sweep rate and plot gain follow live flight */
-    this.int.cockpit.holo.update(t, speed, power);
   }
 
   /** Landing gear follows the parking blend: stowed inside the belly in
@@ -666,6 +654,7 @@ export class Ship {
       const swing = THREE.MathUtils.smoothstep(stowed, 0.0, 0.75);
       const knee = THREE.MathUtils.smoothstep(stowed, 0.15, 0.9);
       leg.position.y = leg.userData.deployedY + THREE.MathUtils.smoothstep(stowed, 0.6, 1.0) * 0.38;
+      if (!leg.userData.lower) leg.position.y += (this.gearOffsets?.[legIdx] || 0) * legT;
       if (leg.userData.nose) leg.rotation.set(swing * 1.25, 0, 0);
       else leg.rotation.set(0, 0, -leg.userData.side * swing * 1.2);
       const lower = leg.userData.lower;
@@ -701,15 +690,15 @@ export class Ship {
       flap.quaternion.setFromAxisAngle(flap.userData.axis, eased);
     }
     if (this.ext.sensor) {
-      const t = this.animT;
-      this.ext.sensor.rotation.set(0, Math.sin(t * 0.23) * 1.3 + Math.sin(t * 0.61) * 0.3, 0);
+      const down = this.parkAmt * -.61 + (this.lookPitch || 0) * 2;
+      this.ext.sensor.rotation.x = THREE.MathUtils.lerp(this.ext.sensor.rotation.x, down, 1 - Math.exp(-dt * 4));
     }
   }
 
   /** switch the cabin between normal and night-watch lighting */
   toggleCabinLights() {
     this.cabinNight = !this.cabinNight;
-    this.emit('switch', [-1.25, 1.05, -1.32]);
+    this.emit('switch', [-1.14, 1.24, 5.72]);
     this.emit(this.cabinNight ? 'lights-down' : 'lights-up', [0, 2.0, -2.0]);
     return this.cabinNight;
   }
@@ -726,70 +715,24 @@ export class Ship {
    */
   get interactables() {
     return this._interactables ??= [
-      { id: 'lights', x: -0.9, z: -1.45, reach: 0.65,
-        prompt: () => (this.cabinNight ? '[F] 舱内灯光：恢复标准照明' : '[F] 舱内灯光：切换夜间模式'),
+      { id: 'lights', x: -1.1, z: 5.76, reach: 0.85,
+        prompt: () => this.cabinNight ? '[F] 恢复舱灯' : '[F] 切换夜间照明',
         act: () => this.toggleCabinLights() },
-      { id: 'locker-stbd', x: 0.85, z: -4.95, reach: 0.6,
-        prompt: () => (this.lockerOpen?.stbd ? '[F] 关上宇航服柜' : '[F] 打开宇航服柜'),
-        act: () => this.toggleLocker('stbd') },
-      { id: 'locker-port', x: -0.85, z: -4.95, reach: 0.6,
-        prompt: () => (this.lockerOpen?.port ? '[F] 关上储物柜' : '[F] 打开储物柜'),
-        act: () => this.toggleLocker('port') },
-      { id: 'bunk', x: 0.85, z: -3.64, reach: 0.65,
-        prompt: () => (this.bunkLampsOn ? '[F] 关闭床头灯' : '[F] 打开床头灯'),
-        act: () => { this.bunkLampsOn = !this.bunkLampsOn; this.emit('switch', [1.9, 1.0, -4.2]); } },
-      { id: 'galley', x: -0.85, z: -3.64, reach: 0.65,
-        prompt: () => (this.brewT > 0 ? '冲泡中…' : '[F] 冲一杯热饮'),
-        act: () => this.brew() },
+      ...[[-1,'port'],[1,'stbd']].map(([sign,side]) => ({
+        id: 'locker-' + side, x: sign * 1.50, z: 7.4, reach: 1.0,
+        prompt: () => this.lockerOpen?.[side] ? '[F] 关闭样本柜' : '[F] 打开样本柜',
+        act: () => this.toggleLocker(side),
+      })),
+      { id: 'bunk', x: -1.70, z: -1.36, reach: 0.83,
+        prompt: () => this.bunkLampsOn ? '[F] 关闭床头灯' : '[F] 打开床头灯',
+        act: () => { this.bunkLampsOn = !this.bunkLampsOn; this.emit('switch', [-1.94,1.39,-1.77]); } },
     ];
   }
 
   toggleLocker(side) {
     this.lockerOpen ??= { stbd: false, port: false };
     this.lockerOpen[side] = !this.lockerOpen[side];
-    this.emit(this.lockerOpen[side] ? 'locker-open' : 'locker-close', [side === 'stbd' ? 1.4 : -1.4, 1.0, -4.95]);
-  }
-
-  brew() {
-    if (this.brewT > 0) return;
-    this.brewT = 7.5;
-    this.emit('brew', [-1.85, 1.05, -3.9]);
-  }
-
-  /** steam off the fresh drink: a handful of soft sprites rising and fading */
-  updateSteam(dt) {
-    if (!this.int) return;
-    if (!this.steam) {
-      const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 64;
-      const g = canvas.getContext('2d');
-      const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-      grd.addColorStop(0, 'rgba(255,255,255,0.55)');
-      grd.addColorStop(1, 'rgba(255,255,255,0)');
-      g.fillStyle = grd;
-      g.fillRect(0, 0, 64, 64);
-      const map = new THREE.CanvasTexture(canvas);
-      this.steam = [];
-      for (let i = 0; i < 14; i++) {
-        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, opacity: 0 }));
-        sprite.visible = false;
-        sprite.userData.phase = i / 14;
-        sprite.layers.mask = this.int.group.layers.mask;
-        this.int.group.add(sprite);
-        this.steam.push(sprite);
-      }
-    }
-    this.brewT = Math.max(0, (this.brewT ?? 0) - dt);
-    const brewing = this.brewT > 0 ? Math.min(1, this.brewT / 1.5) * Math.min(1, (7.5 - this.brewT) / 2.0) : 0;
-    this.steamClock = (this.steamClock ?? 0) + dt;
-    for (const sprite of this.steam) {
-      const life = (this.steamClock * 0.45 + sprite.userData.phase) % 1;
-      const drift = Math.sin((this.steamClock + sprite.userData.phase * 9) * 1.7) * 0.025;
-      sprite.position.set(-1.62 + drift, 0.96 + life * 0.42, -3.74 + drift * 0.6);
-      sprite.scale.setScalar(0.05 + life * 0.16);
-      sprite.material.opacity = brewing * Math.sin(life * Math.PI) * 0.35;
-      sprite.visible = brewing > 0.01;
-    }
+    this.emit(this.lockerOpen[side] ? 'locker-open' : 'locker-close', [side === 'stbd' ? 1.6 : -1.6, 0.55, 7.4]);
   }
 
   /**
@@ -801,6 +744,7 @@ export class Ship {
     if (!this.int) return;
     const step = Math.max(0, dt);
     this.cabinLightT = THREE.MathUtils.lerp(this.cabinLightT ?? 1, this.cabinNight ? 0 : 1, 1 - Math.exp(-step * 2.5));
+    this.mats.glass.uniforms.uCabinLight.value = 0.10 + 0.90 * this.cabinLightT;
     const walking = !!view?.shipwalk;
     const p = view?.walkPos;
     for (const door of this.int.doors || []) {
@@ -841,7 +785,20 @@ export class Ship {
       lamp.userData.light.intensity = t * 1.4;
       lamp.traverse((object) => { if (object.isMesh) object.material.emissiveIntensity = 0.15 + t * 2.4; });
     }
-    this.updateSteam(step);
+    const moving = view && view.seatT < 1;
+    const exitPhase = moving ? (view.seatArrived === 'walk' ? view.seatT : 1 - view.seatT) : Number(walking);
+    const travel = THREE.MathUtils.smoothstep(exitPhase, 0, 0.49);
+    const { seat, cassette } = this.int.cockpit;
+    const onRail = moving && travel > .001 && travel < .999;
+    if (onRail !== !!seat.userData.onRail) {
+      this.emit(onRail ? 'seat-drive' : 'seat-latch', [0, this.def.dims.seatY, seat.position.z]);
+      seat.userData.onRail = onRail;
+    }
+    seat.position.z = seat.userData.drivingZ + travel * 0.48;
+    cassette.rotation.x = -travel * 0.45;
+    for (const rotor of this.ext.rotors) {
+      rotor.rotation.y += step * (this.parkAmt > 0.98 && !this.hoverMode ? 0 : 8 + this.enginePower * 14);
+    }
     const input = this.lastInput;
     const cockpit = this.int.cockpit;
     if (cockpit?.stick) {
@@ -931,11 +888,10 @@ export class Ship {
     this.thrustPose += (driveThrust - this.thrustPose) * (1 - Math.exp(-dt * 5.8));
     // During acceleration the ship visibly lunges away from the camera. This
     // gives thrust a foreground reference instead of making only the universe
-    // appear to slide toward a stationary model. The formation offset is
-    // tuned for the 27 m HALCYON hull so it frames like the old 13 m hero did
-    // at 19 units (a touch closer, so the bigger ship reads as an upgrade).
-    _sv.copy(_sf).multiplyScalar(30 + this.thrustPose * 3.2)
-      .addScaledVector(_su, -6.5 + this.thrustPose * 0.35);   // formation offset
+    // appear to slide toward a stationary model. The formation offset keeps
+    // the near engine shoulders inside the chase frame during acceleration.
+    _sv.copy(_sf).multiplyScalar(39 + this.thrustPose * 3.2)
+      .addScaledVector(_su, -8.1 + this.thrustPose * 0.35);   // formation offset
     _sr.set(1, 0, 0).applyQuaternion(nav.quat);
     _sv.addScaledVector(_sr, -this.lookYaw * 3.2)
       .addScaledVector(_su, this.lookPitch * 2.4);

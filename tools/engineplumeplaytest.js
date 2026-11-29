@@ -49,17 +49,18 @@ const pixelDelta = (a, b, offset) => (
 );
 
 function nozzleSymmetry(visible, hidden, nozzles) {
-  return nozzles.map(({ center, radius }) => {
+  return nozzles.map(({ center, radius, height }) => {
     const [cx, cy] = center;
     const r = Math.max(5, radius * 0.78);
+    const h = Math.max(3, height * 0.78);
     const energy = { upper: 0, lower: 0, left: 0, right: 0 };
-    for (let y = Math.max(0, Math.floor(cy - r));
-      y <= Math.min(visible.height - 1, Math.ceil(cy + r)); y++) {
+    for (let y = Math.max(0, Math.floor(cy - h));
+      y <= Math.min(visible.height - 1, Math.ceil(cy + h)); y++) {
       for (let x = Math.max(0, Math.floor(cx - r));
         x <= Math.min(visible.width - 1, Math.ceil(cx + r)); x++) {
         const dx = x + 0.5 - cx;
         const dy = y + 0.5 - cy;
-        if (dx * dx + dy * dy > r * r) continue;
+        if (dx * dx / (r * r) + dy * dy / (h * h) > 1) continue;
         const delta = pixelDelta(visible, hidden, (y * visible.width + x) * 4);
         if (dy < -1) energy.upper += delta;
         else if (dy > 1) energy.lower += delta;
@@ -142,7 +143,9 @@ async function projectThroats() {
       matrix.premultiply(rig.matrixWorld);
       const c = toScreen(center, matrix);
       const rim = toScreen(new THREE.Vector3(bounds.max.x, center.y, center.z), matrix);
-      return { center: c, radius: Math.hypot(rim[0] - c[0], rim[1] - c[1]) };
+      const top = toScreen(new THREE.Vector3(center.x, bounds.max.y, center.z), matrix);
+      return { center: c, radius: Math.hypot(rim[0] - c[0], rim[1] - c[1]),
+        height: Math.hypot(top[0] - c[0], top[1] - c[1]) };
     });
   });
 }
@@ -285,8 +288,8 @@ try {
     };
   });
   check(contract.plumeRigs === 1 && contract.lipRigs === 1
-      && contract.instances.every((count) => count === 4) && contract.instanced,
-    'four engines render as two shared instanced rigs');
+      && contract.instances.every((count) => count === 2) && contract.instanced,
+    'both propulsion bays render through two shared instanced rigs');
   check(contract.premultiplied && !contract.additive,
     'all plume layers use bounded premultiplied blending, not additive light spill');
   check(contract.plumeTriangles === 12 && contract.plumeBounds[0] > 2
@@ -352,13 +355,13 @@ try {
   const throatBalances = nozzleSymmetry(
     readPng(throatOnly), chaseHiddenPng, throatProjection);
   const normalizedThroatEnergy = throatBalances.map((balance, index) =>
-    balance.total / Math.max(16, throatProjection[index].radius ** 2));
+    balance.total / Math.max(16, throatProjection[index].radius * throatProjection[index].height));
   check(throatBalances.every((balance, index) =>
     // Evaluate the same light per projected area for both aperture sizes.
     normalizedThroatEnergy[index] > 3
       && balance.vertical > 0.38 && balance.horizontal > 0.38)
       && Math.min(...normalizedThroatEnergy) / Math.max(...normalizedThroatEnergy) > 0.22,
-  `all four apertures illuminate around their full circumference (${throatBalances.map((balance, index) => `${balance.total.toFixed(0)}e/${normalizedThroatEnergy[index].toFixed(2)}n/${balance.vertical.toFixed(2)}v/${balance.horizontal.toFixed(2)}h`).join(', ')})`);
+  `both apertures illuminate around their full circumference (${throatBalances.map((balance, index) => `${balance.total.toFixed(0)}e/${normalizedThroatEnergy[index].toFixed(2)}n/${balance.vertical.toFixed(2)}v/${balance.horizontal.toFixed(2)}h`).join(', ')})`);
   const chaseSections = plumeCrossSectionSymmetry(
     chaseVisiblePng, chaseHiddenPng, chaseProjection);
   check(chaseSections.every((section) => !section.axial
@@ -468,10 +471,7 @@ try {
   check(sideDelta.ratio > 0.00012 && sideDelta.ratio < 0.035,
     `pure side view retains bounded plume energy (${(sideDelta.ratio * 100).toFixed(3)}% pixels)`);
 
-  /* A dedicated all-engine layer prevents hull occlusion from turning the two
-     small manoeuvring plumes into an untested assumption.  Roots were already
-     checked against the authored table; this frame proves every instance also
-     contributes a full two-sided volume at runtime. */
+  // Isolating the jets from the hull tests both exhaust volumes without occlusion.
   await page.evaluate(() => {
     const { ship } = NMS._internals;
     for (const rig of [...ship.ext.plumes, ...ship.ext.glowRings]) rig.visible = true;
@@ -485,21 +485,21 @@ try {
   await waitForRender();
   const allEngineProjection = await projectEngines(false);
   const allEngineVisible = await page.screenshot({
-    path: path.join(output, '12-four-engine-volume-isolation.png'),
+    path: path.join(output, '12-engine-volume-isolation.png'),
   });
   await page.evaluate(() => {
     for (const rig of NMS._internals.ship.ext.plumes) rig.visible = false;
   });
   await waitForRender();
   const allEngineHidden = await page.screenshot({
-    path: path.join(output, '12a-four-engine-disabled-control.png'),
+    path: path.join(output, '12a-engine-disabled-control.png'),
   });
   const allEngineSections = plumeCrossSectionSymmetry(
     readPng(allEngineVisible), readPng(allEngineHidden), allEngineProjection);
   check(allEngineSections.every((section, index) => !section.axial
       && section.total > (allEngineProjection[index].authoredRadius > 0.5 ? 1000 : 80)
       && section.balance > 0.36),
-    `all four engine instances contribute two-sided volume (${allEngineSections.map((section) => `${section.total.toFixed(0)}e/${section.balance.toFixed(2)}b`).join(', ')})`);
+    `both engine instances contribute two-sided volume (${allEngineSections.map((section) => `${section.total.toFixed(0)}e/${section.balance.toFixed(2)}b`).join(', ')})`);
   await page.evaluate(() => {
     const { ship } = NMS._internals;
     ship.ext.group.children.forEach((child, index) => {
@@ -515,8 +515,8 @@ try {
     'the complete plume remains capped at two instanced foreground draws');
   check(spill.ratio > 0.0002 && spill.ratio < 0.09,
     `visible energy stays spatially bounded (${(spill.ratio * 100).toFixed(2)}% affected pixels)`);
-  check(attachedRoots.length === 4,
-    'all four authored nozzle roots project into the proof frame');
+  check(attachedRoots.length === 2,
+    'both authored nozzle roots project into the proof frame');
   await page.evaluate(() => {
     const { ship } = NMS._internals;
     ship.engineProofPose.identity();

@@ -218,6 +218,11 @@ export class ShipHUD {
       cx: centerX, cy: centerY, r: 2.8, fill: '#a6dbe5', opacity: .98, class: 'hud-pop', style: '--d:420ms',
     });
 
+    this.svgElement('path', {
+      d: `M ${centerX - 12} ${centerY} h 6 m 12 0 h 6 M ${centerX} ${centerY + 5} v 4`,
+      fill: 'none', stroke: '#d5e9e8', 'stroke-width': 1.5, class: 'flight-director-pip',
+    });
+
     const rowCount = 20;
     this.rows = [];
     for (let index = 0; index < rowCount; index++) {
@@ -594,6 +599,7 @@ export class ShipHUD {
 
   setCockpitView(active) {
     this.cockpitView = !!active;
+    this.stage?.classList.toggle('on-flight-deck', this.cockpitView);
     if (this.boostLabel) this.boostLabel.textContent = active ? '环视' : '助推';
   }
 

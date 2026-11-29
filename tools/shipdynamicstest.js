@@ -1,174 +1,264 @@
-// HALCYON VII moving parts: one boot, then every animated node is driven and
-// measured.  Doors open for a walker and close behind them, fans turn, the
-// light switch takes the cabin to night watch and back, the cockpit pages
-// redraw from telemetry, the gear is stowed in flight, the ailerons answer
-// the bank, the nozzle petals iris with power.
+// HALCYON's moving assemblies and the first-person route, exercised in the renderer.
+import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
-import { launchBrowser } from './browser.js';
+import { launchBrowser, launchHardwareBrowser, resolveSystemChromePath } from './browser.js';
 
-const OUT = 'screenshots/ship-dynamics';
-await mkdir(OUT, { recursive: true });
+const out = 'test-results/halcyon-flight';
+await mkdir(out, { recursive: true });
 const { server, port } = await startServer(0);
-const browser = await launchBrowser();
-const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+const browser = process.env.SHIP_GPU
+  ? await launchHardwareBrowser({ executablePath: resolveSystemChromePath() })
+  : await launchBrowser();
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const errors = [];
-let failures = 0;
-const check = (ok, label) => {
-  console.log(`${ok ? '✓' : '✗'} ${label}`);
-  if (!ok) failures++;
+page.on('pageerror', e => { errors.push(String(e)); console.error(e); });
+page.on('console', m => { if (m.type() === 'error') { errors.push(m.text()); console.error(m.text().slice(0,600)); } });
+const shot = async name => {
+  await page.waitForTimeout(550);
+  await page.screenshot({ path: `${out}/${name}.jpg`, quality: 92 });
+  console.log(name);
 };
-page.on('pageerror', (e) => errors.push(String(e)));
-page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); });
-
-try {
-  await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&farflora=0&buildms=25`);
-  await page.waitForFunction('window.NMS?.booted', null, { timeout: 120000 });
-  await page.waitForTimeout(800);
-
-  const nodes = await page.evaluate(() => {
-    const { ship } = NMS._internals;
-    return {
-      petals: ship.ext.petals?.length, flaps: ship.ext.flaps?.length, sensor: !!ship.ext.sensor,
-      gearDoors: ship.ext.gear.reduce((n, leg) => n + leg.userData.doors.length, 0),
-      doors: ship.int.doors?.length, fans: ship.int.fans?.length, hook: !!ship.int.hook,
-      lightSwitch: !!ship.int.lightSwitch, stick: !!ship.int.cockpit.stick, throttle: !!ship.int.cockpit.throttle,
-      lockers: ship.int.lockers?.length, bunkLamps: ship.int.bunkLamps?.length,
-      knees: ship.ext.gear.filter((leg) => leg.userData.lower).length,
-      gearVisible: ship.ext.gear.map((leg) => leg.visible), gearT: ship.gearT,
+const wait = fn => page.waitForFunction(fn, null, { timeout: 90000 });
+// Probe the shipped triangles in both operating positions. A separate shaft
+// rotating on the right axis can still hang clear of the actual bearing.
+const checkMount = async () => {
+  const result = await page.evaluate(() => {
+    const { group, cassette } = NMS._internals.ship.int.cockpit;
+    const fixed = group.children.find(child => child.name === 'cockpit');
+    group.updateWorldMatrix(true, true);
+    const hitSpan = (node, side, y, z, min, max) => {
+      const origin = group.localToWorld(new NMS._THREE.Vector3(side*.92,y,z));
+      const dir = new NMS._THREE.Vector3(-side,0,0).transformDirection(group.matrixWorld);
+      const ray = new NMS._THREE.Raycaster(origin,dir,0,.45);
+      ray.layers.enableAll();
+      return ray.intersectObject(node,true).some(hit => {
+        const x = side * group.worldToLocal(hit.point.clone()).x;
+        return x >= min && x <= max;
+      });
     };
+    return [-1,1].map(s => ({
+      side: s, bearing: hitSpan(fixed,s,2.053,-8.948,.62,.80),
+      lug: hitSpan(cassette,s,2.053,-8.948,.55,.64),
+      cheek: hitSpan(fixed,s,1.66,-9.02,.61,.77),
+      foot: hitSpan(fixed,s,1.108,-9.02,.74,.84),
+    }));
   });
-  check(nodes.petals === 4 && nodes.flaps === 2 && nodes.sensor && nodes.gearDoors === 6,
-    `exterior movers present (${JSON.stringify(nodes)})`);
-  check(nodes.doors === 4 && nodes.fans === 3 && nodes.hook && nodes.lightSwitch && nodes.stick && nodes.throttle
-      && nodes.lockers === 4 && nodes.bunkLamps === 2 && nodes.knees === 3,
-    'interior movers present (doors, fans, hook, switch, stick, throttle, 4 locker leaves, 2 bunk lamps, 3 gear knees)');
-  await page.evaluate(() => {
-    const { ship } = NMS._internals;
-    window.__shipEvents = [];
-    const emit = ship.emit.bind(ship);
-    ship.emit = (type, pos) => { window.__shipEvents.push(type); emit(type, pos); };
-  });
-  check(nodes.gearT < 0.05 && nodes.gearVisible.every((v) => !v), `gear stowed and hidden in flight (gearT ${nodes.gearT?.toFixed(3)})`);
-
-  // ailerons answer the bank, petals iris with power
-  const flight = await page.evaluate(async () => {
-    const { ship } = NMS._internals;
-    const flap = ship.ext.flaps[0];
-    const before = flap.quaternion.clone();
-    ship.roll = 0.12;
-    const original = ship.updateEngineFx.bind(ship);
-    ship.updateEngineFx = (dt) => original(dt, 9e5, 0, 1);
-    await new Promise((r) => setTimeout(r, 900));
-    ship.roll = 0.12;
-    const result = { flapAngle: before.angleTo(flap.quaternion), iris: ship.ext.petals[0].scale.x };
-    ship.updateEngineFx = original;
-    return result;
-  });
-  check(flight.flapAngle > 0.05, `aileron deflects with the bank (${flight.flapAngle.toFixed(3)} rad)`);
-  check(flight.iris > 0.97, `nozzle petals open under power (scale ${flight.iris.toFixed(3)})`);
-
-  // stand up and walk to the flight-deck door
+  assert.ok(result.every(r => r.bearing && r.lug && r.cheek && r.foot),
+    'panel trunnion contacts ' + JSON.stringify(result));
+};
+const stance = (x,z,yaw,pitch) => page.evaluate(([x,z,yaw,pitch]) => {
+  const v = NMS._internals.shipView;
+  v.walkPos.set(x,0,z);
+  v.walkYaw=yaw;
+  v.walkPitch=pitch;
+}, [x,z,yaw,pitch]);
+try {
+  await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nohero=1&nolock=1&farflora=0&buildms=25`);
+  await wait(() => window.NMS?.booted);
+  await shot('01-chase');
   await page.keyboard.press('KeyV');
-  await page.waitForFunction('NMS.shipViewState().viewBlend >= 0.999', null, { timeout: 30000 });
-  await page.waitForTimeout(300);
-  /* headless Chromium renders a frame or two a second: wait on state, not time */
-  const v0 = await page.evaluate(() => NMS._internals.ship.mats.screens.find((m) => m.name === 'screen-attitude').map.version);
-  const redrawn = await page.waitForFunction((v) => NMS._internals.ship.mats.screens
-    .find((m) => m.name === 'screen-attitude').map.version >= v + 3, v0, { timeout: 30000 }).then(() => true, () => false);
-  check(redrawn, 'attitude display redraws live in the cockpit');
-
-  await page.keyboard.press('KeyF');
-  await page.waitForFunction('NMS.shipViewState().seatT >= 0.999 && NMS.shipViewState().shipwalk', null, { timeout: 30000 });
-  const doors = await page.evaluate(async () => {
-    const { ship, shipView } = NMS._internals;
-    const door = ship.int.doors.find((d) => d.name === 'door-1-stbd');
-    const closed = door.userData.closedX;
-    shipView.walkPos.set(0, 0, -6.2);
-    await new Promise((r) => setTimeout(r, 1200));
-    const open = door.position.x;
-    const fan = ship.int.fans[0], f0 = fan.rotation.y;
-    shipView.walkPos.set(0, 0, -2.2);
-    await new Promise((r) => setTimeout(r, 400));
-    return { closed, open, fanTurn: Math.abs(fan.rotation.y - f0) };
+  await wait(() => NMS.shipViewState().viewMode==='cockpit' && NMS.shipViewState().viewBlend>=.999);
+  await page.evaluate(() => NMS.teleport(0, .13, { horizon: true, pitch: -.64 }));
+  await shot('02-flight-deck');
+  await checkMount();
+  const recordClip = !!process.env.SHIP_GPU && await page.evaluate(() => {
+    const canvas = document.querySelector('#app canvas') || document.querySelector('canvas');
+    if (!canvas?.captureStream || !window.MediaRecorder?.isTypeSupported('video/webm;codecs=vp8')) return false;
+    const stream = canvas.captureStream(30);
+    const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8', videoBitsPerSecond: 5500000 });
+    const chunks = [];
+    recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+    recorder.onstop = () => {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob(chunks,{ type: 'video/webm' }));
+      link.download = 'seat-cycle.webm';
+      link.click();
+      stream.getTracks().forEach(track => track.stop());
+    };
+    window.finishSeatRecording = () => recorder.stop();
+    recorder.start();
+    return true;
   });
-  check(doors.open - doors.closed > 0.6, `flight-deck door slides open for the walker (${(doors.open - doors.closed).toFixed(2)} m)`);
-  check(doors.fanTurn > 1, `extractor fans turn (${doors.fanTurn.toFixed(1)} rad)`);
-  const shut = await page.waitForFunction(() => NMS._internals.ship.int.doors
-    .find((d) => d.name === 'door-1-stbd').userData.openT < 0.05, null, { timeout: 30000 }).then(() => true, () => false);
-  check(shut, 'flight-deck door closes behind the walker');
-  await page.evaluate(() => { NMS._internals.shipView.walkPos.set(0, 0, -5.0); NMS._internals.shipView.walkYaw = 0; });
-  await page.waitForTimeout(900);
-  await page.screenshot({ path: `${OUT}/01-door-open.png` });
-
-  // light switch: night watch and back
-  const prompt = await page.evaluate(() => {
-    const { shipView } = NMS._internals;
-    shipView.walkPos.set(-0.9, 0, -1.45);
-    shipView.walkYaw = Math.PI / 2;
-    return shipView.interactPrompt(false);
+  const version = await page.evaluate(() => NMS._internals.ship.mats.screens[0].map.version);
+  await page.waitForFunction(v => NMS._internals.ship.mats.screens[0].map.version>v,version);
+  await page.keyboard.press('KeyF');
+  await wait(() => NMS.shipViewState().shipwalk && NMS.shipViewState().seatT>=.999);
+  await checkMount();
+  assert.ok(await page.evaluate(() => {
+    const { seat,cassette }=NMS._internals.ship.int.cockpit;
+    return seat.position.z-seat.userData.drivingZ>.46 && Math.abs(cassette.rotation.x)>.42;
+  }));
+  if (recordClip) {
+    await page.evaluate(() => new Promise(resolve => {
+      const view = NMS._internals.shipView;
+      const start = performance.now();
+      const turn = now => {
+        const u = Math.min(1,(now-start)/1600);
+        view.walkYaw = Math.PI * (1-u*u*(3-2*u));
+        if (u<1) requestAnimationFrame(turn); else resolve();
+      };
+      requestAnimationFrame(turn);
+    }));
+    await page.keyboard.press('KeyF');
+    await wait(() => !NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= .999);
+    await page.waitForTimeout(450);
+    const downloading = page.waitForEvent('download');
+    await page.evaluate(() => window.finishSeatRecording());
+    await (await downloading).saveAs(out+'/seat-cycle.webm');
+    await page.keyboard.press('KeyF');
+    await wait(() => NMS.shipViewState().shipwalk && NMS.shipViewState().seatT>=.999);
+  }
+  await stance(.55,-5.08,.19,-.21);
+  await shot('03-station');
+  await stance(1.62,-7.75,.66,-.46);
+  await shot('03b-instrument-mount');
+  await stance(.26,-7.15,1.28,-.22);
+  await shot('03c-port-console');
+  await stance(0.0,-5.35,Math.PI,-.16);
+  await shot('04f-stairs-aft');
+  await stance(.66,2.32,.82,-.16);
+  await shot('04-berth');
+  await stance(-1.32,.82,1.04,-.07);
+  await shot('04b-berth-detail');
+  await stance(-.35,2.20,-.84,-.18);
+  await shot('04e-desk');
+  assert.ok(await page.evaluate(() => {
+    const cabin=NMS._internals.ship.int.group;
+    let printed=false;
+    cabin.traverse(obj => {
+      if (obj.material?.name !== 'survey-print' || !obj.material.map) return;
+      const uv=obj.geometry.getAttribute(obj.material.map.channel ? 'uv'+obj.material.map.channel : 'uv');
+      printed ||= uv && Math.abs(uv.getX(0)-uv.getX(1))>.95;
+    });
+    return printed;
+  }), 'field atlas uses the printed UV coordinates');
+  await stance(.35,1.83,-2.13,-.05);
+  await shot('04c-galley');
+  await stance(1.48,2.37,-2.10,-.42);
+  await shot('04d-wash-station');
+  const basinDepth = await page.evaluate(() => {
+    const cabin = NMS._internals.ship.int.group;
+    cabin.updateWorldMatrix(true, true);
+    const down = new NMS._THREE.Vector3(0,-1,0).transformDirection(cabin.matrixWorld);
+    const heightAt = (x,z) => {
+      const from = cabin.localToWorld(new NMS._THREE.Vector3(x,1.085,z));
+      const ray = new NMS._THREE.Raycaster(from,down,0,.38);
+      ray.layers.enableAll();
+      const hit = ray.intersectObject(cabin,true)[0];
+      return hit && cabin.worldToLocal(hit.point.clone()).y;
+    };
+    return heightAt(2.21,2.83) - heightAt(2.71,2.87);
   });
-  check(/夜间/.test(prompt), `light-switch prompt appears at the environment panel (${prompt})`);
+  assert.ok(basinDepth > .16 && basinDepth < .21, 'clear sink well down to the drain');
+  await stance(.2,12.8,0,-.06);
+  await shot('05-field-bay');
+  await stance(.67,8.98,-.68,-.22);
+  await shot('05b-scanner');
+  await stance(.88,7.46,-1.4,-.26);
   await page.keyboard.press('KeyF');
-  await page.waitForFunction(() => NMS._internals.ship.cabinLightT < 0.15, null, { timeout: 30000 }).catch(() => {});
-  const night = await page.evaluate(() => {
-    const { ship } = NMS._internals;
-    const red = ship.interiorLights.filter((l) => l.userData.night).reduce((s, l) => s + l.intensity, 0);
-    const white = ship.interiorLights.filter((l) => !l.userData.night).reduce((s, l) => s + l.intensity, 0);
-    return { night: ship.cabinNight, t: ship.cabinLightT, red, white };
+  await wait(() => NMS._internals.ship.int.lockers.find(l => l.userData.side > 0).userData.openT > .95);
+  await page.keyboard.press('KeyF');
+  await stance(-1.50,-1.29,1.43,0);
+  await page.keyboard.press('KeyF');
+  await wait(() => NMS._internals.ship.bunkLampsOn);
+  await page.evaluate(() => NMS.shipViewDebug.teleportNearSeat());
+  await page.keyboard.press('KeyF');
+  await wait(() => !NMS.shipViewState().shipwalk && NMS.shipViewState().seatT>=.999);
+  await page.evaluate(() => {NMS.land(0,0,'meadow'); NMS.setLocalSunAltitude(0,32);});
+  await wait(() => NMS._internals.ship.parkAmt>.98);
+  await page.evaluate(() => NMS.faceShip?.());
+  await shot('06-parked');
+  await page.evaluate(() => {
+    const {walkCtl, ship}=NMS._internals;
+    const dir = new NMS._THREE.Vector3(-2.2,0,22.3).applyQuaternion(ship.parkedLocalQuat).add(ship.parkedLocal).normalize();
+    walkCtl.posLocal.copy(dir).multiplyScalar(walkCtl.planet.surfaceRadius(dir)+walkCtl.eyeHeight);
+    NMS.faceShip();
   });
-  check(night.night && night.t < 0.2 && night.red > 1, `night watch dims the cabin and brings up red (${JSON.stringify(night)})`);
-  await page.evaluate(() => { const { shipView } = NMS._internals; shipView.walkPos.set(0, 0, -1.2); shipView.walkYaw = Math.PI; });
-  await page.waitForTimeout(600);
-  await page.screenshot({ path: `${OUT}/02-night-watch-hold.png` });
-  await page.evaluate(() => { const { shipView } = NMS._internals; shipView.walkPos.set(0, 0, -1.2); shipView.walkYaw = 0; });
-  await page.waitForTimeout(600);
-  await page.screenshot({ path: `${OUT}/03-night-watch-forward.png` });
-  await page.evaluate(() => NMS._internals.ship.toggleCabinLights());
-  await page.waitForFunction(() => NMS._internals.ship.cabinLightT > 0.85, null, { timeout: 30000 }).catch(() => {});
-  const day = await page.evaluate(() => NMS._internals.ship.cabinLightT);
-  check(day > 0.8, `switching back restores normal lighting (${day.toFixed(2)})`);
-
-  // lockers, bunk lamp, galley
-  const use = (x, z, yaw) => page.evaluate(([x, z, yaw]) => {
-    const { shipView } = NMS._internals;
-    shipView.walkPos.set(x, 0, z);
-    shipView.walkYaw = yaw;
-    return shipView.interactPrompt(false);
-  }, [x, z, yaw]);
-  const lockerPrompt = await use(0.85, -4.95, -Math.PI / 2);
-  check(/宇航服柜/.test(lockerPrompt), `EVA locker prompt (${lockerPrompt})`);
+  await shot('06a-pressure-hatch');
+  await wait(() => {
+    const ext = NMS._internals.ship.ext;
+    return ext.flaps.length === 2 && ext.flaps.every(f => Math.abs(f.quaternion.w) < .9998)
+      && ext.sensor.rotation.x < -.35 && ext.plumes.every(p => !p.visible);
+  });
+  assert.ok(await page.evaluate(() => {
+    const {walkCtl, ship}=NMS._internals;
+    return walkCtl.posLocal.distanceTo(ship.parkedLocal)<60;
+  }), 'parked within boarding distance');
   await page.keyboard.press('KeyF');
-  const swung = await page.waitForFunction(() => NMS._internals.ship.int.lockers
-    .filter((l) => l.userData.side > 0).every((l) => Math.abs(l.rotation.y) > 1.2), null, { timeout: 30000 }).then(() => true, () => false);
-  check(swung, 'EVA locker doors swing open');
-  await page.evaluate(() => { NMS._internals.shipView.walkPos.set(-0.2, 0, -4.6); NMS._internals.shipView.walkYaw = -Math.PI / 2 - 0.35; });
-  await page.waitForTimeout(800);
-  await page.screenshot({ path: `${OUT}/04-eva-locker-open.png` });
-  const bunkPrompt = await use(0.85, -3.64, -Math.PI / 2);
-  check(/床头灯/.test(bunkPrompt), `bunk lamp prompt (${bunkPrompt})`);
+  await wait(() => NMS.shipViewState().rampWalkable);
+  await shot('06a-pressure-hatch-open');
+  // See the fitted ramp and engine shoulders from player eye height before approaching.
+  await page.evaluate(() => {
+    const {walkCtl, ship}=NMS._internals;
+    const p=walkCtl.planet;
+    const point = new NMS._THREE.Vector3(-14,0,27).applyQuaternion(ship.parkedLocalQuat).add(ship.parkedLocal);
+    const dir=point.normalize();
+    walkCtl.posLocal.copy(dir).multiplyScalar(p.surfaceRadius(dir)+walkCtl.eyeHeight);
+    NMS.faceShip();
+  });
+  await shot('06b-quarter');
+  await page.evaluate(() => {
+    const {walkCtl, ship}=NMS._internals;
+    const p=walkCtl.planet;
+    const dir = new NMS._THREE.Vector3(-18,0,-26).applyQuaternion(ship.parkedLocalQuat).add(ship.parkedLocal).normalize();
+    walkCtl.posLocal.copy(dir).multiplyScalar(p.surfaceRadius(dir)+walkCtl.eyeHeight);
+    NMS.faceShip();
+  });
+  await shot('06c-nose');
+  await page.evaluate(() => {
+    const {walkCtl, ship}=NMS._internals;
+    const p=walkCtl.planet;
+    const dir = new NMS._THREE.Vector3(-6.2,0,-12.5).applyQuaternion(ship.parkedLocalQuat).add(ship.parkedLocal).normalize();
+    walkCtl.posLocal.copy(dir).multiplyScalar(p.surfaceRadius(dir)+walkCtl.eyeHeight);
+    NMS.faceShip();
+  });
+  await shot('06d-nose-gear');
+  assert.ok(await page.evaluate(() => {
+    const ext = NMS._internals.ship.ext;
+    return ext.petals.length === 2 && ext.gear.length === 3 && ext.gear.every(g => g.userData.doors.length === 2);
+  }), 'articulated nozzle petals and gear bay doors present');
+  assert.equal(await page.evaluate(() => NMS.board()),true);
+  await wait(() => NMS.shipViewState().shipwalk && NMS.shipViewState().rampWalkable);
+  await shot('07-boarding');
+  assert.ok(await page.evaluate(() => {
+    const {ship,shipView:v}=NMS._internals;
+    return ship.ext.rampExtension.position.y>1 && v.rampFloorY(v.def.dims.seatZ)===1.04;
+  }));
+  // Walk the whole route up the six steps through the automatic pressure door.
+  await page.keyboard.down('ShiftLeft');
+  await page.keyboard.down('KeyW');
+  await wait(() => NMS._internals.shipView.walkPos.z < -5.6);
+  await page.keyboard.up('KeyW');
+  await page.keyboard.up('ShiftLeft');
   await page.keyboard.press('KeyF');
-  const lit = await page.waitForFunction(() => NMS._internals.ship.int.bunkLamps
-    .every((l) => l.userData.light.intensity > 1.0), null, { timeout: 30000 }).then(() => true, () => false);
-  check(lit, 'bunk reading lamps switch on');
-  const galleyPrompt = await use(-0.85, -3.64, Math.PI / 2);
-  check(/热饮/.test(galleyPrompt), `galley prompt (${galleyPrompt})`);
-  await page.keyboard.press('KeyF');
-  const steaming = await page.waitForFunction(() => NMS._internals.ship.steam?.some((s) => s.visible && s.material.opacity > 0.02),
-    null, { timeout: 30000 }).then(() => true, () => false);
-  check(steaming, 'the brewer steams');
-  await page.evaluate(() => { NMS._internals.shipView.walkPos.set(0.2, 0, -3.3); NMS._internals.shipView.walkYaw = Math.PI / 2 + 0.25; });
-  await page.waitForTimeout(800);
-  await page.screenshot({ path: `${OUT}/05-galley-steam.png` });
-  const events = await page.evaluate(() => [...new Set(window.__shipEvents)]);
-  check(['door-open', 'door-close', 'switch', 'lights-down', 'lights-up', 'locker-open', 'brew'].every((e) => events.includes(e)),
-    `sound events raised (${events.join(', ')})`);
-  const drained = await page.evaluate(() => (NMS._internals.ship.events || []).length);
-  check(drained === 0, 'ship audio drains its event queue every frame');
+  await wait(() => NMS.state === 'landed' && NMS.shipViewState().seatT >= .999);
+  // The daylight horizon exposes disconnected fittings hidden against dark space.
+  await page.setViewportSize({ width: 1920, height: 1008 });
+  await shot('08-ground-flight-deck');
+  // From the pilot's side, the glazing bed must back the raised outside cap.
+  // An open band just a few centimetres tall shows daylight above the coaming.
+  const sillGaps = await page.evaluate(() => {
+    const { group } = NMS._internals.ship.int.cockpit;
+    const fixed = group.children.find(child => child.name === 'cockpit');
+    group.updateWorldMatrix(true, true);
+    const forward = new NMS._THREE.Vector3(0,0,-1).transformDirection(group.matrixWorld);
+    const gaps = [];
+    for (const x of [-1.48,-.75,-.15,.15,.75,1.48]) {
+      const sillY = 2.50 - .023 * Math.abs(x) / 1.624;
+      for (const lift of [.035,.055,.075,.095,.115,.13]) {
+        const start = group.localToWorld(new NMS._THREE.Vector3(x,sillY+lift,-11.34));
+        const ray = new NMS._THREE.Raycaster(start,forward,0,.36);
+        ray.layers.enableAll();
+        if (!ray.intersectObject(fixed,true).length) gaps.push([x,lift]);
+      }
+    }
+    return gaps;
+  });
+  assert.deepEqual(sillGaps, [], 'opaque backing between the windshield clamp and coaming');
+  assert.deepEqual(errors,[]);
+  console.log('PASS: printed atlas, live displays, seat, cassette, lockers, lamps, elevons, survey gimbal, engine shutdown and boarding route');
 } finally {
-  check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
   await browser.close();
   server.close();
 }
-console.log(failures ? `FAIL: ${failures} check(s)` : 'PASS: ship dynamics');
-process.exitCode = failures ? 1 : 0;

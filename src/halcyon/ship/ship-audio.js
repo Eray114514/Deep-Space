@@ -5,7 +5,7 @@
 //           near a fan), a faint electrical whine from the avionics.  It only
 //           plays while the listener is aboard (walking or in the seat), and it
 //           drops when night watch turns the cabin down.
-//   events  the things that move: sliding doors, lockers, switches, the brewer,
+//   events  the things that move: sliding doors, lockers, switches, the pilot seat,
 //           the cargo ramp and the landing gear.  Each event is placed in ship
 //           space, so it is quieter with distance and panned by where the
 //           walker is facing.
@@ -14,7 +14,7 @@
 
 
 /* fan positions (ship-local x, y, z) for the vent layer */
-const FANS = [[-0.85, 2.5, 1.44], [0.85, 2.5, 4.16], [0, 2.2, -3.2]];
+const FANS = [[-.74, 2.17, -10.95], [.74, 2.17, -10.95], [-2.70, 2.43, 9.3]];
 
 export class ShipAudio {
   constructor(flight) {
@@ -160,23 +160,20 @@ export class ShipAudio {
         tone({ from: 70, to: 240, duration: 1.1, gain: 0.04, type: 'sawtooth', lowpass: 700, delay: 0.05 });
         tone({ from: 880, to: 880, duration: 0.12, gain: 0.02, delay: 1.0, lowpass: 3000 });
         break;
-      case 'brew': {
-        tone({ from: 660, to: 660, duration: 0.09, gain: 0.03, lowpass: 3000 });
-        tone({ from: 880, to: 880, duration: 0.12, gain: 0.03, delay: 0.11, lowpass: 3000 });
-        tone({ from: 120, to: 135, duration: 3.6, gain: 0.04, type: 'sawtooth', lowpass: 380, delay: 0.3 });
-        for (let i = 0; i < 18; i++) {
-          n({ from: 900 + (i * 397) % 1500, to: 500, duration: 0.07, gain: 0.03, q: 3, delay: 1.0 + i * 0.14 + (i % 3) * 0.03 });
-        }
-        n({ from: 1800, to: 4200, duration: 1.4, gain: 0.05, q: 0.8, delay: 3.4 });       // steam
-        tone({ from: 1320, to: 1320, duration: 0.35, gain: 0.03, delay: 4.9, lowpass: 4000 });
+      case 'seat-drive':
+        tone({ from: 115, to: 148, duration: .55, gain: .035, type: 'triangle', lowpass: 480 });
+        n({ from: 440, to: 320, duration: .53, gain: .022, q: 1.1 });
         break;
-      }
+      case 'seat-latch':
+        n({ from: 2100, to: 580, duration: .045, gain: .043, q: 1.4 });
+        tone({ from: 120, to: 70, duration: .075, gain: .055, lowpass: 300 });
+        break;
       case 'ramp-open':
       case 'ramp-close':
-        tone({ from: 140, to: event.type === 'ramp-open' ? 190 : 120, duration: 2.6, gain: 0.07, type: 'sawtooth', lowpass: 520 });
-        n({ from: 700, to: 500, duration: 2.6, gain: 0.04, q: 0.9 });
+        tone({ from: 140, to: event.type === 'ramp-open' ? 190 : 120, duration: 1.08, gain: 0.07, type: 'sawtooth', lowpass: 520 });
+        n({ from: 700, to: 500, duration: 1.06, gain: 0.04, q: 0.9 });
         n({ from: 2400, to: 900, duration: 0.4, gain: 0.06, q: 0.7 });                 // seal hiss
-        tone({ from: 70, to: 40, duration: 0.3, gain: 0.18, delay: 2.5, lowpass: 220 });
+        tone({ from: 70, to: 40, duration: 0.3, gain: 0.18, delay: 1.04, lowpass: 220 });
         break;
       case 'gear-down':
       case 'gear-up': {

@@ -5,7 +5,7 @@ import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
 import { launchBrowser, launchHardwareBrowser } from './browser.js';
 
-const gpu = process.argv.includes('--gpu');
+const gpu = process.argv.includes('--gpu') || !!process.env.SHIP_GPU;
 const OUT = 'screenshots/halcyon';
 await mkdir(OUT, { recursive: true });
 const { server, port } = await startServer(0);
@@ -52,16 +52,16 @@ const cockpit = await page.evaluate(() => ({
     return {
       exists: !!mesh,
       visible: mesh?.visible,
-      cover: mesh?.material?.uniforms?.uCover?.value,
-      envGain: mesh?.material?.uniforms?.uEnvGain?.value,
+      reflectedRoom: !!mesh?.material.uniforms.uCockpitProbe.value,
+      reflectedScreen: !!mesh?.material.uniforms.uScreen.value,
     };
   })(),
 }));
 console.log('cockpit:', JSON.stringify(cockpit));
 const distance3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 check(cockpit.glass.exists && cockpit.glass.visible
-    && cockpit.glass.cover >= 0.18 && cockpit.glass.envGain >= 0.8,
-  `canopy glazing is rendered with bright-scene coverage ${JSON.stringify(cockpit.glass)}`);
+    && cockpit.glass.reflectedRoom && cockpit.glass.reflectedScreen,
+  `canopy reflects the baked cockpit and live screen ${JSON.stringify(cockpit.glass)}`);
 await shot('02-cockpit');
 
 // A flight mouse gesture feeds the reference-style damped angular controller.
@@ -124,7 +124,7 @@ const cruiseDistance = Math.hypot(
   duringStand.anchor[2] - transitionStart.anchor[2],
 );
 check(duringStand.state === 'shipwalk' && duringStand.seatT > 0 && duringStand.seatT < 1,
-  `F keeps the 0.8 s stand-up transition live (seatT=${duringStand.seatT.toFixed(3)})`);
+  `F keeps the seat-track stand-up transition live (seatT=${duringStand.seatT.toFixed(3)})`);
 check(transitionStart.foregroundOnly,
   'airborne F transition keeps the already-warmed foreground render variant');
 check(cruiseDistance > 0.2 && Math.abs(duringStand.speed - transitionStart.speed) < 1e-6,
@@ -176,7 +176,7 @@ await shot('04-interior-corridor');
 await page.evaluate(() => window.NMS.shipViewDebug?.teleportNearSeat?.());
 await settle(300);
 await page.keyboard.press('KeyF');
-await settle(12000); // dt clamps to 0.1s: 0.8s anim needs ~8 sim frames; SwiftShader at ~1fps needs ~8s wall time
+await page.waitForFunction('!NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= 0.999', null, { timeout: 35000 });
 const backInSeat = await page.evaluate(() => ({
   mode: window.NMS.shipViewState?.().viewMode,
   shipwalk: window.NMS.shipViewState?.().shipwalk,
@@ -285,7 +285,7 @@ check(!cabinWeaponCheck.weapon.rendered && cabinWeaponCheck.weapon.equip === 'ho
 // Walk aft to the cargo ramp (walkYaw = Math.PI faces +Z aft) and press F to open it.
 await page.evaluate(() => {
   const sv = NMS._internals.shipView;
-  sv.walkPos.set(0, 0, 4.6);
+  sv.walkPos.set(0, 0, sv.def.dims.rampControlZ + 0.7);
   sv.walkYaw = Math.PI;
   sv.walkPitch = -0.08;
 });

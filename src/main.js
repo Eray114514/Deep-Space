@@ -2072,7 +2072,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (!e.repeat && e.code === 'KeyE' && !paused) {
     if (state === 'walk' && isNearExteriorRamp()) shipView.toggleRamp();
-    else if (state === 'shipwalk' && shipView.walkPos.z > 3.2) shipView.toggleRamp();
+    else if (state === 'shipwalk' && shipView.walkPos.z > ship.def.dims.rampControlZ) shipView.toggleRamp();
   }
   if (!e.repeat && e.code === 'KeyT' && state === 'walk') recallShip();
   if (e.code === 'KeyH') {
@@ -2783,7 +2783,7 @@ function resolveParkedShipCollision(controller, previousPosition) {
   const rampTip = shipView.rampTipLocal();
   ship.suppressHoverSway = ship.hoverMode === 'extract'
     && Math.abs(shipCollisionCurrent.x) < 2.6
-    && shipCollisionCurrent.z > 2.5
+    && shipCollisionCurrent.z > ship.def.dims.rampHingeZ - 1
     && shipCollisionCurrent.z < rampTip.z + 3.6;
 
   // Open cargo ramp: walkable sloped deck leading smoothly from the terrain (or
@@ -2791,7 +2791,7 @@ function resolveParkedShipCollision(controller, previousPosition) {
   let onOpenRamp = false;
   if (rampOpen
       && Math.abs(shipCollisionCurrent.x) <= 1.56
-      && shipCollisionCurrent.z >= 3.2
+      && shipCollisionCurrent.z >= ship.def.dims.rampHingeZ - 0.7
       && shipCollisionCurrent.z <= rampTip.z + 0.65) {
     const deckY = shipView.rampFloorY(shipCollisionCurrent.z);
     const prevDeckY = shipView.rampFloorY(shipCollisionPrevious.z);
@@ -2817,7 +2817,7 @@ function resolveParkedShipCollision(controller, previousPosition) {
 
   if (!onOpenRamp) {
     const closedRampCollider = !rampOpen
-      ? [{ center: [0, 1.05, 7.35], half: [1.78, 1.28, 1.35] }]
+      ? [{ center: [0, 1.40, ship.def.dims.rampTopZ], half: [2.27, 1.5, 0.32] }]
       : [];
     for (const collider of [...closedRampCollider, ...SHIP_LANDING_PROFILE.colliders]) {
       const [cx, cy, cz] = collider.center;
@@ -2879,7 +2879,7 @@ function resolveParkedShipCollision(controller, previousPosition) {
 // Set the ship down on flat, dry tripod-conforming ground ~22 m from where the
 // player spawns (used by NMS.land deterministic surface fixtures).
 function parkShipNear(planet, landDir) {
-  const up = _v.copy(landDir);
+  const up = landDir.clone();
   const e1 = new THREE.Vector3();
   if (Math.abs(up.y) < 0.93) e1.set(up.z, 0, -up.x).normalize();
   else e1.set(0, -up.z, up.y).normalize();
@@ -2894,7 +2894,7 @@ function parkShipNear(planet, landDir) {
         .addScaledVector(e1, (Math.cos(a) * rad) / planet.R)
         .addScaledVector(e2, (Math.sin(a) * rad) / planet.R)
         .normalize();
-      const candidateForward = cand.clone().sub(landDir).projectOnPlane(cand).normalize();
+      const candidateForward = cand.clone().sub(up).projectOnPlane(cand).normalize();
       if (candidateForward.lengthSq() < 1e-4) candidateForward.copy(e1);
       const evalRes = evaluateTripodPad(planet, cand, candidateForward, { horizonQuat });
       if (!evalRes) continue;
@@ -2912,7 +2912,7 @@ function parkShipNear(planet, landDir) {
   const dryFound = Boolean(bestEval);
   if (!bestEval) {
     cand.copy(up).addScaledVector(e1, 22 / planet.R).normalize();
-    const candidateForward = cand.clone().sub(landDir).projectOnPlane(cand).normalize();
+    const candidateForward = cand.clone().sub(up).projectOnPlane(cand).normalize();
     if (candidateForward.lengthSq() < 1e-4) candidateForward.copy(e1);
     const bestQuat = horizonQuat(cand, candidateForward, new THREE.Quaternion());
     bestEval = findLandingSite(planet, cand.clone().multiplyScalar(planet.R + landH + 40), bestQuat, {
@@ -3085,7 +3085,6 @@ function tryLand({ hover = false } = {}) {
   shipView.closeRamp();
   ship.orbitalStandby = false;
   ship.hoverMode = null;
-  ship.gearOffsets = landing.gearOffsets || [0, 0, 0];
   recallInFlight = false;
   ship.parkedPlanet = planet;
   ship.parkedLocal = landing.padLocal;
@@ -3154,7 +3153,7 @@ function isNearExteriorRamp() {
   if (state !== 'walk' || recallInFlight || ship.orbitalStandby || ship.parkAmt < 0.98) return false;
   const p = playerShipLocal();
   if (!p) return false;
-  return Math.abs(p.x) < 3.4 && p.z > 5.2 && p.z < 14.2 && Math.abs(p.y) < 4.5;
+  return Math.abs(p.x) < 3.4 && p.z > ship.def.dims.rampHingeZ - 0.8 && p.z < ship.def.dims.rampHingeZ + 8.6 && Math.abs(p.y) < 4.5;
 }
 
 function exteriorRampPrompt() {
@@ -3182,7 +3181,7 @@ function tryEnterShipFromRamp() {
   const tip = shipView.rampTipLocal();
   const deckY = shipView.rampFloorY(p.z);
   const feet = p.y - walkCtl.eyeHeight;
-  if (Math.abs(p.x) > 1.48 || p.z > tip.z - 0.38 || p.z < 2.2 || Math.abs(feet - deckY) > 0.95) {
+  if (Math.abs(p.x) > 1.48 || p.z > tip.z - 0.38 || p.z < ship.def.dims.rampHingeZ - 0.8 || Math.abs(feet - deckY) > 0.95) {
     return false;
   }
   const planet = walkCtl.planet;
@@ -3213,7 +3212,7 @@ function scheduleHoverShipAutoDepart(planet) {
     if (departed || ship.hoverMode !== 'high' || ship.parkedPlanet !== planet) return;
     if (state === 'shipwalk' || state === 'landed' || state === 'landing') return;
     departed = true;
-    ship.emit('ramp-close', [0, 1.2, 6.6]);
+    ship.emit('ramp-close', [0, 1.2, ship.def.dims.rampHingeZ]);
     const autoSeq = createAutoDepartSequence({ planet, ship, shipView });
     addTween(autoSeq.duration, (k) => {
       if (ship.hoverMode !== 'high' || recallInFlight) return;
@@ -3397,14 +3396,14 @@ function exitShip() {
   if (state !== 'shipwalk' || !ship.parkedPosUniv) return false;
   const planet = ship.parkedPlanet;
   if (!planet || ship.parkAmt < 0.98) return false;
-  if (shipView.walkPos.z < 3.2) {
+  if (shipView.walkPos.z < ship.def.dims.rampControlZ) {
     ui.setHint('请走到尾舱坡道处再离船', true);
     return false;
   }
   if (shipView.rampTarget < 0.5) shipView.toggleRamp();
   const startLocal = planet.worldPositionToLocal(nav.pos, new THREE.Vector3());
   const startLocalQuat = planet._invFrame.clone().multiply(nav.quat);
-  const exitShipLocal = new THREE.Vector3(0, -SHIP_LANDING_PROFILE.bounds.minY, ship.def.dims.rampTopZ + 2.6);
+  const exitShipLocal = new THREE.Vector3(0, -SHIP_LANDING_PROFILE.bounds.minY, shipView.rampTipLocal().z + 2.6);
   const exitLocal = ship.parkedLocal.clone()
     .add(exitShipLocal.applyQuaternion(ship.parkedLocalQuat));
   const exitDir = exitLocal.clone().normalize();
@@ -3438,7 +3437,7 @@ function launchParkedShip() {
   const planet = ship.parkedPlanet;
   if (shipView.rampTarget > 0.5) {
     shipView.closeRamp();
-    ship.emit('ramp-close', [0, 1.2, 6.6]);
+    ship.emit('ramp-close', [0, 1.2, ship.def.dims.rampHingeZ]);
   } else {
     shipView.closeRamp();
   }
@@ -7195,19 +7194,26 @@ function frame(rafTs) {
   // cockpit displays read the same numbers the HUD shows
   {
     const t = ship.telemetry ??= {};
-    t.speed = spd;
+    const attitude = ship.group.quaternion;
+    _shipFwd.set(0, 0, -1).applyQuaternion(attitude);
+    t.speed = ship.parkedLocal && !ship.landingPose ? 0 : spd;
     t.alt = telemetryAltitude;
-    t.heading = (headingDeg + 360) % 360;
+    t.heading = (Math.atan2(_shipFwd.x, -_shipFwd.z) * 180 / Math.PI + 360) % 360;
     t.shield = flightPower.shield;
     t.gun = flightPower.weapon;
+    t.hull = (ui.shipHud?.hull ?? 100) / 100;
+    t.body = telemetryBody?.name || '';
+    t.system = universe.system?.name || '';
+    t.mode = state;
+    t.gear = ship.gearT || 0;
+    t.ramp = ship.rampT || 0;
     t.fuel = PULSE_FUEL_MAX > 0 ? pulseFuel / PULSE_FUEL_MAX : 1;
     t.atmosphere = envInAtmo;
     if (nearest) {
       _shipUp.copy(nav.pos).sub(nearest.posUniv).normalize();
-      _shipFwd.set(0, 0, -1).applyQuaternion(nav.quat);
-      _shipRight.set(1, 0, 0).applyQuaternion(nav.quat);
+      _shipRight.set(1, 0, 0).applyQuaternion(attitude);
       t.pitch = Math.asin(clamp(_shipFwd.dot(_shipUp), -1, 1));
-      t.roll = Math.atan2(-_shipRight.dot(_shipUp), _shipFwd.set(0, 1, 0).applyQuaternion(nav.quat).dot(_shipUp));
+      t.roll = Math.atan2(-_shipRight.dot(_shipUp), _shipFwd.set(0, 1, 0).applyQuaternion(attitude).dot(_shipUp));
     } else {
       t.pitch = 0;
       t.roll = 0;
@@ -8454,7 +8460,7 @@ window.NMS = {
     },
     teleportNearSeat() {
       if (shipView.shipwalk) {
-        shipView.walkPos.set(0, 0, ship.def.dims.seatZ + 1.15);
+        shipView.walkPos.set(0, 0, ship.def.dims.seatZ + 1.46);
         shipView.walkYaw = Math.PI;
       }
     },

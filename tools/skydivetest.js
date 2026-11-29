@@ -10,7 +10,7 @@ import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
 import { launchBrowser, launchHardwareBrowser } from './browser.js';
 
-const gpu = process.argv.includes('--gpu');
+const gpu = process.argv.includes('--gpu') || !!process.env.SHIP_GPU;
 const OUT = 'screenshots/skydive';
 await mkdir(OUT, { recursive: true });
 
@@ -186,7 +186,7 @@ try {
   await page.waitForFunction('NMS.state === "shipwalk" && NMS.shipViewState().seatT >= 0.999', null, { timeout: 30000 });
   await page.evaluate(() => {
     const sv = NMS._internals.shipView;
-    sv.walkPos.set(0, 0, 4.6);
+    sv.walkPos.set(0, 0, sv.def.dims.rampControlZ + 0.7);
     sv.walkYaw = Math.PI;
     sv.walkPitch = -0.22;
   });
@@ -528,7 +528,7 @@ try {
     const hullLocal = p.worldPositionToLocal(nav.pos.clone().add(ship.group.position), new THREE.Vector3());
     const r = hullLocal.length();
     const dir = hullLocal.clone().multiplyScalar(1 / r);
-    const bellyClearance = r - 1.05 - p.surfaceRadius(dir);
+    const bellyClearance = r - .32 - p.surfaceRadius(dir);
     return +bellyClearance.toFixed(3);
   });
   console.log('preLandClearance:', preLandClearance);
@@ -541,7 +541,7 @@ try {
     const { ship, nav } = NMS._internals;
     const p = NMS._planet(0);
     const invFrame = p.frameOrientation.clone().invert();
-    const pads = [[0, -1.60, -9.30], [2.45, -1.60, 3.60], [-2.45, -1.60, 3.60]];
+    const pads = [[0, -1.54, -7.60], [6.15, -1.54, 9.70], [-6.15, -1.54, 9.70]];
     const bellySamples = [];
     const minPadSamples = [];
     const tick = () => {
@@ -552,7 +552,7 @@ try {
       const localQuat = invFrame.clone().multiply(worldQuat).normalize();
       const r = hullLocal.length();
       const dir = hullLocal.clone().multiplyScalar(1 / r);
-      bellySamples.push(+(r - 1.05 - p.surfaceRadius(dir)).toFixed(3));
+      bellySamples.push(+(r - .32 - p.surfaceRadius(dir)).toFixed(3));
 
       let minPad = Infinity;
       for (let i = 0; i < pads.length; i++) {
@@ -589,7 +589,7 @@ try {
   const lowTrace = await lowTracePromise;
   console.log('lowTrace:', JSON.stringify(lowTrace));
   check(lowTrace.bellyMin >= 0.30
-      && lowTrace.padMin >= -0.08
+      && lowTrace.padMin >= -0.015
       && lowTrace.bellyMax <= lowTrace.bellyFirst + 1.2,
     `ultra-low landing never sinks into terrain or balloons upward ${JSON.stringify(lowTrace)}`);
 
@@ -614,11 +614,10 @@ try {
           if (NMS.state === 'landing') {
             const { p } = shipView.captureShipLocalCamera();
             trace.frames++;
-            // The overhead glass is between Z -8.22 and -6.20. The dorsal
-            // fin aft of Z +4.9 reaches 6.6 m above the deck.
-            if (p.z >= 4.9 && p.z <= 11.3 && p.y < 6.8) trace.tailClear = false;
-            if (p.z > -6.2 && p.z < 4.9 && p.y < 3.15) trace.tailClear = false;
-            if (shipView.viewMode === 'chase' && p.z > -8.22 && p.z < -6.2 && p.y < 2.5) {
+            // Follow the expedition hull from its aft fin across the roof to the glazing.
+            if (p.z >= 4.34 && p.z <= 10.05 && p.y < 5.9) trace.tailClear = false;
+            if (p.z > -6.6 && p.z < 4.34 && p.y < 4.78) trace.tailClear = false;
+            if (shipView.viewMode === 'chase' && p.z > -11.6 && p.z < -6.6 && p.y < 4.30) {
               trace.interiorReady ||= !ship.separateInterior
                 || NMS._pipeline.foregroundPass.layers.includes(SHIP_INTERIOR_LAYER);
             }
