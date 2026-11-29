@@ -115,6 +115,8 @@ try {
   await shot('03b-instrument-mount');
   await stance(.26,-7.15,1.28,-.22);
   await shot('03c-port-console');
+  await stance(.08,-7.45,.04,-.72);
+  await shot('03d-pedals');
   await stance(0.0,-5.35,Math.PI,-.16);
   await shot('04f-stairs-aft');
   await stance(.66,2.32,.82,-.16);
@@ -155,10 +157,15 @@ try {
   await shot('05-field-bay');
   await stance(.67,8.98,-.68,-.22);
   await shot('05b-scanner');
-  await stance(.88,7.46,-1.4,-.26);
+  // Stand comfortably in the aisle facing the starboard locker so both doors remain in full view.
+  await stance(-.20,7.40,-1.55,-.38);
+  assert.ok(await page.evaluate(() => NMS._internals.shipView.interactPrompt(false).includes('样本柜')),
+    'locker prompt activates from comfortable viewing distance when facing it');
   await page.keyboard.press('KeyF');
   await wait(() => NMS._internals.ship.int.lockers.find(l => l.userData.side > 0).userData.openT > .95);
+  await shot('05c-locker-open');
   await page.keyboard.press('KeyF');
+  await wait(() => NMS._internals.ship.int.lockers.find(l => l.userData.side > 0).userData.openT < .05);
   await stance(-1.50,-1.29,1.43,0);
   await page.keyboard.press('KeyF');
   await wait(() => NMS._internals.ship.bunkLampsOn);

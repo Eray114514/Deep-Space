@@ -719,7 +719,7 @@ export class Ship {
         prompt: () => this.cabinNight ? '[F] 恢复舱灯' : '[F] 切换夜间照明',
         act: () => this.toggleCabinLights() },
       ...[[-1,'port'],[1,'stbd']].map(([sign,side]) => ({
-        id: 'locker-' + side, x: sign * 1.50, z: 7.4, reach: 1.0,
+        id: 'locker-' + side, x: sign * 1.50, z: 7.4, reach: 2.45,
         prompt: () => this.lockerOpen?.[side] ? '[F] 关闭样本柜' : '[F] 打开样本柜',
         act: () => this.toggleLocker(side),
       })),
@@ -770,13 +770,13 @@ export class Ship {
       this.int.hook.rotation.set(h.x, 0, h.z);
     }
     if (this.int.lightSwitch) this.int.lightSwitch.rotation.z = THREE.MathUtils.lerp(-0.3, 0.3, this.cabinLightT);
-    // locker doors swing out on their outer hinges
+    // locker doors swing outward into the aisle on their outer hinges (leaf 0 at z=6.39, leaf 1 at z=8.49)
     for (const leaf of this.int.lockers || []) {
       const group = this.lockerOpen?.[leaf.userData.side > 0 ? 'stbd' : 'port'] ? 1 : 0;
       const t = THREE.MathUtils.lerp(leaf.userData.openT ?? 0, group, 1 - Math.exp(-step * 5));
       leaf.userData.openT = t;
-      const swing = t * t * (3 - 2 * t) * 1.75;
-      leaf.rotation.y = leaf.userData.side * (leaf.userData.leaf === 0 ? swing : -swing);
+      const swing = t * t * (3 - 2 * t) * 1.65;
+      leaf.rotation.y = -leaf.userData.side * (leaf.userData.leaf === 0 ? swing : -swing);
     }
     // bunk lamps fade on and off
     for (const lamp of this.int.bunkLamps || []) {
