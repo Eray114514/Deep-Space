@@ -108,20 +108,19 @@ export function applyFlightThrusters(velocity, quat, throttle, strafe, speedScal
   return velocity;
 }
 
-// Reference-demo steering contract: mouse input asks for an angular rate;
-// it never writes the flight quaternion directly. The damped rate gives the
-// hull finite mass, and yaw couples into a shallow bank so a turn reads as the
-// ship changing attitude instead of the universe rotating around a reticle.
-export function applyFlightSteering(quat, angularVelocity, steerX, steerY, dt) {
-  const pitchTarget = -steerY * 0.95;
-  const yawTarget = -steerX * 0.70;
-  angularVelocity.x += (pitchTarget - angularVelocity.x) * (1 - Math.exp(-3.4 * dt));
-  angularVelocity.y += (yawTarget - angularVelocity.y) * (1 - Math.exp(-3.0 * dt));
-  angularVelocity.z += (0 - angularVelocity.z) * (1 - Math.exp(-3.8 * dt));
-  // HALCYON is a 27 m corvette, not the reference demo's light fighter.
-  // Keep enough coupled bank to describe the turn, without making every
-  // mouse correction roll the whole vessel like an aerobatic craft.
-  const bankRate = angularVelocity.y * 0.24;
+// Fly-by-wire starship steering: mouse input requests a weighted angular rate
+// (never snapping the quaternion directly), Q/E command deliberate roll, and
+// yaw couples into a natural corvette bank so turns feel heavy yet crisp.
+export function applyFlightSteering(quat, angularVelocity, steerX, steerY, dt, rollInput = 0) {
+  const pitchTarget = -steerY * 1.16;
+  const yawTarget = -steerX * 0.90;
+  const rollTarget = rollInput * 1.18;
+  angularVelocity.x += (pitchTarget - angularVelocity.x) * (1 - Math.exp(-4.2 * dt));
+  angularVelocity.y += (yawTarget - angularVelocity.y) * (1 - Math.exp(-3.8 * dt));
+  angularVelocity.z += (rollTarget - angularVelocity.z) * (1 - Math.exp(-3.8 * dt));
+  // Natural coupled bank into turns gives 36 m corvette mass without
+  // spinning wildly on tiny aiming corrections.
+  const bankRate = angularVelocity.y * 0.34;
   _q.setFromEuler(_e.set(
     angularVelocity.x * dt,
     angularVelocity.y * dt,
@@ -153,6 +152,7 @@ export class SpaceControls {
     this.wheelImpulse = 0;
     this.throttleInput = 0;
     this.strafeInput = 0;
+    this.rollInput = 0;
     this.lookInput = { yaw: 0, pitch: 0 };
     this.steerInput = { x: 0, y: 0 };
     this.angularVelocity = new THREE.Vector3();
@@ -267,13 +267,13 @@ export class SpaceControls {
     if (this._drag && this._drag.id === e.pointerId) {
       this._drag.moved += Math.abs(dx) + Math.abs(dy);
       // drag-look fallback for nolock mode and touch.
-      if (this.canSteer()) this.captureSteering(dx, dy, 0.0026);
+      if (this.canSteer()) this.captureSteering(dx, dy, 0.0036);
     }
   }
 
   lockedMove(e) {
     if (!this.enabled || document.pointerLockElement !== this.dom) return;
-    if (this.canSteer()) this.captureSteering(e.movementX, e.movementY, 0.0022);
+    if (this.canSteer()) this.captureSteering(e.movementX, e.movementY, 0.0034);
   }
 
   captureSteering(dx, dy, sensitivity) {
@@ -294,6 +294,7 @@ export class SpaceControls {
   clearTransientInput() {
     this.throttleInput = 0;
     this.strafeInput = 0;
+    this.rollInput = 0;
     this.lookInput.yaw = 0;
     this.lookInput.pitch = 0;
     this.steerInput.x = 0;
@@ -355,13 +356,14 @@ export class SpaceControls {
       stabilizeHorizon(nav.quat, this.surfaceUp, response * this.horizonAssist);
     }
     const steering = this.enabled && this.canSteer();
+    const rollKey = steering ? ((keys.KeyQ ? 1 : 0) - (keys.KeyE ? 1 : 0)) : 0;
+    this.rollInput = rollKey;
     if (steering) {
       applyFlightSteering(nav.quat, this.angularVelocity,
-        this.steerInput.x, this.steerInput.y, dt);
-      // Match the reference demo's self-centring flight stick. The angular
-      // velocity has its own slower damping, so releasing the mouse settles
-      // through inertia rather than stopping on the release frame.
-      const centre = Math.exp(-1.1 * dt);
+        this.steerInput.x, this.steerInput.y, dt, rollKey);
+      // Crisp IFCS stick self-centring lets fine aiming stop cleanly while
+      // angularVelocity carries the weighted 36 m starship follow-through.
+      const centre = Math.exp(-3.8 * dt);
       this.steerInput.x *= centre;
       this.steerInput.y *= centre;
     } else {
@@ -369,14 +371,11 @@ export class SpaceControls {
     }
     const boosting = this.enabled
       && ((this.boosting && this.canMouseBoost()) || keys.ShiftLeft || keys.ShiftRight);
-    // Boost has its own lower drag curve. Previously the ordinary 2.4/s
-    // damping cancelled most of the boost acceleration, so RMB looked active
-    // while the ship barely gained speed.
+    // Coupled IFCS inertia: vacuum glides smoothly with tangible momentum while
+    // dense atmosphere retains tighter aerodynamic settling for clean approaches.
     const drag = boosting
-      ? (0.30 + this.atmosphereFactor * 0.56)
-      // Vacuum flight should coast. Atmosphere retains the stronger settling
-      // curve needed for a precise landing approach.
-      : (1.12 + this.atmosphereFactor * 1.12);
+      ? (0.26 + this.atmosphereFactor * 0.54)
+      : (0.88 + this.atmosphereFactor * 1.24);
     nav.vel.multiplyScalar(Math.exp(-dt * drag));
     if (this.enabled && this.wheelImpulse !== 0) {
       _f.set(0, 0, -1).applyQuaternion(nav.quat);

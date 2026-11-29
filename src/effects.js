@@ -607,8 +607,8 @@ export class Ship {
     /* Two shared instanced rigs (integrated plume/throat) replace per-engine mesh
        scaling.  Their nozzle roots never move; length, pressure cells and
        camera-axis safety are evaluated analytically in the shaders. */
-    const deflectX = THREE.MathUtils.clamp(-(this.lookYaw ?? 0) * 18.0, -0.55, 0.55);
-    const deflectZ = THREE.MathUtils.clamp((this.lookPitch ?? 0) * 16.0, -0.45, 0.45);
+    const deflectX = THREE.MathUtils.clamp(-((this.lookYaw ?? 0) * 14.0 + (this.turnLagYaw ?? 0) * 3.2), -0.58, 0.58);
+    const deflectZ = THREE.MathUtils.clamp((this.lookPitch ?? 0) * 12.0 + (this.turnLagPitch ?? 0) * 3.0, -0.45, 0.45);
     for (const p of this.ext.plumes) {
       if (visibilityChanged) p.visible = exhaustVisible;
       const m = p.material;
@@ -877,6 +877,11 @@ export class Ship {
     const pitchInput = flightInput?.pitch || 0;
     const throttleInput = flightInput?.throttle || 0;
     const strafeInput = flightInput?.strafe || 0;
+    const angVelX = flightInput?.angVelX || 0;
+    const angVelY = flightInput?.angVelY || 0;
+    const angVelZ = flightInput?.angVelZ || 0;
+    const slipX = flightInput?.slipX || 0;
+    const slipY = flightInput?.slipY || 0;
     const yawTarget = yawInput * 0.018;
     const pitchTarget = pitchInput * 0.014 - throttleInput * 0.008;
     this.lookYaw ??= 0;
@@ -891,23 +896,43 @@ export class Ship {
     const rollResponse = Math.abs(rollTarget) > Math.abs(this.roll) ? 4.2 : 3.2;
     this.roll += (rollTarget - this.roll) * (1 - Math.exp(-dt * rollResponse));
 
+    // Sustained starship maneuver dynamics driven by real IFCS angular velocity
+    // & lateral drift: nose leads naturally into climbs and turns while the hull
+    // carves across the frame, exposing HALCYON VII's 3/4 stern, swept wings
+    // and curving Mach-diamond exhaust while staying rock-solid at rest.
+    const dynDamp = 1 - Math.exp(-dt * 4.4);
+    this.turnLagYaw = THREE.MathUtils.lerp(this.turnLagYaw ?? 0,
+      THREE.MathUtils.clamp(angVelY * 0.14, -0.12, 0.12), dynDamp);
+    this.turnLagPitch = THREE.MathUtils.lerp(this.turnLagPitch ?? 0,
+      THREE.MathUtils.clamp(angVelX * 0.09, -0.08, 0.08), dynDamp);
+    this.turnLagBank = THREE.MathUtils.lerp(this.turnLagBank ?? 0,
+      THREE.MathUtils.clamp(angVelY * 0.25 + angVelZ * 0.10, -0.24, 0.24), 1 - Math.exp(-dt * 4.0));
+    this.slipOffsetX = THREE.MathUtils.lerp(this.slipOffsetX ?? 0,
+      THREE.MathUtils.clamp(-slipX * 2.2 + angVelY * 2.8, -3.0, 3.0), 1 - Math.exp(-dt * 3.6));
+    this.slipOffsetY = THREE.MathUtils.lerp(this.slipOffsetY ?? 0,
+      THREE.MathUtils.clamp(-slipY * 1.4 - angVelX * 1.7, -1.7, 0.55), 1 - Math.exp(-dt * 3.6));
+    this.brakePose = THREE.MathUtils.lerp(this.brakePose ?? 0,
+      throttleInput < 0 ? -throttleInput : 0, 1 - Math.exp(-dt * 5.0));
+
     // smQuat is now the passive frame anchor. All visible lag is a bounded
     // local offset below, so it cannot feed back into the navigation state.
     this.smQuat.copy(nav.quat);
     _sf.set(0, 0, -1).applyQuaternion(nav.quat);   // forward
     _su.set(0, 1, 0).applyQuaternion(nav.quat);
     this.thrustPose = this.thrustPose ?? 0;
-    const driveThrust = Math.max(boost, warp * 1.12);
-    this.thrustPose += (driveThrust - this.thrustPose) * (1 - Math.exp(-dt * 5.8));
-    // During acceleration the ship visibly lunges away from the camera. This
-    // gives thrust a foreground reference instead of making only the universe
-    // appear to slide toward a stationary model. The formation offset keeps
-    // the near engine shoulders inside the chase frame during acceleration.
-    _sv.copy(_sf).multiplyScalar(39 + this.thrustPose * 3.2)
-      .addScaledVector(_su, -8.1 + this.thrustPose * 0.35);   // formation offset
+    const driveThrust = Math.max(boost, warp * 1.12, Math.max(0, throttleInput) * 0.28);
+    this.thrustPose += (driveThrust - this.thrustPose) * (1 - Math.exp(-dt * 5.2));
+    // Heroic low-quarter 3rd-person chase framing (34.0 m aft, 7.0 m above deck):
+    // brings HALCYON VII's sculpted stern, stepped engine hoods and supersonic
+    // plumes closer with commanding 36 m scale while preserving generous aiming
+    // clearance beneath the center reticle through boost and high-G climbs.
+    const rumbleT = this.animT ?? 0;
+    const rumbleAmp = Math.max(0, this.thrustPose - 0.35) * 0.022;
+    _sv.copy(_sf).multiplyScalar(34.0 + this.thrustPose * 4.2 - this.brakePose * 2.1)
+      .addScaledVector(_su, -7.0 - this.thrustPose * 0.14 + Math.sin(rumbleT * 43.0) * rumbleAmp);
     _sr.set(1, 0, 0).applyQuaternion(nav.quat);
-    _sv.addScaledVector(_sr, -this.lookYaw * 3.2)
-      .addScaledVector(_su, this.lookPitch * 2.4);
+    _sv.addScaledVector(_sr, -this.lookYaw * 3.2 + this.slipOffsetX + Math.sin(rumbleT * 37.0) * rumbleAmp)
+      .addScaledVector(_su, this.lookPitch * 2.4 + this.slipOffsetY);
     // Start cinematic: slide in from off-screen until the offset decays to 0.
     if (this.introOffset) {
       _sv.addScaledVector(_sr, this.introOffset.x)
@@ -915,9 +940,9 @@ export class Ship {
         .addScaledVector(_sf, this.introOffset.z);
     }
     const formQuat = _sq2.copy(nav.quat)
-      .multiply(_sq.setFromAxisAngle(Y, this.lookYaw))
-      .multiply(_sq.setFromAxisAngle(X, this.lookPitch))
-      .multiply(_sq.setFromAxisAngle(_sr.set(0, 0, 1), this.roll));
+      .multiply(_sq.setFromAxisAngle(Y, this.lookYaw + this.turnLagYaw))
+      .multiply(_sq.setFromAxisAngle(X, this.lookPitch + this.turnLagPitch + this.thrustPose * 0.018))
+      .multiply(_sq.setFromAxisAngle(_sr.set(0, 0, 1), this.roll + this.turnLagBank));
 
     if (scriptedHull) {
       // During landing and liftoff the hull follows an authored planet-local
