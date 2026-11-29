@@ -345,13 +345,22 @@ export class ShipView {
     return false;
   }
 
-  /** the closest thing within reach that the walker can use */
+  /** the interactable the walker is facing (or standing right beside) within reach */
   nearestInteractable() {
     const p = this.walkPos;
-    let best = null, bestD = Infinity;
+    const fx = -Math.sin(this.walkYaw);
+    const fz = -Math.cos(this.walkYaw);
+    let best = null, bestScore = Infinity;
     for (const item of this.ship.interactables || []) {
-      const d = Math.hypot(p.x - item.x, p.z - item.z);
-      if (d < item.reach && d < bestD) { best = item; bestD = d; }
+      const dx = item.x - p.x;
+      const dz = item.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d >= item.reach) continue;
+      const dot = d > 1e-4 ? (dx * fx + dz * fz) / d : 1;
+      // Distant fixtures (e.g. lockers viewed comfortably from mid-aisle) must lie in front of the gaze.
+      if (d > 1.05 && dot < 0.35) continue;
+      const score = d - Math.max(0, dot) * 1.15;
+      if (score < bestScore) { best = item; bestScore = score; }
     }
     return best;
   }

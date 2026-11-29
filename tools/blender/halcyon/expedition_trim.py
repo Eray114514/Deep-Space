@@ -174,11 +174,18 @@ def fitted_cabin(k):
         k.box('panelGrey',(.07,.82,2.13),(s*2.49,.48,7.40),bevel=.016)
         for i in range(3):
             k.box('fabric',(.60,.23,.39),(x,.25,6.75+i*.56),bevel=.026)
-        for leaf, edge, mid in [(0,7.43,6.89),(1,7.49,8.00)]:
+        # Outer-hinged double locker doors: hinges sit on the outer stiles (z=6.39 / 8.49)
+        # while handles meet cleanly at the centreline so both leaves swing outward without clipping.
+        for leaf, edge, mid, handle_z in [(0,6.39,6.89,7.25),(1,8.49,7.99,7.63)]:
             k.begin('locker-'+tag+'-'+str(leaf),(s*1.60,.45,edge))
-            k.box('equipment-enamel',(.065,.76,.99),(s*1.60,.46,mid),bevel=.014)
-            k.box('metalDark',(.038,.13,.25),(s*1.551,.65,mid),bevel=.014)
-            k.box('metal',(.047,.030,.17),(s*1.526,.67,mid),bevel=.006)
+            k.box('equipment-enamel',(.056,.76,.98),(s*1.60,.46,mid),bevel=.012)
+            k.box('panelDark',(.032,.66,.88),(s*1.622,.46,mid),bevel=.008)
+            k.box('metalDark',(.034,.14,.18),(s*1.556,.60,handle_z),bevel=.010)
+            k.box('metal',(.042,.028,.12),(s*1.534,.62,handle_z),bevel=.005)
+            # Visible hinge knuckles seated on the outer stile pivot line.
+            for hy in (.22,.68):
+                k.rev('metal',[(.010,0),(.016,.004),(.016,.078),(.010,.082)],
+                      (s*1.572,hy,edge+(0.015 if leaf==0 else -0.015)),(0,1,0),18)
             k.end()
         # Clean overhead cable raceway and mounting cleats along the cargo cove (no clipping hooks).
         k.box('panelDark',(.18,.26,9.20),(s*2.64,2.54,10.22),bevel=.022)

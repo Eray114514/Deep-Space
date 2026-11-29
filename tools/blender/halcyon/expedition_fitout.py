@@ -14,22 +14,52 @@ def yaw(degrees):
 def flight_deck(k):
     # The central instrument cassette has a yoke at each end and a cross tube
     # tying both bearings to the console legs. The side devices stay on the arms.
-    # Rudder pedal assembly with floor hinge clevises, pushrods and hydraulic dampers.
-    k.box('metalDark',(.92,.024,.64),(0,1.055,-8.15),bevel=.008,name='pedal-floorplate')
-    for i in range(6):
-        k.box('metal',(.84,.010,.022),(0,1.068,-7.90-i*.095),bevel=.003)
+    # Top-hung aerospace rudder pedal mechanism: torque tube bolted across the lower
+    # console frame, twin cast swing arms, stirrup foot plates and hydraulic dampers.
+    k.box('metalDark',(.98,.020,.72),(0,1.052,-8.36),bevel=.006,name='pedal-heelplate')
+    for s in (-1, 1):
+        # Recessed rubber heel rest pads bolted to the floor plate.
+        k.box('rubber',(.34,.014,.32),(s*.25,1.064,-8.24),bevel=.005)
+        for ri in range(4):
+            k.box('metal',(.28,.008,.014),(s*.25,1.072,-8.13-ri*.072),bevel=.002)
+    # Crosswise rudder torque tube spanning between the two instrument-pedestal cheeks at y=1.42, z=-8.88.
+    k.rev('metalDark',[(0,0),(.036,0),(.036,1.26),(0,1.26)],(-.63,1.42,-8.88),(1,0,0),24)
+    k.rev('metal',[(0,0),(.022,0),(.022,1.32),(0,1.32)],(-.66,1.42,-8.88),(1,0,0),20)
+    for bx in (-.54, 0.0, .54):
+        k.box('panelGrey',(.075,.14,.14),(bx,1.42,-8.90),bevel=.010)
+        k.bolt((bx,1.42,-8.825),(0,0,1),.012)
+    # Central bellcrank gearbox and fore-aft linkage running back into the nose bulkhead.
+    k.box('metalDark',(.18,.15,.22),(0,1.42,-8.96),bevel=.012)
+    k.tube('chrome',[(0,1.42,-8.98),(0,1.42,-9.24)],.018,16)
+    pedal_rot = pitch(-56)
     for s in (-1, 1):
         px = s * .25
-        k.box('rubber',(.26,.042,.40),(px,1.18,-8.10),rot=pitch(-26),bevel=.012,name='rudder-pedal')
-        k.box('metalDark',(.29,.024,.43),(px,1.16,-8.11),rot=pitch(-26),bevel=.008)
-        for h in range(5):
-            k.box('metal',(.215,.012,.016),(px,1.19+.026*h,-8.24+.056*h),bevel=.003,name='tread')
-        # Heel hinge block on deck, pushrod into the nose rack and parallel damper tube.
-        k.box('metalDark',(.14,.085,.12),(px,1.095,-7.92),bevel=.010)
-        k.rev('heat',[(0,0),(.016,0),(.016,.18),(0,.18)],(px-.09,1.095,-7.92),(1,0,0),16)
-        k.tube('metal',[(px,1.19,-8.15),(px,1.16,-8.72)],.018,12)
-        k.tube('metalDark',[(px+s*.07,1.24,-8.20),(px+s*.07,1.21,-8.52)],.024,14)
-        k.tube('chrome',[(px+s*.07,1.21,-8.50),(px+s*.07,1.19,-8.75)],.013,12)
+        # Cast pivot collar on the torque tube + twin parallel swing arms reaching down to the stirrup.
+        k.rev('metal',[(.036,0),(.050,.008),(.050,.14),(.036,.148)],(px-.07,1.42,-8.88),(1,0,0),24)
+        for dx in (-.052,.052):
+            k.tube('metalDark',[(px+dx,1.42,-8.88),(px+dx,1.34,-8.68),
+                                (px+dx,1.23,-8.50)],.016,12)
+        k.box('panelGrey',(.125,.055,.045),(px,1.31,-8.64),rot=pitch(24),bevel=.006)
+        # Toe-brake hydraulic master cylinder linking the swing arm forward into the bulkhead boot.
+        k.tube('metalDark',[(px,1.31,-8.65),(px,1.28,-8.88)],.020,14)
+        k.tube('chrome',[(px,1.28,-8.86),(px,1.26,-9.12)],.011,12)
+        k.rev('rubber',[(.028,0),(.034,.012),(.024,.035),(.016,.050)],(px,1.26,-9.10),(0,0,1),18)
+        # Articulated stirrup pedal built purely in its own tilted local frame so all ribs stay flush.
+        pc = Vector((px, 1.22, -8.46))
+        ploc = lambda lx, ly, lz: pc + pedal_rot @ Vector((lx, ly, lz))
+        # Rear cast-alloy carrier yoke + pivot pin.
+        k.box('metalDark',(.18,.038,.095),ploc(0,-.024,-.04),rot=pedal_rot,bevel=.008)
+        k.rev('heat',[(0,0),(.014,0),(.014,.16),(0,.16)],(px-.08,1.225,-8.50),(1,0,0),16)
+        # Machined cast-aluminium footplate with side curb rails, flush non-slip rubber treads & heel lip.
+        k.box('panelGrey',(.23,.022,.28),ploc(0,0,0),rot=pedal_rot,bevel=.007,name='rudder-pedal')
+        k.box('rubber',(.19,.014,.23),ploc(0,.014,-.005),rot=pedal_rot,bevel=.004)
+        for sx in (-.108,.108):
+            k.box('metal',(.018,.026,.27),ploc(sx,.012,0),rot=pedal_rot,bevel=.004)
+        for hi in range(5):
+            k.box('metal',(.175,.010,.015),ploc(0,.022,-.084+hi*.042),rot=pedal_rot,bevel=.002,name='tread')
+        # Lower heel cradle lip catching the pilot's boot heel.
+        k.box('metalDark',(.23,.042,.024),ploc(0,.022,.135),rot=pedal_rot,bevel=.005)
+        k.box('paintYellow',(.15,.008,.014),ploc(0,.024,-.115),rot=pedal_rot,bevel=.002)
     k.begin('flight-cassette',(0,2.04,-8.95))
     tilt=pitch(-22)
     c=Vector((0,2.072,-8.95))
