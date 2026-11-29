@@ -72,6 +72,7 @@
     "build": "npm test && node tools/build.js",
     "build:pages": "node tools/build.js",
     "shots": "node tools/screenshot.js",
+    "audit:visual": "node tools/visual-audit.js",
     "world:lock": "node tools/export-galaxy-catalog.js && node tools/export-canonical-world.js",
     "world:curate": "node tools/curate-finite-galaxies.js 256",
     "world:curate:shots": "node tools/capture-finite-candidates.js",
