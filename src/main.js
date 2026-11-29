@@ -6513,8 +6513,10 @@ function frame(rafTs) {
     camera.updateProjectionMatrix();
   } else if (state === 'space' || state === 'shipwalk' || state === 'landed' || state === 'landing' || state === 'takeoff') {
     const riftFov = riftRoute && !riftRoute.arrived ? riftPortal.open.flash * 3.0 : 0;
-    const fovResponse = pulseBurst || pulseEchoes.length ? 30 : 6.2;
-    camera.fov += ((BASE_FOV + shipView.fovOffset() + boostVisual * 6.5 + transitChannels.fov + riftFov) - camera.fov)
+    const fovResponse = pulseBurst || pulseEchoes.length ? 30 : 5.6;
+    const cruiseFov = state === 'space' && !shipView.isCockpit()
+      ? clamp(nav.vel.length() / Math.max(spaceCtl.speedScale * 9.0, 1), 0, 1) * 2.4 : 0;
+    camera.fov += ((BASE_FOV + shipView.fovOffset() + boostVisual * 7.8 + cruiseFov + transitChannels.fov + riftFov) - camera.fov)
       * (1 - Math.exp(-dt * fovResponse));
     camera.updateProjectionMatrix();
   }
@@ -6922,6 +6924,15 @@ function frame(rafTs) {
 
 
   const wasShipForeground = ship.foregroundOnly;
+  // Compute ship-local lateral/vertical velocity slip for natural IFCS chase camera inertia.
+  let slipX = 0, slipY = 0;
+  if (state === 'space' && flightSpd > 1e-3) {
+    const slipScale = 1 / Math.max(spaceCtl.speedScale * 4.5, flightSpd * 0.55);
+    _v.set(1, 0, 0).applyQuaternion(nav.quat);
+    _v2.set(0, 1, 0).applyQuaternion(nav.quat);
+    slipX = clamp(nav.vel.dot(_v) * slipScale, -1, 1);
+    slipY = clamp(nav.vel.dot(_v2) * slipScale, -1, 1);
+  }
   // the ship flies just ahead of the camera whenever we're in flight
   ship.update(
     dt,
@@ -6935,6 +6946,11 @@ function frame(rafTs) {
       strafe: spaceCtl.strafeInput,
       yaw: spaceCtl.lookInput.yaw,
       pitch: spaceCtl.lookInput.pitch,
+      angVelX: spaceCtl.angularVelocity.x,
+      angVelY: spaceCtl.angularVelocity.y,
+      angVelZ: spaceCtl.angularVelocity.z,
+      slipX,
+      slipY,
     },
     camera,
   );

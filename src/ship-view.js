@@ -380,16 +380,16 @@ export class ShipView {
     const pitch = this.parkedOrbitPitch;
     if (Math.abs(yaw) < 1e-4 && Math.abs(pitch) < 1e-4) {
       return {
-        p: new THREE.Vector3(0, 8.1, 39),
+        p: new THREE.Vector3(0, 7.0, 34.0),
         q: new THREE.Quaternion(),
       };
     }
     const pivotY = 1.2, pivotZ = -1.5;
-    const dist = 40.8;
+    const dist = 36.0;
     const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
     const localP = new THREE.Vector3(
       Math.sin(yaw) * cosP * dist,
-      pivotY + 6.9 + sinP * dist * 0.72,
+      pivotY + 5.8 + sinP * dist * 0.72,
       pivotZ + Math.cos(yaw) * cosP * dist,
     );
     if (planet && this.ship.parkedPosUniv) {
