@@ -18,18 +18,18 @@ import * as THREE from 'three';
    baked convexity); bare / bareMetal: what shows through when it does. */
 const PRIMER = [0.30, 0.31, 0.32], ALLOY = [0.42, 0.43, 0.45];
 const FINISH = {
-  hull:        { tint: 0.14, rough: 0.16, grime: 0.22, noise: 0.10, coat: 0.55, relief: 'peel', wear: 0.32, bare: PRIMER, bareMetal: 0 },
-  hullGrey:    { tint: 0.14, rough: 0.14, grime: 0.20, noise: 0.10, coat: 0.45, relief: 'peel', wear: 0.7, bare: ALLOY, bareMetal: 0.8 },
+  hull:        { tint: 0.14, rough: 0.16, grime: 0.22, noise: 0.10, coat: 0.55, relief: 'peel', wear: 0.32, bare: PRIMER, bareMetal: 0, panels: 0.95 },
+  hullGrey:    { tint: 0.14, rough: 0.14, grime: 0.20, noise: 0.10, coat: 0.45, relief: 'peel', wear: 0.7, bare: ALLOY, bareMetal: 0.8, panels: 0.90 },
   hullDark:    { tint: 0.30, rough: 0.16, grime: 0.14, noise: 0.08, tile: 0.16, wear: 0.5, bare: [0.15, 0.15, 0.16], bareMetal: 0 },
-  accent:      { tint: 0.10, rough: 0.12, grime: 0.26, noise: 0.10, coat: 0.55, relief: 'peel', wear: 0.8, bare: PRIMER, bareMetal: 0 },
+  accent:      { tint: 0.10, rough: 0.12, grime: 0.26, noise: 0.10, coat: 0.55, relief: 'peel', wear: 0.8, bare: PRIMER, bareMetal: 0, panels: 0.85 },
   trim:        { tint: 0.10, rough: 0.10, grime: 0.10, noise: 0.08, relief: 'peel', wear: 0.7, bare: ALLOY, bareMetal: 0.8 },
   trimTwoSided: { tint: 0.0, rough: 0.0, grime: 0.0, noise: 0.06, side: THREE.DoubleSide },
   decal:       { tint: 0.0, rough: 0.0, grime: 0.20, noise: 0.08, offset: true, side: THREE.DoubleSide },
   decalLight:  { tint: 0.0, rough: 0.0, grime: 0.30, noise: 0.08, offset: true, side: THREE.DoubleSide },
   cap:         { tint: 0.0, rough: 0.0, grime: 0.15, noise: 0.10 },
-  metal:       { tint: 0.10, rough: 0.14, grime: 0.14, noise: 0.14, relief: 'brushed', wear: 0.3, bare: [0.6, 0.6, 0.62], bareMetal: 1 },
-  metalDark:   { tint: 0.14, rough: 0.14, grime: 0.16, noise: 0.14, relief: 'brushed', wear: 0.9, bare: [0.5, 0.5, 0.52], bareMetal: 1 },
-  heat:        { tint: 0.30, rough: 0.16, grime: 0.24, noise: 0.16, relief: 'brushed', wear: 0.4, bare: [0.5, 0.45, 0.4], bareMetal: 1, temper: 0.12 },
+  metal:       { tint: 0.10, rough: 0.14, grime: 0.14, noise: 0.14, relief: 'brushed', wear: 0.3, bare: [0.6, 0.6, 0.62], bareMetal: 1, panels: 0.65 },
+  metalDark:   { tint: 0.14, rough: 0.14, grime: 0.16, noise: 0.14, relief: 'brushed', wear: 0.9, bare: [0.5, 0.5, 0.52], bareMetal: 1, panels: 0.55 },
+  heat:        { tint: 0.30, rough: 0.16, grime: 0.24, noise: 0.16, relief: 'brushed', wear: 0.4, bare: [0.5, 0.45, 0.4], bareMetal: 1, temper: 0.12, panels: 0.45 },
   chrome:      { tint: 0.0, rough: 0.0, grime: 0.04, noise: 0.04 },
   rubber:      { tint: 0.0, rough: 0.0, grime: 0.08, noise: 0.06, relief: 'ribs' },
   // interior
@@ -126,10 +126,46 @@ vec3 shipBump(vec3 pos, vec3 n, float h) {
   vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
   return normalize(abs(det) * n - grad);
 }
+/* Object-space staggered aerospace fuselage skin plates, sub-panels & flush micro-rivets.
+   All height outputs are C0/C1 continuous across cell edges so dFdx/dFdy bumps never spike. */
+void shipHullPanels(vec3 P, vec3 N, float footprint, out float seam, out float rivet, out float tone, out float bumpH) {
+  vec3 an = abs(N);
+  vec2 p = an.y > max(an.x, an.z) ? vec2(P.x, P.z)
+         : (an.x > an.z ? vec2(P.y, P.z) : vec2(P.x, P.y));
+  vec2 pitch = vec2(0.84, 1.54);
+  float colId = floor(p.x / pitch.x);
+  float stagger = fract(sin(colId * 127.1 + 311.7) * 43758.5453) * 0.62;
+  vec2 cellPos = vec2(p.x / pitch.x, p.y / pitch.y + stagger);
+  vec2 cellId = floor(cellPos);
+  vec2 f = fract(cellPos);
+  float h0 = shipHash(vec3(cellId, 1.37));
+  float split = step(0.42, h0);
+  float subY = mix(pitch.y, pitch.y * 0.5, split);
+  float fy = mix(f.y, fract(f.y * 2.0), split);
+  vec2 finalId = cellId + vec2(0.0, split * step(0.5, f.y) * 0.5);
+  float h1 = shipHash(vec3(finalId, 5.91));
+  float dx = min(f.x, 1.0 - f.x) * pitch.x;
+  float dy = min(fy, 1.0 - fy) * subY;
+  float dSeam = min(dx, dy);
+  float fade = 1.0 - smoothstep(0.075, 0.28, footprint);
+  float cov = min(1.0, 0.014 / max(footprint, 0.0025));
+  seam = (1.0 - smoothstep(0.0025, 0.0075 + footprint * 0.60, dSeam)) * fade * cov;
+  float bevelGroove = (1.0 - smoothstep(0.002, 0.018 + footprint * 0.50, dSeam)) * fade;
+  /* Countersunk micro-rivet lines inset 3.6 cm from seams, spaced 18 cm, strictly faded before aliasing */
+  float rivetFade = 1.0 - smoothstep(0.006, 0.022, footprint);
+  float rPitch = 0.18;
+  vec2 rCellX = vec2(dx - 0.036, (fract(p.y / rPitch) - 0.5) * rPitch);
+  vec2 rCellY = vec2((fract(p.x / rPitch) - 0.5) * rPitch, dy - 0.036);
+  float dRivet = min(length(rCellX), length(rCellY));
+  rivet = (1.0 - smoothstep(0.004, 0.0095, dRivet)) * smoothstep(0.012, 0.024, dSeam) * rivetFade;
+  tone = (h1 - 0.5) * fade;
+  bumpH = -bevelGroove * 0.0018 - rivet * 0.00055;
+}
 `;
 
 function install(material, spec, name) {
   const tile = spec.tile ? 2 / spec.tile : 0;   // uv is metres / 2
+  const panels = !spec.interior && spec.panels ? spec.panels : 0;
   const relief = RELIEF[spec.relief];
   const wear = (spec.wear || 0) * (spec.interior ? 0.10 : 0.52);
   const bare = spec.bare || [0.4, 0.4, 0.42];
@@ -164,6 +200,9 @@ float shipBreakup;
 float shipChip;
 float shipFootprint;
 float shipGroove;
+float shipPanelSeam;
+float shipPanelTone;
+float shipPanelBump;
 ${NOISE}
 ${RELIEF_LIB}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -172,6 +211,9 @@ ${RELIEF_LIB}`)
     /* detail fades out as it drops below a pixel, or it turns to sparkle */
     float footprint = length(fwidth(vShipPos));
     shipFootprint = footprint;
+    shipPanelSeam = 0.0;
+    shipPanelTone = 0.0;
+    shipPanelBump = 0.0;
     // The cut between plates is 10 mm wide. Limit the contrast of a hit
     // to its pixel coverage once several centimetres project onto a pixel.
     shipGroove = vShipPaint.g${spec.coat && !spec.interior ? ' * min(1.0, 0.010 / max(footprint, 0.001))' : ''};
@@ -212,6 +254,16 @@ ${RELIEF_LIB}`)
     }` : ''}
     c *= 1.0 + (tint - 0.5) * ${glsl(spec.tint)};
     c *= 1.0 - ${glsl(spec.grime)} * (0.55 * smoothstep(0.52, 0.95, streak) + 0.30 * (1.0 - broad));
+    ${panels ? `{
+      float pSeam, pRivet, pTone, pBump;
+      shipHullPanels(vShipPos, normalize(vShipNrm), footprint, pSeam, pRivet, pTone, pBump);
+      float pStr = ${glsl(panels)};
+      shipPanelSeam = pSeam * pStr;
+      shipPanelTone = pTone * pStr;
+      shipPanelBump = pBump * pStr;
+      c *= 1.0 + shipPanelTone * 0.11;
+      c *= 1.0 - shipPanelSeam * 0.44 - pRivet * pStr * 0.24;
+    }` : ''}
     ${tile ? `{
       vec2 cell = vShipUv * ${glsl(tile)};
       vec2 g = fract(cell);
@@ -243,7 +295,8 @@ ${RELIEF_LIB}`)
   }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
   roughnessFactor = clamp(roughnessFactor + (vShipPaint.r - 0.5) * ${glsl(spec.rough)}
-    + (shipBreakup - 0.5) * ${glsl(spec.noise * 2)} + shipGroove * 0.3 + vShipPaint.b * 0.22, 0.045, 1.0);
+    + (shipBreakup - 0.5) * ${glsl(spec.noise * 2)} + shipGroove * 0.3 + shipPanelSeam * 0.24
+    + shipPanelTone * 0.08 + vShipPaint.b * 0.22, 0.045, 1.0);
   roughnessFactor = mix(roughnessFactor, 0.36, shipChip * ${glsl(spec.bareMetal || 0)});`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
   metalnessFactor = mix(metalnessFactor, 1.0, shipChip * ${glsl(spec.bareMetal || 0)});`)
@@ -252,13 +305,15 @@ ${RELIEF_LIB}`)
   vec3 facet = cross(dFdx(vViewPosition), dFdy(vViewPosition));
   normal = normalize(mix(normal, facet * inversesqrt(max(dot(facet, facet), 1e-20)), shipGroove));
   nonPerturbedNormal = normal;` : '#include <normal_fragment_begin>')
-      .replace('#include <normal_fragment_maps>', relief ? `#include <normal_fragment_maps>
+      .replace('#include <normal_fragment_maps>', (relief || panels) ? `#include <normal_fragment_maps>
   {
     vec3 an = abs(vShipNrm);
     vec2 p = an.x > an.y && an.x > an.z ? vShipPos.zy : (an.y > an.z ? vShipPos.xz : vShipPos.xy);
     vec3 P = vShipPos;
-    float reliefFade = 1.0 - smoothstep(${glsl(relief.span * 0.22)}, ${glsl(relief.span * 0.6)}, shipFootprint);
-    if (reliefFade > 0.0) normal = shipBump(-vViewPosition, normal, (${relief.glsl}) * reliefFade);
+    float hBump = shipPanelBump;
+    ${relief ? `float reliefFade = 1.0 - smoothstep(${glsl(relief.span * 0.22)}, ${glsl(relief.span * 0.6)}, shipFootprint);
+    if (reliefFade > 0.0) hBump += (${relief.glsl}) * reliefFade;` : ''}
+    if (abs(hBump) > 1e-7) normal = shipBump(-vViewPosition, normal, hBump);
   }` : '#include <normal_fragment_maps>')
       .replace('#include <emissivemap_fragment>', spec.glow ? `#include <emissivemap_fragment>
   {
@@ -280,7 +335,7 @@ ${RELIEF_LIB}`)
     reflectedLight.indirectSpecular += hemiIrradiance * material.specularColor * 0.22;
   }`);
   };
-  material.customProgramCacheKey = () => `halcyon-surface-11|${name}|${JSON.stringify(spec)}`;
+  material.customProgramCacheKey = () => `halcyon-surface-12|${name}|${JSON.stringify(spec)}`;
   /* three's Material.clone() does not carry onBeforeCompile, and the ship's
      radiance zones clone every interior material — keep the finish on the copy */
   const baseClone = Object.getPrototypeOf(material).clone;

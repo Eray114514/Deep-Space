@@ -80,7 +80,10 @@ for ob in list(scene.objects):
     data.transform(to_game @ ob.matrix_world)
     data.flip_normals()
     # Small differences between separately coated panels survive the glTF join.
-    if ob.name.startswith(('Shell course','Chine plating','Nacelle shield','Wing inspection cover','Hatch face','Roof cassette')):
+    if ob.name.startswith(('Shell course','Chine plating','Nacelle shield','Wing inspection cover',
+                           'Hatch face','Roof cassette','Stern dorsal hood','Stern buttress',
+                           'Upper vectoring cowl','Lower diffuser cowl','Outboard nozzle cheek',
+                           'Engine pylon upper deck','Nozzle petal')):
         color = data.color_attributes.get('Color') or data.color_attributes.new('Color','FLOAT_COLOR','CORNER')
         tint = .22 + .56 * (zlib.crc32(ob.name.encode()) % 1009) / 1008
         rgba = np.tile(np.array([tint,0,0,0],dtype=np.float32), len(color.data))
@@ -145,8 +148,9 @@ for s in (-1,1):
         z=15.15+(h+.06)*.145+.08
         outer.box('metalDark',(.35,.18,.14),(s*1.92,h,z),bevel=.026)
         outer.bolt((s*1.91,h,z+.08),(0,0,1),.049)
-outer.label('HALCYON',.32,(0,1.77,15.58),(1,0,0),(0,1,0),'decalLight')
-outer.label('HX 2291     /     FIELD OPERATIONS',.068,(0,1.57,15.50),(1,0,0),(0,1,0),'decalLight')
+outer.label('HALCYON VII',.21,(0,1.82,15.58),(1,0,0),(0,1,0),'decalLight')
+outer.label('REG HX-2291   //   EXPEDITION SURVEY',.048,(0,1.64,15.53),(1,0,0),(0,1,0),'decalLight')
+outer.label('KEEP CLEAR OF EXHAUST ZONE',.032,(0,1.52,15.51),(1,0,0),(0,1,0),'decalLight')
 groups['ramp'].extend(outer.parts)
 outer.parts=[]
 for s in (-1,1):
