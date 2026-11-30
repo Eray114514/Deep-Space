@@ -48,6 +48,7 @@ export class GameLegacyPipeline {
     gtaoEnabled = true,
     foregroundLayer = 1,
     interiorLayer = null,
+    foregroundMsaa = 0,
     realisticGrade = false,
     temporalAA = false,
   } = {}) {
@@ -87,6 +88,7 @@ export class GameLegacyPipeline {
       this.gtaoPass?.releaseTargets();
       this.volumePass?.releaseTargets();
       this.cloudPass?.releaseTargets();
+      this.foregroundPass?.releaseTargets?.();
       this.temporalAA?.releaseTargets();
       for(const bank of this.cloudLightBanks.values())bank.dispose();this.cloudLightBanks.clear();
       this.releaseCloudLightPrograms();
@@ -176,6 +178,7 @@ export class GameLegacyPipeline {
     this.foregroundPass = new ForegroundPass(
       scene, camera,
       interiorLayer === null ? foregroundLayer : [foregroundLayer, interiorLayer],
+      { msaaSamples: foregroundMsaa },
     );
     this.composer.addPass(this.foregroundPass);
 
@@ -203,9 +206,11 @@ export class GameLegacyPipeline {
       ? new SMAAPass()
       : null;
     if (this.smaa) {
-      // Catch low-contrast wing edges and panel boundaries in display space.
-      // Apply grain afterwards so it cannot mask or trigger edge detection.
-      this.smaa._materialEdges.defines.SMAA_THRESHOLD = '0.05';
+      // SMAA Ultra edge search: catch shallow diagonal wing edges, parked-ship
+      // panel lines, and post-tonemap contrast edges without blurring texture.
+      this.smaa.clear = true;
+      this.smaa._materialEdges.defines.SMAA_THRESHOLD = '0.04';
+      this.smaa._materialWeights.defines.SMAA_MAX_SEARCH_STEPS = '32';
       this.composer.addPass(this.smaa);
     }
     this.composer.addPass(this.grade);
@@ -676,6 +681,7 @@ export class GameLegacyPipeline {
       addQuadTo(group, seenHdr, outputQuad);
       addQuadTo(group, seenHdr, this.blackHolePass?.quad);
       addQuadTo(group, seenHdr, this.portalComposite?.quad);
+      addQuadTo(group, seenHdr, this.foregroundPass?.copyQuad);
       if (this.smaa) {
         const smaaEdges = this.smaa._materialEdges || this.smaa.materialEdges;
         const smaaWeights = this.smaa._materialWeights || this.smaa.materialWeights;

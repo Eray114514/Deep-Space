@@ -381,7 +381,7 @@ export class ShipView {
     const pitch = this.parkedOrbitPitch;
     if (Math.abs(yaw) < 1e-4 && Math.abs(pitch) < 1e-4) {
       return {
-        p: new THREE.Vector3(0, 7.0, 34.0),
+        p: new THREE.Vector3(0, 6.2, 41.0),
         q: new THREE.Quaternion(),
       };
     }
@@ -761,21 +761,31 @@ export class ShipView {
     this.syncCanopyCoat();
   }
 
-  /** Per-mode FOV offset over 深空's BASE_FOV (cockpit +4, cabin walk +8). */
+  /** Per-mode FOV offset over 深空's BASE_FOV (chase -10 -> 52° cinema lens, cockpit +4, cabin walk +8). */
   fovOffset() {
+    const CHASE_FOV = -10;
+    const COCKPIT_FOV = 4;
     if (this.shipwalk) {
       if (this.seatT < 1) {
         const blend = this.seatArrived === 'walk' ? this.seatT : 1 - this.seatT;
-        return 4 + 4 * blend;
+        return COCKPIT_FOV + 4 * blend;
       }
       return 8;
     }
     if (this.parkedCamBlend < 1) {
       const e = smootherstep01(this.parkedCamBlend);
-      return this.viewMode === 'cockpit' ? 4 * e : 4 * (1 - e);
+      return this.viewMode === 'cockpit'
+        ? THREE.MathUtils.lerp(CHASE_FOV, COCKPIT_FOV, e)
+        : THREE.MathUtils.lerp(COCKPIT_FOV, CHASE_FOV, e);
     }
-    if (this.isCockpit()) return 4;
-    return 0;
+    if (this.viewBlend < 1) {
+      const e = smootherstep01(this.viewBlend);
+      return this.isCockpit()
+        ? THREE.MathUtils.lerp(CHASE_FOV, COCKPIT_FOV, e)
+        : THREE.MathUtils.lerp(COCKPIT_FOV, CHASE_FOV, e);
+    }
+    if (this.isCockpit()) return COCKPIT_FOV;
+    return CHASE_FOV;
   }
 
   /* ---- prompts --------------------------------------------------------- */

@@ -93,7 +93,7 @@ def glare_shield(k):
             x,h,z,b,zb = (a+(c-a)*t for a,c in zip(this,other))
             rows.append([(x,h-.073,z+.020),(x,h-.024,z+.024),(x,h+.009,z-.037),
                          (x,b-.012,zb+.091),(x,b-.019,zb+.112),(x,h-.007,z-.053)])
-        casting(k,'padded-crash-roll','cushion',rows,.008)
+        casting(k,'padded-crash-roll','panelDark',rows,.008)
     # Cross-section of the glazing foot at the forward pressure ring.
     for side in (-1,1):
         cut=[(0,2.500),(1.624,2.477),(2.358,2.017),(2.64,1.488)]
