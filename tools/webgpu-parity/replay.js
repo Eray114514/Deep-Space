@@ -16,6 +16,7 @@ import { LiteCloudPassWebGPU } from '../../src/webgpu/post/cloud/lite-cloud-pass
 import { BlackHolePassWebGPU } from '../../src/webgpu/post/black-hole/black-hole-pass.js';
 import { PortalCompositePassWebGPU } from '../../src/webgpu/post/portal/portal-composite-pass.js';
 import { TransitPassWebGPU } from '../../src/webgpu/post/transit/transit-pass.js';
+import { GTAOPassWebGPU } from '../../src/webgpu/post/gtao/gtao-pass.js';
 
 let renderer = null;
 let device = null;
@@ -389,6 +390,73 @@ const REPLAY_HANDLERS = {
         channelNames: ['r', 'g', 'b', 'a'],
       },
     };
+  },
+
+  async gtao({ renderer: r, manifest, textures }) {
+    const pass = new GTAOPassWebGPU(r, null, { useLogDepth: true });
+    await pass.checkCompilation();
+
+    const applySerialized = (targetUniforms, serializedMap) => {
+      for (const [k, s] of Object.entries(serializedMap || {})) {
+        if (targetUniforms[k]) targetUniforms[k].value = deserializeUniformValue(s, THREE);
+      }
+    };
+
+    const results = {};
+
+    // 1. Half-res horizon GTAO + contact shadows
+    {
+      const sp = manifest.subpasses.rawAo;
+      applySerialized(pass.aoUniforms, sp.uniforms);
+      pass.aoUniforms.tDepth.value = textures.tSceneDepth;
+      const rt = new THREE.RenderTarget(sp.width, sp.height, { type: THREE.FloatType, depthBuffer: false });
+      pass.aoPass.render(rt);
+      const gpuFloat = await readGpuTextureFloat(r.backend.get(rt.texture).texture, sp.width, sp.height, true);
+      rt.dispose();
+      results.rawAo = { gpuFloat, width: sp.width, height: sp.height, channelNames: ['ao', 'contact', 'zNorm', 'a'] };
+    }
+
+    // 2. Horizontal bilateral blur
+    {
+      const sp = manifest.subpasses.blurH;
+      applySerialized(pass.blurUniforms, sp.uniforms);
+      pass.blurUniforms.tInput.value = textures.tRawAoHf;
+      const rt = new THREE.RenderTarget(sp.width, sp.height, { type: THREE.FloatType, depthBuffer: false });
+      pass.blurPass.render(rt);
+      const gpuFloat = await readGpuTextureFloat(r.backend.get(rt.texture).texture, sp.width, sp.height, true);
+      rt.dispose();
+      results.blurH = { gpuFloat, width: sp.width, height: sp.height, channelNames: ['ao', 'contact', 'zNorm', 'a'] };
+    }
+
+    // 3. Vertical bilateral blur
+    {
+      const sp = manifest.subpasses.blurV;
+      applySerialized(pass.blurUniforms, sp.uniforms);
+      pass.blurUniforms.tInput.value = textures.tBlurHHf;
+      const rt = new THREE.RenderTarget(sp.width, sp.height, { type: THREE.FloatType, depthBuffer: false });
+      pass.blurPass.render(rt);
+      const gpuFloat = await readGpuTextureFloat(r.backend.get(rt.texture).texture, sp.width, sp.height, true);
+      rt.dispose();
+      results.blurV = { gpuFloat, width: sp.width, height: sp.height, channelNames: ['ao', 'contact', 'zNorm', 'a'] };
+    }
+
+    // 4. Full-res Jimenez multi-bounce colored composite
+    {
+      const sp = manifest.subpasses.composite;
+      applySerialized(pass.compositeUniforms, sp.uniforms);
+      pass.compositeUniforms.uInvProjection.value.copy(pass.aoUniforms.uInvProjection.value);
+      pass.compositeUniforms.tBase.value = textures.tBase;
+      pass.compositeUniforms.tSceneDepth.value = textures.tSceneDepth;
+      pass.compositeUniforms.tAo.value = textures.tAo;
+      const rt = new THREE.RenderTarget(sp.width, sp.height, { type: THREE.FloatType, depthBuffer: false });
+      pass.compositePass.render(rt);
+      const gpuFloat = await readGpuTextureFloat(r.backend.get(rt.texture).texture, sp.width, sp.height, true);
+      rt.dispose();
+      results.composite = { gpuFloat, width: sp.width, height: sp.height, channelNames: ['r', 'g', 'b', 'a'] };
+    }
+
+    pass.dispose();
+    return results;
   },
 };
 

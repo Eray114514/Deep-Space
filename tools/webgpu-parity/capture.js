@@ -1566,6 +1566,193 @@ const BUILTIN_CAPTURE_ADAPTERS = {
       }, 15000);
     });
   },
+
+  gtao: async ({ uploadBaseUrl, relPrefix, scene }) => {
+    const H = window.__PARITY_CAPTURE__;
+    const { nodePipeline } = window.NMS._internals;
+    const pass = nodePipeline.gtaoPass;
+    if (!pass) throw new Error('nodePipeline.gtaoPass not found');
+
+    return await new Promise((resolveCapture, rejectCapture) => {
+      const origRender = pass.render.bind(pass);
+      let done = false;
+      pass.render = function wrappedGtaoRender(r, writeBuffer, readBuffer, deltaTime, maskActive) {
+        if (done) return origRender(r, writeBuffer, readBuffer, deltaTime, maskActive);
+        if (!pass.enabled || !readBuffer?.depthTexture) {
+          return origRender(r, writeBuffer, readBuffer, deltaTime, maskActive);
+        }
+        done = true;
+        pass.render = origRender;
+
+        const w = readBuffer.width;
+        const h = readBuffer.height;
+        const RT = readBuffer.constructor;
+
+        const baseRgba = H.readThreeTextureFloat(r, readBuffer.texture, w, h);
+        const depthRgba = H.readThreeTextureFloat(r, readBuffer.depthTexture, w, h);
+        const depthR = new Float32Array(w * h);
+        for (let i = 0; i < w * h; i++) depthR[i] = depthRgba[i * 4];
+
+        const origAoQuadRender = pass.aoQuad.render.bind(pass.aoQuad);
+        const origBlurQuadRender = pass.blurQuad.render.bind(pass.blurQuad);
+        const origCompQuadRender = pass.compositeQuad.render.bind(pass.compositeQuad);
+
+        const snap = {};
+        let blurIdx = 0;
+
+        pass.aoQuad.render = function wrappedAoQuad(rr) {
+          const curTarget = rr.getRenderTarget();
+          const hw = curTarget.width;
+          const hh = curTarget.height;
+          const floatRT = new RT(hw, hh, { type: 1015, depthBuffer: false, stencilBuffer: false });
+          rr.setRenderTarget(floatRT);
+          origAoQuadRender(rr);
+          const outRgba = H.readThreeTextureFloat(rr, floatRT.texture, hw, hh);
+          floatRT.dispose();
+
+          rr.setRenderTarget(curTarget);
+          origAoQuadRender(rr);
+          const hfRgba = H.readThreeTextureFloat(rr, curTarget.texture, hw, hh);
+
+          const uniforms = {};
+          for (const [k, entry] of Object.entries(pass.aoMaterial.uniforms)) {
+            if (k === 'tDepth') continue;
+            uniforms[k] = H.serializeUniformValue(entry?.value);
+          }
+          snap.rawAo = { width: hw, height: hh, uniforms, outRgba, hfRgba };
+        };
+
+        pass.blurQuad.render = function wrappedBlurQuad(rr) {
+          const curTarget = rr.getRenderTarget();
+          const hw = curTarget.width;
+          const hh = curTarget.height;
+          const floatRT = new RT(hw, hh, { type: 1015, depthBuffer: false, stencilBuffer: false });
+          rr.setRenderTarget(floatRT);
+          origBlurQuadRender(rr);
+          const outRgba = H.readThreeTextureFloat(rr, floatRT.texture, hw, hh);
+          floatRT.dispose();
+
+          rr.setRenderTarget(curTarget);
+          origBlurQuadRender(rr);
+          const hfRgba = H.readThreeTextureFloat(rr, curTarget.texture, hw, hh);
+
+          const uniforms = {
+            uStep: H.serializeUniformValue(pass.blurMaterial.uniforms.uStep?.value),
+          };
+          const key = blurIdx === 0 ? 'blurH' : 'blurV';
+          blurIdx++;
+          snap[key] = { width: hw, height: hh, uniforms, outRgba, hfRgba };
+        };
+
+        pass.compositeQuad.render = function wrappedCompQuad(rr) {
+          const curTarget = rr.getRenderTarget();
+          const floatRT = new RT(w, h, { type: 1015, depthBuffer: true, stencilBuffer: false });
+          rr.setRenderTarget(floatRT);
+          origCompQuadRender(rr);
+          const outRgba = H.readThreeTextureFloat(rr, floatRT.texture, w, h);
+          floatRT.dispose();
+
+          rr.setRenderTarget(curTarget);
+          origCompQuadRender(rr);
+
+          const uniforms = {};
+          for (const [k, entry] of Object.entries(pass.compositeMaterial.uniforms)) {
+            if (k === 'tBase' || k === 'tSceneDepth' || k === 'tAo') continue;
+            uniforms[k] = H.serializeUniformValue(entry?.value);
+          }
+          snap.composite = { width: w, height: h, uniforms, outRgba };
+        };
+
+        try {
+          origRender(r, writeBuffer, readBuffer, deltaTime, maskActive);
+        } finally {
+          pass.aoQuad.render = origAoQuadRender;
+          pass.blurQuad.render = origBlurQuadRender;
+          pass.compositeQuad.render = origCompQuadRender;
+        }
+
+        const inTex = readBuffer.texture;
+        (async () => {
+          const baseFile = relPrefix + '/in_tBase.bin';
+          const depthFile = relPrefix + '/in_tSceneDepth.bin';
+          const rawInFile = relPrefix + '/in_rawAoHf.bin';
+          const blurHInFile = relPrefix + '/in_blurHHf.bin';
+          const blurVInFile = relPrefix + '/in_tAo.bin';
+          const outRawFile = relPrefix + '/out_rawAo.bin';
+          const outBlurHFile = relPrefix + '/out_blurH.bin';
+          const outBlurVFile = relPrefix + '/out_blurV.bin';
+          const outCompFile = relPrefix + '/out_composite.bin';
+
+          await H.uploadBin(uploadBaseUrl, baseFile, baseRgba);
+          await H.uploadBin(uploadBaseUrl, depthFile, depthR);
+          await H.uploadBin(uploadBaseUrl, rawInFile, snap.rawAo.hfRgba);
+          await H.uploadBin(uploadBaseUrl, blurHInFile, snap.blurH.hfRgba);
+          await H.uploadBin(uploadBaseUrl, blurVInFile, snap.blurV.hfRgba);
+          await H.uploadBin(uploadBaseUrl, outRawFile, snap.rawAo.outRgba);
+          await H.uploadBin(uploadBaseUrl, outBlurHFile, snap.blurH.outRgba);
+          await H.uploadBin(uploadBaseUrl, outBlurVFile, snap.blurV.outRgba);
+          await H.uploadBin(uploadBaseUrl, outCompFile, snap.composite.outRgba);
+
+          const hw = snap.rawAo.width;
+          const hh = snap.rawAo.height;
+          await H.uploadJson(uploadBaseUrl, relPrefix + '/manifest.json', {
+            pass: 'gtao',
+            scene,
+            width: w,
+            height: h,
+            uniforms: {},
+            subpasses: {
+              rawAo: { width: hw, height: hh, uniforms: snap.rawAo.uniforms },
+              blurH: { width: hw, height: hh, uniforms: snap.blurH.uniforms },
+              blurV: { width: hw, height: hh, uniforms: snap.blurV.uniforms },
+              composite: { width: w, height: h, uniforms: snap.composite.uniforms },
+            },
+            textures: {
+              tBase: {
+                id: 'in_tBase', file: baseFile, width: w, height: h, depth: 1, channels: 4,
+                dataType: 'Float32Array', minFilter: inTex.minFilter, magFilter: inTex.magFilter,
+                wrapS: inTex.wrapS, wrapT: inTex.wrapT, flipYOnReplay: true,
+              },
+              tSceneDepth: {
+                id: 'in_tSceneDepth', file: depthFile, width: w, height: h, depth: 1, channels: 1,
+                dataType: 'Float32Array', isDepth: true, minFilter: 1003, magFilter: 1003,
+                wrapS: 1001, wrapT: 1001, flipYOnReplay: true,
+              },
+              tRawAoHf: {
+                id: 'in_rawAoHf', file: rawInFile, width: hw, height: hh, depth: 1, channels: 4,
+                dataType: 'Float32Array', minFilter: 1006, magFilter: 1006,
+                wrapS: 1001, wrapT: 1001, flipYOnReplay: true,
+              },
+              tBlurHHf: {
+                id: 'in_blurHHf', file: blurHInFile, width: hw, height: hh, depth: 1, channels: 4,
+                dataType: 'Float32Array', minFilter: 1006, magFilter: 1006,
+                wrapS: 1001, wrapT: 1001, flipYOnReplay: true,
+              },
+              tAo: {
+                id: 'in_tAo', file: blurVInFile, width: hw, height: hh, depth: 1, channels: 4,
+                dataType: 'Float32Array', minFilter: 1006, magFilter: 1006,
+                wrapS: 1001, wrapT: 1001, flipYOnReplay: true,
+              },
+            },
+            outputs: {
+              rawAo: { file: outRawFile, width: hw, height: hh, channels: 4, dataType: 'Float32Array', flipYOnReplay: true },
+              blurH: { file: outBlurHFile, width: hw, height: hh, channels: 4, dataType: 'Float32Array', flipYOnReplay: true },
+              blurV: { file: outBlurVFile, width: hw, height: hh, channels: 4, dataType: 'Float32Array', flipYOnReplay: true },
+              composite: { file: outCompFile, width: w, height: h, channels: 4, dataType: 'Float32Array', flipYOnReplay: true },
+            },
+          });
+          resolveCapture({ width: w, height: h, halfWidth: hw, halfHeight: hh, scene });
+        })().catch(rejectCapture);
+      };
+
+      setTimeout(() => {
+        if (!done) {
+          pass.render = origRender;
+          rejectCapture(new Error('Timed out waiting for gtaoPass.render()'));
+        }
+      }, 15000);
+    });
+  },
 };
 
 export async function capturePass({
