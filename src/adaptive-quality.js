@@ -10,7 +10,8 @@ function clamp(value, min, max) {
 export class FrameGpuTimer {
   constructor(renderer, { sampleEvery = 3, maxPending = 4, maxSampleAgeFrames = 45 } = {}) {
     this.renderer = renderer;
-    this.gl = renderer?.getContext?.() || null;
+    // WebGL 2 timer queries only; the WebGPU runtime has timestamp queries instead.
+    this.gl = renderer?.isWebGPURenderer ? null : (renderer?.getContext?.() || null);
     this.sampleEvery = Math.max(1, Math.floor(sampleEvery));
     this.maxPending = Math.max(1, Math.floor(maxPending));
     this.maxSampleAgeFrames = Math.max(6, Math.floor(maxSampleAgeFrames));

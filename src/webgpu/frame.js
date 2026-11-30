@@ -1,0 +1,342 @@
+// WebGPU frame pipeline (migration milestone C1, docs/engine-webgpu.md).
+//
+// Stands in for GameLegacyPipeline when the renderer is a WebGPURenderer and
+// exposes the part of its surface main.js uses. The frame is drawn here
+// directly: world layer, then the camera-attached foreground layers over a
+// cleared depth (what ForegroundPass did). Post passes that are not migrated
+// yet are inert stand-ins (see inertPass) until the WGSL ports from
+// src/webgpu/post/ are wired in.
+import * as THREE from 'three';
+import { RenderFrameState } from '../render-frame-state.js';
+
+/* ------------------------------------------------------------ inert passes */
+
+// Every property path and call main.js makes on a not-yet-migrated pass, so
+// wiring the real pass later has an exact interface list (NMS.webgpuInert()).
+export const inertPassLog = new Map();
+
+const note = (path) => inertPassLog.set(path, (inertPassLog.get(path) || 0) + 1);
+
+/**
+ * A pass that accepts anything and does nothing. Property reads return nested
+ * stand-ins, calls return undefined, assignments are remembered, `enabled`
+ * defaults to false and numeric coercion yields 0.
+ */
+export function inertPass(name) {
+  const make = (path) => {
+    const values = new Map();
+    const target = function inert() {};
+    return new Proxy(target, {
+      get(_, prop) {
+        if (prop === Symbol.toPrimitive) return (hint) => (hint === 'string' ? '' : 0);
+        if (prop === 'then' || typeof prop === 'symbol') return undefined;
+        if (prop === 'isInertPass') return true;
+        if (values.has(prop)) return values.get(prop);
+        if (prop === 'enabled') return false;
+        const child = make(`${path}.${String(prop)}`);
+        values.set(prop, child);
+        return child;
+      },
+      set(_, prop, value) {
+        note(`${path}.${String(prop)} =`);
+        values.set(prop, value);
+        return true;
+      },
+      apply() {
+        note(`${path}()`);
+        return undefined;
+      },
+    });
+  };
+  return make(name);
+}
+
+/* ------------------------------------------- unmigrated material guard */
+
+// GLSL ShaderMaterial / RawShaderMaterial cannot run on WebGPU; one invalid
+// pipeline also invalidates the whole command buffer it was encoded into.
+// Until each is migrated (C2-C7), objects using them are hidden for the
+// duration of every render call and inventoried here (NMS.webgpuInert()).
+export const unmigratedMaterials = new Map();
+
+const isUnmigrated = (material) => material && (material.isShaderMaterial || material.isRawShaderMaterial)
+  && !material.isNodeMaterial;
+
+function hideUnmigrated(roots, hidden) {
+  for (const root of roots) root?.traverseVisible?.((object) => {
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    const bad = materials.find(isUnmigrated);
+    if (!bad) return;
+    const key = `${bad.type}:${bad.name || object.name || object.type}`;
+    const entry = unmigratedMaterials.get(key) || { objects: new Set(), renders: 0 };
+    entry.objects.add(object.name || object.type);
+    entry.renders++;
+    unmigratedMaterials.set(key, entry);
+    hidden.push(object);
+  });
+  for (const object of hidden) object.visible = false;
+}
+
+const COMPILE_DEADLINE_MS = 8000;
+
+export function installUnmigratedMaterialGuard(renderer) {
+  if (renderer.__unmigratedGuard) return;
+  const render = renderer.render.bind(renderer);
+  const compileAsync = renderer.compileAsync.bind(renderer);
+  renderer.render = (scene, camera) => {
+    const hidden = [];
+    hideUnmigrated([scene], hidden);
+    try {
+      return render(scene, camera);
+    } finally {
+      for (const object of hidden) object.visible = true;
+    }
+  };
+  // compileAsync gathers its objects synchronously, so hiding only spans the
+  // call. A target that has never been drawn has no GPU depth attachment yet
+  // and would yield pipelines without a depth format: clear it once first,
+  // which allocates its attachments (compile targets hold no live content).
+  const primed = new WeakSet();
+  renderer.compileAsync = (scene, camera, targetScene = null) => {
+    const target = renderer.getRenderTarget();
+    if (target && !primed.has(target)) {
+      renderer.initRenderTarget(target);
+      renderer.clear();
+      primed.add(target);
+    }
+    const hidden = [];
+    hideUnmigrated([scene, targetScene], hidden);
+    try {
+      // A failed pipeline creation leaves compileAsync pending forever. A
+      // prewarm must never hold the game, so it gives up after a deadline.
+      let timer = null;
+      const deadline = new Promise((resolve) => {
+        timer = setTimeout(() => {
+          console.warn('WebGPU compileAsync deadline passed; continuing without a full prewarm');
+          resolve();
+        }, COMPILE_DEADLINE_MS);
+      });
+      return Promise.race([compileAsync(scene, camera, targetScene), deadline]).finally(() => clearTimeout(timer));
+    } finally {
+      for (const object of hidden) object.visible = true;
+    }
+  };
+  renderer.__unmigratedGuard = true;
+}
+
+export function unmigratedReport() {
+  return Object.fromEntries([...unmigratedMaterials].map(([key, entry]) =>
+    [key, { objects: [...entry.objects].slice(0, 6), renders: entry.renders }]));
+}
+
+/* -------------------------------------------------------- frame pipeline */
+
+const HDR_TARGET = { type: THREE.HalfFloatType, depthBuffer: true };
+
+export class WebGPUFramePipeline {
+  constructor(renderer, scene, camera, {
+    foregroundLayer = 1,
+    interiorLayer = null,
+  } = {}) {
+    this.isWebGPUFramePipeline = true;
+    this.renderer = renderer;
+    this.scene = scene;
+    this.camera = camera;
+    this.foregroundLayers = interiorLayer === null ? [foregroundLayer] : [foregroundLayer, interiorLayer];
+    this.frameState = new RenderFrameState();
+    this.programPreparation = new AbortController();
+    this.frameSubmissionActive = false;
+    this.framePacer = null;
+    this.profiler = null;
+    this.cloudProgramsEnabled = false;
+
+    // Offscreen HDR pair: compile targets for prewarm and private draws.
+    const readBuffer = new THREE.RenderTarget(1, 1, HDR_TARGET);
+    const writeBuffer = new THREE.RenderTarget(1, 1, HDR_TARGET);
+    readBuffer.texture.name = 'webgpu.frame.read';
+    writeBuffer.texture.name = 'webgpu.frame.write';
+    this.composer = {
+      readBuffer,
+      writeBuffer,
+      renderToScreen: true,
+      passes: [],
+      setSize: (w, h) => { readBuffer.setSize(w, h); writeBuffer.setSize(w, h); },
+      setPixelRatio: () => {},
+    };
+
+    // Not migrated yet: inert until the WGSL ports land.
+    for (const name of ['atmospherePass', 'cloudPass', 'gtaoPass', 'blackHolePass', 'portalComposite',
+      'warp', 'grade', 'bloom', 'foregroundPass', 'parkedInteriorPass', 'renderPass', 'sunShafts']) {
+      this[name] = inertPass(name);
+    }
+    this.volumePass = null;        // legacy volume stack: not migrated
+    this.temporalAA = null;        // rebuilt on the new architecture (C6)
+    this.smaa = null;
+    this.outputPass = null;
+
+    this.preparations = {
+      hasQueued: false,
+      submit: () => {},
+      noteForeground: () => {},
+      snapshot: () => ({ backend: 'webgpu', queued: 0 }),
+    };
+    this.cloudPrograms = {
+      ensure: () => true,
+      snapshot: () => ({ backend: 'webgpu' }),
+    };
+    this.activePlanet = null;
+    this._viewportWidth = 0;
+    this._viewportHeight = 0;
+  }
+
+  /* ---- sizing */
+  setSize(width, height, dpr = 1) {
+    this._viewportWidth = width;
+    this._viewportHeight = height;
+    this.composer.setSize(Math.max(1, Math.round(width * dpr)), Math.max(1, Math.round(height * dpr)));
+    this.invalidateTemporalHistory('resize');
+  }
+
+  setVolumeScale() {}
+
+  /* ---- world binding */
+  setActiveAtmosphere(planet, nav) {
+    this.activePlanet = planet || null;
+    this.atmospherePass.setActivePlanet?.(planet, nav);
+    this.cloudPass.setActivePlanet?.(planet);
+  }
+
+  bindVolumeDepth() {}
+  primeCloudPrograms() {}
+  prefetchCloudReceiverProgram() {}
+  prefetchCloudLightingPrograms() {}
+  updateCloudLighting() {}
+
+  /* ---- temporal state */
+  invalidateTemporalHistory(reason = 'explicit') {
+    this.frameState.invalidate(reason);
+  }
+
+  invalidateVolumeHistory(reason = 'explicit') {
+    this.invalidateTemporalHistory(reason);
+  }
+
+  setTemporalAAEnabled() { return this.temporalState(); }
+
+  temporalState() {
+    return {
+      enabled: false,
+      debugMode: 'off',
+      jitterEnabled: false,
+      jitterPixels: [0, 0],
+      historyValid: false,
+      sequence: this.frameState.sequence,
+      epoch: this.frameState.epoch,
+      reason: this.frameState.reason,
+      exposure: this.renderer.toneMappingExposure ?? 1,
+    };
+  }
+
+  /* ---- preparation and submission */
+
+  // WebGPU compiles pipelines through compileAsync (program-preparation.js),
+  // so a preparation runs immediately rather than waiting for a frame turn.
+  // Its draw capability renders a private frame into the offscreen pair.
+  prepare(work, { signal, isCurrent } = {}) {
+    if (signal?.aborted) return Promise.reject(Object.assign(new Error('Preparation cancelled'), { code: 'aborted' }));
+    if (isCurrent && !isCurrent()) return Promise.resolve(undefined);
+    try {
+      let drawn = false;
+      const draw = (options) => {
+        if (drawn) throw Error('Frame has already been drawn');
+        drawn = true;
+        return this.#renderScene(options, true);
+      };
+      return Promise.resolve(work(draw));
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+
+  async prewarmPostPasses() {}
+
+  submitFrame(work) {
+    if (typeof work !== 'function') throw new TypeError('Frame submission requires synchronous work');
+    if (this.frameSubmissionActive) throw Error('Frame submission is already active');
+    this.frameSubmissionActive = true;
+    const renderer = this.renderer;
+    const target = renderer.getRenderTarget();
+    const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+    let drawn = false, worldBlocked = false;
+    try {
+      const result = work((options) => {
+        if (drawn) throw Error('Frame has already been drawn');
+        drawn = true;
+        const rendered = this.#renderScene(options, false);
+        if (rendered === false) worldBlocked = true;
+        return rendered;
+      });
+      if (result && typeof result.then === 'function') throw new TypeError('Frame submission work must be synchronous');
+      return !worldBlocked;
+    } finally {
+      renderer.setRenderTarget(target, face, mip);
+      this.frameSubmissionActive = false;
+    }
+  }
+
+  render(options) {
+    return this.submitFrame((draw) => draw(options));
+  }
+
+  #renderScene({ origin = this.camera.position, context = this.scene, timeEpoch = null } = {}, privateFrame) {
+    const renderer = this.renderer, camera = this.camera;
+    const saved = renderer.getRenderTarget();
+    const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+    const autoClear = renderer.autoClear;
+    const mask = camera.layers.mask;
+    this.frameState.begin(camera, origin, {
+      context, timeEpoch, body: this.activePlanet,
+      exposure: renderer.toneMappingExposure ?? 1, jitterWidth: 0, jitterHeight: 0,
+    });
+    try {
+      renderer.setRenderTarget(privateFrame ? this.composer.readBuffer : null);
+      renderer.autoClear = true;
+      renderer.render(this.scene, camera);
+      // Camera-attached hero geometry over a cleared depth, as ForegroundPass did.
+      renderer.autoClear = false;
+      for (const layer of this.foregroundLayers) {
+        renderer.clearDepth();
+        camera.layers.set(layer);
+        renderer.render(this.scene, camera);
+      }
+      if (privateFrame) this.frameState.abort('private-prewarm');
+      else this.frameState.commit();
+    } catch (error) {
+      this.frameState.abort();
+      throw error;
+    } finally {
+      camera.layers.mask = mask;
+      renderer.autoClear = autoClear;
+      renderer.setRenderTarget(saved, face, mip);
+    }
+    return true;
+  }
+
+  /* ---- profiling and lifecycle (WebGL-only facilities are rebuilt later) */
+  startFramePacing() {}
+  stopFramePacing() {}
+  profilePhase(_name, work) { return work(); }
+  startProfiling() { return null; }
+  stopProfiling() { return null; }
+  performanceSnapshot() { return null; }
+  startColumnWork() {}
+  stopColumnWork() {}
+  releaseCloudLightPrograms() {}
+  async compileAsync() { return this.renderer.compileAsync(this.scene, this.camera); }
+
+  dispose() {
+    this.programPreparation.abort();
+    this.composer.readBuffer.dispose();
+    this.composer.writeBuffer.dispose();
+  }
+}

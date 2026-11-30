@@ -20,13 +20,39 @@ page.on('pageerror', (e) => note('PAGEERROR', String(e.stack || e).split('\n').s
 page.on('console', (m) => {
   const t = m.type();
   if (t === 'error' || t === 'warning') note(t.toUpperCase(), m.text());
-  if (t === 'info' && /Renderer:/.test(m.text())) note('INFO', m.text());
+  if (process.env.FULL && m.text().includes(process.env.FULL)) console.log('FULL:', m.text());
+  if (t === 'info' && /Renderer:|WEBGPU-COMPILE|WEBGPU-RENDER|BADPIPE/.test(m.text())) note('INFO', m.text());
+});
+await page.addInitScript(() => {
+  globalThis.__webgpuCompileDebug = true;
+  const orig = GPUDevice.prototype.createRenderPipelineAsync;
+  GPUDevice.prototype.createRenderPipelineAsync = function (d) {
+    if (d.depthStencil && !d.depthStencil.format) {
+      const frames = new Error().stack.split(String.fromCharCode(10)).slice(2, 30);
+      console.info('BADPIPE', d.label, frames.map((l) => l.trim().replace(/https?:\/\/[^/]+\//, '')).join(' <- '));
+    }
+    return orig.call(this, d);
+  };
 });
 await page.goto(`http://127.0.0.1:${port}/?renderer=webgpu&nolock=1${extra}`);
-const booted = await page.waitForFunction('window.NMS?.booted', null, { timeout: 90000 }).then(() => true).catch(() => false);
+const t0 = Date.now();
+let booted = false;
+for (let i = 0; i < 40; i++) {
+  await page.waitForTimeout(3000);
+  const g = await page.evaluate(() => (window.NMS?.startupGates ? { booted: Boolean(NMS.booted), ...NMS.startupGates() } : null)).catch(() => null);
+  if (!g) continue;
+  const open = Object.entries(g).filter(([k, v]) => v === false || (k.endsWith('Pending') && v === true) || (k === 'pendingChunks' && v > 0)).map(([k, v]) => `${k}=${v}`);
+  console.log(`+${((Date.now() - t0) / 1000).toFixed(0)}s`, open.join(' ') || 'all open');
+  if (g.loadingCleared) { booted = Boolean(g.booted) || true; break; }
+}
 await page.waitForTimeout(4000);
 await page.screenshot({ path: `${out}/boot-webgpu.png` });
 console.log('booted:', booted);
+if (booted) {
+  const inert = await page.evaluate(() => NMS.webgpuInert?.());
+  await (await import('node:fs/promises')).writeFile(`${out}/webgpu-inert.json`, JSON.stringify(inert, null, 2));
+  console.log('unmigrated materials:', Object.keys(inert?.materials || {}).length, ' inert pass paths:', Object.keys(inert?.passes || {}).length);
+}
 for (const [k, n] of seen) console.log(`${String(n).padStart(4)}x ${k}`);
 await browser.close();
 server.close();

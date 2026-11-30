@@ -5,6 +5,12 @@
 export function compilePrograms(renderer, source, camera, targetScene = null, {
   signal, timeoutMs = 120000,
 } = {}) {
+  // WebGPU: pipelines are created asynchronously by compileAsync itself.
+  if (renderer.isWebGPURenderer) {
+    if (signal?.aborted) return Promise.reject(Object.assign(new Error('Shader preparation cancelled'), { code: 'aborted' }));
+    // The WebGPU material guard (webgpu/frame.js) wraps compileAsync.
+    return renderer.compileAsync(source, camera, targetScene).then(() => source);
+  }
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new RangeError('Invalid shader preparation timeout');
   const started = performance.now(), canvas = renderer.domElement, registry = renderer.properties;
   const materials = new Map(), programs = new Set();
