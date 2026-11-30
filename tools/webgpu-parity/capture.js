@@ -502,6 +502,14 @@ export async function applySceneState(page, sceneName) {
       await settle(page, 2000);
       return;
     }
+    case 'warp-blur': {
+      await applySceneState(page, 'orbit');
+      return;
+    }
+    case 'warp-noblur': {
+      await applySceneState(page, 'space');
+      return;
+    }
     case 'blackhole': {
       await ev('NMS.teleport(0, 6)');
       await page.waitForTimeout(1500);
@@ -1441,6 +1449,121 @@ const BUILTIN_CAPTURE_ADAPTERS = {
           rejectCapture(new Error('Timed out waiting for portalComposite.render()'));
         }
       }, 20000);
+    });
+  },
+
+  transit: async ({ uploadBaseUrl, relPrefix, scene }) => {
+    const H = window.__PARITY_CAPTURE__;
+    const { nodePipeline } = window.NMS._internals;
+    const warpPass = nodePipeline.warp;
+    const hookPass = nodePipeline.bloom || nodePipeline.grade;
+    if (!warpPass) throw new Error('nodePipeline.warp not found');
+    if (!hookPass) throw new Error('nodePipeline.bloom/grade not found for transit capture');
+
+    return await new Promise((resolveCapture, rejectCapture) => {
+      const origRender = hookPass.render.bind(hookPass);
+      let done = false;
+      hookPass.render = function wrappedForTransit(r, writeBuffer, readBuffer, deltaTime, maskActive) {
+        if (done) return origRender(r, writeBuffer, readBuffer, deltaTime, maskActive);
+        done = true;
+        hookPass.render = origRender;
+
+        const w = readBuffer.width;
+        const h = readBuffer.height;
+        const RT = readBuffer.constructor;
+        const captureRT = new RT(w, h, { type: 1015, depthBuffer: false, stencilBuffer: false });
+
+        const inputRgba = H.readThreeTextureFloat(r, readBuffer.texture, w, h);
+
+        // Configure off-center transit profiles covering both radial-blur and non-blur branches.
+        const u = warpPass.uniforms;
+        const saved = {};
+        for (const [k, entry] of Object.entries(u)) {
+          const v = entry?.value;
+          saved[k] = (v && typeof v.clone === 'function') ? v.clone() : v;
+        }
+        u.uTime.value = 12.345;
+        u.uAspect.value = w / h;
+        u.uTanHalfFov.value = Math.tan(Math.PI / 6);
+        u.uColorA.value.setRGB(1.0, 0.92, 0.82);
+        u.uColorB.value.setRGB(0.75, 0.85, 1.0);
+        if (scene === 'warp-noblur') {
+          u.uCenter.value.set(0.62, 0.33);
+          u.uBlur.value = 0.0;
+          u.uFold.value = 0.55;
+          u.uShockR.value = 0.42;
+          u.uShockAmp.value = 0.90;
+          u.uFlash.value = 0.35;
+          u.uColorMix.value = 0.25;
+        } else {
+          u.uCenter.value.set(0.37, 0.64);
+          u.uBlur.value = 0.78;
+          u.uFold.value = 0.65;
+          u.uShockR.value = 0.34;
+          u.uShockAmp.value = 0.85;
+          u.uFlash.value = 0.42;
+          u.uColorMix.value = 0.65;
+        }
+
+        const prevRTS = warpPass.renderToScreen;
+        warpPass.renderToScreen = false;
+        try {
+          warpPass.render(r, captureRT, readBuffer, deltaTime, maskActive);
+        } finally {
+          warpPass.renderToScreen = prevRTS;
+        }
+        const outRgba = H.readThreeTextureFloat(r, captureRT.texture, w, h);
+
+        const scalarUniforms = {};
+        for (const [k, entry] of Object.entries(u)) {
+          if (k === 'tDiffuse') continue;
+          scalarUniforms[k] = H.serializeUniformValue(entry?.value);
+        }
+        const inTex = readBuffer.texture;
+
+        // Restore warp uniforms before running normal frame pass.
+        for (const [k, v] of Object.entries(saved)) {
+          if (u[k]) u[k].value = v;
+        }
+        captureRT.dispose();
+        origRender(r, writeBuffer, readBuffer, deltaTime, maskActive);
+
+        (async () => {
+          const inFile = relPrefix + '/in_tDiffuse.bin';
+          const outFile = relPrefix + '/out_color.bin';
+          await H.uploadBin(uploadBaseUrl, inFile, inputRgba);
+          await H.uploadBin(uploadBaseUrl, outFile, outRgba);
+
+          await H.uploadJson(uploadBaseUrl, relPrefix + '/manifest.json', {
+            pass: 'transit',
+            scene,
+            width: w,
+            height: h,
+            uniforms: scalarUniforms,
+            textures: {
+              tDiffuse: {
+                id: 'in_tDiffuse', file: inFile, width: w, height: h, depth: 1, channels: 4,
+                dataType: 'Float32Array', minFilter: inTex.minFilter, magFilter: inTex.magFilter,
+                wrapS: inTex.wrapS, wrapT: inTex.wrapT, flipYOnReplay: true,
+              },
+            },
+            outputs: {
+              color: {
+                file: outFile, width: w, height: h, channels: 4,
+                dataType: 'Float32Array', flipYOnReplay: true,
+              },
+            },
+          });
+          resolveCapture({ width: w, height: h, scene });
+        })().catch(rejectCapture);
+      };
+
+      setTimeout(() => {
+        if (!done) {
+          hookPass.render = origRender;
+          rejectCapture(new Error('Timed out waiting for hookPass.render() for transit'));
+        }
+      }, 15000);
     });
   },
 };

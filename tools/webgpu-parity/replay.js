@@ -15,6 +15,7 @@ import { createMultipleScatteringLutWebGPU } from '../../src/webgpu/post/atmosph
 import { LiteCloudPassWebGPU } from '../../src/webgpu/post/cloud/lite-cloud-pass.js';
 import { BlackHolePassWebGPU } from '../../src/webgpu/post/black-hole/black-hole-pass.js';
 import { PortalCompositePassWebGPU } from '../../src/webgpu/post/portal/portal-composite-pass.js';
+import { TransitPassWebGPU } from '../../src/webgpu/post/transit/transit-pass.js';
 
 let renderer = null;
 let device = null;
@@ -342,6 +343,36 @@ const REPLAY_HANDLERS = {
       depthBuffer: false,
     });
     pass.pass.render(rt);
+    const gpuFloat = await readGpuTextureFloat(
+      r.backend.get(rt.texture).texture,
+      manifest.width,
+      manifest.height,
+      manifest.outputs.color.flipYOnReplay !== false,
+    );
+    pass.dispose();
+    rt.dispose();
+    return {
+      color: {
+        gpuFloat,
+        width: manifest.width,
+        height: manifest.height,
+        channelNames: ['r', 'g', 'b', 'a'],
+      },
+    };
+  },
+
+  async transit({ renderer: r, manifest, textures, uniforms }) {
+    const pass = new TransitPassWebGPU(r);
+    await pass.checkCompilation();
+    pass.enabled = true;
+    for (const [k, v] of Object.entries(uniforms)) {
+      if (pass.uniforms[k]) pass.uniforms[k].value = v;
+    }
+    const rt = new THREE.RenderTarget(manifest.width, manifest.height, {
+      type: THREE.FloatType,
+      depthBuffer: false,
+    });
+    pass.render(textures.tDiffuse, rt);
     const gpuFloat = await readGpuTextureFloat(
       r.backend.get(rt.texture).texture,
       manifest.width,

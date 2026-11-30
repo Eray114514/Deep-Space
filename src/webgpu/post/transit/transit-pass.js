@@ -1,0 +1,60 @@
+import * as THREE from 'three';
+import { TransitShader } from '../../../transit-shader.js';
+import { WgslPass } from '../wgsl-pass.js';
+import { transitWGSL, transitUniformLayout, transitTextures } from './transit-wgsl.js';
+
+function cloneUniforms(src) {
+  const dst = {};
+  for (const [k, entry] of Object.entries(src)) {
+    const v = entry.value;
+    dst[k] = {
+      value: (v && typeof v.clone === 'function')
+        ? v.clone()
+        : (Array.isArray(v) ? v.slice() : v),
+    };
+  }
+  return dst;
+}
+
+export class TransitPassWebGPU {
+  constructor(renderer, { format = null } = {}) {
+    this.renderer = renderer;
+    this.enabled = false;
+    this.uniforms = cloneUniforms(TransitShader.uniforms);
+    this.pass = new WgslPass(renderer, {
+      label: 'TransitPassWebGPU',
+      code: transitWGSL,
+      uniforms: this.uniforms,
+      layout: transitUniformLayout,
+      textures: transitTextures,
+      format,
+    });
+  }
+
+  async checkCompilation() {
+    return this.pass.checkCompilation();
+  }
+
+  render(arg0, arg1 = null, arg2 = null) {
+    if (!this.enabled) return;
+    let readBuffer;
+    let writeBuffer;
+    if (arg0 === this.renderer) {
+      writeBuffer = arg1;
+      readBuffer = arg2;
+    } else {
+      readBuffer = arg0;
+      writeBuffer = arg1;
+    }
+    if (readBuffer && readBuffer.isRenderTarget) {
+      this.uniforms.tDiffuse.value = readBuffer.texture;
+    } else if (readBuffer !== undefined && readBuffer !== null) {
+      this.uniforms.tDiffuse.value = readBuffer;
+    }
+    this.pass.render(writeBuffer);
+  }
+
+  dispose() {
+    this.pass.dispose();
+  }
+}
