@@ -1111,6 +1111,7 @@ const MAIN_PIPELINE_OPTIONS = Object.freeze({
   gtaoEnabled: RENDER_LOOK_NEXT && qs.get('post') !== '0' && qs.get('gtao') !== '0' && !QUALITY_LOW,
   foregroundLayer: SHIP_FOREGROUND_LAYER,
   interiorLayer: RENDER_LOOK_NEXT ? SHIP_INTERIOR_LAYER : null,
+  foregroundMsaa: (QUALITY_LOW || window.matchMedia('(pointer: coarse)').matches || isSoftwareWebGL(renderer) || qs.get('fgmsaa') === '0') ? 0 : 4,
   realisticGrade: RENDER_LOOK_NEXT,
   temporalAA: TEMPORAL_AA_INITIAL,
 });

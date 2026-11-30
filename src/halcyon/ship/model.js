@@ -146,9 +146,9 @@ export function assembleShip(gltf, def, probes = null) {
      cockpit shader on its inner face only, and a tinted coat on the outer. */
   glassMaterial.side = THREE.BackSide;
   const glassCoat = new THREE.MeshPhysicalMaterial({
-    name: 'glass-coat', color: 0x183238, metalness: 0.12, roughness: 0.115,
-    transparent: true, opacity: 0.80, depthWrite: false, side: THREE.FrontSide,
-    envMapIntensity: 1.6, clearcoat: 1, clearcoatRoughness: 0.03,
+    name: 'glass-coat', color: 0x0b1a20, metalness: 0, roughness: 0.04,
+    transparent: true, opacity: 0.82, depthWrite: false, side: THREE.FrontSide,
+    envMapIntensity: 1.6, clearcoat: 1, clearcoatRoughness: 0.02,
   });
   glassCoat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, shipAmbient);
@@ -156,13 +156,21 @@ export function assembleShip(gltf, def, probes = null) {
       .replace('#include <common>', `#include <common>
         uniform vec3 uShipHemiUp;
         uniform vec3 uShipHemiSky;
-        uniform vec3 uShipHemiGround;`)
+        uniform vec3 uShipHemiGround;
+        uniform vec3 uShipPlanetDirWorld;
+        uniform vec3 uShipPlanetColor;`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        vec3 V = normalize(vViewPosition);
+        float NdotV = saturate(dot(normal, V));
         vec3 hemiUp = normalize((viewMatrix * vec4(uShipHemiUp, 0.0)).xyz);
-        vec3 reflection = reflect(-normalize(vViewPosition), normal);
+        vec3 planetV = normalize((viewMatrix * vec4(uShipPlanetDirWorld, 0.0)).xyz);
+        vec3 reflection = reflect(-V, normal);
         float skyWeight = smoothstep(-0.25, 0.35, dot(reflection, hemiUp));
-        float fresnel = 0.055 + 0.945 * pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 5.0);
-        reflectedLight.indirectSpecular += mix(uShipHemiGround, uShipHemiSky, skyWeight) * fresnel;
+        // Glass: F0 4%, and a faint warm cast from the solar-control film.
+        float fresnel = 0.04 + 0.96 * pow(1.0 - NdotV, 5.0);
+        vec3 env = mix(uShipHemiGround, uShipHemiSky, skyWeight)
+          + uShipPlanetColor * pow(saturate(dot(reflection, planetV) * 0.5 + 0.5), 5.0) * 0.65;
+        reflectedLight.indirectSpecular += env * fresnel * vec3(1.0, 0.96, 0.9) * 1.25;
       `);
   };
   for (const pane of glassPanes) {
@@ -247,10 +255,10 @@ export function assembleShip(gltf, def, probes = null) {
       const origin = inThroat
         ? new THREE.Vector3(engine.x, engine.y, engine.z - engine.r * 0.18)
         : plumeRoot(engine);
-      // The octagonal slot is wider than it is high. The dish is built in
-      // XY, while the downstream axis of the jet mesh is local Y.
-      if (inThroat) instanceScale.set(1.36, 0.66, 0.47);
-      else instanceScale.set(1.42, 1, 0.76);
+      // The octagonal turbine chamber is deep and muscular (~1.33:1). The dish
+      // is built in XY, while the downstream axis of the jet mesh is local Y.
+      if (inThroat) instanceScale.set(1.06, 0.78, 0.46);
+      else instanceScale.set(1.10, 1, 0.82);
       instanceScale.multiplyScalar(engine.r);
       instanceMatrix.compose(origin, inThroat ? new THREE.Quaternion() : plumeRotation, instanceScale);
       mesh.setMatrixAt(index, instanceMatrix);

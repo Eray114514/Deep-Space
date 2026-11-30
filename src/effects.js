@@ -304,7 +304,7 @@ export class Ship {
   }
 
   configureMaterialZones(radiance) {
-    const cloneZone = (root, environment, target) => {
+    const cloneZone = (root, environment, target, isCockpit = false) => {
       const clones = new WeakMap();
       root.traverse((object) => {
         if (!object.isMesh || !object.material) return;
@@ -314,6 +314,9 @@ export class Ship {
             const material = source.clone();
             material.envMap = environment;
             material.userData.baseEnvMapIntensity = material.envMapIntensity ?? 1;
+            if (material.userData.cockpitWindowUniform) {
+              material.userData.cockpitWindowUniform.value = isCockpit ? 1 : 0;
+            }
             applyInteriorIrradiance(material);
             clones.set(source, material);
             this.zoneMaterials.add(material);
@@ -336,8 +339,8 @@ export class Ship {
         this.exteriorMaterials.add(material);
       }
     });
-    cloneZone(this.int.group, this.probes?.cabin ?? radiance.cabinProbe?.texture, this.cabinMaterials);
-    cloneZone(this.int.cockpit.group, this.probes?.cockpit ?? radiance.cockpitProbe?.texture, this.cockpitMaterials);
+    cloneZone(this.int.group, this.probes?.cabin ?? radiance.cabinProbe?.texture, this.cabinMaterials, false);
+    cloneZone(this.int.cockpit.group, this.probes?.cockpit ?? radiance.cockpitProbe?.texture, this.cockpitMaterials, true);
     this.radiance = radiance;
   }
 
@@ -447,33 +450,60 @@ export class Ship {
    */
   updateAmbient(environment, up, proximity = 0, lightingFrame = null) {
     const sky = shipAmbient.uShipHemiSky.value, ground = shipAmbient.uShipHemiGround.value;
+    const winSky = shipAmbient.uShipWinSky.value;
+    const planetCol = shipAmbient.uShipPlanetColor.value;
+    const sunCol = shipAmbient.uShipSunColor.value;
     // When parked on the ground (Layer 0), world hemi/ambient already illuminate
     // the hull; scale the custom hull hemisphere to act only as subtle directional
     // ground-bounce / sky-sheen without double-lighting the parked ship.
     const parkedScale = this.foregroundOnly ? 1.0 : 0.28;
+    // Direction from ship toward the nearest planet (-up), used for both orbital
+    // planetshine reflection and live cockpit window illumination.
+    if (up) shipAmbient.uShipPlanetDirWorld.value.copy(up).negate();
+    else shipAmbient.uShipPlanetDirWorld.value.set(0, -1, 0);
+
     if (lightingFrame) {
       shipAmbient.uShipHemiUp.value.copy(lightingFrame.worldUp);
+      shipAmbient.uShipSunDirWorld.value.copy(lightingFrame.keyDirectionWorld);
       const air = Math.min(1, Math.max(0, lightingFrame.atmosphere));
-      // Sky hemisphere: atmospheric sky zenith/horizon in air, subtle starlight floor in space
+      // Sky hemisphere: atmospheric sky zenith/horizon in air, crisp starlight floor in space
       sky.copy(lightingFrame.shadowTint).multiplyScalar(0.55 * air);
-      sky.r += 0.006 * (1 - air) + lightingFrame.nightSkyZenith.r * 0.45 * air;
-      sky.g += 0.008 * (1 - air) + lightingFrame.nightSkyZenith.g * 0.45 * air;
-      sky.b += 0.012 * (1 - air) + lightingFrame.nightSkyZenith.b * 0.45 * air;
+      sky.r += 0.012 * (1 - air) + lightingFrame.nightSkyZenith.r * 0.45 * air;
+      sky.g += 0.016 * (1 - air) + lightingFrame.nightSkyZenith.g * 0.45 * air;
+      sky.b += 0.024 * (1 - air) + lightingFrame.nightSkyZenith.b * 0.45 * air;
+      // Cockpit dome sky/planet radiance (unscaled when parked so landed cockpit
+      // catches full outdoor sky & sunset bounce through the canopy glass).
+      winSky.copy(lightingFrame.skyHorizon).lerp(lightingFrame.skyZenith, 0.35).multiplyScalar(0.45 * air);
+      winSky.r += lightingFrame.skyHorizonSun.r * 0.22 * air + lightingFrame.nightSkyZenith.r * 0.42 * air + 0.010 * (1 - air);
+      winSky.g += lightingFrame.skyHorizonSun.g * 0.22 * air + lightingFrame.nightSkyZenith.g * 0.42 * air + 0.014 * (1 - air);
+      winSky.b += lightingFrame.skyHorizonSun.b * 0.22 * air + lightingFrame.nightSkyZenith.b * 0.42 * air + 0.020 * (1 - air);
+      // Phase-lit planetshine (strong over sunlit planet in orbit, blends into ground bounce in air)
+      planetCol.copy(lightingFrame.planetShine).multiplyScalar(1.35 * (1 - air * 0.55));
+      planetCol.r += lightingFrame.groundBounce.r * 0.45 * air;
+      planetCol.g += lightingFrame.groundBounce.g * 0.45 * air;
+      planetCol.b += lightingFrame.groundBounce.b * 0.45 * air;
+      // Direct solar/star radiance entering the canopy glass
+      const sunGain = Math.min(2.4, lightingFrame.keyIntensity * (air > 0.05 ? 0.52 : 0.42));
+      sunCol.copy(lightingFrame.keyColor).multiplyScalar(sunGain);
+
       sky.multiplyScalar(parkedScale);
       // Lower hemisphere: ground bounce in air, phase-lit planetary albedo bounce in orbit
       ground.copy(lightingFrame.groundBounce).multiplyScalar(0.75 * air);
-      ground.r += lightingFrame.planetShine.r * (1 - air * 0.65) + 0.004 * (1 - air);
-      ground.g += lightingFrame.planetShine.g * (1 - air * 0.65) + 0.005 * (1 - air);
-      ground.b += lightingFrame.planetShine.b * (1 - air * 0.65) + 0.007 * (1 - air);
+      ground.r += lightingFrame.planetShine.r * (1 - air * 0.60) + 0.008 * (1 - air);
+      ground.g += lightingFrame.planetShine.g * (1 - air * 0.60) + 0.010 * (1 - air);
+      ground.b += lightingFrame.planetShine.b * (1 - air * 0.60) + 0.014 * (1 - air);
       ground.multiplyScalar(parkedScale);
       return;
     }
     const day = environment?.day ?? 1;
     const air = Math.min(1, environment?.skyIrradiance ?? 0);
     if (up) shipAmbient.uShipHemiUp.value.copy(up);
-    sky.setRGB((0.008 + air * 0.24) * parkedScale, (0.010 + air * 0.30) * parkedScale, (0.016 + air * 0.42) * parkedScale);
+    sky.setRGB((0.012 + air * 0.24) * parkedScale, (0.016 + air * 0.30) * parkedScale, (0.024 + air * 0.42) * parkedScale);
     const shine = up ? Math.min(1, proximity * proximity) * day : 0;
-    ground.setRGB((0.005 + shine * 0.24) * parkedScale, (0.005 + shine * 0.22) * parkedScale, (0.007 + shine * 0.20) * parkedScale);
+    ground.setRGB((0.008 + shine * 0.26) * parkedScale, (0.010 + shine * 0.24) * parkedScale, (0.014 + shine * 0.22) * parkedScale);
+    winSky.setRGB(0.012 + air * 0.24, 0.016 + air * 0.30, 0.024 + air * 0.40);
+    planetCol.setRGB(shine * 0.28, shine * 0.32, shine * 0.38);
+    sunCol.setRGB(day * 0.85, day * 0.80, day * 0.72);
   }
 
   updateLighting(radiance) {
@@ -547,7 +577,7 @@ export class Ship {
       this.setExteriorEnvironment(radiance.outdoorEnvironment || radiance.spaceEnvironment);
     }
     const envScale = THREE.MathUtils.clamp(
-      (radiance?.environmentIntensity ?? 0.35) * 1.15, 0.24, 1.18,
+      (radiance?.environmentIntensity ?? 0.45) * 1.38, 0.38, 1.38,
     );
     for (const material of this.exteriorMaterials) {
       setMaterialEnvironmentIntensity(material,
@@ -973,14 +1003,14 @@ export class Ship {
     this.thrustPose = this.thrustPose ?? 0;
     const driveThrust = Math.max(boost, warp * 1.12, Math.max(0, throttleInput) * 0.28);
     this.thrustPose += (driveThrust - this.thrustPose) * (1 - Math.exp(-dt * 5.2));
-    // Heroic low-quarter 3rd-person chase framing (34.0 m aft, 7.0 m above deck):
-    // brings HALCYON VII's sculpted stern, stepped engine hoods and supersonic
-    // plumes closer with commanding 36 m scale while preserving generous aiming
-    // clearance beneath the center reticle through boost and high-G climbs.
+    // Heroic cinema 3rd-person chase framing (41.0 m aft, 6.2 m above deck, paired
+    // with 52° chase lens): lowers the downward viewing pitch to ~11.5° so the
+    // sculpted stern, deep turbine nozzles and twin stabilizers read with full
+    // vertical mass instead of wide-angle pancake compression.
     const rumbleT = this.animT ?? 0;
     const rumbleAmp = Math.max(0, this.thrustPose - 0.35) * 0.022;
-    _sv.copy(_sf).multiplyScalar(34.0 + this.thrustPose * 4.2 - this.brakePose * 2.1)
-      .addScaledVector(_su, -7.0 - this.thrustPose * 0.14 + Math.sin(rumbleT * 43.0) * rumbleAmp);
+    _sv.copy(_sf).multiplyScalar(41.0 + this.thrustPose * 4.2 - this.brakePose * 2.1)
+      .addScaledVector(_su, -6.2 - this.thrustPose * 0.14 + Math.sin(rumbleT * 43.0) * rumbleAmp);
     _sr.set(1, 0, 0).applyQuaternion(nav.quat);
     _sv.addScaledVector(_sr, -this.lookYaw * 3.2 + this.slipOffsetX + Math.sin(rumbleT * 37.0) * rumbleAmp)
       .addScaledVector(_su, this.lookPitch * 2.4 + this.slipOffsetY);
@@ -1021,7 +1051,10 @@ export class Ship {
     this.updateEngineFx(dt, speed, warp, effectiveBoost);
     this.updateGear(dt);
     this.updateMotion(dt);
-    // the cabin probes are baked in ship space: turn them with the hull
+    // the cabin probes are baked in ship space: turn them with the hull,
+    // and publish live ship-up / ship-forward vectors for cockpit window light.
+    shipAmbient.uShipUpWorld.value.set(0, 1, 0).applyQuaternion(this.group.quaternion);
+    shipAmbient.uShipFwdWorld.value.set(0, 0, -1).applyQuaternion(this.group.quaternion);
     if (this.probes) {
       _probeEuler.setFromQuaternion(_sq.copy(this.group.quaternion).invert());
       for (const material of this.cabinMaterials) material.envMapRotation.copy(_probeEuler);

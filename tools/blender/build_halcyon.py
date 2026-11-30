@@ -154,13 +154,13 @@ outer.label('KEEP CLEAR OF EXHAUST ZONE',.032,(0,1.52,15.51),(1,0,0),(0,1,0),'de
 groups['ramp'].extend(outer.parts)
 outer.parts=[]
 for s in (-1,1):
-    outer.label('DANGER   /   HOT EXHAUST',.094,(s*6.8,2.63,11.88),(s,0,0),(0,0,-s),'decal')
+    outer.label('DANGER   /   HOT EXHAUST',.094,(s*6.8,2.84,11.88),(s,0,0),(0,0,-s),'decal')
     # Large registry lettering follows the roof's longitudinal and transverse slope.
-    normal = Vector((s*.025,1,.049)).normalized()
-    right = Vector((0,-.049,1)).normalized()
+    normal = Vector((s*.025,1,.013)).normalized()
+    right = Vector((0,-.013,1)).normalized()
     up = normal.cross(right).normalized()
-    outer.label('H A L C Y O N',.31,(s*1.62,4.484,1.02),right,up,'decal')
-    outer.label('SURVEY   /   HX-2291',.108,(s*1.86,4.48,1.02),right,up,'decal')
+    outer.label('H A L C Y O N',.31,(s*1.62,4.677,1.02),right,up,'decal')
+    outer.label('SURVEY   /   HX-2291',.108,(s*1.86,4.673,1.02),right,up,'decal')
 # End cap at the forebody closes both hull halves around a sensor port.
 outer.box('metalDark',(.68,.27,.11),(0,1.24,-18.36),bevel=.044)
 outer.rev('metal',[(0,0),(.11,0),(.11,.055),(.081,.067),(.071,.04)],(0,1.24,-18.43),(0,0,-1),24)
@@ -208,8 +208,8 @@ for tag,axis in hull.flap_axes.items():
     marker('flap-'+tag+'-axis',axis[1])
 
 for i,s in enumerate((-1,1)):
-    marker('engine-'+str(i),(s*6.56,1.23,17.07),.82)
-    marker('glow-'+('red' if s<0 else 'green'),(s*12.72,2.27,13.1))
+    marker('engine-'+str(i),(s*6.56,1.40,17.07),.90)
+    marker('glow-'+('red' if s<0 else 'green'),(s*11.92,2.30,13.0))
     marker('glow-landing-'+str(i),(s*4.34,.44,-6.38))
 if args.export and not args.nobake:
     bake.setup(scene,args.samples)
@@ -220,8 +220,8 @@ if args.export and not args.nobake:
     ao_targets=[nodes[n] for n in ('exterior','ramp','petals-0','petals-1') if n in nodes]
     bake.bake_occlusion(scene,ao_targets,min(48,args.samples))
     bake.bake_soot(nodes['exterior'], [
-        ((-6.56, 1.23, 15.6), 2.1, 2.8),
-        ((6.56, 1.23, 15.6), 2.1, 2.8),
+        ((-6.56, 1.40, 15.6), 2.1, 2.8),
+        ((6.56, 1.40, 15.6), 2.1, 2.8),
         ((-6.45, 3.15, 6.4), 1.5, 3.5),
         ((6.45, 3.15, 6.4), 1.5, 3.5),
     ], strength=0.45)

@@ -67,10 +67,16 @@ export function applyInteriorIrradiance(material) {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvCabinIrradiance = aCabinIrradiance;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uCabinIndirect;\nvarying vec3 vCabinIrradiance;')
-      .replace('#include <lights_fragment_end>',
-        '#include <lights_fragment_end>\n\treflectedLight.indirectDiffuse += diffuseColor.rgb * vCabinIrradiance * uCabinIndirect;');
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+  {
+    vec3 cabinIrr = vCabinIrradiance * uCabinIndirect;
+    reflectedLight.indirectDiffuse += material.diffuseContribution * cabinIrr;
+    float cabNdotV = saturate(dot(normal, normalize(vViewPosition)));
+    float cabFresnel = 0.24 + 0.62 * pow(1.0 - cabNdotV, 4.0);
+    reflectedLight.indirectSpecular += material.specularColorBlended * cabinIrr * cabFresnel * (1.0 - material.roughness * 0.55);
+  }`);
   };
-  material.customProgramCacheKey = () => `${cacheKey?.() || material.type}|cabin-irradiance-v1`;
+  material.customProgramCacheKey = () => `${cacheKey?.() || material.type}|cabin-irradiance-v2`;
   material.userData.interiorIrradiance = true;
   material.userData.interiorIndirectScale = indirectScale;
   material.needsUpdate = true;

@@ -16,54 +16,58 @@ import * as THREE from 'three';
    relief: the micro-surface a hand would feel (see RELIEF).
    wear: how readily the finish chips on proud edges (paint attribute A is
    baked convexity); bare / bareMetal: what shows through when it does. */
-const PRIMER = [0.30, 0.31, 0.32], ALLOY = [0.42, 0.43, 0.45];
+const PRIMER = [0.30, 0.31, 0.32], ALLOY = [0.56, 0.58, 0.62];
 const FINISH = {
-  hull:        { tint: 0.14, rough: 0.16, grime: 0.22, noise: 0.10, coat: 0.55, relief: 'peel', wear: 0.32, bare: PRIMER, bareMetal: 0, panels: 0.95 },
-  hullGrey:    { tint: 0.14, rough: 0.14, grime: 0.20, noise: 0.10, coat: 0.45, relief: 'peel', wear: 0.7, bare: ALLOY, bareMetal: 0.8, panels: 0.90 },
+  hull:        { tint: 0.14, rough: 0.16, grime: 0.20, noise: 0.11, coat: 0.68, coatRough: 0.14, relief: 'sheet', wear: 0.48, bare: ALLOY, bareMetal: 0.85, panels: 0.95, metalOverride: 0.24, roughOverride: 0.32 },
+  hullGrey:    { tint: 0.14, rough: 0.14, grime: 0.18, noise: 0.11, coat: 0.55, coatRough: 0.16, relief: 'sheet', wear: 0.75, bare: ALLOY, bareMetal: 0.90, panels: 0.90, metalOverride: 0.42, roughOverride: 0.34 },
   hullDark:    { tint: 0.30, rough: 0.16, grime: 0.14, noise: 0.08, tile: 0.16, wear: 0.5, bare: [0.15, 0.15, 0.16], bareMetal: 0 },
-  accent:      { tint: 0.10, rough: 0.12, grime: 0.26, noise: 0.10, coat: 0.55, relief: 'peel', wear: 0.8, bare: PRIMER, bareMetal: 0, panels: 0.85 },
-  trim:        { tint: 0.10, rough: 0.10, grime: 0.10, noise: 0.08, relief: 'peel', wear: 0.7, bare: ALLOY, bareMetal: 0.8 },
+  accent:      { tint: 0.12, rough: 0.13, grime: 0.22, noise: 0.11, coat: 0.84, coatRough: 0.11, relief: 'sheet', wear: 0.86, bare: ALLOY, bareMetal: 0.92, panels: 0.88, metalOverride: 0.76, roughOverride: 0.26, colorBoost: 1.18 },
+  trim:        { tint: 0.10, rough: 0.10, grime: 0.08, noise: 0.09, relief: 'brushed', wear: 0.82, bare: ALLOY, bareMetal: 0.95, metalOverride: 0.90, roughOverride: 0.26, colorBoost: 1.55 },
   trimTwoSided: { tint: 0.0, rough: 0.0, grime: 0.0, noise: 0.06, side: THREE.DoubleSide },
   decal:       { tint: 0.0, rough: 0.0, grime: 0.20, noise: 0.08, offset: true, side: THREE.DoubleSide },
   decalLight:  { tint: 0.0, rough: 0.0, grime: 0.30, noise: 0.08, offset: true, side: THREE.DoubleSide },
-  cap:         { tint: 0.0, rough: 0.0, grime: 0.15, noise: 0.10 },
-  metal:       { tint: 0.10, rough: 0.14, grime: 0.14, noise: 0.14, relief: 'brushed', wear: 0.3, bare: [0.6, 0.6, 0.62], bareMetal: 1, panels: 0.65 },
-  metalDark:   { tint: 0.14, rough: 0.14, grime: 0.16, noise: 0.14, relief: 'brushed', wear: 0.9, bare: [0.5, 0.5, 0.52], bareMetal: 1, panels: 0.55 },
-  heat:        { tint: 0.30, rough: 0.16, grime: 0.24, noise: 0.16, relief: 'brushed', wear: 0.4, bare: [0.5, 0.45, 0.4], bareMetal: 1, temper: 0.12, panels: 0.45 },
-  chrome:      { tint: 0.0, rough: 0.0, grime: 0.04, noise: 0.04 },
+  cap:         { tint: 0.0, rough: 0.0, grime: 0.12, noise: 0.10, relief: 'anodized', metalOverride: 0.78, roughOverride: 0.36, colorBoost: 1.35 },
+  metal:       { tint: 0.11, rough: 0.14, grime: 0.12, noise: 0.15, relief: 'brushed', wear: 0.52, bare: [0.68, 0.70, 0.74], bareMetal: 1, panels: 0.65, metalOverride: 0.94, roughOverride: 0.27, colorBoost: 1.24 },
+  metalDark:   { tint: 0.14, rough: 0.14, grime: 0.14, noise: 0.15, relief: 'brushed', interiorRelief: 'anodized', wear: 0.92, bare: [0.58, 0.60, 0.65], bareMetal: 1, panels: 0.55, metalOverride: 0.90, roughOverride: 0.30, colorBoost: 1.85 },
+  heat:        { tint: 0.28, rough: 0.15, grime: 0.20, noise: 0.16, relief: 'brushed', wear: 0.45, bare: [0.62, 0.54, 0.46], bareMetal: 1, temper: 0.36, panels: 0.45, metalOverride: 0.96, roughOverride: 0.24, colorBoost: 1.15 },
+  chrome:      { tint: 0.0, rough: 0.0, grime: 0.03, noise: 0.04, metalOverride: 1.0, roughOverride: 0.10 },
   rubber:      { tint: 0.0, rough: 0.0, grime: 0.08, noise: 0.06, relief: 'ribs' },
-  // interior
-  panelWhite:  { tint: 0.10, rough: 0.10, grime: 0.10, noise: 0.08, relief: 'quilt', wear: 0.35, bare: PRIMER, bareMetal: 0 },
-  panelGrey:   { tint: 0.12, rough: 0.10, grime: 0.10, noise: 0.08, relief: 'peel', wear: 0.8, bare: ALLOY, bareMetal: 0.8 },
-  panelDark:   { tint: 0.14, rough: 0.10, grime: 0.06, noise: 0.08, relief: 'peel', wear: 0.9, bare: ALLOY, bareMetal: 0.8 },
-  deck:        { tint: 0.14, rough: 0.16, grime: 0.26, noise: 0.18, relief: 'studs', wear: 0.9, bare: [0.55, 0.55, 0.57], bareMetal: 1 },
+  // interior & cockpit aerospace hardware
+  panelWhite:  { tint: 0.10, rough: 0.10, grime: 0.09, noise: 0.08, relief: 'quilt', wear: 0.35, bare: PRIMER, bareMetal: 0 },
+  panelGrey:   { tint: 0.12, rough: 0.11, grime: 0.08, noise: 0.10, relief: 'anodized', wear: 0.85, bare: [0.64, 0.66, 0.70], bareMetal: 0.95, metalOverride: 0.84, roughOverride: 0.30, colorBoost: 1.10 },
+  panelDark:   { tint: 0.14, rough: 0.12, grime: 0.06, noise: 0.11, relief: 'anodized', wear: 0.92, bare: [0.54, 0.57, 0.62], bareMetal: 0.95, metalOverride: 0.80, roughOverride: 0.35, colorBoost: 1.58 },
+  deck:        { tint: 0.14, rough: 0.16, grime: 0.24, noise: 0.18, relief: 'studs', wear: 0.9, bare: [0.58, 0.59, 0.62], bareMetal: 1, metalOverride: 0.78, roughOverride: 0.44 },
   deckMat:     { tint: 0.06, rough: 0.04, grime: 0.14, noise: 0.08, relief: 'ribs' },
   fabric:      { tint: 0.0, rough: 0.0, grime: 0.0, noise: 0.05, relief: 'weave' },
   fabricOrange: { tint: 0.0, rough: 0.0, grime: 0.08, noise: 0.06, relief: 'weave' },
   cushion:     { tint: 0.0, rough: 0.0, grime: 0.06, noise: 0.08, relief: 'leather' },
-  paintYellow: { tint: 0.0, rough: 0.0, grime: 0.28, noise: 0.10, wear: 0.3, bare: ALLOY, bareMetal: 0.8 },
-  crateGrey:   { tint: 0.30, rough: 0.14, grime: 0.24, noise: 0.14, relief: 'peel', wear: 1.0, bare: ALLOY, bareMetal: 0.9 },
-  crateOrange: { tint: 0.24, rough: 0.14, grime: 0.24, noise: 0.14, relief: 'peel', wear: 1.0, bare: ALLOY, bareMetal: 0.9 },
+  paintYellow: { tint: 0.0, rough: 0.0, grime: 0.22, noise: 0.10, coat: 0.58, coatRough: 0.17, relief: 'sheet', wear: 0.35, bare: ALLOY, bareMetal: 0.85 },
+  crateGrey:   { tint: 0.30, rough: 0.14, grime: 0.24, noise: 0.14, relief: 'anodized', wear: 1.0, bare: ALLOY, bareMetal: 0.9, metalOverride: 0.55, roughOverride: 0.42 },
+  crateOrange: { tint: 0.24, rough: 0.14, grime: 0.24, noise: 0.14, relief: 'anodized', wear: 1.0, bare: ALLOY, bareMetal: 0.9 },
 };
 
 /* Micro-relief as a height field in metres over p (the surface's own plane,
    metres) or P (object space).  `span` is the feature size: the bump fades
-   out before it drops under a pixel. */
+   out smoothly before aliasing, while complementary roughness grain stays
+   readable at mid-distance so large panels never devolve into flat clay. */
 const RELIEF = {
-  peel:    { span: 0.004, glsl: 'shipNoise(P * 420.0) * 0.00005' },
-  weave:   { span: 0.003, glsl: 'sin(p.x * 2094.0) * sin(p.y * 2094.0) * 0.00022' },
-  leather: { span: 0.008, glsl: '(shipNoise(P * 240.0) + 0.5 * shipNoise(P * 610.0)) * 0.00045' },
-  brushed: { span: 0.004, glsl: 'shipNoise(vec3(p.x * 30.0, p.y * 620.0, 1.7)) * 0.00010' },
-  ribs:    { span: 0.012, glsl: '(0.5 + 0.5 * sin(p.x * 523.6)) * 0.0007' },
-  studs:   { span: 0.05, glsl: 'shipStuds(p)' },
-  quilt:   { span: 0.26, glsl: 'shipQuilt(p)' },
+  peel:     { span: 0.018, glsl: '(shipNoise(P * 145.0) * 0.65 + shipNoise(P * 320.0) * 0.35) * 0.00024' },
+  sheet:    { span: 0.55,  glsl: 'shipNoise(P * 2.15 + vec3(vShipPaint.r * 9.3, vShipPaint.r * 4.7, 1.9)) * 0.00175 + shipNoise(P * 140.0) * 0.00014 * (1.0 - smoothstep(0.003, 0.014, shipFootprint))' },
+  anodized: { span: 0.022, glsl: '(shipNoise(P * 115.0) * 0.58 + shipNoise(P * 285.0) * 0.42) * 0.00040', roughGrain: '(shipNoise(P * 78.0) - 0.5) * 0.11 + (shipNoise(P * 19.0) - 0.5) * 0.06' },
+  brushed:  { span: 0.028, glsl: '(shipNoise(vec3(p.x * 16.0, p.y * 230.0, 1.7)) * 0.62 + shipNoise(vec3(p.x * 42.0, p.y * 510.0, 4.1)) * 0.38) * 0.00036', roughGrain: '(shipNoise(vec3(p.x * 12.0, p.y * 140.0, 2.3)) - 0.5) * 0.13' },
+  weave:    { span: 0.004, glsl: 'sin(p.x * 2094.0) * sin(p.y * 2094.0) * 0.00026' },
+  leather:  { span: 0.010, glsl: '(shipNoise(P * 210.0) + 0.5 * shipNoise(P * 540.0)) * 0.00050' },
+  ribs:     { span: 0.014, glsl: '(0.5 + 0.5 * sin(p.x * 523.6)) * 0.00075' },
+  studs:    { span: 0.055, glsl: 'shipStuds(p)' },
+  quilt:    { span: 0.26,  glsl: 'shipQuilt(p)' },
 };
 FINISH['ceramic-print'] = FINISH.hull;
-FINISH.bellInner = { tint: 0, rough: 0, grime: 0.1, noise: 0.12, relief: 'brushed', glow: true };
+FINISH['Survey optics'] = { tint: 0, rough: 0, grime: 0.02, noise: 0.02, coat: 1.0, coatRough: 0.03, metalOverride: 0.86, roughOverride: 0.06 };
+FINISH.bellInner = { tint: 0, rough: 0, grime: 0.1, noise: 0.12, relief: 'brushed', glow: true, metalOverride: 0.94, roughOverride: 0.28 };
 FINISH.foliage = { tint: 0.15, rough: 0.08, grime: 0, noise: 0.05, side: THREE.DoubleSide };
 FINISH.linen = { tint: 0.05, rough: 0.04, grime: 0.06, noise: 0.08, relief: 'weave' };
 FINISH['core-basalt'] = { tint: 0, rough: 0.1, grime: 0, noise: 0.21, core: true, relief: 'leather' };
-FINISH['equipment-enamel'] = { tint: 0.06, rough: 0.07, grime: 0.035, noise: 0.07, relief: 'peel' };
+FINISH['equipment-enamel'] = { tint: 0.06, rough: 0.07, grime: 0.035, noise: 0.08, coat: 0.45, coatRough: 0.18, relief: 'anodized', metalOverride: 0.48, roughOverride: 0.34 };
 FINISH['Bamboo composite'] = { tint: 0.06, rough: 0.12, grime: 0.02, noise: 0.10, laminate: true };
 const DEFAULT_FINISH = { tint: 0.1, rough: 0.1, grime: 0.1, noise: 0.08 };
 
@@ -74,16 +78,23 @@ const EMISSIVE = {
   btnGreen: 1.8, btnAmber: 1.8, btnWhite: 1.8, engineCore: 3.2, screen: 1.0,
 };
 
-/* Sky / ground light shared by every ship surface.  The game's planet-scale
-   lights cannot reach the underside of a parked hull, and deep space has no
-   fill at all; this is the hemisphere the hull actually sits in — sky above,
-   ground bounce or planetshine below — set once per frame by Ship. */
+/* Sky / ground / planetshine / sun radiance shared by every ship surface and
+   cockpit glass. Driven each frame from the unified LightingFrame so exterior
+   metals, canopy glass, and cockpit hardware all respond live to the exact
+   planet, sky, sunset, star, or deep-space void outside the ship. */
 export const shipEngine = { uShipEnginePower: { value: 0.1 }, uShipTime: { value: 0 } };
 
 export const shipAmbient = {
   uShipHemiUp: { value: new THREE.Vector3(0, 1, 0) },
   uShipHemiSky: { value: new THREE.Color(0.02, 0.025, 0.035) },
   uShipHemiGround: { value: new THREE.Color(0.01, 0.01, 0.012) },
+  uShipSunDirWorld: { value: new THREE.Vector3(0.4, 0.7, 0.5) },
+  uShipSunColor: { value: new THREE.Color(0, 0, 0) },
+  uShipPlanetDirWorld: { value: new THREE.Vector3(0, -1, 0) },
+  uShipPlanetColor: { value: new THREE.Color(0, 0, 0) },
+  uShipWinSky: { value: new THREE.Color(0.01, 0.015, 0.022) },
+  uShipUpWorld: { value: new THREE.Vector3(0, 1, 0) },
+  uShipFwdWorld: { value: new THREE.Vector3(0, 0, -1) },
 };
 
 const NOISE = /* glsl */ `
@@ -161,16 +172,39 @@ void shipHullPanels(vec3 P, vec3 N, float footprint, out float seam, out float r
   tone = (h1 - 0.5) * fade;
   bumpH = -bevelGroove * 0.0018 - rivet * 0.00055;
 }
+/* Compact GGX specular microfacet lobe for live exterior window/planetshine
+   metallic reflections without relying on internal Three.js BSDF signatures. */
+vec3 shipSpecGGX(vec3 N, vec3 V, vec3 L, float rough, vec3 F0) {
+  float NdotL = max(dot(N, L), 0.0);
+  if (NdotL <= 0.0001) return vec3(0.0);
+  float NdotV = max(dot(N, V), 0.001);
+  vec3 H = normalize(V + L);
+  float NdotH = max(dot(N, H), 0.0);
+  float VdotH = max(dot(V, H), 0.0);
+  float a = max(rough * rough, 0.006);
+  float a2 = a * a;
+  float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+  float D = a2 / (3.14159265 * denom * denom + 1e-5);
+  float k = (rough + 1.0);
+  k = (k * k) * 0.125;
+  float G = (NdotV / (NdotV * (1.0 - k) + k)) * (NdotL / (NdotL * (1.0 - k) + k));
+  vec3 F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
+  return (D * G * F) / (4.0 * NdotV * NdotL + 1e-4) * NdotL;
+}
 `;
 
 function install(material, spec, name) {
   const tile = spec.tile ? 2 / spec.tile : 0;   // uv is metres / 2
   const panels = !spec.interior && spec.panels ? spec.panels : 0;
-  const relief = RELIEF[spec.relief];
-  const wear = (spec.wear || 0) * (spec.interior ? 0.10 : 0.52);
-  const bare = spec.bare || [0.4, 0.4, 0.42];
+  const reliefKey = (spec.interior && spec.interiorRelief) ? spec.interiorRelief : spec.relief;
+  const relief = RELIEF[reliefKey];
+  const wear = (spec.wear || 0) * (spec.interior ? 0.44 : 0.62);
+  const bare = spec.bare || [0.56, 0.58, 0.62];
+  const cockpitWindow = { value: 0 };
+  material.userData.cockpitWindowUniform = cockpitWindow;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shipAmbient, shipEngine);
+    shader.uniforms.uShipCockpitWindow = cockpitWindow;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
 attribute vec4 aPaint;
@@ -196,6 +230,14 @@ uniform float uShipEnginePower;
 uniform vec3 uShipHemiUp;
 uniform vec3 uShipHemiSky;
 uniform vec3 uShipHemiGround;
+uniform vec3 uShipSunDirWorld;
+uniform vec3 uShipSunColor;
+uniform vec3 uShipPlanetDirWorld;
+uniform vec3 uShipPlanetColor;
+uniform vec3 uShipWinSky;
+uniform vec3 uShipUpWorld;
+uniform vec3 uShipFwdWorld;
+uniform float uShipCockpitWindow;
 float shipBreakup;
 float shipChip;
 float shipFootprint;
@@ -217,7 +259,7 @@ ${RELIEF_LIB}`)
     // The cut between plates is 10 mm wide. Limit the contrast of a hit
     // to its pixel coverage once several centimetres project onto a pixel.
     shipGroove = vShipPaint.g${spec.coat && !spec.interior ? ' * min(1.0, 0.010 / max(footprint, 0.001))' : ''};
-    float fineFade = 1.0 - smoothstep(0.012, 0.045, footprint);
+    float fineFade = 1.0 - smoothstep(0.012, 0.048, footprint);
     float broad = shipNoise(vShipPos * 1.7);
     float fine = mix(0.5, shipNoise(vShipPos * 31.0), fineFade);
     /* streaks run along the hull's length: grime is dragged aft by airflow
@@ -234,7 +276,7 @@ ${RELIEF_LIB}`)
       c *= .37 + .59 * grain + .33 * sin(strata * .49);
       c = mix(c, vec3(.55,.47,.34), vein * (.52 + .30 * grain));
     }` : ''}
-    ${spec.relief === 'weave' ? `{
+    ${reliefKey === 'weave' ? `{
       // Millimetre-scale yarns merge into a mottled dyed cloth at cabin distance.
       vec3 an = abs(vShipNrm);
       vec2 cloth = an.y > max(an.x, an.z) ? vShipPos.xz : an.x > an.z ? vShipPos.zy : vShipPos.xy;
@@ -261,7 +303,7 @@ ${RELIEF_LIB}`)
       shipPanelSeam = pSeam * pStr;
       shipPanelTone = pTone * pStr;
       shipPanelBump = pBump * pStr;
-      c *= 1.0 + shipPanelTone * 0.11;
+      c *= 1.0 + shipPanelTone * 0.12;
       c *= 1.0 - shipPanelSeam * 0.44 - pRivet * pStr * 0.24;
     }` : ''}
     ${tile ? `{
@@ -274,30 +316,37 @@ ${RELIEF_LIB}`)
       c *= mix(0.45, 1.0, seam) * (0.78 + 0.44 * tone);
       shipBreakup = mix(shipBreakup, tone, 0.6);
     }` : ''}
-    /* chipped paint: proud edges first, multi-octave breakup so close-ups never turn blocky */
+    /* burnished chamfer wear: proud edges expose bright machined alloy */
     float chipNoise = 0.50 * shipNoise(vShipPos * 62.0)
       + 0.32 * shipNoise(vShipPos * 165.0)
       + 0.18 * shipNoise(vShipPos * 410.0);
-    shipChip = ${glsl(wear)} * smoothstep(0.26, 0.56, vShipWear
-      * (0.48 + 0.92 * mix(0.5, chipNoise, fineFade) + 0.42 * broad));
+    shipChip = ${glsl(wear)} * smoothstep(0.24, 0.54, vShipWear
+      * (0.50 + 0.90 * mix(0.5, chipNoise, fineFade) + 0.40 * broad));
     c = mix(c, vec3(${bare.map(glsl).join(', ')}), shipChip);
     c *= 1.0 - shipGroove * 0.82;
     ${spec.temper ? `{
-      /* heat tint: the oxide film on hot alloy runs straw, purple, blue with temperature */
+      /* heat tint: iridescent straw/violet/cobalt oxide film on hot turbine alloy */
       float band = vShipPos.z * 2.6 + broad * 1.3 + tint * 0.6;
       vec3 oxide = 0.5 + 0.5 * cos(6.2832 * (band + vec3(0.02, 0.36, 0.64)));
-      c = mix(c, c * (0.35 + 1.5 * oxide), ${glsl(spec.temper)});
+      c = mix(c, c * (0.42 + 1.45 * oxide), ${glsl(spec.temper)});
     }` : ''}
-    /* baked contact occlusion and exhaust staining (paint B): wing roots,
-       nacelle joints, gear bays, the skin aft of every thruster */
+    /* baked contact occlusion and exhaust staining (paint B) */
     c *= 1.0 - vShipPaint.b * 0.42;
     diffuseColor.rgb = c;
   }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-  roughnessFactor = clamp(roughnessFactor + (vShipPaint.r - 0.5) * ${glsl(spec.rough)}
-    + (shipBreakup - 0.5) * ${glsl(spec.noise * 2)} + shipGroove * 0.3 + shipPanelSeam * 0.24
-    + shipPanelTone * 0.08 + vShipPaint.b * 0.22, 0.045, 1.0);
-  roughnessFactor = mix(roughnessFactor, 0.36, shipChip * ${glsl(spec.bareMetal || 0)});`)
+  {
+    float microRough = 0.0;
+    ${relief?.roughGrain ? `vec3 anR = abs(vShipNrm);
+    vec2 p = anR.x > anR.y && anR.x > anR.z ? vShipPos.zy : (anR.y > anR.z ? vShipPos.xz : vShipPos.xy);
+    vec3 P = vShipPos;
+    float rFade = 1.0 - smoothstep(0.012, 0.065, shipFootprint);
+    microRough = (${relief.roughGrain}) * rFade;` : ''}
+    roughnessFactor = clamp(roughnessFactor + (vShipPaint.r - 0.5) * ${glsl(spec.rough)}
+      + (shipBreakup - 0.5) * ${glsl(spec.noise * 2)} + microRough + shipGroove * 0.30
+      + shipPanelSeam * 0.24 + shipPanelTone * 0.09 + vShipPaint.b * 0.22, 0.055, 0.96);
+    roughnessFactor = mix(roughnessFactor, 0.24, shipChip * ${glsl(spec.bareMetal || 0)});
+  }`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
   metalnessFactor = mix(metalnessFactor, 1.0, shipChip * ${glsl(spec.bareMetal || 0)});`)
       .replace('#include <normal_fragment_begin>', spec.coat && !spec.interior ? `
@@ -311,7 +360,7 @@ ${RELIEF_LIB}`)
     vec2 p = an.x > an.y && an.x > an.z ? vShipPos.zy : (an.y > an.z ? vShipPos.xz : vShipPos.xy);
     vec3 P = vShipPos;
     float hBump = shipPanelBump;
-    ${relief ? `float reliefFade = 1.0 - smoothstep(${glsl(relief.span * 0.22)}, ${glsl(relief.span * 0.6)}, shipFootprint);
+    ${relief ? `float reliefFade = 1.0 - smoothstep(${glsl(relief.span * 0.18)}, ${glsl(relief.span * 0.72)}, shipFootprint);
     if (reliefFade > 0.0) hBump += (${relief.glsl}) * reliefFade;` : ''}
     if (abs(hBump) > 1e-7) normal = shipBump(-vViewPosition, normal, hBump);
   }` : '#include <normal_fragment_maps>')
@@ -324,18 +373,94 @@ ${RELIEF_LIB}`)
     vec3 heat = mix(vec3(0.95, 0.39, 0.075), vec3(1.0, 0.87, 0.56), hot * hot);
     totalEmissiveRadiance += heat * hot * (0.68 + drive * 2.4);
   }` : '#include <emissivemap_fragment>')
-      .replace('#include <lights_fragment_end>', spec.interior ? '#include <lights_fragment_end>' : `#include <lights_fragment_end>
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
   {
+    /* Kaplanyan-Hill Geometric Specular AA on the perturbed normal: silences
+       subpixel bevel stair-stepping and 1 px specular edge shimmer on wings,
+       panel seams, nozzle ribs, and diagonal cockpit struts. */
+    vec3 dndu = dFdx(normal);
+    vec3 dndv = dFdy(normal);
+    float geomVar = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 1.0);
+    float specAA2 = min(geomVar * 0.36, 0.16);
+    material.roughness = sqrt(clamp(material.roughness * material.roughness + specAA2, 0.003, 1.0));
+    #ifdef USE_CLEARCOAT
+      material.clearcoatRoughness = sqrt(clamp(material.clearcoatRoughness * material.clearcoatRoughness + specAA2 * 0.85, 0.002, 1.0));
+    #endif
+  }`)
+      .replace('#include <lights_fragment_end>', spec.interior ? `#include <lights_fragment_end>
+  if (uShipCockpitWindow > 0.5) {
+    /* Live exterior radiance streaming through the wrap-around canopy glass:
+       gives cockpit anodized glare shield, titanium trunnion arms, PFD yoke,
+       and console bezels authentic planetshine, atmospheric sky sheen, and
+       grazing solar specular highlights instead of dead dark-closet clay. */
+    vec3 V = normalize(vViewPosition);
+    vec3 N = normal;
+    vec3 shipUpV = normalize((viewMatrix * vec4(uShipUpWorld, 0.0)).xyz);
+    vec3 shipFwdV = normalize((viewMatrix * vec4(uShipFwdWorld, 0.0)).xyz);
+    vec3 sunV = normalize((viewMatrix * vec4(uShipSunDirWorld, 0.0)).xyz);
+    vec3 planetV = normalize((viewMatrix * vec4(uShipPlanetDirWorld, 0.0)).xyz);
+    float NdotV = saturate(dot(N, V));
+    vec3 R = reflect(-V, N);
+    float occ = 1.0 - vShipPaint.b * 0.55;
+    /* Upper/forward exposure to the glass canopy (deep under-console recesses stay shaded) */
+    float skyOpen = smoothstep(-0.28, 0.65, dot(N, shipUpV) * 0.72 + dot(N, shipFwdV) * 0.48);
+    float reflOpen = smoothstep(-0.32, 0.55, dot(R, shipUpV) * 0.68 + dot(R, shipFwdV) * 0.56);
+    vec3 F = material.specularColorBlended + (vec3(1.0) - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
+    float roughAtten = mix(1.0, 0.34, material.roughness);
+    /* 1) Ambient sky / planet-glow wrap from the canopy dome */
+    reflectedLight.indirectDiffuse += material.diffuseContribution * uShipWinSky * (0.14 + 0.34 * skyOpen) * occ;
+    reflectedLight.indirectSpecular += F * uShipWinSky * (0.28 + 0.92 * reflOpen) * roughAtten * occ;
+    /* 2) Directional planetshine / bright horizon reflection through the windshield */
+    float planetThruGlass = smoothstep(-0.35, 0.25, max(dot(uShipPlanetDirWorld, uShipFwdWorld), dot(uShipPlanetDirWorld, uShipUpWorld) * 0.85));
+    if (planetThruGlass > 0.001) {
+      float pDiff = max(0.0, dot(N, planetV) * 0.65 + 0.35);
+      reflectedLight.indirectDiffuse += material.diffuseContribution * uShipPlanetColor * pDiff * 0.36 * planetThruGlass * occ;
+      vec3 pSpec = shipSpecGGX(N, V, planetV, max(material.roughness, 0.28), material.specularColorBlended);
+      reflectedLight.indirectSpecular += pSpec * uShipPlanetColor * 1.45 * planetThruGlass * occ;
+      float pBroad = pow(saturate(dot(R, planetV) * 0.5 + 0.5), mix(8.0, 2.2, material.roughness));
+      reflectedLight.indirectSpecular += F * uShipPlanetColor * pBroad * 0.72 * roughAtten * planetThruGlass * occ;
+    }
+    /* 3) Direct star / sun sweep across cockpit hardware when star is visible through canopy */
+    float sunThruGlass = smoothstep(-0.18, 0.22, max(dot(uShipSunDirWorld, uShipFwdWorld) * 0.95, dot(uShipSunDirWorld, uShipUpWorld)));
+    if (sunThruGlass > 0.001) {
+      float sDiff = max(0.0, dot(N, sunV));
+      reflectedLight.directDiffuse += material.diffuseContribution * uShipSunColor * sDiff * 0.24 * sunThruGlass * occ;
+      vec3 sSpec = shipSpecGGX(N, V, sunV, max(material.roughness, 0.16), material.specularColorBlended);
+      reflectedLight.directSpecular += sSpec * uShipSunColor * 0.92 * sunThruGlass * occ;
+    }
+  }` : `#include <lights_fragment_end>
+  {
+    vec3 V = normalize(vViewPosition);
+    vec3 N = normal;
+    vec3 R = reflect(-V, N);
+    float NdotV = saturate(dot(N, V));
     vec3 hemiUp = normalize((viewMatrix * vec4(uShipHemiUp, 0.0)).xyz);
-    float hemi = dot(normal, hemiUp) * 0.5 + 0.5;
-    vec3 hemiIrradiance = mix(uShipHemiGround, uShipHemiSky, hemi) * (1.0 - shipGroove * 0.7)
-      * (1.0 - vShipPaint.b * 0.46);
-    reflectedLight.indirectDiffuse += hemiIrradiance * BRDF_Lambert(material.diffuseColor);
-    /* metals have no diffuse term: give them the same hemisphere as a broad sheen */
-    reflectedLight.indirectSpecular += hemiIrradiance * material.specularColor * 0.22;
+    float occ = (1.0 - shipGroove * 0.72) * (1.0 - vShipPaint.b * 0.48);
+    float hemiDiff = dot(N, hemiUp) * 0.5 + 0.5;
+    float hemiSpec = smoothstep(-0.35, 0.45, dot(R, hemiUp));
+    vec3 diffIrr = mix(uShipHemiGround, uShipHemiSky, hemiDiff) * occ;
+    vec3 specIrr = mix(uShipHemiGround, uShipHemiSky, hemiSpec) * occ;
+    /* Physically separate dielectric diffuse from metallic Fresnel specular
+       (material.diffuseContribution = albedo * (1 - metalness), never full albedo!) */
+    reflectedLight.indirectDiffuse += diffIrr * BRDF_Lambert(material.diffuseContribution);
+    vec3 F = material.specularColorBlended + (vec3(1.0) - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
+    float roughAtten = mix(1.05, 0.28, material.roughness);
+    reflectedLight.indirectSpecular += specIrr * F * roughAtten * 0.95;
+    /* Directional planetary albedo reflection on exterior hull bevels & nacelles */
+    vec3 planetV = normalize((viewMatrix * vec4(uShipPlanetDirWorld, 0.0)).xyz);
+    float pBroad = pow(saturate(dot(R, planetV) * 0.5 + 0.5), mix(9.0, 2.2, material.roughness));
+    reflectedLight.indirectSpecular += uShipPlanetColor * F * pBroad * roughAtten * 0.55 * occ;
+    #ifdef USE_CLEARCOAT
+      float ccNdotV = saturate(dot(geometryClearcoatNormal, V));
+      float ccFresnel = 0.04 + 0.96 * pow(1.0 - ccNdotV, 5.0);
+      vec3 ccR = reflect(-V, geometryClearcoatNormal);
+      float ccHemi = smoothstep(-0.30, 0.40, dot(ccR, hemiUp));
+      vec3 ccEnv = mix(uShipHemiGround, uShipHemiSky, ccHemi) + uShipPlanetColor * pow(saturate(dot(ccR, planetV) * 0.5 + 0.5), 6.0) * 0.48;
+      clearcoatSpecularIndirect += ccEnv * ccFresnel * (1.0 - material.clearcoatRoughness * 0.55) * 0.85 * occ;
+    #endif
   }`);
   };
-  material.customProgramCacheKey = () => `halcyon-surface-12|${name}|${JSON.stringify(spec)}`;
+  material.customProgramCacheKey = () => `halcyon-surface-14|${name}|${JSON.stringify(spec)}`;
   /* three's Material.clone() does not carry onBeforeCompile, and the ship's
      radiance zones clone every interior material — keep the finish on the copy */
   const baseClone = Object.getPrototypeOf(material).clone;
@@ -407,15 +532,16 @@ export function createSurfaceLibrary() {
       /* gloss paint is a clear lacquer over pigment: the coat is what gives
          a white hull a hard star highlight instead of a chalky one */
       material = spec.coat
-        ? new THREE.MeshPhysicalMaterial({ clearcoat: spec.coat, clearcoatRoughness: 0.2 })
+        ? new THREE.MeshPhysicalMaterial({ clearcoat: spec.coat, clearcoatRoughness: spec.coatRough ?? 0.16 })
         : new THREE.MeshStandardMaterial();
       material.name = name;
       material.color.copy(source.color);
+      if (spec.colorBoost) material.color.multiplyScalar(spec.colorBoost);
       material.map = source.map;
-      material.roughness = source.roughness;
-      material.metalness = source.metalness;
+      material.roughness = spec.roughOverride ?? source.roughness;
+      material.metalness = spec.metalOverride ?? source.metalness;
       material.side = spec.side ?? THREE.FrontSide;
-      material.envMapIntensity = 1.0;
+      material.envMapIntensity = 1.15;
       if (spec.offset) {
         material.polygonOffset = true;
         material.polygonOffsetFactor = -2;
