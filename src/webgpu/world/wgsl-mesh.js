@@ -222,7 +222,11 @@ export class WgslWorldRenderer {
   }
 
   sampler(texture, filtering = true) {
-    const key = [texture.wrapS, texture.wrapT, texture.wrapR, texture.magFilter, texture.minFilter, filtering].join('|');
+    // three's anisotropy, as WebGL's EXT_texture_filter_anisotropic applies it
+    // (capped at 16); WebGPU allows it only when every filter is linear.
+    const allLinear = filtering && texture.magFilter === THREE.LinearFilter && texture.minFilter === THREE.LinearMipmapLinearFilter;
+    const anisotropy = allLinear ? Math.max(1, Math.min(16, Math.floor(texture.anisotropy || 1))) : 1;
+    const key = [texture.wrapS, texture.wrapT, texture.wrapR, texture.magFilter, texture.minFilter, filtering, anisotropy].join('|');
     let s = this.samplers.get(key);
     if (!s) {
       const nearest = (filter) => filter === THREE.NearestFilter || filter === THREE.NearestMipmapNearestFilter || filter === THREE.NearestMipmapLinearFilter;
@@ -232,6 +236,7 @@ export class WgslWorldRenderer {
         magFilter: filtering && !nearest(texture.magFilter) ? 'linear' : 'nearest',
         minFilter: filtering && !nearest(texture.minFilter) ? 'linear' : 'nearest',
         mipmapFilter: filtering && mipLinear ? 'linear' : 'nearest',
+        maxAnisotropy: anisotropy,
       });
       this.samplers.set(key, s);
     }
