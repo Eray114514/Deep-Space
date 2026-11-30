@@ -1,0 +1,294 @@
+// Line-for-line WGSL translation of the three r185 shader chunks every lit
+// world material shares (common, lights_pars_begin, lights_physical_pars,
+// shadowmap_pars, the physical light loop): the shared lighting library of
+// migration milestone C2 (docs/engine-webgpu.md). Source: the programs WebGL
+// actually compiles (tools/webgpu-world/standard-paritytest.js --capture),
+// gated by MeshStandardMaterial parity on the same scene.
+//
+// Translation rules, so material ports read like their GLSL:
+// - names are kept; WGSL has no overloading, so the vec3 forms of pow2 and
+//   F_Schlick are pow2v / F_Schlick and the float form is F_Schlick_f;
+// - `out` parameters become return values, `inout` ones ptr<function, T>;
+// - three's light uniforms live in `lights` (./lights.js) and its loops,
+//   unrolled for fixed counts on WebGL, run to the lights.num* counts;
+// - gl_FragCoord is passed in explicitly (see fragCoordGL in wgsl-mesh.js);
+// - dfgLUT has a single level, so it is read with textureSampleLevel(.., 0),
+//   which keeps the BRDF callable from any control flow.
+
+export const COMMON_WGSL = /* wgsl */`
+const PI: f32 = 3.141592653589793;
+const PI2: f32 = 6.283185307179586;
+const PI_HALF: f32 = 1.5707963267948966;
+const RECIPROCAL_PI: f32 = 0.3183098861837907;
+const RECIPROCAL_PI2: f32 = 0.15915494309189535;
+const EPSILON: f32 = 1e-6;
+
+fn saturate(a: f32) -> f32 { return clamp(a, 0.0, 1.0); }
+fn saturate3(a: vec3f) -> vec3f { return clamp(a, vec3f(0.0), vec3f(1.0)); }
+fn whiteComplement(a: f32) -> f32 { return 1.0 - saturate(a); }
+fn pow2(x: f32) -> f32 { return x * x; }
+fn pow2v(x: vec3f) -> vec3f { return x * x; }
+fn pow3(x: f32) -> f32 { return x * x * x; }
+fn pow4(x: f32) -> f32 { let x2 = x * x; return x2 * x2; }
+fn max3(v: vec3f) -> f32 { return max(max(v.x, v.y), v.z); }
+fn average(v: vec3f) -> f32 { return dot(v, vec3f(0.3333333)); }
+
+struct IncidentLight {
+  color: vec3f,
+  direction: vec3f,
+  visible: bool,
+}
+struct ReflectedLight {
+  directDiffuse: vec3f,
+  directSpecular: vec3f,
+  indirectDiffuse: vec3f,
+  indirectSpecular: vec3f,
+}
+
+fn transformDirection(dir: vec3f, matrix: mat4x4f) -> vec3f {
+  return normalize((matrix * vec4f(dir, 0.0)).xyz);
+}
+fn transformNormalByInverseViewMatrix(normal: vec3f, viewMatrix: mat4x4f) -> vec3f {
+  return normalize((vec4f(normal, 0.0) * viewMatrix).xyz);
+}
+fn transformDirectionByInverseViewMatrix(dir: vec3f, viewMatrix: mat4x4f) -> vec3f {
+  return normalize((vec4f(dir, 0.0) * viewMatrix).xyz);
+}
+fn inverseTransformDirection(dir: vec3f, viewMatrix: mat4x4f) -> vec3f {
+  return transformDirectionByInverseViewMatrix(dir, viewMatrix);
+}
+fn isPerspectiveMatrix(m: mat4x4f) -> bool {
+  return m[2][3] == -1.0;
+}
+fn BRDF_Lambert(diffuseColor: vec3f) -> vec3f {
+  return RECIPROCAL_PI * diffuseColor;
+}
+fn F_Schlick(f0: vec3f, f90: f32, dotVH: f32) -> vec3f {
+  let fresnel = exp2((-5.55473 * dotVH - 6.98316) * dotVH);
+  return f0 * (1.0 - fresnel) + (f90 * fresnel);
+}
+fn F_Schlick_f(f0: f32, f90: f32, dotVH: f32) -> f32 {
+  let fresnel = exp2((-5.55473 * dotVH - 6.98316) * dotVH);
+  return f0 * (1.0 - fresnel) + (f90 * fresnel);
+}
+// gl_FragCoord.xy from @builtin(position): WebGL counts rows bottom-up.
+fn fragCoordGL(position: vec4f) -> vec2f {
+  return vec2f(position.x, frame.viewport.w - position.y);
+}
+`;
+
+export const LIGHTS_PARS_WGSL = /* wgsl */`
+fn getAmbientLightIrradiance(ambientLightColor: vec3f) -> vec3f {
+  let irradiance = ambientLightColor;
+  return irradiance;
+}
+fn getDistanceAttenuation(lightDistance: f32, cutoffDistance: f32, decayExponent: f32) -> f32 {
+  var distanceFalloff = 1.0 / max(pow(lightDistance, decayExponent), 0.01);
+  if (cutoffDistance > 0.0) {
+    distanceFalloff *= pow2(saturate(1.0 - pow4(lightDistance / cutoffDistance)));
+  }
+  return distanceFalloff;
+}
+fn getDirectionalLightInfo(directionalLight: DirectionalLight) -> IncidentLight {
+  var light: IncidentLight;
+  light.color = directionalLight.color;
+  light.direction = directionalLight.direction;
+  light.visible = true;
+  return light;
+}
+fn getPointLightInfo(pointLight: PointLight, geometryPosition: vec3f) -> IncidentLight {
+  var light: IncidentLight;
+  let lVector = pointLight.position - geometryPosition;
+  light.direction = normalize(lVector);
+  let lightDistance = length(lVector);
+  light.color = pointLight.color;
+  light.color *= getDistanceAttenuation(lightDistance, pointLight.distance, pointLight.decay);
+  light.visible = any(light.color != vec3f(0.0));
+  return light;
+}
+fn getHemisphereLightIrradiance(hemiLight: HemisphereLight, normal: vec3f) -> vec3f {
+  let dotNL = dot(normal, hemiLight.direction);
+  let hemiDiffuseWeight = 0.5 * dotNL + 0.5;
+  let irradiance = mix(hemiLight.groundColor, hemiLight.skyColor, hemiDiffuseWeight);
+  return irradiance;
+}
+`;
+
+export const PHYSICAL_PARS_WGSL = /* wgsl */`
+struct PhysicalMaterial {
+  diffuseColor: vec3f,
+  diffuseContribution: vec3f,
+  specularColor: vec3f,
+  specularColorBlended: vec3f,
+  roughness: f32,
+  metalness: f32,
+  specularF90: f32,
+  dispersion: f32,
+}
+fn dfgSample(uv: vec2f) -> vec2f {
+  return textureSampleLevel(dfgLUT, dfgSampler, uv, 0.0).rg;
+}
+fn Schlick_to_F0(f: vec3f, f90: f32, dotVH: f32) -> vec3f {
+  let x = clamp(1.0 - dotVH, 0.0, 1.0);
+  let x2 = x * x;
+  let x5 = clamp(x * x2 * x2, 0.0, 0.9999);
+  return (f - vec3f(f90) * x5) / (1.0 - x5);
+}
+fn V_GGX_SmithCorrelated(alpha: f32, dotNL: f32, dotNV: f32) -> f32 {
+  let a2 = pow2(alpha);
+  let gv = dotNL * sqrt(a2 + (1.0 - a2) * pow2(dotNV));
+  let gl = dotNV * sqrt(a2 + (1.0 - a2) * pow2(dotNL));
+  return 0.5 / max(gv + gl, EPSILON);
+}
+fn D_GGX(alpha: f32, dotNH: f32) -> f32 {
+  let a2 = pow2(alpha);
+  let denom = pow2(dotNH) * (a2 - 1.0) + 1.0;
+  return RECIPROCAL_PI * a2 / pow2(denom);
+}
+fn BRDF_GGX(lightDir: vec3f, viewDir: vec3f, normal: vec3f, material: PhysicalMaterial) -> vec3f {
+  let f0 = material.specularColorBlended;
+  let f90 = material.specularF90;
+  let roughness = material.roughness;
+  let alpha = pow2(roughness);
+  let halfDir = normalize(lightDir + viewDir);
+  let dotNL = saturate(dot(normal, lightDir));
+  let dotNV = saturate(dot(normal, viewDir));
+  let dotNH = saturate(dot(normal, halfDir));
+  let dotVH = saturate(dot(viewDir, halfDir));
+  let F = F_Schlick(f0, f90, dotVH);
+  let V = V_GGX_SmithCorrelated(alpha, dotNL, dotNV);
+  let D = D_GGX(alpha, dotNH);
+  return F * (V * D);
+}
+fn IBLSheenBRDF(normal: vec3f, viewDir: vec3f, roughness: f32) -> f32 {
+  let dotNV = saturate(dot(normal, viewDir));
+  let r2 = roughness * roughness;
+  let rInv = 1.0 / (roughness + 0.1);
+  let a = -1.9362 + 1.0678 * roughness + 0.4573 * r2 - 0.8469 * rInv;
+  let b = -0.6014 + 0.5538 * roughness - 0.4670 * r2 - 0.1255 * rInv;
+  let DG = exp(a * dotNV + b);
+  return saturate(DG);
+}
+fn EnvironmentBRDF(normal: vec3f, viewDir: vec3f, specularColor: vec3f, specularF90: f32, roughness: f32) -> vec3f {
+  let dotNV = saturate(dot(normal, viewDir));
+  let fab = dfgSample(vec2f(roughness, dotNV));
+  return specularColor * fab.x + specularF90 * fab.y;
+}
+fn computeMultiscattering(normal: vec3f, viewDir: vec3f, specularColor: vec3f, specularF90: f32, roughness: f32,
+    singleScatter: ptr<function, vec3f>, multiScatter: ptr<function, vec3f>) {
+  let dotNV = saturate(dot(normal, viewDir));
+  let fab = dfgSample(vec2f(roughness, dotNV));
+  let Fr = specularColor;
+  let FssEss = Fr * fab.x + specularF90 * fab.y;
+  let Ess = fab.x + fab.y;
+  let Ems = 1.0 - Ess;
+  let Favg = Fr + (1.0 - Fr) * 0.047619;
+  let Fms = FssEss * Favg / (1.0 - Ems * Favg);
+  *singleScatter += FssEss;
+  *multiScatter += Fms * Ems;
+}
+fn BRDF_GGX_Multiscatter(lightDir: vec3f, viewDir: vec3f, normal: vec3f, material: PhysicalMaterial) -> vec3f {
+  let singleScatter = BRDF_GGX(lightDir, viewDir, normal, material);
+  let dotNL = saturate(dot(normal, lightDir));
+  let dotNV = saturate(dot(normal, viewDir));
+  let dfgV = dfgSample(vec2f(material.roughness, dotNV));
+  let dfgL = dfgSample(vec2f(material.roughness, dotNL));
+  let FssEss_V = material.specularColorBlended * dfgV.x + material.specularF90 * dfgV.y;
+  let FssEss_L = material.specularColorBlended * dfgL.x + material.specularF90 * dfgL.y;
+  let Ess_V = dfgV.x + dfgV.y;
+  let Ess_L = dfgL.x + dfgL.y;
+  let Ems_V = 1.0 - Ess_V;
+  let Ems_L = 1.0 - Ess_L;
+  let Favg = material.specularColorBlended + (1.0 - material.specularColorBlended) * 0.047619;
+  let Fms = FssEss_V * FssEss_L * Favg / (1.0 - Ems_V * Ems_L * Favg + EPSILON);
+  let compensationFactor = Ems_V * Ems_L;
+  let multiScatter = Fms * compensationFactor;
+  return singleScatter + multiScatter;
+}
+fn RE_Direct(directLight: IncidentLight, geometryPosition: vec3f, geometryNormal: vec3f, geometryViewDir: vec3f,
+    geometryClearcoatNormal: vec3f, material: PhysicalMaterial, reflectedLight: ptr<function, ReflectedLight>) {
+  let dotNL = saturate(dot(geometryNormal, directLight.direction));
+  let irradiance = dotNL * directLight.color;
+  (*reflectedLight).directSpecular += irradiance * BRDF_GGX_Multiscatter(directLight.direction, geometryViewDir, geometryNormal, material);
+  (*reflectedLight).directDiffuse += irradiance * BRDF_Lambert(material.diffuseContribution);
+}
+fn RE_IndirectDiffuse(irradiance: vec3f, geometryPosition: vec3f, geometryNormal: vec3f, geometryViewDir: vec3f,
+    geometryClearcoatNormal: vec3f, material: PhysicalMaterial, reflectedLight: ptr<function, ReflectedLight>) {
+  let diffuse = irradiance * BRDF_Lambert(material.diffuseContribution);
+  (*reflectedLight).indirectDiffuse += diffuse;
+}
+fn RE_IndirectSpecular(radiance: vec3f, irradiance: vec3f, clearcoatRadiance: vec3f, geometryPosition: vec3f,
+    geometryNormal: vec3f, geometryViewDir: vec3f, geometryClearcoatNormal: vec3f, material: PhysicalMaterial,
+    reflectedLight: ptr<function, ReflectedLight>) {
+  var singleScatteringDielectric = vec3f(0.0);
+  var multiScatteringDielectric = vec3f(0.0);
+  var singleScatteringMetallic = vec3f(0.0);
+  var multiScatteringMetallic = vec3f(0.0);
+  computeMultiscattering(geometryNormal, geometryViewDir, material.specularColor, material.specularF90, material.roughness, &singleScatteringDielectric, &multiScatteringDielectric);
+  computeMultiscattering(geometryNormal, geometryViewDir, material.diffuseColor, material.specularF90, material.roughness, &singleScatteringMetallic, &multiScatteringMetallic);
+  let singleScattering = mix(singleScatteringDielectric, singleScatteringMetallic, material.metalness);
+  let multiScattering = mix(multiScatteringDielectric, multiScatteringMetallic, material.metalness);
+  let totalScatteringDielectric = singleScatteringDielectric + multiScatteringDielectric;
+  let diffuse = material.diffuseContribution * (1.0 - totalScatteringDielectric);
+  let cosineWeightedIrradiance = irradiance * RECIPROCAL_PI;
+  var indirectSpecular = radiance * singleScattering;
+  indirectSpecular += multiScattering * cosineWeightedIrradiance;
+  let indirectDiffuse = diffuse * cosineWeightedIrradiance;
+  (*reflectedLight).indirectSpecular += indirectSpecular;
+  (*reflectedLight).indirectDiffuse += indirectDiffuse;
+}
+fn computeSpecularOcclusion(dotNV: f32, ambientOcclusion: f32, roughness: f32) -> f32 {
+  return saturate(pow(dotNV + ambientOcclusion, exp2(-16.0 * roughness - 1.0)) - 1.0 + ambientOcclusion);
+}
+`;
+
+export const SHADOWMAP_PARS_WGSL = /* wgsl */`
+fn interleavedGradientNoise(position: vec2f) -> f32 {
+  return fract(52.9829189 * fract(dot(position, vec2f(0.06711056, 0.00583715))));
+}
+fn vogelDiskSample(sampleIndex: i32, samplesCount: i32, phi: f32) -> vec2f {
+  const goldenAngle: f32 = 2.399963229728653;
+  let r = sqrt((f32(sampleIndex) + 0.5) / f32(samplesCount));
+  let theta = f32(sampleIndex) * goldenAngle + phi;
+  return vec2f(cos(theta), sin(theta)) * r;
+}
+// PCF (SHADOWMAP_TYPE_PCF) on the sun map; fragCoord is gl_FragCoord.xy.
+fn getShadow(shadowMapSize: vec2f, shadowIntensity: f32, shadowBias: f32, shadowRadius: f32, shadowCoordIn: vec4f, fragCoord: vec2f) -> f32 {
+  var shadow = 1.0;
+  var shadowCoord = shadowCoordIn;
+  shadowCoord = vec4f(shadowCoord.xyz / shadowCoord.w, shadowCoord.w);
+  shadowCoord.z += shadowBias;
+  let inFrustum = shadowCoord.x >= 0.0 && shadowCoord.x <= 1.0 && shadowCoord.y >= 0.0 && shadowCoord.y <= 1.0;
+  let frustumTest = inFrustum && shadowCoord.z <= 1.0;
+  if (frustumTest) {
+    let texelSize = vec2f(1.0) / shadowMapSize;
+    let radius = shadowRadius * texelSize.x;
+    let phi = interleavedGradientNoise(fragCoord) * PI2;
+    shadow = (
+      shadowCompare(shadowCoord.xy + vogelDiskSample(0, 5, phi) * radius, shadowCoord.z) +
+      shadowCompare(shadowCoord.xy + vogelDiskSample(1, 5, phi) * radius, shadowCoord.z) +
+      shadowCompare(shadowCoord.xy + vogelDiskSample(2, 5, phi) * radius, shadowCoord.z) +
+      shadowCompare(shadowCoord.xy + vogelDiskSample(3, 5, phi) * radius, shadowCoord.z) +
+      shadowCompare(shadowCoord.xy + vogelDiskSample(4, 5, phi) * radius, shadowCoord.z)
+    ) * 0.2;
+  }
+  return mix(1.0, shadow, shadowIntensity);
+}
+`;
+
+// Fog (fog_fragment): exponential squared or linear, per lights.fogType.
+export const FOG_WGSL = /* wgsl */`
+fn applyFog(color: vec3f, vFogDepth: f32) -> vec3f {
+  if (lights.fogType == 2u) {
+    let fogFactor = 1.0 - exp(-lights.fogDensity * lights.fogDensity * vFogDepth * vFogDepth);
+    return mix(color, lights.fogColor, fogFactor);
+  }
+  if (lights.fogType == 1u) {
+    let fogFactor = smoothstep(lights.fogNear, lights.fogFar, vFogDepth);
+    return mix(color, lights.fogColor, fogFactor);
+  }
+  return color;
+}
+`;
+
+export const THREE_LIGHTING_WGSL = COMMON_WGSL + LIGHTS_PARS_WGSL + PHYSICAL_PARS_WGSL + SHADOWMAP_PARS_WGSL + FOG_WGSL;

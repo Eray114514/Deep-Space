@@ -336,6 +336,8 @@ export class WebGPUFramePipeline {
         if (this.scene.matrixWorldAutoUpdate) this.scene.updateMatrixWorld();
         camera.updateMatrixWorld();
         this.world.time = performance.now() / 1000;
+        // Lights and the sun shadow map for this camera, before any surface.
+        this.world.beginFrame(this.scene, camera);
         this.world.draw(this.scene, camera, target, 'background');
         this.world.draw(this.scene, camera, target, 'opaque');
       }
