@@ -176,6 +176,122 @@ window.__PARITY_CAPTURE__ = (() => {
     return out;
   }
 
+  let blit3dState = null;
+  function getBlit3d(gl) {
+    if (blit3dState && blit3dState.gl === gl) return blit3dState;
+    const compile = (type, src) => {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error('Blit3D shader: ' + gl.getShaderInfoLog(sh));
+      return sh;
+    };
+    const vs = compile(gl.VERTEX_SHADER,
+      '#version 300 es\\nvoid main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.0-1.0,0.0,1.0);}');
+    const fs = compile(gl.FRAGMENT_SHADER,
+      '#version 300 es\\nprecision highp float;precision highp int;precision highp sampler3D;'
+      + 'uniform sampler3D uSrc;uniform int uMip;uniform int uH;out vec4 o;'
+      + 'void main(){int x=int(gl_FragCoord.x);int yAll=int(gl_FragCoord.y);'
+      + 'o=texelFetch(uSrc,ivec3(x,yAll%uH,yAll/uH),uMip);}');
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error('Blit3D link: ' + gl.getProgramInfoLog(prog));
+    blit3dState = {
+      gl, prog,
+      uSrc: gl.getUniformLocation(prog, 'uSrc'),
+      uMip: gl.getUniformLocation(prog, 'uMip'),
+      uH: gl.getUniformLocation(prog, 'uH'),
+      vao: gl.createVertexArray(),
+      fbo: gl.createFramebuffer(),
+    };
+    return blit3dState;
+  }
+
+  // Reads all mip levels (0..N) of a WebGL 2 RGBA8 3D texture directly from GPU
+  // so parity replay can feed the exact WebGL mip chain (isolating shader math
+  // from ANGLE/D3D11 texStorage3D gl.generateMipmap Z-axis differences).
+  function readThreeTexture3DMipChain(renderer, tex3d) {
+    const gl = renderer.getContext();
+    const img = tex3d.image;
+    let w = img.width, h = img.height, d = img.depth || 1;
+    const baseData = new Uint8Array(img.data.buffer, img.data.byteOffset, img.data.byteLength);
+    const props = renderer.properties.get(tex3d);
+    const glTex = props && props.__webglTexture;
+    if (!glTex) {
+      return { data: baseData.slice(), mipLevels: [{ width: w, height: h, depth: d }] };
+    }
+    const b = getBlit3d(gl);
+    const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+    const prevProg = gl.getParameter(gl.CURRENT_PROGRAM);
+    const prevVao = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+    const prevActive = gl.getParameter(gl.ACTIVE_TEXTURE);
+    const prevViewport = gl.getParameter(gl.VIEWPORT);
+    const prevScissorTest = gl.isEnabled(gl.SCISSOR_TEST);
+    const prevDepthTest = gl.isEnabled(gl.DEPTH_TEST);
+    const prevBlend = gl.isEnabled(gl.BLEND);
+    const prevCull = gl.isEnabled(gl.CULL_FACE);
+    gl.activeTexture(gl.TEXTURE15);
+    const prevTex15 = gl.getParameter(gl.TEXTURE_BINDING_3D);
+    gl.bindTexture(gl.TEXTURE_3D, glTex);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    gl.colorMask(true, true, true, true);
+    gl.useProgram(b.prog);
+    gl.uniform1i(b.uSrc, 15);
+    gl.bindVertexArray(b.vao);
+
+    const chunks = [baseData.slice()];
+    const mipLevels = [{ width: w, height: h, depth: d }];
+    let totalBytes = baseData.byteLength;
+    let mip = 0;
+    while (w > 1 || h > 1 || d > 1) {
+      mip++;
+      w = Math.max(1, w >> 1);
+      h = Math.max(1, h >> 1);
+      d = Math.max(1, d >> 1);
+      const outW = w;
+      const outH = h * d;
+      const tmpTex = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE14);
+      gl.bindTexture(gl.TEXTURE_2D, tmpTex);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, outW, outH);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, b.fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tmpTex, 0);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+      gl.viewport(0, 0, outW, outH);
+      gl.uniform1i(b.uMip, mip);
+      gl.uniform1i(b.uH, h);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const buf = new Uint8Array(outW * outH * 4);
+      gl.readPixels(0, 0, outW, outH, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+      gl.deleteTexture(tmpTex);
+      chunks.push(buf);
+      mipLevels.push({ width: w, height: h, depth: d });
+      totalBytes += buf.byteLength;
+    }
+
+    gl.activeTexture(gl.TEXTURE15);
+    gl.bindTexture(gl.TEXTURE_3D, prevTex15);
+    gl.activeTexture(prevActive);
+    gl.bindVertexArray(prevVao);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
+    gl.useProgram(prevProg);
+    gl.viewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+    if (prevScissorTest) gl.enable(gl.SCISSOR_TEST);
+    if (prevDepthTest) gl.enable(gl.DEPTH_TEST);
+    if (prevBlend) gl.enable(gl.BLEND);
+    if (prevCull) gl.enable(gl.CULL_FACE);
+    renderer.state.reset();
+
+    const merged = new Uint8Array(totalBytes);
+    let off = 0;
+    for (const c of chunks) { merged.set(c, off); off += c.byteLength; }
+    return { data: merged, mipLevels };
+  }
+
   function serializeUniformValue(val) {
     if (val === null || val === undefined) return { __t: 'null', v: null };
     if (typeof val === 'number' || typeof val === 'boolean') return { __t: 'prim', v: val };
@@ -305,6 +421,7 @@ window.__PARITY_CAPTURE__ = (() => {
 
   return {
     readThreeTextureFloat,
+    readThreeTexture3DMipChain,
     serializeUniformValue,
     uploadBin,
     uploadJson,
@@ -669,6 +786,411 @@ const BUILTIN_CAPTURE_ADAPTERS = {
         if (!done) {
           pass.render = origRender;
           rejectCapture(new Error('Timed out waiting for atmospherePass.render()'));
+        }
+      }, 15000);
+    });
+  },
+
+  'lite-cloud': async ({ uploadBaseUrl, relPrefix, scene }) => {
+    const H = window.__PARITY_CAPTURE__;
+    const { nodePipeline } = window.NMS._internals;
+    const pass = nodePipeline.cloudPass;
+    if (!pass) throw new Error('nodePipeline.cloudPass not found');
+    if (!pass.enabled) throw new Error(`cloudPass is disabled in scene "${scene}"`);
+
+    return await new Promise((resolveCapture, rejectCapture) => {
+      const origRender = pass.render.bind(pass);
+      let done = false;
+
+      pass.render = function wrappedCloudRender(r, writeBuffer, readBuffer, deltaTime, maskActive) {
+        if (done) return origRender(r, writeBuffer, readBuffer, deltaTime, maskActive);
+        done = true;
+        pass.render = origRender;
+
+        const RT = readBuffer.constructor;
+        const origShadowRender = pass.shadowQuad.render.bind(pass.shadowQuad);
+        const origMarchRender = pass.marchQuad.render.bind(pass.marchQuad);
+        const origResolveRender = pass.resolveQuad.render.bind(pass.resolveQuad);
+        const origCompRender = pass.compositeQuad.render.bind(pass.compositeQuad);
+
+        const snap = {
+          shadow: null,
+          march: null,
+          resolve: null,
+          composite: null,
+          shared: {},
+        };
+
+        const snapshotScalars = (uniforms) => {
+          const out = {};
+          for (const [k, u] of Object.entries(uniforms)) {
+            if (u?.value && u.value.isTexture) continue;
+            out[k] = H.serializeUniformValue(u?.value);
+          }
+          return out;
+        };
+
+        // 1. Hook shadowQuad.render
+        pass.shadowQuad.render = (ren) => {
+          const st = pass.shadowTarget;
+          const sw = st.width, sh = st.height;
+          const capRT = new RT(sw, sh, { type: 1015, depthBuffer: false });
+          ren.setRenderTarget(capRT);
+          origShadowRender(ren);
+          const shadowOut = H.readThreeTextureFloat(ren, capRT.texture, sw, sh);
+          capRT.dispose();
+
+          // Render real shadowTarget (with mipmaps) for downstream march & composite
+          ren.setRenderTarget(st);
+          origShadowRender(ren);
+          const shadowInFloat = H.readThreeTextureFloat(ren, st.texture, sw, sh);
+          const shadowInBytes = new Uint8Array(sw * sh * 4);
+          for (let i = 0; i < shadowInFloat.length; i++) {
+            shadowInBytes[i] = Math.max(0, Math.min(255, Math.round(shadowInFloat[i] * 255)));
+          }
+
+          snap.shadow = {
+            width: sw,
+            height: sh,
+            uniforms: snapshotScalars(pass.shadowMaterial.uniforms),
+            outFloat: shadowOut,
+            inBytes: shadowInBytes,
+          };
+        };
+
+        // 2. Hook marchQuad.render (3-MRT)
+        pass.marchQuad.render = (ren) => {
+          const u = pass.marchMaterial.uniforms;
+          const mt = pass.target;
+          const mw = mt.width, mh = mt.height;
+          // Capture shared CPU DataTextures & Atmosphere LUTs
+          const noiseTex = u.uNoise.value;
+          const cloudTex = u.uCloudTex.value;
+          const surfTex = u.uSurfaceTex.value;
+          const optTex = u.tOpticalDepth.value;
+          const msTex = u.tMultipleScattering.value;
+          const depthTex = u.tSceneDepth.value || pass.atmospherePass?.sceneDepthTexture || readBuffer.depthTexture;
+          const dw = readBuffer.width, dh = readBuffer.height;
+
+          const noiseMips = H.readThreeTexture3DMipChain(ren, noiseTex);
+          snap.shared.noise = {
+            data: noiseMips.data,
+            mipLevels: noiseMips.mipLevels,
+            width: noiseTex.image.width,
+            height: noiseTex.image.height,
+            depth: noiseTex.image.depth,
+            minFilter: noiseTex.minFilter,
+            magFilter: noiseTex.magFilter,
+            wrapS: noiseTex.wrapS,
+            wrapT: noiseTex.wrapT,
+            wrapR: noiseTex.wrapR,
+            generateMipmaps: Boolean(noiseTex.generateMipmaps),
+          };
+          const cw = cloudTex.image.width, ch = cloudTex.image.height;
+          const sw2 = surfTex.image.width, sh2 = surfTex.image.height;
+          const gpuCloud = H.readThreeTextureFloat(ren, cloudTex, cw, ch);
+          const gpuSurf = H.readThreeTextureFloat(ren, surfTex, sw2, sh2);
+          snap.shared.cloudAtlas = {
+            data: gpuCloud,
+            width: cw,
+            height: ch,
+            dataType: 'Float32Array',
+            minFilter: cloudTex.minFilter,
+            magFilter: cloudTex.magFilter,
+            wrapS: cloudTex.wrapS,
+            wrapT: cloudTex.wrapT,
+          };
+          snap.shared.surfaceAtlas = {
+            data: gpuSurf,
+            width: sw2,
+            height: sh2,
+            dataType: 'Float32Array',
+            minFilter: surfTex.minFilter,
+            magFilter: surfTex.magFilter,
+            wrapS: surfTex.wrapS,
+            wrapT: surfTex.wrapT,
+          };
+          if (optTex?.image?.data) {
+            snap.shared.opticalDepth = {
+              data: optTex.image.data.slice(),
+              width: optTex.image.width,
+              height: optTex.image.height,
+              dataType: optTex.image.data.constructor.name,
+              minFilter: optTex.minFilter,
+              magFilter: optTex.magFilter,
+              wrapS: optTex.wrapS,
+              wrapT: optTex.wrapT,
+            };
+          }
+          if (msTex) {
+            snap.shared.multipleScattering = H.readThreeTextureFloat(ren, msTex, 32, 32);
+          }
+          const depthRgba = depthTex ? H.readThreeTextureFloat(ren, depthTex, dw, dh) : null;
+          const depthR = new Float32Array(dw * dh);
+          if (depthRgba) {
+            for (let i = 0; i < dw * dh; i++) depthR[i] = depthRgba[i * 4];
+          } else {
+            depthR.fill(1.0);
+          }
+          snap.shared.sceneDepth = { data: depthR, width: dw, height: dh };
+
+          ren.setRenderTarget(mt);
+          origMarchRender(ren);
+
+          snap.march = {
+            width: mw,
+            height: mh,
+            steps: pass.marchMaterial.defines.MARCH_STEPS,
+            uniforms: snapshotScalars(u),
+            outColor: H.readThreeTextureFloat(ren, mt.textures[0], mw, mh),
+            outAux: H.readThreeTextureFloat(ren, mt.textures[1], mw, mh),
+            outShaft: H.readThreeTextureFloat(ren, mt.textures[2], mw, mh),
+          };
+        };
+
+        // 3. Hook resolveQuad.render
+        pass.resolveQuad.render = (ren) => {
+          const u = pass.resolveMaterial.uniforms;
+          const writeTarget = ren.getRenderTarget();
+          const hw = writeTarget.width, hh = writeTarget.height;
+          const histTex = u.tHistory.value;
+          const histW = Math.round(u.uHistSize.value.x), histH = Math.round(u.uHistSize.value.y);
+          const histIn = histTex ? H.readThreeTextureFloat(ren, histTex, histW, histH) : new Float32Array(histW * histH * 4);
+
+          const capRT = new RT(hw, hh, { type: 1015, depthBuffer: false });
+          ren.setRenderTarget(capRT);
+          origResolveRender(ren);
+          const resolveOut = H.readThreeTextureFloat(ren, capRT.texture, hw, hh);
+          capRT.dispose();
+
+          // Render real HalfFloat history target for downstream composite
+          ren.setRenderTarget(writeTarget);
+          origResolveRender(ren);
+          const resolvedCloudIn = H.readThreeTextureFloat(ren, writeTarget.texture, hw, hh);
+
+          snap.resolve = {
+            width: hw,
+            height: hh,
+            histWidth: histW,
+            histHeight: histH,
+            uniforms: snapshotScalars(u),
+            historyIn: histIn,
+            outFloat: resolveOut,
+            resolvedCloudIn,
+          };
+        };
+
+        // 4. Hook compositeQuad.render
+        pass.compositeQuad.render = (ren) => {
+          const u = pass.compositeMaterial.uniforms;
+          const fw = readBuffer.width, fh = readBuffer.height;
+          const baseIn = H.readThreeTextureFloat(ren, readBuffer.texture, fw, fh);
+
+          const capRT = new RT(fw, fh, { type: 1015, depthBuffer: false });
+          ren.setRenderTarget(capRT);
+          origCompRender(ren);
+          const compOut = H.readThreeTextureFloat(ren, capRT.texture, fw, fh);
+          capRT.dispose();
+
+          ren.setRenderTarget(pass.renderToScreen ? null : writeBuffer);
+          origCompRender(ren);
+
+          snap.composite = {
+            width: fw,
+            height: fh,
+            uniforms: snapshotScalars(u),
+            baseIn,
+            outFloat: compOut,
+          };
+        };
+
+        try {
+          origRender(r, writeBuffer, readBuffer, deltaTime, maskActive);
+        } finally {
+          pass.shadowQuad.render = origShadowRender;
+          pass.marchQuad.render = origMarchRender;
+          pass.resolveQuad.render = origResolveRender;
+          pass.compositeQuad.render = origCompRender;
+        }
+
+        (async () => {
+          const textures = {};
+          const outputs = {};
+
+          const noiseFile = relPrefix + '/in_uNoise.bin';
+          await H.uploadBin(uploadBaseUrl, noiseFile, snap.shared.noise.data);
+          textures.uNoise = {
+            id: 'in_uNoise', file: noiseFile, is3D: true,
+            width: snap.shared.noise.width, height: snap.shared.noise.height, depth: snap.shared.noise.depth,
+            mipLevels: snap.shared.noise.mipLevels,
+            channels: 4, dataType: 'Uint8Array',
+            minFilter: snap.shared.noise.minFilter, magFilter: snap.shared.noise.magFilter,
+            wrapS: snap.shared.noise.wrapS, wrapT: snap.shared.noise.wrapT, wrapR: snap.shared.noise.wrapR,
+            generateMipmaps: snap.shared.noise.generateMipmaps, flipYOnReplay: false,
+          };
+
+          const cloudTexFile = relPrefix + '/in_uCloudTex.bin';
+          await H.uploadBin(uploadBaseUrl, cloudTexFile, snap.shared.cloudAtlas.data);
+          textures.uCloudTex = {
+            id: 'in_uCloudTex', file: cloudTexFile, width: snap.shared.cloudAtlas.width, height: snap.shared.cloudAtlas.height,
+            depth: 1, channels: 4, dataType: snap.shared.cloudAtlas.dataType,
+            minFilter: snap.shared.cloudAtlas.minFilter, magFilter: snap.shared.cloudAtlas.magFilter,
+            wrapS: snap.shared.cloudAtlas.wrapS, wrapT: snap.shared.cloudAtlas.wrapT, flipYOnReplay: false,
+          };
+
+          const surfTexFile = relPrefix + '/in_uSurfaceTex.bin';
+          await H.uploadBin(uploadBaseUrl, surfTexFile, snap.shared.surfaceAtlas.data);
+          textures.uSurfaceTex = {
+            id: 'in_uSurfaceTex', file: surfTexFile, width: snap.shared.surfaceAtlas.width, height: snap.shared.surfaceAtlas.height,
+            depth: 1, channels: 4, dataType: snap.shared.surfaceAtlas.dataType,
+            minFilter: snap.shared.surfaceAtlas.minFilter, magFilter: snap.shared.surfaceAtlas.magFilter,
+            wrapS: snap.shared.surfaceAtlas.wrapS, wrapT: snap.shared.surfaceAtlas.wrapT, flipYOnReplay: false,
+          };
+
+          if (snap.shared.opticalDepth) {
+            const optFile = relPrefix + '/in_tOpticalDepth.bin';
+            await H.uploadBin(uploadBaseUrl, optFile, snap.shared.opticalDepth.data);
+            textures.tOpticalDepth = {
+              id: 'in_tOpticalDepth', file: optFile, width: snap.shared.opticalDepth.width, height: snap.shared.opticalDepth.height,
+              depth: 1, channels: 4, dataType: snap.shared.opticalDepth.dataType,
+              minFilter: snap.shared.opticalDepth.minFilter, magFilter: snap.shared.opticalDepth.magFilter,
+              wrapS: snap.shared.opticalDepth.wrapS, wrapT: snap.shared.opticalDepth.wrapT, flipYOnReplay: false,
+            };
+          }
+
+          if (snap.shared.multipleScattering) {
+            const msFile = relPrefix + '/in_tMultipleScattering.bin';
+            await H.uploadBin(uploadBaseUrl, msFile, snap.shared.multipleScattering);
+            textures.tMultipleScattering = {
+              id: 'in_tMultipleScattering', file: msFile, width: 32, height: 32, depth: 1, channels: 4,
+              dataType: 'Float32Array', minFilter: 1006, magFilter: 1006, wrapS: 1001, wrapT: 1001, flipYOnReplay: false,
+            };
+          }
+
+          const depthFile = relPrefix + '/in_tSceneDepth.bin';
+          await H.uploadBin(uploadBaseUrl, depthFile, snap.shared.sceneDepth.data);
+          textures.tSceneDepth = {
+            id: 'in_tSceneDepth', file: depthFile, width: snap.shared.sceneDepth.width, height: snap.shared.sceneDepth.height,
+            depth: 1, channels: 1, dataType: 'Float32Array', isDepth: true,
+            minFilter: 1003, magFilter: 1003, wrapS: 1001, wrapT: 1001, flipYOnReplay: true,
+          };
+
+          if (snap.shadow) {
+            const shOutFile = relPrefix + '/out_shadow.bin';
+            const shInFile = relPrefix + '/in_tShadow.bin';
+            await H.uploadBin(uploadBaseUrl, shOutFile, snap.shadow.outFloat);
+            await H.uploadBin(uploadBaseUrl, shInFile, snap.shadow.inBytes);
+            textures.tShadow = {
+              id: 'in_tShadow', file: shInFile, width: snap.shadow.width, height: snap.shadow.height,
+              depth: 1, channels: 4, dataType: 'Uint8Array',
+              minFilter: 1008, magFilter: 1006, wrapS: 1001, wrapT: 1001,
+              generateMipmaps: true, flipYOnReplay: false,
+            };
+            outputs.shadow = {
+              file: shOutFile, width: snap.shadow.width, height: snap.shadow.height,
+              channels: 4, dataType: 'Float32Array', flipYOnReplay: false,
+            };
+          }
+
+          const mcFile = relPrefix + '/out_marchColor.bin';
+          const maFile = relPrefix + '/out_marchAux.bin';
+          const mshtFile = relPrefix + '/out_marchShaft.bin';
+          await H.uploadBin(uploadBaseUrl, mcFile, snap.march.outColor);
+          await H.uploadBin(uploadBaseUrl, maFile, snap.march.outAux);
+          await H.uploadBin(uploadBaseUrl, mshtFile, snap.march.outShaft);
+          textures.tCurrent = {
+            id: 'in_tCurrent', file: mcFile, width: snap.march.width, height: snap.march.height,
+            depth: 1, channels: 4, dataType: 'Float32Array', minFilter: 1006, magFilter: 1006,
+            wrapS: 1001, wrapT: 1001, flipYOnReplay: true,
+          };
+          textures.tCurrentAux = {
+            id: 'in_tCurrentAux', file: maFile, width: snap.march.width, height: snap.march.height,
+            depth: 1, channels: 4, dataType: 'Float32Array', minFilter: 1003, magFilter: 1003,
+            wrapS: 1001, wrapT: 1001, flipYOnReplay: true,
+          };
+          textures.tShaft = {
+            id: 'in_tShaft', file: mshtFile, width: snap.march.width, height: snap.march.height,
+            depth: 1, channels: 4, dataType: 'Float32Array', minFilter: 1006, magFilter: 1006,
+            wrapS: 1001, wrapT: 1001, flipYOnReplay: true,
+          };
+          outputs.marchColor = {
+            file: mcFile, width: snap.march.width, height: snap.march.height,
+            channels: 4, dataType: 'Float32Array', flipYOnReplay: true,
+          };
+          outputs.marchAux = {
+            file: maFile, width: snap.march.width, height: snap.march.height,
+            channels: 4, dataType: 'Float32Array', flipYOnReplay: true,
+          };
+          outputs.marchShaft = {
+            file: mshtFile, width: snap.march.width, height: snap.march.height,
+            channels: 4, dataType: 'Float32Array', flipYOnReplay: true,
+          };
+
+          const histFile = relPrefix + '/in_tHistory.bin';
+          const resOutFile = relPrefix + '/out_resolve.bin';
+          const cloudInFile = relPrefix + '/in_tCloud.bin';
+          await H.uploadBin(uploadBaseUrl, histFile, snap.resolve.historyIn);
+          await H.uploadBin(uploadBaseUrl, resOutFile, snap.resolve.outFloat);
+          await H.uploadBin(uploadBaseUrl, cloudInFile, snap.resolve.resolvedCloudIn);
+          textures.tHistory = {
+            id: 'in_tHistory', file: histFile, width: snap.resolve.histWidth, height: snap.resolve.histHeight,
+            depth: 1, channels: 4, dataType: 'Float32Array', minFilter: 1006, magFilter: 1006,
+            wrapS: 1001, wrapT: 1001, flipYOnReplay: true,
+          };
+          textures.tCloud = {
+            id: 'in_tCloud', file: cloudInFile, width: snap.resolve.width, height: snap.resolve.height,
+            depth: 1, channels: 4, dataType: 'Float32Array', minFilter: 1006, magFilter: 1006,
+            wrapS: 1001, wrapT: 1001, flipYOnReplay: true,
+          };
+          outputs.resolve = {
+            file: resOutFile, width: snap.resolve.width, height: snap.resolve.height,
+            channels: 4, dataType: 'Float32Array', flipYOnReplay: true,
+          };
+
+          const baseFile = relPrefix + '/in_tBase.bin';
+          const compOutFile = relPrefix + '/out_composite.bin';
+          await H.uploadBin(uploadBaseUrl, baseFile, snap.composite.baseIn);
+          await H.uploadBin(uploadBaseUrl, compOutFile, snap.composite.outFloat);
+          textures.tBase = {
+            id: 'in_tBase', file: baseFile, width: snap.composite.width, height: snap.composite.height,
+            depth: 1, channels: 4, dataType: 'Float32Array', minFilter: 1006, magFilter: 1006,
+            wrapS: 1001, wrapT: 1001, flipYOnReplay: true,
+          };
+          outputs.composite = {
+            file: compOutFile, width: snap.composite.width, height: snap.composite.height,
+            channels: 4, dataType: 'Float32Array', flipYOnReplay: true,
+          };
+
+          await H.uploadJson(uploadBaseUrl, relPrefix + '/manifest.json', {
+            pass: 'lite-cloud',
+            scene,
+            width: snap.composite.width,
+            height: snap.composite.height,
+            marchSteps: snap.march.steps,
+            subpasses: {
+              shadow: snap.shadow ? { width: snap.shadow.width, height: snap.shadow.height, uniforms: snap.shadow.uniforms } : null,
+              march: { width: snap.march.width, height: snap.march.height, uniforms: snap.march.uniforms },
+              resolve: { width: snap.resolve.width, height: snap.resolve.height, uniforms: snap.resolve.uniforms },
+              composite: { width: snap.composite.width, height: snap.composite.height, uniforms: snap.composite.uniforms },
+            },
+            uniforms: {},
+            textures,
+            outputs,
+          });
+          resolveCapture({
+            width: snap.composite.width,
+            height: snap.composite.height,
+            scene,
+            marchSteps: snap.march.steps,
+            historyWeight: snap.resolve.uniforms.uHistoryWeight?.v,
+          });
+        })().catch(rejectCapture);
+      };
+
+      setTimeout(() => {
+        if (!done) {
+          pass.render = origRender;
+          rejectCapture(new Error('Timed out waiting for cloudPass.render()'));
         }
       }, 15000);
     });

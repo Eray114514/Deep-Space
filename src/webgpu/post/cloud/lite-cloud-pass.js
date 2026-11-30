@@ -1,0 +1,685 @@
+// WebGPU port of src/cloud/lite-cloud-pass.js.
+// Preserves the exact CPU logic, setters, temporal history management, shadow
+// snapping, and uniform structure while executing all subpasses via WgslPass.
+import * as THREE from 'three';
+import { ringShadowUniforms, bindRingShadow } from '../../../rings.js';
+import { sampleWeatherAtlas } from '../../../cloud/weather-atlas.js';
+import { liteCloudNoiseTexture } from '../../../cloud/lite-cloud-noise.js';
+import { WgslPass } from '../wgsl-pass.js';
+import {
+  cloudShadowWGSL,
+  cloudShadowUniformLayout,
+  cloudShadowTextures,
+  makeCloudMarchWGSL,
+  cloudMarchUniformLayout,
+  cloudMarchTextures,
+  cloudResolveWGSL,
+  cloudResolveUniformLayout,
+  cloudResolveTextures,
+  cloudCompositeWGSL,
+  cloudCompositeUniformLayout,
+  cloudCompositeTextures,
+  cloudListenerWGSL,
+  cloudListenerUniformLayout,
+  cloudListenerTextures,
+} from './lite-cloud-wgsl.js';
+
+function fract(value) { return value - Math.floor(value); }
+function smoothstep(a, b, x) {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+function sampleLiteNoiseB(noiseTex, u, v, w) {
+  const data = noiseTex?.image?.data;
+  const N = noiseTex?.image?.width || 0;
+  if (!data || !N) return 0.5;
+  const x = u * N - 0.5, y = v * N - 0.5, z = w * N - 0.5;
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+  const fx = x - ix, fy = y - iy, fz = z - iz;
+  const x0 = ((ix % N) + N) % N, x1 = (x0 + 1) % N;
+  const y0 = ((iy % N) + N) % N, y1 = (y0 + 1) % N;
+  const z0 = ((iz % N) + N) % N, z1 = (z0 + 1) % N;
+  const at = (i, j, k) => data[((k * N + j) * N + i) * 4 + 2] / 255;
+  const c00 = at(x0, y0, z0) * (1 - fx) + at(x1, y0, z0) * fx;
+  const c10 = at(x0, y1, z0) * (1 - fx) + at(x1, y1, z0) * fx;
+  const c01 = at(x0, y0, z1) * (1 - fx) + at(x1, y0, z1) * fx;
+  const c11 = at(x0, y1, z1) * (1 - fx) + at(x1, y1, z1) * fx;
+  const c0 = c00 * (1 - fy) + c10 * fy;
+  const c1 = c01 * (1 - fy) + c11 * fy;
+  return c0 * (1 - fz) + c1 * fz;
+}
+
+const SHADOW_SIZE = 1024;
+const LAYER_DEPTH = 11000;
+const EVOLVE_HOURS = 14;
+const _matrix = new THREE.Matrix4();
+const _quaternion = new THREE.Quaternion();
+const _sun = new THREE.Vector3();
+const _rotation = new THREE.Matrix3();
+const _ground = new THREE.Vector3();
+
+const SUBPIXEL_CYCLE = [[-0.25, -0.25], [0.25, 0.25], [0.25, -0.25], [-0.25, 0.25]];
+
+export class LiteCloudPassWebGPU {
+  constructor(renderer, camera, atmospherePass, {
+    scale = 0.5,
+    steps = 96,
+    maxPixels = 520000,
+    useLogDepth = false,
+    format = null,
+  } = {}) {
+    this.renderer = renderer;
+    this.camera = camera;
+    this.atmospherePass = atmospherePass;
+    this.scale = scale;
+    this.baseScale = scale;
+    this.steps = steps;
+    this.maxPixels = maxPixels;
+    this.useLogDepth = Boolean(useLogDepth);
+    this.format = format;
+
+    this.activePlanet = null;
+    this.sampleListener = false;
+    this.listenerDensity = 0;
+    this.listenerProbe = null;
+    this.visualEnabled = true;
+    this.shadowsEnabled = true;
+    this.terrainLift = true;
+    this.enabled = false;
+    this.frame = 0;
+    this.animateJitter = false;
+
+    // 3-attachment MRT: radiance (HalfFloat = 8B) + depth-range (Float = 16B)
+    // + shaft-loss (HalfFloat = 8B) = 32B total, fitting WebGPU's default
+    // maxColorAttachmentBytesPerSample (32B) with full float32 depth-range precision.
+    this.target = new THREE.RenderTarget(1, 1, {
+      count: 3,
+      type: THREE.HalfFloatType,
+      depthBuffer: false,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+    });
+    this.target.textures[0].name = 'lite-cloud.radiance';
+    this.target.textures[1].name = 'lite-cloud.depth-range';
+    this.target.textures[2].name = 'lite-cloud.shaft-loss';
+    this.target.textures[1].type = THREE.FloatType;
+    this.target.textures[1].minFilter = THREE.NearestFilter;
+    this.target.textures[1].magFilter = THREE.NearestFilter;
+
+    this.shadowTarget = new THREE.RenderTarget(SHADOW_SIZE, SHADOW_SIZE, {
+      depthBuffer: false,
+      minFilter: THREE.LinearMipmapLinearFilter,
+      magFilter: THREE.LinearFilter,
+      generateMipmaps: true,
+    });
+    this.shadowTarget.texture.name = 'lite-cloud.shadow';
+    this.shadowAnchor = new THREE.Vector3();
+    this.shadowRight = new THREE.Vector3(1, 0, 0);
+    this.previousShadowPlanet = null;
+    this.previousShadowExtent = 0;
+
+    this.history = [0, 1].map((index) => {
+      const target = new THREE.RenderTarget(1, 1, {
+        type: THREE.HalfFloatType,
+        depthBuffer: false,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+      });
+      target.texture.name = 'lite-cloud.history-' + index;
+      return target;
+    });
+    this.historyIndex = 0;
+    this.historyValid = false;
+    this.temporalEnabled = true;
+    this.previousCamera = new THREE.Vector3();
+    this.previousPlanet = null;
+    this.previousSun = new THREE.Vector3();
+    this.previousLocalToView = new THREE.Matrix3();
+    this.previousDeck = new THREE.Matrix3();
+    this.settleFrames = 0;
+    this.deckMovingEma = 0;
+
+    const air = atmospherePass?.uniforms || atmospherePass?.material?.uniforms || {};
+    const field = {
+      uNoise: { value: null },
+      uCloudTex: { value: null },
+      uCloudMat: { value: new THREE.Matrix3() },
+      uSynoptic: { value: 0 },
+      uEvolve: { value: 0 },
+      uWarp: { value: 11000 },
+      uSharp: { value: 5 },
+      uHaze: { value: 0.05 },
+      uBillow: { value: 0.4 },
+      uLightLod: { value: 1 },
+      uShellBase: { value: 1 },
+      uShellTop: { value: 2 },
+      uShellDepth: { value: LAYER_DEPTH },
+      uSurfaceTex: { value: null },
+      uSurfaceRange: { value: 1 },
+      uLiftBase: { value: 0 },
+      uLiftOn: { value: 0 },
+      uLiftMax: { value: 0 },
+    };
+    const shadow = {
+      tShadow: { value: this.shadowTarget.texture },
+      uShadowX: { value: new THREE.Vector3(1, 0, 0) },
+      uShadowY: { value: new THREE.Vector3(0, 0, 1) },
+      uShadowCenter: { value: new THREE.Vector2() },
+      uShadowExtent: { value: 1 },
+      uShadowOn: { value: 0 },
+    };
+    const extinction = { value: 0.005 };
+    const subpixel = { value: new THREE.Vector2() };
+    const marchTexel = { value: new THREE.Vector2(1, 1) };
+    this.subpixelIndex = 0;
+    this.historyRatio = 1;
+
+    this.marchUniforms = {
+      ...air,
+      ...field,
+      ...shadow,
+      ...ringShadowUniforms(),
+      tSceneDepth: air.tSceneDepth || { value: null },
+      uFrame: { value: 0 },
+      uExtinction: extinction,
+      uScatterGain: { value: 3.6 },
+      uAltocumulus: { value: 1 },
+      uPixelAngle: { value: 0.002 },
+      uSheetAngle: { value: 0.0013 },
+      uCloudCast: { value: 1 },
+      uShaftStrength: { value: 0.9 },
+      uCloudTint: { value: new THREE.Color(1, 1, 1) },
+      uSubpixel: subpixel,
+      uMarchTexel: marchTexel,
+    };
+    this.shadowUniforms = {
+      ...field,
+      uSunDirection0: air.uSunDirection0 || { value: new THREE.Vector3(0, 1, 0) },
+      uShadowX: shadow.uShadowX,
+      uShadowY: shadow.uShadowY,
+      uShadowCenter: shadow.uShadowCenter,
+      uShadowExtent: shadow.uShadowExtent,
+      uExtinction: extinction,
+    };
+    this.resolveUniforms = {
+      tCurrent: { value: this.target.textures[0] },
+      tCurrentAux: { value: this.target.textures[1] },
+      tHistory: { value: null },
+      tSceneDepth: { value: null },
+      uCameraLocal: air.uCameraLocal || { value: new THREE.Vector3() },
+      uCameraFar: air.uCameraFar || { value: 1e7 },
+      uShellTop: field.uShellTop,
+      uShellBase: field.uShellBase,
+      uInvProjection: air.uInvProjection || { value: new THREE.Matrix4() },
+      uCameraWorld: air.uCameraWorld || { value: new THREE.Matrix4() },
+      uWorldToLocal: air.uWorldToLocal || { value: new THREE.Matrix4() },
+      uPrevProjection: { value: new THREE.Matrix4() },
+      uPrevLocalToView: { value: new THREE.Matrix3() },
+      uCameraDelta: { value: new THREE.Vector3() },
+      uDeckDelta: { value: new THREE.Matrix3() },
+      uDeckCameraDelta: { value: new THREE.Vector3() },
+      uCloudTexel: marchTexel,
+      uHistTexel: { value: new THREE.Vector2(1, 1) },
+      uHistSize: { value: new THREE.Vector2(1, 1) },
+      uSubpixel: subpixel,
+      uHistoryWeight: { value: 0 },
+      uSettling: { value: 1 },
+      uDeckMoving: { value: 0 },
+      uCurrentWeight: { value: 0.18 },
+    };
+    this.compositeUniforms = {
+      ...field,
+      ...shadow,
+      tBase: { value: null },
+      tSceneDepth: { value: null },
+      tCloud: { value: this.target.textures[0] },
+      tCloudAux: { value: this.target.textures[1] },
+      tShaft: { value: this.target.textures[2] },
+      uInvProjection: air.uInvProjection || { value: new THREE.Matrix4() },
+      uCameraWorld: air.uCameraWorld || { value: new THREE.Matrix4() },
+      uWorldToLocal: air.uWorldToLocal || { value: new THREE.Matrix4() },
+      uCameraLocal: air.uCameraLocal || { value: new THREE.Vector3() },
+      uSunDirection0: air.uSunDirection0 || { value: new THREE.Vector3(0, 1, 0) },
+      uCameraFar: air.uCameraFar || { value: 1e7 },
+      uShadowFloor: { value: 0.4 },
+      uFullPixelAngle: { value: 0.001 },
+      uCloudTexel: marchTexel,
+      uHistTexel: { value: new THREE.Vector2(1, 1) },
+      uSubpixel: subpixel,
+    };
+
+    // Material-like aliases for callers/diagnostics inspecting `.marchMaterial.uniforms` etc.
+    this.marchMaterial = { uniforms: this.marchUniforms, defines: { MARCH_STEPS: steps } };
+    this.shadowMaterial = { uniforms: this.shadowUniforms };
+    this.resolveMaterial = { uniforms: this.resolveUniforms };
+    this.compositeMaterial = { uniforms: this.compositeUniforms };
+
+    const depthConsts = { USE_LOG_DEPTH: this.useLogDepth ? 1 : 0 };
+    this.shadowPass = new WgslPass(renderer, {
+      label: 'LiteCloudShadowWebGPU',
+      code: cloudShadowWGSL,
+      uniforms: this.shadowUniforms,
+      layout: cloudShadowUniformLayout,
+      textures: cloudShadowTextures,
+    });
+    this.marchPass = this._createMarchPass(steps);
+    this.resolvePass = new WgslPass(renderer, {
+      label: 'LiteCloudResolveWebGPU',
+      code: cloudResolveWGSL,
+      uniforms: this.resolveUniforms,
+      layout: cloudResolveUniformLayout,
+      textures: cloudResolveTextures,
+      constants: depthConsts,
+    });
+    this.compositePass = new WgslPass(renderer, {
+      label: 'LiteCloudCompositeWebGPU',
+      code: cloudCompositeWGSL,
+      uniforms: this.compositeUniforms,
+      layout: cloudCompositeUniformLayout,
+      textures: cloudCompositeTextures,
+      format,
+      constants: depthConsts,
+    });
+  }
+
+  _createMarchPass(steps) {
+    return new WgslPass(this.renderer, {
+      label: `LiteCloudMarchWebGPU(${steps})`,
+      code: makeCloudMarchWGSL({ steps }),
+      uniforms: this.marchUniforms,
+      layout: cloudMarchUniformLayout,
+      textures: cloudMarchTextures,
+      constants: { USE_LOG_DEPTH: this.useLogDepth ? 1 : 0 },
+    });
+  }
+
+  async checkCompilation() {
+    await Promise.all([
+      this.shadowPass.checkCompilation(),
+      this.marchPass.checkCompilation(),
+      this.resolvePass.checkCompilation(),
+      this.compositePass.checkCompilation(),
+    ]);
+  }
+
+  static supports(planet) {
+    return Boolean(planet?.cloudShadowTex && planet.cloudMesh && planet.atmoMesh);
+  }
+
+  setVisualEnabled(enabled) {
+    this.visualEnabled = Boolean(enabled);
+    this.#refresh();
+  }
+
+  setQuality({ scale, baseScale, steps } = {}) {
+    if (Number.isFinite(scale)) {
+      this.scale = THREE.MathUtils.clamp(scale, 0.2, 1);
+      if (this.scale > this.baseScale) this.baseScale = this.scale;
+    }
+    if (Number.isFinite(baseScale)) this.baseScale = THREE.MathUtils.clamp(baseScale, 0.2, 1);
+    if (Number.isInteger(steps) && steps !== this.steps) {
+      this.steps = steps;
+      this.marchMaterial.defines.MARCH_STEPS = steps;
+      this.marchPass.dispose();
+      this.marchPass = this._createMarchPass(steps);
+    }
+  }
+
+  exchangeTemporalState(other) {
+    if (!other || other === this) return;
+    for (const key of ['history', 'historyIndex', 'historyValid', 'frame', 'previousCamera',
+      'previousPlanet', 'previousSun', 'previousLocalToView', 'previousDeck', 'settleFrames',
+      'deckMovingEma', 'subpixelIndex', 'historyRatio', 'baseScale', 'target']) {
+      const value = this[key];
+      this[key] = other[key];
+      other[key] = value;
+    }
+    this.resolveUniforms.tCurrent.value = this.target.textures[0];
+    this.resolveUniforms.tCurrentAux.value = this.target.textures[1];
+    this.compositeUniforms.tShaft.value = this.target.textures[2];
+    other.resolveUniforms.tCurrent.value = other.target.textures[0];
+    other.resolveUniforms.tCurrentAux.value = other.target.textures[1];
+    other.compositeUniforms.tShaft.value = other.target.textures[2];
+
+    for (const name of ['uPrevLocalToView', 'uPrevProjection']) {
+      const a = this.resolveUniforms[name]?.value;
+      const b = other.resolveUniforms[name]?.value;
+      if (a?.clone && b?.copy) { const t = a.clone(); a.copy(b); b.copy(t); }
+    }
+    const mine = this.activePlanet;
+    const theirs = other.activePlanet;
+    this.activePlanet = null;
+    other.activePlanet = null;
+    this.setActivePlanet(theirs);
+    other.setActivePlanet(mine);
+    if (mine) mine.liteCloudActive = true;
+    if (theirs) theirs.liteCloudActive = true;
+  }
+
+  setActivePlanet(planet) {
+    const next = LiteCloudPassWebGPU.supports(planet) ? planet : null;
+    if (next !== this.activePlanet) {
+      if (this.activePlanet) this.activePlanet.liteCloudActive = false;
+      this.activePlanet = next;
+      if (next) {
+        const u = this.marchUniforms;
+        u.uNoise.value = liteCloudNoiseTexture();
+        u.uSynoptic.value = next.weatherField?.synoptic ? 1 : 0;
+        const floor = next.hasLiquid && Number.isFinite(next.seaLevel) ? Math.max(next.seaLevel, 0) : 0;
+        const atmoTop = Math.max(1000, Number(this.atmospherePass?.profileState?.profile?.topAltitudeMeters) || next.R * 0.09);
+        const tropoScale = THREE.MathUtils.clamp(atmoTop / 65000, 0.14, 1.0);
+        const shellDepth = LAYER_DEPTH * tropoScale;
+        const base = floor + THREE.MathUtils.clamp((next.hAmp || 0) * 0.25, 1500 * tropoScale, 3500 * tropoScale);
+        const synoptic = this.terrainLift && Boolean(next.weatherField?.synoptic && next.cloudWeatherHiTex);
+        const highest = synoptic ? Number(next.weatherField.surfaceBoundsMeters?.[1]) || 0 : 0;
+        const maxLift = synoptic ? THREE.MathUtils.clamp((highest + 500 - base) * 0.85, 0, 9000 * tropoScale) : 0;
+        u.uLiftOn.value = synoptic ? 1 : 0;
+        u.uLiftMax.value = maxLift;
+        u.uLiftBase.value = base;
+        u.uSurfaceRange.value = synoptic ? next.weatherField.surfaceRangeMeters || 1 : 1;
+        u.uShellDepth.value = shellDepth;
+        u.uShellBase.value = next.R + base;
+        u.uShellTop.value = next.R + base + shellDepth + maxLift;
+        u.uExtinction.value = 0.005 / Math.pow(tropoScale, 0.55);
+        u.uCloudTint.value.set(
+          next.type === 'toxic' ? 0xc8e890
+            : next.type === 'desert' ? 0xfff0dc
+              : next.type === 'lava' ? 0xffd5be
+                : 0xffffff,
+        );
+        if (next.type === 'exotic' && next.atmoColor) {
+          u.uCloudTint.value.lerp(next.atmoColor, 0.16);
+        }
+        bindRingShadow(u, next);
+        this.layerMeters = { base, top: base + shellDepth };
+      }
+    }
+    this.#refresh();
+  }
+
+  #refresh() {
+    const planet = this.activePlanet;
+    const enabled = Boolean(planet && this.visualEnabled && planet.cloudVisualEnabled !== false);
+    if (enabled && !this.enabled) this.historyValid = false;
+    this.enabled = enabled;
+    if (planet) planet.liteCloudActive = this.enabled;
+  }
+
+  weatherSampleAt(localPos) {
+    const planet = this.activePlanet;
+    if (!planet || !localPos) return null;
+    const len = localPos.length();
+    if (!(len > 0)) return null;
+    const u = this.marchUniforms;
+    const dir = { x: localPos.x / len, y: localPos.y / len, z: localPos.z / len };
+    const base = u.uLiftBase.value;
+    const isSynoptic = Boolean(planet.weatherField?.synoptic);
+    let lift = 0;
+    if (isSynoptic && this.terrainLift && planet.cloudWeatherHiTex) {
+      const surfaceAtlas = planet.cloudWeatherHiTex?.userData?.weatherAtlas;
+      const surface = planet.weatherField?.surfaceAt
+        ? planet.weatherField.surfaceAt(dir)
+        : (surfaceAtlas ? (sampleWeatherAtlas(surfaceAtlas, dir)[1] * 2 - 1) * u.uSurfaceRange.value : 0);
+      lift = THREE.MathUtils.clamp(Math.max(surface + 500 - base, 0) * 0.85, 0, u.uLiftMax.value);
+    }
+    const cloudBaseAlt = base + lift;
+    const rBase = planet.R + cloudBaseAlt;
+    const px = dir.x * rBase, py = dir.y * rBase, pz = dir.z * rBase;
+    const spin = planet.cloudSpin || 0;
+    const cs = Math.cos(spin), sn = Math.sin(spin);
+    const qx = cs * px - sn * pz, qy = py, qz = sn * px + cs * pz;
+    const cloudAtlas = planet.cloudShadowTex?.userData?.weatherAtlas;
+    let c = cloudAtlas ? sampleWeatherAtlas(cloudAtlas, dir, spin)[0] : 0;
+    if (isSynoptic) c = smoothstep(-0.42, 0.42, (c - 0.5) * 4);
+    const noiseTex = u.uNoise.value || liteCloudNoiseTexture();
+    const cycles = ((planet.weatherHours || 0) / EVOLVE_HOURS) % 1024;
+    const fa = Math.floor(cycles), fb = Math.floor(cycles + 0.5);
+    const waRaw = 1 - Math.abs(2 * fract(cycles) - 1);
+    const wa = waRaw * waRaw * (3 - 2 * waRaw);
+    const bA = sampleLiteNoiseB(noiseTex, qx / 93000 + fract(0.731 * fa),
+      qy / 93000 + fract(0.317 * fa), qz / 93000 + fract(0.547 * fa));
+    const bB = sampleLiteNoiseB(noiseTex, qx / 93000 + fract(0.413 * fb) + 0.5,
+      qy / 93000 + fract(0.871 * fb) + 0.5, qz / 93000 + fract(0.229 * fb) + 0.5);
+    const breakup = 0.5 + (bA * wa + bB * (1 - wa) - 0.5) / Math.hypot(wa, 1 - wa);
+    c = Math.max(0, Math.min(1, c * 1.15 + (breakup - 0.5) * 0.8 * (1 - 0.6 * c) - 0.07));
+    const regime = sampleLiteNoiseB(noiseTex, qy / 310000 + 0.61, qz / 310000 + 0.61, qx / 310000 + 0.61);
+    const cover = c * (0.42 + (0.95 - 0.42) * smoothstep(0.34, 0.66, regime));
+    return { cloudBaseAlt, cover };
+  }
+
+  #renderShadowMap(planet) {
+    const u = this.marchUniforms;
+    _sun.copy(u.uSunDirection0.value).normalize();
+    const camera = u.uCameraLocal.value;
+    const altitude = Math.max(0, camera.length() - planet.R);
+    const wanted = Math.max(25000, altitude * 3 + 25000);
+    let extent = Math.min(planet.R * 1.15, 25000 * 2 ** (Math.ceil(Math.log2(wanted / 25000) * 2) / 2));
+    if (planet === this.previousShadowPlanet && this.previousShadowExtent > extent
+      && wanted > this.previousShadowExtent / Math.SQRT2 * 0.92) {
+      extent = this.previousShadowExtent;
+    }
+    const texel = 2 * extent / SHADOW_SIZE;
+    _ground.copy(camera).setLength(planet.R);
+    if (planet !== this.previousShadowPlanet || extent !== this.previousShadowExtent
+      || _ground.distanceToSquared(this.shadowAnchor) > (extent * 0.35) ** 2) {
+      this.shadowAnchor.copy(_ground);
+      this.previousShadowPlanet = planet;
+      this.previousShadowExtent = extent;
+    }
+    const x = u.uShadowX.value;
+    const y = u.uShadowY.value;
+    x.copy(this.shadowRight).addScaledVector(_sun, -this.shadowRight.dot(_sun));
+    if (x.lengthSq() < 1e-6) {
+      x.set(0, 1, 0);
+      if (Math.abs(_sun.y) > 0.92) x.set(1, 0, 0);
+      x.cross(_sun);
+    }
+    x.normalize();
+    this.shadowRight.copy(x);
+    y.crossVectors(_sun, x).normalize();
+    const ax = this.shadowAnchor.dot(x);
+    const ay = this.shadowAnchor.dot(y);
+    u.uShadowCenter.value.set(
+      ax + Math.round((_ground.dot(x) - ax) / texel) * texel,
+      ay + Math.round((_ground.dot(y) - ay) / texel) * texel,
+    );
+    u.uShadowExtent.value = extent;
+    this.shadowPass.render(this.shadowTarget);
+  }
+
+  #sampleListener(planet, u) {
+    const r = u.uCameraLocal.value.length();
+    if (!this.sampleListener || r < u.uShellBase.value || r > u.uShellTop.value) {
+      this.listenerDensity = 0;
+      return;
+    }
+    if (!this.listenerProbe) {
+      const target = new THREE.RenderTarget(1, 1, { depthBuffer: false });
+      const pass = new WgslPass(this.renderer, {
+        label: 'LiteCloudListenerProbeWebGPU',
+        code: cloudListenerWGSL,
+        uniforms: u,
+        layout: cloudListenerUniformLayout,
+        textures: cloudListenerTextures,
+      });
+      const device = this.renderer.backend.device;
+      const readBuffer = device.createBuffer({
+        size: 256,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      });
+      this.listenerProbe = { target, pass, readBuffer, at: -Infinity, busy: false };
+    }
+    const probe = this.listenerProbe;
+    const now = performance.now();
+    if (probe.busy || now - probe.at < 160) return;
+    probe.at = now;
+    probe.busy = true;
+    probe.pass.render(probe.target);
+    const device = this.renderer.backend.device;
+    const gpuTex = this.renderer.backend.get(probe.target.texture).texture;
+    const enc = device.createCommandEncoder({ label: 'LiteCloudListenerReadback' });
+    enc.copyTextureToBuffer({ texture: gpuTex }, { buffer: probe.readBuffer, bytesPerRow: 256 }, [1, 1]);
+    device.queue.submit([enc.finish()]);
+    probe.readBuffer.mapAsync(GPUMapMode.READ).then(() => {
+      const px = new Uint8Array(probe.readBuffer.getMappedRange());
+      if (this.activePlanet === planet && this.sampleListener) this.listenerDensity = px[0] / 255;
+      probe.readBuffer.unmap();
+    }).catch(() => {
+      this.listenerDensity = 0;
+    }).finally(() => {
+      probe.busy = false;
+    });
+  }
+
+  // Accepts render(readBuffer, writeBuffer) or render(renderer, writeBuffer, readBuffer).
+  render(arg0, arg1 = null, arg2 = null) {
+    let readBuffer;
+    let writeBuffer;
+    if (arg0 === this.renderer) {
+      writeBuffer = arg1;
+      readBuffer = arg2;
+    } else {
+      readBuffer = arg0;
+      writeBuffer = arg1;
+    }
+    const planet = this.activePlanet;
+    if (!planet || !this.enabled) return;
+
+    const u = this.marchUniforms;
+    const isSynoptic = Boolean(planet.weatherField?.synoptic);
+    u.uCloudTex.value = planet.cloudShadowTex;
+    u.uSurfaceTex.value = planet.cloudWeatherHiTex || planet.cloudShadowTex;
+    u.uSynoptic.value = isSynoptic ? 1 : 0;
+    u.uLiftOn.value = isSynoptic && this.terrainLift && Boolean(planet.cloudWeatherHiTex) ? 1 : 0;
+    _matrix.makeRotationFromQuaternion(_quaternion.copy(planet.cloudMesh.quaternion).invert());
+    u.uCloudMat.value.setFromMatrix4(_matrix);
+    u.uFrame.value = this.temporalEnabled || this.animateJitter ? (this.frame = (this.frame + 1) % 1024) : 0;
+
+    u.uEvolve.value = ((planet.weatherHours || 0) / EVOLVE_HOURS) % 1024;
+    if (this.sampleListener || this.listenerDensity) this.#sampleListener(planet, u);
+    u.uShadowOn.value = this.shadowsEnabled ? 1 : 0;
+    if (this.shadowsEnabled) this.#renderShadowMap(planet);
+
+    const pixels = readBuffer.width * readBuffer.height;
+    const pixelCapScale = Math.sqrt(this.maxPixels / Math.max(1, pixels));
+    const scale = Math.min(this.scale, pixelCapScale);
+    const baseScale = Math.min(Math.max(this.baseScale || this.scale, scale), pixelCapScale);
+    const width = Math.max(1, Math.round(readBuffer.width * scale));
+    const height = Math.max(1, Math.round(readBuffer.height * scale));
+    const ratio = this.temporalEnabled && baseScale <= 0.55 ? 2 : 1;
+    const histScale = this.temporalEnabled ? Math.min(1, baseScale * ratio) : baseScale;
+    const histW = Math.max(1, Math.round(readBuffer.width * histScale));
+    const histH = Math.max(1, Math.round(readBuffer.height * histScale));
+    if (this.target.width !== width || this.target.height !== height) {
+      this.target.setSize(width, height);
+    }
+    const read = this.history[this.historyIndex];
+    const write = this.history[1 - this.historyIndex];
+    if (write.width !== histW || write.height !== histH) {
+      write.setSize(histW, histH);
+    }
+    if (read.width <= 1 || read.height <= 1) {
+      read.setSize(histW, histH);
+      this.historyValid = false;
+    }
+    this.historyRatio = ratio;
+    const sub = u.uSubpixel.value;
+    if (ratio === 2) {
+      this.subpixelIndex = (this.subpixelIndex + 1) & 3;
+      sub.set(SUBPIXEL_CYCLE[this.subpixelIndex][0], SUBPIXEL_CYCLE[this.subpixelIndex][1]);
+    } else {
+      sub.set(0, 0);
+    }
+    u.uMarchTexel.value.set(1 / width, 1 / height);
+    const viewSpan = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov || 60) / 2);
+    u.uPixelAngle.value = viewSpan / Math.max(1, histH) * (ratio === 2 ? 1.15 : 1);
+    u.uSheetAngle.value = viewSpan / 540 * 0.6;
+
+    const sceneDepth = this.atmospherePass?.sceneDepthTexture || readBuffer.depthTexture || null;
+    u.tSceneDepth.value = sceneDepth;
+    this.marchPass.render(this.target);
+
+    const c = this.compositeUniforms;
+    c.uHistTexel.value.set(1 / histW, 1 / histH);
+    c.uFullPixelAngle.value = viewSpan / Math.max(1, readBuffer.height);
+
+    const r = this.resolveUniforms;
+    r.uHistTexel.value.set(1 / read.width, 1 / read.height);
+    r.uHistSize.value.set(read.width, read.height);
+    const cameraLocal = u.uCameraLocal.value;
+    r.uCameraDelta.value.subVectors(cameraLocal, this.previousCamera);
+    const deck = u.uCloudMat.value;
+    r.uDeckDelta.value.copy(this.previousDeck).transpose().multiply(deck);
+    r.uDeckCameraDelta.value.copy(cameraLocal).applyMatrix3(r.uDeckDelta.value).sub(this.previousCamera);
+    const spin = Math.acos(THREE.MathUtils.clamp((r.uDeckDelta.value.elements[0] + r.uDeckDelta.value.elements[4]
+      + r.uDeckDelta.value.elements[8] - 1) / 2, -1, 1));
+    const rawDeckMoving = THREE.MathUtils.clamp(spin * planet.R / 10, 0, 1);
+    this.deckMovingEma = this.historyValid ? THREE.MathUtils.lerp(this.deckMovingEma, rawDeckMoving, 0.12) : rawDeckMoving;
+    r.uDeckMoving.value = this.deckMovingEma;
+    this.previousDeck.copy(deck);
+
+    const maxContinuousDelta = Math.max(20000, Math.max(0, cameraLocal.length() - planet.R) * 0.08);
+    const continuous = this.temporalEnabled && this.historyValid && planet === this.previousPlanet
+      && r.uCameraDelta.value.length() < maxContinuousDelta
+      && _sun.copy(u.uSunDirection0.value).normalize().dot(this.previousSun) > 0.99985;
+    r.uHistoryWeight.value = continuous ? 1 : 0;
+
+    _matrix.multiplyMatrices(u.uWorldToLocal.value, u.uCameraWorld.value);
+    _rotation.setFromMatrix4(_matrix).transpose();
+    let turned = 0;
+    for (let i = 0; i < 9; i++) turned = Math.max(turned, Math.abs(_rotation.elements[i] - this.previousLocalToView.elements[i]));
+    const texelsPerRadian = height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov || 60) / 2));
+    const moved = !continuous || turned * texelsPerRadian > 0.25;
+    this.settleFrames = moved ? 6 : Math.max(0, this.settleFrames - 1);
+    const settleFraction = this.settleFrames / 6;
+    r.uSettling.value = settleFraction;
+    r.uCurrentWeight.value = ratio === 2
+      ? THREE.MathUtils.lerp(0.14, 0.24, Math.max(settleFraction, r.uDeckMoving.value * 0.35))
+      : 0.12;
+    this.previousLocalToView.copy(_rotation);
+    r.tHistory.value = read.texture;
+    r.tSceneDepth.value = sceneDepth;
+    this.resolvePass.render(write);
+
+    this.historyIndex = 1 - this.historyIndex;
+    this.historyValid = true;
+    c.tCloud.value = write.texture;
+    _matrix.multiplyMatrices(u.uWorldToLocal.value, u.uCameraWorld.value);
+    r.uPrevLocalToView.value.setFromMatrix4(_matrix).transpose();
+    r.uPrevProjection.value.copy(this.camera.projectionMatrix);
+    this.previousCamera.copy(cameraLocal);
+    this.previousPlanet = planet;
+    this.previousSun.copy(u.uSunDirection0.value).normalize();
+
+    c.tBase.value = readBuffer.texture;
+    c.tSceneDepth.value = sceneDepth;
+    this.compositePass.render(writeBuffer);
+  }
+
+  resetHistory() {
+    this.historyValid = false;
+  }
+
+  releaseTargets() {
+    this.target.dispose();
+    this.shadowTarget.dispose();
+    for (const target of this.history) target.dispose();
+    this.historyValid = false;
+  }
+
+  dispose() {
+    if (this.listenerProbe) {
+      this.listenerProbe.target.dispose();
+      this.listenerProbe.pass.dispose();
+      this.listenerProbe.readBuffer.destroy();
+      this.listenerProbe = null;
+    }
+    if (this.activePlanet) this.activePlanet.liteCloudActive = false;
+    this.activePlanet = null;
+    this.releaseTargets();
+    this.shadowPass.dispose();
+    this.marchPass.dispose();
+    this.resolvePass.dispose();
+    this.compositePass.dispose();
+  }
+}
