@@ -6,6 +6,7 @@ import { createPbrMaterial, normalizeImportedPbrMaterial } from './pbr-materials
 import { createOutpostProps } from './surface/props.js';
 import { patchShaderWithRainWetness, RAIN_WET_UNIFORMS } from './weather/wet-ground.js';
 import { createHabitatFurniture } from './surface/furniture.js';
+import { webgpuPort } from './webgpu/registry.js';
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const heroAssetCache = new Map();
@@ -99,6 +100,7 @@ function withRainWetness(mat) {
   };
   const prevKey = mat.customProgramCacheKey?.bind(mat);
   mat.customProgramCacheKey = () => `${prevKey ? prevKey() : 'site-pbr'}:rainwet-v1`;
+  webgpuPort('artificial-site-pbr')?.(mat);
   return mat;
 }
 
