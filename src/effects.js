@@ -10,6 +10,7 @@ import { buildEnvironment } from './halcyon/materials.js';
 import { assembleShip } from './halcyon/ship/model.js';
 import { shipAmbient, shipEngine } from './halcyon/ship/surfaces.js';
 import { applyInteriorIrradiance, bakeInteriorIrradiance } from './halcyon/gfx/interior-irradiance.js';
+import { applyProbeParallax, probeFrame } from './halcyon/gfx/probe-parallax.js';
 import { SHIPS } from './halcyon/ship/registry.js';
 import { setMaterialEnvironmentIntensity } from './pbr-materials.js';
 
@@ -318,6 +319,7 @@ export class Ship {
               material.userData.cockpitWindowUniform.value = isCockpit ? 1 : 0;
             }
             applyInteriorIrradiance(material);
+            if (this.probes) applyProbeParallax(material, isCockpit ? 'cockpit' : 'cabin');
             clones.set(source, material);
             this.zoneMaterials.add(material);
             target.add(material);
@@ -461,6 +463,9 @@ export class Ship {
     // planetshine reflection and live cockpit window illumination.
     if (up) shipAmbient.uShipPlanetDirWorld.value.copy(up).negate();
     else shipAmbient.uShipPlanetDirWorld.value.set(0, -1, 0);
+    // proximity is R / distance = sin of the planet's angular radius
+    shipAmbient.uShipPlanetCos.value = up && proximity > 0
+      ? Math.sqrt(Math.max(0, 1 - Math.min(1, proximity) ** 2)) : 1.01;
 
     if (lightingFrame) {
       shipAmbient.uShipHemiUp.value.copy(lightingFrame.worldUp);
@@ -1059,6 +1064,8 @@ export class Ship {
       _probeEuler.setFromQuaternion(_sq.copy(this.group.quaternion).invert());
       for (const material of this.cabinMaterials) material.envMapRotation.copy(_probeEuler);
       for (const material of this.cockpitMaterials) material.envMapRotation.copy(_probeEuler);
+      this.group.updateMatrixWorld();
+      probeFrame.uWorldToShip.value.copy(this.group.matrixWorld).invert();
     }
 
     // Sun-shadow cadence: live while flying; while parked the hull cannot

@@ -17,7 +17,27 @@ ZONES = {
 }
 
 
-def render(scene, out_dir, width=512, samples=96):
+def mirror_to_three(path):
+    """Cycles lays an equirectangular panorama out with longitude running to
+    the camera's left; three.js (equirectUv) runs it to the right. Flip the
+    columns so +Z in the game samples what the camera saw at +Z, otherwise
+    every reflection shows the opposite side of the room."""
+    import numpy as np
+    img = bpy.data.images.load(path, check_existing=False)
+    w, h = img.size
+    px = np.empty(w * h * 4, dtype=np.float32)
+    img.pixels.foreach_get(px)
+    px = px.reshape(h, w, 4)
+    # u -> 1 - u: mirrors about the image centre (+X) and its seam (-X).
+    px = np.ascontiguousarray(px[:, ::-1, :])
+    img.pixels.foreach_set(px.ravel())
+    img.file_format = 'HDR'
+    img.filepath_raw = path
+    img.save()
+    bpy.data.images.remove(img)
+
+
+def render(scene, out_dir, width=2048, samples=96):
     scene.render.engine = 'CYCLES'
     scene.cycles.samples = samples
     scene.cycles.use_denoising = True
@@ -39,7 +59,9 @@ def render(scene, out_dir, width=512, samples=96):
     scene.view_settings.look = 'None'
     for name, eye in ZONES.items():
         cam.location = G(*eye)
-        scene.render.filepath = '%s/probe-%s.hdr' % (out_dir, name)
+        path = '%s/probe-%s.hdr' % (out_dir, name)
+        scene.render.filepath = path
         bpy.ops.render.render(write_still=True)
+        mirror_to_three(path)
         print('  probe', name)
     bpy.data.objects.remove(cam)
