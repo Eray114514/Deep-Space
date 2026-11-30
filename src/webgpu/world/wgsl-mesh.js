@@ -118,6 +118,12 @@ export class WgslWorldRenderer {
     this.renderer = renderer;
     const device = this.device = renderer.backend.device;
     this.floatFilterable = device.features.has('float32-filterable');
+    // WebGL never clips at the far plane in practice (its float32 projection
+    // rounds the far clip away), and the game places stars and the galactic
+    // band beyond camera.far. Reversed-depth WebGPU would clip them: colour
+    // pipelines draw unclipped instead, so beyond-far fragments clamp to
+    // depth 0, the sky, which every pass already reads as 'nothing here'.
+    this.unclippedDepth = device.features.has('depth-clip-control');
     this.frameBuffer = device.createBuffer({ size: FRAME_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.shadowFrameBuffer = device.createBuffer({ size: FRAME_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.lightsBuffer = device.createBuffer({ size: LIGHTS_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -375,7 +381,10 @@ export class WgslWorldRenderer {
         layout: state.pipelineLayout,
         vertex,
         fragment: { module: state.module, entryPoint: 'fs', targets: [{ format: colorFormat, blend }] },
-        primitive: { topology: st.topology || 'triangle-list', cullMode: st.cullMode || 'back', frontFace: 'ccw' },
+        primitive: {
+          topology: st.topology || 'triangle-list', cullMode: st.cullMode || 'back', frontFace: 'ccw',
+          ...(this.unclippedDepth ? { unclippedDepth: true } : {}),
+        },
         depthStencil: {
           format: depthFormat,
           depthWriteEnabled: st.depthWrite !== false,
