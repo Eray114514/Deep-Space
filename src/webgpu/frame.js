@@ -8,6 +8,7 @@
 // src/webgpu/post/ are wired in.
 import * as THREE from 'three';
 import { RenderFrameState } from '../render-frame-state.js';
+import { webgpuPort } from './registry.js';
 
 /* ------------------------------------------------------------ inert passes */
 
@@ -59,12 +60,15 @@ export function inertPass(name) {
 // duration of every render call and inventoried here (NMS.webgpuInert()).
 export const unmigratedMaterials = new Map();
 
-const isUnmigrated = (material) => material && (material.isShaderMaterial || material.isRawShaderMaterial)
-  && !material.isNodeMaterial;
+const isWorld = (material) => Boolean(material?.userData?.wgslWorld);
+const isUnmigrated = (material) => material && !isWorld(material)
+  && (material.isShaderMaterial || material.isRawShaderMaterial) && !material.isNodeMaterial;
 
 function hideUnmigrated(roots, hidden) {
   for (const root of roots) root?.traverseVisible?.((object) => {
     const materials = Array.isArray(object.material) ? object.material : [object.material];
+    // WGSL world materials are drawn by WgslWorldRenderer, not by three.
+    if (materials.some(isWorld)) { hidden.push(object); return; }
     const bad = materials.find(isUnmigrated);
     if (!bad) return;
     const key = `${bad.type}:${bad.name || object.name || object.type}`;
@@ -132,6 +136,13 @@ export function unmigratedReport() {
 /* -------------------------------------------------------- frame pipeline */
 
 const HDR_TARGET = { type: THREE.HalfFloatType, depthBuffer: true };
+// Explicit float depth textures: the WGSL world renderer draws into the same
+// colour and (reversed) depth attachments as three.
+const hdrTarget = (name) => {
+  const target = new THREE.RenderTarget(1, 1, { ...HDR_TARGET, depthTexture: new THREE.DepthTexture(1, 1, THREE.FloatType) });
+  target.texture.name = name;
+  return target;
+};
 
 export class WebGPUFramePipeline {
   constructor(renderer, scene, camera, {
@@ -151,16 +162,18 @@ export class WebGPUFramePipeline {
     this.cloudProgramsEnabled = false;
 
     // Offscreen HDR pair: compile targets for prewarm and private draws.
-    const readBuffer = new THREE.RenderTarget(1, 1, HDR_TARGET);
-    const writeBuffer = new THREE.RenderTarget(1, 1, HDR_TARGET);
-    readBuffer.texture.name = 'webgpu.frame.read';
-    writeBuffer.texture.name = 'webgpu.frame.write';
+    const readBuffer = hdrTarget('webgpu.frame.read');
+    const writeBuffer = hdrTarget('webgpu.frame.write');
+    // The presented frame: linear HDR, tone mapped to the canvas by outputQuad.
+    this.sceneTarget = hdrTarget('webgpu.frame.scene');
+    this.world = null;
+    this.outputQuad = null;
     this.composer = {
       readBuffer,
       writeBuffer,
       renderToScreen: true,
       passes: [],
-      setSize: (w, h) => { readBuffer.setSize(w, h); writeBuffer.setSize(w, h); },
+      setSize: (w, h) => { readBuffer.setSize(w, h); writeBuffer.setSize(w, h); this.sceneTarget.setSize(w, h); },
       setPixelRatio: () => {},
     };
 
@@ -299,8 +312,20 @@ export class WebGPUFramePipeline {
       exposure: renderer.toneMappingExposure ?? 1, jitterWidth: 0, jitterHeight: 0,
     });
     try {
-      renderer.setRenderTarget(privateFrame ? this.composer.readBuffer : null);
-      renderer.autoClear = true;
+      const target = privateFrame ? this.composer.readBuffer : this.sceneTarget;
+      renderer.setRenderTarget(target);
+      renderer.clear();
+      // WGSL world surfaces first (backdrop, then opaque terrain/water), so
+      // three's objects depth-test against them in the same attachments.
+      this.world ||= webgpuPort('world-renderer')?.(renderer) || null;
+      if (this.world) {
+        if (this.scene.matrixWorldAutoUpdate) this.scene.updateMatrixWorld();
+        camera.updateMatrixWorld();
+        this.world.time = performance.now() / 1000;
+        this.world.draw(this.scene, camera, target, 'background');
+        this.world.draw(this.scene, camera, target, 'opaque');
+      }
+      renderer.autoClear = false;
       renderer.render(this.scene, camera);
       // Camera-attached hero geometry over a cleared depth, as ForegroundPass
       // did: one clear, then the hull and interior layers share that depth so
@@ -310,6 +335,12 @@ export class WebGPUFramePipeline {
       for (const layer of this.foregroundLayers) {
         camera.layers.set(layer);
         renderer.render(this.scene, camera);
+      }
+      camera.layers.mask = mask;
+      if (!privateFrame) {
+        this.outputQuad ||= webgpuPort('output-quad')?.(this.sceneTarget.texture) || null;
+        renderer.setRenderTarget(null);
+        this.outputQuad?.render(renderer);
       }
       if (privateFrame) this.frameState.abort('private-prewarm');
       else this.frameState.commit();
