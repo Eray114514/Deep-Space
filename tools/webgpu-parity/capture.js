@@ -1195,6 +1195,104 @@ const BUILTIN_CAPTURE_ADAPTERS = {
       }, 15000);
     });
   },
+
+  'black-hole': async ({ uploadBaseUrl, relPrefix, scene }) => {
+    const H = window.__PARITY_CAPTURE__;
+    const { nodePipeline } = window.NMS._internals;
+    const pass = nodePipeline.blackHolePass;
+    if (!pass) throw new Error('nodePipeline.blackHolePass not found');
+
+    return await new Promise((resolveCapture, rejectCapture) => {
+      const origRender = pass.render.bind(pass);
+      let done = false;
+      pass.render = function wrappedBhRender(r, writeBuffer, readBuffer, deltaTime, maskActive) {
+        if (done) return origRender(r, writeBuffer, readBuffer, deltaTime, maskActive);
+        done = true;
+        pass.render = origRender;
+
+        const w = readBuffer.width;
+        const h = readBuffer.height;
+        const RT = readBuffer.constructor;
+        const captureRT = new RT(w, h, { type: 1015, depthBuffer: true, stencilBuffer: false });
+
+        const baseRgba = H.readThreeTextureFloat(r, readBuffer.texture, w, h);
+        const depthTex = (pass.atmospherePass?.sceneDepthTexture
+          && pass.atmospherePass.sceneDepthTexture !== writeBuffer?.depthTexture)
+          ? pass.atmospherePass.sceneDepthTexture
+          : (readBuffer.depthTexture || null);
+        const depthRgba = depthTex ? H.readThreeTextureFloat(r, depthTex, w, h) : null;
+        const depthR = new Float32Array(w * h);
+        if (depthRgba) {
+          for (let i = 0; i < w * h; i++) depthR[i] = depthRgba[i * 4];
+        } else {
+          depthR.fill(1.0);
+        }
+
+        const prevRTS = pass.renderToScreen;
+        pass.renderToScreen = false;
+        try {
+          origRender(r, captureRT, readBuffer, deltaTime, maskActive);
+        } finally {
+          pass.renderToScreen = prevRTS;
+        }
+        const outRgba = H.readThreeTextureFloat(r, captureRT.texture, w, h);
+
+        const u = pass.uniforms;
+        const scalarUniforms = {};
+        for (const [k, entry] of Object.entries(u)) {
+          if (k === 'tBase' || k === 'tSceneDepth') continue;
+          scalarUniforms[k] = H.serializeUniformValue(entry?.value);
+        }
+        const inTex = readBuffer.texture;
+
+        origRender(r, writeBuffer, readBuffer, deltaTime, maskActive);
+        captureRT.dispose();
+
+        (async () => {
+          const baseFile = relPrefix + '/in_tBase.bin';
+          const depthFile = relPrefix + '/in_tSceneDepth.bin';
+          const outFile = relPrefix + '/out_color.bin';
+          await H.uploadBin(uploadBaseUrl, baseFile, baseRgba);
+          await H.uploadBin(uploadBaseUrl, depthFile, depthR);
+          await H.uploadBin(uploadBaseUrl, outFile, outRgba);
+
+          await H.uploadJson(uploadBaseUrl, relPrefix + '/manifest.json', {
+            pass: 'black-hole',
+            scene,
+            width: w,
+            height: h,
+            uniforms: scalarUniforms,
+            textures: {
+              tBase: {
+                id: 'in_tBase', file: baseFile, width: w, height: h, depth: 1, channels: 4,
+                dataType: 'Float32Array', minFilter: inTex.minFilter, magFilter: inTex.magFilter,
+                wrapS: inTex.wrapS, wrapT: inTex.wrapT, flipYOnReplay: true,
+              },
+              tSceneDepth: {
+                id: 'in_tSceneDepth', file: depthFile, width: w, height: h, depth: 1, channels: 1,
+                dataType: 'Float32Array', isDepth: true, minFilter: 1003, magFilter: 1003,
+                wrapS: 1001, wrapT: 1001, flipYOnReplay: true,
+              },
+            },
+            outputs: {
+              color: {
+                file: outFile, width: w, height: h, channels: 4,
+                dataType: 'Float32Array', flipYOnReplay: true,
+              },
+            },
+          });
+          resolveCapture({ width: w, height: h, scene, enabled: pass.enabled });
+        })().catch(rejectCapture);
+      };
+
+      setTimeout(() => {
+        if (!done) {
+          pass.render = origRender;
+          rejectCapture(new Error('Timed out waiting for blackHolePass.render()'));
+        }
+      }, 15000);
+    });
+  },
 };
 
 export async function capturePass({
