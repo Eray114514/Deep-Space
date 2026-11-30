@@ -212,6 +212,23 @@ try {
   await wait(() => !NMS.shipViewState().shipwalk && NMS.shipViewState().seatT>=.999);
   await page.evaluate(() => {NMS.land(0,0,'meadow'); NMS.setLocalSunAltitude(0,32);});
   await wait(() => NMS._internals.ship.parkAmt>.98);
+  // Let the ground column reach full surface LOD and finish morphing before surface inspection.
+  await wait(() => {
+    const { ship } = NMS._internals;
+    const p = ship.parkedPlanet;
+    if (!p?.lod || p.lod.groundLodDeficit > 0) return false;
+    const dir = ship.parkedLocal.clone().normalize();
+    let best = null, bestD = Infinity;
+    const walk = (n) => {
+      if (n.mesh?.visible) {
+        const d = n.centerDir.distanceTo(dir);
+        if (d < bestD) { bestD = d; best = n; }
+      }
+      if (n.children) for (const c of n.children) walk(c);
+    };
+    for (const r of p.lod.roots) walk(r);
+    return Boolean(best && best.level >= p.maxLevel && best.morph < 0.01);
+  });
   await page.evaluate(() => NMS.faceShip?.());
   await shot('06-parked');
   await page.evaluate(() => {
@@ -231,8 +248,89 @@ try {
     return walkCtl.posLocal.distanceTo(ship.parkedLocal)<60;
   }), 'parked within boarding distance');
   await page.keyboard.press('KeyF');
-  await wait(() => NMS.shipViewState().rampWalkable);
+  await wait(() => {
+    const v = NMS._internals.shipView;
+    return NMS.shipViewState().rampWalkable && v.rampT >= v.rampMax - 0.002;
+  });
   await shot('06a-pressure-hatch-open');
+  // Verify the open cargo ramp rests flush on both analytic and rendered terrain without burying or hovering.
+  const rampContact = await page.evaluate(() => {
+    const T = NMS._THREE;
+    const { ship, shipView } = NMS._internals;
+    const p = ship.parkedPlanet;
+    ship.group.updateWorldMatrix(true, true);
+    p.group.updateWorldMatrix(true, true);
+    const invShip = ship.group.matrixWorld.clone().invert();
+    const shipPosW = ship.group.getWorldPosition(new T.Vector3());
+    const shipQuatW = ship.group.getWorldQuaternion(new T.Quaternion());
+    const dnW = new T.Vector3(0, -1, 0).applyQuaternion(shipQuatW).normalize();
+    const invLocalQ = ship.parkedLocalQuat.clone().invert();
+    const terrainMeshes = [];
+    p.group.traverse(o => { if (o.isMesh && o.visible && o.material?.type === 'MeshStandardMaterial') terrainMeshes.push(o); });
+    const ray = new T.Raycaster();
+    ray.layers.enableAll();
+
+    const bins = new Map();
+    const v = new T.Vector3();
+    ship.ext.rampPivot.traverse(o => {
+      if (!o.isMesh || !o.visible) return;
+      const pos = o.geometry.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld).applyMatrix4(invShip);
+        const key = `${Math.round(v.x * 4)},${Math.round(v.z * 4)}`;
+        const cur = bins.get(key);
+        if (!cur || v.y < cur.y) bins.set(key, { x: v.x, y: v.y, z: v.z });
+      }
+    });
+
+    let worstPenAnalytic = 0, worstPenMesh = 0, minGapMesh = Infinity, maxLodErr = 0;
+    for (const pt of bins.values()) {
+      const localP = new T.Vector3(pt.x, 0, pt.z).applyQuaternion(ship.parkedLocalQuat).add(ship.parkedLocal);
+      const dir = localP.clone().normalize();
+      const surfR = p.surfaceRadius(dir);
+      const analyticY = dir.clone().multiplyScalar(surfR).sub(ship.parkedLocal).applyQuaternion(invLocalQ).y;
+      const lodR = p.lod.renderedRadiusAt(dir);
+      const lodY = Number.isFinite(lodR)
+        ? dir.clone().multiplyScalar(lodR).sub(ship.parkedLocal).applyQuaternion(invLocalQ).y
+        : analyticY;
+      const origin = new T.Vector3(pt.x, 25, pt.z).applyQuaternion(shipQuatW).add(shipPosW);
+      ray.set(origin, dnW);
+      const hit = ray.intersectObjects(terrainMeshes, false)[0];
+      const meshY = hit ? hit.point.clone().applyMatrix4(invShip).y : analyticY;
+      maxLodErr = Math.max(maxLodErr, Math.abs(lodY - meshY));
+      worstPenAnalytic = Math.max(worstPenAnalytic, analyticY - pt.y);
+      worstPenMesh = Math.max(worstPenMesh, meshY - pt.y);
+      minGapMesh = Math.min(minGapMesh, pt.y - Math.max(analyticY, meshY));
+    }
+    return {
+      rampMax: +shipView.rampMax.toFixed(4),
+      worstPenAnalytic: +worstPenAnalytic.toFixed(4),
+      worstPenMesh: +worstPenMesh.toFixed(4),
+      minGapMesh: +minGapMesh.toFixed(4),
+      maxLodErr: +maxLodErr.toFixed(4),
+    };
+  });
+  assert.ok(rampContact.maxLodErr < 0.005, `renderedRadiusAt matches GPU terrain mesh (${JSON.stringify(rampContact)})`);
+  assert.ok(rampContact.worstPenAnalytic <= 0.015 && rampContact.worstPenMesh <= 0.015,
+    `open cargo ramp must not sink below analytic or rendered ground (${JSON.stringify(rampContact)})`);
+  assert.ok(rampContact.minGapMesh <= 0.08,
+    `open cargo ramp tip must rest flush on the ground without hovering (${JSON.stringify(rampContact)})`);
+  // Ground-level side-profile view beside the open ramp to visually verify flush ground contact.
+  await page.evaluate(() => {
+    const {walkCtl, ship}=NMS._internals;
+    const p=walkCtl.planet;
+    const pt = new NMS._THREE.Vector3(6.5,0,18.2).applyQuaternion(ship.parkedLocalQuat).add(ship.parkedLocal);
+    const dir = pt.normalize();
+    walkCtl.posLocal.copy(dir).multiplyScalar(p.surfaceRadius(dir)+0.85);
+    const target = new NMS._THREE.Vector3(0,-0.75,17.6).applyQuaternion(ship.parkedLocalQuat).add(ship.parkedLocal);
+    const d = target.sub(walkCtl.posLocal);
+    const up = dir.clone();
+    const east = Math.abs(up.y)<0.93 ? new NMS._THREE.Vector3(up.z,0,-up.x).normalize() : new NMS._THREE.Vector3(0,-up.z,up.y).normalize();
+    const north = new NMS._THREE.Vector3().crossVectors(up, east);
+    walkCtl.yaw = Math.atan2(d.dot(east), d.dot(north));
+    walkCtl.pitch = Math.asin(Math.max(-0.99, Math.min(0.99, d.dot(up)/d.length())));
+  });
+  await shot('06e-ramp-side');
   // See the fitted ramp and engine shoulders from player eye height before approaching.
   await page.evaluate(() => {
     const {walkCtl, ship}=NMS._internals;
