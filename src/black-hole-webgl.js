@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { strHash32 } from './rng.js';
+import { webgpuPort } from './webgpu/registry.js';
 
 // Deterministic 3D spin / accretion-disc orthonormal frame for a black hole.
 // Gives the accretion plane a subtle natural bank (~8-12 deg) relative to world Y
@@ -411,7 +412,7 @@ export function makeBlackHoleVolumeMaterial({
   discNormal = new THREE.Vector3(0, 1, 0),
   discForward = new THREE.Vector3(0, 0, 1),
 } = {}) {
-  return new THREE.ShaderMaterial({
+  const material = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     depthTest: true,
@@ -491,6 +492,8 @@ export function makeBlackHoleVolumeMaterial({
       }
     `,
   });
+  webgpuPort('black-hole-volume')?.(material);
+  return material;
 }
 
 export function makeBlackHoleImpostorTexture(size = 256) {
