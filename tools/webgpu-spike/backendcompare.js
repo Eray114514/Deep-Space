@@ -9,6 +9,9 @@ import { launchHardwareBrowser, launchWebGPUHardwareBrowser, resolveSystemChrome
 const view = process.argv[2] || 'deep-space';
 const extra = process.argv[3] || '';
 const out = 'test-results/webgpu-spike/compare';
+// POST=1 keeps the post chain on (compares the migrated passes too).
+const postQuery = process.env.POST ? '' : '&post=0';
+const tag = process.env.POST ? '-post' : '';
 await mkdir(out, { recursive: true });
 
 const VIEWS = {
@@ -28,7 +31,7 @@ async function shoot(backend) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e).split('\n')[0]));
-  await page.goto(`http://127.0.0.1:${port}/?renderer=${backend}&nolock=1&nohero=1&post=0${extra}`);
+  await page.goto(`http://127.0.0.1:${port}/?renderer=${backend}&nolock=1&nohero=1${postQuery}${extra}`);
   await page.waitForFunction('window.NMS?.booted', null, { timeout: 120000 });
   await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
   await page.evaluate(VIEWS[view]);
@@ -36,7 +39,7 @@ async function shoot(backend) {
   await page.evaluate(() => { NMS._internals.ship.group.visible = false; const s = NMS._internals.ship; s.__hide ||= setInterval(() => { s.group.visible = false; }, 50); });
   await page.waitForTimeout(6000);
   const png = await page.screenshot();
-  await writeFile(`${out}/${view}-${backend}.png`, png);
+  await writeFile(`${out}/${view}${tag}-${backend}.png`, png);
   await browser.close();
   server.close();
   return { png, errors };
@@ -70,7 +73,7 @@ const stats = await page.evaluate(async ([a, b]) => {
   const tn = topRows * c.width;
   return { top35: { meanAbs8bit: +(topSum / tn).toFixed(2), max: topMax, pctOver8: +(topOver8 / tn * 100).toFixed(2) }, meanAbs8bit: +(sum / n).toFixed(2), max, pctOver8: +(over8 / n * 100).toFixed(2), pctOver32: +(over32 / n * 100).toFixed(2), diff: c.toDataURL('image/png').split(',')[1] };
 }, [gl.png.toString('base64'), gpu.png.toString('base64')]);
-await writeFile(`${out}/${view}-diff.png`, Buffer.from(stats.diff, 'base64'));
+await writeFile(`${out}/${view}${tag}-diff.png`, Buffer.from(stats.diff, 'base64'));
 await browser.close();
 delete stats.diff;
 console.log(view, JSON.stringify(stats), 'errors gl', gl.errors.length, 'gpu', gpu.errors.length);
