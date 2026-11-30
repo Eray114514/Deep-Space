@@ -55,6 +55,8 @@ async function createWebGPUGameRenderer(policy, options) {
   // One empty draw creates the canvas framebuffer and its depth texture, so
   // pipelines compiled for the screen before the first frame get a depth format.
   renderer.render(new Scene(), new PerspectiveCamera());
+  // WebGPU-only modules register their ports (src/webgpu/registry.js).
+  await import('./webgpu/world/index.js');
   // Node-based PMREM for this renderer (shared-pmrem.js); the WebGL one is GLSL.
   renderer.PMREMGeneratorClass = PMREMGenerator;
   // The few WebGLRenderer.capabilities queries gameplay code makes.

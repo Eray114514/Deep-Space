@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { webgpuPort } from './webgpu/registry.js';
 import { makeRng } from './rng.js';
 import { getSharedPmremGenerator } from './shared-pmrem.js';
 
@@ -222,6 +223,8 @@ export class SpaceRadiance {
     this.mesh.renderOrder = -30;
     this.mesh.frustumCulled = false;
     this.mesh.visible = visible;
+    // WebGPU: drawn by the WGSL world renderer (src/webgpu/world/).
+    webgpuPort('space-radiance')?.(this);
   }
 
   setDimming(value) {
