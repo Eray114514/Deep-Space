@@ -62,9 +62,10 @@ function fingerprint(values) {
 
 export function generateSpaceRadianceData(seed, width = 512, height = Math.round(width / 2)) {
   const data = new Float32Array(width * height * 4);
-  const rand = makeRng(`${seed}:space-radiance:v1`);
-  const nSeed = seedInt(`${seed}:space-radiance:v1`);
-  const plane = new THREE.Vector3((rand() - 0.5) * 0.38, 1, (rand() - 0.5) * 0.38).normalize();
+  const rand = makeRng(`${seed}:space-radiance:v2`);
+  const nSeed = seedInt(`${seed}:space-radiance:v2`);
+  const plane = new THREE.Vector3((rand() - 0.5) * 0.36, 1, (rand() - 0.5) * 0.36).normalize();
+  const coreDir = new THREE.Vector3(rand() - 0.5, 0, rand() - 0.5).normalize();
   const tintShift = rand();
   let total = 0, totalBand = 0, totalOutside = 0, bandSamples = 0, outsideSamples = 0;
   let minLuma = Infinity, maxLuma = 0;
@@ -78,36 +79,45 @@ export function generateSpaceRadianceData(seed, width = 512, height = Math.round
       const dx = Math.cos(longitude) * cosLat;
       const dy = Math.sin(latitude);
       const dz = Math.sin(longitude) * cosLat;
-      const low = fbm3(dx * 1.45 + 4.2, dy * 1.45 - 1.8, dz * 1.45 + 8.3, nSeed, 4);
-      const warp = (fbm3(dx * 3.1 - 5.4, dy * 3.1 + 9.7, dz * 3.1 + 1.2,
-        nSeed ^ 0x6ac1e743, 3) - 0.5) * 0.20;
+
+      const low = fbm3(dx * 1.65 + 4.2, dy * 1.65 - 1.8, dz * 1.65 + 8.3, nSeed, 4);
+      const warp = (fbm3(dx * 3.4 - 5.4, dy * 3.4 + 9.7, dz * 3.4 + 1.2,
+        nSeed ^ 0x6ac1e743, 3) - 0.5) * 0.16;
       const signedPlane = dx * plane.x + dy * plane.y + dz * plane.z + warp;
       const absPlane = Math.abs(signedPlane);
-      const band = Math.exp(-Math.pow(absPlane / 0.115, 1.62));
-      const floor = 0.72 + low * 0.90;
+
+      // Tight, crisp galactic plane — leaving the rest of the cosmos pure deep black
+      const band = Math.exp(-Math.pow(absPlane / 0.082, 1.85));
+      const coreAlign = Math.max(0, dx * coreDir.x + dy * coreDir.y + dz * coreDir.z);
+      const bulge = 0.65 + 0.85 * Math.pow(coreAlign, 2.2);
+      const floor = 0.65 + low * 0.70;
       let galaxy = 0;
-      let warm = 0.35;
-      if (band > 1e-8) {
-        const filament = fbm3(dx * 8.2 + 17.0, dy * 8.2 - 2.0, dz * 8.2 + 6.0,
+      let warm = 0.32;
+      if (band > 1e-6) {
+        const filament = fbm3(dx * 10.5 + 17.0, dy * 10.5 - 2.0, dz * 10.5 + 6.0,
           nSeed ^ 0x2c9277b5, 4);
-        const dust = absPlane < 0.075
-          ? Math.pow(1 - absPlane / 0.075, 1.7)
-            * Math.pow(fbm3(dx * 13.0, dy * 13.0, dz * 13.0, nSeed ^ 0x51ed270b, 3), 2.2)
+        const fineCloud = fbm3(dx * 22.0 - 4.1, dy * 22.0 + 3.7, dz * 22.0 + 11.2,
+          nSeed ^ 0x71b3d291, 3);
+        // Dark interstellar dust rift slicing along the galactic equator
+        const dustField = fbm3(dx * 14.5 + 2.3, dy * 14.5 - 6.1, dz * 14.5 + 8.4, nSeed ^ 0x51ed270b, 4);
+        const dust = absPlane < 0.056
+          ? Math.pow(1 - absPlane / 0.056, 1.5) * Math.pow(Math.max(0, dustField * 1.35 - 0.18), 1.8)
           : 0;
-        galaxy = band * (0.28 + filament * filament * 1.12) * (1 - dust * 0.64);
-        warm = 0.35 + 0.65 * fbm3(dx * 4.4, dy * 4.4, dz * 4.4,
+        const density = 0.18 + Math.pow(filament, 1.8) * 0.95 + Math.pow(fineCloud, 2.4) * 0.55;
+        galaxy = band * bulge * density * Math.max(0.08, 1 - dust * 0.86);
+        warm = 0.25 + 0.55 * Math.pow(coreAlign, 1.6) + 0.20 * fbm3(dx * 5.2, dy * 5.2, dz * 5.2,
           nSeed ^ 0x3141592, 3);
       }
 
-      // Keep every direction above the display black floor while leaving an
-      // order of magnitude of headroom for the authored Milky Way sprites.
-      let r = 0.00330 * floor + galaxy * (0.027216 + warm * 0.022032);
-      let g = 0.0044375 * floor + galaxy * (0.023328 + warm * 0.01242);
-      let b = 0.00735 * floor + galaxy * (0.043524 - warm * 0.010368);
+      // True cinema deep-space black floor (~0.00014 linear -> ~0-2/255 sRGB)
+      // with a restrained, high-contrast Milky Way river that never fogs the sky.
+      let r = 0.00012 * floor + galaxy * (0.0058 + warm * 0.0068);
+      let g = 0.00015 * floor + galaxy * (0.0056 + warm * 0.0040);
+      let b = 0.00024 * floor + galaxy * (0.0094 - warm * 0.0022);
       if (tintShift > 0.5) {
-        r *= 0.94; b *= 1.05;
+        r *= 0.96; b *= 1.04;
       } else {
-        r *= 1.04; b *= 0.97;
+        r *= 1.03; b *= 0.98;
       }
       const i = (y * width + x) * 4;
       data[i] = r;
@@ -138,13 +148,18 @@ export function generateSpaceRadianceData(seed, width = 512, height = Math.round
   };
 }
 
-function toHalfTexture(generated) {
+function toHalfTexture(generated, scale = 1, floorAdd = 0) {
   const half = new Uint16Array(generated.data.length);
-  for (let i = 0; i < half.length; i++) half[i] = THREE.DataUtils.toHalfFloat(generated.data[i]);
+  for (let i = 0; i < half.length; i += 4) {
+    half[i] = THREE.DataUtils.toHalfFloat(generated.data[i] * scale + floorAdd * 0.8);
+    half[i + 1] = THREE.DataUtils.toHalfFloat(generated.data[i + 1] * scale + floorAdd * 0.95);
+    half[i + 2] = THREE.DataUtils.toHalfFloat(generated.data[i + 2] * scale + floorAdd * 1.25);
+    half[i + 3] = THREE.DataUtils.toHalfFloat(1);
+  }
   const texture = new THREE.DataTexture(
     half, generated.width, generated.height, THREE.RGBAFormat, THREE.HalfFloatType,
   );
-  texture.name = 'space-radiance-equirect';
+  texture.name = scale === 1 ? 'space-radiance-equirect' : 'space-radiance-ibl-source';
   texture.mapping = THREE.EquirectangularReflectionMapping;
   texture.colorSpace = THREE.LinearSRGBColorSpace;
   texture.wrapS = THREE.RepeatWrapping;
@@ -160,9 +175,13 @@ export class SpaceRadiance {
   constructor(renderer, seed, { width = 1024, visible = true } = {}) {
     const generated = generateSpaceRadianceData(seed, width, Math.round(width / 2));
     this.stats = generated.stats;
-    this.texture = toHalfTexture(generated);
+    this.texture = toHalfTexture(generated, 1, 0);
+    // Keep a slightly lifted starlight-energy reflection probe for metallic hulls
+    // in deep space while keeping the visible cosmic background pure velvet black.
+    const iblSource = toHalfTexture(generated, 3.2, 0.0022);
     const pmrem = getSharedPmremGenerator(renderer);
-    const target = pmrem.fromEquirectangular(this.texture);
+    const target = pmrem.fromEquirectangular(iblSource);
+    iblSource.dispose();
     this.environmentMap = target.texture;
     this.environmentMap.name = 'space-radiance-pmrem';
     this.environmentTarget = target;
@@ -189,7 +208,7 @@ export class SpaceRadiance {
           vec3 dir = normalize(vDirection);
           vec2 uv = vec2(atan(dir.z, dir.x) * RECIP_PI2 + 0.5,
             asin(clamp(dir.y, -1.0, 1.0)) * RECIP_PI + 0.5);
-          vec3 radiance = texture2D(uMap, uv).rgb * (1.0 - uDim * 0.965);
+          vec3 radiance = texture2D(uMap, uv).rgb * (1.0 - uDim * 0.985);
           gl_FragColor = vec4(radiance, 1.0);
         }`,
       side: THREE.BackSide,

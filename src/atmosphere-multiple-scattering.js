@@ -7,6 +7,7 @@ const FIXED_BAKE_UNIFORMS = new Set([
   'uEnabled', 'uMultipleEnabled', 'uMultipleDirections', 'uMultipleSteps',
   'uLocalOccluderCount', 'uEclipseEnabled', 'uRadianceScale',
   'uSunDirection0', 'uSunEnergy0', 'uSunColor0', 'uSunEnergy1',
+  'uMoonEnergy', 'uNightSkyEnergy', 'uSunShadowPreTransmitted',
 ]);
 
 const rendererBakeCache = new WeakMap();
@@ -90,7 +91,10 @@ function getBakeEntry(renderer, directions, steps) {
           }
           meanL+=L/float(${directions}); meanReturn+=returned/float(${directions});
         }
-        gl_FragColor=vec4(meanL/max(vec3(0.001),vec3(1)-meanReturn),1);
+        // Cap geometric multiple-return closure below 0.70 so high-albedo snow/ice
+        // planets do not diverge into whiteout fog through isotropic bounce feedback.
+        vec3 clampedReturn = min(meanReturn, vec3(0.68));
+        gl_FragColor=vec4(meanL/max(vec3(0.32),vec3(1)-clampedReturn),1);
       }`,
   });
   const quad = new FullScreenQuad(material);

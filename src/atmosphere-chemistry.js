@@ -165,41 +165,41 @@ const DESERT_VARIANTS = [
 ];
 
 const ICE_VARIANTS = [
-  // Glacial methane-cyan (CH4 red absorption -> crisp arctic cyan-teal)
+  // Glacial methane-cyan (crisp cold polar air, low aerosol haze so glacial relief stays razor sharp)
   {
     name: 'glacial-cyan',
-    rayleigh: [4.0, 16.4, 28.8],
-    mieScatter: [4.2, 5.8, 6.8],
-    mieExt: [4.8, 6.4, 7.4],
-    ozone: [3.20, 0.85, 0.08],
-    asymmetry: 0.71,
-    mieHeightRatio: 0.24,
-    skyHex: 0x9ce2f2,
-    atmoHex: 0x7bd8ee,
+    rayleigh: [3.6, 13.8, 26.2],
+    mieScatter: [2.2, 3.0, 3.6],
+    mieExt: [2.6, 3.5, 4.1],
+    ozone: [2.60, 0.75, 0.08],
+    asymmetry: 0.72,
+    mieHeightRatio: 0.16,
+    skyHex: 0x7cc8e8,
+    atmoHex: 0x60bce2,
   },
-  // Frost-silver / crystalline diamond-dust sky
+  // Frost-silver / crystalline arctic sky
   {
     name: 'frost-silver',
-    rayleigh: [7.6, 13.4, 22.8],
-    mieScatter: [6.4, 7.4, 8.4],
-    mieExt: [7.0, 8.0, 9.2],
-    ozone: [1.65, 0.95, 0.12],
+    rayleigh: [5.4, 11.4, 21.8],
+    mieScatter: [2.8, 3.4, 4.0],
+    mieExt: [3.3, 3.9, 4.6],
+    ozone: [1.45, 0.85, 0.10],
     asymmetry: 0.74,
-    mieHeightRatio: 0.22,
-    skyHex: 0xc2def0,
-    atmoHex: 0xaad2ec,
+    mieHeightRatio: 0.15,
+    skyHex: 0x9ac6e4,
+    atmoHex: 0x82b8de,
   },
   // Cryo Pluto-indigo nitrogen haze
   {
     name: 'cryo-indigo',
-    rayleigh: [3.8, 11.8, 29.5],
-    mieScatter: [4.0, 5.6, 7.8],
-    mieExt: [4.6, 6.2, 8.4],
-    ozone: [2.60, 1.15, 0.08],
+    rayleigh: [3.4, 10.6, 27.4],
+    mieScatter: [2.0, 2.8, 4.0],
+    mieExt: [2.4, 3.3, 4.6],
+    ozone: [2.20, 1.05, 0.08],
     asymmetry: 0.74,
-    mieHeightRatio: 0.21,
-    skyHex: 0x86b9ec,
-    atmoHex: 0x6ca4e8,
+    mieHeightRatio: 0.15,
+    skyHex: 0x72a8e4,
+    atmoHex: 0x5c96de,
   },
 ];
 
@@ -573,7 +573,12 @@ export function resolveAtmosphereModel(planet) {
   const vacuumFade = !isGiant && hasPressure && pressure < 0.008
     ? smoothstep(0.0005, 0.008, pressure)
     : 1;
-  const densityScale = effectivePressure * vacuumFade / temperatureScale;
+  // Cap cold-world thermal density boost so icy worlds keep crisp alpine air
+  // instead of turning into optically opaque whiteout fog.
+  const thermalDensityFactor = isUnseededReference
+    ? (1 / temperatureScale)
+    : clamp(1 / temperatureScale, 0.76, type === 'ice' ? 0.92 : 1.12);
+  const densityScale = effectivePressure * vacuumFade * thermalDensityFactor;
 
   // ---- Assemble physical scattering & absorption vectors ------------------
   let rayleigh;

@@ -30,11 +30,14 @@ export function gradePass({ realistic = false } = {}) {
     uniforms: {
       tDiffuse: { value: null },
       uTime: { value: 0 },
-      // The realistic profile keeps enough lens character to break digital
-      // perfection without visibly bending the HUD or dirtying every shadow.
-      uAberration: { value: realistic ? 0.0007 : 0.0016 },
-      uVignette: { value: realistic ? 0.36 : 0.62 },
-      uGrain: { value: realistic ? 0.012 : 0.025 },
+      // Cinema AgX finishing: clean optical lens character, subtle vibrance and
+      // contrast depth, velvet-black preservation in deep space, and fine grain
+      // to dither dark sky/nebula gradients without dirtying pure black space.
+      uAberration: { value: realistic ? 0.0005 : 0.0016 },
+      uVignette: { value: realistic ? 0.22 : 0.62 },
+      uGrain: { value: realistic ? 0.008 : 0.025 },
+      uContrast: { value: realistic ? 0.075 : 0.0 },
+      uVibrance: { value: realistic ? 0.10 : 0.0 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -45,6 +48,8 @@ export function gradePass({ realistic = false } = {}) {
       uniform float uAberration;
       uniform float uVignette;
       uniform float uGrain;
+      uniform float uContrast;
+      uniform float uVibrance;
       varying vec2 vUv;
 
       float hash(vec2 p){
@@ -58,7 +63,7 @@ export function gradePass({ realistic = false } = {}) {
         float r2 = dot(c, c);
 
         /* radial CA: displacement grows with r^2 so the centre is clean;
-           skip the extra two RGBA16F fetches inside the sub-quarter-pixel core */
+           skip the extra two fetches inside the sub-quarter-pixel core */
         vec3 col;
         if (r2 < 0.09 || uAberration < 0.0001) {
           col = texture2D(tDiffuse, vUv).rgb;
@@ -71,12 +76,34 @@ export function gradePass({ realistic = false } = {}) {
           );
         }
 
-        float vig = smoothstep(1.05, 0.28, r2 * 2.2);
+        // Gentle cinema S-curve micro-contrast in display luminance (preserves black point & highlights)
+        float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        if (uContrast > 0.0001 && luma > 0.001) {
+          float sCurve = luma * luma * (3.0 - 2.0 * luma);
+          float targetLuma = mix(luma, sCurve, uContrast);
+          col *= targetLuma / max(luma, 1e-4);
+          luma = targetLuma;
+        }
+
+        // Restrained vibrance: restores AgX midtone chroma without oversaturating
+        // already vivid sunsets or deep blue skies
+        if (uVibrance > 0.0001) {
+          float maxC = max(col.r, max(col.g, col.b));
+          float minC = min(col.r, min(col.g, col.b));
+          float sat = maxC > 1e-4 ? (maxC - minC) / maxC : 0.0;
+          float vibWeight = (1.0 - sat) * smoothstep(0.015, 0.14, luma) * (1.0 - smoothstep(0.75, 0.98, luma));
+          col = mix(vec3(luma), col, 1.0 + uVibrance * vibWeight);
+        }
+
+        float vig = smoothstep(1.12, 0.26, r2 * 2.15);
         col *= mix(1.0, vig, uVignette);
 
-        col += (hash(gl_FragCoord.xy + mod(uTime, 64.0) * 19.37) - 0.5) * uGrain;
+        // Luminance-gated film grain: breaks gradient banding in dim sky/nebula while
+        // keeping velvet-black deep space spotless (zero dark-pixel noise lift).
+        float grainMask = smoothstep(0.004, 0.045, luma);
+        col += (hash(gl_FragCoord.xy + mod(uTime, 64.0) * 19.37) - 0.5) * uGrain * grainMask;
 
-        gl_FragColor = vec4(max(col, 0.0), 1.0);
+        gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
       }`,
   });
 }

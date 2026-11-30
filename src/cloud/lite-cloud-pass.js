@@ -532,12 +532,20 @@ const marchShader = /* glsl */`
         float a = mix(smoothstep(0.52, 0.86, fibre) * 0.28, puff * 0.48, cellular) * patches * horizonFade;
         float cellThick = cellular * smoothstep(0.62, 0.95, cell) * (1.0 - cellFade);
         cirrusA = 1.0 - pow(1.0 - sat(a), 1.0 / max(slant, 0.32));
-        float day = smoothstep(-0.12, 0.12, dot(p / length(p), sunDirection));
+        float sunMuC = dot(p / length(p), sunDirection);
+        float day = smoothstep(-0.12, 0.14, sunMuC);
         float ecl = eclipsing ? eclipseVisibility(p, sunDirection) : 1.0;
-        day *= mix(0.3, 1.0, ecl);
+        day *= mix(0.2, 1.0, ecl);
+        float nightC = 1.0 - smoothstep(-0.14, 0.08, sunMuC);
+        float orbitFadeC = mix(0.14, 1.0, 1.0 - smoothstep(45000.0, 190000.0, cirrusT));
+        vec3 moonDirC = normalize(uMoonDirection);
+        float muMoonC = dot(rd, moonDirC);
+        vec3 moonCirrus = uMoonColor * (uMoonEnergy * 0.55 + uNightSkyEnergy * 0.18)
+          * (mix(hgPhase(muMoonC, 0.65), 0.12, 0.58) * 1.85 + 0.16) * nightC * orbitFadeC;
         cirrusL = (irradiance * sunAt(p, sunDirection) * ecl * mix(hgPhase(mu, 0.72), 0.0796, 0.52) * uScatterGain * 0.92
           + irradiance1 * sunAt(p, sunDirection1) * (eclipsing ? eclipseVisibility(p, sunDirection1) : 1.0) * mix(hgPhase(mu1, 0.72), 0.0796, 0.52) * uScatterGain * 0.92
-          + irradiance * vec3(0.045, 0.062, 0.095) * (0.25 + 0.75 * day)) * uCloudTint;
+          + irradiance * vec3(0.042, 0.060, 0.095) * day
+          + moonCirrus) * uCloudTint;
         if (!cirrusFront) cirrusL *= 1.0 - 0.42 * cellThick * (1.0 - smoothstep(0.7, 0.97, mu));
       }
     }
@@ -691,11 +699,33 @@ const marchShader = /* glsl */`
             sun += irradiance1 * sunAt(p, sunDirection1)
               * (scatter1 * powder * (eclipsing ? eclipseVisibility(p, sunDirection1) : 1.0));
           }
-          float day = smoothstep(-0.12, 0.12, dot(p / rp, sunDirection)) * mix(0.3, 1.0, ecl);
+          float sunMuP = dot(p / rp, sunDirection);
+          float day = smoothstep(-0.12, 0.14, sunMuP) * mix(0.22, 1.0, ecl);
+          float twi = smoothstep(-0.16, -0.02, sunMuP) * (1.0 - smoothstep(0.02, 0.18, sunMuP)) * ecl;
+          float nightW = 1.0 - smoothstep(-0.14, 0.08, sunMuP);
           float relH = sat(h / max(crown, 0.22));
-          vec3 ambColor = mix(vec3(0.019, 0.023, 0.032), vec3(0.048, 0.071, 0.118), smoothstep(0.0, 0.78, h));
-          vec3 ambient = irradiance * ambColor
-            * (0.56 + 0.44 * exp(-d * 2.2)) * mix(0.76, 1.0, relH) * (0.24 + 0.76 * day);
+          // Daytime & twilight sky ambient (zero daytime solar leak onto the dark side!)
+          vec3 dayAmbCol = mix(vec3(0.018, 0.024, 0.036), vec3(0.052, 0.078, 0.128), smoothstep(0.0, 0.78, h));
+          vec3 twiAmbCol = mix(vec3(0.022, 0.018, 0.036), vec3(0.095, 0.046, 0.042), smoothstep(0.15, 0.85, relH));
+          vec3 ambient = irradiance * (dayAmbCol * day + twiAmbCol * twi * 0.45)
+            * (0.56 + 0.44 * exp(-d * 2.2)) * mix(0.76, 1.0, relH);
+          // Physical moonlight & night-sky cloud illumination:
+          // silver-rimmed crowns + soft midnight-indigo bellies when viewed from
+          // ground/2km, cleanly attenuated at orbital distances so the night
+          // hemisphere never breaks into grey snowflake noise!
+          if (nightW > 0.001 && (uMoonEnergy > 0.0001 || uNightSkyEnergy > 0.0001)) {
+            float nearNightVis = mix(0.08, 1.0, 1.0 - smoothstep(42000.0, 185000.0, ts));
+            vec3 moonDirP = normalize(uMoonDirection);
+            float muMoon = dot(rd, moonDirP);
+            // Sculpted vertical moonlit relief: silvery moon-catching tops, rich navy bellies
+            float moonTop = smoothstep(0.05, 0.85, relH);
+            float moonEdge = exp(-d * 1.65) * mix(0.32, 1.25, moonTop);
+            float moonPhase = mix(hgPhase(muMoon, 0.66), 0.12, 0.52) * 2.8;
+            vec3 moonSilver = uMoonColor * (uMoonEnergy * 0.58) * (0.22 + moonPhase * moonEdge);
+            vec3 nightSkyCloud = mix(vec3(0.008, 0.015, 0.036), vec3(0.032, 0.056, 0.108), moonTop)
+              * (0.58 + 0.42 * exp(-d * 1.8)) * (0.48 + 2.2 * uMoonEnergy + 1.6 * uNightSkyEnergy);
+            ambient += (moonSilver + nightSkyCloud) * nightW * nearNightVis;
+          }
           float open = mix(0.74, 1.0, smoothstep(0.25, 0.8, crown));
           open = mix(open, 1.0, 0.5 * smoothstep(100000.0, 400000.0, ts));
           vec3 source = (sun * uScatterGain * mix(0.48, 1.0, smoothstep(0.0, 0.55, relH)) + ambient) * open * uCloudTint;

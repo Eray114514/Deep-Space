@@ -21,6 +21,8 @@ export const atmosphereUniformGLSL = `        uniform sampler2D tOpticalDepth, t
         uniform float uEclipseEnabled, uEclipseRadius, uEclipseStarAngle;
         uniform vec3 uEclipseCenter;
         uniform float uRadianceScale;
+        uniform vec3 uMoonDirection, uMoonColor;
+        uniform float uMoonEnergy, uNightSkyEnergy, uSunShadowPreTransmitted;
 `;
 export const atmosphereTransportGLSL = `
         ${stellarOcclusionGLSL}
@@ -154,10 +156,12 @@ export const atmosphereTransportGLSL = `
           T *= exp(-extinction * distance);
         }
         bool gAirPhasesReady = false;
-        bool gAirHasSun0 = false, gAirHasSun1 = false;
+        bool gAirHasSun0 = false, gAirHasSun1 = false, gAirHasNight = false;
         vec3 gAirSunDir0 = vec3(0.0, 1.0, 0.0), gAirSunDir1 = vec3(0.0, 1.0, 0.0);
+        vec3 gAirMoonDir = vec3(0.0, 1.0, 0.0);
         float gAirRayleighPhase0 = 0.0, gAirMiePhase0 = 0.0;
         float gAirRayleighPhase1 = 0.0, gAirMiePhase1 = 0.0;
+        float gAirMoonPhaseR = 0.0, gAirMoonPhaseM = 0.0;
         vec3 gAirSunRad0 = vec3(0.0), gAirSunRad1 = vec3(0.0);
 
         void airSample(vec3 position, vec3 direction, float distance, out vec3 extinction, out vec3 source) {
@@ -179,6 +183,28 @@ export const atmosphereTransportGLSL = `
               source += starScatterWithPhase(position, direction, distance, radius, altitude, radial,
                 rayleighDensity, mieDensity, gAirSunDir1, gAirRayleighPhase1, gAirMiePhase1, gAirSunRad1);
             }
+            if (gAirHasNight) {
+              float sunMuN = dot(radial, gAirSunDir0);
+              float nightMask = 1.0 - smoothstep(-0.16, 0.05, sunMuN);
+              if (nightMask > 0.001) {
+                // Moonlit Rayleigh + Mie atmospheric scatter (creates readable midnight sapphire
+                // sky dome, silver-blue moon halo, and misty aerial depth over nocturnal ridges)
+                float moonMu = dot(radial, gAirMoonDir);
+                float moonVis = smoothstep(-0.08, 0.14, moonMu);
+                vec3 moonScatter = (uBetaRayleigh * rayleighDensity * gAirMoonPhaseR
+                  + uBetaMieScatter * mieDensity * gAirMoonPhaseM * 0.85)
+                  * uMoonColor * (uMoonEnergy * (0.28 + 0.72 * moonVis));
+                // Ambient starlight Rayleigh glow (very subtle midnight indigo horizon)
+                vec3 starGlow = (uBetaRayleigh * rayleighDensity * 0.095 + uBetaMieScatter * mieDensity * 0.045)
+                  * vec3(0.32, 0.52, 0.96) * uNightSkyEnergy;
+                // Delicate upper-atmosphere oxygen/OH airglow band (visible as a gossamer rim from orbit)
+                float airglowH = uRayleighScaleHeight * 3.8;
+                float airglowW = max(uRayleighScaleHeight * 1.15, 250.0);
+                float airglowBand = exp(-pow((altitude - airglowH) / airglowW, 2.0));
+                vec3 airglow = vec3(0.05, 0.16, 0.19) * airglowBand * (1.8e-7 * uNightSkyEnergy * min(uDensityScale, 1.2));
+                source += (moonScatter + starGlow + airglow) * nightMask;
+              }
+            }
             return;
           }
           source = starScatter(position, direction, distance, rayleighDensity, mieDensity,
@@ -192,6 +218,7 @@ export const atmosphereTransportGLSL = `
           if (uEnabled < 0.5 || t1 <= t0 || steps <= 0) return;
           gAirHasSun0 = uSunEnergy0 > 0.00001;
           gAirHasSun1 = uSunEnergy1 > 0.00001;
+          gAirHasNight = (uMoonEnergy > 0.0001 || uNightSkyEnergy > 0.0001);
           gAirSunDir0 = gAirHasSun0 ? normalize(uSunDirection0) : vec3(0.0, 1.0, 0.0);
           gAirSunDir1 = gAirHasSun1 ? normalize(uSunDirection1) : vec3(0.0, 1.0, 0.0);
           float g = clamp(uMieAsymmetry, -0.95, 0.95), g2 = g * g;
@@ -203,6 +230,13 @@ export const atmosphereTransportGLSL = `
           gAirRayleighPhase1 = 3.0 / (16.0 * PI) * (1.0 + mu1 * mu1);
           gAirMiePhase1 = (1.0 - g2) / (4.0 * PI * pow(max(0.025, 1.0 + g2 - 2.0 * g * mu1), 1.5));
           gAirSunRad1 = uSunColor1 * (uSunEnergy1 * uRadianceScale);
+          if (gAirHasNight) {
+            gAirMoonDir = normalize(uMoonDirection);
+            float muM = dot(direction, gAirMoonDir);
+            gAirMoonPhaseR = 3.0 / (16.0 * PI) * (1.0 + muM * muM);
+            float gm = 0.68, gm2 = gm * gm;
+            gAirMoonPhaseM = (1.0 - gm2) / (4.0 * PI * pow(max(0.06, 1.0 + gm2 - 2.0 * gm * muM), 1.5));
+          }
           gAirPhasesReady = true;
 
           float closest = -dot(origin, direction), previous = t0;

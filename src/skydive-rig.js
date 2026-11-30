@@ -139,12 +139,26 @@ function wingGeometry() {
   return geo;
 }
 
-// The foreground is a separate light domain. Evaluate a sky fill, transmitted
-// light through the nylon, and a grazing sheen in the planet's actual frame.
-function rigMaterial(light, { color = 0xffffff, sail = null, dial = null, glove = false, webbing = false } = {}) {
+// The foreground jump rig shares the unified LightingFrame (transmitted sun /
+// moonlight key, atmospheric sky dome, and ground bounce) with full PBR GGX
+// specular, fabric microfiber sheen, glass glare, and backlit nylon optics.
+function rigMaterial(light, {
+  color = 0xffffff, sail = null, dial = null, glove = false, webbing = false,
+  metalness = 0.0, roughness = 0.78, sheen = 0.25,
+} = {}) {
   return new THREE.ShaderMaterial({
-    uniforms: { ...light, ink: { value: new THREE.Color(color) }, cloth: { value: sail || dial } },
-    defines: { ...(sail ? { SAIL: 1 } : {}), ...(glove ? { GLOVE: 1 } : {}), ...(dial ? { DIAL: 1 } : {}) },
+    uniforms: {
+      ...light,
+      ink: { value: new THREE.Color(color) },
+      cloth: { value: sail || dial },
+      uMatParams: { value: new THREE.Vector3(metalness, roughness, sheen) },
+    },
+    defines: {
+      ...(sail ? { SAIL: 1 } : {}),
+      ...(glove ? { GLOVE: 1 } : {}),
+      ...(dial ? { DIAL: 1 } : {}),
+      ...(webbing ? { WEBBING: 1 } : {}),
+    },
     vertexColors: !!sail || glove || webbing,
     side: sail ? THREE.DoubleSide : THREE.FrontSide,
     vertexShader: `
@@ -207,40 +221,133 @@ function rigMaterial(light, { color = 0xffffff, sail = null, dial = null, glove 
       #include <logdepthbuf_pars_fragment>
       uniform sampler2D cloth;
       uniform vec3 ink, sun, vertical;
-      uniform float daylight, cloud;
+      uniform vec3 uKeyDir, uKeyRadiance, uSkyZenith, uSkyHorizon, uSkyHorizonSun, uGroundBounce;
+      uniform vec3 uMatParams;
+      uniform float cloud, uNight;
       varying vec3 nW, tint, pLocal, eyeW;
       varying vec2 tex;
+
+      vec3 sampleSkyDome(vec3 d) {
+        float elev = dot(d, vertical);
+        float sunAz = pow(max(dot(d, sun), 0.0), 2.0);
+        vec3 hor = mix(uSkyHorizon, uSkyHorizonSun, sunAz);
+        if (elev >= 0.0) {
+          return mix(hor, uSkyZenith, pow(clamp(elev, 0.0, 1.0), 0.58));
+        }
+        return mix(uGroundBounce, hor, exp(elev * 8.0) * 0.36);
+      }
+
       void main() {
         #include <logdepthbuf_fragment>
-        vec3 n = normalize(nW) * (gl_FrontFacing ? 1. : -1.);
-        float nl = dot(n, sun);
-        float sky = dot(n, vertical) * .5 + .5;
+        vec3 N = normalize(nW) * (gl_FrontFacing ? 1.0 : -1.0);
+        vec3 V = normalize(eyeW);
+        vec3 L = normalize(uKeyDir);
+        vec3 H = normalize(L + V);
+
         vec3 base = ink * tint;
-        vec3 light = mix(vec3(.28,.26,.25), vec3(.51,.59,.71), sky) + vec3(1.08,.94,.75) * max(nl, 0.);
-        light = mix(light, vec3(.63, .67, .72) * (.86 + .25 * sky), cloud * .84);
+        float metal = uMatParams.x;
+        float rough = uMatParams.y;
+        float sheenAmt = uMatParams.z;
+        float ao = 1.0;
+
         #ifdef DIAL
-        base *= texture2D(cloth, tex).rgb;
+        vec3 dialTex = texture2D(cloth, tex).rgb;
+        base *= dialTex;
+        rough = 0.14;
         #endif
+
         #ifdef SAIL
         base *= texture2D(cloth, tex).rgb;
-        light += vec3(.89,.74,.52) * (.27 + .52 * max(-nl, 0.));
         vec2 weave = tex * vec2(940., 325.);
         vec2 thread = smoothstep(vec2(.72), vec2(.99), cos(6.28318 * weave));
-        base *= 1. - .068 * dot(thread, 1. - smoothstep(vec2(.17), vec2(.55), fwidth(weave)));
-        // Shallow diagonal stress folds radiate out from each sewn line tab.
+        base *= 1. - .072 * dot(thread, 1. - smoothstep(vec2(.17), vec2(.55), fwidth(weave)));
         float bay = fract(tex.x * 9. + .5) - .5;
         float tab = min(abs(tex.y - .84), abs(tex.y - .30));
         float tension = exp(-13. * abs(bay) - 9. * tab);
         base *= 1. + .16 * tension * sin(83. * abs(bay) - 62. * tab);
+        rough = 0.56;
+        sheenAmt = 0.32;
         #endif
+
         #ifdef GLOVE
-        vec2 stitch = pLocal.xz * 1400.;
-        base *= 1. + .045 * sin(stitch.x) * cos(stitch.y);
+        // Differentiate leather/rubber knuckle plates (darker vertex colors) from
+        // ballistic woven sleeves & suede palms, plus fine micro-weave & seam AO.
+        float lumBase = dot(base, vec3(0.2126, 0.7152, 0.0722));
+        float isArmor = smoothstep(0.11, 0.045, lumBase) * (1.0 - smoothstep(0.08, 0.13, tex.x));
+        vec2 stitch = pLocal.xz * 1250.0 + pLocal.xy * 680.0;
+        float weaveF = sin(stitch.x) * cos(stitch.y);
+        float pxScale = 1.0 - smoothstep(0.0005, 0.004, length(fwidth(pLocal)));
+        base *= 1.0 + 0.042 * weaveF * pxScale;
+        rough = mix(0.84, 0.44, isArmor);
+        sheenAmt = mix(0.38, 0.08, isArmor);
+        // Subtle anatomical cuff / palm-side ambient occlusion
+        float cuffCrease = 1.0 - 0.24 * exp(-pow((tex.x - 0.082) / 0.014, 2.0));
+        ao = clamp(cuffCrease * (0.74 + 0.26 * (dot(N, vertical) * 0.5 + 0.5)), 0.45, 1.0);
         #endif
-        float rim = pow(1. - abs(dot(normalize(eyeW), n)), 3.);
-        gl_FragColor = vec4((base * light + .028 * rim) * daylight, 1.);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
+
+        #ifdef WEBBING
+        float rib = sin(pLocal.x * 1600.0 + pLocal.y * 1600.0) * 0.045;
+        base *= 1.0 + rib * (1.0 - smoothstep(0.0008, 0.004, length(fwidth(pLocal))));
+        rough = 0.86;
+        sheenAmt = 0.30;
+        #endif
+
+        // Cloud immersion softens direct sunlight into isotropic in-cloud radiance
+        vec3 cloudRadi = (uSkyHorizon * 0.72 + uSkyZenith * 0.28) * 1.15;
+        vec3 keyRad = uKeyRadiance * (1.0 - cloud * 0.84);
+
+        float ndl = max(dot(N, L), 0.0);
+        float ndv = max(dot(N, V), 0.001);
+        float ndh = max(dot(N, H), 0.0);
+        float vdh = max(dot(V, H), 0.0);
+
+        // GGX Microfacet Direct BRDF
+        float a = max(0.045, rough * rough);
+        float a2 = a * a;
+        float dDenom = ndh * ndh * (a2 - 1.0) + 1.0;
+        float D = a2 / max(PI * dDenom * dDenom, 1e-5);
+        float k = (rough + 1.0);
+        float kG = (k * k) * 0.125;
+        float G = (ndv / (ndv * (1.0 - kG) + kG)) * (ndl / (ndl * (1.0 - kG) + kG));
+        vec3 F0 = mix(vec3(0.04), base, metal);
+        vec3 F = F0 + (1.0 - F0) * pow(1.0 - vdh, 5.0);
+        vec3 specDirect = (D * G * F) / max(4.0 * ndv * ndl, 1e-4);
+
+        // Energy-conserving diffuse + subtle wrap for cloth microfibers
+        vec3 kD = (1.0 - F) * (1.0 - metal);
+        float wrapDiff = max((dot(N, L) + 0.12 * sheenAmt) / (1.0 + 0.12 * sheenAmt), 0.0);
+        vec3 direct = (kD * base * RECIPROCAL_PI * wrapDiff + specDirect * ndl) * keyRad;
+
+        // Directional Sky/Ground Hemisphere Indirect Diffuse + Specular IBL
+        vec3 skyDiffuse = mix(sampleSkyDome(N), cloudRadi, cloud * 0.78);
+        vec3 R = reflect(-V, N);
+        vec3 envRefl = mix(sampleSkyDome(mix(R, N, rough * rough * 0.7)), cloudRadi, cloud * 0.78);
+        vec3 Fenv = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - ndv, 5.0);
+        vec3 indirect = (kD * base * skyDiffuse * 0.82 + envRefl * Fenv * mix(0.85, 0.22, rough)) * ao;
+
+        // Cloth microfiber grazing sheen (Charlie-inspired rim scatter)
+        float grazing = pow(1.0 - ndv, 3.2);
+        vec3 sheenTint = mix(base, vec3(1.0), 0.35);
+        vec3 clothSheen = sheenTint * (skyDiffuse * 0.55 + keyRad * (0.14 + 0.28 * max(dot(V, -L), 0.0)))
+          * grazing * sheenAmt * ao * 0.45;
+
+        vec3 color = direct + indirect + clothSheen;
+
+        #ifdef SAIL
+        // Ripstop nylon backlit subsurface transmission driven strictly by live sun/moon radiance
+        float backSun = 0.22 + 0.58 * max(-dot(N, L), 0.0) + 0.25 * pow(max(dot(V, -L), 0.0), 3.0);
+        color += base * keyRad * vec3(1.08, 0.96, 0.82) * backSun * 0.36;
+        #endif
+
+        #ifdef DIAL
+        // Subtle sapphire glass specular reflection + luminous tritium dial markings at night
+        float glassFres = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
+        color += sampleSkyDome(R) * glassFres * 0.65;
+        float tickGlow = smoothstep(0.45, 0.85, dot(dialTex, vec3(0.3, 0.5, 0.2)));
+        color += dialTex * vec3(0.55, 0.92, 0.78) * tickGlow * uNight * 0.28;
+        #endif
+
+        gl_FragColor = vec4(max(color, vec3(0.0)), 1.0);
       }`,
   });
 }
@@ -330,7 +437,7 @@ function wristAltimeter(light, hand) {
   mount.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis.normalize());
   mount.position.set(0, 0, .022);
   hand.add(mount);
-  const caseMat = rigMaterial(light, { color: 0x343d42 });
+  const caseMat = rigMaterial(light, { color: 0x343d42, metalness: 0.72, roughness: 0.34, sheen: 0.0 });
   const band = new THREE.Mesh(new THREE.CylinderGeometry(.043, .042, .029, 24, 1, true), caseMat);
   band.rotation.x = Math.PI / 2;
   band.scale.z = .87;
@@ -381,20 +488,30 @@ export function createSkydiveRig() {
   canopy.add(wing);
   root.add(canopy);
   const light = {
-    sun: { value: new THREE.Vector3(.4, .8, .3).normalize() }, vertical: { value: up.clone() },
-    daylight: { value: 1 }, cloud: { value: 0 }, brakes: { value: new THREE.Vector2() }, clock: { value: 0 },
+    sun: { value: new THREE.Vector3(.4, .8, .3).normalize() },
+    vertical: { value: up.clone() },
+    uKeyDir: { value: new THREE.Vector3(.4, .8, .3).normalize() },
+    uKeyRadiance: { value: new THREE.Color(2.4, 2.2, 1.9) },
+    uSkyZenith: { value: new THREE.Color(0.22, 0.42, 0.82) },
+    uSkyHorizon: { value: new THREE.Color(0.58, 0.74, 0.94) },
+    uSkyHorizonSun: { value: new THREE.Color(0.86, 0.88, 0.96) },
+    uGroundBounce: { value: new THREE.Color(0.14, 0.16, 0.12) },
+    uNight: { value: 0 },
+    cloud: { value: 0 },
+    brakes: { value: new THREE.Vector2() },
+    clock: { value: 0 },
   };
   const sail = makeSailcloth();
-  const fabric = new THREE.Mesh(wingGeometry(), rigMaterial(light, { sail }));
+  const fabric = new THREE.Mesh(wingGeometry(), rigMaterial(light, { sail, roughness: 0.56, sheen: 0.32 }));
   fabric.name = 'nine-cell-ram-air-wing';
   wing.add(fabric);
-  const toggleMat = rigMaterial(light, { color: 0xdf9d39, webbing: true });
+  const toggleMat = rigMaterial(light, { color: 0xdf9d39, webbing: true, roughness: 0.86, sheen: 0.30 });
   toggleMat.side = THREE.DoubleSide;
   const tape = toggleGeometry();
   const cutWebbing = new THREE.BoxGeometry(1, 1, 1);
-  const lines = connectors(new THREE.CylinderGeometry(.5, .5, 1, 5), rigMaterial(light, { color: 0xbdb6a2 }), 96);
-  const straps = connectors(cutWebbing, rigMaterial(light, { color: 0x333d40 }), 8);
-  const hardware = rigMaterial(light, { color: 0xa8ada8 });
+  const lines = connectors(new THREE.CylinderGeometry(.5, .5, 1, 5), rigMaterial(light, { color: 0xbdb6a2, roughness: 0.82, sheen: 0.28 }), 96);
+  const straps = connectors(cutWebbing, rigMaterial(light, { color: 0x333d40, webbing: true, roughness: 0.88, sheen: 0.25 }), 8);
+  const hardware = rigMaterial(light, { color: 0xa8ada8, metalness: 0.88, roughness: 0.28, sheen: 0.0 });
   const link = new THREE.TorusGeometry(.025, .004, 6, 16);
   canopy.add(lines, straps);
   const arms = [-1, 1].map(side => {
@@ -426,7 +543,7 @@ export function createSkydiveRig() {
   const attach = (out, s, v) => wingPoint(out, s, v, -1).multiply(wing.scale)
     .applyQuaternion(wing.quaternion).add(wing.position);
 
-  function update(ctl, bodyQuat, aspect) {
+  function update(ctl, bodyQuat, aspect, lightingFrame = null) {
     root.visible = true;
     root.quaternion.copy(ctl.planet.frameOrientation).multiply(bodyQuat);
     cameraLocal.copy(bodyQuat).invert().multiply(ctl.quat);
@@ -436,9 +553,30 @@ export function createSkydiveRig() {
     const closeFingers = smooth(t, .56, .69);
     const pullDown = smooth(t, .69, .97);
     canopy.visible = ctl.phase === 'canopy';
-    light.vertical.value.copy(ctl.posLocal).normalize().applyQuaternion(ctl.planet.frameOrientation);
-    if (ctl.planet.sunDirWorld) light.sun.value.copy(ctl.planet.sunDirWorld);
-    light.daylight.value = .23 + .77 * smooth(light.vertical.value.dot(light.sun.value), -.18, .34);
+    const lf = lightingFrame || ctl.lightingFrame || null;
+    if (lf) {
+      light.vertical.value.copy(lf.worldUp);
+      light.sun.value.copy(lf.sunDirectionWorld);
+      light.uKeyDir.value.copy(lf.keyDirectionWorld);
+      light.uKeyRadiance.value.copy(lf.keyColor).multiplyScalar(lf.keyIntensity * 0.85);
+      light.uSkyZenith.value.copy(lf.skyZenith).multiplyScalar(1.25);
+      light.uSkyHorizon.value.copy(lf.skyHorizon).multiplyScalar(1.25);
+      light.uSkyHorizonSun.value.copy(lf.skyHorizonSun).multiplyScalar(1.30);
+      light.uGroundBounce.value.copy(lf.groundBounce).multiplyScalar(1.35);
+      light.uNight.value = lf.night;
+    } else {
+      light.vertical.value.copy(ctl.posLocal).normalize().applyQuaternion(ctl.planet.frameOrientation);
+      if (ctl.planet.sunDirWorld) light.sun.value.copy(ctl.planet.sunDirWorld);
+      const elev = light.vertical.value.dot(light.sun.value);
+      const day = smooth(elev, -.14, .28);
+      light.uKeyDir.value.copy(light.sun.value);
+      light.uKeyRadiance.value.setRGB(2.4, 2.2, 1.9).multiplyScalar(day);
+      light.uSkyZenith.value.setRGB(0.18, 0.36, 0.72).multiplyScalar(day + 0.04);
+      light.uSkyHorizon.value.setRGB(0.48, 0.64, 0.84).multiplyScalar(day + 0.05);
+      light.uSkyHorizonSun.value.setRGB(0.75, 0.78, 0.88).multiplyScalar(day + 0.05);
+      light.uGroundBounce.value.setRGB(0.14, 0.15, 0.12).multiplyScalar(day + 0.04);
+      light.uNight.value = 1 - day;
+    }
     light.clock.value = ctl.time;
     light.cloud.value = ctl.cloud || 0;
     altimeter.needle.rotation.z = -Math.PI * 2 * Math.min(ctl.agl / 12000, .995);

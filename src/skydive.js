@@ -65,6 +65,7 @@ export class SkydiveController {
     this.touchMove = new THREE.Vector2();
     this.frameAxis = Y_AXIS;
     this.rig = null;
+    this.lightingFrame = null;
     this.rampPose = { quat: new THREE.Quaternion(), posLocal: new THREE.Vector3(),
       phase: 'ramp', deployT: 0, brakeLeft: 0, brakeRight: 0, dive: 0, airspeed: 0 };
     this.collapsing = false;
@@ -129,7 +130,7 @@ export class SkydiveController {
     planet.worldPositionToLocal(nav.pos, pose.posLocal);
     pose.quat.copy(planet.frameOrientation).invert().multiply(nav.quat);
     pose.agl = altitude;
-    this.rig.update(pose, pose.quat, this.dom.clientWidth / Math.max(1, this.dom.clientHeight));
+    this.rig.update(pose, pose.quat, this.dom.clientWidth / Math.max(1, this.dom.clientHeight), this.lightingFrame);
   }
 
   enter(planet, posLocal, viewDir, initialVelLocal = null) {
@@ -290,7 +291,7 @@ export class SkydiveController {
     if (Math.abs(rigBank) > 1e-4) {
       _q.multiply(_qBank.setFromAxisAngle(Z_AXIS, -rigBank));
     }
-    this.rig.update(this, _q, this.dom.clientWidth / Math.max(1, this.dom.clientHeight));
+    this.rig.update(this, _q, this.dom.clientWidth / Math.max(1, this.dom.clientHeight), this.lightingFrame);
   }
 
   update(dt) {
@@ -460,7 +461,7 @@ export class SkydiveController {
     _canopyRight.crossVectors(_fwd, _u).normalize();
     _canopyBack.copy(_fwd).negate();
     _q.setFromRotationMatrix(_m.makeBasis(_canopyRight, _u, _canopyBack));
-    this.rig.update(pose, _q, this.dom.clientWidth / Math.max(1, this.dom.clientHeight));
+    this.rig.update(pose, _q, this.dom.clientWidth / Math.max(1, this.dom.clientHeight), this.lightingFrame);
   }
 
   endCollapse() {

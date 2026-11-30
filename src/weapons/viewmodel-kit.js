@@ -256,19 +256,19 @@ export const VIEWMODEL_BASE_COLOURS = {
   }),
   anodized_black: () => {
     const m = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(85e-4, 9e-3, 0.0105), roughness: 0.4, metalness: 0.45, vertexColors: true,
+      color: new THREE.Color(0.034, 0.037, 0.043), roughness: 0.34, metalness: 0.62, vertexColors: true,
     });
     return applyDetailShader(m, 0);
   },
   gunmetal: () => {
     const m = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0.016, 0.016, 0.0165), roughness: 0.5, metalness: 0.7, vertexColors: true,
+      color: new THREE.Color(0.042, 0.044, 0.048), roughness: 0.44, metalness: 0.76, vertexColors: true,
     });
     return applyDetailShader(m, 1);
   },
   polymer: () => {
     const m = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0.0125, 0.0128, 0.0135), roughness: 0.62, metalness: 0, vertexColors: true,
+      color: new THREE.Color(0.028, 0.030, 0.033), roughness: 0.56, metalness: 0.04, vertexColors: true,
     });
     return applyDetailShader(m, 2);
   },
