@@ -302,10 +302,12 @@ export class WebGPUFramePipeline {
       renderer.setRenderTarget(privateFrame ? this.composer.readBuffer : null);
       renderer.autoClear = true;
       renderer.render(this.scene, camera);
-      // Camera-attached hero geometry over a cleared depth, as ForegroundPass did.
+      // Camera-attached hero geometry over a cleared depth, as ForegroundPass
+      // did: one clear, then the hull and interior layers share that depth so
+      // the hull still occludes the cabin.
       renderer.autoClear = false;
+      renderer.clearDepth();
       for (const layer of this.foregroundLayers) {
-        renderer.clearDepth();
         camera.layers.set(layer);
         renderer.render(this.scene, camera);
       }

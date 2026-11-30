@@ -6,8 +6,12 @@ export function getSharedPmremGenerator(renderer) {
   if (!renderer) return null;
   let pmrem = sharedGenerators.get(renderer);
   if (!pmrem) {
-    pmrem = new THREE.PMREMGenerator(renderer);
-    pmrem.compileEquirectangularShader();
+    // The WebGPU renderer carries its node-based generator (renderer-runtime.js);
+    // its shader compile is asynchronous.
+    const Generator = renderer.PMREMGeneratorClass || THREE.PMREMGenerator;
+    pmrem = new Generator(renderer);
+    const compiling = pmrem.compileEquirectangularShader();
+    if (compiling && typeof compiling.catch === 'function') compiling.catch(() => {});
     sharedGenerators.set(renderer, pmrem);
     const canvas = renderer.domElement;
     if (canvas && typeof canvas.addEventListener === 'function') {
