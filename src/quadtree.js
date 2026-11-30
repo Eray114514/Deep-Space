@@ -553,6 +553,81 @@ export class ChunkedLOD {
     return node;
   }
 
+  /**
+   * Exact radial distance from planet center along unit `dir` to the currently
+   * displayed quadtree triangle (including per-vertex `aLodMorph` displacement).
+   * Returns `null` when no visible terrain chunk covers `dir`.
+   */
+  renderedRadiusAt(dir) {
+    if (!this.roots?.length) return null;
+    const { face, u, v } = directionToCubeFaceUV(dir);
+    let node = this.roots[face];
+    if (!node) return null;
+    while (node.splitActive && node.children) {
+      const midU = (node.u0 + node.u1) * 0.5;
+      const midV = (node.v0 + node.v1) * 0.5;
+      const cx = u >= midU ? 1 : 0;
+      const cy = v >= midV ? 1 : 0;
+      node = node.children[cy * 2 + cx];
+    }
+    while (node && (!node.mesh || !node.mesh.visible)) node = node.parent;
+    if (!node?.mesh?.geometry || !node.gridCells) return null;
+    const geo = node.mesh.geometry;
+    const pos = geo.getAttribute('position');
+    if (!pos) return null;
+    const dPos = geo.getAttribute('aPositionDelta');
+    const morph = geo.getAttribute('aLodMorph');
+    const N = node.gridCells;
+    const gx = THREE.MathUtils.clamp(((u - node.u0) / (node.u1 - node.u0)) * N, 0, N);
+    const gy = THREE.MathUtils.clamp(((v - node.v0) / (node.v1 - node.v0)) * N, 0, N);
+    const x0 = Math.min(N - 1, Math.floor(gx));
+    const y0 = Math.min(N - 1, Math.floor(gy));
+    const tx = gx - x0;
+    const ty = gy - y0;
+    const a = y0 * (N + 1) + x0;
+    const b = a + 1;
+    const c = a + N + 1;
+    const d = c + 1;
+    let i0, i1, i2, w0, w1, w2;
+    if (tx + ty <= 1) {
+      i0 = a; i1 = b; i2 = c;
+      w0 = 1 - tx - ty; w1 = tx; w2 = ty;
+    } else {
+      i0 = b; i1 = d; i2 = c;
+      w0 = 1 - ty; w1 = tx + ty - 1; w2 = 1 - tx;
+    }
+    const m0 = morph ? morph.getX(i0) : 0;
+    const m1 = morph ? morph.getX(i1) : 0;
+    const m2 = morph ? morph.getX(i2) : 0;
+    const r0x = pos.getX(i0) + (dPos ? dPos.getX(i0) * m0 : 0);
+    const r0y = pos.getY(i0) + (dPos ? dPos.getY(i0) * m0 : 0);
+    const r0z = pos.getZ(i0) + (dPos ? dPos.getZ(i0) * m0 : 0);
+    const r1x = pos.getX(i1) + (dPos ? dPos.getX(i1) * m1 : 0);
+    const r1y = pos.getY(i1) + (dPos ? dPos.getY(i1) * m1 : 0);
+    const r1z = pos.getZ(i1) + (dPos ? dPos.getZ(i1) * m1 : 0);
+    const r2x = pos.getX(i2) + (dPos ? dPos.getX(i2) * m2 : 0);
+    const r2y = pos.getY(i2) + (dPos ? dPos.getY(i2) * m2 : 0);
+    const r2z = pos.getZ(i2) + (dPos ? dPos.getZ(i2) * m2 : 0);
+    const e1x = r1x - r0x, e1y = r1y - r0y, e1z = r1z - r0z;
+    const e2x = r2x - r0x, e2y = r2y - r0y, e2z = r2z - r0z;
+    const nx = e1y * e2z - e1z * e2y;
+    const ny = e1z * e2x - e1x * e2z;
+    const nz = e1x * e2y - e1y * e2x;
+    const denom = dir.x * nx + dir.y * ny + dir.z * nz;
+    const cxPos = node.mesh.position.x;
+    const cyPos = node.mesh.position.y;
+    const czPos = node.mesh.position.z;
+    if (Math.abs(denom) > 1e-9) {
+      const num = (cxPos + r0x) * nx + (cyPos + r0y) * ny + (czPos + r0z) * nz;
+      const t = num / denom;
+      if (Number.isFinite(t) && t > 0) return t;
+    }
+    const px = cxPos + r0x * w0 + r1x * w1 + r2x * w2;
+    const py = cyPos + r0y * w0 + r1y * w1 + r2y * w2;
+    const pz = czPos + r0z * w0 + r1z * w1 + r2z * w2;
+    return Math.hypot(px, py, pz);
+  }
+
   markBlockingDeps(node) {
     if (!node || node._urgentVisit === this._frame) return;
     node._urgentVisit = this._frame;

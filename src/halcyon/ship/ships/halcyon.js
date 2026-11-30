@@ -4,6 +4,8 @@ const dims = {
   noseZ: -18.4, tailZ: 17.45, canopyFront: -11.6, canopyRear: -6.6,
   rampHingeZ: 15.15, rampHingeY: -0.06, rampTopZ: 15.58, rampTopY: 2.91,
   rampHalfW: 2.09, rampTravel: 1.66, rampControlZ: 12.4,
+  rampTongueTipY: 2.848, rampTongueWalkZ: 0.284, rampTongueBotZ: 0.360,
+  rampTongueHalfW: 1.835, rampSlopeK: 0.145,
   deckY: 0, cockpitFrontZ: -10.4, bulkheadZ: -4.85, holdStartZ: 5.4, holdEndZ: 15.15,
   stairBaseZ: -3.34, stairTopZ: -4.96,
   seatZ: -7.10, seatY: 1.04, eyeY: 2.54, eyeZ: -7.42, nacX: 6.56,

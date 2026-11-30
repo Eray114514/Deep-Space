@@ -793,7 +793,7 @@ export function findRecallSite(planet, playerPosLocal, playerLookFwd, {
     const tipSurfaceR = planet.hasLiquid && Number.isFinite(planet.seaRadius)
       ? Math.max(planet.surfaceRadius(tipGroundDir), planet.seaRadius)
       : planet.surfaceRadius(tipGroundDir);
-    const tipTargetLocal = tipGroundDir.clone().multiplyScalar(tipSurfaceR + 0.18);
+    const tipTargetLocal = tipGroundDir.clone().multiplyScalar(tipSurfaceR + 0.24);
 
     // Hull nose (-Z) extends outward along dirHoriz so the open tail ramp (+Z) faces the player.
     const hullQuat = horizonQuat(tipGroundDir, dirHoriz, new THREE.Quaternion());

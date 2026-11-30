@@ -243,8 +243,9 @@ export class ShipView {
     const D = this.def.dims;
     if (!D) return { y: -1.5, z: 9.4 };
     const extension = smootherstep01(clamp((swingFraction - 0.24) / 0.52, 0, 1)) * D.rampTravel;
-    const dy = D.rampTopY - D.rampHingeY + extension;
-    const dz = D.rampTopZ - D.rampHingeZ + extension * 0.145;
+    const slopeK = D.rampSlopeK ?? 0.145;
+    const dy = (D.rampTongueTipY ?? (D.rampTopY - D.rampHingeY)) + extension;
+    const dz = (D.rampTongueWalkZ ?? (D.rampTopZ - D.rampHingeZ)) + extension * slopeK;
     const theta = clamp(swingFraction, 0, 1) * RAMP_MAX_SWING;
     const c = Math.cos(theta);
     const s = Math.sin(theta);
@@ -265,7 +266,7 @@ export class ShipView {
   }
 
   rampOpenThreshold() {
-    return Math.max(0.46, (this.rampMax ?? 1) * 0.82);
+    return Math.max(0.42, (this.rampMax ?? 1) * 0.82);
   }
 
   rampWalkable(landed = true) {
@@ -812,9 +813,10 @@ export class ShipView {
   /* ---- ramp ground clamp ------------------------------------------------ */
 
   /**
-   * While landed, keep the open ramp's tip flush above the terrain: solve the
-   * max opening fraction from the hinge/tip geometry against the ground height
-   * under the tip. Cached to avoid per-frame high-frequency terrain sampling.
+   * While landed, keep the entire underside of both the telescoping landing
+   * tongue and the outer pressure leaf flush above the terrain (both analytic
+   * height and currently displayed quadtree mesh): binary-search the maximum
+   * opening fraction across full-width underside checkpoints.
    */
   groundClampedRampMax() {
     if (this.ship.hoverMode === 'high') return 0.81;
@@ -822,22 +824,86 @@ export class ShipView {
     const D = this.def.dims;
     if (!planet || !this.ship.parkedLocal || !this.ship.parkedLocalQuat || !D) return 1;
     const now = this.t;
-    if (this._rampClampAt !== undefined && now - this._rampClampAt < 0.4
+    const deficit = planet.lod?.groundLodDeficit ?? 0;
+    const cacheWindow = deficit > 0 ? 0.12 : 0.35;
+    if (this._rampClampAt !== undefined && now - this._rampClampAt < cacheWindow
       && this._rampClampVal !== undefined
-      && this._rampClampMode === this.ship.hoverMode) return this._rampClampVal;
+      && this._rampClampMode === this.ship.hoverMode
+      && this._rampClampPlanet === planet
+      && this._rampClampPad === this.ship.parkedLocal
+      && this._rampClampDeficit === deficit) return this._rampClampVal;
     this._rampClampAt = now;
     this._rampClampMode = this.ship.hoverMode;
-    const clearance = this.ship.hoverMode === 'extract' ? 0.12 : -0.04;
-    let best = 0.54;
-    for (let t = 1; t >= 0.54; t -= 0.02) {
-      const tip = this.rampTipAt(t);
-      _v.set(0, tip.y, tip.z)
-        .applyQuaternion(this.ship.parkedLocalQuat)
-        .add(this.ship.parkedLocal);
+    this._rampClampPlanet = planet;
+    this._rampClampPad = this.ship.parkedLocal;
+    this._rampClampDeficit = deficit;
+
+    const clearance = this.ship.hoverMode === 'extract' ? 0.08 : 0.015;
+    const slopeK = D.rampSlopeK ?? 0.145;
+    const tongueTipY = D.rampTongueTipY ?? (D.rampTopY - D.rampHingeY);
+    const tongueBotZ = D.rampTongueBotZ ?? (D.rampTopZ - D.rampHingeZ);
+    const tongueHalfW = D.rampTongueHalfW ?? 1.835;
+    const q = this.ship.parkedLocalQuat;
+    const pad = this.ship.parkedLocal;
+    const lod = planet.lod;
+    const hasRenderedRadius = typeof lod?.renderedRadiusAt === 'function';
+
+    const pointClear = (lx, dy, dz, c, s) => {
+      const sy = D.rampHingeY + dy * c - dz * s;
+      const sz = D.rampHingeZ + dy * s + dz * c;
+      _v.set(lx, sy, sz).applyQuaternion(q).add(pad);
       const dist = _v.length();
-      const dir = _v.multiplyScalar(1 / Math.max(dist, 1));
-      const groundRadius = planet.surfaceRadius(dir);
-      if (dist >= groundRadius + clearance) { best = t; break; }
+      _v2.copy(_v).multiplyScalar(1 / Math.max(dist, 1));
+      let groundR = planet.surfaceRadius(_v2);
+      if (hasRenderedRadius) {
+        const meshR = lod.renderedRadiusAt(_v2);
+        if (Number.isFinite(meshR) && meshR > groundR) groundR = meshR;
+      }
+      return dist >= groundR + clearance;
+    };
+
+    const swingClear = (t) => {
+      const ext = smootherstep01(clamp((t - 0.24) / 0.52, 0, 1)) * D.rampTravel;
+      const extZ = ext * slopeK;
+      const theta = clamp(t, 0, 1) * RAMP_MAX_SWING;
+      const c = Math.cos(theta);
+      const s = Math.sin(theta);
+      // 1. Extended landing tongue distal underside (left / center / right).
+      const tipY = tongueTipY + ext;
+      const tipZ = tongueBotZ + extZ;
+      if (!pointClear(0, tipY, tipZ, c, s)
+        || !pointClear(-tongueHalfW, tipY, tipZ, c, s)
+        || !pointClear(tongueHalfW, tipY, tipZ, c, s)) return false;
+      // 2. Telescoping tongue slide rails underside (outer distal & mid points).
+      const railY = 2.814 + ext;
+      const railZ = 0.386 + extZ;
+      if (!pointClear(-1.845, railY, railZ, c, s)
+        || !pointClear(1.845, railY, railZ, c, s)
+        || !pointClear(-1.845, 1.93 + ext, 0.259 + extZ, c, s)
+        || !pointClear(1.845, 1.93 + ext, 0.259 + extZ, c, s)) return false;
+      // 3. Outer pressure leaf distal edge, wide shoulder corners & mid hull.
+      if (!pointClear(0, 2.948, 0.570, c, s)
+        || !pointClear(-1.88, 2.948, 0.570, c, s)
+        || !pointClear(1.88, 2.948, 0.570, c, s)
+        || !pointClear(-2.30, 2.520, 0.573, c, s)
+        || !pointClear(2.30, 2.520, 0.573, c, s)
+        || !pointClear(-1.80, 1.500, 0.340, c, s)
+        || !pointClear(1.80, 1.500, 0.340, c, s)) return false;
+      return true;
+    };
+
+    let best = 0.48;
+    if (swingClear(1)) {
+      best = 1;
+    } else if (swingClear(best)) {
+      let lo = best;
+      let hi = 1;
+      for (let i = 0; i < 11; i++) {
+        const mid = (lo + hi) * 0.5;
+        if (swingClear(mid)) lo = mid;
+        else hi = mid;
+      }
+      best = lo;
     }
     this._rampClampVal = best;
     return best;

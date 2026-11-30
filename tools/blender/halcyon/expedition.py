@@ -645,12 +645,12 @@ for s in [-1,1]:
         panel('Unison actuator ring', [u_a[j], u_a[k], u_b[k], u_b[j]], dark, .075, .014, outward=out)
         # 2 fine hydraulic petal actuators per octagonal side -> 16 precision pushrods around each nozzle!
         for frac in (.28, .72):
-            p_fwd = pod_pt(16.26, j, .042).lerp(pod_pt(16.26, k, .042), frac)
-            p_mid = u_b[j].lerp(u_b[k], frac) + out * .018
-            p_aft = pod_pt(17.28, j, .006).lerp(pod_pt(17.28, k, .006), frac)
-            bar('Petal actuator cylinder', p_fwd, p_mid, .044, .048, grey)
+            p_fwd = pod_pt(16.26, j, .026).lerp(pod_pt(16.26, k, .026), frac)
+            p_mid = pod_pt(16.84, j, .028).lerp(pod_pt(16.84, k, .028), frac)
+            p_aft = pod_pt(17.28, j, -.004).lerp(pod_pt(17.28, k, -.004), frac)
+            bar('Petal actuator cylinder', p_fwd, p_mid, .042, .044, grey)
             bar('Petal actuator piston', p_mid, p_aft, .022, .022, pale)
-            box('Petal clevis block', p_aft, (.058, .058, .058), bronze, .008)
+            box('Petal clevis block', p_aft, (.054, .054, .054), bronze, .008)
 
     # Stepped asymmetric thrust-vectoring outer cowling hoods starting cleanly from the aft edge of the unison ring (y=16.84).
     # Upper overhanging aero-hood (faces 7, 0, 1): sweeps from y=16.84 out to beveled chevron lip at y=18.08!
@@ -771,25 +771,34 @@ for sx in (-1, 1):
         rz = roof_z_at(ly)
         box('Dorsal strip bezel', (sx*.34, ly, rz+.042), (.045, .42, .028), dark, .004)
         box('Dorsal strip LED', (sx*.34, ly, rz+.056), (.020, .34, .014), warm if ly<12 else cold, .002)
-# Door and telescopic lower landing. Model both leaves in the closed basis.
+# Door and telescopic lower landing. Model both leaves coplanar in the closed basis (slope 0.145)
+# so treads, tongue, slide rails, and traction cleats sit solidly bonded with zero floating gaps.
 # Conformal 12-point outline follows the exact aft pressure-frame lip with flush rebate overlap.
 group='ramp'
 hinge=V((0,15.15,1.62))
+ramp_rx=-math.atan(.145)
 def leaf_pos(x,h,inset=0):
     return tuple(hinge+V((x,h*.145+inset,h)))
 outline=[(-2.16,0.00),(2.16,0.00),(2.22,0.06),(2.34,0.64),(2.34,2.00),(2.30,2.52),(1.88,2.95),
          (-1.88,2.95),(-2.30,2.52),(-2.34,2.00),(-2.34,0.64),(-2.22,0.06)]
 panel('Pressure leaf',[leaf_pos(x,h) for x,h in outline],navy,.12,.016)
 for s in [-1,1]:
-    bar('Ramp sill',leaf_pos(s*2.03,.08),leaf_pos(s*2.13,2.65),.14,.18,grey)
+    bar('Ramp sill',leaf_pos(s*2.03,.08,-.01),leaf_pos(s*2.13,2.65,-.01),.14,.18,grey)
     for i in range(9):
-        box('Threshold marker',leaf_pos(s*1.95,.15+.295*i,-.145),(.065,.025,.14),ochre,.008)
+        m=box('Threshold marker',leaf_pos(s*1.95,.15+.295*i,-.062),(.070,.036,.145),ochre,.008)
+        m.rotation_euler.x=ramp_rx
 for i in range(11):
-    box('Load-bearing tread',leaf_pos(0,.12+i*.254,-.12),(3.87,.065,.205),dark,.027)
+    tread=box('Load-bearing tread',leaf_pos(0,.12+i*.254,-.024),(3.87,.072,.210),dark,.022)
+    tread.rotation_euler.x=ramp_rx
 group='ramp-extension'
-box('Landing tongue',leaf_pos(0,1.93,-.17),(3.67,.087,1.85),grey,.035)
+tongue=box('Landing tongue',leaf_pos(0,1.93,-.088),(3.67,.076,1.85),grey,.018)
+tongue.rotation_euler.x=ramp_rx
+for s in (-1,1):
+    rail=box('Tongue slide rail',leaf_pos(s*1.80,1.93,-.054),(.09,.068,1.78),dark,.010)
+    rail.rotation_euler.x=ramp_rx
 for i in range(8):
-    box('Landing cleat',leaf_pos(0,1.13+.22*i,-.24),(3.52,.075,.08),dark,.015)
+    cleat=box('Landing cleat',leaf_pos(0,1.13+.22*i,-.136),(3.52,.042,.082),dark,.010)
+    cleat.rotation_euler.x=ramp_rx
 
 # Split-level interior. Access path runs forward from cargo landing to flight deck.
 group='Cabin'
