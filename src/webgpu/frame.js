@@ -354,7 +354,12 @@ export class WebGPUFramePipeline {
         renderer.clearDepth();
         for (const layer of this.foregroundLayers) {
           camera.layers.set(layer);
+          // WGSL world meshes on this layer (e.g. the warp conduit), lit by
+          // the lights on this layer as three would collect them.
+          this.world?.updateLights(this.scene, camera);
+          this.world?.draw(this.scene, camera, into, 'opaque');
           renderer.render(this.scene, camera);
+          this.world?.draw(this.scene, camera, into, 'transparent');
         }
         camera.layers.mask = mask;
       };

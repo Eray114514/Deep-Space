@@ -1,5 +1,6 @@
 // Boot the WebGPU game, warp to another system, and print the first page
-// errors with their stacks (diagnosis of post/transit failures after warp).
+// errors with their stacks (diagnosis of post/transit failures after warp);
+// saves a mid-transit screenshot to test-results/webgpu-spike/warp-mid.png.
 //   node tools/webgpu-spike/warpprobe.js [systemId]
 import { startServer } from '../server.js';
 import { launchWebGPUHardwareBrowser } from '../browser.js';
@@ -19,7 +20,13 @@ const target = await page.evaluate((sid) => {
   return pick;
 }, id);
 console.log('warping to', target);
-await page.waitForTimeout(25000);
+await page.waitForTimeout(6000);
+await page.screenshot({ path: 'test-results/webgpu-spike/warp-mid.png' });
+console.log('mid-transit', JSON.stringify(await page.evaluate(() => ({
+  conduitVisible: NMS._internals.warpConduit?.group?.visible,
+  world: NMS._internals.nodePipeline.world?.stats,
+}))));
+await page.waitForTimeout(19000);
 console.log('errors', errors.length);
 const seen = new Set();
 for (const e of errors) { const k = e.split('\n')[0]; if (seen.has(k)) continue; seen.add(k); console.log('---\n' + e); }

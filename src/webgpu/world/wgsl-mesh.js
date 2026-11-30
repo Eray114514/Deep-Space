@@ -517,6 +517,16 @@ export class WgslWorldRenderer {
     }
   }
 
+  /**
+   * Re-gather lights for another camera layer mask within the same frame
+   * (foreground layers) without redrawing the sun shadow map.
+   */
+  updateLights(scene, camera) {
+    const lights = this.lights.collect(scene, camera);
+    if (lights.sun) lights.writeShadowMatrix(this.shadow.glMatrix);
+    this.device.queue.writeBuffer(this.lightsBuffer, 0, lights.data);
+  }
+
   #renderShadow(scene, mainCamera, light) {
     const shadow = this.shadow;
     const casters = shadow.gather(scene, mainCamera);
