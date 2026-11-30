@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>WGSL world parity: MeshStandardMaterial</title>
+  <script type="importmap">
+    { "imports": {
+      "three": "../../vendor/three.module.js",
+      "three/webgpu": "../../vendor/three.webgpu.js",
+      "three/tsl": "../../vendor/three.tsl.js"
+    } }
+  </script>
+  <style>
+    body { margin: 0; background: #111; color: #ddd; font: 12px monospace; }
+    canvas, img { display: block; margin: 4px; }
+    .row { display: flex; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <div class="row" id="views"></div>
+  <pre id="log"></pre>
+  <script type="module" src="./standard-parity.js"></script>
+</body>
+</html>

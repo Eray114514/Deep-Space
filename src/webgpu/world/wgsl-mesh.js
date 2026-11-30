@@ -9,29 +9,51 @@
 //
 // Material description (material.userData.wgslWorld):
 //   code        WGSL with `vs` / `fs` entry points. Bindings:
-//                 @group(0) @binding(0) frame: Frame   (prepended, FRAME_WGSL)
-//                 @group(1) @binding(0) object: Object (prepended)
-//                 @group(2) @binding(0) U: <material uniforms, from layout>
-//                 @group(2) @binding(1..) textures / samplers, see `textures`
+//                 group 0, prepended (FRAME_WGSL + LIGHTS_WGSL, ./lights.js):
+//                   @binding(0) frame: Frame      camera, viewport, time
+//                   @binding(1) lights: Lights    three's light uniforms + fog
+//                   @binding(2) directionalShadowMap, @binding(3) shadowSampler
+//                   @binding(4) dfgLUT, @binding(5) dfgSampler
+//                 group 1, prepended: @binding(0) object: Object
+//                 group 2: @binding(0) U: <material uniforms, from layout>
+//                          @binding(1..) textures / samplers, see `textures`
+//               Declare only what you use; the layouts are explicit, so unused
+//               bindings cost nothing.
 //   layout      ordered [name, wgslType] list for U (wgsl-pass.js packing rules)
 //   uniforms    the material's { name: { value } } objects (shared with JS code)
 //   attributes  [[attributeName, format], ...] in @location order. An
 //               InstancedMesh also gets its instanceMatrix as four vec4f at
 //               the next four locations (step mode instance).
-//   textures    [{ binding, uniform, kind: '2d' | '3d' | 'cube', sampler: { binding } }]
+//   textures    [{ binding, uniform, kind: '2d' | '3d' | 'cube',
+//                  sampler: { binding } }]. The sample type follows the bound
+//               three texture: depth textures bind as texture_depth_*, 32-bit
+//               float ones as unfilterable (nearest sampler) unless the
+//               device has float32-filterable.
 //   phase       'background' (before everything) | 'opaque' (before three's
 //               scene) | 'transparent' (after it, sorted back to front)
 //   state       { depthTest, depthWrite, cullMode: 'none' | 'front' | 'back',
 //                 blend: 'none' | 'alpha' | 'additive' | 'premultiplied' | GPUBlendState,
 //                 topology: 'triangle-list' | 'line-list' | 'point-list' }
+//   castShadow  false keeps a castShadow mesh out of the sun shadow map. By
+//               default casters are drawn with the material's own `vs` (the
+//               frame then holds the shadow camera) and no fragment stage;
+//               `shadowEntry: 'fs_shadow'` adds a fragment stage (alpha test).
 //   version     bump to rebuild the pipeline after changing code/state
 //
 // Per draw, the renderer calls object.onBeforeRender and
-// material.onBeforeRender exactly like three does, then packs the material
-// uniforms into a buffer owned by that mesh, so meshes sharing a material may
-// still carry different values.
+// material.onBeforeRender exactly like three does (object.onBeforeShadow
+// for the shadow pass), then packs the material uniforms into a buffer owned
+// by that mesh, so meshes sharing a material may still carry different values.
+//
+// Conventions for translated GLSL: gl_FragCoord.xy is
+// vec2f(position.x, frame.viewport.w - position.y); depth is reversed
+// (1 = near, 0 = far, compare greater-equal) and logarithmic depth code is
+// dropped; shadow coordinates are WebGL's (see shadowCompare).
 import * as THREE from 'three/webgpu';
 import { computeUniformLayout, packUniforms } from '../post/wgsl-pass.js';
+import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
+import { WorldShadow, SHADOW_FORMAT, shadowCullMode } from './world-shadow.js';
+import { DFG_LUT_DATA, DFG_LUT_SIZE } from './dfg-lut.js';
 
 export const FRAME_WGSL = /* wgsl */`
 struct Frame {
@@ -39,24 +61,32 @@ struct Frame {
   viewMatrix: mat4x4f,
   cameraPosition: vec3f,
   time: f32,
+  // x, y, width, height of the target in pixels.
+  viewport: vec4f,
+  isOrthographic: f32,
+  cameraNear: f32,
+  cameraFar: f32,
 }
 struct Object {
   modelMatrix: mat4x4f,
   modelViewMatrix: mat4x4f,
   normalMatrix: mat3x3f,
+  receiveShadow: f32,
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(1) @binding(0) var<uniform> object: Object;
-`;
+` + LIGHTS_WGSL;
 
-const FRAME_BYTES = 64 * 2 + 16;
-const OBJECT_BYTES = 64 * 2 + 48;
+const FRAME_BYTES = 176;
+const OBJECT_BYTES = 192;
 const STRIDE = { float32: 4, float32x2: 8, float32x3: 12, float32x4: 16, uint32: 4, sint32: 4 };
 const BLEND = {
   alpha: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } },
   additive: { color: { srcFactor: 'src-alpha', dstFactor: 'one' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } },
   premultiplied: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } },
 };
+const STAGES = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+const VIEW_DIMENSION = { '2d': '2d', '3d': '3d', cube: 'cube' };
 
 const _mv = new THREE.Matrix4();
 const _n = new THREE.Matrix3();
@@ -72,15 +102,64 @@ function wrap(mode) {
 export class WgslWorldRenderer {
   constructor(renderer) {
     this.renderer = renderer;
-    this.device = renderer.backend.device;
-    this.frameBuffer = this.device.createBuffer({ size: FRAME_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const device = this.device = renderer.backend.device;
+    this.floatFilterable = device.features.has('float32-filterable');
+    this.frameBuffer = device.createBuffer({ size: FRAME_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.shadowFrameBuffer = device.createBuffer({ size: FRAME_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.lightsBuffer = device.createBuffer({ size: LIGHTS_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.frameData = new Float32Array(FRAME_BYTES / 4);
-    this.materials = new WeakMap();   // material -> compiled pipelines by variant
+    this.lights = new WorldLights();
+    this.shadow = new WorldShadow(device);
+    this.materials = new WeakMap();   // material -> { version, module, layouts, pipelines }
     this.draws = new WeakMap();       // mesh -> per-mesh buffers and bind groups
     this.buffers = new WeakMap();     // BufferAttribute -> { buffer, version }
     this.samplers = new Map();
     this.time = 0;
-    this.stats = { drawn: 0, culled: 0 };
+    this.stats = { drawn: 0, culled: 0, shadowCasters: 0 };
+
+    this.frameLayout = device.createBindGroupLayout({
+      label: 'wgsl-world.frame',
+      entries: [
+        { binding: 0, visibility: STAGES, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: STAGES, buffer: { type: 'uniform' } },
+        { binding: 2, visibility: STAGES, texture: { sampleType: 'depth', viewDimension: '2d' } },
+        { binding: 3, visibility: STAGES, sampler: { type: 'comparison' } },
+        { binding: 4, visibility: STAGES, texture: { sampleType: 'float', viewDimension: '2d' } },
+        { binding: 5, visibility: STAGES, sampler: { type: 'filtering' } },
+      ],
+    });
+    this.objectLayout = device.createBindGroupLayout({
+      label: 'wgsl-world.object',
+      entries: [{ binding: 0, visibility: STAGES, buffer: { type: 'uniform' } }],
+    });
+
+    // three r185's DFG LUT (WebGL `dfgLUT`): 16x16 RG half floats, linear, clamp.
+    this.dfg = device.createTexture({
+      label: 'wgsl-world.dfg-lut', size: [DFG_LUT_SIZE, DFG_LUT_SIZE], format: 'rg16float',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    device.queue.writeTexture({ texture: this.dfg }, DFG_LUT_DATA, { bytesPerRow: DFG_LUT_SIZE * 4 }, [DFG_LUT_SIZE, DFG_LUT_SIZE]);
+    this.dfgView = this.dfg.createView();
+    this.dfgSampler = device.createSampler({ label: 'wgsl-world.dfg', magFilter: 'linear', minFilter: 'linear' });
+
+    this.frameGroup = null;
+    this.frameGroupShadowView = null;
+    // The shadow pass cannot sample the map it writes: its group 0 binds the dummy.
+    this.shadowPassFrameGroup = this.#frameGroup(this.shadowFrameBuffer, this.shadow.dummyView);
+  }
+
+  #frameGroup(frameBuffer, shadowView) {
+    return this.device.createBindGroup({
+      layout: this.frameLayout,
+      entries: [
+        { binding: 0, resource: { buffer: frameBuffer } },
+        { binding: 1, resource: { buffer: this.lightsBuffer } },
+        { binding: 2, resource: shadowView },
+        { binding: 3, resource: this.shadow.sampler },
+        { binding: 4, resource: this.dfgView },
+        { binding: 5, resource: this.dfgSampler },
+      ],
+    });
   }
 
   /* ---- resources */
@@ -113,109 +192,250 @@ export class WgslWorldRenderer {
     return this.renderer.backend.get(texture).texture;
   }
 
-  sampler(texture) {
-    const key = [texture.wrapS, texture.wrapT, texture.wrapR, texture.magFilter, texture.minFilter].join('|');
+  sampler(texture, filtering = true) {
+    const key = [texture.wrapS, texture.wrapT, texture.wrapR, texture.magFilter, texture.minFilter, filtering].join('|');
     let s = this.samplers.get(key);
     if (!s) {
-      const mipmapped = texture.minFilter === THREE.LinearMipmapLinearFilter || texture.minFilter === THREE.NearestMipmapLinearFilter;
+      const nearest = (filter) => filter === THREE.NearestFilter || filter === THREE.NearestMipmapNearestFilter || filter === THREE.NearestMipmapLinearFilter;
+      const mipLinear = texture.minFilter === THREE.LinearMipmapLinearFilter || texture.minFilter === THREE.NearestMipmapLinearFilter;
       s = this.device.createSampler({
         addressModeU: wrap(texture.wrapS), addressModeV: wrap(texture.wrapT), addressModeW: wrap(texture.wrapR),
-        magFilter: texture.magFilter === THREE.NearestFilter ? 'nearest' : 'linear',
-        minFilter: texture.minFilter === THREE.NearestFilter || texture.minFilter === THREE.NearestMipmapNearestFilter ? 'nearest' : 'linear',
-        mipmapFilter: mipmapped ? 'linear' : 'nearest',
+        magFilter: filtering && !nearest(texture.magFilter) ? 'linear' : 'nearest',
+        minFilter: filtering && !nearest(texture.minFilter) ? 'linear' : 'nearest',
+        mipmapFilter: filtering && mipLinear ? 'linear' : 'nearest',
       });
       this.samplers.set(key, s);
     }
     return s;
   }
 
+  // How a three texture binds: 'depth', 'unfilterable-float' or 'float'.
+  sampleType(texture) {
+    if (!texture) return 'float';
+    if (texture.isDepthTexture) return 'depth';
+    if (texture.type === THREE.FloatType && !this.floatFilterable) return 'unfilterable-float';
+    return 'float';
+  }
+
   /* ---- pipelines */
 
-  compiled(material, colorFormat, depthFormat, instanced) {
+  // Per material: module, explicit group-2 layout and pipeline layout. The
+  // group-2 layout depends on the sample types of the bound textures.
+  materialState(material) {
     const desc = material.userData.wgslWorld;
-    let variants = this.materials.get(material);
-    if (!variants || variants.version !== (desc.version || 0)) {
-      variants = { version: desc.version || 0, map: new Map(), layout: computeUniformLayout(desc.layout || []), module: null };
-      variants.module = this.device.createShaderModule({ label: material.name || 'wgsl-world', code: FRAME_WGSL + desc.code });
-      variants.module.getCompilationInfo().then((info) => {
-        for (const m of info.messages) if (m.type === 'error') console.error(`WGSL world material "${material.name}" ${m.lineNum}:${m.linePos} ${m.message}`);
-      });
-      this.materials.set(material, variants);
-    }
-    const key = `${colorFormat}|${depthFormat}|${instanced ? 1 : 0}`;
-    let state = variants.map.get(key);
-    if (state) return state;
-    const attributes = desc.attributes || [['position', 'float32x3']];
+    const textures = desc.textures || [];
+    const types = textures.map((t) => this.sampleType(desc.uniforms[t.uniform]?.value)).join(',');
+    let state = this.materials.get(material);
+    if (state && state.version === (desc.version || 0) && state.types === types) return state;
+    const layout = computeUniformLayout(desc.layout || []);
+    const module = this.device.createShaderModule({ label: material.name || 'wgsl-world', code: FRAME_WGSL + desc.code });
+    module.getCompilationInfo().then((info) => {
+      for (const m of info.messages) if (m.type === 'error') console.error(`WGSL world material "${material.name}" ${m.lineNum}:${m.linePos} ${m.message}`);
+    });
+    const entries = [];
+    if (layout.byteSize) entries.push({ binding: 0, visibility: STAGES, buffer: { type: 'uniform' } });
+    const sampleTypes = types ? types.split(',') : [];
+    textures.forEach((t, i) => {
+      const sampleType = sampleTypes[i];
+      entries.push({ binding: t.binding, visibility: STAGES, texture: { sampleType, viewDimension: VIEW_DIMENSION[t.kind || '2d'] } });
+      if (t.sampler) {
+        const type = sampleType === 'float' ? 'filtering' : sampleType === 'depth' && t.sampler.compare ? 'comparison' : 'non-filtering';
+        entries.push({ binding: t.sampler.binding, visibility: STAGES, sampler: { type } });
+      }
+    });
+    const materialLayout = this.device.createBindGroupLayout({ label: `wgsl-world:${material.name || 'material'}`, entries });
+    state = {
+      version: desc.version || 0, types, sampleTypes, layout, module, materialLayout,
+      pipelineLayout: this.device.createPipelineLayout({ bindGroupLayouts: [this.frameLayout, this.objectLayout, materialLayout] }),
+      attributes: desc.attributes || [['position', 'float32x3']],
+      textures,
+      pipelines: new Map(),
+    };
+    this.materials.set(material, state);
+    return state;
+  }
+
+  pipeline(material, state, kind, colorFormat, depthFormat, instanced) {
+    const key = `${kind}|${colorFormat}|${depthFormat}|${instanced ? 1 : 0}`;
+    let pipeline = state.pipelines.get(key);
+    if (pipeline) return pipeline;
+    const desc = material.userData.wgslWorld;
     const st = desc.state || {};
-    const buffers = attributes.map(([, format], location) => ({
+    const buffers = state.attributes.map(([, format], location) => ({
       arrayStride: STRIDE[format],
       attributes: [{ shaderLocation: location, offset: 0, format }],
     }));
     if (instanced) {
       buffers.push({
         arrayStride: 64, stepMode: 'instance',
-        attributes: [0, 1, 2, 3].map((c) => ({ shaderLocation: attributes.length + c, offset: c * 16, format: 'float32x4' })),
+        attributes: [0, 1, 2, 3].map((c) => ({ shaderLocation: state.attributes.length + c, offset: c * 16, format: 'float32x4' })),
       });
     }
-    const blend = typeof st.blend === 'object' ? st.blend : BLEND[st.blend] || undefined;
-    const pipeline = this.device.createRenderPipeline({
-      label: `wgsl-world:${material.name || 'material'}`,
-      layout: 'auto',
-      vertex: { module: variants.module, entryPoint: 'vs', buffers },
-      fragment: { module: variants.module, entryPoint: 'fs', targets: [{ format: colorFormat, blend }] },
-      primitive: { topology: st.topology || 'triangle-list', cullMode: st.cullMode || 'back', frontFace: 'ccw' },
-      depthStencil: {
-        format: depthFormat,
-        depthWriteEnabled: st.depthWrite !== false,
-        // Reversed depth: near is 1, far is 0.
-        depthCompare: st.depthTest === false ? 'always' : 'greater-equal',
-      },
-    });
-    state = {
-      pipeline, layout: variants.layout, attributes, textures: desc.textures || [],
-      frameGroup: this.device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.frameBuffer } }] }),
-    };
-    variants.map.set(key, state);
-    return state;
+    const vertex = { module: state.module, entryPoint: 'vs', buffers };
+    if (kind === 'shadow') {
+      pipeline = this.device.createRenderPipeline({
+        label: `wgsl-world-shadow:${material.name || 'material'}`,
+        layout: state.pipelineLayout,
+        vertex,
+        fragment: desc.shadowEntry ? { module: state.module, entryPoint: desc.shadowEntry, targets: [] } : undefined,
+        primitive: { topology: st.topology || 'triangle-list', cullMode: shadowCullMode(material), frontFace: 'ccw' },
+        // Shadow maps keep WebGL's depth sense: near 0, far 1, LEQUAL.
+        depthStencil: { format: depthFormat, depthWriteEnabled: true, depthCompare: 'less-equal' },
+      });
+    } else {
+      const blend = typeof st.blend === 'object' ? st.blend : BLEND[st.blend] || undefined;
+      pipeline = this.device.createRenderPipeline({
+        label: `wgsl-world:${material.name || 'material'}`,
+        layout: state.pipelineLayout,
+        vertex,
+        fragment: { module: state.module, entryPoint: 'fs', targets: [{ format: colorFormat, blend }] },
+        primitive: { topology: st.topology || 'triangle-list', cullMode: st.cullMode || 'back', frontFace: 'ccw' },
+        depthStencil: {
+          format: depthFormat,
+          depthWriteEnabled: st.depthWrite !== false,
+          // Reversed depth: near is 1, far is 0.
+          depthCompare: st.depthTest === false ? 'always' : 'greater-equal',
+        },
+      });
+    }
+    state.pipelines.set(key, pipeline);
+    return pipeline;
   }
 
   // Per mesh: its object matrices and its own copy of the material uniforms.
   drawState(mesh, state, desc) {
     let entry = this.draws.get(mesh);
-    if (!entry || entry.pipeline !== state.pipeline) {
+    if (!entry || entry.state !== state) {
       const objectBuffer = entry?.objectBuffer || this.device.createBuffer({ size: OBJECT_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      entry?.uniformBuffer?.destroy();
       const uniformBuffer = state.layout.byteSize
         ? this.device.createBuffer({ size: state.layout.byteSize, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
         : null;
-      entry?.uniformBuffer?.destroy();
       entry = {
-        pipeline: state.pipeline, objectBuffer, uniformBuffer, objectData: new Float32Array(OBJECT_BYTES / 4),
-        objectGroup: this.device.createBindGroup({ layout: state.pipeline.getBindGroupLayout(1), entries: [{ binding: 0, resource: { buffer: objectBuffer } }] }),
+        state, objectBuffer, uniformBuffer, objectData: new Float32Array(OBJECT_BYTES / 4),
+        objectGroup: this.device.createBindGroup({ layout: this.objectLayout, entries: [{ binding: 0, resource: { buffer: objectBuffer } }] }),
         materialGroup: null, bound: [],
       };
       this.draws.set(mesh, entry);
     }
-    if (state.layout.byteSize || state.textures.length) {
+    const bound = state.textures.map((t) => this.gpuTexture(desc.uniforms[t.uniform]?.value || null));
+    // Rebuild only when a bound texture object changed (resize, swap).
+    if (!entry.materialGroup || bound.some((g, i) => g !== entry.bound[i])) {
       const entries = [];
-      const bound = [];
       if (entry.uniformBuffer) entries.push({ binding: 0, resource: { buffer: entry.uniformBuffer } });
-      for (const t of state.textures) {
+      state.textures.forEach((t, i) => {
         const texture = desc.uniforms[t.uniform]?.value || null;
-        const gpu = this.gpuTexture(texture);
-        bound.push(gpu);
-        entries.push({ binding: t.binding, resource: gpu.createView({ dimension: t.kind === '3d' ? '3d' : t.kind === 'cube' ? 'cube' : '2d' }) });
-        if (t.sampler) entries.push({ binding: t.sampler.binding, resource: this.sampler(texture) });
-      }
-      // Rebuild only when a bound texture object changed (resize, swap).
-      if (!entry.materialGroup || bound.some((g, i) => g !== entry.bound[i])) {
-        entry.materialGroup = this.device.createBindGroup({ layout: state.pipeline.getBindGroupLayout(2), entries });
-        entry.bound = bound;
-      }
+        const aspect = state.sampleTypes[i] === 'depth' ? 'depth-only' : 'all';
+        entries.push({ binding: t.binding, resource: bound[i].createView({ dimension: VIEW_DIMENSION[t.kind || '2d'], aspect }) });
+        if (t.sampler) entries.push({ binding: t.sampler.binding, resource: this.sampler(texture, state.sampleTypes[i] === 'float') });
+      });
+      entry.materialGroup = this.device.createBindGroup({ layout: state.materialLayout, entries });
+      entry.bound = bound;
     }
     return entry;
   }
 
-  /* ---- drawing */
+  #writeObject(entry, mesh, view) {
+    _mv.multiplyMatrices(view, mesh.matrixWorld);
+    _n.getNormalMatrix(_mv);
+    const o = entry.objectData;
+    o.set(mesh.matrixWorld.elements, 0);
+    o.set(_mv.elements, 16);
+    const n = _n.elements;
+    o[32] = n[0]; o[33] = n[1]; o[34] = n[2]; o[35] = 0;
+    o[36] = n[3]; o[37] = n[4]; o[38] = n[5]; o[39] = 0;
+    o[40] = n[6]; o[41] = n[7]; o[42] = n[8];
+    o[44] = mesh.receiveShadow ? 1 : 0;
+    this.device.queue.writeBuffer(entry.objectBuffer, 0, o);
+  }
+
+  #writeFrame(buffer, projection, view, position, width, height, orthographic, near, far) {
+    const f = this.frameData;
+    f.fill(0);
+    f.set(projection.elements, 0);
+    f.set(view.elements, 16);
+    f[32] = position.x; f[33] = position.y; f[34] = position.z;
+    f[35] = this.time;
+    f[38] = width; f[39] = height;
+    f[40] = orthographic ? 1 : 0;
+    f[41] = near; f[42] = far;
+    this.device.queue.writeBuffer(buffer, 0, f);
+  }
+
+  #bindGeometry(pass, state, mesh, instanced) {
+    const geometry = mesh.geometry;
+    state.attributes.forEach(([name], slot) => pass.setVertexBuffer(slot, this.gpuBuffer(geometry.getAttribute(name), GPUBufferUsage.VERTEX)));
+    const instances = instanced ? mesh.count : 1;
+    if (instanced) pass.setVertexBuffer(state.attributes.length, this.gpuBuffer(mesh.instanceMatrix, GPUBufferUsage.VERTEX));
+    const range = geometry.drawRange;
+    if (geometry.index) {
+      const index = geometry.index;
+      pass.setIndexBuffer(this.gpuBuffer(index, GPUBufferUsage.INDEX), index.array instanceof Uint32Array ? 'uint32' : 'uint16');
+      pass.drawIndexed(Math.min(index.count - range.start, range.count), instances, range.start);
+    } else {
+      const total = geometry.getAttribute('position').count;
+      pass.draw(Math.min(total - range.start, range.count), instances, range.start);
+    }
+  }
+
+  /* ---- frame */
+
+  /**
+   * Once per frame and camera, before the first draw(): gather the lights
+   * the WebGL renderer would use and draw the sun shadow map.
+   */
+  beginFrame(scene, camera) {
+    // A camera three has not rendered with yet still has a GL projection;
+    // give it WebGPU's (z in [0, 1], reversed) exactly as three's render does.
+    this.renderer._updateCamera?.(camera);
+    const lights = this.lights.collect(scene, camera);
+    const sun = lights.sun;
+    this.stats.shadowCasters = 0;
+    if (sun) {
+      this.shadow.place(sun);
+      lights.writeShadowMatrix(this.shadow.glMatrix);
+      this.#renderShadow(scene, camera, sun);
+    }
+    this.device.queue.writeBuffer(this.lightsBuffer, 0, lights.data);
+    const view = this.shadow.bindingView;
+    if (!this.frameGroup || this.frameGroupShadowView !== view) {
+      this.frameGroup = this.#frameGroup(this.frameBuffer, view);
+      this.frameGroupShadowView = view;
+    }
+  }
+
+  #renderShadow(scene, mainCamera, light) {
+    const shadow = this.shadow;
+    const casters = shadow.gather(scene, mainCamera);
+    const target = shadow.attachment(light);
+    const camera = shadow.camera;
+    this.#writeFrame(this.shadowFrameBuffer, shadow.projection, camera.matrixWorldInverse, camera.position,
+      shadow.size[0], shadow.size[1], true, camera.near, camera.far);
+    const encoder = this.device.createCommandEncoder({ label: 'wgsl-world:sun-shadow' });
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [],
+      depthStencilAttachment: { view: target, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
+    });
+    for (const mesh of casters) {
+      const material = mesh.material, desc = material.userData.wgslWorld;
+      mesh.onBeforeShadow?.(this.renderer, scene, mainCamera, camera, mesh.geometry, material, null);
+      const instanced = Boolean(mesh.isInstancedMesh);
+      const state = this.materialState(material);
+      const pipeline = this.pipeline(material, state, 'shadow', null, SHADOW_FORMAT, instanced);
+      const entry = this.drawState(mesh, state, desc);
+      if (entry.uniformBuffer) this.device.queue.writeBuffer(entry.uniformBuffer, 0, packUniforms(state.layout, desc.uniforms));
+      this.#writeObject(entry, mesh, camera.matrixWorldInverse);
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, this.shadowPassFrameGroup);
+      pass.setBindGroup(1, entry.objectGroup);
+      pass.setBindGroup(2, entry.materialGroup);
+      this.#bindGeometry(pass, state, mesh, instanced);
+    }
+    pass.end();
+    // Submitted before the colour passes rewrite the per-mesh buffers.
+    this.device.queue.submit([encoder.finish()]);
+    this.stats.shadowCasters = casters.length;
+  }
 
   /** Draw every visible world mesh of `phase` into target (colour + depth texture). */
   draw(scene, camera, target, phase) {
@@ -234,6 +454,7 @@ export class WgslWorldRenderer {
       items.push(object);
     });
     if (!items.length) return 0;
+    if (!this.frameGroup) this.beginFrame(scene, camera);
     if (phase === 'transparent') {
       for (const o of items) o.__wgslDepth = _v.setFromMatrixPosition(o.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z;
       items.sort((a, b) => (a.renderOrder - b.renderOrder) || (a.__wgslDepth - b.__wgslDepth));
@@ -241,12 +462,9 @@ export class WgslWorldRenderer {
 
     const colorTexture = this.gpuTexture(target.texture);
     const depthTexture = this.gpuTexture(target.depthTexture);
-    const f = this.frameData;
-    f.set(camera.projectionMatrix.elements, 0);
-    f.set(camera.matrixWorldInverse.elements, 16);
-    f[32] = camera.matrixWorld.elements[12]; f[33] = camera.matrixWorld.elements[13]; f[34] = camera.matrixWorld.elements[14];
-    f[35] = this.time;
-    this.device.queue.writeBuffer(this.frameBuffer, 0, f);
+    this.#writeFrame(this.frameBuffer, camera.projectionMatrix, camera.matrixWorldInverse,
+      _v.setFromMatrixPosition(camera.matrixWorld), target.width, target.height,
+      Boolean(camera.isOrthographicCamera), camera.near, camera.far);
 
     const encoder = this.device.createCommandEncoder({ label: `wgsl-world:${phase}` });
     const pass = encoder.beginRenderPass({
@@ -259,34 +477,16 @@ export class WgslWorldRenderer {
       mesh.onBeforeRender?.(this.renderer, scene, camera, geometry, material, null);
       material.onBeforeRender?.(this.renderer, scene, camera, geometry, mesh, null);
       const instanced = Boolean(mesh.isInstancedMesh);
-      const state = this.compiled(material, colorTexture.format, depthTexture.format, instanced);
+      const state = this.materialState(material);
+      const pipeline = this.pipeline(material, state, 'color', colorTexture.format, depthTexture.format, instanced);
       const entry = this.drawState(mesh, state, desc);
       if (entry.uniformBuffer) this.device.queue.writeBuffer(entry.uniformBuffer, 0, packUniforms(state.layout, desc.uniforms));
-      _mv.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld);
-      _n.getNormalMatrix(_mv);
-      entry.objectData.set(mesh.matrixWorld.elements, 0);
-      entry.objectData.set(_mv.elements, 16);
-      const n = _n.elements;
-      entry.objectData.set([n[0], n[1], n[2], 0, n[3], n[4], n[5], 0, n[6], n[7], n[8], 0], 32);
-      this.device.queue.writeBuffer(entry.objectBuffer, 0, entry.objectData);
-
-      pass.setPipeline(state.pipeline);
-      pass.setBindGroup(0, state.frameGroup);
+      this.#writeObject(entry, mesh, camera.matrixWorldInverse);
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, this.frameGroup);
       pass.setBindGroup(1, entry.objectGroup);
-      if (entry.materialGroup) pass.setBindGroup(2, entry.materialGroup);
-      state.attributes.forEach(([name], slot) => pass.setVertexBuffer(slot, this.gpuBuffer(geometry.getAttribute(name), GPUBufferUsage.VERTEX)));
-      const instances = instanced ? mesh.count : 1;
-      if (instanced) pass.setVertexBuffer(state.attributes.length, this.gpuBuffer(mesh.instanceMatrix, GPUBufferUsage.VERTEX));
-      const range = geometry.drawRange;
-      if (geometry.index) {
-        const index = geometry.index;
-        pass.setIndexBuffer(this.gpuBuffer(index, GPUBufferUsage.INDEX), index.array instanceof Uint32Array ? 'uint32' : 'uint16');
-        const count = Math.min(index.count - range.start, range.count);
-        pass.drawIndexed(count, instances, range.start);
-      } else {
-        const total = geometry.getAttribute('position').count;
-        pass.draw(Math.min(total - range.start, range.count), instances, range.start);
-      }
+      pass.setBindGroup(2, entry.materialGroup);
+      this.#bindGeometry(pass, state, mesh, instanced);
       this.stats.drawn++;
     }
     pass.end();
