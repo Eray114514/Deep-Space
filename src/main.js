@@ -71,6 +71,7 @@ import { setVolumetricCloudsEnabled } from './planet.js';
 import { resolveRendererPolicy } from './renderer-policy.js';
 import { createGameRenderer, installDeviceRecovery } from './renderer-runtime.js';
 import { GameLegacyPipeline } from './legacy-render-pipeline.js';
+import { WebGPUFramePipeline, inertPassLog, installUnmigratedMaterialGuard, unmigratedReport } from './webgpu/frame.js';
 import { SurfaceShadowGrid } from './surface-shadow-grid.js';
 import { chooseAutomaticQuality, isLowPowerGpu, rendererParamsForSettings, resolveGraphicsSettings,
   resolveQualityProfile, writeGraphicsSettings } from './graphics-settings.js';
@@ -247,6 +248,7 @@ try {
   await new Promise(() => {});
 }
 const renderer = rendererRuntime.renderer;
+if (renderer.isWebGPURenderer) installUnmigratedMaterialGuard(renderer);
 renderer.debug.checkShaderErrors = qs.get('shaderchecks') === '1';
 const actualRendererBackend = rendererRuntime.backend;
 const gpuName = rendererRuntime.gpuName;
@@ -1115,7 +1117,12 @@ const MAIN_PIPELINE_OPTIONS = Object.freeze({
   realisticGrade: RENDER_LOOK_NEXT,
   temporalAA: TEMPORAL_AA_INITIAL,
 });
-const nodePipeline = new GameLegacyPipeline(renderer, scene, camera, MAIN_PIPELINE_OPTIONS);
+// WebGPU runtime under migration (docs/engine-webgpu.md): its own frame
+// pipeline; WebGL 2 keeps the production chain as the parity reference.
+const createFramePipeline = (viewCamera, options) => (renderer.isWebGPURenderer
+  ? new WebGPUFramePipeline(renderer, scene, viewCamera, options)
+  : new GameLegacyPipeline(renderer, scene, viewCamera, options));
+const nodePipeline = createFramePipeline(camera, MAIN_PIPELINE_OPTIONS);
 if (TEMPORAL_AA_DEBUG !== 'off') nodePipeline.temporalAA?.setDebugMode(TEMPORAL_AA_DEBUG);
 const volumePass = nodePipeline.volumePass;
 if (volumePass && CLOUD_LIGHT_BATCHES) {
@@ -1487,7 +1494,7 @@ portalView = new PortalView({
   createPipeline: (viewCamera) => {
     // Same production chain and quality as the main view; the legacy volume
     // stack is never the far side's owner.
-    const pipeline = new GameLegacyPipeline(renderer, scene, viewCamera,
+    const pipeline = createFramePipeline(viewCamera,
       { ...MAIN_PIPELINE_OPTIONS, volume: false, temporalAA: false, gtaoEnabled: false });
     if (pipeline.cloudPass && nodePipeline.cloudPass) {
       pipeline.cloudPass.setQuality({
@@ -9574,6 +9581,19 @@ window.NMS = {
   lodReset: () => { lodStatsReset(); return true; },
   shipVisible(v) { ship.group.visible = v; return true; },
   // internals, for the headless diagnosis harness
+  // Every call main.js made on a not-yet-migrated WebGPU pass stand-in.
+  // Which loading-mask gate is still closed (boot diagnosis on new backends).
+  startupGates() {
+    return {
+      frameNo, surfacePipelinesReady, surfaceBootstrapPending, postPipelinesWarmPending,
+      weaponPipelinesWarmPending, walkGameplayWarmPending, shipPipelinesWarmed,
+      heroLoadSettled: ship.heroLoadSettled, terrainReady: startupTerrainReady(),
+      systemBuilt: Boolean(universe.system?.built), pendingChunks: pendingChunks(), loadingCleared,
+    };
+  },
+  webgpuInert() {
+    return { passes: Object.fromEntries([...inertPassLog].sort((a, b) => b[1] - a[1])), materials: unmigratedReport() };
+  },
   get _internals() {
     return {
       universe,

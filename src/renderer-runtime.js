@@ -39,7 +39,7 @@ function tryCreateWebGLRenderer(options) {
 // The WebGPU runtime under migration (docs/engine-webgpu.md): reversed depth
 // replaces the logarithmic depth buffer, so no shader rewrites frag depth.
 async function createWebGPUGameRenderer(policy, options) {
-  const { WebGPURenderer } = await import('three/webgpu');
+  const { WebGPURenderer, Scene, PerspectiveCamera } = await import('three/webgpu');
   const renderer = new WebGPURenderer({
     canvas: options.canvas,
     antialias: false,
@@ -52,6 +52,20 @@ async function createWebGPUGameRenderer(policy, options) {
     renderer.dispose();
     return null;
   }
+  // One empty draw creates the canvas framebuffer and its depth texture, so
+  // pipelines compiled for the screen before the first frame get a depth format.
+  renderer.render(new Scene(), new PerspectiveCamera());
+  // The few WebGLRenderer.capabilities queries gameplay code makes.
+  const limits = renderer.backend.device.limits;
+  renderer.capabilities ??= {
+    isWebGL2: false,
+    precision: 'highp',
+    logarithmicDepthBuffer: false,
+    reversedDepthBuffer: true,
+    maxSamples: 4,
+    maxTextureSize: limits.maxTextureDimension2D,
+    getMaxAnisotropy: () => renderer.getMaxAnisotropy(),
+  };
   return describeRenderer(renderer, policy, renderer.backend.adapter?.info || null);
 }
 
