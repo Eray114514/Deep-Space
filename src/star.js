@@ -21,6 +21,7 @@
 import * as THREE from 'three';
 import { makeRng, strHash32 } from './rng.js';
 import { adaptedStellarRgb } from './stellar-radiometry.js';
+import { webgpuPort } from './webgpu/registry.js';
 
 const NOISE_GLSL = /* glsl */`
 vec3 starHash33(vec3 p) {
@@ -592,6 +593,7 @@ export function createStarVisual({ spec, referenceK, positionUniv, seed = '' }) 
     fog: false,
     toneMapped: true,
   });
+  webgpuPort('star-photosphere')?.(photosphereMat);
   const mesh = new THREE.Mesh(photosphereGeo, photosphereMat);
   mesh.name = 'star-photosphere';
   group.add(mesh);
@@ -617,6 +619,7 @@ export function createStarVisual({ spec, referenceK, positionUniv, seed = '' }) 
     fog: false,
     toneMapped: true,
   });
+  webgpuPort('star-prominences')?.(promMat);
   const prominences = new THREE.Mesh(promGeo, promMat);
   prominences.name = 'star-prominences';
   group.add(prominences);
@@ -650,6 +653,7 @@ export function createStarVisual({ spec, referenceK, positionUniv, seed = '' }) 
     fog: false,
     toneMapped: true,
   });
+  webgpuPort('star-corona')?.(coronaMat);
   const glow = new THREE.Mesh(coronaGeo, coronaMat);
   glow.name = 'star-corona';
   glow.scale.setScalar(R * CORONA_EXTENT);
