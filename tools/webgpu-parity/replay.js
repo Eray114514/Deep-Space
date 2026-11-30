@@ -14,6 +14,7 @@ import { AtmospherePassWebGPU } from '../../src/webgpu/post/atmosphere/atmospher
 import { createMultipleScatteringLutWebGPU } from '../../src/webgpu/post/atmosphere/atmosphere-multiple-scattering.js';
 import { LiteCloudPassWebGPU } from '../../src/webgpu/post/cloud/lite-cloud-pass.js';
 import { BlackHolePassWebGPU } from '../../src/webgpu/post/black-hole/black-hole-pass.js';
+import { PortalCompositePassWebGPU } from '../../src/webgpu/post/portal/portal-composite-pass.js';
 
 let renderer = null;
 let device = null;
@@ -302,6 +303,39 @@ const REPLAY_HANDLERS = {
     }
     pass.uniforms.tBase.value = textures.tBase;
     pass.uniforms.tSceneDepth.value = textures.tSceneDepth;
+
+    const rt = new THREE.RenderTarget(manifest.width, manifest.height, {
+      type: THREE.FloatType,
+      depthBuffer: false,
+    });
+    pass.pass.render(rt);
+    const gpuFloat = await readGpuTextureFloat(
+      r.backend.get(rt.texture).texture,
+      manifest.width,
+      manifest.height,
+      manifest.outputs.color.flipYOnReplay !== false,
+    );
+    pass.dispose();
+    rt.dispose();
+    return {
+      color: {
+        gpuFloat,
+        width: manifest.width,
+        height: manifest.height,
+        channelNames: ['r', 'g', 'b', 'a'],
+      },
+    };
+  },
+
+  async 'portal-composite'({ renderer: r, manifest, textures, uniforms }) {
+    const pass = new PortalCompositePassWebGPU(r, null, { useLogDepth: true });
+    await pass.checkCompilation();
+    for (const [k, v] of Object.entries(uniforms)) {
+      if (pass.uniforms[k]) pass.uniforms[k].value = v;
+    }
+    pass.uniforms.tBase.value = textures.tBase;
+    pass.uniforms.tSceneDepth.value = textures.tSceneDepth;
+    pass.uniforms.tPortal.value = textures.tPortal;
 
     const rt = new THREE.RenderTarget(manifest.width, manifest.height, {
       type: THREE.FloatType,

@@ -1293,6 +1293,156 @@ const BUILTIN_CAPTURE_ADAPTERS = {
       }, 15000);
     });
   },
+
+  'portal-composite': async ({ uploadBaseUrl, relPrefix, scene }) => {
+    const H = window.__PARITY_CAPTURE__;
+    const { nodePipeline } = window.NMS._internals;
+    const pass = nodePipeline.portalComposite;
+    if (!pass) throw new Error('nodePipeline.portalComposite not found');
+
+    return await new Promise((resolveCapture, rejectCapture) => {
+      const origRender = pass.render.bind(pass);
+      let done = false;
+      pass.render = function wrappedPortalRender(r, writeBuffer, readBuffer, deltaTime, maskActive) {
+        if (done) return origRender(r, writeBuffer, readBuffer, deltaTime, maskActive);
+        if (!pass.enabled || (pass.uniforms.uOpen?.value?.x ?? 0) <= 0.001) {
+          return origRender(r, writeBuffer, readBuffer, deltaTime, maskActive);
+        }
+        done = true;
+        pass.render = origRender;
+
+        const w = readBuffer.width;
+        const h = readBuffer.height;
+        const RT = readBuffer.constructor;
+        const captureRT = new RT(w, h, { type: 1015, depthBuffer: true, stencilBuffer: false });
+
+        const u = pass.uniforms;
+        const portalTex = u.tPortal.value;
+        const pw = portalTex?.image?.width || w;
+        const ph = portalTex?.image?.height || h;
+
+        const baseRgba = H.readThreeTextureFloat(r, readBuffer.texture, w, h);
+        const depthTex = readBuffer.depthTexture || null;
+        const depthRgba = depthTex ? H.readThreeTextureFloat(r, depthTex, w, h) : null;
+        const depthR = new Float32Array(w * h);
+        if (depthRgba) {
+          for (let i = 0; i < w * h; i++) depthR[i] = depthRgba[i * 4];
+        } else {
+          depthR.fill(1.0);
+        }
+        const portalRgba = portalTex ? H.readThreeTextureFloat(r, portalTex, pw, ph) : new Float32Array(pw * ph * 4);
+
+        // Save mutable uniforms in case scene tests plane-cleft or sphere-mouth branches.
+        const saved = {
+          uShape: u.uShape.value,
+          uRadius: u.uRadius.value,
+          uOpenX: u.uOpen.value.x,
+          uOpenY: u.uOpen.value.y,
+          uCleft: u.uCleft.value,
+          uTension: u.uTension.value,
+          uLensing: u.uLensing.value,
+          uFlash: u.uFlash.value,
+        };
+        if (scene === 'plane-cleft') {
+          u.uShape.value = 0;
+          u.uOpen.value.set(0.95, 0.32);
+          u.uCleft.value = 0.85;
+          u.uTension.value = 0.72;
+          u.uFlash.value = 0.40;
+        } else if (scene === 'sphere-mouth') {
+          u.uShape.value = 1;
+          u.uRadius.value = Math.max(u.uHalf.value.y * 0.9, 1.0);
+          u.uOpen.value.set(1.0, 0.92);
+          u.uCleft.value = 0.0;
+          u.uTension.value = 0.35;
+          u.uLensing.value = 0.35;
+          u.uFlash.value = 0.25;
+        }
+
+        const prevRTS = pass.renderToScreen;
+        pass.renderToScreen = false;
+        try {
+          origRender(r, captureRT, readBuffer, deltaTime, maskActive);
+        } finally {
+          pass.renderToScreen = prevRTS;
+        }
+        const outRgba = H.readThreeTextureFloat(r, captureRT.texture, w, h);
+
+        const scalarUniforms = {};
+        for (const [k, entry] of Object.entries(u)) {
+          if (k === 'tBase' || k === 'tSceneDepth' || k === 'tPortal') continue;
+          scalarUniforms[k] = H.serializeUniformValue(entry?.value);
+        }
+        const inTex = readBuffer.texture;
+
+        // Restore live uniforms before running normal frame render.
+        u.uShape.value = saved.uShape;
+        u.uRadius.value = saved.uRadius;
+        u.uOpen.value.set(saved.uOpenX, saved.uOpenY);
+        u.uCleft.value = saved.uCleft;
+        u.uTension.value = saved.uTension;
+        u.uLensing.value = saved.uLensing;
+        u.uFlash.value = saved.uFlash;
+
+        origRender(r, writeBuffer, readBuffer, deltaTime, maskActive);
+        captureRT.dispose();
+
+        (async () => {
+          const baseFile = relPrefix + '/in_tBase.bin';
+          const depthFile = relPrefix + '/in_tSceneDepth.bin';
+          const portalFile = relPrefix + '/in_tPortal.bin';
+          const outFile = relPrefix + '/out_color.bin';
+          await H.uploadBin(uploadBaseUrl, baseFile, baseRgba);
+          await H.uploadBin(uploadBaseUrl, depthFile, depthR);
+          await H.uploadBin(uploadBaseUrl, portalFile, portalRgba);
+          await H.uploadBin(uploadBaseUrl, outFile, outRgba);
+
+          await H.uploadJson(uploadBaseUrl, relPrefix + '/manifest.json', {
+            pass: 'portal-composite',
+            scene,
+            width: w,
+            height: h,
+            uniforms: scalarUniforms,
+            textures: {
+              tBase: {
+                id: 'in_tBase', file: baseFile, width: w, height: h, depth: 1, channels: 4,
+                dataType: 'Float32Array', minFilter: inTex.minFilter, magFilter: inTex.magFilter,
+                wrapS: inTex.wrapS, wrapT: inTex.wrapT, flipYOnReplay: true,
+              },
+              tSceneDepth: {
+                id: 'in_tSceneDepth', file: depthFile, width: w, height: h, depth: 1, channels: 1,
+                dataType: 'Float32Array', isDepth: true, minFilter: 1003, magFilter: 1003,
+                wrapS: 1001, wrapT: 1001, flipYOnReplay: true,
+              },
+              tPortal: {
+                id: 'in_tPortal', file: portalFile, width: pw, height: ph, depth: 1, channels: 4,
+                dataType: 'Float32Array',
+                minFilter: portalTex?.minFilter ?? 1006,
+                magFilter: portalTex?.magFilter ?? 1006,
+                wrapS: portalTex?.wrapS ?? 1001,
+                wrapT: portalTex?.wrapT ?? 1001,
+                flipYOnReplay: true,
+              },
+            },
+            outputs: {
+              color: {
+                file: outFile, width: w, height: h, channels: 4,
+                dataType: 'Float32Array', flipYOnReplay: true,
+              },
+            },
+          });
+          resolveCapture({ width: w, height: h, scene, shape: scalarUniforms.uShape?.v });
+        })().catch(rejectCapture);
+      };
+
+      setTimeout(() => {
+        if (!done) {
+          pass.render = origRender;
+          rejectCapture(new Error('Timed out waiting for portalComposite.render()'));
+        }
+      }, 20000);
+    });
+  },
 };
 
 export async function capturePass({
