@@ -27,7 +27,10 @@
 //               item size; the shader may declare more components than the
 //               attribute has (filled with 0, 0, 0, 1 as on WebGL), and an
 //               attribute the geometry lacks reads the constant (0, 0, 0, 1),
-//               WebGL's default. An InstancedMesh also gets its
+//               WebGL's default. InstancedBufferAttributes (plain or in an
+//               InstancedInterleavedBuffer, meshPerAttribute 1) step per
+//               instance and an InstancedBufferGeometry draws instanceCount
+//               instances. An InstancedMesh also gets its
 //               instanceMatrix as four vec4f at the next four locations.
 //   textures    [{ binding, uniform, kind: '2d' | '3d' | 'cube',
 //                  sampler: { binding } }]. The sample type follows the bound
@@ -296,15 +299,17 @@ export class WgslWorldRenderer {
     const slots = new Map();
     const buffers = [];
     const sources = [];
-    const slotFor = (id, source, arrayStride) => {
+    const slotFor = (id, source, arrayStride, stepMode = 'vertex') => {
       if (!slots.has(id)) {
         slots.set(id, buffers.length);
-        buffers.push({ arrayStride, attributes: [] });
+        buffers.push({ arrayStride, stepMode, attributes: [] });
         sources.push(source);
       }
       return buffers[slots.get(id)];
     };
     const keyParts = [];
+    // InstancedBufferGeometry: per-instance attributes step once per instance.
+    let maxInstances = Infinity;
     names.forEach((name, location) => {
       const a = geometry.getAttribute(name);
       if (!a) {
@@ -317,16 +322,23 @@ export class WgslWorldRenderer {
         throw new TypeError(`WGSL world: attribute "${name}" must be a non-normalised Float32 attribute`);
       }
       const format = FLOAT_FORMAT[a.itemSize];
+      const perInstance = a.isInterleavedBufferAttribute ? Boolean(a.data.isInstancedInterleavedBuffer) : Boolean(a.isInstancedBufferAttribute);
+      const meshPerAttribute = a.isInterleavedBufferAttribute ? a.data.meshPerAttribute : a.meshPerAttribute;
+      if (perInstance && (meshPerAttribute ?? 1) !== 1) {
+        throw new TypeError(`WGSL world: attribute "${name}" has meshPerAttribute ${meshPerAttribute}; only 1 is supported`);
+      }
+      const step = perInstance ? 'instance' : 'vertex';
+      if (perInstance) maxInstances = Math.min(maxInstances, a.count);
       if (a.isInterleavedBufferAttribute) {
         const stride = a.data.stride * 4;
-        slotFor(a.data, a.data, stride).attributes.push({ shaderLocation: location, offset: a.offset * 4, format });
-        keyParts.push(`i${slots.get(a.data)}:${stride}:${a.offset}:${a.itemSize}`);
+        slotFor(a.data, a.data, stride, step).attributes.push({ shaderLocation: location, offset: a.offset * 4, format });
+        keyParts.push(`i${step[0]}${slots.get(a.data)}:${stride}:${a.offset}:${a.itemSize}`);
       } else {
-        slotFor(a, a, a.itemSize * 4).attributes.push({ shaderLocation: location, offset: 0, format });
-        keyParts.push(`b${slots.get(a)}:${a.itemSize}`);
+        slotFor(a, a, a.itemSize * 4, step).attributes.push({ shaderLocation: location, offset: 0, format });
+        keyParts.push(`b${step[0]}${slots.get(a)}:${a.itemSize}`);
       }
     });
-    layout = { signature, buffers, sources, key: keyParts.join(','), instanceSlot: buffers.length };
+    layout = { signature, buffers, sources, key: keyParts.join(','), instanceSlot: buffers.length, maxInstances };
     perGeometry.set(state, layout);
     return layout;
   }
@@ -441,7 +453,14 @@ export class WgslWorldRenderer {
     layout.sources.forEach((source, slot) => {
       pass.setVertexBuffer(slot, source ? this.gpuBuffer(source, GPUBufferUsage.VERTEX) : this.defaultVertexBuffer);
     });
-    const instances = instanced ? mesh.count : 1;
+    let instances = instanced ? mesh.count : 1;
+    if (geometry.isInstancedBufferGeometry) {
+      // three: instanceCount, capped by the per-instance attributes' length.
+      instances = Math.min(geometry.instanceCount, layout.maxInstances);
+      if (!Number.isFinite(instances)) instances = 1;
+      if (instanced) instances = Math.min(instances, mesh.count);
+    }
+    if (instances <= 0) return;
     if (instanced) pass.setVertexBuffer(layout.instanceSlot, this.gpuBuffer(mesh.instanceMatrix, GPUBufferUsage.VERTEX));
     const range = geometry.drawRange;
     if (geometry.index) {
