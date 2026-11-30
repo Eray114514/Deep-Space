@@ -17,6 +17,8 @@ registerWebGPUPort('conduit-volume', portConduitVolume);
 registerWebGPUPort('conduit-stars', portConduitStars);
 import { portBlackHoleVolume } from './black-hole-volume-wgsl.js';
 registerWebGPUPort('black-hole-volume', portBlackHoleVolume);
+import { portGasGiantMaterial } from './gas-giant-wgsl.js';
+registerWebGPUPort('gas-giant', portGasGiantMaterial);
 import { portAtmosphereShell } from './atmosphere-shell-wgsl.js';
 registerWebGPUPort('atmosphere-shell', portAtmosphereShell);
 import { portPlanetaryRing } from './planetary-ring-wgsl.js';

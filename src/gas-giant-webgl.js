@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { makeRng } from './rng.js';
+import { webgpuPort } from './webgpu/registry.js';
 import { resolveAtmosphereModel } from './atmosphere-chemistry.js';
 import { makeAtmosphereMaterialWebGL } from './atmosphere-webgl.js';
 import {
@@ -130,6 +131,7 @@ export class GasGiant {
     });
     this.terrainMaterial.userData.shader = null;
     installGasGiantRingShadow(this.terrainMaterial, this);
+    webgpuPort('gas-giant')?.(this.terrainMaterial);
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 96, 64), this.terrainMaterial);
     this.mesh.receiveShadow = true; this.group.add(this.mesh);
 
