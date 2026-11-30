@@ -15,11 +15,10 @@
 // The selector orders the chunks by position.
 import { runWorldParity, report, VIEWS } from './world-parity.js';
 
-// The WGSL world renderer's samplers have no anisotropic filtering yet, while
-// the KTX2 ground scans carry anisotropy 8 on WebGL: unless --aniso is given,
-// the scans are set to anisotropy 1 on both sides before the capture, so the
-// gate compares the translation and not the missing sampler capability.
-const iso = !process.argv.includes('--aniso') && !process.argv.includes('--raw');
+// The KTX2 ground scans carry anisotropy 8; the WGSL renderer's samplers apply
+// it like WebGL. --iso sets the scans to anisotropy 1 on both sides instead
+// (isolates shading from filtering when diagnosing).
+const iso = process.argv.includes('--iso');
 const morph = Number(process.argv.find((a) => a.startsWith('--morph='))?.slice(8) ?? 0.5);
 // Diagnostics: --set uName=value overrides a patch uniform on the WebGL side
 // before the capture (the replay copies captured uniforms to WebGPU).
