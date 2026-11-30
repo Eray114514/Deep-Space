@@ -15,3 +15,5 @@ registerWebGPUPort('starflow-backdrop', portStarflowBackdrop);
 import { portConduitVolume, portConduitStars } from './warp-conduit-wgsl.js';
 registerWebGPUPort('conduit-volume', portConduitVolume);
 registerWebGPUPort('conduit-stars', portConduitStars);
+import { portAtmosphereShell } from './atmosphere-shell-wgsl.js';
+registerWebGPUPort('atmosphere-shell', portAtmosphereShell);

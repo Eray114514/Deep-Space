@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { resolveAtmosphereModel } from './atmosphere-chemistry.js';
 import { atmosphereQuadratureGLSL } from './atmosphere-quadrature.js';
+import { webgpuPort } from './webgpu/registry.js';
 
 export function makeAtmosphereMaterialWebGL(color, density, groundR, atmoR, profileState = null) {
   const resolved = profileState || resolveAtmosphereModel({
@@ -12,7 +13,7 @@ export function makeAtmosphereMaterialWebGL(color, density, groundR, atmoR, prof
   const effectiveAtmoR = profileState ? profile.topRadiusMeters : Math.min(atmoR, profile.topRadiusMeters);
   const fadeDensity = profileState ? 1 : clamp(Number(density) || 1, 0, 2);
 
-  return new THREE.ShaderMaterial({
+  const material = new THREE.ShaderMaterial({
     name: 'Atmosphere physical shell',
     uniforms: {
       atmoColor: { value: color instanceof THREE.Color ? color.clone() : new THREE.Color(color || 0x69b4ff) },
@@ -243,6 +244,8 @@ export function makeAtmosphereMaterialWebGL(color, density, groundR, atmoR, prof
     premultipliedAlpha: true,
     depthWrite: false,
   });
+  webgpuPort('atmosphere-shell')?.(material);
+  return material;
 }
 
 function clamp(v, a, b) {
