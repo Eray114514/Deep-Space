@@ -19,3 +19,5 @@ import { portBlackHoleVolume } from './black-hole-volume-wgsl.js';
 registerWebGPUPort('black-hole-volume', portBlackHoleVolume);
 import { portAtmosphereShell } from './atmosphere-shell-wgsl.js';
 registerWebGPUPort('atmosphere-shell', portAtmosphereShell);
+import { portPlanetaryRing } from './planetary-ring-wgsl.js';
+registerWebGPUPort('planetary-ring', portPlanetaryRing);

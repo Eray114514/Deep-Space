@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { makeRng, strHash32 } from './rng.js';
+import { webgpuPort } from './webgpu/registry.js';
 
 const _yAxis = new THREE.Vector3(0, 1, 0);
 const _xAxis = new THREE.Vector3(1, 0, 0);
@@ -546,6 +547,7 @@ export function createRingMaterial(spec, {
   });
   material.userData.ringSpec = spec;
   material.userData.baseOpacity = 1.0;
+  webgpuPort('planetary-ring')?.(material);
   return material;
 }
 
