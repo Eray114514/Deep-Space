@@ -60,7 +60,20 @@ const RELIEF = {
   ribs:     { span: 0.014, glsl: '(0.5 + 0.5 * sin(p.x * 523.6)) * 0.00075' },
   studs:    { span: 0.055, glsl: 'shipStuds(p)' },
   quilt:    { span: 0.26,  glsl: 'shipQuilt(p)' },
+  /* Smooth satin finish: no micro-grain at all. What a smooth panel shows is
+     its reflection; only broad, faint wipe marks and handling smudges vary
+     the gloss, at a scale that still reads from the pilot's seat. */
+  satin:    { span: 0.001, glsl: '0.0', smudge: '(shipNoise(P * 1.1) - 0.5) * 0.09 + (shipNoise(P * 4.3 + 7.1) - 0.5) * 0.05 + pow(shipNoise(vec3(P.x * 2.0, P.y * 11.0, P.z * 2.0) + 3.3), 3.0) * 0.07' },
 };
+/* Inside the ship the dark hardware is either bare metal or a coated paint,
+   never a dark "metal" with an 11% reflectance (which only exists as plastic).
+   inside: { color, metalness, roughness, clearcoat?, clearcoatRoughness?, spec } */
+const SATIN = { relief: 'satin', interiorRelief: 'satin', rough: 0.03, noise: 0.025, grime: 0.03, wear: 0.12, tint: 0.04 };
+FINISH.trim.inside = { color: [0.40, 0.41, 0.43], metalness: 1, roughness: 0.2, spec: SATIN };          // gunmetal frames and struts
+FINISH.metalDark.inside = { color: [0.30, 0.305, 0.32], metalness: 1, roughness: 0.26, spec: SATIN };   // gunmetal mechanical
+FINISH.metal.inside = { color: [0.56, 0.56, 0.57], metalness: 1, roughness: 0.2, spec: SATIN };         // bare titanium
+FINISH.panelGrey.inside = { color: [0.15, 0.155, 0.165], metalness: 0, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.1, spec: SATIN };   // gloss grey paint
+FINISH.panelDark.inside = { color: [0.022, 0.024, 0.027], metalness: 0, roughness: 0.62, clearcoat: 0.7, clearcoatRoughness: 0.3, spec: SATIN }; // satin black anti-glare
 FINISH['ceramic-print'] = FINISH.hull;
 FINISH['Survey optics'] = { tint: 0, rough: 0, grime: 0.02, noise: 0.02, coat: 1.0, coatRough: 0.03, metalOverride: 0.86, roughOverride: 0.06 };
 FINISH.bellInner = { tint: 0, rough: 0, grime: 0.1, noise: 0.12, relief: 'brushed', glow: true, metalOverride: 0.94, roughOverride: 0.28 };
@@ -92,6 +105,8 @@ export const shipAmbient = {
   uShipSunColor: { value: new THREE.Color(0, 0, 0) },
   uShipPlanetDirWorld: { value: new THREE.Vector3(0, -1, 0) },
   uShipPlanetColor: { value: new THREE.Color(0, 0, 0) },
+  /* cosine of the nearest planet's angular radius seen from the ship (>1: none) */
+  uShipPlanetCos: { value: 1.01 },
   uShipWinSky: { value: new THREE.Color(0.01, 0.015, 0.022) },
   uShipUpWorld: { value: new THREE.Vector3(0, 1, 0) },
   uShipFwdWorld: { value: new THREE.Vector3(0, 0, -1) },
@@ -342,6 +357,7 @@ ${RELIEF_LIB}`)
     vec3 P = vShipPos;
     float rFade = 1.0 - smoothstep(0.012, 0.065, shipFootprint);
     microRough = (${relief.roughGrain}) * rFade;` : ''}
+    ${relief?.smudge ? `{ vec3 P = vShipPos; microRough += ${relief.smudge}; }` : ''}
     roughnessFactor = clamp(roughnessFactor + (vShipPaint.r - 0.5) * ${glsl(spec.rough)}
       + (shipBreakup - 0.5) * ${glsl(spec.noise * 2)} + microRough + shipGroove * 0.30
       + shipPanelSeam * 0.24 + shipPanelTone * 0.09 + vShipPaint.b * 0.22, 0.055, 0.96);
@@ -404,21 +420,17 @@ ${RELIEF_LIB}`)
     float occ = 1.0 - vShipPaint.b * 0.55;
     /* Upper/forward exposure to the glass canopy (deep under-console recesses stay shaded) */
     float skyOpen = smoothstep(-0.28, 0.65, dot(N, shipUpV) * 0.72 + dot(N, shipFwdV) * 0.48);
-    float reflOpen = smoothstep(-0.32, 0.55, dot(R, shipUpV) * 0.68 + dot(R, shipFwdV) * 0.56);
     vec3 F = material.specularColorBlended + (vec3(1.0) - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
     float roughAtten = mix(1.0, 0.34, material.roughness);
-    /* 1) Ambient sky / planet-glow wrap from the canopy dome */
+    /* 1) Ambient sky / planet-glow wrap from the canopy dome. Specular from
+       the windows comes from the box-projected probe (gfx/probe-parallax.js),
+       which knows where the glazing is, instead of a uniform sheen. */
     reflectedLight.indirectDiffuse += material.diffuseContribution * uShipWinSky * (0.14 + 0.34 * skyOpen) * occ;
-    reflectedLight.indirectSpecular += F * uShipWinSky * (0.28 + 0.92 * reflOpen) * roughAtten * occ;
     /* 2) Directional planetshine / bright horizon reflection through the windshield */
     float planetThruGlass = smoothstep(-0.35, 0.25, max(dot(uShipPlanetDirWorld, uShipFwdWorld), dot(uShipPlanetDirWorld, uShipUpWorld) * 0.85));
     if (planetThruGlass > 0.001) {
       float pDiff = max(0.0, dot(N, planetV) * 0.65 + 0.35);
       reflectedLight.indirectDiffuse += material.diffuseContribution * uShipPlanetColor * pDiff * 0.36 * planetThruGlass * occ;
-      vec3 pSpec = shipSpecGGX(N, V, planetV, max(material.roughness, 0.28), material.specularColorBlended);
-      reflectedLight.indirectSpecular += pSpec * uShipPlanetColor * 1.45 * planetThruGlass * occ;
-      float pBroad = pow(saturate(dot(R, planetV) * 0.5 + 0.5), mix(8.0, 2.2, material.roughness));
-      reflectedLight.indirectSpecular += F * uShipPlanetColor * pBroad * 0.72 * roughAtten * planetThruGlass * occ;
     }
     /* 3) Direct star / sun sweep across cockpit hardware when star is visible through canopy */
     float sunThruGlass = smoothstep(-0.18, 0.22, max(dot(uShipSunDirWorld, uShipFwdWorld) * 0.95, dot(uShipSunDirWorld, uShipUpWorld)));
@@ -460,7 +472,7 @@ ${RELIEF_LIB}`)
     #endif
   }`);
   };
-  material.customProgramCacheKey = () => `halcyon-surface-14|${name}|${JSON.stringify(spec)}`;
+  material.customProgramCacheKey = () => `halcyon-surface-15|${name}|${JSON.stringify(spec)}`;
   /* three's Material.clone() does not carry onBeforeCompile, and the ship's
      radiance zones clone every interior material — keep the finish on the copy */
   const baseClone = Object.getPrototypeOf(material).clone;
@@ -468,7 +480,17 @@ ${RELIEF_LIB}`)
     const copy = baseClone.call(this);
     /* the only clones are the cabin and flight-deck zones, and a sealed
        cabin has no sky: its light is the baked irradiance instead */
-    install(copy, { ...spec, interior: true }, name);
+    const inside = spec.inside;
+    if (inside) {
+      copy.color.setRGB(...inside.color);
+      copy.metalness = inside.metalness;
+      copy.roughness = inside.roughness;
+      if (copy.isMeshPhysicalMaterial) {
+        copy.clearcoat = inside.clearcoat ?? 0;
+        copy.clearcoatRoughness = inside.clearcoatRoughness ?? 0.2;
+      }
+    }
+    install(copy, { ...spec, ...(inside?.spec || {}), interior: true }, name);
     return copy;
   };
   return material;
@@ -531,8 +553,8 @@ export function createSurfaceLibrary() {
       const spec = FINISH[name] || DEFAULT_FINISH;
       /* gloss paint is a clear lacquer over pigment: the coat is what gives
          a white hull a hard star highlight instead of a chalky one */
-      material = spec.coat
-        ? new THREE.MeshPhysicalMaterial({ clearcoat: spec.coat, clearcoatRoughness: spec.coatRough ?? 0.16 })
+      material = spec.coat || spec.inside?.clearcoat
+        ? new THREE.MeshPhysicalMaterial({ clearcoat: spec.coat || 0, clearcoatRoughness: spec.coatRough ?? 0.16 })
         : new THREE.MeshStandardMaterial();
       material.name = name;
       material.color.copy(source.color);

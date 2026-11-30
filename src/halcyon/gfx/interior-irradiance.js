@@ -68,15 +68,11 @@ export function applyInteriorIrradiance(material) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uCabinIndirect;\nvarying vec3 vCabinIrradiance;')
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-  {
-    vec3 cabinIrr = vCabinIrradiance * uCabinIndirect;
-    reflectedLight.indirectDiffuse += material.diffuseContribution * cabinIrr;
-    float cabNdotV = saturate(dot(normal, normalize(vViewPosition)));
-    float cabFresnel = 0.24 + 0.62 * pow(1.0 - cabNdotV, 4.0);
-    reflectedLight.indirectSpecular += material.specularColorBlended * cabinIrr * cabFresnel * (1.0 - material.roughness * 0.55);
-  }`);
+  // Diffuse only: the room's light already reaches specular through the
+  // zone's reflection probe, with the shape of the lamps in it.
+  reflectedLight.indirectDiffuse += material.diffuseContribution * vCabinIrradiance * uCabinIndirect;`);
   };
-  material.customProgramCacheKey = () => `${cacheKey?.() || material.type}|cabin-irradiance-v2`;
+  material.customProgramCacheKey = () => `${cacheKey?.() || material.type}|cabin-irradiance-v3`;
   material.userData.interiorIrradiance = true;
   material.userData.interiorIndirectScale = indirectScale;
   material.needsUpdate = true;
