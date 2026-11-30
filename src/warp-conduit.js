@@ -1,6 +1,7 @@
 // Camera-centred warp medium. A formation front moves from the vanishing
 // point over the hull. Stars and fog share that front on entry and exit.
 import * as THREE from 'three';
+import { webgpuPort } from './webgpu/registry.js';
 
 export const CONDUIT_PERIOD = 36000.0;
 
@@ -354,6 +355,7 @@ export class WarpConduit {
       lookup.side = THREE.BackSide;
       this.fog = new THREE.Mesh(bounds, lookup);
     } else {
+      webgpuPort('conduit-volume')?.(volume);
       this.fog = new THREE.Mesh(bounds, volume);
     }
     this.starGeometry = this.#buildStars(quality === 'low' ? 1600 : 2600);
@@ -364,6 +366,7 @@ export class WarpConduit {
     // premultiplied additive: colour already carries its alpha
     this.starMaterial.blendSrc = THREE.OneFactor;
     this.starMaterial.blendDst = THREE.OneFactor;
+    webgpuPort('conduit-stars')?.(this.starMaterial);
     this.stars = new THREE.Mesh(this.starGeometry, this.starMaterial);
     this.fog.renderOrder = renderOrder;
     this.stars.renderOrder = renderOrder + 1;

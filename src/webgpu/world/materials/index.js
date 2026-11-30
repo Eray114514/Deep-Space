@@ -12,3 +12,6 @@ registerWebGPUPort('star-corona', portStarCorona);
 import { portStarflowStar, portStarflowBackdrop } from './starflow-wgsl.js';
 registerWebGPUPort('starflow-star', portStarflowStar);
 registerWebGPUPort('starflow-backdrop', portStarflowBackdrop);
+import { portConduitVolume, portConduitStars } from './warp-conduit-wgsl.js';
+registerWebGPUPort('conduit-volume', portConduitVolume);
+registerWebGPUPort('conduit-stars', portConduitStars);
