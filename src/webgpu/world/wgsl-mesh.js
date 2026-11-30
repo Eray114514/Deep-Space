@@ -45,6 +45,10 @@
 //               `shadowEntry: 'fs_shadow'` adds a fragment stage (alpha test),
 //               `shadowVertex: 'vs_shadow'` replaces the vertex stage (what
 //               a customDepthMaterial did on WebGL).
+//   onCompile   optional (material, renderer) => void, called once before the
+//               first pipeline is built: the moment WebGL would compile and run
+//               onBeforeCompile. Ports of patched materials create their
+//               uniforms here (see runOnBeforeCompile in ./patch-uniforms.js).
 //   version     bump to rebuild the pipeline after changing code/state
 //
 // Per draw, the renderer calls object.onBeforeRender and
@@ -236,6 +240,10 @@ export class WgslWorldRenderer {
   // group-2 layout depends on the sample types of the bound textures.
   materialState(material) {
     const desc = material.userData.wgslWorld;
+    if (desc.onCompile && !desc.compiled) {
+      desc.compiled = true;
+      desc.onCompile(material, this.renderer);
+    }
     const textures = desc.textures || [];
     const types = textures.map((t) => this.sampleType(desc.uniforms[t.uniform]?.value)).join(',');
     let state = this.materials.get(material);
