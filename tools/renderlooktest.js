@@ -12,11 +12,11 @@ assert.equal(first.stats.fingerprint, repeat.stats.fingerprint,
   'space radiance changed across identical reloads');
 assert.notEqual(first.stats.fingerprint, alternate.stats.fingerprint,
   'space radiance namespace does not respond to seed identity');
-assert(first.stats.minLuma > 0.003,
-  'a sky direction still falls below the authored non-black radiance floor');
-assert(first.stats.bandMeanLuma > first.stats.outsideMeanLuma * 3.5,
+assert(first.stats.minLuma > 0.00005 && first.stats.minLuma < 0.001,
+  'deep-space background must remain crisp velvet black without grey fog wash');
+assert(first.stats.bandMeanLuma > first.stats.outsideMeanLuma * 6.0,
   'the diffuse background competes with or erases the Milky Way hierarchy');
-assert(first.stats.maxLuma < 0.04,
+assert(first.stats.maxLuma < 0.025,
   'the diffuse background is bright enough to become the source-demo skybox');
 
 assert.equal(PBR_MATERIAL_PROFILES.paintedDielectric.metalness, 0.02);

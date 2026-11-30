@@ -153,9 +153,15 @@ function groundAlbedo(planet) {
     return result.multiplyScalar(1 / total);
   };
   const land = average(palette.landC, palette.landN);
-  if (!palette.hasSea) return land;
-  const sea = average(palette.seaC, palette.seaN);
-  return land.multiplyScalar(0.42).add(sea.multiplyScalar(0.58));
+  const combined = !palette.hasSea
+    ? land
+    : land.multiplyScalar(0.42).add(average(palette.seaC, palette.seaN).multiplyScalar(0.58));
+  // Bound effective Bond albedo fed to multiple-scattering closure so bright
+  // snow/ice planets never blow out into milky white fog.
+  combined.r = clamp(combined.r, 0.04, 0.42);
+  combined.g = clamp(combined.g, 0.04, 0.44);
+  combined.b = clamp(combined.b, 0.04, 0.46);
+  return combined;
 }
 
 export class AtmospherePass extends Pass {
@@ -392,6 +398,23 @@ export class AtmospherePass extends Pass {
       uniforms.uEclipseRadius.value = eclipse.radius;
       uniforms.uEclipseStarAngle.value = eclipse.starAngularRadius;
     }
+  }
+
+  setLightingFrame(lightingFrame, { sunShadowPreTransmitted = false } = {}) {
+    const uniforms = this.material.uniforms;
+    if (!lightingFrame) {
+      uniforms.uMoonEnergy.value = 0;
+      uniforms.uNightSkyEnergy.value = 0;
+      uniforms.uSunShadowPreTransmitted.value = 0;
+      return;
+    }
+    uniforms.uMoonDirection.value.copy(lightingFrame.moonDirectionLocal).normalize();
+    uniforms.uMoonColor.value.copy(lightingFrame.moonColor);
+    // Physical moonlight & nocturnal skyglow scale cleanly from surface to orbit
+    const nearSurface = clamp((lightingFrame.proximity - 0.50) / 0.45, 0, 1);
+    uniforms.uMoonEnergy.value = lightingFrame.moonIntensity * (0.28 + 0.72 * nearSurface) * 0.55;
+    uniforms.uNightSkyEnergy.value = 0.08 + 0.16 * nearSurface;
+    uniforms.uSunShadowPreTransmitted.value = sunShadowPreTransmitted ? 1 : 0;
   }
 
   prepareTransport(renderer, profiler = null) {

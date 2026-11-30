@@ -38,6 +38,11 @@ export function atmosphereUniforms(camera = { far: 1e7 }) {
     uEclipseRadius: { value: 1 },
     uEclipseStarAngle: { value: 0 },
     uRadianceScale: { value: 3.2 },
+    uMoonDirection: { value: new THREE.Vector3(0.4, 0.7, 0.5).normalize() },
+    uMoonColor: { value: new THREE.Color(0.62, 0.77, 1.0) },
+    uMoonEnergy: { value: 0 },
+    uNightSkyEnergy: { value: 0 },
+    uSunShadowPreTransmitted: { value: 0 },
   };
 }
 export function namespacedAtmosphereUniforms() {

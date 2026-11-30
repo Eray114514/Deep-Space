@@ -342,9 +342,21 @@ export class Ship {
   }
 
   setSpaceEnvironment(environment) {
+    this._spaceEnvironment = environment;
     for (const material of this.exteriorMaterials) {
       material.envMap = environment;
       material.needsUpdate = true;
+    }
+  }
+
+  setExteriorEnvironment(environment) {
+    if (!environment || environment === this._activeExteriorEnv) return;
+    this._activeExteriorEnv = environment;
+    for (const material of this.exteriorMaterials) {
+      if (material.envMap !== environment) {
+        material.envMap = environment;
+        material.needsUpdate = true;
+      }
     }
   }
 
@@ -430,48 +442,79 @@ export class Ship {
 
   /**
    * The hemisphere the hull sits in: sky above, ground bounce or planetshine
-   * below.  `up` points away from the nearest body (null in deep space),
-   * `proximity` is that body's radius over the ship's distance from its centre.
+   * below. Driven by the unified LightingFrame so golden hour, twilight,
+   * midnight, desert, ice, and orbital space all match the world layer.
    */
-  updateAmbient(environment, up, proximity = 0) {
+  updateAmbient(environment, up, proximity = 0, lightingFrame = null) {
     const sky = shipAmbient.uShipHemiSky.value, ground = shipAmbient.uShipHemiGround.value;
+    // When parked on the ground (Layer 0), world hemi/ambient already illuminate
+    // the hull; scale the custom hull hemisphere to act only as subtle directional
+    // ground-bounce / sky-sheen without double-lighting the parked ship.
+    const parkedScale = this.foregroundOnly ? 1.0 : 0.28;
+    if (lightingFrame) {
+      shipAmbient.uShipHemiUp.value.copy(lightingFrame.worldUp);
+      const air = Math.min(1, Math.max(0, lightingFrame.atmosphere));
+      // Sky hemisphere: atmospheric sky zenith/horizon in air, subtle starlight floor in space
+      sky.copy(lightingFrame.shadowTint).multiplyScalar(0.55 * air);
+      sky.r += 0.006 * (1 - air) + lightingFrame.nightSkyZenith.r * 0.45 * air;
+      sky.g += 0.008 * (1 - air) + lightingFrame.nightSkyZenith.g * 0.45 * air;
+      sky.b += 0.012 * (1 - air) + lightingFrame.nightSkyZenith.b * 0.45 * air;
+      sky.multiplyScalar(parkedScale);
+      // Lower hemisphere: ground bounce in air, phase-lit planetary albedo bounce in orbit
+      ground.copy(lightingFrame.groundBounce).multiplyScalar(0.75 * air);
+      ground.r += lightingFrame.planetShine.r * (1 - air * 0.65) + 0.004 * (1 - air);
+      ground.g += lightingFrame.planetShine.g * (1 - air * 0.65) + 0.005 * (1 - air);
+      ground.b += lightingFrame.planetShine.b * (1 - air * 0.65) + 0.007 * (1 - air);
+      ground.multiplyScalar(parkedScale);
+      return;
+    }
     const day = environment?.day ?? 1;
     const air = Math.min(1, environment?.skyIrradiance ?? 0);
     if (up) shipAmbient.uShipHemiUp.value.copy(up);
-    // starlight floor, then the lit atmosphere overhead
-    sky.setRGB(0.020 + air * 0.30, 0.024 + air * 0.38, 0.034 + air * 0.52);
-    // a sunlit world fills roughly proximity^2 of the lower hemisphere
+    sky.setRGB((0.008 + air * 0.24) * parkedScale, (0.010 + air * 0.30) * parkedScale, (0.016 + air * 0.42) * parkedScale);
     const shine = up ? Math.min(1, proximity * proximity) * day : 0;
-    ground.setRGB(0.012 + shine * 0.30, 0.012 + shine * 0.28, 0.014 + shine * 0.26);
+    ground.setRGB((0.005 + shine * 0.24) * parkedScale, (0.005 + shine * 0.22) * parkedScale, (0.007 + shine * 0.20) * parkedScale);
   }
 
   updateLighting(radiance) {
     if (!this.sun) return;
     const origin = this.group.position;
+    const lf = radiance?.lightingFrame || null;
     const lights = [this.sun, this.secondarySun];
     for (let i = 0; i < lights.length; i++) {
       const light = lights[i], source = radiance?.sources?.[i];
-      const intensity = source
-        ? (i === 0 ? 1.62 : 1.25) * source.irradiance * (radiance.directScale ?? 1)
-        : 0;
+      let intensity = 0;
+      if (i === 0 && lf) {
+        // Exact unified key light (transmitted sun in day/dusk, moonlight at night,
+        // zero in orbital umbra). Space key is calibrated so grazing metallic wings
+        // catch dramatic rim light without triggering white-hot bloom wash.
+        const spaceScale = lf.atmosphere > 0.05 ? 0.68 : 0.48;
+        intensity = radiance?.components?.direct === false ? 0
+          : lf.keyIntensity * spaceScale;
+        light.color.copy(lf.keyColor);
+        light.position.copy(origin).addScaledVector(lf.keyDirectionWorld, 80);
+      } else if (source) {
+        intensity = (i === 0 ? 1.50 : 0.95) * source.irradiance * (radiance.directScale ?? 1);
+        if (source.color) light.color.copy(source.color);
+        if (source.direction) light.position.copy(origin).addScaledVector(source.direction, 80);
+      }
       light.intensity = intensity > 0.001 ? intensity : 0;
-      if (source?.color) light.color.copy(source.color);
-      if (source?.direction) light.position.copy(origin).addScaledVector(source.direction, 80);
       light.target.position.copy(origin);
       // Keep light visibility bound strictly to foreground ownership so
       // entering/exiting planetary umbra never changes NUM_DIR_LIGHTS or
       // USE_SHADOWMAP across the 7 Halcyon PBR materials (~1.6 s recompile).
       light.visible = this.foregroundOnly;
       if (light.shadow) {
+        const keyDir = (i === 0 && lf) ? lf.keyDirectionWorld : source?.direction;
         if (!this.foregroundOnly || intensity <= 0.001) {
           light.shadow.autoUpdate = false;
         } else if (!light.shadow.map) {
           light.shadow.autoUpdate = false;
           light.shadow.needsUpdate = true;
-        } else if (source?.direction) {
+        } else if (keyDir) {
           // Dirty-gate the ship's 2048^2 directional shadow map: only re-render
-          // when ship-local sun angle, hull pose, or articulated parts change.
-          _sv.copy(source.direction).applyQuaternion(_sq2.copy(this.group.quaternion).invert());
+          // when ship-local key angle, hull pose, or articulated parts change.
+          _sv.copy(keyDir).applyQuaternion(_sq2.copy(this.group.quaternion).invert());
           const artic = (this.gearT || 0) * 10 + (this.rampT || 0) * 100 + (this.roll || 0) * 2;
           const sunMoved = _sv.distanceToSquared(this._lastShipSunLocal) > 2e-6;
           const posMoved = origin.distanceToSquared(this._lastShipSunPos) > 1e-4;
@@ -488,15 +531,23 @@ export class Ship {
         }
       }
     }
-    this.ambient.intensity = radiance?.exteriorAmbient ?? 0.07;
-    this.fill.intensity = radiance?.exteriorFill ?? 0.16;
+    this.ambient.intensity = radiance?.exteriorAmbient ?? 0.015;
+    if (lf) {
+      this.ambient.color.copy(lf.atmosphere > 0.02 ? lf.shadowTint : _fallbackSunColor);
+    }
+    // Disable the legacy fixed-direction blue fill light so midnight and
+    // golden-hour hulls are never washed out by fake studio floodlighting.
+    this.fill.intensity = radiance?.exteriorFill ?? 0;
     this.ambient.visible = this.foregroundOnly;
     this.fill.visible = this.foregroundOnly;
     _sv.set(0.62, -0.26, 0.80).normalize();
     this.fill.position.copy(origin).addScaledVector(_sv, 60);
     this.fill.target.position.copy(origin);
+    if (radiance?.outdoorEnvironment || radiance?.spaceEnvironment) {
+      this.setExteriorEnvironment(radiance.outdoorEnvironment || radiance.spaceEnvironment);
+    }
     const envScale = THREE.MathUtils.clamp(
-      0.78 + (radiance?.environmentIntensity ?? 0.18) * 1.1, 0.72, 1.16,
+      (radiance?.environmentIntensity ?? 0.35) * 1.15, 0.24, 1.18,
     );
     for (const material of this.exteriorMaterials) {
       setMaterialEnvironmentIntensity(material,

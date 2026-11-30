@@ -24,13 +24,14 @@ assert.equal(metal.metalness, 0.93, 'registration preserves authored materials')
 assert.ok(rig.suns[0].intensity > 0.5);
 assert.ok(rig.root.visible);
 const dayReflection = metal.envMapIntensity;
-for (const object of [weapon, rig.ambient, ...rig.suns]) {
+for (const object of [weapon, rig.ambient, rig.hemi, ...rig.suns]) {
   assert.equal(object.layers.mask, 1 << WEAPON_FOREGROUND_LAYER);
   assert.equal(object.layers.mask & ((1 << FOREGROUND_LAYER) | (1 << SHIP_INTERIOR_LAYER)), 0);
 }
 rig.update(radiance, { day: 0 }, true);
 assert.equal(rig.suns[0].intensity, 0, 'sun does not illuminate equipment through the night side');
-assert.ok(metal.envMapIntensity < dayReflection * 0.1);
+assert.ok(metal.envMapIntensity < dayReflection * 0.4,
+  'night reflection scale is substantially dimmer than daylight while retaining subtle sky sheen');
 radiance.sources[0].irradiance = 0;
 rig.update(radiance, { day: 0.08, eclipse: 1 }, true);
 assert.equal(rig.suns[0].intensity, 0);
@@ -57,14 +58,18 @@ const night = weaponSkyPixels({ day: 0, atmosphere: 1, skyIrradiance: 0 }, up);
 const vacuum = weaponSkyPixels({ day: 1, atmosphere: 0, skyIrradiance: 0 }, up);
 const inverted = weaponSkyPixels({ day: 1, atmosphere: 1, skyIrradiance: 1 }, up.clone().negate());
 let energy = 0;
+let nightEnergy = 0;
 for (let i = 0; i < daylight.data.length; i += 4) {
   energy += daylight.data[i] + daylight.data[i + 1] + daylight.data[i + 2];
-  assert.equal(night.data[i] + night.data[i + 1] + night.data[i + 2], 0);
+  nightEnergy += night.data[i] + night.data[i + 1] + night.data[i + 2];
   assert.equal(vacuum.data[i] + vacuum.data[i + 1] + vacuum.data[i + 2], 0);
   assert.ok(Number.isFinite(daylight.data[i]));
+  assert.ok(Number.isFinite(night.data[i]));
 }
 assert.ok(energy / (daylight.width * daylight.height * 3) > 0.2,
   'day sky provides outdoor radiance rather than a boosted galaxy texture');
+assert.ok(nightEnergy > 0 && nightEnergy < energy * 0.12,
+  'night atmospheric sky provides subtle moonlit/airglow sheen without matching daylight');
 const top = ((daylight.height - 1) * daylight.width + 10) * 4;
 assert.ok(daylight.data[top] > inverted.data[top] * 2, 'probe hemisphere follows planet up');
 texture.dispose();

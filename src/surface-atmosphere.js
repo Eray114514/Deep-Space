@@ -222,6 +222,24 @@ export function installSurfaceAtmosphere(material, planet, shader) {
       }
     }
 
+    // Local-only shadow transmission (cloud + ring + macro terrain + eclipse + horizon)
+    // used when directionalLights[0] already carries exact atmospheric transmittance.
+    vec3 surfaceLocalShadowOnly(vec3 direction) {
+      float horizon = smoothstep(-0.04, 0.02, dot(normalize(vLocalPos), direction));
+      if (horizon <= 0.0001) return vec3(0.0);
+      float cloud = surfaceCloudLighting(direction);
+      float ringShadow = ringShadowTransmission(vLocalPos, direction);
+      float macroTerrain = length(vViewPosition) < 220000.0
+        ? surfaceMacroTerrainShadow(vLocalPos, direction) : 1.0;
+      float vis = 1.0;
+      if (uLocalStarCount > 0) {
+        float d0 = dot(direction, gStarDir0);
+        float d1 = uLocalStarCount > 1 ? dot(direction, gStarDir1) : -2.0;
+        if (max(d0, d1) > 0.98) vis = d1 > d0 ? gStarVis1 : gStarVis0;
+      }
+      return vec3(horizon * cloud * ringShadow * macroTerrain * vis);
+    }
+
     vec3 surfaceStellarTransmission(vec3 direction) {
       if (uLocalStarCount > 0) {
         // A light belongs to the star whose direction it is closest to. First
@@ -229,13 +247,14 @@ export function installSurfaceAtmosphere(material, planet, shader) {
         // degrees away) the primary's horizon and eclipse state.
         float d0 = dot(direction, gStarDir0);
         float d1 = uLocalStarCount > 1 ? dot(direction, gStarDir1) : -2.0;
-        if (max(d0, d1) <= 0.98) return vec3(1.0);   // not a star (fill light)
+        if (max(d0, d1) <= 0.98) return vec3(1.0);   // not a star (moon / fill light)
         return d1 > d0 ? gStarTrans1 : gStarTrans0;
       }
       return gFallbackSunTrans;
     }
 
-    // Normal-aware directional hemispheric sky + ground-bounce irradiance
+    // Normal-aware directional hemispheric sky + Rayleigh colored-shadow fill
+    // + ground-bounce + physical moonlit nocturnal sky irradiance.
     vec3 surfaceSkyIrradiance(vec3 localNormal) {
       float h = max(length(vLocalPos) - air_uGroundR, 0.0);
       vec3 radial = normalize(vLocalPos);
@@ -243,23 +262,34 @@ export function installSurfaceAtmosphere(material, planet, shader) {
       float skyHemi = 0.5 + 0.5 * upDot;
       float groundHemi = 0.5 - 0.5 * upDot;
 
+      // Spectral Rayleigh sky chromaticity derived from this planet's actual atmosphere
+      float betaMax = max(max(air_uBetaRayleigh.r, air_uBetaRayleigh.g), max(air_uBetaRayleigh.b, 1e-9));
+      vec3 rayleighChroma = clamp(air_uBetaRayleigh / betaMax, vec3(0.08), vec3(1.0));
+      vec3 coolSkyTint = mix(vec3(0.55, 0.72, 1.0), rayleighChroma * vec3(0.75, 0.92, 1.25), 0.75);
+
       vec3 totalSky = vec3(0.0);
+      float maxSunMu = -1.0;
       for (int star = 0; star < 2; star++) {
         vec3 sunDir = star == 0 ? normalize(air_uSunDirection0) : normalize(air_uSunDirection1);
         vec3 sunColor = star == 0 ? air_uSunColor0 : air_uSunColor1;
         float sunEnergy = star == 0 ? air_uSunEnergy0 : air_uSunEnergy1;
         if (sunEnergy <= 0.0001) continue;
         float sunMu = dot(radial, sunDir);
+        maxSunMu = max(maxSunMu, sunMu);
         vec3 multi = air_multipleRadiance(h, sunMu) * sunColor * sunEnergy;
-        // Directional solar-azimuth sky dipole: forward-scattered circumsolar & horizon warmth
-        // vs cool Rayleigh zenith/anti-solar hemisphere
-        float horizonBoost = 1.0 - clamp(abs(sunMu), 0.0, 1.0) * 0.55;
-        float sunAlign = dot(localNormal, sunDir);
         float starVis = star < uLocalStarCount ? (star == 0 ? gStarVis0 : gStarVis1) : 1.0;
-        float dipole = 1.0 + 0.32 * sunAlign * horizonBoost * starVis;
-        vec3 tint = mix(vec3(0.88, 0.96, 1.10), vec3(1.12, 1.01, 0.90), clamp(0.5 + 0.5 * sunAlign, 0.0, 1.0));
-        vec3 skyPart = multi * skyHemi * dipole * tint;
-        vec3 bouncePart = multi * air_uGroundAlbedo * groundHemi * 0.32 * max(0.15, sunMu + 0.25);
+        // Single-scatter Rayleigh sky dome contribution: gives outdoor shadows authentic
+        // cool blue-sky color (warm golden-violet at sunset) instead of muddy grey!
+        float daySkyW = smoothstep(-0.08, 0.28, sunMu) * starVis * clamp(air_uDensityScale, 0.0, 1.2);
+        float sunsetW = smoothstep(-0.14, 0.02, sunMu) * (1.0 - smoothstep(0.04, 0.28, sunMu)) * starVis;
+        float sunAlign = dot(localNormal, sunDir);
+        vec3 skyDomeCol = mix(coolSkyTint * 0.095, vec3(0.22, 0.10, 0.075), sunsetW * 0.62) * daySkyW;
+        // Anti-solar cool sky vs solar-azimuth warm twilight/horizon dipole
+        float horizonBoost = 1.0 - clamp(abs(sunMu), 0.0, 1.0) * 0.55;
+        float dipole = 1.0 + 0.34 * sunAlign * horizonBoost * starVis;
+        vec3 tint = mix(coolSkyTint * 1.15, vec3(1.14, 0.98, 0.84), clamp(0.5 + 0.5 * sunAlign, 0.0, 1.0));
+        vec3 skyPart = (multi + skyDomeCol * sunColor * sunEnergy) * skyHemi * dipole * tint;
+        vec3 bouncePart = (multi + skyDomeCol * 0.5) * air_uGroundAlbedo * groundHemi * 0.38 * max(0.18, sunMu + 0.25);
         totalSky += skyPart + bouncePart;
       }
 
@@ -269,10 +299,28 @@ export function installSurfaceAtmosphere(material, planet, shader) {
       if (uSurfaceCloudEnabled > 0.5) {
         vec3 overheadSample = weatherAtlasSample(cloud_uWeatherMapHi, cloud_uSpin * radial).rgb;
         float localCover = clamp(overheadSample.r, 0.0, 1.0);
-        cloudSkyFactor = mix(1.0, 0.58, localCover * 0.65);
+        cloudSkyFactor = mix(1.0, 0.64, localCover * 0.60);
       }
       #endif
-      return totalSky * air_uRadianceScale * 3.141592653589793 * cloudSkyFactor;
+      vec3 litSky = totalSky * air_uRadianceScale * 3.141592653589793 * cloudSkyFactor;
+
+      // Physical nocturnal sky + moonlit bounce (active on the night side near/at surface;
+      // gently fades toward orbital distance so the night hemisphere stays clean and noise-free!)
+      float nightMask = 1.0 - smoothstep(-0.15, 0.08, maxSunMu);
+      if (nightMask > 0.001 && (air_uMoonEnergy > 0.0001 || air_uNightSkyEnergy > 0.0001)) {
+        float nearTerrain = 1.0 - smoothstep(28000.0, 220000.0, length(vViewPosition));
+        vec3 moonDir = normalize(air_uMoonDirection);
+        float moonAlign = 0.5 + 0.5 * dot(localNormal, moonDir);
+        vec3 nightTop = mix(vec3(0.015, 0.032, 0.076), air_uMoonColor * 0.078, clamp(air_uMoonEnergy * 4.0, 0.0, 1.0));
+        vec3 nightGnd = vec3(0.007, 0.013, 0.030) * (0.4 + 0.6 * air_uGroundAlbedo * 2.2);
+        vec3 nightIrr = mix(nightGnd, nightTop, skyHemi) * (0.72 + 0.56 * moonAlign);
+        // Subtle atmospheric scale + orbital suppression
+        float nightGain = (0.35 + 0.65 * clamp(air_uDensityScale, 0.0, 1.2))
+          * (0.04 + 0.96 * nearTerrain) * (0.38 + 2.0 * air_uMoonEnergy + 1.5 * air_uNightSkyEnergy);
+        litSky += nightIrr * nightMask * nightGain;
+      }
+
+      return litSky;
     }
 
     // Shared physical atmosphere + ray-shell parallax cloud + coastal horizon water reflection
@@ -342,6 +390,16 @@ export function installSurfaceAtmosphere(material, planet, shader) {
         float coastOcc = mix(0.45, 1.0, surfaceMacroTerrainShadow(localPos, rDir));
         skyRadiance *= mix(coastOcc, 1.0, smoothstep(0.08, 0.38, muR));
       }
+      // Night-sky & moonlight reflection on dark-side ocean waters
+      float sunMuW = dot(radial, normalize(air_uSunDirection0));
+      float nightWater = 1.0 - smoothstep(-0.14, 0.08, sunMuW);
+      if (nightWater > 0.001 && (air_uMoonEnergy > 0.0001 || air_uNightSkyEnergy > 0.0001)) {
+        vec3 moonDirW = normalize(air_uMoonDirection);
+        float moonRefl = pow(max(dot(rDir, moonDirW), 0.0), mix(180.0, 14.0, clamp(roughness, 0.0, 1.0)));
+        vec3 nightSkyRefl = mix(vec3(0.022, 0.038, 0.076), vec3(0.008, 0.015, 0.034), pow(muR, 0.55))
+          * (0.55 + 2.2 * air_uMoonEnergy + 1.8 * air_uNightSkyEnergy);
+        skyRadiance += (nightSkyRefl + air_uMoonColor * moonRefl * air_uMoonEnergy * 4.5) * nightWater;
+      }
       return max(vec3(0.0), skyRadiance);
     }
   `;
@@ -353,7 +411,9 @@ export function installSurfaceAtmosphere(material, planet, shader) {
     'getDirectionalLightInfo( directionalLight, directLight );', `getDirectionalLightInfo( directionalLight, directLight );
     if (directLight.visible) {
       vec3 localLightDirection=normalize(uSurfaceViewToLocal*directLight.direction);
-      directLight.color *= surfaceStellarTransmission(localLightDirection);
+      directLight.color *= air_uSunShadowPreTransmitted > 0.5
+        ? surfaceLocalShadowOnly(localLightDirection)
+        : surfaceStellarTransmission(localLightDirection);
     }`).replace(
     'getPointLightInfo( pointLight, geometryPosition, directLight );', `getPointLightInfo( pointLight, geometryPosition, directLight );
     if (directLight.visible) {

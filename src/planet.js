@@ -615,10 +615,12 @@ export class Planet extends TerrainHeightField {
         p.rock = J('#7c4e2c'); p.strata = true;
         break;
       case 'ice':
-        p.sea = stops([[0, J('#9cc2dd')], [0.6, J('#b9d8ec')], [1, J('#d8ecf8')]]);
-        p.land = stops([[0, J('#cfe2f0')], [0.35, J('#ddeefa')], [0.65, J('#c4dcf0')], [1, J('#f0f8ff')]]);
-        p.rock = J('#5d6b7a'); p.crevasse = J('#7fa8d8');
-        p.slopeLo = 0.16; p.slopeHi = 0.4;
+        // Calibrated glacial albedo (deep sapphire ice seas, wind-scoured snowdrifts,
+        // dark basaltic nunataks, and cobalt crevasses) — readable relief without whiteout.
+        p.sea = stops([[0, J('#3c6284')], [0.6, J('#5c86aa')], [1, J('#82abc9')]]);
+        p.land = stops([[0, J('#7ea0bc')], [0.35, J('#a8c2d6')], [0.65, J('#789bb8')], [1, J('#c6d8e6')]]);
+        p.rock = J('#394452'); p.crevasse = J('#33608f');
+        p.slopeLo = 0.12; p.slopeHi = 0.34;
         break;
       case 'lava':
         p.land = stops([[0, J('#221b1d')], [0.3, J('#392c2e')], [0.6, J('#4a3a36')], [1, J('#5d4a40')]]);
@@ -736,7 +738,7 @@ export class Planet extends TerrainHeightField {
         break;
       }
       case 'toxic': this.liquidColor = col('#6fcc22'); this.liquidOpacity = 0.82; break;
-      case 'ice':   this.liquidColor = col('#cfe6f5'); this.liquidOpacity = 1.0; break;
+      case 'ice':   this.liquidColor = col('#6c94b5'); this.liquidOpacity = 1.0; break;
       case 'lava':  this.liquidColor = col('#3a1404'); this.liquidOpacity = 1.0; break;
     }
   }

@@ -799,7 +799,11 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             diffuseColor.rgb *= mix(vec3(1.0), mix(pbrStructure, vec3(0.83 + 0.17 * pbrLum), gSand),
               pbrNear * 0.85 * (1.0 - meadowNear * 0.65));
             diffuseColor.rgb = mix(diffuseColor.rgb, swardBase, meadowNear * 0.65);
-            gSurfaceRoughness = mix(texture2D(uGrassOrm, pbrUv).g,
+            vec3 grassOrm = texture2D(uGrassOrm, pbrUv).rgb;
+            // Apply baked photogrammetry crevice AO (.r) on near ground & meadow roots
+            float scanAo = mix(grassOrm.r, 1.0, pbrRock * 0.55);
+            diffuseColor.rgb *= mix(1.0, mix(0.68, 1.04, scanAo), pbrNear * (1.0 - gSand * 0.75) * 0.72);
+            gSurfaceRoughness = mix(grassOrm.g,
               texture2D(uRockRoughness, pbrRockUv).r, pbrRock);
           }
 
@@ -2112,12 +2116,18 @@ export function applyCloudField(material, coverage, offX, offY, offZ, relief = 0
 // camera climbs out — thousands of props must never blink out in one frame
 export const GROW = { value: 1 };
 export const FOLIAGE_DAY = { value: 1 };
+export const FOLIAGE_SUN_DIR = { value: new THREE.Vector3(0, 1, 0) };
+export const FOLIAGE_SUN_RADIANCE = { value: new THREE.Color(1.0, 0.94, 0.82) };
+export const FOLIAGE_SKY_FILL = { value: new THREE.Color(0.22, 0.36, 0.62) };
 
 export function applyWindSway(material, amount, foliageLighting = false, frame = null) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = TIME;
     shader.uniforms.uGrow = GROW;
     shader.uniforms.uFoliageDay = FOLIAGE_DAY;
+    shader.uniforms.uFoliageSunDir = FOLIAGE_SUN_DIR;
+    shader.uniforms.uFoliageSunRadiance = FOLIAGE_SUN_RADIANCE;
+    shader.uniforms.uFoliageSkyFill = FOLIAGE_SKY_FILL;
     shader.uniforms.uSway = { value: amount };
     shader.uniforms.uWind = { value: WIND };
     shader.uniforms.uBendPos = { value: surfaceInteraction.positions };
@@ -2140,6 +2150,7 @@ export function applyWindSway(material, amount, foliageLighting = false, frame =
         uniform vec2 uScatterFade;
         uniform vec4 uBendPos[${SURFACE_INTERACTION_CAP}];
         uniform vec4 uBendData[${SURFACE_INTERACTION_CAP}];
+        ${foliageLighting ? 'varying float vFoliageTip; varying vec3 vFoliageViewDir;' : ''}
         ${DISTURBANCE_GLSL}
         // under a landing ship grass is flattened well past the hull and shrubs
         // bend over. Normals stay as authored: grass carries up-facing field
@@ -2155,6 +2166,7 @@ export function applyWindSway(material, amount, foliageLighting = false, frame =
           #endif
         }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
+        ${foliageLighting ? 'vFoliageTip = clamp(transformed.y * 2.2, 0.0, 1.0);' : ''}
         #ifdef USE_INSTANCING
         {
           transformed *= uGrow;
@@ -2193,31 +2205,55 @@ export function applyWindSway(material, amount, foliageLighting = false, frame =
           transformed *= (1.0 - crush) * scatterScale;
         }
         #endif`);
-    if (material.vertexColors) {
+    if (foliageLighting) {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <project_vertex>', `#include <project_vertex>
+        vFoliageViewDir = inverseTransformDirection(normalize(-mvPosition.xyz), viewMatrix);`);
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
-        uniform float uFoliageDay;`)
-        .replace(
-          '#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        #ifdef USE_COLOR
-          ${foliageLighting && material.map
-            ? 'totalEmissiveRadiance += diffuseColor.rgb * (0.18 * uFoliageDay + 0.012);'
-            : 'totalEmissiveRadiance *= vColor.rgb;'}
-        #endif`);
-    }
-    if (foliageLighting) {
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+        uniform float uFoliageDay;
+        uniform vec3 uFoliageSunDir;
+        uniform vec3 uFoliageSunRadiance;
+        uniform vec3 uFoliageSkyFill;
+        varying float vFoliageTip;
+        varying vec3 vFoliageViewDir;`)
+        .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
         #ifdef DOUBLE_SIDED
           normal *= faceDirection;
           nonPerturbedNormal = normal;
+        #endif`)
+        // Physically-grounded foliage backlit subsurface translucency & sky-dome
+        // fill driven strictly by live atmospherically-transmitted sunlight:
+        // vertical grass blades intercept low golden-hour rays nearly head-on,
+        // creating luminous warm amber-gold backlit tips without white Fresnel
+        // blowout or twilight/night self-emission!
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        {
+          vec3 fView = normalize(vFoliageViewDir);
+          float backScatter = pow(clamp(dot(fView, -uFoliageSunDir), 0.0, 1.0), 2.4);
+          float tipW = mix(0.32, 1.0, vFoliageTip);
+          // Match terrain sky-dome indirect fill smoothly across day, twilight, and night
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * uFoliageSkyFill * (0.30 * tipW);
+          // Shadow-respecting threshold tuned for grazing 4-deg golden hour sunlight
+          float directLuma = dot(reflectedLight.directDiffuse, vec3(0.2126, 0.7152, 0.0722));
+          float sunVis = smoothstep(0.0003, 0.010, directLuma);
+          vec3 sssTint = max(diffuseColor.rgb, vec3(0.055, 0.085, 0.018)) * vec3(1.55, 1.32, 0.44);
+          reflectedLight.directDiffuse += sssTint * uFoliageSunRadiance
+            * (0.20 + 1.15 * backScatter) * tipW * mix(0.24, 1.0, sunVis);
+        }`);
+    } else if (material.vertexColors) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        #ifdef USE_COLOR
+          totalEmissiveRadiance *= vColor.rgb;
         #endif`);
     }
   };
   // uSway carries the exact sway amplitude as a uniform; GLSL only branches on
   // amount > 0, so keying by boolean avoids compiling separate identical
   // programs for grassNear / grassMid / grassFar.
-  material.customProgramCacheKey = () => 'wind-sway-v8-scatter-fade-' + (amount > 0 ? 'sway' : 'rigid') + '-' + (foliageLighting ? (material.map ? 'card' : 'leaf') : 'solid');
+  material.customProgramCacheKey = () => 'wind-sway-v9-physical-sss-' + (amount > 0 ? 'sway' : 'rigid') + '-' + (foliageLighting ? (material.map ? 'card' : 'leaf') : 'solid');
   return material;
 }
 

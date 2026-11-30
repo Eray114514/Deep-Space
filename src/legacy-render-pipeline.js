@@ -6,6 +6,7 @@ import { OutputPass } from '../vendor/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from '../vendor/jsm/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { ForegroundPass } from './foreground-pass.js';
+import { GTAOPass } from './gtao-pass.js';
 import { VolumetricPass, lightBatchNoLongerPrepared } from './volumetric-pass-webgl.js';
 import { LiteCloudPass } from './cloud/lite-cloud-pass.js';
 import { AtmospherePass } from './atmosphere-pass-webgl.js';
@@ -44,6 +45,7 @@ export class GameLegacyPipeline {
     bloomStrength = 0.5,
     bloomRadius = 0.4,
     bloomThreshold = 1.05,
+    gtaoEnabled = true,
     foregroundLayer = 1,
     interiorLayer = null,
     realisticGrade = false,
@@ -82,6 +84,7 @@ export class GameLegacyPipeline {
       this.cloudReceiverPreparation = null;
       this.composer.renderTarget1.dispose();
       this.composer.renderTarget2.dispose();
+      this.gtaoPass?.releaseTargets();
       this.volumePass?.releaseTargets();
       this.cloudPass?.releaseTargets();
       this.temporalAA?.releaseTargets();
@@ -129,6 +132,12 @@ export class GameLegacyPipeline {
     this.parkedInteriorPass = interiorLayer === null ? null
       : new ForegroundPass(scene, camera, interiorLayer, { clearDepth: false });
     if (this.parkedInteriorPass) this.composer.addPass(this.parkedInteriorPass);
+
+    // Screen-space GTAO + short-range micro contact shadows + Jimenez multi-bounce
+    // colored AO. Runs on opaque geometry before atmospheric fog/aerial perspective
+    // and preserves scene logarithmic depth for AtmospherePass and LiteCloudPass.
+    this.gtaoPass = gtaoEnabled ? new GTAOPass(camera) : null;
+    if (this.gtaoPass) this.composer.addPass(this.gtaoPass);
 
     // Full-resolution air transmittance/scattering owns the opaque depth. The
     // half-resolution pass after it integrates the cloud/air correction.
@@ -636,6 +645,11 @@ export class GameLegacyPipeline {
         targetGroup.add(wrapper);
       };
       const seenHdr = new Set(), seenDisplay = new Set(), seenMrt = new Set();
+      if (this.gtaoPass) {
+        addQuadTo(group, seenHdr, this.gtaoPass.aoQuad);
+        addQuadTo(group, seenHdr, this.gtaoPass.blurQuad);
+        addQuadTo(group, seenHdr, this.gtaoPass.compositeQuad);
+      }
       addQuadTo(group, seenHdr, this.atmospherePass?.quad);
       if (this.cloudPass) {
         if (!this.cloudPass.targetTypeChosen) {
@@ -727,6 +741,7 @@ export class GameLegacyPipeline {
     this.releaseCloudLightPrograms();
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
     this.composer.dispose();
+    this.gtaoPass?.dispose();
     this.volumePass?.dispose();
     this.cloudPass?.dispose();
     this.temporalAA?.dispose();

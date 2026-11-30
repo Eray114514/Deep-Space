@@ -155,11 +155,12 @@ export class Scatter {
       im.customDepthMaterial.alphaTest = 0.22;
     }
     for (const [kind, geometryKey] of GRASS_LODS) {
-      let mat = new THREE.MeshStandardMaterial({
-        color: 0xffffff, vertexColors: true, roughness: 0.94,
-        flatShading: false, side: THREE.DoubleSide,
+      // Grass blades use Lambertian diffuse + custom sunlit backlit translucency
+      // in applyWindSway: avoids dielectric GGX grazing Fresnel turning blades
+      // pure white when looking toward a low golden-hour sun, and halves cost.
+      let mat = new THREE.MeshLambertMaterial({
+        color: 0xffffff, vertexColors: true, side: THREE.DoubleSide,
       });
-      mat.emissive.copy(this.flora.grassTint).multiplyScalar(FLORA_GLOW.grass);
       // Grass is a paper-thin blade but both sides represent the same upward
       // leaf surface.  Tell both renderer paths not to invert its lighting
       // normal on back faces.
@@ -517,17 +518,17 @@ export class Scatter {
       // tufts blend the ground colour with the planet's canopy tint: they
       // still belong to the terrain, but read as living growth on any soil
       job.p.colorAt(_jd, _plantHeight, 0.08, 64, _ic);
-      _ic.lerp(this.flora.grassTint, 0.72);
-      // Patches a few metres across dry toward straw or stay lush; the
-      // whole meadow sits darker than the bare-ground palette it grows from.
+      _ic.lerp(this.flora.grassTint, 0.44);
+      // Patches a few metres across dry toward straw or stay lush; keep grass
+      // albedo harmonious with the sunlit meadow beneath it instead of charcoal.
       const wx = _jd.x * job.p.R, wy = _jd.y * job.p.R, wz = _jd.z * job.p.R;
       const patch = meadowNoise(wx / 7.5, wy / 7.5, wz / 7.5) * 0.65
         + meadowNoise(wx / 2.2 + 17, wy / 2.2, wz / 2.2) * 0.35;
       // a healthy sward is one green with soft lighter and darker drifts;
       // only the driest patches start to yellow
       const dryness = Math.min(1, Math.max(0, (patch - 0.62) * 3));
-      _ic.lerp(_straw, dryness * 0.22).multiplyScalar(0.65 + (1 - patch) * 0.12).offsetHSL(
-        (hashFloat(hc, 0) - 0.5) * 0.02, 0.12, (hashFloat(hc, 1) - 0.5) * 0.035);
+      _ic.lerp(_straw, dryness * 0.24).multiplyScalar(0.95 + (1 - patch) * 0.16).offsetHSL(
+        (hashFloat(hc, 0) - 0.5) * 0.02, 0.10, (hashFloat(hc, 1) - 0.5) * 0.035);
       grass.color[i * 3] = _ic.r; grass.color[i * 3 + 1] = _ic.g; grass.color[i * 3 + 2] = _ic.b;
     }
   }

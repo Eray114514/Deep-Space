@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getSharedPmremGenerator } from './shared-pmrem.js';
 import { setSharedPbrEnvironment } from './pbr-materials.js';
+import { WeaponSkyProbe } from './weapon-sky-probe.js';
 
 function probePixels(zone, size) {
   const width = size * 2, height = size;
@@ -85,8 +86,8 @@ export class SceneRadianceState {
     this.renderer = renderer;
     this.scene = scene;
     this.mode = 'space';
-    this.exposure = 1.1;
-    this.environmentIntensity = 0;
+    this.exposure = 1.04;
+    this.environmentIntensity = 0.25;
     this.isolation = 'all';
     this.components = {
       direct: true,
@@ -96,8 +97,9 @@ export class SceneRadianceState {
       background: true,
     };
     this.directScale = 1;
-    this.exteriorAmbient = 0.07;
-    this.exteriorFill = 0.17;
+    this.exteriorAmbient = 0.02;
+    this.exteriorFill = 0;
+    this.lightingFrame = null;
     this.sources = [0, 1].map(() => ({
       direction: new THREE.Vector3(0.2, 0.7, -0.6).normalize(),
       color: new THREE.Color(1, 0.93, 0.84),
@@ -107,6 +109,9 @@ export class SceneRadianceState {
     this.sourceCount = 0;
     this.cockpitProbe = enabled ? buildProbe(renderer, 'cockpit', probeResolution) : null;
     this.cabinProbe = enabled ? buildProbe(renderer, 'cabin', probeResolution) : null;
+    this.outdoorProbe = enabled ? new WeaponSkyProbe() : null;
+    this.outdoorEnvironment = null;
+    this._pendingOutdoorEnv = null;
     this.setUniverse(universe);
   }
 
@@ -126,52 +131,109 @@ export class SceneRadianceState {
   setUniverse(universe) {
     this.universe = universe;
     this.spaceEnvironment = universe?.spaceRadiance?.environmentMap || null;
-    // Environment ownership is explicit. A scene-wide IBL silently adds a
-    // cube lookup to every terrain, water and vegetation fragment; at 2K that
-    // costs several milliseconds and also washes custom GLSL surfaces that
-    // already implement their own sky response. Authored PBR assets opt in via
-    // profiles, while the ship receives its three dedicated probes directly.
+    // Environment ownership is explicit. Authored PBR assets (ship exterior,
+    // weapons, survey robots, props) receive the live atmospheric/space probe
+    // without forcing a cube lookup onto terrain or foliage shaders.
     this.scene.environment = null;
     this.scene.environmentIntensity = 1;
-    setSharedPbrEnvironment(this.enabled ? this.spaceEnvironment : null, this.scene);
+    setSharedPbrEnvironment(this.enabled ? (this.outdoorEnvironment || this.spaceEnvironment) : null, this.scene);
     this.universe?.spaceRadiance?.setVisible(this.enabled && this.components.background);
   }
 
-  update(dt, { environment, stellarField, mode = 'space' } = {}) {
+  update(dt, { environment, stellarField, lightingFrame = null, mode = 'space', deferEnvironment = true } = {}) {
     this.mode = mode;
+    this.lightingFrame = lightingFrame;
     const rawSources = [...(stellarField?.sources || [])]
       .sort((a, b) => (b.irradianceFraction ?? b.flux ?? 0)
         - (a.irradianceFraction ?? a.flux ?? 0))
       .slice(0, 2);
     this.sourceCount = rawSources.length;
-    for (let i = 0; i < this.sources.length; i++) {
-      const target = this.sources[i], source = rawSources[i];
-      target.irradiance = source?.irradianceFraction ?? (i === 0 ? 1 : 0);
-      target.visibility = source?.visibility ?? 1;
-      sourceDirection(source, target.direction);
-      sourceColor(source, target.color);
+
+    if (lightingFrame) {
+      // Primary source follows the exact unified key light (transmitted sun or moonlight)
+      const primary = this.sources[0];
+      primary.direction.copy(lightingFrame.keyDirectionWorld);
+      primary.color.copy(lightingFrame.keyColor);
+      primary.irradiance = lightingFrame.keyIntensity / Math.max(0.5, lightingFrame.radianceScale || 3.2);
+      primary.visibility = lightingFrame.keyIsMoon ? 1 : lightingFrame.sunVisibility;
+
+      // Secondary star only contributes when above horizon & not eclipsed
+      const secondary = this.sources[1];
+      const rawSec = rawSources[1];
+      if (rawSec && !lightingFrame.keyIsMoon && lightingFrame.sunVisibility > 0.01) {
+        sourceDirection(rawSec, secondary.direction);
+        sourceColor(rawSec, secondary.color).multiply(lightingFrame.sunTransmittance);
+        secondary.irradiance = (rawSec.irradianceFraction ?? 0) * (1 - lightingFrame.planetEclipse);
+        secondary.visibility = rawSec.visibility ?? 1;
+      } else {
+        secondary.irradiance = 0;
+        secondary.visibility = 0;
+      }
+      this.directScale = this.components.direct ? 1 : 0;
+    } else {
+      for (let i = 0; i < this.sources.length; i++) {
+        const target = this.sources[i], source = rawSources[i];
+        target.irradiance = source?.irradianceFraction ?? (i === 0 ? 1 : 0);
+        target.visibility = source?.visibility ?? 1;
+        sourceDirection(source, target.direction);
+        sourceColor(source, target.color);
+      }
+      const day = THREE.MathUtils.clamp(environment?.day ?? 1, 0, 1);
+      this.directScale = this.components.direct
+        ? day * (environment?.directTransmittance ?? 1) : 0;
     }
 
     const atmosphere = Math.max(0, environment?.atmosphere || 0);
     const day = THREE.MathUtils.clamp(environment?.day ?? 1, 0, 1);
-    this.directScale = this.components.direct
-      ? 0.07 + day * (environment?.directTransmittance ?? 1) * 0.93 : 0;
+    const night = THREE.MathUtils.clamp(lightingFrame?.night ?? (1 - day), 0, 1);
+    const atmoUnit = THREE.MathUtils.clamp(atmosphere, 0, 1);
+
+    // Unified reflection intensity:
+    //  - Deep space / orbit: clean starlight & planetshine specular (0.38) so dark
+    //    hull plating stays legible without over-brightening grazing wings
+    //  - Lit atmosphere: strong sky/ground reflection so metals read naturally (0.72..0.95)
+    //  - Moonlit night atmosphere: crisp nocturnal sky reflection (0.38..0.48)
     this.environmentIntensity = this.components.reflections
       ? THREE.MathUtils.clamp(
-        0.18 + atmosphere * 0.06 + (environment?.skyIrradiance || 0) * 0.18, 0.16, 0.38,
+        0.38 * (1 - atmoUnit)
+        + atmoUnit * (0.44 + day * 0.46 + (lightingFrame?.sunset || 0) * 0.10 - night * 0.08),
+        0.26,
+        1.02,
       ) : 0;
 
-    const modeGain = mode === 'interior' ? 1.12
-      : mode === 'cockpit' ? 1.08
-        : mode === 'planet' ? 1.06 : 1.05;
-    const targetExposure = (environment?.exposure ?? 1.05) * modeGain;
-    const rate = targetExposure > this.exposure ? 0.92 : 1.45;
+    // Mode gain keeps interior/cockpit comfortably readable while preserving
+    // dramatic exterior & space contrast.
+    const modeGain = mode === 'interior' ? 1.06
+      : mode === 'cockpit' ? 1.03
+        : mode === 'planet' ? 1.0 : 0.98;
+    const targetExposure = (environment?.exposure ?? 1.04) * modeGain;
+    const rate = Math.abs(targetExposure - this.exposure) > 0.35 ? 3.0
+      : targetExposure > this.exposure ? 1.15 : 1.75;
     this.exposure += (targetExposure - this.exposure)
       * (1 - Math.exp(-Math.max(0, dt) * rate));
-    this.exteriorAmbient = this.components.indirect ? 0.055 + (1 - day) * 0.035 : 0;
-    this.exteriorFill = this.components.indirect
-      ? 0.12 + (1 - day) * 0.08 + atmosphere * 0.035 : 0;
+
+    // Never boost exterior ambient/fill at night — the hemisphere & moonlit
+    // outdoor PMREM probe carry physically consistent nocturnal fill instead.
+    this.exteriorAmbient = this.components.indirect
+      ? (0.014 * (1 - atmoUnit) + atmoUnit * (0.010 + day * 0.022)) : 0;
+    this.exteriorFill = 0;
+
+    this._pendingOutdoorEnv = { environment, lightingFrame };
+    if (!deferEnvironment) this.prepareEnvironment();
     return this;
+  }
+
+  prepareEnvironment() {
+    if (!this.enabled || !this.outdoorProbe || !this._pendingOutdoorEnv) return this.spaceEnvironment;
+    const { environment, lightingFrame } = this._pendingOutdoorEnv;
+    const atmo = environment?.atmosphere ?? 0;
+    const nearPlanet = (lightingFrame?.proximity ?? 0) > 0.35;
+    const useOutdoor = atmo > 0.02 || nearPlanet;
+    const next = useOutdoor
+      ? this.outdoorProbe.update(this.renderer, environment, lightingFrame?.worldUp || new THREE.Vector3(0, 1, 0), lightingFrame)
+      : this.spaceEnvironment;
+    this.outdoorEnvironment = next || this.spaceEnvironment;
+    return this.outdoorEnvironment;
   }
 
   debugState() {
@@ -189,6 +251,8 @@ export class SceneRadianceState {
         irradiance: source.irradiance,
         visibility: source.visibility,
       })),
+      night: this.lightingFrame?.night ?? 0,
+      keyIsMoon: Boolean(this.lightingFrame?.keyIsMoon),
       space: this.universe?.spaceRadiance?.stats || null,
     };
   }
@@ -196,5 +260,6 @@ export class SceneRadianceState {
   dispose() {
     this.cockpitProbe?.dispose();
     this.cabinProbe?.dispose();
+    this.outdoorProbe?.dispose();
   }
 }

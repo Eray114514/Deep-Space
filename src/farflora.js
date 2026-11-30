@@ -180,10 +180,11 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
             vec3 instUp = normalize(instanceMatrix[1].xyz);
             vec3 worldN = normalize(mat3(instanceMatrix) * objectNormal);
             float upFactor = clamp(dot(worldN, instUp) * 0.5 + 0.5, 0.0, 1.0);
+            float trunkRootAo = smoothstep(0.0, 2.2, max(transformed.y, 0.0));
             vec3 localVert = (instanceMatrix * vec4(transformed * g, 1.0)).xyz;
             vec3 toCam = normalize(uCamL - localVert + vec3(1e-5));
             float backlit = pow(clamp(dot(toCam, -uTreeSunDir), 0.0, 1.0), 3.0);
-            vTreeShading = vec3(aRand, upFactor, backlit);`}
+            vTreeShading = vec3(aRand, upFactor * (0.72 + 0.28 * trunkRootAo), backlit);`}
             transformed *= g;
           }
           #endif`);
@@ -240,22 +241,39 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
             #ifdef DOUBLE_SIDED
               normal *= faceDirection;
             #endif`)
-        // Sky/ground hemisphere fill + sunlit leaf subsurface translucency,
-        // driven by live planet lighting so crowns stay rich in daylight, glow
-        // warm when backlit at sunset, and darken naturally at night.
-        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        // Grounded canopy AO (breathable shaded understory, brighter sky-facing crown)
+        // + shadow-respecting backlit leaf subsurface translucency driven strictly by
+        // live atmospherically-transmitted sunlight (ZERO fake constant self-emission!).
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
             #ifdef USE_COLOR
               float isLeafE = step(0.5, vTreeUv.x);
               float upK = vTreeShading.y;
               float backlit = vTreeShading.z;
-              vec3 hemiFill = mix(uTreeGroundColor, uTreeSkyColor, upK) * (0.02 + 0.68 * uTreeEnvParams.y + 0.18 * uTreeEnvParams.x);
-              vec3 sssTint = diffuseColor.rgb * vec3(1.18, 1.24, 0.62);
-              vec3 leafTrans = sssTint * uTreeSunColor * (backlit * 0.34 * uTreeEnvParams.x) * isLeafE;
-              totalEmissiveRadiance += diffuseColor.rgb * (hemiFill * mix(0.45, 0.96, isLeafE) + vec3(0.085) * uTreeEnvParams.x) + leafTrans;
+              // Gentle self-occlusion on indirect fill only (preserves bright forest readability)
+              float crownAo = mix(0.78, 1.12, upK);
+              reflectedLight.indirectDiffuse *= crownAo;
+              // Soft sky-tinted wrap bounce through foliage & dappled understory bounce on trunks
+              vec3 envFillCol = mix(uTreeGroundColor, uTreeSkyColor, mix(0.35, 0.88, upK));
+              float bounceGain = mix(0.32, 0.44, isLeafE) * uTreeEnvParams.y * crownAo;
+              reflectedLight.indirectDiffuse += diffuseColor.rgb * envFillCol * bounceGain;
+              // Overhead leaf diffuse sky/sun transmission: lets sunlit emerald light
+              // filter through the underside of a dense daytime forest canopy (zero at night!)
+              float underCanopy = (1.0 - upK) * isLeafE;
+              vec3 canopyTrans = diffuseColor.rgb * vec3(1.18, 1.34, 0.68)
+                * (uTreeSkyColor * (0.30 * uTreeEnvParams.y) + uTreeSunColor * (0.22 * uTreeEnvParams.x));
+              reflectedLight.indirectDiffuse += canopyTrans * (0.30 + 0.70 * underCanopy) * isLeafE;
+              // Sunlit leaf subsurface transmission: warm chartreuse-gold glow when real
+              // transmitted sunlight hits the crown (scales to 0 automatically at twilight/night!)
+              float directLit = smoothstep(0.004, 0.09, dot(reflectedLight.directDiffuse, vec3(0.2126, 0.7152, 0.0722)));
+              float outerCrown = mix(0.45, 1.0, upK);
+              vec3 sssTint = diffuseColor.rgb * vec3(1.28, 1.22, 0.48);
+              vec3 leafTrans = sssTint * uTreeSunColor * ((0.08 + 0.50 * backlit) * uTreeEnvParams.x)
+                * isLeafE * mix(0.46 * outerCrown, 1.0, directLit);
+              reflectedLight.directDiffuse += leafTrans;
             #endif`);
     }
   };
-  material.customProgramCacheKey = () => 'tree-field-v4-' + tier.name + (depthOnly ? '-depth' : '');
+  material.customProgramCacheKey = () => 'tree-field-v5-physical-' + tier.name + (depthOnly ? '-depth' : '');
   return material;
 }
 

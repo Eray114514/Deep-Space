@@ -390,7 +390,23 @@ export class SurfaceWeapons {
 
   updateLighting(radiance, environment = {}, worldUp = null, { keepProbeWarm = false } = {}) {
     this.lighting.update(radiance, environment, this.rig.visible, worldUp, { deferEnvironment: true, keepProbeWarm });
-    // L-7: keep optic lens reflections synced with real-time planetary sun & sky
+    // L-7: keep optic lens reflections synced with real-time unified LightingFrame
+    const lf = radiance?.lightingFrame || null;
+    if (lf) {
+      _tmpZenith.copy(lf.skyZenith).multiplyScalar(1.25);
+      _tmpHorizon.copy(lf.skyHorizonSun).multiplyScalar(1.35);
+      _tmpHorizonAway.copy(lf.skyHorizon).multiplyScalar(1.15);
+      _tmpSunCol.copy(lf.keyColor).multiplyScalar(Math.min(1.6, Math.max(0.15, lf.keyIntensity * 0.45)));
+      setLensEnvironment({
+        sunDir: lf.keyDirectionWorld,
+        sunColor: _tmpSunCol,
+        skyZenith: _tmpZenith,
+        skyHorizon: _tmpHorizon,
+        skyHorizonAway: _tmpHorizonAway,
+        worldUp: lf.worldUp,
+      });
+      return;
+    }
     const primary = radiance?.sources?.[0];
     const day = Number.isFinite(environment.day) ? environment.day : 0.85;
     const atmo = Number.isFinite(environment.atmosphere) ? environment.atmosphere : 1;
