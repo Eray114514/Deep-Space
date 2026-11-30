@@ -228,7 +228,7 @@ const CULL = ['back', 'front', 'none'];
  * Route an "Atmosphere physical shell" material through the WGSL world
  * renderer. planet.js / gas-giant-webgl.js flip material.side between Front
  * and Back when the camera crosses the shell, so the cull mode is read from
- * the material and the side doubles as the pipeline version.
+ * the material (the renderer keys pipelines by state).
  */
 export function portAtmosphereShell(material) {
   material.userData.wgslWorld = {
@@ -243,7 +243,6 @@ export function portAtmosphereShell(material) {
     get state() {
       return { depthTest: material.depthTest, depthWrite: material.depthWrite, cullMode: CULL[material.side], blend: 'premultiplied' };
     },
-    get version() { return material.side; },
   };
   return material;
 }
