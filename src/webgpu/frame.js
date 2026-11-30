@@ -327,6 +327,8 @@ export class WebGPUFramePipeline {
       }
       renderer.autoClear = false;
       renderer.render(this.scene, camera);
+      // Blended world surfaces (coronae, atmosphere shells) over three's scene.
+      this.world?.draw(this.scene, camera, target, 'transparent');
       // Camera-attached hero geometry over a cleared depth, as ForegroundPass
       // did: one clear, then the hull and interior layers share that depth so
       // the hull still occludes the cabin.
