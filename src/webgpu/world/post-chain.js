@@ -1,0 +1,129 @@
+// WebGPU post chain (C1 wiring of the WGSL pass ports, docs/engine-webgpu.md).
+// Same order as GameLegacyPipeline: GTAO -> atmosphere -> clouds -> black
+// hole -> portal -> transit act on the world; the camera-attached
+// foreground layers are drawn after them; then tone mapping and the grade.
+// Every world pass reads the one scene depth (reversed) next to the colour it
+// is given; colour ping-pongs between two HDR targets.
+import * as THREE from 'three/webgpu';
+import { texture, renderOutput } from 'three/tsl';
+import { AtmospherePassWebGPU } from '../post/atmosphere/atmosphere-pass.js';
+import { LiteCloudPassWebGPU } from '../post/cloud/lite-cloud-pass.js';
+import { GTAOPassWebGPU } from '../post/gtao/gtao-pass.js';
+import { BlackHolePassWebGPU } from '../post/black-hole/black-hole-pass.js';
+import { PortalCompositePassWebGPU } from '../post/portal/portal-composite-pass.js';
+import { TransitPassWebGPU } from '../post/transit/transit-pass.js';
+import { GradePassWebGPU } from '../post/grade/grade-pass.js';
+
+const hdr = (name, depth) => {
+  const target = new THREE.RenderTarget(1, 1, {
+    type: THREE.HalfFloatType,
+    depthBuffer: depth,
+    depthTexture: depth ? new THREE.DepthTexture(1, 1, THREE.FloatType) : null,
+  });
+  target.texture.name = name;
+  return target;
+};
+
+export class WebGPUPostChain {
+  constructor(renderer, camera, {
+    liteClouds = true, liteCloudOptions = {}, gtaoEnabled = true, realisticGrade = false, bloomEnabled = true,
+  } = {}) {
+    this.renderer = renderer;
+    this.atmosphere = new AtmospherePassWebGPU(renderer, camera);
+    this.cloud = liteClouds ? new LiteCloudPassWebGPU(renderer, camera, this.atmosphere, liteCloudOptions) : null;
+    this.gtao = gtaoEnabled ? new GTAOPassWebGPU(renderer, camera) : null;
+    this.blackHole = new BlackHolePassWebGPU(renderer, camera, this.atmosphere);
+    this.portal = new PortalCompositePassWebGPU(renderer, camera);
+    this.warp = new TransitPassWebGPU(renderer);
+    this.grade = new GradePassWebGPU(renderer, { realistic: realisticGrade });
+    // Not ported yet: main.js only toggles it (usePost follows its flag).
+    this.bloom = { enabled: bloomEnabled, isPlaceholder: true };
+    // The ping-pong pair carries its own depth for the foreground layers.
+    this.a = hdr('webgpu.post.a', true);
+    this.b = hdr('webgpu.post.b', true);
+    this.display = hdr('webgpu.post.display', false);
+    // Into a render target three resolves renderOutput's defaults to "no tone
+    // mapping, linear": the renderer's transform is passed explicitly (what
+    // OutputPass applies before the grade on WebGL).
+    const toneMapped = new THREE.MeshBasicNodeMaterial();
+    this.toneSource = texture(this.a.texture);
+    this.toneOutput = renderOutput(this.toneSource, renderer.toneMapping, renderer.outputColorSpace);
+    toneMapped.colorNode = this.toneOutput;
+    this.toneMaterial = toneMapped;
+    toneMapped.toneMapped = false;
+    toneMapped.depthTest = false;
+    toneMapped.depthWrite = false;
+    this.toneQuad = new THREE.QuadMesh(toneMapped);
+    // Without the grade, three's own canvas output applies the one transform.
+    const plain = new THREE.MeshBasicNodeMaterial();
+    this.plainSource = texture(this.a.texture);
+    plain.colorNode = this.plainSource;
+    plain.depthTest = false;
+    plain.depthWrite = false;
+    this.plainQuad = new THREE.QuadMesh(plain);
+    this.width = 1;
+    this.height = 1;
+  }
+
+  setSize(width, height) {
+    this.width = width;
+    this.height = height;
+    this.a.setSize(width, height);
+    this.b.setSize(width, height);
+    this.display.setSize(width, height);
+    this.gtao?.setSize(width, height);
+  }
+
+  /**
+   * sceneTarget: world colour + scene depth. drawForeground(target) renders the
+   * camera-attached layers into target (colour loaded, depth cleared).
+   * Present to the canvas unless a target is given (private prewarm frames).
+   */
+  run(scene, sceneTarget, drawForeground, present = true) {
+    const sceneDepth = sceneTarget.depthTexture;
+    let read = sceneTarget;
+    let write = this.a;
+    const view = (target) => ({ texture: target.texture, depthTexture: sceneDepth, width: target.width, height: target.height });
+    if (this.atmosphere.enabled && this.atmosphere.activePlanet) this.atmosphere.prepareTransport(this.renderer);
+    if (scene?.userData?.blackHoles?.size || this.blackHole.activeBlackHole) this.blackHole.syncFromScene(scene);
+    for (const pass of [this.gtao, this.atmosphere, this.cloud, this.blackHole, this.portal, this.warp]) {
+      if (!pass?.enabled) continue;
+      pass.render(view(read), write);
+      read = write;
+      write = read === this.a ? this.b : this.a;
+    }
+    // A pass chain that drew nothing leaves the world in sceneTarget: its
+    // depth is the scene's, which the foreground clears anyway.
+    drawForeground(read);
+    if (!present) return read;
+    this.toneSource.value = read.texture;
+    const renderer = this.renderer;
+    if (this.toneOutput.getToneMapping() !== renderer.toneMapping || this.toneOutput.outputColorSpace !== renderer.outputColorSpace) {
+      this.toneOutput.setToneMapping(renderer.toneMapping);
+      this.toneOutput.outputColorSpace = renderer.outputColorSpace;
+      this.toneMaterial.needsUpdate = true;
+    }
+    if (this.grade.enabled) {
+      renderer.setRenderTarget(this.display);
+      this.toneQuad.render(renderer);
+      renderer.setRenderTarget(null);
+      this.grade.render(this.display, null);
+    } else {
+      this.plainSource.value = read.texture;
+      renderer.setRenderTarget(null);
+      this.plainQuad.render(renderer);
+    }
+    return null;
+  }
+
+  resetHistory() {
+    this.cloud?.resetHistory();
+  }
+
+  dispose() {
+    for (const pass of [this.atmosphere, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.grade]) pass?.dispose?.();
+    this.a.dispose();
+    this.b.dispose();
+    this.display.dispose();
+  }
+}

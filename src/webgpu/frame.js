@@ -54,15 +54,19 @@ export function inertPass(name) {
 
 /* ------------------------------------------- unmigrated material guard */
 
-// GLSL ShaderMaterial / RawShaderMaterial cannot run on WebGPU; one invalid
+// GLSL ShaderMaterial / RawShaderMaterial (and onBeforeCompile patches) cannot run on WebGPU; one invalid
 // pipeline also invalidates the whole command buffer it was encoded into.
 // Until each is migrated (C2-C7), objects using them are hidden for the
 // duration of every render call and inventoried here (NMS.webgpuInert()).
 export const unmigratedMaterials = new Map();
 
 const isWorld = (material) => Boolean(material?.userData?.wgslWorld);
-const isUnmigrated = (material) => material && !isWorld(material)
-  && (material.isShaderMaterial || material.isRawShaderMaterial) && !material.isNodeMaterial;
+// A built-in material with an onBeforeCompile patch would be converted to a
+// node material without its GLSL patch and draw as something else (raw albedo,
+// no custom lighting). Until ported it is hidden like a ShaderMaterial.
+const isPatched = (material) => material.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile;
+const isUnmigrated = (material) => material && !isWorld(material) && !material.isNodeMaterial
+  && (material.isShaderMaterial || material.isRawShaderMaterial || isPatched(material));
 
 function hideUnmigrated(roots, hidden) {
   for (const root of roots) root?.traverseVisible?.((object) => {
@@ -71,7 +75,8 @@ function hideUnmigrated(roots, hidden) {
     if (materials.some(isWorld)) { hidden.push(object); return; }
     const bad = materials.find(isUnmigrated);
     if (!bad) return;
-    const key = `${bad.type}:${bad.name || object.name || object.type}`;
+    const kind = bad.isShaderMaterial || bad.isRawShaderMaterial ? bad.type : `${bad.type}+onBeforeCompile`;
+    const key = `${kind}:${bad.name || object.name || object.type}`;
     const entry = unmigratedMaterials.get(key) || { objects: new Set(), renders: 0 };
     entry.objects.add(object.name || object.type);
     entry.renders++;
@@ -145,10 +150,8 @@ const hdrTarget = (name) => {
 };
 
 export class WebGPUFramePipeline {
-  constructor(renderer, scene, camera, {
-    foregroundLayer = 1,
-    interiorLayer = null,
-  } = {}) {
+  constructor(renderer, scene, camera, options = {}) {
+    const { foregroundLayer = 1, interiorLayer = null } = options;
     this.isWebGPUFramePipeline = true;
     this.renderer = renderer;
     this.scene = scene;
@@ -178,9 +181,17 @@ export class WebGPUFramePipeline {
     };
 
     // Not migrated yet: inert until the WGSL ports land.
+    // The WGSL pass ports (src/webgpu/post/, via src/webgpu/world/post-chain.js)
+    // under the names main.js uses; the rest stay inert until ported.
+    this.post = webgpuPort('post-chain')?.(renderer, camera, options) || null;
+    const post = this.post;
+    const real = post ? {
+      atmospherePass: post.atmosphere, cloudPass: post.cloud, gtaoPass: post.gtao, blackHolePass: post.blackHole,
+      portalComposite: post.portal, warp: post.warp, grade: post.grade, bloom: post.bloom,
+    } : {};
     for (const name of ['atmospherePass', 'cloudPass', 'gtaoPass', 'blackHolePass', 'portalComposite',
       'warp', 'grade', 'bloom', 'foregroundPass', 'parkedInteriorPass', 'renderPass', 'sunShafts']) {
-      this[name] = inertPass(name);
+      this[name] = name in real ? real[name] : inertPass(name);
     }
     this.volumePass = null;        // legacy volume stack: not migrated
     this.temporalAA = null;        // rebuilt on the new architecture (C6)
@@ -206,7 +217,9 @@ export class WebGPUFramePipeline {
   setSize(width, height, dpr = 1) {
     this._viewportWidth = width;
     this._viewportHeight = height;
-    this.composer.setSize(Math.max(1, Math.round(width * dpr)), Math.max(1, Math.round(height * dpr)));
+    const w = Math.max(1, Math.round(width * dpr)), h = Math.max(1, Math.round(height * dpr));
+    this.composer.setSize(w, h);
+    this.post?.setSize(w, h);
     this.invalidateTemporalHistory('resize');
   }
 
@@ -216,7 +229,7 @@ export class WebGPUFramePipeline {
   setActiveAtmosphere(planet, nav) {
     this.activePlanet = planet || null;
     this.atmospherePass.setActivePlanet?.(planet, nav);
-    this.cloudPass.setActivePlanet?.(planet);
+    this.cloudPass?.setActivePlanet?.(this.atmospherePass.activePlanet ?? planet);
   }
 
   bindVolumeDepth() {}
@@ -228,6 +241,7 @@ export class WebGPUFramePipeline {
   /* ---- temporal state */
   invalidateTemporalHistory(reason = 'explicit') {
     this.frameState.invalidate(reason);
+    this.post?.resetHistory();
   }
 
   invalidateVolumeHistory(reason = 'explicit') {
@@ -331,18 +345,26 @@ export class WebGPUFramePipeline {
       this.world?.draw(this.scene, camera, target, 'transparent');
       // Camera-attached hero geometry over a cleared depth, as ForegroundPass
       // did: one clear, then the hull and interior layers share that depth so
-      // the hull still occludes the cabin.
-      renderer.autoClear = false;
-      renderer.clearDepth();
-      for (const layer of this.foregroundLayers) {
-        camera.layers.set(layer);
-        renderer.render(this.scene, camera);
-      }
-      camera.layers.mask = mask;
-      if (!privateFrame) {
-        this.outputQuad ||= webgpuPort('output-quad')?.(this.sceneTarget.texture) || null;
-        renderer.setRenderTarget(null);
-        this.outputQuad?.render(renderer);
+      // the hull still occludes the cabin. It comes after the world passes.
+      const drawForeground = (into) => {
+        renderer.setRenderTarget(into);
+        renderer.autoClear = false;
+        renderer.clearDepth();
+        for (const layer of this.foregroundLayers) {
+          camera.layers.set(layer);
+          renderer.render(this.scene, camera);
+        }
+        camera.layers.mask = mask;
+      };
+      if (this.post && !privateFrame) {
+        this.post.run(this.scene, target, drawForeground);
+      } else {
+        drawForeground(target);
+        if (!privateFrame) {
+          this.outputQuad ||= webgpuPort('output-quad')?.(this.sceneTarget.texture) || null;
+          renderer.setRenderTarget(null);
+          this.outputQuad?.render(renderer);
+        }
       }
       if (privateFrame) this.frameState.abort('private-prewarm');
       else this.frameState.commit();

@@ -5,6 +5,7 @@ import { texture } from 'three/tsl';
 import { registerWebGPUPort } from '../registry.js';
 import { WgslWorldRenderer } from './wgsl-mesh.js';
 import { portSpaceRadiance } from './space-radiance-wgsl.js';
+import { WebGPUPostChain } from './post-chain.js';
 // WGSL world-material ports owned by Gemini batch 2 register themselves there.
 import './materials/index.js';
 
@@ -21,3 +22,4 @@ registerWebGPUPort('output-quad', (sourceTexture) => {
 });
 
 registerWebGPUPort('space-radiance', portSpaceRadiance);
+registerWebGPUPort('post-chain', (renderer, camera, options) => new WebGPUPostChain(renderer, camera, options));
