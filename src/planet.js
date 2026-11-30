@@ -40,6 +40,7 @@ import {
   advanceWeatherField, createWeatherField, sampleWeatherField,
   weatherFieldFingerprint,
 } from './weather-field.js';
+import { webgpuPort } from './webgpu/registry.js';
 
 const rendererParams = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
 const DEV_WEATHER_FIXTURE = typeof window !== 'undefined' && window.__NMS_DEV_SERVER__ === true
@@ -405,6 +406,7 @@ export class Planet extends TerrainHeightField {
     const detailK = { desert: 0.3, barren: 0.34, lava: 0.3, exotic: 0.26, ice: 0.18 }[type] ?? 0.22;
     const macroK = { lush: 0.5, ocean: 0.45, ice: 0.2, toxic: 0.35 }[type] ?? 0.3;
     this.terrainMaterial = applyTerrainDetail(this.terrainMaterial, this, detailK, macroK);
+    webgpuPort('terrain')?.(this.terrainMaterial, this);
     this.terrainDepthMaterial = terrainDepthMaterial();
     this.lod = new ChunkedLOD(this);
     this.buildEffects(rand);
