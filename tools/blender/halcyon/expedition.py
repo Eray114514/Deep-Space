@@ -191,6 +191,13 @@ for s in [-1,1]:
     group = 'Port' if s<0 else 'Starboard'
     p=section(stations[-1],s)
     lip=[V((s*x,15.59,z)) for x,z in [(0,4.55),(1.88,4.55),(2.30,4.14),(2.34,3.62),(2.34,2.26),(2.19,1.68),(1.65,1.63),(0,1.63)]]
+    # Sloped interior airlock doorstop flange & inflatable rubber gasket sitting immediately forward
+    # of the closed ramp plane (y = 15.14 + (z - 1.62) * 0.145). Overlap of 12 cm around all sides
+    # seals the closed hold hermetically against outer space while staying clear as the ramp swings aft.
+    seal_outer=[V((s*(x + (.03 if x > 0 else 0)), 15.14+(z-1.62)*.145, z + (.03 if z > 4.4 else -.03 if z < 1.7 else 0)))
+                for x,z in [(0,4.55),(1.88,4.55),(2.30,4.14),(2.34,3.62),(2.34,2.26),(2.19,1.68),(1.65,1.63),(0,1.63)]]
+    seal_inner=[V((s*x, 15.14+(z-1.62)*.145, z))
+                for x,z in [(0,4.46),(1.81,4.46),(2.19,4.07),(2.22,3.58),(2.22,2.26),(2.08,1.72),(1.62,1.66),(0,1.66)]]
     for j in range(7):
         # Extrude symmetrically forward (-Y) on both sides so port and starboard frames meet flush at the centreline.
         panel('Aft pressure frame',[p[j],lip[j],lip[j+1],p[j+1]],grey,.21,outward=(0,1,0))
@@ -198,6 +205,7 @@ for s in [-1,1]:
         inward = V((0,15.59,3.10)) - mid
         inward.y = 0
         panel('Recessed jamb',[lip[j],lip[j]-V((0,.62,0)),lip[j+1]-V((0,.62,0)),lip[j+1]],dark,.10,outward=inward)
+        panel('Airlock pressure seal',[seal_outer[j],seal_inner[j],seal_inner[j+1],seal_outer[j+1]],black,.11,.010,outward=(0,1,0))
 
     # Sculpted swept aft stern buttresses flanking the cargo ramp (|x| >= 2.48 so ramp opens freely).
     # Replaces the abrupt flat stern bulkhead with a deeply recessed hangar alcove (~0.95 m deep).
@@ -764,12 +772,14 @@ for sx in (-1, 1):
         box('Dorsal strip bezel', (sx*.34, ly, rz+.042), (.045, .42, .028), dark, .004)
         box('Dorsal strip LED', (sx*.34, ly, rz+.056), (.020, .34, .014), warm if ly<12 else cold, .002)
 # Door and telescopic lower landing. Model both leaves in the closed basis.
+# Conformal 12-point outline follows the exact aft pressure-frame lip with flush rebate overlap.
 group='ramp'
 hinge=V((0,15.15,1.62))
 def leaf_pos(x,h,inset=0):
     return tuple(hinge+V((x,h*.145+inset,h)))
-outline=[(-2.10,0),(2.10,0),(2.29,2.36),(1.88,2.97),(-1.88,2.97),(-2.29,2.36)]
-panel('Pressure leaf',[leaf_pos(x,h) for x,h in outline],navy,.12)
+outline=[(-2.16,0.00),(2.16,0.00),(2.22,0.06),(2.34,0.64),(2.34,2.00),(2.30,2.52),(1.88,2.95),
+         (-1.88,2.95),(-2.30,2.52),(-2.34,2.00),(-2.34,0.64),(-2.22,0.06)]
+panel('Pressure leaf',[leaf_pos(x,h) for x,h in outline],navy,.12,.016)
 for s in [-1,1]:
     bar('Ramp sill',leaf_pos(s*2.03,.08),leaf_pos(s*2.13,2.65),.14,.18,grey)
     for i in range(9):
@@ -905,8 +915,8 @@ for s in (-1,1):
         drum('Aux center pin', (s*4.18, 16.08, vz), vr*.18, .08, bronze, (0,1,0), .004, 12)
     # On the aft jamb, a recessed load lug and ramp hydraulic ram each have a mount.
     for z in (2.55,3.57):
-        box('Aft latch casting',(s*2.42,15.54,z),(.20,.20,.26),dark,.024)
-        box('Recessed keeper',(s*2.42,15.65,z),(.12,.04,.09),bronze,.012)
+        box('Aft latch casting',(s*2.47,15.54,z),(.20,.20,.26),dark,.024)
+        box('Recessed keeper',(s*2.47,15.65,z),(.12,.04,.09),bronze,.012)
     bar('Ramp jack',(s*2.46,14.43,3.63),(s*2.31,15.10,2.29),.18,.19,grey)
     bar('Ram rod',(s*2.31,15.10,2.29),(s*2.19,15.22,1.77),.091,.088,pale)
 

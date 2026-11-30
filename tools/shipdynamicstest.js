@@ -166,6 +166,44 @@ try {
   await shot('05c-locker-open');
   await page.keyboard.press('KeyF');
   await wait(() => NMS._internals.ship.int.lockers.find(l => l.userData.side > 0).userData.openT < .05);
+  // Inspect closed cargo-ramp jamb seal from inside the hold and assert zero open-space slit rays.
+  await stance(-1.25, 13.45, 2.74, 0.04);
+  await shot('05d-ramp-seal');
+  const rampLeaks = await page.evaluate(() => {
+    const T = NMS._THREE, ship = NMS._internals.ship;
+    ship.group.updateWorldMatrix(true, true);
+    const meshes = [];
+    ship.group.traverse(o => { if (o.isMesh && o.visible && o.name !== 'canopy-coat') meshes.push(o); });
+    const ray = new T.Raycaster();
+    ray.layers.enableAll();
+    const leaks = [];
+    // Sweep from multiple eye positions inside the aft hold across the entire closed ramp
+    // perimeter (sides, corners, lintel, sill) AND the jamb-to-liner corner pockets.
+    const origins = [
+      new T.Vector3(0, 1.4, 13.0),
+      new T.Vector3(-1.25, 1.7, 13.45),
+      new T.Vector3(1.25, 1.7, 13.45),
+    ].map(v => v.applyMatrix4(ship.group.matrixWorld));
+    const targets = [];
+    for (const sx of [-1, 1]) {
+      for (const [tx, ty] of [
+        [2.30, 0.15], [2.32, 0.55], [2.33, 1.00], [2.33, 1.55], [2.33, 2.00],
+        [2.28, 2.42], [2.10, 2.66], [1.88, 2.86], [0.95, 2.88], [0.0, 2.88],
+        [2.48, 2.45], [2.62, 2.62], [2.52, 1.85], [2.42, 0.35],
+      ]) targets.push([sx * tx, ty]);
+    }
+    for (const origin of origins) {
+      for (const [tx, ty] of targets) {
+        const target = new T.Vector3(tx, ty, 15.65).applyMatrix4(ship.group.matrixWorld);
+        const dir = target.sub(origin).normalize();
+        ray.set(origin, dir);
+        const hits = ray.intersectObjects(meshes, false);
+        if (!hits.length || hits[0].distance > 4.8) leaks.push([tx, ty]);
+      }
+    }
+    return leaks;
+  });
+  assert.equal(rampLeaks.length, 0, `closed cargo ramp perimeter must be hermetically sealed (leaks: ${JSON.stringify(rampLeaks)})`);
   await stance(-1.50,-1.29,1.43,0);
   await page.keyboard.press('KeyF');
   await wait(() => NMS._internals.ship.bunkLampsOn);
