@@ -9,3 +9,6 @@ import { portStarPhotosphere, portStarProminences, portStarCorona } from './star
 registerWebGPUPort('star-photosphere', portStarPhotosphere);
 registerWebGPUPort('star-prominences', portStarProminences);
 registerWebGPUPort('star-corona', portStarCorona);
+import { portStarflowStar, portStarflowBackdrop } from './starflow-wgsl.js';
+registerWebGPUPort('starflow-star', portStarflowStar);
+registerWebGPUPort('starflow-backdrop', portStarflowBackdrop);

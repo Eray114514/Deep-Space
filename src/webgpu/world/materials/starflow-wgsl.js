@@ -1,0 +1,246 @@
+// Line-for-line WGSL translations of the two starflow ShaderMaterials in
+// src/starflow.js (catalogue stars and galactic backdrop: instanced capsule
+// quads, one instance per star). Source: the programs WebGL compiled
+// (test-results/webgpu-world/programs/starflow-{44,45}.active.*). The
+// programs contain no logarithmic-depth code.
+//
+// Translation notes: the GLSL varyings and gl_Position are module-scope
+// `var<private>` with the GLSL names, so starflowVertex() and the fragment
+// helpers keep their bodies; `vs` packs them into VOut, `fs` unpacks VOut
+// into them. GLSL's `?:` on vec2 becomes select() (both operands are
+// finite). Parameters GLSL reassigns become `<name>_in` copied into a `var`.
+
+const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
+
+// The shared starflowUniforms (src/starflow.js) first, then each material's own.
+const SHARED_LAYOUT = [
+  ['uFlowAxis', 'vec3f'],
+  ['uStreak', 'f32'],
+  ['uAberr', 'f32'],
+  ['uDoppler', 'f32'],
+  ['uSky', 'f32'],
+  ['uViewport', 'vec2f'],
+  ['uDim', 'f32'],
+];
+const STAR_LAYOUT = [...SHARED_LAYOUT, ['uPixelRatio', 'f32'], ['uProj', 'f32']];
+const BACKDROP_LAYOUT = SHARED_LAYOUT;
+
+const VARYINGS = /* wgsl */`
+struct VOut {
+  @builtin(position) position: vec4f,
+  @location(0) vSeg: vec2f,
+  @location(1) vLen: f32,
+  @location(2) vHalf: f32,
+  @location(3) vEnergy: f32,
+  @location(4) vShift: f32,
+  @location(5) vColor: vec3f,
+  @location(6) vExtra: f32,
+}
+
+var<private> gl_Position: vec4f;
+var<private> vSeg: vec2f;      // x: pixels along from the tail (caps included), y: across
+var<private> vLen: f32;        // capsule core length in pixels
+var<private> vHalf: f32;       // capsule radius in pixels
+var<private> vEnergy: f32;     // brightness compensation for streaked light
+var<private> vShift: f32;      // -1 red .. +1 blue
+`;
+
+const STARFLOW_VERTEX_CORE = /* wgsl */`
+fn starHash(p_in: vec3f) -> f32 {
+  var p = p_in;
+  p = fract(p * vec3f(.1031, .1030, .0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+// Relativistic aberration of a unit view direction for speed b along the axis.
+fn aberrate(d: vec3f, b: f32) -> vec3f {
+  let c = dot(d, U.uFlowAxis);
+  let perp = d - c * U.uFlowAxis;
+  let pl = length(perp);
+  if (pl < 1e-6) { return d; }
+  let c2 = clamp((c + b) / (1.0 + b * c), -1.0, 1.0);
+  return U.uFlowAxis * c2 + perp / pl * sqrt(max(0.0, 1.0 - c2 * c2));
+}
+
+fn starflowVertex(position: vec3f, starView: vec3f, starSize: f32, seed: vec3f) {
+  let dist = length(starView);
+  let d = starView / max(dist, 1e-6);
+  let rnd = starHash(seed);
+  let beta = clamp(U.uAberr, -0.6, 0.94);
+  let tailBeta = clamp(beta + U.uStreak * mix(0.30, 0.95, rnd) * 0.9, -0.6, 0.985);
+  let head = aberrate(d, beta);
+  let tail = aberrate(d, tailBeta);
+  let range = dist;
+  let headClip = frame.projectionMatrix * vec4f(head * range, 1.0);
+  var tailClip = frame.projectionMatrix * vec4f(tail * range, 1.0);
+  vShift = dot(d, U.uFlowAxis) * U.uDoppler;
+  if (headClip.w <= 1e-4) {
+    gl_Position = vec4f(2.0, 2.0, 2.0, 1.0);
+    vSeg = vec2f(0.0); vLen = 0.0; vHalf = 1.0; vEnergy = 0.0;
+    return;
+  }
+  if (tailClip.w <= 1e-4) { tailClip = headClip; }
+  let halfVp = 0.5 * U.uViewport;
+  let hp = headClip.xy / headClip.w * halfVp;
+  var tp = tailClip.xy / tailClip.w * halfVp;
+  let axis = hp - tp;
+  var len = length(axis);
+  // Cap absurd lengths from stars sweeping across the frame edge.
+  len = min(len, max(U.uViewport.x, U.uViewport.y) * 0.75);
+  let u = select(vec2f(1.0, 0.0), axis / max(length(axis), 1e-3), len > 1e-3);
+  tp = hp - u * len;
+  let n = vec2f(-u.y, u.x);
+  let h = max(starSize * 0.5, 0.5);
+  let along = position.x * (len + 2.0 * h) - h;
+  let pixel = tp + u * along + n * position.y * h;
+  gl_Position = vec4f(pixel / halfVp * headClip.w, headClip.z, headClip.w);
+  vSeg = vec2f(along, position.y * h);
+  vLen = len;
+  vHalf = h;
+  // A streak spreads the same light over a longer path; keep it readable
+  // without letting long trails turn into flat bars.
+  vEnergy = inverseSqrt(1.0 + len / (4.0 * h)) * (1.0 + 0.8 * U.uStreak);
+}
+
+fn packVaryings(vColor: vec3f, vExtra: f32) -> VOut {
+  var out: VOut;
+  out.position = gl_Position;
+  out.vSeg = vSeg; out.vLen = vLen; out.vHalf = vHalf; out.vEnergy = vEnergy; out.vShift = vShift;
+  out.vColor = vColor;
+  out.vExtra = vExtra;
+  return out;
+}
+`;
+
+const STARFLOW_FRAGMENT_CORE = /* wgsl */`
+fn unpackVaryings(in: VOut) {
+  vSeg = in.vSeg; vLen = in.vLen; vHalf = in.vHalf; vEnergy = in.vEnergy; vShift = in.vShift;
+}
+
+// 0 at the tail, 1 at the head (the star's current position). At rest the
+// capsule is a disc and every pixel counts as head.
+fn starflowAlong() -> f32 {
+  return select(1.0, clamp(vSeg.x / vLen, 0.0, 1.0), vLen > 1.0);
+}
+
+// Same profile as the former round point sprite, swept along the segment.
+// A streak is an exposure of a moving point: widest and brightest at the
+// head, thinning toward the tail, so it never reads as a drawn line.
+fn starflowRadius() -> f32 {
+  let dx = max(0.0, max(-vSeg.x, vSeg.x - vLen));
+  let width = vHalf * mix(0.45, 1.0, starflowAlong());
+  return length(vec2f(dx, vSeg.y)) / width;
+}
+
+fn starflowTrail() -> f32 {
+  let a = starflowAlong();
+  return mix(0.06, 1.0, a * a * (3.0 - 2.0 * a));
+}
+
+fn starflowShift(color: vec3f) -> vec3f {
+  let blue = color * vec3f(0.72, 0.92, 1.38) + vec3f(0.02, 0.05, 0.12);
+  let red = color * vec3f(1.25, 0.78, 0.55);
+  let shifted = select(mix(color, red, clamp(-vShift, 0.0, 1.0)), mix(color, blue, clamp(vShift, 0.0, 1.0)), vShift >= 0.0);
+  // the older end of the exposure runs slightly warmer
+  return mix(shifted * vec3f(1.12, 0.92, 0.78), shifted, starflowAlong());
+}
+`;
+
+// Catalogue stars (makeStarflowStarMaterial). vExtra carries vBright.
+export const starflowStarWGSL = /* wgsl */`
+${struct('StarflowStarUniforms', STAR_LAYOUT)}
+@group(2) @binding(0) var<uniform> U: StarflowStarUniforms;
+${VARYINGS}
+${STARFLOW_VERTEX_CORE}
+${STARFLOW_FRAGMENT_CORE}
+
+@vertex fn vs(@location(0) position: vec3f, @location(1) aStar: vec3f, @location(2) aColor: vec3f, @location(3) aSize: f32) -> VOut {
+  let vColor = aColor;
+  let mv = object.modelViewMatrix * vec4f(aStar, 1.0);
+  let dist = length(mv.xyz);
+  let discPx = 1.2e7 * aSize * U.uProj / max(dist, 1.0);
+  let size = clamp(max(1.8 + aSize * 0.55, discPx), 1.8, 28.0) * U.uPixelRatio;
+  let vBright = clamp(2.2e10 / max(dist, 1.0), 0.42, 1.0)
+    * (1.0 - smoothstep(7.5e10, 9.2e10, dist));
+  starflowVertex(position, mv.xyz, size, aStar * 1e-9);
+  return packVaryings(vColor, vBright);
+}
+
+@fragment fn fs(in: VOut) -> @location(0) vec4f {
+  unpackVaryings(in);
+  let vColor = in.vColor;
+  let vBright = in.vExtra;
+  let r = starflowRadius();
+  if (r >= 1.0) { discard; }
+  let a = smoothstep(1.0, 0.15, r);
+  let c = starflowShift(vColor) * (1.0 + 0.5 * (1.0 - r));
+  return vec4f(c, 1.0) * a * starflowTrail() * vBright * vEnergy * (1.0 - U.uDim * 0.97) * U.uSky;
+}
+`;
+
+// Galactic backdrop (makeStarflowBackdropMaterial). vExtra carries vAlpha.
+export const starflowBackdropWGSL = /* wgsl */`
+${struct('StarflowBackdropUniforms', BACKDROP_LAYOUT)}
+@group(2) @binding(0) var<uniform> U: StarflowBackdropUniforms;
+${VARYINGS}
+${STARFLOW_VERTEX_CORE}
+${STARFLOW_FRAGMENT_CORE}
+
+@vertex fn vs(@location(0) position: vec3f, @location(1) aStar: vec3f, @location(2) aColor: vec3f, @location(3) aSize: f32, @location(4) aAlpha: f32) -> VOut {
+  let vColor = aColor;
+  let vAlpha = aAlpha;
+  let mv = object.modelViewMatrix * vec4f(aStar, 1.0);
+  starflowVertex(position, mv.xyz, aSize, aStar * 3.7e-8);
+  return packVaryings(vColor, vAlpha);
+}
+
+@fragment fn fs(in: VOut) -> @location(0) vec4f {
+  unpackVaryings(in);
+  let vColor = in.vColor;
+  let vAlpha = in.vExtra;
+  let r = starflowRadius();
+  if (r >= 1.0) { discard; }
+  let a = smoothstep(1.0, 0.1, r);
+  return vec4f(starflowShift(vColor) * 0.78,
+    a * starflowTrail() * vAlpha * pow(vEnergy, 1.8) * (1.0 - U.uDim * 0.985) * U.uSky);
+}
+`;
+
+// three's AdditiveBlending without premultiplied alpha (WebGLState):
+// blendFuncSeparate(SRC_ALPHA, ONE, ONE, ONE).
+const ADDITIVE = {
+  color: { srcFactor: 'src-alpha', dstFactor: 'one', operation: 'add' },
+  alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+};
+
+// transparent, depthWrite false, depthTest true, FrontSide, additive.
+const STATE = { depthTest: true, depthWrite: false, cullMode: 'back', blend: ADDITIVE };
+
+/** Catalogue-star starflow material (galaxy.js nearStarsMesh). Idempotent. */
+export function portStarflowStar(material) {
+  if (material.userData.wgslWorld) return;
+  material.userData.wgslWorld = {
+    code: starflowStarWGSL,
+    layout: STAR_LAYOUT,
+    uniforms: material.uniforms,
+    attributes: [['position'], ['aStar'], ['aColor'], ['aSize']],
+    phase: 'transparent',
+    state: STATE,
+    castShadow: false,
+  };
+}
+
+/** Galactic-backdrop starflow material (galaxy.js backdropMesh). Idempotent. */
+export function portStarflowBackdrop(material) {
+  if (material.userData.wgslWorld) return;
+  material.userData.wgslWorld = {
+    code: starflowBackdropWGSL,
+    layout: BACKDROP_LAYOUT,
+    uniforms: material.uniforms,
+    attributes: [['position'], ['aStar'], ['aColor'], ['aSize'], ['aAlpha']],
+    phase: 'transparent',
+    state: STATE,
+    castShadow: false,
+  };
+}

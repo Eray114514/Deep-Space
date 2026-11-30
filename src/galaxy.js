@@ -18,6 +18,7 @@ import { applySystemBodyTuning } from './world-config.js';
 import { adaptedStellarRgb, buildStellarLightField, referenceStellarTemperature } from './stellar-radiometry.js';
 import { SpaceRadiance } from './space-radiance.js';
 import { buildStarflowGeometry, makeStarflowBackdropMaterial, makeStarflowStarMaterial } from './starflow.js';
+import { webgpuPort } from './webgpu/registry.js';
 
 export { CELL } from './galaxy-layout.js';
 
@@ -224,6 +225,7 @@ export class Universe {
       aAlpha: { array: alphas, itemSize: 1 },
     });
     this.backdropMaterial = makeStarflowBackdropMaterial();
+    webgpuPort('starflow-backdrop')?.(this.backdropMaterial);
     this.backdropMesh = new THREE.Mesh(geometry, this.backdropMaterial);
     this.backdropMesh.frustumCulled = false;
     this.backdropMesh.renderOrder = -10;
@@ -357,6 +359,7 @@ export class Universe {
       aSize: { array: siz, itemSize: 1 },
     });
     if (!this.starMaterial) this.starMaterial = makeStarflowStarMaterial();
+    webgpuPort('starflow-star')?.(this.starMaterial);
     this.nearStarsMesh = new THREE.Mesh(geo, this.starMaterial);
     this.nearStarsMesh.frustumCulled = false;
     this.nearStarsMesh.renderOrder = -8;
