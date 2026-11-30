@@ -85,6 +85,7 @@ async function renderWebGPU() {
   await renderer.init();
   const { scene, camera } = buildScene();
   scene.traverse((o) => { if (o.isMesh) portStandardMaterial(o.material); });
+  exerciseVertexInputs(scene);
   const target = new RenderTarget(W, H, { type: FloatType, depthTexture: new DepthTexture(W, H, FloatType) });
   renderer.setRenderTarget(target);
   renderer.setClearColor(0x000000, 0);
@@ -94,6 +95,40 @@ async function renderWebGPU() {
   world.draw(scene, camera, target, 'opaque');
   const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, W, H);
   return { pixels: new Float32Array(pixels.buffer, pixels.byteOffset, W * H * 4), stats: world.stats };
+}
+
+// Renderer vertex-input paths that must not change the picture: the box
+// gets interleaved position/normal plus a declared attribute it lacks (read
+// as WebGL's default 0,0,0,1, which the shader turns into a zero offset);
+// the dielectric sphere casts through a separate shadow vertex entry.
+function exerciseVertexInputs(scene) {
+  const meshes = [];
+  scene.traverse((o) => { if (o.isMesh) meshes.push(o); });
+  const box = meshes.find((m) => m.geometry.type === 'BoxGeometry');
+  const sphere = meshes.find((m) => m.geometry.type === 'SphereGeometry');
+  const geometry = box.geometry;
+  const position = geometry.getAttribute('position'), normal = geometry.getAttribute('normal');
+  const packed = new Float32Array(position.count * 6);
+  for (let i = 0; i < position.count; i++) {
+    packed.set([position.getX(i), position.getY(i), position.getZ(i), normal.getX(i), normal.getY(i), normal.getZ(i)], i * 6);
+  }
+  const interleaved = new THREE.InterleavedBuffer(packed, 6);
+  geometry.setAttribute('position', new THREE.InterleavedBufferAttribute(interleaved, 3, 0));
+  geometry.setAttribute('normal', new THREE.InterleavedBufferAttribute(interleaved, 3, 3));
+  const boxDesc = box.material.userData.wgslWorld;
+  boxDesc.attributes = [...boxDesc.attributes, ['aMissing']];
+  boxDesc.code = boxDesc.code
+    .replace('@vertex fn vs(@location(0) position: vec3f, @location(1) normal: vec3f) -> VOut {',
+      '@vertex fn vs(@location(0) position: vec3f, @location(1) normal: vec3f, @location(2) aMissing: vec4f) -> VOut {')
+    .replace('out.position = frame.projectionMatrix * mvPosition;',
+      'out.position = frame.projectionMatrix * (mvPosition + vec4f(aMissing.xyz, aMissing.w - 1.0));');
+  const sphereDesc = sphere.material.userData.wgslWorld;
+  sphereDesc.code += `
+@vertex fn vs_shadow(@location(0) position: vec3f) -> @builtin(position) vec4f {
+  return frame.projectionMatrix * object.modelViewMatrix * vec4f(position, 1.0);
+}
+`;
+  sphereDesc.shadowVertex = 'vs_shadow';
 }
 
 // WebGL rows run bottom-up, WebGPU rows top-down: compare WebGL row H-1-y.
