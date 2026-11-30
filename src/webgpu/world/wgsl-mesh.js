@@ -52,7 +52,8 @@
 //               first pipeline is built: the moment WebGL would compile and run
 //               onBeforeCompile. Ports of patched materials create their
 //               uniforms here (see runOnBeforeCompile in ./patch-uniforms.js).
-//   version     bump to rebuild the pipeline after changing code/state
+//   version     bump to rebuild the shader module after changing code (state
+//               changes need no bump: its fields are in the pipeline key)
 //
 // Per draw, the renderer calls object.onBeforeRender and
 // material.onBeforeRender exactly like three does (object.onBeforeShadow
@@ -350,11 +351,14 @@ export class WgslWorldRenderer {
   }
 
   pipeline(material, state, kind, colorFormat, depthFormat, instanced, layout) {
-    const key = `${kind}|${colorFormat}|${depthFormat}|${instanced ? 1 : 0}|${layout.key}`;
+    const desc = material.userData.wgslWorld;
+    // state may be a getter (e.g. a shell flipping sides as the camera crosses
+    // it): its fixed-function fields are part of the pipeline key.
+    const st = desc.state || {};
+    const fixed = [st.cullMode, st.depthTest, st.depthWrite, st.topology, typeof st.blend === 'object' ? JSON.stringify(st.blend) : st.blend].join(',');
+    const key = `${kind}|${colorFormat}|${depthFormat}|${instanced ? 1 : 0}|${layout.key}|${fixed}`;
     let pipeline = state.pipelines.get(key);
     if (pipeline) return pipeline;
-    const desc = material.userData.wgslWorld;
-    const st = desc.state || {};
     const buffers = layout.buffers.slice();
     if (instanced) {
       buffers.push({

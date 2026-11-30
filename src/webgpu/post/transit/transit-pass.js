@@ -46,7 +46,8 @@ export class TransitPassWebGPU {
       readBuffer = arg0;
       writeBuffer = arg1;
     }
-    if (readBuffer && readBuffer.isRenderTarget) {
+    // A RenderTarget, or the post chain's { texture, depthTexture } view of one.
+    if (readBuffer && (readBuffer.isRenderTarget || (readBuffer.texture && !readBuffer.isTexture))) {
       this.uniforms.tDiffuse.value = readBuffer.texture;
     } else if (readBuffer !== undefined && readBuffer !== null) {
       this.uniforms.tDiffuse.value = readBuffer;
