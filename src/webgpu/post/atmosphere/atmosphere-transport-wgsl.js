@@ -1,0 +1,328 @@
+// Line-for-line WGSL translation of src/atmosphere-transport-glsl.js and
+// src/atmosphere-quadrature.js. Preserves all function names, constants,
+// evaluation order, and comments.
+import { ATMOSPHERE_VIEW_STEPS } from '../../../atmosphere-quadrature.js';
+import { stellarOcclusionUniformLayout, stellarOcclusionWGSL } from '../common/stellar-occlusion-wgsl.js';
+
+export const atmosphereTransportUniformLayout = [
+  ...stellarOcclusionUniformLayout,
+  ['uMultipleEnabled', 'f32'],
+  ['uEnabled', 'f32'],
+  ['uCameraFar', 'f32'],
+  ['uViewSteps', 'f32'],
+  ['uCameraLocal', 'vec3f'],
+  ['uGroundR', 'f32'],
+  ['uInvProjection', 'mat4x4f'],
+  ['uCameraWorld', 'mat4x4f'],
+  ['uWorldToLocal', 'mat4x4f'],
+  ['uTopR', 'f32'],
+  ['uTopAltitude', 'f32'],
+  ['uRayleighScaleHeight', 'f32'],
+  ['uMieScaleHeight', 'f32'],
+  ['uOzoneCenter', 'f32'],
+  ['uOzoneHalfWidth', 'f32'],
+  ['uMieAsymmetry', 'f32'],
+  ['uDensityScale', 'f32'],
+  ['uBetaRayleigh', 'vec3f'],
+  ['uSunEnergy0', 'f32'],
+  ['uBetaMieScatter', 'vec3f'],
+  ['uSunEnergy1', 'f32'],
+  ['uBetaMieExtinction', 'vec3f'],
+  ['uEclipseEnabled', 'f32'],
+  ['uBetaOzone', 'vec3f'],
+  ['uEclipseRadius', 'f32'],
+  ['uGroundAlbedo', 'vec3f'],
+  ['uEclipseStarAngle', 'f32'],
+  ['uSunDirection0', 'vec3f'],
+  ['uRadianceScale', 'f32'],
+  ['uSunColor0', 'vec3f'],
+  ['uMoonEnergy', 'f32'],
+  ['uSunDirection1', 'vec3f'],
+  ['uNightSkyEnergy', 'f32'],
+  ['uSunColor1', 'vec3f'],
+  ['uSunShadowPreTransmitted', 'f32'],
+  ['uEclipseCenter', 'vec3f'],
+  ['uMoonDirection', 'vec3f'],
+  ['uMoonColor', 'vec3f'],
+];
+
+export const atmosphereQuadratureWGSL = /* wgsl */`
+fn atmosphereSampleBoundary(t0: f32, t1: f32, closest: f32, fraction: f32) -> f32 {
+  let center = clamp(closest, t0, t1);
+  let left = sqrt(max(center - t0, 0.0));
+  let right = sqrt(max(t1 - center, 0.0));
+  let q = mix(-left, right, fraction);
+  return center + q * abs(q);
+}
+`;
+
+export function makeAtmosphereTransportWGSL({
+  viewSteps = ATMOSPHERE_VIEW_STEPS,
+  opticalDepthTex = 'tOpticalDepth',
+  opticalDepthSampler = 'sOpticalDepth',
+  multipleScatteringTex = 'tMultipleScattering',
+  multipleScatteringSampler = 'sMultipleScattering',
+} = {}) {
+  return /* wgsl */`
+${stellarOcclusionWGSL}
+const PI: f32 = 3.141592653589793;
+const VIEW_STEPS: i32 = ${viewSteps};
+${atmosphereQuadratureWGSL}
+
+fn sphereHits(origin: vec3f, radius: f32, direction: vec3f) -> vec2f {
+  let b = dot(origin, direction);
+  let discriminant = b * b - dot(origin, origin) + radius * radius;
+  if (discriminant < 0.0) { return vec2f(-1.0); }
+  let root = sqrt(discriminant);
+  return vec2f(-b - root, -b + root);
+}
+
+fn ozoneDensity(altitude: f32) -> f32 {
+  return max(0.0, 1.0 - abs(altitude - U.uOzoneCenter) / U.uOzoneHalfWidth);
+}
+
+fn sunlightOpticalDepth(altitude: f32, radialCosine: f32) -> vec4f {
+  // Quadratic altitude and signed-quadratic cosine grids resolve
+  // the aerosol layer and solar horizon without enlarging the LUT.
+  let uv = vec2f(sign(radialCosine) * sqrt(abs(radialCosine)) * 0.5 + 0.5,
+    sqrt(max(altitude / U.uTopAltitude, 0.0)));
+  let size = vec2f(256.0, 96.0);
+  let sampleUv = (clamp(uv, vec2f(0.0), vec2f(1.0)) * (size - 1.0) + 0.5) / size;
+  return textureSampleLevel(${opticalDepthTex}, ${opticalDepthSampler}, sampleUv, 0.0);
+}
+
+fn multipleRadiance(altitude: f32, mu: f32) -> vec3f {
+  if (U.uMultipleEnabled < 0.5) { return vec3f(0.0); }
+  let uv = vec2f(mu * 0.5 + 0.5, sqrt(clamp(altitude / U.uTopAltitude, 0.0, 1.0)));
+  return textureSampleLevel(${multipleScatteringTex}, ${multipleScatteringSampler}, (uv * 31.0 + 0.5) / 32.0, 0.0).rgb;
+}
+
+fn eclipseVisibility(samplePosition: vec3f, sunDirection: vec3f) -> f32 {
+  if (U.uLocalOccluderCount > 0) { return localStellarVisibility(samplePosition, sunDirection); }
+  if (U.uEclipseEnabled < 0.5) { return 1.0; }
+  let toOccluder = U.uEclipseCenter - samplePosition;
+  let distanceToOccluder = length(toOccluder);
+  if (distanceToOccluder <= U.uEclipseRadius) { return 0.0; }
+  let angularRadius = asin(clamp(U.uEclipseRadius / distanceToOccluder, 0.0, 0.9999));
+  let separation = acos(clamp(dot(normalize(toOccluder), sunDirection), -1.0, 1.0));
+  let penumbra = max(U.uEclipseStarAngle, 0.00002);
+  return smoothstep(max(angularRadius - penumbra, 0.0),
+    angularRadius + penumbra, separation);
+}
+
+fn solarHorizonClearance(position: vec3f, sunDirection: vec3f) -> f32 {
+  let radius = max(length(position), U.uGroundR);
+  let horizonMu = -sqrt(max(0.0, 1.0 - (U.uGroundR / radius) * (U.uGroundR / radius)));
+  return dot(position / radius, sunDirection) - horizonMu;
+}
+
+fn starScatterWithPhase(
+  position: vec3f, viewDirection: vec3f, segmentLength: f32,
+  radius: f32, altitude: f32, radial: vec3f,
+  rayleighDensity: f32, mieDensity: f32, sunDirection: vec3f,
+  rayleighPhase: f32, miePhase: f32, sunRadiance: vec3f
+) -> vec3f {
+  let sunMu = dot(radial, sunDirection);
+  let clampedR = max(radius, U.uGroundR);
+  let ratio = U.uGroundR / clampedR;
+  let horizonMu = -sqrt(max(0.0, 1.0 - ratio * ratio));
+  let clearance = sunMu - horizonMu;
+  let band = (segmentLength / clampedR) * 2.0 + 0.025;
+  var visibility: f32;
+  if (clearance >= band) {
+    visibility = 1.0;
+  } else if (clearance <= -band) {
+    visibility = 0.0;
+  } else {
+    let halfSegment = viewDirection * (segmentLength * 0.5);
+    let edge0 = solarHorizonClearance(position - halfSegment, sunDirection);
+    let edge1 = solarHorizonClearance(position + halfSegment, sunDirection);
+    visibility = clamp(0.5 + clearance / max(abs(edge1 - edge0), 1e-6), 0.0, 1.0);
+  }
+
+  var direct = vec3f(0.0);
+  if (visibility > 0.0) {
+    let eclipse = select(1.0, eclipseVisibility(position, sunDirection),
+      U.uLocalOccluderCount > 0 || U.uEclipseEnabled >= 0.5);
+    if (eclipse > 0.0) {
+      let lightDepth = sunlightOpticalDepth(altitude, sunMu);
+      let sunDepth = vec3f(
+        lightDepth.r * U.uRayleighScaleHeight,
+        lightDepth.g * U.uMieScaleHeight,
+        lightDepth.b * U.uOzoneHalfWidth
+      ) * U.uDensityScale;
+      let opticalDepth = U.uBetaRayleigh * sunDepth.x
+        + U.uBetaMieExtinction * sunDepth.y
+        + U.uBetaOzone * sunDepth.z;
+      let transmission = exp(-min(opticalDepth, vec3f(50.0)));
+      let coefficient = U.uBetaRayleigh * rayleighDensity * rayleighPhase
+        + U.uBetaMieScatter * mieDensity * miePhase;
+      direct = coefficient * transmission * (visibility * eclipse);
+    }
+  }
+  var indirect = vec3f(0.0);
+  if (U.uMultipleEnabled >= 0.5) {
+    indirect = (U.uBetaRayleigh * rayleighDensity + U.uBetaMieScatter * mieDensity)
+      * multipleRadiance(altitude, sunMu);
+  }
+  return (direct + indirect) * sunRadiance;
+}
+
+fn starScatter(
+  position: vec3f, viewDirection: vec3f, segmentLength: f32,
+  rayleighDensity: f32, mieDensity: f32, sunDirection: vec3f,
+  sunColor: vec3f, sunEnergy: f32
+) -> vec3f {
+  if (sunEnergy <= 0.00001) { return vec3f(0.0); }
+  let radius = length(position);
+  let altitude = clamp(radius - U.uGroundR, 0.0, U.uTopAltitude);
+  let radial = position / max(radius, 1.0);
+  let mu = dot(viewDirection, sunDirection);
+  let rayleighPhase = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
+  let g = clamp(U.uMieAsymmetry, -0.95, 0.95);
+  let miePhase = (1.0 - g * g) / (4.0 * PI
+    * pow(max(0.025, 1.0 + g * g - 2.0 * g * mu), 1.5));
+  return starScatterWithPhase(position, viewDirection, segmentLength,
+    radius, altitude, radial, rayleighDensity, mieDensity,
+    sunDirection, rayleighPhase, miePhase, sunColor * sunEnergy);
+}
+
+// Homogeneous-cell exact transfer, including the zero-extinction limit.
+// Radiance is unexposed; extinction is inverse metres.
+fn mediumIntegral(extinction: vec3f, distance: f32) -> vec3f {
+  let tau = extinction * distance;
+  let small = vec3f(distance) * (vec3f(1.0) - tau * 0.5 + tau * tau / 6.0);
+  let exact = (vec3f(1.0) - exp(-tau)) / max(extinction, vec3f(1e-30));
+  return select(exact, small, abs(tau) < vec3f(0.001));
+}
+
+fn mediumStep(L: ptr<function, vec3f>, T: ptr<function, vec3f>, extinction: vec3f, source: vec3f, distance: f32) {
+  *L += *T * source * mediumIntegral(extinction, distance);
+  *T *= exp(-extinction * distance);
+}
+
+var<private> gAirPhasesReady: bool = false;
+var<private> gAirHasSun0: bool = false;
+var<private> gAirHasSun1: bool = false;
+var<private> gAirHasNight: bool = false;
+var<private> gAirSunDir0: vec3f = vec3f(0.0, 1.0, 0.0);
+var<private> gAirSunDir1: vec3f = vec3f(0.0, 1.0, 0.0);
+var<private> gAirMoonDir: vec3f = vec3f(0.0, 1.0, 0.0);
+var<private> gAirRayleighPhase0: f32 = 0.0;
+var<private> gAirMiePhase0: f32 = 0.0;
+var<private> gAirRayleighPhase1: f32 = 0.0;
+var<private> gAirMiePhase1: f32 = 0.0;
+var<private> gAirMoonPhaseR: f32 = 0.0;
+var<private> gAirMoonPhaseM: f32 = 0.0;
+var<private> gAirSunRad0: vec3f = vec3f(0.0);
+var<private> gAirSunRad1: vec3f = vec3f(0.0);
+
+fn airSample(position: vec3f, direction: vec3f, distance: f32, extinction: ptr<function, vec3f>, source: ptr<function, vec3f>) {
+  *extinction = vec3f(0.0);
+  *source = vec3f(0.0);
+  let radius = length(position);
+  let altitude = radius - U.uGroundR;
+  if (U.uEnabled < 0.5 || altitude < 0.0 || altitude > U.uTopAltitude) { return; }
+  let rayleighDensity = exp(-altitude / U.uRayleighScaleHeight) * U.uDensityScale;
+  let mieDensity = exp(-altitude / U.uMieScaleHeight) * U.uDensityScale;
+  *extinction = U.uBetaRayleigh * rayleighDensity + U.uBetaMieExtinction * mieDensity
+    + U.uBetaOzone * ozoneDensity(altitude) * U.uDensityScale;
+  if (gAirPhasesReady) {
+    let radial = position / max(radius, 1.0);
+    if (gAirHasSun0) {
+      *source += starScatterWithPhase(position, direction, distance, radius, altitude, radial,
+        rayleighDensity, mieDensity, gAirSunDir0, gAirRayleighPhase0, gAirMiePhase0, gAirSunRad0);
+    }
+    if (gAirHasSun1) {
+      *source += starScatterWithPhase(position, direction, distance, radius, altitude, radial,
+        rayleighDensity, mieDensity, gAirSunDir1, gAirRayleighPhase1, gAirMiePhase1, gAirSunRad1);
+    }
+    if (gAirHasNight) {
+      let sunMuN = dot(radial, gAirSunDir0);
+      let nightMask = 1.0 - smoothstep(-0.16, 0.05, sunMuN);
+      if (nightMask > 0.001) {
+        // Moonlit Rayleigh + Mie atmospheric scatter (creates readable midnight sapphire
+        // sky dome, silver-blue moon halo, and misty aerial depth over nocturnal ridges)
+        let moonMu = dot(radial, gAirMoonDir);
+        let moonVis = smoothstep(-0.08, 0.14, moonMu);
+        let moonScatter = (U.uBetaRayleigh * rayleighDensity * gAirMoonPhaseR
+          + U.uBetaMieScatter * mieDensity * gAirMoonPhaseM * 0.85)
+          * U.uMoonColor * (U.uMoonEnergy * (0.28 + 0.72 * moonVis));
+        // Ambient starlight Rayleigh glow (very subtle midnight indigo horizon)
+        let starGlow = (U.uBetaRayleigh * rayleighDensity * 0.095 + U.uBetaMieScatter * mieDensity * 0.045)
+          * vec3f(0.32, 0.52, 0.96) * U.uNightSkyEnergy;
+        // Delicate upper-atmosphere oxygen/OH airglow band (visible as a gossamer rim from orbit)
+        let airglowH = U.uRayleighScaleHeight * 3.8;
+        let airglowW = max(U.uRayleighScaleHeight * 1.15, 250.0);
+        let airglowNorm = (altitude - airglowH) / airglowW;
+        let airglowBand = exp(-(airglowNorm * airglowNorm));
+        let airglow = vec3f(0.05, 0.16, 0.19) * airglowBand * (1.8e-7 * U.uNightSkyEnergy * min(U.uDensityScale, 1.2));
+        *source += (moonScatter + starGlow + airglow) * nightMask;
+      }
+    }
+    return;
+  }
+  *source = starScatter(position, direction, distance, rayleighDensity, mieDensity,
+    normalize(U.uSunDirection0), U.uSunColor0, U.uSunEnergy0);
+  *source += starScatter(position, direction, distance, rayleighDensity, mieDensity,
+    normalize(U.uSunDirection1), U.uSunColor1, U.uSunEnergy1);
+  *source *= U.uRadianceScale;
+}
+
+fn airIntegrateSteps(origin: vec3f, direction: vec3f, t0: f32, t1: f32, steps: i32, L: ptr<function, vec3f>, T: ptr<function, vec3f>) {
+  *L = vec3f(0.0);
+  *T = vec3f(1.0);
+  if (U.uEnabled < 0.5 || t1 <= t0 || steps <= 0) { return; }
+  gAirHasSun0 = U.uSunEnergy0 > 0.00001;
+  gAirHasSun1 = U.uSunEnergy1 > 0.00001;
+  gAirHasNight = (U.uMoonEnergy > 0.0001 || U.uNightSkyEnergy > 0.0001);
+  gAirSunDir0 = select(vec3f(0.0, 1.0, 0.0), normalize(U.uSunDirection0), gAirHasSun0);
+  gAirSunDir1 = select(vec3f(0.0, 1.0, 0.0), normalize(U.uSunDirection1), gAirHasSun1);
+  let g = clamp(U.uMieAsymmetry, -0.95, 0.95);
+  let g2 = g * g;
+  let mu0 = dot(direction, gAirSunDir0);
+  gAirRayleighPhase0 = 3.0 / (16.0 * PI) * (1.0 + mu0 * mu0);
+  gAirMiePhase0 = (1.0 - g2) / (4.0 * PI * pow(max(0.025, 1.0 + g2 - 2.0 * g * mu0), 1.5));
+  gAirSunRad0 = U.uSunColor0 * (U.uSunEnergy0 * U.uRadianceScale);
+  let mu1 = dot(direction, gAirSunDir1);
+  gAirRayleighPhase1 = 3.0 / (16.0 * PI) * (1.0 + mu1 * mu1);
+  gAirMiePhase1 = (1.0 - g2) / (4.0 * PI * pow(max(0.025, 1.0 + g2 - 2.0 * g * mu1), 1.5));
+  gAirSunRad1 = U.uSunColor1 * (U.uSunEnergy1 * U.uRadianceScale);
+  if (gAirHasNight) {
+    gAirMoonDir = normalize(U.uMoonDirection);
+    let muM = dot(direction, gAirMoonDir);
+    gAirMoonPhaseR = 3.0 / (16.0 * PI) * (1.0 + muM * muM);
+    let gm: f32 = 0.68;
+    let gm2 = gm * gm;
+    gAirMoonPhaseM = (1.0 - gm2) / (4.0 * PI * pow(max(0.06, 1.0 + gm2 - 2.0 * gm * muM), 1.5));
+  }
+  gAirPhasesReady = true;
+
+  let closest = -dot(origin, direction);
+  var previous = t0;
+  let invSteps = 1.0 / f32(steps);
+  for (var i: i32 = 0; i < VIEW_STEPS; i++) {
+    if (i >= steps) { break; }
+    let next = atmosphereSampleBoundary(t0, t1, closest, f32(i + 1) * invSteps);
+    let distance = next - previous;
+    var position = origin + direction * (previous + next) * 0.5;
+    // Oceans, coastal plains and dry basins can sit below the nominal
+    // body radius R; keep sea-level air there instead of a vacuum gap.
+    let positionRadius = length(position);
+    if (positionRadius < U.uGroundR && positionRadius > 1.0) {
+      position *= U.uGroundR / positionRadius;
+    }
+    var extinction: vec3f;
+    var source: vec3f;
+    airSample(position, direction, distance, &extinction, &source);
+    mediumStep(L, T, extinction, source, distance);
+    previous = next;
+  }
+  gAirPhasesReady = false;
+}
+
+fn airIntegrate(origin: vec3f, direction: vec3f, t0: f32, t1: f32, L: ptr<function, vec3f>, T: ptr<function, vec3f>) {
+  airIntegrateSteps(origin, direction, t0, t1, VIEW_STEPS, L, T);
+}
+`;
+}

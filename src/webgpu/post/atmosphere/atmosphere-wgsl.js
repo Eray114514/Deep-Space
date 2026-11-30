@@ -1,0 +1,81 @@
+// Line-for-line WGSL translation of src/atmosphere-pass-webgl.js fragment shader.
+import { ATMOSPHERE_VIEW_STEPS } from '../../../atmosphere-quadrature.js';
+import { wgslStructFromLayout, fullscreenVsWGSL, depthHelpersWGSL } from '../common/depth-wgsl.js';
+import { atmosphereTransportUniformLayout, makeAtmosphereTransportWGSL } from './atmosphere-transport-wgsl.js';
+
+export const atmospherePassUniformLayout = atmosphereTransportUniformLayout;
+
+export const atmospherePassTextures = {
+  1: { uniform: 'tBase', kind: '2d', sampler: true },
+  3: { uniform: 'tSceneDepth', kind: 'depth' },
+  4: { uniform: 'tOpticalDepth', kind: '2d', sampler: true },
+  6: { uniform: 'tMultipleScattering', kind: '2d', sampler: true },
+};
+
+export const atmospherePassWGSL = /* wgsl */`
+${wgslStructFromLayout('AtmosphereUniforms', atmospherePassUniformLayout)}
+
+@group(0) @binding(0) var<uniform> U: AtmosphereUniforms;
+@group(0) @binding(1) var tBase: texture_2d<f32>;
+@group(0) @binding(2) var sBase: sampler;
+@group(0) @binding(3) var tSceneDepth: texture_depth_2d;
+@group(0) @binding(4) var tOpticalDepth: texture_2d<f32>;
+@group(0) @binding(5) var sOpticalDepth: sampler;
+@group(0) @binding(6) var tMultipleScattering: texture_2d<f32>;
+@group(0) @binding(7) var sMultipleScattering: sampler;
+
+${fullscreenVsWGSL}
+${depthHelpersWGSL}
+${makeAtmosphereTransportWGSL({ viewSteps: ATMOSPHERE_VIEW_STEPS })}
+
+fn isNonFinite3(v: vec3f) -> bool {
+  let bits = bitcast<vec3u>(v);
+  return any((bits & vec3u(0x7f800000u)) == vec3u(0x7f800000u));
+}
+
+@fragment fn fs(in: VsOut) -> @location(0) vec4f {
+  let vUv = in.vUv;
+  var base = textureSampleLevel(tBase, sBase, vUv, 0.0);
+  if (isNonFinite3(base.rgb)) { base = vec4f(0.0, 0.0, 0.0, base.a); }
+  base = vec4f(max(base.rgb, vec3f(0.0)), base.a);
+  let sceneDepth = sampleDepthNearest(tSceneDepth, vUv);
+  if (U.uEnabled < 0.5) {
+    return base;
+  }
+  let clip = vec4f(uvToNdc(vUv), 1.0, 1.0);
+  let view = U.uInvProjection * clip;
+  let directionView = normalize(view.xyz / max(abs(view.w), 1e-6));
+  let directionWorld = normalize((U.uCameraWorld * vec4f(directionView, 0.0)).xyz);
+  let direction = normalize((U.uWorldToLocal * vec4f(directionWorld, 0.0)).xyz);
+  let outer = sphereHits(U.uCameraLocal, U.uTopR, direction);
+  if (outer.y <= 0.0) {
+    return base;
+  }
+  let t0 = max(outer.x, 0.0);
+  var t1 = outer.y;
+  let hasSurface = !isSkyDepth(sceneDepth);
+  if (hasSurface) {
+    let forwardDistance = decodeLinearDepth(sceneDepth, U.uInvProjection, U.uCameraFar);
+    let forwardCosine = max(-directionView.z, 0.0005);
+    t1 = min(t1, forwardDistance / forwardCosine);
+  }
+  if (t1 <= t0) {
+    return base;
+  }
+
+  let span = t1 - t0;
+  var steps: i32 = VIEW_STEPS;
+  if (VIEW_STEPS > 8) {
+    let needed = select(
+      clamp(16.0 + span / 6500.0, 16.0, f32(VIEW_STEPS)),
+      clamp(4.0 + sqrt(span) * 0.11, 4.0, f32(VIEW_STEPS)),
+      hasSurface
+    );
+    steps = min(VIEW_STEPS, i32(needed + 0.5));
+  }
+  var radiance: vec3f;
+  var transmittance: vec3f;
+  airIntegrateSteps(U.uCameraLocal, direction, t0, t1, steps, &radiance, &transmittance);
+  return vec4f(radiance + base.rgb * transmittance, base.a);
+}
+`;

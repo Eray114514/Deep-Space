@@ -49,12 +49,12 @@ export function deserializeUniformValue(obj, THREE) {
       return new THREE.Color(obj.v[0], obj.v[1], obj.v[2]);
     case 'm3': {
       const m = new THREE.Matrix3();
-      m.elements.set(obj.v);
+      m.fromArray(obj.v);
       return m;
     }
     case 'm4': {
       const m = new THREE.Matrix4();
-      m.elements.set(obj.v);
+      m.fromArray(obj.v);
       return m;
     }
     case 'typed': {

@@ -336,8 +336,10 @@ export async function applySceneState(page, sceneName) {
   switch (sceneName) {
     case 'orbit': {
       await ev(`NMS.land(0, 0, 'meadow')`);
-      await page.waitForTimeout(400);
-      await ev(`NMS.setSunAltitude(0, 38); NMS.setTimeFrozen(true); NMS.teleport(0, 1.6)`);
+      await page.waitForTimeout(800);
+      await ev(`NMS.setSunAltitude(0, 38); NMS.setTimeFrozen(true)`);
+      await page.waitForTimeout(200);
+      await ev(`NMS.teleport(0, 0.8)`);
       await settle(page, 2500);
       return;
     }
@@ -518,6 +520,155 @@ const BUILTIN_CAPTURE_ADAPTERS = {
         if (!done) {
           pass.render = origRender;
           rejectCapture(new Error('Timed out waiting for grade.render()'));
+        }
+      }, 15000);
+    });
+  },
+
+  atmosphere: async ({ uploadBaseUrl, relPrefix, scene }) => {
+    const H = window.__PARITY_CAPTURE__;
+    const { nodePipeline } = window.NMS._internals;
+    const pass = nodePipeline.atmospherePass;
+    if (!pass) throw new Error('nodePipeline.atmospherePass not found');
+
+    return await new Promise((resolveCapture, rejectCapture) => {
+      const origRender = pass.render.bind(pass);
+      let done = false;
+      pass.render = function wrappedAtmoRender(r, writeBuffer, readBuffer, deltaTime, maskActive) {
+        if (done) return origRender(r, writeBuffer, readBuffer, deltaTime, maskActive);
+        done = true;
+        pass.render = origRender;
+
+        pass.prepareTransport(r);
+        const w = readBuffer.width;
+        const h = readBuffer.height;
+        const captureRT = new readBuffer.constructor(w, h, {
+          type: 1015, // THREE.FloatType
+          depthBuffer: true,
+          stencilBuffer: false,
+        });
+
+        // Capture input color & logarithmic depth BEFORE pass runs.
+        const baseRgba = H.readThreeTextureFloat(r, readBuffer.texture, w, h);
+        const depthTex = readBuffer.depthTexture || null;
+        const depthRgba = depthTex ? H.readThreeTextureFloat(r, depthTex, w, h) : null;
+        const depthR = new Float32Array(w * h);
+        if (depthRgba) {
+          for (let i = 0; i < w * h; i++) depthR[i] = depthRgba[i * 4];
+        } else {
+          depthR.fill(1.0);
+        }
+
+        // Run original pass into RGBA32F capture target to capture full float32 precision.
+        const prevRTS = pass.renderToScreen;
+        pass.renderToScreen = false;
+        try {
+          origRender(r, captureRT, readBuffer, deltaTime, maskActive);
+        } finally {
+          pass.renderToScreen = prevRTS;
+        }
+        const outputRgba = H.readThreeTextureFloat(r, captureRT.texture, w, h);
+
+        // Also capture the 32x32 multiple-scattering LUT baked on WebGL if present.
+        const u = pass.material.uniforms;
+        const msTex = u.tMultipleScattering?.value || null;
+        const msRgba = msTex ? H.readThreeTextureFloat(r, msTex, 32, 32) : null;
+        const optTex = u.tOpticalDepth?.value || null;
+        const optCopy = optTex?.image?.data ? optTex.image.data.slice() : null;
+        const optMeta = optTex ? {
+          width: optTex.image.width,
+          height: optTex.image.height,
+          dataType: optTex.image.data.constructor.name,
+          minFilter: optTex.minFilter,
+          magFilter: optTex.magFilter,
+          wrapS: optTex.wrapS,
+          wrapT: optTex.wrapT,
+        } : null;
+
+        // Snapshot all scalar/vector/matrix/array uniforms right after origRender updated them.
+        const scalarUniforms = {};
+        for (const [k, entry] of Object.entries(u)) {
+          if (k === 'tBase' || k === 'tSceneDepth' || k === 'tOpticalDepth' || k === 'tMultipleScattering') continue;
+          scalarUniforms[k] = H.serializeUniformValue(entry?.value);
+        }
+        const inTex = readBuffer.texture;
+
+        // Run normally so the live frame stays valid.
+        origRender(r, writeBuffer, readBuffer, deltaTime, maskActive);
+        captureRT.dispose();
+
+        (async () => {
+          const baseFile = relPrefix + '/in_tBase.bin';
+          const depthFile = relPrefix + '/in_tSceneDepth.bin';
+          const outFile = relPrefix + '/out_color.bin';
+          await H.uploadBin(uploadBaseUrl, baseFile, baseRgba);
+          await H.uploadBin(uploadBaseUrl, depthFile, depthR);
+          await H.uploadBin(uploadBaseUrl, outFile, outputRgba);
+
+          const textures = {
+            tBase: {
+              id: 'in_tBase', file: baseFile, width: w, height: h, depth: 1, channels: 4,
+              dataType: 'Float32Array', minFilter: inTex.minFilter, magFilter: inTex.magFilter,
+              wrapS: inTex.wrapS, wrapT: inTex.wrapT, flipYOnReplay: true,
+            },
+            tSceneDepth: {
+              id: 'in_tSceneDepth', file: depthFile, width: w, height: h, depth: 1, channels: 1,
+              dataType: 'Float32Array', isDepth: true, minFilter: 1003, magFilter: 1003,
+              wrapS: 1001, wrapT: 1001, flipYOnReplay: true,
+            },
+            tOpticalDepth: null,
+            tMultipleScattering: null,
+          };
+
+          if (optCopy && optMeta) {
+            const optFile = relPrefix + '/in_tOpticalDepth.bin';
+            await H.uploadBin(uploadBaseUrl, optFile, optCopy);
+            textures.tOpticalDepth = {
+              id: 'in_tOpticalDepth', file: optFile, width: optMeta.width, height: optMeta.height,
+              depth: 1, channels: 4, dataType: optMeta.dataType,
+              minFilter: optMeta.minFilter, magFilter: optMeta.magFilter,
+              wrapS: optMeta.wrapS, wrapT: optMeta.wrapT, flipYOnReplay: false,
+            };
+          }
+
+          const outputs = {
+            color: {
+              file: outFile, width: w, height: h, channels: 4,
+              dataType: 'Float32Array', flipYOnReplay: true,
+            },
+          };
+
+          if (msRgba) {
+            const msFile = relPrefix + '/in_tMultipleScattering.bin';
+            await H.uploadBin(uploadBaseUrl, msFile, msRgba);
+            textures.tMultipleScattering = {
+              id: 'in_tMultipleScattering', file: msFile, width: 32, height: 32, depth: 1, channels: 4,
+              dataType: 'Float32Array', minFilter: 1006, magFilter: 1006,
+              wrapS: 1001, wrapT: 1001, flipYOnReplay: false,
+            };
+            outputs.multipleScattering = {
+              file: msFile, width: 32, height: 32, channels: 4,
+              dataType: 'Float32Array', flipYOnReplay: false,
+            };
+          }
+
+          await H.uploadJson(uploadBaseUrl, relPrefix + '/manifest.json', {
+            pass: 'atmosphere',
+            scene,
+            width: w,
+            height: h,
+            uniforms: scalarUniforms,
+            textures,
+            outputs,
+          });
+          resolveCapture({ width: w, height: h, scene, enabled: scalarUniforms.uEnabled?.v });
+        })().catch(rejectCapture);
+      };
+
+      setTimeout(() => {
+        if (!done) {
+          pass.render = origRender;
+          rejectCapture(new Error('Timed out waiting for atmospherePass.render()'));
         }
       }, 15000);
     });
