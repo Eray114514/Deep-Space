@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <title>WebGPU Parity Replay</title>
+  <script type="importmap">
+    { "imports": {
+      "three": "../../node_modules/three/build/three.webgpu.js",
+      "three/webgpu": "../../node_modules/three/build/three.webgpu.js",
+      "three/tsl": "../../node_modules/three/build/three.tsl.js"
+    } }
+  </script>
+</head>
+<body>
+  <pre id="log"></pre>
+  <script type="module" src="./replay.js"></script>
+</body>
+</html>
