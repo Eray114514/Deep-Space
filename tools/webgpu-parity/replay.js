@@ -10,6 +10,8 @@ import {
   computeChannelStats,
 } from './parity-common.js';
 import { GradePassWebGPU } from '../../src/webgpu/post/grade/grade-pass.js';
+import { AtmospherePassWebGPU } from '../../src/webgpu/post/atmosphere/atmosphere-pass.js';
+import { createMultipleScatteringLutWebGPU } from '../../src/webgpu/post/atmosphere/atmosphere-multiple-scattering.js';
 
 let renderer = null;
 let device = null;
@@ -134,6 +136,61 @@ const REPLAY_HANDLERS = {
         channelNames: ['r', 'g', 'b', 'a'],
       },
     };
+  },
+
+  async atmosphere({ renderer: r, manifest, textures, uniforms }) {
+    const pass = new AtmospherePassWebGPU(r, null, { useLogDepth: true });
+    await pass.checkCompilation();
+    for (const [k, v] of Object.entries(uniforms)) {
+      if (pass.uniforms[k]) pass.uniforms[k].value = v;
+    }
+    pass.uniforms.tBase.value = textures.tBase;
+    pass.uniforms.tSceneDepth.value = textures.tSceneDepth;
+    pass.uniforms.tOpticalDepth.value = textures.tOpticalDepth;
+    pass.uniforms.tMultipleScattering.value = textures.tMultipleScattering;
+
+    const rt = new THREE.RenderTarget(manifest.width, manifest.height, {
+      type: THREE.FloatType,
+      depthBuffer: false,
+    });
+    pass.pass.render(rt);
+    const gpuFloat = await readGpuTextureFloat(
+      r.backend.get(rt.texture).texture,
+      manifest.width,
+      manifest.height,
+      manifest.outputs.color.flipYOnReplay !== false,
+    );
+
+    const results = {
+      color: {
+        gpuFloat,
+        width: manifest.width,
+        height: manifest.height,
+        channelNames: ['r', 'g', 'b', 'a'],
+      },
+    };
+
+    // Also verify WebGPU multiple-scattering LUT baking directly against WebGL's baked LUT.
+    if (manifest.outputs.multipleScattering && textures.tOpticalDepth) {
+      const msRT = createMultipleScatteringLutWebGPU(r, pass.uniforms, { type: THREE.HalfFloatType });
+      const msFloat = await readGpuTextureFloat(
+        r.backend.get(msRT.texture).texture,
+        32,
+        32,
+        false,
+      );
+      msRT.dispose();
+      results.multipleScattering = {
+        gpuFloat: msFloat,
+        width: 32,
+        height: 32,
+        channelNames: ['r', 'g', 'b', 'a'],
+      };
+    }
+
+    pass.dispose();
+    rt.dispose();
+    return results;
   },
 };
 
