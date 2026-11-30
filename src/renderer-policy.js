@@ -1,31 +1,35 @@
-// WebGL 2 is the production baseline: the authored GLSL chain is the visual
-// reference. The WebGPU/TSL line has been removed from the tree (2026-08-15);
-// its last state lives in git history for reference.
+// WebGL 2 is the production baseline and the parity reference while the
+// WebGPU migration is in progress (docs/engine-webgpu.md). ?renderer=webgpu
+// opts into the WebGPU runtime under construction; everything else stays on
+// WebGL 2 until the migration switches the default.
 
 export const RENDER_PIPELINE_VERSION = 2;
 
 export function resolveRendererPolicy(params = new URLSearchParams(), gpu = globalThis.navigator?.gpu) {
   const value = params.get('renderer');
   const requested = value === 'webgl' ? 'webgl' : value === 'webgpu' ? 'webgpu' : 'auto';
-  // 'webgpu' is accepted but no longer routes anywhere: the TSL pipeline was
-  // shelved and then deleted. Redirect to the WebGL 2 baseline with an
-  // explicit reason so stale links/flags degrade gracefully.
+  const webgpu = requested === 'webgpu' && Boolean(gpu);
   return {
     requested,
-    backend: 'webgl2',
+    backend: webgpu ? 'webgpu' : 'webgl2',
     webgpuAvailable: Boolean(gpu),
     parityReady: false,
     reason: requested === 'webgl' ? 'player-forced-webgl2'
-      : requested === 'webgpu' ? 'webgpu-shelved-webgl2'
-        : 'webgl2-baseline',
+      : webgpu ? 'webgpu-migration'
+        : requested === 'webgpu' ? 'webgpu-unavailable-webgl2'
+          : 'webgl2-baseline',
   };
 }
 
-export function actualRendererBackend() {
-  return 'webgl2';
+export function actualRendererBackend(renderer = null) {
+  return renderer?.isWebGPURenderer && renderer.backend?.isWebGPUBackend ? 'webgpu' : 'webgl2';
 }
 
-export function rendererAdapterLabel(renderer) {
+export function rendererAdapterLabel(renderer, adapterInfo = null) {
+  if (renderer?.isWebGPURenderer) {
+    const info = adapterInfo || renderer.backend?.adapter?.info || {};
+    return [info.vendor, info.architecture, info.description].filter(Boolean).join(' ') || 'WebGPU adapter';
+  }
   const gl = renderer?.getContext?.();
   if (!gl) return 'WebGL 2 adapter';
   const ext = gl.getExtension?.('WEBGL_debug_renderer_info');
