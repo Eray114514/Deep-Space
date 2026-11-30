@@ -68,7 +68,7 @@ const vertexShader = /* glsl */`
 
 // The cloud field: coverage and density. Shared by the view march and the
 // shadow map so a cloud and its shadow are the same object.
-const cloudFieldGLSL = /* glsl */`
+export const cloudFieldGLSL = /* glsl */`
   precision highp sampler3D;
   uniform sampler3D uNoise;
   uniform sampler2D uCloudTex;

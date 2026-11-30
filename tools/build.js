@@ -38,6 +38,8 @@ const ADDON_ENTRIES = [
 // output vendors the needed addons under vendor/three-addons/ so static hosts
 // that honour .gitignore still upload them. Version every exact Three entry so
 // direct imports and addon imports resolve to one module identity in production.
+// The WebGPU build shares vendor/three.core.js with the WebGL build; loading it
+// under two URLs (versioned and not) would split the class graph again.
 const indexHtmlPath = join(OUT, 'index.html');
 let indexHtml = await readFile(indexHtmlPath, 'utf8');
 const importMapMatch = indexHtml.match(/<script type="importmap">\s*([\s\S]*?)\s*<\/script>/);
@@ -46,6 +48,8 @@ const importMap = JSON.parse(importMapMatch[1]);
 const imports = importMap.imports || (importMap.imports = {});
 for (const [specifier, target] of [
   ['three', './vendor/three.module.js'],
+  ['three/webgpu', './vendor/three.webgpu.js'],
+  ['three/tsl', './vendor/three.tsl.js'],
 ]) {
   imports[specifier] = `${target}?v=${BUILD_VERSION}`;
 }
@@ -149,7 +153,7 @@ await versionModuleImports(join(OUT, 'vendor'));
 const builtIndexHtml = await readFile(indexHtmlPath, 'utf8');
 const builtImportMapMatch = builtIndexHtml.match(/<script type="importmap">\s*([\s\S]*?)\s*<\/script>/);
 const builtImports = JSON.parse(builtImportMapMatch?.[1] || '{}').imports || {};
-for (const specifier of ['three']) {
+for (const specifier of ['three', 'three/webgpu', 'three/tsl']) {
   if (!builtImports[specifier]?.endsWith(`?v=${BUILD_VERSION}`)) {
     throw new Error(`Build failed: ${specifier} is not versioned in the import map.`);
   }

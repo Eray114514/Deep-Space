@@ -36,7 +36,35 @@ function tryCreateWebGLRenderer(options) {
   }
 }
 
+// The WebGPU runtime under migration (docs/engine-webgpu.md): reversed depth
+// replaces the logarithmic depth buffer, so no shader rewrites frag depth.
+async function createWebGPUGameRenderer(policy, options) {
+  const { WebGPURenderer } = await import('three/webgpu');
+  const renderer = new WebGPURenderer({
+    canvas: options.canvas,
+    antialias: false,
+    alpha: false,
+    powerPreference: options.powerPreference || 'high-performance',
+    reversedDepthBuffer: true,
+  });
+  await renderer.init();
+  if (!renderer.backend?.isWebGPUBackend) {
+    renderer.dispose();
+    return null;
+  }
+  return describeRenderer(renderer, policy, renderer.backend.adapter?.info || null);
+}
+
 export async function createGameRenderer(policy, options = {}) {
+  if (policy.backend === 'webgpu') {
+    try {
+      const described = await createWebGPUGameRenderer(policy, options);
+      if (described) return described;
+    } catch (error) {
+      console.warn('WebGPU renderer unavailable, falling back to WebGL 2:', error?.message || error);
+    }
+    policy = { ...policy, backend: 'webgl2', reason: 'webgpu-init-failed-webgl2' };
+  }
   let renderer = null;
   let fallbackUsed = false;
   let lastError = null;
