@@ -667,11 +667,19 @@ function uploadDataTexture(device, tex, kind, existing) {
   const { gpuFormat, channels, bytesPerTexel, type } = resolveDataTextureFormat(tex);
   const wantMips = (Boolean(tex.generateMipmaps) || isMipmapFilter(tex.minFilter)) && Math.max(width, height, depth) > 1;
 
-  const levels = wantMips
-    ? (is3d
-      ? generateBoxMipmaps3D(img.data, width, height, depth, channels, type)
-      : generateBoxMipmaps2D(img.data, width, height, channels, type))
-    : [{ data: img.data, width, height, depth }];
+  const hasManualMips = Array.isArray(tex.mipmaps) && tex.mipmaps.length > 0 && tex.mipmaps[0]?.data;
+  const levels = hasManualMips
+    ? tex.mipmaps.map((m) => ({
+      data: m.data,
+      width: m.width,
+      height: m.height,
+      depth: is3d ? (m.depth || 1) : 1,
+    }))
+    : wantMips
+      ? (is3d
+        ? generateBoxMipmaps3D(img.data, width, height, depth, channels, type)
+        : generateBoxMipmaps2D(img.data, width, height, channels, type))
+      : [{ data: img.data, width, height, depth }];
 
   let gpuTex = existing?.gpuTex || null;
   const needAlloc =

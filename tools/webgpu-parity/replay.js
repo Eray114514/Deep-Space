@@ -12,6 +12,7 @@ import {
 import { GradePassWebGPU } from '../../src/webgpu/post/grade/grade-pass.js';
 import { AtmospherePassWebGPU } from '../../src/webgpu/post/atmosphere/atmosphere-pass.js';
 import { createMultipleScatteringLutWebGPU } from '../../src/webgpu/post/atmosphere/atmosphere-multiple-scattering.js';
+import { LiteCloudPassWebGPU } from '../../src/webgpu/post/cloud/lite-cloud-pass.js';
 
 let renderer = null;
 let device = null;
@@ -52,7 +53,7 @@ function reconstructTexture(meta, rawData) {
   else if (meta.dataType === 'Uint16Array') type = THREE.HalfFloatType;
 
   const tex = meta.is3D
-    ? new THREE.Data3DTexture(data, width, height, depth)
+    ? new THREE.Data3DTexture(meta.mipLevels ? data.subarray(0, width * height * depth * channels) : data, width, height, depth)
     : new THREE.DataTexture(data, width, height, format, type);
   tex.format = format;
   tex.type = type;
@@ -61,7 +62,18 @@ function reconstructTexture(meta, rawData) {
   tex.wrapS = meta.wrapS ?? THREE.ClampToEdgeWrapping;
   tex.wrapT = meta.wrapT ?? THREE.ClampToEdgeWrapping;
   if (meta.is3D) tex.wrapR = meta.wrapR ?? THREE.RepeatWrapping;
-  tex.generateMipmaps = Boolean(meta.generateMipmaps);
+  if (meta.is3D && Array.isArray(meta.mipLevels) && meta.mipLevels.length > 0) {
+    let off = 0;
+    tex.mipmaps = meta.mipLevels.map((lvl) => {
+      const len = lvl.width * lvl.height * lvl.depth * channels;
+      const slice = data.subarray(off, off + len);
+      off += len;
+      return { data: slice, width: lvl.width, height: lvl.height, depth: lvl.depth };
+    });
+    tex.generateMipmaps = false;
+  } else {
+    tex.generateMipmaps = Boolean(meta.generateMipmaps);
+  }
   tex.name = meta.name || meta.id || '';
   tex.needsUpdate = true;
   return tex;
@@ -190,6 +202,94 @@ const REPLAY_HANDLERS = {
 
     pass.dispose();
     rt.dispose();
+    return results;
+  },
+
+  async 'lite-cloud'({ renderer: r, manifest, textures }) {
+    const atmoDummy = new AtmospherePassWebGPU(r, null, { useLogDepth: true });
+    const pass = new LiteCloudPassWebGPU(r, null, atmoDummy, {
+      steps: manifest.marchSteps || 96,
+      useLogDepth: true,
+    });
+    await pass.checkCompilation();
+
+    const applySerialized = (dstUniforms, serializedObj) => {
+      for (const [k, s] of Object.entries(serializedObj || {})) {
+        if (dstUniforms[k]) dstUniforms[k].value = deserializeUniformValue(s, THREE);
+      }
+    };
+
+    const results = {};
+
+    // 1. Shadow subpass
+    if (manifest.subpasses.shadow) {
+      const sp = manifest.subpasses.shadow;
+      applySerialized(pass.shadowUniforms, sp.uniforms);
+      pass.shadowUniforms.uNoise.value = textures.uNoise;
+      pass.shadowUniforms.uCloudTex.value = textures.uCloudTex;
+      pass.shadowUniforms.uSurfaceTex.value = textures.uSurfaceTex;
+      const shRT = new THREE.RenderTarget(sp.width, sp.height, { type: THREE.FloatType, depthBuffer: false });
+      pass.shadowPass.render(shRT);
+      const gpuFloat = await readGpuTextureFloat(r.backend.get(shRT.texture).texture, sp.width, sp.height, false);
+      shRT.dispose();
+      results.shadow = { gpuFloat, width: sp.width, height: sp.height, channelNames: ['T', 'front', 'back', 'a'] };
+    }
+
+    // 2. March subpass (3-MRT: HalfFloat, Float, HalfFloat — exact production layout!)
+    {
+      const mp = manifest.subpasses.march;
+      applySerialized(pass.marchUniforms, mp.uniforms);
+      pass.marchUniforms.tSceneDepth.value = textures.tSceneDepth;
+      pass.marchUniforms.tOpticalDepth.value = textures.tOpticalDepth;
+      pass.marchUniforms.tMultipleScattering.value = textures.tMultipleScattering;
+      pass.marchUniforms.uNoise.value = textures.uNoise;
+      pass.marchUniforms.uCloudTex.value = textures.uCloudTex;
+      pass.marchUniforms.uSurfaceTex.value = textures.uSurfaceTex;
+      pass.marchUniforms.tShadow.value = textures.tShadow;
+      pass.target.setSize(mp.width, mp.height);
+      pass.marchPass.render(pass.target);
+      const outColor = await readGpuTextureFloat(r.backend.get(pass.target.textures[0]).texture, mp.width, mp.height, true);
+      const outAux = await readGpuTextureFloat(r.backend.get(pass.target.textures[1]).texture, mp.width, mp.height, true);
+      const outShaft = await readGpuTextureFloat(r.backend.get(pass.target.textures[2]).texture, mp.width, mp.height, true);
+      results.marchColor = { gpuFloat: outColor, width: mp.width, height: mp.height, channelNames: ['r', 'g', 'b', 'T'] };
+      results.marchAux = { gpuFloat: outAux, width: mp.width, height: mp.height, channelNames: ['tFront', 'tBack', 'tRep', 'w'] };
+      results.marchShaft = { gpuFloat: outShaft, width: mp.width, height: mp.height, channelNames: ['r', 'g', 'b', 'a'] };
+    }
+
+    // 3. Resolve subpass (single frame with captured tHistory)
+    {
+      const rp = manifest.subpasses.resolve;
+      applySerialized(pass.resolveUniforms, rp.uniforms);
+      pass.resolveUniforms.tCurrent.value = textures.tCurrent;
+      pass.resolveUniforms.tCurrentAux.value = textures.tCurrentAux;
+      pass.resolveUniforms.tHistory.value = textures.tHistory;
+      pass.resolveUniforms.tSceneDepth.value = textures.tSceneDepth;
+      const resRT = new THREE.RenderTarget(rp.width, rp.height, { type: THREE.FloatType, depthBuffer: false });
+      pass.resolvePass.render(resRT);
+      const gpuFloat = await readGpuTextureFloat(r.backend.get(resRT.texture).texture, rp.width, rp.height, true);
+      resRT.dispose();
+      results.resolve = { gpuFloat, width: rp.width, height: rp.height, channelNames: ['r', 'g', 'b', 'T'] };
+    }
+
+    // 4. Composite subpass
+    {
+      const cp = manifest.subpasses.composite;
+      applySerialized(pass.compositeUniforms, cp.uniforms);
+      pass.compositeUniforms.tBase.value = textures.tBase;
+      pass.compositeUniforms.tSceneDepth.value = textures.tSceneDepth;
+      pass.compositeUniforms.tCloud.value = textures.tCloud;
+      pass.compositeUniforms.tShaft.value = textures.tShaft;
+      pass.compositeUniforms.tShadow.value = textures.tShadow;
+      pass.compositeUniforms.uSurfaceTex.value = textures.uSurfaceTex;
+      const compRT = new THREE.RenderTarget(cp.width, cp.height, { type: THREE.FloatType, depthBuffer: false });
+      pass.compositePass.render(compRT);
+      const gpuFloat = await readGpuTextureFloat(r.backend.get(compRT.texture).texture, cp.width, cp.height, true);
+      compRT.dispose();
+      results.composite = { gpuFloat, width: cp.width, height: cp.height, channelNames: ['r', 'g', 'b', 'a'] };
+    }
+
+    pass.dispose();
+    atmoDummy.dispose();
     return results;
   },
 };
