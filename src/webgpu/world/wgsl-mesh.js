@@ -126,6 +126,8 @@ export class WgslWorldRenderer {
     this.buffers = new WeakMap();     // BufferAttribute -> { buffer, version }
     this.samplers = new Map();
     this.time = 0;
+    // Replay tools turn the per-draw hooks off to keep captured uniform values.
+    this.hooks = true;
     this.stats = { drawn: 0, culled: 0, shadowCasters: 0 };
 
     this.frameLayout = device.createBindGroupLayout({
@@ -492,7 +494,7 @@ export class WgslWorldRenderer {
     });
     for (const mesh of casters) {
       const material = mesh.material, desc = material.userData.wgslWorld;
-      mesh.onBeforeShadow?.(this.renderer, scene, mainCamera, camera, mesh.geometry, material, null);
+      if (this.hooks) mesh.onBeforeShadow?.(this.renderer, scene, mainCamera, camera, mesh.geometry, material, null);
       const instanced = Boolean(mesh.isInstancedMesh);
       const state = this.materialState(material);
       const layout = this.vertexLayout(state, mesh.geometry);
@@ -549,8 +551,10 @@ export class WgslWorldRenderer {
     for (const mesh of items) {
       const material = mesh.material, desc = material.userData.wgslWorld, geometry = mesh.geometry;
       // three's per-draw hooks keep driving the uniforms, as on WebGL.
-      mesh.onBeforeRender?.(this.renderer, scene, camera, geometry, material, null);
-      material.onBeforeRender?.(this.renderer, scene, camera, geometry, mesh, null);
+      if (this.hooks) {
+        mesh.onBeforeRender?.(this.renderer, scene, camera, geometry, material, null);
+        material.onBeforeRender?.(this.renderer, scene, camera, geometry, mesh, null);
+      }
       const instanced = Boolean(mesh.isInstancedMesh);
       const state = this.materialState(material);
       const layout = this.vertexLayout(state, geometry);
