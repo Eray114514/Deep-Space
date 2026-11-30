@@ -21,9 +21,14 @@
 //               bindings cost nothing.
 //   layout      ordered [name, wgslType] list for U (wgsl-pass.js packing rules)
 //   uniforms    the material's { name: { value } } objects (shared with JS code)
-//   attributes  [[attributeName, format], ...] in @location order. An
-//               InstancedMesh also gets its instanceMatrix as four vec4f at
-//               the next four locations (step mode instance).
+//   attributes  [[attributeName], ...] in @location order (a second entry,
+//               the old format string, is ignored). The vertex layout follows
+//               the geometry: plain and interleaved Float32 attributes, any
+//               item size; the shader may declare more components than the
+//               attribute has (filled with 0, 0, 0, 1 as on WebGL), and an
+//               attribute the geometry lacks reads the constant (0, 0, 0, 1),
+//               WebGL's default. An InstancedMesh also gets its
+//               instanceMatrix as four vec4f at the next four locations.
 //   textures    [{ binding, uniform, kind: '2d' | '3d' | 'cube',
 //                  sampler: { binding } }]. The sample type follows the bound
 //               three texture: depth textures bind as texture_depth_*, 32-bit
@@ -37,7 +42,9 @@
 //   castShadow  false keeps a castShadow mesh out of the sun shadow map. By
 //               default casters are drawn with the material's own `vs` (the
 //               frame then holds the shadow camera) and no fragment stage;
-//               `shadowEntry: 'fs_shadow'` adds a fragment stage (alpha test).
+//               `shadowEntry: 'fs_shadow'` adds a fragment stage (alpha test),
+//               `shadowVertex: 'vs_shadow'` replaces the vertex stage (what
+//               a customDepthMaterial did on WebGL).
 //   version     bump to rebuild the pipeline after changing code/state
 //
 // Per draw, the renderer calls object.onBeforeRender and
@@ -79,7 +86,7 @@ struct Object {
 
 const FRAME_BYTES = 176;
 const OBJECT_BYTES = 192;
-const STRIDE = { float32: 4, float32x2: 8, float32x3: 12, float32x4: 16, uint32: 4, sint32: 4 };
+const FLOAT_FORMAT = [null, 'float32', 'float32x2', 'float32x3', 'float32x4'];
 const BLEND = {
   alpha: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } },
   additive: { color: { srcFactor: 'src-alpha', dstFactor: 'one' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } },
@@ -141,6 +148,12 @@ export class WgslWorldRenderer {
     device.queue.writeTexture({ texture: this.dfg }, DFG_LUT_DATA, { bytesPerRow: DFG_LUT_SIZE * 4 }, [DFG_LUT_SIZE, DFG_LUT_SIZE]);
     this.dfgView = this.dfg.createView();
     this.dfgSampler = device.createSampler({ label: 'wgsl-world.dfg', magFilter: 'linear', minFilter: 'linear' });
+
+    // Read with arrayStride 0 by attributes a geometry lacks: WebGL's
+    // constant default vertex attribute (0, 0, 0, 1).
+    this.defaultVertexBuffer = device.createBuffer({ size: 16, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(this.defaultVertexBuffer, 0, new Float32Array([0, 0, 0, 1]));
+    this.layouts = new WeakMap();     // geometry -> Map(material state -> vertex layout)
 
     this.frameGroup = null;
     this.frameGroupShadowView = null;
@@ -255,23 +268,74 @@ export class WgslWorldRenderer {
     return state;
   }
 
-  pipeline(material, state, kind, colorFormat, depthFormat, instanced) {
-    const key = `${kind}|${colorFormat}|${depthFormat}|${instanced ? 1 : 0}`;
+  // Vertex buffers for a geometry under a material's attribute list: one
+  // slot per plain attribute, one per interleaved buffer, one stride-0 slot
+  // for every attribute the geometry lacks. Cached per geometry and material
+  // (terrain chunks share one geometry between the surface and its underlay).
+  vertexLayout(state, geometry) {
+    const names = state.attributes.map(([name]) => name);
+    const signature = names.map((name) => {
+      const a = geometry.getAttribute(name);
+      if (!a) return '-';
+      return a.isInterleavedBufferAttribute ? `${a.data.uuid}+${a.offset}` : a.uuid;
+    }).join('|');
+    let perGeometry = this.layouts.get(geometry);
+    if (!perGeometry) this.layouts.set(geometry, perGeometry = new Map());
+    let layout = perGeometry.get(state);
+    if (layout && layout.signature === signature) return layout;
+    const slots = new Map();
+    const buffers = [];
+    const sources = [];
+    const slotFor = (id, source, arrayStride) => {
+      if (!slots.has(id)) {
+        slots.set(id, buffers.length);
+        buffers.push({ arrayStride, attributes: [] });
+        sources.push(source);
+      }
+      return buffers[slots.get(id)];
+    };
+    const keyParts = [];
+    names.forEach((name, location) => {
+      const a = geometry.getAttribute(name);
+      if (!a) {
+        slotFor('default', null, 0).attributes.push({ shaderLocation: location, offset: 0, format: 'float32x4' });
+        keyParts.push(`d${slots.get('default')}`);
+        return;
+      }
+      const array = a.isInterleavedBufferAttribute ? a.data.array : a.array;
+      if (!(array instanceof Float32Array) || a.normalized) {
+        throw new TypeError(`WGSL world: attribute "${name}" must be a non-normalised Float32 attribute`);
+      }
+      const format = FLOAT_FORMAT[a.itemSize];
+      if (a.isInterleavedBufferAttribute) {
+        const stride = a.data.stride * 4;
+        slotFor(a.data, a.data, stride).attributes.push({ shaderLocation: location, offset: a.offset * 4, format });
+        keyParts.push(`i${slots.get(a.data)}:${stride}:${a.offset}:${a.itemSize}`);
+      } else {
+        slotFor(a, a, a.itemSize * 4).attributes.push({ shaderLocation: location, offset: 0, format });
+        keyParts.push(`b${slots.get(a)}:${a.itemSize}`);
+      }
+    });
+    layout = { signature, buffers, sources, key: keyParts.join(','), instanceSlot: buffers.length };
+    perGeometry.set(state, layout);
+    return layout;
+  }
+
+  pipeline(material, state, kind, colorFormat, depthFormat, instanced, layout) {
+    const key = `${kind}|${colorFormat}|${depthFormat}|${instanced ? 1 : 0}|${layout.key}`;
     let pipeline = state.pipelines.get(key);
     if (pipeline) return pipeline;
     const desc = material.userData.wgslWorld;
     const st = desc.state || {};
-    const buffers = state.attributes.map(([, format], location) => ({
-      arrayStride: STRIDE[format],
-      attributes: [{ shaderLocation: location, offset: 0, format }],
-    }));
+    const buffers = layout.buffers.slice();
     if (instanced) {
       buffers.push({
         arrayStride: 64, stepMode: 'instance',
         attributes: [0, 1, 2, 3].map((c) => ({ shaderLocation: state.attributes.length + c, offset: c * 16, format: 'float32x4' })),
       });
     }
-    const vertex = { module: state.module, entryPoint: 'vs', buffers };
+    const entryPoint = kind === 'shadow' && desc.shadowVertex ? desc.shadowVertex : 'vs';
+    const vertex = { module: state.module, entryPoint, buffers };
     if (kind === 'shadow') {
       pipeline = this.device.createRenderPipeline({
         label: `wgsl-world-shadow:${material.name || 'material'}`,
@@ -362,11 +426,13 @@ export class WgslWorldRenderer {
     this.device.queue.writeBuffer(buffer, 0, f);
   }
 
-  #bindGeometry(pass, state, mesh, instanced) {
+  #bindGeometry(pass, layout, mesh, instanced) {
     const geometry = mesh.geometry;
-    state.attributes.forEach(([name], slot) => pass.setVertexBuffer(slot, this.gpuBuffer(geometry.getAttribute(name), GPUBufferUsage.VERTEX)));
+    layout.sources.forEach((source, slot) => {
+      pass.setVertexBuffer(slot, source ? this.gpuBuffer(source, GPUBufferUsage.VERTEX) : this.defaultVertexBuffer);
+    });
     const instances = instanced ? mesh.count : 1;
-    if (instanced) pass.setVertexBuffer(state.attributes.length, this.gpuBuffer(mesh.instanceMatrix, GPUBufferUsage.VERTEX));
+    if (instanced) pass.setVertexBuffer(layout.instanceSlot, this.gpuBuffer(mesh.instanceMatrix, GPUBufferUsage.VERTEX));
     const range = geometry.drawRange;
     if (geometry.index) {
       const index = geometry.index;
@@ -421,7 +487,8 @@ export class WgslWorldRenderer {
       mesh.onBeforeShadow?.(this.renderer, scene, mainCamera, camera, mesh.geometry, material, null);
       const instanced = Boolean(mesh.isInstancedMesh);
       const state = this.materialState(material);
-      const pipeline = this.pipeline(material, state, 'shadow', null, SHADOW_FORMAT, instanced);
+      const layout = this.vertexLayout(state, mesh.geometry);
+      const pipeline = this.pipeline(material, state, 'shadow', null, SHADOW_FORMAT, instanced, layout);
       const entry = this.drawState(mesh, state, desc);
       if (entry.uniformBuffer) this.device.queue.writeBuffer(entry.uniformBuffer, 0, packUniforms(state.layout, desc.uniforms));
       this.#writeObject(entry, mesh, camera.matrixWorldInverse);
@@ -429,7 +496,7 @@ export class WgslWorldRenderer {
       pass.setBindGroup(0, this.shadowPassFrameGroup);
       pass.setBindGroup(1, entry.objectGroup);
       pass.setBindGroup(2, entry.materialGroup);
-      this.#bindGeometry(pass, state, mesh, instanced);
+      this.#bindGeometry(pass, layout, mesh, instanced);
     }
     pass.end();
     // Submitted before the colour passes rewrite the per-mesh buffers.
@@ -478,7 +545,8 @@ export class WgslWorldRenderer {
       material.onBeforeRender?.(this.renderer, scene, camera, geometry, mesh, null);
       const instanced = Boolean(mesh.isInstancedMesh);
       const state = this.materialState(material);
-      const pipeline = this.pipeline(material, state, 'color', colorTexture.format, depthTexture.format, instanced);
+      const layout = this.vertexLayout(state, geometry);
+      const pipeline = this.pipeline(material, state, 'color', colorTexture.format, depthTexture.format, instanced, layout);
       const entry = this.drawState(mesh, state, desc);
       if (entry.uniformBuffer) this.device.queue.writeBuffer(entry.uniformBuffer, 0, packUniforms(state.layout, desc.uniforms));
       this.#writeObject(entry, mesh, camera.matrixWorldInverse);
@@ -486,7 +554,7 @@ export class WgslWorldRenderer {
       pass.setBindGroup(0, this.frameGroup);
       pass.setBindGroup(1, entry.objectGroup);
       pass.setBindGroup(2, entry.materialGroup);
-      this.#bindGeometry(pass, state, mesh, instanced);
+      this.#bindGeometry(pass, layout, mesh, instanced);
       this.stats.drawn++;
     }
     pass.end();
