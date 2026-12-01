@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { registerWebGPUPort, webgpuPort } from '../../src/webgpu/registry.js';
+import { registerWebGPUPort, resolveWorldMaterial, webgpuPort } from '../../src/webgpu/registry.js';
 import { portStandardMaterial } from '../../src/webgpu/world/standard-wgsl.js';
 import { portFurnitureSurface } from '../../src/webgpu/world/materials/furniture-wgsl.js';
 import { portSpaceRadiance } from '../../src/webgpu/world/space-radiance-wgsl.js';
+
+import { applyDetailShader } from '../../src/weapons/viewmodel-kit.js';
+import { portViewmodelDetail } from '../../src/webgpu/world/materials/viewmodel-wgsl.js';
 
 const source = new THREE.MeshPhysicalMaterial();
 source.userData.description = { parts: ['visor'] };
 source.userData.weather = { rain: { value: 0.4 } };
 source.userData.shader = { material: source };
 Object.defineProperty(source, 'live', { value: new THREE.Vector2(2, 4), configurable: true });
-source.onBeforeCompile = function (shader) { shader.visor = this.color; };
-source.customProgramCacheKey = () => 'visor';
-source.onBeforeRender = function () { this.opacity = 0.67; };
 registerWebGPUPort('clone-probe', (material, variant) => {
   material.userData.wgslWorld = {
     variant,
@@ -39,20 +39,58 @@ for (const dest of [source.clone(), new THREE.MeshPhysicalMaterial().copy(source
   assert.equal(dest.userData.weather, source.userData.weather);
   assert.equal(dest.live, source.live);
   assert.notEqual(dest.userData.description.parts, source.userData.description.parts);
-  const shader = {};
-  descriptor.onCompile(dest, shader);
-  assert.equal(shader.visor, dest.color);
-  assert.equal(dest.customProgramCacheKey(), 'visor');
-  dest.onBeforeRender();
-  assert.equal(dest.opacity, 0.67);
-  assert.equal(source.opacity, 1);
+  assert.equal(dest.onBeforeCompile, THREE.Material.prototype.onBeforeCompile);
   dest.copy(new THREE.MeshPhysicalMaterial());
   assert.equal(dest.userData.wgslWorld, undefined);
-  assert.equal(dest.live, undefined);
-  assert.equal(Object.hasOwn(dest, 'onBeforeCompile'), false);
-  assert.equal(Object.hasOwn(dest, 'onBeforeRender'), false);
-  assert.equal(dest.onBeforeCompile, THREE.Material.prototype.onBeforeCompile);
 }
+
+// A patched source cloned by three loses each own hook. copy() into an
+// already patched receiver retains the receiver's hooks and GLSL program.
+const patched = source.clone();
+patched.onBeforeCompile = function (shader) { shader.visor = this.color; };
+patched.customProgramCacheKey = () => 'visor';
+patched.onBeforeRender = function () { this.opacity = 0.67; };
+webgpuPort('clone-probe')(patched, 8);
+const nativeClone = patched.clone();
+assert.equal(nativeClone.userData.wgslWorld, undefined);
+for (const hook of ['onBeforeCompile', 'onBeforeRender', 'customProgramCacheKey']) {
+  assert.equal(nativeClone[hook], THREE.Material.prototype[hook]);
+}
+nativeClone.onBeforeCompile = patched.onBeforeCompile;
+assert.equal(resolveWorldMaterial(nativeClone).variant, 8);
+const patchedDest = new THREE.MeshPhysicalMaterial();
+patchedDest.onBeforeCompile = shader => { shader.tint = 'receiver'; };
+patchedDest.customProgramCacheKey = () => 'receiver';
+const compile = patchedDest.onBeforeCompile;
+webgpuPort('clone-probe')(patchedDest, 9);
+patchedDest.copy(patched);
+assert.equal(patchedDest.customProgramCacheKey(), 'receiver');
+assert.equal(patchedDest.onBeforeCompile, compile);
+assert.equal(patchedDest.userData.wgslWorld.variant, 9);
+const shader = {};
+patchedDest.userData.wgslWorld.onCompile(patchedDest, shader);
+assert.deepEqual(shader, { tint: 'receiver' });
+
+// STRIX 9 and M12 hardware clones a detail material, replaces userData, then
+// applies kind -1. Compare both generated GL shaders as well as the WGSL kind.
+function hardware() {
+  const parent = applyDetailShader(new THREE.MeshStandardMaterial(), 1);
+  const piece = parent.clone();
+  piece.userData = { base: 2, wear: 3 };
+  applyDetailShader(piece, -1);
+  const program = { ...THREE.ShaderLib.standard, uniforms: {} };
+  piece.onBeforeCompile(program);
+  return { piece, program };
+}
+const reference = hardware();
+registerWebGPUPort('viewmodel-detail', portViewmodelDetail);
+const actual = hardware();
+assert.equal(actual.program.vertexShader, reference.program.vertexShader);
+assert.equal(actual.program.fragmentShader, reference.program.fragmentShader);
+assert.equal(actual.piece.customProgramCacheKey(), reference.piece.customProgramCacheKey());
+assert.equal(actual.program.vertexShader.match(/varying vec3 vVmObjP;/g).length, 1);
+assert.equal(actual.piece.userData.wgslWorld.uniforms.uVmDetailKind.value, -1);
+assert.equal(actual.program.uniforms.uVmDetailKind.value, -1);
 
 const velvet = new THREE.MeshPhysicalMaterial({ sheen: 0.6 });
 Object.defineProperty(velvet, 'ghUniforms', {
