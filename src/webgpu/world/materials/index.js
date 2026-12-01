@@ -90,3 +90,5 @@ import { portOperatorBody, portK9Main, portK9Fx } from './k9-body-wgsl.js';
 registerWebGPUPort('k9-operator-body', portOperatorBody);
 registerWebGPUPort('k9-main', portK9Main);
 registerWebGPUPort('k9-fx', portK9Fx);
+import { portScatter } from './scatter-wgsl.js';
+registerWebGPUPort('scatter', portScatter);

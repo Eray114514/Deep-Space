@@ -75,7 +75,7 @@ const PATCH_UNIFORM_KEYS = [
 ];
 
 // three r185 lights_lambert_pars_fragment (candidate to lift to three-chunks-wgsl.js).
-const LAMBERT_PARS_WGSL = /* wgsl */`
+export const LAMBERT_PARS_WGSL = /* wgsl */`
 struct LambertMaterial {
   diffuseColor: vec3f,
   specularStrength: f32,
@@ -95,7 +95,7 @@ fn RE_IndirectDiffuse_Lambert(irradiance: vec3f, geometryPosition: vec3f, geomet
 `;
 
 // src/vegetation/disturbance.js DISTURBANCE_GLSL (candidate to share with scatter/near trees).
-const DISTURBANCE_WGSL = /* wgsl */`
+export const DISTURBANCE_WGSL = /* wgsl */`
 fn plantDisturbance(base: vec3f, upW: vec3f, r: f32, fallAngle: f32, scarReach: f32) -> vec4f {
   var lean = vec3f(0.0);
   var angle = 0.0;
