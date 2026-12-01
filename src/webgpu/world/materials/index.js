@@ -70,3 +70,5 @@ registerWebGPUPort('viewmodel-detail', portViewmodelDetail);
 registerWebGPUPort('viewmodel-optic-lens', portViewmodelOpticLens);
 registerWebGPUPort('viewmodel-scope-display', portViewmodelScopeDisplay);
 registerWebGPUPort('viewmodel-tactical-laser', portViewmodelTacticalLaser);
+import { portFarFlora } from './farflora-wgsl.js';
+registerWebGPUPort('farflora', portFarFlora);

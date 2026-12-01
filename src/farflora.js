@@ -19,6 +19,7 @@ import { hash3i, hashFloat } from './rng.js';
 import { buildFlora } from './flora.js';
 import { TIME, WIND } from './shaders.js';
 import { DISTURBANCE_GLSL, disturbanceUniforms, vegetationDisturbance } from './vegetation/disturbance.js';
+import { webgpuPort } from './webgpu/registry.js';
 
 export const FAR_FLORA_ENABLED = true;
 
@@ -371,6 +372,7 @@ export class FarFlora {
         // level so no tier flashes specular silver in sunlight.
         const crown = new THREE.MeshLambertMaterial(foliage);
         const material = applyTreeField(crown, this.uniforms, tier);
+        webgpuPort('farflora')?.(material, tier, this.uniforms);
         const im = new THREE.InstancedMesh(geometry, material, tier.cap);
         im.name = 'trees:' + tier.name + ':' + species.name;
         im.count = 0;
