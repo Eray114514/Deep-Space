@@ -3,6 +3,7 @@
 // Adaptation: logdepthbuf includes in both shaders (this renderer runs
 // logarithmicDepthBuffer).
 import * as THREE from 'three';
+import { webgpuPort } from '../../../webgpu/registry.js';
 
 /* ------------------------------------------------------------------ *
  *  DIEGETIC INSTRUMENTS  —  holoMat ported from TheLongSilence's
@@ -64,7 +65,7 @@ void main(){
 }`;
 
 export function holoMat(color, scanH = 0.2, gain = 1) {
-  return new THREE.ShaderMaterial({
+  const mat = new THREE.ShaderMaterial({
     vertexShader: VERT,
     fragmentShader: FRAG,
     uniforms: {
@@ -78,6 +79,8 @@ export function holoMat(color, scanH = 0.2, gain = 1) {
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
   });
+  webgpuPort('ship-holo')?.(mat);
+  return mat;
 }
 
 /**
