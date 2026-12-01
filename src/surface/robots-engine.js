@@ -5,6 +5,7 @@
 // tangent adapter.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { webgpuPort } from '../webgpu/registry.js';
 
 const sa = mergeGeometries;
 function seededRng(i = 1337) {
@@ -761,6 +762,7 @@ function createRobotFleet(i) {
     let D = t.indexOf(T);
     D >= 0 && t.splice(D, 1), D = n.indexOf(T), D >= 0 && n.splice(D, 1);
   } }, f = getCachedGullRig(), p = getCachedHoundRig(), d = [], v = [];
+  webgpuPort('robot-cone')?.(u.cone);
   for (let T = 0; T < ROBOT_TUNE.poolGulls; T++) {
     let D = createGull(h, f, u, T);
     d.push(D), s.add(D.rig.group);
