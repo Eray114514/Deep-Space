@@ -1,20 +1,21 @@
-// Line-for-line WGSL translation of the underwater god-ray shafts ShaderMaterial
-// in src/underwater.js (UnderwaterSystem.shaftMat).
-// Source: the program WebGL compiled, preprocessed
-// (test-results/webgpu-world/programs/underwater-shaft-253.active.*).
+// Line-for-line WGSL translations of the ShaderMaterials in src/underwater.js
+// (UnderwaterSystem): the god-ray shafts (shaftMat), the marine snow and
+// micro-bubbles (snowMat) and the surface skim spray (sprayMat).
+// Source: the programs WebGL compiled, preprocessed (test-results/webgpu-world/
+// programs/underwater-{shaft-253,snow-254,spray-256}.active.*).
 // Logarithmic depth lines are dropped (reversed depth, see ../wgsl-mesh.js).
-//
-// Note on UnderwaterSystem.snowMat and UnderwaterSystem.sprayMat:
-// Both render on THREE.Points using variable gl_PointSize (1.2..6.8 px and
-// 1.5..42.0 px) and gl_PointCoord. WgslWorldRenderer currently skips non-Mesh
-// objects (`!object.isMesh`) and WebGPU point-list primitives are fixed 1x1 px
-// without gl_PointSize/gl_PointCoord, so those two remain unported until the
-// renderer supports point-sprite expansion (or the geometry is converted to
-// instanced quads).
 //
 // Translation notes:
 // - shaftMat uses DoubleSide, depthTest true, depthWrite false, and three's
 //   non-premultiplied AdditiveBlending (`blendFuncSeparate(SRC_ALPHA, ONE, ONE, ONE)`).
+// - snowMat and sprayMat draw THREE.Points: `pointSprites: true`; gl_PointSize
+//   goes through worldPointSprite (same [1, ALIASED_POINT_SIZE_RANGE] clamp)
+//   and gl_PointCoord is the sprite's pointCoord (upper-left origin).
+// - GLSL mod(x, y) is x - y * floor(x / y); WGSL `%` truncates, so glslMod
+//   spells the GLSL definition out.
+// - snowMat: AdditiveBlending as above; sprayMat: NormalBlending
+//   (`blendFuncSeparate(SRC_ALPHA, ONE_MINUS_SRC_ALPHA, ONE, ONE_MINUS_SRC_ALPHA)`,
+//   the renderer's 'alpha' shorthand). Both depthTest true, depthWrite false.
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
@@ -93,6 +94,171 @@ export function portUnderwaterShaft(material) {
     attributes: [['position'], ['uv'], ['aSeed']],
     phase: 'transparent',
     state: SHAFT_STATE,
+    castShadow: false,
+  };
+  return material;
+}
+
+const SNOW_LAYOUT = [
+  ['uTime', 'f32'],
+  ['uOpacity', 'f32'],
+  ['uPixelRatio', 'f32'],
+  ['uBiolumGlow', 'f32'],
+  ['uBox', 'vec3f'],
+  ['uScroll', 'vec3f'],
+  ['uUp', 'vec3f'],
+  ['uRight', 'vec3f'],
+  ['uForward', 'vec3f'],
+  ['uColor', 'vec3f'],
+  ['uBiolumColor', 'vec3f'],
+];
+
+export const underwaterSnowWGSL = /* wgsl */`
+${struct('UnderwaterSnowUniforms', SNOW_LAYOUT)}
+@group(2) @binding(0) var<uniform> U: UnderwaterSnowUniforms;
+
+fn glslMod(x: vec3f, y: vec3f) -> vec3f { return x - y * floor(x / y); }
+
+struct VOut {
+  @builtin(position) position: vec4f,
+  @location(0) pointCoord: vec2f,
+  @location(1) vAlpha: f32,
+  @location(2) vBubble: f32,
+  @location(3) vSpark: f32,
+}
+
+@vertex fn vs(
+  @location(0) position: vec3f,
+  @location(1) aMeta: vec4f,
+  @builtin(vertex_index) vertex: u32,
+) -> VOut {
+  var out: VOut;
+  var p = position - U.uScroll;
+  // Bubbles rise gently along local up; marine snow sways lazily in current
+  p.y += U.uTime * aMeta.w * mix(0.22, 1.0, aMeta.y);
+  p.x += sin(U.uTime * 0.65 + aMeta.z) * 0.42;
+  p.z += cos(U.uTime * 0.52 + aMeta.z * 1.37) * 0.42;
+  // Wrap toroidally inside camera-local cube
+  p = glslMod(p + U.uBox * 0.5, U.uBox) - U.uBox * 0.5;
+  let worldOffset = U.uRight * p.x + U.uUp * p.y + U.uForward * p.z;
+  let mvPosition = object.modelViewMatrix * vec4f(worldOffset, 1.0);
+  let dist = max(length(mvPosition.xyz), 0.6);
+  let edgeFade = smoothstep(2.4, 5.2, dist) * (1.0 - smoothstep(U.uBox.x * 0.34, U.uBox.x * 0.49, dist));
+  let pulse = 0.72 + 0.28 * sin(U.uTime * 2.2 + aMeta.z * 3.1);
+  out.vAlpha = edgeFade * U.uOpacity * pulse;
+  out.vBubble = aMeta.y;
+  out.vSpark = fract(aMeta.z * 1.713);
+  let pointSize = clamp(aMeta.x * U.uPixelRatio * (11.5 / dist), 1.2, 6.8);
+  let sprite = worldPointSprite(frame.projectionMatrix * mvPosition, pointSize, vertex);
+  out.position = sprite.position;
+  out.pointCoord = sprite.pointCoord;
+  return out;
+}
+
+@fragment fn fs(in: VOut) -> @location(0) vec4f {
+  let uv = in.pointCoord * 2.0 - 1.0;
+  let r2 = dot(uv, uv);
+  if (r2 > 1.0) { discard; }
+  let r = sqrt(r2);
+  // Micro-bubbles have a crisp specular rim + bright off-center glint;
+  // marine snow is a soft bokeh mote.
+  let mote = exp(-r2 * 3.8);
+  let rim = smoothstep(0.42, 0.88, r) * (1.0 - smoothstep(0.88, 1.0, r));
+  let spec = exp(-dot(uv - vec2f(-0.32, -0.34), uv - vec2f(-0.32, -0.34)) * 18.0);
+  let shape = mix(mote * 0.62, rim * 0.68 + spec * 0.95 + mote * 0.22, in.vBubble);
+  let bioSelect = smoothstep(0.45, 0.9, in.vSpark) * U.uBiolumGlow;
+  let col = mix(U.uColor, U.uBiolumColor * 1.65, vec3f(clamp(bioSelect, 0.0, 1.0)));
+  let alpha = shape * in.vAlpha * mix(0.65, 1.25, bioSelect);
+  if (alpha < 0.004) { discard; }
+  return vec4f(col * alpha, alpha);
+}
+`;
+
+const SNOW_STATE = {
+  depthTest: true,
+  depthWrite: false,
+  cullMode: 'none',
+  blend: ADDITIVE,
+};
+
+/** Underwater marine snow and rising micro-bubbles (src/underwater.js snowMat). */
+export function portUnderwaterSnow(material) {
+  if (material.userData.wgslWorld) return material;
+  material.userData.wgslWorld = {
+    code: underwaterSnowWGSL,
+    layout: SNOW_LAYOUT,
+    uniforms: material.uniforms,
+    attributes: [['position'], ['aMeta']],
+    pointSprites: true,
+    phase: 'transparent',
+    state: SNOW_STATE,
+    castShadow: false,
+  };
+  return material;
+}
+
+const SPRAY_LAYOUT = [
+  ['uColor', 'vec3f'],
+  ['uPixelRatio', 'f32'],
+];
+
+export const underwaterSprayWGSL = /* wgsl */`
+${struct('UnderwaterSprayUniforms', SPRAY_LAYOUT)}
+@group(2) @binding(0) var<uniform> U: UnderwaterSprayUniforms;
+
+struct VOut {
+  @builtin(position) position: vec4f,
+  @location(0) pointCoord: vec2f,
+  @location(1) vLife: f32,
+}
+
+@vertex fn vs(
+  @location(0) position: vec3f,
+  @location(1) aLife: f32,
+  @location(2) aSize: f32,
+  @builtin(vertex_index) vertex: u32,
+) -> VOut {
+  var out: VOut;
+  out.vLife = aLife;
+  let mvPosition = object.modelViewMatrix * vec4f(position, 1.0);
+  let dist = max(length(mvPosition.xyz), 0.5);
+  let pointSize = select(0.0, clamp(aSize * U.uPixelRatio * (26.0 / dist), 1.5, 42.0), aLife > 0.001);
+  let sprite = worldPointSprite(frame.projectionMatrix * mvPosition, pointSize, vertex);
+  out.position = sprite.position;
+  out.pointCoord = sprite.pointCoord;
+  return out;
+}
+
+@fragment fn fs(in: VOut) -> @location(0) vec4f {
+  if (in.vLife <= 0.001) { discard; }
+  let uv = in.pointCoord * 2.0 - 1.0;
+  let r2 = dot(uv, uv);
+  if (r2 > 1.0) { discard; }
+  let puff = exp(-r2 * 2.6) * (1.0 - r2);
+  let alpha = puff * in.vLife * 0.52;
+  if (alpha < 0.004) { discard; }
+  return vec4f(U.uColor, alpha);
+}
+`;
+
+const SPRAY_STATE = {
+  depthTest: true,
+  depthWrite: false,
+  cullMode: 'none',
+  blend: 'alpha',
+};
+
+/** Surface skim spray and water-entry splash droplets (src/underwater.js sprayMat). */
+export function portUnderwaterSpray(material) {
+  if (material.userData.wgslWorld) return material;
+  material.userData.wgslWorld = {
+    code: underwaterSprayWGSL,
+    layout: SPRAY_LAYOUT,
+    uniforms: material.uniforms,
+    attributes: [['position'], ['aLife'], ['aSize']],
+    pointSprites: true,
+    phase: 'transparent',
+    state: SPRAY_STATE,
     castShadow: false,
   };
   return material;

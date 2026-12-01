@@ -237,6 +237,7 @@ export class UnderwaterSystem {
         }
       `,
     });
+    webgpuPort('underwater-snow')?.(this.snowMat);
     this.snowPoints = new THREE.Points(snowGeo, this.snowMat);
     this.snowPoints.frustumCulled = false;
     this.snowPoints.visible = false;
@@ -401,6 +402,7 @@ export class UnderwaterSystem {
         }
       `,
     });
+    webgpuPort('underwater-spray')?.(this.sprayMat);
     this.sprayPoints = new THREE.Points(sprayGeo, this.sprayMat);
     this.sprayPoints.frustumCulled = false;
     this.sprayPoints.visible = false;
