@@ -70,22 +70,39 @@ const isPatched = (material) => material.onBeforeCompile !== THREE.Material.prot
 const isUnmigrated = (material) => material && !isWorld(material) && !material.isNodeMaterial
   && (material.isShaderMaterial || material.isRawShaderMaterial || isPatched(material));
 
+function skipThreeMaterial(material, object) {
+  if (isWorld(material)) return true;
+  if (!isUnmigrated(material)) return false;
+  const kind = material.isShaderMaterial || material.isRawShaderMaterial ? material.type : `${material.type}+onBeforeCompile`;
+  const key = `${kind}:${material.name || object.name || object.type}`;
+  const entry = unmigratedMaterials.get(key) || { objects: new Set(), renders: 0 };
+  entry.objects.add(object.name || object.type);
+  entry.renders++;
+  unmigratedMaterials.set(key, entry);
+  return true;
+}
+
 function hideUnmigrated(roots, hidden) {
   for (const root of roots) root?.traverseVisible?.((object) => {
-    const materials = Array.isArray(object.material) ? object.material : [object.material];
-    // WGSL world materials are drawn by WgslWorldRenderer, not by three.
-    if (materials.some(isWorld)) { hidden.push(object); return; }
-    const bad = materials.find(isUnmigrated);
-    if (!bad) return;
-    const kind = bad.isShaderMaterial || bad.isRawShaderMaterial ? bad.type : `${bad.type}+onBeforeCompile`;
-    const key = `${kind}:${bad.name || object.name || object.type}`;
-    const entry = unmigratedMaterials.get(key) || { objects: new Set(), renders: 0 };
-    entry.objects.add(object.name || object.type);
-    entry.renders++;
-    unmigratedMaterials.set(key, entry);
-    hidden.push(object);
+    const original = object.material;
+    if (Array.isArray(original)) {
+      if (!original.some((m) => isWorld(m) || isUnmigrated(m))) return;
+      // Preserve three-managed slots on mixed rigs. Missing group materials
+      // are skipped by the render list. Bone and child mesh traversal continues.
+      object.material = original.map((m) => skipThreeMaterial(m, object) ? undefined : m);
+      hidden.push({ object, original });
+    } else if (skipThreeMaterial(original, object)) {
+      hidden.push({ object });
+    }
   });
-  for (const object of hidden) object.visible = false;
+  for (const { object, original } of hidden) if (!original) object.visible = false;
+}
+
+function restoreHidden(hidden) {
+  for (const { object, original } of hidden) {
+    if (original) object.material = original;
+    else object.visible = true;
+  }
 }
 
 export function installUnmigratedMaterialGuard(renderer) {
@@ -124,7 +141,7 @@ export function installUnmigratedMaterialGuard(renderer) {
     try {
       return render(scene, camera);
     } finally {
-      for (const object of hidden) object.visible = true;
+      restoreHidden(hidden);
     }
   };
   renderer.render = (scene, camera) => {
@@ -182,7 +199,7 @@ export function installUnmigratedMaterialGuard(renderer) {
       renderer.depth = depth;
       renderer.stencil = stencil;
       renderer.setRenderTarget(saved, face, mip);
-      for (const object of hidden) object.visible = true;
+      restoreHidden(hidden);
     }
   };
   renderer.__unmigratedGuard = true;

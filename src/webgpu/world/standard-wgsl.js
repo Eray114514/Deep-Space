@@ -29,11 +29,12 @@ struct VOut {
 
 @vertex fn vs(@location(0) position: vec3f, @location(1) normal: vec3f) -> VOut {
   var out: VOut;
-  let objectNormal = vec3f(normal);
+  var objectNormal = vec3f(normal);
+  var transformed = vec3f(position);
+  /* world_deform_vertex */
   var transformedNormal = objectNormal;
   transformedNormal = object.normalMatrix * transformedNormal;
   out.vNormal = normalize(transformedNormal);
-  let transformed = vec3f(position);
   var mvPosition = vec4f(transformed, 1.0);
   mvPosition = object.modelViewMatrix * mvPosition;
   out.position = frame.projectionMatrix * mvPosition;
@@ -125,6 +126,7 @@ export const portStandardMaterial = worldMaterialPort(function (material) {
   const emissive = new THREE.Color();
   material.userData.wgslWorld = {
     code: standardWGSL,
+    deformation: true,
     layout: [
       ['diffuse', 'vec3f'], ['opacity', 'f32'], ['emissive', 'vec3f'], ['roughness', 'f32'],
       ['metalness', 'f32'], ['fog', 'f32'],

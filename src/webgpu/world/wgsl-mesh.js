@@ -40,6 +40,14 @@
 //               Misaligned fields, tight triples and instance divisors are
 //               converted on source-version changes. Excess slots are packed
 //               by step rate. InstancedMesh appends its four matrix columns.
+//   deformation true enables skin and morph variants of vs. Initialize
+//               var objectNormal and var transformed from normal/position,
+//               then include /* world_deform_vertex */. The renderer adds
+//               skinIndex/skinWeight inputs, vertex_index and group 3 only
+//               when the mesh uses them. Optional skinVertex supplies code
+//               for /* world_skin_vertex */ with skinMatrix in scope.
+//               Group 3 holds the bind matrices,
+//               morph weights, skeleton matrix palette and r185 morph atlas.
 //   textures    [{ binding, uniform, kind?, sampleType?, sampler?: { binding,
 //                  compare? }, texelData? }]. kind is a GPUTextureViewDimension
 //               (default '2d', 'array' aliases '2d-array'). sampleType follows
@@ -82,6 +90,8 @@ import * as THREE from 'three/webgpu';
 import { computeUniformLayout, packUniforms } from '../post/wgsl-pass.js';
 import { vertexField, shaderInput } from './vertex-formats.js';
 import { packVertexSlots } from './pack-vertex-slots.js';
+import { WorldDeformation } from './deformation.js';
+import { collectWorldDraws } from './draw-groups.js';
 import { TexelData } from './texel-data.js';
 import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
 import { WorldShadow, SHADOW_FORMAT, shadowCullMode } from './world-shadow.js';
@@ -129,7 +139,6 @@ const _mv = new THREE.Matrix4();
 const _n = new THREE.Matrix3();
 const _projView = new THREE.Matrix4();
 const _frustum = new THREE.Frustum();
-const _sphere = new THREE.Sphere();
 const _v = new THREE.Vector3();
 
 function uniformScratch(size) {
@@ -153,6 +162,8 @@ export class WgslWorldRenderer {
     this.renderer = renderer;
     const device = this.device = renderer.backend.device;
     this.texelData = new TexelData(device);
+    this.deformation = new WorldDeformation(device);
+    this.groupDraws = new WeakMap();
     this.floatFilterable = device.features.has('float32-filterable');
     // WebGL never clips at the far plane in practice (its float32 projection
     // rounds the far clip away), and the game places stars and the galactic
@@ -355,6 +366,12 @@ export class WgslWorldRenderer {
     return state;
   }
 
+  meshState(material, mesh) {
+    const base = this.materialState(material);
+    return base.descriptor.deformation
+      ? this.deformation.variant(base, mesh, this.frameLayout, this.objectLayout, FRAME_WGSL) : base;
+  }
+
   // Vertex buffers for a geometry under a material's attribute list: one
   // slot per plain attribute, one per interleaved buffer, one stride-0 slot
   // for every attribute the geometry lacks. Cached per geometry and material
@@ -446,15 +463,20 @@ export class WgslWorldRenderer {
     return pipeline;
   }
 
-  drawState(mesh, state, desc) {
-    let entry = this.draws.get(mesh);
+  drawState(mesh, state, desc, group = null) {
+    let draws = this.draws;
+    if (group) {
+      draws = this.groupDraws.get(group);
+      if (!draws) this.groupDraws.set(group, draws = new WeakMap());
+    }
+    let entry = draws.get(mesh);
     if (!entry) {
       const objectBuffer = this.device.createBuffer({ size: OBJECT_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       entry = {
         objectBuffer, objectData: new Float32Array(OBJECT_BYTES / 4),
         objectGroup: this.device.createBindGroup({ layout: this.objectLayout, entries: [{ binding: 0, resource: { buffer: objectBuffer } }] }),
       };
-      this.draws.set(mesh, entry);
+      draws.set(mesh, entry);
     }
     if (desc.bindingScope === 'pass') {
       if (this.hooks && (mesh.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender
@@ -537,7 +559,7 @@ export class WgslWorldRenderer {
     this.device.queue.writeBuffer(buffer, 0, f);
   }
 
-  #bindGeometry(pass, layout, mesh, instanced) {
+  #bindGeometry(pass, layout, mesh, instanced, group) {
     const geometry = mesh.geometry;
     for (const update of layout.updates) update();
     layout.sources.forEach((source, slot) => {
@@ -553,6 +575,10 @@ export class WgslWorldRenderer {
     if (instances <= 0) return;
     if (instanced) pass.setVertexBuffer(layout.instanceSlot, this.gpuBuffer(mesh.instanceMatrix, GPUBufferUsage.VERTEX));
     const range = geometry.drawRange;
+    const start = Math.max(range.start, group?.start ?? 0);
+    const total = geometry.index?.count ?? geometry.attributes.position.count;
+    const end = Math.min(total, range.start + range.count, group ? group.start + group.count : Infinity);
+    if (end <= start) return;
     if (geometry.index) {
       let index = geometry.index;
       if (index.array instanceof Uint8Array) {
@@ -566,10 +592,9 @@ export class WgslWorldRenderer {
         index = wide;
       }
       pass.setIndexBuffer(this.gpuBuffer(index, GPUBufferUsage.INDEX), index.array instanceof Uint32Array ? 'uint32' : 'uint16');
-      pass.drawIndexed(Math.min(index.count - range.start, range.count), instances, range.start);
+      pass.drawIndexed(end - start, instances, start);
     } else {
-      const total = geometry.getAttribute('position').count;
-      pass.draw(Math.min(total - range.start, range.count), instances, range.start);
+      pass.draw(end - start, instances, start);
     }
   }
 
@@ -622,20 +647,23 @@ export class WgslWorldRenderer {
       depthStencilAttachment: { view: target, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
     });
     this.passId++;
-    for (const mesh of casters) {
-      const material = mesh.material, desc = material.userData.wgslWorld;
-      if (this.hooks) mesh.onBeforeShadow?.(this.renderer, scene, mainCamera, camera, mesh.geometry, material, null);
+    for (const item of casters) {
+      const mesh = item.isMesh ? item : item.mesh;
+      const material = item.material, group = item.isMesh ? null : item.group;
+      const desc = material.userData.wgslWorld;
+      if (this.hooks) mesh.onBeforeShadow?.(this.renderer, scene, mainCamera, camera, mesh.geometry, material, group);
       const instanced = Boolean(mesh.isInstancedMesh);
-      const state = this.materialState(material);
+      const state = this.meshState(material, mesh);
       const layout = this.vertexLayout(state, mesh.geometry, instanced);
       const pipeline = this.pipeline(material, state, 'shadow', null, SHADOW_FORMAT, instanced, layout);
-      const entry = this.drawState(mesh, state, desc);
+      const entry = this.drawState(mesh, state, desc, group);
       this.#writeObject(entry, mesh, camera.matrixWorldInverse);
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, this.shadowPassFrameGroup);
       pass.setBindGroup(1, entry.objectGroup);
       pass.setBindGroup(2, entry.materialGroup);
-      this.#bindGeometry(pass, layout, mesh, instanced);
+      if (state.deformationLayout) this.deformation.bind(pass, state, mesh, entry, this.passId);
+      this.#bindGeometry(pass, layout, mesh, instanced, group);
     }
     pass.end();
     // Submitted before the colour passes rewrite the per-mesh buffers.
@@ -684,19 +712,12 @@ export class WgslWorldRenderer {
     const items = [];
     scene.traverseVisible((object) => {
       if (!object.isMesh || !object.layers.test(camera.layers)) return;
-      const desc = object.material?.userData?.wgslWorld;
-      if (!desc || (desc.phase || 'opaque') !== phase) return;
-      if (object.frustumCulled && object.geometry) {
-        if (!object.geometry.boundingSphere) object.geometry.computeBoundingSphere();
-        _sphere.copy(object.geometry.boundingSphere).applyMatrix4(object.matrixWorld);
-        if (!_frustum.intersectsSphere(_sphere)) { this.stats.culled++; return; }
-      }
-      items.push(object);
+      collectWorldDraws(items, object, _frustum, phase, this.stats);
     });
     if (!items.length) return 0;
     if (!this.frameGroup) this.beginFrame(scene, camera);
     if (phase === 'transparent') {
-      for (const o of items) o.__wgslDepth = _v.setFromMatrixPosition(o.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z;
+      for (const o of items) o.__wgslDepth = _v.setFromMatrixPosition((o.isMesh ? o : o.mesh).matrixWorld).applyMatrix4(camera.matrixWorldInverse).z;
       items.sort((a, b) => (a.renderOrder - b.renderOrder) || (a.__wgslDepth - b.__wgslDepth));
     } else items.sort((a, b) => a.renderOrder - b.renderOrder);
 
@@ -715,24 +736,27 @@ export class WgslWorldRenderer {
       depthStencilAttachment: { view: depthTexture.createView(), depthLoadOp: 'load', depthStoreOp: 'store' },
     });
     this.passId++;
-    for (const mesh of items) {
-      const material = mesh.material, desc = material.userData.wgslWorld, geometry = mesh.geometry;
+    for (const item of items) {
+      const mesh = item.isMesh ? item : item.mesh;
+      const material = item.material, group = item.isMesh ? null : item.group;
+      const desc = material.userData.wgslWorld, geometry = mesh.geometry;
       // three's per-draw hooks keep driving the uniforms, as on WebGL.
       if (this.hooks) {
-        mesh.onBeforeRender?.(this.renderer, scene, camera, geometry, material, null);
-        material.onBeforeRender?.(this.renderer, scene, camera, geometry, mesh, null);
+        mesh.onBeforeRender?.(this.renderer, scene, camera, geometry, material, group);
+        material.onBeforeRender?.(this.renderer, scene, camera, geometry, mesh, group);
       }
       const instanced = Boolean(mesh.isInstancedMesh);
-      const state = this.materialState(material);
+      const state = this.meshState(material, mesh);
       const layout = this.vertexLayout(state, geometry, instanced);
       const pipeline = this.pipeline(material, state, 'color', colorTexture.format, depthTexture.format, instanced, layout, depthTexture.sampleCount, clipDepth);
-      const entry = this.drawState(mesh, state, desc);
+      const entry = this.drawState(mesh, state, desc, group);
       this.#writeObject(entry, mesh, camera.matrixWorldInverse);
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, this.frameGroup);
       pass.setBindGroup(1, entry.objectGroup);
       pass.setBindGroup(2, entry.materialGroup);
-      this.#bindGeometry(pass, layout, mesh, instanced);
+      if (state.deformationLayout) this.deformation.bind(pass, state, mesh, entry, this.passId);
+      this.#bindGeometry(pass, layout, mesh, instanced, group);
       this.stats.drawn++;
     }
     pass.end();

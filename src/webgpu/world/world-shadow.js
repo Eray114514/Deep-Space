@@ -11,6 +11,7 @@
 // The depth pass rasterises with that projection remapped to WebGPU's z in
 // [0, 1] (z' = (z + w) / 2), which stores exactly the GL window depth; rows
 // are top-down on WebGPU, which shadowCompare() undoes when sampling.
+import { collectWorldDraws } from './draw-groups.js';
 import * as THREE from 'three/webgpu';
 
 const GL_BIAS = new THREE.Matrix4().set(
@@ -31,7 +32,6 @@ const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.Doub
 
 const _projView = new THREE.Matrix4();
 const _frustum = new THREE.Frustum();
-const _sphere = new THREE.Sphere();
 const _target = new THREE.Vector3();
 
 export const SHADOW_FORMAT = 'depth32float';
@@ -115,15 +115,7 @@ export class WorldShadow {
     this.stats.culled = 0;
     scene.traverseVisible((object) => {
       if (!object.isMesh || !object.castShadow || !object.layers.test(mainCamera.layers)) return;
-      const material = object.material;
-      const desc = material?.userData?.wgslWorld;
-      if (!desc || material.visible === false || desc.castShadow === false) return;
-      if (object.frustumCulled && object.geometry) {
-        if (!object.geometry.boundingSphere) object.geometry.computeBoundingSphere();
-        _sphere.copy(object.geometry.boundingSphere).applyMatrix4(object.matrixWorld);
-        if (!_frustum.intersectsSphere(_sphere)) { this.stats.culled++; return; }
-      }
-      casters.push(object);
+      collectWorldDraws(casters, object, _frustum, 'shadow', this.stats);
     });
     this.stats.casters = casters.length;
     return casters;
