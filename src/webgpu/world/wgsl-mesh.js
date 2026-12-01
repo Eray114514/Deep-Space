@@ -21,19 +21,18 @@
 //               bindings cost nothing.
 //   layout      ordered [name, wgslType] list for U (wgsl-pass.js packing rules)
 //   uniforms    the material's { name: { value } } objects (shared with JS code)
-//   attributes  [[attributeName], ...] in @location order (a second entry,
-//               the old format string, is ignored). The vertex layout follows
-//               the geometry: plain and interleaved Float32 attributes, any
-//               item size; the shader may declare more components than the
-//               attribute has (filled with 0, 0, 0, 1 as on WebGL), and an
-//               attribute the geometry lacks reads the constant (0, 0, 0, 1),
-//               WebGL's default. InstancedBufferAttributes (plain or in an
-//               InstancedInterleavedBuffer, meshPerAttribute 1) step per
-//               instance and an InstancedBufferGeometry draws instanceCount
-//               instances. An InstancedMesh also gets its
-//               instanceMatrix as four vec4f at the next four locations.
-//               Layouts exceeding maxVertexBuffers are interleaved by step
-//               rate and refreshed when a contributing attribute changes.
+//   attributes  [[name, shaderInputType?], ...] in @location order. Omit the
+//               type for floating-point shader inputs, or give the WGSL type
+//               (e.g. vec3f, vec2i, u32). Legacy float32xN spellings work.
+//               The geometry supplies the storage: Float32, three Float16,
+//               signed/unsigned 8/16/32-bit, plain or interleaved. Normalized
+//               integers feed floats. Raw integers feed floats by numeric
+//               conversion, or matching signed/unsigned WGSL integer inputs.
+//               Missing lanes/attributes read (0,0,0,1). A declared width
+//               permits zero-copy fetches of padded triples (HALCYON normals).
+//               Misaligned fields, tight triples and instance divisors are
+//               converted on source-version changes. Excess slots are packed
+//               by step rate. InstancedMesh appends its four matrix columns.
 //   textures    [{ binding, uniform, kind: '2d' | '3d' | 'cube',
 //                  sampler: { binding } }]. The sample type follows the bound
 //               three texture: depth textures bind as texture_depth_*, 32-bit
@@ -71,6 +70,7 @@
 // dropped; shadow coordinates are WebGL's (see shadowCompare).
 import * as THREE from 'three/webgpu';
 import { computeUniformLayout, packUniforms } from '../post/wgsl-pass.js';
+import { vertexField, shaderInput } from './vertex-formats.js';
 import { packVertexSlots } from './pack-vertex-slots.js';
 import { TexelData } from './texel-data.js';
 import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
@@ -101,7 +101,6 @@ struct Object {
 
 const FRAME_BYTES = 176;
 const OBJECT_BYTES = 192;
-const FLOAT_FORMAT = [null, 'float32', 'float32x2', 'float32x3', 'float32x4'];
 const BLEND = {
   alpha: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } },
   additive: { color: { srcFactor: 'src-alpha', dstFactor: 'one' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } },
@@ -142,6 +141,7 @@ export class WgslWorldRenderer {
     this.materials = new WeakMap();   // material -> { version, module, layouts, pipelines }
     this.draws = new WeakMap();       // mesh -> per-mesh buffers and bind groups
     this.buffers = new WeakMap();     // BufferAttribute -> { buffer, version }
+    this.byteIndices = new WeakMap();
     this.samplers = new Map();
     this.time = 0;
     // Replay tools turn the per-draw hooks off to keep captured uniform values.
@@ -295,6 +295,7 @@ export class WgslWorldRenderer {
       version: desc.version || 0, types, sampleTypes, layout, module, materialLayout,
       pipelineLayout: this.device.createPipelineLayout({ bindGroupLayouts: [this.frameLayout, this.objectLayout, materialLayout] }),
       attributes: desc.attributes || [['position', 'float32x3']],
+      inputs: (desc.attributes || [['position', 'float32x3']]).map(([, type]) => shaderInput(type)),
       textures,
       pipelines: new Map(),
     };
@@ -307,62 +308,34 @@ export class WgslWorldRenderer {
   // for every attribute the geometry lacks. Cached per geometry and material
   // (terrain chunks share one geometry between the surface and its underlay).
   vertexLayout(state, geometry, instanced = false) {
-    const names = state.attributes.map(([name]) => name);
-    const signature = names.map((name) => {
-      const a = geometry.getAttribute(name);
-      if (!a) return '-';
-      return a.isInterleavedBufferAttribute ? `${a.data.uuid}+${a.offset}` : a.uuid;
-    }).join('|');
     let perGeometry = this.layouts.get(geometry);
     if (!perGeometry) this.layouts.set(geometry, perGeometry = new Map());
     let layout = perGeometry.get(state);
-    if (layout && layout.signature === signature && layout.instanced === instanced
-      && layout.attributes.every((a, i) => a === geometry.getAttribute(names[i]))) return layout;
-    const slots = new Map();
-    const buffers = [];
-    const sources = [];
-    const slotFor = (id, source, arrayStride, stepMode = 'vertex') => {
-      if (!slots.has(id)) {
-        slots.set(id, buffers.length);
-        buffers.push({ arrayStride, stepMode, attributes: [] });
-        sources.push(source);
-      }
-      return buffers[slots.get(id)];
-    };
-    const keyParts = [];
-    // InstancedBufferGeometry: per-instance attributes step once per instance.
+    if (layout && layout.instanced === instanced && state.attributes.every(
+      ([name], i) => layout.attributes[i] === geometry.getAttribute(name))) return layout;
+
+    const buffers = [], sources = [], updates = [];
     let maxInstances = Infinity;
-    names.forEach((name, location) => {
-      const a = geometry.getAttribute(name);
-      if (!a) {
-        slotFor('default', null, 0).attributes.push({ shaderLocation: location, offset: 0, format: 'float32x4' });
-        keyParts.push(`d${slots.get('default')}`);
-        return;
+    const attributes = state.attributes.map(([name], location) => {
+      const attribute = geometry.getAttribute(name);
+      const input = state.inputs[location];
+      // A scalar zero supplies (0,0,0,1) under all three numeric types.
+      const field = attribute ? vertexField(attribute, input, this.device.limits.maxVertexBufferArrayStride)
+        : { source: null, arrayStride: 0, offset: 0, format: input.type + '32', stepMode: 'vertex' };
+      if (field.update) updates.push(field.update);
+      if (field.stepMode === 'instance') maxInstances = Math.min(maxInstances, field.count);
+      let slot = sources.indexOf(field.source);
+      if (slot < 0) {
+        slot = sources.length;
+        sources.push(field.source);
+        buffers.push({ arrayStride: field.arrayStride, stepMode: field.stepMode, attributes: [] });
       }
-      const array = a.isInterleavedBufferAttribute ? a.data.array : a.array;
-      if (!(array instanceof Float32Array) || a.normalized) {
-        throw new TypeError(`WGSL world: attribute "${name}" must be a non-normalised Float32 attribute`);
-      }
-      const format = FLOAT_FORMAT[a.itemSize];
-      const perInstance = a.isInterleavedBufferAttribute ? Boolean(a.data.isInstancedInterleavedBuffer) : Boolean(a.isInstancedBufferAttribute);
-      const meshPerAttribute = a.isInterleavedBufferAttribute ? a.data.meshPerAttribute : a.meshPerAttribute;
-      if (perInstance && (meshPerAttribute ?? 1) !== 1) {
-        throw new TypeError(`WGSL world: attribute "${name}" has meshPerAttribute ${meshPerAttribute}; only 1 is supported`);
-      }
-      const step = perInstance ? 'instance' : 'vertex';
-      if (perInstance) maxInstances = Math.min(maxInstances, a.count);
-      if (a.isInterleavedBufferAttribute) {
-        const stride = a.data.stride * 4;
-        slotFor(a.data, a.data, stride, step).attributes.push({ shaderLocation: location, offset: a.offset * 4, format });
-        keyParts.push(`i${step[0]}${slots.get(a.data)}:${stride}:${a.offset}:${a.itemSize}`);
-      } else {
-        slotFor(a, a, a.itemSize * 4, step).attributes.push({ shaderLocation: location, offset: 0, format });
-        keyParts.push(`b${step[0]}${slots.get(a)}:${a.itemSize}`);
-      }
+      buffers[slot].attributes.push({ shaderLocation: location, offset: field.offset, format: field.format });
+      return attribute;
     });
-    const updates = packVertexSlots(buffers, sources, this.device.limits.maxVertexBuffers - Number(instanced));
-    layout = { signature, buffers, sources, key: keyParts.join(','), instanceSlot: buffers.length, maxInstances,
-      instanced, updates, attributes: names.map((name) => geometry.getAttribute(name)) };
+    updates.push(...packVertexSlots(buffers, sources, this.device.limits.maxVertexBuffers - Number(instanced)));
+    layout = { buffers, sources, key: JSON.stringify(buffers), instanceSlot: buffers.length, maxInstances,
+      instanced, updates, attributes };
     perGeometry.set(state, layout);
     return layout;
   }
@@ -484,7 +457,7 @@ export class WgslWorldRenderer {
     layout.sources.forEach((source, slot) => {
       pass.setVertexBuffer(slot, source ? this.gpuBuffer(source, GPUBufferUsage.VERTEX) : this.defaultVertexBuffer);
     });
-    let instances = instanced ? mesh.count : 1;
+    let instances = instanced ? Math.min(mesh.count, layout.maxInstances) : 1;
     if (geometry.isInstancedBufferGeometry) {
       // three: instanceCount, capped by the per-instance attributes' length.
       instances = Math.min(geometry.instanceCount, layout.maxInstances);
@@ -495,7 +468,17 @@ export class WgslWorldRenderer {
     if (instanced) pass.setVertexBuffer(layout.instanceSlot, this.gpuBuffer(mesh.instanceMatrix, GPUBufferUsage.VERTEX));
     const range = geometry.drawRange;
     if (geometry.index) {
-      const index = geometry.index;
+      let index = geometry.index;
+      if (index.array instanceof Uint8Array) {
+        let wide = this.byteIndices.get(index);
+        if (!wide || wide.version !== index.version) {
+          wide ||= { array: new Uint16Array(index.count), count: index.count };
+          wide.array.set(index.array);
+          wide.version = index.version;
+          this.byteIndices.set(index, wide);
+        }
+        index = wide;
+      }
       pass.setIndexBuffer(this.gpuBuffer(index, GPUBufferUsage.INDEX), index.array instanceof Uint32Array ? 'uint32' : 'uint16');
       pass.drawIndexed(Math.min(index.count - range.start, range.count), instances, range.start);
     } else {
