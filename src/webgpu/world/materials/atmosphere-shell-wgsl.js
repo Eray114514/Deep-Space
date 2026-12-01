@@ -12,6 +12,9 @@
 // not bind a scene depth texture (the world renderer has no scene-depth input
 // for world materials; the GLSL decode also assumes logarithmic depth). If a
 // writer ever appears, the port needs that renderer capability first.
+//
+// Depth: the GLSL is tested against logarithmic depth with a plain projection;
+// webglShellDepth() reproduces which pixels that lets through (see there).
 import { atmosphereQuadratureWGSL } from '../../post/atmosphere/atmosphere-transport-wgsl.js';
 
 export const ATMOSPHERE_SHELL_LAYOUT = [
@@ -56,12 +59,32 @@ struct VOut {
   @location(1) vViewDirection: vec3f,
 }
 
+// WebGL depth of this shell, carried over to the reversed depth buffer. The
+// GLSL has no logdepthbuf chunks, so on WebGL (logarithmicDepthBuffer) the
+// shell writes the plain window depth f (w - n) / ((f - n) w) while the world
+// it is tested against writes log2(1 + w') / log2(1 + f). The shell therefore
+// passes only where the scene is farther than w* = (1 + f)^zStd - 1, which is
+// a sizable fraction of camera.far from a few metres out: it shows over empty
+// sky (the limb) and never over a planet body. Emit the reversed depth of w*
+// so the same pixels pass here.
+fn webglShellDepth(viewZ: f32, clipW: f32, clipZ: f32) -> f32 {
+  let w = -viewZ;
+  let n = frame.cameraNear;
+  let f = frame.cameraFar;
+  if (frame.isOrthographic > 0.5 || w <= n) { return clipZ; }
+  let zStd = f * (w - n) / ((f - n) * w);
+  let wEq = max(exp2(zStd * log2(1.0 + f)) - 1.0, n);
+  let eq = frame.projectionMatrix * vec4f(0.0, 0.0, -wEq, 1.0);
+  return clamp(eq.z / eq.w, 0.0, 1.0) * clipW;
+}
+
 @vertex fn vs(@location(0) position: vec3f) -> VOut {
   var out: VOut;
   out.vDirection = position - U.uCameraLocal;
   let viewPosition = object.modelViewMatrix * vec4f(position, 1.0);
   out.vViewDirection = viewPosition.xyz;
   out.position = frame.projectionMatrix * viewPosition;
+  out.position.z = webglShellDepth(viewPosition.z, out.position.w, out.position.z);
   return out;
 }
 
