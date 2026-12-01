@@ -1,7 +1,7 @@
 // WebGPU post chain (C1 wiring of the WGSL pass ports, docs/engine-webgpu.md).
 // Same order as GameLegacyPipeline: GTAO -> atmosphere -> clouds -> black
 // hole -> portal -> transit act on the world; the camera-attached
-// foreground layers are drawn after them; then tone mapping and the grade.
+// foreground layers are drawn after them, then HDR bloom, tone mapping and grade.
 // Every world pass reads the one scene depth (reversed) next to the colour it
 // is given; colour ping-pongs between two HDR targets.
 import * as THREE from 'three/webgpu';
@@ -12,6 +12,7 @@ import { GTAOPassWebGPU } from '../post/gtao/gtao-pass.js';
 import { BlackHolePassWebGPU } from '../post/black-hole/black-hole-pass.js';
 import { PortalCompositePassWebGPU } from '../post/portal/portal-composite-pass.js';
 import { TransitPassWebGPU } from '../post/transit/transit-pass.js';
+import { BloomPassWebGPU } from '../post/bloom-pass.js';
 import { GradePassWebGPU } from '../post/grade/grade-pass.js';
 
 const hdr = (name, depth) => {
@@ -25,9 +26,8 @@ const hdr = (name, depth) => {
 };
 
 export class WebGPUPostChain {
-  constructor(renderer, camera, {
-    liteClouds = true, liteCloudOptions = {}, gtaoEnabled = true, realisticGrade = false, bloomEnabled = true,
-  } = {}) {
+  constructor(renderer, camera, options = {}) {
+    const { liteClouds = true, liteCloudOptions = {}, gtaoEnabled = true, realisticGrade = false } = options;
     this.renderer = renderer;
     this.atmosphere = new AtmospherePassWebGPU(renderer, camera);
     this.cloud = liteClouds ? new LiteCloudPassWebGPU(renderer, camera, this.atmosphere, liteCloudOptions) : null;
@@ -36,8 +36,7 @@ export class WebGPUPostChain {
     this.portal = new PortalCompositePassWebGPU(renderer, camera);
     this.warp = new TransitPassWebGPU(renderer);
     this.grade = new GradePassWebGPU(renderer, { realistic: realisticGrade });
-    // Not ported yet: main.js only toggles it (usePost follows its flag).
-    this.bloom = { enabled: bloomEnabled, isPlaceholder: true };
+    this.bloom = new BloomPassWebGPU(renderer, options);
     // The ping-pong pair carries its own depth for the foreground layers.
     this.a = hdr('webgpu.post.a', true);
     this.b = hdr('webgpu.post.b', true);
@@ -66,6 +65,11 @@ export class WebGPUPostChain {
   }
 
   setSize(width, height) {
+    // EffectComposer gives bloom the unrounded CSS size times pixel ratio.
+    // Rounding before halving can change the first mip at fractional DPR.
+    this.bloom.setSize(width, height);
+    width = Math.max(1, Math.round(width));
+    height = Math.max(1, Math.round(height));
     this.width = width;
     this.height = height;
     this.a.setSize(width, height);
@@ -95,6 +99,9 @@ export class WebGPUPostChain {
     // A pass chain that drew nothing leaves the world in sceneTarget: its
     // depth is the scene's, which the foreground clears anyway.
     drawForeground(read);
+    // WebGL's TAA resolve goes here when enabled. UnrealBloomPass adds
+    // directly into the current HDR readBuffer and never swaps the pair.
+    this.bloom.render(read);
     if (!present) return read;
     this.toneSource.value = read.texture;
     const renderer = this.renderer;
@@ -121,7 +128,7 @@ export class WebGPUPostChain {
   }
 
   dispose() {
-    for (const pass of [this.atmosphere, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.grade]) pass?.dispose?.();
+    for (const pass of [this.atmosphere, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.bloom, this.grade]) pass?.dispose?.();
     this.a.dispose();
     this.b.dispose();
     this.display.dispose();

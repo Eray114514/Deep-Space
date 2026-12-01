@@ -225,7 +225,7 @@ export class WebGPUFramePipeline {
     this._viewportHeight = height;
     const w = Math.max(1, Math.round(width * dpr)), h = Math.max(1, Math.round(height * dpr));
     this.composer.setSize(w, h);
-    this.post?.setSize(w, h);
+    this.post?.setSize(width * dpr, height * dpr);
     this.invalidateTemporalHistory('resize');
   }
 
@@ -406,6 +406,7 @@ export class WebGPUFramePipeline {
 
   dispose() {
     this.programPreparation.abort();
+    this.post?.bloom.dispose();
     this.composer.readBuffer.dispose();
     this.composer.writeBuffer.dispose();
   }
