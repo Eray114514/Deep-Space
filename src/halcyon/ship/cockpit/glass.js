@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { shipAmbient } from '../surfaces.js';
+import { webgpuPort } from '../../../webgpu/registry.js';
 
 /* Canopy glazing seen from inside the ship.
  *
@@ -14,7 +15,7 @@ import { shipAmbient } from '../surfaces.js';
  * fraction of the outside view it takes away (its reflectance).
  */
 export function makeCanopyGlass(probes) {
-  return new THREE.ShaderMaterial({
+  const material = new THREE.ShaderMaterial({
     transparent: true,
     premultipliedAlpha: true,
     depthWrite: false,
@@ -164,6 +165,8 @@ export function makeCanopyGlass(probes) {
         gl_FragColor = vec4(reflected, reflectance);
       }`,
   });
+  webgpuPort('ship-glass')?.(material);
+  return material;
 }
 
 export function reflectDisplay(material, display) {
