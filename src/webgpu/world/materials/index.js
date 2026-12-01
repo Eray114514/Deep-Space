@@ -48,3 +48,5 @@ import { portDestructibleGlass } from './destructible-glass-wgsl.js';
 registerWebGPUPort('destructible-glass', portDestructibleGlass);
 import { portSurfaceMaterial } from './surface-material-wgsl.js';
 registerWebGPUPort('surface-material', portSurfaceMaterial);
+import { createSurfaceBake } from '../../bake/surface-bake.js';
+registerWebGPUPort('surface-bake', createSurfaceBake);

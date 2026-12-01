@@ -1039,7 +1039,7 @@ function applySurfaceMaterialPatch(i, e) {
 function createSurfaceMaterials(i) {
   let e = i.renderer || i.render && i.render.renderer, t = i.params || {}, n = +(t.tex || 0) || i.quality && i.quality.tex || 1024, s = Math.min(n, 1024), o = Math.min(8, e.capabilities.getMaxAnisotropy ? e.capabilities.getMaxAnisotropy() : 1), r = { wet: { value: t.wet !== void 0 ? +t.wet : 1 } }, a = { sets: 0, bytes: 0, ms: 0 }, l = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), c = new THREE.Scene(), u = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   u.frustumCulled = false, c.add(u);
-  let h = /* @__PURE__ */ new Map(), f = /* @__PURE__ */ new Map(), p = /* @__PURE__ */ new Map(), d = 0, v = null, g = (O, q) => new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: BAKE_VERT, fragmentShader: O, uniforms: q, depthTest: false, depthWrite: false });
+  let h = /* @__PURE__ */ new Map(), f = /* @__PURE__ */ new Map(), p = /* @__PURE__ */ new Map(), d = 0, v = null, g = (O, q) => new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: BAKE_VERT, fragmentShader: O, uniforms: q, depthTest: false, depthWrite: false }), W = webgpuPort("surface-bake")?.(e);
   function x() {
     return v || (v = { normal: g(NORMAL_FROM_HEIGHT_FRAG, { tH: { value: null }, uK: { value: new THREE.Vector2() }, uTexel: { value: 0 } }), copy: g(COPY_FRAG, { tA: { value: null }, uSq: { value: 0 } }) }), v;
   }
@@ -1059,14 +1059,20 @@ function createSurfaceMaterials(i) {
     if (q) return q;
     let U = TEXTURE_SETS[O], T = performance.now(), D = m(U), C = Array.isArray(U.tile) ? U.tile : [U.tile, U.tile], G = h.get(D);
     G || (G = new THREE.WebGLRenderTarget(D, D, { count: 3, depthBuffer: false, generateMipmaps: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping }), h.set(D, G));
-    let j = f.get(U.fn);
-    j || (j = g(BAKE_FRAG_HEAD + SET_SHADERS[U.fn] + BAKE_FRAG_TAIL, { uP: { value: new THREE.Vector4() }, uSeed: { value: 0 }, uTexel: { value: 0 } }), f.set(U.fn, j));
-    let N = U.p || [];
-    j.uniforms.uP.value.set(N[0] || 0, N[1] || 0, N[2] || 0, N[3] || 0), j.uniforms.uSeed.value = U.seed || 0, j.uniforms.uTexel.value = 1 / D;
-    let Q = x(), K = e.getRenderTarget(), ie = e.autoClear, F = e.xr.enabled, X = e.shadowMap.autoUpdate;
-    e.autoClear = true, e.xr.enabled = false, e.shadowMap.autoUpdate = false, y(G, j);
-    let ne = b(D, true), re = b(D, false), $ = b(D, false);
-    Q.copy.uniforms.tA.value = G.textures[0], Q.copy.uniforms.uSq.value = 1, y(ne, Q.copy), Q.copy.uniforms.tA.value = G.textures[1], Q.copy.uniforms.uSq.value = 0, y(re, Q.copy), Q.normal.uniforms.tH.value = G.textures[2], Q.normal.uniforms.uTexel.value = 1 / D, Q.normal.uniforms.uK.value.set(U.bump * 1e-3 * D / C[0], U.bump * 1e-3 * D / C[1]), y($, Q.normal), e.setRenderTarget(K), e.autoClear = ie, e.xr.enabled = F, e.shadowMap.autoUpdate = X;
+    let ne, re, $;
+    if (W) {
+      ne = b(D, true), re = b(D, false), $ = b(D, false);
+      W.bake(G, ne, re, $, U, D, C);
+    } else {
+      let j = f.get(U.fn);
+      j || (j = g(BAKE_FRAG_HEAD + SET_SHADERS[U.fn] + BAKE_FRAG_TAIL, { uP: { value: new THREE.Vector4() }, uSeed: { value: 0 }, uTexel: { value: 0 } }), f.set(U.fn, j));
+      let N = U.p || [];
+      j.uniforms.uP.value.set(N[0] || 0, N[1] || 0, N[2] || 0, N[3] || 0), j.uniforms.uSeed.value = U.seed || 0, j.uniforms.uTexel.value = 1 / D;
+      let Q = x(), K = e.getRenderTarget(), ie = e.autoClear, F = e.xr.enabled, X = e.shadowMap.autoUpdate;
+      e.autoClear = true, e.xr.enabled = false, e.shadowMap.autoUpdate = false, y(G, j);
+      ne = b(D, true), re = b(D, false), $ = b(D, false);
+      Q.copy.uniforms.tA.value = G.textures[0], Q.copy.uniforms.uSq.value = 1, y(ne, Q.copy), Q.copy.uniforms.tA.value = G.textures[1], Q.copy.uniforms.uSq.value = 0, y(re, Q.copy), Q.normal.uniforms.tH.value = G.textures[2], Q.normal.uniforms.uTexel.value = 1 / D, Q.normal.uniforms.uK.value.set(U.bump * 1e-3 * D / C[0], U.bump * 1e-3 * D / C[1]), y($, Q.normal), e.setRenderTarget(K), e.autoClear = ie, e.xr.enabled = F, e.shadowMap.autoUpdate = X;
+    }
     for (let ue of [ne, re, $]) ue.texture.repeat.set(1 / C[0], 1 / C[1]), ue.texture.name = "sl_" + O;
     return q = { key: O, albedo: ne.texture, orm: re.texture, normal: $.texture, tile: C, size: D, targets: [ne, re, $] }, p.set(O, q), a.sets++, a.ms += performance.now() - T, d = performance.now(), q;
   }
@@ -1075,6 +1081,7 @@ function createSurfaceMaterials(i) {
     h.clear();
     for (let O of f.values()) O.dispose();
     f.clear();
+    W?.dispose();
   }
   let M = /* @__PURE__ */ new Map(), E = /* @__PURE__ */ new Set();
   function w(O, q = {}) {
@@ -1110,6 +1117,7 @@ function createSurfaceMaterials(i) {
   async function prepareAsync(names) {
     const sets = [...new Set(names.map((name) => (MATERIALS[name] || FALLBACK_MATERIAL).set))].filter((set) => !p.has(set));
     if (!sets.length) return;
+    if (W) { await W.prepare(sets.map((set) => TEXTURE_SETS[set].fn)); for (const set of sets) A(set); return; }
     const scene = new THREE.Scene(), Q = x();
     for (const mat of [Q.copy, Q.normal]) { const q = new THREE.Mesh(u.geometry, mat); q.frustumCulled = false; scene.add(q); }
     for (const set of sets) {
