@@ -31,3 +31,5 @@ import { portShipPlume, portShipHalo, portShipBarrier } from './ship-fx-wgsl.js'
 registerWebGPUPort('ship-plume', portShipPlume);
 registerWebGPUPort('ship-halo', portShipHalo);
 registerWebGPUPort('ship-barrier', portShipBarrier);
+import { portShipHolo } from './ship-holo-wgsl.js';
+registerWebGPUPort('ship-holo', portShipHolo);
