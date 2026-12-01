@@ -2,6 +2,7 @@ import { terrainDetailDomains, terrainDetailGLSL, bindTerrainDetailFrame } from 
 import { installSurfaceAtmosphere, prepareSurfaceAtmosphere } from './surface-atmosphere.js';
 import { weatherAtlasGLSL } from './cloud/weather-atlas.js';
 import { hasSurfaceCloudMedium } from './cloud/surface-clouds.js';
+import { webgpuPort } from './webgpu/registry.js';
 // Shader-level beauty: a shared procedural detail texture, triplanar
 // micro-detail on terrain (so close-up ground has grain, not flat vertex
 // color), animated water normals, and wind sway for vegetation.
@@ -2108,6 +2109,7 @@ export function applyCloudField(material, coverage, offX, offY, offZ, relief = 0
         }`);
   };
   material.customProgramCacheKey = () => `cloud-field-v6-local:${localLayer ? (localLayer.high ? 'high' : 'low') : 'legacy'}`;
+  webgpuPort('cloud-field')?.(material);
   return material;
 }
 
