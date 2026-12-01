@@ -35,7 +35,7 @@
 //   built-in names) and negate `dpdy` to match GLSL bottom-up `dFdy` sign, as
 //   does `getTangentFrame`.
 // - PMREM `envMap` applies the RenderTargetTexture Y-flip in `envMapRotation`
-//   (matching destructible-glass-wgsl.js and three's PMREMNode); live scope
+//   through the shared three PMREMNode convention; live scope
 //   RenderTarget textures flip V via `uFlipScopeY` when `isRenderTargetTexture`
 //   is true.
 // - When `viewmodel-kit.js` `applyDetailShader` chains onto a material that
@@ -43,6 +43,7 @@
 //   camo/wear shaders), `portViewmodelDetail` leaves `wgslWorld` untouched so
 //   those unported shaders are not silently replaced; the detail WGSL snippets
 //   are exported for composition once those shaders are ported.
+import { worldMaterialPort } from '../../registry.js';
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
@@ -51,7 +52,6 @@ import { ENVMAP_CUBE_UV_LAYOUT, ENVMAP_CUBE_UV_WGSL, envMapCubeUVUniforms } from
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
-const _flipY = new THREE.Matrix3().set(1, 0, 0, 0, -1, 0, 0, 0, 1);
 
 // three's AdditiveBlending without premultiplied alpha (WebGLState):
 // blendFuncSeparate(SRC_ALPHA, ONE, ONE, ONE).
@@ -334,9 +334,7 @@ export function portPac9Detail(material, kind = 0) {
   const vertexColors = Boolean(material.vertexColors);
   const doubleSide = material.side === THREE.DoubleSide;
   const emissive = new THREE.Color();
-  const envRot = new THREE.Matrix3();
   const cubeUVEnvMap = () => (material.envMap?.mapping === THREE.CubeUVReflectionMapping ? material.envMap : null);
-  const envUniforms = envMapCubeUVUniforms(material, cubeUVEnvMap);
   const uniforms = {
     diffuse: { get value() { return material.color; } },
     opacity: { get value() { return material.opacity; } },
@@ -348,14 +346,7 @@ export function portPac9Detail(material, kind = 0) {
     uKind: { value: kind },
     uRain: { value: 0 },
     envMap: { get value() { return cubeUVEnvMap(); } },
-    ...envUniforms,
-    envMapRotation: {
-      get value() {
-        envRot.copy(envUniforms.envMapRotation.value);
-        if (cubeUVEnvMap()?.isRenderTargetTexture) envRot.multiply(_flipY);
-        return envRot;
-      },
-    },
+    ...envMapCubeUVUniforms(material, cubeUVEnvMap),
   };
   const attributes = [
     ['position', 'vec3f'],
@@ -923,7 +914,7 @@ ${VM_DETAIL_NORMAL_WGSL}
   return built;
 }
 
-export function portViewmodelDetail(material, kind = 0, wetUniform = null, hadPrevCompile = false) {
+export const portViewmodelDetail = worldMaterialPort(function (material, kind = 0, wetUniform = null, hadPrevCompile = false) {
   if (!material || (!material.isMeshStandardMaterial && !material.isMeshPhysicalMaterial)) return material;
   // Do not clobber a material that already carries an earlier custom
   // onBeforeCompile (e.g. weapons-engine.js camo/wear patches) or its own port.
@@ -941,9 +932,7 @@ export function portViewmodelDetail(material, kind = 0, wetUniform = null, hadPr
   const emissive = new THREE.Color();
   const normalScale = new THREE.Vector2();
   const identityMat3 = new THREE.Matrix3();
-  const envRot = new THREE.Matrix3();
   const cubeUVEnvMap = () => (material.envMap?.mapping === THREE.CubeUVReflectionMapping ? material.envMap : null);
-  const envUniforms = envMapCubeUVUniforms(material, cubeUVEnvMap);
   const uvTransformOf = (getter) => ({
     get value() {
       const m = getter();
@@ -983,14 +972,7 @@ export function portViewmodelDetail(material, kind = 0, wetUniform = null, hadPr
     roughnessMap: { get value() { return material.roughnessMap; } },
     metalnessMap: { get value() { return material.metalnessMap; } },
     envMap: { get value() { return cubeUVEnvMap(); } },
-    ...envUniforms,
-    envMapRotation: {
-      get value() {
-        envRot.copy(envUniforms.envMapRotation.value);
-        if (cubeUVEnvMap()?.isRenderTargetTexture) envRot.multiply(_flipY);
-        return envRot;
-      },
-    },
+    ...envMapCubeUVUniforms(material, cubeUVEnvMap),
   };
 
   material.userData.wgslWorld = {
@@ -1018,7 +1000,7 @@ export function portViewmodelDetail(material, kind = 0, wetUniform = null, hadPr
     },
   };
   return material;
-}
+}, { userData: ['_vmWetUniform'] });
 
 /* ================================================================
  * 5. viewmodel-kit.js — buildOpticLens (dot / holo / chevron / microdot)

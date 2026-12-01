@@ -30,6 +30,7 @@
 //   `normalize(vec2f(0.0))` is never evaluated when `crn` is false.
 // - `pow(max(gq, 0.0), 3.0)` in `gh-crystal` is translated with `pow3(max(gq, 0.0))`
 //   to avoid `exp2(3 * log2(0))` NaN on backends where `pow(0, y)` is undefined.
+import { worldMaterialPort } from '../../registry.js';
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
@@ -37,28 +38,6 @@ import { ENVMAP_CUBE_UV_LAYOUT, ENVMAP_CUBE_UV_WGSL, envMapCubeUVUniforms } from
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
-
-// Store `wgslWorld` non-enumerably so THREE.Material.copy()'s
-// `JSON.parse(JSON.stringify(source.userData))` does not serialize live getters
-// / textures into dead JSON data when furniture props clone materials (e.g.
-// chandelier crystal keeps in furniture.js), and re-port clones automatically.
-function attachWgslWorld(material, desc, portFn) {
-  Object.defineProperty(material.userData, 'wgslWorld', {
-    value: desc,
-    configurable: true,
-    writable: true,
-    enumerable: false,
-  });
-  if (portFn && !Object.prototype.hasOwnProperty.call(material, '__wgslCloneWrapped')) {
-    const prevClone = material.clone;
-    material.clone = function() {
-      const cloned = prevClone.call(this);
-      return cloned.userData.wgslWorld ? cloned : portFn(cloned);
-    };
-    Object.defineProperty(material, '__wgslCloneWrapped', { value: true, configurable: true });
-  }
-  return material;
-}
 
 const ZERO_V3 = { value: new THREE.Vector3(1, 1, 1) };
 const ZERO_V4 = { value: new THREE.Vector4() };
@@ -591,7 +570,7 @@ ${indirectCalls}
  * Route a habitat furniture `gh-surface2` patched material (Nj in
  * src/surface/furniture.js) through the WGSL world renderer.
  */
-export function portFurnitureSurface(material) {
+export const portFurnitureSurface = worldMaterialPort(function (material) {
   if (!material?.isMeshStandardMaterial || !material.ghUniforms) return material;
   const defs = material.defines || {};
   const variant = {
@@ -674,7 +653,7 @@ export function portFurnitureSurface(material) {
     ...(variant.hasEmissiveMap ? [{ binding: 13, uniform: 'emissiveMap', kind: '2d', sampler: { binding: 14 } }] : []),
   ];
 
-  return attachWgslWorld(material, {
+  material.userData.wgslWorld = {
     code: buildFurnitureSurfaceWGSL(variant),
     layout: SURFACE2_LAYOUT,
     uniforms,
@@ -696,8 +675,9 @@ export function portFurnitureSurface(material) {
         if (shader.uniforms[k]) uniforms[k] = shader.uniforms[k];
       }
     },
-  }, portFurnitureSurface);
-}
+  };
+  return material;
+}, { properties: ['ghUniforms'] });
 
 /* ----------------------------------------------------------- gh-foliage */
 
@@ -965,7 +945,7 @@ struct VOut {
 }
 `;
 
-function portSimplePatchedPbr(material, code, portFn) {
+function portSimplePatchedPbr(material, code) {
   if (!material?.isMeshStandardMaterial) return material;
   const emissive = new THREE.Color();
   const cubeUVEnvMap = () => (material.envMap?.mapping === THREE.CubeUVReflectionMapping ? material.envMap : null);
@@ -981,7 +961,7 @@ function portSimplePatchedPbr(material, code, portFn) {
     envMap: { get value() { return cubeUVEnvMap(); } },
     ...envMapCubeUVUniforms(material, cubeUVEnvMap),
   };
-  return attachWgslWorld(material, {
+  material.userData.wgslWorld = {
     code,
     layout: SIMPLE_PBR_LAYOUT,
     uniforms,
@@ -999,15 +979,16 @@ function portSimplePatchedPbr(material, code, portFn) {
     onCompile(mat, renderer) {
       mat.userData.shader = runOnBeforeCompile(mat, renderer);
     },
-  }, portFn);
+  };
+  return material;
 }
 
 /** Route `p.foliage` (`gh-foliage`) in src/surface/furniture.js through WGSL. */
 export function portFurnitureFoliage(material) {
-  return portSimplePatchedPbr(material, furnitureFoliageWGSL, portFurnitureFoliage);
+  return portSimplePatchedPbr(material, furnitureFoliageWGSL);
 }
 
 /** Route `D9` (`gh-crystal`) in src/surface/furniture.js through WGSL. */
 export function portFurnitureCrystal(material) {
-  return portSimplePatchedPbr(material, furnitureCrystalWGSL, portFurnitureCrystal);
+  return portSimplePatchedPbr(material, furnitureCrystalWGSL);
 }

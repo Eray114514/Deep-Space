@@ -4,6 +4,7 @@
 // The closed, double-sided surface uses signed vertex bathymetry and procedural
 // sky reflection. Transparency blends over the opaque scene with depth writes.
 // None of the captured programs sample scene colour, depth or a PMREM.
+import { worldMaterialPort } from '../../registry.js';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { SURFACE_LAYOUT, SURFACE_ATMOSPHERE_WGSL, SURFACE_LIGHTING_WGSL, surfaceLutUniforms } from './surface-atmosphere-wgsl.js';
@@ -1037,7 +1038,7 @@ ${SURFACE_LIGHTING_WGSL}
 }
 `;
 
-export function portOceanMaterial(material) {
+export const portOceanMaterial = worldMaterialPort(function (material) {
   if (!material.userData.waterUniforms) return material;
   const emissive = material.emissive.clone();
   const tidal = Boolean(material.userData.oceanTidalField);
@@ -1068,4 +1069,4 @@ export function portOceanMaterial(material) {
     },
   };
   return material;
-}
+}, { userData: ['waterUniforms', 'oceanWaveField', 'oceanTidalField', 'oceanSamplingAnchor', 'oceanState'] });

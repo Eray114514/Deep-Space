@@ -129,6 +129,7 @@ fn getIBLRadiance(viewDir: vec3f, normal: vec3f, roughness: f32) -> vec3f {
 }
 `;
 
+const _flipY = new THREE.Matrix3().set(1, 0, 0, 0, -1, 0, 0, 0, 1);
 const _m1 = new THREE.Matrix4();
 const _flipX = new THREE.Matrix3().set(-1, 0, 0, 0, 1, 0, 0, 0, 1);
 
@@ -155,6 +156,8 @@ export function envMapCubeUVUniforms(material, envMap = () => material.envMap) {
         // note: since the matrix is orthonormal, transpose() in lieu of invert()
         rotation.setFromMatrix4(_m1.makeRotationFromEuler(material.envMapRotation)).transpose();
         if (env?.isCubeTexture && env.isRenderTargetTexture === false) rotation.premultiply(_flipX);
+        // PMREMNode applies the target's Y inversion before materialEnvRotation.
+        if (env?.isRenderTargetTexture) rotation.multiply(_flipY);
         return rotation;
       },
     },

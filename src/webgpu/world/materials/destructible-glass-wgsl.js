@@ -214,7 +214,6 @@ struct VOut {
 `;
 
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
-const _flipY = new THREE.Matrix3().set(1, 0, 0, 0, -1, 0, 0, 0, 1);
 
 /**
  * Route createDestructibleGlassMaterial() (src/surface/destructibles.js)
@@ -224,9 +223,7 @@ const _flipY = new THREE.Matrix3().set(1, 0, 0, 0, -1, 0, 0, 0, 1);
 export function portDestructibleGlass(material) {
   if (!material?.isMeshStandardMaterial) return material;
   const emissive = new THREE.Color();
-  const envRot = new THREE.Matrix3();
   const cubeUVEnvMap = () => (material.envMap?.mapping === THREE.CubeUVReflectionMapping ? material.envMap : null);
-  const envUniforms = envMapCubeUVUniforms(material, cubeUVEnvMap);
   const uniforms = {
     diffuse: { get value() { return material.color; } },
     opacity: { get value() { return material.opacity; } },
@@ -236,16 +233,7 @@ export function portDestructibleGlass(material) {
     fog: { get value() { return material.fog ? 1 : 0; } },
     useEnvMap: { get value() { return cubeUVEnvMap() ? 1 : 0; } },
     envMap: { get value() { return cubeUVEnvMap(); } },
-    ...envUniforms,
-    envMapRotation: {
-      get value() {
-        envRot.copy(envUniforms.envMapRotation.value);
-        // WebGPU PMREMGenerator renders into a RenderTarget with inverted Y
-        // (three.webgpu.js PMREMNode: materialEnvRotation * vec3(x, -y, z)).
-        if (cubeUVEnvMap()?.isRenderTargetTexture) envRot.multiply(_flipY);
-        return envRot;
-      },
-    },
+    ...envMapCubeUVUniforms(material, cubeUVEnvMap),
   };
   material.userData.wgslWorld = {
     code: destructibleGlassWGSL,

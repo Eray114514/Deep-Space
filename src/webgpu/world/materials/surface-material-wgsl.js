@@ -31,6 +31,7 @@
 // - SkinnedMesh (`USE_SKINNING`: robots' armor_white / gunmetal) is not yet
 //   supported by WgslWorldRenderer (no bindMatrix / boneTexture / skeleton
 //   update); non-skinned Mesh variants are covered here.
+import { worldMaterialPort } from '../../registry.js';
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
@@ -482,7 +483,7 @@ const ZERO_V4 = { value: new THREE.Vector4() };
  * compiled WGSL variant matching the material's defines and state, and shares
  * the live `material.userData.sl` uniform objects (including global wetness).
  */
-export function portSurfaceMaterial(material) {
+export const portSurfaceMaterial = worldMaterialPort(function (material) {
   if (!material?.isMeshStandardMaterial || !material.userData?.sl) return material;
   const defs = material.defines || {};
   const variant = {
@@ -584,4 +585,4 @@ export function portSurfaceMaterial(material) {
     },
   };
   return material;
-}
+}, { userData: ['sl'] });

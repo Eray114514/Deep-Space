@@ -4,6 +4,7 @@
 // (./three-chunks-wgsl.js): tools/webgpu-world/standard-paritytest.js compares
 // it with WebGL on the game's light set. Source: the compiled program saved by
 // `standard-paritytest.js --capture` (test-results/webgpu-world/programs).
+import { worldMaterialPort } from '../registry.js';
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from './three-chunks-wgsl.js';
 
@@ -119,7 +120,7 @@ const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.Doub
  * maps, no environment) through the WGSL world renderer. The uniforms read
  * the material's properties each draw, as WebGL's refreshUniformsStandard.
  */
-export function portStandardMaterial(material) {
+export const portStandardMaterial = worldMaterialPort(function (material) {
   if (!material.isMeshStandardMaterial) throw new TypeError('portStandardMaterial expects a MeshStandardMaterial');
   const emissive = new THREE.Color();
   material.userData.wgslWorld = {
@@ -141,4 +142,4 @@ export function portStandardMaterial(material) {
     state: { cullMode: CULL[material.side] ?? 'back' },
   };
   return material;
-}
+});

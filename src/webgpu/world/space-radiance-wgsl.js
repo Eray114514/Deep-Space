@@ -1,3 +1,5 @@
+import { worldMaterialPort } from '../registry.js';
+
 // Line-for-line WGSL translation of SpaceRadianceMaterial (src/space-radiance.js).
 export const spaceRadianceWGSL = /* wgsl */`
 struct SpaceRadianceUniforms { uDim: f32 }
@@ -29,9 +31,7 @@ const RECIP_PI2: f32 = 0.15915494309;
 }
 `;
 
-/** Route a SpaceRadiance instance's backdrop through the WGSL world renderer. */
-export function portSpaceRadiance(spaceRadiance) {
-  const material = spaceRadiance.material;
+const portBackdrop = worldMaterialPort(function (material) {
   material.userData.wgslWorld = {
     code: spaceRadianceWGSL,
     layout: [['uDim', 'f32']],
@@ -42,4 +42,9 @@ export function portSpaceRadiance(spaceRadiance) {
     // BackSide sphere, no depth: drawn first, under everything.
     state: { depthTest: false, depthWrite: false, cullMode: 'front' },
   };
+});
+
+/** Route a SpaceRadiance instance's backdrop through the WGSL world renderer. */
+export function portSpaceRadiance(spaceRadiance) {
+  portBackdrop(spaceRadiance.material);
 }

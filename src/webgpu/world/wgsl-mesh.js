@@ -7,6 +7,9 @@
 // `material.userData.wgslWorld`; three's own render skips it (see the guard
 // in ../frame.js) and WgslWorldRenderer draws it into the shared frame target.
 //
+// Registered material ports rebuild this descriptor on Material.copy/clone.
+// For factories used directly, wrap the factory with worldMaterialPort.
+// Declare live userData or custom properties the factory needs as copy inputs.
 // Material description (material.userData.wgslWorld):
 //   code        WGSL with `vs` / `fs` entry points. Bindings:
 //                 group 0, prepended (FRAME_WGSL + LIGHTS_WGSL, ./lights.js):
@@ -322,7 +325,7 @@ export class WgslWorldRenderer {
       const texture = desc.uniforms[t.uniform]?.value;
       return t.sampleType || (texture ? this.sampleType(texture) : state?.sampleTypes[i] || 'float');
     }).join(',');
-    if (state && state.version === (desc.version || 0) && state.types === types) return state;
+    if (state?.descriptor === desc && state.version === (desc.version || 0) && state.types === types) return state;
     const layout = computeUniformLayout(desc.layout || []);
     const module = this.device.createShaderModule({ label: material.name || 'wgsl-world', code: FRAME_WGSL + desc.code });
     module.getCompilationInfo().then((info) => {
@@ -341,7 +344,7 @@ export class WgslWorldRenderer {
     });
     const materialLayout = this.device.createBindGroupLayout({ label: `wgsl-world:${material.name || 'material'}`, entries });
     state = {
-      version: desc.version || 0, types, sampleTypes, layout, module, materialLayout,
+      descriptor: desc, version: desc.version || 0, types, sampleTypes, layout, module, materialLayout,
       pipelineLayout: this.device.createPipelineLayout({ bindGroupLayouts: [this.frameLayout, this.objectLayout, materialLayout] }),
       attributes: desc.attributes || [['position', 'float32x3']],
       inputs: (desc.attributes || [['position', 'float32x3']]).map(([, type]) => shaderInput(type)),
