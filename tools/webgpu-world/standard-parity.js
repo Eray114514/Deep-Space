@@ -4,6 +4,7 @@
 // and by its WGSL port through WgslWorldRenderer, both into float targets.
 // ?capture=1 renders WebGL only and returns its compiled programs.
 import * as THREE from 'three';
+import { materialUniformCases } from './material-uniform-cases.js';
 import { textureCases } from './texture-cases.js';
 import { vertexFormatCases } from './vertex-format-cases.js';
 
@@ -98,7 +99,8 @@ async function renderWebGPU() {
   const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, W, H);
   const inputs = await vertexFormatCases(renderer, world, target, image);
   const textures = await textureCases(renderer, world);
-  return { textures, inputs, pixels: new Float32Array(pixels.buffer, pixels.byteOffset, W * H * 4), stats: world.stats };
+  const uniformWrites = await materialUniformCases(renderer, world);
+  return { uniformWrites, textures, inputs, pixels: new Float32Array(pixels.buffer, pixels.byteOffset, W * H * 4), stats: world.stats };
 }
 
 // Renderer vertex-input paths that must not change the picture: the box
@@ -191,7 +193,7 @@ try {
   } else {
     const gpu = await renderWebGPU();
     window.parityResult = {
-      textures: gpu.textures, vertexInputs: { cases: gpu.inputs.results, hull: gpu.inputs.hull }, glRenderer: gl.label, stats: compare(gl.pixels, gpu.pixels), world: gpu.stats,
+      uniformWrites: gpu.uniformWrites, textures: gpu.textures, vertexInputs: { cases: gpu.inputs.results, hull: gpu.inputs.hull }, glRenderer: gl.label, stats: compare(gl.pixels, gpu.pixels), world: gpu.stats,
       images: { hull: gpu.inputs.image, webgl: image(gl.pixels, true), webgpu: image(gpu.pixels, false), diff: diffImage(gl.pixels, gpu.pixels) },
     };
   }

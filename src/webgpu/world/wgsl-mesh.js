@@ -62,8 +62,10 @@
 //
 // Per draw, the renderer calls object.onBeforeRender and
 // material.onBeforeRender exactly like three does (object.onBeforeShadow
-// for the shadow pass), then packs the material uniforms into a buffer owned
-// by that mesh, so meshes sharing a material may still carry different values.
+// for the shadow pass). Group 2 shares an uploaded snapshot across meshes
+// with identical packed values. If a hook changes the values within the same
+// submission, that mesh gets a private snapshot: queue writes must never
+// overwrite data that an earlier encoded draw will read. Group 1 stays per mesh.
 //
 // Conventions for translated GLSL: gl_FragCoord.xy is
 // vec2f(position.x, frame.viewport.w - position.y); depth is reversed
@@ -123,6 +125,18 @@ const _frustum = new THREE.Frustum();
 const _sphere = new THREE.Sphere();
 const _v = new THREE.Vector3();
 
+function uniformScratch(size) {
+  const buffer = new ArrayBuffer(size);
+  return { buffer, bytes: new Uint8Array(buffer), f32: new Float32Array(buffer),
+    i32: new Int32Array(buffer), u32: new Uint32Array(buffer) };
+}
+
+function sameWords(previous, current) {
+  if (!previous) return false;
+  for (let i = 0; i < current.length; i++) if (previous[i] !== current[i]) return false;
+  return true;
+}
+
 function wrap(mode) {
   return mode === THREE.RepeatWrapping ? 'repeat' : mode === THREE.MirroredRepeatWrapping ? 'mirror-repeat' : 'clamp-to-edge';
 }
@@ -152,6 +166,7 @@ export class WgslWorldRenderer {
     this.samplers = new Map();
     this.emptyTextures = new Map();
     this.time = 0;
+    this.passId = 0;
     // Replay tools turn the per-draw hooks off to keep captured uniform values.
     this.hooks = true;
     this.stats = { drawn: 0, culled: 0, shadowCasters: 0 };
@@ -326,7 +341,7 @@ export class WgslWorldRenderer {
       pipelineLayout: this.device.createPipelineLayout({ bindGroupLayouts: [this.frameLayout, this.objectLayout, materialLayout] }),
       attributes: desc.attributes || [['position', 'float32x3']],
       inputs: (desc.attributes || [['position', 'float32x3']]).map(([, type]) => shaderInput(type)),
-      textures,
+      textures, shared: {}, scratch: layout.byteSize ? uniformScratch(layout.byteSize) : null,
       pipelines: new Map(),
     };
     this.materials.set(material, state);
@@ -421,37 +436,58 @@ export class WgslWorldRenderer {
     return pipeline;
   }
 
-  // Per mesh: its object matrices and its own copy of the material uniforms.
   drawState(mesh, state, desc) {
     let entry = this.draws.get(mesh);
-    if (!entry || entry.state !== state) {
-      const objectBuffer = entry?.objectBuffer || this.device.createBuffer({ size: OBJECT_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-      entry?.uniformBuffer?.destroy();
-      const uniformBuffer = state.layout.byteSize
-        ? this.device.createBuffer({ size: state.layout.byteSize, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
-        : null;
+    if (!entry) {
+      const objectBuffer = this.device.createBuffer({ size: OBJECT_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       entry = {
-        state, objectBuffer, uniformBuffer, objectData: new Float32Array(OBJECT_BYTES / 4),
+        objectBuffer, objectData: new Float32Array(OBJECT_BYTES / 4),
         objectGroup: this.device.createBindGroup({ layout: this.objectLayout, entries: [{ binding: 0, resource: { buffer: objectBuffer } }] }),
-        materialGroup: null, bound: [],
       };
       this.draws.set(mesh, entry);
+    }
+    let binding = state.shared;
+    if (state.scratch) {
+      packUniforms(state.layout, desc.uniforms, state.scratch);
+      const words = state.scratch.u32;
+      if (!sameWords(binding.words, words)) {
+        if (binding.passId === this.passId) {
+          // The shared snapshot is already referenced by this command buffer.
+          if (entry.privateState !== state) {
+            entry.privateBinding?.uniformBuffer?.destroy();
+            entry.privateState = state;
+            entry.privateBinding = {};
+          }
+          binding = entry.privateBinding;
+        }
+        if (binding === state.shared || !sameWords(binding.words, words)) {
+          if (!binding.uniformBuffer) {
+            binding.uniformBuffer = this.device.createBuffer({ label: 'wgsl-world.material',
+              size: words.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+            binding.words = new Uint32Array(words.length);
+          }
+          this.device.queue.writeBuffer(binding.uniformBuffer, 0, words);
+          binding.words.set(words);
+        }
+      }
+      binding.passId = this.passId;
     }
     const bound = state.textures.map((t, i) => this.gpuTexture(desc.uniforms[t.uniform]?.value, t.texelData)
       || this.emptyTexture(state.sampleTypes[i], viewDimension(t)));
     // Rebuild only when a bound texture object changed (resize, swap).
-    if (!entry.materialGroup || bound.some((g, i) => g !== entry.bound[i])) {
+    if (!binding.materialGroup || bound.some((g, i) => g !== binding.bound[i])) {
       const entries = [];
-      if (entry.uniformBuffer) entries.push({ binding: 0, resource: { buffer: entry.uniformBuffer } });
+      if (binding.uniformBuffer) entries.push({ binding: 0, resource: { buffer: binding.uniformBuffer } });
       state.textures.forEach((t, i) => {
         const texture = desc.uniforms[t.uniform]?.value || null;
         const aspect = state.sampleTypes[i] === 'depth' ? 'depth-only' : 'all';
         entries.push({ binding: t.binding, resource: bound[i].createView({ dimension: viewDimension(t), aspect }) });
         if (t.sampler) entries.push({ binding: t.sampler.binding, resource: this.sampler(texture, state.sampleTypes[i] === 'float', t.sampler.compare) });
       });
-      entry.materialGroup = this.device.createBindGroup({ layout: state.materialLayout, entries });
-      entry.bound = bound;
+      binding.materialGroup = this.device.createBindGroup({ layout: state.materialLayout, entries });
+      binding.bound = bound;
     }
+    entry.materialGroup = binding.materialGroup;
     return entry;
   }
 
@@ -566,6 +602,7 @@ export class WgslWorldRenderer {
       colorAttachments: [],
       depthStencilAttachment: { view: target, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
     });
+    this.passId++;
     for (const mesh of casters) {
       const material = mesh.material, desc = material.userData.wgslWorld;
       if (this.hooks) mesh.onBeforeShadow?.(this.renderer, scene, mainCamera, camera, mesh.geometry, material, null);
@@ -574,7 +611,6 @@ export class WgslWorldRenderer {
       const layout = this.vertexLayout(state, mesh.geometry, instanced);
       const pipeline = this.pipeline(material, state, 'shadow', null, SHADOW_FORMAT, instanced, layout);
       const entry = this.drawState(mesh, state, desc);
-      if (entry.uniformBuffer) this.device.queue.writeBuffer(entry.uniformBuffer, 0, packUniforms(state.layout, desc.uniforms));
       this.#writeObject(entry, mesh, camera.matrixWorldInverse);
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, this.shadowPassFrameGroup);
@@ -622,6 +658,7 @@ export class WgslWorldRenderer {
       colorAttachments: [{ view: colorTexture.createView(), loadOp: 'load', storeOp: 'store' }],
       depthStencilAttachment: { view: depthTexture.createView(), depthLoadOp: 'load', depthStoreOp: 'store' },
     });
+    this.passId++;
     for (const mesh of items) {
       const material = mesh.material, desc = material.userData.wgslWorld, geometry = mesh.geometry;
       // three's per-draw hooks keep driving the uniforms, as on WebGL.
@@ -634,7 +671,6 @@ export class WgslWorldRenderer {
       const layout = this.vertexLayout(state, geometry, instanced);
       const pipeline = this.pipeline(material, state, 'color', colorTexture.format, depthTexture.format, instanced, layout);
       const entry = this.drawState(mesh, state, desc);
-      if (entry.uniformBuffer) this.device.queue.writeBuffer(entry.uniformBuffer, 0, packUniforms(state.layout, desc.uniforms));
       this.#writeObject(entry, mesh, camera.matrixWorldInverse);
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, this.frameGroup);
