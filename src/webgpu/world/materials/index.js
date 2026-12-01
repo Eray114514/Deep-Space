@@ -35,3 +35,5 @@ registerWebGPUPort('ship-halo', portShipHalo);
 registerWebGPUPort('ship-barrier', portShipBarrier);
 import { portShipHolo } from './ship-holo-wgsl.js';
 registerWebGPUPort('ship-holo', portShipHolo);
+import { portSurfaceFx } from './surface-fx-wgsl.js';
+registerWebGPUPort('surface-fx', portSurfaceFx);
