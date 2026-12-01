@@ -37,6 +37,7 @@ try {
     for (const [k, v] of Object.entries(result.images)) await writeFile(`${out}/standard-${k}.png`, Buffer.from(v.split(',')[1], 'base64'));
     console.log('WebGL:', result.glRenderer, '| world', JSON.stringify(result.world));
     console.table(result.stats);
+    console.log('Textures:', JSON.stringify(result.textures));
     console.log('Vertex inputs:', JSON.stringify(result.vertexInputs));
     assert.equal(problems.length, 0, problems.join('\n'));
     for (const ch of result.stats) {
