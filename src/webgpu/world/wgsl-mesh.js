@@ -354,14 +354,16 @@ export class WgslWorldRenderer {
   // (terrain chunks share one geometry between the surface and its underlay).
   vertexLayout(state, geometry, instanced = false) {
     let perGeometry = this.layouts.get(geometry);
-    if (!perGeometry) this.layouts.set(geometry, perGeometry = new Map());
+    if (!perGeometry) this.layouts.set(geometry, perGeometry = new WeakMap());
     let layout = perGeometry.get(state);
-    if (layout && layout.instanced === instanced && state.attributes.every(
-      ([name], i) => layout.attributes[i] === geometry.getAttribute(name))) return layout;
+    if (layout && layout.instanced === instanced && state.attributes.every(([name], i) => {
+      const field = layout.fields[i], attribute = geometry.getAttribute(name);
+      return attribute === field.attribute && attribute?.data === field.data && attribute?.offset === field.offset;
+    })) return layout;
 
     const buffers = [], sources = [], updates = [];
     let maxInstances = Infinity;
-    const attributes = state.attributes.map(([name], location) => {
+    const fields = state.attributes.map(([name], location) => {
       const attribute = geometry.getAttribute(name);
       const input = state.inputs[location];
       // A scalar zero supplies (0,0,0,1) under all three numeric types.
@@ -376,11 +378,11 @@ export class WgslWorldRenderer {
         buffers.push({ arrayStride: field.arrayStride, stepMode: field.stepMode, attributes: [] });
       }
       buffers[slot].attributes.push({ shaderLocation: location, offset: field.offset, format: field.format });
-      return attribute;
+      return { attribute, data: attribute?.data, offset: attribute?.offset };
     });
     updates.push(...packVertexSlots(buffers, sources, this.device.limits.maxVertexBuffers - Number(instanced)));
     layout = { buffers, sources, key: JSON.stringify(buffers), instanceSlot: buffers.length, maxInstances,
-      instanced, updates, attributes };
+      instanced, updates, fields };
     perGeometry.set(state, layout);
     return layout;
   }
