@@ -17,6 +17,7 @@ import {
   SHARED_RAIN_WETNESS,
   countObjectTriangles,
 } from './viewmodel-kit.js';
+import { webgpuPort } from '../webgpu/registry.js';
 
 const IS_HEADLESS = typeof document === 'undefined';
 
@@ -1055,7 +1056,7 @@ roughnessFactor = clamp( roughnessFactor * vMR.y, 0.03, 1.0 );`).replace("#inclu
 metalnessFactor = vMR.x;`).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
 ` + BQ).replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
 totalEmissiveRadiance += vColor.rgb * vMR.z;`);
-  }, t.customProgramCacheKey = () => "gh-att-hard-1", t.name = "att:hardware", t.userData = { base: new THREE.Color(2829359), wear: 1 }, eA = t;
+  }, t.customProgramCacheKey = () => "gh-att-hard-1", t.name = "att:hardware", t.userData = { base: new THREE.Color(2829359), wear: 1 }, webgpuPort('weapon-finish')?.(t, 'att-hard'), eA = t;
 }
 var nT = "#b9bdc2", ua = "#e6e3da", eF = "#c9412f", oT = "#e2b320", sA = null;
 function aT() {
@@ -1501,7 +1502,7 @@ function vy(o, t = {}) {
   let e = o === "prism" && t.portal !== false, s = o + (o === "prism" && !e ? ":solid" : ""), n = hF.get(s);
   if (n) return n;
   let i = GQ[o];
-  return n = new THREE.ShaderMaterial({ defines: o === "prism" && !e ? { RET: i.ret, NO_PORTAL: 1 } : { RET: i.ret }, uniforms: { uColor: { value: new THREE.Vector3(...i.color) }, uBright: { value: 1 }, uTint: { value: new THREE.Vector4(...i.tint) }, uCoat: { value: new THREE.Vector4(...i.coat) }, uRet: { value: new THREE.Vector4(...i.dims) }, uScope: { value: new THREE.Vector4(t.relief || 0.05, t.pupil || 75e-4, t.field || 0.24, 1) }, uCenter: { value: new THREE.Vector3(...t.center || [0, 0, 0]) }, uObjR: { value: t.objective && t.objective.r || 0.014 } }, vertexShader: UQ, fragmentShader: VQ, ...e ? { transparent: false, depthWrite: true, side: THREE.FrontSide, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor } : { transparent: true, depthWrite: false, side: THREE.DoubleSide, premultipliedAlpha: true } }), n.name = "att:lens:" + s, n.userData = { base: new THREE.Color(3149834), wear: 1, keep: "lens", portal: e }, hF.set(s, n), n;
+  return n = new THREE.ShaderMaterial({ defines: o === "prism" && !e ? { RET: i.ret, NO_PORTAL: 1 } : { RET: i.ret }, uniforms: { uColor: { value: new THREE.Vector3(...i.color) }, uBright: { value: 1 }, uTint: { value: new THREE.Vector4(...i.tint) }, uCoat: { value: new THREE.Vector4(...i.coat) }, uRet: { value: new THREE.Vector4(...i.dims) }, uScope: { value: new THREE.Vector4(t.relief || 0.05, t.pupil || 75e-4, t.field || 0.24, 1) }, uCenter: { value: new THREE.Vector3(...t.center || [0, 0, 0]) }, uObjR: { value: t.objective && t.objective.r || 0.014 } }, vertexShader: UQ, fragmentShader: VQ, ...e ? { transparent: false, depthWrite: true, side: THREE.FrontSide, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor } : { transparent: true, depthWrite: false, side: THREE.DoubleSide, premultipliedAlpha: true } }), n.name = "att:lens:" + s, n.userData = { base: new THREE.Color(3149834), wear: 1, keep: "lens", portal: e }, webgpuPort('weapon-lens')?.(n), hF.set(s, n), n;
 }
 function My(o, t, e, s, n = 0.9, i = 0, a = "black") {
   let r = new THREE.PlaneGeometry(s, n);
@@ -2468,7 +2469,7 @@ function xl(o, t = "metal") {
   let n = R5[o], i = PF(o, t), a = nJ(o), r = fT.get(o), l = { map: a.map, normalMap: a.normalMap, roughnessMap: a.orm, metalnessMap: a.orm, roughness: 1, metalness: i.metalMul, vertexColors: true, envMapIntensity: 1 };
   a.emissiveMap && (l.emissiveMap = a.emissiveMap, l.emissive = new THREE.Color(16777215), l.emissiveIntensity = n.emissive), n.physical ? (s = new THREE.MeshPhysicalMaterial(l), i.clearcoat != null && (s.clearcoat = i.clearcoat, s.clearcoatRoughness = i.clearcoatRoughness), i.ior != null && (s.ior = i.ior), i.anisotropy && a.anisotropyMap && (s.anisotropy = i.anisotropy, s.anisotropyMap = a.anisotropyMap)) : s = new THREE.MeshStandardMaterial(l);
   let c = { uDetailMap: { value: iJ(i.dN || i.dR ? i.detail : "none") }, uDetail: { value: new THREE.Vector3(r.tile / oJ[i.detail], i.dN, i.dR) }, uWear: { value: new THREE.Vector3(i.wear[0], i.wear[1] * i.edgeMul, i.bareK) }, uUnderCol: { value: new THREE.Color(i.under) }, uBareCol: { value: new THREE.Color(i.bare) }, uWearRM: { value: new THREE.Vector4(i.underRM[0], i.underRM[1], i.bareRM[0], i.bareRM[1]) }, uRoughMA: { value: new THREE.Vector2(1, i.roughAdd) }, uCamoTime: DF, uEmber: { value: new THREE.Vector4(2, 0.07, 0.55, 0.14) } };
-  return aJ(s, c, !!a.emissiveMap), s.name = "camo:" + e, s.userData.camo = o, s.userData.part = t, s.userData.tile = r.tile, AF.set(e, s), s;
+  return aJ(s, c, !!a.emissiveMap), webgpuPort('weapon-finish')?.(s, 'camo'), s.name = "camo:" + e, s.userData.camo = o, s.userData.part = t, s.userData.tile = r.tile, AF.set(e, s), s;
 }
 function rJ() {
   let t = new Uint8ClampedArray(262144), e = new Uint8ClampedArray(256 * 256 * 4), s = new Uint8ClampedArray(256 * 256 * 4), n = ql(256, 5), i = uf(256, 4, 4, 4, 6), a = new Float32Array(256 * 256);
@@ -2885,7 +2886,7 @@ float krEdge = 0.0; float krAO = 1.0; float krAlt = 0.0;
 	diffuseColor.rgb *= mix( 0.3, 1.0, krAO );
 	roughnessFactor = mix( min( 1.0, roughnessFactor + 0.35 ), roughnessFactor, krAO );
 }`);
-  }, s.customProgramCacheKey = () => "kr7-body-1", s.name = "kr7:" + o, s.userData = { base: new THREE.Color(t.color), wear: 1, kr: n }, s;
+  }, s.customProgramCacheKey = () => "kr7-body-1", s.name = "kr7:" + o, s.userData = { base: new THREE.Color(t.color), wear: 1, kr: n }, webgpuPort('weapon-finish')?.(s, 'kr7-body'), s;
 }
 function SJ(o, t) {
   let e = new THREE.MeshStandardMaterial({ color: 16777215, metalness: 1, roughness: 1, vertexColors: true, normalMap: gT(o.steel.normalMap, 80), roughnessMap: gT(o.steel.roughnessMap, 14), normalScale: new THREE.Vector2(0.22, 0.22) }), s = { uWearMap: { value: t } };
@@ -2900,7 +2901,7 @@ vec4 kv = texture2D( uWearMap, vNormalMapUv * 0.045 + vec2( 0.2, 0.6 ) );
 roughnessFactor = clamp( roughnessFactor * vMR.y * ( 0.88 + 0.26 * kv.g ), 0.04, 1.0 );
 diffuseColor.rgb *= 0.9 + 0.2 * kv.b;`).replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
 metalnessFactor = vMR.x;`);
-  }, e.customProgramCacheKey = () => "kr7-hard-1", e.name = "kr7:hardware", e.userData = { base: new THREE.Color(3881786), wear: 1 }, e;
+  }, e.customProgramCacheKey = () => "kr7-hard-1", e.name = "kr7:hardware", e.userData = { base: new THREE.Color(3881786), wear: 1 }, webgpuPort('weapon-finish')?.(e, 'kr7-hard'), e;
 }
 var pT = "#c9ccd1", $r = "#ecebe4", k5 = "#d6432e", mT = "#8d9096";
 function _J() {
@@ -3012,7 +3013,7 @@ function P4() {
     let u = r.clone();
     return u.color.setHex(l), f != null && (u.metalness = f), u.userData = { ...r.userData, kr: { ...r.userData.kr, uAltCol: { value: new THREE.Color(c) }, uAltBare: { value: new THREE.Color(h) } } }, u.onBeforeCompile = (d) => {
       r.onBeforeCompile(d), Object.assign(d.uniforms, u.userData.kr);
-    }, u.customProgramCacheKey = r.customProgramCacheKey, u;
+    }, u.customProgramCacheKey = r.customProgramCacheKey, webgpuPort('weapon-finish')?.(u, 'kr7-body'), u;
   };
   return i.metal = a(n.metal, 3685185, 3356220, 10330278, 0.74), i.poly = a(n.poly, 2368550, 6182983, 8747368), i.furn = a(n.furn, 6182983, 6182983, 9667178), i.hard = n.hard.clone(), i.hard.color.setScalar(0.6), i.hard.onBeforeCompile = n.hard.onBeforeCompile, i.hard.customProgramCacheKey = n.hard.customProgramCacheKey, i.hard.userData = n.hard.userData, vA = n;
 }
@@ -3605,7 +3606,7 @@ function ak(o = {}) {
   f.underbarrel && f.underbarrel.laser && (d.anchors.laser = e.underP.clone().add(f.underbarrel.laser)), d.anchors.gripR.name = "gripR", d.anchors.gripL.name = "gripL", s.add(d.anchors.gripR, d.anchors.gripL);
   {
     let m = f.muzzle ? f.muzzle.group.children.find((g) => g.name === "body") : null, p = f.muzzle ? f.muzzle.length : ie(Ce.FH), x = new THREE.Mesh(m ? m.geometry : o1("fh", KA).hard, qJ(f.muzzle ? 0 : -ie(Ce.CROWN), p));
-    x.name = "heat", x.visible = false, x.renderOrder = 3, x.userData.keep = true, (f.muzzle ? h.muzzle : s).add(x), d.heat = x;
+    x.name = "heat", webgpuPort('weapon-heat')?.(x.material), x.visible = false, x.renderOrder = 3, x.userData.keep = true, (f.muzzle ? h.muzzle : s).add(x), d.heat = x;
   }
   d.magLen = vT(t.magazine).len / 1e3;
   d.dims = { BORE: ie(Ce.B), RAIL_TOP: ie(Ce.RT), BOLT_TRAVEL: 0.058, CH_PULL: 0.055, magLen: d.magLen };
@@ -3794,7 +3795,7 @@ vec4 smgTri( vec3 p, vec3 w ) { return texture2D( uWearMap, p.zy ) * w.x + textu
 	diffuseColor.rgb = mix( diffuseColor.rgb, uBareCol, kt );
 	roughnessFactor = mix( roughnessFactor, uBareRM.x, kt ); metalnessFactor = mix( metalnessFactor, uBareRM.y, kt );
 }`);
-  }, s.customProgramCacheKey = () => "smg-finish-1", s.name = "smg:" + o, s.userData = { base: new THREE.Color(t.color).lerp(new THREE.Color(t.bare), 0.06), wear: t.worldWear ?? 1.5, finish: true, U: n }, s;
+  }, s.customProgramCacheKey = () => "smg-finish-1", s.name = "smg:" + o, s.userData = { base: new THREE.Color(t.color).lerp(new THREE.Color(t.bare), 0.06), wear: t.worldWear ?? 1.5, finish: true, U: n }, webgpuPort('weapon-finish')?.(s, 'smg'), s;
 }
 var hk = null;
 function bk() {
