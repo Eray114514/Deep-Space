@@ -25,6 +25,8 @@ import { portPlanetaryRing } from './planetary-ring-wgsl.js';
 registerWebGPUPort('planetary-ring', portPlanetaryRing);
 import { portTerrainMaterial } from './terrain-wgsl.js';
 registerWebGPUPort('terrain', portTerrainMaterial);
+import { portOceanMaterial } from './ocean-wgsl.js';
+registerWebGPUPort('ocean', portOceanMaterial);
 import { portArtificialSiteMaterial } from './artificial-sites-wgsl.js';
 registerWebGPUPort('artificial-site-pbr', portArtificialSiteMaterial);
 import { portShipPlume, portShipHalo, portShipBarrier } from './ship-fx-wgsl.js';

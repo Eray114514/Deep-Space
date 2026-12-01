@@ -4,11 +4,12 @@
 // and preprocessed (active branches only).
 //   node tools/webgpu-world/capture-programs.js <pattern> [view]
 //   pattern: substring of the program cache key, e.g. terrain-layered
-//   view: orbit | ground | lowflight (default ground)
+//   view: orbit | ground (default) | lowflight | ocean-sea | ocean-coast | ocean-orbit | ocean-tidal
 import { mkdir, writeFile } from 'node:fs/promises';
 import { startServer } from '../server.js';
 import { launchHardwareBrowser, resolveSystemChromePath } from '../browser.js';
 import { preprocessGLSL } from './glsl-preprocess.js';
+import { oceanView } from './ocean-views.js';
 
 const pattern = process.argv[2] || 'terrain-layered';
 const view = process.argv[3] || 'ground';
@@ -24,7 +25,7 @@ const browser = await launchHardwareBrowser({ executablePath: resolveSystemChrom
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1`);
 await page.waitForFunction('window.NMS?.booted', null, { timeout: 120000 });
-await page.evaluate(VIEWS[view]);
+await page.evaluate(view.startsWith('ocean-') ? oceanView(view.slice(6)) : VIEWS[view]);
 await page.waitForTimeout(8000);
 const programs = await page.evaluate((pat) => {
   const { renderer } = NMS._internals;
