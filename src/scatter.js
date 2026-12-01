@@ -8,6 +8,7 @@ import { hash3i, hashFloat } from './rng.js';
 import { applyWindSway, GROW } from './shaders.js';
 import { buildFlora } from './flora.js';
 import { VegetationFrame } from './vegetation-frame.js';
+import { webgpuPort } from './webgpu/registry.js';
 
 // Smooth value noise over planet-local metres (a pure function of position,
 // independent of the planet's terrain fields) for meadow patchiness.
@@ -181,6 +182,7 @@ export class Scatter {
   }
 
   addMesh(planet, kind, geo, mat) {
+    webgpuPort('scatter')?.(mat);
     const im = new THREE.InstancedMesh(geo, mat, capFor(kind));
     im.name = 'scatter:' + kind;
     im.count = 0;
