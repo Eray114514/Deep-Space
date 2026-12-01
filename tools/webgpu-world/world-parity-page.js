@@ -14,6 +14,8 @@
 // Seeded textures are fingerprinted. captureTexels names mip-zero RGBA data
 // tables whose CPU publications can differ across boots (weather and wakes).
 
+import { resolveWorldMaterial } from '../../src/webgpu/registry.js';
+
 const toB64 = (array) => {
   const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
   let s = '';
@@ -87,7 +89,7 @@ function lightsOf(scene) {
   return list;
 }
 
-const PBR_PROPS = ['color', 'emissive', 'emissiveIntensity', 'roughness', 'metalness', 'opacity', 'specularIntensity', 'ior'];
+const PBR_PROPS = ['color', 'emissive', 'emissiveIntensity', 'roughness', 'metalness', 'opacity', 'envMapIntensity', 'specularIntensity', 'ior'];
 
 function materialState(material, captureTexels, tables) {
   const uniforms = material.isShaderMaterial ? material.uniforms : material.userData?.shader?.uniforms;
@@ -226,7 +228,7 @@ export async function replay(captured, selectSource) {
       const c = captured.meshes[i];
       if (all.indexOf(mesh) !== c.index) notes.push(`mesh ${i}: scene index ${all.indexOf(mesh)} vs captured ${c.index}`);
       const material = mesh.material;
-      const desc = material.userData.wgslWorld;
+      const desc = resolveWorldMaterial(material);
       if (!desc) throw new Error(`replay: ${c.material} has no WGSL port (material.userData.wgslWorld)`);
       world.materialState(material); // runs onCompile, so patch uniforms exist
       setMatrixWorld(mesh, c.matrixWorld, THREE);

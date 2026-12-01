@@ -8,7 +8,7 @@
 // src/webgpu/post/ are wired in.
 import * as THREE from 'three';
 import { RenderFrameState } from '../render-frame-state.js';
-import { webgpuPort } from './registry.js';
+import { resolveWorldMaterial, webgpuPort } from './registry.js';
 import { WorldForegroundPass } from './world/foreground.js';
 
 /* ------------------------------------------------------------ inert passes */
@@ -61,7 +61,7 @@ export function inertPass(name) {
 // duration of every render call and inventoried here (NMS.webgpuInert()).
 export const unmigratedMaterials = new Map();
 
-const isWorld = (material) => Boolean(material?.userData?.wgslWorld);
+const isWorld = (material) => Boolean(resolveWorldMaterial(material));
 const auxiliaryWorlds = new WeakMap();
 // A built-in material with an onBeforeCompile patch would be converted to a
 // node material without its GLSL patch and draw as something else (raw albedo,

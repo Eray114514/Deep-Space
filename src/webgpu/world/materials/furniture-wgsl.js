@@ -9,9 +9,7 @@
 //   3. `gh-crystal` (D9): MeshStandardMaterial with refracted chromatic
 //      dispersion sparkle modulating `totalEmissiveRadiance`.
 //
-// Note: `gh-leaf-atlas` (`l.alphaToCoverage = true` in TD / planter) is NOT
-// ported here because WgslWorldRenderer (`wgsl-mesh.js`) does not support
-// multisample `alphaToCoverageEnabled` and the world target is single-sampled.
+// The planter atlas has a separate shader in furniture-leaf-wgsl.js.
 //
 // Source: WebGL programs compiled in test-results/webgpu-world/programs/g12/
 // (gh-surface2-{277,279,280}.active.*, gh-foliage-281.active.*,
