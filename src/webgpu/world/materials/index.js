@@ -39,3 +39,6 @@ import { portSurfaceFx } from './surface-fx-wgsl.js';
 registerWebGPUPort('surface-fx', portSurfaceFx);
 import { portSkyDome } from './sky-dome-wgsl.js';
 registerWebGPUPort('sky-dome', portSkyDome);
+import { portRainDrops, portRainSplashes } from './rain-wgsl.js';
+registerWebGPUPort('rain-drops', portRainDrops);
+registerWebGPUPort('rain-splashes', portRainSplashes);

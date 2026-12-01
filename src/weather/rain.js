@@ -16,6 +16,7 @@
 // a logarithmic depth buffer, so both shaders carry three's logdepth chunks.
 
 import * as THREE from 'three';
+import { webgpuPort } from '../webgpu/registry.js';
 
 const PHASE_GLSL = /* glsl */`
 float wPhase(float c){ float g = 0.72; return (1.0 - g * g) / (12.566 * pow(1.0 + g * g - 2.0 * g * c, 1.5)); }
@@ -170,9 +171,11 @@ export class RainSystem {
       blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
     });
     this.drops = new THREE.Mesh(quadGeometry(drops, rand), material(this.dropUniforms, DROP_VERT, DROP_FRAG));
+    webgpuPort('rain-drops')?.(this.drops.material);
     this.drops.name = 'rain-drops';
     this.drops.renderOrder = 6;
     this.splashes = new THREE.Mesh(quadGeometry(splashes, rand), material(shared, SPLASH_VERT, SPLASH_FRAG));
+    webgpuPort('rain-splashes')?.(this.splashes.material);
     this.splashes.name = 'rain-splashes';
     this.splashes.renderOrder = 6;
     for (const mesh of [this.drops, this.splashes]) {
