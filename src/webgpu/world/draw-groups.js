@@ -1,7 +1,9 @@
+import { resolveWorldMaterial } from '../registry.js';
+
 // Match projectObject and WebGLShadowMap: grouped meshes draw each visible
 // material over the intersection of its group and the geometry draw range.
 function accepts(material, phase) {
-  const desc = material?.userData?.wgslWorld;
+  const desc = resolveWorldMaterial(material);
   return desc && material.visible && (phase === 'shadow' ? desc.castShadow !== false : (desc.phase || 'opaque') === phase);
 }
 

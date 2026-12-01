@@ -86,3 +86,23 @@ export function registerWebGPUPort(name, port, inputs) {
 export function webgpuPort(name) {
   return ports.get(name) || null;
 }
+
+// Some imported material libraries expose their patch through a program key.
+// Resolve those on first encounter, including meshes first seen in a shadow pass.
+const programPorts = new Map();
+const checkedPrograms = new WeakMap();
+
+export function registerWorldProgram(key, port) {
+  programPorts.set(key, worldMaterialPort(port));
+}
+
+export function resolveWorldMaterial(material) {
+  if (!material || material.userData.wgslWorld) return material?.userData.wgslWorld;
+  if (!Object.hasOwn(material, 'customProgramCacheKey')) return;
+  const key = material.customProgramCacheKey;
+  if (checkedPrograms.get(material) !== key) {
+    checkedPrograms.set(material, key);
+    programPorts.get(key.call(material))?.(material);
+  }
+  return material.userData.wgslWorld;
+}

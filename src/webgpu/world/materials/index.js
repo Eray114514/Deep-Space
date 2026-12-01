@@ -4,7 +4,7 @@
 // here under the name its source file asks for with webgpuPort('<name>').
 // Imported by ../index.js, which only loads on the WebGPU backend.
 // import { registerWebGPUPort } from '../../registry.js';
-import { registerWebGPUPort } from '../../registry.js';
+import { registerWebGPUPort, registerWorldProgram } from '../../registry.js';
 import { portStarPhotosphere, portStarProminences, portStarCorona } from './star-wgsl.js';
 registerWebGPUPort('star-photosphere', portStarPhotosphere);
 registerWebGPUPort('star-prominences', portStarProminences);
@@ -54,6 +54,8 @@ import { portFurnitureSurface, portFurnitureFoliage, portFurnitureCrystal } from
 registerWebGPUPort('furniture-surface', portFurnitureSurface);
 registerWebGPUPort('furniture-foliage', portFurnitureFoliage);
 registerWebGPUPort('furniture-crystal', portFurnitureCrystal);
+import { portFurnitureLeaf } from './furniture-leaf-wgsl.js';
+registerWorldProgram('gh-leaf-atlas', portFurnitureLeaf);
 import {
   portPac9Detail,
   portPac9RedDot,
