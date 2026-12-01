@@ -21,6 +21,10 @@
 //               bindings cost nothing.
 //   layout      ordered [name, wgslType] list for U (wgsl-pass.js packing rules)
 //   uniforms    the material's { name: { value } } objects (shared with JS code)
+//   bindingScope 'pass' opts in when all group-2 values and textures are
+//               invariant for this material within one colour or shadow pass.
+//               Object-specific hooks resume per-draw packing for the rest
+//               of that pass. The default checks values after every draw hook.
 //   attributes  [[name, shaderInputType?], ...] in @location order. Omit the
 //               type for floating-point shader inputs, or give the WGSL type
 //               (e.g. vec3f, vec2i, u32). Legacy float32xN spellings work.
@@ -447,6 +451,15 @@ export class WgslWorldRenderer {
         objectGroup: this.device.createBindGroup({ layout: this.objectLayout, entries: [{ binding: 0, resource: { buffer: objectBuffer } }] }),
       };
       this.draws.set(mesh, entry);
+    }
+    if (desc.bindingScope === 'pass') {
+      if (this.hooks && (mesh.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender
+        || mesh.onBeforeShadow !== THREE.Object3D.prototype.onBeforeShadow)) state.varyingPass = this.passId;
+      if (state.bindingPass === this.passId && state.varyingPass !== this.passId) {
+        entry.materialGroup = state.shared.materialGroup;
+        return entry;
+      }
+      state.bindingPass = this.passId;
     }
     let binding = state.shared;
     if (state.scratch) {
