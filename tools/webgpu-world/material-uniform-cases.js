@@ -50,6 +50,25 @@ export async function materialUniformCases(renderer, world) {
       }
       counts.push(bytes);
     }
+    const desc = material.userData.wgslWorld;
+    desc.bindingScope = 'pass';
+    let reads = 0;
+    desc.uniforms.tint = { get value() { reads++; return tint.value; } };
+    for (const mesh of meshes) delete mesh.onBeforeRender;
+    for (const custom of [false, true]) {
+      tint.value = 7;
+      if (custom) meshes[2].onBeforeRender = () => { tint.value = 9; };
+      bytes = 0; reads = 0;
+      renderer.clear();
+      world.beginFrame(scene, camera);
+      world.draw(scene, camera, target, 'opaque');
+      const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, width, 1);
+      const colors = custom ? [7, 7, 9, 9] : [7, 7, 7, 7];
+      if (reads !== (custom ? 3 : 1) || !colors.every((c, i) => pixels[4 * i] === c)) {
+        throw new Error(`Pass-scoped material read ${reads} times, pixels ${Array.from(pixels)}`);
+      }
+      counts.push(bytes);
+    }
   } finally {
     queue.writeBuffer = write;
     target.dispose();

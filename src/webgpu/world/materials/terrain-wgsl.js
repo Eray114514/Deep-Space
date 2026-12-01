@@ -649,6 +649,9 @@ export function portTerrainMaterial(material /* , planet */) {
   const desc = {
     code: terrainWGSL,
     layout: TERRAIN_LAYOUT,
+    // Chunk morph is a vertex attribute. Group 2 depends on the planet,
+    // material, draw camera and render target, shared by chunks in this pass.
+    bindingScope: 'pass',
     uniforms: {},
     attributes: [
       ['position'], ['normal'], ['aLocal'], ['aMat'], ['aSurfaceHeight'], ['aExtra'],
