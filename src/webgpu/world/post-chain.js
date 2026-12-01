@@ -1,7 +1,8 @@
 // WebGPU post chain (C1 wiring of the WGSL pass ports, docs/engine-webgpu.md).
 // Same order as GameLegacyPipeline: GTAO -> atmosphere -> clouds -> black
 // hole -> portal -> transit act on the world; the camera-attached
-// foreground layers are drawn after them, then HDR bloom, tone mapping and grade.
+// foreground layers are drawn after them, then HDR bloom, tone mapping, SMAA
+// and grade.
 // Every world pass reads the one scene depth (reversed) next to the colour it
 // is given; colour ping-pongs between two HDR targets.
 import * as THREE from 'three/webgpu';
@@ -14,6 +15,7 @@ import { PortalCompositePassWebGPU } from '../post/portal/portal-composite-pass.
 import { TransitPassWebGPU } from '../post/transit/transit-pass.js';
 import { BloomPassWebGPU } from '../post/bloom-pass.js';
 import { GradePassWebGPU } from '../post/grade/grade-pass.js';
+import { SMAAPassWebGPU } from '../post/smaa/smaa-pass.js';
 
 const hdr = (name, depth) => {
   const target = new THREE.RenderTarget(1, 1, {
@@ -37,6 +39,12 @@ export class WebGPUPostChain {
     this.warp = new TransitPassWebGPU(renderer);
     this.grade = new GradePassWebGPU(renderer, { realistic: realisticGrade });
     this.bloom = new BloomPassWebGPU(renderer, options);
+    // WebGL's default AA: SMAA on the tone-mapped frame, before the grade,
+    // skipped on coarse-pointer devices. WebGL turns it off while TAA runs
+    // (setTemporalAA below is that hook).
+    const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    this.smaa = coarse ? null : new SMAAPassWebGPU(renderer);
+    this.smaaOutput = this.smaa ? hdr('webgpu.post.smaa', false) : null;
     // The ping-pong pair carries its own depth for the foreground layers.
     this.a = hdr('webgpu.post.a', true);
     this.b = hdr('webgpu.post.b', true);
@@ -68,6 +76,7 @@ export class WebGPUPostChain {
     // EffectComposer gives bloom the unrounded CSS size times pixel ratio.
     // Rounding before halving can change the first mip at fractional DPR.
     this.bloom.setSize(width, height);
+    this.smaa?.setSize(width, height);
     width = Math.max(1, Math.round(width));
     height = Math.max(1, Math.round(height));
     this.width = width;
@@ -75,6 +84,7 @@ export class WebGPUPostChain {
     this.a.setSize(width, height);
     this.b.setSize(width, height);
     this.display.setSize(width, height);
+    this.smaaOutput?.setSize(width, height);
     this.gtao?.setSize(width, height);
   }
 
@@ -110,11 +120,14 @@ export class WebGPUPostChain {
       this.toneOutput.outputColorSpace = renderer.outputColorSpace;
       this.toneMaterial.needsUpdate = true;
     }
-    if (this.grade.enabled) {
+    const smaa = this.smaa?.enabled && this.smaa.ready ? this.smaa : null;
+    if (this.grade.enabled || smaa) {
       renderer.setRenderTarget(this.display);
       this.toneQuad.render(renderer);
       renderer.setRenderTarget(null);
-      this.grade.render(this.display, null);
+      // As on WebGL, the last enabled pass draws to the canvas.
+      if (!this.grade.enabled) smaa.render(this.display, null);
+      else this.grade.render(smaa?.render(this.display, this.smaaOutput) ? this.smaaOutput : this.display, null);
     } else {
       this.plainSource.value = read.texture;
       renderer.setRenderTarget(null);
@@ -123,14 +136,20 @@ export class WebGPUPostChain {
     return null;
   }
 
+  /** TAA replaces SMAA (GameLegacyPipeline.setTemporalAAEnabled). */
+  setTemporalAA(enabled) {
+    if (this.smaa) this.smaa.enabled = !enabled;
+  }
+
   resetHistory() {
     this.cloud?.resetHistory();
   }
 
   dispose() {
-    for (const pass of [this.atmosphere, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.bloom, this.grade]) pass?.dispose?.();
+    for (const pass of [this.atmosphere, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.bloom, this.smaa, this.grade]) pass?.dispose?.();
     this.a.dispose();
     this.b.dispose();
     this.display.dispose();
+    this.smaaOutput?.dispose();
   }
 }
