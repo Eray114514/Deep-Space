@@ -50,3 +50,7 @@ import { portSurfaceMaterial } from './surface-material-wgsl.js';
 registerWebGPUPort('surface-material', portSurfaceMaterial);
 import { createSurfaceBake } from '../../bake/surface-bake.js';
 registerWebGPUPort('surface-bake', createSurfaceBake);
+import { portFurnitureSurface, portFurnitureFoliage, portFurnitureCrystal } from './furniture-wgsl.js';
+registerWebGPUPort('furniture-surface', portFurnitureSurface);
+registerWebGPUPort('furniture-foliage', portFurnitureFoliage);
+registerWebGPUPort('furniture-crystal', portFurnitureCrystal);

@@ -19,6 +19,7 @@ import { createHabitatFurniture } from './furniture.js';
 import { OutpostDestructibles } from './destructibles.js';
 import { SurveyK9, ColonistRig, FirstPersonBody } from './k9-and-body.js';
 import { waterInteraction } from '../water-interaction.js';
+import { webgpuPort } from '../webgpu/registry.js';
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -242,6 +243,7 @@ export class SurfaceGameplay {
     for (const m of [slabMat, frameMat, wallMat]) {
       m.onBeforeCompile = (sh) => patchShaderWithRainWetness(sh, RAIN_WET_UNIFORMS);
       m.customProgramCacheKey = () => 'camp-pbr-rainwet-v1';
+      webgpuPort('artificial-site-pbr')?.(m);
     }
 
     this.staticGroup = new THREE.Group();

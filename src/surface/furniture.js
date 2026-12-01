@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { webgpuPort } from '../webgpu/registry.js';
 
 const Vn = mergeGeometries;
 const a9 = mergeVertices;
@@ -1366,8 +1367,8 @@ function Nj(o2, t, e = {}) {
   let b = Object.prototype.hasOwnProperty.call(o2, "customProgramCacheKey") ? o2.customProgramCacheKey : null;
   return o2.customProgramCacheKey = () => (b ? b() : "") + "gh-surface2", o2.clone = function() {
     let v = Object.getPrototypeOf(this).clone.call(this);
-    return v.onBeforeCompile = this.onBeforeCompile, v.customProgramCacheKey = this.customProgramCacheKey, Object.assign(v.defines, this.defines), v.clone = this.clone, Object.defineProperty(v, "ghUniforms", { value: m, configurable: true }), v;
-  }, o2;
+    return v.onBeforeCompile = this.onBeforeCompile, v.customProgramCacheKey = this.customProgramCacheKey, Object.assign(v.defines, this.defines), v.clone = this.clone, Object.defineProperty(v, "ghUniforms", { value: m, configurable: true }), webgpuPort('furniture-surface')?.(v), v;
+  }, webgpuPort('furniture-surface')?.(o2), o2;
 }
 function lD({ anisotropy: o2 = 8, floors: t = [0, 3.8], detail: e = false } = {}) {
   globalThis.HABITAT_MAT_LITE && (e = false);
@@ -1405,7 +1406,7 @@ void RE_Direct_Leaf( const in IncidentLight directLight, const in vec3 geometryP
 }
 #undef RE_Direct
 #define RE_Direct RE_Direct_Leaf`);
-  }, p.foliage.customProgramCacheKey = () => "gh-foliage", p.soil = v({ color: 4995371, roughness: 1, normalMap: n.soil.normalMap, normalScale: c(1.3), map: n.soil.map }, { tile: n.soil.tile, detail: { map: l.grit, tile: 0.13, normal: 0.6, rough: 0, albedo: 0.5 } }), p.terracotta = v({ color: 11624506, roughness: 0.84, normalMap: n.speckle.normalMap, normalScale: c(0.8) }, { tile: n.speckle.tile, detail: { map: l.grit, tile: 0.17, normal: 0.35, rough: 0.1, albedo: 0.3 }, wear: { period: 0.6, lo: 0.4, hi: 0.85, breakup: 0.6, tint: [0.94, 0.935, 0.93], rim: 0.06, rough: 0.05, streak: 0.04 } });
+  }, p.foliage.customProgramCacheKey = () => "gh-foliage", webgpuPort('furniture-foliage')?.(p.foliage), p.soil = v({ color: 4995371, roughness: 1, normalMap: n.soil.normalMap, normalScale: c(1.3), map: n.soil.map }, { tile: n.soil.tile, detail: { map: l.grit, tile: 0.13, normal: 0.6, rough: 0, albedo: 0.5 } }), p.terracotta = v({ color: 11624506, roughness: 0.84, normalMap: n.speckle.normalMap, normalScale: c(0.8) }, { tile: n.speckle.tile, detail: { map: l.grit, tile: 0.17, normal: 0.35, rough: 0.1, albedo: 0.3 }, wear: { period: 0.6, lo: 0.4, hi: 0.85, breakup: 0.6, tint: [0.94, 0.935, 0.93], rim: 0.06, rough: 0.05, streak: 0.04 } });
   let S = (C, L) => v({ color: C, roughness: L }, { detail: { map: l.smudge, tile: 0.33, normal: 0, rough: 0.08 }, wear: { period: 0.7, ...y(0.04) } });
   p.ceramicWhite = S(15328731, 0.14), p.ceramicBlack = S(3158068, 0.16), p.rubber = v({ color: 3158064, roughness: 0.9, normalMap: n.speckle.normalMap, normalScale: c(0.5) }, { tile: n.speckle.tile, detail: { map: l.grit, tile: 0.11, normal: 0.25, rough: 0.06, albedo: 0.2 }, wear: { lo: 0.5, hi: 0.8, tint: [1.25, 1.22, 1.18], rough: 0.06 } }), p.plasticBlack = v({ color: 3158065, roughness: 0.46, roughnessMap: n.speckle.roughnessMap, normalMap: n.speckle.normalMap, normalScale: c(0.4) }, { tile: n.speckle.tile, detail: { map: l.smudge, tile: 0.31, normal: 0, rough: 0.12 }, wear: { ...y(-0.07, { tint: [1.08, 1.08, 1.08] }) } }), p.plasticWhite = v({ color: 15131612, roughness: 0.4, roughnessMap: n.speckle.roughnessMap, normalMap: n.speckle.normalMap, normalScale: c(0.3) }, { tile: n.speckle.tile, detail: { map: l.smudge, tile: 0.31, normal: 0, rough: 0.1 }, wear: { ...y(0.06, { tint: [0.97, 0.965, 0.95] }) } }), p.paper = v({ color: 15525332, roughness: 0.92 }, { detail: { map: l.fibre, tile: 0.045, normal: 0.1, rough: 0, albedo: 0.07 } });
   let E = (C, L) => f({ color: C, transparent: true, opacity: L, roughness: 0.06, metalness: 0, envMapIntensity: 1.6 });
@@ -2424,7 +2425,10 @@ function wD({ M: o2, def: t, lib: e }) {
   let n = () => e("lampGlow", () => {
     let p = $j();
     return new THREE.MeshStandardMaterial({ color: 16777215, map: p.map, emissive: 16777215, emissiveMap: p.em, emissiveIntensity: qm * o2.lampShade.emissiveIntensity / 1.05, normalMap: p.nrm, normalScale: new THREE.Vector2(0.8, 0.8), roughness: 0.74, metalness: 0 });
-  }), i = () => e("crystal", () => new D9({ color: 16773598, metalness: 1, roughness: 0.07, emissive: 16761466, emissiveIntensity: 1.1 })), a = (p, x, g, b = 1, v = 0, y = 1) => {
+  }), i = () => e("crystal", () => {
+    const m = new D9({ color: 16773598, metalness: 1, roughness: 0.07, emissive: 16761466, emissiveIntensity: 1.1 });
+    return webgpuPort('furniture-crystal')?.(m), m;
+  }), a = (p, x, g, b = 1, v = 0, y = 1) => {
     let M = ke(p, x), w = M.attributes.uv, T = p.length, [S, E] = vD(g), _ = [0];
     for (let R = 1; R < T; R++) _.push(_[R - 1] + Math.hypot(p[R][0] - p[R - 1][0], p[R][1] - p[R - 1][1]));
     for (let R = 0; R <= x; R++) for (let C = 0; C < T; C++) w.setXY(R * T + C, R / x * b, Ht(S, E, Ht(v, y, _[C] / _[T - 1])));
