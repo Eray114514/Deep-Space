@@ -72,3 +72,5 @@ registerWebGPUPort('viewmodel-scope-display', portViewmodelScopeDisplay);
 registerWebGPUPort('viewmodel-tactical-laser', portViewmodelTacticalLaser);
 import { portFarFlora } from './farflora-wgsl.js';
 registerWebGPUPort('farflora', portFarFlora);
+import { portUnderwaterShaft } from './underwater-wgsl.js';
+registerWebGPUPort('underwater-shaft', portUnderwaterShaft);
