@@ -44,3 +44,5 @@ registerWebGPUPort('sky-dome', portSkyDome);
 import { portRainDrops, portRainSplashes } from './rain-wgsl.js';
 registerWebGPUPort('rain-drops', portRainDrops);
 registerWebGPUPort('rain-splashes', portRainSplashes);
+import { portDestructibleGlass } from './destructible-glass-wgsl.js';
+registerWebGPUPort('destructible-glass', portDestructibleGlass);
