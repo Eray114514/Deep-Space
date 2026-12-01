@@ -11,21 +11,22 @@
 // to the same meshes (selected the same way), turns the per-draw hooks off so
 // the captured values stand, draws only those meshes with a private
 // WgslWorldRenderer into a float target and compares with the capture.
-// Textures are not transferred: they come from the same seed on both sides,
-// and fingerprints that disagree are reported.
+// Seeded textures are fingerprinted. captureTexels names mip-zero RGBA data
+// tables whose CPU publications can differ across boots (weather and wakes).
 
-const b64FromFloats = (floats) => {
-  const bytes = new Uint8Array(floats.buffer, floats.byteOffset, floats.byteLength);
+const toB64 = (array) => {
+  const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(s);
 };
-const floatsFromB64 = (b64) => {
+const bytesFromB64 = (b64) => {
   const s = atob(b64);
   const bytes = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
-  return new Float32Array(bytes.buffer);
+  return bytes;
 };
+const floatsFromB64 = (b64) => new Float32Array(bytesFromB64(b64).buffer);
 
 function fingerprint(texture) {
   if (!texture) return null;
@@ -88,10 +89,22 @@ function lightsOf(scene) {
 
 const PBR_PROPS = ['color', 'emissive', 'emissiveIntensity', 'roughness', 'metalness', 'opacity', 'specularIntensity', 'ior'];
 
-function materialState(material) {
+function materialState(material, captureTexels, tables) {
   const uniforms = material.isShaderMaterial ? material.uniforms : material.userData?.shader?.uniforms;
   const out = { uniforms: {}, props: {} };
   for (const [k, u] of Object.entries(uniforms || {})) out.uniforms[k] = serialize(u?.value);
+  for (const name of captureTexels) {
+    const texture = uniforms[name]?.value;
+    if (!texture?.isDataTexture) throw new Error('Missing capture DataTexture: ' + name);
+    if (!tables[texture.uuid]) {
+      const { width, height, data } = texture.image;
+      if (!(data instanceof Float32Array || data instanceof Uint8Array) || data.length !== width * height * 4) {
+        throw new Error('Expected an RGBA8 or RGBA32F lookup table: ' + name);
+      }
+      tables[texture.uuid] = { width, height, type: texture.type, bytes: toB64(data) };
+    }
+    out.uniforms[name].table = texture.uuid;
+  }
   for (const p of PBR_PROPS) if (material[p] !== undefined) out.props[p] = serialize(material[p]);
   return out;
 }
@@ -114,7 +127,7 @@ function lightState(light) {
 }
 
 /** WebGL side. selectSource: '(scene, THREE) => Mesh[]'. */
-export async function capture(selectSource, width, height) {
+export async function capture(selectSource, width, height, captureTexels = []) {
   const { renderer, scene, camera } = NMS._internals;
   const THREE = NMS._THREE;
   const select = (0, eval)(`(${selectSource})`);
@@ -148,19 +161,20 @@ export async function capture(selectSource, width, height) {
     camera.updateProjectionMatrix();
     target.dispose();
   }
+  const tables = {};
   const meshes = targets.map((mesh) => ({
     index: all.indexOf(mesh), name: mesh.name, material: mesh.material.name || mesh.material.type,
-    matrixWorld: Array.from(mesh.matrixWorld.elements), ...materialState(mesh.material),
+    matrixWorld: Array.from(mesh.matrixWorld.elements), ...materialState(mesh.material, captureTexels, tables),
   }));
   const fog = scene.fog ? { color: [scene.fog.color.r, scene.fog.color.g, scene.fog.color.b], density: scene.fog.density, near: scene.fog.near, far: scene.fog.far } : null;
   return {
-    width, height, meshes, fog,
+    width, height, meshes, fog, tables,
     lights: lightsOf(scene).map(lightState),
     camera: {
       fov: camera.fov, near: camera.near, far: camera.far, zoom: camera.zoom, layers: camera.layers.mask,
       matrixWorld: Array.from(camera.matrixWorld.elements),
     },
-    pixels: b64FromFloats(pixels),
+    pixels: toB64(pixels),
   };
 }
 
@@ -190,6 +204,7 @@ export async function replay(captured, selectSource) {
   const hidden = [];
   for (const o of all) if (o.visible && !targetSet.has(o)) { o.visible = false; hidden.push(o); }
   const restoreLights = [];
+  const tables = new Map(), restoreTables = new Map();
   try {
     targets.forEach((mesh, i) => {
       const c = captured.meshes[i];
@@ -207,6 +222,18 @@ export async function replay(captured, selectSource) {
         const u = desc.uniforms[name];
         if (!u) continue;
         if (s.t === 'tex') {
+          if (s.table) {
+            if (!tables.has(s.table)) {
+              const { width, height, type, bytes } = captured.tables[s.table];
+              const data = type === THREE.FloatType ? floatsFromB64(bytes) : bytesFromB64(bytes);
+              const texture = new THREE.DataTexture(data, width, height, THREE.RGBAFormat, type);
+              texture.needsUpdate = true;
+              tables.set(s.table, texture);
+            }
+            if (!restoreTables.has(u)) restoreTables.set(u, u.value);
+            u.value = tables.get(s.table);
+            continue;
+          }
           const fp = fingerprint(u.value);
           if (JSON.stringify(fp) !== JSON.stringify(s.v)) notes.push(`${c.material}.${name}: texture ${JSON.stringify(fp)} vs captured ${JSON.stringify(s.v)}`);
           continue;
@@ -264,8 +291,10 @@ export async function replay(captured, selectSource) {
     const raw = await renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height);
     const gpu = new Float32Array(raw.buffer, raw.byteOffset, width * height * 4);
     target.dispose();
-    return { pixels: b64FromFloats(gpu), stats: world.stats, notes };
+    return { pixels: toB64(gpu), stats: world.stats, notes };
   } finally {
+    for (const [u, texture] of restoreTables) u.value = texture;
+    for (const texture of tables.values()) texture.dispose();
     for (const o of hidden) o.visible = true;
     for (const [light, visible] of restoreLights) light.visible = visible;
   }
