@@ -32,7 +32,12 @@ async function inGame(backend, view, settle, work) {
   const { server, port } = await startServer(0);
   const browser = backend === 'webgpu'
     ? await launchWebGPUHardwareBrowser()
-    : await launchHardwareBrowser({ executablePath: resolveSystemChromePath() });
+    // WORLD_PARITY_GL_ANGLE=gl|swiftshader|vulkan picks the WebGL reference backend.
+    // Default D3D11/FXC miscompiles some hashes (see docs/engine-webgpu.md, G11).
+    : await launchHardwareBrowser({
+      executablePath: resolveSystemChromePath(),
+      args: process.env.WORLD_PARITY_GL_ANGLE ? [`--use-angle=${process.env.WORLD_PARITY_GL_ANGLE}`] : [],
+    });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e).split('\n')[0]));
