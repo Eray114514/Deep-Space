@@ -1,0 +1,96 @@
+// ForegroundPass's layer/depth ordering, using the HDR attachments shared by
+// three and the native world renderer. A separate projection starts new depth.
+import * as THREE from 'three';
+
+const foregroundDraw = { clipDepth: true };
+
+export class WorldForegroundPass {
+  constructor(layers, { clearDepth = true, msaaSamples = 0 } = {}) {
+    this.enabled = false;
+    this.clearDepth = clearDepth;
+    this.msaaSamples = msaaSamples;
+    this.layerCameras = new Map();
+    this.setLayers(layers);
+  }
+
+  setLayers(layers) {
+    this.layers = Array.isArray(layers) ? [...layers] : [layers];
+    this.layer = this.layers[0];
+  }
+
+  setLayerCamera(layer, camera) {
+    if (camera) this.layerCameras.set(layer, camera);
+    else this.layerCameras.delete(layer);
+  }
+
+  draw(renderer, scene, camera, world, target, sceneTarget) {
+    if (!this.enabled) return;
+    const saved = renderer.getRenderTarget();
+    const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+    const autoClear = renderer.autoClear;
+    const hidden = [];
+    function hideWorldOnly(children) {
+      for (const child of children) {
+        if (!child.visible) continue;
+        if (child.userData.worldLayerOnly) {
+          child.visible = false;
+          hidden.push(child);
+        } else if (child.userData.hasWorldLayerChildren) hideWorldOnly(child.children);
+      }
+    }
+    try {
+      hideWorldOnly(scene.children);
+      renderer.autoClear = false;
+      let into = target;
+      if (this.clearDepth && this.msaaSamples > 1 && this.layers.length) {
+        if (this.msaaTarget && this.msaaTarget.samples !== this.msaaSamples) this.releaseTargets();
+        if (!this.msaaTarget) {
+          this.msaaTarget = new THREE.RenderTarget(target.width, target.height, {
+            samples: this.msaaSamples, type: THREE.HalfFloatType,
+            depthTexture: new THREE.DepthTexture(target.width, target.height, THREE.FloatType),
+          });
+        }
+        into = this.msaaTarget;
+        into.setSize(target.width, target.height);
+        renderer.setRenderTarget(into);
+        world.primeMultisampleColor(target, into);
+      } else if (!this.clearDepth && target !== sceneTarget) {
+        // Post ping-pongs colour only. Draw against the actual opaque depth.
+        into = sceneTarget;
+        renderer.copyTextureToTexture(target.texture, into.texture);
+      }
+      renderer.setRenderTarget(into);
+      if (this.clearDepth) renderer.clearDepth();
+      for (const layer of this.layers) {
+        const view = this.layerCameras.get(layer) || camera;
+        if (view !== camera) renderer.clearDepth();
+        const mask = view.layers.mask;
+        try {
+          view.layers.set(layer);
+          renderer._updateCamera(view);
+          world.updateLights(scene, view);
+          world.draw(scene, view, into, 'background', foregroundDraw);
+          world.draw(scene, view, into, 'opaque', foregroundDraw);
+          renderer.render(scene, view);
+          world.draw(scene, view, into, 'transparent', foregroundDraw);
+        } finally {
+          view.layers.mask = mask;
+        }
+      }
+      if (into !== target) renderer.copyTextureToTexture(into.texture, target.texture);
+    } finally {
+      for (const root of hidden) root.visible = true;
+      renderer.autoClear = autoClear;
+      renderer.setRenderTarget(saved, face, mip);
+    }
+  }
+
+  releaseTargets() {
+    this.msaaTarget?.dispose();
+    this.msaaTarget = null;
+  }
+
+  dispose() {
+    this.releaseTargets();
+  }
+}

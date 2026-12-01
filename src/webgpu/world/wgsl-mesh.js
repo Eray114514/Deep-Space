@@ -391,13 +391,13 @@ export class WgslWorldRenderer {
     return layout;
   }
 
-  pipeline(material, state, kind, colorFormat, depthFormat, instanced, layout) {
+  pipeline(material, state, kind, colorFormat, depthFormat, instanced, layout, samples = 1, clipDepth = false) {
     const desc = material.userData.wgslWorld;
     // state may be a getter (e.g. a shell flipping sides as the camera crosses
     // it): its fixed-function fields are part of the pipeline key.
     const st = desc.state || {};
     const fixed = [st.cullMode, st.depthTest, st.depthWrite, st.topology, typeof st.blend === 'object' ? JSON.stringify(st.blend) : st.blend].join(',');
-    const key = `${kind}|${colorFormat}|${depthFormat}|${instanced ? 1 : 0}|${layout.key}|${fixed}`;
+    const key = `${kind}|${colorFormat}|${depthFormat}|${samples}|${clipDepth}|${instanced ? 1 : 0}|${layout.key}|${fixed}`;
     let pipeline = state.pipelines.get(key);
     if (pipeline) return pipeline;
     const buffers = layout.buffers.slice();
@@ -426,9 +426,10 @@ export class WgslWorldRenderer {
         layout: state.pipelineLayout,
         vertex,
         fragment: { module: state.module, entryPoint: 'fs', targets: [{ format: colorFormat, blend }] },
+        multisample: { count: samples },
         primitive: {
           topology: st.topology || 'triangle-list', cullMode: st.cullMode || 'back', frontFace: 'ccw',
-          ...(this.unclippedDepth ? { unclippedDepth: true } : {}),
+          ...(this.unclippedDepth && !clipDepth ? { unclippedDepth: true } : {}),
         },
         depthStencil: {
           format: depthFormat,
@@ -639,8 +640,42 @@ export class WgslWorldRenderer {
     this.stats.shadowCasters = casters.length;
   }
 
+  // Broadcast the existing scene colour into all HDR foreground samples.
+  primeMultisampleColor(source, target) {
+    this.renderer.initRenderTarget(target);
+    const attachment = this.renderer.backend.get(target.texture).msaaTexture;
+    if (!this.primePipeline || this.primeSamples !== attachment.sampleCount) {
+      const module = this.device.createShaderModule({ code: `
+        @group(0) @binding(0) var source: texture_2d<f32>;
+        @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+          return vec4f(f32((i << 1u) & 2u) * 2.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0, 1);
+        }
+        @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+          return textureLoad(source, vec2i(p.xy), 0);
+        }` });
+      this.primeSamples = attachment.sampleCount;
+      this.primePipeline = this.device.createRenderPipeline({
+        layout: 'auto', vertex: { module, entryPoint: 'vs' },
+        fragment: { module, entryPoint: 'fs', targets: [{ format: attachment.format }] },
+        multisample: { count: attachment.sampleCount },
+      });
+    }
+    const encoder = this.device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({ colorAttachments: [{
+      view: attachment.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0],
+    }] });
+    pass.setPipeline(this.primePipeline);
+    pass.setBindGroup(0, this.device.createBindGroup({
+      layout: this.primePipeline.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: this.gpuTexture(source.texture).createView() }],
+    }));
+    pass.draw(3);
+    pass.end();
+    this.device.queue.submit([encoder.finish()]);
+  }
+
   /** Draw every visible world mesh of `phase` into target (colour + depth texture). */
-  draw(scene, camera, target, phase) {
+  draw(scene, camera, target, phase, { clipDepth = false } = {}) {
     _projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_projView, THREE.WebGPUCoordinateSystem, camera.reversedDepth);
     const items = [];
@@ -663,14 +698,17 @@ export class WgslWorldRenderer {
     } else items.sort((a, b) => a.renderOrder - b.renderOrder);
 
     const colorTexture = this.gpuTexture(target.texture);
-    const depthTexture = this.gpuTexture(target.depthTexture);
+    const msaa = this.renderer.backend.get(target.texture).msaaTexture;
+    // Auxiliary three-owned targets (scope RTT) can have an implicit depth.
+    const depthTexture = this.gpuTexture(target.depthTexture || this.renderer._textures.get(target).depthTexture);
     this.#writeFrame(this.frameBuffer, camera.projectionMatrix, camera.matrixWorldInverse,
       _v.setFromMatrixPosition(camera.matrixWorld), target.width, target.height,
       Boolean(camera.isOrthographicCamera), camera.near, camera.far);
 
     const encoder = this.device.createCommandEncoder({ label: `wgsl-world:${phase}` });
     const pass = encoder.beginRenderPass({
-      colorAttachments: [{ view: colorTexture.createView(), loadOp: 'load', storeOp: 'store' }],
+      colorAttachments: [{ view: (msaa || colorTexture).createView(),
+        resolveTarget: msaa ? colorTexture.createView() : undefined, loadOp: 'load', storeOp: 'store' }],
       depthStencilAttachment: { view: depthTexture.createView(), depthLoadOp: 'load', depthStoreOp: 'store' },
     });
     this.passId++;
@@ -684,7 +722,7 @@ export class WgslWorldRenderer {
       const instanced = Boolean(mesh.isInstancedMesh);
       const state = this.materialState(material);
       const layout = this.vertexLayout(state, geometry, instanced);
-      const pipeline = this.pipeline(material, state, 'color', colorTexture.format, depthTexture.format, instanced, layout);
+      const pipeline = this.pipeline(material, state, 'color', colorTexture.format, depthTexture.format, instanced, layout, depthTexture.sampleCount, clipDepth);
       const entry = this.drawState(mesh, state, desc);
       this.#writeObject(entry, mesh, camera.matrixWorldInverse);
       pass.setPipeline(pipeline);
