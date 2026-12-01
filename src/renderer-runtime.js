@@ -39,7 +39,7 @@ function tryCreateWebGLRenderer(options) {
 // The WebGPU runtime under migration (docs/engine-webgpu.md): reversed depth
 // replaces the logarithmic depth buffer, so no shader rewrites frag depth.
 async function createWebGPUGameRenderer(policy, options) {
-  const { WebGPURenderer, Scene, PerspectiveCamera, PMREMGenerator } = await import('three/webgpu');
+  const { WebGPURenderer, PMREMGenerator } = await import('three/webgpu');
   const renderer = new WebGPURenderer({
     canvas: options.canvas,
     antialias: false,
@@ -52,9 +52,6 @@ async function createWebGPUGameRenderer(policy, options) {
     renderer.dispose();
     return null;
   }
-  // One empty draw creates the canvas framebuffer and its depth texture, so
-  // pipelines compiled for the screen before the first frame get a depth format.
-  renderer.render(new Scene(), new PerspectiveCamera());
   // WebGPU-only modules register their ports (src/webgpu/registry.js).
   await import('./webgpu/world/index.js');
   // Node-based PMREM for this renderer (shared-pmrem.js); the WebGL one is GLSL.

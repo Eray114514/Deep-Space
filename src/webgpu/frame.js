@@ -86,8 +86,6 @@ function hideUnmigrated(roots, hidden) {
   for (const object of hidden) object.visible = false;
 }
 
-const COMPILE_DEADLINE_MS = 8000;
-
 export function installUnmigratedMaterialGuard(renderer) {
   if (renderer.__unmigratedGuard) return;
   const render = renderer.render.bind(renderer);
@@ -101,32 +99,40 @@ export function installUnmigratedMaterialGuard(renderer) {
       for (const object of hidden) object.visible = true;
     }
   };
-  // compileAsync gathers its objects synchronously, so hiding only spans the
-  // call. A target that has never been drawn has no GPU depth attachment yet
-  // and would yield pipelines without a depth format: clear it once first,
-  // which allocates its attachments (compile targets hold no live content).
-  const primed = new WeakSet();
+  // r185 queues references to RenderContext, then yields between pipeline
+  // creations. Its cache is keyed by attachment layout: an intervening 2x2
+  // warm draw can replace a queued context's textures and dispose them.
+  // Lease a separate cache per in-flight job (RenderObject identity includes
+  // its context). Keep matching attachments alive until its last pipeline.
+  const idleContexts = [];
   renderer.compileAsync = (scene, camera, targetScene = null) => {
-    const target = renderer.getRenderTarget();
-    if (target && !primed.has(target)) {
-      renderer.initRenderTarget(target);
-      renderer.clear();
-      primed.add(target);
-    }
+    const saved = renderer.getRenderTarget(), contexts = renderer._renderContexts;
+    const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+    const depth = renderer.depth, stencil = renderer.stencil;
+    const target = saved || (renderer.needsFrameBufferTarget
+      ? renderer._getFrameBufferTarget() : renderer.getOutputRenderTarget());
+    const scratch = target?.clone();
+    const compileContexts = idleContexts.pop() || new contexts.constructor(renderer);
     const hidden = [];
-    hideUnmigrated([scene, targetScene], hidden);
     try {
-      // A failed pipeline creation leaves compileAsync pending forever. A
-      // prewarm must never hold the game, so it gives up after a deadline.
-      let timer = null;
-      const deadline = new Promise((resolve) => {
-        timer = setTimeout(() => {
-          console.warn('WebGPU compileAsync deadline passed; continuing without a full prewarm');
-          resolve();
-        }, COMPILE_DEADLINE_MS);
+      hideUnmigrated([scene, targetScene], hidden);
+      renderer._renderContexts = compileContexts;
+      if (scratch) {
+        scratch.setSize(1, 1, target.depth);
+        renderer.setRenderTarget(scratch);
+        // compileAsync reads the renderer flags where render reads the target.
+        renderer.depth = scratch.depthBuffer;
+        renderer.stencil = scratch.stencilBuffer;
+      }
+      return compileAsync(scene, camera, targetScene).finally(() => {
+        scratch?.dispose();
+        idleContexts.push(compileContexts);
       });
-      return Promise.race([compileAsync(scene, camera, targetScene), deadline]).finally(() => clearTimeout(timer));
     } finally {
+      renderer._renderContexts = contexts;
+      renderer.depth = depth;
+      renderer.stencil = stencil;
+      renderer.setRenderTarget(saved, face, mip);
       for (const object of hidden) object.visible = true;
     }
   };

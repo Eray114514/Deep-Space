@@ -24,6 +24,11 @@ page.on('console', (m) => {
   if (t === 'info' && /Renderer:|WEBGPU-COMPILE|WEBGPU-RENDER|BADPIPE/.test(m.text())) note('INFO', m.text());
 });
 await page.addInitScript(() => {
+  const sample = () => {
+    if (window.NMS?.startupGates?.().loadingCleared) window.__loadingClearedMs = performance.now();
+    else requestAnimationFrame(sample);
+  };
+  requestAnimationFrame(sample);
   globalThis.__webgpuCompileDebug = true;
   const orig = GPUDevice.prototype.createRenderPipelineAsync;
   GPUDevice.prototype.createRenderPipelineAsync = function (d) {
@@ -43,16 +48,21 @@ for (let i = 0; i < 40; i++) {
   if (!g) continue;
   const open = Object.entries(g).filter(([k, v]) => v === false || (k.endsWith('Pending') && v === true) || (k === 'pendingChunks' && v > 0)).map(([k, v]) => `${k}=${v}`);
   console.log(`+${((Date.now() - t0) / 1000).toFixed(0)}s`, open.join(' ') || 'all open');
-  if (g.loadingCleared) { booted = Boolean(g.booted) || true; break; }
+  if (g.loadingCleared) { booted = g.booted; break; }
 }
 await page.waitForTimeout(4000);
 await page.screenshot({ path: `${out}/boot-webgpu.png` });
 console.log('booted:', booted);
-if (booted) {
+console.log('navigation to loading cleared (ms):', await page.evaluate(() => window.__loadingClearedMs));
+const gpu = await page.evaluate(() => window.NMS?._internals.renderer.backend?.isWebGPUBackend === true);
+if (booted && gpu) {
   const inert = await page.evaluate(() => NMS.webgpuInert?.());
   await (await import('node:fs/promises')).writeFile(`${out}/webgpu-inert.json`, JSON.stringify(inert, null, 2));
   console.log('unmigrated materials:', Object.keys(inert?.materials || {}).length, ' inert pass paths:', Object.keys(inert?.passes || {}).length);
 }
 for (const [k, n] of seen) console.log(`${String(n).padStart(4)}x ${k}`);
+if (!booted || !gpu || [...seen.keys()].some((k) => /^(?:ERROR|PAGEERROR)|BADPIPE|deadline passed|startup shader prewarm released/.test(k))) {
+  process.exitCode = 1;
+}
 await browser.close();
 server.close();
