@@ -6,7 +6,7 @@ export function packVertexSlots(buffers, sources, maxSlots) {
   for (const stepMode of ['vertex', 'instance']) {
     if (buffers.length <= maxSlots) break;
     const slots = buffers.map((buffer, i) => ({ buffer, source: sources[i], slot: i }))
-      .filter(({ buffer, source }) => source && buffer.stepMode === stepMode);
+      .filter(({ buffer, source }) => source && buffer.arrayStride > 0 && buffer.stepMode === stepMode);
     if (slots.length < 2) continue;
     const fields = [];
     const attributes = [];

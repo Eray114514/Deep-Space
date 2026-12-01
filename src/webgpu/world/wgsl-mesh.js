@@ -35,7 +35,8 @@
 //               signed/unsigned 8/16/32-bit, plain or interleaved. Normalized
 //               integers feed floats. Raw integers feed floats by numeric
 //               conversion, or matching signed/unsigned WGSL integer inputs.
-//               Missing lanes/attributes read (0,0,0,1). A declared width
+//               Missing attributes use material.defaultAttributeValues[name].
+//               Unspecified lanes read (0,0,0,1). A declared width
 //               permits zero-copy fetches of padded triples (HALCYON normals).
 //               Misaligned fields, tight triples and instance divisors are
 //               converted on source-version changes. Excess slots are packed
@@ -101,6 +102,7 @@
 import * as THREE from 'three/webgpu';
 import { computeUniformLayout, packUniforms } from '../post/wgsl-pass.js';
 import { POINT_SPRITE_WGSL, maxPointSize, pointField } from './point-sprites.js';
+import { constantVertexFields } from './default-attributes.js';
 import { vertexField, shaderInput } from './vertex-formats.js';
 import { packVertexSlots } from './pack-vertex-slots.js';
 import { WorldDeformation } from './deformation.js';
@@ -378,7 +380,7 @@ export class WgslWorldRenderer {
     });
     const materialLayout = this.device.createBindGroupLayout({ label: `wgsl-world:${material.name || 'material'}`, entries });
     state = {
-      descriptor: desc, version: desc.version || 0, types, sampleTypes, layout, module, materialLayout,
+      material, descriptor: desc, version: desc.version || 0, types, sampleTypes, layout, module, materialLayout,
       pipelineLayout: this.device.createPipelineLayout({ bindGroupLayouts: [this.frameLayout, this.objectLayout, materialLayout] }),
       attributes: desc.attributes || [['position', 'float32x3']],
       inputs: (desc.attributes || [['position', 'float32x3']]).map(([, type]) => shaderInput(type)),
@@ -414,15 +416,20 @@ export class WgslWorldRenderer {
 
     const buffers = [], sources = [], updates = [];
     let maxInstances = Infinity;
+    let constants;
     const fields = state.attributes.map(([name], location) => {
       const attribute = geometry.getAttribute(name);
       const input = state.inputs[location];
       // A scalar zero supplies (0,0,0,1) under all three numeric types.
       let field = attribute ? vertexField(attribute, input, this.device.limits.maxVertexBufferArrayStride)
         : { source: null, arrayStride: 0, offset: 0, format: input.type + '32', stepMode: 'vertex' };
+      if (!attribute && state.material.defaultAttributeValues) {
+        constants ??= constantVertexFields(state.material, state.attributes);
+        field = constants.field(name, location, input);
+      }
       if (points) field = pointField(field, geometry.index);
       if (field.update) updates.push(field.update);
-      if (field.stepMode === 'instance') maxInstances = Math.min(maxInstances, field.count);
+      if (field.stepMode === 'instance' && field.arrayStride) maxInstances = Math.min(maxInstances, field.count);
       let slot = sources.indexOf(field.source);
       if (slot < 0) {
         slot = sources.length;
@@ -434,7 +441,7 @@ export class WgslWorldRenderer {
     });
     updates.push(...packVertexSlots(buffers, sources, this.device.limits.maxVertexBuffers - instanceSlots));
     layout = { buffers, sources, key: JSON.stringify(buffers), instanceSlot: buffers.length, maxInstances,
-      instanced, instanceColor, points, index: geometry.index, updates, fields };
+      instanced, instanceColor, points, constants, index: geometry.index, updates, fields };
     variants[variant] = layout;
     return layout;
   }
@@ -598,10 +605,11 @@ export class WgslWorldRenderer {
     this.device.queue.writeBuffer(buffer, 0, f);
   }
 
-  #bindGeometry(pass, layout, mesh, instanced, group) {
+  #bindGeometry(pass, layout, mesh, instanced, group, entry) {
     const geometry = mesh.geometry;
     for (const update of layout.updates) update();
     layout.sources.forEach((source, slot) => {
+      if (layout.constants && source === layout.constants.source) source = layout.constants.forDraw(entry);
       pass.setVertexBuffer(slot, source ? this.gpuBuffer(source, GPUBufferUsage.VERTEX) : this.defaultVertexBuffer);
     });
     let instances = instanced ? Math.min(mesh.count, layout.maxInstances) : 1;
@@ -711,7 +719,7 @@ export class WgslWorldRenderer {
       pass.setBindGroup(1, entry.objectGroup);
       pass.setBindGroup(2, entry.materialGroup);
       if (state.deformationLayout) this.deformation.bind(pass, state, mesh, entry, this.passId);
-      this.#bindGeometry(pass, layout, mesh, instanced, group);
+      this.#bindGeometry(pass, layout, mesh, instanced, group, entry);
     }
     pass.end();
     // Submitted before the colour passes rewrite the per-mesh buffers.
@@ -823,7 +831,7 @@ export class WgslWorldRenderer {
       for (const faceCull of split ? DOUBLE_DRAW : SINGLE_DRAW) {
         pass.setPipeline(this.pipeline(material, state, 'color', colorTexture.format, depthTexture.format,
           instanced, layout, depthTexture.sampleCount, clipDepth, faceCull, frontFace));
-        this.#bindGeometry(pass, layout, mesh, instanced, group);
+        this.#bindGeometry(pass, layout, mesh, instanced, group, entry);
         this.stats.drawn++;
       }
       if (this.hooks) mesh.onAfterRender?.(this.renderer, scene, camera, geometry, material, group);
