@@ -5,6 +5,7 @@
 // Reuses THREE_LIGHTING_WGSL (../three-chunks-wgsl.js) and ringShadowWGSL
 // (../../post/common/ring-shadow-wgsl.js). Logarithmic depth lines are dropped
 // (reversed depth, see ../wgsl-mesh.js).
+import { worldMaterialPort } from '../../registry.js';
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
@@ -151,7 +152,7 @@ struct VOut {
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
 
 /** Route GasGiant's ring-shadowed MeshStandardMaterial through the WGSL world renderer. */
-export function portGasGiantMaterial(material) {
+export const portGasGiantMaterial = worldMaterialPort(function (material) {
   const emissive = new THREE.Color();
   const identityMat3 = new THREE.Matrix3();
   const uniforms = {
@@ -191,4 +192,4 @@ export function portGasGiantMaterial(material) {
     },
   };
   return material;
-}
+}, { userData: ['ringShadowUniforms'] });
