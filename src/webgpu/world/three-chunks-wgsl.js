@@ -292,3 +292,55 @@ fn applyFog(color: vec3f, vFogDepth: f32) -> vec3f {
 `;
 
 export const THREE_LIGHTING_WGSL = COMMON_WGSL + LIGHTS_PARS_WGSL + PHYSICAL_PARS_WGSL + SHADOWMAP_PARS_WGSL + FOG_WGSL;
+
+// three r185 morphnormal_vertex, morphtarget_vertex, skinbase_vertex,
+// skinnormal_vertex and skinning_vertex. The material's custom varyings can
+// still read the original position and normal after these chunks run.
+export function deformationChunks({ skin, position, normal }, location) {
+  const morph = position || normal;
+  const declarations = /* wgsl */`
+struct DeformInputs {
+  bindMatrix: mat4x4f,
+  bindMatrixInverse: mat4x4f,
+  base: f32,
+  stride: u32,
+  weights: array<f32>,
+}
+@group(3) @binding(0) var<storage, read> deform: DeformInputs;
+` + (skin ? '@group(3) @binding(1) var<storage, read> bones: array<mat4x4f>;\n' : '') + (morph ? /* wgsl */`
+@group(3) @binding(2) var morphTargets: texture_2d_array<f32>;
+fn getMorph(vertexIndex: u32, targetIndex: u32, offset: u32) -> vec3f {
+  let index = vertexIndex * deform.stride + offset;
+  let width = textureDimensions(morphTargets).x;
+  return textureLoad(morphTargets, vec2u(index % width, index / width), targetIndex, 0).xyz;
+}
+` : '');
+  const inputs = [
+    ...(skin ? [`@location(${location}) skinIndex: vec4f`, `@location(${location + 1}) skinWeight: vec4f`] : []),
+    ...(morph ? ['@builtin(vertex_index) vertexIndex: u32'] : []),
+  ].join(', ') + ', ';
+  const morphVertex = (variable, offset) => /* wgsl */`
+  ${variable} *= deform.base;
+  for (var i = 0u; i < textureNumLayers(morphTargets); i++) {
+    if (deform.weights[i] != 0.0) {
+      ${variable} += getMorph(vertexIndex, i, ${offset}u) * deform.weights[i];
+    }
+  }`;
+  const body = (normal ? morphVertex('objectNormal', 1) : '') + (skin ? /* wgsl */`
+  let idx = vec4u(skinIndex);
+  let boneMatX = bones[idx.x];
+  let boneMatY = bones[idx.y];
+  let boneMatZ = bones[idx.z];
+  let boneMatW = bones[idx.w];
+  var skinMatrix = skinWeight.x * boneMatX + skinWeight.y * boneMatY
+    + skinWeight.z * boneMatZ + skinWeight.w * boneMatW;
+  skinMatrix = deform.bindMatrixInverse * skinMatrix * deform.bindMatrix;
+  objectNormal = (skinMatrix * vec4f(objectNormal, 0.0)).xyz;
+` : '') + (position ? morphVertex('transformed', 0) : '') + (skin ? /* wgsl */`
+  let skinVertex = deform.bindMatrix * vec4f(transformed, 1.0);
+  let skinned = boneMatX * skinVertex * skinWeight.x + boneMatY * skinVertex * skinWeight.y
+    + boneMatZ * skinVertex * skinWeight.z + boneMatW * skinVertex * skinWeight.w;
+  transformed = (deform.bindMatrixInverse * skinned).xyz;
+` : '');
+  return { declarations, inputs, body };
+}

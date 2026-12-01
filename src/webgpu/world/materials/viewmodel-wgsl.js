@@ -803,11 +803,12 @@ ${vsInputs.join('\n')}
   ${hasRoughnessMap ? 'out.vRoughnessMapUv = (U.roughnessMapTransform * vec3f(uv, 1.0)).xy;' : ''}
   ${hasMetalnessMap ? 'out.vMetalnessMapUv = (U.metalnessMapTransform * vec3f(uv, 1.0)).xy;' : ''}
   ${vertexColors ? 'out.vColor = vec4f(color, 1.0);' : ''}
-  let objectNormal = vec3f(normal);
+  var objectNormal = vec3f(normal);
+  var transformed = vec3f(position);
+  /* world_deform_vertex */
   var transformedNormal = objectNormal;
   transformedNormal = object.normalMatrix * transformedNormal;
   out.vNormal = normalize(transformedNormal);
-  let transformed = vec3f(position);
   out.vVmObjP = position;
   out.vVmONrm = normal;
   let m3 = mat3x3f(object.modelMatrix[0].xyz, object.modelMatrix[1].xyz, object.modelMatrix[2].xyz);
@@ -977,12 +978,12 @@ export const portViewmodelDetail = worldMaterialPort(function (material, kind = 
 
   material.userData.wgslWorld = {
     code: built.code,
+    deformation: true,
     layout: built.layout,
     uniforms,
     attributes: built.attributes,
     textures: built.textures,
     phase: 'opaque',
-    castShadow: false,
     get state() {
       return {
         depthTest: material.depthTest !== false,

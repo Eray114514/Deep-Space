@@ -28,9 +28,7 @@
 // - `slH` uses `fma(p_in, vec3f(0.3183099), vec3f(0.71, 0.113, 0.419))` to match
 //   ANGLE/D3D11's fused `mad` contraction; unfused mul+add differs by 1 ULP
 //   (~7.6e-6 at |p| ~ 200), which the 17^4 polynomial hash amplifies to ~0.9.
-// - SkinnedMesh (`USE_SKINNING`: robots' armor_white / gunmetal) is not yet
-//   supported by WgslWorldRenderer (no bindMatrix / boneTexture / skeleton
-//   update); non-skinned Mesh variants are covered here.
+// - Skin and morph variants use the shared world deformation chunks.
 import { worldMaterialPort } from '../../registry.js';
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
@@ -146,8 +144,9 @@ fn getTangentFrame(eye_pos: vec3f, surf_norm: vec3f, uv: vec2f) -> mat3x3f {
   const vsSlBlock = triplanar ? /* wgsl */`
   out.vSlPos = position;
   out.vSlONrm = normal;
-  let slAx = vec3f(1.0, 0.0, 0.0);
-  let slAy = vec3f(0.0, 1.0, 0.0);
+  var slAx = vec3f(1.0, 0.0, 0.0);
+  var slAy = vec3f(0.0, 1.0, 0.0);
+  /* world_skin_vertex */
   let mvMat3 = mat3x3f(
     object.modelViewMatrix[0].xyz,
     object.modelViewMatrix[1].xyz,
@@ -363,11 +362,12 @@ ${vsInputs}
   out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;
   out.vNormalMapUv = (U.normalMapTransform * vec3f(uv, 1.0)).xy;
   ${vertexColors ? 'out.vColor = vec4f(color, 1.0);' : ''}
-  let objectNormal = vec3f(normal);
+  var objectNormal = vec3f(normal);
+  var transformed = vec3f(position);
+  /* world_deform_vertex */
   var transformedNormal = objectNormal;
   transformedNormal = object.normalMatrix * transformedNormal;
   out.vNormal = normalize(transformedNormal);
-  let transformed = vec3f(position);
   var mvPosition = vec4f(transformed, 1.0);
   mvPosition = object.modelViewMatrix * mvPosition;
   out.position = frame.projectionMatrix * mvPosition;
@@ -557,6 +557,9 @@ export const portSurfaceMaterial = worldMaterialPort(function (material) {
 
   material.userData.wgslWorld = {
     code: buildSurfaceMaterialWGSL(variant),
+    deformation: true,
+    skinVertex: `slAx = (skinMatrix * vec4f(slAx, 0.0)).xyz;
+      slAy = (skinMatrix * vec4f(slAy, 0.0)).xyz;`,
     layout: SURFACE_LAYOUT,
     uniforms,
     attributes,
