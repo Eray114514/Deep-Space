@@ -10,6 +10,7 @@
 //   mats.uniforms.wet.value = 0..1   // global rain wetness for every material
 //   mats.names                        // every material name
 import * as THREE from 'three';
+import { webgpuPort } from '../webgpu/registry.js';
 var BAKE_VERT = `
 in vec3 position; out vec2 vUv;
 void main(){ vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }`, BAKE_FRAG_HEAD = `
@@ -1092,7 +1093,9 @@ function createSurfaceMaterials(i) {
     let N = { uSlWet: r.wet, uSlWetP: { value: new THREE.Vector4(...D.wet) }, uSlMacro: { value: new THREE.Vector4(...D.macro) }, uSlUv: { value: new THREE.Vector3(1, 1, G ? (q.scale || 1) / C.tile[0] : C.size) }, uSlX: { value: new THREE.Vector2(q.interior ? 0.12 : 1, 0) } };
     T.userData.sl = N, T.userData.set = C.key, T.userData.tile = C.tile, q.interior && (T.userData.interior = true), T.onBeforeCompile = (K) => applySurfaceMaterialPatch(K, N);
     let Q = "sl2|" + D.tint + (G ? "t" : "") + (j ? "f" : "") + (D.alphaCut ? "a" : "");
-    return T.customProgramCacheKey = () => Q, M.set(U, T), T;
+    T.customProgramCacheKey = () => Q;
+    webgpuPort('surface-material')?.(T);
+    return M.set(U, T), T;
   }
   function S(O = 16777215, q = 4) {
     let U = "em|" + O + "|" + q;

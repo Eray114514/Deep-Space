@@ -46,3 +46,5 @@ registerWebGPUPort('rain-drops', portRainDrops);
 registerWebGPUPort('rain-splashes', portRainSplashes);
 import { portDestructibleGlass } from './destructible-glass-wgsl.js';
 registerWebGPUPort('destructible-glass', portDestructibleGlass);
+import { portSurfaceMaterial } from './surface-material-wgsl.js';
+registerWebGPUPort('surface-material', portSurfaceMaterial);
