@@ -8,51 +8,64 @@ const recipes = new WeakMap();
 const patched = new WeakSet();
 const factories = new WeakSet();
 
-// Some game patches test hasOwnProperty to detect an earlier shader patch.
-function copyHooks(target, source) {
-  for (const key of ['onBeforeCompile', 'customProgramCacheKey', 'onBeforeRender']) {
-    const property = Object.getOwnPropertyDescriptor(source, key);
-    if (property) Object.defineProperty(target, key, property);
-    else delete target[key];
+// ShaderMaterial and MeshPhysicalMaterial call super.copy(). Only the
+// outermost wrapper can see the final uniforms, maps and material defines.
+const copying = new WeakSet();
+const deferred = new WeakMap();
+
+function copyMaterial(target, source, copy) {
+  const previous = recipes.get(target);
+  const recipe = recipes.get(source);
+  const active = recipe && recipe.descriptor === source.userData.wgslWorld;
+  let input = source;
+  if (active) {
+    // three JSON-copies userData. Compiled shaders can be cyclic and port
+    // descriptors close over their original material. Strip runtime inputs.
+    const data = { ...source.userData };
+    delete data.shader;
+    for (const key of recipe.userData) delete data[key];
+    input = Object.create(source);
+    input.userData = data;
   }
+  const result = copy.call(target, input);
+  recipes.delete(target);
+  deferred.delete(target);
+  if (active) {
+    for (const key of recipe.userData) {
+      if (key in source.userData) target.userData[key] = source.userData[key];
+    }
+  }
+  // Native copy retains *destination* hooks. A fresh clone normally lost
+  // the source patch. Game clone overrides that reinstall it register their
+  // own port after copy returns (for example furniture and ship finishes).
+  if (active && target.onBeforeCompile === source.onBeforeCompile) {
+    for (const key of recipe.properties) {
+      const property = Object.getOwnPropertyDescriptor(source, key);
+      if (property) Object.defineProperty(target, key, property);
+    }
+    recipe.apply(target);
+  } else if (previous && previous.hook === target.onBeforeCompile && previous.patchedShader) {
+    previous.apply(target);
+  } else if (active) {
+    // A caller can explicitly reattach the GLSL hook after clone() returns.
+    deferred.set(target, { data: target.userData, hook: source.onBeforeCompile, recipe });
+  }
+  return result;
 }
 
-// Wrap the concrete copy(), after three has copied subtype-specific maps and
-// ShaderMaterial.uniforms. clone() also dispatches here. Install only on
-// classes actually used by WGSL ports, from whichever three build owns them.
 function installMaterialCopy(material) {
   const proto = Object.getPrototypeOf(material);
   if (patched.has(proto)) return;
   const copy = proto.copy;
   Object.defineProperty(proto, 'copy', { configurable: true, writable: true, value(source) {
     if (this === source) return this;
-    const previous = recipes.get(this);
-    if (previous) {
-      recipes.delete(this);
-      for (const key of previous.properties) delete this[key];
-      copyHooks(this, source);
+    if (copying.has(this)) return copy.call(this, source);
+    copying.add(this);
+    try {
+      return copyMaterial(this, source, copy);
+    } finally {
+      copying.delete(this);
     }
-    const recipe = recipes.get(source);
-    if (!recipe || recipe.descriptor !== source.userData.wgslWorld) return copy.call(this, source);
-    // Keep normal userData's JSON-copy semantics. The compiled shader and
-    // live simulation uniform banks are runtime state, sometimes cyclic.
-    const data = { ...source.userData };
-    delete data.shader;
-    for (const key of recipe.userData) delete data[key];
-    const input = Object.create(source);
-    input.userData = data;
-    const result = copy.call(this, input);
-    for (const key of recipe.userData) {
-      if (key in source.userData) this.userData[key] = source.userData[key];
-    }
-    for (const key of recipe.properties) {
-      const property = Object.getOwnPropertyDescriptor(source, key);
-      if (property) Object.defineProperty(this, key, property);
-    }
-    if (source.defines) this.defines = { ...source.defines };
-    copyHooks(this, source);
-    recipe.apply(this);
-    return result;
   } });
   patched.add(proto);
 }
@@ -70,7 +83,9 @@ export function worldMaterialPort(port, { userData = [], properties = [] } = {})
       Object.defineProperty(material.userData, 'wgslWorld', {
         value: desc, enumerable: false, configurable: true, writable: true,
       });
-      recipes.set(material, { descriptor: desc, userData, properties, apply: (target) => apply(target, ...args) });
+      deferred.delete(material);
+      recipes.set(material, { descriptor: desc, hook: material.onBeforeCompile,
+        patchedShader: Object.hasOwn(material, 'onBeforeCompile'), userData, properties, apply: (target) => apply(target, ...args) });
       installMaterialCopy(material);
     }
     return result;
@@ -98,6 +113,12 @@ export function registerWorldProgram(key, port) {
 
 export function resolveWorldMaterial(material) {
   if (!material || material.userData.wgslWorld) return material?.userData.wgslWorld;
+  const pending = deferred.get(material);
+  if (pending && pending.data === material.userData && pending.hook === material.onBeforeCompile) {
+    deferred.delete(material);
+    pending.recipe.apply(material);
+    if (material.userData.wgslWorld) return material.userData.wgslWorld;
+  }
   if (!Object.hasOwn(material, 'customProgramCacheKey')) return;
   const key = material.customProgramCacheKey;
   if (checkedPrograms.get(material) !== key) {

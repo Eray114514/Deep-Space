@@ -43,6 +43,7 @@ const result = await runWorldParity({
     };
     webgpuPort('artificial-site-pbr')?.(material);
     const copy = material.clone();
+    copy.onBeforeCompile = material.onBeforeCompile;
     material.envMap = null;
     const mirror = new T.Mesh(new T.SphereGeometry(1, 96, 64), copy);
     mirror.name = 'pmrem-mirror';
