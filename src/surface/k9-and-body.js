@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { webgpuPort } from '../webgpu/registry.js';
 
 const Vn = mergeGeometries;
 const a9 = mergeVertices;
@@ -1187,7 +1188,7 @@ totalEmissiveRadiance += vColor.rgb * vAux.x;`).replace("#include <aomap_fragmen
         // character light: a soft camera-side fill and a cool sky rim keep operators readable in unlit rooms
         // (both are tiny next to real sunlight, so lit areas are unaffected)
         reflectedLight.indirectDiffuse += ghCharacterFill( normal, normalize( vViewPosition ), diffuseColor.rgb * ( 1.0 - metalnessFactor ), vAux.w );`);
-  }, o2.customProgramCacheKey = () => "gh-operator-5", o2;
+  }, o2.customProgramCacheKey = () => "gh-operator-5", webgpuPort('k9-operator-body')?.(o2), o2;
 }
 var qk = { value: new THREE.Vector3(0.34, 0.39, 0.43) }, Kk = { value: new THREE.Vector4(0.05, 0.064, 0.078, 2.8) }, dt0 = typeof document > "u", Vk = [null, null, null];
 function makeNodeFlatTex(r, g, b, srgb = false) {
@@ -2651,7 +2652,7 @@ vMat = aMat; vMat2 = aMat2; vFx = aFx; vFx2 = aFx2;`).replace("#include <project
 mvPosition.xyz *= 1.0 - 0.0018 * aFx2.y; gl_Position = projectionMatrix * mvPosition;`), t.fragmentShader = t.fragmentShader.replace("#include <common>", `#include <common>
 ` + Wt0).replace("#include <map_fragment>", "").replace("#include <color_fragment>", qt0).replace("#include <roughnessmap_fragment>", "float roughnessFactor = clamp( kRough, 0.045, 1.0 );").replace("#include <metalnessmap_fragment>", "float metalnessFactor = clamp( kMetal, 0.0, 1.0 );").replace("#include <normal_fragment_maps>", Kt0).replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
 totalEmissiveRadiance += kEmis;`).replace("#include <aomap_fragment>", Xt0);
-  }, typeof window < "u" && window.K9_DEBUG_AO && (o2.defines = { ...o2.defines || {}, K9_DEBUG_AO: 1 }), o2.customProgramCacheKey = () => "gh-k9-main-4" + (o2.defines && o2.defines.K9_DEBUG_AO ? "ao" : ""), o2;
+  }, typeof window < "u" && window.K9_DEBUG_AO && (o2.defines = { ...o2.defines || {}, K9_DEBUG_AO: 1 }), o2.customProgramCacheKey = () => "gh-k9-main-4" + (o2.defines && o2.defines.K9_DEBUG_AO ? "ao" : ""), webgpuPort('k9-main')?.(o2), o2;
 }
 var jt0 = `
 attribute vec4 aCard; varying vec4 vCard; varying vec2 vCuv;
@@ -2708,7 +2709,7 @@ function Qt0(o2) {
 vCard = aCard; vCuv = uv;`).replace("#include <project_vertex>", `#include <project_vertex>
         if ( aCard.x > 0.5 ) { mvPosition.xyz -= normalize( mvPosition.xyz ) * min( 0.07, aCard.y * 0.6 ); mvPosition.xy += uv * aCard.yz; gl_Position = projectionMatrix * mvPosition; }`), t.fragmentShader = t.fragmentShader.replace("#include <common>", `#include <common>
 ` + $t0).replace("#include <opaque_fragment>", Zt0).replace("#include <premultiplied_alpha_fragment>", "");
-  }, o2.customProgramCacheKey = () => "gh-k9-fx-3", o2;
+  }, o2.customProgramCacheKey = () => "gh-k9-fx-3", webgpuPort('k9-fx')?.(o2), o2;
 }
 function SB() {
   let o2 = f7(), t = { uK9State: { value: new THREE.Vector4(1, 0, 0, 0) }, uK9Team: { value: new THREE.Color() }, uK9Hot: { value: new THREE.Color() }, uK9Shell: { value: new THREE.Color() }, uK9Paint: { value: new THREE.Color() }, uK9Glow: { value: 1 }, uK9Mask: { value: o2.mask }, uK9Zap: { value: new THREE.Vector2(0, 0) }, uK9Fade: { value: 1 }, ghRim: Kk, ghFill: qk }, e = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1 });
