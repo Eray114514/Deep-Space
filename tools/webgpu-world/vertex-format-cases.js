@@ -110,6 +110,21 @@ struct Out { @builtin(position) pos: vec4f, @location(0) color: vec3f }
     previous = b;
   }
 
+  // An InterleavedBufferAttribute can be retargeted in place. Its identity
+  // and the new buffer's version can both match the cached layout.
+  const norm = quantized.getAttribute('norm');
+  norm.data = new T.InterleavedBuffer(new Int16Array([
+    123, 0, 0, 32767, 123, 0, 0, 32767, 123, 0, 0, 32767,
+  ]), 4);
+  norm.offset = 1;
+  const changed = await render();
+  mesh.geometry = reference;
+  const referenceNorm = reference.getAttribute('norm');
+  for (let i = 0; i < referenceNorm.count; i++) referenceNorm.setX(i, 0);
+  referenceNorm.needsUpdate = true;
+  results.push(compare(await render(), changed));
+  check(changed.some((v, i) => v !== previous[i]), 'Retargeted interleaved stream stayed stale');
+
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const gltf = await loader.loadAsync('/assets/halcyon/halcyon.glb');
   let hull;

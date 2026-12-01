@@ -97,10 +97,11 @@ async function renderWebGPU() {
   world.beginFrame(scene, camera);
   world.draw(scene, camera, target, 'opaque');
   const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, W, H);
+  const stats = { ...world.stats };
   const inputs = await vertexFormatCases(renderer, world, target, image);
   const textures = await textureCases(renderer, world);
   const uniformWrites = await materialUniformCases(renderer, world);
-  return { uniformWrites, textures, inputs, pixels: new Float32Array(pixels.buffer, pixels.byteOffset, W * H * 4), stats: world.stats };
+  return { uniformWrites, textures, inputs, pixels: new Float32Array(pixels.buffer, pixels.byteOffset, W * H * 4), stats };
 }
 
 // Renderer vertex-input paths that must not change the picture: the box
