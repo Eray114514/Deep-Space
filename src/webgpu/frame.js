@@ -271,7 +271,7 @@ export class WebGPUFramePipeline {
     }
     this.volumePass = null;        // legacy volume stack: not migrated
     this.temporalAA = null;        // rebuilt on the new architecture (C6)
-    this.smaa = null;
+    this.smaa = post?.smaa ?? null; // prewarm and portal views toggle it like WebGL
     this.outputPass = null;
 
     this.preparations = {
