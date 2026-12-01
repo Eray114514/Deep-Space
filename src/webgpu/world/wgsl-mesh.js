@@ -47,6 +47,11 @@
 //               mesh supplies instanceColor (three's float32x3 RGB). Read it
 //               as a linear multiplier for diffuse.rgb, not for emissive.
 //               Shadows and meshes without colours use instanceVertex / vs.
+//   pointSprites true routes THREE.Points to two triangles per point. In vs,
+//               call worldPointSprite(clipPosition, sizeInPixels, vertexIndex)
+//               with @builtin(vertex_index). Return its position and pass its
+//               pointCoord to fs (upper-left origin). Geometry inputs are
+//               fetched once per point, including indexed draw ranges.
 //   deformation true enables skin and morph variants of vs. Initialize
 //               var objectNormal and var transformed from normal/position,
 //               then include /* world_deform_vertex */. The renderer adds
@@ -95,6 +100,7 @@
 // dropped; shadow coordinates are WebGL's (see shadowCompare).
 import * as THREE from 'three/webgpu';
 import { computeUniformLayout, packUniforms } from '../post/wgsl-pass.js';
+import { POINT_SPRITE_WGSL, maxPointSize, pointField } from './point-sprites.js';
 import { vertexField, shaderInput } from './vertex-formats.js';
 import { packVertexSlots } from './pack-vertex-slots.js';
 import { WorldDeformation } from './deformation.js';
@@ -115,6 +121,7 @@ struct Frame {
   isOrthographic: f32,
   cameraNear: f32,
   cameraFar: f32,
+  maxPointSize: f32,
 }
 struct Object {
   modelMatrix: mat4x4f,
@@ -354,7 +361,7 @@ export class WgslWorldRenderer {
     }).join(',');
     if (state?.descriptor === desc && state.version === (desc.version || 0) && state.types === types) return state;
     const layout = computeUniformLayout(desc.layout || []);
-    const module = this.device.createShaderModule({ label: material.name || 'wgsl-world', code: FRAME_WGSL + desc.code });
+    const module = this.device.createShaderModule({ label: material.name || 'wgsl-world', code: FRAME_WGSL + (desc.pointSprites ? POINT_SPRITE_WGSL : '') + desc.code });
     module.getCompilationInfo().then((info) => {
       for (const m of info.messages) if (m.type === 'error') console.error(`WGSL world material "${material.name}" ${m.lineNum}:${m.linePos} ${m.message}`);
     });
@@ -392,14 +399,15 @@ export class WgslWorldRenderer {
   // slot per plain attribute, one per interleaved buffer, one stride-0 slot
   // for every attribute the geometry lacks. Cached per geometry and material
   // (terrain chunks share one geometry between the surface and its underlay).
-  vertexLayout(state, geometry, instanced = false, instanceColor = false) {
+  vertexLayout(state, geometry, instanced = false, instanceColor = false, points = false) {
     let perGeometry = this.layouts.get(geometry);
     if (!perGeometry) this.layouts.set(geometry, perGeometry = new WeakMap());
     let variants = perGeometry.get(state);
     if (!variants) perGeometry.set(state, variants = []);
-    const variant = Number(instanced) + Number(instanceColor);
+    const instanceSlots = Number(instanced) + Number(instanceColor);
+    const variant = points ? 3 : instanceSlots;
     let layout = variants[variant];
-    if (layout && state.attributes.every(([name], i) => {
+    if (layout && (!points || layout.index === geometry.index) && state.attributes.every(([name], i) => {
       const field = layout.fields[i], attribute = geometry.getAttribute(name);
       return attribute === field.attribute && attribute?.data === field.data && attribute?.offset === field.offset;
     })) return layout;
@@ -410,8 +418,9 @@ export class WgslWorldRenderer {
       const attribute = geometry.getAttribute(name);
       const input = state.inputs[location];
       // A scalar zero supplies (0,0,0,1) under all three numeric types.
-      const field = attribute ? vertexField(attribute, input, this.device.limits.maxVertexBufferArrayStride)
+      let field = attribute ? vertexField(attribute, input, this.device.limits.maxVertexBufferArrayStride)
         : { source: null, arrayStride: 0, offset: 0, format: input.type + '32', stepMode: 'vertex' };
+      if (points) field = pointField(field, geometry.index);
       if (field.update) updates.push(field.update);
       if (field.stepMode === 'instance') maxInstances = Math.min(maxInstances, field.count);
       let slot = sources.indexOf(field.source);
@@ -423,9 +432,9 @@ export class WgslWorldRenderer {
       buffers[slot].attributes.push({ shaderLocation: location, offset: field.offset, format: field.format });
       return { attribute, data: attribute?.data, offset: attribute?.offset };
     });
-    updates.push(...packVertexSlots(buffers, sources, this.device.limits.maxVertexBuffers - variant));
+    updates.push(...packVertexSlots(buffers, sources, this.device.limits.maxVertexBuffers - instanceSlots));
     layout = { buffers, sources, key: JSON.stringify(buffers), instanceSlot: buffers.length, maxInstances,
-      instanced, instanceColor, updates, fields };
+      instanced, instanceColor, points, index: geometry.index, updates, fields };
     variants[variant] = layout;
     return layout;
   }
@@ -435,7 +444,7 @@ export class WgslWorldRenderer {
     // state may be a getter (e.g. a shell flipping sides as the camera crosses
     // it): its fixed-function fields are part of the pipeline key.
     const st = desc.state || {};
-    const cullMode = faceCull ?? st.cullMode ?? 'back';
+    const cullMode = layout.points ? 'none' : faceCull ?? st.cullMode ?? 'back';
     const alphaToCoverageEnabled = samples > 1 && material.alphaToCoverage === true;
     const fixed = [cullMode, frontFace, alphaToCoverageEnabled, st.depthTest, st.depthWrite, st.topology, typeof st.blend === 'object' ? JSON.stringify(st.blend) : st.blend].join(',');
     const key = `${kind}|${colorFormat}|${depthFormat}|${samples}|${clipDepth}|${instanced ? 1 : 0}|${layout.instanceColor}|${layout.key}|${fixed}`;
@@ -475,8 +484,8 @@ export class WgslWorldRenderer {
         fragment: { module: state.module, entryPoint: 'fs', targets: [{ format: colorFormat, blend }] },
         multisample: { count: samples, alphaToCoverageEnabled },
         primitive: {
-          topology: st.topology || 'triangle-list', cullMode, frontFace,
-          ...(this.unclippedDepth && !clipDepth ? { unclippedDepth: true } : {}),
+          topology: layout.points ? 'triangle-list' : st.topology || 'triangle-list', cullMode, frontFace,
+          ...(this.unclippedDepth && !clipDepth && !layout.points ? { unclippedDepth: true } : {}),
         },
         depthStencil: {
           format: depthFormat,
@@ -585,7 +594,7 @@ export class WgslWorldRenderer {
     f[35] = this.time;
     f[38] = width; f[39] = height;
     f[40] = orthographic ? 1 : 0;
-    f[41] = near; f[42] = far;
+    f[41] = near; f[42] = far; f[43] = this.maxPointSize || 1;
     this.device.queue.writeBuffer(buffer, 0, f);
   }
 
@@ -614,6 +623,10 @@ export class WgslWorldRenderer {
     const total = geometry.index?.count ?? geometry.attributes.position.count;
     const end = Math.min(total, range.start + range.count, group ? group.start + group.count : Infinity);
     if (end <= start) return;
+    if (layout.points) {
+      pass.draw(6, end - start, 0, start);
+      return;
+    }
     if (geometry.index) {
       let index = geometry.index;
       if (index.array instanceof Uint8Array) {
@@ -746,7 +759,11 @@ export class WgslWorldRenderer {
     _frustum.setFromProjectionMatrix(_projView, THREE.WebGPUCoordinateSystem, camera.reversedDepth);
     const items = [];
     scene.traverseVisible((object) => {
-      if (!object.isMesh || !object.layers.test(camera.layers)) return;
+      if (!(object.isMesh || object.isPoints) || !object.layers.test(camera.layers)) return;
+      if (object.isPoints) {
+        if (!object.material?.userData?.wgslWorld?.pointSprites) return;
+        this.maxPointSize ??= maxPointSize();
+      }
       collectWorldDraws(items, object, _frustum, phase, this.stats);
     });
     if (!items.length) return 0;
@@ -755,7 +772,7 @@ export class WgslWorldRenderer {
       // WebGLRenderLists.reversePainterSortStable, using the same projected
       // sphere centre as projectObject. View-space Z grows towards the eye.
       for (let i = 0; i < items.length; i++) {
-        const item = items[i], mesh = item.isMesh ? item : item.mesh;
+        const item = items[i], mesh = item.mesh || item;
         const bounds = mesh.boundingSphere !== undefined ? mesh : mesh.geometry;
         if (!bounds.boundingSphere) bounds.computeBoundingSphere();
         const depth = _v.copy(bounds.boundingSphere.center).applyMatrix4(mesh.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z;
@@ -783,8 +800,8 @@ export class WgslWorldRenderer {
     });
     this.passId++;
     for (const item of items) {
-      const mesh = item.isMesh ? item : item.mesh;
-      const material = item.material, group = item.isMesh ? null : item.group;
+      const mesh = item.mesh || item;
+      const material = item.material, group = item.group ?? null;
       const desc = material.userData.wgslWorld, geometry = mesh.geometry;
       // three's per-draw hooks keep driving the uniforms, as on WebGL.
       if (this.hooks) {
@@ -794,14 +811,14 @@ export class WgslWorldRenderer {
       const instanced = Boolean(mesh.isInstancedMesh);
       const state = this.meshState(material, mesh);
       const colorInstances = Boolean(instanced && desc.instanceColorVertex && mesh.instanceColor);
-      const layout = this.vertexLayout(state, geometry, instanced, colorInstances);
+      const layout = this.vertexLayout(state, geometry, instanced, colorInstances, !!mesh.isPoints);
       const entry = this.drawState(mesh, state, desc, group);
       this.#writeObject(entry, mesh, camera.matrixWorldInverse);
       pass.setBindGroup(0, this.frameGroup);
       pass.setBindGroup(1, entry.objectGroup);
       pass.setBindGroup(2, entry.materialGroup);
       if (state.deformationLayout) this.deformation.bind(pass, state, mesh, entry, this.passId);
-      const split = material.transparent === true && material.side === THREE.DoubleSide && material.forceSinglePass === false;
+      const split = !mesh.isPoints && material.transparent === true && material.side === THREE.DoubleSide && material.forceSinglePass === false;
       const frontFace = phase === 'transparent' && mesh.matrixWorld.determinant() < 0 ? 'cw' : 'ccw';
       for (const faceCull of split ? DOUBLE_DRAW : SINGLE_DRAW) {
         pass.setPipeline(this.pipeline(material, state, 'color', colorTexture.format, depthTexture.format,
