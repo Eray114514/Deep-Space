@@ -60,14 +60,14 @@ async function inGame(backend, view, settle, work) {
  * (percent) whose error exceeds 1e-2.
  */
 export async function runWorldParity({
-  name, view, select, width = 640, height = 360, settle = 6000,
+  name, view, select, width = 640, height = 360, settle = 6000, captureTexels = [],
   thresholds = { meanRel: 1e-4, pct1e2: 0.5 },
 }) {
   await mkdir(OUT, { recursive: true });
-  const gl = await inGame('webgl', view, settle, (page) => page.evaluate(async ([src, w, h]) => {
+  const gl = await inGame('webgl', view, settle, (page) => page.evaluate(async ([src, w, h, texels]) => {
     const { capture } = await import('/tools/webgpu-world/world-parity-page.js');
-    return capture(src, w, h);
-  }, [select, width, height]));
+    return capture(src, w, h, texels);
+  }, [select, width, height, captureTexels]));
   if (!gl.result) throw new Error(`${name}: WebGL capture failed ${gl.errors.join('; ')}`);
   const captured = gl.result;
 
