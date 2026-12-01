@@ -834,6 +834,7 @@ export class Planet extends TerrainHeightField {
       }
       if (this.liquid === 'water' || this.liquid === 'toxic') mat = applyWaterWaves(mat, this);
       this.liquidMat = mat;
+      webgpuPort('ocean')?.(mat, this);
       // A former coplanar blue underlay hid clear-colour fringe, but it also
       // flattened transmission and could reveal chunk triangles through the
       // physical surface. The swash overlap in the water vertex shader now
