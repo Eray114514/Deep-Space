@@ -39,6 +39,9 @@
 //               three texture: depth textures bind as texture_depth_*, 32-bit
 //               float ones as unfilterable (nearest sampler) unless the
 //               device has float32-filterable.
+//               texelData: true binds mip zero of a tightly packed RGBA8 or
+//               RGBA32F DataTexture for textureLoad. A needsUpdate publication
+//               refreshes the texels, including a change of size or format.
 //   phase       'background' (before everything) | 'opaque' (before three's
 //               scene) | 'transparent' (after it, sorted back to front)
 //   state       { depthTest, depthWrite, cullMode: 'none' | 'front' | 'back',
@@ -69,6 +72,7 @@
 import * as THREE from 'three/webgpu';
 import { computeUniformLayout, packUniforms } from '../post/wgsl-pass.js';
 import { packVertexSlots } from './pack-vertex-slots.js';
+import { TexelData } from './texel-data.js';
 import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
 import { WorldShadow, SHADOW_FORMAT, shadowCullMode } from './world-shadow.js';
 import { DFG_LUT_DATA, DFG_LUT_SIZE } from './dfg-lut.js';
@@ -121,6 +125,7 @@ export class WgslWorldRenderer {
   constructor(renderer) {
     this.renderer = renderer;
     const device = this.device = renderer.backend.device;
+    this.texelData = new TexelData(device);
     this.floatFilterable = device.features.has('float32-filterable');
     // WebGL never clips at the far plane in practice (its float32 projection
     // rounds the far clip away), and the game places stars and the galactic
@@ -218,8 +223,9 @@ export class WgslWorldRenderer {
     return entry.buffer;
   }
 
-  gpuTexture(texture) {
+  gpuTexture(texture, texelData = false) {
     if (!texture) return null;
+    if (texelData) return this.texelData.resolve(texture);
     if (!this.renderer.backend.get(texture)?.texture) this.renderer.initTexture(texture);
     return this.renderer.backend.get(texture).texture;
   }
@@ -428,7 +434,7 @@ export class WgslWorldRenderer {
       };
       this.draws.set(mesh, entry);
     }
-    const bound = state.textures.map((t) => this.gpuTexture(desc.uniforms[t.uniform]?.value || null));
+    const bound = state.textures.map((t) => this.gpuTexture(desc.uniforms[t.uniform]?.value || null, t.texelData));
     // Rebuild only when a bound texture object changed (resize, swap).
     if (!entry.materialGroup || bound.some((g, i) => g !== entry.bound[i])) {
       const entries = [];
