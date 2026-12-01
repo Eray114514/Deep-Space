@@ -27,3 +27,7 @@ import { portTerrainMaterial } from './terrain-wgsl.js';
 registerWebGPUPort('terrain', portTerrainMaterial);
 import { portArtificialSiteMaterial } from './artificial-sites-wgsl.js';
 registerWebGPUPort('artificial-site-pbr', portArtificialSiteMaterial);
+import { portShipPlume, portShipHalo, portShipBarrier } from './ship-fx-wgsl.js';
+registerWebGPUPort('ship-plume', portShipPlume);
+registerWebGPUPort('ship-halo', portShipHalo);
+registerWebGPUPort('ship-barrier', portShipBarrier);

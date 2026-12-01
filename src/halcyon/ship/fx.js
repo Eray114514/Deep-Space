@@ -3,6 +3,7 @@
 // out of the old procedural hull builders so the Blender-authored model
 // (model.js) can stand the same rigs on its own nozzles.
 import * as THREE from 'three';
+import { webgpuPort } from '../../webgpu/registry.js';
 
 /* ---- engine plume / halo shaders ------------------------------------------
  *
@@ -73,7 +74,7 @@ export function nozzleGlowGeometry() {
 }
 
 export function plumeMaterial() {
-  return new THREE.ShaderMaterial({
+  const mat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
       uPower: { value: 0.1 },
@@ -280,9 +281,11 @@ export function plumeMaterial() {
         gl_FragColor = vec4(col, alpha);
       }`,
   });
+  webgpuPort('ship-plume')?.(mat);
+  return mat;
 }
 export function haloMaterial() {
-  return new THREE.ShaderMaterial({
+  const mat = new THREE.ShaderMaterial({
     uniforms: { uPower: { value: 0.1 }, uTime: { value: 0 }, uBoost: { value: 0 } },
     transparent: true,
     premultipliedAlpha: true,
@@ -337,6 +340,8 @@ export function haloMaterial() {
         if (alpha < 0.002) discard;
       }`,
   });
+  webgpuPort('ship-halo')?.(mat);
+  return mat;
 }
 
 /* ------------------------------------------------------------------ *
@@ -366,7 +371,7 @@ export function haloMaterial() {
  *  whole frames, and the clamp on vUv is the same guard for the same reason.
  * ------------------------------------------------------------------ */
 export function barrierMaterial() {
-  return new THREE.ShaderMaterial({
+  const mat = new THREE.ShaderMaterial({
     uniforms: { uTime: { value: 0 }, uOpen: { value: 0 } },
     transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
     vertexShader: `
@@ -456,4 +461,6 @@ export function barrierMaterial() {
         gl_FragColor = clamp(vec4(col * a * 2.6, a * 0.9), 0.0, 32.0);
       }`,
   });
+  webgpuPort('ship-barrier')?.(mat);
+  return mat;
 }
