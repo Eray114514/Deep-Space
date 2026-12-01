@@ -191,6 +191,7 @@ export class WgslWorldRenderer {
     this.buffers = new WeakMap();     // BufferAttribute -> { buffer, version }
     this.byteIndices = new WeakMap();
     this.samplers = new Map();
+    this.textureSamplers = new WeakMap();
     this.emptyTextures = new Map();
     this.time = 0;
     this.passId = 0;
@@ -304,6 +305,10 @@ export class WgslWorldRenderer {
     // (capped at 16); WebGPU allows it only when every filter is linear.
     const allLinear = filtering && texture.magFilter === THREE.LinearFilter && texture.minFilter === THREE.LinearMipmapLinearFilter;
     const anisotropy = allLinear ? Math.max(1, Math.min(16, Math.floor(texture.anisotropy || 1))) : 1;
+    const last = this.textureSamplers.get(texture);
+    if (last && last.wrapS === texture.wrapS && last.wrapT === texture.wrapT && last.wrapR === texture.wrapR
+      && last.magFilter === texture.magFilter && last.minFilter === texture.minFilter && last.filtering === filtering
+      && last.anisotropy === anisotropy && last.compare === compare) return last.sampler;
     const key = [texture.wrapS, texture.wrapT, texture.wrapR, texture.magFilter, texture.minFilter, filtering, anisotropy, compare].join('|');
     let s = this.samplers.get(key);
     if (!s) {
@@ -318,6 +323,8 @@ export class WgslWorldRenderer {
       });
       this.samplers.set(key, s);
     }
+    this.textureSamplers.set(texture, { wrapS: texture.wrapS, wrapT: texture.wrapT, wrapR: texture.wrapR,
+      magFilter: texture.magFilter, minFilter: texture.minFilter, filtering, anisotropy, compare, sampler: s });
     return s;
   }
 
@@ -533,20 +540,23 @@ export class WgslWorldRenderer {
       }
       binding.passId = this.passId;
     }
-    const bound = state.textures.map((t, i) => this.gpuTexture(desc.uniforms[t.uniform]?.value, t.texelData)
-      || this.emptyTexture(state.sampleTypes[i], viewDimension(t)));
-    // Rebuild only when a bound texture object changed (resize, swap).
-    if (!binding.materialGroup || bound.some((g, i) => g !== binding.bound[i])) {
+    const resources = [];
+    state.textures.forEach((slot, i) => {
+      const texture = desc.uniforms[slot.uniform]?.value;
+      resources.push(this.gpuTexture(texture, slot.texelData) || this.emptyTexture(state.sampleTypes[i], viewDimension(slot)));
+      if (slot.sampler) resources.push(this.sampler(texture, state.sampleTypes[i] === 'float', slot.sampler.compare));
+    });
+    if (!binding.materialGroup || resources.some((resource, i) => resource !== binding.bound[i])) {
       const entries = [];
       if (binding.uniformBuffer) entries.push({ binding: 0, resource: { buffer: binding.uniformBuffer } });
-      state.textures.forEach((t, i) => {
-        const texture = desc.uniforms[t.uniform]?.value || null;
+      let index = 0;
+      state.textures.forEach((slot, i) => {
         const aspect = state.sampleTypes[i] === 'depth' ? 'depth-only' : 'all';
-        entries.push({ binding: t.binding, resource: bound[i].createView({ dimension: viewDimension(t), aspect }) });
-        if (t.sampler) entries.push({ binding: t.sampler.binding, resource: this.sampler(texture, state.sampleTypes[i] === 'float', t.sampler.compare) });
+        entries.push({ binding: slot.binding, resource: resources[index++].createView({ dimension: viewDimension(slot), aspect }) });
+        if (slot.sampler) entries.push({ binding: slot.sampler.binding, resource: resources[index++] });
       });
       binding.materialGroup = this.device.createBindGroup({ layout: state.materialLayout, entries });
-      binding.bound = bound;
+      binding.bound = resources;
     }
     entry.materialGroup = binding.materialGroup;
     return entry;
