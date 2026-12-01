@@ -126,9 +126,21 @@ function lightState(light) {
   };
 }
 
+// Accept the semantic layer number or its registered camera name. Resolve on
+// both backends so a missing live camera cannot pass via a synthetic projection.
+function captureView(key) {
+  const { camera, nodePipeline } = NMS._internals;
+  if (key == null) return { camera };
+  for (const [layer, view] of nodePipeline.foregroundPass.layerCameras || []) {
+    if (layer === key || view.name === key) return { camera: view, layer };
+  }
+  throw new Error('Unregistered foreground camera: ' + key);
+}
+
 /** WebGL side. selectSource: '(scene, THREE) => Mesh[]'. */
-export async function capture(selectSource, width, height, captureTexels = []) {
-  const { renderer, scene, camera } = NMS._internals;
+export async function capture(selectSource, width, height, captureTexels = [], layerCamera = null) {
+  const { renderer, scene } = NMS._internals;
+  const { camera, layer } = captureView(layerCamera);
   const THREE = NMS._THREE;
   const select = (0, eval)(`(${selectSource})`);
   const targets = select(scene, THREE);
@@ -138,6 +150,9 @@ export async function capture(selectSource, width, height, captureTexels = []) {
   const hidden = [];
   for (const o of all) if (o.visible && !targetSet.has(o)) { o.visible = false; hidden.push(o); }
   const savedAspect = camera.aspect;
+  const savedMask = camera.layers.mask;
+  if (layer !== undefined) camera.layers.set(layer);
+  const captureMask = camera.layers.mask;
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
   const target = new THREE.WebGLRenderTarget(width, height, { type: THREE.FloatType });
@@ -158,6 +173,7 @@ export async function capture(selectSource, width, height, captureTexels = []) {
     renderer.autoClear = savedAutoClear;
     for (const o of hidden) o.visible = true;
     camera.aspect = savedAspect;
+    camera.layers.mask = savedMask;
     camera.updateProjectionMatrix();
     target.dispose();
   }
@@ -171,7 +187,7 @@ export async function capture(selectSource, width, height, captureTexels = []) {
     width, height, meshes, fog, tables,
     lights: lightsOf(scene).map(lightState),
     camera: {
-      fov: camera.fov, near: camera.near, far: camera.far, zoom: camera.zoom, layers: camera.layers.mask,
+      layerCamera, fov: camera.fov, near: camera.near, far: camera.far, zoom: camera.zoom, layers: captureMask,
       matrixWorld: Array.from(camera.matrixWorld.elements),
     },
     pixels: toB64(pixels),
@@ -272,7 +288,9 @@ export async function replay(captured, selectSource) {
       else { scene.fog.near = captured.fog.near; scene.fog.far = captured.fog.far; }
     }
 
-    const camera = new THREE.PerspectiveCamera(captured.camera.fov, width / height, captured.camera.near, captured.camera.far);
+    const camera = captured.camera.layerCamera == null ? new THREE.PerspectiveCamera()
+      : captureView(captured.camera.layerCamera).camera.clone(false);
+    Object.assign(camera, { fov: captured.camera.fov, aspect: width / height, near: captured.camera.near, far: captured.camera.far });
     camera.zoom = captured.camera.zoom;
     camera.layers.mask = captured.camera.layers;
     camera.matrixWorld.fromArray(captured.camera.matrixWorld);
@@ -287,7 +305,9 @@ export async function replay(captured, selectSource) {
     renderer.clear();
     renderer.setRenderTarget(savedTarget);
     world.beginFrame(scene, camera);
-    for (const phase of ['background', 'opaque', 'transparent']) world.draw(scene, camera, target, phase);
+    for (const phase of ['background', 'opaque', 'transparent']) {
+      world.draw(scene, camera, target, phase, { clipDepth: captured.camera.layerCamera != null });
+    }
     const raw = await renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height);
     const gpu = new Float32Array(raw.buffer, raw.byteOffset, width * height * 4);
     target.dispose();

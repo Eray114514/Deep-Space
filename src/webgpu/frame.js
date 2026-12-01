@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { RenderFrameState } from '../render-frame-state.js';
 import { webgpuPort } from './registry.js';
+import { WorldForegroundPass } from './world/foreground.js';
 
 /* ------------------------------------------------------------ inert passes */
 
@@ -61,6 +62,7 @@ export function inertPass(name) {
 export const unmigratedMaterials = new Map();
 
 const isWorld = (material) => Boolean(material?.userData?.wgslWorld);
+const auxiliaryWorlds = new WeakMap();
 // A built-in material with an onBeforeCompile patch would be converted to a
 // node material without its GLSL patch and draw as something else (raw albedo,
 // no custom lighting). Until ported it is hidden like a ShaderMaterial.
@@ -88,9 +90,35 @@ function hideUnmigrated(roots, hidden) {
 
 export function installUnmigratedMaterialGuard(renderer) {
   if (renderer.__unmigratedGuard) return;
+  // r185 reverses the depth comparison but passes polygon offset through
+  // unchanged. The PAC-9's coplanar receiver markings then bias into the
+  // receiver. Convert authored GL offsets at pipeline creation (including
+  // prewarm), and distinguish the fixed-function states in three's cache.
+  if (renderer.reversedDepthBuffer) {
+    const backend = renderer.backend;
+    const key = backend.getRenderCacheKey.bind(backend);
+    backend.getRenderCacheKey = (object) => {
+      const m = object.material;
+      return m.polygonOffset ? key(object) + '|offset=' + m.polygonOffsetFactor + ',' + m.polygonOffsetUnits : key(object);
+    };
+    const create = backend.createRenderPipeline.bind(backend);
+    backend.createRenderPipeline = (object, promises) => {
+      const m = object.material;
+      if (!m.polygonOffset) return create(object, promises);
+      const factor = m.polygonOffsetFactor, units = m.polygonOffsetUnits;
+      try {
+        m.polygonOffsetFactor = -factor;
+        m.polygonOffsetUnits = -units;
+        return create(object, promises);
+      } finally {
+        m.polygonOffsetFactor = factor;
+        m.polygonOffsetUnits = units;
+      }
+    };
+  }
   const render = renderer.render.bind(renderer);
   const compileAsync = renderer.compileAsync.bind(renderer);
-  renderer.render = (scene, camera) => {
+  const renderThree = (scene, camera) => {
     const hidden = [];
     hideUnmigrated([scene], hidden);
     try {
@@ -98,6 +126,27 @@ export function installUnmigratedMaterialGuard(renderer) {
     } finally {
       for (const object of hidden) object.visible = true;
     }
+  };
+  renderer.render = (scene, camera) => {
+    const owner = auxiliaryWorlds.get(renderer);
+    const target = renderer.getRenderTarget();
+    if (owner?.scene === scene && camera !== owner.camera && target?.depthBuffer && !renderer.autoClear) {
+      // Auxiliary world views issued inside the admitted frame (scope terrain,
+      // then sky) use the caller's target, masks, clear and shadow policy.
+      if (scene.matrixWorldAutoUpdate) scene.updateMatrixWorld();
+      camera.updateWorldMatrix(true, false);
+      renderer._updateCamera(camera);
+      const world = owner.world ||= webgpuPort('world-renderer')(renderer);
+      world.time = performance.now() / 1000;
+      if (!world.frameGroup) world.beginFrame(scene, camera);
+      else world.updateLights(scene, camera);
+      world.draw(scene, camera, target, 'background');
+      world.draw(scene, camera, target, 'opaque');
+      renderThree(scene, camera);
+      world.draw(scene, camera, target, 'transparent');
+      return;
+    }
+    return renderThree(scene, camera);
   };
   // r185 queues references to RenderContext, then yields between pipeline
   // creations. Its cache is keyed by attachment layout: an intervening 2x2
@@ -162,7 +211,11 @@ export class WebGPUFramePipeline {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
-    this.foregroundLayers = interiorLayer === null ? [foregroundLayer] : [foregroundLayer, interiorLayer];
+    this.foregroundPass = new WorldForegroundPass(
+      interiorLayer === null ? foregroundLayer : [foregroundLayer, interiorLayer],
+      { msaaSamples: options.foregroundMsaa },
+    );
+    this.parkedInteriorPass = interiorLayer === null ? null : new WorldForegroundPass(interiorLayer, { clearDepth: false });
     this.frameState = new RenderFrameState();
     this.programPreparation = new AbortController();
     this.frameSubmissionActive = false;
@@ -196,7 +249,7 @@ export class WebGPUFramePipeline {
       portalComposite: post.portal, warp: post.warp, grade: post.grade, bloom: post.bloom,
     } : {};
     for (const name of ['atmospherePass', 'cloudPass', 'gtaoPass', 'blackHolePass', 'portalComposite',
-      'warp', 'grade', 'bloom', 'foregroundPass', 'parkedInteriorPass', 'renderPass', 'sunShafts']) {
+      'warp', 'grade', 'bloom', 'renderPass', 'sunShafts']) {
       this[name] = name in real ? real[name] : inertPass(name);
     }
     this.volumePass = null;        // legacy volume stack: not migrated
@@ -301,10 +354,13 @@ export class WebGPUFramePipeline {
     const target = renderer.getRenderTarget();
     const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
     let drawn = false, worldBlocked = false;
+    const previousOwner = auxiliaryWorlds.get(renderer);
+    auxiliaryWorlds.set(renderer, this);
     try {
       const result = work((options) => {
         if (drawn) throw Error('Frame has already been drawn');
         drawn = true;
+        auxiliaryWorlds.delete(renderer);
         const rendered = this.#renderScene(options, false);
         if (rendered === false) worldBlocked = true;
         return rendered;
@@ -312,6 +368,8 @@ export class WebGPUFramePipeline {
       if (result && typeof result.then === 'function') throw new TypeError('Frame submission work must be synchronous');
       return !worldBlocked;
     } finally {
+      if (previousOwner) auxiliaryWorlds.set(renderer, previousOwner);
+      else auxiliaryWorlds.delete(renderer);
       renderer.setRenderTarget(target, face, mip);
       this.frameSubmissionActive = false;
     }
@@ -351,23 +409,9 @@ export class WebGPUFramePipeline {
       renderer.render(this.scene, camera);
       // Blended world surfaces (coronae, atmosphere shells) over three's scene.
       this.world?.draw(this.scene, camera, target, 'transparent');
-      // Camera-attached hero geometry over a cleared depth, as ForegroundPass
-      // did: one clear, then the hull and interior layers share that depth so
-      // the hull still occludes the cabin. It comes after the world passes.
+      this.parkedInteriorPass?.draw(renderer, this.scene, camera, this.world, target, target);
       const drawForeground = (into) => {
-        renderer.setRenderTarget(into);
-        renderer.autoClear = false;
-        renderer.clearDepth();
-        for (const layer of this.foregroundLayers) {
-          camera.layers.set(layer);
-          // WGSL world meshes on this layer (e.g. the warp conduit), lit by
-          // the lights on this layer as three would collect them.
-          this.world?.updateLights(this.scene, camera);
-          this.world?.draw(this.scene, camera, into, 'opaque');
-          renderer.render(this.scene, camera);
-          this.world?.draw(this.scene, camera, into, 'transparent');
-        }
-        camera.layers.mask = mask;
+        this.foregroundPass.draw(renderer, this.scene, camera, this.world, into, target);
       };
       if (this.post && !privateFrame) {
         this.post.run(this.scene, target, drawForeground);
@@ -406,6 +450,7 @@ export class WebGPUFramePipeline {
 
   dispose() {
     this.programPreparation.abort();
+    this.foregroundPass.dispose();
     this.post?.bloom.dispose();
     this.composer.readBuffer.dispose();
     this.composer.writeBuffer.dispose();

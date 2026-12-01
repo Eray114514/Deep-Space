@@ -48,10 +48,20 @@ async function inGame(backend, view, settle, work) {
   try {
     await page.goto(`http://127.0.0.1:${port}/?renderer=${backend}&nolock=1&nohero=1&post=0`);
     await page.waitForFunction('window.NMS?.booted', null, { timeout: 180000 });
+    const adapter = await page.evaluate((backend) => {
+      const { renderer } = NMS._internals;
+      if (!!renderer.isWebGPURenderer !== (backend === 'webgpu')) throw new Error('Backend fallback during ' + backend + ' parity');
+      if (renderer.isWebGPURenderer) {
+        const info = renderer.backend.device.adapterInfo || {};
+        return [info.vendor, info.architecture, info.device].filter(Boolean).join(' ');
+      }
+      const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
+      return gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL || gl.RENDERER);
+    }, backend);
     if (view) await page.evaluate(VIEWS[view] || view);
     await page.waitForTimeout(settle);
     const result = await work(page);
-    return { result, errors };
+    return { result, errors, adapter };
   } finally {
     await browser.close();
     server.close();
@@ -65,14 +75,14 @@ async function inGame(backend, view, settle, work) {
  * (percent) whose error exceeds 1e-2.
  */
 export async function runWorldParity({
-  name, view, select, width = 640, height = 360, settle = 6000, captureTexels = [],
+  name, view, select, width = 640, height = 360, settle = 6000, captureTexels = [], layerCamera = null,
   thresholds = { meanRel: 1e-4, pct1e2: 0.5 },
 }) {
   await mkdir(OUT, { recursive: true });
-  const gl = await inGame('webgl', view, settle, (page) => page.evaluate(async ([src, w, h, texels]) => {
+  const gl = await inGame('webgl', view, settle, (page) => page.evaluate(async ([src, w, h, texels, viewCamera]) => {
     const { capture } = await import('/tools/webgpu-world/world-parity-page.js');
-    return capture(src, w, h, texels);
-  }, [select, width, height, captureTexels]));
+    return capture(src, w, h, texels, viewCamera);
+  }, [select, width, height, captureTexels, layerCamera]));
   if (!gl.result) throw new Error(`${name}: WebGL capture failed ${gl.errors.join('; ')}`);
   const captured = gl.result;
 
@@ -126,7 +136,8 @@ export async function runWorldParity({
   const errors = [...gl.errors, ...gpu.errors];
   const pass = errors.length === 0 && r.stats.every((s) => s.nonFinite === 0
     && s.meanAbs <= thresholds.meanRel * Math.max(1, s.range) && s.pct1e2 <= thresholds.pct1e2);
-  return { name, view, meshes: captured.meshes.length, stats: r.stats, notes: r.notes, world: r.world, errors, pass };
+  return { name, view, meshes: captured.meshes.length, stats: r.stats, notes: r.notes, world: r.world,
+    adapters: { webgl: gl.adapter, webgpu: gpu.adapter }, errors, pass };
 }
 
 /** Print a result table and set the exit code; returns pass. */
@@ -135,6 +146,7 @@ export function report(result) {
   console.table(result.stats);
   if (result.notes.length) console.log('notes:\n  ' + result.notes.slice(0, 20).join('\n  '));
   if (result.errors.length) console.log('errors:\n  ' + result.errors.slice(0, 10).join('\n  '));
+  if (!result.pass) console.log('adapters:', result.adapters);
   console.log(`${result.name}: ${result.pass ? 'PASS' : 'FAIL'}`);
   if (!result.pass) process.exitCode = 1;
   return result.pass;
