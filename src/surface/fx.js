@@ -11,6 +11,7 @@
 //  - `shiftOrigin(deltaVec3)` for Deep Space's floating-origin camera
 
 import * as THREE from 'three';
+import { webgpuPort } from '../webgpu/registry.js';
 
 function makeSeededNoise(seed) {
   const table = new Float32Array(4096);
@@ -850,6 +851,7 @@ function createParticleBatch(cap, { lit, tex, cols, rows, renderOrder, lighting 
     blendDstAlpha: THREE.OneFactor,
   });
   mat.name = lit ? 'fx_lit' : 'fx_add';
+  webgpuPort('surface-fx')?.(mat, { lit });
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
