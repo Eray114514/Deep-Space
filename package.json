@@ -20,7 +20,7 @@
     "test:sysview": "node tools/sysviewtest.js",
     "test:terrain": "node tools/sanity.js",
     "test:smoke": "node tools/browsertest.js",
-    "test:webgpu": "node tools/webgpu-parity/m1-hosttest.js && node tools/webgpu-parity/wgsl-pass-uniformtest.js && node tools/webgpu-parity/reversed-depthtest.js && node tools/webgpu-parity/atmosphere-paritytest.js && node tools/webgpu-parity/lite-cloud-paritytest.js && node tools/webgpu-parity/gtao-paritytest.js && node tools/webgpu-parity/black-hole-paritytest.js && node tools/webgpu-parity/portal-composite-paritytest.js && node tools/webgpu-parity/transit-paritytest.js && node tools/webgpu-parity/grade-paritytest.js && node tools/webgpu-post/bloom-paritytest.js && node tools/webgpu-world/standard-paritytest.js",
+    "test:webgpu": "node tools/webgpu-parity/m1-hosttest.js && node tools/webgpu-parity/wgsl-pass-uniformtest.js && node tools/webgpu-parity/reversed-depthtest.js && node tools/webgpu-parity/atmosphere-paritytest.js && node tools/webgpu-parity/lite-cloud-paritytest.js && node tools/webgpu-parity/gtao-paritytest.js && node tools/webgpu-parity/black-hole-paritytest.js && node tools/webgpu-parity/portal-composite-paritytest.js && node tools/webgpu-parity/transit-paritytest.js && node tools/webgpu-parity/grade-paritytest.js && node tools/webgpu-post/bloom-paritytest.js && node tools/webgpu-post/smaa-paritytest.js && node tools/webgpu-world/standard-paritytest.js",
     "test:ship-view-input": "node tools/shipviewinputtest.js",
     "test:quadtree-ownership": "node tools/quadtreeownershiptest.js && node tools/quadtreeseamtest.js",
     "test:near-water": "node tools/nearwaterprecisiontest.js",
