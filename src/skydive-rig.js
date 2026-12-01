@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { buildHand } from './weapons/viewmodel-kit.js';
 import { SKYDIVE_RIG_LAYER } from './render-layers.js';
+import { webgpuPort } from './webgpu/registry.js';
 
 const CELLS = 9;
 const smooth = THREE.MathUtils.smoothstep;
@@ -146,7 +147,7 @@ function rigMaterial(light, {
   color = 0xffffff, sail = null, dial = null, glove = false, webbing = false,
   metalness = 0.0, roughness = 0.78, sheen = 0.25,
 } = {}) {
-  return new THREE.ShaderMaterial({
+  const material = new THREE.ShaderMaterial({
     uniforms: {
       ...light,
       ink: { value: new THREE.Color(color) },
@@ -350,6 +351,8 @@ function rigMaterial(light, {
         gl_FragColor = vec4(max(color, vec3(0.0)), 1.0);
       }`,
   });
+  webgpuPort('skydive-rig')?.(material);
+  return material;
 }
 
 const forearmAxis = [.24, -.51, .83];
@@ -461,6 +464,7 @@ function wristAltimeter(light, hand) {
 }
 
 function connectors(geometry, material, maxCount) {
+  webgpuPort('skydive-rig')?.(material, { instanced: true, hasColor: Boolean(geometry.attributes.color) });
   const mesh = new THREE.InstancedMesh(geometry, material, maxCount);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false;
