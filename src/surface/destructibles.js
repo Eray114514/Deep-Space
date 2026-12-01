@@ -9,6 +9,7 @@
 // Deep Space's astronomical logarithmic depth buffer.
 
 import * as THREE from 'three';
+import { webgpuPort } from '../webgpu/registry.js';
 
 const MAX_SHARDS = 3200;
 const MAX_CHUNKS = 320;
@@ -147,6 +148,7 @@ gl_FragColor = vec4(totalDiffuse * mix(0.14, 0.65, gCk) + totalEmissiveRadiance 
   };
 
   mat.customProgramCacheKey = () => 'ds-gh-destructible-glass-v1';
+  webgpuPort('destructible-glass')?.(mat);
   return mat;
 }
 
