@@ -33,14 +33,15 @@
 //               Misaligned fields, tight triples and instance divisors are
 //               converted on source-version changes. Excess slots are packed
 //               by step rate. InstancedMesh appends its four matrix columns.
-//   textures    [{ binding, uniform, kind: '2d' | '3d' | 'cube',
-//                  sampler: { binding } }]. The sample type follows the bound
-//               three texture: depth textures bind as texture_depth_*, 32-bit
-//               float ones as unfilterable (nearest sampler) unless the
-//               device has float32-filterable.
-//               texelData: true binds mip zero of a tightly packed RGBA8 or
-//               RGBA32F DataTexture for textureLoad. A needsUpdate publication
-//               refreshes the texels, including a change of size or format.
+//   textures    [{ binding, uniform, kind?, sampleType?, sampler?: { binding,
+//                  compare? }, texelData? }]. kind is a GPUTextureViewDimension
+//               (default '2d', 'array' aliases '2d-array'). sampleType follows
+//               the three texture. For an initially empty slot declare its
+//               non-default sampleType: 'depth', 'sint', 'uint', or
+//               'unfilterable-float'. Empty slots bind zero-initialized texels.
+//               Depth comparison samplers accept a GPUCompareFunction or true
+//               for 'less-equal'. three owns ordinary texture versioning/mips;
+//               texelData uses the versioned mip-zero RGBA8/RGBA32F table.
 //   phase       'background' (before everything) | 'opaque' (before three's
 //               scene) | 'transparent' (after it, sorted back to front)
 //   state       { depthTest, depthWrite, cullMode: 'none' | 'front' | 'back',
@@ -107,7 +108,13 @@ const BLEND = {
   premultiplied: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } },
 };
 const STAGES = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
-const VIEW_DIMENSION = { '2d': '2d', '3d': '3d', cube: 'cube' };
+const EMPTY_FORMATS = {
+  float: 'rgba8unorm', 'unfilterable-float': 'r32float', depth: 'depth32float', sint: 'r32sint', uint: 'r32uint',
+};
+const INTEGER_FORMATS = new Set([THREE.RedIntegerFormat, THREE.RGIntegerFormat, THREE.RGBIntegerFormat, THREE.RGBAIntegerFormat]);
+const SIGNED_TYPES = new Set([THREE.ByteType, THREE.ShortType, THREE.IntType]);
+const EMPTY_SAMPLING = { magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter };
+const viewDimension = (slot) => slot.kind === 'array' ? '2d-array' : slot.kind || '2d';
 
 const _mv = new THREE.Matrix4();
 const _n = new THREE.Matrix3();
@@ -143,6 +150,7 @@ export class WgslWorldRenderer {
     this.buffers = new WeakMap();     // BufferAttribute -> { buffer, version }
     this.byteIndices = new WeakMap();
     this.samplers = new Map();
+    this.emptyTextures = new Map();
     this.time = 0;
     // Replay tools turn the per-draw hooks off to keep captured uniform values.
     this.hooks = true;
@@ -226,16 +234,35 @@ export class WgslWorldRenderer {
   gpuTexture(texture, texelData = false) {
     if (!texture) return null;
     if (texelData) return this.texelData.resolve(texture);
-    if (!this.renderer.backend.get(texture)?.texture) this.renderer.initTexture(texture);
+    // initTexture uses three's own version check, including mip generation and
+    // external image copies. Render attachments are allocated by the target.
+    const attachment = texture.isRenderTargetTexture || texture.isDepthTexture || texture.isFramebufferTexture;
+    if (!attachment || !this.renderer.backend.get(texture).texture) this.renderer.initTexture(texture);
     return this.renderer.backend.get(texture).texture;
   }
 
-  sampler(texture, filtering = true) {
+  emptyTexture(sampleType, dimension) {
+    const key = sampleType + '/' + dimension;
+    let gpu = this.emptyTextures.get(key);
+    if (!gpu) {
+      gpu = this.device.createTexture({
+        label: 'wgsl-world.empty.' + key,
+        size: [1, 1, dimension.startsWith('cube') ? 6 : 1],
+        dimension: dimension === '3d' ? '3d' : '2d',
+        format: EMPTY_FORMATS[sampleType], usage: GPUTextureUsage.TEXTURE_BINDING,
+      });
+      this.emptyTextures.set(key, gpu);
+    }
+    return gpu;
+  }
+
+  sampler(texture, filtering = true, compare) {
+    texture ||= EMPTY_SAMPLING;
     // three's anisotropy, as WebGL's EXT_texture_filter_anisotropic applies it
     // (capped at 16); WebGPU allows it only when every filter is linear.
     const allLinear = filtering && texture.magFilter === THREE.LinearFilter && texture.minFilter === THREE.LinearMipmapLinearFilter;
     const anisotropy = allLinear ? Math.max(1, Math.min(16, Math.floor(texture.anisotropy || 1))) : 1;
-    const key = [texture.wrapS, texture.wrapT, texture.wrapR, texture.magFilter, texture.minFilter, filtering, anisotropy].join('|');
+    const key = [texture.wrapS, texture.wrapT, texture.wrapR, texture.magFilter, texture.minFilter, filtering, anisotropy, compare].join('|');
     let s = this.samplers.get(key);
     if (!s) {
       const nearest = (filter) => filter === THREE.NearestFilter || filter === THREE.NearestMipmapNearestFilter || filter === THREE.NearestMipmapLinearFilter;
@@ -245,17 +272,17 @@ export class WgslWorldRenderer {
         magFilter: filtering && !nearest(texture.magFilter) ? 'linear' : 'nearest',
         minFilter: filtering && !nearest(texture.minFilter) ? 'linear' : 'nearest',
         mipmapFilter: filtering && mipLinear ? 'linear' : 'nearest',
-        maxAnisotropy: anisotropy,
+        maxAnisotropy: anisotropy, compare: compare === true ? 'less-equal' : compare || undefined,
       });
       this.samplers.set(key, s);
     }
     return s;
   }
 
-  // How a three texture binds: 'depth', 'unfilterable-float' or 'float'.
   sampleType(texture) {
     if (!texture) return 'float';
     if (texture.isDepthTexture) return 'depth';
+    if (INTEGER_FORMATS.has(texture.format)) return SIGNED_TYPES.has(texture.type) ? 'sint' : 'uint';
     if (texture.type === THREE.FloatType && !this.floatFilterable) return 'unfilterable-float';
     return 'float';
   }
@@ -271,8 +298,11 @@ export class WgslWorldRenderer {
       desc.onCompile(material, this.renderer);
     }
     const textures = desc.textures || [];
-    const types = textures.map((t) => this.sampleType(desc.uniforms[t.uniform]?.value)).join(',');
     let state = this.materials.get(material);
+    const types = textures.map((t, i) => {
+      const texture = desc.uniforms[t.uniform]?.value;
+      return t.sampleType || (texture ? this.sampleType(texture) : state?.sampleTypes[i] || 'float');
+    }).join(',');
     if (state && state.version === (desc.version || 0) && state.types === types) return state;
     const layout = computeUniformLayout(desc.layout || []);
     const module = this.device.createShaderModule({ label: material.name || 'wgsl-world', code: FRAME_WGSL + desc.code });
@@ -284,7 +314,7 @@ export class WgslWorldRenderer {
     const sampleTypes = types ? types.split(',') : [];
     textures.forEach((t, i) => {
       const sampleType = sampleTypes[i];
-      entries.push({ binding: t.binding, visibility: STAGES, texture: { sampleType, viewDimension: VIEW_DIMENSION[t.kind || '2d'] } });
+      entries.push({ binding: t.binding, visibility: STAGES, texture: { sampleType, viewDimension: viewDimension(t) } });
       if (t.sampler) {
         const type = sampleType === 'float' ? 'filtering' : sampleType === 'depth' && t.sampler.compare ? 'comparison' : 'non-filtering';
         entries.push({ binding: t.sampler.binding, visibility: STAGES, sampler: { type } });
@@ -407,7 +437,8 @@ export class WgslWorldRenderer {
       };
       this.draws.set(mesh, entry);
     }
-    const bound = state.textures.map((t) => this.gpuTexture(desc.uniforms[t.uniform]?.value || null, t.texelData));
+    const bound = state.textures.map((t, i) => this.gpuTexture(desc.uniforms[t.uniform]?.value, t.texelData)
+      || this.emptyTexture(state.sampleTypes[i], viewDimension(t)));
     // Rebuild only when a bound texture object changed (resize, swap).
     if (!entry.materialGroup || bound.some((g, i) => g !== entry.bound[i])) {
       const entries = [];
@@ -415,8 +446,8 @@ export class WgslWorldRenderer {
       state.textures.forEach((t, i) => {
         const texture = desc.uniforms[t.uniform]?.value || null;
         const aspect = state.sampleTypes[i] === 'depth' ? 'depth-only' : 'all';
-        entries.push({ binding: t.binding, resource: bound[i].createView({ dimension: VIEW_DIMENSION[t.kind || '2d'], aspect }) });
-        if (t.sampler) entries.push({ binding: t.sampler.binding, resource: this.sampler(texture, state.sampleTypes[i] === 'float') });
+        entries.push({ binding: t.binding, resource: bound[i].createView({ dimension: viewDimension(t), aspect }) });
+        if (t.sampler) entries.push({ binding: t.sampler.binding, resource: this.sampler(texture, state.sampleTypes[i] === 'float', t.sampler.compare) });
       });
       entry.materialGroup = this.device.createBindGroup({ layout: state.materialLayout, entries });
       entry.bound = bound;
