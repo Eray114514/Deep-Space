@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { makeRng } from './rng.js';
 import { OCEAN_ARCHETYPES } from './ocean-climate.js';
+import { webgpuPort } from './webgpu/registry.js';
 
 const _up = new THREE.Vector3();
 const _right = new THREE.Vector3();
@@ -337,6 +338,7 @@ export class UnderwaterSystem {
         }
       `,
     });
+    webgpuPort('underwater-shaft')?.(this.shaftMat);
     this.shaftMesh = new THREE.Mesh(shaftGeo, this.shaftMat);
     this.shaftMesh.frustumCulled = false;
     this.shaftMesh.renderOrder = 3;
