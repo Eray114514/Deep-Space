@@ -32,6 +32,8 @@
 //               instance and an InstancedBufferGeometry draws instanceCount
 //               instances. An InstancedMesh also gets its
 //               instanceMatrix as four vec4f at the next four locations.
+//               Layouts exceeding maxVertexBuffers are interleaved by step
+//               rate and refreshed when a contributing attribute changes.
 //   textures    [{ binding, uniform, kind: '2d' | '3d' | 'cube',
 //                  sampler: { binding } }]. The sample type follows the bound
 //               three texture: depth textures bind as texture_depth_*, 32-bit
@@ -66,6 +68,7 @@
 // dropped; shadow coordinates are WebGL's (see shadowCompare).
 import * as THREE from 'three/webgpu';
 import { computeUniformLayout, packUniforms } from '../post/wgsl-pass.js';
+import { packVertexSlots } from './pack-vertex-slots.js';
 import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
 import { WorldShadow, SHADOW_FORMAT, shadowCullMode } from './world-shadow.js';
 import { DFG_LUT_DATA, DFG_LUT_SIZE } from './dfg-lut.js';
@@ -297,7 +300,7 @@ export class WgslWorldRenderer {
   // slot per plain attribute, one per interleaved buffer, one stride-0 slot
   // for every attribute the geometry lacks. Cached per geometry and material
   // (terrain chunks share one geometry between the surface and its underlay).
-  vertexLayout(state, geometry) {
+  vertexLayout(state, geometry, instanced = false) {
     const names = state.attributes.map(([name]) => name);
     const signature = names.map((name) => {
       const a = geometry.getAttribute(name);
@@ -307,7 +310,8 @@ export class WgslWorldRenderer {
     let perGeometry = this.layouts.get(geometry);
     if (!perGeometry) this.layouts.set(geometry, perGeometry = new Map());
     let layout = perGeometry.get(state);
-    if (layout && layout.signature === signature) return layout;
+    if (layout && layout.signature === signature && layout.instanced === instanced
+      && layout.attributes.every((a, i) => a === geometry.getAttribute(names[i]))) return layout;
     const slots = new Map();
     const buffers = [];
     const sources = [];
@@ -350,7 +354,9 @@ export class WgslWorldRenderer {
         keyParts.push(`b${step[0]}${slots.get(a)}:${a.itemSize}`);
       }
     });
-    layout = { signature, buffers, sources, key: keyParts.join(','), instanceSlot: buffers.length, maxInstances };
+    const updates = packVertexSlots(buffers, sources, this.device.limits.maxVertexBuffers - Number(instanced));
+    layout = { signature, buffers, sources, key: keyParts.join(','), instanceSlot: buffers.length, maxInstances,
+      instanced, updates, attributes: names.map((name) => geometry.getAttribute(name)) };
     perGeometry.set(state, layout);
     return layout;
   }
@@ -468,6 +474,7 @@ export class WgslWorldRenderer {
 
   #bindGeometry(pass, layout, mesh, instanced) {
     const geometry = mesh.geometry;
+    for (const update of layout.updates) update();
     layout.sources.forEach((source, slot) => {
       pass.setVertexBuffer(slot, source ? this.gpuBuffer(source, GPUBufferUsage.VERTEX) : this.defaultVertexBuffer);
     });
@@ -544,7 +551,7 @@ export class WgslWorldRenderer {
       if (this.hooks) mesh.onBeforeShadow?.(this.renderer, scene, mainCamera, camera, mesh.geometry, material, null);
       const instanced = Boolean(mesh.isInstancedMesh);
       const state = this.materialState(material);
-      const layout = this.vertexLayout(state, mesh.geometry);
+      const layout = this.vertexLayout(state, mesh.geometry, instanced);
       const pipeline = this.pipeline(material, state, 'shadow', null, SHADOW_FORMAT, instanced, layout);
       const entry = this.drawState(mesh, state, desc);
       if (entry.uniformBuffer) this.device.queue.writeBuffer(entry.uniformBuffer, 0, packUniforms(state.layout, desc.uniforms));
@@ -604,7 +611,7 @@ export class WgslWorldRenderer {
       }
       const instanced = Boolean(mesh.isInstancedMesh);
       const state = this.materialState(material);
-      const layout = this.vertexLayout(state, geometry);
+      const layout = this.vertexLayout(state, geometry, instanced);
       const pipeline = this.pipeline(material, state, 'color', colorTexture.format, depthTexture.format, instanced, layout);
       const entry = this.drawState(mesh, state, desc);
       if (entry.uniformBuffer) this.device.queue.writeBuffer(entry.uniformBuffer, 0, packUniforms(state.layout, desc.uniforms));
