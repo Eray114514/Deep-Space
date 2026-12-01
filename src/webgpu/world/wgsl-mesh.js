@@ -40,6 +40,13 @@
 //               Misaligned fields, tight triples and instance divisors are
 //               converted on source-version changes. Excess slots are packed
 //               by step rate. InstancedMesh appends its four matrix columns.
+//   instanceVertex optional entry point for InstancedMesh (defaults to vs).
+//               For N geometry inputs, locations N..N+3 hold instanceMatrix.
+//   instanceColorVertex optional colour-pass entry point with an extra
+//               @location(N+4) vec3f after the matrix. Selected only if the
+//               mesh supplies instanceColor (three's float32x3 RGB). Read it
+//               as a linear multiplier for diffuse.rgb, not for emissive.
+//               Shadows and meshes without colours use instanceVertex / vs.
 //   deformation true enables skin and morph variants of vs. Initialize
 //               var objectNormal and var transformed from normal/position,
 //               then include /* world_deform_vertex */. The renderer adds
@@ -378,11 +385,14 @@ export class WgslWorldRenderer {
   // slot per plain attribute, one per interleaved buffer, one stride-0 slot
   // for every attribute the geometry lacks. Cached per geometry and material
   // (terrain chunks share one geometry between the surface and its underlay).
-  vertexLayout(state, geometry, instanced = false) {
+  vertexLayout(state, geometry, instanced = false, instanceColor = false) {
     let perGeometry = this.layouts.get(geometry);
     if (!perGeometry) this.layouts.set(geometry, perGeometry = new WeakMap());
-    let layout = perGeometry.get(state);
-    if (layout && layout.instanced === instanced && state.attributes.every(([name], i) => {
+    let variants = perGeometry.get(state);
+    if (!variants) perGeometry.set(state, variants = []);
+    const variant = Number(instanced) + Number(instanceColor);
+    let layout = variants[variant];
+    if (layout && state.attributes.every(([name], i) => {
       const field = layout.fields[i], attribute = geometry.getAttribute(name);
       return attribute === field.attribute && attribute?.data === field.data && attribute?.offset === field.offset;
     })) return layout;
@@ -406,10 +416,10 @@ export class WgslWorldRenderer {
       buffers[slot].attributes.push({ shaderLocation: location, offset: field.offset, format: field.format });
       return { attribute, data: attribute?.data, offset: attribute?.offset };
     });
-    updates.push(...packVertexSlots(buffers, sources, this.device.limits.maxVertexBuffers - Number(instanced)));
+    updates.push(...packVertexSlots(buffers, sources, this.device.limits.maxVertexBuffers - variant));
     layout = { buffers, sources, key: JSON.stringify(buffers), instanceSlot: buffers.length, maxInstances,
-      instanced, updates, fields };
-    perGeometry.set(state, layout);
+      instanced, instanceColor, updates, fields };
+    variants[variant] = layout;
     return layout;
   }
 
@@ -421,7 +431,7 @@ export class WgslWorldRenderer {
     const cullMode = faceCull ?? st.cullMode ?? 'back';
     const alphaToCoverageEnabled = samples > 1 && material.alphaToCoverage === true;
     const fixed = [cullMode, frontFace, alphaToCoverageEnabled, st.depthTest, st.depthWrite, st.topology, typeof st.blend === 'object' ? JSON.stringify(st.blend) : st.blend].join(',');
-    const key = `${kind}|${colorFormat}|${depthFormat}|${samples}|${clipDepth}|${instanced ? 1 : 0}|${layout.key}|${fixed}`;
+    const key = `${kind}|${colorFormat}|${depthFormat}|${samples}|${clipDepth}|${instanced ? 1 : 0}|${layout.instanceColor}|${layout.key}|${fixed}`;
     let pipeline = state.pipelines.get(key);
     if (pipeline) return pipeline;
     const buffers = layout.buffers.slice();
@@ -431,7 +441,13 @@ export class WgslWorldRenderer {
         attributes: [0, 1, 2, 3].map((c) => ({ shaderLocation: state.attributes.length + c, offset: c * 16, format: 'float32x4' })),
       });
     }
-    const entryPoint = kind === 'shadow' && desc.shadowVertex ? desc.shadowVertex : 'vs';
+    let entryPoint = instanced ? desc.instanceVertex || 'vs' : 'vs';
+    if (kind === 'shadow' && desc.shadowVertex) entryPoint = desc.shadowVertex;
+    if (layout.instanceColor) {
+      buffers.push({ arrayStride: 12, stepMode: 'instance',
+        attributes: [{ shaderLocation: state.attributes.length + 4, offset: 0, format: 'float32x3' }] });
+      entryPoint = desc.instanceColorVertex;
+    }
     const vertex = { module: state.module, entryPoint, buffers };
     if (kind === 'shadow') {
       pipeline = this.device.createRenderPipeline({
@@ -575,6 +591,11 @@ export class WgslWorldRenderer {
       instances = Math.min(geometry.instanceCount, layout.maxInstances);
       if (!Number.isFinite(instances)) instances = 1;
       if (instanced) instances = Math.min(instances, mesh.count);
+    }
+    if (layout.instanceColor) {
+      const color = mesh.instanceColor;
+      instances = Math.min(instances, color.count);
+      pass.setVertexBuffer(layout.instanceSlot + 1, this.gpuBuffer(color, GPUBufferUsage.VERTEX));
     }
     if (instances <= 0) return;
     if (instanced) pass.setVertexBuffer(layout.instanceSlot, this.gpuBuffer(mesh.instanceMatrix, GPUBufferUsage.VERTEX));
@@ -762,7 +783,8 @@ export class WgslWorldRenderer {
       }
       const instanced = Boolean(mesh.isInstancedMesh);
       const state = this.meshState(material, mesh);
-      const layout = this.vertexLayout(state, geometry, instanced);
+      const colorInstances = Boolean(instanced && desc.instanceColorVertex && mesh.instanceColor);
+      const layout = this.vertexLayout(state, geometry, instanced, colorInstances);
       const entry = this.drawState(mesh, state, desc, group);
       this.#writeObject(entry, mesh, camera.matrixWorldInverse);
       pass.setBindGroup(0, this.frameGroup);

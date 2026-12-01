@@ -8,7 +8,30 @@ import { worldMaterialPort } from '../registry.js';
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from './three-chunks-wgsl.js';
 
-export const standardWGSL = THREE_LIGHTING_WGSL + /* wgsl */`
+const vertexBody = /* wgsl */`var out: VOut;
+  out.vColor = vertexTint;
+  let transformedNormal = object.normalMatrix * objectNormal;
+  out.vNormal = normalize(transformedNormal);
+  var mvPosition = vec4f(transformed, 1.0);
+  mvPosition = object.modelViewMatrix * mvPosition;
+  out.position = frame.projectionMatrix * mvPosition;
+  out.vViewPosition = -mvPosition.xyz;
+  var worldPosition = vec4f(transformed, 1.0);
+  worldPosition = object.modelMatrix * worldPosition;
+  let shadowWorldNormal = transformNormalByInverseViewMatrix(transformedNormal, frame.viewMatrix);
+  if (lights.numDirectionalShadows > 0u) {
+    let shadowWorldPosition = worldPosition + vec4f(shadowWorldNormal * lights.directionalLightShadows[0].shadowNormalBias, 0.0);
+    out.vDirectionalShadowCoord0 = lights.directionalShadowMatrix[0] * shadowWorldPosition;
+  }
+  out.vFogDepth = -mvPosition.z;
+  return out;`;
+
+function standardShader(vertexColors) {
+  const first = vertexColors ? 3 : 2;
+  const colorInput = vertexColors ? ', @location(2) tint: vec3f' : '';
+  const tint = vertexColors ? 'tint' : 'vec3f(1.0)';
+  const matrixInputs = [0, 1, 2, 3].map(i => `@location(${first + i}) c${i}: vec4f`).join(', ');
+  return THREE_LIGHTING_WGSL + /* wgsl */`
 struct StandardUniforms {
   diffuse: vec3f,
   opacity: f32,
@@ -25,33 +48,38 @@ struct VOut {
   @location(1) vNormal: vec3f,
   @location(2) vFogDepth: f32,
   @location(3) vDirectionalShadowCoord0: vec4f,
+  @location(4) vColor: vec3f,
 }
 
-@vertex fn vs(@location(0) position: vec3f, @location(1) normal: vec3f) -> VOut {
-  var out: VOut;
-  var objectNormal = vec3f(normal);
-  var transformed = vec3f(position);
+@vertex fn vs(@location(0) position: vec3f, @location(1) normal: vec3f${colorInput}) -> VOut {
+  let vertexTint = ${tint};
+  var objectNormal = normal;
+  var transformed = position;
   /* world_deform_vertex */
-  var transformedNormal = objectNormal;
-  transformedNormal = object.normalMatrix * transformedNormal;
-  out.vNormal = normalize(transformedNormal);
-  var mvPosition = vec4f(transformed, 1.0);
-  mvPosition = object.modelViewMatrix * mvPosition;
-  out.position = frame.projectionMatrix * mvPosition;
-  out.vViewPosition = -mvPosition.xyz;
-  var worldPosition = vec4f(transformed, 1.0);
-  worldPosition = object.modelMatrix * worldPosition;
-  let shadowWorldNormal = transformNormalByInverseViewMatrix(transformedNormal, frame.viewMatrix);
-  if (lights.numDirectionalShadows > 0u) {
-    let shadowWorldPosition = worldPosition + vec4f(shadowWorldNormal * lights.directionalLightShadows[0].shadowNormalBias, 0.0);
-    out.vDirectionalShadowCoord0 = lights.directionalShadowMatrix[0] * shadowWorldPosition;
-  }
-  out.vFogDepth = -mvPosition.z;
-  return out;
+  ${vertexBody}
+}
+
+fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f) -> VOut {
+  let im = mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz);
+  let scale2 = vec3f(dot(im[0], im[0]), dot(im[1], im[1]), dot(im[2], im[2]));
+  let transformed = (m * vec4f(position, 1.0)).xyz;
+  let objectNormal = im * (normal / scale2);
+  let vertexTint = color;
+  ${vertexBody}
+}
+
+@vertex fn vsInstanced(@location(0) p: vec3f, @location(1) n: vec3f${colorInput},
+    ${matrixInputs}) -> VOut {
+  return instanceVertex(p, n, mat4x4f(c0, c1, c2, c3), ${tint});
+}
+
+@vertex fn vsInstancedColor(@location(0) p: vec3f, @location(1) n: vec3f${colorInput},
+    ${matrixInputs}, @location(${first + 4}) color: vec3f) -> VOut {
+  return instanceVertex(p, n, mat4x4f(c0, c1, c2, c3), color * ${tint});
 }
 
 @fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
-  var diffuseColor = vec4f(U.diffuse, U.opacity);
+  var diffuseColor = vec4f(U.diffuse * in.vColor, U.opacity);
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   let totalEmissiveRadiance = U.emissive;
   let roughnessFactor = U.roughness;
@@ -113,6 +141,12 @@ struct VOut {
   return fragColor;
 }
 `;
+}
+
+export const standardWGSL = standardShader(false);
+const coloredStandardWGSL = standardShader(true);
+const standardInputs = [['position', 'vec3f'], ['normal', 'vec3f']];
+const coloredInputs = [...standardInputs, ['color', 'vec3f']];
 
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
 
@@ -124,9 +158,14 @@ const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.Doub
 export const portStandardMaterial = worldMaterialPort(function (material) {
   if (!material.isMeshStandardMaterial) throw new TypeError('portStandardMaterial expects a MeshStandardMaterial');
   const emissive = new THREE.Color();
+  let customCode, customInputs;
   material.userData.wgslWorld = {
-    code: standardWGSL,
+    get code() { return customCode ?? (material.vertexColors ? coloredStandardWGSL : standardWGSL); },
+    set code(value) { customCode = value; },
+    get version() { return Number(material.vertexColors); },
     deformation: true,
+    instanceVertex: 'vsInstanced',
+    instanceColorVertex: 'vsInstancedColor',
     layout: [
       ['diffuse', 'vec3f'], ['opacity', 'f32'], ['emissive', 'vec3f'], ['roughness', 'f32'],
       ['metalness', 'f32'], ['fog', 'f32'],
@@ -139,7 +178,8 @@ export const portStandardMaterial = worldMaterialPort(function (material) {
       metalness: { get value() { return material.metalness; } },
       fog: { get value() { return material.fog ? 1 : 0; } },
     },
-    attributes: [['position', 'float32x3'], ['normal', 'float32x3']],
+    get attributes() { return customInputs ?? (material.vertexColors ? coloredInputs : standardInputs); },
+    set attributes(value) { customInputs = value; },
     phase: 'opaque',
     state: { cullMode: CULL[material.side] ?? 'back' },
   };
