@@ -8,6 +8,7 @@
 //   - Critically-damped spring & pose math utilities
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { webgpuPort } from '../webgpu/registry.js';
 
 const V3 = THREE.Vector3;
 const Quat = THREE.Quaternion;
@@ -242,6 +243,7 @@ export function applyDetailShader(material, kind = 0, wetUniform = SHARED_RAIN_W
     const base = prevCacheKey ? prevCacheKey() : '';
     return `${base}|vm-detail-${kind}`;
   };
+  webgpuPort('viewmodel-detail')?.(material, kind, wetUniform, Boolean(prevCompile && prevCompile !== THREE.Material.prototype.onBeforeCompile));
   return material;
 }
 
@@ -969,6 +971,7 @@ export function buildMuzzleFlash({ suppressed = false } = {}) {
         #include <colorspace_fragment>
       }`,
   });
+  webgpuPort('viewmodel-muzzle-flash')?.(mat, suppressed);
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = suppressed ? 'muzzle-flash-suppressed' : 'muzzle-flash';
@@ -1138,6 +1141,7 @@ export function buildOpticLens(
         #include <colorspace_fragment>
       }`,
   });
+  webgpuPort('viewmodel-optic-lens')?.(mat);
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = `optic-lens-${reticle}`;
@@ -1287,6 +1291,7 @@ export function buildMagnifiedScopeDisplay({
         #include <colorspace_fragment>
       }`,
   });
+  webgpuPort('viewmodel-scope-display')?.(mat);
 
   // Alias `material.map` <-> `uniforms.tScope.value` so both SurfaceWeapons's
   // `lens.material.map` contract and direct `uniforms.tScope` updates stay in sync.

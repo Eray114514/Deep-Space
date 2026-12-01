@@ -26,6 +26,7 @@ import {
   countObjectTriangles,
 } from './viewmodel-kit.js';
 import { buildProceduralWeapon } from './weapons-engine.js';
+import { webgpuPort } from '../webgpu/registry.js';
 
 const Vec3 = THREE.Vector3;
 const Quaternion = THREE.Quaternion;
@@ -80,6 +81,7 @@ function buildTacticalLaser(originVec, { color = 0x38ff7a, length = 2.6 } = {}) 
         #include <colorspace_fragment>
       }`,
   });
+  webgpuPort('viewmodel-tactical-laser')?.(beamMat);
 
   const b1 = new THREE.Mesh(beamGeo, beamMat);
   const b2 = new THREE.Mesh(crossGeo, beamMat);

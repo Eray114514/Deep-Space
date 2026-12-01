@@ -54,3 +54,19 @@ import { portFurnitureSurface, portFurnitureFoliage, portFurnitureCrystal } from
 registerWebGPUPort('furniture-surface', portFurnitureSurface);
 registerWebGPUPort('furniture-foliage', portFurnitureFoliage);
 registerWebGPUPort('furniture-crystal', portFurnitureCrystal);
+import {
+  portPac9Detail,
+  portPac9RedDot,
+  portViewmodelMuzzleFlash,
+  portViewmodelDetail,
+  portViewmodelOpticLens,
+  portViewmodelScopeDisplay,
+  portViewmodelTacticalLaser,
+} from './viewmodel-wgsl.js';
+registerWebGPUPort('viewmodel-pac9-detail', portPac9Detail);
+registerWebGPUPort('viewmodel-pac9-reddot', portPac9RedDot);
+registerWebGPUPort('viewmodel-muzzle-flash', portViewmodelMuzzleFlash);
+registerWebGPUPort('viewmodel-detail', portViewmodelDetail);
+registerWebGPUPort('viewmodel-optic-lens', portViewmodelOpticLens);
+registerWebGPUPort('viewmodel-scope-display', portViewmodelScopeDisplay);
+registerWebGPUPort('viewmodel-tactical-laser', portViewmodelTacticalLaser);

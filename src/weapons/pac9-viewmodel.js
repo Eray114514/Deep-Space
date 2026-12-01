@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildHand, SHARED_LENS_SUN, SHARED_LENS_SKY } from './viewmodel-kit.js';
+import { webgpuPort } from '../webgpu/registry.js';
 
 // Scene light the red-dot glass reflects: bound to the shared live-updated
 // planetary sun & sky vectors in viewmodel-kit.js (L-7).
@@ -414,6 +415,7 @@ function buildRedDotLens(i, e) {
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }` }), o = new THREE.Mesh(n, s);
+  webgpuPort('viewmodel-pac9-reddot')?.(s);
   return o.renderOrder = 5, o;
 }
 function buildMuzzleFlash() {
@@ -463,6 +465,7 @@ function buildMuzzleFlash() {
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }` }), p = new THREE.Mesh(h, f);
+  webgpuPort('viewmodel-muzzle-flash')?.(f, false);
   return p.renderOrder = 10, p.frustumCulled = false, p;
 }
 var RAIN_WETNESS = { value: 1 }, DETAIL_COMMON_GLSL = `
@@ -518,7 +521,7 @@ vObjP = position; vONrm = normal; vWNrm = normalize(mat3(modelMatrix) * normal);
 ` + DETAIL_COMMON_GLSL).replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
 ` + DETAIL_ROUGHNESS_GLSL).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
 ` + DETAIL_NORMAL_GLSL);
-  }, i.customProgramCacheKey = () => "pac9-detail-" + e, i;
+  }, i.customProgramCacheKey = () => "pac9-detail-" + e, webgpuPort('viewmodel-pac9-detail')?.(i, e), i;
 }
 var Vec3 = THREE.Vector3, Quaternion = THREE.Quaternion, MAG_SIZE = 30, RESERVE = 150, RPM = 720, DAMAGE = 26, RANGE = 300, POSE_HIP = { p: [0.118, -0.122, -0.275], r: [0.034, 0.085, -0.03] }, POSE_ADS = { p: [0, -PAC9.sightY, -0.135], r: [0, 0, 0] }, POSE_SPRINT = { p: [-0.035, 4e-3, 0.03], r: [-0.04, 0.62, 0.26] }, POSE_RELOAD = { p: [-0.03, 0.1, -0.02], r: [0.46, 0.22, -0.8] }, RELOAD_TIME = 2.1, RELOAD_EMPTY_TIME = 2.72, smootherstep = (i) => (i = saturate(i), i * i * i * (i * (6 * i - 15) + 10)), spring = (i, e) => ({ x: 0, v: 0, k: i, c: e });
 function stepSpring(i, e, t) {
