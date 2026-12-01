@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import { SHIP_INTERIOR_LAYER, SKY_BACKDROP_LAYER } from './render-layers.js';
+import { webgpuPort } from './webgpu/registry.js';
 
 import { buildEnvironment } from './halcyon/materials.js';
 import { assembleShip } from './halcyon/ship/model.js';
@@ -120,6 +121,7 @@ export class SkyDome {
       depthTest: false,
       fog: false,
     });
+    webgpuPort('sky-dome')?.(this.mat);
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(4e5, 48, 32), this.mat);
     this.mesh.renderOrder = -7;
     this.mesh.layers.set(SKY_BACKDROP_LAYER);
