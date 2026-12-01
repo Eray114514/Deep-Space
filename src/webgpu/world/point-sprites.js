@@ -33,7 +33,7 @@ export function maxPointSize() {
 // Indexed GL_POINTS can revisit and reorder vertices. Reorder the hardware
 // vertex format bytes into instance order, preserving normalized/half inputs.
 export function pointField(field, index) {
-  if (!index || !field.source) return { ...field, stepMode: 'instance' };
+  if (!index || !field.arrayStride) return { ...field, stepMode: 'instance' };
   const { source, arrayStride, offset, format } = field;
   const [, bits, lanes] = format.match(/(8|16|32)(?:x([234]))?$/);
   const bytes = Number(bits) / 8 * Number(lanes || 1);
