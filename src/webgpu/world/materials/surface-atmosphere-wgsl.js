@@ -360,6 +360,9 @@ export const SURFACE_LIGHTING_WGSL = /* wgsl */`
   }
   for (var i = 0u; i < lights.numDirectionalLights; i++) {
     let directionalLight = lights.directionalLights[i];
+    // The orbital shadow sun stays in the light list with exactly zero
+    // radiance. Its atmospheric transmission and PCF cannot contribute.
+    if (all(directionalLight.color == vec3f(0.0))) { continue; }
     directLight = getDirectionalLightInfo(directionalLight);
     if (directLight.visible) {
       let localLightDirection = normalize(U.uSurfaceViewToLocal * directLight.direction);
@@ -369,11 +372,10 @@ export const SURFACE_LIGHTING_WGSL = /* wgsl */`
         directLight.color *= surfaceStellarTransmission(localLightDirection);
       }
     }
-    if (i < lights.numDirectionalShadows) {
+    if (i < lights.numDirectionalShadows && directLight.visible && object.receiveShadow > 0.5) {
       let directionalLightShadow = lights.directionalLightShadows[0];
-      directLight.color *= select(1.0, getShadow(directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity,
-        directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, in.vDirectionalShadowCoord0, fragCoordGL(in.position)),
-        directLight.visible && object.receiveShadow > 0.5);
+      directLight.color *= getShadow(directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity,
+        directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, in.vDirectionalShadowCoord0, fragCoordGL(in.position));
     }
     RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   }

@@ -217,13 +217,13 @@ struct VOut {
     let vertexFieldFade = 1.0;
     let viewDist = length(vViewPosition);
     let coastFar = smoothstep(260000.0, 900000.0, viewDist) * U.uHasSea;
-    if (coastFar > 0.001) {
+    let shoreBand = 1.0 - smoothstep(0.0, U.uTSpan * 0.03, abs(hgt - U.uT0));
+    if (coastFar > 0.001 && shoreBand > 0.0) {
       let cq = vLocalPos / U.uPlanetR;
       let cn = (terrainField(cq * 97.0 + 1.3) - 0.5)
         + (terrainField(cq.yzx * 223.0 + 4.1) - 0.5) * 0.62
         + (terrainField(cq.zxy * 541.0 + 8.7) - 0.5) * 0.36;
-      let band = 1.0 - smoothstep(0.0, U.uTSpan * 0.03, abs(hgt - U.uT0));
-      hgt += cn * U.uTSpan * 0.011 * coastFar * band;
+      hgt += cn * U.uTSpan * 0.011 * coastFar * shoreBand;
     }
     let pixelMetres = max(length(dpdx(vLocalPos)), length(dpdy(vLocalPos)));
     var base: vec3f;
@@ -268,8 +268,11 @@ struct VOut {
       let sinLat = abs(nd.y);
       let dryBelt = exp(-pow((sinLat - 0.42) / 0.13, 2.0));
       moisture += 0.1 * exp(-pow(sinLat / 0.16, 2.0)) - 0.2 * dryBelt;
-      let standField = terrainField(vLocalPos.zxy * 0.00052) * 0.6
-        + terrainField(vLocalPos * 0.0031 + 3.7) * 0.4;
+      var standField = 0.0;
+      if (U.uEarthLike != 0.0) {
+        standField = terrainField(vLocalPos.zxy * 0.00052) * 0.6
+          + terrainField(vLocalPos * 0.0031 + 3.7) * 0.4;
+      }
       let chill = smoothstep(0.55, 0.92, abs(nd.y) + t * 0.5);
       var forestW = clamp(vExtra.x / 0.85, 0.0, 1.0);
       if (U.uEarthLike > 0.5) {
@@ -334,18 +337,28 @@ struct VOut {
     if (!(U.uHasSea > 0.5 && hgt < U.uT0)) {
       // ---- ground mottle from 30 m to 3 km
       let mA = terrainField(vLocalPos.zxy * 0.00041 + 5.3);
-      let mB = terrainField(vLocalPos * 0.0019 + mA * 2.0);
-      let mC = terrainField(vLocalPos.yzx * 0.0083 + mB * 1.5);
-      let mD = terrainField(vLocalPos * 0.034 + 1.7);
+      let meadow = gMeadow * (1.0 - smoothstep(0.22, 0.82, vExtra.w))
+        * (1.0 - smoothstep(18.0, 110.0, pixelMetres));
+      let exposed = U.uEarthLike * smoothstep(0.095, 0.34, slope);
       let fadeB = 1.0 - smoothstep(60000.0, 160000.0, viewDist);
       let fadeC = 1.0 - smoothstep(14000.0, 40000.0, viewDist);
       let fadeD = 1.0 - smoothstep(3000.0, 9000.0, viewDist);
+      // Finer bands vanish at orbital distances. Keep their evaluations
+      // wherever the resolved grass or exposed rock still samples them.
+      var mB = 0.5;
+      var mC = 0.5;
+      var mD = 0.5;
+      if (fadeB > 0.0 || meadow > 0.001 || exposed > 0.001) {
+        mB = terrainField(vLocalPos * 0.0019 + mA * 2.0);
+        if (fadeC > 0.0 || meadow > 0.001 || exposed > 0.001) {
+          mC = terrainField(vLocalPos.yzx * 0.0083 + mB * 1.5);
+        }
+      }
+      if (fadeD > 0.0 || meadow > 0.001) { mD = terrainField(vLocalPos * 0.034 + 1.7); }
       let mottle = (mA - 0.5) * 0.9 + (mB - 0.5) * 0.7 * fadeB
         + (mC - 0.5) * 0.5 * fadeC + (mD - 0.5) * 0.35 * fadeD;
       let lean = mix(vec3f(1.04, 1.0, 0.90), vec3f(0.86, 1.0, 0.92), clamp(mottle + 0.5, 0.0, 1.0));
       base *= mix(vec3f(1.0), lean, 0.42) * (1.0 + mottle * 0.30);
-      let meadow = gMeadow * (1.0 - smoothstep(0.22, 0.82, vExtra.w))
-        * (1.0 - smoothstep(18.0, 110.0, pixelMetres));
       if (meadow > 0.001) {
         let groundN = normalize(vLocalNrm);
         let slopeAng = sqrt(max(0.0, slope * (2.0 - slope)));
@@ -389,7 +402,6 @@ struct VOut {
         sward = mix(sward, slopeSoil, slopeBreak * 0.68);
         base = mix(base, sward, meadow);
       }
-      let exposed = U.uEarthLike * smoothstep(0.095, 0.34, slope);
       if (exposed > 0.001) {
         let bedding = hgt + 95.0 * mA + 37.0 * mB;
         let seam = terrainField(vec3f(bedding * 0.021, mA * 1.4, 11.7));
