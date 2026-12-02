@@ -6,15 +6,16 @@
 // NMS.holdTransit (the ship does not move), so every phase can be judged on
 // its own. `live-*` runs the real transit and samples frames over time to
 // check hand-overs and the arrival. Output: screenshots/transit/<mode>/.
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { startServer } from './server.js';
 import { launchHardwareBrowser } from './browser.js';
+import { launchTestBrowser, openTestGame, testRenderer } from './test-renderer.js';
 
 const args = process.argv.slice(2);
 const cockpit = args.includes('--cockpit');
 const modes = args.filter((a) => !a.startsWith('--')).length ? args.filter((a) => !a.startsWith('--')) : ['pulse', 'warp'];
 const { server, port } = await startServer(0);
-const browser = await launchHardwareBrowser();
+const browser = testRenderer ? await launchTestBrowser() : await launchHardwareBrowser();
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 page.on('pageerror', (e) => console.error('PAGEERROR:', String(e).split('\n')[0]));
 page.on('console', (m) => { if (m.type() === 'error') console.error('CONSOLE:', m.text().slice(0, 300)); });
@@ -26,17 +27,22 @@ const frames = (n = 2) => page.evaluate((count) => new Promise((resolve) => {
 }), n);
 
 try {
-  await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&farflora=0`);
-  await page.waitForFunction('window.NMS?.booted', null, { timeout: 180000 });
+  await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&farflora=0&time=0&freeze=1`);
   const hideUi = () => page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
   let uiStyle = await hideUi();
   await page.waitForTimeout(2500);
   if (cockpit) { await page.evaluate(() => NMS.shipViewDebug.setViewMode('cockpit')); await page.waitForTimeout(2000); }
 
   for (const mode of modes) {
-    const out = `screenshots/transit/${mode}${cockpit ? "-cockpit" : ""}`;
+    const out = `${process.env.SHOT_OUT || 'screenshots/transit'}/${mode}${cockpit ? "-cockpit" : ""}`;
     await mkdir(out, { recursive: true });
     if (mode === 'pulse' || mode === 'warp') {
+      // holdTransit pins the cinematic channels. The conduit also carries
+      // integrated travel and a wall-clock bend. Save both with the reference
+      // shots so a renderer comparison samples the same part of the tunnel.
+      const replay = process.env.SHOT_REFERENCE
+        ? JSON.parse(await readFile(`${process.env.SHOT_REFERENCE}/${mode}/conduit.json`, 'utf8')) : null;
+      const sampled = {};
       const info = await page.evaluate((kind) => NMS.holdTransit(kind, 0), mode);
       const plan = info.plan;
       const instants = mode === 'pulse'
@@ -45,10 +51,26 @@ try {
       for (const t of instants) {
         await page.evaluate(([kind, time]) => NMS.holdTransit(kind, time), [mode, t]);
         await frames(24);
+        sampled[t] = await page.evaluate(snapshot => {
+          const conduit = NMS._internals.warpConduit;
+          const travel = snapshot?.travel ?? conduit.travel;
+          const bend = conduit.shared.uBend.value.clone();
+          if (snapshot) bend.fromArray(snapshot.bend);
+          const update = conduit.update;
+          conduit.update = function (dt, frame, params) {
+            this.travel = travel;
+            return update.call(this, 0, frame, { ...params, bend });
+          };
+          window.releaseConduitShot = () => { conduit.update = update; };
+          return { travel, bend: bend.toArray() };
+        }, replay?.[t]);
+        await frames(2);
         const name = `${out}/${mode}-${t.toFixed(2).padStart(6, '0')}.png`;
         await page.screenshot({ path: name });
+        await page.evaluate(() => window.releaseConduitShot());
         console.log('✓', name);
       }
+      await writeFile(`${out}/conduit.json`, JSON.stringify(sampled));
       await page.evaluate(() => NMS.releaseTransit());
       await frames(10);
     } else if (mode === 'live-pulse') {

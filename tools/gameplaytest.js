@@ -1,13 +1,13 @@
 // Focused regression for boarding, procedural audio unlock and RMB boost.
+import { launchTestBrowser, openTestGame, testRenderer } from './test-renderer.js';
 import { startDevServer, startServer } from './server.js';
-import { launchBrowser } from './browser.js';
 import { SURFACE_WEAPONS } from '../src/surface-weapons.js';
 
 const SURFACE_WEAPON_COUNT = SURFACE_WEAPONS.length;
 
 const { server, port } = await startServer(0);
 let devServer = null;
-const browser = await launchBrowser();
+const browser = await launchTestBrowser();
 const page = await browser.newPage({ viewport: { width: 1100, height: 700 } });
 const errors = [];
 page.on('pageerror', (error) => errors.push(String(error)));
@@ -18,11 +18,10 @@ const check = (ok, label) => {
 };
 
 try {
-  // SwiftShader is identified by the runtime auto-tier. Keep quality on auto,
-  // while pinning the compatibility backend so this gameplay test does not
-  // spend its timeout compiling the separate WebGPU visual path.
-  await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&post=0&farflora=0&buildms=25`);
-  await page.waitForFunction('window.NMS?.booted', null, { timeout: 90000 });
+  // SwiftShader selects the performance tier automatically. Exercise the
+  // same rendering contract on hardware when running the backend matrix.
+  const tier = testRenderer ? '&quality=performance' : '';
+  await openTestGame(page, `http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&post=0&farflora=0&buildms=25${tier}`);
 
   // A trusted keyboard gesture both unlocks WebAudio and invokes boarding.
   await page.evaluate('NMS.land(0)');
@@ -78,7 +77,8 @@ try {
     const THREE = NMS._THREE;
     const { ship, walkCtl, nav } = NMS._internals;
     const planet = walkCtl.planet;
-    const footLocal = new THREE.Vector3(0, 0, 10.6)
+    const tip = NMS._internals.shipView.rampTipAt(1);
+    const footLocal = new THREE.Vector3(0, 0, tip.z + 0.6)
       .applyQuaternion(ship.parkedLocalQuat).add(ship.parkedLocal);
     const dir = footLocal.clone().normalize();
     const groundR = planet.surfaceRadius(dir);
@@ -279,8 +279,7 @@ try {
 
   // Exercise the real desktop Pointer Lock path. The regression was a half-
   // locked state: cursor hidden, but the flight controller still disabled.
-  await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nohero=1&quality=performance&post=0&vclouds=0&farflora=0&buildms=25`);
-  await page.waitForFunction('window.NMS?.booted', null, { timeout: 90000 });
+  await openTestGame(page, `http://127.0.0.1:${port}/?renderer=webgl&nohero=1&quality=performance&post=0&vclouds=0&farflora=0&buildms=25`);
   await page.locator('#app canvas').click({ position: { x: 550, y: 350 } });
   await page.waitForFunction(() => document.pointerLockElement === document.querySelector('#app canvas'));
   await page.keyboard.press('Escape');
@@ -343,8 +342,7 @@ try {
   // Local `npm run dev` sessions (`startDevServer`) enable infinite pulse
   // energy on localhost/127.0.0.1 while keeping `?infinitePulse=0` as opt-out.
   devServer = await startDevServer(18000, 30);
-  await page.goto(`http://127.0.0.1:${devServer.port}/?renderer=webgl&nolock=1&nohero=1&post=0&farflora=0&buildms=25`);
-  await page.waitForFunction('window.NMS?.booted', null, { timeout: 90000 });
+  await openTestGame(page, `http://127.0.0.1:${devServer.port}/?renderer=webgl&nolock=1&nohero=1&post=0&farflora=0&buildms=25`);
   await page.evaluate(() => {
     const { universe, nav } = NMS._internals;
     const p = universe.system.planets[0];
@@ -357,12 +355,18 @@ try {
   });
   await page.waitForFunction(() => document.getElementById('pulse-fuel')?.textContent === '∞',
     null, { timeout: 10000 });
-  const devInit = await page.evaluate(() => ({
-    alt: NMS.alt(),
-    fuel: NMS.pulseFuel(),
-    infinite: NMS.stats().pulseInfinite,
-    hudText: document.getElementById('pulse-fuel')?.textContent,
-  }));
+  // setPosition moves the ship immediately. The nearest-body HUD altitude
+  // is refreshed on the next admitted frame and can still describe spawn.
+  const pulseTelemetry = () => {
+    const { nav, universe } = NMS._internals;
+    return {
+      radius: nav.pos.distanceTo(universe.system.planets[0].posUniv),
+      fuel: NMS.pulseFuel(),
+      infinite: NMS.stats().pulseInfinite,
+      hudText: document.getElementById('pulse-fuel')?.textContent,
+    };
+  };
+  const devInit = await page.evaluate(pulseTelemetry);
   check(devInit.infinite === true && devInit.fuel === 140 && devInit.hudText === '∞',
     `startDevServer enables infinite pulse on localhost (fuel=${devInit.fuel}, hud=${devInit.hudText})`);
   await page.keyboard.press('Space');
@@ -374,15 +378,11 @@ try {
   await page.keyboard.up('Space');
   await page.waitForFunction('NMS.stats().pulseVisual > 0.25', null, { timeout: 15000 });
   await page.waitForFunction(() => !window.NMS.stats().pulse, null, { timeout: 15000 });
-  const devAfter = await page.evaluate(() => ({
-    alt: NMS.alt(),
-    fuel: NMS.pulseFuel(),
-    hudText: document.getElementById('pulse-fuel')?.textContent,
-  }));
-  check(devAfter.fuel === 140 && devAfter.hudText === '∞' && devAfter.alt > devInit.alt + 2000,
-    `infinite pulse taps and charged holds spend zero fuel (${Math.round(devAfter.alt - devInit.alt)} m, fuel=${devAfter.fuel})`);
-  await page.goto(`http://127.0.0.1:${devServer.port}/?renderer=webgl&nolock=1&nohero=1&post=0&farflora=0&buildms=25&infinitePulse=0`);
-  await page.waitForFunction('window.NMS?.booted', null, { timeout: 90000 });
+  const devAfter = await page.evaluate(pulseTelemetry);
+  const climb = devAfter.radius - devInit.radius;
+  check(devAfter.fuel === 140 && devAfter.hudText === '∞' && climb > 2000,
+    `infinite pulse taps and charged holds spend zero fuel (${Math.round(climb)} m, fuel=${devAfter.fuel})`);
+  await openTestGame(page, `http://127.0.0.1:${devServer.port}/?renderer=webgl&nolock=1&nohero=1&post=0&farflora=0&buildms=25&infinitePulse=0`);
   await page.waitForFunction(() => document.getElementById('pulse-fuel')?.textContent === '140/140',
     null, { timeout: 10000 });
   check(await page.evaluate(() => NMS.stats().pulseInfinite === false && document.getElementById('pulse-fuel')?.textContent === '140/140'),

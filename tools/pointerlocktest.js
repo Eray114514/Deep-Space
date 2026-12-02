@@ -1,13 +1,12 @@
+import { launchTestBrowser, openTestGame } from './test-renderer.js';
 import { startServer } from './server.js';
-import { launchBrowser } from './browser.js';
 
 const { server, port } = await startServer(0);
-const browser = await launchBrowser({ headless: true });
+const browser = await launchTestBrowser({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1100, height: 700 } });
 
 try {
-  await page.goto(`http://127.0.0.1:${port}/?nohero=1&quality=low&post=0&vclouds=0&farflora=0`);
-  await page.waitForFunction('window.NMS?.booted', null, { timeout: 90000 });
+  await openTestGame(page, `http://127.0.0.1:${port}/?nohero=1&quality=low&post=0&vclouds=0&farflora=0`);
   await page.locator('#app canvas').click({ position: { x: 550, y: 350 } });
   await page.waitForFunction(() => document.pointerLockElement === document.querySelector('#app canvas'));
   await page.keyboard.press('Escape');

@@ -6,8 +6,9 @@
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
 import { launchBrowser, launchHardwareBrowser, resolveSystemChromePath } from './browser.js';
+import { launchTestBrowser, openTestGame, testRenderer } from './test-renderer.js';
 
-const OUT = 'screenshots/ship';
+const OUT = process.env.SHOT_OUT || 'screenshots/ship';
 await mkdir(OUT, { recursive: true });
 const VIEWS = {
   // name: [yaw°, pitch°, roll°, distance, right, up]   (ship pose relative to the camera)
@@ -35,12 +36,12 @@ const DETAIL_VIEWS = {
 };
 
 const { server, port } = await startServer(0);
-const browser = process.env.SHIP_GPU ? await launchHardwareBrowser({ executablePath: resolveSystemChromePath() }) : await launchBrowser();
+const browser = testRenderer ? await launchTestBrowser()
+  : process.env.SHIP_GPU ? await launchHardwareBrowser({ executablePath: resolveSystemChromePath() }) : await launchBrowser();
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 page.on('pageerror', (e) => console.error('PAGEERROR:', String(e).split('\n')[0]));
 page.on('console', (m) => { if (m.type() === 'error') console.error('CONSOLE:', m.text().slice(0, 300)); });
-await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&farflora=0&buildms=25`);
-await page.waitForFunction('window.NMS?.booted', null, { timeout: 120000 });
+await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&farflora=0&buildms=25&time=0&freeze=1`);
 await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
 await page.evaluate(() => {
   // Day-side grazing orbit puts the actual sun above the flight path and the limb below.

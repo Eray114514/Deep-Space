@@ -5,6 +5,7 @@
 //
 //   node tools/surface-shots.js [--out test-results/surface-shots/<name>]
 //     [--planet 0] [--only orbit,walk] [--hud] [--clouds] [--query "a=1&b=2"]
+//     [--renderer webgl|webgpu]  (fails if the page boots another backend)
 //
 // Reuse a captured forest location with --site forest --site-report path/to/report.json.
 // The clear-sky weather fixture is the default: this tool judges the ground.
@@ -56,15 +57,22 @@ if (!executablePath) throw new Error('No system Chrome/Edge found; set PLAYWRIGH
 const browser = await chromium.launch({
   executablePath,
   headless: true,
-  args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-webgl'],
+  args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-webgl', '--enable-webgpu'],
 });
 const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT } });
 const errors = [];
 page.on('pageerror', (error) => { errors.push(String(error)); console.error('PAGEERROR:', String(error).split('\n')[0]); });
 
-const query = ['nohero=1', flag('clouds') ? '' : 'weather=clear', option('query', '')].filter(Boolean).join('&');
+const backend = option('renderer', '');
+if (backend && !['webgl', 'webgpu'].includes(backend)) throw new Error('Invalid renderer: ' + backend);
+const query = ['nohero=1', backend ? `renderer=${backend}&time=0&freeze=1` : '',
+  flag('clouds') ? '' : 'weather=clear', option('query', '')].filter(Boolean).join('&');
 await page.goto(`http://127.0.0.1:${port}/?${query}`);
 await page.waitForFunction('window.NMS && window.NMS.booted', null, { timeout: 180000 });
+const booted = await page.evaluate(() => NMS.stats().rendererBackend);
+if (backend && booted !== (backend === 'webgl' ? 'webgl2' : backend)) throw new Error(`Requested ${backend}, booted ${booted}`);
+if (backend) await page.evaluate(() => { NMS.setAdaptiveQualityLocked(true); NMS.resetAdaptiveQuality(); });
+console.log('renderer', booted);
 if (!flag('hud')) {
   await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
 }

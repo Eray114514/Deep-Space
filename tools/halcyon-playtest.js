@@ -1,15 +1,16 @@
 // Targeted visual QA for the HALCYON first-person layer: cockpit view,
 // interior walk, ramp. Boots the game, drives the new NMS.shipView API and
 // captures screenshots.
+import { launchTestBrowser, openTestGame, testRenderer } from './test-renderer.js';
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
-import { launchBrowser, launchHardwareBrowser } from './browser.js';
+import { launchHardwareBrowser } from './browser.js';
 
 const gpu = process.argv.includes('--gpu') || !!process.env.SHIP_GPU;
 const OUT = 'screenshots/halcyon';
 await mkdir(OUT, { recursive: true });
 const { server, port } = await startServer(0);
-const browser = gpu ? await launchHardwareBrowser() : await launchBrowser();
+const browser = gpu && !testRenderer ? await launchHardwareBrowser() : await launchTestBrowser();
 const page = await browser.newPage({ viewport: { width: 1100, height: 640 } });
 const errors = [];
 let failures = 0;
@@ -20,8 +21,7 @@ const check = (ok, label) => {
 page.on('pageerror', (e) => { errors.push(String(e)); console.error('PAGEERROR:', String(e).split('\n')[0]); });
 page.on('console', (m) => { if (m.type() === 'error') console.error('CONSOLE:', m.text().slice(0, 300)); });
 
-await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&post=0&farflora=0&buildms=25`);
-await page.waitForFunction('window.NMS?.booted', null, { timeout: 90000 });
+await openTestGame(page, `http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&post=0&farflora=0&buildms=25`);
 console.log('booted');
 
 async function settle(ms = 1200) { await page.waitForTimeout(ms); }

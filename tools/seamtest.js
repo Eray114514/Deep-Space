@@ -12,10 +12,10 @@
 //
 // Usage: npm run seamtest   (env: SEED=..., OUT=screenshots/seam)
 
+import { launchTestBrowser, openTestGame } from './test-renderer.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { PNG } from 'pngjs';
 import { startServer } from './server.js';
-import { launchBrowser } from './browser.js';
 
 const SEED = process.env.SEED || 'EUCLID';
 const OUT = process.env.OUT || 'screenshots/seam';
@@ -24,7 +24,7 @@ const PX_LIMIT = 4.5;          // biggest allowed hard-swap apparent size
 
 await mkdir(OUT, { recursive: true });
 const { server, port } = await startServer(0);
-const browser = await launchBrowser();
+const browser = await launchTestBrowser();
 const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
 const errors = [];
 page.on('pageerror', (e) => { errors.push(String(e)); console.error('PAGEERROR:', String(e).split('\n')[0]); });
@@ -32,9 +32,8 @@ page.on('pageerror', (e) => { errors.push(String(e)); console.error('PAGEERROR:'
 // This gate owns terrain/water geomorph stability. Disable far-flora so its
 // independent scatter queue cannot hold NMS.idle() open for four minutes at
 // every low-altitude sample even after every tested surface pixel is static.
-await page.goto(`http://127.0.0.1:${port}/?worldlab=1&seed=${encodeURIComponent(SEED)}`
+await openTestGame(page, `http://127.0.0.1:${port}/?worldlab=1&seed=${encodeURIComponent(SEED)}`
   + '&nolock=1&freeze=1&buildms=120&farflora=0&nohero=1');
-await page.waitForFunction('window.NMS && window.NMS.booted', null, { timeout: 90000 });
 // the frame must contain nothing but the world: no HUD, no labels, no ship
 await page.addStyleTag({ content: 'body *:not(canvas){visibility:hidden!important} canvas{visibility:visible!important}' });
 await page.evaluate('NMS.shipVisible(false)');

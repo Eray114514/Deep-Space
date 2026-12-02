@@ -1,15 +1,16 @@
 // HALCYON's moving assemblies and the first-person route, exercised in the renderer.
+import { launchTestBrowser, openTestGame, testRenderer } from './test-renderer.js';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
-import { launchBrowser, launchHardwareBrowser, resolveSystemChromePath } from './browser.js';
+import { launchHardwareBrowser, resolveSystemChromePath } from './browser.js';
 
 const out = 'test-results/halcyon-flight';
 await mkdir(out, { recursive: true });
 const { server, port } = await startServer(0);
 const browser = process.env.SHIP_GPU
-  ? await launchHardwareBrowser({ executablePath: resolveSystemChromePath() })
-  : await launchBrowser();
+  && !testRenderer ? await launchHardwareBrowser({ executablePath: resolveSystemChromePath() })
+  : await launchTestBrowser();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const errors = [];
 page.on('pageerror', e => { errors.push(String(e)); console.error(e); });
@@ -54,8 +55,7 @@ const stance = (x,z,yaw,pitch) => page.evaluate(([x,z,yaw,pitch]) => {
   v.walkPitch=pitch;
 }, [x,z,yaw,pitch]);
 try {
-  await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nohero=1&nolock=1&farflora=0&buildms=25`);
-  await wait(() => window.NMS?.booted);
+  await openTestGame(page, `http://127.0.0.1:${port}/?renderer=webgl&nohero=1&nolock=1&farflora=0&buildms=25`);
   await shot('01-chase');
   await page.keyboard.press('KeyV');
   await wait(() => NMS.shipViewState().viewMode==='cockpit' && NMS.shipViewState().viewBlend>=.999);

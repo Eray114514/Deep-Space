@@ -2,17 +2,17 @@
 // trusted touch events) and exercises every gesture: drag-look, pinch-fly,
 // tap-to-travel, virtual joystick walking, jump and take-off buttons.
 
+import { launchTestBrowser, openTestGame } from './test-renderer.js';
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
 import { devices } from 'playwright';
-import { launchBrowser } from './browser.js';
 
 const OUT = 'screenshots/phone';
 await mkdir(OUT, { recursive: true });
 const { server, port } = await startServer(0);
 
 const phone = devices['Pixel 7'];
-const browser = await launchBrowser();
+const browser = await launchTestBrowser();
 // deviceScaleFactor 1: SwiftShader can't push a real phone's pixel count;
 // CSS layout (what we test) is identical
 const ctx = await browser.newContext({ ...phone, deviceScaleFactor: 1 });
@@ -89,8 +89,7 @@ async function waitForIdle(label, timeout) {
 // post=0 & vclouds=0: this suite verifies gestures; visuals are the desktop
 // suite's job, and SwiftShader can't afford bloom or the volumetric raymarch
 // on a phone viewport (heavy frames coarsen the synthesized joystick drags)
-await page.goto(`http://127.0.0.1:${port}/?worldlab=1&seed=EUCLID&nohero=1&freeze=1&time=0&buildms=360&post=0&vclouds=0&farflora=0`);
-await page.waitForFunction('window.NMS && window.NMS.booted', null, { timeout: 90000 });
+await openTestGame(page, `http://127.0.0.1:${port}/?worldlab=1&seed=EUCLID&nohero=1&freeze=1&time=0&buildms=360&post=0&vclouds=0&farflora=0`);
 // Ocean optics have dedicated normal-HUD GPU gates. Skipping their fragment
 // program here keeps this gesture-only portability test responsive on
 // SwiftShader while the water/terrain LOD queues themselves still run.

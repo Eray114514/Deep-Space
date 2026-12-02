@@ -9,12 +9,12 @@
 // Those remain the full verification layer; test:smoke is the daily
 // post-change check that runs in well under a minute once booted.
 
+import { launchTestBrowser, openTestGame } from './test-renderer.js';
 import { PNG } from 'pngjs';
 import { startServer } from './server.js';
-import { launchBrowser } from './browser.js';
 
 const { server, port } = await startServer(0);
-const browser = await launchBrowser();
+const browser = await launchTestBrowser();
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const errors = [];
 const shaderErrors = [];
@@ -33,8 +33,7 @@ const check = (ok, label) => {
 
 try {
   const bootStart = Date.now();
-  await page.goto(`http://127.0.0.1:${port}/?nohero=1&quality=low&post=0&farflora=0&buildms=25`);
-  await page.waitForFunction('window.NMS && window.NMS.booted', null, { timeout: 90000 });
+  await openTestGame(page, `http://127.0.0.1:${port}/?nohero=1&quality=low&post=0&farflora=0&buildms=25`);
   console.log(`boot in ${((Date.now() - bootStart) / 1000).toFixed(1)}s`);
 
   // 1. No runtime or shader errors during boot — catches the bulk of large
