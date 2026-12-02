@@ -10,6 +10,7 @@
 //   (`rayDir` is already computed and unchanged across the branch).
 // - `CustomBlending` with `blendSrc = OneFactor`, `blendDst = OneMinusSrcAlphaFactor`
 //   maps to `premultiplied` (`one`, `one-minus-src-alpha` for both colour and alpha).
+import { webglWindowFragmentWGSL } from '../webgl-window-depth.js';
 import { blackHoleRelativisticWGSL } from '../../post/black-hole/black-hole-wgsl.js';
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
@@ -47,7 +48,7 @@ struct VOut {
 
 ${blackHoleRelativisticWGSL}
 
-@fragment fn fs(in: VOut) -> @location(0) vec4f {
+fn fragmentColor(in: VOut) -> vec4f {
   let p0 = frame.cameraPosition - U.uCenterWorld;
   let rayDir = normalize(in.vWorldPos - frame.cameraPosition);
   let pxRad = length(fwidth(rayDir));
@@ -76,6 +77,7 @@ ${blackHoleRelativisticWGSL}
 
   return vec4f(rgb, clamp(alpha, 0.0, 1.0));
 }
+${webglWindowFragmentWGSL()}
 `;
 
 /** Black-hole volume sphere: BackSide, premultiplied alpha, depth-tested, no depth write. */

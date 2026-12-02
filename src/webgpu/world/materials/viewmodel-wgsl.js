@@ -43,6 +43,7 @@
 //   camo/wear shaders), `portViewmodelDetail` leaves `wgslWorld` untouched so
 //   those unported shaders are not silently replaced; the detail WGSL snippets
 //   are exported for composition once those shaders are ported.
+import { webglWindowFragmentWGSL } from '../webgl-window-depth.js';
 import { worldMaterialPort } from '../../registry.js';
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
@@ -425,7 +426,7 @@ struct VOut {
   return out;
 }
 
-@fragment fn fs(in: VOut) -> @location(0) vec4f {
+fn fragmentColor(in: VOut) -> vec4f {
   let d = normalize(in.vView);
   let fw = normalize(in.vFwd);
   let k = max(dot(d, fw), 1e-3);
@@ -466,6 +467,7 @@ struct VOut {
   let alpha = clamp(0.20 + 0.32 * fres + 0.05 * band + 0.6 * edge, 0.0, 0.94);
   return vec4f(col, alpha);
 }
+${webglWindowFragmentWGSL()}
 `;
 
 export function portPac9RedDot(material) {
@@ -492,7 +494,7 @@ const MUZZLE_FLASH_LAYOUT = [
   ['uJet', 'f32'],
 ];
 
-function buildMuzzleFlashWGSL(suppressed) {
+function buildMuzzleFlashWGSL(suppressed, windowDepth = false) {
   const tintVec = suppressed ? 'vec3f(0.76, 0.64, 0.52)' : 'vec3f(1.0, 0.50, 0.16)';
   return /* wgsl */`
 ${struct('MuzzleFlashUniforms', MUZZLE_FLASH_LAYOUT)}
@@ -520,7 +522,7 @@ fn h1(n: f32) -> f32 {
   return fract(sin(fma(U.uSeed, 311.7, n * 127.1)) * 43758.5453);
 }
 
-@fragment fn fs(in: VOut) -> @location(0) vec4f {
+fn fragmentColor(in: VOut) -> vec4f {
   let p = in.vUv * 2.0 - vec2f(1.0);
   let r = length(p);
   let a = atan2(p.y, p.x);
@@ -552,15 +554,25 @@ fn h1(n: f32) -> f32 {
   let col = mix(tintc, vec3f(1.0, 0.90, 0.70), clamp(I * I * 0.7, 0.0, 1.0)) * I * U.uInt;
   return vec4f(col, 1.0);
 }
+${windowDepth ? webglWindowFragmentWGSL() : '@fragment fn fs(in: VOut) -> @location(0) vec4f { return fragmentColor(in); }'}
 `;
 }
 
 export const muzzleFlashWGSL = buildMuzzleFlashWGSL(false);
 export const muzzleFlashSuppressedWGSL = buildMuzzleFlashWGSL(true);
 
+// The PAC-9 and viewmodel-kit share the colour calculation. Only the kit
+// includes three's logarithmic depth chunks.
+const pac9MuzzleFlashWGSL = buildMuzzleFlashWGSL(false, true);
+const pac9MuzzleFlashSuppressedWGSL = buildMuzzleFlashWGSL(true, true);
+
 export function portViewmodelMuzzleFlash(material, suppressed = false) {
+  const usesLogDepth = material.fragmentShader.includes('<logdepthbuf_fragment>');
+  const code = usesLogDepth
+    ? (suppressed ? muzzleFlashSuppressedWGSL : muzzleFlashWGSL)
+    : (suppressed ? pac9MuzzleFlashSuppressedWGSL : pac9MuzzleFlashWGSL);
   material.userData.wgslWorld = {
-    code: suppressed ? muzzleFlashSuppressedWGSL : muzzleFlashWGSL,
+    code,
     layout: MUZZLE_FLASH_LAYOUT,
     uniforms: material.uniforms,
     attributes: [['position', 'vec3f'], ['uv', 'vec2f'], ['aType', 'f32']],
