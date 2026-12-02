@@ -56,7 +56,7 @@ export class BlackHolePassWebGPU {
     }
     let chosen = null;
     let bestDistSq = Infinity;
-    this.camera.updateMatrixWorld(true);
+    this.camera.updateWorldMatrix(false, false, true);
     _camWorld.setFromMatrixPosition(this.camera.matrixWorld);
     for (const bh of set) {
       if (!bh.isVisibleInScene(scene)) continue;
@@ -93,7 +93,7 @@ export class BlackHolePassWebGPU {
     bh.group.updateMatrixWorld(true);
     _bhWorld.setFromMatrixPosition(bh.group.matrixWorld);
 
-    this.camera.updateMatrixWorld(true);
+    this.camera.updateWorldMatrix(false, false, true);
     _viewMat4.copy(this.camera.matrixWorldInverse);
     _worldToViewMat3.setFromMatrix4(_viewMat4);
 

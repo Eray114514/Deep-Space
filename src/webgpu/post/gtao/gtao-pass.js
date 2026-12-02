@@ -178,7 +178,7 @@ export class GTAOPassWebGPU {
     }
 
     if (this.camera) {
-      this.camera.updateMatrixWorld(true);
+      this.camera.updateWorldMatrix(false, false, true);
       this.aoUniforms.uInvProjection.value.copy(this.camera.projectionMatrixInverse);
       this.aoUniforms.uProjection.value.copy(this.camera.projectionMatrix);
       this.aoUniforms.uCameraFar.value = this.camera.far;

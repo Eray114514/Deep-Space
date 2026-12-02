@@ -459,7 +459,9 @@ export class WebGPUFramePipeline {
         // uniforms.
         if (autoUpdate) scene.updateMatrixWorld();
         scene.matrixWorldAutoUpdate = false;
-        camera.updateMatrixWorld();
+        // The game camera is a scene child. Updating it a second time also
+        // walks the attached cockpit, weapon and skydive hierarchies.
+        if (!autoUpdate || camera.parent !== scene) camera.updateMatrixWorld();
         this.world.time = performance.now() / 1000;
         // Lights and the sun shadow map for this camera, before any surface.
         this.world.beginFrame(this.scene, camera);
