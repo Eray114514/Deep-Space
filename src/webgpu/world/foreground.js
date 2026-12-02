@@ -53,7 +53,7 @@ export class WorldForegroundPass {
         into = this.msaaTarget;
         into.setSize(target.width, target.height);
         renderer.setRenderTarget(into);
-        world.primeMultisampleColor(target, into);
+        if (world.primeMultisampleColor(target, into) === false) return;
       } else if (!this.clearDepth && target !== sceneTarget) {
         // Post ping-pongs colour only. Draw against the actual opaque depth.
         into = sceneTarget;

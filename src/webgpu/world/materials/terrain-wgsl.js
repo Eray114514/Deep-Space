@@ -661,6 +661,7 @@ export function portTerrainMaterial(material /* , planet */) {
       ...TEXTURES.map(([uniform, binding]) => ({ binding, uniform, kind: '2d', sampler: { binding: binding + 1 } })),
       { binding: MACRO_TERRAIN_BINDING, uniform: 'uMacroTerrainMap', kind: '2d' },
     ],
+    firstDrawRequired: true,
     phase: 'opaque',
     state: { cullMode: CULL[material.side] ?? 'back' },
     shadowVertex: 'vs_shadow',
