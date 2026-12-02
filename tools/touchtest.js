@@ -129,7 +129,9 @@ const p1 = await page.evaluate('NMS.pos()');
 const d = Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
 check(d > 150, `pinch-out flies forward (moved ${d.toFixed(0)} m)`);
 const altAfter = await page.evaluate('NMS.alt()');
-check(altAfter < altBefore * 0.96 && altBefore - altAfter > 20000,
+// A 20 km descent in 4.5 s is unambiguous at any start altitude; the old 4%
+// ratio also scaled with how far the frame rate let the cruise ramp up.
+check(altBefore - altAfter > 20000,
   `altitude dropped toward planet (${(altBefore / 1000).toFixed(0)} → ${(altAfter / 1000).toFixed(0)} km)`);
 
 // -- tap a planet = travel ----------------------------------------------------
