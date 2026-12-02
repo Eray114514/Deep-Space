@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { RenderFrameState } from '../render-frame-state.js';
 import { resolveWorldMaterial, webgpuPort } from './registry.js';
 import { WorldForegroundPass } from './world/foreground.js';
+import { makeSubmergedBackground } from './world/submerged-background.js';
 
 /* ------------------------------------------------------------ inert passes */
 
@@ -432,13 +433,46 @@ export class WebGPUFramePipeline {
     return this.submitFrame((draw) => draw(options));
   }
 
-  #renderScene({ origin = this.camera.position, context = this.scene, timeEpoch = null } = {}, privateFrame) {
+  #updateLandingSurface(ship) {
+    const planet = ship?.parkedPlanet, pad = ship?.parkedLocal;
+    const desc = planet?.terrainMaterial?.userData.wgslWorld;
+    if (this.landingSurface) this.landingSurface.landingPad.w = 0;
+    this.landingSurface = desc?.landingPad ? desc : null;
+    if (!this.landingSurface || !pad || ship.hoverMode || ship.orbitalStandby) return;
+    const sample = this.landingSample ??= { direction: new THREE.Vector3(), cellSize: 0 };
+    if (sample.pad !== pad || sample.planet !== planet || !pad.equals(sample.position)) {
+      sample.pad = pad;
+      sample.planet = planet;
+      sample.position = pad.clone();
+      sample.direction.copy(pad).normalize();
+      sample.ground = planet.surfaceRadius(sample.direction);
+    }
+    const displayed = planet.lod.renderedRadiusAt(sample.direction, sample);
+    if (displayed == null) return;
+    const length = ship.def.dims.tailZ - ship.def.dims.noseZ;
+    const weight = THREE.MathUtils.smoothstep(sample.cellSize, length * 0.5, length);
+    if (!weight) return;
+    desc.landingPad.set(pad.x, pad.y, pad.z, (sample.ground - displayed) * weight);
+    // At least the three vertices of the triangle under the hull must get
+    // the full correction, even when the ship stands on a cube-face edge.
+    desc.landingRadius.value = Math.max(length, 3 * sample.cellSize);
+  }
+
+  #renderScene({ origin = this.camera.position, context = this.scene, timeEpoch = null, underwater = false, parkedShip = null } = {}, privateFrame) {
     const renderer = this.renderer, camera = this.camera;
     const saved = renderer.getRenderTarget();
     const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
     const autoClear = renderer.autoClear;
     const mask = camera.layers.mask;
     const scene = this.scene, autoUpdate = scene.matrixWorldAutoUpdate;
+    this.#updateLandingSurface(parkedShip);
+    if (underwater && scene.fog?.isFogExp2 && scene.fog.density > 0) {
+      if (!this.submergedBackground) {
+        this.submergedBackground = makeSubmergedBackground();
+        scene.add(this.submergedBackground);
+      }
+      this.submergedBackground.visible = true;
+    }
     this.frameState.begin(camera, origin, {
       context, timeEpoch, body: this.activePlanet,
       exposure: renderer.toneMappingExposure ?? 1, jitterWidth: 0, jitterHeight: 0,
@@ -492,6 +526,7 @@ export class WebGPUFramePipeline {
       throw error;
     } finally {
       camera.layers.mask = mask;
+      if (this.submergedBackground) this.submergedBackground.visible = false;
       scene.matrixWorldAutoUpdate = autoUpdate;
       renderer.autoClear = autoClear;
       renderer.setRenderTarget(saved, face, mip);
@@ -512,6 +547,11 @@ export class WebGPUFramePipeline {
   async compileAsync() { return this.renderer.compileAsync(this.scene, this.camera); }
 
   dispose() {
+    if (this.submergedBackground) {
+      this.submergedBackground.removeFromParent();
+      this.submergedBackground.geometry.dispose();
+      this.submergedBackground.material.dispose();
+    }
     if (framePipelines.get(this.renderer) === this) framePipelines.delete(this.renderer);
     this.programPreparation.abort();
     this.foregroundPass.dispose();

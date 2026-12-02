@@ -558,7 +558,7 @@ export class ChunkedLOD {
    * displayed quadtree triangle (including per-vertex `aLodMorph` displacement).
    * Returns `null` when no visible terrain chunk covers `dir`.
    */
-  renderedRadiusAt(dir) {
+  renderedRadiusAt(dir, sample = null) {
     if (!this.roots?.length) return null;
     const { face, u, v } = directionToCubeFaceUV(dir);
     let node = this.roots[face];
@@ -578,6 +578,7 @@ export class ChunkedLOD {
     const dPos = geo.getAttribute('aPositionDelta');
     const morph = geo.getAttribute('aLodMorph');
     const N = node.gridCells;
+    if (sample) sample.cellSize = node.size / N;
     const gx = THREE.MathUtils.clamp(((u - node.u0) / (node.u1 - node.u0)) * N, 0, N);
     const gy = THREE.MathUtils.clamp(((v - node.v0) / (node.v1 - node.v0)) * N, 0, N);
     const x0 = Math.min(N - 1, Math.floor(gx));
