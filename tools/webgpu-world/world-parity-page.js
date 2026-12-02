@@ -13,8 +13,30 @@
 // WgslWorldRenderer into a float target and compares with the capture.
 // Seeded textures are fingerprinted. captureTexels names mip-zero RGBA data
 // tables whose CPU publications can differ across boots (weather and wakes).
+// Materials using the live outdoor PMREM replay its equirectangular sky input.
 
 import { resolveWorldMaterial } from '../../src/webgpu/registry.js';
+import { getSharedPmremGenerator } from '../../src/shared-pmrem.js';
+
+// Keep the source of the actual bake, including its quantized weather state.
+// The game's two independently scheduled weather publications can differ even
+// at the same frozen time. Each backend still convolves the source itself.
+const probeSources = new WeakMap();
+export function trackOutdoorProbe() {
+  const { renderer, sceneRadiance } = NMS._internals;
+  const probe = sceneRadiance?.outdoorProbe;
+  if (!probe) return;
+  const generator = getSharedPmremGenerator(renderer);
+  const bake = generator.fromEquirectangular;
+  generator.fromEquirectangular = function (source, ...args) {
+    const target = bake.call(this, source, ...args);
+    if (source.image?.data instanceof Uint16Array && source.type === NMS._THREE.HalfFloatType) {
+      probeSources.set(target.texture, source.image);
+    }
+    return target;
+  };
+  probe.key = ''; // Include a probe that the game first published during boot.
+}
 
 const toB64 = (array) => {
   const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
@@ -29,6 +51,17 @@ const bytesFromB64 = (b64) => {
   return bytes;
 };
 const floatsFromB64 = (b64) => new Float32Array(bytesFromB64(b64).buffer);
+
+function bakeCapturedProbe({ bytes, width, height }, renderer, THREE) {
+  const data = new Uint16Array(bytesFromB64(bytes).buffer);
+  const source = new THREE.DataTexture(data, width, height, THREE.RGBAFormat, THREE.HalfFloatType);
+  source.mapping = THREE.EquirectangularReflectionMapping;
+  source.colorSpace = THREE.LinearSRGBColorSpace;
+  source.minFilter = source.magFilter = THREE.LinearFilter;
+  source.needsUpdate = true;
+  try { return getSharedPmremGenerator(renderer).fromEquirectangular(source); }
+  finally { source.dispose(); }
+}
 
 function fingerprint(texture) {
   if (!texture) return null;
@@ -180,13 +213,22 @@ export async function capture(selectSource, width, height, captureTexels = [], l
     target.dispose();
   }
   const tables = {};
+  const probes = {};
   const meshes = targets.map((mesh) => ({
     index: all.indexOf(mesh), name: mesh.name, material: mesh.material.name || mesh.material.type,
     matrixWorld: Array.from(mesh.matrixWorld.elements), ...materialState(mesh.material, captureTexels, tables),
   }));
+  targets.forEach(({ material }, i) => {
+    const texture = material.envMap;
+    if (texture?.name !== 'outdoor-sky-pmrem') return;
+    const source = probeSources.get(texture);
+    if (!source) throw new Error('Missing live outdoor PMREM source for ' + meshes[i].material);
+    probes[texture.uuid] ??= { width: source.width, height: source.height, bytes: toB64(source.data) };
+    meshes[i].outdoorProbe = texture.uuid;
+  });
   const fog = scene.fog ? { color: [scene.fog.color.r, scene.fog.color.g, scene.fog.color.b], density: scene.fog.density, near: scene.fog.near, far: scene.fog.far } : null;
   return {
-    width, height, meshes, fog, tables,
+    width, height, meshes, fog, tables, probes,
     lights: lightsOf(scene).map(lightState),
     camera: {
       layerCamera, fov: camera.fov, near: camera.near, far: camera.far, zoom: camera.zoom, layers: captureMask,
@@ -223,11 +265,22 @@ export async function replay(captured, selectSource) {
   for (const o of all) if (o.visible && !targetSet.has(o)) { o.visible = false; hidden.push(o); }
   const restoreLights = [];
   const tables = new Map(), restoreTables = new Map();
+  const probeTargets = new Map(), restoreProbes = new Map();
   try {
     targets.forEach((mesh, i) => {
       const c = captured.meshes[i];
       if (all.indexOf(mesh) !== c.index) notes.push(`mesh ${i}: scene index ${all.indexOf(mesh)} vs captured ${c.index}`);
       const material = mesh.material;
+      if (c.outdoorProbe && !restoreProbes.has(material)) {
+        if (material.envMap?.name !== 'outdoor-sky-pmrem') throw new Error('Missing live outdoor PMREM on ' + c.material);
+        if (!probeTargets.has(c.outdoorProbe)) {
+          const probe = bakeCapturedProbe(captured.probes[c.outdoorProbe], renderer, THREE);
+          probe.texture.name = material.envMap.name;
+          probeTargets.set(c.outdoorProbe, probe);
+        }
+        restoreProbes.set(material, material.envMap);
+        material.envMap = probeTargets.get(c.outdoorProbe).texture;
+      }
       const desc = resolveWorldMaterial(material);
       if (!desc) throw new Error(`replay: ${c.material} has no WGSL port (material.userData.wgslWorld)`);
       world.materialState(material); // runs onCompile, so patch uniforms exist
@@ -315,6 +368,8 @@ export async function replay(captured, selectSource) {
     target.dispose();
     return { pixels: toB64(gpu), stats: world.stats, notes };
   } finally {
+    for (const [material, envMap] of restoreProbes) material.envMap = envMap;
+    for (const probe of probeTargets.values()) probe.dispose();
     for (const [u, texture] of restoreTables) u.value = texture;
     for (const texture of tables.values()) texture.dispose();
     for (const o of hidden) o.visible = true;
