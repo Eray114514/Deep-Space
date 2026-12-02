@@ -36,14 +36,15 @@ function morphAtlas(device, geometry) {
 }
 
 export class WorldDeformation {
-  constructor(device) {
+  constructor(device, shaderModule) {
+    this.shaderModule = shaderModule;
     this.device = device;
     this.atlases = new WeakMap();
     this.palettes = new WeakMap();
     this.layouts = new Map();
   }
 
-  variant(base, mesh, frameLayout, objectLayout, frameCode) {
+  variant(base, mesh, frameLayout, objectLayout, frameCode, programs) {
     const { position, normal } = mesh.geometry.morphAttributes;
     const skin = !!mesh.isSkinnedMesh;
     const key = Number(skin) + (position?.length ? 2 : 0) + (normal?.length ? 4 : 0);
@@ -65,10 +66,10 @@ export class WorldDeformation {
     const code = base.descriptor.code.replace('@vertex fn vs(', '@vertex fn vs(' + chunks.inputs)
       .replace('/* world_deform_vertex */', chunks.body)
       .replace('/* world_skin_vertex */', skin ? (base.descriptor.skinVertex || '') : '');
-    const module = this.device.createShaderModule({ label: 'wgsl-world.deformed', code: frameCode + chunks.declarations + code });
+    const module = this.shaderModule(frameCode + chunks.declarations + code, 'wgsl-world.deformed');
     const attributes = skin ? [...base.attributes, ['skinIndex', 'vec4f'], ['skinWeight', 'vec4f']] : base.attributes;
     const variant = { ...base, module, attributes, inputs: attributes.map(([, type]) => shaderInput(type)),
-      pipelines: new Map(), deformationLayout: layout, morph, skin,
+      pipelines: programs.variants(module, base.signature + key), deformationLayout: layout, morph, skin,
       pipelineLayout: this.device.createPipelineLayout({ bindGroupLayouts: [frameLayout, objectLayout, base.materialLayout, layout] }) };
     base.variants.set(key, variant);
     return variant;

@@ -368,6 +368,7 @@ let shadowBlend = 0;
 let activeShadowOctave = 1;
 const sunDirCam = new THREE.Vector3(0, 1, 0);
 let warmedSurfacePlanet = null;
+const warmedApproaches = new WeakSet();
 let surfacePipelinesReady = true;
 const surfaceBootstrapMeshes = [];
 const surfaceBootstrapGroup = new THREE.Group();
@@ -473,6 +474,18 @@ function finishSurfaceBootstrap() {
 }
 
 function prewarmSurfacePipelines(planet, extraPlanets = null) {
+  // The live vegetation families now exist on this body. Wait for their
+  // native color and shadow variants before releasing the scatter warm-up.
+  if (loadingCleared && planet && nodePipeline.prewarm) {
+    if (surfacePipelinesReady && !warmedApproaches.has(planet)) {
+      warmedApproaches.add(planet);
+      surfacePipelinesReady = false;
+      nodePipeline.prepare(() => nodePipeline.prewarm(planet.group, camera))
+        .catch(error => console.warn('surface approach prewarm failed', error))
+        .finally(() => { surfacePipelinesReady = true; });
+    }
+    return;
+  }
   // The low tier intentionally skips the expensive asynchronous surface
   // warm-up.  Mark the shared topology as accounted for so the regular frame
   // loop does not start that compile one frame later and recreate the same

@@ -9,7 +9,7 @@ import { WebGPUPostChain } from './post-chain.js';
 // WGSL world-material ports owned by Gemini batch 2 register themselves there.
 import './materials/index.js';
 
-registerWebGPUPort('world-renderer', (renderer) => new WgslWorldRenderer(renderer));
+registerWebGPUPort('world-renderer', (renderer) => new WgslWorldRenderer(renderer, { deferPipelines: true }));
 
 // Final output: the linear HDR frame target to the canvas through three's
 // output transform (tone mapping and output colour space of the renderer).

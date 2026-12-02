@@ -63,6 +63,7 @@ export const unmigratedMaterials = new Map();
 
 const isWorld = (material) => Boolean(resolveWorldMaterial(material));
 const auxiliaryWorlds = new WeakMap();
+const framePipelines = new WeakMap();
 // A built-in material with an onBeforeCompile patch would be converted to a
 // node material without its GLSL patch and draw as something else (raw albedo,
 // no custom lighting). Until ported it is hidden like a ShaderMaterial.
@@ -198,7 +199,10 @@ export function installUnmigratedMaterialGuard(renderer) {
     const scratch = target?.clone();
     const compileContexts = idleContexts.pop() || new contexts.constructor(renderer);
     const hidden = [];
+    let native;
     try {
+      const frame = framePipelines.get(renderer);
+      native = frame?.prewarm(scene, camera);
       hideUnmigrated([scene, targetScene], hidden);
       renderer._renderContexts = compileContexts;
       if (scratch) {
@@ -208,10 +212,16 @@ export function installUnmigratedMaterialGuard(renderer) {
         renderer.depth = scratch.depthBuffer;
         renderer.stencil = scratch.stencilBuffer;
       }
-      return compileAsync(scene, camera, targetScene).finally(() => {
+      const three = compileAsync(scene, camera, targetScene).finally(() => {
         scratch?.dispose();
         idleContexts.push(compileContexts);
       });
+      return Promise.all([three, native]).then(([result]) => result);
+    } catch (error) {
+      native?.catch(() => {});
+      scratch?.dispose();
+      idleContexts.push(compileContexts);
+      throw error;
     } finally {
       renderer._renderContexts = contexts;
       renderer.depth = depth;
@@ -242,6 +252,7 @@ const hdrTarget = (name) => {
 export class WebGPUFramePipeline {
   constructor(renderer, scene, camera, options = {}) {
     const { foregroundLayer = 1, interiorLayer = null } = options;
+    if (!framePipelines.has(renderer)) framePipelines.set(renderer, this);
     this.isWebGPUFramePipeline = true;
     this.renderer = renderer;
     this.scene = scene;
@@ -379,6 +390,13 @@ export class WebGPUFramePipeline {
     }
   }
 
+  prewarm(scene, camera) {
+    this.world ||= webgpuPort('world-renderer')?.(this.renderer);
+    return this.world?.prewarm(scene, camera, this.sceneTarget, {
+      foreground: this.foregroundPass, parked: this.parkedInteriorPass,
+    });
+  }
+
   async prewarmPostPasses() {}
 
   submitFrame(work) {
@@ -493,6 +511,7 @@ export class WebGPUFramePipeline {
   async compileAsync() { return this.renderer.compileAsync(this.scene, this.camera); }
 
   dispose() {
+    if (framePipelines.get(this.renderer) === this) framePipelines.delete(this.renderer);
     this.programPreparation.abort();
     this.foregroundPass.dispose();
     this.post?.bloom.dispose();

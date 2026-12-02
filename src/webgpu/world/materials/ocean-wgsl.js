@@ -1049,6 +1049,7 @@ export const portOceanMaterial = worldMaterialPort(function (material) {
       ['aNormalDelta'], ['aDepthDelta'], ['aLodMorph'], ['aNearPatchPass'], ['aWaterCell']],
     layout: OCEAN_LAYOUT,
     textures,
+    firstDrawRequired: true,
     phase: 'transparent',
     state: { blend: 'alpha', depthWrite: true, cullMode: 'none' },
     onCompile(mat, renderer) {
