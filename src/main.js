@@ -9593,7 +9593,7 @@ window.NMS = {
   // seam accounting: unmorphed LOD level changes with their apparent size
   lod: () => ({ ...lodStats }),
   lodReset: () => { lodStatsReset(); return true; },
-  shipVisible(v) { ship.group.visible = v; return true; },
+  shipVisible(v) { ship.debugHidden = !v; ship.group.visible = v; return true; },
   // internals, for the headless diagnosis harness
   // Every call main.js made on a not-yet-migrated WebGPU pass stand-in.
   // Which loading-mask gate is still closed (boot diagnosis on new backends).
