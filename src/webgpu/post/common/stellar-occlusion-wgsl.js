@@ -48,6 +48,11 @@ fn localStellarVisibility(position: vec3f, direction: vec3f) -> f32 {
     let radius = U.uLocalOccluders[0].w;
     if (d <= radius) { return 0.0; }
     if (along <= 0.0 || along >= distance) { return 1.0; }
+    // Chord length for a disc radius a <= pi/2 is at most sqrt(2)*sin(a).
+    // If the centre directions are farther apart than both chords combined,
+    // the discs cannot touch. Leave a margin for the normalized f32 dot.
+    let chordBound = 1.415 * (radius / d + U.uLocalStars[star].w / distance);
+    if (dot(v / d, sun) < 1.0 - 0.5 * chordBound * chordBound - 0.000002) { return 1.0; }
     let angle = asin(clamp(radius / d, 0.0, 0.9999));
     let separation = acos(clamp(dot(v / d, sun), -1.0, 1.0));
     if (starAngle < 1e-8) { return step(angle, separation); }

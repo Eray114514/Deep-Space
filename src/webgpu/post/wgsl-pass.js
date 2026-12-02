@@ -173,6 +173,12 @@ function createViews(buffer) {
   };
 }
 
+export function sameWords(previous, current) {
+  if (!previous || previous.length !== current.length) return false;
+  for (let i = 0; i < current.length; i++) if (previous[i] !== current[i]) return false;
+  return true;
+}
+
 /**
  * Pack Three.js `{ name: { value } }` uniforms into an ArrayBuffer matching a
  * compiled WGSL uniform layout.
@@ -827,6 +833,8 @@ export class WgslPass {
     this._uniformViews = this.compiledLayout.byteSize > 0
       ? createViews(new ArrayBuffer(this.compiledLayout.byteSize))
       : null;
+    this._uploadedWords = null;
+    this._targetViews = new WeakMap();
     this._uniformBuffer = this.compiledLayout.byteSize > 0
       ? this.device.createBuffer({
         label: `${label}.uniforms`,
@@ -900,7 +908,9 @@ export class WgslPass {
   }
 
   _getPipeline(formats) {
-    const key = formats.join(',');
+    const dynamic = typeof this.constants === 'function';
+    const constants = dynamic ? this.constants() : this.constants;
+    const key = formats.join(',') + (dynamic ? JSON.stringify(constants) : '');
     let pipeline = this._pipelines.get(key);
     if (!pipeline) {
       const targets = formats.map((fmt, idx) => {
@@ -919,7 +929,7 @@ export class WgslPass {
           module: this._shaderModule,
           entryPoint: this.fragmentEntry,
           targets,
-          ...(this.constants ? { constants: this.constants } : {}),
+          ...(constants ? { constants } : {}),
         },
         primitive: { topology: 'triangle-list' },
       });
@@ -963,7 +973,12 @@ export class WgslPass {
       if (!gpuTex) {
         throw new Error(`WgslPass[${this.label}]: render target attachment ${i} missing GPU texture`);
       }
-      views.push(gpuTex.createView({ baseMipLevel: 0, mipLevelCount: 1 }));
+      let view = this._targetViews.get(gpuTex);
+      if (!view) {
+        view = gpuTex.createView({ baseMipLevel: 0, mipLevelCount: 1 });
+        this._targetViews.set(gpuTex, view);
+      }
+      views.push(view);
       formats.push(i === 0 && this.format ? this.format : gpuTex.format);
       if (t.generateMipmaps && gpuTex.mipLevelCount > 1) {
         mipTextures.push(t);
@@ -985,9 +1000,13 @@ export class WgslPass {
       if (spec.role === 'texture') {
         const gpuTex = resolveGpuTexture(this.renderer, this.device, threeTex, spec.kind);
         keyParts.push(gpuTex);
+        if (gpuTex !== spec.boundTexture) {
+          spec.view = gpuTex.createView(spec.viewDescriptor || undefined);
+          spec.boundTexture = gpuTex;
+        }
         entries.push({
           binding: spec.binding,
-          resource: spec.viewDescriptor ? gpuTex.createView(spec.viewDescriptor) : gpuTex.createView(),
+          resource: spec.view,
         });
       } else {
         const desc = buildSamplerDescriptor(threeTex, spec.sampler);
@@ -1022,7 +1041,12 @@ export class WgslPass {
 
     if (this._uniformBuffer) {
       packUniforms(this.compiledLayout, this.uniforms, this._uniformViews);
-      this.device.queue.writeBuffer(this._uniformBuffer, 0, this._uniformViews.bytes);
+      const words = this._uniformViews.u32;
+      if (!sameWords(this._uploadedWords, words)) {
+        this.device.queue.writeBuffer(this._uniformBuffer, 0, this._uniformViews.bytes);
+        this._uploadedWords ??= new Uint32Array(words.length);
+        this._uploadedWords.set(words);
+      }
     }
 
     const { views, formats, mipTextures } = this._resolveTarget(target);
