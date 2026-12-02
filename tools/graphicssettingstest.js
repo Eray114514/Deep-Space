@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { GRAPHICS_SETTINGS_KEY, QUALITY_PROFILES, chooseAutomaticQuality,
   resolveGraphicsSettings, resolveQualityProfile, writeGraphicsSettings } from '../src/graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from '../src/environment-state.js';
+import { resolveRendererPolicy } from '../src/renderer-policy.js';
 import * as THREE from 'three';
 import { WaterInteractionField } from '../src/water-interaction.js';
 
@@ -15,6 +16,13 @@ const overridden = resolveGraphicsSettings({ params: new URLSearchParams('qualit
 assert.equal(overridden.quality, 'performance');
 assert.equal(overridden.renderer, 'webgpu');
 assert.equal(overridden.source.quality, 'url');
+// WebGPU is the default wherever the browser exposes it; ?renderer=webgl forces WebGL 2.
+const gpu = {};
+assert.equal(resolveRendererPolicy(new URLSearchParams(), gpu).backend, 'webgpu');
+assert.equal(resolveRendererPolicy(new URLSearchParams('renderer=auto'), gpu).reason, 'webgpu-default');
+assert.equal(resolveRendererPolicy(new URLSearchParams('renderer=webgl'), gpu).backend, 'webgl2');
+assert.equal(resolveRendererPolicy(new URLSearchParams(), undefined).backend, 'webgl2');
+assert.equal(resolveRendererPolicy(new URLSearchParams('renderer=webgpu'), undefined).reason, 'webgpu-unavailable-webgl2');
 assert.equal(chooseAutomaticQuality('Intel(R) Arc(TM) Graphics'), 'performance');
 assert.equal(resolveQualityProfile({ quality: 'auto' }, 'NVIDIA RTX 5080 Laptop GPU').id, 'ultra');
 assert.equal(QUALITY_PROFILES.performance.dprMin, 0.85);

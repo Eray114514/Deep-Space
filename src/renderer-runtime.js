@@ -3,9 +3,9 @@ import { actualRendererBackend, rendererAdapterLabel } from './renderer-policy.j
 import { installProgramRetirement } from './program-retirement.js';
 import { installRenderContextResources } from './render-context-resources.js';
 
-// WebGL 2 is the only production backend (see docs/_archive/2026-11-28/optimization-roadmap.md,
-// 2026-08-15 decision). Keeping renderer creation in one place prevents
-// gameplay code from accidentally touching backend state before it exists.
+// WebGPU is the default backend and WebGL 2 the fallback (renderer-policy.js).
+// Keeping renderer creation in one place prevents gameplay code from
+// accidentally touching backend state before it exists.
 export function classifyWebGLCreationError(statusMessage = '', error = null) {
   const text = `${statusMessage || ''} ${error?.message || ''}`;
   if (/context loss.*blocked|was blocked|domain.*blocked/i.test(text)) {
@@ -36,8 +36,10 @@ function tryCreateWebGLRenderer(options) {
   }
 }
 
-// The WebGPU runtime under migration (docs/engine-webgpu.md): reversed depth
-// replaces the logarithmic depth buffer, so no shader rewrites frag depth.
+// The WebGPU runtime (docs/engine-webgpu.md): reversed depth replaces the
+// logarithmic depth buffer, so no shader rewrites frag depth. Returns null
+// when three falls back to its own WebGL backend (no usable adapter) or the
+// only adapter is a software one; the caller then creates WebGL 2.
 async function createWebGPUGameRenderer(policy, options) {
   const { WebGPURenderer, PMREMGenerator } = await import('three/webgpu');
   const renderer = new WebGPURenderer({
@@ -47,13 +49,21 @@ async function createWebGPUGameRenderer(policy, options) {
     powerPreference: options.powerPreference || 'high-performance',
     reversedDepthBuffer: true,
   });
-  await renderer.init();
-  if (!renderer.backend?.isWebGPUBackend) {
-    renderer.dispose();
-    return null;
+  try {
+    await renderer.init();
+    // A software (fallback) adapter is slower than WebGL 2 on the same machine.
+    const adapter = renderer.backend?.adapter;
+    if (!renderer.backend?.isWebGPUBackend || adapter?.info?.isFallbackAdapter || adapter?.isFallbackAdapter) {
+      renderer.dispose();
+      return null;
+    }
+    // WebGPU-only modules register their ports (src/webgpu/registry.js).
+    await import('./webgpu/world/index.js');
+  } catch (error) {
+    // Release the half-initialised device before the WebGL 2 fallback.
+    try { renderer.dispose(); } catch { /* already torn down */ }
+    throw error;
   }
-  // WebGPU-only modules register their ports (src/webgpu/registry.js).
-  await import('./webgpu/world/index.js');
   // Node-based PMREM for this renderer (shared-pmrem.js); the WebGL one is GLSL.
   renderer.PMREMGeneratorClass = PMREMGenerator;
   // The few WebGLRenderer.capabilities queries gameplay code makes.

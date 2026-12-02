@@ -26,8 +26,9 @@ function meadowNoise(x, y, z) {
 }
 const _straw = new THREE.Color(0.42, 0.34, 0.13);
 
-// WebGL 2 baseline: the instance-architecture Stage C rewrite targeted the
-// shelved WebGPU/TSL line. The classic InstancedMesh deck is authoritative.
+// The instance-architecture Stage C rewrite targeted the shelved 2026-08
+// WebGPU/TSL line. The classic InstancedMesh deck is authoritative on both
+// renderers (WebGPU: src/webgpu/world/materials/scatter-wgsl.js).
 export const SCATTER_ENABLED = true;
 
 // wind strength per prop kind (0 = rigid)

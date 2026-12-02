@@ -1,23 +1,24 @@
-// WebGL 2 is the production baseline and the parity reference while the
-// WebGPU migration is in progress (docs/engine-webgpu.md). ?renderer=webgpu
-// opts into the WebGPU runtime under construction; everything else stays on
-// WebGL 2 until the migration switches the default.
+// WebGPU is the default renderer (docs/engine-webgpu.md): every world
+// material and post pass is a line-by-line WGSL port of the GLSL source,
+// held to numeric parity with it. WebGL 2 runs the GLSL itself and stays the
+// fallback: it is chosen when the browser has no navigator.gpu, when the
+// WebGPU device fails to initialise (renderer-runtime.js), and when the
+// player forces it with ?renderer=webgl.
 
 export const RENDER_PIPELINE_VERSION = 2;
 
 export function resolveRendererPolicy(params = new URLSearchParams(), gpu = globalThis.navigator?.gpu) {
   const value = params.get('renderer');
   const requested = value === 'webgl' ? 'webgl' : value === 'webgpu' ? 'webgpu' : 'auto';
-  const webgpu = requested === 'webgpu' && Boolean(gpu);
+  const webgpu = requested !== 'webgl' && Boolean(gpu);
   return {
     requested,
     backend: webgpu ? 'webgpu' : 'webgl2',
     webgpuAvailable: Boolean(gpu),
-    parityReady: false,
+    parityReady: true,
     reason: requested === 'webgl' ? 'player-forced-webgl2'
-      : webgpu ? 'webgpu-migration'
-        : requested === 'webgpu' ? 'webgpu-unavailable-webgl2'
-          : 'webgl2-baseline',
+      : webgpu ? (requested === 'webgpu' ? 'player-forced-webgpu' : 'webgpu-default')
+        : 'webgpu-unavailable-webgl2',
   };
 }
 
