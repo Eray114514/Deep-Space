@@ -59,18 +59,27 @@ async function run() {
   world.stats.drawn = 0;
   world.draw(scene, camera, target, 'opaque');
   const ready = world.stats.drawn;
+  const uploads = [];
+  const write = device.queue.writeBuffer.bind(device.queue);
+  device.queue.writeBuffer = (buffer, ...args) => {
+    if (buffer.label === 'wgsl-world.objects') uploads.push(args[3]);
+    return write(buffer, ...args);
+  };
   let traversals = 0;
   const visit = scene.traverseVisible.bind(scene);
   scene.traverseVisible = callback => { traversals++; visit(callback); };
   world.beginFrame(scene, camera);
   for (const phase of ['background', 'opaque', 'transparent']) world.draw(scene, camera, target, phase);
+  const objectUploads = uploads.length;
+  const objectStride = Math.ceil(192 / device.limits.minUniformBufferOffsetAlignment) * device.limits.minUniformBufferOffsetAlignment;
+  const packedBoth = uploads.every(size => size === objectStride + 192);
   const worldTraversals = traversals;
   camera.layers.set(3);
   world.draw(scene, camera, target, 'opaque');
   const layerTraversals = traversals - worldTraversals;
   camera.layers.set(0);
   await device.queue.onSubmittedWorkDone();
-  return { shadowPending, shadowReady, primedCold, primedReady, skipped, critical, ready, worldTraversals, layerTraversals, count, sync, modules };
+  return { shadowPending, shadowReady, primedCold, primedReady, skipped, critical, ready, worldTraversals, layerTraversals, objectUploads, packedBoth, count, sync, modules };
 }
 
 const { server, port } = await startServer(0);
@@ -86,5 +95,5 @@ try {
   const result = await page.evaluate(run);
   assert.deepEqual(errors, []);
   console.log(result);
-  assert.deepEqual(result, { shadowPending: true, shadowReady: true, primedCold: false, primedReady: true, skipped: 0, critical: 2, ready: 2, worldTraversals: 1, layerTraversals: 1, count: 4, sync: 1, modules: 2 });
+  assert.deepEqual(result, { shadowPending: true, shadowReady: true, primedCold: false, primedReady: true, skipped: 0, critical: 2, ready: 2, worldTraversals: 1, layerTraversals: 1, objectUploads: 2, packedBoth: true, count: 4, sync: 1, modules: 2 });
 } finally { await browser.close(); server.close(); }
