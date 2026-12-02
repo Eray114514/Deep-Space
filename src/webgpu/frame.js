@@ -105,6 +105,23 @@ function restoreHidden(hidden) {
   }
 }
 
+// r185's shadow pass copies each caster's alphaTest onto one shared override
+// material. Material.alphaTest bumps `version` whenever it crosses zero, so a
+// mix of cut-out and solid casters invalidated every caster's render object
+// each frame and three recomputed its full material cache key per draw
+// (~165 casters, about 2 ms of CPU per frame on the landed meadow view). A
+// render object's pipeline is chosen when it is created, for its own caster,
+// and the alphaTest value itself is read as a uniform, so the per-frame
+// version bumps carry no information. Keep the value, drop the bump.
+function pinShadowPassAlphaTest(material) {
+  if (!material?.isShadowPassMaterial || Object.hasOwn(material, 'alphaTest')) return;
+  Object.defineProperty(material, 'alphaTest', {
+    configurable: true,
+    get() { return this._alphaTest; },
+    set(value) { this._alphaTest = value; },
+  });
+}
+
 export function installUnmigratedMaterialGuard(renderer) {
   if (renderer.__unmigratedGuard) return;
   // r185 reverses the depth comparison but passes polygon offset through
@@ -136,6 +153,7 @@ export function installUnmigratedMaterialGuard(renderer) {
   const render = renderer.render.bind(renderer);
   const compileAsync = renderer.compileAsync.bind(renderer);
   const renderThree = (scene, camera) => {
+    pinShadowPassAlphaTest(scene.overrideMaterial);
     const hidden = [];
     hideUnmigrated([scene], hidden);
     try {
@@ -402,6 +420,7 @@ export class WebGPUFramePipeline {
     const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
     const autoClear = renderer.autoClear;
     const mask = camera.layers.mask;
+    const scene = this.scene, autoUpdate = scene.matrixWorldAutoUpdate;
     this.frameState.begin(camera, origin, {
       context, timeEpoch, body: this.activePlanet,
       exposure: renderer.toneMappingExposure ?? 1, jitterWidth: 0, jitterHeight: 0,
@@ -414,7 +433,14 @@ export class WebGPUFramePipeline {
       // three's objects depth-test against them in the same attachments.
       this.world ||= webgpuPort('world-renderer')?.(renderer) || null;
       if (this.world) {
-        if (this.scene.matrixWorldAutoUpdate) this.scene.updateMatrixWorld();
+        // One world-matrix update serves the whole frame. Otherwise three
+        // repeats it for the main render, its sun shadow render and every
+        // foreground layer (together 2.8 ms/frame on the landed meadow view
+        // before this). Nothing
+        // between these draws moves scene objects; per-draw hooks only set
+        // uniforms.
+        if (autoUpdate) scene.updateMatrixWorld();
+        scene.matrixWorldAutoUpdate = false;
         camera.updateMatrixWorld();
         this.world.time = performance.now() / 1000;
         // Lights and the sun shadow map for this camera, before any surface.
@@ -447,6 +473,7 @@ export class WebGPUFramePipeline {
       throw error;
     } finally {
       camera.layers.mask = mask;
+      scene.matrixWorldAutoUpdate = autoUpdate;
       renderer.autoClear = autoClear;
       renderer.setRenderTarget(saved, face, mip);
     }
