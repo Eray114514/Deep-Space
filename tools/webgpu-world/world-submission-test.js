@@ -38,7 +38,7 @@ async function run() {
   device.createRenderPipeline = spec => { sync++; return create(spec); };
   const shader = device.createShaderModule.bind(device);
   device.createShaderModule = spec => { modules++; return shader(spec); };
-  const foreground = { layers: [3], msaaSamples: 4 };
+  const foreground = { layers: [], layerCameras: new Map([[3, camera]]), msaaSamples: 4 };
   const msaa = target.clone();
   msaa.samples = 4;
   scene.children[1].layers.enable(3);
@@ -125,5 +125,5 @@ try {
   const result = await page.evaluate(run);
   assert.deepEqual(errors, []);
   console.log(result);
-  assert.deepEqual(result, { shadowPending: true, shadowReady: true, primedCold: false, primedReady: true, skipped: 0, critical: 2, ready: 2, worldTraversals: 1, layerTraversals: 1, objectUploads: 2, packedBoth: true, ranges: [[4, 8], [28, 4], [0, 32]], partialCorrect: true, count: 4, sync: 1, modules: 2 });
+  assert.deepEqual(result, { shadowPending: true, shadowReady: true, primedCold: false, primedReady: true, skipped: 0, critical: 2, ready: 2, worldTraversals: 1, layerTraversals: 1, objectUploads: 2, packedBoth: true, ranges: [[4, 8], [28, 4], [0, 32]], partialCorrect: true, count: 5, sync: 1, modules: 2 });
 } finally { await browser.close(); server.close(); }

@@ -471,9 +471,8 @@ export class WebGPUFramePipeline {
       // Blended world surfaces (coronae, atmosphere shells) over three's scene.
       this.world?.draw(this.scene, camera, target, 'transparent');
       this.parkedInteriorPass?.draw(renderer, this.scene, camera, this.world, target, target);
-      const drawForeground = (into) => {
-        this.foregroundPass.draw(renderer, this.scene, camera, this.world, into, target);
-      };
+      const drawForeground = (into, reuseColor) =>
+        this.foregroundPass.draw(renderer, this.scene, camera, this.world, into, target, reuseColor);
       if (this.post && !privateFrame) {
         this.post.run(this.scene, target, drawForeground);
       } else {

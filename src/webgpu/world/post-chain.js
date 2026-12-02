@@ -90,7 +90,7 @@ export class WebGPUPostChain {
 
   /**
    * sceneTarget: world colour + scene depth. drawForeground(target) renders the
-   * camera-attached layers into target (colour loaded, depth cleared).
+   * camera-attached layers and may hand back the resolved HDR target.
    * Present to the canvas unless a target is given (private prewarm frames).
    */
   run(scene, sceneTarget, drawForeground, present = true) {
@@ -108,7 +108,7 @@ export class WebGPUPostChain {
     }
     // A pass chain that drew nothing leaves the world in sceneTarget: its
     // depth is the scene's, which the foreground clears anyway.
-    drawForeground(read);
+    read = drawForeground(read, true) ?? read;
     // WebGL's TAA resolve goes here when enabled. UnrealBloomPass adds
     // directly into the current HDR readBuffer and never swaps the pair.
     this.bloom.render(read);

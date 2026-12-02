@@ -23,8 +23,8 @@ export class WorldForegroundPass {
     else this.layerCameras.delete(layer);
   }
 
-  draw(renderer, scene, camera, world, target, sceneTarget) {
-    if (!this.enabled) return;
+  draw(renderer, scene, camera, world, target, sceneTarget, reuseColor = false) {
+    if (!this.enabled) return target;
     const saved = renderer.getRenderTarget();
     const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
     const autoClear = renderer.autoClear;
@@ -53,7 +53,7 @@ export class WorldForegroundPass {
         into = this.msaaTarget;
         into.setSize(target.width, target.height);
         renderer.setRenderTarget(into);
-        if (world.primeMultisampleColor(target, into) === false) return;
+        if (world.primeMultisampleColor(target, into) === false) return target;
       } else if (!this.clearDepth && target !== sceneTarget) {
         // Post ping-pongs colour only. Draw against the actual opaque depth.
         into = sceneTarget;
@@ -77,7 +77,11 @@ export class WorldForegroundPass {
           view.layers.mask = mask;
         }
       }
+      // Post-processing can consume the resolved texture directly. Private
+      // captures and in-place callers still receive colour in their target.
+      if (reuseColor) return into;
       if (into !== target) renderer.copyTextureToTexture(into.texture, target.texture);
+      return target;
     } finally {
       for (const root of hidden) root.visible = true;
       renderer.autoClear = autoClear;
