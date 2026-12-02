@@ -10,6 +10,7 @@
 //
 // Node contract with the exporter is documented in tools/blender/halcyon/export.py.
 import * as THREE from 'three';
+import { webgpuPort } from '../../webgpu/registry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -173,6 +174,7 @@ export function assembleShip(gltf, def, probes = null) {
         reflectedLight.indirectSpecular += env * fresnel * vec3(1.0, 0.96, 0.9) * 1.25;
       `);
   };
+  webgpuPort('ship-surface')?.(glassCoat, null, null, true);
   for (const pane of glassPanes) {
     const coat = new THREE.Mesh(pane.geometry, glassCoat);
     coat.name = 'canopy-coat';
@@ -372,6 +374,7 @@ export function assembleShip(gltf, def, probes = null) {
       map: texture, emissiveMap: texture, emissive: 0xffffff, emissiveIntensity: 2.2,
       color: 0x000000, metalness: 0, roughness: 0.35,
     });
+    webgpuPort('ship-surface')?.(material);
     screenMaterials.push(material);
     return material;
   };

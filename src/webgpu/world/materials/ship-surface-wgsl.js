@@ -1,0 +1,288 @@
+// HALCYON GLB material library. The authored finish chunks are evaluated at
+// the same stages as their ShaderLib.physical counterparts in ship/surfaces.js.
+import * as THREE from 'three/webgpu';
+import { shipAmbient, shipEngine } from '../../../halcyon/ship/surfaces.js';
+import { PROBE_ZONES, probeFrame } from '../../../halcyon/gfx/probe-parallax.js';
+import { runOnBeforeCompile } from '../patch-uniforms.js';
+import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
+import { ENVMAP_CUBE_UV_LAYOUT, ENVMAP_CUBE_UV_WGSL, envMapCubeUVUniforms } from './three-extra-chunks-wgsl.js';
+import { GLASS_COAT, LAMP_GAIN, SHIP_FUNCTIONS, shipFinish } from './ship-finish-chunks.js';
+
+const layout = [
+  ['diffuse', 'vec3f'], ['opacity', 'f32'], ['emissive', 'vec3f'], ['roughness', 'f32'],
+  ['metalness', 'f32'], ['clearcoat', 'f32'], ['clearcoatRoughness', 'f32'], ['fog', 'f32'],
+  ['useEnv', 'f32'], ['hasMap', 'f32'], ['hasEmissiveMap', 'f32'], ['doubleSide', 'f32'],
+  ['zone', 'f32'], ['boxCenter', 'vec3f'], ['boxMin', 'vec3f'], ['boxMax', 'vec3f'],
+  ['uWorldToShip', 'mat4x4f'], ['uCabinIndirect', 'f32'], ['uShipCockpitWindow', 'f32'],
+  ['mapTransform', 'mat3x3f'], ['emissiveTransform', 'mat3x3f'],
+  ...Object.keys(shipAmbient).map((k) => [k, k === 'uShipPlanetCos' ? 'f32' : 'vec3f']),
+  ['uShipTime', 'f32'], ['uShipEnginePower', 'f32'], ...ENVMAP_CUBE_UV_LAYOUT,
+];
+
+const probe = /* wgsl */`
+fn probeLocalDir(world: vec3f) -> vec3f {
+  return normalize((U.uWorldToShip * vec4f(world, 0)).xyz);
+}
+fn shipIrradiance(n: vec3f) -> vec3f {
+  if (U.zone == 0) { return getIBLIrradiance(n); }
+  let dir = probeLocalDir(transformNormalByInverseViewMatrix(n, frame.viewMatrix));
+  return PI * textureCubeUV(envMap, envMapSampler, U.envMapRotation * dir, 1.0).rgb * U.envMapIntensity;
+}
+fn shipRadiance(view: vec3f, n: vec3f, rough: f32, worldPos: vec3f) -> vec3f {
+  if (U.zone == 0) { return getIBLRadiance(view, n, rough); }
+  let ray = normalize(mix(reflect(-view, n), n, pow4(rough)));
+  let worldDir = transformDirectionByInverseViewMatrix(ray, frame.viewMatrix);
+  let shipDir = probeLocalDir(worldDir);
+  let p = clamp((U.uWorldToShip * vec4f(worldPos, 1)).xyz, U.boxMin + 0.01, U.boxMax - 0.01);
+  let wall = select(U.boxMin, U.boxMax, shipDir >= vec3f(0));
+  let safe = max(abs(shipDir), vec3f(1e-4)) * select(vec3f(-1), vec3f(1), shipDir >= vec3f(0));
+  let t = max((wall - p) / safe, vec3f(0));
+  let hit = p + shipDir * min(t.x, min(t.y, t.z));
+  let boxed = normalize(hit - U.boxCenter);
+  let sampleDir = normalize(mix(boxed, shipDir, rough * rough));
+  let room = textureCubeUV(envMap, envMapSampler, U.envMapRotation * sampleDir, rough).rgb * U.envMapIntensity;
+  let escape = select(0.0, smoothstep(-0.34, -0.20, sampleDir.y) * (1.0 - smoothstep(0.10, 0.40, sampleDir.z)), U.zone == 2);
+  let outside = escape*(1.0 - rough * 0.6);
+  let soft = 0.006 + rough * rough * 0.5;
+  let exterior = mix(U.uShipWinSky, U.uShipPlanetColor, smoothstep(U.uShipPlanetCos - soft, U.uShipPlanetCos + soft, dot(worldDir, U.uShipPlanetDirWorld)));
+  return room * (1.0 - 0.85 * outside) + exterior * outside;
+}
+`;
+
+function build(spec, lamp, glass) {
+  const chunks = spec ? shipFinish(spec) : {};
+  return THREE_LIGHTING_WGSL + /* wgsl */`
+// ANGLE takes the coarse horizontal gradient on the lower framebuffer
+// row of each 2x2 quad in GL coordinates.
+var<private> upperRow: bool;
+fn shipDx(v: vec3f) -> vec3f {
+  let dx = dpdxFine(v);
+  return dx + select(vec3f(0), dpdyFine(dx), upperRow);
+}
+fn shipHeightDx(v: f32) -> f32 {
+  let dx = dpdxFine(v);
+  return dx + select(0.0, dpdyFine(dx), upperRow);
+}
+struct ShipUniforms { ${layout.map(([n,t]) => n+': '+t+', ').join('\n')} }
+@group(2) @binding(0) var<uniform> U: ShipUniforms;
+@group(2) @binding(1) var envMap: texture_2d<f32>;
+@group(2) @binding(2) var envMapSampler: sampler;
+@group(2) @binding(3) var mapTex: texture_2d<f32>;
+@group(2) @binding(4) var mapSampler: sampler;
+@group(2) @binding(5) var emissiveTex: texture_2d<f32>;
+@group(2) @binding(6) var emissiveSampler: sampler;
+${ENVMAP_CUBE_UV_WGSL}
+${probe}
+${spec ? SHIP_FUNCTIONS : ''}
+struct Out {
+  @builtin(position) clip: vec4f,
+  @location(0) viewPos: vec3f,
+  @location(1) normal: vec3f,
+  @location(2) paint: vec4f,
+  @location(3) pos: vec3f,
+  @location(4) objNormal: vec3f,
+  @location(5) uv: vec2f,
+  @location(6) world: vec3f,
+  @location(7) baked: vec3f,
+  @location(8) shadow: vec4f,
+}
+@vertex fn vs(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f,
+              @location(3) paint: vec4f, @location(4) baked: vec3f) -> Out {
+  var o: Out;
+  let mv = object.modelViewMatrix * vec4f(p, 1);
+  let transformedNormal = object.normalMatrix * n;
+  let wp = object.modelMatrix * vec4f(p, 1);
+  o.clip = frame.projectionMatrix * mv;
+  o.viewPos = -mv.xyz;
+  o.normal = normalize(transformedNormal);
+  o.paint = paint;
+  o.pos = p;
+  o.objNormal = n;
+  o.uv = uv;
+  o.baked = baked;
+  o.world = wp.xyz;
+  if (lights.numDirectionalShadows > 0u) {
+    let nWorld = transformNormalByInverseViewMatrix(transformedNormal, frame.viewMatrix);
+    o.shadow = lights.directionalShadowMatrix[0] * (wp + vec4f(nWorld * lights.directionalLightShadows[0].shadowNormalBias, 0));
+  }
+  return o;
+}
+fn clearcoatDirect(light: IncidentLight, view: vec3f, n: vec3f, rough: f32) -> vec3f {
+  var coat: PhysicalMaterial;
+  coat.roughness = rough;
+  coat.specularColorBlended = vec3f(0.04);
+  coat.specularF90 = 1.0;
+  return (saturate(dot(n, light.direction)) * light.color) * BRDF_GGX(light.direction, view, n, coat);
+}
+@fragment fn fs(i: Out, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+  upperRow = (u32(i.clip.y) & 1u) == 0u;
+  let vShipPaint = i.paint.rgb;
+  let vShipWear = i.paint.a;
+  let vShipPos = i.pos;
+  let vShipNrm = i.objNormal;
+  let vShipUv = i.uv;
+  let vViewPosition = i.viewPos;
+  var diffuseColor = vec4f(U.diffuse, U.opacity);
+  if (U.hasMap > 0.5) { diffuseColor *= textureSample(mapTex, mapSampler, (U.mapTransform * vec3f(i.uv, 1)).xy); }
+  var shipFootprint: f32;
+  var shipPanelSeam: f32;
+  var shipPanelTone: f32;
+  var shipPanelBump: f32;
+  var shipGroove: f32;
+  var shipBreakup: f32;
+  var shipChip: f32;
+  ${chunks.color_fragment || ''}
+  var roughnessFactor = U.roughness;
+  var metalnessFactor = U.metalness;
+  ${chunks.roughnessmap_fragment || ''}
+  ${chunks.metalnessmap_fragment || ''}
+  var normal = normalize(i.normal) * select(1.0, -1.0, U.doubleSide > 0.5 && !front);
+  var nonPerturbedNormal = normal;
+  ${chunks.normal_fragment_begin || ''}
+  ${chunks.normal_fragment_maps || ''}
+  var totalEmissiveRadiance = U.emissive;
+  if (U.hasEmissiveMap > 0.5) {
+    totalEmissiveRadiance *= textureSample(emissiveTex, emissiveSampler, (U.emissiveTransform * vec3f(i.uv, 1)).xy).rgb;
+  }
+  ${chunks.emissivemap_fragment || ''}
+  ${lamp ? `let vShipLampPos = i.pos;
+  var emissiveGain = 1.0; ${LAMP_GAIN[lamp] || ''} totalEmissiveRadiance *= emissiveGain;` : ''}
+  var material: PhysicalMaterial;
+  material.diffuseColor = diffuseColor.rgb;
+  material.diffuseContribution = diffuseColor.rgb * (1.0 - metalnessFactor);
+  material.metalness = metalnessFactor;
+  let dxy = max(abs(shipDx(nonPerturbedNormal)), abs(dpdyCoarse(nonPerturbedNormal)));
+  let geometryRoughness = max(max(dxy.x, dxy.y), dxy.z);
+  material.roughness = min(max(roughnessFactor, 0.0525) + geometryRoughness, 1.0);
+  material.specularColor = vec3f(0.04);
+  material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
+  material.specularF90 = 1.0;
+  var clearcoatRoughness = min(max(U.clearcoatRoughness, 0.0525) + geometryRoughness, 1.0);
+  ${chunks.lights_physical_fragment || ''}
+  let geometryPosition = -vViewPosition;
+  let geometryViewDir = select(normalize(vViewPosition), vec3f(0, 0, 1), frame.isOrthographic > 0.5);
+  let geometryClearcoatNormal = nonPerturbedNormal;
+  var reflectedLight: ReflectedLight;
+  var clearcoatSpecularDirect = vec3f(0);
+  var clearcoatSpecularIndirect = vec3f(0);
+  for (var j = 0u; j < lights.numPointLights + lights.numDirectionalLights; j++) {
+    var light: IncidentLight;
+    if (j < lights.numPointLights) {
+      light = getPointLightInfo(lights.pointLights[j], geometryPosition);
+    } else {
+      let d = j - lights.numPointLights;
+      light = getDirectionalLightInfo(lights.directionalLights[d]);
+      if (d < lights.numDirectionalShadows && light.visible && object.receiveShadow > 0.5) {
+        let s = lights.directionalLightShadows[0];
+        light.color *= getShadow(s.shadowMapSize, s.shadowIntensity, s.shadowBias, s.shadowRadius, i.shadow, fragCoordGL(i.clip));
+      }
+    }
+    RE_Direct(light, geometryPosition, normal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
+    if (U.clearcoat > 0) { clearcoatSpecularDirect += clearcoatDirect(light, geometryViewDir, geometryClearcoatNormal, clearcoatRoughness); }
+  }
+  var irradiance = getAmbientLightIrradiance(lights.ambientLightColor);
+  for (var j = 0u; j < lights.numHemisphereLights; j++) { irradiance += getHemisphereLightIrradiance(lights.hemisphereLights[j], normal); }
+  var ibl = vec3f(0);
+  var radiance = vec3f(0);
+  var coatRadiance = vec3f(0);
+  if (U.useEnv > 0.5) {
+    ibl = shipIrradiance(normal);
+    radiance = shipRadiance(geometryViewDir, normal, material.roughness, i.world);
+    if (U.clearcoat > 0) { coatRadiance = shipRadiance(geometryViewDir, geometryClearcoatNormal, clearcoatRoughness, i.world); }
+  }
+  RE_IndirectDiffuse(irradiance, geometryPosition, normal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
+  RE_IndirectSpecular(radiance, ibl, coatRadiance, geometryPosition, normal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
+  clearcoatSpecularIndirect += coatRadiance*EnvironmentBRDF(geometryClearcoatNormal, geometryViewDir, vec3f(0.04), 1.0, clearcoatRoughness);
+  reflectedLight.indirectDiffuse += material.diffuseContribution * i.baked * U.uCabinIndirect;
+  ${chunks.lights_fragment_end || (glass ? GLASS_COAT : '')}
+  var outgoing = (reflectedLight.directDiffuse+reflectedLight.indirectDiffuse)
+    +(reflectedLight.directSpecular + reflectedLight.indirectSpecular) + totalEmissiveRadiance;
+  if (U.clearcoat > 0) {
+    let Fcc = F_Schlick(vec3f(0.04), 1.0, saturate(dot(geometryClearcoatNormal, geometryViewDir)));
+    outgoing = outgoing * (1.0 - U.clearcoat * Fcc) + (clearcoatSpecularDirect + clearcoatSpecularIndirect) * U.clearcoat;
+  }
+  if (U.fog > 0.5) { outgoing = applyFog(outgoing, vViewPosition.z); }
+  return vec4f(outgoing, ${glass ? 'diffuseColor.a' : '1.0'});
+}`;
+}
+
+const origin = new THREE.Vector3();
+const boxes = Object.fromEntries(Object.entries(PROBE_ZONES).map(([key,z]) => [key, {
+  center: new THREE.Vector3(...z.center), min: new THREE.Vector3(...z.min), max: new THREE.Vector3(...z.max),
+}]));
+const identity = new THREE.Matrix3();
+
+function transform(texture) {
+  if (!texture) return identity;
+  if (texture.matrixAutoUpdate) texture.updateMatrix();
+  return texture.matrix;
+}
+
+export function portShipSurface(material, spec = null, lamp = null, glass = false) {
+  // Interior zone creation may clone a previously patched material. Its
+  // JSON metadata survives even when the GLSL patch itself did not.
+  let zone, cabinIndirect;
+  const box = () => boxes[zone];
+  const env = () => material.envMap?.mapping === THREE.CubeUVReflectionMapping ? material.envMap : null;
+  const envUniforms = envMapCubeUVUniforms(material, env);
+  // Probe directions are already in ship space. Only the PMREM convention
+  // applies there, regardless of the exterior material rotation.
+  const probeUniforms = envMapCubeUVUniforms({ envMapRotation: new THREE.Euler() }, env);
+  const emissive = new THREE.Color();
+  material.userData.wgslWorld = {
+    code: build(spec, lamp, glass), layout, bindingScope: 'pass',
+    onCompile(mat, renderer) {
+      const { uniforms } = runOnBeforeCompile(mat, renderer);
+      zone = uniforms.uWorldToShip ? mat.userData.probeParallax : null;
+      cabinIndirect = uniforms.uCabinIndirect;
+    },
+    uniforms: {
+      ...shipAmbient, ...shipEngine, ...probeFrame, ...envUniforms,
+      envMapRotation: { get value() { return (box() ? probeUniforms : envUniforms).envMapRotation.value; } },
+      diffuse: { get value() { return material.color; } },
+      opacity: { get value() { return material.opacity; } },
+      emissive: { get value() { return emissive.copy(material.emissive).multiplyScalar(material.emissiveIntensity); } },
+      roughness: { get value() { return material.roughness; } },
+      metalness: { get value() { return material.metalness; } },
+      clearcoat: { get value() { return material.clearcoat || 0; } },
+      clearcoatRoughness: { get value() { return material.clearcoatRoughness || 0; } },
+      fog: { get value() { return Number(material.fog); } },
+      useEnv: { get value() { return Number(!!env()); } },
+      envMap: { get value() { return env(); } },
+      hasMap: { get value() { return Number(!!material.map); } },
+      hasEmissiveMap: { get value() { return Number(!!material.emissiveMap); } },
+      map: { get value() { return material.map; } },
+      emissiveMap: { get value() { return material.emissiveMap; } },
+      mapTransform: { get value() { return transform(material.map); } },
+      emissiveTransform: { get value() { return transform(material.emissiveMap); } },
+      doubleSide: { get value() { return Number(material.side === THREE.DoubleSide); } },
+      zone: { get value() { return zone === 'cockpit' ? 2 : Number(!!box()); } },
+      boxCenter: { get value() { return box()?.center || origin; } },
+      boxMin: { get value() { return box()?.min || origin; } },
+      boxMax: { get value() { return box()?.max || origin; } },
+      uCabinIndirect: { get value() { return cabinIndirect?.value ?? 0; } },
+      uShipCockpitWindow: { get value() { return material.userData.cockpitWindowUniform?.value ?? 0; } },
+    },
+    attributes: [['position', 'vec3f'], ['normal', 'vec3f'], ['uv', 'vec2f'],
+      ['aPaint', 'vec4f'], ['aCabinIrradiance', 'vec3f']],
+    textures: [
+      { binding: 1, uniform: 'envMap', sampler: { binding: 2 } },
+      { binding: 3, uniform: 'map', sampler: { binding: 4 } },
+      { binding: 5, uniform: 'emissiveMap', sampler: { binding: 6 } },
+    ],
+    phase: glass ? 'transparent' : 'opaque',
+    get state() {
+      return {
+        cullMode: material.side === THREE.DoubleSide ? 'none' : material.side === THREE.BackSide ? 'front' : 'back',
+        blend: glass ? 'alpha' : 'none',
+        depthWrite: material.depthWrite,
+        depthTest: material.depthTest,
+        // Colour targets use reversed depth, so pulling a decal forward
+        // takes the opposite sign from WebGL's conventional depth buffer.
+        depthBias: material.polygonOffset ? -material.polygonOffsetUnits : 0,
+        depthBiasSlopeScale: material.polygonOffset ? -material.polygonOffsetFactor : 0,
+      };
+    },
+  };
+  return material;
+}

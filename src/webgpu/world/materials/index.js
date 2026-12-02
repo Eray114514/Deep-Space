@@ -94,3 +94,5 @@ registerWebGPUPort('k9-main', portK9Main);
 registerWebGPUPort('k9-fx', portK9Fx);
 import { portScatter } from './scatter-wgsl.js';
 registerWebGPUPort('scatter', portScatter);
+import { portShipSurface } from './ship-surface-wgsl.js';
+registerWebGPUPort('ship-surface', portShipSurface);

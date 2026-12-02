@@ -73,6 +73,7 @@
 //   phase       'background' (before everything) | 'opaque' (before three's
 //               scene) | 'transparent' (after it, sorted back to front)
 //   state       { depthTest, depthWrite, cullMode: 'none' | 'front' | 'back',
+//                 depthBias, depthBiasSlopeScale (native reversed-depth units),
 //                 blend: 'none' | 'alpha' | 'additive' | 'premultiplied' | GPUBlendState,
 //                 topology: 'triangle-list' | 'line-list' | 'point-list' }
 //   castShadow  false keeps a castShadow mesh out of the sun shadow map. By
@@ -240,7 +241,6 @@ export class WgslWorldRenderer {
     this.layouts = new WeakMap();     // geometry -> Map(material state -> vertex layout)
 
     this.frameGroup = null;
-    this.frameGroupShadowView = null;
     // The shadow pass cannot sample the map it writes: its group 0 binds the dummy.
     this.shadowPassFrameGroup = this.#frameGroup(this.shadowFrameBuffer, this.shadow.dummyView);
   }
@@ -453,7 +453,7 @@ export class WgslWorldRenderer {
     const st = desc.state || {};
     const cullMode = layout.points ? 'none' : faceCull ?? st.cullMode ?? 'back';
     const alphaToCoverageEnabled = samples > 1 && material.alphaToCoverage === true;
-    const fixed = [cullMode, frontFace, alphaToCoverageEnabled, st.depthTest, st.depthWrite, st.topology, typeof st.blend === 'object' ? JSON.stringify(st.blend) : st.blend].join(',');
+    const fixed = [cullMode, frontFace, alphaToCoverageEnabled, st.depthBias, st.depthBiasSlopeScale, st.depthTest, st.depthWrite, st.topology, typeof st.blend === 'object' ? JSON.stringify(st.blend) : st.blend].join(',');
     const key = `${kind}|${colorFormat}|${depthFormat}|${samples}|${clipDepth}|${instanced ? 1 : 0}|${layout.instanceColor}|${layout.key}|${fixed}`;
     let pipeline = state.pipelines.get(key);
     if (pipeline) return pipeline;
@@ -497,6 +497,7 @@ export class WgslWorldRenderer {
         depthStencil: {
           format: depthFormat,
           depthWriteEnabled: st.depthWrite !== false,
+          depthBias: st.depthBias || 0, depthBiasSlopeScale: st.depthBiasSlopeScale || 0,
           // Reversed depth: near is 1, far is 0.
           depthCompare: st.depthTest === false ? 'always' : 'greater-equal',
         },
@@ -664,34 +665,52 @@ export class WgslWorldRenderer {
     // A camera three has not rendered with yet still has a GL projection;
     // give it WebGPU's (z in [0, 1], reversed) exactly as three's render does.
     this.renderer._updateCamera?.(camera);
-    const lights = this.lights.collect(scene, camera);
-    const sun = lights.sun;
     this.stats.shadowCasters = 0;
-    if (sun) {
-      this.shadow.place(sun);
-      lights.writeShadowMatrix(this.shadow.glMatrix);
-      this.#renderShadow(scene, camera, sun);
-    }
-    this.device.queue.writeBuffer(this.lightsBuffer, 0, lights.data);
-    const view = this.shadow.bindingView;
-    if (!this.frameGroup || this.frameGroupShadowView !== view) {
-      this.frameGroup = this.#frameGroup(this.frameBuffer, view);
-      this.frameGroupShadowView = view;
-    }
+    this.#updateLights(scene, camera, this.shadow);
   }
 
-  /**
-   * Re-gather lights for another camera layer mask within the same frame
-   * (foreground layers) without redrawing the sun shadow map.
-   */
+  // The ship's key light owns a different shadow camera and map from the
+  // planet sun. Keep each target allocated across frames and render only
+  // the casters visible to this foreground layer.
+  beginLayer(scene, camera) {
+    this.#updateLights(scene, camera, this.layerShadow ??= new WorldShadow(this.device));
+  }
+
+  #updateLights(scene, camera, shadow) {
+    const lights = this.lights.collect(scene, camera);
+    const sun = lights.sun;
+    if (sun) {
+      // The parked ship refreshes its key shadow once per 90 frames. Let
+      // three consume needsUpdate for its own map after our foreground draw.
+      if (shadow === this.shadow || shadow.light !== sun || shadow.layers !== camera.layers.mask
+          || sun.shadow.autoUpdate || sun.shadow.needsUpdate
+          || shadow.size[0] !== sun.shadow.mapSize.x || shadow.size[1] !== sun.shadow.mapSize.y) {
+        shadow.place(sun);
+        this.#renderShadow(scene, camera, sun, shadow);
+        shadow.light = sun;
+        shadow.layers = camera.layers.mask;
+      }
+      lights.writeShadowMatrix(shadow.glMatrix);
+    }
+    this.device.queue.writeBuffer(this.lightsBuffer, 0, lights.data);
+    const view = shadow.bindingView;
+    if (shadow.frameGroupView !== view) {
+      shadow.frameGroup = this.#frameGroup(this.frameBuffer, view);
+      shadow.frameGroupView = view;
+    }
+    this.frameGroup = shadow.frameGroup;
+  }
+
+  // Auxiliary scope calls can refresh camera-space lights using their last
+  // world shadow, without rendering the casters a second time.
   updateLights(scene, camera) {
     const lights = this.lights.collect(scene, camera);
     if (lights.sun) lights.writeShadowMatrix(this.shadow.glMatrix);
+    this.frameGroup = this.shadow.frameGroup;
     this.device.queue.writeBuffer(this.lightsBuffer, 0, lights.data);
   }
 
-  #renderShadow(scene, mainCamera, light) {
-    const shadow = this.shadow;
+  #renderShadow(scene, mainCamera, light, shadow) {
     const casters = shadow.gather(scene, mainCamera);
     const target = shadow.attachment(light);
     const camera = shadow.camera;

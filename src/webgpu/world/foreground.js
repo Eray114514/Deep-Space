@@ -68,7 +68,7 @@ export class WorldForegroundPass {
         try {
           view.layers.set(layer);
           renderer._updateCamera(view);
-          world.updateLights(scene, view);
+          world.beginLayer(scene, view);
           world.draw(scene, view, into, 'background', foregroundDraw);
           world.draw(scene, view, into, 'opaque', foregroundDraw);
           renderer.render(scene, view);
