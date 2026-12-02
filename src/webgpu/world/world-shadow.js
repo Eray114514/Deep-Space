@@ -109,14 +109,11 @@ export class WorldShadow {
    * Casters for this frame: visible, castShadow, on a main-camera layer (as
    * WebGLShadowMap tests them), WGSL world material, inside the shadow frustum.
    */
-  gather(scene, mainCamera) {
+  gather(candidates) {
     const casters = this.casters;
     casters.length = 0;
     this.stats.culled = 0;
-    scene.traverseVisible((object) => {
-      if (!object.isMesh || !object.castShadow || !object.layers.test(mainCamera.layers)) return;
-      collectWorldDraws(casters, object, _frustum, 'shadow', this.stats);
-    });
+    for (const object of candidates) collectWorldDraws(casters, object, _frustum, 'shadow', this.stats);
     this.stats.casters = casters.length;
     return casters;
   }

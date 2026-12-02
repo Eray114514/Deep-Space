@@ -58,8 +58,19 @@ async function run() {
   const shadowReady = !world.shadow.incomplete && world.stats.shadowCasters === 2;
   world.stats.drawn = 0;
   world.draw(scene, camera, target, 'opaque');
+  const ready = world.stats.drawn;
+  let traversals = 0;
+  const visit = scene.traverseVisible.bind(scene);
+  scene.traverseVisible = callback => { traversals++; visit(callback); };
+  world.beginFrame(scene, camera);
+  for (const phase of ['background', 'opaque', 'transparent']) world.draw(scene, camera, target, phase);
+  const worldTraversals = traversals;
+  camera.layers.set(3);
+  world.draw(scene, camera, target, 'opaque');
+  const layerTraversals = traversals - worldTraversals;
+  camera.layers.set(0);
   await device.queue.onSubmittedWorkDone();
-  return { shadowPending, shadowReady, primedCold, primedReady, skipped, critical, ready: world.stats.drawn, count, sync, modules };
+  return { shadowPending, shadowReady, primedCold, primedReady, skipped, critical, ready, worldTraversals, layerTraversals, count, sync, modules };
 }
 
 const { server, port } = await startServer(0);
@@ -75,5 +86,5 @@ try {
   const result = await page.evaluate(run);
   assert.deepEqual(errors, []);
   console.log(result);
-  assert.deepEqual(result, { shadowPending: true, shadowReady: true, primedCold: false, primedReady: true, skipped: 0, critical: 2, ready: 2, count: 4, sync: 1, modules: 2 });
+  assert.deepEqual(result, { shadowPending: true, shadowReady: true, primedCold: false, primedReady: true, skipped: 0, critical: 2, ready: 2, worldTraversals: 1, layerTraversals: 1, count: 4, sync: 1, modules: 2 });
 } finally { await browser.close(); server.close(); }
