@@ -1048,8 +1048,12 @@ export const portOceanMaterial = worldMaterialPort(function (material) {
     attributes: [['position'], ['normal'], ['aLocal'], ['aDepth'], ['aPositionDelta'],
       ['aNormalDelta'], ['aDepthDelta'], ['aLodMorph'], ['aNearPatchPass'], ['aWaterCell']],
     layout: OCEAN_LAYOUT,
+    // The rebased ocean frame and ripple atlas belong to the camera and
+    // planet. Patch selection, LOD morph and cell size come from vertices.
+    bindingScope: 'pass',
     textures,
     firstDrawRequired: true,
+    chunkBundles: true,
     phase: 'transparent',
     state: { blend: 'alpha', depthWrite: true, cullMode: 'none' },
     onCompile(mat, renderer) {

@@ -42,6 +42,7 @@ export class WorldForegroundPass {
       hideWorldOnly(scene.children);
       renderer.autoClear = false;
       let into = target;
+      let depthCleared = false;
       if (this.clearDepth && this.msaaSamples > 1 && this.layers.length) {
         if (this.msaaTarget && this.msaaTarget.samples !== this.msaaSamples) this.releaseTargets();
         if (!this.msaaTarget) {
@@ -54,13 +55,14 @@ export class WorldForegroundPass {
         into.setSize(target.width, target.height);
         renderer.setRenderTarget(into);
         if (world.primeMultisampleColor(target, into) === false) return target;
+        depthCleared = true;
       } else if (!this.clearDepth && target !== sceneTarget) {
         // Post ping-pongs colour only. Draw against the actual opaque depth.
         into = sceneTarget;
         renderer.copyTextureToTexture(target.texture, into.texture);
       }
       renderer.setRenderTarget(into);
-      if (this.clearDepth) renderer.clearDepth();
+      if (this.clearDepth && !depthCleared) renderer.clearDepth();
       for (const layer of this.layers) {
         const view = this.layerCameras.get(layer) || camera;
         if (view !== camera) renderer.clearDepth();
