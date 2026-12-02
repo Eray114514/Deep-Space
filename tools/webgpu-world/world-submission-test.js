@@ -78,8 +78,38 @@ async function run() {
   world.draw(scene, camera, target, 'opaque');
   const layerTraversals = traversals - worldTraversals;
   camera.layers.set(0);
+  // Non-word-sized typed subview, overlapping writes and a skipped version.
+  const attr = new T.BufferAttribute(new Uint8Array(64).subarray(3, 32), 1);
+  const usage = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC;
+  const buffer = world.gpuBuffer(attr, usage);
+  const ranges = [];
+  device.queue.writeBuffer = (dest, offset, data, start, size) => {
+    if (dest === buffer) ranges.push([offset, size ?? data.byteLength]);
+    return write(dest, offset, data, start, size);
+  };
+  attr.array.fill(33, 5, 11);
+  attr.array[28] = 77;
+  attr.addUpdateRange(28, 1);
+  attr.addUpdateRange(6, 5);
+  attr.addUpdateRange(5, 3);
+  attr.needsUpdate = true;
+  world.gpuBuffer(attr, usage);
+  const read = device.createBuffer({ size: 32, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const encoder = device.createCommandEncoder();
+  encoder.copyBufferToBuffer(buffer, 0, read, 0, 32);
+  device.queue.submit([encoder.finish()]);
+  await read.mapAsync(GPUMapMode.READ);
+  const bytes = new Uint8Array(read.getMappedRange());
+  const partialCorrect = attr.array.every((v, i) => bytes[i] === v) && bytes[31] === 0;
+  read.unmap();
+  read.destroy();
+  attr.array[0] = 1;
+  attr.needsUpdate = true;
+  attr.addUpdateRange(13, 1);
+  attr.needsUpdate = true;
+  world.gpuBuffer(attr, usage);
   await device.queue.onSubmittedWorkDone();
-  return { shadowPending, shadowReady, primedCold, primedReady, skipped, critical, ready, worldTraversals, layerTraversals, objectUploads, packedBoth, count, sync, modules };
+  return { shadowPending, shadowReady, primedCold, primedReady, skipped, critical, ready, worldTraversals, layerTraversals, objectUploads, packedBoth, ranges, partialCorrect, count, sync, modules };
 }
 
 const { server, port } = await startServer(0);
@@ -95,5 +125,5 @@ try {
   const result = await page.evaluate(run);
   assert.deepEqual(errors, []);
   console.log(result);
-  assert.deepEqual(result, { shadowPending: true, shadowReady: true, primedCold: false, primedReady: true, skipped: 0, critical: 2, ready: 2, worldTraversals: 1, layerTraversals: 1, objectUploads: 2, packedBoth: true, count: 4, sync: 1, modules: 2 });
+  assert.deepEqual(result, { shadowPending: true, shadowReady: true, primedCold: false, primedReady: true, skipped: 0, critical: 2, ready: 2, worldTraversals: 1, layerTraversals: 1, objectUploads: 2, packedBoth: true, ranges: [[4, 8], [28, 4], [0, 32]], partialCorrect: true, count: 4, sync: 1, modules: 2 });
 } finally { await browser.close(); server.close(); }
