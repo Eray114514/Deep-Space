@@ -48,13 +48,15 @@ async function inGame(backend, view, settle, work) {
   try {
     await page.goto(`http://127.0.0.1:${port}/?renderer=${backend}&nolock=1&nohero=1&post=0`);
     await page.waitForFunction('window.NMS?.booted', null, { timeout: 180000 });
-    const adapter = await page.evaluate((backend) => {
+    const adapter = await page.evaluate(async (backend) => {
       const { renderer } = NMS._internals;
       if (!!renderer.isWebGPURenderer !== (backend === 'webgpu')) throw new Error('Backend fallback during ' + backend + ' parity');
       if (renderer.isWebGPURenderer) {
         const info = renderer.backend.device.adapterInfo || {};
         return [info.vendor, info.architecture, info.device].filter(Boolean).join(' ');
       }
+      const { trackOutdoorProbe } = await import('/tools/webgpu-world/world-parity-page.js');
+      trackOutdoorProbe();
       const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
       return gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL || gl.RENDERER);
     }, backend);
