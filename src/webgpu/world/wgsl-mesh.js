@@ -96,7 +96,7 @@
 // for the shadow pass). Group 2 shares an uploaded snapshot across meshes
 // with identical packed values. If a hook changes the values within the same
 // submission, that mesh gets a private snapshot: queue writes must never
-// overwrite data that an earlier encoded draw will read. Group 1 stays per mesh.
+// overwrite data that an earlier encoded draw will read. Group 1 uses a dynamic object offset within the submitted pass.
 //
 // Conventions for translated GLSL: gl_FragCoord.xy is
 // vec2f(position.x, frame.viewport.w - position.y); depth is reversed
@@ -195,6 +195,7 @@ export class WgslWorldRenderer {
     this.pipelineVariants = programs.variants;
     this.deformation = new WorldDeformation(device, (code, label) => this.shaderModule(code, label));
     this.groupDraws = new WeakMap();
+    this.objectBatches = [];
     this.floatFilterable = device.features.has('float32-filterable');
     // WebGL never clips at the far plane in practice (its float32 projection
     // rounds the far clip away), and the game places stars and the galactic
@@ -234,7 +235,7 @@ export class WgslWorldRenderer {
     });
     this.objectLayout = device.createBindGroupLayout({
       label: 'wgsl-world.object',
-      entries: [{ binding: 0, visibility: STAGES, buffer: { type: 'uniform' } }],
+      entries: [{ binding: 0, visibility: STAGES, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: OBJECT_BYTES } }],
     });
 
     // three r185's DFG LUT (WebGL `dfgLUT`): 16x16 RG half floats, linear, clamp.
@@ -602,11 +603,7 @@ export class WgslWorldRenderer {
     }
     let entry = draws.get(mesh);
     if (!entry) {
-      const objectBuffer = this.device.createBuffer({ size: OBJECT_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-      entry = {
-        objectBuffer, objectData: new Float32Array(OBJECT_BYTES / 4),
-        objectGroup: this.device.createBindGroup({ layout: this.objectLayout, entries: [{ binding: 0, resource: { buffer: objectBuffer } }] }),
-      };
+      entry = {};
       draws.set(mesh, entry);
     }
     if (desc.bindingScope === 'pass') {
@@ -666,18 +663,46 @@ export class WgslWorldRenderer {
     return entry;
   }
 
-  #writeObject(entry, mesh, view) {
+  // A draw hook can submit a nested view. Lease its CPU staging area and
+  // group independently until the corresponding command buffer is submitted.
+  #acquireObjects(count) {
+    const batch = this.objectBatches.pop() || { capacity: 0 };
+    batch.count = 0;
+    if (count <= batch.capacity) return batch;
+    const alignment = this.device.limits.minUniformBufferOffsetAlignment;
+    batch.stride = Math.ceil(OBJECT_BYTES / alignment) * alignment;
+    batch.capacity = Math.max(count, batch.capacity * 2);
+    batch.buffer?.destroy();
+    const size = batch.capacity * batch.stride;
+    batch.buffer = this.device.createBuffer({ label: 'wgsl-world.objects', size,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    batch.group = this.device.createBindGroup({ layout: this.objectLayout,
+      entries: [{ binding: 0, resource: { buffer: batch.buffer, size: OBJECT_BYTES } }] });
+    batch.data = new Float32Array(size / 4);
+    batch.offsets = Uint32Array.from({ length: batch.capacity }, (_, i) => i * batch.stride);
+    return batch;
+  }
+
+  #bindObject(pass, batch, mesh, view) {
     _mv.multiplyMatrices(view, mesh.matrixWorld);
     _n.getNormalMatrix(_mv);
-    const o = entry.objectData;
-    o.set(mesh.matrixWorld.elements, 0);
-    o.set(_mv.elements, 16);
+    const slot = batch.count++, o = batch.data, base = batch.offsets[slot] / 4;
+    o.set(mesh.matrixWorld.elements, base);
+    o.set(_mv.elements, base + 16);
     const n = _n.elements;
-    o[32] = n[0]; o[33] = n[1]; o[34] = n[2]; o[35] = 0;
-    o[36] = n[3]; o[37] = n[4]; o[38] = n[5]; o[39] = 0;
-    o[40] = n[6]; o[41] = n[7]; o[42] = n[8];
-    o[44] = mesh.receiveShadow ? 1 : 0;
-    this.device.queue.writeBuffer(entry.objectBuffer, 0, o);
+    o[base + 32] = n[0]; o[base + 33] = n[1]; o[base + 34] = n[2];
+    o[base + 36] = n[3]; o[base + 37] = n[4]; o[base + 38] = n[5];
+    o[base + 40] = n[6]; o[base + 41] = n[7]; o[base + 42] = n[8];
+    o[base + 44] = mesh.receiveShadow ? 1 : 0;
+    pass.setBindGroup(1, batch.group, batch.offsets, slot, 1);
+  }
+
+  #submitObjects(encoder, pass, batch) {
+    pass.end();
+    if (batch.count) this.device.queue.writeBuffer(batch.buffer, 0, batch.data.buffer, 0,
+      (batch.count - 1) * batch.stride + OBJECT_BYTES);
+    this.device.queue.submit([encoder.finish()]);
+    this.objectBatches.push(batch);
   }
 
   #writeFrame(buffer, projection, view, position, width, height, orthographic, near, far) {
@@ -828,6 +853,7 @@ export class WgslWorldRenderer {
       depthStencilAttachment: { view: target, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
     });
     this.passId++;
+    const objects = this.#acquireObjects(casters.length);
     for (const item of casters) {
       const mesh = item.isMesh ? item : item.mesh;
       const material = item.material, group = item.isMesh ? null : item.group;
@@ -842,17 +868,14 @@ export class WgslWorldRenderer {
         continue;
       }
       const entry = this.drawState(mesh, state, desc, group);
-      this.#writeObject(entry, mesh, camera.matrixWorldInverse);
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, this.shadowPassFrameGroup);
-      pass.setBindGroup(1, entry.objectGroup);
+      this.#bindObject(pass, objects, mesh, camera.matrixWorldInverse);
       pass.setBindGroup(2, entry.materialGroup);
       if (state.deformationLayout) this.deformation.bind(pass, state, mesh, entry, this.passId);
       this.#bindGeometry(pass, layout, mesh, instanced, group, entry);
     }
-    pass.end();
-    // Submitted before the colour passes rewrite the per-mesh buffers.
-    this.device.queue.submit([encoder.finish()]);
+    this.#submitObjects(encoder, pass, objects);
     this.stats.shadowCasters = casters.length;
   }
 
@@ -950,6 +973,7 @@ export class WgslWorldRenderer {
       depthStencilAttachment: { view: depthTexture.createView(), depthLoadOp: 'load', depthStoreOp: 'store' },
     });
     this.passId++;
+    const objects = this.#acquireObjects(items.length);
     for (const item of items) {
       const mesh = item.mesh || item;
       const material = item.material, group = item.group ?? null;
@@ -964,9 +988,8 @@ export class WgslWorldRenderer {
       const colorInstances = Boolean(instanced && desc.instanceColorVertex && mesh.instanceColor);
       const layout = this.vertexLayout(state, geometry, instanced, colorInstances, !!mesh.isPoints);
       const entry = this.drawState(mesh, state, desc, group);
-      this.#writeObject(entry, mesh, camera.matrixWorldInverse);
       pass.setBindGroup(0, this.frameGroup);
-      pass.setBindGroup(1, entry.objectGroup);
+      this.#bindObject(pass, objects, mesh, camera.matrixWorldInverse);
       pass.setBindGroup(2, entry.materialGroup);
       if (state.deformationLayout) this.deformation.bind(pass, state, mesh, entry, this.passId);
       const split = !mesh.isPoints && material.transparent === true && material.side === THREE.DoubleSide && material.forceSinglePass === false;
@@ -981,8 +1004,7 @@ export class WgslWorldRenderer {
       }
       if (this.hooks) mesh.onAfterRender?.(this.renderer, scene, camera, geometry, material, group);
     }
-    pass.end();
-    this.device.queue.submit([encoder.finish()]);
+    this.#submitObjects(encoder, pass, objects);
     return items.length;
   }
 }
