@@ -591,10 +591,14 @@ export class WgslWorldRenderer {
     const depth = this.gpuTexture(target.depthTexture || this.renderer._textures.get(target).depthTexture);
     const pending = new Set();
     if (foreground?.msaaSamples > 1) pending.add(this.#primePipeline(color.format, foreground.msaaSamples, true));
+    const foregroundLayers = new THREE.Layers();
+    foregroundLayers.disableAll();
+    for (const layer of foreground?.layers || []) foregroundLayers.enable(layer);
+    for (const layer of foreground?.layerCameras?.keys() || []) foregroundLayers.enable(layer);
     scene.traverse(mesh => {
       if (!(mesh.isMesh || mesh.isPoints)) return;
       const inWorld = mesh.layers.test(camera.layers);
-      const inForeground = foreground?.layers.some(layer => mesh.layers.isEnabled(layer));
+      const inForeground = mesh.layers.test(foregroundLayers);
       const inParked = parked?.layers.some(layer => mesh.layers.isEnabled(layer));
       if (!inWorld && !inForeground && !inParked) return;
       const instanced = Boolean(mesh.isInstancedMesh);
@@ -613,8 +617,10 @@ export class WgslWorldRenderer {
           }
         };
         if (inWorld) warmColor(depth.sampleCount, false);
-        if (inForeground) warmColor(foreground.msaaSamples || 1, true);
-        if (inParked) warmColor(1, true);
+        if (inForeground && foreground.msaaSamples > 1) warmColor(foreground.msaaSamples, true);
+        // Keeping scene depth selects the single-sample HDR target even for
+        // a layer that normally uses the multisampled foreground projection.
+        if (inForeground || inParked) warmColor(1, true);
         if (mesh.castShadow && !mesh.isPoints && desc.castShadow !== false) {
           const shadowLayout = this.vertexLayout(state, mesh.geometry, instanced);
           pending.add(this.pipeline(material, state, 'shadow', null, SHADOW_FORMAT, instanced, shadowLayout,
