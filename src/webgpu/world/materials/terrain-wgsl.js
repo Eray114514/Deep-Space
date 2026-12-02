@@ -42,6 +42,7 @@ import { runOnBeforeCompile } from '../patch-uniforms.js';
 export const TERRAIN_LAYOUT = [
   ['diffuse', 'vec3f'], ['opacity', 'f32'], ['emissive', 'vec3f'], ['roughness', 'f32'],
   ['metalness', 'f32'], ['fog', 'f32'],
+  ['uLandingPad', 'vec4f'], ['uLandingRadius', 'f32'],
   ['uTime', 'f32'], ['uSeaCausticK', 'f32'], ['uSeaAbsorption', 'vec3f'], ['uEarthLike', 'f32'],
   ['uSeaScatter', 'vec3f'], ['uDetailK', 'f32'],
   ['uTerrainViewToLocal', 'mat3x3f'], ['uTerrainDomains', 'array<vec4f, 14>'],
@@ -137,6 +138,15 @@ fn terrainRegionalField(p: vec3f) -> f32 {
   return broad * 0.38 + regional * 0.30 + drainage * 0.20 + fine * 0.12;
 }
 
+// A freshly approached pad may still consist of kilometre-wide triangles.
+// Place its displayed ground at the contact height used by the parked ship.
+// Use the same planet-local falloff on both sides of each chunk boundary.
+fn landingOffset(local: vec3f) -> vec3f {
+  if (U.uLandingPad.w == 0.0) { return vec3f(0.0); }
+  let weight = 1.0 - smoothstep(U.uLandingRadius, 2.0 * U.uLandingRadius, distance(local, U.uLandingPad.xyz));
+  return normalize(U.uLandingPad.xyz) * (U.uLandingPad.w * weight);
+}
+
 struct VOut {
   @builtin(position) position: vec4f,
   @location(0) vViewPosition: vec3f,
@@ -166,6 +176,7 @@ struct VOut {
   transformed += aPositionDelta * aLodMorph;
   out.vSurfaceHeight = aSurfaceHeight.x + aSurfaceHeight.y * aLodMorph;
   out.vLocalPos = aLocal + aPositionDelta * aLodMorph;
+  transformed += landingOffset(out.vLocalPos);
   out.vLocalNrm = normalize(normal + aNormalDelta * aLodMorph);
   // vRadialView is written by the GLSL vertex stage but never read: not carried.
   out.vMat = aMat + aMatDelta * aLodMorph;
@@ -186,9 +197,10 @@ struct VOut {
 }
 
 // customDepthMaterial (terrainDepthMaterial): MeshDepthMaterial + LOD morph.
-@vertex fn vs_shadow(@location(0) position: vec3f, @location(6) aPositionDelta: vec3f, @location(10) aLodMorph: f32) -> @builtin(position) vec4f {
+@vertex fn vs_shadow(@location(0) position: vec3f, @location(2) aLocal: vec3f, @location(6) aPositionDelta: vec3f, @location(10) aLodMorph: f32) -> @builtin(position) vec4f {
   var transformed = vec3f(position);
   transformed += aPositionDelta * aLodMorph;
+  transformed += landingOffset(aLocal + aPositionDelta * aLodMorph);
   var mvPosition = vec4f(transformed, 1.0);
   mvPosition = object.modelViewMatrix * mvPosition;
   return frame.projectionMatrix * mvPosition;
@@ -658,7 +670,10 @@ const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.Doub
 export function portTerrainMaterial(material /* , planet */) {
   if (!material?.isMeshStandardMaterial) return material;
   const emissive = new THREE.Color();
+  const landingPad = new THREE.Vector4(0, 0, 0, 0);
+  const landingRadius = { value: 0 };
   const desc = {
+    landingPad, landingRadius,
     code: terrainWGSL,
     layout: TERRAIN_LAYOUT,
     // Chunk morph is a vertex attribute. Group 2 depends on the planet,
@@ -681,6 +696,8 @@ export function portTerrainMaterial(material /* , planet */) {
     onCompile(mat, renderer) {
       const shader = runOnBeforeCompile(mat, renderer);
       const uniforms = { ...shader.uniforms };
+      uniforms.uLandingPad = { value: landingPad };
+      uniforms.uLandingRadius = landingRadius;
       uniforms.diffuse = { get value() { return mat.color; } };
       uniforms.opacity = { get value() { return mat.opacity; } };
       uniforms.emissive = { get value() { return emissive.copy(mat.emissive).multiplyScalar(mat.emissiveIntensity); } };
