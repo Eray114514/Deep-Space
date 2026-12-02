@@ -9,7 +9,8 @@
 // - AdditiveBlending without premultipliedAlpha uses explicit GPUBlendState
 //   matching WebGL's blendFuncSeparate(SRC_ALPHA, ONE, ONE, ONE).
 // - The original WebGL ShaderMaterial omitted <logdepthbuf_*>; under WebGPU
-//   reversed depth is handled automatically by the pipeline.
+//   the fragment entry converts its window depth for testing against the terrain.
+import { webglWindowFragmentWGSL } from '../webgl-window-depth.js';
 import { worldMaterialPort } from '../../registry.js';
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
@@ -47,13 +48,14 @@ struct VOut {
   return out;
 }
 
-@fragment fn fs(in: VOut) -> @location(0) vec4f {
+fn fragmentColor(in: VOut) -> vec4f {
   var f = abs(dot(normalize(in.vN), normalize(in.vV)));
   f = f * f * (3.0 - 2.0 * f);
   let t = clamp(in.vT, 0.0, 1.0);
   let k = pow(1.0 - t, 1.7) * (0.35 + 0.65 * smoothstep(0.0, 0.06, t));
   return vec4f(U.uColor * (U.uGain * f * k), 1.0);
 }
+${webglWindowFragmentWGSL()}
 `;
 
 // three's AdditiveBlending without premultiplied alpha (WebGLState):

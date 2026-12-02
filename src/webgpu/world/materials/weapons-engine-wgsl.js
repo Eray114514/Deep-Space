@@ -46,12 +46,9 @@
 // - getTangentFrame negates dpdy (WebGPU window y runs down), as in G13.
 // - Lens: `fs` (a local in GLSL) is renamed `fs_` (it would shadow the entry
 //   point); the macro variants RET / NO_PORTAL are generated per material.
-// - Lens and heat are ShaderMaterials without the logdepthbuf chunks: on
-//   WebGL they write ordinary window depth while every other weapon program
-//   writes logarithmic depth, so their depth tests against the gun are not
-//   meaningful there. The WGSL world renderer uses one reversed depth for
-//   all; see the G18 report. The heat's polygonOffset has no equivalent in
-//   the renderer state (no depthBias field).
+// - Lens and heat omit the logdepth chunks on WebGL. Convert their window Z
+//   at the fragment so the gun and a sloping lens intersect as authored.
+import { webglWindowFragmentWGSL } from '../webgl-window-depth.js';
 import * as THREE from 'three/webgpu';
 import { worldMaterialPort } from '../../registry.js';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
@@ -813,7 +810,7 @@ fn envMap(r: vec3f) -> vec3f {
 fn seg(p: vec2f, a: vec2f, b: vec2f) -> f32 { let pa = p - a; let ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)); }
 fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
 
-@fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
+fn fragmentColor(in: VOut, frontFacing: bool) -> vec4f {
   let d = normalize(in.vView); let f = normalize(in.vF); let rr = normalize(in.vR); let uu = normalize(in.vU);
   var n = normalize(in.vN); if (!frontFacing) { n = -n; }
   let ndv = clamp(-dot(d, n), 0.0, 1.0); let fres = pow(1.0 - ndv, 4.0);
@@ -899,6 +896,7 @@ ${RET === 0 ? `
   }
   return vec4f(col, a);
 }
+${webglWindowFragmentWGSL(true)}
 `;
   lensCodeCache.set(key, code);
   return code;
@@ -962,12 +960,13 @@ struct VOut {
   return out;
 }
 
-@fragment fn fs(in: VOut) -> @location(0) vec4f {
+fn fragmentColor(in: VOut) -> vec4f {
   let f = 0.5 + 0.5 * abs(dot(normalize(in.vN), normalize(in.vV)));
   let k = smoothstep(0.1, 1.0, in.vK);
   let c = mix(vec3f(0.85, 0.05, 0.01), vec3f(2.4, 0.62, 0.1), k * U.uHeat) * U.uHeat * (0.16 + 0.84 * k) * f;
   return vec4f(c, 1.0);
 }
+${webglWindowFragmentWGSL()}
 `;
 
 export function portWeaponHeat(material) {

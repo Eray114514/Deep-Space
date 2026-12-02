@@ -10,6 +10,8 @@
 // into them. GLSL's `?:` on vec2 becomes select() (both operands are
 // finite). Parameters GLSL reassigns become `<name>_in` copied into a `var`.
 
+import { webglWindowFragmentWGSL } from '../webgl-window-depth.js';
+
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
 // The shared starflowUniforms (src/starflow.js) first, then each material's own.
@@ -167,7 +169,7 @@ ${STARFLOW_FRAGMENT_CORE}
   return packVaryings(vColor, vBright);
 }
 
-@fragment fn fs(in: VOut) -> @location(0) vec4f {
+fn fragmentColor(in: VOut) -> vec4f {
   unpackVaryings(in);
   let vColor = in.vColor;
   let vBright = in.vExtra;
@@ -177,6 +179,7 @@ ${STARFLOW_FRAGMENT_CORE}
   let c = starflowShift(vColor) * (1.0 + 0.5 * (1.0 - r));
   return vec4f(c, 1.0) * a * starflowTrail() * vBright * vEnergy * (1.0 - U.uDim * 0.97) * U.uSky;
 }
+${webglWindowFragmentWGSL()}
 `;
 
 // Galactic backdrop (makeStarflowBackdropMaterial). vExtra carries vAlpha.
@@ -195,7 +198,7 @@ ${STARFLOW_FRAGMENT_CORE}
   return packVaryings(vColor, vAlpha);
 }
 
-@fragment fn fs(in: VOut) -> @location(0) vec4f {
+fn fragmentColor(in: VOut) -> vec4f {
   unpackVaryings(in);
   let vColor = in.vColor;
   let vAlpha = in.vExtra;
@@ -205,6 +208,7 @@ ${STARFLOW_FRAGMENT_CORE}
   return vec4f(starflowShift(vColor) * 0.78,
     a * starflowTrail() * vAlpha * pow(vEnergy, 1.8) * (1.0 - U.uDim * 0.985) * U.uSky);
 }
+${webglWindowFragmentWGSL()}
 `;
 
 // three's AdditiveBlending without premultiplied alpha (WebGLState):
