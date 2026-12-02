@@ -1108,7 +1108,7 @@ function createSurfaceMaterials(i) {
     let U = "em|" + O + "|" + q;
     if (M.has(U)) return M.get(U);
     let T = new THREE.MeshBasicMaterial({ color: new THREE.Color(O).multiplyScalar(q), toneMapped: true });
-    return T.name = "emissive", M.set(U, T), T;
+    return T.name = "emissive", webgpuPort("basic-material")?.(T), M.set(U, T), T;
   }
   let z = createDecalLibrary(i, o);
   // [深空] Bake the texture sets behind `names` without stalling a frame: the

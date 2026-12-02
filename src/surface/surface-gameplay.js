@@ -29,16 +29,19 @@ const _east = new THREE.Vector3();
 const _north = new THREE.Vector3();
 const _mat4 = new THREE.Matrix4();
 
+// WebGPU: draw plain props with the WGSL MeshStandardMaterial port, as WebGL lights them.
+const portPlainStandard = (material) => (webgpuPort('standard-material')?.(material, true), material);
+
 function buildDefaultGrenadeMesh() {
   const g = new THREE.Group();
   const body = new THREE.Mesh(
     new THREE.SphereGeometry(0.036, 14, 10),
-    new THREE.MeshStandardMaterial({ color: 0x3b4732, roughness: 0.62, metalness: 0.25 }),
+    portPlainStandard(new THREE.MeshStandardMaterial({ color: 0x3b4732, roughness: 0.62, metalness: 0.25 })),
   );
   body.scale.y = 1.18;
   constspoon = new THREE.Mesh(
     new THREE.BoxGeometry(0.012, 0.055, 0.018),
-    new THREE.MeshStandardMaterial({ color: 0x8a9298, roughness: 0.35, metalness: 0.85 }),
+    portPlainStandard(new THREE.MeshStandardMaterial({ color: 0x8a9298, roughness: 0.35, metalness: 0.85 })),
   );
   constspoon.position.set(0.018, 0.015, 0);
   g.add(body, constspoon);

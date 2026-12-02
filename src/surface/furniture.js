@@ -1351,7 +1351,7 @@ roughnessFactor = clamp( mix( roughnessFactor, ghJc.a, ghJt ), 0.04, 1.0 );
   return [t.r, t.g, t.b];
 };
 function Nj(o2, t, e = {}) {
-  if (t.lite) return o2;
+  if (t.lite) return webgpuPort("standard-material")?.(o2, true), o2;
   let s = e.tile || o2.map && o2.map.userData.tile || o2.roughnessMap && o2.roughnessMap.userData.tile || o2.normalMap && o2.normalMap.userData.tile || [1, 1], n = o2.defines = o2.defines || {}, i = e.layout ? Array.isArray(e.cell) ? e.cell : [e.cell, e.cell] : [1, 1], a = e.layout ? e.joint : null, r = e.cellVar || {}, l = t.lite ? null : e.detail, c = t.lite ? null : e.wear;
   t.lite || (n.HAB_DETAIL = "", n.HAB_WEAR = ""), e.depth && (n.HAB_DEPTH = Number(e.depth).toFixed(5)), o2.map || (o2.map = t.white), o2.roughnessMap || (o2.roughnessMap = t.ormWhite), o2.normalMap || (o2.normalMap = t.flat, o2.normalScale.set(1, 1));
   let h = l ? Array.isArray(l.tile) ? l.tile : [l.tile, l.tile] : [1, 1], f = a ? rD(a.color ?? 2105376) : [0, 0, 0], u = c && c.tint !== void 0 ? Array.isArray(c.tint) ? c.tint : rD(c.tint) : [1, 1, 1], d = (v, y, M, w) => ({ value: new THREE.Vector4(v, y, M, w) }), m = { ghMacro: { value: t.macro }, ghDetail: { value: l ? l.map : t.anyDetail }, ghP: d(e.macro || 0, e.macroRough || 0, 1 / (e.period || 13.7), c ? 1 / (c.period || 6.3) : 1), ghT: d(1 / s[0], 1 / s[1], i[0], i[1]), ghL: d(e.layout ? Oj[e.layout] : 0, e.layout === "grid" && e.turn || 0, e.round || 0, e.herr || 5), ghX: d(e.warp || 0, e.dual ? 0.9 : 0, e.chips ? 15 : 0, 0), ghD: l ? d(1 / h[0], 1 / h[1], l.normal ?? 0.3, l.rough ?? 0.1) : d(1, 1, 0, 0), ghD2: d(l ? l.albedo ?? 0 : 0, l ? l.mask ?? 0 : 0, l ? l.boost ?? 0 : 0, a && a.burnish || 0), ghJ: a ? d(a.w ?? 1e-3, a.bevel ?? 2e-3, a.slope ?? 0.6, a.ao ?? 0.5) : d(0, 0, 0, 0), ghJc: d(f[0], f[1], f[2], a ? a.rough ?? 0.85 : 1), ghC: d(r.tone || 0, r.tilt || 0, r.pillow || 0, r.rough || 0), ghW0: c ? d(c.lo ?? 0.55, c.hi ?? 0.7, c.breakup ?? 0.3, c.crack || 0) : d(2, 3, 0, 0), ghW1: c ? d(c.baseAlbedo ?? 0.45, c.rim || 0, c.rough || 0, c.rimRough || 0) : d(0, 0, 0, 0), ghW2: c ? d(c.streak || 0, c.streakRough || 0, c.baseRough ?? 0.25, 0) : d(0, 0, 0, 0), ghFl: d(t.floors[0], t.floors[1], c && e.world !== false && c.base || 0, c && c.hand || 0), ghWc: { value: new THREE.Vector3(u[0], u[1], u[2]) } };
@@ -1375,7 +1375,7 @@ function lD({ anisotropy: o2 = 8, floors: t = [0, 3.8], detail: e = false } = {}
   let s = performance.now(), n = iD(o2), i = performance.now() - s, a = { macro: n.macro, flat: n.flat, white: n.white, ormWhite: n.ormWhite, anyDetail: n.detail.polish, floors: t, lite: !e }, r = (C, L) => Nj(C, a, L), l = n.detail, c = (C, L = C) => new THREE.Vector2(C, L), h = (C) => {
     for (let L of Object.keys(C)) C[L] === void 0 && delete C[L];
     return C;
-  }, f = (C) => new THREE.MeshStandardMaterial(h(C)), u = (C) => new THREE.MeshPhysicalMaterial(h(C)), d = (C, L = {}) => ({ map: C.map, normalMap: C.normalMap, roughnessMap: C.roughnessMap, roughness: 1, metalness: 0, ...L }), m = (C, L, A = L) => {
+  }, f = (C) => { let L = new THREE.MeshStandardMaterial(h(C)); return webgpuPort("standard-material")?.(L, true), L; }, u = (C) => new THREE.MeshPhysicalMaterial(h(C)), d = (C, L = {}) => ({ map: C.map, normalMap: C.normalMap, roughnessMap: C.roughnessMap, roughness: 1, metalness: 0, ...L }), m = (C, L, A = L) => {
     let O = C.clone();
     return O.repeat.set(1 / L, 1 / A), O.userData = { tile: [L, A] }, O.needsUpdate = true, O;
   }, p = {};
@@ -1879,7 +1879,7 @@ function mD(o2, t) {
   let e = /* @__PURE__ */ new Map(), s = /* @__PURE__ */ new Map(), n = {}, i = (h, f) => {
     if (!s.has(h)) {
       let u = f();
-      u.name = u.name || "prop:" + h, s.set(h, u), n[h] = u;
+      u.name = u.name || "prop:" + h, u.isMeshStandardMaterial && webgpuPort("standard-material")?.(u, true), s.set(h, u), n[h] = u;
     }
     return s.get(h);
   };
