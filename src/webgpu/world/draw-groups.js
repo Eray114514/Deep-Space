@@ -21,3 +21,27 @@ export function collectWorldDraws(items, object, frustum, phase, stats) {
     items.push(object);
   }
 }
+
+// Classify each group once, before the background pass. World and foreground
+// cameras can use different masks even when they are the same Camera object.
+export function collectColorDraws(lists, object, frustum, stats) {
+  const materials = object.material;
+  if (!Array.isArray(materials)) {
+    const desc = resolveWorldMaterial(materials);
+    if (!desc || !materials.visible || (object.isPoints && !desc.pointSprites)) return;
+    if (object.frustumCulled && !frustum.intersectsObject(object)) { stats.culled++; return; }
+    lists[desc.phase || 'opaque'].push(object);
+  } else {
+    let checkedBounds = false;
+    for (const group of object.geometry.groups) {
+      const material = materials[group.materialIndex];
+      const desc = resolveWorldMaterial(material);
+      if (!desc || !material.visible || (object.isPoints && !desc.pointSprites)) continue;
+      if (!checkedBounds) {
+        checkedBounds = true;
+        if (object.frustumCulled && !frustum.intersectsObject(object)) { stats.culled++; return; }
+      }
+      lists[desc.phase || 'opaque'].push({ mesh: object, material, group, renderOrder: object.renderOrder });
+    }
+  }
+}

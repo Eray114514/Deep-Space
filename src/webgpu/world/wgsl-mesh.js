@@ -110,7 +110,7 @@ import { vertexField, shaderInput } from './vertex-formats.js';
 import { packVertexSlots } from './pack-vertex-slots.js';
 import { WorldDeformation } from './deformation.js';
 import { resolveWorldMaterial } from '../registry.js';
-import { collectWorldDraws } from './draw-groups.js';
+import { collectColorDraws } from './draw-groups.js';
 import { TexelData } from './texel-data.js';
 import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
 import { WorldShadow, SHADOW_FORMAT, shadowCullMode } from './world-shadow.js';
@@ -763,8 +763,25 @@ export class WgslWorldRenderer {
     this.#updateLights(scene, camera, this.layerShadow ??= new WorldShadow(this.device));
   }
 
+  #collectScene(scene, camera) {
+    _projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    _frustum.setFromProjectionMatrix(_projView, THREE.WebGPUCoordinateSystem, camera.reversedDepth);
+    const lists = { scene, camera, mask: camera.layers.mask, next: 'background',
+      background: [], opaque: [], transparent: [], lights: [], shadowCandidates: [] };
+    scene.traverseVisible(object => {
+      if (!object.layers.test(camera.layers)) return;
+      if (object.isLight) lists.lights.push(object);
+      if (!(object.isMesh || object.isPoints)) return;
+      if (object.castShadow && object.isMesh) lists.shadowCandidates.push(object);
+      if (object.isPoints && object.material?.userData?.wgslWorld?.pointSprites) this.maxPointSize ??= maxPointSize();
+      collectColorDraws(lists, object, _frustum, this.stats);
+    });
+    return lists;
+  }
+
   #updateLights(scene, camera, shadow) {
-    const lights = this.lights.collect(scene, camera);
+    const lists = this.colorLists = this.#collectScene(scene, camera);
+    const lights = this.lights.collect(scene, camera, lists.lights);
     const sun = lights.sun;
     if (sun) {
       // The parked ship refreshes its key shadow once per 90 frames. Let
@@ -773,7 +790,7 @@ export class WgslWorldRenderer {
           || sun.shadow.autoUpdate || sun.shadow.needsUpdate
           || shadow.size[0] !== sun.shadow.mapSize.x || shadow.size[1] !== sun.shadow.mapSize.y) {
         shadow.place(sun);
-        this.#renderShadow(scene, camera, sun, shadow);
+        this.#renderShadow(scene, camera, sun, shadow, lists.shadowCandidates);
         shadow.light = sun;
         shadow.layers = camera.layers.mask;
       }
@@ -791,15 +808,16 @@ export class WgslWorldRenderer {
   // Auxiliary scope calls can refresh camera-space lights using their last
   // world shadow, without rendering the casters a second time.
   updateLights(scene, camera) {
-    const lights = this.lights.collect(scene, camera);
+    const lists = this.colorLists = this.#collectScene(scene, camera);
+    const lights = this.lights.collect(scene, camera, lists.lights);
     if (lights.sun) lights.writeShadowMatrix(this.shadow.glMatrix);
     this.frameGroup = this.shadow.frameGroup;
     this.device.queue.writeBuffer(this.lightsBuffer, 0, lights.data);
   }
 
-  #renderShadow(scene, mainCamera, light, shadow) {
+  #renderShadow(scene, mainCamera, light, shadow, candidates) {
     shadow.incomplete = false;
-    const casters = shadow.gather(scene, mainCamera);
+    const casters = shadow.gather(candidates);
     const target = shadow.attachment(light);
     const camera = shadow.camera;
     this.#writeFrame(this.shadowFrameBuffer, shadow.projection, camera.matrixWorldInverse, camera.position,
@@ -888,19 +906,19 @@ export class WgslWorldRenderer {
 
   /** Draw every visible world mesh of `phase` into target (colour + depth texture). */
   draw(scene, camera, target, phase, { clipDepth = false } = {}) {
-    _projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    _frustum.setFromProjectionMatrix(_projView, THREE.WebGPUCoordinateSystem, camera.reversedDepth);
-    const items = [];
-    scene.traverseVisible((object) => {
-      if (!(object.isMesh || object.isPoints) || !object.layers.test(camera.layers)) return;
-      if (object.isPoints) {
-        if (!object.material?.userData?.wgslWorld?.pointSprites) return;
-        this.maxPointSize ??= maxPointSize();
-      }
-      collectWorldDraws(items, object, _frustum, phase, this.stats);
-    });
-    if (!items.length) return 0;
     if (!this.frameGroup) this.beginFrame(scene, camera);
+    // Production calls background, opaque and transparent in order. A draw
+    // issued on its own still sees current visibility and camera matrices.
+    let lists = this.colorLists;
+    if (!lists || lists.scene !== scene || lists.camera !== camera
+        || lists.mask !== camera.layers.mask || lists.next !== phase) {
+      lists = this.#collectScene(scene, camera);
+      this.colorLists = phase === 'background' ? lists : null;
+    }
+    const items = lists[phase];
+    lists.next = phase === 'background' ? 'opaque' : 'transparent';
+    if (phase === 'transparent') this.colorLists = null;
+    if (!items.length) return 0;
     if (phase === 'transparent') {
       // WebGLRenderLists.reversePainterSortStable, using the same projected
       // sphere centre as projectObject. View-space Z grows towards the eye.

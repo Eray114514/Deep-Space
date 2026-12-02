@@ -103,7 +103,6 @@ export class WorldLights {
     this.data = new ArrayBuffer(LIGHTS_BYTES);
     this.f32 = new Float32Array(this.data);
     this.u32 = new Uint32Array(this.data);
-    this.list = [];
     /** The shadow-casting directional light whose map is bound, or null. */
     this.sun = null;
     this.warned = new Set();
@@ -116,12 +115,7 @@ export class WorldLights {
   }
 
   /** Gather and pack the lights the WebGL renderer would use for this camera. */
-  collect(scene, camera) {
-    const list = this.list;
-    list.length = 0;
-    scene.traverseVisible((object) => {
-      if (object.isLight && object.layers.test(camera.layers)) list.push(object);
-    });
+  collect(scene, camera, list) {
     list.sort(byShadowCastingFirst);
 
     const f = this.f32, u = this.u32;
