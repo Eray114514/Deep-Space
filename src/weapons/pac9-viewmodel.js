@@ -584,6 +584,7 @@ export function createPac9Viewmodel(ctx) {
   applyDetailShader(anodised, 0);
   const matte = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0, vertexColors: true });
   matte.name = 'pac9_matte';
+  webgpuPort('standard-material')?.(matte, true);
   const phosphate = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.042, 0.044, 0.048), roughness: 0.44, metalness: 0.76, vertexColors: true });
   phosphate.name = 'pac9_phosphate';
   applyDetailShader(phosphate, 1);
