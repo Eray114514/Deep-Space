@@ -674,6 +674,7 @@ export function portTerrainMaterial(material /* , planet */) {
       { binding: MACRO_TERRAIN_BINDING, uniform: 'uMacroTerrainMap', kind: '2d' },
     ],
     firstDrawRequired: true,
+    chunkBundles: true,
     phase: 'opaque',
     state: { cullMode: CULL[material.side] ?? 'back' },
     shadowVertex: 'vs_shadow',

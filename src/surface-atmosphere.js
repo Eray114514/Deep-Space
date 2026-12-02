@@ -64,13 +64,16 @@ export function prepareSurfaceAtmosphere(material, planet) {
     let lastPassTarget = null;
     let lastOccluders = null;
     let lastSpeciesTex = null;
-    material.onBeforeRender = function (renderer, scene, camera, ...args) {
-      previous?.call(this, renderer, scene, camera, ...args);
+    material.onBeforeRender = function (renderer, scene, camera, geometry, object, group, passToken) {
+      previous?.apply(this, arguments);
       const renderInfo = renderer?.info?.render;
       const currentTarget = typeof renderer?.getRenderTarget === 'function'
         ? renderer.getRenderTarget() : null;
-      if (renderInfo && renderInfo.calls > 0
-        && renderInfo.frame === lastPassFrame
+      // WebGLRenderer increments render.frame. Native WGSL passes can also
+      // render the same camera and target twice without a three render call.
+      const passFrame = passToken ?? renderInfo?.frame;
+      if (passFrame !== undefined && (passToken !== undefined || renderInfo?.calls > 0)
+        && passFrame === lastPassFrame
         && camera === lastPassCamera
         && currentTarget === lastPassTarget
         && planet.stellarOccluders === lastOccluders
@@ -92,7 +95,7 @@ export function prepareSurfaceAtmosphere(material, planet) {
         }
       } else uniforms.air_uEnabled.value = 0;
       if (renderInfo) {
-        lastPassFrame = renderInfo.frame;
+        lastPassFrame = passFrame;
         lastPassCamera = camera;
         lastPassTarget = currentTarget;
         lastOccluders = planet.stellarOccluders;

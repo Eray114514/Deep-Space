@@ -52,20 +52,29 @@ async function run() {
     return new Float32Array(raw.buffer,raw.byteOffset,W*H*4).slice();
   };
   const expected = await render(false,true);
-  const actual = await render(true,true);
   const keyLight = scene.children.find(o => o.isDirectionalLight && o.layers.isEnabled(ship));
+  keyLight.shadow.autoUpdate = false;
+  const mainFrozen = await render(false,false);
+  keyLight.shadow.needsUpdate = true;
+  const mainBare = await render(false,false);
+  keyLight.shadow.autoUpdate = true;
+  keyLight.shadow.needsUpdate = false;
+  const actual = await render(true,true);
   keyLight.shadow.autoUpdate = false;
   keyLight.shadow.needsUpdate = false;
   const frozen = await render(true,false);
   keyLight.shadow.needsUpdate = true;
   const bare = await render(true,false);
   let error=0, frozenError=0, shadowPixels=0;
+  let mainFrozenError=0, mainRefreshError=0;
   for(let i=0;i<actual.length;i+=4) {
+    mainFrozenError=Math.max(mainFrozenError,Math.abs(expected[i]-mainFrozen[i]));
+    mainRefreshError=Math.max(mainRefreshError,Math.abs(mainBare[i]-bare[i]));
     error=Math.max(error,Math.abs(expected[i]-actual[i]));
     frozenError=Math.max(frozenError,Math.abs(frozen[i]-actual[i]));
     if(bare[i]-actual[i]>0.05)shadowPixels++;
   }
-  return {error,frozenError,shadowPixels};
+  return {error,frozenError,mainFrozenError,mainRefreshError,shadowPixels};
 }
 
 const {server,port} = await startServer(0);
@@ -79,5 +88,7 @@ try {
   console.log(result);
   assert.equal(result.error,0);
   assert.equal(result.frozenError,0);
+  assert.equal(result.mainFrozenError,0);
+  assert.equal(result.mainRefreshError,0);
   assert.ok(result.shadowPixels>100);
 } finally { await b.close(); server.close(); }

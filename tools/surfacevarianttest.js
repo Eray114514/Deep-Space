@@ -60,5 +60,20 @@ try {
   installSurfaceAtmosphere(m, p, shader);assert.equal(m.onBeforeRender, draw);
   assert.equal(shader.uniforms.cloud_uSpeciesMap, uniforms.cloud_uSpeciesMap);
   m.onBeforeRender({}, new THREE.Scene(), camera);assert.equal(previousDraws, 2);
+  const renderer = { info: { render: { calls: 1 } } };
+  const scene = new THREE.Scene();
+  const token = {};
+  m.onBeforeRender(renderer, scene, camera, null, null, null, token);
+  const firstRotation = uniforms.uSurfaceViewToLocal.value.clone();
+  camera.rotateY(0.35);
+  camera.updateMatrixWorld(true);
+  m.onBeforeRender(renderer, scene, camera, null, null, null, token);
+  assert.ok(uniforms.uSurfaceViewToLocal.value.equals(firstRotation));
+  m.onBeforeRender(renderer, scene, camera, null, null, null, {});
+  assert.ok(uniforms.uSurfaceViewToLocal.value.equals(new THREE.Matrix3().setFromMatrix4(camera.matrixWorld)));
+  camera.rotateY(0.3);
+  camera.updateMatrixWorld(true);
+  m.onBeforeRender(renderer, scene, camera);
+  assert.ok(uniforms.uSurfaceViewToLocal.value.equals(new THREE.Matrix3().setFromMatrix4(camera.matrixWorld)));
 } finally { setCloudSurfacePreparation(false);m.dispose(); }
 console.log('PASS: surface variants, pre-compile ownership/binding, lazy publication, callback identity, clone safety and forecast-independent production receiver eligibility.');
