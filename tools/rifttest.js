@@ -1,16 +1,17 @@
 // Browser regression for the manual spatial-rift passage: shader compilation,
 // living edge motion, destination-light continuity and the closing lifecycle.
+import { launchTestBrowser, openTestGame, testRenderer } from './test-renderer.js';
 import os from 'node:os';
 import path from 'node:path';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { PNG } from 'pngjs';
 import { lanePortalSize } from '../src/portal/space-portal.js';
 import { startServer } from './server.js';
-import { launchBrowser, launchWebGPUHardwareBrowser } from './browser.js';
+import { launchWebGPUHardwareBrowser } from './browser.js';
 
 const { server, port } = await startServer(0);
-const webgpuBrowser = await launchWebGPUHardwareBrowser({ headless: true });
-const browser = webgpuBrowser || await launchBrowser();
+const webgpuBrowser = !testRenderer && await launchWebGPUHardwareBrowser({ headless: true });
+const browser = webgpuBrowser || await launchTestBrowser();
 const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
 await context.addInitScript(() => {
   window.__riftGpuErrors = [];
@@ -54,26 +55,27 @@ const check = (ok, label) => {
   if (!ok) failures++;
 };
 
-const frameA = path.join(os.tmpdir(), 'deep-space-rift-open-a.png');
-const frameB = path.join(os.tmpdir(), 'deep-space-rift-open-b.png');
-const openingFrame = path.join(os.tmpdir(), 'deep-space-rift-opening.png');
-const thresholdFrame = path.join(os.tmpdir(), 'deep-space-rift-threshold.png');
-const arrivalFrame = path.join(os.tmpdir(), 'deep-space-rift-arrival.png');
-const routeFrame = path.join(os.tmpdir(), 'deep-space-route-choice.png');
-const routeMobileFrame = path.join(os.tmpdir(), 'deep-space-route-choice-mobile.png');
-const warpTunnelFrameA = path.join(os.tmpdir(), 'deep-space-warp-tunnel-a.png');
-const warpTunnelFrameB = path.join(os.tmpdir(), 'deep-space-warp-tunnel-b.png');
-const warpArrivalFrame = path.join(os.tmpdir(), 'deep-space-warp-arrival.png');
-const warpMovedFrame = path.join(os.tmpdir(), 'deep-space-warp-moved.png');
+const shotDirectory = await mkdtemp(path.join(os.tmpdir(), 'deep-space-rift-'));
+const frameA = path.join(shotDirectory, 'deep-space-rift-open-a.png');
+const frameB = path.join(shotDirectory, 'deep-space-rift-open-b.png');
+const openingFrame = path.join(shotDirectory, 'deep-space-rift-opening.png');
+const thresholdFrame = path.join(shotDirectory, 'deep-space-rift-threshold.png');
+const arrivalFrame = path.join(shotDirectory, 'deep-space-rift-arrival.png');
+const routeFrame = path.join(shotDirectory, 'deep-space-route-choice.png');
+const routeMobileFrame = path.join(shotDirectory, 'deep-space-route-choice-mobile.png');
+const warpTunnelFrameA = path.join(shotDirectory, 'deep-space-warp-tunnel-a.png');
+const warpTunnelFrameB = path.join(shotDirectory, 'deep-space-warp-tunnel-b.png');
+const warpArrivalFrame = path.join(shotDirectory, 'deep-space-warp-arrival.png');
+const warpMovedFrame = path.join(shotDirectory, 'deep-space-warp-moved.png');
 
 try {
   const rendererQuery = webgpuBrowser ? '&renderer=webgpu' : '';
-  await page.goto(`http://127.0.0.1:${port}/?nolock=1&nohero=1&quality=low&vclouds=1&farflora=0&freeze=1&buildms=25${rendererQuery}`);
-  await page.waitForFunction('window.NMS?.booted', null, { timeout: 90000 });
+  await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&quality=low&vclouds=1&farflora=0&freeze=1&buildms=25${rendererQuery}`);
 
   const target = await page.evaluate(() => {
     const { universe, starMap } = NMS._internals;
     for (const star of universe.nearStarsList) {
+      if (star.id === universe.system.star.id) continue;
       const preview = starMap.systemPreview(star);
       const body = preview.bodies.find((candidate) => !candidate.isMoon
         && !['gasGiant', 'iceGiant', 'blackHole'].includes(candidate.type)
@@ -89,7 +91,7 @@ try {
   }, target.starId);
   await page.locator(`#sm-systemGlyph [data-glyph-index="${target.bodyIndex}"]`).click({ force: true });
   await page.waitForFunction(() => document.querySelector('#sm-planetLeft')?.classList.contains('active'));
-  await page.locator('#sm-routeAction').click({ force: true });
+  await page.locator('#sm-routeAction').click();
   await page.waitForFunction(() => !document.getElementById('route-choice').classList.contains('hidden'));
   await page.waitForTimeout(260);
   const routeFocusState = await page.evaluate(() => ({
@@ -236,7 +238,9 @@ try {
     baseTarget.depthTexture.format = THREE.DepthFormat;
     const farTarget = new THREE.WebGLRenderTarget(width, height);
     const outTarget = new THREE.WebGLRenderTarget(width, height);
-    const pass = new PortalCompositePass(cam);
+    const pass = renderer.isWebGPURenderer
+      ? new (await import('/src/webgpu/post/portal/portal-composite-pass.js')).PortalCompositePassWebGPU(renderer, cam)
+      : new PortalCompositePass(cam);
     pass.enabled = true;
     pass.renderToScreen = false;
     const u = pass.uniforms;
@@ -251,19 +255,9 @@ try {
     u.uLensing.value = 0;
 
     const scene = new THREE.Scene();
-    const occluderMat = new THREE.ShaderMaterial({
-      vertexShader: 'void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `
-        uniform float uLogDepth;
-        void main() {
-          gl_FragDepth = uLogDepth;
-          gl_FragColor = vec4(1.0, 0.0, 1.0, 1.0);
-        }
-      `,
-      uniforms: { uLogDepth: { value: 0 } },
-      depthTest: true,
-      depthWrite: true,
-    });
+    // The production material writes logarithmic depth on GL and reversed
+    // hardware depth on GPU. Both occlude the aperture at the same distance.
+    const occluderMat = new THREE.MeshBasicMaterial({ color: 0xff00ff, toneMapped: false });
     const occluder = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), occluderMat);
     occluder.position.set(0, 0, -30);
     scene.add(occluder);
@@ -275,9 +269,9 @@ try {
     const prevClearAlpha = renderer.getClearAlpha();
     const prevTone = renderer.toneMapping;
 
-    const readCenterAndCorner = (target) => {
-      const px = new Uint8Array(width * height * 4);
-      renderer.readRenderTargetPixels(target, 0, 0, width, height, px);
+    const readCenterAndCorner = async target => {
+      const px = await renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height,
+        renderer.isWebGPURenderer ? 0 : new Uint8Array(width * height * 4));
       const sample = (x, y) => {
         const i = (y * width + x) * 4;
         return [px[i], px[i + 1], px[i + 2]];
@@ -306,14 +300,13 @@ try {
 
       // Case 2: near source occluder at z = -30 in front of portal at z = -100 -> center shows magenta source
       occluder.visible = true;
-      occluderMat.uniforms.uLogDepth.value = Math.log2(30 + 1) / Math.log2(cam.far + 1);
       renderer.setRenderTarget(baseTarget);
       renderer.setClearColor(0xff00ff, 1);
       renderer.render(scene, cam);
       pass.render(renderer, outTarget, baseTarget);
       const occluded = readCenterAndCorner(outTarget);
 
-      return { unoccluded, occluded };
+      return { unoccluded: await unoccluded, occluded: await occluded };
     } finally {
       renderer.setRenderTarget(prevTarget);
       renderer.autoClear = prevAutoClear;
@@ -347,11 +340,29 @@ try {
   }
   check(changed > 1200, `stable passage edge remains visibly alive (${changed} changed pixels)`);
 
-  check(await page.evaluate('NMS.approachRift(38)'), 'test pilot can stage immediately before the threshold');
-  await page.waitForTimeout(120);
-  await page.screenshot({ path: thresholdFrame });
-  await page.evaluate('NMS.approachRift(-10)');
-  await page.waitForFunction(() => NMS.riftState().arrived, null, { timeout: 10000 });
+  // Read the presented game image at each side of the crossing. DOM flight
+  // instruments and the destination title belong to separate HUD checks.
+  async function captureCrossing(distance, path) {
+    const png = await page.evaluate(async distance => {
+      if (!NMS.approachRift(distance)) throw new Error('Rift threshold unavailable');
+      const deadline = performance.now() + 10000;
+      let frames = 0;
+      do {
+        await new Promise(requestAnimationFrame);
+        if (performance.now() > deadline) throw new Error('Rift crossing was not presented');
+        frames++;
+      } while (frames < 3 || (distance < 0 && !NMS.riftState().arrived));
+      const source = NMS._renderer.domElement;
+      const canvas = document.createElement('canvas');
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/png').split(',')[1];
+    }, distance);
+    await writeFile(path, Buffer.from(png, 'base64'));
+  }
+  await captureCrossing(38, thresholdFrame);
+  await captureCrossing(-10, arrivalFrame);
   const arrived = await page.evaluate('NMS.riftState()');
   const maxLightDelta = Math.max(0, ...stable.rift.destinationLight.map((value, index) =>
     Math.abs(value - (arrived.destinationLight[index] ?? value))));
@@ -386,7 +397,6 @@ try {
     `closing fold stays behind the forward view and skips rear composite (${closingPoseChecks.length} sampled frames)`);
   await page.evaluate(() => NMS._internals.nav.vel.set(0, 0, 0));
   await page.waitForTimeout(80);
-  await page.screenshot({ path: arrivalFrame });
   const [thresholdPng, arrivalPng] = await Promise.all([readFile(thresholdFrame), readFile(arrivalFrame)])
     .then((buffers) => buffers.map((buffer) => PNG.sync.read(buffer)));
   const continuity = (aPng, bPng) => {
@@ -469,7 +479,7 @@ try {
       && NMS._internals.starMap.selectedPlanet?.bodyId === bodyId
       && document.querySelector('#sm-planetLeft')?.classList.contains('active')
       && !document.getElementById('sm-routeAction')?.disabled, giantTarget.bodyId);
-    await page.locator('#sm-routeAction').click({ force: true });
+    await page.locator('#sm-routeAction').click();
     await page.waitForFunction(() => !document.getElementById('route-choice').classList.contains('hidden'));
     await page.locator('#route-rift-btn').click();
     const portalStartAnchor = await page.evaluate(() => NMS._internals.riftPortal.source.position.toArray());
@@ -501,7 +511,7 @@ try {
         && waiting.speed < .001 && Math.abs(waiting.rift.distanceToThreshold - waiting.rift.reach) < .02 && waiting.anchorDrift < 1e-3,
       `${type} holds at the world-anchored glowing seam while preparing without hiding HUD or black aperture (drift=${waiting.anchorDrift.toFixed(4)})`);
     if (type === 'gasGiant') {
-      await page.screenshot({ path: path.join(os.tmpdir(), 'deep-space-rift-loading.png') });
+      await page.screenshot({ path: path.join(shotDirectory, 'deep-space-rift-loading.png') });
     }
     await page.evaluate(() => window.__releaseRiftWarmup());
     await page.waitForFunction(() => NMS.riftState().anchorLocked, null, { timeout: 90000 });
@@ -515,7 +525,7 @@ try {
       const body = NMS._internals.riftPreviewSystem.bodyById.get(bodyId);
       return body.appear === 1 && (!body.terrainMaterial || body.terrainMaterial.opacity === 1);
     }, giantTarget.bodyId), `${type} destination surface is opaque inside the portal`);
-    await page.screenshot({ path: path.join(os.tmpdir(), `deep-space-rift-${type}.png`) });
+    await page.screenshot({ path: path.join(shotDirectory, `deep-space-rift-${type}.png`) });
     await page.evaluate(() => NMS.approachRift(-10));
     await page.waitForFunction(() => NMS.riftState().arrived, null, { timeout: 10000 });
     check(await page.evaluate((target) => NMS._internals.universe.system.star.id === target.starId
@@ -550,7 +560,7 @@ try {
     && NMS._internals.starMap.selectedPlanet?.bodyId === bodyId
     && document.querySelector('#sm-planetLeft')?.classList.contains('active')
     && !document.getElementById('sm-routeAction')?.disabled, cockpitTarget.bodyId);
-  await page.locator('#sm-routeAction').click({ force: true });
+  await page.locator('#sm-routeAction').click();
   await page.waitForFunction(() => !document.getElementById('route-choice').classList.contains('hidden'));
   await page.locator('#route-rift-btn').click();
   await page.waitForFunction(() => {
@@ -644,7 +654,7 @@ try {
       && NMS._internals.starMap.selectedPlanet?.bodyId === bodyId
       && document.querySelector('#sm-planetLeft')?.classList.contains('active')
       && !document.getElementById('sm-routeAction')?.disabled, targetInfo.bodyId);
-    await page.locator('#sm-routeAction').click({ force: true });
+    await page.locator('#sm-routeAction').click();
     await page.waitForFunction(() => !document.getElementById('route-choice').classList.contains('hidden'));
   };
 
@@ -717,8 +727,7 @@ try {
   // Reload and exercise the sibling route through the real star-map choice.
   // Both travel methods share the cinematic state, but this guards against a
   // future route handler forgetting to enter it before starting the tween.
-  await page.goto(`http://127.0.0.1:${port}/?nolock=1&nohero=1&quality=low&vclouds=1&farflora=0&freeze=1&buildms=1.6${rendererQuery}`);
-  await page.waitForFunction('window.NMS?.booted', null, { timeout: 90000 });
+  await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&quality=low&vclouds=1&farflora=0&freeze=1&buildms=1.6${rendererQuery}`);
   const warpTarget = await page.evaluate(() => {
     const { universe, starMap } = NMS._internals;
     const star = universe.nearStarsList.find((candidate) => candidate.id === 'MW-0919')
@@ -839,6 +848,8 @@ try {
       position: NMS.pos(),
       distanceRatio: body ? nav.pos.distanceTo(body.posUniv) / body.R : null,
       fov: camera.fov,
+      // BASE_FOV plus the view mode's offset (the chase view pulls in to 52°).
+      baseFov: 62 + NMS._internals.shipView.fovOffset(),
       warp: NMS.warp(),
       volume: NMS.volumeState(),
       activeMediumBodyId,
@@ -851,8 +862,8 @@ try {
   }, warpTarget);
   check(arrival.state === 'space' && arrival.systemId === warpTarget.starId,
     'stellar warp completes in the selected destination system');
-  check(arrival.position.every(Number.isFinite) && arrival.warp === 0 && Math.abs(arrival.fov - 62) < 0.1,
-    'stellar warp restores finite navigation state and the base camera');
+  check(arrival.position.every(Number.isFinite) && arrival.warp === 0 && Math.abs(arrival.fov - arrival.baseFov) < 0.1,
+    `stellar warp restores finite navigation state and the base camera (fov ${arrival.fov.toFixed(2)} vs ${arrival.baseFov.toFixed(2)}, warp ${arrival.warp})`);
   check(arrival.bodyId === warpTarget.bodyId && arrival.activeMediumBodyId === warpTarget.bodyId,
     `arrival medium belongs to the selected body (${arrival.bodyName || arrival.bodyId})`);
   check(arrival.gpuErrors.length === 0,

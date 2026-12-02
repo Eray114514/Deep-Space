@@ -1,20 +1,19 @@
+import { launchTestBrowser, openTestGame } from './test-renderer.js';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { PNG } from 'pngjs';
 import { startServer } from './server.js';
-import { launchBrowser } from './browser.js';
 
 const { server, port } = await startServer(0);
-const browser = await launchBrowser();
+const browser = await launchTestBrowser();
 const page = await browser.newPage({ viewport: { width: 1536, height: 960 } });
 const errors = [];
 page.on('pageerror', (error) => errors.push(String(error)));
 
 try {
-  await page.goto(`http://127.0.0.1:${port}/?quality=low&nolock=1&nohero=1&renderer=webgl&farflora=0&vclouds=0&freeze=1`, {
+  await openTestGame(page, `http://127.0.0.1:${port}/?quality=low&nolock=1&nohero=1&renderer=webgl&farflora=0&vclouds=0&freeze=1`, {
     waitUntil: 'domcontentloaded',
   });
-  await page.waitForFunction('window.NMS?.booted', null, { timeout: 90000 });
   await page.evaluate(() => NMS.openStarMap());
   await page.waitForFunction(() => {
     const map = document.querySelector('#starmap-overlay')?.__starMapController;

@@ -3,7 +3,7 @@
 // Groups: A home planet (day/dusk/night/coast/space), B other home bodies,
 // C/D foreign systems (gas giant, lava, desert, barren, toxic, ice giant),
 // E black hole, F star map. Output: test-results/visual-audit-<date>/.
-//   node tools/visual-audit.js [--only A,B] [--out dir]
+//   node tools/visual-audit.js [--only A,B] [--out dir] [--renderer webgl|webgpu]
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { startServer } from './server.js';
@@ -13,23 +13,43 @@ const args = process.argv.slice(2);
 const opt = (n, d) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : d; };
 const OUT = opt('out', `test-results/visual-audit-${new Date().toISOString().slice(0, 10)}`);
 const ONLY = (opt('only', '') || '').split(',').filter(Boolean);
+const backend = opt('renderer', '');
+if (backend && !['webgl', 'webgpu'].includes(backend)) throw new Error('Invalid audit renderer: ' + backend);
 await mkdir(OUT, { recursive: true });
 
 const { server, port } = await startServer(0);
 const browser = await chromium.launch({
   executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH || resolveSystemChromePath(), headless: true,
-  args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-webgl'],
+  args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-webgl', '--enable-webgpu'],
 });
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 const errors = [];
 page.on('pageerror', (e) => { errors.push(String(e)); console.error('PAGEERROR', String(e).split('\n')[0]); });
-await page.goto(`http://127.0.0.1:${port}/?nohero=1`);
+page.on('console', message => {
+  if (/GPUValidationError|Error while parsing WGSL|THREE\.WebGLProgram: Shader Error/.test(message.text())) {
+    errors.push(message.text());
+  }
+});
+const query = new URLSearchParams({ nohero: '1' });
+if (backend) {
+  query.set('renderer', backend);
+  query.set('time', '0');
+  query.set('freeze', '1');
+}
+await page.goto(`http://127.0.0.1:${port}/?${query}`);
 await page.waitForFunction('window.NMS && window.NMS.booted', null, { timeout: 180000 });
+const actual = await page.evaluate(() => NMS.stats().rendererBackend);
+if (backend && actual !== (backend === 'webgl' ? 'webgl2' : backend)) {
+  throw new Error(`Requested ${backend} but booted ${actual}`);
+}
+if (backend) await page.evaluate(() => { NMS.setAdaptiveQualityLocked(true); NMS.resetAdaptiveQuality(); });
 await page.addStyleTag({ content: 'body.audit-nohud > *:not(#app) { visibility: hidden !important; }' });
 const hud = (on) => page.evaluate((v) => document.body.classList.toggle('audit-nohud', !v), on);
 await hud(false);
 
 const report = [];
+const reportPath = `${OUT}/report-${ONLY.join('') || 'all'}.json`;
+const saveReport = () => writeFile(reportPath, JSON.stringify({ backend: actual, report, errors }, null, 2));
 const ev = (js) => page.evaluate(js);
 async function settle(extra = 2500) {
   try { await page.waitForFunction('window.NMS.idle()', null, { timeout: 60000 }); } catch { console.warn('  settle timeout'); }
@@ -41,10 +61,16 @@ async function shot(name, js, { wait = 2500, withHud = false } = {}) {
     await hud(withHud);
     await settle(wait);
     await page.screenshot({ path: `${OUT}/${name}.png` });
-    const s = await ev('(() => { const s = NMS.stats(); return { state: s.state, alt: Math.round(s.alt || 0), calls: s.calls, tris: s.tris, fps: s.fps }; })()');
+    const s = await page.evaluate(() => {
+      const { state, alt, calls, tris, fps, terrainChunks, waterChunks } = NMS.stats();
+      return { state, alt: Math.round(alt || 0), calls, tris, fps, terrainChunks, waterChunks,
+        inertMaterials: Object.keys(NMS.webgpuInert().materials) };
+    });
     report.push({ name, ...s });
+    if (s.inertMaterials.length) errors.push(`${name} hid ${s.inertMaterials.join(', ')}`);
+    await saveReport();
     console.log('ok', name, JSON.stringify(s));
-  } catch (e) { console.warn('FAIL', name, String(e).split('\n')[0]); }
+  } catch (e) { errors.push(name + ': ' + e.message); console.warn('FAIL', name, String(e).split('\n')[0]); }
 }
 // camera above the current walk site (metres above terrain, pitch radians)
 const siteJs = `(() => { const ref = NMS.referenceState(); const l = Math.hypot(...ref.playerLocal); return { dir: ref.playerLocal.map(v => v / l), tr: ref.terrainRadius }; })()`;
@@ -165,6 +191,7 @@ if (want('F')) {
   await ev('NMS.closeStarMap()');
 }
 
-await writeFile(`${OUT}/report-${ONLY.join('') || 'all'}.json`, JSON.stringify({ report, errors }, null, 2));
+await saveReport();
 await browser.close(); server.close();
 console.log('done', OUT, 'errors', errors.length);
+if (errors.length) process.exitCode = 1;

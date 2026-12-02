@@ -1,11 +1,11 @@
 // Browser-level proof for the dynamic astronomy upgrade.
+import { launchTestBrowser, openTestGame } from './test-renderer.js';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { startServer } from './server.js';
-import { launchBrowser } from './browser.js';
 
 const { server, port } = await startServer(0);
-const browser = await launchBrowser();
+const browser = await launchTestBrowser();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const errors = [];
 page.on('pageerror', (error) => errors.push(String(error)));
@@ -24,8 +24,7 @@ try {
   // frame-budget demonstration. A larger explicit build slice lets the
   // software-rendered portability path settle the same deterministic chunks
   // well inside the assertion timeout; production keeps its 2.6 ms walk cap.
-  await page.goto(`http://127.0.0.1:${port}/?worldlab=1&seed=ASTRO-0&time=0&nolock=1&nohero=1&quality=low&post=0&vclouds=0&farflora=0&buildms=360`);
-  await page.waitForFunction('window.NMS?.booted', null, { timeout: 90000 });
+  await openTestGame(page, `http://127.0.0.1:${port}/?worldlab=1&seed=ASTRO-0&time=0&nolock=1&nohero=1&quality=low&post=0&vclouds=0&farflora=0&buildms=360`);
 
   const system = await page.evaluate('NMS.system()');
   check(/[\u3400-\u9fff].*星系$/.test(system.name), `Chinese system proper name is primary (${system.name})`);
