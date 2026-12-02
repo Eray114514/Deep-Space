@@ -478,7 +478,8 @@ export class WebGPUFramePipeline {
       exposure: renderer.toneMappingExposure ?? 1, jitterWidth: 0, jitterHeight: 0,
     });
     try {
-      const target = privateFrame ? this.composer.readBuffer : this.sceneTarget;
+      const present = this.composer.renderToScreen && !privateFrame;
+      const target = privateFrame || (!this.post && !present) ? this.composer.readBuffer : this.sceneTarget;
       renderer.setRenderTarget(target);
       renderer.clear();
       // WGSL world surfaces first (backdrop, then opaque terrain/water), so
@@ -510,10 +511,13 @@ export class WebGPUFramePipeline {
       const drawForeground = (into, reuseColor) =>
         this.foregroundPass.draw(renderer, this.scene, camera, this.world, into, target, reuseColor);
       if (this.post && !privateFrame) {
-        this.post.run(this.scene, target, drawForeground);
+        const hdr = this.post.run(this.scene, target, drawForeground, present);
+        // PortalView samples this stable texture after the far world restores
+        // the scene. The main view performs the display transform after compositing.
+        if (!present) renderer.copyTextureToTexture(hdr.texture, this.composer.readBuffer.texture);
       } else {
         drawForeground(target);
-        if (!privateFrame) {
+        if (present) {
           this.outputQuad ||= webgpuPort('output-quad')?.(this.sceneTarget.texture) || null;
           renderer.setRenderTarget(null);
           this.outputQuad?.render(renderer);
