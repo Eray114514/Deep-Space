@@ -136,6 +136,7 @@ export class WeaponSkyProbe {
   constructor() {
     this.generator = null;
     this.target = null;
+    this.retired = null;
     this.key = '';
   }
 
@@ -175,7 +176,12 @@ export class WeaponSkyProbe {
     try { next = this.generator.fromEquirectangular(source); }
     finally { source.dispose(); }
     next.texture.name = 'outdoor-sky-pmrem';
-    this.target?.dispose();
+    // Materials that pick the new probe up later in the frame (the camp props
+    // update their envMap in their own update) still draw with the previous
+    // one once: keep it alive until the next swap. On WebGPU a destroyed
+    // texture invalidates the whole submit.
+    this.retired?.dispose();
+    this.retired = this.target;
     this.target = next;
     this.key = key;
     return next.texture;
@@ -183,6 +189,8 @@ export class WeaponSkyProbe {
 
   dispose() {
     this.target?.dispose();
+    this.retired?.dispose();
+    this.retired = null;
     if (this.generator && !isSharedPmremGenerator(this.renderer, this.generator)) {
       this.generator.dispose?.();
     }
