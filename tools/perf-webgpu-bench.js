@@ -1,0 +1,493 @@
+// WebGL vs WebGPU frame benchmark on the real GPU (not part of npm test).
+//   node tools/perf-webgpu-bench.js [--backend=webgl|webgpu|both] [--poses=a,b]
+//     [--warm=6000] [--sample=6000] [--trace=15000] [--headed] [--vsync]
+//     [--width=1600] [--height=900] [--extra=&query]
+// Same poses on both backends, adaptive quality locked at stage 0 and the
+// clock frozen. Per pose it records:
+//   - frame interval and main-thread CPU per frame (all rAF callbacks),
+//   - an exclusive-time breakdown of the render path (world phases, three's
+//     render, foreground, each post pass; composer passes on WebGL),
+//   - GPU time: WebGPU timestamp queries injected into every pass (sum of
+//     pass durations per frame); WebGL the game's own timer-query EMA,
+//   - API traffic per frame in a separate counting window: draws, pipelines,
+//     bind groups, buffer/uniform bytes (WebGPU) or GL calls (WebGL),
+//   - for `orbit2` / `warp`, terrain chunk progress for --trace ms after a
+//     teleport to another body (or 2x --trace ms after warping to the nearest
+//     star; rows marked W are still inside the warp).
+// Results: test-results/perf/webgpu-bench-<stamp>.json and a printed table.
+// Vsync and the frame-rate cap are disabled so the interval is throughput.
+// fps is the game's presented-frame counter. The per-label GPU split is only
+// indicative (a pass timestamp can include the previous pass's tail); trust
+// the per-frame span and A/B toggles. Laptop dGPUs may sit in a low power
+// state under this load: check `nvidia-smi -q -d PERFORMANCE` before
+// reading GPU-bound poses as absolute numbers.
+import { mkdir, writeFile } from 'node:fs/promises';
+import { execSync } from 'node:child_process';
+import { startServer } from './server.js';
+import { launchHardwareBrowser, launchWebGPUHardwareBrowser, resolveSystemChromePath } from './browser.js';
+
+const argv = Object.fromEntries(process.argv.slice(2).map((a) => {
+  const [k, ...v] = a.replace(/^--/, '').split('=');
+  return [k, v.length ? v.join('=') : true];
+}));
+const backends = argv.backend && argv.backend !== 'both' ? [argv.backend] : ['webgl', 'webgpu'];
+const WARM = Number(argv.warm) || 6000;
+const SAMPLE = Number(argv.sample) || 6000;
+const TRACE = Number(argv.trace) || 15000;
+const WIDTH = Number(argv.width) || 1600;
+const HEIGHT = Number(argv.height) || 900;
+const EXTRA = argv.extra || '';
+
+// Each pose: a setup expression evaluated in the page (null = boot view).
+const POSES = {
+  start: null,
+  meadow: `NMS.land(0, 0, 'meadow'); NMS.setSunAltitude(0, 38)`,
+  'forest-sunset': `NMS.land(2, 0, 'sunset')`,
+  underwater: `NMS.dive(0)`,
+  orbit2: 'trace',
+  warp: 'warp',
+};
+const poses = argv.poses ? String(argv.poses).split(',') : Object.keys(POSES);
+
+function gpuBusy() {
+  try {
+    const out = execSync('nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits', { encoding: 'utf8' });
+    return Number(out.trim().split('\n')[0]);
+  } catch { return null; }
+}
+
+/* ----------------------------------------------------------- page side */
+
+// Installed before any page script. Everything lives on window.__bench.
+function pageInstrumentation() {
+  const B = window.__bench = {
+    frames: [], cpu: 0, frameTs: -1, sections: null, gpuFrames: new Map(), frameId: 0,
+    counting: false, counts: {}, gpu: { enabled: false },
+  };
+  // rAF wrapper: group callbacks by their timestamp; one record per frame.
+  const raf = window.requestAnimationFrame.bind(window);
+  const flush = () => {
+    if (B.frameTs < 0) return;
+    B.frames.push({ ts: B.frameTs, cpu: B.cpu, id: B.frameId, s: B.sections });
+    if (B.frames.length > 30000) B.frames.splice(0, 10000);
+  };
+  window.requestAnimationFrame = (cb) => raf((ts) => {
+    if (ts !== B.frameTs) {
+      flush();
+      B.frameTs = ts; B.cpu = 0; B.frameId++; B.sections = null;
+    }
+    const t0 = performance.now();
+    try { cb(ts); } finally { B.cpu += performance.now() - t0; }
+  });
+
+  // Exclusive-time section timers (installed later on live objects).
+  const stack = [];
+  B.wrap = (obj, name, label) => {
+    const fn = obj?.[name];
+    if (typeof fn !== 'function' || fn.__benchWrapped) return false;
+    const wrapped = function (...args) {
+      const l = typeof label === 'function' ? label(args) : label;
+      const frame = { child: 0 };
+      stack.push(frame);
+      const t0 = performance.now();
+      try { return fn.apply(this, args); } finally {
+        const dt = performance.now() - t0;
+        stack.pop();
+        if (stack.length) stack[stack.length - 1].child += dt;
+        const s = B.sections ||= {};
+        s[l] = (s[l] || 0) + dt - frame.child;
+        if (!stack.length) s['@total'] = (s['@total'] || 0) + dt;
+      }
+    };
+    wrapped.__benchWrapped = true;
+    obj[name] = wrapped;
+    return true;
+  };
+
+  const count = (key, n = 1) => { if (B.counting) B.counts[key] = (B.counts[key] || 0) + n; };
+  const hook = (proto, name, key, extra) => {
+    const fn = proto?.[name];
+    if (typeof fn !== 'function') return;
+    proto[name] = function (...args) {
+      if (B.counting) { count(key); if (extra) extra(args, this); }
+      return fn.apply(this, args);
+    };
+  };
+
+  /* ---- WebGPU: counters and injected timestamp queries */
+  if (globalThis.GPUAdapter) {
+    const requestDevice = GPUAdapter.prototype.requestDevice;
+    GPUAdapter.prototype.requestDevice = function (desc = {}) {
+      if (this.features.has('timestamp-query')) {
+        const req = new Set(desc.requiredFeatures || []);
+        req.add('timestamp-query');
+        desc = { ...desc, requiredFeatures: [...req] };
+      }
+      return requestDevice.call(this, desc).then((device) => {
+        if (device.features.has('timestamp-query')) {
+          B.gpu.device = device;
+          B.gpu.querySet = device.createQuerySet({ type: 'timestamp', count: 4096 });
+          B.gpu.next = 0;
+          B.gpu.pool = [];
+        }
+        return device;
+      });
+    };
+    const D = GPUDevice.prototype;
+    hook(D, 'createBindGroup', 'createBindGroup');
+    hook(D, 'createRenderPipeline', 'createRenderPipeline');
+    hook(D, 'createRenderPipelineAsync', 'createRenderPipelineAsync');
+    hook(D, 'createComputePipeline', 'createComputePipeline');
+    hook(D, 'createShaderModule', 'createShaderModule');
+    hook(D, 'createBuffer', 'createBuffer', (a) => count('createBufferBytes', a[0]?.size || 0));
+    hook(D, 'createTexture', 'createTexture');
+    hook(D, 'createSampler', 'createSampler');
+    hook(D, 'createBindGroupLayout', 'createBindGroupLayout');
+    hook(D, 'createCommandEncoder', 'createCommandEncoder');
+    const Q = GPUQueue.prototype;
+    hook(Q, 'writeBuffer', 'writeBuffer', (a) => {
+      const data = a[2];
+      const bytes = a[4] !== undefined ? a[4] * (data.BYTES_PER_ELEMENT || 1) : (data.byteLength - (a[3] || 0) * (data.BYTES_PER_ELEMENT || 1));
+      count('writeBufferBytes', bytes);
+    });
+    hook(Q, 'writeTexture', 'writeTexture');
+    hook(Q, 'copyExternalImageToTexture', 'copyExternalImageToTexture');
+    const P = GPURenderPassEncoder.prototype;
+    hook(P, 'draw', 'draw');
+    hook(P, 'drawIndexed', 'drawIndexed');
+    hook(P, 'drawIndirect', 'drawIndirect');
+    hook(P, 'drawIndexedIndirect', 'drawIndexedIndirect');
+    hook(P, 'setPipeline', 'setPipeline');
+    hook(P, 'setBindGroup', 'setBindGroup');
+    hook(P, 'setVertexBuffer', 'setVertexBuffer');
+    hook(P, 'executeBundles', 'executeBundles');
+    hook(GPUComputePassEncoder.prototype, 'dispatchWorkgroups', 'dispatch');
+
+    // GPU time: every pass without its own timestampWrites gets a pair.
+    // Indices travel encoder -> command buffer -> submit; after each submit
+    // they are resolved into a mappable buffer and summed into that frame.
+    const E = GPUCommandEncoder.prototype;
+    const begin = (name) => {
+      const fn = E[name];
+      E[name] = function (desc = {}) {
+        const g = B.gpu;
+        if (g.enabled && g.querySet && !desc.timestampWrites && g.next + 2 <= 4096) {
+          const i = g.next; g.next += 2;
+          desc = { ...desc, timestampWrites: { querySet: g.querySet, beginningOfPassWriteIndex: i, endOfPassWriteIndex: i + 1 } };
+          (this.__q ||= []).push(i);
+          (g.labels ||= [])[i] = desc.label || this.label || name;
+        }
+        return fn.call(this, desc);
+      };
+    };
+    begin('beginRenderPass');
+    begin('beginComputePass');
+    const finish = E.finish;
+    E.finish = function (...a) {
+      const cb = finish.apply(this, a);
+      if (this.__q) cb.__q = this.__q;
+      return cb;
+    };
+    const submit = Q.submit;
+    Q.submit = function (buffers) {
+      if (B.counting) count('submit');
+      const r = submit.call(this, buffers);
+      const g = B.gpu;
+      if (!g.querySet) return r;
+      const indices = [];
+      for (const cb of buffers) if (cb.__q) indices.push(...cb.__q);
+      if (!indices.length) return r;
+      const lo = Math.min(...indices), hi = Math.max(...indices) + 2;
+      const size = 4096 * 8;
+      const resolve = g.resolve ||= g.device.createBuffer({ size, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+      const read = g.pool.pop() || g.device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+      const enc = g.device.createCommandEncoder();
+      enc.resolveQuerySet(g.querySet, lo, hi - lo, resolve, 0);
+      enc.copyBufferToBuffer(resolve, 0, read, 0, (hi - lo) * 8);
+      submit.call(this, [enc.finish()]);
+      const frame = B.frameId;
+      read.mapAsync(GPUMapMode.READ, 0, (hi - lo) * 8).then(() => {
+        const t = new BigUint64Array(read.getMappedRange(0, (hi - lo) * 8));
+        let sum = 0, first = Infinity, last = 0;
+        const byLabel = {};
+        for (const i of indices) {
+          const a = Number(t[i - lo]), b = Number(t[i + 1 - lo]);
+          if (b > a && a > 0) {
+            sum += b - a; first = Math.min(first, a); last = Math.max(last, b);
+            const l = String(g.labels?.[i] || '?').replace(/[0-9]+/g, '#');
+            byLabel[l] = (byLabel[l] || 0) + (b - a) / 1e6;
+          }
+        }
+        read.unmap();
+        g.pool.push(read);
+        const f = B.gpuFrames.get(frame) || { sum: 0, first: Infinity, last: 0, passes: 0 };
+        for (const [l, v] of Object.entries(byLabel)) (f.labels ||= {})[l] = ((f.labels ||= {})[l] || 0) + v;
+        f.sum += sum / 1e6; f.first = Math.min(f.first, first); f.last = Math.max(f.last, last); f.passes += indices.length;
+        B.gpuFrames.set(frame, f);
+      }).catch(() => g.pool.push(read));
+      // Indices are recycled when every in-flight submission has been read.
+      if (g.next > 3000) g.next = 0;
+      return r;
+    };
+  }
+
+  /* ---- WebGL counters */
+  if (globalThis.WebGL2RenderingContext) {
+    const G = WebGL2RenderingContext.prototype;
+    for (const n of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'drawRangeElements']) hook(G, n, 'draw');
+    hook(G, 'useProgram', 'useProgram');
+    hook(G, 'bindFramebuffer', 'bindFramebuffer');
+    hook(G, 'bindTexture', 'bindTexture');
+    hook(G, 'bindVertexArray', 'bindVertexArray');
+    hook(G, 'compileShader', 'compileShader');
+    hook(G, 'linkProgram', 'linkProgram');
+    hook(G, 'bufferData', 'bufferData', (a) => count('bufferBytes', a[1]?.byteLength || (typeof a[1] === 'number' ? a[1] : 0)));
+    hook(G, 'bufferSubData', 'bufferSubData', (a) => count('bufferBytes', a[2]?.byteLength || 0));
+    hook(G, 'texImage2D', 'texImage');
+    hook(G, 'texSubImage2D', 'texImage');
+    for (const n of Object.getOwnPropertyNames(G)) {
+      if (!/^uniform(Matrix)?[1-4]/.test(n)) continue;
+      const vector = n.endsWith('v');
+      const scalars = Number(n.match(/[1-4]/)[0]) * (n.includes('Matrix') ? Number(n.match(/[1-4](?=f)/)?.[0] || n.match(/[1-4]/)[0]) : 1);
+      hook(G, n, 'uniformCalls', (a) => count('uniformBytes', vector ? (a[a.length - 1]?.length || 0) * 4 : scalars * 4));
+    }
+  }
+}
+
+// After boot: section timers on the live render path.
+function installSections() {
+  const B = window.__bench;
+  const { renderer, nodePipeline: P, scene } = NMS._internals;
+  const done = [];
+  const w = (o, n, l) => B.wrap(o, n, l) && done.push(typeof l === 'string' ? l : n);
+  w(P, 'submitFrame', 'pipeline.submitFrame');
+  w(renderer, 'render', 'three.render');
+  if (renderer.isWebGPURenderer) {
+    const world = P.world;
+    if (world) {
+      w(world, 'beginFrame', 'world.beginFrame+shadow');
+      w(world, 'draw', (a) => 'world.draw.' + a[3]);
+    }
+    w(P.foregroundPass, 'draw', 'foreground.draw');
+    w(P.parkedInteriorPass, 'draw', 'parkedInterior.draw');
+    const post = P.post;
+    if (post) {
+      w(post, 'run', 'post.run(glue)');
+      for (const k of ['gtao', 'atmosphere', 'cloud', 'blackHole', 'portal', 'warp', 'bloom', 'smaa', 'grade']) w(post[k], 'render', 'post.' + k);
+      w(post.atmosphere, 'prepareTransport', 'post.atmosphere.prepareTransport');
+      w(post.toneQuad, 'render', 'post.toneQuad');
+      w(post.plainQuad, 'render', 'post.plainQuad');
+    }
+  } else {
+    for (const pass of P.composer?.passes || []) {
+      w(pass, 'render', 'pass.' + (pass.constructor?.name || 'anon'));
+    }
+  }
+  // Scene size: objects the WebGPU guard and world draw traverse every call.
+  let objects = 0, visible = 0, meshes = 0;
+  scene.traverse(() => objects++);
+  scene.traverseVisible((o) => { visible++; if (o.isMesh || o.isPoints) meshes++; });
+  const t0 = performance.now();
+  for (let i = 0; i < 20; i++) scene.traverseVisible(() => {});
+  return { wrapped: done, objects, visible, meshes, traverseVisibleMs: +((performance.now() - t0) / 20).toFixed(3) };
+}
+
+async function samplePage(ms) {
+  const B = window.__bench;
+  B.gpu.enabled = true;
+  await new Promise((r) => setTimeout(r, 300));
+  NMS.resetPerformanceStats();
+  const startId = B.frameId + 1;
+  const g0 = NMS._internals.nodePipeline.world?.stats?.drawn ?? 0;
+  const calls = [];
+  const info = NMS._internals.renderer.info;
+  let polling = true;
+  const poll = () => { if (!polling) return; calls.push(info.render.calls); requestAnimationFrame(poll); };
+  requestAnimationFrame(poll);
+  await new Promise((r) => setTimeout(r, ms));
+  polling = false;
+  const endId = B.frameId - 1;
+  await new Promise((r) => setTimeout(r, 400)); // let timestamp readbacks land
+  B.gpu.enabled = false;
+  const frames = B.frames.filter((f) => f.id >= startId && f.id <= endId);
+  const intervals = [];
+  for (let i = 1; i < frames.length; i++) intervals.push(frames[i].ts - frames[i - 1].ts);
+  const cpu = frames.map((f) => f.cpu);
+  const gpu = frames.map((f) => B.gpuFrames.get(f.id)?.sum).filter((v) => v > 0);
+  const gpuSpan = frames.map((f) => { const g = B.gpuFrames.get(f.id); return g && g.last > g.first ? (g.last - g.first) / 1e6 : 0; }).filter((v) => v > 0);
+  const passes = frames.map((f) => B.gpuFrames.get(f.id)?.passes || 0).filter(Boolean);
+  const gpuLabels = {};
+  for (const f of frames) for (const [k, v] of Object.entries(B.gpuFrames.get(f.id)?.labels || {})) gpuLabels[k] = (gpuLabels[k] || 0) + v;
+  for (const k of Object.keys(gpuLabels)) gpuLabels[k] = +(gpuLabels[k] / Math.max(1, gpu.length)).toFixed(3);
+  const sections = {};
+  for (const f of frames) for (const [k, v] of Object.entries(f.s || {})) sections[k] = (sections[k] || 0) + v;
+  for (const k of Object.keys(sections)) sections[k] = +(sections[k] / Math.max(1, frames.length)).toFixed(3);
+  const q = (arr, p) => { if (!arr.length) return null; const s = [...arr].sort((a, b) => a - b); return +s[Math.min(s.length - 1, Math.floor(p * s.length))].toFixed(2); };
+  const mean = (arr) => arr.length ? +(arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(2) : null;
+  const st = NMS.stats();
+  const g1 = NMS._internals.nodePipeline.world?.stats?.drawn ?? 0;
+  return {
+    frames: frames.length,
+    // Frames the game actually submitted (rAFs that rendered the world).
+    presentedFps: st.averageFps, low1Fps: st.low1Fps,
+    rafFps: intervals.length ? +(1000 / mean(intervals)).toFixed(1) : null,
+    interval: { mean: mean(intervals), p50: q(intervals, 0.5), p95: q(intervals, 0.95), p99: q(intervals, 0.99), max: q(intervals, 1) },
+    cpu: { mean: mean(cpu), p50: q(cpu, 0.5), p95: q(cpu, 0.95), max: q(cpu, 1) },
+    gpu: gpu.length ? { mean: mean(gpu), p50: q(gpu, 0.5), p95: q(gpu, 0.95), spanMean: mean(gpuSpan), passesPerFrame: mean(passes), frames: gpu.length, byLabel: gpuLabels } : null,
+    gpuEmaGL: st.adaptiveGovernor?.gpuEmaMs ?? null,
+    threeCalls: mean(calls),
+    worldDrawsPerFrame: frames.length ? +((g1 - g0) / frames.length).toFixed(1) : null,
+    sections,
+    state: st.state, dpr: st.dpr, quality: st.quality, adaptiveStage: st.adaptiveStage,
+    tris: st.tris, chunks: st.terrainChunks, pending: st.pending, grass: st.grass, trees: st.trees,
+  };
+}
+
+async function countPage(frames) {
+  const B = window.__bench;
+  B.counts = {};
+  const startId = B.frameId;
+  B.counting = true;
+  await new Promise((resolve) => { const tick = () => (B.frameId - startId >= frames ? resolve() : requestAnimationFrame(tick)); requestAnimationFrame(tick); });
+  B.counting = false;
+  const n = B.frameId - startId;
+  return Object.fromEntries(Object.entries(B.counts).map(([k, v]) => [k, +(v / n).toFixed(1)]));
+}
+
+// Teleport to another rocky body and record terrain refinement.
+// mode 'teleport': another rocky body of this system. mode 'warp': warp to
+// the nearest star and follow whichever body is nearest after arrival.
+async function tracePage([ms, mode]) {
+  const B = window.__bench;
+  const { universe, nav } = NMS._internals;
+  let target = null, planet = null;
+  if (mode === 'warp') {
+    NMS.teleport(0, 6);
+    await new Promise((r) => setTimeout(r, 3000));
+  } else {
+    const list = NMS.planets();
+    target = list.find((p) => p.i !== 0 && p.landable && !p.isMoon) || list.find((p) => p.i !== 0 && p.landable);
+    planet = universe.system.planets[target.i];
+  }
+  const nearestBody = () => {
+    let best = null, d = Infinity;
+    for (const p of universe.planets()) {
+      if (!p.lod) continue;
+      const x = p.posUniv.distanceTo(nav.pos) - p.R;
+      if (x < d) { d = x; best = p; }
+    }
+    return best;
+  };
+  const rows = [];
+  let buildMs = 0, grantMs = 0, frames = 0;
+  let tracking = true;
+  const perFrame = () => {
+    if (!tracking) return;
+    const r = NMS.sceneBuildState().records.find((x) => x.name === 'terrain');
+    if (r) { buildMs += r.elapsedMs; grantMs += r.grantMs; }
+    frames++;
+    requestAnimationFrame(perFrame);
+  };
+  const t0 = performance.now();
+  const f0 = B.frameId;
+  const star = mode === 'warp' ? NMS.warpToStar() : null;
+  if (mode !== 'warp') NMS.teleport(target.i, 1.4);
+  requestAnimationFrame(perFrame);
+  let next = 0;
+  while (performance.now() - t0 < ms) {
+    const t = performance.now() - t0;
+    if (t >= next) {
+      const body = planet || (NMS.state !== 'warp' ? (NMS._internals.spaceCtl.focus?.lod ? NMS._internals.spaceCtl.focus : nearestBody()) : null);
+      rows.push({ t: Math.round(t), state: NMS.state, body: body?.name, chunks: body?.lod.countChunks() ?? 0, pending: NMS.stats().terrainPending,
+        frames: B.frameId - f0, buildMs: +buildMs.toFixed(1), grantMs: +grantMs.toFixed(1) });
+      next += 500;
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  tracking = false;
+  return { mode, star, planet: target?.i ?? null, type: target?.type ?? null, R: target?.R ?? null, rows };
+}
+
+/* ----------------------------------------------------------- node side */
+
+async function runBackend(backend) {
+  const { server, port } = await startServer(0);
+  const args = ['--enable-webgpu-developer-features'];
+  if (!argv.vsync) args.push('--disable-gpu-vsync', '--disable-frame-rate-limit');
+  const opts = { headless: !argv.headed, args };
+  const browser = backend === 'webgpu'
+    ? await launchWebGPUHardwareBrowser(opts)
+    : await launchHardwareBrowser({ ...opts, executablePath: resolveSystemChromePath() });
+  if (!browser) throw new Error('No system Chrome for WebGPU');
+  const result = { backend, poses: {} };
+  const errors = [];
+  try {
+    const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT } });
+    page.on('pageerror', (e) => errors.push(String(e).split('\n')[0]));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
+    await page.addInitScript(pageInstrumentation);
+    const t0 = Date.now();
+    await page.goto(`http://127.0.0.1:${port}/?renderer=${backend}&nolock=1&nohero=1&quality=high${EXTRA}`);
+    await page.waitForFunction('window.NMS?.booted', null, { timeout: 240000 });
+    result.bootMs = Date.now() - t0;
+    const actual = await page.evaluate(() => (NMS._internals.renderer.isWebGPURenderer ? 'webgpu' : 'webgl'));
+    if (actual !== backend) throw new Error(`Requested ${backend}, got ${actual}`);
+    await page.evaluate(() => { NMS.setAdaptiveQualityLocked(true); NMS.resetAdaptiveQuality(); NMS.setTimeFrozen(true); });
+    await page.waitForTimeout(1000);
+    result.scene = await page.evaluate(installSections);
+    result.gpuUtilBefore = gpuBusy();
+    for (const pose of poses) {
+      const setup = POSES[pose];
+      const entry = {};
+      if (setup === 'trace' || setup === 'warp') {
+        entry.trace = await page.evaluate(tracePage, [setup === 'warp' ? TRACE * 2 : TRACE, setup === 'warp' ? 'warp' : 'teleport']);
+      } else if (setup) {
+        await page.evaluate(setup);
+      }
+      await page.waitForTimeout(setup === 'trace' || setup === 'warp' ? 1000 : WARM);
+      await page.evaluate(installSections); // late-created objects (world, post)
+      entry.timing = await page.evaluate(samplePage, SAMPLE);
+      entry.counts = await page.evaluate(countPage, 60);
+      entry.gpuUtil = gpuBusy();
+      result.poses[pose] = entry;
+      const t = entry.timing;
+      console.log(`${backend.padEnd(6)} ${pose.padEnd(14)} fps ${t.presentedFps} (raf ${t.rafFps})  interval p50 ${t.interval.p50} p95 ${t.interval.p95}  cpu ${t.cpu.mean}  gpu ${t.gpu?.mean ?? t.gpuEmaGL}  draws ${entry.counts.draw ?? 0}+${entry.counts.drawIndexed ?? 0}`);
+    }
+  } finally {
+    result.errors = [...new Set(errors)].slice(0, 20);
+    await browser.close();
+    server.close();
+  }
+  return result;
+}
+
+const busy = gpuBusy();
+if (busy !== null && busy > 20) console.warn(`GPU utilisation is ${busy}% before the run: another session may be using it.`);
+const results = [];
+for (const backend of backends) results.push(await runBackend(backend));
+await mkdir('test-results/perf', { recursive: true });
+const file = `test-results/perf/webgpu-bench-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+await writeFile(file, JSON.stringify({ width: WIDTH, height: HEIGHT, warm: WARM, sample: SAMPLE, results }, null, 2));
+
+console.log('\npose            backend  fps    raf    p50ms  p95ms  cpu ms  gpu ms  threeCalls worldDraws  pipelines  bindGroups  writeBuf(KB)');
+for (const pose of poses) for (const r of results) {
+  const e = r.poses[pose];
+  if (!e) continue;
+  const t = e.timing, c = e.counts;
+  const gpu = t.gpu?.mean ?? t.gpuEmaGL;
+  const pipes = (c.createRenderPipeline || 0) + (c.createRenderPipelineAsync || 0) + (c.linkProgram || 0);
+  const kb = r.backend === 'webgpu' ? (c.writeBufferBytes || 0) / 1024 : ((c.bufferBytes || 0) + (c.uniformBytes || 0)) / 1024;
+  console.log([pose.padEnd(15), r.backend.padEnd(7), String(t.presentedFps).padEnd(6), String(t.rafFps).padEnd(6), String(t.interval.p50).padEnd(6), String(t.interval.p95).padEnd(6),
+    String(t.cpu.mean).padEnd(7), String(gpu).padEnd(7), String(t.threeCalls).padEnd(10), String(t.worldDrawsPerFrame).padEnd(11),
+    String(pipes).padEnd(10), String(c.createBindGroup || 0).padEnd(11), kb.toFixed(1)].join(' '));
+}
+for (const r of results) {
+  for (const [pose, e] of Object.entries(r.poses)) {
+    const top = Object.entries(e.timing.sections).sort((a, b) => b[1] - a[1]).slice(0, 12);
+    console.log(`\n${r.backend} ${pose} sections (ms/frame, exclusive):`, top.map(([k, v]) => `${k}=${v}`).join('  '));
+    if (e.timing.gpu?.byLabel) console.log(`${r.backend} ${pose} GPU by pass label (ms/frame):`, Object.entries(e.timing.gpu.byLabel).sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, v]) => `${k}=${v}`).join('  '));
+    if (e.trace) console.log(`${r.backend} ${e.trace.mode} trace ${e.trace.star || 'planet ' + e.trace.planet}:`, e.trace.rows.map((x) => `${x.t}ms:${x.state === 'warp' ? 'W' : ''}${x.chunks}c/${x.frames}f/${x.buildMs}b`).join(' '));
+  }
+  if (r.errors.length) console.log(r.backend, 'errors:', r.errors);
+}
+console.log('\nwritten', file);
