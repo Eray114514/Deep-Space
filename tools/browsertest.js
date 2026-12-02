@@ -75,7 +75,10 @@ try {
     { timeout: 10000 },
   );
   const quatBefore = await page.evaluate('NMS._internals.nav.quat.toArray()');
-  await page.evaluate(() => {
+  // Rigid previous/current projections feed TemporalAA reprojection, which
+  // only the WebGL pipeline records (TAA is rebuilt on WebGPU in a later step).
+  const rigidHistory = await page.evaluate(() => !NMS._internals.renderer.isWebGPURenderer);
+  if (rigidHistory) await page.evaluate(() => {
     const pipeline = NMS._pipeline, frame = pipeline.frameState;
     const { camera, ship } = NMS._internals;
     const T = NMS._THREE, point = new T.Vector3(.4, -.2, .7);
@@ -98,15 +101,18 @@ try {
     };
     NMS.shipViewDebug.setViewMode('chase');
   });
+  if (!rigidHistory) await page.evaluate(() => NMS.shipViewDebug.setViewMode('chase'));
   await page.mouse.move(780, 420);
   await page.waitForTimeout(100);
   const quatAfter = await page.evaluate('NMS._internals.nav.quat.toArray()');
   const cameraMoved = quatAfter.some((value, index) => Math.abs(value - quatBefore[index]) > 1e-5);
   check(cameraMoved, 'pointer lock relays mouse motion to camera');
-  await page.waitForFunction(() => window.__rigidSmoke.samples >= 3 && window.__rigidSmoke.movement > 1e-5,
-    null, { timeout: 10000 });
-  const rigid = await page.evaluate(() => window.__rigidSmoke);
-  check(rigid.error < 1e-10, `foreground ship preserves actual current and previous local-to-screen projections (${JSON.stringify(rigid)})`);
+  if (rigidHistory) {
+    await page.waitForFunction(() => window.__rigidSmoke.samples >= 3 && window.__rigidSmoke.movement > 1e-5,
+      null, { timeout: 10000 });
+    const rigid = await page.evaluate(() => window.__rigidSmoke);
+    check(rigid.error < 1e-10, `foreground ship preserves actual current and previous local-to-screen projections (${JSON.stringify(rigid)})`);
+  } else console.log('- rigid TAA history: WebGL pipeline only (skipped on WebGPU)');
 
   // 5. Escape opens the pause surface — the UI pipeline.
   await page.keyboard.press('Escape');
