@@ -9,6 +9,7 @@
 // object space (metres).  Nothing tiles and nothing depends on texel density,
 // so it holds from formation distance to arm's length.
 import * as THREE from 'three';
+import { webgpuPort } from '../../webgpu/registry.js';
 
 /* tint: panel-to-panel albedo spread.  rough: panel-to-panel gloss spread.
    grime: streaking and blotch depth.  noise: sub-panel gloss breakup.
@@ -493,6 +494,7 @@ ${RELIEF_LIB}`)
     install(copy, { ...spec, ...(inside?.spec || {}), interior: true }, name);
     return copy;
   };
+  webgpuPort('ship-surface')?.(material, spec);
   return material;
 }
 
@@ -509,7 +511,7 @@ const ANIMATED = {
 
 function installEmissive(material, name) {
   const body = ANIMATED[name];
-  if (!body) return material;
+  if (!body) return webgpuPort('ship-surface')?.(material, null, name) || material;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shipEngine);
     shader.vertexShader = shader.vertexShader
@@ -529,6 +531,7 @@ function installEmissive(material, name) {
   material.clone = function cloneLamp() {
     return installEmissive(baseClone.call(this), name);
   };
+  webgpuPort('ship-surface')?.(material, null, name);
   return material;
 }
 

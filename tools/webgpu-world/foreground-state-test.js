@@ -23,7 +23,7 @@ const renderer = {
     trace.push([view, Math.log2(view.layers.mask)]);
   },
 };
-const world = { updateLights: (_, view) => trace.push(view.layers.mask), draw() {} };
+const world = { beginLayer: (_, view) => trace.push(view.layers.mask), draw() {} };
 const pass = new WorldForegroundPass(3);
 pass.setLayers([3, 6, 7, 8]);
 pass.setLayerCamera(7, weapon);
