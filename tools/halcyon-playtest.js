@@ -72,6 +72,20 @@ const box = await canvas.boundingBox();
 const cx = box.x + box.width * 0.5;
 const cy = box.y + box.height * 0.5;
 const steerBefore = await page.evaluate('NMS._internals.nav.quat.toArray()');
+// Record the peak response per frame: on a fast GPU the damped velocity and
+// the sway have already settled by the time a fixed wait ends.
+await page.evaluate(() => {
+  const THREE = NMS._THREE;
+  const { camera, ship, spaceCtl } = NMS._internals;
+  const peak = window.__steerPeak = { angularSpeed: 0, cockpitMotion: 0, running: true };
+  const tick = () => {
+    const relative = camera.quaternion.clone().invert().multiply(ship.group.quaternion);
+    peak.angularSpeed = Math.max(peak.angularSpeed, spaceCtl.angularVelocity.length());
+    peak.cockpitMotion = Math.max(peak.cockpitMotion, relative.angleTo(new THREE.Quaternion()));
+    if (peak.running) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+});
 await page.mouse.move(cx, cy);
 await page.mouse.down({ button: 'left' });
 await page.mouse.move(cx + 150, cy - 45, { steps: 4 });
@@ -79,19 +93,20 @@ await page.mouse.up({ button: 'left' });
 await settle(1800);
 const steering = await page.evaluate((before) => {
   const THREE = NMS._THREE;
-  const { nav, camera, ship, spaceCtl } = NMS._internals;
+  const { nav } = NMS._internals;
   const q0 = new THREE.Quaternion().fromArray(before);
-  const cockpitRelative = camera.quaternion.clone().invert().multiply(ship.group.quaternion);
+  const peak = window.__steerPeak;
+  peak.running = false;
   return {
     attitude: q0.angleTo(nav.quat),
-    angularSpeed: spaceCtl.angularVelocity.length(),
-    cockpitMotion: cockpitRelative.angleTo(new THREE.Quaternion()),
+    angularSpeed: peak.angularSpeed,
+    cockpitMotion: peak.cockpitMotion,
   };
 }, steerBefore);
 check(steering.attitude > 0.003 && steering.angularSpeed > 0.01,
-  `cockpit steering builds damped ship angular velocity (${steering.attitude.toFixed(3)} rad, ${steering.angularSpeed.toFixed(3)} rad/s)`);
+  `cockpit steering builds damped ship angular velocity (${steering.attitude.toFixed(3)} rad, peak ${steering.angularSpeed.toFixed(3)} rad/s)`);
 check(steering.cockpitMotion > 0.0005,
-  `cockpit frame supplies physical turn feedback (${steering.cockpitMotion.toFixed(4)} rad relative motion)`);
+  `cockpit frame supplies physical turn feedback (peak ${steering.cockpitMotion.toFixed(4)} rad relative motion)`);
 
 // --- stand up into the interior (F)
 await page.evaluate(() => {
