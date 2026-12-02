@@ -289,7 +289,10 @@ export class LiteCloudPassWebGPU {
       uniforms: this.marchUniforms,
       layout: cloudMarchUniformLayout,
       textures: cloudMarchTextures,
-      constants: { USE_LOG_DEPTH: this.useLogDepth ? 1 : 0 },
+      constants: () => ({
+        USE_LOG_DEPTH: this.useLogDepth ? 1 : 0,
+        STELLAR_UNION_OCCLUSION: this.marchUniforms.uLocalOccluderCount?.value > 1 ? 1 : 0,
+      }),
     });
   }
 
@@ -447,7 +450,7 @@ export class LiteCloudPassWebGPU {
     return { cloudBaseAlt, cover };
   }
 
-  #renderShadowMap(planet) {
+  #renderShadowMap(planet, encoder) {
     const u = this.marchUniforms;
     _sun.copy(u.uSunDirection0.value).normalize();
     const camera = u.uCameraLocal.value;
@@ -484,7 +487,7 @@ export class LiteCloudPassWebGPU {
       ay + Math.round((_ground.dot(y) - ay) / texel) * texel,
     );
     u.uShadowExtent.value = extent;
-    this.shadowPass.render(this.shadowTarget);
+    this.shadowPass.render(this.shadowTarget, { encoder });
   }
 
   #sampleListener(planet, u) {
@@ -558,7 +561,11 @@ export class LiteCloudPassWebGPU {
     u.uEvolve.value = ((planet.weatherHours || 0) / EVOLVE_HOURS) % 1024;
     if (this.sampleListener || this.listenerDensity) this.#sampleListener(planet, u);
     u.uShadowOn.value = this.shadowsEnabled ? 1 : 0;
-    if (this.shadowsEnabled) this.#renderShadowMap(planet);
+    // These passes have distinct uniforms and consume the previous pass's
+    // textures. Submit them in dependency order in one command buffer.
+    const device = this.renderer.backend.device;
+    const encoder = device.createCommandEncoder({ label: 'LiteCloud' });
+    if (this.shadowsEnabled) this.#renderShadowMap(planet, encoder);
 
     const pixels = readBuffer.width * readBuffer.height;
     const pixelCapScale = Math.sqrt(this.maxPixels / Math.max(1, pixels));
@@ -597,7 +604,7 @@ export class LiteCloudPassWebGPU {
 
     const sceneDepth = this.atmospherePass?.sceneDepthTexture || readBuffer.depthTexture || null;
     u.tSceneDepth.value = sceneDepth;
-    this.marchPass.render(this.target);
+    this.marchPass.render(this.target, { encoder });
 
     const c = this.compositeUniforms;
     c.uHistTexel.value.set(1 / histW, 1 / histH);
@@ -639,7 +646,7 @@ export class LiteCloudPassWebGPU {
     this.previousLocalToView.copy(_rotation);
     r.tHistory.value = read.texture;
     r.tSceneDepth.value = sceneDepth;
-    this.resolvePass.render(write);
+    this.resolvePass.render(write, { encoder });
 
     this.historyIndex = 1 - this.historyIndex;
     this.historyValid = true;
@@ -653,7 +660,8 @@ export class LiteCloudPassWebGPU {
 
     c.tBase.value = readBuffer.texture;
     c.tSceneDepth.value = sceneDepth;
-    this.compositePass.render(writeBuffer);
+    this.compositePass.render(writeBuffer, { encoder });
+    device.queue.submit([encoder.finish()]);
   }
 
   resetHistory() {

@@ -103,7 +103,7 @@
 // (1 = near, 0 = far, compare greater-equal) and logarithmic depth code is
 // dropped; shadow coordinates are WebGL's (see shadowCompare).
 import * as THREE from 'three/webgpu';
-import { computeUniformLayout, packUniforms } from '../post/wgsl-pass.js';
+import { computeUniformLayout, packUniforms, sameWords } from '../post/wgsl-pass.js';
 import { POINT_SPRITE_WGSL, maxPointSize, pointField } from './point-sprites.js';
 import { constantVertexFields } from './default-attributes.js';
 import { vertexField, shaderInput } from './vertex-formats.js';
@@ -167,12 +167,6 @@ function uniformScratch(size) {
   const buffer = new ArrayBuffer(size);
   return { buffer, bytes: new Uint8Array(buffer), f32: new Float32Array(buffer),
     i32: new Int32Array(buffer), u32: new Uint32Array(buffer) };
-}
-
-function sameWords(previous, current) {
-  if (!previous) return false;
-  for (let i = 0; i < current.length; i++) if (previous[i] !== current[i]) return false;
-  return true;
 }
 
 function wrap(mode) {

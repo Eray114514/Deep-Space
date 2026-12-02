@@ -111,7 +111,10 @@ export class AtmospherePassWebGPU {
       layout: atmospherePassUniformLayout,
       textures: atmospherePassTextures,
       format,
-      constants: { USE_LOG_DEPTH: this.useLogDepth ? 1 : 0 },
+      constants: () => ({
+        USE_LOG_DEPTH: this.useLogDepth ? 1 : 0,
+        STELLAR_UNION_OCCLUSION: this.uniforms.uLocalOccluderCount.value > 1 ? 1 : 0,
+      }),
     });
   }
 

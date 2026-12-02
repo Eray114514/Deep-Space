@@ -137,6 +137,16 @@ assert.equal(summary.allPassed, true, 'AtmospherePass failed parity thresholds; 
     assert.equal(ringStats.nonFinite, 0);
     assert.ok(ringStats.meanAbs < 1e-5, `ringShadow meanAbs ${ringStats.meanAbs}`);
     assert.ok(ringStats.maxAbs < 1e-3, `ringShadow maxAbs ${ringStats.maxAbs}`);
+    const eclipse = await page.evaluate(async () => {
+      const { compareStellarOcclusion } = await import('./stellar-occlusion-fixture.js');
+      return compareStellarOcclusion();
+    });
+    console.table(eclipse);
+    assert.deepEqual(eclipse.map(e => e.variants), [1, 2, 2, 2]);
+    for (const e of eclipse) {
+      assert.ok(e.maxError < 0.001, `stellar visibility error ${e.maxError} with ${e.count} moons`);
+      assert.ok(e.clear > 0 && (e.count ? e.partial > 0 : e.clear === 256));
+    }
   } finally {
     await browser.close();
     server.close();
