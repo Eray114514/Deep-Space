@@ -156,8 +156,11 @@ export function envMapCubeUVUniforms(material, envMap = () => material.envMap) {
         // note: since the matrix is orthonormal, transpose() in lieu of invert()
         rotation.setFromMatrix4(_m1.makeRotationFromEuler(material.envMapRotation)).transpose();
         if (env?.isCubeTexture && env.isRenderTargetTexture === false) rotation.premultiply(_flipX);
-        // PMREMNode applies the target's Y inversion before materialEnvRotation.
-        if (env?.isRenderTargetTexture) rotation.multiply(_flipY);
+        // The WebGPU PMREM target stores Y inverted. Invert the final lookup
+        // direction, after the material rotation, so a rotated envMap samples
+        // what WebGL samples. (PMREMNode inverts before rotating, which only
+        // agrees with WebGL when the rotation is identity.)
+        if (env?.isRenderTargetTexture) rotation.premultiply(_flipY);
         return rotation;
       },
     },
