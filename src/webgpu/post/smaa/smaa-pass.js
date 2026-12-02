@@ -124,14 +124,15 @@ export class SMAAPassWebGPU {
     for (const target of [this._edgesRT, this._weightsRT]) {
       if (target.width !== width || target.height !== height) target.setSize(width, height);
     }
-    // pass 1
+    const device = this.renderer.backend.device;
+    const encoder = device.createCommandEncoder({ label: 'SMAA' });
+    const options = { encoder };
     this._uniformsEdges.tDiffuse.value = input.texture;
-    this._passEdges.render(this._edgesRT);
-    // pass 2
-    this._passWeights.render(this._weightsRT);
-    // pass 3
+    this._passEdges.render(this._edgesRT, options);
+    this._passWeights.render(this._weightsRT, options);
     this._uniformsBlend.tColor.value = input.texture;
-    this._passBlend.render(output);
+    this._passBlend.render(output, options);
+    device.queue.submit([encoder.finish()]);
     return true;
   }
 
