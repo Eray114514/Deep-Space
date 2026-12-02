@@ -1,5 +1,5 @@
 // Procedural habitat material library & interior habitation/furniture props
-// (WebGL2 baseline, pure-Node safe via DataTexture fallback).
+// (GLSL patches with WGSL ports for WebGPU; pure-Node safe via DataTexture fallback).
 
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
