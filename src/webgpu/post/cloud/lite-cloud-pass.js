@@ -57,6 +57,29 @@ const _quaternion = new THREE.Quaternion();
 const _sun = new THREE.Vector3();
 const _rotation = new THREE.Matrix3();
 const _ground = new THREE.Vector3();
+const _shadowView = new THREE.Matrix4();
+const _shadowFrustum = new THREE.Frustum();
+
+// All readers of the shadow atlas lie inside the cloud shell or the terrain
+// shadow fade below it. Use only the four lateral planes: the ray marcher
+// ignores camera near/far. Its quarter-pixel jitter stays inside the viewport.
+export function cloudShadowInView(u, camera) {
+  if (!camera?.isPerspectiveCamera) return true;
+  const eye = u.uCameraLocal.value;
+  const radius = Math.max(u.uShellTop.value + 0.41 * u.uShellDepth.value,
+    u.uShellBase.value + u.uLiftMax.value + 2600);
+  const distance = eye.length();
+  if (distance <= radius) return true;
+  _shadowView.multiplyMatrices(u.uWorldToLocal.value, u.uCameraWorld.value).setPosition(eye).invert();
+  _matrix.copy(u.uInvProjection.value).invert().multiply(_shadowView);
+  _shadowFrustum.setFromProjectionMatrix(_matrix, THREE.WebGPUCoordinateSystem, true);
+  // The fragment shader reconstructs ray positions in single precision.
+  const margin = 32 + distance * 1e-4;
+  for (let i = 0; i < 4; i++) {
+    if (_shadowFrustum.planes[i].constant < -radius - margin) return false;
+  }
+  return true;
+}
 
 const SUBPIXEL_CYCLE = [[-0.25, -0.25], [0.25, 0.25], [0.25, -0.25], [-0.25, 0.25]];
 
@@ -487,7 +510,9 @@ export class LiteCloudPassWebGPU {
       ay + Math.round((_ground.dot(y) - ay) / texel) * texel,
     );
     u.uShadowExtent.value = extent;
-    this.shadowPass.render(this.shadowTarget, { encoder });
+    // Keep the snapping anchor and basis continuous when the body re-enters
+    // the frame. Temporal cloud resolve still runs over its previous history.
+    if (cloudShadowInView(u, this.camera)) this.shadowPass.render(this.shadowTarget, { encoder });
   }
 
   #sampleListener(planet, u) {

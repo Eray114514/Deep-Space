@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { capturePass, CAPTURES_ROOT } from './capture.js';
 import { replayPass } from './replay-runner.js';
+import './cloud-shadow-frustum-test.js';
 
 const CLOUD_SCENES = ['orbit', 'lowflight', 'day', 'golden', 'night'];
 const args = process.argv.slice(2);
