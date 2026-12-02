@@ -936,7 +936,8 @@ export class Ship {
       this.group.visible = false;
       return;
     }
-    this.group.visible = true;
+    // debugHidden: NMS.shipVisible(false) for test captures of the bare world.
+    this.group.visible = !this.debugHidden;
     const scriptedHull = !!this.landingPose;
     const wantsPark = (state === 'walk' || state === 'skydive' || state === 'landing' || state === 'landed' || state === 'boarding' || state === 'shipwalk') && !!this.parkedPosUniv;
     if (!scriptedHull && !wantsPark && this.parkedPosUniv
