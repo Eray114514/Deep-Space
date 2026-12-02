@@ -277,7 +277,7 @@ export class AtmospherePassWebGPU {
     }
     if (this.camera) {
       u.uCameraFar.value = this.camera.far;
-      this.camera.updateMatrixWorld(true);
+      this.camera.updateWorldMatrix(false, false, true);
       u.uInvProjection.value.copy(this.camera.projectionMatrixInverse);
       u.uCameraWorld.value.copy(this.camera.matrixWorld);
     }

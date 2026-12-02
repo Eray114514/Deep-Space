@@ -64,7 +64,7 @@ export class PortalCompositePassWebGPU {
     if (this.camera) {
       u.uCameraFar.value = this.camera.far;
       u.uAspect.value = this.camera.aspect;
-      this.camera.updateMatrixWorld(true);
+      this.camera.updateWorldMatrix(false, false, true);
       u.uInvProjection.value.copy(this.camera.projectionMatrixInverse);
       u.uCameraWorld.value.copy(this.camera.matrixWorld);
       _center.copy(u.uCenter.value).project(this.camera);
