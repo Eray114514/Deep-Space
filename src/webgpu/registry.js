@@ -72,7 +72,7 @@ function installMaterialCopy(material) {
 
 // Re-run the factory against the destination. Copying even a non-enumerable
 // descriptor by reference would leave getters closed over the original.
-export function worldMaterialPort(port, { userData = [], properties = [] } = {}) {
+export function worldMaterialPort(port, { userData = [], properties = [], bindingScope } = {}) {
   if (factories.has(port)) return port;
   function apply(material, ...args) {
     if (!material?.isMaterial) return port(material, ...args);
@@ -80,6 +80,7 @@ export function worldMaterialPort(port, { userData = [], properties = [] } = {})
     const result = port(material, ...args);
     const desc = material.userData.wgslWorld;
     if (desc && desc !== before) {
+      if (bindingScope) desc.bindingScope = bindingScope;
       Object.defineProperty(material.userData, 'wgslWorld', {
         value: desc, enumerable: false, configurable: true, writable: true,
       });
