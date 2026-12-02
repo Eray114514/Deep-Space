@@ -12,6 +12,7 @@ import {
   createPropEngine,
   disposePropEngineCaches,
 } from './props-engine.js';
+import { webgpuPort } from '../webgpu/registry.js';
 
 export const OUTPOST_PROP_SIZES = Object.freeze(
   Object.fromEntries(
@@ -172,6 +173,7 @@ function createPaletteMaterialAdapter(liveMaterials, paletteName, ownedMaterials
       mat.depthWrite = false;
     }
     mat.name = `${name}_${paletteName}`;
+    webgpuPort('standard-material')?.(mat, true);
     localCache.set(key, mat);
     ownedMaterials.add(mat);
     return mat;
@@ -189,6 +191,7 @@ function createPaletteMaterialAdapter(liveMaterials, paletteName, ownedMaterials
       toneMapped: true,
     });
     mat.name = 'emissive';
+    webgpuPort('basic-material')?.(mat);
     localCache.set(key, mat);
     ownedMaterials.add(mat);
     return mat;
@@ -209,6 +212,7 @@ function createPaletteMaterialAdapter(liveMaterials, paletteName, ownedMaterials
       polygonOffsetUnits: -2,
     });
     mat.name = cacheKey;
+    webgpuPort('standard-material')?.(mat, true);
     ownedMaterials.add(mat);
     entry = { material: mat, aspect };
     decalCache.set(cacheKey, entry);

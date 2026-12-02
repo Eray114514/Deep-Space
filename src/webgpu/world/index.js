@@ -5,12 +5,14 @@ import { texture } from 'three/tsl';
 import { registerWebGPUPort } from '../registry.js';
 import { WgslWorldRenderer } from './wgsl-mesh.js';
 import { portStandardMaterial } from './standard-wgsl.js';
+import { portBasicMaterial } from './basic-wgsl.js';
 import { portSpaceRadiance } from './space-radiance-wgsl.js';
 import { WebGPUPostChain } from './post-chain.js';
 // WGSL world-material ports owned by Gemini batch 2 register themselves there.
 import './materials/index.js';
 
 registerWebGPUPort('standard-material', portStandardMaterial);
+registerWebGPUPort('basic-material', portBasicMaterial);
 registerWebGPUPort('world-renderer', (renderer) => new WgslWorldRenderer(renderer, { deferPipelines: true }));
 
 // Final output: the linear HDR frame target to the canvas through three's

@@ -192,6 +192,7 @@ export class OutpostDestructibles {
       roughness: 0.44,
       metalness: 0.78,
     });
+    webgpuPort('standard-material')?.(this.frameMaterial, true);
     this._unitFrameBox = new THREE.BoxGeometry(1, 1, 1);
 
     // Tumbling 3D triangular glass shard pool
@@ -232,6 +233,7 @@ export class OutpostDestructibles {
     // Tumbling 3D instanced debris chunks pool
     this._chunkGeom = new THREE.BoxGeometry(1, 1, 1);
     this._chunkMat = new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.18 });
+    webgpuPort('standard-material')?.(this._chunkMat, true);
     this.chunkMesh = new THREE.InstancedMesh(this._chunkGeom, this._chunkMat, MAX_CHUNKS);
     this.chunkMesh.name = 'destructible-debris-chunks';
     this.chunkMesh.frustumCulled = false;

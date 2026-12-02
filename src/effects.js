@@ -322,6 +322,10 @@ export class Ship {
             }
             applyInteriorIrradiance(material);
             if (this.probes) applyProbeParallax(material, isCockpit ? 'cockpit' : 'cabin');
+            // The cockpit sits inside the cabin group, so its materials are cloned
+            // twice; the second clone keeps the JSON flags but not the patches and
+            // WebGL draws it as a plain MeshStandardMaterial. Match that on WebGPU.
+            if (!material.userData.wgslWorld) webgpuPort('standard-material')?.(material, true);
             clones.set(source, material);
             this.zoneMaterials.add(material);
             target.add(material);
