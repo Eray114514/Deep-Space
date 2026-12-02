@@ -284,16 +284,46 @@ export class WgslWorldRenderer {
       this.buffers.set(attribute, entry);
     }
     if (entry.version !== attribute.version) {
-      const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
-      if (bytes.byteLength % 4 === 0) this.device.queue.writeBuffer(entry.buffer, 0, bytes);
-      else {
-        const padded = new Uint8Array(Math.ceil(bytes.byteLength / 4) * 4);
-        padded.set(bytes);
-        this.device.queue.writeBuffer(entry.buffer, 0, padded);
+      const ranges = attribute.updateRanges;
+      if (entry.version >= 0 && attribute.version === entry.version + 1 && ranges?.length
+          && ranges.every(r => Number.isInteger(r.start) && r.start >= 0 && Number.isInteger(r.count)
+            && r.count >= 0 && r.start + r.count <= array.length)) {
+        // Queue writes cover whole four-byte words. Read their neighbours
+        // from the same CPU mirror, including the last partial word.
+        const unit = array.BYTES_PER_ELEMENT;
+        ranges.sort((a, b) => a.start - b.start);
+        let start = 0, end = 0;
+        for (const range of ranges) {
+          if (!range.count) continue;
+          const lo = Math.floor(range.start * unit / 4) * 4;
+          const hi = Math.ceil((range.start + range.count) * unit / 4) * 4;
+          if (lo > end) {
+            if (end > start) this.#uploadRange(entry.buffer, array, start, end);
+            start = lo;
+          }
+          end = Math.max(end, hi);
+        }
+        if (end > start) this.#uploadRange(entry.buffer, array, start, end);
+      } else {
+        this.#uploadRange(entry.buffer, array, 0, Math.ceil(array.byteLength / 4) * 4);
       }
+      // Other consumers see an empty list and safely do a full upload. A
+      // consumer that missed a version cannot use only the last dirty range.
+      attribute.clearUpdateRanges?.();
       entry.version = attribute.version;
     }
     return entry.buffer;
+  }
+
+  #uploadRange(buffer, array, start, end) {
+    if (start === end) return;
+    if (end <= array.byteLength) {
+      this.device.queue.writeBuffer(buffer, start, array.buffer, array.byteOffset + start, end - start);
+    } else {
+      const bytes = new Uint8Array(end - start);
+      bytes.set(new Uint8Array(array.buffer, array.byteOffset + start, array.byteLength - start));
+      this.device.queue.writeBuffer(buffer, start, bytes);
+    }
   }
 
   gpuTexture(texture, texelData = false) {
