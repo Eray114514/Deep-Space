@@ -294,6 +294,15 @@
         <label><input type="radio" name="graphics-quality" value="ultra"><span><b>极致</b><small>高密度体积与远景</small></span></label>
       </div>
     </fieldset>
+    <fieldset id="graphics-fsr-group" hidden>
+      <legend>抗锯齿与超分辨率</legend>
+      <div class="graphics-choice-grid graphics-quality-grid">
+        <label><input type="radio" name="graphics-fsr" value="auto"><span><b>自动</b><small>随帧率调整渲染分辨率</small></span></label>
+        <label><input type="radio" name="graphics-fsr" value="native"><span><b>Native AA</b><small>原生分辨率时序抗锯齿</small></span></label>
+        <label><input type="radio" name="graphics-fsr" value="quality"><span><b>Quality</b><small>以 67% 分辨率渲染并重建</small></span></label>
+        <label><input type="radio" name="graphics-fsr" value="off"><span><b>关闭 FSR</b><small>使用 SMAA</small></span></label>
+      </div>
+    </fieldset>
     <p id="graphics-settings-note" class="graphics-settings-note">画质档位决定体积云、远景植被与采样密度。重型图形资源将在重新启动后生效。</p>
     <footer><button id="graphics-settings-cancel" type="button">取消</button><button id="graphics-settings-apply" type="button">应用并重新启动</button></footer>
   </section>

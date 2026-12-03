@@ -98,7 +98,7 @@ export class UI {
     this.els.graphicsPanel?.querySelectorAll('.graphics-choice-grid label, footer button, header button').forEach((el) => {
       el.addEventListener('pointerenter', () => playUiSound('ui_hover'));
     });
-    this.els.graphicsPanel?.querySelectorAll('input[name="graphics-quality"]').forEach((input) => {
+    this.els.graphicsPanel?.querySelectorAll('.graphics-choice-grid input').forEach((input) => {
       input.addEventListener('change', () => playUiSound('ui_click'));
     });
     this.els.graphicsPanel?.addEventListener('click', (event) => {
@@ -108,7 +108,8 @@ export class UI {
       playUiSound('ui_click');
       const quality = this.els.graphicsPanel.querySelector('input[name="graphics-quality"]:checked')?.value || 'auto';
       this.els.graphicsRestartMask?.classList.remove('hidden');
-      this.cb.onApplyGraphics?.({ quality });
+      const fsr = this.els.graphicsPanel.querySelector('input[name="graphics-fsr"]:checked')?.value || 'auto';
+      this.cb.onApplyGraphics?.({ quality, fsr });
     });
     if (this.els.heroPerfHint) {
       this.els.heroPerfHint.addEventListener('pointerenter', () => playUiSound('ui_hover'));
@@ -562,8 +563,10 @@ export class UI {
     if (!panel) return;
     const quality = panel.querySelector(`input[name="graphics-quality"][value="${settings.quality}"]`);
     if (quality) quality.checked = true;
+    panel.querySelector('#graphics-fsr-group').hidden = actualBackend !== 'webgpu';
+    panel.querySelector('input[name="graphics-fsr"][value="' + settings.fsr + '"]').checked = true;
     for (const label of panel.querySelectorAll('.graphics-choice-grid label')) {
-      label.classList.toggle('is-recommended', label.querySelector('input')?.value === recommendedQuality);
+      label.classList.toggle('is-recommended', label.querySelector('input[name="graphics-quality"]')?.value === recommendedQuality);
     }
     // "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x…) Direct3D11 …)" → the model.
     const model = /^ANGLE \([^,]+,\s*(.+?)\s*(?:\(0x[0-9a-f]+\)|Direct3D|OpenGL|Vulkan|Metal|,|\))/i.exec(gpu)?.[1];

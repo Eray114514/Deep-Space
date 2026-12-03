@@ -37,12 +37,14 @@ export const QUALITY_PROFILES = Object.freeze({
   }),
 });
 
+const FSR_MODES = new Set(['auto', 'native', 'quality', 'off']);
 const QUALITY_VALUES = new Set(['auto', 'performance', 'balanced', 'ultra']);
 const RENDERER_VALUES = new Set(['auto', 'webgl', 'webgpu']);
 
 export function sanitizeGraphicsSettings(value = {}) {
   return {
     version: GRAPHICS_SETTINGS_VERSION,
+    fsr: FSR_MODES.has(value.fsr) ? value.fsr : 'auto',
     quality: QUALITY_VALUES.has(value.quality) ? value.quality : 'auto',
     // Renderer is not a player preference. Keep the field for V1 migration
     // and diagnostics, but discard any previously saved manual backend.
@@ -83,7 +85,8 @@ export function resolveGraphicsSettings({ params = new URLSearchParams(), storag
   const qualityOverride = urlQuality(params);
   const rendererOverride = urlRenderer(params);
   return {
-    ...sanitizeGraphicsSettings({ quality: qualityOverride || saved.quality }),
+    ...sanitizeGraphicsSettings({ quality: qualityOverride || saved.quality,
+      fsr: FSR_MODES.has(params.get('fsr')) ? params.get('fsr') : saved.fsr }),
     renderer: rendererOverride || 'auto',
     source: {
       quality: qualityOverride ? 'url' : saved.quality !== 'auto' ? 'saved' : 'auto',

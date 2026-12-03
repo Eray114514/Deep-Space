@@ -354,13 +354,13 @@ export class WebGPUFramePipeline {
   }
 
   /* ---- sizing */
-  setSize(width, height, dpr = 1) {
+  setSize(width, height, dpr = 1, displayDpr = dpr) {
     this._viewportWidth = width;
     this._viewportHeight = height;
     const w = Math.max(1, Math.round(width * dpr)), h = Math.max(1, Math.round(height * dpr));
-    this.displayWidth = w;
+    this.displayWidth = Math.max(1, Math.round(width * displayDpr));
     this.composer.setSize(w, h);
-    this.post?.setSize(width * dpr, height * dpr);
+    this.post?.setSize(width * dpr, height * dpr, width * displayDpr, height * displayDpr);
     this.invalidateTemporalHistory('resize');
   }
 

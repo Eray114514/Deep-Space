@@ -74,7 +74,9 @@ export function temporalShader(source, vertex, transparent) {
   const params = fs.params.trim(), argNames = names(params);
   const fragPos = scalar ? 'pixel' : argNames[0] + '.' + pos;
   const color = customDepth ? 'shaded.color' : 'shaded';
-  code = code.replace(/@fragment\s+fn fs\s*\([\s\S]*?\)\s*->\s*[^{]+/, 'fn fsrShade(' + fs.params.replace(attributes, '') + ') -> ' + fs.type.replace(attributes, '') + ' ');
+  const shade = fs.body.replace(/\b(frame|object|U)\./g, (s, v) => replacements.get(v)?.replace('previous', 'current') + '.');
+  extra.push('@diagnostic(off, derivative_uniformity) fn fsrShade(' + fs.params.replace(attributes, '')
+    + ') -> ' + fs.type.replace(attributes, '') + ' ' + shade);
   extra.push('struct TemporalPixel { @location(0) color: vec4f, @location(1) motion: vec2f, @location(2) reactive: f32, @location(3) composition: f32, @location(4) surfaceDepth: f32,'
     + (customDepth ? '@builtin(frag_depth) depth: f32,' : '') + '}');
   extra.push('@diagnostic(off, derivative_uniformity) @fragment fn temporalFragment(' + (params ? params.replace(/,\s*$/, '') + ', ' : '')
