@@ -74,7 +74,7 @@ import { GameLegacyPipeline } from './legacy-render-pipeline.js';
 import { WebGPUFramePipeline, inertPassLog, installUnmigratedMaterialGuard, unmigratedReport } from './webgpu/frame.js';
 import { SurfaceShadowGrid } from './surface-shadow-grid.js';
 import { chooseAutomaticQuality, isLowPowerGpu, rendererParamsForSettings, resolveGraphicsSettings,
-  resolveQualityProfile, writeGraphicsSettings } from './graphics-settings.js';
+  resolveQualityProfile, resolveSunCascades, writeGraphicsSettings } from './graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from './environment-state.js';
 import {
   createLightingFrame, updateLightingFrame, planetMeanAlbedo, planetSelfShadowVisibility,
@@ -352,8 +352,8 @@ scene.add(ambient, hemi, headlamp);
 // near a surface the (shadowless) point sun crossfades into this
 // shadow-casting directional light that follows the camera
 const sunShadow = new THREE.DirectionalLight(0xffffff, 0);
-const sunCascades = renderer.isWebGPURenderer && qs.get('csm') === '1' ? {
-  active: false, splits: [16, 112, 520, 2304], resolution: 1536, terrainRange: 12000,
+const sunCascades = renderer.isWebGPURenderer && qs.get('csm') !== '0' ? {
+  active: false, ...resolveSunCascades(QUALITY_PROFILE),
   debug: { index: 1, density: 2 }[qs.get('csmdebug')] || 0,
 } : null;
 if (sunCascades) sunShadow.shadow.cascades = sunCascades;
@@ -6192,6 +6192,7 @@ function resetAdaptiveQuality() {
 
 function setShadowDistance(distance) {
   effectiveShadowDistance = distance;
+  if (sunCascades) Object.assign(sunCascades, resolveSunCascades(QUALITY_PROFILE, distance));
   sunShadow.shadow.camera.left = sunShadow.shadow.camera.bottom = -distance;
   sunShadow.shadow.camera.right = sunShadow.shadow.camera.top = distance;
   sunShadow.shadow.camera.updateProjectionMatrix();
@@ -8142,6 +8143,8 @@ window.NMS = {
       localVolumeBudget: localVolumeBudgetKey,
       shadowMap: SHADOW_MAP,
       shadowDistance: effectiveShadowDistance,
+      sunCascades: sunCascades?.active ? { splits: sunCascades.splits, resolution: sunCascades.resolution,
+        terrainRange: sunCascades.terrainRange, terrainWeight: sunCascades.terrainWeight } : null,
       waterInteractionSize: QUALITY_PROFILE.waterInteractionSize,
       waterTransmissionScale: renderer.transmissionResolutionScale,
       waterReflectionHz: effectiveWaterReflectionHz,
