@@ -236,7 +236,7 @@ export class WgslWorldRenderer {
       entries: [
         { binding: 0, visibility: STAGES, buffer: { type: 'uniform' } },
         { binding: 1, visibility: STAGES, buffer: { type: 'uniform' } },
-        { binding: 2, visibility: STAGES, texture: { sampleType: 'depth', viewDimension: '2d' } },
+        { binding: 2, visibility: STAGES, texture: { sampleType: 'depth', viewDimension: '2d-array' } },
         { binding: 3, visibility: STAGES, sampler: { type: 'comparison' } },
         { binding: 4, visibility: STAGES, texture: { sampleType: 'float', viewDimension: '2d' } },
         { binding: 5, visibility: STAGES, sampler: { type: 'filtering' } },
@@ -951,15 +951,19 @@ export class WgslWorldRenderer {
     if (sun) {
       // The orbital sun and the parked ship both freeze their maps. Leave
       // needsUpdate for three to consume when it draws its own casters.
-      if (shadow.incomplete || shadow.light !== sun || shadow.layers !== camera.layers.mask
+      if (shadow === this.shadow && sun.shadow.cascades?.active) {
+        shadow.drawCascades(sun, sun.shadow.cascades, lists.shadowCandidates,
+          (slice, target, candidates) => this.#renderShadow(scene, camera, slice, target, shadow.size, candidates));
+      } else if (shadow.count || shadow.incomplete || shadow.light !== sun || shadow.layers !== camera.layers.mask
           || sun.shadow.autoUpdate || sun.shadow.needsUpdate
           || shadow.size[0] !== sun.shadow.mapSize.x || shadow.size[1] !== sun.shadow.mapSize.y) {
         shadow.place(sun);
-        this.#renderShadow(scene, camera, sun, shadow, lists.shadowCandidates);
-        shadow.light = sun;
-        shadow.layers = camera.layers.mask;
+        const target = shadow.attachment(sun);
+        this.#renderShadow(scene, camera, shadow, target, shadow.size, lists.shadowCandidates);
       }
-      lights.writeShadowMatrix(shadow.glMatrix);
+      shadow.light = sun;
+      shadow.layers = camera.layers.mask;
+      lights.writeShadow(shadow);
     }
     this.#bindLights(shadow, lights);
   }
@@ -984,17 +988,16 @@ export class WgslWorldRenderer {
   updateLights(scene, camera) {
     const lists = this.colorLists = this.#collectScene(scene, camera);
     const lights = this.lights.collect(scene, camera, lists.lights);
-    if (lights.sun) lights.writeShadowMatrix(this.shadow.glMatrix);
+    if (lights.sun === this.shadow.light && lights.sun) lights.writeShadow(this.shadow);
     this.#bindLights(this.shadow, lights);
   }
 
-  #renderShadow(scene, mainCamera, light, shadow, candidates) {
+  #renderShadow(scene, mainCamera, shadow, target, size, candidates) {
     shadow.incomplete = false;
     const casters = shadow.gather(candidates);
-    const target = shadow.attachment(light);
     const camera = shadow.camera;
     this.#writeFrame(this.shadowFrameBuffer, shadow.projection, camera.matrixWorldInverse, camera.position,
-      shadow.size[0], shadow.size[1], true, camera.near, camera.far);
+      size[0], size[1], true, camera.near, camera.far);
     const encoder = this.device.createCommandEncoder({ label: 'wgsl-world:sun-shadow' });
     const pass = encoder.beginRenderPass({
       colorAttachments: [],
@@ -1025,7 +1028,7 @@ export class WgslWorldRenderer {
       this.#bindGeometry(pass, layout, mesh, instanced, group, entry);
     }
     this.#submitObjects(encoder, pass, objects);
-    this.stats.shadowCasters = casters.length;
+    this.stats.shadowCasters += casters.length;
   }
 
   #attachmentView(texture) {

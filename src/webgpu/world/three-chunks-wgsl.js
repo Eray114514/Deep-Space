@@ -253,7 +253,65 @@ fn vogelDiskSample(sampleIndex: i32, samplesCount: i32, phi: f32) -> vec2f {
   return vec2f(cos(theta), sin(theta)) * r;
 }
 // PCF (SHADOWMAP_TYPE_PCF) on the sun map; fragCoord is gl_FragCoord.xy.
+fn cascadeIndex(distanceM: f32) -> u32 {
+  var layer = 0u;
+  while (layer + 1u < lights.cascadeCount && distanceM > lights.cascadeParams[layer].x) { layer++; }
+  return layer;
+}
+
+fn cascadeSample(layer: u32, position: vec4f, slope: f32) -> f32 {
+  let coord = (lights.cascadeMatrices[layer] * position).xyz;
+  if (any(coord < vec3f(0)) || any(coord > vec3f(1))) { return 1.0; }
+  let params = lights.cascadeParams[layer];
+  let uv = vec2f(coord.x, 1.0 - coord.y);
+  let z = coord.z - (0.001 + params.y * (0.18 + 0.85 * slope)) * params.z;
+  let delta = 0.52 / lights.cascadeResolution;
+  // A fixed tent covers the same texels under camera motion and FSR jitter.
+  let a = textureSampleCompareLevel(directionalShadowMap, shadowSampler, uv + vec2f(-delta,-delta), i32(layer), z);
+  let b = textureSampleCompareLevel(directionalShadowMap, shadowSampler, uv + vec2f( delta,-delta), i32(layer), z);
+  let c = textureSampleCompareLevel(directionalShadowMap, shadowSampler, uv + vec2f(-delta, delta), i32(layer), z);
+  let d = textureSampleCompareLevel(directionalShadowMap, shadowSampler, uv + vec2f( delta, delta), i32(layer), z);
+  return mix(1.0, (a+b+c+d)*0.25, params.w);
+}
+
+fn cascadeDebugColor(position: vec4f) -> vec3f {
+  let palette = array<vec3f, 6>(vec3f(0.06,0.64,0.24), vec3f(0.08,0.35,0.85), vec3f(0.91,0.42,0.06),
+    vec3f(0.62,0.12,0.72), vec3f(0.88,0.16,0.13), vec3f(0.1,0.68,0.65));
+  let distanceM = length(position.xyz);
+  let i = cascadeIndex(distanceM);
+  let radius = lights.cascadeParams[i].x;
+  var next = vec3f(0.08);
+  if (i + 1u < lights.cascadeCount) { next = palette[i+1u]; }
+  let color = mix(palette[i], next, smoothstep(0.85*radius, radius, distanceM));
+  if (lights.cascadeDebug == 2u) {
+    let uv = (lights.cascadeMatrices[i] * position).xy * lights.cascadeResolution;
+    let footprint = max(fwidth(uv), vec2f(0.001));
+    let edge = min(abs(fract(uv.x+0.5)-0.5)/footprint.x, abs(fract(uv.y+0.5)-0.5)/footprint.y);
+    return color * mix(0.28, 1.0, smoothstep(0.0,1.0,edge));
+  }
+  return color;
+}
+
+@diagnostic(off, derivative_uniformity)
 fn getShadow(shadowMapSize: vec2f, shadowIntensity: f32, shadowBias: f32, shadowRadius: f32, shadowCoordIn: vec4f, fragCoord: vec2f) -> f32 {
+  if (lights.cascadeCount > 0u) {
+    let dist = length(shadowCoordIn.xyz);
+    let last = lights.cascadeCount - 1u;
+    if (dist >= lights.cascadeParams[last].x) { return 1.0; }
+    let layer = cascadeIndex(dist);
+    let radius = lights.cascadeParams[layer].x;
+    let face = cross(dpdx(shadowCoordIn.xyz), dpdy(shadowCoordIn.xyz));
+    let worldLight = lights.directionalLights[0].direction * mat3x3f(frame.viewMatrix[0].xyz, frame.viewMatrix[1].xyz, frame.viewMatrix[2].xyz);
+    let cosine = abs(dot(face, worldLight)) / max(1e-12, length(face));
+    let slope = min(3.0, sqrt(max(0.0, 1.0 - cosine*cosine)) / max(0.001, cosine));
+    var visibility = cascadeSample(layer, shadowCoordIn, slope);
+    if (dist > radius * 0.85) {
+      var outer = 1.0;
+      if (layer < last) { outer = cascadeSample(layer + 1u, shadowCoordIn, slope); }
+      visibility = mix(visibility, outer, smoothstep(radius * 0.85, radius, dist));
+    }
+    return mix(1.0, visibility, shadowIntensity);
+  }
   var shadow = 1.0;
   var shadowCoord = shadowCoordIn;
   shadowCoord = vec4f(shadowCoord.xyz / shadowCoord.w, shadowCoord.w);

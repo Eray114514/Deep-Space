@@ -21,6 +21,9 @@ export const MAX_DIRECTIONAL = 4;
 export const MAX_DIRECTIONAL_SHADOWS = 1;
 export const MAX_POINT = 8;
 export const MAX_HEMISPHERE = 2;
+// Four object cascades, distant terrain and a first-person contact layer.
+export const MAX_CASCADES = 6;
+const identity = new THREE.Matrix4();
 
 export const LIGHTS_WGSL = /* wgsl */`
 struct DirectionalLight {
@@ -62,9 +65,16 @@ struct Lights {
   directionalShadowMatrix: array<mat4x4f, ${MAX_DIRECTIONAL_SHADOWS}>,
   pointLights: array<PointLight, ${MAX_POINT}>,
   hemisphereLights: array<HemisphereLight, ${MAX_HEMISPHERE}>,
+  cascadeMatrices: array<mat4x4f, ${MAX_CASCADES}>,
+  // Radius in metres, texel width in metres, inverse depth range, strength.
+  cascadeParams: array<vec4f, ${MAX_CASCADES}>,
+  cascadeCount: u32,
+  cascadeDebug: u32,
+  contactLayer: u32,
+  cascadeResolution: f32,
 }
 @group(0) @binding(1) var<uniform> lights: Lights;
-@group(0) @binding(2) var directionalShadowMap: texture_depth_2d;
+@group(0) @binding(2) var directionalShadowMap: texture_depth_2d_array;
 @group(0) @binding(3) var shadowSampler: sampler_comparison;
 @group(0) @binding(4) var dfgLUT: texture_2d<f32>;
 @group(0) @binding(5) var dfgSampler: sampler;
@@ -74,7 +84,7 @@ struct Lights {
 // one): WebGPU texture rows run top-down, so v is flipped here. Hardware
 // 2x2 compare filtering, LEQUAL, clamp to edge, as WebGL's PCF map.
 fn shadowCompare(uv: vec2f, z: f32) -> f32 {
-  return textureSampleCompareLevel(directionalShadowMap, shadowSampler, vec2f(uv.x, 1.0 - uv.y), z);
+  return textureSampleCompareLevel(directionalShadowMap, shadowSampler, vec2f(uv.x, 1.0 - uv.y), 0, z);
 }
 `;
 
@@ -91,7 +101,10 @@ OFFSET.point = OFFSET.shadowMatrix + 64 * MAX_DIRECTIONAL_SHADOWS;
 OFFSET.pointStride = 48;
 OFFSET.hemisphere = OFFSET.point + 48 * MAX_POINT;
 OFFSET.hemisphereStride = 48;
-export const LIGHTS_BYTES = OFFSET.hemisphere + 48 * MAX_HEMISPHERE;
+OFFSET.cascadeMatrices = OFFSET.hemisphere + 48 * MAX_HEMISPHERE;
+OFFSET.cascadeParams = OFFSET.cascadeMatrices + 64 * MAX_CASCADES;
+OFFSET.cascadeConfig = OFFSET.cascadeParams + 16 * MAX_CASCADES;
+export const LIGHTS_BYTES = OFFSET.cascadeConfig + 16;
 
 const byShadowCastingFirst = (a, b) => (b.castShadow ? 2 : 0) - (a.castShadow ? 2 : 0) + (b.map ? 1 : 0) - (a.map ? 1 : 0);
 const _v = new THREE.Vector3();
@@ -210,5 +223,26 @@ export class WorldLights {
   /** directionalShadowMatrix[0] (GL convention, as WebGLShadowMap leaves it). */
   writeShadowMatrix(matrix) {
     this.f32.set(matrix.elements, OFFSET.shadowMatrix / 4);
+  }
+
+  writeShadow(shadow) {
+    if (!shadow.count) {
+      this.writeShadowMatrix(shadow.glMatrix);
+      return;
+    }
+    // The existing shadow varying now carries the camera-relative world point.
+    // This also preserves two-sided receivers' separate front/back offsets.
+    this.writeShadowMatrix(identity);
+    this.f32[OFFSET.directionalShadow / 4 + 2] = 0.002;
+    const config = OFFSET.cascadeConfig / 4;
+    this.u32[config] = shadow.count;
+    this.u32[config + 1] = shadow.debug || 0;
+    this.f32[config + 3] = shadow.size[0];
+    for (let i = 0; i < shadow.count; i++) {
+      const slice = shadow.cascades[i];
+      this.f32.set(slice.sampleMatrix.elements, OFFSET.cascadeMatrices / 4 + 16 * i);
+      this.f32.set([slice.split, slice.texel, 1 / (slice.camera.far - slice.camera.near), slice.weight],
+        OFFSET.cascadeParams / 4 + 4 * i);
+    }
   }
 }
