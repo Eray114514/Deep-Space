@@ -32,8 +32,10 @@ page.on('pageerror', (e) => { errors.push(String(e)); console.error('PAGEERROR:'
 // This gate owns terrain/water geomorph stability. Disable far-flora so its
 // independent scatter queue cannot hold NMS.idle() open for four minutes at
 // every low-altitude sample even after every tested surface pixel is static.
+// Parked-frame diffs also need a fixed projection. Otherwise two Halton
+// samples of a stationary subpixel edge can be mistaken for a terrain swap.
 await openTestGame(page, `http://127.0.0.1:${port}/?worldlab=1&seed=${encodeURIComponent(SEED)}`
-  + '&nolock=1&freeze=1&buildms=120&farflora=0&nohero=1');
+  + '&nolock=1&freeze=1&buildms=120&farflora=0&nohero=1&fsr=off');
 // the frame must contain nothing but the world: no HUD, no labels, no ship
 await page.addStyleTag({ content: 'body *:not(canvas){visibility:hidden!important} canvas{visibility:visible!important}' });
 await page.evaluate('NMS.shipVisible(false)');
