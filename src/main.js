@@ -273,7 +273,12 @@ setTerrainScreenError(QUALITY_PROFILE.terrainScreenError);
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 const MAX_DPR = QUALITY_PROFILE.dprMax;
 const DESKTOP_DPR_FLOOR = QUALITY_PROFILE.dprMin;
+const useFsr = renderer.isWebGPURenderer && graphicsSettings.fsr !== 'off';
+const fsrScaleSteps = [1, 0.85, 0.75, 2 / 3];
+let fsrScale = graphicsSettings.fsr === 'quality' ? 2 / 3 : 1;
+const displayDpr = () => window.devicePixelRatio || 1;
 function computeCeilingDpr(width = window.innerWidth, height = window.innerHeight) {
+  if (useFsr) return Math.min(displayDpr(), 4096 / Math.max(width, height));
   const base = Math.min(Math.max(window.devicePixelRatio || 1, QUALITY_PROFILE.dprTarget), MAX_DPR);
   if (!QUALITY_PROFILE.automatic) return base;
   // Cap automatic pixel budget near native QHD (~3.87M pixels) so HiDPI 2K/4K
@@ -282,8 +287,8 @@ function computeCeilingDpr(width = window.innerWidth, height = window.innerHeigh
   const pixelCap = Math.sqrt(maxAutoPixels / Math.max(1, width * height));
   return clamp(Math.min(base, Math.max(1.0, pixelCap)), DESKTOP_DPR_FLOOR, MAX_DPR);
 }
-let renderDpr = computeCeilingDpr();
-renderer.setPixelRatio(renderDpr);
+let renderDpr = computeCeilingDpr() * (useFsr ? fsrScale : 1);
+renderer.setPixelRatio(useFsr ? displayDpr() : renderDpr);
 // Physical water refraction needs the opaque scene buffer, but sampling it at
 // full supersampled DPR would render a second 3200x1800 4x-MSAA scene at
 // 1440p Ultra. The quality-profile scale keeps a 1280x720 source while
@@ -1136,7 +1141,7 @@ const createFramePipeline = (viewCamera, options) => (renderer.isWebGPURenderer
   ? new WebGPUFramePipeline(renderer, scene, viewCamera, options)
   : new GameLegacyPipeline(renderer, scene, viewCamera, options));
 const nodePipeline = createFramePipeline(camera, MAIN_PIPELINE_OPTIONS);
-if (renderer.isWebGPURenderer && qs.get('fsr') !== 'off') await nodePipeline.enableFsr(qs.get('fsrdebug'));
+if (useFsr) await nodePipeline.enableFsr(qs.get('fsrdebug'));
 if (TEMPORAL_AA_DEBUG !== 'off') nodePipeline.temporalAA?.setDebugMode(TEMPORAL_AA_DEBUG);
 const volumePass = nodePipeline.volumePass;
 if (volumePass && CLOUD_LIGHT_BATCHES) {
@@ -1176,10 +1181,11 @@ function sizePost(force = false) {
   }
   if (pendingViewportResize) {
     pendingViewportResize = false;
-    renderer.setPixelRatio(renderDpr);
+    renderer.setPixelRatio(useFsr ? displayDpr() : renderDpr);
     renderer.setSize(window.innerWidth, window.innerHeight, false);
   }
-  nodePipeline.setSize(window.innerWidth, window.innerHeight, renderDpr);
+  if (useFsr) renderDpr = Math.min(displayDpr() * fsrScale, 4096 / Math.max(window.innerWidth, window.innerHeight));
+  nodePipeline.setSize(window.innerWidth, window.innerHeight, renderDpr, useFsr ? displayDpr() : renderDpr);
   setStarflowViewport(window.innerWidth * renderDpr, window.innerHeight * renderDpr);
   portalView?.setSize(window.innerWidth, window.innerHeight, renderDpr);
   warpConduit?.setSize(window.innerWidth * renderDpr, window.innerHeight * renderDpr, renderDpr);
@@ -1210,7 +1216,7 @@ function setRenderDpr(next, { defer = false } = {}) {
   const nativeShare = QUALITY_PROFILE.id === 'ultra' ? 0.8 : QUALITY_PROFILE.id === 'balanced' ? 0.7 : 0;
   const qualityFloor = Math.max(QUALITY_PROFILE.dprMin, computeCeilingDpr() * nativeShare);
   const qualityCeiling = Math.max(qualityFloor, MAX_DPR);
-  const dpr = clamp(next, qualityFloor, qualityCeiling);
+  const dpr = useFsr ? Math.min(displayDpr() * fsrScale, 4096 / Math.max(window.innerWidth, window.innerHeight)) : clamp(next, qualityFloor, qualityCeiling);
   if (defer) {
     if (Math.abs(dpr - renderDpr) < 0.04) {
       pendingRenderDpr = null;
@@ -6149,7 +6155,7 @@ const ADAPTIVE_TARGET_FRAME_MS = QUALITY_LOW ? 21.5 : QUALITY_PROFILE.id === 'ba
 const frameGpuTimer = new FrameGpuTimer(renderer);
 const adaptiveGovernor = new AdaptiveQualityGovernor({
   targetFrameMs: ADAPTIVE_TARGET_FRAME_MS,
-  maxStage: 5,
+  maxStage: useFsr && graphicsSettings.fsr === 'auto' ? 8 : 5,
   initialNow: performance.now(),
 });
 const presentedFrames = new PresentedFrameStats({initialTime:performance.now()});
@@ -6184,23 +6190,28 @@ function setShadowDistance(distance) {
 }
 
 function applyAdaptiveStage(stage, { defer = false } = {}) {
-  adaptiveStage = clamp(Math.round(stage), 0, 5);
+  const automaticScale = useFsr && graphicsSettings.fsr === 'auto';
+  adaptiveStage = clamp(Math.round(stage), 0, automaticScale ? 8 : 5);
+  if (automaticScale) fsrScale = fsrScaleSteps[Math.min(adaptiveStage, 3)];
+  const detailStage = automaticScale ? Math.max(0, adaptiveStage - 3) : adaptiveStage;
   effectiveWaterReflectionHz = QUALITY_PROFILE.waterReflectionHz
-    * (adaptiveStage >= 2 ? 0.5 : 1);
+    * (detailStage >= 2 ? 0.5 : 1);
   // Scale internal cloud raymarch buffer without modifying MARCH_STEPS define
   // (avoids any mid-flight shader recompilation).
   if (nodePipeline.cloudPass && QUALITY_PROFILE.liteClouds) {
-    const cloudScaleFactor = adaptiveStage >= 3 ? 0.76 : adaptiveStage >= 1 ? 0.88 : 1.0;
+    const cloudScaleFactor = detailStage >= 3 ? 0.76 : detailStage >= 1 ? 0.88 : 1.0;
     const scale = QUALITY_PROFILE.liteClouds.scale * cloudScaleFactor;
     nodePipeline.cloudPass.setQuality({ scale });
     portalView?.pipeline?.cloudPass?.setQuality({ scale });
   }
-  const adaptiveGrassScale = adaptiveStage >= 5 ? 0.52 : adaptiveStage >= 2 ? 0.76 : 1;
+  const adaptiveGrassScale = detailStage >= 5 ? 0.52 : detailStage >= 2 ? 0.76 : 1;
   scatter.setGrassDensity(QUALITY_PROFILE.grassDensity * adaptiveGrassScale);
-  setShadowDistance(QUALITY_PROFILE.shadowDistance * (adaptiveStage >= 5 ? 0.62 : adaptiveStage >= 2 ? 0.80 : 1));
-  farFlora.setDisplayDensity(adaptiveStage >= 5 ? 0.48 : adaptiveStage >= 3 ? 0.72 : 1);
+  setShadowDistance(QUALITY_PROFILE.shadowDistance * (detailStage >= 5 ? 0.62 : detailStage >= 2 ? 0.80 : 1));
+  farFlora.setDisplayDensity(detailStage >= 5 ? 0.48 : detailStage >= 3 ? 0.72 : 1);
   const ceilingDpr = computeCeilingDpr();
-  if (adaptiveStage >= 5) {
+  if (useFsr) {
+    setRenderDpr(displayDpr() * fsrScale, { defer });
+  } else if (adaptiveStage >= 5) {
     setRenderDpr(Math.max(0.85, QUALITY_PROFILE.dprMin), { defer });
   } else if (adaptiveStage >= 4) {
     setRenderDpr(Math.max(QUALITY_PROFILE.dprMin, ceilingDpr - 0.08), { defer });
@@ -7600,8 +7611,8 @@ function frame(rafTs) {
             gpuWorkMs: frameGpuTimer.latestMs(),
             stage: adaptiveStage,
             renderDpr,
-            ceilingDpr: computeCeilingDpr(),
-            dprMin: QUALITY_PROFILE.dprMin,
+            ceilingDpr: useFsr ? renderDpr : computeCeilingDpr(),
+            dprMin: useFsr ? renderDpr + 0.05 : QUALITY_PROFILE.dprMin,
           });
           if (decision.action === 'stage') applyAdaptiveStage(decision.stage, { defer: true });
           else if (decision.action === 'dpr') setRenderDpr(decision.dpr, { defer: true });
