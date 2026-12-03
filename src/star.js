@@ -22,6 +22,7 @@ import * as THREE from 'three';
 import { makeRng, strHash32 } from './rng.js';
 import { adaptedStellarRgb } from './stellar-radiometry.js';
 import { webgpuPort } from './webgpu/registry.js';
+import { STAR_RADIANCE, starRadianceScale } from './star-look.js';
 
 const NOISE_GLSL = /* glsl */`
 vec3 starHash33(vec3 p) {
@@ -567,6 +568,11 @@ export function createStarVisual({ spec, referenceK, positionUniv, seed = '' }) 
   const seedRand = makeRng(`${seedKey}:photosphere:v2`);
   const seedOff = new THREE.Vector3(seedRand() * 61, seedRand() * 61, seedRand() * 61);
   const profile = spectralProfile(spec, referenceK);
+  // WebGPU light-source look only (src/star-look.js); the GLSL programs do
+  // not declare these uniforms, so WebGL output is unchanged.
+  const radiance = STAR_RADIANCE * starRadianceScale(spec.temperatureK);
+  const farTint = profile.base.clone().lerp(profile.coreColor, 0.45);
+  farTint.multiplyScalar(1 / Math.max(1e-4, 0.2126 * farTint.r + 0.7152 * farTint.g + 0.0722 * farTint.b));
 
   const group = new THREE.Group();
   group.name = `star-${spec.starId || '0'}`;
@@ -589,6 +595,9 @@ export function createStarVisual({ spec, referenceK, positionUniv, seed = '' }) 
       uMidColor: { value: profile.midColor.clone() },
       uDarkColor: { value: profile.darkColor.clone() },
       uLimbU: { value: profile.limbU.clone() },
+      uRadiance: { value: radiance },
+      uRadius: { value: R },
+      uFarTint: { value: farTint },
     },
     fog: false,
     toneMapped: true,
@@ -611,6 +620,8 @@ export function createStarVisual({ spec, referenceK, positionUniv, seed = '' }) 
       uExtinction: { value: 0 },
       uRimColor: { value: profile.promColor.clone() },
       uCoreColor: { value: profile.coreColor.clone() },
+      uRadiance: { value: radiance },
+      uRadius: { value: R },
     },
     side: THREE.DoubleSide,
     transparent: true,
@@ -644,6 +655,7 @@ export function createStarVisual({ spec, referenceK, positionUniv, seed = '' }) 
       uCoronaColor: { value: profile.coronaColor.clone() },
       uChromoColor: { value: profile.chromoColor.clone() },
       uFlareColor: { value: profile.flareColor.clone() },
+      uRadiance: { value: radiance },
     },
     side: THREE.BackSide,
     transparent: true,

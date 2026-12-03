@@ -28,7 +28,7 @@ export const VIEWS = {
 
 const OUT = 'test-results/webgpu-world/parity';
 
-async function inGame(backend, view, settle, work) {
+async function inGame(backend, view, settle, work, query = '') {
   const { server, port } = await startServer(0);
   const browser = backend === 'webgpu'
     ? await launchWebGPUHardwareBrowser()
@@ -46,7 +46,7 @@ async function inGame(backend, view, settle, work) {
     if (m.type() === 'error' && /WGSL|GPUValidation|Invalid|wgsl-world/i.test(text)) errors.push(text.slice(0, 300));
   });
   try {
-    await page.goto(`http://127.0.0.1:${port}/?renderer=${backend}&fsr=off&csm=0&nolock=1&nohero=1&post=0`);
+    await page.goto(`http://127.0.0.1:${port}/?renderer=${backend}&fsr=off&csm=0&nolock=1&nohero=1&post=0${query}`);
     await page.waitForFunction('window.NMS?.booted', null, { timeout: 180000 });
     const adapter = await page.evaluate(async (backend) => {
       const { renderer } = NMS._internals;
@@ -77,14 +77,14 @@ async function inGame(backend, view, settle, work) {
  * (percent) whose error exceeds 1e-2.
  */
 export async function runWorldParity({
-  name, view, select, width = 640, height = 360, settle = 6000, captureTexels = [], layerCamera = null,
+  name, view, select, width = 640, height = 360, settle = 6000, captureTexels = [], layerCamera = null, query = '',
   thresholds = { meanRel: 1e-4, pct1e2: 0.5 },
 }) {
   await mkdir(OUT, { recursive: true });
   const gl = await inGame('webgl', view, settle, (page) => page.evaluate(async ([src, w, h, texels, viewCamera]) => {
     const { capture } = await import('/tools/webgpu-world/world-parity-page.js');
     return capture(src, w, h, texels, viewCamera);
-  }, [select, width, height, captureTexels, layerCamera]));
+  }, [select, width, height, captureTexels, layerCamera]), query);
   if (!gl.result) throw new Error(`${name}: WebGL capture failed ${gl.errors.join('; ')}`);
   const captured = gl.result;
 
@@ -132,7 +132,7 @@ export async function runWorldParity({
       return canvas.toDataURL('image/png').split(',')[1];
     };
     return { stats, notes: out.notes, world: out.stats, images: { webgl: png(a, true), webgpu: png(b, false), diff: png(b, false, 1, a) } };
-  }, [captured, select]));
+  }, [captured, select]), query);
   const r = gpu.result;
   for (const [k, v] of Object.entries(r.images)) await writeFile(`${OUT}/${name}-${k}.png`, Buffer.from(v, 'base64'));
   const errors = [...gl.errors, ...gpu.errors];
