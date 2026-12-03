@@ -1138,6 +1138,7 @@ const MAIN_PIPELINE_OPTIONS = Object.freeze({
   interiorLayer: RENDER_LOOK_NEXT ? SHIP_INTERIOR_LAYER : null,
   foregroundMsaa: (QUALITY_LOW || window.matchMedia('(pointer: coarse)').matches || isSoftwareWebGL(renderer) || qs.get('fgmsaa') === '0') ? 0 : 4,
   realisticGrade: RENDER_LOOK_NEXT,
+  starGlare: true,
   temporalAA: TEMPORAL_AA_INITIAL,
 });
 // WebGPU runtime under migration (docs/engine-webgpu.md): its own frame
@@ -5933,7 +5934,9 @@ function ambience(dt = 1 / 60) {
       lightingFrame,
       mode: radianceMode,
     });
-    renderer.toneMappingExposure = sceneRadiance.exposure;
+    // WebGPU star look: the eye adapts to a star that fills the view.
+    renderer.toneMappingExposure = sceneRadiance.exposure
+      * (nodePipeline.starAdaptation?.(dt, { atmosphere: clamp(inAtmo * day, 0, 1) }) ?? 1);
     ship.updateLighting(sceneRadiance);
     ship.updateAmbient(environmentState,
       nearest ? _v.copy(nav.pos).sub(nearest.posUniv).normalize() : null,
