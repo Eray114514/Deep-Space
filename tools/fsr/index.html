@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>FSR 3.1.5 comparison</title></head>
+<body><main><h1>FSR 3.1.5 comparison</h1>
+<label>Scene <select id="scene"></select></label>
+<label>Mode <select id="mode"><option>Native AA</option><option>Quality</option></select></label>
+<button id="run">Render comparison</button>
+<p id="status" role="status"></p><img id="strip" alt="Five frames comparing the reference, no AA, TAA, FSR and RCAS">
+<pre id="metrics"></pre></main>
+<script type="module">
+import { scenes } from './scenes.js';
+import { setup, runScene } from './harness.js';
+const get = id => document.getElementById(id);
+for (const scene of scenes) get('scene').add(new Option(scene));
+let context;
+get('run').onclick = async () => {
+  get('run').disabled = true;
+  try {
+    get('status').textContent = 'Rendering 26 frames…';
+    context ??= await setup();
+    const result = await runScene(context, get('scene').value, get('mode').selectedIndex === 0);
+    get('strip').src = 'data:image/png;base64,' + result.strip;
+    get('metrics').textContent = JSON.stringify(result.summary, null, 2);
+    get('status').textContent = result.mode + ' · ' + result.scene;
+  } catch (e) { get('status').textContent = e.message; }
+  finally { get('run').disabled = false; }
+};
+</script></body></html>
