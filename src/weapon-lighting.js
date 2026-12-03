@@ -9,7 +9,7 @@ const _hemiColor = new THREE.Color();
 // outdoor PMREM probe) on WEAPON_FOREGROUND_LAYER so it matches terrain and ship
 // without leaking unshadowed light into the ship cabin.
 export class WeaponLighting {
-  constructor(scene, camera) {
+  constructor(scene, camera, cascadeShadows = false) {
     this.scene = scene;
     this.camera = camera;
     this.materials = new Set();
@@ -23,6 +23,12 @@ export class WeaponLighting {
     this.ambient = new THREE.AmbientLight(0xc4d9ef, 0);
     this.hemi = new THREE.HemisphereLight(0x88b4ef, 0x2a2e22, 0);
     this.suns = [new THREE.DirectionalLight(0xffffff, 0), new THREE.DirectionalLight(0xffffff, 0)];
+    this.cascadeShadows = cascadeShadows;
+    if (cascadeShadows) {
+      const shadow = this.suns[0].shadow;
+      shadow.useWorldCascades = true;
+      Object.assign(shadow.camera, { left: -1.15, right: 1.15, bottom: -1.15, top: 1.15, near: 77, far: 83 });
+    }
     for (const light of [this.ambient, this.hemi, ...this.suns]) {
       light.layers.set(WEAPON_FOREGROUND_LAYER);
       this.root.add(light);
@@ -36,6 +42,8 @@ export class WeaponLighting {
       object.layers.set(WEAPON_FOREGROUND_LAYER);
       const materials = Array.isArray(object.material) ? object.material : [object.material];
       for (const material of materials) {
+        if (this.cascadeShadows && object.isMesh && material?.isMeshStandardMaterial
+          && !material.transparent && material.depthWrite) object.castShadow = object.receiveShadow = true;
         if (!material?.isMeshStandardMaterial || this.materials.has(material)) continue;
         // Preserve authored metal/roughness and imported maps. Opt in to the
         // explicit environment lifecycle instead of relying on scene.environment.

@@ -264,7 +264,7 @@ fn cascadeSample(layer: u32, position: vec4f, slope: f32) -> f32 {
   if (any(coord < vec3f(0)) || any(coord > vec3f(1))) { return 1.0; }
   let params = lights.cascadeParams[layer];
   let uv = vec2f(coord.x, 1.0 - coord.y);
-  let z = coord.z - (0.001 + params.y * (0.18 + 0.85 * slope)) * params.z;
+  let z = coord.z - (min(0.001, params.y * 0.1) + params.y * (0.18 + 0.85 * slope)) * params.z;
   let delta = 0.52 / lights.cascadeResolution;
   // A fixed tent covers the same texels under camera motion and FSR jitter.
   let a = textureSampleCompareLevel(directionalShadowMap, shadowSampler, uv + vec2f(-delta,-delta), i32(layer), z);
@@ -309,6 +309,9 @@ fn getShadow(shadowMapSize: vec2f, shadowIntensity: f32, shadowBias: f32, shadow
       var outer = 1.0;
       if (layer < last) { outer = cascadeSample(layer + 1u, shadowCoordIn, slope); }
       visibility = mix(visibility, outer, smoothstep(radius * 0.85, radius, dist));
+    }
+    if (lights.contactLayer > 0u) {
+      visibility = min(visibility, cascadeSample(lights.contactLayer, shadowCoordIn, slope));
     }
     return mix(1.0, visibility, shadowIntensity);
   }

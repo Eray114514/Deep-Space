@@ -55,10 +55,39 @@ async function sample() {
   sun.shadow.cascades.terrainWeight = 1;
   const lowSun = await render();
   const farCasters = world.shadow.stats.cascades.at(-1).casters;
+  // The weapon's own camera and key light have no layer-0 lights or meshes.
+  // Observe both a world box shadow on the equipment and a small self shadow.
+  const weapon = 4;
+  const key = new T.DirectionalLight(0xffffff,3);
+  key.layers.set(weapon);
+  key.position.set(0,0.6,1);
+  key.shadow.useWorldCascades = true;
+  Object.assign(key.shadow.camera, {left:-4,right:4,bottom:-4,top:4,near:0.01,far:12});
+  key.position.multiplyScalar(5);
+  scene.add(key,key.target);
+  const rig = new T.Mesh(new T.PlaneGeometry(10,6), mat);
+  rig.layers.set(weapon); rig.receiveShadow = true;
+  const detail = new T.Mesh(new T.BoxGeometry(1,0.6,0.4),mat);
+  detail.layers.set(weapon); detail.position.set(-2,0.6,1); detail.castShadow = true;
+  scene.add(rig,detail);
+  const view = new T.OrthographicCamera(-4,4,0.4,-0.4,0.1,20);
+  view.position.z = 8; view.layers.set(weapon); view.updateMatrixWorld();
+  async function equipment() {
+    scene.updateMatrixWorld(true);
+    renderer.setRenderTarget(target); renderer.clear();
+    world.beginLayer(scene,view); world.draw(scene,view,target,'opaque');
+    const raw = await renderer.readRenderTargetPixelsAsync(target,0,0,W,H);
+    const pixels = new Float32Array(raw.buffer,raw.byteOffset,W*H*4);
+    return [160,480].map(x => pixels[(32*W+x)*4]);
+  }
+  const gunLit = await equipment();
   for (const mesh of casters) mesh.castShadow = false;
   for (const slice of world.shadow.cascades) slice.incomplete = true;
   const bare = await render();
-  return { attenuation: bare.map((v,i)=>v-lit[i]), farShadow: bare.at(-1)-lowSun.at(-1), farCasters, slices };
+  detail.castShadow = false;
+  const gunBare = await equipment();
+  return { attenuation: bare.map((v,i)=>v-lit[i]), farShadow: bare.at(-1)-lowSun.at(-1), farCasters, slices,
+    weapon: gunBare.map((v,i)=>v-gunLit[i]) };
 }
 const { server, port } = await startServer(0);
 const browser = await launchWebGPUHardwareBrowser();
@@ -76,5 +105,6 @@ try {
   assert.equal(result.attenuation[5], 0);
   assert.ok(result.farShadow > 0.1);
   assert.equal(result.farCasters, 1);
+  assert.ok(result.weapon.every(v=>v>0.1), 'weapon receives self and world occlusion');
   assert.ok(result.slices[0].casters < result.slices[2].casters);
 } finally { await browser.close(); server.close(); }

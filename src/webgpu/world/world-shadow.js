@@ -96,6 +96,9 @@ class ShadowSlice {
     this.stats.culled = 0;
     for (const object of candidates) {
       if (this.terrainOnly && !object.material?.userData.wgslWorld?.terrainCaster) continue;
+      if (this.sampleMatrix) {
+        if (object.userData.cascadeCasterMin > this.split + this.treeReach) continue;
+      } else if (!object.castShadow) continue;
       collectWorldDraws(casters, object, this.frustum, 'shadow', this.stats);
     }
     this.stats.casters = casters.length;
@@ -196,7 +199,8 @@ export class WorldShadow extends ShadowSlice {
   drawCascades(light, context, candidates, render) {
     const { splits, resolution } = context;
     const hasTerrain = context.terrainRange > 0;
-    const fresh = this.allocate(resolution, resolution, splits.length + Number(hasTerrain));
+    this.contactIndex = splits.length + Number(hasTerrain);
+    const fresh = this.allocate(resolution, resolution, this.contactIndex + 1);
     this.frame++;
     this.count = splits.length + Number(hasTerrain && context.terrainWeight > 0);
     this.debug = context.debug;
@@ -205,6 +209,7 @@ export class WorldShadow extends ShadowSlice {
     for (let i = 0; i < this.count; i++) {
       const slice = this.cascades[i] ??= new Cascade();
       slice.terrainOnly = i === splits.length;
+      slice.treeReach = context.treeReach || 0;
       const period = slice.terrainOnly ? 16 : [1, 2, 4, 8][i];
       const refresh = fresh || !slice.weight || this.frame % period === i % period;
       slice.weight = slice.terrainOnly ? context.terrainWeight : 1;
@@ -214,6 +219,13 @@ export class WorldShadow extends ShadowSlice {
       this.stats.cascades[i] = slice.stats;
     }
     if (this.cascades[this.count]) this.cascades[this.count].weight = 0;
+  }
+
+  drawContact(light, candidates, render) {
+    const slice = this.contact ??= new ShadowSlice();
+    slice.place(light);
+    render(slice, this.targets[this.contactIndex], candidates);
+    this.stats.contactCasters = slice.stats.casters;
   }
 
   attachment(light) {

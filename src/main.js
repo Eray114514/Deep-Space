@@ -1412,6 +1412,7 @@ const scatter = new Scatter({
 // far tier: proxy trees to the horizon (?farflora=0 spares SwiftShader tests)
 const FARFLORA = qs.get('farflora') !== '0';
 const farFlora = new FarFlora({
+  cascadeShadows: Boolean(sunCascades),
   density: QUALITY_PROFILE.treeDensity,
   streamBudgetMs: QUALITY_LOW ? 0.85 : 1.25,
 });
@@ -1548,6 +1549,7 @@ function unlockAudio() {
 }
 const surfaceWeaponHud = document.getElementById('surface-weapon');
 const surfaceWeapons = new SurfaceWeapons(scene, camera, renderer.domElement, {
+  cascadeShadows: Boolean(sunCascades),
   canUse: () => state === 'walk' && !paused && !starMap?.isOpen
     && (document.pointerLockElement === renderer.domElement || window.NMS_NOLOCK),
   onChange: ({ index, weapon, ammo, reloading, holstered }) => {
@@ -7032,6 +7034,7 @@ function frame(rafTs) {
       sunCascades.origin = nav.pos;
       sunCascades.body = nearest;
       const elevation = _v.copy(nav.pos).sub(nearest.posUniv).normalize().dot(sunDirCam);
+      sunCascades.treeReach = 45 / Math.max(0.025, elevation);
       sunCascades.terrainWeight = Math.max(1 - smoothstep(0.30, 0.52, elevation),
         smoothstep(750, 1800, shadowClearance)) * smoothstep(-0.02, 0.075, elevation);
     }
