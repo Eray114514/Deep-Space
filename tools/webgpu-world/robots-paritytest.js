@@ -1,6 +1,8 @@
 // World-material parity test for G17: Gull drone scan-beam cone ShaderMaterial
 // (`u.cone` in src/surface/robots-engine.js, ported in
 // src/webgpu/world/materials/robots-wgsl.js) on a fixed non-rest skinned pose.
+// The disc cases draw the same rig's dark transparent lamp disc (`u.disc`,
+// a double-sided MeshBasicMaterial, src/webgpu/world/basic-wgsl.js).
 //   node tools/webgpu-world/robots-paritytest.js [case-substring]
 import { runWorldParity, report } from './world-parity.js';
 
@@ -11,7 +13,7 @@ const robotView = `(() => {
   surfaceGameplay.outpostRobots?.ensureFleet?.();
 })()`;
 
-const selectRobotCone = ({ color = [1.0, 0.9, 0.74], gain = 0.085, yaw = 0.42, pitch = 0.35 }) => `(scene, THREE) => {
+const selectRobotCone = ({ color = [1.0, 0.9, 0.74], gain = 0.085, yaw = 0.42, pitch = 0.35, part = 'cone' }) => `(scene, THREE) => {
   const { camera, surfaceGameplay } = NMS._internals;
   const fleet = surfaceGameplay.outpostRobots?.fleet;
   if (!fleet) throw new Error('robot fleet missing');
@@ -78,7 +80,10 @@ const selectRobotCone = ({ color = [1.0, 0.9, 0.74], gain = 0.085, yaw = 0.42, p
   if (bBall) bBall.rotation.x = ${pitch};
   if (bLamp) bLamp.scale.set(1.0, 1.0, 1.0);
 
-  const coneIdx = extraMesh.material.indexOf(coneMat);
+  const partMat = '${part}' === 'disc'
+    ? extraMesh.material.find((m) => m?.isMeshBasicMaterial && m.transparent) : coneMat;
+  if (!partMat) throw new Error('${part} material missing');
+  const coneIdx = extraMesh.material.indexOf(partMat);
   const grp = extraMesh.geometry.groups.find((g) => g.materialIndex === coneIdx);
   const coneGeo = extraMesh.geometry.clone();
   coneGeo.clearGroups();
@@ -87,7 +92,7 @@ const selectRobotCone = ({ color = [1.0, 0.9, 0.74], gain = 0.085, yaw = 0.42, p
   coneMat.uniforms.uColor.value.setRGB(${color[0]}, ${color[1]}, ${color[2]});
   coneMat.uniforms.uGain.value = ${gain};
 
-  const coneMesh = new THREE.SkinnedMesh(coneGeo, coneMat);
+  const coneMesh = new THREE.SkinnedMesh(coneGeo, partMat);
   coneMesh.name = '__g17_robot_cone';
   coneMesh.frustumCulled = false;
   coneMesh.castShadow = false;
@@ -114,6 +119,12 @@ const CASES = [
     view: robotView,
     settle: 3000,
     select: selectRobotCone({ color: [1.0, 0.28, 0.14], gain: 0.22, yaw: -0.58, pitch: 0.62 }),
+  },
+  {
+    name: 'robot-disc',
+    view: robotView,
+    settle: 3000,
+    select: selectRobotCone({ yaw: 0.42, pitch: 0.35, part: 'disc' }),
   },
 ];
 

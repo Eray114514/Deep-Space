@@ -763,6 +763,7 @@ function createRobotFleet(i) {
     D >= 0 && t.splice(D, 1), D = n.indexOf(T), D >= 0 && n.splice(D, 1);
   } }, f = getCachedGullRig(), p = getCachedHoundRig(), d = [], v = [];
   webgpuPort('robot-cone')?.(u.cone);
+  webgpuPort('basic-material')?.(u.disc);
   for (let T = 0; T < ROBOT_TUNE.poolGulls; T++) {
     let D = createGull(h, f, u, T);
     d.push(D), s.add(D.rig.group);
