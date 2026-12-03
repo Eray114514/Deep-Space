@@ -10,8 +10,8 @@ try {
   browser=await launchHardwareBrowser({executablePath:resolveSystemChromePath()||undefined});
   const page=await browser.newPage({viewport:{width:1280,height:720}});
   page.on('pageerror',e=>errors.push(String(e)));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
-  await page.goto(`http://127.0.0.1:${port}/?nohero=1&nolock=1&freeze=1&quality=low&vclouds=0`);
-  await page.waitForFunction(()=>NMS?.booted,null,{timeout:180000});
+  await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nohero=1&nolock=1&freeze=1&quality=low&vclouds=0`);
+  await page.waitForFunction(()=>window.NMS?.booted,null,{timeout:180000});
   const result=await page.evaluate(async()=>{
     const {withPreparedShadows}=await import('/src/render-shadow-state.js');
     const T=NMS._THREE,r=NMS._renderer,scene=new T.Scene();

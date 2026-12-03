@@ -15,8 +15,9 @@ async function sample() {
   sun.position.set(0, 0.6, 1);
   sun.castShadow = true;
   const body = { posUniv: new T.Vector3(), frameOrientation: new T.Quaternion(),
-    worldPositionToLocal: (p,o) => o.copy(p), localOffsetToWorld: (p,o) => o.copy(p),
-    worldOffsetToLocal: (p,o) => o.copy(p) };
+    worldPositionToLocal(p,o) { return this.worldOffsetToLocal(o.copy(p).sub(this.posUniv),o); },
+    localOffsetToWorld(p,o) { return o.copy(p).applyQuaternion(this.frameOrientation); },
+    worldOffsetToLocal(p,o) { return o.copy(p).applyQuaternion(this.frameOrientation.clone().invert()); } };
   sun.shadow.cascades = { body, origin: new T.Vector3(), active: true,
     splits: [8, 24, 64], resolution: 256 };
   scene.add(sun, sun.target);
@@ -32,6 +33,8 @@ async function sample() {
     return m;
   });
   const W = 640, H = 64;
+  // Camp rigid props opt out of colour-camera culling.
+  casters.at(-1).frustumCulled = false;
   const camera = new T.OrthographicCamera(-1,79,4,-4,0.1,30);
   camera.position.z = 10;
   camera.updateMatrixWorld();
@@ -49,12 +52,18 @@ async function sample() {
   const lit = await render();
   const slices = structuredClone(world.shadow.stats.cascades);
   const ridgeMaterial = portStandardMaterial(new T.MeshStandardMaterial({ color: 0xffffff, side: T.DoubleSide }));
+  const bolt = new T.Mesh(new T.BoxGeometry(0.02,0.02,0.02),mat);
+  bolt.position.set(0,0.5,2);
+  bolt.castShadow = true;
+  scene.add(bolt);
+  casters[0].material = [mat,mat,mat,mat,mat,mat];
   ridgeMaterial.userData.wgslWorld.terrainCaster = true;
   casters.at(-1).material = ridgeMaterial;
   sun.shadow.cascades.terrainRange = 128;
   sun.shadow.cascades.terrainWeight = 1;
   const lowSun = await render();
   const farCasters = world.shadow.stats.cascades.at(-1).casters;
+  const boltLayers = world.shadow.cascades.map(slice => slice.casters.includes(bolt));
   // The weapon's own camera and key light have no layer-0 lights or meshes.
   // Observe both a world box shadow on the equipment and a small self shadow.
   const weapon = 4;
@@ -86,8 +95,21 @@ async function sample() {
   const bare = await render();
   detail.castShadow = false;
   const gunBare = await equipment();
+  const maps = world.shadow, context = sun.shadow.cascades;
+  const fixed = new T.Vector3(12,-5,2);
+  const saved = fixed.clone().applyMatrix4(maps.cascades[2].sampleMatrix);
+  body.frameOrientation.setFromAxisAngle(new T.Vector3(0,1,0), 0.1);
+  body.posUniv.set(1e9,-2e8,1e7);
+  context.origin.copy(body.posUniv).add(new T.Vector3(0.5,0.2,0));
+  sun.position.applyQuaternion(body.frameOrientation);
+  sun.updateMatrixWorld();
+  maps.frame = 2;
+  let redrawn = false;
+  maps.drawCascades(sun, context, [], slice => { if (slice === maps.cascades[2]) redrawn = true; });
+  const rebased = body.localOffsetToWorld(fixed,new T.Vector3())
+    .add(body.posUniv).sub(context.origin).applyMatrix4(maps.cascades[2].sampleMatrix);
   return { attenuation: bare.map((v,i)=>v-lit[i]), farShadow: bare.at(-1)-lowSun.at(-1), farCasters, slices,
-    weapon: gunBare.map((v,i)=>v-gunLit[i]) };
+    weapon: gunBare.map((v,i)=>v-gunLit[i]), boltLayers, drift: rebased.distanceTo(saved), redrawn };
 }
 const { server, port } = await startServer(0);
 const browser = await launchWebGPUHardwareBrowser();
@@ -105,6 +127,10 @@ try {
   assert.equal(result.attenuation[5], 0);
   assert.ok(result.farShadow > 0.1);
   assert.equal(result.farCasters, 1);
+  assert.deepEqual(result.boltLayers, [true,false,false,false], 'tiny rigid fittings retain near detail');
+  assert.equal(result.redrawn, false);
+  assert.ok(result.drift < 1e-8, 'cached projection tracks translation and body rotation');
   assert.ok(result.weapon.every(v=>v>0.1), 'weapon receives self and world occlusion');
   assert.ok(result.slices[0].casters < result.slices[2].casters);
+  assert.equal(result.slices[0].casters, 2, 'offscreen camp props are culled per layer');
 } finally { await browser.close(); server.close(); }

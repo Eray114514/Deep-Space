@@ -13,7 +13,7 @@ try {
   const page=await browser.newPage({viewport:{width:960,height:540}});
   page.on('pageerror',error=>report.errors.push(String(error)));
   page.on('console',message=>{if(message.type()==='error')report.errors.push(message.text());});
-  await page.goto(`http://127.0.0.1:${serving.port}/?nohero=1&quality=balanced&vclouds=0&buildms=25`);
+  await page.goto(`http://127.0.0.1:${serving.port}/?renderer=webgl&nohero=1&quality=balanced&vclouds=0&buildms=25`);
   await page.waitForFunction(()=>window.NMS?.booted,null,{timeout:120000});
   await page.evaluate(()=>{
     NMS.setTimeFrozen();

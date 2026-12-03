@@ -1,16 +1,6 @@
-// Sun shadow map for WGSL world materials (migration milestone C2).
-//
-// Reproduces WebGLShadowMap for the one shadow-casting directional light:
-// the shadow camera is placed like LightShadow.updateMatrices, casters are
-// the visible castShadow meshes on the main camera's layers, a FrontSide
-// material puts its back faces into the map (three's shadowSide rule), and
-// the map is depth compared LEQUAL with 2x2 hardware filtering.
-//
-// Conventions: directionalShadowMatrix stays the WebGL one (bias 0.5 on x, y
-// and z of a GL projection), so translated GLSL shadow code runs unchanged.
-// The depth pass rasterises with that projection remapped to WebGPU's z in
-// [0, 1] (z' = (z + w) / 2), which stores exactly the GL window depth; rows
-// are top-down on WebGPU, which shadowCompare() undoes when sampling.
+// Single-map lights and the surface sun share a depth array. The cameras
+// keep GL light coordinates for material parity. Rasterization maps clip Z
+// to WebGPU's [0, 1] and comparison sampling flips texture V.
 import { collectWorldDraws } from './draw-groups.js';
 import * as THREE from 'three/webgpu';
 import { SurfaceShadowGrid } from '../../surface-shadow-grid.js';
@@ -95,9 +85,26 @@ class ShadowSlice {
     casters.length = 0;
     this.stats.culled = 0;
     for (const object of candidates) {
-      if (this.terrainOnly && !object.material?.userData.wgslWorld?.terrainCaster) continue;
+      if (this.terrainOnly && !object.material?.userData?.wgslWorld?.terrainCaster) continue;
       if (this.sampleMatrix) {
         if (object.userData.cascadeCasterMin > this.split + this.treeReach) continue;
+        // The camp disables colour-camera culling for its props. Rigid PBR
+        // meshes still have exact geometry bounds in the light's frustum.
+        if (object.material?.isMeshStandardMaterial && !object.isSkinnedMesh && !object.isInstancedMesh &&
+            !object.morphTargetInfluences && !object.geometry.isInstancedBufferGeometry &&
+            object.geometry.attributes.position?.usage === THREE.StaticDrawUsage) {
+          if (!object.frustumCulled && !this.frustum.intersectsObject(object)) {
+            this.stats.culled++;
+            continue;
+          }
+          // Sub-texel bolts and fittings cannot resolve in a distant slice.
+          // Keep the full set in the contact layer and closest world layer.
+          const sphere = object.geometry.boundingSphere;
+          if (this.outer && sphere && 2 * sphere.radius * object.matrixWorld.getMaxScaleOnAxis() < 0.6 * this.texel) {
+            this.stats.culled++;
+            continue;
+          }
+        }
       } else if (!object.castShadow) continue;
       collectWorldDraws(casters, object, this.frustum, 'shadow', this.stats);
     }
@@ -209,8 +216,9 @@ export class WorldShadow extends ShadowSlice {
     for (let i = 0; i < this.count; i++) {
       const slice = this.cascades[i] ??= new Cascade();
       slice.terrainOnly = i === splits.length;
+      slice.outer = i > 0;
       slice.treeReach = context.treeReach || 0;
-      const period = slice.terrainOnly ? 16 : [1, 2, 4, 8][i];
+      const period = slice.terrainOnly ? 32 : i ? 2 << i : 1;
       const refresh = fresh || !slice.weight || this.frame % period === i % period;
       slice.weight = slice.terrainOnly ? context.terrainWeight : 1;
       if (slice.prepare(context, light, slice.terrainOnly ? context.terrainRange : splits[i], resolution, refresh)) {

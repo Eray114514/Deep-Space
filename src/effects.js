@@ -382,6 +382,7 @@ export class Ship {
   buildShipLights(scene) {
     this.sun = new THREE.DirectionalLight(0xffffff, 1.4);
     this.sun.userData.shipSun = true;
+    this.sun.shadow.useWorldCascades = true;
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.camera.near = 1;

@@ -20,7 +20,7 @@ try {
   page.on('pageerror', err => pageErrors.push(String(err?.stack || err)));
 
   await page.goto(
-    `http://127.0.0.1:${port}/?quality=balanced&nohero=1&nolock=1&post=1&vclouds=1&farflora=1`,
+    `http://127.0.0.1:${port}/?renderer=webgl&quality=balanced&nohero=1&nolock=1&post=1&vclouds=1&farflora=1`,
     { waitUntil: 'commit' },
   );
   await page.waitForFunction(() => Boolean(window.NMS?.booted), null, { timeout: 120000 });
