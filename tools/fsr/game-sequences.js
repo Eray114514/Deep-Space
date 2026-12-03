@@ -152,7 +152,11 @@ try {
     await clip('landing', null, 0);
     await page.waitForFunction(()=>NMS.state==='landed',null,{timeout:120000});
   }
-  await clip('orbit',()=>{NMS.dive(0);NMS.teleport(0,1.4);NMS.shipDistance();});
+  await clip('orbit', () => {
+    NMS.dive(0);
+    NMS.teleport(0, 1.4);
+    NMS.shipViewDebug.setViewMode('chase');
+  });
   await clip('ship',()=>NMS.shipViewDebug.setViewMode('chase'));
   await clip('cockpit',()=>NMS.shipViewDebug.setViewMode('cockpit'));
   await clip('warp',()=>NMS.holdTransit('warp',0.9));
