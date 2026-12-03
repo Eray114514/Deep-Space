@@ -10,6 +10,8 @@ import * as THREE from 'three';
 import { jitterOffset, jitterPhaseCount } from './post/fsr/fsr-upscaler.js';
 import { RenderFrameState } from '../render-frame-state.js';
 import { resolveWorldMaterial, webgpuPort } from './registry.js';
+import { TemporalSurface } from './world/temporal-surface.js';
+import { TemporalInputs } from './world/temporal-inputs.js';
 import { WorldForegroundPass } from './world/foreground.js';
 import { makeSubmergedBackground } from './world/submerged-background.js';
 
@@ -498,7 +500,10 @@ export class WebGPUFramePipeline {
         state.current.jitterNdc.set(-2 * j[0] / width, 2 * j[1] / height);
       }
     }
+    const inputs = temporal ? this.temporalInputs ??= new TemporalInputs(renderer.backend.device) : null;
+    const drawOptions = inputs ? { temporal: inputs } : undefined;
     try {
+      if (inputs) inputs.begin(this.sceneTarget.width, this.sceneTarget.height, state.valid, state.current.jitterPixels);
       const target = privateFrame || (!this.post && !present) ? this.composer.readBuffer : this.sceneTarget;
       renderer.setRenderTarget(target);
       renderer.clear();
@@ -521,16 +526,23 @@ export class WebGPUFramePipeline {
         // Lights and the sun shadow map for this camera, before any surface.
         this.world.beginFrame(this.scene, camera);
         if (temporal) state.applyCameraJitter(camera);
-        this.world.draw(this.scene, camera, target, 'background');
-        this.world.draw(this.scene, camera, target, 'opaque');
+        this.world.draw(this.scene, camera, target, 'background', drawOptions);
+        this.world.draw(this.scene, camera, target, 'opaque', drawOptions);
       }
       renderer.autoClear = false;
       renderer.render(this.scene, camera);
       // Blended world surfaces (coronae, atmosphere shells) over three's scene.
-      this.world?.draw(this.scene, camera, target, 'transparent');
-      this.parkedInteriorPass?.draw(renderer, this.scene, camera, this.world, target, target);
-      const drawForeground = (into, reuseColor) =>
-        this.foregroundPass.draw(renderer, this.scene, camera, this.world, into, target, reuseColor, temporal ? state : null);
+      this.world?.draw(this.scene, camera, target, 'transparent', drawOptions);
+      this.parkedInteriorPass?.draw(renderer, this.scene, camera, this.world, target, target, false, temporal ? state : null, inputs);
+      const drawForeground = (into, reuseColor) => {
+        if (inputs) {
+          this.temporalSurface ??= new TemporalSurface(renderer.backend.device);
+          this.temporalSurface.compose(inputs, state, camera, this.world.gpuTexture(target.depthTexture),
+            this.world.gpuTexture(target.texture), this.world.gpuTexture(into.texture));
+        }
+        return this.foregroundPass.draw(renderer, scene, camera, this.world, into, target, reuseColor,
+          temporal ? state : null, inputs, this.temporalSurface);
+      };
       if (this.post && !privateFrame) {
         const hdr = this.post.run(this.scene, target, drawForeground, present);
         // PortalView samples this stable texture after the far world restores
@@ -584,6 +596,8 @@ export class WebGPUFramePipeline {
     }
     if (framePipelines.get(this.renderer) === this) framePipelines.delete(this.renderer);
     this.programPreparation.abort();
+    this.temporalSurface?.dispose();
+    this.temporalInputs?.dispose();
     this.foregroundPass.dispose();
     this.post?.bloom.dispose();
     this.composer.readBuffer.dispose();

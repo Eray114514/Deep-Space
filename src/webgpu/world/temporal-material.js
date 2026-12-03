@@ -1,0 +1,89 @@
+// Generate a second evaluation of the authored vertex entry, including calls to
+// wind, billboard, skin and morph helpers. Only its clip position is consumed.
+const attributes = /@\w+\([^)]*\)\s*/g;
+const names = (params) => [...params.replace(attributes, '').matchAll(/\b(\w+)\s*:/g)].map(m => m[1]);
+
+function functions(source) {
+  const result = new Map();
+  for (const match of source.matchAll(/\bfn\s+(\w+)\s*\((.*?)\)\s*(?:->\s*([^{]+))?\s*\{/gs)) {
+    let end = match.index + match[0].length, depth = 1;
+    while (depth && end < source.length) {
+      const c = source[end++];
+      if (c === '{') depth++;
+      if (c === '}') depth--;
+    }
+    result.set(match[1], { params: match[2], type: match[3]?.trim(),
+      body: source.slice(match.index + match[0].length - 1, end) });
+  }
+  return result;
+}
+
+export const temporalFormats = ['rg16float', 'r8unorm', 'r8unorm', 'r32float'];
+
+export function temporalShader(source, vertex, transparent) {
+  // Comments sometimes contain example signatures or unmatched braces.
+  let code = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+  const funcs = functions(code), vs = funcs.get(vertex), fs = funcs.get('fs');
+  const replacements = new Map();
+  for (const [variable, pair] of [['frame', 'CameraPair'], ['object', 'ObjectPair'], ['U', 'MaterialPair']]) {
+    const pattern = new RegExp('var<uniform>\\s+' + variable + '\\s*:\\s*(\\w+);');
+    const type = pattern.exec(code)?.[1];
+    if (!type) continue;
+    code = code.replace(pattern, 'var<uniform> ' + pair + 'Data: ' + pair + ';')
+      .replace(new RegExp('\\b' + variable + '\\.', 'g'), pair + 'Data.current.');
+    code += '\nstruct ' + pair + ' { current: ' + type + ', @align(16) previous: ' + type
+      + (variable === 'frame' ? ', jitter: vec4f' : '') + ', }\n';
+    replacements.set(variable, pair + 'Data.previous');
+  }
+  const cloned = new Set(), extra = [];
+  if (code.includes('var<storage, read> deform:')) {
+    extra.push('@group(3) @binding(3) var<storage, read> previousPose: DeformInputs;');
+    replacements.set('deform', 'previousPose');
+  }
+  if (code.includes('var<storage, read> bones:')) {
+    extra.push('@group(3) @binding(4) var<storage, read> previousBones: array<mat4x4f>;');
+    replacements.set('bones', 'previousBones');
+  }
+  function clone(name) {
+    if (cloned.has(name)) return;
+    cloned.add(name);
+    const f = funcs.get(name);
+    const body = f.body.replace(/\b(\w+)\b/g, (word, _, index, text) => {
+      if (funcs.has(word) && /^\s*\(/.test(text.slice(index + word.length))) {
+        clone(word);
+        return 'prior_' + word;
+      }
+      return replacements.get(word) ?? word;
+    });
+    extra.push('fn prior_' + name + '(' + f.params.replace(attributes, '') + ')'
+      + (f.type ? ' -> ' + f.type.replace(attributes, '') : '') + ' ' + body);
+  }
+  clone(vertex);
+  const oldType = vs.type.replace(attributes, ''), scalar = oldType === 'vec4f';
+  const fields = scalar ? '@builtin(position) position: vec4f,' : new RegExp('struct\\s+' + oldType + '\\s*\\{([^}]*)\\}').exec(code)[1];
+  const pos = /@builtin\(position\)\s*(\w+)/.exec(fields)[1];
+  const location = 1 + Math.max(-1, ...Array.from(fields.matchAll(/@location\((\d+)\)/g), m => +m[1]));
+  const args = names(vs.params).join(', ');
+  const current = funcs.get(vertex).body.replace(/\b(frame|object|U)\./g, (s, v) => replacements.get(v)?.replace('previous', 'current') + '.');
+  extra.push('fn fsrCurrent(' + vs.params.replace(attributes, '') + ') -> ' + oldType + ' ' + current);
+  extra.push('struct TemporalVertex { ' + fields.trim().replace(/,?$/, ',') + ' @location(' + location + ') prior: vec4f, }');
+  const varyings = scalar ? 'c' : names(fields).map(n => 'c.' + n).join(', ');
+  extra.push('@vertex fn temporalVertex(' + vs.params + ') -> TemporalVertex { let c = fsrCurrent(' + args
+    + '); return TemporalVertex(' + varyings + ', prior_' + vertex + '(' + args + ')' + (scalar ? '' : '.' + pos) + '); }');
+  const customDepth = fs.type.includes('WindowDepthColor');
+  const params = fs.params.trim(), argNames = names(params);
+  const fragPos = scalar ? 'pixel' : argNames[0] + '.' + pos;
+  const color = customDepth ? 'shaded.color' : 'shaded';
+  code = code.replace(/@fragment\s+fn fs\s*\([\s\S]*?\)\s*->\s*[^{]+/, 'fn fsrShade(' + fs.params.replace(attributes, '') + ') -> ' + fs.type.replace(attributes, '') + ' ');
+  extra.push('struct TemporalPixel { @location(0) color: vec4f, @location(1) motion: vec2f, @location(2) reactive: f32, @location(3) composition: f32, @location(4) surfaceDepth: f32,'
+    + (customDepth ? '@builtin(frag_depth) depth: f32,' : '') + '}');
+  extra.push('@diagnostic(off, derivative_uniformity) @fragment fn temporalFragment(' + (params ? params.replace(/,\s*$/, '') + ', ' : '')
+    + (scalar ? '@builtin(position) pixel: vec4f, ' : '') + '@location(' + location + ') prior: vec4f) -> TemporalPixel {'
+    + 'let shaded = fsrShade(' + argNames.join(',') + '); let c = ' + color + ';'
+    + 'let uv = (' + fragPos + '.xy - CameraPairData.jitter.xy) / CameraPairData.current.viewport.zw;'
+    + 'let motion = select(vec2f(0), prior.xy / max(prior.w, 1e-8) * vec2f(0.5,-0.5) + 0.5 - uv, prior.w > 0.0);'
+    + 'return TemporalPixel(c, clamp(motion,vec2f(-2),vec2f(2)), '
+    + (transparent ? 'clamp(c.a, 0.12, 0.95), clamp(c.a, 0.2, 1.0)' : '0.0, 0.0')
+    + ', ' + (customDepth ? 'shaded.depth, shaded.depth' : fragPos + '.z') + '); }');
+  return code + '\n' + extra.join('\n');
+}

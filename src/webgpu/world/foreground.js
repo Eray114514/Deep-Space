@@ -23,7 +23,7 @@ export class WorldForegroundPass {
     else this.layerCameras.delete(layer);
   }
 
-  draw(renderer, scene, camera, world, target, sceneTarget, reuseColor = false, temporal = null) {
+  draw(renderer, scene, camera, world, target, sceneTarget, reuseColor = false, temporal = null, inputs = null, surface = null) {
     if (!this.enabled) return target;
     const saved = renderer.getRenderTarget();
     const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
@@ -43,7 +43,14 @@ export class WorldForegroundPass {
       renderer.autoClear = false;
       let into = target;
       let depthCleared = false;
-      if (this.clearDepth && this.msaaSamples > 1 && this.layers.length) {
+      if (this.clearDepth && inputs) {
+        this.singleTarget ??= new THREE.RenderTarget(1, 1, { type: THREE.HalfFloatType,
+          depthTexture: new THREE.DepthTexture(1, 1, THREE.FloatType) });
+        into = this.singleTarget;
+        into.setSize(target.width, target.height);
+        renderer.initRenderTarget(into);
+        renderer.copyTextureToTexture(target.texture, into.texture);
+      } else if (this.clearDepth && this.msaaSamples > 1 && this.layers.length) {
         if (this.msaaTarget && this.msaaTarget.samples !== this.msaaSamples) this.releaseTargets();
         if (!this.msaaTarget) {
           this.msaaTarget = new THREE.RenderTarget(target.width, target.height, {
@@ -65,7 +72,10 @@ export class WorldForegroundPass {
       if (this.clearDepth && !depthCleared) renderer.clearDepth();
       for (const layer of this.layers) {
         const view = this.layerCameras.get(layer) || camera;
-        if (view !== camera) renderer.clearDepth();
+        if (this.clearDepth && inputs) {
+          renderer.clearDepth();
+          inputs.clear();
+        } else if (view !== camera) renderer.clearDepth();
         const mask = view.layers.mask;
         const jitterLayer = temporal && view !== camera;
         renderer._updateCamera(view);
@@ -81,10 +91,13 @@ export class WorldForegroundPass {
             view.projectionMatrix.elements[9] += temporal.current.jitterNdc.y;
             view.projectionMatrixInverse.copy(view.projectionMatrix).invert();
           }
-          world.draw(scene, view, into, 'background', foregroundDraw);
-          world.draw(scene, view, into, 'opaque', foregroundDraw);
+          const options = inputs ? { clipDepth: true, temporal: inputs } : foregroundDraw;
+          world.draw(scene, view, into, 'background', options);
+          world.draw(scene, view, into, 'opaque', options);
           renderer.render(scene, view);
-          world.draw(scene, view, into, 'transparent', foregroundDraw);
+          world.draw(scene, view, into, 'transparent', options);
+          if (inputs && this.clearDepth) surface.compose(inputs, temporal, view,
+            world.gpuTexture(into.depthTexture), world.gpuTexture(into.texture), world.gpuTexture(into.texture), true);
         } finally {
           if (jitterLayer) {
             view.projectionMatrix.copy(this.stableProjection);
@@ -106,6 +119,8 @@ export class WorldForegroundPass {
   }
 
   releaseTargets() {
+    this.singleTarget?.dispose();
+    this.singleTarget = null;
     this.msaaTarget?.dispose();
     this.msaaTarget = null;
   }
