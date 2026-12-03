@@ -7034,6 +7034,7 @@ function frame(rafTs) {
       sunCascades.active = true;
       sunCascades.origin = nav.pos;
       sunCascades.body = nearest;
+      sunCascades.blend = shadowBlend;
       const elevation = _v.copy(nav.pos).sub(nearest.posUniv).normalize().dot(sunDirCam);
       sunCascades.treeReach = 45 / Math.max(0.025, elevation);
       sunCascades.terrainWeight = Math.max(1 - smoothstep(0.30, 0.52, elevation),

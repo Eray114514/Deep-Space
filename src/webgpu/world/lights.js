@@ -234,7 +234,8 @@ export class WorldLights {
     // The existing shadow varying now carries the camera-relative world point.
     // This also preserves two-sided receivers' separate front/back offsets.
     this.writeShadowMatrix(identity);
-    this.f32[OFFSET.directionalShadow / 4 + 2] = contact ? 0.00035 : 0.002;
+    const contactTexel = contact ? (shadow.contact.camera.right - shadow.contact.camera.left) / shadow.size[0] : 0;
+    this.f32[OFFSET.directionalShadow / 4 + 2] = contact ? Math.min(0.004, contactTexel * 0.23) : 0.002;
     const config = OFFSET.cascadeConfig / 4;
     this.u32[config] = shadow.count;
     this.u32[config + 1] = shadow.debug || 0;
@@ -250,7 +251,8 @@ export class WorldLights {
     for (let i = 0; i < shadow.count; i++) {
       const slice = shadow.cascades[i];
       this.f32.set(slice.sampleMatrix.elements, OFFSET.cascadeMatrices / 4 + 16 * i);
-      this.f32.set([slice.split, slice.texel, 1 / (slice.camera.far - slice.camera.near), slice.weight],
+      const weight = slice.weight * (contact ? shadow.light.shadow.cascades.blend ?? 1 : 1);
+      this.f32.set([slice.split, slice.texel, 1 / (slice.camera.far - slice.camera.near), weight],
         OFFSET.cascadeParams / 4 + 4 * i);
     }
   }
