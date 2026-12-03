@@ -17,6 +17,14 @@ export async function launchTestBrowser(options = {}) {
     const executablePath = resolveSystemChromePath();
     if (executablePath) return launchHardwareBrowser({ executablePath, ...options });
   }
+  // With no explicit renderer, prefer the local GPU through system Chrome:
+  // SwiftShader is 3-10x slower on the terrain/ship suites and times out on
+  // some of them. Hosts without system Chrome (CI) or TEST_SOFTWARE=1 keep
+  // the portable SwiftShader path.
+  if (!testRenderer && process.env.TEST_SOFTWARE !== '1') {
+    const hardware = await launchWebGPUHardwareBrowser(options);
+    if (hardware) return hardware;
+  }
   return launchBrowser(options);
 }
 
