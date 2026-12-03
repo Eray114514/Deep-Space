@@ -4,12 +4,17 @@
 // the lite habitat furniture there (src/surface/furniture.js) and the cockpit
 // lamps and displays that lose their patch in the second zone clone
 // (src/effects.js). Ports: src/webgpu/world/standard-wgsl.js and basic-wgsl.js.
-//   node tools/webgpu-world/plain-materials-paritytest.js [props|decals|emissive|furniture|cockpit ...]
-// Camp cases land on the home meadow, step 26 m back from the camp origin with
-// the local sun 38 degrees up and look at the camp; cockpit sits in the parked ship.
+// Later additions: alpha-tested prop atlases (laptop, suitcase) with their
+// shadow cut-out on the lite furniture, the emissive pavilion trim, the
+// velvet sofa (MeshPhysicalMaterial sheen), surface-library labels and decals
+// (the survey robots' name plates).
+//   node tools/webgpu-world/plain-materials-paritytest.js [props|decals|emissive|furniture|cockpit|atlas|trim|velvet|labels ...]
+// Camp cases land on the home meadow, step 26 m (12 m for the furniture
+// close-ups) back from the camp origin with the local sun 38 degrees up and
+// look at the camp; cockpit sits in the parked ship.
 import { report, runWorldParity } from './world-parity.js';
 
-const camp = `(async () => {
+const campAt = (distance) => `(async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   NMS.land(0, 0, 'meadow');
   NMS.setLocalSunAltitude(0, 38);
@@ -20,7 +25,7 @@ const camp = `(async () => {
   const o = g.campOriginLocal.clone();
   const up = o.clone().normalize();
   const away = g.campAxes[0].clone().addScaledVector(g.campAxes[2], 0.6).projectOnPlane(up).normalize();
-  const eyeDir = o.clone().addScaledVector(away, 26).normalize();
+  const eyeDir = o.clone().addScaledVector(away, ${distance}).normalize();
   const eye = eyeDir.multiplyScalar(p.surfaceRadius(eyeDir) + 1.7);
   const look = o.clone().addScaledVector(up, 1.5).sub(eye).normalize();
   walkCtl.enter(p, eye, look);
@@ -28,6 +33,8 @@ const camp = `(async () => {
   walkCtl.enter(p, eye, look);
   walkCtl.update(0.001);
 })()`;
+const camp = campAt(26);
+const campNear = campAt(12);
 
 // Every mesh under the camp whose material matches, in traversal order.
 const inCamp = (test) => `(scene) => {
@@ -38,14 +45,61 @@ const inCamp = (test) => `(scene) => {
   });
   return meshes;
 }`;
+// Same selection, with the camera moved to frame the meshes matching `focus`
+// from above the sun-facing side (distance in metres from their centre).
+const closeUp = (test, focus, distance) => `(scene, THREE) => {
+  const meshes = (${inCamp(test)})(scene);
+  const { camera, surfaceGameplay: g } = NMS._internals;
+  const box = new THREE.Box3();
+  for (const o of meshes) { const m = o.material; if (${focus}) box.expandByObject(o); }
+  const center = box.getCenter(new THREE.Vector3());
+  const up = g.campWorldAxes[1], x = g.campWorldAxes[0], z = g.campWorldAxes[2];
+  const eye = center.clone().addScaledVector(x, ${distance} * 0.62).addScaledVector(z, ${distance} * 0.55)
+    .addScaledVector(up, ${distance} * 0.56);
+  camera.position.copy(camera.parent ? camera.parent.worldToLocal(eye.clone()) : eye);
+  camera.up.copy(up);
+  camera.lookAt(center);
+  camera.updateMatrixWorld(true);
+  return meshes;
+}`;
 const PROP = `/_(industrial|frontier|halcyon)$/.test(m.name)`;
 const LITE = `m.isMeshStandardMaterial && !m.isMeshPhysicalMaterial && m.name && !m.aoMap && !(m.alphaTest > 0) && !/_(industrial|frontier|halcyon)$|^(decal|label):|^emissive$/.test(m.name) && m.onBeforeCompile === NMS._THREE.Material.prototype.onBeforeCompile && !o.isInstancedMesh`;
+
+// A fixed spread of surface-library labels and decals 3 m in front of the eye.
+const LIBRARY = `(scene, THREE) => {
+  const { camera, surfaceWeapons } = NMS._internals;
+  const lib = surfaceWeapons.materials;
+  let host = scene.getObjectByName('__plain_labels');
+  if (!host) {
+    host = new THREE.Group();
+    host.name = '__plain_labels';
+    scene.add(host);
+    const items = [lib.label('SURVEY 07', { color: 'white', font: 'stencil', distress: 0.4 }),
+      lib.label('K9 UNIT', { color: 'yellow', font: 'sans' }), lib.number(4),
+      lib.decal('hazard_flammable'), lib.decal('scorch')].filter(Boolean);
+    items.forEach((item, i) => {
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.9 * (item.aspect || 1), 0.9), item.material);
+      plane.position.set(-1.6 + (i % 3) * 1.6, 0.55 - Math.floor(i / 3) * 1.1, -3.2);
+      plane.rotation.set(0.1 * i - 0.2, 0.25 - 0.12 * i, 0);
+      host.add(plane);
+    });
+  }
+  host.position.copy(camera.getWorldPosition(new THREE.Vector3()));
+  host.quaternion.copy(camera.getWorldQuaternion(new THREE.Quaternion()));
+  host.updateMatrixWorld(true);
+  return host.children.slice();
+}`;
 
 const CASES = {
   props: { view: camp, select: inCamp(`${PROP} && !m.transparent`) },
   decals: { view: camp, select: inCamp(`/^(decal|label):/.test(m.name)`) },
   emissive: { view: camp, select: inCamp(`m.isMeshBasicMaterial && m.name === 'emissive'`) },
   furniture: { view: camp, select: inCamp(LITE) },
+  // Alpha-tested atlases with the lite furniture and props that receive their shadows.
+  atlas: { view: campNear, select: closeUp(`m.alphaTest > 0 || (${LITE})`, `m.alphaTest > 0`, 2.2) },
+  trim: { view: camp, select: inCamp(`m.isMeshStandardMaterial && m.color.getHex() === 0x4b3118`) },
+  velvet: { view: campNear, select: closeUp(`m.isMeshPhysicalMaterial && m.sheen > 0`, `true`, 0.9) },
+  labels: { view: camp, select: LIBRARY },
   cockpit: {
     view: `(async () => {
       NMS.teleport(0, 0.35); NMS.shipDistance(); NMS.shipViewDebug.setViewMode('cockpit');

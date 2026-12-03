@@ -243,6 +243,7 @@ export class SurfaceGameplay {
     const trimMat = new THREE.MeshStandardMaterial({
       color: 0x4b3118, emissive: 0xff9b3d, emissiveIntensity: 1.9, roughness: 0.4,
     });
+    webgpuPort('standard-material')?.(trimMat, true);
     for (const m of [slabMat, frameMat, wallMat]) {
       m.onBeforeCompile = (sh) => patchShaderWithRainWetness(sh, RAIN_WET_UNIFORMS);
       m.customProgramCacheKey = () => 'camp-pbr-rainwet-v1';
