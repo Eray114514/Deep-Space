@@ -107,8 +107,10 @@ struct Image {
     }
 };
 
+#include "native-stage-capture.h"
+
 int main(int argc, char** argv) try {
-    if (argc != 4) throw std::runtime_error("Expected DLL, fixture, output");
+    if (argc != 4 && argc != 5) throw std::runtime_error("Expected DLL, fixture, output");
     std::ifstream input(argv[2], std::ios::binary);
     std::ofstream out(argv[3], std::ios::binary);
     input.exceptions(std::ios::badbit | std::ios::failbit);
@@ -116,6 +118,13 @@ int main(int argc, char** argv) try {
     uint32_t head[5];
     input.read(reinterpret_cast<char*>(head), sizeof(head));
     const auto [w, h, dw, dh, frames] = head;
+    const bool capture = argc == 5;
+    if (capture) {
+        ComPtr<ID3D12Debug> debug;
+        check(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)));
+        debug->EnableDebugLayer();
+        std::filesystem::create_directories(argv[4]);
+    }
     Device g;
     HMODULE dll = LoadLibraryA(argv[1]);
     if (!dll) throw std::runtime_error("LoadLibrary failed " + std::to_string(GetLastError()));
@@ -133,6 +142,13 @@ int main(int argc, char** argv) try {
     for (size_t i = 0; i < count; ++i) if (strstr(names[i], "3.1.5")) id = ids[i];
     if (!id) throw std::runtime_error("No 3.1.5 provider");
     ffxCreateBackendDX12Desc backend{{FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12}, g.device.Get()};
+    ffxCreateBackendDX12AllocationCallbacksDesc callbacks{{FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12_ALLOCATION_CALLBACKS}};
+    if (capture) {
+        StageCapture::device = g.device.Get();
+        callbacks.pfnFfxResourceAllocator = StageCapture::alloc;
+        callbacks.pfnFfxResourceDeallocator = StageCapture::release;
+        backend.header.pNext = &callbacks.header;
+    }
     ffxCreateContextDescUpscaleVersion apiVersion{{FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE_VERSION, &backend.header}, FFX_UPSCALER_VERSION};
     ffxOverrideVersion version{{FFX_API_DESC_TYPE_OVERRIDE_VERSION, &apiVersion.header}, id};
     ffxCreateContextDescUpscale create{{FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE, &version.header},
@@ -169,6 +185,7 @@ int main(int argc, char** argv) try {
         }
         g.submit();
         if (meta[3]) output.save(out);
+        if (capture && f >= 14) StageCapture::save(g, argv[4], f);
     }
     ffxCheck(api.DestroyContext(&ctx,nullptr));
     return 0;

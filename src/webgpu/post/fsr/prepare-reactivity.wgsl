@@ -634,7 +634,7 @@ fn UpscaleSize_0() -> vec2<i32>
 
 fn ComputeHrPosFromLrPos_0( iPxLrPos_0 : vec2<i32>) -> vec2<i32>
 {
-    return vec2<i32>(floor((vec2<f32>(iPxLrPos_0) + vec2<f32>(0.5f) - Jitter_0()) / vec2<f32>(RenderSize_0()) * vec2<f32>(UpscaleSize_0())));
+    return vec2<i32>(floor((vec2<f32>(iPxLrPos_0) + vec2<f32>(0.5f) - Jitter_0()) * vec2<f32>(UpscaleSize_0()) * (1.0 / vec2<f32>(RenderSize_0()))));
 }
 
 fn StoreNewLocks_0( iPxPos_9 : vec2<u32>,  newLock_0 : f32)

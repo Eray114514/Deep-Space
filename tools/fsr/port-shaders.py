@@ -124,6 +124,12 @@ def generate(sdk, compiler):
             def format_storage(match):
                 return f"rw_{match[1]}_0 : texture_storage_2d<{FORMATS[match[1]]}, write>"
             code = re.sub(r"rw_(\w+)_0 : texture_storage_2d<\w+, read_write>", format_storage, code)
+            if name == "prepare_reactivity":
+                # Match the signed DX12 shader's f32 lock scatter at a texel boundary.
+                # Rounding (position/render)*display can select an adjacent row.
+                original = "/ vec2<f32>(RenderSize_0()) * vec2<f32>(UpscaleSize_0())"
+                assert code.count(original) == 1
+                code = code.replace(original, "* vec2<f32>(UpscaleSize_0()) * (1.0 / vec2<f32>(RenderSize_0()))")
             if name == "prepare_inputs":
                 code = re.sub(r"(rw_reconstructed_previous_nearest_depth_0 : array<)u32", r"\1atomic<u32>", code)
                 code, count = re.subn(r"(rw_reconstructed_previous_nearest_depth_0\[.*?\]) = (.*?);",
