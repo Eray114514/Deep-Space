@@ -1,0 +1,28 @@
+
+=== g17-k9-combined ((() => {
+  NMS.land(0, 0, 'meadow');
+  NMS.setSunAltitude(32);
+  const { surfaceGameplay, renderer } = NMS._internals;
+  surfaceGameplay._ensureCampAssets?.();
+  import('/src/surface/k9-and-body.js').then((mod) => {
+    window.__g17Mod = mod;
+  });
+  if (renderer.isWebGPURenderer) {
+    import('/src/webgpu/world/standard-wgsl.js').then(({ portStandardMaterial }) => {
+      window.__g17PortStandard = portStandardMaterial;
+    });
+  }
+})(), 2 meshes) world {"drawn":2,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬─────────┬────────────┬───────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs  │ meanAbs    │ range │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼─────────┼────────────┼───────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.6953  │ 0.00002713 │ 14.14 │ 0.265  │ 0.023  │ 0         │ '400,195' │
+│ 1       │ 'g' │ 1.505   │ 0.00003382 │ 17.16 │ 0.204  │ 0.015  │ 0         │ '400,195' │
+│ 2       │ 'b' │ 1.766   │ 0.00003945 │ 18.54 │ 0.266  │ 0.026  │ 0         │ '400,195' │
+│ 3       │ 'a' │ 5.96e-8 │ 7.761e-13  │ 1     │ 0      │ 0      │ 0         │ '429,194' │
+└─────────┴─────┴─────────┴────────────┴───────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 1232 vs captured 1154
+  mesh 1: scene index 1231 vs captured 1153
+g17-k9-combined: PASS
+k9-body parity: PASS

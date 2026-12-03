@@ -1,0 +1,20 @@
+
+=== gas-giant-ringed ((() => {
+  const { universe } = NMS._internals;
+  const star = universe.starById("MW-0002");
+  if (!star) throw new Error('Star not found: ' + "MW-0002");
+  universe.setSystem(star, false, { fadeInPlanets: false });
+  const idx = universe.system.planets.findIndex((p) => p.isGasGiant && p.ring);
+  if (idx < 0) throw new Error('No ringed GasGiant in ' + "MW-0002");
+  NMS.teleport(idx, 2.2);
+})(), 1 mesh) world {"drawn":1,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬─────────┬─────────────┬────────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs  │ meanAbs     │ range  │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼─────────┼─────────────┼────────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.03086 │ 0.00001209  │ 1.381  │ 0.311  │ 0.003  │ 0         │ '206,219' │
+│ 1       │ 'g' │ 0.04082 │ 0.00001256  │ 1.174  │ 0.353  │ 0.003  │ 0         │ '206,219' │
+│ 2       │ 'b' │ 0.03424 │ 0.000009003 │ 0.7955 │ 0.222  │ 0.002  │ 0         │ '206,219' │
+│ 3       │ 'a' │ 0       │ 0           │ 1      │ 0      │ 0      │ 0         │ ''        │
+└─────────┴─────┴─────────┴─────────────┴────────┴────────┴────────┴───────────┴───────────┘
+gas-giant-ringed: PASS
+gas-giant parity: PASS

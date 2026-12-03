@@ -1,0 +1,19 @@
+
+=== g17-robot-cone-patrol ((() => {
+  NMS.land(0, 0, 'meadow');
+  NMS.setSunAltitude(28);
+  const { surfaceGameplay } = NMS._internals;
+  surfaceGameplay.outpostRobots?.ensureFleet?.();
+})(), 1 mesh) world {"drawn":1,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬──────────┬───────────┬─────────┬────────┬────────┬───────────┬──────────┐
+│ (index) │ ch  │ maxAbs   │ meanAbs   │ range   │ pct1e3 │ pct1e2 │ nonFinite │ maxAt    │
+├─────────┼─────┼──────────┼───────────┼─────────┼────────┼────────┼───────────┼──────────┤
+│ 0       │ 'r' │ 4.47e-8  │ 4.616e-10 │ 0.1091  │ 0      │ 0      │ 0         │ '331,78' │
+│ 1       │ 'g' │ 4.47e-8  │ 4.187e-10 │ 0.09816 │ 0      │ 0      │ 0         │ '326,79' │
+│ 2       │ 'b' │ 3.353e-8 │ 3.45e-10  │ 0.08071 │ 0      │ 0      │ 0         │ '332,79' │
+│ 3       │ 'a' │ 0        │ 0         │ 2       │ 0      │ 0      │ 0         │ ''       │
+└─────────┴─────┴──────────┴───────────┴─────────┴────────┴────────┴───────────┴──────────┘
+notes:
+  mesh 0: scene index 1187 vs captured 1158
+g17-robot-cone-patrol: PASS
+robots parity: PASS

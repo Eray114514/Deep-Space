@@ -1,0 +1,21 @@
+
+=== furniture-camp-rainwet (Forward camp, slabMat/frameMat/wallMat (camp-pbr-rainwet-v1, uRainWet=0.85, uRainTime=3.2), 9 meshes) world {"drawn":9,"culled":0,"shadowCasters":9}
+┌─────────┬─────┬─────────┬─────────────┬───────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs  │ meanAbs     │ range │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼─────────┼─────────────┼───────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.0576  │ 0.000001263 │ 50.88 │ 0.014  │ 0.002  │ 0         │ '342,113' │
+│ 1       │ 'g' │ 0.09855 │ 0.000001772 │ 39.22 │ 0.018  │ 0.003  │ 0         │ '210,182' │
+│ 2       │ 'b' │ 0.06629 │ 0.000001719 │ 27.56 │ 0.017  │ 0.003  │ 0         │ '210,182' │
+│ 3       │ 'a' │ 0       │ 0           │ 1     │ 0      │ 0      │ 0         │ ''        │
+└─────────┴─────┴─────────┴─────────────┴───────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 1098 vs captured 1106
+  mesh 1: scene index 1099 vs captured 1107
+  mesh 2: scene index 1100 vs captured 1108
+  mesh 3: scene index 1101 vs captured 1109
+  mesh 4: scene index 1103 vs captured 1111
+  mesh 5: scene index 1104 vs captured 1112
+  mesh 6: scene index 1105 vs captured 1113
+  mesh 7: scene index 1106 vs captured 1114
+  mesh 8: scene index 1107 vs captured 1115
+furniture-camp-rainwet: PASS

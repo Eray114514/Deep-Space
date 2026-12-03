@@ -1,0 +1,128 @@
+
+=== terrain-ground (ground, 606 meshes) world {"drawn":207,"culled":399,"shadowCasters":20}
+┌─────────┬─────┬──────────┬─────────────┬─────────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs   │ meanAbs     │ range   │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼──────────┼─────────────┼─────────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.004854 │ 0.00000914  │ 0.1177  │ 0.024  │ 0      │ 0         │ '115,219' │
+│ 1       │ 'g' │ 0.01606  │ 0.00002688  │ 0.2762  │ 0.07   │ 0.007  │ 0         │ '281,186' │
+│ 2       │ 'b' │ 0.003226 │ 0.000003547 │ 0.06175 │ 0.022  │ 0      │ 0         │ '281,186' │
+│ 3       │ 'a' │ 0        │ 0           │ 1       │ 0      │ 0      │ 0         │ ''        │
+└─────────┴─────┴──────────┴─────────────┴─────────┴────────┴────────┴───────────┴───────────┘
+notes:
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.547436} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.547602}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494635} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.49462}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.547436} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.547602}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494635} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.49462}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.547436} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.547602}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494635} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.49462}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.547436} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.547602}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494635} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.49462}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.547436} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.547602}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494635} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.49462}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.547436} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.547602}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494635} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.49462}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.547436} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.547602}
+terrain-ground: PASS
+
+=== terrain-lowflight (lowflight, 456 meshes) world {"drawn":115,"culled":341,"shadowCasters":30}
+┌─────────┬─────┬───────────┬──────────┬────────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs    │ meanAbs  │ range  │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼───────────┼──────────┼────────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.0002044 │ 6.797e-9 │ 0.1634 │ 0      │ 0      │ 0         │ '233,201' │
+│ 1       │ 'g' │ 0.0004067 │ 2.864e-8 │ 0.3093 │ 0      │ 0      │ 0         │ '233,201' │
+│ 2       │ 'b' │ 0.0005428 │ 4.688e-8 │ 0.415  │ 0      │ 0      │ 0         │ '233,201' │
+│ 3       │ 'a' │ 0         │ 0        │ 1      │ 0      │ 0      │ 0         │ ''        │
+└─────────┴─────┴───────────┴──────────┴────────┴────────┴────────┴───────────┴───────────┘
+notes:
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548608} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.54826}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494788} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494704}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548608} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.54826}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494788} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494704}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548608} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.54826}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494788} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494704}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548608} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.54826}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494788} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494704}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548608} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.54826}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494788} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494704}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548608} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.54826}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494788} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494704}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548608} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.54826}
+terrain-lowflight: PASS
+
+=== terrain-lowflight-land (lowflight-land, 504 meshes) world {"drawn":151,"culled":353,"shadowCasters":47}
+┌─────────┬─────┬─────────┬─────────────┬────────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs  │ meanAbs     │ range  │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼─────────┼─────────────┼────────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.1327  │ 0.000008413 │ 0.9533 │ 0.002  │ 0      │ 0         │ '247,185' │
+│ 1       │ 'g' │ 0.2083  │ 0.00001418  │ 1.051  │ 0      │ 0      │ 0         │ '247,185' │
+│ 2       │ 'b' │ 0.06661 │ 0.000005185 │ 1.318  │ 0      │ 0      │ 0         │ '247,185' │
+│ 3       │ 'a' │ 1       │ 0.00000434  │ 1      │ 0      │ 0      │ 0         │ '247,185' │
+└─────────┴─────┴─────────┴─────────────┴────────┴────────┴────────┴───────────┴───────────┘
+notes:
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548585} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548309}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494785} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.49472}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548585} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548309}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494785} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.49472}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548585} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548309}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494785} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.49472}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548585} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548309}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494785} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.49472}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548585} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548309}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494785} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.49472}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548585} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548309}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494785} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.49472}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548585} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548309}
+terrain-lowflight-land: PASS
+
+=== terrain-orbit (orbit, 258 meshes) world {"drawn":67,"culled":191,"shadowCasters":0}
+┌─────────┬─────┬─────────┬─────────────┬───────┬────────┬────────┬───────────┬──────────┐
+│ (index) │ ch  │ maxAbs  │ meanAbs     │ range │ pct1e3 │ pct1e2 │ nonFinite │ maxAt    │
+├─────────┼─────┼─────────┼─────────────┼───────┼────────┼────────┼───────────┼──────────┤
+│ 0       │ 'r' │ 0.02688 │ 0.000001503 │ 1.334 │ 0.016  │ 0.004  │ 0         │ '53,304' │
+│ 1       │ 'g' │ 0.0301  │ 0.000001491 │ 1.436 │ 0.017  │ 0.003  │ 0         │ '53,304' │
+│ 2       │ 'b' │ 0.04303 │ 0.000001246 │ 1.681 │ 0.016  │ 0.002  │ 0         │ '53,304' │
+│ 3       │ 'a' │ 0       │ 0           │ 1     │ 0      │ 0      │ 0         │ ''       │
+└─────────┴─────┴─────────┴─────────────┴───────┴────────┴────────┴───────────┴──────────┘
+notes:
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.54866} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548336}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494795} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494729}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.54866} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548336}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494795} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494729}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.54866} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548336}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494795} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494729}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.54866} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548336}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494795} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494729}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.54866} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548336}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494795} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494729}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.54866} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548336}
+  MeshStandardMaterial.uMacroTerrainMap: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494795} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.494729}
+  MeshStandardMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshStandardMaterial.uCloudTex: texture {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.54866} vs captured {"name":"","type":"DataTexture","w":256,"h":128,"d":0,"sum":0.548336}
+terrain-orbit: PASS

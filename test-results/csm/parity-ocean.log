@@ -1,0 +1,32 @@
+
+=== ocean-coast (coast, 97 meshes) world {"drawn":37,"culled":55,"shadowCasters":0}
+┌─────────┬─────┬───────────┬─────────────┬────────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs    │ meanAbs     │ range  │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼───────────┼─────────────┼────────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.0003127 │ 6.383e-7    │ 0.5413 │ 0      │ 0      │ 0         │ '330,210' │
+│ 1       │ 'g' │ 0.006344  │ 0.000001429 │ 0.5695 │ 0.011  │ 0      │ 0         │ '636,302' │
+│ 2       │ 'b' │ 0.0009679 │ 4.943e-7    │ 0.6484 │ 0      │ 0      │ 0         │ '636,302' │
+│ 3       │ 'a' │ 0.0000115 │ 7.867e-10   │ 1      │ 0      │ 0      │ 0         │ '330,210' │
+└─────────┴─────┴───────────┴─────────────┴────────┴────────┴────────┴───────────┴───────────┘
+notes:
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+  MeshPhysicalMaterial.dfgLUT: texture null vs captured {"name":"DFG_LUT","type":"DataTexture","w":16,"h":16,"d":0,"sum":11576.6}
+ocean-coast: PASS

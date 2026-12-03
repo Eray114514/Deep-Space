@@ -100,6 +100,8 @@
 
 六个机位窗口的 GPU 总均值在 5.77 至 9.30 毫秒之间，均低于 60 FPS 对应的 16.67 毫秒。整机持续吞吐仍低于 60 FPS；跨版本数据中降幅最大的是极致档日落。原始 JSON 同时包含 CPU 分段、GPU 分段、区块数和等待状态。[极致基线](csm/perf/before-ultra.json) · [极致最终](csm/perf/tuned-ultra.json) · [均衡基线](csm/perf/before-balanced.json) · [均衡最终](csm/perf/tuned-balanced.json) · [性能基线](csm/perf/before-performance.json) · [性能最终](csm/perf/tuned-performance.json)
 
+为单独测量级联的影响，又从 `fcf0a9c` 启动独立实例，在一次页面生命周期内冻结区块选择并排空构建队列，同一机位依次测量单图、级联、级联、单图。每次切换后预热 2.2 秒，再用 5.5 秒采样。草甸的 1,192 个地形和 140 个水面区块、日落机位的 1,252 个地形和 404 个水面区块，在各自四个窗口内数量恒定。两次测量的平均 FPS 分别是草甸 58.85 → 58.45、日落机位 57.55 → 59.80。两处当时均为四个物体级联。单次窗口波动约 6 至 12 FPS，测量精度不足以断言个位数百分比差异。[四窗口原始结果](csm/paired.json) · [测量脚本](csm/paired.mjs)
+
 ## 自测
 
 | 项目 | 结果 |
@@ -110,6 +112,8 @@
 | 级联、融合带、远地形、独立前景、原点重定位 | 实际 GPU 读回通过。刚性小零件保留在最近层，远层按纹素尺度裁剪。[级联日志](csm/cascade-final.log) · [独立前景日志](csm/foreground-shadow-test.log) |
 | 原有单图、网格吸附、天空与水面 | `foundationshadowtest` 三个运动姿态图像和深度图逐像素一致。网格 CPU 72 例通过，GPU 七个样本漂移为 1.79 × 10⁻⁹ 纹素。F5 天空水面测试通过。[单图](csm/foundationshadowtest-final.log) · [网格 CPU](csm/surfaceshadowgridtest.log) · [网格 GPU](csm/surfaceshadowgridgputest.log) · [F5](csm/f5shadowskywatergputest.log) |
 | B4 屏幕空间云影 | 在已有 WebGL 体积云路径实际调用探针。508 个不透明像素全部命中，两套星光程序成功链接，GL 错误为零。[探针日志](csm/b4-run.log) · [调用脚本](csm/b4-run.mjs) |
+| 直接涉及的材质对照 | 关闭 FSR 和级联，地形四个机位、树木四个用例全部通过。前景武器 11 个用例通过 10 个，超阈值的是不接收阴影的套件枪口焰。单独用 `5ace2fd` 和本次渲染提交 `fcf0a9c` 在相同 GPU 重放，两版得到完全相同的四通道误差和最差像素位置。红通道平均绝对误差均为 0.1503，阴影绘制数均为零。[地形](csm/parity-terrain.log) · [树木](csm/parity-farflora.log) · [前景](csm/parity-viewmodel.log) · [原版复测](csm/flash-control.log) · [级联版复测](csm/flash-snapshot.log) |
+| 共享光照入口的代表材质 | 十二个补充专项通过。[飞船外壳](csm/parity-ship-surface.log) · [灌木投影](csm/parity-scatter.log) · [海岸水面](csm/parity-ocean.log) · [地表材质](csm/parity-surface-material.log) · [营地家具](csm/parity-furniture.log) · [人工设施](csm/parity-artificial-sites.log) · [K9](csm/parity-k9-body.log) · [机器人](csm/parity-robots.log) · [武器组件](csm/parity-weapons-engine.log) · [带环巨星](csm/parity-gas-giant.log) · [行星环](csm/parity-planetary-ring.log) · [标准材质](csm/parity-standard.log) |
 | WebGPU 全景审计 | A 至 F 组共 78 个机位，脚本报告零错误，各机位均未记录被隐藏的材质。17 次等待区块静止超时后按脚本设定继续截图。[完整记录](csm/audit/report-all.json) |
 
 审计中，草甸从 2 公里下降至 60 米时树木逐步可辨；日落、暮光、夜间和轨道的亮度变化连续。异星林地下能看见树冠在草上的暗面，无大气荒地和熔岩地表上的枪身、飞船仍可辨认。水下机位看得到水面折射。A24 的记录高度只有 3 米，截图面向林地，该图只能用于复查低空前景；气态巨星与冰巨星的临边机位主要拍到了座舱和星空，环的外观在冰巨星远景更清楚。[审计图 1](csm/audit-1.jpg) · [2](csm/audit-2.jpg) · [3](csm/audit-3.jpg) · [4](csm/audit-4.jpg) · [5](csm/audit-5.jpg) · [6](csm/audit-6.jpg) · [7](csm/audit-7.jpg)
@@ -120,3 +124,5 @@
 - 飞越山谷时看背光坡和迎光坡的交界。远层只包含已经加载的地形，用 12 公里覆盖换取较粗的纹素，极致档每个远层纹素约 16.7 米。树木和营地物件只由常规级联投影。
 - 在营地塔架、停泊飞船或树下举起 PAC-9，切换持枪和瞄准。侧光下最容易观察枪身导轨、手套与接收面的细小阴影。录像每段两秒，长时间慢飞和玩家自己的显示器仍值得复看。
 - 对帧率敏感时，以同一地点和朝向比较画质档。整机 60 FPS 在本机基准中仍未达到，重负载和地形生成都会改变结果。
+
+极致档在太阳高度角 7° 时启用五层阴影。固定 1,192 个地形块和 140 个水面块后，配对测试的平均帧率从 56.5 降至 53.3 FPS（下降 5.7%），帧时间 P95 从 34.5–34.7 ms 升至 35.1 ms。[低太阳高度角配对数据](csm/paired-low-sun.json)

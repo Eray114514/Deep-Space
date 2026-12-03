@@ -10,6 +10,7 @@ const browser = await launchWebGPUHardwareBrowser({
 });
 const results = {};
 const errors = [];
+const lowSunOnly = process.argv.includes('--low-sun');
 try {
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
   page.on('pageerror', e => errors.push(e.message));
@@ -17,10 +18,12 @@ try {
   await page.goto(`http://127.0.0.1:${port}/?renderer=webgpu&quality=ultra&freeze=1&time=0&nohero=1&nolock=1`);
   await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 240000 });
   await page.evaluate(() => { NMS.setAdaptiveQualityLocked(true); NMS.resetAdaptiveQuality(); });
-  for (const pose of ['meadow','forest-sunset']) {
+  for (const pose of lowSunOnly ? ['meadow-low-sun'] : ['meadow','forest-sunset']) {
     await page.evaluate(name => {
       NMS.setBuildBudget(50);
-      if (name === 'meadow') { NMS.land(0,0,'meadow'); NMS.setSunAltitude(0,38); }
+      if (name === 'meadow-low-sun') {
+        NMS.setTime(0); NMS.land(0,0,'meadow'); NMS.setLocalSunAltitude(0,7,{azimuthHint:[1,0,0]});
+      } else if (name === 'meadow') { NMS.land(0,0,'meadow'); NMS.setSunAltitude(0,38); }
       else NMS.land(2,0,'sunset');
     },pose);
     await page.waitForTimeout(5000);
@@ -74,9 +77,13 @@ try {
       }
       return rows;
     });
+    if (lowSunOnly && results[pose].filter(r=>r.cascades).some(r=>r.cascades !== 5)) {
+      throw Error('Low-sun benchmark requires four object layers and the far terrain layer');
+    }
     console.log(pose, results[pose].map(v=>({layers:v.cascades,fps:v.fps,p95:v.p95,chunks:v.chunks})));
   }
-  await writeFile(new URL('./paired.json',import.meta.url), JSON.stringify({ results,errors },null,2));
+  const file = lowSunOnly ? 'paired-low-sun.json' : 'paired.json';
+  await writeFile(new URL(file,import.meta.url), JSON.stringify({ results,errors },null,2));
   if (errors.length) throw Error(errors.join('\n'));
 } finally {
   await browser.close();
