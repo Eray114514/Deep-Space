@@ -677,6 +677,7 @@ export function portTerrainMaterial(material /* , planet */) {
   const landingRadius = { value: 0 };
   const desc = {
     landingPad, landingRadius,
+    terrainCaster: true,
     code: terrainWGSL,
     layout: TERRAIN_LAYOUT,
     // Chunk morph is a vertex attribute. Group 2 depends on the planet,
