@@ -12,18 +12,19 @@ function bloomTarget(name) {
 }
 
 export class BloomPassWebGPU {
-  constructor(renderer, { bloomEnabled = true, bloomStrength = 0.5, bloomRadius = 0.4, bloomThreshold = 1.05 } = {}) {
+  constructor(renderer, { bloomEnabled = true, bloomStrength = 0.5, bloomRadius = 0.4, bloomThreshold = 1.05, bloomHandoff = 0 } = {}) {
     this.enabled = bloomEnabled;
     this.strength = bloomStrength;
     this.radius = bloomRadius;
     this.threshold = bloomThreshold;
+    this.handoff = bloomHandoff;
     this.device = renderer.backend.device;
     this.bright = bloomTarget('bright');
     this.highPass = new WgslPass(renderer, {
       label: 'bloom.highPass',
       code: highPassWGSL,
-      layout: [['threshold', 'f32']],
-      uniforms: { threshold: { value: this.threshold }, source: { value: null } },
+      layout: [['threshold', 'f32'], ['handoff', 'f32']],
+      uniforms: { threshold: { value: this.threshold }, handoff: { value: this.handoff }, source: { value: null } },
       textures: sourceBinding,
     });
 
@@ -87,6 +88,7 @@ export class BloomPassWebGPU {
     const options = { encoder };
     this.highPass.uniforms.source.value = readBuffer.texture;
     this.highPass.uniforms.threshold.value = this.threshold;
+    this.highPass.uniforms.handoff.value = this.handoff;
     this.highPass.render(this.bright, options);
     for (const mip of this.mips) {
       mip.horizontal.render(mip.h, options);

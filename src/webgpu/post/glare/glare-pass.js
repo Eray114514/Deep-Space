@@ -1,0 +1,260 @@
+// Stellar glare and eye adaptation for the WebGPU post chain (default star
+// look, src/star-look.js).
+//
+// Glare: the star's photosphere emits far above the scene; pixels above a
+// high threshold are spread by a sum of Gaussians (one per pyramid level)
+// approximating a lens/eye PSF, and added back to the HDR frame. The halo is
+// therefore a consequence of the visible disc: a planet limb, the hull or the
+// canopy frame occluding the disc removes its glare in the same frame. Inside
+// a lit atmosphere the long tail is mostly handed to the atmosphere's own Mie
+// forward scattering, so the two do not stack.
+//
+// Eye adaptation: the mean stellar radiance of the frame (one pyramid level
+// read back asynchronously) says how much of the view the star fills. While
+// the star is a small blinding disc the scene keeps its exposure; as it grows
+// the exposure comes down smoothly (log domain, asymmetric rates) until the
+// photosphere shows its surface.
+import { DataUtils, HalfFloatType, RenderTarget, Vector2 } from 'three';
+import { WgslPass } from '../wgsl-pass.js';
+import { glareCompositeWGSL, glareDownsampleWGSL, glarePrefilterWGSL, glareUpsampleWGSL } from './glare-wgsl.js';
+
+// Pyramid level k holds 1/2^(k+1) resolution and adds a Gaussian of width
+// about 2^k pixels. Weights falling by 2^-0.8 per octave give a theta^-2.8
+// power-law PSF over two decades of angle: no step between a "core" and a
+// "skirt" that would read as a ring around a large disc. The first four
+// levels melt the limb into the glow, the coarse ones carry the long tail.
+const PSF_RATIO = 0.58;
+const PSF_PEAK = 0.11;
+const CORE_WEIGHTS = [0, 1, 2, 3].map((k) => PSF_PEAK * PSF_RATIO ** k);
+const TAIL_WEIGHTS = [4, 5, 6, 7].map((k) => PSF_PEAK * PSF_RATIO ** k);
+// Per level, green and blue fall behind red by this much (times 1 and 2.2).
+const SKIRT_WARMTH = 0.05;
+const ONE = [1, 1, 1, 0];
+const LEVELS = CORE_WEIGHTS.length + TAIL_WEIGHTS.length;
+const METER_LEVEL = 4; // 1/32 resolution, read back for the eye adaptation
+const READBACK_SLOTS = 3;
+
+// Scene-referred radiance above which a pixel counts as stellar (handed over
+// from half of it). Lit scenes, lamps and engine glow stay below; the
+// photosphere sits at tens.
+export const GLARE_THRESHOLD = 6;
+const CEILING = 4096;
+
+// Exposure response m = (A / (A + E))^Q to the mean stellar radiance E of
+// the frame. Measured on the home star: about 0.9 at 20 stellar radii, 0.6
+// at 8, 0.1 at 3 and the floor at 1.7, where the near-field surface then
+// looks as it did at exposure one before the star became a light source.
+const ADAPT_KEY = 8.0;
+const ADAPT_POWER = 2.7;
+const ADAPT_MIN = 0.008;
+// Rates (1/s) in log exposure: the eye closes down faster than it opens.
+const RATE_DARKEN = 2.6;
+const RATE_BRIGHTEN = 1.3;
+
+function target(name) {
+  const t = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
+  t.texture.name = 'glare.' + name;
+  return t;
+}
+
+const sourceBinding = { 1: { uniform: 'source', sampler: true } };
+
+export class GlarePassWebGPU {
+  constructor(renderer) {
+    this.enabled = true;
+    this.renderer = renderer;
+    this.device = renderer.backend.device;
+    this.strength = 1;
+    this.tailScale = 1;
+    this.down = Array.from({ length: LEVELS }, (_, i) => target('down' + i));
+    this.up = Array.from({ length: LEVELS - 1 }, (_, i) => target('up' + i));
+
+    this.prefilter = new WgslPass(renderer, {
+      label: 'glare.prefilter',
+      code: glarePrefilterWGSL,
+      layout: [['threshold', 'f32'], ['ceiling', 'f32']],
+      uniforms: { threshold: { value: GLARE_THRESHOLD }, ceiling: { value: CEILING }, source: { value: null } },
+      textures: { 1: { uniform: 'source' } }, // textureLoad only: no sampler binding
+    });
+    this.downsample = this.down.slice(1).map((t, i) => new WgslPass(renderer, {
+      label: 'glare.down' + (i + 1),
+      code: glareDownsampleWGSL,
+      layout: [['texel', 'vec2f']],
+      uniforms: { texel: { value: new Vector2() }, source: { value: this.down[i].texture } },
+      textures: sourceBinding,
+    }));
+    // up[i] = w_i * down[i] + tent(up[i + 1]); the coarsest pass reads down[last].
+    this.upsample = this.up.map((t, i) => {
+      const lower = i === LEVELS - 2 ? this.down[LEVELS - 1] : this.up[i + 1];
+      return new WgslPass(renderer, {
+        label: 'glare.up' + i,
+        code: glareUpsampleWGSL,
+        layout: [['weight', 'vec4f'], ['lowerScale', 'vec4f'], ['texel', 'vec2f']],
+        uniforms: { texel: { value: new Vector2() }, weight: { value: [0, 0, 0, 0] }, lowerScale: { value: [1, 1, 1, 0] },
+          source: { value: lower.texture } },
+        textures: { ...sourceBinding, 3: { texture: this.down[i].texture } },
+      });
+    });
+    const add = { operation: 'add', srcFactor: 'one', dstFactor: 'one' };
+    this.composite = new WgslPass(renderer, {
+      label: 'glare.composite',
+      code: glareCompositeWGSL,
+      layout: [['texel', 'vec2f'], ['strength', 'f32']],
+      uniforms: { texel: { value: new Vector2() }, strength: { value: 1 }, source: { value: this.up[0].texture } },
+      textures: sourceBinding,
+      loadOp: 'load',
+      targets: [{ blend: { color: add, alpha: { operation: 'add', srcFactor: 'zero', dstFactor: 'one' } } }],
+    });
+
+    // Eye adaptation state.
+    this.readbacks = Array.from({ length: READBACK_SLOTS }, () => ({ buffer: null, size: 0, state: 'idle' }));
+    this.meteredStellar = 0;
+    this.meterFrames = 0;
+    this.logExposure = 0;
+    this.adaptationKey = ADAPT_KEY;
+    this._meterNext = false;
+  }
+
+  setSize(width, height) {
+    let w = Math.max(1, Math.round(width / 2));
+    let h = Math.max(1, Math.round(height / 2));
+    for (const t of this.down) {
+      t.setSize(w, h);
+      w = Math.max(1, Math.round(w / 2));
+      h = Math.max(1, Math.round(h / 2));
+    }
+    for (let i = 0; i < this.up.length; i++) this.up[i].setSize(this.down[i].width, this.down[i].height);
+    for (let i = 0; i < this.downsample.length; i++) {
+      const src = this.down[i];
+      this.downsample[i].uniforms.texel.value.set(1 / src.width, 1 / src.height);
+    }
+    for (let i = 0; i < this.upsample.length; i++) {
+      const lower = i === LEVELS - 2 ? this.down[LEVELS - 1] : this.up[i + 1];
+      this.upsample[i].uniforms.texel.value.set(1 / lower.width, 1 / lower.height);
+    }
+    this.composite.uniforms.texel.value.set(1 / this.up[0].width, 1 / this.up[0].height);
+  }
+
+  weights() {
+    const tail = this.tailScale;
+    return [...CORE_WEIGHTS, ...TAIL_WEIGHTS.map((w) => w * tail)].map((w, level) => {
+      const warm = SKIRT_WARMTH * level;
+      return [w, w * (1 - warm), w * (1 - 2.2 * warm), 0];
+    });
+  }
+
+  /** Builds the glare from the clean HDR frame (before the scene bloom adds to it). */
+  prepare(readBuffer, { meter = true } = {}) {
+    if (!this.enabled) return;
+    const encoder = this.device.createCommandEncoder({ label: 'glare' });
+    const options = { encoder };
+    this.prefilter.uniforms.source.value = readBuffer.texture;
+    this.prefilter.render(this.down[0], options);
+    for (let i = 0; i < this.downsample.length; i++) this.downsample[i].render(this.down[i + 1], options);
+    const w = this.weights();
+    for (let i = this.upsample.length - 1; i >= 0; i--) {
+      const pass = this.upsample[i];
+      pass.uniforms.weight.value = w[i];
+      pass.uniforms.lowerScale.value = i === LEVELS - 2 ? w[LEVELS - 1] : ONE;
+      pass.render(this.up[i], options);
+    }
+    const slot = meter ? this.#encodeMeter(encoder) : null;
+    this.device.queue.submit([encoder.finish()]);
+    if (slot) this.#readMeter(slot);
+  }
+
+  /** Adds the prepared glare to the HDR frame. */
+  apply(readBuffer) {
+    if (!this.enabled) return;
+    this.composite.uniforms.strength.value = this.strength;
+    this.composite.render(readBuffer);
+  }
+
+  #encodeMeter(encoder) {
+    const slot = this.readbacks.find((s) => s.state === 'idle');
+    if (!slot) return null;
+    const t = this.down[METER_LEVEL];
+    const texture = this.renderer.backend.get(t.texture)?.texture;
+    if (!texture) return null;
+    const bytesPerRow = Math.ceil(texture.width * 8 / 256) * 256;
+    const size = bytesPerRow * texture.height;
+    if (!slot.buffer || slot.size < size) {
+      slot.buffer?.destroy();
+      slot.buffer = this.device.createBuffer({ label: 'glare.meter', size,
+        usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+      slot.size = size;
+    }
+    encoder.copyTextureToBuffer({ texture }, { buffer: slot.buffer, bytesPerRow }, [texture.width, texture.height]);
+    slot.state = 'pending';
+    slot.width = texture.width;
+    slot.height = texture.height;
+    slot.bytesPerRow = bytesPerRow;
+    return slot;
+  }
+
+  #readMeter(slot) {
+    const buffer = slot.buffer;
+    buffer.mapAsync(GPUMapMode.READ, 0, slot.bytesPerRow * slot.height).then(() => {
+      const data = new Uint16Array(buffer.getMappedRange(0, slot.bytesPerRow * slot.height));
+      const stride = slot.bytesPerRow / 2;
+      let sum = 0;
+      for (let y = 0; y < slot.height; y++) {
+        for (let x = 0; x < slot.width; x++) {
+          const i = y * stride + x * 4;
+          sum += 0.2126 * DataUtils.fromHalfFloat(data[i]) + 0.7152 * DataUtils.fromHalfFloat(data[i + 1])
+            + 0.0722 * DataUtils.fromHalfFloat(data[i + 2]);
+        }
+      }
+      buffer.unmap();
+      const mean = sum / Math.max(1, slot.width * slot.height);
+      this.meteredStellar = Number.isFinite(mean) ? mean : 0;
+      this.meterFrames++;
+      slot.state = 'idle';
+    }).catch(() => {
+      // Destroyed while mapping (resize or dispose): drop the sample.
+      if (slot.buffer === buffer) slot.state = 'idle';
+    });
+  }
+
+  /**
+   * Advances the eye adaptation and returns the exposure multiplier.
+   * atmosphere: 0 in space .. 1 inside a sunlit atmosphere (the lit sky
+   * raises the adaptation key and takes over the long glare tail).
+   */
+  adapt(dt, { atmosphere = 0 } = {}) {
+    const air = Math.min(1, Math.max(0, atmosphere));
+    this.tailScale = 1 - 0.8 * air;
+    this.adaptationKey = ADAPT_KEY * (1 + 3 * air);
+    if (!this.enabled) {
+      this.logExposure = 0;
+      return 1;
+    }
+    const e = Math.max(0, this.meteredStellar);
+    const targetFactor = Math.max(ADAPT_MIN, (this.adaptationKey / (this.adaptationKey + e)) ** ADAPT_POWER);
+    const targetLog = Math.log(targetFactor);
+    const rate = targetLog < this.logExposure ? RATE_DARKEN : RATE_BRIGHTEN;
+    const k = 1 - Math.exp(-Math.min(0.25, Math.max(0, dt)) * rate);
+    this.logExposure += (targetLog - this.logExposure) * k;
+    return Math.exp(this.logExposure);
+  }
+
+  debugState() {
+    return {
+      enabled: this.enabled,
+      meteredStellar: +this.meteredStellar.toFixed(4),
+      exposureFactor: +Math.exp(this.logExposure).toFixed(4),
+      tailScale: +this.tailScale.toFixed(3),
+      meterFrames: this.meterFrames,
+    };
+  }
+
+  dispose() {
+    for (const t of [...this.down, ...this.up]) t.dispose();
+    for (const p of [this.prefilter, ...this.downsample, ...this.upsample, this.composite]) p.dispose();
+    for (const slot of this.readbacks) {
+      slot.buffer?.destroy();
+      slot.buffer = null;
+      slot.state = 'idle';
+    }
+  }
+}
