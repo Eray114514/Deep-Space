@@ -163,18 +163,20 @@ export class WorldDeformation {
         }
       }
     }
-    if (entry.priorBinding !== priorPose || entry.boneBinding !== priorBones || entry.layout !== state.deformationLayout || entry.atlas !== atlas || entry.bones !== bones) {
-      entry.priorBinding = priorPose;
-      entry.boneBinding = priorBones;
+    // The shadow draw and jittered colour draw use different history buffers.
+    // Keep both groups so alternating passes do not rebuild them each frame.
+    const key = temporal ? 'temporalBinding' : 'regularBinding';
+    let binding = entry[key];
+    if (!binding || binding.pose !== priorPose || binding.priorBones !== priorBones ||
+        binding.layout !== state.deformationLayout || binding.atlas !== atlas || binding.bones !== bones) {
       const entries = [{ binding: 0, resource: { buffer: entry.buffer } }, { binding: 3, resource: { buffer: priorPose } }];
       if (bones) entries.push({ binding: 4, resource: { buffer: priorBones } });
       if (bones) entries.push({ binding: 1, resource: { buffer: bones } });
       if (atlas) entries.push({ binding: 2, resource: atlas.view });
-      entry.layout = state.deformationLayout;
-      entry.group = this.device.createBindGroup({ layout: entry.layout, entries });
-      entry.atlas = atlas;
-      entry.bones = bones;
+      const layout = state.deformationLayout;
+      binding = entry[key] = { layout, atlas, bones, priorBones, pose: priorPose,
+        group: this.device.createBindGroup({ layout, entries }) };
     }
-    pass.setBindGroup(3, entry.group);
+    pass.setBindGroup(3, binding.group);
   }
 }

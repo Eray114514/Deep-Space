@@ -27,6 +27,7 @@
 //               bindings cost nothing.
 //   layout      ordered [name, wgslType] list for U (wgsl-pass.js packing rules)
 //   uniforms    the material's { name: { value } } objects (shared with JS code)
+//   temporalConstants  optional WGSL override values for the FSR colour pass
 //   bindingScope 'pass' opts in when all group-2 values and textures are
 //               invariant for this material within one colour or shadow pass.
 //               Object-specific hooks resume per-draw packing for the rest
@@ -198,7 +199,7 @@ export class WgslWorldRenderer {
     if (!programs) devicePrograms.set(device, programs = { modules: new Map(), variants: new WeakMap() });
     this.programs = programs.modules;
     this.pipelineVariants = programs.variants;
-    this.streams = new TemporalGeometry(device, OBJECT_BYTES);
+    this.streams = new TemporalGeometry(device, OBJECT_BYTES, attr => this.gpuBuffer(attr, GPUBufferUsage.VERTEX));
     this.deformation = new WorldDeformation(device, (code, label) => this.shaderModule(code, label));
     this.groupDraws = new WeakMap();
     this.objectBatches = [];
@@ -288,7 +289,7 @@ export class WgslWorldRenderer {
     if (!entry || entry.byteLength !== array.byteLength) {
       entry?.buffer.destroy();
       const size = Math.max(4, Math.ceil(array.byteLength / 4) * 4);
-      entry = { buffer: this.device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST }), version: -1, byteLength: array.byteLength };
+      entry = { buffer: this.device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }), version: -1, byteLength: array.byteLength };
       this.buffers.set(attribute, entry);
     }
     if (entry.version !== attribute.version) {
@@ -590,7 +591,8 @@ export class WgslWorldRenderer {
       }
       module = state.temporalModules.get(variant);
     }
-    const vertex = { module, entryPoint: temporal ? 'temporalVertex' : entryPoint, buffers };
+    const constants = temporal ? desc.temporalConstants : undefined;
+    const vertex = { module, entryPoint: temporal ? 'temporalVertex' : entryPoint, buffers, constants };
     let descriptor;
     if (kind === 'shadow') {
       descriptor = {
@@ -609,7 +611,7 @@ export class WgslWorldRenderer {
         layout: streamMask ? (state.streamLayout ??= this.device.createPipelineLayout({bindGroupLayouts:[
           this.frameLayout,this.streams.layout,state.materialLayout,...(state.deformationLayout ? [state.deformationLayout]:[])]})) : state.pipelineLayout,
         vertex,
-        fragment: { module, entryPoint: fragment, targets: [{ format: colorFormat, blend },
+        fragment: { module, entryPoint: fragment, constants, targets: [{ format: colorFormat, blend },
           ...(temporal ? temporalFormats.map((format, i) => ({ format,
             blend: !kind.startsWith('temporal-blend') || i === 3 ? undefined : i === 0 ? BLEND.alpha : {
               color: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
@@ -818,7 +820,9 @@ export class WgslWorldRenderer {
     pass.end();
     if (batch.count) this.device.queue.writeBuffer(batch.buffer, 0, batch.data.buffer, 0,
       (batch.count - 1) * batch.stride + OBJECT_BYTES);
-    this.device.queue.submit([encoder.finish()]);
+    const copies = this.streams.finishCopies();
+    const draw = encoder.finish();
+    this.device.queue.submit(copies ? [copies, draw] : [draw]);
     this.objectBatches.push(batch);
   }
 
