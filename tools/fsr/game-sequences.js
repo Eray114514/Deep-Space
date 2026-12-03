@@ -134,8 +134,17 @@ try {
     await page.evaluate(() => {
       NMS.dive(0);
       const p = NMS._planet(0);
-      const dir = new NMS._THREE.Vector3().fromArray(NMS.referenceState().playerLocal).normalize();
-      NMS.teleport(0, (p.seaRadius + 100 - p.R) / p.R, {dir: dir.toArray(), horizon: true, pitch: -0.22});
+      const dir = new NMS._THREE.Vector3();
+      for (let k = 0; k < 4000; k++) {
+        const y = 1 - 2 * (k + 0.5) / 4000, r = Math.sqrt(1 - y * y);
+        const longitude = k * 2.399963229728653;
+        dir.set(r * Math.cos(longitude), y, r * Math.sin(longitude));
+        if (p.seaLevel - p.height(dir, p.fullMaxFreq) > 600 && dir.dot(p.sunDirLocal) > 0.25) {
+          NMS.teleport(0, (p.seaRadius + 150 - p.R) / p.R, {dir: dir.toArray(), horizon: true, pitch: -0.22});
+          return;
+        }
+      }
+      throw new Error('Deep landing column unavailable');
     });
     await page.waitForFunction(()=>!document.getElementById('land-btn').classList.contains('hidden'));
     await page.keyboard.press('KeyL');
