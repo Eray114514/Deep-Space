@@ -7,10 +7,10 @@
 // yet are inert stand-ins (see inertPass) until the WGSL ports from
 // src/webgpu/post/ are wired in.
 import * as THREE from 'three';
-import { jitterOffset, jitterPhaseCount } from './post/fsr/fsr-upscaler.js';
+import { FsrUpscaler, jitterOffset, jitterPhaseCount } from './post/fsr/fsr-upscaler.js';
 import { RenderFrameState } from '../render-frame-state.js';
 import { resolveWorldMaterial, webgpuPort } from './registry.js';
-import { TemporalSurface } from './world/temporal-surface.js';
+import { drawTemporalDebug, TemporalSurface } from './world/temporal-surface.js';
 import { TemporalInputs } from './world/temporal-inputs.js';
 import { WorldForegroundPass } from './world/foreground.js';
 import { makeSubmergedBackground } from './world/submerged-background.js';
@@ -324,6 +324,35 @@ export class WebGPUFramePipeline {
     this._viewportHeight = 0;
   }
 
+  async enableFsr(debug) {
+    this.upscaler = await FsrUpscaler.create(this.renderer.backend.device);
+    this.fsrDebug = debug;
+    this.fsrEnabled = true;
+    this.post.setTemporalAA(true);
+  }
+
+  resolveFsr(read) {
+    const { upscaler, renderer, temporalSurface, frameState, camera } = this;
+    const { current, previous } = frameState;
+    const [motionVectors, reactiveMask, transparencyMask, depth] = temporalSurface.images;
+    const output = this.post.reconstructed;
+    upscaler.setSize(read.width, read.height, output.width, output.height);
+    const image = upscaler.dispatch({ color: this.world.gpuTexture(read.texture), motionVectors, reactiveMask,
+      transparencyMask, depth, cameraNear: camera.near, cameraFar: camera.far,
+      cameraFovVertical: camera.fov * Math.PI / 180, jitter: current.jitterPixels.toArray(),
+      frameTimeDelta: frameState.valid ? 1000 * (current.deformationTime - previous.deformationTime) : 16.67,
+      reset: !frameState.valid, sharpness: 0.55 });
+    renderer.initRenderTarget(output);
+    const destination = this.world.gpuTexture(output.texture);
+    const device = renderer.backend.device;
+    if (!drawTemporalDebug(device, destination, temporalSurface.images, upscaler.history[(upscaler.frame - 1) % 2], this.fsrDebug)) {
+      const encoder = device.createCommandEncoder();
+      encoder.copyTextureToTexture({texture: image}, {texture: destination}, [output.width, output.height]);
+      device.queue.submit([encoder.finish()]);
+    }
+    return output;
+  }
+
   /* ---- sizing */
   setSize(width, height, dpr = 1) {
     this._viewportWidth = width;
@@ -544,7 +573,7 @@ export class WebGPUFramePipeline {
           temporal ? state : null, inputs, this.temporalSurface);
       };
       if (this.post && !privateFrame) {
-        const hdr = this.post.run(this.scene, target, drawForeground, present);
+        const hdr = this.post.run(this.scene, target, drawForeground, present, temporal ? read => this.resolveFsr(read) : null);
         // PortalView samples this stable texture after the far world restores
         // the scene. The main view performs the display transform after compositing.
         if (!present) renderer.copyTextureToTexture(hdr.texture, this.composer.readBuffer.texture);
@@ -596,10 +625,12 @@ export class WebGPUFramePipeline {
     }
     if (framePipelines.get(this.renderer) === this) framePipelines.delete(this.renderer);
     this.programPreparation.abort();
+    this.upscaler?.dispose();
     this.temporalSurface?.dispose();
     this.temporalInputs?.dispose();
     this.foregroundPass.dispose();
-    this.post?.bloom.dispose();
+    this.post?.dispose();
+    this.sceneTarget.dispose();
     this.composer.readBuffer.dispose();
     this.composer.writeBuffer.dispose();
   }

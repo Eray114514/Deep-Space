@@ -1136,6 +1136,7 @@ const createFramePipeline = (viewCamera, options) => (renderer.isWebGPURenderer
   ? new WebGPUFramePipeline(renderer, scene, viewCamera, options)
   : new GameLegacyPipeline(renderer, scene, viewCamera, options));
 const nodePipeline = createFramePipeline(camera, MAIN_PIPELINE_OPTIONS);
+if (renderer.isWebGPURenderer && qs.get('fsr') !== 'off') await nodePipeline.enableFsr(qs.get('fsrdebug'));
 if (TEMPORAL_AA_DEBUG !== 'off') nodePipeline.temporalAA?.setDebugMode(TEMPORAL_AA_DEBUG);
 const volumePass = nodePipeline.volumePass;
 if (volumePass && CLOUD_LIGHT_BATCHES) {
