@@ -565,9 +565,12 @@ export class UI {
     for (const label of panel.querySelectorAll('.graphics-choice-grid label')) {
       label.classList.toggle('is-recommended', label.querySelector('input')?.value === recommendedQuality);
     }
-    this._setText(this.els.graphicsGpu, gpu || '未能读取设备名称');
-    this._setText(this.els.graphicsBackend,
-      `WebGL 2 · ${profile.label}`);
+    // "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x…) Direct3D11 …)" → the model.
+    const model = /^ANGLE \([^,]+,\s*(.+?)\s*(?:\(0x[0-9a-f]+\)|Direct3D|OpenGL|Vulkan|Metal|,|\))/i.exec(gpu)?.[1];
+    this._setText(this.els.graphicsGpu, model || gpu || '未能读取设备名称');
+    const backend = actualBackend === 'webgpu' ? 'WebGPU'
+      : `WebGL 2${reason && reason !== 'player-forced-webgl2' && reason !== 'webgl2-baseline' ? '（WebGPU 不可用，已回退）' : ''}`;
+    this._setText(this.els.graphicsBackend, `${backend} · ${profile.label}`);
     if (this.els.graphicsGpuAlert) {
       this.els.graphicsGpuAlert.classList.toggle('hidden', !lowPowerGpu);
       const alertSub = document.getElementById('graphics-gpu-alert-sub');
