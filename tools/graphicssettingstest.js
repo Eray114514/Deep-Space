@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { GRAPHICS_SETTINGS_KEY, QUALITY_PROFILES, chooseAutomaticQuality,
-  resolveGraphicsSettings, resolveQualityProfile, writeGraphicsSettings } from '../src/graphics-settings.js';
+  resolveGraphicsSettings, resolveQualityProfile, resolveSunCascades, writeGraphicsSettings } from '../src/graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from '../src/environment-state.js';
 import { resolveRendererPolicy } from '../src/renderer-policy.js';
 import * as THREE from 'three';
@@ -39,6 +39,16 @@ assert.equal(QUALITY_PROFILES.ultra.cloudSteps, 124);
 assert.equal(QUALITY_PROFILES.performance.spaceRadianceResolution, 512);
 assert.equal(QUALITY_PROFILES.balanced.spaceRadianceResolution, 1024);
 assert.equal(QUALITY_PROFILES.ultra.reflectionProbeResolution, 256);
+for (const [tier, count] of [['performance', 2], ['balanced', 3], ['ultra', 4]]) {
+  const profile = QUALITY_PROFILES[tier];
+  const full = resolveSunCascades(profile);
+  const reduced = resolveSunCascades(profile, profile.shadowDistance * 0.62);
+  assert.equal(full.splits.length, count);
+  assert.equal(reduced.splits.length, Math.max(2, count - 1));
+  assert.equal(reduced.splits[0], full.splits[0]);
+  assert.ok(reduced.resolution < full.resolution && reduced.splits.at(-1) < full.splits.at(-1));
+  assert.ok(reduced.terrainRange > reduced.splits.at(-1));
+}
 
 const env = createEnvironmentState();
 let previous = 0;
