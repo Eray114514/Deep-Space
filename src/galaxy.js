@@ -247,6 +247,7 @@ export class Universe {
         rotation: rand() * Math.PI * 2,
         blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
       });
+      webgpuPort('sprite-material')?.(mat);
       const spr = new THREE.Sprite(mat);
       _v.set(rand() * 2 - 1, (rand() * 2 - 1) * 0.5, rand() * 2 - 1).normalize().multiplyScalar(1.8e9);
       spr.position.copy(_v);
@@ -272,6 +273,7 @@ export class Universe {
       mesh.position.set(Math.cos(a) * 2.2e9, (rand() - 0.5) * 6e7, Math.sin(a) * 2.2e9)
         .applyQuaternion(bandTilt);
       mesh.lookAt(0, 0, 0);
+      webgpuPort('basic-material')?.(mesh.material);
       this.nebulas.add(mesh);
     }
     this.nebulas.renderOrder = -9;
