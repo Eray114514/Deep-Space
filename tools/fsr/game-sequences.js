@@ -18,9 +18,9 @@ try {
   const page = await browser.newPage({viewport:{width:960,height:540}});
   page.on('pageerror', e=>errors.add(e.message));
   page.on('console', m=>{if(/GPUValidationError|Error while parsing WGSL|GPUPipelineError/.test(m.text())) errors.add(m.text().slice(0,600))});
-  await page.goto('http://127.0.0.1:'+port+'/?renderer=webgpu&quality=high&nolock=1&nohero=1&fsr='+mode);
+  await page.goto('http://127.0.0.1:'+port+'/?renderer=webgpu&quality=high&time=0&nolock=1&nohero=1&fsr='+mode);
   await page.waitForFunction(()=>window.NMS?.booted,null,{timeout:180000});
-  await page.evaluate(()=>{NMS.setAdaptiveQualityLocked(true);NMS.resetAdaptiveQuality();});
+  await page.evaluate(()=>{NMS.setAdaptiveQualityLocked(true);NMS.resetAdaptiveQuality();NMS.setTimeFrozen(true);});
   async function clip(name, setup, delay = 1600) {
     if(setup) await page.evaluate(setup);
     if(only.size && !only.has(name)) return;
@@ -31,7 +31,7 @@ try {
         return s.terrainChunks > 0 && s.terrainPending === 0;
       }, null, {timeout: 90000});
     }
-    const frames = await page.evaluate(async (name)=>{
+    const {frames, crossed} = await page.evaluate(async (name)=>{
       const {renderer,walkCtl,surfaceWeapons,nav} = NMS._internals;
       const canvas = document.createElement('canvas');
       canvas.width=960;canvas.height=540;
@@ -39,22 +39,28 @@ try {
       const dir=nav.quat.clone(), axis=new NMS._THREE.Vector3(0,0,1);
       const turn=walkCtl.yaw;
       const warpDuration=name==='warp'?NMS.holdTransit('warp',0).plan.duration:0;
+      const portalDistance = name === 'rift' ? 3.5 * NMS.riftState().halfWidth : 0;
+      let crossed = false;
       for(let f=0;f<18;f++) {
-        if(name==='meadow'||name==='forest') walkCtl.touchMove.y=1;
+        if(name==='meadow'||name==='forest') walkCtl.touchMove.y=f<9?0.65:1;
         if(name==='turn') walkCtl.yaw=turn+f*0.085;
         if(name==='ship'||name==='cockpit') nav.quat.copy(dir).multiply(new NMS._THREE.Quaternion().setFromAxisAngle(axis,Math.sin(f/12)*0.32));
         if(name==='ads') surfaceWeapons.ads=f>=4;
         if(name==='fire'){surfaceWeapons.trigger=f>=4&&f<13;surfaceWeapons.justPressed=f===4;}
         if(name==='warp') NMS.holdTransit('warp',(0.21+f*0.022)*warpDuration);
-        if(name==='rift' && !NMS.riftState().arrived) NMS.approachRift(240 - 17 * f, {yaw:0.0001});
+        if(name==='rift' && !crossed) {
+          NMS.approachRift(f < 15 ? portalDistance * (1 - f / 15) : -10, {yaw:0.0001});
+        }
+        if(name==='landing') await new Promise(resolve=>setTimeout(resolve,300));
         await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
           ctx.drawImage(renderer.domElement,0,0,960,540);
           frames.push(canvas.toDataURL('image/jpeg',0.96).split(',')[1]);
           resolve();
         })));
+        if (name === 'rift') crossed ||= NMS.riftState().arrived;
       }
       walkCtl.touchMove.y=0;surfaceWeapons.trigger=false;
-      return frames;
+      return {frames, crossed};
     },name);
     const path=dir+'/'+name;
     await mkdir(path,{recursive:true});
@@ -94,6 +100,10 @@ try {
     const state=await page.evaluate(()=>({state:NMS.stats().state, history:NMS.temporalState(), ammo:NMS.surfaceWeaponState().ammo,
       ads:NMS.surfaceWeaponState().ads, rain:NMS.weatherState()?.effects?.rainVisible, rift:NMS.riftState().open,
       render:NMS._pipeline.sceneTarget.width,display:NMS._renderer.domElement.width}));
+    if (name === 'rift') {
+      state.crossed = crossed;
+      if (!crossed) throw Error('Rift threshold crossing missing from sequence');
+    }
     records.push({name,...state});console.log(name,JSON.stringify(state));
     await writeFile(dir+'/results.json',JSON.stringify({records,errors:[...errors]},null,2));
   }
@@ -120,6 +130,19 @@ try {
   },6000);
   await clip('underwater',()=>NMS.dive(0));
   await clip('lowflight',()=>NMS.setWaterWake(0,{height:12,speed:180}));
+  if (!only.size || only.has('landing')) {
+    await page.evaluate(() => {
+      NMS.dive(0);
+      const p = NMS._planet(0);
+      const dir = new NMS._THREE.Vector3().fromArray(NMS.referenceState().playerLocal).normalize();
+      NMS.teleport(0, (p.seaRadius + 100 - p.R) / p.R, {dir: dir.toArray(), horizon: true, pitch: -0.22});
+    });
+    await page.waitForFunction(()=>!document.getElementById('land-btn').classList.contains('hidden'));
+    await page.keyboard.press('KeyL');
+    await page.waitForFunction(()=>NMS.state==='landing' || NMS.state==='landed');
+    await clip('landing', null, 0);
+    await page.waitForFunction(()=>NMS.state==='landed',null,{timeout:120000});
+  }
   await clip('orbit',()=>{NMS.dive(0);NMS.teleport(0,1.4);NMS.shipDistance();});
   await clip('ship',()=>NMS.shipViewDebug.setViewMode('chase'));
   await clip('cockpit',()=>NMS.shipViewDebug.setViewMode('cockpit'));

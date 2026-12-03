@@ -82,6 +82,8 @@
 //   firstDrawRequired  synchronously finish a cold pipeline if the geometry
 //               must remain visible during streaming (terrain and water).
 //   chunkBundles  cache colour draw commands for indexed quadtree chunks.
+//   temporalWater  use the reprojected surface for opaque water and raise
+//                  the composition mask over partially transparent shallows.
 //   castShadow  false keeps a castShadow mesh out of the sun shadow map. By
 //               default casters are drawn with the material's own `vs` (the
 //               frame then holds the shadow camera) and no fragment stage;
@@ -582,7 +584,8 @@ export class WgslWorldRenderer {
       state.temporalModules ??= new Map();
       const variant = entryPoint + kind;
       if (!state.temporalModules.has(variant)) {
-        const code = temporalShader(this.sources.get(module), entryPoint, kind.startsWith('temporal-blend'), streamMask, state.attributes, layout.points);
+        const code = temporalShader(this.sources.get(module), entryPoint, kind.startsWith('temporal-blend'),
+          streamMask, state.attributes, layout.points, desc.temporalWater);
         state.temporalModules.set(variant, this.shaderModule(code, material.name + '.motion'));
       }
       module = state.temporalModules.get(variant);
