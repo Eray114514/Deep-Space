@@ -18,9 +18,9 @@ const check = (ok, label) => {
 };
 
 try {
-  // SwiftShader selects the performance tier automatically. Exercise the
-  // same rendering contract on hardware when running the backend matrix.
-  const tier = testRenderer ? '&quality=performance' : '';
+  // SwiftShader selects the performance tier automatically; hardware GPUs
+  // (now the local default) pick a higher tier, so pin it explicitly.
+  const tier = '&quality=performance';
   await openTestGame(page, `http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&post=0&farflora=0&buildms=25${tier}`);
 
   // A trusted keyboard gesture both unlocks WebAudio and invokes boarding.
