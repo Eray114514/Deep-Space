@@ -7,6 +7,7 @@
 // yet are inert stand-ins (see inertPass) until the WGSL ports from
 // src/webgpu/post/ are wired in.
 import * as THREE from 'three';
+import { jitterOffset, jitterPhaseCount } from './post/fsr/fsr-upscaler.js';
 import { RenderFrameState } from '../render-frame-state.js';
 import { resolveWorldMaterial, webgpuPort } from './registry.js';
 import { WorldForegroundPass } from './world/foreground.js';
@@ -264,6 +265,8 @@ export class WebGPUFramePipeline {
     );
     this.parkedInteriorPass = interiorLayer === null ? null : new WorldForegroundPass(interiorLayer, { clearDepth: false });
     this.frameState = new RenderFrameState();
+    this.fsrEnabled = false;
+    this.displayWidth = 1;
     this.programPreparation = new AbortController();
     this.frameSubmissionActive = false;
     this.framePacer = null;
@@ -324,6 +327,7 @@ export class WebGPUFramePipeline {
     this._viewportWidth = width;
     this._viewportHeight = height;
     const w = Math.max(1, Math.round(width * dpr)), h = Math.max(1, Math.round(height * dpr));
+    this.displayWidth = w;
     this.composer.setSize(w, h);
     this.post?.setSize(width * dpr, height * dpr);
     this.invalidateTemporalHistory('resize');
@@ -347,6 +351,7 @@ export class WebGPUFramePipeline {
   /* ---- temporal state */
   invalidateTemporalHistory(reason = 'explicit') {
     this.frameState.invalidate(reason);
+    this.frameState.sequence = 0;
     this.post?.resetHistory();
   }
 
@@ -358,11 +363,11 @@ export class WebGPUFramePipeline {
 
   temporalState() {
     return {
-      enabled: false,
-      debugMode: 'off',
-      jitterEnabled: false,
-      jitterPixels: [0, 0],
-      historyValid: false,
+      enabled: this.fsrEnabled,
+      debugMode: this.fsrDebug || 'off',
+      jitterEnabled: this.fsrEnabled,
+      jitterPixels: this.frameState.previous.jitterPixels.toArray(),
+      historyValid: this.fsrEnabled && this.frameState.valid,
       sequence: this.frameState.sequence,
       epoch: this.frameState.epoch,
       reason: this.frameState.reason,
@@ -458,7 +463,7 @@ export class WebGPUFramePipeline {
     desc.landingRadius.value = Math.max(length, 3 * sample.cellSize);
   }
 
-  #renderScene({ origin = this.camera.position, context = this.scene, timeEpoch = null, underwater = false, parkedShip = null } = {}, privateFrame) {
+  #renderScene({ origin = this.camera.position, context = this.scene, timeEpoch = null, underwater = false, parkedShip = null, cameraMode = null } = {}, privateFrame) {
     const renderer = this.renderer, camera = this.camera;
     const saved = renderer.getRenderTarget();
     const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
@@ -473,12 +478,27 @@ export class WebGPUFramePipeline {
       }
       this.submergedBackground.visible = true;
     }
-    this.frameState.begin(camera, origin, {
-      context, timeEpoch, body: this.activePlanet,
-      exposure: renderer.toneMappingExposure ?? 1, jitterWidth: 0, jitterHeight: 0,
-    });
+    const present = this.composer.renderToScreen && !privateFrame;
+    const temporal = present && this.fsrEnabled;
+    const state = this.frameState;
+    renderer._updateCamera(camera);
+    if (present) {
+      const cut = [cameraMode, underwater, this.portalComposite.enabled, this.warp.enabled].join('/');
+      if (this.lastView !== cut) this.invalidateTemporalHistory('view-transition');
+      this.lastView = cut;
+      state.begin(camera, origin, {
+        context, timeEpoch, body: this.activePlanet, exposure: renderer.toneMappingExposure ?? 1,
+      });
+      state.current.deformationTime = performance.now() / 1000;
+      if (temporal) {
+        if (!state.valid) state.sequence = 0;
+        const { width, height } = this.sceneTarget;
+        const j = jitterOffset(state.sequence, jitterPhaseCount(width, this.displayWidth));
+        state.current.jitterPixels.fromArray(j);
+        state.current.jitterNdc.set(-2 * j[0] / width, 2 * j[1] / height);
+      }
+    }
     try {
-      const present = this.composer.renderToScreen && !privateFrame;
       const target = privateFrame || (!this.post && !present) ? this.composer.readBuffer : this.sceneTarget;
       renderer.setRenderTarget(target);
       renderer.clear();
@@ -497,9 +517,10 @@ export class WebGPUFramePipeline {
         // The game camera is a scene child. Updating it a second time also
         // walks the attached cockpit, weapon and skydive hierarchies.
         if (!autoUpdate || camera.parent !== scene) camera.updateMatrixWorld();
-        this.world.time = performance.now() / 1000;
+        this.world.time = present ? state.current.deformationTime : performance.now() / 1000;
         // Lights and the sun shadow map for this camera, before any surface.
         this.world.beginFrame(this.scene, camera);
+        if (temporal) state.applyCameraJitter(camera);
         this.world.draw(this.scene, camera, target, 'background');
         this.world.draw(this.scene, camera, target, 'opaque');
       }
@@ -509,7 +530,7 @@ export class WebGPUFramePipeline {
       this.world?.draw(this.scene, camera, target, 'transparent');
       this.parkedInteriorPass?.draw(renderer, this.scene, camera, this.world, target, target);
       const drawForeground = (into, reuseColor) =>
-        this.foregroundPass.draw(renderer, this.scene, camera, this.world, into, target, reuseColor);
+        this.foregroundPass.draw(renderer, this.scene, camera, this.world, into, target, reuseColor, temporal ? state : null);
       if (this.post && !privateFrame) {
         const hdr = this.post.run(this.scene, target, drawForeground, present);
         // PortalView samples this stable texture after the far world restores
@@ -523,10 +544,15 @@ export class WebGPUFramePipeline {
           this.outputQuad?.render(renderer);
         }
       }
-      if (privateFrame) this.frameState.abort('private-prewarm');
-      else this.frameState.commit();
+      if (present) {
+        if (temporal) state.restoreCameraProjection(camera);
+        state.commit();
+      }
     } catch (error) {
-      this.frameState.abort();
+      if (present) {
+        if (temporal) state.restoreCameraProjection(camera);
+        state.abort();
+      }
       throw error;
     } finally {
       camera.layers.mask = mask;

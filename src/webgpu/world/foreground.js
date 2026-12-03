@@ -23,7 +23,7 @@ export class WorldForegroundPass {
     else this.layerCameras.delete(layer);
   }
 
-  draw(renderer, scene, camera, world, target, sceneTarget, reuseColor = false) {
+  draw(renderer, scene, camera, world, target, sceneTarget, reuseColor = false, temporal = null) {
     if (!this.enabled) return target;
     const saved = renderer.getRenderTarget();
     const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
@@ -67,15 +67,29 @@ export class WorldForegroundPass {
         const view = this.layerCameras.get(layer) || camera;
         if (view !== camera) renderer.clearDepth();
         const mask = view.layers.mask;
+        const jitterLayer = temporal && view !== camera;
+        renderer._updateCamera(view);
+        if (jitterLayer) {
+          this.stableProjection ??= new THREE.Matrix4();
+          this.stableProjection.copy(view.projectionMatrix);
+        }
         try {
           view.layers.set(layer);
-          renderer._updateCamera(view);
           world.beginLayer(scene, view);
+          if (jitterLayer) {
+            view.projectionMatrix.elements[8] += temporal.current.jitterNdc.x;
+            view.projectionMatrix.elements[9] += temporal.current.jitterNdc.y;
+            view.projectionMatrixInverse.copy(view.projectionMatrix).invert();
+          }
           world.draw(scene, view, into, 'background', foregroundDraw);
           world.draw(scene, view, into, 'opaque', foregroundDraw);
           renderer.render(scene, view);
           world.draw(scene, view, into, 'transparent', foregroundDraw);
         } finally {
+          if (jitterLayer) {
+            view.projectionMatrix.copy(this.stableProjection);
+            view.projectionMatrixInverse.copy(view.projectionMatrix).invert();
+          }
           view.layers.mask = mask;
         }
       }

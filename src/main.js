@@ -3966,7 +3966,7 @@ async function renderPreparedDestinationWarmFrame(targetBody, route, prepared, t
         // into a private target with most of the scene masked out. Its pixels are a
         // valid warm-up for the GPU pipeline and complete nonsense as temporal
         // history for the frame the player actually sees next.
-        nodePipeline.invalidateVolumeHistory('private-prewarm');
+        if (!renderer.isWebGPURenderer) nodePipeline.invalidateVolumeHistory('private-prewarm');
         try {
           renderer.setRenderTarget(oldTarget, oldFace, oldMip);
           renderer.setMRT?.(oldMrt);
@@ -6238,7 +6238,7 @@ function renderWorldFrame() {
     warpConduit.renderLowFog(renderer, camera);
     rigidWorldObjects.set(ship.group, ship.foregroundOnly ? foregroundPass : nodePipeline.renderPass);
     rendered = draw({ origin: nav.pos, context: universe.system, timeEpoch: celestialClock.epoch,
-      rigidObjects: rigidWorldObjects, underwater: envUnderwater,
+      cameraMode: state, rigidObjects: rigidWorldObjects, underwater: envUnderwater,
       parkedShip: state === 'walk' && !envUnderwater ? ship : null });
   });
   return rendered;
