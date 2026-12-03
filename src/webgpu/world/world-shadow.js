@@ -13,6 +13,7 @@
 // are top-down on WebGPU, which shadowCompare() undoes when sampling.
 import { collectWorldDraws } from './draw-groups.js';
 import * as THREE from 'three/webgpu';
+import { SurfaceShadowGrid } from '../../surface-shadow-grid.js';
 
 const GL_BIAS = new THREE.Matrix4().set(
   0.5, 0.0, 0.0, 0.5,
@@ -31,8 +32,12 @@ const SHADOW_SIDE = { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
 
 const _projView = new THREE.Matrix4();
-const _frustum = new THREE.Frustum();
 const _target = new THREE.Vector3();
+const _direction = new THREE.Vector3();
+const _local = new THREE.Vector3();
+const _delta = new THREE.Vector3();
+const _rotation = new THREE.Quaternion();
+const _transform = new THREE.Matrix4();
 
 export const SHADOW_FORMAT = 'depth32float';
 
@@ -42,46 +47,17 @@ export function shadowCullMode(material) {
   return CULL[side] ?? 'back';
 }
 
-export class WorldShadow {
-  constructor(device) {
-    this.device = device;
+class ShadowSlice {
+  constructor() {
     // Private copy of the light's shadow camera in the GL convention, so
     // whatever three's own WebGPU shadow nodes do to light.shadow.camera
     // (coordinate system, reversed depth) never leaks in here.
     this.camera = new THREE.OrthographicCamera();
     this.projection = new THREE.Matrix4();   // WebGPU z range, for rasterising
     this.glMatrix = new THREE.Matrix4();     // directionalShadowMatrix
-    this.texture = null;
-    this.view = null;
-    this.size = [0, 0];
+    this.frustum = new THREE.Frustum();
     this.casters = [];
     this.stats = { casters: 0, culled: 0 };
-    this.dummy = device.createTexture({
-      label: 'wgsl-world.shadow-dummy', size: [1, 1], format: SHADOW_FORMAT,
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
-    });
-    this.dummyView = this.dummy.createView();
-    this.sampler = device.createSampler({
-      label: 'wgsl-world.shadow-compare', compare: 'less-equal',
-      magFilter: 'linear', minFilter: 'linear',
-      addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge',
-    });
-  }
-
-  /** Bound view of the map (the dummy until a sun shadow has been drawn). */
-  get bindingView() {
-    return this.view || this.dummyView;
-  }
-
-  #ensure(width, height) {
-    if (this.texture && this.size[0] === width && this.size[1] === height) return;
-    this.texture?.destroy();
-    this.texture = this.device.createTexture({
-      label: 'wgsl-world.sun-shadow', size: [width, height], format: SHADOW_FORMAT,
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
-    });
-    this.view = this.texture.createView();
-    this.size = [width, height];
   }
 
   /** Place the shadow camera for `light` (LightShadow.updateMatrices, GL convention). */
@@ -98,11 +74,16 @@ export class WorldShadow {
     camera.position.setFromMatrixPosition(light.matrixWorld);
     _target.setFromMatrixPosition(light.target.matrixWorld);
     camera.lookAt(_target);
+    this.updateMatrices();
+  }
+
+  updateMatrices() {
+    const camera = this.camera;
     camera.updateMatrixWorld();
     _projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.glMatrix.multiplyMatrices(GL_BIAS, _projView);
     this.projection.multiplyMatrices(GL_TO_GPU_Z, camera.projectionMatrix);
-    _frustum.setFromProjectionMatrix(_projView, THREE.WebGLCoordinateSystem);
+    this.frustum.setFromProjectionMatrix(_projView, THREE.WebGLCoordinateSystem);
   }
 
   /**
@@ -113,14 +94,125 @@ export class WorldShadow {
     const casters = this.casters;
     casters.length = 0;
     this.stats.culled = 0;
-    for (const object of candidates) collectWorldDraws(casters, object, _frustum, 'shadow', this.stats);
+    for (const object of candidates) collectWorldDraws(casters, object, this.frustum, 'shadow', this.stats);
     this.stats.casters = casters.length;
     return casters;
   }
 
-  /** Size the map for the light and return the render pass target view. */
+}
+
+class Cascade extends ShadowSlice {
+  constructor() {
+    super();
+    this.grid = new SurfaceShadowGrid();
+    this.originLocal = new THREE.Vector3();
+    this.orientation = new THREE.Quaternion();
+    this.lightLocal = new THREE.Vector3();
+    this.sampleMatrix = new THREE.Matrix4();
+    this.snapLight = { position: this.camera.position, target: { position: new THREE.Vector3() },
+      shadow: { camera: this.camera, mapSize: new THREE.Vector2() } };
+  }
+
+  prepare(context, light, split, resolution, refresh) {
+    const { body, origin } = context;
+    const camera = this.camera;
+    body.worldPositionToLocal(origin, _local);
+    _direction.setFromMatrixPosition(light.matrixWorld).sub(_target.setFromMatrixPosition(light.target.matrixWorld)).normalize();
+    body.worldOffsetToLocal(_direction, _delta);
+    const cutoff = Math.min(0.0015, split / 100000);
+    if (refresh || this.incomplete || this.body !== body || this.split !== split ||
+        this.originLocal.distanceToSquared(_local) > (split * 0.045) ** 2 ||
+        this.lightLocal.distanceToSquared(_delta) > cutoff * cutoff) {
+      this.body = body;
+      this.split = split;
+      this.originLocal.copy(_local);
+      this.orientation.copy(body.frameOrientation);
+      this.lightLocal.copy(_delta);
+      const radius = split * 1.07;
+      const depth = Math.max(2200, radius + 18000);
+      camera.position.copy(_direction).multiplyScalar(depth);
+      camera.lookAt(this.snapLight.target.position);
+      camera.near = 1;
+      camera.far = depth + radius + 80;
+      this.snapLight.shadow.mapSize.setScalar(resolution);
+      this.grid.update(this.snapLight, origin, body.posUniv, radius, resolution, body);
+      camera.updateProjectionMatrix();
+      this.updateMatrices();
+      this.sampleMatrix.copy(this.glMatrix);
+      this.texel = 2 * radius / resolution;
+      return true;
+    }
+    // The texture is in the body's frame at capture. Carry both rotation and
+    // translation across floating-origin changes before sampling a cached layer.
+    _rotation.copy(body.frameOrientation).invert().premultiply(this.orientation);
+    _delta.subVectors(_local, this.originLocal).applyQuaternion(this.orientation);
+    _transform.makeRotationFromQuaternion(_rotation).setPosition(_delta);
+    this.sampleMatrix.multiplyMatrices(this.glMatrix, _transform);
+    return false;
+  }
+}
+
+export class WorldShadow extends ShadowSlice {
+  constructor(device) {
+    super();
+    this.device = device;
+    this.size = [0, 0];
+    this.cascades = [];
+    this.count = 0;
+    this.frame = 0;
+    this.dummy = device.createTexture({
+      label: 'wgsl-world.shadow-dummy', size: [1, 1], format: SHADOW_FORMAT,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    this.dummyView = this.dummy.createView({ dimension: '2d-array' });
+    this.sampler = device.createSampler({
+      label: 'wgsl-world.shadow-compare', compare: 'less-equal',
+      magFilter: 'linear', minFilter: 'linear',
+      addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge',
+    });
+  }
+
+  get bindingView() {
+    return this.view || this.dummyView;
+  }
+
+  allocate(width, height, layers) {
+    if (this.size[0] === width && this.size[1] === height && this.targets?.length === layers) return false;
+    this.texture?.destroy();
+    this.texture = this.device.createTexture({
+      label: 'wgsl-world.sun-shadow', size: [width, height, layers], format: SHADOW_FORMAT,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    this.view = this.texture.createView({ dimension: '2d-array' });
+    this.targets = Array.from({ length: layers }, (_, baseArrayLayer) =>
+      this.texture.createView({ dimension: '2d', baseArrayLayer, arrayLayerCount: 1 }));
+    this.size = [width, height];
+    return true;
+  }
+
+  drawCascades(light, context, candidates, render) {
+    const { splits, resolution } = context;
+    const fresh = this.allocate(resolution, resolution, splits.length);
+    this.frame++;
+    this.count = splits.length;
+    this.debug = context.debug;
+    this.stats.cascades ??= [];
+    this.stats.cascades.length = this.count;
+    for (let i = 0; i < this.count; i++) {
+      const slice = this.cascades[i] ??= new Cascade();
+      const period = [1, 2, 4, 8][i];
+      const refresh = fresh || this.frame % period === i % period;
+      slice.weight = 1;
+      if (slice.prepare(context, light, splits[i], resolution, refresh)) {
+        render(slice, this.targets[i], candidates);
+      }
+      this.stats.cascades[i] = slice.stats;
+    }
+  }
+
   attachment(light) {
-    this.#ensure(light.shadow.mapSize.x, light.shadow.mapSize.y);
-    return this.view;
+    this.count = 0;
+    this.allocate(light.shadow.mapSize.x, light.shadow.mapSize.y, 1);
+    return this.targets[0];
   }
 }

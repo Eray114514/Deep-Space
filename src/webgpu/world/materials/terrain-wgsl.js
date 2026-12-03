@@ -219,6 +219,9 @@ struct VOut {
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   let totalEmissiveRadiance = U.emissive;
   if (U.uSurfaceDepthOnly > 0.5) { return vec4f(0.0); }
+  if (lights.cascadeCount > 0u && lights.cascadeDebug > 0u) {
+    return vec4f(cascadeDebugColor(in.vDirectionalShadowCoord0), 1.0);
+  }
   initializeSurfaceCloudLighting(vLocalPos);
   initializeSurfaceMedium(vLocalPos);
   {

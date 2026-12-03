@@ -352,6 +352,11 @@ scene.add(ambient, hemi, headlamp);
 // near a surface the (shadowless) point sun crossfades into this
 // shadow-casting directional light that follows the camera
 const sunShadow = new THREE.DirectionalLight(0xffffff, 0);
+const sunCascades = renderer.isWebGPURenderer && qs.get('csm') === '1' ? {
+  active: false, splits: [16, 112, 520, 2304], resolution: 1536,
+  debug: { index: 1, density: 2 }[qs.get('csmdebug')] || 0,
+} : null;
+if (sunCascades) sunShadow.shadow.cascades = sunCascades;
 const surfaceShadowGrid = new SurfaceShadowGrid();
 sunShadow.castShadow = true;
 // Keep sunShadow permanently visible (with intensity=0 and shadow.autoUpdate=false
@@ -7022,6 +7027,11 @@ function frame(rafTs) {
     sunShadow.target.position.set(0, 0, 0);
     surfaceShadowGrid.update(sunShadow, nav.pos, nearest.posUniv,
       activeShadowRadius, renderer.capabilities.maxTextureSize, nearest);
+    if (sunCascades) {
+      sunCascades.active = true;
+      sunCascades.origin = nav.pos;
+      sunCascades.body = nearest;
+    }
     if (FARFLORA && farFlora.planet === nearest) farFlora.setShadowRadius(activeShadowRadius);
     sysLight.intensity *= 1 - shadowBlend;
     // In binary/multi-star systems, secondary star point lights stay on Layer 0
@@ -7041,6 +7051,7 @@ function frame(rafTs) {
   } else {
     sunShadow.intensity = 0;
     sunShadow.shadow.autoUpdate = false;
+    if (sunCascades) sunCascades.active = false;
   }
   if (nearest && !nearest.isGasGiant) {
     const sunElevDot = _v.copy(nav.pos).sub(nearest.posUniv).normalize().dot(nearest.sunDirWorld);
