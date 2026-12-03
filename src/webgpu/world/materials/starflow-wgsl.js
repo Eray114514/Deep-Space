@@ -48,6 +48,8 @@ var<private> vShift: f32;      // -1 red .. +1 blue
 `;
 
 const STARFLOW_VERTEX_CORE = /* wgsl */`
+override integrateBackdropStars: bool = false;
+
 fn starHash(p_in: vec3f) -> f32 {
   var p = p_in;
   p = fract(p * vec3f(.1031, .1030, .0973));
@@ -94,10 +96,14 @@ fn starflowVertex(position: vec3f, starView: vec3f, starSize: f32, seed: vec3f) 
   tp = hp - u * len;
   let n = vec2f(-u.y, u.x);
   let h = max(starSize * 0.5, 0.5);
-  let along = position.x * (len + 2.0 * h) - h;
-  let pixel = tp + u * along + n * position.y * h;
+  var extent = vec2f(h);
+  if (integrateBackdropStars && len < 0.001) {
+    extent = vec2f(h * 1.0381) + 0.5 * U.uViewport / frame.viewport.zw;
+  }
+  let along = position.x * (len + 2.0 * extent.x) - extent.x;
+  let pixel = tp + u * along + n * position.y * extent.y;
   gl_Position = vec4f(pixel / halfVp * headClip.w, headClip.z, headClip.w);
-  vSeg = vec2f(along, position.y * h);
+  vSeg = vec2f(along, position.y * extent.y);
   vLen = len;
   vHalf = h;
   // A streak spreads the same light over a longer path; keep it readable
@@ -190,6 +196,15 @@ ${VARYINGS}
 ${STARFLOW_VERTEX_CORE}
 ${STARFLOW_FRAGMENT_CORE}
 
+// Integral of a unit-height tent, in units of its radius. Its 2D product
+// has the same total energy as the original radial smoothstep when the
+// radius is scaled by sqrt(pi * 0.343). Integrating the pixel footprint
+// keeps a one-pixel star visible between projection jitter samples.
+fn tentIntegral(x: vec2f) -> vec2f {
+  let tail = 0.5 * pow(max(vec2f(0.0), 1.0 - abs(x)), vec2f(2.0));
+  return select(tail, 1.0 - tail, x >= vec2f(0.0));
+}
+
 @vertex fn vs(@location(0) position: vec3f, @location(1) aStar: vec3f, @location(2) aColor: vec3f, @location(3) aSize: f32, @location(4) aAlpha: f32) -> VOut {
   let vColor = aColor;
   let vAlpha = aAlpha;
@@ -203,8 +218,15 @@ fn fragmentColor(in: VOut) -> vec4f {
   let vColor = in.vColor;
   let vAlpha = in.vExtra;
   let r = starflowRadius();
-  if (r >= 1.0) { discard; }
-  let a = smoothstep(1.0, 0.1, r);
+  var a = smoothstep(1.0, 0.1, r);
+  if (integrateBackdropStars && vLen < 0.001) {
+    let pixel = U.uViewport / frame.viewport.zw;
+    let radius = 1.0381 * vHalf;
+    let area = (tentIntegral((vSeg + 0.5 * pixel) / radius)
+      - tentIntegral((vSeg - 0.5 * pixel) / radius)) * radius / pixel;
+    a = area.x * area.y;
+  }
+  if (a <= 0.0) { discard; }
   return vec4f(starflowShift(vColor) * 0.78,
     a * starflowTrail() * vAlpha * pow(vEnergy, 1.8) * (1.0 - U.uDim * 0.985) * U.uSky);
 }
@@ -240,6 +262,7 @@ export function portStarflowBackdrop(material) {
   if (material.userData.wgslWorld) return;
   material.userData.wgslWorld = {
     code: starflowBackdropWGSL,
+    temporalConstants: { integrateBackdropStars: 1 },
     layout: BACKDROP_LAYOUT,
     uniforms: material.uniforms,
     attributes: [['position'], ['aStar'], ['aColor'], ['aSize'], ['aAlpha']],
