@@ -296,6 +296,7 @@ export function assembleShip(gltf, def, probes = null) {
       map: glowTexture, color, transparent: true, opacity, depthWrite: false,
       blending: THREE.AdditiveBlending, toneMapped: false,
     }));
+    webgpuPort('sprite-material')?.(sprite.material);
     sprite.name = child.name;
     sprite.position.copy(child.position);
     sprite.scale.setScalar(size);

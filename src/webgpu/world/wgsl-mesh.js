@@ -657,7 +657,7 @@ export class WgslWorldRenderer {
     for (const layer of foreground?.layers || []) foregroundLayers.enable(layer);
     for (const layer of foreground?.layerCameras?.keys() || []) foregroundLayers.enable(layer);
     scene.traverse(mesh => {
-      if (!(mesh.isMesh || mesh.isPoints)) return;
+      if (!(mesh.isMesh || mesh.isPoints || mesh.isSprite)) return;
       const inWorld = mesh.layers.test(camera.layers);
       const inForeground = mesh.layers.test(foregroundLayers);
       const inParked = parked?.layers.some(layer => mesh.layers.isEnabled(layer));
@@ -936,7 +936,7 @@ export class WgslWorldRenderer {
     scene.traverseVisible(object => {
       if (!object.layers.test(camera.layers)) return;
       if (object.isLight) lists.lights.push(object);
-      if (!(object.isMesh || object.isPoints)) return;
+      if (!(object.isMesh || object.isPoints || object.isSprite)) return;
       if ((object.castShadow || object.userData.cascadeCasterMin !== undefined) && object.isMesh) lists.shadowCandidates.push(object);
       if (object.isPoints && object.material?.userData?.wgslWorld?.pointSprites) this.maxPointSize ??= maxPointSize();
       collectColorDraws(lists, object, _frustum, this.stats);
