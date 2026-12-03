@@ -10,6 +10,8 @@
 // parameters that GLSL reassigns become `<name>_in` copied into a `var` of
 // the GLSL name.
 
+import { STAR_LOOK_LEGACY } from '../../../star-look.js';
+
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
 /* ---- photosphere */
@@ -396,6 +398,207 @@ fn cNoise(p: vec2f) -> f32 {
 }
 `;
 
+/* ---- light-source look (default on WebGPU, src/star-look.js) */
+//
+// The photosphere emits uRadiance (scene radiance units, tens of times a
+// sunlit surface), so at a distance the disc tone-maps to a near-white core
+// with a faint spectral tint and a subtle limb gradient; the halo is the
+// post chain's glare response to that radiance. The textured surface, the
+// corona and the prominences are blended in only within a few stellar radii,
+// where the eye adaptation has brought the exposure down to show them.
+// Near-field layers are scaled by uRadiance / LEGACY_DISC_LUMA so the close
+// look at the adapted exposure matches the legacy look at exposure one.
+
+const LIGHT_PHOTOSPHERE_LAYOUT = [
+  ...PHOTOSPHERE_LAYOUT,
+  ['uRadiance', 'f32'],
+  ['uRadius', 'f32'],
+  ['uFarTint', 'vec3f'],
+];
+
+// Mean luminance of the legacy disc at exposure one (measured through the
+// glare meter at 1.7 radii): converts the legacy palette into radiance
+// relative to the far disc.
+const LEGACY_DISC_LUMA = '0.55';
+// Distance band, in stellar radii from the centre, over which the near-field
+// detail (surface texture, corona, prominences) fades out.
+const NEAR_BAND = 'vec2f(2.6, 8.0)';
+// The corona hugs the disc: against a white, adapted photosphere the legacy
+// strength reads as a separate glowing ring, so it stays a faint skin that
+// only develops in the last few radii.
+const CORONA_BAND = 'vec2f(1.4, 3.6)';
+const CORONA_SCALE = '0.4';
+// Radiance left at full sunset extinction (uExtinction = 1).
+const SUNSET_RADIANCE = '0.3';
+
+const fragmentStart = (code) => code.indexOf('@fragment fn fs(in: VOut)');
+const legacyFragment = (code, name, type, from, to) => {
+  const body = code.slice(fragmentStart(code))
+    .replace('@fragment fn fs(in: VOut) -> @location(0) vec4f {', `fn ${name}(in: VOut) -> ${type} {`);
+  if (!body.includes(from)) throw new Error(`star-wgsl: legacy ${name} return not found`);
+  return body.replace(from, to);
+};
+
+const photosphereHelpers = starPhotosphereWGSL.slice(
+  starPhotosphereWGSL.indexOf('fn starHash33'), fragmentStart(starPhotosphereWGSL));
+
+export const starLightPhotosphereWGSL = /* wgsl */`
+${struct('PhotosphereUniforms', LIGHT_PHOTOSPHERE_LAYOUT)}
+@group(2) @binding(0) var<uniform> U: PhotosphereUniforms;
+
+struct VOut {
+  @builtin(position) position: vec4f,
+  @location(0) vLocalDir: vec3f,
+  @location(1) vNormalView: vec3f,
+  @location(2) vViewPos: vec3f,
+  @location(3) vCenterView: vec3f,
+}
+
+@vertex fn vs(@location(0) position: vec3f, @location(1) normal: vec3f) -> VOut {
+  var out: VOut;
+  out.vLocalDir = normalize(position);
+  out.vNormalView = normalize(object.normalMatrix * normal);
+  let mvPos = object.modelViewMatrix * vec4f(position, 1.0);
+  out.vViewPos = -mvPos.xyz;
+  out.vCenterView = (object.modelViewMatrix * vec4f(0.0, 0.0, 0.0, 1.0)).xyz;
+  out.position = frame.projectionMatrix * mvPos;
+  return out;
+}
+
+${photosphereHelpers}
+${legacyFragment(starPhotosphereWGSL, 'legacySurface', 'vec3f', 'return vec4f(col, 1.0);', 'return col;')}
+
+@fragment fn fs(in: VOut) -> @location(0) vec4f {
+  let N = normalize(in.vNormalView);
+  let V = normalize(in.vViewPos);
+  let mu = clamp(dot(N, V), 0.0, 1.0);
+  let band = ${NEAR_BAND};
+  let detail = 1.0 - smoothstep(band.x, band.y, length(in.vCenterView) / U.uRadius);
+
+  // Far: a smooth disc with gentle chromatic limb darkening, no texture.
+  var col = U.uFarTint * (1.0 - 0.72 * U.uLimbU * (1.0 - sqrt(mu)));
+  let lum = dot(col, vec3f(0.2126, 0.7152, 0.0722));
+  col = mix(col, vec3f(1.35, 0.42, 0.12) * lum, U.uExtinction * 0.9);
+
+  // Near: the legacy surface relative to its mean luminance. Evaluated in
+  // uniform control flow (it takes fwidth for its detail LOD).
+  let surface = legacySurface(in) * (1.0 / ${LEGACY_DISC_LUMA});
+  col = mix(col, surface, detail);
+  // A low sun seen through a long air path loses most of its radiance, not
+  // only its blue: it drops out of the glare and reads as an ember-orange
+  // disc instead of a white lamp pasted over the sunset clouds.
+  let airDim = mix(1.0, ${SUNSET_RADIANCE}, U.uExtinction);
+  return vec4f(max(col, vec3f(0.0)) * (U.uRadiance * airDim), 1.0);
+}
+`;
+
+const LIGHT_PROMINENCE_LAYOUT = [
+  ...PROMINENCE_LAYOUT,
+  ['uRadiance', 'f32'],
+  ['uRadius', 'f32'],
+];
+
+const prominenceHelpers = starProminencesWGSL.slice(
+  starProminencesWGSL.indexOf('fn pHash'), fragmentStart(starProminencesWGSL));
+
+export const starLightProminencesWGSL = /* wgsl */`
+${struct('ProminenceUniforms', LIGHT_PROMINENCE_LAYOUT)}
+@group(2) @binding(0) var<uniform> U: ProminenceUniforms;
+
+struct VOut {
+  @builtin(position) position: vec4f,
+  @location(0) vUv: vec2f,
+  @location(1) vPhase: f32,
+  @location(2) vCenterView: vec3f,
+}
+
+@vertex fn vs(@location(0) position: vec3f, @location(1) uv: vec2f, @location(2) aArcPhase: f32) -> VOut {
+  var out: VOut;
+  out.vUv = uv;
+  out.vPhase = aArcPhase;
+  out.vCenterView = (object.modelViewMatrix * vec4f(0.0, 0.0, 0.0, 1.0)).xyz;
+  out.position = frame.projectionMatrix * object.modelViewMatrix * vec4f(position, 1.0);
+  return out;
+}
+
+${prominenceHelpers}
+${legacyFragment(starProminencesWGSL, 'legacyProminence', 'vec3f',
+    'return vec4f(col * intensity * 1.7 * fade, 1.0);', 'return col * intensity * 1.7 * fade;')}
+
+@fragment fn fs(in: VOut) -> @location(0) vec4f {
+  let band = ${NEAR_BAND};
+  let near = 1.0 - smoothstep(band.x, band.y, length(in.vCenterView) / U.uRadius);
+  if (near <= 0.0) { discard; }
+  return vec4f(legacyProminence(in) * near * U.uRadiance * (1.0 / ${LEGACY_DISC_LUMA}), 1.0);
+}
+`;
+
+const LIGHT_CORONA_LAYOUT = [
+  ...CORONA_LAYOUT,
+  ['uRadiance', 'f32'],
+];
+
+const coronaHelpers = starCoronaWGSL.slice(starCoronaWGSL.indexOf('fn cHash'), fragmentStart(starCoronaWGSL));
+
+export const starLightCoronaWGSL = /* wgsl */`
+${struct('CoronaUniforms', LIGHT_CORONA_LAYOUT)}
+@group(2) @binding(0) var<uniform> U: CoronaUniforms;
+
+struct VOut {
+  @builtin(position) position: vec4f,
+  @location(0) vViewPos: vec3f,
+  @location(1) vCenterView: vec3f,
+}
+
+@vertex fn vs(@location(0) position: vec3f) -> VOut {
+  var out: VOut;
+  let mvPos = object.modelViewMatrix * vec4f(position, 1.0);
+  out.vViewPos = mvPos.xyz;
+  out.vCenterView = (object.modelViewMatrix * vec4f(0.0, 0.0, 0.0, 1.0)).xyz;
+  out.position = frame.projectionMatrix * mvPos;
+  return out;
+}
+
+${coronaHelpers}
+
+// The legacy near-field corona only: no far-field lens glare and no
+// anamorphic streak (the glare pass derives the halo from the disc).
+@fragment fn fs(in: VOut) -> @location(0) vec4f {
+  let vCenterView = in.vCenterView;
+  let band = ${CORONA_BAND};
+  let near = 1.0 - smoothstep(band.x, band.y, length(vCenterView) / U.uRadius);
+  let dir = normalize(in.vViewPos);
+  let along = dot(vCenterView, dir);
+  if (along <= 0.0 || near <= 0.0) { discard; }
+  let offset = dir * along - vCenterView;
+  let b = max(length(offset) / U.uRadius, 1.0);
+  let h = b - 1.0;
+
+  let closeCalm = 1.0 - 0.55 * U.uCloseFactor;
+  let chromo = exp(-h * 38.0);
+  let inner = pow(b, -9.0);
+  let mid = pow(b, -4.0);
+  let outer = pow(b, -2.0);
+
+  let o2 = offset.xy / max(length(offset.xy), 1e-6);
+  let lb = log(b);
+  let s1 = cNoise(o2 * 3.2 + vec2f(U.uSeed * 1.3, lb * 0.9 - U.uTime * 0.006));
+  let s2 = cNoise(o2 * 7.5 + vec2f(-U.uSeed * 0.7, lb * 1.6 - U.uTime * 0.011));
+  let streamers = 0.55 + 0.9 * pow(clamp(s1 * 0.65 + s2 * 0.35, 0.0, 1.0), 1.7);
+
+  let edge = 1.0 - smoothstep(U.uExtent * 0.45, U.uExtent, b);
+  let corona = (inner * 0.70 + mid * 0.06 * streamers * closeCalm + outer * 0.006 * closeCalm) * edge;
+
+  let cCol = mix(U.uCoronaColor, vec3f(1.0, 0.45, 0.18), U.uExtinction * 0.8);
+  let hCol = mix(U.uChromoColor, vec3f(1.0, 0.35, 0.10), U.uExtinction * 0.8);
+  let vis = U.uOpacity * clamp(U.uEclipse, 0.0, 1.0) * (1.0 - 0.72 * U.uExtinction);
+  var outCol = (cCol * corona + hCol * chromo * 0.35) * U.uGain * vis;
+  let oLum = dot(outCol, vec3f(0.2126, 0.7152, 0.0722));
+  outCol = max(mix(vec3f(oLum), outCol, 1.3), vec3f(0.0));
+  return vec4f(outCol * (near * near * ${CORONA_SCALE}) * U.uRadiance * (1.0 / ${LEGACY_DISC_LUMA}), 1.0);
+}
+`;
+
 // three's AdditiveBlending without premultiplied alpha (WebGLState):
 // blendFuncSeparate(SRC_ALPHA, ONE, ONE, ONE).
 const ADDITIVE = {
@@ -406,8 +609,8 @@ const ADDITIVE = {
 /** Photosphere: opaque FrontSide sphere that writes depth. */
 export function portStarPhotosphere(material) {
   material.userData.wgslWorld = {
-    code: starPhotosphereWGSL,
-    layout: PHOTOSPHERE_LAYOUT,
+    code: STAR_LOOK_LEGACY ? starPhotosphereWGSL : starLightPhotosphereWGSL,
+    layout: STAR_LOOK_LEGACY ? PHOTOSPHERE_LAYOUT : LIGHT_PHOTOSPHERE_LAYOUT,
     uniforms: material.uniforms,
     attributes: [['position'], ['normal']],
     phase: 'opaque',
@@ -419,8 +622,8 @@ export function portStarPhotosphere(material) {
 /** Prominences: DoubleSide additive ribbons, depth-tested, no depth write. */
 export function portStarProminences(material) {
   material.userData.wgslWorld = {
-    code: starProminencesWGSL,
-    layout: PROMINENCE_LAYOUT,
+    code: STAR_LOOK_LEGACY ? starProminencesWGSL : starLightProminencesWGSL,
+    layout: STAR_LOOK_LEGACY ? PROMINENCE_LAYOUT : LIGHT_PROMINENCE_LAYOUT,
     uniforms: material.uniforms,
     attributes: [['position'], ['uv'], ['aArcPhase']],
     phase: 'transparent',
@@ -432,8 +635,8 @@ export function portStarProminences(material) {
 /** Corona: BackSide additive sphere, depth-tested, no depth write. */
 export function portStarCorona(material) {
   material.userData.wgslWorld = {
-    code: starCoronaWGSL,
-    layout: CORONA_LAYOUT,
+    code: STAR_LOOK_LEGACY ? starCoronaWGSL : starLightCoronaWGSL,
+    layout: STAR_LOOK_LEGACY ? CORONA_LAYOUT : LIGHT_CORONA_LAYOUT,
     uniforms: material.uniforms,
     attributes: [['position']],
     phase: 'transparent',

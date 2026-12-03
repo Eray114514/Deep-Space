@@ -2,6 +2,8 @@
 // through the capture-replay framework (world-parity.js). Each layer alone
 // close to the star (granulation, prominences and corona near field), then
 // all three together from far away (corona far-field glare and streak).
+// The WGSL ports are compared in their legacy look (?star=legacy): the
+// default WebGPU star is a light source on purpose (src/star-look.js).
 //   node tools/webgpu-world/star-paritytest.js [case-substring]
 import { runWorldParity, report } from './world-parity.js';
 
@@ -26,6 +28,6 @@ const only = process.argv[2];
 let pass = true;
 for (const c of CASES) {
   if (only && !c.name.includes(only)) continue;
-  pass = report(await runWorldParity(c)) && pass;
+  pass = report(await runWorldParity({ ...c, query: '&star=legacy' })) && pass;
 }
 console.log(pass ? 'star parity: PASS' : 'star parity: FAIL');
