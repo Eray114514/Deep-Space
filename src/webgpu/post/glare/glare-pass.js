@@ -233,7 +233,8 @@ export class GlarePassWebGPU {
     const targetFactor = Math.max(ADAPT_MIN, (this.adaptationKey / (this.adaptationKey + e)) ** ADAPT_POWER);
     const targetLog = Math.log(targetFactor);
     const rate = targetLog < this.logExposure ? RATE_DARKEN : RATE_BRIGHTEN;
-    const k = 1 - Math.exp(-Math.min(0.25, Math.max(0, dt)) * rate);
+    // A long frame (hitch, tab switch) advances at most 0.1 s of adaptation.
+    const k = 1 - Math.exp(-Math.min(0.1, Math.max(0, dt)) * rate);
     this.logExposure += (targetLog - this.logExposure) * k;
     return Math.exp(this.logExposure);
   }
