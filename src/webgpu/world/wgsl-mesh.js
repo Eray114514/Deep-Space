@@ -937,7 +937,7 @@ export class WgslWorldRenderer {
       if (!object.layers.test(camera.layers)) return;
       if (object.isLight) lists.lights.push(object);
       if (!(object.isMesh || object.isPoints)) return;
-      if (object.castShadow && object.isMesh) lists.shadowCandidates.push(object);
+      if ((object.castShadow || object.userData.cascadeCasterMin !== undefined) && object.isMesh) lists.shadowCandidates.push(object);
       if (object.isPoints && object.material?.userData?.wgslWorld?.pointSprites) this.maxPointSize ??= maxPointSize();
       collectColorDraws(lists, object, _frustum, this.stats);
     });
@@ -946,7 +946,18 @@ export class WgslWorldRenderer {
 
   #updateLights(scene, camera, shadow) {
     const lists = this.colorLists = this.#collectScene(scene, camera);
-    const lights = this.lights.collect(scene, camera, lists.lights);
+    const worldSun = this.shadow.light;
+    const borrowed = shadow !== this.shadow && this.shadow.count && worldSun?.shadow.cascades?.active
+      ? lists.lights.find(l => l.shadow?.useWorldCascades) : null;
+    const lights = this.lights.collect(scene, camera, lists.lights, borrowed);
+    if (borrowed) {
+      const maps = this.shadow;
+      maps.drawContact(borrowed, lists.shadowCandidates,
+        (slice, target, candidates) => this.#renderShadow(scene, camera, slice, target, maps.size, candidates));
+      lights.writeShadow(maps, true);
+      this.#bindLights(shadow, lights, maps.bindingView);
+      return;
+    }
     const sun = lights.sun;
     if (sun) {
       // The orbital sun and the parked ship both freeze their maps. Leave
@@ -968,14 +979,13 @@ export class WgslWorldRenderer {
     this.#bindLights(shadow, lights);
   }
 
-  #bindLights(shadow, lights) {
+  #bindLights(shadow, lights, view = shadow.bindingView) {
     // The cockpit shares its camera with the world but sees different lights.
     // Keep the two blocks independent so a layer cannot evict the world data.
     shadow.lightBuffer ??= shadow === this.shadow ? this.lightsBuffer : this.device.createBuffer({
       label: 'wgsl-world.layer-lights', size: LIGHTS_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.#uploadUniforms(shadow.lightBuffer, lights.u32);
-    const view = shadow.bindingView;
     if (shadow.frameGroupView !== view) {
       shadow.frameGroup = this.#frameGroup(this.frameBuffer, view, shadow.lightBuffer);
       shadow.frameGroupView = view;

@@ -70,6 +70,7 @@ export class SurfaceWeapons {
     onGrenade = null,
     shotResolver = null,
     renderer = null,
+    cascadeShadows = false,
   }) {
     this.scene = scene;
     this.camera = camera;
@@ -118,7 +119,7 @@ export class SurfaceWeapons {
 
     this.rig = new THREE.Group();
     this.rig.layers.set(WEAPON_FOREGROUND_LAYER);
-    this.lighting = new WeaponLighting(scene, camera);
+    this.lighting = new WeaponLighting(scene, camera, cascadeShadows);
     this.rig.renderOrder = 1000;
     this.viewCamera = new THREE.PerspectiveCamera(SURFACE_WEAPONS[0].viewFov, camera.aspect, 0.01, 50);
     this.viewCamera.name = 'weapon-view-camera';

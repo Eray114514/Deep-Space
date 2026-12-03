@@ -361,7 +361,6 @@ export function portPac9Detail(material, kind = 0) {
     attributes,
     textures: [{ binding: 1, uniform: 'envMap', kind: '2d', sampler: { binding: 2 } }],
     phase: 'opaque',
-    castShadow: false,
     get state() {
       return {
         depthTest: material.depthTest !== false,

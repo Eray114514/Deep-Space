@@ -280,7 +280,8 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
 
 export class FarFlora {
   constructor({ streamBudgetMs = STREAM_BUDGET_MS, repackIntervalMs = REPACK_INTERVAL_MS,
-    density = 1 } = {}) {
+    density = 1, cascadeShadows = false } = {}) {
+    this.cascadeShadows = cascadeShadows;
     this.planet = null;
     this.meshes = null;       // flat list, horizon level first: [h0, h1, far0, far1, mid0, ...]
     this.tiers = null;        // [{ tier, meshes: [species0, species1] }]
@@ -372,7 +373,8 @@ export class FarFlora {
         // level so no tier flashes specular silver in sunlight.
         const crown = new THREE.MeshLambertMaterial(foliage);
         const material = applyTreeField(crown, this.uniforms, tier);
-        webgpuPort('farflora')?.(material, tier, this.uniforms);
+        const depthTier = this.cascadeShadows && !tier.shadow ? { ...tier, shadow: true } : tier;
+        webgpuPort('farflora')?.(material, depthTier, this.uniforms);
         const im = new THREE.InstancedMesh(geometry, material, tier.cap);
         im.name = 'trees:' + tier.name + ':' + species.name;
         im.count = 0;
@@ -380,6 +382,7 @@ export class FarFlora {
         im.frustumCulled = false;
         im.receiveShadow = true;
         im.castShadow = tier.shadow;
+        if (this.cascadeShadows) im.userData.cascadeCasterMin = tier.lo * (1 - BAND_JITTER) * SHADOW_MID_FRAC;
         if (tier.shadow) {
           // Slightly firmer alphaTest (0.28 vs 0.40) keeps leafy shadow silhouettes
           // solid across shadow texels without binary pinhole flickering.

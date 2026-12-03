@@ -128,8 +128,9 @@ export class WorldLights {
   }
 
   /** Gather and pack the lights the WebGL renderer would use for this camera. */
-  collect(scene, camera, list) {
+  collect(scene, camera, list, borrowedSun = null) {
     list.sort(byShadowCastingFirst);
+    if (borrowedSun) list.unshift(...list.splice(list.indexOf(borrowedSun), 1));
 
     const f = this.f32, u = this.u32;
     f.fill(0);
@@ -152,7 +153,7 @@ export class WorldLights {
         f[o] = _v.x; f[o + 1] = _v.y; f[o + 2] = _v.z;
         _c.copy(light.color).multiplyScalar(intensity);
         f[o + 4] = _c.r; f[o + 5] = _c.g; f[o + 6] = _c.b;
-        if (light.castShadow) {
+        if (light.castShadow || light === borrowedSun) {
           if (dirShadows >= MAX_DIRECTIONAL_SHADOWS || dir !== dirShadows) {
             this.#overflow('shadow-casting directional', dirShadows + 1, MAX_DIRECTIONAL_SHADOWS);
           } else {
@@ -225,7 +226,7 @@ export class WorldLights {
     this.f32.set(matrix.elements, OFFSET.shadowMatrix / 4);
   }
 
-  writeShadow(shadow) {
+  writeShadow(shadow, contact = false) {
     if (!shadow.count) {
       this.writeShadowMatrix(shadow.glMatrix);
       return;
@@ -233,11 +234,19 @@ export class WorldLights {
     // The existing shadow varying now carries the camera-relative world point.
     // This also preserves two-sided receivers' separate front/back offsets.
     this.writeShadowMatrix(identity);
-    this.f32[OFFSET.directionalShadow / 4 + 2] = 0.002;
+    this.f32[OFFSET.directionalShadow / 4 + 2] = contact ? 0.00035 : 0.002;
     const config = OFFSET.cascadeConfig / 4;
     this.u32[config] = shadow.count;
     this.u32[config + 1] = shadow.debug || 0;
     this.f32[config + 3] = shadow.size[0];
+    if (contact) {
+      const i = shadow.contactIndex, slice = shadow.contact;
+      this.u32[config + 2] = i;
+      this.f32.set(slice.glMatrix.elements, OFFSET.cascadeMatrices / 4 + 16 * i);
+      const cam = slice.camera;
+      this.f32.set([cam.right, (cam.right - cam.left) / shadow.size[0], 1 / (cam.far - cam.near), 1],
+        OFFSET.cascadeParams / 4 + 4 * i);
+    }
     for (let i = 0; i < shadow.count; i++) {
       const slice = shadow.cascades[i];
       this.f32.set(slice.sampleMatrix.elements, OFFSET.cascadeMatrices / 4 + 16 * i);
