@@ -6,6 +6,8 @@
 // Cases:
 //   pac9-body-dry        viewmodel-pac9 anodised/phosphate/polymer/polymer_tan, wet=0
 //   pac9-body-wet        viewmodel-pac9 anodised/phosphate/polymer/polymer_tan, wet=0.85
+//   pac9-markings        pac9-viewmodel.js receiver marking decals (transparent, double-sided,
+//                        polygon offset) over the body; standard-wgsl.js
 //   pac9-reddot          pac9-viewmodel.js buildRedDotLens (reticle + dichroic glass)
 //   pac9-muzzle-flash    pac9-viewmodel.js buildMuzzleFlash (aType 0..4, additive)
 //   kit-detail-dry       viewmodel-kit.js applyDetailShader kinds 0/1/2/-1, maps + non-morph hand, wet=0
@@ -185,6 +187,21 @@ const pac9BodySelect = (wet) => `(scene) => {
   return meshes;
 }`;
 
+// The marking decal mesh over the dry body. It shares the body's synthetic
+// environment so both backends reflect the same PMREM.
+const pac9MarkingsSelect = `(scene) => {
+  const meshes = (${pac9BodySelect(0)})(scene);
+  const env = meshes[0].material.envMap;
+  NMS._internals.surfaceWeapons.ensureModel(0).group.traverse((o) => {
+    const m = o.material;
+    if (o.isMesh && m?.isMeshStandardMaterial && m.transparent && m.map && m.polygonOffsetUnits === -3) {
+      m.envMap = env;
+      m.envMapIntensity = 1.25;
+      meshes.push(o);
+    }
+  });
+  return meshes;
+}`;
 const pac9RedDotView = `(async () => {
   const T = NMS._THREE;
   const { outpostView } = await import('/tools/webgpu-spike/outpost-view.js');
@@ -609,6 +626,11 @@ const CASES = {
     label: 'viewmodel-pac9 body (pac9_anodised/phosphate/polymer/polymer_tan, wet=0.85)',
     view: pac9BodyView(0.85),
     select: pac9BodySelect(0.85),
+  },
+  'pac9-markings': {
+    label: 'viewmodel-pac9 receiver marking decals over the dry body',
+    view: pac9BodyView(0),
+    select: pac9MarkingsSelect,
   },
   'pac9-reddot': {
     label: 'pac9-viewmodel.js buildRedDotLens (reticle + dichroic coated glass)',

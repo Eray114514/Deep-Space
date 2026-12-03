@@ -355,7 +355,7 @@ function buildMarkings(i) {
   let o = new THREE.BufferGeometry();
   o.setAttribute("position", new THREE.Float32BufferAttribute(e, 3)), o.setAttribute("uv", new THREE.Float32BufferAttribute(t, 2)), o.setAttribute("normal", new THREE.Float32BufferAttribute(n, 3)), o.setIndex(s);
   let r = new THREE.MeshStandardMaterial({ map: drawMarkingAtlas(), transparent: true, roughness: 0.62, metalness: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, side: THREE.DoubleSide }), a = new THREE.Mesh(o, r);
-  return a.renderOrder = 2, a;
+  return webgpuPort('standard-material')?.(r, true), a.renderOrder = 2, a;
 }
 function buildRedDotLens(i, e) {
   let t = new THREE.Shape();

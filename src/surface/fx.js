@@ -1480,6 +1480,8 @@ class DecalRingBuffer {
       mat.normalScale = new THREE.Vector2(1, 1);
     }
     mat.name = 'fx_decals';
+    // Four-component vertex colours carry each decal's fade (USE_COLOR_ALPHA).
+    webgpuPort('standard-material')?.(mat, true, { colorAlpha: true });
 
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
@@ -2462,6 +2464,8 @@ export function createSurfaceFx({
     tracer,
     explosion,
     splash,
+    // Tests replace decalBuffer.rnd to place identical decals on both backends.
+    decalBuffer: decals,
     decal(point, normal, kind = 'bullet_concrete', size) {
       _nrm.copy(normal || lighting.up);
       if (_nrm.lengthSq() < 1e-6) _nrm.copy(lighting.up);
