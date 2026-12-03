@@ -383,6 +383,14 @@ export class WebGPUFramePipeline {
 
   setVolumeScale() {}
 
+  /**
+   * Eye adaptation to the visible star (default star look): the exposure
+   * multiplier for this frame. atmosphere: 0 in space .. 1 in a sunlit sky.
+   */
+  starAdaptation(dt, options) {
+    return this.post?.glare?.adapt(dt, options) ?? 1;
+  }
+
   /* ---- world binding */
   setActiveAtmosphere(planet, nav) {
     this.activePlanet = planet || null;
