@@ -1004,7 +1004,7 @@ export class WgslWorldRenderer {
       }
       const entry = this.drawState(mesh, state, desc, group);
       if (pipeline !== activePipeline) pass.setPipeline(activePipeline = pipeline);
-      this.#bindObject(pass, objects, mesh, camera.matrixWorldInverse, temporal, camera);
+      this.#bindObject(pass, objects, mesh, camera.matrixWorldInverse);
       if (entry.materialGroup !== activeMaterial) pass.setBindGroup(2, activeMaterial = entry.materialGroup);
       if (state.deformationLayout) this.deformation.bind(pass, state, mesh, entry, this.passId);
       this.#bindGeometry(pass, layout, mesh, instanced, group, entry);
@@ -1170,7 +1170,7 @@ export class WgslWorldRenderer {
         activeFrame = activePipeline = activeMaterial = null;
       }
       if (activeFrame !== this.frameGroup) pass.setBindGroup(0, activeFrame = this.frameGroup);
-      this.#bindObject(pass, objects, mesh, camera.matrixWorldInverse);
+      this.#bindObject(pass, objects, mesh, camera.matrixWorldInverse, temporal, camera);
       if (entry.materialGroup !== activeMaterial) pass.setBindGroup(2, activeMaterial = entry.materialGroup);
       if (state.deformationLayout) this.deformation.bind(pass, state, mesh, entry, this.passId, temporal, camera);
       if (first) {

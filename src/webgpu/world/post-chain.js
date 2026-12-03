@@ -48,6 +48,7 @@ export class WebGPUPostChain {
     // The ping-pong pair carries its own depth for the foreground layers.
     this.a = hdr('webgpu.post.a', true);
     this.b = hdr('webgpu.post.b', true);
+    this.reconstructed = hdr('webgpu.post.fsr', false);
     this.display = hdr('webgpu.post.display', false);
     // Into a render target three resolves renderOutput's defaults to "no tone
     // mapping, linear": the renderer's transform is passed explicitly (what
@@ -72,10 +73,10 @@ export class WebGPUPostChain {
     this.height = 1;
   }
 
-  setSize(width, height) {
+  setSize(width, height, displayWidth = width, displayHeight = height) {
     // EffectComposer gives bloom the unrounded CSS size times pixel ratio.
     // Rounding before halving can change the first mip at fractional DPR.
-    this.bloom.setSize(width, height);
+    this.bloom.setSize(displayWidth, displayHeight);
     this.smaa?.setSize(width, height);
     width = Math.max(1, Math.round(width));
     height = Math.max(1, Math.round(height));
@@ -83,7 +84,8 @@ export class WebGPUPostChain {
     this.height = height;
     this.a.setSize(width, height);
     this.b.setSize(width, height);
-    this.display.setSize(width, height);
+    this.display.setSize(Math.round(displayWidth), Math.round(displayHeight));
+    this.reconstructed.setSize(Math.round(displayWidth), Math.round(displayHeight));
     this.smaaOutput?.setSize(width, height);
     this.gtao?.setSize(width, height);
   }
@@ -93,7 +95,7 @@ export class WebGPUPostChain {
    * camera-attached layers and may hand back the resolved HDR target.
    * Present to the canvas unless a target is given (private prewarm frames).
    */
-  run(scene, sceneTarget, drawForeground, present = true) {
+  run(scene, sceneTarget, drawForeground, present = true, resolve = null) {
     const sceneDepth = sceneTarget.depthTexture;
     let read = sceneTarget;
     let write = this.a;
@@ -111,6 +113,7 @@ export class WebGPUPostChain {
     read = drawForeground(read, true) ?? read;
     // WebGL's TAA resolve goes here when enabled. UnrealBloomPass adds
     // directly into the current HDR readBuffer and never swaps the pair.
+    if (resolve) read = resolve(read);
     this.bloom.render(read);
     if (!present) return read;
     this.toneSource.value = read.texture;
@@ -120,7 +123,7 @@ export class WebGPUPostChain {
       this.toneOutput.outputColorSpace = renderer.outputColorSpace;
       this.toneMaterial.needsUpdate = true;
     }
-    const smaa = this.smaa?.enabled && this.smaa.ready ? this.smaa : null;
+    const smaa = !resolve && this.smaa?.enabled && this.smaa.ready ? this.smaa : null;
     if (this.grade.enabled || smaa) {
       renderer.setRenderTarget(this.display);
       this.toneQuad.render(renderer);
@@ -149,6 +152,7 @@ export class WebGPUPostChain {
     for (const pass of [this.atmosphere, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.bloom, this.smaa, this.grade]) pass?.dispose?.();
     this.a.dispose();
     this.b.dispose();
+    this.reconstructed.dispose();
     this.display.dispose();
     this.smaaOutput?.dispose();
   }
