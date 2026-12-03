@@ -176,8 +176,11 @@ try {
         }
         return byKind;
       });
+      const body = NMS._internals.nodePipeline.atmospherePass.activePlanet;
       return { frames, state: NMS.state, ads: surfaceWeapons.ads, info: maps.stats, batches,
-        sun: NMS.stats().environment.solarElevation, pose: NMS.referenceState()?.playerLocal };
+        sun: NMS.stats().environment.solarElevation, pose: NMS.referenceState()?.playerLocal,
+        sunLocal: body?.sunDirLocal?.toArray(), hours: NMS.time().hours,
+        system: NMS._internals.universe.system.star.id };
     }, { motion, debug });
     const { frames, ...record } = data;
     await writeFile(dir + '/pose.json', JSON.stringify(record, null, 2));
@@ -240,6 +243,7 @@ try {
     }
   }
   await clip('valley', () => {
+    NMS.setTime(0);
     const p = NMS._planet(0), T = NMS._THREE;
     let best = -Infinity, eye, forward;
     for (let k = 0; k < 1400; k++) {
@@ -258,7 +262,7 @@ try {
     const m = new T.Matrix4().lookAt(new T.Vector3(),p.localOffsetToWorld(forward,new T.Vector3()),
       p.localOffsetToWorld(eye,new T.Vector3()));
     nav.quat.setFromRotationMatrix(m);
-    NMS.setLocalSunAltitude(0,7);
+    NMS.setLocalSunAltitude(0,7,{azimuthHint:forward.toArray()});
     NMS.shipVisible(false);
   });
   for (const [name, cockpit] of [['lowflight', false], ['cockpit', true]]) {
@@ -276,13 +280,15 @@ try {
   if (!poses.length || poses.includes('camp')) {
     await page.evaluate(() => {
       NMS.teleport(0,6);
-      const { universe, starMap } = NMS._internals;
-      const star = universe.nearStarsList.find(s => s.id !== universe.system.star.id &&
-        starMap.systemPreview(s).bodies.some(b => b.type === 'desert'));
-      if (!star || NMS.warpToStar(star.id) !== star.id) throw Error('Desert transit unavailable');
+      if (NMS.warpToStar('MW-0002') !== 'MW-0002') throw Error('Desert transit unavailable');
     });
     await page.waitForFunction(() => NMS.state !== 'warp' && NMS.planets().some(b => b.type === 'desert'), null, { timeout:150000 });
-    await page.evaluate(() => { const i=NMS.planets().find(p=>p.type==='desert').i; NMS.land(i,0); NMS.setLocalSunAltitude(i,29); });
+    await page.evaluate(() => {
+      NMS.setTime(0);
+      const i = NMS.planets().find(p=>p.type==='desert').i;
+      NMS.land(i,0);
+      NMS.setLocalSunAltitude(i,29,{azimuthHint:[1,0,0]});
+    });
     await page.waitForTimeout(3000);
     await clip('camp', () => {
       const { surfaceGameplay:g, walkCtl } = NMS._internals, p = walkCtl.planet;
