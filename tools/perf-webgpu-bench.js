@@ -41,6 +41,7 @@ const TRACE = Number(argv.trace) || 15000;
 const WIDTH = Number(argv.width) || 1600;
 const HEIGHT = Number(argv.height) || 900;
 const EXTRA = argv.extra || '';
+const quality = argv.quality || 'high';
 
 // Each pose: a setup expression evaluated in the page (null = boot view).
 const POSES = {
@@ -498,7 +499,7 @@ async function runBackend(backend) {
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
     await page.addInitScript(pageInstrumentation);
     const t0 = Date.now();
-    await page.goto(`http://127.0.0.1:${port}/?renderer=${backend}&nolock=1&nohero=1&quality=high${EXTRA}`);
+    await page.goto(`http://127.0.0.1:${port}/?renderer=${backend}&nolock=1&nohero=1&quality=${encodeURIComponent(quality)}${EXTRA}`);
     await page.waitForFunction('window.NMS?.booted', null, { timeout: 240000 });
     result.bootMs = Date.now() - t0;
     const actual = await page.evaluate(() => (NMS._internals.renderer.isWebGPURenderer ? 'webgpu' : 'webgl'));
