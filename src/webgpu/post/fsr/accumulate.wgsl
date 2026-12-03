@@ -22,6 +22,8 @@
 
 // Port of ffx_fsr3upscaler_accumulate_pass.hlsl (60f4ea8), Slang WGSL backend.
 // See tools/fsr/port-shaders.py for the annotated WebGPU adaptations.
+override applySharpening: bool = false;
+
 struct SLANG_ParameterGroup_cbFSR3Upscaler_std140_0
 {
     @align(16) iRenderSize_0 : vec2<i32>,
@@ -912,7 +914,7 @@ fn Accumulate_1( iPxHrPos_3 : vec2<i32>)
     data_8.fHistoryColor_0 = _S58;
     var _S59 : vec2<u32> = vec2<u32>(iPxHrPos_3);
     StoreInternalColorAndWeight_0(_S59, vec4<f32>(_S58, data_8.fLock_0));
-    StoreUpscaledOutput_0(_S59, _S58);
+    if (!applySharpening) { StoreUpscaledOutput_0(_S59, _S58); }
     return;
 }
 

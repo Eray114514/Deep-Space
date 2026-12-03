@@ -29,8 +29,8 @@ export function jitterPhaseCount(renderWidth, displayWidth) {
 function halton(index, base) {
   let fraction = 1, value = 0;
   while (index > 0) {
-    fraction /= base;
-    value += (index % base) * fraction;
+    fraction = Math.fround(fraction / base);
+    value = Math.fround(value + Math.fround((index % base) * fraction));
     index = Math.floor(index / base);
   }
   return value;
@@ -43,12 +43,12 @@ export function jitterOffset(frame, phaseCount) {
     throw new RangeError('Expected a positive phase count and nonnegative frame index');
   }
   const i = frame % phaseCount + 1;
-  return [halton(i, 2) - 0.5, halton(i, 3) - 0.5];
+  return [Math.fround(halton(i, 2) - 0.5), Math.fround(halton(i, 3) - 0.5)];
 }
 
-async function makePipeline(device, label, code) {
+async function makePipeline(device, label, code, constants = {}) {
   const module = device.createShaderModule({ label, code });
-  return device.createComputePipelineAsync({ label, layout: 'auto', compute: { module, entryPoint: 'CS' } });
+  return device.createComputePipelineAsync({ label, layout: 'auto', compute: { module, entryPoint: 'CS', constants } });
 }
 
 // Raw GPUDevice and GPUTexture inputs. Each dispatch submits its own complete
@@ -61,6 +61,7 @@ export class FsrUpscaler {
       if (!file.ok) throw new Error('Cannot load FSR shader ' + name);
       const code = await file.text();
       pipelines[name] = await makePipeline(device, name, code);
+      if (name === 'accumulate') pipelines.sharpen = await makePipeline(device, 'accumulate.sharpen', code, { applySharpening: true });
       if (name === 'prepare-inputs') {
         // A depth attachment returns a scalar, an R32Float color copy returns
         // vec4. Both are unfiltered single-sample loads with the same value.
@@ -202,7 +203,9 @@ export class FsrUpscaler {
       r_luma_history: this.lumaHistory[prev].createView(), rw_luma_history: this.lumaHistory[i].createView(),
       r_accumulation: this.accumulation[prev].createView(), rw_accumulation: this.accumulation[i].createView() };
     const run = (name, width, height, groupSize = 8) => {
-      const pipeline = name === 'prepare-inputs' && depth.format.startsWith('depth') ? this.pipelines.depth : this.pipelines[name];
+      let pipeline = this.pipelines[name];
+      if (name === 'prepare-inputs' && depth.format.startsWith('depth')) pipeline = this.pipelines.depth;
+      if (name === 'accumulate' && sharpness != null) pipeline = this.pipelines.sharpen;
       const entries = bindings[name].map((key, binding) => ({ binding, resource: r[key] }));
       const group = device.createBindGroup({ label: name, layout: pipeline.getBindGroupLayout(0), entries });
       const pass = encoder.beginComputePass({ label: name, timestampWrites: timestampWrites?.(name) });
