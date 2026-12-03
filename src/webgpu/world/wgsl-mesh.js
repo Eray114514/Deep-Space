@@ -538,7 +538,7 @@ export class WgslWorldRenderer {
     // it): its fixed-function fields are part of the pipeline key.
     const st = desc.state || {};
     const shadow = kind === 'shadow';
-    const cullMode = shadow ? shadowCullMode(material) : layout.points ? 'none' : faceCull ?? st.cullMode ?? 'back';
+    const cullMode = shadow ? faceCull ?? shadowCullMode(material) : layout.points ? 'none' : faceCull ?? st.cullMode ?? 'back';
     const alphaToCoverageEnabled = samples > 1 && material.alphaToCoverage === true;
     const blendKey = typeof st.blend === 'object' ? JSON.stringify(st.blend) : st.blend;
     const entryPoint = layout.instanceColor ? desc.instanceColorVertex : (shadow && desc.shadowVertex)
@@ -1015,7 +1015,8 @@ export class WgslWorldRenderer {
       const instanced = Boolean(mesh.isInstancedMesh);
       const state = this.meshState(material, mesh, true);
       const layout = this.vertexLayout(state, mesh.geometry, instanced);
-      const pipeline = this.pipeline(material, state, 'shadow', null, SHADOW_FORMAT, instanced, layout);
+      const terrainCull = shadow.sampleMatrix && desc.terrainCaster ? 'back' : undefined;
+      const pipeline = this.pipeline(material, state, 'shadow', null, SHADOW_FORMAT, instanced, layout, 1, false, terrainCull);
       if (!pipeline) {
         shadow.incomplete = true;
         continue;

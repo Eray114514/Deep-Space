@@ -353,7 +353,7 @@ scene.add(ambient, hemi, headlamp);
 // shadow-casting directional light that follows the camera
 const sunShadow = new THREE.DirectionalLight(0xffffff, 0);
 const sunCascades = renderer.isWebGPURenderer && qs.get('csm') === '1' ? {
-  active: false, splits: [16, 112, 520, 2304], resolution: 1536,
+  active: false, splits: [16, 112, 520, 2304], resolution: 1536, terrainRange: 12000,
   debug: { index: 1, density: 2 }[qs.get('csmdebug')] || 0,
 } : null;
 if (sunCascades) sunShadow.shadow.cascades = sunCascades;
@@ -7031,6 +7031,9 @@ function frame(rafTs) {
       sunCascades.active = true;
       sunCascades.origin = nav.pos;
       sunCascades.body = nearest;
+      const elevation = _v.copy(nav.pos).sub(nearest.posUniv).normalize().dot(sunDirCam);
+      sunCascades.terrainWeight = Math.max(1 - smoothstep(0.30, 0.52, elevation),
+        smoothstep(750, 1800, shadowClearance)) * smoothstep(-0.02, 0.075, elevation);
     }
     if (FARFLORA && farFlora.planet === nearest) farFlora.setShadowRadius(activeShadowRadius);
     sysLight.intensity *= 1 - shadowBlend;

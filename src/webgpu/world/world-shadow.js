@@ -94,7 +94,10 @@ class ShadowSlice {
     const casters = this.casters;
     casters.length = 0;
     this.stats.culled = 0;
-    for (const object of candidates) collectWorldDraws(casters, object, this.frustum, 'shadow', this.stats);
+    for (const object of candidates) {
+      if (this.terrainOnly && !object.material?.userData.wgslWorld?.terrainCaster) continue;
+      collectWorldDraws(casters, object, this.frustum, 'shadow', this.stats);
+    }
     this.stats.casters = casters.length;
     return casters;
   }
@@ -192,22 +195,25 @@ export class WorldShadow extends ShadowSlice {
 
   drawCascades(light, context, candidates, render) {
     const { splits, resolution } = context;
-    const fresh = this.allocate(resolution, resolution, splits.length);
+    const hasTerrain = context.terrainRange > 0;
+    const fresh = this.allocate(resolution, resolution, splits.length + Number(hasTerrain));
     this.frame++;
-    this.count = splits.length;
+    this.count = splits.length + Number(hasTerrain && context.terrainWeight > 0);
     this.debug = context.debug;
     this.stats.cascades ??= [];
     this.stats.cascades.length = this.count;
     for (let i = 0; i < this.count; i++) {
       const slice = this.cascades[i] ??= new Cascade();
-      const period = [1, 2, 4, 8][i];
-      const refresh = fresh || this.frame % period === i % period;
-      slice.weight = 1;
-      if (slice.prepare(context, light, splits[i], resolution, refresh)) {
+      slice.terrainOnly = i === splits.length;
+      const period = slice.terrainOnly ? 16 : [1, 2, 4, 8][i];
+      const refresh = fresh || !slice.weight || this.frame % period === i % period;
+      slice.weight = slice.terrainOnly ? context.terrainWeight : 1;
+      if (slice.prepare(context, light, slice.terrainOnly ? context.terrainRange : splits[i], resolution, refresh)) {
         render(slice, this.targets[i], candidates);
       }
       this.stats.cascades[i] = slice.stats;
     }
+    if (this.cascades[this.count]) this.cascades[this.count].weight = 0;
   }
 
   attachment(light) {

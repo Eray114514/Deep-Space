@@ -48,10 +48,17 @@ async function sample() {
   }
   const lit = await render();
   const slices = structuredClone(world.shadow.stats.cascades);
+  const ridgeMaterial = portStandardMaterial(new T.MeshStandardMaterial({ color: 0xffffff, side: T.DoubleSide }));
+  ridgeMaterial.userData.wgslWorld.terrainCaster = true;
+  casters.at(-1).material = ridgeMaterial;
+  sun.shadow.cascades.terrainRange = 128;
+  sun.shadow.cascades.terrainWeight = 1;
+  const lowSun = await render();
+  const farCasters = world.shadow.stats.cascades.at(-1).casters;
   for (const mesh of casters) mesh.castShadow = false;
   for (const slice of world.shadow.cascades) slice.incomplete = true;
   const bare = await render();
-  return { attenuation: bare.map((v,i)=>v-lit[i]), slices };
+  return { attenuation: bare.map((v,i)=>v-lit[i]), farShadow: bare.at(-1)-lowSun.at(-1), farCasters, slices };
 }
 const { server, port } = await startServer(0);
 const browser = await launchWebGPUHardwareBrowser();
@@ -67,5 +74,7 @@ try {
   assert.deepEqual(errors, []);
   assert.ok(result.attenuation.slice(0,5).every(v=>v>0.1), 'each split and blend band receives its caster');
   assert.equal(result.attenuation[5], 0);
+  assert.ok(result.farShadow > 0.1);
+  assert.equal(result.farCasters, 1);
   assert.ok(result.slices[0].casters < result.slices[2].casters);
 } finally { await browser.close(); server.close(); }
