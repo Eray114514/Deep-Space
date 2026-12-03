@@ -33,7 +33,7 @@ export class TemporalInputs {
       this.height = height;
       this.images = temporalFormats.map((format, i) => this.device.createTexture({
         label: 'FSR ' + ['motion', 'reactive', 'composition', 'surface depth'][i],
-        size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+        size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
       }));
       this.views = this.images.map(t => t.createView());
     }

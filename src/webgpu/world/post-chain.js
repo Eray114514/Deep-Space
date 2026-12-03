@@ -39,11 +39,8 @@ export class WebGPUPostChain {
     this.warp = new TransitPassWebGPU(renderer);
     this.grade = new GradePassWebGPU(renderer, { realistic: realisticGrade });
     this.bloom = new BloomPassWebGPU(renderer, options);
-    // WebGL's default AA: SMAA on the tone-mapped frame, before the grade,
-    // skipped on coarse-pointer devices. WebGL turns it off while TAA runs
-    // (setTemporalAA below is that hook).
-    const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-    this.smaa = coarse ? null : new SMAAPassWebGPU(renderer);
+    // The WebGPU Off (SMAA) option resolves the tone-mapped frame before grade.
+    this.smaa = new SMAAPassWebGPU(renderer);
     this.smaaOutput = this.smaa ? hdr('webgpu.post.smaa', false) : null;
     // The ping-pong pair carries its own depth for the foreground layers.
     this.a = hdr('webgpu.post.a', true);
@@ -113,7 +110,10 @@ export class WebGPUPostChain {
     read = drawForeground(read, true) ?? read;
     // WebGL's TAA resolve goes here when enabled. UnrealBloomPass adds
     // directly into the current HDR readBuffer and never swaps the pair.
-    if (resolve) read = resolve(read);
+    if (resolve) {
+      read = resolve(read);
+      if (!read) return null; // Diagnostic output was presented directly.
+    }
     this.bloom.render(read);
     if (!present) return read;
     this.toneSource.value = read.texture;

@@ -20,7 +20,7 @@ function functions(source) {
 
 export const temporalFormats = ['rg16float', 'r8unorm', 'r8unorm', 'r32float'];
 
-export function temporalShader(source, vertex, transparent) {
+export function temporalShader(source, vertex, transparent, streams = 0, attributesList = [], points = false) {
   // Comments sometimes contain example signatures or unmatched braces.
   let code = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
   const funcs = functions(code), vs = funcs.get(vertex), fs = funcs.get('fs');
@@ -63,13 +63,43 @@ export function temporalShader(source, vertex, transparent) {
   const fields = scalar ? '@builtin(position) position: vec4f,' : new RegExp('struct\\s+' + oldType + '\\s*\\{([^}]*)\\}').exec(code)[1];
   const pos = /@builtin\(position\)\s*(\w+)/.exec(fields)[1];
   const location = 1 + Math.max(-1, ...Array.from(fields.matchAll(/@location\((\d+)\)/g), m => +m[1]));
-  const args = names(vs.params).join(', ');
+  const currentArgs = names(vs.params);
+  const oldArgs = [...currentArgs];
+  const moreInputs = [];
+  function index(builtin) {
+    const found = new RegExp('@builtin\\(' + builtin + '\\)\\s*(\\w+)').exec(vs.params);
+    if (found) return found[1];
+    const declaration = '@builtin(' + builtin + ') prior_' + builtin + ': u32';
+    if (!moreInputs.includes(declaration)) moreInputs.push(declaration);
+    return 'prior_' + builtin;
+  }
+  function replaceInput(location, value) {
+    const match = new RegExp('@location\\(' + location + '\\)\\s*(\\w+)').exec(vs.params);
+    if (match) oldArgs[currentArgs.indexOf(match[1])] = value;
+  }
+  if (streams & 1) {
+    const id = index(points ? 'instance_index' : 'vertex_index');
+    extra.push('@group(1) @binding(1) var<storage,read> priorPositions: array<f32>;');
+    replaceInput(attributesList.findIndex(([a])=>a==='position'), 'vec3f(' +
+      [0,1,2].map(n=>'priorPositions[3u*'+id+'+'+n+'u]').join(',') + ')');
+  }
+  if (streams & 2) {
+    const id = index('instance_index');
+    extra.push('@group(1) @binding(2) var<storage,read> priorInstances: array<mat4x4f>;');
+    for (let i=0;i<4;i++) replaceInput(attributesList.length+i,'priorInstances['+id+']['+i+']');
+  }
+  if (streams & 4) {
+    extra.push('@group(1) @binding(3) var<storage,read> priorMorphs: array<f32>;');
+    replaceInput(attributesList.findIndex(([a])=>a==='aLodMorph'), 'priorMorphs['+index('vertex_index')+']');
+  }
+  const args = currentArgs.join(', ');
+  const wrapperInputs = [vs.params.trim().replace(/,$/,''),...moreInputs].filter(Boolean).join(', ');
   const current = funcs.get(vertex).body.replace(/\b(frame|object|U)\./g, (s, v) => replacements.get(v)?.replace('previous', 'current') + '.');
   extra.push('fn fsrCurrent(' + vs.params.replace(attributes, '') + ') -> ' + oldType + ' ' + current);
   extra.push('struct TemporalVertex { ' + fields.trim().replace(/,?$/, ',') + ' @location(' + location + ') prior: vec4f, }');
   const varyings = scalar ? 'c' : names(fields).map(n => 'c.' + n).join(', ');
-  extra.push('@vertex fn temporalVertex(' + vs.params + ') -> TemporalVertex { let c = fsrCurrent(' + args
-    + '); return TemporalVertex(' + varyings + ', prior_' + vertex + '(' + args + ')' + (scalar ? '' : '.' + pos) + '); }');
+  extra.push('@vertex fn temporalVertex(' + wrapperInputs + ') -> TemporalVertex { let c = fsrCurrent(' + args
+    + '); return TemporalVertex(' + varyings + ', prior_' + vertex + '(' + oldArgs.join(', ') + ')' + (scalar ? '' : '.' + pos) + '); }');
   const customDepth = fs.type.includes('WindowDepthColor');
   const params = fs.params.trim(), argNames = names(params);
   const fragPos = scalar ? 'pixel' : argNames[0] + '.' + pos;
@@ -77,15 +107,15 @@ export function temporalShader(source, vertex, transparent) {
   const shade = fs.body.replace(/\b(frame|object|U)\./g, (s, v) => replacements.get(v)?.replace('previous', 'current') + '.');
   extra.push('@diagnostic(off, derivative_uniformity) fn fsrShade(' + fs.params.replace(attributes, '')
     + ') -> ' + fs.type.replace(attributes, '') + ' ' + shade);
-  extra.push('struct TemporalPixel { @location(0) color: vec4f, @location(1) motion: vec2f, @location(2) reactive: f32, @location(3) composition: f32, @location(4) surfaceDepth: f32,'
+  extra.push('struct TemporalPixel { @location(0) color: vec4f, @location(1) motion: vec4f, @location(2) reactive: f32, @location(3) composition: f32, @location(4) surfaceDepth: f32,'
     + (customDepth ? '@builtin(frag_depth) depth: f32,' : '') + '}');
   extra.push('@diagnostic(off, derivative_uniformity) @fragment fn temporalFragment(' + (params ? params.replace(/,\s*$/, '') + ', ' : '')
     + (scalar ? '@builtin(position) pixel: vec4f, ' : '') + '@location(' + location + ') prior: vec4f) -> TemporalPixel {'
     + 'let shaded = fsrShade(' + argNames.join(',') + '); let c = ' + color + ';'
     + 'let uv = (' + fragPos + '.xy - CameraPairData.jitter.xy) / CameraPairData.current.viewport.zw;'
     + 'let motion = select(vec2f(0), prior.xy / max(prior.w, 1e-8) * vec2f(0.5,-0.5) + 0.5 - uv, prior.w > 0.0);'
-    + 'return TemporalPixel(c, clamp(motion,vec2f(-2),vec2f(2)), '
-    + (transparent ? 'clamp(c.a, 0.12, 0.95), clamp(c.a, 0.2, 1.0)' : '0.0, 0.0')
+    + 'return TemporalPixel(c, vec4f(clamp(motion,vec2f(-2),vec2f(2)),0.0,clamp(c.a,0.0,1.0)), '
+    + (transparent ? 'clamp(c.a*0.85, 0.0, 0.95), clamp(c.a, 0.0, 1.0)' : '0.0, 0.0')
     + ', ' + (customDepth ? 'shaded.depth, shaded.depth' : fragPos + '.z') + '); }');
   return code + '\n' + extra.join('\n');
 }

@@ -116,6 +116,7 @@ import { WorldDeformation } from './deformation.js';
 import { resolveWorldMaterial } from '../registry.js';
 import { collectColorDraws } from './draw-groups.js';
 import { chunkBundle } from './chunk-bundle.js';
+import { TemporalGeometry, temporalStreams } from './temporal-geometry.js';
 import { temporalFormats, temporalShader } from './temporal-material.js';
 import { previousValues } from './temporal-inputs.js';
 import { TexelData } from './texel-data.js';
@@ -195,6 +196,7 @@ export class WgslWorldRenderer {
     if (!programs) devicePrograms.set(device, programs = { modules: new Map(), variants: new WeakMap() });
     this.programs = programs.modules;
     this.pipelineVariants = programs.variants;
+    this.streams = new TemporalGeometry(device, OBJECT_BYTES);
     this.deformation = new WorldDeformation(device, (code, label) => this.shaderModule(code, label));
     this.groupDraws = new WeakMap();
     this.objectBatches = [];
@@ -539,6 +541,7 @@ export class WgslWorldRenderer {
     const entryPoint = layout.instanceColor ? desc.instanceColorVertex : (shadow && desc.shadowVertex)
       || (instanced && desc.instanceVertex) || 'vs';
     const temporal = kind.startsWith('temporal');
+    const streamMask = temporal ? Number(kind.split(':')[1]) || 0 : 0;
     const fragment = temporal ? 'temporalFragment' : shadow ? desc.shadowEntry : 'fs';
     // Keep the last resolved variant with the layout that defines the vertex
     // inputs. A double-sided transparent mesh alternates two cull modes.
@@ -549,7 +552,7 @@ export class WgslWorldRenderer {
       && hot.cullMode === cullMode && hot.coverage === alphaToCoverageEnabled && hot.blend === blendKey
       && hot.depthTest === st.depthTest && hot.depthWrite === st.depthWrite && hot.bias === st.depthBias
       && hot.slope === st.depthBiasSlopeScale && hot.topology === st.topology
-      && hot.vertex === entryPoint && hot.fragment === fragment) return hot.entry.pipeline;
+      && hot.streamMask === streamMask && hot.vertex === entryPoint && hot.fragment === fragment) return hot.entry.pipeline;
     const key = [kind, colorFormat, depthFormat, samples, clipDepth, instanced, layout.instanceColor, layout.points,
       layout.key, cullMode, frontFace, alphaToCoverageEnabled, st.depthBias, st.depthBiasSlopeScale,
       st.depthTest, st.depthWrite, st.topology, blendKey, entryPoint, fragment].join('|');
@@ -560,7 +563,7 @@ export class WgslWorldRenderer {
     layout.recent[slot] = { entry, colorFormat, depthFormat, samples, clipDepth, frontFace,
       cullMode, coverage: alphaToCoverageEnabled, blend: blendKey, depthTest: st.depthTest,
       depthWrite: st.depthWrite, bias: st.depthBias, slope: st.depthBiasSlopeScale,
-      topology: st.topology, vertex: entryPoint, fragment };
+      topology: st.topology, vertex: entryPoint, fragment, streamMask };
     if (entry?.pipeline) return entry.pipeline;
     if (entry.ready && !required) return warming ? entry.ready : null;
     const buffers = layout.buffers.slice();
@@ -579,7 +582,7 @@ export class WgslWorldRenderer {
       state.temporalModules ??= new Map();
       const variant = entryPoint + kind;
       if (!state.temporalModules.has(variant)) {
-        const code = temporalShader(this.sources.get(module), entryPoint, kind === 'temporal-blend');
+        const code = temporalShader(this.sources.get(module), entryPoint, kind.startsWith('temporal-blend'), streamMask, state.attributes, layout.points);
         state.temporalModules.set(variant, this.shaderModule(code, material.name + '.motion'));
       }
       module = state.temporalModules.get(variant);
@@ -600,10 +603,15 @@ export class WgslWorldRenderer {
       const blend = typeof st.blend === 'object' ? st.blend : BLEND[st.blend] || undefined;
       descriptor = {
         label: `wgsl-world:${material.name || 'material'}`,
-        layout: state.pipelineLayout,
+        layout: streamMask ? (state.streamLayout ??= this.device.createPipelineLayout({bindGroupLayouts:[
+          this.frameLayout,this.streams.layout,state.materialLayout,...(state.deformationLayout ? [state.deformationLayout]:[])]})) : state.pipelineLayout,
         vertex,
         fragment: { module, entryPoint: fragment, targets: [{ format: colorFormat, blend },
-          ...(temporal ? temporalFormats.map(format => ({ format })) : [])] },
+          ...(temporal ? temporalFormats.map((format, i) => ({ format,
+            blend: !kind.startsWith('temporal-blend') || i === 3 ? undefined : i === 0 ? BLEND.alpha : {
+              color: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
+              alpha: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
+            } })) : [])] },
         multisample: { count: samples, alphaToCoverageEnabled },
         primitive: {
           topology: layout.points ? 'triangle-list' : st.topology || 'triangle-list', cullMode, frontFace,
@@ -1144,20 +1152,24 @@ export class WgslWorldRenderer {
       const colorInstances = Boolean(instanced && desc.instanceColorVertex && mesh.instanceColor);
       const layout = this.vertexLayout(state, geometry, instanced, colorInstances, !!mesh.isPoints);
       const entry = this.drawState(mesh, state, desc, group, temporal, camera);
-      const kind = temporal ? (phase === 'transparent' ? 'temporal-blend' : 'temporal') : 'color';
+      const streamMask = temporal ? temporalStreams(mesh) : 0;
+      const kind = temporal ? (phase === 'transparent' ? 'temporal-blend:' : 'temporal:') + streamMask : 'color';
       const split = !mesh.isPoints && material.transparent === true && material.side === THREE.DoubleSide && material.forceSinglePass === false;
       const frontFace = phase === 'transparent' && mesh.matrixWorld.determinant() < 0 ? 'cw' : 'ccw';
       const first = this.pipeline(material, state, kind, colorTexture.format, depthTexture.format,
         instanced, layout, depthTexture.sampleCount, clipDepth, split ? DOUBLE_DRAW[0] : undefined, frontFace);
       const second = split ? this.pipeline(material, state, kind, colorTexture.format, depthTexture.format,
         instanced, layout, depthTexture.sampleCount, clipDepth, DOUBLE_DRAW[1], frontFace) : null;
-      if (!temporal && desc.chunkBundles && mesh.userData.lodMorph !== undefined && !group && !instanced && !mesh.isPoints
+      const objectGroup = streamMask
+        ? this.streams.objectGroup(objects, mesh, entry, camera, temporal.frame, streamMask)
+        : objects.group;
+      if (desc.chunkBundles && mesh.userData.lodMorph !== undefined && !group && !instanced && !mesh.isPoints
           && !geometry.isInstancedBufferGeometry && !state.deformationLayout && (!split || second)
           && mesh.onBeforeRender === THREE.Object3D.prototype.onBeforeRender
           && mesh.onAfterRender === THREE.Object3D.prototype.onAfterRender) {
-        const bundle = chunkBundle(this, entry, geometry, layout, objects, first, second, colorTexture, depthTexture);
+        const bundle = chunkBundle(this, entry, geometry, layout, objects, first, second, colorTexture, depthTexture, !!temporal, objectGroup);
         if (bundle) {
-          this.#bindObject(null, objects, mesh, camera.matrixWorldInverse);
+          this.#bindObject(null, objects, mesh, camera.matrixWorldInverse, temporal, camera);
           bundles.push(bundle);
           this.stats.drawn += split ? 2 : 1;
           continue;
@@ -1170,7 +1182,8 @@ export class WgslWorldRenderer {
         activeFrame = activePipeline = activeMaterial = null;
       }
       if (activeFrame !== this.frameGroup) pass.setBindGroup(0, activeFrame = this.frameGroup);
-      this.#bindObject(pass, objects, mesh, camera.matrixWorldInverse, temporal, camera);
+      this.#bindObject(streamMask ? null : pass, objects, mesh, camera.matrixWorldInverse, temporal, camera);
+      if (streamMask) pass.setBindGroup(1, objectGroup, objects.offsets, objects.count - 1, 1);
       if (entry.materialGroup !== activeMaterial) pass.setBindGroup(2, activeMaterial = entry.materialGroup);
       if (state.deformationLayout) this.deformation.bind(pass, state, mesh, entry, this.passId, temporal, camera);
       if (first) {

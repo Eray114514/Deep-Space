@@ -12,7 +12,7 @@ import { RenderFrameState } from '../render-frame-state.js';
 import { resolveWorldMaterial, webgpuPort } from './registry.js';
 import { drawTemporalDebug, TemporalSurface } from './world/temporal-surface.js';
 import { TemporalInputs } from './world/temporal-inputs.js';
-import { WorldForegroundPass } from './world/foreground.js';
+import { renderWithStableCulling, WorldForegroundPass } from './world/foreground.js';
 import { makeSubmergedBackground } from './world/submerged-background.js';
 
 /* ------------------------------------------------------------ inert passes */
@@ -268,6 +268,7 @@ export class WebGPUFramePipeline {
     this.parkedInteriorPass = interiorLayer === null ? null : new WorldForegroundPass(interiorLayer, { clearDepth: false });
     this.frameState = new RenderFrameState();
     this.fsrEnabled = false;
+    this.fsrSharpness = 0.55;
     this.displayWidth = 1;
     this.programPreparation = new AbortController();
     this.frameSubmissionActive = false;
@@ -327,6 +328,7 @@ export class WebGPUFramePipeline {
   async enableFsr(debug) {
     this.upscaler = await FsrUpscaler.create(this.renderer.backend.device);
     this.fsrDebug = debug;
+    if (this.post.cloud) this.post.cloud.captureMotion = true;
     this.fsrEnabled = true;
     this.post.setTemporalAA(true);
   }
@@ -341,15 +343,20 @@ export class WebGPUFramePipeline {
       transparencyMask, depth, cameraNear: camera.near, cameraFar: camera.far,
       cameraFovVertical: camera.fov * Math.PI / 180, jitter: current.jitterPixels.toArray(),
       frameTimeDelta: frameState.valid ? 1000 * (current.deformationTime - previous.deformationTime) : 16.67,
-      reset: !frameState.valid, sharpness: 0.55 });
-    renderer.initRenderTarget(output);
-    const destination = this.world.gpuTexture(output.texture);
+      reset: !frameState.valid, sharpness: this.fsrSharpness });
     const device = renderer.backend.device;
-    if (!drawTemporalDebug(device, destination, temporalSurface.images, upscaler.history[(upscaler.frame - 1) % 2], this.fsrDebug)) {
-      const encoder = device.createCommandEncoder();
-      encoder.copyTextureToTexture({texture: image}, {texture: destination}, [output.width, output.height]);
-      device.queue.submit([encoder.finish()]);
+    if (['history', 'motion', 'reactive', 'composition'].includes(this.fsrDebug)) {
+      renderer.setRenderTarget(null);
+      const canvas = renderer.getContext().getCurrentTexture();
+      const age = this.fsrDebug === 'history' ? temporalSurface.historyAge(frameState.valid) : null;
+      drawTemporalDebug(device, canvas, temporalSurface.images, age, this.fsrDebug);
+      return null;
     }
+    renderer.initRenderTarget(output);
+    const encoder = device.createCommandEncoder();
+    encoder.copyTextureToTexture({ texture: image }, { texture: this.world.gpuTexture(output.texture) },
+      [output.width, output.height]);
+    device.queue.submit([encoder.finish()]);
     return output;
   }
 
@@ -359,6 +366,10 @@ export class WebGPUFramePipeline {
     this._viewportHeight = height;
     const w = Math.max(1, Math.round(width * dpr)), h = Math.max(1, Math.round(height * dpr));
     this.displayWidth = Math.max(1, Math.round(width * displayDpr));
+    if (this.upscaler) {
+      this.fsrEnabled = w >= 8 && h >= 8 && w * h * 4 <= this.renderer.backend.device.limits.maxStorageBufferBindingSize;
+      this.post.setTemporalAA(this.fsrEnabled);
+    }
     this.composer.setSize(w, h);
     this.post?.setSize(width * dpr, height * dpr, width * displayDpr, height * displayDpr);
     this.invalidateTemporalHistory('resize');
@@ -559,7 +570,7 @@ export class WebGPUFramePipeline {
         this.world.draw(this.scene, camera, target, 'opaque', drawOptions);
       }
       renderer.autoClear = false;
-      renderer.render(this.scene, camera);
+      renderWithStableCulling(renderer, scene, camera, temporal ? state.current.projection : null);
       // Blended world surfaces (coronae, atmosphere shells) over three's scene.
       this.world?.draw(this.scene, camera, target, 'transparent', drawOptions);
       this.parkedInteriorPass?.draw(renderer, this.scene, camera, this.world, target, target, false, temporal ? state : null, inputs);
@@ -567,12 +578,20 @@ export class WebGPUFramePipeline {
         if (inputs) {
           this.temporalSurface ??= new TemporalSurface(renderer.backend.device);
           this.temporalSurface.compose(inputs, state, camera, this.world.gpuTexture(target.depthTexture),
-            this.world.gpuTexture(target.texture), this.world.gpuTexture(into.texture));
+            this.world.gpuTexture(target.texture), this.world.gpuTexture(into.texture), false,
+            this.post.cloud?.enabled && this.post.cloud.activePlanet && this.post.cloud.motionProjection ? {
+              motionProjection: this.post.cloud.motionProjection,
+              deck: this.world.gpuTexture(this.post.cloud.target.textures[1]),
+              resolved: this.world.gpuTexture(this.post.cloud.compositeUniforms.tCloud.value),
+            } : null);
         }
         return this.foregroundPass.draw(renderer, scene, camera, this.world, into, target, reuseColor,
           temporal ? state : null, inputs, this.temporalSurface);
       };
       if (this.post && !privateFrame) {
+        this.post.warp.jitterUv = temporal
+          ? (this.warpJitter ??= new THREE.Vector2()).set(state.current.jitterPixels.x / target.width,
+            state.current.jitterPixels.y / target.height) : null;
         const hdr = this.post.run(this.scene, target, drawForeground, present, temporal ? read => this.resolveFsr(read) : null);
         // PortalView samples this stable texture after the far world restores
         // the scene. The main view performs the display transform after compositing.
