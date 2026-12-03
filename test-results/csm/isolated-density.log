@@ -1,0 +1,10 @@
+valley terrain depth {
+  receivers: 4555,
+  blocked: 315,
+  farthest: 9990.6201171875,
+  spacing: 250,
+  threshold: 150,
+  near: 2304,
+  range: 12000
+}
+valley space {"casters":0,"culled":0,"cascades":[{"casters":26,"culled":682},{"casters":42,"culled":666},{"casters":119,"culled":591},{"casters":217,"culled":493},{"casters":352,"culled":313}],"contactCasters":0}

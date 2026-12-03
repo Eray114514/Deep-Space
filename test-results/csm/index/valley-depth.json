@@ -1,0 +1,9 @@
+{
+  "receivers": 4555,
+  "blocked": 315,
+  "farthest": 9990.6201171875,
+  "spacing": 250,
+  "threshold": 150,
+  "near": 2304,
+  "range": 12000
+}

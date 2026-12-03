@@ -1,0 +1,9 @@
+{
+  "batches": 2,
+  "instances": 39634,
+  "sampled": 147456,
+  "beyond1500": 5187,
+  "beyond2000": 2130,
+  "farthest": 2303.904662017347,
+  "range": 2304
+}

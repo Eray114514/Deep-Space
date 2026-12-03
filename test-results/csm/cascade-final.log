@@ -1,0 +1,21 @@
+{
+  attenuation: [
+    0.82773756980896,
+    0.82773756980896,
+    0.82773756980896,
+    0.82773756980896,
+    0.82773756980896,
+    0
+  ],
+  farShadow: 0.7299287393689156,
+  farCasters: 1,
+  slices: [
+    { casters: 2, culled: 4 },
+    { casters: 4, culled: 2 },
+    { casters: 5, culled: 1 }
+  ],
+  weapon: [ 0.82773756980896, 0.82773756980896 ],
+  boltLayers: [ true, false, false, false ],
+  drift: 3.419166109732281e-10,
+  redrawn: false
+} []

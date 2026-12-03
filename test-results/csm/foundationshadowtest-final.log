@@ -1,0 +1,1 @@
+PASS: same-frame native shadow draws 2->1, exact image/map for three moving poses, invalidation and exception restoration; test-results/foundation-shadow

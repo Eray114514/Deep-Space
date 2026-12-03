@@ -1,0 +1,61 @@
+{
+  "shadowCascade": [
+    {
+      "alt": 40,
+      "visible": true,
+      "halfSpan": 350,
+      "hysteresisLocked": true,
+      "far": 8500,
+      "gl": 0
+    },
+    {
+      "alt": 280,
+      "visible": true,
+      "halfSpan": 700,
+      "hysteresisLocked": true,
+      "far": 8500,
+      "gl": 0
+    },
+    {
+      "alt": 950,
+      "visible": true,
+      "halfSpan": 1400,
+      "hysteresisLocked": true,
+      "far": 8500,
+      "gl": 0
+    },
+    {
+      "alt": 2400,
+      "visible": true,
+      "halfSpan": 2800,
+      "hysteresisLocked": true,
+      "far": 15400,
+      "gl": 0
+    }
+  ],
+  "directionalSkyAndMacro": {
+    "lowSunSample": {
+      "r": 73.65,
+      "g": 66.24,
+      "b": 62,
+      "luma": 67.97
+    },
+    "middaySample": {
+      "r": 129.4,
+      "g": 131.18,
+      "b": 130.15,
+      "luma": 130.53
+    },
+    "boostedAirSample": {
+      "r": 87.28,
+      "g": 114.21,
+      "b": 129.07,
+      "luma": 107.85
+    },
+    "sharedAirModulatedWater": true,
+    "sunElevationModulatedWater": true,
+    "gl": 0
+  },
+  "finalGl": 0,
+  "pageErrors": []
+}

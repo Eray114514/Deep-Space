@@ -1,0 +1,58 @@
+{
+  "state": "space",
+  "ads": false,
+  "info": {
+    "casters": 0,
+    "culled": 0,
+    "cascades": [
+      {
+        "casters": 11,
+        "culled": 655
+      },
+      {
+        "casters": 21,
+        "culled": 647
+      },
+      {
+        "casters": 89,
+        "culled": 579
+      },
+      {
+        "casters": 189,
+        "culled": 481
+      },
+      {
+        "casters": 321,
+        "culled": 340
+      }
+    ],
+    "contactCasters": 53
+  },
+  "batches": [
+    {
+      "instanced": 5,
+      "terrain": 6
+    },
+    {
+      "instanced": 7,
+      "terrain": 14
+    },
+    {
+      "instanced": 7,
+      "terrain": 82
+    },
+    {
+      "instanced": 9,
+      "terrain": 180
+    },
+    {
+      "terrain": 321
+    }
+  ],
+  "sun": 0.43910200887704315,
+  "pose": [
+    863720.9998095504,
+    -318594.71567525703,
+    769953.8747434749
+  ]
+}

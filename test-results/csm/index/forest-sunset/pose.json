@@ -1,0 +1,82 @@
+{
+  "state": "walk",
+  "ads": false,
+  "info": {
+    "casters": 0,
+    "culled": 0,
+    "cascades": [
+      {
+        "casters": 50,
+        "culled": 867
+      },
+      {
+        "casters": 62,
+        "culled": 855
+      },
+      {
+        "casters": 119,
+        "culled": 800
+      },
+      {
+        "casters": 215,
+        "culled": 704
+      },
+      {
+        "casters": 318,
+        "culled": 343
+      }
+    ],
+    "contactCasters": 10
+  },
+  "batches": [
+    {
+      "instanced": 8,
+      "terrain": 26,
+      "other": 8,
+      "fpbody": 1,
+      "colonist-explorer": 2,
+      "survey-k9-halcyon": 1,
+      "generator": 1,
+      "forklift": 3
+    },
+    {
+      "instanced": 8,
+      "terrain": 38,
+      "other": 8,
+      "fpbody": 1,
+      "colonist-explorer": 2,
+      "survey-k9-halcyon": 1,
+      "generator": 1,
+      "forklift": 3
+    },
+    {
+      "instanced": 10,
+      "terrain": 93,
+      "other": 8,
+      "fpbody": 1,
+      "colonist-explorer": 2,
+      "survey-k9-halcyon": 1,
+      "generator": 1,
+      "forklift": 3
+    },
+    {
+      "instanced": 10,
+      "terrain": 189,
+      "other": 8,
+      "fpbody": 1,
+      "colonist-explorer": 2,
+      "survey-k9-halcyon": 1,
+      "generator": 1,
+      "forklift": 3
+    },
+    {
+      "terrain": 318
+    }
+  ],
+  "sun": 0.13946416152073238,
+  "pose": [
+    863754.5604000948,
+    -318554.50587042,
+    769831.6774187759
+  ]
+}
