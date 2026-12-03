@@ -192,22 +192,34 @@ export class FsrUpscaler {
     }
     clear(this.locks);
     encoder.clearBuffer(this.depthBuffer);
-    const r = { ...this.resources, r_input_color_jittered: color.createView(), r_input_depth: depth.createView(),
-      r_input_motion_vectors: motionVectors.createView(), r_reactive_mask: (reactiveMask ?? this.zeroMask).createView(),
-      r_transparency_and_composition_mask: (transparencyMask ?? this.zeroMask).createView(),
-      r_input_exposure: (exposure == null ? this.frameInfo[i] : this.exposure).createView(),
-      previousFrameInfo: this.frameInfo[prev].createView(), rw_frame_info: this.frameInfo[i].createView(),
-      rw_current_luma: this.luma[i].createView(), r_current_luma: this.luma[i].createView(),
-      r_previous_luma: this.luma[prev].createView(), r_internal_upscaled_color: this.history[prev].createView(),
-      rw_internal_upscaled_color: this.history[i].createView(), r_rcas_input: this.history[i].createView(),
-      r_luma_history: this.lumaHistory[prev].createView(), rw_luma_history: this.lumaHistory[i].createView(),
-      r_accumulation: this.accumulation[prev].createView(), rw_accumulation: this.accumulation[i].createView() };
+    // Each ping-pong direction reuses its groups while the supplied textures
+    // and shader variants stay the same. A resize releases both records.
+    const inputs = [color, depth, motionVectors, reactiveMask, transparencyMask, exposure == null, sharpness != null];
+    let record = this.groups[i];
+    if (!record || inputs.some((input, index) => input !== record.inputs[index])) {
+      const r = { ...this.resources, r_input_color_jittered: color.createView(), r_input_depth: depth.createView(),
+        r_input_motion_vectors: motionVectors.createView(), r_reactive_mask: (reactiveMask ?? this.zeroMask).createView(),
+        r_transparency_and_composition_mask: (transparencyMask ?? this.zeroMask).createView(),
+        r_input_exposure: (exposure == null ? this.frameInfo[i] : this.exposure).createView(),
+        previousFrameInfo: this.frameInfo[prev].createView(), rw_frame_info: this.frameInfo[i].createView(),
+        rw_current_luma: this.luma[i].createView(), r_current_luma: this.luma[i].createView(),
+        r_previous_luma: this.luma[prev].createView(), r_internal_upscaled_color: this.history[prev].createView(),
+        rw_internal_upscaled_color: this.history[i].createView(), r_rcas_input: this.history[i].createView(),
+        r_luma_history: this.lumaHistory[prev].createView(), rw_luma_history: this.lumaHistory[i].createView(),
+        r_accumulation: this.accumulation[prev].createView(), rw_accumulation: this.accumulation[i].createView() };
+      record = { inputs, passes: {} };
+      for (const name of Object.keys(bindings)) {
+        let pipeline = this.pipelines[name];
+        if (name === 'prepare-inputs' && depth.format.startsWith('depth')) pipeline = this.pipelines.depth;
+        if (name === 'accumulate' && sharpness != null) pipeline = this.pipelines.sharpen;
+        const entries = bindings[name].map((key, binding) => ({ binding, resource: r[key] }));
+        const group = device.createBindGroup({ label: name, layout: pipeline.getBindGroupLayout(0), entries });
+        record.passes[name] = { pipeline, group };
+      }
+      this.groups[i] = record;
+    }
     const run = (name, width, height, groupSize = 8) => {
-      let pipeline = this.pipelines[name];
-      if (name === 'prepare-inputs' && depth.format.startsWith('depth')) pipeline = this.pipelines.depth;
-      if (name === 'accumulate' && sharpness != null) pipeline = this.pipelines.sharpen;
-      const entries = bindings[name].map((key, binding) => ({ binding, resource: r[key] }));
-      const group = device.createBindGroup({ label: name, layout: pipeline.getBindGroupLayout(0), entries });
+      const { pipeline, group } = record.passes[name];
       const pass = encoder.beginComputePass({ label: name, timestampWrites: timestampWrites?.(name) });
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, group);
@@ -235,6 +247,7 @@ export class FsrUpscaler {
     this.textures.length = 0;
     this.depthBuffer?.destroy();
     this.size = null;
+    this.groups = [null, null];
   }
 
   dispose() {

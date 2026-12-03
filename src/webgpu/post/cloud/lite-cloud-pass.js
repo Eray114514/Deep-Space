@@ -671,6 +671,16 @@ export class LiteCloudPassWebGPU {
     this.previousLocalToView.copy(_rotation);
     r.tHistory.value = read.texture;
     r.tSceneDepth.value = sceneDepth;
+    if (this.captureMotion && continuous) {
+      this.motionProjection ??= new THREE.Matrix4();
+      const transform = _matrix.setFromMatrix3(r.uDeckDelta.value).setPosition(r.uDeckCameraDelta.value);
+      this.motionRotation ??= new THREE.Matrix4();
+      // Map a current view-space point on the moving cloud deck to its previous clip.
+      this.motionRotation.setFromMatrix3(r.uPrevLocalToView.value);
+      this.motionProjection.copy(r.uPrevProjection.value).multiply(this.motionRotation).multiply(transform);
+      this.motionRotation.setFromMatrix3(_rotation).transpose();
+      this.motionProjection.multiply(this.motionRotation);
+    } else this.motionProjection = null;
     this.resolvePass.render(write, { encoder });
 
     this.historyIndex = 1 - this.historyIndex;

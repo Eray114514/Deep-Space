@@ -2,6 +2,42 @@
 // three and the native world renderer. A separate projection starts new depth.
 import * as THREE from 'three';
 
+// Three computes its frustum immediately before the root _projectObject call.
+// Feed it the stable projection for traversal and the subpixel projection for
+// uniform upload. Shadow cameras and nested renders keep their own projection.
+const cullingStates = new WeakMap();
+export function renderWithStableCulling(renderer, scene, camera, stable) {
+  if (!stable) return renderer.render(scene, camera);
+  let state = cullingStates.get(renderer);
+  if (!state) {
+    state = { projection:new THREE.Matrix4(), inverse:new THREE.Matrix4() };
+    cullingStates.set(renderer,state);
+    state.project = renderer._projectObject;
+    state.restoreProjection = function(object, view, ...args) {
+      if (state.scene === object && state.view === view) {
+        view.projectionMatrix.copy(state.projection);
+        view.projectionMatrixInverse.copy(state.inverse);
+        this._projectObject = state.project;
+      }
+      return state.project.call(this,object,view,...args);
+    };
+  }
+  state.projection.copy(camera.projectionMatrix);
+  state.inverse.copy(camera.projectionMatrixInverse);
+  renderer._projectObject = state.restoreProjection;
+  state.scene = scene;
+  state.view = camera;
+  camera.projectionMatrix.copy(stable);
+  camera.projectionMatrixInverse.copy(stable).invert();
+  try { return renderer.render(scene,camera); }
+  finally {
+    renderer._projectObject = state.project;
+    state.scene = null;
+    camera.projectionMatrix.copy(state.projection);
+    camera.projectionMatrixInverse.copy(state.inverse);
+  }
+}
+
 const foregroundDraw = { clipDepth: true };
 
 export class WorldForegroundPass {
@@ -85,7 +121,9 @@ export class WorldForegroundPass {
         }
         try {
           view.layers.set(layer);
+          if (temporal && view === camera) temporal.restoreCameraProjection(camera);
           world.beginLayer(scene, view);
+          if (temporal && view === camera) temporal.applyCameraJitter(camera);
           if (jitterLayer) {
             view.projectionMatrix.elements[8] += temporal.current.jitterNdc.x;
             view.projectionMatrix.elements[9] += temporal.current.jitterNdc.y;
@@ -94,7 +132,7 @@ export class WorldForegroundPass {
           const options = inputs ? { clipDepth: true, temporal: inputs } : foregroundDraw;
           world.draw(scene, view, into, 'background', options);
           world.draw(scene, view, into, 'opaque', options);
-          renderer.render(scene, view);
+          renderWithStableCulling(renderer, scene, view, temporal ? (jitterLayer ? this.stableProjection : temporal.current.projection) : null);
           world.draw(scene, view, into, 'transparent', options);
           if (inputs && this.clearDepth) surface.compose(inputs, temporal, view,
             world.gpuTexture(into.depthTexture), world.gpuTexture(into.texture), world.gpuTexture(into.texture), true);

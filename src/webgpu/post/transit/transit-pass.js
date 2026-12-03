@@ -52,7 +52,14 @@ export class TransitPassWebGPU {
     } else if (readBuffer !== undefined && readBuffer !== null) {
       this.uniforms.tDiffuse.value = readBuffer;
     }
-    this.pass.render(writeBuffer);
+    const center = this.uniforms.uCenter.value;
+    const x = center.x, y = center.y;
+    if (this.jitterUv) {
+      center.x += this.jitterUv.x;
+      center.y -= this.jitterUv.y;
+    }
+    try { this.pass.render(writeBuffer); }
+    finally { center.set(x, y); }
   }
 
   dispose() {

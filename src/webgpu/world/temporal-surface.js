@@ -6,7 +6,7 @@ const vertex = /* wgsl */`
   return vec4f(vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0, 0.0, 1.0);
 }`;
 const resolve = /* wgsl */`
-struct Params { reprojection: mat4x4f, projection: vec4f, jitterLayer: vec4f, effects: vec4f, }
+struct Params { reprojection: mat4x4f, projection: vec4f, jitterLayer: vec4f, effects: vec4f, invProjection: mat4x4f, previousCloud: mat4x4f, }
 @group(0) @binding(0) var<uniform> u: Params;
 @group(0) @binding(1) var vectors: texture_2d<f32>;
 @group(0) @binding(2) var reaction: texture_2d<f32>;
@@ -15,6 +15,8 @@ struct Params { reprojection: mat4x4f, projection: vec4f, jitterLayer: vec4f, ef
 @group(0) @binding(5) var visible: texture_depth_2d;
 @group(0) @binding(6) var base: texture_2d<f32>;
 @group(0) @binding(7) var composed: texture_2d<f32>;
+@group(0) @binding(8) var deck: texture_2d<f32>;
+@group(0) @binding(9) var cloud: texture_2d<f32>;
 struct Surface { @location(0) motion: vec2f, @location(1) reactive: f32, @location(2) mask: f32, @location(3) depth: f32, }
 @fragment fn fs(@builtin(position) pixel: vec4f) -> Surface {
   let p = vec2i(pixel.xy);
@@ -28,12 +30,25 @@ struct Surface { @location(0) motion: vec2f, @location(1) reactive: f32, @locati
   let prev = u.reprojection * clip;
   let cameraMotion = prev.xy / max(prev.w, 1e-8) * vec2f(0.5,-0.5) + 0.5 - (uv - u.jitterLayer.xy / size);
   let matched = abs(authored-z) <= max(1e-10, 0.00001*z) || (blend > 0.0 && authored >= z);
-  let motion = select(clamp(cameraMotion, vec2f(-2), vec2f(2)), textureLoad(vectors,p,0).xy, matched);
+  var motion = select(clamp(cameraMotion, vec2f(-2), vec2f(2)), textureLoad(vectors,p,0).xy, matched);
   let a = textureLoad(base,p,0).rgb;
   let b = textureLoad(composed,p,0).rgb;
   let diff = abs(a-b) / (vec3f(0.2) + max(a,b));
   let contribution = max(diff.r,max(diff.g,diff.b)) * u.effects.x;
   let fallback = select(0.3, 0.0, matched || (authored < 0.0 && z == 0.0));
+  if (u.effects.y > 0.5) {
+    let km = textureLoad(deck,vec2i(uv*vec2f(textureDimensions(deck))),0).z;
+    let transmission = textureLoad(cloud,vec2i(uv*vec2f(textureDimensions(cloud))),0).a;
+    let ray = normalize((u.invProjection * vec4f(clip.xy,1,1)).xyz);
+    let distance = km * 1000.0;
+    let sceneDistance = u.projection.y / max(z+u.projection.x,1e-14) / max(-ray.z,1e-5);
+    if (km > 0.0 && distance < sceneDistance && transmission < 0.98) {
+      let priorCloud = u.previousCloud * vec4f(ray * distance,1);
+      let prevUv = priorCloud.xy / max(priorCloud.w,1e-8) * vec2f(0.5,-0.5) + 0.5;
+      let cloudMotion = prevUv - uv + (u.jitterLayer.xy - u.effects.zw) / size;
+      motion = mix(motion,clamp(cloudMotion,vec2f(-2),vec2f(2)),1.0-transmission);
+    }
+  }
   let reactive = max(select(fallback,textureLoad(reaction,p,0).x,matched), contribution*0.55);
   let mask = max(select(fallback,blend,matched), contribution);
   let distance = u.projection.y / max(z + u.projection.x, 1e-15);
@@ -49,14 +64,14 @@ export class TemporalSurface {
     this.matrix = new THREE.Matrix4();
     this.shift = new THREE.Matrix4();
     this.projection = new THREE.Matrix4();
-    this.data = new Float32Array(28);
-    this.constants = device.createBuffer({size: 112, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
+    this.data = new Float32Array(60);
+    this.constants = device.createBuffer({size: 240, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
     const module = device.createShaderModule({label: 'FSR visible surface', code: vertex + resolve});
     this.pipeline = device.createRenderPipeline({layout: 'auto', vertex: {module, entryPoint: 'vs'},
       fragment: {module, entryPoint: 'fs', targets: temporalFormats.map(format => ({format}))}});
   }
 
-  compose(inputs, state, camera, depth, base, color, layer = false) {
+  compose(inputs, state, camera, depth, base, color, layer = false, clouds = null) {
     const {device, data} = this;
     if (this.images[0]?.width !== depth.width || this.images[0]?.height !== depth.height) {
       this.images.forEach(t => t.destroy());
@@ -83,10 +98,12 @@ export class TemporalSurface {
     data.set(this.matrix.elements);
     data.set([camera.projectionMatrix.elements[10], camera.projectionMatrix.elements[14],
       c.projection.elements[10], c.projection.elements[14], inputs.jitter.x, inputs.jitter.y,
-      Number(layer), 0, Number(!layer && base !== color), 0, 0, 0], 16);
+      Number(layer), 0, Number(!layer && base !== color), Number(!!clouds), prev.jitterPixels.x, prev.jitterPixels.y], 16);
+    data.set(camera.projectionMatrixInverse.elements, 28);
+    if (clouds) data.set(clouds.motionProjection.elements,44);
     device.queue.writeBuffer(this.constants, 0, data);
     const entries = [{binding: 0, resource: {buffer: this.constants}}];
-    [...inputs.views, depth.createView(), base.createView(), color.createView()].forEach((resource,i) => entries.push({binding:i+1,resource}));
+    [...inputs.views, depth.createView(), base.createView(), color.createView(), (clouds?.deck || base).createView(), (clouds?.resolved || base).createView()].forEach((resource,i) => entries.push({binding:i+1,resource}));
     const group = device.createBindGroup({layout:this.pipeline.getBindGroupLayout(0), entries});
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass({colorAttachments:this.views.map(view => ({view,loadOp:layer?'load':'clear',storeOp:'store',clearValue:[0,0,0,0]}))});
@@ -97,7 +114,52 @@ export class TemporalSurface {
     device.queue.submit([encoder.finish()]);
   }
 
+  // Number of consecutive reprojected frames with usable correspondence.
+  // This diagnostic is separate from the SDK's thin-feature lock strength.
+  historyAge(valid) {
+    const {device,images} = this, {width,height} = images[0];
+    if (!this.age || this.age[0].width !== width || this.age[0].height !== height) {
+      this.age?.forEach(t => t.destroy());
+      this.age = [0,1].map(() => device.createTexture({label:'FSR history age',size:[width,height],format:'rg32float',
+        usage:GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING}));
+      this.ageIndex = 0;
+      valid = false;
+    }
+    const last = this.age[this.ageIndex];
+    const next = this.age[this.ageIndex = 1 - this.ageIndex];
+    if (!this.agePipeline) {
+      const module = device.createShaderModule({code:vertex + `
+        @group(0) @binding(0) var motion: texture_2d<f32>;
+        @group(0) @binding(1) var mask: texture_2d<f32>;
+        @group(0) @binding(2) var depth: texture_2d<f32>;
+        @group(0) @binding(3) var history: texture_2d<f32>;
+        @fragment fn fs(@builtin(position) pixel: vec4f) -> @location(0) vec2f {
+          let p = vec2i(pixel.xy);
+          let size = vec2f(textureDimensions(depth));
+          let previous = pixel.xy + textureLoad(motion,p,0).xy * size;
+          let last = textureLoad(history,vec2i(clamp(previous,vec2f(0),size-1)),0).xy;
+          let z = textureLoad(depth,p,0).x;
+          let keep = all(previous>=vec2f(0)) && all(previous<size) && textureLoad(mask,p,0).x<0.5
+            && abs(last.y-z) <= 0.1*max(z,0.000001);
+          return vec2f(select(1.0,min(last.x+1,255),keep),z);
+        }`});
+      this.agePipeline = device.createRenderPipeline({layout:'auto',vertex:{module,entryPoint:'vs'},
+        fragment:{module,entryPoint:'fs',targets:[{format:'rg32float'}]}});
+    }
+    const enc = device.createCommandEncoder();
+    if (!valid) enc.beginRenderPass({colorAttachments:[{view:last.createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}]}).end();
+    const pass = enc.beginRenderPass({colorAttachments:[{view:next.createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}]});
+    pass.setPipeline(this.agePipeline);
+    pass.setBindGroup(0,device.createBindGroup({layout:this.agePipeline.getBindGroupLayout(0),
+      entries:[images[0],images[2],images[3],last].map((t,binding)=>({binding,resource:t.createView()}))}));
+    pass.draw(3);
+    pass.end();
+    device.queue.submit([enc.finish()]);
+    return next;
+  }
+
   dispose() {
+    this.age?.forEach(t => t.destroy());
     this.images.forEach(t => t.destroy());
     this.constants.destroy();
   }
@@ -111,7 +173,7 @@ export function drawTemporalDebug(device, target, images, history, mode) {
     @group(0) @binding(0) var source: texture_2d<f32>;
     @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
       let v = textureLoad(source,vec2i(p.xy * vec2f(textureDimensions(source)) / vec2f(${target.width},${target.height})),0);
-      return vec4f(${index === 0 ? 'vec3f(0.5+v.xy*16,0.5)' : index === 3 ? 'vec3f(clamp(v.a,0,1))' : 'vec3f(v.x)'},1);
+      return vec4f(${index === 0 ? 'vec3f(0.5+v.xy*16,0.5)' : index === 3 ? 'vec3f(clamp(log2(1.0+v.r)/8.0,0,1))' : 'vec3f(v.x)'},1);
     }`;
   const cache = debugPipelines.get(device) ?? new Map();
   debugPipelines.set(device,cache);
@@ -131,4 +193,3 @@ export function drawTemporalDebug(device, target, images, history, mode) {
   return true;
 }
 const debugPipelines = new WeakMap();
-

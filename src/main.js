@@ -6250,7 +6250,7 @@ function renderWorldFrame() {
     warpConduit.renderLowFog(renderer, camera);
     rigidWorldObjects.set(ship.group, ship.foregroundOnly ? foregroundPass : nodePipeline.renderPass);
     rendered = draw({ origin: nav.pos, context: universe.system, timeEpoch: celestialClock.epoch,
-      cameraMode: state, rigidObjects: rigidWorldObjects, underwater: envUnderwater,
+      cameraMode: state + '/' + shipView.viewMode, rigidObjects: rigidWorldObjects, underwater: envUnderwater,
       parkedShip: state === 'walk' && !envUnderwater ? ship : null });
   });
   return rendered;
