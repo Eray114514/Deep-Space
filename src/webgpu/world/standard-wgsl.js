@@ -1,12 +1,15 @@
 // Line-for-line WGSL translation of three r185's MeshStandardMaterial program
 // (meshphysical vert/frag with STANDARD and optional CubeUV environment) for the
-// WGSL world renderer. It is the gate for the shared lighting library
+// WGSL world renderer. Variants add alpha test (with its shadow cut-out),
+// RGBA vertex colours (USE_COLOR_ALPHA) and the plain MeshPhysicalMaterial
+// (IOR / specular factors, optional sheen). It is the gate for the shared lighting library
 // (./three-chunks-wgsl.js): tools/webgpu-world/standard-paritytest.js compares
 // it with WebGL on the game's light set. Source: the compiled program saved by
 // `standard-paritytest.js --capture` (test-results/webgpu-world/programs).
 import { worldMaterialPort } from '../registry.js';
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from './three-chunks-wgsl.js';
+import { SHEEN_WGSL } from './sheen-wgsl.js';
 import { ENVMAP_CUBE_UV_LAYOUT, ENVMAP_CUBE_UV_WGSL, envMapCubeUVUniforms } from './materials/three-extra-chunks-wgsl.js';
 
 const vertexBody = /* wgsl */`var out: VOut;
@@ -41,28 +44,46 @@ const TEXTURED_LAYOUT = [
 // textured: map, emissiveMap, normalMap (tangent space, no tangents),
 // roughnessMap, metalnessMap on uv. Each map's own uv transform is applied
 // per fragment to the interpolated uv (the transform is affine).
-function standardShader(vertexColors, environment = false, textured = false) {
+// physical: MeshPhysicalMaterial without clearcoat, transmission, iridescence,
+// anisotropy or dispersion (IOR and specular factors), sheen: USE_SHEEN.
+// colorAlpha: a four-component colour attribute (USE_COLOR_ALPHA).
+// alphaTest: ALPHATEST discard, plus fs_shadow for the depth material's cut-out.
+const PHYSICAL_LAYOUT = [['ior', 'f32'], ['specularIntensity', 'f32'], ['specularColor', 'vec3f']];
+const SHEEN_LAYOUT = [['sheenColor', 'vec3f'], ['sheenRoughness', 'f32']];
+const BASE_LAYOUT = [
+  ['diffuse', 'vec3f'], ['opacity', 'f32'], ['emissive', 'vec3f'], ['roughness', 'f32'],
+  ['metalness', 'f32'], ['fog', 'f32'], ['transparent', 'f32'], ['doubleSided', 'f32'],
+];
+function variantLayout({ textured, environment, physical, sheen, alphaTest }) {
+  return [...BASE_LAYOUT, ...(alphaTest ? [['alphaTest', 'f32']] : []),
+    ...(physical ? PHYSICAL_LAYOUT : []), ...(sheen ? SHEEN_LAYOUT : []),
+    ...(textured ? TEXTURED_LAYOUT : []), ...(environment ? ENVMAP_CUBE_UV_LAYOUT : [])];
+}
+
+function standardShader(vertexColors, environment = false, textured = false,
+  { colorAlpha = false, alphaTest = false, physical = false, sheen = false } = {}) {
   const first = 2 + Number(vertexColors) + Number(textured);
-  const colorInput = vertexColors ? ', @location(2) tint: vec3f' : '';
+  const colorInput = vertexColors ? `, @location(2) tint: ${colorAlpha ? 'vec4f' : 'vec3f'}` : '';
   const uvInput = textured ? `, @location(${2 + Number(vertexColors)}) uv: vec2f` : '';
-  const tint = vertexColors ? 'tint' : 'vec3f(1.0)';
+  const tint = vertexColors ? (colorAlpha ? 'tint' : 'vec4f(tint, 1.0)') : 'vec4f(1.0)';
   const uvArg = textured ? 'uv' : 'vec2f(0.0)';
   const envBinding = textured ? 1 + 2 * MAPS.length : 1;
   const matrixInputs = [0, 1, 2, 3].map(i => `@location(${first + i}) c${i}: vec4f`).join(', ');
   const body = vertexBody.replace('/* uv_vertex */', textured ? 'out.vUv = vertexUv;' : '');
   const mapUvs = MAPS.map(({ name, uv }) => `let ${uv} = (U.${name}Transform * vec3f(in.vUv, 1.0)).xy;`).join('\n  ');
-  return THREE_LIGHTING_WGSL + /* wgsl */`
+  const layout = variantLayout({ textured, environment, physical, sheen, alphaTest });
+  const re = sheen ? {
+    direct: 'RE_Direct_Sheen(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, matSheenColor, matSheenRoughness, &reflectedLight, &sheenSpecularDirect);',
+    indirectDiffuse: 'RE_IndirectDiffuse_Sheen(irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, matSheenColor, matSheenRoughness, &reflectedLight);',
+    indirectSpecular: 'RE_IndirectSpecular_Sheen(radiance, iblIrradiance, clearcoatRadiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, matSheenColor, matSheenRoughness, &reflectedLight, &sheenSpecularIndirect);',
+  } : {
+    direct: 'RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);',
+    indirectDiffuse: 'RE_IndirectDiffuse(irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);',
+    indirectSpecular: 'RE_IndirectSpecular(radiance, iblIrradiance, clearcoatRadiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);',
+  };
+  return THREE_LIGHTING_WGSL + (sheen ? SHEEN_WGSL : '') + /* wgsl */`
 struct StandardUniforms {
-  diffuse: vec3f,
-  opacity: f32,
-  emissive: vec3f,
-  roughness: f32,
-  metalness: f32,
-  fog: f32,
-  transparent: f32,
-  doubleSided: f32,
-  ${textured ? TEXTURED_LAYOUT.map(([name, type]) => name + ': ' + type + ',').join('\n  ') : ''}
-  ${environment ? ENVMAP_CUBE_UV_LAYOUT.map(([name, type]) => name + ': ' + type + ',').join('\n  ') : ''}
+  ${layout.map(([name, type]) => name + ': ' + type + ',').join('\n  ')}
 }
 @group(2) @binding(0) var<uniform> U: StandardUniforms;
 ${textured ? MAPS.map(({ name, binding }) => `@group(2) @binding(${binding}) var ${name}: texture_2d<f32>;
@@ -92,7 +113,7 @@ struct VOut {
   @location(1) vNormal: vec3f,
   @location(2) vFogDepth: f32,
   @location(3) vDirectionalShadowCoord0: vec4f,
-  @location(4) vColor: vec3f,
+  @location(4) vColor: vec4f,
   @location(5) vUv: vec2f,
 }
 
@@ -105,7 +126,7 @@ struct VOut {
   ${body}
 }
 
-fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f, vertexUv: vec2f) -> VOut {
+fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec4f, vertexUv: vec2f) -> VOut {
   let im = mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz);
   let scale2 = vec3f(dot(im[0], im[0]), dot(im[1], im[1]), dot(im[2], im[2]));
   let transformed = (m * vec4f(position, 1.0)).xyz;
@@ -121,17 +142,22 @@ fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f, vert
 
 @vertex fn vsInstancedColor(@location(0) p: vec3f, @location(1) n: vec3f${colorInput}${uvInput},
     ${matrixInputs}, @location(${first + 4}) color: vec3f) -> VOut {
-  return instanceVertex(p, n, mat4x4f(c0, c1, c2, c3), color * ${tint}, ${uvArg});
+  return instanceVertex(p, n, mat4x4f(c0, c1, c2, c3), vec4f(color, 1.0) * ${tint}, ${uvArg});
 }
 
 @fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
   ${textured ? mapUvs : ''}
-  var diffuseColor = vec4f(U.diffuse * in.vColor, U.opacity);
+  var diffuseColor = vec4f(U.diffuse, U.opacity);
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   var totalEmissiveRadiance = U.emissive;
   ${textured ? `if (U.hasMap > 0.5) {
     let sampledDiffuseColor = textureSample(map, mapSampler, vMapUv);
     diffuseColor *= sampledDiffuseColor;
+  }` : ''}
+  // color_fragment: USE_COLOR_ALPHA multiplies alpha too (vColor.a is 1 otherwise).
+  diffuseColor *= in.vColor;
+  ${alphaTest ? `if (diffuseColor.a < U.alphaTest) {
+    discard;
   }` : ''}
   var roughnessFactor = U.roughness;
   ${textured ? `if (U.hasRoughnessMap > 0.5) {
@@ -173,9 +199,18 @@ fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f, vert
   let geometryRoughness = max(max(dxy.x, dxy.y), dxy.z);
   material.roughness = max(roughnessFactor, 0.0525); material.roughness += geometryRoughness;
   material.roughness = min(material.roughness, 1.0);
-  material.specularColor = vec3f(0.04);
+  ${physical ? `// IOR: lights_physical_fragment with the specular factors (no maps).
+  let specularIntensityFactor = U.specularIntensity;
+  let specularColorFactor = U.specularColor;
+  material.specularF90 = mix(specularIntensityFactor, 1.0, metalnessFactor);
+  material.specularColor = min(vec3f(pow2((U.ior - 1.0) / (U.ior + 1.0))) * specularColorFactor, vec3f(1.0)) * specularIntensityFactor;
+  material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);` : `material.specularColor = vec3f(0.04);
   material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
-  material.specularF90 = 1.0;
+  material.specularF90 = 1.0;`}
+  ${sheen ? `let matSheenColor = U.sheenColor;
+  let matSheenRoughness = clamp(U.sheenRoughness, 0.0001, 1.0);
+  var sheenSpecularDirect = vec3f(0.0);
+  var sheenSpecularIndirect = vec3f(0.0);` : ''}
 
   let geometryPosition = -in.vViewPosition;
   let geometryNormal = normal;
@@ -185,7 +220,7 @@ fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f, vert
   for (var i = 0u; i < lights.numPointLights; i++) {
     let pointLight = lights.pointLights[i];
     directLight = getPointLightInfo(pointLight, geometryPosition);
-    RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
+    ${re.direct}
   }
   for (var i = 0u; i < lights.numDirectionalLights; i++) {
     let directionalLight = lights.directionalLights[i];
@@ -196,7 +231,7 @@ fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f, vert
         directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, in.vDirectionalShadowCoord0, fragCoordGL(in.position)),
         directLight.visible && object.receiveShadow > 0.5);
     }
-    RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
+    ${re.direct}
   }
   var iblIrradiance = vec3f(0.0);
   var irradiance = getAmbientLightIrradiance(lights.ambientLightColor);
@@ -209,11 +244,12 @@ fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f, vert
     radiance = getIBLRadiance(geometryViewDir, geometryNormal, material.roughness);
   }` : ''}
   let clearcoatRadiance = vec3f(0.0);
-  RE_IndirectDiffuse(irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
-  RE_IndirectSpecular(radiance, iblIrradiance, clearcoatRadiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
+  ${re.indirectDiffuse}
+  ${re.indirectSpecular}
   let totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
   let totalSpecular = reflectedLight.directSpecular + reflectedLight.indirectSpecular;
-  let outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
+  var outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
+  ${sheen ? 'outgoingLight = outgoingLight + sheenSpecularDirect + sheenSpecularIndirect;' : ''}
   // opaque_fragment: without TRANSPARENT the alpha is forced to one.
   if (U.transparent < 0.5) {
     diffuseColor.a = 1.0;
@@ -225,31 +261,53 @@ fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec3f, vert
   }
   return fragColor;
 }
+${alphaTest ? `
+// MeshDepthMaterial as WebGLShadowMap configures it for an alpha-tested caster:
+// opacity 1, the caster's map and alphaTest, no vertex colours.
+@fragment fn fs_shadow(in: VOut) {
+  var alpha = 1.0;
+  ${textured ? `if (U.hasMap > 0.5) {
+    alpha *= textureSample(map, mapSampler, (U.mapTransform * vec3f(in.vUv, 1.0)).xy).a;
+  }` : ''}
+  if (alpha < U.alphaTest) {
+    discard;
+  }
+}` : ''}
 `;
 }
 
 export const standardWGSL = standardShader(false);
 const shaderCache = new Map();
-function standardVariant(vertexColors, environment, textured) {
-  const key = `${Number(vertexColors)}${Number(environment)}${Number(textured)}`;
-  if (!shaderCache.has(key)) shaderCache.set(key, standardShader(vertexColors, environment, textured));
+function standardVariant(vertexColors, environment, textured, options) {
+  const key = [vertexColors, environment, textured, options.colorAlpha, options.alphaTest, options.physical, options.sheen]
+    .map(Number).join('');
+  if (!shaderCache.has(key)) shaderCache.set(key, standardShader(vertexColors, environment, textured, options));
   return shaderCache.get(key);
 }
 
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
 const IDENTITY = new THREE.Matrix3();
+const WHITE = new THREE.Color(1, 1, 1);
 function uvTransform(texture) {
   if (!texture) return IDENTITY;
   if (texture.matrixAutoUpdate) texture.updateMatrix();
   return texture.matrix;
 }
 
-/** True for a MeshStandardMaterial this translation draws exactly. */
+// MeshPhysicalMaterial features beyond IOR, the specular factors and an
+// untextured sheen are not translated.
+function physicalPortable(m) {
+  return !m.isMeshPhysicalMaterial || (m.clearcoat === 0 && m.transmission === 0 && m.iridescence === 0
+    && m.anisotropy === 0 && m.dispersion === 0 && !m.specularIntensityMap && !m.specularColorMap
+    && !m.sheenColorMap && !m.sheenRoughnessMap);
+}
+
+/** True for a MeshStandardMaterial (or plain physical one) this translation draws exactly. */
 export function standardPortable(material) {
-  return Boolean(material?.isMeshStandardMaterial && !material.isMeshPhysicalMaterial
+  return Boolean(material?.isMeshStandardMaterial && physicalPortable(material)
     && material.onBeforeCompile === THREE.Material.prototype.onBeforeCompile
     && !material.aoMap && !material.lightMap && !material.alphaMap && !material.bumpMap
-    && !material.displacementMap && !(material.alphaTest > 0) && !material.alphaHash
+    && !material.displacementMap && !material.alphaHash && !material.alphaToCoverage
     && !material.flatShading && !material.wireframe
     && material.blending === THREE.NormalBlending && !material.premultipliedAlpha);
 }
@@ -260,12 +318,14 @@ export function standardPortable(material) {
  * polygon offset, double-sided normals, the map / emissiveMap / normalMap
  * (tangent space) / roughnessMap / metalnessMap set (the textured variant is
  * chosen when the material has any of them at port time), and the CubeUV
- * PMREM when `environment` is true. aoMap, lightMap, alphaMap, bumpMap,
- * displacementMap and alphaTest are not translated: do not port materials
- * that use them. The uniforms read the material's properties each draw, as
- * WebGL's refreshUniformsStandard.
+ * PMREM when `environment` is true. Alpha test, MeshPhysicalMaterial's IOR,
+ * specular factors and sheen, and (with `{ colorAlpha: true }`) RGBA vertex
+ * colours are covered. aoMap, lightMap, alphaMap, bumpMap and
+ * displacementMap are not translated: do not port materials that use them.
+ * The uniforms read the material's properties each draw, as WebGL's
+ * refreshUniformsStandard / refreshUniformsPhysical.
  */
-export const portStandardMaterial = worldMaterialPort(function (material, environment = false) {
+export const portStandardMaterial = worldMaterialPort(function (material, environment = false, { colorAlpha = false } = {}) {
   if (!material.isMeshStandardMaterial) throw new TypeError('portStandardMaterial expects a MeshStandardMaterial');
   // Creation sites may hand any library material here: leave what this
   // translation does not cover (physical, GLSL patches, other maps) to
@@ -276,13 +336,19 @@ export const portStandardMaterial = worldMaterialPort(function (material, enviro
   // The variant follows the maps the material has now (a library may assign
   // them after creation); `version` rebuilds the pipeline when that changes.
   const isTextured = () => MAPS.some(({ name }) => material[name]);
+  const physical = Boolean(material.isMeshPhysicalMaterial);
+  // USE_SHEEN and ALPHATEST follow the material like WebGL's program key.
+  const options = () => ({ colorAlpha: Boolean(colorAlpha && material.vertexColors), alphaTest: material.alphaTest > 0,
+    physical, sheen: physical && material.sheen > 0 });
   const cubeUV = () => material.envMap?.mapping === THREE.CubeUVReflectionMapping ? material.envMap : null;
-  const baseLayout = [
-    ['diffuse', 'vec3f'], ['opacity', 'f32'], ['emissive', 'vec3f'], ['roughness', 'f32'],
-    ['metalness', 'f32'], ['fog', 'f32'], ['transparent', 'f32'], ['doubleSided', 'f32'],
-  ];
-  const layouts = [false, true].map((textured) => [...baseLayout,
-    ...(textured ? TEXTURED_LAYOUT : []), ...(environment ? ENVMAP_CUBE_UV_LAYOUT : [])]);
+  const sheenColor = new THREE.Color();
+  const layouts = new Map();
+  const variantOf = () => {
+    const o = options(), textured = isTextured();
+    const key = [textured, o.alphaTest, o.sheen].map(Number).join('');
+    if (!layouts.has(key)) layouts.set(key, variantLayout({ textured, environment, ...o }));
+    return layouts.get(key);
+  };
   const textureLists = [false, true].map((textured) => {
     const envBinding = textured ? 1 + 2 * MAPS.length : 1;
     return [
@@ -304,13 +370,18 @@ export const portStandardMaterial = worldMaterialPort(function (material, enviro
   } };
   let customCode, customInputs;
   material.userData.wgslWorld = {
-    get code() { return customCode ?? standardVariant(material.vertexColors, environment, isTextured()); },
+    get code() { return customCode ?? standardVariant(material.vertexColors, environment, isTextured(), options()); },
     set code(value) { customCode = value; },
-    get version() { return Number(material.vertexColors) + 2 * Number(isTextured()); },
+    get version() {
+      const o = options();
+      return Number(material.vertexColors) + 2 * Number(isTextured()) + 4 * Number(o.alphaTest) + 8 * Number(o.sheen);
+    },
+    // WebGLShadowMap cuts alpha-tested casters with the caster's map.
+    get shadowEntry() { return material.alphaTest > 0 && !customCode ? 'fs_shadow' : undefined; },
     deformation: true,
     instanceVertex: 'vsInstanced',
     instanceColorVertex: 'vsInstancedColor',
-    get layout() { return layouts[Number(isTextured())]; },
+    get layout() { return variantOf(); },
     uniforms: {
       ...(environment ? { envMap: { get value() { return cubeUV(); } }, ...envMapCubeUVUniforms(material, cubeUV) } : {}),
       ...mapUniforms,
@@ -322,11 +393,18 @@ export const portStandardMaterial = worldMaterialPort(function (material, enviro
       fog: { get value() { return material.fog ? 1 : 0; } },
       transparent: { get value() { return material.transparent ? 1 : 0; } },
       doubleSided: { get value() { return material.side === THREE.DoubleSide ? 1 : 0; } },
+      alphaTest: { get value() { return material.alphaTest; } },
+      ior: { get value() { return material.ior ?? 1.5; } },
+      specularIntensity: { get value() { return material.specularIntensity ?? 1; } },
+      specularColor: { get value() { return material.specularColor ?? WHITE; } },
+      // refreshUniformsPhysical: sheenColor * sheen.
+      sheenColor: { get value() { return sheenColor.copy(material.sheenColor ?? WHITE).multiplyScalar(material.sheen ?? 0); } },
+      sheenRoughness: { get value() { return material.sheenRoughness ?? 1; } },
     },
     get textures() { return textureLists[Number(isTextured())]; },
     get attributes() {
       return customInputs ?? [['position', 'vec3f'], ['normal', 'vec3f'],
-        ...(material.vertexColors ? [['color', 'vec3f']] : []), ...(isTextured() ? [['uv', 'vec2f']] : [])];
+        ...(material.vertexColors ? [['color', options().colorAlpha ? 'vec4f' : 'vec3f']] : []), ...(isTextured() ? [['uv', 'vec2f']] : [])];
     },
     set attributes(value) { customInputs = value; },
     // Transparent decals and glazing draw after three's scene, sorted, with

@@ -661,7 +661,7 @@ function createDecalLibrary(i, e = 4) {
     let x = new THREE.CanvasTexture(v);
     x.colorSpace = THREE.SRGBColorSpace, x.anisotropy = e, x.generateMipmaps = true, x.minFilter = THREE.LinearMipmapLinearFilter, s += v.width * v.height * 4 * 1.34;
     let y = new THREE.MeshStandardMaterial({ map: x, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, roughness: g.rough !== void 0 ? g.rough : 0.7, metalness: g.metal || 0, opacity: g.opacity !== void 0 ? g.opacity : 1 });
-    return y.name = "decal", g.doubleSide && (y.side = THREE.DoubleSide), { material: y, aspect: v.width / v.height, texture: x };
+    return y.name = "decal", g.doubleSide && (y.side = THREE.DoubleSide), webgpuPort("standard-material")?.(y, true), { material: y, aspect: v.width / v.height, texture: x };
   }
   function r(v, g, x, y, b = {}) {
     let m = makeCanvas(g, x), A = m.getContext("2d"), _ = () => {
