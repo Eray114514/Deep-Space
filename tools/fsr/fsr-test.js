@@ -4,7 +4,7 @@ import { launchWebGPUHardwareBrowser } from '../browser.js';
 import { startServer } from '../server.js';
 import { scenes } from './scenes.js';
 
-const dir = 'test-results/fsr31', exportNative = process.argv.includes('--export-native');
+const dir = process.env.FSR_RESULTS || 'test-results/fsr31', exportNative = process.argv.includes('--export-native');
 await mkdir(dir + '/strips', { recursive: true });
 if (exportNative) await mkdir(dir + '/reference', { recursive: true });
 const browser = await launchWebGPUHardwareBrowser({ args: ['--enable-webgpu-developer-features'] });

@@ -73,8 +73,11 @@ try {
   const quarter = first.rotationPeriodHours / 4;
   const samples = [];
   for (const hours of [sunrise + quarter, sunrise - quarter]) {
-    await page.evaluate((time) => NMS.setTime(time), hours);
-    await page.waitForTimeout(200);
+    const changedAt = await page.evaluate(time => {
+      NMS.setTime(time);
+      return NMS.frame();
+    }, hours);
+    await page.waitForFunction(frame => NMS.frame() > frame + 1, changedAt);
     samples.push({ hours, stats: await page.evaluate('NMS.stats()') });
   }
   samples.sort((a, b) => a.stats.dayLight - b.stats.dayLight);

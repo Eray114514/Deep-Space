@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict';
 import { AdaptiveQualityGovernor, FrameGpuTimer } from '../src/adaptive-quality.js';
 
+// FSR's discrete stages own render scale. The first recovery decision at
+// the Quality floor must restore a stage even below the legacy DPR minimum.
+{
+  const gov = new AdaptiveQualityGovernor({ maxStage: 8, allowDprSteps: false, initialNow: 0 });
+  let stage = 8;
+  for (let now = 16; now < 30000; now += 16) {
+    const decision = gov.update({ now, activeMs: 16, cpuWorkMs: 3, gpuWorkMs: 4,
+      stage, renderDpr: 2 / 3, ceilingDpr: 1, dprMin: 0.9 });
+    assert.notEqual(decision.action, 'dpr');
+    if (decision.action === 'stage') stage = decision.stage;
+  }
+  assert.equal(stage, 0, 'headroom restores all discrete stages');
+}
+
 function simulate(gov, state, { durationMs, stepMs, cpuWorkMs, gpuWorkMs, activeMs = stepMs, streaming = false }) {
   const transitions = [];
   const end = state.now + durationMs;

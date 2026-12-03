@@ -46,7 +46,7 @@ async function inGame(backend, view, settle, work) {
     if (m.type() === 'error' && /WGSL|GPUValidation|Invalid|wgsl-world/i.test(text)) errors.push(text.slice(0, 300));
   });
   try {
-    await page.goto(`http://127.0.0.1:${port}/?renderer=${backend}&nolock=1&nohero=1&post=0`);
+    await page.goto(`http://127.0.0.1:${port}/?renderer=${backend}&fsr=off&nolock=1&nohero=1&post=0`);
     await page.waitForFunction('window.NMS?.booted', null, { timeout: 180000 });
     const adapter = await page.evaluate(async (backend) => {
       const { renderer } = NMS._internals;

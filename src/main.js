@@ -6156,6 +6156,7 @@ const frameGpuTimer = new FrameGpuTimer(renderer);
 const adaptiveGovernor = new AdaptiveQualityGovernor({
   targetFrameMs: ADAPTIVE_TARGET_FRAME_MS,
   maxStage: useFsr && graphicsSettings.fsr === 'auto' ? 8 : 5,
+  allowDprSteps: !useFsr,
   initialNow: performance.now(),
 });
 const presentedFrames = new PresentedFrameStats({initialTime:performance.now()});
@@ -7611,8 +7612,8 @@ function frame(rafTs) {
             gpuWorkMs: frameGpuTimer.latestMs(),
             stage: adaptiveStage,
             renderDpr,
-            ceilingDpr: useFsr ? renderDpr : computeCeilingDpr(),
-            dprMin: useFsr ? renderDpr + 0.05 : QUALITY_PROFILE.dprMin,
+            ceilingDpr: computeCeilingDpr(),
+            dprMin: QUALITY_PROFILE.dprMin,
           });
           if (decision.action === 'stage') applyAdaptiveStage(decision.stage, { defer: true });
           else if (decision.action === 'dpr') setRenderDpr(decision.dpr, { defer: true });
