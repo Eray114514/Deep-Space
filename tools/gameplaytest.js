@@ -311,11 +311,12 @@ try {
   });
   check(Boolean(deepOceanDir), 'home planet provides a sunlit > 600 m deep ocean test column');
   if (deepOceanDir) {
-    await page.evaluate((dir) => {
+    const highHoverFrame = await page.evaluate((dir) => {
       const p = NMS._planet(0);
       NMS.teleport(0, (p.seaRadius + 560 - p.R) / p.R, { dir, horizon: true, pitch: -0.2 });
+      return NMS.frame();
     }, deepOceanDir);
-    await page.waitForTimeout(180);
+    await page.waitForFunction(frame => NMS.frame() > frame + 1, highHoverFrame);
     check(await page.evaluate(() => document.getElementById('land-btn').classList.contains('hidden')),
       'deep ocean hover above 420 m sea clearance hides the dive prompt');
 
@@ -323,7 +324,12 @@ try {
       const p = NMS._planet(0);
       NMS.teleport(0, (p.seaRadius + 150 - p.R) / p.R, { dir, horizon: true, pitch: -0.2 });
     }, deepOceanDir);
-    await page.waitForTimeout(180);
+    // The position changes immediately. Terrain publication and the next
+    // admitted frame can take longer than a fixed wall-clock delay.
+    await page.waitForFunction(() => {
+      const prompt = document.getElementById('land-btn');
+      return !prompt.classList.contains('hidden') && prompt.textContent.trim() === '潜入海底着陆  [L]';
+    }, null, { timeout: 10000 });
     const divePrompt = await page.evaluate(() => ({
       seabedAlt: NMS.alt(),
       visible: !document.getElementById('land-btn').classList.contains('hidden'),

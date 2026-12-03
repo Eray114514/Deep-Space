@@ -177,6 +177,7 @@ export class AdaptiveQualityGovernor {
   constructor({
     targetFrameMs = 16.67,
     maxStage = 5,
+    allowDprSteps = true,
     warmupGraceMs = 2000,
     downgradeHoldMs = 1400,
     downgradeSettleMs = 850,
@@ -187,6 +188,7 @@ export class AdaptiveQualityGovernor {
   } = {}) {
     this.targetFrameMs = targetFrameMs;
     this.maxStage = maxStage;
+    this.allowDprSteps = allowDprSteps;
     this.warmupGraceMs = warmupGraceMs;
     this.downgradeHoldMs = downgradeHoldMs;
     this.downgradeSettleMs = downgradeSettleMs;
@@ -393,7 +395,7 @@ export class AdaptiveQualityGovernor {
           return { action: 'stage', stage: stage + 1 };
         }
         const minAllowedDpr = Math.max(0.75, dprMin - 0.05);
-        if (renderDpr > minAllowedDpr + 0.01) {
+        if (this.allowDprSteps && renderDpr > minAllowedDpr + 0.01) {
           const step = this.workEmaMs > severeWorkThreshold ? 0.08 : 0.05;
           return { action: 'dpr', dpr: Math.max(minAllowedDpr, renderDpr - step) };
         }
@@ -403,20 +405,21 @@ export class AdaptiveQualityGovernor {
 
     this.overloadAccumMs = Math.max(0, this.overloadAccumMs - dtMs * 1.5);
 
-    const canStepUp = stage > 0 || renderDpr < ceilingDpr - 0.04;
+    const belowCeiling = this.allowDprSteps && renderDpr < ceilingDpr - 0.04;
+    const canStepUp = stage > 0 || belowCeiling;
     if (canStepUp && hasHeadroom && now >= this.cooldownUntil && now >= this.upgradeBlockedUntil) {
       this.recoveryAccumMs += dtMs;
       if (this.recoveryAccumMs >= this.upgradeHoldMs) {
         this.recoveryAccumMs = 0;
         this.cooldownUntil = now + 250;
         this.lastUpgradeAt = now;
-        if (stage >= this.maxStage && renderDpr < Math.max(0.85, dprMin) - 0.02) {
+        if (this.allowDprSteps && stage >= this.maxStage && renderDpr < Math.max(0.85, dprMin) - 0.02) {
           return { action: 'dpr', dpr: Math.min(ceilingDpr, renderDpr + 0.05) };
         }
         if (stage > 0) {
           return { action: 'stage', stage: stage - 1 };
         }
-        if (renderDpr < ceilingDpr - 0.04) {
+        if (belowCeiling) {
           return { action: 'dpr', dpr: Math.min(ceilingDpr, renderDpr + 0.05) };
         }
       }

@@ -140,6 +140,19 @@ test(() => {
   } finally { lighting.dispose();material.dispose();source.geometry.dispose();space.dispose();outdoor.dispose(); }
 });
 test(() => {
+  const probe = new WeaponSkyProbe(), calls = [];
+  probe.generator = { fromEquirectangular(source, reuse) {
+    calls.push(reuse);
+    return reuse || { texture: {}, dispose() { throw new Error('live bind group lost its probe'); } };
+  } };
+  const renderer = { isWebGPURenderer: true }, up = new THREE.Vector3(0, 1, 0);
+  const first = probe.update(renderer, { day: 0, atmosphere: 1 }, up);
+  const second = probe.update(renderer, { day: 0.5, atmosphere: 1 }, up);
+  assert.notEqual(first, second);
+  assert.equal(probe.update(renderer, { day: 1, atmosphere: 1 }, up), first);
+  assert.equal(calls[2].texture, first);
+});
+test(() => {
   const probe = new WeaponSkyProbe(), oldTarget = { texture: {} }, error = new Error('PMREM draw');let disposed = 0;
   probe.target = oldTarget;probe.key = 'old';
   probe.generator = { fromEquirectangular(source) { source.addEventListener('dispose', () => disposed++);throw error; } };

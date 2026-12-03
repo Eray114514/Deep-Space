@@ -532,7 +532,9 @@ export class WebGPUFramePipeline {
     renderer._updateCamera(camera);
     if (present) {
       const cut = [cameraMode, underwater, this.portalComposite.enabled, this.warp.enabled].join('/');
-      if (this.lastView !== cut) this.invalidateTemporalHistory('view-transition');
+      // The portal handoff exchanges the destination cloud history. Only the
+      // main view's projection correspondence is discontinuous at that cut.
+      if (this.lastView !== cut && state.valid) state.invalidate('view-transition');
       this.lastView = cut;
       state.begin(camera, origin, {
         context, timeEpoch, body: this.activePlanet, exposure: renderer.toneMappingExposure ?? 1,

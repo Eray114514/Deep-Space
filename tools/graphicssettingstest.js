@@ -8,6 +8,15 @@ import { WaterInteractionField } from '../src/water-interaction.js';
 
 const values = new Map();
 const storage = { getItem: (key) => values.get(key) || null, setItem: (key, value) => values.set(key, value) };
+storage.setItem(GRAPHICS_SETTINGS_KEY, JSON.stringify({ version: 1, quality: 'balanced' }));
+const savedSettings = () => resolveGraphicsSettings({ params: new URLSearchParams(), storage });
+assert.equal(savedSettings().fsr, 'auto', 'old preferences opt into automatic reconstruction');
+for (const fsr of ['native', 'quality', 'off']) {
+  writeGraphicsSettings({ fsr }, storage);
+  assert.equal(savedSettings().fsr, fsr);
+}
+assert.equal(resolveGraphicsSettings({ params: new URLSearchParams('fsr=native'), storage }).fsr, 'native');
+assert.equal(savedSettings().fsr, 'off', 'a URL override leaves the saved preference intact');
 writeGraphicsSettings({ quality: 'balanced', renderer: 'webgl' }, storage);
 assert.equal(JSON.parse(values.get(GRAPHICS_SETTINGS_KEY)).version, 1);
 assert.equal(JSON.parse(values.get(GRAPHICS_SETTINGS_KEY)).renderer, 'auto');

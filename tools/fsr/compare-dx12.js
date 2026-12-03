@@ -9,7 +9,7 @@ import { cutFrame, frames, height, inputs, scenes, width } from './scenes.js';
 
 const [exe, dll] = process.argv.slice(2);
 if (!exe || !dll) throw new Error('Expected dx12-reference executable and signed upscaler DLL');
-const dir = 'test-results/fsr31/reference', rows = [];
+const dir = (process.env.FSR_RESULTS || 'test-results/fsr31') + '/reference', rows = [];
 for (const mode of ['native', 'quality']) for (const scene of scenes) {
   const w = mode === 'native' ? width : width * 2 / 3, h = mode === 'native' ? height : height * 2 / 3;
   const file = dir + '/' + mode + '-' + scene;

@@ -173,14 +173,17 @@ export class WeaponSkyProbe {
     source.magFilter = THREE.LinearFilter;
     source.needsUpdate = true;
     let next;
-    try { next = this.generator.fromEquirectangular(source); }
+    // Both WebGPU targets stay valid for bind groups retained by node
+    // materials. Queue order keeps the previous frame ahead of the next bake.
+    const reusable = renderer.isWebGPURenderer ? this.retired : null;
+    try { next = this.generator.fromEquirectangular(source, reusable); }
     finally { source.dispose(); }
     next.texture.name = 'outdoor-sky-pmrem';
     // Materials that pick the new probe up later in the frame (the camp props
     // update their envMap in their own update) still draw with the previous
     // one once: keep it alive until the next swap. On WebGPU a destroyed
     // texture invalidates the whole submit.
-    this.retired?.dispose();
+    if (!reusable) this.retired?.dispose();
     this.retired = this.target;
     this.target = next;
     this.key = key;
