@@ -1,4 +1,5 @@
 import { deformationChunks } from './three-chunks-wgsl.js';
+import { previousValues } from './temporal-inputs.js';
 import { shaderInput } from './vertex-formats.js';
 
 // RGB(A) texels follow WebGLMorphtargets: one array layer per target,
@@ -55,8 +56,8 @@ export class WorldDeformation {
     let layout = this.layouts.get(key);
     if (!layout) {
       const storage = (binding) => ({ binding, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } });
-      const entries = [storage(0)];
-      if (skin) entries.push(storage(1));
+      const entries = [storage(0), storage(3)];
+      if (skin) entries.push(storage(1), storage(4));
       if (morph) entries.push({ binding: 2, visibility: GPUShaderStage.VERTEX,
         texture: { sampleType: 'unfilterable-float', viewDimension: '2d-array' } });
       layout = this.device.createBindGroupLayout({ entries });
@@ -122,7 +123,7 @@ export class WorldDeformation {
     return entry.buffer;
   }
 
-  bind(pass, state, mesh, draw, passId) {
+  bind(pass, state, mesh, draw, passId, temporal, camera) {
     const atlas = state.morph ? this.atlas(mesh.geometry) : null;
     const bones = state.skin ? this.palette(mesh.skeleton, passId) : null;
     const count = atlas?.layers || 0;
@@ -147,8 +148,26 @@ export class WorldDeformation {
     entry.values[32] = mesh.geometry.morphTargetsRelative ? 1 : 1 - sum;
     entry.words[33] = atlas?.stride || 0;
     this.device.queue.writeBuffer(entry.buffer, 0, entry.values);
-    if (entry.layout !== state.deformationLayout || entry.atlas !== atlas || entry.bones !== bones) {
-      const entries = [{ binding: 0, resource: { buffer: entry.buffer } }];
+    let priorPose = entry.buffer, priorBones = bones;
+    if (temporal) {
+      priorPose = entry.priorPose ??= this.buffer(size, 'wgsl-world.previous-pose');
+      this.device.queue.writeBuffer(priorPose, 0, previousValues(entry, camera, temporal.frame, entry.words));
+      if (bones) {
+        const palette = this.palettes.get(mesh.skeleton);
+        priorBones = palette.previous ??= this.buffer(bones.size, 'wgsl-world.previous-bones');
+        if (palette.camera !== camera || palette.frame !== temporal.frame.id) {
+          this.device.queue.writeBuffer(priorBones, 0, previousValues(palette, camera, temporal.frame,
+            mesh.skeleton.boneMatrices.subarray(0, mesh.skeleton.bones.length * 16)));
+          palette.camera = camera;
+          palette.frame = temporal.frame.id;
+        }
+      }
+    }
+    if (entry.priorBinding !== priorPose || entry.boneBinding !== priorBones || entry.layout !== state.deformationLayout || entry.atlas !== atlas || entry.bones !== bones) {
+      entry.priorBinding = priorPose;
+      entry.boneBinding = priorBones;
+      const entries = [{ binding: 0, resource: { buffer: entry.buffer } }, { binding: 3, resource: { buffer: priorPose } }];
+      if (bones) entries.push({ binding: 4, resource: { buffer: priorBones } });
       if (bones) entries.push({ binding: 1, resource: { buffer: bones } });
       if (atlas) entries.push({ binding: 2, resource: atlas.view });
       entry.layout = state.deformationLayout;
