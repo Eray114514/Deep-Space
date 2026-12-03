@@ -16,6 +16,8 @@ import { TransitPassWebGPU } from '../post/transit/transit-pass.js';
 import { BloomPassWebGPU } from '../post/bloom-pass.js';
 import { GradePassWebGPU } from '../post/grade/grade-pass.js';
 import { SMAAPassWebGPU } from '../post/smaa/smaa-pass.js';
+import { GlarePassWebGPU, GLARE_THRESHOLD } from '../post/glare/glare-pass.js';
+import { STAR_GLARE_ENABLED } from '../../star-look.js';
 
 const hdr = (name, depth) => {
   const target = new THREE.RenderTarget(1, 1, {
@@ -38,7 +40,12 @@ export class WebGPUPostChain {
     this.portal = new PortalCompositePassWebGPU(renderer, camera);
     this.warp = new TransitPassWebGPU(renderer);
     this.grade = new GradePassWebGPU(renderer, { realistic: realisticGrade });
-    this.bloom = new BloomPassWebGPU(renderer, options);
+    // The star glare (default star look, src/star-look.js) takes the pixels
+    // above its threshold; the scene bloom keeps the rest. Each pixel is
+    // spread by one PSF, so a large white disc does not also grow the scene
+    // bloom's wide veil.
+    this.glare = options.starGlare && STAR_GLARE_ENABLED ? new GlarePassWebGPU(renderer) : null;
+    this.bloom = new BloomPassWebGPU(renderer, this.glare ? { ...options, bloomHandoff: GLARE_THRESHOLD } : options);
     // The WebGPU Off (SMAA) option resolves the tone-mapped frame before grade.
     this.smaa = new SMAAPassWebGPU(renderer);
     this.smaaOutput = this.smaa ? hdr('webgpu.post.smaa', false) : null;
@@ -74,6 +81,7 @@ export class WebGPUPostChain {
     // EffectComposer gives bloom the unrounded CSS size times pixel ratio.
     // Rounding before halving can change the first mip at fractional DPR.
     this.bloom.setSize(displayWidth, displayHeight);
+    this.glare?.setSize(Math.round(displayWidth), Math.round(displayHeight));
     this.smaa?.setSize(width, height);
     width = Math.max(1, Math.round(width));
     height = Math.max(1, Math.round(height));
@@ -114,7 +122,9 @@ export class WebGPUPostChain {
       read = resolve(read);
       if (!read) return null; // Diagnostic output was presented directly.
     }
+    this.glare?.prepare(read, { meter: present });
     this.bloom.render(read);
+    this.glare?.apply(read);
     if (!present) return read;
     this.toneSource.value = read.texture;
     const renderer = this.renderer;
@@ -149,7 +159,7 @@ export class WebGPUPostChain {
   }
 
   dispose() {
-    for (const pass of [this.atmosphere, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.bloom, this.smaa, this.grade]) pass?.dispose?.();
+    for (const pass of [this.atmosphere, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.bloom, this.glare, this.smaa, this.grade]) pass?.dispose?.();
     this.a.dispose();
     this.b.dispose();
     this.reconstructed.dispose();

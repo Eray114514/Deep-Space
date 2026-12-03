@@ -1,4 +1,6 @@
 // UnrealBloomPass (r185), with the game's hardenBloom high-pass replacement.
+// With the star glare on (src/webgpu/post/glare/), pixels brighter than its
+// handoff level leave the scene bloom and are spread by the glare PSF only.
 // All inputs are single-level, linear-filtered HDR render targets.
 const fullscreen = /* wgsl */`
 struct VertexOut {
@@ -16,7 +18,7 @@ struct VertexOut {
 `;
 
 export const highPassWGSL = fullscreen + /* wgsl */`
-struct Params { threshold: f32 }
+struct Params { threshold: f32, handoff: f32 }
 @group(0) @binding(0) var<uniform> u: Params;
 
 @fragment fn fs(in: VertexOut) -> @location(0) vec4f {
@@ -27,7 +29,8 @@ struct Params { threshold: f32 }
   let nan = (bitcast<vec4u>(texel) & vec4u(0x7fffffffu)) > vec4u(0x7f800000u);
   let sanitized = clamp(select(texel, vec4f(0.0), nan), vec4f(0.0), vec4f(64.0, 64.0, 64.0, 1.0));
   let v = dot(sanitized.rgb, vec3f(0.2126, 0.7152, 0.0722));
-  let alpha = smoothstep(u.threshold, u.threshold + 0.01, v);
+  var alpha = smoothstep(u.threshold, u.threshold + 0.01, v);
+  if (u.handoff > 0.0) { alpha *= 1.0 - smoothstep(0.5 * u.handoff, u.handoff, v); }
   return mix(vec4f(0.0), sanitized, alpha);
 }
 `;
