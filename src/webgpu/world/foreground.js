@@ -6,20 +6,28 @@ import * as THREE from 'three';
 // Feed it the stable projection for traversal and the subpixel projection for
 // uniform upload. Shadow cameras and nested renders keep their own projection.
 const cullingStates = new WeakMap();
-export function renderWithStableCulling(renderer, scene, camera, stable) {
+const nodeBlend = item => !item.material.userData.wgslWorld;
+const nodeWithoutDepth = item => !item.material.depthWrite && nodeBlend(item);
+export function renderWithStableCulling(renderer, scene, camera, stable, inputs, color, sharedDepth = false) {
   if (!stable) return renderer.render(scene, camera);
   let state = cullingStates.get(renderer);
   if (!state) {
     state = { projection:new THREE.Matrix4(), inverse:new THREE.Matrix4() };
     cullingStates.set(renderer,state);
     state.project = renderer._projectObject;
-    state.restoreProjection = function(object, view, ...args) {
+    state.restoreProjection = function(object, view, order, list, clipping) {
       if (state.scene === object && state.view === view) {
         view.projectionMatrix.copy(state.projection);
         view.projectionMatrixInverse.copy(state.inverse);
         this._projectObject = state.project;
       }
-      return state.project.call(this,object,view,...args);
+      const result = state.project.call(this, object, view, order, list, clipping);
+      if (state.inputs && object === state.scene && view === state.view
+          && (list.transparent.some(nodeBlend) || list.opaque.some(state.sharedDepth ? nodeBlend : nodeWithoutDepth))) {
+        state.inputs.captureNodeColor(state.color);
+        state.captured = true;
+      }
+      return result;
     };
   }
   state.projection.copy(camera.projectionMatrix);
@@ -27,12 +35,20 @@ export function renderWithStableCulling(renderer, scene, camera, stable) {
   renderer._projectObject = state.restoreProjection;
   state.scene = scene;
   state.view = camera;
+  state.inputs = inputs;
+  state.color = color;
+  state.captured = false;
+  state.sharedDepth = sharedDepth;
   camera.projectionMatrix.copy(stable);
   camera.projectionMatrixInverse.copy(stable).invert();
-  try { return renderer.render(scene,camera); }
-  finally {
+  try {
+    const result = renderer.render(scene,camera);
+    if (state.captured) inputs.markNodeColor(color);
+    return result;
+  } finally {
     renderer._projectObject = state.project;
     state.scene = null;
+    state.inputs = state.color = null;
     camera.projectionMatrix.copy(state.projection);
     camera.projectionMatrixInverse.copy(state.inverse);
   }
@@ -106,12 +122,13 @@ export class WorldForegroundPass {
       }
       renderer.setRenderTarget(into);
       if (this.clearDepth && !depthCleared) renderer.clearDepth();
+      let firstLayer = true;
       for (const layer of this.layers) {
         const view = this.layerCameras.get(layer) || camera;
-        if (this.clearDepth && inputs) {
-          renderer.clearDepth();
-          inputs.clear();
-        } else if (view !== camera) renderer.clearDepth();
+        const sharedDepth = view === camera && !(firstLayer && this.clearDepth);
+        firstLayer = false;
+        if (inputs && surface) inputs.clear();
+        if (view !== camera) renderer.clearDepth();
         const mask = view.layers.mask;
         const jitterLayer = temporal && view !== camera;
         renderer._updateCamera(view);
@@ -132,10 +149,12 @@ export class WorldForegroundPass {
           const options = inputs ? { clipDepth: true, temporal: inputs } : foregroundDraw;
           world.draw(scene, view, into, 'background', options);
           world.draw(scene, view, into, 'opaque', options);
-          renderWithStableCulling(renderer, scene, view, temporal ? (jitterLayer ? this.stableProjection : temporal.current.projection) : null);
+          renderWithStableCulling(renderer, scene, view, temporal ? (jitterLayer ? this.stableProjection : temporal.current.projection) : null,
+            inputs, inputs && world.gpuTexture(into.texture), sharedDepth && !!surface);
           world.draw(scene, view, into, 'transparent', options);
-          if (inputs && this.clearDepth) surface.compose(inputs, temporal, view,
-            world.gpuTexture(into.depthTexture), world.gpuTexture(into.texture), world.gpuTexture(into.texture), true);
+          if (inputs && surface) surface.compose(inputs, temporal, view,
+            world.gpuTexture(into.depthTexture), world.gpuTexture(into.texture), world.gpuTexture(into.texture),
+            true, null, false, sharedDepth);
         } finally {
           if (jitterLayer) {
             view.projectionMatrix.copy(this.stableProjection);

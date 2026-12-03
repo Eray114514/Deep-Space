@@ -1056,6 +1056,7 @@ export const portOceanMaterial = worldMaterialPort(function (material) {
     chunkBundles: true,
     phase: 'transparent',
     state: { blend: 'alpha', depthWrite: true, cullMode: 'none' },
+    temporalWater: true,
     onCompile(mat, renderer) {
       const { uniforms } = runOnBeforeCompile(mat, renderer);
       mat.userData.wgslWorld.uniforms = {

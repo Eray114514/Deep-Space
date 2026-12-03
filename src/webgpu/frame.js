@@ -364,14 +364,20 @@ export class WebGPUFramePipeline {
   setSize(width, height, dpr = 1, displayDpr = dpr) {
     this._viewportWidth = width;
     this._viewportHeight = height;
-    const w = Math.max(1, Math.round(width * dpr)), h = Math.max(1, Math.round(height * dpr));
-    this.displayWidth = Math.max(1, Math.round(width * displayDpr));
+    const displayWidth = Math.max(1, Math.floor(width * displayDpr));
+    const displayHeight = Math.max(1, Math.floor(height * displayDpr));
+    let w = Math.max(1, Math.round(width * dpr)), h = Math.max(1, Math.round(height * dpr));
+    this.displayWidth = displayWidth;
     if (this.upscaler) {
+      // Three floors its drawing-buffer dimensions at fractional device DPR.
+      w = Math.min(w, displayWidth);
+      h = Math.min(h, displayHeight);
       this.fsrEnabled = w >= 8 && h >= 8 && w * h * 4 <= this.renderer.backend.device.limits.maxStorageBufferBindingSize;
       this.post.setTemporalAA(this.fsrEnabled);
     }
     this.composer.setSize(w, h);
-    this.post?.setSize(width * dpr, height * dpr, width * displayDpr, height * displayDpr);
+    if (this.upscaler) this.post.setSize(w, h, displayWidth, displayHeight);
+    else this.post?.setSize(width * dpr, height * dpr, width * displayDpr, height * displayDpr);
     this.invalidateTemporalHistory('resize');
   }
 
@@ -570,7 +576,8 @@ export class WebGPUFramePipeline {
         this.world.draw(this.scene, camera, target, 'opaque', drawOptions);
       }
       renderer.autoClear = false;
-      renderWithStableCulling(renderer, scene, camera, temporal ? state.current.projection : null);
+      renderWithStableCulling(renderer, scene, camera, temporal ? state.current.projection : null,
+        inputs, inputs && this.world.gpuTexture(target.texture));
       // Blended world surfaces (coronae, atmosphere shells) over three's scene.
       this.world?.draw(this.scene, camera, target, 'transparent', drawOptions);
       this.parkedInteriorPass?.draw(renderer, this.scene, camera, this.world, target, target, false, temporal ? state : null, inputs);
@@ -583,7 +590,7 @@ export class WebGPUFramePipeline {
               motionProjection: this.post.cloud.motionProjection,
               deck: this.world.gpuTexture(this.post.cloud.target.textures[1]),
               resolved: this.world.gpuTexture(this.post.cloud.compositeUniforms.tCloud.value),
-            } : null);
+            } : null, this.post.warp.enabled || this.post.portal.enabled || this.post.blackHole.enabled);
         }
         return this.foregroundPass.draw(renderer, scene, camera, this.world, into, target, reuseColor,
           temporal ? state : null, inputs, this.temporalSurface);

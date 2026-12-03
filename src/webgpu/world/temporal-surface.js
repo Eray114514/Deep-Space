@@ -23,7 +23,7 @@ struct Surface { @location(0) motion: vec2f, @location(1) reactive: f32, @locati
   let z = textureLoad(visible,p,0);
   let authored = textureLoad(tag,p,0).x;
   let blend = textureLoad(composition,p,0).x;
-  if (u.jitterLayer.z > 0.5 && z == 0.0 && authored < 0.0) { discard; }
+  if (u.jitterLayer.z > 0.5 && authored == -1.0 && (z == 0.0 || u.jitterLayer.w > 0.5)) { discard; }
   let size = vec2f(textureDimensions(visible));
   let uv = pixel.xy / size;
   let clip = vec4f(uv * vec2f(2,-2) + vec2f(-1,1), z, 1);
@@ -35,7 +35,8 @@ struct Surface { @location(0) motion: vec2f, @location(1) reactive: f32, @locati
   let b = textureLoad(composed,p,0).rgb;
   let diff = abs(a-b) / (vec3f(0.2) + max(a,b));
   let contribution = max(diff.r,max(diff.g,diff.b)) * u.effects.x;
-  let fallback = select(0.3, 0.0, matched || (authored < 0.0 && z == 0.0));
+  let nodeOverlay = authored == -2.0;
+  let fallback = select(0.3, 0.0, matched || (authored == -1.0 && z == 0.0));
   if (u.effects.y > 0.5) {
     let km = textureLoad(deck,vec2i(uv*vec2f(textureDimensions(deck))),0).z;
     let transmission = textureLoad(cloud,vec2i(uv*vec2f(textureDimensions(cloud))),0).a;
@@ -49,8 +50,8 @@ struct Surface { @location(0) motion: vec2f, @location(1) reactive: f32, @locati
       motion = mix(motion,clamp(cloudMotion,vec2f(-2),vec2f(2)),1.0-transmission);
     }
   }
-  let reactive = max(select(fallback,textureLoad(reaction,p,0).x,matched), contribution*0.55);
-  let mask = max(select(fallback,blend,matched), contribution);
+  let reactive = max(select(fallback,textureLoad(reaction,p,0).x,matched || nodeOverlay), contribution*0.55);
+  let mask = max(select(fallback,blend,matched || nodeOverlay), contribution);
   let distance = u.projection.y / max(z + u.projection.x, 1e-15);
   let mainZ = clamp(u.projection.w / max(distance,1e-8) - u.projection.z, 0.0, 1.0);
   return Surface(motion, reactive, mask, select(z, mainZ, u.jitterLayer.z > 0.5));
@@ -71,7 +72,7 @@ export class TemporalSurface {
       fragment: {module, entryPoint: 'fs', targets: temporalFormats.map(format => ({format}))}});
   }
 
-  compose(inputs, state, camera, depth, base, color, layer = false, clouds = null) {
+  compose(inputs, state, camera, depth, base, color, layer = false, clouds = null, distortion = false, sharedDepth = false) {
     const {device, data} = this;
     if (this.images[0]?.width !== depth.width || this.images[0]?.height !== depth.height) {
       this.images.forEach(t => t.destroy());
@@ -92,13 +93,15 @@ export class TemporalSurface {
     this.projection.elements[9] -= c.jitterNdc.y;
     last.current.multiplyMatrices(this.projection, camera.matrixWorldInverse);
     this.matrix.copy(last.valid ? last.vp : last.current);
-    if (last.valid && !layer) this.matrix.multiply(this.shift.makeTranslation(
+    if (!layer) this.worldCamera = camera;
+    if (last.valid && camera === this.worldCamera) this.matrix.multiply(this.shift.makeTranslation(
       c.origin.x-prev.origin.x, c.origin.y-prev.origin.y, c.origin.z-prev.origin.z));
     this.matrix.multiply(camera.matrixWorld).multiply(camera.projectionMatrixInverse);
     data.set(this.matrix.elements);
     data.set([camera.projectionMatrix.elements[10], camera.projectionMatrix.elements[14],
       c.projection.elements[10], c.projection.elements[14], inputs.jitter.x, inputs.jitter.y,
-      Number(layer), 0, Number(!layer && base !== color), Number(!!clouds), prev.jitterPixels.x, prev.jitterPixels.y], 16);
+      Number(layer), Number(sharedDepth), !layer && base !== color ? (distortion ? 1 : 0.28) : 0,
+      Number(!!clouds), prev.jitterPixels.x, prev.jitterPixels.y], 16);
     data.set(camera.projectionMatrixInverse.elements, 28);
     if (clouds) data.set(clouds.motionProjection.elements,44);
     device.queue.writeBuffer(this.constants, 0, data);

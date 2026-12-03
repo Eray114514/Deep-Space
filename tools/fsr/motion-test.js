@@ -80,10 +80,38 @@ try {
       rows.push({mode,x,y,expected:(mode==='static'?0:mode==='camera'?1:-1)*0.2/(6*Math.tan(Math.PI/6))});
       material.dispose();geometry.dispose();
     }
+    // A Three-only blended quad leaves depth untouched. Its visible color
+    // must mark the center while the uncovered corner keeps a clear mask.
+    const { renderWithStableCulling } = await import('/src/webgpu/world/foreground.js');
+    const overlayScene = new T.Scene();
+    const overlayCamera = new T.PerspectiveCamera(60, 1, 0.1, 100);
+    overlayCamera.position.z = 3;
+    overlayCamera.updateMatrixWorld();
+    renderer._updateCamera(overlayCamera);
+    overlayScene.add(new T.Mesh(new T.PlaneGeometry(2, 2), new T.MeshBasicMaterial({
+      color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false,
+    })));
+    renderer.setClearColor(0, 1);
+    renderer.clear();
+    renderer.autoClear = false;
+    temporal.begin(96, 96, false, jitter);
+    renderWithStableCulling(renderer, overlayScene, overlayCamera, overlayCamera.projectionMatrix.clone(),
+      temporal, world.gpuTexture(target.texture));
+    const encoder = device.createCommandEncoder();
+    encoder.copyTextureToBuffer({texture: temporal.images[1], origin: [48,48]}, {buffer: read}, [1,1]);
+    encoder.copyTextureToBuffer({texture: temporal.images[2], origin: [48,48]}, {buffer: read, offset: 4}, [1,1]);
+    encoder.copyTextureToBuffer({texture: temporal.images[2], origin: [0,0]}, {buffer: read, offset: 8}, [1,1]);
+    device.queue.submit([encoder.finish()]);
+    await read.mapAsync(GPUMapMode.READ);
+    const mapped = new Uint8Array(read.getMappedRange());
+    const overlay = [mapped[0], mapped[4], mapped[8]];
+    read.unmap();
     temporal.dispose();read.destroy();target.dispose();renderer.dispose();
-    return rows;
+    return { rows, overlay };
   });
-  console.table(results);
+  console.table(results.rows);
+  console.log('Three overlay reactive, composition and uncovered corner', results.overlay);
   assert.deepEqual(errors,[]);
-  for(const row of results)assert.ok(Math.abs(row.x-row.expected)<0.00015&&Math.abs(row.y)<0.00015,row.mode);
+  for(const row of results.rows)assert.ok(Math.abs(row.x-row.expected)<0.00015&&Math.abs(row.y)<0.00015,row.mode);
+  assert.ok(results.overlay[0] > 200 && results.overlay[1] > 200 && results.overlay[2] === 0);
 } finally {await browser.close();server.close();}

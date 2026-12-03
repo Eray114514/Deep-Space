@@ -38,7 +38,8 @@ export class TemporalInputs {
       this.views = this.images.map(t => t.createView());
     }
     // A numeric identity avoids keeping a linked list of old frame objects.
-    this.frame = { id: (this.frame?.id || 0) + 1, previousId: valid ? this.frame?.id : -1 };
+    const lastId = this.frame?.id ?? 0;
+    this.frame = { id: lastId + 1, previousId: valid && lastId ? lastId : -1 };
     this.jitter = jitter;
     this.clear();
   }
@@ -50,7 +51,55 @@ export class TemporalInputs {
     this.device.queue.submit([encoder.finish()]);
   }
 
+  // Three's blended decals and sprites can change HDR without writing depth.
+  // Capture their visible contribution between the two native draw phases.
+  captureNodeColor(color) {
+    if (!this.nodeColor || this.nodeColor.width !== color.width || this.nodeColor.height !== color.height) {
+      this.nodeColor?.destroy();
+      this.nodeColor = this.device.createTexture({ label: 'FSR before node materials',
+        size: [color.width, color.height], format: color.format,
+        usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING });
+    }
+    const encoder = this.device.createCommandEncoder();
+    encoder.copyTextureToTexture({ texture: color }, { texture: this.nodeColor }, [color.width, color.height]);
+    this.device.queue.submit([encoder.finish()]);
+  }
+
+  markNodeColor(color) {
+    if (!this.nodePipeline) {
+      const module = this.device.createShaderModule({ code: /* wgsl */`
+        @group(0) @binding(0) var before: texture_2d<f32>;
+        @group(0) @binding(1) var after: texture_2d<f32>;
+        @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+          return vec4f(vec2f(f32((i<<1u)&2u),f32(i&2u))*2.0-1.0,0.0,1.0);
+        }
+        struct Result { @location(0) reactive: f32, @location(1) composition: f32, @location(2) tag: f32 }
+        @fragment fn fs(@builtin(position) p: vec4f) -> Result {
+          let a = textureLoad(before,vec2i(p.xy),0).rgb;
+          let b = textureLoad(after,vec2i(p.xy),0).rgb;
+          let diff = abs(a-b)/(vec3f(0.05)+max(a,b));
+          let amount = min(1.0,max(diff.r,max(diff.g,diff.b)));
+          if (amount < 1.0/255.0) { discard; }
+          return Result(amount,amount,-2.0);
+        }` });
+      this.nodePipeline = this.device.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'vs' },
+        fragment: { module, entryPoint: 'fs', targets: temporalFormats.slice(1).map(format => ({ format })) } });
+    }
+    const encoder = this.device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({ colorAttachments: this.views.slice(1).map(view => ({
+      view, loadOp: 'load', storeOp: 'store' })) });
+    pass.setPipeline(this.nodePipeline);
+    pass.setBindGroup(0, this.device.createBindGroup({ layout: this.nodePipeline.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: this.nodeColor.createView() }, { binding: 1, resource: color.createView() },
+    ] }));
+    pass.draw(3);
+    pass.end();
+    this.device.queue.submit([encoder.finish()]);
+  }
+
   dispose() {
+    this.nodeColor?.destroy();
+    this.nodeColor = null;
     this.images.forEach(t => t.destroy());
     this.images = [];
   }

@@ -20,7 +20,7 @@ function functions(source) {
 
 export const temporalFormats = ['rg16float', 'r8unorm', 'r8unorm', 'r32float'];
 
-export function temporalShader(source, vertex, transparent, streams = 0, attributesList = [], points = false) {
+export function temporalShader(source, vertex, transparent, streams = 0, attributesList = [], points = false, water = false) {
   // Comments sometimes contain example signatures or unmatched braces.
   let code = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
   const funcs = functions(code), vs = funcs.get(vertex), fs = funcs.get('fs');
@@ -109,13 +109,17 @@ export function temporalShader(source, vertex, transparent, streams = 0, attribu
     + ') -> ' + fs.type.replace(attributes, '') + ' ' + shade);
   extra.push('struct TemporalPixel { @location(0) color: vec4f, @location(1) motion: vec4f, @location(2) reactive: f32, @location(3) composition: f32, @location(4) surfaceDepth: f32,'
     + (customDepth ? '@builtin(frag_depth) depth: f32,' : '') + '}');
+  // Waves already supply velocity and depth. Keep history over opaque ocean
+  // while increasing rejection where the bottom and surface mix.
+  let masks = transparent ? 'clamp(c.a*0.85, 0.0, 0.95), clamp(c.a, 0.0, 1.0)' : '0.0, 0.0';
+  if (water) masks = 'clamp(c.a*(0.2+1.6*(1.0-c.a)),0.0,1.0), clamp(c.a*(0.12+2.0*(1.0-c.a)),0.0,1.0)';
   extra.push('@diagnostic(off, derivative_uniformity) @fragment fn temporalFragment(' + (params ? params.replace(/,\s*$/, '') + ', ' : '')
     + (scalar ? '@builtin(position) pixel: vec4f, ' : '') + '@location(' + location + ') prior: vec4f) -> TemporalPixel {'
     + 'let shaded = fsrShade(' + argNames.join(',') + '); let c = ' + color + ';'
     + 'let uv = (' + fragPos + '.xy - CameraPairData.jitter.xy) / CameraPairData.current.viewport.zw;'
     + 'let motion = select(vec2f(0), prior.xy / max(prior.w, 1e-8) * vec2f(0.5,-0.5) + 0.5 - uv, prior.w > 0.0);'
     + 'return TemporalPixel(c, vec4f(clamp(motion,vec2f(-2),vec2f(2)),0.0,clamp(c.a,0.0,1.0)), '
-    + (transparent ? 'clamp(c.a*0.85, 0.0, 0.95), clamp(c.a, 0.0, 1.0)' : '0.0, 0.0')
+    + masks
     + ', ' + (customDepth ? 'shaded.depth, shaded.depth' : fragPos + '.z') + '); }');
   return code + '\n' + extra.join('\n');
 }
