@@ -1202,7 +1202,12 @@ function setRenderDpr(next, { defer = false } = {}) {
   // The hero ship is a high-frequency foreground asset; dropping below the
   // display's normal desktop scaling makes its wing silhouette visibly stair-
   // stepped even with post AA. Low quality remains an explicit opt-in.
-  const qualityFloor = QUALITY_PROFILE.dprMin;
+  // Adaptive quality used to drop a 1.5x HiDPI laptop to 0.9 (36% of the
+  // native pixels) as soon as a landed view missed 60 fps, which read as a
+  // blurry image. Keep resolution, the most visible budget, within a share of
+  // the display's native ratio; the other adaptive levers still apply.
+  const nativeShare = QUALITY_PROFILE.id === 'ultra' ? 0.8 : QUALITY_PROFILE.id === 'balanced' ? 0.7 : 0;
+  const qualityFloor = Math.max(QUALITY_PROFILE.dprMin, computeCeilingDpr() * nativeShare);
   const qualityCeiling = Math.max(qualityFloor, MAX_DPR);
   const dpr = clamp(next, qualityFloor, qualityCeiling);
   if (defer) {
