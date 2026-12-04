@@ -1,0 +1,227 @@
+<!doctype html>
+<!-- Plant gallery for E8: the home planet's generated species, shrub and grass
+     levels rendered on their own with a plain sun/sky rig (WebGL2, not the
+     game's lighting). Driven by tools/plant-shots.js; open by hand at
+     /tools/plant-gallery.html?view=<name> to look around. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>plant gallery</title>
+<style>html,body{margin:0;background:#888;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">
+{ "imports": { "three": "../vendor/three.module.js", "three/webgpu": "../vendor/three.webgpu.js", "three/tsl": "../vendor/three.tsl.js", "three/addons/": "../node_modules/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { Planet } from '../src/planet.js';
+import { buildFlora } from '../src/flora.js';
+import { canonicalHomeBody } from './canonical-planet-fixture.js';
+import { makeRng } from '../src/rng.js';
+
+const params = new URLSearchParams(location.search);
+const W = 1280, H = 720;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const home = canonicalHomeBody();
+const type = params.get('type');
+const spec = type ? { ...home.spec, seed: 'GALLERY-' + type, type } : home.spec;
+const planet = new Planet({ seed: spec.seed, name: spec.name, posUniv: new THREE.Vector3(), type: spec.type,
+  isMoon: spec.isMoon, radius: spec.radius, atmosphere: spec.atmosphere, clouds: spec.clouds,
+  formation: spec.formation, ringSystem: spec.ringSystem, tuning: type ? {} : home.tuning });
+const t0 = performance.now();
+const flora = buildFlora(planet);
+const buildMs = performance.now() - t0;
+const trees = flora.trees;
+
+const scene = new THREE.Scene();
+const skyColor = new THREE.Color(0.55, 0.7, 0.95);
+scene.background = skyColor.clone();
+scene.fog = new THREE.Fog(skyColor.clone(), 300, 3500);
+const hemi = new THREE.HemisphereLight(new THREE.Color(0.75, 0.85, 1.0), new THREE.Color(0.32, 0.36, 0.22), 1.1);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(new THREE.Color(1, 0.94, 0.86), 2.6);
+sun.position.set(30, 45, 20);
+sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096);
+sun.shadow.camera.left = -40; sun.shadow.camera.right = 40;
+sun.shadow.camera.top = 40; sun.shadow.camera.bottom = -40;
+sun.shadow.camera.far = 200;
+sun.shadow.bias = -0.0004;
+scene.add(sun, sun.target);
+
+// soil-coloured ground so grass gaps read as they do in game
+const groundColor = flora.grassTint.clone().lerp(new THREE.Color(0.2, 0.15, 0.09), 0.55).multiplyScalar(0.8);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000).rotateX(-Math.PI / 2),
+  new THREE.MeshLambertMaterial({ color: groundColor }));
+ground.receiveShadow = true;
+scene.add(ground);
+
+const foliageMat = new THREE.MeshLambertMaterial({ map: trees.atlas, vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide });
+const shrubMat = new THREE.MeshLambertMaterial({ map: trees.atlas, vertexColors: true, alphaTest: 0.22, side: THREE.DoubleSide });
+// game multiplies bark by 3.4 on WebGPU; mimic in the gallery
+foliageMat.onBeforeCompile = (s) => {
+  s.vertexShader = s.vertexShader.replace('#include <uv_pars_vertex>', '#include <uv_pars_vertex>\nvarying float vBark;')
+    .replace('#include <uv_vertex>', '#include <uv_vertex>\nvBark = step(uv.x, 0.5);');
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vBark;')
+    .replace('#include <alphatest_fragment>', 'diffuseColor.rgb *= mix(1.0, 3.4, vBark);\n#include <alphatest_fragment>');
+};
+const grassMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+// like the game's foliage shaders: a card or blade keeps one lighting normal on both faces
+const noFlip = (m) => {
+  const prev = m.onBeforeCompile;
+  m.onBeforeCompile = (s) => {
+    prev?.(s);
+    s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>',
+      'float faceDirection = gl_FrontFacing ? 1.0 : -1.0;\n' +
+      'vec3 normal = normalize( vNormal );\n' +
+      'vec3 nonPerturbedNormal = normal;');
+  };
+};
+[foliageMat, shrubMat, grassMat].forEach(noFlip);
+const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: trees.atlas, alphaTest: 0.4, side: THREE.DoubleSide });
+
+const tris = (g) => (g.index ? g.index.count : g.attributes.position.count) / 3;
+const group = new THREE.Group();
+scene.add(group);
+const camera = new THREE.PerspectiveCamera(60, W / H, 0.05, 8000);
+
+function addPlant(geometry, x, z, rot = 0, s = 1, material = foliageMat) {
+  const m = new THREE.Mesh(geometry, material);
+  m.position.set(x, 0, z); m.rotation.y = rot; m.scale.setScalar(s);
+  m.castShadow = true; m.receiveShadow = true; m.customDepthMaterial = depthMat;
+  group.add(m);
+  return m;
+}
+// grass field like the game: ~6 patches per m2, jittered grid, random yaw,
+// tint = ground colour lerped 0.44 toward the planet's grass tint
+function addGrass(geometry, x0, z0, x1, z1, perM2 = 6, seed = 'g') {
+  const rng = makeRng('gallery-' + seed);
+  const step = 1 / Math.sqrt(perM2);
+  const nx = Math.ceil((x1 - x0) / step), nz = Math.ceil((z1 - z0) / step);
+  const im = new THREE.InstancedMesh(geometry, grassMat, nx * nz);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
+  const tint = new THREE.Color(0.2, 0.32, 0.1).lerp(flora.grassTint, 0.44);
+  const c = new THREE.Color();
+  let n = 0;
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    const v = rng();
+    p.set(x0 + (i + rng()) * step, 0, z0 + (j + rng()) * step);
+    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rng() * Math.PI * 2);
+    const w = 0.78 + 0.14 * v;
+    s.set(w, w * (0.97 + 0.16 * rng()), w);
+    m.compose(p, q, s);
+    im.setMatrixAt(n, m);
+    im.setColorAt(n, c.copy(tint).multiplyScalar(0.95 + 0.16 * rng()));
+    n++;
+  }
+  im.count = n;
+  im.receiveShadow = true;
+  group.add(im);
+  return im;
+}
+
+const species = [...trees.species, trees.shrub];
+const VIEWS = {};
+species.forEach((sp, k) => {
+  const tag = k < trees.species.length ? 'tree' + k : 'shrub';
+  const h = sp.height;
+  const isShrub = tag === 'shrub';
+  VIEWS[tag + '-close'] = () => {
+    addGrass(flora.grass, -12, -12, 12, 12, 6, tag);
+    addPlant(isShrub ? flora.shrub : sp.geometries.near, 0, 0, 0.4, 1, isShrub ? shrubMat : foliageMat);
+    if (isShrub) { camera.position.set(2.2, 1.3, 2.4); camera.lookAt(0, 0.7, 0); }
+    else { camera.position.set(3.2, 1.7, 3.6); camera.lookAt(0, 3.4, 0); camera.fov = 75; }
+  };
+  VIEWS[tag + '-mid'] = () => {
+    addGrass(flora.grass, -20, -20, 20, 20, 6, tag);
+    addPlant(isShrub ? flora.shrub : sp.geometries.near, 0, 0, 0.4, 1, isShrub ? shrubMat : foliageMat);
+    const d = isShrub ? 6 : h * 1.45;
+    camera.position.set(d * 0.8, 1.7, d * 0.6); camera.lookAt(0, h * 0.5, 0);
+  };
+  // the four levels side by side at the same scale, then at their real range
+  VIEWS[tag + '-lods'] = () => {
+    const levels = ['near', 'mid', 'far', 'horizon'];
+    const sx = Math.max(sp.width * 0.55, h * 0.75);
+    levels.forEach((lvl, i) => {
+      const g = isShrub && lvl !== 'horizon' ? flora.shrub : sp.geometries[lvl];
+      addPlant(g, (i - 1.5) * sx, 0, 0.4, 1, isShrub ? shrubMat : foliageMat);
+    });
+    camera.position.set(0, h * 0.45, sx * 3.2); camera.lookAt(0, h * 0.45, 0);
+  };
+  VIEWS[tag + '-far'] = () => {
+    const rng = makeRng('gallery-stand-' + tag);
+    for (let i = 0; i < 70; i++) {
+      const d = 60 + rng() * 900, a = (rng() - 0.5) * 1.2;
+      const lvl = isShrub ? null : d < 160 ? 'near' : d < 430 ? 'mid' : 'far';
+      addPlant(isShrub ? flora.shrub : sp.geometries[lvl], Math.sin(a) * d, -Math.cos(a) * d, rng() * 6.28,
+        0.75 + rng() * 0.5, isShrub ? shrubMat : foliageMat);
+    }
+    camera.position.set(0, isShrub ? 2 : 6, 40); camera.lookAt(0, isShrub ? 1 : 8, -200);
+  };
+});
+VIEWS['grass-close'] = () => {
+  addGrass(flora.grass, -8, -8, 8, 8, 6, 'gc');
+  camera.position.set(0, 1.0, 2.2); camera.lookAt(0, 0.1, -0.6);
+};
+VIEWS['grass-walk'] = () => {
+  addGrass(flora.grass, -8, -10, 8, 6, 6, 'gw');
+  addGrass(flora.grassMid, -28, -30, 28, -10, 6, 'gwm');
+  addGrass(flora.grassFar, -90, -100, 90, -30, 6, 'gwf');
+  camera.position.set(0, 1.7, 4); camera.lookAt(0, 0.6, -14);
+};
+VIEWS['grass-levels'] = () => {
+  addGrass(flora.grass, -4.5, -2, -1.5, 2, 6, 'l0');
+  addGrass(flora.grassMid, -1.5, -2, 1.5, 2, 6, 'l1');
+  addGrass(flora.grassFar, 1.5, -2, 4.5, 2, 6, 'l2');
+  camera.position.set(0, 1.4, 4.2); camera.lookAt(0, 0.15, 0);
+};
+VIEWS['edge'] = () => {
+  addGrass(flora.grass, -10, -10, 10, 6, 6, 'e0');
+  addGrass(flora.grassMid, -30, -30, 30, -10, 6, 'e1');
+  const rng = makeRng('gallery-edge');
+  for (let i = 0; i < 40; i++) {
+    const sp = trees.species[i % trees.species.length];
+    const x = (rng() - 0.5) * 70, z = -18 - rng() * 40;
+    addPlant(sp.geometries.near, x, z, rng() * 6.28, 0.8 + rng() * 0.45);
+  }
+  for (let i = 0; i < 9; i++) addPlant(flora.shrub, (rng() - 0.5) * 30, -6 - rng() * 14, rng() * 6.28, 0.5 + rng() * 0.6, shrubMat);
+  camera.position.set(0, 1.7, 6); camera.lookAt(0, 4.5, -20);
+};
+
+function clear() {
+  for (const c of [...group.children]) group.remove(c);
+  camera.fov = 60;
+}
+function show(name) {
+  clear();
+  VIEWS[name]();
+  camera.updateProjectionMatrix();
+  sun.target.position.set(camera.position.x, 0, camera.position.z - 10);
+  sun.position.copy(sun.target.position).add(new THREE.Vector3(30, 45, 20));
+  renderer.render(scene, camera);
+}
+window.GALLERY = {
+  ready: true,
+  views: () => Object.keys(VIEWS),
+  shot: (name) => { show(name); return renderer.domElement.toDataURL('image/jpeg', 0.93).split(',')[1]; },
+  info: () => ({
+    buildMs: Math.round(buildMs),
+    species: species.map(sp => ({ name: sp.name, height: sp.height, width: sp.width,
+      tris: Object.fromEntries(Object.entries(sp.geometries).map(([k, g]) => [k, tris(g)])) })),
+    grass: { near: tris(flora.grass), mid: tris(flora.grassMid), far: tris(flora.grassFar) },
+    shrubDrawn: tris(flora.shrub),
+  }),
+};
+show(params.get('view') || 'edge');
+</script>
+</body>
+</html>
