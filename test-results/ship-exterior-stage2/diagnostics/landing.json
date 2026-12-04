@@ -1,0 +1,78 @@
+[
+  {
+    "id": "planet-0",
+    "type": "lava",
+    "padTilt": 1.630569350305601,
+    "gear": {
+      "hoverMode": null,
+      "orbitalStandby": false,
+      "recallInFlight": false,
+      "gearOffsets": [
+        0.0011,
+        -0.0001,
+        -0.0001
+      ],
+      "padGaps": [
+        0,
+        0,
+        0
+      ],
+      "gearT": 1,
+      "parkAmt": 1
+    },
+    "lowerMeshGaps": [
+      {
+        "analytic": -0.12598520645406097,
+        "rendered": 0.016553053224924952
+      },
+      {
+        "analytic": -0.07674145023338497,
+        "rendered": -0.1386255170800723
+      },
+      {
+        "analytic": -0.07077469129581004,
+        "rendered": -0.1352800588356331
+      }
+    ],
+    "ramp": 0.853515625,
+    "mode": "parked"
+  },
+  {
+    "id": "planet-3",
+    "type": "desert",
+    "padTilt": 1.2927201399840562,
+    "gear": {
+      "hoverMode": null,
+      "orbitalStandby": false,
+      "recallInFlight": false,
+      "gearOffsets": [
+        -0.0623,
+        -0.0621,
+        -0.0622
+      ],
+      "padGaps": [
+        -0.0001,
+        0,
+        0
+      ],
+      "gearT": 1,
+      "parkAmt": 1
+    },
+    "lowerMeshGaps": [
+      {
+        "analytic": -0.09980221453588456,
+        "rendered": -0.16684460290707648
+      },
+      {
+        "analytic": -0.03653967712307349,
+        "rendered": 0.031776420888490975
+      },
+      {
+        "analytic": -0.14181974058737978,
+        "rendered": -0.10439058064366691
+      }
+    ],
+    "ramp": 0.82861328125,
+    "mode": "parked"
+  }
+]

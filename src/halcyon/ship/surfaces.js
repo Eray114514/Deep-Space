@@ -19,9 +19,9 @@ import { webgpuPort } from '../../webgpu/registry.js';
    baked convexity); bare / bareMetal: what shows through when it does. */
 const PRIMER = [0.30, 0.31, 0.32], ALLOY = [0.56, 0.58, 0.62];
 const FINISH = {
-  'basalt-lacquer': { environment: 0.63, diffuseCoating: true, side: THREE.DoubleSide, tint: 0.06, rough: 0.085, grime: 0.07, noise: 0.055, coat: 0.33, coatRough: 0.23, relief: 'satin', roughOverride: 0.39, wear: 0.15, panels: 0.60 },
-  'graphite-satin': { environment: 0.66, diffuseCoating: true, side: THREE.DoubleSide, tint: 0.065, rough: 0.07, grime: 0.09, noise: 0.07, roughOverride: 0.49, metalOverride: 0.30, wear: 0.22, panels: 0.42, relief: 'anodized' },
-  'carbon-laminate': { environment: 0.48, diffuseCoating: true, side: THREE.DoubleSide, tint: 0.04, rough: 0.06, grime: 0.05, noise: 0.04, coat: 0.20, coatRough: 0.30, relief: 'weave' },
+  'basalt-lacquer': { environment: 1.12, diffuseCoating: true, side: THREE.DoubleSide, tint: 0.06, rough: 0.085, grime: 0.07, noise: 0.055, coat: 0.64, coatRough: 0.21, relief: 'satin', roughOverride: 0.32, wear: 0.15, panels: 0.60 },
+  'graphite-satin': { environment: 0.95, diffuseCoating: true, side: THREE.DoubleSide, tint: 0.065, rough: 0.07, grime: 0.09, noise: 0.07, coat: 0.24, coatRough: 0.36, roughOverride: 0.47, metalOverride: 0.30, wear: 0.22, panels: 0.42, relief: 'anodized' },
+  'carbon-laminate': { environment: 1.02, diffuseCoating: true, side: THREE.DoubleSide, tint: 0.04, rough: 0.06, grime: 0.05, noise: 0.04, coat: 0.43, coatRough: 0.15, relief: 'weave' },
   'hot-ceramic': { tint: 0.06, rough: 0.07, grime: 0.11, noise: 0.045, environment: 0.46, roughOverride: 0.74 },
   'blasted-titanium': { tint: 0.04, rough: 0.09, grime: 0.09, noise: 0.06, environment: 0.92, relief: 'brushed', wear: 0.18 },
   'service-graphite': { tint: 0.04, rough: 0.05, grime: 0.06, noise: 0.04, environment: 0.74 },
@@ -96,7 +96,7 @@ const DEFAULT_FINISH = { tint: 0.1, rough: 0.1, grime: 0.1, noise: 0.08 };
 
 /* display intensities: the file's values are tuned as Cycles light sources */
 const EMISSIVE = {
-  'drive-slit': 1.40, 'radiator-core': 0.65, lampWarm: 1.26, lampCool: 1.24, lampAmber: 2.6, lampCyan: 1.5, lampStrip: 2.2,
+  'position-port': 1.7, 'position-starboard': 1.7, 'drive-slit': 1.40, 'radiator-core': 0.65, lampWarm: 1.26, lampCool: 1.24, lampAmber: 2.6, lampCyan: 1.5, lampStrip: 2.2,
   lampWhite: 4.0, lampRed: 5.0, lampGreen: 5.0, strobe: 0.05,
   btnGreen: 1.8, btnAmber: 1.8, btnWhite: 1.8, engineCore: 3.2, screen: 1.0,
 };

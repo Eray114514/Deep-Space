@@ -1,0 +1,186 @@
+[
+  {
+    "label": "parked",
+    "exteriorProbe": [
+      {
+        "cubeUV": true,
+        "intensity": 1.0632160587694106,
+        "coat": 0.64,
+        "roughness": 0.32
+      }
+    ],
+    "ssrEnabled": true,
+    "indirectFade": 1,
+    "mode": "parked",
+    "sweepDeg": 46,
+    "radiatorOpen": 0,
+    "liftOpen": 0,
+    "airDensity": 0.5921,
+    "enginePower": 0,
+    "state": "landed",
+    "gear": 1,
+    "ramp": 0.772,
+    "time": 222431.30000000447
+  },
+  {
+    "label": "liftoff",
+    "exteriorProbe": [
+      {
+        "cubeUV": true,
+        "intensity": 1.063217578184039,
+        "coat": 0.64,
+        "roughness": 0.32
+      }
+    ],
+    "ssrEnabled": true,
+    "indirectFade": 1,
+    "mode": "hover",
+    "sweepDeg": 45.54,
+    "radiatorOpen": 0,
+    "liftOpen": 0.045,
+    "airDensity": 0.5921,
+    "enginePower": 0.153,
+    "state": "takeoff",
+    "gear": 1,
+    "ramp": 0,
+    "time": 225125.70000000298
+  },
+  {
+    "label": "gear-retracting",
+    "exteriorProbe": [
+      {
+        "cubeUV": true,
+        "intensity": 1.0632516731848238,
+        "coat": 0.64,
+        "roughness": 0.32
+      }
+    ],
+    "ssrEnabled": true,
+    "indirectFade": 1,
+    "mode": "hover",
+    "sweepDeg": 37.63,
+    "radiatorOpen": 0,
+    "liftOpen": 0.823,
+    "airDensity": 0.5922,
+    "enginePower": 0.819,
+    "state": "takeoff",
+    "gear": 0.729,
+    "ramp": 0,
+    "time": 226178.5
+  },
+  {
+    "label": "atmosphere",
+    "exteriorProbe": [
+      {
+        "cubeUV": true,
+        "intensity": 1.1257678293388067,
+        "coat": 0.64,
+        "roughness": 0.32
+      }
+    ],
+    "ssrEnabled": true,
+    "indirectFade": 1,
+    "mode": "atmosphere",
+    "sweepDeg": 0,
+    "radiatorOpen": 0,
+    "liftOpen": 0,
+    "airDensity": 0.6699,
+    "enginePower": 0.1,
+    "state": "space",
+    "gear": 0,
+    "ramp": 0,
+    "time": 232306.80000000447
+  },
+  {
+    "label": "vacuum",
+    "exteriorProbe": [
+      {
+        "cubeUV": true,
+        "intensity": 0.5873280000039892,
+        "coat": 0.64,
+        "roughness": 0.32
+      }
+    ],
+    "ssrEnabled": true,
+    "indirectFade": 0,
+    "mode": "vacuum",
+    "sweepDeg": 46,
+    "radiatorOpen": 0.994,
+    "liftOpen": 0,
+    "airDensity": 0,
+    "enginePower": 0.1,
+    "state": "space",
+    "gear": 0,
+    "ramp": 0,
+    "time": 239571.30000000447
+  },
+  {
+    "label": "boost",
+    "exteriorProbe": [
+      {
+        "cubeUV": true,
+        "intensity": 0.5873280000089539,
+        "coat": 0.64,
+        "roughness": 0.32
+      }
+    ],
+    "ssrEnabled": true,
+    "indirectFade": 0,
+    "mode": "boost",
+    "sweepDeg": 46,
+    "radiatorOpen": 0,
+    "liftOpen": 0,
+    "airDensity": 0,
+    "enginePower": 1.015,
+    "state": "space",
+    "gear": 0,
+    "ramp": 0,
+    "time": 240985.80000000447
+  },
+  {
+    "label": "approach",
+    "exteriorProbe": [
+      {
+        "cubeUV": true,
+        "intensity": 1.1932204900673289,
+        "coat": 0.64,
+        "roughness": 0.32
+      }
+    ],
+    "ssrEnabled": true,
+    "indirectFade": 1,
+    "mode": "hover",
+    "sweepDeg": 39.13,
+    "radiatorOpen": 0,
+    "liftOpen": 0.091,
+    "airDensity": 0.7539,
+    "enginePower": 0.293,
+    "state": "landing",
+    "gear": 0,
+    "ramp": 0,
+    "time": 242715
+  },
+  {
+    "label": "ramp-down",
+    "exteriorProbe": [
+      {
+        "cubeUV": true,
+        "intensity": 1.2069293781179187,
+        "coat": 0.64,
+        "roughness": 0.32
+      }
+    ],
+    "ssrEnabled": true,
+    "indirectFade": 1,
+    "mode": "parked",
+    "sweepDeg": 46,
+    "radiatorOpen": 0,
+    "liftOpen": 0,
+    "airDensity": 0.7709,
+    "enginePower": 0,
+    "state": "landed",
+    "gear": 1,
+    "ramp": 0.762,
+    "time": 248691.1000000015
+  }
+]

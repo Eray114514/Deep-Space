@@ -208,6 +208,9 @@ export function assembleShip(gltf, def, probes = null) {
   };
   const wings = ['port', 'stbd'].map(side => moving('wing-' + side));
   const louvers = [...root.children].filter(node => node.name.startsWith('louver-'));
+  for (const shutter of louvers) {
+    shutter.userData.openDelay = Number(shutter.name.split('-').at(-1)) * 0.024;
+  }
   extGroup.add(...louvers);
   const lifts = ['fore-port', 'fore-stbd', 'aft-port', 'aft-stbd'].map(name => {
     const node = moving('lift-' + name);
@@ -292,6 +295,7 @@ export function assembleShip(gltf, def, probes = null) {
   const GLOW = { green: [0x30ff70, 1.5, 0.9], red: [0xff2a18, 1.5, 0.9], white: [0xfff2dc, 0.7, 0.6],
     strobe: [0xffffff, 3.2, 0], landing: [0xfff4e0, 1.1, 0.55] };
   const strobeGlows = [];
+  const approachLamps = [];
   for (const child of [...root.children]) {
     const match = /^glow-([a-z]+)/.exec(child.name);
     if (!match || !GLOW[match[1]]) continue;
@@ -307,6 +311,14 @@ export function assembleShip(gltf, def, probes = null) {
     sprite.renderOrder = 9;
     extGroup.add(sprite);
     if (match[1] === 'strobe') strobeGlows.push(sprite);
+    if (match[1] === 'landing') {
+      const pool = new THREE.PointLight(0xffefd7, 0, 15, 2);
+      pool.position.copy(child.position);
+      pool.position.y -= 0.4;
+      pool.position.z -= 0.7;
+      extGroup.add(pool);
+      approachLamps.push({ pool, sprite });
+    }
   }
   const plumes = [addInstances(plumeGeometry(), plumeMaterial(), 'engine-plume-volume', 3)];
   const glowRings = [addInstances(nozzleGlowGeometry(), haloMaterial(), 'engine-plume-throat', 2, true)];
@@ -446,7 +458,7 @@ export function assembleShip(gltf, def, probes = null) {
   intGroup.add(barrier);
 
   return {
-    ext: { group: extGroup, hull, farHull, rampPivot, pressurePlug, wings, louvers, lifts, plumes, glowRings, strobes, strobeGlows, gear, engines },
+    ext: { group: extGroup, hull, farHull, rampPivot, pressurePlug, wings, louvers, lifts, plumes, glowRings, strobes, strobeGlows, approachLamps, gear, engines },
     bakedLight,
     int: {
       group: intGroup, barrier, lights, doors: cabinDoors, fans, hook, lightSwitch, lockers, bunkLamps,

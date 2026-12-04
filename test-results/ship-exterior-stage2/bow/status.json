@@ -1,0 +1,258 @@
+{
+  "mode": "isobath-stage1",
+  "capturedAt": "2026-12-04T19:09:33.134Z",
+  "viewport": {
+    "width": 1600,
+    "height": 900
+  },
+  "chromePath": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "backend": "webgpu",
+  "requested": "webgpu",
+  "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "quality": "ultra",
+  "dpr": 1,
+  "version": "0.43.0",
+  "codexDir": "test-results/ship-design/codex",
+  "outDir": "test-results/ship-exterior-stage2/bow",
+  "shotCount": 2,
+  "errorCount": 0,
+  "errors": [],
+  "shots": [
+    {
+      "id": "04-ground-front34",
+      "index": 4,
+      "group": "地面人眼",
+      "title": "地面人眼 · 前 3/4",
+      "codexFile": "04-approach.png",
+      "rawPath": "test-results\\ship-exterior-stage2\\bow\\raw\\04-ground-front34.png",
+      "rendererBackend": "webgpu",
+      "rendererRequested": "webgpu",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "gameState": "walk",
+      "viewMode": "chase",
+      "alt": 2,
+      "fov": 62,
+      "calls": 4052,
+      "tris": 237569,
+      "environment": {
+        "atmosphere": 0.602,
+        "day": 1,
+        "sunset": 0,
+        "skyIrradiance": 0.602
+      },
+      "sunAltitudeDeg": 35.97,
+      "landing": {
+        "hoverMode": null,
+        "orbitalStandby": false,
+        "recallInFlight": false,
+        "gearOffsets": [
+          0,
+          0,
+          0
+        ],
+        "padGaps": [
+          0,
+          0,
+          0
+        ],
+        "gearT": 1,
+        "parkAmt": 1
+      },
+      "shipView": {
+        "viewMode": "chase",
+        "viewBlend": 1,
+        "parkedCamBlend": 1,
+        "shipwalk": false,
+        "walkPos": [
+          0,
+          0,
+          -6.4
+        ],
+        "walkYaw": 3.141592653589793,
+        "rampT": 0,
+        "rampTarget": 0,
+        "rampWalkable": false,
+        "seatT": 1
+      },
+      "shipExt": {
+        "exteriorProbe": [
+          {
+            "cubeUV": true,
+            "intensity": 0.6026927633028553,
+            "coat": 0.33,
+            "roughness": 0.39
+          }
+        ],
+        "ssrEnabled": true,
+        "indirectFade": 1,
+        "mode": "parked",
+        "sweepDeg": 46,
+        "radiatorOpen": 0,
+        "liftOpen": 0,
+        "airDensity": 0.6024,
+        "enginePower": 0
+      },
+      "framing": {
+        "applicable": true,
+        "inFront": true,
+        "clipped": false,
+        "boundsLocal": {
+          "min": [
+            -18.879817197649515,
+            -2.2600016605574633,
+            -19.114137649536133
+          ],
+          "max": [
+            18.879817197649505,
+            4.21500015258789,
+            20.022268295288086
+          ],
+          "size": [
+            37.75963439529902,
+            6.475001813145353,
+            39.13640594482422
+          ],
+          "center": [
+            -5.329070518200751e-15,
+            0.9774992460152132,
+            0.45406532287597656
+          ]
+        },
+        "minX": 0.1696,
+        "maxX": 0.7488,
+        "minY": 0.4006,
+        "maxY": 0.6018,
+        "widthPct": 57.9,
+        "heightPct": 20.1,
+        "centerOffsetX": -0.041,
+        "centerOffsetY": 0.001
+      },
+      "inertMaterials": [],
+      "sceneIdle": false,
+      "extra": {
+        "walkerDist": 32.32,
+        "groundDeltaM": -1.84,
+        "eyeHeight": 1.7
+      },
+      "warnings": []
+    },
+    {
+      "id": "05-ground-side",
+      "index": 5,
+      "group": "地面人眼",
+      "title": "地面人眼 · 侧面",
+      "codexFile": "05-ground.png",
+      "rawPath": "test-results\\ship-exterior-stage2\\bow\\raw\\05-ground-side.png",
+      "rendererBackend": "webgpu",
+      "rendererRequested": "webgpu",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "gameState": "walk",
+      "viewMode": "chase",
+      "alt": 2,
+      "fov": 62,
+      "calls": 6252,
+      "tris": 638977,
+      "environment": {
+        "atmosphere": 0.602,
+        "day": 1,
+        "sunset": 0,
+        "skyIrradiance": 0.602
+      },
+      "sunAltitudeDeg": 35.97,
+      "landing": {
+        "hoverMode": null,
+        "orbitalStandby": false,
+        "recallInFlight": false,
+        "gearOffsets": [
+          0,
+          0,
+          0
+        ],
+        "padGaps": [
+          0,
+          0,
+          0
+        ],
+        "gearT": 1,
+        "parkAmt": 1
+      },
+      "shipView": {
+        "viewMode": "chase",
+        "viewBlend": 1,
+        "parkedCamBlend": 1,
+        "shipwalk": false,
+        "walkPos": [
+          0,
+          0,
+          -6.4
+        ],
+        "walkYaw": 3.141592653589793,
+        "rampT": 0,
+        "rampTarget": 0,
+        "rampWalkable": false,
+        "seatT": 1
+      },
+      "shipExt": {
+        "exteriorProbe": [
+          {
+            "cubeUV": true,
+            "intensity": 0.6026750561569278,
+            "coat": 0.33,
+            "roughness": 0.39
+          }
+        ],
+        "ssrEnabled": true,
+        "indirectFade": 1,
+        "mode": "parked",
+        "sweepDeg": 46,
+        "radiatorOpen": 0,
+        "liftOpen": 0,
+        "airDensity": 0.6023,
+        "enginePower": 0
+      },
+      "framing": {
+        "applicable": true,
+        "inFront": true,
+        "clipped": false,
+        "boundsLocal": {
+          "min": [
+            -18.87981719764951,
+            -2.2600016605574647,
+            -19.114137649536133
+          ],
+          "max": [
+            18.87981719764951,
+            4.2150001525878915,
+            20.022268295288086
+          ],
+          "size": [
+            37.75963439529902,
+            6.475001813145356,
+            39.13640594482422
+          ],
+          "center": [
+            0,
+            0.9774992460152134,
+            0.45406532287597656
+          ]
+        },
+        "minX": 0.159,
+        "maxX": 0.929,
+        "minY": 0.4038,
+        "maxY": 0.6311,
+        "widthPct": 77,
+        "heightPct": 22.7,
+        "centerOffsetX": 0.044,
+        "centerOffsetY": 0.017
+      },
+      "inertMaterials": [],
+      "sceneIdle": true,
+      "extra": {
+        "walkerDist": 28.02,
+        "groundDeltaM": -1.56,
+        "eyeHeight": 1.7
+      },
+      "warnings": []
+    }
+  ]
+}

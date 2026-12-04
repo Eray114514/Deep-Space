@@ -146,6 +146,10 @@ export const ISOBATH_SCENES = [
     id: '14-shoulder-at-three-metres', index: 14, group: '近距评审', title: '距尾肩 3 m · 坡道打开',
     cameraLabel: '地面人眼 · 3 m', codexFile: '06-entry.png', codexNote: '等深线 · 原出入口设计',
   },
+  {
+    id: '15-stern-materials', index: 15, group: '材质复审', title: '高机位后 3/4 · 船漆与肩脊反光',
+    cameraLabel: '展开翼 · 后上方', codexFile: '01-stern.png', codexNote: '等深线 · 同向后上方',
+  },
 ];
 
 function parseArgs(argv) {
@@ -420,7 +424,7 @@ export async function buildComparisons({
     }
 
     if (overview && overviewItems.length > 0) {
-      const overviewBase64 = await page.evaluate(async ({ items, meta }) => {
+      const overviewBase64 = await page.evaluate(async ({ items, meta, title }) => {
         const loadImg = (src) => new Promise((resolve, reject) => {
           const img = new Image();
           img.onload = () => resolve(img);
@@ -456,7 +460,7 @@ export async function buildComparisons({
         ctx.fillStyle = '#eef3f8';
         ctx.font = `600 22px ${fontSans}`;
         ctx.textBaseline = 'middle';
-        ctx.fillText('HALCYON VII · 阶段一实机总览', PAD, HEAD_H * 0.5);
+        ctx.fillText(title, PAD, HEAD_H * 0.5);
 
         ctx.fillStyle = '#8fa6bd';
         ctx.font = `500 15px ${fontMono}`;
@@ -499,6 +503,7 @@ export async function buildComparisons({
         return canvas.toDataURL('image/png').split(',')[1];
       }, {
         items: overviewItems,
+        title: statusDoc?.mode === 'isobath-stage2' ? 'HALCYON VII · 阶段二实机总览' : 'HALCYON VII · 阶段一实机总览',
         meta: statusDoc
           ? `${(statusDoc.backend || 'unknown').toUpperCase()}  ·  ${statusDoc.gpu || ''}  ·  ${statusDoc.capturedAt || ''}`
           : '',

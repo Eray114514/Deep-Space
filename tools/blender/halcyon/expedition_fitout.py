@@ -153,6 +153,11 @@ def cabin(k):
         k.box('lampStrip',(.11,.026,.90),(0,2.817,z),bevel=.005)
         for s in (-1,1):
             k.box('deckMat',(.78,.016,1.24),(s*1.10,.012,z),bevel=.006)
+    # Recessed guide lights and threshold inlays lead from the pressure leaf to the lab.
+    for side in (-1, 1):
+        for z in (6.6, 8.6, 10.6, 12.6, 14.3):
+            k.box('metalDark',(.13,.018,.44),(side*1.82,.017,z),bevel=.008)
+            k.box('lampWarm',(.028,.009,.26),(side*1.82,.031,z),bevel=.003)
     # Recessed cargo deck L-track rails with anchor tie slots.
     for x in (-1.64,1.64):
         k.box('metalDark',(.12,.022,8.85),(x,.012,10.42),bevel=.005)

@@ -32,8 +32,9 @@ function parseIsobathArgs(argv) {
     const idx = argv.indexOf(`--${name}`);
     return idx >= 0 && idx + 1 < argv.length ? argv[idx + 1] : fallback;
   };
-  const shapeReview = argv.includes('--shape-review');
-  const outDir = opt('out', process.env.SHOT_OUT || (shapeReview ? 'test-results/ship-exterior-facets' : DEFAULT_OUT_DIR));
+  const finalReview = argv.includes('--final-review');
+  const shapeReview = finalReview || argv.includes('--shape-review');
+  const outDir = opt('out', process.env.SHOT_OUT || (finalReview ? 'test-results/ship-exterior-stage2' : shapeReview ? 'test-results/ship-exterior-facets' : DEFAULT_OUT_DIR));
   const codexDir = opt('codex', CODEX_DEFAULT_DIR);
   const renderer = opt('renderer', 'webgpu');
   if (!['webgpu', 'webgl'].includes(renderer)) {
@@ -45,7 +46,7 @@ function parseIsobathArgs(argv) {
   const only = onlyRaw ? onlyRaw.split(',').map((s) => s.trim()).filter(Boolean) : null;
   const compare = !argv.includes('--no-compare');
   const overview = !argv.includes('--no-overview');
-  return { outDir, codexDir, renderer, width, height, only, compare, overview, shapeReview };
+  return { outDir, codexDir, renderer, width, height, only, compare, overview, shapeReview, finalReview };
 }
 
 async function launchIsobathBrowser(renderer) {
@@ -83,7 +84,8 @@ async function installRuntimeHelpers(page) {
       originalUpdate(dt, nav, ...rest);
       const pose = window.__isobathPose;
       if (!pose) return;
-      const q = nav.quat;
+      const camera = NMS._internals.camera;
+      const q = pose.opticalFov ? camera.quaternion : nav.quat;
       const Q = q.constructor;
       const V = ship.group.position.constructor;
       const rad = Math.PI / 180;
@@ -92,6 +94,11 @@ async function installRuntimeHelpers(page) {
         .multiply(new Q().setFromAxisAngle(new V(0, 0, 1), (pose.roll || 0) * rad));
       ship.group.quaternion.copy(q).multiply(rel);
       ship.group.position.set(pose.right || 0, pose.up || 0, -pose.distance).applyQuaternion(q);
+      if (pose.opticalFov) {
+        ship.group.position.add(camera.position);
+        camera.zoom = Math.tan(camera.fov * rad / 2) / Math.tan(pose.opticalFov * rad / 2);
+        camera.updateProjectionMatrix();
+      }
       ship.group.updateMatrixWorld(true);
     };
 
@@ -374,6 +381,83 @@ async function waitRampSettled(page, wantOpen) {
   await page.waitForTimeout(350);
 }
 
+// Record the normal player controls and the live mechanism positions. Site changes cut
+// between the atmospheric, orbital and approach legs of the same recording.
+async function recordFlightCycle(page, site, outDir) {
+  await page.evaluate(() => {
+    const stream = NMS._internals.renderer.domElement.captureStream(30);
+    const rec = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8', videoBitsPerSecond: 7000000 });
+    const chunks = [];
+    rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    rec.onstop = () => {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob(chunks, { type: 'video/webm' }));
+      link.download = 'flight-cycle.webm';
+      link.click();
+      stream.getTracks().forEach(t => t.stop());
+    };
+    window.__finishCycle = () => rec.stop();
+    rec.start(500);
+  });
+  const samples = [];
+  const mark = async (label) => {
+    const sample = await page.evaluate(() => ({
+      ...window.__isobath.collectShipExtTelemetry(),
+      state: NMS.state, gear: NMS.shipLandingState().gearT, ramp: NMS.shipViewState().rampT,
+      time: performance.now(),
+    }));
+    samples.push({ label, ...sample });
+    console.log('Film', label, sample.state, sample.mode, sample.gear, sample.ramp);
+  };
+  const wait = predicate => page.waitForFunction(predicate, null, { timeout: 65000 });
+  await mark('parked');
+  await page.waitForTimeout(1400);
+  await waitRampSettled(page, false);
+  await page.keyboard.press('Space');
+  await wait(() => NMS.state === 'takeoff');
+  await mark('liftoff');
+  await wait(() => NMS._internals.ship.gearT < 0.75);
+  await mark('gear-retracting');
+  await wait(() => NMS.state === 'space');
+  const flight = (clearanceM, pitchRad) => page.evaluate(({site, clearanceM, pitchRad}) => {
+    window.__isobath.placeAtmosphericFlight({siteDir: site.dir, terrainRadius: site.terrainRadius,
+      clearanceM, pitchRad, sunDeg: 36, headingFromSunDeg: 66});
+    window.__isobathPose = { yaw: -35, pitch: 32, distance: 45, up: -1 };
+  }, { site, clearanceM, pitchRad });
+  await flight(700, -0.25);
+  await wait(() => NMS._internals.ship.sweepAngle < 0.1 && NMS._internals.ship.gearT < 0.02);
+  await mark('atmosphere');
+  await flight(205000, -0.45);
+  await wait(() => NMS._internals.ship.radiatorOpen > 0.99);
+  await mark('vacuum');
+  await page.keyboard.down('ShiftLeft');
+  try {
+    await wait(() => NMS._internals.ship.exteriorMode === 'boost' && NMS._internals.ship.radiatorOpen < 0.01);
+    await mark('boost');
+    await page.waitForTimeout(650);
+  } finally { await page.keyboard.up('ShiftLeft'); }
+  await flight(110, -0.08);
+  await page.evaluate(() => { window.__isobathPose = null; });
+  await page.waitForTimeout(650);
+  await page.keyboard.press('KeyL');
+  await wait(() => NMS.state === 'landing');
+  await mark('approach');
+  await wait(() => NMS.state === 'landed' && NMS._internals.ship.gearT > 0.98);
+  await page.evaluate(() => {
+    NMS.shipViewDebug.setViewMode('chase');
+    window.__isobath.reviewOrbit(12, 4.5, 33);
+  });
+  await waitRampSettled(page, false);
+  await page.waitForTimeout(700);
+  await waitRampSettled(page, true);
+  await mark('ramp-down');
+  await page.waitForTimeout(1900);
+  const downloading = page.waitForEvent('download');
+  await page.evaluate(() => window.__finishCycle());
+  await (await downloading).saveAs(path.join(outDir, 'flight-cycle.webm'));
+  await writeFile(path.join(outDir, 'flight-cycle.json'), JSON.stringify(samples, null, 2));
+}
+
 async function captureShot(page, rawDir, scene, {
   settleMs = 2000,
   framingApplicable = true,
@@ -383,7 +467,7 @@ async function captureShot(page, rawDir, scene, {
   errors,
 }) {
   const expectedMode = scene.index === 3 || scene.index === 12 ? 'vacuum'
-    : scene.index === 10 ? 'hover' : [1, 2, 11, 13].includes(scene.index) ? 'atmosphere' : 'parked';
+    : scene.index === 10 ? 'hover' : [1, 2, 11, 13, 15].includes(scene.index) ? 'atmosphere' : 'parked';
   await page.waitForFunction(mode => {
     const s = NMS._internals.ship;
     const target = mode === 'atmosphere' ? 0 : mode === 'hover' ? 29 : 46;
@@ -480,7 +564,7 @@ export async function runIsobathShots(argv = []) {
 
   const wanted = opts.only?.length
     ? new Set(opts.only)
-    : new Set(ISOBATH_SCENES.filter(s => opts.shapeReview || s.index <= 12).map(s => s.id));
+    : new Set(ISOBATH_SCENES.filter(s => s.index <= (opts.finalReview ? 15 : opts.shapeReview ? 14 : 12)).map(s => s.id));
   const sceneById = new Map(ISOBATH_SCENES.map((s) => [s.id, s]));
   const need = (id) => wanted.has(id);
   const needAny = (...ids) => ids.some((id) => wanted.has(id));
@@ -821,6 +905,11 @@ export async function runIsobathShots(argv = []) {
     }
 
     // =========================================================================
+    if (argv.includes('--movie')) {
+      if (!need('09-state-parked')) throw new Error('--movie requires the parked shot');
+      await recordFlightCycle(page, site, opts.outDir);
+    }
+
     // GROUP 4 (cont.): 10 Hover, 11 Atmosphere, 12 Vacuum
     // =========================================================================
     if (need('10-state-hover')) {
@@ -912,8 +1001,53 @@ export async function runIsobathShots(argv = []) {
       await page.evaluate(() => { window.__isobathPose = null; });
     }
 
+    if (need('15-stern-materials')) {
+      await page.evaluate(site => {
+        window.__isobath.placeAtmosphericFlight({ siteDir: site.dir, terrainRadius: site.terrainRadius,
+          clearanceM: 620, sunDeg: 25, headingFromSunDeg: 14, pitchRad: -0.38 });
+        // Fit the reference's two wingtips, two exhausts and nose in normalized image coordinates.
+        window.__isobathPose = { yaw: -32.31, pitch: 20.66, distance: 65.32,
+          right: 1.13, up: -0.35, opticalFov: 23.17 };
+      }, site);
+      await captureShot(page, rawDir, sceneById.get('15-stern-materials'), {
+        statusShots, errors, extraInfo: await page.evaluate(() => ({ ...window.__isobathPose })),
+      });
+      if (opts.renderer === 'webgpu') {
+        const dir = path.join(opts.outDir, 'diagnostics');
+        await mkdir(dir, { recursive: true });
+        for (const mode of ['roughness', 'reflection', null]) {
+          const start = await page.evaluate(mode => {
+            NMS._internals.nodePipeline.indirectLight.debug = mode;
+            if (!mode) {
+              for (const m of NMS._internals.ship.exteriorMaterials) {
+                m.userData.reviewEnvironmentGain = m.userData.baseEnvMapIntensity;
+                m.userData.baseEnvMapIntensity = 0;
+              }
+            }
+            return NMS.frame();
+          }, mode);
+          await page.waitForFunction(f => NMS.frame() >= f + 24, start);
+          await page.screenshot({ path: path.join(dir, '15-' + (mode ?? 'without-probe') + '.png') });
+        }
+        await page.evaluate(() => {
+          for (const m of NMS._internals.ship.exteriorMaterials) {
+            m.userData.baseEnvMapIntensity = m.userData.reviewEnvironmentGain;
+            delete m.userData.reviewEnvironmentGain;
+          }
+        });
+      }
+    }
+
+    if (need('15-stern-materials')) {
+      await page.evaluate(() => {
+        window.__isobathPose = null;
+        const { camera } = NMS._internals;
+        camera.zoom = 1;
+        camera.updateProjectionMatrix();
+      });
+    }
     const statusDoc = {
-      mode: opts.shapeReview ? 'isobath-facet-review' : 'isobath-stage1',
+      mode: opts.finalReview ? 'isobath-stage2' : opts.shapeReview ? 'isobath-facet-review' : 'isobath-stage1',
       capturedAt: new Date().toISOString(),
       viewport: { width: opts.width, height: opts.height },
       chromePath,

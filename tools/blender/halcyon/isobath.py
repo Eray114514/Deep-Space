@@ -70,6 +70,8 @@ glass = cabin.glass
 optic = mat('survey-optic', '283239', 0.18, 0.38)
 hot = mat('drive-slit', '86C6D8', 0.34, 0.08, 0, 1.3)
 thermal = mat('radiator-core', '7A371C', 0.71, 0.15, 0, 0.7)
+nav_green = mat('position-starboard', '53C99D', 0.24, 0.08, emit=1.5)
+nav_red = mat('position-port', 'CA5341', 0.24, 0.08, emit=1.5)
 lamp = cabin.cold
 warm = cabin.warm
 
@@ -229,9 +231,9 @@ def stencil(body, pos, right, up, outward, size, pigment=None):
 
 # Station / canopy shoulder / inner chine / outer chine / roof / sail / outer lip / keel.
 stations = [
-    (-20.6, 0.18, 0.27, 0.49, 0.07, 0.06, -0.09, -0.90),
-    (-19, 0.89, 1.26, 1.65, 0.20, 0.10, -0.15, -1.14),
-    (-15, 1.78, 2.52, 3.44, 0.44, 0.11, -0.26, -1.25),
+    (-19.1, 0.55, 0.88, 1.12, 0.29, 0.20, -0.14, -1.92),
+    (-17.7, 1.10, 1.60, 2.08, 0.50, 0.26, -0.20, -1.82),
+    (-15, 1.88, 2.58, 3.32, 0.94, 0.12, -0.39, -1.47),
     (-12.7, 2.07, 2.92, 4.38, 1.35, 0.20, -0.25, -1.06),
     (-10.75, 2.27, 3.30, 5.13, 2.70, 0.56, -0.11, -1.02),
     (-9.95, 2.36, 3.53, 5.45, 3.57, 0.70, -0.06, -1.08),
@@ -266,6 +268,7 @@ def blend(a, b, t):
 def ring(y):
     a, b, w, h, k, e, d = interp(y)
     f = max(0, (y - 8.5) / 8) ** 1.62
+    fore = max(0, min(1, (-12.7 - y) / 4.2))
     return [
         Vector((x, y + dy * f, z))
         for x, z, dy in [
@@ -277,8 +280,8 @@ def ring(y):
             (b + (w - b) * 0.42, k, 2.26),
             (b + (w - b) * 0.70, blend(k, e, 0.43), 1.94),
             (w, e + 0.32, 1.0),
-            (w - 0.43 if w > 1 else w * 0.83, e - 0.18, 1.0),
-            (w * 0.86, blend(d, e, 0.47), 1.85),
+            (w - 0.43 if w > 1 else w * 0.83, e - 0.18 - fore * 0.64, 1.0),
+            (w * 0.86, blend(d, e, 0.47 - fore * 0.15), 1.85),
             (a + 0.28 if a + 0.28 < w * 0.85 else w * 0.7, d + 0.10, 0.52),
             (0, d, -0.6),
         ]
@@ -407,10 +410,20 @@ for s in [-1, 1]:
             fs = [f[::-1] for f in fs]
         return mesh(n, vs, fs, m, smooth=True)
 
+    # A recessed transverse sill and individual armoured cheek plates terminate the glazing.
+    patch('Pressure collar', -4.49, -4.24, 1.98, 3.98, ti, 0.05, 0.035)
+    for begin, end in [(-4.15, -1.00), (-0.83, 1.95), (2.12, 4.90)]:
+        patch('Cabin cheek armour', begin, end, 2.12, 3.78, graph, 0.32, 0.047)
+    stripe(stations[0][0], 15.9, 7.08, 0.025, graph)
+
     # Dorsal scientific array: two long recessed dark strips following the inner rail, etched apertures.
     patch('Interferometer dielectric', -3.85, 12.65, 1.15, 1.70, carbon, 0.60, 0.025)
     for y in [-3.1, -0.35, 2.40, 5.15, 7.90, 10.65]:
         patch('Aperture black glass', y, y + 1.24, 1.22, 1.60, optic, 0.22, 0.036)
+    # Removable dorsal spine panels follow each crown without crossing the chine.
+    for start, end in [(0.20, 2.80), (4.38, 7.72), (10.45, 13.62)]:
+        patch('Dorsal seal reveal', start, end, 0.05, 0.91, seal, 0.23, 0.020)
+        patch('Cerametal spine insert', start + 0.035, end - 0.035, 0.065, 0.895, graph, 0.23, 0.035)
     # Narrow heat exchanger immediately inboard of the growing shoulder blade
     for y0, y1 in [(6.70, 12.32)]:
         patch('service recess', y0, y1, 4.16, 4.76, seal, 0.32, 0.034)
@@ -449,11 +462,16 @@ for s in [-1, 1]:
         line('Window transverse bow', [P(s, y, start + (4 - start) * i / 24) for i in range(25)], 0.055, graph)
     for u, start, end in [(2, -12.7, -4.5), (4, -12.7, -4.5)]:
         line('Glazing longeron', [P(s, start + (end - start) * i / 32, u) for i in range(33)], 0.048, graph)
-# Common bow face
-for y in [-20.6]:
-    r = ring(y)
-    v = r + [Vector((-p.x, p.y, p.z)) for p in r[-2:0:-1]]
-    mesh('Instrument nose face', v, [tuple(range(len(v)))], tile)
+# Close the near bow exactly on the rolled lip. The nose points toward -Y here.
+nose_y = stations[0][0]
+rim_parameters = [0]
+for k in range(1, 11):
+    left, right = edge_limits(ring(nose_y), k)
+    rim_parameters.extend(k - left + (left + right) * i / 3 for i in range(4))
+rim_parameters.append(11)
+nose_half = [P(1, nose_y, u) for u in rim_parameters]
+nose_rim = nose_half + [Vector((-v.x, v.y, v.z)) for v in nose_half[-2:0:-1]]
+mesh('Instrument nose face', nose_rim, [tuple(reversed(range(len(nose_rim))))], tile)
 
 
 def slab(n, top, bottom, m, b=0.018):
@@ -487,18 +505,19 @@ def skin(name, points, mat, outward, depth=0.045, bevel=None):
 # Service items sit on the facet carrying them. Positions and tangent
 # directions come from the same loft as the shell, not a floating XY grid.
 for s in (-1, 1):
-    for y, u, sz in [(-1.3, 2.52, 1.0), (7.7, 2.53, 1.0), (13.8, 5.48, 0.76)]:
+    for y, u, sz in [(-15.3, 1.48, 0.62), (-2.4, 1.40, 0.85), (3.4, 0.57, 0.95),
+                      (9.1, 0.68, 0.92), (-1.3, 2.52, 0.90), (7.7, 2.53, 1.0), (13.8, 5.48, 0.76)]:
         c = P(s, y, u)
         length = P(s, y + 0.04, u) - P(s, y - 0.04, u)
         across = P(s, y, u + 0.02) - P(s, y, u - 0.02)
         _, _, n = plate_basis(length, across, (s, 0, 1))
-        cover(c + n * 0.032, length, across, n, sz)
+        cover(c + n * (0.080 if y < 5 else 0.050), length, across, n, sz)
     c = P(s, 3.8, 2.48)
     right = (P(s, 3.55, 2.48) - c) * s
     up = P(s, 3.8, 2.4) - c
     _, _, n = plate_basis(right, up, (s, 0, 1))
-    stencil('HALCYON  VII', c + n * 0.027, right, up, n, 0.18)
-    stencil('HX 2291   /   SURVEY', c + n * 0.028 - up.normalized() * 0.13, right, up, n, 0.075)
+    stencil('HALCYON  VII', c + n * 0.082, right, up, n, 0.18)
+    stencil('HX 2291   /   SURVEY', c + n * 0.082 - up.normalized() * 0.13, right, up, n, 0.075)
 
 
 F = 16.5
@@ -651,7 +670,7 @@ def wing_span(s):
         )
     # Survey antenna end aperture, non-glowing ceramic insert / modest position light.
     line('Tip aperture', [wpoint(4.59, t, 0.012) for t in [0.23, 0.48, 0.75]], 0.034, ink)
-    ell('Navigation lens', wpoint(4.87, 0.56, 0.035), (0.064, 0.12, 0.038), lamp)
+    ell('Navigation lens', wpoint(4.87, 0.56, 0.035), (0.080, 0.14, 0.045), nav_green if s > 0 else nav_red)
     section = 'exterior'
     # exposed rotary bearing crescent around glove (fixed bearing outside vessel skin)
     for off, m in [(0, seal), (0.043, ti)]:
@@ -809,6 +828,11 @@ for side in (-1, 1):
 moving('pressure-plug', (0, 15.03, 0))
 plug = [(-2.01, 0), (2.01, 0), (2.01, 2.07), (1.68, 2.49), (0, 2.59), (-1.68, 2.49), (-2.01, 2.07)]
 skin('Inner pressure leaf', [(x, 15.02, h - 0.025) for x, h in plug], graph, (0, 1, 0), 0.13)
+# Keep the evacuation marking and lamp recesses on the moving pressure leaf.
+for side in (-1, 1):
+    box('Plug track cover', (1.72 * side, 15.10, 1.22), (0.13, 0.06, 1.62), carbon, 0.017)
+    box('Seal witness light', (1.72 * side, 15.138, 1.84), (0.058, 0.014, 0.16), warm, 0.005)
+stencil('02    /    AIRLOCK', (0.63, 15.12, 1.44), (-1, 0, 0), (0, 0, 1), (0, 1, 0), 0.19)
 moving('ramp', (0, 15.15, -0.06))
 
 
@@ -969,6 +993,8 @@ def far_shell():
         ]:
             n = (pts[1] - pts[0]).cross(pts[-1] - pts[0])
             face(pts if n.y >= 0 else pts[::-1], graph)
+    nose = ring(stations[0][0])
+    face(list(reversed(nose + [Vector((-v.x, v.y, v.z)) for v in nose[-2:0:-1]])), tile)
     data = bpy.data.meshes.new('exterior-far')
     data.from_pydata(vertices, [], faces)
     for m in materials:

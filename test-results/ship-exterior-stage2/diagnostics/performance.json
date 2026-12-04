@@ -1,0 +1,110 @@
+[
+  {
+    "version": "old",
+    "exteriorTriangles": 259572,
+    "sternNdc": [
+      0,
+      -0.31395,
+      0.00375
+    ],
+    "near": true,
+    "renderer": "webgpu",
+    "view": "chase",
+    "start": "P0, 130.43 W, 2505 MHz",
+    "end": "P0, 65.22 W, 1575 MHz",
+    "cpu": {
+      "mean": 6.87,
+      "p50": 6.2,
+      "p95": 10.1,
+      "max": 12
+    },
+    "gpu": 10.05,
+    "gpuFrames": 162,
+    "cpuFrames": 461,
+    "gpuPasses": 72,
+    "chunks": 648,
+    "adaptive": 0,
+    "pending": 0
+  },
+  {
+    "version": "new",
+    "exteriorTriangles": 260920,
+    "sternNdc": [
+      0,
+      -0.31395,
+      0.00375
+    ],
+    "near": true,
+    "renderer": "webgpu",
+    "view": "chase",
+    "start": "P0, 94.41 W, 2047 MHz",
+    "end": "P0, 76.23 W, 1702 MHz",
+    "cpu": {
+      "mean": 7.86,
+      "p50": 7.8,
+      "p95": 9.7,
+      "max": 17.5
+    },
+    "gpu": 9.79,
+    "gpuFrames": 172,
+    "cpuFrames": 413,
+    "gpuPasses": 72,
+    "chunks": 648,
+    "adaptive": 0,
+    "pending": 0
+  },
+  {
+    "version": "new",
+    "exteriorTriangles": 260920,
+    "sternNdc": [
+      0,
+      -0.31395,
+      0.00375
+    ],
+    "near": true,
+    "renderer": "webgpu",
+    "view": "chase",
+    "start": "P0, 117.11 W, 1980 MHz",
+    "end": "P0, 41.33 W, 1155 MHz",
+    "cpu": {
+      "mean": 7.65,
+      "p50": 7.4,
+      "p95": 10.6,
+      "max": 13.1
+    },
+    "gpu": 12.23,
+    "gpuFrames": 116,
+    "cpuFrames": 390,
+    "gpuPasses": 72,
+    "chunks": 648,
+    "adaptive": 0,
+    "pending": 0
+  },
+  {
+    "version": "old",
+    "exteriorTriangles": 259572,
+    "sternNdc": [
+      0,
+      -0.31395,
+      0.00375
+    ],
+    "near": true,
+    "renderer": "webgpu",
+    "view": "chase",
+    "start": "P0, 76.33 W, 1710 MHz",
+    "end": "P0, 61.26 W, 1447 MHz",
+    "cpu": {
+      "mean": 8.99,
+      "p50": 8.9,
+      "p95": 10.9,
+      "max": 13.6
+    },
+    "gpu": 10.27,
+    "gpuFrames": 158,
+    "cpuFrames": 366,
+    "gpuPasses": 72,
+    "chunks": 648,
+    "adaptive": 0,
+    "pending": 0
+  }
+]
