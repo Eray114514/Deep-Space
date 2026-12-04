@@ -19,7 +19,7 @@ try {
   if (want('gallery')) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
     page.on('pageerror', e => errors.add(e.stack || e.message));
-    page.on('console', m => { if (m.type() === 'error') errors.add(m.text()); });
+    page.on('console', m => { if (m.type() === 'error' && !/favicon|status of 404/.test(m.text() + m.location()?.url)) errors.add(m.text()); });
     await page.goto(`http://127.0.0.1:${port}/tools/plant-gallery.html`);
     await page.waitForFunction(() => window.GALLERY?.ready, null, { timeout: 120000 }).catch((e) => {
       throw new Error(`gallery did not start: ${[...errors].join(' | ') || e.message}`);
