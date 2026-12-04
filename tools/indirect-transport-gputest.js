@@ -1,0 +1,91 @@
+// A red wall faces a tilted receiver. Read the actual half-resolution transport
+// history, including a cut and a fully reactive frame. No display transform.
+import assert from 'node:assert/strict';
+import { startServer } from './server.js';
+import { launchWebGPUHardwareBrowser } from './browser.js';
+
+const {server,port}=await startServer(0);
+const browser=await launchWebGPUHardwareBrowser();
+try {
+  const page=await browser.newPage();
+  await page.route('**/transport-fixture',route=>route.fulfill({contentType:'text/html',
+    body:'<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/webgpu":"/vendor/three.webgpu.js"}}</script>'}));
+  await page.goto(`http://127.0.0.1:${port}/transport-fixture`);
+  const result=await page.evaluate(async () => {
+    const T=await import('three/webgpu');
+    const {IndirectLight}=await import('/src/webgpu/post/indirect-light.js');
+    const {surfaceCodec}=await import('/src/webgpu/world/lighting-surface.js');
+    const {TemporalInputs}=await import('/src/webgpu/world/temporal-inputs.js');
+    const renderer=new T.WebGPURenderer({reversedDepthBuffer:true});
+    await renderer.init();
+    const gpu=renderer.backend.device;
+    gpu.pushErrorScope('validation');
+    const camera=new T.PerspectiveCamera(60,1,0.1,100);
+    renderer._updateCamera(camera);camera.updateProjectionMatrix();camera.updateMatrixWorld();
+    const target=new T.RenderTarget(96,96,{type:T.HalfFloatType,depthTexture:new T.DepthTexture(96,96,T.FloatType)});
+    renderer.setRenderTarget(target);renderer.clear();
+    const world={gpuTexture:t=>renderer.backend.get(t).texture};
+    const light=new IndirectLight(renderer,{diffuse:true,reflections:true});
+    light.mainCamera=camera;light.fade=1;
+    light.lightingFrame={worldUp:new T.Vector3(0,1,0),groundBounce:new T.Color().setRGB(0,0.18,0)};
+    const inputs=new TemporalInputs(gpu), j=new T.Vector2();
+    const uniforms=gpu.createBuffer({size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    const shader=gpu.createShaderModule({code:surfaceCodec+`
+      @group(0) @binding(0) var<uniform> u: vec4f;
+      @vertex fn vs(@builtin(vertex_index) i:u32)->@builtin(position) vec4f {
+        return vec4f(vec2f(f32((i<<1u)&2u),f32(i&2u))*2.0-1.0,0,1);
+      }
+      struct Outputs { @location(0) color:vec4f,@location(1) motion:vec2f,@location(2) reactive:f32,
+        @location(3) composition:f32,@location(4) tag:f32,@location(5) surface:vec2u,@location(6) env:u32,@builtin(frag_depth) z:f32 }
+      @fragment fn fs(@builtin(position) pix:vec4f)->Outputs {
+        let wall=pix.x>55.0;
+        let n=normalize(select(vec3f(0.90,0,0.435),vec3f(-0.88,0,0.475),wall));
+        let z=select(u.z,u.w,wall);
+        let material=vec2u(pack4x8unorm(vec4f(octEncode(n),0.17,0.12)),0xffffffffu);
+        return Outputs(vec4f(select(vec3f(0),vec3f(u.x,0,0),wall),1),vec2f(0),u.y,u.y,z,material,0u,z);
+      }`});
+    inputs.begin(96,96,false,j,true);
+    const fixture=gpu.createRenderPipeline({layout:'auto',vertex:{module:shader,entryPoint:'vs'},fragment:{module:shader,
+      entryPoint:'fs',targets:['rgba16float',...inputs.formats].map(format=>({format}))},
+      depthStencil:{depthWriteEnabled:true,depthCompare:'always',format:world.gpuTexture(target.depthTexture).format}});
+    const bindings=gpu.createBindGroup({layout:fixture.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:uniforms}}]});
+    const pose={origin:new T.Vector3(),jitterPixels:j};
+    const depth=d=>new T.Vector3(0,0,-d).applyMatrix4(camera.projectionMatrix).z;
+    const sample=async (donor,mask,valid,reflection=false)=>{
+      light.diffuse=!reflection;light.reflections=reflection;
+      inputs.begin(96,96,valid,j,true);
+      gpu.queue.writeBuffer(uniforms,0,new Float32Array([donor,mask,depth(3),depth(3.65)]));
+      const enc=gpu.createCommandEncoder();
+      const p=enc.beginRenderPass({colorAttachments:[world.gpuTexture(target.texture).createView(),...inputs.drawViews]
+        .map(view=>({view,loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]})),
+        depthStencilAttachment:{view:world.gpuTexture(target.depthTexture).createView(),depthLoadOp:'clear',depthClearValue:0,depthStoreOp:'store'}});
+      p.setPipeline(fixture);p.setBindGroup(0,bindings);p.draw(3);p.end();gpu.queue.submit([enc.finish()]);
+      light.apply(world,target,camera,inputs,{current:pose,previous:pose,valid,epoch:1},null);
+      const view=light.transport.layers.get(null);
+      const img=view.history[1-view.index], pitch=256*Math.ceil(img.width*8/256);
+      const read=gpu.createBuffer({size:pitch*img.height,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+      const copy=gpu.createCommandEncoder();
+      copy.copyTextureToBuffer({texture:img},{buffer:read,bytesPerRow:pitch},[img.width,img.height]);gpu.queue.submit([copy.finish()]);
+      await read.mapAsync(GPUMapMode.READ);
+      const values=new Float16Array(read.getMappedRange());
+      let red=0,green=0,blue=0;
+      for(let y=8;y<40;y++) for(let x=15;x<27;x++){
+        const idx=y*pitch/2+x*4;
+        red=Math.max(red,values[idx]);green=Math.max(green,values[idx+1]);blue=Math.max(blue,values[idx+2]);
+      }
+      read.destroy();
+      return {red,green,blue};
+    };
+    const bounce=await sample(2,0,false),masked=await sample(0,1,true),cut=await sample(0,0,false);
+    const validation=(await gpu.popErrorScope())?.message;
+    return {bounce,masked,cut,validation};
+  });
+  console.log(result);
+  assert.ifError(result.validation);
+  assert.ok(result.bounce.red>0.015 && result.bounce.green>0.005 && result.bounce.blue===0);
+  assert.equal(result.masked.red,0);
+  assert.deepEqual(result.masked,result.cut);
+} finally {
+  await browser.close();
+  server.close();
+}
