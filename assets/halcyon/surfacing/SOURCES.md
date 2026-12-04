@@ -1,0 +1,13 @@
+# HALCYON interior surfacing textures
+
+All CC0 (public domain) from [ambientCG](https://ambientcg.com). Converted by
+`tools/blender/halcyon/surfacing_textures.py` into a grey detail map (the game
+multiplies it by the palette colour) and an OpenGL normal map, both 1024².
+
+| Files | Source | Used on |
+|---|---|---|
+| `deck-coating-*` | [Rubber004](https://ambientcg.com/view?id=Rubber004) | habitation deck plates (anti-slip coating) |
+| `tread-plate-*` | [DiamondPlate008C](https://ambientcg.com/view?id=DiamondPlate008C) | field bay deck and stair treads |
+| `panel-satin-*` | [Plastic010](https://ambientcg.com/view?id=Plastic010) | hard wall panels |
+| `leather-pad-*` | [Leather037](https://ambientcg.com/view?id=Leather037) | padded wall panels |
+| `ceiling-matte-*` | [Plastic013A](https://ambientcg.com/view?id=Plastic013A) | ceiling panels and light coves |

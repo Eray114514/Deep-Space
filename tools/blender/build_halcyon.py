@@ -9,7 +9,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from halcyon import bake, cockpit, export, mats, probe
+from halcyon import bake, cockpit, export, mats, probe, surfacing
 from halcyon.expedition_trim import cockpit_liner, fitted_cabin, galley_and_stowage, seat_back, stair_landing
 from halcyon.expedition_assemblies import (
     berth_fittings, field_equipment, gauge_mount, glare_shield,
@@ -54,6 +54,7 @@ for m,name in [(hull.ivory,'hull'),(hull.pale,'panelWhite'),(hull.grey,'metal'),
     old.name=name+'-unused'
     m.name=name
     palette[name]=m
+surfacing.retarget_hull(scene, palette)
 # Convert from design-space metres into Blender's glTF axis convention exactly once.
 to_game = Matrix.Translation((0,0,-1.68)) @ Matrix.Diagonal((1,-1,1,1))
 deps=bpy.context.evaluated_depsgraph_get()
@@ -120,7 +121,7 @@ for name,(parts,pivot) in seat.movers.items():
         o.data.transform(Matrix.Translation(G(*offset)))
     groups[name].extend(parts)
 living=Kit(palette,scene.collection)
-for fn in (cabin, fitted_cabin, galley_and_stowage, berth_fittings, work_desk_and_chair, field_equipment):
+for fn in (cabin, fitted_cabin, galley_and_stowage, berth_fittings, work_desk_and_chair, field_equipment, surfacing.build):
     fn(living)
     collect(living,'interior')
 

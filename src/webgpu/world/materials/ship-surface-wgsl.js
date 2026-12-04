@@ -15,7 +15,7 @@ const layout = [
   ['useEnv', 'f32'], ['hasMap', 'f32'], ['hasEmissiveMap', 'f32'], ['doubleSide', 'f32'],
   ['zone', 'f32'], ['boxCenter', 'vec3f'], ['boxMin', 'vec3f'], ['boxMax', 'vec3f'],
   ['uWorldToShip', 'mat4x4f'], ['uCabinIndirect', 'f32'], ['uShipCockpitWindow', 'f32'],
-  ['normalScale', 'vec2f'], ['mapTransform', 'mat3x3f'], ['emissiveTransform', 'mat3x3f'],
+  ['normalScale', 'vec2f'], ['mapTransform', 'mat3x3f'], ['emissiveTransform', 'mat3x3f'], ['normalTransform', 'mat3x3f'],
   ...Object.keys(shipAmbient).map((k) => [k, k === 'uShipPlanetCos' ? 'f32' : 'vec3f']),
   ['uShipTime', 'f32'], ['uShipEnginePower', 'f32'], ...ENVMAP_CUBE_UV_LAYOUT,
 ];
@@ -143,8 +143,9 @@ fn clearcoatDirect(light: IncidentLight, view: vec3f, n: vec3f, rough: f32) -> v
   var normal = normalize(i.normal) * select(1.0, -1.0, U.doubleSide > 0.5 && !front);
   var nonPerturbedNormal = normal;
   ${chunks.normal_fragment_begin || ''}
-  ${normalMap ? `let embossedN = textureSample(embossed, embossedSampler, i.uv).xyz * 2.0 - 1.0;
-  let tbn = getTangentFrame(-vViewPosition, normal, i.uv);
+  ${normalMap ? `let normalUv = (U.normalTransform * vec3f(i.uv, 1)).xy;
+  let embossedN = textureSample(embossed, embossedSampler, normalUv).xyz * 2.0 - 1.0;
+  let tbn = getTangentFrame(-vViewPosition, normal, normalUv);
   normal = normalize(tbn * vec3f(embossedN.xy * U.normalScale, embossedN.z));` : ''}
   ${chunks.normal_fragment_maps || ''}
   var totalEmissiveRadiance = U.emissive;
@@ -264,6 +265,7 @@ export function portShipSurface(material, spec = null, lamp = null, glass = fals
       emissiveMap: { get value() { return material.emissiveMap; } },
       mapTransform: { get value() { return transform(material.map); } },
       emissiveTransform: { get value() { return transform(material.emissiveMap); } },
+      normalTransform: { get value() { return transform(material.normalMap); } },
       doubleSide: { get value() { return Number(material.side === THREE.DoubleSide); } },
       zone: { get value() { return zone === 'cockpit' ? 2 : Number(!!box()); } },
       boxCenter: { get value() { return box()?.center || origin; } },
