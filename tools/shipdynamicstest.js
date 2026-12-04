@@ -421,6 +421,21 @@ try {
     });
   });
   assert.deepEqual(sightlines, [[], [], []], 'landing sightlines clear the short canopy, nose and flight instruments');
+  // The aft camera formerly saw terrain through both corners below the hinge.
+  const closedHeel = await page.evaluate(() => {
+    const { ship } = NMS._internals, T = NMS._THREE;
+    ship.group.updateWorldMatrix(true, true);
+    const origin = ship.group.localToWorld(new T.Vector3(0, 6.2, 41));
+    const ray = new T.Raycaster();
+    ray.layers.enableAll();
+    ray.far = 29;
+    return [-2.7, 2.7].every(x => {
+      const heel = ship.group.localToWorld(new T.Vector3(x, -0.44, 15.1));
+      ray.set(origin, heel.sub(origin).normalize());
+      return ray.intersectObject(ship.ext.hull, true).length > 0;
+    });
+  });
+  assert.ok(closedHeel, 'both lower transom corners cover the background from the chase camera');
   assert.deepEqual(errors,[]);
   console.log('PASS: printed atlas, live displays, seat, cassette, lockers, lamps, wings, louvers, lifts, pressurePlug, trailing gear and boarding route');
 } finally {
