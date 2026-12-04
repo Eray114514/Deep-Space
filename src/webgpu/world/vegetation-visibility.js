@@ -18,7 +18,24 @@ export class VegetationVisibility {
     this.emptyDepth = device.createTexture({size:[1,1],format:'r32float',usage:GPUTextureUsage.TEXTURE_BINDING});
     this.emptyView = this.emptyDepth.createView();
     this.depth = new VegetationDepth(device);
-    this.fields=new WeakMap();
+    this.fields=new Map();
+    this.pages=[];
+  }
+
+  // A cascade can use many species and LODs. Upload their constants together
+  // while retaining a stable binding for each draw in every camera.
+  claimUniform() {
+    let page=this.pages.find(p=>p.free.length);
+    if (!page) {
+      const stride=Math.ceil(scratch.byteLength/this.device.limits.minUniformBufferOffsetAlignment)
+        *this.device.limits.minUniformBufferOffsetAlignment;
+      const data=new Float32Array(32*stride/4);
+      page={stride,data,free:Array.from({length:32},(_,i)=>31-i),first:32,last:-1,
+        buffer:this.device.createBuffer({label:'plant view constants',size:data.byteLength,
+          usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST})};
+      this.pages.push(page);
+    }
+    return {page,slot:page.free.pop()};
   }
 
   fieldBuffers(field) {
@@ -35,6 +52,7 @@ export class VegetationVisibility {
       b[key+'Revision']=revision;
     };
     upload('cells',field.data,field.revision);
+    upload('soil',field.contact,field.revision);
     upload('boxes',field.boxData,field.boxVersion);
     return b;
   }
@@ -50,18 +68,24 @@ export class VegetationVisibility {
     record.prior = vertex('previous',cap*64);
     record.aux = vertex('attributes',cap*(tree ? 4 : 12));
     record.born = vertex('reveal',tree ? cap*4 : 4);
-    record.view = d.createBuffer({size:scratch.byteLength,usage:GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
+    record.uniform=this.claimUniform();
     record.groups = new Map();
   }
 
   release(record) {
-    for (const key of ['matrix','prior','aux','born','view']) record[key]?.destroy();
+    for (const key of ['matrix','prior','aux','born']) record[key]?.destroy();
+    if (record.uniform) record.uniform.page.free.push(record.uniform.slot);
+    record.uniform=null;
     record.groups?.clear();
   }
 
   prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow) {
     let pass, pyramid;
     const reads = [];
+    for (const item of items) {
+      const mesh=item.mesh||item;
+      if (mesh.count && mesh.userData.vegetationKind) encoder.clearBuffer(world.vegetation.meshes.get(mesh).args,4,4);
+    }
     for (const item of items) {
       const mesh = item.mesh || item;
       const kind = mesh.userData.vegetationKind;
@@ -83,12 +107,14 @@ export class VegetationVisibility {
       const field=source && this.fieldBuffers(source.field);
       const matrix = field?.cells ?? vertex(mesh.instanceMatrix);
       const aux = field?.boxes ?? vertex(tree ? mesh.geometry.attributes.aRand : mesh.instanceColor);
-      const born = !source && tree ? vertex(mesh.geometry.attributes.aBorn) : this.empty;
+      const born = field?.soil ?? (tree ? vertex(mesh.geometry.attributes.aBorn) : this.empty);
       const z = pyramid || this.emptyView;
       let binding = record.groups.get(z);
       if (!binding || binding.matrix !== matrix || binding.aux !== aux || binding.born !== born) {
-        const buffers = [record.view,matrix,aux,born,record.matrix,record.aux,record.born,record.args,record.prior];
-        const entries = buffers.flatMap((buffer,binding)=>source && binding===3 ? [] : [{binding,resource:{buffer}}]);
+        const {page,slot}=record.uniform;
+        const buffers = [page.buffer,matrix,aux,born,record.matrix,record.aux,record.born,record.args,record.prior];
+        const entries = buffers.map((buffer,binding)=>({binding,resource:{buffer}}));
+        entries[0].resource={buffer:page.buffer,offset:slot*page.stride,size:scratch.byteLength};
         entries.push({binding:9,resource:z});
         binding = { matrix, aux, born, group:this.device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries}) };
         if (record.groups.size >= 3) record.groups.clear();
@@ -136,9 +162,13 @@ export class VegetationVisibility {
       config.set([count,source?.kind??Number(tree),Number(Boolean(temporal)),source?.index??0]);
       const geo = mesh.geometry, n = geo.index?.count ?? geo.attributes.position.count;
       const start = geo.drawRange.start, len = Math.min(n-start,geo.drawRange.count);
-      record.words.set([Math.max(0,len),0,start]);
-      this.device.queue.writeBuffer(record.args,0,record.words);
-      this.device.queue.writeBuffer(record.view,0,scratch);
+      if (record.words[0]!==len || record.words[2]!==start) {
+        record.words.set([Math.max(0,len),0,start]);
+        this.device.queue.writeBuffer(record.args,0,record.words);
+      }
+      const {page,slot}=record.uniform;
+      page.data.set(scratch,slot*page.stride/4);
+      page.first=Math.min(page.first,slot); page.last=Math.max(page.last,slot);
       pass.setBindGroup(0,binding.group);
       pass.dispatchWorkgroups(Math.ceil(count/64));
       if ((this.debug || mesh.sampleVegetation) && !shadow && performance.now() >= (record.nextRead || 0) && !record.reading) {
@@ -148,6 +178,11 @@ export class VegetationVisibility {
       }
     }
     pass?.end();
+    for (const p of this.pages) if (p.last>=p.first) {
+      const offset=p.first*p.stride;
+      this.device.queue.writeBuffer(p.buffer,offset,p.data.buffer,offset,(p.last-p.first+1)*p.stride);
+      p.first=32; p.last=-1;
+    }
     for (const {mesh,record,count} of reads) {
       const staging = this.device.createBuffer({size:4,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
       encoder.copyBufferToBuffer(record.args,4,staging,0,4);
@@ -174,5 +209,14 @@ export class VegetationVisibility {
     }
     this.panel.textContent='Vegetation · drawn / culled\n'+Object.entries(this.counts)
       .map(([name,v])=>name+'   '+v.drawn+' / '+v.culled).join('\n');
+  }
+
+  dispose() {
+    for (const field of this.fields.values()) { field.cells?.destroy(); field.boxes?.destroy(); field.soil?.destroy(); }
+    this.fields.clear();
+    for (const page of this.pages) page.buffer.destroy();
+    this.pages.length=0;
+    this.depth.texture?.destroy();
+    this.empty.destroy(); this.emptyDepth.destroy(); this.panel?.remove();
   }
 }

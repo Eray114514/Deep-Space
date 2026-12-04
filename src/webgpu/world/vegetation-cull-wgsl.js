@@ -1,6 +1,6 @@
 // A sphere around the planting point includes the entire bent plant. Test
 // its homogeneous clip bounds before the divide, including near-plane cuts.
-import { placementBindings, generatePlant } from './vegetation-placement-wgsl.js';
+import { placementBindings, generatePlant, plantTransform } from './vegetation-placement-wgsl.js';
 
 export function buildVegetationCull(placed) { return /* wgsl */`
 struct View {
@@ -69,7 +69,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }` : ''}
   if (lodDistance < u.range.x*jitter || lodDistance >= u.range.y*jitter) { return; }
   let c = u.clip*vec4f(root,1.0);
-  let radius = u.eye.w * max(max(length(m[0].xyz),length(m[1].xyz)),length(m[2].xyz)) + 0.2;
+  let radius = u.eye.w * ${placed ? 'max(width,height)' : 'max(max(length(m[0].xyz),length(m[1].xyz)),length(m[2].xyz))'} + 0.2;
   let e = u.rowLengths*radius;
   if (any(abs(c.xy) > vec2f(c.w+e.w)+e.xy) || c.z < -e.z || c.z-e.z > c.w+e.w || behind(c,e)) { return; }
   // Upper bound including the perspective denominator. Sub-quarter-pixel
@@ -78,6 +78,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let pixels = (e.xy + abs(c.xy/c.w)*e.w)*u.viewport.xy/(c.w-e.w);
     if (max(pixels.x,pixels.y) < 0.25) { return; }
   }
+  ${placed ? plantTransform : ''}
   let slot = atomicAdd(&args[1],1u);
   ${placed ? 'let capacity=u32(u.previousOriginDelta.w); if (slot>=capacity) { atomicMin(&args[1],capacity); return; }' : ''}
   visible[slot] = m;

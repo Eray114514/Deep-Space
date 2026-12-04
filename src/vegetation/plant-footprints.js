@@ -21,25 +21,40 @@ export function updatePlantFootprints(gameplay,planet) {
 function siteBoxes(p) {
   if (p.civilizationSite?.anchor!=='surface' || !p.civilizationVisual) return empty;
   const group=p.civilizationVisual;
-  let boxes=permanentSites.get(group);
-  if (boxes) return boxes;
-  boxes=[];
+  const cached=permanentSites.get(group);
+  if (cached?.children===group.children.length) return cached.boxes;
+  const boxes=[];
+  const up=group.position.clone().normalize();
+  function footprint(mesh,m) {
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    const bounds=mesh.geometry.boundingBox, centre=bounds.getCenter(new THREE.Vector3()).applyMatrix4(m);
+    const half=bounds.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+    const axes=[0,1,2].map(i=>new THREE.Vector3().setFromMatrixColumn(m,i));
+    const x=axes[0].clone().projectOnPlane(up);
+    if (x.lengthSq()<1e-8) x.copy(axes[2]).projectOnPlane(up);
+    x.normalize();
+    const z=x.clone().cross(up).normalize();
+    const extent=a=>axes.reduce((sum,v,i)=>sum+Math.abs(v.dot(a))*half.getComponent(i),0);
+    const hw=extent(x), hd=extent(z);
+    // Both wide roofs and tall towers exclude roots at the building's base.
+    centre.addScaledVector(up,-centre.clone().sub(group.position).dot(up));
+    if (hw>0.15 && hd>0.15) boxes.push({centre,x,z,hw,hd});
+  }
   // Accumulate model transforms relative to the planet, before floating-origin
   // subtraction. Use the actual building/landing-pad extents.
   function visit(o,parent) {
     o.updateMatrix();
     const m=parent.clone().multiply(o.matrix);
-    if (o.isMesh && o.geometry?.attributes.position && !o.isInstancedMesh) {
-      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-      const b=o.geometry.boundingBox, centre=b.getCenter(new THREE.Vector3()).applyMatrix4(m);
-      const x=new THREE.Vector3().setFromMatrixColumn(m,0), z=new THREE.Vector3().setFromMatrixColumn(m,2);
-      const hw=(b.max.x-b.min.x)*x.length()/2, hd=(b.max.z-b.min.z)*z.length()/2;
-      if (hw>0.15 && hd>0.15) boxes.push({centre,x:x.normalize(),z:z.normalize(),hw,hd});
+    if (o.isMesh && o.geometry?.attributes.position) {
+      if (o.isInstancedMesh) {
+        const instance=new THREE.Matrix4();
+        for (let i=0;i<o.count;i++) { o.getMatrixAt(i,instance); footprint(o,instance.premultiply(m)); }
+      } else footprint(o,m);
     }
     for (const child of o.children) visit(child,m);
   }
   visit(group,new THREE.Matrix4());
-  permanentSites.set(group,boxes);
+  permanentSites.set(group,{children:group.children.length,boxes});
   return boxes;
 }
 

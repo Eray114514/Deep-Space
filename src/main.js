@@ -19,6 +19,7 @@ import { setStarflowViewport, starflowUniforms } from './starflow.js';
 import { Scatter } from './scatter.js';
 import { FarFlora } from './farflora.js';
 import { GpuScatter, GpuFarFlora } from './vegetation/gpu-field.js';
+import { updatePlantFootprints } from './vegetation/plant-footprints.js';
 import { createSurfaceWarmupScene } from './surface-warmup.js';
 import { compileRenderVariant, withSurfaceWarmupVariant } from './render-prewarm.js';
 import { compilePrograms } from './program-preparation.js';
@@ -1589,6 +1590,7 @@ const surveyUnits = new SurveyUnits({
 const surfaceGameplay = new SurfaceGameplay({
   scene,
   camera,
+  onCampFootprint: gpuVegetation ? updatePlantFootprints : null,
   materials: surfaceWeapons.materials,
   getAudio: () => audio,
   getEnvironment: () => ({

@@ -7,6 +7,10 @@ const quarter = Math.PI / 4;
 const dir = new THREE.Vector3(), centre = new THREE.Vector3();
 const corners = Array.from({length:4},()=>new THREE.Vector3());
 const tint = new THREE.Color();
+const soilPoint=new THREE.Vector3();
+const soilDirection=new THREE.Vector3();
+export const GRASS_GRID=6;
+const TREE_CONTACT_FULL=500, TREE_CONTACT_END=700;
 const grass = { grass:360, forest:250, dryland:150, slime:135, weird:90 };
 const shrubs = { grass:0.06, forest:0.22, dryland:0.06 };
 const trees = { forest:0.62, grass:0.035, dryland:0.012, slime:0.16, weird:0.2 };
@@ -16,6 +20,40 @@ export function mixBits(x) {
   x = Math.imul(x ^ x >>> 16,0x7feb352d);
   x = Math.imul(x ^ x >>> 15,0x846ca68b);
   return (x ^ x >>> 16) >>> 0;
+}
+
+function plantSeed(cell,lane,kind) {
+  return mixBits(cell ^ Math.imul(lane+1,0x85ebca6b) ^ Math.imul(kind,0xc2b2ae35));
+}
+function randomLane(seed,k) { return (mixBits((seed+Math.imul(k,0x9e3779b9))>>>0)>>>8)/16777216; }
+
+function contactSamples(planet,cell,wood,stride) {
+  const d=cell.data;
+  const n=wood ? stride : GRASS_GRID+1;
+  const contact=new Float32Array(n*n);
+  for (let lane=0;lane<contact.length;lane++) {
+    const seed=plantSeed(cell.seed,lane,1);
+    const s=wood ? (lane%stride+randomLane(seed,1))/stride : (lane%n)/GRASS_GRID;
+    const t=wood ? (Math.floor(lane/stride)+randomLane(seed,2))/stride : Math.floor(lane/n)/GRASS_GRID;
+    soilPoint.copy(cell.origin);
+    for (let k=0;k<3;k++) soilPoint.setComponent(k,soilPoint.getComponent(k)+d[4+k]*s+d[8+k]*t+d[12+k]*s*t);
+    const r=soilPoint.length();
+    const h=planet.height(soilDirection.copy(soilPoint).multiplyScalar(1/r),planet.fullMaxFreq);
+    contact[lane]=planet.R+h-r-(wood ? 0.25 : 0);
+  }
+  return contact;
+}
+
+function groundOffset(field,c,lane,s,t,distance) {
+  const contact=field.cells[c].contact;
+  if (!contact) return 0;
+  if (field.wood) {
+    const f=Math.max(0,Math.min(1,(distance-TREE_CONTACT_FULL)/(TREE_CONTACT_END-TREE_CONTACT_FULL)));
+    return contact[lane]*(1-f*f*(3-2*f));
+  }
+  const g=GRASS_GRID, x=s*g, y=t*g, ix=Math.min(g-1,Math.floor(x)), iy=Math.min(g-1,Math.floor(y));
+  const j=iy*(g+1)+ix, a=x-ix, b=y-iy;
+  return (contact[j]*(1-a)+contact[j+1]*a)*(1-b)+(contact[j+g+1]*(1-a)+contact[j+g+2]*a)*b;
 }
 
 function direction(face,x,y,n,out) {
@@ -59,6 +97,14 @@ function describe(p,cell,wood,size) {
   const temperate=p.type==='lush' || p.type==='ocean';
   if (wood && temperate) cover=p.woodlandCover(centre,p.landT(h),p.landMoisture(centre),p.fullMaxFreq);
   if (wood && !(temperate ? cover*trees[biome] : trees[biome])) return null;
+  const seed=mixBits(p.intSeed ^ Math.imul(face+1,0x4ded731) ^ Math.imul(x,0x13c6ef37) ^ Math.imul(y,0x7c15d93b));
+  // Open country carries isolated small stands. Sample their occurrence
+  // before requesting four terrain heights, preserving expected coverage.
+  let treeDensity=temperate ? 0.62*cover : trees[biome]||0;
+  if (wood && treeDensity<0.08) {
+    if (mixBits(seed^0x9a42d4c3)/4294967296>=treeDensity/0.08) return null;
+    treeDensity=0.08;
+  }
   for (let j=0;j<4;j++) {
     const c=direction(face,x+(j&1),y+(j>>1),n,corners[j]);
     c.multiplyScalar(p.R+p.height(c,p.fullMaxFreq)-(wood ? 0.25 : 0));
@@ -67,13 +113,12 @@ function describe(p,cell,wood,size) {
   const dx=corners[1].sub(origin), dy=corners[2].sub(origin);
   const area=dir.crossVectors(dx,dy).length()/(size*size);
   const data=new Float32Array(CELL_FLOATS);
-  const seed=mixBits(p.intSeed ^ Math.imul(face+1,0x4ded731) ^ Math.imul(x,0x13c6ef37) ^ Math.imul(y,0x7c15d93b));
   new Uint32Array(data.buffer)[3]=seed;
   dx.toArray(data,4); dy.toArray(data,8);
   corners[3].sub(origin).sub(dx).sub(dy).toArray(data,12);
   data[7]=Math.min(1,(grass[biome]||0)/400*area);
   data[11]=(shrubs[biome]||0)*area;
-  data[15]=(temperate ? 0.62*cover : trees[biome]||0)*area;
+  data[15]=treeDensity*area;
   centre.toArray(data,16); data[19]=cover;
   if (!wood) p.colorAt(centre,h,0.08,64,tint).lerp(p.flora.grassTint,0.44).toArray(data,20);
   data[23]=biome==='forest' ? 0.7 : biome==='slime' || biome==='weird' ? 0 : 0.9;
@@ -94,6 +139,7 @@ export class SurfaceCells {
   }
 
   update(planet,camera,budget) {
+    (this.camera??=new THREE.Vector3()).copy(camera);
     if (this.planet !== planet) {
       this.planet=planet; this.cache.clear(); this.cells=[]; this.distances=[]; this.job=null;
       this.anchor.x=Infinity; this.revision++;
@@ -103,7 +149,7 @@ export class SurfaceCells {
     if (ground.distanceTo(this.anchor)>margin && (!this.job || ground.distanceTo(this.anchor)>this.radius)) {
       this.anchor.copy(ground);
       const plan=discover(ground.clone().normalize(),planet,this.size,this.radius+2*margin);
-      this.job={plan,index:0,cells:[],distances:[]};
+      this.job={plan,index:0,cells:[],distances:[],contactCells:0};
     }
     const job=this.job;
     if (!job || budget<=0) return;
@@ -113,7 +159,13 @@ export class SurfaceCells {
       if (!cell) break;
       if (!this.cache.has(cell.key)) this.cache.set(cell.key,describe(planet,cell,this.wood,this.size));
       const saved=this.cache.get(cell.key);
-      if (saved) { job.cells.push(saved); job.distances.push(cell.distance); }
+      if (saved) {
+        if (!this.wood || cell.distance<=TREE_CONTACT_END+margin*2+this.size) {
+          saved.contact??=contactSamples(planet,saved,this.wood,this.stride);
+          job.contactCells++;
+        }
+        job.cells.push(saved); job.distances.push(cell.distance);
+      }
     } while (job.index<job.plan.length && performance.now()<deadline);
     const finished=job.index===job.plan.length;
     if (finished || (!this.cells.length && job.cells.length) ||
@@ -125,11 +177,15 @@ export class SurfaceCells {
       (this.publishedAnchor??=new THREE.Vector3()).copy(this.anchor);
       this.data=new Float32Array(Math.max(1,this.cells.length)*CELL_FLOATS);
       const words=new Uint32Array(this.data.buffer);
+      const soilStride=this.wood ? this.stride**2 : (GRASS_GRID+1)**2;
+      this.contact=new Float32Array(1+job.contactCells*soilStride);
+      this.contact[0]=job.contactCells;
       this.cells.forEach((v,i)=>{
         const j=i*CELL_FLOATS;
         this.data.set(v.data,j);
         dir.copy(v.origin).sub(this.origin).toArray(this.data,j);
         words[j+3]=v.seed;
+        if (i<job.contactCells) this.contact.set(v.contact,1+i*soilStride);
       });
       this.revision++;
     }
@@ -162,8 +218,8 @@ export class SurfaceCells {
       const base=c*CELL_FLOATS, d=this.data;
       if (Math.hypot(d[base]-point.x,d[base+1]-point.y,d[base+2]-point.z)>radius+2*this.size) continue;
       for (let lane=0;lane<laneCount;lane++) {
-        const seed=mixBits(this.cells[c].seed ^ Math.imul(lane+1,0x85ebca6b) ^ Math.imul(kind,0xc2b2ae35));
-        const sample=k=>(mixBits((seed+Math.imul(k,0x9e3779b9))>>>0)>>>8)/16777216;
+        const seed=plantSeed(this.cells[c].seed,lane,kind);
+        const sample=k=>randomLane(seed,k);
         if (sample(0)>=Math.fround(d[base+(kind===1 ? 15 : kind===2 ? 11 : 7)]*density)) continue;
         const s=Math.fround((lane%stride+sample(1))/stride), t=Math.fround((Math.floor(lane/stride)+sample(2))/stride);
         const root=new THREE.Vector3();
@@ -171,6 +227,11 @@ export class SurfaceCells {
           const a=base+k;
           root.setComponent(k,Math.fround(Math.fround(Math.fround(d[a]+Math.fround(d[a+4]*s))
             +Math.fround(d[a+8]*t))+Math.fround(d[a+12]*Math.fround(s*t))));
+        }
+        const up=new THREE.Vector3().fromArray(d,base+16);
+        if (c<(this.contact?.[0]||0)) {
+          const eye=soilPoint.copy(this.camera).sub(this.origin);
+          root.addScaledVector(up,groundOffset(this,c,lane,s,t,root.distanceTo(eye)));
         }
         if (root.distanceToSquared(point)>radius*radius) continue;
         const variation=sample(3);
@@ -180,7 +241,7 @@ export class SurfaceCells {
         const id=this.cells[c].seed.toString(16)+'/'+kind+'/'+lane;
         const species=kind===1 ? Number(sample(4)>=d[base+23])+(variants>2 ? 2*Number(sample(8)>=0.5) : 0) : 0;
         const height=kind===1 ? scale*(0.9+0.25*sample(5)) : kind===2 ? width : scale*(0.97+0.16*sample(5));
-        result.push({id,species,root:root.add(this.origin),up:new THREE.Vector3().fromArray(d,base+16),
+        result.push({id,species,root:root.add(this.origin),up,
           width,height,yaw:sample(6)*2*Math.PI,variation});
       }
     }

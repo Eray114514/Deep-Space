@@ -19,7 +19,6 @@ import { createHabitatFurniture } from './furniture.js';
 import { OutpostDestructibles } from './destructibles.js';
 import { SurveyK9, ColonistRig, FirstPersonBody } from './k9-and-body.js';
 import { waterInteraction } from '../water-interaction.js';
-import { updatePlantFootprints } from '../vegetation/plant-footprints.js';
 import { webgpuPort } from '../webgpu/registry.js';
 
 const _v1 = new THREE.Vector3();
@@ -58,12 +57,14 @@ export class SurfaceGameplay {
     getAudio = () => null,
     getEnvironment = () => null,
     grenadeFactory = null,
+    onCampFootprint = null,
   }) {
     this.scene = scene;
     this.camera = camera;
     this.materials = materials;
     this.getAudio = getAudio;
     this.getEnvironment = getEnvironment;
+    this.onCampFootprint = onCampFootprint;
     this.grenadeFactory = grenadeFactory || buildDefaultGrenadeMesh;
 
     this.fx = createSurfaceFx({ scene, maxParticles: 640, maxDecals: 140 });
@@ -435,7 +436,9 @@ export class SurfaceGameplay {
       return true;
     }
     this._ensureCampAssets();
+    const previousPlanet=this.campPlanet;
     this.campPlanet = planet;
+    if (previousPlanet!==planet) this.onCampFootprint?.(this,previousPlanet);
     this.campHeights.clear();
 
     // Pick the flattest dry spot ~54 m from the ship pad
@@ -474,7 +477,7 @@ export class SurfaceGameplay {
     f.crossVectors(e, n).normalize();
 
     this._populateCampDynamicProps();
-    updatePlantFootprints(this, planet);
+    this.onCampFootprint?.(this,planet);
     this.campRoot.visible = true;
     return true;
   }
@@ -482,7 +485,7 @@ export class SurfaceGameplay {
   recallForwardCamp() {
     const planet=this.campPlanet;
     this.campPlanet = null;
-    updatePlantFootprints(this, planet);
+    this.onCampFootprint?.(this,planet);
     this.campRoot.visible = false;
   }
 
