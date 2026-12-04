@@ -18,8 +18,8 @@ blender -b --factory-startup --python tools/blender/build_halcyon.py -- --previe
 
 | File | Production geometry |
 |---|---|
-| `halcyon/expedition.py` | Pressure hull, engine shoulders, lifting surfaces, gear, telescopic ramp and split decks |
-| `halcyon/expedition_skin.py` | Surface-conforming service covers, glazed retainers, radiator, optical head and wing markings |
+| `halcyon/isobath.py` | Hull stations, swept wings, lift cartridges, radiators, landing gear and hinged belly ramp |
+| `halcyon/expedition_decks.py` | Flight deck, raised habitation deck and lower field bay |
 | `halcyon/expedition_fitout.py` | Flight pedestal, hinged instrument, cockpit controls, workbenches and berth |
 | `halcyon/expedition_trim.py` | Cabin liners, atlas plates, automatic pressure door and hinged sample lockers |
 | `halcyon/expedition_assemblies.py` | Instrument bearings, windshield sill, berth drape, core scanner and ramp pressings |
@@ -27,6 +27,6 @@ blender -b --factory-startup --python tools/blender/build_halcyon.py -- --previe
 | `halcyon/bake.py`, `probe.py` | Per-vertex irradiance, occlusion, wear and reflection panoramas |
 | `halcyon/export.py`, `pack-ship.mjs` | Moving nodes, display anchors and meshopt packing |
 
-Hull stations use longitudinal Y and height Z above the parked datum. Fit-out uses game metres, +Y up and −Z forward, with the main deck at zero. The build converts geometry before joining it. Keep the walking and animation dimensions in `src/halcyon/ship/ships/halcyon.js` in step with the authored sections.
+ISOBATH stations use longitudinal Y and height Z above the main deck. Fit-out uses game metres, +Y up and −Z forward, with the main deck at zero. The build converts geometry before joining it. Keep the walking and animation dimensions in `src/halcyon/ship/ships/halcyon.js` in step with the authored sections.
 
-The baked GLB embeds `survey-plates.png`, `equipment-plates.png` and `hull-markings.png`. To regenerate the original print artwork, run `python tools/blender/halcyon/survey_atlas.py` with Pillow and the Windows Consolas fonts.
+The baked GLB embeds `survey-plates.png` and `equipment-plates.png`. To regenerate the original print artwork, run `python tools/blender/halcyon/survey_atlas.py` with Pillow and the Windows Consolas fonts.

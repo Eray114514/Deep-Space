@@ -148,7 +148,7 @@ export function assembleShip(gltf, def, probes = null) {
   glassMaterial.side = THREE.BackSide;
   const glassCoat = new THREE.MeshPhysicalMaterial({
     name: 'glass-coat', color: 0x0b1a20, metalness: 0, roughness: 0.04,
-    transparent: true, opacity: 0.82, depthWrite: false, side: THREE.FrontSide,
+    transparent: true, opacity: 0.82, depthWrite: true, side: THREE.FrontSide,
     envMapIntensity: 1.6, clearcoat: 1, clearcoatRoughness: 0.02,
   });
   glassCoat.onBeforeCompile = shader => {
@@ -185,17 +185,34 @@ export function assembleShip(gltf, def, probes = null) {
   /* ------------------------------------------------------------ exterior */
   const extGroup = new THREE.Group();
   extGroup.name = 'exterior';
-  extGroup.add(take('exterior'));
+  const hull = take('exterior');
+  const farHull = take('exterior-far');
+  farHull.visible = false;
+  extGroup.add(hull, farHull);
   const rampPivot = take('ramp');
   extGroup.add(rampPivot);
-  const rampExtension = take('ramp-extension');
-  rampPivot.attach(rampExtension);
-  const rotors = ['port', 'stbd'].map(side => take(`rotor-${side}`));
-  extGroup.add(...rotors);
-  /* moving parts are named nodes re-origined on their pivots in Blender
-     (tools/blender/halcyon/export.py); a missing one simply does not move */
+  const pressurePlug = take('pressure-plug');
+  extGroup.add(pressurePlug);
   const optional = (name) => root.getObjectByName(name) || null;
   const sideOf = (name) => (name.endsWith('stbd') ? 1 : -1);
+  const moving = (name) => {
+    const node = take(name);
+    extGroup.add(node);
+    return node;
+  };
+  const wings = ['port', 'stbd'].map(side => moving('wing-' + side));
+  const louvers = [...root.children].filter(node => node.name.startsWith('louver-'));
+  extGroup.add(...louvers);
+  const lifts = ['fore-port', 'fore-stbd', 'aft-port', 'aft-stbd'].map(name => {
+    const node = moving('lift-' + name);
+    node.userData.stowedY = node.position.y;
+    node.userData.covers = ['left', 'right'].map(side => {
+      const door = moving('cover-' + name + '-' + side);
+      door.userData.closedX = door.position.x;
+      return door;
+    });
+    return node;
+  });
   const gear = ['gear-nose', 'gear-main-stbd', 'gear-main-port'].map((name) => {
     const node = take(name);
     node.userData.deployedY = node.position.y;
@@ -219,24 +236,6 @@ export function assembleShip(gltf, def, probes = null) {
     extGroup.add(node);
     return node;
   });
-  const petals = [];
-  for (let i = 0; ; i++) {
-    const node = optional(`petals-${i}`);
-    if (!node) break;
-    petals.push(node);
-    extGroup.add(node);
-  }
-  const flaps = ['stbd', 'port'].map((tag) => {
-    const node = optional(`flap-${tag}`), end = optional(`flap-${tag}-axis`);
-    if (!node || !end) return null;
-    node.userData.axis = end.position.clone().sub(node.position).normalize();
-    node.userData.side = sideOf(tag);
-    extGroup.add(node);
-    return node;
-  }).filter(Boolean);
-  const sensor = optional('sensor');
-  if (sensor) extGroup.add(sensor);
-
   const engines = [];
   for (let i = 0; ; i++) {
     const node = root.getObjectByName(`engine-${i}`);
@@ -257,10 +256,9 @@ export function assembleShip(gltf, def, probes = null) {
       const origin = inThroat
         ? new THREE.Vector3(engine.x, engine.y, engine.z - engine.r * 0.18)
         : plumeRoot(engine);
-      // The octagonal turbine chamber is deep and muscular (~1.33:1). The dish
-      // is built in XY, while the downstream axis of the jet mesh is local Y.
-      if (inThroat) instanceScale.set(1.06, 0.78, 0.46);
-      else instanceScale.set(1.10, 1, 0.82);
+      // The jet travels along local Y, the throat dish faces local +Z.
+      if (inThroat) instanceScale.set(2.15, 0.30, 0.38);
+      else instanceScale.set(2.15, 0.90, 0.30);
       instanceScale.multiplyScalar(engine.r);
       instanceMatrix.compose(origin, inThroat ? new THREE.Quaternion() : plumeRotation, instanceScale);
       mesh.setMatrixAt(index, instanceMatrix);
@@ -442,7 +440,7 @@ export function assembleShip(gltf, def, probes = null) {
   intGroup.add(barrier);
 
   return {
-    ext: { group: extGroup, rampPivot, rampExtension, rotors, plumes, glowRings, strobes, strobeGlows, gear, engines, petals, flaps, sensor },
+    ext: { group: extGroup, hull, farHull, rampPivot, pressurePlug, wings, louvers, lifts, plumes, glowRings, strobes, strobeGlows, gear, engines },
     bakedLight,
     int: {
       group: intGroup, barrier, lights, doors: cabinDoors, fans, hook, lightSwitch, lockers, bunkLamps,

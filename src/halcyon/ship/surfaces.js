@@ -19,6 +19,10 @@ import { webgpuPort } from '../../webgpu/registry.js';
    baked convexity); bare / bareMetal: what shows through when it does. */
 const PRIMER = [0.30, 0.31, 0.32], ALLOY = [0.56, 0.58, 0.62];
 const FINISH = {
+  'basalt-lacquer': { environment: 0.38, diffuseCoating: true, side: THREE.DoubleSide, tint: 0.06, rough: 0.07, grime: 0.04, noise: 0.04, coat: 0.045, coatRough: 0.42, relief: 'satin' },
+  'graphite-satin': { environment: 0.51, diffuseCoating: true, side: THREE.DoubleSide, tint: 0.05, rough: 0.06, grime: 0.04, noise: 0.04, coat: 0.075, coatRough: 0.38 },
+  'carbon-laminate': { environment: 0.57, diffuseCoating: true, side: THREE.DoubleSide, tint: 0.06, rough: 0.04, grime: 0.04, noise: 0.05, coat: 0.14, coatRough: 0.32 },
+
   hull:        { tint: 0.14, rough: 0.16, grime: 0.20, noise: 0.11, coat: 0.68, coatRough: 0.14, relief: 'sheet', wear: 0.48, bare: ALLOY, bareMetal: 0.85, panels: 0.95, metalOverride: 0.24, roughOverride: 0.32 },
   hullGrey:    { tint: 0.14, rough: 0.14, grime: 0.18, noise: 0.11, coat: 0.55, coatRough: 0.16, relief: 'sheet', wear: 0.75, bare: ALLOY, bareMetal: 0.90, panels: 0.90, metalOverride: 0.42, roughOverride: 0.34 },
   hullDark:    { tint: 0.30, rough: 0.16, grime: 0.14, noise: 0.08, tile: 0.16, wear: 0.5, bare: [0.15, 0.15, 0.16], bareMetal: 0 },
@@ -87,7 +91,7 @@ const DEFAULT_FINISH = { tint: 0.1, rough: 0.1, grime: 0.1, noise: 0.08 };
 
 /* display intensities: the file's values are tuned as Cycles light sources */
 const EMISSIVE = {
-  lampWarm: 1.26, lampCool: 1.24, lampAmber: 2.6, lampCyan: 1.5, lampStrip: 2.2,
+  'drive-slit': 1.40, 'radiator-core': 0.65, lampWarm: 1.26, lampCool: 1.24, lampAmber: 2.6, lampCyan: 1.5, lampStrip: 2.2,
   lampWhite: 4.0, lampRed: 5.0, lampGreen: 5.0, strobe: 0.05,
   btnGreen: 1.8, btnAmber: 1.8, btnWhite: 1.8, engineCore: 3.2, screen: 1.0,
 };
@@ -421,7 +425,10 @@ ${RELIEF_LIB}`)
     float occ = 1.0 - vShipPaint.b * 0.55;
     /* Upper/forward exposure to the glass canopy (deep under-console recesses stay shaded) */
     float skyOpen = smoothstep(-0.28, 0.65, dot(N, shipUpV) * 0.72 + dot(N, shipFwdV) * 0.48);
-    vec3 F = material.specularColorBlended + (vec3(1.0) - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
+    // The broad lobe on a micro-rough coating integrates grazing reflections
+    // over many facet angles. Reserve the full Fresnel peak for bare metal and glass.
+    vec3 grazing = ${spec.diffuseCoating ? 'vec3((1.0 - material.roughness) * 0.42)' : 'vec3(1.0)'};
+    vec3 F = material.specularColorBlended + (grazing - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
     float roughAtten = mix(1.0, 0.34, material.roughness);
     /* 1) Ambient sky / planet-glow wrap from the canopy dome. Specular from
        the windows comes from the box-projected probe (gfx/probe-parallax.js),
@@ -456,7 +463,10 @@ ${RELIEF_LIB}`)
     /* Physically separate dielectric diffuse from metallic Fresnel specular
        (material.diffuseContribution = albedo * (1 - metalness), never full albedo!) */
     reflectedLight.indirectDiffuse += diffIrr * BRDF_Lambert(material.diffuseContribution);
-    vec3 F = material.specularColorBlended + (vec3(1.0) - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
+    // The broad lobe on a micro-rough coating integrates grazing reflections
+    // over many facet angles. Reserve the full Fresnel peak for bare metal and glass.
+    vec3 grazing = ${spec.diffuseCoating ? 'vec3((1.0 - material.roughness) * 0.42)' : 'vec3(1.0)'};
+    vec3 F = material.specularColorBlended + (grazing - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
     float roughAtten = mix(1.05, 0.28, material.roughness);
     reflectedLight.indirectSpecular += specIrr * F * roughAtten * 0.95;
     /* Directional planetary albedo reflection on exterior hull bevels & nacelles */
@@ -566,7 +576,7 @@ export function createSurfaceLibrary() {
       material.roughness = spec.roughOverride ?? source.roughness;
       material.metalness = spec.metalOverride ?? source.metalness;
       material.side = spec.side ?? THREE.FrontSide;
-      material.envMapIntensity = 1.15;
+      material.envMapIntensity = spec.environment ?? 1.15;
       if (spec.offset) {
         material.polygonOffset = true;
         material.polygonOffsetFactor = -2;

@@ -1,7 +1,6 @@
 """Build HALCYON VII in Blender 5.3. See README.md for packing and preview."""
 import argparse
 import sys
-import zlib
 from pathlib import Path
 from collections import defaultdict
 
@@ -14,7 +13,7 @@ from halcyon import bake, cockpit, export, mats, probe
 from halcyon.expedition_trim import cockpit_liner, fitted_cabin, galley_and_stowage, seat_back, stair_landing
 from halcyon.expedition_assemblies import (
     berth_fittings, field_equipment, gauge_mount, glare_shield,
-    pedestal_controls, ramp_outer_face, work_desk_and_chair,
+    pedestal_controls, work_desk_and_chair,
 )
 from halcyon.common import G
 from halcyon.interior import Kit
@@ -35,24 +34,13 @@ if not (args.export or args.preview):
 out = (args.export or args.preview).resolve()
 out.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
-from halcyon import expedition as hull
-from halcyon import expedition_skin
-expedition_skin.install()
+from halcyon import expedition_decks as hull
+from halcyon import isobath
 
 scene = bpy.context.scene
 groups = defaultdict(list)
-pivots = {
-    'ramp': (0,-.06,15.15), 'ramp-extension': (0,-.06,15.15),
-    'gear-nose': (0,.34,-8), 'gear-main-stbd': (5.75,.87,9.3),
-    'gear-main-port': (-5.75,.87,9.3),
-    'rotor-port': (-6.45,3.33,6.04), 'rotor-stbd': (6.45,3.33,6.04),
-    'pilot-seat': (0,1.04,-7.10), 'sensor': (0,.14,-14.0),
-    **{'flap-'+tag: axis[0] for tag,axis in hull.flap_axes.items()},
-    **hull.gear_door_pivots,
-    **hull.petal_pivots,
-}
-mapping = {'Hull':'exterior','Port':'exterior','Starboard':'exterior','Keel':'exterior',
-           'Roof':'exterior','Cabin':'interior','Port liner':'interior'}
+pivots = {**isobath.pivots, 'pilot-seat': (0,1.04,-7.10)}
+mapping = {'Cabin':'interior','Port liner':'interior'}
 palette = mats.library()
 palette['glass']=hull.glass
 palette['Bamboo composite']=hull.wood
@@ -74,23 +62,20 @@ for ob in list(scene.objects):
         p=ob.location.copy()
         ob.location=(p.x,-p.y,p.z-1.68)
         continue
-    g=ob.get('section')
+    g=ob.get('isobath') or ob.get('section')
     if not g: continue
     data=bpy.data.meshes.new_from_object(ob.evaluated_get(deps),depsgraph=deps)
-    data.transform(to_game @ ob.matrix_world)
+    transform=Matrix.Diagonal((1,-1,1,1)) if ob.get('isobath') else to_game
+    data.transform(transform @ ob.matrix_world)
     data.flip_normals()
-    # Small differences between separately coated panels survive the glTF join.
-    if ob.name.startswith(('Shell course','Chine plating','Nacelle shield','Wing inspection cover',
-                           'Hatch face','Roof cassette','Stern dorsal hood','Stern buttress',
-                           'Upper vectoring cowl','Lower diffuser cowl','Outboard nozzle cheek',
-                           'Engine pylon upper deck','Nozzle petal')):
-        color = data.color_attributes.get('Color') or data.color_attributes.new('Color','FLOAT_COLOR','CORNER')
-        tint = .22 + .56 * (zlib.crc32(ob.name.encode()) % 1009) / 1008
-        rgba = np.tile(np.array([tint,0,0,0],dtype=np.float32), len(color.data))
-        color.data.foreach_set('color',rgba)
-        data.color_attributes.active_color=color
-    ob.modifiers.clear()
-    ob.data=data
+    if ob.type != 'MESH':
+        name=ob.name
+        bpy.data.objects.remove(ob,do_unlink=True)
+        ob=bpy.data.objects.new(name,data)
+        scene.collection.objects.link(ob)
+    else:
+        ob.modifiers.clear()
+        ob.data=data
     ob.matrix_world=Matrix.Identity(4)
     if mapping.get(g,g)=='interior' and any(ob.name.startswith(p) for p in (
             'Field bay','Habitation deck','Flight deck','Bay bulkhead',
@@ -98,8 +83,7 @@ for ob in list(scene.objects):
         bake.refine(ob, max_edge=0.22, passes=4)
     groups[mapping.get(g,g)].append(ob)
 
-# Pre-join the ~3,500 hull pieces per group before running Kit builders so
-# Blender's modifier_apply calls operate on dozens of objects instead of thousands.
+# Join authored parts by articulation group before applying fit-out modifiers.
 from halcyon import common as _common
 for gname in list(groups.keys()):
     if len(groups[gname]) > 1:
@@ -140,32 +124,6 @@ for fn in (cabin, fitted_cabin, galley_and_stowage, berth_fittings, work_desk_an
     fn(living)
     collect(living,'interior')
 
-outer=Kit(palette,scene.collection)
-ramp_outer_face(outer)
-# Airlock dog clamps, outer shear rails and recessed access panel on the ramp.
-for s in (-1,1):
-    for h in (.38,1.34,2.23):
-        z=15.15+(h+.06)*.145+.08
-        outer.box('metalDark',(.35,.18,.14),(s*1.92,h,z),bevel=.026)
-        outer.bolt((s*1.91,h,z+.08),(0,0,1),.049)
-outer.label('HALCYON VII',.21,(0,1.82,15.58),(1,0,0),(0,1,0),'decalLight')
-outer.label('REG HX-2291   //   EXPEDITION SURVEY',.048,(0,1.64,15.53),(1,0,0),(0,1,0),'decalLight')
-outer.label('KEEP CLEAR OF EXHAUST ZONE',.032,(0,1.52,15.51),(1,0,0),(0,1,0),'decalLight')
-groups['ramp'].extend(outer.parts)
-outer.parts=[]
-for s in (-1,1):
-    outer.label('DANGER   /   HOT EXHAUST',.094,(s*6.8,2.84,11.88),(s,0,0),(0,0,-s),'decal')
-    # Large registry lettering follows the roof's longitudinal and transverse slope.
-    normal = Vector((s*.025,1,.013)).normalized()
-    right = Vector((0,-.013,1)).normalized()
-    up = normal.cross(right).normalized()
-    outer.label('H A L C Y O N',.31,(s*1.62,4.677,1.02),right,up,'decal')
-    outer.label('SURVEY   /   HX-2291',.108,(s*1.86,4.673,1.02),right,up,'decal')
-# End cap at the forebody closes both hull halves around a sensor port.
-outer.box('metalDark',(.68,.27,.11),(0,1.24,-18.36),bevel=.044)
-outer.rev('metal',[(0,0),(.11,0),(.11,.055),(.081,.067),(.071,.04)],(0,1.24,-18.43),(0,0,-1),24)
-outer.rev('glass',[(0,.0),(.069,.0),(.064,.009),(0,.017)],(0,1.24,-18.48),(0,0,-1),24)
-groups['exterior'].extend(outer.parts)
 for x,y,z,energy,color in [
         (0,3.21,-7.2,105,(.89,.94,1)),(0,2.8,-4.5,66,(1,.83,.60)),(0,3.88,-5.57,91,(.91,.90,.83)),
         (1.1,2.74,.1,92,(1,.81,.55)),(-1.95,2.5,-.8,60,(1,.72,.49)),
@@ -204,28 +162,19 @@ def marker(name,xyz,r=1):
     o.location=G(*xyz)
     o.scale=(r,)*3
 
-for tag,axis in hull.flap_axes.items():
-    marker('flap-'+tag+'-axis',axis[1])
-
 for i,s in enumerate((-1,1)):
-    marker('engine-'+str(i),(s*6.56,1.40,17.07),.90)
-    marker('glow-'+('red' if s<0 else 'green'),(s*11.92,2.30,13.0))
-    marker('glow-landing-'+str(i),(s*4.34,.44,-6.38))
+    marker('engine-'+str(i),(s*6.37,1.07,18.86),.80)
+    marker('glow-landing-'+str(i),isobath.landing_lights[i])
+
 if args.export and not args.nobake:
     bake.setup(scene,args.samples)
     probe.ZONES.update(cockpit=(0,2.54,-7.42),cabin=(.5,1.52,.25))
     probe.render(scene,str(out),samples=args.samples)
     interior=[ob for n,ob in nodes.items() if n in ('interior','cockpit','pilot-seat','flight-cassette','stick','throttle','light-switch') or n.startswith(('locker-', 'door-'))]
     bake.bake_irradiance(scene,interior,args.samples)
-    ao_targets=[nodes[n] for n in ('exterior','ramp','petals-0','petals-1') if n in nodes]
-    bake.bake_occlusion(scene,ao_targets,min(48,args.samples))
-    bake.bake_soot(nodes['exterior'], [
-        ((-6.56, 1.40, 15.6), 2.1, 2.8),
-        ((6.56, 1.40, 15.6), 2.1, 2.8),
-        ((-6.45, 3.15, 6.4), 1.5, 3.5),
-        ((6.45, 3.15, 6.4), 1.5, 3.5),
-    ], strength=0.45)
+    bake.bake_occlusion(scene,[nodes['exterior'],nodes['ramp']],min(48,args.samples))
 if args.export:
+    isobath.far_shell()
     export.write(str(out/'halcyon.raw.glb'))
 if args.preview:
     from halcyon import preview

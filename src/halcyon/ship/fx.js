@@ -152,7 +152,7 @@ export function plumeMaterial() {
            - Optically thin self-luminous plasma (low veil alpha -> crisp glowing gas, zero grey smoke)
            - Pure saturated electric sapphire-cyan shear sheath framing blazing white-cyan Mach diamonds
            - Razor-sharp 3D oblique X-shock cones + incandescent compression discs
-           - Warm golden-amber combustion ignition at idle (2 m/s), transitioning to electric plasma under drive */
+           - Cool slit-nozzle ignition at idle (2 m/s), transitioning to electric plasma under drive */
       void main(){
         #include <logdepthbuf_fragment>
         float drive = smoothstep(0.05, 1.7, uPower);
@@ -184,15 +184,15 @@ export function plumeMaterial() {
         float axial = smoothstep(0.56, 0.95, abs(dir.y));
 
         /* Saturated plasma palette:
-           Idle (2 m/s): warm molten amber-gold torch inside the nozzle petals.
+           Idle (2 m/s): cool low-power plasma inside the slit.
            Cruise / High Thrust: electric sapphire-blue outer plasma sheath + razor cyan oblique shocks
-           + blazing white-cyan Mach compression discs + warm gold-white ignition root inside the throat! */
-        vec3 colRoot    = mix(vec3(1.0, 0.56, 0.12), vec3(0.85, 0.94, 1.0), thrust * 0.72);
-        vec3 colCore    = mix(vec3(1.0, 0.72, 0.24), mix(vec3(0.42, 0.86, 1.0), vec3(0.55, 0.80, 1.0), boostMix * 0.5), thrust);
-        vec3 colShock   = mix(vec3(1.0, 0.86, 0.48), vec3(0.26, 0.82, 1.0), thrust);
-        vec3 colDisc    = mix(vec3(1.0, 0.94, 0.72), vec3(0.88, 0.97, 1.0), thrust);
-        vec3 colSheath  = mix(vec3(1.0, 0.42, 0.06), mix(vec3(0.05, 0.34, 1.0), vec3(0.18, 0.28, 1.0), boostMix * 0.55), thrust);
-        vec3 colOuter   = mix(vec3(0.85, 0.28, 0.04), vec3(0.04, 0.20, 0.92), thrust);
+           + blazing white-cyan Mach compression discs + pale cyan ignition root inside the throat! */
+        vec3 colRoot    = mix(vec3(0.49, 0.82, 0.92), vec3(0.85, 0.94, 1.0), thrust * 0.72);
+        vec3 colCore    = mix(vec3(0.54, 0.80, 0.91), mix(vec3(0.42, 0.86, 1.0), vec3(0.55, 0.80, 1.0), boostMix * 0.5), thrust);
+        vec3 colShock   = mix(vec3(0.55, 0.85, 0.96), vec3(0.26, 0.82, 1.0), thrust);
+        vec3 colDisc    = mix(vec3(0.78, 0.93, 1.0), vec3(0.88, 0.97, 1.0), thrust);
+        vec3 colSheath  = mix(vec3(0.20, 0.48, 0.63), mix(vec3(0.05, 0.34, 1.0), vec3(0.18, 0.28, 1.0), boostMix * 0.55), thrust);
+        vec3 colOuter   = mix(vec3(0.12, 0.32, 0.46), vec3(0.04, 0.20, 0.92), thrust);
 
         vec3 light = vec3(0.0);
         float veil = 0.0;
@@ -326,11 +326,11 @@ export function haloMaterial() {
         float ang = atan(vDisc.y, vDisc.x);
         float turb = 0.5 + 0.5 * sin(ang * 7.0 - uTime * 19.0 + rNorm * 8.0) * cos(ang * 11.0 + uTime * 13.0);
         float flameRing = exp(-pow((rNorm - 0.54) / 0.20, 2.0)) * (0.72 + 0.28 * turb);
-        /* Warm golden-amber turbine heart at idle (2 m/s), shifting to incandescent cyan-rimmed plasma at cruise/boost */
-        vec3 outerIdle = vec3(1.0, 0.44, 0.08);
+        /* Cool recessed injector at idle (2 m/s), shifting to incandescent cyan-rimmed plasma at cruise/boost */
+        vec3 outerIdle = vec3(0.23, 0.50, 0.67);
         vec3 outerDrive = mix(vec3(0.18, 0.62, 1.0), vec3(0.28, 0.52, 1.0), boostMix * 0.5);
         vec3 outerCol = mix(outerIdle, outerDrive, thrust * 0.82);
-        vec3 coreCol = mix(vec3(1.0, 0.86, 0.50), vec3(0.84, 0.96, 1.0), thrust * 0.72);
+        vec3 coreCol = mix(vec3(0.68, 0.85, 0.94), vec3(0.84, 0.96, 1.0), thrust * 0.72);
         vec3 color = mix(outerCol, coreCol, clamp(g * g * 1.1 + flameRing * 0.40, 0.0, 1.0));
         float flicker = 0.94 + 0.06 * sin(uTime * 29.0 + vDisc.x * 4.0) + 0.04 * (turb - 0.5);
         float alpha = clamp((0.50 + drive * 0.36) * (0.28 + 0.72 * g) * (1.0 - smoothstep(0.84, 1.0, rNorm)), 0.0, 0.88);

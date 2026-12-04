@@ -40,8 +40,8 @@ def cockpit_liner(k):
     # so no daylight slot can open between interior wall and canopy glass.
     for s in (-1,1):
         # (z, sill_x, sill_y) tracking hull stations j=3 closely from nose to cockpit rear.
-        sections = [(-11.58,2.62,1.49),(-9.95,2.98,1.98),(-8.50,3.27,2.36),
-                    (-6.60,3.55,2.53),(-4.88,3.68,2.58)]
+        sections = [(-9.95,2.97,1.72),(-8.50,3.18,1.84),
+                    (-6.60,3.28,1.90),(-4.88,3.58,2.10)]
         for (z1,w1,h1),(z2,w2,h2) in zip(sections,sections[1:]):
             # Lower plinth, mid avionics liner, upper padded fascia, and top sill shelf sealing to glazing.
             for key,xa,xb,ya,yb in [('panelDark',1.92,2.04,.82,1.24),
@@ -137,6 +137,9 @@ def fitted_cabin(k):
     for s in (-1,1):
         # Solid inner side liner ahead of the hab window (z=-3.08 .. -1.60) closes the dark corner beside the desk.
         k.box('panelGrey',(.14,2.04,1.52),(s*3.38,1.86,-2.34),bevel=.016)
+        # The former panoramic side opening now has an insulated pressure liner.
+        for z in (-.76,.86,2.48,4.10):
+            k.box('panelGrey',(.105,1.98,1.60),(s*3.48,1.83,z),bevel=.028)
         for z in (-1.60,1.91,4.87):
             k.box('metalDark',(.14,2.04,.14),(s*3.42,1.88,z),bevel=.014)
             k.box('panelGrey',(.09,1.98,.08),(s*3.34,1.88,z),bevel=.008)
@@ -431,18 +434,18 @@ def stair_landing(k):
     # hab ceiling, and seal the hab forward bulkhead cleanly to both hull sides.
     from .interior import bulkhead, portal_frame, portal_poly
     z = -4.88
-    outline=[(-2.55,-.16),(2.55,-.16),(3.44,.22),(3.68,1.29),
-             (3.68,2.56),(3.28,3.62),(2.26,4.61),(-2.26,4.61),
-             (-3.28,3.62),(-3.68,2.56),(-3.68,1.29),(-3.44,.22)]
+    outline=[(-2.55,-.16),(2.55,-.16),(3.70,.22),(3.54,1.29),
+             (3.29,2.56),(2.75,3.41),(2.05,3.71),(-2.05,3.71),
+             (-2.75,3.41),(-3.29,2.56),(-3.54,1.29),(-3.70,.22)]
     bulkhead(k,'cockpit-pressure-bulkhead',z,.16,outline,
              portal_poly(1.055,.96,3.51,.18),'panelGrey','panelWhite','trim')
     portal_frame(k,z,1.055,1.035,3.51,.19,'metalDark',chamfer=.18,t=.080)
     # Seal the forward habitation bulkhead at z=-3.08 all the way into the outer hull skin (|x| up to 4.18)
     # so looking forward from the desk or berth never exposes any black gap beside the window frame.
     for s in (-1,1):
-        k.box('panelGrey',(3.12,3.04,.16),(s*2.64,1.52,-3.08),bevel=.014)
+        k.box('panelGrey',(2.42,3.04,.16),(s*2.29,1.52,-3.08),bevel=.014)
         k.box('metalDark',(3.12,.12,.18),(s*2.64,.06,-3.08),bevel=.008)
-        k.box('panelDark',(3.12,.10,.18),(s*2.64,2.94,-3.08),bevel=.008)
+        k.box('panelDark',(2.42,.10,.18),(s*2.29,2.94,-3.08),bevel=.008)
         # Forward hab wall fittings: diagnostic bay on starboard (ahead of desk), fire bottle on port.
         if s > 0:
             k.box('panelDark',(1.14,1.32,.06),(2.06,1.44,-2.98),bevel=.014)

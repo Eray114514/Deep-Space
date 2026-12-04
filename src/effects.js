@@ -465,6 +465,7 @@ export class Ship {
     // When parked on the ground (Layer 0), world hemi/ambient already illuminate
     // the hull; scale the custom hull hemisphere to act only as subtle directional
     // ground-bounce / sky-sheen without double-lighting the parked ship.
+    this.airDensity = lightingFrame?.atmosphere ?? 0;
     const parkedScale = this.foregroundOnly ? 1.0 : 0.28;
     // Direction from ship toward the nearest planet (-up), used for both orbital
     // planetshine reflection and live cockpit window illumination.
@@ -717,7 +718,8 @@ export class Ship {
       r.material.uniforms.uTime.value = t;
       if (r.material.uniforms.uBoost) r.material.uniforms.uBoost.value = this.engineBoostSmoothed;
     }
-    if (this.mats.engineCore) this.mats.engineCore.emissiveIntensity = 0.72 + power * 0.88;
+    const injector = this.mats['drive-slit'];
+    if (injector) injector.emissiveIntensity = parked ? 0 : 0.92 + power * 0.80;
     shipEngine.uShipEnginePower.value = power;
 
     /* strobes — kept modest so the bloom chain never saturates */
@@ -773,31 +775,40 @@ export class Ship {
         }
       }
       for (const door of leg.userData.doors) {
-        _gq.setFromAxisAngle(_gz, door.userData.side * -1.815 * (1 - doorT));
+        _gq.setFromAxisAngle(_gz, door.userData.side * -1.55 * doorT);
         door.quaternion.copy(door.userData.baseQuat).premultiply(_gq);
       }
     }
   }
 
-  /** petals, ailerons and the sensor turret */
-  updateMotion(dt) {
+  /** Geometry is authored in the atmosphere configuration with the gear deployed. */
+  updateMotion(dt, state, boosting) {
     if (!this.ext) return;
     this.animT = (this.animT ?? 0) + Math.max(0, dt);
-    const iris = 0.93 + 0.08 * THREE.MathUtils.clamp(this.enginePower / 1.7, 0, 1);
-    for (const ring of this.ext.petals || []) ring.scale.set(iris, iris, 1);
-    // ailerons follow the visual bank and pitch; they droop when parked
-    for (const flap of this.ext.flaps || []) {
-      const angle = THREE.MathUtils.clamp(
-        flap.userData.side * this.roll * 2.6 + (this.lookPitch ?? 0) * 9 - this.parkAmt * 0.22, -0.4, 0.4);
-      this.flapAngles ??= new Map();
-      const prev = this.flapAngles.get(flap) ?? angle;
-      const eased = THREE.MathUtils.lerp(prev, angle, 1 - Math.exp(-Math.max(0, dt) * 8));
-      this.flapAngles.set(flap, eased);
-      flap.quaternion.setFromAxisAngle(flap.userData.axis, eased);
+    const hover = !!this.hoverMode || !!this.landingPose || state === 'takeoff' || state === 'landing';
+    const parked = !hover && this.parkAmt > 0.6;
+    const mode = parked ? 'parked' : hover ? 'hover' : boosting ? 'boost'
+      : this.airDensity > 0.025 ? 'atmosphere' : 'vacuum';
+    this.exteriorMode = mode;
+    const radians = THREE.MathUtils.degToRad;
+    const slew = (value, target, rate) => value + THREE.MathUtils.clamp(target - value, -rate * dt, rate * dt);
+    const target = mode === 'atmosphere' ? 0 : mode === 'hover' ? 29 : 46;
+    this.sweepAngle = slew(this.sweepAngle ?? target, target, 12);
+    for (const wing of this.ext.wings) {
+      wing.rotation.y = (wing.name.endsWith('port') ? 1 : -1) * radians(this.sweepAngle);
     }
-    if (this.ext.sensor) {
-      const down = this.parkAmt * -.61 + (this.lookPitch || 0) * 2;
-      this.ext.sensor.rotation.x = THREE.MathUtils.lerp(this.ext.sensor.rotation.x, down, 1 - Math.exp(-dt * 4));
+    const opening = mode === 'vacuum' ? 1 : 0;
+    this.radiatorOpen = slew(this.radiatorOpen ?? opening, opening, 0.8);
+    for (const shutter of this.ext.louvers) shutter.rotation.x = -0.82 * this.radiatorOpen;
+    const liftTarget = Number(mode === 'hover');
+    this.liftOpen = slew(this.liftOpen ?? liftTarget, liftTarget, 0.75);
+    for (const lift of this.ext.lifts) {
+      const travel = THREE.MathUtils.smoothstep(this.liftOpen, 0.4, 1);
+      lift.position.y = lift.userData.stowedY - travel * 0.30;
+      for (const cover of lift.userData.covers) {
+        const side = cover.name.endsWith('right') ? 1 : -1;
+        cover.position.x = cover.userData.closedX + side * 0.74 * THREE.MathUtils.smoothstep(this.liftOpen, 0, 0.6);
+      }
     }
   }
 
@@ -902,9 +913,6 @@ export class Ship {
     }
     seat.position.z = seat.userData.drivingZ + travel * 0.48;
     cassette.rotation.x = -travel * 0.45;
-    for (const rotor of this.ext.rotors) {
-      rotor.rotation.y += step * (this.parkAmt > 0.98 && !this.hoverMode ? 0 : 8 + this.enginePower * 14);
-    }
     const input = this.lastInput;
     const cockpit = this.int.cockpit;
     if (cockpit?.stick) {
@@ -1059,11 +1067,20 @@ export class Ship {
       this.group.quaternion.copy(formQuat);
     }
 
+    if (this.ext) {
+      // Navigation keeps the camera at the origin. A little hysteresis avoids
+      // alternating hulls when the player pauses at the switching distance.
+      const distance2 = this.group.position.lengthSq();
+      const far = distance2 > (this.ext.farHull.visible ? 145 ** 2 : 165 ** 2);
+      this.ext.hull.visible = !far;
+      this.ext.farHull.visible = far;
+      this.int.group.visible = !far;
+    }
     this.lastInput = flightInput;
     const effectiveBoost = this.hoverMode || scriptedHull ? Math.max(boost, 0.34) : boost;
     this.updateEngineFx(dt, speed, warp, effectiveBoost);
     this.updateGear(dt);
-    this.updateMotion(dt);
+    this.updateMotion(dt, state, state === 'warp' || warp > 0.05 || boost > 0.6);
     // the cabin probes are baked in ship space: turn them with the hull,
     // and publish live ship-up / ship-forward vectors for cockpit window light.
     shipAmbient.uShipUpWorld.value.set(0, 1, 0).applyQuaternion(this.group.quaternion);
