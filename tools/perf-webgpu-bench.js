@@ -5,6 +5,8 @@
 //     [--sustained] also measure throughput without GPU timestamp readbacks,
 //     after destination publication in the warp pose, then time both backends
 //     every eighth frame outside the throughput interval.
+//     [--pair-indirect] follow each WebGPU ground pose with off/default/default/off
+//     lighting windows in the same page, with the terrain and water LODs pinned.
 // Same poses on both backends, adaptive quality locked at stage 0 and the
 // clock frozen. Per pose it records:
 //   - frame interval and main-thread CPU per frame (all rAF callbacks),
@@ -482,6 +484,51 @@ async function tracePage([ms, mode]) {
 
 /* ----------------------------------------------------------- node side */
 
+async function pairedIndirect(page) {
+  const rows = [];
+  await page.evaluate(async () => {
+    const { universe, nodePipeline } = NMS._internals;
+    const light = nodePipeline.indirectLight;
+    const lods = Array.from(universe.planets()).flatMap(p => [p.lod, p.waterLod]).filter(Boolean);
+    const updates = lods.map(lod => lod.update);
+    const { diffuse, reflections } = light;
+    window.__bench.setIndirect = enabled => {
+      light.diffuse = enabled && diffuse;
+      light.reflections = enabled && reflections;
+    };
+    window.__bench.restoreIndirect = () => {
+      window.__bench.setIndirect(true);
+      lods.forEach((lod, i) => { lod.update = updates[i]; });
+      delete window.__bench.setIndirect;
+      delete window.__bench.restoreIndirect;
+    };
+    lods.forEach(lod => { lod.update = () => {}; });
+  });
+  try {
+    await page.evaluate(async () => {
+      const { flushChunkQueue, pendingChunks } = await import('/src/quadtree.js');
+      const deadline = performance.now() + 90000;
+      while (pendingChunks() && performance.now() < deadline) {
+        flushChunkQueue(30);
+        await new Promise(requestAnimationFrame);
+      }
+      if (pendingChunks()) throw Error('Ground geometry is still streaming in the paired benchmark');
+    });
+    for (const enabled of [false, true, true, false]) {
+      await page.evaluate(on => window.__bench.setIndirect(on), enabled);
+      await page.waitForTimeout(2200);
+      const timing = await page.evaluate(samplePage, SAMPLE);
+      const sustained = await page.evaluate(sampleSustained, SAMPLE);
+      if (!timing.gpu?.frames) throw Error('Missing GPU timestamps in the paired benchmark');
+      if (rows.length && (rows[0].sustained.chunks !== sustained.chunks || rows[0].sustained.waterChunks !== sustained.waterChunks)) {
+        throw Error('Ground geometry changed during the paired benchmark');
+      }
+      rows.push({ setting: enabled ? 'default' : 'off', timing, sustained });
+    }
+  } finally { await page.evaluate(() => window.__bench.restoreIndirect()); }
+  return rows;
+}
+
 async function runBackend(backend) {
   const { server, port } = await startServer(0);
   const args = ['--enable-webgpu-developer-features'];
@@ -533,6 +580,9 @@ async function runBackend(backend) {
         entry.sustained.build = build;
         entry.sustained.passes = await page.evaluate(measurePasses, SAMPLE);
         console.log(`${backend} ${pose} sustained ${entry.sustained.fps} FPS, ${entry.sustained.chunks} chunks, ${entry.sustained.visibleBodies} visible bodies`);
+      }
+      if (argv['pair-indirect'] && backend === 'webgpu' && (pose === 'meadow' || pose === 'forest-sunset')) {
+        entry.indirectPair = await pairedIndirect(page);
       }
       if (argv.shots) {
         await mkdir(argv.shots, { recursive: true });
