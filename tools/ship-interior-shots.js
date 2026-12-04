@@ -15,7 +15,15 @@ const flag = (name, fallback = null) => {
   return i < 0 ? fallback : args[i + 1];
 };
 const out = flag('out', 'screenshots/ship-interior');
-const assets = flag('assets');
+// Git Bash rewrites a leading-slash argument into a Windows path; accept
+// `test-results/x/`, `/test-results/x/` or the rewritten form alike.
+const assetBase = (value) => {
+  if (!value) return null;
+  const tail = value.replaceAll('\\', '/').match(/(?:^|\/)((?:test-results|assets)\/.*)$/);
+  const path = tail ? tail[1] : value.replace(/^\/+/, '');
+  return '/' + path.replace(/\/+$/, '') + '/';
+};
+const assets = assetBase(flag('assets'));
 const SEAT = {
   // name: [yaw, pitch, fov?]  (radians; yaw + = left)
   'seat': [0, 0],
@@ -30,6 +38,12 @@ const SEAT = {
   'seat-side-right': [-1.35, -0.05],
   'seat-pedestal': [0, -0.95],
   'seat-aft': [2.5, -0.05],
+  // displays: each one filling the frame, then close enough to count pixels
+  'seat-pfd': [0, -0.393, 20],
+  'seat-pfd-macro': [0.045, -0.385, 3.2],
+  'seat-mfd-left': [0.785, -0.41, 16],
+  'seat-mfd-right': [-0.785, -0.41, 16],
+  'seat-mfd-macro': [0.80, -0.40, 3.2],
 };
 const WALK = {
   // name: [x, z, yaw, pitch]
