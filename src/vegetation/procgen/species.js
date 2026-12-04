@@ -141,7 +141,7 @@ height 13.5
 trunk radius=0.25 flare=0.45 gnarl=0.035
 crown profile 0.7 1 0.92 0.72 0.42
 bark oak
-level per_metre=3.0 span=0.36..0.97 angle=62..34 length=0.48 radius=0.55 upturn=0.2 droop=0.06 gnarl=0.22
+level per_metre=3.0 span=0.34..0.97 angle=72..42 length=0.5 radius=0.55 upturn=0.1 droop=0.08 gnarl=0.22
 level per_metre=2.0 span=0.18..0.95 angle=40 length=0.42 radius=0.6 upturn=0.3 droop=0.18 gnarl=0.38
 level per_metre=8 span=0.25..1 angle=46 length=0.38 taper=0.3 radius=0.6 upturn=0.15 droop=0.3 gnarl=0.5
 leaves card=broadleaf size=0.6 width=0.8 fold=0.45 cover=0.8 normals=0.5 lean=0.55 variants=0.35,0.35,0.22,0.08
