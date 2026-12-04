@@ -170,6 +170,8 @@ fn fs(in: VOut) -> @location(0) vec4f {
     reflected += U.uSunCol * (lobe * U.uSparkle) * (scratches * 1.4 + dust * 0.6 + 0.004);
   }
 
+  // @lighting exportMaterial(normalize(object.normalMatrix * normal), 0.065, 0.0, vec3f(0));
+  // @lighting lightingEnvironment = packRadiance(room * reflectance);
   return vec4f(reflected, reflectance);
 }
 `;

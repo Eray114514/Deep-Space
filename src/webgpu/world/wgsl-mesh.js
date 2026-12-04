@@ -121,6 +121,7 @@ import { collectColorDraws } from './draw-groups.js';
 import { chunkBundle } from './chunk-bundle.js';
 import { TemporalGeometry, temporalStreams } from './temporal-geometry.js';
 import { temporalFormats, temporalShader } from './temporal-material.js';
+import { lightingFormats } from './lighting-surface.js';
 import { previousValues } from './temporal-inputs.js';
 import { TexelData } from './texel-data.js';
 import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
@@ -545,7 +546,8 @@ export class WgslWorldRenderer {
       || (instanced && desc.instanceVertex) || 'vs';
     const temporal = kind.startsWith('temporal');
     const streamMask = temporal ? Number(kind.split(':')[1]) || 0 : 0;
-    const fragment = temporal ? 'temporalFragment' : shadow ? desc.shadowEntry : 'fs';
+    const lighting = temporal && kind.includes('-light');
+    const fragment = lighting ? 'lightingFragment' : temporal ? 'temporalFragment' : shadow ? desc.shadowEntry : 'fs';
     // Keep the last resolved variant with the layout that defines the vertex
     // inputs. A double-sided transparent mesh alternates two cull modes.
     const slot = (temporal ? 3 : 0) + (shadow ? 0 : cullMode === 'front' ? 1 : 2);
@@ -586,7 +588,7 @@ export class WgslWorldRenderer {
       const variant = entryPoint + kind;
       if (!state.temporalModules.has(variant)) {
         const code = temporalShader(this.sources.get(module), entryPoint, kind.startsWith('temporal-blend'),
-          streamMask, state.attributes, layout.points, desc.temporalWater);
+          streamMask, state.attributes, layout.points, desc.temporalWater, lighting);
         state.temporalModules.set(variant, this.shaderModule(code, material.name + '.motion'));
       }
       module = state.temporalModules.get(variant);
@@ -616,7 +618,7 @@ export class WgslWorldRenderer {
             blend: !kind.startsWith('temporal-blend') || i === 3 ? undefined : i === 0 ? BLEND.alpha : {
               color: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
               alpha: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
-            } })) : [])] },
+            } })) : []), ...(lighting ? lightingFormats.map(format => ({ format })) : [])] },
         multisample: { count: samples, alphaToCoverageEnabled },
         primitive: {
           topology: layout.points ? 'triangle-list' : st.topology || 'triangle-list', cullMode, frontFace,
@@ -1149,7 +1151,7 @@ export class WgslWorldRenderer {
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: this.#attachmentView(msaa || colorTexture),
         resolveTarget: msaa ? this.#attachmentView(colorTexture) : undefined, loadOp: 'load', storeOp: 'store' },
-        ...(temporal ? temporal.views.map(view => ({ view, loadOp: 'load', storeOp: 'store' })) : [])],
+        ...(temporal ? temporal.drawViews.map(view => ({ view, loadOp: 'load', storeOp: 'store' })) : [])],
       depthStencilAttachment: { view: this.#attachmentView(depthTexture), depthLoadOp: 'load', depthStoreOp: 'store' },
     });
     this.passId++;
@@ -1159,6 +1161,8 @@ export class WgslWorldRenderer {
     const passToken = {};
     let activeFrame, activePipeline, activeMaterial;
     const bundles = [];
+    const temporalKind = temporal && ((phase === 'transparent' ? 'temporal-blend' : 'temporal')
+      + (temporal.lighting ? '-light:' : ':'));
     for (const item of items) {
       const mesh = item.mesh || item;
       const material = item.material, group = item.group ?? null;
@@ -1174,7 +1178,7 @@ export class WgslWorldRenderer {
       const layout = this.vertexLayout(state, geometry, instanced, colorInstances, !!mesh.isPoints);
       const entry = this.drawState(mesh, state, desc, group, temporal, camera);
       const streamMask = temporal ? temporalStreams(mesh) : 0;
-      const kind = temporal ? (phase === 'transparent' ? 'temporal-blend:' : 'temporal:') + streamMask : 'color';
+      const kind = temporal ? temporalKind + streamMask : 'color';
       const split = !mesh.isPoints && material.transparent === true && material.side === THREE.DoubleSide && material.forceSinglePass === false;
       const frontFace = phase === 'transparent' && mesh.matrixWorld.determinant() < 0 ? 'cw' : 'ccw';
       const first = this.pipeline(material, state, kind, colorTexture.format, depthTexture.format,
@@ -1188,7 +1192,7 @@ export class WgslWorldRenderer {
           && !geometry.isInstancedBufferGeometry && !state.deformationLayout && (!split || second)
           && mesh.onBeforeRender === THREE.Object3D.prototype.onBeforeRender
           && mesh.onAfterRender === THREE.Object3D.prototype.onAfterRender) {
-        const bundle = chunkBundle(this, entry, geometry, layout, objects, first, second, colorTexture, depthTexture, !!temporal, objectGroup);
+        const bundle = chunkBundle(this, entry, geometry, layout, objects, first, second, colorTexture, depthTexture, temporal?.formats, objectGroup);
         if (bundle) {
           this.#bindObject(null, objects, mesh, camera.matrixWorldInverse, temporal, camera);
           bundles.push(bundle);

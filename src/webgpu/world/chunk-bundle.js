@@ -1,9 +1,7 @@
-import { temporalFormats } from './temporal-material.js';
-
 // Reuse the recorded vertex/index bindings of an indexed terrain or water
 // chunk. Its LOD morph can still upload into the same buffer on every frame.
 // The caller stages object uniforms before executing the bundles in draw order.
-export function chunkBundle(world, entry, geometry, layout, objects, first, second, color, depth, temporal = false, objectGroup = objects.group) {
+export function chunkBundle(world, entry, geometry, layout, objects, first, second, color, depth, formats = null, objectGroup = objects.group) {
   const index = geometry.index;
   if (!index || !first || layout.constants || layout.updates.length || layout.sources.includes(null)) return null;
   const format = index.array instanceof Uint32Array ? 'uint32' : 'uint16';
@@ -35,7 +33,7 @@ export function chunkBundle(world, entry, geometry, layout, objects, first, seco
   }
   if (!cache.bundle) {
     const encoder = world.device.createRenderBundleEncoder({ label: 'wgsl-world.chunk',
-      colorFormats: temporal ? [color.format, ...temporalFormats] : [color.format], depthStencilFormat: depth.format, sampleCount: depth.sampleCount });
+      colorFormats: formats ? [color.format, ...formats] : [color.format], depthStencilFormat: depth.format, sampleCount: depth.sampleCount });
     encoder.setBindGroup(0, world.frameGroup);
     encoder.setBindGroup(1, objectGroup, objects.offsets, slot, 1);
     encoder.setBindGroup(2, entry.materialGroup);

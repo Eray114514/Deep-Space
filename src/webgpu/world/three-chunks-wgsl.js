@@ -214,6 +214,7 @@ fn RE_Direct(directLight: IncidentLight, geometryPosition: vec3f, geometryNormal
 }
 fn RE_IndirectDiffuse(irradiance: vec3f, geometryPosition: vec3f, geometryNormal: vec3f, geometryViewDir: vec3f,
     geometryClearcoatNormal: vec3f, material: PhysicalMaterial, reflectedLight: ptr<function, ReflectedLight>) {
+  // @lighting exportMaterial(geometryNormal, material.roughness, material.metalness, material.diffuseColor);
   let diffuse = irradiance * BRDF_Lambert(material.diffuseContribution);
   (*reflectedLight).indirectDiffuse += diffuse;
 }
@@ -231,6 +232,7 @@ fn RE_IndirectSpecular(radiance: vec3f, irradiance: vec3f, clearcoatRadiance: ve
   let totalScatteringDielectric = singleScatteringDielectric + multiScatteringDielectric;
   let diffuse = material.diffuseContribution * (1.0 - totalScatteringDielectric);
   let cosineWeightedIrradiance = irradiance * RECIPROCAL_PI;
+  // @lighting lightingEnvironment = packRadiance(radiance * singleScattering);
   var indirectSpecular = radiance * singleScattering;
   indirectSpecular += multiScattering * cosineWeightedIrradiance;
   let indirectDiffuse = diffuse * cosineWeightedIrradiance;

@@ -90,6 +90,7 @@ fn RE_Direct_Lambert(directLight: IncidentLight, geometryPosition: vec3f, geomet
 fn RE_IndirectDiffuse_Lambert(irradiance: vec3f, geometryPosition: vec3f, geometryNormal: vec3f,
     geometryViewDir: vec3f, geometryClearcoatNormal: vec3f, material: LambertMaterial,
     reflectedLight: ptr<function, ReflectedLight>) {
+  // @lighting exportMaterial(geometryNormal, 0.96, 0.0, material.diffuseColor);
   (*reflectedLight).indirectDiffuse += irradiance * BRDF_Lambert(material.diffuseColor);
 }
 `;
