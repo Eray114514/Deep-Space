@@ -1,0 +1,138 @@
+{
+  "start": [
+    853498.0236217075,
+    -197650.76007674672,
+    820458.5945703175
+  ],
+  "end": [
+    853498.0236217075,
+    -197650.76007674672,
+    820458.5945703175
+  ],
+  "state": "walk",
+  "site": [
+    0.7197480538134877,
+    -0.26544460214293375,
+    0.6414841402754058
+  ],
+  "grass": {
+    "counts": {
+      "grassNear": 108,
+      "grassMid": 783,
+      "grassFar": 4893
+    },
+    "total": 5784,
+    "origin": [
+      853496.8147820816,
+      -197650.48013751264,
+      820457.432525715
+    ],
+    "pending": false,
+    "cachedCells": 800,
+    "signature": 3115204517
+  },
+  "trees": {
+    "builtTiles": 0,
+    "repacks": 0,
+    "streamMs": 0,
+    "repackMs": 0,
+    "worstStreamMs": 0,
+    "worstRepackMs": 0,
+    "pending": 0,
+    "cachedTiles": 23426,
+    "activeTiles": 236,
+    "instances": 9276,
+    "levels": {
+      "horizon": 7519,
+      "far": 1589,
+      "mid": 138,
+      "near": 30
+    },
+    "origin": [
+      853496.8147820816,
+      -197650.48013751264,
+      820457.432525715
+    ],
+    "sortLag": 0,
+    "variants": 4,
+    "extraSpeciesBuildMs": 851.3000000007451
+  },
+  "gpu": {
+    "scatter:grassNear": {
+      "drawn": 108,
+      "culled": 29416
+    },
+    "scatter:grassMid": {
+      "drawn": 783,
+      "culled": 112473
+    },
+    "scatter:grassFar": {
+      "drawn": 4893,
+      "culled": 382307
+    },
+    "trees:horizon:ash": {
+      "drawn": 2668,
+      "culled": 358772
+    },
+    "trees:horizon:pine": {
+      "drawn": 1153,
+      "culled": 360287
+    },
+    "trees:horizon:ash:2": {
+      "drawn": 2499,
+      "culled": 358941
+    },
+    "trees:horizon:aspen:3": {
+      "drawn": 1199,
+      "culled": 360241
+    },
+    "trees:far:ash": {
+      "drawn": 491,
+      "culled": 44113
+    },
+    "trees:far:pine": {
+      "drawn": 276,
+      "culled": 44328
+    },
+    "trees:far:ash:2": {
+      "drawn": 633,
+      "culled": 43971
+    },
+    "trees:far:aspen:3": {
+      "drawn": 189,
+      "culled": 44415
+    },
+    "trees:mid:ash": {
+      "drawn": 48,
+      "culled": 5172
+    },
+    "trees:mid:pine": {
+      "drawn": 25,
+      "culled": 5195
+    },
+    "trees:mid:ash:2": {
+      "drawn": 47,
+      "culled": 5173
+    },
+    "trees:mid:aspen:3": {
+      "drawn": 18,
+      "culled": 5202
+    },
+    "trees:near:ash": {
+      "drawn": 7,
+      "culled": 1793
+    },
+    "trees:near:pine": {
+      "drawn": 2,
+      "culled": 1798
+    },
+    "trees:near:ash:2": {
+      "drawn": 15,
+      "culled": 1785
+    },
+    "trees:near:aspen:3": {
+      "drawn": 6,
+      "culled": 1794
+    }
+  }
+}

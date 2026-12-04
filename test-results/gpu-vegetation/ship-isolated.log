@@ -1,0 +1,46 @@
+Game booted on webgl2 (requested webgl)
+booted
+✓ 01-chase
+✓ V cuts directly to the cockpit mount
+✓ V cuts directly to the chase mount
+✓ V cuts directly to the cockpit mount
+cockpit: {"mode":"cockpit","blend":1,"state":"space","p":[-3.0628522235918596,-2.4895088461703305,-6.777114574896762],"glass":{"exists":true,"visible":true,"reflectedRoom":true,"reflectedScreen":true}}
+✓ canopy reflects the baked cockpit and live screen {"exists":true,"visible":true,"reflectedRoom":true,"reflectedScreen":true}
+✓ 02-cockpit
+✓ cockpit steering builds damped ship angular velocity (0.139 rad, peak 0.195 rad/s)
+✓ cockpit frame supplies physical turn feedback (peak 0.0090 rad relative motion)
+✓ F keeps the seat-track stand-up transition live (seatT=0.085)
+✓ airborne F transition keeps the already-warmed foreground render variant
+✓ airborne hull cruises throughout stand-up (2.3 m, 60 m/s)
+shipwalk: {"mode":"cockpit","shipwalk":true,"state":"shipwalk","pos":[0,0,-5.64]}
+✓ 03-interior-hold
+✓ interior head-look leaves hull attitude fixed (0.00e+0 rad)
+✓ automatic cruise remains engaged after standing settles (60 m/s)
+✓ standing pilot walks from the flight deck into the mid-deck (z -3.14)
+✓ 04-interior-corridor
+back in seat: {"mode":"cockpit","shipwalk":false,"state":"space"}
+✓ 05-back-in-seat
+✓ KeyL from 3rd-person chase enters seamless landing
+✓ 06-landing-chase-sweep
+landed from chase: {"trace":{"frames":104,"maxPosStepLocal":10.364071189659388,"maxAngRadPerFrame":0.0704892502155458,"states":["landing","landed"]},"state":"landed","shipView":{"viewMode":"cockpit","viewBlend":1,"parkedCamBlend":1,"shipwalk":false,"walkPos":[0,0,-5.64],"walkYaw":3.141592653589793,"rampT":0,"rampTarget":0,"rampWalkable":false,"seatT":1},"weapon":{"index":0,"weaponId":"PAC9","weaponName":"PAC-9 LONGSHORE","weaponCount":6,"ammo":30,"rendered":false,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.02,-0.0665],"ads":false,"equip":"holstered","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null},"hudWalkClass":false}
+✓ 3rd-person landing finishes seated in 1st-person cockpit (landed, cockpit)
+✓ zero camera cut across 3rd-person landing -> cockpit glide (max dPos=10.36 m, max dAngle=0.070 rad)
+✓ rifle stays holstered and hidden while seated in landed ship {"index":0,"weaponId":"PAC9","weaponName":"PAC-9 LONGSHORE","weaponCount":6,"ammo":30,"rendered":false,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.02,-0.0665],"ads":false,"equip":"holstered","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null}
+✓ 07-landed-cockpit
+✓ rifle cannot be drawn or fired inside the ship cabin {"weapon":{"index":0,"weaponId":"PAC9","weaponName":"PAC-9 LONGSHORE","weaponCount":6,"ammo":30,"rendered":false,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.02,-0.0665],"ads":false,"equip":"holstered","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null},"hudWalk":false,"hudShipwalk":true}
+✓ 08-cabin-ramp-open
+✓ stepping off the ramp onto the planet triggers the PAC-9 draw animation {"index":0,"weaponId":"PAC9","weaponName":"PAC-9 LONGSHORE","weaponCount":6,"ammo":30,"rendered":true,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.02,-0.0665],"ads":false,"equip":"drawing","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null}
+✓ walking down the cargo ramp hands off seamlessly to surface walk (14.90 m walked, ship 27.7 m behind)
+✓ 09-walked-out-rifle-drawn
+✓ G key toggles manual holster and draw on foot
+✓ stepping onto the ramp into the cabin automatically holsters the rifle {"index":0,"weaponId":"PAC9","weaponName":"PAC-9 LONGSHORE","weaponCount":6,"ammo":30,"rendered":true,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.02,-0.0665],"ads":false,"equip":"holstering","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null}
+✓ 10-walked-in-auto-holster
+✓ 11-landed-chase
+✓ Space launches from parked 3rd-person chase view
+✓ 12-takeoff-chase
+✓ 3rd-person takeoff hands off seamlessly to 3rd-person space flight
+✓ 1st-person cockpit landing stays in 1st-person cockpit
+✓ 1st-person landing settles directly in 1st-person cockpit
+✓ Space launches directly from 1st-person cockpit
+✓ 1st-person takeoff hands off seamlessly to 1st-person cockpit flight
+DONE - no page errors

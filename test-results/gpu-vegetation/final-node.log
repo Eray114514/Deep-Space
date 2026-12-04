@@ -1,0 +1,1864 @@
+npm notice run deep-space@0.43.0 test
+npm notice run node tools/litecloudtest.js && node tools/gpupreparationqueuetest.js && node tools/preparationpipelinetest.js && node tools/destinationpreparationtest.js && node tools/systemvisibilitytest.js && node tools/worldpublicationtest.js && node tools/worldpreparationtest.js && node tools/deferredpublicationtest.js && node tools/cloudprogrampreparationtest.js && node tools/cloudframepreparationtest.js && node tools/cloudairbindingtest.js && node tools/cloudfadingresourcetest.js && node tools/auxiliaryframeownershiptest.js && node tools/portaltest.js && node tools/weaponlightingtest.js && node tools/gpuframepacertest.js && node tools/renderframepacingtest.js && node tools/destinationframepacingtest.js && node tools/presentedframestatstest.js && node tools/adaptivequalitytest.js && node tools/canonicalplanetfixturetest.js && node tools/columnadmissionprobetest.js && node tools/surfaceprogramkeytest.js && node tools/test.js && node tools/graphicssettingstest.js && node tools/renderlooktest.js && node tools/farfloratest.js && node tools/treelodcoherencetest.js && node tools/surfaceshadowgridtest.js && node tools/vegetationdisturbancetest.js && node tools/farfloraprecisiontest.js && node tools/vegetationprecisiontest.js && node tools/vegetationstreamtest.js && node tools/frameworkbudgettest.js && node tools/waterstreamtest.js && node tools/waterworkertest.js && node tools/terrainheightfieldtest.js && node tools/renderprofilertest.js && node tools/volumeprofilingtest.js && node tools/renderprewarmtest.js && node tools/surfacewarmupvarianttest.js && node tools/programpreparationtest.js && node tools/programretirementtest.js && node tools/screentriangleownershiptest.js && node tools/preparationscopetest.js && node tools/renderframestatetest.js && node tools/b4bandboundstest.js && node tools/weatherstreamtest.js && node tools/cloudbanktest.js && node tools/columnbankreadinesstest.js && node tools/columnroutingtest.js && node tools/columncondensatetest.js && node tools/columnshadercontracttest.js && node tools/columnworktest.js && node tools/columndeadlinepolicytest.js && node tools/gpuworkbudgettest.js && node tools/surfacevarianttest.js && node tools/cloudspeciestest.js && node tools/weathersystemtest.js && node tools/cloudweathertest.js && node tools/planetweathertest.js && node tools/cloudsamplingtest.js && node tools/cloudresourcetest.js && node tools/astronomytest.js && node tools/startest.js && node tools/ringstest.js && node tools/oceanoverhaultest.js && node tools/galaxycatalogtest.js && node tools/artificialtest.js && node tools/atmospherequadraturetest.js && node tools/webgpu-world/dfg-lut-gen.js --check
+PASS: LiteCloudPass history decoupling, stratified march coverage, and shader anti-aliasing contracts
+{
+  "out": "test-results/gpu-preparation-queue/2026-12-04T12-01-27-274Z",
+  "passed": 44,
+  "total": 44,
+  "failures": []
+}
+{
+  "out": "test-results/preparation-pipeline/2026-12-04T12-01-27-550Z",
+  "passed": 19,
+  "total": 19,
+  "failures": [],
+  "stable": true
+}
+{
+  "out": "test-results/destination-preparation/2026-12-04T12-01-27-847Z",
+  "passed": 36,
+  "total": 36,
+  "failures": []
+}
+{"directory":"test-results/system-visibility/2026-12-04T12-01-28-457Z","passed":true,"sourceStable":true,"counts":{"passed":9,"failed":0},"failures":[]}
+{
+  "out": "test-results/world-publication/2026-12-04T12-01-28-625Z",
+  "passed": 51,
+  "total": 51,
+  "failures": []
+}
+{
+  "out": "test-results/world-preparation/2026-12-04T12-01-28-813Z",
+  "passed": 51,
+  "total": 51,
+  "failures": []
+}
+{"directory":"test-results/deferred-publication/2026-12-04T12-01-29-443Z","passed":true,"sourceStable":true,"counts":{"passed":18,"failed":0},"failures":[]}
+{"out":"test-results/cloud-program-preparation/2026-12-04T12-01-31-855Z","passed":true,"checks":47,"failures":[]}
+{
+  "out": "test-results/cloud-frame-preparation/2026-12-04T12-01-32-119Z",
+  "kind": "cpu-cloud-frame-preparation-contracts",
+  "scope": "Actual VolumetricPass selector and GameLegacyPipeline/RenderFrameState with CPU renderer and manager doubles; no native readiness, image parity, throughput, or cold-time acceptance",
+  "reference": {
+    "commit": "36e76cc",
+    "path": "src/legacy-render-pipeline.js",
+    "moduleSha256": "846559627eb4acd246345ecaa89e0364fe90d330d152e7049acfa4dee4043bc0",
+    "methodSha256": "da3d5d32f97ad160b056f7046fedc99db2c69dcc4cd0627dee0fb13d1f3b27ab",
+    "method": "#renderScene",
+    "transformedOnly": "private name -> public object method for isolated execution"
+  },
+  "threeRevision": "185",
+  "harnessPending": false,
+  "passed": 46,
+  "total": 46,
+  "sources": [
+    {
+      "path": "src/legacy-render-pipeline.js",
+      "bytes": 36732,
+      "sha256": "8457588b8ad1f7987f7afc431b0d90eb1dc503f450a2e426a461166d163bc27e",
+      "afterSha256": "8457588b8ad1f7987f7afc431b0d90eb1dc503f450a2e426a461166d163bc27e",
+      "stable": true
+    },
+    {
+      "path": "src/volumetric-pass-webgl.js",
+      "bytes": 41606,
+      "sha256": "7391f8e6bbc125b9053d7d14a5696cfe2a100ce7fc0a91fc7587a328cd2ddb11",
+      "afterSha256": "7391f8e6bbc125b9053d7d14a5696cfe2a100ce7fc0a91fc7587a328cd2ddb11",
+      "stable": true
+    },
+    {
+      "path": "src/cloud-program-preparation.js",
+      "bytes": 19039,
+      "sha256": "b459f6fe418ef9840a1759b906ecdc984ceae1b26c83222ed850f65fd52b8d81",
+      "afterSha256": "b459f6fe418ef9840a1759b906ecdc984ceae1b26c83222ed850f65fd52b8d81",
+      "stable": true
+    },
+    {
+      "path": "src/render-frame-state.js",
+      "bytes": 11682,
+      "sha256": "ad726e7a2453a96d63669a0716a9e7ffc146133cd1087ab2cba000fd067056ab",
+      "afterSha256": "ad726e7a2453a96d63669a0716a9e7ffc146133cd1087ab2cba000fd067056ab",
+      "stable": true
+    },
+    {
+      "path": "src/cloud/cloud-footprint.js",
+      "bytes": 603,
+      "sha256": "fc078f65f368dc97e8f649cce9aa629cf8a8b01f3dc448cf28483104a3e96b19",
+      "afterSha256": "fc078f65f368dc97e8f649cce9aa629cf8a8b01f3dc448cf28483104a3e96b19",
+      "stable": true
+    },
+    {
+      "path": "src/gpu-preparation-queue.js",
+      "bytes": 10436,
+      "sha256": "52a98f5c9c5216d78435eb680ad41e6c0af451dc55a50f929143f52370fc5fa2",
+      "afterSha256": "52a98f5c9c5216d78435eb680ad41e6c0af451dc55a50f929143f52370fc5fa2",
+      "stable": true
+    },
+    {
+      "path": "src/gpu-frame-pacer.js",
+      "bytes": 8546,
+      "sha256": "570cd0b1eb50cf230947da5824e07dc085fd612ef6bdb7a35cf4f5bc123100f8",
+      "afterSha256": "570cd0b1eb50cf230947da5824e07dc085fd612ef6bdb7a35cf4f5bc123100f8",
+      "stable": true
+    },
+    {
+      "path": "src/program-preparation.js",
+      "bytes": 6340,
+      "sha256": "51571038d53f3458cd0a9bd49d997c0d8bcb7a1c15886b3e4d89bb81529bd8c6",
+      "afterSha256": "51571038d53f3458cd0a9bd49d997c0d8bcb7a1c15886b3e4d89bb81529bd8c6",
+      "stable": true
+    },
+    {
+      "path": "tools/cloudframepreparationtest.js",
+      "bytes": 34505,
+      "sha256": "22983f70f9e71e6c467dd8b6acd72434c7c12330edd5d6100504e081d73881a3",
+      "afterSha256": "22983f70f9e71e6c467dd8b6acd72434c7c12330edd5d6100504e081d73881a3",
+      "stable": true
+    }
+  ],
+  "cases": [
+    {
+      "name": "frozen old graph commits a frame even when the explicit manager says not ready",
+      "category": "frozen-reference-negative-control",
+      "passed": true
+    },
+    {
+      "name": "no visible cloud returns an empty plan",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "ordinary materials and ShaderMaterials without the cloud view define are excluded",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "clouds outside volume layer are excluded including the active mesh",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "hidden active mesh does not prepare programs",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "a hidden ancestor suppresses its otherwise visible cloud",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "the exact 200000 metre boundary selects the near physical family",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "a distance strictly above 200000 selects far even with a stale near mesh material",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "the exact 2400 metre cone boundary cannot select cached far",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "far cache closure includes both outcomes when this frame may finish the pair",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "cache already ready does not remove the physical fallback from the closure",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "invalid projection conservatively prepares the physical far family only",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "missing far material preserves the real near-material route at any distance",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "stale uCameraLocal cannot force a near pose into far preparation",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "stale near uniforms cannot hide a real far pose",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "actual camera world offset crosses the near/far boundary",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "camera parent rotation and translation contribute the actual world eye",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "a manually maintained camera world matrix is honored instead of its stale position",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "a manual local camera matrix contributes through its parent transform",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "planning from dirty camera ancestors does not update their live matrix caches",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "manual non-dirty camera uses the cached world eye that actual begin would read",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "an explicit origin overrides nav and camera world offset remains additive",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "body rotation preserves the radial selection and does not rewrite its orientation",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "a fading nonactive CACHE1 far body retains current plus retirement CACHE0",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "a fading physical far body does not invent a new CACHE1 outcome",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "a nonactive near material uses its actual owner and full existing defines",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "array materials preserve both actual cloud material identities",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "no active planet still prepares every visible fading cloud",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "pure planning preserves material identities versions uniforms history maps and pose",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "the actual pipeline constructor owns the manager interface",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "pending programs prevent every world transaction and preserve the caller RT tuple",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "failure reported as not-ready also preserves existing valid history",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "ready programs enter the complete real graph exactly once in the original order",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "manager receives the actual scene camera HDR target and planned identities",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "retrying false false true false true advances exactly two actual world frames",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "a submitted world attempt reports false when its draw is blocked",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "auxiliary-only submitFrame does not consult cloud readiness or publish history",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "the ready graph uses the same explicit origin as the preflight selector",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "empty scene submits an empty cloud plan without inventing a cloud draw owner",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "disabled volume pass bypasses its cloud gate and preserves ordinary graph rendering",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "the experimental gate is disabled by default and does not block the production graph",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "a pipeline without volume has no cloud readiness dependency",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "a thrown gate value (Error: readiness diagnostic) is preserved before any graph begins",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "a thrown gate value (null) is preserved before any graph begins",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "a thrown gate value (undefined) is preserved before any graph begins",
+      "category": "current-contract",
+      "passed": true
+    },
+    {
+      "name": "a thrown gate value (false) is preserved before any graph begins",
+      "category": "current-contract",
+      "passed": true
+    }
+  ]
+}
+PASS current cloud air ownership regression (CPU only): test-results/cloud-air-binding/current-2026-12-04T12-01-32-581Z
+PASS current fading-cloud depth/sampler regression (CPU only): test-results/cloud-fading-resources/current-2026-12-04T12-01-35-047Z
+{"passed":true,"cases":38,"scope":"Actual main/auxiliary CPU contracts; no native GPU, image or performance claim"}
+✓ mapping preserves the pose relative to the opening (position, heading, velocity)
+✓ crossing fires only through the opening and only when it is open
+✓ opening draws a seam, tears it open continuously, and closing heals it
+✓ profiles are independent and a person-sized door is a profile, not a different system
+✓ the far view keeps the production media and drops every display transform
+✓ crossing exchanges cloud reconstruction state between the two views
+✓ the flight lane charges at full width before opening and admits oblique crossings
+✓ the closing portal renders its back world only when the eye can see it
+✓ a wormhole mouth is entered at its near surface and left through the far one
+PASS: space-fold portal contracts
+weapon lighting ownership, day/night, eclipse and late material tests passed
+{
+  "out": "test-results/gpu-frame-pacer/2026-12-04T12-01-38-210Z",
+  "kind": "cpu-contracts",
+  "scope": "foreground completion ownership; no hardware performance or hard frame deadline claim",
+  "passed": 51,
+  "total": 51,
+  "sources": [
+    {
+      "path": "src/gpu-frame-pacer.js",
+      "bytes": 8546,
+      "sha256": "570cd0b1eb50cf230947da5824e07dc085fd612ef6bdb7a35cf4f5bc123100f8",
+      "stable": true
+    },
+    {
+      "path": "tools/gpuframepacertest.js",
+      "bytes": 30385,
+      "sha256": "a17eda797903c9f75db9c23ba05ca57ea8cbe55f23a0a37dda8c8b437f3d60cf",
+      "stable": true
+    }
+  ],
+  "cases": [
+    {
+      "name": "a successful begin and end create one foreground completion fence",
+      "passed": true
+    },
+    {
+      "name": "late completion blocks admission without allocating fences or forgetting work",
+      "passed": true
+    },
+    {
+      "name": "both legal signaled statuses delete exactly once before admitting another frame",
+      "passed": true
+    },
+    {
+      "name": "an active frame rejects a second begin and does not poll incomplete frame commands",
+      "passed": true
+    },
+    {
+      "name": "end without a successful begin and a double end cannot insert fences",
+      "passed": true
+    },
+    {
+      "name": "snapshots are detached observations and never poll or read native state",
+      "passed": true
+    },
+    {
+      "name": "poll reports healthy readiness without reserving a frame or allocating a fence",
+      "passed": true
+    },
+    {
+      "name": "active, lost, faulted and retired owners never advertise poll readiness",
+      "passed": true
+    },
+    {
+      "name": "empty readiness polling checks context state and quarantines native exceptions",
+      "passed": true
+    },
+    {
+      "name": "readiness never crosses a synchronous loss and restore or retirement callback",
+      "passed": true
+    },
+    {
+      "name": "an old-epoch native exception cannot quarantine the restored context after readiness returns",
+      "passed": true
+    },
+    {
+      "name": "the full lifecycle needs no timer query, explicit flush, finish or blocking wait",
+      "passed": true
+    },
+    {
+      "name": "one renderer has one owner and a clean retirement permits replacement",
+      "passed": true
+    },
+    {
+      "name": "different renderers keep independent active frames and pending completions",
+      "passed": true
+    },
+    {
+      "name": "constructor reentry cannot acquire the renderer lease before native context lookup returns",
+      "passed": true
+    },
+    {
+      "name": "a native constructor failure preserves its exception and removes the reserved lease",
+      "passed": true
+    },
+    {
+      "name": "partial listener registration failure removes both exact callbacks before replacement",
+      "passed": true
+    },
+    {
+      "name": "dispose with no work releases immediately and later begins stay closed without native calls",
+      "passed": true
+    },
+    {
+      "name": "dispose during an active frame keeps its lease until end and asynchronous completion",
+      "passed": true
+    },
+    {
+      "name": "retirement polls at 50 ms without an inline native wait and holds late completion",
+      "passed": true
+    },
+    {
+      "name": "repeated dispose calls cannot duplicate retirement timers or sync deletion",
+      "passed": true
+    },
+    {
+      "name": "a null fence quarantines already submitted work until context loss",
+      "passed": true
+    },
+    {
+      "name": "native fence exceptions preserve the original value and uncertain ownership",
+      "passed": true
+    },
+    {
+      "name": "WAIT_FAILED preserves the ticket and does not retry an uncertain fence",
+      "passed": true
+    },
+    {
+      "name": "an unknown native wait status quarantines completion rather than opening the queue",
+      "passed": true
+    },
+    {
+      "name": "client wait exceptions preserve identity and prevent repeated native polling",
+      "passed": true
+    },
+    {
+      "name": "delete exceptions retain ownership and never retry a possibly deleted handle",
+      "passed": true
+    },
+    {
+      "name": "a begin context-state exception admits no work and recovers only with a fresh context epoch",
+      "passed": true
+    },
+    {
+      "name": "an end context-state exception retains a ticket for foreground work already performed",
+      "passed": true
+    },
+    {
+      "name": "context loss observed without its event still abandons the old pending handle",
+      "passed": true
+    },
+    {
+      "name": "loss and restoration between begin and end cannot fence the old frame in the new context",
+      "passed": true
+    },
+    {
+      "name": "loss drops old sync handles without deleting or reusing them after restoration",
+      "passed": true
+    },
+    {
+      "name": "loss and restoration inside native fence creation never adopt its ambiguous returned handle",
+      "passed": true
+    },
+    {
+      "name": "loss and restoration in end validation stop before any fence creation",
+      "passed": true
+    },
+    {
+      "name": "loss and restoration inside native wait cannot admit from the same begin call",
+      "passed": true
+    },
+    {
+      "name": "loss during native deletion abandons that epoch instead of counting it as current completion",
+      "passed": true
+    },
+    {
+      "name": "disposal reentry inside fence creation keeps the renderer lease until completion",
+      "passed": true
+    },
+    {
+      "name": "disposal reentry during wait cannot release the owner before native sync deletion returns",
+      "passed": true
+    },
+    {
+      "name": "native fence callbacks cannot recursively begin, end, or poll another submission",
+      "passed": true
+    },
+    {
+      "name": "native wait callbacks cannot recursively begin, end, or poll another frame",
+      "passed": true
+    },
+    {
+      "name": "disposal plus a context cycle during end holds the active lease until end returns",
+      "passed": true
+    },
+    {
+      "name": "a faulted retiring owner releases on loss and does not affect its replacement",
+      "passed": true
+    },
+    {
+      "name": "restoration without an observed loss invalidates any pending handles and old active token",
+      "passed": true
+    },
+    {
+      "name": "background drain faults retain ownership without unhandled asynchronous exceptions",
+      "passed": true
+    },
+    {
+      "name": "a throwing renderer body can still fence its submitted commands from a finally block",
+      "passed": true
+    },
+    {
+      "name": "listener removal errors cannot strand a released lease or leave the second callback registered",
+      "passed": true
+    },
+    {
+      "name": "cleanup failure after a native end exception cannot replace that original exception",
+      "passed": true
+    },
+    {
+      "name": "repeated loss events count an active or pending frame as abandoned only once",
+      "passed": true
+    },
+    {
+      "name": "retirement during admission context validation prevents allocation of a new frame",
+      "passed": true
+    },
+    {
+      "name": "retirement during a completed pending-frame poll cannot admit the next foreground frame",
+      "passed": true
+    },
+    {
+      "name": "a constructor context cycle is observed before the first accepted frame",
+      "passed": true
+    }
+  ]
+}
+{
+  "out": "test-results/render-frame-pacing/2026-12-04T12-01-38-428Z",
+  "kind": "cpu-contracts",
+  "scope": "actual pipeline/frame-state/pacer with CPU render doubles; original 23 contracts plus synchronous auxiliary/graph capability ownership; no GPU timing or image claim",
+  "threeRevision": "185",
+  "passed": 49,
+  "total": 49,
+  "sources": [
+    {
+      "path": "src/legacy-render-pipeline.js",
+      "bytes": 36732,
+      "sha256": "8457588b8ad1f7987f7afc431b0d90eb1dc503f450a2e426a461166d163bc27e",
+      "afterSha256": "8457588b8ad1f7987f7afc431b0d90eb1dc503f450a2e426a461166d163bc27e",
+      "stable": true
+    },
+    {
+      "path": "src/gpu-frame-pacer.js",
+      "bytes": 8546,
+      "sha256": "570cd0b1eb50cf230947da5824e07dc085fd612ef6bdb7a35cf4f5bc123100f8",
+      "afterSha256": "570cd0b1eb50cf230947da5824e07dc085fd612ef6bdb7a35cf4f5bc123100f8",
+      "stable": true
+    },
+    {
+      "path": "src/render-frame-state.js",
+      "bytes": 11682,
+      "sha256": "ad726e7a2453a96d63669a0716a9e7ffc146133cd1087ab2cba000fd067056ab",
+      "afterSha256": "ad726e7a2453a96d63669a0716a9e7ffc146133cd1087ab2cba000fd067056ab",
+      "stable": true
+    },
+    {
+      "path": "tools/renderframepacingtest.js",
+      "bytes": 42340,
+      "sha256": "ef1502836c70c5cc881544873878f2e41d31248474c535493c12384179fb0275",
+      "afterSha256": "ef1502836c70c5cc881544873878f2e41d31248474c535493c12384179fb0275",
+      "stable": true
+    }
+  ],
+  "cases": [
+    {
+      "name": "the actual constructor leaves pacing disabled and ordinary renders return true without native fences",
+      "passed": true
+    },
+    {
+      "name": "pacing starts independently of existing profiling and column-work owners",
+      "passed": true
+    },
+    {
+      "name": "an admitted frame preserves transaction and phase order before inserting its completion fence",
+      "passed": true
+    },
+    {
+      "name": "a busy skip changes no render target, history, uniforms, budget, profiler or phase count",
+      "passed": true
+    },
+    {
+      "name": "completion permits the next real frame and retains the previous committed correspondence across skips",
+      "passed": true
+    },
+    {
+      "name": "pacer readiness polling never commits a pipeline frame or invokes its budget",
+      "passed": true
+    },
+    {
+      "name": "composer failures restore the caller target, abort history and still fence submitted work",
+      "passed": true
+    },
+    {
+      "name": "a pacer end exception cannot replace any original render exception including falsy values",
+      "passed": true
+    },
+    {
+      "name": "an otherwise successful render exposes its native end exception and keeps the uncertain lease",
+      "passed": true
+    },
+    {
+      "name": "a null completion fence counts the actual rendered frame but isolates all later admissions",
+      "passed": true
+    },
+    {
+      "name": "errors before transaction setup still end the admitted foreground ownership exactly once",
+      "passed": true
+    },
+    {
+      "name": "a begin exception happens before target reads and does not call end without admission",
+      "passed": true
+    },
+    {
+      "name": "a shadow-stage failure preserves rollback and never reaches composer or commit",
+      "passed": true
+    },
+    {
+      "name": "synchronous stop during a successful draw fences the captured retiring owner",
+      "passed": true
+    },
+    {
+      "name": "synchronous stop and render failure preserve the original exception and captured owner",
+      "passed": true
+    },
+    {
+      "name": "synchronous pipeline disposal still finalizes the captured active owner",
+      "passed": true
+    },
+    {
+      "name": "pipeline disposal retires pacing before a later teardown method can fail",
+      "passed": true
+    },
+    {
+      "name": "a stopped pending owner keeps the renderer lease until asynchronous retirement finishes",
+      "passed": true
+    },
+    {
+      "name": "stop without pacing is harmless and no-volume pipelines retain the same admission contract",
+      "passed": true
+    },
+    {
+      "name": "explicit render correspondence options are committed only on an actual admitted frame",
+      "passed": true
+    },
+    {
+      "name": "lost or faulted owners reject before any pipeline mutation",
+      "passed": true
+    },
+    {
+      "name": "a context cycle during a throwing draw never fences its old frame in the restored context",
+      "passed": true
+    },
+    {
+      "name": "default render failures keep their rollback behavior with pacing disabled",
+      "passed": true
+    },
+    {
+      "name": "the public render entry delegates its exact options through submitFrame once",
+      "passed": true
+    },
+    {
+      "name": "one admission covers auxiliary views before and after one actual production graph",
+      "passed": true
+    },
+    {
+      "name": "a busy submission does not even enter auxiliary work or consume its draw capability",
+      "passed": true
+    },
+    {
+      "name": "auxiliary-only work is fenced while leaving previous history, budget and profiler untouched",
+      "passed": true
+    },
+    {
+      "name": "default auxiliary-only scopes also restore the caller tuple without allocating a native pacer",
+      "passed": true
+    },
+    {
+      "name": "auxiliary-only failures preserve already committed player history and still close one fence",
+      "passed": true
+    },
+    {
+      "name": "an auxiliary exception after graph success preserves that completed graph correspondence",
+      "passed": true
+    },
+    {
+      "name": "work exceptions including falsy values outrank outer target restoration and end failures",
+      "passed": true
+    },
+    {
+      "name": "an isolated outer target restoration exception surfaces and still fences admitted work",
+      "passed": true
+    },
+    {
+      "name": "graph failures outrank the inner target restoration exception and final fence exception",
+      "passed": true
+    },
+    {
+      "name": "invalid work is rejected before native admission, target reads, or history changes",
+      "passed": true
+    },
+    {
+      "name": "thenable work results are rejected synchronously without invoking their asynchronous continuation",
+      "passed": true
+    },
+    {
+      "name": "a throwing then getter is treated as the original work error without publishing history",
+      "passed": true
+    },
+    {
+      "name": "nested submissions and reentrant render throw before a second admission in both default and paced scopes",
+      "passed": true
+    },
+    {
+      "name": "stopping the pacer inside work does not bypass the submission reentry guard",
+      "passed": true
+    },
+    {
+      "name": "draw is a one-use capability and a second call cannot enter the graph",
+      "passed": true
+    },
+    {
+      "name": "a graph failure consumes draw even when work catches that failure and tries again",
+      "passed": true
+    },
+    {
+      "name": "a draw escaping a completed scope cannot mutate history, targets, budgets, or admission",
+      "passed": true
+    },
+    {
+      "name": "a capability from an older scope stays expired while a new scope is active",
+      "passed": true
+    },
+    {
+      "name": "draw is already expired during outer target cleanup and native completion-fence callbacks",
+      "passed": true
+    },
+    {
+      "name": "a captured end callback after synchronous stop cannot reenter an unpaced production graph",
+      "passed": true
+    },
+    {
+      "name": "stopping the owner during pending-fence admission cannot reenter an unpaced production graph",
+      "passed": true
+    },
+    {
+      "name": "stopping the owner during initial context admission cannot reenter an unpaced production graph",
+      "passed": true
+    },
+    {
+      "name": "auxiliary-only stop still creates exactly one captured-owner fence before asynchronous retirement",
+      "passed": true
+    },
+    {
+      "name": "auxiliary-only pipeline disposal keeps the captured active owner until its final fence",
+      "passed": true
+    },
+    {
+      "name": "an auxiliary context cycle abandons the old scope without publishing a world frame or fencing its new context",
+      "passed": true
+    }
+  ]
+}
+{"out":"test-results/destination-frame-pacing/2026-12-04T12-01-38-701Z","passed":true,"sourceStable":true,"counts":{"passed":24,"failed":0},"failures":[]}
+{
+  "out": "test-results/presented-frame-pause/2026-12-04T12-01-38-876Z",
+  "kind": "cpu-contracts",
+  "scope": "Actual PresentedFrameStats class; submission cadence, explicit pause boundaries, skipped submissions, map suspension and rolling window. No GPU.",
+  "passed": 21,
+  "total": 21,
+  "sources": [
+    {
+      "path": "src/presented-frame-stats.js",
+      "bytes": 2789,
+      "sha256": "386257566eaa75e0dcc3734859d5293373ae09aa4acd7c738b07d0d643706585",
+      "stable": true
+    },
+    {
+      "path": "tools/presentedframestatstest.js",
+      "bytes": 9766,
+      "sha256": "355bbd6154eadcaa99d0e2bea878254beff5b811a865ab61ab41d11233066e17",
+      "stable": true
+    }
+  ],
+  "cases": [
+    {
+      "name": "skipped animation callbacks never create presented samples",
+      "passed": true
+    },
+    {
+      "name": "an active 109 second stall remains in the performance window",
+      "passed": true
+    },
+    {
+      "name": "submitting while paused advances wall cadence without adding an active sample",
+      "passed": true
+    },
+    {
+      "name": "opaque map suspension excludes its entire current interval",
+      "passed": true
+    },
+    {
+      "name": "rolling removal decrements the long-frame count",
+      "passed": true
+    },
+    {
+      "name": "invalid or nonincreasing submission times do not change accounting",
+      "passed": true
+    },
+    {
+      "name": "reset clears samples and starts a new interval",
+      "passed": true
+    },
+    {
+      "name": "the default rolling window retains exactly 600 submitted samples",
+      "passed": true
+    },
+    {
+      "name": "pause and resume with no intervening submission exclude the pause but preserve dev cadence",
+      "passed": true
+    },
+    {
+      "name": "multiple pause segments between submissions are all subtracted once",
+      "passed": true
+    },
+    {
+      "name": "repeated same-state boundaries do not move the original pause start",
+      "passed": true
+    },
+    {
+      "name": "same-time pause and resume boundaries add no artificial duration",
+      "passed": true
+    },
+    {
+      "name": "reset during a pause preserves the pause owner and discards prior accumulated time",
+      "passed": true
+    },
+    {
+      "name": "explicit reset pause state overrides the prior state",
+      "passed": true
+    },
+    {
+      "name": "map suspension while paused resumes pause accounting from the map boundary",
+      "passed": true
+    },
+    {
+      "name": "resuming inside the map cannot reintroduce pre-suspension pause segments",
+      "passed": true
+    },
+    {
+      "name": "a zero-active interval remains a real dev submission interval without a performance sample",
+      "passed": true
+    },
+    {
+      "name": "active long stalls across several unsubmitted pause cycles remain visible",
+      "passed": true
+    },
+    {
+      "name": "paused submissions discard preceding active time but cannot contaminate the resumed sample",
+      "passed": true
+    },
+    {
+      "name": "invalid or backward boundaries and map times leave the current pause intact",
+      "passed": true
+    },
+    {
+      "name": "initially paused construction starts its pause at the supplied initial time",
+      "passed": true
+    }
+  ]
+}
+PASS: adaptive quality VSync awareness, streaming spike immunity, jittery 60 Hz fallback recovery, stale GPU expiry and anti-oscillation
+{
+  "passed": true,
+  "scope": "CPU authored fixture and API-shape contracts only; no runtime Planet/GPU or visual acceptance.",
+  "authored": [
+    {
+      "fixture": "canonical-home-body",
+      "version": 1,
+      "mode": "authored",
+      "galaxyId": "milky-way",
+      "seed": "MILKY-038",
+      "systemId": "0,0,0",
+      "bodyId": "planet-0",
+      "bodySeed": "MILKY-038:p:0,0,0:0",
+      "authoredTuningApplied": true,
+      "radiusMeters": 1200000,
+      "type": "lush",
+      "stellarSource": "standalone-fallback",
+      "scope": "Authored body parameters in an independent Planet; not the full StarSystem ephemeris or foreground scene.",
+      "rawRadiusMeters": 286012.9330866039,
+      "tuningKeys": [
+        "atmosphereHeightMeters",
+        "cloudCoverage",
+        "cloudLayer",
+        "clouds",
+        "estuarySite",
+        "radiusMeters",
+        "weatherStyle"
+      ]
+    },
+    {
+      "fixture": "canonical-home-body",
+      "version": 1,
+      "mode": "authored",
+      "galaxyId": "milky-way",
+      "seed": "MILKY-038",
+      "systemId": "0,0,0",
+      "bodyId": "planet-1",
+      "bodySeed": "MILKY-038:p:0,0,0:1",
+      "authoredTuningApplied": true,
+      "radiusMeters": 560000,
+      "type": "ocean",
+      "stellarSource": "standalone-fallback",
+      "scope": "Authored body parameters in an independent Planet; not the full StarSystem ephemeris or foreground scene.",
+      "rawRadiusMeters": 243619.16394904256,
+      "tuningKeys": [
+        "atmosphere",
+        "bathymetryScale",
+        "cloudCoverage",
+        "clouds",
+        "oceanProfile",
+        "radiusMeters",
+        "seaLevelOffset",
+        "type"
+      ]
+    }
+  ],
+  "stress": {
+    "fixture": "canonical-home-body",
+    "version": 1,
+    "mode": "untuned-stress",
+    "galaxyId": "milky-way",
+    "seed": "MILKY-038",
+    "systemId": "0,0,0",
+    "bodyId": "planet-0",
+    "bodySeed": "MILKY-038:p:0,0,0:0",
+    "authoredTuningApplied": false,
+    "radiusMeters": 286012.9330866039,
+    "type": "lush",
+    "stellarSource": "standalone-fallback",
+    "scope": "Authored body parameters in an independent Planet; not the full StarSystem ephemeris or foreground scene.",
+    "rawRadiusMeters": 286012.9330866039,
+    "tuningKeys": []
+  }
+}
+{"passed":true,"cases":15,"scope":"CPU observer semantics, bounded capture and zero extra native calls only; no GPU or performance acceptance."}
+PASS: applyTerrainDetail medium=0 keeps keyed defines immutable and same-value compilation stable
+PASS: applyTerrainDetail medium=1 keeps keyed defines immutable and same-value compilation stable
+PASS: applyWaterWaves medium=0 keeps keyed defines immutable and same-value compilation stable
+PASS: applyWaterWaves medium=1 keeps keyed defines immutable and same-value compilation stable
+PASS: Temporary SCREEN scope does not leak compile-local MEDIUM or change later selection
+PASS: Frozen keyed material defines can compile a surface-owned shader
+PASS: applyTerrainDetail custom topology key changes with actual publication, independently of callback source
+PASS: applyWaterWaves custom topology key changes with actual publication, independently of callback source
+{"passed":true,"groups":8,"failed":0}
+{"status":"pass","domains":14,"maxDouble":9.313225746154785e-10,"maxFloat":0.000035234494134783745,"oldError":0.22534000035375357,"wrongRockPhase":0.44000000020023433,"maxTransform":1.2118257228641695e-16}
+{"status":"pass","maxPosition":0.000041119045195773004,"maxPatch":0.00003711683166329749,"maxWave":0.0000031205324839689297,"maxUv":0.000014066696166992188,"oldPosition":0.39106265483532754,"rebases":96}
+PASS: 315 modules parse; version 0.43.0, flight controls, stationary hover, polar approach guidance, horizon stabilization, terrain detail phases, and dev-port fallback are valid.
+graphics settings and environment state tests passed
+PASS: deterministic non-black space radiance 996f4a6e; Milky Way/outside 20.02x
+PASS: tree field 4139 discovered tiles, 86553 trees; signed directions, three radii, sliced generation, streaming, eviction and return.
+PASS: tree LOD crown envelopes, root collars, deterministic colours, and dither-free shadow depth shaders.
+{"passed":true,"cases":72,"maximumPhaseError":3.6070559872314334e-9,"previousDrift":0.4924479166666629,"maxSpinStep":0.008456886975850637,"maxWalkPhaseError":5.325091478880495e-10}
+PASS: vegetation disturbance (6 scars + downwash, per-planet persistence, monotonic fall, fade-out, hull-pad clear).
+PASS: 173106 far trees across 60 poses, flat/relief terrain and rebasing; cached error 0.0404 mm, draw error 0.3592 mm.
+PASS: 271404 near-grass roots, 60 poses, flat/relief, atomic ring replacement and return; max root error 0.0015 mm, phase error 1.1645005792981777e-9.
+PASS: near vegetation bounded inner work, 144 slices, interleaved fields, cancellation, empty biome and exact seeded return.
+PASS: shared scene-work overruns/reservation, real zero-grant/resume generators, private warmup scope and shadow ownership.
+PASS: water row/column resumability (149 slices, max 8 queries), zero grant, full attribute parity, old mesh retention, cancellation/return and shared reservation.
+PASS: worker admission, stale token/epoch, atomic/granted full attribute publication, hidden/far-jump/dispose cancellation, exact failure/timeout fallback and bounded retries.
+PASS: exact terrain snapshot/oracle (14400 heights, all 8 planet types and 6 cutoffs; 20154 blend cases), independent ownership and bounded crater cache.
+PASS: bounded nonblocking query ownership, inclusive CPU-only parents, external timer, shared disjoint epochs and post-result validation, context epochs through end/poll/restore, exceptions and synchronous disposal.
+{"passed":true,"cases":13,"scope":"CPU doubles only: actual profiling hooks and volume render, original order with profiling off/on, inclusive parent and four disjoint GPU children, batch dispatch, every draw failure restoring state/history, restart/stop and detached profiler. No GPU/image/performance acceptance."}
+PASS: private render variants, one light traversal, layer/type filtering, synchronous restore, delayed rejection and shared-resource ownership.
+PASS: surface warm-up receiver/SCREEN restoration and 13 fresh stellar-topology groups; current owner, lazy uniforms, stable versions, descriptors, callbacks and Promise/nested ownership; no GPU.
+PASS: real vendor wrong-variant and disposed infinite-poll controls; captured retained variants; abort/context/material/registry/program guards; sync throws; slow submission/query deadlines; cleanup.
+PASS: completion-aware renderer program retirement; zero inline queries, per-tick budget/fairness, repeated/null/untracked/no-KHR calls, context epochs, disposal drain and invalid-status quarantine.
+PASS: temporary screen triangles own geometry, preserve native vertices/UV/projection and material ownership, and remain reconstructible after GPU release.
+{"directory":"test-results/preparation-scope/2026-12-04T12-02-22-127Z","passed":true,"sourceStable":true,"counts":{"passed":43,"failed":0},"failures":[]}
+{"passed":true,"cases":360,"maximumError":6.859619106471648e-9,"oldMaximumError":230320.0179080518,"controls":"Committed snapshots, failed/mid-frame invalidation, context/time/projection, medium identity, 360 independent body mappings, rigid object origin/visibility/pass ownership, clock continuity"}
+PASS conservative interpolated cloud acceleration: { checked: 113320, absentGeometry: 28330 }
+PASS packed surface acceleration: all masks/bounds at widths 64/128/256.
+PASS: exact weather transaction, prefetch deduplication, replacement support indexes, time advance, bracket turnover and disposal.
+{
+  "passed": true,
+  "cases": 33,
+  "results": [
+    {
+      "name": "a/b/c drain in absolute-hour order with one posted frame and unchanged request payloads",
+      "passed": true
+    },
+    {
+      "name": "ordinary clock steps replace desired hours without enqueuing expired work",
+      "passed": true
+    },
+    {
+      "name": "a short forward jump skips never-posted b/c and completes the new real bracket",
+      "passed": true
+    },
+    {
+      "name": "a distant jump retires its active worker and ignores its late response",
+      "passed": true
+    },
+    {
+      "name": "a short backward jump reuses exact cached endpoints and does not queue its obsolete future",
+      "passed": true
+    },
+    {
+      "name": "a distant backward jump also retires the old absolute-time transaction",
+      "passed": true
+    },
+    {
+      "name": "a distant jump with no active job reuses the initialized worker and drops obsolete frames",
+      "passed": true
+    },
+    {
+      "name": "a frame error advances other desired work, retries only on external update, and rejects a stale retry token",
+      "passed": true
+    },
+    {
+      "name": "an error-only batch becomes idle instead of spinning on its own failed completions",
+      "passed": true
+    },
+    {
+      "name": "an unrelated or wrong-token response cannot complete another in-flight request",
+      "passed": true
+    },
+    {
+      "name": "a terminal worker error rebuilds once on external update and ignores retired-instance events",
+      "passed": true
+    },
+    {
+      "name": "a failed worker cannot replace cached frames or overwrite its terminal error before restart",
+      "passed": true
+    },
+    {
+      "name": "the real worker untokened init-error response retires its instance instead of retrying uninitialized frame jobs",
+      "passed": true
+    },
+    {
+      "name": "a postMessage exception releases the slot and can recover on the next external update",
+      "passed": true
+    },
+    {
+      "name": "dispose clears desired/in-flight state and rejects all late worker activity",
+      "passed": true
+    },
+    {
+      "name": "failed c never forges a missing bracket but preserves a still-valid existing pair",
+      "passed": true
+    },
+    {
+      "name": "same-hour replacement refreshes revision without releasing a different active job",
+      "passed": true
+    },
+    {
+      "name": "a drained frozen bracket neither reposts nor dirties its exact published transaction",
+      "passed": true
+    },
+    {
+      "name": "forecast leases accept only object/function owners and fixed two-or-three-step requests",
+      "passed": true
+    },
+    {
+      "name": "multiple lease owners take a bounded maximum and release only their own request",
+      "passed": true
+    },
+    {
+      "name": "retain/release only change demand metadata until an external update or worker completion",
+      "passed": true
+    },
+    {
+      "name": "a retained third forecast step posts exactly a/b/c/d without changing the frame payload protocol",
+      "passed": true
+    },
+    {
+      "name": "d completion preserves current a/b bytes, texture versions and revision witnesses",
+      "passed": true
+    },
+    {
+      "name": "release before c completes prevents the unposted d from entering the worker FIFO",
+      "passed": true
+    },
+    {
+      "name": "releasing one owner preserves d while another owner still requests the extended window",
+      "passed": true
+    },
+    {
+      "name": "release does not revoke an already posted d or corrupt the current pair when its response arrives",
+      "passed": true
+    },
+    {
+      "name": "ordinary extended-window stepping keeps at most five raw frame objects and one worker job",
+      "passed": true
+    },
+    {
+      "name": "jump-created streams start with default demand and require a fresh owner lease",
+      "passed": true
+    },
+    {
+      "name": "dispose clears owner references and makes late retain/release incapable of creating work",
+      "passed": true
+    },
+    {
+      "name": "extended-window errors remain bounded and releasing demand prevents a failed d retry",
+      "passed": true
+    },
+    {
+      "name": "jump pruning releases old published-frame comparison references without changing published bytes",
+      "passed": true
+    },
+    {
+      "name": "pruning keeps still-current comparison identities but releases same-hour replaced objects",
+      "passed": true
+    },
+    {
+      "name": "same-anchor replacement with a missing partner releases old raw witnesses without republishing",
+      "passed": true
+    }
+  ],
+  "scope": "Pure Node actual stream/clock-identity and controlled FIFO Worker contracts. No generation-byte, real worker latency, GPU, cloud image or dynamic service-rate acceptance."
+}
+PASS light-bank sequential bootstrap, missing source, forecast cancellation, clock jump and atomic endpoint readiness.
+PASS borrowed light programs survive bank replacement; owned standalone programs retire once.
+PASS: real column-bank logic starts available forecast endpoints before pair readiness, continues one partial, skips missing/invalid revisions, atomically binds complete ready pairs, reuses valid endpoints, and retires source/field/species/stream/time replacements with safe samplers and an idempotent far-cache define reset; no GPU.
+{"passed":true,"source":"VolumetricPass.updateCloudColumns","original":"2272e923 inline fixture reproduces stale CACHE1 after lost readiness","originalBodySha256":"004ff7f133e42c780dddfbc65b3b91cd7c283dbc48b5f271f58784ea0155d7e4","scope":"CPU route regression only; real bank revision/snapshot scheduling and retirement macro reset are separate CPU tests; no GPU or cold/performance claim"}
+PASS: original point-density and medium GLSL exact (10639 bytes, sha256 fd9f3ec69bc6f43a0ef171c67d3b1917b9f71db34b0fb70b5a1155f52f622f47); shared column amount/profile/gates and multiplication order; no GPU.
+PASS 7 executed frozen/current default column constructors: exact shaders, defines, uniforms/aliases, snapshot bytes/upload versions and dual-MRT formats; 2 rejecting controls; no GPU.
+{
+  "passed": true,
+  "cases": 70,
+  "results": [
+    {
+      "name": "formal defaults, physical scratch payload, zero/invalid grants do no work",
+      "passed": true
+    },
+    {
+      "name": "work/final share the exact immutable input and uniform owners",
+      "passed": true
+    },
+    {
+      "name": "8-footprint ranges commit only final tiles and release only after the last canonical tile",
+      "passed": true
+    },
+    {
+      "name": "shared A/B lease exclusion, cancellation and stale release cannot clear a new lease",
+      "passed": true
+    },
+    {
+      "name": "throw at p0 retries the whole tile at p0",
+      "passed": true
+    },
+    {
+      "name": "throw at p8 retries the whole tile at p0",
+      "passed": true
+    },
+    {
+      "name": "throw at p56 retries the whole tile at p0",
+      "passed": true
+    },
+    {
+      "name": "throw on the last canonical draw preserves previously committed rows",
+      "passed": true
+    },
+    {
+      "name": "source field invalidates and releases partial work before another draw",
+      "passed": true
+    },
+    {
+      "name": "source mask invalidates and releases partial work before another draw",
+      "passed": true
+    },
+    {
+      "name": "source frame-revision invalidates and releases partial work before another draw",
+      "passed": true
+    },
+    {
+      "name": "source stream-replacement invalidates and releases partial work before another draw",
+      "passed": true
+    },
+    {
+      "name": "source stream-null invalidates and releases partial work before another draw",
+      "passed": true
+    },
+    {
+      "name": "source stream-disposed invalidates and releases partial work before another draw",
+      "passed": true
+    },
+    {
+      "name": "source replacement during final submission never commits or publishes that tile",
+      "passed": true
+    },
+    {
+      "name": "loss invalidates the lease, restore reinitializes scratch, and old epochs cannot resume",
+      "passed": true
+    },
+    {
+      "name": "renderer identity rejects migration, including a reused free scratch",
+      "passed": true
+    },
+    {
+      "name": "nondivisible footprint range and three-row tail retain original sample indices and physical rectangles",
+      "passed": true
+    },
+    {
+      "name": "unsupported float MRT restores state and can retry ({\"drawBuffers\":2})",
+      "passed": true
+    },
+    {
+      "name": "unsupported float MRT restores state and can retry ({\"float\":false})",
+      "passed": true
+    },
+    {
+      "name": "disposing shared scratch invalidates its borrower and leaves no subscription or target lease",
+      "passed": true
+    },
+    {
+      "name": "both program leases retain empty dictionaries once, later maps release their own materials",
+      "passed": true
+    },
+    {
+      "name": "cancelled partials release snapshots while retaining both clean program owners",
+      "passed": true
+    },
+    {
+      "name": "synchronous disposal during the final draw cannot revive progress or ready",
+      "passed": true
+    },
+    {
+      "name": "same-map reentry must block or reject before duplicating a footprint range",
+      "passed": true
+    },
+    {
+      "name": "A invalidate inside draw cannot lend scratch to reentrant B",
+      "passed": true
+    },
+    {
+      "name": "A dispose inside draw cannot lend scratch to reentrant B",
+      "passed": true
+    },
+    {
+      "name": "scratch disposal inside draw defers target release until endDraw (return)",
+      "passed": true
+    },
+    {
+      "name": "scratch disposal inside draw defers target release until endDraw (throw)",
+      "passed": true
+    },
+    {
+      "name": "bank disposal during a map draw must not revive abandoned program leases",
+      "passed": true
+    },
+    {
+      "name": "bank field reset during draw must retire the deferred map program owner",
+      "passed": true
+    },
+    {
+      "name": "bank context-epoch reset during draw must retire the deferred map program owner",
+      "passed": true
+    },
+    {
+      "name": "single-map retirement cannot orphan a same-hour replacement created by a dispose listener",
+      "passed": true
+    },
+    {
+      "name": "whole-bank retirement cannot republish a disposing endpoint through an update listener",
+      "passed": true
+    },
+    {
+      "name": "bank.dispose listener reentry into update is idempotent and owns no new resources",
+      "passed": true
+    },
+    {
+      "name": "bank.dispose listener reentry into retireMaps is idempotent and owns no new resources",
+      "passed": true
+    },
+    {
+      "name": "bank.dispose listener reentry into dispose is idempotent and owns no new resources",
+      "passed": true
+    },
+    {
+      "name": "bank field reset cannot abandon replacements or program pools through a dispose listener",
+      "passed": true
+    },
+    {
+      "name": "bank mask reset cannot abandon replacements or program pools through a dispose listener",
+      "passed": true
+    },
+    {
+      "name": "bank context-epoch reset cannot abandon replacements or program pools through a dispose listener",
+      "passed": true
+    },
+    {
+      "name": "program material disposal listener cannot dispose its old pool twice or steal the replacement pool",
+      "passed": true
+    },
+    {
+      "name": "disposing the bank from a frame-revision retirement listener stops the outer update",
+      "passed": true
+    },
+    {
+      "name": "disposing the bank from a field retirement listener stops the outer update",
+      "passed": true
+    },
+    {
+      "name": "disposing the bank from a context-epoch retirement listener stops the outer update",
+      "passed": true
+    },
+    {
+      "name": "zero admission retires stale sources without copying a new immutable snapshot",
+      "passed": true
+    },
+    {
+      "name": "zero admission can publish an existing pair and unbind a replaced revision without reconstruction",
+      "passed": true
+    },
+    {
+      "name": "absolute production plans distinguish first use from retirement and report partial draw work",
+      "passed": true
+    },
+    {
+      "name": "admission separates first work and first final use without changing sample order",
+      "passed": true
+    },
+    {
+      "name": "a final-only producer has one initialization followed by recurring final work",
+      "passed": true
+    },
+    {
+      "name": "blocked and throwing first draws never claim a warm initialization",
+      "passed": true
+    },
+    {
+      "name": "zero phase admission allocates no snapshot and retains the same unspent key",
+      "passed": true
+    },
+    {
+      "name": "each source owns two initialization keys and recurring work shares one estimate",
+      "passed": true
+    },
+    {
+      "name": "final-only snapshots also receive one-use initialization keys",
+      "passed": true
+    },
+    {
+      "name": "service and return values use actual producer draws rather than admission metadata",
+      "passed": true
+    },
+    {
+      "name": "admission cannot submit twice or retain a callback beyond the transaction",
+      "passed": true
+    },
+    {
+      "name": "invalid or over-phase admission is rejected before snapshot creation (-1)",
+      "passed": true
+    },
+    {
+      "name": "invalid or over-phase admission is rejected before snapshot creation (0.5)",
+      "passed": true
+    },
+    {
+      "name": "invalid or over-phase admission is rejected before snapshot creation (Infinity)",
+      "passed": true
+    },
+    {
+      "name": "invalid or over-phase admission is rejected before snapshot creation (NaN)",
+      "passed": true
+    },
+    {
+      "name": "invalid or over-phase admission is rejected before snapshot creation (2)",
+      "passed": true
+    },
+    {
+      "name": "Promise admission is rejected without leaving a live submission callback",
+      "passed": true
+    },
+    {
+      "name": "phase admission revalidates field after callback entry before allocation",
+      "passed": true
+    },
+    {
+      "name": "phase admission revalidates species after callback entry before allocation",
+      "passed": true
+    },
+    {
+      "name": "phase admission revalidates stream after callback entry before allocation",
+      "passed": true
+    },
+    {
+      "name": "phase admission revalidates disposed-stream after callback entry before allocation",
+      "passed": true
+    },
+    {
+      "name": "phase admission revalidates anchor after callback entry before allocation",
+      "passed": true
+    },
+    {
+      "name": "phase admission revalidates frame after callback entry before allocation",
+      "passed": true
+    },
+    {
+      "name": "phase admission revalidates context after callback entry before allocation",
+      "passed": true
+    },
+    {
+      "name": "phase admission revalidates bank after callback entry before allocation",
+      "passed": true
+    },
+    {
+      "name": "source retirement replaces recurring cost keys and keeps old tickets independent",
+      "passed": true
+    }
+  ],
+  "scope": "Pure CPU contracts: actual TileMap/Scratch/material/revision classes, recorded uniforms/targets/rectangles and resource events. No shader execution, actual GPU completion, native parity, throughput or dynamic-budget acceptance."
+}
+{
+  "passed": true,
+  "cases": 78,
+  "results": [
+    {
+      "name": "unknown service calibrates and an infeasible future pair cannot justify cancelling partial a",
+      "passed": true
+    },
+    {
+      "name": "a feasible current pair preserves a/b order and publishes both real completed endpoints",
+      "passed": true
+    },
+    {
+      "name": "default-false and ordinary rows ignore the opt-in deadline policy",
+      "passed": true
+    },
+    {
+      "name": "service prediction uses delivered draws rather than the granted maximum",
+      "passed": true
+    },
+    {
+      "name": "an existing partial b is never preempted to chase a",
+      "passed": true
+    },
+    {
+      "name": "an existing partial c is never preempted to chase a",
+      "passed": true
+    },
+    {
+      "name": "zero grant performs validation/publication without allocating a new snapshot or advancing an existing partial",
+      "passed": true
+    },
+    {
+      "name": "explicit zero-draw preparation remains available through the separate allowCreate option",
+      "passed": true
+    },
+    {
+      "name": "zero game-time deltas cannot warm the service estimate or trigger a deadline cancellation",
+      "passed": true
+    },
+    {
+      "name": "a warmed insufficient estimate keeps bounded calibration active without a source or clock reset",
+      "passed": true
+    },
+    {
+      "name": "field discards the previous service estimate before selecting a new current pair",
+      "passed": true
+    },
+    {
+      "name": "species discards the previous service estimate before selecting a new current pair",
+      "passed": true
+    },
+    {
+      "name": "stream discards the previous service estimate before selecting a new current pair",
+      "passed": true
+    },
+    {
+      "name": "clock-backward discards the previous service estimate before selecting a new current pair",
+      "passed": true
+    },
+    {
+      "name": "clock-forward-jump discards the previous service estimate before selecting a new current pair",
+      "passed": true
+    },
+    {
+      "name": "future completion and stream-not-ready never forge a current ready pair",
+      "passed": true
+    },
+    {
+      "name": "a cancellation callback changing field prevents work under the obsolete admission decision",
+      "passed": true
+    },
+    {
+      "name": "a cancellation callback changing species prevents work under the obsolete admission decision",
+      "passed": true
+    },
+    {
+      "name": "a cancellation callback changing stream prevents work under the obsolete admission decision",
+      "passed": true
+    },
+    {
+      "name": "a cancellation callback changing stream-null prevents work under the obsolete admission decision",
+      "passed": true
+    },
+    {
+      "name": "a cancellation callback changing stream-disposed prevents work under the obsolete admission decision",
+      "passed": true
+    },
+    {
+      "name": "a cancellation callback changing anchor prevents work under the obsolete admission decision",
+      "passed": true
+    },
+    {
+      "name": "a cancellation callback changing context-epoch prevents work under the obsolete admission decision",
+      "passed": true
+    },
+    {
+      "name": "a cancellation callback changing context-lost prevents work under the obsolete admission decision",
+      "passed": true
+    },
+    {
+      "name": "a cancellation callback changing bank-dispose prevents work under the obsolete admission decision",
+      "passed": true
+    },
+    {
+      "name": "four-endpoint lookahead retains exactly one bounded forecast lease and complete canonical targets",
+      "passed": true
+    },
+    {
+      "name": "turnover keeps real a/b/c identities and retires one target before allocating the new fourth",
+      "passed": true
+    },
+    {
+      "name": "the fourth future endpoint cannot masquerade as a missing current pair",
+      "passed": true
+    },
+    {
+      "name": "zero admission requests bounded source lead without allocating any GPU snapshot",
+      "passed": true
+    },
+    {
+      "name": "raw-only lookahead keeps the original three-target GPU capacity and current pair",
+      "passed": true
+    },
+    {
+      "name": "a replacement stream takes the lease only while the bank remains active",
+      "passed": true
+    },
+    {
+      "name": "lookahead lease cannot survive cancellation callback stream-null",
+      "passed": true
+    },
+    {
+      "name": "lookahead lease cannot survive cancellation callback stream-disposed",
+      "passed": true
+    },
+    {
+      "name": "lookahead lease cannot survive cancellation callback bank-dispose",
+      "passed": true
+    },
+    {
+      "name": "old-policy liveness red becomes bounded candidate bootstrap recovery",
+      "passed": true,
+      "draws": 540,
+      "readyFrames": 21,
+      "firstReadySeconds": 86.5,
+      "maxMaps": 3,
+      "completed": [
+        {
+          "kind": "complete",
+          "hours": 0.7305555555555555,
+          "endpoint": 1,
+          "draws": 256
+        },
+        {
+          "kind": "complete",
+          "hours": 1.4416666666666667,
+          "endpoint": 1.5,
+          "draws": 256
+        }
+      ]
+    },
+    {
+      "name": "normal high throughput reaches steady first use while bootstrap remains separately late",
+      "passed": true,
+      "steadyDue": 10,
+      "steadyOnTime": 10,
+      "bootstrapLate": 1,
+      "scope": "CPU ordered-submission first use only; no GPU completion deadline acceptance"
+    },
+    {
+      "name": "a feasible partial b is retained rather than blindly restarting c/d",
+      "passed": true
+    },
+    {
+      "name": "a selected c/d waits for d eligibility and never backfills a rejected b",
+      "passed": true,
+      "created": [
+        {
+          "kind": "create",
+          "hours": 0.4,
+          "endpoint": 1
+        },
+        {
+          "kind": "create",
+          "hours": 0.5,
+          "endpoint": 1.5
+        }
+      ]
+    },
+    {
+      "name": "future completed pair publishes only after it becomes the true current pair",
+      "passed": true
+    },
+    {
+      "name": "service decline invalidates prediction without an idle or cancellation feedback loop",
+      "passed": true
+    },
+    {
+      "name": "late raw d never gets a placeholder or a false feasible deadline",
+      "passed": true
+    },
+    {
+      "name": "hour jumps invalidate an absolute commitment before stale publication or allocation",
+      "passed": true
+    },
+    {
+      "name": "expiration of an old pair keeps its still-useful second partial",
+      "passed": true
+    },
+    {
+      "name": "unknown or invalid service still makes bounded calibration progress (0)",
+      "passed": true
+    },
+    {
+      "name": "unknown or invalid service still makes bounded calibration progress (NaN)",
+      "passed": true
+    },
+    {
+      "name": "unknown or invalid service still makes bounded calibration progress (Infinity)",
+      "passed": true
+    },
+    {
+      "name": "unknown or invalid service still makes bounded calibration progress (-1)",
+      "passed": true
+    },
+    {
+      "name": "untrained service and temporarily infeasible supply do not become hard admission gates",
+      "passed": true
+    },
+    {
+      "name": "complete current a/b rebinds under zero service and zero grant",
+      "passed": true
+    },
+    {
+      "name": "zero grants retain the selected pair without allocating snapshots",
+      "passed": true
+    },
+    {
+      "name": "strict retirement equality and adjacent floating-point anchors do not forge feasibility",
+      "passed": true
+    },
+    {
+      "name": "unrelated revisions preserve a commitment while replacing d changes only its source token",
+      "passed": true
+    },
+    {
+      "name": "admission callback field cannot spend an obsolete selected phase",
+      "passed": true
+    },
+    {
+      "name": "admission callback species cannot spend an obsolete selected phase",
+      "passed": true
+    },
+    {
+      "name": "admission callback stream cannot spend an obsolete selected phase",
+      "passed": true
+    },
+    {
+      "name": "admission callback stream-null cannot spend an obsolete selected phase",
+      "passed": true
+    },
+    {
+      "name": "admission callback stream-disposed cannot spend an obsolete selected phase",
+      "passed": true
+    },
+    {
+      "name": "admission callback hour cannot spend an obsolete selected phase",
+      "passed": true
+    },
+    {
+      "name": "admission callback within-hour cannot spend an obsolete selected phase",
+      "passed": true
+    },
+    {
+      "name": "admission callback context cannot spend an obsolete selected phase",
+      "passed": true
+    },
+    {
+      "name": "admission callback retire cannot spend an obsolete selected phase",
+      "passed": true
+    },
+    {
+      "name": "admission callback dispose cannot spend an obsolete selected phase",
+      "passed": true
+    },
+    {
+      "name": "cancellation callback field cannot reuse a former choice",
+      "passed": true
+    },
+    {
+      "name": "cancellation callback species cannot reuse a former choice",
+      "passed": true
+    },
+    {
+      "name": "cancellation callback stream cannot reuse a former choice",
+      "passed": true
+    },
+    {
+      "name": "cancellation callback hour cannot reuse a former choice",
+      "passed": true
+    },
+    {
+      "name": "cancellation callback context cannot reuse a former choice",
+      "passed": true
+    },
+    {
+      "name": "cancellation callback retire cannot reuse a former choice",
+      "passed": true
+    },
+    {
+      "name": "cancellation callback dispose cannot reuse a former choice",
+      "passed": true
+    },
+    {
+      "name": "cancellation callback nested-update cannot reuse a former choice",
+      "passed": true
+    },
+    {
+      "name": "draw callback field cannot publish a former current pair",
+      "passed": true
+    },
+    {
+      "name": "draw callback hour cannot publish a former current pair",
+      "passed": true
+    },
+    {
+      "name": "draw callback context cannot publish a former current pair",
+      "passed": true
+    },
+    {
+      "name": "draw callback retire cannot publish a former current pair",
+      "passed": true
+    },
+    {
+      "name": "draw callback dispose cannot publish a former current pair",
+      "passed": true
+    },
+    {
+      "name": "forecast release can dispose the bank before renderer observation without touching detached scratch",
+      "passed": true
+    },
+    {
+      "name": "throwing final forecast release cannot leave the Bank update guard latched",
+      "passed": true
+    },
+    {
+      "name": "raw two-step demand never invents d and raw3/cache3 keeps its authored four-target cap",
+      "passed": true
+    }
+  ],
+  "sourceSha256": "da1ace2ca329dbc84f2b3fbce3aa58a560c68e73bb2e45e56d4cebd986910f24",
+  "verifierSha256": "8ed200484f0ff4f6677cf48c26303397e272b75b01deb430c1edf1a221272636",
+  "scope": "Pure CPU actual Bank, revision/lease/admission and bounded recovery scheduling contracts. Renderer/storage/worker delivery are doubles. Ordered-submit first-use controls are separate from bootstrap recovery; no actual GPU/fence/worker-latency/native-output or performance acceptance."
+}
+{"out":"test-results/gpu-work-budget/2026-12-04T12-02-25-448Z","passed":true,"counts":{"passed":93,"failed":0},"failures":[],"sourceStable":true}
+PASS: surface variants, pre-compile ownership/binding, lazy publication, callback identity, clone safety and forecast-independent production receiver eligibility.
+PASS: 16 cloud species (low=7 mid=3 high=4 special=2); 14 in shell, thinnest feature 400 m, shell top 14940 m
+PASS: coverage 0.493 (target 0.500, 1 regions hold 80% of clear area, largest 46.4%); LCL marine 428 m vs interior 2583 m; 5 regimes; 16/16 species active
+B4 environment: radial/terrain/liquid heights, absolute clock, canonical terrain and invalid inputs passed.
+Production synoptic weather: real terrain, deterministic atlas consumers, clear/front regions, wind units, fixtures and clock passed.
+cloud-sampling: all assertions passed
+  optical coverage 0.543 (target 0.500), fields 6.0 MiB
+  thinnest deck: stratus, 523 m thick, base 896 m, weight 0.99
+  0°: segments=1 skips=0 samples=157 inDeck=6 span=12.5km
+  45°: segments=1 skips=0 samples=157 inDeck=6 span=17.6km
+  60°: segments=1 skips=0 samples=157 inDeck=6 span=24.9km
+  70°: segments=1 skips=0 samples=182 inDeck=8 span=36.2km
+  80°: segments=1 skips=0 samples=350 inDeck=15 span=69.8km
+  88°: segments=1 skips=0 samples=1200 inDeck=74 span=240.0km
+PASS: cloud resource worker/token/cache/upload/dispose lifecycle, two-frame handoff release, atomic bands+occupancy commit, byte telemetry, cancellation and device-loss restore all hold.
+PASS: 121 finite systems, formation, rings, orbits, clock, frames and eclipses are valid.
+PASS: cinematic star shaders (8 spectral classes), home star R=18942km, inner orbit=374939km, BH R=6905km, BH stars=[520000km, 900000km, 1280000km].
+PASS: planetary ring shader, Cassini/Encke gaps, ice/silicate tints, planet/ring shadows, 3D debris field, disposal (40 systems: 40 ringed giants, 0 ringed rocky)
+PASS: ocean overhaul (7 sea-state archetypes, Beer-Lambert depth optics, Snell sun shafts, marine snow, splash spray, Planet/sysview palette coherence)
+PASS: finite 银河系 catalogue f2a8d0d6a157dbc488c42254d9ea8b613b85ce10b713ea0205a384d358eb3b15 (1024 systems)
+PASS: 64 deterministic civilization sites (62 generic signatures)
+PASS: atmosphere column quadrature, LUT interpolation and bounded LUT ownership {
+  maxViewError: 0.018464855763841253,
+  maxLutError: 0.016154653271249698,
+  oldMieError: -0.47301947338193917
+}
+dfg-lut: in sync with vendor/three.module.js

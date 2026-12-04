@@ -1,0 +1,74 @@
+{
+  "start": [
+    853474.9674566303,
+    -197711.81489069137,
+    820468.3361982373
+  ],
+  "end": [
+    853472.2984265595,
+    -197739.5146718382,
+    820465.7703846092
+  ],
+  "state": "walk",
+  "site": [
+    0.7197480538134877,
+    -0.26544460214293375,
+    0.6414841402754058
+  ],
+  "grass": {
+    "counts": {
+      "grassNear": 206,
+      "grassMid": 1250,
+      "grassFar": 8315
+    },
+    "total": 9771,
+    "origin": [
+      853472.121248206,
+      -197729.5529223474,
+      820465.6000564689
+    ],
+    "pending": false,
+    "cachedCells": 879,
+    "signature": 183266066
+  },
+  "trees": {
+    "builtTiles": 0,
+    "repacks": 0,
+    "streamMs": 0,
+    "repackMs": 0,
+    "worstStreamMs": 0,
+    "worstRepackMs": 0,
+    "pending": 0,
+    "cachedTiles": 11960,
+    "activeTiles": 235,
+    "instances": 0,
+    "levels": {
+      "horizon": 0,
+      "far": 0,
+      "mid": 0,
+      "near": 0
+    },
+    "origin": [
+      853473.7586525814,
+      -197711.53486503876,
+      820467.1741423635
+    ],
+    "sortLag": 0,
+    "variants": 4,
+    "extraSpeciesBuildMs": 851.3000000007451
+  },
+  "gpu": {
+    "scatter:grassNear": {
+      "drawn": 206,
+      "culled": 29802
+    },
+    "scatter:grassMid": {
+      "drawn": 1250,
+      "culled": 111522
+    },
+    "scatter:grassFar": {
+      "drawn": 8315,
+      "culled": 381789
+    }
+  }
+}

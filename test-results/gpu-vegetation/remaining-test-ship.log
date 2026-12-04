@@ -1,0 +1,47 @@
+npm notice run deep-space@0.43.0 test:ship
+npm notice run node tools/halcyon-playtest.js && node tools/shipdynamicstest.js
+Game booted on webgl2 (requested webgl)
+booted
+✓ 01-chase
+✓ V cuts directly to the cockpit mount
+✓ V cuts directly to the chase mount
+✓ V cuts directly to the cockpit mount
+cockpit: {"mode":"cockpit","blend":1,"state":"space","p":[-3.867552069741554,-2.5973206500866586,-6.309038470993123],"glass":{"exists":true,"visible":true,"reflectedRoom":true,"reflectedScreen":true}}
+✓ canopy reflects the baked cockpit and live screen {"exists":true,"visible":true,"reflectedRoom":true,"reflectedScreen":true}
+✓ 02-cockpit
+✓ cockpit steering builds damped ship angular velocity (0.141 rad, peak 0.197 rad/s)
+✓ cockpit frame supplies physical turn feedback (peak 0.0091 rad relative motion)
+✓ F keeps the seat-track stand-up transition live (seatT=0.078)
+✓ airborne F transition keeps the already-warmed foreground render variant
+✓ airborne hull cruises throughout stand-up (2.4 m, 60 m/s)
+shipwalk: {"mode":"cockpit","shipwalk":true,"state":"shipwalk","pos":[0,0,-5.64]}
+✓ 03-interior-hold
+✓ interior head-look leaves hull attitude fixed (0.00e+0 rad)
+✓ automatic cruise remains engaged after standing settles (60 m/s)
+✓ standing pilot walks from the flight deck into the mid-deck (z -3.18)
+✓ 04-interior-corridor
+back in seat: {"mode":"cockpit","shipwalk":false,"state":"space"}
+✓ 05-back-in-seat
+✓ KeyL from 3rd-person chase enters seamless landing
+✓ 06-landing-chase-sweep
+landed from chase: {"trace":{"frames":84,"maxPosStepLocal":10.568517137047198,"maxAngRadPerFrame":0.09250127265584508,"states":["landing","landed"]},"state":"landed","shipView":{"viewMode":"cockpit","viewBlend":1,"parkedCamBlend":1,"shipwalk":false,"walkPos":[0,0,-5.64],"walkYaw":3.141592653589793,"rampT":0,"rampTarget":0,"rampWalkable":false,"seatT":1},"weapon":{"index":0,"weaponId":"PAC9","weaponName":"PAC-9 LONGSHORE","weaponCount":6,"ammo":30,"rendered":false,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.02,-0.0665],"ads":false,"equip":"holstered","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null},"hudWalkClass":false}
+✓ 3rd-person landing finishes seated in 1st-person cockpit (landed, cockpit)
+✓ zero camera cut across 3rd-person landing -> cockpit glide (max dPos=10.57 m, max dAngle=0.093 rad)
+✓ rifle stays holstered and hidden while seated in landed ship {"index":0,"weaponId":"PAC9","weaponName":"PAC-9 LONGSHORE","weaponCount":6,"ammo":30,"rendered":false,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.02,-0.0665],"ads":false,"equip":"holstered","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null}
+✓ 07-landed-cockpit
+✓ rifle cannot be drawn or fired inside the ship cabin {"weapon":{"index":0,"weaponId":"PAC9","weaponName":"PAC-9 LONGSHORE","weaponCount":6,"ammo":30,"rendered":false,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.02,-0.0665],"ads":false,"equip":"holstered","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null},"hudWalk":false,"hudShipwalk":true}
+✓ 08-cabin-ramp-open
+✓ stepping off the ramp onto the planet triggers the PAC-9 draw animation {"index":0,"weaponId":"PAC9","weaponName":"PAC-9 LONGSHORE","weaponCount":6,"ammo":30,"rendered":true,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.02,-0.0665],"ads":false,"equip":"drawing","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null}
+✓ walking down the cargo ramp hands off seamlessly to surface walk (14.78 m walked, ship 27.6 m behind)
+✓ 09-walked-out-rifle-drawn
+✓ G key toggles manual holster and draw on foot
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+page.waitForFunction: Timeout 30000ms exceeded.
+    at D:\Eray0\Documents\_GitRES\Game\深空\tools\halcyon-playtest.js:379:12 {
+  name: 'TimeoutError'
+}
+
+Node.js v24.16.0

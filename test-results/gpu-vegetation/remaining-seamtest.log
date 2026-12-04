@@ -1,0 +1,26 @@
+npm notice run deep-space@0.43.0 seamtest
+npm notice run node tools/seamtest.js
+Game booted on webgpu (requested auto)
+phase 1 — static shimmer at 15 altitudes (seed=EUCLID)
+✓ alt    566779 m  (factor 2): static (6 px, max Δ15)
+✓ alt    340225 m  (factor 1.2): static (12 px, max Δ26)
+✓ alt    198628 m  (factor 0.7): static (7 px, max Δ14)
+✓ alt    113671 m  (factor 0.4): static (2 px, max Δ24)
+✓ alt     62696 m  (factor 0.22): static (0 px, max Δ3)
+✓ alt     34377 m  (factor 0.12): static (0 px, max Δ6)
+✓ alt     18801 m  (factor 0.065): static (0 px, max Δ3)
+✓ alt     10305 m  (factor 0.035): static (0 px, max Δ3)
+✓ alt      5491 m  (factor 0.018): static (0 px, max Δ6)
+✓ alt      2942 m  (factor 0.009): static (0 px, max Δ5)
+✓ alt      1668 m  (factor 0.0045): static (0 px, max Δ5)
+✓ alt       960 m  (factor 0.002): static (0 px, max Δ3)
+✓ alt       620 m  (factor 0.0008): static (1 px, max Δ10)
+✓ alt       479 m  (factor 0.0003): static (0 px, max Δ8)
+✓ alt       422 m  (factor 0.0001): static (0 px, max Δ6)
+phase 2 — continuous descent (no settling)
+  descent: hardSwaps=0 (worst 0.0px), instantCollapses=0 (worst 0.0px)
+✓ descent seamless
+phase 3 — landing + takeoff flow
+  takeoff: hardSwaps=0 (worst 0.0px), instantCollapses=0 (worst 0.0px)
+✓ takeoff seamless
+SEAM TEST: all seamless

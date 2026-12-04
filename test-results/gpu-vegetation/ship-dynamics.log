@@ -1,0 +1,27 @@
+Game booted on webgl2 (requested webgl)
+01-chase
+02-flight-deck
+03-station
+03b-instrument-mount
+03c-port-console
+03d-pedals
+04f-stairs-aft
+04-berth
+04b-berth-detail
+04e-desk
+04c-galley
+04d-wash-station
+05-field-bay
+05b-scanner
+05c-locker-open
+05d-ramp-seal
+06-parked
+06a-pressure-hatch
+06a-pressure-hatch-open
+06e-ramp-side
+06b-quarter
+06c-nose
+06d-nose-gear
+07-boarding
+08-ground-flight-deck
+PASS: printed atlas, live displays, seat, cassette, lockers, lamps, elevons, survey gimbal, engine shutdown and boarding route

@@ -1,0 +1,18 @@
+[
+  {
+    "kind": "tufts",
+    "samples": 2311,
+    "medianContactM": 0.005422618437933124,
+    "p95ContactM": 0.019509949431380846,
+    "maxContactM": 0.034173112978976405,
+    "maxRebaseM": 0.000004725095095631099
+  },
+  {
+    "kind": "trees",
+    "samples": 72,
+    "medianContactM": 0.000002362251080967326,
+    "p95ContactM": 0.000012206274092818603,
+    "maxContactM": 0.00001853986398714369,
+    "maxRebaseM": 0.000048453546808256286
+  }
+]

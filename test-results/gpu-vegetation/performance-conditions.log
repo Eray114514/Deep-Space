@@ -1,0 +1,19 @@
+2026-12-04T12:56:31.9308661+01:00 Waiting for final audit, captures, release suites and the E7 capture to finish.
+2026-12-04T13:23:52.5404027+01:00 begin after-ultra; capture processes 0; P8, 5.85 W, 180 MHz
+2026-12-04T13:28:03.5305142+01:00 finished after-ultra
+2026-12-04T13:28:08.0389055+01:00 begin current-cpu-ultra; capture processes 0; P8, 6.15 W, 180 MHz
+2026-12-04T13:32:04.4912812+01:00 finished current-cpu-ultra
+2026-12-04T13:32:08.9683299+01:00 begin after-balanced; capture processes 0; P8, 10.62 W, 180 MHz
+2026-12-04T13:35:54.2160800+01:00 finished after-balanced
+2026-12-04T13:35:58.8285625+01:00 begin current-cpu-balanced; capture processes 0; P8, 10.70 W, 180 MHz
+2026-12-04T13:39:49.5478925+01:00 finished current-cpu-balanced
+2026-12-04T13:39:54.0740419+01:00 begin after-performance; capture processes 0; P8, 6.08 W, 180 MHz
+2026-12-04T13:44:27.2780411+01:00 finished after-performance
+2026-12-04T13:44:31.7972246+01:00 begin current-cpu-performance; capture processes 0; P8, 6.09 W, 180 MHz
+2026-12-04T13:49:05.2829503+01:00 finished current-cpu-performance
+2026-12-04T13:50:56.5450353+01:00 begin home-forest-after (Ultra), no controlled capture processes
+2026-12-04T13:53:10.2137970+01:00 begin home-forest-current-cpu (Ultra), no controlled capture processes
+2026-12-04T14:02:10.2920763+01:00 begin CPU attribution, no other browser captures
+2026-12-04T14:05:17.9765115+01:00 begin settled-current-cpu Ultra, no other browser captures
+2026-12-04T14:09:09.8226379+01:00 begin settled-after Ultra, no other browser captures
+2026-12-04T15:11:40.4009313+01:00 repeat interrupted settled GPU sample, no other controlled browsers

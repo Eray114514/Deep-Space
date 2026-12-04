@@ -1,0 +1,66 @@
+Game booted on webgpu (requested webgpu)
+✓ a cloudy neighboring planet is available for the rift route
+✓ route protocol takes visual focus and retires the flight HUD
+✓ hovering a route gives the chosen protocol a distinct active state
+✓ route choice remains fully inside a 640 px viewport
+✓ rift click immediately dispatches fold-nav sync and dismisses route selector
+✓ rift opening tears from planar seam with live far composite (seam 1.00, open 0.15, burst 0.99)
+✓ route gesture unlocks procedural audio
+✓ stable planar lane renders the destination at the flight lane profile dimensions
+✓ stable opening dispatches fold-nav open and keeps the real flight HUD available
+✓ per-pixel portal composite is active with a rendered far-view texture
+✓ destination scene remains isolated from the source-world main pass
+✓ far-view lease restores source-world stars, ship and fog after drawing
+✓ destination atmosphere and cloud shells stay bounded to the selected planet
+✓ rift reuses the destination prepared when the route selector opened
+✓ far view binds the selected planet's atmosphere and clouds (0.72 coverage, atmo=planet-1, cloud=planet-1)
+✓ portal composite occludes behind near source geometry and reveals far pixels through the opening ({"unoccluded":{"center":[0,249,249],"corner":[255,0,255]},"occluded":{"center":[255,0,255],"corner":[255,0,255]}})
+✓ stable passage edge remains visibly alive (16460 changed pixels)
+✓ destination stellar light is continuous across the threshold (max Δ 0.00000)
+✓ threshold crossing triggers the dedicated closing cue
+✓ threshold handoff dispatches fold-nav clear
+✓ closing fold stays behind the forward view and skips rear composite (8 sampled frames)
+✓ destination final-image exposure stays continuous across threshold (max RGB mean Δ 2.84)
+✓ destination pixels stay continuous across threshold (mean Δ 3.34, >12/255: 4.28%)
+✓ fold closes and composites off cleanly after traversal
+✓ gasGiant destination is available
+✓ gasGiant holds at the world-anchored glowing seam while preparing without hiding HUD or black aperture (drift=0.0000)
+✓ gasGiant completes portal preparation without terrain-quadtree calls
+✓ gasGiant passage opens and renders
+✓ gasGiant destination surface is opaque inside the portal
+✓ gasGiant passage reaches the selected destination
+✓ gasGiant arrival restores the flight HUD
+✓ iceGiant destination is available
+✓ iceGiant holds at the world-anchored glowing seam while preparing without hiding HUD or black aperture (drift=0.0000)
+✓ iceGiant completes portal preparation without terrain-quadtree calls
+✓ iceGiant passage opens and renders
+✓ iceGiant destination surface is opaque inside the portal
+✓ iceGiant passage reaches the selected destination
+✓ iceGiant arrival restores the flight HUD
+✓ a cloudy destination is available for cockpit off-axis crossing
+✓ cockpit off-axis free flight crosses the planar lane directly
+✓ free lateral approach preserves oblique velocity without axis pull (Δ 1.80e-15)
+✓ off-axis lateral position, velocity and orientation carry through cleanly (x=510.7, y=-212.5, velΔ=2.49e-15, qΔ=0.0000)
+✓ cockpit angular smoothing does not spike across crossing (angVel=0.142)
+✓ cloud temporal history stays valid across cockpit off-axis handoff (valid=true, body=planet-0)
+✓ a destination is available for cancel and normal flight approach checks
+✓ KeyX cancels an in-flight fold route and restores flight HUD state
+✓ cancel-fold-route custom event cancels the route and dispatches fold-nav clear
+✓ normal flight input during load crosses world-anchored portal without debug staging (speed=5490.3)
+Game booted on webgpu (requested webgpu)
+✓ stellar warp accepts the real button immediately (pre-click terrain warming, water waiting)
+✓ stellar warp hides the complete cockpit HUD
+✓ perspective warp starflow remains visibly alive (260270 changed pixels)
+✓ stellar warp completes in the selected destination system
+✓ stellar warp restores finite navigation state and the base camera (fov 52.00 vs 52.00, warp 0)
+✓ arrival medium belongs to the selected body (伊庇鲁斯星)
+✓ stellar warp arrival produces no uncaptured WebGPU errors (0)
+✓ stellar warp has no frozen-effect frame gaps (p95 12.5 ms, max 33.3 ms, spool 83.2 ms)
+✓ stellar warp leaves no old-system planet or ring near the arrival camera (0)
+✓ post-warp controls and rendered frames remain live (6799.9 m, 168 frames)
+✓ post-warp forward flight visibly changes the final image (314829 changed pixels)
+✓ black-hole fold closes in the selected system and resumes flight
+✓ rift shaders compile without browser errors
+✓ rift traversal produces no page errors
+captures: C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-OqJfi0\deep-space-route-choice.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-OqJfi0\deep-space-route-choice-mobile.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-OqJfi0\deep-space-rift-opening.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-OqJfi0\deep-space-rift-open-a.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-OqJfi0\deep-space-rift-open-b.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-OqJfi0\deep-space-rift-threshold.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-OqJfi0\deep-space-rift-arrival.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-OqJfi0\deep-space-warp-tunnel-a.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-OqJfi0\deep-space-warp-tunnel-b.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-OqJfi0\deep-space-warp-arrival.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-OqJfi0\deep-space-warp-moved.png
+DONE - spatial-rift browser checks passed

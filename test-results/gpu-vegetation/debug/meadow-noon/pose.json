@@ -1,0 +1,108 @@
+{
+  "start": [
+    853474.9674566303,
+    -197711.81489069137,
+    820468.3361982373
+  ],
+  "end": [
+    853474.0627366233,
+    -197722.8314567117,
+    820467.4664627574
+  ],
+  "state": "walk",
+  "site": [
+    0.7197480538134877,
+    -0.26544460214293375,
+    0.6414841402754058
+  ],
+  "grass": {
+    "counts": {
+      "grassNear": 749,
+      "grassMid": 4582,
+      "grassFar": 25419
+    },
+    "total": 30750,
+    "signature": 2931574916,
+    "origin": [
+      853470.6282662627,
+      -197722.01585562606,
+      820468.9477833486
+    ],
+    "pending": false,
+    "cachedCells": 223
+  },
+  "trees": {
+    "builtTiles": 150,
+    "repacks": 148,
+    "streamMs": 0,
+    "repackMs": 0.6999999992549419,
+    "worstStreamMs": 2.5,
+    "worstRepackMs": 1,
+    "pending": 0,
+    "cachedTiles": 150,
+    "activeTiles": 150,
+    "instances": 255,
+    "levels": {
+      "horizon": 255,
+      "far": 18,
+      "mid": 8,
+      "near": 2
+    },
+    "origin": [
+      853362.2314240644,
+      -197717.7799097772,
+      820580.00884835
+    ],
+    "sortLag": 11.087816961690645
+  },
+  "gpu": {
+    "scatter:shrub": {
+      "drawn": 1,
+      "culled": 10
+    },
+    "scatter:grassNear": {
+      "drawn": 75,
+      "culled": 613
+    },
+    "scatter:grassMid": {
+      "drawn": 1066,
+      "culled": 3575
+    },
+    "scatter:grassFar": {
+      "drawn": 6109,
+      "culled": 19312
+    },
+    "trees:horizon:ash": {
+      "drawn": 34,
+      "culled": 201
+    },
+    "trees:horizon:pine": {
+      "drawn": 1,
+      "culled": 19
+    },
+    "trees:far:ash": {
+      "drawn": 2,
+      "culled": 15
+    },
+    "trees:far:pine": {
+      "drawn": 0,
+      "culled": 1
+    },
+    "trees:mid:ash": {
+      "drawn": 3,
+      "culled": 4
+    },
+    "trees:mid:pine": {
+      "drawn": 1,
+      "culled": 0
+    },
+    "trees:near:ash": {
+      "drawn": 1,
+      "culled": 0
+    },
+    "trees:near:pine": {
+      "drawn": 0,
+      "culled": 1
+    }
+  }
+}

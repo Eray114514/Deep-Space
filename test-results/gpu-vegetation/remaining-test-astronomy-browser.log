@@ -1,0 +1,21 @@
+npm notice run deep-space@0.43.0 test:astronomy:browser
+npm notice run node tools/astroplaytest.js
+Game booted on webgpu (requested auto)
+✓ Chinese system proper name is primary (法拉第星系)
+✓ fictional research catalogue is secondary (AF J0344+7331-P0P0P0)
+✓ fixed QA seed exposes both stars of a binary system
+✓ system contains a generated giant planet
+✓ large weather systems add coverage without removing base clouds (1040 base / 1371 total / 0 lost)
+✓ clock advances at 60× (0.0203 h / 1.21 s)
+✓ star map freezes the celestial clock
+✓ photo mode freezes celestial and environment animation
+✓ next sunrise is calculable from the body frame
+✓ surface lighting follows the sun (0.00 night / 1.00 day)
+✓ snow mask rejects vegetation (253 snow samples, 0 violations)
+✓ debug landing resolves a snow-covered QA site
+✓ snowfield camera is above matching rendered terrain (1.70 m analytic / 1.58 m rendered)
+✓ walker and parked ship stay body-local through half a rotation (0.0000 m / 0.0000 m drift)
+✓ their universe-space position moves with the planet (10,208,637 m)
+✓ gas giants never accept landing
+✓ pressure autopilot pulls the ship above the critical layer
+DONE - astronomy browser proof passed; screenshots in D:\Eray0\Documents\_GitRES\Game\深空\test-results\astronomy

@@ -1,0 +1,21 @@
+npm notice run deep-space@0.43.0 touchtest
+npm notice run node tools/touchtest.js
+Game booted on webgpu (requested auto)
+✓ touch mode detected
+✓ touch hints shown
+✓ joystick hidden in space
+✓ drag rotates the view
+✓ pinch-out flies forward (moved 23041 m)
+✓ altitude dropped toward planet (623 → 600 km)
+✓ tap on planet starts fly-to
+✓ joystick visible when walking
+✓ joystick drives the walker (speed 5.8 m/s)
+✓ walker actually moved (6.4 m)
+✓ jump button jumps (peak 3.09 m)
+✓ ship button starts boarding (state=boarding)
+✓ boarding swaps surface actions for cabin controls
+✓ cabin action closes the open ramp
+✓ cabin action opens the ramp again
+✓ finger drag turns the player in the cabin
+✓ cabin joystick moves the player through the hold
+DONE — all touch checks passed, no page errors

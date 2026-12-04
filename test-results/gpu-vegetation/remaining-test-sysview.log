@@ -1,0 +1,5 @@
+npm notice run deep-space@0.43.0 test:sysview
+npm notice run node tools/sysviewtest.js
+PASS: sysview planetary webgl2, 8 shader materials
+PASS: sysview black-hole webgl2, 4 shader materials
+PASS: sysview switch webgl2, 11 shader materials
