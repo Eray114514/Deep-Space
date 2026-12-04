@@ -3,9 +3,10 @@
 //     [--warm=6000] [--sample=6000] [--trace=15000] [--headed] [--vsync]
 //     [--width=1600] [--height=900] [--extra=&query] [--shots=directory]
 //     [--sustained] also measure throughput without GPU timestamp readbacks,
-//     [--home-forest] append the same closed Ryia woodland used in the clips.
 //     after destination publication in the warp pose, then time both backends
 //     every eighth frame outside the throughput interval.
+//     [--home-forest] append the home-planet woodland used in the clips.
+//     [--settle-ground] finish terrain and water streaming before both windows.
 //     [--pair-indirect] follow each WebGPU ground pose with off/default/default/off
 //     lighting windows in the same page, with the terrain and water LODs pinned.
 // Same poses on both backends, adaptive quality locked at stage 0 and the
@@ -289,6 +290,11 @@ async function installSections(vegetation = false) {
     const { Scatter } = await import('/src/scatter.js');
     w(Scatter.prototype, 'update', 'veg.scatter');
     w(Scatter.prototype, 'commitJob', 'veg.scatter.publish');
+    if (P.world?.vegetation) {
+      const { GpuScatter } = await import('/src/vegetation/gpu-field.js');
+      w(GpuScatter.prototype, 'update', 'veg.scatter');
+      w(P.world.vegetation, 'prepare', 'veg.encodeVisibility');
+    }
     w(NMS._ff, 'update', 'veg.forest');
     w(NMS._ff, 'repack', 'veg.forest.repack');
     w(P.world, 'drawState', args => /^(scatter|trees):/.test(args[0].name) ? 'veg.drawState' : 'other.drawState');
@@ -441,10 +447,10 @@ async function sampleSustained(ms) {
 
 // Keep the timed streaming window above. Measure steady throughput separately:
 // elapsed wall time alone gives the faster builder a different workload.
-async function waitForChunks() {
+async function waitForChunks(timeoutMs = 90000) {
   const start = performance.now();
   let lastTerrain = -1, lastWater = -1, quietSince = start;
-  while (performance.now() - start < 90000) {
+  while (performance.now() - start < timeoutMs) {
     const now = performance.now(), stats = NMS.stats();
     if (stats.terrainPending || stats.waterPending || lastTerrain !== stats.terrainChunks || lastWater !== stats.waterChunks) {
       quietSince = now;
@@ -592,6 +598,15 @@ async function runBackend(backend) {
         await page.evaluate(setup);
       }
       await page.waitForTimeout(setup === 'trace' || setup === 'warp' ? 1000 : WARM);
+      if (argv['settle-ground']) {
+        await page.evaluate(() => NMS.setBuildBudget(40));
+        try {
+          entry.initialBuild = await page.evaluate(waitForChunks, 240000);
+          if (!entry.initialBuild.settled) throw Error('Terrain or water still changing at ' + pose);
+        } finally {
+          await page.evaluate(() => NMS.setBuildBudget(0));
+        }
+      }
       if (pose === 'home-forest') {
         await page.waitForFunction(() => {
           const stats = NMS.stats();
@@ -603,7 +618,18 @@ async function runBackend(backend) {
       entry.counts = await page.evaluate(countPage, 60);
       if (argv['profile-vegetation']) {
         entry.power = execSync('nvidia-smi --query-gpu=pstate,power.draw,clocks.gr --format=csv,noheader', {encoding:'utf8'}).trim();
-        entry.vegetation = await page.evaluate(() => {
+        entry.vegetation = await page.evaluate(async () => {
+          // Request all visible tree counts together, outside the timed windows.
+          // Debug readback is asynchronous and its initial value is zero.
+          const field = NMS._ff;
+          if (field.field && field.meshes?.length) {
+            const meshes = field.meshes.filter(mesh => mesh.visible && mesh.count);
+            field.debugStats();
+            const records = NMS._internals.nodePipeline.world.vegetation.meshes;
+            const end = performance.now() + 4000;
+            while (meshes.some(mesh => mesh.sampleVegetation || records.get(mesh)?.reading)
+                && performance.now() < end) await new Promise(requestAnimationFrame);
+          }
           const stats = NMS.stats();
           return { grass:stats.grassLods, trees:NMS._ff.debugStats().levels, quality:stats.quality };
         });
