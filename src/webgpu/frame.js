@@ -458,10 +458,13 @@ export class WebGPUFramePipeline {
     this.world ||= webgpuPort('world-renderer')?.(this.renderer);
     return this.world?.prewarm(scene, camera, this.sceneTarget, {
       foreground: this.foregroundPass, parked: this.parkedInteriorPass,
+      temporal: this.fsrEnabled, lighting: Boolean(this.indirectLight?.enabled),
     });
   }
 
-  async prewarmPostPasses() {}
+  async prewarmPostPasses() {
+    await this.indirectLight?.prewarm?.();
+  }
 
   submitFrame(work) {
     if (typeof work !== 'function') throw new TypeError('Frame submission requires synchronous work');
