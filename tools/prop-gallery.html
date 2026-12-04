@@ -74,6 +74,7 @@ controls.enableDamping = true;
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 const studioEnv = pmrem.fromScene(new RoomEnvironment(), 0.03).texture;
+// The in-cabin check runs in the real ship instead: node tools/cabin-prop-shots.js
 const cabinEnv = pmrem.fromScene(new RoomEnvironment(), 0.12).texture;
 const key = new THREE.DirectionalLight(0xffffff, 2.2);
 const fill = new THREE.DirectionalLight(0xdfe8ff, 0.6);
@@ -81,6 +82,7 @@ const rim = new THREE.DirectionalLight(0xffffff, 1.2);
 scene.add(key, key.target, fill, fill.target, rim, rim.target);
 
 let prop = null, entry = null, ruler = null, context = [];
+const glassMats = [];
 const state = {
   light: params.get('light') || 'studio',
   ruler: params.get('ruler') !== '0',
@@ -153,6 +155,14 @@ function applyLight() {
   fill.intensity = studio ? 0.6 : 0.22;
   rim.intensity = studio ? 1.2 : 0.35;
   renderer.toneMappingExposure = studio ? 1.0 : 1.15;
+  // scene.environmentIntensity does not reach a material's own envMap, so the
+  // cover glass gets the probe explicitly and turned up: alpha 0.16 would
+  // otherwise scale its reflections away with it
+  for (const m of glassMats) {
+    m.envMap = scene.environment;
+    m.envMapIntensity = 3.0;
+    m.needsUpdate = true;
+  }
   for (const m of context) m.visible = true;
   document.querySelectorAll('#lights button').forEach((b) => b.classList.toggle('on', b.dataset.light === state.light));
 }
@@ -189,6 +199,7 @@ async function load(name) {
   if (prop) { scene.remove(prop); prop = null; }
   for (const m of context) scene.remove(m);
   context = [];
+  glassMats.length = 0;
   if (ruler) { scene.remove(ruler); ruler = null; }
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
@@ -197,10 +208,20 @@ async function load(name) {
   const tex = screenTexture();
   prop.traverse((o) => {
     if (!o.isMesh) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
     if (/^screen-/.test(o.name) || /^screen-/.test(o.parent?.name || '')) {
-      const mats = Array.isArray(o.material) ? o.material : [o.material];
       for (const m of mats) {
         if (!/screen/.test(m.name)) continue;
+        if (/glass/.test(m.name)) {
+          // cover glass: the runtime would drive this from its own glass
+          // material; here just let the reflections carry through the alpha
+          m.transparent = true;
+          m.opacity = 0.16;
+          m.depthWrite = false;
+          o.renderOrder = 2;
+          glassMats.push(m);
+          continue;
+        }
         m.emissiveMap = tex; m.emissive.set(0xffffff); m.emissiveIntensity = 1.0;
         m.color.set(0x050607); m.needsUpdate = true;
       }

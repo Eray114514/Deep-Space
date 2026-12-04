@@ -139,6 +139,7 @@ def _clip(p, name, at, d, mat='rubber'):
 
 # ------------------------------------------------------------------ body
 def wall_mount(p):
+    p.uvw = 0.7
     p.box('wall-gasket', (0, 0, -GASKET_T / 2), (PLATE_W + 0.012, PLATE_H + 0.012, GASKET_T), 'rubber',
           bevel=0.0008, seg=1)
     p.box('wall-plate', (0, 0, -GASKET_T - PLATE_T / 2), (PLATE_W, PLATE_H, PLATE_T), 'graphite',
@@ -164,6 +165,7 @@ def wall_mount(p):
 
 
 def post(p):
+    p.uvw = 1.2
     p.cyl('post', (0, POST_Y0, POST_Z), (0, POST_Y1, POST_Z), POST_R, 'titanium', verts=32)
     for name, y, sign in (('post-cap-top', POST_Y1, 1), ('post-cap-bottom', POST_Y0, -1)):
         p.lathe(name, [(POST_R + 0.0025, 0.0), (POST_R + 0.0025, 0.009), (POST_R - 0.001, 0.013), (0.0, 0.013)],
@@ -188,6 +190,7 @@ def body_cable(p):
 
 # ------------------------------------------------------------------ collar
 def collar(p):
+    p.uvw = 1.4
     p.node('post-collar', pivot=(0, 0, POST_Z), parent='body')
     p.tube('collar', (0, -0.042, POST_Z), (0, 0.042, POST_Z), 0.030, POST_R + 0.0005, 'anodized',
            verts=32, bevel=0.002, seg=3)
@@ -201,6 +204,7 @@ def collar(p):
 
 # ------------------------------------------------------------------ arm-1
 def arm1(p):
+    p.uvw = 1.4
     p.node('arm-1', pivot=(S[0], 0, S[1]), parent='post-collar')
     p.cyl('arm1-barrel', (S[0], -0.023, S[1]), (S[0], 0.023, S[1]), BARREL_R, 'graphite', verts=32,
           bevel=0.0015)
@@ -222,6 +226,7 @@ def arm1(p):
 
 # ------------------------------------------------------------------ arm-2
 def arm2(p):
+    p.uvw = 1.4
     p.node('arm-2', pivot=(E[0], 0, E[1]), parent='arm-1')
     p.cyl('arm2-barrel', (E[0], -0.023, E[1]), (E[0], 0.023, E[1]), BARREL_R, 'graphite', verts=32,
           bevel=0.0015)
@@ -247,31 +252,50 @@ def arm2(p):
 
 
 # ------------------------------------------------------------------ display
-def corner_guard(p, sx, sy):
+def corner_boot(p, sx, sy):
+    """Slip-on rubber corner boot: two moulded halves with a parting line
+    running round it, screwed through to the metal corner guard underneath.
+
+    The boot is an L-shaped band along the two outer edges and stops at the
+    bezel window, so it never covers the live screen."""
     hw, hh = BODY_W / 2, BODY_H / 2
-    o, c = 0.005, 0.014  # proud of the body, corner chamfer
-    pts = [(hw - 0.045, hh - 0.045), (hw + o, hh - 0.045), (hw + o, hh + o - c), (hw + o - c, hh + o),
-           (hw - 0.045, hh + o)]
-    if sx * sy < 0:
-        pts = [(x * sx, y * sy) for x, y in reversed(pts)]
-    else:
-        pts = [(x * sx, y * sy) for x, y in pts]
-    p.prism('corner-guard', pts, 'titanium', origin=(DCX, DCY, DZ - 0.040), u=(1, 0, 0), v=(0, 1, 0),
-            depth=0.076, bevel=0.002, seg=3)
-    for i, (ox, oy) in enumerate(((0.034, 0.034), (0.016, 0.016))):
-        p.screw('corner-screw', (DCX + sx * (hw - ox), DCY + sy * (hh - oy), DZ - 0.040), (0, 0, -1),
+    o, c = 0.0075, 0.018  # proud of the body, corner chamfer
+    xi = (SCREEN_W + 0.002) / 2 + 0.0006            # just outside the bezel window
+    yi = SCREEN_CY + (SCREEN_H + 0.002) / 2 + 0.0006
+    y0, y1 = hh - 0.045, hh + o
+    ym = (yi + y1) / 2  # parting line across the top band, visible from the front
+    gap = 0.0009
+    z0, z1 = DZ - 0.040, DZ + 0.036
+    band = [(xi, y0), (hw + o, y0), (hw + o, y1 - c), (hw + o - c, y1), (hw - 0.045, y1), (hw - 0.045, yi),
+            (xi, yi)]
+    halves = (
+        [(xi, ym + gap / 2), (hw + o, ym + gap / 2), (hw + o, y1 - c), (hw + o - c, y1), (hw - 0.045, y1),
+         (hw - 0.045, yi), (xi, yi)],
+        [(xi, y0), (hw + o, y0), (hw + o, ym - gap / 2), (xi, ym - gap / 2)],
+    )
+    for pts in halves:
+        p.prism('boot-half', [(x * sx, y * sy) for x, y in pts], 'rubber', origin=(DCX, DCY, z0), u=(1, 0, 0),
+                v=(0, 1, 0), depth=z1 - z0, bevel=0.0028, seg=3)
+    seam = [(xi + 0.0006, ym - gap / 2 - 0.0003), (hw + o - 0.0007, ym - gap / 2 - 0.0003),
+            (hw + o - 0.0007, ym + gap / 2 + 0.0003), (xi + 0.0006, ym + gap / 2 + 0.0003)]
+    p.prism('boot-parting', [(x * sx, y * sy) for x, y in seam], 'rubber', origin=(DCX, DCY, z0 + 0.0006),
+            u=(1, 0, 0), v=(0, 1, 0), depth=z1 - z0 - 0.0012, bevel=0.0)
+    for ox, oy in ((0.0025, 0.026), (0.027, 0.0037)):
+        p.screw('boot-screw', (DCX + sx * (hw - ox), DCY + sy * (hh - oy), z0), (0, 0, -1),
                 r=0.0032, h=0.0012, verts=10)
 
 
 def display(p):
     p.node('display', pivot=(W[0], 0, W[1]), parent='arm-2')
     hw, hh = BODY_W / 2, BODY_H / 2
+    p.uvw = 1.3
     # two shells with a gasket line between them
     p.box('shell-front', (DCX, DCY, (Z_FRONT + DZ - 0.001) / 2), (BODY_W, BODY_H, DZ - 0.001 - Z_FRONT), 'body',
           bevel=0.003, seg=3)
     p.box('shell-rear', (DCX, DCY, (Z_BACK + DZ + 0.001) / 2), (BODY_W, BODY_H, Z_BACK - DZ - 0.001), 'body',
           bevel=0.003, seg=3)
     p.box('shell-gasket', (DCX, DCY, DZ), (BODY_W - 0.004, BODY_H - 0.004, 0.006), 'rubber', bevel=0.0)
+    p.uvw = 2.2  # the face the player stands in front of gets most of the atlas
     # bezel frame with a chamfered window and a proud retainer lip round the glass
     outer = rrect(BODY_W, BODY_H, 0.006, seg=3, cx=DCX, cy=DCY)
     inner = rrect(SCREEN_W + 0.002, SCREEN_H + 0.002, 0.003, seg=3, cx=DCX, cy=SCREEN_CY)
@@ -282,11 +306,16 @@ def display(p):
             depth=0.0022, bevel=0.0007, seg=2)
     p.node('screen-0', pivot=(DCX, SCREEN_CY, Z_SCREEN), parent='display')
     p.screen('screen-0', (DCX, SCREEN_CY, Z_SCREEN), SCREEN_W, SCREEN_H)
+    # anti-glare cover glass 1.5 mm in front of the live surface; the game still
+    # paints on screen-0, this only adds reflection and a little haze
+    p.node('screen-0-glass', pivot=(DCX, SCREEN_CY, Z_SCREEN - 0.0015), parent='display')
+    p.screen('screen-0-glass', (DCX, SCREEN_CY, Z_SCREEN - 0.0015), SCREEN_W, SCREEN_H,
+             mat=material('glass', alpha=0.16))
     p.use('display')
 
     for sx in (-1, 1):
         for sy in (-1, 1):
-            corner_guard(p, sx, sy)
+            corner_boot(p, sx, sy)
 
     # key row, knob and status lamp sit on their own control strip, slightly
     # proud of the bezel, so the front is not one flat frame
@@ -312,6 +341,7 @@ def display(p):
     p.text('bezel-tag', 'HX-SD24', (DCX - 0.206, KEY_Y, zs), (0, 0, -1), 0.0034, 'ink')
 
     # ---- rear: VESA boss, fins, vents, connector panel
+    p.uvw = 0.8
     p.box('vesa-boss', (DCX, DCY, Z_BACK + 0.002), (0.130, 0.130, 0.004), 'graphite', bevel=0.0015)
     p.box('vesa-plate', (DCX, DCY, Z_BACK + 0.007), (0.110, 0.110, 0.006), 'anodized', bevel=0.002, seg=3)
     for sx in (-1, 1):
@@ -369,6 +399,14 @@ def display(p):
 def build():
     p = Prop('workstation-display')
     p.detail = (DCX + 0.06, KEY_Y, Z_BEZEL)
+    # geometry-derived wear areas: hands rest on the lower bezel, and the arm
+    # links get handled.  Everything else follows curvature and occlusion.
+    p.wear_regions = [
+        {'kind': 'polish', 'box': ((DCX - 0.26, KEY_Y - 0.015, Z_BEZEL - 0.005), (DCX + 0.26, KEY_Y + 0.015, Z_BEZEL + 0.002)),
+         'normal': (0, 0, -1), 'soft': 0.012, 'amount': 0.20},
+        {'kind': 'smudge', 'box': ((0.02, -0.032, -0.335), (0.48, 0.032, -0.10)),
+         'normal': None, 'soft': 0.02, 'amount': 0.12},
+    ]
     p.studio = {
         'boxes': [
             {'name': 'wall', 'c': (0.40, 0.05, 0.03), 'size': (2.0, 1.4, 0.06), 'rgb': (0.085, 0.09, 0.095),

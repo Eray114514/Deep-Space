@@ -17,14 +17,32 @@ node pivot and parents it, so movable parts keep their real hinge axis.
         p.empty('mount', (0, 0, 0))
         return p
 
+Surface pipeline (see bake_textures): every palette part is unwrapped into one
+shared atlas, geometry-derived masks are baked (AO, convexity, world position,
+world normal, material id), and base colour / ORM / normal are composed from
+them.  Wear is therefore a function of curvature, occlusion and position - it
+is never painted by hand.  Give a part `uvw=<weight>` to spend more or less
+atlas area on it.
+
 Run through build_prop.py, never directly.
 """
 
 import math
+import os
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Euler, Matrix, Vector
+
+# CC0 detail maps used as the base pattern for wear and micro relief
+# (see assets/props/halcyon/SOURCES.md).  Missing files are fine: the
+# compositor falls back to its own noise.
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'))
+DETAIL_DIR = os.path.join(ROOT, 'assets', 'props', 'halcyon', 'textures')
+DETAIL_ROUGH = os.path.join(DETAIL_DIR, 'blue_metal_plate_rough_1k.jpg')
+DETAIL_DISP = os.path.join(DETAIL_DIR, 'blue_metal_plate_disp_1k.jpg')
+DETAIL_TILE = 1.8  # tiles per metre
 
 # game (x, y, z) -> Blender (x, -z, y); a rotation, so winding survives.
 M = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
@@ -56,6 +74,22 @@ PALETTE = {
     'orange': ('prop-orange', 'D9622B', 0.50, 0.0, 0.0),
     # live display surface: the game swaps its emissive map at runtime
     'screen': ('screen-emissive', '050607', 0.12, 0.0, 0.0),
+    # anti-glare cover glass.  Deliberately NOT named screen-*: the runtime
+    # paints its live display page on every material whose name starts with
+    # "screen", and this one has to stay a clear pane in front of the display.
+    'glass': ('prop-glass', '0A1014', 0.22, 0.0, 0.0),
+}
+
+# materials that carry the baked atlas; everything else stays a flat palette value
+ATLAS_KEYS = ('body', 'graphite', 'carbon', 'titanium', 'anodized', 'rubber')
+# per material: (worn colour, worn roughness, worn metallic, grain strength, wear amount)
+WEAR = {
+    'basalt-lacquer': ((0.30, 0.31, 0.32), 0.34, 0.85, 0.25, 1.0),
+    'graphite-satin': ((0.34, 0.35, 0.36), 0.33, 0.85, 0.30, 1.0),
+    'carbon-laminate': ((0.20, 0.21, 0.22), 0.30, 0.30, 0.35, 0.6),
+    'blasted-titanium': ((0.40, 0.39, 0.37), 0.27, 0.90, 0.70, 0.8),
+    'prop-anodized': ((0.46, 0.47, 0.48), 0.28, 0.92, 0.40, 1.0),
+    'prop-rubber': ((0.052, 0.054, 0.058), 0.52, 0.0, 1.00, 0.8),
 }
 
 _materials = {}
@@ -66,19 +100,20 @@ def _linear(hexcode):
     return tuple(v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in c)
 
 
-def material(key, emit=0.0, emit_key=None):
+def material(key, emit=0.0, emit_key=None, alpha=1.0):
     """Palette material by key.  `emit` > 0 makes a self-lit variant (indicator
-    lamps); `emit_key` borrows another palette colour for the light itself."""
+    lamps); `emit_key` borrows another palette colour for the light itself;
+    `alpha` < 1 makes a blended material (cover glass)."""
     if isinstance(key, bpy.types.Material):
         return key
-    tag = (key, round(emit, 3), emit_key)
+    tag = (key, round(emit, 3), emit_key, round(alpha, 3))
     if tag in _materials:
         return _materials[tag]
     name, hexcode, rough, metal, coat = PALETTE[key]
     c = _linear(hexcode)
     # the live display keeps its plain name: the game looks the material up by it
     m = bpy.data.materials.new(name if (not emit or key == 'screen') else '%s-lit' % name)
-    m.diffuse_color = (*c, 1)
+    m.diffuse_color = (*c, alpha)
     m.use_nodes = True
     p = m.node_tree.nodes.get('Principled BSDF')
     p.inputs['Base Color'].default_value = (*c, 1)
@@ -86,6 +121,13 @@ def material(key, emit=0.0, emit_key=None):
     p.inputs['Metallic'].default_value = metal
     p.inputs['Coat Weight'].default_value = coat
     p.inputs['Coat Roughness'].default_value = 0.22
+    if alpha < 1.0:
+        p.inputs['Alpha'].default_value = alpha
+        m.blend_method = 'BLEND'
+        try:
+            m.surface_render_method = 'BLENDED'
+        except Exception:
+            pass
     if emit:
         ec = _linear(PALETTE[emit_key or key][1])
         p.inputs['Emission Color'].default_value = (*ec, 1)
@@ -176,6 +218,497 @@ def _orient(axis):
     return Vector((0, 0, 1)).rotation_difference(a).to_matrix()
 
 
+# --------------------------------------------------------------------------
+# texture atlas: unwrap -> bake geometry masks -> compose base colour / ORM /
+# normal.  Wear is derived from curvature, occlusion and world position, so it
+# follows the model instead of being painted on.
+# --------------------------------------------------------------------------
+MAT_IDS = {PALETTE[k][0]: i + 1 for i, k in enumerate(ATLAS_KEYS)}
+ATLAS_NAMES = set(MAT_IDS)
+
+
+def _has_atlas(obj):
+    return any(s.material and s.material.name in ATLAS_NAMES for s in obj.material_slots)
+
+
+def unwrap_atlas(parts, margin=0.003):
+    """Smart-project every part into one shared 0-1 atlas.  Faces whose
+    material is not an atlas material (printed ink, live screen, cover glass)
+    are left out: they keep their flat palette value and need no texels.
+    Each part's `uvw` scales its islands, so the parts the player looks at
+    closely can be given more texels."""
+    objs = [o for o in parts if _has_atlas(o)]
+    if not objs:
+        return
+    for o in bpy.data.objects:
+        o.select_set(False)
+    for o in objs:
+        o.select_set(True)
+        me = o.data
+        while me.uv_layers:
+            me.uv_layers.remove(me.uv_layers[0])
+        me.uv_layers.new(name='UVMap')
+    bpy.context.view_layer.objects.active = objs[0]
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.context.tool_settings.mesh_select_mode = (False, False, True)
+    bpy.ops.mesh.select_all(action='DESELECT')
+    for o in objs:
+        bm = bmesh.from_edit_mesh(o.data)
+        keep = {i for i, s in enumerate(o.material_slots) if s.material and s.material.name in ATLAS_NAMES}
+        for f in bm.faces:
+            f.select = f.material_index in keep
+        bmesh.update_edit_mesh(o.data)
+    bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.0, area_weight=0.0,
+                             correct_aspect=True, scale_to_bounds=False)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    for o in objs:
+        w = o.get('uvw', 1.0)
+        if abs(w - 1.0) < 1e-3:
+            continue
+        uv = o.data.uv_layers.active.data
+        a = np.zeros(len(uv) * 2, dtype=np.float32)
+        uv.foreach_get('uv', a)
+        uv.foreach_set('uv', a * w)
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.uv.pack_islands(rotate=True, margin=margin)
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+
+def _cycles_device(scene):
+    scene.render.engine = 'CYCLES'
+    try:
+        prefs = bpy.context.preferences.addons['cycles'].preferences
+        prefs.compute_device_type = 'OPTIX'
+        prefs.get_devices()
+        for d in prefs.devices:
+            d.use = d.type == 'OPTIX'
+        scene.cycles.device = 'GPU'
+    except Exception:
+        scene.cycles.device = 'CPU'
+
+
+def _bake_emit(objs, image, dummy, color_fn, samples):
+    """Bake one emission pass into `image` (atlas materials) or `dummy` (the
+    rest).  color_fn(nt, mat, emission) wires the colour and returns any extra
+    nodes to clean up afterwards."""
+    scene = bpy.context.scene
+    scene.cycles.samples = samples
+    touched = []
+    for o in objs:
+        for slot in o.material_slots:
+            mat = slot.material
+            if mat is None or mat.get('_bake_pass') == image.name:
+                continue
+            mat['_bake_pass'] = image.name
+            nt = mat.node_tree
+            out = next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL')
+            old = out.inputs['Surface'].links[0].from_socket if out.inputs['Surface'].links else None
+            em = nt.nodes.new('ShaderNodeEmission')
+            extra = color_fn(nt, mat, em) or []
+            nt.links.new(em.outputs['Emission'], out.inputs['Surface'])
+            tex = nt.nodes.new('ShaderNodeTexImage')
+            tex.image = image if mat.name in ATLAS_NAMES else dummy
+            nt.nodes.active = tex
+            touched.append((mat, nt, out, old, em, tex, extra))
+    for o in bpy.data.objects:
+        o.select_set(False)
+    for o in objs:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    bpy.ops.object.bake(type='EMIT', margin=6, use_clear=True)
+    for mat, nt, out, old, em, tex, extra in touched:
+        for n in [em, tex] + extra:
+            nt.nodes.remove(n)
+        if old:
+            nt.links.new(old, out.inputs['Surface'])
+        del mat['_bake_pass']
+
+
+def _pass_const(value):
+    def fn(nt, mat, em):
+        em.inputs['Color'].default_value = (value[0], value[1], value[2], 1)
+        return []
+    return fn
+
+
+def _pass_palette(channel):
+    """channel: 'color' (linear base colour) or 'orm' (roughness, metallic).
+    Materials outside the atlas write zeros; they bake into the dummy image."""
+    def fn(nt, mat, em):
+        key = next((k for k in ATLAS_KEYS if PALETTE[k][0] == mat.name), None)
+        if key is None:
+            em.inputs['Color'].default_value = (0.0, 0.0, 0.0, 1)
+            return []
+        _, hexcode, rough, metal, _coat = PALETTE[key]
+        if channel == 'color':
+            em.inputs['Color'].default_value = (*_linear(hexcode), 1)
+        else:
+            em.inputs['Color'].default_value = (rough, metal, 0.0, 1)
+        return []
+    return fn
+
+
+def _pass_id(nt, mat, em):
+    em.inputs['Color'].default_value = (MAT_IDS.get(mat.name, 0) / 16.0, 0.0, 0.0, 1)
+    return []
+
+
+def _pass_geometry(output):
+    def fn(nt, mat, em):
+        geo = nt.nodes.new('ShaderNodeNewGeometry')
+        madd = nt.nodes.new('ShaderNodeVectorMath')
+        madd.operation = 'MULTIPLY_ADD'
+        madd.inputs[1].default_value = (0.5, 0.5, 0.5)
+        madd.inputs[2].default_value = (0.5, 0.5, 0.5)
+        nt.links.new(geo.outputs[output], madd.inputs[0])
+        nt.links.new(madd.outputs['Vector'], em.inputs['Color'])
+        return [geo, madd]
+    return fn
+
+
+def _pass_ao(inside, distance, samples):
+    def fn(nt, mat, em):
+        n = nt.nodes.new('ShaderNodeAmbientOcclusion')
+        n.samples = samples
+        n.inside = inside
+        n.only_local = False
+        n.inputs['Distance'].default_value = distance
+        nt.links.new(n.outputs['AO'], em.inputs['Color'])
+        return [n]
+    return fn
+
+
+def bake_masks(prop, size=1024):
+    """Bake the geometry-derived masks the compositor works from."""
+    objs = [o for o in prop.objects.values() if o.type == 'MESH' and _has_atlas(o)]
+    _cycles_device(prop.scene)
+    dummy = bpy.data.images.new('bake-dummy', 8, 8, alpha=False, float_buffer=True)
+    passes = {}
+    for name, fn, samples in (
+        ('cov', _pass_const((1, 1, 1)), 1),
+        ('albedo', _pass_palette('color'), 1),
+        ('mat', _pass_palette('orm'), 1),
+        ('id', _pass_id, 1),
+        ('pos', _pass_geometry('Position'), 1),
+        ('nrm', _pass_geometry('Normal'), 1),
+        ('ao', _pass_ao(False, 0.05, 48), 48),
+        # short-range inside AO: only real convex edges and corners answer
+        ('convex', _pass_ao(True, 0.003, 48), 48),
+    ):
+        img = bpy.data.images.new('bake-' + name, size, size, alpha=False, float_buffer=True)
+        img.colorspace_settings.name = 'Non-Color'
+        _bake_emit(objs, img, dummy, fn, samples)
+        a = np.empty(size * size * 4, dtype=np.float32)
+        img.pixels.foreach_get(a)
+        passes[name] = a.reshape(size, size, 4)[..., :3].copy()
+        bpy.data.images.remove(img)
+    bpy.data.images.remove(dummy)
+    return passes
+
+
+def _hash3(ix, iy, iz, seed):
+    h = (ix * 73856093) ^ (iy * 19349663) ^ (iz * 83492791) ^ (seed * 2654435761)
+    h &= 0xFFFFFFFF
+    h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
+    return ((h ^ (h >> 16)) & 0xFFFF) / 65535.0
+
+
+def _vnoise3(p, seed):
+    """Trilinear value noise at world-space points (N, 3)."""
+    i = np.floor(p).astype(np.int64)
+    f = (p - i).astype(np.float32)
+    f = f * f * (3 - 2 * f)
+    out = np.zeros(len(p), dtype=np.float32)
+    for dx in (0, 1):
+        wx = f[:, 0] if dx else 1 - f[:, 0]
+        for dy in (0, 1):
+            wy = f[:, 1] if dy else 1 - f[:, 1]
+            for dz in (0, 1):
+                wz = f[:, 2] if dz else 1 - f[:, 2]
+                out += wx * wy * wz * _hash3(i[:, 0] + dx, i[:, 1] + dy, i[:, 2] + dz, seed)
+    return out
+
+
+def _fbm3(p, seed, octaves=4):
+    out = np.zeros(len(p), dtype=np.float32)
+    amp, total = 1.0, 0.0
+    for o in range(octaves):
+        out += amp * _vnoise3(p * (2 ** o), seed + 31 * o)
+        total += amp
+        amp *= 0.5
+    return out / total
+
+
+def _load_detail(path, size=512):
+    """Read a CC0 detail map into a normalised (T, T) array, box-filtered down
+    to roughly the atlas texel size so it does not alias."""
+    if not path or not os.path.exists(path):
+        return None
+    img = bpy.data.images.load(path)
+    w, h = img.size
+    a = np.empty(w * h * 4, dtype=np.float32)
+    img.pixels.foreach_get(a)
+    a = a.reshape(h, w, 4)[..., 0].copy()
+    bpy.data.images.remove(img)
+    f = max(1, w // size)
+    if f > 1:
+        a = a[:h // f * f, :w // f * f].reshape(h // f, f, w // f, f).mean(axis=(1, 3))
+    lo, hi = np.percentile(a, [2, 98])
+    return np.clip((a - lo) / max(float(hi - lo), 1e-6), 0, 1)
+
+
+def _triplanar(tex, pts, nrm, scale):
+    """Sample `tex` in world space so the pattern is continuous across the UV
+    islands the atlas cuts the prop into."""
+    size = tex.shape[0]
+
+    def sample(u, v):
+        x = (u * scale * size) % size
+        y = (v * scale * size) % size
+        x0 = np.floor(x).astype(np.int64) % size
+        y0 = np.floor(y).astype(np.int64) % size
+        x1 = (x0 + 1) % size
+        y1 = (y0 + 1) % size
+        fx = x - np.floor(x)
+        fy = y - np.floor(y)
+        return (tex[y0, x0] * (1 - fx) * (1 - fy) + tex[y0, x1] * fx * (1 - fy)
+                + tex[y1, x0] * (1 - fx) * fy + tex[y1, x1] * fx * fy)
+
+    w = np.abs(nrm) ** 4
+    w = w / (w.sum(axis=1, keepdims=True) + 1e-9)
+    return (sample(pts[:, 2], pts[:, 1]) * w[:, 0] + sample(pts[:, 0], pts[:, 2]) * w[:, 1]
+            + sample(pts[:, 0], pts[:, 1]) * w[:, 2])
+
+
+def _smoothstep(a, b, x):
+    t = np.clip((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def _grain(h, w, seed):
+    """Micro grain about two texels across: white noise through a 3x3 binomial
+    blur.  World-space noise at this scale would sit below the texel size on
+    the low-weight islands and alias into streaks, so the finest relief is tied
+    to the atlas instead."""
+    rng = np.random.default_rng(seed)
+    n = rng.random((h, w)).astype(np.float32)
+    return (n * 4 + np.roll(n, 1, 0) * 2 + np.roll(n, -1, 0) * 2 + np.roll(n, 1, 1) * 2 + np.roll(n, -1, 1) * 2
+            + np.roll(np.roll(n, 1, 0), 1, 1) + np.roll(np.roll(n, 1, 0), -1, 1)
+            + np.roll(np.roll(n, -1, 0), 1, 1) + np.roll(np.roll(n, -1, 0), -1, 1)) / 16.0
+
+
+def _scratches(h, w, count, seed, length=(8, 46)):
+    rng = np.random.default_rng(seed)
+    out = np.zeros((h, w), dtype=np.float32)
+    for _ in range(count):
+        x0, y0 = rng.uniform(0, w), rng.uniform(0, h)
+        a = rng.uniform(0, math.pi)
+        ln = rng.uniform(*length)
+        t = np.linspace(0, 1, int(ln) + 1)
+        xs = (x0 + math.cos(a) * ln * t).astype(np.int64) % w
+        ys = (y0 + math.sin(a) * ln * t).astype(np.int64) % h
+        out[ys, xs] = np.maximum(out[ys, xs], rng.uniform(0.35, 1.0))
+    return out
+
+
+def _region_mask(pos, nrm, box, normal, soft):
+    lo = np.array(box[0], dtype=np.float32)
+    hi = np.array(box[1], dtype=np.float32)
+    d = np.minimum(pos - lo, hi - pos)
+    m = np.clip(np.min(d, axis=-1) / soft, 0.0, 1.0)
+    if normal is not None:
+        m = m * np.clip((nrm * np.array(normal, dtype=np.float32)).sum(axis=-1), 0.0, 1.0) ** 2
+    return m
+
+
+def compose_textures(masks, seed=7, regions=(), detail=None):
+    """Masks in, (base colour linear, ORM, normal) out.
+
+    detail: optional (roughness, displacement) CC0 maps sampled in world space;
+    they carry the real scratch and smudge pattern the wear mask modulates.
+    regions: optional wear areas declared by the prop, each a dict with
+    kind ('polish' | 'smudge'), box ((lo), (hi)) in game coords, an optional
+    facing normal, soft (falloff in metres) and amount."""
+    alb = masks['albedo']
+    ids = masks['id'][..., 0] * 16.0
+    ao = np.clip(masks['ao'][..., 0], 0, 1)
+    convex = 1.0 - np.clip(masks['convex'][..., 0], 0, 1)
+    pos = masks['pos'] * 2 - 1
+    nrm = masks['nrm'] * 2 - 1
+    cov = masks['cov'][..., 0] > 0.5
+    h, w = ao.shape
+    pts = pos[cov]
+
+    def field(freq, salt, octaves=4):
+        out = np.zeros((h, w), dtype=np.float32)
+        out[cov] = _fbm3(pts * freq, seed + salt, octaves)
+        return out
+
+    n_big = field(9.0, 1, 3)        # ~11 cm blotches
+    n_mid = field(40.0, 2, 2)       # ~2.5 cm
+    n_fine = field(150.0, 3, 2)     # ~6 mm, the finest world-space octave
+    n_grain = _grain(h, w, seed + 4)
+    d_rough = np.full((h, w), 0.5, dtype=np.float32)
+    d_disp = np.full((h, w), 0.5, dtype=np.float32)
+    if detail and detail[0] is not None and detail[1] is not None:
+        d_rough[cov] = _triplanar(detail[0], pts, nrm[cov], DETAIL_TILE)
+        d_disp[cov] = _triplanar(detail[1], pts, nrm[cov], DETAIL_TILE)
+
+    base = alb.copy()
+    rough = masks['mat'][..., 0].copy()
+    metal = masks['mat'][..., 1].copy()
+    grain = np.zeros((h, w), dtype=np.float32)
+    edge = _smoothstep(0.16, 0.46, convex)
+    # the CC0 scratch map breaks the wear up, so it follows real scratch runs
+    # instead of an even noise
+    wear = (edge * (0.42 + 0.58 * _smoothstep(0.34, 0.64, n_mid * 0.55 + d_rough * 0.45))
+            * (0.55 + 0.45 * _smoothstep(0.35, 0.65, n_big)))
+    for name, (wcol, wrough, wmetal, gr, amount) in WEAR.items():
+        m = np.abs(ids - MAT_IDS[name]) < 0.5
+        k = wear * amount
+        for c in range(3):
+            base[..., c] = np.where(m, base[..., c] * (1 - k) + wcol[c] * k, base[..., c])
+        rough = np.where(m, rough * (1 - k) + wrough * k, rough)
+        metal = np.where(m, metal * (1 - k) + wmetal * k, metal)
+        grain = np.where(m, gr, grain)
+
+    # crevice dirt and a mild baked occlusion; the ORM occlusion channel has the rest
+    crev = _smoothstep(0.80, 0.35, ao)
+    dirt = crev * (0.55 + 0.45 * n_fine) * 0.40
+    base *= (1 - dirt)[..., None]
+    rough = rough + 0.10 * dirt
+    base *= (0.60 + 0.40 * ao)[..., None]
+
+    # dust settles on upward faces
+    up = np.clip(nrm[..., 1], 0, 1)
+    dust = _smoothstep(0.46, 0.84, n_mid * 0.5 + n_big * 0.5) * (0.25 + 0.75 * up) * 0.22
+    base = base * (1 - dust[..., None]) + np.array((0.115, 0.108, 0.098), dtype=np.float32) * dust[..., None]
+    rough = rough + 0.10 * dust
+
+    for r in regions:
+        m = _region_mask(pos, nrm, r['box'], r.get('normal'), r.get('soft', 0.01))
+        if r['kind'] == 'polish':
+            k = m * (0.35 + 0.65 * _smoothstep(0.35, 0.70, n_mid))
+            rough = rough - r.get('amount', 0.2) * k
+            base *= (1 - 0.05 * k)[..., None]
+        else:
+            k = m * _smoothstep(0.52, 0.72, n_mid * 0.6 + n_fine * 0.4)
+            rough = rough - r.get('amount', 0.12) * k
+            base *= (1 - 0.04 * k)[..., None]
+
+    rough = np.clip(rough, 0.05, 1.0)
+    metal = np.clip(metal, 0.0, 1.0)
+    # the detail map's own scratches and smudges ride on top of the palette
+    rough = np.clip(rough + (d_rough - 0.5) * 0.09, 0.05, 1.0)
+    # roughness and metalness are stored relative to each material's palette
+    # value, and the material keeps that value as its factor.  The ship surface
+    # shader reads the factors but not these maps, so a prop that stored
+    # absolute values with factor 1 would come out fully metallic - black - in
+    # the cabin; this way the factors alone still describe the right material.
+    base_rough = masks['mat'][..., 0]
+    base_metal = masks['mat'][..., 1]
+    orm = np.stack([ao,
+                    np.clip(rough / np.maximum(base_rough, 1e-3), 0.0, 1.0),
+                    np.clip(metal / np.maximum(base_metal, 1e-3), 0.0, 1.0)], axis=-1)
+
+    # micro relief: per-material grain, the CC0 displacement detail, and short
+    # scratches that follow the wear
+    scr = _scratches(h, w, int(h * w / 3000), seed + 9, length=(3, 16)) * (0.35 + 0.65 * np.clip(wear * 2, 0, 1))
+    height = grain * (n_grain - 0.5) * 0.7 + (d_disp - 0.5) * 0.8 - scr * 0.35
+    gy, gx = np.gradient(height)
+    n = np.stack([-gx * 0.45, -gy * 0.45, np.ones_like(height)], axis=-1)
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    return np.clip(base, 0, 1), orm, n * 0.5 + 0.5
+
+
+def _to_image(name, arr, srgb, fmt='JPEG', quality=92):
+    """Write one composed map to a temp file and hand back a file-backed image,
+    so the glTF exporter embeds the bytes as they are (AUTO keeps the format)."""
+    import os
+    import tempfile
+
+    h, w = arr.shape[:2]
+    img = bpy.data.images.new(name, w, h, alpha=False)
+    img.colorspace_settings.name = 'sRGB' if srgb else 'Non-Color'
+    px = np.ones((h, w, 4), dtype=np.float32)
+    px[..., :3] = arr
+    img.pixels.foreach_set(px.ravel())
+    path = os.path.join(tempfile.gettempdir(), name + ('.jpg' if fmt == 'JPEG' else '.png'))
+    img.file_format = fmt
+    img.filepath_raw = path
+    try:
+        img.save(filepath=path, quality=quality)
+    except TypeError:
+        img.save()
+    bpy.data.images.remove(img)
+    out = bpy.data.images.load(path)
+    out.name = name
+    out.colorspace_settings.name = 'sRGB' if srgb else 'Non-Color'
+    return out
+
+
+def _gltf_output_group():
+    """The node group the glTF exporter reads the occlusion channel from."""
+    name = 'glTF Material Output'
+    g = bpy.data.node_groups.get(name)
+    if g is None:
+        g = bpy.data.node_groups.new(name, 'ShaderNodeTree')
+        g.interface.new_socket('Occlusion', socket_type='NodeSocketFloat')
+        g.nodes.new('NodeGroupOutput')
+        g.nodes.new('NodeGroupInput')
+    return g
+
+
+def wire_textures(base, orm, nrm):
+    """Point every atlas material at the composed textures.  Roughness and
+    metalness go through a multiply node holding the palette value, which the
+    glTF exporter writes out as the material factor (see compose_textures)."""
+    for mat in bpy.data.materials:
+        if mat.name not in ATLAS_NAMES:
+            continue
+        key = next(k for k in ATLAS_KEYS if PALETTE[k][0] == mat.name)
+        _, _, rough, metal, _coat = PALETTE[key]
+        nt = mat.node_tree
+        bsdf = nt.nodes.get('Principled BSDF')
+        tb = nt.nodes.new('ShaderNodeTexImage')
+        tb.image = base
+        nt.links.new(tb.outputs['Color'], bsdf.inputs['Base Color'])
+        to = nt.nodes.new('ShaderNodeTexImage')
+        to.image = orm
+        sep = nt.nodes.new('ShaderNodeSeparateColor')
+        nt.links.new(to.outputs['Color'], sep.inputs['Color'])
+        for channel, socket, factor in (('Green', 'Roughness', rough), ('Blue', 'Metallic', metal)):
+            mul = nt.nodes.new('ShaderNodeMath')
+            mul.operation = 'MULTIPLY'
+            nt.links.new(sep.outputs[channel], mul.inputs[0])
+            mul.inputs[1].default_value = factor
+            nt.links.new(mul.outputs[0], bsdf.inputs[socket])
+        grp = nt.nodes.new('ShaderNodeGroup')
+        grp.node_tree = _gltf_output_group()
+        nt.links.new(sep.outputs['Red'], grp.inputs['Occlusion'])
+        tn = nt.nodes.new('ShaderNodeTexImage')
+        tn.image = nrm
+        nm = nt.nodes.new('ShaderNodeNormalMap')
+        nt.links.new(tn.outputs['Color'], nm.inputs['Color'])
+        nt.links.new(nm.outputs['Normal'], bsdf.inputs['Normal'])
+
+
+def bake_textures(prop, size=1024, seed=7):
+    """Full surface pass for one prop: atlas, masks, composed textures, wired
+    into the palette materials.  Returns (base, orm, normal) images.
+
+    base colour and ORM go out as JPEG, the normal map as PNG: the relief is
+    the one map where JPEG blocking would show on a glossy surface."""
+    masks = bake_masks(prop, size)
+    detail = (_load_detail(DETAIL_ROUGH), _load_detail(DETAIL_DISP))
+    base, orm, nrm = compose_textures(masks, seed, getattr(prop, 'wear_regions', ()), detail)
+    imgs = (_to_image(prop.name + '-basecolor', base, True, 'JPEG'),
+            _to_image(prop.name + '-orm', orm, False, 'JPEG'),
+            _to_image(prop.name + '-normal', nrm, False, 'PNG'))
+    wire_textures(*imgs)
+    return imgs
+
+
 class Prop:
     def __init__(self, name):
         bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -187,6 +720,8 @@ class Prop:
         self.current = None
         self.objects = {}
         self.detail = None  # optional game-space point the 30 cm shot looks at
+        self.uvw = 1.0  # atlas weight for the parts emitted from now on
+        self.wear_regions = []  # extra geometry-derived wear areas, see compose_textures
         # optional studio context (not exported): wall / desk slabs and the floor height
         self.studio = {'boxes': [], 'floor': None}
         self.node('body')
@@ -208,7 +743,7 @@ class Prop:
         self.empties.append((name, Vector(pos), parent))
 
     # ---- primitive plumbing ---------------------------------------------
-    def _emit(self, bm, name, mat, bevel=0.0, seg=2, sharp=40, angle=30, flat=False):
+    def _emit(self, bm, name, mat, bevel=0.0, seg=2, sharp=40, angle=30, flat=False, uvw=None):
         bm.transform(M)
         bm.normal_update()
         me = bpy.data.meshes.new(name)
@@ -221,6 +756,7 @@ class Prop:
             p.use_smooth = not flat
         obj['flat'] = flat
         obj['sharp'] = sharp
+        obj['uvw'] = self.uvw if uvw is None else uvw  # atlas area relative to the rest
         if not flat and bevel > 0:
             m = obj.modifiers.new('bevel', 'BEVEL')
             m.width = bevel
@@ -402,7 +938,7 @@ class Prop:
                          uv=[(0, 0), (1, 0), (1, 1), (0, 1)])
 
     def text(self, name, body, pos, normal, size, mat='ink', up=(0, 1, 0), offset=0.0004,
-             align='CENTER', spacing=1.06):
+             align='CENTER', spacing=1.06, **kw):
         """Printed legend: flat glyph mesh floating `offset` off the surface."""
         n = Vector(normal).normalized()
         u = Vector(up).normalized()
@@ -426,7 +962,7 @@ class Prop:
         bm = bmesh.new()
         bm.from_mesh(me)
         bpy.data.meshes.remove(me)
-        return self._emit(bm, name, mat, 0.0, flat=True)
+        return self._emit(bm, name, mat, 0.0, flat=True, **kw)
 
     def screw(self, name, pos, normal, r=0.003, h=0.0012, mat='anodized', verts=10, **kw):
         """Captive screw head with a recessed hex socket."""
@@ -479,7 +1015,9 @@ class Prop:
     # ---- finishing -------------------------------------------------------
     def finalize(self):
         """Join each node's parts, apply bevel + weighted normals, re-origin on
-        the node pivots and build the hierarchy."""
+        the node pivots and build the hierarchy.  The shared texture atlas is
+        unwrapped here, while the parts are still separate, so each part can
+        carry its own texel weight."""
         parts = [o for n in self.nodes.values() for o in n['parts']]
         for o in parts:
             _apply_modifiers(o)  # bevel
@@ -492,6 +1030,7 @@ class Prop:
             m.weight = 60
         for o in parts:
             _apply_modifiers(o)  # weighted normals
+        unwrap_atlas(parts)
         out = {}
         for name, n in self.nodes.items():
             obj = _join(n['parts'], name)
@@ -669,16 +1208,7 @@ def render_studio(prop, outdir, samples=128, res=(1280, 960)):
     import os
 
     sc = prop.scene
-    sc.render.engine = 'CYCLES'
-    try:
-        prefs = bpy.context.preferences.addons['cycles'].preferences
-        prefs.compute_device_type = 'OPTIX'
-        prefs.get_devices()
-        for d in prefs.devices:
-            d.use = d.type == 'OPTIX'
-        sc.cycles.device = 'GPU'
-    except Exception:
-        sc.cycles.device = 'CPU'
+    _cycles_device(sc)
     sc.cycles.samples = samples
     sc.cycles.use_denoising = True
     sc.render.resolution_x, sc.render.resolution_y = res
