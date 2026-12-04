@@ -273,11 +273,29 @@ function pageInstrumentation() {
 }
 
 // After boot: section timers on the live render path.
-function installSections() {
+async function installSections(vegetation = false) {
   const B = window.__bench;
   const { renderer, nodePipeline: P, scene } = NMS._internals;
   const done = [];
   const w = (o, n, l) => B.wrap(o, n, l) && done.push(typeof l === 'string' ? l : n);
+  if (vegetation) {
+    const { Scatter } = await import('/src/scatter.js');
+    w(Scatter.prototype, 'update', 'veg.scatter');
+    w(Scatter.prototype, 'commitJob', 'veg.scatter.publish');
+    w(NMS._ff, 'update', 'veg.forest');
+    w(NMS._ff, 'repack', 'veg.forest.repack');
+    w(P.world, 'drawState', args => /^(scatter|trees):/.test(args[0].name) ? 'veg.drawState' : 'other.drawState');
+    const attributes = B.vegetationAttributes ??= new WeakSet();
+    scene.traverse(mesh => {
+      if (!/^(scatter|trees):/.test(mesh.name)) return;
+      for (const attr of [mesh.instanceMatrix, mesh.instanceColor, mesh.geometry.attributes.aRand, mesh.geometry.attributes.aBorn]) {
+        if (attr) attributes.add(attr);
+      }
+    });
+    w(P.world, 'gpuBuffer', args => attributes.has(args[0]) ? 'veg.bufferLookupAndUpload' : 'world.otherBuffers');
+    w(P.world?.shadow, 'drawCascades', 'world.cascades');
+    w(scene, 'traverseVisible', 'world.visibleTraversal');
+  }
   w(P, 'submitFrame', 'pipeline.submitFrame');
   w(renderer, 'render', 'three.render');
   if (renderer.isWebGPURenderer) {
@@ -385,6 +403,7 @@ async function sampleSustained(ms) {
   const intervals = [];
   const bench = window.__bench;
   let elapsed;
+  const firstFrame = bench.frameId + 1;
   bench.setThroughputMode(true);
   try {
     NMS.resetPerformanceStats();
@@ -406,6 +425,8 @@ async function sampleSustained(ms) {
     chunks: stats.terrainChunks, waterChunks: stats.waterChunks, terrainPending: stats.terrainPending,
     waterPending: stats.waterPending, bodies: universe.system.planets.length,
     visibleBodies: universe.system.planets.filter(p => p.group.visible).length };
+  const cpuFrames = bench.frames.filter(f => f.id >= firstFrame && f.id < bench.frameId);
+  result.cpuMs = cpuFrames.reduce((sum, f) => sum + f.cpu, 0) / Math.max(1, cpuFrames.length);
   result.pose = { hours: NMS.time().hours, position: nav.pos.toArray(), quaternion: camera.quaternion.toArray(),
     planet: nodePipeline.atmospherePass.activePlanet?.name, fov: camera.fov };
   return result;
@@ -553,7 +574,7 @@ async function runBackend(backend) {
     if (actual !== backend) throw new Error(`Requested ${backend}, got ${actual}`);
     await page.evaluate(() => { NMS.setAdaptiveQualityLocked(true); NMS.resetAdaptiveQuality(); NMS.setTimeFrozen(true); });
     await page.waitForTimeout(1000);
-    result.scene = await page.evaluate(installSections);
+    result.scene = await page.evaluate(installSections, Boolean(argv['profile-vegetation']));
     result.gpuUtilBefore = gpuBusy();
     for (const pose of poses) {
       const setup = POSES[pose];
@@ -564,9 +585,17 @@ async function runBackend(backend) {
         await page.evaluate(setup);
       }
       await page.waitForTimeout(setup === 'trace' || setup === 'warp' ? 1000 : WARM);
-      await page.evaluate(installSections); // late-created objects (world, post)
+      await page.evaluate(installSections, Boolean(argv['profile-vegetation'])); // late-created objects (world, post)
       entry.timing = await page.evaluate(samplePage, SAMPLE);
       entry.counts = await page.evaluate(countPage, 60);
+      if (argv['profile-vegetation']) {
+        entry.power = execSync('nvidia-smi --query-gpu=pstate,power.draw,clocks.gr --format=csv,noheader', {encoding:'utf8'}).trim();
+        entry.vegetation = await page.evaluate(() => {
+          const stats = NMS.stats();
+          return { grass:stats.grassLods, trees:NMS._ff.debugStats().levels, quality:stats.quality };
+        });
+        console.log(pose, entry.power, JSON.stringify(entry.timing.sections));
+      }
       if (argv.sustained) {
         if (pose === 'warp') {
           await page.waitForFunction(id => {
@@ -587,6 +616,14 @@ async function runBackend(backend) {
       if (argv.shots) {
         await mkdir(argv.shots, { recursive: true });
         await page.screenshot({ path: `${argv.shots}/${backend}-${pose}.png` });
+      }
+      if (argv['profile-vegetation'] && (pose === 'meadow' || pose === 'forest-sunset')) {
+        await page.evaluate(() => { NMS._internals.walkCtl.touchMove.y = 1; });
+        try {
+          entry.walk = await page.evaluate(samplePage, SAMPLE);
+        } finally {
+          await page.evaluate(() => { NMS._internals.walkCtl.touchMove.y = 0; });
+        }
       }
       entry.gpuUtil = gpuBusy();
       result.poses[pose] = entry;
