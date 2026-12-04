@@ -37,7 +37,9 @@ try {
     const out=make(new Float32Array(64*16),storage|GPUBufferUsage.COPY_SRC);
     const args=make(new Uint32Array(5),storage|GPUBufferUsage.COPY_SRC);
     const params=make(p,GPUBufferUsage.UNIFORM);
-    const buffers=[params,make(field.data,storage),make(field.boxData,storage),null,out,
+    const soil=new Float32Array(37).fill(0.375); soil[0]=1;
+    field.contact=soil; field.cells[0].contact=soil.subarray(1); field.camera=field.origin.clone();
+    const buffers=[params,make(field.data,storage),make(field.boxData,storage),make(soil,storage),out,
       make(new Float32Array(192),storage),make(new Float32Array(64),storage),args,make(new Float32Array(1024),storage)];
     const entries=buffers.flatMap((buffer,binding)=>buffer ? [{binding,resource:{buffer}}] : []);
     const depth=device.createTexture({size:[1,1],format:'r32float',usage:GPUTextureUsage.TEXTURE_BINDING});

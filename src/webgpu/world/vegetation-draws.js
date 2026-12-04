@@ -7,6 +7,7 @@ export class VegetationDraws {
     this.device = device;
     this.meshes = new WeakMap();
     this.sources = new WeakSet();
+    this.disposals = new Set();
   }
 
   register(mesh) {
@@ -19,12 +20,19 @@ export class VegetationDraws {
     }
     this.meshes.set(mesh, draw);
     const dispose = () => {
+      this.disposals.delete(dispose);
       this.visibility?.release(draw);
       args.destroy();
       this.meshes.delete(mesh);
       mesh.removeEventListener('dispose', dispose);
     };
     mesh.addEventListener('dispose', dispose);
+    this.disposals.add(dispose);
+  }
+
+  dispose() {
+    for (const release of this.disposals) release();
+    this.visibility?.dispose();
   }
 
   prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow) {

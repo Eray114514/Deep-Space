@@ -672,6 +672,7 @@ export class WebGPUFramePipeline {
     if (framePipelines.get(this.renderer) === this) framePipelines.delete(this.renderer);
     this.programPreparation.abort();
     this.upscaler?.dispose();
+    this.world?.vegetation?.dispose();
     this.temporalSurface?.dispose();
     this.temporalInputs?.dispose();
     this.indirectLight.dispose();

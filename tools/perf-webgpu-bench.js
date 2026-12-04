@@ -3,6 +3,7 @@
 //     [--warm=6000] [--sample=6000] [--trace=15000] [--headed] [--vsync]
 //     [--width=1600] [--height=900] [--extra=&query] [--shots=directory]
 //     [--sustained] also measure throughput without GPU timestamp readbacks,
+//     [--home-forest] append the same closed Ryia woodland used in the clips.
 //     after destination publication in the warp pose, then time both backends
 //     every eighth frame outside the throughput interval.
 //     [--pair-indirect] follow each WebGPU ground pose with off/default/default/off
@@ -55,6 +56,12 @@ const POSES = {
   warp: 'warp',
 };
 const poses = argv.poses ? String(argv.poses).split(',') : Object.keys(POSES);
+if (argv['home-forest']) {
+  POSES['home-forest'] = `NMS.land(0, 0, 'meadow');
+    NMS.setWalkDirection([0.7197480538134877, -0.26544460214293375, 0.6414841402754058]);
+    NMS.setLocalSunAltitude(0, 55)`;
+  if (!poses.includes('home-forest')) poses.push('home-forest');
+}
 
 function gpuBusy() {
   try {
@@ -585,6 +592,12 @@ async function runBackend(backend) {
         await page.evaluate(setup);
       }
       await page.waitForTimeout(setup === 'trace' || setup === 'warp' ? 1000 : WARM);
+      if (pose === 'home-forest') {
+        await page.waitForFunction(() => {
+          const stats = NMS.stats();
+          return !stats.terrainPending && !stats.grassField.pending && !NMS._ff.pending();
+        }, null, { polling: 500, timeout: 240000 });
+      }
       await page.evaluate(installSections, Boolean(argv['profile-vegetation'])); // late-created objects (world, post)
       entry.timing = await page.evaluate(samplePage, SAMPLE);
       entry.counts = await page.evaluate(countPage, 60);
@@ -617,7 +630,7 @@ async function runBackend(backend) {
         await mkdir(argv.shots, { recursive: true });
         await page.screenshot({ path: `${argv.shots}/${backend}-${pose}.png` });
       }
-      if (argv['profile-vegetation'] && (pose === 'meadow' || pose === 'forest-sunset')) {
+      if (argv['profile-vegetation'] && ['meadow', 'forest-sunset', 'home-forest'].includes(pose)) {
         await page.evaluate(() => { NMS._internals.walkCtl.touchMove.y = 1; });
         try {
           entry.walk = await page.evaluate(samplePage, SAMPLE);

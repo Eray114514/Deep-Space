@@ -5,7 +5,7 @@ import { startServer } from './server.js';
 import { launchWebGPUHardwareBrowser } from './browser.js';
 
 const [mode, ...selected] = process.argv.slice(2);
-if (!['before', 'after', 'debug'].includes(mode)) throw Error('Expected before, after or debug');
+if (!['before', 'after', 'debug', 'fallback'].includes(mode)) throw Error('Expected before, after, debug or fallback');
 const { server, port } = await startServer(0);
 const browser = await launchWebGPUHardwareBrowser();
 try {
@@ -18,7 +18,8 @@ try {
   page.on('console', m => {
     if (/GPUValidationError|Error while parsing WGSL|Error while validating|Invalid ComputePipeline/.test(m.text())) recordError(m.text());
   });
-  await page.goto(`http://127.0.0.1:${port}/?renderer=webgpu&quality=ultra&fsr=native&nolock=1&nohero=1&time=0&gpuveg=${mode === 'before' ? 0 : 1}&vegdebug=${Number(mode === 'debug')}`);
+  const cpu=mode==='before' || mode==='fallback';
+  await page.goto(`http://127.0.0.1:${port}/?renderer=webgpu&quality=ultra&fsr=native&nolock=1&nohero=1&time=0&gpuveg=${cpu ? 0 : 1}&vegdebug=${Number(mode === 'debug')}`);
   await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 240000 });
   await page.evaluate(() => {
     if (!NMS._renderer.isWebGPURenderer) throw Error('Hardware WebGPU required');

@@ -35,7 +35,8 @@ export class GpuScatter extends Scatter {
   update(planet,camera,alt,budget=this.streamBudgetMs) {
     if (planet!==this.planet) this.setPlanet(alt<8000 ? planet : null);
     if (!this.planet) return;
-    if (alt>700) { this.hideAll(); return; }
+    this.suspended=alt>700;
+    if (this.suspended) { this.hideAll(); return; }
     const f=this.field;
     f.update(planet,camera,budget);
     fieldFootprints(f);
@@ -56,7 +57,7 @@ export class GpuScatter extends Scatter {
       m.sampleVegetation=true; counts[kind]=m.visible ? m.vegetationDrawn||0 : 0;
     }
     return {counts,total:Object.values(counts).reduce((a,b)=>a+b,0),origin:this.field.origin.toArray(),
-      pending:Boolean(this.field.job),cachedCells:this.field.cache.size,signature:this.field.cells[0]?.seed||0};
+      pending:Boolean(this.planet && !this.suspended && this.field.job),cachedCells:this.field.cache.size,signature:this.field.cells[0]?.seed||0};
   }
 }
 
@@ -71,12 +72,13 @@ export class GpuFarFlora extends FarFlora {
 
   speciesForField(planet) { return fieldSpecies(planet,this.field.variants); }
 
-  pending() { return Number(Boolean(this.planet && this.field.job)); }
+  pending() { return Number(Boolean(this.planet && !this.suspended && this.field.job)); }
 
   update(planet,camera,alt,budget=this.streamBudgetMs) {
     if (planet!==this.planet) this.setPlanet(alt<26000 ? planet : null);
     if (!this.planet) return;
-    if (alt>16000) { for (const m of this.meshes) m.visible=false; return; }
+    this.suspended=alt>16000;
+    if (this.suspended) { for (const m of this.meshes) m.visible=false; return; }
     const f=this.field;
     f.update(planet,camera,budget);
     fieldFootprints(f);
