@@ -76,6 +76,10 @@ try {
       const ctx = canvas.getContext('2d', { alpha: false });
       const frames = [];
       const yaw = walkCtl.yaw;
+      const heading = nav.quat.clone(), bankRotation = new NMS._THREE.Quaternion();
+      const bankAxis = new NMS._THREE.Vector3(0, 0, 1);
+      const right = new NMS._THREE.Vector3(), up = new NMS._THREE.Vector3();
+      let maxBankDegrees = 0;
       for (let i = 0; i < (debug ? 1 : 24); i++) {
         if (motion === 'walk') walkCtl.touchMove.y = 0.8;
         if (motion === 'turn') walkCtl.yaw = yaw + i * 0.019;
@@ -86,16 +90,29 @@ try {
           NMS.lookYaw(step);
           if (motion === 'sway') surfaceWeapons.onLookDelta(step * Math.PI / (180 * 0.0024 * surfaceWeapons.lookScale), 0);
         }
-        if (motion === 'bank') nav.quat.multiply(new NMS._THREE.Quaternion().setFromAxisAngle(new NMS._THREE.Vector3(0,0,1),0.018));
+        if (motion === 'bank') {
+          // Atmospheric horizon assist damps small incremental rotations between captures.
+          const angle = 0.85 * Math.sin(i * Math.PI / 23);
+          nav.quat.copy(heading).multiply(bankRotation.setFromAxisAngle(bankAxis, angle));
+        }
         if (motion === 'flight' || motion === 'bank') nav.vel.set(0, 0, -72).applyQuaternion(nav.quat);
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
           ctx.drawImage(renderer.domElement, 0, 0, canvas.width, canvas.height);
           frames.push(canvas.toDataURL('image/jpeg', 0.94).split(',')[1]);
+          if (motion === 'bank') {
+            const vertical = NMS._internals.spaceCtl.surfaceUp;
+            right.set(1,0,0).applyQuaternion(nav.quat);
+            up.set(0,1,0).applyQuaternion(nav.quat);
+            const roll = Math.atan2(right.dot(vertical), up.dot(vertical));
+            maxBankDegrees = Math.max(maxBankDegrees, Math.abs(roll) * 180 / Math.PI);
+          }
           resolve();
         })));
       }
       walkCtl.touchMove.y = 0;
-      return { frames, state: NMS.state, ads: surfaceWeapons.ads, rain: NMS.weatherState()?.effects?.rainVisible,
+      if (motion === 'bank' && !debug && maxBankDegrees < 12) throw Error('The rendered flight did not bank');
+      return { frames, maxBankDegrees: motion === 'bank' ? maxBankDegrees : undefined,
+        state: NMS.state, ads: surfaceWeapons.ads, rain: NMS.weatherState()?.effects?.rainVisible,
         sun: NMS.stats().environment.solarElevation, pose: NMS.referenceState()?.playerLocal,
         hours: NMS.time().hours,
         system: NMS._internals.universe.system.star.id };
@@ -155,6 +172,34 @@ try {
       await page.evaluate(forestSite);
       await clip(name, angle => { NMS.setLocalSunAltitude(0,angle); }, elevation === 8 ? 'turn' : 'walk', elevation);
     }
+  }
+  if (!poses.length || poses.includes('forest-trunk')) {
+    await page.evaluate(forestSite);
+    await page.evaluate(() => NMS.setLocalSunAltitude(0, 58));
+    await page.waitForFunction(() => NMS._planet(0).group.children.some(mesh =>
+      mesh.name.startsWith('trees:near:') && mesh.visible && mesh.count));
+    await clip('forest-trunk', () => {
+      const { walkCtl } = NMS._internals, p = walkCtl.planet, T = NMS._THREE;
+      const instance = new T.Matrix4(), candidate = new T.Vector3(), root = new T.Vector3();
+      let closest = Infinity;
+      for (const mesh of p.group.children) {
+        if (!mesh.visible || !mesh.name.startsWith('trees:near:')) continue;
+        for (let i = 0; i < mesh.count; i++) {
+          mesh.getMatrixAt(i, instance);
+          candidate.setFromMatrixPosition(instance).applyMatrix4(mesh.matrix);
+          const distance = candidate.distanceToSquared(walkCtl.posLocal);
+          if (distance < closest) {
+            closest = distance;
+            root.copy(candidate);
+          }
+        }
+      }
+      const up = root.clone().normalize();
+      const sun = p.sunDirLocal.clone().projectOnPlane(up).normalize();
+      const dir = root.clone().addScaledVector(sun, -4).normalize();
+      const eye = dir.clone().multiplyScalar(p.surfaceRadius(dir) + walkCtl.eyeHeight);
+      walkCtl.enter(p, eye, root.addScaledVector(up, 1.1).sub(eye).normalize());
+    }, 'turn');
   }
   await clip('hull', () => {
     NMS.setTime(0); NMS.land(0,0,'meadow'); NMS.setLocalSunAltitude(0,32);
