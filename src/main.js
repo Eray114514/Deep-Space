@@ -695,7 +695,14 @@ function prewarmWeaponAndPostPipelines() {
   // Warm sky sprites and star/Milky Way backdrop on all tiers so spool camera
   // turns never link SpriteMaterial or backdrop shaders mid-frame.
   void nodePipeline.prepare(() => {
-    const skyObjects = [universe.nebulas, universe.backdropMesh, universe.nearStarsMesh].filter(Boolean);
+    const skyObjects = [
+      universe.nebulas,
+      universe.backdropMesh,
+      universe.spaceRadiance?.mesh,
+      universe.nearStarsMesh,
+      ...(universe.system?.starViews?.map((view) => view.group) || []),
+      ...(universe.system?.planets?.map((planet) => planet.atmoMesh) || []),
+    ].filter(Boolean);
     if (!skyObjects.length) return;
     const sunVis = sunShadow.visible, sunInt = sunShadow.intensity;
     sunShadow.visible = true;
@@ -2750,6 +2757,10 @@ function setState(s) {
   // Any state that is not shipwalk means the camera is no longer a person
   // inside the hull — release the interior's ownership of nav so the
   // flight physics / cinematic tweens can write it freely.
+  if (s !== 'landing') {
+    shipView.landingFovBlend = null;
+    shipView.suppressCockpitSway = false;
+  }
   if (s !== 'shipwalk' && shipView.shipwalk) {
     shipView.shipwalk = false;
     shipView.seatT = 1;
@@ -3114,6 +3125,9 @@ function enterHighHover(planet, minClearance = 92) {
     shipView.parkedCamBlend = 1;
     shipView.freeYaw = 0;
     shipView.freePitch = 0;
+    shipView.landingFovBlend = null;
+    shipView.suppressCockpitSway = false;
+    shipView.resetLookSway(nav.quat);
     landedRequireKeyRelease = Boolean(keys.KeyW || keys.Space);
     setState('landed');
     if (standAfterHover && shipView.standUp(nav, { landed: true })) setState('shipwalk');
@@ -3201,6 +3215,9 @@ function tryLand({ hover = false } = {}) {
     shipView.parkedCamBlend = 1;
     shipView.freeYaw = 0;
     shipView.freePitch = 0;
+    shipView.landingFovBlend = null;
+    shipView.suppressCockpitSway = false;
+    shipView.resetLookSway(nav.quat);
     landedRequireKeyRelease = Boolean(keys.KeyW || keys.Space);
     setState('landed');
   });
@@ -6688,7 +6705,8 @@ function frame(rafTs) {
     camera.updateProjectionMatrix();
   } else if (state === 'space' || state === 'shipwalk' || state === 'landed' || state === 'landing' || state === 'takeoff') {
     const riftFov = riftRoute && !riftRoute.arrived ? riftPortal.open.flash * 3.0 : 0;
-    const fovResponse = pulseBurst || pulseEchoes.length ? 30 : 5.6;
+    const fovResponse = (pulseBurst || pulseEchoes.length) ? 30
+      : (state === 'landing' && shipView.landingFovBlend !== null) ? 18 : 5.6;
     const cruiseFov = state === 'space' && !shipView.isCockpit()
       ? clamp(nav.vel.length() / Math.max(spaceCtl.speedScale * 9.0, 1), 0, 1) * 2.4 : 0;
     camera.fov += ((BASE_FOV + shipView.fovOffset() + boostVisual * 7.8 + cruiseFov + transitChannels.fov + riftFov) - camera.fov)
@@ -7558,7 +7576,7 @@ function frame(rafTs) {
     // during hover ingress, when the canopy reveals the cabin before the HUD switches.
     const needsForegroundInterior = ship.foregroundOnly
       && (shipView.isCockpit() || shipView.shipwalk || shipView.viewBlend < 1 || shipView.rampT > 0.01
-        || (state === 'landing' && ship.hoverMode === 'high'));
+        || state === 'landing');
     const foregroundLayers = needsForegroundInterior
       ? [SHIP_FOREGROUND_LAYER, SHIP_INTERIOR_LAYER]
       : [SHIP_FOREGROUND_LAYER];
