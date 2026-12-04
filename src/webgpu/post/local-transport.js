@@ -52,7 +52,7 @@ export class LocalTransport {
     this.previousView.multiply(camera.matrixWorld);
     data.set(this.previousView.elements,32);
     const ground=light?.groundBounce;
-    data.set([ground?.r||0,ground?.g||0,ground?.b||0,layer===null ? 0.30 : 0.10],48);
+    data.set([ground?.r||0,ground?.g||0,ground?.b||0,layer===null ? pass.groundShare : 0.10],48);
     this.up.copy(light?.worldUp || camera.up).transformDirection(camera.matrixWorldInverse);
     data.set([this.up.x,this.up.y,this.up.z,Number(layer!==null)],52);
     data.set([stride,pass.taps,(inputs.frame.id%8)*0.125,pass.fade],56);
