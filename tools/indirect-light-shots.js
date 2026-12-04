@@ -1,12 +1,15 @@
 // Real surface and foreground poses, captured after presentation with FSR active.
 // node tools/indirect-light-shots.js before|after|diagnostics|normal|roughness|metalness|diffuse|reflection [pose ...]
+// LIGHT_SHOTS_ROOT=test-results/x LIGHT_SHOTS_LABEL=name keep the mode but write to <root>/<label>;
+// LIGHT_SHOTS_QS='a=1&b=2' adds URL parameters.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { startServer } from './server.js';
 import { launchWebGPUHardwareBrowser } from './browser.js';
 
 const [mode = 'after', ...poses] = process.argv.slice(2);
-const out = 'test-results/ssr-gi/' + mode;
+const root = process.env.LIGHT_SHOTS_ROOT || 'test-results/ssr-gi';
+const out = root + '/' + (process.env.LIGHT_SHOTS_LABEL || mode);
 const { server, port } = await startServer(0);
 const browser = await launchWebGPUHardwareBrowser();
 const errors = new Set();
@@ -20,6 +23,8 @@ try {
   const query = new URLSearchParams({ renderer: 'webgpu', quality: 'ultra', nolock: '1', nohero: '1',
     time: '0', fsr: 'native', ssgi: mode === 'before' ? '0' : '1', ssr: mode === 'before' ? '0' : '1',
     lightdebug: mode==='diagnostics' ? 'normal' : debug ? mode : '' });
+  // LIGHT_SHOTS_QS=outdoorlook=0 appends extra URL state.
+  for (const [k, v] of new URLSearchParams(process.env.LIGHT_SHOTS_QS || '')) query.set(k, v);
   await page.goto(`http://127.0.0.1:${port}/?${query}`);
   await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 240000 });
   await page.evaluate(() => {
@@ -57,7 +62,7 @@ try {
             pose: { state: NMS.state, direction: NMS._internals.camera.quaternion.toArray(),
               playerLocal: NMS.referenceState()?.playerLocal, frame: NMS.frame() } });
         })));
-        const folder='test-results/ssr-gi/'+diagnostic+'/'+name;
+        const folder=root+'/'+(process.env.LIGHT_SHOTS_LABEL ? process.env.LIGHT_SHOTS_LABEL+'-' : '')+diagnostic+'/'+name;
         await mkdir(folder,{recursive:true});
         await writeFile(folder+'/still.jpg',Buffer.from(pixels,'base64'));
         await writeFile(folder+'/pose.json', JSON.stringify(pose, null, 2));
@@ -205,6 +210,20 @@ try {
     NMS.setTime(0); NMS.land(0,0,'meadow'); NMS.setLocalSunAltitude(0,32);
     const { ship, walkCtl } = NMS._internals, p = walkCtl.planet;
     const eye = new NMS._THREE.Vector3(-12,1.8,-16).applyQuaternion(ship.parkedLocalQuat).add(ship.parkedLocal);
+    eye.normalize().multiplyScalar(p.surfaceRadius(eye.clone())+walkCtl.eyeHeight);
+    p.localPositionToWorld(ship.parkedLocal,ship.parkedPosUniv);
+    walkCtl.enter(p,eye,ship.parkedLocal.clone().sub(eye).normalize());
+    NMS.faceShip();
+  });
+  // The same hull view with the sun behind the camera's left shoulder: lit paint against its shadow.
+  await clip('hull-lit', () => {
+    NMS.setTime(0); NMS.land(0,0,'meadow');
+    const { ship, walkCtl } = NMS._internals, T = NMS._THREE;
+    const offset = new T.Vector3(-12,1.8,-16).applyQuaternion(ship.parkedLocalQuat);
+    const side = new T.Vector3(-1,0,0).applyQuaternion(ship.parkedLocalQuat);
+    NMS.setLocalSunAltitude(0,32,{ azimuthHint: offset.normalize().addScaledVector(side,0.6).toArray() });
+    const p = walkCtl.planet;
+    const eye = new T.Vector3(-12,1.8,-16).applyQuaternion(ship.parkedLocalQuat).add(ship.parkedLocal);
     eye.normalize().multiplyScalar(p.surfaceRadius(eye.clone())+walkCtl.eyeHeight);
     p.localPositionToWorld(ship.parkedLocal,ship.parkedPosUniv);
     walkCtl.enter(p,eye,ship.parkedLocal.clone().sub(eye).normalize());
