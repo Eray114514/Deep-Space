@@ -545,9 +545,6 @@ export class WgslWorldRenderer {
     const entryPoint = layout.instanceColor ? desc.instanceColorVertex : (shadow && desc.shadowVertex)
       || (instanced && desc.instanceVertex) || 'vs';
     const temporal = kind.startsWith('temporal');
-    const streamMask = temporal ? Number(kind.split(':')[1]) || 0 : 0;
-    const lighting = temporal && kind.includes('-light');
-    const fragment = lighting ? 'lightingFragment' : temporal ? 'temporalFragment' : shadow ? desc.shadowEntry : 'fs';
     // Keep the last resolved variant with the layout that defines the vertex
     // inputs. A double-sided transparent mesh alternates two cull modes.
     const slot = (temporal ? 3 : 0) + (shadow ? 0 : cullMode === 'front' ? 1 : 2);
@@ -557,7 +554,10 @@ export class WgslWorldRenderer {
       && hot.cullMode === cullMode && hot.coverage === alphaToCoverageEnabled && hot.blend === blendKey
       && hot.depthTest === st.depthTest && hot.depthWrite === st.depthWrite && hot.bias === st.depthBias
       && hot.slope === st.depthBiasSlopeScale && hot.topology === st.topology
-      && hot.streamMask === streamMask && hot.vertex === entryPoint && hot.fragment === fragment) return hot.entry.pipeline;
+      && hot.kind === kind && hot.vertex === entryPoint && hot.shadowEntry === desc.shadowEntry) return hot.entry.pipeline;
+    const streamMask = temporal ? Number(kind.split(':')[1]) || 0 : 0;
+    const lighting = temporal && kind.includes('-light');
+    const fragment = lighting ? 'lightingFragment' : temporal ? 'temporalFragment' : shadow ? desc.shadowEntry : 'fs';
     const key = [kind, colorFormat, depthFormat, samples, clipDepth, instanced, layout.instanceColor, layout.points,
       layout.key, cullMode, frontFace, alphaToCoverageEnabled, st.depthBias, st.depthBiasSlopeScale,
       st.depthTest, st.depthWrite, st.topology, blendKey, entryPoint, fragment].join('|');
@@ -568,7 +568,7 @@ export class WgslWorldRenderer {
     layout.recent[slot] = { entry, colorFormat, depthFormat, samples, clipDepth, frontFace,
       cullMode, coverage: alphaToCoverageEnabled, blend: blendKey, depthTest: st.depthTest,
       depthWrite: st.depthWrite, bias: st.depthBias, slope: st.depthBiasSlopeScale,
-      topology: st.topology, vertex: entryPoint, fragment, streamMask };
+      topology: st.topology, vertex: entryPoint, shadowEntry: desc.shadowEntry, kind };
     if (entry?.pipeline) return entry.pipeline;
     if (entry.ready && !required) return warming ? entry.ready : null;
     const buffers = layout.buffers.slice();
@@ -1163,8 +1163,7 @@ export class WgslWorldRenderer {
     const passToken = {};
     let activeFrame, activePipeline, activeMaterial;
     const bundles = [];
-    const temporalKind = temporal && ((phase === 'transparent' ? 'temporal-blend' : 'temporal')
-      + (temporal.lighting ? '-light:' : ':'));
+    const temporalKinds = temporal?.kinds[phase];
     for (const item of items) {
       const mesh = item.mesh || item;
       const material = item.material, group = item.group ?? null;
@@ -1180,7 +1179,7 @@ export class WgslWorldRenderer {
       const layout = this.vertexLayout(state, geometry, instanced, colorInstances, !!mesh.isPoints);
       const entry = this.drawState(mesh, state, desc, group, temporal, camera);
       const streamMask = temporal ? temporalStreams(mesh) : 0;
-      const kind = temporal ? temporalKind + streamMask : 'color';
+      const kind = temporal ? temporalKinds[streamMask] : 'color';
       const split = !mesh.isPoints && material.transparent === true && material.side === THREE.DoubleSide && material.forceSinglePass === false;
       const frontFace = phase === 'transparent' && mesh.matrixWorld.determinant() < 0 ? 'cw' : 'ccw';
       const first = this.pipeline(material, state, kind, colorTexture.format, depthTexture.format,

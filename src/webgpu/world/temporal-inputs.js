@@ -1,6 +1,13 @@
 import { lightingFormats } from './lighting-surface.js';
 import { temporalFormats } from './temporal-material.js';
 
+const kinds = lighting => Object.fromEntries(['background','opaque','transparent'].map(phase => [
+  phase, Array.from({length:8},(_,mask) => (phase==='transparent' ? 'temporal-blend' : 'temporal')
+    + (lighting ? '-light:' : ':') + mask),
+]));
+const motionKinds = kinds(false);
+const lightKinds = kinds(true);
+
 // A frame may render one camera several times, with shadow or RTT passes in
 // between. Snapshot once per presented view and keep the previous payload
 // fixed for every draw in the current submission.
@@ -31,6 +38,7 @@ export class TemporalInputs {
     if (this.width !== width || this.height !== height || this.lighting !== lighting) {
       this.dispose();
       this.lighting = lighting;
+      this.kinds = lighting ? lightKinds : motionKinds;
       this.formats = lighting ? [...temporalFormats, ...lightingFormats] : temporalFormats;
       this.width = width;
       this.height = height;

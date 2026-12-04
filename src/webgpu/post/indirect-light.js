@@ -12,11 +12,8 @@ export class IndirectLight {
   constructor(renderer, options) {
     this.renderer = renderer;
     this.debug = debugModes.includes(options.debug) ? options.debug : null;
-    this.diffuse = !!options.diffuse;
-    this.reflections = !!options.reflections;
-    this.traceSteps = 48;
-    this.stride = 2;
-    this.taps = 8;
+    this.requested = options;
+    this.setQuality(options);
     this.fade = 1;
     this.transport = new LocalTransport(this);
     this.pipelines = new Map();
@@ -24,6 +21,14 @@ export class IndirectLight {
 
   get enabled() { return !!this.debug || this.diffuse || this.reflections; }
   get device() { return this.renderer.backend.device; }
+
+  setQuality({stride=2,taps=8,traceSteps=48}) {
+    this.stride = stride || 2;
+    this.taps = taps || 4;
+    this.traceSteps = traceSteps;
+    this.diffuse = !!this.requested.diffuse && stride>0;
+    this.reflections = !!this.requested.reflections && traceSteps>0;
+  }
 
   beginView(camera, cameraMode, suspended) {
     this.mainCamera = camera;

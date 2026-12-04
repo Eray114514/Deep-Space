@@ -6,6 +6,7 @@ export const QUALITY_PROFILES = Object.freeze({
     id: 'performance', liteClouds: Object.freeze({ scale: 0.34, steps: 56, maxPixels: 260000 }), label: '性能', dprMin: 0.85, dprTarget: 0.9, dprMax: 1.0,
     volumeScale: 0.45, cloudSteps: 48, cloudStepsWebGPU: 24, shadowMap: 1024, shadowDistance: 180,
     sunCascades: Object.freeze({ splits: Object.freeze([32, 720]), resolution: 768, terrainRange: 6000 }),
+    indirectLight: Object.freeze({ stride: 0, taps: 0, traceSteps: 0 }),
     terrainScreenError: 1.35, grassRadius: 28, grassDensity: 0.62,
     treeDensity: 0.55, waterInteractionSize: 256, waterReflectionHz: 15,
     waterReflectionScale: 0.35, waterTransmissionScale: 0,
@@ -18,6 +19,7 @@ export const QUALITY_PROFILES = Object.freeze({
     id: 'balanced', liteClouds: Object.freeze({ scale: 0.42, steps: 80, maxPixels: 400000 }), label: '均衡', dprMin: 0.95, dprTarget: 1.0, dprMax: 1.35,
     volumeScale: 0.6, cloudSteps: 80, cloudStepsWebGPU: 40, shadowMap: 2048, shadowDistance: 350,
     sunCascades: Object.freeze({ splits: Object.freeze([24, 192, 1440]), resolution: 1024, terrainRange: 9000 }),
+    indirectLight: Object.freeze({ stride: 3, taps: 5, traceSteps: 32 }),
     terrainScreenError: 1.0, grassRadius: 45, grassDensity: 0.82,
     treeDensity: 0.8, waterInteractionSize: 512, waterReflectionHz: 30,
     waterReflectionScale: 0.5, waterTransmissionScale: 0,
@@ -30,6 +32,7 @@ export const QUALITY_PROFILES = Object.freeze({
     id: 'ultra', liteClouds: Object.freeze({ scale: 0.5, steps: 96, maxPixels: 940000 }), label: '极致', dprMin: 0.9, dprTarget: 1.0, dprMax: 1.5,
     volumeScale: 0.75, cloudSteps: 124, cloudStepsWebGPU: 56, shadowMap: 2048, shadowDistance: 650,
     sunCascades: Object.freeze({ splits: Object.freeze([16, 112, 520, 2304]), resolution: 1536, terrainRange: 12000 }),
+    indirectLight: Object.freeze({ stride: 2, taps: 8, traceSteps: 48 }),
     terrainScreenError: 0.72, grassRadius: 70, grassDensity: 1,
     treeDensity: 1, waterInteractionSize: 1024, waterReflectionHz: 60,
     waterReflectionScale: 0.75, waterTransmissionScale: 0,
@@ -43,6 +46,16 @@ export const QUALITY_PROFILES = Object.freeze({
 const FSR_MODES = new Set(['auto', 'native', 'quality', 'off']);
 const QUALITY_VALUES = new Set(['auto', 'performance', 'balanced', 'ultra']);
 const RENDERER_VALUES = new Set(['auto', 'webgl', 'webgpu']);
+
+export function resolveIndirectLight(profile, detailStage = 0) {
+  const { stride, taps, traceSteps } = profile.indirectLight;
+  if (!stride || detailStage >= 5) return {stride:0,taps:0,traceSteps:0};
+  return {
+    stride: stride + Number(detailStage >= 2),
+    taps: Math.max(3,taps - 2*Number(detailStage >= 1) - Number(detailStage >= 3)),
+    traceSteps: detailStage >= 4 ? 0 : traceSteps - 8*Number(detailStage >= 1) - 6*Number(detailStage >= 3),
+  };
+}
 
 export function resolveSunCascades(profile, distance = profile.shadowDistance) {
   const { splits, resolution, terrainRange } = profile.sunCascades;
