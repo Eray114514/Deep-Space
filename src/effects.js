@@ -1032,15 +1032,15 @@ export class Ship {
     // and curving Mach-diamond exhaust while staying rock-solid at rest.
     const dynDamp = 1 - Math.exp(-dt * 4.4);
     this.turnLagYaw = THREE.MathUtils.lerp(this.turnLagYaw ?? 0,
-      THREE.MathUtils.clamp(angVelY * 0.14, -0.12, 0.12), dynDamp);
+      THREE.MathUtils.clamp(angVelY * 0.17, -0.16, 0.16), dynDamp);
     this.turnLagPitch = THREE.MathUtils.lerp(this.turnLagPitch ?? 0,
-      THREE.MathUtils.clamp(angVelX * 0.09, -0.08, 0.08), dynDamp);
+      THREE.MathUtils.clamp(angVelX * 0.12, -0.11, 0.11), dynDamp);
     this.turnLagBank = THREE.MathUtils.lerp(this.turnLagBank ?? 0,
-      THREE.MathUtils.clamp(angVelY * 0.25 + angVelZ * 0.10, -0.24, 0.24), 1 - Math.exp(-dt * 4.0));
+      THREE.MathUtils.clamp(angVelY * 0.30 + angVelZ * 0.14, -0.32, 0.32), 1 - Math.exp(-dt * 4.0));
     this.slipOffsetX = THREE.MathUtils.lerp(this.slipOffsetX ?? 0,
-      THREE.MathUtils.clamp(-slipX * 2.2 + angVelY * 2.8, -3.0, 3.0), 1 - Math.exp(-dt * 3.6));
+      THREE.MathUtils.clamp(-slipX * 2.5 + angVelY * 3.2, -3.6, 3.6), 1 - Math.exp(-dt * 3.6));
     this.slipOffsetY = THREE.MathUtils.lerp(this.slipOffsetY ?? 0,
-      THREE.MathUtils.clamp(-slipY * 1.4 - angVelX * 1.7, -1.7, 0.55), 1 - Math.exp(-dt * 3.6));
+      THREE.MathUtils.clamp(-slipY * 1.6 - angVelX * 2.0, -2.1, 0.75), 1 - Math.exp(-dt * 3.6));
     this.brakePose = THREE.MathUtils.lerp(this.brakePose ?? 0,
       throttleInput < 0 ? -throttleInput : 0, 1 - Math.exp(-dt * 5.0));
 
@@ -1071,7 +1071,7 @@ export class Ship {
     }
     const formQuat = _sq2.copy(nav.quat)
       .multiply(_sq.setFromAxisAngle(Y, this.lookYaw + this.turnLagYaw))
-      .multiply(_sq.setFromAxisAngle(X, this.lookPitch + this.turnLagPitch + this.thrustPose * 0.018))
+      .multiply(_sq.setFromAxisAngle(X, this.lookPitch + this.turnLagPitch + this.thrustPose * 0.022 - this.brakePose * 0.018))
       .multiply(_sq.setFromAxisAngle(_sr.set(0, 0, 1), this.roll + this.turnLagBank));
 
     if (scriptedHull) {
