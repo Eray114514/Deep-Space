@@ -1087,9 +1087,20 @@ export class ShipView {
     const fade = smoothstep(dist, 1.35, 3.4);
     coat.opacity = 0.80 * fade;
     coat.visible = coat.opacity > 0.01;
-    // The parked interior is rendered in a later pass. A fully exterior coat
-    // must write depth or the lit seat and aft bulkhead overwrite its tint.
     coat.depthWrite = fade > 0.99;
+    const back = this.ship.mats.glassBack;
+    if (back) {
+      back.opacity = coat.opacity;
+      back.visible = coat.visible;
+    }
+    // How much of the flight deck this camera can see through the panes: none
+    // from astern, where the glass is an edge-on mirror, all of it abeam and
+    // from the bow. The frame draws the interior behind the glass while this
+    // is above zero and the coat cross-fades from its baked stand-in.
+    const cx = Math.abs(_v.x), cy = _v.y - 2.8, cz = _v.z + 8.0;
+    const range = Math.hypot(cx, cy, cz) || 1;
+    const facing = Math.max(cx * 0.90 + cy * 0.40 - cz * 0.15, cy * 0.50 - cz * 0.87) / range;
+    this.canopyReveal = smoothstep(facing, 0.10, 0.30) * (1 - smoothstep(range, 150, 200));
   }
 
   /**

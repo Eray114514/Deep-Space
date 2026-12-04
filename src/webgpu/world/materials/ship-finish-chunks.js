@@ -346,18 +346,106 @@ export function shipFinish(spec) {
   };
 }
 
+/* The canopy seen from outside. A coated, lightly smoked aerospace
+   transparency: what reads as glass is its mirror image of the world (sharp
+   sky, the planet's lit limb, the sun and the haze around it) laid over a
+   darkened view of the flight deck. The pane is premultiplied: rgb is the
+   light it sends to the eye, alpha the part of the scene behind it it hides.
+
+   The flight deck is real geometry whenever the frame draws the interior
+   layer; uGlassInterior then fades out the stand-in (the panorama baked from
+   the pilot's eye, box-projected) that carries the room when it is not drawn. */
 export const GLASS_COAT = /* wgsl */ `
-        var V = normalize(vViewPosition);
-        var NdotV = saturate(dot(normal, V));
-        var hemiUp = normalize((frame.viewMatrix * vec4f(U.uShipHemiUp, 0.0)).xyz);
-        var planetV = normalize((frame.viewMatrix * vec4f(U.uShipPlanetDirWorld, 0.0)).xyz);
-        var reflection = reflect(-V, normal);
-        var skyWeight = smoothstep(-0.25, 0.35, dot(reflection, hemiUp));
-        // Glass: F0 4%, and a faint warm cast from the solar-control film.
-        var fresnel = 0.04 + 0.96 * pow(1.0 - NdotV, 5.0);
-        var env = mix(U.uShipHemiGround, U.uShipHemiSky, skyWeight)
-          + U.uShipPlanetColor * pow(saturate(dot(reflection, planetV) * 0.5 + 0.5), 5.0) * 0.65;
-        reflectedLight.indirectSpecular += env * fresnel * vec3f(1.0, 0.96, 0.9) * 1.25;
+        let glassV = normalize(vViewPosition);
+        // Cast panes are never optically flat; a long, shallow ripple keeps the
+        // mirror image from reading as one constant colour per facet.
+        let glassRipple = vec3f(sin(i.pos.z * 2.3 + i.pos.y * 1.7), sin(i.pos.x * 2.9 - i.pos.z * 1.3), sin(i.pos.y * 3.1 + i.pos.x * 1.9)) * 0.007;
+        let glassN = normalize(normal + glassRipple);
+        let glassNdotV = saturate(dot(glassN, glassV));
+        let glassR = reflect(-glassV, glassN);
+        let glassRWorld = transformDirectionByInverseViewMatrix(glassR, frame.viewMatrix);
+        let glassNWorld = transformDirectionByInverseViewMatrix(glassN, frame.viewMatrix);
+        // Metal-oxide solar coat: more reflective than bare glass, faintly warm
+        // head-on and neutral towards grazing, like a fighter canopy.
+        let glassEdge = pow(1.0 - glassNdotV, 5.0);
+        let glassF = 0.075 + 0.925 * glassEdge;
+        let glassFilm = mix(vec3f(1.0, 0.88, 0.70), vec3f(0.93, 0.97, 1.0), smoothstep(0.0, 0.55, 1.0 - glassNdotV));
+        var glassEnv = vec3f(0.0);
+        if (U.useEnv > 0.5) { glassEnv = shipRadiance(geometryViewDir, glassN, 0.035, i.world); }
+        // Sky dome and ground from the live lighting frame keep the mirror alive
+        // where the prefiltered probe is too soft or too dark to read.
+        let glassUp = dot(glassRWorld, U.uShipHemiUp);
+        glassEnv = max(glassEnv, mix(U.uShipHemiGround, U.uShipWinSky, smoothstep(-0.08, 0.10, glassUp)) * 0.85);
+        // The nearby planet, resolved as a sphere so its day side, terminator and
+        // thin bright limb land where they should in the reflection.
+        let glassPc = U.uShipPlanetCos;
+        if (glassPc < 1.0) {
+          let cosT = dot(glassRWorld, U.uShipPlanetDirWorld);
+          let disc = smoothstep(glassPc - 0.006, glassPc + 0.006, cosT);
+          if (disc > 0.0) {
+            let sinA = sqrt(max(1.0 - glassPc * glassPc, 1e-6));
+            let dist = 1.0 / sinA;
+            let sin2 = max(1.0 - cosT * cosT, 0.0);
+            let t = dist * cosT - sqrt(max(1.0 - dist * dist * sin2, 0.0));
+            let hitN = normalize(glassRWorld * t - U.uShipPlanetDirWorld * dist);
+            let day = smoothstep(-0.12, 0.35, dot(hitN, U.uShipSunDirWorld));
+            let limb = pow(1.0 - saturate(dot(hitN, -glassRWorld)), 3.0);
+            let sunLum = dot(U.uShipSunColor, vec3f(0.3333));
+            let albedo = normalize(U.uShipPlanetColor + vec3f(0.02, 0.025, 0.035)) * 1.732;
+            let surface = albedo * sunLum * (0.42 * day + 0.012) + vec3f(0.35, 0.55, 1.0) * sunLum * limb * (0.25 + 0.75 * day) * 0.5;
+            glassEnv = mix(glassEnv, max(surface, U.uShipPlanetColor * 0.6), disc);
+          }
+        }
+        // The sun, resolved here rather than by the light loop so the pane reads
+        // the same in every pass it is drawn in: a tight glint, the wide soft
+        // haze fine scratches and dust scatter around it, and the faint veil a
+        // sunlit pane always carries.
+        let glassNdotL = saturate(dot(glassNWorld, U.uShipSunDirWorld));
+        let glassH = normalize(U.uShipSunDirWorld + transformDirectionByInverseViewMatrix(glassV, frame.viewMatrix));
+        let glassNdotH = saturate(dot(glassNWorld, glassH));
+        let glassLobe = vec2f(0.0036, 0.09) / (3.14159265 * pow(vec2f(glassNdotH * glassNdotH) * (vec2f(0.0036, 0.09) - vec2f(1.0)) + vec2f(1.0), vec2f(2.0)));
+        let glassSun = U.uShipSunColor * step(1e-4, glassNdotL)
+          * (min(glassLobe.x, 60.0) * glassF * 0.25 + glassLobe.y * 0.012 + glassNdotL * 0.006);
+        let glassMirror = (glassEnv * glassF + glassSun) * glassFilm;
+        // Smoked body: about half the light gets through head-on, less on the
+        // long slanted path at grazing angles.
+        let glassT = pow(vec3f(0.42, 0.45, 0.46), vec3f(1.0 / max(glassNdotV, 0.30)));
+        var glassRoom = vec3f(0.0);
+        if (U.uGlassInterior > 0.001) {
+          // (a rigid model-view: its normal matrix is the rotation, so v * M
+          // turns a view-space direction back into the pane's own ship space)
+          let glassRay = normalize(-glassV * object.normalMatrix);
+          let roomLo = vec3f(-3.2, 1.04, -11.7);
+          let roomHi = vec3f(3.2, 3.95, -4.8);
+          let roomP = clamp(i.pos, roomLo + vec3f(0.001), roomHi - vec3f(0.001));
+          let roomWall = select(roomLo, roomHi, glassRay >= vec3f(0.0));
+          let roomT = (roomWall - roomP) / (select(vec3f(-1.0), vec3f(1.0), glassRay >= vec3f(0.0)) * max(abs(glassRay), vec3f(1e-4)));
+          let roomDir = normalize(roomP + glassRay * min(roomT.x, min(roomT.y, roomT.z)) - vec3f(0.0, 2.54, -7.42));
+          // A fixed ring of taps: the single-box projection bends anything that
+          // stands away from the walls, so the stand-in is kept soft.
+          let roomSide = normalize(cross(roomDir, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-4, 0.0, 0.0));
+          let roomUpV = cross(roomDir, roomSide);
+          for (var tap = 0; tap < 6; tap++) {
+            let a = f32(tap) * 1.0471976;
+            let d = normalize(roomDir + (roomSide * cos(a) + roomUpV * sin(a)) * (0.016 + 0.014 * f32(tap % 2)));
+            let uv = vec2f(atan2(d.z, d.x) * 0.15915494 + 0.5, asin(clamp(d.y, -1.0, 1.0)) * 0.31830989 + 0.5);
+            let tapColor = textureSampleLevel(cockpitPano, cockpitPanoSampler, uv, 0.0).rgb;
+            // Lamps would otherwise print as white bars; the eye sees a lit room.
+            glassRoom += tapColor / (vec3f(1.0) + tapColor * 0.9);
+          }
+          // (the panorama is baked brighter than the graphite deck renders)
+          glassRoom *= 0.1667 * 0.30 * U.uGlassInterior;
+        }
+        // ShipView fades the coat out (from 0.8) as the eye passes through it.
+        let glassFade = saturate(U.opacity / 0.8);
+        let glassThrough = dot(glassT, vec3f(0.3333)) * (1.0 - glassF) * (1.0 - U.uGlassInterior);
+        glassOut = vec4f((glassMirror + glassRoom * glassT * (1.0 - glassF)) * glassFade, glassFade * (1.0 - glassThrough));
+        // The far panes, seen through the canopy from outside: they only take
+        // their share of the light a second time.
+        if (U.uGlassBack > 0.5) {
+          let backT = pow(vec3f(0.42, 0.45, 0.46), vec3f(1.0 / max(abs(dot(normal, glassV)), 0.30)));
+          glassOut = vec4f(vec3f(0.0), glassFade * (1.0 - U.uGlassInterior) * (1.0 - dot(backT, vec3f(0.3333))));
+        }
       `;
 
 export const LAMP_GAIN = {
