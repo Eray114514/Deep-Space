@@ -1,0 +1,31 @@
+{
+  "props": [
+    {
+      "name": "workstation-display",
+      "file": "assets/props/halcyon/workstation-display.glb",
+      "purpose": "生活舱工作站显示器：24 英寸 16:10 加固屏，带壁装双关节支臂",
+      "location": "生活舱工作台，壁装在桌后舱壁",
+      "size": [0.8685, 0.436, 0.4181],
+      "triangles": 24002,
+      "textures": "无（几何 + 色板材质；屏幕由运行时贴图）",
+      "mount": "mount",
+      "nodes": {
+        "body": "壁板、立柱、支架、线缆（原点 = 安装点）",
+        "post-collar": "沿立柱上下滑动（Y，±57 mm）",
+        "arm-1": "绕肩部竖轴转动",
+        "arm-2": "绕肘部竖轴转动",
+        "display": "绕腕部横轴俯仰（建议 ±15°）",
+        "screen-0": "屏幕，UV 0–1，自发光材质 screen-emissive",
+        "mount": "壁板背面中心（贴墙点）",
+        "hinge-1": "肩部转轴",
+        "hinge-2": "肘部转轴",
+        "hinge-3": "腕部俯仰轴",
+        "grip": "屏幕下沿中点"
+      },
+      "context": [
+        { "name": "wall", "c": [0.40, 0.05, 0.03], "size": [2.0, 1.4, 0.06], "rgb": [0.085, 0.09, 0.095], "rough": 0.7 },
+        { "name": "desk", "c": [0.45, -0.345, -0.40], "size": [1.30, 0.05, 0.80], "rgb": [0.07, 0.07, 0.075], "rough": 0.45 }
+      ]
+    }
+  ]
+}
