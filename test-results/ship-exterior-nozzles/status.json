@@ -1,0 +1,334 @@
+{
+  "mode": "isobath-stage2",
+  "capturedAt": "2026-12-04T20:12:30.597Z",
+  "viewport": {
+    "width": 1600,
+    "height": 900
+  },
+  "chromePath": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "backend": "webgpu",
+  "requested": "webgpu",
+  "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "quality": "ultra",
+  "dpr": 1,
+  "version": "0.43.0",
+  "codexDir": "test-results/ship-design/codex",
+  "outDir": "test-results/ship-exterior-nozzles",
+  "shotCount": 3,
+  "errorCount": 0,
+  "errors": [],
+  "shots": [
+    {
+      "id": "01-chase-noon",
+      "index": 1,
+      "group": "追尾视角",
+      "title": "游戏追尾 · 正午大气",
+      "codexFile": "03-chase-game.png",
+      "rawPath": "test-results\\ship-exterior-nozzles\\raw\\01-chase-noon.png",
+      "rendererBackend": "webgpu",
+      "rendererRequested": "webgpu",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "gameState": "space",
+      "viewMode": "chase",
+      "alt": 580,
+      "fov": 52,
+      "calls": 5404,
+      "tris": 98305,
+      "environment": {
+        "atmosphere": 0.685,
+        "day": 1,
+        "sunset": 0,
+        "skyIrradiance": 0.685
+      },
+      "sunAltitudeDeg": 58.04,
+      "landing": {
+        "hoverMode": null,
+        "orbitalStandby": false,
+        "recallInFlight": false,
+        "gearOffsets": [
+          0,
+          0,
+          0
+        ],
+        "padGaps": [],
+        "gearT": 0,
+        "parkAmt": 0
+      },
+      "shipView": {
+        "viewMode": "chase",
+        "viewBlend": 1,
+        "parkedCamBlend": 1,
+        "shipwalk": false,
+        "walkPos": [
+          0,
+          0,
+          -6.4
+        ],
+        "walkYaw": 3.141592653589793,
+        "rampT": 0,
+        "rampTarget": 0,
+        "rampWalkable": false,
+        "seatT": 1
+      },
+      "shipExt": {
+        "exteriorProbe": [
+          {
+            "cubeUV": true,
+            "intensity": 0.34549954156568075,
+            "coat": 0.45,
+            "roughness": 0.66
+          }
+        ],
+        "ssrEnabled": true,
+        "indirectFade": 1,
+        "mode": "atmosphere",
+        "sweepDeg": 0,
+        "radiatorOpen": 0,
+        "liftOpen": 0,
+        "airDensity": 0.6853,
+        "enginePower": 0.1
+      },
+      "framing": {
+        "applicable": true,
+        "inFront": true,
+        "clipped": false,
+        "boundsLocal": {
+          "min": [
+            -18.18239974975586,
+            -1.9199999570846562,
+            -19.11413764953614
+          ],
+          "max": [
+            18.182399749755866,
+            4.215000152587891,
+            18.89467239379882
+          ],
+          "size": [
+            36.364799499511726,
+            6.135000109672546,
+            38.00881004333496
+          ],
+          "center": [
+            3.552713678800501e-15,
+            1.1475000977516172,
+            -0.10973262786865945
+          ]
+        },
+        "minX": 0.1598,
+        "maxX": 0.8402,
+        "minY": 0.5423,
+        "maxY": 0.8043,
+        "widthPct": 68,
+        "heightPct": 26.2,
+        "centerOffsetX": 0,
+        "centerOffsetY": 0.173
+      },
+      "inertMaterials": [],
+      "sceneIdle": false,
+      "extra": {},
+      "warnings": []
+    },
+    {
+      "id": "15-stern-materials",
+      "index": 15,
+      "group": "材质复审",
+      "title": "高机位后 3/4 · 船漆与肩脊反光",
+      "codexFile": "01-stern.png",
+      "rawPath": "test-results\\ship-exterior-nozzles\\raw\\15-stern-materials.png",
+      "rendererBackend": "webgpu",
+      "rendererRequested": "webgpu",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "gameState": "space",
+      "viewMode": "chase",
+      "alt": 620,
+      "fov": 52,
+      "calls": 9813,
+      "tris": 1,
+      "environment": {
+        "atmosphere": 0.68,
+        "day": 1,
+        "sunset": 0,
+        "skyIrradiance": 0.68
+      },
+      "sunAltitudeDeg": 25.05,
+      "landing": {
+        "hoverMode": null,
+        "orbitalStandby": false,
+        "recallInFlight": false,
+        "gearOffsets": [
+          0,
+          0,
+          0
+        ],
+        "padGaps": [],
+        "gearT": 0,
+        "parkAmt": 0
+      },
+      "shipView": {
+        "viewMode": "chase",
+        "viewBlend": 1,
+        "parkedCamBlend": 1,
+        "shipwalk": false,
+        "walkPos": [
+          0,
+          0,
+          -6.4
+        ],
+        "walkYaw": 3.141592653589793,
+        "rampT": 0,
+        "rampTarget": 0,
+        "rampWalkable": false,
+        "seatT": 1
+      },
+      "shipExt": {
+        "exteriorProbe": [
+          {
+            "cubeUV": true,
+            "intensity": 0.34422957194967563,
+            "coat": 0.45,
+            "roughness": 0.66
+          }
+        ],
+        "ssrEnabled": true,
+        "indirectFade": 1,
+        "mode": "atmosphere",
+        "sweepDeg": 0,
+        "radiatorOpen": 0,
+        "liftOpen": 0,
+        "airDensity": 0.6801,
+        "enginePower": 0.1
+      },
+      "framing": {
+        "applicable": true,
+        "inFront": true,
+        "clipped": false,
+        "boundsLocal": {
+          "min": [
+            -18.182399749755863,
+            -1.919999957084652,
+            -19.114137649536133
+          ],
+          "max": [
+            18.182399749755863,
+            4.215000152587893,
+            18.894672393798828
+          ],
+          "size": [
+            36.364799499511726,
+            6.1350001096725455,
+            38.00881004333496
+          ],
+          "center": [
+            0,
+            1.1475000977516205,
+            -0.10973262786865234
+          ]
+        },
+        "minX": 0.0899,
+        "maxX": 0.8187,
+        "minY": 0.2892,
+        "maxY": 0.8715,
+        "widthPct": 72.9,
+        "heightPct": 58.2,
+        "centerOffsetX": -0.046,
+        "centerOffsetY": 0.08
+      },
+      "inertMaterials": [],
+      "sceneIdle": false,
+      "extra": {
+        "yaw": -32.31,
+        "pitch": 20.66,
+        "distance": 65.32,
+        "right": 1.13,
+        "up": -0.35,
+        "opticalFov": 23.17
+      },
+      "warnings": []
+    },
+    {
+      "id": "16-nozzle-aft",
+      "index": 16,
+      "group": "近距评审",
+      "title": "推进器尾端 · 正后近景",
+      "codexFile": "01-stern.png",
+      "rawPath": "test-results\\ship-exterior-nozzles\\raw\\16-nozzle-aft.png",
+      "rendererBackend": "webgpu",
+      "rendererRequested": "webgpu",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "gameState": "space",
+      "viewMode": "chase",
+      "alt": 580,
+      "fov": 52,
+      "calls": 10630,
+      "tris": 1,
+      "environment": {
+        "atmosphere": 0.685,
+        "day": 1,
+        "sunset": 0,
+        "skyIrradiance": 0.685
+      },
+      "sunAltitudeDeg": 32.04,
+      "landing": {
+        "hoverMode": null,
+        "orbitalStandby": false,
+        "recallInFlight": false,
+        "gearOffsets": [
+          0,
+          0,
+          0
+        ],
+        "padGaps": [],
+        "gearT": 0,
+        "parkAmt": 0
+      },
+      "shipView": {
+        "viewMode": "chase",
+        "viewBlend": 1,
+        "parkedCamBlend": 1,
+        "shipwalk": false,
+        "walkPos": [
+          0,
+          0,
+          -6.4
+        ],
+        "walkYaw": 3.141592653589793,
+        "rampT": 0,
+        "rampTarget": 0,
+        "rampWalkable": false,
+        "seatT": 1
+      },
+      "shipExt": {
+        "exteriorProbe": [
+          {
+            "cubeUV": true,
+            "intensity": 0.34549954169278313,
+            "coat": 0.45,
+            "roughness": 0.66
+          }
+        ],
+        "ssrEnabled": true,
+        "indirectFade": 1,
+        "mode": "atmosphere",
+        "sweepDeg": 0,
+        "radiatorOpen": 0,
+        "liftOpen": 0,
+        "airDensity": 0.6853,
+        "enginePower": 0.1
+      },
+      "framing": {
+        "applicable": false
+      },
+      "inertMaterials": [],
+      "sceneIdle": true,
+      "extra": {
+        "yaw": 0,
+        "pitch": 0,
+        "distance": 26.8,
+        "right": -6.65,
+        "up": -1.05,
+        "opticalFov": 28
+      },
+      "warnings": []
+    }
+  ]
+}

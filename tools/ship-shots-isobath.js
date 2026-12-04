@@ -467,7 +467,7 @@ async function captureShot(page, rawDir, scene, {
   errors,
 }) {
   const expectedMode = scene.index === 3 || scene.index === 12 ? 'vacuum'
-    : scene.index === 10 ? 'hover' : [1, 2, 11, 13, 15].includes(scene.index) ? 'atmosphere' : 'parked';
+    : scene.index === 10 ? 'hover' : [1, 2, 11, 13, 15, 16].includes(scene.index) ? 'atmosphere' : 'parked';
   await page.waitForFunction(mode => {
     const s = NMS._internals.ship;
     const target = mode === 'atmosphere' ? 0 : mode === 'hover' ? 29 : 46;
@@ -1048,6 +1048,17 @@ export async function runIsobathShots(argv = []) {
         const { camera } = NMS._internals;
         camera.zoom = 1;
         camera.updateProjectionMatrix();
+      });
+    }
+    if (need('16-nozzle-aft')) {
+      const pose = { yaw: 0, pitch: 0, distance: 26.8, right: -6.65, up: -1.05, opticalFov: 28 };
+      await page.evaluate(({ site, pose }) => {
+        window.__isobath.placeAtmosphericFlight({ siteDir: site.dir, terrainRadius: site.terrainRadius,
+          clearanceM: 580, sunDeg: 32, headingFromSunDeg: 155, pitchRad: -0.10 });
+        window.__isobathPose = pose;
+      }, { site, pose });
+      await captureShot(page, rawDir, sceneById.get('16-nozzle-aft'), {
+        framingApplicable: false, extraInfo: pose, statusShots, errors,
       });
     }
     const statusDoc = {

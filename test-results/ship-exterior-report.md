@@ -1,6 +1,8 @@
 # HALCYON VII「等深线」外形粗模
 
-第 7.8 节已按原设三视图重做顶板和尾肩，待主控核对。[15 号实机图和尺寸对照](ship-exterior-form/review.md) · [三视图轮廓叠图](ship-exterior-form/07-three-view-overlay.png)
+第 7.9 节收进推进器舱的下唇与外侧下缘，上罩斜向后下方包住喷口。每侧三道冰蓝喷缝之间有两层导流叶片，安装在带侧壁的内腔中。截图采用游戏默认的喷流关闭状态，尾端形体待主控复核。[01 正午追尾](ship-exterior-nozzles/raw/01-chase-noon.png) · [15 后上方](ship-exterior-nozzles/raw/15-stern-materials.png) · [16 喷口正后近景](ship-exterior-nozzles/raw/16-nozzle-aft.png)
+
+第 7.8 节顶板和尾斜面已通过复核。[15 号实机图和尺寸对照](ship-exterior-form/review.md) · [三视图轮廓叠图](ship-exterior-form/07-three-view-overlay.png)
 
 2026-12-04 · 尾部形体已通过第 7.5 节复审。阶段二的机头、材质和机构见[最终评审报告](ship-exterior-stage2/review.md)、[同机位船尾对照](ship-exterior-stage2/15-stern-materials-compare.png)和[飞行动作短片](ship-exterior-stage2/flight-cycle.mp4)。
 

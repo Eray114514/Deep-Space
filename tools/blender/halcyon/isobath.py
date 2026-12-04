@@ -280,8 +280,8 @@ def ring(y):
             (b + (w - b) * 0.42, k, 1.08),
             (b + (w - b) * 0.70, blend(k, e, 0.43), 0.98),
             (w - 0.19 * f, e + 0.32, 0.45),
-            (w - 0.43 + 0.40 * f if w > 1 else w * 0.83, e - 0.18 - fore * 0.64, 1.0),
-            (w * 0.86, blend(d, e, 0.47 - fore * 0.15), 1.85),
+            (w - 0.43 - 0.20 * f if w > 1 else w * 0.83, e - 0.18 - fore * 0.64, 1.0),
+            (w * 0.86 - 0.17 * f, blend(d, e, 0.47 - fore * 0.15), 1.85 - 0.79 * f),
             (a + 0.28 if a + 0.28 < w * 0.85 else w * 0.7, d + 0.10, 0.52),
             (0, d, -0.6),
         ]
@@ -562,62 +562,100 @@ def stern_lip(side, u):
     return Vector((tip.x, y, tip.z - 0.219 * (y-tip.y)))
 
 
+# End of the bonded deck. Only the outer engine cap begins its steeper
+# downward rake here; the header above the access ramp keeps its full run.
+def cap_crease(side, u):
+    tip = stern_lip(side, u)
+    return tip.lerp(P(side, F, u), 0.58 * max(0.0, min(1.0, u - 3.0)))
+
+
 def tail_section(side, u, t):
-    upper = stern_lip(side, u)
-    floor = min(belly(side, abs(upper.x)).z, upper.z - 0.52)
-    # The lower casing is broader than the shoulder at the emissive slit.
-    # Both chines turn inboard in plan as they approach the nozzle.
-    low = Vector((upper.x - side*0.13, upper.y-0.38, floor))
-    return low.lerp(upper, t)
+    tip = stern_lip(side, u)
+    floor = min(belly(side, abs(tip.x)).z, tip.z - 0.52)
+    if u == 3:
+        # The mating edge on the fixed ramp cheek is straight.
+        return Vector((tip.x-side*0.13, tip.y-0.38, floor)).lerp(tip, t)
+    shoulder = max(0, min(1, u - 3))
+    # Converge on the nozzle axis and on a shallow transverse arc. The
+    # bottom shoe rolls forward into the belly, clear of the exhaust plane.
+    width = abs(tip.x)
+    exit_x = blend(width, 6.65 + 0.82 * (width - 6.85), shoulder)
+    exit_y = blend(tip.y, 18.91 - 0.34 * abs(exit_x - 6.75), shoulder)
+    floor_z = blend(floor, max(floor, -0.42), shoulder)
+    heel = Vector((side * (exit_x - 0.11), exit_y - 1.00, floor_z))
+    exit_top_z = blend(blend(floor, tip.z, 0.59), min(tip.z-0.12, 1.30), shoulder)
+    exit_top = Vector((side * exit_x, exit_y, exit_top_z))
+    exit_bottom = exit_top + Vector((-side*0.045, -0.22, -min(0.88, (exit_top_z-floor_z)*0.77)))
+    if t <= 0.26:
+        return heel.lerp(exit_bottom, t / 0.26)
+    if t <= 0.62:
+        return exit_bottom.lerp(exit_top, (t-0.26) / 0.36)
+    return exit_top.lerp(cap_crease(side, u), (t-0.62) / 0.38)
+
+
+NOZZLE_RAILS = (3, 3.45, 4, 5, 6, 6.55, 7)
+DECK_RAILS = (0, 1, 2) + NOZZLE_RAILS
+SLIT_ROWS = (0.32, 0.44, 0.56)
+
+
+def heel_join(side, u):
+    # The lower skirt ends at chine 8. The side return closes 8 back to 7.
+    return belly(side, min(abs(P(side,F,u).x), abs(P(side,F,8).x)))
+
+
+def nozzle_insert(side, u0, u1):
+    def at(u, height, recess):
+        return tail_section(side, u, height) - Vector((0, recess, 0))
+
+    # Reveal the depth of the throat at its sill, ceiling and two jambs.
+    shell = [at(u, h, 0) for u, h in [(u0,0.26), (u1,0.26), (u1,0.62), (u0,0.62)]]
+    back = [p - Vector((0, 0.36, 0)) for p in shell]
+    skin('Nozzle back wall', back, graph, (0,1,0), 0.030)
+    for i, outward in [(0,(0,0,1)), (2,(0,0,-1)),
+                       (3,(side,0,0)), (1,(-side,0,0))]:
+        if (i == 3 and u0 != 3.45) or (i == 1 and u1 != 6.55):
+            continue
+        j = (i + 1) % 4
+        skin('Nozzle liner', [shell[i],shell[j],back[j],back[i]], ti, outward, 0.026, 0.008)
+    # Each slot sits on a recessed emitter rail. Vanes in front of and
+    # between the rails show the gas path even with the plume switched off.
+    for h in SLIT_ROWS:
+        face = [at(u, t, 0.15) for u,t in [(u0,h-0.017),(u1,h-0.017),(u1,h+0.017),(u0,h+0.017)]]
+        skin('Injector rail', face, graph, (0,1,0), 0.095, 0.007)
+        narrow = [(u0,h-0.012),(u1,h-0.012),(u1,h+0.012),(u0,h+0.012)]
+        skin('Recessed ion slit', [at(u,t,0.142) for u,t in narrow], hot, (0,1,0), 0.012, 0.003)
+    for h in (0.38, 0.50):
+        vane = [at(u0,h,0.065), at(u1,h,0.065), at(u1,h+0.035,0.34), at(u0,h+0.035,0.34)]
+        skin('Exhaust guide vane', vane, ti, (0,0,1), 0.038, 0.008)
+    # A thin ceramic web supports the vanes at each facet junction.
+    if u0 > 3.45:
+        web = [at(u0, t, d) for t,d in [(0.26,0.046),(0.62,0.046),(0.62,0.35),(0.26,0.35)]]
+        skin('Vane support', web, tile, (side,0,0), 0.048, 0.008)
 
 
 for side in (-1, 1):
-    facets = [3, 3.45, 4, 5, 6, 6.55, 7]
-    for u0, u1 in zip(facets, facets[1:]):
-        mouth = 3.45 <= u0 and u1 <= 6.55
-        for t0, t1, material in [
-            (0, 0.25, tile),
-            (0.25, 0.33, graph),
-            (0.33, 0.50, carbon),
-            (0.50, 0.72, graph),
-            (0.72, 1, main),
-        ]:
-            p0, p1, p2, p3 = [tail_section(side, u, t) for u, t in [(u0, t0), (u1, t0), (u1, t1), (u0, t1)]]
-            if mouth and t0 == 0.33:
-                inset = Vector((0, -0.32, 0))
-                lip = [p0, p1, p2, p3]
-                skin('Exhaust liner', [p + inset for p in lip], seal, (0, 1, 0))
-                for i, (a, b) in enumerate(zip(lip, lip[1:] + lip[:1])):
-                    if i in (0, 2) or (i == 3 and u0 == 3.45) or (i == 1 and u1 == 6.55):
-                        skin('Machined exhaust lip', [a, b, b + inset, a + inset], ti, (0, 1, 0), 0.032)
-                for f in (0.30, 0.72):
-                    line('Ion injector', [p0.lerp(p3, f) + inset * 0.86, p1.lerp(p2, f) + inset * 0.86], 0.036, hot)
+    for u0, u1 in zip(NOZZLE_RAILS, NOZZLE_RAILS[1:]):
+        for t0, t1, material in [(0,0.26,tile), (0.26,0.62,graph), (0.62,1,main)]:
+            if t0 == 0.26 and 3.45 <= u0 and u1 <= 6.55:
+                nozzle_insert(side, u0, u1)
             else:
-                skin('Raked shoulder plate', [p0, p1, p2, p3], material, (0, 1, 0), 0.058)
+                pts = [tail_section(side, u, t) for u,t in [(u0,t0),(u1,t0),(u1,t1),(u0,t1)]]
+                skin('Nozzle cowl', pts, material, (0,1,0), 0.048, 0.021)
         a, b = tail_section(side, u0, 0), tail_section(side, u1, 0)
         skin(
             'Keel return',
-            [a, b, belly(side, abs(P(side, F, u1).x)), belly(side, abs(P(side, F, u0).x))],
+            [a, b, heel_join(side, u1), heel_join(side, u0)],
             tile,
             (0, 0, -1),
         )
-    # Upper nozzle armour turns down into the exhaust: a hatch and a row
-    # of four captive heads give the terminal facet a manufacturing scale.
-    c = tail_section(side, 4.62, 0.85)
-    across = tail_section(side, 4.72, 0.85) - c
-    climb = tail_section(side, 4.62, 0.89) - c
-    r, up, n = plate_basis(across * side, climb, (0, 1, 1))
-    cover(c + n * 0.024, r, up, n, 0.62)
-    for u in (4.11, 4.22, 4.84, 4.95, 5.24, 5.49, 5.74):
-        q = tail_section(side, u, 0.77)
-        rod('Captive armour head', q + n * 0.003, q + n * 0.013, 0.023, ti, 12)
-    top = stern_lip(side, 7)
-    skin(
-        'Outer chine end',
-        [top, tail_section(side, 7, 0.5), tail_section(side, 7, 0), belly(side, abs(top.x))],
-        tile,
-        (side, 0, 0),
-    )
+    # Close the swept outer flank against the same four profile rails as
+    # the cowl, so the ceramic underside cannot project as a separate chin.
+    for a,b in [(0,0.26),(0.26,0.62),(0.62,1)]:
+        rim = P(side,F,8)
+        fore = rim.lerp(P(side,F,7), a)
+        end = rim.lerp(P(side,F,7), b)
+        skin('Nozzle flank return', [fore, end, tail_section(side,7,b), tail_section(side,7,a)],
+             tile, (side,0,0), 0.035, 0.012)
 # Moving foil. Thin higher aspect outer panels pivot around a vertical pin in the fixed glove.
 
 
@@ -704,9 +742,9 @@ def ramp_point(t, side, outer=False):
 
 # Fixed upper transom. The lower fairing and toe plate swing down together.
 for side in (-1, 1):
-    for u0, u1 in zip(range(7), range(1,8)):
+    for u0, u1 in zip(DECK_RAILS, DECK_RAILS[1:]):
         a, b = P(side, F, u0), P(side, F, u1)
-        la, lb = stern_lip(side, u0), stern_lip(side, u1)
+        la, lb = cap_crease(side, u0), cap_crease(side, u1)
         skin('Folded stern skin', [a, b, lb, la], main, (0, 0, 1), 0.062, 0.019)
         if u1 <= 2:
             skin('Brow underside', [la, lb, lb + Vector((0,-0.13,-0.045)),
@@ -938,7 +976,7 @@ def far_shell():
     vertices = []
     faces = []
     ids = []
-    materials = [main, graph, carbon, tile, optic, seal]
+    materials = [main, graph, carbon, tile, optic, seal, hot]
 
     def face(points, mat):
         first = len(vertices)
@@ -958,19 +996,23 @@ def far_shell():
         def aft_face(points, material):
             face(points if side > 0 else points[::-1], material)
 
-        for u in range(3, 7):
-            for a, b in [(0, 0.5), (0.5, 0.72), (0.72, 1)]:
-                aft_face(
-                    [
-                        tail_section(side, u, a),
-                        tail_section(side, u, b),
-                        tail_section(side, u + 1, b),
-                        tail_section(side, u + 1, a),
-                    ],
-                    graph if a else tile,
-                )
-        for u in range(7):
-            aft_face([P(side, F, u), P(side, F, u+1), stern_lip(side,u+1), stern_lip(side,u)], main)
+        for u,v in zip(NOZZLE_RAILS, NOZZLE_RAILS[1:]):
+            bands = [(0,0.26,tile),(0.26,0.62,graph),(0.62,1,main)]
+            if 3.45 <= u and v <= 6.55:
+                levels = sorted([0.26,0.62] + [h+d for h in SLIT_ROWS for d in (-0.012,0.012)])
+                bands = [(0,0.26,tile),(0.62,1,main)] + [
+                    (a,b,hot if i % 2 else graph) for i,(a,b) in enumerate(zip(levels,levels[1:]))]
+            for a,b,material in bands:
+                aft_face([tail_section(side,u,a), tail_section(side,u,b),
+                          tail_section(side,v,b), tail_section(side,v,a)], material)
+            aft_face([tail_section(side,u,0), tail_section(side,v,0),
+                      heel_join(side,v), heel_join(side,u)], tile)
+        rim = P(side,F,8)
+        for a,b in [(0,0.26),(0.26,0.62),(0.62,1)]:
+            aft_face([rim.lerp(P(side,F,7),a), tail_section(side,7,a),
+                      tail_section(side,7,b), rim.lerp(P(side,F,7),b)], tile)
+        for u,v in zip(DECK_RAILS, DECK_RAILS[1:]):
+            aft_face([P(side,F,u), P(side,F,v), cap_crease(side,v), cap_crease(side,u)], main)
         heel, tip = [Vector(ramp_point(t, side, True)) for t in (0, 1)]
         oh, ot = [p + Vector((side, -0.70, 0.10)) * d for p, d in [(heel, 0.55), (tip, 2.18)]]
         top, shoulder = stern_lip(side, 2), stern_lip(side, 3)
