@@ -22,7 +22,7 @@ fn unpackRadiance(bits: u32) -> vec3f {
   return v.rgb*(v.a*255.0/16.0);
 }`;
 
-export function lightingShader(source) {
+export function lightingShader(source, water = false) {
   return surfaceCodec + /* wgsl */`
 var<private> lightingMaterial: vec2u;
 var<private> lightingEnvironment: u32;
@@ -33,6 +33,9 @@ fn exportMaterial(n: vec3f, roughness: f32, metalness: f32, albedo: vec3f) {
 fn coveredMaterial(alpha: f32) -> vec2u {
   let coverage = select(0u,u32(clamp(alpha,0.0,1.0)*255.0),lightingMaterial.y != 0u);
   return vec2u(lightingMaterial.x,(lightingMaterial.y & 0x00ffffffu) | (coverage << 24u));
+}
+fn localFillShare(position: vec3f) -> f32 {
+  return ${water ? '0.0' : 'CameraPairData.jitter.z * (1.0-smoothstep(48.0,125.0,length(position)))'};
 }
 ` + source.replace(/\/\/ @lighting (.*)/g, '$1');
 }
