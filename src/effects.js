@@ -15,6 +15,8 @@ import { applyProbeParallax, probeFrame } from './halcyon/gfx/probe-parallax.js'
 import { SHIPS } from './halcyon/ship/registry.js';
 import { setMaterialEnvironmentIntensity } from './pbr-materials.js';
 
+const LEGACY_PLUMES = new URLSearchParams(globalThis.location?.search ?? '').get('plumes') === '1';
+
 const Y = new THREE.Vector3(0, 1, 0);
 const X = new THREE.Vector3(1, 0, 0);
 const SKY_SUNSET_TINT = new THREE.Color(1.35, 0.22, 0.035);
@@ -694,7 +696,9 @@ export class Ship {
     // seamless and keeps the GPU uniform precise during arbitrarily long runs.
     this.t = (this.t + Math.max(0, dt)) % (Math.PI * 2);
     const t = this.t;
-    const exhaustVisible = !parked || power > .032;
+    // The sprite plume and throat halo read as a dated billboard; they stay off
+    // until a proper exhaust effect replaces them (`?plumes=1` shows the old rig).
+    const exhaustVisible = LEGACY_PLUMES && (!parked || power > .032);
     const visibilityChanged = this.exhaustVisible !== exhaustVisible;
     this.exhaustVisible = exhaustVisible;
 
@@ -719,7 +723,7 @@ export class Ship {
       if (r.material.uniforms.uBoost) r.material.uniforms.uBoost.value = this.engineBoostSmoothed;
     }
     const injector = this.mats['drive-slit'];
-    if (injector) injector.emissiveIntensity = parked ? 0 : 0.92 + power * 0.80;
+    if (injector) injector.emissiveIntensity = parked ? 0 : LEGACY_PLUMES ? 0.92 + power * 0.80 : 0.22 + power * 0.18;
     shipEngine.uShipEnginePower.value = power;
 
     /* strobes — kept modest so the bloom chain never saturates */
