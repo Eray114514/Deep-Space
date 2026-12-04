@@ -89,6 +89,21 @@ export class LocalTransport {
     view.epoch=state.epoch;
   }
 
+  prewarm() {
+    const pass = this.pass;
+    const reflect = pass.reflections && pass.debug !== 'diffuse';
+    const debug = !!pass.debug;
+    const tasks = [
+      pass.prewarmPipeline(reflect ? 'local diffuse and reflection' : 'local diffuse gather',
+        reflect ? combinedShader : diffuseShader, ['rgba16float', 'rgba8unorm']),
+      pass.prewarmPipeline('local light reprojection', denoiseShader, ['rgba16float']),
+      pass.prewarmPipeline(debug ? 'local light diagnostic' : 'local light composite',
+        debug ? diagnosticShader : compositeShader, [debug ? 'rgba8unorm' : additiveHDR]),
+    ];
+    if (reflect) tasks.push(this.depthPyramid.prewarm(pass));
+    return Promise.all(tasks);
+  }
+
   release(view) {
     for (const texture of [view.raw,...view.guide,...view.history]) texture.destroy();
   }

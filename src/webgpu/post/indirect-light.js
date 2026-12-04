@@ -18,6 +18,7 @@ export class IndirectLight {
     this.groundShare = 0.30;
     this.transport = new LocalTransport(this);
     this.pipelines = new Map();
+    this.pendingPipelines = new Map();
   }
 
   get enabled() { return !!this.debug || this.diffuse || this.reflections; }
@@ -54,6 +55,30 @@ export class IndirectLight {
     if (!active && this.active) this.transport.dispose();
     this.active = active;
     return active;
+  }
+
+  prewarmPipeline(label, code, formats) {
+    if (this.pipelines.has(label)) return Promise.resolve(this.pipelines.get(label));
+    if (this.pendingPipelines.has(label)) return this.pendingPipelines.get(label);
+    const module = this.device.createShaderModule({ label, code: triangle + code });
+    const promise = this.device.createRenderPipelineAsync({ label, layout: 'auto',
+      vertex: { module, entryPoint: 'vs' },
+      fragment: { module, entryPoint: 'fs', targets: formats.map(f => typeof f === 'string' ? { format: f } : f) } })
+      .then(pipe => {
+        if (!this.pipelines.has(label)) this.pipelines.set(label, pipe);
+        this.pendingPipelines.delete(label);
+        return this.pipelines.get(label);
+      }).catch(error => {
+        this.pendingPipelines.delete(label);
+        throw error;
+      });
+    this.pendingPipelines.set(label, promise);
+    return promise;
+  }
+
+  async prewarm() {
+    if (!this.enabled) return;
+    await this.transport.prewarm();
   }
 
   pipeline(label, code, formats) {

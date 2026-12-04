@@ -33,6 +33,13 @@ export class ReflectionDepth {
     return this.all;
   }
 
+  prewarm(pass) {
+    return Promise.all([
+      pass.prewarmPipeline('local reflection depth', firstLevel, ['r32float', 'rgba16float']),
+      pass.prewarmPipeline('local reflection depth mip', nextLevel, ['r32float', 'rgba16float']),
+    ]);
+  }
+
   dispose() {
     this.texture?.destroy();
     this.radiance?.destroy();

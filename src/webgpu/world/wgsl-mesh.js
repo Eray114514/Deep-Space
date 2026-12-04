@@ -656,12 +656,14 @@ export class WgslWorldRenderer {
 
   // Enumerate the variants synchronously, while the caller owns the temporary
   // layer mask and visibility. Await only GPU compilation, after restoration.
-  prewarm(scene, camera, target, { foreground, parked } = {}) {
+  prewarm(scene, camera, target, { foreground, parked, temporal = false, lighting = false } = {}) {
     this.renderer.initRenderTarget(target);
     const color = this.gpuTexture(target.texture);
     const depth = this.gpuTexture(target.depthTexture || this.renderer._textures.get(target).depthTexture);
     const pending = new Set();
-    if (foreground?.msaaSamples > 1) pending.add(this.#primePipeline(color.format, 'depth32float', foreground.msaaSamples, true));
+    if (foreground?.msaaSamples > 1 && !temporal && !lighting) {
+      pending.add(this.#primePipeline(color.format, 'depth32float', foreground.msaaSamples, true));
+    }
     const foregroundLayers = new THREE.Layers();
     foregroundLayers.disableAll();
     for (const layer of foreground?.layers || []) foregroundLayers.enable(layer);
@@ -673,25 +675,47 @@ export class WgslWorldRenderer {
       const inParked = parked?.layers.some(layer => mesh.layers.isEnabled(layer));
       if (!inWorld && !inForeground && !inParked) return;
       const instanced = Boolean(mesh.isInstancedMesh);
+      const streamMask = (temporal || lighting) ? temporalStreams(mesh) : 0;
       for (const material of [].concat(mesh.material || [])) {
         const desc = resolveWorldMaterial(material);
         if (!desc || (mesh.isPoints && !desc.pointSprites)) continue;
         const state = this.meshState(material, mesh);
+        for (const slot of state.textures) {
+          const texture = desc.uniforms[slot.uniform]?.value;
+          if (texture) this.gpuTexture(texture, slot.texelData);
+        }
         const useColor = Boolean(instanced && desc.instanceColorVertex && mesh.instanceColor);
         const layout = this.vertexLayout(state, mesh.geometry, instanced, useColor, !!mesh.isPoints);
         const split = !mesh.isPoints && material.transparent && material.side === THREE.DoubleSide && !material.forceSinglePass;
         const front = desc.phase === 'transparent' && mesh.matrixWorld.determinant() < 0 ? 'cw' : 'ccw';
-        const warmColor = (samples, clip) => {
+        const baseKind = desc.phase === 'transparent' ? 'temporal-blend' : 'temporal';
+        const kinds = [];
+        if (!temporal) kinds.push('color');
+        if (temporal) kinds.push(`${baseKind}:${streamMask}`);
+        if (lighting) kinds.push(`${baseKind}-light:${streamMask}`);
+        const warmColor = (kind, samples, clip) => {
           for (const side of split ? DOUBLE_DRAW : SINGLE_DRAW) {
-            pending.add(this.pipeline(material, state, 'color', color.format, depth.format, instanced, layout,
+            pending.add(this.pipeline(material, state, kind, color.format, depth.format, instanced, layout,
               samples, clip, side, front, true));
           }
         };
-        if (inWorld) warmColor(depth.sampleCount, false);
-        if (inForeground && foreground.msaaSamples > 1) warmColor(foreground.msaaSamples, true);
-        // Keeping scene depth selects the single-sample HDR target even for
-        // a layer that normally uses the multisampled foreground projection.
-        if (inForeground || inParked) warmColor(1, true);
+        const warmPass = () => {
+          for (const kind of kinds) {
+            const isTemporal = kind !== 'color';
+            if (inWorld) warmColor(kind, isTemporal ? 1 : depth.sampleCount, false);
+            if (!isTemporal && inForeground && foreground.msaaSamples > 1) warmColor(kind, foreground.msaaSamples, true);
+            // Keeping scene depth or drawing with TemporalInputs selects the
+            // single-sample HDR target even for multisampled foreground layers.
+            if (inForeground || inParked) warmColor(kind, 1, true);
+          }
+        };
+        warmPass();
+        // Transparent coats that toggle depthWrite at runtime (e.g. canopy coat
+        // fading as the camera crosses the glass) need both depth-write variants.
+        if (desc.phase === 'transparent' && material.depthWrite === true) {
+          material.depthWrite = false;
+          try { warmPass(); } finally { material.depthWrite = true; }
+        }
         if (mesh.castShadow && !mesh.isPoints && desc.castShadow !== false) {
           const shadowLayout = this.vertexLayout(state, mesh.geometry, instanced);
           pending.add(this.pipeline(material, state, 'shadow', null, SHADOW_FORMAT, instanced, shadowLayout,
