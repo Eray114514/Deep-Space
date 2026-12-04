@@ -10,6 +10,9 @@ from .expedition_fitout import pitch
 from .interior import crate
 
 
+from .surfacing import metric_uv
+
+
 def print_plate(k, center, right, up, width, height, vmin, vmax, artwork='survey-plates.png', key='survey-print'):
     plate = bpy.data.materials.get(key)
     if plate is None:
@@ -92,7 +95,7 @@ def cockpit_liner(k):
     k.box('metalDark',(2.45,.018,4.90),(0,1.048,-7.35),bevel=.006)
     for s in (-1,1):
         for n in range(4):
-            k.box('deckMat',(.52,.020,.72),(s*1.16,1.058,-5.35-n*.76),bevel=.010)
+            metric_uv(k.box('deckRunner',(.52,.020,.72),(s*1.16,1.058,-5.35-n*.76),bevel=.010))
             k.box('metal',(.54,.012,.024),(s*1.16,1.064,-5.73-n*.76),bevel=.003)
         k.tube('metal',[(s*.27,1.10,-6.08),(s*.27,1.10,-7.88)],.024,14)
         k.box('metalDark',(.07,.022,1.88),(s*.27,1.068,-6.98),bevel=.005)
@@ -133,24 +136,6 @@ def fitted_cabin(k):
     print_plate(k,(-2.50,1.58,-1.786),(1,0,0),(0,1,0),1.03,.515,.5,.999)
     k.box('metalDark',(1.08,.30,.042),(-2.49,1.40,1.745),bevel=.016)
     print_plate(k,(-2.49,1.40,1.770),(1,0,0),(0,1,0),1.03,.257,.251,.499)
-    # Crisp structural window frames and overhead shade tracks replacing the lumpy bent pipes.
-    for s in (-1,1):
-        # Solid inner side liner ahead of the hab window (z=-3.08 .. -1.60) closes the dark corner beside the desk.
-        k.box('panelGrey',(.14,2.04,1.52),(s*3.38,1.86,-2.34),bevel=.016)
-        # The former panoramic side opening now has an insulated pressure liner.
-        for z in (-.76,.86,2.48,4.10):
-            k.box('panelGrey',(.105,1.98,1.60),(s*3.48,1.83,z),bevel=.028)
-        for z in (-1.60,1.91,4.87):
-            k.box('metalDark',(.14,2.04,.14),(s*3.42,1.88,z),bevel=.014)
-            k.box('panelGrey',(.09,1.98,.08),(s*3.34,1.88,z),bevel=.008)
-        k.box('metalDark',(.16,.075,6.54),(s*3.26,.88,1.62),bevel=.012)
-        k.box('panelDark',(.22,.10,6.54),(s*3.28,2.80,1.62),bevel=.014)
-        k.quads('panelGrey', [[(s*3.26,.83,-1.64),(s*4.08,1.09,-1.64),
-                              (s*4.12,1.09,4.91),(s*3.26,.83,4.91)]],
-                toward=(0,2,2),name='window-reveal')
-        k.quads('panelWhite',[[(s*2.43,2.98,-2.93),(s*3.31,2.73,-2.93),
-                              (s*3.31,2.73,5.27),(s*2.43,2.98,5.27)]],
-                toward=(0,1.4,0),name='ceiling-return')
     # A pocket bulkhead gives the cargo bay an air seal and a visible opening cycle.
     for s,tag in [(-1,'port'),(1,'stbd')]:
         x=s*.47
@@ -205,12 +190,6 @@ def fitted_cabin(k):
         k.quads('panelGrey',[[(s*2.37,2.89,5.53),(s*2.81,2.43,5.53),
                               (s*2.81,2.43,14.98),(s*2.37,2.89,14.98)]],
                 toward=(0,1,10),name='cargo-cove')
-    for i in range(5):
-        z=-2.12+i*1.49
-        k.box('panelDark',(1.32,.022,1.46),(0,.01,z),bevel=.010)
-        k.box('deckMat',(1.23,.022,1.38),(0,.024,z),bevel=.010)
-        for s in (-1,1):
-            k.box('metal',(.036,.021,1.38),(s*.654,.022,z),bevel=.005)
 
 def wash_counter(k):
     # The counter and its deep-drawn bowl are one sheet. Start at the outside

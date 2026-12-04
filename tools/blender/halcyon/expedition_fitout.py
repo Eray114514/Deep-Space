@@ -128,18 +128,7 @@ def flight_deck(k):
 
 
 def cabin(k):
-    # Liners have a hard sill, a window reveal and removable overhead panels.
-    for y in [-2.9,-1.45,0,1.45,2.90,4.35]:
-        for s in (-1,1):
-            x=s*3.29
-            k.box('panelWhite',(.12,.74,1.39),(x,.42,y+.65),bevel=.024)
-            k.box('metalDark',(.24,.095,1.42),(s*3.23,.83,y+.65),bevel=.018)
-            k.box('panelGrey',(.38,.13,1.40),(s*2.78,2.84,y+.65),bevel=.022)
-        k.box('panelWhite',(4.91,.12,1.39),(0,2.98,y+.65),bevel=.024)
-        from . import bake as _bake
-        sconce = k.box('panelGrey',(.47,.08,1.24),(1.61,2.882,y+.65),bevel=.016)
-        _bake.refine(sconce, max_edge=0.075, passes=4)
-        k.box('lampWarm',(.033,.022,.92),(1.39,2.832,y+.65),bevel=.005)
+    # Habitation liners, ceiling and deck plates live in surfacing.py.
     for i in range(7):
         z=5.98+i*1.35
         for s in (-1,1):
@@ -151,8 +140,6 @@ def cabin(k):
             k.box('metalDark',(.12,.33,.085),(s*2.59,2.0,z-.58),bevel=.012)
         k.box('panelGrey',(4.75,.11,1.28),(0,2.89,z),bevel=.020)
         k.box('lampStrip',(.11,.026,.90),(0,2.817,z),bevel=.005)
-        for s in (-1,1):
-            k.box('deckMat',(.78,.016,1.24),(s*1.10,.012,z),bevel=.006)
     # Recessed guide lights and threshold inlays lead from the pressure leaf to the lab.
     for side in (-1, 1):
         for z in (6.6, 8.6, 10.6, 12.6, 14.3):

@@ -82,7 +82,7 @@ const SATIN = { relief: 'satin', interiorRelief: 'satin', rough: 0.03, noise: 0.
 FINISH.trim.inside = { color: [0.40, 0.41, 0.43], metalness: 1, roughness: 0.2, spec: SATIN };          // gunmetal frames and struts
 FINISH.metalDark.inside = { color: [0.30, 0.305, 0.32], metalness: 1, roughness: 0.26, spec: SATIN };   // gunmetal mechanical
 FINISH.metal.inside = { color: [0.56, 0.56, 0.57], metalness: 1, roughness: 0.2, spec: SATIN };         // bare titanium
-FINISH.panelGrey.inside = { color: [0.15, 0.155, 0.165], metalness: 0, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.1, spec: SATIN };   // gloss grey paint
+FINISH.panelGrey.inside = { color: [0.15, 0.155, 0.165], metalness: 0, roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.32, spec: SATIN };   // satin grey paint
 FINISH.panelDark.inside = { color: [0.022, 0.024, 0.027], metalness: 0, roughness: 0.62, clearcoat: 0.7, clearcoatRoughness: 0.3, spec: SATIN }; // satin black anti-glare
 FINISH['ceramic-print'] = FINISH.hull;
 FINISH['Survey optics'] = { tint: 0, rough: 0, grime: 0.02, noise: 0.02, coat: 1.0, coatRough: 0.03, metalOverride: 0.86, roughOverride: 0.06 };
@@ -92,12 +92,58 @@ FINISH.linen = { tint: 0.05, rough: 0.04, grime: 0.06, noise: 0.08, relief: 'wea
 FINISH['core-basalt'] = { tint: 0, rough: 0.1, grime: 0, noise: 0.21, core: true, relief: 'leather' };
 FINISH['equipment-enamel'] = { tint: 0.06, rough: 0.07, grime: 0.035, noise: 0.08, coat: 0.45, coatRough: 0.18, relief: 'anodized', metalOverride: 0.48, roughOverride: 0.34 };
 FINISH['Bamboo composite'] = { tint: 0.06, rough: 0.12, grime: 0.02, noise: 0.10, laminate: true };
+// Interior surfacing: deck plates, wall panels and ceiling (tools/blender/halcyon/surfacing.py).
+// Their grain and relief come from the detail textures (DETAIL below), so the procedural relief stays off.
+FINISH.deckPlate = { tint: 0.22, rough: 0.10, grime: 0.10, noise: 0.06, wear: 0.4, bare: [0.52, 0.54, 0.57], bareMetal: 0.9 };
+FINISH.deckRunner = { ...FINISH.deckPlate, tint: 0.14 };
+FINISH.deckTread = { tint: 0.16, rough: 0.10, grime: 0.16, noise: 0.08, wear: 0.6, bare: [0.66, 0.68, 0.71], bareMetal: 1 };
+FINISH.wallPanel = { tint: 0.08, rough: 0.06, grime: 0.04, noise: 0.05, wear: 0.25, bare: PRIMER, bareMetal: 0 };
+FINISH.wallSoft = { tint: 0.06, rough: 0.05, grime: 0.03, noise: 0.05 };
+FINISH.ceilingPanel = { tint: 0.06, rough: 0.04, grime: 0.02, noise: 0.04 };
+FINISH.panelWhite.interiorRelief = 'anodized';   // the quilt reads as a dropped-ceiling grid inside
 const DEFAULT_FINISH = { tint: 0.1, rough: 0.1, grime: 0.1, noise: 0.08 };
+
+/* Interior palette, graphite with an ice-blue accent (user-approved 2026-12-04):
+   sRGB colour, roughness, metalness. Only the cabin and flight-deck clones take
+   it; the same material names outside the hull keep their exterior finish. */
+const INTERIOR_PALETTE = {
+  panelWhite: ['5b5e62', 0.55, 0.05], hull: ['4b4e52', 0.5, 0.1], panelGrey: ['3a3d40', 0.5, 0.05],
+  panelDark: ['1d1f22', 0.6, 0], deckMat: ['232527', 0.9, 0], metalDark: ['5c5f63', 0.34, 1],
+  metal: ['8e9196', 0.28, 1], trim: ['6c6f74', 0.3, 1], fabric: ['33373c', 0.88, 0], linen: ['80848a', 0.8, 0],
+  'equipment-enamel': ['2a2d31', 0.42, 0.3], accent: ['5d8497', 0.3, 0.6], 'Bamboo composite': ['2b2d31', 0.5, 0.1],
+  crateGrey: ['4e5256', 0.45, 0.5], cushion: ['26282b', 0.9, 0], rubber: ['141618', 0.6, 0],
+  crateOrange: ['b8562a', 0.8, 0.1], fabricOrange: ['b8562a', 0.9, 0],
+  deckPlate: ['55595e', 0.62, 0.15], deckRunner: ['303338', 0.58, 0.15], deckTread: ['6a6e73', 0.42, 0.9],
+  wallPanel: ['767a80', 0.5, 0.05], wallSoft: ['4b5056', 0.8, 0], ceilingPanel: ['8d9196', 0.72, 0],
+};
+/* Scanned surface detail (assets/halcyon/surfacing, CC0): [set, metres per repeat,
+   normal strength]. The detail map is grey with a mean of 0.8, so the colour is
+   lifted to compensate. Needs the 'Metric' UVs the surfacing builder writes. */
+const DETAIL = {
+  deckPlate: ['deck-coating', 0.9, 0.8], deckRunner: ['deck-coating', 0.9, 0.8],
+  deckTread: ['tread-plate', 0.55, 1.0], wallPanel: ['panel-satin', 1.2, 0.5],
+  wallSoft: ['leather-pad', 0.45, 0.9], ceilingPanel: ['ceiling-matte', 1.0, 0.5],
+};
+const DETAIL_MEAN = 0.8;
+const detailLoader = new THREE.TextureLoader();
+const detailTextures = new Map();
+function detailTexture(set, kind, size) {
+  const key = `${set}|${kind}|${size}`;
+  if (!detailTextures.has(key)) {
+    const texture = detailLoader.load(`/assets/halcyon/surfacing/${set}-${kind}.jpg`);
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(1 / size, 1 / size);
+    texture.anisotropy = 8;
+    if (kind === 'detail') texture.colorSpace = THREE.SRGBColorSpace;
+    detailTextures.set(key, texture);
+  }
+  return detailTextures.get(key);
+}
 
 /* display intensities: the file's values are tuned as Cycles light sources */
 const EMISSIVE = {
   'position-port': 1.7, 'position-starboard': 1.7, 'drive-slit': 1.40, 'radiator-core': 0.65, lampWarm: 1.26, lampCool: 1.24, lampAmber: 2.6, lampCyan: 1.5, lampStrip: 2.2,
-  lampWhite: 4.0, lampRed: 5.0, lampGreen: 5.0, strobe: 0.05,
+  lampNeutral: 1.5, lampGuide: 0.9, lampWhite: 4.0, lampRed: 5.0, lampGreen: 5.0, strobe: 0.05,
   btnGreen: 1.8, btnAmber: 1.8, btnWhite: 1.8, engineCore: 3.2, screen: 1.0,
 };
 
@@ -525,6 +571,20 @@ ${RELIEF_LIB}`)
         copy.clearcoat = inside.clearcoat ?? 0;
         copy.clearcoatRoughness = inside.clearcoatRoughness ?? 0.2;
       }
+    }
+    const palette = INTERIOR_PALETTE[name];
+    if (palette) {
+      copy.color.set('#' + palette[0]);
+      copy.roughness = palette[1];
+      copy.metalness = palette[2];
+    }
+    const detail = DETAIL[name];
+    if (detail) {
+      const [set, size, strength] = detail;
+      copy.map = detailTexture(set, 'detail', size);
+      copy.normalMap = detailTexture(set, 'normal', size);
+      copy.normalScale.set(strength, strength);
+      copy.color.multiplyScalar(1 / DETAIL_MEAN);
     }
     install(copy, { ...spec, ...(inside?.spec || {}), interior: true }, name);
     return copy;

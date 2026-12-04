@@ -36,6 +36,13 @@ PALETTE = {
     'crateGrey':  ((0.30, 0.32, 0.33), 0.3, 0.55),
     'crateOrange': ((0.62, 0.24, 0.05), 0.1, 0.55),
     'deckMat':    ((0.045, 0.047, 0.05), 0.0, 0.9),    # rubber walkway
+    # ---- interior surfacing (surfacing.py); the game adds scanned detail by name
+    'deckPlate':  ((0.058, 0.064, 0.072), 0.15, 0.62),  # coated deck plate
+    'deckRunner': ((0.024, 0.027, 0.032), 0.15, 0.58),  # walkway plates
+    'deckTread':  ((0.10, 0.11, 0.12), 0.9, 0.42),     # tread plate
+    'wallPanel':  ((0.18, 0.19, 0.21), 0.05, 0.5),     # hard wall panels
+    'wallSoft':   ((0.068, 0.076, 0.087), 0.0, 0.8),   # padded wall panels
+    'ceilingPanel': ((0.26, 0.28, 0.30), 0.0, 0.72),
 }
 
 
@@ -149,6 +156,8 @@ def library(debug=False):
     lib['btnWhite'] = emissive('btnWhite', (0.9, 0.95, 1.0), 3.0, debug)
     lib['strobe'] = emissive('strobe', (1.0, 1.0, 1.0), 10.0, debug)
     lib['lampStrip'] = emissive('lampStrip', (0.75, 0.9, 1.0), 4.0, debug)
+    lib['lampNeutral'] = emissive('lampNeutral', (1.0, 0.93, 0.84), 16.0, debug)
+    lib['lampGuide'] = emissive('lampGuide', (0.55, 0.82, 1.0), 3.0, debug)
     lib['lampRed'] = emissive('lampRed', (1.0, 0.08, 0.04), 8.0, debug)
     lib['lampGreen'] = emissive('lampGreen', (0.1, 1.0, 0.3), 8.0, debug)
     return lib
