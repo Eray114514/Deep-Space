@@ -25,7 +25,7 @@ const norm = (a, f = Y) => { const l = Math.hypot(a[0], a[1], a[2]); return l > 
 const BREEDS = {
   // an unmown summer meadow: tufts to half a metre, fanning out and arcing over
   meadow: {
-    height: [0.22, 0.55], lean: [0.12, 0.82], under: [0.05, 0.16], dry: 0.08,
+    height: [0.22, 0.55], lean: [0.12, 0.82], under: [0.05, 0.16], dry: 0.05,
     variants: [0.45, 0.3, 0.25],
     colors: [[0.05, 0.105, 0.018], [0.085, 0.13, 0.022], [0.042, 0.09, 0.034], [0.23, 0.18, 0.08]],
     rosette: { leaves: [6, 9], length: [0.08, 0.16], width: 0.28, leaf: [0.045, 0.095, 0.02] },
@@ -68,11 +68,11 @@ const FLOWERS = {
 // rows: heights along a blade that carry a pair of vertices (then one tip vertex);
 // arched blades (lean above `arch`) get the extra row so the arc stays smooth.
 const LEVELS = {
-  near: { tufts: 6, blades: [6, 9], rows: [0, 0.5], archRows: [0, 0.42, 0.75], arch: 0.6, width: [0.013, 0.02],
+  near: { tufts: 8, blades: [4, 7], rows: [0, 0.5], archRows: [0, 0.42, 0.75], arch: 0.6, width: [0.015, 0.022],
     under: 18, underRows: [0, 0.5], rosette: 2, clover: true, flower: true },
-  mid: { tufts: 3, blades: [4, 6], rows: [0, 0.5], archRows: [0, 0.5], arch: 1, width: [0.02, 0.03],
+  mid: { tufts: 3, blades: [4, 6], rows: [0, 0.5], archRows: [0, 0.5], arch: 1, width: [0.023, 0.034],
     under: 8, underRows: [0], rosette: 1, clover: false, flower: false },
-  far: { tufts: 2, blades: [2, 3], rows: [0, 0.5], archRows: [0, 0.5], arch: 1, width: [0.034, 0.048],
+  far: { tufts: 2, blades: [2, 3], rows: [0, 0.5], archRows: [0, 0.5], arch: 1, width: [0.038, 0.054],
     under: 0, underRows: [0], rosette: 0, clover: false, flower: false },
 };
 
@@ -119,14 +119,14 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
   const level = LEVELS[levelName];
   const range = (r) => r[0] + (r[1] - r[0]) * rng();
   const b = new Builder();
-  const spread = 0.36;
+  const spread = 0.42;
   const meanTop = (breed.height[0] + breed.height[1]) * 0.5;
 
   // colour sets as multipliers about their weighted mean (the instance tint is
-  // the mean); living sets at 60% strength, dead blades at 75%
+  // the mean); living sets at 60% strength, dead blades at 40%
   const w = breed.variants, wsum = w[0] + w[1] + w[2];
   const mean = [0, 1, 2].map((k) => (breed.colors[0][k] * w[0] + breed.colors[1][k] * w[1] + breed.colors[2][k] * w[2]) / wsum);
-  const mult = breed.colors.map((c, i) => c.map((v, k) => 1 + (v / mean[k] - 1) * (i === 3 ? 0.6 : 0.6)));
+  const mult = breed.colors.map((c, i) => c.map((v, k) => 1 + (v / mean[k] - 1) * (i === 3 ? 0.4 : 0.6)));
   const pickVariant = () => {
     let p = rng() * wsum, v = 0;
     while (v < 2 && p >= w[v]) { p -= w[v]; v++; }
@@ -206,7 +206,7 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
     const r = Math.sqrt(rng()) * spread, a = rng() * Math.PI * 2;
     const angle = rng() * Math.PI * 2;
     const root = [Math.cos(a) * r, -0.02, Math.sin(a) * r];
-    blade(root, [Math.cos(angle), 0, Math.sin(angle)], range(breed.under), range(level.width) * 0.8,
+    blade(root, [Math.cos(angle), 0, Math.sin(angle)], range(breed.under), range(level.width) * 0.9,
       0.1 + rng() * 0.6, level.underRows, bladeTone(Math.floor(rng() * 3)));
   }
 
