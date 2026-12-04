@@ -1,0 +1,264 @@
+<!doctype html>
+<!-- HALCYON VII prop gallery.  Lists everything in assets/props/halcyon/catalog.json,
+     loads the shipped GLB with the game's own three.js + meshopt decoder, and lets
+     you orbit it with a 30 cm ruler under either studio light or cabin-dark light.
+     Open http://127.0.0.1:8000/tools/prop-gallery.html (npm run dev).
+     Query: ?prop=<name>&light=studio|cabin&az=&el=&dist=&ruler=0|1&spin=0|1 -->
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>深空 · 道具陈列</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0d0f; color: #cfd3d0; overflow: hidden;
+    font: 13px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; }
+  #view { position: fixed; inset: 0; display: block; }
+  #panel { position: fixed; top: 16px; left: 16px; width: 280px; padding: 14px 16px; background: rgba(18,20,22,.86);
+    border: 1px solid #2a2e30; border-radius: 6px; backdrop-filter: blur(6px); }
+  #panel h1 { margin: 0 0 10px; font-size: 13px; letter-spacing: .14em; color: #8f9694; font-weight: 600; }
+  #panel h2 { margin: 14px 0 6px; font-size: 11px; letter-spacing: .12em; color: #6f7775; font-weight: 600; }
+  #props button { display: block; width: 100%; text-align: left; padding: 6px 8px; margin: 0 0 3px; background: transparent;
+    color: inherit; border: 1px solid transparent; border-radius: 4px; cursor: pointer; font: inherit; }
+  #props button:hover { border-color: #3a4042; }
+  #props button.on { background: #1b2226; border-color: #86c6d8; color: #e8ecea; }
+  .row { display: flex; gap: 6px; margin: 4px 0; }
+  .row button { flex: 1; padding: 6px 8px; background: #17191b; color: inherit; border: 1px solid #2c3133;
+    border-radius: 4px; cursor: pointer; font: inherit; }
+  .row button.on { border-color: #86c6d8; color: #e8ecea; }
+  dl { margin: 0; display: grid; grid-template-columns: 78px 1fr; gap: 2px 8px; }
+  dt { color: #6f7775; }
+  dd { margin: 0; color: #dfe3e0; word-break: break-word; }
+  #hint { margin-top: 12px; color: #6f7775; font-size: 12px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "../vendor/three.module.js", "three/addons/": "../node_modules/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<aside id="panel">
+  <h1>PROPS · HALCYON VII</h1>
+  <div id="props"></div>
+  <h2>灯光</h2>
+  <div class="row" id="lights">
+    <button data-light="studio">棚拍亮光</button>
+    <button data-light="cabin">舱内暗光</button>
+  </div>
+  <div class="row">
+    <button id="ruler">30 cm 标尺</button>
+    <button id="spin">自动旋转</button>
+  </div>
+  <h2>登记</h2>
+  <dl id="facts"></dl>
+  <div id="hint">左键旋转 · 右键平移 · 滚轮缩放</div>
+</aside>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const params = new URLSearchParams(location.search);
+if (params.get('ui') === '0') document.getElementById('panel').style.display = 'none';
+const canvas = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(32, 1, 0.02, 60);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+const studioEnv = pmrem.fromScene(new RoomEnvironment(), 0.03).texture;
+const cabinEnv = pmrem.fromScene(new RoomEnvironment(), 0.12).texture;
+const key = new THREE.DirectionalLight(0xffffff, 2.2);
+const fill = new THREE.DirectionalLight(0xdfe8ff, 0.6);
+const rim = new THREE.DirectionalLight(0xffffff, 1.2);
+scene.add(key, key.target, fill, fill.target, rim, rim.target);
+
+let prop = null, entry = null, ruler = null, context = [];
+const state = {
+  light: params.get('light') || 'studio',
+  ruler: params.get('ruler') !== '0',
+  spin: params.get('spin') === '1',
+};
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+
+/* A stand-in for whatever the game paints on the live display, so the screen
+   is not judged as a flat slab. */
+function screenTexture() {
+  const c = document.createElement('canvas');
+  c.width = 1024; c.height = 640;
+  const g = c.getContext('2d');
+  g.fillStyle = '#0a1014'; g.fillRect(0, 0, c.width, c.height);
+  g.strokeStyle = 'rgba(134,198,216,.16)'; g.lineWidth = 1;
+  for (let x = 0; x <= c.width; x += 32) { g.beginPath(); g.moveTo(x + .5, 0); g.lineTo(x + .5, c.height); g.stroke(); }
+  for (let y = 0; y <= c.height; y += 32) { g.beginPath(); g.moveTo(0, y + .5); g.lineTo(c.width, y + .5); g.stroke(); }
+  g.strokeStyle = '#86c6d8'; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(0, 330); g.lineTo(c.width, 250); g.stroke();
+  g.strokeStyle = '#d99a3a'; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(512, 300); g.lineTo(512, 250); g.moveTo(470, 300); g.lineTo(554, 300); g.stroke();
+  g.fillStyle = 'rgba(134,198,216,.85)';
+  for (let i = 0; i < 24; i++) g.fillRect(60 + i * 38, 560 - (30 + 90 * Math.abs(Math.sin(i * 0.9))), 24, 30 + 90 * Math.abs(Math.sin(i * 0.9)));
+  g.strokeStyle = 'rgba(160,164,159,.7)'; g.lineWidth = 2;
+  g.strokeRect(40, 40, 300, 180); g.strokeRect(700, 60, 280, 130);
+  g.fillStyle = '#a0a49f'; g.font = '22px monospace';
+  g.fillText('SURVEY / TERRAIN SCAN', 54, 72);
+  g.fillText('HX 2291', 716, 92);
+  g.fillStyle = '#d9622b'; g.fillRect(54, 190, 120, 10);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  // the GLB's UVs are in glTF convention (v = 0 at the top), so no flip
+  t.flipY = false;
+  return t;
+}
+
+function makeRuler() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.004, 0.026),
+    new THREE.MeshStandardMaterial({ color: 0x8d8d88, roughness: 0.5 }));
+  body.position.y = 0.002;
+  g.add(body);
+  const tick = new THREE.MeshStandardMaterial({ color: 0x101112, roughness: 0.5 });
+  for (let i = 0; i <= 30; i++) {
+    const len = i % 10 === 0 ? 0.014 : (i % 5 === 0 ? 0.010 : 0.006);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.0012, 0.0006, len), tick);
+    m.position.set(-0.15 + Math.min(i * 0.01, 0.2995), 0.0043, 0.013 - len / 2);
+    g.add(m);
+  }
+  return g;
+}
+
+function applyLight() {
+  const studio = state.light === 'studio';
+  scene.background = new THREE.Color(studio ? 0x3c4043 : 0x07090a);
+  scene.environment = studio ? studioEnv : cabinEnv;
+  scene.environmentIntensity = studio ? 0.9 : 0.22;
+  key.color.set(studio ? 0xffffff : 0xbcd8ff);
+  key.intensity = studio ? 2.2 : 0.55;
+  fill.color.set(studio ? 0xdfe8ff : 0xffd9b0);
+  fill.intensity = studio ? 0.6 : 0.22;
+  rim.intensity = studio ? 1.2 : 0.35;
+  renderer.toneMappingExposure = studio ? 1.0 : 1.15;
+  for (const m of context) m.visible = true;
+  document.querySelectorAll('#lights button').forEach((b) => b.classList.toggle('on', b.dataset.light === state.light));
+}
+
+function frameProp() {
+  const box = new THREE.Box3().setFromObject(prop);
+  const c = box.getCenter(new THREE.Vector3());
+  const r = box.getSize(new THREE.Vector3()).length() / 2;
+  controls.target.copy(c);
+  const az = THREE.MathUtils.degToRad(Number(params.get('az') ?? -35));
+  const el = THREE.MathUtils.degToRad(Number(params.get('el') ?? 16));
+  const dist = Number(params.get('dist')) || r / Math.sin(THREE.MathUtils.degToRad(16)) * 1.05;
+  // az 0 = straight in front of the prop (-Z), positive toward +X
+  camera.position.set(c.x + Math.sin(az) * Math.cos(el) * dist, c.y + Math.sin(el) * dist, c.z - Math.cos(az) * Math.cos(el) * dist);
+  controls.minDistance = 0.12;
+  controls.maxDistance = dist * 3;
+  controls.update();
+  key.position.copy(c).add(new THREE.Vector3(-1.2, 1.6, -1.6).multiplyScalar(r * 1.8));
+  key.target.position.copy(c);
+  fill.position.copy(c).add(new THREE.Vector3(1.6, 0.4, -1.0).multiplyScalar(r * 1.8));
+  fill.target.position.copy(c);
+  rim.position.copy(c).add(new THREE.Vector3(0.4, 1.2, 1.6).multiplyScalar(r * 1.8));
+  rim.target.position.copy(c);
+  if (ruler) {
+    ruler.position.set(c.x, box.min.y, box.min.z - 0.10);
+    ruler.visible = state.ruler;
+  }
+}
+
+async function load(name) {
+  const res = await fetch('../assets/props/halcyon/catalog.json');
+  const catalog = await res.json();
+  entry = catalog.props.find((p) => p.name === name) || catalog.props[0];
+  if (prop) { scene.remove(prop); prop = null; }
+  for (const m of context) scene.remove(m);
+  context = [];
+  if (ruler) { scene.remove(ruler); ruler = null; }
+  const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  const gltf = await loader.loadAsync('../' + entry.file);
+  prop = gltf.scene;
+  const tex = screenTexture();
+  prop.traverse((o) => {
+    if (!o.isMesh) return;
+    if (/^screen-/.test(o.name) || /^screen-/.test(o.parent?.name || '')) {
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        if (!/screen/.test(m.name)) continue;
+        m.emissiveMap = tex; m.emissive.set(0xffffff); m.emissiveIntensity = 1.0;
+        m.color.set(0x050607); m.needsUpdate = true;
+      }
+    }
+  });
+  scene.add(prop);
+  for (const spec of entry.context || []) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(...spec.size),
+      new THREE.MeshStandardMaterial({ color: new THREE.Color(...spec.rgb), roughness: spec.rough ?? 0.6 }));
+    m.position.set(...spec.c);
+    context.push(m);
+    scene.add(m);
+  }
+  ruler = makeRuler();
+  scene.add(ruler);
+  frameProp();
+  applyLight();
+  renderFacts();
+  document.querySelectorAll('#props button').forEach((b) => b.classList.toggle('on', b.dataset.name === entry.name));
+  window.__ready = true;
+}
+
+function renderFacts() {
+  const nodes = Object.entries(entry.nodes || {}).map(([k, v]) => `${k} → ${v}`).join('<br>');
+  document.getElementById('facts').innerHTML = `
+    <dt>用途</dt><dd>${entry.purpose || ''}</dd>
+    <dt>位置</dt><dd>${entry.location || ''}</dd>
+    <dt>尺寸</dt><dd>${entry.size.map((v) => (v * 100).toFixed(1)).join(' × ')} cm（宽 × 高 × 深）</dd>
+    <dt>三角面</dt><dd>${entry.triangles}</dd>
+    <dt>贴图</dt><dd>${entry.textures || '无'}</dd>
+    <dt>节点</dt><dd>${nodes}</dd>`;
+}
+
+(async () => {
+  const res = await fetch('../assets/props/halcyon/catalog.json');
+  const catalog = await res.json();
+  const list = document.getElementById('props');
+  for (const p of catalog.props) {
+    const b = document.createElement('button');
+    b.textContent = p.name;
+    b.dataset.name = p.name;
+    b.onclick = () => { const u = new URL(location.href); u.searchParams.set('prop', p.name); location.href = u; };
+    list.appendChild(b);
+  }
+  document.querySelectorAll('#lights button').forEach((b) => {
+    b.onclick = () => { state.light = b.dataset.light; applyLight(); };
+  });
+  document.getElementById('ruler').onclick = (e) => { state.ruler = !state.ruler; if (ruler) ruler.visible = state.ruler; e.target.classList.toggle('on', state.ruler); };
+  document.getElementById('spin').onclick = (e) => { state.spin = !state.spin; controls.autoRotate = state.spin; e.target.classList.toggle('on', state.spin); };
+  document.getElementById('ruler').classList.toggle('on', state.ruler);
+  controls.autoRotate = state.spin;
+  controls.autoRotateSpeed = 1.2;
+  await load(params.get('prop') || catalog.props[0].name);
+  renderer.setAnimationLoop(() => {
+    controls.update();
+    renderer.render(scene, camera);
+  });
+})();
+</script>
+</body>
+</html>
