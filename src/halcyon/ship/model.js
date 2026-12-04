@@ -135,7 +135,10 @@ export function assembleShip(gltf, def, probes = null) {
     }
     preparePaint(object.geometry);
     if (prepareBakedLight(object.geometry)) bakedLight = true;
-    if (object.material?.isMeshStandardMaterial) object.material = surface(object.material);
+    if (object.material?.isMeshStandardMaterial) {
+      const part = object.parent?.name;
+      object.material = surface(object.material, part === 'wing-port' || part === 'wing-stbd');
+    }
     const emissive = object.material.userData.lampBase !== undefined;
     object.castShadow = !emissive;
     object.receiveShadow = !emissive;
