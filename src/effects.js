@@ -796,9 +796,14 @@ export class Ship {
     this.exteriorMode = mode;
     const radians = THREE.MathUtils.degToRad;
     const slew = (value, target, rate) => value + THREE.MathUtils.clamp(target - value, -rate * dt, rate * dt);
-    const target = mode === 'atmosphere' ? 0 : mode === 'hover' ? 29 : 46;
+    // Wings spread whenever there is air to fly in: cruising, hovering and parked
+    // on a world with an atmosphere. Boost half-sweeps them; vacuum folds them
+    // back over the radiators.
+    const inAir = this.airDensity > 0.025;
+    const target = !inAir ? 46
+      : mode === 'boost' ? 30 : mode === 'hover' ? 10 : 0;
     // Close the heat shutters before leaving their protected cruise configuration.
-    const sweepTarget = mode === 'atmosphere' && this.radiatorOpen > 0.16 ? this.sweepAngle : target;
+    const sweepTarget = inAir && this.radiatorOpen > 0.16 ? this.sweepAngle : target;
     this.sweepAngle = slew(this.sweepAngle ?? target, sweepTarget, target === 46 ? 46 / 5.5 : 29 / 3.8);
     for (const wing of this.ext.wings) {
       wing.rotation.y = (wing.name.endsWith('port') ? 1 : -1) * radians(this.sweepAngle);

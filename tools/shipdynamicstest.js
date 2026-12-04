@@ -373,7 +373,7 @@ try {
     const ship = NMS._internals.ship;
     const ext = ship.ext;
     return ship.exteriorMode === 'parked'
-      && ext.wings?.length === 2 && ext.wings.every(w => w.visible && Math.abs(Math.abs(w.rotation.y) - 46 * Math.PI / 180) < .02)
+      && ext.wings?.length === 2 && ext.wings.every(w => w.visible && Math.abs(Math.abs(w.rotation.y) - (ship.airDensity > .025 ? 0 : 46) * Math.PI / 180) < .02)
       && ext.louvers?.length > 0
       && ext.lifts?.length === 4
       && ext.gear.length === 3 && ext.gear.every(g => g.visible && g.userData.doors.length === 2);
