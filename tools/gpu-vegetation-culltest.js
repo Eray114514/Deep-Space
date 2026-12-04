@@ -29,7 +29,7 @@ try {
       data[off+12]=[0,0,3][i]; data[off+14]=[0.2,0.9,0.9][i];
     }
     const storage=GPUBufferUsage.STORAGE;
-    const params=new Float32Array(40);
+    const params=new Float32Array(44);
     params[0]=params[5]=params[10]=params[15]=1;
     params.set([1,1,1,0],16);
     params.set([0,5,0,0,64,64,1],24);

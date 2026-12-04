@@ -7,7 +7,7 @@ import { fieldFootprints } from './plant-footprints.js';
 import { vegetationDisturbance } from './disturbance.js';
 
 const delta=new THREE.Vector3();
-const reach={near:110,mid:300,far:1100,horizon:Infinity,grassNear:12,grassMid:32,grassFar:Infinity,shrub:Infinity};
+const reach={near:160,mid:430,far:1580,horizon:Infinity,grassNear:16,grassMid:48,grassFar:Infinity,shrub:Infinity};
 
 function publish(field,mesh,camera,kind,density,index=0) {
   const tier=mesh.userData.vegetationKind;
@@ -38,7 +38,7 @@ export class GpuScatter extends Scatter {
     if (!this.frame.origin.equals(f.origin)) this.frame.setOrigin(f.origin);
     this.frame.syncInteractions(planet.bodyId||planet.seed);
     this.frame.uniforms.uScatterCam.value.copy(camera).sub(f.origin);
-    this.frame.uniforms.uScatterFade.value.set(f.radius*0.68,f.radius);
+    this.frame.uniforms.uScatterFade.value.set(0,0);
     GROW.value=1;
     for (const [kind,mesh] of Object.entries(this.meshes)) publish(f,mesh,camera,kind==='shrub' ? 2 : 0,this.grassDensity);
   }
