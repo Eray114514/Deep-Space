@@ -22,6 +22,7 @@ const inputs = /* wgsl */`
 @group(0) @binding(2) var depth: texture_depth_2d;
 @group(0) @binding(3) var surface: texture_2d<u32>;
 @group(0) @binding(4) var tag: texture_2d<f32>;
+@group(0) @binding(5) var donorMask: texture_2d<f32>;
 struct Estimate { @location(0) light: vec4f, @location(1) guide: vec4f }
 fn gatherDiffuse(p: vec3f, n: vec3f, uv: vec2f, dims: vec2f, albedo: vec3f) -> vec3f {
   // The planet-fixed lower hemisphere remains when a nearby donor leaves the view.
@@ -37,13 +38,14 @@ fn gatherDiffuse(p: vec3f, n: vec3f, uv: vec2f, dims: vec2f, albedo: vec3f) -> v
     let q=uv+delta;
     if (any(q<=vec2f(0)) || any(q>=vec2f(1))) { continue; }
     let pixel=vec2i(q*dims);
+    let stable=1.0-textureLoad(donorMask,pixel,0).x;
     let d=textureLoad(depth,pixel,0);
     let donor=min(max(textureLoad(color,pixel,0).rgb,vec3f(0)),vec3f(3.0));
     if (d==0.0) {
       // An opening in the foreground layer sees the already integrated exterior.
       if (u.up.w>0.5) {
         let toward=normalize(positionAt(q,0.01));
-        flux+=donor*(max(dot(n,toward),0.0)*edge(q)*0.35/f32(taps));
+        flux+=donor*(max(dot(n,toward),0.0)*edge(q)*stable*0.35/f32(taps));
       }
       continue;
     }
@@ -62,7 +64,7 @@ fn gatherDiffuse(p: vec3f, n: vec3f, uv: vec2f, dims: vec2f, albedo: vec3f) -> v
     let midUv=cp.xy/cp.w*vec2f(0.5,-0.5)+0.5;
     let nearest=textureLoad(depth,vec2i(midUv*dims),0);
     let clear=nearest==0.0 || -positionAt(midUv,nearest).z>=-mid.z-max(0.05,0.10*sqrt(dist2));
-    let w=cosine*edge(q)/(1.0+dist2*0.22)*select(0.0,1.0,clear);
+    let w=cosine*edge(q)*stable/(1.0+dist2*0.22)*select(0.0,1.0,clear);
     flux+=(donor-backdrop)*w*(2.4/f32(taps));
   }
   return max(flux,vec3f(0))*albedo;
@@ -105,28 +107,36 @@ export const denoiseShader = surfaceCodec + params + /* wgsl */`
 @fragment fn fs(@builtin(position) pix: vec4f) -> @location(0) vec4f {
   let px=vec2i(pix.xy);
   let v=textureLoad(raw,px,0);
-  if (v.a==0.0 || u.history.z<0.5) { return v; }
+  if (v.a==0.0) { return v; }
+  let g=textureLoad(guide,px,0);
+  let n=octDecode(g.xy);
+  var lo=v.rgb; var hi=v.rgb;
+  var sum=v.rgb; var weight=1.0;
+  for (var i=0u;i<4u;i++) {
+    let d=array<vec2i,4>(vec2i(-1,0),vec2i(1,0),vec2i(0,-1),vec2i(0,1))[i];
+    let at=clamp(px+d,vec2i(0),vec2i(textureDimensions(raw))-1);
+    let q=textureLoad(raw,at,0);
+    let neighbor=textureLoad(guide,at,0);
+    let w=smoothstep(0.82,0.98,dot(n,octDecode(neighbor.xy)))*exp2(-100.0*abs(q.a-v.a)-20.0*abs(neighbor.z-g.z));
+    sum+=w*q.rgb; weight+=w;
+    if (w>0.15) {lo=min(lo,q.rgb); hi=max(hi,q.rgb);}
+  }
+  let current=vec4f(mix(v.rgb,sum/weight,0.4+0.38*g.z),v.a);
+  if (u.history.z<0.5) { return current; }
   let dims=vec2f(textureDimensions(velocity));
   let xy=min(vec2i(pix.xy*u.sampling.x),vec2i(dims)-1);
   let uv=(vec2f(xy)+0.5)/dims;
   let reprojected=uv+textureLoad(velocity,xy,0).xy+u.history.xy/dims;
-  if (any(reprojected<=vec2f(0)) || any(reprojected>=vec2f(1))) { return v; }
+  if (any(reprojected<=vec2f(0)) || any(reprojected>=vec2f(1))) { return current; }
   let old=vec2i(reprojected*dims/u.sampling.x);
   let h=textureLoad(last,old,0);
-  let g=textureLoad(guide,px,0);
   let prior=textureLoad(priorGuide,old,0);
   let expected=logDistance((u.priorView*vec4f(positionAt(uv,textureLoad(tag,xy,0).x),1)).xyz);
   if (abs(h.a-expected)>0.045 || dot(octDecode(g.xy),octDecode(prior.xy))<0.84
-      || abs(g.z-prior.z)>0.15 || abs(g.a-prior.a)>0.12) { return v; }
-  var lo=v.rgb; var hi=v.rgb;
-  for (var i=0u;i<4u;i++) {
-    let d=array<vec2i,4>(vec2i(-1,0),vec2i(1,0),vec2i(0,-1),vec2i(0,1))[i];
-    let q=textureLoad(raw,clamp(px+d,vec2i(0),vec2i(textureDimensions(raw))-1),0);
-    if (abs(q.a-v.a)<0.035) { lo=min(lo,q.rgb); hi=max(hi,q.rgb); }
-  }
+      || abs(g.z-prior.z)>0.15 || abs(g.a-prior.a)>0.12) { return current; }
   let mask=max(textureLoad(reaction,xy,0).x,textureLoad(composition,xy,0).x);
   let pad=0.004+0.07*abs(v.rgb);
-  return vec4f(mix(v.rgb,clamp(h.rgb,lo-pad,hi+pad),0.81*(1.0-mask)),v.a);
+  return vec4f(mix(current.rgb,clamp(h.rgb,lo-pad,hi+pad),0.81*(1.0-mask)),v.a);
 }`;
 
 export const compositeShader = surfaceCodec + params + /* wgsl */`

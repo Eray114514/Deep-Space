@@ -1,5 +1,5 @@
 // Real surface and foreground poses, captured after presentation with FSR active.
-// node tools/indirect-light-shots.js before|after|normal|roughness|metalness|diffuse|reflection [pose ...]
+// node tools/indirect-light-shots.js before|after|diagnostics|normal|roughness|metalness|diffuse|reflection [pose ...]
 import { mkdir, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { startServer } from './server.js';
@@ -14,11 +14,12 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   page.on('pageerror', e => errors.add(e.stack || e.message));
   page.on('console', m => {
-    if (/GPUValidationError|Error while parsing WGSL|GPUPipelineError/.test(m.text())) errors.add(m.text());
+    if (/GPUValidationError|Error while parsing WGSL|GPUPipelineError|Invalid RenderPipeline|Error while validating/.test(m.text())) errors.add(m.text());
   });
   const debug = !['before','after'].includes(mode);
   const query = new URLSearchParams({ renderer: 'webgpu', quality: 'ultra', nolock: '1', nohero: '1',
-    time: '0', fsr: 'native', ssgi: mode === 'before' ? '0' : '1', ssr: mode === 'before' ? '0' : '1', lightdebug: debug ? mode : '' });
+    time: '0', fsr: 'native', ssgi: mode === 'before' ? '0' : '1', ssr: mode === 'before' ? '0' : '1',
+    lightdebug: mode==='diagnostics' ? 'normal' : debug ? mode : '' });
   await page.goto(`http://127.0.0.1:${port}/?${query}`);
   await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 240000 });
   await page.evaluate(() => {
@@ -35,6 +36,21 @@ try {
     await page.waitForFunction(() => NMS.stats().terrainPending === 0, null, { timeout: 150000 });
     await page.evaluate(() => NMS.setBuildBudget(0));
     await page.waitForTimeout(500);
+    if (mode==='diagnostics') {
+      for (const diagnostic of ['normal','roughness','metalness','diffuse','reflection']) {
+        await page.evaluate(d => { NMS._pipeline.indirectLight.debug=d; },diagnostic);
+        await page.waitForTimeout(600);
+        const pixels=await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>{
+          resolve(NMS._renderer.domElement.toDataURL('image/jpeg',0.95).split(',')[1]);
+        })));
+        const folder='test-results/ssr-gi/'+diagnostic+'/'+name;
+        await mkdir(folder,{recursive:true});
+        await writeFile(folder+'/still.jpg',Buffer.from(pixels,'base64'));
+      }
+      if (errors.size) throw Error([...errors].join('\n'));
+      console.log('diagnostics',name);
+      return;
+    }
     const dir = out + '/' + name;
     await mkdir(dir, { recursive: true });
     const data = await page.evaluate(async ({ motion, debug }) => {
@@ -79,7 +95,14 @@ try {
   const meadow = () => { NMS.setTime(0); NMS.land(0, 0, 'meadow'); NMS.setLocalSunAltitude(0, 58); };
   await clip('meadow-noon', meadow, 'walk');
   await clip('meadow-sunset', () => { NMS.setTime(0); NMS.land(0, 0, 'meadow'); NMS.setLocalSunAltitude(0, 8); }, 'turn');
-  await clip('parked', () => { NMS.setTime(0); NMS.land(0, 0, 'meadow'); NMS.setLocalSunAltitude(0, 32); NMS.faceShip(); });
+  const besideShip = ([sun, weather]) => {
+    NMS.setTime(0); NMS.land(0, 0, 'meadow'); NMS.setLocalSunAltitude(0, sun);
+    if (weather) NMS.setWeatherFixture(0,weather);
+    const {ship,walkCtl}=NMS._internals;
+    walkCtl.planet.localPositionToWorld(ship.parkedLocal,ship.parkedPosUniv);
+    NMS.faceShip();
+  };
+  await clip('parked',besideShip,'',[32,null]);
   for (const [name, ads] of [['held', false], ['ads', true]]) {
     if (poses.length && !poses.includes(name)) continue;
     await page.evaluate(meadow);
@@ -114,12 +137,14 @@ try {
   await clip('hull', () => {
     NMS.setTime(0); NMS.land(0,0,'meadow'); NMS.setLocalSunAltitude(0,32);
     const { ship, walkCtl } = NMS._internals, p = walkCtl.planet;
-    const eye = new NMS._THREE.Vector3(6,1.8,5).applyQuaternion(ship.parkedLocalQuat).add(ship.parkedLocal);
+    const eye = new NMS._THREE.Vector3(-12,1.8,-16).applyQuaternion(ship.parkedLocalQuat).add(ship.parkedLocal);
+    eye.normalize().multiplyScalar(p.surfaceRadius(eye.clone())+walkCtl.eyeHeight);
+    p.localPositionToWorld(ship.parkedLocal,ship.parkedPosUniv);
     walkCtl.enter(p,eye,ship.parkedLocal.clone().sub(eye).normalize());
     NMS.faceShip();
   });
-  await clip('night', () => { NMS.setTime(0); NMS.land(0,0,'meadow'); NMS.setLocalSunAltitude(0,-26); NMS.faceShip(); });
-  await clip('rain', () => { NMS.setTime(0); NMS.land(0,0,'meadow'); NMS.setLocalSunAltitude(0,34); NMS.setWeatherFixture(0,'storm'); NMS.faceShip(); });
+  await clip('night',besideShip,'',[-26,null]);
+  await clip('rain',besideShip,'',[34,'storm']);
   if (!poses.length || poses.includes('shipwalk')) {
     await page.evaluate(() => {
       NMS.setWeatherFixture(0,null); NMS.setTime(0); NMS.land(0,0,'meadow'); NMS.setLocalSunAltitude(0,34);
@@ -127,8 +152,9 @@ try {
       const eye = ship.parkedLocal.clone().addScaledVector(ship.parkedLocal.clone().normalize(),1.7);
       walkCtl.enter(p,eye,ship.parkedLocal.clone().sub(eye).normalize());
       p.localPositionToWorld(eye,nav.pos);
-      if (!NMS.board()) throw Error('Boarding failed');
     });
+    await page.waitForFunction(()=>NMS.shipDistance()<60);
+    if (!await page.evaluate(()=>NMS.board())) throw Error('Boarding failed');
     await page.waitForFunction(()=>NMS.state==='shipwalk');
     await clip('shipwalk', () => { NMS.shipViewDebug.teleportNearRamp(); NMS.lookYaw(180); });
   }

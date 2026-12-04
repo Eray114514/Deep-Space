@@ -1,0 +1,15 @@
+{
+  bounce: {
+    red: 0.1697998046875,
+    green: 0.016510009765625,
+    blue: 0,
+    minBlue: 0
+  },
+  masked: { red: 0, green: 0.016510009765625, blue: 0, minBlue: 0 },
+  cut: { red: 0, green: 0.016510009765625, blue: 0, minBlue: 0 },
+  glossy: { red: 0.38671875, green: 0, blue: 0, minBlue: -0.045379638671875 },
+  matte: { red: 0, green: 0, blue: 0, minBlue: 0 },
+  miss: { red: 0, green: 0, blue: 0, minBlue: 0 },
+  revealed: { red: 0, green: 0.016510009765625, blue: 0, minBlue: 0 },
+  validation: undefined
+}
