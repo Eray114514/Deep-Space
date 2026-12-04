@@ -25,7 +25,8 @@ const CARD_CELL = { broadleaf: CELL_BROADLEAF, needle: CELL_NEEDLE, round: CELL_
 
 // which two tree species a world of each type grows
 const TYPE_TREES = {
-  lush: [['oak', 'ash', 'aspen'], ['pine', 'aspen', 'ash']],
+  // a lush world's main tree is broad-crowned, so its forests close overhead
+  lush: [['oak', 'ash'], ['pine', 'aspen', 'ash']],
   ocean: [['ash', 'aspen', 'willow'], ['willow', 'oak', 'pine']],
   toxic: [['frond', 'aspen'], ['frond', 'ash']],
   exotic: [['frond', 'aspen'], ['pine', 'frond']],
@@ -65,12 +66,12 @@ const LOD = {
   mid: {
     sides: (r, trunk) => Math.max(trunk ? 7 : 3, Math.min(9, Math.round(2 * Math.PI * r / 0.1))),
     step: (r) => Math.min(2.5, Math.max(0.5, r * 16)),
-    minFrac: 0.14, lumps: false, keep: 0.3, grow: 1.68, folded: false, grid: 10, upright: 0.3,
+    minFrac: 0.14, lumps: false, keep: 0.36, grow: 1.55, folded: false, grid: 10, upright: 0.3,
   },
   far: {
     sides: (r, trunk) => Math.max(trunk ? 5 : 3, Math.min(6, Math.round(2 * Math.PI * r / 0.22))),
     step: (r) => Math.min(4, Math.max(1, r * 30)),
-    minFrac: 0.32, lumps: false, keep: 0.13, grow: 2.65, folded: false, grid: 7, upright: 0.55,
+    minFrac: 0.32, lumps: false, keep: 0.16, grow: 2.4, folded: false, grid: 7, upright: 0.55,
   },
   bush: {
     sides: (r) => Math.max(3, Math.min(5, Math.round(2 * Math.PI * r / 0.04))),
