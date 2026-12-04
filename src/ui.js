@@ -188,7 +188,34 @@ export class UI {
     }
     this.heroMenu = bindMenuList(document.querySelector('.hero-menu'));
     this.pauseMenu = bindMenuList(document.querySelector('.pause-actions'));
+    this.initPauseControlsLegend();
     this.setupTouch();
+  }
+
+  initPauseControlsLegend() {
+    const panel = document.querySelector('#pause-overlay .pause-panel');
+    const footer = panel?.querySelector('footer');
+    if (!panel || !footer || panel.querySelector('.pause-controls')) return;
+    const section = document.createElement('section');
+    section.className = 'pause-controls';
+    section.setAttribute('aria-label', '飞行键位');
+    section.style.cssText = 'margin-top:14px;padding:12px 2px 0;border-top:1px solid var(--menu-line);';
+    const items = [
+      ['W/S · A/D', '推进 / 侧推'],
+      ['Q / E', '滚转'],
+      ['RMB / SHIFT', '加力助推'],
+      ['SPACE', '脉冲冲刺'],
+      ['按住 Z / 中键', '自由视角（双击 Z 锁定）'],
+      ['自由视角 + 滚轮', '调节镜头距离'],
+      ['V / F', '切换视角 / 起身入座'],
+      ['L / SHIFT+L', '自动着陆 / 定高悬停'],
+    ];
+    const header = '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px;color:var(--menu-dim);font:500 11px/1 var(--font-latin);letter-spacing:.14em;"><span>飞行操控</span><small style="color:var(--menu-faint);font-weight:400;letter-spacing:.04em;">座舱内右键也可自由环视</small></div>';
+    const rows = items.map(([k, v]) => (
+      `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font:400 11px/1.35 var(--font-latin);color:var(--menu-dim);"><kbd style="padding:2px 5px;border:1px solid var(--menu-line);font:600 10px/1 var(--font-hud);letter-spacing:.06em;color:var(--menu-ink);white-space:nowrap;">${k}</kbd><span style="color:var(--menu-faint);text-align:right;">${v}</span></div>`
+    )).join('');
+    section.innerHTML = `${header}<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;">${rows}</div>`;
+    panel.insertBefore(section, footer);
   }
 
   setupTouch() {

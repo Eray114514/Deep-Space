@@ -156,10 +156,11 @@ export class SpaceControls {
     this.lookInput = { yaw: 0, pitch: 0 };
     this.steerInput = { x: 0, y: 0 };
     this.angularVelocity = new THREE.Vector3();
-    // ShipView replaces these after construction. They keep cockpit RMB
-    // free-look from also steering or boosting the vessel.
+    // ShipView replaces these after construction. They keep free-look from also
+    // steering, mouse-boosting, or firing wheel throttle impulses.
     this.canSteer = () => true;
     this.canMouseBoost = () => true;
+    this.onWheel = null;
     this.focus = null;               // planet (for RMB orbit / two-finger orbit)
 
     // active pointers (multi-touch aware: 1 finger = look, 2 = pinch-fly + orbit)
@@ -213,6 +214,9 @@ export class SpaceControls {
 
   pointerDown(e) {
     if (!this.enabled) return;
+    if (e.button === 1) {
+      e.preventDefault();
+    }
     if (e.button === 2) {
       e.preventDefault();
       this.boosting = true;
@@ -341,6 +345,7 @@ export class SpaceControls {
   wheel(e) {
     e.preventDefault();
     if (!this.enabled) return;
+    if (this.onWheel?.(e)) return;
     const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 120 : 1;
     this.wheelImpulse += -e.deltaY * unit;
   }
@@ -358,15 +363,17 @@ export class SpaceControls {
     const steering = this.enabled && this.canSteer();
     const rollKey = steering ? ((keys.KeyQ ? 1 : 0) - (keys.KeyE ? 1 : 0)) : 0;
     this.rollInput = rollKey;
+    // Crisp IFCS stick self-centring always runs (including during free-look)
+    // so releasing free-look never resumes a stale stick deflection.
+    const centre = Math.exp(-3.8 * dt);
     if (steering) {
       applyFlightSteering(nav.quat, this.angularVelocity,
         this.steerInput.x, this.steerInput.y, dt, rollKey);
-      // Crisp IFCS stick self-centring lets fine aiming stop cleanly while
-      // angularVelocity carries the weighted 36 m starship follow-through.
-      const centre = Math.exp(-3.8 * dt);
       this.steerInput.x *= centre;
       this.steerInput.y *= centre;
     } else {
+      this.steerInput.x *= centre;
+      this.steerInput.y *= centre;
       this.angularVelocity.multiplyScalar(Math.exp(-dt * 5));
     }
     const boosting = this.enabled
