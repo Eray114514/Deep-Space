@@ -179,7 +179,8 @@ export function addCabinProp(ship, object, { zone = 'cabin', position = [0, 0, 0
     applyInteriorIrradiance(material);
     if (ship.probes) applyProbeParallax(material, zone === 'cockpit' ? 'cockpit' : 'cabin');
     // Same WGSL path as the cabin's own surfaces (baked irradiance + probe box).
-    webgpuPort('ship-surface')?.(material);
+    // Glass panes keep their alpha (same flag the canopy glass passes in model.js).
+    webgpuPort('ship-surface')?.(material, null, null, /glass/i.test(material.name));
     zoneSet?.add(material);
     ship.zoneMaterials?.add(material);
     clones.set(source, material);
