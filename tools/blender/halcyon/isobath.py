@@ -276,11 +276,11 @@ def ring(y):
             (a * 0.66, h + 0.034, -0.60),
             (a, h - 0.13, -0.60),
             (a + (b - a) * 0.53, max(0.19, h * 0.63 + 0.54 * f), 0.28),
-            (b, k - 0.49, 1.18),
-            (b + (w - b) * 0.42, k, 2.26),
-            (b + (w - b) * 0.70, blend(k, e, 0.43), 1.94),
-            (w, e + 0.32, 1.0),
-            (w - 0.43 if w > 1 else w * 0.83, e - 0.18 - fore * 0.64, 1.0),
+            (b, k - 0.49, 0.36),
+            (b + (w - b) * 0.42, k, 1.08),
+            (b + (w - b) * 0.70, blend(k, e, 0.43), 0.98),
+            (w - 0.19 * f, e + 0.32, 0.45),
+            (w - 0.43 + 0.40 * f if w > 1 else w * 0.83, e - 0.18 - fore * 0.64, 1.0),
             (w * 0.86, blend(d, e, 0.47 - fore * 0.15), 1.85),
             (a + 0.28 if a + 0.28 < w * 0.85 else w * 0.7, d + 0.10, 0.52),
             (0, d, -0.6),
@@ -378,9 +378,9 @@ for s in [-1, 1]:
         (-12.7, (0, 4)),
         (-9.95, (2, 4)),
         (-6.1, (0, 7)),
-        (-0.72, (0, 7)),
-        (5.0, (0, 7)),
-        (10.38, (0, 7)),
+        (-0.72, (2, 7)),
+        (5.0, (2, 7)),
+        (10.38, (2, 7)),
         (15.5, (3, 7)),
     ]:
         lo, hi = js
@@ -390,7 +390,7 @@ for s in [-1, 1]:
                 P(s, y + 0.20 * sin(u * 0.87), u) + Vector((0, 0, 0.009))
                 for u in [lo + (hi - lo) * q / 32 for q in range(33)]
             ],
-            0.013 if y != -6.1 else 0.024,
+            0.005 if y != -6.1 else 0.012,
             seal,
         )
 
@@ -416,14 +416,34 @@ for s in [-1, 1]:
         patch('Cabin cheek armour', begin, end, 2.12, 3.78, graph, 0.32, 0.047)
     stripe(stations[0][0], 15.9, 7.08, 0.025, graph)
 
-    # Dorsal scientific array: two long recessed dark strips following the inner rail, etched apertures.
-    patch('Interferometer dielectric', -3.85, 12.65, 1.15, 1.70, carbon, 0.60, 0.025)
-    for y in [-3.1, -0.35, 2.40, 5.15, 7.90, 10.65]:
-        patch('Aperture black glass', y, y + 1.24, 1.22, 1.60, optic, 0.22, 0.036)
-    # Removable dorsal spine panels follow each crown without crossing the chine.
-    for start, end in [(0.20, 2.80), (4.38, 7.72), (10.45, 13.62)]:
-        patch('Dorsal seal reveal', start, end, 0.05, 0.91, seal, 0.23, 0.020)
-        patch('Cerametal spine insert', start + 0.035, end - 0.035, 0.065, 0.895, graph, 0.23, 0.035)
+    # One bonded central spine. Sample the crown longitudinally so the edge
+    # keeps a constant reveal over the changes in deck slope.
+    def spine_point(y, across, lift=0):
+        shape = [ (4.20, 0.04), (5.57, 0.91), (6.05, 1.02),
+                  (13.37, 1.02), (14.78, 0.53) ]
+        width = next((blend(wa, wb, (y - a) / (b - a)) for (a, wa), (b, wb)
+                      in zip(shape, shape[1:]) if a <= y <= b), shape[-1][1])
+        return P(s, y, across * width / ring(y)[1].x) + Vector((0, 0, lift))
+
+    deck_rows = sorted({4.20, 5.57, 6.05, 13.37, 14.78}
+                       | {y for y in rows if 4.20 < y < 14.78})
+    verts = [spine_point(y, t, h) for y in deck_rows
+             for t, h in [(0, 0.051), (0.96, 0.051), (1, 0.024), (1, 0.002)]]
+    faces = [(i, i+1, i+5, i+4) for i in range(len(verts)-4) if i % 4 != 3]
+    faces.extend([(0, 1, 2, 3), tuple(range(len(verts)-1, len(verts)-5, -1))])
+    mesh('Instrument spine', verts, faces if s > 0 else [q[::-1] for q in faces], graph)
+    # Two fields of etched chevrons lie inside the outline of the spine.
+    for start in (9.08, 11.31):
+        for i in range(10):
+            y = start + i * 0.177
+            q = [spine_point(y + dy, t, 0.054)
+                 for dy, t in [(0, 0.055), (0.19, 0.81), (0.27, 0.81), (0.08, 0.055)]]
+            mesh('Etched spine vent', q, [(0,1,2,3) if s > 0 else (3,2,1,0)], seal)
+    if s > 0:
+        lens = spine_point(6.62, 0, 0.054)
+        rod('Survey sensor bezel', lens, lens + Vector((0,0,0.025)), 0.37, ti, 64)
+        rod('Survey sensor glass', lens + Vector((0,0,0.025)), lens + Vector((0,0,0.033)),
+            0.291, optic, 64)
     # Narrow heat exchanger immediately inboard of the growing shoulder blade
     for y0, y1 in [(6.70, 12.32)]:
         patch('service recess', y0, y1, 4.16, 4.76, seal, 0.32, 0.034)
@@ -446,16 +466,17 @@ for s in [-1, 1]:
             )
             section = 'exterior'
             patch('Recessed thermal element', y + 0.09, y + 0.50, 4.24, 4.70, thermal, 0.08, 0.048)
-    # nacelle skin inspection panel and limited indexing
-    for y0, y1 in [(-2.2, 1.65), (3.0, 5.6), (8.64, 12.65)]:
-        patch('Access scuff lip', y0, y1, 6.16, 6.72, seal, 0.26, 0.025)
-        patch('Flush removable fairing', y0 + 0.05, y1 - 0.05, 6.18, 6.70, main, 0.25, 0.040)
-    for y in [12.93, 13.17, 13.41]:
-        patch('Shoulder datum', y, y + 0.08, 5.10, 5.42, ink, 0.02, 0.031)
-    # Roof polygon service hatch, instrumentation not a separate spine
-    patch('Crown tile', -0.50, 3.58, 0.12, 0.86, carbon, 0.43)
-    for y in [-0.10, 3.10]:
-        patch('Latch pair', y, y + 0.11, 0.55, 0.68, ti, 0.03, 0.032)
+    # The fixed heat exchanger runs along the same inner shoulder as the
+    # movable shutters. Machine the slots into flush dark lands.
+    for start, stop in [(1.65, 5.75), (12.55, 16.02)]:
+        patch('Shoulder grille land', start, stop, 4.16, 4.76, carbon, 0.21, 0.013)
+        for i in range(int((stop-start-0.32)/0.21)):
+            y = start + 0.19 + i * 0.21
+            pts = [P(s, y+d, u) + Vector((0,0,0.017))
+                   for d, u in [(0,4.23),(0.15,4.68),(0.22,4.68),(0.07,4.23)]]
+            mesh('Recessed exchanger slot', pts, [(0,1,2,3) if s > 0 else (3,2,1,0)], seal)
+    for y in (13.97, 14.23, 14.49):
+        patch('Shoulder datum III', y, y+0.094, 5.52, 5.91, ink, 0.025, 0.015)
 
     for y in (-12.7, -9.95, -4.50):
         start = 2 if y == -9.95 else 0
@@ -502,22 +523,20 @@ def skin(name, points, mat, outward, depth=0.045, bevel=None):
     )
 
 
-# Service items sit on the facet carrying them. Positions and tangent
-# directions come from the same loft as the shell, not a floating XY grid.
+# The nameplate follows the flat cabin flank. Typeset both sides in their
+# outward-facing tangent frame so the lettering reads in the same direction.
 for s in (-1, 1):
-    for y, u, sz in [(-15.3, 1.48, 0.62), (-2.4, 1.40, 0.85), (3.4, 0.57, 0.95),
-                      (9.1, 0.68, 0.92), (-1.3, 2.52, 0.90), (7.7, 2.53, 1.0), (13.8, 5.48, 0.76)]:
-        c = P(s, y, u)
-        length = P(s, y + 0.04, u) - P(s, y - 0.04, u)
-        across = P(s, y, u + 0.02) - P(s, y, u - 0.02)
-        _, _, n = plate_basis(length, across, (s, 0, 1))
-        cover(c + n * (0.080 if y < 5 else 0.050), length, across, n, sz)
-    c = P(s, 3.8, 2.48)
-    right = (P(s, 3.55, 2.48) - c) * s
-    up = P(s, 3.8, 2.4) - c
-    _, _, n = plate_basis(right, up, (s, 0, 1))
-    stencil('HALCYON  VII', c + n * 0.082, right, up, n, 0.18)
-    stencil('HX 2291   /   SURVEY', c + n * 0.082 - up.normalized() * 0.13, right, up, n, 0.075)
+    c = P(s, 2.25, 2.64)
+    along = (P(s, 2.35, 2.64) - P(s, 2.15, 2.64)) * -s
+    up = P(s, 2.25, 2.55) - P(s, 2.25, 2.74)
+    r, up, n = plate_basis(along, up, (s, 0, 1))
+    c += n * 0.075
+    outline = [(-2.03,-0.40), (1.91,-0.40), (2.03,-0.29),
+               (2.03,0.35), (1.93,0.40), (-1.92,0.40), (-2.03,0.28)]
+    skin('Registration plate', [c + r*x + up*y for x,y in outline], carbon, n, 0.025, 0.012)
+    stencil('HALCYON  VII', c - r*1.77 - up*0.015 + n*0.004, r, up, n, 0.48)
+    stencil('EXPEDITION SURVEYOR    /    REG HX-2291',
+            c - r*1.76 - up*0.25 + n*0.004, r, up, n, 0.111)
 
 
 F = 16.5
@@ -532,33 +551,24 @@ def belly(side, x):
     return rail[-1]
 
 
-def upper_brow(v):
-    # The lip sits just outside the original ramp toe. Its outer end turns
-    # forward in plan, removing the square corners of the old overhang.
-    y = 18.59 - 0.70 * max(0, abs(v.x) - 2.38)
-    return Vector((v.x, y, 2.51 + 0.42 * (18.59 - y)))
-
-
-def brow_crease(v):
-    # Intersect the planar visor with the afterdeck. All generators on the
-    # latter run along (0,1,.10); no triangulation can twist either plate.
-    y = (2.51 + 0.42 * 18.59 - v.z + 0.10 * v.y) / (0.42 + 0.10)
-    return Vector((v.x, y, v.z + 0.10 * (y - v.y)))
+# Tail heights and aft ordinates on the design drawing. The full span uses
+# one crease at the end of the loft. From here the deck descends directly
+# into the rolled nozzle lips, including across the ramp header.
+def stern_lip(side, u):
+    tip = P(side, F, u)
+    aft = [18.55, 18.55, 18.36, 17.90, 17.63, 19.44, 19.02, 17.51]
+    k = min(int(u), len(aft)-2)
+    y = blend(aft[k], aft[k+1], u-k)
+    return Vector((tip.x, y, tip.z - 0.219 * (y-tip.y)))
 
 
 def tail_section(side, u, t):
-    top = P(side, F, u)
-    low = belly(side, abs(top.x))
-    # Ruled planes: each strip is extruded along a fixed raked axis so
-    # the end face, the nozzle lip and the two rails share one cut line.
-    floor = min(low.z, top.z - 0.52)
-    height = blend(floor, top.z, 0.48)
-    mid = top + Vector((-side * 0.26, 0.60, -1)) * (top.z - height)
-    ledge = top + Vector((-side * 0.37, 1.14, -1)) * ((top.z - height) * 0.54)
-    lower = mid + Vector((-side * 0.26, -0.56, -1)) * (mid.z - floor)
-    if t >= 0.72:
-        return ledge.lerp(top, (t - 0.72) / 0.28)
-    return lower.lerp(mid, 2 * t) if t < 0.5 else mid.lerp(ledge, (t - 0.5) / 0.22)
+    upper = stern_lip(side, u)
+    floor = min(belly(side, abs(upper.x)).z, upper.z - 0.52)
+    # The lower casing is broader than the shoulder at the emissive slit.
+    # Both chines turn inboard in plan as they approach the nozzle.
+    low = Vector((upper.x - side*0.13, upper.y-0.38, floor))
+    return low.lerp(upper, t)
 
 
 for side in (-1, 1):
@@ -601,7 +611,7 @@ for side in (-1, 1):
     for u in (4.11, 4.22, 4.84, 4.95, 5.24, 5.49, 5.74):
         q = tail_section(side, u, 0.77)
         rod('Captive armour head', q + n * 0.003, q + n * 0.013, 0.023, ti, 12)
-    top = P(side, F, 7)
+    top = stern_lip(side, 7)
     skin(
         'Outer chine end',
         [top, tail_section(side, 7, 0.5), tail_section(side, 7, 0), belly(side, abs(top.x))],
@@ -694,20 +704,13 @@ def ramp_point(t, side, outer=False):
 
 # Fixed upper transom. The lower fairing and toe plate swing down together.
 for side in (-1, 1):
-    for u0, u1 in [(0, 1), (1, 2)]:
+    for u0, u1 in zip(range(7), range(1,8)):
         a, b = P(side, F, u0), P(side, F, u1)
-        lip_a, lip_b = upper_brow(a), upper_brow(b)
-        crown_a = brow_crease(a)
-        crown_b = brow_crease(b)
-        skin('Dorsal afterdeck', [a, b, crown_b, crown_a], main, (0, 0, 1), 0.115, 0.046)
-        skin('Clipped transom visor', [crown_a, crown_b, lip_b, lip_a], main, (0, 1, 1), 0.105, 0.04)
-        skin(
-            'Slim lip underside',
-            [lip_a, lip_b, lip_b + Vector((0, -0.18, 0.025)), lip_a + Vector((0, -0.18, 0.025))],
-            carbon,
-            (0, 0, -1),
-            0.027,
-        )
+        la, lb = stern_lip(side, u0), stern_lip(side, u1)
+        skin('Folded stern skin', [a, b, lb, la], main, (0, 0, 1), 0.062, 0.019)
+        if u1 <= 2:
+            skin('Brow underside', [la, lb, lb + Vector((0,-0.13,-0.045)),
+                 la + Vector((0,-0.13,-0.045))], carbon, (0,0,-1), 0.020)
     inner_brow = Vector(ramp_point(1, side, True))
     inner_heel = Vector(ramp_point(0, side, True))
 
@@ -724,17 +727,10 @@ for side in (-1, 1):
             0.075,
             0.026,
         )
-    top = P(side, F, 2)
-    shoulder = P(side, F, 3)
-    rail0 = outer_heel
+    brow = stern_lip(side, 2)
+    shoulder = stern_lip(side, 3)
     bottom = tail_section(side, 3, 0)
-    # The shoulder root is a load-bearing diagonal web with a crown facet,
-    # continuing the two deck planes over the chamfer around the door.
-    brow = upper_brow(top)
-    skin('Crown web', [top, shoulder, outer_tip], main, (0, 0, 1), 0.095, 0.035)
-    crease = brow_crease(top)
-    skin('Shoulder afterdeck fold', [top, outer_tip, crease], main, (0, 1, 1), 0.095, 0.035)
-    skin('Sweep into brow', [crease, outer_tip, brow], main, (0, 1, 1), 0.095, 0.035)
+    skin('Transom header return', [brow, shoulder, outer_tip], main, (0, 1, 0), 0.055, 0.018)
     skin('Toe web', [brow, outer_tip, inner_brow], graph, (0, 1, 0), 0.065, 0.024)
     mid = tail_section(side, 3, 0.5)
     shoulder_edge = tail_section(side, 3, 0.72)
@@ -819,8 +815,8 @@ for side in (-1, 1):
         (side * 1.94, 15.05, 2.02),
         (side * 1.62, 15.05, 2.44),
         (0, 15.05, 2.52),
-        (0, 15.05, 3.18),
-        (side * 3.3, 15.05, 3.18),
+        (0, 15.05, 2.82),
+        (side * 3.3, 15.05, 2.70),
         (side * 3.3, 15.05, -0.13),
     ]
     skin('Pressure frame', outline, carbon, (0, 1, 0), 0.13)
@@ -973,20 +969,16 @@ def far_shell():
                     ],
                     graph if a else tile,
                 )
-        for u, v in [(0, 1), (1, 2)]:
-            a, b = P(side, F, u), P(side, F, v)
-            ca, cb = brow_crease(a), brow_crease(b)
-            aft_face([a, b, cb, ca], main)
-            aft_face([ca, cb, upper_brow(b), upper_brow(a)], main)
+        for u in range(7):
+            aft_face([P(side, F, u), P(side, F, u+1), stern_lip(side,u+1), stern_lip(side,u)], main)
         heel, tip = [Vector(ramp_point(t, side, True)) for t in (0, 1)]
         oh, ot = [p + Vector((side, -0.70, 0.10)) * d for p, d in [(heel, 0.55), (tip, 2.18)]]
-        top, shoulder = P(side, F, 2), P(side, F, 3)
+        top, shoulder = stern_lip(side, 2), stern_lip(side, 3)
         mid, lower = tail_section(side, 3, 0.5), tail_section(side, 3, 0)
         for pts in [
             [heel, tip, ot, oh],
             [top, shoulder, ot],
-            [top, ot, upper_brow(top)],
-            [upper_brow(top), ot, tip],
+            [top, ot, tip],
             [ot, shoulder, mid],
             [oh, ot, mid],
             [oh, mid, lower],

@@ -193,7 +193,7 @@ fn clearcoatDirect(light: IncidentLight, view: vec3f, n: vec3f, rough: f32) -> v
   var radiance = vec3f(0);
   var coatRadiance = vec3f(0);
   if (U.useEnv > 0.5) {
-    ibl = shipIrradiance(normal);
+    ibl = shipIrradiance(normal)${spec?.coated ? ` * ${(spec.diffuseEnvironment / spec.environment).toFixed(4)}` : ''};
     radiance = shipRadiance(geometryViewDir, normal, material.roughness, i.world);
     if (U.clearcoat > 0) { coatRadiance = shipRadiance(geometryViewDir, geometryClearcoatNormal, clearcoatRoughness, i.world); }
   }

@@ -1,5 +1,7 @@
 # HALCYON VII「等深线」外形粗模
 
+第 7.8 节已按原设三视图重做顶板和尾肩，待主控核对。[15 号实机图和尺寸对照](ship-exterior-form/review.md) · [三视图轮廓叠图](ship-exterior-form/07-three-view-overlay.png)
+
 2026-12-04 · 尾部形体已通过第 7.5 节复审。阶段二的机头、材质和机构见[最终评审报告](ship-exterior-stage2/review.md)、[同机位船尾对照](ship-exterior-stage2/15-stern-materials-compare.png)和[飞行动作短片](ship-exterior-stage2/flight-cycle.mp4)。
 
 2026-12-04 · 初版评审未通过。第 7.4 节的硬折面重做见[本轮评审报告](ship-exterior-facets/review.md)和[14 个实机机位](ship-exterior-facets/00-overview.png)。

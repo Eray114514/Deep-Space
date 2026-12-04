@@ -19,10 +19,10 @@ import { webgpuPort } from '../../webgpu/registry.js';
    baked convexity); bare / bareMetal: what shows through when it does. */
 const PRIMER = [0.30, 0.31, 0.32], ALLOY = [0.56, 0.58, 0.62];
 const FINISH = {
-  'basalt-lacquer': { environment: 1.12, diffuseCoating: true, side: THREE.DoubleSide, tint: 0.06, rough: 0.085, grime: 0.07, noise: 0.055, coat: 0.64, coatRough: 0.21, relief: 'satin', roughOverride: 0.32, wear: 0.15, panels: 0.60 },
-  'graphite-satin': { environment: 0.95, diffuseCoating: true, side: THREE.DoubleSide, tint: 0.065, rough: 0.07, grime: 0.09, noise: 0.07, coat: 0.24, coatRough: 0.36, roughOverride: 0.47, metalOverride: 0.30, wear: 0.22, panels: 0.42, relief: 'anodized' },
-  'carbon-laminate': { environment: 1.02, diffuseCoating: true, side: THREE.DoubleSide, tint: 0.04, rough: 0.06, grime: 0.05, noise: 0.04, coat: 0.43, coatRough: 0.15, relief: 'weave' },
-  'hot-ceramic': { tint: 0.06, rough: 0.07, grime: 0.11, noise: 0.045, environment: 0.46, roughOverride: 0.74 },
+  'basalt-lacquer': { environment: 0.34, diffuseEnvironment: 0.065, coated: true, side: THREE.DoubleSide, tint: 0.06, rough: 0.085, grime: 0.07, noise: 0.055, coat: 0.45, coatRough: 0.19, relief: 'satin', roughOverride: 0.66, metalOverride: 0.01, wear: 0.07, panels: 0.18 },
+  'graphite-satin': { environment: 0.26, diffuseEnvironment: 0.08, coated: true, side: THREE.DoubleSide, tint: 0.065, rough: 0.07, grime: 0.09, noise: 0.07, coat: 0.18, coatRough: 0.18, roughOverride: 0.71, metalOverride: 0.02, wear: 0.10, panels: 0.16, relief: 'anodized' },
+  'carbon-laminate': { environment: 0.30, diffuseEnvironment: 0.055, coated: true, side: THREE.DoubleSide, tint: 0.04, rough: 0.06, grime: 0.05, noise: 0.04, coat: 0.34, coatRough: 0.21, roughOverride: 0.58, metalOverride: 0.015, relief: 'weave' },
+  'hot-ceramic': { planetDiffuse: true, tint: 0.06, rough: 0.07, grime: 0.11, noise: 0.045, environment: 0.46, roughOverride: 0.74 },
   'blasted-titanium': { tint: 0.04, rough: 0.09, grime: 0.09, noise: 0.06, environment: 0.92, relief: 'brushed', wear: 0.18 },
   'service-graphite': { tint: 0.04, rough: 0.05, grime: 0.06, noise: 0.04, environment: 0.74 },
   'service-ink': { tint: 0.02, rough: 0.03, grime: 0.07, noise: 0.02, side: THREE.DoubleSide },
@@ -259,6 +259,7 @@ uniform vec3 uShipSunDirWorld;
 uniform vec3 uShipSunColor;
 uniform vec3 uShipPlanetDirWorld;
 uniform vec3 uShipPlanetColor;
+uniform float uShipPlanetCos;
 uniform vec3 uShipWinSky;
 uniform vec3 uShipUpWorld;
 uniform vec3 uShipFwdWorld;
@@ -409,10 +410,22 @@ ${RELIEF_LIB}`)
     float geomVar = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 1.0);
     float specAA2 = min(geomVar * 0.36, 0.16);
     material.roughness = sqrt(clamp(material.roughness * material.roughness + specAA2, 0.003, 1.0));
+    ${spec.coated ? `
+    // The resin/pigment interface is nearly index matched. The air/resin
+    // interface above it supplies the 4% dielectric highlight.
+    material.specularColor = vec3(0.004);
+    material.specularF90 = 0.08;
+    material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
+    material.clearcoatRoughness += 0.09 * (vShipPaint.r - 0.5) + 0.045 * shipPanelTone
+      + 0.28 * shipChip + 0.08 * (shipBreakup - 0.5);` : ''}
     #ifdef USE_CLEARCOAT
       material.clearcoatRoughness = sqrt(clamp(material.clearcoatRoughness * material.clearcoatRoughness + specAA2 * 0.85, 0.002, 1.0));
     #endif
   }`)
+      .replace('#include <lights_fragment_maps>', spec.coated ? `#include <lights_fragment_maps>
+  #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+    iblIrradiance *= ${glsl(spec.diffuseEnvironment / spec.environment)};
+  #endif` : '#include <lights_fragment_maps>')
       .replace('#include <lights_fragment_end>', spec.interior ? `#include <lights_fragment_end>
   if (uShipCockpitWindow > 0.5) {
     /* Live exterior radiance streaming through the wrap-around canopy glass:
@@ -430,10 +443,7 @@ ${RELIEF_LIB}`)
     float occ = 1.0 - vShipPaint.b * 0.55;
     /* Upper/forward exposure to the glass canopy (deep under-console recesses stay shaded) */
     float skyOpen = smoothstep(-0.28, 0.65, dot(N, shipUpV) * 0.72 + dot(N, shipFwdV) * 0.48);
-    // The broad lobe on a micro-rough coating integrates grazing reflections
-    // over many facet angles. Reserve the full Fresnel peak for bare metal and glass.
-    vec3 grazing = ${spec.diffuseCoating ? 'vec3((1.0 - material.roughness) * 0.42)' : 'vec3(1.0)'};
-    vec3 F = material.specularColorBlended + (grazing - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
+    vec3 F = material.specularColorBlended + (1.0 - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
     float roughAtten = mix(1.0, 0.34, material.roughness);
     /* 1) Ambient sky / planet-glow wrap from the canopy dome. Specular from
        the windows comes from the box-projected probe (gfx/probe-parallax.js),
@@ -453,6 +463,17 @@ ${RELIEF_LIB}`)
       vec3 sSpec = shipSpecGGX(N, V, sunV, max(material.roughness, 0.16), material.specularColorBlended);
       reflectedLight.directSpecular += sSpec * uShipSunColor * 0.92 * sunThruGlass * occ;
     }
+  }` : spec.coated ? `#include <lights_fragment_end>
+  {
+    // Resolve the nearby planetary disc across the coat lobe. The exterior
+    // probe represents the lower hemisphere with averaged ground radiance.
+    vec3 V = normalize(vViewPosition);
+    vec3 planetV = normalize((viewMatrix * vec4(uShipPlanetDirWorld, 0.0)).xyz);
+    vec3 R = reflect(-V, geometryClearcoatNormal);
+    float width = 0.018 + material.clearcoatRoughness * material.clearcoatRoughness * 0.48;
+    float disc = smoothstep(uShipPlanetCos - width, uShipPlanetCos + width, dot(R, planetV));
+    float F = 0.04 + 0.96 * pow(1.0 - saturate(dot(geometryClearcoatNormal, V)), 5.0);
+    clearcoatSpecularIndirect += uShipPlanetColor * disc * F * (1.0 - vShipPaint.b * 0.48);
   }` : `#include <lights_fragment_end>
   {
     vec3 V = normalize(vViewPosition);
@@ -468,14 +489,13 @@ ${RELIEF_LIB}`)
     /* Physically separate dielectric diffuse from metallic Fresnel specular
        (material.diffuseContribution = albedo * (1 - metalness), never full albedo!) */
     reflectedLight.indirectDiffuse += diffIrr * BRDF_Lambert(material.diffuseContribution);
-    // The broad lobe on a micro-rough coating integrates grazing reflections
-    // over many facet angles. Reserve the full Fresnel peak for bare metal and glass.
-    vec3 grazing = ${spec.diffuseCoating ? 'vec3((1.0 - material.roughness) * 0.42)' : 'vec3(1.0)'};
-    vec3 F = material.specularColorBlended + (grazing - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
+    vec3 F = material.specularColorBlended + (1.0 - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
     float roughAtten = mix(1.05, 0.28, material.roughness);
     reflectedLight.indirectSpecular += specIrr * F * roughAtten * 0.95;
     /* Directional planetary albedo reflection on exterior hull bevels & nacelles */
     vec3 planetV = normalize((viewMatrix * vec4(uShipPlanetDirWorld, 0.0)).xyz);
+    ${spec.planetDiffuse ? `float planetDiffuse = saturate(dot(N, planetV));
+    reflectedLight.indirectDiffuse += material.diffuseContribution * uShipPlanetColor * planetDiffuse * occ;` : ''}
     float pBroad = pow(saturate(dot(R, planetV) * 0.5 + 0.5), mix(9.0, 2.2, material.roughness));
     reflectedLight.indirectSpecular += uShipPlanetColor * F * pBroad * roughAtten * 0.55 * occ;
     #ifdef USE_CLEARCOAT
@@ -552,12 +572,13 @@ function installEmissive(material, name) {
 
 /**
  * Turn the file's carrier materials into game surfaces, one per name.
- * @returns {(source: THREE.Material) => THREE.Material}
+ * @returns {(source: THREE.Material, wing?: boolean) => THREE.Material}
  */
 export function createSurfaceLibrary() {
   const byName = new Map();
-  const resolve = (source) => {
-    const name = source.name;
+  const resolve = (source, wing = false) => {
+    const onFoil = wing && FINISH[source.name]?.coated;
+    const name = onFoil ? source.name + '-foil' : source.name;
     if (byName.has(name)) return byName.get(name);
     let material;
     if (name in EMISSIVE) {
@@ -568,7 +589,9 @@ export function createSurfaceLibrary() {
       material.userData.lampBase = EMISSIVE[name];
       installEmissive(material, name);
     } else {
-      const spec = FINISH[name] || DEFAULT_FINISH;
+      const finish = FINISH[source.name] || DEFAULT_FINISH;
+      // A low-gloss erosion coat covers the movable foil skins.
+      const spec = onFoil ? { ...finish, coat: 0.10, coatRough: 0.52, roughOverride: 0.73 } : finish;
       /* gloss paint is a clear lacquer over pigment: the coat is what gives
          a white hull a hard star highlight instead of a chalky one */
       material = spec.coat || spec.inside?.clearcoat

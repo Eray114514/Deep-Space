@@ -252,6 +252,12 @@ export function shipFinish(spec) {
     var geomVar = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 1.0);
     var specAA2 = min(geomVar * 0.36, 0.16);
     material.roughness = sqrt(clamp(material.roughness * material.roughness + specAA2, 0.003, 1.0));
+    ${spec.coated ? `
+    material.specularColor = vec3f(0.004);
+    material.specularF90 = 0.08;
+    material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
+    clearcoatRoughness += 0.09 * (vShipPaint.r - 0.5) + 0.045 * shipPanelTone
+      + 0.28 * shipChip + 0.08 * (shipBreakup - 0.5);` : ''}
     if (U.clearcoat > 0.0) {
       clearcoatRoughness = sqrt(clamp(clearcoatRoughness * clearcoatRoughness + specAA2 * 0.85, 0.002, 1.0));
     }
@@ -273,8 +279,7 @@ export function shipFinish(spec) {
     var occ = 1.0 - vShipPaint.b * 0.55;
     /* Upper/forward exposure to the glass canopy (deep under-console recesses stay shaded) */
     var skyOpen = smoothstep(-0.28, 0.65, dot(N, shipUpV) * 0.72 + dot(N, shipFwdV) * 0.48);
-    let grazing = ${spec.diffuseCoating ? 'vec3f((1.0 - material.roughness) * 0.42)' : 'vec3f(1.0)'};
-    var F = material.specularColorBlended + (grazing - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
+    var F = material.specularColorBlended + (1.0 - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
     var roughAtten = mix(1.0, 0.34, material.roughness);
     /* 1) Ambient sky / planet-glow wrap from the canopy dome. Specular from
        the windows comes from the box-projected probe (gfx/probe-parallax.js),
@@ -294,6 +299,17 @@ export function shipFinish(spec) {
       var sSpec = shipSpecGGX(N, V, sunV, max(material.roughness, 0.16), material.specularColorBlended);
       reflectedLight.directSpecular += sSpec * U.uShipSunColor * 0.92 * sunThruGlass * occ;
     }
+  }` : spec.coated ? `
+  {
+    // Resolve the nearby planetary disc across the coat lobe. The exterior
+    // probe represents the lower hemisphere with averaged ground radiance.
+    let V = normalize(vViewPosition);
+    let planetV = normalize((frame.viewMatrix * vec4f(U.uShipPlanetDirWorld, 0.0)).xyz);
+    let R = reflect(-V, geometryClearcoatNormal);
+    let width = 0.018 + clearcoatRoughness * clearcoatRoughness * 0.48;
+    let disc = smoothstep(U.uShipPlanetCos - width, U.uShipPlanetCos + width, dot(R, planetV));
+    let F = 0.04 + 0.96 * pow(1.0 - saturate(dot(geometryClearcoatNormal, V)), 5.0);
+    clearcoatSpecularIndirect += U.uShipPlanetColor * disc * F * (1.0 - vShipPaint.b * 0.48);
   }` : `
   {
     var V = normalize(vViewPosition);
@@ -309,12 +325,13 @@ export function shipFinish(spec) {
     /* Physically separate dielectric diffuse from metallic Fresnel specular
        (material.diffuseContribution = albedo * (1 - metalness), never full albedo!) */
     reflectedLight.indirectDiffuse += diffIrr * BRDF_Lambert(material.diffuseContribution);
-    let grazing = ${spec.diffuseCoating ? 'vec3f((1.0 - material.roughness) * 0.42)' : 'vec3f(1.0)'};
-    var F = material.specularColorBlended + (grazing - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
+    var F = material.specularColorBlended + (1.0 - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
     var roughAtten = mix(1.05, 0.28, material.roughness);
     reflectedLight.indirectSpecular += specIrr * F * roughAtten * 0.95;
     /* Directional planetary albedo reflection on exterior hull bevels & nacelles */
     var planetV = normalize((frame.viewMatrix * vec4f(U.uShipPlanetDirWorld, 0.0)).xyz);
+    ${spec.planetDiffuse ? `let planetDiffuse = saturate(dot(N, planetV));
+    reflectedLight.indirectDiffuse += material.diffuseContribution * U.uShipPlanetColor * planetDiffuse * occ;` : ''}
     var pBroad = pow(saturate(dot(R, planetV) * 0.5 + 0.5), mix(9.0, 2.2, material.roughness));
     reflectedLight.indirectSpecular += U.uShipPlanetColor * F * pBroad * roughAtten * 0.55 * occ;
     if (U.clearcoat > 0.0) {

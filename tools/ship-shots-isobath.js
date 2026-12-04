@@ -46,7 +46,7 @@ function parseIsobathArgs(argv) {
   const only = onlyRaw ? onlyRaw.split(',').map((s) => s.trim()).filter(Boolean) : null;
   const compare = !argv.includes('--no-compare');
   const overview = !argv.includes('--no-overview');
-  return { outDir, codexDir, renderer, width, height, only, compare, overview, shapeReview, finalReview };
+  return { outDir, codexDir, renderer, width, height, only, compare, overview, shapeReview, finalReview, diagnostics: !argv.includes('--no-diagnostics') };
 }
 
 async function launchIsobathBrowser(renderer) {
@@ -1012,7 +1012,11 @@ export async function runIsobathShots(argv = []) {
       await captureShot(page, rawDir, sceneById.get('15-stern-materials'), {
         statusShots, errors, extraInfo: await page.evaluate(() => ({ ...window.__isobathPose })),
       });
-      if (opts.renderer === 'webgpu') {
+      if (argv.includes('--ortho')) {
+        const { captureShipOrthos } = await import('./ship-exterior-ortho.js');
+        await captureShipOrthos(page, rawDir);
+      }
+      if (opts.diagnostics && opts.renderer === 'webgpu') {
         const dir = path.join(opts.outDir, 'diagnostics');
         await mkdir(dir, { recursive: true });
         for (const mode of ['roughness', 'reflection', null]) {

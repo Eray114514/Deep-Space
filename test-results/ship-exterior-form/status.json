@@ -1,0 +1,139 @@
+{
+  "mode": "isobath-stage2",
+  "capturedAt": "2026-12-04T19:59:59.504Z",
+  "viewport": {
+    "width": 1600,
+    "height": 900
+  },
+  "chromePath": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "backend": "webgpu",
+  "requested": "webgpu",
+  "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "quality": "ultra",
+  "dpr": 1,
+  "version": "0.43.0",
+  "codexDir": "test-results/ship-design/codex",
+  "outDir": "test-results/ship-exterior-form",
+  "shotCount": 1,
+  "errorCount": 0,
+  "errors": [],
+  "shots": [
+    {
+      "id": "15-stern-materials",
+      "index": 15,
+      "group": "材质复审",
+      "title": "高机位后 3/4 · 船漆与肩脊反光",
+      "codexFile": "01-stern.png",
+      "rawPath": "test-results\\ship-exterior-form\\raw\\15-stern-materials.png",
+      "rendererBackend": "webgpu",
+      "rendererRequested": "webgpu",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "gameState": "space",
+      "viewMode": "chase",
+      "alt": 620,
+      "fov": 52,
+      "calls": 4352,
+      "tris": 1,
+      "environment": {
+        "atmosphere": 0.68,
+        "day": 1,
+        "sunset": 0,
+        "skyIrradiance": 0.68
+      },
+      "sunAltitudeDeg": 24.86,
+      "landing": {
+        "hoverMode": null,
+        "orbitalStandby": false,
+        "recallInFlight": false,
+        "gearOffsets": [
+          0,
+          0,
+          0
+        ],
+        "padGaps": [],
+        "gearT": 0,
+        "parkAmt": 0
+      },
+      "shipView": {
+        "viewMode": "chase",
+        "viewBlend": 1,
+        "parkedCamBlend": 1,
+        "shipwalk": false,
+        "walkPos": [
+          0,
+          0,
+          -6.4
+        ],
+        "walkYaw": 3.141592653589793,
+        "rampT": 0,
+        "rampTarget": 0,
+        "rampWalkable": false,
+        "seatT": 1
+      },
+      "shipExt": {
+        "exteriorProbe": [
+          {
+            "cubeUV": true,
+            "intensity": 0.3442295720566803,
+            "coat": 0.45,
+            "roughness": 0.66
+          }
+        ],
+        "ssrEnabled": true,
+        "indirectFade": 1,
+        "mode": "atmosphere",
+        "sweepDeg": 0,
+        "radiatorOpen": 0,
+        "liftOpen": 0,
+        "airDensity": 0.6801,
+        "enginePower": 0.1
+      },
+      "framing": {
+        "applicable": true,
+        "inFront": true,
+        "clipped": false,
+        "boundsLocal": {
+          "min": [
+            -18.182399749755866,
+            -1.919999957084661,
+            -19.114137649536133
+          ],
+          "max": [
+            18.182399749755856,
+            4.215000152587889,
+            19.440000534057617
+          ],
+          "size": [
+            36.36479949951172,
+            6.13500010967255,
+            38.55413818359375
+          ],
+          "center": [
+            -5.329070518200751e-15,
+            1.1475000977516139,
+            0.1629314422607422
+          ]
+        },
+        "minX": 0.0899,
+        "maxX": 0.8187,
+        "minY": 0.2892,
+        "maxY": 0.9008,
+        "widthPct": 72.9,
+        "heightPct": 61.2,
+        "centerOffsetX": -0.046,
+        "centerOffsetY": 0.095
+      },
+      "inertMaterials": [],
+      "sceneIdle": false,
+      "extra": {
+        "yaw": -32.31,
+        "pitch": 20.66,
+        "distance": 65.32,
+        "right": 1.13,
+        "up": -0.35,
+        "opticalFov": 23.17
+      },
+      "warnings": []
+    }
+  ]
+}
