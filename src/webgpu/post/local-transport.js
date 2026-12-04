@@ -65,8 +65,9 @@ export class LocalTransport {
     const constants={buffer:this.uniforms};
     const encoder=gpu.createCommandEncoder();
     const index=view.index, last=1-index;
-    const resources=[constants,color.createView(),depth,inputs.drawViews[4],inputs.views[3],inputs.views[2]];
-    if (reflect) resources.push(this.depthPyramid.build(pass,encoder,depthImage,color),inputs.drawViews[5],
+    const [, reaction, composition] = inputs.views;
+    const resources=[constants,color.createView(),depth,inputs.drawViews[4],inputs.views[3],composition,reaction];
+    if (reflect) resources.push(this.depthPyramid.build(pass,encoder,depthImage,color,reaction,composition),inputs.drawViews[5],
       this.depthPyramid.cone,this.depthPyramid.sampler);
     pass.draw(encoder,pass.pipeline(reflect?'local diffuse and reflection':'local diffuse gather',
       reflect?combinedShader:diffuseShader,['rgba16float','rgba8unorm']),resources,

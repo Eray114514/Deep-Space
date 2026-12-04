@@ -44,7 +44,8 @@ try {
         let n=normalize(select(vec3f(fixture.surface.y,0,0.435),vec3f(-0.88,0,0.475),wall));
         let z=select(u.z,u.w,wall);
         let material=vec2u(pack4x8unorm(vec4f(octEncode(n),fixture.surface.x,0.12)),0xffffffffu);
-        return Outputs(vec4f(select(vec3f(0),vec3f(u.x,0,0),wall),1),vec2f(0),u.y,u.y,z,material,packRadiance(vec3f(0,0,0.05)),z);
+        let masks = vec2f(u.y) + select(vec2f(0), fixture.surface.zw, wall);
+        return Outputs(vec4f(select(vec3f(0),vec3f(u.x,0,0),wall),1),vec2f(0),masks.x,masks.y,z,material,packRadiance(vec3f(0,0,0.05)),z);
       }`});
     inputs.begin(target.width,target.height,false,j,true);
     const fixture=gpu.createRenderPipeline({layout:'auto',vertex:{module:shader,entryPoint:'vs'},fragment:{module:shader,
@@ -53,10 +54,10 @@ try {
     const bindings=gpu.createBindGroup({layout:fixture.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:uniforms}}]});
     const pose={origin:new T.Vector3(),jitterPixels:j};
     const depth=d=>new T.Vector3(0,0,-d).applyMatrix4(camera.projectionMatrix).z;
-    const sample=async (donor,mask,valid,reflection=false,roughness=0.17,normalX=0.90,receiverDepth=3)=>{
+    const sample=async (donor,mask,valid,reflection=false,roughness=0.17,normalX=0.90,receiverDepth=3,donorMasks=[0,0])=>{
       light.diffuse=!reflection;light.reflections=reflection;
       inputs.begin(target.width,target.height,valid,j,true);
-      gpu.queue.writeBuffer(uniforms,0,new Float32Array([donor,mask,depth(receiverDepth),depth(3.65),roughness,normalX,0,0]));
+      gpu.queue.writeBuffer(uniforms,0,new Float32Array([donor,mask,depth(receiverDepth),depth(3.65),roughness,normalX,...donorMasks]));
       const enc=gpu.createCommandEncoder();
       const p=enc.beginRenderPass({colorAttachments:[world.gpuTexture(target.texture).createView(),...inputs.drawViews]
         .map(view=>({view,loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]})),
@@ -84,8 +85,14 @@ try {
     const miss=await sample(2,0,false,true,0.17,-0.90);
     await sample(2,0,false);
     const revealed=await sample(0,0,true,false,0.17,0.90,1.5);
+    const excluded = [];
+    for (const reflection of [false, true]) {
+      for (const donorMasks of [[1,0], [0,1]]) {
+        excluded.push(await sample(2,0,false,reflection,0.35,0.90,3,donorMasks));
+      }
+    }
     const validation=(await gpu.popErrorScope())?.message;
-    return {bounce,masked,cut,glossy,matte,miss,revealed,validation};
+    return {bounce,masked,cut,glossy,matte,miss,revealed,excluded,validation};
   });
   console.log(result);
   assert.ifError(result.validation);
@@ -93,6 +100,7 @@ try {
   assert.equal(result.masked.red,0);
   assert.equal(result.cut.red,0);
   assert.equal(result.revealed.red,0);
+  for (const sample of result.excluded) assert.equal(sample.red, 0);
   assert.ok(result.masked.green>0.005 && result.cut.green>0.005);
   assert.ok(result.glossy.red>0.02 && result.glossy.minBlue< -0.005);
   assert.equal(result.matte.red,0);

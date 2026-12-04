@@ -22,8 +22,12 @@ const inputs = /* wgsl */`
 @group(0) @binding(2) var depth: texture_depth_2d;
 @group(0) @binding(3) var surface: texture_2d<u32>;
 @group(0) @binding(4) var tag: texture_2d<f32>;
-@group(0) @binding(5) var donorMask: texture_2d<f32>;
+@group(0) @binding(5) var donorComposition: texture_2d<f32>;
+@group(0) @binding(6) var donorReaction: texture_2d<f32>;
 struct Estimate { @location(0) light: vec4f, @location(1) guide: vec4f }
+fn donorStability(pixel: vec2i) -> f32 {
+  return 1.0 - max(textureLoad(donorComposition, pixel, 0).x, textureLoad(donorReaction, pixel, 0).x);
+}
 fn gatherDiffuse(p: vec3f, n: vec3f, uv: vec2f, dims: vec2f, albedo: vec3f) -> vec3f {
   // The planet-fixed lower hemisphere remains when a nearby donor leaves the view.
   let backdrop=u.ground.rgb*(0.5-0.5*dot(n,u.up.xyz))*u.ground.a;
@@ -38,7 +42,7 @@ fn gatherDiffuse(p: vec3f, n: vec3f, uv: vec2f, dims: vec2f, albedo: vec3f) -> v
     let q=uv+delta;
     if (any(q<=vec2f(0)) || any(q>=vec2f(1))) { continue; }
     let pixel=vec2i(q*dims);
-    let stable=1.0-textureLoad(donorMask,pixel,0).x;
+    let stable=donorStability(pixel);
     let d=textureLoad(depth,pixel,0);
     let donor=min(max(textureLoad(color,pixel,0).rgb,vec3f(0)),vec3f(3.0));
     if (d==0.0) {
