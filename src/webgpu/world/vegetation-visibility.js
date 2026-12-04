@@ -111,16 +111,19 @@ export class VegetationVisibility {
       scratch.set([viewport[0],viewport[1],Number(Boolean(pyramid)),0],28);
       scratch.fill(0,40);
       if (source) {
-        scratch[24]=lo; scratch[25]=kind==='horizon' ? 1e15 : hi;
+        const lodScale=source.field.lodScale||1;
+        scratch[24]=lo*lodScale; scratch[25]=kind==='horizon' ? 1e15 : hi*lodScale;
         if (!tree) {
           scratch[24]=kind==='grassMid' ? 8 : kind==='grassFar' ? 24 : 0;
           scratch[25]=kind==='grassNear' ? 8 : kind==='grassMid' ? 24 : 1e15;
+          scratch[24]*=lodScale; scratch[25]*=lodScale;
         }
         scratch[26]=source.density; scratch[27]=source.stride;
         scratch[31]=source.field.boxCount;
         scratch[40]=tree ? mesh.userData.crownWidth/9 : 1;
         scratch[41]=source.field.focalScale||1;
         scratch[42]=source.field.radius;
+        scratch[43]=source.field.variants||1;
       }
       scratch.fill(0,32,36);
       if (temporal) {

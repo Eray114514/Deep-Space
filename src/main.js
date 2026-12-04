@@ -1411,6 +1411,7 @@ const sceneBuildBudget=new FrameWorkBudget();
 const PLANT_STREAM_FLOOR_MS = 0.6;
 const gpuVegetation=renderer.isWebGPURenderer && qs.get('gpuveg')!=='0';
 const scatter = new (gpuVegetation ? GpuScatter : Scatter)({
+  profile: QUALITY_PROFILE.gpuVegetation,
   grassRadius: QUALITY_PROFILE.grassRadius,
   grassDensity: QUALITY_PROFILE.grassDensity,
   streamBudgetMs: QUALITY_LOW ? 1.15 : 1.8,
@@ -1418,6 +1419,7 @@ const scatter = new (gpuVegetation ? GpuScatter : Scatter)({
 // far tier: proxy trees to the horizon (?farflora=0 spares SwiftShader tests)
 const FARFLORA = qs.get('farflora') !== '0';
 const farFlora = new (gpuVegetation ? GpuFarFlora : FarFlora)({
+  profile: QUALITY_PROFILE.gpuVegetation,
   cascadeShadows: Boolean(sunCascades),
   density: QUALITY_PROFILE.treeDensity,
   streamBudgetMs: QUALITY_LOW ? 0.85 : 1.25,
@@ -6228,6 +6230,10 @@ function applyAdaptiveStage(stage, { defer = false } = {}) {
   }
   const adaptiveGrassScale = detailStage >= 5 ? 0.52 : detailStage >= 2 ? 0.76 : 1;
   scatter.setGrassDensity(QUALITY_PROFILE.grassDensity * adaptiveGrassScale);
+  if (gpuVegetation) {
+    const lodScale=QUALITY_PROFILE.gpuVegetation.lodScale*(detailStage>=5 ? 0.75 : detailStage>=2 ? 0.88 : 1);
+    scatter.field.lodScale=farFlora.field.lodScale=lodScale;
+  }
   setShadowDistance(QUALITY_PROFILE.shadowDistance * (detailStage >= 5 ? 0.62 : detailStage >= 2 ? 0.80 : 1));
   farFlora.setDisplayDensity(detailStage >= 5 ? 0.48 : detailStage >= 3 ? 0.72 : 1);
   const ceilingDpr = computeCeilingDpr();
@@ -8177,10 +8183,10 @@ window.NMS = {
       terrainQueue: pendingChunks(),
       grass: scatter.meshes ? Object.entries(scatter.meshes)
         .filter(([name]) => name.startsWith('grass'))
-        .reduce((sum, [, mesh]) => sum + (mesh?.count || 0), 0) : 0,
+        .reduce((sum, [, mesh]) => sum + (gpuVegetation ? mesh.vegetationDrawn||0 : mesh.count), 0) : 0,
       grassLods: scatter.meshes ? Object.fromEntries(Object.entries(scatter.meshes)
         .filter(([name]) => name.startsWith('grass'))
-        .map(([name, mesh]) => [name, mesh?.count || 0])) : {},
+        .map(([name, mesh]) => [name, gpuVegetation ? mesh.vegetationDrawn||0 : mesh.count])) : {},
       grassField: scatter.debugStats(),
       trees: scatter.meshes ? Object.entries(scatter.meshes)
         .filter(([name]) => name.startsWith('tree'))

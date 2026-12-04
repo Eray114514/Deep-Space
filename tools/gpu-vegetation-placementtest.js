@@ -44,14 +44,14 @@ try {
     entries.push({binding:9,resource:depth.createView()});
     const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries});
     let maxError=0; const counts=[];
-    for (const [boxes,split] of [[0,false],[1,false],[0,false],[0,true]]) {
+    for (const [boxes,split,variants] of [[0,false,2],[1,false,2],[0,false,2],[0,true,2],[0,true,4]]) {
       field.boxCount=boxes;
-      const cpu=field.nearby(field.origin,20,1,1);
+      const cpu=field.nearby(field.origin,20,1,1,variants);
       let total=0;
-      for (let species=0;species<2;species++) {
+      for (let species=0;species<variants;species++) {
         const expected=cpu.filter(v=>v.species===species);
         for (const [lo,hi] of split ? [[0,4],[4,1e6]] : [[0,1e6]]) {
-        p[24]=lo; p[25]=hi; p.set([1,1,1000,0],40);
+        p[24]=lo; p[25]=hi; p.set([1,1,1000,variants],40);
         p[31]=boxes; new Uint32Array(p.buffer,144).set([36,1,1,species]);
         device.queue.writeBuffer(params,0,p); device.queue.writeBuffer(args,0,new Uint32Array(5));
         const encoder=device.createCommandEncoder(), pass=encoder.beginComputePass();
@@ -80,6 +80,7 @@ try {
   assert.ok(result.counts[0]>result.counts[1] && result.counts[1]>0);
   assert.equal(result.counts[0],result.counts[2]);
   assert.equal(result.counts[0],result.counts[3]);
+  assert.equal(result.counts[0],result.counts[4]);
   assert.ok(result.maxError<0.0001);
   console.log('PASS: seeded roots, species, scale and exclusion on deployment and recall',result);
 } finally { await browser.close(); server.close(); }

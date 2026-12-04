@@ -30,7 +30,11 @@ export const generatePlant = /* wgsl */`
   let seed=mixBits(bitcast<u32>(cell.corner.w) ^ ((lane+1u)*0x85ebca6bu) ^ (u.config.y*0xc2b2ae35u));
   let density=select(select(cell.dx.w,cell.twist.w,tree),cell.dy.w,shrub);
   if (randomLane(seed,0u)>=density*u.range.z) { return; }
-  if (tree && select(1u,0u,randomLane(seed,4u)<cell.tint.w) != (u.config.w%2u)) { return; }
+  if (tree) {
+    let species=select(1u,0u,randomLane(seed,4u)<cell.tint.w)
+      + select(0u,2u,u.lod.w>2.0 && randomLane(seed,8u)>=0.5);
+    if (species!=u.config.w) { return; }
+  }
   let s=(f32(lane%stride)+randomLane(seed,1u))/f32(stride);
   let t=(f32(lane/stride)+randomLane(seed,2u))/f32(stride);
   let root=cell.corner.xyz+cell.dx.xyz*s+cell.dy.xyz*t+cell.twist.xyz*(s*t);
