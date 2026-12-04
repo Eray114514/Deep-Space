@@ -71,10 +71,10 @@ export class TemporalGeometry {
     return commands;
   }
 
-  objectGroup(batch, mesh, entry, camera, frame, flags) {
+  objectGroup(batch, mesh, entry, camera, frame, flags, compactedPrior) {
     const { position, aLodMorph } = mesh.geometry.attributes;
     const positions = flags & 1 ? this.previous(position, camera, frame) : this.empty;
-    const instances = flags & 2 ? this.previous(mesh.instanceMatrix, camera, frame) : this.empty;
+    const instances = flags & 2 ? compactedPrior || this.previous(mesh.instanceMatrix, camera, frame) : this.empty;
     const morphs = flags & 4 ? this.previous(aLodMorph, camera, frame) : this.empty;
     const groups = entry.streamGroups ??= [];
     for (const binding of groups) {

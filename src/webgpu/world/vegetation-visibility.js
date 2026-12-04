@@ -1,0 +1,137 @@
+import * as THREE from 'three';
+import { previousValues } from './temporal-inputs.js';
+import { VegetationDepth } from './vegetation-depth.js';
+import { vegetationCull } from './vegetation-cull-wgsl.js';
+
+const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), eye = new THREE.Vector3();
+const limits = { near: [0,85], mid: [85,230], far: [230,850], horizon: [850,4400] };
+const scratch = new Float32Array(40), config = new Uint32Array(scratch.buffer,144,4);
+
+export class VegetationVisibility {
+  constructor(device, debug) {
+    this.device = device;
+    this.debug = debug;
+    this.counts = {};
+    this.pipeline = device.createComputePipeline({ label:'plant visibility', layout:'auto',
+      compute:{module:device.createShaderModule({code:vegetationCull}),entryPoint:'main'} });
+    this.empty = device.createBuffer({size:64,usage:GPUBufferUsage.STORAGE});
+    this.emptyDepth = device.createTexture({size:[1,1],format:'r32float',usage:GPUTextureUsage.TEXTURE_BINDING});
+    this.emptyView = this.emptyDepth.createView();
+    this.depth = new VegetationDepth(device);
+  }
+
+  allocate(record, mesh, n, tree) {
+    if (record.capacity >= n) return;
+    this.release(record);
+    const d = this.device;
+    const cap = record.capacity = 2 ** Math.ceil(Math.log2(Math.max(n,64)));
+    const vertex = (label,size) => d.createBuffer({label:mesh.name+' '+label,size,
+      usage:GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC});
+    record.matrix = vertex('visible',cap*64);
+    record.prior = vertex('previous',cap*64);
+    record.aux = vertex('attributes',cap*(tree ? 4 : 12));
+    record.born = vertex('reveal',tree ? cap*4 : 4);
+    record.view = d.createBuffer({size:scratch.byteLength,usage:GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
+    record.groups = new Map();
+  }
+
+  release(record) {
+    for (const key of ['matrix','prior','aux','born','view']) record[key]?.destroy();
+    record.groups?.clear();
+  }
+
+  prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow) {
+    let pass, pyramid;
+    const reads = [];
+    for (const item of items) {
+      const mesh = item.mesh || item;
+      const kind = mesh.userData.vegetationKind;
+      if (!kind || !mesh.count) continue;
+      const record = world.vegetation.meshes.get(mesh);
+      const tree = Boolean(mesh.geometry.attributes.aRand);
+      const source = mesh.userData.plantSource;
+      const count = source?.count ?? mesh.count;
+      if (!count) continue;
+      this.allocate(record,mesh,count,tree);
+      if (!pass) {
+        pyramid = depth && camera.reversedDepth ? this.depth.build(encoder,depth) : null;
+        pass = encoder.beginComputePass({label:shadow ? 'plant shadow visibility' : 'plant camera visibility'});
+        pass.setPipeline(this.pipeline);
+      }
+      const vertex = a => world.gpuBuffer(a, GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE);
+      const matrix = source?.matrix ?? vertex(mesh.instanceMatrix);
+      const aux = source?.aux ?? vertex(tree ? mesh.geometry.attributes.aRand : mesh.instanceColor);
+      const born = source?.born ?? (tree ? vertex(mesh.geometry.attributes.aBorn) : this.empty);
+      const z = pyramid || this.emptyView;
+      let binding = record.groups.get(z);
+      if (!binding || binding.matrix !== matrix || binding.aux !== aux || binding.born !== born) {
+        const buffers = [record.view,matrix,aux,born,record.matrix,record.aux,record.born,record.args,record.prior];
+        const entries = buffers.map((buffer,binding)=>({binding,resource:{buffer}}));
+        entries.push({binding:9,resource:z});
+        binding = { matrix, aux, born, group:this.device.createBindGroup({layout:this.pipeline.getBindGroupLayout(0),entries}) };
+        if (record.groups.size >= 3) record.groups.clear();
+        record.groups.set(z,binding);
+      }
+      viewLocal.multiplyMatrices(camera.matrixWorldInverse,mesh.matrixWorld);
+      clip.multiplyMatrices(projection,viewLocal);
+      clip.toArray(scratch);
+      for (let r=0;r<4;r++) scratch[16+r]=Math.hypot(scratch[r],scratch[r+4],scratch[r+8]);
+      const uniforms = mesh.material.userData.wgslWorld.uniforms;
+      const cam = tree ? uniforms.uCamL?.value : uniforms.uScatterCam?.value;
+      (cam || eye.set(0,0,0)).toArray(scratch,20);
+      if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+      const sphere = mesh.geometry.boundingSphere;
+      scratch[23] = sphere.center.length()+sphere.radius+1;
+      let [lo,hi] = limits[kind] || [0,1e15];
+      scratch[24] = lo*(shadow ? 0.88 : 0.76);
+      scratch[25] = kind === 'horizon' ? 5100 : hi*(shadow && tree ? 0.88 : 1);
+      scratch[26] = 0; scratch[27] = 0;
+      scratch.set([viewport[0],viewport[1],Number(Boolean(pyramid)),0],28);
+      scratch.fill(0,32,36);
+      if (temporal) {
+        const origin = record.origin ??= new Float64Array(3);
+        mesh.position.toArray(origin);
+        const old = previousValues(record,camera,temporal.frame,origin);
+        for (let i=0;i<3;i++) scratch[32+i] = origin[i]-old[i];
+      }
+      config.set([count,Number(tree),Number(Boolean(temporal)),0]);
+      const geo = mesh.geometry, n = geo.index?.count ?? geo.attributes.position.count;
+      const start = geo.drawRange.start, len = Math.min(n-start,geo.drawRange.count);
+      record.words.set([Math.max(0,len),0,start]);
+      this.device.queue.writeBuffer(record.args,0,record.words);
+      this.device.queue.writeBuffer(record.view,0,scratch);
+      pass.setBindGroup(0,binding.group);
+      pass.dispatchWorkgroups(Math.ceil(count/64));
+      if (this.debug && !shadow && performance.now() >= (record.nextRead || 0) && !record.reading) {
+        record.nextRead = performance.now()+400;
+        reads.push({mesh,record,count});
+      }
+    }
+    pass?.end();
+    for (const {mesh,record,count} of reads) {
+      const staging = this.device.createBuffer({size:4,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+      encoder.copyBufferToBuffer(record.args,4,staging,0,4);
+      record.reading = true;
+      queueMicrotask(async () => {
+        try {
+          await staging.mapAsync(GPUMapMode.READ);
+          const drawn = new Uint32Array(staging.getMappedRange())[0];
+          this.counts[mesh.name] = {drawn, culled:count-drawn};
+          this.showCounts();
+        } catch (error) {
+          if (error.name !== 'AbortError') console.warn('Vegetation debug readback',error);
+        } finally { staging.destroy(); record.reading=false; }
+      });
+    }
+  }
+
+  showCounts() {
+    if (!this.panel) {
+      this.panel=document.createElement('pre');
+      this.panel.style.cssText='position:fixed;top:3em;left:1em;z-index:10000;color:white;background:#101820dc;padding:1em;pointer-events:none';
+      document.body.append(this.panel);
+    }
+    this.panel.textContent='Vegetation · drawn / culled\n'+Object.entries(this.counts)
+      .map(([name,v])=>name+'   '+v.drawn+' / '+v.culled).join('\n');
+  }
+}

@@ -11,9 +11,12 @@ const browser = await launchWebGPUHardwareBrowser();
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   const errors = [];
-  page.on('pageerror', e => errors.push(e.message));
+  const recordError = message => {
+    if (!errors.includes(message)) { errors.push(message); console.error(message); }
+  };
+  page.on('pageerror', e => recordError(e.message));
   page.on('console', m => {
-    if (/GPUValidationError|Error while parsing WGSL|Error while validating|Invalid ComputePipeline/.test(m.text())) errors.push(m.text());
+    if (/GPUValidationError|Error while parsing WGSL|Error while validating|Invalid ComputePipeline/.test(m.text())) recordError(m.text());
   });
   await page.goto(`http://127.0.0.1:${port}/?renderer=webgpu&quality=ultra&fsr=native&nolock=1&nohero=1&time=0&gpuveg=${mode === 'before' ? 0 : 1}&vegdebug=${Number(mode === 'debug')}`);
   await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 240000 });

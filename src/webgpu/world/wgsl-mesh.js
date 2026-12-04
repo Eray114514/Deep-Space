@@ -872,9 +872,12 @@ export class WgslWorldRenderer {
 
   #bindGeometry(pass, layout, mesh, instanced, group, entry) {
     const geometry = mesh.geometry;
+    const plants = mesh.userData.vegetationKind && this.vegetation?.meshes.get(mesh);
     for (const update of layout.updates) update();
     layout.sources.forEach((source, slot) => {
       if (layout.constants && source === layout.constants.source) source = layout.constants.forDraw(entry);
+      if (plants?.aux && source === geometry.attributes.aRand) { pass.setVertexBuffer(slot,plants.aux); return; }
+      if (plants?.born && source === geometry.attributes.aBorn) { pass.setVertexBuffer(slot,plants.born); return; }
       pass.setVertexBuffer(slot, source ? this.gpuBuffer(source, GPUBufferUsage.VERTEX) : this.defaultVertexBuffer);
     });
     let instances = instanced ? Math.min(mesh.count, layout.maxInstances) : 1;
@@ -887,10 +890,10 @@ export class WgslWorldRenderer {
     if (layout.instanceColor) {
       const color = mesh.instanceColor;
       instances = Math.min(instances, color.count);
-      pass.setVertexBuffer(layout.instanceSlot + 1, this.gpuBuffer(color, GPUBufferUsage.VERTEX));
+      pass.setVertexBuffer(layout.instanceSlot + 1, plants?.aux || this.gpuBuffer(color, GPUBufferUsage.VERTEX));
     }
     if (instances <= 0) return;
-    if (instanced) pass.setVertexBuffer(layout.instanceSlot, this.gpuBuffer(mesh.instanceMatrix, GPUBufferUsage.VERTEX));
+    if (instanced) pass.setVertexBuffer(layout.instanceSlot, plants?.matrix || this.gpuBuffer(mesh.instanceMatrix, GPUBufferUsage.VERTEX));
     const range = geometry.drawRange;
     const start = Math.max(range.start, group?.start ?? 0);
     const total = geometry.index?.count ?? geometry.attributes.position.count;
@@ -951,7 +954,10 @@ export class WgslWorldRenderer {
       if (!object.layers.test(camera.layers)) return;
       if (object.isLight) lists.lights.push(object);
       if (!(object.isMesh || object.isPoints || object.isSprite)) return;
-      if (object.userData.vegetationKind) this.vegetation?.register(object);
+      if (this.vegetation && object.userData.vegetationKind) {
+        if (!object.count) return;
+        this.vegetation.register(object);
+      }
       if ((object.castShadow || object.userData.cascadeCasterMin !== undefined) && object.isMesh) lists.shadowCandidates.push(object);
       if (object.isPoints && object.material?.userData?.wgslWorld?.pointSprites) this.maxPointSize ??= maxPointSize();
       collectColorDraws(lists, object, _frustum, this.stats);
@@ -1024,6 +1030,9 @@ export class WgslWorldRenderer {
     this.#writeFrame(this.shadowFrameBuffer, shadow.projection, camera.matrixWorldInverse, camera.position,
       size[0], size[1], true, camera.near, camera.far);
     const encoder = this.device.createCommandEncoder({ label: 'wgsl-world:sun-shadow' });
+    if (this.vegetation && casters.some(item => (item.mesh || item).userData.vegetationKind)) {
+      this.vegetation.prepare(this,encoder,casters,camera,shadow.projection,size,null,null,true);
+    }
     const pass = encoder.beginRenderPass({
       colorAttachments: [],
       depthStencilAttachment: { view: target, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
@@ -1136,6 +1145,19 @@ export class WgslWorldRenderer {
     lists.next = phase === 'background' ? 'opaque' : 'transparent';
     if (phase === 'transparent') this.colorLists = null;
     if (!items.length) return 0;
+    if (this.vegetation && phase === 'opaque') {
+      const plants = items.filter(item => (item.mesh || item).userData.vegetationKind);
+      if (plants.length) {
+        const opaque = items.filter(item => !(item.mesh || item).userData.vegetationKind);
+        if (opaque.length) this.#drawItems(opaque,scene,camera,target,phase,clipDepth,temporal,false);
+        this.#drawItems(plants,scene,camera,target,phase,clipDepth,temporal,true);
+        return items.length;
+      }
+    }
+    return this.#drawItems(items,scene,camera,target,phase,clipDepth,temporal,false);
+  }
+
+  #drawItems(items,scene,camera,target,phase,clipDepth,temporal,plants) {
     if (phase === 'transparent') {
       // WebGLRenderLists.reversePainterSortStable, using the same projected
       // sphere centre as projectObject. View-space Z grows towards the eye.
@@ -1161,6 +1183,8 @@ export class WgslWorldRenderer {
       Boolean(camera.isOrthographicCamera), camera.near, camera.far, temporal, camera);
 
     const encoder = this.device.createCommandEncoder({ label: `wgsl-world:${phase}` });
+    if (plants) this.vegetation.prepare(this,encoder,items,camera,camera.projectionMatrix,
+      [target.width,target.height],depthTexture,temporal,false);
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: this.#attachmentView(msaa || colorTexture),
         resolveTarget: msaa ? this.#attachmentView(colorTexture) : undefined, loadOp: 'load', storeOp: 'store' },
@@ -1198,7 +1222,8 @@ export class WgslWorldRenderer {
       const second = split ? this.pipeline(material, state, kind, colorTexture.format, depthTexture.format,
         instanced, layout, depthTexture.sampleCount, clipDepth, DOUBLE_DRAW[1], frontFace) : null;
       const objectGroup = streamMask
-        ? this.streams.objectGroup(objects, mesh, entry, camera, temporal.frame, streamMask)
+        ? this.streams.objectGroup(objects, mesh, entry, camera, temporal.frame, streamMask,
+          plants && this.vegetation.meshes.get(mesh)?.prior)
         : objects.group;
       if (desc.chunkBundles && mesh.userData.lodMorph !== undefined && !group && !instanced && !mesh.isPoints
           && !geometry.isInstancedBufferGeometry && !state.deformationLayout && (!split || second)
