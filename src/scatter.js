@@ -186,6 +186,7 @@ export class Scatter {
     webgpuPort('scatter')?.(mat);
     const im = new THREE.InstancedMesh(geo, mat, capFor(kind));
     im.name = 'scatter:' + kind;
+    im.userData.vegetationKind = kind;
     im.count = 0;
     im.frustumCulled = false;
     im.castShadow = true;
