@@ -1,28 +1,45 @@
 import { surfaceCodec } from '../world/lighting-surface.js';
+import { LocalTransport } from './local-transport.js';
 
 const triangle = /* wgsl */`
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   return vec4f(vec2f(f32((i<<1u)&2u),f32(i&2u))*2.0-1.0,0,1);
 }`;
 
-const debugModes = ['normal', 'roughness', 'metalness'];
+const debugModes = ['normal', 'roughness', 'metalness','diffuse'];
 
 export class IndirectLight {
   constructor(renderer, options) {
     this.renderer = renderer;
     this.debug = debugModes.includes(options.debug) ? options.debug : null;
+    this.diffuse = !!options.diffuse;
+    this.stride = 2;
+    this.taps = 8;
+    this.fade = 1;
+    this.transport = new LocalTransport(this);
     this.pipelines = new Map();
   }
 
-  get enabled() { return !!this.debug; }
+  get enabled() { return !!this.debug || this.diffuse; }
   get device() { return this.renderer.backend.device; }
+
+  beginView(camera, cameraMode, suspended) {
+    this.mainCamera = camera;
+    const proximity = this.lightingFrame?.proximity ?? 0;
+    const t = Math.min(1,Math.max(0,(proximity-0.90)/0.08));
+    this.fade = cameraMode?.includes('cockpit') || cameraMode?.startsWith('shipwalk') ? 1 : t*t*(3-2*t);
+    const active = !suspended && this.enabled && (!!this.debug || this.fade>0);
+    if (!active && this.active) this.transport.dispose();
+    this.active = active;
+    return active;
+  }
 
   pipeline(label, code, formats) {
     let pipe = this.pipelines.get(label);
     if (!pipe) {
       const module = this.device.createShaderModule({ label, code: triangle + code });
       pipe = this.device.createRenderPipeline({ label, layout: 'auto', vertex: { module, entryPoint: 'vs' },
-        fragment: { module, entryPoint: 'fs', targets: formats.map(format => ({ format })) } });
+        fragment: { module, entryPoint: 'fs', targets: formats.map(f => typeof f === 'string' ? {format:f} : f) } });
       this.pipelines.set(label, pipe);
     }
     return pipe;
@@ -40,13 +57,18 @@ export class IndirectLight {
     pass.end();
   }
 
-  apply(world, target, camera, inputs, state, layer = null) {
-    const { width, height } = target;
+  debugTarget(width,height) {
     if (this.debugImage?.width !== width || this.debugImage.height !== height) {
       this.debugImage?.destroy();
       this.debugImage = this.device.createTexture({ label: 'lighting debug', size: [width,height], format: 'rgba8unorm',
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
     }
+    return this.debugImage;
+  }
+
+  apply(world, target, camera, inputs, state, layer = null) {
+    if (!this.debug || this.debug==='diffuse') return this.transport.apply(world,target,camera,inputs,state,layer);
+    this.debugTarget(target.width,target.height);
     const code = surfaceCodec + /* wgsl */`
       @group(0) @binding(0) var material: texture_2d<u32>;
       @group(0) @binding(1) var tag: texture_2d<f32>;
@@ -84,6 +106,7 @@ export class IndirectLight {
   }
 
   dispose() {
+    this.transport.dispose();
     this.debugImage?.destroy();
     this.debugSize?.destroy();
   }

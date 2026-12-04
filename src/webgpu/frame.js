@@ -538,8 +538,8 @@ export class WebGPUFramePipeline {
     }
     const present = this.composer.renderToScreen && !privateFrame;
     const temporal = present && this.fsrEnabled;
-    const lighting = present && !!this.post && this.indirectLight.enabled && !underwater
-      && !this.post.warp.enabled && !this.post.portal.enabled;
+    const lighting = present && !!this.post && this.indirectLight.beginView(camera,cameraMode,
+      underwater || this.post.warp.enabled || this.post.portal.enabled);
     const state = this.frameState;
     renderer._updateCamera(camera);
     if (present) {
