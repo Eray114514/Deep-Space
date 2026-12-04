@@ -377,6 +377,7 @@ export class FarFlora {
         webgpuPort('farflora')?.(material, depthTier, this.uniforms);
         const im = new THREE.InstancedMesh(geometry, material, tier.cap);
         im.name = 'trees:' + tier.name + ':' + species.name;
+        im.userData.vegetationKind = tier.name;
         im.count = 0;
         im.visible = false;
         im.frustumCulled = false;

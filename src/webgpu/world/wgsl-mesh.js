@@ -126,6 +126,7 @@ import { previousValues } from './temporal-inputs.js';
 import { TexelData } from './texel-data.js';
 import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
 import { WorldShadow, SHADOW_FORMAT, shadowCullMode } from './world-shadow.js';
+import { VegetationDraws } from './vegetation-draws.js';
 import { DFG_LUT_DATA, DFG_LUT_SIZE } from './dfg-lut.js';
 
 export const FRAME_WGSL = /* wgsl */`
@@ -193,6 +194,7 @@ export class WgslWorldRenderer {
   constructor(renderer, { deferPipelines = false } = {}) {
     this.renderer = renderer;
     const device = this.device = renderer.backend.device;
+    this.vegetation = new URLSearchParams(globalThis.location?.search).get('gpuveg') === '0' ? null : new VegetationDraws(device);
     this.texelData = new TexelData(device);
     this.deferPipelines = deferPipelines;
     this.attachmentViews = new WeakMap();
@@ -290,6 +292,7 @@ export class WgslWorldRenderer {
     if (!entry || entry.byteLength !== array.byteLength) {
       entry?.buffer.destroy();
       const size = Math.max(4, Math.ceil(array.byteLength / 4) * 4);
+      if (this.vegetation?.sources.has(attribute)) usage |= GPUBufferUsage.STORAGE;
       entry = { buffer: this.device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }), version: -1, byteLength: array.byteLength };
       this.buffers.set(attribute, entry);
     }
@@ -910,9 +913,11 @@ export class WgslWorldRenderer {
         index = wide;
       }
       pass.setIndexBuffer(this.gpuBuffer(index, GPUBufferUsage.INDEX), index.array instanceof Uint32Array ? 'uint32' : 'uint16');
-      pass.drawIndexed(end - start, instances, start);
+      if (this.vegetation && mesh.userData.vegetationKind) this.vegetation.draw(pass, mesh, start, end - start, instances);
+      else pass.drawIndexed(end - start, instances, start);
     } else {
-      pass.draw(end - start, instances, start);
+      if (this.vegetation && mesh.userData.vegetationKind) this.vegetation.draw(pass, mesh, start, end - start, instances);
+      else pass.draw(end - start, instances, start);
     }
   }
 
@@ -946,6 +951,7 @@ export class WgslWorldRenderer {
       if (!object.layers.test(camera.layers)) return;
       if (object.isLight) lists.lights.push(object);
       if (!(object.isMesh || object.isPoints || object.isSprite)) return;
+      if (object.userData.vegetationKind) this.vegetation?.register(object);
       if ((object.castShadow || object.userData.cascadeCasterMin !== undefined) && object.isMesh) lists.shadowCandidates.push(object);
       if (object.isPoints && object.material?.userData?.wgslWorld?.pointSprites) this.maxPointSize ??= maxPointSize();
       collectColorDraws(lists, object, _frustum, this.stats);
