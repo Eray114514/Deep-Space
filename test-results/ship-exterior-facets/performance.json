@@ -1,0 +1,83 @@
+[
+  {
+    "version": "old",
+    "exteriorTriangles": 67244,
+    "sternNdc": [
+      0,
+      -0.31395,
+      0.00375
+    ],
+    "near": true,
+    "renderer": "webgpu",
+    "view": "chase",
+    "start": "P0, 139.49 W, 2347 MHz",
+    "end": "P0, 85.14 W, 1792 MHz",
+    "cpu": {
+      "mean": 5.57,
+      "p50": 5.3,
+      "p95": 7.6,
+      "max": 10.2
+    },
+    "gpu": 7.47,
+    "gpuFrames": 212,
+    "cpuFrames": 536,
+    "gpuPasses": 72,
+    "chunks": 648,
+    "adaptive": 0,
+    "pending": 0
+  },
+  {
+    "version": "new",
+    "exteriorTriangles": 259572,
+    "sternNdc": [
+      0,
+      -0.31395,
+      0.00375
+    ],
+    "near": true,
+    "renderer": "webgpu",
+    "view": "chase",
+    "start": "P0, 122.91 W, 2302 MHz",
+    "end": "P0, 90.01 W, 1852 MHz",
+    "cpu": {
+      "mean": 5.64,
+      "p50": 5.6,
+      "p95": 6.7,
+      "max": 7.9
+    },
+    "gpu": 7.93,
+    "gpuFrames": 197,
+    "cpuFrames": 529,
+    "gpuPasses": 72,
+    "chunks": 648,
+    "adaptive": 0,
+    "pending": 0
+  },
+  {
+    "version": "new",
+    "exteriorTriangles": 259572,
+    "sternNdc": [
+      0,
+      -0.31395,
+      0.00375
+    ],
+    "near": true,
+    "renderer": "webgpu",
+    "view": "chase",
+    "start": "P0, 105.93 W, 2025 MHz",
+    "end": "P0, 101.73 W, 1965 MHz",
+    "cpu": {
+      "mean": 5.29,
+      "p50": 5.3,
+      "p95": 6.1,
+      "max": 7.6
+    },
+    "gpu": 7,
+    "gpuFrames": 228,
+    "cpuFrames": 547,
+    "gpuPasses": 72,
+    "chunks": 648,
+    "adaptive": 0,
+    "pending": 0
+  }
+]

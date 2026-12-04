@@ -536,12 +536,15 @@ try {
     `3rd-person ground-effect keeps low-flying hull belly above ground before L (${preLandClearance} m belly clearance)`);
 
   // Sample hull belly clearance & 3 gear footpads on EVERY animation frame from KeyL to landed!
-  const lowTracePromise = page.evaluate(() => new Promise((resolve) => {
+  const gearPads = await page.evaluate(async () => {
+    const { GEAR_PADS, GEAR_GROUND_Y } = await import('/src/ship-landing.js');
+    return GEAR_PADS.map(([x, z]) => [x, GEAR_GROUND_Y, z]);
+  });
+  const lowTracePromise = page.evaluate((pads) => new Promise((resolve) => {
     const THREE = NMS._THREE;
     const { ship, nav } = NMS._internals;
     const p = NMS._planet(0);
     const invFrame = p.frameOrientation.clone().invert();
-    const pads = [[0, -1.54, -7.60], [6.15, -1.54, 9.70], [-6.15, -1.54, 9.70]];
     const bellySamples = [];
     const minPadSamples = [];
     const tick = () => {
@@ -581,7 +584,7 @@ try {
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-  }));
+  }), gearPads);
 
   await page.keyboard.press('KeyL');
   await page.waitForTimeout(260);

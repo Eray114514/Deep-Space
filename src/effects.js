@@ -27,11 +27,11 @@ const _fallbackSunColor = new THREE.Color(1.0, 0.93, 0.84);
 
 // One authored size contract drives landing clearance and walk collision.
 // Values follow the HALCYON VII definition (src/halcyon/ship/ships/halcyon.js):
-// Metres, +Y up, cabin floor at zero. The deployed shoes reach y = -1.54.
+// Metres, +Y up, cabin floor at zero. The deployed shoes reach y = -2.26.
 export const SHIP_LANDING_PROFILE = Object.freeze({
   scale: 1,
   bounds: Object.freeze({
-    minY: -1.54, maxY: 5.74, halfX: 13.0, halfZ: 18.4,
+    minY: -2.26, maxY: 5.74, halfX: 13.0, halfZ: 18.4,
   }),
   groundClearance: 0.55,
   footprint: [[0,-18.4],[-2.8,-7.6],[2.8,-7.6],[-4.22,-1.8],[4.22,-1.8],[-6.15,9.7],[6.15,9.7],[-13,14],[13,14],[0,19.6]],

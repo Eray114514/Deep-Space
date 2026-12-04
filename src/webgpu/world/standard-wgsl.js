@@ -12,6 +12,21 @@ import { THREE_LIGHTING_WGSL } from './three-chunks-wgsl.js';
 import { SHEEN_WGSL } from './sheen-wgsl.js';
 import { ENVMAP_CUBE_UV_LAYOUT, ENVMAP_CUBE_UV_WGSL, envMapCubeUVUniforms } from './materials/three-extra-chunks-wgsl.js';
 
+export const TANGENT_FRAME_WGSL = /* wgsl */`fn getTangentFrame(eye_pos: vec3f, surf_norm: vec3f, uv: vec2f) -> mat3x3f {
+  let q0 = dpdx(eye_pos);
+  let q1 = -dpdy(eye_pos);
+  let st0 = dpdx(uv);
+  let st1 = -dpdy(uv);
+  let N = surf_norm;
+  let q1perp = cross(q1, N);
+  let q0perp = cross(N, q0);
+  let T = q1perp * st0.x + q0perp * st1.x;
+  let B = q1perp * st0.y + q0perp * st1.y;
+  let det = max(dot(T, T), dot(B, B));
+  let scale = select(inverseSqrt(det), 0.0, det == 0.0);
+  return mat3x3f(T * scale, B * scale, N);
+}`;
+
 const vertexBody = /* wgsl */`var out: VOut;
   out.vColor = vertexTint;
   /* uv_vertex */
@@ -92,20 +107,7 @@ ${environment ? `@group(2) @binding(${envBinding}) var envMap: texture_2d<f32>;
 @group(2) @binding(${envBinding + 1}) var envMapSampler: sampler;
 ${ENVMAP_CUBE_UV_WGSL}` : ''}
 ${textured ? `// getTangentFrame (normal_fragment_begin without USE_TANGENT); dFdy is -dpdy.
-fn getTangentFrame(eye_pos: vec3f, surf_norm: vec3f, uv: vec2f) -> mat3x3f {
-  let q0 = dpdx(eye_pos);
-  let q1 = -dpdy(eye_pos);
-  let st0 = dpdx(uv);
-  let st1 = -dpdy(uv);
-  let N = surf_norm;
-  let q1perp = cross(q1, N);
-  let q0perp = cross(N, q0);
-  let T = q1perp * st0.x + q0perp * st1.x;
-  let B = q1perp * st0.y + q0perp * st1.y;
-  let det = max(dot(T, T), dot(B, B));
-  let scale = select(inverseSqrt(det), 0.0, det == 0.0);
-  return mat3x3f(T * scale, B * scale, N);
-}` : ''}
+${TANGENT_FRAME_WGSL}` : ''}
 
 struct VOut {
   @builtin(position) position: vec4f,

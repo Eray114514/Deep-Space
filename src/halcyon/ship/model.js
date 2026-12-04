@@ -136,7 +136,7 @@ export function assembleShip(gltf, def, probes = null) {
     preparePaint(object.geometry);
     if (prepareBakedLight(object.geometry)) bakedLight = true;
     if (object.material?.isMeshStandardMaterial) object.material = surface(object.material);
-    const emissive = object.material.emissiveIntensity > 0 && object.material.color.r < 0.05;
+    const emissive = object.material.userData.lampBase !== undefined;
     object.castShadow = !emissive;
     object.receiveShadow = !emissive;
     if (name === 'strobe') strobes.push(object);
@@ -189,6 +189,12 @@ export function assembleShip(gltf, def, probes = null) {
   const farHull = take('exterior-far');
   farHull.visible = false;
   extGroup.add(hull, farHull);
+  for (const side of [-1, 1]) {
+    const lamp = new THREE.PointLight(0xffdfb8, 12, 4.5, 2);
+    lamp.name = 'aft-boarding-light';
+    lamp.position.set(side * 1.18, 2.47, 18.74);
+    extGroup.add(lamp);
+  }
   const rampPivot = take('ramp');
   extGroup.add(rampPivot);
   const pressurePlug = take('pressure-plug');

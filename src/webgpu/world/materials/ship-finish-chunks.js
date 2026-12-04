@@ -273,7 +273,8 @@ export function shipFinish(spec) {
     var occ = 1.0 - vShipPaint.b * 0.55;
     /* Upper/forward exposure to the glass canopy (deep under-console recesses stay shaded) */
     var skyOpen = smoothstep(-0.28, 0.65, dot(N, shipUpV) * 0.72 + dot(N, shipFwdV) * 0.48);
-    var F = material.specularColorBlended + (vec3f(1.0) - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
+    let grazing = ${spec.diffuseCoating ? 'vec3f((1.0 - material.roughness) * 0.42)' : 'vec3f(1.0)'};
+    var F = material.specularColorBlended + (grazing - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
     var roughAtten = mix(1.0, 0.34, material.roughness);
     /* 1) Ambient sky / planet-glow wrap from the canopy dome. Specular from
        the windows comes from the box-projected probe (gfx/probe-parallax.js),
@@ -308,7 +309,8 @@ export function shipFinish(spec) {
     /* Physically separate dielectric diffuse from metallic Fresnel specular
        (material.diffuseContribution = albedo * (1 - metalness), never full albedo!) */
     reflectedLight.indirectDiffuse += diffIrr * BRDF_Lambert(material.diffuseContribution);
-    var F = material.specularColorBlended + (vec3f(1.0) - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
+    let grazing = ${spec.diffuseCoating ? 'vec3f((1.0 - material.roughness) * 0.42)' : 'vec3f(1.0)'};
+    var F = material.specularColorBlended + (grazing - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
     var roughAtten = mix(1.05, 0.28, material.roughness);
     reflectedLight.indirectSpecular += specIrr * F * roughAtten * 0.95;
     /* Directional planetary albedo reflection on exterior hull bevels & nacelles */

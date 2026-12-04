@@ -1,6 +1,6 @@
 # HALCYON VII「等深线」外形粗模
 
-2026-12-04 · 阶段一 · 待用户确认外形
+2026-12-04 · 初版评审未通过。第 7.4 节的硬折面重做见[本轮评审报告](ship-exterior-facets/review.md)和[14 个实机机位](ship-exterior-facets/00-overview.png)。
 
 [12 个游戏机位总览](ship-exterior/00-overview.png)。每张左侧是硬件 WebGPU 游戏画面，右侧是上一轮 Codex「等深线」方案。方案使用棚拍光，正午、日落、太空共用方案中的同一张追尾图。驾驶位对照右侧是方案的视线分析图。
 

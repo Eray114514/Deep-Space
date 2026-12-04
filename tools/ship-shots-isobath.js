@@ -7,6 +7,7 @@
 //   07:    real ground eye-level standing in front of open ramp
 //   08:    real cockpit first-person pilot view looking out
 //   09-12: all four operational states (parked, hover, atmosphere, vacuum)
+//   --shape-review adds a close chase and a terrain-level view 3 m from the shoulder.
 //
 // Runs on system Chrome with WebGPU by default, records full per-shot engine
 // state and screen-space framing checks to <out>/status.json, and generates
@@ -31,7 +32,8 @@ function parseIsobathArgs(argv) {
     const idx = argv.indexOf(`--${name}`);
     return idx >= 0 && idx + 1 < argv.length ? argv[idx + 1] : fallback;
   };
-  const outDir = opt('out', process.env.SHOT_OUT || DEFAULT_OUT_DIR);
+  const shapeReview = argv.includes('--shape-review');
+  const outDir = opt('out', process.env.SHOT_OUT || (shapeReview ? 'test-results/ship-exterior-facets' : DEFAULT_OUT_DIR));
   const codexDir = opt('codex', CODEX_DEFAULT_DIR);
   const renderer = opt('renderer', 'webgpu');
   if (!['webgpu', 'webgl'].includes(renderer)) {
@@ -43,7 +45,7 @@ function parseIsobathArgs(argv) {
   const only = onlyRaw ? onlyRaw.split(',').map((s) => s.trim()).filter(Boolean) : null;
   const compare = !argv.includes('--no-compare');
   const overview = !argv.includes('--no-overview');
-  return { outDir, codexDir, renderer, width, height, only, compare, overview };
+  return { outDir, codexDir, renderer, width, height, only, compare, overview, shapeReview };
 }
 
 async function launchIsobathBrowser(renderer) {
@@ -188,6 +190,12 @@ async function installRuntimeHelpers(page) {
     const collectShipExtTelemetry = () => {
       const { ship: s } = NMS._internals;
       return {
+        exteriorProbe: [...s.exteriorMaterials].filter(m => m.name === 'basalt-lacquer').map(m => ({
+          cubeUV: m.envMap?.mapping === THREE.CubeUVReflectionMapping,
+          intensity: m.envMapIntensity, coat: m.clearcoat, roughness: m.roughness,
+        })),
+        ssrEnabled: !!NMS._internals.nodePipeline?.indirectLight?.reflections,
+        indirectFade: NMS._internals.nodePipeline?.indirectLight?.fade,
         mode: s.exteriorMode,
         sweepDeg: +s.sweepAngle.toFixed(2),
         radiatorOpen: +s.radiatorOpen.toFixed(3),
@@ -216,7 +224,7 @@ async function installRuntimeHelpers(page) {
 
     // Place the real walking player on terrain around the parked ship at
     // ship-local (localX, localZ) looking toward ship-local (aimX, aimY, aimZ).
-    const placeWalkerAtShipLocal = (localX, localZ, aimLocal = [0, 1.8, 0]) => {
+    const placeWalkerAtShipLocal = (localX, localZ, aimLocal = [0, 1.8, 0], rangeLocal = aimLocal) => {
       const { ship: s, walkCtl, nav } = NMS._internals;
       const planet = walkCtl.planet || s.parkedPlanet;
       if (!planet || !s.parkedLocal || !s.parkedLocalQuat) {
@@ -256,7 +264,8 @@ async function installRuntimeHelpers(page) {
       // Compute terrain clearance difference between walker ground and ship pad.
       const padR = s.parkedLocal.length();
       return {
-        walkerDist: +toAim.length().toFixed(2),
+        walkerDist: +new THREE.Vector3(...rangeLocal).applyQuaternion(s.parkedLocalQuat)
+          .add(s.parkedLocal).distanceTo(eyeLocal).toFixed(2),
         groundDeltaM: +(groundR - padR).toFixed(2),
         eyeHeight: +walkCtl.eyeHeight.toFixed(2),
       };
@@ -374,7 +383,7 @@ async function captureShot(page, rawDir, scene, {
   errors,
 }) {
   const expectedMode = scene.index === 3 || scene.index === 12 ? 'vacuum'
-    : scene.index === 10 ? 'hover' : [1, 2, 11].includes(scene.index) ? 'atmosphere' : 'parked';
+    : scene.index === 10 ? 'hover' : [1, 2, 11, 13].includes(scene.index) ? 'atmosphere' : 'parked';
   await page.waitForFunction(mode => {
     const s = NMS._internals.ship;
     const target = mode === 'atmosphere' ? 0 : mode === 'hover' ? 29 : 46;
@@ -383,6 +392,16 @@ async function captureShot(page, rawDir, scene, {
       && Math.abs(s.liftOpen - Number(mode === 'hover')) < 0.01;
   }, expectedMode, { timeout: 30000 });
   const sceneIdle = await waitSettle(page, settleMs);
+  if (scene.id === '14-shoulder-at-three-metres') {
+    const eyeDistanceM = await page.evaluate((target) => {
+      const { ship, walkCtl } = NMS._internals;
+      if (NMS.state !== 'walk') throw new Error('Review eye left the outdoor walking camera');
+      return new NMS._THREE.Vector3(...target).applyQuaternion(ship.parkedLocalQuat)
+        .add(ship.parkedLocal).distanceTo(walkCtl.posLocal);
+    }, extraInfo.target);
+    if (Math.abs(eyeDistanceM - 3) > 0.04) throw new Error(`Outdoor eye drifted to ${eyeDistanceM} m`);
+    extraInfo.eyeDistanceM = +eyeDistanceM.toFixed(3);
+  }
   const outPath = path.join(rawDir, `${scene.id}.png`);
   await page.screenshot({ path: outPath });
 
@@ -446,7 +465,7 @@ async function captureShot(page, rawDir, scene, {
     : `view=${telemetry.viewMode}`;
   const warnStr = shotWarnings.length ? ` [WARN: ${shotWarnings.join('; ')}]` : '';
   console.log(
-    `✓ [${String(scene.index).padStart(2, '0')}/12] ${scene.id}`
+    `✓ [${String(scene.index).padStart(2, '0')}] ${scene.id}`
     + ` | ${telemetry.gameState}/${telemetry.viewMode}`
     + ` alt=${telemetry.alt}m sun=${telemetry.sunAltitudeDeg}° atmo=${telemetry.environment?.atmosphere}`
     + ` | ${fStr}${warnStr}`,
@@ -461,7 +480,7 @@ export async function runIsobathShots(argv = []) {
 
   const wanted = opts.only?.length
     ? new Set(opts.only)
-    : new Set(ISOBATH_SCENES.map((s) => s.id));
+    : new Set(ISOBATH_SCENES.filter(s => opts.shapeReview || s.index <= 12).map(s => s.id));
   const sceneById = new Map(ISOBATH_SCENES.map((s) => [s.id, s]));
   const need = (id) => wanted.has(id);
   const needAny = (...ids) => ids.some((id) => wanted.has(id));
@@ -534,7 +553,7 @@ export async function runIsobathShots(argv = []) {
     // =========================================================================
     // GROUP 1: Real chase camera (01 noon, 02 sunset, 03 space)
     // =========================================================================
-    if (need('01-chase-noon')) {
+    if (needAny('01-chase-noon', '13-close-chase')) {
       await page.evaluate((s) => {
         window.__isobathPose = null;
         window.__isobath.placeAtmosphericFlight({
@@ -546,11 +565,29 @@ export async function runIsobathShots(argv = []) {
           pitchRad: -0.10,
         });
       }, site);
-      await captureShot(page, rawDir, sceneById.get('01-chase-noon'), {
+      if (need('01-chase-noon')) await captureShot(page, rawDir, sceneById.get('01-chase-noon'), {
         settleMs: 3200,
         statusShots,
         errors,
       });
+      if (need('13-close-chase')) {
+        await page.evaluate(() => { window.__isobathPose = { yaw: 0, pitch: 0, distance: 34.0, up: -4.7 }; });
+        await captureShot(page, rawDir, sceneById.get('13-close-chase'), { statusShots, errors });
+        if (opts.renderer === 'webgpu' && opts.shapeReview) {
+          const dir = path.join(opts.outDir, 'diagnostics');
+          await mkdir(dir, { recursive: true });
+          for (const mode of ['roughness', 'reflection']) {
+            const frame = await page.evaluate(mode => {
+              NMS._internals.nodePipeline.indirectLight.debug = mode;
+              return NMS.frame();
+            }, mode);
+            await page.waitForFunction(f => NMS.frame() >= f + 24, frame);
+            await page.screenshot({ path: path.join(dir, `13-${mode}.png`) });
+          }
+          await page.evaluate(() => { NMS._internals.nodePipeline.indirectLight.debug = null; });
+        }
+        await page.evaluate(() => { window.__isobathPose = null; });
+      }
     }
 
     if (need('02-chase-sunset')) {
@@ -592,7 +629,7 @@ export async function runIsobathShots(argv = []) {
     // GROUP 2: Real ground eye-level walk around parked ship (04-07)
     //          + Cockpit FPV (08) + Parked State (09)
     // =========================================================================
-    if (needAny('04-ground-front34', '05-ground-side', '06-ground-rear34', '07-ground-ramp-open', '08-cockpit-fpv', '09-state-parked')) {
+    if (needAny('04-ground-front34', '05-ground-side', '06-ground-rear34', '07-ground-ramp-open', '08-cockpit-fpv', '09-state-parked', '14-shoulder-at-three-metres')) {
       await page.evaluate(() => {
         window.__isobathPose = null;
         const site = NMS.planets().find(p => p.type === 'ice' && !p.isMoon);
@@ -687,6 +724,42 @@ export async function runIsobathShots(argv = []) {
           extraInfo: extra,
           statusShots,
           errors,
+        });
+      }
+
+      if (need('14-shoulder-at-three-metres')) {
+        await waitRampSettled(page, true);
+        const info = await page.evaluate(() => {
+          window.__isobath.aimSunAtShipLocalDir(34, [0.55, 0, 0.84]);
+          const { ship } = NMS._internals;
+          const T = NMS._THREE;
+          const ray = new T.Raycaster();
+          ray.layers.enableAll();
+          ship.group.updateWorldMatrix(true, true);
+          const origin = ship.group.localToWorld(new T.Vector3(4.85, 0.95, 27));
+          const dir = new T.Vector3(0, 0, -1).transformDirection(ship.group.matrixWorld);
+          ray.set(origin, dir);
+          const hit = ray.intersectObject(ship.ext.hull, true)[0];
+          if (!hit) throw new Error('Starboard tail cheek not found at camera target');
+          const target = ship.group.worldToLocal(hit.point);
+          // Measure to the cheek itself, looking slightly inboard to include
+          // the open tread and the exhaust lip in the same human-eye frame.
+          const aim = [target.x - 1.48, target.y, target.z - 0.60];
+          let lo = 0, hi = 4;
+          let sample;
+          for (let i = 0; i < 14; i++) {
+            const r = (lo + hi) / 2;
+            sample = window.__isobath.placeWalkerAtShipLocal(
+              target.x - 0.10 * r, target.z + 0.995 * r, aim, target.toArray(),
+            );
+            if (sample.walkerDist < 3) lo = r;
+            else hi = r;
+          }
+          if (Math.abs(sample.walkerDist - 3) > 0.03) throw new Error('Cannot reach a 3 m eye-to-surface distance');
+          return { ...sample, aim, target: target.toArray() };
+        });
+        await captureShot(page, rawDir, sceneById.get('14-shoulder-at-three-metres'), {
+          framingApplicable: false, extraInfo: info, statusShots, errors,
         });
       }
 
@@ -840,7 +913,7 @@ export async function runIsobathShots(argv = []) {
     }
 
     const statusDoc = {
-      mode: 'isobath-stage1',
+      mode: opts.shapeReview ? 'isobath-facet-review' : 'isobath-stage1',
       capturedAt: new Date().toISOString(),
       viewport: { width: opts.width, height: opts.height },
       chromePath,
@@ -852,6 +925,7 @@ export async function runIsobathShots(argv = []) {
       errors,
       shots: statusShots,
     };
+    statusShots.sort((a, b) => a.index - b.index);
     const statusPath = path.join(opts.outDir, 'status.json');
     await writeFile(statusPath, JSON.stringify(statusDoc, null, 2));
     console.log(`✓ status -> ${statusPath}`);
