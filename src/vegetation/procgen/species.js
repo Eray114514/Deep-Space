@@ -141,7 +141,7 @@ height 13.5
 trunk radius=0.25 flare=0.45 gnarl=0.035
 crown profile 0.7 1 0.92 0.72 0.42
 bark oak
-level per_metre=3.0 span=0.38..0.97 angle=58..30 length=0.42 radius=0.55 upturn=0.2 droop=0.06 gnarl=0.22
+level per_metre=3.0 span=0.36..0.97 angle=62..34 length=0.48 radius=0.55 upturn=0.2 droop=0.06 gnarl=0.22
 level per_metre=2.0 span=0.18..0.95 angle=40 length=0.42 radius=0.6 upturn=0.3 droop=0.18 gnarl=0.38
 level per_metre=8 span=0.25..1 angle=46 length=0.38 taper=0.3 radius=0.6 upturn=0.15 droop=0.3 gnarl=0.5
 leaves card=broadleaf size=0.6 width=0.8 fold=0.45 cover=0.8 normals=0.5 lean=0.55 variants=0.35,0.35,0.22,0.08
@@ -152,7 +152,7 @@ height 14
 trunk radius=0.17 flare=0.3 gnarl=0.06
 crown round
 bark birch
-level per_metre=3.2 span=0.35..0.98 angle=56..28 length=0.36 radius=0.5 upturn=0.22 droop=0.05 gnarl=0.3
+level per_metre=3.2 span=0.33..0.98 angle=60..32 length=0.44 radius=0.5 upturn=0.22 droop=0.05 gnarl=0.3
 level per_metre=2.6 span=0.2..0.95 angle=45 length=0.5 radius=0.5 droop=0.45 gnarl=0.4
 level per_metre=7 span=0.2..1 angle=32 length=0.42 taper=0.3 radius=0.6 droop=0.6 gnarl=0.5
 leaves card=round size=0.46 width=0.8 fold=0.4 cover=0.85 normals=0.5 lean=0.7 variants=0.35,0.35,0.22,0.08
@@ -164,7 +164,7 @@ height 17
 trunk radius=0.24 flare=0.45 gnarl=0.015
 crown cone
 bark pine
-level per_metre=6 span=0.12..0.99 angle=96..70 length=0.2 radius=0.4 upturn=0.12 droop=0.16 gnarl=0.12 whorl=5
+level per_metre=6 span=0.12..0.99 angle=96..70 length=0.26 radius=0.4 upturn=0.12 droop=0.16 gnarl=0.12 whorl=5
 level per_metre=8 span=0.05..0.97 angle=62 length=0.36 taper=0.4 radius=0.55 upturn=0.04 droop=0.12 gnarl=0.25
 leaves card=needle size=0.6 width=0.95 fold=0.6 cover=0.95 normals=0.45 lean=0.7 on=2 variants=0.35,0.3,0.25,0.1
 `,
