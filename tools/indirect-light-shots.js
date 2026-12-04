@@ -1,0 +1,172 @@
+// Real surface and foreground poses, captured after presentation with FSR active.
+// node tools/indirect-light-shots.js before|after|normal|roughness|metalness|diffuse|reflection [pose ...]
+import { mkdir, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { startServer } from './server.js';
+import { launchWebGPUHardwareBrowser } from './browser.js';
+
+const [mode = 'after', ...poses] = process.argv.slice(2);
+const out = 'test-results/ssr-gi/' + mode;
+const { server, port } = await startServer(0);
+const browser = await launchWebGPUHardwareBrowser();
+const errors = new Set();
+try {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  page.on('pageerror', e => errors.add(e.stack || e.message));
+  page.on('console', m => {
+    if (/GPUValidationError|Error while parsing WGSL|GPUPipelineError/.test(m.text())) errors.add(m.text());
+  });
+  const debug = !['before','after'].includes(mode);
+  const query = new URLSearchParams({ renderer: 'webgpu', quality: 'ultra', nolock: '1', nohero: '1',
+    time: '0', fsr: 'native', ssgi: mode === 'before' ? '0' : '1', ssr: mode === 'before' ? '0' : '1', lightdebug: debug ? mode : '' });
+  await page.goto(`http://127.0.0.1:${port}/?${query}`);
+  await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 240000 });
+  await page.evaluate(() => {
+    if (!NMS._renderer.isWebGPURenderer) throw Error('A hardware WebGPU renderer is required');
+    NMS.setAdaptiveQualityLocked(true);
+    NMS.resetAdaptiveQuality();
+    NMS.setTimeFrozen(true);
+  });
+  async function clip(name, setup, motion = '', setupArg) {
+    if (poses.length && !poses.includes(name)) return;
+    await page.evaluate(setup, setupArg);
+    await page.evaluate(() => NMS.setBuildBudget(50));
+    await page.waitForTimeout(3200);
+    await page.waitForFunction(() => NMS.stats().terrainPending === 0, null, { timeout: 150000 });
+    await page.evaluate(() => NMS.setBuildBudget(0));
+    await page.waitForTimeout(500);
+    const dir = out + '/' + name;
+    await mkdir(dir, { recursive: true });
+    const data = await page.evaluate(async ({ motion, debug }) => {
+      const { renderer, walkCtl, nav, surfaceWeapons } = NMS._internals;
+      const canvas = document.createElement('canvas');
+      canvas.width = 1280;
+      canvas.height = 720;
+      const ctx = canvas.getContext('2d', { alpha: false });
+      const frames = [];
+      const yaw = walkCtl.yaw;
+      for (let i = 0; i < (debug ? 1 : 24); i++) {
+        if (motion === 'walk') walkCtl.touchMove.y = 0.8;
+        if (motion === 'turn') walkCtl.yaw = yaw + i * 0.019;
+        if (motion === 'bank') nav.quat.multiply(new NMS._THREE.Quaternion().setFromAxisAngle(new NMS._THREE.Vector3(0,0,1),0.018));
+        if (motion === 'flight' || motion === 'bank') nav.vel.set(0, 0, -72).applyQuaternion(nav.quat);
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+          ctx.drawImage(renderer.domElement, 0, 0, canvas.width, canvas.height);
+          frames.push(canvas.toDataURL('image/jpeg', 0.94).split(',')[1]);
+          resolve();
+        })));
+      }
+      walkCtl.touchMove.y = 0;
+      return { frames, state: NMS.state, ads: surfaceWeapons.ads, rain: NMS.weatherState()?.effects?.rainVisible,
+        sun: NMS.stats().environment.solarElevation, pose: NMS.referenceState()?.playerLocal,
+        hours: NMS.time().hours,
+        system: NMS._internals.universe.system.star.id };
+    }, { motion, debug });
+    const { frames, ...record } = data;
+    await writeFile(dir + '/pose.json', JSON.stringify(record, null, 2));
+    const encode = (args, images) => execFileSync('ffmpeg', ['-loglevel', 'error', '-y',
+      '-f', 'image2pipe', '-framerate', '12', '-vcodec', 'mjpeg', '-i', '-', ...args],
+    { windowsHide: true, input: Buffer.concat(images.map(f => Buffer.from(f, 'base64'))) });
+    await writeFile(dir + '/still.jpg', Buffer.from(frames[0], 'base64'));
+    if (!debug) {
+      encode(['-c:v', 'libx264', '-crf', '17', '-pix_fmt', 'yuv420p', dir + '/clip.mp4'], frames);
+      encode(['-vf', 'scale=384:216,tile=4x1', '-frames:v', '1', dir + '/strip.jpg'],
+        [frames[0], frames[7], frames[15], frames[23]]);
+    }
+    console.log(name, record.state, record.sun);
+    if (errors.size) throw Error([...errors].join('\n'));
+  }
+  const meadow = () => { NMS.setTime(0); NMS.land(0, 0, 'meadow'); NMS.setLocalSunAltitude(0, 58); };
+  await clip('meadow-noon', meadow, 'walk');
+  await clip('meadow-sunset', () => { NMS.setTime(0); NMS.land(0, 0, 'meadow'); NMS.setLocalSunAltitude(0, 8); }, 'turn');
+  await clip('parked', () => { NMS.setTime(0); NMS.land(0, 0, 'meadow'); NMS.setLocalSunAltitude(0, 32); NMS.faceShip(); });
+  for (const [name, ads] of [['held', false], ['ads', true]]) {
+    if (poses.length && !poses.includes(name)) continue;
+    await page.evaluate(meadow);
+    await clip(name, aiming => { NMS.surfaceWeapon(0); NMS.lookPitch(-12);
+      NMS._internals.surfaceWeapons.ads = aiming; }, '', ads);
+    await page.evaluate(() => { NMS._internals.surfaceWeapons.ads = false; });
+  }
+  async function forestSite() {
+    NMS.setTime(0);
+    NMS.land(0, 0, 'meadow');
+    const p = NMS._planet(0), T = NMS._THREE;
+    const up = new T.Vector3().fromArray(NMS.referenceState().playerLocal).normalize();
+    const east = new T.Vector3(-up.z, 0, up.x).normalize(), north = new T.Vector3().crossVectors(up, east);
+    const at = (x, y) => up.clone().addScaledVector(east, x/p.R).addScaledVector(north, y/p.R).normalize();
+    const wooded = d => p.biomeAt(d, p.height(d, p.fullMaxFreq)) === 'forest';
+    for (let ring = 1; ring < 400; ring++) for (let k = 0; k < 12; k++) {
+      const a = k*Math.PI/6+ring*0.7, x = ring*1500*Math.cos(a), y = ring*1500*Math.sin(a);
+      if ([[0,0],[400,0],[-400,0],[0,400],[0,-400]].every(([i,j]) => wooded(at(x+i,y+j)))) {
+        NMS.setWalkDirection(at(x, y).toArray());
+        return;
+      }
+    }
+    throw Error('Woodland fixture unavailable');
+  }
+  if (!poses.length || poses.some(p => p.startsWith('forest'))) {
+    for (const [name, elevation] of [['forest-noon',58],['forest-sunset',8]]) {
+      if (poses.length && !poses.includes(name)) continue;
+      await page.evaluate(forestSite);
+      await clip(name, angle => { NMS.setLocalSunAltitude(0,angle); }, elevation === 8 ? 'turn' : 'walk', elevation);
+    }
+  }
+  await clip('hull', () => {
+    NMS.setTime(0); NMS.land(0,0,'meadow'); NMS.setLocalSunAltitude(0,32);
+    const { ship, walkCtl } = NMS._internals, p = walkCtl.planet;
+    const eye = new NMS._THREE.Vector3(6,1.8,5).applyQuaternion(ship.parkedLocalQuat).add(ship.parkedLocal);
+    walkCtl.enter(p,eye,ship.parkedLocal.clone().sub(eye).normalize());
+    NMS.faceShip();
+  });
+  await clip('night', () => { NMS.setTime(0); NMS.land(0,0,'meadow'); NMS.setLocalSunAltitude(0,-26); NMS.faceShip(); });
+  await clip('rain', () => { NMS.setTime(0); NMS.land(0,0,'meadow'); NMS.setLocalSunAltitude(0,34); NMS.setWeatherFixture(0,'storm'); NMS.faceShip(); });
+  if (!poses.length || poses.includes('shipwalk')) {
+    await page.evaluate(() => {
+      NMS.setWeatherFixture(0,null); NMS.setTime(0); NMS.land(0,0,'meadow'); NMS.setLocalSunAltitude(0,34);
+      const {ship, walkCtl, nav} = NMS._internals, p = walkCtl.planet;
+      const eye = ship.parkedLocal.clone().addScaledVector(ship.parkedLocal.clone().normalize(),1.7);
+      walkCtl.enter(p,eye,ship.parkedLocal.clone().sub(eye).normalize());
+      p.localPositionToWorld(eye,nav.pos);
+      if (!NMS.board()) throw Error('Boarding failed');
+    });
+    await page.waitForFunction(()=>NMS.state==='shipwalk');
+    await clip('shipwalk', () => { NMS.shipViewDebug.teleportNearRamp(); NMS.lookYaw(180); });
+  }
+  await page.evaluate(()=>NMS.setWeatherFixture(0,null));
+  for (const [name, cockpit] of [['lowflight', false], ['cockpit', true]]) {
+    if (poses.length && !poses.includes(name)) continue;
+    await page.evaluate(forestSite);
+    await clip(name, inside => {
+      const { playerLocal, terrainRadius } = NMS.referenceState(), p = NMS._planet(0);
+      const dir = new NMS._THREE.Vector3().fromArray(playerLocal).normalize().toArray();
+      NMS.shipVisible(true);
+      NMS.teleport(0,(terrainRadius-p.R+95)/p.R,{dir,horizon:true,pitch:-0.24});
+      NMS.setLocalSunAltitude(0,inside ? 19 : 26,{faceSun:inside});
+      NMS.shipViewDebug.setViewMode(inside ? 'cockpit' : 'chase');
+    }, cockpit ? 'flight' : 'bank', cockpit);
+  }
+  if (!poses.length || poses.includes('camp')) {
+    await page.evaluate(() => {
+      NMS.teleport(0,6);
+      if (NMS.warpToStar('MW-0002') !== 'MW-0002') throw Error('Desert transit unavailable');
+    });
+    await page.waitForFunction(() => NMS.state !== 'warp' && NMS.planets().some(b => b.type === 'desert'), null, { timeout:150000 });
+    await page.evaluate(() => {
+      NMS.setTime(0);
+      const i = NMS.planets().find(p=>p.type==='desert').i;
+      NMS.land(i,0);
+      NMS.setLocalSunAltitude(i,29,{azimuthHint:[1,0,0]});
+    });
+    await page.waitForTimeout(3000);
+    await clip('camp', () => {
+      const { surfaceGameplay:g, walkCtl } = NMS._internals, p = walkCtl.planet;
+      const o = g.campOriginLocal.clone(), up = o.clone().normalize();
+      const eye = o.clone().addScaledVector(g.campAxes[0],26).normalize();
+      eye.multiplyScalar(p.surfaceRadius(eye)+1.7);
+      walkCtl.enter(p,eye,o.addScaledVector(up,1.5).sub(eye).normalize());
+    });
+  }
+} finally {
+  await browser.close();
+  server.close();
+}
