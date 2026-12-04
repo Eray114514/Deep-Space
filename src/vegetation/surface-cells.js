@@ -1,0 +1,189 @@
+// Each signed cube face owns a disjoint, equiangular grid. Indices survive
+// origin rebases, crossing a cube edge, different quality and camera paths.
+import * as THREE from 'three';
+import { excludedRoot } from './plant-footprints.js';
+
+const quarter = Math.PI / 4;
+const dir = new THREE.Vector3(), centre = new THREE.Vector3();
+const corners = Array.from({length:4},()=>new THREE.Vector3());
+const tint = new THREE.Color();
+const grass = { grass:360, forest:250, dryland:150, slime:135, weird:90 };
+const shrubs = { grass:0.06, forest:0.22, dryland:0.06 };
+const trees = { forest:0.62, grass:0.035, dryland:0.012, slime:0.16, weird:0.2 };
+export const CELL_FLOATS = 24;
+
+export function mixBits(x) {
+  x = Math.imul(x ^ x >>> 16,0x7feb352d);
+  x = Math.imul(x ^ x >>> 15,0x846ca68b);
+  return (x ^ x >>> 16) >>> 0;
+}
+
+function direction(face,x,y,n,out) {
+  const axis = face >> 1;
+  out.setComponent(axis,face & 1 ? -1 : 1);
+  out.setComponent((axis+1)%3,Math.tan((2*x/n-1)*quarter));
+  out.setComponent((axis+2)%3,Math.tan((2*y/n-1)*quarter));
+  return out.normalize();
+}
+
+function discover(up,planet,size,radius) {
+  const n = Math.ceil(planet.R * Math.PI / (2*size));
+  const reach = (radius+size*1.5)/planet.R;
+  const cells = [];
+  for (let face=0;face<6;face++) {
+    const axis=face>>1, major=up.getComponent(axis)*(face&1 ? -1 : 1);
+    if (major < 1/Math.sqrt(3)-reach || major <= 0) continue;
+    const uv = k => (Math.atan(up.getComponent((axis+k)%3)/major)/quarter+1)*n/2;
+    const cx=uv(1), cy=uv(2);
+    // On the cube the angle of either projected coordinate changes by at
+    // most arc length / its shortest projected radius.
+    const span=Math.ceil(reach*n/(2*quarter*Math.max(0.15,major-reach)))+2;
+    for (let y=Math.max(0,Math.floor(cy)-span);y<Math.min(n,Math.ceil(cy)+span);y++) {
+      for (let x=Math.max(0,Math.floor(cx)-span);x<Math.min(n,Math.ceil(cx)+span);x++) {
+        direction(face,x+0.5,y+0.5,n,dir);
+        const distance=dir.distanceTo(up)*planet.R;
+        if (distance <= radius+size) cells.push({face,x,y,n,distance,key:face+'/'+x+'/'+y});
+      }
+    }
+  }
+  return cells.sort((a,b)=>a.distance-b.distance || a.face-b.face || a.y-b.y || a.x-b.x);
+}
+
+function describe(p,cell,wood,size) {
+  const {face,x,y,n}=cell;
+  direction(face,x+0.5,y+0.5,n,centre);
+  const h=p.height(centre,p.fullMaxFreq);
+  const biome=p.biomeAt(centre,h);
+  if ((!grass[biome] && !trees[biome]) || (p.hasLiquid && h < p.seaLevel+0.6)) return null;
+  let cover=biome === 'forest' ? 1 : 0;
+  const temperate=p.type==='lush' || p.type==='ocean';
+  if (wood && temperate) cover=p.woodlandCover(centre,p.landT(h),p.landMoisture(centre),p.fullMaxFreq);
+  if (wood && !(temperate ? cover*trees[biome] : trees[biome])) return null;
+  for (let j=0;j<4;j++) {
+    const c=direction(face,x+(j&1),y+(j>>1),n,corners[j]);
+    c.multiplyScalar(p.R+p.height(c,p.fullMaxFreq)-(wood ? 0.25 : 0));
+  }
+  const origin=corners[0].clone();
+  const dx=corners[1].sub(origin), dy=corners[2].sub(origin);
+  const area=dir.crossVectors(dx,dy).length()/(size*size);
+  const data=new Float32Array(CELL_FLOATS);
+  const seed=mixBits(p.intSeed ^ Math.imul(face+1,0x4ded731) ^ Math.imul(x,0x13c6ef37) ^ Math.imul(y,0x7c15d93b));
+  new Uint32Array(data.buffer)[3]=seed;
+  dx.toArray(data,4); dy.toArray(data,8);
+  corners[3].sub(origin).sub(dx).sub(dy).toArray(data,12);
+  data[7]=Math.min(1,(grass[biome]||0)/400*area);
+  data[11]=(shrubs[biome]||0)*area;
+  data[15]=(temperate ? 0.62*cover : trees[biome]||0)*area;
+  centre.toArray(data,16); data[19]=cover;
+  if (!wood) p.colorAt(centre,h,0.08,64,tint).lerp(p.flora.grassTint,0.44).toArray(data,20);
+  data[23]=biome==='forest' ? 0.7 : biome==='slime' || biome==='weird' ? 0 : 0.9;
+  return {origin,data,seed};
+}
+
+export class SurfaceCells {
+  constructor(wood,radius) {
+    this.wood=wood;
+    this.radius=radius;
+    this.size=wood ? 96 : 9;
+    this.stride=wood ? 6 : 20;
+    this.anchor=new THREE.Vector3(Infinity,0,0);
+    this.origin=new THREE.Vector3();
+    this.cache=new Map();
+    this.cells=[]; this.distances=[];
+    this.revision=0;
+  }
+
+  update(planet,camera,budget) {
+    if (this.planet !== planet) {
+      this.planet=planet; this.cache.clear(); this.cells=[]; this.distances=[]; this.job=null;
+      this.anchor.x=Infinity; this.revision++;
+    }
+    const margin=this.wood ? 280 : 18;
+    const ground=dir.copy(camera).normalize().multiplyScalar(planet.R);
+    if (ground.distanceTo(this.anchor)>margin && (!this.job || ground.distanceTo(this.anchor)>this.radius)) {
+      this.anchor.copy(ground);
+      const plan=discover(ground.clone().normalize(),planet,this.size,this.radius+2*margin);
+      this.job={plan,index:0,cells:[],distances:[]};
+    }
+    const job=this.job;
+    if (!job || budget<=0) return;
+    const deadline=performance.now()+budget;
+    do {
+      const cell=job.plan[job.index++];
+      if (!cell) break;
+      if (!this.cache.has(cell.key)) this.cache.set(cell.key,describe(planet,cell,this.wood,this.size));
+      const saved=this.cache.get(cell.key);
+      if (saved) { job.cells.push(saved); job.distances.push(cell.distance); }
+    } while (job.index<job.plan.length && performance.now()<deadline);
+    const finished=job.index===job.plan.length;
+    if (finished || (!this.cells.length && job.cells.length) ||
+        (this.initial && job.cells.length>=this.cells.length*2)) {
+      this.initial=!finished && (this.initial || !this.cells.length);
+      this.cells=job.cells.slice(); this.distances=job.distances.slice();
+      this.origin.copy(this.anchor).normalize();
+      this.origin.multiplyScalar(planet.R+planet.height(this.origin,planet.fullMaxFreq));
+      (this.publishedAnchor??=new THREE.Vector3()).copy(this.anchor);
+      this.data=new Float32Array(Math.max(1,this.cells.length)*CELL_FLOATS);
+      const words=new Uint32Array(this.data.buffer);
+      this.cells.forEach((v,i)=>{
+        const j=i*CELL_FLOATS;
+        this.data.set(v.data,j);
+        dir.copy(v.origin).sub(this.origin).toArray(this.data,j);
+        words[j+3]=v.seed;
+      });
+      this.revision++;
+    }
+    if (finished) {
+      this.job=null;
+      if (this.cache.size>job.plan.length*2) {
+        const keep=new Set(job.plan.map(c=>c.key));
+        for (const key of this.cache.keys()) if (!keep.has(key)) this.cache.delete(key);
+      }
+    }
+  }
+
+  prefix(range,camera) {
+    if (!Number.isFinite(range)) return this.cells.length;
+    const limit=range+this.size*2+dir.copy(camera).normalize().multiplyScalar(this.planet.R).distanceTo(this.publishedAnchor||this.anchor);
+    let lo=0, hi=this.distances.length;
+    while (lo<hi) { const mid=(lo+hi)>>1; if (this.distances[mid]<=limit) lo=mid+1; else hi=mid; }
+    return lo;
+  }
+
+  // Only game interactions request CPU instances. Search the small sorted
+  // prefix around the stream anchor, then test the actual query sphere.
+  nearby(position,radius,kind,density,variants=2) {
+    const result=[];
+    const stride=kind===2 ? 1 : this.stride;
+    const laneCount=stride*stride;
+    const point=position.clone().sub(this.origin);
+    const upper=this.prefix(radius+2*this.size,position);
+    for (let c=0;c<upper;c++) {
+      const base=c*CELL_FLOATS, d=this.data;
+      if (Math.hypot(d[base]-point.x,d[base+1]-point.y,d[base+2]-point.z)>radius+2*this.size) continue;
+      for (let lane=0;lane<laneCount;lane++) {
+        const seed=mixBits(this.cells[c].seed ^ Math.imul(lane+1,0x85ebca6b) ^ Math.imul(kind,0xc2b2ae35));
+        const sample=k=>(mixBits((seed+Math.imul(k,0x9e3779b9))>>>0)>>>8)/16777216;
+        if (sample(0)>=Math.fround(d[base+(kind===1 ? 15 : kind===2 ? 11 : 7)]*density)) continue;
+        const s=Math.fround((lane%stride+sample(1))/stride), t=Math.fround((Math.floor(lane/stride)+sample(2))/stride);
+        const root=new THREE.Vector3();
+        for (let k=0;k<3;k++) {
+          const a=base+k;
+          root.setComponent(k,Math.fround(Math.fround(Math.fround(d[a]+Math.fround(d[a+4]*s))
+            +Math.fround(d[a+8]*t))+Math.fround(d[a+12]*Math.fround(s*t))));
+        }
+        if (root.distanceToSquared(point)>radius*radius) continue;
+        const variation=sample(3);
+        const scale=kind===1 ? 0.7+0.6*variation : kind===2 ? 0.45+0.7*variation : 0.78+0.14*variation;
+        const width=kind===1 ? scale*(1+0.85*d[base+19]) : scale;
+        if (excludedRoot(this.boxData,this.boxCount,root,width*(kind===1 ? 1 : kind===2 ? 1.1 : 0.75))) continue;
+        const id=this.cells[c].seed.toString(16)+'/'+kind+'/'+lane;
+        const species=kind===1 ? Number(sample(4)>=d[base+23])+(variants>2 ? 2*Number(sample(8)>=0.5) : 0) : 0;
+        const height=kind===1 ? scale*(0.9+0.25*sample(5)) : kind===2 ? width : scale*(0.97+0.16*sample(5));
+        result.push({id,species,root:root.add(this.origin),up:new THREE.Vector3().fromArray(d,base+16),
+          width,height,yaw:sample(6)*2*Math.PI,variation});
+      }
+    }
+    return result;
+  }
+}

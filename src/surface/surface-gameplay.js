@@ -19,6 +19,7 @@ import { createHabitatFurniture } from './furniture.js';
 import { OutpostDestructibles } from './destructibles.js';
 import { SurveyK9, ColonistRig, FirstPersonBody } from './k9-and-body.js';
 import { waterInteraction } from '../water-interaction.js';
+import { updatePlantFootprints } from '../vegetation/plant-footprints.js';
 import { webgpuPort } from '../webgpu/registry.js';
 
 const _v1 = new THREE.Vector3();
@@ -473,12 +474,15 @@ export class SurfaceGameplay {
     f.crossVectors(e, n).normalize();
 
     this._populateCampDynamicProps();
+    updatePlantFootprints(this, planet);
     this.campRoot.visible = true;
     return true;
   }
 
   recallForwardCamp() {
+    const planet=this.campPlanet;
     this.campPlanet = null;
+    updatePlantFootprints(this, planet);
     this.campRoot.visible = false;
   }
 

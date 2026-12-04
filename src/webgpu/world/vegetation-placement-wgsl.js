@@ -1,0 +1,55 @@
+// The integer mixer and sample lanes match nearPlant in surface-cells.js.
+// The six vec4s are four bilinear ground coefficients, up/cover and biome tint.
+export const placementBindings = /* wgsl */`
+struct Cell { corner:vec4f, dx:vec4f, dy:vec4f, twist:vec4f, up:vec4f, tint:vec4f }
+struct Box { centre:vec4f, x:vec4f, z:vec4f }
+@group(0) @binding(1) var<storage,read> cells:array<Cell>;
+@group(0) @binding(2) var<storage,read> boxes:array<Box>;
+fn mixBits(input:u32)->u32 {
+  var x=(input^(input>>16u))*0x7feb352du;
+  x=(x^(x>>15u))*0x846ca68bu;
+  return x^(x>>16u);
+}
+fn randomLane(seed:u32,lane:u32)->f32 {
+  return f32(mixBits(seed+lane*0x9e3779b9u)>>8u)/16777216.0;
+}
+fn excluded(root:vec3f,padding:f32)->bool {
+  for (var k=0u;k<u32(u.viewport.w);k++) {
+    let b=boxes[k]; let delta=root-b.centre.xyz;
+    if (dot(delta,delta) <= b.centre.w*b.centre.w &&
+        abs(dot(delta,b.x.xyz))<=b.x.w+padding && abs(dot(delta,b.z.xyz))<=b.z.w+padding) { return true; }
+  }
+  return false;
+}`;
+
+export const generatePlant = /* wgsl */`
+  let stride=u32(u.range.w);
+  let lanes=stride*stride;
+  let cell=cells[i/lanes]; let lane=i%lanes;
+  let tree=u.config.y==1u; let shrub=u.config.y==2u;
+  let seed=mixBits(bitcast<u32>(cell.corner.w) ^ ((lane+1u)*0x85ebca6bu) ^ (u.config.y*0xc2b2ae35u));
+  let density=select(select(cell.dx.w,cell.twist.w,tree),cell.dy.w,shrub);
+  if (randomLane(seed,0u)>=density*u.range.z) { return; }
+  if (tree && select(1u,0u,randomLane(seed,4u)<cell.tint.w) != (u.config.w%2u)) { return; }
+  let s=(f32(lane%stride)+randomLane(seed,1u))/f32(stride);
+  let t=(f32(lane/stride)+randomLane(seed,2u))/f32(stride);
+  let root=cell.corner.xyz+cell.dx.xyz*s+cell.dy.xyz*t+cell.twist.xyz*(s*t);
+  let variation=randomLane(seed,3u);
+  var scale=mix(0.78,0.92,variation);
+  var width=scale; var height=scale*(0.97+0.16*randomLane(seed,5u));
+  if (tree) {
+    scale=mix(0.7,1.3,variation);
+    width=scale*(1.0+0.85*cell.up.w); height=scale*(0.9+0.25*randomLane(seed,5u));
+  } else if (shrub) {
+    width=mix(0.45,1.15,variation); height=width;
+  }
+  let padding=select(select(0.75,1.1,shrub),1.0,tree)*width;
+  if (excluded(root,padding)) { return; }
+  let up=cell.up.xyz;
+  let pole=select(vec3f(0,1,0),vec3f(1,0,0),abs(up.y)>0.93);
+  let tangent=normalize(cross(pole,up)); let bitangent=cross(tangent,up);
+  let angle=randomLane(seed,6u)*6.28318530718;
+  let axis=tangent*cos(angle)+bitangent*sin(angle);
+  let m=mat4x4f(vec4f(axis*width,0),vec4f(up*height,0),vec4f(cross(axis,up)*width,0),vec4f(root,1));
+  let attr=select(cell.tint.rgb*(0.95+0.16*randomLane(seed,7u)),vec3f(0.94+0.12*variation),shrub);
+  let birth=-100.0;`;
