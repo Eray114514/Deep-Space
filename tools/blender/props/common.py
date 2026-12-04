@@ -68,7 +68,11 @@ PALETTE = {
     'titanium': ('blasted-titanium', '65615D', 0.39, 0.82, 0.0),
     'anodized': ('prop-anodized', '1A1B1D', 0.35, 0.85, 0.0),
     'rubber': ('prop-rubber', '141516', 0.80, 0.0, 0.0),
+    # upholstery and webbing (task brief: graphite grey 3A3E44, no teal, no wood)
+    'fabric': ('prop-fabric', '3A3E44', 0.82, 0.0, 0.0),
+    'webbing': ('prop-webbing', '26292E', 0.78, 0.0, 0.0),
     'ink': ('prop-ink', 'A0A49F', 0.53, 0.04, 0.0),
+    'thread': ('prop-thread', '7C838C', 0.70, 0.0, 0.0),
     'amber': ('prop-amber', 'D99A3A', 0.46, 0.0, 0.0),
     'ice': ('prop-ice', '86C6D8', 0.34, 0.0, 0.0),
     'orange': ('prop-orange', 'D9622B', 0.50, 0.0, 0.0),
@@ -81,7 +85,7 @@ PALETTE = {
 }
 
 # materials that carry the baked atlas; everything else stays a flat palette value
-ATLAS_KEYS = ('body', 'graphite', 'carbon', 'titanium', 'anodized', 'rubber')
+ATLAS_KEYS = ('body', 'graphite', 'carbon', 'titanium', 'anodized', 'rubber', 'fabric', 'webbing')
 # per material: (worn colour, worn roughness, worn metallic, grain strength, wear amount)
 WEAR = {
     'basalt-lacquer': ((0.30, 0.31, 0.32), 0.34, 0.85, 0.25, 1.0),
@@ -90,6 +94,9 @@ WEAR = {
     'blasted-titanium': ((0.40, 0.39, 0.37), 0.27, 0.90, 0.70, 0.8),
     'prop-anodized': ((0.46, 0.47, 0.48), 0.28, 0.92, 0.40, 1.0),
     'prop-rubber': ((0.052, 0.054, 0.058), 0.52, 0.0, 1.00, 0.8),
+    # cloth wears pale and a little smoother where it is rubbed, never metallic
+    'prop-fabric': ((0.078, 0.084, 0.096), 0.70, 0.0, 1.00, 0.55),
+    'prop-webbing': ((0.060, 0.064, 0.070), 0.70, 0.0, 0.90, 0.5),
 }
 
 _materials = {}
@@ -159,6 +166,113 @@ def circle(r, n=24, cx=0.0, cy=0.0, a0=0.0):
 def arc(r, a0, a1, n=12, cx=0.0, cy=0.0):
     return [(cx + r * math.cos(math.radians(a0 + (a1 - a0) * i / n)),
              cy + r * math.sin(math.radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1)]
+
+
+def _area2(pts):
+    return sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1]
+               for i in range(len(pts)))
+
+
+def _ccw(pts):
+    return list(pts) if _area2(pts) > 0 else list(reversed(pts))
+
+
+def inset_poly(corners, d):
+    """Offset a convex outline inward by d (same point count, corners stay sharp)."""
+    pts = _ccw(corners)
+    n = len(pts)
+    lines = []
+    for i in range(n):
+        x0, y0 = pts[i]
+        x1, y1 = pts[(i + 1) % n]
+        ex, ey = x1 - x0, y1 - y0
+        length = math.hypot(ex, ey)
+        nx, ny = -ey / length, ex / length  # left normal = inward for a CCW outline
+        lines.append(((x0 + nx * d, y0 + ny * d), (ex / length, ey / length)))
+    out = []
+    for i in range(n):
+        (p0, d0), (p1, d1) = lines[i - 1], lines[i]
+        den = d0[0] * d1[1] - d0[1] * d1[0]
+        if abs(den) < 1e-12:
+            out.append(p1)
+            continue
+        s = ((p1[0] - p0[0]) * d1[1] - (p1[1] - p0[1]) * d1[0]) / den
+        out.append((p0[0] + s * d0[0], p0[1] + s * d0[1]))
+    return out
+
+
+def max_inset(corners, limit=0.5):
+    """Largest inward offset that keeps every edge of a convex outline alive."""
+    pts = _ccw(corners)
+
+    def ok(d):
+        q = inset_poly(pts, d)
+        for i in range(len(q)):
+            x0, y0 = q[i]
+            x1, y1 = q[(i + 1) % len(q)]
+            ax, ay = pts[i]
+            bx, by = pts[(i + 1) % len(pts)]
+            if (x1 - x0) * (bx - ax) + (y1 - y0) * (by - ay) <= 1e-9:
+                return False
+        return _area2(q) > 1e-9
+
+    lo, hi = 0.0, limit
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        if ok(mid):
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+def round_poly(corners, r, seg=4):
+    """Fillet every corner of a convex outline.  Always len(corners) * (seg + 1)
+    points, so an outline can be re-rounded at a different radius and still be
+    lofted to its neighbours."""
+    pts = _ccw(corners)
+    n = len(pts)
+    out = []
+    for i in range(n):
+        p = Vector(pts[i - 1])
+        c = Vector(pts[i])
+        q = Vector(pts[(i + 1) % n])
+        d1, d2 = p - c, q - c
+        l1, l2 = d1.length, d2.length
+        d1.normalize()
+        d2.normalize()
+        ang = math.acos(max(-1.0, min(1.0, d1.dot(d2))))
+        rr = max(r, 1e-4)
+        tlen = rr / math.tan(ang / 2)
+        tmax = min(l1, l2) * 0.5
+        if tlen > tmax:
+            tlen = tmax
+            rr = tlen * math.tan(ang / 2)
+        centre = c + (d1 + d2).normalized() * (rr / math.sin(ang / 2))
+        a = c + d1 * tlen
+        a0 = math.atan2(a.y - centre.y, a.x - centre.x)
+        sweep = math.pi - ang
+        for k in range(seg + 1):
+            aa = a0 + sweep * k / seg
+            out.append((centre.x + rr * math.cos(aa), centre.y + rr * math.sin(aa)))
+    return out
+
+
+def catmull(pts, sub):
+    """Resample a polyline with Catmull-Rom (sub steps per segment)."""
+    P = [Vector(p) for p in pts]
+    if sub <= 1 or len(P) < 3:
+        return P
+    out = []
+    for i in range(len(P) - 1):
+        p0, p1 = P[max(i - 1, 0)], P[i]
+        p2, p3 = P[i + 1], P[min(i + 2, len(P) - 1)]
+        for k in range(sub):
+            t = k / sub
+            out.append(0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t
+                              + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t))
+    out.append(P[-1])
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -623,13 +737,20 @@ def compose_textures(masks, seed=7, regions=(), detail=None):
 
 def _to_image(name, arr, srgb, fmt='JPEG', quality=92):
     """Write one composed map to a temp file and hand back a file-backed image,
-    so the glTF exporter embeds the bytes as they are (AUTO keeps the format)."""
+    so the glTF exporter embeds the bytes as they are (AUTO keeps the format).
+
+    The compositor works in linear light.  A byte image tagged sRGB stores
+    sRGB-encoded values, so the base colour has to be encoded on the way out -
+    written raw it would come out about seven times too dark."""
     import os
     import tempfile
 
     h, w = arr.shape[:2]
     img = bpy.data.images.new(name, w, h, alpha=False)
     img.colorspace_settings.name = 'sRGB' if srgb else 'Non-Color'
+    if srgb:
+        arr = np.where(arr <= 0.0031308, arr * 12.92,
+                       1.055 * np.power(np.maximum(arr, 1e-8), 1 / 2.4) - 0.055)
     px = np.ones((h, w, 4), dtype=np.float32)
     px[..., :3] = arr
     img.pixels.foreach_set(px.ravel())
@@ -722,9 +843,26 @@ class Prop:
         self.detail = None  # optional game-space point the 30 cm shot looks at
         self.uvw = 1.0  # atlas weight for the parts emitted from now on
         self.wear_regions = []  # extra geometry-derived wear areas, see compose_textures
+        self.xform = Matrix.Identity(4)  # local frame the primitives below are authored in
+        self._stack = []
         # optional studio context (not exported): wall / desk slabs and the floor height
         self.studio = {'boxes': [], 'floor': None}
         self.node('body')
+
+    # ---- local frames ----------------------------------------------------
+    def push(self, matrix):
+        """Author the following parts in a local frame (game-space 4x4)."""
+        self._stack.append(self.xform.copy())
+        self.xform = self.xform @ matrix
+        return self
+
+    def pop(self):
+        self.xform = self._stack.pop()
+        return self
+
+    def xf(self, point):
+        """Game-space position of a point given in the current local frame."""
+        return self.xform @ Vector(point)
 
     # ---- nodes -----------------------------------------------------------
     def node(self, name, pivot=(0, 0, 0), parent=None):
@@ -744,7 +882,9 @@ class Prop:
 
     # ---- primitive plumbing ---------------------------------------------
     def _emit(self, bm, name, mat, bevel=0.0, seg=2, sharp=40, angle=30, flat=False, uvw=None):
-        bm.transform(M)
+        # vertices are authored in the current local frame (game axes): push them
+        # out to game space first, then convert game -> Blender
+        bm.transform(M @ self.xform)
         bm.normal_update()
         me = bpy.data.meshes.new(name)
         bm.to_mesh(me)
@@ -938,8 +1078,9 @@ class Prop:
                          uv=[(0, 0), (1, 0), (1, 1), (0, 1)])
 
     def text(self, name, body, pos, normal, size, mat='ink', up=(0, 1, 0), offset=0.0004,
-             align='CENTER', spacing=1.06, **kw):
-        """Printed legend: flat glyph mesh floating `offset` off the surface."""
+             align='CENTER', spacing=1.06, res=2, **kw):
+        """Printed legend: flat glyph mesh floating `offset` off the surface.
+        `res` is the curve resolution; large signage needs more than 2."""
         n = Vector(normal).normalized()
         u = Vector(up).normalized()
         right = u.cross(n).normalized()
@@ -947,7 +1088,7 @@ class Prop:
         font = bpy.data.curves.new(name, 'FONT')
         font.body = body
         font.size = size
-        font.resolution_u = 2
+        font.resolution_u = res
         font.align_x = align
         font.space_character = spacing
         tmp = bpy.data.objects.new(name + '-font', font)
@@ -984,13 +1125,13 @@ class Prop:
         bm.faces.new(vs)
         return self._emit(bm, name + '-socket', 'rubber', 0.0, flat=True)
 
-    def hexbolt(self, name, pos, normal, r=0.008, h=0.006, mat='titanium', washer=True, **kw):
+    def hexbolt(self, name, pos, normal, r=0.008, h=0.006, mat='titanium', washer=True, washer_verts=20, **kw):
         """Structural hex-head bolt on a washer."""
         n = Vector(normal).normalized()
         pos = Vector(pos)
         if washer:
             self.lathe(name + '-washer', [(r * 1.42, 0.0), (r * 1.42, 0.0014), (r * 1.30, 0.002), (0.0, 0.002)],
-                       mat, origin=pos, axis=n, verts=20)
+                       mat, origin=pos, axis=n, verts=washer_verts)
         self.lathe(name, [(r, 0.002), (r, h), (r * 0.84, h + 0.0012), (0.0, h + 0.0012)],
                    mat, origin=pos, axis=n, verts=6, **kw)
 
@@ -1011,6 +1152,113 @@ class Prop:
             self.lathe(name + '-cap', [(r * 0.52, length), (r * 0.52, length + 0.0012),
                                        (r * 0.44, length + 0.002), (0.0, length + 0.002)],
                        cap, origin=base, axis=n, verts=20)
+
+    # ---- soft goods and flat marks ---------------------------------------
+    def pillow(self, name, corners, r, mat, origin=(0, 0, 0), u=(1, 0, 0), v=(0, 1, 0), t=0.05, wall=0.03,
+               e=0.012, crown=0.006, seg=4, flat_top=True, **kw):
+        """Upholstered pad on a convex outline: a boxing (vertical side wall), a
+        rounded edge and a gently crowned top.  Returns a dict whose 'height'
+        gives the top surface height at an inset distance from the outline, so
+        piping and stitching can be laid exactly on it."""
+        u = Vector(u).normalized()
+        v = Vector(v).normalized()
+        n = u.cross(v)
+        o = Vector(origin)
+        pts = _ccw(corners)
+        m = max_inset(pts)
+        e = min(e, m * 0.45)
+        top = t + crown
+        span = max(m - e, 1e-5)
+
+        def height(d):
+            if d <= e:
+                return wall + e * math.sin(math.acos(max(-1.0, min(1.0, 1 - d / e))))
+            f = min((d - e) / (0.62 * span), 1.0)
+            return wall + e + (top - wall - e) * (f * f * (3 - 2 * f))
+
+        rings = [(0.0, 0.0)]
+        for k in (0, 1, 2, 3):
+            a = math.radians(30 * k)
+            rings.append((e * (1 - math.cos(a)), wall + e * math.sin(a)))
+        for f in (0.3, 0.62):
+            d = e + span * f
+            rings.append((d, height(d)))
+        # one more ring at the same height: the band between the last two rings
+        # is coplanar with the cap, so the cap's corners get a straight-up normal
+        # and the flat top shades flat instead of showing its triangulation
+        if flat_top:
+            rings.append((min(e + span * 0.62 + 0.006, m - 0.002), top))
+        bm = bmesh.new()
+        loops = []
+        for d, h in rings:
+            outline = round_poly(inset_poly(pts, d), max(r - d, 0.0012), seg)
+            loops.append([bm.verts.new(o + u * a + v * b + n * h) for a, b in outline])
+        for lo, hi in zip(loops, loops[1:]):
+            count = len(lo)
+            for i in range(count):
+                j = (i + 1) % count
+                bm.faces.new((lo[i], lo[j], hi[j], hi[i]))
+        bm.faces.new(loops[-1])
+        self._emit(bm, name, mat, 0.0, **kw)
+        return {'height': height, 'u': u, 'v': v, 'n': n, 'origin': o, 'outline': round_poly(pts, r, seg),
+                'wall': wall, 'e': e, 'top': top}
+
+    def ribbon(self, name, pts, width, thick, mat, side=None, up=(0, 1, 0), sub=1, **kw):
+        """Flat strap through a polyline.  `side` is the width direction, held
+        constant along the path; without it the width follows tangent x up."""
+        P = catmull(pts, sub)
+        bm = bmesh.new()
+        secs = []
+        for i, p in enumerate(P):
+            tan = (P[min(i + 1, len(P) - 1)] - P[max(i - 1, 0)]).normalized()
+            s = Vector(side).normalized() if side else tan.cross(Vector(up)).normalized()
+            nrm = tan.cross(s).normalized()
+            hw, ht = width / 2, thick / 2
+            secs.append([bm.verts.new(p + s * hw + nrm * ht), bm.verts.new(p - s * hw + nrm * ht),
+                         bm.verts.new(p - s * hw - nrm * ht), bm.verts.new(p + s * hw - nrm * ht)])
+        for lo, hi in zip(secs, secs[1:]):
+            for i in range(4):
+                j = (i + 1) % 4
+                bm.faces.new((lo[i], lo[j], hi[j], hi[i]))
+        bm.faces.new(list(reversed(secs[0])))
+        bm.faces.new(secs[-1])
+        return self._emit(bm, name, mat, 0.0, **kw)
+
+    def quads(self, name, quads, mat, **kw):
+        """Several flat marks in one mesh: each item is 4 points, CCW seen from
+        the side they face."""
+        bm = bmesh.new()
+        for q in quads:
+            bm.faces.new([bm.verts.new(p) for p in q])
+        return self._emit(bm, name, mat, 0.0, flat=True, **kw)
+
+    def discs(self, name, centres, r, mat, normal=(0, 1, 0), verts=10, **kw):
+        """Flat round marks (detent holes, socket bottoms) in one mesh."""
+        rot = _orient(normal)
+        bm = bmesh.new()
+        for c in centres:
+            c = Vector(c)
+            bm.faces.new([bm.verts.new(c + rot @ Vector((r * math.cos(2 * math.pi * i / verts),
+                                                         r * math.sin(2 * math.pi * i / verts), 0.0)))
+                          for i in range(verts)])
+        return self._emit(bm, name, mat, 0.0, flat=True, **kw)
+
+    def stitches(self, name, a, b, normal, pitch=0.009, length=0.005, width=0.0013, mat='thread', lift=0.0005):
+        """A row of topstitch dashes from a to b, lying on a surface facing `normal`."""
+        a, b, n = Vector(a), Vector(b), Vector(normal).normalized()
+        d = b - a
+        span = d.length
+        d.normalize()
+        side = d.cross(n).normalized()
+        count = max(1, int(round(span / pitch)))
+        step = span / count
+        bm = bmesh.new()
+        for i in range(count):
+            c = a + d * (step * (i + 0.5)) + n * lift
+            hl, hw = min(length, step * 0.7) / 2, width / 2
+            bm.faces.new([bm.verts.new(c - d * hl - side * hw), bm.verts.new(c - d * hl + side * hw),
+                          bm.verts.new(c + d * hl + side * hw), bm.verts.new(c + d * hl - side * hw)])
+        return self._emit(bm, name, mat, 0.0, flat=True)
 
     # ---- finishing -------------------------------------------------------
     def finalize(self):
@@ -1280,7 +1528,7 @@ def render_studio(prop, outdir, samples=128, res=(1280, 960)):
     if max(size) >= 0.6:
         at = prop.studio.get('silhouette')
         at = Gv(at) if at else Vector((hi.x + 0.42, c.y, floor_z))
-        _silhouette(at, _studio_material('silhouette', (0.30, 0.31, 0.33), 0.7))
+        _silhouette(at, _studio_material('silhouette', prop.studio.get('silhouette_rgb', (0.17, 0.18, 0.19)), 0.7))
 
     def light(name, pos, energy, size_m, color=(1, 1, 1)):
         d = bpy.data.lights.new(name, 'AREA')
@@ -1329,35 +1577,44 @@ def render_studio(prop, outdir, samples=128, res=(1280, 960)):
         else:
             cam.rotation_euler = up
 
-    fit = radius / math.sin(math.radians(19.5)) * 1.02
+    # fit the whole prop into the frame: the vertical half-angle is the limit on
+    # a 4:3 frame, so a tall prop (a chair) is not cropped at the top
+    half_fov = min(math.atan(18.0 / 50.0), math.atan(13.5 / 50.0))
+    fit = radius / math.sin(half_fov) * 1.02
     default_detail = Gv(prop.detail) if prop.detail else Vector(
         (lo.x + size.x * 0.72, hi.y, lo.z + min(size.z * 0.30, 0.30)))
     detail_floor = floor_z
     if prop.studio.get('detail_floor') is not None:
         detail_floor = Gv((0, prop.studio['detail_floor'], 0)).z
     # the camera sits at -x (game) by default so the mount side of a wall prop stays in view
+    close = prop.studio.get('close', {})
     shots = [
         {'name': '01-front34', 'az': -35, 'el': 18, 'dist': fit, 'target': c, 'lens': 50},
         {'name': '02-back34', 'az': -145, 'el': 18, 'dist': fit, 'target': c, 'lens': 50, 'hide': ('wall',)},
         {'name': '03-side', 'az': -90, 'el': 4, 'dist': fit, 'target': c, 'lens': 50},
         {'name': '04-top', 'top': True, 'dist': fit * 0.92, 'target': c, 'lens': 50},
-        {'name': '05-close-30cm', 'az': -16, 'el': 8, 'dist': 0.30, 'target': default_detail, 'lens': 24,
-         'ruler': True},
+        {'name': '05-close-30cm', 'az': close.get('az', -16), 'el': close.get('el', 8), 'dist': 0.30,
+         'target': default_detail, 'lens': 24, 'ruler': True},
         {'name': '06-close-1m', 'az': -24, 'el': 12, 'dist': 1.0, 'target': c, 'lens': 35},
     ]
     for spec in prop.studio.get('details', []):
         shots.append({'name': spec['name'], 'az': spec.get('az', -16), 'el': spec.get('el', 8),
                       'dist': spec.get('dist', 0.30), 'target': Gv(spec['at']), 'lens': spec.get('lens', 24),
-                      'ruler': spec.get('ruler', True), 'hide': tuple(spec.get('hide', ()))})
+                      'ruler': spec.get('ruler', True), 'hide': tuple(spec.get('hide', ())),
+                      'ruler_at': spec.get('ruler_at')})
     for s in shots:
         if not s.get('ruler'):
             s['ruler_objs'] = []
             continue
-        a, b = math.radians(s['az']), math.radians(s['el'])
-        right = Vector((-math.cos(a), math.sin(a), 0.0))
-        to_cam = Vector((math.sin(a) * math.cos(b), math.cos(a) * math.cos(b), math.sin(b)))
-        at = Vector(s['target']) + right * 0.17 + to_cam * 0.035
-        s['ruler_objs'] = _ruler(True, (at.x, at.y, detail_floor), ruler_body, ruler_tick)
+        if s.get('ruler_at') is not None:
+            at = Gv(s['ruler_at'])
+        else:
+            a, b = math.radians(s['az']), math.radians(s['el'])
+            right = Vector((-math.cos(a), math.sin(a), 0.0))
+            to_cam = Vector((math.sin(a) * math.cos(b), math.cos(a) * math.cos(b), math.sin(b)))
+            at = Vector(s['target']) + right * 0.17 + to_cam * 0.035
+            at.z = detail_floor
+        s['ruler_objs'] = _ruler(True, (at.x, at.y, at.z), ruler_body, ruler_tick)
 
     os.makedirs(outdir, exist_ok=True)
     written = []
