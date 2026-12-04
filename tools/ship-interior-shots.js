@@ -1,0 +1,115 @@
+// First-person captures inside the HALCYON VII in the real game renderer.
+//
+//   node tools/ship-interior-shots.js [--out dir] [--assets /test-results/x/] [--views a,b] [--night] [--landed]
+//
+// Views are either a seat view (pilot's eye, free-look yaw/pitch) or a walk
+// stance (deck x, z, yaw, pitch). `--assets` points the game at another ship
+// build (halcyon.glb + probe-*.hdr) through `?shipassets=`.
+import { mkdir } from 'node:fs/promises';
+import { startServer } from './server.js';
+import { launchTestBrowser, openTestGame } from './test-renderer.js';
+
+const args = process.argv.slice(2);
+const flag = (name, fallback = null) => {
+  const i = args.indexOf('--' + name);
+  return i < 0 ? fallback : args[i + 1];
+};
+const out = flag('out', 'screenshots/ship-interior');
+const assets = flag('assets');
+const SEAT = {
+  // name: [yaw, pitch, fov?]  (radians; yaw + = left)
+  'seat': [0, 0],
+  'seat-panel': [0, -0.42],
+  'seat-panel-close': [0, -0.50, 34],
+  'seat-left': [0.62, -0.30],
+  'seat-left-close': [0.66, -0.40, 34],
+  'seat-right': [-0.62, -0.30],
+  'seat-right-close': [-0.66, -0.40, 34],
+  'seat-up': [0, 0.62],
+  'seat-side-left': [1.35, -0.05],
+  'seat-side-right': [-1.35, -0.05],
+  'seat-pedestal': [0, -0.95],
+  'seat-aft': [2.5, -0.05],
+};
+const WALK = {
+  // name: [x, z, yaw, pitch]
+  'deck-fwd': [0.55, -6.4, 0.1, 0.12],
+  'deck-up': [0, -6.9, 0, 0.75],
+  'deck-aft': [0, -9.0, Math.PI, 0.0],
+  'stair-top': [0.35, -5.1, -1.0, -0.55],
+  'hab-fwd': [0, -2.2, 0, -0.08],
+  'hab-aft': [0, -1.0, Math.PI, 0],
+  'hab-desk': [0.2, 0.6, -1.2, -0.25],
+  'hab-bunk': [-0.2, 1.6, 1.2, -0.15],
+  'door-1': [0, 2.6, Math.PI, 0],
+  'door-1-close': [0.3, 3.9, Math.PI, 0],
+  'door-2': [0, 7.2, Math.PI, 0],
+  'door-2-fwd': [0, 9.6, 0, 0],
+  'hold-aft': [0, 11.6, Math.PI, 0.02],
+  'hold-aft-close': [0.6, 13.4, Math.PI + 0.2, 0.05],
+  'hold-fwd': [0, 13.6, 0, 0],
+  'hold-side': [0, 11.0, -1.4, -0.1],
+};
+const wanted = (flag('views') || [...Object.keys(SEAT), ...Object.keys(WALK)].join(',')).split(',');
+
+await mkdir(out, { recursive: true });
+const { server, port } = await startServer(0);
+const browser = await launchTestBrowser();
+const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+page.on('pageerror', (e) => console.error('PAGEERROR:', String(e).split('\n')[0]));
+const wait = (fn) => page.waitForFunction(fn, null, { timeout: 90000 });
+const settle = (ms = 900) => page.waitForTimeout(ms);
+try {
+  const query = `?nohero=1&nolock=1&farflora=0&buildms=25${assets ? '&shipassets=' + assets : ''}`;
+  await openTestGame(page, `http://127.0.0.1:${port}/${query}`);
+  await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
+  if (args.includes('--landed')) {
+    await page.evaluate(() => NMS.land(0, 0));
+    await wait(() => NMS.stats().state === 'walk' || NMS.stats().state === 'landed');
+  } else {
+    await page.evaluate(() => NMS.teleport(0, 2.5));
+  }
+  await settle(2000);
+  await page.keyboard.press('KeyV');
+  await wait(() => NMS.shipViewState().viewMode === 'cockpit' && NMS.shipViewState().viewBlend >= 0.999);
+  if (args.includes('--night')) await page.evaluate(() => NMS._internals.ship.toggleCabinLights());
+  await settle(2500);
+  const baseFov = await page.evaluate(() => NMS._internals.camera?.fov ?? null);
+  for (const name of wanted.filter((n) => SEAT[n])) {
+    const [yaw, pitch, fov] = SEAT[name];
+    await page.evaluate(([yaw, pitch, fov, baseFov]) => {
+      const v = NMS._internals.shipView;
+      v.rmb = true; v.freeYaw = yaw; v.freePitch = pitch;
+      window.__shotFov = fov || null;
+      const camera = NMS._internals.camera;
+      if (camera && !camera.__shotHook) {
+        camera.__shotHook = true;
+        const update = camera.updateProjectionMatrix.bind(camera);
+        camera.updateProjectionMatrix = () => { if (window.__shotFov) camera.fov = window.__shotFov; update(); };
+      }
+      if (camera) { camera.fov = fov || baseFov; camera.updateProjectionMatrix(); }
+    }, [yaw, pitch, fov, baseFov]);
+    await settle(700);
+    await page.evaluate(([yaw, pitch]) => { const v = NMS._internals.shipView; v.rmb = true; v.freeYaw = yaw; v.freePitch = pitch; }, [yaw, pitch]);
+    await settle(500);
+    await page.screenshot({ path: `${out}/${name}.png` });
+    console.log('✓', name);
+  }
+  await page.evaluate(() => { const v = NMS._internals.shipView; v.rmb = false; v.freeYaw = 0; v.freePitch = 0; window.__shotFov = null; });
+  const walks = wanted.filter((n) => WALK[n]);
+  if (walks.length) {
+    await page.keyboard.press('KeyF');
+    await wait(() => NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= 0.999);
+    for (const name of walks) {
+      await page.evaluate(([x, z, yaw, pitch]) => {
+        const v = NMS._internals.shipView; v.walkPos.set(x, 0, z); v.walkYaw = yaw; v.walkPitch = pitch;
+      }, WALK[name]);
+      await settle(1000);
+      await page.screenshot({ path: `${out}/${name}.png` });
+      console.log('✓', name);
+    }
+  }
+} finally {
+  await browser.close();
+  server.close();
+}

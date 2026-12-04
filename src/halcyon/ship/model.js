@@ -22,7 +22,13 @@ import {
 } from './fx.js';
 import { createSurfaceLibrary, shipAmbient } from './surfaces.js';
 
-export const SHIP_MODEL_URL = '/assets/halcyon/halcyon.glb';
+/* `?shipassets=/some/dir/` on the dev server loads halcyon.glb and the probe
+   panoramas from another folder, so a build in progress can be judged in the
+   real renderer before it replaces the shipped file. */
+const devAssets = globalThis.__NMS_DEV_SERVER__
+  ? new URLSearchParams(globalThis.location?.search ?? '').get('shipassets') : null;
+export const SHIP_ASSET_BASE = devAssets && /^\/[\w\-./]+\/$/.test(devAssets) ? devAssets : '/assets/halcyon/';
+export const SHIP_MODEL_URL = SHIP_ASSET_BASE + 'halcyon.glb';
 
 const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
@@ -36,7 +42,7 @@ export function loadShipModel(url = SHIP_MODEL_URL) {
  * (tools/blender/halcyon/probe.py), prefiltered for PBR lookup.
  * They are in SHIP space: Ship turns them with the hull every frame.
  */
-export async function loadShipProbes(renderer, base = '/assets/halcyon/') {
+export async function loadShipProbes(renderer, base = SHIP_ASSET_BASE) {
   const pmrem = getSharedPmremGenerator(renderer);
   if (!pmrem) return null;
   const hdr = new HDRLoader();
