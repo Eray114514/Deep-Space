@@ -1818,8 +1818,13 @@ const spaceCtl = new SpaceControls(renderer.domElement, nav, {
   onClick: (x, y) => touchPickPlanet(x, y),
 });
 spaceCtl.holdingPosition = () => Boolean(riftRoute && !riftRoute.anchorLocked && !riftRoute.arrived);
-spaceCtl.canSteer = () => !shipView.rmbLookActive();
+shipView.canFreeLook = () => !paused && !starMap?.isOpen && (
+  state === 'space'
+  || (shipView.isCockpit() && (state === 'warp' || state === 'landed' || state === 'takeoff' || state === 'landing'))
+);
+spaceCtl.canSteer = () => !shipView.freeLookActive();
 spaceCtl.canMouseBoost = () => !shipView.rmbLookActive();
+spaceCtl.onWheel = (e) => shipView.consumeFreeLookWheel(e);
 const walkCtl = new WalkControls(renderer.domElement, {
   lookScale: () => surfaceWeapons.lookScale,
   onLook: (movementX, movementY) => surfaceWeapons.onLookDelta(movementX, movementY),
@@ -2552,6 +2557,7 @@ function pauseGame() {
   paused = true;
   presentedFrames.setPaused(true,performance.now());
   spaceCtl.enabled = false;
+  shipView.clearFreeLook();
   pauseOverlay.classList.remove('hidden');
   hoverButton.disabled = !canStartJumpHover();
   hoverButton.classList.toggle('hidden', hoverButton.disabled);
@@ -2720,8 +2726,10 @@ function wireUniverse(u) {
 
 function spaceControlHint() {
   if (IS_TOUCH) return '<b>单指</b> 转向 · <b>双指缩放</b> 推进 · <b>M</b> 星图';
-  const rmb = shipView.isCockpit() ? '<b>RMB</b> 自由环视 · <b>SHIFT</b> 加力' : '<b>RMB/SHIFT</b> 加力';
-  return `<b>鼠标</b> 船头 · <b>W/S</b> 推进/制动 · <b>A/D</b> 侧推 · <b>LMB</b> 射击 · ${rmb} · <b>SPACE</b> 脉冲冲刺 · <b>V</b> 座舱视角 · <b>M/TAB</b> 星图`;
+  const rmb = shipView.isCockpit()
+    ? '<b>RMB/Z/中键</b> 自由环视 · <b>SHIFT</b> 加力'
+    : '<b>RMB/SHIFT</b> 加力 · <b>Z/中键</b> 自由视角';
+  return `<b>鼠标</b> 船头 · <b>W/S</b> 推进 · <b>A/D</b> 侧推 · <b>Q/E</b> 滚转 · ${rmb} · <b>SPACE</b> 脉冲 · <b>V</b> 视角 · <b>M</b> 星图`;
 }
 
 let landedRequireKeyRelease = false;
@@ -2738,6 +2746,7 @@ function setState(s) {
     spaceCtl.firing = false;
     spaceCtl.firePressed = false;
     spaceCtl.clearTransientInput();
+    shipView.clearFreeLook({ resetAngles: !shipView.isCockpit() });
   }
   spaceCtl.enabled = s === 'space' && !starMap?.isOpen;
   ui.setCrosshair(s === 'walk' || s === 'space');
@@ -7148,8 +7157,6 @@ function frame(rafTs) {
     FOLIAGE_DAY.value = 1;
   }
 
-  // Atmospheric buffeting is coherent, not per-frame random noise. Random
-  // offsets made right-click acceleration read as a broken flight model.
   const trueSpd = _velActual.length();
   // Manual flight velocity is relative to the currently followed body. Using
   // absolute universe displacement here made a zero-speed hover inherit the
@@ -7159,17 +7166,6 @@ function frame(rafTs) {
     : (state === 'landed' || state === 'shipwalk' || state === 'walk') ? 0
     : (state === 'landing' || state === 'takeoff') ? scriptedFlightSpd
     : trueSpd;
-  if (envInAtmo > 0.05 && flightSpd > 220 && (state === 'space' || state === 'flyto')) {
-    const cockpitScale = shipView.isCockpit() ? 0.18 : 1;
-    const amp = Math.min(1, flightSpd / 3200) * envInAtmo
-      * (0.16 + boostVisual * 0.08) * cockpitScale;
-    const t = clock.elapsedTime;
-    camera.position.set(
-      Math.sin(t * 17.3) * amp,
-      Math.sin(t * 21.7 + 1.2) * amp * 0.65,
-      Math.sin(t * 13.1 + 2.4) * amp * 0.35,
-    );
-  }
 
 
   const wasShipForeground = ship.foregroundOnly;
@@ -7240,6 +7236,22 @@ function frame(rafTs) {
         }
       }
     }
+  }
+  // Third-person chase free-look orbit (decouples camera from nav.quat while
+  // keeping ship hull and physics anchored to nav.quat).
+  shipView.applyChaseCamera(camera, nav, { planet: nearest, nearestAlt, state });
+  ui.setCrosshair((state === 'walk' || state === 'space') && !shipView.chaseLookActive());
+  // Atmospheric buffeting is coherent, not per-frame random noise. Applied
+  // additively after chase orbit so it never overwrites free-look offsets.
+  if (envInAtmo > 0.05 && flightSpd > 220 && (state === 'space' || state === 'flyto')) {
+    const cockpitScale = shipView.isCockpit() ? 0.18 : 1;
+    const freeLookScale = shipView.chaseLookActive() ? 0.35 : 1;
+    const amp = Math.min(1, flightSpd / 3200) * envInAtmo
+      * (0.16 + boostVisual * 0.08) * cockpitScale * freeLookScale;
+    const t = clock.elapsedTime;
+    camera.position.x += Math.sin(t * 17.3) * amp;
+    camera.position.y += Math.sin(t * 21.7 + 1.2) * amp * 0.65;
+    camera.position.z += Math.sin(t * 13.1 + 2.4) * amp * 0.35;
   }
   // Transit kick: one low-frequency push back into the seat (cockpit) or away
   // from the hull (chase), applied after the hull is placed so it reads as
@@ -7576,7 +7588,7 @@ function frame(rafTs) {
     // during hover ingress, when the canopy reveals the cabin before the HUD switches.
     const needsForegroundInterior = ship.foregroundOnly
       && (shipView.isCockpit() || shipView.shipwalk || shipView.viewBlend < 1 || shipView.rampT > 0.01
-        || state === 'landing');
+        || state === 'landing' || shipView.chaseLookActive());
     const foregroundLayers = needsForegroundInterior
       ? [SHIP_FOREGROUND_LAYER, SHIP_INTERIOR_LAYER]
       : [SHIP_FOREGROUND_LAYER];
@@ -8714,6 +8726,11 @@ window.NMS = {
     rampTarget: shipView.rampTarget,
     rampWalkable: shipView.rampWalkable(!!ship.parkedPosUniv && ship.parkAmt > 0.98),
     seatT: +shipView.seatT.toFixed(3),
+    freeYaw: +shipView.freeYaw.toFixed(4),
+    freePitch: +shipView.freePitch.toFixed(4),
+    chaseZoom: +shipView.chaseZoom.toFixed(3),
+    freeLookActive: shipView.freeLookActive(),
+    freeLookLocked: shipView.freeLookLocked,
   }),
   shipViewDebug: {
     setViewMode(m) {
