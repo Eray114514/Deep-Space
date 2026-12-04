@@ -1,5 +1,7 @@
 // The simulation publishes planet-local vegetation. Bind its original float32
 // streams directly, including tree random/reveal and linear scatter colours.
+import { VegetationVisibility } from './vegetation-visibility.js';
+
 export class VegetationDraws {
   constructor(device) {
     this.device = device;
@@ -17,6 +19,7 @@ export class VegetationDraws {
     }
     this.meshes.set(mesh, draw);
     const dispose = () => {
+      this.visibility?.release(draw);
       args.destroy();
       this.meshes.delete(mesh);
       mesh.removeEventListener('dispose', dispose);
@@ -24,12 +27,15 @@ export class VegetationDraws {
     mesh.addEventListener('dispose', dispose);
   }
 
-  draw(pass, mesh, start, count, instances) {
-    const { args, words } = this.meshes.get(mesh);
-    if (words[0] !== count || words[1] !== instances || words[2] !== start) {
-      words.set([count, instances, start]);
-      this.device.queue.writeBuffer(args, 0, words);
-    }
+  prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow) {
+    this.visibility ??= new VegetationVisibility(this.device,new URLSearchParams(globalThis.location?.search).get('vegdebug') === '1');
+    this.visibility.prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow);
+  }
+
+  get counts() { return this.visibility?.counts; }
+
+  draw(pass, mesh) {
+    const { args } = this.meshes.get(mesh);
     if (mesh.geometry.index) pass.drawIndexedIndirect(args, 0);
     else pass.drawIndirect(args, 0);
   }
