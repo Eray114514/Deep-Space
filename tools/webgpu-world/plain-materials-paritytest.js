@@ -80,7 +80,8 @@ const LIBRARY = `(scene, THREE) => {
       lib.decal('hazard_flammable'), lib.decal('scorch')].filter(Boolean);
     items.forEach((item, i) => {
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.9 * (item.aspect || 1), 0.9), item.material);
-      plane.position.set(-1.6 + (i % 3) * 1.6, 0.55 - Math.floor(i / 3) * 1.1, -3.2);
+      // Keep the text overlapping in projection with a definite back-to-front order.
+      plane.position.set(-1.6 + (i % 3) * 1.6, 0.55 - Math.floor(i / 3) * 1.1, -3.2 - 0.015 * i);
       plane.rotation.set(0.1 * i - 0.2, 0.25 - 0.12 * i, 0);
       host.add(plane);
     });
@@ -91,25 +92,8 @@ const LIBRARY = `(scene, THREE) => {
   return host.children.slice();
 }`;
 
-// Bullet, scorch and soot decals on the ground between the eye and the camp,
-// added during the view (the game then publishes and fades them as usual).
-// Camp-local frame: x/z on the pad plane, y up; the eye stands along (1, 0, 0.6).
-const campDecals = `(async () => {
-  await ${camp};
-  const { surfaceGameplay: g } = NMS._internals;
-  const THREE = NMS._THREE;
-  const up = g.campWorldAxes[1].clone();
-  // The shared FX random stream differs between boots: seed the decal picks.
-  let seed = 0x2f6b1d;
-  g.fx.decalBuffer.rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
-  const kinds = ['bullet_metal', 'bullet_wood', 'bullet_concrete', 'scorch', 'soot', 'bullet_glass'];
-  kinds.forEach((kind, i) => {
-    const t = 9 + (i >> 1) * 1.6, w = i & 1 ? 0.8 : -0.8;
-    const local = new THREE.Vector3(0.857 * t - 0.514 * w, 0.03, 0.514 * t + 0.857 * w);
-    g.fx.decal(g.campRoot.localToWorld(local), up, kind, kind === 'scorch' ? 1.6 : 0.6);
-  });
-})()`;
-// Look down on the spread from 2.6 m, slightly from the camp side.
+// Use the production decal buffer in one common camp-local frame. Each boot
+// can have a different floating origin and planet rotation when it samples.
 const FX_DECALS = `(scene, THREE) => {
   const { camera, surfaceGameplay: g } = NMS._internals;
   const up = g.campWorldAxes[1];
@@ -119,26 +103,21 @@ const FX_DECALS = `(scene, THREE) => {
   camera.up.copy(up);
   camera.lookAt(center);
   camera.updateMatrixWorld(true);
-  // The batch stores world positions, and the floating origin differs between
-  // the two boots. Re-express the vertices in the camp frame so the captured
-  // mesh matrix (the WebGL camp matrix) places them consistently on replay.
-  const decals = scene.getObjectByName('fx_decals');
-  if (!decals.userData.__campFrame) {
-    decals.userData.__campFrame = true;
-    const inverse = g.campRoot.matrixWorld.clone().invert();
-    const rotation = new THREE.Matrix3().setFromMatrix4(inverse);
-    const { position, normal } = decals.geometry.attributes;
-    const v = new THREE.Vector3();
-    for (let i = 0; i < position.count; i++) {
-      if (position.getX(i) === 0 && position.getY(i) === 0 && position.getZ(i) === 0) continue;
-      v.fromBufferAttribute(position, i).applyMatrix4(inverse);
-      position.setXYZ(i, v.x, v.y, v.z);
-      v.fromBufferAttribute(normal, i).applyMatrix3(rotation).normalize();
-      normal.setXYZ(i, v.x, v.y, v.z);
-    }
-    position.needsUpdate = normal.needsUpdate = true;
-  }
-  // The batch hangs off an identity group: keep the camp matrix through updates.
+  const buffer = g.fx.decalBuffer;
+  buffer.clear();
+  let seed = 0x2f6b1d;
+  const previousRandom = buffer.rnd;
+  buffer.rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  try {
+    const normal = new THREE.Vector3(0, 1, 0);
+    const kinds = ['bullet_metal', 'bullet_wood', 'bullet_concrete', 'scorch', 'soot', 'bullet_glass'];
+    kinds.forEach((kind, i) => {
+      const t = 9 + (i >> 1) * 1.6, w = i & 1 ? 0.8 : -0.8;
+      const local = new THREE.Vector3(0.857 * t - 0.514 * w, 0.03, 0.514 * t + 0.857 * w);
+      g.fx.decal(local, normal, kind, kind === 'scorch' ? 1.6 : 0.6);
+    });
+  } finally { buffer.rnd = previousRandom; }
+  const decals = buffer.mesh;
   decals.matrix.copy(decals.parent.matrixWorld).invert().multiply(g.campRoot.matrixWorld);
   decals.updateMatrixWorld(true);
   return [decals];
@@ -154,7 +133,7 @@ const CASES = {
   trim: { view: camp, select: inCamp(`m.isMeshStandardMaterial && m.color.getHex() === 0x4b3118`) },
   velvet: { view: campNear, select: closeUp(`m.isMeshPhysicalMaterial && m.sheen > 0`, `true`, 0.9) },
   labels: { view: camp, select: LIBRARY },
-  'fx-decals': { view: campDecals, select: FX_DECALS },
+  'fx-decals': { view: camp, select: FX_DECALS },
   cockpit: {
     view: `(async () => {
       NMS.teleport(0, 0.35); NMS.shipDistance(); NMS.shipViewDebug.setViewMode('cockpit');
