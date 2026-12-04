@@ -33,7 +33,7 @@ document.body.appendChild(renderer.domElement);
 
 const home = canonicalHomeBody();
 const type = params.get('type');
-const spec = type ? { ...home.spec, seed: 'GALLERY-' + type, type } : home.spec;
+const spec = type ? { ...home.spec, seed: params.get('seed') || 'PLANTSTATS-' + type, type } : home.spec;
 const planet = new Planet({ seed: spec.seed, name: spec.name, posUniv: new THREE.Vector3(), type: spec.type,
   isMoon: spec.isMoon, radius: spec.radius, atmosphere: spec.atmosphere, clouds: spec.clouds,
   formation: spec.formation, ringSystem: spec.ringSystem, tuning: type ? {} : home.tuning });
