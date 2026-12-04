@@ -187,8 +187,8 @@ height 7.5
 trunk radius=0.19 flare=0.35 gnarl=0.09
 crown even
 bark ringed
-level per_metre=24 span=0.93..1 angle=105..18 length=0.46 taper=0 radius=0.3 upturn=0.15 droop=1.1 gnarl=0.05
-leaves card=frond size=0.95 width=1.05 fold=0.55 cover=0.97 normals=0.4 lean=1 variants=0.35,0.3,0.25,0.1
+level per_metre=40 span=0.92..1 angle=110..15 length=0.46 taper=0 radius=0.3 upturn=0.2 droop=0.9 gnarl=0.05
+leaves card=frond size=1.05 width=1.5 fold=0.4 cover=0.97 normals=0.4 lean=1 variants=0.35,0.3,0.25,0.1
 `,
   // A dense bush of many stems from the ground, after Solstice's.
   bush: `
