@@ -228,6 +228,9 @@ export class ShipView {
     this.rmb = false;
     this.angVel = new THREE.Vector3();
     this.prevQuat = new THREE.Quaternion();
+    /* scripted landing / hover-entry camera handoff overrides */
+    this.landingFovBlend = null;
+    this.suppressCockpitSway = false;
 
     /* cargo ramp */
     this.rampT = 0;
@@ -295,6 +298,11 @@ export class ShipView {
   rmbLookActive() { return this.isCockpit() && this.rmb; }
 
   setHint(text) { this.onHint?.(text); }
+
+  resetLookSway(quat = null) {
+    this.angVel.set(0, 0, 0);
+    if (quat) this.prevQuat.copy(quat);
+  }
 
   /* ---- view switching ------------------------------------------------ */
 
@@ -503,6 +511,9 @@ export class ShipView {
   /** Solve current ship-local camera pose during parked/takeoff view blends. */
   evalParkedCameraLocal(planet = null, outP = new THREE.Vector3(), outQ = new THREE.Quaternion()) {
     const target = this.viewMode === 'cockpit' ? this.seatedPose() : this.parkedChasePose(planet);
+    if (this.landingFovBlend !== null) {
+      return THREE.MathUtils.lerp(CHASE_FOV, COCKPIT_FOV, clamp(this.landingFovBlend, 0, 1));
+    }
     if (this.parkedCamBlend < 1) {
       const e = smootherstep01(this.parkedCamBlend);
       outP.lerpVectors(this.parkedCamFrom.p, target.p, e);
@@ -617,13 +628,18 @@ export class ShipView {
     }
 
     // smoothed hull angular velocity, for the cockpit's rotational sway
-    _qi.copy(nav.quat).multiply(this.prevQuat.invert());
-    _e.setFromQuaternion(_qi, 'YXZ');
-    const invDt = 1 / Math.max(dt, 1e-4);
-    this.angVel.x = damp(this.angVel.x, _e.x * invDt, 6, dt);
-    this.angVel.y = damp(this.angVel.y, _e.y * invDt, 6, dt);
-    this.angVel.z = damp(this.angVel.z, _e.z * invDt, 6, dt);
-    this.prevQuat.copy(nav.quat);
+    if (seatedOnPad) {
+      this.angVel.set(0, 0, 0);
+      this.prevQuat.copy(nav.quat);
+    } else {
+      _qi.copy(nav.quat).multiply(this.prevQuat.invert());
+      _e.setFromQuaternion(_qi, 'YXZ');
+      const invDt = 1 / Math.max(dt, 1e-4);
+      this.angVel.x = damp(this.angVel.x, _e.x * invDt, 6, dt);
+      this.angVel.y = damp(this.angVel.y, _e.y * invDt, 6, dt);
+      this.angVel.z = damp(this.angVel.z, _e.z * invDt, 6, dt);
+      this.prevQuat.copy(nav.quat);
+    }
 
     /* ramp: S-curve hydraulic actuator, with a planet-local ground clamp while parked */
     this.rampMax = landed ? this.groundClampedRampMax() : 1;
@@ -760,7 +776,7 @@ export class ShipView {
    * and rotational sway. Applied after main.js copies nav.quat.
    */
   applyCockpitLook(camera, drive, atmosphere = 0) {
-    if (!this.isCockpit()) return;
+    if (!this.isCockpit() || this.suppressCockpitSway) return;
     const blendWeight = this.parkedCamBlend < 1 ? smootherstep01(this.parkedCamBlend) : 1;
     const shake = cockpitShakeAmplitude(drive, atmosphere) * blendWeight;
     const lookY = (this.freeYaw - this.angVel.y * 0.055) * blendWeight;
@@ -873,6 +889,9 @@ export class ShipView {
         return COCKPIT_FOV + 4 * blend;
       }
       return 8;
+    }
+    if (this.landingFovBlend !== null) {
+      return THREE.MathUtils.lerp(CHASE_FOV, COCKPIT_FOV, clamp(this.landingFovBlend, 0, 1));
     }
     if (this.parkedCamBlend < 1) {
       const e = smootherstep01(this.parkedCamBlend);

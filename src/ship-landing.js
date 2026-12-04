@@ -399,9 +399,26 @@ export function createLandingSequence({
 
   const duration = wasCockpit
     ? clamp(1.95 + Math.sqrt(effectiveDist) * 0.11, 2.1, 3.8)
-    : clamp(2.55 + Math.sqrt(effectiveDist) * 0.11, 2.7, 4.4);
-  const touchdownK = wasCockpit ? 0.90 : 0.72;
+    : clamp(2.85 + Math.sqrt(effectiveDist) * 0.11, 3.0, 4.7);
+  const touchdownK = wasCockpit ? 0.90 : 0.64;
   const side = wasCockpit ? 1 : pickCinematicFlank(planet, landing.padLocal, landing.parkedLocalQuat);
+
+  // Match the live planet-local horizontal velocity at k = 0 via a cubic Hermite
+  // curve so neither a hover nor a forward cruise snaps horizontally on frame 1.
+  const descentDuration = touchdownK * duration;
+  const horizTangent0 = new THREE.Vector3();
+  if (nav.vel && nav.vel.lengthSq() > 1e-4) {
+    horizTangent0.copy(nav.vel).applyQuaternion(invFrame);
+    horizTangent0.addScaledVector(upLocal, -horizTangent0.dot(upLocal));
+    horizTangent0.multiplyScalar(descentDuration);
+    const maxTangent = Math.min(Math.max(horizStart.length() * 1.4, 8), 55 * descentDuration);
+    const tLen = horizTangent0.length();
+    if (tLen > maxTangent) horizTangent0.multiplyScalar(maxTangent / tLen);
+  }
+  if (!wasCockpit) {
+    shipView.suppressCockpitSway = true;
+    shipView.landingFovBlend = 0;
+  }
 
   const eyeLocalP = new THREE.Vector3(0, D.eyeY, D.eyeZ);
   const eyeLocalQ = new THREE.Quaternion();
@@ -421,7 +438,10 @@ export function createLandingSequence({
 
   function evalHull(k) {
     const u = clamp(k / touchdownK, 0, 1);
-    const uh = 1 - Math.pow(1 - u, 3);
+    const u2 = u * u;
+    const u3 = u2 * u;
+    const h00 = 2 * u3 - 3 * u2 + 1;
+    const h10 = u3 - 2 * u2 + u;
     const us = smootherstep01(u);
 
     let vert;
@@ -439,7 +459,8 @@ export function createLandingSequence({
     }
 
     shipLocal.copy(landing.padLocal)
-      .addScaledVector(horizStart, 1 - uh)
+      .addScaledVector(horizStart, h00)
+      .addScaledVector(horizTangent0, h10)
       .addScaledVector(upLocal, vert);
 
     // Continuous terrain-contour clearance guard across approach: prevent the
@@ -449,7 +470,7 @@ export function createLandingSequence({
       const curR = shipLocal.length();
       _v2.copy(shipLocal).multiplyScalar(1 / Math.max(curR, 1));
       const localGroundR = planet.surfaceRadius(_v2);
-      checkShoes = curR - localGroundR < 6;
+      checkShoes = curR - localGroundR < 14;
       const approachMargin = 0.45 * (1 - smootherstep01((u - 0.52) / 0.48));
       const minClearR = localGroundR - GEAR_GROUND_Y + approachMargin;
       if (curR < minClearR) {
@@ -525,6 +546,7 @@ export function createLandingSequence({
       }
       camLocalQuat.copy(shipLocalQuat).multiply(_q2).normalize();
     } else if (k <= touchdownK) {
+      shipView.landingFovBlend = 0;
       const w = smootherstep01(k / touchdownK);
       _v1.lerpVectors(camStartShipOffset, heroShipOffset, w);
       _v1.x += side * 4.6 * Math.sin(Math.PI * w);
@@ -539,32 +561,35 @@ export function createLandingSequence({
       _v3.set(0, 0.85, -4.4).applyQuaternion(shipLocalQuat).add(shipLocal);
       _m1.lookAt(camLocal, _v3, upLocal);
       _q1.setFromRotationMatrix(_m1);
-      const trackBlend = smootherstep01(k / 0.22);
+      const trackBlend = smootherstep01(k / 0.34);
       camLocalQuat.copy(camStartLocalQuat).slerp(_q1, trackBlend).normalize();
     } else {
       if (!glideCaptured) {
         glideCaptured = true;
-        _v2.copy(heroShipOffset).applyQuaternion(landing.parkedLocalQuat).add(landing.padLocal);
-        const camR = _v2.length();
-        _v3.copy(_v2).multiplyScalar(1 / Math.max(camR, 1));
-        const minCamR = planet.surfaceRadius(_v3) + 2.4;
-        if (camR < minCamR) _v2.copy(_v3).multiplyScalar(minCamR);
-        _v3.set(0, 0.85, -4.4).applyQuaternion(landing.parkedLocalQuat).add(landing.padLocal);
-        _m1.lookAt(_v2, _v3, upLocal);
-        _q2.setFromRotationMatrix(_m1);
-        _q1.copy(landing.parkedLocalQuat).invert();
-        glideFromP.copy(_v2).sub(landing.padLocal).applyQuaternion(_q1);
-        glideFromQ.copy(_q1).multiply(_q2).normalize();
+        // Start from the exact camera pose achieved at touchdown so any
+        // terrain clearance clamp or shoe lift never causes a seam at k=touchdownK.
+        _q1.copy(shipLocalQuat).invert();
+        glideFromP.copy(camLocal).sub(shipLocal).applyQuaternion(_q1);
+        glideFromQ.copy(_q1).multiply(camLocalQuat).normalize();
       }
-      const rawG = (k - touchdownK) / Math.max(1e-4, 1 - touchdownK);
-      const cross = smootherstep01(rawG / 0.79);
-      const descend = smootherstep01((rawG - 0.55) / 0.45);
+      const rawG = clamp((k - touchdownK) / Math.max(1e-4, 1 - touchdownK), 0, 1);
+      const g = smootherstep01(rawG);
+      shipView.landingFovBlend = g;
+      // Single continuous cubic Bezier arc from the exterior hero flank, cleanly
+      // clearing the wing and dorsal spine before descending through the canopy
+      // glazing into the pilot's seat.
+      const p1x = glideFromP.x * 0.42;
+      const p1y = Math.max(glideFromP.y + 0.6, 8.0);
+      const p1z = lerp(glideFromP.z, eyeLocalP.z, 0.32);
+      const p2x = 0;
+      const p2y = eyeLocalP.y + 3.0;
+      const p2z = eyeLocalP.z - 0.25;
       _v1.set(
-        glideFromP.x * (1 - cross),
-        lerp(glideFromP.y, eyeLocalP.y, descend) + Math.sin(Math.PI * cross) * 1.12,
-        lerp(glideFromP.z, eyeLocalP.z, cross),
+        cubicBezier1D(glideFromP.x, p1x, p2x, eyeLocalP.x, g),
+        cubicBezier1D(glideFromP.y, p1y, p2y, eyeLocalP.y, g),
+        cubicBezier1D(glideFromP.z, p1z, p2z, eyeLocalP.z, g),
       );
-      _q2.copy(glideFromQ).slerp(eyeLocalQ, smootherstep01(Math.pow(rawG, 0.92)));
+      _q2.copy(glideFromQ).slerp(eyeLocalQ, g);
 
       if (!cockpitSignaled && rawG >= 0.72) {
         cockpitSignaled = true;
@@ -573,6 +598,7 @@ export function createLandingSequence({
         shipView.parkedCamBlend = 1;
         shipView.freeYaw = 0;
         shipView.freePitch = 0;
+        shipView.resetLookSway(nav.quat);
         onCockpitReached?.();
       }
 
@@ -652,6 +678,10 @@ export function createHoverEntrySequence({
   // the fin and enters the hull behind the cockpit liner.
   const flyoverY = Math.max(camStartShipOffset.y, 8.1);
   let cockpitSignaled = wasCockpit;
+  if (!wasCockpit) {
+    shipView.suppressCockpitSway = true;
+    shipView.landingFovBlend = 0;
+  }
 
   function step(k) {
     const e = smootherstep01(k);
@@ -669,6 +699,7 @@ export function createHoverEntrySequence({
       _v1.lerpVectors(camStartShipOffset, eyeLocalP, settle);
       _q2.copy(camStartShipQuat).slerp(eyeLocalQ, settle);
     } else {
+      shipView.landingFovBlend = e;
       const push = smootherstep01(k / 0.82);
       const lift = smootherstep01(k / 0.38);
       const drop = smootherstep01((k - 0.44) / 0.56);
@@ -684,6 +715,7 @@ export function createHoverEntrySequence({
         shipView.parkedCamBlend = 1;
         shipView.freeYaw = 0;
         shipView.freePitch = 0;
+        shipView.resetLookSway(nav.quat);
         onCockpitReached?.();
       }
     }
