@@ -6,13 +6,15 @@ const triangle = /* wgsl */`
   return vec4f(vec2f(f32((i<<1u)&2u),f32(i&2u))*2.0-1.0,0,1);
 }`;
 
-const debugModes = ['normal', 'roughness', 'metalness','diffuse'];
+const debugModes = ['normal', 'roughness', 'metalness','diffuse','reflection'];
 
 export class IndirectLight {
   constructor(renderer, options) {
     this.renderer = renderer;
     this.debug = debugModes.includes(options.debug) ? options.debug : null;
     this.diffuse = !!options.diffuse;
+    this.reflections = !!options.reflections;
+    this.traceSteps = 48;
     this.stride = 2;
     this.taps = 8;
     this.fade = 1;
@@ -20,7 +22,7 @@ export class IndirectLight {
     this.pipelines = new Map();
   }
 
-  get enabled() { return !!this.debug || this.diffuse; }
+  get enabled() { return !!this.debug || this.diffuse || this.reflections; }
   get device() { return this.renderer.backend.device; }
 
   beginView(camera, cameraMode, suspended) {
@@ -67,7 +69,9 @@ export class IndirectLight {
   }
 
   apply(world, target, camera, inputs, state, layer = null) {
-    if (!this.debug || this.debug==='diffuse') return this.transport.apply(world,target,camera,inputs,state,layer);
+    if (!this.debug || this.debug==='diffuse' || this.debug==='reflection') {
+      return this.transport.apply(world,target,camera,inputs,state,layer);
+    }
     this.debugTarget(target.width,target.height);
     const code = surfaceCodec + /* wgsl */`
       @group(0) @binding(0) var material: texture_2d<u32>;

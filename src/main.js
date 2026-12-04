@@ -1123,7 +1123,8 @@ const CLOUD_LIGHT_BATCHES = qs.get('cloudbatches') !== '0';
 const TEMPORAL_AA_INITIAL = qs.get('taa') === '1';
 const TEMPORAL_AA_DEBUG = qs.get('taadebug') || 'off';
 const MAIN_PIPELINE_OPTIONS = Object.freeze({
-  indirectLight: { debug: qs.get('lightdebug'), diffuse: !QUALITY_LOW && qs.get('post')!=='0' && qs.get('ssgi')!=='0' },
+  indirectLight: { debug: qs.get('lightdebug'), diffuse: !QUALITY_LOW && qs.get('post')!=='0' && qs.get('ssgi')!=='0',
+    reflections: !QUALITY_LOW && qs.get('post')!=='0' && qs.get('ssr')!=='0' },
   volume: VOLUME_ENABLED,
   liteClouds: LITE_CLOUDS,
   liteCloudOptions: QUALITY_PROFILE.liteClouds,

@@ -1,7 +1,11 @@
 import { Matrix4, Vector3 } from 'three';
 import { estimateShader, denoiseShader, compositeShader } from './local-transport-wgsl.js';
+import { ReflectionDepth } from './reflection-depth.js';
+import { reflectionWGSL } from './reflection-wgsl.js';
 
 const diffuseShader = estimateShader();
+const combinedShader = estimateShader(reflectionWGSL);
+const diagnosticShader = compositeShader.replace('sum/max(weights,0.12),0','sqrt(abs(sum/max(weights,0.12))*4.0),1');
 const add = { operation:'add', srcFactor:'one', dstFactor:'one' };
 const additiveHDR = {format:'rgba16float',blend:{color:add,alpha:add}};
 
@@ -13,6 +17,7 @@ export class LocalTransport {
     this.previousView = new Matrix4();
     this.originShift = new Matrix4();
     this.up = new Vector3();
+    this.depthPyramid = new ReflectionDepth();
   }
 
   allocate(width, height) {
@@ -52,21 +57,25 @@ export class LocalTransport {
     data.set([this.up.x,this.up.y,this.up.z,Number(layer!==null)],52);
     data.set([stride,pass.taps,(inputs.frame.id%8)*0.125,pass.fade],56);
     data.set([previous.jitterPixels.x-current.jitterPixels.x,previous.jitterPixels.y-current.jitterPixels.y,Number(valid),0],60);
-    data.set([pass.diffuse ? 0.70 : 0,0,0,0],64);
+    const reflect=pass.reflections && pass.debug!=='diffuse';
+    data.set([pass.diffuse && pass.debug!=='reflection' ? 0.70 : 0,Number(reflect),pass.traceSteps,0],64);
     gpu.queue.writeBuffer(this.uniforms,0,data);
-    const color=world.gpuTexture(target.texture), depth=world.gpuTexture(target.depthTexture).createView();
+    const color=world.gpuTexture(target.texture), depthImage=world.gpuTexture(target.depthTexture);
+    const depth=depthImage.createView();
     const constants={buffer:this.uniforms};
     const encoder=gpu.createCommandEncoder();
     const index=view.index, last=1-index;
-    pass.draw(encoder,pass.pipeline('local diffuse gather',diffuseShader,['rgba16float','rgba8unorm']),
-      [constants,color.createView(),depth,inputs.drawViews[4],inputs.views[3]],
+    const resources=[constants,color.createView(),depth,inputs.drawViews[4],inputs.views[3]];
+    if (reflect) resources.push(this.depthPyramid.build(pass,encoder,depthImage),inputs.drawViews[5]);
+    pass.draw(encoder,pass.pipeline(reflect?'local diffuse and reflection':'local diffuse gather',
+      reflect?combinedShader:diffuseShader,['rgba16float','rgba8unorm']),resources,
       [view.raw.createView(),view.guide[index].createView()]);
     pass.draw(encoder,pass.pipeline('local light reprojection',denoiseShader,['rgba16float']),
       [constants,view.raw.createView(),view.guide[index].createView(),view.history[last].createView(),view.guide[last].createView(),
         ...inputs.views],[view.history[index].createView()]);
-    const debug=pass.debug==='diffuse';
+    const debug=!!pass.debug;
     const output=debug ? pass.debugTarget(target.width,target.height) : color;
-    const code=debug ? compositeShader.replace('sum/max(weights,0.12),0','sqrt(max(vec3f(0),sum/max(weights,0.12))*3.0),1') : compositeShader;
+    const code=debug ? diagnosticShader : compositeShader;
     pass.draw(encoder,pass.pipeline(debug?'local light diagnostic':'local light composite',code,[debug?'rgba8unorm':additiveHDR]),
       [constants,view.history[index].createView(),view.guide[index].createView(),inputs.drawViews[4],inputs.views[3],depth],
       [output.createView()],!debug || layer!==null);
@@ -85,6 +94,7 @@ export class LocalTransport {
   dispose() {
     this.uniforms?.destroy();
     this.uniforms=null;
+    this.depthPyramid.dispose();
     for (const view of this.layers.values()) this.release(view);
     this.layers.clear();
   }
