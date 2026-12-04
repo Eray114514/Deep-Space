@@ -1,0 +1,90 @@
+import { surfaceCodec } from '../world/lighting-surface.js';
+
+const triangle = /* wgsl */`
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(vec2f(f32((i<<1u)&2u),f32(i&2u))*2.0-1.0,0,1);
+}`;
+
+const debugModes = ['normal', 'roughness', 'metalness'];
+
+export class IndirectLight {
+  constructor(renderer, options) {
+    this.renderer = renderer;
+    this.debug = debugModes.includes(options.debug) ? options.debug : null;
+    this.pipelines = new Map();
+  }
+
+  get enabled() { return !!this.debug; }
+  get device() { return this.renderer.backend.device; }
+
+  pipeline(label, code, formats) {
+    let pipe = this.pipelines.get(label);
+    if (!pipe) {
+      const module = this.device.createShaderModule({ label, code: triangle + code });
+      pipe = this.device.createRenderPipeline({ label, layout: 'auto', vertex: { module, entryPoint: 'vs' },
+        fragment: { module, entryPoint: 'fs', targets: formats.map(format => ({ format })) } });
+      this.pipelines.set(label, pipe);
+    }
+    return pipe;
+  }
+
+  draw(encoder, pipeline, resources, colors, load = false) {
+    const pass = encoder.beginRenderPass({ label: pipeline.label, colorAttachments: colors.map(view => ({
+      view, loadOp: load ? 'load' : 'clear', storeOp: 'store', clearValue: [0,0,0,0],
+    })) });
+    const group = this.device.createBindGroup({ layout: pipeline.getBindGroupLayout(0),
+      entries: resources.map((resource, binding) => ({ binding, resource })) });
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, group);
+    pass.draw(3);
+    pass.end();
+  }
+
+  apply(world, target, camera, inputs, state, layer = null) {
+    const { width, height } = target;
+    if (this.debugImage?.width !== width || this.debugImage.height !== height) {
+      this.debugImage?.destroy();
+      this.debugImage = this.device.createTexture({ label: 'lighting debug', size: [width,height], format: 'rgba8unorm',
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    }
+    const code = surfaceCodec + /* wgsl */`
+      @group(0) @binding(0) var material: texture_2d<u32>;
+      @group(0) @binding(1) var tag: texture_2d<f32>;
+      @group(0) @binding(2) var depth: texture_depth_2d;
+      @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+        let xy=vec2i(p.xy);
+        let data=textureLoad(material,xy,0).xy;
+        let z=textureLoad(tag,xy,0).x;
+        if (z <= 0.0 || z < textureLoad(depth,xy,0)*0.99999 || data.y>>24u == 0u) { discard; }
+        let m=unpack4x8unorm(data.x);
+        return vec4f(${this.debug === 'normal' ? 'octDecode(m.xy)*0.5+0.5' : this.debug === 'roughness' ? 'vec3f(m.z)' : 'vec3f(m.w)'},1);
+      }`;
+    const pipe = this.pipeline('lighting debug ' + this.debug, code, ['rgba8unorm']);
+    const encoder = this.device.createCommandEncoder();
+    this.draw(encoder,pipe,[inputs.drawViews[4],inputs.views[3],world.gpuTexture(target.depthTexture).createView()],
+      [this.debugImage.createView()], layer !== null);
+    this.device.queue.submit([encoder.finish()]);
+  }
+
+  presentDebug() {
+    this.renderer.setRenderTarget(null);
+    const canvas = this.renderer.getContext().getCurrentTexture();
+    const pipe = this.pipeline('present lighting debug ' + canvas.format, /* wgsl */`
+      @group(0) @binding(0) var img: texture_2d<f32>;
+      @group(0) @binding(1) var<uniform> size: vec2f;
+      @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+        return vec4f(textureLoad(img,vec2i(p.xy/size*vec2f(textureDimensions(img))),0).rgb,1);
+      }`, [canvas.format]);
+    this.debugSize ??= this.device.createBuffer({size: 8, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
+    this.device.queue.writeBuffer(this.debugSize,0,new Float32Array([canvas.width,canvas.height]));
+    const encoder = this.device.createCommandEncoder();
+    this.draw(encoder,pipe,[this.debugImage.createView(),{buffer:this.debugSize}],[canvas.createView()]);
+    this.device.queue.submit([encoder.finish()]);
+    return null;
+  }
+
+  dispose() {
+    this.debugImage?.destroy();
+    this.debugSize?.destroy();
+  }
+}

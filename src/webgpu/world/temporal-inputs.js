@@ -1,3 +1,4 @@
+import { lightingFormats } from './lighting-surface.js';
 import { temporalFormats } from './temporal-material.js';
 
 // A frame may render one camera several times, with shadow or RTT passes in
@@ -26,16 +27,19 @@ export class TemporalInputs {
     this.images = [];
   }
 
-  begin(width, height, valid, jitter) {
-    if (this.width !== width || this.height !== height) {
+  begin(width, height, valid, jitter, lighting = false) {
+    if (this.width !== width || this.height !== height || this.lighting !== lighting) {
       this.dispose();
+      this.lighting = lighting;
+      this.formats = lighting ? [...temporalFormats, ...lightingFormats] : temporalFormats;
       this.width = width;
       this.height = height;
-      this.images = temporalFormats.map((format, i) => this.device.createTexture({
-        label: 'FSR ' + ['motion', 'reactive', 'composition', 'surface depth'][i],
+      this.images = this.formats.map((format, i) => this.device.createTexture({
+        label: 'FSR ' + ['motion', 'reactive', 'composition', 'surface depth', 'material', 'probe specular'][i],
         size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
       }));
-      this.views = this.images.map(t => t.createView());
+      this.drawViews = this.images.map(t => t.createView());
+      this.views = this.drawViews.slice(0, temporalFormats.length);
     }
     // A numeric identity avoids keeping a linked list of old frame objects.
     const lastId = this.frame?.id ?? 0;
@@ -46,7 +50,7 @@ export class TemporalInputs {
 
   clear() {
     const encoder = this.device.createCommandEncoder();
-    encoder.beginRenderPass({colorAttachments: this.views.map((view, i) => ({ view,
+    encoder.beginRenderPass({colorAttachments: this.drawViews.map((view, i) => ({ view,
       clearValue: [i === 3 ? -1 : 0, 0, 0, 0], loadOp: 'clear', storeOp: 'store' }))}).end();
     this.device.queue.submit([encoder.finish()]);
   }

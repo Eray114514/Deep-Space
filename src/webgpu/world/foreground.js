@@ -75,7 +75,7 @@ export class WorldForegroundPass {
     else this.layerCameras.delete(layer);
   }
 
-  draw(renderer, scene, camera, world, target, sceneTarget, reuseColor = false, temporal = null, inputs = null, surface = null) {
+  draw(renderer, scene, camera, world, target, sceneTarget, reuseColor = false, temporal = null, inputs = null, surface = null, lighting = null) {
     if (!this.enabled) return target;
     const saved = renderer.getRenderTarget();
     const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
@@ -127,7 +127,7 @@ export class WorldForegroundPass {
         const view = this.layerCameras.get(layer) || camera;
         const sharedDepth = view === camera && !(firstLayer && this.clearDepth);
         firstLayer = false;
-        if (inputs && surface) inputs.clear();
+        if (inputs && (surface || lighting)) inputs.clear();
         if (view !== camera) renderer.clearDepth();
         const mask = view.layers.mask;
         const jitterLayer = temporal && view !== camera;
@@ -148,10 +148,11 @@ export class WorldForegroundPass {
           }
           const options = inputs ? { clipDepth: true, temporal: inputs } : foregroundDraw;
           world.draw(scene, view, into, 'background', options);
-          world.draw(scene, view, into, 'opaque', options);
+          const opaque = world.draw(scene, view, into, 'opaque', options);
           renderWithStableCulling(renderer, scene, view, temporal ? (jitterLayer ? this.stableProjection : temporal.current.projection) : null,
             inputs, inputs && world.gpuTexture(into.texture), sharedDepth && !!surface);
-          world.draw(scene, view, into, 'transparent', options);
+          const blended = world.draw(scene, view, into, 'transparent', options);
+          if (lighting && (opaque || blended)) lighting.apply(world, into, view, inputs, temporal, layer);
           if (inputs && surface) surface.compose(inputs, temporal, view,
             world.gpuTexture(into.depthTexture), world.gpuTexture(into.texture), world.gpuTexture(into.texture),
             true, null, false, sharedDepth);

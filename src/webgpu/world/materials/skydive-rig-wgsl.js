@@ -248,6 +248,8 @@ ${webbing ? /* wgsl */`
   let R = reflect(-V, N);
   let envRefl = mix(sampleSkyDome(mix(R, N, rough * rough * 0.7)), cloudRadi, U.cloud * 0.78);
   let Fenv = F0 + (max(vec3f(1.0 - rough), F0) - F0) * pow(max(1.0 - ndv, 0.0), 5.0);
+  // @lighting exportMaterial((frame.viewMatrix * vec4f(N,0)).xyz, rough, metal, base);
+  // @lighting lightingEnvironment = packRadiance(envRefl * Fenv * mix(0.85, 0.22, rough) * ao);
   let indirect = (kD * base * skyDiffuse * 0.82 + envRefl * Fenv * mix(0.85, 0.22, rough)) * ao;
 
   // Cloth microfiber grazing sheen (Charlie-inspired rim scatter)
