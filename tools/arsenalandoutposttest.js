@@ -56,7 +56,7 @@ const shot = async (name) => {
 };
 
 try {
-  await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&farflora=0&buildms=25`);
+  await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&farflora=0&buildms=25&camp=1`);
   await page.waitForFunction('window.NMS?.booted', null, { timeout: 120000 });
   await page.evaluate(() => {
     NMS.setLocalSunAltitude?.(0, 34);

@@ -21,6 +21,11 @@ import { SurveyK9, ColonistRig, FirstPersonBody } from './k9-and-body.js';
 import { waterInteraction } from '../water-interaction.js';
 import { webgpuPort } from '../webgpu/registry.js';
 
+// The frontier camp is a prop showcase carried over from Saltline / Golden Hour,
+// not a game-world fixture: it no longer pops up beside every parked ship.
+// `?camp=1` deploys it for prop review and the arsenal/outpost test.
+const CAMP_ENABLED = new URLSearchParams(globalThis.location?.search ?? '').get('camp') === '1';
+
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
@@ -972,7 +977,7 @@ export class SurfaceGameplay {
     // Deploy / recall the forward frontier camp alongside a ground-landed ship
     // (never spawn a surface camp underneath an airborne hover-skydive or extraction ship).
     const onGroundAroundShip = state === 'walk' || state === 'shipwalk' || state === 'landed' || state === 'boarding';
-    if (ship?.parkedPlanet && ship.parkedLocal && !ship.orbitalStandby
+    if (CAMP_ENABLED && ship?.parkedPlanet && ship.parkedLocal && !ship.orbitalStandby
       && !ship.hoverMode && !recallInFlight && (ship.parkAmt ?? 1) > 0.95
       && onGroundAroundShip) {
       this.deployForwardCamp(ship.parkedPlanet, ship.parkedLocal);
