@@ -74,7 +74,7 @@ import { GameLegacyPipeline } from './legacy-render-pipeline.js';
 import { WebGPUFramePipeline, inertPassLog, installUnmigratedMaterialGuard, unmigratedReport } from './webgpu/frame.js';
 import { SurfaceShadowGrid } from './surface-shadow-grid.js';
 import { chooseAutomaticQuality, isLowPowerGpu, rendererParamsForSettings, resolveGraphicsSettings,
-  resolveQualityProfile, resolveSunCascades, writeGraphicsSettings } from './graphics-settings.js';
+  resolveQualityProfile, resolveSunCascades, resolveIndirectLight, writeGraphicsSettings } from './graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from './environment-state.js';
 import {
   createLightingFrame, updateLightingFrame, planetMeanAlbedo, planetSelfShadowVisibility,
@@ -1123,8 +1123,8 @@ const CLOUD_LIGHT_BATCHES = qs.get('cloudbatches') !== '0';
 const TEMPORAL_AA_INITIAL = qs.get('taa') === '1';
 const TEMPORAL_AA_DEBUG = qs.get('taadebug') || 'off';
 const MAIN_PIPELINE_OPTIONS = Object.freeze({
-  indirectLight: { debug: qs.get('lightdebug'), diffuse: !QUALITY_LOW && qs.get('post')!=='0' && qs.get('ssgi')!=='0',
-    reflections: !QUALITY_LOW && qs.get('post')!=='0' && qs.get('ssr')!=='0' },
+  indirectLight: { ...resolveIndirectLight(QUALITY_PROFILE), debug: qs.get('lightdebug'),
+    diffuse: qs.get('post')!=='0' && qs.get('ssgi')!=='0', reflections: qs.get('post')!=='0' && qs.get('ssr')!=='0' },
   volume: VOLUME_ENABLED,
   liteClouds: LITE_CLOUDS,
   liteCloudOptions: QUALITY_PROFILE.liteClouds,
@@ -6209,6 +6209,7 @@ function applyAdaptiveStage(stage, { defer = false } = {}) {
   adaptiveStage = clamp(Math.round(stage), 0, automaticScale ? 8 : 5);
   if (automaticScale) fsrScale = fsrScaleSteps[Math.min(adaptiveStage, 3)];
   const detailStage = automaticScale ? Math.max(0, adaptiveStage - 3) : adaptiveStage;
+  nodePipeline.indirectLight?.setQuality(resolveIndirectLight(QUALITY_PROFILE,detailStage));
   effectiveWaterReflectionHz = QUALITY_PROFILE.waterReflectionHz
     * (detailStage >= 2 ? 0.5 : 1);
   // Scale internal cloud raymarch buffer without modifying MARCH_STEPS define

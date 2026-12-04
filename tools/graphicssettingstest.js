@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { GRAPHICS_SETTINGS_KEY, QUALITY_PROFILES, chooseAutomaticQuality,
-  resolveGraphicsSettings, resolveQualityProfile, resolveSunCascades, writeGraphicsSettings } from '../src/graphics-settings.js';
+  resolveGraphicsSettings, resolveQualityProfile, resolveIndirectLight, resolveSunCascades, writeGraphicsSettings } from '../src/graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from '../src/environment-state.js';
 import { resolveRendererPolicy } from '../src/renderer-policy.js';
 import * as THREE from 'three';
@@ -41,6 +41,14 @@ assert.equal(QUALITY_PROFILES.balanced.spaceRadianceResolution, 1024);
 assert.equal(QUALITY_PROFILES.ultra.reflectionProbeResolution, 256);
 for (const [tier, count] of [['performance', 2], ['balanced', 3], ['ultra', 4]]) {
   const profile = QUALITY_PROFILES[tier];
+  const local = resolveIndirectLight(profile);
+  assert.equal(local.stride, tier==='ultra' ? 2 : tier==='balanced' ? 3 : 0);
+  assert.equal(resolveIndirectLight(profile,4).traceSteps,0);
+  assert.equal(resolveIndirectLight(profile,5).stride,0);
+  if (local.stride) {
+    assert.ok(resolveIndirectLight(profile,1).taps<local.taps);
+    assert.ok(resolveIndirectLight(profile,2).stride>local.stride);
+  }
   const full = resolveSunCascades(profile);
   const reduced = resolveSunCascades(profile, profile.shadowDistance * 0.62);
   assert.equal(full.splits.length, count);
