@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { previousValues } from './temporal-inputs.js';
 import { VegetationDepth } from './vegetation-depth.js';
-import { vegetationCull } from './vegetation-cull-wgsl.js';
+import { vegetationCull, buildVegetationCull } from './vegetation-cull-wgsl.js';
 
 const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), eye = new THREE.Vector3();
 const limits = { near: [0,85], mid: [85,230], far: [230,850], horizon: [850,4400] };
@@ -18,6 +18,25 @@ export class VegetationVisibility {
     this.emptyDepth = device.createTexture({size:[1,1],format:'r32float',usage:GPUTextureUsage.TEXTURE_BINDING});
     this.emptyView = this.emptyDepth.createView();
     this.depth = new VegetationDepth(device);
+    this.fields=new WeakMap();
+  }
+
+  fieldBuffers(field) {
+    let b=this.fields.get(field);
+    if (!b) { b={}; this.fields.set(field,b); }
+    const upload=(key,data,revision)=>{
+      if (b[key+'Revision']===revision) return;
+      if (!b[key] || b[key].size<data.byteLength) {
+        b[key]?.destroy();
+        b[key]=this.device.createBuffer({label:'plant '+key,size:Math.max(64,2**Math.ceil(Math.log2(data.byteLength))),
+          usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+      }
+      this.device.queue.writeBuffer(b[key],0,data);
+      b[key+'Revision']=revision;
+    };
+    upload('cells',field.data,field.revision);
+    upload('boxes',field.boxData,field.boxVersion);
+    return b;
   }
 
   allocate(record, mesh, n, tree) {
@@ -49,26 +68,29 @@ export class VegetationVisibility {
       if (!kind || !mesh.count) continue;
       const record = world.vegetation.meshes.get(mesh);
       const tree = Boolean(mesh.geometry.attributes.aRand);
-      const source = mesh.userData.plantSource;
+      const source = mesh.plantField;
       const count = source?.count ?? mesh.count;
       if (!count) continue;
-      this.allocate(record,mesh,count,tree);
+      this.allocate(record,mesh,source ? Math.min(count,mesh.userData.plantCapacity*2) : count,tree);
       if (!pass) {
         pyramid = depth && camera.reversedDepth ? this.depth.build(encoder,depth) : null;
         pass = encoder.beginComputePass({label:shadow ? 'plant shadow visibility' : 'plant camera visibility'});
-        pass.setPipeline(this.pipeline);
       }
+      const pipeline=source ? (this.placementPipeline??=this.device.createComputePipeline({label:'plant placement and visibility',
+        layout:'auto',compute:{module:this.device.createShaderModule({code:buildVegetationCull(true)}),entryPoint:'main'}})) : this.pipeline;
+      pass.setPipeline(pipeline);
       const vertex = a => world.gpuBuffer(a, GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE);
-      const matrix = source?.matrix ?? vertex(mesh.instanceMatrix);
-      const aux = source?.aux ?? vertex(tree ? mesh.geometry.attributes.aRand : mesh.instanceColor);
-      const born = source?.born ?? (tree ? vertex(mesh.geometry.attributes.aBorn) : this.empty);
+      const field=source && this.fieldBuffers(source.field);
+      const matrix = field?.cells ?? vertex(mesh.instanceMatrix);
+      const aux = field?.boxes ?? vertex(tree ? mesh.geometry.attributes.aRand : mesh.instanceColor);
+      const born = !source && tree ? vertex(mesh.geometry.attributes.aBorn) : this.empty;
       const z = pyramid || this.emptyView;
       let binding = record.groups.get(z);
       if (!binding || binding.matrix !== matrix || binding.aux !== aux || binding.born !== born) {
         const buffers = [record.view,matrix,aux,born,record.matrix,record.aux,record.born,record.args,record.prior];
-        const entries = buffers.map((buffer,binding)=>({binding,resource:{buffer}}));
+        const entries = buffers.flatMap((buffer,binding)=>source && binding===3 ? [] : [{binding,resource:{buffer}}]);
         entries.push({binding:9,resource:z});
-        binding = { matrix, aux, born, group:this.device.createBindGroup({layout:this.pipeline.getBindGroupLayout(0),entries}) };
+        binding = { matrix, aux, born, group:this.device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries}) };
         if (record.groups.size >= 3) record.groups.clear();
         record.groups.set(z,binding);
       }
@@ -87,6 +109,14 @@ export class VegetationVisibility {
       scratch[25] = kind === 'horizon' ? 5100 : hi*(shadow && tree ? 0.88 : 1);
       scratch[26] = 0; scratch[27] = 0;
       scratch.set([viewport[0],viewport[1],Number(Boolean(pyramid)),0],28);
+      if (source) {
+        if (!tree) {
+          scratch[24]=kind==='grassMid' ? 8 : kind==='grassFar' ? 24 : 0;
+          scratch[25]=kind==='grassNear' ? 8 : kind==='grassMid' ? 24 : source.field.radius;
+        }
+        scratch[26]=source.density; scratch[27]=source.stride;
+        scratch[31]=source.field.boxCount;
+      }
       scratch.fill(0,32,36);
       if (temporal) {
         const origin = record.origin ??= new Float64Array(3);
@@ -94,7 +124,8 @@ export class VegetationVisibility {
         const old = previousValues(record,camera,temporal.frame,origin);
         for (let i=0;i<3;i++) scratch[32+i] = origin[i]-old[i];
       }
-      config.set([count,Number(tree),Number(Boolean(temporal)),0]);
+      scratch[35]=record.capacity;
+      config.set([count,source?.kind??Number(tree),Number(Boolean(temporal)),source?.index??0]);
       const geo = mesh.geometry, n = geo.index?.count ?? geo.attributes.position.count;
       const start = geo.drawRange.start, len = Math.min(n-start,geo.drawRange.count);
       record.words.set([Math.max(0,len),0,start]);
@@ -102,7 +133,8 @@ export class VegetationVisibility {
       this.device.queue.writeBuffer(record.view,0,scratch);
       pass.setBindGroup(0,binding.group);
       pass.dispatchWorkgroups(Math.ceil(count/64));
-      if (this.debug && !shadow && performance.now() >= (record.nextRead || 0) && !record.reading) {
+      if ((this.debug || mesh.sampleVegetation) && !shadow && performance.now() >= (record.nextRead || 0) && !record.reading) {
+        mesh.sampleVegetation=false;
         record.nextRead = performance.now()+400;
         reads.push({mesh,record,count});
       }
@@ -116,8 +148,9 @@ export class VegetationVisibility {
         try {
           await staging.mapAsync(GPUMapMode.READ);
           const drawn = new Uint32Array(staging.getMappedRange())[0];
+          mesh.vegetationDrawn=drawn;
           this.counts[mesh.name] = {drawn, culled:count-drawn};
-          this.showCounts();
+          if (this.debug) this.showCounts();
         } catch (error) {
           if (error.name !== 'AbortError') console.warn('Vegetation debug readback',error);
         } finally { staging.destroy(); record.reading=false; }

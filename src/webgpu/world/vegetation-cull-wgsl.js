@@ -1,6 +1,8 @@
 // A sphere around the planting point includes the entire bent plant. Test
 // its homogeneous clip bounds before the divide, including near-plane cuts.
-export const vegetationCull = /* wgsl */`
+import { placementBindings, generatePlant } from './vegetation-placement-wgsl.js';
+
+export function buildVegetationCull(placed) { return /* wgsl */`
 struct View {
   clip: mat4x4f,
   rowLengths: vec4f,
@@ -11,9 +13,9 @@ struct View {
   config: vec4u,
 }
 @group(0) @binding(0) var<uniform> u: View;
-@group(0) @binding(1) var<storage, read> source: array<mat4x4f>;
+${placed ? placementBindings : /* wgsl */`@group(0) @binding(1) var<storage, read> source: array<mat4x4f>;
 @group(0) @binding(2) var<storage, read> aux: array<f32>;
-@group(0) @binding(3) var<storage, read> reveal: array<f32>;
+@group(0) @binding(3) var<storage, read> reveal: array<f32>;`}
 @group(0) @binding(4) var<storage, read_write> visible: array<mat4x4f>;
 @group(0) @binding(5) var<storage, read_write> attributes: array<f32>;
 @group(0) @binding(6) var<storage, read_write> born: array<f32>;
@@ -42,13 +44,16 @@ fn behind(c: vec4f, e: vec4f) -> bool {
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
   if (i >= u.config.x) { return; }
-  let m = source[i];
+  ${placed ? generatePlant : /* wgsl */`let m = source[i];
   if (m[3].w == 0.0) { return; }
   let root = m[3].xyz;
-  let distanceToEye = distance(root,u.eye.xyz);
   let tree = u.config.y == 1u;
+  var variation=0.5; var birth=-100.0; var attr=vec3f(1);
+  if (tree) { variation=aux[i]; birth=reveal[i]; }
+  else { attr=vec3f(aux[3u*i],aux[3u*i+1u],aux[3u*i+2u]); }`}
+  let distanceToEye = distance(root,u.eye.xyz);
   var jitter = 1.0;
-  if (tree) { jitter = 1.0 + (aux[i]-0.5)*0.30; }
+  if (tree${placed ? ' || u.config.y==0u' : ''}) { jitter = 1.0 + (variation-0.5)*0.30; }
   if (distanceToEye < u.range.x*jitter || distanceToEye > u.range.y*jitter) { return; }
   let c = u.clip*vec4f(root,1.0);
   let radius = u.eye.w * max(max(length(m[0].xyz),length(m[1].xyz)),length(m[2].xyz)) + 0.2;
@@ -61,13 +66,16 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if (max(pixels.x,pixels.y) < 0.25) { return; }
   }
   let slot = atomicAdd(&args[1],1u);
+  ${placed ? 'let capacity=u32(u.previousOriginDelta.w); if (slot>=capacity) { atomicMin(&args[1],capacity); return; }' : ''}
   visible[slot] = m;
   if (u.config.z != 0u) {
     var old = m;
     old[3] = vec4f(root + u.previousOriginDelta.xyz,1);
     prior[slot] = old;
   }
-  if (tree) { attributes[slot] = aux[i]; born[slot] = reveal[i]; }
-  else { for (var j=0u;j<3u;j++) { attributes[slot*3u+j] = aux[i*3u+j]; } }
+  if (tree) { attributes[slot] = variation; born[slot] = birth; }
+  else { for (var j=0u;j<3u;j++) { attributes[slot*3u+j] = attr[j]; } }
 }
-`;
+`; }
+
+export const vegetationCull=buildVegetationCull(false);

@@ -362,10 +362,11 @@ export class FarFlora {
         // the planet owns the species geometry; the per-instance attributes
         // live on this field's own shallow copy
         const geometry = species.geometries[tier.geometry].clone();
-        const aRand = new THREE.InstancedBufferAttribute(new Float32Array(tier.cap), 1);
+        const capacity=this.field ? 1 : tier.cap;
+        const aRand = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
         aRand.setUsage(THREE.DynamicDrawUsage);
         geometry.setAttribute('aRand', aRand);
-        const aBorn = new THREE.InstancedBufferAttribute(new Float32Array(tier.cap).fill(-100), 1);
+        const aBorn = new THREE.InstancedBufferAttribute(new Float32Array(capacity).fill(-100), 1);
         aBorn.setUsage(THREE.DynamicDrawUsage);
         geometry.setAttribute('aBorn', aBorn);
         const foliage = { map: trees.atlas, alphaTest: 0.40, vertexColors: true, side: THREE.DoubleSide };
@@ -375,7 +376,8 @@ export class FarFlora {
         const material = applyTreeField(crown, this.uniforms, tier);
         const depthTier = this.cascadeShadows && !tier.shadow ? { ...tier, shadow: true } : tier;
         webgpuPort('farflora')?.(material, depthTier, this.uniforms);
-        const im = new THREE.InstancedMesh(geometry, material, tier.cap);
+        const im = new THREE.InstancedMesh(geometry, material, capacity);
+        im.userData.plantCapacity=tier.cap;
         im.name = 'trees:' + tier.name + ':' + species.name;
         im.userData.vegetationKind = tier.name;
         im.count = 0;

@@ -1,0 +1,111 @@
+import * as THREE from 'three';
+import { Scatter } from '../scatter.js';
+import { FarFlora } from '../farflora.js';
+import { GROW } from '../shaders.js';
+import { SurfaceCells } from './surface-cells.js';
+import { fieldFootprints } from './plant-footprints.js';
+import { vegetationDisturbance } from './disturbance.js';
+
+const delta=new THREE.Vector3();
+const reach={near:110,mid:300,far:1100,horizon:Infinity,grassNear:12,grassMid:32,grassFar:Infinity,shrub:Infinity};
+
+function publish(field,mesh,camera,kind,density,index=0) {
+  const tier=mesh.userData.vegetationKind;
+  const stride=kind===2 ? 1 : field.stride;
+  const cells=field.prefix(reach[tier],camera);
+  const source=mesh.plantField??={field,kind,stride,index};
+  source.count=cells*stride*stride; source.density=density;
+  // The resident CPU mesh only describes the vertex layout. Its instance
+  // count gates collection; the GPU writes the actual count into indirect args.
+  mesh.count=Number(source.count>0);
+  mesh.position.copy(field.origin);
+  mesh.visible=mesh.count>0;
+}
+
+export class GpuScatter extends Scatter {
+  constructor(options) {
+    super(options);
+    this.field=new SurfaceCells(false,options.grassRadius);
+  }
+
+  update(planet,camera,alt,budget=this.streamBudgetMs) {
+    if (planet!==this.planet) this.setPlanet(alt<8000 ? planet : null);
+    if (!this.planet) return;
+    if (alt>700) { this.hideAll(); return; }
+    const f=this.field;
+    f.update(planet,camera,budget);
+    fieldFootprints(f);
+    if (!this.frame.origin.equals(f.origin)) this.frame.setOrigin(f.origin);
+    this.frame.syncInteractions(planet.bodyId||planet.seed);
+    this.frame.uniforms.uScatterCam.value.copy(camera).sub(f.origin);
+    this.frame.uniforms.uScatterFade.value.set(f.radius*0.68,f.radius);
+    GROW.value=1;
+    for (const [kind,mesh] of Object.entries(this.meshes)) publish(f,mesh,camera,kind==='shrub' ? 2 : 0,this.grassDensity);
+  }
+
+  debugStats() {
+    const counts={};
+    for (const [kind,m] of Object.entries(this.meshes)) if (kind.startsWith('grass')) {
+      m.sampleVegetation=true; counts[kind]=m.visible ? m.vegetationDrawn||0 : 0;
+    }
+    return {counts,total:Object.values(counts).reduce((a,b)=>a+b,0),origin:this.field.origin.toArray(),
+      pending:Boolean(this.field.job),cachedCells:this.field.cache.size,signature:this.field.cells[0]?.seed||0};
+  }
+}
+
+export class GpuFarFlora extends FarFlora {
+  constructor(options) {
+    super(options);
+    this.field=new SurfaceCells(true,4400);
+  }
+
+  pending() { return Number(Boolean(this.planet && this.field.job)); }
+
+  update(planet,camera,alt,budget=this.streamBudgetMs) {
+    if (planet!==this.planet) this.setPlanet(alt<26000 ? planet : null);
+    if (!this.planet) return;
+    if (alt>16000) { for (const m of this.meshes) m.visible=false; return; }
+    const f=this.field;
+    f.update(planet,camera,budget);
+    fieldFootprints(f);
+    this.origin.copy(f.origin); this.cameraLocal.copy(camera);
+    this.uCamL.value.copy(camera).sub(f.origin); this.uAltK.value=1;
+    this.uniforms.uRevealTime.value=0;
+    const phase=this.origin.x*0.37+this.origin.z*0.29;
+    this.uniforms.uTreeWindPhase.value.set(phase%(2*Math.PI),phase*1.67%(2*Math.PI));
+    vegetationDisturbance.copyRelative(this.uniforms.uDistPos.value,this.uniforms.uDistData.value,this.origin,planet.bodyId||planet.seed);
+    this.displayDensity+=Math.sign(this.displayDensityTarget-this.displayDensity)*Math.min(0.02,Math.abs(this.displayDensityTarget-this.displayDensity));
+    for (const {meshes} of this.tiers) meshes.forEach((m,index)=>publish(f,m,camera,1,this.density*this.displayDensity,index));
+  }
+
+  resolveTrees(walk) {
+    if (this.planet!==walk.planet || !this.field.cells.length) return;
+    const foot=walk.posLocal.clone().addScaledVector(delta.copy(walk.posLocal).normalize(),-walk.eyeHeight);
+    const density=this.density*this.displayDensity;
+    if (!this.queryCentre || foot.distanceToSquared(this.queryCentre)>4 ||
+        this.queryRevision!==this.field.revision || this.queryBoxes!==this.field.boxVersion || this.queryDensity!==density) {
+      (this.queryCentre??=new THREE.Vector3()).copy(foot);
+      this.queryRevision=this.field.revision; this.queryBoxes=this.field.boxVersion; this.queryDensity=density;
+      this.trunks=this.field.nearby(foot,6,1,density,this.tiers[0].meshes.length);
+    }
+    for (const plant of this.trunks) {
+      if (vegetationDisturbance.scars.some(s=>s.fell>0.6 && s.center.distanceToSquared(plant.root)<(s.radius*0.7)**2)) continue;
+      delta.copy(walk.posLocal).sub(plant.root);
+      const height=delta.dot(plant.up);
+      if (height<0 || height>8*plant.height) continue;
+      delta.addScaledVector(plant.up,-height);
+      const distance=delta.length(), r=0.36+0.32*plant.width;
+      if (distance>0 && distance<r) walk.posLocal.addScaledVector(delta,(r-distance)/distance);
+    }
+  }
+
+  debugStats() {
+    const levels={};
+    for (const {tier,meshes} of this.tiers||[]) {
+      levels[tier.name]=0;
+      for (const m of meshes) { m.sampleVegetation=true; levels[tier.name]+=m.visible ? m.vegetationDrawn||0 : 0; }
+    }
+    return {...this.metrics,pending:this.pending(),cachedTiles:this.field.cache.size,activeTiles:this.field.cells.length,
+      instances:Object.values(levels).reduce((a,b)=>a+b,0),levels,origin:this.origin.toArray(),sortLag:0};
+  }
+}

@@ -18,6 +18,7 @@ import { PULSE_TIMING, emptyTransitChannels, pulseChannels, pulseChargeFromHold,
 import { setStarflowViewport, starflowUniforms } from './starflow.js';
 import { Scatter } from './scatter.js';
 import { FarFlora } from './farflora.js';
+import { GpuScatter, GpuFarFlora } from './vegetation/gpu-field.js';
 import { createSurfaceWarmupScene } from './surface-warmup.js';
 import { compileRenderVariant, withSurfaceWarmupVariant } from './render-prewarm.js';
 import { compilePrograms } from './program-preparation.js';
@@ -1408,14 +1409,15 @@ const sceneRadiance = new SceneRadianceState(renderer, scene, universe, {
 });
 const sceneBuildBudget=new FrameWorkBudget();
 const PLANT_STREAM_FLOOR_MS = 0.6;
-const scatter = new Scatter({
+const gpuVegetation=renderer.isWebGPURenderer && qs.get('gpuveg')!=='0';
+const scatter = new (gpuVegetation ? GpuScatter : Scatter)({
   grassRadius: QUALITY_PROFILE.grassRadius,
   grassDensity: QUALITY_PROFILE.grassDensity,
   streamBudgetMs: QUALITY_LOW ? 1.15 : 1.8,
 });
 // far tier: proxy trees to the horizon (?farflora=0 spares SwiftShader tests)
 const FARFLORA = qs.get('farflora') !== '0';
-const farFlora = new FarFlora({
+const farFlora = new (gpuVegetation ? GpuFarFlora : FarFlora)({
   cascadeShadows: Boolean(sunCascades),
   density: QUALITY_PROFILE.treeDensity,
   streamBudgetMs: QUALITY_LOW ? 0.85 : 1.25,
@@ -1811,6 +1813,7 @@ const walkCtl = new WalkControls(renderer.domElement, {
   onLook: (movementX, movementY) => surfaceWeapons.onLookDelta(movementX, movementY),
   resolveCollision: (ctl, prev) => {
     resolveParkedShipCollision(ctl, prev);
+    farFlora.resolveTrees?.(ctl);
     surfaceGameplay.resolveWalkCollision(ctl);
   },
   onStep: (info) => surfaceGameplay.onWalkStep({ ...info, planet: walkCtl.planet }),

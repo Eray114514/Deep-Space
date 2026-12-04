@@ -174,6 +174,7 @@ export class Scatter {
       const cap = capFor(kind);
       const im = this.meshes[kind];
       im.setColorAt(0, _ic.setRGB(1, 1, 1));
+      if (this.field) continue;
       this.staging[kind] = {
         matrix: new Float32Array(cap * 16),
         color: new Float32Array(cap * 3),
@@ -184,7 +185,8 @@ export class Scatter {
 
   addMesh(planet, kind, geo, mat) {
     webgpuPort('scatter')?.(mat);
-    const im = new THREE.InstancedMesh(geo, mat, capFor(kind));
+    const im = new THREE.InstancedMesh(geo, mat, this.field ? 1 : capFor(kind));
+    im.userData.plantCapacity=capFor(kind);
     im.name = 'scatter:' + kind;
     im.userData.vegetationKind = kind;
     im.count = 0;
