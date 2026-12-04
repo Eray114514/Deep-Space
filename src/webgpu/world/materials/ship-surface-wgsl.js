@@ -4,6 +4,7 @@ import * as THREE from 'three/webgpu';
 import { shipAmbient, shipEngine } from '../../../halcyon/ship/surfaces.js';
 import { PROBE_ZONES, probeFrame } from '../../../halcyon/gfx/probe-parallax.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
+import { TANGENT_FRAME_WGSL } from '../standard-wgsl.js';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { ENVMAP_CUBE_UV_LAYOUT, ENVMAP_CUBE_UV_WGSL, envMapCubeUVUniforms } from './three-extra-chunks-wgsl.js';
 import { GLASS_COAT, LAMP_GAIN, SHIP_FUNCTIONS, shipFinish } from './ship-finish-chunks.js';
@@ -14,7 +15,7 @@ const layout = [
   ['useEnv', 'f32'], ['hasMap', 'f32'], ['hasEmissiveMap', 'f32'], ['doubleSide', 'f32'],
   ['zone', 'f32'], ['boxCenter', 'vec3f'], ['boxMin', 'vec3f'], ['boxMax', 'vec3f'],
   ['uWorldToShip', 'mat4x4f'], ['uCabinIndirect', 'f32'], ['uShipCockpitWindow', 'f32'],
-  ['mapTransform', 'mat3x3f'], ['emissiveTransform', 'mat3x3f'],
+  ['normalScale', 'vec2f'], ['mapTransform', 'mat3x3f'], ['emissiveTransform', 'mat3x3f'],
   ...Object.keys(shipAmbient).map((k) => [k, k === 'uShipPlanetCos' ? 'f32' : 'vec3f']),
   ['uShipTime', 'f32'], ['uShipEnginePower', 'f32'], ...ENVMAP_CUBE_UV_LAYOUT,
 ];
@@ -49,7 +50,7 @@ fn shipRadiance(view: vec3f, n: vec3f, rough: f32, worldPos: vec3f) -> vec3f {
 }
 `;
 
-function build(spec, lamp, glass) {
+function build(spec, lamp, glass, normalMap) {
   const chunks = spec ? shipFinish(spec) : {};
   return THREE_LIGHTING_WGSL + /* wgsl */`
 // ANGLE takes the coarse horizontal gradient on the lower framebuffer
@@ -71,6 +72,9 @@ struct ShipUniforms { ${layout.map(([n,t]) => n+': '+t+', ').join('\n')} }
 @group(2) @binding(4) var mapSampler: sampler;
 @group(2) @binding(5) var emissiveTex: texture_2d<f32>;
 @group(2) @binding(6) var emissiveSampler: sampler;
+${normalMap ? `@group(2) @binding(7) var embossed: texture_2d<f32>;
+@group(2) @binding(8) var embossedSampler: sampler;
+${TANGENT_FRAME_WGSL}` : ''}
 ${ENVMAP_CUBE_UV_WGSL}
 ${probe}
 ${spec ? SHIP_FUNCTIONS : ''}
@@ -139,6 +143,9 @@ fn clearcoatDirect(light: IncidentLight, view: vec3f, n: vec3f, rough: f32) -> v
   var normal = normalize(i.normal) * select(1.0, -1.0, U.doubleSide > 0.5 && !front);
   var nonPerturbedNormal = normal;
   ${chunks.normal_fragment_begin || ''}
+  ${normalMap ? `let embossedN = textureSample(embossed, embossedSampler, i.uv).xyz * 2.0 - 1.0;
+  let tbn = getTangentFrame(-vViewPosition, normal, i.uv);
+  normal = normalize(tbn * vec3f(embossedN.xy * U.normalScale, embossedN.z));` : ''}
   ${chunks.normal_fragment_maps || ''}
   var totalEmissiveRadiance = U.emissive;
   if (U.hasEmissiveMap > 0.5) {
@@ -230,13 +237,15 @@ export function portShipSurface(material, spec = null, lamp = null, glass = fals
   const probeUniforms = envMapCubeUVUniforms({ envMapRotation: new THREE.Euler() }, env);
   const emissive = new THREE.Color();
   material.userData.wgslWorld = {
-    code: build(spec, lamp, glass), layout, bindingScope: 'pass',
+    code: build(spec, lamp, glass, !!material.normalMap), layout, bindingScope: 'pass',
     onCompile(mat, renderer) {
       const { uniforms } = runOnBeforeCompile(mat, renderer);
       zone = uniforms.uWorldToShip ? mat.userData.probeParallax : null;
       cabinIndirect = uniforms.uCabinIndirect;
     },
     uniforms: {
+      normalScale: { get value() { return material.normalScale; } },
+      normalMap: { get value() { return material.normalMap; } },
       ...shipAmbient, ...shipEngine, ...probeFrame, ...envUniforms,
       envMapRotation: { get value() { return (box() ? probeUniforms : envUniforms).envMapRotation.value; } },
       diffuse: { get value() { return material.color; } },
@@ -269,6 +278,7 @@ export function portShipSurface(material, spec = null, lamp = null, glass = fals
       { binding: 1, uniform: 'envMap', sampler: { binding: 2 } },
       { binding: 3, uniform: 'map', sampler: { binding: 4 } },
       { binding: 5, uniform: 'emissiveMap', sampler: { binding: 6 } },
+      ...(material.normalMap ? [{ binding: 7, uniform: 'normalMap', sampler: { binding: 8 } }] : []),
     ],
     phase: glass ? 'transparent' : 'opaque',
     get state() {

@@ -163,7 +163,8 @@ def marker(name,xyz,r=1):
     o.scale=(r,)*3
 
 for i,s in enumerate((-1,1)):
-    marker('engine-'+str(i),(s*6.37,1.07,18.86),.80)
+    mouth = isobath.tail_section(s,5,0.42)
+    marker('engine-'+str(i),(mouth.x,mouth.z,mouth.y-.22),.80)
     marker('glow-landing-'+str(i),isobath.landing_lights[i])
 
 if args.export and not args.nobake:
@@ -172,7 +173,7 @@ if args.export and not args.nobake:
     probe.render(scene,str(out),samples=args.samples)
     interior=[ob for n,ob in nodes.items() if n in ('interior','cockpit','pilot-seat','flight-cassette','stick','throttle','light-switch') or n.startswith(('locker-', 'door-'))]
     bake.bake_irradiance(scene,interior,args.samples)
-    bake.bake_occlusion(scene,[nodes['exterior'],nodes['ramp']],min(48,args.samples))
+    bake.bake_occlusion(scene,[nodes[n] for n in ('exterior','ramp','wing-port','wing-stbd')],min(48,args.samples),distance=2.2)
 if args.export:
     isobath.far_shell()
     export.write(str(out/'halcyon.raw.glb'))

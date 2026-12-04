@@ -138,6 +138,14 @@ export const ISOBATH_SCENES = [
     codexNote: '08-states.png · 右下：真空 / 紧凑巡航',
     codexCrop: { x: 1033, y: 869, w: 940, h: 475 },
   },
+  {
+    id: '13-close-chase', index: 13, group: '近距评审', title: '近距追尾 · 肩根与尾腹斜面',
+    closeCrop: true, cameraLabel: '正午近追尾 · 尾部放大', codexFile: '01-stern.png', codexNote: '等深线 · 船尾原方案',
+  },
+  {
+    id: '14-shoulder-at-three-metres', index: 14, group: '近距评审', title: '距尾肩 3 m · 坡道打开',
+    cameraLabel: '地面人眼 · 3 m', codexFile: '06-entry.png', codexNote: '等深线 · 原出入口设计',
+  },
 ];
 
 function parseArgs(argv) {
@@ -235,7 +243,7 @@ export async function buildComparisons({
 
   const scenes = only?.length
     ? ISOBATH_SCENES.filter((s) => only.includes(s.id))
-    : ISOBATH_SCENES;
+    : ISOBATH_SCENES.filter(s => !statusDoc || statusById.has(s.id));
 
   const ownBrowser = !browser;
   const activeBrowser = browser || await launchBrowser({ headless: true });
@@ -307,7 +315,7 @@ export async function buildComparisons({
         ctx.fillStyle = '#6ec8e8';
         ctx.font = `600 18px ${fontMono}`;
         ctx.textBaseline = 'middle';
-        const badge = `[${String(payload.index).padStart(2, '0')}/12] ${payload.id}`;
+        const badge = `[${String(payload.index).padStart(2, '0')}] ${payload.id}`;
         ctx.fillText(badge, PAD_X, HEADER_H * 0.5);
         const badgeW = ctx.measureText(badge).width;
 
@@ -354,7 +362,11 @@ export async function buildComparisons({
         };
 
         const panelY = HEADER_H + LABEL_H;
-        drawContained(leftImg, null, PAD_X, panelY, PANEL_W, PANEL_H);
+        const crop = payload.closeCrop ? {
+          x: leftImg.width * 0.13, y: leftImg.height * 0.47,
+          w: leftImg.width * 0.74, h: leftImg.height * 0.47,
+        } : null;
+        drawContained(leftImg, crop, PAD_X, panelY, PANEL_W, PANEL_H);
         drawContained(rightImg, payload.codexCrop, rightX, panelY, PANEL_W, PANEL_H);
 
         // Footer bar
@@ -384,6 +396,7 @@ export async function buildComparisons({
         cameraLabel: scene.cameraLabel,
         codexNote: scene.codexNote,
         codexCrop: scene.codexCrop,
+        closeCrop: !!scene.closeCrop,
         leftDataUrl,
         rightDataUrl,
         stateSummary,
@@ -443,7 +456,7 @@ export async function buildComparisons({
         ctx.fillStyle = '#eef3f8';
         ctx.font = `600 22px ${fontSans}`;
         ctx.textBaseline = 'middle';
-        ctx.fillText('HALCYON VII · 阶段一 12 场景实机总览', PAD, HEAD_H * 0.5);
+        ctx.fillText('HALCYON VII · 阶段一实机总览', PAD, HEAD_H * 0.5);
 
         ctx.fillStyle = '#8fa6bd';
         ctx.font = `500 15px ${fontMono}`;

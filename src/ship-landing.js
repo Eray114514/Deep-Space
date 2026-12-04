@@ -13,7 +13,7 @@ import * as THREE from 'three';
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 
-export const GEAR_GROUND_Y = -1.54;
+export const GEAR_GROUND_Y = -2.26;
 export const MAX_LANDING_SLOPE_DEG = 15.5;
 const MAX_LANDING_SLOPE_RAD = (MAX_LANDING_SLOPE_DEG * Math.PI) / 180;
 
@@ -30,7 +30,7 @@ export const GEAR_PADS = Object.freeze([
 // everywhere) prevents elevated wingtips from falsely lifting the landing gear
 // off sloped ground while still preventing any part of the hull from clipping.
 const HULL_CLEARANCE_POINTS = Object.freeze([
-  [0, -.52, -20.6], [0, -.94, -12.7], [0, -1.26, -4.2],
+  [0, -.90, -20.6], [0, -1.25, -15], [0, -1.06, -12.7], [0, -1.26, -4.2],
   [0, -1.32, 3.4], [0, -1.18, 12.2], [0, -1.04, 15.15],
   ...[-1, 1].flatMap(s => [
     [s * 4.05, -1.27, -4.75], [s * 5.95, -1.10, 8.40],
@@ -778,7 +778,7 @@ export function findRecallSite(planet, playerPosLocal, playerLookFwd, {
   // Place the open ramp tip (swing = 0.88) ~6.4 m from the player at +0.18 m
   // above the slope, picking the azimuth where terrain falls away under the nose.
   const extractSwing = 0.88;
-  const tipLocal = rampTipAt ? rampTipAt(extractSwing) : { y: -1.54, z: 19.59 };
+  const tipLocal = rampTipAt ? rampTipAt(extractSwing) : { y: -2.26, z: 19.59 };
   let bestHover = null;
   let bestHoverScore = -Infinity;
 
