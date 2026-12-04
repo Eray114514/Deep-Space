@@ -92,10 +92,10 @@ def cockpit_liner(k):
         k.tube('metal',[(s*1.92,1.88,-5.20),(s*1.84,1.88,-5.24),
                         (s*1.84,1.88,-6.05),(s*1.92,1.88,-6.09)],.016,14)
     # Industrial anti-slip cockpit deck grating and edge trim strips.
-    k.box('metalDark',(2.45,.018,4.90),(0,1.048,-7.35),bevel=.006)
+    metric_uv(k.box('deckRunner',(2.45,.018,4.90),(0,1.048,-7.35),bevel=.006))
     for s in (-1,1):
         for n in range(4):
-            metric_uv(k.box('deckRunner',(.52,.020,.72),(s*1.16,1.058,-5.35-n*.76),bevel=.010))
+            metric_uv(k.box('deckPlate',(.52,.020,.72),(s*1.16,1.058,-5.35-n*.76),bevel=.010))
             k.box('metal',(.54,.012,.024),(s*1.16,1.064,-5.73-n*.76),bevel=.003)
         k.tube('metal',[(s*.27,1.10,-6.08),(s*.27,1.10,-7.88)],.024,14)
         k.box('metalDark',(.07,.022,1.88),(s*.27,1.068,-6.98),bevel=.005)
@@ -413,9 +413,9 @@ def stair_landing(k):
     # hab ceiling, and seal the hab forward bulkhead cleanly to both hull sides.
     from .interior import bulkhead, portal_frame, portal_poly
     z = -4.88
-    outline=[(-2.55,-.16),(2.55,-.16),(3.70,.22),(3.54,1.29),
-             (3.29,2.56),(2.75,3.41),(2.05,3.71),(-2.05,3.71),
-             (-2.75,3.41),(-3.29,2.56),(-3.54,1.29),(-3.70,.22)]
+    # The bulkhead takes the Isobath skin's own section, so its shoulders meet the hull.
+    from .cockpit_shell import bulkhead_outline
+    outline=bulkhead_outline(z)
     bulkhead(k,'cockpit-pressure-bulkhead',z,.16,outline,
              portal_poly(1.055,.96,3.51,.18),'panelGrey','panelWhite','trim')
     portal_frame(k,z,1.055,1.035,3.51,.19,'metalDark',chamfer=.18,t=.080)
@@ -447,13 +447,13 @@ def stair_landing(k):
         for i in range(7):
             k.box('metalDark',(.47,.026,.020),(s*1.76,2.38+i*.054,z-.244),bevel=.006)
         # Stairwell cheeks carry full-height structural ribs terminating cleanly in the sloped headliner.
-        k.quads('panelGrey',[[(s*1.10,.62,-4.80),(s*1.10,3.53,-4.80),
+        k.quads('panelGrey',[[(s*1.10,-.03,-4.80),(s*1.10,3.53,-4.80),
                              (s*1.10,2.98,-3.01),(s*1.10,-.03,-3.01)]],
                 toward=(0,2,-3.85),name='stairwell-cheek')
         k.tube('trim',[(s*1.07,3.48,-4.82),(s*1.07,2.92,-3.02)],.040,12)
         for sz in (-4.42,-3.90,-3.38):
             t = (sz + 4.80) / (-3.01 + 4.80)
-            y_bot = .62 * (1.0 - t) - .03 * t
+            y_bot = -.03
             y_top = 3.48 * (1.0 - t) + 2.92 * t
             k.box('panelDark',(.04, y_top - y_bot, .065),(s*1.08, (y_bot + y_top) * .5, sz),bevel=.008)
         k.box('panelDark',(.04,.95,1.32),(s*1.07,1.90,-3.92),bevel=.010)

@@ -201,7 +201,7 @@ export function assembleShip(gltf, def, probes = null) {
   const rampPivot = take('ramp');
   extGroup.add(rampPivot);
   const pressurePlug = take('pressure-plug');
-  extGroup.add(pressurePlug);
+  // The plug is lit as part of the cabin (its hold face is baked with it); added to the interior below.
   const optional = (name) => root.getObjectByName(name) || null;
   const sideOf = (name) => (name.endsWith('stbd') ? 1 : -1);
   const moving = (name) => {
@@ -329,7 +329,7 @@ export function assembleShip(gltf, def, probes = null) {
   /* ------------------------------------------------------------ interior */
   const intGroup = new THREE.Group();
   intGroup.name = 'interior';
-  intGroup.add(take('interior'));
+  intGroup.add(take('interior'), pressurePlug);
   const cabinDoors = ['door-1-port', 'door-1-stbd', 'door-2-port', 'door-2-stbd'].map(optional).filter(Boolean);
   for (const door of cabinDoors) {
     door.userData.closedX = door.position.x;

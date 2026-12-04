@@ -128,7 +128,7 @@ fn fs(in: VOut) -> @location(0) vec4f {
 
   let eye = select(vec3f(0.5, 1.52, 0.25), vec3f(0.0, 2.54, -7.42), cockpit);
   let lo = select(vec3f(-4.2, 0.0, -3.4), vec3f(-3.2, 1.04, -11.7), cockpit);
-  let hi = select(vec3f(4.2, 3.1, 5.45), vec3f(3.2, 4.8, -4.8), cockpit);
+  let hi = select(vec3f(4.2, 3.1, 5.45), vec3f(3.2, 3.95, -4.8), cockpit);
   let wall = mix(lo, hi, step(vec3f(0.0), ray));
   let distToWall = (wall - clamp(in.vPosition, lo + vec3f(0.001), hi - vec3f(0.001))) /
     (mix(vec3f(-1.0), vec3f(1.0), step(vec3f(0.0), ray)) * max(abs(ray), vec3f(0.0001)));
@@ -139,7 +139,7 @@ fn fs(in: VOut) -> @location(0) vec4f {
     textureSample(uCockpitProbe, uCockpitProbeSampler, uv).rgb,
     cockpit,
   );
-  room = pow(min(room, vec3f(3.0)), vec3f(1.6)) * (U.uRoomGain * U.uCabinLight);
+  room = pow(max(min(room, vec3f(3.0)) - select(0.0, 2.6, cockpit), vec3f(0.0)), vec3f(1.6)) * (U.uRoomGain * U.uCabinLight);
 
   var reflected = room * reflectance;
   if (cockpit) {

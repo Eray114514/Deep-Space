@@ -121,7 +121,7 @@ export function makeCanopyGlass(probes) {
         // zone's own lamps (tools/blender/halcyon/probe.py).
         vec3 eye = cockpit ? vec3(0.0, 2.54, -7.42) : vec3(0.5, 1.52, 0.25);
         vec3 lo = cockpit ? vec3(-3.2, 1.04, -11.7) : vec3(-4.2, 0.0, -3.4);
-        vec3 hi = cockpit ? vec3(3.2, 4.8, -4.8) : vec3(4.2, 3.1, 5.45);
+        vec3 hi = cockpit ? vec3(3.2, 3.95, -4.8) : vec3(4.2, 3.1, 5.45);
         vec3 wall = mix(lo, hi, step(vec3(0.0), ray));
         vec3 distToWall = (wall - clamp(vPosition, lo + 0.001, hi - 0.001)) /
           (mix(vec3(-1.0), vec3(1.0), step(vec3(0.0), ray)) * max(abs(ray), vec3(0.0001)));
@@ -131,7 +131,9 @@ export function makeCanopyGlass(probes) {
         // The panorama is soft; its dim liner smears into a grey veil once box
         // projected over a big raked pane. A contrast curve keeps what the eye
         // actually notices in a canopy at night: lamps, screens, lit trim.
-        room = pow(min(room, vec3(3.0)), vec3(1.6)) * (uRoomGain * uCabinLight);
+        // The flight deck's lit headliner is broad and bright; a knee drops it so only
+        // lamps and screens survive the coarse box projection.
+        room = pow(max(min(room, vec3(3.0)) - (cockpit ? 2.6 : 0.0), vec3(0.0)), vec3(1.6)) * (uRoomGain * uCabinLight);
 
         vec3 reflected = room * reflectance;
         if (cockpit) {

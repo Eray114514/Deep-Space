@@ -9,7 +9,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from halcyon import bake, cockpit, export, mats, probe, surfacing
+from halcyon import bake, cockpit, cockpit_shell, export, mats, probe, surfacing
 from halcyon.expedition_trim import cockpit_liner, fitted_cabin, galley_and_stowage, seat_back, stair_landing
 from halcyon.expedition_assemblies import (
     berth_fittings, field_equipment, gauge_mount, glare_shield,
@@ -105,7 +105,7 @@ def collect(kit,zone):
     kit.movers.clear()
 
 kit=Kit(palette,scene.collection)
-for fn in (gauge_mount, glare_shield, flight_deck, pedestal_controls, cockpit_liner, stair_landing):
+for fn in (gauge_mount, glare_shield, flight_deck, pedestal_controls, cockpit_liner, stair_landing, cockpit_shell.build):
     fn(kit)
     collect(kit,'cockpit')
 seat=Kit(palette,scene.collection)
@@ -124,6 +124,12 @@ living=Kit(palette,scene.collection)
 for fn in (cabin, fitted_cabin, galley_and_stowage, berth_fittings, work_desk_and_chair, field_equipment, surfacing.build):
     fn(living)
     collect(living,'interior')
+
+# The pressure plug's hold-side panels ride with the leaf.
+leaf=Kit(palette,scene.collection)
+surfacing.airlock_leaf(leaf)
+groups['pressure-plug'].extend(leaf.parts)
+leaf.parts=[]
 
 for x,y,z,energy,color in [
         (0,3.21,-7.2,105,(.89,.94,1)),(0,2.8,-4.5,66,(1,.83,.60)),(0,3.88,-5.57,91,(.91,.90,.83)),
@@ -172,7 +178,7 @@ if args.export and not args.nobake:
     bake.setup(scene,args.samples)
     probe.ZONES.update(cockpit=(0,2.54,-7.42),cabin=(.5,1.52,.25))
     probe.render(scene,str(out),samples=args.samples)
-    interior=[ob for n,ob in nodes.items() if n in ('interior','cockpit','pilot-seat','flight-cassette','stick','throttle','light-switch') or n.startswith(('locker-', 'door-'))]
+    interior=[ob for n,ob in nodes.items() if n in ('interior','cockpit','pilot-seat','flight-cassette','stick','throttle','light-switch','pressure-plug') or n.startswith(('locker-', 'door-'))]
     bake.bake_irradiance(scene,interior,args.samples)
     bake.bake_occlusion(scene,[nodes[n] for n in ('exterior','ramp','wing-port','wing-stbd')],min(48,args.samples),distance=2.2)
 if args.export:
@@ -206,6 +212,13 @@ if args.preview:
         'cockpit-aft': ((.43,2.72,-5.20),(0,2.2,-8.8),22),
         'cockpit-side': ((-1.52,2.68,-6.0),(0,2.16,-8.4),22),
         'mid-fwd': ((0,2.73,-4.93),(0,1.3,2.2),21),
+        'nose-look': ((.55,2.75,-6.4),(0,2.45,-10.5),24),
+        'cockpit-up': ((0,2.6,-7.0),(0,4.6,-7.9),24),
+        'stair-top': ((.35,2.6,-5.1),(1.6,1.4,-5.7),22),
+        'stair-from-hab': ((0,1.6,-2.2),(0,2.0,-5.6),24),
+        'tail-chase': ((0,4.2,32),(0,1.6,12),26),
+        'tail-top': ((0,8.5,25),(0,2.2,13),34),
+        'tail-top-l': ((-6,7.5,24),(-3.5,2.4,13),40),
         'galley': ((.35,1.66,2),(2.55,1.3,3.42),22),
         'bunks': ((-.72,1.65,1.4),(-2.38,.95,-.55),22),
         'hold-aft': ((0,1.65,6.33),(0,1.23,14.8),21),

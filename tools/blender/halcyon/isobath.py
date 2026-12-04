@@ -749,6 +749,11 @@ for side in (-1, 1):
         if u1 <= 2:
             skin('Brow underside', [la, lb, lb + Vector((0,-0.13,-0.045)),
                  la + Vector((0,-0.13,-0.045))], carbon, (0,0,-1), 0.020)
+        # Seal under the stern joint: the bevelled folded skin leaves a hairline
+        # between it and the hull plates, and from above the sky showed through.
+        down = Vector((0, 0, -0.03))
+        skin('Stern joint seal', [P(side, F - 0.12, u0) + down, P(side, F - 0.12, u1) + down,
+             b.lerp(lb, 0.15) + down, a.lerp(la, 0.15) + down], seal, (0, 0, 1), 0.02, 0)
     inner_brow = Vector(ramp_point(1, side, True))
     inner_heel = Vector(ramp_point(0, side, True))
 
