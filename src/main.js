@@ -86,6 +86,7 @@ import { surfaceInteraction } from './surface-interaction.js';
 import { vegetationDisturbance } from './vegetation/disturbance.js';
 import { configureSurfaceMaterials, surfaceMaterialStatus } from './surface-materials.js';
 import { WeatherEffects } from './weather-effects.js';
+import { shapeDaylightFill, outdoorExposureGain } from './webgpu/world/daylight-fill.js';
 import { UnderwaterSystem, computeUnderwaterEnvironment } from './underwater.js';
 import {
   configureCloudResourceManager, getCloudResourceManager,
@@ -5841,6 +5842,7 @@ function ambience(dt = 1 / 60) {
         * (0.045 + lightingFrame.moonIntensity * 0.14);
       const spaceFill = (0.018 + (lightingFrame.inPlanetUmbra ? 0 : 0.012)) * clearSpace;
       hemi.intensity = spaceFill + atmoRoot * shadowMax * 0.72 + moonSkyFill;
+      if (renderer.isWebGPURenderer) shapeDaylightFill(hemi, lightingFrame);
     } else {
       hemi.intensity = (0.055 + (1 - day) * 0.06) * clearSpace
         + Math.sqrt(Math.max(0, inAtmo)) * (0.018
@@ -5939,7 +5941,8 @@ function ambience(dt = 1 / 60) {
     });
     // WebGPU star look: the eye adapts to a star that fills the view.
     renderer.toneMappingExposure = sceneRadiance.exposure
-      * (nodePipeline.starAdaptation?.(dt, { atmosphere: clamp(inAtmo * day, 0, 1) }) ?? 1);
+      * (nodePipeline.starAdaptation?.(dt, { atmosphere: clamp(inAtmo * day, 0, 1) }) ?? 1)
+      * (renderer.isWebGPURenderer ? outdoorExposureGain(lightingFrame, radianceMode) : 1);
     ship.updateLighting(sceneRadiance);
     ship.updateAmbient(environmentState,
       nearest ? _v.copy(nav.pos).sub(nearest.posUniv).normalize() : null,
