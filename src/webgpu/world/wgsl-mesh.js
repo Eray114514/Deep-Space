@@ -848,6 +848,8 @@ export class WgslWorldRenderer {
       pair.set(previousValues(this, camera, temporal.frame, f), 44);
       pair[88] = j.x;
       pair[89] = j.y;
+      // The material variant reserves z for the near-field diffuse fill fraction.
+      pair[90] = temporal.diffuseShare || 0;
       this.#uploadUniforms(buffer, new Uint32Array(pair.buffer));
     } else this.#uploadUniforms(buffer, this.frameWords);
   }

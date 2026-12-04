@@ -24,7 +24,7 @@ export const temporalFormats = ['rg16float', 'r8unorm', 'r8unorm', 'r32float'];
 
 export function temporalShader(source, vertex, transparent, streams = 0, attributesList = [], points = false, water = false, lighting = false) {
   // Comments sometimes contain example signatures or unmatched braces.
-  if (lighting) source = lightingShader(source);
+  if (lighting) source = lightingShader(source, water);
   let code = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
   const funcs = functions(code), vs = funcs.get(vertex), fs = funcs.get('fs');
   const replacements = new Map();

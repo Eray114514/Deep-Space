@@ -563,7 +563,10 @@ export class WebGPUFramePipeline {
     const inputs = temporal || lighting ? this.temporalInputs ??= new TemporalInputs(renderer.backend.device) : null;
     const drawOptions = inputs ? { temporal: inputs } : undefined;
     try {
-      if (inputs) inputs.begin(this.sceneTarget.width, this.sceneTarget.height, state.valid, state.current.jitterPixels, lighting);
+      if (inputs) {
+        inputs.begin(this.sceneTarget.width, this.sceneTarget.height, state.valid, state.current.jitterPixels, lighting);
+        inputs.diffuseShare = lighting && this.indirectLight.diffuse ? this.indirectLight.fillShare : 0;
+      }
       const target = privateFrame || (!this.post && !present) ? this.composer.readBuffer : this.sceneTarget;
       renderer.setRenderTarget(target);
       renderer.clear();
