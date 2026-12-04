@@ -531,9 +531,10 @@ export class Ship {
       let intensity = 0;
       if (i === 0 && lf) {
         // Exact unified key light (transmitted sun in day/dusk, moonlight at night,
-        // zero in orbital umbra). Space key is calibrated so grazing metallic wings
-        // catch dramatic rim light without triggering white-hot bloom wash.
-        const spaceScale = lf.atmosphere > 0.05 ? 0.68 : 0.48;
+        // zero in orbital umbra). Calibrated for the Isobath livery: lacquer
+        // around 4% albedo has to read as dark paint in full sun, not as a
+        // silhouette (the old 0.5-0.7 scale was set for an ivory hull).
+        const spaceScale = 1.6;
         intensity = radiance?.components?.direct === false ? 0
           : lf.keyIntensity * spaceScale;
         light.color.copy(lf.keyColor);
@@ -582,7 +583,13 @@ export class Ship {
     }
     // Disable the legacy fixed-direction blue fill light so midnight and
     // golden-hour hulls are never washed out by fake studio floodlighting.
-    this.fill.intensity = radiance?.exteriorFill ?? 0;
+    // Deep space has no sky to light the shadow side, and the dark lacquer then
+    // reads as a hole in the stars. A faint cool starlight fill (the galactic
+    // disc, distant stars) keeps its panels and edges legible away from planets.
+    const vacuum = 1 - THREE.MathUtils.clamp((lf?.atmosphere ?? 0) / 0.05, 0, 1);
+    this.fill.intensity = (radiance?.exteriorFill ?? 0)
+      + (radiance?.components?.indirect === false ? 0 : 0.22 * vacuum);
+    this.fill.color.setRGB(0.72, 0.80, 1.0);
     this.ambient.visible = this.foregroundOnly;
     this.fill.visible = this.foregroundOnly;
     _sv.set(0.62, -0.26, 0.80).normalize();

@@ -19,10 +19,10 @@ import { webgpuPort } from '../../webgpu/registry.js';
    baked convexity); bare / bareMetal: what shows through when it does. */
 const PRIMER = [0.30, 0.31, 0.32], ALLOY = [0.56, 0.58, 0.62];
 const FINISH = {
-  'basalt-lacquer': { environment: 0.34, diffuseEnvironment: 0.065, coated: true, side: THREE.DoubleSide, tint: 0.06, rough: 0.085, grime: 0.07, noise: 0.055, coat: 0.45, coatRough: 0.19, relief: 'satin', roughOverride: 0.66, metalOverride: 0.01, wear: 0.07, panels: 0.18 },
-  'graphite-satin': { environment: 0.26, diffuseEnvironment: 0.08, coated: true, side: THREE.DoubleSide, tint: 0.065, rough: 0.07, grime: 0.09, noise: 0.07, coat: 0.18, coatRough: 0.18, roughOverride: 0.71, metalOverride: 0.02, wear: 0.10, panels: 0.16, relief: 'anodized' },
-  'carbon-laminate': { environment: 0.30, diffuseEnvironment: 0.055, coated: true, side: THREE.DoubleSide, tint: 0.04, rough: 0.06, grime: 0.05, noise: 0.04, coat: 0.34, coatRough: 0.21, roughOverride: 0.58, metalOverride: 0.015, relief: 'weave' },
-  'hot-ceramic': { planetDiffuse: true, tint: 0.06, rough: 0.07, grime: 0.11, noise: 0.045, environment: 0.46, roughOverride: 0.74 },
+  'basalt-lacquer': { environment: 0.34, diffuseEnvironment: 0.065, coated: true, side: THREE.DoubleSide, tint: 0.06, rough: 0.085, grime: 0.07, noise: 0.055, coat: 0.45, coatRough: 0.19, relief: 'satin', roughOverride: 0.52, metalOverride: 0.01, wear: 0.07, panels: 0.18, colorBoost: 3.4 },
+  'graphite-satin': { environment: 0.26, diffuseEnvironment: 0.08, coated: true, side: THREE.DoubleSide, tint: 0.065, rough: 0.07, grime: 0.09, noise: 0.07, coat: 0.18, coatRough: 0.18, roughOverride: 0.62, metalOverride: 0.02, wear: 0.10, panels: 0.16, relief: 'anodized', colorBoost: 2.4 },
+  'carbon-laminate': { environment: 0.30, diffuseEnvironment: 0.055, coated: true, side: THREE.DoubleSide, tint: 0.04, rough: 0.06, grime: 0.05, noise: 0.04, coat: 0.34, coatRough: 0.21, roughOverride: 0.50, metalOverride: 0.015, relief: 'weave', colorBoost: 3.0 },
+  'hot-ceramic': { planetDiffuse: true, tint: 0.06, rough: 0.07, grime: 0.11, noise: 0.045, environment: 0.46, roughOverride: 0.74, colorBoost: 2.4 },
   'blasted-titanium': { tint: 0.04, rough: 0.09, grime: 0.09, noise: 0.06, environment: 0.92, relief: 'brushed', wear: 0.18 },
   'service-graphite': { tint: 0.04, rough: 0.05, grime: 0.06, noise: 0.04, environment: 0.74 },
   'service-ink': { tint: 0.02, rough: 0.03, grime: 0.07, noise: 0.02, side: THREE.DoubleSide },
@@ -665,7 +665,9 @@ export function createSurfaceLibrary() {
       if (source.normalMap) material.normalScale.copy(source.normalScale);
       material.roughness = spec.roughOverride ?? source.roughness;
       material.metalness = spec.metalOverride ?? source.metalness;
-      material.side = spec.side ?? THREE.FrontSide;
+      // Isobath's own materials (hyphenated names) are single skins: render both
+      // faces so a hairline joint shows the hull's dark inside, never the sky.
+      material.side = spec.side ?? (source.name.includes('-') ? THREE.DoubleSide : THREE.FrontSide);
       material.envMapIntensity = spec.environment ?? 1.15;
       if (spec.offset) {
         material.polygonOffset = true;
