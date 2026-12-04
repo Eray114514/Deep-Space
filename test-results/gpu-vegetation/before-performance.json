@@ -1,0 +1,702 @@
+{
+  "width": 1600,
+  "height": 900,
+  "warm": 6000,
+  "sample": 6000,
+  "results": [
+    {
+      "backend": "webgpu",
+      "poses": {
+        "meadow": {
+          "timing": {
+            "frames": 271,
+            "presentedFps": 45.1,
+            "low1Fps": 37,
+            "rafFps": 45.1,
+            "interval": {
+              "mean": 22.18,
+              "p50": 22.2,
+              "p95": 25.7,
+              "p99": 27.3,
+              "max": 29.4
+            },
+            "cpu": {
+              "mean": 20.72,
+              "p50": 20.7,
+              "p95": 24.1,
+              "max": 26.2
+            },
+            "gpu": {
+              "mean": 6.67,
+              "p50": 6.64,
+              "p95": 6.99,
+              "spanMean": 13.41,
+              "passesPerFrame": 64.24,
+              "frames": 78,
+              "byLabel": {
+                "clear": 0.001,
+                "wgsl-world:sun-shadow": 0.096,
+                "wgsl-world:background": 0.052,
+                "wgsl-world:opaque": 1.271,
+                "renderContext_#": 0.048,
+                "beginRenderPass": 0.087,
+                "wgsl-world:transparent": 0.124,
+                "AtmospherePassWebGPU": 1.637,
+                "LiteCloudShadowWebGPU": 0.811,
+                "LiteCloud": 0.022,
+                "LiteCloudMarchWebGPU(#)": 1.947,
+                "LiteCloudResolveWebGPU": 0.053,
+                "LiteCloudCompositeWebGPU": 0.044,
+                "FSR #.#.#": 0.002,
+                "prepare-inputs": 0.061,
+                "luma-pyramid": 0.014,
+                "luma-tail": 0.005,
+                "shading-change-pyramid": 0.063,
+                "shading-change": 0.007,
+                "prepare-reactivity": 0.062,
+                "luma-instability": 0.032,
+                "accumulate": 0.14,
+                "rcas": 0.019,
+                "glare.prefilter": 0.01,
+                "glare.down#": 0.021,
+                "glare.up#": 0.027,
+                "glare.composite": 0.016
+              }
+            },
+            "gpuEmaGL": null,
+            "threeCalls": 2,
+            "worldDrawsPerFrame": 392.6,
+            "sections": {
+              "veg.scatter": 0.011,
+              "@total": 9.28,
+              "veg.forest": 0.909,
+              "world.visibleTraversal": 0.774,
+              "veg.drawState": 0.118,
+              "world.otherBuffers": 0.588,
+              "veg.bufferLookupAndUpload": 0.017,
+              "other.drawState": 1.357,
+              "world.cascades": 0.99,
+              "world.beginFrame+shadow": 0.017,
+              "world.draw.background": 0.05,
+              "world.draw.opaque": 1.843,
+              "three.render": 0.48,
+              "world.draw.transparent": 0.629,
+              "parkedInterior.draw": 0.034,
+              "post.atmosphere.prepareTransport": 0.001,
+              "post.atmosphere": 0.049,
+              "post.cloud": 0.126,
+              "foreground.draw": 0.234,
+              "post.bloom": 0.001,
+              "post.plainQuad": 0.002,
+              "post.run(glue)": 0.238,
+              "pipeline.submitFrame": 0.79,
+              "veg.forest.repack": 0.021
+            },
+            "state": "walk",
+            "dpr": 1,
+            "quality": "performance",
+            "adaptiveStage": 0,
+            "tris": 2,
+            "chunks": 499,
+            "pending": 725,
+            "grass": 3255,
+            "trees": 0
+          },
+          "counts": {
+            "createCommandEncoder": 31.9,
+            "submit": 31.3,
+            "writeBuffer": 149.9,
+            "writeBufferBytes": 523877.1,
+            "setBindGroup": 936.6,
+            "setPipeline": 229.3,
+            "setVertexBuffer": 1534,
+            "drawIndexed": 333.3,
+            "draw": 138.5,
+            "executeBundles": 13.8,
+            "createBindGroup": 8,
+            "dispatch": 9,
+            "createBuffer": 0.7,
+            "createBufferBytes": 78660.3
+          },
+          "power": "P4, 73.96 W, 1515 MHz",
+          "vegetation": {
+            "grass": {
+              "grassNear": 431,
+              "grassMid": 2574,
+              "grassFar": 250
+            },
+            "trees": {
+              "horizon": 148,
+              "far": 9,
+              "mid": 3,
+              "near": 1
+            },
+            "quality": "performance"
+          },
+          "sustained": {
+            "fps": 44.7,
+            "raf": 44.734916516995966,
+            "frames": 269,
+            "p95Ms": 29.10000000000582,
+            "chunks": 1288,
+            "waterChunks": 185,
+            "terrainPending": 0,
+            "waterPending": 15,
+            "bodies": 10,
+            "visibleBodies": 10,
+            "cpuMs": 20.549070631932867,
+            "pose": {
+              "hours": 21.484792507189653,
+              "position": [
+                -92219873863.83672,
+                -138874119.6531465,
+                -61328648235.771
+              ],
+              "quaternion": [
+                0.747869917524143,
+                0.14074412647124535,
+                0.06424833289778187,
+                -0.6455647365261934
+              ],
+              "planet": "瑞亚星",
+              "fov": 62
+            },
+            "build": {
+              "settled": false,
+              "ms": 90240
+            },
+            "passes": {
+              "world shadows and lights": {
+                "frames": 29,
+                "medianMs": 2.992
+              },
+              "world background": {
+                "frames": 29,
+                "medianMs": 0.137
+              },
+              "world opaque": {
+                "frames": 29,
+                "medianMs": 7.262
+              },
+              "three scene": {
+                "frames": 29,
+                "medianMs": 0.089
+              },
+              "world transparent": {
+                "frames": 29,
+                "medianMs": 0.166
+              },
+              "layer background": {
+                "frames": 29,
+                "medianMs": 0.015
+              },
+              "layer opaque": {
+                "frames": 29,
+                "medianMs": 0.121
+              },
+              "layer transparent": {
+                "frames": 29,
+                "medianMs": 0.059
+              },
+              "parked": {
+                "frames": 29,
+                "medianMs": 0.056
+              },
+              "atmosphere": {
+                "frames": 29,
+                "medianMs": 1.719
+              },
+              "cloud": {
+                "frames": 29,
+                "medianMs": 2.984
+              },
+              "other texture copy": {
+                "frames": 29,
+                "medianMs": 0.027
+              },
+              "foreground": {
+                "frames": 29,
+                "medianMs": 0.647
+              },
+              "bloom": {
+                "frames": 29,
+                "medianMs": 0.004
+              },
+              "three auxiliary": {
+                "frames": 29,
+                "medianMs": 0.18
+              },
+              "output copy": {
+                "frames": 29,
+                "medianMs": 0.242
+              },
+              "frame": {
+                "frames": 29,
+                "medianMs": 18.517
+              }
+            }
+          },
+          "walk": {
+            "frames": 246,
+            "presentedFps": 40.9,
+            "low1Fps": 28.7,
+            "rafFps": 40.8,
+            "interval": {
+              "mean": 24.5,
+              "p50": 23.8,
+              "p95": 31.8,
+              "p99": 36.3,
+              "max": 46.2
+            },
+            "cpu": {
+              "mean": 22.41,
+              "p50": 21.9,
+              "p95": 27.3,
+              "max": 33.6
+            },
+            "gpu": {
+              "mean": 7.64,
+              "p50": 7.04,
+              "p95": 11.87,
+              "spanMean": 21.01,
+              "passesPerFrame": 64.26,
+              "frames": 73,
+              "byLabel": {
+                "clear": 0.001,
+                "wgsl-world:sun-shadow": 0.075,
+                "wgsl-world:background": 0.049,
+                "wgsl-world:opaque": 1.829,
+                "renderContext_#": 0.048,
+                "beginRenderPass": 0.083,
+                "wgsl-world:transparent": 0.159,
+                "AtmospherePassWebGPU": 1.997,
+                "LiteCloudShadowWebGPU": 0.818,
+                "LiteCloud": 0.02,
+                "LiteCloudMarchWebGPU(#)": 1.995,
+                "LiteCloudResolveWebGPU": 0.052,
+                "LiteCloudCompositeWebGPU": 0.043,
+                "FSR #.#.#": 0.002,
+                "prepare-inputs": 0.056,
+                "luma-pyramid": 0.015,
+                "luma-tail": 0.004,
+                "shading-change-pyramid": 0.06,
+                "shading-change": 0.006,
+                "prepare-reactivity": 0.067,
+                "luma-instability": 0.03,
+                "accumulate": 0.141,
+                "rcas": 0.02,
+                "glare.prefilter": 0.009,
+                "glare.down#": 0.02,
+                "glare.up#": 0.027,
+                "glare.composite": 0.016
+              }
+            },
+            "gpuEmaGL": null,
+            "threeCalls": 2,
+            "worldDrawsPerFrame": 581.2,
+            "sections": {
+              "veg.scatter": 0.294,
+              "@total": 13.806,
+              "veg.forest": 0.011,
+              "world.visibleTraversal": 1.488,
+              "veg.drawState": 0.137,
+              "world.otherBuffers": 0.884,
+              "veg.bufferLookupAndUpload": 0.022,
+              "other.drawState": 2.067,
+              "world.cascades": 1.386,
+              "world.beginFrame+shadow": 0.025,
+              "world.draw.background": 0.062,
+              "world.draw.opaque": 3.3,
+              "three.render": 0.693,
+              "world.draw.transparent": 1.137,
+              "parkedInterior.draw": 0.043,
+              "post.atmosphere.prepareTransport": 0.001,
+              "post.atmosphere": 0.07,
+              "post.cloud": 0.167,
+              "foreground.draw": 0.314,
+              "post.bloom": 0.001,
+              "post.plainQuad": 0.003,
+              "post.run(glue)": 0.29,
+              "pipeline.submitFrame": 1.395,
+              "veg.scatter.publish": 0.006,
+              "veg.forest.repack": 0.011
+            },
+            "state": "walk",
+            "dpr": 1,
+            "quality": "performance",
+            "adaptiveStage": 0,
+            "tris": 2,
+            "chunks": 1300,
+            "pending": 52,
+            "grass": 3348,
+            "trees": 0
+          },
+          "gpuUtil": 40
+        },
+        "forest-sunset": {
+          "timing": {
+            "frames": 223,
+            "presentedFps": 37.1,
+            "low1Fps": 28,
+            "rafFps": 37.1,
+            "interval": {
+              "mean": 26.98,
+              "p50": 26.3,
+              "p95": 32.2,
+              "p99": 49,
+              "max": 49.8
+            },
+            "cpu": {
+              "mean": 25.47,
+              "p50": 25,
+              "p95": 31,
+              "max": 36
+            },
+            "gpu": {
+              "mean": 7.38,
+              "p50": 7.32,
+              "p95": 7.61,
+              "spanMean": 14.3,
+              "passesPerFrame": 65.25,
+              "frames": 75,
+              "byLabel": {
+                "wgsl-world:sun-shadow": 0.312,
+                "wgsl-world:background": 0.053,
+                "wgsl-world:opaque": 1.699,
+                "renderContext_#": 0.055,
+                "beginRenderPass": 0.095,
+                "wgsl-world:transparent": 0.276,
+                "AtmospherePassWebGPU": 1.355,
+                "LiteCloudShadowWebGPU": 1.611,
+                "LiteCloud": 0.021,
+                "LiteCloudMarchWebGPU(#)": 1.33,
+                "LiteCloudResolveWebGPU": 0.054,
+                "LiteCloudCompositeWebGPU": 0.047,
+                "clear": 0.002,
+                "FSR #.#.#": 0.002,
+                "prepare-inputs": 0.071,
+                "luma-pyramid": 0.014,
+                "luma-tail": 0.005,
+                "shading-change-pyramid": 0.049,
+                "shading-change": 0.007,
+                "prepare-reactivity": 0.063,
+                "luma-instability": 0.034,
+                "accumulate": 0.137,
+                "rcas": 0.019,
+                "glare.prefilter": 0.01,
+                "glare.down#": 0.021,
+                "glare.up#": 0.028,
+                "glare.composite": 0.017
+              }
+            },
+            "gpuEmaGL": null,
+            "threeCalls": 8,
+            "worldDrawsPerFrame": 515.2,
+            "sections": {
+              "veg.scatter": 0.009,
+              "@total": 13.513,
+              "veg.forest.repack": 0.141,
+              "veg.forest": 0.909,
+              "world.visibleTraversal": 0.968,
+              "veg.drawState": 0.141,
+              "world.otherBuffers": 0.961,
+              "veg.bufferLookupAndUpload": 0.044,
+              "other.drawState": 2.273,
+              "world.cascades": 2.04,
+              "world.beginFrame+shadow": 0.017,
+              "world.draw.background": 0.054,
+              "world.draw.opaque": 2.547,
+              "three.render": 0.705,
+              "world.draw.transparent": 1.11,
+              "parkedInterior.draw": 0.036,
+              "post.atmosphere.prepareTransport": 0,
+              "post.atmosphere": 0.055,
+              "post.cloud": 0.144,
+              "foreground.draw": 0.251,
+              "post.bloom": 0.002,
+              "post.plainQuad": 0.001,
+              "post.run(glue)": 0.251,
+              "pipeline.submitFrame": 0.852
+            },
+            "state": "walk",
+            "dpr": 1,
+            "quality": "performance",
+            "adaptiveStage": 0,
+            "tris": 49154,
+            "chunks": 477,
+            "pending": 506,
+            "grass": 8028,
+            "trees": 0
+          },
+          "counts": {
+            "createCommandEncoder": 33.3,
+            "submit": 32.3,
+            "writeBuffer": 157.8,
+            "writeBufferBytes": 892152.8,
+            "setBindGroup": 1311.3,
+            "setPipeline": 297.5,
+            "setVertexBuffer": 2123,
+            "drawIndexed": 481.6,
+            "draw": 199.5,
+            "executeBundles": 15.4,
+            "createBindGroup": 8.2,
+            "dispatch": 9,
+            "createBuffer": 1.8,
+            "createBufferBytes": 181492.3
+          },
+          "power": "P4, 76.60 W, 1485 MHz",
+          "vegetation": {
+            "grass": {
+              "grassNear": 1049,
+              "grassMid": 6171,
+              "grassFar": 808
+            },
+            "trees": {
+              "horizon": 15463,
+              "far": 1746,
+              "mid": 83,
+              "near": 10
+            },
+            "quality": "performance"
+          },
+          "sustained": {
+            "fps": 42,
+            "raf": 42.014713453011524,
+            "frames": 253,
+            "p95Ms": 27.10000000000582,
+            "chunks": 1136,
+            "waterChunks": 298,
+            "terrainPending": 16,
+            "waterPending": 30,
+            "bodies": 10,
+            "visibleBodies": 10,
+            "cpuMs": 22.064031620579865,
+            "pose": {
+              "hours": 21.484792507189653,
+              "position": [
+                -91970175749.72807,
+                -130040841.9106433,
+                -61514271814.5598
+              ],
+              "quaternion": [
+                -0.1801033510106666,
+                -0.5946305064129505,
+                -0.19782066702377665,
+                -0.7581848900473251
+              ],
+              "planet": "居里星",
+              "fov": 62
+            },
+            "build": {
+              "settled": false,
+              "ms": 90102
+            },
+            "passes": {
+              "world shadows and lights": {
+                "frames": 27,
+                "medianMs": 6.283
+              },
+              "world background": {
+                "frames": 27,
+                "medianMs": 0.06
+              },
+              "world opaque": {
+                "frames": 27,
+                "medianMs": 7.741
+              },
+              "three scene": {
+                "frames": 27,
+                "medianMs": 0.119
+              },
+              "world transparent": {
+                "frames": 27,
+                "medianMs": 0.649
+              },
+              "layer background": {
+                "frames": 27,
+                "medianMs": 0.016
+              },
+              "layer opaque": {
+                "frames": 27,
+                "medianMs": 0.116
+              },
+              "layer transparent": {
+                "frames": 27,
+                "medianMs": 0.076
+              },
+              "parked": {
+                "frames": 27,
+                "medianMs": 0.057
+              },
+              "atmosphere": {
+                "frames": 27,
+                "medianMs": 1.464
+              },
+              "cloud": {
+                "frames": 27,
+                "medianMs": 3.188
+              },
+              "other texture copy": {
+                "frames": 27,
+                "medianMs": 0.029
+              },
+              "foreground": {
+                "frames": 27,
+                "medianMs": 0.744
+              },
+              "bloom": {
+                "frames": 27,
+                "medianMs": 0.004
+              },
+              "three auxiliary": {
+                "frames": 27,
+                "medianMs": 0.208
+              },
+              "output copy": {
+                "frames": 27,
+                "medianMs": 0.271
+              },
+              "frame": {
+                "frames": 27,
+                "medianMs": 23.737
+              }
+            }
+          },
+          "walk": {
+            "frames": 222,
+            "presentedFps": 36.9,
+            "low1Fps": 30.7,
+            "rafFps": 36.8,
+            "interval": {
+              "mean": 27.14,
+              "p50": 27.2,
+              "p95": 31,
+              "p99": 32.2,
+              "max": 33.8
+            },
+            "cpu": {
+              "mean": 25.3,
+              "p50": 25.3,
+              "p95": 28.9,
+              "max": 32.1
+            },
+            "gpu": {
+              "mean": 8.75,
+              "p50": 8.18,
+              "p95": 11.34,
+              "spanMean": 24.46,
+              "passesPerFrame": 65.24,
+              "frames": 66,
+              "byLabel": {
+                "clear": 0.002,
+                "wgsl-world:sun-shadow": 0.316,
+                "wgsl-world:background": 0.047,
+                "wgsl-world:opaque": 2.366,
+                "renderContext_#": 0.054,
+                "beginRenderPass": 0.084,
+                "wgsl-world:transparent": 0.647,
+                "AtmospherePassWebGPU": 1.63,
+                "LiteCloudShadowWebGPU": 1.628,
+                "LiteCloud": 0.02,
+                "LiteCloudMarchWebGPU(#)": 1.363,
+                "LiteCloudResolveWebGPU": 0.053,
+                "LiteCloudCompositeWebGPU": 0.044,
+                "FSR #.#.#": 0.002,
+                "prepare-inputs": 0.056,
+                "luma-pyramid": 0.015,
+                "luma-tail": 0.005,
+                "shading-change-pyramid": 0.054,
+                "shading-change": 0.006,
+                "prepare-reactivity": 0.067,
+                "luma-instability": 0.031,
+                "accumulate": 0.142,
+                "rcas": 0.02,
+                "glare.prefilter": 0.035,
+                "glare.down#": 0.02,
+                "glare.up#": 0.027,
+                "glare.composite": 0.017
+              }
+            },
+            "gpuEmaGL": null,
+            "threeCalls": 8,
+            "worldDrawsPerFrame": 660.6,
+            "sections": {
+              "veg.scatter.publish": 0.008,
+              "veg.scatter": 0.779,
+              "@total": 16.807,
+              "veg.forest": 0.01,
+              "world.visibleTraversal": 1.654,
+              "veg.drawState": 0.156,
+              "world.otherBuffers": 1.219,
+              "veg.bufferLookupAndUpload": 0.041,
+              "other.drawState": 2.609,
+              "world.cascades": 2.163,
+              "world.beginFrame+shadow": 0.02,
+              "world.draw.background": 0.057,
+              "world.draw.opaque": 3.363,
+              "three.render": 0.901,
+              "world.draw.transparent": 1.581,
+              "parkedInterior.draw": 0.042,
+              "post.atmosphere.prepareTransport": 0.003,
+              "post.atmosphere": 0.066,
+              "post.cloud": 0.143,
+              "foreground.draw": 0.282,
+              "post.bloom": 0.001,
+              "post.plainQuad": 0.002,
+              "post.run(glue)": 0.288,
+              "pipeline.submitFrame": 1.399,
+              "veg.forest.repack": 0.02
+            },
+            "state": "walk",
+            "dpr": 1,
+            "quality": "performance",
+            "adaptiveStage": 0,
+            "tris": 49154,
+            "chunks": 1148,
+            "pending": 37,
+            "grass": 8028,
+            "trees": 0
+          },
+          "gpuUtil": 37
+        }
+      },
+      "bootMs": 12810,
+      "scene": {
+        "wrapped": [
+          "veg.scatter",
+          "veg.scatter.publish",
+          "veg.forest",
+          "veg.forest.repack",
+          "drawState",
+          "gpuBuffer",
+          "world.cascades",
+          "world.visibleTraversal",
+          "pipeline.submitFrame",
+          "three.render",
+          "world.beginFrame+shadow",
+          "draw",
+          "foreground.draw",
+          "parkedInterior.draw",
+          "post.run(glue)",
+          "post.atmosphere",
+          "post.cloud",
+          "post.blackHole",
+          "post.portal",
+          "post.warp",
+          "post.bloom",
+          "post.smaa",
+          "post.grade",
+          "post.atmosphere.prepareTransport",
+          "post.toneQuad",
+          "post.plainQuad"
+        ],
+        "objects": 1441,
+        "visible": 479,
+        "meshes": 388,
+        "traverseVisibleMs": 0.01
+      },
+      "gpuUtilBefore": 23,
+      "errors": []
+    }
+  ]
+}
