@@ -150,6 +150,10 @@ export const ISOBATH_SCENES = [
     id: '15-stern-materials', index: 15, group: '材质复审', title: '高机位后 3/4 · 船漆与肩脊反光',
     cameraLabel: '展开翼 · 后上方', codexFile: '01-stern.png', codexNote: '等深线 · 同向后上方',
   },
+  {
+    id: '16-nozzle-aft', index: 16, group: '近距评审', title: '推进器尾端 · 正后近景',
+    closeCrop: true, cameraLabel: '右舷喷口 · 正后方', codexFile: '01-stern.png', codexNote: '等深线 · 尾端喷缝',
+  },
 ];
 
 function parseArgs(argv) {
