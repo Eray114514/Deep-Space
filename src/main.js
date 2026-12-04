@@ -6771,6 +6771,10 @@ function frame(rafTs) {
     // Plant streams always get a small floor. A water-patch overrun on a
     // coastal frame used to leave them a zero grant frame after frame, so the
     // grass ring or the forest stopped filling in until the player stopped.
+    if (gpuVegetation) {
+      const scale=renderer.domElement.height*Math.abs(camera.projectionMatrix.elements[5])/1200;
+      scatter.field.focalScale=farFlora.field.focalScale=scale;
+    }
     sceneBuildBudget.run('near',scatter.streamBudgetMs,
       budget=>scatter.update(nearest?.type === 'artificialHabitat' ? null : nearest, _v, nearestAlt,
         Math.max(budget, PLANT_STREAM_FLOOR_MS)));

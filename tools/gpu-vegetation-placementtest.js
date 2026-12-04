@@ -30,7 +30,7 @@ try {
       const b=device.createBuffer({size:data.byteLength,usage:usage|GPUBufferUsage.COPY_DST});
       device.queue.writeBuffer(b,0,data); return b;
     };
-    const p=new Float32Array(40);
+    const p=new Float32Array(44);
     p[0]=p[5]=p[10]=0.03; p[14]=0.5; p[15]=1; p.set([0.03,0.03,0.03,0],16);
     p[23]=2; p.set([0,1e6,1,6,1024,1024,0,0],24); p[35]=64;
     const storage=GPUBufferUsage.STORAGE;
@@ -44,11 +44,14 @@ try {
     entries.push({binding:9,resource:depth.createView()});
     const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries});
     let maxError=0; const counts=[];
-    for (const boxes of [0,1,0]) {
+    for (const [boxes,split] of [[0,false],[1,false],[0,false],[0,true]]) {
       field.boxCount=boxes;
       const cpu=field.nearby(field.origin,20,1,1);
       let total=0;
       for (let species=0;species<2;species++) {
+        const expected=cpu.filter(v=>v.species===species);
+        for (const [lo,hi] of split ? [[0,4],[4,1e6]] : [[0,1e6]]) {
+        p[24]=lo; p[25]=hi; p.set([1,1,1000,0],40);
         p[31]=boxes; new Uint32Array(p.buffer,144).set([36,1,1,species]);
         device.queue.writeBuffer(params,0,p); device.queue.writeBuffer(args,0,new Uint32Array(5));
         const encoder=device.createCommandEncoder(), pass=encoder.beginComputePass();
@@ -57,8 +60,6 @@ try {
         encoder.copyBufferToBuffer(out,0,read,0,out.size); encoder.copyBufferToBuffer(args,4,read,out.size,4);
         device.queue.submit([encoder.finish()]); await read.mapAsync(GPUMapMode.READ);
         const raw=read.getMappedRange(), drawn=new Uint32Array(raw,out.size)[0], matrix=new Float32Array(raw);
-        const expected=cpu.filter(v=>v.species===species);
-        if (expected.length!==drawn) throw Error('CPU '+expected.length+' GPU '+drawn+' species '+species);
         for (let i=0;i<drawn;i++) {
           const root=new T.Vector3().fromArray(matrix,i*16+12).add(field.origin);
           const found=expected.findIndex(e=>root.distanceToSquared(e.root)<1e-8);
@@ -67,6 +68,8 @@ try {
           maxError=Math.max(maxError,root.distanceTo(plant.root),Math.abs(matrix[i*16+5]-plant.height));
         }
         total+=drawn; read.destroy();
+        }
+        if (expected.length) throw Error('Missing '+expected.length+' roots across LOD owners');
       }
       counts.push(total);
     }
@@ -76,6 +79,7 @@ try {
   assert.ifError(result.error);
   assert.ok(result.counts[0]>result.counts[1] && result.counts[1]>0);
   assert.equal(result.counts[0],result.counts[2]);
+  assert.equal(result.counts[0],result.counts[3]);
   assert.ok(result.maxError<0.0001);
   console.log('PASS: seeded roots, species, scale and exclusion on deployment and recall',result);
 } finally { await browser.close(); server.close(); }

@@ -375,9 +375,10 @@ export class FarFlora {
         const crown = new THREE.MeshLambertMaterial(foliage);
         const material = applyTreeField(crown, this.uniforms, tier);
         const depthTier = this.cascadeShadows && !tier.shadow ? { ...tier, shadow: true } : tier;
-        webgpuPort('farflora')?.(material, depthTier, this.uniforms);
+        webgpuPort('farflora')?.(material, this.field ? {...depthTier, gpuOwner:true} : depthTier, this.uniforms);
         const im = new THREE.InstancedMesh(geometry, material, capacity);
         im.userData.plantCapacity=tier.cap;
+        if (this.field) im.userData.crownWidth=species.width;
         im.name = 'trees:' + tier.name + ':' + species.name;
         im.userData.vegetationKind = tier.name;
         im.count = 0;
@@ -385,7 +386,7 @@ export class FarFlora {
         im.frustumCulled = false;
         im.receiveShadow = true;
         im.castShadow = tier.shadow;
-        if (this.cascadeShadows) im.userData.cascadeCasterMin = tier.lo * (1 - BAND_JITTER) * SHADOW_MID_FRAC;
+        if (this.cascadeShadows) im.userData.cascadeCasterMin = this.field ? 0 : tier.lo * (1 - BAND_JITTER) * SHADOW_MID_FRAC;
         if (tier.shadow) {
           // Slightly firmer alphaTest (0.28 vs 0.40) keeps leafy shadow silhouettes
           // solid across shadow texels without binary pinhole flickering.

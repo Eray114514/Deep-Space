@@ -164,7 +164,7 @@ fn treeBend(instanceMatrix: mat4x4f, aRand: f32) -> mat3x3f {
 const tierCodeCache = new Map();
 
 export function buildFarFloraWGSL(tier) {
-  const key = `${tier.name}|${tier.lo}|${tier.hi}|${tier.shadow ? 1 : 0}`;
+  const key = `${tier.name}|${tier.lo}|${tier.hi}|${tier.shadow ? 1 : 0}|${Boolean(tier.gpuOwner)}`;
   const cached = tierCodeCache.get(key);
   if (cached) return cached;
 
@@ -204,6 +204,7 @@ struct ShadowVOut {
     let hi = ${hi} * jitter;
     let tileReveal = smoothstep(0.0, 0.65, U.uRevealTime - aBorn);
     var g = U.uAltK * ${hasLo ? 'step(lo * 0.88, d)' : '1.0'} * ${hasHi ? 'step(d, hi * 0.88)' : '1.0'} * step(0.35, tileReveal);
+    ${tier.gpuOwner ? 'g = 1.0;' : ''}
     let treeView = object.modelViewMatrix * instanceMatrix * vec4f(0.0, 0.0, 0.0, 1.0);
     if (frame.isOrthographic <= 0.5 && treeView.z > 40.0) { g = 0.0; }
     let crush = plantPadCrush(treeBase, normalize(instanceMatrix[1].xyz), aRand, 0.46, 0.58);
@@ -326,6 +327,7 @@ ${isHorizon ? /* wgsl */`    let r2 = fract(aRand * 7.13);
     g *= 1.0 - smoothstep(rim * 0.82, rim, d);
     let keep = horizonKeep(d);
     g *= 1.0 - smoothstep(keep - 0.07, keep, r2);` : ''}
+    ${tier.gpuOwner ? 'g = 1.0; out.vTreeFade = vec2f(1.0);' : ''}
     let treeView = object.modelViewMatrix * instanceMatrix * vec4f(0.0, 0.0, 0.0, 1.0);
     if (frame.isOrthographic <= 0.5 && treeView.z > 40.0) { g = 0.0; }
     let crush = plantPadCrush(treeBase, normalize(instanceMatrix[1].xyz), aRand, 0.46, 0.58);

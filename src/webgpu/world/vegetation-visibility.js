@@ -5,7 +5,7 @@ import { vegetationCull, buildVegetationCull } from './vegetation-cull-wgsl.js';
 
 const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), eye = new THREE.Vector3();
 const limits = { near: [0,85], mid: [85,230], far: [230,850], horizon: [850,4400] };
-const scratch = new Float32Array(40), config = new Uint32Array(scratch.buffer,144,4);
+const scratch = new Float32Array(44), config = new Uint32Array(scratch.buffer,144,4);
 
 export class VegetationVisibility {
   constructor(device, debug) {
@@ -109,13 +109,18 @@ export class VegetationVisibility {
       scratch[25] = kind === 'horizon' ? 5100 : hi*(shadow && tree ? 0.88 : 1);
       scratch[26] = 0; scratch[27] = 0;
       scratch.set([viewport[0],viewport[1],Number(Boolean(pyramid)),0],28);
+      scratch.fill(0,40);
       if (source) {
+        scratch[24]=lo; scratch[25]=kind==='horizon' ? 1e15 : hi;
         if (!tree) {
           scratch[24]=kind==='grassMid' ? 8 : kind==='grassFar' ? 24 : 0;
-          scratch[25]=kind==='grassNear' ? 8 : kind==='grassMid' ? 24 : source.field.radius;
+          scratch[25]=kind==='grassNear' ? 8 : kind==='grassMid' ? 24 : 1e15;
         }
         scratch[26]=source.density; scratch[27]=source.stride;
         scratch[31]=source.field.boxCount;
+        scratch[40]=tree ? mesh.userData.crownWidth/9 : 1;
+        scratch[41]=source.field.focalScale||1;
+        scratch[42]=source.field.radius;
       }
       scratch.fill(0,32,36);
       if (temporal) {

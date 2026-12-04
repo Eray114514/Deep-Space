@@ -11,6 +11,7 @@ struct View {
   viewport: vec4f,
   previousOriginDelta: vec4f,
   config: vec4u,
+  lod: vec4f,
 }
 @group(0) @binding(0) var<uniform> u: View;
 ${placed ? placementBindings : /* wgsl */`@group(0) @binding(1) var<storage, read> source: array<mat4x4f>;
@@ -54,7 +55,19 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let distanceToEye = distance(root,u.eye.xyz);
   var jitter = 1.0;
   if (tree${placed ? ' || u.config.y==0u' : ''}) { jitter = 1.0 + (variation-0.5)*0.30; }
-  if (distanceToEye < u.range.x*jitter || distanceToEye > u.range.y*jitter) { return; }
+  var lodDistance=distanceToEye;
+  ${placed ? `if (u.lod.x>0.0) {
+    // The full generator bounds are common to every mesh for this species.
+    // Focal length excludes FSR jitter and the main view also owns shadow LOD.
+    let footprintScale=clamp(sqrt(max(0.01,u.lod.x*width*u.lod.y)),0.64,1.58);
+    lodDistance/=footprintScale;
+    let rank=randomLane(seed,9u);
+    let rim=distanceToEye/u.lod.z;
+    let keep=select(1.0-smoothstep(0.62,1.0,rim),
+      (1.0-0.85*smoothstep(0.35,0.96,rim))*(1.0-smoothstep(0.82,1.0,rim)),tree);
+    if (rank>=keep) { return; }
+  }` : ''}
+  if (lodDistance < u.range.x*jitter || lodDistance >= u.range.y*jitter) { return; }
   let c = u.clip*vec4f(root,1.0);
   let radius = u.eye.w * max(max(length(m[0].xyz),length(m[1].xyz)),length(m[2].xyz)) + 0.2;
   let e = u.rowLengths*radius;
