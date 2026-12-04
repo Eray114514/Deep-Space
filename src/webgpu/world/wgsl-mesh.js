@@ -608,17 +608,22 @@ export class WgslWorldRenderer {
       };
     } else {
       const blend = typeof st.blend === 'object' ? st.blend : BLEND[st.blend] || undefined;
+      // Navigation glows and other additive overlays emit light without
+      // replacing the physical surface behind their billboard.
+      const keepReceiver = lighting && st.depthWrite === false && blend?.color.dstFactor === 'one'
+        && (blend.color.operation ?? 'add') === 'add';
+      const receiverWrites = keepReceiver ? 0 : GPUColorWrite.ALL;
       descriptor = {
         label: `wgsl-world:${material.name || 'material'}`,
         layout: streamMask ? (state.streamLayout ??= this.device.createPipelineLayout({bindGroupLayouts:[
           this.frameLayout,this.streams.layout,state.materialLayout,...(state.deformationLayout ? [state.deformationLayout]:[])]})) : state.pipelineLayout,
         vertex,
         fragment: { module, entryPoint: fragment, constants, targets: [{ format: colorFormat, blend },
-          ...(temporal ? temporalFormats.map((format, i) => ({ format,
+          ...(temporal ? temporalFormats.map((format, i) => ({ format, writeMask: i === 3 ? receiverWrites : GPUColorWrite.ALL,
             blend: !kind.startsWith('temporal-blend') || i === 3 ? undefined : i === 0 ? BLEND.alpha : {
               color: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
               alpha: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
-            } })) : []), ...(lighting ? lightingFormats.map(format => ({ format })) : [])] },
+            } })) : []), ...(lighting ? lightingFormats.map(format => ({ format, writeMask: receiverWrites })) : [])] },
         multisample: { count: samples, alphaToCoverageEnabled },
         primitive: {
           topology: layout.points ? 'triangle-list' : st.topology || 'triangle-list', cullMode, frontFace,

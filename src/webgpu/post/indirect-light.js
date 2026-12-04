@@ -15,6 +15,7 @@ export class IndirectLight {
     this.requested = options;
     this.setQuality(options);
     this.fade = 1;
+    this.groundShare = 0.30;
     this.transport = new LocalTransport(this);
     this.pipelines = new Map();
   }
@@ -34,7 +35,8 @@ export class IndirectLight {
     this.mainCamera = camera;
     const proximity = this.lightingFrame?.proximity ?? 0;
     const t = Math.min(1,Math.max(0,(proximity-0.90)/0.08));
-    const indoor = cameraMode?.startsWith('shipwalk/') || (cameraMode?.endsWith('/cockpit')
+    const cabin = cameraMode?.startsWith('shipwalk/');
+    const indoor = cabin || (cameraMode?.endsWith('/cockpit')
       && !cameraMode.startsWith('walk/') && !cameraMode.startsWith('skydive/'));
     const target = suspended ? 0 : indoor ? 1 : t*t*(3-2*t);
     const now = performance.now();
@@ -43,7 +45,11 @@ export class IndirectLight {
     this.lastTime = now;
     // The cabin has baked irradiance and dedicated fixtures. The authored
     // hemisphere carries a larger share of daylight on outdoor geometry.
-    this.fillShare = this.fade*(indoor ? 0.12 : 0.08+0.24*(this.lightingFrame?.day ?? 0));
+    const day = this.lightingFrame?.day ?? 0;
+    this.fillShare = this.fade*(indoor ? 0.12 : 0.08+0.24*day);
+    // groundBounce already includes transmitted sunlight and ground albedo.
+    // The world seen through the cockpit still receives the outdoor irradiance.
+    this.groundShare = cabin ? 0.30 : 0.30 + 0.60 * day;
     const active = this.enabled && ((!suspended && !!this.debug) || this.fade>0);
     if (!active && this.active) this.transport.dispose();
     this.active = active;
