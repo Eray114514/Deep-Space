@@ -182,7 +182,7 @@ async function projectEngines(mainOnly = true) {
   }, mainOnly);
 }
 try {
-  await page.goto(`http://127.0.0.1:${port}/?quality=balanced&nolock=1&nohero=1`
+  await page.goto(`http://127.0.0.1:${port}/?quality=balanced&nolock=1&nohero=1&plumes=1`
     + '&post=1&vclouds=0&farflora=0&freeze=1&buildms=25&shaderchecks=1');
   await page.waitForFunction('window.NMS?.booted === true', null, { timeout: 120000 });
   await page.evaluate(() => {
