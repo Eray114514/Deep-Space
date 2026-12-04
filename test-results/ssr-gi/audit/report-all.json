@@ -1,0 +1,786 @@
+{
+  "backend": "webgpu",
+  "report": [
+    {
+      "name": "A01-home-orbit-disk",
+      "state": "space",
+      "alt": 1187711,
+      "calls": 4579,
+      "tris": 98305,
+      "terrainChunks": 416,
+      "waterChunks": 156,
+      "inertMaterials": []
+    },
+    {
+      "name": "A-02-300km",
+      "state": "space",
+      "alt": 300000,
+      "calls": 11941,
+      "tris": 49153,
+      "terrainChunks": 768,
+      "waterChunks": 156,
+      "inertMaterials": []
+    },
+    {
+      "name": "A-03-30km",
+      "state": "space",
+      "alt": 30000,
+      "calls": 20030,
+      "tris": 1,
+      "terrainChunks": 904,
+      "waterChunks": 235,
+      "inertMaterials": []
+    },
+    {
+      "name": "A-04-8km",
+      "state": "space",
+      "alt": 8000,
+      "calls": 26103,
+      "tris": 1,
+      "terrainChunks": 668,
+      "waterChunks": 340,
+      "inertMaterials": []
+    },
+    {
+      "name": "A-05-2km",
+      "state": "space",
+      "alt": 2000,
+      "calls": 27325,
+      "tris": 1,
+      "terrainChunks": 724,
+      "waterChunks": 324,
+      "inertMaterials": []
+    },
+    {
+      "name": "A-06-400m",
+      "state": "space",
+      "alt": 400,
+      "calls": 28640,
+      "tris": 1,
+      "terrainChunks": 800,
+      "waterChunks": 324,
+      "inertMaterials": []
+    },
+    {
+      "name": "A-07-60m",
+      "state": "space",
+      "alt": 60,
+      "calls": 29505,
+      "tris": 1,
+      "terrainChunks": 808,
+      "waterChunks": 324,
+      "inertMaterials": []
+    },
+    {
+      "name": "A-07b-2km-down",
+      "state": "space",
+      "alt": 2000,
+      "calls": 29809,
+      "tris": 98305,
+      "terrainChunks": 776,
+      "waterChunks": 324,
+      "inertMaterials": []
+    },
+    {
+      "name": "A08-walk-meadow",
+      "state": "walk",
+      "alt": 2,
+      "calls": 32096,
+      "tris": 1,
+      "terrainChunks": 808,
+      "waterChunks": 324,
+      "inertMaterials": []
+    },
+    {
+      "name": "A09-walk-turn",
+      "state": "walk",
+      "alt": 2,
+      "calls": 32891,
+      "tris": 1,
+      "terrainChunks": 808,
+      "waterChunks": 324,
+      "inertMaterials": []
+    },
+    {
+      "name": "A10-walk-ground",
+      "state": "walk",
+      "alt": 2,
+      "calls": 33946,
+      "tris": 49153,
+      "terrainChunks": 808,
+      "waterChunks": 324,
+      "inertMaterials": []
+    },
+    {
+      "name": "A11-walk-weapon",
+      "state": "walk",
+      "alt": 2,
+      "calls": 34857,
+      "tris": 1,
+      "terrainChunks": 808,
+      "waterChunks": 324,
+      "inertMaterials": []
+    },
+    {
+      "name": "A12-walk-faceship",
+      "state": "walk",
+      "alt": 2,
+      "calls": 35030,
+      "tris": 49153,
+      "terrainChunks": 808,
+      "waterChunks": 324,
+      "inertMaterials": []
+    },
+    {
+      "name": "A13-golden-walk-sun",
+      "state": "walk",
+      "alt": 2,
+      "calls": 36375,
+      "tris": 49153,
+      "terrainChunks": 808,
+      "waterChunks": 324,
+      "inertMaterials": []
+    },
+    {
+      "name": "A14-golden-walk-away",
+      "state": "walk",
+      "alt": 2,
+      "calls": 37083,
+      "tris": 98305,
+      "terrainChunks": 808,
+      "waterChunks": 324,
+      "inertMaterials": []
+    },
+    {
+      "name": "A15-golden-2km",
+      "state": "space",
+      "alt": 2000,
+      "calls": 37762,
+      "tris": 1,
+      "terrainChunks": 740,
+      "waterChunks": 324,
+      "inertMaterials": []
+    },
+    {
+      "name": "A16-twilight-walk",
+      "state": "walk",
+      "alt": 2,
+      "calls": 44960,
+      "tris": 49153,
+      "terrainChunks": 836,
+      "waterChunks": 324,
+      "inertMaterials": []
+    },
+    {
+      "name": "A17-night-walk",
+      "state": "walk",
+      "alt": 2,
+      "calls": 45814,
+      "tris": 1,
+      "terrainChunks": 836,
+      "waterChunks": 324,
+      "inertMaterials": []
+    },
+    {
+      "name": "A18-night-walk-up",
+      "state": "walk",
+      "alt": 2,
+      "calls": 46653,
+      "tris": 49153,
+      "terrainChunks": 836,
+      "waterChunks": 324,
+      "inertMaterials": []
+    },
+    {
+      "name": "A19-night-2km",
+      "state": "space",
+      "alt": 2000,
+      "calls": 47328,
+      "tris": 1,
+      "terrainChunks": 768,
+      "waterChunks": 324,
+      "inertMaterials": []
+    },
+    {
+      "name": "A20-night-orbit",
+      "state": "space",
+      "alt": 1079831,
+      "calls": 51847,
+      "tris": 49153,
+      "terrainChunks": 396,
+      "waterChunks": 148,
+      "inertMaterials": []
+    },
+    {
+      "name": "A21-terminator-orbit",
+      "state": "space",
+      "alt": 961481,
+      "calls": 52619,
+      "tris": 147457,
+      "terrainChunks": 341,
+      "waterChunks": 124,
+      "inertMaterials": []
+    },
+    {
+      "name": "A22-coast-320m",
+      "state": "space",
+      "alt": 220,
+      "calls": 61123,
+      "tris": 98305,
+      "terrainChunks": 1096,
+      "waterChunks": 193,
+      "inertMaterials": []
+    },
+    {
+      "name": "A23-coast-30m",
+      "state": "space",
+      "alt": 3,
+      "calls": 65504,
+      "tris": 98305,
+      "terrainChunks": 1092,
+      "waterChunks": 324,
+      "inertMaterials": []
+    },
+    {
+      "name": "A24-coast-sunset-60m",
+      "state": "space",
+      "alt": 3,
+      "calls": 69460,
+      "tris": 98305,
+      "terrainChunks": 1060,
+      "waterChunks": 340,
+      "inertMaterials": []
+    },
+    {
+      "name": "A25-underwater",
+      "state": "walk",
+      "alt": 2,
+      "calls": 77195,
+      "tris": 1,
+      "terrainChunks": 1120,
+      "waterChunks": 110,
+      "inertMaterials": []
+    },
+    {
+      "name": "A26-ship-chase-space",
+      "state": "space",
+      "alt": 419050,
+      "calls": 90433,
+      "tris": 98305,
+      "terrainChunks": 912,
+      "waterChunks": 114,
+      "inertMaterials": []
+    },
+    {
+      "name": "A27-ship-cockpit-space",
+      "state": "space",
+      "alt": 419050,
+      "calls": 103844,
+      "tris": 98305,
+      "terrainChunks": 912,
+      "waterChunks": 148,
+      "inertMaterials": []
+    },
+    {
+      "name": "A28-star-approach",
+      "state": "space",
+      "alt": 350880744,
+      "calls": 106700,
+      "tris": 49153,
+      "terrainChunks": 324,
+      "waterChunks": 144,
+      "inertMaterials": []
+    },
+    {
+      "name": "A29-deep-space",
+      "state": "space",
+      "alt": 385399292,
+      "calls": 108164,
+      "tris": 49153,
+      "terrainChunks": 268,
+      "waterChunks": 140,
+      "inertMaterials": []
+    },
+    {
+      "name": "B-ocean-orbit",
+      "state": "space",
+      "alt": 782004,
+      "calls": 121485,
+      "tris": 147457,
+      "terrainChunks": 664,
+      "waterChunks": 248,
+      "inertMaterials": []
+    },
+    {
+      "name": "B-ocean-coast",
+      "state": "space",
+      "alt": 278,
+      "calls": 133522,
+      "tris": 49153,
+      "terrainChunks": 1132,
+      "waterChunks": 380,
+      "inertMaterials": []
+    },
+    {
+      "name": "B-ice-orbit",
+      "state": "space",
+      "alt": 331989,
+      "calls": 140548,
+      "tris": 688129,
+      "terrainChunks": 936,
+      "waterChunks": 320,
+      "inertMaterials": []
+    },
+    {
+      "name": "B-ice-30km",
+      "state": "space",
+      "alt": 30000,
+      "calls": 153352,
+      "tris": 270337,
+      "terrainChunks": 1524,
+      "waterChunks": 360,
+      "inertMaterials": []
+    },
+    {
+      "name": "B-ice-2km",
+      "state": "space",
+      "alt": 2000,
+      "calls": 156994,
+      "tris": 491521,
+      "terrainChunks": 1488,
+      "waterChunks": 464,
+      "inertMaterials": []
+    },
+    {
+      "name": "B-ice-walk",
+      "state": "walk",
+      "alt": 2,
+      "calls": 160306,
+      "tris": 532481,
+      "terrainChunks": 1628,
+      "waterChunks": 472,
+      "inertMaterials": []
+    },
+    {
+      "name": "B-exotic-orbit",
+      "state": "space",
+      "alt": 52600,
+      "calls": 163293,
+      "tris": 98305,
+      "terrainChunks": 1204,
+      "waterChunks": 304,
+      "inertMaterials": []
+    },
+    {
+      "name": "B-exotic-30km",
+      "state": "space",
+      "alt": 30001,
+      "calls": 172334,
+      "tris": 98305,
+      "terrainChunks": 1304,
+      "waterChunks": 304,
+      "inertMaterials": []
+    },
+    {
+      "name": "B-exotic-2km",
+      "state": "space",
+      "alt": 2000,
+      "calls": 178426,
+      "tris": 147457,
+      "terrainChunks": 1400,
+      "waterChunks": 304,
+      "inertMaterials": []
+    },
+    {
+      "name": "B-exotic-walk",
+      "state": "walk",
+      "alt": 2,
+      "calls": 182759,
+      "tris": 1,
+      "terrainChunks": 1556,
+      "waterChunks": 304,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-gasGiant-far",
+      "state": "space",
+      "alt": 2020755,
+      "calls": 198088,
+      "tris": 49153,
+      "terrainChunks": 72,
+      "waterChunks": 48,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-gasGiant-near",
+      "state": "space",
+      "alt": 229631,
+      "calls": 199361,
+      "tris": 1,
+      "terrainChunks": 72,
+      "waterChunks": 48,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-gasGiant-limb",
+      "state": "space",
+      "alt": 36741,
+      "calls": 200418,
+      "tris": 1,
+      "terrainChunks": 72,
+      "waterChunks": 48,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-lava-orbit",
+      "state": "space",
+      "alt": 391968,
+      "calls": 205875,
+      "tris": 909313,
+      "terrainChunks": 468,
+      "waterChunks": 156,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-lava-30km",
+      "state": "space",
+      "alt": 30000,
+      "calls": 219606,
+      "tris": 540673,
+      "terrainChunks": 1068,
+      "waterChunks": 256,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-lava-2km",
+      "state": "space",
+      "alt": 2000,
+      "calls": 224033,
+      "tris": 491521,
+      "terrainChunks": 916,
+      "waterChunks": 276,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-lava-200m",
+      "state": "space",
+      "alt": 200,
+      "calls": 226136,
+      "tris": 466945,
+      "terrainChunks": 1012,
+      "waterChunks": 276,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-lava-walk",
+      "state": "walk",
+      "alt": 2,
+      "calls": 228176,
+      "tris": 581633,
+      "terrainChunks": 1028,
+      "waterChunks": 276,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-lava-walk-turn",
+      "state": "walk",
+      "alt": 2,
+      "calls": 228542,
+      "tris": 450561,
+      "terrainChunks": 1028,
+      "waterChunks": 276,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-desert-orbit",
+      "state": "space",
+      "alt": 336453,
+      "calls": 233967,
+      "tris": 196609,
+      "terrainChunks": 668,
+      "waterChunks": 116,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-desert-30km",
+      "state": "space",
+      "alt": 30000,
+      "calls": 239597,
+      "tris": 1,
+      "terrainChunks": 859,
+      "waterChunks": 116,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-desert-2km",
+      "state": "space",
+      "alt": 2000,
+      "calls": 246326,
+      "tris": 1,
+      "terrainChunks": 1218,
+      "waterChunks": 116,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-desert-200m",
+      "state": "space",
+      "alt": 200,
+      "calls": 248883,
+      "tris": 1,
+      "terrainChunks": 1340,
+      "waterChunks": 116,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-desert-walk",
+      "state": "walk",
+      "alt": 2,
+      "calls": 249937,
+      "tris": 98305,
+      "terrainChunks": 1348,
+      "waterChunks": 116,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-desert-walk-turn",
+      "state": "walk",
+      "alt": 2,
+      "calls": 250538,
+      "tris": 1,
+      "terrainChunks": 1348,
+      "waterChunks": 116,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-barren-orbit",
+      "state": "space",
+      "alt": 405612,
+      "calls": 255200,
+      "tris": 196609,
+      "terrainChunks": 904,
+      "waterChunks": 116,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-barren-30km",
+      "state": "space",
+      "alt": 30000,
+      "calls": 269061,
+      "tris": 1,
+      "terrainChunks": 1504,
+      "waterChunks": 116,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-barren-2km",
+      "state": "space",
+      "alt": 2000,
+      "calls": 272034,
+      "tris": 1,
+      "terrainChunks": 1424,
+      "waterChunks": 116,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-barren-200m",
+      "state": "space",
+      "alt": 200,
+      "calls": 274831,
+      "tris": 1,
+      "terrainChunks": 1544,
+      "waterChunks": 116,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-barren-walk",
+      "state": "walk",
+      "alt": 2,
+      "calls": 276075,
+      "tris": 1,
+      "terrainChunks": 1544,
+      "waterChunks": 116,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-barren-walk-turn",
+      "state": "walk",
+      "alt": 2,
+      "calls": 276242,
+      "tris": 98305,
+      "terrainChunks": 1544,
+      "waterChunks": 116,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-lush-orbit",
+      "state": "space",
+      "alt": 521191,
+      "calls": 286878,
+      "tris": 98305,
+      "terrainChunks": 1106,
+      "waterChunks": 220,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-lush-30km",
+      "state": "space",
+      "alt": 30000,
+      "calls": 36385,
+      "tris": 98305,
+      "terrainChunks": 996,
+      "waterChunks": 76,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-lush-2km",
+      "state": "space",
+      "alt": 2000,
+      "calls": 39322,
+      "tris": 1,
+      "terrainChunks": 924,
+      "waterChunks": 114,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-lush-200m",
+      "state": "space",
+      "alt": 200,
+      "calls": 43483,
+      "tris": 1,
+      "terrainChunks": 1028,
+      "waterChunks": 222,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-lush-walk",
+      "state": "walk",
+      "alt": 2,
+      "calls": 46850,
+      "tris": 1,
+      "terrainChunks": 1044,
+      "waterChunks": 256,
+      "inertMaterials": []
+    },
+    {
+      "name": "C-lush-walk-turn",
+      "state": "walk",
+      "alt": 2,
+      "calls": 47090,
+      "tris": 1,
+      "terrainChunks": 1044,
+      "waterChunks": 256,
+      "inertMaterials": []
+    },
+    {
+      "name": "D-toxic-orbit",
+      "state": "space",
+      "alt": 525381,
+      "calls": 66956,
+      "tris": 1,
+      "terrainChunks": 450,
+      "waterChunks": 150,
+      "inertMaterials": []
+    },
+    {
+      "name": "D-toxic-30km",
+      "state": "space",
+      "alt": 30000,
+      "calls": 79188,
+      "tris": 1,
+      "terrainChunks": 937,
+      "waterChunks": 122,
+      "inertMaterials": []
+    },
+    {
+      "name": "D-toxic-2km",
+      "state": "space",
+      "alt": 2000,
+      "calls": 85713,
+      "tris": 1,
+      "terrainChunks": 902,
+      "waterChunks": 250,
+      "inertMaterials": []
+    },
+    {
+      "name": "D-toxic-200m",
+      "state": "space",
+      "alt": 200,
+      "calls": 87498,
+      "tris": 1,
+      "terrainChunks": 1010,
+      "waterChunks": 250,
+      "inertMaterials": []
+    },
+    {
+      "name": "D-toxic-walk",
+      "state": "walk",
+      "alt": 2,
+      "calls": 88882,
+      "tris": 1,
+      "terrainChunks": 1010,
+      "waterChunks": 250,
+      "inertMaterials": []
+    },
+    {
+      "name": "D-toxic-walk-turn",
+      "state": "walk",
+      "alt": 2,
+      "calls": 89652,
+      "tris": 1,
+      "terrainChunks": 1010,
+      "waterChunks": 250,
+      "inertMaterials": []
+    },
+    {
+      "name": "D-iceGiant-far",
+      "state": "space",
+      "alt": 2188339,
+      "calls": 91838,
+      "tris": 147457,
+      "terrainChunks": 254,
+      "waterChunks": 110,
+      "inertMaterials": []
+    },
+    {
+      "name": "D-iceGiant-near",
+      "state": "space",
+      "alt": 248675,
+      "calls": 93379,
+      "tris": 147457,
+      "terrainChunks": 254,
+      "waterChunks": 110,
+      "inertMaterials": []
+    },
+    {
+      "name": "D-iceGiant-limb",
+      "state": "space",
+      "alt": 39788,
+      "calls": 94720,
+      "tris": 98305,
+      "terrainChunks": 254,
+      "waterChunks": 110,
+      "inertMaterials": []
+    },
+    {
+      "name": "E-blackhole",
+      "state": "space",
+      "alt": null,
+      "calls": 108120,
+      "tris": 1,
+      "terrainChunks": 0,
+      "waterChunks": 0,
+      "inertMaterials": []
+    },
+    {
+      "name": "F-starmap",
+      "state": "space",
+      "alt": null,
+      "calls": 108124,
+      "tris": 1,
+      "terrainChunks": 0,
+      "waterChunks": 0,
+      "inertMaterials": []
+    }
+  ],
+  "errors": []
+}

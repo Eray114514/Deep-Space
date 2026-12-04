@@ -1,0 +1,55 @@
+
+=== g17-robot-cone-patrol ((() => {
+  NMS.land(0, 0, 'meadow');
+  NMS.setSunAltitude(28);
+  const { surfaceGameplay } = NMS._internals;
+  surfaceGameplay.outpostRobots?.ensureFleet?.();
+})(), 1 mesh) world {"drawn":1,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬──────────┬───────────┬─────────┬────────┬────────┬───────────┬──────────┐
+│ (index) │ ch  │ maxAbs   │ meanAbs   │ range   │ pct1e3 │ pct1e2 │ nonFinite │ maxAt    │
+├─────────┼─────┼──────────┼───────────┼─────────┼────────┼────────┼───────────┼──────────┤
+│ 0       │ 'r' │ 4.47e-8  │ 4.616e-10 │ 0.1091  │ 0      │ 0      │ 0         │ '331,78' │
+│ 1       │ 'g' │ 4.47e-8  │ 4.187e-10 │ 0.09816 │ 0      │ 0      │ 0         │ '326,79' │
+│ 2       │ 'b' │ 3.353e-8 │ 3.45e-10  │ 0.08071 │ 0      │ 0      │ 0         │ '332,79' │
+│ 3       │ 'a' │ 0        │ 0         │ 2       │ 0      │ 0      │ 0         │ ''       │
+└─────────┴─────┴──────────┴───────────┴─────────┴────────┴────────┴───────────┴──────────┘
+notes:
+  mesh 0: scene index 1156 vs captured 1140
+g17-robot-cone-patrol: PASS
+
+=== g17-robot-cone-alert ((() => {
+  NMS.land(0, 0, 'meadow');
+  NMS.setSunAltitude(28);
+  const { surfaceGameplay } = NMS._internals;
+  surfaceGameplay.outpostRobots?.ensureFleet?.();
+})(), 1 mesh) world {"drawn":1,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬──────────┬───────────┬─────────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs   │ meanAbs   │ range   │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼──────────┼───────────┼─────────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 3.148e-7 │ 9.931e-10 │ 0.3802  │ 0      │ 0      │ 0         │ '281,138' │
+│ 1       │ 'g' │ 8.848e-8 │ 2.795e-10 │ 0.1065  │ 0      │ 0      │ 0         │ '281,138' │
+│ 2       │ 'b' │ 4.424e-8 │ 1.397e-10 │ 0.05323 │ 0      │ 0      │ 0         │ '281,138' │
+│ 3       │ 'a' │ 0        │ 0         │ 2       │ 0      │ 0      │ 0         │ ''        │
+└─────────┴─────┴──────────┴───────────┴─────────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 1148 vs captured 1139
+g17-robot-cone-alert: PASS
+
+=== robot-disc ((() => {
+  NMS.land(0, 0, 'meadow');
+  NMS.setSunAltitude(28);
+  const { surfaceGameplay } = NMS._internals;
+  surfaceGameplay.outpostRobots?.ensureFleet?.();
+})(), 1 mesh) world {"drawn":2,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬───────────┬───────────┬──────────┬────────┬────────┬───────────┬──────────┐
+│ (index) │ ch  │ maxAbs    │ meanAbs   │ range    │ pct1e3 │ pct1e2 │ nonFinite │ maxAt    │
+├─────────┼─────┼───────────┼───────────┼──────────┼────────┼────────┼───────────┼──────────┤
+│ 0       │ 'r' │ 1.164e-10 │ 3.436e-14 │ 0.001544 │ 0      │ 0      │ 0         │ '301,29' │
+│ 1       │ 'g' │ 2.328e-10 │ 6.872e-14 │ 0.00169  │ 0      │ 0      │ 0         │ '301,29' │
+│ 2       │ 'b' │ 2.328e-10 │ 6.872e-14 │ 0.002006 │ 0      │ 0      │ 0         │ '301,29' │
+│ 3       │ 'a' │ 0         │ 0         │ 0.42     │ 0      │ 0      │ 0         │ ''       │
+└─────────┴─────┴───────────┴───────────┴──────────┴────────┴────────┴───────────┴──────────┘
+notes:
+  mesh 0: scene index 1154 vs captured 1142
+robot-disc: PASS
+robots parity: PASS

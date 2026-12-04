@@ -1,0 +1,30 @@
+
+=== foreground-skydive-camera ((async () => {
+    const T = NMS._THREE;
+    const { skydiveViewCamera, renderer } = NMS._internals;
+    const m = new T.MeshStandardMaterial({ color: 0, emissive: 0xd78152, fog: false });
+    if (renderer.isWebGPURenderer) {
+      (await import('/src/webgpu/world/standard-wgsl.js')).portStandardMaterial(m);
+    }
+    const patch = new T.Mesh(new T.PlaneGeometry(0.018, 0.012), m);
+    patch.layers.set(8);
+    patch.name = 'parity-camera-patch';
+    patch.position.set(0.002, 0.001, -0.024);
+    // Disable CPU culling so the GPU must clip this plane at the rig's near.
+    const clipped = new T.Mesh(patch.geometry, m);
+    clipped.name = 'parity-camera-near-clip';
+    clipped.layers.set(8);
+    clipped.frustumCulled = false;
+    clipped.position.z = -0.004;
+    skydiveViewCamera.add(patch, clipped);
+    skydiveViewCamera.updateWorldMatrix(true, true);
+  })(), 2 meshes) world {"drawn":2,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬────────┬─────────┬─────────┬────────┬────────┬───────────┬───────┐
+│ (index) │ ch  │ maxAbs │ meanAbs │ range   │ pct1e3 │ pct1e2 │ nonFinite │ maxAt │
+├─────────┼─────┼────────┼─────────┼─────────┼────────┼────────┼───────────┼───────┤
+│ 0       │ 'r' │ 0      │ 0       │ 0.6795  │ 0      │ 0      │ 0         │ ''    │
+│ 1       │ 'g' │ 0      │ 0       │ 0.2195  │ 0      │ 0      │ 0         │ ''    │
+│ 2       │ 'b' │ 0      │ 0       │ 0.08438 │ 0      │ 0      │ 0         │ ''    │
+│ 3       │ 'a' │ 0      │ 0       │ 1       │ 0      │ 0      │ 0         │ ''    │
+└─────────┴─────┴────────┴─────────┴─────────┴────────┴────────┴───────────┴───────┘
+foreground-skydive-camera: PASS

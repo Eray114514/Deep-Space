@@ -1,0 +1,213 @@
+
+=== g17-k9-main-posed ((() => {
+  NMS.land(0, 0, 'meadow');
+  NMS.setSunAltitude(32);
+  const { surfaceGameplay, renderer } = NMS._internals;
+  surfaceGameplay._ensureCampAssets?.();
+  import('/src/surface/k9-and-body.js').then((mod) => {
+    window.__g17Mod = mod;
+  });
+  if (renderer.isWebGPURenderer) {
+    import('/src/webgpu/world/standard-wgsl.js').then(({ portStandardMaterial }) => {
+      window.__g17PortStandard = portStandardMaterial;
+    });
+  }
+})(), 1 mesh) world {"drawn":1,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬─────────┬─────────────┬───────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs  │ meanAbs     │ range │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼─────────┼─────────────┼───────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.1914  │ 0.00000837  │ 2.453 │ 0.112  │ 0.016  │ 0         │ '339,297' │
+│ 1       │ 'g' │ 0.1986  │ 0.000007364 │ 3.034 │ 0.091  │ 0.015  │ 0         │ '254,323' │
+│ 2       │ 'b' │ 0.06317 │ 0.00000842  │ 3.631 │ 0.119  │ 0.017  │ 0         │ '307,245' │
+│ 3       │ 'a' │ 0       │ 0           │ 1     │ 0      │ 0      │ 0         │ ''        │
+└─────────┴─────┴─────────┴─────────────┴───────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 1143 vs captured 1131
+g17-k9-main-posed: PASS
+
+=== g17-k9-main-dissolve ((() => {
+  NMS.land(0, 0, 'meadow');
+  NMS.setSunAltitude(32);
+  const { surfaceGameplay, renderer } = NMS._internals;
+  surfaceGameplay._ensureCampAssets?.();
+  import('/src/surface/k9-and-body.js').then((mod) => {
+    window.__g17Mod = mod;
+  });
+  if (renderer.isWebGPURenderer) {
+    import('/src/webgpu/world/standard-wgsl.js').then(({ portStandardMaterial }) => {
+      window.__g17PortStandard = portStandardMaterial;
+    });
+  }
+})(), 1 mesh) world {"drawn":1,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬────────┬────────────┬───────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs │ meanAbs    │ range │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼────────┼────────────┼───────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 8.652  │ 0.0007983  │ 10.96 │ 0.814  │ 0.434  │ 0         │ '355,238' │
+│ 1       │ 'g' │ 2.675  │ 0.0001934  │ 8.871 │ 0.539  │ 0.239  │ 0         │ '355,238' │
+│ 2       │ 'b' │ 1.075  │ 0.00003143 │ 8.635 │ 0.289  │ 0.03   │ 0         │ '355,238' │
+│ 3       │ 'a' │ 1      │ 0.00002604 │ 1     │ 0.003  │ 0.003  │ 0         │ '293,170' │
+└─────────┴─────┴────────┴────────────┴───────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 1141 vs captured 1126
+g17-k9-main-dissolve: PASS
+
+=== g17-k9-main-shadow ((() => {
+  NMS.land(0, 0, 'meadow');
+  NMS.setSunAltitude(32);
+  const { surfaceGameplay, renderer } = NMS._internals;
+  surfaceGameplay._ensureCampAssets?.();
+  import('/src/surface/k9-and-body.js').then((mod) => {
+    window.__g17Mod = mod;
+  });
+  if (renderer.isWebGPURenderer) {
+    import('/src/webgpu/world/standard-wgsl.js').then(({ portStandardMaterial }) => {
+      window.__g17PortStandard = portStandardMaterial;
+    });
+  }
+})(), 2 meshes) world {"drawn":2,"culled":0,"shadowCasters":1}
+┌─────────┬─────┬─────────┬─────────────┬───────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs  │ meanAbs     │ range │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼─────────┼─────────────┼───────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.03544 │ 0.000003552 │ 2.481 │ 0.064  │ 0.006  │ 0         │ '309,159' │
+│ 1       │ 'g' │ 0.03575 │ 0.000002605 │ 2.771 │ 0.046  │ 0.003  │ 0         │ '309,159' │
+│ 2       │ 'b' │ 0.05429 │ 0.000003518 │ 3.513 │ 0.067  │ 0.005  │ 0         │ '313,157' │
+│ 3       │ 'a' │ 0       │ 0           │ 1     │ 0      │ 0      │ 0         │ ''        │
+└─────────┴─────┴─────────┴─────────────┴───────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 1145 vs captured 1129
+  mesh 1: scene index 1144 vs captured 1128
+g17-k9-main-shadow: PASS
+
+=== g17-k9-fx-isolated ((() => {
+  NMS.land(0, 0, 'meadow');
+  NMS.setSunAltitude(32);
+  const { surfaceGameplay, renderer } = NMS._internals;
+  surfaceGameplay._ensureCampAssets?.();
+  import('/src/surface/k9-and-body.js').then((mod) => {
+    window.__g17Mod = mod;
+  });
+  if (renderer.isWebGPURenderer) {
+    import('/src/webgpu/world/standard-wgsl.js').then(({ portStandardMaterial }) => {
+      window.__g17PortStandard = portStandardMaterial;
+    });
+  }
+})(), 1 mesh) world {"drawn":1,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬───────────┬───────────┬───────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs    │ meanAbs   │ range │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼───────────┼───────────┼───────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.001083  │ 1.594e-7  │ 14.13 │ 0      │ 0      │ 0         │ '429,196' │
+│ 1       │ 'g' │ 0.001564  │ 2.145e-7  │ 17.16 │ 0.005  │ 0      │ 0         │ '429,196' │
+│ 2       │ 'b' │ 0.0004692 │ 6.493e-8  │ 18.54 │ 0      │ 0      │ 0         │ '429,188' │
+│ 3       │ 'a' │ 5.96e-8   │ 6.468e-12 │ 0.966 │ 0      │ 0      │ 0         │ '429,181' │
+└─────────┴─────┴───────────┴───────────┴───────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 1151 vs captured 1124
+g17-k9-fx-isolated: PASS
+
+=== g17-k9-combined ((() => {
+  NMS.land(0, 0, 'meadow');
+  NMS.setSunAltitude(32);
+  const { surfaceGameplay, renderer } = NMS._internals;
+  surfaceGameplay._ensureCampAssets?.();
+  import('/src/surface/k9-and-body.js').then((mod) => {
+    window.__g17Mod = mod;
+  });
+  if (renderer.isWebGPURenderer) {
+    import('/src/webgpu/world/standard-wgsl.js').then(({ portStandardMaterial }) => {
+      window.__g17PortStandard = portStandardMaterial;
+    });
+  }
+})(), 2 meshes) world {"drawn":2,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬─────────┬────────────┬───────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs  │ meanAbs    │ range │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼─────────┼────────────┼───────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.6953  │ 0.00002713 │ 14.14 │ 0.265  │ 0.023  │ 0         │ '400,195' │
+│ 1       │ 'g' │ 1.505   │ 0.00003382 │ 17.16 │ 0.204  │ 0.015  │ 0         │ '400,195' │
+│ 2       │ 'b' │ 1.766   │ 0.00003945 │ 18.54 │ 0.266  │ 0.026  │ 0         │ '400,195' │
+│ 3       │ 'a' │ 5.96e-8 │ 7.761e-13  │ 1     │ 0      │ 0      │ 0         │ '429,194' │
+└─────────┴─────┴─────────┴────────────┴───────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 1140 vs captured 1124
+  mesh 1: scene index 1139 vs captured 1123
+g17-k9-combined: PASS
+
+=== g17-operator-colonist-shadow ((() => {
+  NMS.land(0, 0, 'meadow');
+  NMS.setSunAltitude(32);
+  const { surfaceGameplay, renderer } = NMS._internals;
+  surfaceGameplay._ensureCampAssets?.();
+  import('/src/surface/k9-and-body.js').then((mod) => {
+    window.__g17Mod = mod;
+  });
+  if (renderer.isWebGPURenderer) {
+    import('/src/webgpu/world/standard-wgsl.js').then(({ portStandardMaterial }) => {
+      window.__g17PortStandard = portStandardMaterial;
+    });
+  }
+})(), 2 meshes) world {"drawn":2,"culled":0,"shadowCasters":1}
+┌─────────┬─────┬─────────┬─────────────┬────────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs  │ meanAbs     │ range  │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼─────────┼─────────────┼────────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.03621 │ 0.000004164 │ 6.438  │ 0.082  │ 0.006  │ 0         │ '329,181' │
+│ 1       │ 'g' │ 0.05626 │ 0.000002954 │ 2.642  │ 0.042  │ 0.005  │ 0         │ '319,136' │
+│ 2       │ 'b' │ 0.03968 │ 0.000001909 │ 0.2394 │ 0.03   │ 0.002  │ 0         │ '319,136' │
+│ 3       │ 'a' │ 0       │ 0           │ 1      │ 0      │ 0      │ 0         │ ''        │
+└─────────┴─────┴─────────┴─────────────┴────────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 1146 vs captured 1131
+  mesh 1: scene index 1145 vs captured 1130
+g17-operator-colonist-shadow: PASS
+
+=== g17-operator-fpbody ((() => {
+  NMS.land(0, 0, 'meadow');
+  NMS.setSunAltitude(32);
+  const { surfaceGameplay, renderer } = NMS._internals;
+  surfaceGameplay._ensureCampAssets?.();
+  import('/src/surface/k9-and-body.js').then((mod) => {
+    window.__g17Mod = mod;
+  });
+  if (renderer.isWebGPURenderer) {
+    import('/src/webgpu/world/standard-wgsl.js').then(({ portStandardMaterial }) => {
+      window.__g17PortStandard = portStandardMaterial;
+    });
+  }
+})(), 1 mesh) world {"drawn":1,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬──────────┬─────────────┬────────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs   │ meanAbs     │ range  │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼──────────┼─────────────┼────────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.005632 │ 0.000004032 │ 0.6046 │ 0.035  │ 0      │ 0         │ '284,222' │
+│ 1       │ 'g' │ 0.005626 │ 0.000003979 │ 3.832  │ 0.033  │ 0      │ 0         │ '284,222' │
+│ 2       │ 'b' │ 0.005587 │ 0.000003997 │ 5.148  │ 0.03   │ 0      │ 0         │ '284,222' │
+│ 3       │ 'a' │ 0        │ 0           │ 1      │ 0      │ 0      │ 0         │ ''        │
+└─────────┴─────┴──────────┴─────────────┴────────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 1139 vs captured 1129
+g17-operator-fpbody: PASS
+
+=== g17-operator-fade ((() => {
+  NMS.land(0, 0, 'meadow');
+  NMS.setSunAltitude(32);
+  const { surfaceGameplay, renderer } = NMS._internals;
+  surfaceGameplay._ensureCampAssets?.();
+  import('/src/surface/k9-and-body.js').then((mod) => {
+    window.__g17Mod = mod;
+  });
+  if (renderer.isWebGPURenderer) {
+    import('/src/webgpu/world/standard-wgsl.js').then(({ portStandardMaterial }) => {
+      window.__g17PortStandard = portStandardMaterial;
+    });
+  }
+})(), 2 meshes) world {"drawn":2,"culled":0,"shadowCasters":1}
+┌─────────┬─────┬─────────┬─────────────┬────────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs  │ meanAbs     │ range  │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼─────────┼─────────────┼────────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.01998 │ 0.000002512 │ 3.665  │ 0.046  │ 0.001  │ 0         │ '329,181' │
+│ 1       │ 'g' │ 0.03098 │ 0.00000174  │ 1.539  │ 0.024  │ 0.002  │ 0         │ '319,136' │
+│ 2       │ 'b' │ 0.02183 │ 0.000001122 │ 0.1553 │ 0.023  │ 0.001  │ 0         │ '319,136' │
+│ 3       │ 'a' │ 5.96e-8 │ 4.967e-11   │ 1      │ 0      │ 0      │ 0         │ '331,96'  │
+└─────────┴─────┴─────────┴─────────────┴────────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 1144 vs captured 1130
+  mesh 1: scene index 1143 vs captured 1129
+g17-operator-fade: PASS
+k9-body parity: PASS

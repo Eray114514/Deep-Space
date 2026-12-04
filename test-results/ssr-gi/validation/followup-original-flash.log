@@ -1,0 +1,15 @@
+
+=== viewmodel-kit-muzzle-flash (viewmodel-kit.js buildMuzzleFlash (unsuppressed + suppressed), 2 meshes) world {"drawn":2,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬────────┬─────────┬───────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs │ meanAbs │ range │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼────────┼─────────┼───────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 15.91  │ 0.1503  │ 28.13 │ 12.347 │ 11.594 │ 0         │ '429,178' │
+│ 1       │ 'g' │ 14.35  │ 0.1126  │ 24.71 │ 12.224 │ 11.324 │ 0         │ '429,178' │
+│ 2       │ 'b' │ 11.14  │ 0.07731 │ 19.27 │ 11.976 │ 10.789 │ 0         │ '429,178' │
+│ 3       │ 'a' │ 0      │ 0       │ 8     │ 0      │ 0      │ 0         │ ''        │
+└─────────┴─────┴────────┴─────────┴───────┴────────┴────────┴───────────┴───────────┘
+adapters: {
+  webgl: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59) Direct3D11 vs_5_0 ps_5_0, D3D11)',
+  webgpu: 'nvidia blackwell'
+}
+viewmodel-kit-muzzle-flash: FAIL

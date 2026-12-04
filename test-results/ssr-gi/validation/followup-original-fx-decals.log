@@ -1,0 +1,49 @@
+
+=== plain-fx-decals ((async () => {
+  await (async () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  NMS.land(0, 0, 'meadow');
+  NMS.setLocalSunAltitude(0, 38);
+  NMS.setTimeFrozen(true);
+  await sleep(2500);
+  const { surfaceGameplay: g, walkCtl } = NMS._internals;
+  const p = NMS._planet(0);
+  const o = g.campOriginLocal.clone();
+  const up = o.clone().normalize();
+  const away = g.campAxes[0].clone().addScaledVector(g.campAxes[2], 0.6).projectOnPlane(up).normalize();
+  const eyeDir = o.clone().addScaledVector(away, 26).normalize();
+  const eye = eyeDir.multiplyScalar(p.surfaceRadius(eyeDir) + 1.7);
+  const look = o.clone().addScaledVector(up, 1.5).sub(eye).normalize();
+  walkCtl.enter(p, eye, look);
+  walkCtl.update(0.001);
+  walkCtl.enter(p, eye, look);
+  walkCtl.update(0.001);
+})();
+  const { surfaceGameplay: g } = NMS._internals;
+  const THREE = NMS._THREE;
+  const up = g.campWorldAxes[1].clone();
+  // The shared FX random stream differs between boots: seed the decal picks.
+  let seed = 0x2f6b1d;
+  g.fx.decalBuffer.rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const kinds = ['bullet_metal', 'bullet_wood', 'bullet_concrete', 'scorch', 'soot', 'bullet_glass'];
+  kinds.forEach((kind, i) => {
+    const t = 9 + (i >> 1) * 1.6, w = i & 1 ? 0.8 : -0.8;
+    const local = new THREE.Vector3(0.857 * t - 0.514 * w, 0.03, 0.514 * t + 0.857 * w);
+    g.fx.decal(g.campRoot.localToWorld(local), up, kind, kind === 'scorch' ? 1.6 : 0.6);
+  });
+})(), 1 mesh) world {"drawn":1,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬────────┬───────────┬────────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs │ meanAbs   │ range  │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼────────┼───────────┼────────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.2396 │ 0.0003163 │ 0.3594 │ 0.807  │ 0.5    │ 0         │ '198,342' │
+│ 1       │ 'g' │ 0.2196 │ 0.0002729 │ 0.3255 │ 0.771  │ 0.471  │ 0         │ '198,342' │
+│ 2       │ 'b' │ 0.1851 │ 0.0002146 │ 0.2754 │ 0.728  │ 0.418  │ 0         │ '198,342' │
+│ 3       │ 'a' │ 0.7528 │ 0.001909  │ 1      │ 5.69   │ 2.944  │ 0         │ '409,176' │
+└─────────┴─────┴────────┴───────────┴────────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 898 vs captured 999
+adapters: {
+  webgl: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x00002C59) Direct3D11 vs_5_0 ps_5_0, D3D11)',
+  webgpu: 'nvidia blackwell'
+}
+plain-fx-decals: FAIL

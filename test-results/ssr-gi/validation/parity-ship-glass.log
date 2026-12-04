@@ -1,0 +1,223 @@
+
+=== ship-glass-cockpit-sun ((() => {
+  const cfg = {"mode":"cockpit","pose":null,"aimSun":true,"cabinLight":1,"roomGain":0.5,"sparkle":1};
+  const telemetry = {"speed":240,"alt":18500,"heading":127,"pitch":0.08,"roll":-0.14,"power":0.65,"hull":1,"shield":0.88,"fuel":0.71,"gun":1,"time":0,"atmosphere":0.4,"mode":"flight"};
+  const { ship, nav, universe } = NMS._internals;
+  const THREE = NMS._THREE;
+
+  NMS.teleport(0, 0.13, { horizon: true, pitch: -0.27 });
+  NMS.shipViewDebug?.setViewMode?.(cfg.mode);
+
+  const glassMat = ship.mats?.glass;
+  const screenTex = glassMat?.uniforms?.uScreen?.value;
+  if (screenTex?.userData?.redraw) {
+    screenTex.userData.redraw(telemetry);
+    screenTex.userData.redraw = () => {};
+  }
+
+  let sunQuat = null;
+  if (cfg.aimSun) {
+    const sunDir = universe.system.planets[0].sunDirWorld.clone().normalize();
+    const up = Math.abs(sunDir.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    const m = new THREE.Matrix4().lookAt(new THREE.Vector3(), sunDir, up);
+    // Pitch ship nose slightly below the sun so the sun sits inside the upper windshield
+    // and drives the forward-scattered scratch & dust halo (lobe * uSparkle > 0.002).
+    sunQuat = new THREE.Quaternion().setFromRotationMatrix(m)
+      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.12));
+    nav.quat.copy(sunQuat);
+    nav.vel.set(0, 0, 0);
+  }
+
+  const original = ship.update.bind(ship);
+  ship.update = (dt, n, ...rest) => {
+    if (sunQuat) {
+      n.quat.copy(sunQuat);
+      n.vel.set(0, 0, 0);
+    }
+    original(dt, n, ...rest);
+    if (cfg.pose) {
+      const q = n.quat;
+      const Q = q.constructor, V = ship.group.position.constructor;
+      if (cfg.pose.eye) {
+        const eye = new V(...cfg.pose.eye), aim = new V(...cfg.pose.aim);
+        const localCamera = new THREE.Matrix4().lookAt(eye, aim, new V(0, 1, 0));
+        const orient = new Q().setFromRotationMatrix(localCamera).invert();
+        ship.group.quaternion.copy(q).multiply(orient);
+        ship.group.position.copy(eye).negate().applyQuaternion(ship.group.quaternion);
+      } else {
+        const rad = Math.PI / 180;
+        const rel = new Q().setFromAxisAngle(new V(1, 0, 0), cfg.pose[1] * rad)
+          .multiply(new Q().setFromAxisAngle(new V(0, 1, 0), cfg.pose[0] * rad))
+          .multiply(new Q().setFromAxisAngle(new V(0, 0, 1), cfg.pose[2] * rad));
+        ship.group.quaternion.copy(q).multiply(rel);
+        ship.group.position.set(cfg.pose[4], cfg.pose[5], -cfg.pose[3]).applyQuaternion(q);
+      }
+      ship.group.updateMatrixWorld(true);
+    }
+    if (glassMat) {
+      glassMat.uniforms.uCabinLight.value = cfg.cabinLight;
+      glassMat.uniforms.uRoomGain.value = cfg.roomGain;
+      glassMat.uniforms.uSparkle.value = cfg.sparkle;
+    }
+  };
+})(), 1 mesh) world {"drawn":1,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬───────────┬──────────┬─────────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs    │ meanAbs  │ range   │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼───────────┼──────────┼─────────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.0002518 │ 4.938e-8 │ 0.1804  │ 0      │ 0      │ 0         │ '197,89'  │
+│ 1       │ 'g' │ 0.0002397 │ 4.779e-8 │ 0.1717  │ 0      │ 0      │ 0         │ '197,89'  │
+│ 2       │ 'b' │ 0.0002309 │ 4.625e-8 │ 0.1654  │ 0      │ 0      │ 0         │ '197,89'  │
+│ 3       │ 'a' │ 1.341e-7  │ 2.34e-9  │ 0.09545 │ 0      │ 0      │ 0         │ '431,174' │
+└─────────┴─────┴───────────┴──────────┴─────────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 739 vs captured 744
+ship-glass-cockpit-sun: PASS
+
+=== ship-glass-canopy-ext ((() => {
+  const cfg = {"mode":"chase","pose":[-150,12,0,23,2.5,-1.2],"aimSun":false,"cabinLight":1,"roomGain":0.5,"sparkle":1};
+  const telemetry = {"speed":240,"alt":18500,"heading":127,"pitch":0.08,"roll":-0.14,"power":0.65,"hull":1,"shield":0.88,"fuel":0.71,"gun":1,"time":0,"atmosphere":0.4,"mode":"flight"};
+  const { ship, nav, universe } = NMS._internals;
+  const THREE = NMS._THREE;
+
+  NMS.teleport(0, 0.13, { horizon: true, pitch: -0.27 });
+  NMS.shipViewDebug?.setViewMode?.(cfg.mode);
+
+  const glassMat = ship.mats?.glass;
+  const screenTex = glassMat?.uniforms?.uScreen?.value;
+  if (screenTex?.userData?.redraw) {
+    screenTex.userData.redraw(telemetry);
+    screenTex.userData.redraw = () => {};
+  }
+
+  let sunQuat = null;
+  if (cfg.aimSun) {
+    const sunDir = universe.system.planets[0].sunDirWorld.clone().normalize();
+    const up = Math.abs(sunDir.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    const m = new THREE.Matrix4().lookAt(new THREE.Vector3(), sunDir, up);
+    // Pitch ship nose slightly below the sun so the sun sits inside the upper windshield
+    // and drives the forward-scattered scratch & dust halo (lobe * uSparkle > 0.002).
+    sunQuat = new THREE.Quaternion().setFromRotationMatrix(m)
+      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.12));
+    nav.quat.copy(sunQuat);
+    nav.vel.set(0, 0, 0);
+  }
+
+  const original = ship.update.bind(ship);
+  ship.update = (dt, n, ...rest) => {
+    if (sunQuat) {
+      n.quat.copy(sunQuat);
+      n.vel.set(0, 0, 0);
+    }
+    original(dt, n, ...rest);
+    if (cfg.pose) {
+      const q = n.quat;
+      const Q = q.constructor, V = ship.group.position.constructor;
+      if (cfg.pose.eye) {
+        const eye = new V(...cfg.pose.eye), aim = new V(...cfg.pose.aim);
+        const localCamera = new THREE.Matrix4().lookAt(eye, aim, new V(0, 1, 0));
+        const orient = new Q().setFromRotationMatrix(localCamera).invert();
+        ship.group.quaternion.copy(q).multiply(orient);
+        ship.group.position.copy(eye).negate().applyQuaternion(ship.group.quaternion);
+      } else {
+        const rad = Math.PI / 180;
+        const rel = new Q().setFromAxisAngle(new V(1, 0, 0), cfg.pose[1] * rad)
+          .multiply(new Q().setFromAxisAngle(new V(0, 1, 0), cfg.pose[0] * rad))
+          .multiply(new Q().setFromAxisAngle(new V(0, 0, 1), cfg.pose[2] * rad));
+        ship.group.quaternion.copy(q).multiply(rel);
+        ship.group.position.set(cfg.pose[4], cfg.pose[5], -cfg.pose[3]).applyQuaternion(q);
+      }
+      ship.group.updateMatrixWorld(true);
+    }
+    if (glassMat) {
+      glassMat.uniforms.uCabinLight.value = cfg.cabinLight;
+      glassMat.uniforms.uRoomGain.value = cfg.roomGain;
+      glassMat.uniforms.uSparkle.value = cfg.sparkle;
+    }
+  };
+})(), 1 mesh) world {"drawn":1,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬───────────┬───────────┬────────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs    │ meanAbs   │ range  │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼───────────┼───────────┼────────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.0001955 │ 1.937e-8  │ 0.1796 │ 0      │ 0      │ 0         │ '493,135' │
+│ 1       │ 'g' │ 0.0003119 │ 2.194e-8  │ 0.2003 │ 0      │ 0      │ 0         │ '491,136' │
+│ 2       │ 'b' │ 0.0003192 │ 2.105e-8  │ 0.2033 │ 0      │ 0      │ 0         │ '491,136' │
+│ 3       │ 'a' │ 5.364e-7  │ 5.369e-10 │ 0.8209 │ 0      │ 0      │ 0         │ '578,194' │
+└─────────┴─────┴───────────┴───────────┴────────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 733 vs captured 748
+ship-glass-canopy-ext: PASS
+
+=== ship-glass-glazing ((() => {
+  const cfg = {"mode":"chase","pose":{"eye":[0,0.12,-15.35],"aim":[0,0.12,-14.55]},"aimSun":false,"cabinLight":1,"roomGain":0.5,"sparkle":1};
+  const telemetry = {"speed":240,"alt":18500,"heading":127,"pitch":0.08,"roll":-0.14,"power":0.65,"hull":1,"shield":0.88,"fuel":0.71,"gun":1,"time":0,"atmosphere":0.4,"mode":"flight"};
+  const { ship, nav, universe } = NMS._internals;
+  const THREE = NMS._THREE;
+
+  NMS.teleport(0, 0.13, { horizon: true, pitch: -0.27 });
+  NMS.shipViewDebug?.setViewMode?.(cfg.mode);
+
+  const glassMat = ship.mats?.glass;
+  const screenTex = glassMat?.uniforms?.uScreen?.value;
+  if (screenTex?.userData?.redraw) {
+    screenTex.userData.redraw(telemetry);
+    screenTex.userData.redraw = () => {};
+  }
+
+  let sunQuat = null;
+  if (cfg.aimSun) {
+    const sunDir = universe.system.planets[0].sunDirWorld.clone().normalize();
+    const up = Math.abs(sunDir.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    const m = new THREE.Matrix4().lookAt(new THREE.Vector3(), sunDir, up);
+    // Pitch ship nose slightly below the sun so the sun sits inside the upper windshield
+    // and drives the forward-scattered scratch & dust halo (lobe * uSparkle > 0.002).
+    sunQuat = new THREE.Quaternion().setFromRotationMatrix(m)
+      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.12));
+    nav.quat.copy(sunQuat);
+    nav.vel.set(0, 0, 0);
+  }
+
+  const original = ship.update.bind(ship);
+  ship.update = (dt, n, ...rest) => {
+    if (sunQuat) {
+      n.quat.copy(sunQuat);
+      n.vel.set(0, 0, 0);
+    }
+    original(dt, n, ...rest);
+    if (cfg.pose) {
+      const q = n.quat;
+      const Q = q.constructor, V = ship.group.position.constructor;
+      if (cfg.pose.eye) {
+        const eye = new V(...cfg.pose.eye), aim = new V(...cfg.pose.aim);
+        const localCamera = new THREE.Matrix4().lookAt(eye, aim, new V(0, 1, 0));
+        const orient = new Q().setFromRotationMatrix(localCamera).invert();
+        ship.group.quaternion.copy(q).multiply(orient);
+        ship.group.position.copy(eye).negate().applyQuaternion(ship.group.quaternion);
+      } else {
+        const rad = Math.PI / 180;
+        const rel = new Q().setFromAxisAngle(new V(1, 0, 0), cfg.pose[1] * rad)
+          .multiply(new Q().setFromAxisAngle(new V(0, 1, 0), cfg.pose[0] * rad))
+          .multiply(new Q().setFromAxisAngle(new V(0, 0, 1), cfg.pose[2] * rad));
+        ship.group.quaternion.copy(q).multiply(rel);
+        ship.group.position.set(cfg.pose[4], cfg.pose[5], -cfg.pose[3]).applyQuaternion(q);
+      }
+      ship.group.updateMatrixWorld(true);
+    }
+    if (glassMat) {
+      glassMat.uniforms.uCabinLight.value = cfg.cabinLight;
+      glassMat.uniforms.uRoomGain.value = cfg.roomGain;
+      glassMat.uniforms.uSparkle.value = cfg.sparkle;
+    }
+  };
+})(), 1 mesh) world {"drawn":1,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬─────────────┬───────────┬─────────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs      │ meanAbs   │ range   │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼─────────────┼───────────┼─────────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.000177    │ 4.508e-9  │ 0.1405  │ 0      │ 0      │ 0         │ '436,213' │
+│ 1       │ 'g' │ 0.00009646  │ 4.491e-9  │ 0.1389  │ 0      │ 0      │ 0         │ '436,213' │
+│ 2       │ 'b' │ 0.00005003  │ 2.328e-9  │ 0.07943 │ 0      │ 0      │ 0         │ '365,222' │
+│ 3       │ 'a' │ 0.000001192 │ 2.177e-10 │ 0.9891  │ 0      │ 0      │ 0         │ '451,191' │
+└─────────┴─────┴─────────────┴───────────┴─────────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 813 vs captured 820
+ship-glass-glazing: PASS
+ship-glass parity: PASS

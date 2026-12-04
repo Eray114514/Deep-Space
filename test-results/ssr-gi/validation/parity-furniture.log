@@ -1,0 +1,54 @@
+
+=== furniture-surface2-layouts (MW-0019 outpost, gh-surface2 layouts (grid, round+chips, herringbone, boards, strips, dual+warp, hand), 7 meshes) world {"drawn":7,"culled":0,"shadowCasters":7}
+┌─────────┬─────┬─────────┬─────────────┬───────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs  │ meanAbs     │ range │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼─────────┼─────────────┼───────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.1376  │ 0.00001515  │ 23.65 │ 0.238  │ 0.016  │ 0         │ '376,196' │
+│ 1       │ 'g' │ 0.03252 │ 0.000003162 │ 11.86 │ 0.031  │ 0.003  │ 0         │ '295,116' │
+│ 2       │ 'b' │ 0.04081 │ 0.000005931 │ 2.311 │ 0.092  │ 0.007  │ 0         │ '295,116' │
+│ 3       │ 'a' │ 0       │ 0           │ 1     │ 0      │ 0      │ 0         │ ''        │
+└─────────┴─────┴─────────┴─────────────┴───────┴────────┴────────┴───────────┴───────────┘
+furniture-surface2-layouts: PASS
+
+=== furniture-surface2-onyx-sheen (MW-0019 outpost, gh-surface2 onyx (HAB_DEPTH+emissiveMap), velvetTeal (USE_SHEEN), marbleFloor.clone(), 3 meshes) world {"drawn":3,"culled":0,"shadowCasters":3}
+┌─────────┬─────┬─────────┬─────────────┬───────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs  │ meanAbs     │ range │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼─────────┼─────────────┼───────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.186   │ 0.000008982 │ 5.816 │ 0.148  │ 0.01   │ 0         │ '427,201' │
+│ 1       │ 'g' │ 0.04653 │ 0.000003454 │ 4.835 │ 0.039  │ 0.005  │ 0         │ '427,201' │
+│ 2       │ 'b' │ 0.124   │ 0.000003987 │ 3.226 │ 0.046  │ 0.005  │ 0         │ '429,199' │
+│ 3       │ 'a' │ 0       │ 0           │ 1     │ 0      │ 0      │ 0         │ ''        │
+└─────────┴─────┴─────────┴─────────────┴───────┴────────┴────────┴───────────┴───────────┘
+furniture-surface2-onyx-sheen: PASS
+
+=== furniture-foliage-crystal (MW-0019 outpost, gh-foliage (DoubleSide translucency) + gh-crystal (D9 chromatic dispersion), 5 meshes) world {"drawn":5,"culled":0,"shadowCasters":5}
+┌─────────┬─────┬────────┬────────────┬───────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs │ meanAbs    │ range │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼────────┼────────────┼───────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 2.469  │ 0.00006323 │ 1290  │ 0.543  │ 0.132  │ 0         │ '369,162' │
+│ 1       │ 'g' │ 1.693  │ 0.00004261 │ 884.7 │ 0.502  │ 0.084  │ 0         │ '369,162' │
+│ 2       │ 'b' │ 0.9307 │ 0.0000254  │ 486.4 │ 0.329  │ 0.037  │ 0         │ '369,162' │
+│ 3       │ 'a' │ 0      │ 0          │ 1     │ 0      │ 0      │ 0         │ ''        │
+└─────────┴─────┴────────┴────────────┴───────┴────────┴────────┴───────────┴───────────┘
+furniture-foliage-crystal: PASS
+
+=== furniture-camp-rainwet (Forward camp, slabMat/frameMat/wallMat (camp-pbr-rainwet-v1, uRainWet=0.85, uRainTime=3.2), 9 meshes) world {"drawn":9,"culled":0,"shadowCasters":9}
+┌─────────┬─────┬────────┬─────────────┬───────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs │ meanAbs     │ range │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼────────┼─────────────┼───────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.1248 │ 0.000001387 │ 51.88 │ 0.013  │ 0.001  │ 0         │ '342,113' │
+│ 1       │ 'g' │ 0.128  │ 0.000002129 │ 39.99 │ 0.017  │ 0.002  │ 0         │ '210,182' │
+│ 2       │ 'b' │ 0.1283 │ 0.000001787 │ 28.09 │ 0.016  │ 0.003  │ 0         │ '342,113' │
+│ 3       │ 'a' │ 0      │ 0           │ 1     │ 0      │ 0      │ 0         │ ''        │
+└─────────┴─────┴────────┴─────────────┴───────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 947 vs captured 933
+  mesh 1: scene index 948 vs captured 934
+  mesh 2: scene index 949 vs captured 935
+  mesh 3: scene index 950 vs captured 936
+  mesh 4: scene index 952 vs captured 938
+  mesh 5: scene index 953 vs captured 939
+  mesh 6: scene index 954 vs captured 940
+  mesh 7: scene index 955 vs captured 941
+  mesh 8: scene index 956 vs captured 942
+furniture-camp-rainwet: PASS

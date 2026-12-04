@@ -1,0 +1,90 @@
+
+=== skydive-rig-canopy ((() => {
+  NMS.setTimeFrozen(true);
+  NMS.teleport(0, 0.13, { horizon: true, pitch: -0.27 });
+})(), 15 meshes) world {"drawn":3,"culled":12,"shadowCasters":0}
+┌─────────┬─────┬──────────┬─────────────┬────────┬────────┬────────┬───────────┬─────────┐
+│ (index) │ ch  │ maxAbs   │ meanAbs     │ range  │ pct1e3 │ pct1e2 │ nonFinite │ maxAt   │
+├─────────┼─────┼──────────┼─────────────┼────────┼────────┼────────┼───────────┼─────────┤
+│ 0       │ 'r' │ 0.00738  │ 0.000007011 │ 0.6696 │ 0.074  │ 0      │ 0         │ '119,1' │
+│ 1       │ 'g' │ 0.006527 │ 0.000005262 │ 0.6606 │ 0.055  │ 0      │ 0         │ '119,1' │
+│ 2       │ 'b' │ 0.003692 │ 0.000002658 │ 0.6133 │ 0.011  │ 0      │ 0         │ '119,1' │
+│ 3       │ 'a' │ 0        │ 0           │ 1      │ 0      │ 0      │ 0         │ ''      │
+└─────────┴─────┴──────────┴─────────────┴────────┴────────┴────────┴───────────┴─────────┘
+notes:
+  mesh 0: scene index 1184 vs captured 1189
+  mesh 1: scene index 1185 vs captured 1190
+  mesh 2: scene index 1186 vs captured 1191
+  mesh 3: scene index 1187 vs captured 1192
+  mesh 4: scene index 1188 vs captured 1193
+  mesh 5: scene index 1189 vs captured 1194
+  mesh 6: scene index 1190 vs captured 1195
+  mesh 7: scene index 1191 vs captured 1196
+  mesh 8: scene index 1192 vs captured 1197
+  mesh 9: scene index 1193 vs captured 1198
+  mesh 10: scene index 1194 vs captured 1199
+  mesh 11: scene index 1195 vs captured 1200
+  mesh 12: scene index 1196 vs captured 1201
+  mesh 13: scene index 1197 vs captured 1202
+  mesh 14: scene index 1198 vs captured 1203
+skydive-rig-canopy: PASS
+
+=== skydive-rig-harness ((() => {
+  NMS.setTimeFrozen(true);
+  NMS.teleport(0, 0.13, { horizon: true, pitch: -0.27 });
+})(), 15 meshes) world {"drawn":11,"culled":4,"shadowCasters":0}
+┌─────────┬─────┬───────────┬──────────┬───────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs    │ meanAbs  │ range │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼───────────┼──────────┼───────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.001734  │ 1.11e-7  │ 5.757 │ 0.001  │ 0      │ 0         │ '114,279' │
+│ 1       │ 'g' │ 0.001074  │ 1.11e-7  │ 5.708 │ 0      │ 0      │ 0         │ '114,279' │
+│ 2       │ 'b' │ 0.0002074 │ 1.069e-7 │ 4.806 │ 0      │ 0      │ 0         │ '184,301' │
+│ 3       │ 'a' │ 0         │ 0        │ 1     │ 0      │ 0      │ 0         │ ''        │
+└─────────┴─────┴───────────┴──────────┴───────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 1184 vs captured 1190
+  mesh 1: scene index 1185 vs captured 1191
+  mesh 2: scene index 1186 vs captured 1192
+  mesh 3: scene index 1187 vs captured 1193
+  mesh 4: scene index 1188 vs captured 1194
+  mesh 5: scene index 1189 vs captured 1195
+  mesh 6: scene index 1190 vs captured 1196
+  mesh 7: scene index 1191 vs captured 1197
+  mesh 8: scene index 1192 vs captured 1198
+  mesh 9: scene index 1193 vs captured 1199
+  mesh 10: scene index 1194 vs captured 1200
+  mesh 11: scene index 1195 vs captured 1201
+  mesh 12: scene index 1196 vs captured 1202
+  mesh 13: scene index 1197 vs captured 1203
+  mesh 14: scene index 1198 vs captured 1204
+skydive-rig-harness: PASS
+
+=== skydive-rig-altimeter-night ((() => {
+  NMS.setTimeFrozen(true);
+  NMS.teleport(0, 0.13, { horizon: true, pitch: -0.27 });
+})(), 15 meshes) world {"drawn":9,"culled":6,"shadowCasters":0}
+┌─────────┬─────┬──────────┬──────────┬────────┬────────┬────────┬───────────┬──────────┐
+│ (index) │ ch  │ maxAbs   │ meanAbs  │ range  │ pct1e3 │ pct1e2 │ nonFinite │ maxAt    │
+├─────────┼─────┼──────────┼──────────┼────────┼────────┼────────┼───────────┼──────────┤
+│ 0       │ 'r' │ 0.001339 │ 1.386e-7 │ 0.4454 │ 0.002  │ 0      │ 0         │ '191,63' │
+│ 1       │ 'g' │ 0.001886 │ 2.052e-7 │ 0.4001 │ 0.004  │ 0      │ 0         │ '191,63' │
+│ 2       │ 'b' │ 0.002046 │ 3.062e-7 │ 0.5148 │ 0.005  │ 0      │ 0         │ '191,63' │
+│ 3       │ 'a' │ 0        │ 0        │ 1      │ 0      │ 0      │ 0         │ ''       │
+└─────────┴─────┴──────────┴──────────┴────────┴────────┴────────┴───────────┴──────────┘
+notes:
+  mesh 0: scene index 1184 vs captured 1177
+  mesh 1: scene index 1185 vs captured 1178
+  mesh 2: scene index 1186 vs captured 1179
+  mesh 3: scene index 1187 vs captured 1180
+  mesh 4: scene index 1188 vs captured 1181
+  mesh 5: scene index 1189 vs captured 1182
+  mesh 6: scene index 1190 vs captured 1183
+  mesh 7: scene index 1191 vs captured 1184
+  mesh 8: scene index 1192 vs captured 1185
+  mesh 9: scene index 1193 vs captured 1186
+  mesh 10: scene index 1194 vs captured 1187
+  mesh 11: scene index 1195 vs captured 1188
+  mesh 12: scene index 1196 vs captured 1189
+  mesh 13: scene index 1197 vs captured 1190
+  mesh 14: scene index 1198 vs captured 1191
+skydive-rig-altimeter-night: PASS

@@ -1,0 +1,23 @@
+{
+  phase: 'sizes',
+  limit: 1024,
+  lit: 2695,
+  coverage: 0,
+  error: 0.000008821487426757812
+}
+{
+  phase: 'indices',
+  limit: 1024,
+  lit: 2165,
+  coverage: 0,
+  error: 0.000008821487426757812
+}
+{
+  phase: 'updated',
+  limit: 1024,
+  lit: 2726,
+  coverage: 0,
+  error: 0.000008821487426757812
+}
+{ phase: 'clamp', limit: 1024, lit: 61440, coverage: 0, error: 0 }
+{ phase: 'subpixel', limit: 1024, lit: 1, coverage: 0, error: 0 }

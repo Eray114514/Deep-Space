@@ -1,0 +1,266 @@
+npm notice run deep-space@0.42.0 test:full
+npm notice run npm run test:gameplay && npm run test:pointerlock && npm run test:starmap && npm run test:rift && npm run test:astronomy:browser && npm run test:sysview && npm run seamtest && npm run touchtest && npm run test:ship
+npm notice run deep-space@0.42.0 test:gameplay
+npm notice run node tools/gameplaytest.js
+Game booted on webgl2 (requested webgl)
+✓ auto performance keeps the default LiteCloudPass enabled and visible from the surface {"quality":"performance","coverage":0.64,"passExists":true,"passEnabled":true,"activeBodyMatch":true,"liteCloudActive":true,"marchSteps":56,"scale":0.34,"analyticVisible":false,"upperVisible":false,"ok":true}
+✓ every first-person weapon owns an active foreground pass [{"index":0,"weaponId":"PAC9","weaponName":"PAC-9 LONGSHORE","weaponCount":6,"ammo":30,"rendered":true,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.02,-0.0665],"ads":false,"equip":"drawing","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null},{"index":1,"weaponId":"KR7","weaponName":"KR-7 CARBINE","weaponCount":6,"ammo":30,"rendered":true,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.04,-0.122],"ads":false,"equip":"drawing","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null},{"index":2,"weaponId":"KR7_VANTAGE","weaponName":"KR-7 VANTAGE","weaponCount":6,"ammo":20,"rendered":true,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.04,-0.122],"ads":false,"equip":"drawing","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":0},{"index":3,"weaponId":"VESPER9","weaponName":"VESPER 9","weaponCount":6,"ammo":36,"rendered":true,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.034,-0.1165],"ads":false,"equip":"drawing","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null},{"index":4,"weaponId":"M12","weaponName":"M12 BREACHER","weaponCount":6,"ammo":8,"rendered":true,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,0.0145,-0.166],"ads":false,"equip":"drawing","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null},{"index":5,"weaponId":"STRIX9","weaponName":"STRIX 9","weaponCount":6,"ammo":18,"rendered":true,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.0005,-0.017342950708423625],"ads":false,"equip":"drawing","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null}]
+✓ parked ship is in boarding range (22.1 m)
+✓ F at exterior tail opens the cargo ramp
+✓ walking up the cargo ramp enters interior walk and auto-holsters the rifle
+✓ user gesture unlocks procedural WebAudio
+✓ browser context menu is suppressed on the flight canvas
+✓ takeoff retains a valid flight camera owner (chase)
+✓ RMB drives boost state (1.00)
+✓ RMB materially accelerates ship (8 -> 415 m/s)
+✓ RMB reaches the physical governor and full gauge deflection (415 / 417 m/s)
+✓ RMB release clears boost cleanly
+✓ pulse raises the numeric speed above the governor without over-driving the pointer (18443 > 1969 m/s)
+✓ Space pulse engages inside atmosphere (62630 m altitude)
+✓ Space pulse produces a bounded forward displacement (2318 m)
+✓ Space pulse spends one fuel charge and ends (140.0 -> 122.0)
+✓ normal space view contains no planet identifiers or target card
+✓ north pole approach follows the crosshair without climbing (277200 -> 276468 m, 7.7° slip)
+✓ south pole approach follows the crosshair without climbing (277200 -> 276479 m, 8.0° slip)
+✓ equator approach follows the crosshair without climbing (277200 -> 276591 m, 14.5° slip)
+✓ recall returns the ship to a nearby safe landing candidate
+✓ Escape opens the flight-computer pause surface
+✓ sunset command resumes play (warp window unavailable on this clock)
+✓ ephemeris time returns to normal after the sunset crossing
+Game booted on webgl2 (requested webgl)
+✓ resumed Pointer Lock immediately owns camera look input
+✓ home planet provides a sunlit > 600 m deep ocean test column
+✓ deep ocean hover above 420 m sea clearance hides the dive prompt
+✓ deep ocean hover at 150 m sea clearance shows DIVE [L] prompt (1474 m above seabed)
+✓ KeyL over deep ocean begins seabed landing sequence
+✓ KeyL over deep ocean completes seamless landing into pilot seat on seabed
+Game booted on webgl2 (requested webgl)
+✓ startDevServer enables infinite pulse on localhost (fuel=140, hud=∞)
+✓ infinite pulse taps and charged holds spend zero fuel (72935 m, fuel=140)
+Game booted on webgl2 (requested webgl)
+✓ infinitePulse=0 restores standard finite pulse fuel on dev server
+DONE - gameplay loop checks passed, no page errors
+npm notice run deep-space@0.42.0 test:pointerlock
+npm notice run node tools/pointerlocktest.js
+Game booted on webgpu (requested auto)
+PASS: resume reacquires Pointer Lock and immediately restores camera input.
+npm notice run deep-space@0.42.0 test:starmap
+npm notice run node tools/starmaptest.js
+Game booted on webgl2 (requested webgl)
+PASS: canonical star-map projection and picking stay aligned across 4 zoom levels
+npm notice run deep-space@0.42.0 test:rift
+npm notice run node tools/rifttest.js
+Game booted on webgpu (requested webgpu)
+✓ a cloudy neighboring planet is available for the rift route
+✓ route protocol takes visual focus and retires the flight HUD
+✓ hovering a route gives the chosen protocol a distinct active state
+✓ route choice remains fully inside a 640 px viewport
+✓ rift click immediately dispatches fold-nav sync and dismisses route selector
+✓ rift opening tears from planar seam with live far composite (seam 1.00, open 0.15, burst 0.99)
+✓ route gesture unlocks procedural audio
+✓ stable planar lane renders the destination at the flight lane profile dimensions
+✓ stable opening dispatches fold-nav open and keeps the real flight HUD available
+✓ per-pixel portal composite is active with a rendered far-view texture
+✓ destination scene remains isolated from the source-world main pass
+✓ far-view lease restores source-world stars, ship and fog after drawing
+✓ destination atmosphere and cloud shells stay bounded to the selected planet
+✓ rift reuses the destination prepared when the route selector opened
+✓ far view binds the selected planet's atmosphere and clouds (0.72 coverage, atmo=planet-1, cloud=planet-1)
+✓ portal composite occludes behind near source geometry and reveals far pixels through the opening ({"unoccluded":{"center":[0,249,249],"corner":[255,0,255]},"occluded":{"center":[255,0,255],"corner":[255,0,255]}})
+✓ stable passage edge remains visibly alive (22599 changed pixels)
+✓ destination stellar light is continuous across the threshold (max Δ 0.00000)
+✓ threshold crossing triggers the dedicated closing cue
+✓ threshold handoff dispatches fold-nav clear
+✓ closing fold stays behind the forward view and skips rear composite (8 sampled frames)
+✓ destination final-image exposure stays continuous across threshold (max RGB mean Δ 2.97)
+✓ destination pixels stay continuous across threshold (mean Δ 3.45, >12/255: 4.90%)
+✓ fold closes and composites off cleanly after traversal
+✓ gasGiant destination is available
+✓ gasGiant holds at the world-anchored glowing seam while preparing without hiding HUD or black aperture (drift=0.0000)
+✓ gasGiant completes portal preparation without terrain-quadtree calls
+✓ gasGiant passage opens and renders
+✓ gasGiant destination surface is opaque inside the portal
+✓ gasGiant passage reaches the selected destination
+✓ gasGiant arrival restores the flight HUD
+✓ iceGiant destination is available
+✓ iceGiant holds at the world-anchored glowing seam while preparing without hiding HUD or black aperture (drift=0.0000)
+✓ iceGiant completes portal preparation without terrain-quadtree calls
+✓ iceGiant passage opens and renders
+✓ iceGiant destination surface is opaque inside the portal
+✓ iceGiant passage reaches the selected destination
+✓ iceGiant arrival restores the flight HUD
+✓ a cloudy destination is available for cockpit off-axis crossing
+✓ cockpit off-axis free flight crosses the planar lane directly
+✓ free lateral approach preserves oblique velocity without axis pull (Δ 1.59e-15)
+✓ off-axis lateral position, velocity and orientation carry through cleanly (x=510.0, y=-212.2, velΔ=1.93e-15, qΔ=0.0000)
+✓ cockpit angular smoothing does not spike across crossing (angVel=0.152)
+✓ cloud temporal history stays valid across cockpit off-axis handoff (valid=true, body=planet-0)
+✓ a destination is available for cancel and normal flight approach checks
+✓ KeyX cancels an in-flight fold route and restores flight HUD state
+✓ cancel-fold-route custom event cancels the route and dispatches fold-nav clear
+✓ normal flight input during load crosses world-anchored portal without debug staging (speed=5203.5)
+Game booted on webgpu (requested webgpu)
+✓ stellar warp accepts the real button immediately (pre-click terrain warming, water waiting)
+✓ stellar warp hides the complete cockpit HUD
+✓ perspective warp starflow remains visibly alive (268441 changed pixels)
+✓ stellar warp completes in the selected destination system
+✓ stellar warp restores finite navigation state and the base camera (fov 52.00 vs 52.00, warp 0)
+✓ arrival medium belongs to the selected body (伊庇鲁斯星)
+✓ stellar warp arrival produces no uncaptured WebGPU errors (0)
+✓ stellar warp has no frozen-effect frame gaps (p95 16.6 ms, max 45.8 ms, spool 112.6 ms)
+✓ stellar warp leaves no old-system planet or ring near the arrival camera (0)
+✓ post-warp controls and rendered frames remain live (7007.2 m, 146 frames)
+✓ post-warp forward flight visibly changes the final image (318727 changed pixels)
+✓ black-hole fold closes in the selected system and resumes flight
+✓ rift shaders compile without browser errors
+✓ rift traversal produces no page errors
+captures: C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-rLvtKo\deep-space-route-choice.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-rLvtKo\deep-space-route-choice-mobile.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-rLvtKo\deep-space-rift-opening.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-rLvtKo\deep-space-rift-open-a.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-rLvtKo\deep-space-rift-open-b.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-rLvtKo\deep-space-rift-threshold.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-rLvtKo\deep-space-rift-arrival.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-rLvtKo\deep-space-warp-tunnel-a.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-rLvtKo\deep-space-warp-tunnel-b.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-rLvtKo\deep-space-warp-arrival.png, C:\Users\Eray0\AppData\Local\Temp\deep-space-rift-rLvtKo\deep-space-warp-moved.png
+DONE - spatial-rift browser checks passed
+npm notice run deep-space@0.42.0 test:astronomy:browser
+npm notice run node tools/astroplaytest.js
+Game booted on webgpu (requested auto)
+✓ Chinese system proper name is primary (法拉第星系)
+✓ fictional research catalogue is secondary (AF J0344+7331-P0P0P0)
+✓ fixed QA seed exposes both stars of a binary system
+✓ system contains a generated giant planet
+✓ large weather systems add coverage without removing base clouds (1040 base / 1371 total / 0 lost)
+✓ clock advances at 60× (0.0204 h / 1.23 s)
+✓ star map freezes the celestial clock
+✓ photo mode freezes celestial and environment animation
+✓ next sunrise is calculable from the body frame
+✓ surface lighting follows the sun (0.00 night / 1.00 day)
+✓ snow mask rejects vegetation (253 snow samples, 0 violations)
+✓ debug landing resolves a snow-covered QA site
+✓ snowfield camera is above matching rendered terrain (1.70 m analytic / 1.58 m rendered)
+✓ walker and parked ship stay body-local through half a rotation (0.0000 m / 0.0000 m drift)
+✓ their universe-space position moves with the planet (10,210,711 m)
+✓ gas giants never accept landing
+✓ pressure autopilot pulls the ship above the critical layer
+DONE - astronomy browser proof passed; screenshots in D:\Eray0\Documents\_GitRES\Game\深空\test-results\astronomy
+npm notice run deep-space@0.42.0 test:sysview
+npm notice run node tools/sysviewtest.js
+PASS: sysview planetary webgl2, 8 shader materials
+PASS: sysview black-hole webgl2, 4 shader materials
+PASS: sysview switch webgl2, 11 shader materials
+npm notice run deep-space@0.42.0 seamtest
+npm notice run node tools/seamtest.js
+Game booted on webgpu (requested auto)
+phase 1 — static shimmer at 15 altitudes (seed=EUCLID)
+✓ alt    566779 m  (factor 2): static (4 px, max Δ16)
+✓ alt    340225 m  (factor 1.2): static (8 px, max Δ25)
+✓ alt    198628 m  (factor 0.7): static (5 px, max Δ26)
+✓ alt    113671 m  (factor 0.4): static (3 px, max Δ22)
+✓ alt     62696 m  (factor 0.22): static (1 px, max Δ10)
+✓ alt     34377 m  (factor 0.12): static (0 px, max Δ5)
+✓ alt     18801 m  (factor 0.065): static (0 px, max Δ3)
+✓ alt     10305 m  (factor 0.035): static (0 px, max Δ4)
+✓ alt      5491 m  (factor 0.018): static (1 px, max Δ13)
+✓ alt      2942 m  (factor 0.009): static (0 px, max Δ3)
+✓ alt      1668 m  (factor 0.0045): static (0 px, max Δ6)
+✓ alt       960 m  (factor 0.002): static (0 px, max Δ4)
+✓ alt       620 m  (factor 0.0008): static (1 px, max Δ10)
+✓ alt       479 m  (factor 0.0003): static (1 px, max Δ9)
+✓ alt       422 m  (factor 0.0001): static (0 px, max Δ6)
+phase 2 — continuous descent (no settling)
+  descent: hardSwaps=0 (worst 0.0px), instantCollapses=0 (worst 0.0px)
+✓ descent seamless
+phase 3 — landing + takeoff flow
+  takeoff: hardSwaps=0 (worst 0.0px), instantCollapses=0 (worst 0.0px)
+✓ takeoff seamless
+SEAM TEST: all seamless
+npm notice run deep-space@0.42.0 touchtest
+npm notice run node tools/touchtest.js
+Game booted on webgpu (requested auto)
+✓ touch mode detected
+✓ touch hints shown
+✓ joystick hidden in space
+✓ drag rotates the view
+✓ pinch-out flies forward (moved 22364 m)
+✓ altitude dropped toward planet (623 → 601 km)
+✓ tap on planet starts fly-to
+✓ joystick visible when walking
+✓ joystick drives the walker (speed 5.8 m/s)
+✓ walker actually moved (6.7 m)
+✓ jump button jumps (peak 3.16 m)
+✓ ship button starts boarding (state=boarding)
+✓ boarding swaps surface actions for cabin controls
+✓ cabin action closes the open ramp
+✓ cabin action opens the ramp again
+✓ finger drag turns the player in the cabin
+✓ cabin joystick moves the player through the hold
+DONE — all touch checks passed, no page errors
+npm notice run deep-space@0.42.0 test:ship
+npm notice run node tools/halcyon-playtest.js && node tools/shipdynamicstest.js
+Game booted on webgl2 (requested webgl)
+booted
+✓ 01-chase
+✓ V cuts directly to the cockpit mount
+✓ V cuts directly to the chase mount
+✓ V cuts directly to the cockpit mount
+cockpit: {"mode":"cockpit","blend":1,"state":"space","p":[-3.9635209257210064,-2.610178333025753,-6.243834634355284],"glass":{"exists":true,"visible":true,"reflectedRoom":true,"reflectedScreen":true}}
+✓ canopy reflects the baked cockpit and live screen {"exists":true,"visible":true,"reflectedRoom":true,"reflectedScreen":true}
+✓ 02-cockpit
+✓ cockpit steering builds damped ship angular velocity (0.141 rad, peak 0.196 rad/s)
+✓ cockpit frame supplies physical turn feedback (peak 0.0091 rad relative motion)
+✓ F keeps the seat-track stand-up transition live (seatT=0.086)
+✓ airborne F transition keeps the already-warmed foreground render variant
+✓ airborne hull cruises throughout stand-up (2.6 m, 59 m/s)
+shipwalk: {"mode":"cockpit","shipwalk":true,"state":"shipwalk","pos":[0,0,-5.64]}
+✓ 03-interior-hold
+✓ interior head-look leaves hull attitude fixed (0.00e+0 rad)
+✓ automatic cruise remains engaged after standing settles (59 m/s)
+✓ standing pilot walks from the flight deck into the mid-deck (z -3.20)
+✓ 04-interior-corridor
+back in seat: {"mode":"cockpit","shipwalk":false,"state":"space"}
+✓ 05-back-in-seat
+✓ KeyL from 3rd-person chase enters seamless landing
+✓ 06-landing-chase-sweep
+landed from chase: {"trace":{"frames":86,"maxPosStepLocal":10.54103215691767,"maxAngRadPerFrame":0.08993994474686295,"states":["landing","landed"]},"state":"landed","shipView":{"viewMode":"cockpit","viewBlend":1,"parkedCamBlend":1,"shipwalk":false,"walkPos":[0,0,-5.64],"walkYaw":3.141592653589793,"rampT":0,"rampTarget":0,"rampWalkable":false,"seatT":1},"weapon":{"index":0,"weaponId":"PAC9","weaponName":"PAC-9 LONGSHORE","weaponCount":6,"ammo":30,"rendered":false,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.02,-0.0665],"ads":false,"equip":"holstered","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null},"hudWalkClass":false}
+✓ 3rd-person landing finishes seated in 1st-person cockpit (landed, cockpit)
+✓ zero camera cut across 3rd-person landing -> cockpit glide (max dPos=10.54 m, max dAngle=0.090 rad)
+✓ rifle stays holstered and hidden while seated in landed ship {"index":0,"weaponId":"PAC9","weaponName":"PAC-9 LONGSHORE","weaponCount":6,"ammo":30,"rendered":false,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.02,-0.0665],"ads":false,"equip":"holstered","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null}
+✓ 07-landed-cockpit
+✓ rifle cannot be drawn or fired inside the ship cabin {"weapon":{"index":0,"weaponId":"PAC9","weaponName":"PAC-9 LONGSHORE","weaponCount":6,"ammo":30,"rendered":false,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.02,-0.0665],"ads":false,"equip":"holstered","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null},"hudWalk":false,"hudShipwalk":true}
+✓ 08-cabin-ramp-open
+✓ stepping off the ramp onto the planet triggers the PAC-9 draw animation {"index":0,"weaponId":"PAC9","weaponName":"PAC-9 LONGSHORE","weaponCount":6,"ammo":30,"rendered":true,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.02,-0.0665],"ads":false,"equip":"drawing","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null}
+✓ walking down the cargo ramp hands off seamlessly to surface walk (14.74 m walked, ship 27.8 m behind)
+✓ 09-walked-out-rifle-drawn
+✓ G key toggles manual holster and draw on foot
+✓ stepping onto the ramp into the cabin automatically holsters the rifle {"index":0,"weaponId":"PAC9","weaponName":"PAC-9 LONGSHORE","weaponCount":6,"ammo":30,"rendered":true,"assetLoaded":true,"reloading":false,"reloadProgress":0,"magazine":[0,-0.02,-0.0665],"ads":false,"equip":"holstering","stance":"stand","crouching":false,"sliding":false,"grenades":3,"scopeEyeBox":null}
+✓ 10-walked-in-auto-holster
+✓ 11-landed-chase
+✓ Space launches from parked 3rd-person chase view
+✓ 12-takeoff-chase
+✓ 3rd-person takeoff hands off seamlessly to 3rd-person space flight
+✓ 1st-person cockpit landing stays in 1st-person cockpit
+✓ 1st-person landing settles directly in 1st-person cockpit
+✓ Space launches directly from 1st-person cockpit
+✓ 1st-person takeoff hands off seamlessly to 1st-person cockpit flight
+DONE - no page errors
+Game booted on webgl2 (requested webgl)
+01-chase
+02-flight-deck
+03-station
+03b-instrument-mount
+03c-port-console
+03d-pedals
+04f-stairs-aft
+04-berth
+04b-berth-detail
+04e-desk
+04c-galley
+04d-wash-station
+05-field-bay
+05b-scanner
+05c-locker-open
+05d-ramp-seal
+06-parked
+06a-pressure-hatch
+06a-pressure-hatch-open
+06e-ramp-side
+06b-quarter
+06c-nose
+06d-nose-gear
+07-boarding
+08-ground-flight-deck
+PASS: printed atlas, live displays, seat, cassette, lockers, lamps, elevons, survey gimbal, engine shutdown and boarding route

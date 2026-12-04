@@ -1,0 +1,15 @@
+npm notice run deep-space@0.42.0 test:smoke
+npm notice run node tools/browsertest.js
+Game booted on webgpu (requested auto)
+boot in 23.0s
+✓ no pageerror during boot
+✓ no shader errors during boot
+✓ system name generated (法拉第星系)
+✓ system has stars (2) and bodies (10)
+✓ 10 planets generated
+✓ canvas renders non-empty content (luma RMS 124.0)
+✓ pointer lock relays mouse motion to camera
+- rigid TAA history: WebGL pipeline only (skipped on WebGPU)
+✓ Escape opens the pause surface
+
+PASS: browser smoke

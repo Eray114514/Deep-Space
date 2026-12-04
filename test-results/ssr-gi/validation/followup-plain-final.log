@@ -1,0 +1,66 @@
+
+=== plain-labels ((async () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  NMS.land(0, 0, 'meadow');
+  NMS.setLocalSunAltitude(0, 38);
+  NMS.setTimeFrozen(true);
+  await sleep(2500);
+  const { surfaceGameplay: g, walkCtl } = NMS._internals;
+  const p = NMS._planet(0);
+  const o = g.campOriginLocal.clone();
+  const up = o.clone().normalize();
+  const away = g.campAxes[0].clone().addScaledVector(g.campAxes[2], 0.6).projectOnPlane(up).normalize();
+  const eyeDir = o.clone().addScaledVector(away, 26).normalize();
+  const eye = eyeDir.multiplyScalar(p.surfaceRadius(eyeDir) + 1.7);
+  const look = o.clone().addScaledVector(up, 1.5).sub(eye).normalize();
+  walkCtl.enter(p, eye, look);
+  walkCtl.update(0.001);
+  walkCtl.enter(p, eye, look);
+  walkCtl.update(0.001);
+})(), 5 meshes) world {"drawn":5,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬──────────┬─────────────┬────────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs   │ meanAbs     │ range  │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼──────────┼─────────────┼────────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.002327 │ 0.000003275 │ 0.3724 │ 0.045  │ 0      │ 0         │ '57,139'  │
+│ 1       │ 'g' │ 0.002601 │ 0.000002775 │ 0.3114 │ 0.035  │ 0      │ 0         │ '109,115' │
+│ 2       │ 'b' │ 0.001544 │ 0.000001595 │ 0.2277 │ 0.004  │ 0      │ 0         │ '187,136' │
+│ 3       │ 'a' │ 0.006032 │ 0.00000878  │ 1      │ 0.254  │ 0      │ 0         │ '187,136' │
+└─────────┴─────┴──────────┴─────────────┴────────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 1219 vs captured 1356
+  mesh 1: scene index 1220 vs captured 1357
+  mesh 2: scene index 1221 vs captured 1358
+  mesh 3: scene index 1222 vs captured 1359
+  mesh 4: scene index 1223 vs captured 1360
+plain-labels: PASS
+
+=== plain-fx-decals ((async () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  NMS.land(0, 0, 'meadow');
+  NMS.setLocalSunAltitude(0, 38);
+  NMS.setTimeFrozen(true);
+  await sleep(2500);
+  const { surfaceGameplay: g, walkCtl } = NMS._internals;
+  const p = NMS._planet(0);
+  const o = g.campOriginLocal.clone();
+  const up = o.clone().normalize();
+  const away = g.campAxes[0].clone().addScaledVector(g.campAxes[2], 0.6).projectOnPlane(up).normalize();
+  const eyeDir = o.clone().addScaledVector(away, 26).normalize();
+  const eye = eyeDir.multiplyScalar(p.surfaceRadius(eyeDir) + 1.7);
+  const look = o.clone().addScaledVector(up, 1.5).sub(eye).normalize();
+  walkCtl.enter(p, eye, look);
+  walkCtl.update(0.001);
+  walkCtl.enter(p, eye, look);
+  walkCtl.update(0.001);
+})(), 1 mesh) world {"drawn":1,"culled":0,"shadowCasters":0}
+┌─────────┬─────┬──────────┬─────────────┬────────┬────────┬────────┬───────────┬───────────┐
+│ (index) │ ch  │ maxAbs   │ meanAbs     │ range  │ pct1e3 │ pct1e2 │ nonFinite │ maxAt     │
+├─────────┼─────┼──────────┼─────────────┼────────┼────────┼────────┼───────────┼───────────┤
+│ 0       │ 'r' │ 0.005844 │ 0.00000169  │ 0.3658 │ 0.025  │ 0      │ 0         │ '211,326' │
+│ 1       │ 'g' │ 0.005485 │ 0.000001436 │ 0.3311 │ 0.01   │ 0      │ 0         │ '211,326' │
+│ 2       │ 'b' │ 0.004595 │ 9.875e-7    │ 0.2802 │ 0.003  │ 0      │ 0         │ '211,326' │
+│ 3       │ 'a' │ 0.008469 │ 0.000005965 │ 1      │ 0.096  │ 0      │ 0         │ '211,326' │
+└─────────┴─────┴──────────┴─────────────┴────────┴────────┴────────┴───────────┴───────────┘
+notes:
+  mesh 0: scene index 931 vs captured 872
+plain-fx-decals: PASS
