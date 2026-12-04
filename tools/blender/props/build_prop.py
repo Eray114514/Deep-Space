@@ -26,11 +26,15 @@ ap.add_argument('--prop', required=True)
 ap.add_argument('--out', required=True)
 ap.add_argument('--shots', default=None)
 ap.add_argument('--samples', type=int, default=128)
+ap.add_argument('--texture-size', type=int, default=1024)
+ap.add_argument('--no-textures', action='store_true')
 args = ap.parse_args(argv)
 
 module = importlib.import_module(args.prop.replace('-', '_'))
 prop = module.build()
 prop.finalize()
+if not args.no_textures:
+    common.bake_textures(prop, args.texture_size)
 os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
 prop.export(args.out)
 
