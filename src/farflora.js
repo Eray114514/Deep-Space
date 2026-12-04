@@ -356,9 +356,10 @@ export class FarFlora {
     if (!planet) return;
     const flora = planet.flora || (planet.flora = buildFlora(planet));
     const trees = flora.trees;
+    const speciesList=this.speciesForField?.(planet) || trees.species;
     this.tiers = TIERS.map((tier) => ({
       tier,
-      meshes: trees.species.map((species) => {
+      meshes: speciesList.map((species,index) => {
         // the planet owns the species geometry; the per-instance attributes
         // live on this field's own shallow copy
         const geometry = species.geometries[tier.geometry].clone();
@@ -369,7 +370,8 @@ export class FarFlora {
         const aBorn = new THREE.InstancedBufferAttribute(new Float32Array(capacity).fill(-100), 1);
         aBorn.setUsage(THREE.DynamicDrawUsage);
         geometry.setAttribute('aBorn', aBorn);
-        const foliage = { map: trees.atlas, alphaTest: 0.40, vertexColors: true, side: THREE.DoubleSide };
+        const atlas=species.atlas || trees.atlas;
+        const foliage = { map: atlas, alphaTest: 0.40, vertexColors: true, side: THREE.DoubleSide };
         // Keep uniform direct and ambient diffuse lighting across every tree
         // level so no tier flashes specular silver in sunlight.
         const crown = new THREE.MeshLambertMaterial(foliage);
@@ -380,18 +382,19 @@ export class FarFlora {
         im.userData.plantCapacity=tier.cap;
         if (this.field) im.userData.crownWidth=species.width;
         im.name = 'trees:' + tier.name + ':' + species.name;
+        if (index>=2) im.name+=':'+index;
         im.userData.vegetationKind = tier.name;
         im.count = 0;
         im.visible = false;
         im.frustumCulled = false;
         im.receiveShadow = true;
         im.castShadow = tier.shadow;
-        if (this.cascadeShadows) im.userData.cascadeCasterMin = this.field ? 0 : tier.lo * (1 - BAND_JITTER) * SHADOW_MID_FRAC;
+        if (this.cascadeShadows) im.userData.cascadeCasterMin = tier.lo * (1 - BAND_JITTER) * (this.field ? 0.42 : SHADOW_MID_FRAC);
         if (tier.shadow) {
           // Slightly firmer alphaTest (0.28 vs 0.40) keeps leafy shadow silhouettes
           // solid across shadow texels without binary pinhole flickering.
           im.customDepthMaterial = applyTreeField(new THREE.MeshDepthMaterial({
-            depthPacking: THREE.RGBADepthPacking, map: trees.atlas, alphaTest: 0.28,
+            depthPacking: THREE.RGBADepthPacking, map: atlas, alphaTest: 0.28,
             side: THREE.DoubleSide,
           }), this.uniforms, tier, true);
         }

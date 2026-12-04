@@ -5,6 +5,7 @@ import { GROW } from '../shaders.js';
 import { SurfaceCells } from './surface-cells.js';
 import { fieldFootprints } from './plant-footprints.js';
 import { vegetationDisturbance } from './disturbance.js';
+import { fieldSpecies } from './field-species.js';
 
 const delta=new THREE.Vector3();
 const reach={near:160,mid:430,far:1580,horizon:Infinity,grassNear:16,grassMid:48,grassFar:Infinity,shrub:Infinity};
@@ -25,7 +26,10 @@ function publish(field,mesh,camera,kind,density,index=0) {
 export class GpuScatter extends Scatter {
   constructor(options) {
     super(options);
-    this.field=new SurfaceCells(false,options.grassRadius);
+    this.profile=options.profile;
+    this.field=new SurfaceCells(false,this.profile.grassReach);
+    this.field.lodScale=this.profile.lodScale;
+    this.field.stride=22;
   }
 
   update(planet,camera,alt,budget=this.streamBudgetMs) {
@@ -40,7 +44,10 @@ export class GpuScatter extends Scatter {
     this.frame.uniforms.uScatterCam.value.copy(camera).sub(f.origin);
     this.frame.uniforms.uScatterFade.value.set(0,0);
     GROW.value=1;
-    for (const [kind,mesh] of Object.entries(this.meshes)) publish(f,mesh,camera,kind==='shrub' ? 2 : 0,this.grassDensity);
+    for (const [kind,mesh] of Object.entries(this.meshes)) {
+      const shrub=kind==='shrub';
+      publish(f,mesh,camera,shrub ? 2 : 0,this.grassDensity*(shrub ? this.profile.shrub : this.profile.grass));
+    }
   }
 
   debugStats() {
@@ -56,8 +63,13 @@ export class GpuScatter extends Scatter {
 export class GpuFarFlora extends FarFlora {
   constructor(options) {
     super(options);
-    this.field=new SurfaceCells(true,4400);
+    this.field=new SurfaceCells(true,options.profile.treeReach);
+    this.field.lodScale=options.profile.lodScale;
+    this.field.variants=options.profile.variants;
+    this.density*=options.profile.tree;
   }
+
+  speciesForField(planet) { return fieldSpecies(planet,this.field.variants); }
 
   pending() { return Number(Boolean(this.planet && this.field.job)); }
 
@@ -106,6 +118,7 @@ export class GpuFarFlora extends FarFlora {
       for (const m of meshes) { m.sampleVegetation=true; levels[tier.name]+=m.visible ? m.vegetationDrawn||0 : 0; }
     }
     return {...this.metrics,pending:this.pending(),cachedTiles:this.field.cache.size,activeTiles:this.field.cells.length,
-      instances:Object.values(levels).reduce((a,b)=>a+b,0),levels,origin:this.origin.toArray(),sortLag:0};
+      instances:Object.values(levels).reduce((a,b)=>a+b,0),levels,origin:this.origin.toArray(),sortLag:0,
+      variants:this.field.variants,extraSpeciesBuildMs:this.planet?.flora?.fieldTrees?.buildMs||0};
   }
 }
