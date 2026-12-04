@@ -3,10 +3,22 @@
 // the same star, planet and post chain light every angle.
 //
 //   node tools/ship-shots.js [view,view,...]
+//   node tools/ship-shots.js --isobath [--out dir] [--only id,id] [--renderer webgpu|webgl] [--no-compare]
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
 import { launchBrowser, launchHardwareBrowser, resolveSystemChromePath } from './browser.js';
 import { launchTestBrowser, openTestGame, testRenderer } from './test-renderer.js';
+
+const cliArgs = process.argv.slice(2);
+const isIsobathMode = cliArgs.includes('--isobath')
+  || cliArgs[0] === 'isobath'
+  || (cliArgs.includes('--mode') && cliArgs[cliArgs.indexOf('--mode') + 1] === 'isobath');
+
+if (isIsobathMode) {
+  const { runIsobathShots } = await import('./ship-shots-isobath.js');
+  await runIsobathShots(cliArgs);
+  process.exit(process.exitCode || 0);
+}
 
 const OUT = process.env.SHOT_OUT || 'screenshots/ship';
 await mkdir(OUT, { recursive: true });
