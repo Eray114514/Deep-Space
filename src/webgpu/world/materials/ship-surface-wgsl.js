@@ -17,7 +17,7 @@ const layout = [
   ['uWorldToShip', 'mat4x4f'], ['uCabinIndirect', 'f32'], ['uShipCockpitWindow', 'f32'],
   ['normalScale', 'vec2f'], ['mapTransform', 'mat3x3f'], ['emissiveTransform', 'mat3x3f'], ['normalTransform', 'mat3x3f'],
   ...Object.keys(shipAmbient).map((k) => [k, k === 'uShipPlanetCos' ? 'f32' : 'vec3f']),
-  ['uShipTime', 'f32'], ['uShipEnginePower', 'f32'], ...ENVMAP_CUBE_UV_LAYOUT,
+  ['uShipTime', 'f32'], ['uShipEnginePower', 'f32'], ['uGlassInterior', 'f32'], ['uGlassBack', 'f32'], ...ENVMAP_CUBE_UV_LAYOUT,
 ];
 
 const probe = /* wgsl */`
@@ -75,6 +75,8 @@ struct ShipUniforms { ${layout.map(([n,t]) => n+': '+t+', ').join('\n')} }
 ${normalMap ? `@group(2) @binding(7) var embossed: texture_2d<f32>;
 @group(2) @binding(8) var embossedSampler: sampler;
 ${TANGENT_FRAME_WGSL}` : ''}
+${glass ? `@group(2) @binding(9) var cockpitPano: texture_2d<f32>;
+@group(2) @binding(10) var cockpitPanoSampler: sampler;` : ''}
 ${ENVMAP_CUBE_UV_WGSL}
 ${probe}
 ${spec ? SHIP_FUNCTIONS : ''}
@@ -202,6 +204,7 @@ fn clearcoatDirect(light: IncidentLight, view: vec3f, n: vec3f, rough: f32) -> v
   RE_IndirectSpecular(radiance, ibl, coatRadiance, geometryPosition, normal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   clearcoatSpecularIndirect += coatRadiance*EnvironmentBRDF(geometryClearcoatNormal, geometryViewDir, vec3f(0.04), 1.0, clearcoatRoughness);
   reflectedLight.indirectDiffuse += material.diffuseContribution * i.baked * U.uCabinIndirect;
+  var glassOut = vec4f(0);
   ${chunks.lights_fragment_end || (glass ? GLASS_COAT : '')}
   var outgoing = (reflectedLight.directDiffuse+reflectedLight.indirectDiffuse)
     +(reflectedLight.directSpecular + reflectedLight.indirectSpecular) + totalEmissiveRadiance;
@@ -210,7 +213,7 @@ fn clearcoatDirect(light: IncidentLight, view: vec3f, n: vec3f, rough: f32) -> v
     outgoing = outgoing * (1.0 - U.clearcoat * Fcc) + (clearcoatSpecularDirect + clearcoatSpecularIndirect) * U.clearcoat;
   }
   if (U.fog > 0.5) { outgoing = applyFog(outgoing, vViewPosition.z); }
-  return vec4f(outgoing, ${glass ? 'diffuseColor.a' : '1.0'});
+  return ${glass ? 'glassOut' : 'vec4f(outgoing, 1.0)'};
 }`;
 }
 
@@ -273,6 +276,9 @@ export function portShipSurface(material, spec = null, lamp = null, glass = fals
       boxMax: { get value() { return box()?.max || origin; } },
       uCabinIndirect: { get value() { return cabinIndirect?.value ?? 0; } },
       uShipCockpitWindow: { get value() { return material.userData.cockpitWindowUniform?.value ?? 0; } },
+      uGlassInterior: { get value() { return material.userData.glassInterior?.value ?? 0; } },
+      uGlassBack: { get value() { return material.userData.glassBack?.value ?? 0; } },
+      cockpitPano: { get value() { return material.userData.cockpitPanorama ?? null; } },
     },
     attributes: [['position', 'vec3f'], ['normal', 'vec3f'], ['uv', 'vec2f'],
       ['aPaint', 'vec4f'], ['aCabinIrradiance', 'vec3f']],
@@ -281,12 +287,13 @@ export function portShipSurface(material, spec = null, lamp = null, glass = fals
       { binding: 3, uniform: 'map', sampler: { binding: 4 } },
       { binding: 5, uniform: 'emissiveMap', sampler: { binding: 6 } },
       ...(material.normalMap ? [{ binding: 7, uniform: 'normalMap', sampler: { binding: 8 } }] : []),
+      ...(glass ? [{ binding: 9, uniform: 'cockpitPano', sampler: { binding: 10 } }] : []),
     ],
     phase: glass ? 'transparent' : 'opaque',
     get state() {
       return {
         cullMode: material.side === THREE.DoubleSide ? 'none' : material.side === THREE.BackSide ? 'front' : 'back',
-        blend: glass ? 'alpha' : 'none',
+        blend: glass ? 'premultiplied' : 'none',
         depthWrite: material.depthWrite,
         depthTest: material.depthTest,
         // Colour targets use reversed depth, so pulling a decal forward

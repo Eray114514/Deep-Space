@@ -651,6 +651,20 @@ export class Ship {
     this.parkAmt = 1;
   }
 
+  /**
+   * The canopy's outer coat blends over the flight deck, and layers are drawn
+   * one after another: it has to ride whichever layer draws the deck behind it.
+   */
+  setCanopyBehindDrawn(drawn) {
+    const layer = drawn && this.separateInterior ? SHIP_INTERIOR_LAYER
+      : this.foregroundOnly ? SHIP_FOREGROUND_LAYER : 0;
+    if (this.canopyCoatLayer === layer) return;
+    this.canopyCoatLayer = layer;
+    this.group.traverse((object) => {
+      if (object.name === 'canopy-coat' || object.name === 'canopy-back') object.layers.set(layer);
+    });
+  }
+
   setForegroundOnly(enabled) {
     if (this.foregroundOnly === enabled) return;
     this.foregroundOnly = enabled;
@@ -660,6 +674,8 @@ export class Ship {
     for (const hardpoint of this.hardpoints || []) hardpoint.layers.set(layer);
     this.int?.group.traverse((object) => object.layers.set(
       this.separateInterior ? SHIP_INTERIOR_LAYER : layer));
+    this.canopyCoatLayer = null;
+    this.setCanopyBehindDrawn(!enabled);
     // the light rig is absent on headless test doubles
     this.sun?.layers.set(layer);
     this.sun?.target.layers.set(layer);

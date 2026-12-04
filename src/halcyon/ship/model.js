@@ -25,6 +25,79 @@ import { createSurfaceLibrary, shipAmbient } from './surfaces.js';
 /* `?shipassets=/some/dir/` on the dev server loads halcyon.glb and the probe
    panoramas from another folder, so a build in progress can be judged in the
    real renderer before it replaces the shipped file. */
+/* The canopy seen from outside, for the WebGL 2 renderer. It mirrors GLASS_COAT
+   in src/webgpu/world/materials/ship-finish-chunks.js line for line; the
+   reasoning lives there. */
+const GLASS_COAT_GLSL = /* glsl */ `
+  vec3 glassV = normalize(vViewPosition);
+  vec3 glassRipple = vec3(sin(vGlassPos.z * 2.3 + vGlassPos.y * 1.7), sin(vGlassPos.x * 2.9 - vGlassPos.z * 1.3), sin(vGlassPos.y * 3.1 + vGlassPos.x * 1.9)) * 0.007;
+  vec3 glassN = normalize(normal + glassRipple);
+  float glassNdotV = saturate(dot(glassN, glassV));
+  vec3 glassRWorld = inverseTransformDirection(reflect(-glassV, glassN), viewMatrix);
+  vec3 glassNWorld = inverseTransformDirection(glassN, viewMatrix);
+  float glassEdge = pow(1.0 - glassNdotV, 5.0);
+  float glassF = 0.075 + 0.925 * glassEdge;
+  vec3 glassFilm = mix(vec3(1.0, 0.88, 0.70), vec3(0.93, 0.97, 1.0), smoothstep(0.0, 0.55, 1.0 - glassNdotV));
+  vec3 glassEnv = vec3(0.0);
+  #ifdef USE_ENVMAP
+    glassEnv = getIBLRadiance(geometryViewDir, glassN, 0.035);
+  #endif
+  float glassUp = dot(glassRWorld, uShipHemiUp);
+  glassEnv = max(glassEnv, mix(uShipHemiGround, uShipWinSky, smoothstep(-0.08, 0.10, glassUp)) * 0.85);
+  if (uShipPlanetCos < 1.0) {
+    float cosT = dot(glassRWorld, uShipPlanetDirWorld);
+    float disc = smoothstep(uShipPlanetCos - 0.006, uShipPlanetCos + 0.006, cosT);
+    if (disc > 0.0) {
+      float sinA = sqrt(max(1.0 - uShipPlanetCos * uShipPlanetCos, 1e-6));
+      float dist = 1.0 / sinA;
+      float sin2 = max(1.0 - cosT * cosT, 0.0);
+      float t = dist * cosT - sqrt(max(1.0 - dist * dist * sin2, 0.0));
+      vec3 hitN = normalize(glassRWorld * t - uShipPlanetDirWorld * dist);
+      float day = smoothstep(-0.12, 0.35, dot(hitN, uShipSunDirWorld));
+      float limb = pow(1.0 - saturate(dot(hitN, -glassRWorld)), 3.0);
+      float sunLum = dot(uShipSunColor, vec3(0.3333));
+      vec3 albedo = normalize(uShipPlanetColor + vec3(0.02, 0.025, 0.035)) * 1.732;
+      vec3 surface = albedo * sunLum * (0.42 * day + 0.012) + vec3(0.35, 0.55, 1.0) * sunLum * limb * (0.25 + 0.75 * day) * 0.5;
+      glassEnv = mix(glassEnv, max(surface, uShipPlanetColor * 0.6), disc);
+    }
+  }
+  float glassNdotL = saturate(dot(glassNWorld, uShipSunDirWorld));
+  vec3 glassH = normalize(uShipSunDirWorld + inverseTransformDirection(glassV, viewMatrix));
+  float glassNdotH = saturate(dot(glassNWorld, glassH));
+  vec2 glassLobe = vec2(0.0036, 0.09) / (PI * pow(vec2(glassNdotH * glassNdotH) * (vec2(0.0036, 0.09) - 1.0) + 1.0, vec2(2.0)));
+  vec3 glassSun = uShipSunColor * step(1e-4, glassNdotL)
+    * (min(glassLobe.x, 60.0) * glassF * 0.25 + glassLobe.y * 0.012 + glassNdotL * 0.006);
+  vec3 glassMirror = (glassEnv * glassF + glassSun) * glassFilm;
+  vec3 glassT = pow(vec3(0.42, 0.45, 0.46), vec3(1.0 / max(glassNdotV, 0.30)));
+  vec3 glassRoom = vec3(0.0);
+  if (uGlassInterior > 0.001 && uGlassBack < 0.5) {
+    vec3 glassRay = normalize(vGlassPos - vGlassEye);
+    vec3 roomLo = vec3(-3.2, 1.04, -11.7);
+    vec3 roomHi = vec3(3.2, 3.95, -4.8);
+    vec3 roomP = clamp(vGlassPos, roomLo + 0.001, roomHi - 0.001);
+    vec3 roomAhead = step(vec3(0.0), glassRay);
+    vec3 roomT = (mix(roomLo, roomHi, roomAhead) - roomP) / ((roomAhead * 2.0 - 1.0) * max(abs(glassRay), vec3(1e-4)));
+    vec3 roomDir = normalize(roomP + glassRay * min(roomT.x, min(roomT.y, roomT.z)) - vec3(0.0, 2.54, -7.42));
+    vec3 roomSide = normalize(cross(roomDir, vec3(0.0, 1.0, 0.0)) + vec3(1e-4, 0.0, 0.0));
+    vec3 roomUpV = cross(roomDir, roomSide);
+    for (int tap = 0; tap < 6; tap++) {
+      float a = float(tap) * 1.0471976;
+      vec3 d = normalize(roomDir + (roomSide * cos(a) + roomUpV * sin(a)) * (0.016 + 0.014 * float(tap % 2)));
+      vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, asin(clamp(d.y, -1.0, 1.0)) * 0.31830989 + 0.5);
+      vec3 tapColor = textureLod(uCockpitPano, uv, 0.0).rgb;
+      glassRoom += tapColor / (vec3(1.0) + tapColor * 0.9);
+    }
+    glassRoom *= 0.1667 * 0.30 * uGlassInterior;
+  }
+  float glassFade = saturate(opacity / 0.8);
+  float glassThrough = dot(glassT, vec3(0.3333)) * (1.0 - glassF) * (1.0 - uGlassInterior);
+  vec4 glassOut = vec4((glassMirror + glassRoom * glassT * (1.0 - glassF)) * glassFade, glassFade * (1.0 - glassThrough));
+  if (uGlassBack > 0.5) {
+    vec3 backT = pow(vec3(0.42, 0.45, 0.46), vec3(1.0 / max(abs(dot(normal, glassV)), 0.30)));
+    glassOut = vec4(vec3(0.0), glassFade * (1.0 - uGlassInterior) * (1.0 - dot(backT, vec3(0.3333))));
+  }
+`;
+
 const devAssets = globalThis.__NMS_DEV_SERVER__
   ? new URLSearchParams(globalThis.location?.search ?? '').get('shipassets') : null;
 export const SHIP_ASSET_BASE = devAssets && /^\/[\w\-./]+\/$/.test(devAssets) ? devAssets : '/assets/halcyon/';
@@ -155,40 +228,62 @@ export function assembleShip(gltf, def, probes = null) {
      it is a dark, coated, reflective shell.  So the pane is drawn twice: the
      cockpit shader on its inner face only, and a tinted coat on the outer. */
   glassMaterial.side = THREE.BackSide;
-  const glassCoat = new THREE.MeshPhysicalMaterial({
-    name: 'glass-coat', color: 0x0b1a20, metalness: 0, roughness: 0.04,
-    transparent: true, opacity: 0.82, depthWrite: true, side: THREE.FrontSide,
-    envMapIntensity: 1.6, clearcoat: 1, clearcoatRoughness: 0.02,
-  });
-  glassCoat.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, shipAmbient);
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>
-        uniform vec3 uShipHemiUp;
-        uniform vec3 uShipHemiSky;
-        uniform vec3 uShipHemiGround;
-        uniform vec3 uShipPlanetDirWorld;
-        uniform vec3 uShipPlanetColor;`)
-      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-        vec3 V = normalize(vViewPosition);
-        float NdotV = saturate(dot(normal, V));
-        vec3 hemiUp = normalize((viewMatrix * vec4(uShipHemiUp, 0.0)).xyz);
-        vec3 planetV = normalize((viewMatrix * vec4(uShipPlanetDirWorld, 0.0)).xyz);
-        vec3 reflection = reflect(-V, normal);
-        float skyWeight = smoothstep(-0.25, 0.35, dot(reflection, hemiUp));
-        // Glass: F0 4%, and a faint warm cast from the solar-control film.
-        float fresnel = 0.04 + 0.96 * pow(1.0 - NdotV, 5.0);
-        vec3 env = mix(uShipHemiGround, uShipHemiSky, skyWeight)
-          + uShipPlanetColor * pow(saturate(dot(reflection, planetV) * 0.5 + 0.5), 5.0) * 0.65;
-        reflectedLight.indirectSpecular += env * fresnel * vec3(1.0, 0.96, 0.9) * 1.25;
-      `);
+  const standIn = { value: 1 };
+  const canopyMaterial = (back) => {
+    const material = new THREE.MeshPhysicalMaterial({
+      name: back ? 'glass-back' : 'glass-coat', color: 0x000000, metalness: 0, roughness: 0.03,
+      transparent: true, opacity: 0.8, depthWrite: !back, side: back ? THREE.BackSide : THREE.FrontSide,
+      envMapIntensity: 1.0, premultipliedAlpha: true,
+    });
+    /* glassInterior weighs the baked stand-in for the flight deck (its
+       panorama from the pilot's eye) against the real one drawn behind the
+       pane; the frame sets it (main.js). glassBack marks the far panes, which
+       only dim what is seen through the canopy a second time. */
+    material.userData.cockpitPanorama = probes?.cockpitPanorama ?? null;
+    material.userData.glassInterior = standIn;
+    material.userData.glassBack = { value: back ? 1 : 0 };
+    material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, shipAmbient, {
+        uGlassInterior: standIn, uGlassBack: material.userData.glassBack,
+        uCockpitPano: { value: material.userData.cockpitPanorama },
+      });
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vGlassPos;\nvarying vec3 vGlassEye;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vGlassPos = position;
+          vGlassEye = (inverse(modelViewMatrix) * vec4(0.0, 0.0, 0.0, 1.0)).xyz;`);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+          varying vec3 vGlassPos;
+          varying vec3 vGlassEye;
+          uniform vec3 uShipHemiUp;
+          uniform vec3 uShipHemiGround;
+          uniform vec3 uShipWinSky;
+          uniform vec3 uShipSunDirWorld;
+          uniform vec3 uShipSunColor;
+          uniform vec3 uShipPlanetDirWorld;
+          uniform vec3 uShipPlanetColor;
+          uniform float uShipPlanetCos;
+          uniform float uGlassInterior;
+          uniform float uGlassBack;
+          uniform sampler2D uCockpitPano;`)
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+          ${GLASS_COAT_GLSL}`)
+        .replace('#include <opaque_fragment>', 'gl_FragColor = glassOut;')
+        .replace('#include <premultiplied_alpha_fragment>', '');
+    };
+    webgpuPort('ship-surface')?.(material, null, null, true);
+    return material;
   };
-  webgpuPort('ship-surface')?.(glassCoat, null, null, true);
+  const glassCoat = canopyMaterial(false), glassBack = canopyMaterial(true);
   for (const pane of glassPanes) {
+    const back = new THREE.Mesh(pane.geometry, glassBack);
+    back.name = 'canopy-back';
+    back.renderOrder = 6;
     const coat = new THREE.Mesh(pane.geometry, glassCoat);
     coat.name = 'canopy-coat';
     coat.renderOrder = 7;
-    pane.parent.add(coat);
+    pane.parent.add(back, coat);
   }
 
   /* ------------------------------------------------------------ exterior */
@@ -473,6 +568,6 @@ export function assembleShip(gltf, def, probes = null) {
       group: intGroup, barrier, lights, doors: cabinDoors, fans, hook, lightSwitch, lockers, bunkLamps,
       cockpit: { group: cockpitGroup, seat, cassette, glass, screens, lights: [], stick, throttle },
     },
-    mats: { ...Object.fromEntries(surface.materials), screens: screenMaterials, glass: glassMaterial, glassCoat },
+    mats: { ...Object.fromEntries(surface.materials), screens: screenMaterials, glass: glassMaterial, glassCoat, glassBack },
   };
 }

@@ -7615,9 +7615,15 @@ function frame(rafTs) {
     // its independent light layer alive there paid for every cabin material
     // and fixture without contributing a pixel. Keep it for interior views and
     // during hover ingress, when the canopy reveals the cabin before the HUD switches.
-    const needsForegroundInterior = ship.foregroundOnly
-      && (shipView.isCockpit() || shipView.shipwalk || shipView.viewBlend < 1 || shipView.rampT > 0.01
-        || state === 'landing' || shipView.chaseLookActive());
+    const insideView = shipView.isCockpit() || shipView.shipwalk || shipView.viewBlend < 1 || shipView.rampT > 0.01
+      || state === 'landing';
+    const canopyReveal = shipView.canopyReveal ?? 0;
+    const needsForegroundInterior = ship.foregroundOnly && (insideView || canopyReveal > 0.001);
+    // The canopy shows the real flight deck whenever it is drawn behind it and
+    // its baked stand-in otherwise (see GLASS_COAT).
+    const canopyStandIn = ship.mats?.glassCoat?.userData.glassInterior;
+    if (canopyStandIn) canopyStandIn.value = !ship.foregroundOnly || insideView ? 0 : 1 - canopyReveal;
+    ship.setCanopyBehindDrawn?.(!ship.foregroundOnly || needsForegroundInterior);
     const foregroundLayers = needsForegroundInterior
       ? [SHIP_FOREGROUND_LAYER, SHIP_INTERIOR_LAYER]
       : [SHIP_FOREGROUND_LAYER];
@@ -7629,6 +7635,8 @@ function frame(rafTs) {
       ? [SHIP_FOREGROUND_LAYER, WEAPON_FOREGROUND_LAYER] : [SHIP_FOREGROUND_LAYER];
     if (skydiveCtl.rig?.root.visible) legacyLayers.push(SKYDIVE_RIG_LAYER);
     foregroundPass.setLayers(legacyLayers);
+    const canopyStandIn = ship.mats?.glassCoat?.userData.glassInterior;
+    if (canopyStandIn) canopyStandIn.value = 0;
   }
   syncSkydiveViewCamera();
   if (parkedInteriorPass) parkedInteriorPass.enabled = !ship.foregroundOnly;
