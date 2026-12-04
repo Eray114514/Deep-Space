@@ -22,7 +22,7 @@ try {
     gpu.pushErrorScope('validation');
     const camera=new T.PerspectiveCamera(60,1,0.1,100);
     renderer._updateCamera(camera);camera.updateProjectionMatrix();camera.updateMatrixWorld();
-    const target=new T.RenderTarget(96,96,{type:T.HalfFloatType,depthTexture:new T.DepthTexture(96,96,T.FloatType)});
+    const target=new T.RenderTarget(97,95,{type:T.HalfFloatType,depthTexture:new T.DepthTexture(97,95,T.FloatType)});
     renderer.setRenderTarget(target);renderer.clear();
     const world={gpuTexture:t=>renderer.backend.get(t).texture};
     const light=new IndirectLight(renderer,{diffuse:true,reflections:true});
@@ -41,22 +41,22 @@ try {
       @fragment fn fs(@builtin(position) pix:vec4f)->Outputs {
         let wall=pix.x>55.0;
         let u=fixture.scene;
-        let n=normalize(select(vec3f(0.90,0,0.435),vec3f(-0.88,0,0.475),wall));
+        let n=normalize(select(vec3f(fixture.surface.y,0,0.435),vec3f(-0.88,0,0.475),wall));
         let z=select(u.z,u.w,wall);
         let material=vec2u(pack4x8unorm(vec4f(octEncode(n),fixture.surface.x,0.12)),0xffffffffu);
         return Outputs(vec4f(select(vec3f(0),vec3f(u.x,0,0),wall),1),vec2f(0),u.y,u.y,z,material,packRadiance(vec3f(0,0,0.05)),z);
       }`});
-    inputs.begin(96,96,false,j,true);
+    inputs.begin(target.width,target.height,false,j,true);
     const fixture=gpu.createRenderPipeline({layout:'auto',vertex:{module:shader,entryPoint:'vs'},fragment:{module:shader,
       entryPoint:'fs',targets:['rgba16float',...inputs.formats].map(format=>({format}))},
       depthStencil:{depthWriteEnabled:true,depthCompare:'always',format:world.gpuTexture(target.depthTexture).format}});
     const bindings=gpu.createBindGroup({layout:fixture.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:uniforms}}]});
     const pose={origin:new T.Vector3(),jitterPixels:j};
     const depth=d=>new T.Vector3(0,0,-d).applyMatrix4(camera.projectionMatrix).z;
-    const sample=async (donor,mask,valid,reflection=false,roughness=0.17)=>{
+    const sample=async (donor,mask,valid,reflection=false,roughness=0.17,normalX=0.90,receiverDepth=3)=>{
       light.diffuse=!reflection;light.reflections=reflection;
-      inputs.begin(96,96,valid,j,true);
-      gpu.queue.writeBuffer(uniforms,0,new Float32Array([donor,mask,depth(3),depth(3.65),roughness,0,0,0]));
+      inputs.begin(target.width,target.height,valid,j,true);
+      gpu.queue.writeBuffer(uniforms,0,new Float32Array([donor,mask,depth(receiverDepth),depth(3.65),roughness,normalX,0,0]));
       const enc=gpu.createCommandEncoder();
       const p=enc.beginRenderPass({colorAttachments:[world.gpuTexture(target.texture).createView(),...inputs.drawViews]
         .map(view=>({view,loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]})),
@@ -81,17 +81,24 @@ try {
     };
     const bounce=await sample(2,0,false),masked=await sample(0,1,true),cut=await sample(0,0,false);
     const glossy=await sample(2,0,false,true),matte=await sample(2,0,false,true,0.98);
+    const miss=await sample(2,0,false,true,0.17,-0.90);
+    await sample(2,0,false);
+    const revealed=await sample(0,0,true,false,0.17,0.90,1.5);
     const validation=(await gpu.popErrorScope())?.message;
-    return {bounce,masked,cut,glossy,matte,validation};
+    return {bounce,masked,cut,glossy,matte,miss,revealed,validation};
   });
   console.log(result);
   assert.ifError(result.validation);
   assert.ok(result.bounce.red>0.015 && result.bounce.green>0.005 && result.bounce.blue===0);
   assert.equal(result.masked.red,0);
-  assert.deepEqual(result.masked,result.cut);
+  assert.equal(result.cut.red,0);
+  assert.equal(result.revealed.red,0);
+  assert.ok(result.masked.green>0.005 && result.cut.green>0.005);
   assert.ok(result.glossy.red>0.02 && result.glossy.minBlue< -0.005);
   assert.equal(result.matte.red,0);
   assert.equal(result.matte.minBlue,0);
+  assert.equal(result.miss.red,0);
+  assert.equal(result.miss.minBlue,0);
 } finally {
   await browser.close();
   server.close();

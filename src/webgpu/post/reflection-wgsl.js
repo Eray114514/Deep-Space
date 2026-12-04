@@ -2,18 +2,26 @@
 // Padded mip dimensions keep every cell aligned even for odd FSR render sizes.
 export const depthReduction = (first) => /* wgsl */`
 @group(0) @binding(0) var source: ${first ? 'texture_depth_2d' : 'texture_2d<f32>'};
-fn at(p: vec2i) -> f32 {
+@group(0) @binding(1) var light: texture_2d<f32>;
+fn at(p: vec2i) -> vec4f {
   let q=min(p,vec2i(textureDimensions(source))-1);
-  return textureLoad(source,q,0)${first ? '' : '.x'};
+  return vec4f(min(textureLoad(light,q,0).rgb,vec3f(12)),textureLoad(source,q,0)${first ? '' : '.x'});
 }
-@fragment fn fs(@builtin(position) pixel: vec4f) -> @location(0) f32 {
+struct Cell { @location(0) depth:f32, @location(1) radiance:vec4f }
+@fragment fn fs(@builtin(position) pixel: vec4f) -> Cell {
   let p=vec2i(pixel.xy)*2;
-  return max(max(at(p),at(p+vec2i(1,0))),max(at(p+vec2i(0,1)),at(p+vec2i(1,1))));
+  let a=at(p); let b=at(p+vec2i(1,0)); let c=at(p+vec2i(0,1)); let d=at(p+vec2i(1,1));
+  let nearest=max(max(a.w,b.w),max(c.w,d.w));
+  let weights=1.0-smoothstep(vec4f(0.06),vec4f(0.22),(nearest-vec4f(a.w,b.w,c.w,d.w))/max(nearest,1e-8));
+  let flux=a.rgb*weights.x+b.rgb*weights.y+c.rgb*weights.z+d.rgb*weights.w;
+  return Cell(nearest,vec4f(flux/max(dot(weights,vec4f(1)),1.0),1));
 }`;
 
 export const reflectionWGSL = /* wgsl */`
-@group(0) @binding(5) var pyramid: texture_2d<f32>;
-@group(0) @binding(6) var probe: texture_2d<u32>;
+@group(0) @binding(6) var pyramid: texture_2d<f32>;
+@group(0) @binding(7) var probe: texture_2d<u32>;
+@group(0) @binding(8) var radiancePyramid: texture_2d<f32>;
+@group(0) @binding(9) var coneSampler: sampler;
 fn projected(p: vec3f) -> vec3f {
   let c=u.projection*vec4f(p,1);
   return vec3f(c.xy/c.w*vec2f(0.5,-0.5)+0.5,c.z/c.w);
@@ -62,26 +70,20 @@ fn reflectedLight(p: vec3f,n: vec3f,uv: vec2f,xy: vec2i,dims: vec2f,m: vec4f,alb
         let hitMat=textureLoad(surface,cell,0).xy;
         let hn=octDecode(unpack4x8unorm(hitMat.x).xy);
         let facing=select(0.68,smoothstep(-0.06,0.30,dot(hn,-ray)),(hitMat.y>>24u)!=0u);
-        let confidence=edge(hitUv)*smoothstep(1.4,5.0,t*magnitude)*glossy*facing
+        let confidence=edge(hitUv)*smoothstep(1.4,5.0,t*magnitude)*glossy*facing*(1.0-textureLoad(donorMask,cell,0).x)
           *(1.0-smoothstep(thickness*0.30,thickness,separation))*(1.0-smoothstep(22.0,48.0,travel));
         if (confidence<=0.0) { break; }
-        let radius=clamp(m.z*m.z*travel*dims.y*u.projection[1][1]/max(-hit.z,0.1)*0.20,0.0,14.0);
-        var radiance=textureLoad(color,cell,0).rgb;
-        var weight=1.0;
-        for (var j=0u;j<4u;j++) {
-          let o=array<vec2f,4>(vec2f(-0.92,0.38),vec2f(0.38,0.92),vec2f(0.92,-0.38),vec2f(-0.38,-0.92))[j];
-          let q=clamp(vec2i(vec2f(cell)+0.5+radius*o),vec2i(0),vec2i(dims)-1);
-          let z=textureLoad(depth,q,0);
-          let w=1.0-smoothstep(0.02,0.16,abs(z-closest)/max(closest,1e-9));
-          radiance+=textureLoad(color,q,0).rgb*w; weight+=w;
-        }
-        let incoming=clamp(radiance/weight,vec3f(0),vec3f(8));
+        let radius=m.z*m.z*travel*dims.y*u.projection[1][1]/max(-hit.z,0.1)*0.35;
+        let mipUv=(vec2f(cell)+0.5)/(2.0*vec2f(textureDimensions(radiancePyramid)));
+        let filtered=textureSampleLevel(radiancePyramid,coneSampler,mipUv,clamp(log2(max(radius,1.0)),0.0,f32(top))).rgb;
+        let incoming=clamp(mix(textureLoad(color,cell,0).rgb,filtered,smoothstep(0.3,1.0,radius)),vec3f(0),vec3f(8));
         let existing=unpackRadiance(textureLoad(probe,xy,0).x);
         let nv=clamp(dot(n,-normalize(p)),0.0,1.0);
         let f0=mix(vec3f(0.04),albedo,m.w);
         let brdf=mix(f0,max(f0,vec3f(1.0-m.z)),pow(1.0-nv,5.0))*(1.0-0.42*m.z);
         let glass=coverage<0.99 && all(albedo==vec3f(0));
-        return confidence*select(incoming*brdf-existing,incoming-existing/max(coverage,0.004),glass);
+        let localWeight=mix(0.92,0.58,smoothstep(0.12,0.55,m.z));
+        return confidence*localWeight*select(incoming*brdf-existing,incoming-existing/max(coverage,0.004),glass);
       }
     }
     t=end+epsilon;

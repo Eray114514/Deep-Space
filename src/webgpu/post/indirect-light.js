@@ -34,12 +34,17 @@ export class IndirectLight {
     this.mainCamera = camera;
     const proximity = this.lightingFrame?.proximity ?? 0;
     const t = Math.min(1,Math.max(0,(proximity-0.90)/0.08));
-    this.fade = cameraMode?.includes('cockpit') || cameraMode?.startsWith('shipwalk') ? 1 : t*t*(3-2*t);
+    const indoor = cameraMode?.startsWith('shipwalk/') || (cameraMode?.endsWith('/cockpit')
+      && !cameraMode.startsWith('walk/') && !cameraMode.startsWith('skydive/'));
+    const target = suspended ? 0 : indoor ? 1 : t*t*(3-2*t);
+    const now = performance.now();
+    const step = Math.min(1,(now-(this.lastTime ?? now-300))/220);
+    this.fade += Math.sign(target-this.fade)*Math.min(step,Math.abs(target-this.fade));
+    this.lastTime = now;
     // The cabin has baked irradiance and dedicated fixtures. The authored
     // hemisphere carries a larger share of daylight on outdoor geometry.
-    const indoor = cameraMode?.startsWith('shipwalk') || cameraMode?.includes('cockpit');
     this.fillShare = this.fade*(indoor ? 0.12 : 0.08+0.24*(this.lightingFrame?.day ?? 0));
-    const active = !suspended && this.enabled && (!!this.debug || this.fade>0);
+    const active = this.enabled && ((!suspended && !!this.debug) || this.fade>0);
     if (!active && this.active) this.transport.dispose();
     this.active = active;
     return active;
