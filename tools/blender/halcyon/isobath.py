@@ -532,6 +532,14 @@ for side in (-1, 1):
         )
     rail0, rail1 = rail(0, True), rail(1, True)
     skin('Shoulder termination', [bottom, cheek, upper_brow(top), rail1, rail0], graph, (side, 1, 0))
+    # Close the volume below the hinge. Keep the centre bulkhead ahead of the
+    # pivot so the deployed walking deck can swing past it on a steep landing.
+    keel = P(side, 15.15, 11)
+    chine = P(side, 15.15, 10)
+    high = Vector((0, 15.11, -0.07))
+    out_high = Vector((rail0.x, 15.11, -0.07))
+    skin('Hinge bulkhead', [high, out_high, chine, keel], tile, (0, 1, 0))
+    skin('Shoulder heel return', [inner_heel, rail0, bottom, chine], tile, (0, 1, -1))
     skin(
         'Vestibule lining',
         [inner_heel, inner_brow, (side * 1.94, 15.03, 2.38), (side * 1.94, 15.03, -0.08)],
@@ -545,6 +553,14 @@ for side in (-1, 1):
         (0, 1, -1),
     )
     line('Recessed access light', [(side * 2.075, 15.34, 1.98), (side * 2.13, 15.63, 2.18)], 0.023, warm)
+    # Carry the clipped lintel forward to the fixed brow. Its sloping face is
+    # visible from the ramp foot while the centre of the passage stays clear.
+    for fore, aft, z_fore, z_aft in [(15.10, 17.75, 1.86, 2.04), (17.75, 18.54, 2.04, 2.50)]:
+        corners = [
+            (side * 1.30, fore, 2.51), (side * 1.30, aft, 2.51),
+            (side * 2.32, aft, z_aft), (side * 2.32, fore, z_fore),
+        ]
+        skin('Chamfered entry soffit', corners, graph, (-side, 0, -1), 0.075)
     # Inner pressure frame has clipped upper corners. It carries the pressure load.
     outline = [
         (side * 1.94, 15.05, 0),
