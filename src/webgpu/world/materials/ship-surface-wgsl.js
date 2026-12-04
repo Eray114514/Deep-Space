@@ -7,7 +7,6 @@ import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { ENVMAP_CUBE_UV_LAYOUT, ENVMAP_CUBE_UV_WGSL, envMapCubeUVUniforms } from './three-extra-chunks-wgsl.js';
 import { GLASS_COAT, LAMP_GAIN, SHIP_FUNCTIONS, shipFinish } from './ship-finish-chunks.js';
-import { OUTDOOR_LOOK } from '../daylight-fill.js';
 
 const layout = [
   ['diffuse', 'vec3f'], ['opacity', 'f32'], ['emissive', 'vec3f'], ['roughness', 'f32'],
@@ -213,17 +212,6 @@ const boxes = Object.fromEntries(Object.entries(PROBE_ZONES).map(([key,z]) => [k
 }]));
 const identity = new THREE.Matrix3();
 
-/* WebGPU look (docs/issues.md E7). Outside, the teal body paint was 76%
-   metal over a 0.1 albedo: it mirrored the blue sky and took no diffuse sun,
-   sky or ground bounce, so lit and shaded panels read the same grey-blue.
-   Paint is a dielectric pigment under lacquer; chipped edges still turn to
-   bare alloy in the finish chunk. Bare titanium keeps its metalness with a
-   real metal's reflectance. Interior clones and WebGL keep the authored values. */
-const EXTERIOR_FINISH = OUTDOOR_LOOK ? {
-  accent: { metalness: 0.35, albedo: 1.6 },
-  metal: { albedo: 1.6 },
-} : {};
-
 function transform(texture) {
   if (!texture) return identity;
   if (texture.matrixAutoUpdate) texture.updateMatrix();
@@ -241,8 +229,6 @@ export function portShipSurface(material, spec = null, lamp = null, glass = fals
   // applies there, regardless of the exterior material rotation.
   const probeUniforms = envMapCubeUVUniforms({ envMapRotation: new THREE.Euler() }, env);
   const emissive = new THREE.Color();
-  const paint = spec && !spec.interior && !lamp && !glass ? EXTERIOR_FINISH[material.name] : null;
-  const albedo = new THREE.Color();
   material.userData.wgslWorld = {
     code: build(spec, lamp, glass), layout, bindingScope: 'pass',
     onCompile(mat, renderer) {
@@ -253,11 +239,11 @@ export function portShipSurface(material, spec = null, lamp = null, glass = fals
     uniforms: {
       ...shipAmbient, ...shipEngine, ...probeFrame, ...envUniforms,
       envMapRotation: { get value() { return (box() ? probeUniforms : envUniforms).envMapRotation.value; } },
-      diffuse: { get value() { return paint?.albedo ? albedo.copy(material.color).multiplyScalar(paint.albedo) : material.color; } },
+      diffuse: { get value() { return material.color; } },
       opacity: { get value() { return material.opacity; } },
       emissive: { get value() { return emissive.copy(material.emissive).multiplyScalar(material.emissiveIntensity); } },
       roughness: { get value() { return material.roughness; } },
-      metalness: { get value() { return paint?.metalness ?? material.metalness; } },
+      metalness: { get value() { return material.metalness; } },
       clearcoat: { get value() { return material.clearcoat || 0; } },
       clearcoatRoughness: { get value() { return material.clearcoatRoughness || 0; } },
       fog: { get value() { return Number(material.fog); } },

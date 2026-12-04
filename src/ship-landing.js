@@ -5,7 +5,7 @@
 // Coordinates:
 //   - Planet-local space: origin at planet center, rotates with frameOrientation.
 //   - Ship-local space: y = 0 is cabin deck, -Z = nose, +Z = aft, +Y = dorsal.
-//   - Physical landing gear pads (tools/blender/halcyon/expedition.py):
+//   - Physical landing gear pads (tools/blender/halcyon/isobath.py):
 //     a forked nose skid and independent port/starboard main oleos.
 
 import * as THREE from 'three';
@@ -30,11 +30,11 @@ export const GEAR_PADS = Object.freeze([
 // everywhere) prevents elevated wingtips from falsely lifting the landing gear
 // off sloped ground while still preventing any part of the hull from clipping.
 const HULL_CLEARANCE_POINTS = Object.freeze([
-  [0, 1.07, -18.35], [0, 0.2, -11.6], [0, -0.30, -3.8],
-  [0, -0.32, 5], [0, -0.2, 15.3],
+  [0, -.52, -20.6], [0, -.94, -12.7], [0, -1.26, -4.2],
+  [0, -1.32, 3.4], [0, -1.18, 12.2], [0, -1.04, 15.15],
   ...[-1, 1].flatMap(s => [
-    [s * 5.3, 0.13, -2.2],
-    [s * 6.8, 0.14, 11], [s * 6.56, 0.43, 17.45], [s * 13, 2.2, 13.2],
+    [s * 4.05, -1.27, -4.75], [s * 5.95, -1.10, 8.40],
+    [s * 7.0, -.90, 18.1], [s * 11.9, .3, 10.1],
   ]),
 ]);
 

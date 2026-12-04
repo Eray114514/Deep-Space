@@ -75,11 +75,11 @@ def gauge_mount(k):
 
 def glare_shield(k):
     """A continuous dashboard skin connects both sills to the windshield foot."""
-    # Outer endpoints extend cleanly into the cockpit sidewall sills (no floating cut ends).
-    stations = [(-2.60,1.50,-9.35,1.52,-11.58),(-1.75,1.82,-9.24,2.38,-11.58),
-                (-.91,2.084,-9.57,2.47,-11.60),(0,2.103,-9.66,2.485,-11.60),
-                (.91,2.084,-9.57,2.47,-11.60),(1.75,1.82,-9.24,2.38,-11.58),
-                (2.60,1.50,-9.35,1.52,-11.58)]
+    # Fall away toward the glazing toe and the two landing sight lines.
+    stations = [(-2.60,.78,-9.35,.56,-12.65),(-1.75,1.37,-9.24,.76,-12.65),
+                (-.91,1.66,-9.57,1.14,-12.65),(0,1.92,-9.66,1.36,-12.65),
+                (.91,1.66,-9.57,1.14,-12.65),(1.75,1.37,-9.24,.76,-12.65),
+                (2.60,.78,-9.35,.56,-12.65)]
     for idx, (left,right) in enumerate(zip(stations,stations[1:])):
         def section(st, inset=0):
             x, front, zf, back, zb = st
@@ -94,51 +94,13 @@ def glare_shield(k):
             rows.append([(x,h-.073,z+.020),(x,h-.024,z+.024),(x,h+.009,z-.037),
                          (x,b-.012,zb+.091),(x,b-.019,zb+.112),(x,h-.007,z-.053)])
         casting(k,'padded-crash-roll','panelDark',rows,.008)
-    # Cross-section of the glazing foot at the forward pressure ring.
+    # The exterior's glazing longerons form both sides of the actual canopy.
     for side in (-1,1):
-        cut=[(0,2.500),(1.624,2.477),(2.358,2.017),(2.64,1.488)]
-        for (xa,ha),(xb,hb) in zip(cut,cut[1:]):
-            sections=[]
-            seals=[]
-            for x,y in ((xa,ha),(xb,hb)):
-                sections.append([(side*x,y+dy,-11.60+dz) for dy,dz in
-                                 [(-.19,.21),(-.045,.22),(.006,.115),(.044,.040),
-                                  (.050,-.025),(.014,-.051),(-.16,-.043)]])
-                seals.append([(side*x,y+dy,-11.60+dz) for dy,dz in
-                              [(.008,.118),(.046,.110),(.105,.092),(.141,.077),
-                               (.139,.060),(.109,.039),(.059,-.008),(.038,-.027),
-                               (.022,.025)]])
-            casting(k,'windshield-sill-pressure-ring','panelDark',sections,.006)
-            casting(k,'inner-glass-sealing-lip','rubber',seals,.003)
-    for side in (-1,1):
-        # Solid structural glazing bows anchored directly onto the outer hull pane seams
-        # (j=1 and j=2 station lines) so no daylight slit can open between inner bow and outer clamp.
-        for x,y,z,xe,ye,ze,xt,yt,zt in [(1.624,2.477,-11.60, 2.027,4.276,-8.50, 2.201,4.621,-6.60),
-                                         (2.358,2.017,-11.60, 2.943,3.386,-8.50, 3.195,3.647,-6.60)]:
-            start, dogleg, end = [Vector((side*a,b,c)) for a,b,c in [(x,y,z),(xe,ye,ze),(xt,yt,zt)]]
-            def bow(p,w,h_in,h_out):
-                # Profile seals cleanly against the exterior pane clamp so no daylight slit opens along the A/B-pillars.
-                return [p+Vector((side*u,v,-.35*v)) for u,v in
-                        [(-w*.52,-h_in),(-w*.38,-h_in*1.12),(w*.38,-h_in*1.12),(w*.52,-h_in),
-                         (w*.44,h_out),(-w*.44,h_out)]]
-            casting(k,'glazing-bow','trim',[bow(p,.132,.095,.022) for p in (start,dogleg,end)],.007)
-            casting(k,'bolted-windscreen-foot','metalDark',
-                    [bow(start+Vector((0,-.03,-.06)),.200,.12,.022),
-                     bow(start.lerp(dogleg,.078),.150,.10,.020)],.009)
-            for t in (.08,.36,.68,.94):
-                p=start.lerp(dogleg,t)
-                k.rev('metal',[(.012,0),(.013,.003),(.006,.005),(0,.003)],
-                      p+Vector((0,-.085,.030)),(0,-.9,.44),16)
-        # Longitudinal internal canopy header tucked cleanly inside the roof glazing line.
-        k.box('panelDark',(.12,.12,1.88),(side*2.02,4.31,-7.55),rot=pitch(11),bevel=.012)
-        # Overhead grab handle mounted cleanly inside the upper canopy bow.
-        k.tube('metalDark',[(side*1.58,4.16,-8.38),(side*1.46,4.04,-8.34),
-                            (side*1.18,4.04,-8.34),(side*1.06,4.16,-8.38)],.016,14)
         # The demister is a duct with an actual air slot between its two lips.
         x=side*.72
         z=-11.03
-        h=2.103+(2.482-2.103)*((z+9.64)/(-11.60+9.64))
-        r=pitch(11)
+        h=1.72+(1.19-1.72)*((z+9.57)/(-12.65+9.57))
+        r=pitch(-10)
         center=Vector((x,h+.006,z))
         local=lambda dx,dy,dz:center+r@Vector((dx,dy,dz))
         k.box('rubber',(1.10,.020,.162),local(0,.004,0),rot=r,bevel=.011)
@@ -151,15 +113,15 @@ def glare_shield(k):
         k.label('LH   /   DEMIST' if side<0 else 'DEMIST   /   RH',.027,
                 local(0,.006,.142),(1,0,0),(0,.19,-.982),'decalLight')
     # Compact overhead flight-systems bridge at z=-8.48 tucked inside the canopy glazing width.
-    k.box('panelDark',(3.46,.11,.20),(0,4.18,-8.48),bevel=.012)
-    k.box('metalDark',(1.26,.14,.42),(0,4.14,-8.36),rot=pitch(14),bevel=.016)
-    k.box('panelGrey',(1.16,.03,.34),(0,4.07,-8.35),rot=pitch(14),bevel=.006)
+    k.box('panelDark',(3.46,.11,.20),(0,3.68,-8.48),bevel=.012)
+    k.box('metalDark',(1.26,.14,.42),(0,3.64,-8.36),rot=pitch(14),bevel=.016)
+    k.box('panelGrey',(1.16,.03,.34),(0,3.57,-8.35),rot=pitch(14),bevel=.006)
     from . import cockpit as _ck
     for row_i, dz in enumerate((-.09,.02)):
-        _ck.switch_row(k,(0,4.055,-8.35+dz),pitch(104),12,pitch=.048,lit=.35,seed=20+row_i)
+        _ck.switch_row(k,(0,3.555,-8.35+dz),pitch(104),12,pitch=.048,lit=.35,seed=20+row_i)
     for sx in (-1,1):
-        k.rev('metalDark',[(.034,0),(.036,.024),(.022,.024),(.022,0)],(sx*.48,4.07,-8.22),(0,-1,0),16)
-        k.rev('lampWarm',[(.022,.010),(0,.012)],(sx*.48,4.07,-8.22),(0,-1,0),16)
+        k.rev('metalDark',[(.034,0),(.036,.024),(.022,.024),(.022,0)],(sx*.48,3.57,-8.22),(0,-1,0),16)
+        k.rev('lampWarm',[(.022,.010),(0,.012)],(sx*.48,3.57,-8.22),(0,-1,0),16)
 
 
 def tailored_bedding(k):

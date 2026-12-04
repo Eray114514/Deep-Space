@@ -61,6 +61,10 @@ try {
   await wait(() => NMS.shipViewState().viewMode==='cockpit' && NMS.shipViewState().viewBlend>=.999);
   await page.evaluate(() => NMS.teleport(0, .13, { horizon: true, pitch: -.64 }));
   await shot('02-flight-deck');
+  assert.ok(await page.evaluate(() => {
+    const mode = NMS._internals.ship.exteriorMode;
+    return ['vacuum', 'atmosphere', 'boost'].includes(mode);
+  }), 'flight exteriorMode active in cockpit flight');
   await checkMount();
   const recordClip = !!process.env.SHIP_GPU && await page.evaluate(() => {
     const canvas = document.querySelector('#app canvas') || document.querySelector('canvas');
@@ -166,19 +170,19 @@ try {
   await shot('05c-locker-open');
   await page.keyboard.press('KeyF');
   await wait(() => NMS._internals.ship.int.lockers.find(l => l.userData.side > 0).userData.openT < .05);
-  // Inspect closed cargo-ramp jamb seal from inside the hold and assert zero open-space slit rays.
+  // Inspect closed cargo-ramp / pressure-plug seal from inside the hold and assert zero open-space slit rays.
   await stance(-1.25, 13.45, 2.74, 0.04);
   await shot('05d-ramp-seal');
   const rampLeaks = await page.evaluate(() => {
     const T = NMS._THREE, ship = NMS._internals.ship;
     ship.group.updateWorldMatrix(true, true);
     const meshes = [];
-    ship.group.traverse(o => { if (o.isMesh && o.visible && o.name !== 'canopy-coat') meshes.push(o); });
+    ship.group.traverseVisible(o => { if (o.isMesh && !o.material.transparent) meshes.push(o); });
     const ray = new T.Raycaster();
     ray.layers.enableAll();
     const leaks = [];
-    // Sweep from multiple eye positions inside the aft hold across the entire closed ramp
-    // perimeter (sides, corners, lintel, sill) AND the jamb-to-liner corner pockets.
+    // Sweep from multiple eye positions inside the aft hold across the closed
+    // pressure-plug / single-piece belly-aft ramp doorway (width ±2.18..±2.38, top y=2.22).
     const origins = [
       new T.Vector3(0, 1.4, 13.0),
       new T.Vector3(-1.25, 1.7, 13.45),
@@ -187,18 +191,17 @@ try {
     const targets = [];
     for (const sx of [-1, 1]) {
       for (const [tx, ty] of [
-        [2.30, 0.15], [2.32, 0.55], [2.33, 1.00], [2.33, 1.55], [2.33, 2.00],
-        [2.28, 2.42], [2.10, 2.66], [1.88, 2.86], [0.95, 2.88], [0.0, 2.88],
-        [2.48, 2.45], [2.62, 2.62], [2.52, 1.85], [2.42, 0.35],
+        [2.05, 0.20], [2.05, 0.65], [2.05, 1.15], [2.05, 1.65], [2.05, 2.05],
+        [1.45, 2.12], [0.75, 2.15], [0.0, 2.15], [1.20, 0.20], [0.0, 0.20],
       ]) targets.push([sx * tx, ty]);
     }
     for (const origin of origins) {
       for (const [tx, ty] of targets) {
-        const target = new T.Vector3(tx, ty, 15.65).applyMatrix4(ship.group.matrixWorld);
+        const target = new T.Vector3(tx, ty, 15.20).applyMatrix4(ship.group.matrixWorld);
         const dir = target.sub(origin).normalize();
         ray.set(origin, dir);
         const hits = ray.intersectObjects(meshes, false);
-        if (!hits.length || hits[0].distance > 4.8) leaks.push([tx, ty]);
+        if (!hits.length || hits[0].distance > 6.5) leaks.push([tx, ty]);
       }
     }
     return leaks;
@@ -239,9 +242,14 @@ try {
   });
   await shot('06a-pressure-hatch');
   await wait(() => {
-    const ext = NMS._internals.ship.ext;
-    return ext.flaps.length === 2 && ext.flaps.every(f => Math.abs(f.quaternion.w) < .9998)
-      && ext.sensor.rotation.x < -.35 && ext.plumes.every(p => !p.visible);
+    const ship = NMS._internals.ship;
+    const ext = ship.ext;
+    return ship.exteriorMode === 'parked'
+      && ext.wings?.length === 2
+      && ext.louvers?.length > 0
+      && ext.lifts?.length === 4
+      && !!ext.pressurePlug
+      && ext.plumes.every(p => !p.visible);
   });
   assert.ok(await page.evaluate(() => {
     const {walkCtl, ship}=NMS._internals;
@@ -249,8 +257,12 @@ try {
   }), 'parked within boarding distance');
   await page.keyboard.press('KeyF');
   await wait(() => {
-    const v = NMS._internals.shipView;
-    return NMS.shipViewState().rampWalkable && v.rampT >= v.rampMax - 0.002;
+    const { ship, shipView: v } = NMS._internals;
+    const plug = ship.ext.pressurePlug;
+    const closedY = plug?.userData?.closedY ?? 0;
+    return NMS.shipViewState().rampWalkable && v.rampT >= v.rampMax - 0.002
+      && !!plug && plug.position.y > closedY + 1.0
+      && ship.ext.rampPivot.rotation.x > 0.6;
   });
   await shot('06a-pressure-hatch-open');
   // Verify the open cargo ramp rests flush on both analytic and rendered terrain without burying or hovering.
@@ -358,16 +370,25 @@ try {
   });
   await shot('06d-nose-gear');
   assert.ok(await page.evaluate(() => {
-    const ext = NMS._internals.ship.ext;
-    return ext.petals.length === 2 && ext.gear.length === 3 && ext.gear.every(g => g.userData.doors.length === 2);
-  }), 'articulated nozzle petals and gear bay doors present');
+    const ship = NMS._internals.ship;
+    const ext = ship.ext;
+    return ship.exteriorMode === 'parked'
+      && ext.wings?.length === 2 && ext.wings.every(w => w.visible && Math.abs(Math.abs(w.rotation.y) - 46 * Math.PI / 180) < .02)
+      && ext.louvers?.length > 0
+      && ext.lifts?.length === 4
+      && ext.gear.length === 3 && ext.gear.every(g => g.visible && g.userData.doors.length === 2);
+  }), 'parked wings, louvers, lifts and 3 trailing landing gear with bay doors present');
   assert.equal(await page.evaluate(() => NMS.board()),true);
   await wait(() => NMS.shipViewState().shipwalk && NMS.shipViewState().rampWalkable);
   await shot('07-boarding');
   assert.ok(await page.evaluate(() => {
-    const {ship,shipView:v}=NMS._internals;
-    return ship.ext.rampExtension.position.y>1 && v.rampFloorY(v.def.dims.seatZ)===1.04;
-  }));
+    const { ship, shipView: v } = NMS._internals;
+    const plug = ship.ext.pressurePlug;
+    const closedY = plug?.userData?.closedY ?? 0;
+    return !!plug && plug.position.y > closedY + 1.0
+      && ship.ext.rampPivot.rotation.x > 0.6
+      && v.rampFloorY(v.def.dims.seatZ) === 1.04;
+  }), 'pressure plug lifts along y and ramp swings open for boarding');
   // Walk the whole route up the six steps through the automatic pressure door.
   await page.keyboard.down('ShiftLeft');
   await page.keyboard.down('KeyW');
@@ -379,28 +400,29 @@ try {
   // The daylight horizon exposes disconnected fittings hidden against dark space.
   await page.setViewportSize({ width: 1920, height: 1008 });
   await shot('08-ground-flight-deck');
-  // From the pilot's side, the glazing bed must back the raised outside cap.
-  // An open band just a few centimetres tall shows daylight above the coaming.
-  const sillGaps = await page.evaluate(() => {
-    const { group } = NMS._internals.ship.int.cockpit;
-    const fixed = group.children.find(child => child.name === 'cockpit');
-    group.updateWorldMatrix(true, true);
-    const forward = new NMS._THREE.Vector3(0,0,-1).transformDirection(group.matrixWorld);
-    const gaps = [];
-    for (const x of [-1.48,-.75,-.15,.15,.75,1.48]) {
-      const sillY = 2.50 - .023 * Math.abs(x) / 1.624;
-      for (const lift of [.035,.055,.075,.095,.115,.13]) {
-        const start = group.localToWorld(new NMS._THREE.Vector3(x,sillY+lift,-11.34));
-        const ray = new NMS._THREE.Raycaster(start,forward,0,.36);
-        ray.layers.enableAll();
-        if (!ray.intersectObject(fixed,true).length) gaps.push([x,lift]);
-      }
+  // Check visible components from the actual pilot eye, including the centre
+  // cassette and coaming. Transparent glazing and FX do not occlude terrain.
+  const sightlines = await page.evaluate(() => {
+    const { ship } = NMS._internals, T = NMS._THREE;
+    ship.group.updateWorldMatrix(true, true);
+    const eye = ship.group.localToWorld(new T.Vector3(0, ship.def.dims.eyeY, ship.def.dims.eyeZ));
+    const solids = [];
+    for (const root of [ship.ext.hull, ship.int.cockpit.group]) {
+      root.traverseVisible(o => { if (o.isMesh && !o.material.transparent) solids.push(o); });
     }
-    return gaps;
+    const ray = new T.Raycaster();
+    ray.layers.enableAll();
+    return [[0, 10], [-30, 18], [30, 18]].map(([yaw, pitch]) => {
+      const a = yaw * Math.PI / 180, b = pitch * Math.PI / 180;
+      const dir = new T.Vector3(Math.sin(a) * Math.cos(b), -Math.sin(b), -Math.cos(a) * Math.cos(b));
+      ray.set(eye, dir.transformDirection(ship.group.matrixWorld));
+      ray.far = 30;
+      return ray.intersectObjects(solids, false).map(hit => hit.object.name);
+    });
   });
-  assert.deepEqual(sillGaps, [], 'opaque backing between the windshield clamp and coaming');
+  assert.deepEqual(sightlines, [[], [], []], 'landing sightlines clear the short canopy, nose and flight instruments');
   assert.deepEqual(errors,[]);
-  console.log('PASS: printed atlas, live displays, seat, cassette, lockers, lamps, elevons, survey gimbal, engine shutdown and boarding route');
+  console.log('PASS: printed atlas, live displays, seat, cassette, lockers, lamps, wings, louvers, lifts, pressurePlug, trailing gear and boarding route');
 } finally {
   await browser.close();
   server.close();

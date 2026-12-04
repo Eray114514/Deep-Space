@@ -13,7 +13,7 @@
 //   ground: sunlit ground lights everything that faces it. The screen-space
 //           transport adds near-field bounce on top within 125 m.
 //
-// `?outdoorlook=0` restores the 0.42 values (bark, hull paint, fill, exposure)
+// `?outdoorlook=0` restores the 0.42 values (bark, fill, exposure)
 // for A/B comparison.
 import * as THREE from 'three';
 

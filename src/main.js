@@ -2852,10 +2852,11 @@ function resolveParkedShipCollision(controller, previousPosition) {
     && shipCollisionCurrent.z < rampTip.z + 3.6;
 
   // Open cargo ramp: walkable sloped deck leading smoothly from the terrain (or
-  // low-hover extraction lip) up into the cargo hold (y = 0 at z = 6.2).
+  // low-hover extraction lip) up into the cargo hold (y = -0.06 at hinge z = 15.15).
   let onOpenRamp = false;
+  const rampWalkHalfW = Math.max(1.2, (ship.def.dims.rampHalfW ?? 2.18) - 0.30);
   if (rampOpen
-      && Math.abs(shipCollisionCurrent.x) <= 1.56
+      && Math.abs(shipCollisionCurrent.x) <= rampWalkHalfW + 0.20
       && shipCollisionCurrent.z >= ship.def.dims.rampHingeZ - 0.7
       && shipCollisionCurrent.z <= rampTip.z + 0.65) {
     const deckY = shipView.rampFloorY(shipCollisionCurrent.z);
@@ -2873,16 +2874,20 @@ function resolveParkedShipCollision(controller, previousPosition) {
         controller.grounded = true;
         resolved = true;
       }
-      if (shipCollisionCurrent.z < rampTip.z - 0.12 && Math.abs(shipCollisionCurrent.x) > 1.38) {
-        shipCollisionCurrent.x = clamp(shipCollisionCurrent.x, -1.38, 1.38);
+      if (shipCollisionCurrent.z < rampTip.z - 0.12 && Math.abs(shipCollisionCurrent.x) > rampWalkHalfW) {
+        shipCollisionCurrent.x = clamp(shipCollisionCurrent.x, -rampWalkHalfW, rampWalkHalfW);
         resolved = true;
       }
     }
   }
 
   if (!onOpenRamp) {
+    const hingeZ = ship.def.dims.rampHingeZ ?? 15.15;
     const closedRampCollider = !rampOpen
-      ? [{ center: [0, 1.40, ship.def.dims.rampTopZ], half: [2.27, 1.5, 0.32] }]
+      ? [
+          { center: [0, 0.65, hingeZ + 0.80], half: [2.28, 0.72, 0.85] },
+          { center: [0, 1.80, hingeZ + 2.55], half: [2.38, 0.72, 0.95] },
+        ]
       : [];
     for (const collider of [...closedRampCollider, ...SHIP_LANDING_PROFILE.colliders]) {
       const [cx, cy, cz] = collider.center;
@@ -3246,7 +3251,8 @@ function tryEnterShipFromRamp() {
   const tip = shipView.rampTipLocal();
   const deckY = shipView.rampFloorY(p.z);
   const feet = p.y - walkCtl.eyeHeight;
-  if (Math.abs(p.x) > 1.48 || p.z > tip.z - 0.38 || p.z < ship.def.dims.rampHingeZ - 0.8 || Math.abs(feet - deckY) > 0.95) {
+  const rampWalkHalfW = Math.max(1.2, (ship.def.dims.rampHalfW ?? 2.18) - 0.36);
+  if (Math.abs(p.x) > rampWalkHalfW + 0.10 || p.z > tip.z - 0.38 || p.z < ship.def.dims.rampHingeZ - 0.8 || Math.abs(feet - deckY) > 0.95) {
     return false;
   }
   const planet = walkCtl.planet;
@@ -3260,7 +3266,7 @@ function tryEnterShipFromRamp() {
 
   walkCtl.exit();
   shipView.enterFromRamp(ship.parkedPosUniv, ship.parkedQuat, {
-    x: clamp(p.x, -1.36, 1.36),
+    x: clamp(p.x, -rampWalkHalfW, rampWalkHalfW),
     z: Math.max(2.6, p.z),
     yaw: _rampEuler.y,
     pitch: _rampEuler.x,

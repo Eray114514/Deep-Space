@@ -62,7 +62,7 @@ def flight_deck(k):
         k.box('paintYellow',(.15,.008,.014),ploc(0,.024,-.115),rot=pedal_rot,bevel=.002)
     k.begin('flight-cassette',(0,2.04,-8.95))
     tilt=pitch(-22)
-    c=Vector((0,2.072,-8.95))
+    c=Vector((0,1.906,-8.95))
     k.box('panelDark',(1.23,.50,.19),c-tilt@Vector((0,0,.11)),rot=tilt,bevel=.036,name='cast-instrument-body')
     cockpit.mfd(k,0,'attitude',c,tilt,.78,.32,.013)
     local = lambda x,y,z: c+tilt@Vector((x,y,z))

@@ -24,8 +24,8 @@ const damp = (a, b, l, dt) => THREE.MathUtils.lerp(a, b, 1 - Math.exp(-l * dt));
 const SEAT_MOVE = 1.29;
 /** eye height while standing/walking, matched to WalkControls.eyeHeight (1.7 m) */
 export const SHIP_WALK_EYE_HEIGHT = 1.70;
-/** maximum cargo-ramp swing (rad); ground contact limits the combined rotation and extension */
-export const RAMP_MAX_SWING = 1.94;
+/** maximum cargo-ramp swing (rad); ground contact limits the rotation from the aft-belly closed pose */
+export const RAMP_MAX_SWING = 1.40;
 
 /* walkable region, inset by the player radius */
 const PR = 0.26;
@@ -79,6 +79,102 @@ const smootherstep01 = (t) => {
   const x = clamp(t, 0, 1);
   return x * x * x * (x * (x * 6 - 15) + 10);
 };
+
+/**
+ * Sample the actual GLB ramp underside envelope in rampPivot-local space so
+ * terrain clamping tracks the curved outer belly and 0.42 m toe plate.
+ */
+function buildGlbRampEnvelope(rampPivot, uY, uZ, nY, nZ) {
+  if (!rampPivot) return null;
+  const bins = new Map();
+  const tipCols = new Map();
+  const v = new THREE.Vector3();
+  const m = new THREE.Matrix4();
+  const stack = [];
+  let meshCount = 0;
+
+  const collect = (node) => {
+    if (!node.visible) return;
+    if (node !== rampPivot) {
+      node.updateMatrix();
+      m.multiplyMatrices(stack[stack.length - 1], node.matrix);
+      stack.push(m.clone());
+    } else {
+      stack.push(new THREE.Matrix4());
+    }
+    if (node.isMesh && !node.userData?.ignoreRampEnvelope) {
+      const pos = node.geometry?.getAttribute?.('position');
+      if (pos) {
+        meshCount++;
+        const mat = stack[stack.length - 1];
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i).applyMatrix4(mat);
+          const s = v.y * uY + v.z * uZ;
+          if (s < 0.15) continue;
+          const dOut = v.y * nY + v.z * nZ;
+          const ix = Math.round(v.x * 4);
+          const is = Math.round(s * 4);
+          const key = `${ix},${is}`;
+          const cur = bins.get(key);
+          if (!cur || dOut > cur.dOut) {
+            bins.set(key, { x: v.x, dy: v.y, dz: v.z, s, dOut });
+          }
+          const tipCur = tipCols.get(ix);
+          if (!tipCur || s > tipCur.s || (Math.abs(s - tipCur.s) < 1e-4 && dOut > tipCur.dOut)) {
+            tipCols.set(ix, { x: v.x, dy: v.y, dz: v.z, s, dOut });
+          }
+        }
+      }
+    }
+    for (const child of node.children || []) collect(child);
+    stack.pop();
+  };
+
+  collect(rampPivot);
+  if (!meshCount || !bins.size) return null;
+  const pts = [...bins.values()];
+  for (const tip of tipCols.values()) {
+    if (!pts.some((p) => Math.abs(p.x - tip.x) < 1e-4 && Math.abs(p.dy - tip.dy) < 1e-4 && Math.abs(p.dz - tip.dz) < 1e-4)) {
+      pts.push(tip);
+    }
+  }
+  pts.sort((a, b) => (b.s * 0.6 + b.dOut * 0.8) - (a.s * 0.6 + a.dOut * 0.8));
+  return pts;
+}
+
+/** Parametric fallback underside envelope when no GLB ramp mesh is mounted. */
+function buildAnalyticRampEnvelope(D, uY, uZ, nY, nZ) {
+  const mainDy = (D.rampTopY ?? 2.22) - D.rampHingeY;
+  const mainDz = (D.rampTopZ ?? 18.25) - D.rampHingeZ;
+  const mainLen = Math.hypot(mainDy, mainDz) || 3.848;
+  const rootW = D.rampHalfW ?? 2.18;
+  const tipW = D.rampTipHalfW ?? 2.38;
+  const maxBulge = D.rampBulge ?? 0.32;
+  const thick = D.rampThickness ?? 0.036;
+  const toeLen = D.rampToeLen ?? 0.42;
+  const pts = [];
+
+  for (let i = 1; i <= 8; i++) {
+    const u = i / 8;
+    const s = mainLen * u;
+    const hw = rootW + (tipW - rootW) * u;
+    const dOut = thick + maxBulge * Math.sin(Math.PI * u);
+    const dy = s * uY + dOut * nY;
+    const dz = s * uZ + dOut * nZ;
+    for (const fx of [-1, -0.5, 0, 0.5, 1]) {
+      pts.push({ x: fx * hw, dy, dz, s, dOut });
+    }
+  }
+  for (const s of [mainLen + toeLen * 0.5, mainLen + toeLen]) {
+    const dy = s * uY + thick * nY;
+    const dz = s * uZ + thick * nZ;
+    for (const fx of [-1, -0.5, 0, 0.5, 1]) {
+      pts.push({ x: fx * tipW, dy, dz, s, dOut: thick });
+    }
+  }
+  pts.sort((a, b) => (b.s * 0.6 + b.dOut * 0.8) - (a.s * 0.6 + a.dOut * 0.8));
+  return pts;
+}
 
 export class ShipView {
   /**
@@ -241,11 +337,9 @@ export class ShipView {
 
   rampTipAt(swingFraction = this.rampT) {
     const D = this.def.dims;
-    if (!D) return { y: -1.5, z: 9.4 };
-    const extension = smootherstep01(clamp((swingFraction - 0.24) / 0.52, 0, 1)) * D.rampTravel;
-    const slopeK = D.rampSlopeK ?? 0.145;
-    const dy = (D.rampTongueTipY ?? (D.rampTopY - D.rampHingeY)) + extension;
-    const dz = (D.rampTongueWalkZ ?? (D.rampTopZ - D.rampHingeZ)) + extension * slopeK;
+    if (!D) return { y: -1.5, z: 19.15 };
+    const dy = D.rampToeDy ?? (D.rampTopY - D.rampHingeY);
+    const dz = D.rampToeDz ?? (D.rampTopZ - D.rampHingeZ);
     const theta = clamp(swingFraction, 0, 1) * RAMP_MAX_SWING;
     const c = Math.cos(theta);
     const s = Math.sin(theta);
@@ -395,8 +489,9 @@ export class ShipView {
     );
     if (planet && this.ship.parkedPosUniv) {
       _v2.copy(localP).applyQuaternion(this.ship.parkedQuat).add(this.ship.parkedPosUniv);
-      const r = _v2.distanceTo(planet.posUniv);
-      const dir = _v.copy(_v2).sub(planet.posUniv).multiplyScalar(1 / Math.max(r, 1));
+      const dir = planet.worldPositionToLocal(_v2, _v);
+      const r = dir.length();
+      dir.divideScalar(Math.max(r, 1));
       const minR = planet.surfaceRadius(dir) + 2.2;
       if (r < minR) localP.y += (minR - r);
     }
@@ -540,10 +635,14 @@ export class ShipView {
     if (this.ship.ext?.rampPivot) {
       this.ship.ext.rampPivot.rotation.x = swing * RAMP_MAX_SWING;
     }
-    const extension = this.ship.ext?.rampExtension;
-    if (extension) {
-      extension.position.y = this.def.dims.rampTravel * smootherstep01(clamp((swing - 0.24) / 0.52, 0, 1));
-      extension.position.z = extension.position.y * 0.145;
+    const plug = this.ship.ext?.pressurePlug;
+    if (plug) {
+      if (plug.userData.closedY === undefined) plug.userData.closedY = plug.position.y;
+      const angle = Math.PI / 2 * smootherstep01(clamp(swing / 0.60, 0, 1));
+      // Roll the leaf under the fixed roof. Its top stays below the pressure
+      // lintel throughout the stroke, including when viewed from above.
+      plug.rotation.x = -angle;
+      plug.position.y = plug.userData.closedY + 2.56 * (1 - Math.cos(angle));
     }
     this.ship.rampT = swing;
 
@@ -689,6 +788,9 @@ export class ShipView {
     const fade = smoothstep(dist, 1.35, 3.4);
     coat.opacity = 0.80 * fade;
     coat.visible = coat.opacity > 0.01;
+    // The parked interior is rendered in a later pass. A fully exterior coat
+    // must write depth or the lit seat and aft bulkhead overwrite its tint.
+    coat.depthWrite = fade > 0.99;
   }
 
   /**
@@ -823,16 +925,16 @@ export class ShipView {
   /* ---- ramp ground clamp ------------------------------------------------ */
 
   /**
-   * While landed, keep the entire underside of both the telescoping landing
-   * tongue and the outer pressure leaf flush above the terrain (both analytic
-   * height and currently displayed quadtree mesh): binary-search the maximum
-   * opening fraction across full-width underside checkpoints.
+   * While landed, keep the entire underside envelope of the single-piece aft
+   * ramp (curved belly bulge + 0.42 m toe plate from the actual GLB mesh)
+   * flush above the terrain (both analytic height and displayed quadtree mesh).
    */
   groundClampedRampMax() {
-    if (this.ship.hoverMode === 'high') return 0.81;
+    if (this.ship.hoverMode === 'high') return 0.57;
     const planet = this.ship.parkedPlanet;
     const D = this.def.dims;
     if (!planet || !this.ship.parkedLocal || !this.ship.parkedLocalQuat || !D) return 1;
+    const pivot = this.ship.ext?.rampPivot || null;
     const now = this.t;
     const deficit = planet.lod?.groundLodDeficit ?? 0;
     const cacheWindow = deficit > 0 ? 0.12 : 0.35;
@@ -841,74 +943,66 @@ export class ShipView {
       && this._rampClampMode === this.ship.hoverMode
       && this._rampClampPlanet === planet
       && this._rampClampPad === this.ship.parkedLocal
-      && this._rampClampDeficit === deficit) return this._rampClampVal;
+      && this._rampClampDeficit === deficit
+      && this._rampEnvelopePivot === pivot) return this._rampClampVal;
     this._rampClampAt = now;
     this._rampClampMode = this.ship.hoverMode;
     this._rampClampPlanet = planet;
     this._rampClampPad = this.ship.parkedLocal;
     this._rampClampDeficit = deficit;
 
+    if (!this._rampEnvelope || this._rampEnvelopePivot !== pivot) {
+      const mainDy = (D.rampTopY ?? 2.22) - D.rampHingeY;
+      const mainDz = (D.rampTopZ ?? 18.25) - D.rampHingeZ;
+      const mainLen = Math.hypot(mainDy, mainDz) || 1;
+      const uY = mainDy / mainLen;
+      const uZ = mainDz / mainLen;
+      const nY = -uZ;
+      const nZ = uY;
+      const glbEnvelope = buildGlbRampEnvelope(pivot, uY, uZ, nY, nZ);
+      this._rampEnvelope = glbEnvelope || buildAnalyticRampEnvelope(D, uY, uZ, nY, nZ);
+      this._rampEnvelopeFromGlb = Boolean(glbEnvelope);
+      this._rampEnvelopePivot = pivot;
+    }
+
     const clearance = this.ship.hoverMode === 'extract' ? 0.08 : 0.015;
-    const slopeK = D.rampSlopeK ?? 0.145;
-    const tongueTipY = D.rampTongueTipY ?? (D.rampTopY - D.rampHingeY);
-    const tongueBotZ = D.rampTongueBotZ ?? (D.rampTopZ - D.rampHingeZ);
-    const tongueHalfW = D.rampTongueHalfW ?? 1.835;
+    const hingeX = this._rampEnvelopeFromGlb && pivot ? pivot.position.x : 0;
+    const hingeY = this._rampEnvelopeFromGlb && pivot ? pivot.position.y : D.rampHingeY;
+    const hingeZ = this._rampEnvelopeFromGlb && pivot ? pivot.position.z : D.rampHingeZ;
     const q = this.ship.parkedLocalQuat;
     const pad = this.ship.parkedLocal;
     const lod = planet.lod;
     const hasRenderedRadius = typeof lod?.renderedRadiusAt === 'function';
-
-    const pointClear = (lx, dy, dz, c, s) => {
-      const sy = D.rampHingeY + dy * c - dz * s;
-      const sz = D.rampHingeZ + dy * s + dz * c;
-      _v.set(lx, sy, sz).applyQuaternion(q).add(pad);
-      const dist = _v.length();
-      _v2.copy(_v).multiplyScalar(1 / Math.max(dist, 1));
-      let groundR = planet.surfaceRadius(_v2);
-      if (hasRenderedRadius) {
-        const meshR = lod.renderedRadiusAt(_v2);
-        if (Number.isFinite(meshR) && meshR > groundR) groundR = meshR;
-      }
-      return dist >= groundR + clearance;
-    };
+    const envelope = this._rampEnvelope;
 
     const swingClear = (t) => {
-      const ext = smootherstep01(clamp((t - 0.24) / 0.52, 0, 1)) * D.rampTravel;
-      const extZ = ext * slopeK;
       const theta = clamp(t, 0, 1) * RAMP_MAX_SWING;
       const c = Math.cos(theta);
       const s = Math.sin(theta);
-      // 1. Extended landing tongue distal underside (left / center / right).
-      const tipY = tongueTipY + ext;
-      const tipZ = tongueBotZ + extZ;
-      if (!pointClear(0, tipY, tipZ, c, s)
-        || !pointClear(-tongueHalfW, tipY, tipZ, c, s)
-        || !pointClear(tongueHalfW, tipY, tipZ, c, s)) return false;
-      // 2. Telescoping tongue slide rails underside (outer distal & mid points).
-      const railY = 2.814 + ext;
-      const railZ = 0.386 + extZ;
-      if (!pointClear(-1.845, railY, railZ, c, s)
-        || !pointClear(1.845, railY, railZ, c, s)
-        || !pointClear(-1.845, 1.93 + ext, 0.259 + extZ, c, s)
-        || !pointClear(1.845, 1.93 + ext, 0.259 + extZ, c, s)) return false;
-      // 3. Outer pressure leaf distal edge, wide shoulder corners & mid hull.
-      if (!pointClear(0, 2.948, 0.570, c, s)
-        || !pointClear(-1.88, 2.948, 0.570, c, s)
-        || !pointClear(1.88, 2.948, 0.570, c, s)
-        || !pointClear(-2.30, 2.520, 0.573, c, s)
-        || !pointClear(2.30, 2.520, 0.573, c, s)
-        || !pointClear(-1.80, 1.500, 0.340, c, s)
-        || !pointClear(1.80, 1.500, 0.340, c, s)) return false;
+      for (let i = 0; i < envelope.length; i++) {
+        const pt = envelope[i];
+        const sy = hingeY + pt.dy * c - pt.dz * s;
+        const sz = hingeZ + pt.dy * s + pt.dz * c;
+        _v.set(hingeX + pt.x, sy, sz).applyQuaternion(q).add(pad);
+        const dist = _v.length();
+        _v2.copy(_v).multiplyScalar(1 / Math.max(dist, 1));
+        let groundR = planet.surfaceRadius(_v2);
+        if (hasRenderedRadius) {
+          const meshR = lod.renderedRadiusAt(_v2);
+          if (Number.isFinite(meshR) && meshR > groundR) groundR = meshR;
+        }
+        if (dist < groundR + clearance) return false;
+      }
       return true;
     };
 
-    let best = 0.48;
+    let best = 0;
     if (swingClear(1)) {
       best = 1;
-    } else if (swingClear(best)) {
-      let lo = best;
+    } else if (swingClear(0)) {
+      let lo = 0;
       let hi = 1;
-      for (let i = 0; i < 11; i++) {
+      for (let i = 0; i < 12; i++) {
         const mid = (lo + hi) * 0.5;
         if (swingClear(mid)) lo = mid;
         else hi = mid;
