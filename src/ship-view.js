@@ -43,6 +43,22 @@ export const FREE_LOOK_CONFIG = {
   recenterRate: 7.5,           // ~97.7% recentered in 0.5 s
   doubleTapMs: 300,
 };
+/** elastic third-person chase camera lag & acceleration surge */
+export const CHASE_CAMERA_CONFIG = {
+  yawLagGain: 0.105,
+  yawLagMax: 0.115,            // ~6.6 deg max horizontal trail
+  pitchLagGain: 0.082,
+  pitchLagMax: 0.085,          // ~4.9 deg max vertical trail
+  rollLagGain: 0.125,
+  rollLagMax: 0.145,           // ~8.3 deg max roll trail
+  rotLagResponse: 5.2,
+  boostPullBack: 2.6,          // m steady pull-back during boost
+  boostKickPullBack: 3.1,      // m transient pull-back on boost ignition
+  throttlePullBack: 1.35,      // m forward cruise pull-back
+  brakePushIn: 1.85,           // m camera closes in under braking
+  strafeOffset: 1.45,          // m lateral counter-shift during strafe
+  offsetResponse: 4.8,
+};
 
 /* walkable region, inset by the player radius */
 const PR = 0.26;
@@ -78,10 +94,12 @@ const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _v4 = new THREE.Vector3();
 const _q = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
 const _qi = new THREE.Quaternion();
 const _qt = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 const _e = new THREE.Euler();
+const _e2 = new THREE.Euler();
 const _targetP = new THREE.Vector3();
 const _targetQ = new THREE.Quaternion();
 
@@ -254,6 +272,12 @@ export class ShipView {
     this.canFreeLook = () => true;
     this.angVel = new THREE.Vector3();
     this.prevQuat = new THREE.Quaternion();
+    /* elastic chase camera lag & acceleration surge */
+    this.chaseLagYaw = 0;
+    this.chaseLagPitch = 0;
+    this.chaseLagRoll = 0;
+    this.chaseSurgeZ = 0;
+    this.chaseStrafeX = 0;
     /* scripted landing / hover-entry camera handoff overrides */
     this.landingFovBlend = null;
     this.suppressCockpitSway = false;
@@ -431,6 +455,11 @@ export class ShipView {
       this.freeYaw = 0;
       this.freePitch = 0;
       this.chaseZoom = 1;
+      this.chaseLagYaw = 0;
+      this.chaseLagPitch = 0;
+      this.chaseLagRoll = 0;
+      this.chaseSurgeZ = 0;
+      this.chaseStrafeX = 0;
     }
   }
 
@@ -438,6 +467,11 @@ export class ShipView {
 
   resetLookSway(quat = null) {
     this.angVel.set(0, 0, 0);
+    this.chaseLagYaw = 0;
+    this.chaseLagPitch = 0;
+    this.chaseLagRoll = 0;
+    this.chaseSurgeZ = 0;
+    this.chaseStrafeX = 0;
     if (quat) this.prevQuat.copy(quat);
   }
 
@@ -931,30 +965,98 @@ export class ShipView {
   }
 
   /**
-   * Third-person chase orbit free-look: decouples the camera from nav.quat and
-   * orbits it around the ship hull while flight physics remain bound to nav.quat.
-   * Applied after Ship.update and ground clearance have finalized ship.group.position.
+   * Third-person chase camera: combines elastic rotational lag + acceleration
+   * surge (so the 36 m hull visibly leads turns, banks, and surges ahead on
+   * boost) with spherical free-look orbit around ship.group.position.
+   * Applied after Ship.update and ground clearance have finalized ship.group.
    */
-  applyChaseCamera(camera, nav, { planet = null, nearestAlt = Infinity, state = 'space' } = {}) {
-    if (state !== 'space' || this.viewMode !== 'chase' || this.shipwalk
-      || this.parkedSeated || this.ship.landingPose) {
+  applyChaseCamera(camera, nav, {
+    dt = 0,
+    planet = null,
+    nearestAlt = Infinity,
+    state = 'space',
+    angVel = null,
+    boost = 0,
+    boostKick = 0,
+    throttle = 0,
+    strafe = 0,
+  } = {}) {
+    const inChaseFlight = state === 'space' && this.viewMode === 'chase' && !this.shipwalk
+      && !this.parkedSeated && !this.ship.landingPose;
+    if (!inChaseFlight) {
+      if (dt > 0) {
+        this.chaseLagYaw = damp(this.chaseLagYaw, 0, 8, dt);
+        this.chaseLagPitch = damp(this.chaseLagPitch, 0, 8, dt);
+        this.chaseLagRoll = damp(this.chaseLagRoll, 0, 8, dt);
+        this.chaseSurgeZ = damp(this.chaseSurgeZ, 0, 8, dt);
+        this.chaseStrafeX = damp(this.chaseStrafeX, 0, 8, dt);
+      }
       return;
     }
-    if (!this.chaseLookActive()) return;
+
+    const C = CHASE_CAMERA_CONFIG;
+    if (dt > 0) {
+      const targetYaw = angVel ? clamp(-angVel.y * C.yawLagGain, -C.yawLagMax, C.yawLagMax) : 0;
+      const targetPitch = angVel ? clamp(-angVel.x * C.pitchLagGain, -C.pitchLagMax, C.pitchLagMax) : 0;
+      const targetRoll = angVel ? clamp(-angVel.z * C.rollLagGain, -C.rollLagMax, C.rollLagMax) : 0;
+      const targetSurgeZ = boost * C.boostPullBack
+        + boostKick * C.boostKickPullBack
+        + Math.max(0, throttle) * C.throttlePullBack
+        - Math.max(0, -throttle) * C.brakePushIn;
+      const targetStrafeX = -strafe * C.strafeOffset;
+
+      this.chaseLagYaw = damp(this.chaseLagYaw, targetYaw, C.rotLagResponse, dt);
+      this.chaseLagPitch = damp(this.chaseLagPitch, targetPitch, C.rotLagResponse, dt);
+      this.chaseLagRoll = damp(this.chaseLagRoll, targetRoll, C.rotLagResponse, dt);
+      this.chaseSurgeZ = damp(this.chaseSurgeZ, targetSurgeZ, C.offsetResponse, dt);
+      this.chaseStrafeX = damp(this.chaseStrafeX, targetStrafeX, C.offsetResponse, dt);
+
+      if (Math.abs(this.chaseLagYaw) < 1e-5) this.chaseLagYaw = 0;
+      if (Math.abs(this.chaseLagPitch) < 1e-5) this.chaseLagPitch = 0;
+      if (Math.abs(this.chaseLagRoll) < 1e-5) this.chaseLagRoll = 0;
+      if (Math.abs(this.chaseSurgeZ) < 1e-4) this.chaseSurgeZ = 0;
+      if (Math.abs(this.chaseStrafeX) < 1e-4) this.chaseStrafeX = 0;
+    }
+
+    const orbitActive = this.chaseLookActive();
+    const hasElastic = Math.abs(this.chaseLagYaw) > 1e-5
+      || Math.abs(this.chaseLagPitch) > 1e-5
+      || Math.abs(this.chaseLagRoll) > 1e-5
+      || Math.abs(this.chaseSurgeZ) > 1e-4
+      || Math.abs(this.chaseStrafeX) > 1e-4;
+    if (!orbitActive && !hasElastic) return;
+
+    const orbitAngle = Math.hypot(this.freeYaw, this.freePitch);
+    const elasticRotWeight = 1 - smoothstep(orbitAngle, 0.05, 0.35);
+    const elasticPosWeight = 1 - smoothstep(orbitAngle, 0.25, 1.1);
 
     const pivot = _v3.copy(this.ship.group.position);
     _qi.copy(nav.quat).invert();
-    // Neutral chase offset in nav-local space: camera sits at (0,0,0), so
-    // vector from ship pivot to camera is -pivot. Scaling by chaseZoom and
-    // rotating both the arm and camera orientation by the same orbit quaternion
-    // guarantees exact continuity at (0, 0, 1) and keeps the ship cleanly framed.
-    _v.copy(pivot).negate().applyQuaternion(_qi).multiplyScalar(this.chaseZoom);
+    // Neutral chase arm from ship pivot to camera in nav-local space.
+    _v.copy(pivot).negate().applyQuaternion(_qi);
+    _v.x += this.chaseStrafeX * elasticPosWeight;
+    _v.z += this.chaseSurgeZ * elasticPosWeight;
+    _v.multiplyScalar(this.chaseZoom);
+
     _q.setFromEuler(_e.set(this.freePitch, this.freeYaw, 0, 'YXZ'));
     _v.applyQuaternion(_q).applyQuaternion(nav.quat).add(pivot);
     camera.position.copy(_v);
-    camera.quaternion.copy(nav.quat).multiply(_q).normalize();
 
-    // Prevent the orbited chase camera from clipping below terrain at low altitude.
+    // Apply orbit rotation, then trailing elastic lag (faded out while orbiting)
+    // so during active flight the ship visibly leads turns across the frame.
+    camera.quaternion.copy(nav.quat).multiply(_q);
+    if (elasticRotWeight > 1e-4 && (this.chaseLagYaw || this.chaseLagPitch || this.chaseLagRoll)) {
+      _q2.setFromEuler(_e2.set(
+        this.chaseLagPitch * elasticRotWeight,
+        this.chaseLagYaw * elasticRotWeight,
+        this.chaseLagRoll * elasticRotWeight,
+        'YXZ',
+      ));
+      camera.quaternion.multiply(_q2);
+    }
+    camera.quaternion.normalize();
+
+    // Prevent the orbited/elastic chase camera from clipping below terrain.
     if (planet && !planet.isGasGiant && nearestAlt < 180) {
       _v2.copy(nav.pos).add(camera.position);
       planet.worldPositionToLocal(_v2, _v);

@@ -108,19 +108,53 @@ export function applyFlightThrusters(velocity, quat, throttle, strafe, speedScal
   return velocity;
 }
 
-// Fly-by-wire starship steering: mouse input requests a weighted angular rate
-// (never snapping the quaternion directly), Q/E command deliberate roll, and
-// yaw couples into a natural corvette bank so turns feel heavy yet crisp.
-export function applyFlightSteering(quat, angularVelocity, steerX, steerY, dt, rollInput = 0) {
-  const pitchTarget = -steerY * 1.16;
-  const yawTarget = -steerX * 0.90;
-  const rollTarget = rollInput * 1.18;
-  angularVelocity.x += (pitchTarget - angularVelocity.x) * (1 - Math.exp(-4.2 * dt));
-  angularVelocity.y += (yawTarget - angularVelocity.y) * (1 - Math.exp(-3.8 * dt));
-  angularVelocity.z += (rollTarget - angularVelocity.z) * (1 - Math.exp(-3.8 * dt));
-  // Natural coupled bank into turns gives 36 m corvette mass without
-  // spinning wildly on tiny aiming corrections.
-  const bankRate = angularVelocity.y * 0.34;
+// Tunable flight feel parameters for HALCYON VII (36 m corvette):
+// fine micro-aiming near center, weighted rotational momentum, distinct
+// vacuum side-slip vs atmospheric wing bite, and a crisp boost ignition punch.
+export const FLIGHT_FEEL_CONFIG = {
+  steerLinearBlend: 0.55,
+  pitchMaxRate: 1.24,
+  yawMaxRate: 0.96,
+  rollMaxRate: 1.28,
+  pitchDamp: 3.9,
+  yawDamp: 3.5,
+  rollDamp: 4.6,
+  atmoDampBonus: 0.22,
+  vacuumBankCoupling: 0.20,
+  atmoBankCoupling: 0.54,
+  vacuumDrag: 0.64,
+  vacuumBoostDrag: 0.22,
+  atmoDragExtra: 1.48,
+  atmoBoostDragExtra: 0.58,
+  vacuumSlipDamp: 0.45,
+  atmoAeroAlign: 2.8,
+  atmoTurnConservation: 0.84,
+  boostKickDuration: 0.42,
+  boostKickCooldown: 0.75,
+  boostKickAccelBonus: 0.24,
+};
+
+function steerResponseCurve(v) {
+  const b = FLIGHT_FEEL_CONFIG.steerLinearBlend;
+  return v * (b + (1 - b) * Math.abs(v));
+}
+
+// Fly-by-wire starship steering: mouse input requests a curved, weighted angular
+// rate (never snapping the quaternion directly), Q/E command deliberate roll, and
+// yaw couples softly in vacuum or bites into a coordinated bank in atmosphere.
+export function applyFlightSteering(quat, angularVelocity, steerX, steerY, dt,
+  rollInput = 0, atmosphereFactor = 0) {
+  const atmo = clamp(atmosphereFactor, 0, 1);
+  const dampScale = 1 + atmo * FLIGHT_FEEL_CONFIG.atmoDampBonus;
+  const pitchTarget = -steerResponseCurve(steerY) * FLIGHT_FEEL_CONFIG.pitchMaxRate;
+  const yawTarget = -steerResponseCurve(steerX) * FLIGHT_FEEL_CONFIG.yawMaxRate;
+  const rollTarget = rollInput * FLIGHT_FEEL_CONFIG.rollMaxRate;
+  angularVelocity.x += (pitchTarget - angularVelocity.x) * (1 - Math.exp(-FLIGHT_FEEL_CONFIG.pitchDamp * dampScale * dt));
+  angularVelocity.y += (yawTarget - angularVelocity.y) * (1 - Math.exp(-FLIGHT_FEEL_CONFIG.yawDamp * dampScale * dt));
+  angularVelocity.z += (rollTarget - angularVelocity.z) * (1 - Math.exp(-FLIGHT_FEEL_CONFIG.rollDamp * dampScale * dt));
+  // Vacuum uses subtle RCS roll coupling; atmosphere bites into coordinated bank.
+  const bankCoupling = lerp(FLIGHT_FEEL_CONFIG.vacuumBankCoupling, FLIGHT_FEEL_CONFIG.atmoBankCoupling, atmo);
+  const bankRate = angularVelocity.y * bankCoupling;
   _q.setFromEuler(_e.set(
     angularVelocity.x * dt,
     angularVelocity.y * dt,
@@ -147,6 +181,9 @@ export class SpaceControls {
     this.surfaceUp = new THREE.Vector3(0, 1, 0);
     this.horizonAssist = 0;
     this.boosting = false;
+    this.boostKick = 0;
+    this._wasBoosting = false;
+    this._boostKickCooldown = 0;
     this.firing = false;
     this.firePressed = false;
     this.wheelImpulse = 0;
@@ -304,6 +341,8 @@ export class SpaceControls {
     this.steerInput.x = 0;
     this.steerInput.y = 0;
     this.angularVelocity.set(0, 0, 0);
+    this.boostKick = 0;
+    this._wasBoosting = false;
   }
 
   orbit(dx, dy) {
@@ -368,7 +407,7 @@ export class SpaceControls {
     const centre = Math.exp(-3.8 * dt);
     if (steering) {
       applyFlightSteering(nav.quat, this.angularVelocity,
-        this.steerInput.x, this.steerInput.y, dt, rollKey);
+        this.steerInput.x, this.steerInput.y, dt, rollKey, this.atmosphereFactor);
       this.steerInput.x *= centre;
       this.steerInput.y *= centre;
     } else {
@@ -378,12 +417,53 @@ export class SpaceControls {
     }
     const boosting = this.enabled
       && ((this.boosting && this.canMouseBoost()) || keys.ShiftLeft || keys.ShiftRight);
-    // Coupled IFCS inertia: vacuum glides smoothly with tangible momentum while
-    // dense atmosphere retains tighter aerodynamic settling for clean approaches.
+    this._boostKickCooldown = Math.max(0, this._boostKickCooldown - dt);
+    if (boosting && !this._wasBoosting && this._boostKickCooldown <= 0) {
+      this.boostKick = 1;
+      this._boostKickCooldown = FLIGHT_FEEL_CONFIG.boostKickCooldown;
+    } else if (!boosting) {
+      this.boostKick *= Math.exp(-dt * 8.5);
+    } else {
+      this.boostKick = Math.max(0, this.boostKick - dt / FLIGHT_FEEL_CONFIG.boostKickDuration);
+    }
+    if (this.boostKick < 1e-4) this.boostKick = 0;
+    this._wasBoosting = boosting;
+
+    const atmo = clamp(this.atmosphereFactor, 0, 1);
     const drag = boosting
-      ? (0.26 + this.atmosphereFactor * 0.54)
-      : (0.88 + this.atmosphereFactor * 1.24);
+      ? (FLIGHT_FEEL_CONFIG.vacuumBoostDrag + atmo * FLIGHT_FEEL_CONFIG.atmoBoostDragExtra)
+      : (FLIGHT_FEEL_CONFIG.vacuumDrag + atmo * FLIGHT_FEEL_CONFIG.atmoDragExtra);
     nav.vel.multiplyScalar(Math.exp(-dt * drag));
+
+    // Vacuum vs atmosphere flight dynamics:
+    // - In atmosphere, aerodynamic lift redirects transverse slip onto the nose
+    //   heading while conserving most speed, so atmospheric turns carve cleanly.
+    // - In vacuum, coupled-IFCS gently damps side-slip when not actively strafing,
+    //   preserving controllable inertial drift through turns.
+    const velLenSq = nav.vel.lengthSq();
+    if (velLenSq > 1e-4) {
+      _f.set(0, 0, -1).applyQuaternion(nav.quat);
+      const vFwd = nav.vel.dot(_f);
+      _v.copy(nav.vel).addScaledVector(_f, -vFwd);
+      if (atmo > 0.02 && vFwd > 0) {
+        const speedBefore = Math.sqrt(velLenSq);
+        const aeroRate = atmo * FLIGHT_FEEL_CONFIG.atmoAeroAlign * (boosting ? 1.3 : 1);
+        const keepSlip = Math.exp(-dt * aeroRate);
+        const targetSpeed = lerp(
+          speedBefore,
+          vFwd,
+          (1 - FLIGHT_FEEL_CONFIG.atmoTurnConservation) * (1 - keepSlip),
+        );
+        nav.vel.copy(_f).multiplyScalar(vFwd).addScaledVector(_v, keepSlip);
+        const newLen = nav.vel.length();
+        if (newLen > 1e-4 && newLen < targetSpeed) {
+          nav.vel.multiplyScalar(targetSpeed / newLen);
+        }
+      } else if (!this.enabled || (!(keys.KeyD || keys.KeyA))) {
+        const slipKeep = Math.exp(-dt * FLIGHT_FEEL_CONFIG.vacuumSlipDamp);
+        nav.vel.copy(_f).multiplyScalar(vFwd).addScaledVector(_v, slipKeep);
+      }
+    }
     if (this.enabled && this.wheelImpulse !== 0) {
       _f.set(0, 0, -1).applyQuaternion(nav.quat);
       const wheelGain = 0.012 * (1 - this.atmosphereFactor * 0.55);
@@ -410,8 +490,9 @@ export class SpaceControls {
         this.gravityPower, this.navigationPower);
       if (boosting) {
         _f.set(0, 0, -1).applyQuaternion(nav.quat);
+        const kickScale = 1 + this.boostKick * FLIGHT_FEEL_CONFIG.boostKickAccelBonus;
         const boostAcceleration = this.speedScale * (10.0 + (1 - this.atmosphereFactor) * 7.1)
-          * this.gravityPower;
+          * this.gravityPower * kickScale;
         nav.vel.addScaledVector(_f, boostAcceleration * dt);
         // Raise the atmospheric floor (6.96 → 8.4) and trim the space bonus
         // (4.06 → 2.62) so vacuum top speed is unchanged at 11.02.

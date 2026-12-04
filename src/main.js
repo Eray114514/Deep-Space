@@ -6715,10 +6715,19 @@ function frame(rafTs) {
   } else if (state === 'space' || state === 'shipwalk' || state === 'landed' || state === 'landing' || state === 'takeoff') {
     const riftFov = riftRoute && !riftRoute.arrived ? riftPortal.open.flash * 3.0 : 0;
     const fovResponse = (pulseBurst || pulseEchoes.length) ? 30
-      : (state === 'landing' && shipView.landingFovBlend !== null) ? 18 : 5.6;
-    const cruiseFov = state === 'space' && !shipView.isCockpit()
-      ? clamp(nav.vel.length() / Math.max(spaceCtl.speedScale * 9.0, 1), 0, 1) * 2.4 : 0;
-    camera.fov += ((BASE_FOV + shipView.fovOffset() + boostVisual * 7.8 + cruiseFov + transitChannels.fov + riftFov) - camera.fov)
+      : (state === 'landing' && shipView.landingFovBlend !== null) ? 18 : 6.2;
+    const fovSpeedLimit = flightBoostSpeedLimit(
+      spaceCtl.speedScale,
+      spaceCtl.atmosphereFactor,
+      flightPower.gravity,
+    );
+    const speedRatio = state === 'space'
+      ? clamp(nav.vel.length() / Math.max(fovSpeedLimit, 1), 0, 1) : 0;
+    const cockpitView = shipView.isCockpit();
+    const cruiseFov = Math.pow(speedRatio, 1.35) * (cockpitView ? 2.6 : 3.4);
+    const boostFov = boostVisual * (cockpitView ? 4.4 : 5.4)
+      + (state === 'space' ? spaceCtl.boostKick * (cockpitView ? 1.4 : 2.0) : 0);
+    camera.fov += ((BASE_FOV + shipView.fovOffset() + boostFov + cruiseFov + transitChannels.fov + riftFov) - camera.fov)
       * (1 - Math.exp(-dt * fovResponse));
     camera.updateProjectionMatrix();
   }
@@ -7237,21 +7246,41 @@ function frame(rafTs) {
       }
     }
   }
-  // Third-person chase free-look orbit (decouples camera from nav.quat while
-  // keeping ship hull and physics anchored to nav.quat).
-  shipView.applyChaseCamera(camera, nav, { planet: nearest, nearestAlt, state });
+  // Third-person chase camera: elastic spring lag, acceleration surge, and
+  // free-look orbit (decoupled from nav.quat while ship physics follow nav.quat).
+  shipView.applyChaseCamera(camera, nav, {
+    dt: paused ? 0 : dt,
+    planet: nearest,
+    nearestAlt,
+    state,
+    angVel: spaceCtl.angularVelocity,
+    boost: boostVisual,
+    boostKick: spaceCtl.boostKick,
+    throttle: spaceCtl.throttleInput,
+    strafe: spaceCtl.strafeInput,
+  });
   ui.setCrosshair((state === 'walk' || state === 'space') && !shipView.chaseLookActive());
   // Atmospheric buffeting is coherent, not per-frame random noise. Applied
-  // additively after chase orbit so it never overwrites free-look offsets.
-  if (envInAtmo > 0.05 && flightSpd > 220 && (state === 'space' || state === 'flyto')) {
+  // additively after chase camera so it never overwrites orbit/elastic offsets.
+  if (envInAtmo > 0.05 && flightSpd > 180 && (state === 'space' || state === 'flyto')) {
     const cockpitScale = shipView.isCockpit() ? 0.18 : 1;
-    const freeLookScale = shipView.chaseLookActive() ? 0.35 : 1;
-    const amp = Math.min(1, flightSpd / 3200) * envInAtmo
-      * (0.16 + boostVisual * 0.08) * cockpitScale * freeLookScale;
+    const freeLookScale = shipView.chaseLookActive() ? 0.3 : 1;
+    const speedK = Math.min(1, (flightSpd - 180) / 3000);
+    const amp = speedK * envInAtmo * (0.16 + boostVisual * 0.09) * cockpitScale * freeLookScale;
     const t = clock.elapsedTime;
     camera.position.x += Math.sin(t * 17.3) * amp;
     camera.position.y += Math.sin(t * 21.7 + 1.2) * amp * 0.65;
     camera.position.z += Math.sin(t * 13.1 + 2.4) * amp * 0.35;
+    if (envInAtmo > 0.12 && !shipView.isCockpit()) {
+      const rotAmp = speedK * envInAtmo * (0.0020 + boostVisual * 0.0012) * freeLookScale;
+      _q.setFromEuler(_rampEuler.set(
+        Math.sin(t * 19.1 + 0.7) * rotAmp * 0.6,
+        Math.sin(t * 15.7 + 2.1) * rotAmp * 0.45,
+        Math.sin(t * 23.3) * rotAmp,
+        'YXZ',
+      ));
+      camera.quaternion.multiply(_q).normalize();
+    }
   }
   // Transit kick: one low-frequency push back into the seat (cockpit) or away
   // from the hull (chase), applied after the hull is placed so it reads as
