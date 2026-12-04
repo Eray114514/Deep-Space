@@ -4,7 +4,7 @@ const firstLevel = depthReduction(true);
 const nextLevel = depthReduction(false);
 
 export class ReflectionDepth {
-  build(pass,encoder,depth,color) {
+  build(pass,encoder,depth,color,reaction,composition) {
     const levels=Math.min(5,1+Math.floor(Math.log2(Math.max(depth.width,depth.height))));
     const align=2**(levels-1);
     const w=align*Math.ceil(depth.width/(2*align));
@@ -25,7 +25,8 @@ export class ReflectionDepth {
     for (let i=0;i<levels;i++) {
       const pipeline=i===0 ? pass.pipeline('local reflection depth',firstLevel,['r32float','rgba16float'])
         : pass.pipeline('local reflection depth mip',nextLevel,['r32float','rgba16float']);
-      pass.draw(encoder,pipeline,[source,flux],[this.mips[i],this.colors[i]]);
+      const inputs = i === 0 ? [source, flux, reaction, composition] : [source, flux];
+      pass.draw(encoder,pipeline,inputs,[this.mips[i],this.colors[i]]);
       source=this.mips[i];
       flux=this.colors[i];
     }

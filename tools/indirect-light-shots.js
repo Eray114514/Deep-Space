@@ -36,16 +36,31 @@ try {
     await page.waitForFunction(() => NMS.stats().terrainPending === 0, null, { timeout: 150000 });
     await page.evaluate(() => NMS.setBuildBudget(0));
     await page.waitForTimeout(500);
+    // Streaming can outlast the draw animation or the automatic weapon inspection.
+    // Match the resting carry (or fully raised sight) in both builds.
+    await page.waitForFunction(() => {
+      if (NMS.state !== 'walk') return true;
+      const { surfaceWeapons } = NMS._internals;
+      const model = surfaceWeapons.models[surfaceWeapons.index]?.viewmodel;
+      return model?.state === 'idle' && (surfaceWeapons.ads ? model.ads > 0.99 : model.equipState() === 'lowered');
+    }, null, { timeout: 90000 });
     if (mode==='diagnostics') {
       for (const diagnostic of ['normal','roughness','metalness','diffuse','reflection']) {
-        await page.evaluate(d => { NMS._pipeline.indirectLight.debug=d; },diagnostic);
-        await page.waitForTimeout(600);
-        const pixels=await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>{
-          resolve(NMS._renderer.domElement.toDataURL('image/jpeg',0.95).split(',')[1]);
+        const start = await page.evaluate(d => {
+          NMS._pipeline.indirectLight.debug = d;
+          NMS._pipeline.frameState.invalidate('lighting-debug-view');
+          return NMS.frame();
+        }, diagnostic);
+        await page.waitForFunction(first => NMS.frame() >= first + 12, start);
+        const { pixels, pose } = await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => {
+          resolve({ pixels: NMS._renderer.domElement.toDataURL('image/jpeg', 0.95).split(',')[1],
+            pose: { state: NMS.state, direction: NMS._internals.camera.quaternion.toArray(),
+              playerLocal: NMS.referenceState()?.playerLocal, frame: NMS.frame() } });
         })));
         const folder='test-results/ssr-gi/'+diagnostic+'/'+name;
         await mkdir(folder,{recursive:true});
         await writeFile(folder+'/still.jpg',Buffer.from(pixels,'base64'));
+        await writeFile(folder+'/pose.json', JSON.stringify(pose, null, 2));
       }
       if (errors.size) throw Error([...errors].join('\n'));
       console.log('diagnostics',name);
@@ -64,6 +79,13 @@ try {
       for (let i = 0; i < (debug ? 1 : 24); i++) {
         if (motion === 'walk') walkCtl.touchMove.y = 0.8;
         if (motion === 'turn') walkCtl.yaw = yaw + i * 0.019;
+        if (motion === 'sway' || motion === 'pan') {
+          const amplitude = motion === 'pan' ? 13 : 6;
+          const angle = frame => amplitude * Math.sin(frame * Math.PI / 23);
+          const step = i ? angle(i) - angle(i - 1) : 0;
+          NMS.lookYaw(step);
+          if (motion === 'sway') surfaceWeapons.onLookDelta(step * Math.PI / (180 * 0.0024 * surfaceWeapons.lookScale), 0);
+        }
         if (motion === 'bank') nav.quat.multiply(new NMS._THREE.Quaternion().setFromAxisAngle(new NMS._THREE.Vector3(0,0,1),0.018));
         if (motion === 'flight' || motion === 'bank') nav.vel.set(0, 0, -72).applyQuaternion(nav.quat);
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -107,7 +129,7 @@ try {
     if (poses.length && !poses.includes(name)) continue;
     await page.evaluate(meadow);
     await clip(name, aiming => { NMS.surfaceWeapon(0); NMS.lookPitch(-12);
-      NMS._internals.surfaceWeapons.ads = aiming; }, '', ads);
+      NMS._internals.surfaceWeapons.ads = aiming; }, 'sway', ads);
     await page.evaluate(() => { NMS._internals.surfaceWeapons.ads = false; });
   }
   async function forestSite() {
@@ -156,7 +178,7 @@ try {
     await page.waitForFunction(()=>NMS.shipDistance()<60);
     if (!await page.evaluate(()=>NMS.board())) throw Error('Boarding failed');
     await page.waitForFunction(()=>NMS.state==='shipwalk');
-    await clip('shipwalk', () => { NMS.shipViewDebug.teleportNearRamp(); NMS.lookYaw(180); });
+    await clip('shipwalk', () => { NMS.shipViewDebug.teleportNearRamp(); NMS.lookYaw(180); }, 'pan');
   }
   await page.evaluate(()=>NMS.setWeatherFixture(0,null));
   for (const [name, cockpit] of [['lowflight', false], ['cockpit', true]]) {
