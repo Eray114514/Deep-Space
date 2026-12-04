@@ -2,24 +2,39 @@
 // one RGBA atlas per planet. No image files: every texel is a function of the
 // planet seed, like the trees themselves.
 //
-//   u 0.0–0.5              bark, tiles in v, periodic around the trunk in u
-//   u 0.5–1.0, 4×2 cells   foliage cards (cells 0–3) and whole-tree impostors
-//                          (cells 4–7); alpha-tested with RGB edge dilation
+//   u 0.00–0.25            bark of species slot 0 (and the shrub)
+//   u 0.25–0.50            bark of species slot 1
+//                          each column is 0.5 m around a stem by 2 m along it,
+//                          periodic both ways; stems wrap it a whole number of times
+//   u 0.5–1.0, 4×2 cells   foliage sprig cards (cells 0–3) and whole-tree
+//                          impostors (cells 4–7); alpha-tested with RGB edge dilation
 //
 // Maps are near-white luminance patterns. Vertex colours carry the species'
 // actual bark and canopy colours, so one atlas serves every tint.
+//
+// The bark structures (oak fissures, pine plates, birch lenticels, fir
+// blisters) and the leaf outlines and vein pattern follow Solstice
+// (https://github.com/SamG-Coder/solstice, crates/solstice-procgen/src/foliage/
+// bark.rs and leaf.rs), MIT License, Copyright (c) Sam G; they are re-derived
+// here as luminance maps for a vertex-tinted alpha-card renderer.
 
 import * as THREE from 'three';
+import { hash3 } from './procgen/noise.js';
 
 export const ATLAS_SIZE = 1024;
 const HALF = ATLAS_SIZE / 2;
 const CELL = ATLAS_SIZE / 4;          // 256 px foliage / impostor cells
+const COLUMN = HALF / 2;              // 256 px per bark column
 
 export const CELL_BROADLEAF = 0;
 export const CELL_NEEDLE = 1;
 export const CELL_BUSH = 2;
 export const CELL_FROND = 3;
 export const CELL_IMPOSTOR_0 = 4;     // + species index (0..3)
+
+// metres of stem one bark column covers around and along
+export const BARK_TILE_AROUND = 0.5;
+export const BARK_TILE_ALONG = 2.0;
 
 // The last cell holds a quarter-cell overhead projection per species.
 export function crownTopRect(slot) {
@@ -38,127 +53,255 @@ export function cellRect(cell) {
     v0: row * 0.25 + inset, v1: (row + 1) * 0.25 - inset,
   };
 }
-export const BARK_RECT = { u0: 4 / ATLAS_SIZE, u1: 0.5 - 4 / ATLAS_SIZE };
-
-function hash3(x, y, z, seed) {
-  let h = (Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 2147483647) ^ seed) | 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+// u range of a bark column (v tiles freely)
+export function barkRect(slot) {
+  const u0 = (slot % 2) * 0.25;
+  return { u0: u0 + 3 / ATLAS_SIZE, u1: u0 + 0.25 - 3 / ATLAS_SIZE };
 }
-function valueNoise(x, y, z, seed) {
-  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
-  const fx = x - xi, fy = y - yi, fz = z - zi;
-  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy), uz = fz * fz * (3 - 2 * fz);
-  const c = (dx, dy, dz) => hash3(xi + dx, yi + dy, zi + dz, seed);
-  const x00 = c(0, 0, 0) + (c(1, 0, 0) - c(0, 0, 0)) * ux;
-  const x10 = c(0, 1, 0) + (c(1, 1, 0) - c(0, 1, 0)) * ux;
-  const x01 = c(0, 0, 1) + (c(1, 0, 1) - c(0, 0, 1)) * ux;
-  const x11 = c(0, 1, 1) + (c(1, 1, 1) - c(0, 1, 1)) * ux;
-  return (x00 + (x10 - x00) * uy) + ((x01 + (x11 - x01) * uy) - (x00 + (x10 - x00) * uy)) * uz;
+export const BARK_RECT = barkRect(0);
+
+// ---- periodic lattice noise, precomputed (fast enough to paint per texel) ----
+class Lattice {
+  constructor(px, py, seed) {
+    this.px = px; this.py = py;
+    this.v = new Float32Array(px * py);
+    for (let y = 0; y < py; y++) for (let x = 0; x < px; x++) this.v[y * px + x] = hash3(x, y, 7, seed) * 2 - 1;
+  }
+  // u, v in tile units (0..1 covers the lattice once), periodic
+  at(u, v) {
+    const { px, py } = this;
+    let x = u * px, y = v * py;
+    x -= Math.floor(x / px) * px; y -= Math.floor(y / py) * py;
+    const xi = Math.floor(x), yi = Math.floor(y);
+    let fx = x - xi, fy = y - yi;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    const x1 = xi + 1 === px ? 0 : xi + 1, y1 = yi + 1 === py ? 0 : yi + 1;
+    const a = this.v[yi * px + xi], b = this.v[yi * px + x1], c = this.v[y1 * px + xi], d = this.v[y1 * px + x1];
+    return a + (b - a) * fx + (c - a + (a - b + d - c) * fx) * fy;
+  }
+}
+// periodic fbm, roughly -1..1
+function field(px, py, octaves, seed) {
+  const layers = [];
+  for (let o = 0; o < octaves; o++) layers.push(new Lattice(px << o, py << o, seed + o * 1013));
+  const norm = 1 / (2 - Math.pow(0.5, octaves - 1));
+  return (u, v) => {
+    let s = 0, amp = 1;
+    for (let o = 0; o < layers.length; o++) { s += layers[o].at(u, v) * amp; amp *= 0.5; }
+    return s * norm;
+  };
+}
+// periodic Worley borders on the unit square, cells px × py
+function cells(px, py, seed) {
+  const jx = new Float32Array(px * py), jy = new Float32Array(px * py), id = new Float32Array(px * py);
+  for (let y = 0; y < py; y++) for (let x = 0; x < px; x++) {
+    jx[y * px + x] = hash3(x, y, 1, seed); jy[y * px + x] = hash3(x, y, 2, seed); id[y * px + x] = hash3(x, y, 3, seed);
+  }
+  return (u, v) => {
+    const x = (u - Math.floor(u)) * px, y = (v - Math.floor(v)) * py;
+    const xi = Math.floor(x), yi = Math.floor(y);
+    let f1 = 9, f2 = 9, best = 0;
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+      const cx = xi + i, cy = yi + j;
+      const wx = ((cx % px) + px) % px, wy = ((cy % py) + py) % py, k = wy * px + wx;
+      const d = Math.hypot(cx + jx[k] - x, cy + jy[k] - y);
+      if (d < f1) { f2 = f1; f1 = d; best = id[k]; } else if (d < f2) f2 = d;
+    }
+    return { border: f2 - f1, f1, id: best };
+  };
+}
+const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const mix = (a, b, t) => a + (b - a) * t;
+const toByte = (linear) => {
+  const c = Math.min(1, Math.max(0, linear));
+  return Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055));
+};
+
+// ---- bark ----
+// Each style returns linear [r, g, b] around 0.46 mean luminance (the level the
+// E7 lighting pass calibrated the bark gain against); u around, v along.
+const BARK_STYLES = {
+  oak(seed) { return furrowed(seed, { ridge: [1.0, 0.95, 0.88], fissure: 0.07, lichen: 0.35, moss: 0.15 }); },
+  willow(seed) { return furrowed(seed + 400, { ridge: [1.0, 0.97, 0.88], fissure: 0.2, lichen: 0.3, moss: 0.6 }); },
+  pine(seed) {
+    const plates = cells(6, 8, seed);
+    const warp = field(4, 6, 2, seed + 1), flakes = field(12, 24, 3, seed + 2), grain = field(48, 160, 2, seed + 3);
+    return (u, v) => {
+      const w = warp(u, v) * 0.03;
+      const c = plates(u + w, v + w * 0.5);
+      const furrow = 1 - sstep(0.02, 0.22, c.border);
+      const flake = sstep(0.1, 0.55, flakes(u, v)) * (1 - furrow);
+      let l = mix(0.58, 0.76, c.id) * (1 + 0.12 * grain(u, v));
+      l = mix(l, 0.1, sstep(0.2, 0.9, furrow));
+      // fresh flakes where the outer layers fell away: warm and pale
+      return [l * (1 + 0.28 * flake), l * (0.95 + 0.06 * flake), l * (0.86 - 0.12 * flake)];
+    };
+  },
+  birch(seed) {
+    const rows = field(1, 120, 2, seed + 1), dashes = cells(5, 140, seed + 10);
+    const patches = cells(3, 44, seed + 2), patchEdge = field(8, 40, 3, seed + 3);
+    const peel = field(2, 60, 3, seed + 5), tint = field(3, 6, 3, seed + 6);
+    return (u, v) => {
+      const cell = dashes(u + rows(0.37, v) * 0.08, v);
+      const dash = cell.id < 0.42 ? (1 - sstep(0.14, 0.3, cell.f1)) * (0.55 + cell.id) : 0;
+      const p = patches(u, v);
+      const dark = p.id < 0.12 ? (1 - sstep(0.2, 0.42, p.f1 + patchEdge(u, v) * 0.25)) * 0.8 : 0;
+      const peeling = sstep(0.2, 0.45, peel(u, v));
+      let l = mix(0.95, 0.82, tint(u, v) * 0.5 + 0.5);
+      l = mix(l, 0.08, dash * 0.85);
+      l = mix(l, 0.07, dark * 0.9);
+      return [l * (1 + 0.05 * peeling), l * (1 - 0.03 * peeling), l * (0.95 - 0.08 * peeling)];
+    };
+  },
+  beech(seed) {
+    const wrinkles = field(2, 90, 2, seed), mottle = field(2, 6, 4, seed + 2), lichen = field(3, 12, 4, seed + 3);
+    return (u, v) => {
+      const w = sstep(0.35, 0.8, Math.abs(wrinkles(u, v)));
+      const crust = sstep(0.15, 0.45, lichen(u, v));
+      const l = 0.7 * (1 + 0.15 * mottle(u, v)) * (1 - 0.18 * w);
+      return [mix(l, 0.78, crust * 0.6), mix(l, 0.86, crust * 0.6), mix(l * 0.95, 0.62, crust * 0.6)];
+    };
+  },
+  fir(seed) {
+    const plates = cells(8, 26, seed), aged = field(1, 3, 3, seed + 1), blist = cells(5, 40, seed + 2);
+    const mottle = field(2, 24, 4, seed + 3);
+    return (u, v) => {
+      const crack = (1 - sstep(0, 0.12, plates(u, v).border)) * sstep(-0.25, 0.15, aged(0.3, v));
+      const b = blist(u, v);
+      const bump = b.id < 0.12 ? 1 - sstep(0, 0.3, b.f1) : 0;
+      let l = 0.62 * (1 + 0.25 * mottle(u, v));
+      l = mix(l, 0.3, crack); l = mix(l, 0.85, bump * 0.4);
+      return [l, l, l * 0.96];
+    };
+  },
+  // a palm's stem: rings of old leaf scars a hand apart, fibres between them
+  ringed(seed) {
+    const ringJitter = field(4, 20, 3, seed), fibre = field(40, 30, 2, seed + 1), mottle = field(2, 8, 3, seed + 2);
+    return (u, v) => {
+      const y = v * 26 + ringJitter(u, v) * 0.35;
+      const scar = 1 - sstep(0.0, 0.16, Math.abs(y - Math.round(y)));
+      let l = 0.66 * (1 + 0.18 * fibre(u, v)) * (1 + 0.15 * mottle(u, v));
+      l = mix(l, 0.18, scar * 0.85);
+      return [l * 1.02, l, l * 0.9];
+    };
+  },
+};
+BARK_STYLES.furrowed = BARK_STYLES.oak;
+BARK_STYLES.smooth = BARK_STYLES.beech;
+
+// Oak-like bark after Solstice's oak_shape: fissures are the zero lines of
+// noise about three times longer than wide, broken by finer octaves and fading
+// out in places; finer cracks between; plates crumble at three scales; pale
+// lichen crusts on the plates and moss filling the fissures.
+function furrowed(seed, tone) {
+  // column = 0.5 m around, 2 m along: Solstice's 5 per 0.25 m across, 6 per metre down
+  const lines = field(9, 7, 3, seed), cracks = field(20, 10, 3, seed + 11);
+  const warp = field(4, 8, 2, seed + 1), presence = field(4, 6, 3, seed + 2);
+  const lumps = field(24, 100, 2, seed + 3), crumbs = field(96, 300, 1, seed + 4);
+  const crust = field(12, 48, 4, seed + 6), moss = field(6, 8, 3, seed + 7);
+  const streaks = field(20, 8, 3, seed + 8), broad = field(2, 4, 3, seed + 14);
+  return (u, v) => {
+    const w = warp(u, v) * 0.016;
+    const wu = u + w, wv = v + w * 0.5;
+    // furrows: wide soft-walled troughs along the zero lines, ridges rounded between
+    const n = Math.abs(lines(wu, wv));
+    const line = 1 - sstep(0.02, 0.24, n);
+    const crack = 1 - Math.min(1, Math.abs(cracks(wu, wv)) / 0.06);
+    const fissure = Math.max(line * sstep(-0.45, 0.0, presence(u, v)), crack * crack * 0.45);
+    const crest = sstep(0.3, 0.7, n);
+    const crumb = crumbs(u, v), lump = lumps(u, v);
+    const lichen = sstep(0.1, 0.24, crust(u, v) + 0.5 * crumb * 0.5 + 0.2 * lump) * (1 - fissure) * tone.lichen;
+    const cushion = sstep(0.3, 0.5, moss(u, v) + 0.2 * fissure + 0.4 * lump) * tone.moss;
+    let l = (0.58 + 0.12 * streaks(u, v) + 0.12 * crest) * (1 + 0.16 * broad(u, v)) * (1 + 0.3 * lump + 0.14 * crumb);
+    l = mix(l, tone.fissure, Math.pow(fissure, 0.8));
+    let r = l * tone.ridge[0], g = l * tone.ridge[1], b = l * tone.ridge[2];
+    // lichen pale grey-cream to grey-green
+    r = mix(r, 0.8, lichen * 0.45); g = mix(g, 0.82, lichen * 0.45); b = mix(b, 0.66, lichen * 0.45);
+    // moss: dark olive
+    const m = Math.min(0.85, cushion) * 0.8;
+    r = mix(r, 0.16, m); g = mix(g, 0.22, m); b = mix(b, 0.06, m);
+    return [r, g, b];
+  };
 }
 
-function paintBark(data, seed, style) {
-  // Sampled on a cylinder so the pattern closes around the trunk. The tree
-  // mesher mirrors v between rings, which makes any pattern tile lengthwise.
-  const furrow = style === 'smooth' ? 0.32 : 1;
+function paintBarkColumn(data, slot, style, seed) {
+  const fn = (BARK_STYLES[style] || BARK_STYLES.oak)(seed);
+  const x0 = slot * COLUMN;
+  // first pass to measure the mean, second to normalise it to 0.46
+  const buf = new Float32Array(COLUMN * ATLAS_SIZE * 3);
+  let lum = 0;
   for (let y = 0; y < ATLAS_SIZE; y++) {
     const v = y / ATLAS_SIZE;
-    for (let x = 0; x < HALF; x++) {
-      const a = (x / HALF) * Math.PI * 2;
-      const cx = Math.cos(a), cz = Math.sin(a);
-      const warp = valueNoise(cx * 1.4 + 9, v * 2.2, cz * 1.4, seed + 7) - 0.5;
-      const ridge = Math.abs(valueNoise(cx * 3.8 + warp * 1.7, v * 1.5, cz * 3.8 + warp * 1.7, seed) - 0.5) * 2;
-      const secondary = Math.abs(valueNoise(cx * 7.5 - warp, v * 3.4, cz * 7.5 + warp, seed + 13) - 0.5) * 2;
-      const fine = valueNoise(cx * 16, v * 12, cz * 16, seed + 3);
-      const plates = valueNoise(cx * 1.9, v * 7.5, cz * 1.9, seed + 5);
-      const crack = Math.min(1, ridge * 2.8) * (0.76 + 0.24 * Math.min(1, secondary * 2.6));
-      let lum = 0.44 + 0.46 * crack * furrow + (1 - furrow) * 0.34
-        + (fine - 0.5) * 0.24 + (plates - 0.5) * 0.18;
-      // pale horizontal lenticels on smooth bark (birch, aspen)
-      if (style === 'smooth') {
-        lum -= Math.max(0, valueNoise(cx * 2.4, v * 48, cz * 2.4, seed + 11) - 0.72) * 1.75;
-      }
-      lum = Math.max(0.18, Math.min(1, lum));
-      // Subtle warm-ridge / cool-crevice chromatic contrast so bark never reads monochrome
-      const crevice = 1 - Math.min(1, ridge * 2.5);
-      const i = (y * ATLAS_SIZE + x) * 4;
-      data[i] = Math.min(255, lum * (255 - crevice * 18));
-      data[i + 1] = Math.min(255, lum * (248 - crevice * 6));
-      data[i + 2] = Math.min(255, lum * (236 - crevice * 14));
-      data[i + 3] = 255;
+    for (let x = 0; x < COLUMN; x++) {
+      const c = fn(x / COLUMN, v);
+      const k = (y * COLUMN + x) * 3;
+      buf[k] = c[0]; buf[k + 1] = c[1]; buf[k + 2] = c[2];
+      lum += 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    }
+  }
+  const gain = 0.46 / Math.max(1e-3, lum / (COLUMN * ATLAS_SIZE));
+  for (let y = 0; y < ATLAS_SIZE; y++) {
+    for (let x = 0; x < COLUMN; x++) {
+      const k = (y * COLUMN + x) * 3, i = (y * ATLAS_SIZE + x0 + x) * 4;
+      data[i] = toByte(buf[k] * gain); data[i + 1] = toByte(buf[k + 1] * gain);
+      data[i + 2] = toByte(buf[k + 2] * gain); data[i + 3] = 255;
     }
   }
 }
+
+// ---- cell painting ----
 
 // Bleed opaque leaf RGB outward into adjacent transparent gutter pixels so
 // bilinear filtering and mipmap generation never darken or grey out leaf edges.
 function dilateCellRGB(data, x0, y0, width, height, passes = 5) {
   const n = width * height;
-  const mask = new Uint8Array(n);
-  const nextMask = new Uint8Array(n);
-  const rgb = new Uint8Array(n * 3);
-  const nextRgb = new Uint8Array(n * 3);
-  for (let py = 0; py < height; py++) {
-    for (let px = 0; px < width; px++) {
-      const idx = py * width + px;
-      const di = ((y0 + py) * ATLAS_SIZE + x0 + px) * 4;
-      mask[idx] = data[di + 3] > 0 ? 1 : 0;
-      rgb[idx * 3] = data[di];
-      rgb[idx * 3 + 1] = data[di + 1];
-      rgb[idx * 3 + 2] = data[di + 2];
-    }
+  const mask = new Uint8Array(n), nextMask = new Uint8Array(n);
+  const rgb = new Uint8Array(n * 3), nextRgb = new Uint8Array(n * 3);
+  for (let py = 0; py < height; py++) for (let px = 0; px < width; px++) {
+    const idx = py * width + px, di = ((y0 + py) * ATLAS_SIZE + x0 + px) * 4;
+    mask[idx] = data[di + 3] > 0 ? 1 : 0;
+    rgb[idx * 3] = data[di]; rgb[idx * 3 + 1] = data[di + 1]; rgb[idx * 3 + 2] = data[di + 2];
   }
   for (let pass = 0; pass < passes; pass++) {
-    nextMask.set(mask);
-    nextRgb.set(rgb);
+    nextMask.set(mask); nextRgb.set(rgb);
     let changed = false;
-    for (let py = 0; py < height; py++) {
-      for (let px = 0; px < width; px++) {
-        const idx = py * width + px;
-        if (mask[idx]) continue;
-        let sr = 0, sg = 0, sb = 0, count = 0;
-        for (let oy = -1; oy <= 1; oy++) {
-          const ny = py + oy;
-          if (ny < 0 || ny >= height) continue;
-          for (let ox = -1; ox <= 1; ox++) {
-            if (ox === 0 && oy === 0) continue;
-            const nx = px + ox;
-            if (nx < 0 || nx >= width) continue;
-            const nIdx = ny * width + nx;
-            if (!mask[nIdx]) continue;
-            sr += rgb[nIdx * 3];
-            sg += rgb[nIdx * 3 + 1];
-            sb += rgb[nIdx * 3 + 2];
-            count++;
-          }
+    for (let py = 0; py < height; py++) for (let px = 0; px < width; px++) {
+      const idx = py * width + px;
+      if (mask[idx]) continue;
+      let sr = 0, sg = 0, sb = 0, count = 0;
+      for (let oy = -1; oy <= 1; oy++) {
+        const ny = py + oy;
+        if (ny < 0 || ny >= height) continue;
+        for (let ox = -1; ox <= 1; ox++) {
+          const nx = px + ox;
+          if ((ox === 0 && oy === 0) || nx < 0 || nx >= width) continue;
+          const nIdx = ny * width + nx;
+          if (!mask[nIdx]) continue;
+          sr += rgb[nIdx * 3]; sg += rgb[nIdx * 3 + 1]; sb += rgb[nIdx * 3 + 2]; count++;
         }
-        if (count > 0) {
-          nextMask[idx] = 1;
-          nextRgb[idx * 3] = Math.round(sr / count);
-          nextRgb[idx * 3 + 1] = Math.round(sg / count);
-          nextRgb[idx * 3 + 2] = Math.round(sb / count);
-          changed = true;
-        }
+      }
+      if (count) {
+        nextMask[idx] = 1;
+        nextRgb[idx * 3] = Math.round(sr / count); nextRgb[idx * 3 + 1] = Math.round(sg / count);
+        nextRgb[idx * 3 + 2] = Math.round(sb / count);
+        changed = true;
       }
     }
-    mask.set(nextMask);
-    rgb.set(nextRgb);
+    mask.set(nextMask); rgb.set(nextRgb);
     if (!changed) break;
   }
-  for (let py = 0; py < height; py++) {
-    for (let px = 0; px < width; px++) {
-      const idx = py * width + px;
-      const di = ((y0 + py) * ATLAS_SIZE + x0 + px) * 4;
-      if (data[di + 3] === 0 && mask[idx]) {
-        data[di] = rgb[idx * 3];
-        data[di + 1] = rgb[idx * 3 + 1];
-        data[di + 2] = rgb[idx * 3 + 2];
-      }
+  for (let py = 0; py < height; py++) for (let px = 0; px < width; px++) {
+    const idx = py * width + px, di = ((y0 + py) * ATLAS_SIZE + x0 + px) * 4;
+    if (data[di + 3] === 0 && mask[idx]) {
+      data[di] = rgb[idx * 3]; data[di + 1] = rgb[idx * 3 + 1]; data[di + 2] = rgb[idx * 3 + 2];
     }
   }
 }
 
-// rasterise shapes into one cell; later shapes overwrite earlier
+const STALK_TINT = [236, 226, 196];
+const NEEDLE_TINT = [[226, 250, 200], [240, 250, 178]];
+
+// rasterise shapes into one cell (or one half of it); later shapes overwrite earlier
 function cellPainter(data, cell, side = null) {
   const col = cell % 2, row = Math.floor(cell / 2);
   const width = side === null ? CELL : CELL / 2;
@@ -178,59 +321,68 @@ function cellPainter(data, cell, side = null) {
     }
   };
   return {
-    dilate(passes = 6) {
-      dilateCellRGB(data, x0, y0, width, CELL, passes);
-    },
+    width,
+    put,
+    dilate(passes = 6) { dilateCellRGB(data, x0, y0, width, CELL, passes); },
     fill(r, g, b) {
-      for (let py = 0; py < CELL; py++) {
-        for (let px = 0; px < width; px++) {
-          const i = ((y0 + py) * ATLAS_SIZE + x0 + px) * 4;
-          data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 0;
-        }
+      for (let py = 0; py < CELL; py++) for (let px = 0; px < width; px++) {
+        const i = ((y0 + py) * ATLAS_SIZE + x0 + px) * 4;
+        data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 0;
       }
     },
-    // Organic pointed leaf with subtle midrib, side shading, and soft edge anti-aliasing
-    leaf(cx, cy, length, lWidth, angle, lum, warm, curve = 0) {
-      const ca = Math.cos(angle), sa = Math.sin(angle);
-      const reach = Math.ceil(length * CELL * 1.15) + 2;
-      const pcx = cx * CELL, pcy = cy * CELL;
-      for (let dy = -reach; dy <= reach; dy++) {
-        for (let dx = -reach; dx <= reach; dx++) {
-          const along = (dx * ca + dy * sa) / (length * CELL);
-          if (Math.abs(along) >= 1) continue;
-          const bend = curve * (along * along - 0.35);
-          const across = ((-dx * sa + dy * ca) / (lWidth * CELL)) - bend;
-          // Natural teardrop/lanceolate taper: fuller near base, crisp pointed tip
-          const shifted = along * 0.5 + 0.5; // 0 at petiole, 1 at tip
-          const taper = Math.sin(Math.pow(shifted, 0.78) * Math.PI);
-          if (taper <= 0) continue;
-          const dist = Math.abs(across) / taper;
-          if (dist >= 1.04) continue;
-          // 1-px soft coverage ramp for crisp mipmap stability without blocky edges
-          const edgeAlpha = dist <= 0.92 ? 255 : Math.round(255 * Math.max(0, (1.04 - dist) / 0.12));
-          if (edgeAlpha < 16) continue;
-          const rib = Math.abs(across) < 0.08 ? 0.88 : 1.0;
-          // Subtle lateral veins & brighter sunlit tip
-          const vein = 0.96 + 0.04 * Math.sin(shifted * 22.0 - Math.abs(across) * 8.0);
-          const tipLift = 0.88 + 0.18 * shifted;
-          const dome = 0.84 + 0.16 * (1 - Math.min(1, dist));
-          const shade = lum * rib * vein * tipLift * dome;
-          put(Math.round(pcx + dx), Math.round(pcy + dy),
-            Math.min(255, shade * (232 + warm * 22)),
-            Math.min(255, shade * 255),
-            Math.min(255, shade * (206 - warm * 38)),
-            edgeAlpha);
-        }
-      }
-    },
-    line(ax, ay, bx, by, halfWidth, lum) {
-      const steps = Math.ceil(Math.hypot(bx - ax, by - ay) * CELL * 1.6) + 1;
-      const w = Math.max(0, Math.round(halfWidth * CELL));
+    // A stalk from a to b (cell units), tapering from w0 to w1 half-width.
+    stalk(ax, ay, bx, by, w0, w1, lum, tint = STALK_TINT) {
+      const steps = Math.ceil(Math.hypot(bx - ax, by - ay) * CELL * 2) + 1;
       for (let s = 0; s <= steps; s++) {
         const t = s / steps;
-        const px = Math.round((ax + (bx - ax) * t) * width), py = Math.round((ay + (by - ay) * t) * CELL);
-        for (let oy = -w; oy <= w; oy++) for (let ox = -w; ox <= w; ox++) {
-          put(px + ox, py + oy, lum * 246, lum * 244, lum * 220, 255);
+        const px = (ax + (bx - ax) * t) * width, py = (ay + (by - ay) * t) * CELL;
+        const w = Math.max(0.45, (w0 + (w1 - w0) * t) * CELL);
+        const reach = Math.ceil(w + 1);
+        for (let oy = -reach; oy <= reach; oy++) for (let ox = -reach; ox <= reach; ox++) {
+          const d = Math.hypot(ox + (px - Math.round(px)), oy + (py - Math.round(py)));
+          if (d > w + 0.5) continue;
+          const a = d <= w - 0.5 ? 255 : Math.round(255 * (w + 0.5 - d));
+          const shade = lum * (0.85 + 0.15 * (1 - d / (w + 0.5)));
+          put(Math.round(px) + ox, Math.round(py) + oy, Math.min(255, shade * tint[0]), Math.min(255, shade * tint[1]), Math.min(255, shade * tint[2]), a);
+        }
+      }
+    },
+    // One leaf after Solstice's outline: half width s^a (1-s)^b, a midrib and side
+    // veins leaving it towards the tip, mottled, darker at the edge.
+    // (bx, by) petiole, angle of the midrib, length & width in cell units.
+    leaf(bx, by, angle, length, lwidth, shape, lum, warm, seed, lobes = 0) {
+      const ca = Math.cos(angle), sa = Math.sin(angle);
+      const [pa, pb] = shape;
+      const peak = pa / (pa + pb), max = Math.pow(peak, pa) * Math.pow(1 - peak, pb);
+      const L = length * CELL, Wd = lwidth * CELL;
+      const cx = bx * width, cy = by * CELL;
+      const ex = cx + ca * L, ey = cy + sa * L;
+      const pad = Wd * 0.6 + 2;
+      const xmin = Math.floor(Math.min(cx, ex) - pad), xmax = Math.ceil(Math.max(cx, ex) + pad);
+      const ymin = Math.floor(Math.min(cy, ey) - pad), ymax = Math.ceil(Math.max(cy, ey) + pad);
+      const veins = 6 + (seed % 4);
+      for (let py = Math.max(0, ymin); py <= Math.min(CELL - 1, ymax); py++) {
+        for (let px = Math.max(0, xmin); px <= Math.min(width - 1, xmax); px++) {
+          const dx = px - cx, dy = py - cy;
+          const s = (dx * ca + dy * sa) / L;
+          if (s <= 0 || s >= 1) continue;
+          let half = 0.5 * Math.pow(s, pa) * Math.pow(1 - s, pb) / max;
+          if (lobes) half *= 1 - lobes * Math.pow(Math.abs(Math.sin(s * Math.PI * 4.5)), 1.5);
+          const across = (-dx * sa + dy * ca) / Wd;           // -0.5..0.5 inside
+          const d = Math.abs(across) / Math.max(1e-4, half);  // 0 midrib, 1 edge
+          const edgePx = (half - Math.abs(across)) * Wd;
+          if (edgePx < -0.5) continue;
+          const a = edgePx >= 0.5 ? 255 : Math.round(255 * (edgePx + 0.5));
+          if (a < 12) continue;
+          const phase = s * veins - d * 1.1;
+          const side = Math.exp(-Math.pow((phase - Math.round(phase)) * 7, 2)) * (1 - d);
+          const midrib = Math.exp(-Math.pow(across * Wd / 1.1, 2));
+          const vein = Math.max(side * 0.6, midrib);
+          const mottle = hash3(px >> 1, py >> 1, seed, 911) - 0.5;
+          let l = lum * (1 + 0.1 * mottle) * (1 - 0.16 * sstep(0.72, 1, d));
+          l *= 0.9 + 0.1 * (1 - d);                             // slight dome
+          l = l * (1 + 0.32 * vein);                            // veins paler
+          put(px, py, Math.min(255, l * (238 + warm * 16)), Math.min(255, l * 250), Math.min(255, l * (196 - warm * 30)), a);
         }
       }
     },
@@ -240,112 +392,147 @@ function cellPainter(data, cell, side = null) {
       for (let dy = -Math.ceil(ry * 1.28); dy <= Math.ceil(ry * 1.28); dy++) {
         for (let dx = -Math.ceil(rx * 1.28); dx <= Math.ceil(rx * 1.28); dx++) {
           const d = Math.hypot(dx / rx, dy / ry);
-          const ragged = 0.70 + 0.54 * valueNoise((pcx + dx) * 0.16, (pcy + dy) * 0.16, 1.5, seed);
+          const gx = Math.round(pcx + dx), gy = Math.round(pcy + dy);
+          const ragged = 0.70 + 0.54 * hash3(gx >> 2, gy >> 2, seed, 5);
           if (d >= ragged) continue;
-          const micro = valueNoise((pcx + dx) * 0.45, (pcy + dy) * 0.45, 4.5, seed);
-          // lit from above with leaf-cluster texture grain so impostors match far crowns
+          const micro = hash3(gx, gy, seed, 6);
           const shade = lum * (0.78 + 0.28 * (dy / ry) + 0.18 * (micro - 0.45));
-          put(Math.round(pcx + dx), Math.round(pcy + dy),
-            Math.min(255, shade * 238), Math.min(255, shade * 255), Math.min(255, shade * 210), 255);
+          put(gx, gy, Math.min(255, shade * 238), Math.min(255, shade * 255), Math.min(255, shade * 210), 255);
         }
       }
     },
   };
 }
 
-// The leaf quad is attached at the middle of its bottom edge (v = 0), so every
-// card grows upward and outward from (0.5, 0). Higher layered foliage density
-// keeps crowns lush across mip levels without requiring inflated LOD leaf cards.
-function paintBroadleafCard(painter, rng, round = false) {
-  painter.fill(145, 165, 115);
-  const twigs = round ? 7 : 6;
-  const twigSpecs = [];
-  for (let t = 0; t < twigs; t++) {
-    const spread = (t / (twigs - 1) - 0.5) * 1.65 + (rng() - 0.5) * 0.18;
-    const length = 0.54 + rng() * 0.36;
-    const ex = 0.5 + Math.sin(spread) * length * 0.64;
-    const ey = Math.cos(spread) * length * 0.94;
-    twigSpecs.push({ spread, length, ex, ey });
-    painter.line(0.5, 0.0, ex, ey, 0.0045, 0.36);
+// ---- sprig cards ----
+// A sprig grows from (0.5, 0) up the cell. Its shoot wanders a little; leaves
+// leave it alternately, on short stalks, turned at random about their midribs
+// (so some read narrow), the ones behind darker. Two depth passes.
+const SHAPES = {
+  broadleaf: [0.6, 0.9],   // widest a third along (Solstice Broadleaf)
+  round: [0.45, 1.2],      // widest near the stalk, drawn to a point (Birch)
+  frond: [0.6, 0.95],      // lance (Willow)
+};
+
+function paintLeafySprig(p, rng, kind) {
+  p.fill(150, 168, 120);
+  const round = kind === 'round';
+  const shape = SHAPES[kind] || SHAPES.broadleaf;
+  // main shoot, slightly curved
+  const bend = (rng() - 0.5) * 0.12;
+  const shoot = (t) => [0.5 + bend * Math.sin(t * Math.PI) + (rng() - 0.5) * 0.004, 0.02 + t * 0.9];
+  const twigs = [{ at: shoot, from: 0, to: 1, w: round ? 0.0045 : 0.006 }];
+  // side twiglets fan the sprig out
+  const sides = round ? 5 : 4;
+  for (let k = 0; k < sides; k++) {
+    const t = 0.18 + 0.62 * (k + rng() * 0.5) / sides;
+    const [sx, sy] = shoot(t);
+    const dir = (k % 2 ? 1 : -1) * (0.55 + rng() * 0.35);
+    const lenT = (round ? 0.4 : 0.44) * (1 - t * 0.4);
+    const ang = Math.PI / 2 - dir;
+    const ex = sx + Math.cos(ang) * lenT * 0.8, ey = sy + Math.sin(ang) * lenT;
+    twigs.push({ at: (u) => [sx + (ex - sx) * u, sy + (ey - sy) * u + 0.03 * Math.sin(u * Math.PI)], from: 0, to: 1, w: round ? 0.003 : 0.004 });
   }
-  // Two depth passes: darker shaded inner leaves first, brighter sunlit leaves over them
-  for (let layer = 0; layer < 2; layer++) {
-    const lumBase = layer === 0 ? 0.58 : 0.78;
-    const lumSpan = layer === 0 ? 0.22 : 0.22;
-    for (const { spread, ex, ey } of twigSpecs) {
-      const leaves = (round ? 7 : 6) + Math.floor(rng() * 3);
-      for (let l = 0; l < leaves; l++) {
-        const along = (layer === 0 ? 0.18 : 0.24) + 0.74 * (l + rng() * 0.55) / leaves;
-        const side = (l + layer) % 2 ? 1 : -1;
-        const angle = Math.PI / 2 - spread + side * (0.58 + rng() * 0.58);
-        const lx = 0.5 + (ex - 0.5) * along + (rng() - 0.5) * 0.03;
-        const ly = ey * along + (rng() - 0.5) * 0.03;
-        const len = (round ? 0.088 : 0.112) * (0.76 + rng() * 0.46) * (layer === 0 ? 1.05 : 0.96);
-        painter.leaf(lx + Math.cos(angle) * len * 0.85, ly + Math.sin(angle) * len * 0.85,
-          len, len * (round ? 0.78 : 0.50), angle, lumBase + rng() * lumSpan, rng(), (rng() - 0.5) * 0.35);
-      }
-      if (layer === 1) {
-        // Terminal crown leaf at the tip of each twig
-        const tipAngle = Math.PI / 2 - spread + (rng() - 0.5) * 0.25;
-        const tipLen = (round ? 0.085 : 0.105) * (0.85 + rng() * 0.3);
-        painter.leaf(ex + Math.cos(tipAngle) * tipLen * 0.55, ey + Math.sin(tipAngle) * tipLen * 0.55,
-          tipLen, tipLen * (round ? 0.74 : 0.48), tipAngle, 0.84 + rng() * 0.16, rng(), (rng() - 0.5) * 0.2);
-      }
+  const leaves = [];
+  for (const [ti, tw] of twigs.entries()) {
+    const n = ti === 0 ? (round ? 17 : 12) : (round ? 9 : 6);
+    for (let k = 0; k < n; k++) {
+      const t = 0.12 + 0.86 * (k + rng() * 0.6) / n;
+      const [x, y] = tw.at(t);
+      const [x2, y2] = tw.at(Math.min(1, t + 0.02));
+      const dirA = Math.atan2(y2 - y, x2 - x);
+      const sideSign = k % 2 ? 1 : -1;
+      const spread = (round ? 0.75 : 0.7) + rng() * 0.45;
+      const angle = dirA + sideSign * spread;
+      const turn = rng();                            // rotation about its midrib
+      const narrow = 0.5 + 0.5 * Math.abs(Math.cos(turn * Math.PI));
+      const len = (round ? 0.115 : 0.2) * (0.75 + rng() * 0.45) * (1 - 0.25 * t * (ti ? 1 : 0.5));
+      leaves.push({ x, y, angle, len, w: len * (round ? 0.92 : 0.64) * narrow, back: rng() < 0.45,
+        lum: 0.62 + rng() * 0.34, warm: rng(), stalk: len * 0.12 });
     }
+    // a terminal leaf at the end of each twig
+    const [x, y] = tw.at(1), [xp, yp] = tw.at(0.96);
+    const a = Math.atan2(y - yp, x - xp) + (rng() - 0.5) * 0.3;
+    const len = (round ? 0.11 : 0.18) * (0.85 + rng() * 0.3);
+    leaves.push({ x, y, angle: a, len, w: len * (round ? 0.85 : 0.55), back: false, lum: 0.8 + rng() * 0.18, warm: rng(), stalk: len * 0.08 });
   }
-  painter.dilate(6);
+  // shaded leaves behind, then the shoots, then the lit leaves in front
+  for (const l of leaves) if (l.back) drawLeaf(p, l, shape, 0.78, round);
+  for (const tw of twigs) {
+    const a = tw.at(0), b = tw.at(1);
+    const m = tw.at(0.5);
+    p.stalk(a[0], a[1], m[0], m[1], tw.w, tw.w * 0.75, 0.42);
+    p.stalk(m[0], m[1], b[0], b[1], tw.w * 0.75, tw.w * 0.4, 0.42);
+  }
+  for (const l of leaves) if (!l.back) drawLeaf(p, l, shape, 1, round);
+  p.dilate(6);
+  function drawLeaf(painter, l, sh, dim, isRound) {
+    const bx = l.x + Math.cos(l.angle) * l.stalk, by = l.y + Math.sin(l.angle) * l.stalk;
+    painter.stalk(l.x, l.y, bx, by, 0.0022, 0.0016, 0.5 * dim);
+    painter.leaf(bx, by, l.angle, l.len, l.w, sh, l.lum * dim, l.warm, Math.floor(l.lum * 1e4), isRound ? 0 : 0.06);
+  }
 }
 
-function paintNeedleCard(painter, rng) {
-  painter.fill(118, 142, 108);
-  const sprays = 6;
-  const spraySpecs = [];
-  for (let t = 0; t < sprays; t++) {
-    const spread = (t / (sprays - 1) - 0.5) * 1.55 + (rng() - 0.5) * 0.16;
-    const length = 0.58 + rng() * 0.36;
-    const ex = 0.5 + Math.sin(spread) * length * 0.64;
-    const ey = Math.cos(spread) * length * 0.95;
-    spraySpecs.push({ spread, ex, ey });
-    painter.line(0.5, 0.0, ex, ey, 0.0065, 0.34);
+// A fir shoot after Solstice's needle spray: needles splayed either side of each
+// shoot at about 55 degrees, shortening towards the tip, darker where they
+// leave the shoot; side shoots leave the main one alternately.
+function paintNeedleSprig(p, rng) {
+  p.fill(120, 142, 110);
+  const NEEDLE_ANGLE = 0.95;
+  const shoots = [{ ax: 0.5, ay: 0.02, bx: 0.5 + (rng() - 0.5) * 0.06, by: 0.95, w: 0.006, main: true }];
+  for (let k = 0; k < 9; k++) {
+    const t = 0.1 + 0.78 * (k + rng() * 0.4) / 9;
+    const sx = 0.5 + (shoots[0].bx - 0.5) * t, sy = 0.02 + 0.93 * t;
+    const dir = (k % 2 ? 1 : -1);
+    const ang = Math.PI / 2 - dir * (0.75 + rng() * 0.25);
+    const l = 0.4 * (1 - t * 0.5) * (0.85 + rng() * 0.3);
+    shoots.push({ ax: sx, ay: sy, bx: sx + Math.cos(ang) * l, by: sy + Math.sin(ang) * l, w: 0.0035, main: false });
   }
-  // Darker interior needle bed followed by brighter sunlit outer needle sprays
-  for (let layer = 0; layer < 2; layer++) {
-    for (const { spread, ex, ey } of spraySpecs) {
-      const needles = layer === 0 ? 48 : 44;
-      for (let n = 0; n < needles; n++) {
-        const along = 0.10 + 0.90 * n / needles;
-        const side = (n + layer) % 2 ? 1 : -1;
-        const angle = Math.PI / 2 - spread + side * (0.62 + rng() * 0.42);
-        const bx = 0.5 + (ex - 0.5) * along, by = ey * along;
-        const len = (layer === 0 ? 0.088 : 0.074) * (1.12 - along * 0.46) * (0.82 + rng() * 0.38);
-        const lum = (layer === 0 ? 0.54 : 0.74) + rng() * 0.24;
-        painter.line(bx, by, bx + Math.cos(angle) * len, by + Math.sin(angle) * len,
-          layer === 0 ? 0.0055 : 0.0042, lum);
+  const drawNeedles = (pass) => {
+    for (const s of shoots) {
+      const len = Math.hypot(s.bx - s.ax, s.by - s.ay);
+      const axis = Math.atan2(s.by - s.ay, s.bx - s.ax);
+      const n = Math.floor(len * CELL / 0.9);
+      for (let i = 0; i < n; i++) {
+        const t = (i + rng()) / n;
+        const sign = i % 2 ? 1 : -1;
+        if ((pass === 0) !== (rng() < 0.45)) continue;
+        const x = s.ax + (s.bx - s.ax) * t, y = s.ay + (s.by - s.ay) * t;
+        const a = axis + sign * (NEEDLE_ANGLE + (rng() - 0.5) * 0.35);
+        const nl = (s.main ? 0.095 : 0.08) * (1 - 0.4 * t) * (0.8 + rng() * 0.4);
+        const lum = pass === 0 ? 0.56 + rng() * 0.18 : 0.78 + rng() * 0.24;
+        p.stalk(x, y, x + Math.cos(a) * nl, y + Math.sin(a) * nl, 0.006, 0.0026, lum, NEEDLE_TINT[rng() < 0.7 ? 0 : 1]);
       }
     }
-  }
-  painter.dilate(6);
+  };
+  drawNeedles(0);
+  for (const s of shoots) p.stalk(s.ax, s.ay, s.bx, s.by, s.w, s.w * 0.5, 0.38);
+  drawNeedles(1);
+  p.dilate(6);
 }
 
-function paintFrondCard(painter, rng) {
-  painter.fill(138, 160, 118);
-  for (let t = 0; t < 4; t++) {
-    const spread = (t / 3 - 0.5) * 1.25 + (rng() - 0.5) * 0.18;
-    const length = 0.72 + rng() * 0.24;
-    const ex = 0.5 + Math.sin(spread) * length * 0.64;
-    const ey = Math.cos(spread) * length * 0.95;
-    painter.line(0.5, 0.0, ex, ey, 0.0055, 0.38);
-    for (let l = 0; l < 24; l++) {
-      const along = 0.08 + 0.92 * l / 24;
-      const side = l % 2 ? 1 : -1;
-      const angle = Math.PI / 2 - spread + side * (1.05 + rng() * 0.15);
-      const bx = 0.5 + (ex - 0.5) * along, by = ey * along;
-      const len = 0.125 * (1.05 - along * 0.72);
-      painter.leaf(bx + Math.cos(angle) * len * 0.9, by + Math.sin(angle) * len * 0.9,
-        len, len * 0.25, angle, 0.68 + rng() * 0.30, rng(), side * 0.25);
+// A frond: an arching rachis with narrow leaflets either side, longest a third
+// of the way up and shortening to the tip (fern / palm / willow withe).
+function paintFrondSprig(p, rng) {
+  p.fill(140, 160, 118);
+  const bend = (rng() - 0.5) * 0.1;
+  const at = (t) => [0.5 + bend * t * t, 0.02 + 0.94 * t];
+  const pinnae = [];
+  const n = 26;
+  for (let i = 0; i < n; i++) {
+    const t = 0.06 + 0.92 * (i + rng() * 0.3) / n;
+    const [x, y] = at(t);
+    for (const sign of [-1, 1]) {
+      const a = Math.PI / 2 - sign * (0.95 + (rng() - 0.5) * 0.2);
+      const len = 0.27 * Math.sin(Math.min(1, t * 1.25 + 0.15) * Math.PI * 0.85) * (0.85 + rng() * 0.25);
+      pinnae.push({ x, y, a, len, w: len * 0.2, lum: 0.65 + rng() * 0.32, warm: rng(), back: rng() < 0.3 });
     }
   }
-  painter.dilate(6);
+  for (const q of pinnae) if (q.back) p.leaf(q.x, q.y, q.a, q.len, q.w, SHAPES.frond, q.lum * 0.8, q.warm, Math.floor(q.lum * 1e4));
+  const [ax, ay] = at(0), [bx, by] = at(1);
+  p.stalk(ax, ay, bx, by, 0.006, 0.002, 0.46);
+  for (const q of pinnae) if (!q.back) p.leaf(q.x, q.y, q.a, q.len, q.w, SHAPES.frond, q.lum, q.warm, Math.floor(q.lum * 1e4));
+  p.dilate(6);
 }
 
 // Whole-tree silhouette for the horizon tier: the species' own crown clumps
@@ -353,7 +540,7 @@ function paintFrondCard(painter, rng) {
 function paintImpostor(painter, entry, seed, side) {
   const { clumps, trunk } = entry.impostor;
   painter.fill(120, 140, 105);
-  painter.line(0.5, 0.0, 0.5, trunk.top, trunk.halfWidth * 0.55, 0.44);
+  painter.stalk(0.5, 0.0, 0.5, trunk.top, trunk.halfWidth * 0.55, trunk.halfWidth * 0.4, 0.44);
   const ordered = [...clumps].sort((a, b) => side ? b.x - a.x : a.z - b.z);
   for (const clump of ordered) {
     const x = side ? 0.5 + clump.z / entry.width : clump.x;
@@ -366,11 +553,12 @@ function paintImpostor(painter, entry, seed, side) {
 // species: [{ card: 'broadleaf' | 'needle' | 'round' | 'frond', bark, impostor: { clumps, trunk } }]
 export function buildTreeAtlas(seedInt, rng, species) {
   const data = new Uint8Array(ATLAS_SIZE * ATLAS_SIZE * 4);
-  paintBark(data, seedInt, species[0]?.bark || 'furrowed');
-  paintBroadleafCard(cellPainter(data, CELL_BROADLEAF), rng, false);
-  paintNeedleCard(cellPainter(data, CELL_NEEDLE), rng);
-  paintBroadleafCard(cellPainter(data, CELL_BUSH), rng, true);
-  paintFrondCard(cellPainter(data, CELL_FROND), rng);
+  paintBarkColumn(data, 0, species[0]?.bark || 'oak', seedInt);
+  paintBarkColumn(data, 1, species[1]?.bark || species[0]?.bark || 'oak', seedInt + 101);
+  paintLeafySprig(cellPainter(data, CELL_BROADLEAF), rng, 'broadleaf');
+  paintNeedleSprig(cellPainter(data, CELL_NEEDLE), rng);
+  paintLeafySprig(cellPainter(data, CELL_BUSH), rng, 'round');
+  paintFrondSprig(cellPainter(data, CELL_FROND), rng);
   const overhead = cellPainter(data, 7);
   overhead.fill(120, 140, 105);
   species.forEach((entry, index) => {

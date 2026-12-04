@@ -1,59 +1,94 @@
-// Tree species for one planet. The ez-tree generator grows each species'
-// skeleton once; this module meshes it at four silhouette-locked levels of
-// detail that share that exact skeleton and deterministic per-leaf colours,
+// Tree species for one planet. Each species is grown once from a short text
+// description (./procgen/species.js) by a port of Solstice's growth model
+// (./procgen/tree-grower.js), then meshed at four silhouette-locked levels of
+// detail that share that exact skeleton and deterministic per-card colours,
 // so a tree never morphs, changes silhouette, or shifts tint as you approach:
 //
-//   near      full branch and leaf detail + subtle sloped-ground root flare
-//   mid       smooth curved limbs + spatially stratified 34% foliage (1.5x)
-//   far       trunk & primary limbs + nested stratified 12% foliage (2.25x)
+//   near      trunk, limbs and boughs as tubes; every sprig card, folded
+//   mid       trunk and limbs; a spatially stratified ~30% of the cards (1.5x)
+//   far       trunk and main limbs; a nested ~13% of the cards (2.3x)
 //   horizon   crossed dome-lit silhouettes and an overhead crown projection
 //
 // Every level is one indexed geometry (bark u<0.5 and foliage u>=0.5 merged,
 // vertex colours for species tint) so the tree field instances it in one draw.
 
 import * as THREE from 'three';
-import { Tree } from '../../vendor/ez-tree/tree.js';
-import { Billboard } from '../../vendor/ez-tree/enums.js';
 import { makeRng } from '../rng.js';
 import {
-  BARK_RECT, CELL_BROADLEAF, CELL_BUSH, CELL_FROND, CELL_IMPOSTOR_0, CELL_NEEDLE,
-  buildTreeAtlas, cellRect, crownTopRect,
+  BARK_TILE_ALONG, BARK_TILE_AROUND, CELL_BROADLEAF, CELL_BUSH, CELL_FROND, CELL_IMPOSTOR_0, CELL_NEEDLE,
+  barkRect, buildTreeAtlas, cellRect, crownTopRect,
 } from './tree-atlas.js';
+import { crownEnvelope, speciesByName } from './procgen/species.js';
+import { growPlant, layoutCards, MeshBuilder, meshCards, meshWood } from './procgen/tree-grower.js';
 
-// archetypes: an ez-tree preset, the foliage card it wears and a target height
-const ARCHETYPES = {
-  oak:   { preset: 'Oak Medium',   card: 'broadleaf', bark: 'furrowed', height: [10, 15], leaf: 1.15 },
-  ash:   { preset: 'Ash Medium',   card: 'broadleaf', bark: 'furrowed', height: [13, 19], leaf: 1.1 },
-  aspen: { preset: 'Aspen Medium', card: 'round',     bark: 'smooth',   height: [11, 16], leaf: 1.5 },
-  pine:  { preset: 'Pine Medium',  card: 'needle',    bark: 'furrowed', height: [14, 22], leaf: 1.5 },
-  bush:  { preset: 'Bush 1',       card: 'round',     bark: 'furrowed', height: [1.6, 2.6], leaf: 1.2 },
-  frond: { preset: 'Ash Small',    card: 'frond',     bark: 'smooth',   height: [7, 12], leaf: 1.9 },
-};
 const CARD_CELL = { broadleaf: CELL_BROADLEAF, needle: CELL_NEEDLE, round: CELL_BUSH, frond: CELL_FROND };
 
 // which two tree species a world of each type grows
 const TYPE_TREES = {
   lush: [['oak', 'ash', 'aspen'], ['pine', 'aspen', 'ash']],
-  ocean: [['ash', 'aspen', 'frond'], ['frond', 'oak', 'pine']],
+  ocean: [['ash', 'aspen', 'willow'], ['willow', 'oak', 'pine']],
   toxic: [['frond', 'aspen'], ['frond', 'ash']],
   exotic: [['frond', 'aspen'], ['pine', 'frond']],
 };
 const DEFAULT_TREES = [['oak', 'aspen'], ['pine', 'ash']];
 
-// Gentle, silhouette-locked LOD parameters.
-// `mid` keeps curved boughs (sectionStride 2) and 34% of leaves at 1.52x
-// via 3D spatial-envelope stratification (no periodic branch skipping or 3x
-// balloon leaves). `far` takes a nested subset of the same priority order.
-const LOD_SPECS = {
-  near: { sectionStride: 1, segmentFactor: 1.0,  minBranchFrac: 0.0,  leafKeep: 1.0,  leafScale: 1.0,  grid: 0,  billboard: null },
-  mid:  { sectionStride: 2, segmentFactor: 0.50, minBranchFrac: 0.10, leafKeep: 0.28, leafScale: 1.62, grid: 10, billboard: null },
-  far:  { sectionStride: 6, segmentFactor: 0.25, minBranchFrac: 0.24, leafKeep: 0.15, leafScale: 2.32, grid: 7,  billboard: Billboard.Single },
-  bush: { sectionStride: 2, segmentFactor: 0.40, minBranchFrac: 0.25, leafKeep: 0.42, leafScale: 1.72, grid: 8,  billboard: null },
+// Bark tint relative to the palette trunk colour: reflectance target and how
+// far toward pale grey the style pulls it (birch and aspen are nearly white).
+const BARK_TONE = {
+  oak: [0.11, 0], willow: [0.13, 0.25], pine: [0.11, 0], birch: [0.30, 0.8], beech: [0.13, 0.45],
+  fir: [0.12, 0.4], ringed: [0.12, 0.2],
 };
 
-const _v = new THREE.Vector3();
-const _v2 = new THREE.Vector3();
-const _e = new THREE.Euler();
+// Solstice's leaf colour variants (linear albedo), deep green to the first
+// autumn yellow, used here as multipliers about their weighted mean so the
+// planet palette stays the anchor.
+const VARIANTS = {
+  broadleaf: [[0.040, 0.085, 0.016], [0.060, 0.110, 0.020], [0.095, 0.135, 0.025], [0.200, 0.150, 0.030]],
+  round: [[0.070, 0.120, 0.020], [0.095, 0.145, 0.022], [0.120, 0.160, 0.030], [0.300, 0.220, 0.030]],
+  needle: [[0.022, 0.050, 0.020], [0.030, 0.062, 0.030], [0.040, 0.075, 0.045], [0.060, 0.085, 0.030]],
+  frond: [[0.062, 0.115, 0.024], [0.085, 0.140, 0.028], [0.115, 0.165, 0.036], [0.230, 0.205, 0.045]],
+};
+function variantMultipliers(kind, weights) {
+  const set = VARIANTS[kind] || VARIANTS.broadleaf;
+  const total = weights.reduce((a, b) => a + b, 0);
+  const mean = [0, 1, 2].map((c) => set.reduce((s, v, i) => s + v[c] * weights[i], 0) / total);
+  // keep 80% of the spread: an alien palette should vary, not turn to autumn
+  return set.map((v) => v.map((x, c) => 1 + (x / mean[c] - 1) * 0.8));
+}
+
+const LOD = {
+  near: {
+    sides: (r, trunk) => Math.max(trunk ? 12 : 3, Math.min(18, Math.round(2 * Math.PI * r / 0.07))),
+    step: (r, trunk) => trunk ? 0.3 : Math.min(1.1, Math.max(0.4, r * 12)),
+    minFrac: 0, lumps: true, keep: 1, grow: 1, folded: true,
+  },
+  mid: {
+    sides: (r, trunk) => Math.max(trunk ? 7 : 3, Math.min(9, Math.round(2 * Math.PI * r / 0.1))),
+    step: (r) => Math.min(2.5, Math.max(0.5, r * 16)),
+    minFrac: 0.14, lumps: false, keep: 0.3, grow: 1.68, folded: false, grid: 10, upright: 0.3,
+  },
+  far: {
+    sides: (r, trunk) => Math.max(trunk ? 5 : 3, Math.min(6, Math.round(2 * Math.PI * r / 0.22))),
+    step: (r) => Math.min(4, Math.max(1, r * 30)),
+    minFrac: 0.32, lumps: false, keep: 0.13, grow: 2.65, folded: false, grid: 7, upright: 0.55,
+  },
+  bush: {
+    sides: (r) => Math.max(3, Math.min(5, Math.round(2 * Math.PI * r / 0.04))),
+    step: (r) => Math.min(0.8, Math.max(0.25, r * 10)),
+    minFrac: 0, lumps: false, keep: 1, grow: 1, folded: true,
+  },
+  bushFar: {
+    sides: () => 3,
+    step: (r) => Math.min(1.5, Math.max(0.6, r * 20)),
+    minFrac: 0.5, lumps: false, keep: 0.28, grow: 1.75, folded: false, grid: 6, upright: 0.4,
+  },
+};
+// near-level card budget; a species that grows more keeps an even subset, enlarged
+const CARD_CAP = { tree: 2400, bush: 1250 };
+
+// The WebGPU tree material lifts bark x3.4 (E7); the shrub's scatter material
+// does not, so its bark is tinted brighter instead.
+const SHRUB_BARK_GAIN = 3.4;
 
 function leafHash(seed, index, salt = 0) {
   let h = (Math.imul(index | 0, 374761393) ^ Math.imul((seed | 0) + (salt | 0), 668265263)) | 0;
@@ -61,254 +96,59 @@ function leafHash(seed, index, salt = 0) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-// Mesh skeleton branches directly with exact base-radius culling (cleanly keeps
-// trunk and primary limbs without leaving torn triangles) plus a subtle flared
-// root collar extending -0.45 m below y=0 so trunks stay grounded on slopes.
-function meshSkeletonBranches(skeletonBranches, { sectionStride, segmentFactor, minRadius, scale, rootSkirt }) {
-  const verts = [], normals = [], uvs = [], indices = [];
-  for (let bIndex = 0; bIndex < skeletonBranches.length; bIndex++) {
-    const branch = skeletonBranches[bIndex];
-    if (bIndex > 0 && branch.baseRadius < minRadius) continue;
-    const { sections, segmentCount } = branch;
-    if (!sections || sections.length < 2) continue;
-    const segments = Math.max(3, Math.round(segmentCount * segmentFactor));
-    const sampled = [];
-    if (bIndex === 0 && rootSkirt > 0) {
-      const s0 = sections[0];
-      sampled.push({
-        origin: new THREE.Vector3(s0.origin.x, s0.origin.y - rootSkirt / scale, s0.origin.z),
-        orientation: s0.orientation,
-        radius: s0.radius * 1.24,
-      });
-    }
-    for (let i = 0; i < sections.length; i += sectionStride) sampled.push(sections[i]);
-    if ((sections.length - 1) % sectionStride !== 0) sampled.push(sections[sections.length - 1]);
-
-    const indexOffset = verts.length / 3;
-    for (let k = 0; k < sampled.length; k++) {
-      const section = sampled[k];
-      let firstVertex = null, firstNormal = null;
-      for (let j = 0; j < segments; j++) {
-        const angle = (Math.PI * 2 * j) / segments;
-        const ca = Math.cos(angle), sa = Math.sin(angle);
-        const vertex = new THREE.Vector3(ca, 0, sa)
-          .multiplyScalar(section.radius)
-          .applyEuler(section.orientation)
-          .add(section.origin);
-        const normal = new THREE.Vector3(ca, 0, sa)
-          .applyEuler(section.orientation)
-          .normalize();
-        if (j === 0) { firstVertex = vertex; firstNormal = normal; }
-        verts.push(vertex.x, vertex.y, vertex.z);
-        normals.push(normal.x, normal.y, normal.z);
-        uvs.push(j / segments, (k % 2) === 0 ? 0 : 1);
-      }
-      // seam duplicate
-      verts.push(firstVertex.x, firstVertex.y, firstVertex.z);
-      normals.push(firstNormal.x, firstNormal.y, firstNormal.z);
-      uvs.push(1, (k % 2) === 0 ? 0 : 1);
-    }
-    const stride = segments + 1;
-    for (let k = 0; k < sampled.length - 1; k++) {
-      for (let j = 0; j < segments; j++) {
-        const v1 = indexOffset + k * stride + j;
-        const v2 = indexOffset + k * stride + (j + 1);
-        const v3 = v1 + stride;
-        const v4 = v2 + stride;
-        indices.push(v1, v3, v2, v2, v3, v4);
-      }
-    }
-  }
-  return { verts, normals, uvs, indices };
-}
-
-// Select a spatially uniform, silhouette-preserving subset of skeleton leaves.
-// Every occupied 3D crown voxel first contributes its outermost leaf (locking
-// pine branch tips and broadleaf crown lobes across all LODs); remaining quota
-// is filled uniformly across voxels so no branch is ever skipped periodically.
-function selectStratifiedLeafIndices(leaves, keepRatio, gridRes, crownCenterUnscaled, leafBox, seed) {
-  const total = leaves.length;
-  if (keepRatio >= 0.999 || total === 0) {
-    const all = new Int32Array(total);
-    for (let i = 0; i < total; i++) all[i] = i;
-    return all;
-  }
-  const target = Math.max(8, Math.round(total * keepRatio));
-  const min = leafBox.min, max = leafBox.max;
-  const dx = Math.max(1e-3, max.x - min.x);
-  const dy = Math.max(1e-3, max.y - min.y);
-  const dz = Math.max(1e-3, max.z - min.z);
+// Select a spatially uniform, silhouette-preserving subset of cards. Every
+// occupied 3D crown voxel first contributes its outermost card (locking the
+// crown's lobes and branch tips across all LODs); the remaining quota is filled
+// uniformly across voxels so no branch is ever skipped periodically. A smaller
+// ratio is a prefix of a larger one's order, so levels nest.
+function stratifiedOrder(cards, gridRes, center, seed) {
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (const c of cards) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], c.centre[k]); max[k] = Math.max(max[k], c.centre[k]); }
   const buckets = new Map();
-  for (let i = 0; i < total; i++) {
-    const o = leaves[i].origin;
-    const gx = Math.min(gridRes - 1, Math.max(0, Math.floor(((o.x - min.x) / dx) * gridRes)));
-    const gy = Math.min(gridRes - 1, Math.max(0, Math.floor(((o.y - min.y) / dy) * gridRes)));
-    const gz = Math.min(gridRes - 1, Math.max(0, Math.floor(((o.z - min.z) / dz) * gridRes)));
-    const key = (gx * gridRes + gy) * gridRes + gz;
-    let list = buckets.get(key);
-    if (!list) { list = []; buckets.set(key, list); }
-    const distSq = (o.x - crownCenterUnscaled.x) ** 2
-      + ((o.y - crownCenterUnscaled.y) * 0.85) ** 2
-      + (o.z - crownCenterUnscaled.z) ** 2;
-    list.push({ i, distSq, h: leafHash(seed, i, 71) });
+  cards.forEach((c, i) => {
+    const g = [0, 1, 2].map((k) => Math.min(gridRes - 1, Math.max(0,
+      Math.floor(((c.centre[k] - min[k]) / Math.max(1e-3, max[k] - min[k])) * gridRes))));
+    const key = (g[0] * gridRes + g[1]) * gridRes + g[2];
+    const coarse = g.reduce((k, v) => k * 3 + Math.floor(v * 3 / gridRes), 0);
+    if (!buckets.has(key)) buckets.set(key, []);
+    const d = (c.centre[0] - center[0]) ** 2 + ((c.centre[1] - center[1]) * 0.85) ** 2 + (c.centre[2] - center[2]) ** 2;
+    buckets.get(key).push({ i, d, h: leafHash(seed, i, 71), coarse });
+  });
+  // the first pick of every fine bucket is spread over the coarse 3x3x3 grid, outer
+  // ones first inside each coarse cell, so a short prefix still spans the whole crown
+  const spread = (list) => {
+    const groups = new Map();
+    for (const e of list) {
+      if (!groups.has(e.coarse)) groups.set(e.coarse, []);
+      groups.get(e.coarse).push(e);
+    }
+    const gs = [...groups.values()].map((l) => l.sort((a, b) => (b.d - a.d) || (a.h - b.h)));
+    gs.sort((a, b) => a[0].h - b[0].h);
+    const out = [];
+    for (let k = 0; out.length < list.length; k++) for (const l of gs) if (k < l.length) out.push(l[k]);
+    return out;
+  };
+  const lists = [...buckets.entries()].sort((a, b) => a[0] - b[0]).map(([, l]) => l.sort((a, b) => (b.d - a.d) || (a.h - b.h)));
+  const order = [];
+  for (let round = 0; ; round++) {
+    const roundList = [];
+    for (const l of lists) if (round < l.length) roundList.push(l[round]);
+    if (!roundList.length) break;
+    const ordered = round === 0 ? spread(roundList) : roundList.sort((a, b) => a.h - b.h);
+    for (const e of ordered) order.push(e.i);
   }
-  // Sort each voxel outermost-first so round 0 locks the outer silhouette.
-  const orderedBuckets = [...buckets.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([, list]) => {
-      list.sort((a, b) => (b.distSq - a.distSq) || (a.h - b.h));
-      return list;
-    });
-  // Round-robin across voxels (ordered by outermost radius on round 0)
-  const chosen = [];
-  let round = 0;
-  while (chosen.length < target) {
-    const roundCandidates = [];
-    for (let b = 0; b < orderedBuckets.length; b++) {
-      if (round < orderedBuckets[b].length) roundCandidates.push(orderedBuckets[b][round]);
-    }
-    if (!roundCandidates.length) break;
-    if (round === 0) {
-      // Prioritize outer silhouette voxels first if target < occupied voxel count
-      roundCandidates.sort((a, b) => (b.distSq - a.distSq) || (a.h - b.h));
-    } else {
-      // Quasi-random uniform fill across interior voxels
-      roundCandidates.sort((a, b) => a.h - b.h);
-    }
-    for (let k = 0; k < roundCandidates.length && chosen.length < target; k++) {
-      chosen.push(roundCandidates[k].i);
-    }
-    round++;
-  }
-  chosen.sort((a, b) => a - b);
-  return Int32Array.from(chosen);
+  return order;
 }
 
-// Build merged branch + leaf BufferGeometry using exact skeleton leaf indices so
-// per-leaf colours are strictly identical across near, mid, and far LODs.
-function buildMergedLod({
-  skeleton, spec, trunkRadius, scale, barkColor, leafColor, cell,
-  crownCenter, crownCenterUnscaled, leafBox, billboard, seed, rootSkirt,
-}) {
-  const b = meshSkeletonBranches(skeleton.branches, {
-    sectionStride: spec.sectionStride,
-    segmentFactor: spec.segmentFactor,
-    minRadius: trunkRadius * spec.minBranchFrac,
-    scale,
-    rootSkirt,
-  });
-  const keptLeaves = selectStratifiedLeafIndices(
-    skeleton.leaves, spec.leafKeep, spec.grid || 10, crownCenterUnscaled, leafBox, seed,
-  );
-  const effectiveBillboard = spec.billboard || billboard;
-  const quadsPerLeaf = effectiveBillboard === Billboard.Double ? 2 : 1;
-  const bVerts = b.verts.length / 3;
-  const lVerts = keptLeaves.length * quadsPerLeaf * 4;
-  const totalVerts = bVerts + lVerts;
-  const position = new Float32Array(totalVerts * 3);
-  const normal = new Float32Array(totalVerts * 3);
-  const uv = new Float32Array(totalVerts * 2);
-  const color = new Float32Array(totalVerts * 3);
-  const rect = cellRect(cell);
-
-  for (let i = 0; i < bVerts; i++) {
-    const bx = b.verts[i * 3] * scale;
-    const by = b.verts[i * 3 + 1] * scale;
-    const bz = b.verts[i * 3 + 2] * scale;
-    position[i * 3] = bx; position[i * 3 + 1] = by; position[i * 3 + 2] = bz;
-    normal[i * 3] = b.normals[i * 3];
-    normal[i * 3 + 1] = b.normals[i * 3 + 1];
-    normal[i * 3 + 2] = b.normals[i * 3 + 2];
-    uv[i * 2] = BARK_RECT.u0 + Math.min(1, Math.max(0, b.uvs[i * 2])) * (BARK_RECT.u1 - BARK_RECT.u0);
-    uv[i * 2 + 1] = b.uvs[i * 2 + 1] * 0.5;
-    // Contact AO darkening at ground & root collar
-    const ground = 0.56 + 0.44 * Math.min(1, Math.max(0, (by + 0.35) / 2.8));
-    color[i * 3] = barkColor.r * ground;
-    color[i * 3 + 1] = barkColor.g * ground;
-    color[i * 3 + 2] = barkColor.b * ground;
-  }
-
-  const leafMinY = leafBox.min.y * scale;
-  const leafSpanY = Math.max(0.5, (leafBox.max.y - leafBox.min.y) * scale);
-  const lIdxCount = keptLeaves.length * quadsPerLeaf * 6;
-  const index = new Uint32Array(b.indices.length + lIdxCount);
-  index.set(b.indices, 0);
-
-  let vWrite = bVerts;
-  let iWrite = b.indices.length;
-  const rotations = effectiveBillboard === Billboard.Double ? [0, Math.PI * 0.5] : [0];
-  const quadCorners = [
-    [-0.5, 1, 0, 0, 1],
-    [-0.5, 0, 0, 0, 0],
-    [0.5, 0, 0, 1, 0],
-    [0.5, 1, 0, 1, 1],
-  ];
-
-  for (let idx = 0; idx < keptLeaves.length; idx++) {
-    const leafIdx = keptLeaves[idx];
-    const leaf = skeleton.leaves[leafIdx];
-    const size = leaf.size * spec.leafScale;
-    // Keep enlarged mid/far cards centred on the original leaf midpoint rather
-    // than growing outward past the twig tip, preventing crown inflation across LODs.
-    const yBase = 0.5 * (leaf.size - size);
-    // Pure function of (seed, skeleton leaf index) so the same leaf keeps the
-    // exact same tint and warmth in near, mid, and far meshes.
-    const tint = 0.80 + leafHash(seed, leafIdx, 13) * 0.38;
-    const hue = (leafHash(seed, leafIdx, 37) - 0.5) * 0.14;
-    const baseNormal = _v2.set(0, 0, 1).applyEuler(leaf.orientation);
-
-    for (let r = 0; r < rotations.length; r++) {
-      _e.set(0, rotations[r], 0);
-      const quadBase = vWrite;
-      for (let k = 0; k < 4; k++) {
-        const [cx, cy, cz, lu, lv] = quadCorners[k];
-        _v.set(cx * size, yBase + cy * size, cz)
-          .applyEuler(_e)
-          .applyEuler(leaf.orientation)
-          .add(leaf.origin);
-        const x = _v.x * scale, y = _v.y * scale, z = _v.z * scale;
-        position[vWrite * 3] = x;
-        position[vWrite * 3 + 1] = y;
-        position[vWrite * 3 + 2] = z;
-
-        // Smooth spherical crown normal blended with leaf facing for volumetric shading
-        _v.set(x - crownCenter.x, (y - crownCenter.y) * 0.8, z - crownCenter.z).normalize()
-          .multiplyScalar(0.76)
-          .addScaledVector(baseNormal, 0.24)
-          .add({ x: 0, y: 0.18, z: 0 })
-          .normalize();
-        normal[vWrite * 3] = _v.x;
-        normal[vWrite * 3 + 1] = _v.y;
-        normal[vWrite * 3 + 2] = _v.z;
-
-        uv[vWrite * 2] = rect.u0 + lu * (rect.u1 - rect.u0);
-        uv[vWrite * 2 + 1] = rect.v0 + lv * (rect.v1 - rect.v0);
-
-        const radial = Math.min(1, Math.hypot(x - crownCenter.x, y - crownCenter.y, z - crownCenter.z) / crownCenter.radius);
-        const heightK = Math.min(1, Math.max(0, (y - leafMinY) / leafSpanY));
-        const ao = 0.64 + 0.22 * radial + 0.16 * heightK;
-        color[vWrite * 3] = leafColor.r * tint * ao * (1 + hue);
-        color[vWrite * 3 + 1] = leafColor.g * tint * ao;
-        color[vWrite * 3 + 2] = leafColor.b * tint * ao * (1 - hue);
-        vWrite++;
-      }
-      index[iWrite++] = quadBase;
-      index[iWrite++] = quadBase + 1;
-      index[iWrite++] = quadBase + 2;
-      index[iWrite++] = quadBase;
-      index[iWrite++] = quadBase + 2;
-      index[iWrite++] = quadBase + 3;
-    }
-  }
-
+function toGeometry(b) {
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
-  geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
-  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
-  geometry.setIndex(new THREE.BufferAttribute(index, 1));
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(b.nrm, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
+  geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(b.idx), 1));
   geometry.computeBoundingSphere();
-  return { geometry, keptLeaves };
+  return geometry;
 }
 
 function horizonCard(width, height, cell, leafColor, crownHeight, footprint) {
@@ -321,9 +161,7 @@ function horizonCard(width, height, cell, leafColor, crownHeight, footprint) {
       position.push(sx * width * ax, sy * height, sx * width * az);
       // Outward-tilted rounded dome normals match the volumetric shading of far
       // crowns across all sun altitudes instead of flashing flat under low light.
-      const nx = sx * ax * 0.75;
-      const ny = sy > 0.5 ? 0.92 : 0.72;
-      const nz = sx * az * 0.75;
+      const nx = sx * ax * 0.75, ny = sy > 0.5 ? 0.92 : 0.72, nz = sx * az * 0.75;
       const inv = 1 / Math.hypot(nx, ny, nz);
       normal.push(nx * inv, ny * inv, nz * inv);
       const half = (rect.u1 - rect.u0) * 0.5;
@@ -354,124 +192,147 @@ function horizonCard(width, height, cell, leafColor, crownHeight, footprint) {
   return geometry;
 }
 
-function growSpecies(archetypeName, rng, colors, slot) {
-  const archetype = ARCHETYPES[archetypeName];
-  const tree = new Tree();
-  tree.loadPreset(archetype.preset);
-  const o = tree.options;
-  o.seed = Math.floor(rng() * 60000);
-  // one bark wrap around every branch: the atlas half cannot tile in u
-  o.bark.textureScale.x = 0;
-  // each planet bends the archetype a little: its own species, not a clone
-  const vary = (value, amount) => value * (1 + (rng() - 0.5) * amount);
-  for (const level of Object.keys(o.branch.length)) o.branch.length[level] = vary(o.branch.length[level], 0.3);
-  for (const level of Object.keys(o.branch.angle)) o.branch.angle[level] = vary(o.branch.angle[level], 0.25);
-  for (const level of Object.keys(o.branch.gnarliness)) o.branch.gnarliness[level] += (rng() - 0.5) * 0.08;
-  o.leaves.size = vary(o.leaves.size * archetype.leaf, 0.2);
-  o.leaves.roundedNormals = false;
-  tree.generate();
+// Each planet bends a species a little: its own trees, not clones.
+function varySpecies(sp, rng) {
+  const vary = (v, amount) => v * (1 + (rng() - 0.5) * amount);
+  sp.height = vary(sp.height, 0.3);
+  sp.trunkRadius = vary(sp.trunkRadius, 0.25);
+  for (const l of sp.levels) {
+    l.length = vary(l.length, 0.22);
+    l.angle = l.angle.map((a) => vary(a, 0.16));
+    l.perMetre = vary(l.perMetre, 0.2);
+    l.gnarl = Math.max(0, l.gnarl + (rng() - 0.5) * 0.1);
+    l.droop = Math.max(0, vary(l.droop, 0.4));
+  }
+  sp.leaves.size = vary(sp.leaves.size, 0.16);
+  return sp;
+}
 
-  // Compute canonical bounding boxes from the full generated tree
-  tree.leavesMesh.geometry.computeBoundingBox();
-  tree.branchesMesh.geometry.computeBoundingBox();
-  const leafBox = tree.leavesMesh.geometry.boundingBox.clone();
-  const box = leafBox.clone().union(tree.branchesMesh.geometry.boundingBox);
-  const height = archetype.height[0] + rng() * (archetype.height[1] - archetype.height[0]);
-  const scale = height / Math.max(1e-3, box.max.y);
-  const crownCenterUnscaled = {
-    x: (leafBox.min.x + leafBox.max.x) * 0.5,
-    y: (leafBox.min.y + leafBox.max.y) * 0.5,
-    z: (leafBox.min.z + leafBox.max.z) * 0.5,
-  };
-  const crownCenter = {
-    x: crownCenterUnscaled.x * scale,
-    y: crownCenterUnscaled.y * scale,
-    z: crownCenterUnscaled.z * scale,
-    radius: Math.max(0.5, Math.hypot(leafBox.max.x - leafBox.min.x, leafBox.max.y - leafBox.min.y, leafBox.max.z - leafBox.min.z) * 0.5 * scale),
-  };
+function growSpecies(name, rng, colors, slot) {
+  const bush = name === 'bush';
+  const sp = varySpecies(speciesByName(name), rng);
+  const seed = Math.floor(rng() * 1e9);
+  const growRng = makeRng('tree-grow:' + name + ':' + seed);
+  const plant = growPlant(sp, growRng, { sink: bush ? 0.14 : 0.45, envelope: (x) => crownEnvelope(sp.crown, x) });
+  const cards = layoutCards(plant, sp, growRng);
+  const kind = sp.leaves.card;
+  const cell = CARD_CELL[kind] ?? CELL_BROADLEAF;
+  const rect = cellRect(cell);
+  const bark = barkRect(slot === 1 ? 1 : 0);
 
-  const bush = archetypeName === 'bush';
-  const cell = CARD_CELL[archetype.card];
-  const trunkRadius = o.branch.radius[0];
-  const rootSkirt = bush ? 0.14 : 0.45;
-  const shared = {
-    skeleton: tree.skeleton,
-    trunkRadius,
-    scale,
-    barkColor: colors.bark,
-    leafColor: colors.leaf,
-    cell,
-    crownCenter,
-    crownCenterUnscaled,
-    leafBox,
-    billboard: o.leaves.billboard,
-    seed: o.seed,
-    rootSkirt,
+  // crown bounds from the cards
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const c of cards) for (let k = 0; k < 3; k++) {
+    lo[k] = Math.min(lo[k], c.centre[k] - c.length * 0.5); hi[k] = Math.max(hi[k], c.centre[k] + c.length * 0.5);
+  }
+  const crownCenter = { x: (lo[0] + hi[0]) / 2, y: (lo[1] + hi[1]) / 2, z: (lo[2] + hi[2]) / 2 };
+  crownCenter.radius = Math.max(0.5, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 0.5);
+  const centreArr = [crownCenter.x, crownCenter.y, crownCenter.z];
+  const leafSpanY = Math.max(0.5, hi[1] - lo[1]);
+
+  // bark colour: palette hue, species tone
+  const [target, pale] = BARK_TONE[sp.bark] || BARK_TONE.oak;
+  const barkBase = colors.bark.clone().lerp(new THREE.Color(0.62, 0.6, 0.56), pale);
+  const lum = Math.max(1e-3, 0.2126 * barkBase.r + 0.7152 * barkBase.g + 0.0722 * barkBase.b);
+  // a bush's stems sit in their own shade: the baked gain stops short of the trees'
+  const barkColor = barkBase.multiplyScalar(target / lum * (bush ? SHRUB_BARK_GAIN * 0.6 : 1));
+  const woodColor = (p, stem) => {
+    const ground = 0.56 + 0.44 * Math.min(1, Math.max(0, (p[1] + 0.35) / 2.8));
+    const inner = stem.depth >= 2 ? 0.86 : stem.depth === 1 ? 0.93 : 1;
+    const k = ground * inner;
+    return [barkColor.r * k, barkColor.g * k, barkColor.b * k];
   };
 
-  const nearBuilt = buildMergedLod({ ...shared, spec: LOD_SPECS.near });
-  const midBuilt = buildMergedLod({ ...shared, spec: bush ? LOD_SPECS.bush : LOD_SPECS.mid });
-  const farBuilt = buildMergedLod({ ...shared, spec: LOD_SPECS.far });
-
-  const geometries = {
-    near: nearBuilt.geometry,
-    mid: midBuilt.geometry,
-    far: farBuilt.geometry,
+  const mults = variantMultipliers(kind, sp.leaves.variants);
+  const leafColor = colors.leaf;
+  const cardColor = (card, ci, along, across) => {
+    const m = mults[card.variant];
+    const tint = 0.86 + leafHash(seed, ci, 13) * 0.26;
+    const hue = (leafHash(seed, ci, 37) - 0.5) * 0.12;
+    const c = card.centre;
+    const radial = Math.min(1, Math.hypot(c[0] - crownCenter.x, (c[1] - crownCenter.y) * 1.1, c[2] - crownCenter.z) / crownCenter.radius);
+    const heightK = Math.min(1, Math.max(0, (c[1] - lo[1]) / leafSpanY));
+    // inner, low cards sit in the crown's shade; the sprig's base is deeper in than its tip
+    const ao = (0.5 + 0.36 * Math.pow(radial, 0.8) + 0.16 * heightK) * (along < 0.5 ? 0.84 : 1.02);
+    const k = tint * ao;
+    return [leafColor.r * m[0] * k * (1 + hue), leafColor.g * m[1] * k, leafColor.b * m[2] * k * (1 - hue)];
   };
 
-  // Project the actual stratified mid-detail foliage into both side views and
-  // overhead using the real mid leaf size so horizon impostors match far crowns.
-  const width = 2.2 * scale * Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z);
-  const clumps = [];
-  const impostorLeafScale = bush ? LOD_SPECS.bush.leafScale : LOD_SPECS.mid.leafScale;
-  for (let i = 0; i < midBuilt.keptLeaves.length; i++) {
-    const leaf = tree.skeleton.leaves[midBuilt.keptLeaves[i]];
-    // Leaf card centre sits half a leaf length along its local +Y axis
-    _v.set(0, leaf.size * impostorLeafScale * 0.45, 0)
-      .applyEuler(leaf.orientation)
-      .add(leaf.origin);
-    const x = _v.x * scale, y = _v.y * scale, z = _v.z * scale;
-    clumps.push({
+  // card subsets per level, nested
+  const order = stratifiedOrder(cards, bush ? 8 : 10, centreArr, seed);
+  const cap = bush ? CARD_CAP.bush : CARD_CAP.tree;
+  const nearCount = Math.min(cards.length, cap);
+  const nearGrow = Math.sqrt(cards.length / nearCount);
+  const subset = (keep) => order.slice(0, Math.max(8, Math.round(nearCount * keep))).sort((a, b) => a - b);
+
+  const build = (lod, keepSubset) => {
+    const b = new MeshBuilder();
+    meshWood(b, plant, sp, {
+      sides: lod.sides, step: lod.step, minRadius: sp.trunkRadius * lod.minFrac, lumps: lod.lumps,
+      barkRect: bark, tileAround: BARK_TILE_AROUND, tileAlong: BARK_TILE_ALONG, color: woodColor,
+    }, seed);
+    meshCards(b, cards, {
+      rect, folded: lod.folded, grow: lod.grow * nearGrow, normals: sp.leaves.normals, color: cardColor,
+      upright: lod.upright || 0,
+    }, keepSubset);
+    return toGeometry(b);
+  };
+
+  const geometries = {};
+  let midSubset;
+  if (bush) {
+    geometries.near = build(LOD.bush, subset(1));
+    geometries.mid = geometries.near;
+    midSubset = subset(LOD.bushFar.keep);
+    geometries.far = build(LOD.bushFar, midSubset);
+  } else {
+    geometries.near = build(LOD.near, subset(1));
+    midSubset = subset(LOD.mid.keep);
+    geometries.mid = build(LOD.mid, midSubset);
+    geometries.far = build(LOD.far, subset(LOD.far.keep));
+  }
+
+  geometries.near.computeBoundingBox();
+  const box = geometries.near.boundingBox;
+  const height = box.max.y;
+  const width = 2.2 * Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z);
+
+  // Project the mid-level cards into both side views and overhead so horizon
+  // impostors match far crowns.
+  const impostorGrow = (bush ? LOD.bushFar.grow : LOD.mid.grow) * nearGrow;
+  const clumps = midSubset.map((ci) => {
+    const c = cards[ci];
+    const [x, y, z] = c.centre;
+    return {
       x: 0.5 + x / width,
       y: Math.min(0.96, Math.max(0.04, y / height)),
       z,
-      r: Math.min(0.11, (leaf.size * impostorLeafScale * scale * 0.52) / width),
+      r: Math.min(0.11, (c.length * impostorGrow * 0.42) / width),
       light: Math.min(1, Math.max(0, 0.45 + 0.5 * (y / height) + z / width)),
-    });
-  }
+    };
+  });
   const minX = Math.min(...clumps.map(c => c.x - c.r * 1.22));
   const maxX = Math.max(...clumps.map(c => c.x + c.r * 1.22));
   const minZ = Math.min(...clumps.map(c => c.z / width - c.r * 1.22));
   const maxZ = Math.max(...clumps.map(c => c.z / width + c.r * 1.22));
-  // Fit leaning crowns around their own centre and leave a transparent
-  // apron on every side for the overhead atlas mips.
-  const footprint = {
-    x: (minX + maxX) / 2,
-    z: (minZ + maxZ) / 2,
-    span: Math.max(maxX - minX, maxZ - minZ, 0.1) * 1.16,
-  };
+  const footprint = { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2, span: Math.max(maxX - minX, maxZ - minZ, 0.1) * 1.16 };
   const impostor = {
     clumps, footprint,
     trunk: {
-      top: Math.min(0.9, (leafBox.min.y * scale) / height + 0.25),
-      halfWidth: Math.max(0.006, (trunkRadius * scale) / width * 0.6),
+      top: Math.min(0.9, lo[1] / height + 0.25),
+      halfWidth: Math.max(0.006, sp.trunkRadius / width * 0.6),
     },
   };
   // Dome-lit crossed cards shade darker than flat up-lit cards; 0.66 matches far crowns.
   geometries.horizon = horizonCard(width, height, CELL_IMPOSTOR_0 + slot,
-    colors.leaf.clone().multiplyScalar(0.66), crownCenter.y, footprint);
+    leafColor.clone().multiplyScalar(0.66), crownCenter.y, footprint);
 
-  tree.branchesMesh.geometry.dispose();
-  tree.leavesMesh.geometry.dispose();
-  return {
-    name: archetypeName, height, width, geometries, card: archetype.card, bark: archetype.bark,
-    impostor, leafColor: colors.leaf,
-  };
+  return { name, height, width, geometries, card: kind, bark: sp.bark, impostor, leafColor, cards: nearCount };
 }
 
 // Everything is a pure function of the planet seed.
 export function buildTreeSpecies(planet, palette) {
-  const rng = makeRng(planet.seed + ':trees-v1');
+  const rng = makeRng(planet.seed + ':trees-v2');
   const options = TYPE_TREES[planet.type] || DEFAULT_TREES;
   const pick = (list) => list[Math.floor(rng() * list.length)];
   const names = [pick(options[0]), pick(options[1])];
@@ -484,7 +345,7 @@ export function buildTreeSpecies(planet, palette) {
     return color.clone().multiplyScalar(target / lum);
   };
   const leafColors = [lift(palette.canopy, 0.17), lift(palette.canopy2, 0.15)];
-  const bark = lift(palette.trunk, 0.11);
+  const bark = palette.trunk.clone();
   const species = names.map((name, slot) => growSpecies(name, rng, { bark, leaf: leafColors[slot] }, slot));
   const shrub = growSpecies('bush', rng, {
     bark, leaf: lift(palette.canopy.clone().lerp(palette.canopy2, 0.35), 0.16),
@@ -495,8 +356,13 @@ export function buildTreeSpecies(planet, palette) {
 
 export function disposeTreeSpecies(trees) {
   if (!trees) return;
+  const seen = new Set();
   for (const entry of [...trees.species, trees.shrub]) {
-    for (const geometry of Object.values(entry.geometries)) geometry.dispose();
+    for (const geometry of Object.values(entry.geometries)) {
+      if (seen.has(geometry)) continue;
+      seen.add(geometry);
+      geometry.dispose();
+    }
   }
   trees.atlas.dispose();
 }
