@@ -32,6 +32,7 @@ import { landingDescentProgress, SHIP_LANDING_PROFILE,
   SkyDome, Ship, ShipWeapons, SHIP_FOREGROUND_LAYER,
   SHIP_INTERIOR_LAYER } from './effects.js';
 import { loadShipModel, loadShipProbes } from './halcyon/ship/model.js';
+import { loadCabinProp } from './halcyon/ship/cabin-props.js';
 import { ShipAudio } from './halcyon/ship/ship-audio.js';
 import { ShipView, SHIP_WALK_EYE_HEIGHT } from './ship-view.js';
 import {
@@ -9674,6 +9675,12 @@ window.NMS = {
       heroLoadSettled: ship.heroLoadSettled, terrainReady: startupTerrainReady(),
       systemBuilt: Boolean(universe.system?.built), pendingChunks: pendingChunks(), loadingCleared,
     };
+  },
+  /** Load a fine prop from assets/props/halcyon/ into the cabin (ship space, metres). */
+  placeCabinProp(name, options = {}) {
+    return loadCabinProp(ship, name, options).then((object) => object && {
+      name: object.name, ...object.userData.cabinProp,
+    });
   },
   webgpuInert() {
     return { passes: Object.fromEntries([...inertPassLog].sort((a, b) => b[1] - a[1])), materials: unmigratedReport() };
