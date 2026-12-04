@@ -18,15 +18,28 @@ struct Params { reprojection: mat4x4f, projection: vec4f, jitterLayer: vec4f, ef
 @group(0) @binding(8) var deck: texture_2d<f32>;
 @group(0) @binding(9) var cloud: texture_2d<f32>;
 struct Surface { @location(0) motion: vec2f, @location(1) reactive: f32, @location(2) mask: f32, @location(3) depth: f32, }
+fn isOpaqueLayer(z: f32, authored: f32) -> bool {
+  if (u.jitterLayer.w > 0.5) {
+    return authored != -1.0 && abs(authored - z) <= max(1e-10, 0.00001 * z);
+  }
+  return z > 0.0;
+}
 @fragment fn fs(@builtin(position) pixel: vec4f) -> Surface {
   let p = vec2i(pixel.xy);
   let z = textureLoad(visible,p,0);
   let authored = textureLoad(tag,p,0).x;
   let blend = textureLoad(composition,p,0).x;
-  if (u.jitterLayer.z > 0.5 && authored == -1.0 && (z == 0.0 || u.jitterLayer.w > 0.5)) { discard; }
+  if (u.jitterLayer.z > 0.5) {
+    let opaque = isOpaqueLayer(z, authored);
+    // Keep world motion vectors and depth intact behind translucent foreground
+    // overlays (cockpit windshield glazing, HUD combiner). Only opaque or
+    // predominantly opaque foreground surfaces replace the world's reprojection.
+    if (!opaque && (authored == -1.0 || blend < 0.5)) { discard; }
+  }
   let size = vec2f(textureDimensions(visible));
   let uv = pixel.xy / size;
-  let clip = vec4f(uv * vec2f(2,-2) + vec2f(-1,1), z, 1);
+  let surfaceZ = select(z, authored, u.jitterLayer.z > 0.5 && z == 0.0 && authored > 0.0);
+  let clip = vec4f(uv * vec2f(2,-2) + vec2f(-1,1), surfaceZ, 1);
   let prev = u.reprojection * clip;
   let cameraMotion = prev.xy / max(prev.w, 1e-8) * vec2f(0.5,-0.5) + 0.5 - (uv - u.jitterLayer.xy / size);
   let matched = abs(authored-z) <= max(1e-10, 0.00001*z) || (blend > 0.0 && authored >= z);
@@ -52,10 +65,33 @@ struct Surface { @location(0) motion: vec2f, @location(1) reactive: f32, @locati
   }
   let reactive = max(select(fallback,textureLoad(reaction,p,0).x,matched || nodeOverlay), contribution*0.55);
   let mask = max(select(fallback,blend,matched || nodeOverlay), contribution);
-  let distance = u.projection.y / max(z + u.projection.x, 1e-15);
+  let distance = u.projection.y / max(surfaceZ + u.projection.x, 1e-15);
   let mainZ = clamp(u.projection.w / max(distance,1e-8) - u.projection.z, 0.0, 1.0);
   return Surface(motion, reactive, mask, select(z, mainZ, u.jitterLayer.z > 0.5));
 }`;
+const overlayResolve = /* wgsl */`
+struct Params { reprojection: mat4x4f, projection: vec4f, jitterLayer: vec4f, effects: vec4f, invProjection: mat4x4f, previousCloud: mat4x4f, }
+@group(0) @binding(0) var<uniform> u: Params;
+@group(0) @binding(1) var reaction: texture_2d<f32>;
+@group(0) @binding(2) var composition: texture_2d<f32>;
+@group(0) @binding(3) var tag: texture_2d<f32>;
+@group(0) @binding(4) var visible: texture_depth_2d;
+struct OverlaySurface { @location(0) motion: vec2f, @location(1) reactive: f32, @location(2) mask: f32, @location(3) depth: f32, }
+@fragment fn fs(@builtin(position) pixel: vec4f) -> OverlaySurface {
+  let p = vec2i(pixel.xy);
+  let z = textureLoad(visible,p,0);
+  let authored = textureLoad(tag,p,0).x;
+  let blend = textureLoad(composition,p,0).x;
+  let opaque = select(z > 0.0, authored != -1.0 && abs(authored - z) <= max(1e-10, 0.00001 * z), u.jitterLayer.w > 0.5);
+  if (opaque || authored == -1.0 || blend >= 0.5) { discard; }
+  let reactive = textureLoad(reaction,p,0).x;
+  if (reactive <= 0.0 && blend <= 0.0) { discard; }
+  return OverlaySurface(vec2f(0.0), reactive, blend, 0.0);
+}`;
+const MAX_BLEND = {
+  color: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
+  alpha: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
+};
 
 export class TemporalSurface {
   constructor(device) {
@@ -70,6 +106,11 @@ export class TemporalSurface {
     const module = device.createShaderModule({label: 'FSR visible surface', code: vertex + resolve});
     this.pipeline = device.createRenderPipeline({layout: 'auto', vertex: {module, entryPoint: 'vs'},
       fragment: {module, entryPoint: 'fs', targets: temporalFormats.map(format => ({format}))}});
+    const overlayModule = device.createShaderModule({label: 'FSR translucent overlay', code: vertex + overlayResolve});
+    this.overlayPipeline = device.createRenderPipeline({layout: 'auto', vertex: {module: overlayModule, entryPoint: 'vs'},
+      fragment: {module: overlayModule, entryPoint: 'fs', targets: temporalFormats.map((format, i) => (
+        i === 1 || i === 2 ? { format, blend: MAX_BLEND } : { format, writeMask: 0 }
+      ))}});
   }
 
   compose(inputs, state, camera, depth, base, color, layer = false, clouds = null, distortion = false, sharedDepth = false) {
@@ -105,14 +146,27 @@ export class TemporalSurface {
     data.set(camera.projectionMatrixInverse.elements, 28);
     if (clouds) data.set(clouds.motionProjection.elements,44);
     device.queue.writeBuffer(this.constants, 0, data);
+    const depthView = depth.createView();
     const entries = [{binding: 0, resource: {buffer: this.constants}}];
-    [...inputs.views, depth.createView(), base.createView(), color.createView(), (clouds?.deck || base).createView(), (clouds?.resolved || base).createView()].forEach((resource,i) => entries.push({binding:i+1,resource}));
+    [...inputs.views, depthView, base.createView(), color.createView(), (clouds?.deck || base).createView(), (clouds?.resolved || base).createView()].forEach((resource,i) => entries.push({binding:i+1,resource}));
     const group = device.createBindGroup({layout:this.pipeline.getBindGroupLayout(0), entries});
+    const overlayGroup = layer ? device.createBindGroup({layout:this.overlayPipeline.getBindGroupLayout(0), entries: [
+      {binding: 0, resource: {buffer: this.constants}},
+      {binding: 1, resource: inputs.views[1]},
+      {binding: 2, resource: inputs.views[2]},
+      {binding: 3, resource: inputs.views[3]},
+      {binding: 4, resource: depthView},
+    ]}) : null;
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass({colorAttachments:this.views.map(view => ({view,loadOp:layer?'load':'clear',storeOp:'store',clearValue:[0,0,0,0]}))});
     pass.setPipeline(this.pipeline);
     pass.setBindGroup(0,group);
     pass.draw(3);
+    if (overlayGroup) {
+      pass.setPipeline(this.overlayPipeline);
+      pass.setBindGroup(0,overlayGroup);
+      pass.draw(3);
+    }
     pass.end();
     device.queue.submit([encoder.finish()]);
   }
