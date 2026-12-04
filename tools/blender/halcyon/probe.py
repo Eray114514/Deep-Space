@@ -52,7 +52,10 @@ def render(scene, out_dir, width=2048, samples=96):
     cam = bpy.data.objects.new('probe', data)
     scene.collection.objects.link(cam)
     scene.camera = cam
-    cam.rotation_euler = G(1, 0, 0).to_track_quat('-Z', 'Z').to_euler()
+    # Look along game +X with the camera's own Y axis up. (Asking for 'Z' as the
+    # up axis, which is the tracking axis, rolled the panorama a quarter turn
+    # about X: every reflection showed the ceiling where a side wall belongs.)
+    cam.rotation_euler = G(1, 0, 0).to_track_quat('-Z', 'Y').to_euler()
     scene.render.resolution_x, scene.render.resolution_y = width, width // 2
     scene.render.image_settings.file_format = 'HDR'
     scene.view_settings.view_transform = 'Standard'
