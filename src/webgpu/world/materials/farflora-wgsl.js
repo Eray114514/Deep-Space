@@ -40,10 +40,13 @@ import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { DISTURBANCE_CAP } from '../../../vegetation/disturbance.js';
+import { OUTDOOR_LOOK } from '../daylight-fill.js';
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
+// WebGPU look only (docs/issues.md E7): bark albedo multiplier, a WGSL float literal.
+const BARK_ALBEDO_GAIN = OUTDOOR_LOOK ? '3.4' : '1.0';
 
 const FARFLORA_LAYOUT = [
   ['diffuse', 'vec3f'],
@@ -376,6 +379,9 @@ ${isHorizon ? /* wgsl */`    let r2 = fract(aRand * 7.13);
   let sampledDiffuseColor = textureSample(mapTex, mapSampler, in.vMapUv);
   diffuseColor *= sampledDiffuseColor;
   diffuseColor *= in.vColor;
+  // Bark reflectance: vertex tint x atlas averages about 0.03, darker than
+  // charcoal, so shaded trunks went black. Lift it to real bark (0.10-0.15).
+  diffuseColor = vec4f(diffuseColor.rgb * mix(${BARK_ALBEDO_GAIN}, 1.0, step(0.5, in.vTreeUv.x)), diffuseColor.a);
   {
     let isLeafC = step(0.5, in.vTreeUv.x);
     let rA = in.vTreeShading.x - 0.5;
