@@ -3,7 +3,7 @@
 // the same star, planet and post chain light every angle.
 //
 //   node tools/ship-shots.js [view,view,...]
-//   node tools/ship-shots.js --isobath [--shape-review] [--out dir] [--only id,id] [--renderer webgpu|webgl] [--no-compare]
+//   node tools/ship-shots.js --isobath [--shape-review | --final-review] [--movie] [--out dir] [--only id,id] [--renderer webgpu|webgl] [--no-compare]
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
 import { launchBrowser, launchHardwareBrowser, resolveSystemChromePath } from './browser.js';

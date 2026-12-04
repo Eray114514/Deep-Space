@@ -793,13 +793,25 @@ export class Ship {
     const radians = THREE.MathUtils.degToRad;
     const slew = (value, target, rate) => value + THREE.MathUtils.clamp(target - value, -rate * dt, rate * dt);
     const target = mode === 'atmosphere' ? 0 : mode === 'hover' ? 29 : 46;
-    this.sweepAngle = slew(this.sweepAngle ?? target, target, 12);
+    // Close the heat shutters before leaving their protected cruise configuration.
+    const sweepTarget = mode === 'atmosphere' && this.radiatorOpen > 0.16 ? this.sweepAngle : target;
+    this.sweepAngle = slew(this.sweepAngle ?? target, sweepTarget, target === 46 ? 46 / 5.5 : 29 / 3.8);
     for (const wing of this.ext.wings) {
       wing.rotation.y = (wing.name.endsWith('port') ? 1 : -1) * radians(this.sweepAngle);
     }
-    const opening = mode === 'vacuum' ? 1 : 0;
+    const opening = Number(mode === 'vacuum' && this.sweepAngle > 41);
     this.radiatorOpen = slew(this.radiatorOpen ?? opening, opening, 0.8);
-    for (const shutter of this.ext.louvers) shutter.rotation.x = -0.82 * this.radiatorOpen;
+    for (const shutter of this.ext.louvers) {
+      const delay = shutter.userData.openDelay;
+      shutter.rotation.x = -0.82 * THREE.MathUtils.smoothstep(this.radiatorOpen, delay, 0.832 + delay);
+    }
+    const approach = mode === 'hover' ? 1 : mode === 'parked' ? 0.24 : 0;
+    this.approachLight = slew(this.approachLight ?? approach, approach, 1.4);
+    for (const { pool, sprite } of this.ext.approachLamps) {
+      pool.visible = sprite.visible = this.approachLight > 0;
+      pool.intensity = this.approachLight * 54;
+      sprite.material.opacity = this.approachLight * 0.65;
+    }
     const liftTarget = Number(mode === 'hover');
     this.liftOpen = slew(this.liftOpen ?? liftTarget, liftTarget, 0.75);
     for (const lift of this.ext.lifts) {
