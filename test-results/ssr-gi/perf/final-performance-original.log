@@ -1,0 +1,16 @@
+webgpu meadow sustained 56.1 FPS, 1284 chunks, 10 visible bodies
+webgpu meadow         fps 45.8 (raf 45.9)  interval p50 22.1 p95 25.6  cpu 20.4  gpu 6.66  draws 138.5+334.9
+webgpu forest-sunset sustained 45.9 FPS, 1152 chunks, 10 visible bodies
+webgpu forest-sunset  fps 38.7 (raf 38.7)  interval p50 25.9 p95 29.1  cpu 24.31  gpu 7.5  draws 199.5+491.8
+
+pose            backend  fps    raf    p50ms  p95ms  cpu ms  gpu ms  threeCalls worldDraws  pipelines  bindGroups  writeBuf(KB)
+meadow          webgpu  45.8   45.9   22.1   25.6   20.4    6.66    2          397.4       0          8.1         566.2
+forest-sunset   webgpu  38.7   38.7   25.9   29.1   24.31   7.5     8          528.6       0          8.4         1021.5
+
+webgpu meadow sections (ms/frame, exclusive): @total=7.841  world.draw.opaque=2.622  world.beginFrame+shadow=1.885  world.draw.transparent=0.91  pipeline.submitFrame=0.783  three.render=0.742  foreground.draw=0.305  post.run(glue)=0.241  post.cloud=0.124  parkedInterior.draw=0.122  world.draw.background=0.051  post.atmosphere=0.05
+webgpu meadow GPU by pass label (ms/frame): LiteCloudMarchWebGPU(#)=1.955  AtmospherePassWebGPU=1.625  wgsl-world:opaque=1.244  LiteCloudShadowWebGPU=0.806  accumulate=0.137  wgsl-world:transparent=0.128  wgsl-world:sun-shadow=0.1  beginRenderPass=0.094  prepare-inputs=0.067  prepare-reactivity=0.061  shading-change-pyramid=0.059  wgsl-world:background=0.055  LiteCloudResolveWebGPU=0.053  renderContext_#=0.049
+
+webgpu forest-sunset sections (ms/frame, exclusive): @total=11.221  world.beginFrame+shadow=3.532  world.draw.opaque=3.328  world.draw.transparent=1.451  three.render=1.075  pipeline.submitFrame=0.884  foreground.draw=0.304  post.run(glue)=0.258  parkedInterior.draw=0.137  post.cloud=0.132  world.draw.background=0.063  post.atmosphere=0.049
+webgpu forest-sunset GPU by pass label (ms/frame): wgsl-world:opaque=1.763  LiteCloudShadowWebGPU=1.6  AtmospherePassWebGPU=1.357  LiteCloudMarchWebGPU(#)=1.34  wgsl-world:sun-shadow=0.341  wgsl-world:transparent=0.302  accumulate=0.137  beginRenderPass=0.095  prepare-inputs=0.069  prepare-reactivity=0.062  renderContext_#=0.055  LiteCloudResolveWebGPU=0.054  wgsl-world:background=0.052  shading-change-pyramid=0.049
+
+written test-results/perf/webgpu-bench-2026-12-04T09-48-30-850Z.json
