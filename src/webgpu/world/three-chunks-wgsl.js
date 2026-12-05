@@ -262,18 +262,42 @@ fn cascadeIndex(distanceM: f32) -> u32 {
   return layer;
 }
 
-fn cascadeSample(layer: u32, position: vec4f, slope: f32) -> f32 {
-  let coord = (lights.cascadeMatrices[layer] * position).xyz;
+// px, py: screen derivatives of the receiver's position. They give the
+// receiver's own plane in the shadow map, so each tap is compared with that
+// plane where the tap lands. One depth for all four taps left the far side of
+// the tent inside the ground wherever the light met it at a slant, and open
+// country a kilometre off came out striped, one stripe to a shadow texel.
+fn cascadeSample(layer: u32, position: vec4f, slope: f32, px: vec3f, py: vec3f) -> f32 {
+  let matrix = lights.cascadeMatrices[layer];
+  let coord = (matrix * position).xyz;
   if (any(coord < vec3f(0)) || any(coord > vec3f(1))) { return 1.0; }
   let params = lights.cascadeParams[layer];
   let uv = vec2f(coord.x, 1.0 - coord.y);
-  let z = coord.z - (min(0.001, params.y * 0.1) + params.y * (0.18 + 0.85 * slope)) * params.z;
-  let delta = 0.52 / lights.cascadeResolution;
+  let linear = mat3x3f(matrix[0].xyz, matrix[1].xyz, matrix[2].xyz);
+  let cx = linear * px;
+  let cy = linear * py;
+  let det = cx.y * cy.x - cx.x * cy.y;        // of d(uv)/d(screen), v flipped
+  let texel = 1.0 / lights.cascadeResolution;
+  var plane = vec2f(0.0);                     // d(depth)/d(uv)
+  var bias = (min(0.001, params.y * 0.1) + params.y * 0.18) * params.z;
+  if (abs(det) > 1e-24) {
+    plane = vec2f(cy.z * cx.y - cx.z * cy.y, cy.z * cx.x - cx.z * cy.x) / det;
+    // no steeper than the slope the old bias allowed for, three texels of depth per texel
+    let steepest = 3.0 * params.y * params.z * lights.cascadeResolution;
+    plane *= min(1.0, steepest / max(length(plane), 1e-12));
+    // a tap's four texels sit up to half a texel from it
+    bias += (abs(plane.x) + abs(plane.y)) * texel * 0.75;
+  } else {
+    bias += params.y * 0.85 * slope * params.z;
+  }
+  let z = coord.z - bias;
+  let delta = 0.52 * texel;
+  let lift = plane * delta;
   // A fixed tent covers the same texels under camera motion and FSR jitter.
-  let a = textureSampleCompareLevel(directionalShadowMap, shadowSampler, uv + vec2f(-delta,-delta), i32(layer), z);
-  let b = textureSampleCompareLevel(directionalShadowMap, shadowSampler, uv + vec2f( delta,-delta), i32(layer), z);
-  let c = textureSampleCompareLevel(directionalShadowMap, shadowSampler, uv + vec2f(-delta, delta), i32(layer), z);
-  let d = textureSampleCompareLevel(directionalShadowMap, shadowSampler, uv + vec2f( delta, delta), i32(layer), z);
+  let a = textureSampleCompareLevel(directionalShadowMap, shadowSampler, uv + vec2f(-delta,-delta), i32(layer), z - lift.x - lift.y);
+  let b = textureSampleCompareLevel(directionalShadowMap, shadowSampler, uv + vec2f( delta,-delta), i32(layer), z + lift.x - lift.y);
+  let c = textureSampleCompareLevel(directionalShadowMap, shadowSampler, uv + vec2f(-delta, delta), i32(layer), z - lift.x + lift.y);
+  let d = textureSampleCompareLevel(directionalShadowMap, shadowSampler, uv + vec2f( delta, delta), i32(layer), z + lift.x + lift.y);
   return mix(1.0, (a+b+c+d)*0.25, params.w);
 }
 
@@ -303,18 +327,20 @@ fn getShadow(shadowMapSize: vec2f, shadowIntensity: f32, shadowBias: f32, shadow
     if (dist >= lights.cascadeParams[last].x) { return 1.0; }
     let layer = cascadeIndex(dist);
     let radius = lights.cascadeParams[layer].x;
-    let face = cross(dpdx(shadowCoordIn.xyz), dpdy(shadowCoordIn.xyz));
+    let px = dpdx(shadowCoordIn.xyz);
+    let py = dpdy(shadowCoordIn.xyz);
+    let face = cross(px, py);
     let worldLight = lights.directionalLights[0].direction * mat3x3f(frame.viewMatrix[0].xyz, frame.viewMatrix[1].xyz, frame.viewMatrix[2].xyz);
     let cosine = abs(dot(face, worldLight)) / max(1e-12, length(face));
     let slope = min(3.0, sqrt(max(0.0, 1.0 - cosine*cosine)) / max(0.001, cosine));
-    var visibility = cascadeSample(layer, shadowCoordIn, slope);
+    var visibility = cascadeSample(layer, shadowCoordIn, slope, px, py);
     if (dist > radius * 0.85) {
       var outer = 1.0;
-      if (layer < last) { outer = cascadeSample(layer + 1u, shadowCoordIn, slope); }
+      if (layer < last) { outer = cascadeSample(layer + 1u, shadowCoordIn, slope, px, py); }
       visibility = mix(visibility, outer, smoothstep(radius * 0.85, radius, dist));
     }
     if (lights.contactLayer > 0u) {
-      visibility = min(visibility, cascadeSample(lights.contactLayer, shadowCoordIn, slope));
+      visibility = min(visibility, cascadeSample(lights.contactLayer, shadowCoordIn, slope, px, py));
     }
     return mix(1.0, visibility, shadowIntensity);
   }
