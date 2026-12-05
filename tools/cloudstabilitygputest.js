@@ -85,6 +85,66 @@ try {
     'Cloud history changed too much with the camera and weather held still');
   console.log('PASS: cloud opacity is stable during native FSR jitter');
 
+  const atlas = await page.evaluate(async () => {
+    const { WgslPass } = await import('/src/webgpu/post/wgsl-pass.js');
+    const { fullscreenVsWGSL } = await import('/src/webgpu/post/common/depth-wgsl.js');
+    const renderer = NMS._renderer;
+    const { DataUtils, HalfFloatType, RenderTarget } = NMS._THREE;
+    const { cloudPass } = NMS._pipeline;
+    const planet = NMS._planet(0);
+    const surface = planet.cloudWeatherHiTex;
+    const target = new RenderTarget(4, 1, { type: HalfFloatType, depthBuffer: false });
+    const uniforms = { atlas: { value: null } };
+    const probe = new WgslPass(renderer, {
+      label: 'Cloud weather atlas regression', uniforms,
+      textures: { 1: { uniform: 'atlas', kind: '2d' } },
+      code: `${fullscreenVsWGSL}
+        @group(0) @binding(1) var atlas: texture_2d<f32>;
+        @fragment fn fs(in: VsOut) -> @location(0) vec4f {
+          let size = vec2i(textureDimensions(atlas));
+          return textureLoad(atlas, size / 2 + vec2i(i32(in.pos.x), 0), 0);
+        }
+      `,
+    });
+    const read = async () => {
+      const { data, width, height } = surface.image;
+      const offset = (Math.floor(height / 2) * width + Math.floor(width / 2)) * 4;
+      const expected = data.slice(offset, offset + 16);
+      // Read the actual resource bound by the volume shader, including when
+      // Three.js initialized and owns the GPU allocation.
+      const binding = cloudPass.marchPass._bindingSpecs.find(spec => spec.uniform === 'uSurfaceTex');
+      const texture = binding.boundTexture;
+      uniforms.atlas.value = texture;
+      probe.render(target);
+      const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, 4, 1);
+      return {
+        format: texture.format,
+        error: Math.max(...expected.map((value, i) => Math.abs(value - DataUtils.fromHalfFloat(pixels[i])))),
+      };
+    };
+    try {
+      const before = await read();
+      const version = surface.version;
+      NMS.setTimeFrozen(false);
+      const deadline = performance.now() + 15000;
+      while (surface.version < version + 3 && performance.now() < deadline) {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      }
+      return { before, after: await read(), publications: surface.version - version };
+    } finally {
+      NMS.setTimeFrozen(true);
+      probe.dispose();
+      target.dispose();
+    }
+  });
+  console.log(atlas);
+  assert.ok(atlas.publications >= 3, 'Weather must publish new forecasts during the GPU check');
+  for (const capture of [atlas.before, atlas.after]) {
+    assert.equal(capture.format, 'rgba32float', 'The cloud surface atlas must be uploaded as floats');
+    assert.ok(capture.error < 0.002, 'The volume shader must read the published atlas channels');
+  }
+  console.log('PASS: live weather uploads preserve the surface atlas values on the cloud GPU path');
+
   await page.setViewportSize({ width: 1920, height: 1016 });
   await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
   await page.evaluate(() => {
