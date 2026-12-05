@@ -97,14 +97,21 @@ for (let f = 0; f < frames; f++) {
     return new Promise((resolve) => requestAnimationFrame(() => {
       const ff = NMS._ff.debugStats();
       const grass = NMS.stats().grassField;
-      // how far the planted grass ring trails the camera
+      // how far the planted grass ring trails the camera. In flight the ring
+      // is centred ahead of the ship on purpose, and being ahead is not lag.
       const cam = NMS.referenceState().playerLocal;
-      const lag = Math.hypot(...grass.origin.map((v, i) => v - cam[i] * (Math.hypot(...grass.origin) / Math.hypot(...cam))));
+      const scale = Math.hypot(...grass.origin) / Math.hypot(...cam);
+      const offset = grass.origin.map((v, i) => v - cam[i] * scale);
+      const along = offset[0] * fwd.x + offset[1] * fwd.y + offset[2] * fwd.z;
+      const lag = Math.hypot(Math.min(0, along), Math.sqrt(Math.max(0, offset[0] ** 2 + offset[1] ** 2 + offset[2] ** 2 - along * along)));
       resolve({ f, travelled, treeLag: ff.sortLag ?? 0, levels: ff.levels, pending: ff.pending, grass: grass.total, grassPending: grass.pending, grassLag: lag });
     }));
   }, { route, f, speed: SPEED, alt: ALT, walk: WALK });
   samples.push(sample);
 }
+
+// the last frame of the run, still at speed: what the pilot sees
+await page.screenshot({ path: `${OUT}/${WALK ? 'walk' : 'flight'}-${ALT}m-${SPEED}ms.png` });
 
 const moving = samples.filter((s) => s.f > 360);
 const near = (s) => (s.levels.far || 0) + (s.levels.mid || 0) + (s.levels.near || 0);
@@ -128,7 +135,9 @@ server.close();
 // near levels are re-sorted every 24 m; trailing the camera by more than a
 // mid-level band (140 m) means trees in front are drawn by no level at all
 const maxTreeLag = Math.max(...moving.map((s) => s.treeLag));
-const treeBad = steadyTrees > 0 && (treeDrops > moving.length * 0.02 || maxTreeLag > 100);
+// Trees stand in groves now: how many are near says where the ship is, not
+// whether the field kept up. The count stays in the report; lag is the test.
+const treeBad = steadyTrees > 0 && maxTreeLag > 100;
 // the grass ring reaches ~45 m: trailing it by more than ~20 m leaves bare ground ahead
 const maxLag = Math.max(...moving.map((s) => s.grassLag));
 const grassBad = ALT < 30 && steadyGrass > 0 && (grassDrops > moving.length * 0.02 || maxLag > 20);

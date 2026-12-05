@@ -143,6 +143,8 @@ export class VegetationVisibility {
           scratch[24]=kind==='grassMid' ? 8 : kind==='grassFar' ? 24 : 0;
           scratch[25]=kind==='grassNear' ? 8 : kind==='grassMid' ? 24 : 1e15;
           scratch[24]*=lodScale; scratch[25]*=lodScale;
+          // the broad patches past the planted ring begin where its blades thin out
+          if (kind==='grassWide') { scratch[24]=source.field.inner; scratch[25]=1e15; }
         }
         scratch[26]=source.density; scratch[27]=source.stride;
         scratch[31]=source.field.boxCount;

@@ -17,7 +17,9 @@ for (const wood of [false,true]) {
   const point=normal.clone().multiplyScalar(planet.R+planet.height(normal,planet.fullMaxFreq));
   const radius=wood ? 140 : 20;
   const field=new SurfaceCells(wood,wood ? 700 : 78);
-  const build=p=>{field.update(planet,p,Infinity);fieldFootprints(field);};
+  // Each visit is a standing one. Two builds a moment apart would otherwise
+  // read as a flight, and a field in flight is centred ahead of the camera.
+  const build=p=>{field.lastGround=null;field.update(planet,p,Infinity);fieldFootprints(field);};
   const query=()=>field.nearby(point,radius,Number(wood),1);
   build(point);
   const first=query();

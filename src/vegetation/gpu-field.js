@@ -7,9 +7,12 @@ import { fieldFootprints } from './plant-footprints.js';
 import { vegetationDisturbance } from './disturbance.js';
 import { fieldSpecies } from './field-species.js';
 import { VegetationFrame } from '../vegetation-frame.js';
+import { makeRng } from '../rng.js';
+import { buildMeadowPatch, matchMeadowColor, meadowBreed } from './procgen/meadow.js';
 
 const delta=new THREE.Vector3();
-const reach={near:160,mid:430,far:1580,horizon:Infinity,grassNear:16,grassMid:48,grassFar:Infinity,shrub:Infinity};
+const reach={near:160,mid:430,far:1580,horizon:Infinity,grassNear:16,grassMid:48,grassFar:Infinity,grassWide:Infinity,shrub:Infinity};
+const white=new THREE.Color(1,1,1);
 
 function publish(field,mesh,camera,kind,density,index=0) {
   const tier=mesh.userData.vegetationKind;
@@ -34,6 +37,24 @@ export class GpuScatter extends Scatter {
     // Shrubs have their own field and so their own render origin.
     this.shrubField=new SurfaceCells(false,this.profile.shrubReach,true);
     this.shrubFrame=new VegetationFrame();
+    // Blades are planted out to grassReach. From a ship that ring is a small
+    // disc on a bare plain, so the meadow carries on past it as broad patches,
+    // one to a metre and a half: the same sward, drawn for the distance.
+    this.wideField=new SurfaceCells(false,this.profile.grassWideReach);
+    this.wideField.stride=6;
+    this.wideField.margin=54;
+    this.wideField.contactReach=0;
+    this.wideField.inner=this.profile.grassReach*0.8;
+    this.wideFrame=new VegetationFrame();
+  }
+
+  setPlanet(planet) {
+    super.setPlanet(planet);
+    if (!planet) return;
+    const flora=this.flora;
+    flora.grassWide??=matchMeadowColor(buildMeadowPatch(makeRng(planet.seed+':meadow-v2-wide'),meadowBreed(planet),'wide',
+      {flower:null,accent:null,tint:[1,1,1]}),flora.grass.userData.meadowColor);
+    this.addGrass(planet,'grassWide',flora.grassWide,this.wideFrame).setColorAt(0,white);
   }
 
   update(planet,camera,alt,budget=this.streamBudgetMs) {
@@ -57,8 +78,17 @@ export class GpuScatter extends Scatter {
     this.shrubFrame.syncInteractions(planet.bodyId||planet.seed);
     this.shrubFrame.uniforms.uScatterCam.value.copy(camera).sub(s.origin);
     this.shrubFrame.uniforms.uScatterFade.value.set(0,0);
+    const w=this.wideField;
+    w.lodScale=f.lodScale; w.focalScale=f.focalScale;
+    w.update(planet,camera,budget*0.5);
+    fieldFootprints(w);
+    if (!this.wideFrame.origin.equals(w.origin)) this.wideFrame.setOrigin(w.origin);
+    this.wideFrame.syncInteractions(planet.bodyId||planet.seed);
+    this.wideFrame.uniforms.uScatterCam.value.copy(camera).sub(w.origin);
+    this.wideFrame.uniforms.uScatterFade.value.set(0,0);
     for (const [kind,mesh] of Object.entries(this.meshes)) {
       if (kind==='shrub') publish(s,mesh,camera,2,this.profile.shrub);
+      else if (kind==='grassWide') publish(w,mesh,camera,0,this.grassDensity*this.profile.grass);
       else publish(f,mesh,camera,0,this.grassDensity*this.profile.grass);
     }
   }

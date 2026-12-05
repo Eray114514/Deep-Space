@@ -1,5 +1,7 @@
 // The integer mixer and sample lanes match the gameplay query in surface-cells.js.
 // The six vec4s are four bilinear ground coefficients, up/cover and biome tint.
+// The four w slots a kind of plant does not need carry something else for it:
+// grove bits for trees, and for grass the depth of the sward at the corners.
 export const placementBindings = /* wgsl */`
 struct Cell { corner:vec4f, dx:vec4f, dy:vec4f, twist:vec4f, up:vec4f, tint:vec4f }
 struct Box { centre:vec4f, x:vec4f, z:vec4f }
@@ -58,12 +60,21 @@ export const generatePlant = /* wgsl */`
   let root=plane+cell.up.xyz*groundOffset(i/lanes,lane,s,t,distance(plane,u.eye.xyz),tree,shrub,lanes);
   let variation=randomLane(seed,3u);
   var scale=mix(0.78,0.92,variation);
+  var sward=0.5;
   var width=scale; var height=scale*(0.97+0.16*randomLane(seed,5u));
   if (tree) {
     scale=mix(0.7,1.3,variation);
     width=scale*(1.0+0.85*crowd); height=scale*(0.9+0.25*randomLane(seed,5u));
   } else if (shrub) {
     width=mix(0.45,1.15,variation); height=width;
+  } else {
+    // Cropped turf, an ordinary meadow, or a prairie to the waist: the depth
+    // runs smoothly across cells, and every plant differs a little from it.
+    let depth=clamp(mix(mix(cell.dy.w,cell.twist.w,s),mix(cell.up.w,cell.tint.w,s),t)+(randomLane(seed,10u)-0.5)*0.16,0.0,1.0);
+    let tall=max(depth-0.5,0.0);
+    height*=select(1.0+2.9*tall,0.42+1.16*depth,depth<0.5);
+    width*=select(1.0+0.7*tall,0.9+0.2*depth,depth<0.5);
+    sward=depth;
   }
   `;
 
@@ -76,5 +87,8 @@ export const plantTransform = /* wgsl */`
   let angle=randomLane(seed,6u)*6.28318530718;
   let axis=tangent*cos(angle)+bitangent*sin(angle);
   let m=mat4x4f(vec4f(axis*width,0),vec4f(up*height,0),vec4f(cross(axis,up)*width,0),vec4f(root,1));
-  let attr=select(cell.tint.rgb*(0.95+0.16*randomLane(seed,7u)),vec3f(0.94+0.12*variation),shrub);
+  // Deep grass has gone to seed and pales toward straw at a distance; turf stays green.
+  let seeded=smoothstep(0.55,1.0,sward);
+  let attr=select(cell.tint.rgb*(0.95+0.16*randomLane(seed,7u))*mix(vec3f(1.0),vec3f(1.16,1.07,0.82),seeded),
+    vec3f(0.94+0.12*variation),shrub);
   let birth=-100.0;`;
