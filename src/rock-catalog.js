@@ -16,6 +16,12 @@
 //            into a hillside (not placed yet)
 //   snow     rock under snow, with the snow about its foot
 //   scatter  a patch of pebbles or rubble lying on the ground, walked over
+// A wood has its dead wood on the ground too, and it goes the same way
+// (`dir` is where under assets-src/megascans/ a scan was put, `rocks` unless said):
+//   log      a fallen trunk or a length of one
+//   stump    what is left of a tree where it stood
+//   snag     a dead trunk still standing
+//   stick    a fallen branch, walked over
 // `texture` is the edge of its colour and normal maps in the package.
 export const ROCKS = [
   { id: 'mossy_forest_boulder', role: 'boulder', texture: 1024, source: 'mossy_forest_boulder_wfstchwaw',
@@ -85,6 +91,19 @@ export const ROCKS = [
     name: 'Coast African Cluster Rock S 12', url: 'https://www.fab.com/listings/f025161e-b9f8-495c-89bd-b7d83864cee6' },
   { id: 'limestone_rubble', role: 'scatter', texture: 1024, source: 'limestone_rubble_ubxbejwda_mid.glb',
     name: 'Limestone Rubble', url: 'https://www.fab.com/listings/6a6bfa70-8307-4b76-b55f-7fad9cbfcdea' },
+  // dead wood
+  { id: 'mossy_log', role: 'log', texture: 1024, dir: 'debris', source: 'mossy_wooden_log_rhfdj_mid.glb',
+    name: 'Mossy Wooden Log', url: 'https://www.fab.com/listings/427b13b8-d9ae-43c6-a963-91cd05e13b1b' },
+  { id: 'fallen_trunk', role: 'log', texture: 1024, dir: 'debris', source: 'fallen_pine_tree_rfixh_mid.glb',
+    name: 'Fallen Pine Tree', url: 'https://www.fab.com/listings/39ae2493-34bc-4430-8b21-96ea79325a34' },
+  { id: 'uprooted_tree', role: 'log', texture: 2048, dir: 'debris', source: 'nordic_forest_tree_uprooted_medium_xiciaat_mid.glb',
+    name: 'Nordic Forest Tree Uprooted Medium', url: 'https://www.fab.com/listings/7bb8c160-19ad-48a1-ae21-8205f1cf412c' },
+  { id: 'mossy_stump', role: 'stump', texture: 1024, dir: 'debris', source: 'mossy_tree_stump_qdyf7_mid.glb',
+    name: 'Mossy Tree Stump', url: 'https://www.fab.com/listings/6c32e10b-e715-4910-93a1-6d8d2fb5323c' },
+  { id: 'birch_snag', role: 'snag', texture: 1024, dir: 'debris', source: 'nordic_forest_tree_stump_birch_medium_th5hcjjfa_mid.glb',
+    name: 'Nordic Forest Tree Stump Birch Medium', url: 'https://www.fab.com/listings/140c2265-c446-4080-8f03-dd58299c3f8c' },
+  { id: 'dead_branch', role: 'stick', texture: 512, dir: 'debris', source: 'dead_tree_branch_wguaaat_mid.glb',
+    name: 'Dead Tree Branch', url: 'https://www.fab.com/listings/d709947a-18f8-44cd-aa24-43170e694722' },
 ];
 
 export const ROCKS_PUBLISHED = 'https://dp-assets.eray.top/rock/';

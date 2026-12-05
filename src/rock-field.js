@@ -26,6 +26,8 @@ const TEMPERATE = {
   shoreStone: ['beach_rock', 'granite_rock'], boulder: ['mossy_forest_boulder', 'tundra_boulder'],
   shore: ['nordic_beach_boulder'], ledge: ['beach_shelf'], outcrop: ['beach_crag'],
   snow: ['snowy_rocks', 'rocky_snow_pile'], pebbles: ['coast_pebbles'], rubble: ['limestone_rubble'], tint: 0, kin: 0.55,
+  // a wood's dead: trunks where they fell, stumps and snags where they stood, branches everywhere
+  log: ['mossy_log', 'fallen_trunk', 'uprooted_tree'], stump: ['mossy_stump'], snag: ['birch_snag'], stick: ['dead_branch'],
 };
 const SANDSTONE = {
   stone: ['canyon_sandstone_boulder', 'sandstone_boulder_a', 'sandstone_boulder_b'],
@@ -49,7 +51,11 @@ const SETS = {
     boulder: ['snowy_rocks', 'rocky_snow_pile', 'icelandic_boulder'], tint: 0.55 },
   toxic: ALIEN, exotic: ALIEN,
 };
-const ROLES = ['stone', 'woodStone', 'shoreStone', 'boulder', 'shore', 'ledge', 'outcrop', 'snow', 'pebbles', 'rubble'];
+const ROLES = ['stone', 'woodStone', 'shoreStone', 'boulder', 'shore', 'ledge', 'outcrop', 'snow', 'pebbles', 'rubble',
+  'log', 'stump', 'snag', 'stick'];
+const WOOD = new Set(['log', 'stump', 'snag', 'stick']);
+// Chance that one place of a near cell holds dead wood.
+const DEADWOOD = { forest: 0.1, grass: 0.003 };
 // ground with no turf over it, where broken stone lies in the open
 const BARE = new Set(['dryland', 'rock', 'sand', 'ice', 'ember', 'ash', 'regolith']);
 // Chance that one place of a cell holds a rock on plain, level ground of
@@ -74,11 +80,14 @@ const TIERS = [
 ];
 // how long a rock laid in each part is, along its longest side, in metres
 const SIZE = { stone: [0.45, 1.7], woodStone: [0.45, 1.7], shoreStone: [0.4, 1.3], boulder: [1.4, 4.8], shore: [1.6, 4.4],
-  ledge: [2.4, 7], outcrop: [7, 26], snow: [3, 9], cobble: [0.14, 0.42], pebbles: [0.7, 1.5], rubble: [1.3, 2.9] };
+  ledge: [2.4, 7], outcrop: [7, 26], snow: [3, 9], cobble: [0.14, 0.42], pebbles: [0.7, 1.5], rubble: [1.3, 2.9],
+  log: [1.5, 6.5], stump: [1.1, 2.2], snag: [1.8, 3.8], stick: [0.8, 2.4] };
 const STRETCH = [0.4, 3.2];   // no scan is laid smaller or larger than this many times its own size
 // how far a rock leans into the slope it lies on
-const SETTLE = { stone: 0.85, woodStone: 0.85, shoreStone: 0.85, boulder: 0.6, shore: 0.6, ledge: 0.9, outcrop: 0.3, snow: 0.9, cobble: 0.85, pebbles: 1, rubble: 1 };
-const CAPACITY = { stone: 2600, boulder: 1400, ledge: 500, outcrop: 360, snow: 500, scatter: 2400 };
+const SETTLE = { stone: 0.85, woodStone: 0.85, shoreStone: 0.85, boulder: 0.6, shore: 0.6, ledge: 0.9, outcrop: 0.3, snow: 0.9, cobble: 0.85, pebbles: 1, rubble: 1,
+  log: 1, stump: 0.35, snag: 0.12, stick: 1 };
+const CAPACITY = { stone: 2600, boulder: 1400, ledge: 500, outcrop: 360, snow: 500, scatter: 2400,
+  log: 500, stump: 300, snag: 200, stick: 900 };
 const SHOW_BELOW = 9000;
 const SEEN = 300;       // a rock is drawn out to this many times its own size
 const SEEN_FLAT = 110;  // and what lies flat on the ground less far
@@ -146,7 +155,8 @@ function loadRock(lib, id) {
       const [sx, sy, sz] = about.size;
       return { id, role: lib.rocks[id].role, about, material, geometries: levels.map((mesh) => mesh.geometry),
         reach: Math.hypot(sx, sy, sz) / 2, footprint: Math.max(sx, sz) / 2, longest: Math.max(sx, sy, sz),
-        flat: lib.rocks[id].role === 'scatter', mean: new THREE.Color(...about.mean) };
+        flat: lib.rocks[id].role === 'scatter' || lib.rocks[id].role === 'stick', wood: WOOD.has(lib.rocks[id].role),
+        mean: new THREE.Color(...about.mean) };
     }).catch(() => null));
   }
   return lib.loaded.get(id);
@@ -203,7 +213,7 @@ export class RockField {
       const luma = (c) => Math.max(1e-3, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b);
       // the colour the set's rocks have between them, each counted alike, and how light they are
       const kin = new THREE.Color(0, 0, 0);
-      const bare = [...byId.values()].filter((asset) => asset.role !== 'snow');
+      const bare = [...byId.values()].filter((asset) => asset.role !== 'snow' && !asset.wood);
       let light = 0;
       for (const asset of bare) {
         const l = luma(asset.mean);
@@ -217,6 +227,9 @@ export class RockField {
         const have = luma(asset.mean);
         if (asset.role === 'snow') {
           // snow is snow on any world
+        } else if (asset.wood) {
+          // rotting wood is dark in a scan and darker in a wood's shade: a little of the way up
+          tint.multiplyScalar(1 + (Math.min(1.9, Math.max(1, 0.1 / have)) - 1) * 0.6);
         } else if (set.tint > 0 && rock) {
           // A world's own stone: its hue in full, its brightness part of the way.
           const want = luma(rock);
@@ -234,6 +247,9 @@ export class RockField {
           // Scans of wet northern rock are darker than stone lying in the sun: bring them part of the way up.
           tint.multiplyScalar(1 + (Math.min(1.9, Math.max(1, 0.15 / (have * level))) - 1) * 0.7);
         }
+        // no stone in daylight is as black as the darkest scans come out
+        const shown = have * luma(tint);
+        if (asset.role !== 'snow' && !asset.wood && shown < 0.085) tint.multiplyScalar(Math.min(2.2, 0.085 / shown));
         this.tint.set(asset, tint);
         const capacity = CAPACITY[asset.role];
         asset.meshes = asset.geometries.map((geometry, level) => {
@@ -345,7 +361,7 @@ export class RockField {
     const loose = (laneSeed) => biome === 'shore' && this.roles.pebbles?.length && unit(laneSeed, 30) < 0.6 ? 'pebbles'
       : BARE.has(biome) && this.roles.rubble?.length && unit(laneSeed, 30) < 0.4 ? 'rubble' : 'cobble';
     const shed = (rock, s, t, lane, most) => {
-      if (!rock || rock.asset.flat) return;
+      if (!rock || rock.asset.flat || rock.asset.wood) return;
       const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x7feb352d)) >>> 0);
       const count = Math.floor(unit(laneSeed, 0) * (most + 1));
       for (let k = 0; k < count; k++) {
@@ -355,8 +371,14 @@ export class RockField {
     };
 
     const n = tier.lanes;
+    const deadwood = !far && !litter && this.roles.log?.length ? DEADWOOD[biome] ?? 0 : 0;
     for (let lane = 0; lane < n * n; lane++) {
       const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x165667b1)) >>> 0);
+      if (unit(laneSeed, 13) < deadwood) {
+        const kind = unit(laneSeed, 14);
+        place(kind < 0.44 ? 'stick' : kind < 0.76 ? 'log' : kind < 0.92 ? 'stump' : 'snag',
+          (lane % n + unit(laneSeed, 15)) / n, (Math.floor(lane / n) + unit(laneSeed, 16)) / n, 500 + lane);
+      }
       if (unit(laneSeed, 0) >= chance) continue;
       const s = (lane % n + unit(laneSeed, 1)) / n, t = (Math.floor(lane / n) + unit(laneSeed, 2)) / n;
       const pick = unit(laneSeed, 8);
