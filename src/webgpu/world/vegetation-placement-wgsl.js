@@ -6,8 +6,9 @@ struct Box { centre:vec4f, x:vec4f, z:vec4f }
 @group(0) @binding(1) var<storage,read> cells:array<Cell>;
 @group(0) @binding(2) var<storage,read> boxes:array<Box>;
 @group(0) @binding(3) var<storage,read> soil:array<f32>;
-fn groundOffset(cell:u32,lane:u32,s:f32,t:f32,d:f32,tree:bool)->f32 {
+fn groundOffset(cell:u32,lane:u32,s:f32,t:f32,d:f32,tree:bool,shrub:bool,lanes:u32)->f32 {
   if (cell>=u32(soil[0])) { return 0.0; }
+  if (shrub) { return soil[1u+cell*lanes+lane]; }
   if (tree) { return soil[1u+cell*36u+lane]*(1.0-smoothstep(500.0,700.0,d)); }
   let uv=vec2f(s,t)*6.0; let grid=min(vec2u(uv),vec2u(5));
   let f=uv-vec2f(grid); let j=1u+cell*49u+grid.y*7u+grid.x;
@@ -46,7 +47,7 @@ export const generatePlant = /* wgsl */`
   let s=(f32(lane%stride)+randomLane(seed,1u))/f32(stride);
   let t=(f32(lane/stride)+randomLane(seed,2u))/f32(stride);
   let plane=cell.corner.xyz+cell.dx.xyz*s+cell.dy.xyz*t+cell.twist.xyz*(s*t);
-  let root=plane+cell.up.xyz*groundOffset(i/lanes,lane,s,t,distance(plane,u.eye.xyz),tree);
+  let root=plane+cell.up.xyz*groundOffset(i/lanes,lane,s,t,distance(plane,u.eye.xyz),tree,shrub,lanes);
   let variation=randomLane(seed,3u);
   var scale=mix(0.78,0.92,variation);
   var width=scale; var height=scale*(0.97+0.16*randomLane(seed,5u));
