@@ -5,7 +5,7 @@
 // same { ext, int } contract the procedural builders used to return, so the
 // flight model, ship view, ramp, engine FX and radiance zones are untouched:
 //
-//   ext.group / ext.rampPivot / ext.plumes / ext.glowRings / ext.strobes / ext.gear
+//   ext.group / ext.rampPivot / ext.rampLiner / ext.rampStruts / ext.plumes / ext.glowRings / ext.strobes / ext.gear
 //   int.group / int.barrier / int.lights / int.cockpit { group, seat, cassette, glass, screens }
 //
 // Node contract with the exporter is documented in tools/blender/halcyon/export.py.
@@ -175,6 +175,29 @@ function preparePaint(geometry) {
   }
 }
 
+/* The field's sheet: the portal outline (dims.rampPortal, half of it from the
+   sill to the apex) as a fan, with UVs across its bounding box for the shader. */
+function barrierGeometry(dims) {
+  const half = dims.rampPortal;
+  if (!half) return new THREE.PlaneGeometry(dims.rampHalfW * 2 - 0.10, dims.rampTopY - 0.10, 1, 1);
+  const inset = 0.012;
+  const outline = [...half.map(([x, y]) => [x - inset, y]), ...half.slice(0, -1).reverse().map(([x, y]) => [inset - x, y])];
+  const width = Math.max(...half.map(([x]) => x)) - inset, top = Math.max(...half.map(([, y]) => y)) - inset;
+  const position = [0, top / 2, 0], uv = [0.5, 0.5], index = [];
+  outline.forEach(([x, y], i) => {
+    const py = Math.min(y, top);
+    position.push(x, py, 0);
+    uv.push(x / (2 * width) + 0.5, py / top);
+    index.push(0, 1 + i, 1 + (i + 1) % outline.length);
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geometry.setIndex(index);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 export function assembleShip(gltf, def, probes = null) {
   const surface = createSurfaceLibrary();
   const root = gltf.scene;
@@ -301,9 +324,14 @@ export function assembleShip(gltf, def, probes = null) {
   }
   const rampPivot = take('ramp');
   extGroup.add(rampPivot);
-  const pressurePlug = take('pressure-plug');
-  // The plug is lit as part of the cabin (its hold face is baked with it); added to the interior below.
   const optional = (name) => root.getObjectByName(name) || null;
+  /* The ramp is the pressure door. Its inner face and the two actuators are
+     lit as part of the hold (baked with it, ramp closed), so they join the
+     interior below and ShipView turns them with the ramp (driveRamp). */
+  const rampLiner = optional('ramp-liner');
+  const rampStruts = ['port', 'stbd']
+    .map((side) => ({ body: optional('ramp-strut-' + side), rod: optional('ramp-rod-' + side) }))
+    .filter((strut) => strut.body && strut.rod);
   const sideOf = (name) => (name.endsWith('stbd') ? 1 : -1);
   const moving = (name) => {
     const node = take(name);
@@ -406,7 +434,9 @@ export function assembleShip(gltf, def, probes = null) {
   /* ------------------------------------------------------------ interior */
   const intGroup = new THREE.Group();
   intGroup.name = 'interior';
-  intGroup.add(take('interior'), pressurePlug);
+  intGroup.add(take('interior'));
+  if (rampLiner) intGroup.add(rampLiner);
+  for (const strut of rampStruts) intGroup.add(strut.body, strut.rod);
   const cabinDoors = ['door-1-port', 'door-1-stbd', 'door-2-port', 'door-2-stbd'].map(optional).filter(Boolean);
   for (const door of cabinDoors) {
     door.userData.closedX = door.position.x;
@@ -527,17 +557,16 @@ export function assembleShip(gltf, def, probes = null) {
   }
 
   const dims = def.dims;
-  const barrier = new THREE.Mesh(
-    new THREE.PlaneGeometry(dims.rampHalfW * 2 - 0.10, dims.rampTopY - 0.10, 1, 1),
-    barrierMaterial(),
-  );
-  barrier.position.set(0, dims.rampTopY / 2, dims.holdEndZ - 0.07);
+  /* The containment field fills the portal the ramp bay opens through. */
+  const barrier = new THREE.Mesh(barrierGeometry(dims), barrierMaterial());
+  if (dims.rampPortal) barrier.position.set(0, 0, dims.holdEndZ - 0.07);
+  else barrier.position.set(0, dims.rampTopY / 2, dims.holdEndZ - 0.07);
   barrier.renderOrder = 8;
   barrier.frustumCulled = false;
   intGroup.add(barrier);
 
   return {
-    ext: { group: extGroup, hull, farHull, rampPivot, pressurePlug, wings, louvers, lifts, plumes, glowRings, exhaust, strobes, strobeGlows, approachLamps, gear, engines },
+    ext: { group: extGroup, hull, farHull, rampPivot, rampLiner, rampStruts, wings, louvers, lifts, plumes, glowRings, exhaust, strobes, strobeGlows, approachLamps, gear, engines },
     bakedLight,
     int: {
       group: intGroup, barrier, lights, doors: cabinDoors, fans, hook, lightSwitch, lockers, bunkLamps,

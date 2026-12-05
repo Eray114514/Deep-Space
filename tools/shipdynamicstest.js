@@ -173,7 +173,7 @@ try {
   await shot('05c-locker-open');
   await page.keyboard.press('KeyF');
   await wait(() => NMS._internals.ship.int.lockers.find(l => l.userData.side > 0).userData.openT < .05);
-  // Inspect closed cargo-ramp / pressure-plug seal from inside the hold and assert zero open-space slit rays.
+  // The ramp is the pressure door: inspect its closed seal from inside the hold and assert zero open-space slit rays.
   await stance(-1.25, 13.45, 2.74, 0.04);
   await shot('05d-ramp-seal');
   const rampLeaks = await page.evaluate(() => {
@@ -185,7 +185,7 @@ try {
     ray.layers.enableAll();
     const leaks = [];
     // Sweep from multiple eye positions inside the aft hold across the closed
-    // pressure-plug / single-piece belly-aft ramp doorway (width ±2.18..±2.38, top y=2.22).
+    // ramp-bay portal and the single-piece belly-aft ramp behind it (width ±2.18..±2.38, top y=2.22).
     const origins = [
       new T.Vector3(0, 1.4, 13.0),
       new T.Vector3(-1.25, 1.7, 13.45),
@@ -251,23 +251,62 @@ try {
       && ext.wings?.length === 2
       && ext.louvers?.length > 0
       && ext.lifts?.length === 4
-      && !!ext.pressurePlug
+      && !!ext.rampLiner && ext.rampStruts?.length === 2
+      && !ship.group.getObjectByName('pressure-plug')
       && ext.plumes.every(p => !p.visible);
   });
   assert.ok(await page.evaluate(() => {
     const {walkCtl, ship}=NMS._internals;
     return walkCtl.posLocal.distanceTo(ship.parkedLocal)<60;
   }), 'parked within boarding distance');
+  // Closed: the ramp's inner face lies on the ramp and each actuator is at its short length.
+  const rampDoor = () => page.evaluate(() => {
+    const { ext } = NMS._internals.ship;
+    const pivot = ext.rampPivot, angle = pivot.rotation.x;
+    return {
+      angle, liner: ext.rampLiner.rotation.x,
+      struts: ext.rampStruts.map(({ body, rod }) => {
+        const foot = rod.userData.closedFoot;
+        const dy = rod.position.y - body.position.y, dz = rod.position.z - body.position.z;
+        // where the closed strut axis points after the body's own rotation
+        const cy = pivot.position.y + foot.y - body.position.y, cz = pivot.position.z + foot.z - body.position.z;
+        const c = Math.cos(body.rotation.x), s = Math.sin(body.rotation.x);
+        const ay = cy * c - cz * s, az = cy * s + cz * c;
+        const ry = rod.position.y - pivot.position.y, rz = rod.position.z - pivot.position.z;
+        return {
+          reach: Math.hypot(dy, dz),
+          // sine of the angle between the body's axis and the line to the rod eye
+          offAxis: Math.abs(ay * dz - az * dy) / (Math.hypot(ay, az) * Math.hypot(dy, dz)),
+          rodTurn: Math.abs(rod.rotation.x - body.rotation.x),
+          // the rod eye stays on its ramp fitting: same radius about the hinge, turned by the ramp's angle
+          radius: Math.abs(Math.hypot(ry, rz) - Math.hypot(foot.y, foot.z)),
+          swept: Math.atan2(rz, ry) - Math.atan2(foot.z, foot.y),
+        };
+      }),
+    };
+  });
+  const doorClosed = await rampDoor();
+  assert.equal(doorClosed.angle, 0, 'ramp starts closed');
+  assert.ok(doorClosed.struts.length === 2 && doorClosed.struts.every(s => s.reach > 1.2 && s.reach < 1.8),
+    `closed ramp actuators at their short length: ${JSON.stringify(doorClosed.struts.map(s => s.reach))}`);
   await page.keyboard.press('KeyF');
   await wait(() => {
     const { ship, shipView: v } = NMS._internals;
-    const plug = ship.ext.pressurePlug;
-    const closedY = plug?.userData?.closedY ?? 0;
     return NMS.shipViewState().rampWalkable && v.rampT >= v.rampMax - 0.002
-      && !!plug && plug.position.y > closedY + 1.0
       && ship.ext.rampPivot.rotation.x > 0.6;
   });
-  await shot('06a-pressure-hatch-open');
+  await shot('06a-ramp-open');
+  // One motion: the inner face turns with the ramp, and each actuator stays pinned at both ends.
+  const doorOpen = await rampDoor();
+  assert.equal(doorOpen.liner, doorOpen.angle, 'ramp inner face turns with the ramp');
+  for (const [i, strut] of doorOpen.struts.entries()) {
+    assert.ok(strut.radius < 1e-6 && Math.abs(strut.swept - doorOpen.angle) < 1e-6,
+      `actuator ${i} rod eye rides its ramp fitting: ${JSON.stringify(strut)}`);
+    assert.ok(strut.offAxis < 1e-6 && strut.rodTurn < 1e-9, `actuator ${i} body and rod share one axis: ${JSON.stringify(strut)}`);
+    // body 1.36 m + rod 1.33 m: it must have extended, and the rod must still be inside the body
+    assert.ok(strut.reach > doorClosed.struts[i].reach + 0.4 && strut.reach < 2.55,
+      `actuator ${i} extended within its stroke: ${strut.reach}`);
+  }
   // Verify the open cargo ramp rests flush on both analytic and rendered terrain without burying or hovering.
   const rampContact = await page.evaluate(() => {
     const T = NMS._THREE;
@@ -386,12 +425,10 @@ try {
   await shot('07-boarding');
   assert.ok(await page.evaluate(() => {
     const { ship, shipView: v } = NMS._internals;
-    const plug = ship.ext.pressurePlug;
-    const closedY = plug?.userData?.closedY ?? 0;
-    return !!plug && plug.position.y > closedY + 1.0
-      && ship.ext.rampPivot.rotation.x > 0.6
+    return ship.ext.rampPivot.rotation.x > 0.6
+      && ship.ext.rampLiner.rotation.x === ship.ext.rampPivot.rotation.x
       && v.rampFloorY(v.def.dims.seatZ) === 1.04;
-  }), 'pressure plug lifts along y and ramp swings open for boarding');
+  }), 'ramp and its inner face swing open together for boarding');
   // Walk the whole route up the six steps through the automatic pressure door.
   await page.keyboard.down('ShiftLeft');
   await page.keyboard.down('KeyW');
@@ -440,7 +477,7 @@ try {
   });
   assert.ok(closedHeel, 'both lower transom corners cover the background from the chase camera');
   assert.deepEqual(errors,[]);
-  console.log('PASS: printed atlas, live displays, seat, cassette, lockers, lamps, wings, louvers, lifts, pressurePlug, trailing gear and boarding route');
+  console.log('PASS: printed atlas, live displays, seat, cassette, lockers, lamps, wings, louvers, lifts, ramp door, trailing gear and boarding route');
 } finally {
   await browser.close();
   server.close();

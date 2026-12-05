@@ -1262,14 +1262,15 @@ for side in (-1, 1):
     skin('Shoulder floor', [edge, bottom, P(side, F, 10), chine, keel_front(abs(edge.x))], tile, (0, 0, -1))
     skin(
         'Vestibule lining',
-        [inner_heel, inner_brow, (side * 1.94, 15.03, 2.38), (side * 1.94, 15.03, -0.08)],
+        [inner_heel, inner_brow, (side * 2.21, 15.03, 2.38), (side * 2.21, 15.03, -0.08)],
         carbon,
         (-side, 0, 0),
     )
-    line('Recessed access light', [(side * 2.075, 15.34, 1.98), (side * 2.13, 15.63, 2.18)], 0.023, warm)
+    # The bay's liner, work lights and lock seats are in ramp_bay.py.
     # Carry the clipped lintel forward to the fixed brow. Its sloping face is
     # visible from the ramp foot while the centre of the passage stays clear.
-    for fore, aft, z_fore, z_aft in [(15.10, 17.75, 1.86, 2.04), (17.75, 18.54, 2.04, 2.50)]:
+    # The aft panel is flat: twisted, it came down through the bay liner (ramp_bay.py) on one side.
+    for fore, aft, z_fore, z_aft in [(15.10, 17.75, 1.86, 2.04), (17.75, 18.54, 2.46, 2.50)]:
         corners = [
             (side * 1.30, fore, 2.51),
             (side * 1.30, aft, 2.51),
@@ -1289,14 +1290,7 @@ for side in (-1, 1):
     ]
     skin('Pressure frame', outline, carbon, (0, 1, 0), 0.13)
 
-moving('pressure-plug', (0, 15.03, 0))
-plug = [(-2.01, 0), (2.01, 0), (2.01, 2.07), (1.68, 2.49), (0, 2.59), (-1.68, 2.49), (-2.01, 2.07)]
-skin('Inner pressure leaf', [(x, 15.02, h - 0.025) for x, h in plug], graph, (0, 1, 0), 0.13)
-# Keep the evacuation marking and lamp recesses on the moving pressure leaf.
-for side in (-1, 1):
-    box('Plug track cover', (1.72 * side, 15.10, 1.22), (0.13, 0.06, 1.62), carbon, 0.017)
-    box('Seal witness light', (1.72 * side, 15.138, 1.84), (0.058, 0.014, 0.16), warm, 0.005)
-stencil('02    /    AIRLOCK', (0.63, 15.12, 1.44), (-1, 0, 0), (0, 0, 1), (0, 1, 0), 0.19)
+# The ramp is the pressure door; there is no inner leaf (see ramp_bay.py).
 moving('ramp', (0, 15.15, -0.06))
 
 
