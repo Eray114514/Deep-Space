@@ -44,12 +44,17 @@ const SEAT = {
   'seat-mfd-left': [0.785, -0.41, 16],
   'seat-mfd-right': [-0.785, -0.41, 16],
   'seat-mfd-macro': [0.80, -0.40, 3.2],
+  // side consoles from above, and the cassette's starboard trunnion
+  'seat-console-left': [1.2, -0.68, 42],
+  'seat-console-right': [-1.2, -0.68, 42],
+  'seat-trunnion': [-0.385, -0.294, 12],
 };
 const WALK = {
   // name: [x, z, yaw, pitch]
   'deck-fwd': [0.55, -6.4, 0.1, 0.12],
   'deck-up': [0, -6.9, 0, 0.75],
   'deck-aft': [0, -9.0, Math.PI, 0.0],
+  'deck-cassette': [0.45, -7.9, -0.14, -0.6],   // stowed display and its starboard trunnion, standing
   'stair-top': [0.35, -5.1, -1.0, -0.55],
   'hab-fwd': [0, -2.2, 0, -0.08],
   'hab-aft': [0, -1.0, Math.PI, 0],
