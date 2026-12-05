@@ -122,13 +122,31 @@ ${card ? `@group(2) @binding(1) var mapTex: texture_2d<f32>;
 
 ${DISTURBANCE_WGSL}
 
-// under a landing ship grass is flattened well past the hull and shrubs
-// bend over. Normals stay as authored.
-fn plantBend(instanceMatrix: mat4x4f) -> mat3x3f {
+// Where a ship has landed, shrubs bend over about their stem. A meadow patch
+// is many tufts side by side: turned as one body half of it would sink into
+// the ground and half lift off it, so each blade is laid over where it
+// stands. Normals stay as authored.
+fn plantBend(position: vec3f, rest: vec3f, instanceMatrix: mat4x4f) -> vec3f {
   let ip = instanceMatrix[3].xyz;
   let r = fract((ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47) * 0.137);
-  return plantBendMatrix(plantDisturbance(ip, normalize(instanceMatrix[1].xyz), r, 1.25, 1.65),
-    mat3x3f(instanceMatrix[0].xyz, instanceMatrix[1].xyz, instanceMatrix[2].xyz));
+  let rotation = mat3x3f(instanceMatrix[0].xyz, instanceMatrix[1].xyz, instanceMatrix[2].xyz);
+${card ? `  return plantBendMatrix(plantDisturbance(ip, normalize(instanceMatrix[1].xyz), r, 1.25, 1.0), rotation) * position;`
+  : `  let bend = plantDisturbance(ip, normalize(instanceMatrix[1].xyz), r, 0.8, 1.0);
+  if (bend.w < 1e-4) { return position; }
+  var along = transpose(rotation) * bend.xyz;
+  along.y = 0.0;
+  let reach = length(along);
+  if (reach < 1e-4) { return position; }
+  along /= reach;
+  // tufts do not fall quite the same way; read where the blade grows, not
+  // where the wind has it now, so the lie does not shimmer
+  let own = 0.5 * sin(rest.x * 9.0 + rest.z * 7.0 + r * 6.28);
+  let angle = bend.w * (0.86 + 0.28 * own);
+  let turn = own * 0.9;
+  let way = vec2f(along.x * cos(turn) - along.z * sin(turn), along.x * sin(turn) + along.z * cos(turn));
+  let rise = max(position.y, 0.0);
+  return vec3f(position.x + way.x * rise * sin(angle), position.y - rise * (1.0 - cos(angle)),
+    position.z + way.y * rise * sin(angle));`}
 }
 
 // The applyWindSway begin_vertex block (USE_INSTANCING), shared by the colour
@@ -162,14 +180,14 @@ fn windSway(position: vec3f, instanceMatrix: mat4x4f) -> vec3f {
     transformed.x += sin(ph + U.uWindPhase.x) * pressure * tip * 0.7;
     transformed.z += cos(ph + U.uWindPhase.x) * pressure * tip * 0.7;
     transformed.y *= 1.0 - pressure * tip * 0.68;
-    transformed = plantBend(instanceMatrix) * transformed;
+    transformed = plantBend(transformed, position, instanceMatrix);
     var scatterScale = 1.0;
     if (U.uScatterFade.y > 0.0) {
       let sDist = distance(ip, U.uScatterCam);
       let sJitter = (fract((ph + U.uWindPhase.x) * 0.271) - 0.5) * (U.uScatterFade.y - U.uScatterFade.x) * 0.48;
       scatterScale = 1.0 - smoothstep(U.uScatterFade.x, U.uScatterFade.y, sDist + sJitter);
     }
-    transformed *= (1.0 - crush) * scatterScale;
+    transformed *= (1.0 - crush${card ? '' : ' * 0.3'}) * scatterScale;
   }
   return transformed;
 }
