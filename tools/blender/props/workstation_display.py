@@ -399,6 +399,9 @@ def display(p):
 def build():
     p = Prop('workstation-display')
     p.detail = (DCX + 0.06, KEY_Y, Z_BEZEL)
+    # bezel, control strip and arm links are thin sections: at full strength the
+    # edge wear covers their whole faces and the display reads as bare metal
+    p.wear_scale = 0.22
     # geometry-derived wear areas: hands rest on the lower bezel, and the arm
     # links get handled.  Everything else follows curvature and occlusion.
     p.wear_regions = [

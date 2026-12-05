@@ -635,14 +635,16 @@ def _region_mask(pos, nrm, box, normal, soft):
     return m
 
 
-def compose_textures(masks, seed=7, regions=(), detail=None):
+def compose_textures(masks, seed=7, regions=(), detail=None, wear_scale=1.0):
     """Masks in, (base colour linear, ORM, normal) out.
 
     detail: optional (roughness, displacement) CC0 maps sampled in world space;
     they carry the real scratch and smudge pattern the wear mask modulates.
     regions: optional wear areas declared by the prop, each a dict with
     kind ('polish' | 'smudge'), box ((lo), (hi)) in game coords, an optional
-    facing normal, soft (falloff in metres) and amount."""
+    facing normal, soft (falloff in metres) and amount.
+    wear_scale: overall edge-wear strength.  The convexity mask reads thin
+    plates and frames as all edge, so a prop built from them turns it down."""
     alb = masks['albedo']
     ids = masks['id'][..., 0] * 16.0
     ao = np.clip(masks['ao'][..., 0], 0, 1)
@@ -676,7 +678,7 @@ def compose_textures(masks, seed=7, regions=(), detail=None):
     # the CC0 scratch map breaks the wear up, so it follows real scratch runs
     # instead of an even noise
     wear = (edge * (0.42 + 0.58 * _smoothstep(0.34, 0.64, n_mid * 0.55 + d_rough * 0.45))
-            * (0.55 + 0.45 * _smoothstep(0.35, 0.65, n_big)))
+            * (0.55 + 0.45 * _smoothstep(0.35, 0.65, n_big))) * wear_scale
     for name, (wcol, wrough, wmetal, gr, amount) in WEAR.items():
         m = np.abs(ids - MAT_IDS[name]) < 0.5
         k = wear * amount
@@ -822,7 +824,8 @@ def bake_textures(prop, size=1024, seed=7):
     the one map where JPEG blocking would show on a glossy surface."""
     masks = bake_masks(prop, size)
     detail = (_load_detail(DETAIL_ROUGH), _load_detail(DETAIL_DISP))
-    base, orm, nrm = compose_textures(masks, seed, getattr(prop, 'wear_regions', ()), detail)
+    base, orm, nrm = compose_textures(masks, seed, getattr(prop, 'wear_regions', ()), detail,
+                                      getattr(prop, 'wear_scale', 1.0))
     imgs = (_to_image(prop.name + '-basecolor', base, True, 'JPEG'),
             _to_image(prop.name + '-orm', orm, False, 'JPEG'),
             _to_image(prop.name + '-normal', nrm, False, 'PNG'))
