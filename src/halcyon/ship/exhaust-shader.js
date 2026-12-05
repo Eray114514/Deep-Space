@@ -19,7 +19,7 @@
 // Thin layers are the hard case for a ray march: a chase camera crosses a 6 cm
 // sheet in a fraction of one 2 m step.  So the profile across the thin axis is
 // (1 + u^2)^(-5/2), whose antiderivative is closed form, and every step adds
-// the exact integral of that profile over its own segment.  Fourteen steps then
+// the exact integral of that profile over its own segment.  Ten steps then
 // give a noise-free sheet from any angle, including edge on.
 import { EXHAUST_SHAPE as S, CHEVRON } from './exhaust-shape.js';
 
@@ -32,7 +32,7 @@ export const EXHAUST_LAYOUT = [
   ['uDecay', 'vec4f'],    // 1 / core length, 1 / body length, core gain, body gain
   ['uFlow', 'vec4f'],     // coarse scroll, fine scroll, turbulence, striation
   ['uShock', 'vec4f'],    // amplitude, 1 / cell length, flutter phase, ceiling
-  ['uIgnite', 'vec4f'],   // front position, amplitude, front width, flash
+  ['uIgnite', 'vec4f'],   // front position, amplitude, front width, face-on gain
   ['uDeflect', 'vec4f'],  // bend x, bend y at the far end (m), breathing, streak scroll
   ['uColCore', 'vec4f'],  // rgb, cooled sheet brightness relative to the hot root
   ['uColBody', 'vec4f'],  // rgb, veil strength
@@ -130,7 +130,12 @@ fn exhaustRadiance(ro: vec3f, rd: vec3f, pixel: vec2f, lod: f32, side: f32, inne
     safeY = 1.0;
   }
   let invLen: f32 = 1.0 / len;
+  // Seen across its thin axis the ribbon is only centimetres to a metre deep and
+  // all but vanishes over a sunlit planet, which is exactly the chase camera's
+  // view of it.  The cool gas is lifted there; edge on, and the white-hot
+  // sheets from any side, are left alone.
   let breath: f32 = U.uDeflect.z;
+  let face: f32 = 1.0 + U.uIgnite.w * smoothstep(0.04, 0.5, abs(rd.y));
 
   var hot: vec3f = vec3f(0.0);
   var cool: vec3f = vec3f(0.0);
@@ -177,9 +182,9 @@ fn exhaustRadiance(ro: vec3f, rd: vec3f, pixel: vec2f, lod: f32, side: f32, inne
     let bound: f32 = min(BY0 + ky * (pj.z - Z_NEAR), U.uBox.w + kt * (len - pj.z));
     let skirt: f32 = 1.0 - smoothstep(0.7, 1.0, abs(pj.y) / max(bound, 1e-3));
     let axial: f32 = exp(-sb * U.uDecay.y) * fade * skirt;
-    let bodyOn: f32 = step(0.0005, axial * r0 * r0 * sqrt(r0));
+    let bodyOn: f32 = step(0.0008, axial * r0 * r0 * sqrt(r0));
     let sheetGap: f32 = max(max(ylo - ROW, -ROW - yhi), 0.0);
-    let sheetOn: f32 = step(sj * U.uDecay.x, 13.0) * step(sheetGap, 5.2 * (SIG_A + U.uSpread.x * sb));
+    let sheetOn: f32 = step(sj * U.uDecay.x, 13.0) * step(sheetGap, 4.4 * (SIG_A + U.uSpread.x * sb));
     if (bodyOn + sheetOn < 0.5) {
       continue;
     }
@@ -199,11 +204,18 @@ fn exhaustRadiance(ro: vec3f, rd: vec3f, pixel: vec2f, lod: f32, side: f32, inne
     }
 
     // Standing shock cells and the ignition front both squeeze and brighten.
-    let cells: f32 = sb * U.uShock.y;
-    let cellFade: f32 = U.uShock.x * exp(-cells * 0.58);
-    let wave: f32 = -cos(6.2832 * cells + U.uShock.z);
-    let node: f32 = sq(0.5 + 0.5 * wave);
-    let front: f32 = U.uIgnite.y * exp(-sq((sb - U.uIgnite.x) / U.uIgnite.z));
+    // (neither exists in a steady vacuum burn)
+    var cellFade: f32 = 0.0;
+    var wave: f32 = 0.0;
+    var node: f32 = 0.0;
+    var front: f32 = 0.0;
+    if (U.uShock.x + U.uIgnite.y > 0.003) {
+      let cells: f32 = sb * U.uShock.y;
+      cellFade = U.uShock.x * exp(-cells * 0.58);
+      wave = -cos(6.2832 * cells + U.uShock.z);
+      node = sq(0.5 + 0.5 * wave);
+      front = U.uIgnite.y * exp(-sq((sb - U.uIgnite.x) / U.uIgnite.z));
+    }
     let squeeze: f32 = (1.0 - 0.26 * cellFade * wave) * (1.0 + 0.7 * front);
     let surge: f32 = (1.0 + cellFade * (1.7 * node - 0.4)) * (1.0 + 2.5 * front);
     let eddy: f32 = mix(1.0, 0.18 + 3.3 * n2.g * n3.r, rough);
@@ -225,7 +237,7 @@ fn exhaustRadiance(ro: vec3f, rd: vec3f, pixel: vec2f, lod: f32, side: f32, inne
       let rim: f32 = smoothstep(HW - 2.5 * edgeB - 0.25, HW + edgeB, ax);
       let aged: f32 = clamp(smoothstep(0.04, 0.62, q) + 0.45 * rim, 0.0, 1.0);
       let colB: vec3f = mix(U.uColBody.rgb, U.uColTail.rgb, aged);
-      cool += colB * (amountB * sheetMean(ya / sigB, yb / sigB) * dt * U.uDecay.w);
+      cool += colB * (amountB * face * sheetMean(ya / sigB, yb / sigB) * dt * U.uDecay.w);
       // each standing shock reheats the middle of the ribbon: the white beads
       if (cellFade > 0.02) {
         let sigN: f32 = 0.55 * sigB;
@@ -236,7 +248,19 @@ fn exhaustRadiance(ro: vec3f, rd: vec3f, pixel: vec2f, lod: f32, side: f32, inne
 
     // ---- sheets: one hot layer per slit, shaded where the ray meets it
     if (sheetOn > 0.5) {
+      // Downstream the three sheets have run into one another: the outer two
+      // hand their light to the middle one, which widens to cover all three.
+      let merge: f32 = smoothstep(0.8, 1.6, (SIG_A + U.uSpread.x * sb) / ROW);
       for (var r: i32 = -1; r <= 1; r++) {
+        var share: f32 = 1.0 - merge;
+        var widen: f32 = 0.0;
+        if (r == 0) {
+          share = 1.0 + 2.0 * merge;
+          widen = 0.667 * merge * ROW * ROW;
+        }
+        if (share < 0.002) {
+          continue;
+        }
         let yk: f32 = f32(r) * ROW;
         var tk: f32 = tj;
         if (crossing > 0.5) {
@@ -245,7 +269,7 @@ fn exhaustRadiance(ro: vec3f, rd: vec3f, pixel: vec2f, lod: f32, side: f32, inne
         let pk: vec3f = ro + rd * tk;
         let sk: f32 = pk.z - chevron(pk.x) - RAKE * yk;
         let sa: f32 = max(sk, 0.0);
-        let sigA: f32 = (SIG_A + U.uSpread.x * sa) * squeeze;
+        let sigA: f32 = sqrt(sq((SIG_A + U.uSpread.x * sa) * squeeze) + widen);
         let edgeA: f32 = 0.02 + 0.6 * U.uSpread.z * sa;
         let xk: f32 = abs(pk.x - bend.x);
         let insideA: f32 = 1.0 - smoothstep(HW - edgeA, HW + edgeA, xk);
@@ -253,11 +277,11 @@ fn exhaustRadiance(ro: vec3f, rd: vec3f, pixel: vec2f, lod: f32, side: f32, inne
         let heat: f32 = exp(-sa * U.uDecay.x * 2.0);
         let dense: f32 = exp(-sa * U.uDecay.x * 0.4);
         let streakA: f32 = mix(1.0, streak, U.uFlow.w);
-        let amountA: f32 = (SIG_A / sigA) * insideA * smoothstep(0.0, 0.06, sk) * streakA * surge * breath
+        let amountA: f32 = share * (SIG_A / sigA) * insideA * smoothstep(0.0, 0.06, sk) * streakA * surge * breath
           * sheetMean((ya - yk) / sigA, (yb - yk) / sigA) * dt * U.uDecay.z;
         hot += U.uColCore.rgb * (amountA * heat);
         // once cooled, a sheet is torn up by the same eddies as the envelope
-        cool += U.uColBody.rgb * (amountA * (dense - heat) * U.uColCore.a * eddy);
+        cool += U.uColBody.rgb * (amountA * (dense - heat) * U.uColCore.a * eddy * face);
       }
     }
   }
@@ -273,7 +297,7 @@ fn exhaustRadiance(ro: vec3f, rd: vec3f, pixel: vec2f, lod: f32, side: f32, inne
   // over bright cloud instead of adding up to white.
   let veil: f32 = max(coolShaped.r, max(coolShaped.g, coolShaped.b)) / U.uColTail.a
     + max(hotShaped.r, max(hotShaped.g, hotShaped.b)) / ceiling;
-  let alpha: f32 = min(0.7, 1.0 - exp(-veil * U.uColBody.a));
+  let alpha: f32 = min(0.82, 1.0 - exp(-veil * U.uColBody.a));
   return vec4f(shaped, alpha);
 }
 `;

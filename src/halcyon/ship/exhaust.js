@@ -217,7 +217,7 @@ const TAU = Math.PI * 2;
 // azure to indigo in vacuum; in air the whole envelope leans toward the violet
 // of ionised nitrogen, which also keeps it apart from a blue sky.
 const COLOR_CORE = [1.0, 0.93, 0.84];
-const COLOR_BODY = [0.12, 0.40, 1.0];
+const COLOR_BODY = [0.08, 0.34, 1.0];
 const COLOR_TAIL_VACUUM = [0.16, 0.12, 0.90];
 const COLOR_BODY_AIR = [0.30, 0.26, 1.0];
 const COLOR_TAIL_AIR = [0.72, 0.22, 0.86];
@@ -320,7 +320,7 @@ export function createExhaust(engines, parent) {
       u.uFlow.value.set(rig.phaseCoarse, rig.phaseFine, look.turbulence, look.striation);
       u.uShock.value.set(look.shock, 1 / look.cellLength,
         0.3 * Math.sin(TAU * 1.171875 * t) + 0.12 * Math.sin(TAU * 4.5 * t), look.ceiling);
-      u.uIgnite.value.set(1.5 + 62 * rig.igniteAge, 0.9 * frontAmp, 1.0 + 7 * rig.igniteAge, flash);
+      u.uIgnite.value.set(1.5 + 62 * rig.igniteAge, 0.9 * frontAmp, 1.0 + 7 * rig.igniteAge, look.faceGain);
       u.uDeflect.value.set(bendX, bendY, breath, rig.phaseStreak);
       u.uColCore.value.set(COLOR_CORE[0], COLOR_CORE[1], COLOR_CORE[2], look.sheetCool);
       const a = rig.air;
