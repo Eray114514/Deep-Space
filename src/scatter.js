@@ -44,7 +44,7 @@ const DEFAULT_RANGE = 5;     // overridden by the central quality profile
 // up as props sliding around while you walk
 const CAPS = {
   grassNear: 14000, grassMid: 30000, grassFar: 60000,
-  shrub: 900, default: 2000,
+  shrub: 5000, default: 2000,
 };
 export function capFor(kind) { return CAPS[kind] ?? CAPS.default; }
 const SHOW_BELOW_ALT = 600;  // metres
@@ -150,8 +150,9 @@ export class Scatter {
         color: 0xffffff, vertexColors: true, side: THREE.DoubleSide,
         map: this.flora.trees.atlas, alphaTest: 0.22,
       });
-      mat = applyWindSway(mat, SWAY[kind] || 0, true, this.frame);
-      const im = this.addMesh(planet, kind, this.flora[kind], mat);
+      const frame = this.shrubFrame || this.frame;
+      mat = applyWindSway(mat, SWAY[kind] || 0, true, frame);
+      const im = this.addMesh(planet, kind, this.flora[kind], mat, frame);
       im.customDepthMaterial.side = THREE.DoubleSide;
       im.customDepthMaterial.map = this.flora.trees.atlas;
       im.customDepthMaterial.alphaTest = 0.22;
@@ -183,7 +184,7 @@ export class Scatter {
     this.lastKey = '';
   }
 
-  addMesh(planet, kind, geo, mat) {
+  addMesh(planet, kind, geo, mat, frame = this.frame) {
     webgpuPort('scatter')?.(mat);
     const im = new THREE.InstancedMesh(geo, mat, this.field ? 1 : capFor(kind));
     im.userData.plantCapacity=capFor(kind);
@@ -199,12 +200,12 @@ export class Scatter {
     const foliage = kind === 'shrub' || kind.startsWith('grass');
     im.customDepthMaterial = applyWindSway(new THREE.MeshDepthMaterial({
       depthPacking: THREE.RGBADepthPacking,
-    }), SWAY[kind] || 0, foliage, this.frame);
+    }), SWAY[kind] || 0, foliage, frame);
     im.customDistanceMaterial = applyWindSway(new THREE.MeshDistanceMaterial(),
-      SWAY[kind] || 0, foliage, this.frame);
+      SWAY[kind] || 0, foliage, frame);
     // Interaction injection runs after streaming in the main loop. Sync at
     // both draw entry points; revision caching copies only on real changes.
-    const syncInteractions = () => this.frame.syncInteractions(planet.bodyId || planet.seed);
+    const syncInteractions = () => frame.syncInteractions(planet.bodyId || planet.seed);
     im.onBeforeRender = syncInteractions;
     im.onBeforeShadow = syncInteractions;
     planet.group.add(im);

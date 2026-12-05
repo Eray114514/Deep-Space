@@ -6,13 +6,14 @@ import { SurfaceCells } from './surface-cells.js';
 import { fieldFootprints } from './plant-footprints.js';
 import { vegetationDisturbance } from './disturbance.js';
 import { fieldSpecies } from './field-species.js';
+import { VegetationFrame } from '../vegetation-frame.js';
 
 const delta=new THREE.Vector3();
 const reach={near:160,mid:430,far:1580,horizon:Infinity,grassNear:16,grassMid:48,grassFar:Infinity,shrub:Infinity};
 
 function publish(field,mesh,camera,kind,density,index=0) {
   const tier=mesh.userData.vegetationKind;
-  const stride=kind===2 ? 1 : field.stride;
+  const stride=kind===2 && !field.shrub ? 1 : field.stride;
   const cells=field.prefix(reach[tier],camera);
   const source=mesh.plantField??={field,kind,stride,index};
   source.count=cells*stride*stride; source.density=density;
@@ -29,7 +30,10 @@ export class GpuScatter extends Scatter {
     this.profile=options.profile;
     this.field=new SurfaceCells(false,this.profile.grassReach);
     this.field.lodScale=this.profile.lodScale;
-    this.field.stride=22;
+    this.field.stride=30;
+    // Shrubs have their own field and so their own render origin.
+    this.shrubField=new SurfaceCells(false,this.profile.shrubReach,true);
+    this.shrubFrame=new VegetationFrame();
   }
 
   update(planet,camera,alt,budget=this.streamBudgetMs) {
@@ -45,9 +49,17 @@ export class GpuScatter extends Scatter {
     this.frame.uniforms.uScatterCam.value.copy(camera).sub(f.origin);
     this.frame.uniforms.uScatterFade.value.set(0,0);
     GROW.value=1;
+    const s=this.shrubField;
+    s.lodScale=f.lodScale; s.focalScale=f.focalScale;
+    s.update(planet,camera,budget*0.5);
+    fieldFootprints(s);
+    if (!this.shrubFrame.origin.equals(s.origin)) this.shrubFrame.setOrigin(s.origin);
+    this.shrubFrame.syncInteractions(planet.bodyId||planet.seed);
+    this.shrubFrame.uniforms.uScatterCam.value.copy(camera).sub(s.origin);
+    this.shrubFrame.uniforms.uScatterFade.value.set(0,0);
     for (const [kind,mesh] of Object.entries(this.meshes)) {
-      const shrub=kind==='shrub';
-      publish(f,mesh,camera,shrub ? 2 : 0,this.grassDensity*(shrub ? this.profile.shrub : this.profile.grass));
+      if (kind==='shrub') publish(s,mesh,camera,2,this.profile.shrub);
+      else publish(f,mesh,camera,0,this.grassDensity*this.profile.grass);
     }
   }
 

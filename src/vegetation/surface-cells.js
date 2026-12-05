@@ -27,14 +27,17 @@ function plantSeed(cell,lane,kind) {
 }
 function randomLane(seed,k) { return (mixBits((seed+Math.imul(k,0x9e3779b9))>>>0)>>>8)/16777216; }
 
-function contactSamples(planet,cell,wood,stride) {
+// Trees and shrubs are few and stand where the ground may be rough: each gets
+// the height under its own root. Grass reads a grid laid over its cell.
+function contactSamples(planet,cell,wood,stride,shrub) {
   const d=cell.data;
-  const n=wood ? stride : GRASS_GRID+1;
+  const exact=wood || shrub;
+  const n=exact ? stride : GRASS_GRID+1;
   const contact=new Float32Array(n*n);
   for (let lane=0;lane<contact.length;lane++) {
-    const seed=plantSeed(cell.seed,lane,1);
-    const s=wood ? (lane%stride+randomLane(seed,1))/stride : (lane%n)/GRASS_GRID;
-    const t=wood ? (Math.floor(lane/stride)+randomLane(seed,2))/stride : Math.floor(lane/n)/GRASS_GRID;
+    const seed=plantSeed(cell.seed,lane,shrub ? 2 : 1);
+    const s=exact ? (lane%stride+randomLane(seed,1))/stride : (lane%n)/GRASS_GRID;
+    const t=exact ? (Math.floor(lane/stride)+randomLane(seed,2))/stride : Math.floor(lane/n)/GRASS_GRID;
     soilPoint.copy(cell.origin);
     for (let k=0;k<3;k++) soilPoint.setComponent(k,soilPoint.getComponent(k)+d[4+k]*s+d[8+k]*t+d[12+k]*s*t);
     const r=soilPoint.length();
@@ -47,6 +50,7 @@ function contactSamples(planet,cell,wood,stride) {
 function groundOffset(field,c,lane,s,t,distance) {
   const contact=field.cells[c].contact;
   if (!contact) return 0;
+  if (field.shrub) return contact[lane];
   if (field.wood) {
     const f=Math.max(0,Math.min(1,(distance-TREE_CONTACT_FULL)/(TREE_CONTACT_END-TREE_CONTACT_FULL)));
     return contact[lane]*(1-f*f*(3-2*f));
@@ -87,12 +91,13 @@ function discover(up,planet,size,radius) {
   return cells.sort((a,b)=>a.distance-b.distance || a.face-b.face || a.y-b.y || a.x-b.x);
 }
 
-function describe(p,cell,wood,size) {
+function describe(p,cell,wood,size,shrub) {
   const {face,x,y,n}=cell;
   direction(face,x+0.5,y+0.5,n,centre);
   const h=p.height(centre,p.fullMaxFreq);
   const biome=p.biomeAt(centre,h);
   if ((!grass[biome] && !trees[biome]) || (p.hasLiquid && h < p.seaLevel+0.6)) return null;
+  if (shrub && !shrubs[biome]) return null;
   let cover=biome === 'forest' ? 1 : 0;
   const temperate=p.type==='lush' || p.type==='ocean';
   if (wood && temperate) cover=p.woodlandCover(centre,p.landT(h),p.landMoisture(centre),p.fullMaxFreq);
@@ -118,19 +123,30 @@ function describe(p,cell,wood,size) {
   corners[3].sub(origin).sub(dx).sub(dy).toArray(data,12);
   data[7]=Math.min(1,(grass[biome]||0)/400*area);
   data[11]=(shrubs[biome]||0)*area;
+  if (shrub) {
+    // Scrub grows in thickets with open ground between, not evenly.
+    const f=p.R/70;
+    const thicket=p.nC.noise(centre.x*f+41,centre.y*f-13,centre.z*f+7);
+    const t=Math.min(1,Math.max(0,(thicket+0.12)/0.5));
+    data[11]*=0.12+2.1*t*t*(3-2*t);
+  }
   data[15]=treeDensity*area;
   centre.toArray(data,16); data[19]=cover;
-  if (!wood) p.colorAt(centre,h,0.08,64,tint).lerp(p.flora.grassTint,0.44).toArray(data,20);
+  if (!wood && !shrub) p.colorAt(centre,h,0.08,64,tint).lerp(p.flora.grassTint,0.44).toArray(data,20);
   data[23]=biome==='forest' ? 0.7 : biome==='slime' || biome==='weird' ? 0 : 0.9;
   return {origin,data,seed};
 }
 
 export class SurfaceCells {
-  constructor(wood,radius) {
+  // Three fields share this class: trees (wood), grass, and shrubs. A shrub
+  // is seen from much further than a blade of grass, so shrubs get a coarse
+  // field of their own that reaches hundreds of metres.
+  constructor(wood,radius,shrub=false) {
     this.wood=wood;
+    this.shrub=shrub;
     this.radius=radius;
-    this.size=wood ? 96 : 9;
-    this.stride=wood ? 6 : 20;
+    this.size=wood ? 96 : shrub ? 48 : 9;
+    this.stride=wood ? 6 : shrub ? 5 : 20;
     this.anchor=new THREE.Vector3(Infinity,0,0);
     this.origin=new THREE.Vector3();
     this.cache=new Map();
@@ -144,7 +160,7 @@ export class SurfaceCells {
       this.planet=planet; this.cache.clear(); this.cells=[]; this.distances=[]; this.job=null;
       this.anchor.x=Infinity; this.revision++;
     }
-    const margin=this.wood ? 280 : 18;
+    const margin=this.wood ? 280 : this.shrub ? 90 : 18;
     const ground=dir.copy(camera).normalize().multiplyScalar(planet.R);
     if (ground.distanceTo(this.anchor)>margin && (!this.job || ground.distanceTo(this.anchor)>this.radius)) {
       this.anchor.copy(ground);
@@ -157,11 +173,11 @@ export class SurfaceCells {
     do {
       const cell=job.plan[job.index++];
       if (!cell) break;
-      if (!this.cache.has(cell.key)) this.cache.set(cell.key,describe(planet,cell,this.wood,this.size));
+      if (!this.cache.has(cell.key)) this.cache.set(cell.key,describe(planet,cell,this.wood,this.size,this.shrub));
       const saved=this.cache.get(cell.key);
       if (saved) {
         if (!this.wood || cell.distance<=TREE_CONTACT_END+margin*2+this.size) {
-          saved.contact??=contactSamples(planet,saved,this.wood,this.stride);
+          saved.contact??=contactSamples(planet,saved,this.wood,this.stride,this.shrub);
           job.contactCells++;
         }
         job.cells.push(saved); job.distances.push(cell.distance);
@@ -177,7 +193,7 @@ export class SurfaceCells {
       (this.publishedAnchor??=new THREE.Vector3()).copy(this.anchor);
       this.data=new Float32Array(Math.max(1,this.cells.length)*CELL_FLOATS);
       const words=new Uint32Array(this.data.buffer);
-      const soilStride=this.wood ? this.stride**2 : (GRASS_GRID+1)**2;
+      const soilStride=this.wood || this.shrub ? this.stride**2 : (GRASS_GRID+1)**2;
       this.contact=new Float32Array(1+job.contactCells*soilStride);
       this.contact[0]=job.contactCells;
       this.cells.forEach((v,i)=>{
@@ -210,7 +226,7 @@ export class SurfaceCells {
   // prefix around the stream anchor, then test the actual query sphere.
   nearby(position,radius,kind,density,variants=2) {
     const result=[];
-    const stride=kind===2 ? 1 : this.stride;
+    const stride=kind===2 && !this.shrub ? 1 : this.stride;
     const laneCount=stride*stride;
     const point=position.clone().sub(this.origin);
     const upper=this.prefix(radius+2*this.size,position);
