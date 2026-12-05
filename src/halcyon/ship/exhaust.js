@@ -12,7 +12,7 @@
 // a camera sitting inside it included.
 import * as THREE from 'three';
 import { webgpuPort } from '../../webgpu/registry.js';
-import { PROXY_STATIONS, exhaustBounds, exhaustLook } from './exhaust-shape.js';
+import { EXHAUST_SHAPE, PROXY_STATIONS, exhaustBounds, exhaustLook } from './exhaust-shape.js';
 import { EXHAUST_CORE, EXHAUST_LAYOUT, EXHAUST_SHAPE_FN, toGLSL } from './exhaust-shader.js';
 
 // Offset from the exporter's `engine-N` empty to the emitter origin (the middle
@@ -163,8 +163,17 @@ function exhaustMaterial(noise) {
         vCamLocal = vec3(dot(delta, bx), dot(delta, by), dot(delta, bz))
           / max(vec3(dot(bx, bx), dot(by, by), dot(bz, bz)), vec3(1e-8));
         vLocal = local;
-        // -1 on the mirrored port nacelle: world-space bends flip with it
-        vSide = sign(dot(cross(bx, by), bz));
+        // -1 on the mirrored port nacelle: world-space bends flip with it;
+        // magnitude 2 signals that the camera sits inside the frustum.
+        float len = uBox.z;
+        float kx = (uBox.x - BX0) / (len - Z_NEAR);
+        float ky = (uBox.y - BY0) / (len - Z_NEAR);
+        float kt = (BY0 + ky * (zm - Z_NEAR) - uBox.w) / (len - zm);
+        float cx = BX0 + kx * (vCamLocal.z - Z_NEAR);
+        float cy = min(BY0 + ky * (vCamLocal.z - Z_NEAR), uBox.w + kt * (len - vCamLocal.z));
+        bool camInside = vCamLocal.z >= Z_NEAR - 0.08 && vCamLocal.z <= len + 0.08
+          && abs(vCamLocal.x) <= cx + 0.08 && abs(vCamLocal.y) <= cy + 0.08;
+        vSide = sign(dot(cross(bx, by), bz)) * (camInside ? 2.0 : 1.0);
         vec4 clip = projectionMatrix * viewMatrix * world;
         gl_Position = clip;
         #include <logdepthbuf_vertex>
@@ -198,11 +207,12 @@ function exhaustMaterial(noise) {
       ${toGLSL(EXHAUST_SHAPE_FN + EXHAUST_CORE)}
       void main() {
         #include <logdepthbuf_fragment>
+        if (!gl_FrontFacing && abs(vSide) < 1.5) discard;
         vec3 ray = vLocal - vCamLocal;
         float rayLength = length(ray);
         if (rayLength < 1e-4) discard;
         float lod = clamp(log2(max(rayLength, 1.0) * 0.025), 0.0, 5.0);
-        vec4 radiance = exhaustRadiance(vCamLocal, ray / rayLength, gl_FragCoord.xy, lod, vSide,
+        vec4 radiance = exhaustRadiance(vCamLocal, ray / rayLength, gl_FragCoord.xy, lod, sign(vSide),
           gl_FrontFacing ? 0.0 : 1.0);
         if (max(radiance.r, max(radiance.g, radiance.b)) < 2e-4) discard;
         gl_FragColor = radiance;
@@ -255,6 +265,11 @@ export function createExhaust(engines, parent) {
   const u = material.uniforms;
   const look = {};
   const bounds = {};
+  const halfResBounds = material.userData.halfResBounds = {
+    minX: -EXHAUST_SHAPE.nearHalfX, maxX: EXHAUST_SHAPE.nearHalfX,
+    minY: -EXHAUST_SHAPE.nearHalfY, maxY: EXHAUST_SHAPE.nearHalfY,
+    minZ: EXHAUST_SHAPE.nearZ, maxZ: 8,
+  };
   const rig = {
     meshes, lights, material, look,
     visible: false,
@@ -313,6 +328,12 @@ export function createExhaust(engines, parent) {
       const bendX = input.deflectX * length * 0.22;
       const bendY = input.deflectY * length * 0.22;
       exhaustBounds(look, bendX, bendY, 0.63 * frontAmp, bounds);
+      halfResBounds.minX = -bounds.farX;
+      halfResBounds.maxX = bounds.farX;
+      halfResBounds.minY = -bounds.farY;
+      halfResBounds.maxY = bounds.farY;
+      halfResBounds.minZ = EXHAUST_SHAPE.nearZ;
+      halfResBounds.maxZ = length;
       u.uBox.value.set(bounds.farX, bounds.farY, length, bounds.endY);
       u.uSpread.value.set(look.spreadSheet, look.spreadBody, look.spreadSide, look.bodySigma);
       u.uDecay.value.set(1 / look.coreLength, 1 / look.bodyLength,

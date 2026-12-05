@@ -127,6 +127,7 @@ import { TexelData } from './texel-data.js';
 import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
 import { WorldShadow, SHADOW_FORMAT, shadowCullMode } from './world-shadow.js';
 import { VegetationDraws } from './vegetation-draws.js';
+import { HalfResTransparent } from './half-res-transparent.js';
 import { DFG_LUT_DATA, DFG_LUT_SIZE } from './dfg-lut.js';
 
 export const FRAME_WGSL = /* wgsl */`
@@ -548,9 +549,10 @@ export class WgslWorldRenderer {
     const entryPoint = layout.instanceColor ? desc.instanceColorVertex : (shadow && desc.shadowVertex)
       || (instanced && desc.instanceVertex) || 'vs';
     const temporal = kind.startsWith('temporal');
+    const halfRes = kind === 'half-res';
     // Keep the last resolved variant with the layout that defines the vertex
     // inputs. A double-sided transparent mesh alternates two cull modes.
-    const slot = (temporal ? 3 : 0) + (shadow ? 0 : cullMode === 'front' ? 1 : 2);
+    const slot = (temporal ? 3 : halfRes ? 6 : 0) + (shadow ? 0 : cullMode === 'front' ? 1 : 2);
     const hot = layout.recent?.[slot];
     if (hot && hot.entry.pipeline && hot.colorFormat === colorFormat && hot.depthFormat === depthFormat
       && hot.samples === samples && hot.clipDepth === clipDepth && hot.frontFace === frontFace
@@ -560,7 +562,8 @@ export class WgslWorldRenderer {
       && hot.kind === kind && hot.vertex === entryPoint && hot.shadowEntry === desc.shadowEntry) return hot.entry.pipeline;
     const streamMask = temporal ? Number(kind.split(':')[1]) || 0 : 0;
     const lighting = temporal && kind.includes('-light');
-    const fragment = lighting ? 'lightingFragment' : temporal ? 'temporalFragment' : shadow ? desc.shadowEntry : 'fs';
+    const fragment = lighting ? 'lightingFragment' : temporal ? 'temporalFragment'
+      : halfRes ? (desc.halfResEntry || 'fs_half') : shadow ? desc.shadowEntry : 'fs';
     const key = [kind, colorFormat, depthFormat, samples, clipDepth, instanced, layout.instanceColor, layout.points,
       layout.key, cullMode, frontFace, alphaToCoverageEnabled, st.depthBias, st.depthBiasSlopeScale,
       st.depthTest, st.depthWrite, st.topology, blendKey, entryPoint, fragment].join('|');
@@ -616,12 +619,22 @@ export class WgslWorldRenderer {
       const keepReceiver = lighting && st.depthWrite === false && blend?.color.dstFactor === 'one'
         && (blend.color.operation ?? 'add') === 'add';
       const receiverWrites = keepReceiver ? 0 : GPUColorWrite.ALL;
+      const halfLayout = halfRes ? (state.halfLayout ??= this.device.createPipelineLayout({
+        bindGroupLayouts: [this.frameLayout, this.objectLayout, state.materialLayout,
+          (this.halfRes ??= new HalfResTransparent(this.device, (c, l) => this.shaderModule(c, l))).depthBindLayout],
+      })) : null;
       descriptor = {
         label: `wgsl-world:${material.name || 'material'}`,
-        layout: streamMask ? (state.streamLayout ??= this.device.createPipelineLayout({bindGroupLayouts:[
-          this.frameLayout,this.streams.layout,state.materialLayout,...(state.deformationLayout ? [state.deformationLayout]:[])]})) : state.pipelineLayout,
+        layout: halfLayout || (streamMask ? (state.streamLayout ??= this.device.createPipelineLayout({bindGroupLayouts:[
+          this.frameLayout,this.streams.layout,state.materialLayout,...(state.deformationLayout ? [state.deformationLayout]:[])]})) : state.pipelineLayout),
         vertex,
-        fragment: { module, entryPoint: fragment, constants, targets: [{ format: colorFormat, blend },
+        fragment: { module, entryPoint: fragment, constants, targets: halfRes ? [
+          { format: colorFormat, blend },
+          { format: 'r16float', blend: {
+            color: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
+            alpha: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
+          } },
+        ] : [{ format: colorFormat, blend },
           ...(temporal ? temporalFormats.map((format, i) => ({ format, writeMask: i === 3 ? receiverWrites : GPUColorWrite.ALL,
             blend: !kind.startsWith('temporal-blend') || i === 3 ? undefined : i === 0 ? BLEND.alpha : {
               color: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
@@ -632,13 +645,13 @@ export class WgslWorldRenderer {
           topology: layout.points ? 'triangle-list' : st.topology || 'triangle-list', cullMode, frontFace,
           ...(this.unclippedDepth && !clipDepth && !layout.points ? { unclippedDepth: true } : {}),
         },
-        depthStencil: {
+        ...(halfRes ? {} : { depthStencil: {
           format: depthFormat,
           depthWriteEnabled: st.depthWrite !== false,
           depthBias: st.depthBias || 0, depthBiasSlopeScale: st.depthBiasSlopeScale || 0,
           // Reversed depth: near is 1, far is 0.
           depthCompare: st.depthTest === false ? 'always' : 'greater-equal',
-        },
+        } }),
       };
     }
     if (required) {
@@ -693,17 +706,19 @@ export class WgslWorldRenderer {
         if (!temporal) kinds.push('color');
         if (temporal) kinds.push(`${baseKind}:${streamMask}`);
         if (lighting) kinds.push(`${baseKind}-light:${streamMask}`);
+        if (desc.halfRes) kinds.push('half-res');
         const warmColor = (kind, samples, clip) => {
           for (const side of split ? DOUBLE_DRAW : SINGLE_DRAW) {
-            pending.add(this.pipeline(material, state, kind, color.format, depth.format, instanced, layout,
+            pending.add(this.pipeline(material, state, kind, color.format,
+              kind === 'half-res' ? 'none' : depth.format, instanced, layout,
               samples, clip, side, front, true));
           }
         };
         const warmPass = () => {
           for (const kind of kinds) {
-            const isTemporal = kind !== 'color';
-            if (inWorld) warmColor(kind, isTemporal ? 1 : depth.sampleCount, false);
-            if (!isTemporal && inForeground && foreground.msaaSamples > 1) warmColor(kind, foreground.msaaSamples, true);
+            const single = kind !== 'color';
+            if (inWorld) warmColor(kind, single ? 1 : depth.sampleCount, false);
+            if (!single && inForeground && foreground.msaaSamples > 1) warmColor(kind, foreground.msaaSamples, true);
             // Keeping scene depth or drawing with TemporalInputs selects the
             // single-sample HDR target even for multisampled foreground layers.
             if (inForeground || inParked) warmColor(kind, 1, true);
@@ -1178,24 +1193,97 @@ export class WgslWorldRenderer {
         return items.length;
       }
     }
+    if (phase === 'transparent' && target.width >= 32 && target.height >= 32
+        && !this.renderer.backend.get(target.texture).msaaTexture
+        && items.some(item => item.material.userData.wgslWorld?.halfRes)) {
+      this.#sortTransparent(items, camera);
+      for (let i = 0; i < items.length;) {
+        const isHalf = Boolean(items[i].material.userData.wgslWorld?.halfRes);
+        let j = i + 1;
+        while (j < items.length && Boolean(items[j].material.userData.wgslWorld?.halfRes) === isHalf) j++;
+        const run = items.slice(i, j);
+        if (isHalf) this.#drawHalfRes(run, scene, camera, target, clipDepth, temporal);
+        else this.#drawItems(run, scene, camera, target, phase, clipDepth, temporal, false, true);
+        i = j;
+      }
+      return items.length;
+    }
     return this.#drawItems(items,scene,camera,target,phase,clipDepth,temporal,false);
   }
 
-  #drawItems(items,scene,camera,target,phase,clipDepth,temporal,plants) {
-    if (phase === 'transparent') {
-      // WebGLRenderLists.reversePainterSortStable, using the same projected
-      // sphere centre as projectObject. View-space Z grows towards the eye.
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i], mesh = item.mesh || item;
-        const bounds = mesh.boundingSphere !== undefined ? mesh : mesh.geometry;
-        if (!bounds.boundingSphere) bounds.computeBoundingSphere();
-        const depth = _v.copy(bounds.boundingSphere.center).applyMatrix4(mesh.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z;
-        let ancestor = mesh.parent;
-        while (ancestor && !(ancestor.isGroup && ancestor.layers.test(camera.layers))) ancestor = ancestor.parent;
-        items[i] = { mesh, group: item.group, material: item.material, renderOrder: mesh.renderOrder,
-          depth, id: mesh.id, groupOrder: ancestor?.renderOrder || 0 };
+  #sortTransparent(items, camera) {
+    // WebGLRenderLists.reversePainterSortStable, using the same projected
+    // sphere centre as projectObject. View-space Z grows towards the eye.
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i], mesh = item.mesh || item;
+      const bounds = mesh.boundingSphere !== undefined ? mesh : mesh.geometry;
+      if (!bounds.boundingSphere) bounds.computeBoundingSphere();
+      const depth = _v.copy(bounds.boundingSphere.center).applyMatrix4(mesh.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z;
+      let ancestor = mesh.parent;
+      while (ancestor && !(ancestor.isGroup && ancestor.layers.test(camera.layers))) ancestor = ancestor.parent;
+      items[i] = { mesh, group: item.group, material: item.material, renderOrder: mesh.renderOrder,
+        depth, id: mesh.id, groupOrder: ancestor?.renderOrder || 0 };
+    }
+    items.sort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || a.depth - b.depth || a.id - b.id);
+  }
+
+  #drawHalfRes(items, scene, camera, target, clipDepth, temporal) {
+    const colorTexture = this.gpuTexture(target.texture);
+    const depthTexture = this.gpuTexture(target.depthTexture || this.renderer._textures.get(target).depthTexture);
+    const half = this.halfRes ??= new HalfResTransparent(this.device, (code, label) => this.shaderModule(code, label));
+    if (!half.computeScissor(items, camera, target.width, target.height)) return 0;
+    half.ensureTargets(target.width, target.height, colorTexture.format);
+    this.#writeFrame(this.frameBuffer, camera.projectionMatrix, camera.matrixWorldInverse,
+      _v.setFromMatrixPosition(camera.matrixWorld), half.width, half.height,
+      Boolean(camera.isOrthographicCamera), camera.near, camera.far);
+
+    const encoder = this.device.createCommandEncoder({ label: 'wgsl-world:half-res-transparent' });
+    const fullDepthView = this.#attachmentView(depthTexture);
+    half.encodeDownsample(encoder, fullDepthView);
+    const pass = half.beginHalfPass(encoder);
+    this.passId++;
+    const objects = this.#acquireObjects(items.length);
+    const passToken = {};
+    let activeFrame, activePipeline, activeMaterial;
+    for (const item of items) {
+      const mesh = item.mesh || item;
+      const material = item.material, group = item.group ?? null;
+      const desc = material.userData.wgslWorld, geometry = mesh.geometry;
+      if (this.hooks) {
+        mesh.onBeforeRender?.(this.renderer, scene, camera, geometry, material, group);
+        material.onBeforeRender?.(this.renderer, scene, camera, geometry, mesh, group, passToken);
       }
-      items.sort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || a.depth - b.depth || a.id - b.id);
+      const instanced = Boolean(mesh.isInstancedMesh);
+      const state = this.meshState(material, mesh, true);
+      const colorInstances = Boolean(instanced && desc.instanceColorVertex && mesh.instanceColor);
+      const layout = this.vertexLayout(state, geometry, instanced, colorInstances, !!mesh.isPoints);
+      const entry = this.drawState(mesh, state, desc, group, null, camera);
+      const frontFace = mesh.matrixWorld.determinant() < 0 ? 'cw' : 'ccw';
+      const pipeline = this.pipeline(material, state, 'half-res', colorTexture.format, 'none',
+        instanced, layout, 1, clipDepth, undefined, frontFace);
+      if (activeFrame !== this.frameGroup) pass.setBindGroup(0, activeFrame = this.frameGroup);
+      this.#bindObject(pass, objects, mesh, camera.matrixWorldInverse);
+      if (entry.materialGroup !== activeMaterial) pass.setBindGroup(2, activeMaterial = entry.materialGroup);
+      if (state.deformationLayout) this.deformation.bind(pass, state, mesh, entry, this.passId);
+      if (pipeline) {
+        if (pipeline !== activePipeline) pass.setPipeline(activePipeline = pipeline);
+        this.#bindGeometry(pass, layout, mesh, instanced, group, entry);
+        this.stats.drawn++;
+      }
+      if (this.hooks) mesh.onAfterRender?.(this.renderer, scene, camera, geometry, material, group);
+    }
+    pass.end();
+    if (objects.count) this.device.queue.writeBuffer(objects.buffer, 0, objects.data.buffer, 0,
+      (objects.count - 1) * objects.stride + OBJECT_BYTES);
+    half.encodeComposite(encoder, this.#attachmentView(colorTexture), colorTexture.format, fullDepthView, temporal);
+    this.device.queue.submit([encoder.finish()]);
+    this.objectBatches.push(objects);
+    return items.length;
+  }
+
+  #drawItems(items,scene,camera,target,phase,clipDepth,temporal,plants,presorted = false) {
+    if (phase === 'transparent') {
+      if (!presorted) this.#sortTransparent(items, camera);
     } else items.sort((a, b) => a.renderOrder - b.renderOrder);
 
     const colorTexture = this.gpuTexture(target.texture);
