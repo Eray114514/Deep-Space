@@ -105,6 +105,10 @@ try {
   } else {
     await page.evaluate(() => NMS.teleport(0, 2.5));
   }
+  // --hide a,b: drop named ship nodes from view (design studies)
+  if (flag('hide')) await page.evaluate((names) => {
+    NMS._internals.ship.group.traverse((o) => { if (names.includes(o.name)) o.visible = false; });
+  }, flag('hide').split(','));
   await settle(2000);
   await page.keyboard.press('KeyV');
   await wait(() => NMS.shipViewState().viewMode === 'cockpit' && NMS.shipViewState().viewBlend >= 0.999);
@@ -144,6 +148,27 @@ try {
       await page.screenshot({ path: `${out}/${name}.png` });
       console.log('✓', name);
     }
+  }
+  // --seat 0.6,1.6,2.6,3.6: frames of standing up out of the seat, then of sitting back down
+  if (flag('seat')) {
+    const times = flag('seat').split(',').map(Number);
+    const frames = async (tag) => {
+      let last = 0;
+      for (const at of times) {
+        await page.waitForTimeout(Math.max(0, (at - last) * 1000));
+        last = at;
+        await page.screenshot({ path: `${out}/${tag}-${at.toFixed(1)}s.png` });
+        console.log('✓', `${tag}-${at.toFixed(1)}s`);
+      }
+    };
+    if (await page.evaluate(() => NMS.shipViewState().shipwalk)) { await page.keyboard.press('KeyF'); await wait(() => !NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= 0.999); }
+    await page.keyboard.press('KeyF');
+    await frames('stand');
+    await wait(() => NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= 0.999);
+    await settle(600);
+    await page.screenshot({ path: `${out}/stand-end.png` });
+    await page.keyboard.press('KeyF');
+    await frames('sit');
   }
   // --ramp 0.5,1.5,3: frames of the aft pressure door opening, seen from the hold
   if (flag('ramp')) {

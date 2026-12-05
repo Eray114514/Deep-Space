@@ -23,7 +23,14 @@ const damp = (a, b, l, dt) => THREE.MathUtils.lerp(a, b, 1 - Math.exp(-l * dt));
 const TWO_PI = Math.PI * 2;
 const wrapAnglePi = (a) => ((((a + Math.PI) % TWO_PI) + TWO_PI) % TWO_PI) - Math.PI;
 /** seconds the sit / stand camera move takes */
-const SEAT_MOVE = 1.29;
+const SEAT_MOVE = 4.6;
+/* Leaving the seat, as fractions of SEAT_MOVE (sitting down runs it backwards):
+   the seat runs aft on its rails, turns to face the cabin, the pilot stands,
+   then steps clear. effects.js drives the seat model from the same marks. */
+export const SEAT_PHASE = { slide: 0.24, turn: 0.56, rise: 0.80 };
+export const SEAT_SLIDE = 0.48;
+export const seatSlideAt = (phase) => smootherstep01(clamp(phase / SEAT_PHASE.slide, 0, 1));
+export const seatTurnAt = (phase) => smootherstep01(clamp((phase - SEAT_PHASE.slide) / (SEAT_PHASE.turn - SEAT_PHASE.slide), 0, 1));
 /** eye height while standing/walking, matched to WalkControls.eyeHeight (1.7 m) */
 export const SHIP_WALK_EYE_HEIGHT = 1.70;
 /** maximum cargo-ramp swing (rad); ground contact limits the rotation from the aft-belly closed pose */
@@ -853,16 +860,28 @@ export class ShipView {
     const phase = exiting ? this.seatT : 1 - this.seatT;
     const eye = exiting ? this.seatFrom : this.seatTo;
     const aisle = exiting ? this.seatTo : this.seatFrom;
-    const slide = smoothstep(phase, 0, 0.49);
-    const rise = smoothstep(phase, 0.35, 0.72);
-    const step = smoothstep(phase, 0.61, 1);
-    const side = aisle.p.x > 0.12 ? 1 : -1;
-    outP.copy(eye.p);
-    outP.z += slide * 0.48;
-    outP.x += side * rise * 0.65;
-    outP.y += rise * 0.30;
+    // The camera is a person in the seat, not a dolly: it rides the seat aft,
+    // is carried round with it about the turntable, then stands up out of it -
+    // weight forward over the feet first, head dipping, then up - and steps
+    // clear. Sitting down is the same motion run backwards.
+    const slide = seatSlideAt(phase);
+    const turn = seatTurnAt(phase);
+    const rise = smootherstep01(clamp((phase - SEAT_PHASE.turn) / (SEAT_PHASE.rise - SEAT_PHASE.turn), 0, 1));
+    const step = smootherstep01(clamp((phase - SEAT_PHASE.rise) / (1 - SEAT_PHASE.rise), 0, 1));
+    const pivotZ = this.ship.int?.cockpit?.seat?.userData?.drivingZ ?? -7.10;
+    const angle = Math.PI * turn;
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const rx = eye.p.x, rz = eye.p.z - pivotZ;
+    outP.set(rx * c + rz * s, eye.p.y, pivotZ + slide * SEAT_SLIDE - rx * s + rz * c);
+    // standing: the hips come forward off the cushion before the head goes up
+    const lean = Math.sin(Math.PI * rise);
+    const lift = smootherstep01(clamp((rise - 0.18) / 0.82, 0, 1));
+    outP.z += 0.30 * smootherstep01(clamp(rise / 0.7, 0, 1));
+    outP.y += (aisle.p.y - eye.p.y) * lift - 0.045 * lean;
+    outQ.setFromAxisAngle(_v4.set(0, 1, 0), angle).multiply(eye.q);
+    outQ.multiply(_qt.setFromAxisAngle(_v4.set(1, 0, 0), -0.24 * lean));
     outP.lerp(aisle.p, step);
-    outQ.slerpQuaternions(eye.q, aisle.q, smoothstep(phase, 0.38, 1));
+    outQ.slerp(aisle.q, step);
   }
 
   /** Boarding hands over a parked anchor and a spawn stance inside the hold. */
