@@ -353,7 +353,22 @@ def _knuckle_point(y, u):
     return r[i].lerp(r[i + 1], u - i)
 
 
+# The stations are joined by straight runs, so the plan form has a knuckle at
+# each one. Everywhere else a mesh row lies on the knuckle; at the forward
+# canopy post the rows are raked across it, and the knuckle would show as a row
+# of teeth on the flank. This one is faired into a curve instead.
+FAIRED_STATION, FAIR_REACH = -9.95, 0.5
+
+
 def interp(y):
+    t = (y - FAIRED_STATION + FAIR_REACH) / (2 * FAIR_REACH)
+    if 0 < t < 1:
+        a, b = _interp(FAIRED_STATION - FAIR_REACH), _interp(FAIRED_STATION + FAIR_REACH)
+        return tuple(p * (1 - t) ** 2 + q * 2 * t * (1 - t) + r * t * t for p, q, r in zip(a, _interp(FAIRED_STATION), b))
+    return _interp(y)
+
+
+def _interp(y):
     if y <= stations[0][0]:
         return stations[0][1:]
     for a, b in zip(stations, stations[1:]):

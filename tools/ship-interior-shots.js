@@ -122,7 +122,7 @@ try {
   await wait(() => NMS.shipViewState().viewMode === 'cockpit' && NMS.shipViewState().viewBlend >= 0.999);
   if (args.includes('--night')) await page.evaluate(() => NMS._internals.ship.toggleCabinLights());
   if (args.includes('--bunk')) await page.evaluate(() => { NMS._internals.ship.bunkLampsOn = true; });
-  if (flag('curtain')) await page.evaluate((v) => { const c = NMS._internals.ship.berthCurtain; if (v === 'drawn') c.set(true); else if (v !== 'stowed') { c.set(true); c.toggle(); c.update(Number(v) * 1.7); } }, flag('curtain'));
+  if (flag('curtain')) await page.evaluate((v) => { const c = NMS._internals.ship.berthCurtain; if (v === 'drawn') c.set(true); else if (v !== 'stowed') c.hold(Number(v)); }, flag('curtain'));
   await settle(2500);
   const baseFov = await page.evaluate(() => NMS._internals.camera?.fov ?? null);
   for (const name of wanted.filter((n) => SEAT[n])) {
