@@ -130,6 +130,26 @@ def _share(me, values):
     return out
 
 
+def _fair(me, corner, passes=3, weight=0.6):
+    """Relax a per-corner value over the mesh edges. A frame member lying on
+    the skin buries one row of vertices; on long sheared skin triangles that
+    single dark row reads as a row of teeth. Steps across hard edges are kept:
+    only each vertex's mean moves."""
+    n = len(me.vertices)
+    vert = np.zeros(len(me.loops), dtype=np.int64)
+    me.loops.foreach_get('vertex_index', vert)
+    edges = np.zeros(len(me.edges) * 2, dtype=np.int64)
+    me.edges.foreach_get('vertices', edges)
+    a, b = edges.reshape(-1, 2).T
+    mean = np.bincount(vert, weights=corner, minlength=n) / np.maximum(1, np.bincount(vert, minlength=n))
+    degree = np.maximum(1, np.bincount(a, minlength=n) + np.bincount(b, minlength=n))
+    value = mean.copy()
+    for _ in range(passes):
+        around = (np.bincount(a, weights=value[b], minlength=n) + np.bincount(b, weights=value[a], minlength=n)) / degree
+        value += (around - value) * weight
+    return (corner + (value - mean)[vert]).astype(np.float32)
+
+
 def _paint(me):
     data = np.zeros(len(me.loops) * 4, dtype=np.float32)
     me.color_attributes['Color'].data.foreach_get('color', data)
@@ -143,7 +163,7 @@ def bake_occlusion(scene, objs, samples=96, distance=1.2):
         me = obj.data
         ao = _bake(obj, 'AO_tmp', 'AO')
         paint = _paint(me)
-        paint[:, 2] = np.clip(1.0 - _share(me, ao)[:, 0], 0.0, 1.0)
+        paint[:, 2] = np.clip(_fair(me, 1.0 - _share(me, ao)[:, 0]), 0.0, 1.0)
         me.color_attributes['Color'].data.foreach_set('color', paint.ravel())
         me.color_attributes.remove(me.color_attributes['AO_tmp'])
         me.color_attributes.active_color = me.color_attributes['Color']

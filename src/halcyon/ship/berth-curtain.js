@@ -21,7 +21,7 @@ const CLOTH = 2.36;               // cut width of the fabric
 const PLEATS = 12;
 const TIE_Y = 1.30, TIE_BAND = 0.019, TIE_SPAN = 0.120;
 const PLEAT_MAX = 0.055, PLEAT_TIED = 0.028;
-const NU = 144, NV = 30;
+const NU = 288, NV = 30;
 const TRAVEL_SECONDS = 1.7;
 
 const ease = (t) => t * t * t * (t * (t * 6 - 15) + 10);
@@ -43,7 +43,9 @@ function clothPoint(u, v, open, out) {
   // Depth of a pleat whose cloth is `cut` long over a pitch of `wave`.
   let depth = Math.min(PLEAT_MAX, Math.sqrt(Math.max(0, cut * cut - wave * wave)) / Math.PI);
   depth = lerp(depth, Math.min(depth, PLEAT_TIED), tie) * (0.62 + 0.38 * v);
-  const phase = Math.PI * 2 * PLEATS * u;
+  // No two folds of a hung cloth are the same depth.
+  depth *= 0.80 + 0.20 * Math.sin(u * 23.0 + 0.7) * Math.sin(u * 7.3 + 2.1);
+  const phase = Math.PI * 2 * PLEATS * u + 0.35 * Math.sin(u * 11.0) * v;
   out.set(
     X + depth * (Math.sin(phase + 0.6) + 0.16 * Math.sin(phase * 2 + 1.3)),
     y,
@@ -185,6 +187,8 @@ export function createBerthCurtain(ship) {
     get open() { return open; },
     toggle() { target = target === 1 ? 0 : 1; shown = -1; },
     set(value) { open = target = value ? 0 : 1; shown = -1; pose(); },
+    /** Hold the cloth part-way (0 drawn .. 1 stowed); for inspection. */
+    hold(value) { open = target = value; shown = -1; pose(); },
     update(dt) {
       if (open !== target) {
         const step = dt / TRAVEL_SECONDS;
