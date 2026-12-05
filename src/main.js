@@ -8385,7 +8385,9 @@ window.NMS = {
     p.localPositionToWorld(dir.clone().multiplyScalar(p.R + p.R * altFactor), nav.pos);
     nav.vel.set(0, 0, 0);
     if (opts.horizon) {
-      _v2.crossVectors(dir, sunDir).normalize();
+      // opts.forward (body-local) picks the heading; the default flies across the light
+      if (opts.forward) _v2.set(...opts.forward).normalize();
+      else _v2.crossVectors(dir, sunDir).normalize();
       nav.quat.copy(p.frameOrientation).multiply(horizonQuat(dir, _v2, new THREE.Quaternion()));
       // negative pitch looks down at the terrain
       nav.quat.multiply(_q.setFromAxisAngle(_v3.set(1, 0, 0), opts.pitch ?? -0.18));
