@@ -308,9 +308,11 @@ hoverShip.setLandingPose(landingPose, landingQuat, 0.64);
 hoverShip.update(1 / 60, hoverNav, 'landing', 0, 0, 0, null);
 if (hoverShip.group.position.distanceTo(landingPose.clone().sub(hoverNav.pos)) > 1e-8
     || hoverShip.group.quaternion.angleTo(landingQuat) > 1e-8
-    || hoverShip.foregroundOnly !== false
     || Math.abs(hoverShip.parkAmt - 0.64) > 1e-8) {
   throw new Error('Third-person landing pose is still coupled to flight-camera formation');
+}
+if (!hoverShip.foregroundOnly) {
+  throw new Error('Scripted landing switches away from the ship lighting layer during descent');
 }
 hoverShip.finishLanding();
 

@@ -3569,13 +3569,10 @@ function launchParkedShip() {
     shipView.closeRamp();
   }
   surveyUnits.recall();
-  if (ship.hoverMode === 'high') {
+  const highHover = ship.hoverMode === 'high';
+  if (highHover && shipView.isCockpit()) {
     // Sync nav to this frame's planet-locked hover pose before releasing the
     // hold so planetary orbit/rotation during this tick never drops altitude.
-    // Reset any 3rd-person parked orbit offset so the ship stays steady in place.
-    shipView.parkedOrbitYaw = 0;
-    shipView.parkedOrbitPitch = 0;
-    shipView.parkedCamBlend = 1;
     if (ship.parkedPosUniv) {
       shipView.evalParkedCameraLocal(planet, _v, _q);
       nav.pos.copy(ship.parkedPosUniv).add(_v.applyQuaternion(ship.parkedQuat));
@@ -3592,20 +3589,19 @@ function launchParkedShip() {
     setState('space');
     return true;
   }
-  const launchGround = groundPointUnder(planet, ship.parkedLocal, new THREE.Vector3());
+  const launchGround = highHover ? null : groundPointUnder(planet, ship.parkedLocal, new THREE.Vector3());
   const seq = createTakeoffSequence({ planet, ship, shipView, nav });
-  let prevK = 0;
-  seq.step(0, 1 / 60);
-  takeoffEngineBoost = 0.25;
-  scriptedFlightSpd = 4;
+  seq.step(0);
+  takeoffEngineBoost = highHover ? 0 : 0.25;
+  scriptedFlightSpd = highHover ? 0 : 4;
   setState('takeoff');
   addTween(seq.duration, (k) => {
-    const stepDt = Math.max(1 / 240, (k - prevK) * seq.duration);
-    prevK = k;
-    seq.step(k, stepDt);
-    takeoffEngineBoost = 0.35 + 0.65 * smoothstep(0, 0.6, k);
-    scriptedFlightSpd = lerp(4, 195, smoothstep(0.04, 1.0, k));
-    vegetationDisturbance.setDownwash(launchGround, DOWNWASH_RADIUS, (1 - k) * 0.95);
+    seq.step(k);
+    if (launchGround) {
+      takeoffEngineBoost = 0.35 + 0.65 * smoothstep(0, 0.6, k);
+      scriptedFlightSpd = lerp(4, 195, smoothstep(0.04, 1.0, k));
+      vegetationDisturbance.setDownwash(launchGround, DOWNWASH_RADIUS, (1 - k) * 0.95);
+    }
   }, () => {
     takeoffEngineBoost = 0;
     scriptedFlightSpd = 0;
@@ -6012,11 +6008,6 @@ function ambience(dt = 1 / 60) {
     renderer.toneMappingExposure = sceneRadiance.exposure
       * (nodePipeline.starAdaptation?.(dt, { atmosphere: clamp(inAtmo * day, 0, 1) }) ?? 1)
       * (renderer.isWebGPURenderer ? outdoorExposureGain(lightingFrame, radianceMode) : 1);
-    ship.updateLighting(sceneRadiance);
-    ship.updateAmbient(environmentState,
-      nearest ? _v.copy(nav.pos).sub(nearest.posUniv).normalize() : null,
-      nearest ? nearest.R / Math.max(nearest.R, nav.pos.distanceTo(nearest.posUniv)) : 0,
-      lightingFrame);
     const keepProbeWarm = state === 'walk' || state === 'shipwalk' || state === 'landed' || state === 'boarding';
     surfaceWeapons.updateLighting(sceneRadiance, environmentState,
       nearest ? _v.copy(nav.pos).sub(nearest.posUniv).normalize() : null,
@@ -6034,7 +6025,6 @@ function ambience(dt = 1 / 60) {
   } else {
     renderer.toneMappingExposure = environmentState.exposure;
     shipSunDir.copy(nearest?.sunDirWorld || universe.system.sunDirFrom(nav.pos, _v));
-    ship.updateSun(shipSunDir, clamp(day + 0.08, 0, 1));
     surfaceWeapons.updateLighting({
       sources: [{ direction: shipSunDir, color: new THREE.Color(1, 0.94, 0.82), irradiance: 1 }],
       directScale: 1, environmentIntensity: 0,
@@ -7282,6 +7272,17 @@ function frame(rafTs) {
         }
       }
     }
+  }
+  // Place the ship lights and their shadow camera from this frame's final
+  // hull, including any scripted landing or flight formation offsets.
+  if (RENDER_LOOK_NEXT) {
+    ship.updateAmbient(environmentState,
+      nearest ? _v.copy(nav.pos).sub(nearest.posUniv).normalize() : null,
+      nearest ? nearest.R / Math.max(nearest.R, nav.pos.distanceTo(nearest.posUniv)) : 0,
+      lightingFrame);
+    ship.updateLighting(sceneRadiance);
+  } else {
+    ship.updateSun(shipSunDir, clamp(envDay + 0.08, 0, 1));
   }
   // Third-person chase camera: elastic spring lag, acceleration surge, and
   // free-look orbit (decoupled from nav.quat while ship physics follow nav.quat).
