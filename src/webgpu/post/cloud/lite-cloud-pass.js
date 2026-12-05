@@ -194,6 +194,8 @@ export class LiteCloudPassWebGPU {
     const extinction = { value: 0.005 };
     const subpixel = { value: new THREE.Vector2() };
     const marchTexel = { value: new THREE.Vector2(1, 1) };
+    const cloudInverseProjection = { value: new THREE.Matrix4() };
+    const sceneJitterUv = { value: new THREE.Vector2() };
     this.subpixelIndex = 0;
     this.historyRatio = 1;
 
@@ -202,6 +204,8 @@ export class LiteCloudPassWebGPU {
       ...field,
       ...shadow,
       ...ringShadowUniforms(),
+      uInvProjection: cloudInverseProjection,
+      uSceneJitterUv: sceneJitterUv,
       tSceneDepth: air.tSceneDepth || { value: null },
       uFrame: { value: 0 },
       uExtinction: extinction,
@@ -233,7 +237,8 @@ export class LiteCloudPassWebGPU {
       uCameraFar: air.uCameraFar || { value: 1e7 },
       uShellTop: field.uShellTop,
       uShellBase: field.uShellBase,
-      uInvProjection: air.uInvProjection || { value: new THREE.Matrix4() },
+      uInvProjection: cloudInverseProjection,
+      uSceneJitterUv: sceneJitterUv,
       uCameraWorld: air.uCameraWorld || { value: new THREE.Matrix4() },
       uWorldToLocal: air.uWorldToLocal || { value: new THREE.Matrix4() },
       uPrevProjection: { value: new THREE.Matrix4() },
@@ -259,6 +264,7 @@ export class LiteCloudPassWebGPU {
       tCloudAux: { value: this.target.textures[1] },
       tShaft: { value: this.target.textures[2] },
       uInvProjection: air.uInvProjection || { value: new THREE.Matrix4() },
+      uSceneJitterUv: sceneJitterUv,
       uCameraWorld: air.uCameraWorld || { value: new THREE.Matrix4() },
       uWorldToLocal: air.uWorldToLocal || { value: new THREE.Matrix4() },
       uCameraLocal: air.uCameraLocal || { value: new THREE.Vector3() },
@@ -559,21 +565,30 @@ export class LiteCloudPassWebGPU {
     });
   }
 
-  // Accepts render(readBuffer, writeBuffer) or render(renderer, writeBuffer, readBuffer).
+  // Accepts the native post chain's view, as well as the renderer-pass signature.
   render(arg0, arg1 = null, arg2 = null) {
     let readBuffer;
     let writeBuffer;
+    let view = null;
     if (arg0 === this.renderer) {
       writeBuffer = arg1;
       readBuffer = arg2;
     } else {
       readBuffer = arg0;
       writeBuffer = arg1;
+      view = arg2;
     }
     const planet = this.activePlanet;
     if (!planet || !this.enabled) return;
 
     const u = this.marchUniforms;
+    // Clouds already distribute samples over their own history grid. Keep
+    // that grid steady while FSR jitters the scene depth and output pixels.
+    u.uInvProjection.value.copy(view?.inverseProjection || this.compositeUniforms.uInvProjection.value);
+    u.uSceneJitterUv.value.set(
+      (view?.jitterPixels.x ?? 0) / readBuffer.width,
+      (view?.jitterPixels.y ?? 0) / readBuffer.height,
+    );
     const isSynoptic = Boolean(planet.weatherField?.synoptic);
     u.uCloudTex.value = planet.cloudShadowTex;
     u.uSurfaceTex.value = planet.cloudWeatherHiTex || planet.cloudShadowTex;
@@ -688,7 +703,7 @@ export class LiteCloudPassWebGPU {
     c.tCloud.value = write.texture;
     _matrix.multiplyMatrices(u.uWorldToLocal.value, u.uCameraWorld.value);
     r.uPrevLocalToView.value.setFromMatrix4(_matrix).transpose();
-    r.uPrevProjection.value.copy(this.camera.projectionMatrix);
+    r.uPrevProjection.value.copy(view?.projection || this.camera.projectionMatrix);
     this.previousCamera.copy(cameraLocal);
     this.previousPlanet = planet;
     this.previousSun.copy(u.uSunDirection0.value).normalize();

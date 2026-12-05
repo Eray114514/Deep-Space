@@ -100,7 +100,7 @@ export class WebGPUPostChain {
    * camera-attached layers and may hand back the resolved HDR target.
    * Present to the canvas unless a target is given (private prewarm frames).
    */
-  run(scene, sceneTarget, drawForeground, present = true, resolve = null) {
+  run(scene, sceneTarget, drawForeground, present = true, resolve = null, cloudView = null) {
     const sceneDepth = sceneTarget.depthTexture;
     let read = sceneTarget;
     let write = this.a;
@@ -109,7 +109,7 @@ export class WebGPUPostChain {
     if (scene?.userData?.blackHoles?.size || this.blackHole.activeBlackHole) this.blackHole.syncFromScene(scene);
     for (const pass of [this.gtao, this.atmosphere, this.cloud, this.blackHole, this.portal, this.warp]) {
       if (!pass?.enabled) continue;
-      pass.render(view(read), write);
+      pass.render(view(read), write, pass === this.cloud ? cloudView : null);
       read = write;
       write = read === this.a ? this.b : this.a;
     }

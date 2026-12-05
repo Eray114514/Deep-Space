@@ -156,6 +156,7 @@ export const cloudMarchUniformLayout = [
   ['uCloudTint', 'vec3f'],
   ['uSubpixel', 'vec2f'],
   ['uMarchTexel', 'vec2f'],
+  ['uSceneJitterUv', 'vec2f'],
 ];
 
 export const cloudMarchTextures = {
@@ -253,7 +254,7 @@ fn sunAt(p: vec3f, sunDirection: vec3f) -> vec3f {
   let baseHere = U.uShellBase + weatherAt(ro).y;
   if (U.uShadowOn > 0.5 && r0 < baseHere) {
     var tMax = min(inner.y, 90000.0);
-    let sceneDepth = sampleDepthNearest(tSceneDepth, rayUv);
+    let sceneDepth = sampleDepthNearest(tSceneDepth, rayUv + U.uSceneJitterUv);
     if (!isSkyDepth(sceneDepth)) {
       tMax = min(tMax, decodeLinearDepth(sceneDepth, U.uInvProjection, U.uCameraFar) / max(-directionView.z, 0.0005));
     } else if (ground) {
@@ -567,6 +568,7 @@ export const cloudResolveUniformLayout = [
   ['uHistTexel', 'vec2f'],
   ['uHistSize', 'vec2f'],
   ['uSubpixel', 'vec2f'],
+  ['uSceneJitterUv', 'vec2f'],
   ['uDeckMoving', 'f32'],
   ['uCameraFar', 'f32'],
   ['uShellTop', 'f32'],
@@ -677,7 +679,7 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   let directionWorld = normalize((U.uCameraWorld * vec4f(directionView, 0.0)).xyz);
   let rd = normalize((U.uWorldToLocal * vec4f(directionWorld, 0.0)).xyz);
   let r0 = length(U.uCameraLocal);
-  let sceneDepth = sampleDepthNearest(tSceneDepth, vUv);
+  let sceneDepth = sampleDepthNearest(tSceneDepth, vUv + U.uSceneJitterUv);
   if (!isSkyDepth(sceneDepth)) {
     surfaceDistance = decodeLinearDepth(sceneDepth, U.uInvProjection, U.uCameraFar) / max(-directionView.z, 0.0005);
   } else {
@@ -791,6 +793,7 @@ export const cloudCompositeUniformLayout = [
   ['uLiftOn', 'f32'],
   ['uLiftMax', 'f32'],
   ['uHistTexel', 'vec2f'],
+  ['uSceneJitterUv', 'vec2f'],
   ...shadowLookupUniformLayout,
 ];
 
@@ -826,6 +829,7 @@ ${shadowLookupWGSL}
 
 @fragment fn fs(in: VsOut) -> @location(0) vec4f {
   let vUv = in.vUv;
+  let cloudUv = vUv - U.uSceneJitterUv;
   let base = textureSampleLevel(tBase, sBase, vUv, 0.0);
   let view = U.uInvProjection * vec4f(uvToNdc(vUv), 1.0, 1.0);
   let directionView = normalize(view.xyz / max(abs(view.w), 1e-6));
@@ -859,7 +863,7 @@ ${shadowLookupWGSL}
   }
   var cloud = vec4f(0.0, 0.0, 0.0, 1.0);
   if (coverage > 0.0) {
-    cloud = textureSampleLevel(tCloud, sCloud, vUv, 0.0);
+    cloud = textureSampleLevel(tCloud, sCloud, cloudUv, 0.0);
   }
   let far = smoothstep(25000.0, 90000.0, deck);
   if (far > 0.0 && coverage > 0.0) {
@@ -868,15 +872,15 @@ ${shadowLookupWGSL}
     if (grazing > 0.0) {
       let o = U.uHistTexel * 1.5;
       let blurred = (cloud * 2.0
-        + textureSampleLevel(tCloud, sCloud, vUv + o, 0.0)
-        + textureSampleLevel(tCloud, sCloud, vUv - o, 0.0)
-        + textureSampleLevel(tCloud, sCloud, vUv + vec2f(o.x, -o.y), 0.0)
-        + textureSampleLevel(tCloud, sCloud, vUv + vec2f(-o.x, o.y), 0.0)) / 6.0;
+        + textureSampleLevel(tCloud, sCloud, cloudUv + o, 0.0)
+        + textureSampleLevel(tCloud, sCloud, cloudUv - o, 0.0)
+        + textureSampleLevel(tCloud, sCloud, cloudUv + vec2f(o.x, -o.y), 0.0)
+        + textureSampleLevel(tCloud, sCloud, cloudUv + vec2f(-o.x, o.y), 0.0)) / 6.0;
       cloud = mix(cloud, blurred, far * grazing * 0.12);
     }
   }
   let color = base.rgb * shade * mix(1.0, cloud.a, coverage) + cloud.rgb * coverage;
-  let shaftLoss = min(textureSampleLevel(tShaft, sShaft, vUv, 0.0).rgb * shaftMask, base.rgb * 0.82);
+  let shaftLoss = min(textureSampleLevel(tShaft, sShaft, cloudUv, 0.0).rgb * shaftMask, base.rgb * 0.82);
   return vec4f(max(color - shaftLoss, vec3f(0.0)), base.a);
 }
 `;
