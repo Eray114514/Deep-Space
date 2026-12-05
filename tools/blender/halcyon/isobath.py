@@ -259,6 +259,100 @@ ROOF_GLASS_AFT = -6.10      # the roof is glazed from the windscreen back to her
 ROOF_BOW = -8.48            # ring frame over the pilot, carries the overhead bridge
 
 
+# Canopy. The glazing is laid out on a sheared grid (eta, u): `eta` is the
+# longitudinal row label and Y(eta, u) the real station, so the windscreen toe
+# sweeps aft from the centreline and every post rakes with the windscreen.
+CANOPY_TOE = -14.0          # windscreen toe, on the centreline
+CANOPY_POST = -8.95         # forward post, where it meets the rail
+CANOPY_HOOP = ROOF_GLASS_AFT  # ring frame behind the pilot: end of the roof glass
+CANOPY_AFT = -4.95          # aft edge of the side glazing, at the rail
+CANOPY_SPINE = CANOPY_POST  # forward tip of the dorsal spine
+CANOPY_CROWN = (-7.0, 4.12)
+
+
+def _unit(t):
+    return max(0.0, min(1.0, t))
+
+
+def _ease(t):
+    t = _unit(t)
+    return t * t * (3 - 2 * t)
+
+
+def _hermite(y, y0, v0, m0, y1, v1, m1):
+    span = y1 - y0
+    t = (y - y0) / span
+    return ((2 * t ** 3 - 3 * t * t + 1) * v0 + (t ** 3 - 2 * t * t + t) * span * m0
+            + (3 * t * t - 2 * t ** 3) * v1 + (t ** 3 - t * t) * span * m1)
+
+
+def _pl(u, pts):
+    if u <= pts[0][0]:
+        return pts[0][1]
+    for (a, va), (b, vb) in zip(pts, pts[1:]):
+        if u <= b:
+            return va + (vb - va) * (u - a) / (b - a)
+    return pts[-1][1]
+
+
+def canopy_weight(y):
+    """1 over the glazed arch, 0 where the section is the plain hull."""
+    return _ease((y - CANOPY_TOE) / 2.4) * _ease((-4.4 - y) / 1.9)
+
+
+# Half-breadth of the canopy rail (knuckle 2): one fair line from the foredeck
+# crease to the cabin shoulder, so the roof pane is a blade widening aft.
+_RAIL = [(-17.7, 1.10), (-15.0, 1.40), (-12.7, 1.60), (-10.0, 1.82), (-7.15, 2.05), (-6.1, 2.24), (-4.2, 3.06)]
+
+
+def rail_half_breadth(y, a):
+    if not _RAIL[0][0] < y < _RAIL[-1][0]:
+        return a
+    secant = [(vb - va) / (b - a_) for (a_, va), (b, vb) in zip(_RAIL, _RAIL[1:])]
+    slope = [0.30] + [(p + q) / 2 for p, q in zip(secant, secant[1:])] + [0.39]
+    for i, ((y0, v0), (y1, v1)) in enumerate(zip(_RAIL, _RAIL[1:])):
+        if y <= y1:
+            return _hermite(y, y0, v0, slope[i], y1, v1, slope[i + 1])
+    return a
+
+
+def roof_height(y, h):
+    """Centreline profile: the windscreen fairs out of the foredeck and rolls over the crown."""
+    y0, y1 = CANOPY_TOE - 0.4, -4.2
+    if not y0 < y < y1:
+        return h
+    yc, hc = CANOPY_CROWN
+    if y <= yc:
+        return _hermite(y, y0, interp(y0)[3], 0.178, yc, hc, 0.0)
+    return _hermite(y, yc, hc, 0.0, y1, 3.68, -0.079)
+
+
+CANOPY_RAKE = 0.65          # posts lean aft by this much per metre of height
+
+
+def Y(eta, u):
+    """Station of grid row `eta` at arch parameter u."""
+    u = abs(u)
+    if u <= 0 or not -15.6 < eta < -2.9:
+        return eta
+    y = eta + (_pl(u, [(0, 0), (2, 0.50), (3.3, 0.85), (3.8, 0.90), (4.6, 0)])
+               * _unit((eta + 15.6) / 1.6) * _unit((-12.4 - eta) / 1.6))
+    k = (CANOPY_RAKE * _pl(u, [(2, 0), (2.02, 1), (3.8, 1), (4.6, 0)])
+         * _unit((eta + 13.0) / 3.4) * _unit((-2.9 - eta) / 2.05))
+    if k > 0:
+        # Rows below the rail lean with the windscreen: straight posts in side view.
+        rail, base = ring(eta)[2].z, y
+        for _ in range(6):
+            y = base - k * max(0.0, rail - _knuckle_point(y, u).z)
+    return y
+
+
+def _knuckle_point(y, u):
+    r = ring(y)
+    i = min(int(u), len(r) - 2)
+    return r[i].lerp(r[i + 1], u - i)
+
+
 def interp(y):
     if y <= stations[0][0]:
         return stations[0][1:]
@@ -274,36 +368,56 @@ def blend(a, b, t):
 
 
 # Knuckles lofted in common stations. Aft cut line changes longitudinal position across the span.
-@lru_cache(maxsize=1024)
+@lru_cache(maxsize=1 << 17)
 def ring(y):
-    a, b, w, h, k, e, d = interp(y)
+    a0, b, w, h0, k, e, d = interp(y)
+    c = canopy_weight(y)
+    a = rail_half_breadth(y, a0)        # the flanks keep the original shoulder a0
+    h = roof_height(y, h0)
     f = max(0, (y - 8.5) / 8) ** 1.62
     fore = max(0, min(1, (-12.7 - y) / 4.2))
     # The knuckle offsets are fixed heights; in the prow they shrink with the section.
     m = 1.0 if y >= NOSE_JOINT else 0.2 + 0.8 * (y - NOSE_TIP) / (NOSE_JOINT - NOSE_TIP)
-    lip = max(0.19, h * 0.63 + 0.54 * f) if y >= NOSE_JOINT else h - 0.10 * m
+    lip = max(0.19, h0 * 0.63 + 0.54 * f) if y >= NOSE_JOINT else h0 - 0.10 * m
+    waist = a0 + (b - a0) * 0.53
+    c3 = _ease((y - CANOPY_TOE) / 2.4) * _ease((-4.3 - y) / 0.6)
+    if c3 > 0:
+        # Under the canopy the waist knuckle slides down the flank to the sill
+        # of the glazing, so each side light is one ruled pane from rail to
+        # sill and the posts on it are straight. The flank itself is unchanged.
+        low = lip + (min(lip, _sill_height(y) + 0.12) - lip) * c3
+        waist += (b - waist) * (lip - low) / max(0.05, lip - (k - 0.49 * m))
+        lip = low
     return [
         Vector((x, y + dy * f, z))
         for x, z, dy in [
             (0, h + 0.095 * m, -0.60),
-            (a * 0.66, h + 0.034 * m, -0.60),
-            (a, h - 0.13 * m, -0.60),
-            (a + (b - a) * 0.53, lip, 0.28),
+            (a * (0.66 - 0.11 * c), h + (0.034 + 0.02 * c) * m, -0.60),
+            (a, h - (0.13 + 0.42 * c) * m, -0.60),
+            (waist, lip, 0.28),
             (b, k - 0.49 * m, 0.36),
             (b + (w - b) * 0.42, k, 1.08),
             (b + (w - b) * 0.70, blend(k, e, 0.43), 0.98),
             (w - 0.19 * f, e + 0.32 * m, 0.45),
             (w - 0.43 - 0.20 * f if w > 1.12 else w * 0.616, e - (0.18 + fore * 0.64) * m, 1.0),
             (w * 0.86 - 0.17 * f, blend(d, e, 0.47 - fore * 0.15), 1.85 - 0.79 * f),
-            (min(a + 0.28 * m, w * 0.80), d + 0.10 * m, 0.52),
+            (min(a0 + 0.28 * m, w * 0.80), d + 0.10 * m, 0.52),
             (0, d, -0.6),
         ]
     ]
 
 
-def edge_limits(r, k):
+def edge_limits(r, k, y=None):
     width = 0.065 if k in (3, 5, 7) else 0.045
-    return tuple(min(0.20, width / max(0.01, (r[k] - r[i]).length)) for i in (k - 1, k + 1))
+    lim = tuple(min(0.20, width / max(0.01, (r[k] - r[i]).length)) for i in (k - 1, k + 1))
+    if y is not None and k in (1, 3):
+        # Over the canopy the crown and the waist are broad rolls, not creases:
+        # the roof pane and each side pane are single curved lights.
+        # Forward of the post the waist rolls too, through the quarter lights.
+        c = canopy_weight(y) * (1 if k == 1 else _unit((-9.9 - y) / 0.7))
+        if c > 0:
+            lim = tuple(blend(v, wide, c) for v, wide in zip(lim, (0.5, 0.5) if k == 1 else (0.35, 0.12)))
+    return lim
 
 
 def P(s, y, u):
@@ -312,7 +426,7 @@ def P(s, y, u):
     v = r[i].lerp(r[i + 1], u - i)
     k = round(u)
     if 0 < k < len(r) - 1:
-        left, right = edge_limits(r, k)
+        left, right = edge_limits(r, k, y)
         step = u - k
         if -left < step < right:
             t = (step + left) / (left + right)
@@ -327,16 +441,65 @@ ys = sorted(
     set(
         [r[0] for r in stations]
         + [-18.0, -13.65, -11.65, -8.70, -6.10, -4.50, 15.15, -3.45, -0.72, 3.32, 6.83, 10.38, 13.83]
+        + [-15.6, CANOPY_TOE, -12.4, -10.4, CANOPY_POST, CANOPY_HOOP, CANOPY_AFT, -2.9]
     )
 )
 
 
-def base_material(j, y):
+def Q(s, eta, u):
+    return P(s, Y(eta, u), u)
+
+
+def Qs(eta, us):
+    """Skin point on the canopy grid; a negative arch parameter is the port side."""
+    return P(1 if us >= 0 else -1, Y(eta, abs(us)), abs(us))
+
+
+# Lower edge of the glazing. Aft of the forward post it is the flight deck's
+# sill (expedition_trim.cockpit_liner); forward of it the glass drops to the
+# dash side shelves (cockpit_shell.nose_shelves): the landing sight lines.
+def _sill_height(y):
+    return _pl(y, [(-9.95, 1.72), (-8.50, 1.84), (-6.60, 1.90), (-4.88, 2.10)]) - 0.04
+
+
+def _chin_height(y):
+    return 0.75 - 0.22 * _unit((y + 9.35) / -3.3)
+
+
+def _u_at(eta, height, lo, hi):
+    for _ in range(36):
+        mid = (lo + hi) / 2
+        v = Q(1, eta, mid)
+        if v.z > height(v.y):
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+@lru_cache(maxsize=4096)
+def chin_u(eta):
+    return _u_at(min(max(eta, CANOPY_TOE), CANOPY_AFT), _chin_height, 3.16, 3.95)
+
+
+@lru_cache(maxsize=4096)
+def sill_u(eta):
+    e = min(max(eta, CANOPY_TOE), CANOPY_AFT)
+    return min(_u_at(e, _sill_height, 3.03, 3.90), chin_u(eta) - 0.10)
+
+
+def base_material(j, y, zone=0):
+    """Skin material of ribbon j in grid row y. Ribbon 3 is cut along the sill
+    and the chin: zone 0 above the sill, 1 between sill and chin, 2 below."""
     if y < NOSE_JOINT:
         return tile                  # instrument radome
-    if (-12.7 <= y < ROOF_GLASS_AFT and j < 4) or (ROOF_GLASS_AFT <= y < -4.50 and 2 <= j < 4):
-        return glass
-    if -4.5 <= y < 5 and j in (2, 3):
+    if CANOPY_TOE <= y < CANOPY_AFT and j < 4:
+        if j < 2:
+            if y < CANOPY_HOOP:
+                return glass
+        elif j == 2 or zone == 0 or (zone == 1 and y < CANOPY_POST):
+            return glass
+    if CANOPY_AFT <= y < 5 and j in (2, 3):
         return tile
     return [main, main, main, graph, carbon, graph, main, tile, tile, tile, tile][j]
 
@@ -359,13 +522,22 @@ for s in [-1, 1]:
     for j in range(11):
         for chamfer in [False, True] if j else [False]:
             vs, fs, ids = [], [], []
-            cols = 4 if chamfer else 19
+            cols = (10 if j in (1, 3) else 4) if chamfer else 19
             for y in rows:
-                r = ring(y)
-                left, right = edge_limits(r, j) if j else (0, 0)
-                end = edge_limits(r, j + 1)[0] if j < 10 else 0
+                yk = Y(y, j)
+                left, right = edge_limits(ring(yk), j, yk) if j else (0, 0)
+                yn = Y(y, j + 1)
+                end = edge_limits(ring(yn), j + 1, yn)[0] if j < 10 else 0
                 lo, hi = (j - left, j + right) if chamfer else (j + right, j + 1 - end)
-                vs.extend(P(s, y, blend(lo, hi, k / (cols - 1))) for k in range(cols))
+                us = [blend(lo, hi, k / (cols - 1)) for k in range(cols)]
+                if j == 3 and not chamfer:
+                    # Two columns of the flank follow the sill and the chin of the glazing.
+                    g = _unit(1 + (y - CANOPY_TOE) / 0.72) * _unit(1 - (y - CANOPY_AFT) / 0.72)
+                    ua = blend(us[2], sill_u(y), g)
+                    ub = blend(us[10], chin_u(y), g)
+                    us = ([blend(lo, ua, k / 2) for k in range(2)] + [blend(ua, ub, k / 8) for k in range(8)]
+                          + [blend(ub, hi, k / 8) for k in range(9)])
+                vs.extend(Q(s, y, u) for u in us)
             for i, (a, b) in enumerate(zip(rows, rows[1:])):
                 if j == 10 and a >= 15.15 and not chamfer:
                     continue
@@ -373,7 +545,7 @@ for s in [-1, 1]:
                     k = i * cols + c
                     q = (k, k + 1, k + 1 + cols, k + cols)
                     fs.append(q if s > 0 else q[::-1])
-                    ids.append(palette.index(base_material(j, (a + b) * 0.5)))
+                    ids.append(palette.index(base_material(j, (a + b) * 0.5, 0 if chamfer or c < 2 else 1 if c < 10 else 2)))
             o = mesh('Rolled chine edge' if chamfer else 'Tensioned skin plate', vs, fs, main, smooth=True)
             for m in palette[1:]:
                 o.data.materials.append(m)
@@ -384,15 +556,15 @@ for s in [-1, 1]:
         v = [y1] + [y for y in ys if y1 < y < y2] + [y2]
         return line('Flush seal', [P(s, y, u) + Vector((0, 0, 0.008)) for y in v], rad, m)
 
-    for u, start, end in [(1.98, -12.7, 15.65), (3.98, -18.2, 16.5), (5.98, -5.7, 16.5), (7.28, -20.5, 16.5)]:
+    for u, start, end in [(1.98, -17.6, CANOPY_TOE + 0.42), (1.98, CANOPY_AFT + 0.08, 15.65), (3.98, -18.2, 16.5),
+                          (5.98, -5.7, 16.5), (7.28, -20.5, 16.5)]:
         stripe(start, end, u, 0.014, seal)
     # Selected sealed cross joints incl canopy perimeter. Drawn with survey-airframe spacing.
     for y, js in [
         (NOSE_JOINT, (0, 10)),
         (-18, (0, 7)),
-        (-13.65, (0, 7)),
-        (-12.7, (0, 4)),
-        (-6.1, (2, 7)),
+        (-14.75, (0, 7)),
+        (-6.1, (4, 7)),
         (-0.72, (2, 7)),
         (5.0, (2, 7)),
         (10.38, (2, 7)),
@@ -432,8 +604,7 @@ for s in [-1, 1]:
     probe = P(s, -19.55, 1.55)
     rod('Air data probe root', probe + Vector((0, 0.06, -0.012)), probe + Vector((s * 0.012, -0.10, 0.012)), 0.024, ti, 20, 0.016)
     rod('Air data probe', probe + Vector((s * 0.012, -0.10, 0.012)), probe + Vector((s * 0.06, -0.74, 0.034)), 0.013, ti, 16, 0.005)
-    # A recessed transverse sill and individual armoured cheek plates terminate the glazing.
-    patch('Pressure collar', -4.49, -4.24, 1.98, 3.98, ti, 0.05, 0.035)
+    # Individual armoured cheek plates follow the glazing.
     for begin, end in [(-4.15, -1.00), (-0.83, 1.95), (2.12, 4.90)]:
         patch('Cabin cheek armour', begin, end, 2.12, 3.78, graph, 0.32, 0.047)
     stripe(stations[0][0], 15.9, 7.08, 0.025, graph)
@@ -500,13 +671,223 @@ for s in [-1, 1]:
     for y in (13.97, 14.23, 14.49):
         patch('Shoulder datum III', y, y+0.094, 5.52, 5.91, ink, 0.025, 0.015)
 
-    # Ring frames of the canopy: heavy at the windscreen toe and where the
-    # glazing ends, slim where one pane meets the next.
-    for y, u0, u1, r in [(-12.7, 0, 4, 0.055), (-9.95, 0, 4, 0.036), (ROOF_BOW, 0, 4, 0.030),
-                         (ROOF_GLASS_AFT, 0, 2, 0.055), (ROOF_GLASS_AFT, 2, 4, 0.034), (-4.50, 0, 4, 0.055)]:
-        line('Window transverse bow', [P(s, y, u0 + (u1 - u0) * i / 24) for i in range(25)], r, graph)
-    for u, start, end in [(2, -12.7, -4.5), (4, -12.7, -4.5)]:
-        line('Glazing longeron', [P(s, start + (end - start) * i / 32, u) for i in range(33)], 0.048, graph)
+# ---------------------------------------------------------------------------
+# Canopy structure. Every member lies on a line of the canopy grid, so one
+# description serves the outer fairings here and the inner frames in
+# cockpit_shell: `long` members run along the ship at an arch parameter
+# (rails, sill, chin, spine), `cross` members run round the arch on one row
+# (toe, posts, hoop). Offsets across a member are metres over the skin.
+def canopy_normal(eta, us):
+    """Unit outward normal of the skin at a grid point."""
+    e = 2e-3
+    du = Qs(eta, us + e) - Qs(eta, us - e)
+    dv = Qs(eta + e, us) - Qs(eta - e, us)
+    n = du.cross(dv).normalized()
+    p = Qs(eta, us)
+    return n if n.dot(p - Vector((0, p.y, 1.6))) > 0 else -n
+
+
+def canopy_metric(eta, us, kind):
+    """Metres of skin, square to the member, per unit of its cross parameter."""
+    e = 0.06
+    du = (Qs(eta, us + e) - Qs(eta, us - e)) / (2 * e)
+    dv = (Qs(eta + e, us) - Qs(eta - e, us)) / (2 * e)
+    across, along = (du, dv) if kind == 'long' else (dv, du)
+    along.normalize()
+    return max(0.05, (across - along * across.dot(along)).length)
+
+
+def _canopy_point(eta, us, kind, a, side_metric):
+    if not a:
+        return Qs(eta, us)
+    if kind == 'long':
+        # Ribbons either side of a knuckle have different widths: measure each on its own side.
+        e = 0.07 if a > 0 else -0.07
+        m = (Qs(eta, us + 2 * e) - Qs(eta, us + e)).length / abs(e)
+        m *= side_metric
+        return Qs(eta, us + a / max(0.05, m))
+    return Qs(eta + a / side_metric, us)
+
+
+def _oriented(verts, faces, refs):
+    """Wind every face away from its reference point, by majority over the part."""
+    score = 0.0
+    for f, ref in zip(faces, refs):
+        pts = [Vector(verts[i]) for i in f]
+        n = (pts[1] - pts[0]).cross(pts[2] - pts[0])
+        score += n.dot(sum(pts, Vector()) / len(pts) - Vector(ref))
+    return faces if score >= 0 else [f[::-1] for f in faces]
+
+
+def canopy_sweep(path, kind, profile, inward=False, xf=None, scale=None, closed=False, caps=True):
+    """Sweep `profile` [(across m, depth m)] along `path` [(eta, us)].
+    Returns (verts, faces) wound outward in the space `xf` maps design points to."""
+    xf = xf or (lambda v: (v.x, v.y, v.z))
+    verts, axis = [], []
+    n = len(profile)
+    top = max(d for _, d in profile)
+    for i, (eta, us) in enumerate(path):
+        nrm = canopy_normal(eta, us) * (-1 if inward else 1)
+        ka, kd = scale(i / (len(path) - 1)) if scale else (1, 1)
+        m = canopy_metric(eta, us, kind)
+        if kind == 'long':
+            # ratio between the square metric and the raw one, applied to each side's own width
+            e = 0.06
+            raw = ((Qs(eta, us + e) - Qs(eta, us - e)) / (2 * e)).length
+            m = m / max(0.05, raw)
+        for a, d in profile:
+            verts.append(xf(_canopy_point(eta, us, kind, a * ka, m) + nrm * (d * kd)))
+        axis.append(xf(Qs(eta, us) + nrm * (top * kd * 0.4)))
+    faces, refs = [], []
+    span = n if closed else n - 1
+    for i in range(len(path) - 1):
+        for j in range(span):
+            k = (j + 1) % n
+            faces.append((i * n + j, i * n + k, (i + 1) * n + k, (i + 1) * n + j))
+            refs.append(tuple((Vector(axis[i]) + Vector(axis[i + 1])) / 2))
+    faces = _oriented(verts, faces, refs)
+    if caps:
+        last = len(path) - 1
+        for i, other in ((0, 1), (last, last - 1)):
+            cap = tuple(range(i * n, i * n + n))
+            faces += _oriented(verts, [cap], [axis[other]])
+    return verts, faces
+
+
+def canopy_pad(eta, us, half_eta, half_u, depth, inward=False, xf=None, chamfer=0.008, n=3):
+    """Node fitting: a chamfered plate over the skin where members meet.
+    Returns (verts, faces, bolts) with bolts as (point, direction) in xf space."""
+    xf = xf or (lambda v: (v.x, v.y, v.z))
+    nrm = canopy_normal(eta, us) * (-1 if inward else 1)
+    me, mu = canopy_metric(eta, us, 'cross'), canopy_metric(eta, us, 'long')
+
+    def pt(fe, fu, inset, d):
+        return xf(Qs(eta + fe * (half_eta - inset) / me, us + fu * (half_u - inset) / mu) + nrm * d)
+
+    verts = [pt(-1 + 2 * i / n, -1 + 2 * j / n, chamfer, depth) for i in range(n + 1) for j in range(n + 1)]
+    faces = [(i * (n + 1) + j, i * (n + 1) + j + 1, (i + 1) * (n + 1) + j + 1, (i + 1) * (n + 1) + j)
+             for i in range(n) for j in range(n)]
+    rim = ([(0, j) for j in range(n)] + [(i, n) for i in range(n)]
+           + [(n, j) for j in range(n, 0, -1)] + [(i, 0) for i in range(n, 0, -1)])
+    loops = [[i * (n + 1) + j for i, j in rim]]
+    for inset, d in ((0, depth - chamfer), (0, 0.0015)):
+        loops.append(list(range(len(verts), len(verts) + len(rim))))
+        verts += [pt(-1 + 2 * i / n, -1 + 2 * j / n, inset, d) for i, j in rim]
+    for a, b in zip(loops, loops[1:]):
+        faces += [(a[k], a[(k + 1) % len(rim)], b[(k + 1) % len(rim)], b[k]) for k in range(len(rim))]
+    ref = xf(Qs(eta, us) + nrm * (depth * 0.3))
+    faces = _oriented(verts, faces, [ref] * len(faces))
+    d = Vector(xf(Qs(eta, us) + nrm)) - Vector(xf(Qs(eta, us)))
+    bolts = [(pt(fe, fu, chamfer + 0.016, depth), tuple(d)) for fe in (-1, 1) for fu in (-1, 1)]
+    return verts, faces, bolts
+
+
+def _steps(a, b, step):
+    n = max(1, round(abs(b - a) / step))
+    return [a + (b - a) * i / n for i in range(n + 1)]
+
+
+def _shift(eta, us, kind, metres):
+    """Move a grid point `metres` across a member of this kind."""
+    if kind == 'long':
+        return eta, us + metres / canopy_metric(eta, us, 'long')
+    return eta + metres / canopy_metric(eta, us, 'cross'), us
+
+
+def canopy_members(inside):
+    """Members of the starboard half and the centreline: name -> (kind, path, mirrored).
+    Inside, the edge members sit on the glass side of their edge so the liner can meet them."""
+    toe_u, post_u = chin_u(CANOPY_TOE), chin_u(CANOPY_POST)
+    off = (lambda m: m) if inside else (lambda m: 0.0)
+
+    def long(etas, u, metres=0.0):
+        return [_shift(e, u(e) if callable(u) else u, 'long', metres) for e in etas]
+
+    def cross(eta, us, metres=0.0):
+        return [_shift(eta, u, 'cross', metres) for u in us]
+
+    members = {
+        'rail': ('long', long(_steps(CANOPY_TOE, CANOPY_AFT, 0.20), 2.0), True),
+        'sill': ('long', long(_steps(CANOPY_POST, CANOPY_AFT, 0.20), sill_u, off(-0.095)), True),
+        'chin': ('long', long(_steps(CANOPY_TOE, CANOPY_POST, 0.20), chin_u, off(-0.040)), True),
+        'spine': ('long', long(_steps(CANOPY_SPINE, CANOPY_HOOP, 0.18), 0.0), False),
+        'toe': ('cross', cross(CANOPY_TOE, _steps(-toe_u, toe_u, 0.06), off(0.035)), False),
+        'post': ('cross', cross(CANOPY_POST, _steps(2.0, post_u, 0.06)), True),
+        'bpost': ('cross', cross(CANOPY_HOOP, _steps(2.0, sill_u(CANOPY_HOOP), 0.06)), True),
+        'aft': ('cross', cross(CANOPY_AFT, _steps(2.0, sill_u(CANOPY_AFT), 0.06), off(-0.035)), True),
+        'hoop': ('cross', cross(CANOPY_HOOP, _steps(-2.0, 2.0, 0.06), off(0.025)), False),
+    }
+    return members
+
+
+def canopy_nodes():
+    """Joints of the starboard half and the centreline: (eta, us, mirrored, members meeting)."""
+    return [
+        (CANOPY_TOE, 2.0, True, ('toe', 'rail')),
+        (CANOPY_TOE, chin_u(CANOPY_TOE), True, ('toe', 'chin')),
+        (CANOPY_POST, 2.0, True, ('post', 'rail')),
+        (CANOPY_POST, sill_u(CANOPY_POST), True, ('post', 'sill')),
+        (CANOPY_POST, chin_u(CANOPY_POST), True, ('post', 'chin')),
+        (CANOPY_HOOP, 2.0, True, ('hoop', 'rail')),
+        (CANOPY_HOOP, sill_u(CANOPY_HOOP), True, ('bpost', 'sill')),
+        (CANOPY_AFT, 2.0, True, ('aft', 'rail')),
+        (CANOPY_AFT, sill_u(CANOPY_AFT), True, ('aft', 'sill')),
+        (CANOPY_HOOP, 0.0, False, ('hoop', 'spine')),
+    ]
+
+
+def _mirror_path(path):
+    return [(eta, -us) for eta, us in path]
+
+
+def _spine_taper(t):
+    k = 0.30 + 0.70 * _ease(t / 0.28)       # the tip is at t = 0
+    return k, 0.6 + 0.4 * _ease(t / 0.28)
+
+
+def _sharpen(o, degrees=28):
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    limit = radians(degrees)
+    for e in bm.edges:
+        e.smooth = len(e.link_faces) == 2 and e.calc_face_angle(0.0) < limit
+    bm.to_mesh(o.data)
+    bm.free()
+    return o
+
+
+# Outer fairings: a low capping strip over each joint line of the glazing, on a
+# dark bonding band, and a flush plate at every node.
+CAP_HALF = {'rail': 0.052, 'sill': 0.040, 'chin': 0.040, 'spine': 0.085, 'toe': 0.055, 'post': 0.040,
+            'bpost': 0.040, 'aft': 0.055, 'hoop': 0.060}
+
+
+def _outer_canopy():
+    members = canopy_members(False)
+    for name, (kind, path, mirrored) in members.items():
+        w = CAP_HALF[name]
+        cap = [(-w, 0.002), (-w + 0.006, 0.011), (-w + 0.020, 0.017), (w - 0.020, 0.017), (w - 0.006, 0.011), (w, 0.002)]
+        band = [(-w - 0.022, 0.0025), (w + 0.022, 0.0025), (w + 0.022, 0.0005), (-w - 0.022, 0.0005)]
+        scale = _spine_taper if name == 'spine' else None
+        for run in ([path, _mirror_path(path)] if mirrored else [path]):
+            vs, fs = canopy_sweep(run, kind, cap, scale=scale)
+            _sharpen(mesh('Canopy capping ' + name, vs, fs, graph, smooth=True))
+            vs, fs = canopy_sweep(run, kind, band, scale=scale, closed=True)
+            mesh('Canopy bonding band ' + name, vs, fs, seal)
+    for eta, us, mirrored, (cross, long) in canopy_nodes():
+        for sign in ((1, -1) if mirrored else (1,)):
+            vs, fs, bolts = canopy_pad(eta, us * sign, CAP_HALF[cross] + 0.022, CAP_HALF[long] + 0.022, 0.022,
+                                       chamfer=0.007)
+            _sharpen(mesh('Canopy node plate', vs, fs, graph, smooth=True))
+            for p, d in bolts:
+                p, d = Vector(p), Vector(d).normalized()
+                rod('Canopy node fastener', p - d * 0.004, p + d * 0.0016, 0.0085, ti, 10)
+
+
+_outer_canopy()
+
+
 # Close the near bow exactly on the rolled lip. The nose points toward -Y here.
 nose_y = stations[0][0]
 rim_parameters = [0]
@@ -573,6 +954,14 @@ for s in (-1, 1):
     stencil('HALCYON  VII', c - r*1.77 - up*0.015 + n*0.004, r, up, n, 0.48)
     stencil('EXPEDITION SURVEYOR    /    REG HX-2291',
             c - r*1.76 - up*0.25 + n*0.004, r, up, n, 0.111)
+
+
+# The loft is a single skin over a hollow hull. A blanking wall between each
+# engine pod and the pressure cabin keeps a hairline joint in the pod's faceted
+# skirt from showing the lit cabin through it.
+for s in (-1, 1):
+    wall = [Vector((s * 4.5, y, z)) for y, z in [(5.6, -0.55), (17.6, -0.55), (17.6, 3.0), (5.6, 3.0)]]
+    mesh('Pod blanking wall', wall, [(0, 1, 2, 3), (3, 2, 1, 0)], seal)
 
 
 F = 16.5
@@ -1026,12 +1415,12 @@ def far_shell():
         faces.append(tuple(reversed(range(first, len(vertices)))))
         ids.append(materials.index(mat))
 
-    stations_z = sorted(set([r[0] for r in stations] + [-4.5]))
+    stations_z = sorted(set([r[0] for r in stations] + [CANOPY_TOE, -11.6, -8.5, CANOPY_HOOP, CANOPY_AFT]))
     for side in (-1, 1):
         for a, b in zip(stations_z, stations_z[1:]):
             for j in range(11):
-                pts = [P(side, a, j), P(side, a, j + 1), P(side, b, j + 1), P(side, b, j)]
-                mat = base_material(j, (a + b) * 0.5)
+                pts = [Q(side, a, j), Q(side, a, j + 1), Q(side, b, j + 1), Q(side, b, j)]
+                mat = base_material(j, (a + b) * 0.5, 2)
                 face(pts if side > 0 else pts[::-1], optic if mat == glass else mat)
 
         def aft_face(points, material):

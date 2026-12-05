@@ -1,29 +1,30 @@
 """Flight-deck shell fitted to the Isobath skin.
 
-The cockpit fit-out was drawn against the earlier expedition hull; the Isobath
-canopy is taller and wider, so its roof, the nose either side of the coaming
-and the aft bulkhead shoulders were left open to the skin (unlit from inside,
-or straight through the glazing to the sky). Everything here is derived from
-the Isobath loft itself (isobath.P), so the liner follows the skin wherever
-the exterior goes.
+The cockpit fit-out was drawn against the earlier expedition hull, so its
+roof, the nose either side of the coaming and the aft bulkhead shoulders are
+closed here. Everything is derived from the Isobath loft itself (isobath.P and
+the canopy grid), so the liner and the frames follow the skin wherever the
+exterior goes.
 
 Game metres: +Y up, -Z forward. Flight deck floor at y = 1.04, its aft
-pressure bulkhead at z = -4.88. Isobath glazing: the whole arch (u 0..4) is
-glass from the windscreen toe back to z = -6.10 - windscreen forward of the
-joint at z = -9.95, roof and side panes aft of it - and the side glass
-(u 2..4) runs on to z = -4.50.
+pressure bulkhead at z = -4.88. The canopy is one curved roof light between
+two rails that widen aft from the windscreen toe, a quarter light each side
+forward of the raked post, and two side lights aft of it; the roof glass ends
+at the ring frame behind the pilot (z = -6.10).
 """
+import bmesh
 from mathutils import Vector
 
-
+from . import prims
+from .common import G, sharp_by_angle
 from .surfacing import metric_uv
 
-Z_HEADER = -9.95          # windscreen / roof joint
 Z_AFT = -4.90             # tucks into the pressure bulkhead (fwd face -4.96)
 AXIS_Y = 2.3              # liner offsets pull toward this cockpit axis
 FLOOR = 1.04
-Z_ROOF = -6.10            # aft edge of the roof glazing (isobath.ROOF_GLASS_AFT)
-Z_BRIDGE = -8.48          # ring frame over the pilot (isobath.ROOF_BOW)
+Z_ROOF = -6.10            # aft edge of the roof glazing (isobath.CANOPY_HOOP)
+Z_BRIDGE = -8.48          # overhead switch bridge (expedition_assemblies.glare_shield)
+Z_DASH = -12.64           # windscreen-side edge of the coaming
 
 
 def skin(z, u, inset=0.0):
@@ -50,8 +51,20 @@ def u_at_height(z, y, lo=2.0, hi=4.0):
 
 
 def sill_height(z):
-    """Inside sill line of the side glazing, as cockpit_liner lays it (1.72 fwd .. 2.10 aft)."""
-    return 1.72 + (2.10 - 1.72) * max(0.0, min(1.0, (z + 9.95) / (9.95 - 4.88)))
+    """Inside sill line of the side glazing, as cockpit_liner lays it."""
+    pts = [(-9.95, 1.72), (-8.50, 1.84), (-6.60, 1.90), (-4.88, 2.10)]
+    if z <= pts[0][0]:
+        return pts[0][1]
+    for (a, ya), (b, yb) in zip(pts, pts[1:]):
+        if z <= b:
+            return ya + (yb - ya) * (z - a) / (b - a)
+    return pts[-1][1]
+
+
+def coaming_y(z):
+    """Outer edge of the coaming (glare_shield stations at x = 2.60): .78 at its back, .56 at the toe."""
+    t = max(0.0, min(1.0, (z + 9.35) / (-12.65 + 9.35)))
+    return 0.78 + (0.56 - 0.78) * t
 
 
 def _rows(z0, z1, step):
@@ -75,15 +88,6 @@ def _strip(k, key, z0, z1, u0, u1, inset, name, zstep=0.20, ustep=0.125, uv=Fals
             metric_uv(o)
 
 
-def _bow(k, key, z, u1, inset, r, name='canopy-bow'):
-    """Frame member following the arch at station z, port u1 over the crown to starboard u1."""
-    pts = []
-    for u in _rows(-u1, u1, 0.125):
-        x, y = skin(z, abs(u), inset)
-        pts.append((x if u >= 0 else -x, y, z))
-    k.tube(key, pts, r, 12, name=name)
-
-
 def _roof(z, u, inset):
     """Point on the roof liner (starboard) and the unit direction from it into the cockpit."""
     x, y = skin(z, u)
@@ -92,27 +96,41 @@ def _roof(z, u, inset):
     return Vector((x + d.x * inset, y + d.y * inset, z)), d
 
 
-def u_at_x(z, x, lo=0.0, hi=2.0):
-    """Arch parameter over the roof (u in lo..hi) where the skin is x off the centreline."""
-    for _ in range(40):
-        mid = (lo + hi) / 2
-        if skin(z, mid)[0] < x:
-            lo = mid
-        else:
-            hi = mid
-    return (lo + hi) / 2
+def _game(v):
+    """Isobath design point (beam, aft, height) -> game (x, y up, z aft)."""
+    return (v.x, v.z, v.y)
+
+
+def _inner(eta, us, inset):
+    """Game point `inset` inside the skin at a canopy grid point, and the inward direction."""
+    from . import isobath as iso
+    n = -iso.canopy_normal(eta, us)
+    return Vector(_game(iso.Qs(eta, us) + n * inset)), Vector(_game(n))
+
+
+def _emit(k, key, verts, faces, name, sharp=28):
+    """A pre-wound indexed mesh in game space as one kit part."""
+    bm = bmesh.new()
+    vs = [bm.verts.new(G(*p)) for p in verts]
+    for f in faces:
+        try:
+            bm.faces.new([vs[i] for i in f])
+        except ValueError:
+            pass
+    o = prims._finish(name, bm, k.col, k.M[key], smooth=True)
+    sharp_by_angle(o, sharp)
+    k.parts.append(o)
+    return o
 
 
 def headliner(k):
-    """Overhead of the flight deck.
+    """Overhead of the aft crew bay.
 
-    The roof is glass from the windscreen back to the aft crew bay, so the
-    pilot looks up through it: three slim ring frames, the canopy rails with
-    their light slots, and the overhead switch bridge hung from the middle
-    frame. Only the aft bay keeps a lined ceiling: black suede panels with
+    The roof is glass from the windscreen back to the ring frame behind the
+    pilot. Only the aft bay keeps a lined ceiling: black suede panels with
     rolled edges and a service channel each side."""
     za, zb = Z_ROOF + 0.05, Z_AFT
-    _strip(k, 'rubber', Z_ROOF + 0.01, Z_AFT, 0.0, 2.06, 0.06, 'headliner-backing', zstep=0.32, ustep=0.25)
+    _strip(k, 'rubber', Z_ROOF + 0.01, Z_AFT, 0.0, 2.02, 0.06, 'headliner-backing', zstep=0.32, ustep=0.25)
     _strip(k, 'fabric', za, zb, 0.0, 0.40, 0.105, 'headliner-panel', uv=True)
     _strip(k, 'fabric', za, zb, 0.60, 1.84, 0.115, 'headliner-panel', uv=True)
     _strip(k, 'metalDark', za, zb, 0.40, 0.60, 0.078, 'headliner-channel')
@@ -133,24 +151,6 @@ def headliner(k):
                 k.rev('metalDark', [(0.020, 0.0), (0.036, 0.0), (0.036, 0.008), (0.030, 0.020), (0.020, 0.024)], o, n, 24,
                       name='air-outlet')
                 k.rev('rubber', [(0.0, 0.0), (0.020, 0.0), (0.020, 0.010), (0.0, 0.016)], o, n, 16, name='air-outlet-ball')
-        # Canopy rail where the roof glass meets the side glass. It carries the
-        # flight deck's own light - a slot along its inboard face, aft of the
-        # pilot - the pilot's air outlets and a grab handle.
-        rail = [(s * skin(z, 1.93, 0.09)[0], skin(z, 1.93, 0.09)[1], z) for z in _rows(Z_HEADER, Z_AFT, 0.25)]
-        k.tube('metalDark', rail, 0.05, 12, name='canopy-rail')
-        # The slot starts behind the pilot's eye line (z -7.42) so it lights the
-        # deck without drawing a bright line across the forward view.
-        slot = [_roof(z, 1.87, 0.142)[0] for z in _rows(-7.25, Z_ROOF - 0.25, 0.22)]
-        k.tube('lampNeutral', [(s * p.x, p.y, p.z) for p in slot], 0.005, 8, name='rail-light')
-        for z in (-8.10, -6.95):
-            p, d = _roof(z, 1.93, 0.138)
-            k.rev('metalDark', [(0.020, 0.0), (0.036, 0.0), (0.036, 0.008), (0.030, 0.020), (0.020, 0.024)],
-                  (s * p.x, p.y - 0.012, p.z), (s * d.x, d.y, 0.0), 24, name='air-outlet')
-            k.rev('rubber', [(0.0, 0.0), (0.020, 0.0), (0.020, 0.010), (0.0, 0.016)],
-                  (s * p.x, p.y - 0.012, p.z), (s * d.x, d.y, 0.0), 16, name='air-outlet-ball')
-        z0 = -7.72
-        pts = [_roof(z, 1.93, inset)[0] for z, inset in ((z0, 0.135), (z0 + 0.03, 0.195), (z0 + 0.39, 0.195), (z0 + 0.42, 0.135))]
-        k.tube('metal', [(s * p.x, p.y, p.z) for p in pts], 0.012, 12, name='grab-handle')
         # Grab handle on the shoulder panel of the aft bay.
         z0 = -5.80
         pts = [_roof(z, 1.50, inset)[0] for z, inset in ((z0, 0.120), (z0 + 0.03, 0.175), (z0 + 0.39, 0.175), (z0 + 0.42, 0.120))]
@@ -159,35 +159,91 @@ def headliner(k):
             p, d = _roof(z, 1.50, 0.115)
             k.rev('metalDark', [(0.0, 0.0), (0.026, 0.0), (0.026, 0.008), (0.016, 0.014), (0.0, 0.014)],
                   (s * p.x, p.y, p.z), (s * d.x, d.y, 0.0), 16, name='grab-boss')
-    # Ring frames: slim at the windscreen joint and over the pilot, heavy where
-    # the glass ends and the lining begins.
-    _bow(k, 'metalDark', Z_HEADER, 1.93, 0.070, 0.036, name='windscreen-header')
-    _bow(k, 'metalDark', Z_BRIDGE, 1.93, 0.066, 0.032, name='roof-bow')
-    _bow(k, 'metalDark', Z_ROOF, 1.93, 0.085, 0.062, name='roof-aft-bow')
-    # The overhead switch bridge (glare_shield) hangs from the middle frame.
-    for x in (-0.60, 0.60):
-        top = skin(Z_BRIDGE, u_at_x(Z_BRIDGE, abs(x)), 0.066)[1]
-        k.tube('metalDark', [(x, 3.70, Z_BRIDGE), (x, top, Z_BRIDGE)], 0.022, 12, name='overhead-hanger')
-        k.box('metalDark', (0.07, 0.035, 0.09), (x, top - 0.03, Z_BRIDGE), bevel=0.008, name='overhead-clamp')
 
 
-def side_bows(k):
-    """Bows down the side glazing from the canopy rail to the sill."""
-    for z, r in ((Z_HEADER, 0.038), (Z_BRIDGE, 0.032), (Z_ROOF, 0.038)):
-        u1 = u_at_height(z, sill_height(z) + 0.02)
-        for s in (-1, 1):
-            pts = [(s * skin(z, u, 0.055)[0], skin(z, u, 0.055)[1], z) for u in _rows(1.93, u1, 0.1)]
-            k.tube('metalDark', pts, r, 12, name='canopy-side-bow')
+# Inner frame sections (half width, depth) in metres. The glass is bonded to a
+# black band; each member is a flat chamfered capping with a retaining strip
+# let into its face. The ring frame is deep: it ends the headliner.
+FRAME = {'rail': (0.052, 0.058), 'sill': (0.040, 0.044), 'chin': (0.040, 0.044), 'spine': (0.085, 0.072),
+         'toe': (0.050, 0.048), 'post': (0.042, 0.052), 'bpost': (0.042, 0.052), 'aft': (0.055, 0.058),
+         'hoop': (0.075, 0.135)}
+
+
+def _capping(w, d):
+    c = min(0.014, w * 0.3)
+    return [(-w, 0.003), (-w, d - 0.018), (-w + c, d), (-0.019, d), (-0.015, d - 0.006),
+            (0.015, d - 0.006), (0.019, d), (w - c, d), (w, d - 0.018), (w, 0.003)]
+
+
+def canopy_frames(k):
+    """Glazing frames and their node fittings, on the lines the outer fairings follow."""
+    from . import isobath as iso
+    members = iso.canopy_members(True)
+    for name, (kind, path, mirrored) in members.items():
+        w, d = FRAME[name]
+        scale = iso._spine_taper if name == 'spine' else None
+        runs = [path, [(e, -u) for e, u in path]] if mirrored else [path]
+        for run in runs:
+            vs, fs = iso.canopy_sweep(run, kind, _capping(w, d), inward=True, xf=_game, scale=scale)
+            _emit(k, 'metalDark', vs, fs, 'canopy-frame-' + name)
+            band = [(-w - 0.016, 0.0030), (w + 0.016, 0.0030), (w + 0.016, 0.0010), (-w - 0.016, 0.0010)]
+            vs, fs = iso.canopy_sweep(run, kind, band, inward=True, xf=_game, scale=scale, closed=True)
+            _emit(k, 'rubber', vs, fs, 'canopy-seal-' + name)
+            strip = [(-0.0125, d - 0.0062), (-0.0125, d - 0.0026), (0.0125, d - 0.0026), (0.0125, d - 0.0062)]
+            vs, fs = iso.canopy_sweep(run, kind, strip, inward=True, xf=_game, scale=scale)
+            _emit(k, 'trim', vs, fs, 'canopy-retainer-' + name)
+            # Countersunk screws along the retaining strip.
+            every = 3 if kind == 'long' else 7
+            for i in range(every // 2 + 1, len(run) - 1, every):
+                if scale and scale(i / (len(run) - 1))[0] < 0.9:
+                    continue
+                p, n = _inner(run[i][0], run[i][1], d - 0.0026)
+                k.rev('metalDark', [(0.0048, -0.001), (0.0048, 0.0006), (0.0026, 0.0012), (0.0, 0.0012)], p, n, 6,
+                      name='canopy-screw')
+    for eta, us, mirrored, (cross, long) in iso.canopy_nodes():
+        # Where the members actually cross once the edge members are moved onto the glass.
+        cpath, lpath = members[cross][1], members[long][1]
+        us = min(lpath, key=lambda q: abs(q[0] - eta))[1] if long != 'spine' else 0.0
+        eta = min(cpath, key=lambda q: abs(q[1] - us))[0]
+        depth = max(FRAME[cross][1], FRAME[long][1]) + 0.006
+        for sign in ((1, -1) if mirrored else (1,)):
+            vs, fs, bolts = iso.canopy_pad(eta, us * sign, FRAME[cross][0] + 0.024, FRAME[long][0] + 0.024, depth,
+                                           inward=True, xf=_game, chamfer=0.010)
+            _emit(k, 'trim', vs, fs, 'canopy-node')
+            for p, n in bolts:
+                k.rev('metalDark', [(0.0075, -0.002), (0.0075, 0.0020), (0.0050, 0.0034), (0.0, 0.0034)], p, n, 8,
+                      name='canopy-node-bolt')
+    # The flight deck's own light: a slot down the inboard chamfer of each rail,
+    # behind the pilot's eye line (z -7.42) so it never crosses the forward view.
+    w, d = FRAME['rail']
+    for sign in (1, -1):
+        slot = [(-sign * (w - 0.0018), d - 0.0132), (-sign * (w - 0.0098), d - 0.0030)]
+        run = [(e, sign * 2.0) for e in _rows(-7.25, Z_ROOF - 0.22, 0.2)]
+        vs, fs = iso.canopy_sweep(run, 'long', slot, inward=True, xf=_game, caps=False)
+        _emit(k, 'lampNeutral', vs, fs, 'rail-light')
+        # Pilot's air outlet on the rail, abeam the seat.
+        p, n = _inner(-7.62, sign * 2.0, d)
+        k.rev('metalDark', [(0.018, 0.0), (0.030, 0.0), (0.030, 0.006), (0.025, 0.014), (0.018, 0.016)], p, n, 24,
+              name='air-outlet')
+        k.rev('rubber', [(0.0, 0.0), (0.018, 0.0), (0.018, 0.007), (0.0, 0.011)], p, n, 16, name='air-outlet-ball')
+
+
+def overhead_yoke(k):
+    """The overhead switch bridge hangs from the dorsal spine on one cast yoke."""
+    top = skin(Z_BRIDGE + 0.04, 0.0)[1] - FRAME['spine'][1] + 0.012
+    base = 3.735                                     # top of the bridge box
+    h = top - base
+    k.box('metalDark', (0.82, h, 0.26), (0, base + h / 2, Z_BRIDGE + 0.04), bevel=0.012, taper=(0.15, 0.72),
+          name='overhead-yoke')
+    k.box('trim', (0.90, 0.014, 0.20), (0, base + 0.006, Z_BRIDGE + 0.04), bevel=0.004, name='overhead-yoke-foot')
+    for x in (-0.36, 0.36):
+        for dz in (-0.06, 0.06):
+            k.bolt((x, base + 0.013, Z_BRIDGE + 0.04 + dz), (0, 1, 0), 0.009, 'metalDark')
 
 
 def nose_shelves(k):
     """Close the nose between the coaming's outer edge and the glazing, either side."""
-    # Coaming outer edge (glare_shield stations at x = 2.60): height runs .78 at
-    # its back (z -9.35) to .56 at the windscreen toe (z -12.65).
-    def coaming_y(z):
-        t = max(0.0, min(1.0, (z + 9.35) / (-12.65 + 9.35)))
-        return 0.78 + (0.56 - 0.78) * t
-    zs = _rows(-12.62, Z_HEADER, 0.18)
+    zs = _rows(-12.62, -9.95, 0.18)
     for s in (-1, 1):
         q = []
         for za, zb in zip(zs, zs[1:]):
@@ -199,17 +255,95 @@ def nose_shelves(k):
             (a, b), (c, d) = row
             q.append([a, b, d, c])
         k.quads('panelDark', q, toward=(0, 3, -11), name='nose-side-shelf')
-    # The flight deck's side liner starts at the windscreen header: cap its open
-    # forward end down to the shelf so the step reads as a closed console end.
+    # The flight deck's side liner starts at z -9.95: cap its open forward end
+    # down to the shelf so the step reads as a closed console end.
     for s in (-1, 1):
-        y_sill = sill_height(Z_HEADER)
-        gx_sill = skin(Z_HEADER, u_at_height(Z_HEADER, y_sill))[0]
-        y_shelf = coaming_y(Z_HEADER) - 0.03
-        gx_shelf = skin(Z_HEADER, u_at_height(Z_HEADER, y_shelf, 2.6, 4.0))[0]
-        z = Z_HEADER + 0.004
+        zc = -9.95
+        y_sill = sill_height(zc)
+        gx_sill = skin(zc, u_at_height(zc, y_sill))[0]
+        y_shelf = coaming_y(zc) - 0.03
+        gx_shelf = skin(zc, u_at_height(zc, y_shelf, 2.6, 4.0))[0]
+        z = zc + 0.004
         k.quads('panelDark', [[(s * 1.92, y_shelf, z), (s * gx_shelf, y_shelf, z),
                                (s * gx_sill, y_sill, z), (s * 1.92, y_sill, z)]],
                 toward=(0, 1.5, -8), name='sidewall-fwd-cap')
+
+
+def foredeck_shelf(k):
+    """Anti-glare shelf from the coaming forward to the windscreen toe.
+
+    The windscreen is raked well ahead of the coaming, so the deck under it is
+    closed: a Coons patch between the coaming's edge, the toe frame and the
+    chin of the quarter lights."""
+    from . import isobath as iso
+    toe = iso.CANOPY_TOE
+    toe_u = iso.chin_u(toe)
+    # Outer edge: along the chin line from the toe back to the coaming's edge.
+    lo, hi = toe, toe + 3.0
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        if iso.Y(mid, iso.chin_u(mid)) < Z_DASH:
+            lo = mid
+        else:
+            hi = mid
+    eta_end = lo
+
+    def edge(t):
+        e = toe + (eta_end - toe) * t
+        return _inner(e, iso.chin_u(e), 0.022)[0]
+
+    dash = [Vector((x, y - 0.05, Z_DASH)) for x, y in ((0.0, 1.36), (0.91, 1.14), (1.75, 0.76), (2.60, 0.56))]
+    dash.append(edge(1.0))
+    span = [0.0]
+    for a, b in zip(dash, dash[1:]):
+        span.append(span[-1] + (b - a).length)
+
+    def back(f):
+        d = f * span[-1]
+        for i in range(len(dash) - 1):
+            if d <= span[i + 1] or i == len(dash) - 2:
+                return dash[i].lerp(dash[i + 1], (d - span[i]) / max(1e-6, span[i + 1] - span[i]))
+
+    def front(f):
+        return _inner(toe, f * toe_u, 0.022)[0]
+
+    nf, nt = 16, 8
+
+    def patch(f, t):
+        return front(f).lerp(back(f), t) + (edge(t) - front(1.0).lerp(back(1.0), t)) * f
+
+    grid = [[patch(i / nf, j / nt) for j in range(nt + 1)] for i in range(nf + 1)]
+    for s in (-1, 1):
+        q = [[(s * p.x, p.y, p.z) for p in (grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1])]
+             for i in range(nf) for j in range(nt)]
+        k.quads('panelDark', q, toward=(0, 5.0, -13.0), name='foredeck-shelf')
+
+
+def quarter_liners(k):
+    """Line the skin where the glazing's raked edges leave it bare inside."""
+    from . import isobath as iso
+
+    def panel(us, z_from, z_to, inset, name):
+        for s in (-1, 1):
+            q = []
+            for ua, ub in zip(us, us[1:]):
+                n = min(len(_rows(z_from(ua), z_to, 0.22)), len(_rows(z_from(ub), z_to, 0.22)))
+                za = [z_from(ua) + (z_to - z_from(ua)) * i / (n - 1) for i in range(n)]
+                zb = [z_from(ub) + (z_to - z_from(ub)) * i / (n - 1) for i in range(n)]
+                for i in range(n - 1):
+                    pts = [(skin(za[i], ua, inset), za[i]), (skin(zb[i], ub, inset), zb[i]),
+                           (skin(zb[i + 1], ub, inset), zb[i + 1]), (skin(za[i + 1], ua, inset), za[i + 1])]
+                    q.append([(s * x, y, z) for (x, y), z in pts])
+            k.quads('panelDark', q, toward=(0, AXIS_Y, (z_from(us[0]) + z_to) / 2), name=name)
+
+    # Below the sill, between the forward post and the side liner's forward cap.
+    post = iso.CANOPY_POST
+    panel(_rows(iso.sill_u(post) - 0.04, iso.chin_u(post) + 0.05, 0.08),
+          lambda u: iso.Y(post, u) - 0.03, -9.94, 0.03, 'post-kick-liner')
+    # Aft of the last side light, up to the pressure bulkhead.
+    aft = iso.CANOPY_AFT
+    panel(_rows(1.96, iso.sill_u(aft) + 0.14, 0.10), lambda u: min(iso.Y(aft, u) - 0.03, Z_AFT - 0.02), Z_AFT, 0.045,
+          'aft-quarter-liner')
 
 
 def stair_closure(k):
@@ -227,8 +361,11 @@ def stair_closure(k):
 
 def build(k):
     headliner(k)
-    side_bows(k)
+    canopy_frames(k)
+    overhead_yoke(k)
     nose_shelves(k)
+    foredeck_shelf(k)
+    quarter_liners(k)
     stair_closure(k)
 
 
