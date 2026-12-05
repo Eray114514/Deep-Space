@@ -622,7 +622,7 @@ export class WebGPUFramePipeline {
             state.current.jitterPixels.y / target.height) : null;
         const resolve = lighting && this.indirectLight.debug ? () => this.indirectLight.presentDebug()
           : temporal ? read => this.resolveFsr(read) : null;
-        const hdr = this.post.run(this.scene, target, drawForeground, present, resolve);
+        const hdr = this.post.run(this.scene, target, drawForeground, present, resolve, temporal ? state.current : null);
         // PortalView samples this stable texture after the far world restores
         // the scene. The main view performs the display transform after compositing.
         if (!present) renderer.copyTextureToTexture(hdr.texture, this.composer.readBuffer.texture);

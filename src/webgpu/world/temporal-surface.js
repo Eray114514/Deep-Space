@@ -51,15 +51,16 @@ fn isOpaqueLayer(z: f32, authored: f32) -> bool {
   let nodeOverlay = authored == -2.0;
   let fallback = select(0.3, 0.0, matched || (authored == -1.0 && z == 0.0));
   if (u.effects.y > 0.5) {
-    let km = textureLoad(deck,vec2i(uv*vec2f(textureDimensions(deck))),0).z;
-    let transmission = textureLoad(cloud,vec2i(uv*vec2f(textureDimensions(cloud))),0).a;
+    let cloudUv = uv - u.jitterLayer.xy / size;
+    let km = textureLoad(deck,vec2i(cloudUv*vec2f(textureDimensions(deck))),0).z;
+    let transmission = textureLoad(cloud,vec2i(cloudUv*vec2f(textureDimensions(cloud))),0).a;
     let ray = normalize((u.invProjection * vec4f(clip.xy,1,1)).xyz);
     let distance = km * 1000.0;
     let sceneDistance = u.projection.y / max(z+u.projection.x,1e-14) / max(-ray.z,1e-5);
     if (km > 0.0 && distance < sceneDistance && transmission < 0.98) {
       let priorCloud = u.previousCloud * vec4f(ray * distance,1);
       let prevUv = priorCloud.xy / max(priorCloud.w,1e-8) * vec2f(0.5,-0.5) + 0.5;
-      let cloudMotion = prevUv - uv + (u.jitterLayer.xy - u.effects.zw) / size;
+      let cloudMotion = prevUv - cloudUv;
       motion = mix(motion,clamp(cloudMotion,vec2f(-2),vec2f(2)),1.0-transmission);
     }
   }
@@ -142,7 +143,7 @@ export class TemporalSurface {
     data.set([camera.projectionMatrix.elements[10], camera.projectionMatrix.elements[14],
       c.projection.elements[10], c.projection.elements[14], inputs.jitter.x, inputs.jitter.y,
       Number(layer), Number(sharedDepth), !layer && base !== color ? (distortion ? 1 : 0.28) : 0,
-      Number(!!clouds), prev.jitterPixels.x, prev.jitterPixels.y], 16);
+      Number(!!clouds), 0, 0], 16);
     data.set(camera.projectionMatrixInverse.elements, 28);
     if (clouds) data.set(clouds.motionProjection.elements,44);
     device.queue.writeBuffer(this.constants, 0, data);

@@ -1,0 +1,90 @@
+// Hardware regression for clouds flashing while hovering with FSR enabled.
+import assert from 'node:assert/strict';
+import { launchWebGPUHardwareBrowser } from './browser.js';
+import { startServer } from './server.js';
+
+const browser = await launchWebGPUHardwareBrowser({ headless: true });
+assert.ok(browser, 'Cloud stability requires a hardware WebGPU browser');
+const { server, port } = await startServer();
+try {
+  const page = await browser.newPage({ viewport: { width: 1920, height: 1040 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (/GPUValidationError|Error while parsing WGSL|GPUPipelineError/.test(message.text())) {
+      errors.push(message.text());
+    }
+  });
+  await page.goto(`http://127.0.0.1:${port}/?renderer=webgpu&quality=ultra&fsr=native&time=304&freeze=1&nohero=1`);
+  await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 180000 });
+  await page.evaluate(() => {
+    const pose = {
+      dir: [0.4354397797292774, -0.09214285714285708, -0.8954897498614205],
+      forward: [0.29578766846719684, 0.9541623538257242, 0.04564929051467404],
+      clearance: 81400, pitch: -0.8, horizon: true,
+    };
+    NMS.setAdaptiveQualityLocked(true);
+    NMS.resetAdaptiveQuality();
+    NMS.teleport(0, 0.07, pose);
+    NMS.setContinuousAtmosphereAltitude(0, 0, pose);
+  });
+  await page.waitForFunction(() => {
+    const { cloudPass } = NMS._pipeline;
+    const altitude = cloudPass.previousCamera.length() - NMS._planet(0).R;
+    return altitude > 81000 && altitude < 85000 && cloudPass.settleFrames === 0;
+  });
+  await page.waitForTimeout(2000);
+
+  const result = await page.evaluate(async () => {
+    const { cloudPass, frameState, fsrEnabled } = NMS._pipeline;
+    const { fromHalfFloat } = NMS._THREE.DataUtils;
+    const width = 192, height = 96;
+    const phases = new Set();
+    let previous, coverage = 0, differences = 0, largeChanges = 0;
+    for (let frame = 0; frame < 32; frame++) {
+      const start = frameState.sequence;
+      // Seven frames sample different phases of the eight-frame native FSR cycle.
+      await new Promise((resolve, reject) => {
+        const deadline = performance.now() + 10000;
+        function wait() {
+          if (frameState.sequence >= start + 7) resolve();
+          else if (performance.now() > deadline) reject(new Error('Timed out waiting for presented frames'));
+          else requestAnimationFrame(wait);
+        }
+        requestAnimationFrame(wait);
+      });
+      phases.add(frameState.previous.jitterPixels.toArray().join(','));
+      const target = cloudPass.history[cloudPass.historyIndex];
+      // 192 pixels at eight bytes per pixel meet the 256-byte readback alignment.
+      const pixels = await NMS._renderer.readRenderTargetPixelsAsync(target,
+        Math.floor(target.width * 0.37), Math.floor(target.height * 0.35), width, height);
+      const alpha = new Float32Array(width * height);
+      for (let i = 0; i < alpha.length; i++) {
+        alpha[i] = 1 - fromHalfFloat(pixels[i * 4 + 3]);
+        coverage += alpha[i];
+        if (previous) {
+          const difference = Math.abs(alpha[i] - previous[i]);
+          differences += difference;
+          largeChanges += Number(difference > 35 / 255);
+        }
+      }
+      previous = alpha;
+    }
+    return {
+      fsrEnabled, phases: phases.size, coverage: coverage / (32 * width * height),
+      averageChange: differences / (31 * width * height),
+      fractionChanging: largeChanges / (31 * width * height),
+    };
+  });
+
+  console.log(result);
+  assert.deepEqual(errors, []);
+  assert.ok(result.fsrEnabled && result.phases >= 5, 'Native FSR jitter phases must be exercised');
+  assert.ok(result.coverage > 0.04 && result.coverage < 0.9, 'Fixture must contain both clouds and gaps');
+  assert.ok(result.averageChange < 0.006 && result.fractionChanging < 0.008,
+    'Cloud history changed too much with the camera and weather held still');
+  console.log('PASS: cloud opacity is stable during native FSR jitter');
+} finally {
+  await browser.close();
+  server.close();
+}
