@@ -113,7 +113,7 @@ def glare_shield(k):
         k.label('LH   /   DEMIST' if side<0 else 'DEMIST   /   RH',.027,
                 local(0,.006,.142),(1,0,0),(0,.19,-.982),'decalLight')
     # Compact overhead flight-systems bridge at z=-8.48 tucked inside the canopy glazing width.
-    k.box('panelDark',(3.46,.11,.20),(0,3.68,-8.48),bevel=.012)
+    k.box('panelDark',(1.46,.11,.20),(0,3.68,-8.48),bevel=.012)
     k.box('metalDark',(1.26,.14,.42),(0,3.64,-8.36),rot=pitch(14),bevel=.016)
     k.box('panelGrey',(1.16,.03,.34),(0,3.57,-8.35),rot=pitch(14),bevel=.006)
     from . import cockpit as _ck

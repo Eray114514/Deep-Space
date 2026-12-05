@@ -34,6 +34,8 @@ const SEAT = {
   'seat-right': [-0.62, -0.30],
   'seat-right-close': [-0.66, -0.40, 34],
   'seat-up': [0, 0.62],
+  'seat-up-high': [0, 1.15],
+  'seat-left-up': [0.9, 0.35],
   'seat-side-left': [1.35, -0.05],
   'seat-side-right': [-1.35, -0.05],
   'seat-pedestal': [0, -0.95],

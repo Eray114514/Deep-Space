@@ -1,7 +1,7 @@
 // Expedition layout in metres, cabin deck at y=0 and bow toward -Z.
 // Authoring counterparts: isobath.py, expedition_decks.py and expedition_fitout.py.
 const dims = {
-  noseZ: -19.1, tailZ: 20.01, canopyFront: -12.7, canopyRear: -4.5,
+  noseZ: -20.75, tailZ: 20.01, canopyFront: -12.7, canopyRear: -4.5,
   rampHingeZ: 15.15, rampHingeY: -0.06, rampTopZ: 18.25, rampTopY: 2.22,
   rampToeZ: 18.588, rampToeY: 2.469, rampToeDy: 2.529, rampToeDz: 3.438,
   rampToeLen: 0.42, rampBulge: 0.32, rampThickness: 0.036,
