@@ -72,18 +72,6 @@ function groundOffset(field,c,lane,s,t,distance) {
   return 0;
 }
 
-// How deep the grass stands: 0 is cropped turf, 0.5 an ordinary meadow, 1 a
-// prairie to the waist. Tall-grass country and short are districts a few
-// kilometres across; inside one the sward still rises and falls every few
-// tens of metres. Asked at cell corners, so neighbouring cells agree.
-function swardDepth(p,dir) {
-  const region=p.R/2600, patch=p.R/170, fine=p.R/41;
-  const d=p.nD.noise(dir.x*region+71,dir.y*region-19,dir.z*region+5)*0.42
-    +p.nC.noise(dir.z*patch-33,dir.x*patch+8,dir.y*patch+61)*0.3
-    +p.nD.noise(dir.y*fine+3,dir.z*fine+90,dir.x*fine-47)*0.13;
-  return Math.min(1,Math.max(0,0.5+d));
-}
-
 // What a plant of grass makes of that depth, at s,t inside its cell. The
 // same arithmetic runs in vegetation-placement-wgsl.js.
 function swardScale(d,base,s,t,own) {
@@ -211,10 +199,11 @@ function describe(p,cell,field) {
   if (!wood && !shrub) p.colorAt(centre,h,0.08,64,tint).lerp(p.flora.grassTint,0.44).toArray(data,20);
   data[23]=biome==='forest' ? 0.7 : biome==='slime' || biome==='weird' ? 0 : 0.9;
   // A grass cell has no shrubs, trees or species split: those four slots
-  // hold the depth of the sward at its corners. Under a forest it stays low.
+  // hold the depth of the sward (planet.swardDepth) at its corners, where
+  // neighbouring cells agree. Under a forest it stays low.
   if (!wood && !shrub) for (let j=0;j<4;j++) {
     direction(face,x+(j&1),y+(j>>1),n,dir);
-    data[11+4*j]=swardDepth(p,dir)*(biome==='forest' ? 0.55 : 1);
+    data[11+4*j]=p.swardDepth(dir)*(biome==='forest' ? 0.55 : 1);
   }
   return {origin,data,seed};
 }

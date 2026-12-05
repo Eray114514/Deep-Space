@@ -352,6 +352,14 @@ struct VOut {
         gMeadow = (1.0 - aridW * 0.85) * (1.0 - dryW * 0.22) * (1.0 - chill)
           * (1.0 - smoothstep(U.uSlopeLo, U.uSlopeHi, slope)) * smoothstep(0.012, 0.05, t)
           * (1.0 - smoothstep(0.47, 0.61, t));
+        // The ground carries the tone of the grass that stands on it: cropped
+        // turf is a deeper green, a prairie gone to seed pales toward straw.
+        if (U.uStripeK < 0.001) {
+          let turf = 1.0 - smoothstep(0.0, 0.42, vExtra.z);
+          let seeded = smoothstep(0.5, 1.0, vExtra.z);
+          let sward = mix(mix(vec3f(1.0), vec3f(0.90, 0.98, 0.84), turf), vec3f(1.17, 1.08, 0.84), seeded);
+          base *= mix(vec3f(1.0), sward, gMeadow * (1.0 - smoothstep(0.22, 0.82, vExtra.w)));
+        }
         let tundra = mix(U.uRockC, base, 0.35) * vec3f(0.96, 0.94, 0.9);
         base = mix(base, tundra, chill * 0.7);
         forestW = max(smoothstep(0.3, 0.62, forestW * 0.75 + (moisture - 0.5) * 0.9

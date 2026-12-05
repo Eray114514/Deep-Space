@@ -551,7 +551,8 @@ export class Planet extends TerrainHeightField {
   }
 
   // Low-frequency tint masks baked per-vertex (they're smooth, so vertex
-  // resolution is fine): x=forest tint, y=blotch, z=stripe phase, w=woodland
+  // resolution is fine): x=forest tint, y=blotch, z=stripe phase (sward depth
+  // on temperate worlds), w=woodland
   // occupancy on living worlds or ember/crevasse/strata on other worlds.
   extrasAt(dir, h, maxFreq, out) {
     out.set(0, 0, 0, 0);
@@ -576,6 +577,9 @@ export class Planet extends TerrainHeightField {
     if (p.stripes) {
       const d = x * this.stripeAxis.x + y * this.stripeAxis.y + z * this.stripeAxis.z;
       out.z = Math.sin(d * this.stripeFreq + this.nA.noise(x * 4, y * 4, z * 4) * 1.9) * 0.5 + 0.5;
+    } else if (this.type === 'lush' || this.type === 'ocean') {
+      // a temperate world has no stripes: the slot carries the depth of its grass
+      out.z = this.swardDepth(dir, maxFreq);
     }
     if (this.liquid === 'lava') {
       const f = 1 - smoothstep(this.seaLevel + 2, this.seaLevel + this.hAmp * 0.22, h);
@@ -763,6 +767,18 @@ export class Planet extends TerrainHeightField {
 
   landMoisture(dir, maxFreq = 64) {
     return this.nC.fbm(dir.x + 11.3, dir.y - 4.1, dir.z + 7.7, 2.4, 3, 0.5, 2.15, maxFreq);
+  }
+
+  // How deep the grass stands: 0 is cropped turf, 0.5 an ordinary meadow, 1 a
+  // prairie to the waist. Tall-grass country and short are districts a few
+  // kilometres across; inside one the sward still rises and falls every few
+  // tens of metres. The grass field plants by it and the ground is toned by it.
+  swardDepth(dir, maxFreq = this.fullMaxFreq) {
+    const region = this.R / 2600, patch = this.R / 170, fine = this.R / 41;
+    const d = this.nD.noise(dir.x * region + 71, dir.y * region - 19, dir.z * region + 5) * 0.42 * frequencyBlend(region, maxFreq)
+      + this.nC.noise(dir.z * patch - 33, dir.x * patch + 8, dir.y * patch + 61) * 0.3 * frequencyBlend(patch, maxFreq)
+      + this.nD.noise(dir.y * fine + 3, dir.z * fine + 90, dir.x * fine - 47) * 0.13 * frequencyBlend(fine, maxFreq);
+    return clamp(0.5 + d, 0, 1);
   }
 
   woodlandCover(dir, landT, moisture, maxFreq) {
