@@ -12,6 +12,7 @@ export class UI {
     this.els = {
       system: $('sys-name'), systemCatalog: $('sys-catalog'), cosmicTime: $('cosmic-time'), seed: $('sys-seed'), planetCount: $('sys-planets'),
       hint: $('hint'), land: $('land-btn'), crosshair: $('crosshair'),
+      zoomIndicator: $('zoom-indicator'),
       interactPrompt: $('interact-prompt'),
       fade: $('fade'), stats: $('stats'), devFps: $('dev-fps'),
       loading: $('loading'), loadingText: $('loading-text'), loadingPercent: $('loading-percent'),
@@ -206,7 +207,7 @@ export class UI {
       ['RMB / SHIFT', '加力助推'],
       ['SPACE', '脉冲冲刺'],
       ['按住 Z / 中键', '自由视角（双击锁定）'],
-      ['自由视角 + 滚轮', '调节镜头距离'],
+      ['滚轮 / 中键点击', '缩放视野 / 重置正常'],
       ['V / F', '切换视角 / 起身入座'],
       ['L / SHIFT+L', '自动着陆 / 定高悬停'],
     ];
@@ -403,6 +404,15 @@ export class UI {
     this._interactPrompt = text;
     el.textContent = text;
     el.classList.toggle('hidden', !text);
+  }
+
+  setZoomIndicator(html) {
+    const el = this.els.zoomIndicator;
+    if (!el) return;
+    if (this._zoomIndicator === html) return;
+    this._zoomIndicator = html;
+    el.innerHTML = html;
+    el.classList.toggle('hidden', !html);
   }
 
   showHero(show = true, { fromSplash = false } = {}) {

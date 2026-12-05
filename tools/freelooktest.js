@@ -124,16 +124,19 @@ try {
     `chase camera orbits around hull (offset=${Math.hypot(...chaseOrbit.camPos).toFixed(1)}m, distToShip=${chaseOrbit.camToShipDist.toFixed(1)}m)`);
   check(chaseOrbit.crosshairHidden === true, 'crosshair hides during chase free-look orbit');
 
-  // 2. Scroll wheel adjusts chase orbit distance (0.6x..2.2x) instead of throttle.
-  await page.mouse.wheel(0, 420);
-  await waitFrames(2);
+  // 2. Scroll wheel adjusts chase orbit distance (0.55x..2.2x) instead of throttle.
+  await page.mouse.wheel(0, 240);
+  await page.mouse.wheel(0, 240);
+  await page.waitForTimeout(260);
+  await waitFrames(3);
   const zoomedOut = await readPose();
   check(zoomedOut.view.chaseZoom > 1.25 && zoomedOut.wheelImpulse === 0,
     `wheel-down zooms chase orbit out (${zoomedOut.view.chaseZoom.toFixed(2)}x) without throttle impulse`);
-  await page.mouse.wheel(0, -820);
-  await waitFrames(2);
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -240);
+  await page.waitForTimeout(260);
+  await waitFrames(3);
   const zoomedIn = await readPose();
-  check(zoomedIn.view.chaseZoom < 0.9 && zoomedIn.view.chaseZoom >= 0.6,
+  check(zoomedIn.view.chaseZoom < 0.9 && zoomedIn.view.chaseZoom >= 0.55,
     `wheel-up zooms chase orbit in (${zoomedIn.view.chaseZoom.toFixed(2)}x)`);
 
   // 3. KeyW still accelerates the ship along nav.quat while KeyZ free-look is held.
@@ -150,7 +153,7 @@ try {
   check(navDriftW < 1e-3,
     `KeyW during free-look leaves nav.quat invariant (${(navDriftW * 180 / Math.PI).toFixed(4)}°)`);
 
-  // 4. Release KeyZ -> smoothly recenters within 1 second.
+  // 4. Release KeyZ -> orbit angles recenter within 1 s, chaseZoom persists until MMB click reset.
   await page.keyboard.up('KeyZ');
   await page.waitForTimeout(950);
   await waitFrames(3);
@@ -158,9 +161,17 @@ try {
   check(chaseRecentered.view.freeLookActive === false
     && Math.abs(chaseRecentered.view.freeYaw) < 0.05
     && Math.abs(chaseRecentered.view.freePitch) < 0.05
-    && Math.abs(chaseRecentered.view.chaseZoom - 1) < 0.06
+    && chaseRecentered.view.chaseZoom < 0.92
+    && chaseRecentered.crosshairHidden === false
     && chaseRecentered.camToNavAngle < 0.06,
-  `chase free-look recenters cleanly within 1 s (yaw=${chaseRecentered.view.freeYaw}, pitch=${chaseRecentered.view.freePitch}, zoom=${chaseRecentered.view.chaseZoom}, camAngle=${(chaseRecentered.camToNavAngle * 180 / Math.PI).toFixed(2)}°)`);
+  `chase free-look recenters angles cleanly while keeping chaseZoom & crosshair (yaw=${chaseRecentered.view.freeYaw}, pitch=${chaseRecentered.view.freePitch}, zoom=${chaseRecentered.view.chaseZoom}, camAngle=${(chaseRecentered.camToNavAngle * 180 / Math.PI).toFixed(2)}°)`);
+  // Quick MMB click resets chaseZoom cleanly back to 1.0x.
+  await page.mouse.click(640, 360, { button: 'middle' });
+  await page.waitForTimeout(320);
+  await waitFrames(3);
+  const chaseZoomReset = await readPose();
+  check(Math.abs(chaseZoomReset.view.chaseZoom - 1) < 0.03,
+    `MMB click resets chaseZoom back to 1.0x (${chaseZoomReset.view.chaseZoom.toFixed(3)}x)`);
 
   // 5. Middle mouse button (MMB) hold also activates chase free-look.
   await page.mouse.move(400, 360);

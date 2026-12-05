@@ -1,5 +1,5 @@
-// Input controllers. SpaceControls: free-look + scroll-wheel flight where
-// speed scales with altitude (orbit→treetops on one wheel). WalkControls:
+// Input controllers. SpaceControls: free-look + keyboard/boost flight where
+// speed scales with altitude (mouse wheel controls view zoom). WalkControls:
 // first-person on a sphere — gravity points at the planet core and the
 // ground is the planet's own height function, not a mesh raycast.
 
@@ -194,9 +194,10 @@ export class SpaceControls {
     this.steerInput = { x: 0, y: 0 };
     this.angularVelocity = new THREE.Vector3();
     // ShipView replaces these after construction. They keep free-look from also
-    // steering, mouse-boosting, or firing wheel throttle impulses.
+    // steering or mouse-boosting, and route canvas wheel input to view zoom.
     this.canSteer = () => true;
     this.canMouseBoost = () => true;
+    this.steerScale = () => 1;
     this.onWheel = null;
     this.focus = null;               // planet (for RMB orbit / two-finger orbit)
 
@@ -318,7 +319,7 @@ export class SpaceControls {
   }
 
   captureSteering(dx, dy, sensitivity) {
-    const power = this.navigationPower;
+    const power = this.navigationPower * (this.steerScale ? this.steerScale() : 1);
     this.steerInput.x = clamp(this.steerInput.x + dx * sensitivity * power, -1, 1);
     this.steerInput.y = clamp(this.steerInput.y + dy * sensitivity * power, -1, 1);
     this.captureLookInput(dx * power, dy * power);
@@ -383,10 +384,7 @@ export class SpaceControls {
 
   wheel(e) {
     e.preventDefault();
-    if (!this.enabled) return;
-    if (this.onWheel?.(e)) return;
-    const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 120 : 1;
-    this.wheelImpulse += -e.deltaY * unit;
+    this.onWheel?.(e);
   }
 
   update(dt) {
