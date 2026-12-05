@@ -15,6 +15,7 @@ import { applyInteriorIrradiance, bakeInteriorIrradiance } from './halcyon/gfx/i
 import { applyProbeParallax, probeFrame } from './halcyon/gfx/probe-parallax.js';
 import { SHIPS } from './halcyon/ship/registry.js';
 import { setMaterialEnvironmentIntensity } from './pbr-materials.js';
+import { SEAT_SLIDE, seatSlideAt, seatTurnAt } from './ship-view.js';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const X = new THREE.Vector3(1, 0, 0);
@@ -974,14 +975,18 @@ export class Ship {
     }
     const moving = view && view.seatT < 1;
     const exitPhase = moving ? (view.seatArrived === 'walk' ? view.seatT : 1 - view.seatT) : Number(walking);
-    const travel = THREE.MathUtils.smoothstep(exitPhase, 0, 0.49);
+    // Empty, the seat stands at the back of its rails turned to face the cabin.
+    const travel = seatSlideAt(exitPhase);
+    const turn = seatTurnAt(exitPhase);
     const { seat, cassette } = this.int.cockpit;
-    const onRail = moving && travel > .001 && travel < .999;
+    const swivel = seat.userData.swivel;
+    if (swivel) swivel.rotation.y = Math.PI * turn;
+    const onRail = moving && ((travel > .001 && travel < .999) || (turn > .001 && turn < .999));
     if (onRail !== !!seat.userData.onRail) {
       this.emit(onRail ? 'seat-drive' : 'seat-latch', [0, this.def.dims.seatY, seat.position.z]);
       seat.userData.onRail = onRail;
     }
-    seat.position.z = seat.userData.drivingZ + travel * 0.48;
+    seat.position.z = seat.userData.drivingZ + travel * SEAT_SLIDE;
     cassette.rotation.x = -travel * 0.45;
     const input = this.lastInput;
     const cockpit = this.int.cockpit;

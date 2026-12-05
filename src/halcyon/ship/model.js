@@ -452,7 +452,9 @@ export function assembleShip(gltf, def, probes = null) {
   const cassette = take('flight-cassette');
   cockpitGroup.add(seat, cassette);
   seat.userData.drivingZ = seat.position.z;
-  if (stick) seat.attach(stick);
+  // Everything above the turntable turns with it, the stick on its armrest included.
+  seat.userData.swivel = seat.getObjectByName('pilot-seat-swivel') || null;
+  if (stick) (seat.userData.swivel || seat).attach(stick);
   if (throttle) cockpitGroup.add(throttle);
   // Sealed cabin bulkheads, bunks, lockers and fans sit completely inside the
   // exterior hull (cabin lighting is baked per-vertex + frozen spot shadow maps);
