@@ -17,6 +17,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { displayTexture } from './displays.js';
 import { getSharedPmremGenerator } from '../../shared-pmrem.js';
 import { makeCanopyGlass, bindGlass, reflectDisplay } from './cockpit/glass.js';
+import { makeScreenMaterial, bindScreen } from './cockpit/screen.js';
 import {
   barrierMaterial, haloMaterial, nozzleGlowGeometry, plumeGeometry, plumeMaterial,
 } from './fx.js';
@@ -488,14 +489,10 @@ export function assembleShip(gltf, def, probes = null) {
   intGroup.add(cockpitGroup);
 
   const screenMaterials = [];
-  const screenMaterial = (page, aspect) => {
-    const texture = displayTexture(page, aspect);
-    const material = new THREE.MeshStandardMaterial({
-      name: `screen-${page}`,
-      map: texture, emissiveMap: texture, emissive: 0xffffff, emissiveIntensity: 2.2,
-      color: 0x000000, metalness: 0, roughness: 0.35,
+  const screenMaterial = (page, width, height, seed) => {
+    const material = makeScreenMaterial(displayTexture(page, width / height), { x: width, y: height }, {
+      name: `screen-${page}`, probes, cabinLight: glassMaterial.uniforms.uCabinLight, seed,
     });
-    webgpuPort('ship-surface')?.(material);
     screenMaterials.push(material);
     return material;
   };
@@ -507,10 +504,11 @@ export function assembleShip(gltf, def, probes = null) {
     const kind = Number(match[1]);
     child.updateMatrix();
     child.matrix.decompose(position, quaternion, scale);
-    const page = screenMaterial(match[2], scale.x / scale.z);
+    const page = screenMaterial(match[2], scale.x, scale.z, kind + 1);
     child.traverse((object) => {
       if (!object.isMesh) return;
       object.material = page;
+      bindScreen(object, page, cockpitGroup);
       if (match[2] === 'attitude') reflectDisplay(glassMaterial, object);
       object.castShadow = false;
       object.receiveShadow = false;
