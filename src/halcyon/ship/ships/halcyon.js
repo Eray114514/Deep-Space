@@ -33,6 +33,8 @@ const blocks = [
   { x0: -2.84, x1: -1.42, z0: 4.82, z1: 5.34 },
   ...[-1, 1].map(s => ({ x0: s * 2.03 - 0.53, x1: s * 2.03 + 0.53, z0: 6.06, z1: 8.54 })),
   ...[-1, 1].map(s => ({ x0: s * 2.07 - 0.45, x1: s * 2.07 + 0.45, z0: 9.40, z1: 11.24 })),
+  // the ramp-bay portal bulkhead either side of the opening (ramp_bay.py Z_FACE, PORTAL)
+  ...[-1, 1].map(s => ({ x0: Math.min(s * 1.92, s * 2.80), x1: Math.max(s * 1.92, s * 2.80), z0: 14.82, z1: 15.60 })),
   { gate: true, x0: -2.65, x1: 2.65, z0: 15.01, z1: 15.69 },
 ];
 

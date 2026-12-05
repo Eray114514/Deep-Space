@@ -53,6 +53,7 @@ PALETTE = {
     'habDeck':    ((0.034, 0.037, 0.042), 0.15, 0.60),  # coated deck plates
     'habCarpet':  ((0.024, 0.022, 0.020), 0.0, 0.98),
     'habWood':    ((0.107, 0.047, 0.021), 0.0, 0.42),   # walnut veneer
+    'habSteel':   ((0.27, 0.275, 0.285), 1.0, 0.46),    # brushed stainless: counter and sink
     'habLeather': ((0.114, 0.042, 0.019), 0.0, 0.55),   # saddle leather
     'habLinen':   ((0.485, 0.451, 0.381), 0.0, 0.90),
     'habBlanket': ((0.042, 0.044, 0.050), 0.0, 0.95),

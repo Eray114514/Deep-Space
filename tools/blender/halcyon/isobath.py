@@ -414,7 +414,7 @@ def edge_limits(r, k, y=None):
         # Over the canopy the crown and the waist are broad rolls, not creases:
         # the roof pane and each side pane are single curved lights.
         # Forward of the post the waist rolls too, through the quarter lights.
-        c = canopy_weight(y) * (1 if k == 1 else _unit((-9.9 - y) / 0.7))
+        c = canopy_weight(y) * (1 if k == 1 else _ease((-9.9 - y) / 0.7))
         if c > 0:
             lim = tuple(blend(v, wide, c) for v, wide in zip(lim, (0.5, 0.5) if k == 1 else (0.35, 0.12)))
     return lim

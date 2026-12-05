@@ -61,6 +61,14 @@ const WALK = {
   'deck-seat-side': [1.15, -7.6, 1.5708, -0.35],
   'deck-cassette': [0.45, -7.9, -0.14, -0.6],   // stowed display and its starboard trunnion, standing
   'stair-top': [0.35, -5.1, -1.0, -0.55],
+  'stair-up': [0.25, -4.15, 0.55, 0.05],
+  'stair-up-r': [-0.25, -4.15, -0.55, 0.05],
+  'deck-grab': [0.2, -6.3, 2.2, -0.35],
+  'berth-lamp': [-1.55, -0.75, 0.3, -0.4],
+  'berth-curtain': [-0.9, 0.15, 2.07, -0.25],
+  'berth-curtain-wide': [0.6, -0.4, 1.5708, -0.1],
+  'berth-curtain-close': [-1.45, 0.45, 2.3, -0.35],
+  'galley-top': [1.55, 2.9, -1.5708, -0.5],
   'hab-fwd': [0, -2.2, 0, -0.08],
   'hab-aft': [0, -1.0, Math.PI, 0],
   'hab-desk': [0.2, 0.6, -1.2, -0.25],
@@ -113,6 +121,8 @@ try {
   await page.keyboard.press('KeyV');
   await wait(() => NMS.shipViewState().viewMode === 'cockpit' && NMS.shipViewState().viewBlend >= 0.999);
   if (args.includes('--night')) await page.evaluate(() => NMS._internals.ship.toggleCabinLights());
+  if (args.includes('--bunk')) await page.evaluate(() => { NMS._internals.ship.bunkLampsOn = true; });
+  if (flag('curtain')) await page.evaluate((v) => { const c = NMS._internals.ship.berthCurtain; if (v === 'drawn') c.set(true); else if (v !== 'stowed') { c.set(true); c.toggle(); c.update(Number(v) * 1.7); } }, flag('curtain'));
   await settle(2500);
   const baseFov = await page.evaluate(() => NMS._internals.camera?.fov ?? null);
   for (const name of wanted.filter((n) => SEAT[n])) {
@@ -145,6 +155,7 @@ try {
         const v = NMS._internals.shipView; v.walkPos.set(x, 0, z); v.walkYaw = yaw; v.walkPitch = pitch;
       }, WALK[name]);
       await settle(1000);
+      if (flag('pick')) console.log(name, JSON.stringify(await page.evaluate((px) => { const T = NMS._THREE, { ship, camera } = NMS._internals; const rc = new T.Raycaster(); rc.layers.enableAll(); ship.group.updateWorldMatrix(true, true); const inv = ship.group.matrixWorld.clone().invert(); return px.map(([x, y]) => { rc.setFromCamera(new T.Vector2(x / 800 - 1, 1 - y / 450), camera); return rc.intersectObject(ship.group, true).filter((h) => h.object.visible && !h.object.isSprite && !h.object.isPoints).slice(0, 2).map((h) => [h.object.name || h.object.parent?.name, h.object.material?.name, ...h.point.clone().applyMatrix4(inv).toArray().map((v) => +v.toFixed(2))]); }); }, flag('pick').split(';').map((q) => q.split(',').map(Number)))));
       await page.screenshot({ path: `${out}/${name}.png` });
       console.log('✓', name);
     }

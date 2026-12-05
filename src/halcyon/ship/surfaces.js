@@ -82,6 +82,8 @@ const SATIN = { relief: 'satin', interiorRelief: 'satin', rough: 0.03, noise: 0.
 FINISH.trim.inside = { color: [0.40, 0.41, 0.43], metalness: 1, roughness: 0.2, spec: SATIN };          // gunmetal frames and struts
 FINISH.metalDark.inside = { color: [0.30, 0.305, 0.32], metalness: 1, roughness: 0.26, spec: SATIN };   // gunmetal mechanical
 FINISH.metal.inside = { color: [0.56, 0.56, 0.57], metalness: 1, roughness: 0.2, spec: SATIN };         // bare titanium
+/* Brushed stainless for the galley counter: a wide flat sheet at mirror gloss only shows the room probe's texels. */
+FINISH.habSteel = { ...FINISH.metal, inside: { color: [0.42, 0.43, 0.44], metalness: 1, roughness: 0.46, spec: SATIN } };
 FINISH.panelGrey.inside = { color: [0.15, 0.155, 0.165], metalness: 0, roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.32, spec: SATIN };   // satin grey paint
 FINISH.panelDark.inside = { color: [0.022, 0.024, 0.027], metalness: 0, roughness: 0.62, clearcoat: 0.7, clearcoatRoughness: 0.3, spec: SATIN }; // satin black anti-glare
 FINISH['ceramic-print'] = FINISH.hull;
@@ -136,7 +138,7 @@ const INTERIOR_PALETTE = {
   // habitation deck
   habPanel: ['383b40', 0.52, 0], habCabinet: ['2a2c30', 0.45, 0], habFrame: ['2f3136', 0.5, 0.6], habFabric: ['3c3a3b', 0.92, 0],
   habHeadliner: ['4a4947', 0.95, 0], habDeck: ['34363a', 0.6, 0.15], habCarpet: ['2b2927', 0.98, 0],
-  habWood: ['5c3d28', 0.42, 0], habLeather: ['5f3a26', 0.55, 0], habLinen: ['b9b3a6', 0.9, 0], habBlanket: ['3a3b3f', 0.95, 0], habThrow: ['6b3628', 0.95, 0],
+  habSteel: ['7c7f84', 0.46, 1], habWood: ['5c3d28', 0.42, 0], habLeather: ['5f3a26', 0.55, 0], habLinen: ['b9b3a6', 0.9, 0], habBlanket: ['3a3b3f', 0.95, 0], habThrow: ['6b3628', 0.95, 0],
 };
 /* Scanned surface detail (assets/halcyon/surfacing, CC0): [set, metres per repeat,
    normal strength]. The detail map is grey with a mean of 0.8, so the colour is

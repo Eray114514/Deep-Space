@@ -18,6 +18,7 @@ import { webgpuPort } from '../../webgpu/registry.js';
 import { applyInteriorIrradiance } from '../gfx/interior-irradiance.js';
 import { applyProbeParallax } from '../gfx/probe-parallax.js';
 import { displayTexture } from './displays.js';
+import { createBerthCurtain } from './berth-curtain.js';
 
 export const CABIN_PROP_ROOT = '/assets/props/halcyon/';
 
@@ -243,5 +244,7 @@ export const CABIN_FITOUT = [
 
 /** Load every fitted prop; a missing file just leaves that spot empty. */
 export function installCabinFitout(ship) {
+  // The berth curtain is cloth made here, not a file: it is there at once.
+  try { ship.berthCurtain = createBerthCurtain(ship); } catch (error) { console.warn('[cabin-props] berth curtain:', error?.message || error); }
   return Promise.all(CABIN_FITOUT.map(({ prop, ...options }) => loadCabinProp(ship, prop, options)));
 }
