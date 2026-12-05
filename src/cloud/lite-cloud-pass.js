@@ -560,8 +560,9 @@ const marchShader = /* glsl */`
     if (t1 > t0) {
       t1 = min(t1, t0 + 900000.0);
       float span = t1 - t0;
-      vec2 weather = vec2(0.0), weatherA = vec2(0.0), weatherB = vec2(0.0);
-      float tWeather = -1e9;
+      vec2 weatherA = vec2(0.0), weatherB = vec2(0.0);
+      int weatherCell = -2;
+      const float weatherStep = 3500.0;
       vec3 sunNear = sunAt(ro + rd * t0, sunDirection);
       vec3 sunMid = sunAt(ro + rd * (t0 + span * 0.4), sunDirection);
       vec3 sunFar = sunAt(ro + rd * t1, sunDirection);
@@ -598,55 +599,32 @@ const marchShader = /* glsl */`
           dt *= mix(1.0, 0.34, inCloudSkin);
           dt = min(dt, t1 - t);
         }
-        // Exact 1-step stratified sample inside [t, t + dt] using one ray-constant
-        // jitter: consecutive samples stay strictly 1.00x..1.05x dt apart (zero
-        // 2x gaps), and every distance near/mid/far spans 100% of its local step
-        // (completely eliminating camera-locked concentric striping shells).
+        // Stratify each sample within its step using one phase per ray.
         float ts = t + dt * jitter;
         vec3 p = ro + rd * ts;
-        if (ts - tWeather > 3500.0 || ts < tWeather) {
-          if (ts - tWeather > 7000.0 || ts < tWeather) { tWeather = ts; weatherA = weatherAt(p); }
-          else { tWeather += 3500.0; weatherA = weatherB; }
-          weatherB = weatherAt(ro + rd * (tWeather + 3500.0));
+        // Keep weather and terrain lift fixed across jitter and refinements.
+        int cell = int(floor((ts - t0) / weatherStep));
+        float segment = t0 + float(cell) * weatherStep;
+        if (cell != weatherCell) {
+          weatherA = cell == weatherCell + 1 ? weatherB : weatherAt(ro + rd * segment);
+          weatherB = weatherAt(ro + rd * (segment + weatherStep));
+          weatherCell = cell;
         }
-        weather = mix(weatherA, weatherB, sat((ts - tWeather) / 3500.0));
+        vec2 weather = mix(weatherA, weatherB, sat((ts - segment) / weatherStep));
         float rp = length(p);
-        float above = rp - (uShellBase + weather.y + uShellDepth);
-        if (subRemaining == 0 && above > 200.0) {
-          t += clamp(0.75 * above / max(-dot(rd, p / rp), 0.10), dt, 5000.0);
-          prevTs = t;
-          wasEmpty = true; prevD = 0.0;
-          continue;
-        }
         float cov = weather.x;
-        // Skip quickly across genuinely clear synoptic zones.
-        if (subRemaining == 0 && cov < 0.025 && max(weatherA.x, weatherB.x) < 0.025) {
-          t += min(dt * 1.6, 2800.0);
-          prevTs = t;
-          wasEmpty = true; prevD = 0.0;
-          continue;
-        }
         float near = sat(1.0 - ts / 85000.0);
         gFootprint = ts * uPixelAngle;
         gSheet = ts * uSheetAngle;
         gStepFilter = dt * 0.44;
-        // Conservative Lipschitz ceiling skip: clears empty tower headroom above
-        // the deck from orbit without tunneling through nearby convective towers.
-        if (wasEmpty && subRemaining == 0) {
-          float over = rp - cloudCeiling(p, weather.y);
-          if (over > 240.0) {
-            t += clamp(0.75 * over / (max(-dot(rd, p / rp), 0.0) + 0.72), dt, min(4000.0, span * 0.04));
-            prevTs = t;
-            prevD = 0.0;
-            continue;
-          }
-        }
         gFarSmall = max(smoothstep(450.0, 1400.0, dt), smoothstep(650.0, 1800.0, gFootprint));
         gFarWide = max(smoothstep(2400.0, 6000.0, dt), smoothstep(1400.0, 3200.0, gFootprint));
         gFarSmall = max(gFarSmall, edgeOn);
         gFarWide = max(gFarWide, edgeOn * 0.7);
         int sampleLod = near > 0.0 ? 2 : 1;
-        float d = cov < 0.025 ? 0.0 : cloudDensity(p, cov, sampleLod, near, weather.y);
+        // A single empty point cannot bound the next step near a rising top.
+        float d = cov >= 0.025 && rp <= uShellBase + weather.y + uShellDepth
+          ? cloudDensity(p, cov, sampleLod, near, weather.y) : 0.0;
         float crown = gCrown;
         // Single-call-site entry skin refinement: back up to the last confirmed
         // empty sample prevTs and subdivide [prevTs, ts] into 2..4 fine sub-steps
@@ -925,11 +903,9 @@ const resolveShader = /* glsl */`
     }
     m1 /= 9.0;
     vec4 sigma = sqrt(max(m2 / 9.0 - m1 * m1, vec4(0.0)));
-    // Where an opaque surface hides or cuts into the cloud layer (e.g. a ridge
-    // or high-altitude foliage above uShellBase), never let stale sky-cloud
-    // history bleed onto the foreground object during camera motion or drift.
-    if (occluded > 0.5 && max(hi.r, max(hi.g, hi.b)) < 1e-4 && lo.a > 0.999) {
-      gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    // An empty footprint has no cloud surface to reproject.
+    if (max(hi.r, max(hi.g, hi.b)) < 1e-4 && lo.a > 0.999) {
+      gl_FragColor = spatial;
       return;
     }
     // Variance-guided neighbourhood box: bounds ghosting during fast turns and

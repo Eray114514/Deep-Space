@@ -364,10 +364,10 @@ fn sunAt(p: vec3f, sunDirection: vec3f) -> vec3f {
   if (t1 > t0) {
     t1 = min(t1, t0 + 900000.0);
     let span = t1 - t0;
-    var weather = vec2f(0.0);
     var weatherA = vec2f(0.0);
     var weatherB = vec2f(0.0);
-    var tWeather: f32 = -1e9;
+    var weatherCell: i32 = -2;
+    let weatherStep = 3500.0;
     let sunNear = sunAt(ro + rd * t0, sunDirection);
     let sunMid = sunAt(ro + rd * (t0 + span * 0.4), sunDirection);
     let sunFar = sunAt(ro + rd * t1, sunDirection);
@@ -400,47 +400,32 @@ fn sunAt(p: vec3f, sunDirection: vec3f) -> vec3f {
       }
       let ts = t + dt * jitter;
       let p = ro + rd * ts;
-      if (ts - tWeather > 3500.0 || ts < tWeather) {
-        if (ts - tWeather > 7000.0 || ts < tWeather) { tWeather = ts; weatherA = weatherAt(p); }
-        else { tWeather += 3500.0; weatherA = weatherB; }
-        weatherB = weatherAt(ro + rd * (tWeather + 3500.0));
+      // Reuse the same weather and terrain-lift samples at every jitter phase,
+      // including when the front-edge refinement backs up along the ray.
+      let cell = i32(floor((ts - t0) / weatherStep));
+      let segment = t0 + f32(cell) * weatherStep;
+      if (cell != weatherCell) {
+        if (cell == weatherCell + 1) { weatherA = weatherB; }
+        else { weatherA = weatherAt(ro + rd * segment); }
+        weatherB = weatherAt(ro + rd * (segment + weatherStep));
+        weatherCell = cell;
       }
-      weather = mix(weatherA, weatherB, sat((ts - tWeather) / 3500.0));
+      let weather = mix(weatherA, weatherB, sat((ts - segment) / weatherStep));
       let rp = length(p);
-      let above = rp - (U.uShellBase + weather.y + U.uShellDepth);
-      if (subRemaining == 0 && above > 200.0) {
-        t += clamp(0.75 * above / max(-dot(rd, p / rp), 0.10), dt, 5000.0);
-        prevTs = t;
-        wasEmpty = true; prevD = 0.0;
-        continue;
-      }
       let cov = weather.x;
-      if (subRemaining == 0 && cov < 0.025 && max(weatherA.x, weatherB.x) < 0.025) {
-        t += min(dt * 1.6, 2800.0);
-        prevTs = t;
-        wasEmpty = true; prevD = 0.0;
-        continue;
-      }
       let near = sat(1.0 - ts / 85000.0);
       gFootprint = ts * U.uPixelAngle;
       gSheet = ts * U.uSheetAngle;
       gStepFilter = dt * 0.44;
-      if (wasEmpty && subRemaining == 0) {
-        let over = rp - cloudCeiling(p, weather.y);
-        if (over > 240.0) {
-          t += clamp(0.75 * over / (max(-dot(rd, p / rp), 0.0) + 0.72), dt, min(4000.0, span * 0.04));
-          prevTs = t;
-          prevD = 0.0;
-          continue;
-        }
-      }
       gFarSmall = max(smoothstep(450.0, 1400.0, dt), smoothstep(650.0, 1800.0, gFootprint));
       gFarWide = max(smoothstep(2400.0, 6000.0, dt), smoothstep(1400.0, 3200.0, gFootprint));
       gFarSmall = max(gFarSmall, edgeOn);
       gFarWide = max(gFarWide, edgeOn * 0.7);
       let sampleLod: i32 = select(1, 2, near > 0.0);
       var d: f32 = 0.0;
-      if (cov >= 0.025) {
+      // Leave empty cells on the regular step grid. Jumping from a single
+      // empty sample can miss a rising cloud top and align the misses in bands.
+      if (cov >= 0.025 && rp <= U.uShellBase + weather.y + U.uShellDepth) {
         d = cloudDensity(p, cov, sampleLod, near, weather.y);
       }
       let crown = gCrown;
@@ -767,8 +752,10 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   }
   m1 /= 9.0;
   let sigma = sqrt(max(m2 / 9.0 - m1 * m1, vec4f(0.0)));
-  if (occluded > 0.5 && max(hi.r, max(hi.g, hi.b)) < 1e-4 && lo.a > 0.999) {
-    return vec4f(0.0, 0.0, 0.0, 1.0);
+  // With no current cloud in this footprint, reprojection has no surface to
+  // track. Reject detached history before it can drift through clear sky.
+  if (max(hi.r, max(hi.g, hi.b)) < 1e-4 && lo.a > 0.999) {
+    return spatial;
   }
   let clampDrive = max(smoothstep(0.25, 1.5, motion), occluded);
   let gamma = mix(1.85, 1.15, clampDrive);
