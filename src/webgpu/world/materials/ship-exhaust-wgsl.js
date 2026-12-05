@@ -10,6 +10,7 @@ ${struct('ShipExhaustUniforms', EXHAUST_LAYOUT)}
 @group(2) @binding(0) var<uniform> U: ShipExhaustUniforms;
 @group(2) @binding(1) var uNoise: texture_2d<f32>;
 @group(2) @binding(2) var uNoiseSampler: sampler;
+@group(3) @binding(0) var halfMinDepthTex: texture_2d<f32>;
 
 struct VOut {
   @builtin(position) position: vec4f,
@@ -37,7 +38,16 @@ ${EXHAUST_SHAPE_FN}
   out.vCamLocal = vec3f(dot(delta, bx), dot(delta, by), dot(delta, bz))
     / max(vec3f(dot(bx, bx), dot(by, by), dot(bz, bz)), vec3f(1e-8));
   out.vLocal = local;
-  out.vSide = sign(dot(cross(bx, by), bz));
+  let side = sign(dot(cross(bx, by), bz));
+  let len = U.uBox.z;
+  let kx = (U.uBox.x - BX0) / (len - Z_NEAR);
+  let ky = (U.uBox.y - BY0) / (len - Z_NEAR);
+  let kt = (BY0 + ky * (zm - Z_NEAR) - U.uBox.w) / (len - zm);
+  let cx = BX0 + kx * (out.vCamLocal.z - Z_NEAR);
+  let cy = min(BY0 + ky * (out.vCamLocal.z - Z_NEAR), U.uBox.w + kt * (len - out.vCamLocal.z));
+  let camInside = out.vCamLocal.z >= Z_NEAR - 0.08 && out.vCamLocal.z <= len + 0.08
+    && abs(out.vCamLocal.x) <= cx + 0.08 && abs(out.vCamLocal.y) <= cy + 0.08;
+  out.vSide = side * select(1.0, 2.0, camInside);
   let clip = frame.projectionMatrix * frame.viewMatrix * world;
   // Near cap: test a little nearer an axial camera (see exhaust.js).
   let toCamLocal = out.vCamLocal - local;
@@ -55,14 +65,27 @@ fn noiseAt(uv: vec2f, lod: f32) -> vec4f {
   return textureSampleLevel(uNoise, uNoiseSampler, uv, lod);
 }
 ${EXHAUST_CORE}
-@fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
+fn shadeExhaust(in: VOut, frontFacing: bool) -> vec4f {
+  if (!frontFacing && abs(in.vSide) < 1.5) { discard; }
   let ray = in.vLocal - in.vCamLocal;
   let rayLength = length(ray);
   if (rayLength < 1e-4) { discard; }
   let lod = clamp(log2(max(rayLength, 1.0) * 0.025), 0.0, 5.0);
-  let radiance = exhaustRadiance(in.vCamLocal, ray / rayLength, vec2f(in.position.x, frame.viewport.w - in.position.y), lod, in.vSide, 1.0 - f32(frontFacing));
+  let radiance = exhaustRadiance(in.vCamLocal, ray / rayLength, vec2f(in.position.x, frame.viewport.w - in.position.y), lod, sign(in.vSide), 1.0 - f32(frontFacing));
   if (max(radiance.r, max(radiance.g, radiance.b)) < 2e-4) { discard; }
   return radiance;
+}
+struct HalfOut {
+  @location(0) color: vec4f,
+  @location(1) depth: f32,
+}
+@fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
+  return shadeExhaust(in, frontFacing);
+}
+@fragment fn fs_half(in: VOut, @builtin(front_facing) frontFacing: bool) -> HalfOut {
+  let occluder = textureLoad(halfMinDepthTex, vec2i(in.position.xy), 0).r;
+  if (in.position.z < occluder * 0.999) { discard; }
+  return HalfOut(shadeExhaust(in, frontFacing), in.position.z);
 }
 `;
 
@@ -75,6 +98,7 @@ export function portShipExhaust(material) {
     attributes: [['position']],
     textures: [{ binding: 1, uniform: 'uNoise', kind: '2d', sampler: { binding: 2 } }],
     phase: 'transparent',
+    halfRes: true,
     state: { depthTest: true, depthWrite: false, cullMode: 'none', blend: 'premultiplied' },
     castShadow: false,
   };
