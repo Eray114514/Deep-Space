@@ -10,6 +10,7 @@ from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from halcyon import bake, cockpit, cockpit_shell, export, mats, probe, surfacing
+from halcyon import cockpit_avionics
 from halcyon.expedition_trim import cockpit_liner, fitted_cabin, galley_and_stowage, seat_back, stair_landing
 from halcyon.expedition_assemblies import (
     berth_fittings, field_equipment, gauge_mount, glare_shield,
@@ -105,7 +106,7 @@ def collect(kit,zone):
     kit.movers.clear()
 
 kit=Kit(palette,scene.collection)
-for fn in (gauge_mount, glare_shield, flight_deck, pedestal_controls, cockpit_liner, stair_landing, cockpit_shell.build):
+for fn in (cockpit_avionics.gauge_mount, glare_shield, cockpit_avionics.flight_deck, cockpit_liner, stair_landing, cockpit_shell.build):
     fn(kit)
     collect(kit,'cockpit')
 seat=Kit(palette,scene.collection)
