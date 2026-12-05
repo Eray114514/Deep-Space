@@ -43,6 +43,20 @@ PALETTE = {
     'wallPanel':  ((0.18, 0.19, 0.21), 0.05, 0.5),     # hard wall panels
     'wallSoft':   ((0.068, 0.076, 0.087), 0.0, 0.8),   # padded wall panels
     'ceilingPanel': ((0.26, 0.28, 0.30), 0.0, 0.72),
+    # ---- habitation deck (habitation.py); colours as the game's interior palette shows them,
+    # because the bake's bounce light takes its colour from here
+    'habPanel':   ((0.040, 0.044, 0.051), 0.0, 0.52),   # graphite composite panels
+    'habCabinet': ((0.023, 0.025, 0.030), 0.0, 0.45),   # joinery laminate, a shade under the panels
+    'habFrame':   ((0.030, 0.032, 0.037), 0.6, 0.50),  # dark anodised frames and trim
+    'habFabric':  ((0.045, 0.042, 0.044), 0.0, 0.92),   # charcoal wool wall pads
+    'habHeadliner': ((0.069, 0.067, 0.063), 0.0, 0.95),  # taupe suede: it is what the indirect light falls on
+    'habDeck':    ((0.034, 0.037, 0.042), 0.15, 0.60),  # coated deck plates
+    'habCarpet':  ((0.024, 0.022, 0.020), 0.0, 0.98),
+    'habWood':    ((0.107, 0.047, 0.021), 0.0, 0.42),   # walnut veneer
+    'habLeather': ((0.114, 0.042, 0.019), 0.0, 0.55),   # saddle leather
+    'habLinen':   ((0.485, 0.451, 0.381), 0.0, 0.90),
+    'habBlanket': ((0.042, 0.044, 0.050), 0.0, 0.95),
+    'habThrow':   ((0.147, 0.037, 0.021), 0.0, 0.95),   # rust wool
 }
 
 
@@ -158,6 +172,7 @@ def library(debug=False):
     lib['lampStrip'] = emissive('lampStrip', (0.75, 0.9, 1.0), 4.0, debug)
     lib['lampNeutral'] = emissive('lampNeutral', (1.0, 0.93, 0.84), 16.0, debug)
     lib['lampGuide'] = emissive('lampGuide', (0.55, 0.82, 1.0), 3.0, debug)
+    lib['lampHab'] = emissive('lampHab', (1.0, 0.86, 0.68), 9.0, debug)      # habitation cove and wash lamps
     lib['lampRed'] = emissive('lampRed', (1.0, 0.08, 0.04), 8.0, debug)
     lib['lampGreen'] = emissive('lampGreen', (0.1, 1.0, 0.3), 8.0, debug)
     return lib

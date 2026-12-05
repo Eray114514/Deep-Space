@@ -37,7 +37,7 @@ def mirror_to_three(path):
     bpy.data.images.remove(img)
 
 
-def render(scene, out_dir, width=2048, samples=96):
+def render(scene, out_dir, width=2048, samples=96, zones=None):
     scene.render.engine = 'CYCLES'
     scene.cycles.samples = samples
     scene.cycles.use_denoising = True
@@ -61,6 +61,8 @@ def render(scene, out_dir, width=2048, samples=96):
     scene.view_settings.view_transform = 'Standard'
     scene.view_settings.look = 'None'
     for name, eye in ZONES.items():
+        if zones is not None and name not in zones:
+            continue
         cam.location = G(*eye)
         path = '%s/probe-%s.hdr' % (out_dir, name)
         scene.render.filepath = path

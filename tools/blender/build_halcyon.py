@@ -9,12 +9,11 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from halcyon import bake, cockpit, cockpit_shell, export, mats, probe, surfacing
+from halcyon import bake, cockpit, cockpit_shell, export, habitation, mats, probe, surfacing
 from halcyon import cockpit_avionics
 from halcyon.expedition_trim import cockpit_liner, fitted_cabin, galley_and_stowage, seat_back, stair_landing
 from halcyon.expedition_assemblies import (
-    berth_fittings, field_equipment, gauge_mount, glare_shield,
-    pedestal_controls, work_desk_and_chair,
+    field_equipment, gauge_mount, glare_shield, pedestal_controls,
 )
 from halcyon.common import G
 from halcyon.interior import Kit
@@ -29,6 +28,8 @@ parser.add_argument('--sun', action='store_true')
 parser.add_argument('--exposure', type=float, default=0.0)
 parser.add_argument('--nodebug', action='store_true', help='omit the backface overlay in previews')
 parser.add_argument('--samples', type=int, default=64)
+parser.add_argument('--skip', default='', help='comma list of bake stages to leave out: probes, probe-cockpit, probe-cabin, occlusion, cockpit')
+parser.add_argument('--probe-width', type=int, default=2048, help='reflection probe width in pixels')
 args = parser.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else [])
 if not (args.export or args.preview):
     parser.error('supply --export or --preview')
@@ -122,7 +123,7 @@ for name,(parts,pivot) in seat.movers.items():
         o.data.transform(Matrix.Translation(G(*offset)))
     groups[name].extend(parts)
 living=Kit(palette,scene.collection)
-for fn in (cabin, fitted_cabin, galley_and_stowage, berth_fittings, work_desk_and_chair, field_equipment, surfacing.build):
+for fn in (cabin, fitted_cabin, galley_and_stowage, field_equipment, surfacing.build):
     fn(living)
     collect(living,'interior')
 
@@ -134,13 +135,13 @@ leaf.parts=[]
 
 for x,y,z,energy,color in [
         (0,3.21,-7.2,105,(.89,.94,1)),(0,2.8,-4.5,66,(1,.83,.60)),(0,3.88,-5.57,91,(.91,.90,.83)),
-        (1.1,2.74,.1,92,(1,.81,.55)),(-1.95,2.5,-.8,60,(1,.72,.49)),
-        (0,2.77,3.7,105,(1,.82,.62)),(0,2.68,8.7,135,(.76,.87,1))]:
+        (0,2.68,8.7,135,(.76,.87,1))]:
     bpy.ops.object.light_add(type='AREA',location=G(x,y,z))
     ob=bpy.context.object
     ob.data.energy=energy
     ob.data.color=color
     ob.data.size=1.7
+habitation.lights()      # the habitation deck is lit from its own fixtures
 
 nodes={}
 for name,objs in groups.items():
@@ -177,11 +178,18 @@ for i,s in enumerate((-1,1)):
 
 if args.export and not args.nobake:
     bake.setup(scene,args.samples)
+    skip=set(args.skip.split(','))
     probe.ZONES.update(cockpit=(0,2.54,-7.42),cabin=(.5,1.52,.25))
-    probe.render(scene,str(out),samples=args.samples)
-    interior=[ob for n,ob in nodes.items() if n in ('interior','cockpit','pilot-seat','flight-cassette','stick','throttle','light-switch','pressure-plug') or n.startswith(('locker-', 'door-'))]
+    if 'probes' not in skip:
+        probe.render(scene,str(out),width=args.probe_width,samples=args.samples,
+                     zones=[z for z in probe.ZONES if 'probe-'+z not in skip])
+    flight=('cockpit','pilot-seat','flight-cassette','stick','throttle')
+    interior=[ob for n,ob in nodes.items() if n in ('interior',*flight,'light-switch','pressure-plug') or n.startswith(('locker-', 'door-', 'bunk-lamp-'))]
+    if 'cockpit' in skip:
+        interior=[ob for ob in interior if ob.name not in flight]
     bake.bake_irradiance(scene,interior,args.samples)
-    bake.bake_occlusion(scene,[nodes[n] for n in ('exterior','ramp','wing-port','wing-stbd')],min(48,args.samples),distance=2.2)
+    if 'occlusion' not in skip:
+        bake.bake_occlusion(scene,[nodes[n] for n in ('exterior','ramp','wing-port','wing-stbd')],min(48,args.samples),distance=2.2)
 if args.export:
     isobath.far_shell()
     export.write(str(out/'halcyon.raw.glb'))
@@ -234,6 +242,14 @@ if args.preview:
         'door-hab': ((.30,1.55,2.30),(0,1.25,5.40),22),
         'door-close': ((.62,1.50,3.95),(.10,1.32,5.40),24),
         'airlock-close': ((.95,1.50,12.55),(.15,1.30,14.88),24),
+        'hab-aft': ((0,1.70,-1.0),(0,1.45,5.3),17),
+        'hab-fwd': ((0,1.70,4.3),(0,1.50,-3.0),17),
+        'hab-desk': ((.2,1.70,.6),(2.9,.95,-.45),17),
+        'hab-bunk': ((-.2,1.70,1.6),(-2.5,1.05,.25),17),
+        'hab-galley': ((.35,1.70,1.9),(2.7,1.15,3.5),17),
+        'hab-port': ((.9,1.70,2.2),(-3.3,1.25,3.6),17),
+        'hab-up': ((0,1.55,1.2),(0,2.98,2.4),17),
+        'hab-wall': ((1.9,1.55,-2.2),(3.4,1.45,-2.5),24),
     }
     args.preview.mkdir(parents=True,exist_ok=True)
     preview.setup_cycles(scene,args.samples)
@@ -247,6 +263,6 @@ if args.preview:
     for name in args.views.split(','):
         if name not in views:
             parser.error('unknown preview view '+name)
-        key.hide_render = not args.sun and name.split('-')[0] in ('mid','hold','pilot','galley','bunks','cockpit','door')
+        key.hide_render = not args.sun and name.split('-')[0] in ('mid','hold','pilot','galley','bunks','cockpit','door','hab')
         preview.aim(cam,*views[name])
         preview.render(str(args.preview/(name+'.png')))

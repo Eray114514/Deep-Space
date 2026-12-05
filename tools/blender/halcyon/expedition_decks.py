@@ -104,7 +104,7 @@ for x in [-0.84, 0.84]:
         bar('Stanchion', (x, y, z), (x, y, z + 0.87), 0.052, 0.052, grey)
         box('Stanchion foot', (x, y, z + 0.02), (0.12, 0.12, 0.04), dark, 0.008)
     box('Handrail wall flange', (x, -4.98, 3.63), (0.12, 0.06, 0.12), dark, 0.010)
-for y in [-2.98, 5.75, 9.4, 13.23]:
+for y in [5.75, 9.4, 13.23]:        # the habitation deck's own frames are in habitation.py
     for s in [-1, 1]:
         group = 'Port liner' if s < 0 else 'Cabin'
         x = 2.80 if y > 6 else 3.32
@@ -113,12 +113,6 @@ for y in [-2.98, 5.75, 9.4, 13.23]:
     group = 'Cabin'
     bar('Frame crown', (-x + 0.57, y, 4.82), (x - 0.57, y, 4.82), 0.17, 0.22, grey)
 group = 'Cabin'
-# Separate port-side sleeping room; partial partitions also reveal its human scale.
-box('Cabin end wall', (-2.04, -1.92, 2.77), (2.48, 0.15, 2.18), ivory)
-box('Cabin return wall', (-2.5, 1.64, 2.77), (1.62, 0.15, 2.18), ivory)
-box('Bed plinth', (-2.45, -0.30, 1.87), (1.20, 2.20, 0.38), wood)
-box('Full-size mattress', (-2.45, -0.30, 2.15), (1.16, 2.12, 0.27), sand, 0.09)
-
 for x in [-2.03, 2.08]:
     box('Workbench', (x, 7.3, 2.62), (1.02, 2.46, 0.14), wood)
     for y in [6.5, 9.8, 13.25]:

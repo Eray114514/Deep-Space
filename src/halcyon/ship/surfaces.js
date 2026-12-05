@@ -103,6 +103,21 @@ FINISH.deckTread = { tint: 0.16, rough: 0.10, grime: 0.16, noise: 0.08, wear: 0.
 FINISH.wallPanel = { tint: 0.08, rough: 0.06, grime: 0.04, noise: 0.05, wear: 0.25, bare: PRIMER, bareMetal: 0 };
 FINISH.wallSoft = { tint: 0.06, rough: 0.05, grime: 0.03, noise: 0.05 };
 FINISH.ceilingPanel = { tint: 0.06, rough: 0.04, grime: 0.02, noise: 0.04 };
+// Habitation deck (tools/blender/halcyon/habitation.py): graphite panels and dark frames,
+// charcoal wool pads, walnut joinery and saddle leather. Grain comes from the detail textures.
+FINISH.habPanel = { tint: 0.10, rough: 0.07, grime: 0.04, noise: 0.05, wear: 0.22, bare: PRIMER, bareMetal: 0 };
+FINISH.habCabinet = { tint: 0.06, rough: 0.06, grime: 0.03, noise: 0.04, wear: 0.10, bare: PRIMER, bareMetal: 0 };
+FINISH.habFrame = { tint: 0.06, rough: 0.08, grime: 0.05, noise: 0.05, wear: 0.15, bare: [0.50, 0.52, 0.56], bareMetal: 0.95 };
+FINISH.habFabric = { tint: 0.07, rough: 0.03, grime: 0.02, noise: 0.03 };
+FINISH.habHeadliner = { tint: 0.06, rough: 0.03, grime: 0.02, noise: 0.03 };
+FINISH.habDeck = { tint: 0.20, rough: 0.10, grime: 0.12, noise: 0.07, wear: 0.4, bare: [0.52, 0.54, 0.57], bareMetal: 0.9 };
+FINISH.habCarpet = { tint: 0, rough: 0, grime: 0.05, noise: 0.03 };
+FINISH.habWood = { tint: 0.10, rough: 0.08, grime: 0.02, noise: 0.05,
+  inside: { color: [0.205, 0.091, 0.034], metalness: 0, roughness: 0.42, clearcoat: 0.45, clearcoatRoughness: 0.22, spec: {} } };
+FINISH.habLeather = { tint: 0.06, rough: 0.06, grime: 0.04, noise: 0.06 };
+FINISH.habLinen = { tint: 0.04, rough: 0.03, grime: 0.02, noise: 0.03 };
+FINISH.habBlanket = { tint: 0.05, rough: 0.03, grime: 0.02, noise: 0.03 };
+FINISH.habThrow = { tint: 0.05, rough: 0.03, grime: 0.02, noise: 0.04 };
 FINISH.panelWhite.interiorRelief = 'anodized';   // the quilt reads as a dropped-ceiling grid inside
 const DEFAULT_FINISH = { tint: 0.1, rough: 0.1, grime: 0.1, noise: 0.08 };
 
@@ -118,6 +133,10 @@ const INTERIOR_PALETTE = {
   crateOrange: ['b8562a', 0.8, 0.1], fabricOrange: ['b8562a', 0.9, 0],
   deckPlate: ['55595e', 0.62, 0.15], deckRunner: ['303338', 0.58, 0.15], deckTread: ['6a6e73', 0.42, 0.9],
   wallPanel: ['767a80', 0.5, 0.05], wallSoft: ['4b5056', 0.8, 0], ceilingPanel: ['8d9196', 0.72, 0],
+  // habitation deck
+  habPanel: ['383b40', 0.52, 0], habCabinet: ['2a2c30', 0.45, 0], habFrame: ['2f3136', 0.5, 0.6], habFabric: ['3c3a3b', 0.92, 0],
+  habHeadliner: ['4a4947', 0.95, 0], habDeck: ['34363a', 0.6, 0.15], habCarpet: ['2b2927', 0.98, 0],
+  habWood: ['5c3d28', 0.42, 0], habLeather: ['5f3a26', 0.55, 0], habLinen: ['b9b3a6', 0.9, 0], habBlanket: ['3a3b3f', 0.95, 0], habThrow: ['6b3628', 0.95, 0],
 };
 /* Scanned surface detail (assets/halcyon/surfacing, CC0): [set, metres per repeat,
    normal strength]. The detail map is grey with a mean of 0.8, so the colour is
@@ -126,6 +145,9 @@ const DETAIL = {
   deckPlate: ['deck-coating', 0.9, 0.8], deckRunner: ['deck-coating', 0.9, 0.8],
   deckTread: ['tread-plate', 0.55, 1.0], wallPanel: ['panel-satin', 1.2, 0.5],
   wallSoft: ['leather-pad', 0.45, 0.9], ceilingPanel: ['ceiling-matte', 1.0, 0.5],
+  habPanel: ['panel-satin', 1.2, 0.5], habCabinet: ['panel-satin', 0.9, 0.4], habFabric: ['wall-weave', 0.42, 1.0], habHeadliner: ['wall-weave', 0.55, 0.8],
+  habDeck: ['deck-coating', 0.9, 0.8], habCarpet: ['carpet-loop', 0.7, 1.0], habWood: ['walnut', 0.9, 0.35],
+  habLeather: ['leather-pad', 0.4, 0.9], habLinen: ['linen-weave', 0.35, 0.8], habBlanket: ['wall-weave', 0.6, 1.0], habThrow: ['wall-weave', 0.5, 1.0],
 };
 const DETAIL_MEAN = 0.8;
 const detailLoader = new THREE.TextureLoader();
@@ -146,7 +168,7 @@ function detailTexture(set, kind, size) {
 /* display intensities: the file's values are tuned as Cycles light sources */
 const EMISSIVE = {
   'position-port': 1.7, 'position-starboard': 1.7, 'drive-slit': 1.40, 'radiator-core': 0.65, lampWarm: 1.26, lampCool: 1.24, lampAmber: 2.6, lampCyan: 1.5, lampStrip: 2.2,
-  lampNeutral: 1.5, lampGuide: 0.9, lampWhite: 4.0, lampRed: 5.0, lampGreen: 5.0, strobe: 0.05,
+  lampNeutral: 1.5, lampHab: 1.6, lampGuide: 0.9, lampWhite: 4.0, lampRed: 5.0, lampGreen: 5.0, strobe: 0.05,
   btnGreen: 1.8, btnAmber: 1.8, btnWhite: 1.8, engineCore: 3.2, screen: 1.0,
 };
 

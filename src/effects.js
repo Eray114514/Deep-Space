@@ -644,7 +644,7 @@ export class Ship {
         if (material.userData?.interiorIndirectScale) {
           material.userData.interiorIndirectScale.value = cabinInd;
         }
-        if (material.userData.lampBase !== undefined && /^lamp(Warm|Cool|Strip)$/.test(material.name)) {
+        if (material.userData.lampBase !== undefined && /^lamp(Warm|Cool|Strip|Hab)$/.test(material.name)) {
           material.emissiveIntensity = material.userData.lampBase * lampScale;
         }
         // Panel legends: a trace of glow by day, brought up as the cabin lights go down.
