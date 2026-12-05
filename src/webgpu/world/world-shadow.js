@@ -132,16 +132,29 @@ class Cascade extends ShadowSlice {
     body.worldPositionToLocal(origin, _local);
     _direction.setFromMatrixPosition(light.matrixWorld).sub(_target.setFromMatrixPosition(light.target.matrixWorld)).normalize();
     body.worldOffsetToLocal(_direction, _delta);
-    const cutoff = Math.min(0.0015, split / 100000);
-    if (refresh || this.incomplete || this.body !== body || this.split !== split ||
-        this.originLocal.distanceToSquared(_local) > (split * 0.045) ** 2 ||
-        this.lightLocal.distanceToSquared(_delta) > cutoff * cutoff) {
+    const radius = split * 1.07;
+    // The sun moves a little every frame. Drawn from the new angle each time,
+    // a map whose texel is a metre across lands differently on every leaf,
+    // and the shade under a wood boils while the camera stands still. Each
+    // slice holds the sun where it last drew it; redrawn from the same angle
+    // on the same lattice, what stands still casts the same shadow. The
+    // nearest slice has texels of a few centimetres and follows the sun
+    // closely, so shadows at arm's length still glide. A distant one waits
+    // until a tall tree's shade would have moved about a texel, a step too
+    // small to see from where that slice is used, taken every few seconds.
+    const texel = 2 * radius / resolution;
+    const hold = Math.min(0.02, Math.max(0.0002, (texel - 0.06) * 0.02));
+    const turned = this.body !== body || this.resolution !== resolution ||
+      this.lightLocal.distanceToSquared(_delta) > hold * hold;
+    if (refresh || this.incomplete || turned || this.split !== split ||
+        this.originLocal.distanceToSquared(_local) > (split * 0.045) ** 2) {
       this.body = body;
       this.split = split;
+      this.resolution = resolution;
       this.originLocal.copy(_local);
       this.orientation.copy(body.frameOrientation);
-      this.lightLocal.copy(_delta);
-      const radius = split * 1.07;
+      if (turned) this.lightLocal.copy(_delta);
+      body.localOffsetToWorld(this.lightLocal, _direction).normalize();
       const depth = Math.max(2200, radius + 18000);
       camera.position.copy(_direction).multiplyScalar(depth);
       camera.lookAt(this.snapLight.target.position);
