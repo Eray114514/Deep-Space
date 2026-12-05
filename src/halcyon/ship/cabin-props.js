@@ -136,7 +136,7 @@ function zoneEnvironment(ship, zone) {
  * `position` is in ship space (metres, +Y up, −Z forward, deck at 0);
  * `rotationY` turns the prop's −Z front about the vertical.
  */
-export function addCabinProp(ship, object, { zone = 'cabin', position = [0, 0, 0], rotationY = 0, name, screenPage = 'nav', pose = null } = {}) {
+export function addCabinProp(ship, object, { zone = 'cabin', position = [0, 0, 0], rotationY = 0, name, screenPage = 'nav', pose = null, tint = null } = {}) {
   const intGroup = ship.int?.group;
   if (!intGroup) return null;
   const parent = zone === 'cockpit' ? ship.int.cockpit?.group ?? intGroup : intGroup;
@@ -171,6 +171,8 @@ export function addCabinProp(ship, object, { zone = 'cabin', position = [0, 0, 0
     if (!source?.isMeshStandardMaterial) return source;
     if (clones.has(source)) return clones.get(source);
     const material = source.clone();
+    // Re-dye a trim to the cabin it stands in (linear multiplier on the baked colour).
+    if (tint?.[material.name]) material.color.multiply(new THREE.Color(...tint[material.name]));
     if (/^screen/.test(material.name) && !material.map) {
       // A prop screen shows a live ship page (redrawn with the cockpit's).
       const texture = displayTexture(screenPage, 1.6);
@@ -234,6 +236,8 @@ export const CABIN_FITOUT = [
   {
     prop: 'task-chair', position: [1.42, 0.008, -0.12], rotationY: -Math.PI / 2,
     pose: { slide: { shift: [0, 0, 0.06] }, swivel: { turn: [0, -0.55, 0] } },
+    // charcoal wool to sit with the habitation deck, not the pale blue-grey it was baked in
+    tint: { 'prop-fabric': [0.34, 0.33, 0.33] },
   },
 ];
 
