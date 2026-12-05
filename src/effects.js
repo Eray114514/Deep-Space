@@ -24,6 +24,7 @@ const SKY_SUNSET_TINT = new THREE.Color(1.35, 0.22, 0.035);
 // term, and the ceiling a snowball world's glare levels off at.
 const PLANET_FILL_GAIN = 36;
 const PLANET_FILL_CAP = 4.5;
+const COCKPIT_FILL = 2.4;
 const _fallbackSunColor = new THREE.Color(1.0, 0.93, 0.84);
 
 // The hero ship is authored in Blender (tools/blender/build_halcyon.py) and
@@ -638,12 +639,12 @@ export class Ship {
     const cabinEnv = radiance?.components?.reflections === false ? 0 : THREE.MathUtils.lerp(0.12, 1, cabin);
     const cabinInd = (radiance?.components?.indirect === false ? 0 : 1) * THREE.MathUtils.lerp(0.10, 1, cabin);
     const lampScale = THREE.MathUtils.lerp(0.04, 1, cabin);
-    const updateZoneMats = (set) => {
+    const updateZoneMats = (set, fill = 1) => {
       if (!set) return;
       for (const material of set) {
         setMaterialEnvironmentIntensity(material, cabinEnv);
         if (material.userData?.interiorIndirectScale) {
-          material.userData.interiorIndirectScale.value = cabinInd;
+          material.userData.interiorIndirectScale.value = cabinInd * fill;
         }
         if (material.userData.lampBase !== undefined && /^lamp(Warm|Cool|Strip|Hab)$/.test(material.name)) {
           material.emissiveIntensity = material.userData.lampBase * lampScale;
@@ -655,7 +656,9 @@ export class Ship {
       }
     };
     updateZoneMats(this.cabinMaterials);
-    updateZoneMats(this.cockpitMaterials);
+    // The flight deck's own lamps are few and small; its baked light is lifted so
+    // the seat, the consoles and the aft bulkhead read instead of sinking to black.
+    updateZoneMats(this.cockpitMaterials, COCKPIT_FILL);
     for (const light of this.interiorLights || []) {
       const level = light.userData.night ? 1 - cabin : THREE.MathUtils.lerp(0.08, 1, cabin);
       light.intensity = (light.userData.radianceBaseIntensity ?? light.intensity)
