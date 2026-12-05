@@ -481,6 +481,27 @@ struct VOut {
           * mix(vec3f(1.0), clamp(wide, vec3f(0.4), vec3f(2.0)), 0.65 * aerialK);
         gScanSlope += relief * aerialK * fineK * 0.8;
       }
+      // ---- the same scans once more, laid half a kilometre wide: crags and
+      // gullies look much alike at any size, and a mountainside several
+      // kilometres off is otherwise past the reach of every other lay.
+      let vistaK = U.uAerialReady * smoothstep(500.0, 2200.0, viewDist)
+        * (1.0 - smoothstep(110.0, 360.0, pixelMetres));
+      if (vistaK > 0.001) {
+        let qv = scanChart * U.uScanPhase[3].w + U.uScanPhase[3].xyz;
+        let uv = (vec2f(qv.y, -qv.x) + vec2f(U.uScanTile[3].y, -U.uScanTile[3].x)) * 0.125;
+        let vx = vec2f(scanDx.y, -scanDx.x) * U.uScanPhase[3].w * 0.125;
+        let vy = vec2f(scanDy.y, -scanDy.x) * U.uScanPhase[3].w * 0.125;
+        let steep = clamp(max(exposed, smoothstep(U.uSlopeLo * 0.6, U.uSlopeHi, slope))
+          + (1.0 - U.uEarthLike) + landDry * 0.6, 0.0, 1.0);
+        var vista = vec3f(0.0);
+        if (steep < 0.995) {
+          vista += aerialUnrepeated(2, uv, vec2f(0.0), vx, vy) / max(U.uAerialMean[2], vec3f(0.02)) * (1.0 - steep);
+        }
+        if (steep > 0.005) {
+          vista += aerialUnrepeated(3, uv, vec2f(0.0), vx, vy) / max(U.uAerialMean[3], vec3f(0.02)) * steep;
+        }
+        base *= mix(vec3f(1.0), clamp(vista, vec3f(0.45), vec3f(1.9)), vistaK * mix(0.45, 0.8, steep));
+      }
     }
     // Sheltered, low-gradient shores collect pale sand.
     let shoreHeight = hgt - U.uT0;
@@ -740,6 +761,7 @@ struct VOut {
       var albedo = vec3f(0.0);
       var ratio = vec3f(0.0);
       var meanMix = vec3f(0.0);
+      var stand = 0.0;
       var detail = vec4f(0.0);
       var relief = vec2f(0.0);
       for (var i = 0; i < 8; i++) {
@@ -747,6 +769,7 @@ struct VOut {
         let k = lw[i] / total;
         let mean = max(U.uNearMean[i], vec3f(0.02));
         albedo += col[i].rgb * k;
+        stand += col[i].a * k;
         ratio += col[i].rgb / mean * k;
         meanMix += mean * k;
         let lay = U.uNearLay[i];
@@ -766,7 +789,10 @@ struct VOut {
       // its brightness still follows the palette, which carries the shading.
       let truth = albedo * clamp(dot(palette, SCAN_LUMA) / max(dot(meanMix, SCAN_LUMA), 0.02), 0.6, 1.5);
       let trueK = U.uEarthLike * 0.85;
-      let scanned = mix(tinted, truth, trueK) * mix(1.0, detail.a, 0.7);
+      // What stands proud catches the light and what lies between is in its
+      // shade; the scan's own occlusion map is too gentle to say so.
+      let hollow = mix(1.0, mix(0.60, 1.10, smoothstep(0.12, 0.78, stand)), 1.0 - smoothstep(10.0, 40.0, viewDist));
+      let scanned = mix(tinted, truth, trueK) * mix(1.0, detail.a, 0.7) * hollow;
       diffuseColor = vec4f(mix(palette, scanned, nearK), diffuseColor.a);
       gSurfaceRoughness = detail.b;
       gNearK = nearK;
