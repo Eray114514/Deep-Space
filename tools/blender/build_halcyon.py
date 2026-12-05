@@ -224,6 +224,9 @@ if args.preview:
         'bunks': ((-.72,1.65,1.4),(-2.38,.95,-.55),22),
         'hold-aft': ((0,1.65,6.33),(0,1.23,14.8),21),
         'hold-bench': ((-.50,1.55,8.80),(-2.09,.93,7.35),23),
+        'door-hab': ((.30,1.55,2.30),(0,1.25,5.40),22),
+        'door-close': ((.62,1.50,3.95),(.10,1.32,5.40),24),
+        'airlock-close': ((.95,1.50,12.55),(.15,1.30,14.88),24),
     }
     args.preview.mkdir(parents=True,exist_ok=True)
     preview.setup_cycles(scene,args.samples)
