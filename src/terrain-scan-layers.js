@@ -78,7 +78,8 @@ async function scanMaps(scan, size, withHeight) {
   if (lay?.file) {
     try {
       // A bundle: 'DSG1', the byte lengths of three WebP images, then the images.
-      const response = await fetch(overrideDirectory + lay.file);
+      // a connection that stalls must not hold the whole ground back
+      const response = await fetch(overrideDirectory + lay.file, { signal: AbortSignal.timeout(20000) });
       if (!response.ok) throw new Error(`${lay.file}: ${response.status}`);
       const bytes = await response.arrayBuffer();
       const head = new DataView(bytes, 0, 16);
@@ -169,7 +170,7 @@ export function configureTerrainScans(renderer) {
     : globalThis.__NMS_DEV_SERVER__ && choice !== 'published' ? SCAN_OVERRIDES_LOCAL : SCAN_OVERRIDES_PUBLISHED;
   status.source = overrideDirectory;
   const probe = !overrideDirectory ? Promise.resolve(null)
-    : fetch(`${overrideDirectory}manifest.json`, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    : fetch(`${overrideDirectory}manifest.json`, { cache: 'no-cache', signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   probe.then((manifest) => {
     terrainScans.overrideLayers = manifest?.layers || {};
     loadSet(NEAR_SCANS, NEAR_SIZE, true, terrainScans.nearColor, terrainScans.nearDetail, terrainScans.nearMean, anisotropy)

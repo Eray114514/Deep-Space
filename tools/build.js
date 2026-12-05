@@ -1,4 +1,5 @@
 import { cp, glob, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseJs } from 'acorn';
@@ -21,7 +22,20 @@ for (const folder of ['src', 'vendor', 'assets', 'worlds']) {
 }
 
 const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));
-const BUILD_VERSION = pkg.version;
+// Every module URL carries this key, and browsers keep a module for hours by
+// its URL. The release number alone is not enough: a push that forgets to
+// raise it would leave players running yesterday's modules, or a mix of both.
+// So the key also names the commit being built.
+function commitKey() {
+  const fromHost = process.env.CF_PAGES_COMMIT_SHA || process.env.VERCEL_GIT_COMMIT_SHA;
+  if (fromHost) return fromHost.slice(0, 8);
+  try {
+    return execFileSync('git', ['rev-parse', '--short=8', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
+  } catch {
+    return Date.now().toString(36);
+  }
+}
+const BUILD_VERSION = `${pkg.version}-${commitKey()}`;
 
 // These are the public addon entry points imported by runtime source. Exact
 // import-map entries let the built site version those URLs as well as their
@@ -68,6 +82,9 @@ indexHtml = indexHtml.replace(
   importMapMatch[0],
   `<script type="importmap">\n${formattedImportMap}\n  </script>`,
 );
+// the entry module and the style sheets are named in index.html with the release number
+indexHtml = indexHtml.replaceAll(`?v=${pkg.version}"`, `?v=${BUILD_VERSION}"`);
+if (!indexHtml.includes(`src/main.js?v=${BUILD_VERSION}"`)) throw new Error('Build failed: the entry module is not versioned in index.html.');
 await writeFile(indexHtmlPath, indexHtml, 'utf8');
 
 // Cloudflare Pages / browsers cache JS modules by URL. When we fix a file
