@@ -155,6 +155,24 @@ fn terrainField(p: vec3f) -> f32 {
              mix(mix(terrainHash(cell + vec3f(0.0, 0.0, 1.0)), terrainHash(cell + vec3f(1.0, 0.0, 1.0)), w.x),
                  mix(terrainHash(cell + vec3f(0.0, 1.0, 1.0)), terrainHash(cell + vec3f(1.0, 1.0, 1.0)), w.x), w.y), w.z);
 }
+// The crowns of a wood seen from above. x: distance from the middle of the
+// nearest crown, in crown spacings; y: how far toward the sun this point lies
+// on that crown; z: a number that crown keeps to itself.
+fn canopyCrowns(p: vec3f, sun: vec3f) -> vec3f {
+  let corner = floor(p - 0.5);
+  var best = 9.0;
+  var toward = 0.0;
+  var own = 0.0;
+  for (var i = 0; i < 8; i++) {
+    let cell = corner + vec3f(f32(i & 1), f32((i >> 1) & 1), f32((i >> 2) & 1));
+    let a = terrainHash(cell);
+    let offset = p - cell - 0.25 - 0.5 * vec3f(a,
+      terrainHash(cell + vec3f(17.3, 5.1, 9.7)), terrainHash(cell + vec3f(3.9, 41.7, 23.3)));
+    let d = dot(offset, offset);
+    if (d < best) { best = d; toward = dot(offset, sun); own = fract(a * 57.31); }
+  }
+  return vec3f(sqrt(best), toward, own);
+}
 fn terrainRegionalField(p: vec3f) -> f32 {
   let broad = terrainField(p * 0.000035);
   let rotated = vec3f(dot(p, vec3f(0.36, 0.48, -0.8)),
@@ -274,6 +292,7 @@ struct VOut {
     let pixelMetres = max(length(dpdx(vLocalPos)), length(dpdy(vLocalPos)));
     var base: vec3f;
     var landForest = 0.0;
+    var canopyPaint = 0.0;       // share of this pixel painted as tree crowns seen from afar
     var landDry = 0.0;
     if (U.uHasSea > 0.5 && hgt < U.uT0) {
       let t = clamp(1.0 - (U.uT0 - hgt) / U.uSeaDepthSpan, 0.0, 1.0);
@@ -351,26 +370,65 @@ struct VOut {
         base *= 0.86 + 0.28 * moisture;
         forestW *= 0.85;
       }
-      base = mix(base, U.uForestC, forestW * 0.85 * vertexFieldFade);
-      let canopyCover = U.uEarthLike * smoothstep(0.08, 0.88, vExtra.w + (standField - 0.5) * 0.42)
-        * smoothstep(35.0, 310.0, viewDist);
-      if (canopyCover > 0.001) {
+      // The dark of forest country belongs to its trees. A clearing in the
+      // same wet climate is lush grass, not ground the colour of a wood.
+      let treed = mix(1.0, 0.3 + 0.7 * smoothstep(0.08, 0.55, vExtra.w), U.uEarthLike);
+      base = mix(base, U.uForestC, forestW * 0.85 * vertexFieldFade * treed);
+      let canopyReach = U.uEarthLike * smoothstep(35.0, 310.0, viewDist);
+      if (canopyReach * vExtra.w > 0.004) {
         let sunTangent = U.uCanopySun - nd * dot(nd, U.uCanopySun);
         let groveFrame = mat3x3f(0.36, 0.48, -0.8, -0.8, 0.60, 0.0, 0.48, 0.64, 0.60);
         let groveP = groveFrame * vLocalPos * 0.012 + standField * vec3f(2.3, -3.1, 1.7);
         let grove = terrainField(groveP);
         let coarse = 1.0 - smoothstep(12.0, 68.0, pixelMetres);
-        let q = groveFrame * groveP.yzx * 5.42 + grove * vec3f(-1.3, 1.6, 2.1);
-        let crown = terrainField(q);
-        let lit = crown - terrainField(q + groveFrame * (groveFrame * sunTangent).yzx * 0.58);
-        let fine = 1.0 - smoothstep(2.5, 14.0, pixelMetres);
-        let gaps = mix(0.84, 0.42 + 0.58 * smoothstep(0.18, 0.58, grove), coarse);
-        let shoulders = grove - terrainField(groveP + groveFrame * sunTangent * 0.264);
         let sunlight = smoothstep(-0.01, 0.30, dot(nd, U.uCanopySun)) * vMat.z;
-        let leaves = U.uCanopyC * max(0.22, 0.88 + (standField - 0.5) * 0.85
-          + coarse * ((grove - 0.5) * 1.1 + shoulders * 1.2 * sunlight)
-          + fine * ((crown - 0.5) * 0.86 + lit * 1.6 * sunlight));
-        base = mix(base, leaves, canopyCover * gaps);
+        let shoulders = grove - terrainField(groveP + groveFrame * sunTangent * 0.264);
+        // The edge of a wood is made of crowns, and so is its top. Where they
+        // can be told apart each crown is in the wood or out of it whole, lit
+        // on its sunward side, with the dark of the understorey between; a
+        // grove then ends in a ragged line of trees like the ones standing
+        // on it. Further off only its share of the ground is left.
+        let crowns = 1.0 - smoothstep(4.0, 12.0, pixelMetres);
+        // Too far for crowns, a wood still ends at an edge. The cover reaches
+        // this pixel smeared across a coarse mesh; cutting it against a field
+        // the size of a stand gives the wood back a frayed outline instead of
+        // a stain that fades into the grass.
+        let spread = clamp(vExtra.w * 1.3, 0.0, 1.0);
+        var canopyCover = mix(smoothstep(0.16, 0.74, spread + (standField - 0.5) * 0.2),
+          smoothstep(0.30, 0.66, spread + (grove - 0.5) * 0.55 + (standField - 0.5) * 0.25), coarse);
+        var relief = 0.0;
+        var standing = canopyCover;   // inside a wood, crown or the gap beside it
+        if (crowns > 0.001) {
+          // crowns stand where they fell, not in rows: bend the lattice they are counted on
+          let crownP = groveFrame * groveP.yzx * 8.3;
+          let c = canopyCrowns(crownP + (terrainField(crownP * 0.23 + 3.1) - 0.5) * vec3f(0.9, -0.8, 0.7)
+            + (grove - 0.5) * vec3f(-0.8, 1.0, 1.2), groveFrame * (groveFrame * sunTangent).yzx);
+          let member = smoothstep(-0.04, 0.04, vExtra.w - 0.22 - 0.36 * c.z);
+          let girth = 0.40 + 0.16 * fract(c.z * 7.13);
+          let disc = 1.0 - smoothstep(girth, girth + 0.2, c.x);
+          let closed = smoothstep(0.50, 0.72, vExtra.w);
+          canopyCover = mix(canopyCover, member * max(disc, closed), crowns);
+          standing = mix(standing, member, crowns);
+          relief = crowns * (mix(-0.48, 0.10 + (c.z - 0.5) * 0.26, disc)
+            + disc * (c.y * 1.5 - c.x * 0.3) * sunlight);
+        }
+        canopyCover *= canopyReach;
+        let gaps = 0.92;
+        let leaves = U.uCanopyC * max(0.22, 0.76 + (standField - 0.5) * 0.5
+          + coarse * ((grove - 0.5) * 0.4 + shoulders * 0.5 * sunlight) + relief);
+        // Seen from above a wood shows the ground between its crowns; seen
+        // along the ground the crowns stand in front of one another and it
+        // closes. A crown is about twice as tall a target from the side as
+        // from the top.
+        let rise = abs(dot(normalize(terrainDetailPosition()), nd));
+        let behind = min(1.8 * sqrt(max(1.0 - rise * rise, 0.0)) / max(rise, 0.04), 5.0);
+        // Only what is inside a wood closes, and a wood has an edge: closing
+        // the smeared cover itself drags every grove out into a long stain.
+        let stand = standing * 0.85 * canopyReach;
+        canopyPaint = max(canopyCover * gaps, 1.0 - pow(1.0 - stand, 1.0 + behind));
+        // From above a wood shows its shadowed gaps; from the side, the lit
+        // flanks of its crowns, which is the green a distant treeline has.
+        base = mix(base, leaves * (1.0 + 0.4 * smoothstep(0.6, 4.0, behind)), canopyPaint);
       }
       base = mix(base, U.uBlotchC, vExtra.y * vertexFieldFade);
       if (U.uStripeK > 0.001) {
@@ -675,7 +733,9 @@ struct VOut {
         }
         hue /= max(share, 1e-4);
         let lit = dot(diffuseColor.rgb, SCAN_LUMA) / max(dot(hue, SCAN_LUMA), 0.02);
-        diffuseColor = vec4f(mix(diffuseColor.rgb, hue * clamp(lit, 0.6, 1.5), farK * share / max(sum, 1e-4)), diffuseColor.a);
+        // what is painted as crowns is not ground, and keeps the crowns' colour
+        diffuseColor = vec4f(mix(diffuseColor.rgb, hue * clamp(lit, 0.6, 1.5),
+          farK * share / max(sum, 1e-4) * (1.0 - canopyPaint)), diffuseColor.a);
       }
       if (nearK > 0.001) {
 
@@ -810,6 +870,17 @@ struct VOut {
       // the blades had, so the sward does not end at a line.
       let blades = sward * grazing * smoothstep(20.0, 90.0, viewDist) * farK;
       diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), vec3f(0.88, 0.90, 0.74), blades), diffuseColor.a);
+    }
+    // Open country is not one colour to the horizon: it runs drier and paler
+    // over one rise, greener and darker in the next hollow, in swathes from a
+    // few hundred metres to a few kilometres across. Up close the scans carry
+    // the variety; this is what is left of it from far off and from the air.
+    let roamK = U.uEarthLike * smoothstep(250.0, 1500.0, viewDist) * (1.0 - canopyPaint) * (1.0 - gSnowW)
+      * (1.0 - smoothstep(U.uSlopeLo, U.uSlopeHi, slope)) * (1.0 - gSand);
+    if (roamK > 0.001 && !(U.uHasSea > 0.5 && hgt < U.uT0)) {
+      let roam = (terrainField(vLocalPos * 0.0011 + 5.3) - 0.5) * 0.7
+        + (terrainField(vLocalPos.zxy * 0.00027 + 1.9) - 0.5) * 0.9;
+      diffuseColor = vec4f(diffuseColor.rgb * (vec3f(1.0) + roam * vec3f(0.62, 0.42, 0.06) * roamK), diffuseColor.a);
     }
   }
   var roughnessFactor = U.roughness;

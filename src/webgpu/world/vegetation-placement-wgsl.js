@@ -37,7 +37,15 @@ export const generatePlant = /* wgsl */`
   let cell=cells[i/lanes]; let lane=i%lanes;
   let tree=u.config.y==1u; let shrub=u.config.y==2u;
   let seed=mixBits(bitcast<u32>(cell.corner.w) ^ ((lane+1u)*0x85ebca6bu) ^ (u.config.y*0xc2b2ae35u));
-  let density=select(select(cell.dx.w,cell.twist.w,tree),cell.dy.w,shrub);
+  var density=select(select(cell.dx.w,cell.twist.w,tree),cell.dy.w,shrub);
+  var crowd=cell.up.w;
+  if (tree) {
+    // One bit a tree: whether its own root is inside a grove. A tree cell has
+    // no grass or shrubs, and those two density slots hold the bits.
+    var bits=bitcast<u32>(cell.dx.w); var bit=lane;
+    if (lane>=32u) { bits=bitcast<u32>(cell.dy.w); bit=lane-32u; }
+    if (((bits>>bit)&1u)==0u) { density=cell.tint.x; crowd=0.0; }
+  }
   if (randomLane(seed,0u)>=density*u.range.z) { return; }
   if (tree) {
     let species=select(1u,0u,randomLane(seed,4u)<cell.tint.w)
@@ -53,7 +61,7 @@ export const generatePlant = /* wgsl */`
   var width=scale; var height=scale*(0.97+0.16*randomLane(seed,5u));
   if (tree) {
     scale=mix(0.7,1.3,variation);
-    width=scale*(1.0+0.85*cell.up.w); height=scale*(0.9+0.25*randomLane(seed,5u));
+    width=scale*(1.0+0.85*crowd); height=scale*(0.9+0.25*randomLane(seed,5u));
   } else if (shrub) {
     width=mix(0.45,1.15,variation); height=width;
   }
