@@ -85,6 +85,9 @@ FINISH.metal.inside = { color: [0.56, 0.56, 0.57], metalness: 1, roughness: 0.2,
 FINISH.panelGrey.inside = { color: [0.15, 0.155, 0.165], metalness: 0, roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.32, spec: SATIN };   // satin grey paint
 FINISH.panelDark.inside = { color: [0.022, 0.024, 0.027], metalness: 0, roughness: 0.62, clearcoat: 0.7, clearcoatRoughness: 0.3, spec: SATIN }; // satin black anti-glare
 FINISH['ceramic-print'] = FINISH.hull;
+// Console legend sheets (tools/blender/halcyon/avionics_plates.py): integrally
+// lit, so the light ink glows faintly and the panels stay readable in the dark.
+FINISH['avionics-print'] = { tint: 0, rough: 0, grime: 0, noise: 0.02, backlit: 0.10 };
 FINISH['Survey optics'] = { tint: 0, rough: 0, grime: 0.02, noise: 0.02, coat: 1.0, coatRough: 0.03, metalOverride: 0.86, roughOverride: 0.06 };
 FINISH.bellInner = { tint: 0, rough: 0, grime: 0.1, noise: 0.12, relief: 'brushed', glow: true, metalOverride: 0.94, roughOverride: 0.28 };
 FINISH.foliage = { tint: 0.15, rough: 0.08, grime: 0, noise: 0.05, side: THREE.DoubleSide };
@@ -661,6 +664,12 @@ export function createSurfaceLibrary() {
       material.color.copy(source.color);
       if (spec.colorBoost) material.color.multiplyScalar(spec.colorBoost);
       material.map = source.map;
+      if (spec.backlit && source.map) {
+        material.emissiveMap = source.map;
+        material.emissive.setRGB(1.0, 0.93, 0.82);
+        material.emissiveIntensity = spec.backlit;
+        material.userData.backlit = spec.backlit;      // Ship.updateLighting raises it at night
+      }
       material.normalMap = source.normalMap;
       if (source.normalMap) material.normalScale.copy(source.normalScale);
       material.roughness = spec.roughOverride ?? source.roughness;

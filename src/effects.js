@@ -619,6 +619,10 @@ export class Ship {
         if (material.userData.lampBase !== undefined && /^lamp(Warm|Cool|Strip)$/.test(material.name)) {
           material.emissiveIntensity = material.userData.lampBase * lampScale;
         }
+        // Panel legends: a trace of glow by day, brought up as the cabin lights go down.
+        if (material.userData.backlit) {
+          material.emissiveIntensity = material.userData.backlit * THREE.MathUtils.lerp(7, 1, cabin);
+        }
       }
     };
     updateZoneMats(this.cabinMaterials);
