@@ -12,7 +12,9 @@ export function fieldSpecies(planet,variants) {
       const start=performance.now();
       const input={type:planet.type,seed:planet.seed+':field-variants-v1',intSeed:planet.intSeed^0xe21c};
       const palette=planet.floraPal || floraPalette(planet,makeRng(planet.seed+':flora'));
-      const set=buildTreeSpecies(input,palette);
+      // the planet's own set is its mature trees; this one is the same two
+      // species as a mid-storey tree and a sapling
+      const set=buildTreeSpecies(input,palette,{companion:flora.trees});
       set.buildMs=performance.now()-start;
       set.dispose=()=>disposeTreeSpecies(set);
       flora.fieldTrees=set;

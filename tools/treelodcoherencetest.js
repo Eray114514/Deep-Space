@@ -72,6 +72,47 @@ for (const type of ['lush', 'ocean', 'exotic']) {
       const nearColors = leafColorSet(sp.geometries.near);
       const midColors = leafColorSet(sp.geometries.mid);
       assert.ok(nearColors.size > 10 && midColors.size > 5);
+
+      // What each level costs: a mature tree stays inside the triangle budget
+      // the tree field was sized for.
+      const tris = (g) => g.index.count / 3;
+      assert.ok(tris(sp.geometries.near) <= 24000, `${sp.name} near ${tris(sp.geometries.near)} triangles`);
+      assert.ok(tris(sp.geometries.mid) <= 3600, `${sp.name} mid ${tris(sp.geometries.mid)} triangles`);
+      assert.ok(tris(sp.geometries.far) <= 1050, `${sp.name} far ${tris(sp.geometries.far)} triangles`);
+
+      // The crown as seen from overhead, for whoever paints woodland.
+      assert.ok(sp.crown.radius > 1 && sp.crown.height > sp.crown.base && sp.crown.cover > 0.3 && sp.crown.cover <= 1,
+        `${sp.name}: crown measurements ${JSON.stringify(sp.crown)}`);
+      assert.ok(sp.crown.color.length === 3 && sp.crown.color.every((v) => v > 0 && v < 1), `${sp.name}: crown colour`);
+    }
+
+    // The same seed grows the same trees, vertex for vertex.
+    const again = buildTreeSpecies(planet, palette);
+    try {
+      trees.species.forEach((sp, slot) => {
+        for (const level of ['near', 'far']) {
+          const a = sp.geometries[level].getAttribute('position').array;
+          const b = again.species[slot].geometries[level].getAttribute('position').array;
+          assert.ok(a.length === b.length && a.every((v, i) => v === b[i]), `${sp.name} ${level} is not deterministic`);
+        }
+      });
+    } finally {
+      disposeTreeSpecies(again);
+    }
+
+    // The tree field's second set is the same two species at the younger
+    // stages: a mid-storey tree and a sapling, each well under its parent.
+    const under = buildTreeSpecies({ ...planet, seed: planet.seed + ':field-variants-v1' }, palette, { companion: trees });
+    try {
+      assert.deepEqual(under.species.map((sp) => sp.name), trees.species.map((sp) => sp.name));
+      assert.deepEqual(under.species.map((sp) => sp.stage), ['mid', 'young']);
+      under.species.forEach((sp, slot) => {
+        const mature = trees.species[slot];
+        assert.ok(sp.height < mature.height * 0.85, `${sp.name} ${sp.stage} ${sp.height.toFixed(1)} m is not under its ${mature.height.toFixed(1)} m parent`);
+        assert.ok(sp.geometries.near.index.count < mature.geometries.near.index.count, `${sp.name} ${sp.stage} costs more than its parent`);
+      });
+    } finally {
+      disposeTreeSpecies(under);
     }
 
     // Shadow depth material must NOT contain gl_FragCoord screen-door dither!

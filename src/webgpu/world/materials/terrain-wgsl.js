@@ -391,12 +391,16 @@ struct VOut {
         let coarse = 1.0 - smoothstep(12.0, 68.0, pixelMetres);
         let sunlight = smoothstep(-0.01, 0.30, dot(nd, U.uCanopySun)) * vMat.z;
         let shoulders = grove - terrainField(groveP + groveFrame * sunTangent * 0.264);
-        // The edge of a wood is made of crowns, and so is its top. Where they
-        // can be told apart each crown is in the wood or out of it whole, lit
-        // on its sunward side, with the dark of the understorey between; a
-        // grove then ends in a ragged line of trees like the ones standing
-        // on it. Further off only its share of the ground is left.
+        // The edge of a wood is made of crowns. Where they can be told apart
+        // each crown is in the wood or out of it whole, so a grove ends in a
+        // ragged line like the trees standing on it. Further off only its
+        // share of the ground is left.
         let crowns = 1.0 - smoothstep(4.0, 12.0, pixelMetres);
+        // Out to a kilometre the trees themselves are the canopy, and what
+        // shows between them is the floor of the wood in their shade. Painting
+        // crowns there put discs on the ground under real trees. Past that the
+        // trees thin out and the ground takes the canopy over from them.
+        let canopyFar = smoothstep(900.0, 2800.0, viewDist);
         // Too far for crowns, a wood still ends at an edge. The cover reaches
         // this pixel smeared across a coarse mesh; cutting it against a field
         // the size of a stand gives the wood back a frayed outline instead of
@@ -412,17 +416,16 @@ struct VOut {
           let c = canopyCrowns(crownP + (terrainField(crownP * 0.23 + 3.1) - 0.5) * vec3f(0.9, -0.8, 0.7)
             + (grove - 0.5) * vec3f(-0.8, 1.0, 1.2), groveFrame * (groveFrame * sunTangent).yzx);
           let member = smoothstep(-0.04, 0.04, vExtra.w - 0.22 - 0.36 * c.z);
-          let girth = 0.40 + 0.16 * fract(c.z * 7.13);
-          let disc = 1.0 - smoothstep(girth, girth + 0.2, c.x);
-          let closed = smoothstep(0.50, 0.72, vExtra.w);
-          canopyCover = mix(canopyCover, member * max(disc, closed), crowns);
+          canopyCover = mix(canopyCover, member, crowns);
           standing = mix(standing, member, crowns);
-          relief = crowns * (mix(-0.48, 0.10 + (c.z - 0.5) * 0.26, disc)
-            + disc * (c.y * 1.5 - c.x * 0.3) * sunlight);
+          relief = crowns * -0.30 * (1.0 - canopyFar);
         }
         canopyCover *= canopyReach;
         let gaps = 0.92;
-        let leaves = U.uCanopyC * max(0.22, 0.76 + (standField - 0.5) * 0.5
+        // In shade the floor is lit by the sky alone, which turns a leaf
+        // green toward teal; the understorey is warmer than that.
+        let understorey = mix(vec3f(1.0), vec3f(1.04, 0.95, 0.8), crowns * (1.0 - canopyFar));
+        let leaves = U.uCanopyC * understorey * max(0.22, 0.76 + (standField - 0.5) * 0.5
           + coarse * ((grove - 0.5) * 0.4 + shoulders * 0.5 * sunlight) + relief);
         // Seen from above a wood shows the ground between its crowns; seen
         // along the ground the crowns stand in front of one another and it

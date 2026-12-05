@@ -19,6 +19,9 @@ import { Planet } from '../src/planet.js';
 import { buildFlora } from '../src/flora.js';
 import { canonicalHomeBody } from './canonical-planet-fixture.js';
 import { makeRng } from '../src/rng.js';
+import { buildTreeSpecies } from '../src/vegetation/tree-species.js';
+import { fieldSpecies } from '../src/vegetation/field-species.js';
+import { SPECIES } from '../src/vegetation/procgen/species.js';
 
 const params = new URLSearchParams(location.search);
 const W = 1280, H = 720;
@@ -38,7 +41,7 @@ const planet = new Planet({ seed: spec.seed, name: spec.name, posUniv: new THREE
   isMoon: spec.isMoon, radius: spec.radius, atmosphere: spec.atmosphere, clouds: spec.clouds,
   formation: spec.formation, ringSystem: spec.ringSystem, tuning: type ? {} : home.tuning });
 const t0 = performance.now();
-const flora = buildFlora(planet);
+const flora = planet.flora = buildFlora(planet);
 const buildMs = performance.now() - t0;
 const trees = flora.trees;
 
@@ -65,18 +68,25 @@ const ground = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000).rotateX(-Math.
 ground.receiveShadow = true;
 scene.add(ground);
 
-const foliageMat = new THREE.MeshLambertMaterial({ map: trees.atlas, vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide });
-const shrubMat = new THREE.MeshLambertMaterial({ map: trees.atlas, vertexColors: true, alphaTest: 0.22, side: THREE.DoubleSide });
 // game multiplies bark by 3.4 on WebGPU; mimic in the gallery
-foliageMat.onBeforeCompile = (s) => {
-  s.vertexShader = s.vertexShader.replace('#include <uv_pars_vertex>', '#include <uv_pars_vertex>\nvarying float vBark;')
-    .replace('#include <uv_vertex>', '#include <uv_vertex>\nvBark = step(uv.x, 0.5);');
-  s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vBark;')
-    .replace('#include <alphatest_fragment>', 'diffuseColor.rgb *= mix(1.0, 3.4, vBark);\n#include <alphatest_fragment>');
-};
+function treeMaterial(atlas) {
+  const m = new THREE.MeshLambertMaterial({ map: atlas, vertexColors: true, alphaTest: 0.4, side: THREE.DoubleSide });
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace('#include <uv_pars_vertex>', '#include <uv_pars_vertex>\nvarying float vBark;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvBark = step(uv.x, 0.5);');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vBark;')
+      .replace('#include <alphatest_fragment>', 'diffuseColor.rgb *= mix(1.0, 3.4, vBark);\n#include <alphatest_fragment>');
+  };
+  noFlip(m);
+  m.userData.depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: atlas, alphaTest: 0.4, side: THREE.DoubleSide });
+  return m;
+}
+const materials = new Map();
+const materialFor = (atlas) => { if (!materials.has(atlas)) materials.set(atlas, treeMaterial(atlas)); return materials.get(atlas); };
+const shrubMat = new THREE.MeshLambertMaterial({ map: trees.atlas, vertexColors: true, alphaTest: 0.22, side: THREE.DoubleSide });
 const grassMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
 // like the game's foliage shaders: a card or blade keeps one lighting normal on both faces
-const noFlip = (m) => {
+function noFlip(m) {
   const prev = m.onBeforeCompile;
   m.onBeforeCompile = (s) => {
     prev?.(s);
@@ -85,9 +95,10 @@ const noFlip = (m) => {
       'vec3 normal = normalize( vNormal );\n' +
       'vec3 nonPerturbedNormal = normal;');
   };
-};
-[foliageMat, shrubMat, grassMat].forEach(noFlip);
-const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: trees.atlas, alphaTest: 0.4, side: THREE.DoubleSide });
+}
+[shrubMat, grassMat].forEach(noFlip);
+const foliageMat = materialFor(trees.atlas);
+const depthMat = foliageMat.userData.depth;
 
 const tris = (g) => (g.index ? g.index.count : g.attributes.position.count) / 3;
 const group = new THREE.Group();
@@ -97,9 +108,15 @@ const camera = new THREE.PerspectiveCamera(60, W / H, 0.05, 8000);
 function addPlant(geometry, x, z, rot = 0, s = 1, material = foliageMat) {
   const m = new THREE.Mesh(geometry, material);
   m.position.set(x, 0, z); m.rotation.y = rot; m.scale.setScalar(s);
-  m.castShadow = true; m.receiveShadow = true; m.customDepthMaterial = depthMat;
+  m.castShadow = true; m.receiveShadow = true; m.customDepthMaterial = material.userData.depth || depthMat;
   group.add(m);
   return m;
+}
+// a person-high post, for scale
+function addPost(x, z) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.8, 0.25).translate(0, 0.9, 0), new THREE.MeshLambertMaterial({ color: 0xd8482c }));
+  m.position.set(x, 0, z); m.castShadow = true;
+  group.add(m);
 }
 // grass field like the game: ~6 patches per m2, jittered grid, random yaw,
 // tint = ground colour lerped 0.44 toward the planet's grass tint
@@ -129,8 +146,81 @@ function addGrass(geometry, x0, z0, x1, z1, perM2 = 6, seed = 'g') {
   return im;
 }
 
-const species = [...trees.species, trees.shrub];
 const VIEWS = {};
+// ?catalog=ash,oak (or all): each named species at its three stages, grown on
+// this planet's palette, on its own and as a small wood at true proportions.
+const catalog = params.get('catalog');
+const catalogInfo = [];
+if (catalog) {
+  const names = catalog === 'all' ? Object.keys(SPECIES).filter(n => n !== 'bush') : catalog.split(',');
+  const input = { seed: planet.seed + ':gallery', intSeed: planet.intSeed, type: planet.type };
+  for (const name of names) {
+    const a = buildTreeSpecies(input, planet.floraPal, { names: [name, name], stages: ['tall', 'mid'] });
+    const b = buildTreeSpecies(input, planet.floraPal, { names: [name, name], stages: ['young', 'young'] });
+    const stages = [a.species[0], a.species[1], b.species[0]].map((sp, k) => ({ ...sp, material: materialFor(k < 2 ? a.atlas : b.atlas) }));
+    const [tall, mid, young] = stages;
+    catalogInfo.push(...stages.map(sp => ({ name: sp.name, stage: sp.stage, height: sp.height, width: sp.width, crown: sp.crown,
+      tris: Object.fromEntries(Object.entries(sp.geometries).map(([k, g]) => [k, (g.index ? g.index.count : g.attributes.position.count) / 3])) })));
+    const h = tall.height, w = Math.max(tall.width / 2.2 * 2, 4);
+    VIEWS[name + '-stages'] = () => {
+      const gap = w * 0.75 + 2;
+      addPlant(tall.geometries.near, -gap, 0, 0.4, 1, tall.material);
+      addPlant(mid.geometries.near, gap * 0.35, 0, 1.3, 1, mid.material);
+      addPlant(young.geometries.near, gap * 1.15, 0, 2.2, 1, young.material);
+      addPost(-gap + 2.5, 2);
+      const d = Math.max(h * 1.05, gap * 2.2);
+      camera.position.set(0, h * 0.42, d); camera.lookAt(0, h * 0.47, 0); camera.fov = 56;
+    };
+    VIEWS[name + '-side'] = () => {
+      addPlant(tall.geometries.near, 0, 0, 2.1, 1, tall.material);
+      addPost(2.5, 2);
+      const d = Math.max(h * 0.8, w * 1.25);
+      camera.position.set(d * 0.75, h * 0.3, d * 0.66); camera.lookAt(0, h * 0.54, 0); camera.fov = 56;
+    };
+    VIEWS[name + '-under'] = () => {
+      addPlant(tall.geometries.near, 0, 0, 0.4, 1, tall.material);
+      camera.position.set(w * 0.3 + 1.5, 1.7, w * 0.3 + 1.5); camera.lookAt(0, h * 0.7, 0); camera.fov = 78;
+    };
+    VIEWS[name + '-top'] = () => {
+      addPlant(tall.geometries.near, 0, 0, 0.4, 1, tall.material);
+      addPlant(mid.geometries.near, w * 1.1, 0, 0.4, 1, mid.material);
+      addPlant(young.geometries.near, w * 1.1, w * 0.8, 0.4, 1, young.material);
+      camera.position.set(w * 0.4, h + w * 2.2, 0.01); camera.lookAt(w * 0.4, 0, 0); camera.fov = 40;
+    };
+    VIEWS[name + '-lods'] = () => {
+      const sx = w * 1.05 + 1;
+      ['near', 'mid', 'far', 'horizon'].forEach((lvl, i) => addPlant(tall.geometries[lvl], (i - 1.5) * sx, 0, 0.4, 1, tall.material));
+      camera.position.set(0, h * 0.5, Math.max(h * 1.1, sx * 2.6)); camera.lookAt(0, h * 0.5, 0);
+    };
+    // a wood at true proportions: no stretching, a tree every seven metres or so
+    const stand = (count, span, rngTag) => {
+      const rng = makeRng('gallery-wood-' + name + rngTag);
+      const placed = [];
+      for (let i = 0; i < count * 30 && placed.length < count; i++) {
+        const x = (rng() - 0.5) * span, z = (rng() - 0.5) * span, pick = rng();
+        const sp = pick < 0.5 ? tall : pick < 0.82 ? mid : young;
+        const s = 0.8 + rng() * 0.4, need = (sp === tall ? 0.34 : sp === mid ? 0.3 : 0.24) * sp.width * s;
+        if (Math.hypot(x, z) < 3 || placed.some(q => Math.hypot(q.x - x, q.z - z) < need + q.need)) continue;
+        placed.push({ x, z, need });
+        addPlant(sp.geometries.near, x, z, rng() * 6.28, s, sp.material);
+      }
+    };
+    VIEWS[name + '-wood'] = () => {
+      addGrass(flora.grass, -9, -9, 9, 9, 6, name);
+      stand(60, 90, 'a');
+      camera.position.set(0, 1.7, 0); camera.lookAt(6, 5.5, -20); camera.fov = 72;
+    };
+    VIEWS[name + '-wood-up'] = () => {
+      stand(60, 90, 'a');
+      camera.position.set(0, 1.7, 0); camera.lookAt(3, 30, -9); camera.fov = 80;
+    };
+    VIEWS[name + '-wood-above'] = () => {
+      stand(60, 90, 'a');
+      camera.position.set(0, 120, 60); camera.lookAt(0, 0, -5); camera.fov = 40;
+    };
+  }
+}
+const species = catalog ? [] : [...trees.species, trees.shrub];
 species.forEach((sp, k) => {
   const tag = k < trees.species.length ? 'tree' + k : 'shrub';
   const h = sp.height;
@@ -168,6 +258,39 @@ species.forEach((sp, k) => {
     camera.position.set(0, isShrub ? 2 : 6, 40); camera.lookAt(0, isShrub ? 1 : 8, -200);
   };
 });
+if (!catalog) {
+  // the tree field's four meshes at `variants: 4`: this planet's two species,
+  // mature, then mid-storey and sapling
+  const four = fieldSpecies(planet, 4).map(sp => ({ ...sp, material: materialFor(sp.atlas) }));
+  VIEWS['storeys'] = () => {
+    const h = Math.max(...four.map(sp => sp.height));
+    let x = 0;
+    const xs = four.map((sp) => { const at = x + sp.width * 0.4; x = at + sp.width * 0.4 + 2; return at; });
+    four.forEach((sp, i) => addPlant(sp.geometries.near, xs[i] - x / 2, 0, 0.4 + i, 1, sp.material));
+    addPost(xs[0] - x / 2 + 3, 2);
+    camera.position.set(0, h * 0.42, Math.max(h * 1.1, x * 0.75)); camera.lookAt(0, h * 0.46, 0); camera.fov = 56;
+  };
+  // the mix a wooded cell draws: 35% and 15% mature, 35% mid-storey, 15% saplings
+  const wood = (count, span) => {
+    const rng = makeRng('gallery-wood');
+    const placed = [];
+    for (let i = 0; i < count * 30 && placed.length < count; i++) {
+      const x = (rng() - 0.5) * span, z = (rng() - 0.5) * span;
+      const sp = four[(rng() < 0.7 ? 0 : 1) + (rng() < 0.5 ? 0 : 2)];
+      const s = 0.8 + rng() * 0.4, need = 0.3 * sp.width * s;
+      if (Math.hypot(x, z) < 3 || placed.some(q => Math.hypot(q.x - x, q.z - z) < need + q.need)) continue;
+      placed.push({ x, z, need });
+      addPlant(sp.geometries.near, x, z, rng() * 6.28, s, sp.material);
+    }
+  };
+  VIEWS['wood'] = () => {
+    addGrass(flora.grass, -9, -9, 9, 9, 6, 'wood');
+    wood(70, 100);
+    camera.position.set(0, 1.7, 0); camera.lookAt(6, 5.5, -20); camera.fov = 72;
+  };
+  VIEWS['wood-up'] = () => { wood(70, 100); camera.position.set(0, 1.7, 0); camera.lookAt(3, 30, -9); camera.fov = 80; };
+  VIEWS['wood-above'] = () => { wood(70, 100); camera.position.set(0, 130, 65); camera.lookAt(0, 0, -5); camera.fov = 40; };
+}
 VIEWS['grass-close'] = () => {
   addGrass(flora.grass, -8, -8, 8, 8, 6, 'gc');
   camera.position.set(0, 1.0, 2.2); camera.lookAt(0, 0.1, -0.6);
@@ -183,6 +306,19 @@ VIEWS['grass-levels'] = () => {
   addGrass(flora.grassMid, -1.5, -2, 1.5, 2, 6, 'l1');
   addGrass(flora.grassFar, 1.5, -2, 4.5, 2, 6, 'l2');
   camera.position.set(0, 1.4, 4.2); camera.lookAt(0, 0.15, 0);
+};
+// the atlas itself (first catalog species, or the planet's own set), unlit over magenta
+const shownAtlas = () => catalog ? [...materials.keys()][1] || trees.atlas : trees.atlas;
+VIEWS['atlas'] = () => {
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshBasicMaterial({ color: 0x802060 }));
+  back.position.set(0, 10, -0.05);
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(16, 16),
+    new THREE.MeshBasicMaterial({ map: shownAtlas(), alphaTest: 0.4, side: THREE.DoubleSide }));
+  // the four sprig cells: u 0.5..1, v 0..0.5
+  quad.geometry.attributes.uv.array.set([0.5, 0.5, 1, 0.5, 0.5, 0, 1, 0]);
+  quad.position.set(0, 10, 0);
+  group.add(back, quad);
+  camera.position.set(0, 10, 13.9); camera.lookAt(0, 10, 0);
 };
 VIEWS['edge'] = () => {
   addGrass(flora.grass, -10, -10, 10, 6, 6, 'e0');
@@ -213,7 +349,7 @@ window.GALLERY = {
   ready: true,
   views: () => Object.keys(VIEWS),
   shot: (name) => { show(name); return renderer.domElement.toDataURL('image/jpeg', 0.93).split(',')[1]; },
-  info: () => ({
+  info: () => catalog ? { catalog: catalogInfo } : ({
     buildMs: Math.round(buildMs),
     species: species.map(sp => ({ name: sp.name, height: sp.height, width: sp.width,
       tris: Object.fromEntries(Object.entries(sp.geometries).map(([k, g]) => [k, tris(g)])) })),
@@ -221,7 +357,7 @@ window.GALLERY = {
     shrubDrawn: tris(flora.shrub),
   }),
 };
-show(params.get('view') || 'edge');
+show(params.get('view') || (catalog ? Object.keys(VIEWS)[0] : 'edge'));
 </script>
 </body>
 </html>

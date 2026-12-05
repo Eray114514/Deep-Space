@@ -4,35 +4,41 @@
 //          at walking height and from 40 m, sun 40 degrees.
 // gallery: tools/plant-gallery.html, one of each species, the shrub and the
 //          three grass levels at close, mid and far range.
-// Output: test-results/plant-models/<label>/...
+//          gallery-<type> (lush, ocean, toxic, exotic) shows that world type's species.
+// catalog-<species>[+<species>] (or catalog-all): each species at its three
+//          stages, on its own and as a small wood, on the home palette.
+// Output: test-results/plant-models/<label>/..., or $PLANT_SHOTS_OUT/<label>/...
 import { mkdir, writeFile } from 'node:fs/promises';
 import { startServer } from './server.js';
 import { launchWebGPUHardwareBrowser } from './browser.js';
 
 const [label = 'after', ...parts] = process.argv.slice(2);
 const want = (p) => !parts.length || parts.includes(p);
-const out = `test-results/plant-models/${label}`;
+const out = `${process.env.PLANT_SHOTS_OUT || 'test-results/plant-models'}/${label}`;
 const { server, port } = await startServer(0);
 const browser = await launchWebGPUHardwareBrowser();
 const errors = new Set();
 try {
-  if (want('gallery')) {
+  for (const part of parts.length ? parts.filter(p => /^(gallery|catalog)/.test(p)) : ['gallery']) {
+    const catalog = part.startsWith('catalog') ? part.slice(8).replaceAll('+', ',') || 'all' : '';
+    const type = catalog ? '' : part.split('-')[1] || '';
+    const dir = `${out}/${part}`;
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
     page.on('pageerror', e => errors.add(e.stack || e.message));
     page.on('console', m => { if (m.type() === 'error' && !/favicon|status of 404/.test(m.text() + m.location()?.url)) errors.add(m.text()); });
-    await page.goto(`http://127.0.0.1:${port}/tools/plant-gallery.html`);
+    await page.goto(`http://127.0.0.1:${port}/tools/plant-gallery.html${catalog ? '?catalog=' + catalog : type ? '?type=' + type : ''}`);
     await page.waitForFunction(() => window.GALLERY?.ready, null, { timeout: 120000 }).catch((e) => {
       throw new Error(`gallery did not start: ${[...errors].join(' | ') || e.message}`);
     });
-    const views = await page.evaluate(() => GALLERY.views());
-    await mkdir(out + '/gallery', { recursive: true });
+    const views = (await page.evaluate(() => GALLERY.views())).filter(v => !catalog || !/^(shrub|grass|edge)/.test(v));
+    await mkdir(dir, { recursive: true });
     for (const view of views) {
       const data = await page.evaluate(v => GALLERY.shot(v), view);
-      await writeFile(`${out}/gallery/${view}.jpg`, Buffer.from(data, 'base64'));
-      console.log('gallery', view);
+      await writeFile(`${dir}/${view}.jpg`, Buffer.from(data, 'base64'));
+      console.log(part, view);
     }
     const info = await page.evaluate(() => GALLERY.info());
-    await writeFile(`${out}/gallery/info.json`, JSON.stringify(info, null, 2));
+    await writeFile(`${dir}/info.json`, JSON.stringify(info, null, 2));
     await page.close();
   }
   if (want('alien')) {

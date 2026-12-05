@@ -143,6 +143,7 @@ export class GpuFarFlora extends FarFlora {
       (this.queryCentre??=new THREE.Vector3()).copy(foot);
       this.queryRevision=this.field.revision; this.queryBoxes=this.field.boxVersion; this.queryDensity=density;
       this.trunks=this.field.nearby(foot,6,1,density,this.tiers[0].meshes.length);
+      this.trunkSpecies=this.speciesForField(this.planet);
     }
     for (const plant of this.trunks) {
       if (vegetationDisturbance.scars.some(s=>s.fell>0.6 && s.center.distanceToSquared(plant.root)<(s.radius*0.7)**2)) continue;
@@ -150,7 +151,9 @@ export class GpuFarFlora extends FarFlora {
       const height=delta.dot(plant.up);
       if (height<0 || height>8*plant.height) continue;
       delta.addScaledVector(plant.up,-height);
-      const distance=delta.length(), r=0.36+0.32*plant.width;
+      // the trunk as it was grown, and the walker's own shoulders: a sapling
+      // is brushed past, an old ash is walked around
+      const distance=delta.length(), r=0.3+(this.trunkSpecies[plant.species]?.trunkRadius ?? 0.3)*plant.width;
       if (distance>0 && distance<r) walk.posLocal.addScaledVector(delta,(r-distance)/distance);
     }
   }
