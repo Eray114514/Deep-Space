@@ -41,12 +41,36 @@ export const FREE_LOOK_CONFIG = {
   chasePitchMax: 1.36,         // +78 deg
   chaseYawSensitivity: 0.0032,
   chasePitchSensitivity: 0.0028,
-  zoomMin: 0.6,
+  zoomMin: 0.55,
   zoomMax: 2.2,
   zoomWheelSensitivity: 0.0012,
   recenterRate: 7.5,           // ~97.7% recentered in 0.5 s
   doubleTapMs: 300,
 };
+/** mouse-wheel optical FOV zoom (first-person) & chase distance zoom (third-person) */
+export const VIEW_ZOOM_CONFIG = {
+  fpMin: 1.0,                  // 1.0x normal view floor (no wide-angle overshoot)
+  fpMax: 4.5,                  // 4.5x magnification (~16-18 deg FOV in cockpit/cabin)
+  fpWheelSensitivity: 0.0016,
+  fpResponse: 14.0,
+  fpMinLookScale: 0.22,
+  chaseMin: 0.55,
+  chaseMax: 2.2,
+  chaseWheelSensitivity: 0.0012,
+  chaseResponse: 18.0,
+  chaseDetent: 0.045,
+  maxWheelDelta: 240,
+  mmbClickMaxMs: 320,
+  mmbClickMaxMove: 14,
+};
+
+/** Apply true optical magnification (constant screen-space focal scale) to a vertical FOV in degrees. */
+export function applyOpticalZoomFov(baseFovDeg, zoom = 1) {
+  const z = Math.max(1, Number(zoom) || 1);
+  if (z <= 1.0001) return baseFovDeg;
+  const halfRad = THREE.MathUtils.degToRad(clamp(baseFovDeg, 5, 130) * 0.5);
+  return THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(halfRad) / z));
+}
 /** elastic third-person chase camera lag & acceleration surge */
 export const CHASE_CAMERA_CONFIG = {
   yawLagGain: 0.105,
@@ -266,14 +290,19 @@ export class ShipView {
     /* unified flight free-look (Z / MMB in chase & cockpit; RMB also works in cockpit) */
     this.freeYaw = 0;
     this.freePitch = 0;
-    this.chaseZoom = 1;
+    this._fpZoom = 1;
+    this.fpZoomTarget = 1;
+    this._chaseZoom = 1;
+    this.chaseZoomTarget = 1;
     this.rmb = false;
     this.mmb = false;
+    this._mmbDown = null;
     this.freeLookKey = false;
     this.freeLookLocked = false;
     this._lastFreeLookTapMs = 0;
     this._freeLookDrag = null;
     this.canFreeLook = () => true;
+    this.canResetZoom = () => true;
     this.angVel = new THREE.Vector3();
     this.prevQuat = new THREE.Quaternion();
     /* elastic chase camera lag & acceleration surge */
@@ -317,10 +346,20 @@ export class ShipView {
     });
     dom.addEventListener('lostpointercapture', e => { if (e.pointerId === cabinTouch?.id) cabinTouch = null; });
     document.addEventListener('mousemove', (e) => {
+      if (this._mmbDown) {
+        if (document.pointerLockElement === dom) {
+          this._mmbDown.move += Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0);
+        } else {
+          this._mmbDown.move += Math.abs(e.clientX - this._mmbDown.x) + Math.abs(e.clientY - this._mmbDown.y);
+          this._mmbDown.x = e.clientX;
+          this._mmbDown.y = e.clientY;
+        }
+      }
       if (document.pointerLockElement === dom) {
         if (this.shipwalk && this.seatT >= 1) {
-          this.walkYaw -= e.movementX * 0.0022;
-          this.walkPitch = clamp(this.walkPitch - e.movementY * 0.0022, -1.4, 1.4);
+          const s = 0.0022 * this.fpLookScale();
+          this.walkYaw -= e.movementX * s;
+          this.walkPitch = clamp(this.walkPitch - e.movementY * s, -1.4, 1.4);
         } else if (this.freeLookActive()) {
           this.applyFreeLookDelta(e.movementX, e.movementY);
         } else if (this.parkedSeated && this.viewMode === 'chase') {
@@ -348,14 +387,34 @@ export class ShipView {
         if (document.pointerLockElement !== dom) this._freeLookDrag = { x: e.clientX, y: e.clientY };
       } else if (e.button === 1) {
         e.preventDefault();
+        const mmbCanFreeLook = !this.shipwalk && !(this.parkedSeated && !this.isCockpit()) && this.canFreeLook();
+        if (!mmbCanFreeLook) {
+          if (this.canResetZoom()) this.resetZoom();
+          return;
+        }
         if (this.freeLookLocked) this.freeLookLocked = false;
         this.mmb = true;
+        this._mmbDown = {
+          time: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+          move: 0,
+          x: e.clientX,
+          y: e.clientY,
+        };
         if (document.pointerLockElement !== dom) this._freeLookDrag = { x: e.clientX, y: e.clientY };
       }
     }, true);
     document.addEventListener('pointerup', (e) => {
       if (e.button === 2 || !(e.buttons & 2)) this.rmb = false;
-      if (e.button === 1 || !(e.buttons & 4)) this.mmb = false;
+      if (e.button === 1 || !(e.buttons & 4)) {
+        if (this._mmbDown) {
+          const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          const isClick = (now - this._mmbDown.time) <= VIEW_ZOOM_CONFIG.mmbClickMaxMs
+            && this._mmbDown.move <= VIEW_ZOOM_CONFIG.mmbClickMaxMove;
+          this._mmbDown = null;
+          if (isClick && this.canResetZoom()) this.resetZoom();
+        }
+        this.mmb = false;
+      }
       if (!this.freeLookActive()) this._freeLookDrag = null;
     }, true);
     dom.addEventListener('auxclick', (e) => {
@@ -395,6 +454,43 @@ export class ShipView {
     window.addEventListener('blur', () => { this.clearFreeLook(); });
   }
 
+  get fpZoom() { return this._fpZoom; }
+  set fpZoom(v) {
+    const clamped = clamp(Number(v) || 1, VIEW_ZOOM_CONFIG.fpMin, VIEW_ZOOM_CONFIG.fpMax);
+    this._fpZoom = clamped;
+    this.fpZoomTarget = clamped;
+  }
+
+  get chaseZoom() { return this._chaseZoom; }
+  set chaseZoom(v) {
+    const clamped = clamp(Number(v) || 1, VIEW_ZOOM_CONFIG.chaseMin, VIEW_ZOOM_CONFIG.chaseMax);
+    this._chaseZoom = clamped;
+    this.chaseZoomTarget = clamped;
+  }
+
+  /** Mouse-look sensitivity multiplier that tracks optical magnification 1:1. */
+  fpLookScale() {
+    if (this._fpZoom <= 1.001) return 1;
+    return clamp(1 / this._fpZoom, VIEW_ZOOM_CONFIG.fpMinLookScale, 1);
+  }
+
+  isFirstPersonZoomed() {
+    return this._fpZoom > 1.015 || this.fpZoomTarget > 1.015;
+  }
+
+  isChaseZoomed() {
+    return Math.abs(this._chaseZoom - 1) > 0.015 || Math.abs(this.chaseZoomTarget - 1) > 0.015;
+  }
+
+  resetZoom({ immediate = false } = {}) {
+    this.fpZoomTarget = 1;
+    this.chaseZoomTarget = 1;
+    if (immediate) {
+      this._fpZoom = 1;
+      this._chaseZoom = 1;
+    }
+  }
+
   isCockpit() { return this.viewMode === 'cockpit' && !this.shipwalk; }
   ownsCamera() { return this.shipwalk || this.viewMode === 'cockpit'; }
   /** RMB means free look in the cockpit, so it must not also read as boost. */
@@ -410,19 +506,17 @@ export class ShipView {
     return false;
   }
 
-  /** True while chase orbit free-look is active or smoothly recentering to neutral. */
+  /** True while chase orbit free-look is active or visibly recentering to neutral. */
   chaseLookActive() {
     return this.viewMode === 'chase' && !this.shipwalk && !this.parkedSeated && (
       this.mmb || this.freeLookKey || this.freeLookLocked
-      || Math.abs(this.freeYaw) > 1e-4
-      || Math.abs(this.freePitch) > 1e-4
-      || Math.abs(this.chaseZoom - 1) > 1e-4
+      || Math.hypot(this.freeYaw, this.freePitch) > 0.02
     );
   }
 
   applyFreeLookDelta(dx, dy) {
     if (this.isCockpit()) {
-      const s = FREE_LOOK_CONFIG.cockpitSensitivity;
+      const s = FREE_LOOK_CONFIG.cockpitSensitivity * this.fpLookScale();
       this.freeYaw = clamp(this.freeYaw - dx * s, -FREE_LOOK_CONFIG.cockpitYawMax, FREE_LOOK_CONFIG.cockpitYawMax);
       this.freePitch = clamp(this.freePitch - dy * s, -FREE_LOOK_CONFIG.cockpitPitchMax, FREE_LOOK_CONFIG.cockpitPitchMax);
     } else if (this.viewMode === 'chase' && !this.shipwalk && !this.parkedSeated) {
@@ -435,35 +529,70 @@ export class ShipView {
     }
   }
 
-  /** During chase free-look, the wheel adjusts orbit distance (0.6x..2.2x) instead of throttle. */
-  consumeFreeLookWheel(e) {
-    if (this.shipwalk || this.parkedSeated || this.viewMode !== 'chase' || !this.freeLookActive()) {
-      return false;
-    }
+  /**
+   * Mouse-wheel view zoom:
+   * - First-person ('fp', cockpit, shipwalk, walk, skydive): optical FOV magnification (1.0x..4.5x)
+   * - Third-person ('chase', flight or parked): camera arm distance (0.55x..2.2x) with 1.0x detent
+   */
+  consumeWheel(e, { mode = 'auto' } = {}) {
     const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 120 : 1;
-    this.chaseZoom = clamp(
-      this.chaseZoom * Math.exp(e.deltaY * unit * FREE_LOOK_CONFIG.zoomWheelSensitivity),
-      FREE_LOOK_CONFIG.zoomMin,
-      FREE_LOOK_CONFIG.zoomMax,
-    );
-    return true;
+    const raw = clamp((e.deltaY || 0) * unit, -VIEW_ZOOM_CONFIG.maxWheelDelta, VIEW_ZOOM_CONFIG.maxWheelDelta);
+    if (Math.abs(raw) < 1e-4) return false;
+    const targetMode = mode === 'auto'
+      ? ((this.shipwalk || this.isCockpit()) ? 'fp' : 'chase')
+      : mode;
+    if (targetMode === 'fp') {
+      let next = clamp(
+        this.fpZoomTarget * Math.exp(-raw * VIEW_ZOOM_CONFIG.fpWheelSensitivity),
+        VIEW_ZOOM_CONFIG.fpMin,
+        VIEW_ZOOM_CONFIG.fpMax,
+      );
+      if (raw > 0 && next < 1.025) next = 1;
+      this.fpZoomTarget = next;
+      return true;
+    }
+    if (targetMode === 'chase') {
+      const prev = this.chaseZoomTarget;
+      let next = clamp(
+        prev * Math.exp(raw * VIEW_ZOOM_CONFIG.chaseWheelSensitivity),
+        VIEW_ZOOM_CONFIG.chaseMin,
+        VIEW_ZOOM_CONFIG.chaseMax,
+      );
+      const detent = VIEW_ZOOM_CONFIG.chaseDetent;
+      if (Math.abs(prev - 1) > 1e-4 && (
+        (prev > 1 && next <= 1 + detent) || (prev < 1 && next >= 1 - detent)
+      )) {
+        next = 1;
+      }
+      this.chaseZoomTarget = next;
+      return true;
+    }
+    return false;
   }
 
-  clearFreeLook({ resetAngles = false } = {}) {
+  /** Legacy alias kept for compatibility with external callers/tests. */
+  consumeFreeLookWheel(e) {
+    return this.consumeWheel(e);
+  }
+
+  clearFreeLook({ resetAngles = false, resetZoom = false } = {}) {
     this.rmb = false;
     this.mmb = false;
+    this._mmbDown = null;
     this.freeLookKey = false;
     this.freeLookLocked = false;
     this._freeLookDrag = null;
     if (resetAngles) {
       this.freeYaw = 0;
       this.freePitch = 0;
-      this.chaseZoom = 1;
       this.chaseLagYaw = 0;
       this.chaseLagPitch = 0;
       this.chaseLagRoll = 0;
       this.chaseSurgeZ = 0;
       this.chaseStrafeX = 0;
+    }
+    if (resetZoom) {
+      this.resetZoom({ immediate: true });
     }
   }
 
@@ -496,7 +625,7 @@ export class ShipView {
     this.viewBlend = 1;
     this.parkedCamBlend = 1;
     this.viewMode = this.viewMode === 'cockpit' ? 'chase' : 'cockpit';
-    this.clearFreeLook({ resetAngles: true });
+    this.clearFreeLook({ resetAngles: true, resetZoom: true });
     if (this.viewMode !== 'cockpit' && (this.parkedSeated || scriptedHull)) {
       this.parkedOrbitYaw = 0;
       this.parkedOrbitPitch = 0;
@@ -505,7 +634,7 @@ export class ShipView {
 
   /** Cinematics like star-map fly-to own the camera: back to chase. */
   forceChase() {
-    this.clearFreeLook({ resetAngles: true });
+    this.clearFreeLook({ resetAngles: true, resetZoom: true });
     if (this.viewMode === 'cockpit') {
       this.viewMode = 'chase';
       this.viewBlend = 1;
@@ -653,20 +782,23 @@ export class ShipView {
   parkedChasePose(planet = null) {
     const yaw = this.parkedOrbitYaw;
     const pitch = this.parkedOrbitPitch;
-    if (Math.abs(yaw) < 1e-4 && Math.abs(pitch) < 1e-4) {
-      return {
-        p: new THREE.Vector3(0, 6.2, 41.0),
-        q: new THREE.Quaternion(),
-      };
-    }
+    const zoom = this._chaseZoom;
     const pivotY = 1.2, pivotZ = -1.5;
-    const dist = 36.0;
-    const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
-    const localP = new THREE.Vector3(
-      Math.sin(yaw) * cosP * dist,
-      pivotY + 5.8 + sinP * dist * 0.72,
-      pivotZ + Math.cos(yaw) * cosP * dist,
-    );
+    let localP, localQ;
+    if (Math.abs(yaw) < 1e-4 && Math.abs(pitch) < 1e-4) {
+      localP = new THREE.Vector3(0, pivotY + 5.0 * zoom, pivotZ + 42.5 * zoom);
+      localQ = new THREE.Quaternion();
+    } else {
+      const dist = 36.0 * zoom;
+      const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
+      localP = new THREE.Vector3(
+        Math.sin(yaw) * cosP * dist,
+        pivotY + 5.8 * zoom + sinP * dist * 0.72,
+        pivotZ + Math.cos(yaw) * cosP * dist,
+      );
+      _m.lookAt(localP, _v2.set(0, pivotY, pivotZ - 4.0), _v.set(0, 1, 0));
+      localQ = new THREE.Quaternion().setFromRotationMatrix(_m);
+    }
     if (planet && this.ship.parkedPosUniv) {
       _v2.copy(localP).applyQuaternion(this.ship.parkedQuat).add(this.ship.parkedPosUniv);
       const dir = planet.worldPositionToLocal(_v2, _v);
@@ -675,8 +807,6 @@ export class ShipView {
       const minR = planet.surfaceRadius(dir) + 2.2;
       if (r < minR) localP.y += (minR - r);
     }
-    _m.lookAt(localP, _v2.set(0, pivotY, pivotZ - 4.0), _v.set(0, 1, 0));
-    const localQ = new THREE.Quaternion().setFromRotationMatrix(_m);
     return { p: localP, q: localQ };
   }
 
@@ -711,6 +841,7 @@ export class ShipView {
    * the player commits — and only the camera is interpolated.
    */
   beginSeatMove(nav, to, arrived) {
+    this.resetZoom();
     this.captureShipLocalCamera(this.seatFrom.p, this.seatFrom.q);
     this.seatTo = to;
     this.seatArrived = arrived;
@@ -736,6 +867,7 @@ export class ShipView {
 
   /** Boarding hands over a parked anchor and a spawn stance inside the hold. */
   enterShipwalk(anchorPos, anchorQuat, { x = 0, z = this.def.dims.holdEndZ - 1.6, yaw = 0, pitch = 0 } = {}) {
+    this.resetZoom();
     this.shipwalk = true;
     this.parkedSeated = false;
     this.anchorPos.copy(anchorPos);
@@ -752,6 +884,7 @@ export class ShipView {
 
   /** Continuous handoff when walking up the open cargo ramp from the surface. */
   enterFromRamp(anchorPos, anchorQuat, { x = 0, z = this.def.dims.rampTopZ, yaw = 0, pitch = 0, roll = 0, eyeOffset = 0 } = {}) {
+    this.resetZoom();
     this.shipwalk = true;
     this.parkedSeated = false;
     this.anchorPos.copy(anchorPos);
@@ -768,6 +901,7 @@ export class ShipView {
 
   /** Sitting back down hands the camera back to cockpit controls. */
   releaseToCockpit() {
+    this.resetZoom();
     this.shipwalk = false;
     this.viewMode = 'cockpit';
     this.parkedCamBlend = 1;
@@ -792,6 +926,13 @@ export class ShipView {
     const { nav, landed, seatedOnPad = false, planet = null } = ctx;
     this.t += dt;
     this.parkedSeated = Boolean(seatedOnPad);
+
+    if (dt > 0) {
+      this._fpZoom = damp(this._fpZoom, this.fpZoomTarget, VIEW_ZOOM_CONFIG.fpResponse, dt);
+      if (Math.abs(this._fpZoom - this.fpZoomTarget) < 5e-4) this._fpZoom = this.fpZoomTarget;
+      this._chaseZoom = damp(this._chaseZoom, this.chaseZoomTarget, VIEW_ZOOM_CONFIG.chaseResponse, dt);
+      if (Math.abs(this._chaseZoom - this.chaseZoomTarget) < 5e-4) this._chaseZoom = this.chaseZoomTarget;
+    }
 
     // Keep the hull anchor glued to the rotating/orbiting planet pad.
     if (landed && this.ship.parkedPosUniv) {
@@ -850,10 +991,8 @@ export class ShipView {
         const rate = FREE_LOOK_CONFIG.recenterRate;
         this.freeYaw = damp(this.freeYaw, 0, rate, dt);
         this.freePitch = damp(this.freePitch, 0, rate, dt);
-        this.chaseZoom = damp(this.chaseZoom, 1, rate, dt);
         if (Math.abs(this.freeYaw) < 1e-4) this.freeYaw = 0;
         if (Math.abs(this.freePitch) < 1e-4) this.freePitch = 0;
-        if (Math.abs(this.chaseZoom - 1) < 1e-4) this.chaseZoom = 1;
       }
       if (seatedOnPad && this.ship.parkedPosUniv) {
         this.evalParkedCameraLocal(planet, _v, _q);
@@ -961,7 +1100,7 @@ export class ShipView {
   applyCockpitLook(camera, drive, atmosphere = 0) {
     if (!this.isCockpit() || this.suppressCockpitSway) return;
     const blendWeight = this.parkedCamBlend < 1 ? smootherstep01(this.parkedCamBlend) : 1;
-    const shake = cockpitShakeAmplitude(drive, atmosphere) * blendWeight;
+    const shake = cockpitShakeAmplitude(drive, atmosphere) * blendWeight / Math.sqrt(Math.max(1, this._fpZoom));
     const lookY = (this.freeYaw - this.angVel.y * 0.055) * blendWeight;
     const lookX = (this.freePitch + this.angVel.x * 0.035) * blendWeight;
     _e.set(
@@ -1028,13 +1167,16 @@ export class ShipView {
       if (Math.abs(this.chaseStrafeX) < 1e-4) this.chaseStrafeX = 0;
     }
 
-    const orbitActive = this.chaseLookActive();
+    const orbitActive = this.chaseLookActive()
+      || Math.abs(this.freeYaw) > 1e-4
+      || Math.abs(this.freePitch) > 1e-4;
+    const hasZoom = Math.abs(this._chaseZoom - 1) > 1e-4;
     const hasElastic = Math.abs(this.chaseLagYaw) > 1e-5
       || Math.abs(this.chaseLagPitch) > 1e-5
       || Math.abs(this.chaseLagRoll) > 1e-5
       || Math.abs(this.chaseSurgeZ) > 1e-4
       || Math.abs(this.chaseStrafeX) > 1e-4;
-    if (!orbitActive && !hasElastic) return;
+    if (!orbitActive && !hasZoom && !hasElastic) return;
 
     const orbitAngle = Math.hypot(this.freeYaw, this.freePitch);
     const elasticRotWeight = 1 - smoothstep(orbitAngle, 0.05, 0.35);

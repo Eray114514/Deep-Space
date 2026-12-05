@@ -34,7 +34,7 @@ import { landingDescentProgress, SHIP_LANDING_PROFILE,
 import { loadShipModel, loadShipProbes } from './halcyon/ship/model.js';
 import { loadCabinProp } from './halcyon/ship/cabin-props.js';
 import { ShipAudio } from './halcyon/ship/ship-audio.js';
-import { ShipView, SHIP_WALK_EYE_HEIGHT } from './ship-view.js';
+import { ShipView, SHIP_WALK_EYE_HEIGHT, applyOpticalZoomFov } from './ship-view.js';
 import {
   GEAR_GROUND_Y,
   GEAR_PADS,
@@ -1818,15 +1818,32 @@ const spaceCtl = new SpaceControls(renderer.domElement, nav, {
   onClick: (x, y) => touchPickPlanet(x, y),
 });
 spaceCtl.holdingPosition = () => Boolean(riftRoute && !riftRoute.anchorLocked && !riftRoute.arrived);
+function canUseViewZoom() {
+  return !paused
+    && !starMap?.isOpen
+    && !pendingRoute
+    && !document.body.classList.contains('hero-active')
+    && state !== 'warp'
+    && state !== 'flyto'
+    && state !== 'boarding';
+}
 shipView.canFreeLook = () => !paused && !starMap?.isOpen && (
   state === 'space'
   || (shipView.isCockpit() && (state === 'warp' || state === 'landed' || state === 'takeoff' || state === 'landing'))
 );
+shipView.canResetZoom = canUseViewZoom;
 spaceCtl.canSteer = () => !shipView.freeLookActive();
 spaceCtl.canMouseBoost = () => !shipView.rmbLookActive();
-spaceCtl.onWheel = (e) => shipView.consumeFreeLookWheel(e);
+spaceCtl.steerScale = () => (shipView.isCockpit() ? shipView.fpLookScale() : 1);
+spaceCtl.onWheel = (e) => {
+  if (!canUseViewZoom()) return false;
+  const mode = (state === 'walk' || state === 'skydive' || state === 'shipwalk' || shipView.isCockpit())
+    ? 'fp'
+    : 'chase';
+  return shipView.consumeWheel(e, { mode });
+};
 const walkCtl = new WalkControls(renderer.domElement, {
-  lookScale: () => surfaceWeapons.lookScale,
+  lookScale: () => surfaceWeapons.lookScale * shipView.fpLookScale(),
   onLook: (movementX, movementY) => surfaceWeapons.onLookDelta(movementX, movementY),
   resolveCollision: (ctl, prev) => {
     resolveParkedShipCollision(ctl, prev);
@@ -2120,6 +2137,11 @@ window.addEventListener('keydown', (e) => {
   if (!e.repeat && e.code === 'Space' && state === 'skydive' && !paused) {
     e.preventDefault();
     skydiveCtl.deployParachute({ automatic: false });
+  }
+  if (!e.repeat && (e.code === 'Backspace' || e.code === 'Digit0' || e.code === 'Numpad0') && canUseViewZoom()) {
+    if (shipView.isFirstPersonZoomed() || shipView.isChaseZoomed()) {
+      shipView.resetZoom();
+    }
   }
   if (!e.repeat && e.code === 'KeyV'
     && (state === 'space' || state === 'warp' || state === 'landed' || state === 'takeoff') && !paused) {
@@ -2729,7 +2751,7 @@ function spaceControlHint() {
   const rmb = shipView.isCockpit()
     ? '<b>RMB/Z/中键</b> 自由环视 · <b>SHIFT</b> 加力'
     : '<b>RMB/SHIFT</b> 加力 · <b>Z/中键</b> 自由视角';
-  return `<b>鼠标</b> 船头 · <b>W/S</b> 推进 · <b>A/D</b> 侧推 · <b>Q/E</b> 滚转 · ${rmb} · <b>SPACE</b> 脉冲 · <b>V</b> 视角 · <b>M</b> 星图`;
+  return `<b>鼠标</b> 船头 · <b>W/S</b> 推进 · <b>A/D</b> 侧推 · <b>Q/E</b> 滚转 · ${rmb} · <b>滚轮</b> 视野缩放 · <b>V</b> 视角 · <b>M</b> 星图`;
 }
 
 let landedRequireKeyRelease = false;
@@ -2737,7 +2759,12 @@ let takeoffEngineBoost = 0;
 let recallInFlight = false;
 
 function setState(s) {
+  const prevState = state;
   state = s;
+  if (s === 'warp' || s === 'flyto' || s === 'boarding'
+    || s === 'walk' || prevState === 'walk' || prevState === 'shipwalk') {
+    shipView.resetZoom({ immediate: s === 'warp' || s === 'flyto' });
+  }
   document.getElementById('touch-flight-menu').hidden = s !== 'space';
   if (s !== 'space' && riftRoute && !riftRoute.arrived) cancelRiftRoute();
   document.body.classList.toggle('walking', s === 'walk');
@@ -2800,8 +2827,8 @@ function setState(s) {
       : (shipView.isCockpit() ? '第一人称着陆程序中… <b>RMB</b> 自由环视' : '自动着陆程序中…'),
     landed: '',
     skydive: '',
-    walk: '<b>WASD</b> 移动 · <b>LMB</b> 射击 · <b>RMB</b> 瞄准 · <b>R</b> 换弹 · <b>G</b> 收枪 · <b>T</b> 召回飞船',
-    shipwalk: '<b>WASD</b> 舱内移动 · <b>Shift</b> 疾行 · <b>F</b> 坐入驾驶座 / 开关尾舱门' + jumpHint,
+    walk: '<b>WASD</b> 移动 · <b>滚轮</b> 缩放视野 · <b>LMB</b> 射击 · <b>RMB</b> 瞄准 · <b>R</b> 换弹 · <b>G</b> 收枪 · <b>T</b> 召回飞船',
+    shipwalk: '<b>WASD</b> 舱内移动 · <b>滚轮</b> 放大细看 · <b>中键</b> 复位 · <b>F</b> 坐入驾驶座 / 开关尾舱门' + jumpHint,
     boarding: '正在登船…',
     takeoff: '引擎点火升空中… <b>V</b> 切换视角',
     warp: '空间折叠中…',
@@ -6710,11 +6737,14 @@ function frame(rafTs) {
     camera.fov = BASE_FOV + shipView.fovOffset() + transitChannels.fov;
     camera.updateProjectionMatrix();
   } else if (state === 'skydive') {
-    camera.fov += ((BASE_FOV + skydiveCtl.fovOffset()) - camera.fov) * (1 - Math.exp(-dt * 7.5));
+    const skydiveTarget = applyOpticalZoomFov(BASE_FOV + skydiveCtl.fovOffset(), shipView.fpZoom);
+    const skydiveRate = shipView.isFirstPersonZoomed() ? 16 : 7.5;
+    camera.fov += (skydiveTarget - camera.fov) * (1 - Math.exp(-dt * skydiveRate));
     camera.updateProjectionMatrix();
   } else if (state === 'space' || state === 'shipwalk' || state === 'landed' || state === 'landing' || state === 'takeoff') {
     const riftFov = riftRoute && !riftRoute.arrived ? riftPortal.open.flash * 3.0 : 0;
-    const fovResponse = (pulseBurst || pulseEchoes.length) ? 30
+    const fpLens = shipView.shipwalk || shipView.isCockpit();
+    let fovResponse = (pulseBurst || pulseEchoes.length) ? 30
       : (state === 'landing' && shipView.landingFovBlend !== null) ? 18 : 6.2;
     const fovSpeedLimit = flightBoostSpeedLimit(
       spaceCtl.speedScale,
@@ -6727,8 +6757,12 @@ function frame(rafTs) {
     const cruiseFov = Math.pow(speedRatio, 1.35) * (cockpitView ? 2.6 : 3.4);
     const boostFov = boostVisual * (cockpitView ? 4.4 : 5.4)
       + (state === 'space' ? spaceCtl.boostKick * (cockpitView ? 1.4 : 2.0) : 0);
-    camera.fov += ((BASE_FOV + shipView.fovOffset() + boostFov + cruiseFov + transitChannels.fov + riftFov) - camera.fov)
-      * (1 - Math.exp(-dt * fovResponse));
+    const rawTargetFov = BASE_FOV + shipView.fovOffset() + boostFov + cruiseFov + transitChannels.fov + riftFov;
+    const targetFov = fpLens ? applyOpticalZoomFov(rawTargetFov, shipView.fpZoom) : rawTargetFov;
+    if (fpLens && (shipView.isFirstPersonZoomed() || Math.abs(targetFov - camera.fov) > 0.35)) {
+      fovResponse = Math.max(fovResponse, 16);
+    }
+    camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-dt * fovResponse));
     camera.updateProjectionMatrix();
   }
   document.body.classList.toggle('weapon-firing', weaponVisual > 0.12);
@@ -7015,6 +7049,7 @@ function frame(rafTs) {
     sprinting: walkCtl.running,
     crouching: walkCtl.crouching,
     move: walkCtl.moveInput,
+    baseFov: applyOpticalZoomFov(BASE_FOV, shipView.fpZoom),
   });
   surfaceGameplay.update(dt, {
     state,
@@ -7301,6 +7336,16 @@ function frame(rafTs) {
     : state === 'walk' ? exteriorRampPrompt()
     : '';
   ui.setInteractPrompt(interactText);
+  let zoomText = '';
+  if (!paused && canUseViewZoom()) {
+    const fpMode = state === 'walk' || state === 'skydive' || state === 'shipwalk' || shipView.isCockpit();
+    if (fpMode && shipView.fpZoom > 1.03) {
+      zoomText = `视野 <b>${shipView.fpZoom.toFixed(1)}×</b> · 中键重置`;
+    } else if (!fpMode && Math.abs(shipView.chaseZoom - 1) > 0.03) {
+      zoomText = `镜距 <b>${shipView.chaseZoom.toFixed(2)}×</b> · 中键重置`;
+    }
+  }
+  ui.setZoomIndicator(zoomText);
   updateWaterInteraction(dt);
   nearest?.liquidMat?.userData?.syncWaterInteractionTexture?.();
   // DEV optical A/B: hide only the packed render count, never field state.
@@ -8765,7 +8810,10 @@ window.NMS = {
     seatT: +shipView.seatT.toFixed(3),
     freeYaw: +shipView.freeYaw.toFixed(4),
     freePitch: +shipView.freePitch.toFixed(4),
+    fpZoom: +shipView.fpZoom.toFixed(3),
+    fpZoomTarget: +shipView.fpZoomTarget.toFixed(3),
     chaseZoom: +shipView.chaseZoom.toFixed(3),
+    chaseZoomTarget: +shipView.chaseZoomTarget.toFixed(3),
     freeLookActive: shipView.freeLookActive(),
     freeLookLocked: shipView.freeLookLocked,
   }),

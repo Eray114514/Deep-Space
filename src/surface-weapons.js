@@ -155,13 +155,6 @@ export class SurfaceWeapons {
       if (event.button === 0) this.trigger = false;
       if (event.button === 2) this.ads = false;
     };
-    this.onWheel = (event) => {
-      if (!this.canUse() || Math.abs(event.deltaY) < 4) return;
-      const step = event.deltaY > 0 ? 1 : -1;
-      const base = this.pendingIndex >= 0 ? this.pendingIndex : this.index;
-      const next = (base + step + SURFACE_WEAPONS.length) % SURFACE_WEAPONS.length;
-      this.select(next);
-    };
     this.onPointerLockChange = () => {
       if (!document.pointerLockElement) this.releaseInput();
     };
@@ -188,7 +181,6 @@ export class SurfaceWeapons {
     };
     window.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp, true);
-    window.addEventListener('wheel', this.onWheel, { passive: true });
     window.addEventListener('keydown', this.onKey);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     window.addEventListener('blur', this.onBlur);
@@ -479,6 +471,11 @@ export class SurfaceWeapons {
       this.releaseInput();
       this.lookDelta.dx = 0;
       this.lookDelta.dy = 0;
+      if (active) {
+        const hipFov = Number.isFinite(motion.baseFov) ? motion.baseFov : BASE_FOV;
+        this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, hipFov, Math.min(1, dt * 18));
+        this.camera.updateProjectionMatrix();
+      }
       this.updateTransientEffects(dt);
       return;
     }
@@ -541,7 +538,8 @@ export class SurfaceWeapons {
     _scopeQuat.setFromEuler(_scopeEuler.set(this.recoilP, this.recoilY, 0, 'XYZ'));
     this.camera.quaternion.multiply(_scopeQuat);
     if (active) {
-      const targetFov = THREE.MathUtils.lerp(BASE_FOV, def.adsFov, vm.ads);
+      const hipFov = Number.isFinite(motion.baseFov) ? motion.baseFov : BASE_FOV;
+      const targetFov = THREE.MathUtils.lerp(hipFov, Math.min(def.adsFov, hipFov), vm.ads);
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 20));
       this.camera.updateProjectionMatrix();
     }
@@ -658,7 +656,6 @@ export class SurfaceWeapons {
     this.lighting.dispose();
     window.removeEventListener('mousedown', this.onMouseDown);
     window.removeEventListener('mouseup', this.onMouseUp, true);
-    window.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('keydown', this.onKey);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     window.removeEventListener('blur', this.onBlur);

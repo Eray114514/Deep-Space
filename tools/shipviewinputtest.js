@@ -40,7 +40,7 @@ const dispatch = (type, properties = {}, target = canvas) => {
   for (const item of [...path].reverse()) item.emit(event, false);
   return event;
 };
-const { ShipView } = await import('../src/ship-view.js');
+const { ShipView, applyOpticalZoomFov, VIEW_ZOOM_CONFIG } = await import('../src/ship-view.js');
 const { SpaceControls, keys } = await import('../src/controls.js');
 const camera = new THREE.PerspectiveCamera();
 camera.domElement = canvas;
@@ -52,6 +52,7 @@ const controls = new SpaceControls(canvas, nav);
 const view = new ShipView({ def: { rooms: [], blocks: [] } }, camera);
 controls.canSteer = () => !view.rmbLookActive();
 controls.canMouseBoost = () => !view.rmbLookActive();
+controls.onWheel = (e) => view.consumeWheel(e);
 view.viewMode = 'cockpit';
 const down = dispatch('pointerdown');
 assert.equal(down.defaultPrevented, true, 'real flight handler cancels pointerdown');
@@ -122,7 +123,59 @@ dispatch('pointerdown', { pointerType: 'touch', button: 0, buttons: 1 });
 dispatch('pointercancel', { pointerType: 'touch', button: -1, buttons: 0 });
 assert.equal(taps, 0, 'a canceled touch gesture must not select a destination');
 assert.equal(controls.firing, false);
+
+// Wheel must never propel the ship; it zooms first-person FOV or third-person chase distance.
+view.shipwalk = false;
+view.viewMode = 'cockpit';
+view.resetZoom({ immediate: true });
+nav.vel.set(0, 0, 0);
+dispatch('wheel', { deltaY: -200, deltaMode: 0 });
+controls.update(0.1);
+assert.equal(controls.wheelImpulse, 0, 'wheel never injects flight wheelImpulse');
+assert.equal(nav.vel.length(), 0, 'wheel never changes ship velocity');
+assert.ok(view.fpZoomTarget > 1.3, `cockpit wheel-up magnifies fpZoomTarget (${view.fpZoomTarget})`);
+const zoomedFov = applyOpticalZoomFov(66, 2.0);
+assert.ok(Math.abs(Math.tan(THREE.MathUtils.degToRad(zoomedFov * 0.5)) - Math.tan(THREE.MathUtils.degToRad(33)) / 2) < 1e-6,
+  'applyOpticalZoomFov preserves exact optical magnification');
+// Scrolling down returns cleanly to 1.0x floor without overshooting wider than normal.
+for (let i = 0; i < 6; i++) dispatch('wheel', { deltaY: 200, deltaMode: 0 });
+assert.equal(view.fpZoomTarget, VIEW_ZOOM_CONFIG.fpMin, 'wheel-down stops cleanly at 1.0x normal view');
+// Zoom in, verify look sensitivity scales down in shipwalk, then MMB click resets immediately.
+view.shipwalk = true;
+view.seatT = 1;
+view.fpZoom = 3.0;
+const yaw0 = view.walkYaw;
+documentSurface.pointerLockElement = canvas;
+dispatch('mousemove', { movementX: 100, movementY: 0 }, documentSurface);
+const zoomedDelta = Math.abs(view.walkYaw - yaw0);
+view.fpZoom = 1.0;
+const yaw1 = view.walkYaw;
+dispatch('mousemove', { movementX: 100, movementY: 0 }, documentSurface);
+const normalDelta = Math.abs(view.walkYaw - yaw1);
+assert.ok(Math.abs(zoomedDelta * 3 - normalDelta) < 1e-5, 'shipwalk look sensitivity scales 1:1 with optical zoom');
+view.fpZoom = 2.8;
+dispatch('pointerdown', { button: 1, buttons: 4 });
+dispatch('pointerup', { button: 1, buttons: 0 });
+assert.equal(view.fpZoomTarget, 1, 'MMB click resets zoom immediately in shipwalk');
+// Cockpit MMB drag does free-look without resetting zoom; MMB tap resets zoom.
+view.shipwalk = false;
+view.viewMode = 'cockpit';
+view.fpZoom = 2.5;
+dispatch('pointerdown', { button: 1, buttons: 4 });
+dispatch('mousemove', { movementX: 80, movementY: 20 }, documentSurface);
+dispatch('pointerup', { button: 1, buttons: 0 });
+assert.equal(view.fpZoomTarget, 2.5, 'MMB free-look drag preserves active cockpit zoom');
+dispatch('pointerdown', { button: 1, buttons: 4 });
+dispatch('pointerup', { button: 1, buttons: 0 });
+assert.equal(view.fpZoomTarget, 1, 'MMB click resets cockpit zoom cleanly');
+// Chase view wheel adjusts chaseZoom without activating free-look orbit (crosshair stays visible).
+view.viewMode = 'chase';
+view.clearFreeLook({ resetAngles: true, resetZoom: true });
+dispatch('wheel', { deltaY: 240, deltaMode: 0 });
+assert.ok(view.chaseZoomTarget > 1.2, 'chase wheel-down increases chase distance');
+assert.equal(view.chaseLookActive(), false, 'chase wheel zoom alone does not hide flight crosshair');
+
 controls.dispose();
 assert.equal((windowSurface.listeners.get('pointercancel') || []).length, 0,
   'disposing controls removes global cancellation ownership');
-console.log('PASS: canceled pointerdown RMB ownership, UI/touch isolation, release paths, chase/keyboard boost, steering and seat head-look. CPU event model only; browser evidence remains required.');
+console.log('PASS: canceled pointerdown RMB ownership, UI/touch isolation, release paths, chase/keyboard boost, steering, seat head-look, and wheel optical zoom/reset. CPU event model only; browser evidence remains required.');

@@ -608,6 +608,16 @@ body.surface-ads #crosshair::after { opacity: 1; }
   font: 600 12px/1.2 var(--font-latin); letter-spacing: .1em; white-space: nowrap;
 }
 #interact-prompt.hidden { display: none; }
+#zoom-indicator {
+  pointer-events: none;
+  color: var(--ship-cyan);
+  font: 600 12px/1.2 var(--font-hud);
+  letter-spacing: .14em;
+  text-shadow: var(--hud-halo);
+  white-space: nowrap;
+}
+#zoom-indicator b { color: var(--ship-cream); font-weight: 600; }
+#zoom-indicator.hidden { display: none; }
 #touch-flight-menu { display: none; }
 @media (pointer: coarse) {
   body.ui-space:not(.hero-active, .travel-cinematic, .hide-hud, .route-choice-active, .starmap-open) #touch-flight-menu:not([hidden]) {
