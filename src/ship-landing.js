@@ -30,7 +30,7 @@ export const GEAR_PADS = Object.freeze([
 // everywhere) prevents elevated wingtips from falsely lifting the landing gear
 // off sloped ground while still preventing any part of the hull from clipping.
 const HULL_CLEARANCE_POINTS = Object.freeze([
-  [0, -1.92, -19.1], [0, -1.82, -17.7], [0, -1.47, -15], [0, -1.06, -12.7], [0, -1.26, -4.2],
+  [0, -0.48, -20.75], [0, -0.92, -20], [0, -1.34, -19.1], [0, -1.66, -17.7], [0, -1.47, -15], [0, -1.06, -12.7], [0, -1.26, -4.2],
   [0, -1.32, 3.4], [0, -1.18, 12.2], [0, -1.04, 15.15],
   ...[-1, 1].flatMap(s => [
     [s * 4.05, -1.27, -4.75], [s * 5.95, -1.10, 8.40],

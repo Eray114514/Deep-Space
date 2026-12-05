@@ -230,9 +230,13 @@ def stencil(body, pos, right, up, outward, size, pigment=None):
 
 
 # Station / canopy shoulder / inner chine / outer chine / roof / sail / outer lip / keel.
+# The first two stations are the prow: forward of the radome joint the section
+# closes to the sensor head while the keel rakes up to meet it.
 stations = [
-    (-19.1, 0.55, 0.88, 1.12, 0.29, 0.20, -0.14, -1.92),
-    (-17.7, 1.10, 1.60, 2.08, 0.50, 0.26, -0.20, -1.82),
+    (-20.75, 0.07, 0.13, 0.20, -0.10, -0.14, -0.24, -0.48),
+    (-20.0, 0.27, 0.45, 0.58, 0.10, 0.04, -0.19, -0.92),
+    (-19.1, 0.55, 0.88, 1.12, 0.29, 0.20, -0.14, -1.34),
+    (-17.7, 1.10, 1.60, 2.08, 0.50, 0.26, -0.20, -1.66),
     (-15, 1.88, 2.58, 3.32, 0.94, 0.12, -0.39, -1.47),
     (-12.7, 2.07, 2.92, 4.38, 1.35, 0.20, -0.25, -1.06),
     (-10.75, 2.27, 3.30, 5.13, 2.70, 0.56, -0.11, -1.02),
@@ -247,6 +251,12 @@ stations = [
     (15.5, 3.17, 5.84, 8.87, 3.13, 3.55, 0.40, -1.09),
     (16.5, 3.13, 5.80, 8.73, 3.03, 3.59, 0.41, -1.02),
 ]
+
+
+NOSE_TIP = stations[0][0]
+NOSE_JOINT = -19.1          # radome joint
+ROOF_GLASS_AFT = -6.10      # the roof is glazed from the windscreen back to here
+ROOF_BOW = -8.48            # ring frame over the pilot, carries the overhead bridge
 
 
 def interp(y):
@@ -269,20 +279,23 @@ def ring(y):
     a, b, w, h, k, e, d = interp(y)
     f = max(0, (y - 8.5) / 8) ** 1.62
     fore = max(0, min(1, (-12.7 - y) / 4.2))
+    # The knuckle offsets are fixed heights; in the prow they shrink with the section.
+    m = 1.0 if y >= NOSE_JOINT else 0.2 + 0.8 * (y - NOSE_TIP) / (NOSE_JOINT - NOSE_TIP)
+    lip = max(0.19, h * 0.63 + 0.54 * f) if y >= NOSE_JOINT else h - 0.10 * m
     return [
         Vector((x, y + dy * f, z))
         for x, z, dy in [
-            (0, h + 0.095, -0.60),
-            (a * 0.66, h + 0.034, -0.60),
-            (a, h - 0.13, -0.60),
-            (a + (b - a) * 0.53, max(0.19, h * 0.63 + 0.54 * f), 0.28),
-            (b, k - 0.49, 0.36),
+            (0, h + 0.095 * m, -0.60),
+            (a * 0.66, h + 0.034 * m, -0.60),
+            (a, h - 0.13 * m, -0.60),
+            (a + (b - a) * 0.53, lip, 0.28),
+            (b, k - 0.49 * m, 0.36),
             (b + (w - b) * 0.42, k, 1.08),
             (b + (w - b) * 0.70, blend(k, e, 0.43), 0.98),
-            (w - 0.19 * f, e + 0.32, 0.45),
-            (w - 0.43 - 0.20 * f if w > 1 else w * 0.83, e - 0.18 - fore * 0.64, 1.0),
+            (w - 0.19 * f, e + 0.32 * m, 0.45),
+            (w - 0.43 - 0.20 * f if w > 1.12 else w * 0.616, e - (0.18 + fore * 0.64) * m, 1.0),
             (w * 0.86 - 0.17 * f, blend(d, e, 0.47 - fore * 0.15), 1.85 - 0.79 * f),
-            (a + 0.28 if a + 0.28 < w * 0.85 else w * 0.7, d + 0.10, 0.52),
+            (min(a + 0.28 * m, w * 0.80), d + 0.10 * m, 0.52),
             (0, d, -0.6),
         ]
     ]
@@ -319,7 +332,9 @@ ys = sorted(
 
 
 def base_material(j, y):
-    if (-12.7 <= y < -9.95 and j < 4) or (-9.95 <= y < -4.50 and 2 <= j < 4):
+    if y < NOSE_JOINT:
+        return tile                  # instrument radome
+    if (-12.7 <= y < ROOF_GLASS_AFT and j < 4) or (ROOF_GLASS_AFT <= y < -4.50 and 2 <= j < 4):
         return glass
     if -4.5 <= y < 5 and j in (2, 3):
         return tile
@@ -369,15 +384,15 @@ for s in [-1, 1]:
         v = [y1] + [y for y in ys if y1 < y < y2] + [y2]
         return line('Flush seal', [P(s, y, u) + Vector((0, 0, 0.008)) for y in v], rad, m)
 
-    for u, start, end in [(1.98, -12.7, 15.65), (3.98, -18.2, 16.5), (5.98, -5.7, 16.5), (7.28, -19, 16.5)]:
+    for u, start, end in [(1.98, -12.7, 15.65), (3.98, -18.2, 16.5), (5.98, -5.7, 16.5), (7.28, -20.5, 16.5)]:
         stripe(start, end, u, 0.014, seal)
     # Selected sealed cross joints incl canopy perimeter. Drawn with survey-airframe spacing.
     for y, js in [
+        (NOSE_JOINT, (0, 10)),
         (-18, (0, 7)),
         (-13.65, (0, 7)),
         (-12.7, (0, 4)),
-        (-9.95, (2, 4)),
-        (-6.1, (0, 7)),
+        (-6.1, (2, 7)),
         (-0.72, (2, 7)),
         (5.0, (2, 7)),
         (10.38, (2, 7)),
@@ -390,7 +405,7 @@ for s in [-1, 1]:
                 P(s, y + 0.20 * sin(u * 0.87), u) + Vector((0, 0, 0.009))
                 for u in [lo + (hi - lo) * q / 32 for q in range(33)]
             ],
-            0.005 if y != -6.1 else 0.012,
+            0.012 if y in (-6.1, NOSE_JOINT) else 0.005,
             seal,
         )
 
@@ -410,6 +425,13 @@ for s in [-1, 1]:
             fs = [f[::-1] for f in fs]
         return mesh(n, vs, fs, m, smooth=True)
 
+    # Foredeck fittings: a framed survey window behind the radome joint and an
+    # air-data probe (the inspection covers follow once `slab` exists).
+    patch('Survey window frame', -18.86, -17.96, 0.10, 0.94, ti, 0.10, 0.007)
+    patch('Forward survey window', -18.76, -18.06, 0.18, 0.86, optic, 0.10, 0.013)
+    probe = P(s, -19.55, 1.55)
+    rod('Air data probe root', probe + Vector((0, 0.06, -0.012)), probe + Vector((s * 0.012, -0.10, 0.012)), 0.024, ti, 20, 0.016)
+    rod('Air data probe', probe + Vector((s * 0.012, -0.10, 0.012)), probe + Vector((s * 0.06, -0.74, 0.034)), 0.013, ti, 16, 0.005)
     # A recessed transverse sill and individual armoured cheek plates terminate the glazing.
     patch('Pressure collar', -4.49, -4.24, 1.98, 3.98, ti, 0.05, 0.035)
     for begin, end in [(-4.15, -1.00), (-0.83, 1.95), (2.12, 4.90)]:
@@ -478,9 +500,11 @@ for s in [-1, 1]:
     for y in (13.97, 14.23, 14.49):
         patch('Shoulder datum III', y, y+0.094, 5.52, 5.91, ink, 0.025, 0.015)
 
-    for y in (-12.7, -9.95, -4.50):
-        start = 2 if y == -9.95 else 0
-        line('Window transverse bow', [P(s, y, start + (4 - start) * i / 24) for i in range(25)], 0.055, graph)
+    # Ring frames of the canopy: heavy at the windscreen toe and where the
+    # glazing ends, slim where one pane meets the next.
+    for y, u0, u1, r in [(-12.7, 0, 4, 0.055), (-9.95, 0, 4, 0.036), (ROOF_BOW, 0, 4, 0.030),
+                         (ROOF_GLASS_AFT, 0, 2, 0.055), (ROOF_GLASS_AFT, 2, 4, 0.034), (-4.50, 0, 4, 0.055)]:
+        line('Window transverse bow', [P(s, y, u0 + (u1 - u0) * i / 24) for i in range(25)], r, graph)
     for u, start, end in [(2, -12.7, -4.5), (4, -12.7, -4.5)]:
         line('Glazing longeron', [P(s, start + (end - start) * i / 32, u) for i in range(33)], 0.048, graph)
 # Close the near bow exactly on the rolled lip. The nose points toward -Y here.
@@ -493,6 +517,10 @@ rim_parameters.append(11)
 nose_half = [P(1, nose_y, u) for u in rim_parameters]
 nose_rim = nose_half + [Vector((-v.x, v.y, v.z)) for v in nose_half[-2:0:-1]]
 mesh('Instrument nose face', nose_rim, [tuple(reversed(range(len(nose_rim))))], tile)
+# The prow ends in the forward survey head: a titanium bezel and its optic.
+head = Vector((0, nose_y, -0.28))
+rod('Survey head bezel', head + Vector((0, 0.02, 0)), head - Vector((0, 0.035, 0)), 0.118, ti, 48, 0.104)
+rod('Survey head optic', head - Vector((0, 0.020, 0)), head - Vector((0, 0.030, 0)), 0.086, optic, 48)
 
 
 def slab(n, top, bottom, m, b=0.018):
@@ -521,6 +549,14 @@ def skin(name, points, mat, outward, depth=0.045, bevel=None):
         mat,
         min(0.025, depth * 0.40) if bevel is None else bevel,
     )
+
+
+# Inspection covers over the nose equipment bay, one each side of the foredeck.
+for s in (-1, 1):
+    c = P(s, -16.25, 0.98)
+    along = P(s, -16.15, 0.98) - P(s, -16.35, 0.98)
+    across = P(s, -16.25, 0.88) - P(s, -16.25, 1.08)
+    cover(c + Vector((0, 0, 0.003)), along, across, (0, 0, 1), 0.50)
 
 
 # The nameplate follows the flat cabin flank. Typeset both sides in their
