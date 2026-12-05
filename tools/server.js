@@ -44,6 +44,12 @@ export function startServer(port = 0, { infinitePulse = false } = {}) {
         });
         res.end(data);
       } catch {
+        // Local Megascans overrides are optional: a checkout without them has none.
+        if (req.url.split('?')[0] === '/assets/fab/scan/manifest.json') {
+          res.writeHead(200, { 'content-type': MIME['.json'], 'cache-control': 'no-store' });
+          res.end('{"layers":{}}');
+          return;
+        }
         res.writeHead(404); res.end('not found');
       }
     });

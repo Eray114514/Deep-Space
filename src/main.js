@@ -88,6 +88,7 @@ import { oceanSeconds, oceanClockJumped } from './ocean-clock.js';
 import { surfaceInteraction } from './surface-interaction.js';
 import { vegetationDisturbance } from './vegetation/disturbance.js';
 import { configureSurfaceMaterials, surfaceMaterialStatus } from './surface-materials.js';
+import { configureTerrainScans, terrainScans } from './terrain-scan-layers.js';
 import { WeatherEffects } from './weather-effects.js';
 import { shapeDaylightFill, outdoorExposureGain } from './webgpu/world/daylight-fill.js';
 import { UnderwaterSystem, computeUnderwaterEnvironment } from './underwater.js';
@@ -257,6 +258,7 @@ renderer.debug.checkShaderErrors = qs.get('shaderchecks') === '1';
 const actualRendererBackend = rendererRuntime.backend;
 const gpuName = rendererRuntime.gpuName;
 configureSurfaceMaterials(renderer);
+configureTerrainScans(renderer);
 const RECOMMENDED_QUALITY = chooseAutomaticQuality(gpuName, {
   width: window.innerWidth, height: window.innerHeight,
 });
@@ -8301,6 +8303,7 @@ window.NMS = {
       waterTangentSpeed,
       surfaceInteractions: surfaceInteraction.activeCount(),
       surfaceMaterials: surfaceMaterialStatus(),
+      terrainScans: terrainScans.status,
       terrainQueue: pendingChunks(),
       grass: scatter.meshes ? Object.entries(scatter.meshes)
         .filter(([name]) => name.startsWith('grass'))
