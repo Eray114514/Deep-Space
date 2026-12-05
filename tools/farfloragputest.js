@@ -22,7 +22,7 @@ try {
     else if (message.text().startsWith('Far-flora GPU:')) console.log(message.text());
   });
   await page.route('**/far-flora-precision-fixture.html', route => route.fulfill({ contentType: 'text/html',
-    body: '<!doctype html><script type="importmap">{"imports":{"three":"/vendor/three.module.js"}}</script>' }));
+    body: '<!doctype html><script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>' }));
   await page.goto(`http://127.0.0.1:${port}/far-flora-precision-fixture.html`);
   const report = await page.evaluate(async () => {
     const T = await import('three');

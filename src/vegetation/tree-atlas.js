@@ -6,7 +6,9 @@
 //   u 0.25–0.50            bark of species slot 1
 //                          each column is 0.5 m around a stem by 2 m along it,
 //                          periodic both ways; stems wrap it a whole number of times
-//   u 0.5–1.0, 4×2 cells   foliage sprig cards (cells 0–3) and whole-tree
+//   u 0.5–1.0, 2×4 cells   foliage sprig cards (cells 0–2: one for each of the
+//                          two species and the shrub, each painted with that
+//                          species' own leaves; cell 3 is spare) and whole-tree
 //                          impostors (cells 4–7); alpha-tested with RGB edge dilation
 //
 // Maps are near-white luminance patterns. Vertex colours carry the species'
@@ -26,11 +28,8 @@ const HALF = ATLAS_SIZE / 2;
 const CELL = ATLAS_SIZE / 4;          // 256 px foliage / impostor cells
 const COLUMN = HALF / 2;              // 256 px per bark column
 
-export const CELL_BROADLEAF = 0;
-export const CELL_NEEDLE = 1;
-export const CELL_BUSH = 2;
-export const CELL_FROND = 3;
-export const CELL_IMPOSTOR_0 = 4;     // + species index (0..3)
+export const CELL_SPRIG_0 = 0;        // + species slot (0, 1; 2 is the shrub)
+export const CELL_IMPOSTOR_0 = 4;     // + species slot
 
 // metres of stem one bark column covers around and along
 export const BARK_TILE_AROUND = 0.5;
@@ -405,72 +404,106 @@ function cellPainter(data, cell, side = null) {
 }
 
 // ---- sprig cards ----
-// A sprig grows from (0.5, 0) up the cell. Its shoot wanders a little; leaves
-// leave it alternately, on short stalks, turned at random about their midribs
-// (so some read narrow), the ones behind darker. Two depth passes.
-const SHAPES = {
-  broadleaf: [0.6, 0.9],   // widest a third along (Solstice Broadleaf)
-  round: [0.45, 1.2],      // widest near the stalk, drawn to a point (Birch)
-  frond: [0.6, 0.95],      // lance (Willow)
+// A sprig is a spray: a shoot up the cell from (0.5, 0), side twiglets leaving
+// it alternately and forking once, leaves along all of them on short stalks,
+// turned at random about their midribs (so some read narrow), the ones behind
+// darker. Two depth passes.
+//
+// One style per kind of leaf. `shape` is Solstice's outline (half width
+// s^a (1-s)^b); `leaf` is a leaf's length in cell units and `aspect` its
+// width, so a style meant for a large card is drawn with many small leaves;
+// `twigs` side twiglets of length `reach` fan the spray out, each with `sub`
+// twiglets of its own; `gap` is the spacing of leaves in leaf lengths.
+const SPRIG_STYLES = {
+  // ash: pinnate leaves, read as many narrow leaflets in pairs
+  ash: { shape: [0.7, 1.0], lobes: 0, leaf: 0.105, aspect: 0.42, twigs: 9, reach: 0.44, sub: 1, gap: 0.4, shoot: 0.0055, pairs: true },
+  // oak: lobed leaves bunched towards the ends of the twigs
+  oak: { shape: [0.95, 0.75], lobes: 0.34, leaf: 0.12, aspect: 0.64, twigs: 8, reach: 0.42, sub: 1, gap: 0.42, shoot: 0.006, bunch: 0.45 },
+  // aspen: small round leaves on long stalks
+  aspen: { shape: [0.45, 1.1], lobes: 0, leaf: 0.082, aspect: 0.98, twigs: 9, reach: 0.4, sub: 1, gap: 0.55, shoot: 0.004, stalk: 0.3 },
+  // the shrub's sprig is a small card seen from a step away: few, larger leaves,
+  // widest near the stalk and drawn to a point (Solstice Birch)
+  round: { shape: [0.45, 1.2], lobes: 0, leaf: 0.115, aspect: 0.92, twigs: 5, reach: 0.38, sub: 0, gap: 0.5, shoot: 0.0045 },
+  // the plain broad leaf, widest a third along (Solstice Broadleaf)
+  broadleaf: { shape: [0.6, 0.9], lobes: 0.06, leaf: 0.11, aspect: 0.6, twigs: 8, reach: 0.42, sub: 1, gap: 0.5, shoot: 0.006 },
 };
 
 function paintLeafySprig(p, rng, kind) {
   p.fill(150, 168, 120);
-  const round = kind === 'round';
-  const shape = SHAPES[kind] || SHAPES.broadleaf;
-  // main shoot, slightly curved
-  const bend = (rng() - 0.5) * 0.12;
-  const shoot = (t) => [0.5 + bend * Math.sin(t * Math.PI) + (rng() - 0.5) * 0.004, 0.02 + t * 0.9];
-  const twigs = [{ at: shoot, from: 0, to: 1, w: round ? 0.0045 : 0.006 }];
-  // side twiglets fan the sprig out
-  const sides = round ? 5 : 4;
-  for (let k = 0; k < sides; k++) {
-    const t = 0.18 + 0.62 * (k + rng() * 0.5) / sides;
-    const [sx, sy] = shoot(t);
-    const dir = (k % 2 ? 1 : -1) * (0.55 + rng() * 0.35);
-    const lenT = (round ? 0.4 : 0.44) * (1 - t * 0.4);
-    const ang = Math.PI / 2 - dir;
-    const ex = sx + Math.cos(ang) * lenT * 0.8, ey = sy + Math.sin(ang) * lenT;
-    twigs.push({ at: (u) => [sx + (ex - sx) * u, sy + (ey - sy) * u + 0.03 * Math.sin(u * Math.PI)], from: 0, to: 1, w: round ? 0.003 : 0.004 });
+  const style = SPRIG_STYLES[kind] || SPRIG_STYLES.broadleaf;
+  const twigs = [];
+  // a twig from (ax, ay) at `angle`, bowed a little to one side
+  const addTwig = (ax, ay, angle, length, w) => {
+    const bow = (rng() - 0.5) * 0.16 * length;
+    const ca = Math.cos(angle), sa = Math.sin(angle);
+    const twig = {
+      at: (u) => { const b = bow * Math.sin(u * Math.PI); return [ax + ca * length * u - sa * b, ay + sa * length * u + ca * b]; },
+      length, w, angle,
+    };
+    twigs.push(twig);
+    return twig;
+  };
+  const main = addTwig(0.5, 0.02, Math.PI / 2 + (rng() - 0.5) * 0.08, 0.88, style.shoot);
+  for (let k = 0; k < style.twigs; k++) {
+    const t = 0.06 + 0.78 * (k + rng() * 0.5) / style.twigs;
+    const [sx, sy] = main.at(t);
+    const side = k % 2 ? 1 : -1;
+    const angle = Math.PI / 2 - side * (0.6 + rng() * 0.35);
+    // the fan is widest low down and stays inside the cell
+    let length = style.reach * (1 - t * 0.55) * (0.85 + rng() * 0.3);
+    length = Math.min(length, (side > 0 ? 0.95 - sx : sx - 0.05) / Math.max(0.2, Math.abs(Math.cos(angle))));
+    const twig = addTwig(sx, sy, angle, length, style.shoot * 0.67);
+    for (let j = 0; j < style.sub && length > 0.16; j++) {
+      const u = 0.3 + 0.4 * rng(), [bx, by] = twig.at(u);
+      // a twiglet's own fork turns back towards the light, up the cell
+      const turn = (rng() < 0.7 ? side : -side) * (0.55 + rng() * 0.3);
+      addTwig(bx, by, angle + turn, length * (0.4 + 0.2 * rng()), style.shoot * 0.5);
+    }
   }
   const leaves = [];
+  const stalk = style.stalk || 0.12;
+  const fits = (x, y) => x > 0.025 && x < 0.975 && y > 0.01 && y < 0.985;
   for (const [ti, tw] of twigs.entries()) {
-    const n = ti === 0 ? (round ? 17 : 12) : (round ? 9 : 6);
+    const n = Math.max(2, Math.round(tw.length / (style.leaf * style.gap)));
     for (let k = 0; k < n; k++) {
-      const t = 0.12 + 0.86 * (k + rng() * 0.6) / n;
+      // leaflets in pairs sit opposite each other; bunched leaves crowd the twig's end
+      const slot = style.pairs ? Math.floor(k / 2) * 2 + 0.5 : k + rng() * 0.6;
+      let t = (ti ? 0.14 : 0.1) + 0.84 * slot / n;
+      if (style.bunch) t = 1 - (1 - t) * (1 - style.bunch * rng());
       const [x, y] = tw.at(t);
       const [x2, y2] = tw.at(Math.min(1, t + 0.02));
       const dirA = Math.atan2(y2 - y, x2 - x);
       const sideSign = k % 2 ? 1 : -1;
-      const spread = (round ? 0.75 : 0.7) + rng() * 0.45;
-      const angle = dirA + sideSign * spread;
+      const angle = dirA + sideSign * (0.7 + rng() * 0.45);
       const turn = rng();                            // rotation about its midrib
       const narrow = 0.5 + 0.5 * Math.abs(Math.cos(turn * Math.PI));
-      const len = (round ? 0.115 : 0.2) * (0.75 + rng() * 0.45) * (1 - 0.25 * t * (ti ? 1 : 0.5));
-      leaves.push({ x, y, angle, len, w: len * (round ? 0.92 : 0.64) * narrow, back: rng() < 0.45,
-        lum: 0.62 + rng() * 0.34, warm: rng(), stalk: len * 0.12 });
+      const len = style.leaf * (0.75 + rng() * 0.45) * (1 - 0.2 * t);
+      const leaf = { x, y, angle, len, w: len * style.aspect * narrow, back: rng() < 0.45,
+        lum: 0.62 + rng() * 0.34, warm: rng(), stalk: len * stalk };
+      if (fits(x + Math.cos(angle) * len * (1 + stalk), y + Math.sin(angle) * len * (1 + stalk))) leaves.push(leaf);
     }
     // a terminal leaf at the end of each twig
     const [x, y] = tw.at(1), [xp, yp] = tw.at(0.96);
     const a = Math.atan2(y - yp, x - xp) + (rng() - 0.5) * 0.3;
-    const len = (round ? 0.11 : 0.18) * (0.85 + rng() * 0.3);
-    leaves.push({ x, y, angle: a, len, w: len * (round ? 0.85 : 0.55), back: false, lum: 0.8 + rng() * 0.18, warm: rng(), stalk: len * 0.08 });
+    const len = style.leaf * 0.92 * (0.85 + rng() * 0.3);
+    if (fits(x + Math.cos(a) * len * 1.1, y + Math.sin(a) * len * 1.1)) {
+      leaves.push({ x, y, angle: a, len, w: len * style.aspect * 0.9, back: false, lum: 0.8 + rng() * 0.18, warm: rng(), stalk: len * 0.08 });
+    }
   }
   // shaded leaves behind, then the shoots, then the lit leaves in front
-  for (const l of leaves) if (l.back) drawLeaf(p, l, shape, 0.78, round);
+  const drawLeaf = (l, dim) => {
+    const bx = l.x + Math.cos(l.angle) * l.stalk, by = l.y + Math.sin(l.angle) * l.stalk;
+    p.stalk(l.x, l.y, bx, by, 0.0022, 0.0016, 0.5 * dim);
+    p.leaf(bx, by, l.angle, l.len, l.w, style.shape, l.lum * dim, l.warm, Math.floor(l.lum * 1e4), style.lobes);
+  };
+  for (const l of leaves) if (l.back) drawLeaf(l, 0.78);
   for (const tw of twigs) {
-    const a = tw.at(0), b = tw.at(1);
-    const m = tw.at(0.5);
+    const a = tw.at(0), m = tw.at(0.5), b = tw.at(1);
     p.stalk(a[0], a[1], m[0], m[1], tw.w, tw.w * 0.75, 0.42);
     p.stalk(m[0], m[1], b[0], b[1], tw.w * 0.75, tw.w * 0.4, 0.42);
   }
-  for (const l of leaves) if (!l.back) drawLeaf(p, l, shape, 1, round);
+  for (const l of leaves) if (!l.back) drawLeaf(l, 1);
   p.dilate(6);
-  function drawLeaf(painter, l, sh, dim, isRound) {
-    const bx = l.x + Math.cos(l.angle) * l.stalk, by = l.y + Math.sin(l.angle) * l.stalk;
-    painter.stalk(l.x, l.y, bx, by, 0.0022, 0.0016, 0.5 * dim);
-    painter.leaf(bx, by, l.angle, l.len, l.w, sh, l.lum * dim, l.warm, Math.floor(l.lum * 1e4), isRound ? 0 : 0.06);
-  }
 }
 
 // A fir shoot after Solstice's needle spray: needles splayed either side of each
@@ -511,6 +544,8 @@ function paintNeedleSprig(p, rng) {
   p.dilate(6);
 }
 
+const FROND_SHAPE = [0.6, 0.95];   // lance (Solstice Willow)
+
 // A frond: an arching rachis with narrow leaflets either side, longest a third
 // of the way up and shortening to the tip (fern / palm / willow withe).
 function paintFrondSprig(p, rng) {
@@ -528,10 +563,10 @@ function paintFrondSprig(p, rng) {
       pinnae.push({ x, y, a, len, w: len * 0.2, lum: 0.65 + rng() * 0.32, warm: rng(), back: rng() < 0.3 });
     }
   }
-  for (const q of pinnae) if (q.back) p.leaf(q.x, q.y, q.a, q.len, q.w, SHAPES.frond, q.lum * 0.8, q.warm, Math.floor(q.lum * 1e4));
+  for (const q of pinnae) if (q.back) p.leaf(q.x, q.y, q.a, q.len, q.w, FROND_SHAPE, q.lum * 0.8, q.warm, Math.floor(q.lum * 1e4));
   const [ax, ay] = at(0), [bx, by] = at(1);
   p.stalk(ax, ay, bx, by, 0.006, 0.002, 0.46);
-  for (const q of pinnae) if (!q.back) p.leaf(q.x, q.y, q.a, q.len, q.w, SHAPES.frond, q.lum, q.warm, Math.floor(q.lum * 1e4));
+  for (const q of pinnae) if (!q.back) p.leaf(q.x, q.y, q.a, q.len, q.w, FROND_SHAPE, q.lum, q.warm, Math.floor(q.lum * 1e4));
   p.dilate(6);
 }
 
@@ -550,15 +585,34 @@ function paintImpostor(painter, entry, seed, side) {
   painter.dilate(5);
 }
 
-// species: [{ card: 'broadleaf' | 'needle' | 'round' | 'frond', bark, impostor: { clumps, trunk } }]
+// Mean linear colour of the texels of a sprig cell that pass the alpha test:
+// a card's vertex tint times this is the albedo a crown shows.
+function cellMean(data, cell) {
+  const col = cell % 2, row = Math.floor(cell / 2);
+  const x0 = HALF + col * CELL, y0 = row * CELL;
+  const toLinear = (b) => { const c = b / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  const sum = [0, 0, 0];
+  let n = 0;
+  for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+    const i = ((y0 + y) * ATLAS_SIZE + x0 + x) * 4;
+    if (data[i + 3] < 102) continue;
+    sum[0] += toLinear(data[i]); sum[1] += toLinear(data[i + 1]); sum[2] += toLinear(data[i + 2]); n++;
+  }
+  return [...sum.map((v) => v / Math.max(1, n)), n / (CELL * CELL)];
+}
+
+// species: the two trees and the shrub, each
+// { card: a leaf style, 'needle' or 'frond', bark, impostor: { clumps, trunk } }
 export function buildTreeAtlas(seedInt, rng, species) {
   const data = new Uint8Array(ATLAS_SIZE * ATLAS_SIZE * 4);
   paintBarkColumn(data, 0, species[0]?.bark || 'oak', seedInt);
   paintBarkColumn(data, 1, species[1]?.bark || species[0]?.bark || 'oak', seedInt + 101);
-  paintLeafySprig(cellPainter(data, CELL_BROADLEAF), rng, 'broadleaf');
-  paintNeedleSprig(cellPainter(data, CELL_NEEDLE), rng);
-  paintLeafySprig(cellPainter(data, CELL_BUSH), rng, 'round');
-  paintFrondSprig(cellPainter(data, CELL_FROND), rng);
+  species.slice(0, 3).forEach((entry, slot) => {
+    const painter = cellPainter(data, CELL_SPRIG_0 + slot);
+    if (entry.card === 'needle') paintNeedleSprig(painter, rng);
+    else if (entry.card === 'frond') paintFrondSprig(painter, rng);
+    else paintLeafySprig(painter, rng, entry.card);
+  });
   const overhead = cellPainter(data, 7);
   overhead.fill(120, 140, 105);
   species.forEach((entry, index) => {
@@ -577,6 +631,8 @@ export function buildTreeAtlas(seedInt, rng, species) {
   });
   overhead.dilate(5);
   const texture = new THREE.DataTexture(data, ATLAS_SIZE, ATLAS_SIZE, THREE.RGBAFormat);
+  // per sprig cell: mean linear colour of its opaque texels, and the share that is opaque
+  texture.userData.cellMean = [0, 1, 2].map((slot) => cellMean(data, CELL_SPRIG_0 + slot));
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.ClampToEdgeWrapping;
   texture.wrapT = THREE.RepeatWrapping;

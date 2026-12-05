@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { makeRng } from './rng.js';
-import { buildTreeSpecies, disposeTreeSpecies } from './vegetation/tree-species.js';
+import { buildTreeSpecies, disposeTreeSpecies, estimateCanopyColor } from './vegetation/tree-species.js';
 import { buildMeadowPatch, estimateMeadowTint, matchMeadowColor, meadowBreed, meadowFlower } from './vegetation/procgen/meadow.js';
 
 // planet.js caches this at construction (planet.floraPal) so the terrain
@@ -31,7 +31,10 @@ export function floraPalette(planet, rng) {
   const trunk = (planet.pal.rock || base).clone()
     .lerp(new THREE.Color(0.24, 0.15, 0.1), 0.45 + rng() * 0.3);
   const accent = new THREE.Color().setHSL(rng(), 0.85, 0.58);
-  return { canopy, canopy2, trunk, accent };
+  const palette = { canopy, canopy2, trunk, accent };
+  // a wood seen from above; the terrain paints distant woodland with it
+  palette.crown = estimateCanopyColor(palette);
+  return palette;
 }
 
 // every geometry here is a pure function of the planet seed
@@ -43,6 +46,11 @@ export function buildFlora(planet) {
   // the planet's generic flora teardown release the species geometry and atlas.
   const trees = buildTreeSpecies(planet, pal);
   trees.dispose = () => disposeTreeSpecies(trees);
+  // the far canopy takes the colour of the trees that were actually grown
+  if (pal.crown) {
+    const mean = [0, 1, 2].map((k) => trees.species.reduce((sum, s) => sum + s.crown.color[k], 0) / trees.species.length);
+    pal.crown.setRGB(mean[0], mean[1], mean[2]);
+  }
   // meadows lean toward the planet's canopy colour instead of bare dirt —
   // the ground tint alone made grass vanish on dark soils
   const grassTint = pal.canopy.clone().offsetHSL(0, 0.08, 0.025);

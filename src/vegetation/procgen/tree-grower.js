@@ -1,32 +1,44 @@
-// Grows a plant from a species description (./species.js) and meshes it.
+// Grows a plant from a habit (./species.js) and meshes it.
 //
-// The growth model is ported from Solstice (https://github.com/SamG-Coder/solstice,
-// crates/solstice-procgen/src/foliage/tree.rs), MIT License, Copyright (c) Sam G:
-// a trunk carries levels of shoots that spiral round their parent at the golden
-// angle (or grow in whorls), each stem marched forward in steps that wander,
-// turn to the light and sag under their weight; the crown envelope sets how
-// long the trunk's branches are at each height; hanging shoots stop where they
-// would reach the ground; tubes swell and hollow along thick stems and spread
-// into buttresses at the root; bark wraps a whole number of times.
+// The habit model follows the beech of akella's codevember 2026 #24
+// (https://akella.github.io/codevember-2026/24/notes.html):
 //
-// Changed for this engine: the last level of shoots is not meshed as wood but
-// carries folded sprig cards (alpha-cut atlas cells), and every stem can be
-// meshed at several levels of detail from the same skeleton.
+//   - a trunk runs to a fork (or keeps a leader); its limbs leave the top of
+//     the bole in a spiral (or in whorls) and grow until they reach the crown
+//     profile, most of them forking once on the way;
+//   - orders of side shoots follow, alternating left and right in flat sprays,
+//     each about half as long as what is left of its parent beyond it, and
+//     pressed flatter than its parent;
+//   - the inner part of every limb carries nothing, and a smooth noise removes
+//     whole sprays, so the crown is clouds of leaves at the limb ends with
+//     bare wood between them;
+//   - radii come from the pipe model: the cross-section of a stem at any point
+//     is the sum of the twigs it still has to feed, so nothing is tapered by
+//     hand. The foot of the trunk flares into buttresses.
+//
+// The marching of a stem (wander, turning to the light, sagging, hanging to a
+// height above the ground), the buttress and the swellings of thick stems are
+// kept from the earlier port of Solstice's tree.rs
+// (https://github.com/SamG-Coder/solstice, MIT License, Copyright (c) Sam G).
+//
+// The last order of shoots is not meshed as wood: it carries folded sprig
+// cards (alpha-cut atlas cells). Every level of detail is cut from the same
+// skeleton.
 
 import { fbm3, smoothstep } from './noise.js';
+import { crownProfile } from './species.js';
 
 const GOLDEN_ANGLE = 2.399963;
-const HANG_FLOOR = 0.12;
+const UP = [0, 1, 0];
 
 // ---- small vector helpers on [x, y, z] arrays ----
-const v3 = (x = 0, y = 0, z = 0) => [x, y, z];
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const scale = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const len = (a) => Math.hypot(a[0], a[1], a[2]);
-function norm(a, fallback = [0, 1, 0]) {
+function norm(a, fallback = UP) {
   const l = len(a);
   return l > 1e-9 ? [a[0] / l, a[1] / l, a[2] / l] : fallback.slice();
 }
@@ -39,138 +51,257 @@ function rotate(v, k, angle) {
 }
 // a unit vector perpendicular to axis, turned `angle` around it
 export function perpendicular(axis, angle) {
-  const reference = Math.abs(axis[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  const reference = Math.abs(axis[1]) < 0.9 ? UP : [1, 0, 0];
   return rotate(norm(cross(axis, reference)), axis, angle);
 }
 
 class Stem {
-  constructor(points, radii, length, depth) {
-    this.points = points; this.radii = radii; this.length = length; this.depth = depth;
+  constructor(points, order, parent, parentArc) {
+    this.points = points; this.order = order; this.parent = parent; this.parentArc = parentArc;
+    this.arc = [0];
+    for (let i = 1; i < points.length; i++) this.arc.push(this.arc[i - 1] + len(sub(points[i], points[i - 1])));
+    this.length = this.arc[this.arc.length - 1];
+    this.radii = null; this.children = []; this.twig = false; this.limb = -1;
   }
   // point, direction and radius at t of the way along
   at(t) {
-    const segs = this.points.length - 1;
-    const x = Math.min(Math.max(0, Math.min(1, t)) * segs, segs - 1e-4);
-    const i = Math.floor(x), f = x - i;
+    const target = Math.min(1, Math.max(0, t)) * this.length;
+    let i = 0;
+    while (i < this.arc.length - 2 && this.arc[i + 1] < target) i++;
     const a = this.points[i], b = this.points[i + 1];
+    const f = Math.min(1, Math.max(0, (target - this.arc[i]) / Math.max(1e-6, this.arc[i + 1] - this.arc[i])));
     return {
       point: [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f],
       direction: norm(sub(b, a)),
-      radius: this.radii[i] + (this.radii[i + 1] - this.radii[i]) * f,
+      radius: this.radii ? this.radii[i] + (this.radii[i + 1] - this.radii[i]) * f : 0,
     };
   }
 }
 
-function ringSpacing(radius, length) {
-  const finest = radius < 0.008 ? 0.2 : 0.12;
-  return Math.min(Math.min(0.6, Math.max(finest, radius * 6)), length / 2);
-}
-
-function growStem(rng, start, direction, length, radius, tipRadius, level, depth) {
+// March a stem forward in steps that wander, turn to the light and sag.
+// `stop(point)` ends it early (the crown profile); `kink` turns it once, where
+// it forks; `floor` is the height a hanging stem stops at.
+function march(rng, start, direction, length, bend, step, { stop, kink, floor = -Infinity } = {}) {
   const signed = () => rng() * 2 - 1;
-  let step = level.reach > 0 ? Math.min(0.3, length / 2) : ringSpacing(radius, length);
-  // the trunk gets finer rings so its root buttresses and swellings are smooth
-  if (depth === 0) step = Math.min(step, 0.3);
   const segments = Math.max(2, Math.ceil(length / step));
   step = length / segments;
-  const points = [start.slice()], radii = [radius];
-  let dir = norm(direction), point = start.slice(), grown = 0;
+  const points = [start.slice()];
+  let dir = norm(direction), point = start.slice(), kinked = false;
   for (let i = 1; i <= segments; i++) {
     const t = i / segments;
-    const wander = [signed() * level.gnarl, signed() * 0.5 * level.gnarl, signed() * level.gnarl];
+    if (kink && !kinked && (i - 1) * step >= kink.arc) {
+      dir = rotate(dir, kink.axis, kink.angle);
+      kinked = true;
+      kink.index = points.length - 1;
+    }
     dir = norm([
-      dir[0] + wander[0] * step,
-      dir[1] + (wander[1] + level.upturn - level.droop * t * 2) * step,
-      dir[2] + wander[2] * step,
+      dir[0] + signed() * bend.gnarl * step,
+      dir[1] + (signed() * 0.5 * bend.gnarl + bend.upturn - bend.droop * t * 2) * step,
+      dir[2] + signed() * bend.gnarl * step,
     ]);
     point = madd(point, dir, step);
-    if (level.reach > 0 && point[1] < HANG_FLOOR && i > 2) break;
-    grown += step;
+    if (point[1] < floor && i > 2) break;
     points.push(point);
-    radii.push(radius + (tipRadius - radius) * Math.pow(t, 0.8));
+    if (stop && i > 2 && stop(point)) break;
   }
-  radii[radii.length - 1] = Math.min(radii[radii.length - 1], Math.max(tipRadius, 0.0015));
-  return new Stem(points, radii, grown, depth);
+  return points;
 }
 
-function shootPositions(level, count, rng) {
-  const span = level.span[1] - level.span[0];
-  const out = [];
+// Grow the skeleton. `sink` starts the trunk below ground so it stays seated
+// on slopes; `density` multiplies how closely side shoots are set.
+// Returns { stems, twigs, carriers, limbs, crownCenter }.
+export function growPlant(habit, rng, { sink = 0.45, density = 1, seed = 0 } = {}) {
   const range = (a, b) => a + (b - a) * rng();
-  if (level.whorl > 0) {
-    const perRing = level.whorl;
-    const rings = Math.max(1, Math.ceil(count / perRing));
+  const signed = () => rng() * 2 - 1;
+  const H = habit.height, R = habit.width / 2;
+  const stems = [];
+  const push = (points, order, parent, parentArc, limb) => {
+    const stem = new Stem(points, order, parent, parentArc);
+    stem.limb = limb;
+    stems.push(stem);
+    if (parent >= 0) stems[parent].children.push(stems.length - 1);
+    return stems.length - 1;
+  };
+
+  // ---- trunk ----
+  const lean = habit.trunk.lean;
+  const trunkLength = H * habit.trunkTop + sink;
+  const trunkBend = { gnarl: habit.trunk.gnarl, upturn: 0.03, droop: 0 };
+  const trunkStep = Math.min(0.3, Math.max(0.08, trunkLength / 12));
+  push(march(rng, [0, -sink, 0], [signed() * lean, 1, signed() * lean], trunkLength, trunkBend, trunkStep), 0, -1, 0, -1);
+  const trunk = stems[0];
+
+  // ---- limbs ----
+  const L = habit.limbs;
+  const y0 = habit.bole * H;
+  const beyond = (reachK) => (p) => {
+    if (p[1] >= H) return true;
+    const x = (p[1] - y0) / Math.max(1e-3, H - y0);
+    if (x < -0.12) return true;
+    return Math.hypot(p[0], p[2]) >= R * reachK * crownProfile(habit.profile, x);
+  };
+  const forks = habit.trunkTop < 0.9;
+  const count = Math.max(1, Math.round(range(L.count[0], L.count[1] + 0.999) - 0.5));
+  const t0 = Math.min(0.98, (y0 + sink) / trunkLength), t1 = forks ? 0.97 : 0.985;
+  const places = [];   // [t along the trunk, spin, k 0..1 from lowest to highest, leader]
+  if (L.whorl > 0) {
+    const rings = Math.max(1, Math.round(count / L.whorl));
     for (let ring = 0; ring < rings; ring++) {
-      const t = level.span[0] + span * (ring + range(0.35, 0.65)) / rings;
+      const k = (ring + range(0.3, 0.7)) / rings;
       const start = range(0, Math.PI * 2);
-      for (let k = 0; k < perRing; k++) {
-        const spin = start + (k + (rng() * 2 - 1) * 0.15) / perRing * Math.PI * 2;
-        out.push([t + (rng() * 2 - 1) * 0.004, spin]);
+      // a spire's top whorls have fewer, shorter branches
+      const here = Math.max(3, Math.round(L.whorl * (k > 0.85 ? 0.7 : 1)));
+      for (let j = 0; j < here; j++) {
+        places.push([t0 + (t1 - t0) * k + signed() * 0.003, start + (j + signed() * 0.18) / here * Math.PI * 2, k, false]);
       }
     }
   } else {
     let spin = range(0, Math.PI * 2);
-    for (let k = 0; k < count; k++) {
-      spin += GOLDEN_ANGLE;
-      out.push([level.span[0] + span * (k + range(0.2, 0.8)) / count, spin]);
+    const side = forks ? count - 1 : count;
+    for (let j = 0; j < side; j++) {
+      spin += GOLDEN_ANGLE + signed() * 0.25;
+      const k = side > 1 ? (j + range(0.25, 0.75)) / side : 0.5;
+      places.push([t0 + (t1 - t0) * k, spin, k, false]);
     }
   }
-  return out;
-}
-
-// Grow the skeleton. `sink` starts the trunk below ground so it stays seated on slopes.
-export function growPlant(species, rng, { sink = 0.45, envelope } = {}) {
-  const range = (a, b) => a + (b - a) * rng();
-  const trunkLevel = { upturn: 0.02, gnarl: species.trunkGnarl, droop: 0, reach: 0 };
-  const lean = [(rng() * 2 - 1) * 0.05, 0, (rng() * 2 - 1) * 0.05];
-  const trunk = growStem(rng, [0, -sink, 0], add([0, 1, 0], lean), species.height + sink,
-    species.trunkRadius, species.trunkRadius * 0.25, trunkLevel, 0);
-  const stems = [trunk];
-  let generation = [0], previous = [];
-  species.levels.forEach((level, depth) => {
-    const next = [];
-    for (const parentIndex of generation) {
-      const parent = stems[parentIndex];
-      const span = level.span[1] - level.span[0];
-      const count = Math.max(1, Math.round(parent.length * span * level.perMetre));
-      const positions = shootPositions(level, count, rng);
-      // A branch does not end in a bare point: its tip carries on as a shoot
-      // of the next level, nearly straight ahead.
-      if (depth > 0 && level.span[1] >= 0.95 && level.whorl === 0) positions.push([0.985, range(0, Math.PI * 2)]);
-      const last = positions.length - 1;
-      positions.forEach(([t, spin], index) => {
-        const terminal = depth > 0 && index === last && t > 0.98;
-        const { point, direction: along, radius: parentRadius } = parent.at(t);
-        const side = perpendicular(along, spin);
-        const alongSpan = Math.min(1, Math.max(0, (t - level.span[0]) / Math.max(1e-6, span)));
-        let angle = terminal ? range(4, 16)
-          : level.angle[0] + (level.angle[1] - level.angle[0]) * alongSpan + (rng() * 2 - 1) * 10;
-        angle *= Math.PI / 180;
-        const direction = add(scale(along, Math.cos(angle)), scale(side, Math.sin(angle)));
-        let length = parent.length * level.length * range(0.75, 1.2);
-        if (depth === 0) length *= (envelope || ((x) => 1))(alongSpan);
-        else length *= 1 - level.taper * alongSpan;
-        if (level.reach > 0) {
-          const drop = point[1] - level.reach * range(0.55, 1.6);
-          length = Math.min(length, Math.max(drop, 0.25));
-        }
-        if (length < 0.03) return;
-        const radius = Math.max(parentRadius * level.radius, 0.003);
-        next.push(stems.length);
-        stems.push(growStem(rng, point, direction, length, radius, Math.max(radius * 0.2, 0.0015), level, depth + 1));
-      });
+  // the trunk does not stop: its top carries on as the last limb (or, on a
+  // tree that keeps its leader, as the leading shoot)
+  places.push([1, range(0, Math.PI * 2), 1, true]);
+  const axes = [];      // limbs and their forks: the stems that carry the first order of shoots
+  const limbStep = Math.min(0.4, Math.max(0.06, R / 12));
+  for (const [t, spin, k, leader] of places) {
+    const from = trunk.at(t);
+    const side = perpendicular(from.direction, spin);
+    const angle = (leader ? range(3, 12) : L.angle[0] + (L.angle[1] - L.angle[0]) * k + signed() * 7) * Math.PI / 180;
+    const direction = add(scale(from.direction, Math.cos(angle)), scale(side, Math.sin(angle)));
+    const reachK = range(0.86, 1.08);
+    const fixed = L.length ? L.length * range(0.8, 1.15) * (0.75 + 0.25 * Math.sin(Math.PI * Math.min(1, k * 1.2))) : 0;
+    const longest = fixed || 2.5 * R + (H - from.point[1]);
+    // where it would meet the profile if it grew straight: the fork is set by that
+    let straight = fixed;
+    if (!fixed) {
+      const out = beyond(reachK);
+      for (straight = 0.3; straight < longest && !out(madd(from.point, direction, straight)); straight += 0.2);
     }
-    previous = generation;
-    generation = next;
+    const fork = L.fork && rng() < (L.fork.chance ?? 1) && straight > 1.2 ? L.fork : null;
+    let kink = null;
+    if (fork) {
+      // split sideways more than up and down
+      const lift = norm(sub(UP, scale(direction, direction[1])), perpendicular(direction, 0));
+      kink = {
+        arc: straight * range(fork.at[0], fork.at[1]),
+        axis: rotate(lift, direction, signed() * 0.9), angle: -fork.angle * 0.4 * Math.PI / 180 * range(0.7, 1.2),
+        index: -1,
+      };
+    }
+    const options = { stop: fixed ? null : beyond(reachK), kink };
+    const limb = push(march(rng, from.point, direction, longest, L, limbStep, options), 1, 0, t * trunk.length, axes.length);
+    axes.push({ stem: limb, bare: leader && !forks ? 0.05 : L.bare });
+    if (kink && kink.index > 0 && kink.index < stems[limb].points.length - 2) {
+      const main = stems[limb];
+      const at = main.points[kink.index];
+      const before = norm(sub(at, main.points[kink.index - 1]));
+      const away = rotate(before, kink.axis, fork.angle * 0.6 * Math.PI / 180 * range(0.8, 1.25));
+      const rest = main.length - main.arc[kink.index];
+      const points = march(rng, at, away, Math.max(1, rest * range(0.85, 1.15) + 2), L, limbStep, { stop: beyond(reachK * range(0.9, 1.05)) });
+      axes.push({ stem: push(points, 1, limb, main.arc[kink.index], axes.length), bare: 0.12 });
+    }
+  }
+
+  // ---- orders of side shoots ----
+  const clumpOrder = Math.max(0, habit.shoots.length - 2);
+  const noiseSeed = (seed % 9973) | 0;
+  let generation = axes;
+  habit.shoots.forEach((rule, depth) => {
+    const next = [];
+    const last = depth === habit.shoots.length - 1;
+    for (const { stem: parentIndex, bare } of generation) {
+      const parent = stems[parentIndex];
+      const leafy = parent.length * (1 - bare);
+      // the spacing that meets the card budget is set on the leafy orders; boughs keep theirs
+      const n = Math.max(1, Math.round(leafy * (depth >= habit.shoots.length - 2 ? density : 1) / rule.every));
+      let spin = range(0, Math.PI * 2);
+      let flip = rng() < 0.5 ? 1 : -1;
+      for (let i = 0; i <= n; i++) {
+        // the last one carries the stem on from its tip
+        const terminal = i === n;
+        const t = terminal ? 1 : bare + (1 - bare) * (i + range(0.2, 0.8)) / n;
+        const from = parent.at(t);
+        const remaining = parent.length * (1 - t);
+        let length = terminal ? rule.min * range(0.9, 1.5)
+          : Math.min(rule.max, Math.max(rule.min * range(0.75, 1.1), rule.rest * remaining * range(0.78, 1.22)));
+        spin += GOLDEN_ANGLE; flip = -flip;
+        if (!terminal && depth === clumpOrder && habit.clump.cut > 0 && t < 0.9) {
+          const s = habit.clump.scale, p = from.point;
+          const n3 = fbm3(p[0] / s + 31.7, p[1] / s + noiseSeed * 0.37, p[2] / s - 12.3, 2, 733 + noiseSeed);
+          if (n3 * 0.5 + 0.5 < 0.5 + (habit.clump.cut - 0.5) * 0.62) continue;
+        }
+        const along = from.direction;
+        let side;
+        if (Math.abs(along[1]) < 0.82 && rng() < rule.plane) {
+          side = scale(norm(cross(along, UP)), flip);
+          side = rotate(side, along, signed() * 0.3);
+        } else side = perpendicular(along, spin);
+        const k = terminal ? 0 : t;
+        const angle = (terminal ? range(2, 14) : rule.angle[0] + (rule.angle[1] - rule.angle[0]) * k + signed() * 9) * Math.PI / 180;
+        let direction = add(scale(along, Math.cos(angle)), scale(side, Math.sin(angle)));
+        if (!terminal && rule.flat) direction = norm([direction[0], direction[1] * (1 - rule.flat), direction[2]]);
+        let floor = -Infinity;
+        if (rule.reach > 0) {
+          floor = rule.reach * range(0.6, 1.5);
+          length = Math.min(length, Math.max(from.point[1] - floor, rule.min)) * range(0.8, 1.05);
+        }
+        const step = last ? Math.max(0.1, length / (rule.reach > 0 ? Math.max(3, Math.ceil(length / 0.45)) : 2))
+          : Math.min(0.35, Math.max(0.1, length / 4));
+        const stop = rule.crown && !terminal ? beyond(1.04) : null;
+        const child = push(march(rng, from.point, direction, length, rule, step, { floor, stop }), depth + 2,
+          parentIndex, t * parent.length, parent.limb);
+        if (last) stems[child].twig = true;
+        else next.push({ stem: child, bare: rule.bare });
+      }
+    }
+    if (!last) generation = next;
   });
-  // the middle of where the leaves are
+  // a habit without side shoots (the palm) carries its cards on the limbs
+  if (!habit.shoots.length) for (const { stem } of axes) stems[stem].twig = true;
+
+  // ---- pipe model ----
+  // pipes[i] at each point: the twigs fed through that point. Children are
+  // visited after their parents were created, so walk the list backwards.
+  const exponent = habit.pipe || 2;
+  for (let s = stems.length - 1; s >= 0; s--) {
+    const stem = stems[s];
+    const pipes = new Float64Array(stem.points.length).fill(stem.twig || !stem.children.length ? 1 : 0);
+    for (const c of stem.children) {
+      const child = stems[c];
+      for (let i = 0; i < stem.points.length && stem.arc[i] <= child.parentArc + 1e-6; i++) pipes[i] += child.pipes[0];
+    }
+    stem.pipes = pipes;
+  }
+  const unit = habit.trunk.radius / Math.pow(Math.max(1, trunk.pipes[0]), 1 / exponent);
+  for (const stem of stems) {
+    stem.radii = Array.from(stem.pipes, (p) => Math.max(0.0015, unit * Math.pow(Math.max(p, 0.35), 1 / exponent)));
+  }
+  // a bole is not a cylinder: it thickens toward the ground below its lowest limb
+  for (let i = 0; i < trunk.points.length; i++) {
+    const y = trunk.points[i][1];
+    trunk.radii[i] *= 1 + (habit.trunk.taper ?? 0.22) * Math.pow(1 - Math.min(1, Math.max(0, y / Math.max(0.5, y0))), 1.5);
+  }
+
+  const twigs = [];
+  stems.forEach((stem, index) => { if (stem.twig) twigs.push(index); });
+  const carriers = twigs.map((index) => ({ stem: index, cover: habit.leaves.cover }));
+  if (habit.leaves.limbTips > 0 && habit.shoots.length) {
+    const seen = new Set();
+    for (const index of twigs) {
+      const parent = stems[index].parent;
+      if (parent > 0 && !seen.has(parent)) { seen.add(parent); carriers.push({ stem: parent, cover: habit.leaves.limbTips }); }
+    }
+  }
   let cx = 0, cy = 0, cz = 0, n = 0;
-  for (const i of generation) for (const p of stems[i].points) { cx += p[0]; cy += p[1]; cz += p[2]; n++; }
-  const crownCenter = n ? [cx / n, cy / n, cz / n] : [0, species.height * 0.6, 0];
-  // stems that carry cards: the sprigs, and with on=2 their parent shoots as well
-  const carriers = generation.slice();
-  if ((species.leaves.on || 1) > 1 && species.levels.length > 1) carriers.push(...previous);
-  return { stems, sprigs: generation, carriers, crownCenter };
+  for (const i of twigs) for (const p of stems[i].points) { cx += p[0]; cy += p[1]; cz += p[2]; n++; }
+  const crownCenter = n ? [cx / n, cy / n, cz / n] : [0, H * 0.6, 0];
+  return { stems, twigs, carriers, limbs: places.length, crownCenter };
 }
 
 // ---- meshing ----
@@ -185,39 +316,53 @@ export class MeshBuilder {
   }
 }
 
-// Tubes for every woody stem at least `minRadius` thick at its base.
-// lod: { sides(r), step(r), minRadius, lumps, barkRect, tile, color(p, stem) }
-export function meshWood(builder, plant, species, lod, seed) {
-  const { stems, sprigs } = plant;
-  const sprigSet = new Set(sprigs);
+// Tubes for the woody stems, thickest first, until `budget` triangles are
+// spent; stems thinner than `minRadius` at their base are left out.
+// lod: { sides(r, trunk), step(r, trunk), minRadius, budget, lumps, barkRect, tileAround, tileAlong, color(p, stem) }
+export function meshWood(builder, plant, habit, lod, seed) {
+  const { stems } = plant;
+  const order = [];
   stems.forEach((stem, index) => {
-    if (sprigSet.has(index)) return;
+    if (stem.twig || (index > 0 && stem.radii[0] < lod.minRadius)) return;
+    order.push(index);
+  });
+  order.sort((a, b) => (a === 0 ? -1 : b === 0 ? 1 : stems[b].radii[0] - stems[a].radii[0] || a - b));
+  const zone = Math.min(2.2, Math.max(0.5, habit.trunk.radius * 4.5));
+  let spent = 0;
+  for (const index of order) {
+    const stem = stems[index];
     const r0 = stem.radii[0];
-    if (index > 0 && r0 < lod.minRadius) return;
     // pick rings: every point whose distance from the last kept one reaches the step
     const keep = [0];
     let since = 0;
     for (let i = 1; i < stem.points.length; i++) {
-      since += len(sub(stem.points[i], stem.points[i - 1]));
-      const r = stem.radii[i];
-      if (i === stem.points.length - 1 || since >= lod.step(r, index === 0)) { keep.push(i); since = 0; }
+      since += stem.arc[i] - stem.arc[i - 1];
+      const fine = index === 0 && stem.points[i][1] < zone;
+      const step = lod.step(stem.radii[i], index === 0);
+      if (i === stem.points.length - 1 || since >= (fine ? Math.min(lod.rootStep || step, step) : step)) {
+        keep.push(i); since = 0;
+      }
     }
-    if (keep.length < 2) return;
+    if (keep.length < 2) continue;
     let sides = lod.sides(r0, index === 0);
     const around = 2 * Math.PI * r0;
     const wraps = Math.max(1, Math.min(sides, Math.round(around / lod.tileAround)));
     const perWrap = Math.max(1, Math.ceil(sides / wraps));
     sides = perWrap * wraps;
+    const cost = (keep.length - 1) * sides * 2;
+    if (index > 0 && spent + cost > lod.budget) continue;
+    spent += cost;
     const thick = lod.lumps ? smoothstep(0.06, 0.2, r0) : 0;
     const h = (index * 7919 + seed * 31) | 0;
     const bulge0 = (h % 1000) / 10, bulge1 = ((h >> 10) % 1000) / 10;
     const lobes = ((h >> 4) % 628) / 100;
     const vOffset = ((h >> 6) % 997) / 997;
-    const flare = index === 0 ? species.flare : 0;
+    const flare = index === 0 ? habit.trunk.flare : 0;
     const base = builder.count;
     let normal = perpendicular(norm(sub(stem.points[1], stem.points[0])), 0);
     let distance = 0;
     const rowVerts = sides + wraps;
+    // a stem that ends in a terminal shoot hands its tip to it; the tube closes to a point
     keep.forEach((pi, k) => {
       const p = stem.points[pi];
       const tangent = pi + 1 < stem.points.length
@@ -226,7 +371,7 @@ export function meshWood(builder, plant, species, lod, seed) {
       normal = norm(sub(normal, scale(tangent, dot(normal, tangent))), perpendicular(tangent, 0));
       const binormal = cross(tangent, normal);
       const tip = k === keep.length - 1;
-      const fl = flare * Math.pow(1 - smoothstep(0, 1.2, p[1]), 2);
+      const fl = flare * Math.pow(1 - smoothstep(0, zone, p[1]), 2);
       const color = lod.color(p, stem);
       for (let w = 0; w < wraps; w++) {
         for (let j = 0; j <= perWrap; j++) {
@@ -239,9 +384,9 @@ export function meshWood(builder, plant, species, lod, seed) {
               + 0.03 * fbm3(c * 3.1, distance * 2.6 + bulge1, s * 3.1, 2, 98));
           }
           const outward = add(scale(normal, c), scale(binormal, s));
-          const radius = tip ? 0 : stem.radii[pi] * buttress * lump;
+          const radius = tip ? stem.radii[pi] * 0.35 : stem.radii[pi] * buttress * lump;
           // buttresses lean the surface outward: tilt the normal up the flare
-          const n = fl > 0.02 ? norm(madd(outward, [0, 1, 0], fl * 0.35)) : outward;
+          const n = fl > 0.02 ? norm(madd(outward, UP, fl * 0.35)) : outward;
           builder.vertex(madd(p, outward, radius), n,
             lod.barkRect.u0 + (j / perWrap) * (lod.barkRect.u1 - lod.barkRect.u0),
             vOffset + distance / lod.tileAlong, color);
@@ -257,41 +402,40 @@ export function meshWood(builder, plant, species, lod, seed) {
         }
       }
     }
-  });
+  }
+  return spent;
 }
 
-// The sprig cards: for every last-level shoot, one or more cards laid along
-// it from `1 - cover` of the way to its tip. Each card is a folded quad: its
-// midline follows the shoot, its two wings rise by the fold so it never goes
-// edge-on, and it faces the sky give or take a roll. Returns card records
-// (for LOD selection and impostors) without meshing them.
-export function layoutCards(plant, species, rng) {
-  const { stems, crownCenter } = plant;
-  const carriers = plant.carriers || plant.sprigs;
-  const L = species.leaves;
+// The sprig cards: one or more laid along every leafy twig, the last reaching
+// past its tip. Each card is a folded quad: its midline follows the twig, its
+// two wings rise by the fold so it never goes edge-on, and it faces the sky
+// give or take a roll. Returns card records (for LOD selection, shading and
+// impostors) without meshing them.
+export function layoutCards(plant, habit, rng) {
+  const { stems } = plant;
+  const L = habit.leaves;
   const cards = [];
   const weights = L.variants, total = weights.reduce((a, b) => a + b, 0);
-  for (const index of carriers) {
+  for (const { stem: index, cover } of plant.carriers) {
     const stem = stems[index];
-    const t0 = Math.max(0, 1 - L.cover);
-    const cover = stem.length * (1 - t0);
-    const size = L.size;
-    const n = Math.max(1, Math.round(cover / (size * 0.82)));
+    const t0 = Math.max(0, 1 - cover);
+    const covered = stem.length * (1 - t0);
+    const n = Math.max(1, Math.round(covered / (L.size * 0.85)));
     for (let k = 0; k < n; k++) {
       const ta = t0 + (1 - t0) * (k / n);
-      const tb = t0 + (1 - t0) * ((k + 1) / n);
-      const a = stem.at(ta), b = stem.at(tb);
-      let axis = norm(sub(b.point, a.point), a.direction);
-      // lean > 1 lays the card down the shoot more steeply (willow, fronds)
-      const length = size * (0.85 + rng() * 0.3);
-      const roll = (rng() * 2 - 1) * 0.6;
-      const upish = norm(sub([0, 1, 0], scale(axis, axis[1])), perpendicular(axis, 0));
+      const a = stem.at(ta), b = stem.at(Math.min(1, ta + 0.5 / n));
+      const axis = norm(sub(b.point, a.point), a.direction);
+      const length = L.size * (0.85 + rng() * 0.3);
+      const roll = (rng() * 2 - 1) * L.roll;
+      const upish = norm(sub(UP, scale(axis, axis[1])), perpendicular(axis, 0));
       const face = rotate(upish, axis, roll);
       let pick = rng() * total, variant = 0;
       while (variant < weights.length - 1 && pick >= weights[variant]) { pick -= weights[variant]; variant++; }
+      // a sprig starts a little back from where it is set, so its stalk meets the wood
+      const base = madd(a.point, axis, -length * 0.04);
       cards.push({
-        base: a.point, axis, face, length, width: length * L.width, fold: L.fold,
-        variant, flip: rng() < 0.5, centre: madd(a.point, axis, length * 0.5), crownCenter,
+        base, axis, face, length, width: length * L.width, fold: L.fold, variant, flip: rng() < 0.5,
+        centre: madd(base, axis, length * 0.5), limb: stem.limb, stem: index,
       });
     }
   }
@@ -300,8 +444,11 @@ export function layoutCards(plant, species, rng) {
 
 // Mesh cards (all, or the given subset enlarged by `grow` about their centres).
 // opts: { rect, folded, grow, normals, upright, color(card, k, along, across) }
-// `upright` turns flat cards from facing the sky towards facing out of the crown,
-// so the few big cards of a distant level are not seen edge-on from the side.
+// Every card has `shade` = { centre, crown }: the middle of its own cloud of
+// leaves and of the whole crown. Normals lean away from both, so a cloud is
+// lit as one rounded mass. `upright` turns flat cards from facing the sky
+// towards facing out of the crown, so the few big cards of a distant level are
+// not seen edge-on from the side.
 export function meshCards(builder, cards, opts, subset = null) {
   const list = subset || cards.map((_, i) => i);
   for (const ci of list) {
@@ -311,7 +458,7 @@ export function meshCards(builder, cards, opts, subset = null) {
     const base = madd(card.centre, card.axis, -length * 0.5);
     let face = card.face;
     if (opts.upright) {
-      const out = sub(card.centre, card.crownCenter);
+      const out = sub(card.centre, card.shade.crown);
       out[1] = 0;
       const across = sub(out, scale(card.axis, dot(out, card.axis)));
       if (len(across) > 1e-4) {
@@ -323,14 +470,14 @@ export function meshCards(builder, cards, opts, subset = null) {
     const lift = Math.sin(card.fold * 0.9) * half;   // wings rise towards the face
     const inward = Math.cos(card.fold * 0.9) * half;
     const lit = (n, at) => {
-      const out = norm(sub(at, card.crownCenter), n);
+      const own = norm(sub(at, card.shade.centre), n), whole = norm(sub(at, card.shade.crown), n);
+      const out = norm(add(scale(own, 0.6), scale(whole, 0.4)), n);
       return norm(add(add(scale(n, 1 - opts.normals), scale(out, opts.normals)), [0, 0.15, 0]));
     };
     const u0 = opts.rect.u0, u1 = opts.rect.u1, v0 = opts.rect.v0, v1 = opts.rect.v1;
     const uOf = (x) => u0 + (card.flip ? 1 - x : x) * (u1 - u0);
     const first = builder.count;
-    const rows = [0, 1];
-    for (const r of rows) {
+    for (const r of [0, 1]) {
       const along = madd(base, card.axis, length * r);
       const vv = v0 + r * (v1 - v0);
       if (opts.folded) {

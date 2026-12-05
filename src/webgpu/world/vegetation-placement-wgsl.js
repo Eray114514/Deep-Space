@@ -11,7 +11,7 @@ struct Box { centre:vec4f, x:vec4f, z:vec4f }
 fn groundOffset(cell:u32,lane:u32,s:f32,t:f32,d:f32,tree:bool,shrub:bool,lanes:u32)->f32 {
   if (cell>=u32(soil[0])) { return 0.0; }
   if (shrub) { return soil[1u+cell*lanes+lane]; }
-  if (tree) { return soil[1u+cell*36u+lane]*(1.0-smoothstep(500.0,700.0,d)); }
+  if (tree) { return soil[1u+cell*lanes+lane]*(1.0-smoothstep(500.0,700.0,d)); }
   let uv=vec2f(s,t)*6.0; let grid=min(vec2u(uv),vec2u(5));
   let f=uv-vec2f(grid); let j=1u+cell*49u+grid.y*7u+grid.x;
   return mix(mix(soil[j],soil[j+1u],f.x),mix(soil[j+7u],soil[j+8u],f.x),f.y);
@@ -63,8 +63,10 @@ export const generatePlant = /* wgsl */`
   var sward=0.5;
   var width=scale; var height=scale*(0.97+0.16*randomLane(seed,5u));
   if (tree) {
-    scale=mix(0.7,1.3,variation);
-    width=scale*(1.0+0.85*crowd); height=scale*(0.9+0.25*randomLane(seed,5u));
+    // A tree that grew up among others is drawn up toward the light: a
+    // little larger all round, never stretched sideways (GROVE_GROWTH).
+    scale=mix(0.74,1.2,variation)*(1.0+0.24*crowd);
+    width=scale; height=scale*(0.92+0.2*randomLane(seed,5u));
   } else if (shrub) {
     width=mix(0.45,1.15,variation); height=width;
   } else {

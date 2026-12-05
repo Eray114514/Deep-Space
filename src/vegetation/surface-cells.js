@@ -20,7 +20,14 @@ const GRASS_CONTACT=90;
 const GROVE_COVER=0.22, GROVE_EDGE=0.36;
 const grass = { grass:360, forest:250, dryland:150, slime:135, weird:90 };
 const shrubs = { grass:0.06, forest:0.22, dryland:0.06 };
-const trees = { forest:0.62, grass:0.035, dryland:0.012, slime:0.16, weird:0.2 };
+// Chance that one of a tree cell's 49 places holds a tree. A wood stands a
+// tree to every 14 m or so, close enough for crowns grown to their true
+// width to meet; open country keeps its scattered few.
+const TREE_LANES=7, WOOD=0.92;
+const trees = { forest:WOOD, grass:0.02, dryland:0.007, slime:0.09, weird:0.11 };
+// A tree that grew up among others is drawn up toward the light: a little
+// larger all round, never stretched sideways.
+export const GROVE_GROWTH=0.24;
 export const CELL_FLOATS = 24;
 
 export function mixBits(x) {
@@ -135,7 +142,7 @@ function describe(p,cell,field) {
   let cover=biome === 'forest' ? 1 : 0;
   const temperate=p.type==='lush' || p.type==='ocean';
   const seed=mixBits(p.intSeed ^ Math.imul(face+1,0x4ded731) ^ Math.imul(x,0x13c6ef37) ^ Math.imul(y,0x7c15d93b));
-  let treeDensity=trees[biome]||0, openDensity=0, groveLow=0xffffffff, groveHigh=0xf;
+  let treeDensity=trees[biome]||0, openDensity=0, groveLow=0xffffffff, groveHigh=0xffffffff;
   if (wood && !treeDensity) return null;
   if (wood && temperate) {
     // A grove's edge is far finer than a cell. Each tree asks whether its
@@ -144,21 +151,23 @@ function describe(p,cell,field) {
     const land=p.landT(h), moisture=p.landMoisture(centre);
     let inside=0, groveCover=0, openCover=0;
     groveLow=0; groveHigh=0;
-    for (let lane=0;lane<36;lane++) {
+    const places=TREE_LANES*TREE_LANES;
+    for (let lane=0;lane<places;lane++) {
       const laneSeed=plantSeed(seed,lane,1);
-      direction(face,x+(lane%6+randomLane(laneSeed,1))/6,y+(Math.floor(lane/6)+randomLane(laneSeed,2))/6,n,dir);
+      direction(face,x+(lane%TREE_LANES+randomLane(laneSeed,1))/TREE_LANES,
+        y+(Math.floor(lane/TREE_LANES)+randomLane(laneSeed,2))/TREE_LANES,n,dir);
       const c=p.woodlandCover(dir,land,moisture,p.fullMaxFreq);
       if (c<=GROVE_COVER+GROVE_EDGE*randomLane(laneSeed,9)) { openCover+=c; continue; }
       inside++; groveCover+=c;
       if (lane<32) groveLow=(groveLow|1<<lane)>>>0; else groveHigh|=1<<lane-32;
     }
     cover=inside ? groveCover/inside : 0;
-    treeDensity=0.62*cover;
-    openDensity=inside<36 ? 0.62*openCover/(36-inside) : 0;
+    treeDensity=WOOD*cover;
+    openDensity=inside<places ? 0.35*openCover/(places-inside) : 0;
   } else if (wood) openDensity=treeDensity;
   // Open country carries isolated trees. Sample their occurrence before
   // requesting four terrain heights, preserving expected coverage.
-  if (wood && openDensity<0.08) openDensity=mixBits(seed^0x9a42d4c3)/4294967296<openDensity/0.08 ? 0.08 : 0;
+  if (wood && openDensity<0.045) openDensity=mixBits(seed^0x9a42d4c3)/4294967296<openDensity/0.045 ? 0.045 : 0;
   if (wood && !(temperate ? groveLow || groveHigh || openDensity : openDensity)) return null;
   if (wood && !temperate) treeDensity=openDensity;
   if (!wood && temperate) treeDensity=0.62*cover;
@@ -217,7 +226,7 @@ export class SurfaceCells {
     this.shrub=shrub;
     this.radius=radius;
     this.size=wood ? 96 : shrub ? 48 : 9;
-    this.stride=wood ? 6 : shrub ? 5 : 20;
+    this.stride=wood ? TREE_LANES : shrub ? 5 : 20;
     this.anchor=new THREE.Vector3(Infinity,0,0);
     this.origin=new THREE.Vector3();
     this.cache=new Map();
@@ -384,13 +393,14 @@ export class SurfaceCells {
         }
         if (root.distanceToSquared(point)>radius*radius) continue;
         const variation=sample(3);
-        const scale=kind===1 ? 0.7+0.6*variation : kind===2 ? 0.45+0.7*variation : 0.78+0.14*variation;
+        const scale=kind===1 ? (0.74+0.46*variation)*(1+GROVE_GROWTH*(grove ? d[base+19] : 0))
+          : kind===2 ? 0.45+0.7*variation : 0.78+0.14*variation;
         const sward=kind===0 ? swardScale(d,base,s,t,sample(10)) : null;
-        const width=kind===1 ? scale*(1+0.85*(grove ? d[base+19] : 0)) : kind===0 ? scale*sward.width : scale;
+        const width=kind===0 ? scale*sward.width : scale;
         if (excludedRoot(this.boxData,this.boxCount,root,width*(kind===1 ? 1 : kind===2 ? 1.1 : 0.75))) continue;
         const id=this.cells[c].seed.toString(16)+'/'+kind+'/'+lane;
         const species=kind===1 ? Number(sample(4)>=d[base+23])+(variants>2 ? 2*Number(sample(8)>=0.5) : 0) : 0;
-        const height=kind===1 ? scale*(0.9+0.25*sample(5)) : kind===2 ? width : scale*(0.97+0.16*sample(5))*sward.height;
+        const height=kind===1 ? scale*(0.92+0.2*sample(5)) : kind===2 ? width : scale*(0.97+0.16*sample(5))*sward.height;
         result.push({id,species,root:root.add(this.origin),up,
           width,height,yaw:sample(6)*2*Math.PI,variation});
       }

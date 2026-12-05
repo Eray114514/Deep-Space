@@ -32,12 +32,13 @@ try {
     };
     const p=new Float32Array(44);
     p[0]=p[5]=p[10]=0.03; p[14]=0.5; p[15]=1; p.set([0.03,0.03,0.03,0],16);
-    p[23]=2; p.set([0,1e6,1,6,1024,1024,0,0],24); p[35]=64;
+    const lanes=field.stride**2;
+    p[23]=2; p.set([0,1e6,1,field.stride,1024,1024,0,0],24); p[35]=64;
     const storage=GPUBufferUsage.STORAGE;
     const out=make(new Float32Array(64*16),storage|GPUBufferUsage.COPY_SRC);
     const args=make(new Uint32Array(5),storage|GPUBufferUsage.COPY_SRC);
     const params=make(p,GPUBufferUsage.UNIFORM);
-    const soil=new Float32Array(37).fill(0.375); soil[0]=1;
+    const soil=new Float32Array(1+lanes).fill(0.375); soil[0]=1;
     field.contact=soil; field.cells[0].contact=soil.subarray(1); field.camera=field.origin.clone();
     const buffers=[params,make(field.data,storage),make(field.boxData,storage),make(soil,storage),out,
       make(new Float32Array(192),storage),make(new Float32Array(64),storage),args,make(new Float32Array(1024),storage)];
@@ -54,7 +55,7 @@ try {
         const expected=cpu.filter(v=>v.species===species);
         for (const [lo,hi] of split ? [[0,4],[4,1e6]] : [[0,1e6]]) {
         p[24]=lo; p[25]=hi; p.set([1,1,1000,variants],40);
-        p[31]=boxes; new Uint32Array(p.buffer,144).set([36,1,1,species]);
+        p[31]=boxes; new Uint32Array(p.buffer,144).set([lanes,1,1,species]);
         device.queue.writeBuffer(params,0,p); device.queue.writeBuffer(args,0,new Uint32Array(5));
         const encoder=device.createCommandEncoder(), pass=encoder.beginComputePass();
         pass.setPipeline(pipeline); pass.setBindGroup(0,group); pass.dispatchWorkgroups(1); pass.end();
