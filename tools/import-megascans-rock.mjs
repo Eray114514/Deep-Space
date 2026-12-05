@@ -24,7 +24,7 @@ import { MeshoptSimplifier } from 'meshoptimizer';
 import { ROCKS } from '../src/rock-catalog.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const sources = path.join(root, 'assets-src', 'megascans', 'rocks');
+const sources = (rock) => path.join(root, 'assets-src', 'megascans', rock.dir ?? 'rocks');
 const out = path.join(root, 'assets', 'fab', 'rock');
 const wanted = process.argv.slice(2);
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
@@ -39,7 +39,7 @@ const OCCLUSION = 0.6;   // how much of the scan's occlusion goes into the colou
 const GRID = 40;          // cells along the longer side of the collision grid
 
 async function sourceFile(rock) {
-  const at = path.join(sources, rock.source);
+  const at = path.join(sources(rock), rock.source);
   if (at.endsWith('.glb')) return at;
   const gltf = (await readdir(at)).find((name) => name.endsWith('.gltf'));
   if (!gltf) throw new Error(`${at}: no .gltf`);
@@ -178,7 +178,7 @@ async function convert(rock) {
 
 for (const rock of ROCKS) {
   if (wanted.length && !wanted.includes(rock.id)) continue;
-  if (!existsSync(path.join(sources, rock.source))) { console.log(`- ${rock.id}: ${rock.source} is not downloaded`); continue; }
+  if (!existsSync(path.join(sources(rock), rock.source))) { console.log(`- ${rock.id}: ${rock.source} is not downloaded`); continue; }
   await convert(rock);
 }
 for (const id of Object.keys(manifest.rocks)) if (!ROCKS.some((rock) => rock.id === id)) delete manifest.rocks[id];
