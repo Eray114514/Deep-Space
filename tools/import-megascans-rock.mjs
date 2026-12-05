@@ -7,7 +7,8 @@
 // Output goes to assets/fab/rock/, which is not in the repository: Megascans
 // may not be redistributed on their own. Each rock is one GLB of the game's
 // own making: the mesh at four levels of detail (four primitives over one set
-// of vertices), its maps as WebP with occlusion baked into the colour, and in
+// of vertices), its maps as WebP with occlusion baked into the colour (roughness
+// at half their edge: it is the map that shows least), and in
 // the scene's extras what placement and collision need, a grid of the heights
 // of its top seen from above. manifest.json lists them.
 // tools/publish-megascans.mjs uploads the directory to the asset site.
@@ -124,7 +125,7 @@ async function convert(rock) {
     material.getNormalTexture()].map((texture) => image(texture, 3)));
   const mean = [0, 0, 0];
   let counted = 0;
-  const rough = Buffer.alloc(edge * edge * 3);
+  const rough = Buffer.alloc(edge * edge * 3), half = edge / 2;
   for (let i = 0; i < edge * edge; i++) {
     const shade = 1 - OCCLUSION * (1 - orm.data[i * 3] / 255);
     // the unused corners of the atlas are black and are not stone
@@ -137,8 +138,9 @@ async function convert(rock) {
     if (used) counted++;
     rough[i * 3] = 255; rough[i * 3 + 1] = orm.data[i * 3 + 1]; rough[i * 3 + 2] = 0;
   }
-  const webp = (data, quality) => sharp(data, { raw: { width: edge, height: edge, channels: 3 } }).webp({ quality, effort: 6 }).toBuffer();
-  const [colourImage, roughImage, bumpImage] = await Promise.all([webp(colour.data, 88), webp(rough, 84), webp(bump.data, 92)]);
+  const webp = (data, quality, to = edge) => sharp(data, { raw: { width: edge, height: edge, channels: 3 } })
+    .resize(to, to, { kernel: 'lanczos3' }).webp({ quality, effort: 6 }).toBuffer();
+  const [colourImage, roughImage, bumpImage] = await Promise.all([webp(colour.data, 88), webp(rough, 84, half), webp(bump.data, 92)]);
 
   // package
   const pack = new Document();

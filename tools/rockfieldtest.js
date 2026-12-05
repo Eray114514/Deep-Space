@@ -16,21 +16,22 @@ const planet = new Planet({ seed: home.spec.seed, name: home.spec.name, posUniv:
 // a block one metre high and two across, and a slab a quarter of a metre high
 function standIn(id, role, height) {
   const n = 8, cell = 0.25;
-  return { id, role, reach: 1.5, footprint: 1, mean: new THREE.Color(0.1, 0.1, 0.1),
+  return { id, role, reach: 1.5, footprint: 1, longest: 2, flat: role === 'scatter', mean: new THREE.Color(0.1, 0.1, 0.1),
     about: { size: [2, height, 2], grid: { cell, nx: n, nz: n, x0: -1, z0: -1, top: new Array(n * n).fill(Math.round(height * 100)) } } };
 }
 function field() {
   const rocks = new RockField();
   rocks.planet = planet;
-  const block = standIn('block', 'boulder', 1), slab = standIn('slab', 'stone', 0.25);
-  rocks.roles = { stone: [slab], woodStone: [slab], boulder: [block], shore: [block], ledge: [], outcrop: [block] };
+  const block = standIn('block', 'boulder', 1), slab = standIn('slab', 'stone', 0.25), pebbles = standIn('pebbles', 'scatter', 0.1);
+  rocks.roles = { stone: [slab], woodStone: [slab], shoreStone: [slab], boulder: [block], shore: [block], ledge: [], outcrop: [block],
+    snow: [block], cobble: [slab], pebbles: [pebbles], rubble: [pebbles] };
   return rocks;
 }
 
 // placement
 const up = planet.scenicDir().clone().normalize();
 const a = field(), b = field();
-let count = 0;
+let count = 0, loose = 0;
 for (const tier of a.tiers) {
   const cells = discover(up, planet, tier.cell, Math.min(tier.radius, 900)).slice(0, 160);
   for (const cell of cells) {
@@ -39,6 +40,8 @@ for (const tier of a.tiers) {
     first.forEach((rock, i) => {
       assert.ok(rock.root.distanceTo(again[i].root) < 1e-6 && rock.scale === again[i].scale, 'the same rock in the same place');
       assert.ok(Number.isFinite(rock.root.x + rock.root.y + rock.root.z) && rock.scale > 0);
+      assert.ok(rock.scale >= 0.14 && rock.scale <= 3.2, 'no scan is stretched out of recognition');
+      if (rock.asset.flat || rock.scale * rock.asset.longest < 0.45) loose++;
       if (planet.hasLiquid) assert.ok(rock.ground - planet.R > planet.seaLevel - 0.5, 'no rock lies under the sea');
       const ground = planet.R + planet.height(rock.up, planet.fullMaxFreq);
       assert.ok(Math.abs(rock.ground - ground) < 1e-6, 'a rock stands on the ground a walker stands on');
@@ -47,6 +50,7 @@ for (const tier of a.tiers) {
   }
 }
 assert.ok(count > 0, 'the home world has rocks near its landing place');
+assert.ok(loose > 0, 'and small loose stones among them');
 
 // walking
 const rocks = field();
@@ -80,4 +84,4 @@ const before = walk.posLocal.clone();
 rocks.resolveWalk(walk);
 assert.ok(walk.posLocal.equals(before), 'a walker beside a rock is left alone');
 
-console.log(`PASS: rock field places ${count} rocks the same way twice, none under the sea, and walkers step onto, stand on and go round them.`);
+console.log(`PASS: rock field places ${count} rocks (${loose} of them loose stones) the same way twice, none under the sea, and walkers step onto, stand on and go round them.`);

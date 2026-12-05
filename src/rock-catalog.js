@@ -6,13 +6,17 @@
 // assets/fab/rock/, tools/publish-megascans.mjs uploads those to the asset
 // site, and a game that cannot fetch them simply has no rocks.
 //
-// `role` is the part a rock plays, which is what placement asks for:
-//   stone    under 1.2 m, lies in the grass and among boulders
-//   boulder  2 to 5 m, stands alone or in a field of its kind
+// `role` is what kind of thing the scan is. Which rocks a world has, and how
+// large each is laid, is the rock field's business:
+//   stone    a single stone, lies in the grass and among boulders
+//   boulder  stands alone or in a field of its kind
 //   ledge    a low shelf of bedrock breaking the surface
-//   outcrop  a crag some 10 m high
-//   cliff    a rock face tens of metres across, set into a hillside
-// `texture` is the edge of its maps in the package.
+//   outcrop  a crag
+//   cliff    a rock face tens of metres across, open at the back, to be set
+//            into a hillside (not placed yet)
+//   snow     rock under snow, with the snow about its foot
+//   scatter  a patch of pebbles or rubble lying on the ground, walked over
+// `texture` is the edge of its colour and normal maps in the package.
 export const ROCKS = [
   { id: 'mossy_forest_boulder', role: 'boulder', texture: 1024, source: 'mossy_forest_boulder_wfstchwaw',
     name: 'Mossy Forest Boulder', url: 'https://www.fab.com/listings/9fe77d07-75a8-43eb-afed-058b157fdcf9' },
@@ -20,7 +24,7 @@ export const ROCKS = [
     name: 'Tundra Boulder', url: 'https://www.fab.com/listings/2a8bf42b-9a3d-420c-8677-e5e5079407fc' },
   { id: 'icelandic_boulder', role: 'boulder', texture: 1024, source: 'icelandic_boulder_tblxe_mid.glb',
     name: 'Icelandic Boulder', url: 'https://www.fab.com/listings/9feea5ee-39bc-4f6f-b670-243793934b24' },
-  { id: 'nordic_beach_boulder', role: 'boulder', texture: 2048, source: 'nordic_beach_boulder_venjcjyqx_mid.glb',
+  { id: 'nordic_beach_boulder', role: 'boulder', texture: 1024, source: 'nordic_beach_boulder_venjcjyqx_mid.glb',
     name: 'Nordic Beach Boulder', url: 'https://www.fab.com/listings/b3bad983-4670-4738-b2b4-05c687b346e8' },
   { id: 'lichened_forest_boulder', role: 'stone', texture: 1024, source: 'lichened_forest_boulder_wgqsccp_mid.glb',
     name: 'Lichened Forest Boulder', url: 'https://www.fab.com/listings/710d5a75-8ae9-4ef8-8b4d-43618452ca0f' },
@@ -36,6 +40,51 @@ export const ROCKS = [
     name: 'Massive Nordic Coastal Cliff', url: 'https://www.fab.com/listings/fea6c4dd-7005-4ca1-89b3-6fff4e35c5e8' },
   { id: 'sandstone_cliff', role: 'cliff', texture: 2048, source: 'massive_sandstone_cliff_vmilfhj_mid.glb',
     name: 'Massive Sandstone Cliff', url: 'https://www.fab.com/listings/e56b6217-4706-4efd-9956-df8bb4645b11' },
+  // pale granite and beach stone
+  { id: 'granite_rock', role: 'stone', texture: 1024, source: 'granite_rock_pkeem_mid.glb',
+    name: 'Granite Rock', url: 'https://www.fab.com/listings/d1777536-668e-47c7-8506-e600d0900eed' },
+  { id: 'sharp_granite', role: 'stone', texture: 1024, source: 'sharp_granite_phxwv_mid.glb',
+    name: 'Sharp Granite', url: 'https://www.fab.com/listings/48dfb507-a1bf-43b1-9efd-84aa277608d9' },
+  { id: 'beach_rock', role: 'stone', texture: 1024, source: 'beach_rock_we1ladj_mid.glb',
+    name: 'Beach Rock', url: 'https://www.fab.com/listings/67d6a87f-8f4f-4db6-891e-546117ebd3be' },
+  { id: 'beach_shelf', role: 'ledge', texture: 1024, source: 'beach_rock_formation_wgggfcb_mid.glb',
+    name: 'Beach Rock Formation', url: 'https://www.fab.com/listings/96864a1c-ee1c-4408-99cc-eb96b9fb263a' },
+  { id: 'beach_crag', role: 'outcrop', texture: 2048, source: 'nordic_beach_rock_formation_vflrejtfa_mid.glb',
+    name: 'Nordic Beach Rock Formation', url: 'https://www.fab.com/listings/26f8fb5c-aa8e-4911-9db8-82805cee35f9' },
+  // sandstone
+  { id: 'sandstone_boulder_a', role: 'boulder', texture: 1024, source: 'sandstone_boulder_vmjcfdv_mid.glb',
+    name: 'Sandstone Boulder', url: 'https://www.fab.com/listings/995432f1-a4e4-4244-9e9e-96a0a85f0f83' },
+  { id: 'sandstone_boulder_b', role: 'boulder', texture: 1024, source: 'sandstone_boulder_vmkefai_mid.glb',
+    name: 'Sandstone Boulder', url: 'https://www.fab.com/listings/832e1a04-d86e-468b-be95-a683f3170985' },
+  { id: 'sandstone_boulder_c', role: 'boulder', texture: 1024, source: 'sandstone_boulder_vmkicct_mid.glb',
+    name: 'Sandstone Boulder', url: 'https://www.fab.com/listings/5cffab4f-0e7b-4bc8-b4eb-5dac01facd96' },
+  { id: 'desert_ledge', role: 'ledge', texture: 1024, source: 'desert_western_ledge_rock_small_07_uk5ebcp_mid.glb',
+    name: 'Desert Western Ledge Rock Small 07', url: 'https://www.fab.com/listings/9643956b-9e34-46d9-9ae3-00c22405ee16' },
+  { id: 'quarry_shelf', role: 'ledge', texture: 1024, source: 'quarry_outcrop_ub4bdhwda_mid.glb',
+    name: 'Quarry Outcrop', url: 'https://www.fab.com/listings/923599d7-76d2-4392-b7f8-380bd663ae83' },
+  { id: 'quarry_wall', role: 'outcrop', texture: 2048, source: 'quarry_cliff_uchoab3fa_mid.glb',
+    name: 'Quarry Cliff', url: 'https://www.fab.com/listings/b12a0295-8ce4-49fd-8d91-09cfc155a4f7' },
+  { id: 'sandstone_butte', role: 'outcrop', texture: 2048, source: 'desert_western_cliff_layered_xl_14_vjrmfb1ab_mid.glb',
+    name: 'Desert Western Cliff Layered XL 14', url: 'https://www.fab.com/listings/23639c4c-ca70-49f1-b462-afaa454252b2' },
+  // volcanic
+  { id: 'dolerite_rock_a', role: 'stone', texture: 1024, source: 'volcanic_dolerite_rocks_qjfdg_mid.glb',
+    name: 'Volcanic Dolerite Rocks', url: 'https://www.fab.com/listings/d02d3da0-e8f8-472a-beb8-9a0846211b1b' },
+  { id: 'dolerite_rock_b', role: 'stone', texture: 1024, source: 'volcanic_dolerite_rocks_qjmvt_mid.glb',
+    name: 'Volcanic Dolerite Rocks', url: 'https://www.fab.com/listings/cf620093-32aa-490d-93b1-0854081ad17f' },
+  { id: 'porous_lava_rock', role: 'stone', texture: 1024, source: 'icelandic_porous_rocks_skxqf_mid.glb',
+    name: 'Icelandic Porous Rocks', url: 'https://www.fab.com/listings/559ccca3-e4ac-4fbc-8612-4c8ad977cad7' },
+  { id: 'volcanic_slab', role: 'ledge', texture: 1024, source: 'tundra_icelandic_rock_cluster_volcanic_large_03_yh4kdib_mid.glb',
+    name: 'Tundra Icelandic Rock Cluster Volcanic Large 03', url: 'https://www.fab.com/listings/b60979ad-2f59-4f87-879f-0b405469e9f4' },
+  // under snow
+  { id: 'snowy_rocks', role: 'snow', texture: 1024, source: 'snowy_rocks_pile_vcykbjsva_mid.glb',
+    name: 'Snowy Rocks Pile', url: 'https://www.fab.com/listings/04274b83-2102-4255-9fca-37117e6a2045' },
+  { id: 'rocky_snow_pile', role: 'snow', texture: 1024, source: 'rocky_snow_pile_xfroec0qx_mid.glb',
+    name: 'Rocky Snow Pile', url: 'https://www.fab.com/listings/f9c3914d-931f-4d44-beaa-a85e2ad7437f' },
+  // pebbles and rubble
+  { id: 'coast_pebbles', role: 'scatter', texture: 1024, source: 'coast_african_cluster_rock_s_12_xk5mbhe_mid.glb',
+    name: 'Coast African Cluster Rock S 12', url: 'https://www.fab.com/listings/f025161e-b9f8-495c-89bd-b7d83864cee6' },
+  { id: 'limestone_rubble', role: 'scatter', texture: 1024, source: 'limestone_rubble_ubxbejwda_mid.glb',
+    name: 'Limestone Rubble', url: 'https://www.fab.com/listings/6a6bfa70-8307-4b76-b55f-7fad9cbfcdea' },
 ];
 
 export const ROCKS_PUBLISHED = 'https://dp-assets.eray.top/rock/';
