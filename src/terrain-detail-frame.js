@@ -17,6 +17,45 @@ export function terrainDetailDomains(scale1 = 1 / 26, scale2 = 1 / 3.2) {
   ].map(([name, scale, shift = 0]) => ({ name, scale, shift }));
 }
 
+// Ground scans are laid out in a flat chart tangent to the planet, so they
+// are not stretched the way an axis-aligned projection is away from the
+// planet's axes. The chart belongs to a cell of the sphere, not to the camera:
+// every view inside a cell agrees about where the texture sits. Crossing into
+// the next cell (tens of kilometres on) re-lays the scans once.
+export const SCAN_SCALES = [1 / 2.4, 1 / 10.5, 1 / 18, 1 / 72];   // near, near-wide, aerial, aerial-wide
+const CHART_CELLS = 48;
+
+/**
+ * Chart for a body-local position: `frame` gets columns T, B, N; `phases` one
+ * (u, v, w, scale) per scale, the eye's position within its tile; `tiles` the
+ * tile itself (x, y, modulo 1024), for lays that vary from tile to tile.
+ */
+export function terrainScanChart(origin, frame, phases, tiles) {
+  const { x, y, z } = origin;
+  const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z);
+  const snap = (value, major) => Math.round(value / major * CHART_CELLS) / CHART_CELLS;
+  let n, ref;
+  if (ax >= ay && ax >= az) { n = [Math.sign(x) || 1, snap(y, ax || 1), snap(z, ax || 1)]; ref = [0, 1, 0]; }
+  else if (ay >= az) { n = [snap(x, ay), Math.sign(y), snap(z, ay)]; ref = [0, 0, 1]; }
+  else { n = [snap(x, az), snap(y, az), Math.sign(z)]; ref = [1, 0, 0]; }
+  const nl = Math.hypot(n[0], n[1], n[2]);
+  n = [n[0] / nl, n[1] / nl, n[2] / nl];
+  let t = [ref[1] * n[2] - ref[2] * n[1], ref[2] * n[0] - ref[0] * n[2], ref[0] * n[1] - ref[1] * n[0]];
+  const tl = Math.hypot(t[0], t[1], t[2]);
+  t = [t[0] / tl, t[1] / tl, t[2] / tl];
+  const b = [n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0]];
+  frame.set(t[0], b[0], n[0], t[1], b[1], n[1], t[2], b[2], n[2]);
+  const along = (axis) => x * axis[0] + y * axis[1] + z * axis[2];
+  const u = along(t), v = along(b), w = along(n);
+  const fract = (value) => value - Math.floor(value);
+  for (let i = 0; i < SCAN_SCALES.length; i++) {
+    const scale = SCAN_SCALES[i];
+    phases[i].set(fract(u * scale), fract(v * scale), fract(w * scale), scale);
+    const wrap = (value) => ((Math.floor(value) % 1024) + 1024) % 1024;
+    tiles?.[i].set(wrap(u * scale), wrap(v * scale), 0, 0);
+  }
+}
+
 export function terrainDetailPhase(domain, anchor, target = [0, 0, 0]) {
   const x = anchor.x * domain.scale + domain.shift;
   const y = anchor.y * domain.scale + domain.shift;
@@ -40,6 +79,9 @@ export function bindTerrainDetailFrame(material, planet, domains) {
   const uniforms = {
     uTerrainViewToLocal: frame.linear,
     uTerrainDomains: { value: domains.map(() => new THREE.Vector4()) },
+    uScanFrame: { value: new THREE.Matrix3() },
+    uScanPhase: { value: SCAN_SCALES.map(() => new THREE.Vector4()) },
+    uScanTile: { value: SCAN_SCALES.map(() => new THREE.Vector4()) },
   };
   const phase = [0, 0, 0];
   const previous = material.onBeforeRender;
@@ -53,6 +95,7 @@ export function bindTerrainDetailFrame(material, planet, domains) {
       terrainDetailPhase(domain, frame.origin, phase);
       uniforms.uTerrainDomains.value[index].set(...phase, domain.scale);
     }
+    terrainScanChart(frame.origin, uniforms.uScanFrame.value, uniforms.uScanPhase.value, uniforms.uScanTile.value);
   };
   material.userData.terrainDetailUniforms = uniforms;
   return uniforms;

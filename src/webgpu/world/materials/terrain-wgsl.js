@@ -61,12 +61,16 @@ export const TERRAIN_LAYOUT = [
   ['uStripeB', 'vec3f'], ['uExtraMode', 'f32'],
   ['uExtraC', 'vec3f'], ['uMistK', 'f32'],
   ['uMistColor', 'vec3f'], ['uMistH', 'f32'],
+  ['uScanFrame', 'mat3x3f'], ['uScanPhase', 'array<vec4f, 4>'], ['uScanTile', 'array<vec4f, 4>'],
+  ['uNearMean', 'array<vec3f, 8>'], ['uNearLay', 'array<vec4f, 8>'], ['uAerialMean', 'array<vec3f, 4>'],
+  ['uNearReady', 'f32'], ['uAerialReady', 'f32'],
   ...SURFACE_LAYOUT,
 ];
 
+// Scanned ground comes as texture arrays (src/terrain-scan-layers.js).
 const TEXTURES = [
-  ['uDetailTex', 1], ['uGrassColor', 3], ['uGrassNormal', 5], ['uGrassOrm', 7],
-  ['uRockColor', 9], ['uRockNormal', 11], ['uRockRoughness', 13],
+  ['uDetailTex', 1], ['uNearColor', 3, 'array'], ['uNearDetail', 5, 'array'],
+  ['uAerialColor', 7, 'array'], ['uAerialDetail', 9, 'array'],
   ['air_tOpticalDepth', 15], ['air_tMultipleScattering', 17],
 ];
 const MACRO_TERRAIN_BINDING = 19;
@@ -74,7 +78,7 @@ const MACRO_TERRAIN_BINDING = 19;
 const uniformStruct = 'struct TerrainUniforms {\n'
   + TERRAIN_LAYOUT.map(([name, type]) => `  ${name}: ${type},`).join('\n') + '\n}\n'
   + '@group(2) @binding(0) var<uniform> U: TerrainUniforms;\n'
-  + TEXTURES.map(([name, binding]) => `@group(2) @binding(${binding}) var ${name}: texture_2d<f32>;\n`
+  + TEXTURES.map(([name, binding, kind]) => `@group(2) @binding(${binding}) var ${name}: texture_2d${kind === 'array' ? '_array' : ''}<f32>;\n`
     + `@group(2) @binding(${binding + 1}) var ${name}Sampler: sampler;`).join('\n') + '\n'
   + `@group(2) @binding(${MACRO_TERRAIN_BINDING}) var uMacroTerrainMap: texture_2d<f32>;\n`;
 
@@ -87,23 +91,46 @@ var<private> gPatch: f32 = 0.0;
 var<private> gShoreWet: f32 = 0.0;
 var<private> gSand: f32 = 0.0;
 var<private> gSurfaceRoughness: f32 = 0.82;
+var<private> gNearK: f32 = 0.0;          // how much of the pixel is scanned ground
+var<private> gScanSlope: vec2f = vec2f(0.0);  // scan relief, along the chart's T and B
 ${SURFACE_ATMOSPHERE_WGSL}
 
 fn terrainDetailPosition() -> vec3f { return U.uTerrainViewToLocal * -vViewPosition; }
 
-fn surfaceMaterialUv(p: vec3f, n: vec3f, domain: vec4f) -> vec2f {
-  let an = abs(n);
-  let q = p * domain.w + domain.xyz;
-  if (an.x > an.y && an.x > an.z) { return q.yz; }
-  if (an.y > an.z) { return q.zx; }
-  return q.xy;
+// Layers of the scan arrays (src/terrain-scan-manifest.js).
+const NEAR_TURF: i32 = 0;
+const NEAR_LITTER: i32 = 1;
+const NEAR_SOIL: i32 = 2;
+const NEAR_DRY: i32 = 3;
+const NEAR_ROCK: i32 = 4;
+const NEAR_SCREE: i32 = 5;
+const NEAR_SAND: i32 = 6;
+const NEAR_SNOW: i32 = 7;
+const SCAN_LUMA: vec3f = vec3f(0.2126, 0.7152, 0.0722);
+
+// An aerial scan laid without a repeat: each cell of a hexagonal grid takes
+// the scan from its own random place and the three nearest cells are blended
+// (Heitz & Neyret; Mikkelsen's hex tiling). The tile argument is the absolute tile of the
+// chart origin, so the cells stay put when the eye crosses a tile.
+fn scanHash(p: vec2f) -> vec2f {
+  let q = fract(vec3f(p.xyx) * vec3f(0.1031, 0.1030, 0.0973));
+  let r = q + dot(q, q.yzx + 33.33);
+  return fract((r.xx + r.yz) * r.zy);
 }
-@diagnostic(off, derivative_uniformity)
-fn triScanSample(tex: texture_2d<f32>, texSampler: sampler, q: vec3f, weights: vec3f, bend: vec2f, meanColor: vec3f) -> vec3f {
-  let sampleColor = textureSample(tex, texSampler, q.yz + bend).rgb * weights.x
-    + textureSample(tex, texSampler, q.zx + bend).rgb * weights.y
-    + textureSample(tex, texSampler, q.xy + bend).rgb * weights.z;
-  return sampleColor / max(meanColor, vec3f(0.02));
+fn aerialUnrepeated(layer: i32, uv: vec2f, tile: vec2f, dx: vec2f, dy: vec2f) -> vec3f {
+  let skewed = mat2x2f(1.0, 0.0, -0.57735027, 1.15470054) * ((uv + tile) * 1.7);
+  let cell = floor(skewed);
+  let f = fract(skewed);
+  let z = 1.0 - f.x - f.y;
+  let s = step(0.0, -z);
+  let s2 = 2.0 * s - 1.0;
+  var k = vec3f(-z * s2, s - f.y * s2, s - f.x * s2);
+  k = k * k * k;
+  k /= k.x + k.y + k.z;
+  let a = textureSampleGrad(uAerialColor, uAerialColorSampler, uv + scanHash(cell + vec2f(s, s)), layer, dx, dy).rgb;
+  let b = textureSampleGrad(uAerialColor, uAerialColorSampler, uv + scanHash(cell + vec2f(s, 1.0 - s)), layer, dx, dy).rgb;
+  let c = textureSampleGrad(uAerialColor, uAerialColorSampler, uv + scanHash(cell + vec2f(1.0 - s, s)), layer, dx, dy).rgb;
+  return a * k.x + b * k.y + c * k.z;
 }
 @diagnostic(off, derivative_uniformity)
 fn triDetail(p: vec3f, w: vec3f, domain: vec4f, ch: i32) -> f32 {
@@ -224,6 +251,10 @@ struct VOut {
   }
   initializeSurfaceCloudLighting(vLocalPos);
   initializeSurfaceMedium(vLocalPos);
+  // Scan chart: metres along the chart's T, B and N from the eye.
+  let scanChart = terrainDetailPosition() * U.uScanFrame;
+  let scanDx = dpdx(scanChart);
+  let scanDy = dpdy(scanChart);
   {
     // ---- the palette, per-pixel: exact height & slope
     let nd = normalize(vLocalPos);
@@ -242,6 +273,8 @@ struct VOut {
     }
     let pixelMetres = max(length(dpdx(vLocalPos)), length(dpdy(vLocalPos)));
     var base: vec3f;
+    var landForest = 0.0;
+    var landDry = 0.0;
     if (U.uHasSea > 0.5 && hgt < U.uT0) {
       let t = clamp(1.0 - (U.uT0 - hgt) / U.uSeaDepthSpan, 0.0, 1.0);
       base = U.uSeaC[0];
@@ -311,6 +344,8 @@ struct VOut {
         base *= 0.9 + 0.2 * terrainField(vLocalPos.yxz * 0.00017 + 9.1);
         let wetW = smoothstep(0.46, 0.7, moisture);
         base = mix(base, base * vec3f(0.72, 0.9, 0.78), wetW * 0.6);
+        landForest = clamp(max(smoothstep(0.20, 0.66, vExtra.w) * (1.0 - chill), forestW * 0.8), 0.0, 1.0);
+        landDry = clamp(dryW * 0.25 + aridW + chill * 0.6, 0.0, 1.0);
       } else {
         base *= 0.86 + 0.28 * moisture;
         forestW *= 0.85;
@@ -384,16 +419,6 @@ struct VOut {
         let rel = terrainDetailPosition();
         var weights = pow(abs(groundN), vec3f(6.0));
         weights /= max(dot(weights, vec3f(1.0)), 1e-5);
-        let uv = rel * U.uTerrainDomains[12].w + U.uTerrainDomains[12].xyz;
-        let broadUv = rel * U.uTerrainDomains[13].w + U.uTerrainDomains[13].xyz;
-        let grassMean = max(textureSampleLevel(uGrassColor, uGrassColorSampler, vec2f(0.5), 12.0).rgb, vec3f(0.02));
-        let rockMean = max(textureSampleLevel(uRockColor, uRockColorSampler, vec2f(0.5), 12.0).rgb, vec3f(0.02));
-        let swardScan = clamp(triScanSample(uGrassColor, uGrassColorSampler, uv, weights,
-          vec2f(mC, mD) * 0.46, grassMean), vec3f(0.32), vec3f(1.85));
-        let heathScan = clamp(triScanSample(uGrassColor, uGrassColorSampler, -broadUv.zyx, weights.zyx,
-          vec2f(mB, mC) * 0.73, grassMean), vec3f(0.36), vec3f(1.75));
-        let fibre = dot(swardScan, vec3f(0.2126, 0.7152, 0.0722));
-        let breaks = dot(heathScan, vec3f(0.2126, 0.7152, 0.0722));
         let tuft = triDetail(rel, weights, U.uTerrainDomains[5], 0);
         let sunTangent = U.uCanopySun - nd * dot(nd, U.uCanopySun);
         let shoulder = tuft - triDetail(rel + sunTangent * 3.2, weights, U.uTerrainDomains[5], 0);
@@ -401,19 +426,12 @@ struct VOut {
         let lit = smoothstep(0.01, 0.3, dot(groundN, U.uCanopySun)) * vMat.z;
         let lush = mix(base, U.uMeadowC * vec3f(0.78, 0.94, 0.80), 0.76);
         let drySward = mix(lush, U.uMeadowC * vec3f(1.24, 1.08, 0.68), 0.58);
-        let swardTex = mix(vec3f(1.0), swardScan, 0.55) * mix(vec3f(1.0), heathScan, 0.35);
-        var sward = mix(lush, drySward, smoothstep(0.12, 0.95,
-          dryBank * 0.72 + (breaks - 0.85) * 0.55));
-        sward *= swardTex * (0.68 + 0.32 * clamp(fibre, 0.4, 1.7))
-          * (0.78 + 0.22 * clamp(breaks, 0.4, 1.6));
+        var sward = mix(lush, drySward, smoothstep(0.12, 0.95, dryBank * 0.72));
+        landDry = clamp(landDry + smoothstep(0.62, 0.98, dryBank) * 0.32 * meadow, 0.0, 1.0);
         sward *= 1.0 + resolved * (0.24 * (tuft - 0.5) + 0.70 * shoulder * lit);
-        let slopeBreak = smoothstep(0.11, 0.30,
-          slopeAng + (1.0 - breaks) * 0.12 + (dryBank - 0.5) * 0.08);
+        let slopeBreak = smoothstep(0.11, 0.30, slopeAng + (dryBank - 0.5) * 0.08);
         gSlopeBreak = slopeBreak * meadow;
-        let rockScan = clamp(triScanSample(uRockColor, uRockColorSampler, -uv.zyx + vec3f(0.37, 0.71, 0.19), weights.zyx,
-          vec2f(mD, mB) * 0.35, rockMean), vec3f(0.32), vec3f(1.85));
-        let slopeSoil = mix(U.uRockC * vec3f(0.95, 0.92, 0.86),
-          base * vec3f(0.74, 0.68, 0.56), 0.35) * mix(vec3f(1.0), rockScan, 0.78);
+        let slopeSoil = mix(U.uRockC * vec3f(0.95, 0.92, 0.86), base * vec3f(0.74, 0.68, 0.56), 0.35);
         sward = mix(sward, slopeSoil, slopeBreak * 0.68);
         base = mix(base, sward, meadow);
       }
@@ -424,6 +442,44 @@ struct VOut {
         layers *= 1.0 - smoothstep(12.0, 70.0, pixelMetres);
         let shale = mix(vec3f(0.64, 0.70, 0.74), vec3f(1.16, 1.09, 0.97), mC);
         base *= mix(vec3f(1.0), shale * (0.92 + 0.52 * layers), exposed);
+      }
+      // ---- aerial scans: what the country looks like from the air. Each is
+      // divided by its own mean, so it brings structure and leaves the colour
+      // to the planet; far away the mips reach that mean and it fades itself.
+      let aerialK = U.uAerialReady * smoothstep(18.0, 110.0, viewDist);
+      if (aerialK > 0.001 && pixelMetres < 70.0) {
+        let qa = scanChart * U.uScanPhase[2].w + U.uScanPhase[2].xyz;
+        let qb = scanChart * U.uScanPhase[3].w + U.uScanPhase[3].xyz;
+        let ax = scanDx.xy * U.uScanPhase[2].w;
+        let ay = scanDy.xy * U.uScanPhase[2].w;
+        let ub = vec2f(qb.y, -qb.x);
+        let tileB = vec2f(U.uScanTile[3].y, -U.uScanTile[3].x);
+        let fineK = 1.0 - smoothstep(140.0, 520.0, viewDist);
+        let bx = vec2f(scanDx.y, -scanDx.x) * U.uScanPhase[3].w;
+        let by = vec2f(scanDy.y, -scanDy.x) * U.uScanPhase[3].w;
+        let bare = clamp(max(exposed, smoothstep(U.uSlopeLo * 0.6, U.uSlopeHi, slope))
+          + (1.0 - U.uEarthLike) + landDry * 0.6, 0.0, 1.0);
+        var fine = vec3f(0.0);
+        var wide = vec3f(0.0);
+        var relief = vec2f(0.0);
+        if (bare < 0.995) {
+          let k = 1.0 - bare;
+          fine += textureSampleGrad(uAerialColor, uAerialColorSampler, qa.xy, 0, ax, ay).rgb / max(U.uAerialMean[0], vec3f(0.02)) * k;
+          wide += aerialUnrepeated(2, ub, tileB, bx, by) / max(U.uAerialMean[2], vec3f(0.02)) * k;
+          let n0 = textureSampleGrad(uAerialDetail, uAerialDetailSampler, qa.xy, 0, ax, ay).rg * 2.0 - 1.0;
+          let n2 = textureSampleGrad(uAerialDetail, uAerialDetailSampler, ub, 2, bx, by).rg * 2.0 - 1.0;
+          relief += (vec2f(n0.x, -n0.y) * 0.55 + vec2f(-n2.y, -n2.x)) * k;
+        }
+        if (bare > 0.005) {
+          fine += textureSampleGrad(uAerialColor, uAerialColorSampler, qa.xy, 1, ax, ay).rgb / max(U.uAerialMean[1], vec3f(0.02)) * bare;
+          wide += aerialUnrepeated(3, ub, tileB, bx, by) / max(U.uAerialMean[3], vec3f(0.02)) * bare;
+          let n1 = textureSampleGrad(uAerialDetail, uAerialDetailSampler, qa.xy, 1, ax, ay).rg * 2.0 - 1.0;
+          let n3 = textureSampleGrad(uAerialDetail, uAerialDetailSampler, ub, 3, bx, by).rg * 2.0 - 1.0;
+          relief += (vec2f(n1.x, -n1.y) * 0.55 + vec2f(-n3.y, -n3.x)) * bare;
+        }
+        base *= mix(vec3f(1.0), clamp(fine, vec3f(0.4), vec3f(2.0)), 0.70 * aerialK * fineK)
+          * mix(vec3f(1.0), clamp(wide, vec3f(0.4), vec3f(2.0)), 0.65 * aerialK);
+        gScanSlope += relief * aerialK * fineK * 0.8;
       }
     }
     // Sheltered, low-gradient shores collect pale sand.
@@ -508,35 +564,6 @@ struct VOut {
       diffuseColor = vec4f(diffuseColor.rgb * (1.0 + d * U.uDetailK * grainNear), diffuseColor.a);
     }
 
-    let pbrNear = 1.0 - smoothstep(70.0, 720.0, viewDist);
-    if (pbrNear > 0.001) {
-      let pbrRock = max(smoothstep(U.uSlopeLo, U.uSlopeHi, slope), gSlopeBreak * 0.7);
-      let pbrUv = surfaceMaterialUv(terrainDetailPosition(), normalize(vLocalNrm), U.uTerrainDomains[10]);
-      let pbrRockUv = surfaceMaterialUv(terrainDetailPosition(), normalize(vLocalNrm), U.uTerrainDomains[11]);
-      let grassMean = max(textureSampleLevel(uGrassColor, uGrassColorSampler, vec2f(0.5), 12.0).rgb, vec3f(0.02));
-      let rockMean = max(textureSampleLevel(uRockColor, uRockColorSampler, vec2f(0.5), 12.0).rgb, vec3f(0.02));
-      let pbrGrass = textureSample(uGrassColor, uGrassColorSampler, pbrUv).rgb / grassMean;
-      let pbrStone = textureSample(uRockColor, uRockColorSampler, pbrRockUv).rgb / rockMean;
-      let pbrGrass2 = textureSample(uGrassColor, uGrassColorSampler, vec2f(pbrUv.y, -pbrUv.x) * 0.31 + vec2f(0.37, 0.71)).rgb / grassMean;
-      let pbrStone2 = textureSample(uRockColor, uRockColorSampler, vec2f(-pbrRockUv.y, pbrRockUv.x) * 0.27 + vec2f(0.13, 0.52)).rgb / rockMean;
-      let pbrSample = mix(pbrGrass * (0.55 + 0.45 * pbrGrass2), pbrStone * (0.6 + 0.4 * pbrStone2), pbrRock);
-      let pbrLum = dot(pbrSample, vec3f(0.2126, 0.7152, 0.0722));
-      var pbrStructure = mix(vec3f(pbrLum), pbrSample, 0.25 + U.uEarthLike * 0.45);
-      pbrStructure = clamp(pbrStructure, vec3f(0.25), vec3f(2.2));
-      let meadowNear = gMeadow * (1.0 - gSand) * (1.0 - gSlopeBreak * 0.8)
-        * (1.0 - smoothstep(18.0, 62.0, viewDist));
-      let swardBase = mix(diffuseColor.rgb, U.uMeadowC * 0.68, 0.42)
-        * mix(vec3f(1.0), pbrStructure, 0.62);
-      diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), mix(pbrStructure, vec3f(0.83 + 0.17 * pbrLum), gSand),
-        pbrNear * 0.85 * (1.0 - meadowNear * 0.65)), diffuseColor.a);
-      diffuseColor = vec4f(mix(diffuseColor.rgb, swardBase, meadowNear * 0.65), diffuseColor.a);
-      let grassOrm = textureSample(uGrassOrm, uGrassOrmSampler, pbrUv).rgb;
-      let scanAo = mix(grassOrm.r, 1.0, pbrRock * 0.55);
-      diffuseColor = vec4f(diffuseColor.rgb * mix(1.0, mix(0.68, 1.04, scanAo), pbrNear * (1.0 - gSand * 0.75) * 0.72), diffuseColor.a);
-      gSurfaceRoughness = mix(grassOrm.g,
-        textureSample(uRockRoughness, uRockRoughnessSampler, pbrRockUv).r, pbrRock);
-    }
-
     // ---- continental-scale tint drift: dry-brown swathes
     let macro_ = terrainRegionalField(vLocalPos) * 2.0 - 1.0;
     let mw = clamp(macro_ * 1.5 + 0.5, 0.0, 1.0) * U.uMacroK;
@@ -567,13 +594,192 @@ struct VOut {
       diffuseColor = vec4f(mix(diffuseColor.rgb, U.uSnowColor, sw), diffuseColor.a);
       gSnowW = sw;
     }
+
+    // ---- scanned ground. The palette above is what the land looks like from
+    // a distance; this is what it is made of. Layers are chosen by the same
+    // fields that drive the palette and meet along their height maps, so soil
+    // shows between turf and stones stand proud of sand.
+    let nearK = U.uNearReady * (1.0 - smoothstep(180.0, 420.0, viewDist));
+    // Seen along the ground, what lies between the trunks a kilometre off is
+    // still leaf litter and turf, not the green the canopy shows from above.
+    let faceN = normalize(vLocalNrm);
+    let grazing = 1.0 - smoothstep(0.06, 0.30, abs(dot(normalize(terrainDetailPosition()), faceN)));
+    let farK = U.uNearReady * U.uEarthLike * (1.0 - smoothstep(2500.0, 9000.0, viewDist));
+    if (nearK > 0.001 || farK > 0.001) {
+      let underwater = U.uHasSea > 0.5 && hgt < U.uT0;
+      let rockW = smoothstep(U.uSlopeLo, U.uSlopeHi, slope);
+      let screeW = clamp(gSlopeBreak * 0.9 + smoothstep(0.10, 0.26, slope) * 0.7, 0.0, 1.0) * (1.0 - rockW);
+      let ground = (1.0 - rockW) * (1.0 - screeW);
+      let patchField = triDetail(terrainDetailPosition(), w, U.uTerrainDomains[5], 1) * 0.6
+        + terrainField(vLocalPos * 0.034 + 1.7) * 0.4;
+      var lw: array<f32, 8>;
+      lw[NEAR_ROCK] = rockW;
+      lw[NEAR_SCREE] = screeW;
+      if (underwater) {
+        lw[NEAR_SAND] = ground * 0.7;
+        lw[NEAR_SCREE] += ground * 0.3;
+      } else if (U.uEarthLike > 0.5) {
+        let veg = ground * (1.0 - gSand);
+        let open = veg * (1.0 - landForest);
+        let green = open * (1.0 - landDry);
+        let soil = clamp(smoothstep(0.60, 0.74, patchField) * 0.7 + (1.0 - gMeadow) * 0.3, 0.0, 1.0);
+        lw[NEAR_SAND] = ground * gSand;
+        lw[NEAR_LITTER] = veg * landForest;
+        lw[NEAR_DRY] = open * landDry;
+        lw[NEAR_SOIL] = green * soil;
+        lw[NEAR_TURF] = green * (1.0 - soil);
+      } else {
+        let stony = smoothstep(0.35, 0.65, patchField) * 0.6;
+        lw[NEAR_SCREE] += ground * stony;
+        lw[NEAR_SOIL] = ground * (1.0 - stony);
+      }
+      for (var i = 0; i < 7; i++) { lw[i] *= 1.0 - gSnowW; }
+      lw[NEAR_SNOW] = gSnowW;
+      if (farK > 0.001 && !underwater) {
+        var hue = vec3f(0.0);
+        var sum = 0.0;
+        var share = 0.0;
+        for (var i = 0; i < 8; i++) {
+          // from above a wood shows its crowns; its floor shows only along the ground
+          let seen = lw[i] * select(0.85, mix(0.2, 0.8, grazing), i == NEAR_LITTER);
+          hue += U.uNearMean[i] * seen;
+          share += seen;
+          sum += lw[i];
+        }
+        hue /= max(share, 1e-4);
+        let lit = dot(diffuseColor.rgb, SCAN_LUMA) / max(dot(hue, SCAN_LUMA), 0.02);
+        diffuseColor = vec4f(mix(diffuseColor.rgb, hue * clamp(lit, 0.6, 1.5), farK * share / max(sum, 1e-4)), diffuseColor.a);
+      }
+      if (nearK > 0.001) {
+
+      let q = scanChart * U.uScanPhase[0].w + U.uScanPhase[0].xyz;
+      let qx = scanDx * U.uScanPhase[0].w;
+      let qy = scanDy * U.uScanPhase[0].w;
+      // A second, wider lay of the same scan takes over with distance, so the
+      // 2.4 m repeat never reads as a grid.
+      let qw = scanChart * U.uScanPhase[1].w + U.uScanPhase[1].xyz;
+      let wideUv = vec2f(-qw.y, qw.x);
+      let wideX = vec2f(-scanDx.y, scanDx.x) * U.uScanPhase[1].w;
+      let wideY = vec2f(-scanDy.y, scanDy.x) * U.uScanPhase[1].w;
+      let wideK = smoothstep(5.0, 26.0, viewDist) * 0.7;
+      // Steep faces take the rock from the side instead of smearing it downhill.
+      let alongT = abs(dot(faceN, U.uScanFrame[0])) > abs(dot(faceN, U.uScanFrame[1]));
+      let sideUv = select(vec2f(q.x, q.z), vec2f(q.y, q.z), alongT);
+      let sideX = select(vec2f(qx.x, qx.z), vec2f(qx.y, qx.z), alongT);
+      let sideY = select(vec2f(qy.x, qy.z), vec2f(qy.y, qy.z), alongT);
+      let sideK = smoothstep(0.22, 0.42, slope);
+
+      // Relief. Close to the eye the leading layer's height map is marched
+      // along the line of sight, so blades and stones hide what lies behind
+      // them, and again towards the sun, so they shade what lies beside them.
+      var lead = 0;
+      for (var i = 1; i < 8; i++) { if (lw[i] > lw[lead]) { lead = i; } }
+      let reliefK = 1.0 - smoothstep(6.0, 15.0, viewDist);
+      var sink = vec2f(0.0);        // how far the ground is seen displaced, in base tiles
+      if (reliefK > 0.01 && !underwater) {
+        let lay = U.uNearLay[lead];
+        let toUv = U.uScanPhase[0].w * lay.x;
+        let uvLead = q.xy * lay.x;
+        let leadX = qx.xy * lay.x;
+        let leadY = qy.xy * lay.x;
+        let eye = normalize(-scanChart);
+        let depth = lay.y * reliefK;
+        let run = eye.xy / max(eye.z, 0.30) * depth * toUv;
+        var t = 0.0;
+        var beforeT = 0.0;
+        var beforeH = 1.0;
+        for (var i = 1; i <= 10; i++) {
+          t = f32(i) * 0.1;
+          let h = textureSampleGrad(uNearColor, uNearColorSampler, uvLead - run * t, lead, leadX, leadY).a;
+          if (h >= 1.0 - t) {
+            let above = (1.0 - beforeT) - beforeH;
+            let below = h - (1.0 - t);
+            t = mix(beforeT, t, above / max(above + below, 1e-4));
+            break;
+          }
+          beforeT = t;
+          beforeH = h;
+        }
+        sink = -run * t / lay.x;
+        let sun = U.uCanopySun * U.uScanFrame;
+        if (sun.z > 0.03) {
+          let rise = 1.0 - t;
+          let climb = sun.xy / max(sun.z, 0.12) * depth * toUv * (1.0 - rise);
+          var shade = 0.0;
+          for (var i = 1; i <= 5; i++) {
+            let k = f32(i) * 0.2;
+            let h = textureSampleGrad(uNearColor, uNearColorSampler, uvLead - run * t + climb * k, lead, leadX, leadY).a;
+            shade = max(shade, h - (rise + (1.0 - rise) * k));
+          }
+          gSunContact = 1.0 - clamp(shade * 7.0, 0.0, 1.0) * reliefK * 0.85;
+        }
+      }
+
+      var col: array<vec4f, 8>;
+      var best = 0.0;
+      for (var i = 0; i < 8; i++) {
+        if (lw[i] < 0.004) { lw[i] = 0.0; continue; }
+        let repeats = U.uNearLay[i].x;
+        var c = textureSampleGrad(uNearColor, uNearColorSampler, (q.xy + sink) * repeats, i, qx.xy * repeats, qy.xy * repeats);
+        if (i == NEAR_ROCK && sideK > 0.01) {
+          c = mix(c, textureSampleGrad(uNearColor, uNearColorSampler, sideUv, i, sideX, sideY), sideK);
+        }
+        if (wideK > 0.01) {
+          let far = textureSampleGrad(uNearColor, uNearColorSampler, wideUv, i, wideX, wideY);
+          c = vec4f(mix(c.rgb, far.rgb, wideK), mix(c.a, far.a, wideK * 0.5));
+        }
+        col[i] = c;
+        lw[i] *= 0.55 + c.a;
+        best = max(best, lw[i]);
+      }
+      var total = 0.0;
+      for (var i = 0; i < 8; i++) {
+        lw[i] = max(lw[i] - (best - 0.16), 0.0);
+        total += lw[i];
+      }
+      var albedo = vec3f(0.0);
+      var ratio = vec3f(0.0);
+      var meanMix = vec3f(0.0);
+      var detail = vec4f(0.0);
+      var relief = vec2f(0.0);
+      for (var i = 0; i < 8; i++) {
+        if (lw[i] <= 0.0) { continue; }
+        let k = lw[i] / total;
+        let mean = max(U.uNearMean[i], vec3f(0.02));
+        albedo += col[i].rgb * k;
+        ratio += col[i].rgb / mean * k;
+        meanMix += mean * k;
+        let lay = U.uNearLay[i];
+        var d = textureSampleGrad(uNearDetail, uNearDetailSampler, (q.xy + sink) * lay.x, i, qx.xy * lay.x, qy.xy * lay.x);
+        if (i == NEAR_ROCK && sideK > 0.01) {
+          d = mix(d, textureSampleGrad(uNearDetail, uNearDetailSampler, sideUv, i, sideX, sideY), sideK);
+        }
+        detail += d * k;
+        // the map stores a unit normal: its slope is xy over z
+        let tilt = d.rg * 2.0 - 1.0;
+        relief += tilt / sqrt(max(1.0 - dot(tilt, tilt), 0.06)) * lay.z * k;
+      }
+      let palette = diffuseColor.rgb;
+      // Other worlds keep their own colours and take only the scan's structure.
+      let tinted = palette * clamp(ratio, vec3f(0.25), vec3f(2.6));
+      // On an Earth-like world the scan's own colour is the truth up close;
+      // its brightness still follows the palette, which carries the shading.
+      let truth = albedo * clamp(dot(palette, SCAN_LUMA) / max(dot(meanMix, SCAN_LUMA), 0.02), 0.6, 1.5);
+      let trueK = U.uEarthLike * 0.85;
+      let scanned = mix(tinted, truth, trueK) * mix(1.0, detail.a, 0.7);
+      diffuseColor = vec4f(mix(palette, scanned, nearK), diffuseColor.a);
+      gSurfaceRoughness = detail.b;
+      gNearK = nearK;
+      relief *= min(1.0, 3.0 / max(length(relief), 1e-4));
+      gScanSlope += vec2f(relief.x, -relief.y) * nearK;
+      }
+    }
   }
   var roughnessFactor = U.roughness;
   // snow glints, damp hollows go faintly glossy, dry rises stay matte
   roughnessFactor = clamp(roughnessFactor - gSnowW * 0.34
     - gShoreWet * 0.38 + gPatch * 0.12, 0.24, 1.0);
-  let pbrNearRough = 1.0 - smoothstep(70.0, 720.0, length(vViewPosition));
-  roughnessFactor = mix(roughnessFactor, clamp(gSurfaceRoughness, 0.38, 1.0), pbrNearRough * 0.35);
+  roughnessFactor = mix(roughnessFactor, clamp(gSurfaceRoughness, 0.30, 1.0), gNearK * 0.8);
   let metalnessFactor = U.metalness;
   var normal = normalize(in.vNormal);
   let nonPerturbedNormal = normal;
@@ -602,35 +808,16 @@ struct VOut {
         gy += (triDetail(detailPos + locB * 1.8, wN, U.uTerrainDomains[5], 0)
              - triDetail(detailPos - locB * 1.8, wN, U.uTerrainDomains[5], 0)) * 1.35 * grainMid;
       }
-      let scanNear = 1.0 - smoothstep(35.0, 420.0, viewDistNrm);
-      let swardScanNear = (1.0 - smoothstep(10.0, 65.0, pixelMetresNrm)) * U.uEarthLike;
-      if (scanNear > 0.001 || swardScanNear > 0.001) {
-        let ndPbr = normalize(vLocalPos);
-        let slopePbr = 1.0 - clamp(dot(locN, ndPbr), 0.0, 1.0);
-        let rockPbr = max(smoothstep(U.uSlopeLo, U.uSlopeHi, slopePbr), gSlopeBreak * 0.7);
-        if (scanNear > 0.001) {
-          let uvPbr = surfaceMaterialUv(detailPos, locN, U.uTerrainDomains[10]);
-          let uvRockPbr = surfaceMaterialUv(detailPos, locN, U.uTerrainDomains[11]);
-          let grassN = textureSample(uGrassNormal, uGrassNormalSampler, uvPbr).xy * 2.0 - 1.0;
-          let rockN = textureSample(uRockNormal, uRockNormalSampler, uvRockPbr).xy * 2.0 - 1.0;
-          let scanN = mix(grassN, rockN, rockPbr);
-          gx += scanN.x * scanNear * 0.36;
-          gy += scanN.y * scanNear * 0.36;
-        }
-        if (swardScanNear > 0.001) {
-          let uvSward = surfaceMaterialUv(detailPos, locN, U.uTerrainDomains[12]);
-          let sGrassN = textureSample(uGrassNormal, uGrassNormalSampler, uvSward).xy * 2.0 - 1.0;
-          let sRockN = textureSample(uRockNormal, uRockNormalSampler, vec2f(-uvSward.y, uvSward.x) + vec2f(0.37, 0.71)).xy * 2.0 - 1.0;
-          let sScanN = mix(sGrassN, sRockN, rockPbr);
-          gx += sScanN.x * swardScanNear * 0.30;
-          gy += sScanN.y * swardScanNear * 0.30;
-        }
-      }
+      // Where the ground is scanned, the scan carries the fine relief.
+      gx *= 1.0 - gNearK * 0.75;
+      gy *= 1.0 - gNearK * 0.75;
       let localPerturb = (locT * gx + locB * gy) * U.uDetailK
         * normalVertexFieldFade
         * (1.7 + vMat.x * normalVertexFieldFade * 1.5);
       normal = normalize(normal + localPerturb * U.uTerrainViewToLocal);
     }
+    let scanPerturb = U.uScanFrame[0] * gScanSlope.x + U.uScanFrame[1] * gScanSlope.y;
+    normal = normalize(normal + scanPerturb * U.uTerrainViewToLocal);
   }
   var material: PhysicalMaterial;
   material.diffuseColor = diffuseColor.rgb;
@@ -689,7 +876,7 @@ export function portTerrainMaterial(material /* , planet */) {
       ['aPositionDelta'], ['aNormalDelta'], ['aMatDelta'], ['aExtraDelta'], ['aLodMorph'],
     ],
     textures: [
-      ...TEXTURES.map(([uniform, binding]) => ({ binding, uniform, kind: '2d', sampler: { binding: binding + 1 } })),
+      ...TEXTURES.map(([uniform, binding, kind = '2d']) => ({ binding, uniform, kind, sampler: { binding: binding + 1 } })),
       { binding: MACRO_TERRAIN_BINDING, uniform: 'uMacroTerrainMap', kind: '2d' },
     ],
     firstDrawRequired: true,

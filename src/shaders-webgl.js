@@ -16,6 +16,7 @@ import { makeRng } from './rng.js';
 import { WATER_IMPULSE_CAP, waterInteraction } from './water-interaction.js';
 import { SURFACE_INTERACTION_CAP, surfaceInteraction } from './surface-interaction.js';
 import { surfaceMaterialSlots } from './surface-materials.js';
+import { terrainScans } from './terrain-scan-layers.js';
 import { createOceanWaveField, oceanWavePhases, oceanWaveGLSL } from './ocean-wave-field.js';
 import { OCEAN_ARCHETYPES } from './ocean-climate.js';
 import { oceanSeconds } from './ocean-clock.js';
@@ -225,6 +226,16 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
     shader.uniforms.uRockColor = surfaceMaterialSlots.rockColor;
     shader.uniforms.uRockNormal = surfaceMaterialSlots.rockNormal;
     shader.uniforms.uRockRoughness = surfaceMaterialSlots.rockRoughness;
+    // Scanned ground: read by the WGSL terrain program only.
+    shader.uniforms.uNearColor = terrainScans.nearColor;
+    shader.uniforms.uNearDetail = terrainScans.nearDetail;
+    shader.uniforms.uAerialColor = terrainScans.aerialColor;
+    shader.uniforms.uAerialDetail = terrainScans.aerialDetail;
+    shader.uniforms.uNearMean = terrainScans.nearMean;
+    shader.uniforms.uNearLay = terrainScans.nearLay;
+    shader.uniforms.uAerialMean = terrainScans.aerialMean;
+    shader.uniforms.uNearReady = terrainScans.nearReady;
+    shader.uniforms.uAerialReady = terrainScans.aerialReady;
     shader.uniforms.uEarthLike = { value: planet.type === 'lush' || planet.type === 'ocean' ? 1 : 0 };
     shader.uniforms.uDetailK = { value: strength };
     shader.uniforms.uMacroK = { value: macroK };

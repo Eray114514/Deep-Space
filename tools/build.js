@@ -13,8 +13,11 @@ await mkdir(OUT, { recursive: true });
 for (const file of ['index.html', 'style.css']) {
   await cp(join(ROOT, file), join(OUT, file));
 }
+// assets/fab holds locally converted Megascans. They are not in the repository
+// and are not part of a build: how they may be distributed is not settled.
+const localOnly = join(ROOT, 'assets', 'fab');
 for (const folder of ['src', 'vendor', 'assets', 'worlds']) {
-  await cp(join(ROOT, folder), join(OUT, folder), { recursive: true });
+  await cp(join(ROOT, folder), join(OUT, folder), { recursive: true, filter: (source) => !source.startsWith(localOnly) });
 }
 
 const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));

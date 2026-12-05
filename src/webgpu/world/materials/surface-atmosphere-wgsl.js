@@ -36,6 +36,9 @@ var<private> gStarVis1: f32 = 1.0;
 var<private> gStarTrans0: vec3f = vec3f(1.0);
 var<private> gStarTrans1: vec3f = vec3f(1.0);
 var<private> gFallbackSunTrans: vec3f = vec3f(1.0);
+// How much of the sun the surface's own relief lets through at this pixel:
+// a material that marches its height map writes it, the rest leave it at 1.
+var<private> gSunContact: f32 = 1.0;
 
 // Driver atan/acos approximations can shift steep regional terrain by metres.
 // Reduce atan to |x| <= tan(pi/8), then use the convergent odd series.
@@ -354,7 +357,7 @@ export const SURFACE_LIGHTING_WGSL = /* wgsl */`
         let distanceToStar = length(U.uLocalStars[star].xyz - vLocalPos);
         if (abs(pointDistance - distanceToStar) < max(10.0, distanceToStar * 0.001)) { isStar = true; }
       }
-      if (isStar) { directLight.color *= surfaceStellarTransmission(localPointDirection); }
+      if (isStar) { directLight.color *= surfaceStellarTransmission(localPointDirection) * gSunContact; }
     }
     RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   }
@@ -372,6 +375,7 @@ export const SURFACE_LIGHTING_WGSL = /* wgsl */`
         directLight.color *= surfaceStellarTransmission(localLightDirection);
       }
     }
+    directLight.color *= gSunContact;
     if (i < lights.numDirectionalShadows && directLight.visible && object.receiveShadow > 0.5) {
       let directionalLightShadow = lights.directionalLightShadows[0];
       directLight.color *= getShadow(directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity,
