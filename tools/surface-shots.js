@@ -8,6 +8,7 @@
 //     [--renderer webgl|webgpu]  (fails if the page boots another backend)
 //
 // Reuse a captured forest location with --site forest --site-report path/to/report.json.
+// --site vista stands on open ground facing the nearest mountain: the long view.
 // The clear-sky weather fixture is the default: this tool judges the ground.
 // (vclouds=0 is not a substitute, it brings back the opaque legacy cloud shell.)
 
@@ -33,7 +34,7 @@ const HEIGHT = Number(option('height', 900));
 // looks down from the horizon)
 const flight = (metres, pitch) => (i, site) => {
   const altFactor = (site.terrainRadius - site.R + metres) / site.R;
-  const opts = JSON.stringify({ dir: site.dir, horizon: true, pitch });
+  const opts = JSON.stringify({ dir: site.dir, horizon: true, pitch, forward: site.forward });
   return `NMS.teleport(${i}, ${altFactor}, ${opts})`;
 };
 const SCENES = [
@@ -125,6 +126,50 @@ if (option('site', 'meadow') === 'forest') {
     { name: '08-canopy-60m', js: flight(60, -0.3) },
     { name: '09-eye-level', js: (i, s) => 'NMS.shipVisible(false); ' + flight(2.2, 0)(i, s) },
     { name: '10-eye-level-up', js: flight(2.2, 0.35) });
+}
+
+// --site vista: the nearest dry, sunlit ground with a mountain a few kilometres
+// off, every shot facing it. This is the view that judges far terrain.
+if (option('site', 'meadow') === 'vista') {
+  const vista = await page.evaluate(`(() => {
+    const p = NMS._ff.planet;
+    if (!p) return null;
+    const V = p.sunDirLocal.constructor;
+    const up = new V(...${JSON.stringify(site.dir)}), e1 = new V(-up.z, 0, up.x).normalize(), e2 = new V().crossVectors(up, e1);
+    const at = (x, y) => new V().copy(up).addScaledVector(e1, x / p.R).addScaledVector(e2, y / p.R).normalize();
+    const land = (d) => { const h = p.height(d, p.fullMaxFreq); return h > p.seaLevel + 4 ? h : null; };
+    let best = null;
+    for (let ring = 1; ring < 260 && !(best && best.rise > 900); ring++) {
+      for (let k = 0; k < 10; k++) {
+        const a = k / 10 * Math.PI * 2 + ring * 0.7, r = ring * 2500;
+        const x = Math.cos(a) * r, y = Math.sin(a) * r, d = at(x, y), h = land(d);
+        if (h == null || d.dot(p.sunDirLocal) < 0.5) continue;
+        for (let j = 0; j < 8; j++) {
+          const b = j / 8 * Math.PI * 2;
+          const near = land(at(x + Math.cos(b) * 1500, y + Math.sin(b) * 1500));
+          const peak = land(at(x + Math.cos(b) * 7000, y + Math.sin(b) * 7000));
+          const mid = land(at(x + Math.cos(b) * 4000, y + Math.sin(b) * 4000));
+          if (near == null || peak == null || mid == null || Math.abs(near - h) > 120) continue;
+          const rise = Math.max(peak, mid) - h;
+          if (rise > 450 && (!best || rise > best.rise)) {
+            const target = at(x + Math.cos(b) * 7000, y + Math.sin(b) * 7000);
+            best = { rise, dir: d.toArray(), forward: target.sub(d).normalize().toArray(), terrainRadius: p.R + h, R: p.R };
+          }
+        }
+      }
+    }
+    return best;
+  })()`);
+  if (!vista) throw new Error('no mountain view found near the landing site');
+  console.log('vista: mountain rises', Math.round(vista.rise), 'm');
+  Object.assign(site, vista);
+  SCENES.length = 0;
+  SCENES.push({ name: 'V0-settle', js: flight(2000, -0.2) },
+    { name: 'V1-eye', js: (i, s) => 'NMS.shipVisible(false); ' + flight(2.2, 0.04)(i, s) },
+    { name: 'V2-60m', js: (i, s) => 'NMS.shipVisible(false); ' + flight(60, -0.04)(i, s) },
+    { name: 'V3-400m', js: (i, s) => 'NMS.shipVisible(false); ' + flight(400, -0.12)(i, s) },
+    { name: 'V4-2km', js: (i, s) => 'NMS.shipVisible(false); ' + flight(2000, -0.24)(i, s) },
+    { name: 'V5-down-600m', js: (i, s) => 'NMS.shipVisible(false); ' + flight(600, -1.2)(i, s) });
 }
 
 // --landing: land in the chosen site with the real L-key flow and record the
