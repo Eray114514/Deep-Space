@@ -16,8 +16,6 @@ import { applyProbeParallax, probeFrame } from './halcyon/gfx/probe-parallax.js'
 import { SHIPS } from './halcyon/ship/registry.js';
 import { setMaterialEnvironmentIntensity } from './pbr-materials.js';
 
-const LEGACY_PLUMES = new URLSearchParams(globalThis.location?.search ?? '').get('plumes') === '1';
-
 const Y = new THREE.Vector3(0, 1, 0);
 const X = new THREE.Vector3(1, 0, 0);
 const SKY_SUNSET_TINT = new THREE.Color(1.35, 0.22, 0.035);
@@ -733,34 +731,23 @@ export class Ship {
     // seamless and keeps the GPU uniform precise during arbitrarily long runs.
     this.t = (this.t + Math.max(0, dt)) % (Math.PI * 2);
     const t = this.t;
-    // The sprite plume and throat halo read as a dated billboard; they stay off
-    // until a proper exhaust effect replaces them (`?plumes=1` shows the old rig).
-    const exhaustVisible = LEGACY_PLUMES && (!parked || power > .032);
-    const visibilityChanged = this.exhaustVisible !== exhaustVisible;
-    this.exhaustVisible = exhaustVisible;
-
-    /* Two shared instanced rigs (integrated plume/throat) replace per-engine mesh
-       scaling.  Their nozzle roots never move; length, pressure cells and
-       camera-axis safety are evaluated analytically in the shaders. */
-    const deflectX = THREE.MathUtils.clamp(-((this.lookYaw ?? 0) * 14.0 + (this.turnLagYaw ?? 0) * 3.2), -0.58, 0.58);
-    const deflectZ = THREE.MathUtils.clamp((this.lookPitch ?? 0) * 12.0 + (this.turnLagPitch ?? 0) * 3.0, -0.45, 0.45);
-    for (const p of this.ext.plumes) {
-      if (visibilityChanged) p.visible = exhaustVisible;
-      const m = p.material;
-      m.uniforms.uTime.value = t;
-      m.uniforms.uPower.value = power;
-      if (m.uniforms.uBoost) m.uniforms.uBoost.value = this.engineBoostSmoothed;
-      if (m.uniforms.uSurge) m.uniforms.uSurge.value = this.engineSurge;
-      if (m.uniforms.uDeflect) m.uniforms.uDeflect.value.set(deflectX, deflectZ);
-    }
-    for (const r of this.ext.glowRings) {
-      if (visibilityChanged) r.visible = exhaustVisible;
-      r.material.uniforms.uPower.value = power;
-      r.material.uniforms.uTime.value = t;
-      if (r.material.uniforms.uBoost) r.material.uniforms.uBoost.value = this.engineBoostSmoothed;
+    /* Drive exhaust (halcyon/ship/exhaust.js): plume volumes, the lamps that
+       put their light on the stern, and the brightness of the emitter slits.
+       The far end of the plume trails behind a turning hull. */
+    const exhaust = this.ext.exhaust;
+    if (exhaust) {
+      const input = this.exhaustInput ??= {};
+      input.power = power;
+      input.boost = this.engineBoostSmoothed;
+      input.surge = this.engineSurge;
+      input.air = this.airDensity ?? 0;
+      input.parked = parked;
+      input.deflectX = THREE.MathUtils.clamp(-((this.lookYaw ?? 0) * 14.0 + (this.turnLagYaw ?? 0) * 3.2), -0.58, 0.58);
+      input.deflectY = THREE.MathUtils.clamp(-((this.lookPitch ?? 0) * 12.0 + (this.turnLagPitch ?? 0) * 3.0), -0.45, 0.45);
+      exhaust.update(dt, input);
     }
     const injector = this.mats['drive-slit'];
-    if (injector) injector.emissiveIntensity = parked ? 0 : LEGACY_PLUMES ? 0.92 + power * 0.80 : 0.22 + power * 0.18;
+    if (injector) injector.emissiveIntensity = exhaust ? exhaust.slitGlow : parked ? 0 : 0.22 + power * 0.18;
     shipEngine.uShipEnginePower.value = power;
 
     /* strobes — kept modest so the bloom chain never saturates */
