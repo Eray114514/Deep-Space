@@ -10,7 +10,7 @@ from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from halcyon import bake, cockpit, cockpit_shell, export, habitation, mats, probe, surfacing
-from halcyon import cockpit_avionics
+from halcyon import cockpit_avionics, command_seat
 from halcyon.expedition_trim import cockpit_liner, fitted_cabin, galley_and_stowage, seat_back, stair_landing
 from halcyon.expedition_assemblies import (
     field_equipment, gauge_mount, glare_shield, pedestal_controls,
@@ -111,8 +111,7 @@ for fn in (cockpit_avionics.gauge_mount, glare_shield, cockpit_avionics.flight_d
     fn(kit)
     collect(kit,'cockpit')
 seat=Kit(palette,scene.collection)
-cockpit.build_seat(seat)
-seat_back(seat)
+command_seat.build(seat)     # deck fittings + carriage in parts; `pilot-seat-swivel` and `stick` as movers
 offset=Vector((0,1.04,.68))
 for o in seat.parts:
     o.data.transform(Matrix.Translation(G(*offset)))
@@ -164,6 +163,10 @@ for name,objs in groups.items():
         me.uv_layers.new(name='Metric')
     if name in ('exterior','interior','cockpit','ramp'):
         bake.bake_wear(ob)
+# The seat turns on its carriage: the swivel node rides the sliding one.
+if 'pilot-seat-swivel' in nodes:
+    nodes['pilot-seat-swivel'].parent=nodes['pilot-seat']
+    nodes['pilot-seat-swivel'].matrix_parent_inverse=nodes['pilot-seat'].matrix_world.inverted()
 
 def marker(name,xyz,r=1):
     o=bpy.data.objects.new(name,None)
@@ -183,7 +186,7 @@ if args.export and not args.nobake:
     if 'probes' not in skip:
         probe.render(scene,str(out),width=args.probe_width,samples=args.samples,
                      zones=[z for z in probe.ZONES if 'probe-'+z not in skip])
-    flight=('cockpit','pilot-seat','flight-cassette','stick','throttle')
+    flight=('cockpit','pilot-seat','pilot-seat-swivel','flight-cassette','stick','throttle')
     interior=[ob for n,ob in nodes.items() if n in ('interior',*flight,'light-switch','pressure-plug') or n.startswith(('locker-', 'door-', 'bunk-lamp-'))]
     if 'cockpit' in skip:
         interior=[ob for ob in interior if ob.name not in flight]
@@ -250,6 +253,9 @@ if args.preview:
         'hab-port': ((.9,1.70,2.2),(-3.3,1.25,3.6),17),
         'hab-up': ((0,1.55,1.2),(0,2.98,2.4),17),
         'hab-wall': ((1.9,1.55,-2.2),(3.4,1.45,-2.5),24),
+        'seat-front': ((.75,2.45,-8.75),(0,1.85,-7.05),24),
+        'seat-rear': ((-.80,2.55,-5.35),(0,1.85,-7.0),24),
+        'seat-side': ((1.55,2.25,-7.35),(0,1.75,-7.05),24),
     }
     args.preview.mkdir(parents=True,exist_ok=True)
     preview.setup_cycles(scene,args.samples)
