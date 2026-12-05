@@ -1,6 +1,5 @@
 // Absolute-time forecasts blended in potential space. The two existing atlas
 // textures commit together; every renderer/gameplay consumer sees those bytes.
-import * as THREE from 'three';
 import {PRODUCTION_PARAMETER_LAYERS,packProductionAcceleration,encodeCandidateEmptyRuns} from './production-bands.js';
 
 export class PlanetWeatherStream {
@@ -159,13 +158,8 @@ export class PlanetWeatherStream {
     }
     for(const [texture,key] of [[p.cloudShadowTex,'low'],[p.cloudWeatherHiTex,'high']]) {
       const atlas=texture.userData.weatherAtlas;
-      if(!(atlas.data instanceof Float32Array)) {
-        atlas.data=new Float32Array(first[key].length); atlas.scale=1;
-        texture.image.data=new Float32Array(atlas.data.length);
-        texture.type=THREE.FloatType;
-        texture.minFilter=THREE.NearestFilter; texture.magFilter=THREE.NearestFilter;
-        texture.generateMipmaps=false; texture.needsUpdate=true;
-      }
+      // The planet allocates both sides as float32 before the first upload.
+      // Only the values change during publication, so GPU views stay valid.
       for(let i=0;i<atlas.data.length;i++) atlas.data[i]=first[key][i]*(1-mix)+second[key][i]*mix;
       // The GPU's north-first texture and CPU's south-first atlas share values.
       for(let y=0;y<atlas.height;y++) texture.image.data.set(

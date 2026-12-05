@@ -19,9 +19,8 @@
 // - weatherAtlasSample (texelFetch) reads uWeatherSystem / uSurfaceAtlas
 //   with textureLoad. When the deck receives the planet's weather atlas
 //   (every in-game deck: planet.js always passes cloudShadowTex /
-//   cloudWeatherHiTex), the binding is the renderer's texelData table, which
-//   follows the weather stream's bytes-to-floats republication of the same
-//   DataTexture. The same binding also carries the texture's own sampler for
+//   cloudWeatherHiTex), the renderer's texelData table refreshes the GPU bytes
+//   when a new forecast is published. The binding also carries the sampler for
 //   weatherSystem(), which only runs when uWeatherReady < 0.5.
 // - three's chunks: fog from the shared library (FOG_WGSL); the unlit basic
 //   lighting (indirectDiffuse = 1 * diffuseColor.rgb) is kept as written.

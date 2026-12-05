@@ -1,6 +1,5 @@
 // CPU-published RGBA lookup tables used with textureLoad at mip zero.
-// The weather stream changes the same three DataTexture from bytes to floats
-// at first publication. Texture identity alone cannot identify its GPU view.
+// Reuse the GPU allocation while its format and dimensions match the source.
 export class TexelData {
   constructor(device) {
     this.device = device;

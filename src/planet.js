@@ -2043,20 +2043,23 @@ function coverageCutoff(values, targetCoverage) {
 function cloudAtlasTexture(data, width, height) {
   // RGBA are four independent weather values; A is LCL/humidity, NOT opacity.
   // Canvas premultiplication/blur corrupts RGB at low A (and erases it at A=0).
-  // Upload bytes directly, reversing south-first rows for the shared UV map.
-  const uploaded = new Uint8Array(data.length);
+  // Keep the initial GPU format for the lifetime of a streamed atlas. Three's
+  // WebGPU backend can keep the original allocation when DataTexture.type changes.
+  const streamed = data instanceof Float32Array;
+  const uploaded = new data.constructor(data.length);
   for (let y = 0; y < height; y++) {
     uploaded.set(data.subarray(y * width * 4, (y + 1) * width * 4),
       (height - 1 - y) * width * 4);
   }
-  const tex = new THREE.DataTexture(uploaded, width, height, THREE.RGBAFormat);
+  const tex = new THREE.DataTexture(uploaded, width, height, THREE.RGBAFormat,
+    streamed ? THREE.FloatType : THREE.UnsignedByteType);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
+  tex.magFilter = streamed ? THREE.NearestFilter : THREE.LinearFilter;
+  tex.minFilter = streamed ? THREE.NearestFilter : THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = !streamed;
   tex.colorSpace = THREE.NoColorSpace;
-  tex.userData.weatherAtlas = { width, height, data };
+  tex.userData.weatherAtlas = { width, height, data, scale: streamed ? 1 : 255 };
   tex.userData.weatherAtlas.hours=0;
   tex.needsUpdate = true;
   return tex;
@@ -2070,8 +2073,10 @@ function makeCloudTextures(simplex, coverage, offsets = [0, 0, 0],
   // detail during route preparation.
   const W = clamp(Math.round(width), 128, 512), H = Math.round(W / 2);
   if (typeof document === 'undefined') return { low: null, high: null, stats: null };
-  const lowData = new Uint8Array(W * H * 4);
-  const highData = new Uint8Array(W * H * 4);
+  const synoptic = Boolean(weatherField?.synoptic);
+  const AtlasData = synoptic ? Float32Array : Uint8Array;
+  const lowData = new AtlasData(W * H * 4);
+  const highData = new AtlasData(W * H * 4);
   const lowRaw = new Float32Array(W * H);
   const highRaw = new Float32Array(W * H);
   for (let j = 0; j < H; j++) {
@@ -2084,22 +2089,22 @@ function makeCloudTextures(simplex, coverage, offsets = [0, 0, 0],
       // and GPU rendering. Fine seeded noise only erodes the shared density;
       // it never creates an independent camera-facing cloud pattern.
       const dir = { x: cx, y: cy, z: cz };
-      if (weatherField?.synoptic) {
+      if (synoptic) {
         // Sample the native weather model directly rather than allocating
         // gameplay wind/morphology wrapper objects 32,768 times per planet.
         const w = (weatherField.sampleAtlas || weatherField.sampleRaw).call(weatherField, dir, 0), index = j * W + i, k = index * 4;
         lowRaw[index] = clamp(0.5 + w.lowPotential / 4);
         highRaw[index] = clamp(0.5 + w.highPotential / 4);
-        lowData[k + 1] = Math.round(w.convective * 255);
-        lowData[k + 2] = Math.round(w.stability * (1 - w.convective) * 255);
-        lowData[k + 3] = Math.round(w.humidity * 255);
+        lowData[k + 1] = w.convective;
+        lowData[k + 2] = w.stability * (1 - w.convective);
+        lowData[k + 3] = w.humidity;
         // Hi.G is a stationary regional surface column. Weather channels
         // rotate with wind; this one is always sampled without uSpin.
-        highData[k + 1] = Math.round(clamp(0.5 + weatherField.surfaceAt(dir)
-          / (2 * weatherField.surfaceRangeMeters)) * 255);
-        highData[k + 2] = Math.round(w.convective * 255);
-        highData[k + 3] = Math.round(clamp((w.lclMeters - LCL_MIN_METERS)
-          / (LCL_MAX_METERS - LCL_MIN_METERS)) * 255);
+        highData[k + 1] = clamp(0.5 + weatherField.surfaceAt(dir)
+          / (2 * weatherField.surfaceRangeMeters));
+        highData[k + 2] = w.convective;
+        highData[k + 3] = clamp((w.lclMeters - LCL_MIN_METERS)
+          / (LCL_MAX_METERS - LCL_MIN_METERS));
         continue;
       }
       const legacyDensity = cloudDensityCPU(dir,
@@ -2179,18 +2184,18 @@ function makeCloudTextures(simplex, coverage, offsets = [0, 0, 0],
       lowFloor, Math.min(1, lowCutoff + 0.018), lowRaw[index]);
     const lowRelief = clamp(
       (lowRaw[index] - lowFloor) / Math.max(1e-5, 1 - lowFloor), 0, 1);
-    const lowValue = weatherField?.synoptic ? lowRaw[index] : lowSupport
+    const lowValue = synoptic ? lowRaw[index] : lowSupport
       * (0.2 + 0.8 * Math.pow(lowRelief, 0.72));
     const highSupport = smoothstep(
       highFloor, Math.min(1, highCutoff + 0.012), highRaw[index]);
     const highRelief = clamp(
       (highRaw[index] - highFloor) / Math.max(1e-5, 1 - highFloor), 0, 1);
-    const highValue = weatherField?.synoptic ? highRaw[index] : highSupport
+    const highValue = synoptic ? highRaw[index] : highSupport
       * (0.12 + 0.88 * Math.pow(highRelief, 0.82));
-    lowData[index * 4] = Math.round(lowValue * 255);
-    highData[index * 4] = Math.round(highValue * 255);
-    const lowAmount = weatherField?.synoptic ? decodeSynopticCoverage(lowValue) : lowValue;
-    const highAmount = weatherField?.synoptic ? decodeSynopticCoverage(highValue, 0.14) : highValue;
+    lowData[index * 4] = synoptic ? lowValue : Math.round(lowValue * 255);
+    highData[index * 4] = synoptic ? highValue : Math.round(highValue * 255);
+    const lowAmount = synoptic ? decodeSynopticCoverage(lowValue) : lowValue;
+    const highAmount = synoptic ? decodeSynopticCoverage(highValue, 0.14) : highValue;
     lowMean += lowAmount;
     highMean += highAmount;
     if (lowAmount >= 0.125) lowOccupied++;
