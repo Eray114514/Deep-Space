@@ -136,13 +136,20 @@ function zoneEnvironment(ship, zone) {
  * `position` is in ship space (metres, +Y up, −Z forward, deck at 0);
  * `rotationY` turns the prop's −Z front about the vertical.
  */
-export function addCabinProp(ship, object, { zone = 'cabin', position = [0, 0, 0], rotationY = 0, name, screenPage = 'nav' } = {}) {
+export function addCabinProp(ship, object, { zone = 'cabin', position = [0, 0, 0], rotationY = 0, name, screenPage = 'nav', pose = null } = {}) {
   const intGroup = ship.int?.group;
   if (!intGroup) return null;
   const parent = zone === 'cockpit' ? ship.int.cockpit?.group ?? intGroup : intGroup;
   object.name = name || object.name || 'cabin-prop';
   object.position.fromArray(position);
   object.rotation.set(0, rotationY, 0);
+  // Moving nodes are set before the light estimate, which reads final positions.
+  for (const [nodeName, { turn, shift }] of Object.entries(pose || {})) {
+    const node = object.getObjectByName(nodeName);
+    if (!node) continue;
+    if (turn) { node.rotateX(turn[0]); node.rotateY(turn[1]); node.rotateZ(turn[2]); }
+    if (shift) node.position.add(_p.fromArray(shift));
+  }
   parent.add(object);
   object.updateWorldMatrix(true, true);
 
@@ -209,4 +216,28 @@ export async function loadCabinProp(ship, name, options = {}) {
     return null;
   }
   return addCabinProp(ship, gltf.scene, { name, ...options });
+}
+
+/**
+ * What the living cabin is fitted with (ship space, metres). `pose` turns
+ * (radians, about the node's own axes) or shifts a prop's moving nodes.
+ */
+export const CABIN_FITOUT = [
+  // Wall plate on the starboard frame behind the survey desk; the arm carries
+  // the screen 0.52 m forward of it, over the keyboard.
+  {
+    prop: 'workstation-display', position: [3.294, 1.16, 0.40], rotationY: Math.PI / 2, screenPage: 'systems',
+    pose: { 'arm-1': { turn: [0, 0.16, 0] }, 'arm-2': { turn: [0, -0.30, 0] }, display: { turn: [-0.07, 0, 0] } },
+  },
+  // Seat tracks run athwartships toward the desk; the seat is left swung
+  // toward the aisle, as someone getting up leaves it.
+  {
+    prop: 'task-chair', position: [1.42, 0.008, -0.12], rotationY: -Math.PI / 2,
+    pose: { slide: { shift: [0, 0, 0.06] }, swivel: { turn: [0, -0.55, 0] } },
+  },
+];
+
+/** Load every fitted prop; a missing file just leaves that spot empty. */
+export function installCabinFitout(ship) {
+  return Promise.all(CABIN_FITOUT.map(({ prop, ...options }) => loadCabinProp(ship, prop, options)));
 }

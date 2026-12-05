@@ -59,6 +59,8 @@ const WALK = {
   'hab-fwd': [0, -2.2, 0, -0.08],
   'hab-aft': [0, -1.0, Math.PI, 0],
   'hab-desk': [0.2, 0.6, -1.2, -0.25],
+  'hab-desk-seat': [1.05, 0.9, -2.0, -0.32],
+  'hab-desk-fwd': [0.9, -1.5, -2.7, -0.25],
   'hab-bunk': [-0.2, 1.6, 1.2, -0.15],
   'door-1': [0, 2.6, Math.PI, 0],
   'door-1-close': [0.3, 3.9, Math.PI, 0],

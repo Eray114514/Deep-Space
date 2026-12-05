@@ -9,6 +9,7 @@ import { webgpuPort } from './webgpu/registry.js';
 
 import { buildEnvironment } from './halcyon/materials.js';
 import { assembleShip } from './halcyon/ship/model.js';
+import { installCabinFitout } from './halcyon/ship/cabin-props.js';
 import { shipAmbient, shipEngine } from './halcyon/ship/surfaces.js';
 import { applyInteriorIrradiance, bakeInteriorIrradiance } from './halcyon/gfx/interior-irradiance.js';
 import { applyProbeParallax, probeFrame } from './halcyon/gfx/probe-parallax.js';
@@ -304,8 +305,17 @@ export class Ship {
     this.buildShipLights(scene);
     this.buildHardpoints();
 
-    this.heroLoaded = true;
-    this.heroLoadSettled = true;
+    // The cabin's fitted props (chair, workstation display) are separate files.
+    // The ship counts as loaded once they are in, so the pipeline warm-up
+    // covers them; a slow or missing file must not hold the game back.
+    const settle = () => {
+      this.heroLoaded = true;
+      this.heroLoadSettled = true;
+    };
+    Promise.race([
+      installCabinFitout(this),
+      new Promise((resolve) => setTimeout(resolve, 6000)),
+    ]).catch((error) => console.warn('[ship] cabin fit-out:', error?.message || error)).then(settle);
   }
 
   configureMaterialZones(radiance) {
