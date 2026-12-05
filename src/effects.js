@@ -926,6 +926,9 @@ export class Ship {
       { id: 'bunk', x: -1.70, z: -1.36, reach: 0.83,
         prompt: () => this.bunkLampsOn ? '[F] 关闭床头灯' : '[F] 打开床头灯',
         act: () => { this.bunkLampsOn = !this.bunkLampsOn; this.emit('switch', [-1.94,1.39,-1.77]); } },
+      { id: 'berth-curtain', x: -1.45, z: 0.62, reach: 0.80,
+        prompt: () => this.berthCurtain?.drawn ? '[F] 收起床帘' : '[F] 拉上床帘',
+        act: () => this.berthCurtain?.toggle() },
     ];
   }
 
@@ -983,6 +986,7 @@ export class Ship {
       const swing = t * t * (3 - 2 * t) * 1.65;
       leaf.rotation.y = -leaf.userData.side * (leaf.userData.leaf === 0 ? swing : -swing);
     }
+    this.berthCurtain?.update(step);
     // bunk lamps fade on and off
     for (const lamp of this.int.bunkLamps || []) {
       const t = THREE.MathUtils.lerp(lamp.userData.onT ?? 0, this.bunkLampsOn ? 1 : 0, 1 - Math.exp(-step * 8));

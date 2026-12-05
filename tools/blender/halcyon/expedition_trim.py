@@ -11,6 +11,7 @@ from .interior import crate
 
 
 from .surfacing import metric_uv
+from . import flight_sidewall
 
 
 def print_plate(k, center, right, up, width, height, vmin, vmax, artwork='survey-plates.png', key='survey-print'):
@@ -46,35 +47,13 @@ def cockpit_liner(k):
         sections = [(-9.95,2.97,1.72),(-8.50,3.18,1.84),
                     (-6.60,3.28,1.90),(-4.88,3.58,2.10)]
         for (z1,w1,h1),(z2,w2,h2) in zip(sections,sections[1:]):
-            # Lower plinth, mid avionics liner, upper padded fascia, and top sill shelf sealing to glazing.
-            for key,xa,xb,ya,yb in [('panelDark',1.92,2.04,.82,1.24),
-                                      ('panelGrey',2.04,2.24,1.24,1.68),
-                                      ('fabric',2.24,None,1.68,None)]:
-                q=[(s*xa,ya,z1),(s*(xb or (w1-.16)),yb or (h1-.04),z1),
-                   (s*(xb or (w2-.16)),yb or (h2-.04),z2),(s*xa,ya,z2)]
-                k.quads(key,[q],toward=(0,2,-8),name='flight-sidewall')
             # Horizontal sill return lip bridging interior liner out past the outer glass foot.
             sill_q=[(s*(w1-.18),h1-.05,z1),(s*(w1+.10),h1+.02,z1),
                     (s*(w2+.10),h2+.02,z2),(s*(w2-.18),h2-.05,z2)]
             k.quads('panelDark',[sill_q],toward=(0,3,-8),name='cockpit-sill-cap')
             k.tube('rubber',[(s*(w1-.06),h1-.01,z1),(s*(w2-.06),h2-.01,z2)],.052,14)
-        # Structural sidewall ribs anchored continuously from the floor plinth up into the window sill.
-        def sill_at(zz):
-            for (za,wa,ha),(zb,wb,hb) in zip(sections,sections[1:]):
-                if za <= zz <= zb:
-                    t = (zz - za) / (zb - za)
-                    return wa + (wb - wa) * t, ha + (hb - ha) * t
-            return sections[-1][1], sections[-1][2]
-        for rz in (-9.50, -8.40, -7.20, -5.90):
-            wx, wy = sill_at(rz)
-            k.tube('metalDark',[(s*1.92,.98,rz),(s*2.04,1.24,rz),
-                                (s*2.24,1.68,rz),(s*(wx-.10),wy-.02,rz)],.028,12)
-        # Conduits clipped along the mid sidewall.
-        for dy in (0.0,.058):
-            k.tube('metal',[(s*2.12,1.42+dy,-9.6),(s*2.18,1.46+dy,-8.2),
-                            (s*2.22,1.48+dy,-6.8),(s*2.24,1.48+dy,-5.1)],.016,12)
-        for cz in (-9.1,-7.9,-6.6,-5.4):
-            k.box('metalDark',(.045,.11,.032),(s*2.18,1.45,cz),bevel=.005)
+        # Kick panel, equipment band and padded band, in bays between pressed frames.
+        flight_sidewall.build(k, s)
         # Sidewall avionics breaker box (port) and flight manual stowage pocket (starboard).
         if s < 0:
             k.box('panelDark',(.08,.34,.62),(-2.12,1.52,-6.55),bevel=.012)
@@ -88,19 +67,15 @@ def cockpit_liner(k):
             k.box('cushion',(.05,.20,.48),(2.065,1.46,-6.55),bevel=.010)
             k.box('fabricOrange',(.03,.24,.22),(2.085,1.53,-6.52),bevel=.005)
             k.label('CHECKLIST',.022,(2.035,1.46,-6.55),(0,0,1),(0,1,0),'decalLight')
-        # Cockpit sidewall boarding grab rail near the stairs.
-        k.tube('metal',[(s*1.92,1.88,-5.20),(s*1.84,1.88,-5.24),
-                        (s*1.84,1.88,-6.05),(s*1.92,1.88,-6.09)],.016,14)
     # Industrial anti-slip cockpit deck grating and edge trim strips.
+    # The structural deck is bare alloy; nothing of it shows between the walkway plates.
+    k.box('rubber',(4.04,.010,5.50),(0,1.043,-7.62),bevel=0,name='flight-deck-underlay')
     metric_uv(k.box('deckRunner',(2.45,.018,4.90),(0,1.048,-7.35),bevel=.006))
     for s in (-1,1):
         for n in range(4):
             metric_uv(k.box('deckPlate',(.52,.020,.72),(s*1.16,1.058,-5.35-n*.76),bevel=.010))
             k.box('metal',(.54,.012,.024),(s*1.16,1.064,-5.73-n*.76),bevel=.003)
-        k.tube('metal',[(s*.27,1.10,-6.08),(s*.27,1.10,-7.88)],.024,14)
-        k.box('metalDark',(.07,.022,1.88),(s*.27,1.068,-6.98),bevel=.005)
-        for ti in range(12):
-            k.box('metal',(.042,.010,.028),(s*.27,1.080,-6.18-ti*.14),bevel=.002)
+        # The seat's rails are the command seat's own (command_seat.py).
 
 
 def fitted_cabin(k):
@@ -180,7 +155,7 @@ def wash_counter(k):
             faces.append((a,a+96,b+96,b))
     mesh = bpy.data.meshes.new('pressed sink and drainboard')
     mesh.from_pydata(verts,[],faces)
-    mesh.materials.append(k.M['metal'])
+    mesh.materials.append(k.M['habSteel'])
     for face in mesh.polygons:
         face.use_smooth = face.index//96 in (0,1,4,5,6,7)
     k.parts.append(new_object('galley-counter',mesh,k.col))

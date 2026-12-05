@@ -464,7 +464,8 @@ export function assembleShip(gltf, def, probes = null) {
       if (object.isMesh) object.material = object.material.clone();
     });
     const light = new THREE.PointLight(0xffc68a, 0, 1.6, 2);
-    light.position.set(-0.08, 0, 0);
+    // under the shade, where the lens is: the pool falls on the pillow, not on the wall plate
+    light.position.set(0, -0.16, 0.08);
     lamp.add(light);
     lamp.userData.light = light;
     intGroup.add(lamp);

@@ -334,7 +334,11 @@ def quarter_liners(k):
                     pts = [(skin(za[i], ua, inset), za[i]), (skin(zb[i], ub, inset), zb[i]),
                            (skin(zb[i + 1], ub, inset), zb[i + 1]), (skin(za[i + 1], ua, inset), za[i + 1])]
                     q.append([(s * x, y, z) for (x, y), z in pts])
-            k.quads('panelDark', q, toward=(0, AXIS_Y, (z_from(us[0]) + z_to) / 2), name=name)
+            o = k.quads('panelDark', q, toward=(0, AXIS_Y, (z_from(us[0]) + z_to) / 2), name=name)
+            # Sheared quads over a curved skin: flat shading shows every diagonal as a sawtooth.
+            for f in o.data.polygons:
+                f.use_smooth = True
+            sharp_by_angle(o, 40)
 
     # Below the sill, between the forward post and the side liner's forward cap.
     post = iso.CANOPY_POST
@@ -371,7 +375,7 @@ def build(k):
 
 def bulkhead_outline(z=-4.88, inset=0.03):
     """Aft pressure bulkhead outline (ccw from +z): the skin's own section above the deck line."""
-    right = [skin(z, u, inset) for u in _rows(4.0, 0.0, 0.25)][:-1]
+    right = [skin(z, u, inset) for u in _rows(0.0, 4.0, 0.25)[::-1]][:-1]
     x4 = right[0][0]
     top = skin(z, 0.0, inset)[1]
     return [(-x4, -0.16), (x4, -0.16)] + right + [(0.0, top)] + [(-x, y) for x, y in right[::-1]]

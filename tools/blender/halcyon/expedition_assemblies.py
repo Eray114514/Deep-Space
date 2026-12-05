@@ -112,16 +112,9 @@ def glare_shield(k):
             k.box('metalDark',(.045,.034,.188),local(dx,.019,0),rot=r,bevel=.004)
         k.label('LH   /   DEMIST' if side<0 else 'DEMIST   /   RH',.027,
                 local(0,.006,.142),(1,0,0),(0,.19,-.982),'decalLight')
-    # Compact overhead flight-systems bridge at z=-8.48 tucked inside the canopy glazing width.
-    k.box('panelDark',(1.46,.11,.20),(0,3.68,-8.48),bevel=.012)
-    k.box('metalDark',(1.26,.14,.42),(0,3.64,-8.36),rot=pitch(14),bevel=.016)
-    k.box('panelGrey',(1.16,.03,.34),(0,3.57,-8.35),rot=pitch(14),bevel=.006)
-    from . import cockpit as _ck
-    for row_i, dz in enumerate((-.09,.02)):
-        _ck.switch_row(k,(0,3.555,-8.35+dz),pitch(104),12,pitch=.048,lit=.35,seed=20+row_i)
-    for sx in (-1,1):
-        k.rev('metalDark',[(.034,0),(.036,.024),(.022,.024),(.022,0)],(sx*.48,3.57,-8.22),(0,-1,0),16)
-        k.rev('lampWarm',[(.022,.010),(0,.012)],(sx*.48,3.57,-8.22),(0,-1,0),16)
+    # Overhead flight-systems bridge, tucked inside the canopy glazing width.
+    from . import overhead_bridge
+    overhead_bridge.build(k)
 
 
 def field_equipment(k):

@@ -14,7 +14,7 @@ import math
 
 from mathutils import Matrix, Vector
 
-from .common import apply_modifiers
+from .common import apply_modifiers, sharp_by_angle
 from .habitation import (AFT, BAND, BERTH, CEIL_Y, COVE_Y, DADO, FWD, KICK, RAIL_Y, SOFT, SOFT_WHITE, UP, WALL, WARM,
                          bar, box_uv, cushion, fastener, grille, lamp_spot, lamp_strip, panel, placard, plate, relief,
                          ticks, toe_light)
@@ -518,54 +518,19 @@ def berth(k):
 
 
 def curtain(k, soffit):
-    """Privacy curtain on a track under the soffit, drawn back to the stanchion
-    at the foot of the bed and held by a strap. It stays over the bed's
-    footprint: the dressing space beyond the foot is open to walk into."""
+    """Track and stanchion of the berth's privacy curtain. The curtain stays over
+    the bed's footprint: the dressing space beyond the foot is open to walk into."""
     x = AISLE - 0.035
     bar(k, 'metalDark', (0.036, 0.030, ZB - ZA - 0.04), (x, soffit - 0.016, (ZA + ZB) / 2), 0.005, 'curtain-track')
     bar(k, 'rubber', (0.010, 0.004, ZB - ZA - 0.08), (x, soffit - 0.0315, (ZA + ZB) / 2), 0.001, 'track-slot')
     top = soffit - 0.075
     post = BED_Z[1] - 0.022
     bar(k, 'habFrame', (0.044, soffit - 0.474, 0.044), (x, (soffit + 0.474) / 2, post), 0.008, 'berth-stanchion', seg=3)
-    z0, width = 0.13, 0.625
-    rings, ny, n = [], 26, 72
-    for i in range(n + 1):
-        u = i / n
-        z = z0 + width * u
-        pleat = math.cos(math.tau * 5.5 * u) + .22 * math.sin(math.tau * 11 * u)
-        row = []
-        for iy in range(ny + 1):
-            t = iy / ny
-            y = top - (top - 0.74) * t           # the hem clears the made bed
-            gather = math.exp(-((y - 1.30) / .20) ** 2)
-            amp = .048 * (.45 + .55 * t) * (1.0 - .68 * gather)
-            dx = amp * pleat - .040 * t * (1.0 - .5 * gather)
-            dz = (1.0 - u) * .22 * gather + .016 * t * math.sin(u * 8.0)
-            row.append((x + dx, y, z + dz))
-        rings.append(row)
-    quads = [[rings[i][j], rings[i + 1][j], rings[i + 1][j + 1], rings[i][j + 1]] for i in range(n) for j in range(ny)]
-    cloth = k.quads('habBlanket', quads, toward=(0, 1.4, 1), name='berth-curtain')
-    solid = cloth.modifiers.new('weave', 'SOLIDIFY')
-    solid.thickness = .004
-    apply_modifiers(cloth)
-    for f in cloth.data.polygons:
-        f.use_smooth = True
-    box_uv(cloth)
-    for i in range(6):
-        z = z0 + 0.02 + width * i / 5.3
-        bar(k, 'metal', (.014, .050, .018), (x, top + 0.022, z), .003, 'curtain-glide')
-    belt = [(-1.90, 1.30, post - 0.02), (-1.85, 1.29, .595), (-1.86, 1.29, .215), (-1.93, 1.29, .155), (-2.00, 1.29, .275),
-            (-1.99, 1.29, .655), (-1.92, 1.30, post - 0.02)]
-    bq = [[(a[0], a[1] - .018, a[2]), (b[0], b[1] - .018, b[2]), (b[0], b[1] + .018, b[2]), (a[0], a[1] + .018, a[2])] for a, b in zip(belt, belt[1:])]
-    strap = k.quads('habLeather', bq, away=(-1.92, 1.30, 0.435), name='curtain-tieback')
-    ssol = strap.modifiers.new('thick', 'SOLIDIFY')
-    ssol.thickness = .005
-    apply_modifiers(strap)
-    box_uv(strap)
-    bar(k, 'metalDark', (.07, .06, .020), (-1.91, 1.30, post - 0.030), .005, 'tieback-cleat')
+    # The cloth, its glides and the strap are made in the game, where the curtain can be
+    # drawn and stowed (src/halcyon/ship/berth-curtain.js). Only the cleat is fixed here.
+    bar(k, 'metalDark', (.05, .05, .012), (x, 1.30, post - 0.027), .004, 'tieback-cleat')
 
 
-# --------------------------------------------------------------------- galley
 def galley(k):
     """Starboard galley: base units under a pressed steel counter (sink and
     hob), a steel splashback with a utility rail, lockers overhead with a
