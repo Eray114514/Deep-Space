@@ -18,9 +18,8 @@ import { displayTexture } from './displays.js';
 import { getSharedPmremGenerator } from '../../shared-pmrem.js';
 import { makeCanopyGlass, bindGlass, reflectDisplay } from './cockpit/glass.js';
 import { makeScreenMaterial, bindScreen } from './cockpit/screen.js';
-import {
-  barrierMaterial, haloMaterial, nozzleGlowGeometry, plumeGeometry, plumeMaterial,
-} from './fx.js';
+import { barrierMaterial } from './fx.js';
+import { createExhaust } from './exhaust.js';
 import { createSurfaceLibrary, shipAmbient } from './surfaces.js';
 
 /* `?shipassets=/some/dir/` on the dev server loads halcyon.glb and the probe
@@ -356,33 +355,6 @@ export function assembleShip(gltf, def, probes = null) {
     if (!node) break;
     engines.push({ x: node.position.x, y: node.position.y, z: node.position.z, r: node.scale.x });
   }
-  const plumeRoot = (engine) => new THREE.Vector3(
-    engine.x, engine.y, engine.z + engine.r * 0.325);
-  const plumeRotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
-  const instanceMatrix = new THREE.Matrix4();
-  const instanceScale = new THREE.Vector3();
-  const addInstances = (geometry, material, name, order, inThroat = false) => {
-    const mesh = new THREE.InstancedMesh(geometry, material, engines.length);
-    mesh.name = name;
-    mesh.renderOrder = order;
-    mesh.frustumCulled = false;
-    engines.forEach((engine, index) => {
-      const origin = inThroat
-        ? new THREE.Vector3(engine.x, engine.y, engine.z - engine.r * 0.18)
-        : plumeRoot(engine);
-      // The jet travels along local Y, the throat dish faces local +Z.
-      if (inThroat) instanceScale.set(2.15, 0.30, 0.38);
-      else instanceScale.set(2.15, 0.90, 0.30);
-      instanceScale.multiplyScalar(engine.r);
-      instanceMatrix.compose(origin, inThroat ? new THREE.Quaternion() : plumeRotation, instanceScale);
-      mesh.setMatrixAt(index, instanceMatrix);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.userData.nozzleRoots = engines.map((engine) => plumeRoot(engine).toArray());
-    mesh.userData.engineRadii = engines.map((engine) => engine.r);
-    extGroup.add(mesh);
-    return mesh;
-  };
   /* ---- lamp glows: a soft additive halo at every navigation lamp --------- */
   const glowTexture = (() => {
     const canvas = document.createElement('canvas');
@@ -425,8 +397,11 @@ export function assembleShip(gltf, def, probes = null) {
       approachLamps.push({ pool, sprite });
     }
   }
-  const plumes = [addInstances(plumeGeometry(), plumeMaterial(), 'engine-plume-volume', 3)];
-  const glowRings = [addInstances(nozzleGlowGeometry(), haloMaterial(), 'engine-plume-throat', 2, true)];
+  /* Drive exhaust: plume volumes and hull lights on both nacelle exits (exhaust.js).
+     ext.plumes keeps its old meaning, the meshes that show while the drive runs. */
+  const exhaust = createExhaust(engines, extGroup);
+  const plumes = exhaust.meshes;
+  const glowRings = [];
 
   /* ------------------------------------------------------------ interior */
   const intGroup = new THREE.Group();
@@ -560,7 +535,7 @@ export function assembleShip(gltf, def, probes = null) {
   intGroup.add(barrier);
 
   return {
-    ext: { group: extGroup, hull, farHull, rampPivot, pressurePlug, wings, louvers, lifts, plumes, glowRings, strobes, strobeGlows, approachLamps, gear, engines },
+    ext: { group: extGroup, hull, farHull, rampPivot, pressurePlug, wings, louvers, lifts, plumes, glowRings, exhaust, strobes, strobeGlows, approachLamps, gear, engines },
     bakedLight,
     int: {
       group: intGroup, barrier, lights, doors: cabinDoors, fans, hook, lightSwitch, lockers, bunkLamps,

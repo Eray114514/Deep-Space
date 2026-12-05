@@ -1,0 +1,99 @@
+// Fixed geometry of the HALCYON VII drive exits, measured off the Blender hull
+// (tools/blender/halcyon/isobath.py, nozzle_insert), and the state mapping that
+// turns flight state into exhaust shape numbers.  No imports: the GLSL material
+// (exhaust.js) and its WGSL port (webgpu/world/materials/ship-exhaust-wgsl.js)
+// both read these, so the two backends cannot drift apart.
+//
+// Emitter-local frame, metres: +z downstream (aft), +y up, +x outboard on the
+// starboard nacelle (the port mesh is mirrored).  The origin sits on the middle
+// slit where the chevron of the stern peaks.
+export const EXHAUST_SHAPE = Object.freeze({
+  // emitter origin in ship space, starboard side
+  origin: Object.freeze([6.45, 0.86, 18.64]),
+  halfWidth: 1.32,      // half length of one slit
+  rowPitch: 0.295,      // vertical distance between the three slits
+  rowRake: 0.254,       // the upper slit sits further aft: dz/dy
+  inboardDrop: 0.078,   // the inboard end of every slit dips: dy/dx past x = -0.68
+  sheetSigma: 0.030,    // half thickness of a sheet as it leaves its slit
+  nearZ: -0.95,         // upstream end of the bounding frustum
+  nearHalfX: 1.40,      // bay opening, half width
+  nearHalfY: 0.46,      // bay opening, half height
+  capInset: 0.08,       // proxy cap sits this far behind the slit faces
+  capBias: 0.45,        // depth pull toward an axial camera, see the vertex stage
+  taper: 0.62,          // past this fraction of the length the bounds close in again
+  steps: 14,
+});
+
+// Slit face z as a function of x: the stern is a shallow chevron in plan.
+// Concave, so it is the minimum of its three facets.
+export const CHEVRON = Object.freeze([
+  // [z at x0, slope, x0]
+  Object.freeze([-0.31, 0.844, -0.68]),
+  Object.freeze([0.0, 0.313, 0.31]),
+  Object.freeze([0.0, -0.333, 0.31]),
+]);
+
+// Lateral stations of the proxy mesh, as fractions of nearHalfX.
+export const PROXY_STATIONS = Object.freeze([-1, -1.32 / 1.40, -0.68 / 1.40, 0.31 / 1.40, 1.0 / 1.40, 1.32 / 1.40, 1]);
+
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+const mix = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, x) => {
+  const t = clamp01((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+
+/**
+ * Flight state -> exhaust numbers.  Everything art-directed lives here.
+ *   thrust  0 idle .. ~0.45 cruise .. 1 full boost
+ *   boost   0..1 boost / warp
+ *   air     0 vacuum .. 1 dense atmosphere
+ * Writes into `out` and returns it; allocates nothing.
+ */
+export function exhaustLook(thrust, boost, air, out) {
+  const t = clamp01(thrust), b = clamp01(boost), a = clamp01(air);
+  // Vacuum: nothing confines the gas, so it fans out wide, thins and reaches far.
+  // Atmosphere: ambient pressure pinches it into a blade with standing shocks.
+  out.length = mix(6 + 24 * t ** 0.85 + b * 5, 4 + 12 * t ** 0.9 + b * 3, a);
+  out.spreadSheet = mix(0.032, 0.012, a);
+  out.spreadBody = mix(0.058 + 0.018 * b, 0.030 - 0.008 * t, a);
+  out.spreadSide = mix(0.050, 0.018, a);
+  out.bodySigma = 0.13;
+  out.coreLength = mix(0.6 + 2.0 * t, 0.6 + 1.8 * t, a) + b * 0.35;
+  out.bodyLength = out.length * mix(0.30, 0.17, a);
+  out.coreGain = 2 + 6 * t ** 0.6 + 1 * b;
+  out.bodyGain = 0.3 + 1.9 * t ** 0.7 + 0.6 * b;
+  out.turbulence = mix(0, 0.28 + 0.5 * t, a);
+  out.striation = mix(0.9, 0.6, a);
+  out.shock = a * smooth(0.28, 0.72, t);
+  out.cellLength = 1.5 + 1.3 * t;
+  out.flowCoarse = 14 + 34 * t;   // m/s, pattern drift
+  out.flowFine = 7 + 13 * t;
+  out.ceiling = 1.6 + 0.4 * t + 0.2 * b;
+  out.coolCeiling = mix(1.0 + 0.9 * t + 0.3 * b, 0.75 + 0.5 * t + 0.15 * b, a);
+  out.sheetCool = mix(0.20, 0.10, a);
+  out.veil = 0.25;
+  out.light = 0.5 + 6 * t ** 1.2 + 3 * b;
+  out.slitGlow = 0.5 + 1.1 * t + 0.6 * b;
+  return out;
+}
+
+/**
+ * Bounds of the plume volume for a look.  farX / farY: half width and half
+ * height the opening frustum would reach at z = look.length; the envelope
+ * profile is cut at three sigma (0.3 % of its peak), the margin covers shock
+ * squeeze and edge ruffle, `swell` the extra thickness of a passing ignition
+ * front (0 when there is none).  The glow dies out toward the far end, so from
+ * EXHAUST_SHAPE.taper on the top and bottom close in again, to endY at the end:
+ * that is the part a chase camera looks along, and the fewer pixels the better.
+ * bendX / bendY are the lateral drift of the far end in metres.
+ */
+export function exhaustBounds(look, bendX, bendY, swell, out) {
+  const length = look.length;
+  out.farX = Math.max(EXHAUST_SHAPE.nearHalfX,
+    EXHAUST_SHAPE.halfWidth + 1.7 * (0.10 + look.spreadSide * length) + 0.1 + Math.abs(bendX));
+  const sigma = look.bodySigma + look.spreadBody * length;
+  out.farY = Math.max(EXHAUST_SHAPE.nearHalfY, 3.0 * sigma * (1.18 + swell) + Math.abs(bendY));
+  out.endY = Math.min(out.farY, 0.25 * sigma * (1.18 + swell) + 0.1 + Math.abs(bendY));
+  return out;
+}

@@ -1,13 +1,13 @@
-// World-material parity self-test: ship unlit transparent FX materials
-// (plumeMaterial, haloMaterial, barrierMaterial in src/halcyon/ship/fx.js,
-// ported in src/webgpu/world/materials/ship-fx-wgsl.js) through the
+// World-material parity self-test: ship unlit transparent FX materials (the
+// drive exhaust in src/halcyon/ship/exhaust.js and barrierMaterial in fx.js,
+// with their WGSL pipelines in src/webgpu/world/materials/) through the
 // capture-replay framework (world-parity.js).
 //   node tools/webgpu-world/ship-fx-paritytest.js [case-substring]
 import { runWorldParity, report } from './world-parity.js';
 
 // Ship-local { eye, aim } poses (same convention as DETAIL_VIEWS in
-// tools/ship-shots.js) framing the engines (plumes + throat halos) and the
-// cargo-ramp containment barrier squarely in view.
+// tools/ship-shots.js) framing the drive exhaust and the cargo-ramp containment
+// barrier squarely in view.
 const POSES = {
   engines: { eye: [13.5, 3.4, 27.5], aim: [6.56, 1.25, 20.0] },
   rear34: { eye: [-13.0, 6.2, 32.5], aim: [0.0, 1.25, 19.8] },
@@ -40,20 +40,16 @@ const shipView = (pose, fxState) => `(() => {
       ship.group.position.set(pose[4], pose[5], -pose[3]).applyQuaternion(q);
     }
     ship.group.updateMatrixWorld(true);
-    for (const p of ship.ext.plumes) {
-      p.visible = true;
-      p.material.uniforms.uTime.value = fx.time;
-      p.material.uniforms.uPower.value = fx.power;
-      p.material.uniforms.uBoost.value = fx.boost;
-      p.material.uniforms.uSurge.value = fx.surge;
-      p.material.uniforms.uDeflect.value.set(fx.deflect[0], fx.deflect[1]);
-    }
-    for (const r of ship.ext.glowRings) {
-      r.visible = true;
-      r.material.uniforms.uTime.value = fx.time;
-      r.material.uniforms.uPower.value = fx.power;
-      r.material.uniforms.uBoost.value = fx.boost;
-    }
+    // Hold the exhaust at one instant: fixed clock and scroll, zero time step.
+    const rig = ship.ext.exhaust;
+    rig.air = fx.air;
+    rig.clock = fx.time;
+    rig.phaseCoarse = 0.37;
+    rig.phaseFine = 0.61;
+    rig.phaseStreak = 0.13;
+    rig.igniteAge = fx.ignite;
+    rig.update(0, { power: fx.power, boost: fx.boost, surge: 0, air: fx.air, parked: false,
+      deflectX: fx.deflect[0], deflectY: fx.deflect[1] });
     if (ship.int?.barrier) {
       ship.int.barrier.visible = fx.open > 0.01;
       ship.int.barrier.material.uniforms.uTime.value = fx.time;
@@ -68,15 +64,8 @@ const select = (which) => `(scene) => {
   const which = ${JSON.stringify(which)};
   const { ship, camera } = NMS._internals;
   const meshes = [];
-  if (which.includes('halo')) {
-    for (const r of ship.ext.glowRings) {
-      r.visible = true;
-      camera.layers.mask |= r.layers.mask;
-      meshes.push(r);
-    }
-  }
-  if (which.includes('plume')) {
-    for (const p of ship.ext.plumes) {
+  if (which.includes('exhaust')) {
+    for (const p of ship.ext.exhaust.meshes) {
       p.visible = true;
       camera.layers.mask |= p.layers.mask;
       meshes.push(p);
@@ -92,26 +81,26 @@ const select = (which) => `(scene) => {
 
 const CASES = [
   {
-    name: 'ship-plume-engines',
-    view: shipView(POSES.engines, { time: 2.4, power: 1.45, boost: 0.72, surge: 0.35, deflect: [0.28, -0.18], open: 0 }),
+    name: 'ship-exhaust-vacuum-boost',
+    view: shipView(POSES.engines, { time: 2.4, power: 1.45, boost: 0.72, air: 0, ignite: 10, deflect: [0.28, -0.18], open: 0 }),
     settle: 3000,
-    select: select(['plume']),
+    select: select(['exhaust']),
   },
   {
-    name: 'ship-halo-engines',
-    view: shipView(POSES.engines, { time: 2.4, power: 1.45, boost: 0.72, surge: 0.35, deflect: [0.28, -0.18], open: 0 }),
+    name: 'ship-exhaust-air-ignite',
+    view: shipView(POSES.engines, { time: 2.4, power: 1.6, boost: 1, air: 1, ignite: 0.12, deflect: [0, 0], open: 0 }),
     settle: 3000,
-    select: select(['halo']),
+    select: select(['exhaust']),
   },
   {
-    name: 'ship-engines-rear34',
-    view: shipView(POSES.rear34, { time: 4.1, power: 0.95, boost: 0.25, surge: 0.1, deflect: [-0.15, 0.12], open: 0 }),
+    name: 'ship-exhaust-rear34',
+    view: shipView(POSES.rear34, { time: 4.1, power: 0.55, boost: 0, air: 0.4, ignite: 10, deflect: [-0.15, 0.12], open: 0 }),
     settle: 3000,
-    select: select(['halo', 'plume']),
+    select: select(['exhaust']),
   },
   {
     name: 'ship-barrier-ramp',
-    view: shipView(POSES.ramp, { time: 3.7, power: 0.1, boost: 0, surge: 0, deflect: [0, 0], open: 1.0 }),
+    view: shipView(POSES.ramp, { time: 3.7, power: 0.1, boost: 0, air: 0, ignite: 10, deflect: [0, 0], open: 1.0 }),
     settle: 3000,
     select: select(['barrier']),
   },
