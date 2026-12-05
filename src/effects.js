@@ -25,6 +25,8 @@ const SKY_SUNSET_TINT = new THREE.Color(1.35, 0.22, 0.035);
 const PLANET_FILL_GAIN = 36;
 const PLANET_FILL_CAP = 4.5;
 const COCKPIT_FILL = 2.4;
+// How far the lowered ramp's baked light rises under a full daytime sky.
+const RAMP_DAYLIGHT = 7;
 const _fallbackSunColor = new THREE.Color(1.0, 0.93, 0.84);
 
 // The hero ship is authored in Blender (tools/blender/build_halcyon.py) and
@@ -274,6 +276,7 @@ export class Ship {
     this.exteriorMaterials = new Set();
     this.cabinMaterials = new Set();
     this.cockpitMaterials = new Set();
+    this.rampMaterials = new Set();
     if (radiance?.enabled) {
       // the cabin's light is baked in Blender; the runtime estimate is only
       // the fallback for a model exported without it
@@ -329,6 +332,7 @@ export class Ship {
         if (!object.isMesh || !object.material) return;
         const clone = (source) => {
           if (!source?.isMeshStandardMaterial && !source?.isMeshPhysicalMaterial) return source;
+          if (this.rampMaterials.has(source)) return source;
           if (!clones.has(source)) {
             const material = source.clone();
             material.envMap = environment;
@@ -363,6 +367,12 @@ export class Ship {
         this.exteriorMaterials.add(material);
       }
     });
+    // The ramp's inner face is baked with the hold, ramp closed. Lowered under a
+    // sky it is outdoors, so it gets its own copies whose baked light can be
+    // raised to daylight (updateAmbient) without lifting the hold with it.
+    if (this.ext.rampLiner) {
+      cloneZone(this.ext.rampLiner, this.probes?.cabin ?? radiance.cabinProbe?.texture, this.rampMaterials, false);
+    }
     cloneZone(this.int.group, this.probes?.cabin ?? radiance.cabinProbe?.texture, this.cabinMaterials, false);
     cloneZone(this.int.cockpit.group, this.probes?.cockpit ?? radiance.cockpitProbe?.texture, this.cockpitMaterials, true);
     this.radiance = radiance;
@@ -659,6 +669,10 @@ export class Ship {
     // The flight deck's own lamps are few and small; its baked light is lifted so
     // the seat, the consoles and the aft bulkhead read instead of sinking to black.
     updateZoneMats(this.cockpitMaterials, COCKPIT_FILL);
+    const skyCol = shipAmbient.uShipHemiSky.value;
+    const daylight = THREE.MathUtils.clamp((skyCol.r * 0.21 + skyCol.g * 0.72 + skyCol.b * 0.07) / 0.07, 0, 1);
+    const rampOpen = THREE.MathUtils.clamp((this.rampT || 0) / 0.7, 0, 1);
+    updateZoneMats(this.rampMaterials, 1 + RAMP_DAYLIGHT * daylight * rampOpen * rampOpen);
     for (const light of this.interiorLights || []) {
       const level = light.userData.night ? 1 - cabin : THREE.MathUtils.lerp(0.08, 1, cabin);
       light.intensity = (light.userData.radianceBaseIntensity ?? light.intensity)
@@ -1167,6 +1181,7 @@ export class Ship {
       _probeEuler.setFromQuaternion(_sq.copy(this.group.quaternion).invert());
       for (const material of this.cabinMaterials) material.envMapRotation.copy(_probeEuler);
       for (const material of this.cockpitMaterials) material.envMapRotation.copy(_probeEuler);
+      for (const material of this.rampMaterials) material.envMapRotation.copy(_probeEuler);
       this.group.updateMatrixWorld();
       probeFrame.uWorldToShip.value.copy(this.group.matrixWorld).invert();
     }
