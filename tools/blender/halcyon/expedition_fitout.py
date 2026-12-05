@@ -128,7 +128,7 @@ def flight_deck(k):
 
 
 def cabin(k):
-    # Habitation liners, ceiling and deck plates live in surfacing.py.
+    # Field bay fittings. The habitation deck is habitation.py and habitation_fitout.py.
     for i in range(7):
         z=5.98+i*1.35
         for s in (-1,1):
@@ -164,14 +164,3 @@ def cabin(k):
         k.rev('metalDark',[(.106,.055),(.118,.060),(.118,.092),(.106,.098)],(-2.06,1.062,z),(0,1,0),24)
         k.rev('paintYellow',[(.094,0),(.098,.027),(.094,.037)],(-2.06,1.32,z),(0,1,0),24)
         k.box('metal',(.042,.024,.022),(-2.06,1.385,z),bevel=.004)
-    # Bedside latch clips and articulated reading lamp positioned cleanly below the framed atlas.
-    for y in (.31,.51):
-        k.box('metalDark',(.08,.024,.20),(-1.825,y,-.29),bevel=.008)
-    # Wall baseplate for the reading lamp stays static; lamp head toggles under bunk-lamp-0.
-    k.box('metalDark',(.11,.13,.026),(-1.94,1.05,-1.832),bevel=.007)
-    k.tube('metal',[(-1.94,1.05,-1.82),(-1.94,1.05,-1.74),(-1.94,1.00,-1.71)],.011,12)
-    k.begin('bunk-lamp-0',(-1.94,1.00,-1.71))
-    k.box('metalDark',(.22,.056,.078),(-1.94,1.00,-1.71),bevel=.010)
-    k.box('lampWarm',(.19,.020,.056),(-1.94,.972,-1.71),bevel=.005)
-    k.end()
-

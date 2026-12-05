@@ -104,38 +104,7 @@ def cockpit_liner(k):
 
 
 def fitted_cabin(k):
-    # A berth recessed between two transverse frames; overhead soffit closes tightly to ceiling.
-    for z in (-1.75,1.48):
-        k.box('panelDark',(.12,2.94,.14),(-3.19,1.47,z),bevel=.022)
-        k.box('panelGrey',(1.32,.14,.16),(-2.59,2.45,z),bevel=.020)
-        # Vertical end-post extensions carry the berth canopy right up into the hull ceiling.
-        k.box('panelDark',(.10,.56,.14),(-1.92,2.70,z),bevel=.014)
-    # Upper overhead berth stowage fascia closes the gap between y=2.45 and ceiling y=2.98.
-    k.box('panelGrey',(1.40,.54,3.38),(-2.59,2.70,-.13),bevel=.028)
-    for z in (-.96,.68):
-        k.box('equipment-enamel',(.045,.34,1.48),(-1.89,2.71,z),bevel=.012)
-        k.box('metalDark',(.024,.042,.18),(-1.862,2.60,z),bevel=.006)
-        k.label('STOWAGE  /  01' if z<0 else 'STOWAGE  /  02',.026,
-                (-1.862,2.76,z),(0,0,-1),(0,1,0),'decalLight')
-    k.box('fabric',(1.18,.045,3.04),(-2.59,2.415,-.13),bevel=.014)
-    k.box('metalDark',(.065,.038,2.50),(-2.04,2.40,-.19),bevel=.006)
-    k.box('lampWarm',(.026,.016,2.38),(-2.04,2.382,-.19),bevel=.004)
-    k.box('panelDark',(.22,1.22,3.24),(-3.17,.85,-.10),bevel=.028)
-    # Three tailored wide bolsters with horizontal metal retaining trim (replaces five soap-bar blocks).
-    for y_trim in (.75, 1.24):
-        k.box('metalDark',(.04,.028,3.16),(-3.04,y_trim,-.10),bevel=.005)
-    for z in (-1.04,-.06,.92):
-        k.box('cushion',(.11,.44,.92),(-3.01,1.00,z),bevel=.036,seg=3)
-    for z in (-.88,.32):
-        k.box('panelDark',(.04,.27,.97),(-1.834,.24,z),bevel=.016)
-        k.box('panelGrey',(.045,.221,.91),(-1.808,.24,z),bevel=.012)
-        k.box('metalDark',(.026,.042,.22),(-1.778,.28,z),bevel=.006)
-        k.box('metal',(.018,.018,.16),(-1.762,.28,z),bevel=.004)
-    # Framed field atlas centred cleanly above the reading lamp with generous clearance from the pocket.
-    k.box('metalDark',(1.08,.56,.038),(-2.50,1.58,-1.808),bevel=.014)
-    print_plate(k,(-2.50,1.58,-1.786),(1,0,0),(0,1,0),1.03,.515,.5,.999)
-    k.box('metalDark',(1.08,.30,.042),(-2.49,1.40,1.745),bevel=.016)
-    print_plate(k,(-2.49,1.40,1.770),(1,0,0),(0,1,0),1.03,.257,.251,.499)
+    # The berth and the rest of the habitation deck are in habitation_fitout.py.
     # The pocket door between habitation and field bay (doors.py).
     from .doors import pocket_door
     pocket_door(k)
@@ -237,124 +206,7 @@ def wash_counter(k):
 
 
 def galley_and_stowage(k):
-    x,z=2.65,3.30
-    k.box('metalDark',(.81,.11,1.89),(x,.055,z),bevel=.017)
-    for dx in (-.415,.415):
-        k.box('panelDark',(.046,.83,1.98),(x+dx,.524,z),bevel=.012)
-    for zz in (2.335,3.313,4.269):
-        k.box('panelGrey',(.835,.83,.038),(x,.524,zz),bevel=.009)
-    for i,zz in enumerate((2.83,3.78)):
-        k.box('rubber',(.038,.73,.923),(2.214,.529,zz),bevel=.015)
-        k.box('equipment-enamel',(.050,.688,.884),(2.181,.529,zz),bevel=.016)
-        # Flush over-centre latch with a folding paddle. Hinge knuckles on
-        # the opposite edge make the intended swing legible at a glance.
-        k.box('metalDark',(.024,.066,.154),(2.15,.745,zz+.258),bevel=.011)
-        k.box('metal',(.016,.041,.116),(2.13,.749,zz+.257),bevel=.007)
-        for y in (.34,.73):
-            k.rev('metal',[(.010,0),(.015,.004),(.015,.086),(.010,.09)],
-                  (2.159,y,zz-.407),(0,1,0),24)
-        k.label('WATER RECLAIM' if i==0 else 'DRY STORES',.034,
-                (2.154,.580,zz),(0,0,1),(0,1,0),'decalLight')
-        if i==0:
-            for v in range(7):
-                k.box('metalDark',(.008,.011,.238),(2.153,.286+v*.023,zz),bevel=.003)
-    wash_counter(k)
-    k.box('metalDark',(.71,.026,.71),(x,1.007,3.88),bevel=.015)
-    for rr in (.190,.223):
-        k.rev('metal',[(rr,0),(rr,.002),(rr-.003,.002)],(x,1.022,3.89),(0,1,0),72)
-    k.label('INDUCTION',.023,(2.355,1.022,3.87),(0,0,1),(1,0,0),'decalLight')
-    # A shallow splashback and utility rail return to the two end standards.
-    k.box('metalDark',(.073,.346,1.93),(3.103,1.142,3.31),bevel=.014)
-    k.box('metal',(.024,.278,1.88),(3.061,1.147,3.31),bevel=.010)
-    for zz in (2.46,4.17):
-        k.box('metalDark',(.18,.050,.126),(3.02,1.016,zz),bevel=.008)
-        k.box('metal',(.090,.83,.096),(3.037,1.427,zz),bevel=.010)
-        k.box('panelDark',(.435,.062,.132),(2.883,1.815,zz),bevel=.008)
-        k.tube('metal',[(3.037,1.66,zz),(2.91,1.793,zz),(2.78,1.81,zz)],.020,16)
-    k.box('panelDark',(.034,.171,.61),(3.036,1.192,3.76),bevel=.010)
-    k.label('GALLEY  /  THERMAL',.028,(3.016,1.223,3.72),(0,0,1),(0,1,0),'decalLight')
-    k.rev('metal',[(0,0),(.041,0),(.042,.008),(.036,.012)],
-          (3.019,1.175,3.94),(-1,0,0),36)
-    k.rev('rubber',[(.036,0),(.034,.021),(.029,.027),(0,.027)],
-          (3.009,1.175,3.94),(-1,0,0),36)
-    for i in range(3):
-        k.box('metal',(.012,.018,.044),(3.013,1.162,3.54+.085*i),bevel=.003)
-    k.box('accent',(.71,.41,1.92),(2.88,2.030,3.32),bevel=.031)
-    for i,zz in enumerate((2.85,3.79)):
-        k.box('rubber',(.037,.344,.909),(2.510,2.033,zz),bevel=.015)
-        k.box('panelGrey',(.036,.320,.889),(2.482,2.035,zz),bevel=.015)
-        k.box('metalDark',(.017,.049,.154),(2.458,1.923,zz),bevel=.007)
-        k.box('metal',(.012,.021,.111),(2.448,1.923,zz),bevel=.003)
-        for dz in (-.31,.31):
-            k.rev('metal',[(.009,0),(.012,.002),(.012,.083),(.009,.088)],
-                  (2.464,2.184,zz+dz-.044),(0,0,1),20)
-        k.label('GALLEY   /   01' if i==0 else 'PROVISIONS',.039,
-                (2.462,2.058,zz),(0,0,1),(0,1,0),'decalLight')
-    k.box('metalDark',(.07,.044,1.65),(2.57,1.818,3.32),bevel=.007)
-    k.box('lampWarm',(.036,.014,1.54),(2.57,1.794,3.32),bevel=.004)
-    # Upper suspension tie-rods tie the overhead galley locker straight into the ceiling header.
-    for zz in (2.48, 4.16):
-        k.box('metalDark',(.12,.038,.12),(2.86,2.24,zz),bevel=.008)
-        k.rev('metal',[(0,0),(.022,0),(.022,.60),(0,.60)],(2.86,2.24,zz),(0,1,0),16)
-        k.box('metalDark',(.14,.045,.14),(2.86,2.82,zz),bevel=.008)
-
-    # The water-treatment canister sits over a removable bulkhead access
-    # cover. Its lines turn through sealed fittings, valve and pressure gauge.
-    k.box('rubber',(1.36,1.07,.048),(2.22,1.29,5.28),bevel=.018)
-    k.box('equipment-enamel',(1.32,1.03,.045),(2.22,1.29,5.249),bevel=.014)
-    for dx in (-.581,.581):
-        for yy in (.85,1.72):
-            k.bolt((2.22+dx,yy,5.224),(0,0,-1),.016)
-    k.box('panelDark',(.52,.42,.102),(2.42,1.40,5.189),bevel=.012)
-    k.label('POTABLE WATER',.035,(2.40,1.53,5.133),(-1,0,0),(0,1,0),'decalLight')
-    for i in range(6):
-        k.box('metalDark',(.29,.017,.014),(2.42,1.262+i*.034,5.131),bevel=.004)
-    for y in (1.10,1.46):
-        k.box('metalDark',(.138,.10,.13),(1.845,y,5.168),bevel=.011)
-    k.rev('metal',[(.056,0),(.085,.017),(.092,.057),(.092,.445),(.077,.48)],
-          (1.845,1.018,5.078),(0,1,0),40)
-    for yy in (1.09,1.43):
-        k.rev('metalDark',[(.091,0),(.101,.005),(.101,.033),(.091,.037)],
-              (1.845,yy,5.078),(0,1,0),40)
-    k.box('metalDark',(.254,.087,.205),(1.845,1.527,5.079),bevel=.014)
-    for s in (-1,1):
-        xx=1.845+s*.077
-        k.rev('metal',[(.026,0),(.031,.003),(.031,.024),(.025,.029)],(xx,1.569,5.079),(0,1,0),12)
-        k.tube('metal',[(xx,1.588,5.079),(xx,1.618,5.079),(xx,1.635,5.09),
-                        (xx,1.638,5.112),(xx,1.638,5.224)],.016,16)
-        k.rev('metalDark',[(.029,0),(.030,.017),(.021,.025)],(xx,1.638,5.225),(0,0,-1),20)
-    # Lower return pipe, pressure dial and shutoff valve down into the floor manifold.
-    k.tube('metal',[(1.845,1.02,5.078),(1.845,.88,5.078),(1.845,.85,5.16),(1.845,.04,5.16)],.017,16)
-    k.box('metalDark',(.14,.08,.10),(1.845,.04,5.16),bevel=.010)
-    k.rev('metal',[(0,0),(.048,0),(.048,.026),(0,.026)],(2.14,1.04,5.22),(0,0,-1),28)
-    k.rev('decalLight',[(0,0),(.038,0),(.038,.004),(0,.004)],(2.14,1.04,5.19),(0,0,-1),24)
-    k.box('paintYellow',(.085,.020,.020),(2.14,1.18,5.19),bevel=.004)
-    # Starboard/port hab aft bulkhead dressing: suit & EVA gear locker on the port side,
-    # door control intercom and manual pressure handwheel beside the airlock jamb.
-    k.box('panelDark',(1.32,2.14,.42),(-2.12,1.09,5.08),bevel=.022)
-    k.box('metalDark',(1.36,.12,.45),(-2.12,.06,5.08),bevel=.012)
-    for lx in (-2.44,-1.80):
-        k.box('equipment-enamel',(.58,1.76,.05),((lx),1.16,4.85),bevel=.012)
-        k.box('metalDark',(.05,.18,.04),(lx+(.20 if lx<-2 else -.20),1.16,4.815),bevel=.006)
-        for vi in range(5):
-            k.box('metalDark',(.36,.016,.012),(lx,1.72+vi*.032,4.82),bevel=.003)
-            k.box('metalDark',(.36,.016,.012),(lx,.48+vi*.032,4.82),bevel=.003)
-    k.label('EVA  /  SUIT LOCKER',.036,(-2.12,2.08,4.855),(-1,0,0),(0,1,0),'decalLight')
-    # Airlock status panel and manual override wheel flanking the hab-side bulkhead door.
-    k.box('metalDark',(.24,.36,.05),(-1.18,1.36,5.27),bevel=.010)
-    k.box('btnGreen',(.045,.022,.010),(-1.23,1.44,5.24),bevel=.003)
-    k.box('btnAmber',(.045,.022,.010),(-1.13,1.44,5.24),bevel=.003)
-    k.label('LOCK',.024,(-1.18,1.28,5.24),(-1,0,0),(0,1,0),'decalLight')
-    k.rev('metalDark',[(.095,0),(.115,0),(.115,.025),(.095,.025)],(1.22,1.26,5.22),(0,0,-1),28)
-    k.rev('metal',[(0,0),(.032,0),(.032,.075),(0,.075)],(1.22,1.26,5.27),(0,0,-1),20)
-    for a in (0,90):
-        dx,dy=math.cos(math.radians(a))*.098,math.sin(math.radians(a))*.098
-        k.tube('metal',[(1.22-dx,1.26-dy,5.21),(1.22+dx,1.26+dy,5.21)],.011,10)
-    # Bulkhead stiffener ribs and overhead header trim across the hab aft wall.
-    for rx in (-3.00,-1.38,1.38,3.00):
-        k.box('panelDark',(.08,2.68,.06),(rx,1.34,5.29),bevel=.010)
-    k.box('panelDark',(6.60,.14,.08),(0,2.76,5.28),bevel=.012)
-
+    # The galley itself is in habitation_fitout.py; what is left here is the field bay's rack.
     # Strapped transit cases in a double-height port rack. Tight flat webbing wraps
     # each crate top-to-bottom into shelf anchor rings with metal ratchet buckles.
     for zz in (9.28,11.40):
@@ -404,6 +256,8 @@ def stair_landing(k):
     # Close the cut between the tall flight-deck pressure hull and the lower
     # hab ceiling, and seal the hab forward bulkhead cleanly to both hull sides.
     from .interior import bulkhead, portal_frame, portal_poly
+    from .bake import refine
+    from .habitation import box_uv
     z = -4.88
     # The bulkhead takes the Isobath skin's own section, so its shoulders meet the hull.
     from .cockpit_shell import bulkhead_outline
@@ -414,46 +268,25 @@ def stair_landing(k):
     # Seal the forward habitation bulkhead at z=-3.08 all the way into the outer hull skin (|x| up to 4.18)
     # so looking forward from the desk or berth never exposes any black gap beside the window frame.
     for s in (-1,1):
-        k.box('panelGrey',(2.42,3.04,.16),(s*2.29,1.52,-3.08),bevel=.014)
+        k.box('panelDark',(2.42,3.04,.16),(s*2.29,1.52,-3.08),bevel=.014)      # lined on the habitation side (habitation.py)
         k.box('metalDark',(3.12,.12,.18),(s*2.64,.06,-3.08),bevel=.008)
-        k.box('panelDark',(2.42,.10,.18),(s*2.29,2.94,-3.08),bevel=.008)
-        # Forward hab wall fittings: diagnostic bay on starboard (ahead of desk), fire bottle on port.
-        if s > 0:
-            k.box('panelDark',(1.14,1.32,.06),(2.06,1.44,-2.98),bevel=.014)
-            k.box('equipment-enamel',(1.02,.52,.04),(2.06,1.76,-2.94),bevel=.010)
-            for bi in range(4):
-                k.box('btnGreen' if bi%2==0 else 'btnAmber',(.04,.022,.014),(1.72+bi*.11,1.88,-2.91),bevel=.003)
-            for li in range(7):
-                k.box('metalDark',(.82,.018,.014),(2.06,.98+li*.044,-2.94),bevel=.003)
-            k.label('HAB  /  POWER',.036,(2.06,1.62,-2.915),(1,0,0),(0,1,0),'decalLight')
-        else:
-            k.box('panelDark',(.56,1.18,.06),(-1.68,1.28,-2.98),bevel=.012)
-            k.rev('paintYellow',[(0,0),(.082,0),(.086,.04),(.086,.46),(.050,.54),(0,.54)],
-                  (-1.68,.88,-2.86),(0,1,0),24)
-            k.box('metalDark',(.20,.04,.16),(-1.68,1.10,-2.91),bevel=.006)
-            k.box('metal',(.06,.12,.04),(-1.68,1.46,-2.86),bevel=.005)
-            k.label('FIRE  /  HALON',.028,(-1.68,1.72,-2.94),(1,0,0),(0,1,0),'decalLight')
     for s in (-1,1):
         k.box('panelDark',(.92,1.35,.10),(s*1.76,2.19,z-.128),bevel=.026)
         k.box('panelGrey',(.81,1.22,.055),(s*1.76,2.19,z-.207),bevel=.018)
         for i in range(7):
             k.box('metalDark',(.47,.026,.020),(s*1.76,2.38+i*.054,z-.244),bevel=.006)
         # Stairwell cheeks carry full-height structural ribs terminating cleanly in the sloped headliner.
-        k.quads('panelGrey',[[(s*1.10,-.03,-4.80),(s*1.10,3.53,-4.80),
-                             (s*1.10,2.98,-3.01),(s*1.10,-.03,-3.01)]],
-                toward=(0,2,-3.85),name='stairwell-cheek')
-        k.tube('trim',[(s*1.07,3.48,-4.82),(s*1.07,2.92,-3.02)],.040,12)
-        for sz in (-4.42,-3.90,-3.38):
-            t = (sz + 4.80) / (-3.01 + 4.80)
-            y_bot = -.03
-            y_top = 3.48 * (1.0 - t) + 2.92 * t
-            k.box('panelDark',(.04, y_top - y_bot, .065),(s*1.08, (y_bot + y_top) * .5, sz),bevel=.008)
-        k.box('panelDark',(.04,.95,1.32),(s*1.07,1.90,-3.92),bevel=.010)
-        k.box('metalDark',(.03,.76,1.14),(s*1.055,1.90,-3.92),bevel=.008)
-        k.label('FLIGHT DECK  /  STEP',.026,(s*1.036,2.14,-3.92),(0,0,s),(0,1,0),'decalLight')
-    k.quads('panelWhite',[[(-1.11,3.53,-4.81),(1.11,3.53,-4.81),
-                           (1.11,2.98,-2.98),(-1.11,2.98,-2.98)]],
-            toward=(0,2,-3.89),name='stair-headliner')
+        cheek=k.quads('habPanel',[[(s*1.10,-.03,-4.80),(s*1.10,3.53,-4.80),
+                                   (s*1.10,2.98,-3.01),(s*1.10,-.03,-3.01)]],
+                      toward=(0,2,-3.85),name='stairwell-cheek')
+        refine(cheek,max_edge=.11,passes=6)
+        box_uv(cheek)
+        k.tube('habFrame',[(s*1.07,3.48,-4.82),(s*1.07,2.92,-3.02)],.040,12)
+    liner=k.quads('habHeadliner',[[(-1.11,3.53,-4.81),(1.11,3.53,-4.81),
+                                   (1.11,2.98,-2.98),(-1.11,2.98,-2.98)]],
+                  toward=(0,2,-3.89),name='stair-headliner')
+    refine(liner,max_edge=.12,passes=6)
+    box_uv(liner)
     k.box('metalDark',(1.66,.17,.11),(0,3.68,z-.127),bevel=.018)
     k.label('H A B I T A T I O N',.070,(0,3.69,z-.188),(-1,0,0),(0,1,0),'decalLight')
     k.label('F L I G H T    D E C K',.084,(0,3.70,z+.09),(1,0,0),(0,1,0),'decal')
