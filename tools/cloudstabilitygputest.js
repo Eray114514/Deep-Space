@@ -1,5 +1,6 @@
-// Hardware regression for clouds flashing while hovering with FSR enabled.
+// Hardware regressions for cloud flicker and view-ray banding.
 import assert from 'node:assert/strict';
+import { PNG } from 'pngjs';
 import { launchWebGPUHardwareBrowser } from './browser.js';
 import { startServer } from './server.js';
 
@@ -78,12 +79,53 @@ try {
   });
 
   console.log(result);
-  assert.deepEqual(errors, []);
   assert.ok(result.fsrEnabled && result.phases >= 5, 'Native FSR jitter phases must be exercised');
   assert.ok(result.coverage > 0.04 && result.coverage < 0.9, 'Fixture must contain both clouds and gaps');
   assert.ok(result.averageChange < 0.006 && result.fractionChanging < 0.008,
     'Cloud history changed too much with the camera and weather held still');
   console.log('PASS: cloud opacity is stable during native FSR jitter');
+
+  await page.setViewportSize({ width: 1920, height: 1016 });
+  await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
+  await page.evaluate(() => {
+    NMS.setTime(127.2);
+    NMS.shipVisible(false);
+    const pose = {
+      dir: [0.9927209350444639, 0.1, -0.06712037786280275],
+      forward: [-0.08248226302692974, 0.15840593731290298, -0.98392288077368],
+      clearance: 13800, pitch: -0.42, horizon: true,
+    };
+    NMS.teleport(0, 0.01, pose);
+    NMS.setContinuousAtmosphereAltitude(0, 0, pose);
+  });
+  await page.waitForFunction(() => {
+    const { cloudPass } = NMS._pipeline;
+    const planet = NMS._planet(0);
+    const altitude = cloudPass.previousCamera.length() - planet.R;
+    return altitude > 13000 && altitude < 16000 && cloudPass.settleFrames === 0
+      && Math.abs(planet.cloudShadowTex.userData.weatherAtlas.hours - 127.2) < 0.001;
+  }, null, { timeout: 90000 });
+  await page.waitForTimeout(2000);
+
+  // Average along the bands in the shadowed cloud face, then measure the
+  // residual at a six-row scale to reject the cloud's broad lighting gradient.
+  const { data, width } = PNG.sync.read(await page.screenshot());
+  const rows = [];
+  for (let y = 245; y < 325; y++) {
+    let luma = 0;
+    for (let x = 550; x < 650; x++) {
+      const i = (y * width + x) * 4;
+      luma += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+    }
+    rows.push(luma / 100);
+  }
+  const bandingRms = Math.sqrt(rows.slice(3, -3).reduce((sum, luma, i) =>
+    sum + (luma - (rows[i] + rows[i + 6]) * 0.5) ** 2, 0) / (rows.length - 6));
+  console.log({ bandingRms });
+  assert.ok(Math.max(...rows) - Math.min(...rows) > 18, 'Fixture must include the cloud lighting transition');
+  assert.ok(bandingRms < 0.75, 'The distant cloud face has coherent horizontal bands');
+  assert.deepEqual(errors, []);
+  console.log('PASS: distant cloud lighting is free of visible step bands at 13.8 km');
 } finally {
   await browser.close();
   server.close();
