@@ -19,6 +19,10 @@ import { setMaterialEnvironmentIntensity } from './pbr-materials.js';
 const Y = new THREE.Vector3(0, 1, 0);
 const X = new THREE.Vector3(1, 0, 0);
 const SKY_SUNSET_TINT = new THREE.Color(1.35, 0.22, 0.035);
+// Orbital planetshine on the hull's paint: gain over the frame's planetShine
+// term, and the ceiling a snowball world's glare levels off at.
+const PLANET_FILL_GAIN = 36;
+const PLANET_FILL_CAP = 4.5;
 const _fallbackSunColor = new THREE.Color(1.0, 0.93, 0.84);
 
 // The hero ship is authored in Blender (tools/blender/build_halcyon.py) and
@@ -471,6 +475,7 @@ export class Ship {
     const sky = shipAmbient.uShipHemiSky.value, ground = shipAmbient.uShipHemiGround.value;
     const winSky = shipAmbient.uShipWinSky.value;
     const planetCol = shipAmbient.uShipPlanetColor.value;
+    const planetFill = shipAmbient.uShipPlanetFill.value;
     const sunCol = shipAmbient.uShipSunColor.value;
     // When parked on the ground (Layer 0), world hemi/ambient already illuminate
     // the hull; scale the custom hull hemisphere to act only as subtle directional
@@ -505,6 +510,20 @@ export class Ship {
       planetCol.r += lightingFrame.groundBounce.r * 0.45 * air;
       planetCol.g += lightingFrame.groundBounce.g * 0.45 * air;
       planetCol.b += lightingFrame.groundBounce.b * 0.45 * air;
+      // What the hull's paint receives from the planet. A sunlit world, from
+      // orbit or from the air above it, lights a face turned toward it nearly as
+      // strongly as the sun lights a raked one; planetShine alone is far short of
+      // that because it carries no sun intensity, and its hue ignores the cloud
+      // deck. Parked, the hull stands over its own shadow.
+      const shine = lightingFrame.planetShine;
+      const shineLuma = shine.r * 0.21 + shine.g * 0.72 + shine.b * 0.07;
+      const lift = shineLuma > 1e-5
+        ? parkedScale * PLANET_FILL_CAP * (1 - Math.exp(-shineLuma * PLANET_FILL_GAIN / PLANET_FILL_CAP)) / shineLuma : 0;
+      planetFill.setRGB(
+        planetCol.r + (shine.r + shineLuma) * 0.5 * lift,
+        planetCol.g + (shine.g + shineLuma) * 0.5 * lift,
+        planetCol.b + (shine.b + shineLuma) * 0.5 * lift,
+      );
       // Direct solar/star radiance entering the canopy glass
       const sunGain = Math.min(2.4, lightingFrame.keyIntensity * (air > 0.05 ? 0.52 : 0.42));
       sunCol.copy(lightingFrame.keyColor).multiplyScalar(sunGain);
@@ -526,6 +545,7 @@ export class Ship {
     ground.setRGB((0.008 + shine * 0.26) * parkedScale, (0.010 + shine * 0.24) * parkedScale, (0.014 + shine * 0.22) * parkedScale);
     winSky.setRGB(0.012 + air * 0.24, 0.016 + air * 0.30, 0.024 + air * 0.40);
     planetCol.setRGB(shine * 0.28, shine * 0.32, shine * 0.38);
+    planetFill.copy(planetCol);
     sunCol.setRGB(day * 0.85, day * 0.80, day * 0.72);
   }
 
