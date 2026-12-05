@@ -15,7 +15,7 @@ import { applyInteriorIrradiance, bakeInteriorIrradiance } from './halcyon/gfx/i
 import { applyProbeParallax, probeFrame } from './halcyon/gfx/probe-parallax.js';
 import { SHIPS } from './halcyon/ship/registry.js';
 import { setMaterialEnvironmentIntensity } from './pbr-materials.js';
-import { SEAT_SLIDE, seatSlideAt, seatTurnAt } from './ship-view.js';
+import { CHASE_MOUNT_Y, CHASE_MOUNT_Z, SEAT_SLIDE, seatSlideAt, seatTurnAt } from './ship-view.js';
 
 const Y = new THREE.Vector3(0, 1, 0);
 const X = new THREE.Vector3(1, 0, 0);
@@ -188,6 +188,7 @@ export class Ship {
     g.layers.set(SHIP_FOREGROUND_LAYER);
     this.group = g;
     this.foregroundOnly = true;
+    this.flightFormationBlend = 1;
     scene.add(g);
 
     this.smQuat = new THREE.Quaternion();
@@ -1064,8 +1065,7 @@ export class Ship {
     const foregroundOnly = ['space', 'flyto', 'warp', 'takeoff'].includes(state)
       || (this.hoverMode === 'high' && ['landing', 'landed', 'shipwalk'].includes(state))
       || (state === 'shipwalk' && !this.parkedPosUniv)
-      || (scriptedHull && state !== 'landing')
-      || (state === 'landing' && this.parkAmt < 0.58);
+      || scriptedHull;
     this.setForegroundOnly(foregroundOnly);
 
     // The hull's mass response is driven by raw pilot intent, never by speed
@@ -1126,11 +1126,16 @@ export class Ship {
     // vertical mass instead of wide-angle pancake compression.
     const rumbleT = this.animT ?? 0;
     const rumbleAmp = Math.max(0, this.thrustPose - 0.35) * 0.022;
-    _sv.copy(_sf).multiplyScalar(41.0 + this.thrustPose * 4.2 - this.brakePose * 2.1)
-      .addScaledVector(_su, -6.2 - this.thrustPose * 0.14 + Math.sin(rumbleT * 43.0) * rumbleAmp);
+    // Ease the flight-only offsets in after takeoff releases the authored hull.
+    const formation = THREE.MathUtils.smootherstep(this.flightFormationBlend, 0, 1);
+    if (state === 'space' && this.flightFormationBlend < 1) {
+      this.flightFormationBlend = Math.min(1, this.flightFormationBlend + dt / 0.48);
+    }
+    _sv.copy(_sf).multiplyScalar(CHASE_MOUNT_Z + (this.thrustPose * 4.2 - this.brakePose * 2.1) * formation)
+      .addScaledVector(_su, -CHASE_MOUNT_Y + (-this.thrustPose * 0.14 + Math.sin(rumbleT * 43.0) * rumbleAmp) * formation);
     _sr.set(1, 0, 0).applyQuaternion(nav.quat);
-    _sv.addScaledVector(_sr, -this.lookYaw * 3.2 + this.slipOffsetX + Math.sin(rumbleT * 37.0) * rumbleAmp)
-      .addScaledVector(_su, this.lookPitch * 2.4 + this.slipOffsetY);
+    _sv.addScaledVector(_sr, (-this.lookYaw * 3.2 + this.slipOffsetX + Math.sin(rumbleT * 37.0) * rumbleAmp) * formation)
+      .addScaledVector(_su, (this.lookPitch * 2.4 + this.slipOffsetY) * formation);
     // Start cinematic: slide in from off-screen until the offset decays to 0.
     if (this.introOffset) {
       _sv.addScaledVector(_sr, this.introOffset.x)
@@ -1138,9 +1143,9 @@ export class Ship {
         .addScaledVector(_sf, this.introOffset.z);
     }
     const formQuat = _sq2.copy(nav.quat)
-      .multiply(_sq.setFromAxisAngle(Y, this.lookYaw + this.turnLagYaw))
-      .multiply(_sq.setFromAxisAngle(X, this.lookPitch + this.turnLagPitch + this.thrustPose * 0.022 - this.brakePose * 0.018))
-      .multiply(_sq.setFromAxisAngle(_sr.set(0, 0, 1), this.roll + this.turnLagBank));
+      .multiply(_sq.setFromAxisAngle(Y, (this.lookYaw + this.turnLagYaw) * formation))
+      .multiply(_sq.setFromAxisAngle(X, (this.lookPitch + this.turnLagPitch + this.thrustPose * 0.022 - this.brakePose * 0.018) * formation))
+      .multiply(_sq.setFromAxisAngle(_sr.set(0, 0, 1), (this.roll + this.turnLagBank) * formation));
 
     if (scriptedHull) {
       // During landing and liftoff the hull follows an authored planet-local

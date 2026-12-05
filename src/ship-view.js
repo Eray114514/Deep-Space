@@ -22,6 +22,8 @@ const smoothstep = THREE.MathUtils.smoothstep;
 const damp = (a, b, l, dt) => THREE.MathUtils.lerp(a, b, 1 - Math.exp(-l * dt));
 const TWO_PI = Math.PI * 2;
 const wrapAnglePi = (a) => ((((a + Math.PI) % TWO_PI) + TWO_PI) % TWO_PI) - Math.PI;
+export const CHASE_MOUNT_Y = 6.2;
+export const CHASE_MOUNT_Z = 41.0;
 /** seconds the sit / stand camera move takes */
 const SEAT_MOVE = 4.6;
 /* Leaving the seat, as fractions of SEAT_MOVE (sitting down runs it backwards):
@@ -818,7 +820,7 @@ export class ShipView {
     const pivotY = 1.2, pivotZ = -1.5;
     let localP, localQ;
     if (Math.abs(yaw) < 1e-4 && Math.abs(pitch) < 1e-4) {
-      localP = new THREE.Vector3(0, pivotY + 5.0 * zoom, pivotZ + 42.5 * zoom);
+      localP = new THREE.Vector3(0, CHASE_MOUNT_Y, CHASE_MOUNT_Z).multiplyScalar(zoom);
       localQ = new THREE.Quaternion();
     } else {
       const dist = 36.0 * zoom;

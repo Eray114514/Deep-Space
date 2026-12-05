@@ -9,6 +9,7 @@
 //     a forked nose skid and independent port/starboard main oleos.
 
 import * as THREE from 'three';
+import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from './ship-view.js';
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
@@ -1024,30 +1025,30 @@ export function createTakeoffSequence({
     .applyQuaternion(shipStartLocalQuat).normalize();
 
   const wasHover = Boolean(ship.hoverMode);
+  const startView = shipView.viewMode;
   const camStartShip = shipView.captureShipLocalCamera();
-  const duration = wasHover ? 2.10 : 2.55;
-  const maxLift = wasHover ? 72 : 96;
-  const maxSurge = wasHover ? 168 : 148;
+  const duration = wasHover ? 0.85 : 2.55;
+  const maxLift = wasHover ? 0 : 96;
+  const maxSurge = wasHover ? 0 : 148;
+  const surgeStart = 0.15;
 
   const shipLocal = new THREE.Vector3();
   const shipWorld = new THREE.Vector3();
   const shipLocalQuat = new THREE.Quaternion();
   const shipWorldQuat = new THREE.Quaternion();
-  const prevShipLocal = shipStartLocal.clone();
-  const lastVelLocal = new THREE.Vector3();
+  const releaseVelocity = upLocal.clone().multiplyScalar(maxLift * 2.4 / duration)
+    .addScaledVector(forwardLocal, maxSurge * 2.4 / (duration * (1 - surgeStart)));
 
-  function step(k, dt = 1 / 60) {
-    const liftK = Math.pow(smoothstep(k, 0, 1), 2.05);
-    const surgeK = Math.pow(smoothstep(k, wasHover ? 0.04 : 0.15, 1), 2.05);
-    const pitchAngle = 0.20 * smoothstep(k, 0.06, 0.56);
+  // Both axes start at rest and have a continuous velocity at flight release.
+  const travel = (u) => u * u * (0.6 + 0.4 * u);
+  function step(k) {
+    const liftK = travel(k);
+    const surgeK = travel(Math.max(0, (k - surgeStart) / (1 - surgeStart)));
+    const pitchAngle = wasHover ? 0 : 0.20 * smoothstep(k, 0.06, 0.56);
 
-    prevShipLocal.copy(shipLocal);
     shipLocal.copy(shipStartLocal)
       .addScaledVector(upLocal, maxLift * liftK)
       .addScaledVector(forwardLocal, maxSurge * surgeK);
-    if (k > 0.02 && dt > 1e-4) {
-      lastVelLocal.copy(shipLocal).sub(prevShipLocal).multiplyScalar(1 / dt);
-    }
 
     shipLocalQuat.copy(shipStartLocalQuat)
       .multiply(_q1.setFromAxisAngle(X_AXIS, pitchAngle)).normalize();
@@ -1057,25 +1058,19 @@ export function createTakeoffSequence({
     const gearProgress = wasHover ? 0 : (1 - smoothstep(k, 0.14, 0.78));
     ship.setLandingPose(shipWorld, shipWorldQuat, gearProgress);
 
-    const settleStart = smootherstep01(k / 0.42);
-    if (shipView.parkedCamBlend < 1) {
-      shipView.evalParkedCameraLocal(null, _v1, _q2);
-    } else if (shipView.isCockpit()) {
+    const settleStart = smootherstep01(k / (wasHover ? 1 : 0.65));
+    if (shipView.isCockpit()) {
       const gPush = Math.sin(Math.PI * k) * 0.042;
       _v1.set(0, D.eyeY, D.eyeZ + gPush);
-      _q2.identity();
-      if (settleStart < 1) {
-        _v1.lerpVectors(camStartShip.p, _v1, settleStart);
-        _q2.slerpQuaternions(camStartShip.q, _q2, settleStart);
-      }
     } else {
-      const lunge = Math.sin(Math.PI * smoothstep(k, 0.08, 0.98));
-      _v1.set(0, 6.5 - lunge * 0.32, 30 + lunge * 2.8);
-      _q2.identity();
-      if (settleStart < 1) {
-        _v1.lerpVectors(camStartShip.p, _v1, settleStart);
-        _q2.slerpQuaternions(camStartShip.q, _q2, settleStart);
-      }
+      const lunge = wasHover ? 0 : Math.sin(Math.PI * smoothstep(k, 0.08, 0.98));
+      _v1.set(0, CHASE_MOUNT_Y - lunge * 0.32, CHASE_MOUNT_Z + lunge * 2.8)
+        .multiplyScalar(shipView.chaseZoom);
+    }
+    _q2.identity();
+    if (shipView.viewMode === startView && settleStart < 1) {
+      _v1.lerpVectors(camStartShip.p, _v1, settleStart);
+      _q2.slerp(camStartShip.q, 1 - settleStart);
     }
 
     _v4.copy(_v1).applyQuaternion(shipLocalQuat).add(shipLocal);
@@ -1092,24 +1087,20 @@ export function createTakeoffSequence({
   }
 
   function finish() {
-    step(1, 1 / 60);
     shipView.parkedCamBlend = 1;
     shipView.parkedOrbitYaw = 0;
     shipView.parkedOrbitPitch = 0;
     if (shipView.isCockpit()) {
       _v1.set(0, D.eyeY, D.eyeZ).applyQuaternion(shipWorldQuat).add(shipWorld);
     } else {
-      _v1.set(0, 6.5, 30).applyQuaternion(shipWorldQuat).add(shipWorld);
+      // Flight applies zoom around the hull after navigation is placed.
+      _v1.set(0, CHASE_MOUNT_Y, CHASE_MOUNT_Z).applyQuaternion(shipWorldQuat).add(shipWorld);
+      ship.flightFormationBlend = 0;
     }
     nav.pos.copy(_v1);
     nav.quat.copy(shipWorldQuat);
 
-    if (lastVelLocal.lengthSq() > 1) {
-      planet.localOffsetToWorld(lastVelLocal, nav.vel);
-    } else {
-      _v2.copy(upLocal).multiplyScalar(68).addScaledVector(forwardLocal, 112);
-      planet.localOffsetToWorld(_v2, nav.vel);
-    }
+    planet.localOffsetToWorld(releaseVelocity, nav.vel);
   }
 
   return { duration, step, finish };
