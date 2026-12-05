@@ -164,6 +164,8 @@ export const shipAmbient = {
   uShipSunColor: { value: new THREE.Color(0, 0, 0) },
   uShipPlanetDirWorld: { value: new THREE.Vector3(0, -1, 0) },
   uShipPlanetColor: { value: new THREE.Color(0, 0, 0) },
+  /* light the nearby planet throws back onto the hull's paint (radiance per unit albedo) */
+  uShipPlanetFill: { value: new THREE.Color(0, 0, 0) },
   /* cosine of the nearest planet's angular radius seen from the ship (>1: none) */
   uShipPlanetCos: { value: 1.01 },
   uShipWinSky: { value: new THREE.Color(0.01, 0.015, 0.022) },
@@ -308,6 +310,7 @@ uniform vec3 uShipSunDirWorld;
 uniform vec3 uShipSunColor;
 uniform vec3 uShipPlanetDirWorld;
 uniform vec3 uShipPlanetColor;
+uniform vec3 uShipPlanetFill;
 uniform float uShipPlanetCos;
 uniform vec3 uShipWinSky;
 uniform vec3 uShipUpWorld;
@@ -523,6 +526,10 @@ ${RELIEF_LIB}`)
     float disc = smoothstep(uShipPlanetCos - width, uShipPlanetCos + width, dot(R, planetV));
     float F = 0.04 + 0.96 * pow(1.0 - saturate(dot(geometryClearcoatNormal, V)), 5.0);
     clearcoatSpecularIndirect += uShipPlanetColor * disc * F * (1.0 - vShipPaint.b * 0.48);
+    // The planet is a wide source: faces turned partly away from it still see its limb.
+    float planetFill = saturate((dot(normal, planetV) + 0.35) / 1.35);
+    reflectedLight.indirectDiffuse += material.diffuseContribution * uShipPlanetFill * planetFill
+      * (1.0 - shipGroove * 0.72) * (1.0 - vShipPaint.b * 0.48);
   }` : `#include <lights_fragment_end>
   {
     vec3 V = normalize(vViewPosition);
@@ -543,8 +550,8 @@ ${RELIEF_LIB}`)
     reflectedLight.indirectSpecular += specIrr * F * roughAtten * 0.95;
     /* Directional planetary albedo reflection on exterior hull bevels & nacelles */
     vec3 planetV = normalize((viewMatrix * vec4(uShipPlanetDirWorld, 0.0)).xyz);
-    ${spec.planetDiffuse ? `float planetDiffuse = saturate(dot(N, planetV));
-    reflectedLight.indirectDiffuse += material.diffuseContribution * uShipPlanetColor * planetDiffuse * occ;` : ''}
+    ${spec.planetDiffuse ? `float planetDiffuse = saturate((dot(N, planetV) + 0.35) / 1.35);
+    reflectedLight.indirectDiffuse += material.diffuseContribution * uShipPlanetFill * planetDiffuse * occ;` : ''}
     float pBroad = pow(saturate(dot(R, planetV) * 0.5 + 0.5), mix(9.0, 2.2, material.roughness));
     reflectedLight.indirectSpecular += uShipPlanetColor * F * pBroad * roughAtten * 0.55 * occ;
     #ifdef USE_CLEARCOAT
@@ -557,7 +564,7 @@ ${RELIEF_LIB}`)
     #endif
   }`);
   };
-  material.customProgramCacheKey = () => `halcyon-surface-15|${name}|${JSON.stringify(spec)}`;
+  material.customProgramCacheKey = () => `halcyon-surface-16|${name}|${JSON.stringify(spec)}`;
   /* three's Material.clone() does not carry onBeforeCompile, and the ship's
      radiance zones clone every interior material — keep the finish on the copy */
   const baseClone = Object.getPrototypeOf(material).clone;

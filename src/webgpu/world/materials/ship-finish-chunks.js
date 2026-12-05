@@ -310,6 +310,10 @@ export function shipFinish(spec) {
     let disc = smoothstep(U.uShipPlanetCos - width, U.uShipPlanetCos + width, dot(R, planetV));
     let F = 0.04 + 0.96 * pow(1.0 - saturate(dot(geometryClearcoatNormal, V)), 5.0);
     clearcoatSpecularIndirect += U.uShipPlanetColor * disc * F * (1.0 - vShipPaint.b * 0.48);
+    // The planet is a wide source: faces turned partly away from it still see its limb.
+    let planetFill = saturate((dot(normal, planetV) + 0.35) / 1.35);
+    reflectedLight.indirectDiffuse += material.diffuseContribution * U.uShipPlanetFill * planetFill
+      * (1.0 - shipGroove * 0.72) * (1.0 - vShipPaint.b * 0.48);
   }` : `
   {
     var V = normalize(vViewPosition);
@@ -330,8 +334,8 @@ export function shipFinish(spec) {
     reflectedLight.indirectSpecular += specIrr * F * roughAtten * 0.95;
     /* Directional planetary albedo reflection on exterior hull bevels & nacelles */
     var planetV = normalize((frame.viewMatrix * vec4f(U.uShipPlanetDirWorld, 0.0)).xyz);
-    ${spec.planetDiffuse ? `let planetDiffuse = saturate(dot(N, planetV));
-    reflectedLight.indirectDiffuse += material.diffuseContribution * U.uShipPlanetColor * planetDiffuse * occ;` : ''}
+    ${spec.planetDiffuse ? `let planetDiffuse = saturate((dot(N, planetV) + 0.35) / 1.35);
+    reflectedLight.indirectDiffuse += material.diffuseContribution * U.uShipPlanetFill * planetDiffuse * occ;` : ''}
     var pBroad = pow(saturate(dot(R, planetV) * 0.5 + 0.5), mix(9.0, 2.2, material.roughness));
     reflectedLight.indirectSpecular += U.uShipPlanetColor * F * pBroad * roughAtten * 0.55 * occ;
     if (U.clearcoat > 0.0) {
