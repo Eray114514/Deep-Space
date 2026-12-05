@@ -344,7 +344,8 @@ struct VOut {
         base *= 0.9 + 0.2 * terrainField(vLocalPos.yxz * 0.00017 + 9.1);
         let wetW = smoothstep(0.46, 0.7, moisture);
         base = mix(base, base * vec3f(0.72, 0.9, 0.78), wetW * 0.6);
-        landForest = clamp(max(smoothstep(0.20, 0.66, vExtra.w) * (1.0 - chill), forestW * 0.8), 0.0, 1.0);
+        // litter lies where the trees stand, which is the cover the tree field plants by
+        landForest = clamp(smoothstep(0.26, 0.72, vExtra.w) * (1.0 - chill), 0.0, 1.0);
         landDry = clamp(dryW * 0.25 + aridW + chill * 0.6, 0.0, 1.0);
       } else {
         base *= 0.86 + 0.28 * moisture;
@@ -626,6 +627,7 @@ struct VOut {
     let faceN = normalize(vLocalNrm);
     let grazing = 1.0 - smoothstep(0.06, 0.30, abs(dot(normalize(terrainDetailPosition()), faceN)));
     let farK = U.uNearReady * U.uEarthLike * (1.0 - smoothstep(2500.0, 9000.0, viewDist));
+    var sward = 0.0;
     if (nearK > 0.001 || farK > 0.001) {
       let underwater = U.uHasSea > 0.5 && hgt < U.uT0;
       let rockW = smoothstep(U.uSlopeLo, U.uSlopeHi, slope);
@@ -641,14 +643,18 @@ struct VOut {
         lw[NEAR_SCREE] += ground * 0.3;
       } else if (U.uEarthLike > 0.5) {
         let veg = ground * (1.0 - gSand);
-        let open = veg * (1.0 - landForest);
+        // Under an open wood the floor is turf with drifts of litter; only a
+        // close stand buries it.
+        let litter = landForest * smoothstep(0.30, 0.62, patchField * 0.55 + landForest * 0.5);
+        let open = veg * (1.0 - litter);
         let green = open * (1.0 - landDry);
         let soil = clamp(smoothstep(0.60, 0.74, patchField) * 0.7 + (1.0 - gMeadow) * 0.3, 0.0, 1.0);
         lw[NEAR_SAND] = ground * gSand;
-        lw[NEAR_LITTER] = veg * landForest;
+        lw[NEAR_LITTER] = veg * litter;
         lw[NEAR_DRY] = open * landDry;
         lw[NEAR_SOIL] = green * soil;
         lw[NEAR_TURF] = green * (1.0 - soil);
+        sward = lw[NEAR_TURF] * (1.0 - gSnowW);
       } else {
         let stony = smoothstep(0.35, 0.65, patchField) * 0.6;
         lw[NEAR_SCREE] += ground * stony;
@@ -799,6 +805,11 @@ struct VOut {
       relief *= min(1.0, 3.0 / max(length(relief), 1e-4));
       gScanSlope += vec2f(relief.x, -relief.y) * nearK;
       }
+      // Along the ground a meadow shows its blades, not the thatch between
+      // them: past the reach of the planted grass the turf takes the look
+      // the blades had, so the sward does not end at a line.
+      let blades = sward * grazing * smoothstep(20.0, 90.0, viewDist) * farK;
+      diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), vec3f(0.88, 0.90, 0.74), blades), diffuseColor.a);
     }
   }
   var roughnessFactor = U.roughness;
