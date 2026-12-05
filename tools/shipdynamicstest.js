@@ -55,7 +55,10 @@ const stance = (x,z,yaw,pitch) => page.evaluate(([x,z,yaw,pitch]) => {
   v.walkPitch=pitch;
 }, [x,z,yaw,pitch]);
 try {
-  await openTestGame(page, `http://127.0.0.1:${port}/?renderer=webgl&nohero=1&nolock=1&farflora=0&buildms=25`);
+  // SHIP_ASSETS=test-results/x/ runs the route against another ship build (halcyon.glb + probes).
+  const shipAssets = process.env.SHIP_ASSETS
+    ? `&shipassets=/${process.env.SHIP_ASSETS.replace(/^\/+|\/+$/g, '')}/` : '';
+  await openTestGame(page, `http://127.0.0.1:${port}/?renderer=webgl&nohero=1&nolock=1&farflora=0&buildms=25${shipAssets}`);
   await shot('01-chase');
   await page.keyboard.press('KeyV');
   await wait(() => NMS.shipViewState().viewMode==='cockpit' && NMS.shipViewState().viewBlend>=.999);
