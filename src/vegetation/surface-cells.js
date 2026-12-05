@@ -96,7 +96,7 @@ function cornerHeight(field,p,face,x,y,n,out) {
   return h;
 }
 
-function direction(face,x,y,n,out) {
+export function direction(face,x,y,n,out) {
   const axis = face >> 1;
   out.setComponent(axis,face & 1 ? -1 : 1);
   out.setComponent((axis+1)%3,Math.tan((2*x/n-1)*quarter));
@@ -104,7 +104,7 @@ function direction(face,x,y,n,out) {
   return out.normalize();
 }
 
-function discover(up,planet,size,radius) {
+export function discover(up,planet,size,radius) {
   const n = Math.ceil(planet.R * Math.PI / (2*size));
   const reach = (radius+size*1.5)/planet.R;
   const cells = [];

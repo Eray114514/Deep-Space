@@ -18,6 +18,7 @@ import { PULSE_TIMING, emptyTransitChannels, pulseChannels, pulseChargeFromHold,
 import { setStarflowViewport, starflowUniforms } from './starflow.js';
 import { Scatter } from './scatter.js';
 import { FarFlora } from './farflora.js';
+import { RockField } from './rock-field.js';
 import { GpuScatter, GpuFarFlora } from './vegetation/gpu-field.js';
 import { updatePlantFootprints } from './vegetation/plant-footprints.js';
 import { createSurfaceWarmupScene } from './surface-warmup.js';
@@ -1435,6 +1436,8 @@ const farFlora = new (gpuVegetation ? GpuFarFlora : FarFlora)({
   density: QUALITY_PROFILE.treeDensity,
   streamBudgetMs: QUALITY_LOW ? 0.85 : 1.25,
 });
+// scanned stones, boulders and crags (?rocks=0 leaves the ground bare)
+const rockField = new RockField({ reach: QUALITY_LOW ? 0.65 : 1, streamBudgetMs: QUALITY_LOW ? 0.6 : 1 });
 const skyDome = new SkyDome(scene);
 const weatherEffects = new WeatherEffects(scene);
 const underwaterEffects = new UnderwaterSystem();
@@ -1850,6 +1853,7 @@ const walkCtl = new WalkControls(renderer.domElement, {
   resolveCollision: (ctl, prev) => {
     resolveParkedShipCollision(ctl, prev);
     farFlora.resolveTrees?.(ctl);
+    rockField.resolveWalk(ctl);
     surfaceGameplay.resolveWalkCollision(ctl);
   },
   onStep: (info) => surfaceGameplay.onWalkStep({ ...info, planet: walkCtl.planet }),
@@ -6864,9 +6868,13 @@ function frame(rafTs) {
     if (FARFLORA)sceneBuildBudget.run('far',farFlora.streamBudgetMs,
       budget=>farFlora.update(nearest?.type === 'artificialHabitat' ? null : nearest, _v, nearestAlt,
         Math.max(budget, PLANT_STREAM_FLOOR_MS)));
+    sceneBuildBudget.run('rocks',rockField.streamBudgetMs,
+      budget=>rockField.update(nearest?.type === 'artificialHabitat' ? null : nearest, _v, nearestAlt,
+        Math.max(budget, PLANT_STREAM_FLOOR_MS)));
   } else {
     if (scatter.planet) scatter.clear();
     if (farFlora.planet) farFlora.clear();
+    if (rockField.planet) rockField.clear();
   }
 
   ambience(dt);
@@ -7940,6 +7948,8 @@ frame();
 window.NMS = {
   version: VERSION,
   _ff: farFlora,           // debug handle (headless diagnostics)
+  _rocks: rockField,
+  _walk: walkCtl,
   _renderer: renderer,
   _pipeline: nodePipeline,  // debug handle (headless diagnostics)
   _THREE: THREE,
