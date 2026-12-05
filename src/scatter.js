@@ -33,7 +33,7 @@ export const SCATTER_ENABLED = true;
 
 // wind strength per prop kind (0 = rigid)
 const SWAY = {
-  grass: 0.08, grassNear: 0.09, grassMid: 0.075, grassFar: 0.055,
+  grass: 0.08, grassNear: 0.09, grassMid: 0.075, grassFar: 0.055, grassWide: 0.05,
   shrub: 0.05,
 };
 
@@ -43,7 +43,7 @@ const DEFAULT_RANGE = 5;     // overridden by the central quality profile
 // that saturates its cap renders an anchor-dependent subset, which shows
 // up as props sliding around while you walk
 const CAPS = {
-  grassNear: 14000, grassMid: 30000, grassFar: 60000,
+  grassNear: 14000, grassMid: 30000, grassFar: 60000, grassWide: 60000,
   shrub: 5000, default: 2000,
 };
 export function capFor(kind) { return CAPS[kind] ?? CAPS.default; }
@@ -157,20 +157,7 @@ export class Scatter {
       im.customDepthMaterial.map = this.flora.trees.atlas;
       im.customDepthMaterial.alphaTest = 0.22;
     }
-    for (const [kind, geometryKey] of GRASS_LODS) {
-      // Grass blades use Lambertian diffuse + custom sunlit backlit translucency
-      // in applyWindSway: avoids dielectric GGX grazing Fresnel turning blades
-      // pure white when looking toward a low golden-hour sun, and halves cost.
-      let mat = new THREE.MeshLambertMaterial({
-        color: 0xffffff, vertexColors: true, side: THREE.DoubleSide,
-      });
-      // Grass is a paper-thin blade but both sides represent the same upward
-      // leaf surface.  Tell both renderer paths not to invert its lighting
-      // normal on back faces.
-      mat = applyWindSway(mat, SWAY[kind], true, this.frame);
-      const im = this.addMesh(planet, kind, this.flora[geometryKey], mat);
-      im.castShadow = false;
-    }
+    for (const [kind, geometryKey] of GRASS_LODS) this.addGrass(planet, kind, this.flora[geometryKey]);
     for (const kind in this.meshes) {
       const cap = capFor(kind);
       const im = this.meshes[kind];
@@ -182,6 +169,22 @@ export class Scatter {
       };
     }
     this.lastKey = '';
+  }
+
+  addGrass(planet, kind, geometry, frame = this.frame) {
+    // Grass blades use Lambertian diffuse + custom sunlit backlit translucency
+    // in applyWindSway: avoids dielectric GGX grazing Fresnel turning blades
+    // pure white when looking toward a low golden-hour sun, and halves cost.
+    let mat = new THREE.MeshLambertMaterial({
+      color: 0xffffff, vertexColors: true, side: THREE.DoubleSide,
+    });
+    // Grass is a paper-thin blade but both sides represent the same upward
+    // leaf surface.  Tell both renderer paths not to invert its lighting
+    // normal on back faces.
+    mat = applyWindSway(mat, SWAY[kind], true, frame);
+    const im = this.addMesh(planet, kind, geometry, mat, frame);
+    im.castShadow = false;
+    return im;
   }
 
   addMesh(planet, kind, geo, mat, frame = this.frame) {

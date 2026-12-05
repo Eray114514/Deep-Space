@@ -68,11 +68,17 @@ const FLOWERS = {
 // rows: heights along a blade that carry a pair of vertices (then one tip vertex);
 // arched blades (lean above `arch`) get the extra row so the arc stays smooth.
 const LEVELS = {
-  near: { tufts: 8, blades: [4, 7], rows: [0, 0.5], archRows: [0, 0.42, 0.75], arch: 0.6, width: [0.015, 0.022],
-    under: 18, underRows: [0, 0.5], rosette: 2, clover: true, flower: true },
-  mid: { tufts: 3, blades: [4, 6], rows: [0, 0.5], archRows: [0, 0.5], arch: 1, width: [0.023, 0.034],
-    under: 8, underRows: [0], rosette: 1, clover: false, flower: false },
-  far: { tufts: 2, blades: [2, 3], rows: [0, 0.5], archRows: [0, 0.5], arch: 1, width: [0.038, 0.054],
+  near: { tufts: 13, blades: [4, 7], rows: [0, 0.5], archRows: [0, 0.42, 0.75], arch: 0.6, width: [0.016, 0.024],
+    under: 34, underRows: [0, 0.5], rosette: 2, clover: true, flower: true },
+  mid: { tufts: 7, blades: [4, 6], rows: [0, 0.5], archRows: [0, 0.5], arch: 1, width: [0.024, 0.036],
+    under: 14, underRows: [0], rosette: 1, clover: false, flower: false },
+  // far blades are single wide triangles: past 25 m only their number and
+  // their colour are seen, and it is their number that closes the sward
+  far: { tufts: 6, blades: [3, 4], rows: [0], archRows: [0], arch: 1, width: [0.05, 0.07],
+    under: 0, underRows: [0], rosette: 0, clover: false, flower: false },
+  // the sward past the planted ring, seen from a ship: one patch stands for
+  // three metres of meadow, a few dozen blades as broad as a hand
+  wide: { tufts: 11, blades: [3, 4], rows: [0], archRows: [0], arch: 1, width: [0.15, 0.21], spread: 1.5,
     under: 0, underRows: [0], rosette: 0, clover: false, flower: false },
 };
 
@@ -119,7 +125,7 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
   const level = LEVELS[levelName];
   const range = (r) => r[0] + (r[1] - r[0]) * rng();
   const b = new Builder();
-  const spread = 0.42;
+  const spread = level.spread || 0.42;
   const meanTop = (breed.height[0] + breed.height[1]) * 0.5;
 
   // colour sets as multipliers about their weighted mean (the instance tint is
@@ -193,7 +199,7 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
       const angle = rng() * Math.PI * 2;
       const reach = Math.sqrt(rng());
       const out = [Math.cos(angle), 0, Math.sin(angle)];
-      const root = add(add(centre, scale(out, reach * 0.06)), [0, -0.02, 0]);
+      const root = add(add(centre, scale(out, reach * 0.06 * spread / 0.42)), [0, -0.02, 0]);
       const swing = (rng() * 2 - 1) * 0.7;
       const bend = [Math.cos(angle + swing), 0, Math.sin(angle + swing)];
       const lean = Math.min(0.9, breed.lean[0] + (breed.lean[1] - breed.lean[0]) * (reach * 0.6 + rng() * 0.4));
