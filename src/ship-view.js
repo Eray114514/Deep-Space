@@ -28,6 +28,10 @@ const SEAT_MOVE = 1.29;
 export const SHIP_WALK_EYE_HEIGHT = 1.70;
 /** maximum cargo-ramp swing (rad); ground contact limits the rotation from the aft-belly closed pose */
 export const RAMP_MAX_SWING = 1.40;
+// The aft door is a pressure door weighing tonnes: the seal bleeds down and
+// the latches withdraw before anything moves, and the stroke takes seconds.
+export const RAMP_TRAVEL_SECONDS = 5.2;
+export const RAMP_SEAL_DWELL = 0.13;
 /** unified in-flight free-look tuning constants */
 export const FREE_LOOK_CONFIG = {
   cockpitYawMax: 2.6,
@@ -527,7 +531,7 @@ export class ShipView {
 
   rampSwing() {
     const max = Math.max(1e-4, this.rampMax ?? 1);
-    const u = clamp(this.rampT / max, 0, 1);
+    const u = clamp((this.rampT / max - RAMP_SEAL_DWELL) / (1 - RAMP_SEAL_DWELL), 0, 1);
     return smootherstep01(u) * max;
   }
 
@@ -812,7 +816,7 @@ export class ShipView {
     /* ramp: S-curve hydraulic actuator, with a planet-local ground clamp while parked */
     this.rampMax = landed ? this.groundClampedRampMax() : 1;
     const target = Math.min(this.rampTarget, this.rampMax);
-    const step = dt / 1.10;
+    const step = dt / RAMP_TRAVEL_SECONDS;
     if (this.rampT < target) this.rampT = Math.min(target, this.rampT + step);
     else if (this.rampT > target) this.rampT = Math.max(target, this.rampT - step);
     const swing = this.rampSwing();
@@ -821,8 +825,14 @@ export class ShipView {
     }
     const plug = this.ship.ext?.pressurePlug;
     if (plug) {
-      if (plug.userData.closedY === undefined) plug.userData.closedY = plug.position.y;
-      const angle = Math.PI / 2 * smootherstep01(clamp(swing / 0.60, 0, 1));
+      if (plug.userData.closedY === undefined) {
+        plug.userData.closedY = plug.position.y;
+        plug.userData.closedZ = plug.position.z;
+      }
+      // The leaf first backs off its seat into the hold, then rides its jamb
+      // posts up under the roof; the ramp follows a beat behind it.
+      plug.position.z = plug.userData.closedZ - 0.07 * smootherstep01(clamp(swing / 0.05, 0, 1));
+      const angle = Math.PI / 2 * smootherstep01(clamp((swing - 0.03) / 0.84, 0, 1));
       // Roll the leaf under the fixed roof. Its top stays below the pressure
       // lintel throughout the stroke, including when viewed from above.
       plug.rotation.x = -angle;

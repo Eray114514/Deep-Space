@@ -930,14 +930,19 @@ export class Ship {
     const walking = !!view?.shipwalk;
     const p = view?.walkPos;
     for (const door of this.int.doors || []) {
-      const near = walking && p && Math.hypot(p.x, p.z - door.position.z) < 2.1;
+      const near = walking && p && Math.hypot(p.x, p.z - door.position.z) < 2.7;
       if (door.userData.side > 0 && door.userData.wasNear !== undefined && near !== door.userData.wasNear) {
         this.emit(near ? 'door-open' : 'door-close', [0, 1.1, door.position.z]);
       }
       if (door.userData.side > 0) door.userData.wasNear = near;
-      const open = THREE.MathUtils.lerp(door.userData.openT ?? 0, near ? 1 : 0, 1 - Math.exp(-step * (near ? 7 : 3.5)));
-      door.userData.openT = open;
-      door.position.x = door.userData.closedX + door.userData.side * door.userData.travel * open * open * (3 - 2 * open);
+      // A pressure door: the seal lets go first, then the leaf runs on its
+      // track at a steady rate and eases into the stops.
+      const was = door.userData.openT ?? 0;
+      const openT = near ? Math.min(1, was + step / 1.25) : Math.max(0, was - step / 1.7);
+      door.userData.openT = openT;
+      const open = THREE.MathUtils.clamp((openT - 0.14) / 0.86, 0, 1);
+      door.position.x = door.userData.closedX + door.userData.side * door.userData.travel
+        * open * open * open * (open * (open * 6 - 15) + 10);
     }
     for (const fan of this.int.fans || []) fan.rotation.y += step * 11;
     // crane hook: a damped pendulum driven by the hull's apparent motion

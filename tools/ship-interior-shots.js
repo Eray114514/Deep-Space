@@ -145,6 +145,24 @@ try {
       console.log('✓', name);
     }
   }
+  // --ramp 0.5,1.5,3: frames of the aft pressure door opening, seen from the hold
+  if (flag('ramp')) {
+    if (!walks.length) {
+      await page.keyboard.press('KeyF');
+      await wait(() => NMS.shipViewState().shipwalk && NMS.shipViewState().seatT >= 0.999);
+    }
+    await page.evaluate(([x, z, yaw, pitch]) => {
+      const v = NMS._internals.shipView; v.walkPos.set(x, 0, z); v.walkYaw = yaw; v.walkPitch = pitch;
+      v.openRamp();
+    }, WALK['hold-aft']);
+    let last = 0;
+    for (const at of flag('ramp').split(',').map(Number)) {
+      await page.waitForTimeout(Math.max(0, (at - last) * 1000));
+      last = at;
+      await page.screenshot({ path: `${out}/ramp-${at.toFixed(1)}s.png` });
+      console.log('✓', `ramp-${at.toFixed(1)}s`);
+    }
+  }
 } finally {
   await browser.close();
   server.close();

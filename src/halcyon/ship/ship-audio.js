@@ -132,11 +132,22 @@ export class ShipAudio {
     switch (event.type) {
       case 'door-open':
       case 'door-close': {
+        // Cabin pressure door. Kept quiet: a breath from the seal, the leaf
+        // running on its track, a padded stop.
         const open = event.type === 'door-open';
-        tone({ from: open ? 310 : 520, to: open ? 520 : 300, duration: 0.55, gain: 0.05, type: 'sawtooth', lowpass: 900 });
-        n({ from: open ? 2600 : 900, to: open ? 700 : 2400, duration: 0.6, gain: 0.08, q: 0.7 });
-        tone({ from: 95, to: 48, duration: 0.18, gain: 0.16, delay: 0.55, lowpass: 300 });
-        n({ from: 300, to: 120, duration: 0.12, gain: 0.08, q: 1.2, delay: 0.56 });
+        if (open) {
+          n({ from: 3400, to: 2600, duration: 0.035, gain: 0.035, q: 2.2 });                       // latch
+          n({ from: 7200, to: 3600, duration: 0.42, gain: 0.040, q: 0.5, delay: 0.02 });           // seal lets go
+          tone({ from: 132, to: 158, duration: 1.05, gain: 0.020, type: 'sine', lowpass: 420, delay: 0.16, sustain: 0.8 });
+          n({ from: 1100, to: 760, duration: 1.0, gain: 0.014, q: 1.0, delay: 0.17, sustain: 0.75 });
+          tone({ from: 88, to: 52, duration: 0.16, gain: 0.07, lowpass: 240, delay: 1.20 });         // stop
+        } else {
+          tone({ from: 158, to: 126, duration: 1.45, gain: 0.018, type: 'sine', lowpass: 400, sustain: 0.85 });
+          n({ from: 820, to: 1050, duration: 1.4, gain: 0.013, q: 1.0, sustain: 0.8 });
+          tone({ from: 84, to: 46, duration: 0.20, gain: 0.10, lowpass: 230, delay: 1.46 });         // leaves meet
+          n({ from: 2800, to: 5600, duration: 0.34, gain: 0.030, q: 0.6, delay: 1.52 });             // seal takes up
+          n({ from: 3200, to: 2400, duration: 0.035, gain: 0.030, q: 2.2, delay: 1.84 });            // latch
+        }
         break;
       }
       case 'locker-open':
@@ -169,12 +180,41 @@ export class ShipAudio {
         tone({ from: 120, to: 70, duration: .075, gain: .055, lowpass: 300 });
         break;
       case 'ramp-open':
-      case 'ramp-close':
-        tone({ from: 140, to: event.type === 'ramp-open' ? 190 : 120, duration: 1.08, gain: 0.07, type: 'sawtooth', lowpass: 520 });
-        n({ from: 700, to: 500, duration: 1.06, gain: 0.04, q: 0.9 });
-        n({ from: 2400, to: 900, duration: 0.4, gain: 0.06, q: 0.7 });                 // seal hiss
-        tone({ from: 70, to: 40, duration: 0.3, gain: 0.18, delay: 1.04, lowpass: 220 });
+      case 'ramp-close': {
+        // Aft pressure door, timed to RAMP_TRAVEL_SECONDS and its seal dwell
+        // (ship-view.js). The relief valve and the latches speak first; the
+        // drive is a low hum under them, never a siren.
+        if (event.type === 'ramp-open') {
+          tone({ from: 1180, to: 1180, duration: 0.07, gain: 0.010, type: 'sine', lowpass: 4000 });              // cycle tone
+          n({ from: 2900, to: 2100, duration: 0.04, gain: 0.050, q: 2.0, delay: 0.10 });                         // latch pair
+          tone({ from: 96, to: 58, duration: 0.14, gain: 0.10, lowpass: 260, delay: 0.10 });
+          n({ from: 3000, to: 2200, duration: 0.04, gain: 0.045, q: 2.0, delay: 0.26 });
+          tone({ from: 90, to: 54, duration: 0.14, gain: 0.09, lowpass: 260, delay: 0.26 });
+          n({ from: 9000, to: 5200, duration: 0.22, gain: 0.050, q: 0.45, delay: 0.16 });                        // relief valve cracks
+          n({ from: 6400, to: 2400, duration: 1.70, gain: 0.046, q: 0.55, delay: 0.30, sustain: 0.35 });         // bleed-down
+          tone({ from: 2650, to: 1500, duration: 1.20, gain: 0.0045, type: 'sine', lowpass: 5000, delay: 0.32 }); // its whistle
+          tone({ from: 64, to: 84, duration: 4.30, gain: 0.050, type: 'sine', lowpass: 300, delay: 0.72, sustain: 0.9 });
+          tone({ from: 128, to: 168, duration: 4.30, gain: 0.012, lowpass: 520, delay: 0.72, sustain: 0.9 });
+          n({ from: 520, to: 360, duration: 4.20, gain: 0.016, q: 0.9, delay: 0.76, sustain: 0.85 });            // fluid in the lines
+          tone({ from: 70, to: 36, duration: 0.42, gain: 0.15, lowpass: 200, delay: 5.02 });                     // down on its stops
+          n({ from: 320, to: 130, duration: 0.20, gain: 0.05, q: 1.2, delay: 5.04 });
+          n({ from: 4200, to: 2600, duration: 0.30, gain: 0.014, q: 0.6, delay: 5.20 });                         // lines relax
+        } else {
+          tone({ from: 1180, to: 1180, duration: 0.07, gain: 0.010, type: 'sine', lowpass: 4000 });
+          tone({ from: 86, to: 62, duration: 4.40, gain: 0.050, type: 'sine', lowpass: 300, delay: 0.10, sustain: 0.9 });
+          tone({ from: 172, to: 124, duration: 4.40, gain: 0.012, lowpass: 520, delay: 0.10, sustain: 0.9 });
+          n({ from: 380, to: 540, duration: 4.30, gain: 0.016, q: 0.9, delay: 0.12, sustain: 0.85 });
+          tone({ from: 66, to: 34, duration: 0.45, gain: 0.17, lowpass: 200, delay: 4.50 });                     // home
+          n({ from: 300, to: 120, duration: 0.20, gain: 0.05, q: 1.2, delay: 4.52 });
+          n({ from: 2900, to: 2100, duration: 0.04, gain: 0.050, q: 2.0, delay: 4.72 });                         // latches drive in
+          tone({ from: 96, to: 58, duration: 0.14, gain: 0.10, lowpass: 260, delay: 4.72 });
+          n({ from: 3000, to: 2200, duration: 0.04, gain: 0.045, q: 2.0, delay: 4.86 });
+          tone({ from: 90, to: 54, duration: 0.14, gain: 0.09, lowpass: 260, delay: 4.86 });
+          n({ from: 2600, to: 6800, duration: 0.95, gain: 0.034, q: 0.55, delay: 4.90, sustain: 0.3 });          // seal inflates
+          tone({ from: 1180, to: 1570, duration: 0.09, gain: 0.010, type: 'sine', lowpass: 5000, delay: 5.90 });  // sealed
+        }
         break;
+      }
       case 'gear-down':
       case 'gear-up': {
         const down = event.type === 'gear-down';
@@ -189,10 +229,10 @@ export class ShipAudio {
         break;
     }
     // let the nodes go once the longest cue has rung out
-    setTimeout(() => { try { out.disconnect(); g.disconnect(); } catch { /* gone */ } }, 6500);
+    setTimeout(() => { try { out.disconnect(); g.disconnect(); } catch { /* gone */ } }, 9000);
   }
 
-  tone({ from, to, duration, gain, type = 'triangle', lowpass = 1800, delay = 0, out, t }) {
+  tone({ from, to, duration, gain, type = 'triangle', lowpass = 1800, delay = 0, sustain = 0, out, t }) {
     const ctx = this.ctx;
     const at = t + delay;
     const osc = ctx.createOscillator();
@@ -204,18 +244,21 @@ export class ShipAudio {
     filter.type = 'lowpass';
     filter.frequency.value = lowpass;
     amp.gain.setValueAtTime(0.0001, at);
-    amp.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), at + Math.min(0.04, duration * 0.2));
+    const attack = sustain ? Math.min(0.22, duration * 0.12) : Math.min(0.04, duration * 0.2);
+    amp.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), at + attack);
+    if (sustain) amp.gain.setValueAtTime(Math.max(0.0002, gain), at + Math.max(attack, duration * sustain));
     amp.gain.exponentialRampToValueAtTime(0.0001, at + duration);
     osc.connect(filter).connect(amp).connect(out);
     osc.start(at);
     osc.stop(at + duration + 0.05);
   }
 
-  noise({ from, to, duration, gain, q = 0.8, delay = 0, out, t }) {
+  noise({ from, to, duration, gain, q = 0.8, delay = 0, sustain = 0, out, t }) {
     const ctx = this.ctx;
     const at = t + delay;
     const src = ctx.createBufferSource();
     src.buffer = this.flight.noiseBuffer;
+    src.loop = true;
     src.playbackRate.value = 0.9 + ((from * 7) % 23) / 100;
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
@@ -224,7 +267,9 @@ export class ShipAudio {
     filter.frequency.exponentialRampToValueAtTime(Math.max(20, to), at + duration);
     const amp = ctx.createGain();
     amp.gain.setValueAtTime(0.0001, at);
-    amp.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), at + Math.min(0.03, duration * 0.2));
+    const attack = sustain ? Math.min(0.18, duration * 0.12) : Math.min(0.03, duration * 0.2);
+    amp.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), at + attack);
+    if (sustain) amp.gain.setValueAtTime(Math.max(0.0002, gain), at + Math.max(attack, duration * sustain));
     amp.gain.exponentialRampToValueAtTime(0.0001, at + duration);
     src.connect(filter).connect(amp).connect(out);
     src.start(at, ((from * 13) % 100) / 100);
