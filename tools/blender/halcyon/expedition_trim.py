@@ -136,17 +136,9 @@ def fitted_cabin(k):
     print_plate(k,(-2.50,1.58,-1.786),(1,0,0),(0,1,0),1.03,.515,.5,.999)
     k.box('metalDark',(1.08,.30,.042),(-2.49,1.40,1.745),bevel=.016)
     print_plate(k,(-2.49,1.40,1.770),(1,0,0),(0,1,0),1.03,.257,.251,.499)
-    # A pocket bulkhead gives the cargo bay an air seal and a visible opening cycle.
-    for s,tag in [(-1,'port'),(1,'stbd')]:
-        x=s*.47
-        k.begin('door-2-'+tag,(x,0,5.4))
-        k.box('panelGrey',(.935,2.36,.10),(x,1.18,5.40),bevel=.020,name='pocket-door')
-        k.box('panelDark',(.79,1.77,.13),(x,1.26,5.40),bevel=.026)
-        k.box('equipment-enamel',(.68,.58,.147),(x,.94,5.40),bevel=.016)
-        k.box('paintYellow',(.076,1.73,.153),(s*.13,1.25,5.40),bevel=.008)
-        for face in (-1,1):
-            k.label('PRESSURE SEAL',.047,(x,1.58,5.4+face*.077),(face,0,0),(0,1,0),'decalLight')
-        k.end()
+    # The pocket door between habitation and field bay (doors.py).
+    from .doors import pocket_door
+    pocket_door(k)
     k.box('metalDark',(.245,.31,.055),(-1.14,1.27,5.675),bevel=.014)
     k.begin('light-switch',(-1.14,1.22,5.715))
     k.box('paintYellow',(.074,.10,.047),(-1.14,1.24,5.724),bevel=.008)

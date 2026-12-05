@@ -157,40 +157,13 @@ def hab_ceiling(k):
 
 
 def airlock_leaf(k):
-    """Hold-side face of the pressure plug (its forward face is at z = 14.89).
-
-    The leaf itself is the exterior graphite; from the hold it read as a black
-    slab. These panels ride with the leaf (build_halcyon adds them to the
-    pressure-plug node) and take the cabin's baked light."""
-    z = 14.875
-    # Two door leaves split on the centreline, the clipped head panel above them.
-    for s in (-1, 1):
-        box(k, 'wallPanel', (1.90, 1.86, 0.03), (s * 0.97, 1.05, z), bevel=0.010)
-        box(k, 'wallSoft', (1.50, 0.62, 0.04), (s * 0.97, 1.32, z - 0.018), bevel=0.028, seg=3)
-        # Edge guide lights and the latch bar each side of the split.
-        k.box('lampGuide', (0.016, 1.50, 0.010), (s * 1.86, 1.05, z - 0.020), bevel=0.003)
-        box(k, 'metalDark', (0.06, 0.34, 0.05), (s * 0.12, 1.02, z - 0.03), bevel=0.012)
-    box(k, 'metalDark', (0.035, 1.90, 0.035), (0, 1.05, z - 0.012), bevel=0.008)
-    box(k, 'wallPanel', (3.10, 0.40, 0.03), (0, 2.18, z), bevel=0.010)
-    box(k, 'metalDark', (3.80, 0.08, 0.045), (0, 1.99, z - 0.01), bevel=0.012)
-    box(k, 'metalDark', (3.80, 0.14, 0.045), (0, 0.07, z - 0.01), bevel=0.010)
-    for x in (-1.2, -0.4, 0.4, 1.2):
-        k.box('paintYellow', (0.34, 0.035, 0.012), (x, 0.07, z - 0.034), bevel=0.003)
-    k.label('A I R L O C K   /   R A M P', 0.075, (0, 2.18, z - 0.016), (-1, 0, 0), (0, 1, 0), 'decalLight')
+    from .doors import airlock_leaf as leaf
+    leaf(k)
 
 
 def airlock_frame(k):
-    """Fixed surround of the airlock: the pressure frame and soffits are exterior
-    graphite, black from the hold. Jambs and a header line them; the header
-    stays above the leaf's roll (its edge never rises past y = 2.6)."""
-    z = 14.84
-    for s in (-1, 1):
-        box(k, 'wallPanel', (0.92, 2.66, 0.04), (s * 2.50, 1.33, z), bevel=0.010)
-        box(k, 'metalDark', (0.10, 2.70, 0.07), (s * 2.07, 1.35, z - 0.02), bevel=0.014)
-        k.box('lampGuide', (0.014, 2.20, 0.010), (s * 2.13, 1.20, z - 0.045), bevel=0.003)
-        box(k, 'metalDark', (0.90, 0.14, 0.06), (s * 2.50, 0.07, z - 0.015), bevel=0.010)
-    box(k, 'wallPanel', (4.30, 0.40, 0.04), (0, 2.92, z), bevel=0.010)   # stays under the roof skin (y 3.2)
-    box(k, 'metalDark', (4.30, 0.09, 0.07), (0, 2.74, z - 0.02), bevel=0.014)
+    from .doors import airlock_frame as frame
+    frame(k)
 
 
 def build(k):
