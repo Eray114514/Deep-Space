@@ -186,6 +186,8 @@ export class RockField {
     this.count = 0;
     this.turn = 0;
     this.assignedAt = 0;
+    // { planet, at, radius, amount }: ground a ship has set down on. What stood there is under it.
+    this.clearing = null;
   }
 
   setPlanet(planet) {
@@ -437,7 +439,7 @@ export class RockField {
     // The ground goes on being drawn finer after the walker has stopped, so
     // rocks standing on the ground as drawn are looked at again while they stand still.
     const settle = now - this.assignedAt > 350;
-    if ((this.dirty ? moved > 0.5 || built > 0 : settle || moved > Math.max(3, alt * 0.05)) && now - this.assignedAt > 90) {
+    if ((settle || (this.dirty ? moved > 0.5 || built > 0 : moved > Math.max(3, alt * 0.05))) && now - this.assignedAt > 90) {
       this.assignedAt = now;
       this.assign(camLocal, alt);
     }
@@ -455,6 +457,7 @@ export class RockField {
     this.close.length = 0;
     let count = 0;
     const lod = this.planet.lod, turn = this.turn = (this.turn + 1) & 7;
+    const clear = this.clearing?.planet === this.planet && this.clearing.amount > 0 ? this.clearing : null;
     for (const tier of this.tiers) {
       if (tier.cell < 100 && alt > 1800) continue;
       for (const rocks of tier.cells.values()) {
@@ -463,7 +466,12 @@ export class RockField {
           // A rock is drawn as far as it can be made out, and rises out of the
           // ground over the last stretch, far too small there to be seen doing it.
           const rim = Math.min(tier.radius, rock.reach * (rock.asset.flat ? SEEN_FLAT : SEEN));
-          const grown = 1 - smooth(rim * 0.78, rim, distance);
+          let grown = 1 - smooth(rim * 0.78, rim, distance);
+          // A ship comes down on its pad whatever lay there: rocks under the hull go into the ground as it settles.
+          if (clear && !rock.asset.flat) {
+            const from = rock.root.distanceTo(clear.at) - rock.footprint;
+            if (from < clear.radius) grown *= 1 - clear.amount * (1 - smooth(clear.radius * 0.7, clear.radius, from));
+          }
           if (grown < 0.02) continue;
           // Far ground is drawn coarser than it is walked on. A distant rock
           // stands on the ground as drawn, or it would hang over it or sink.
@@ -482,7 +490,7 @@ export class RockField {
           _colour.copy(this.tint.get(rock.asset)).multiplyScalar(rock.shade).toArray(mesh.instanceColor.array, i * 3);
           mesh.count = i + 1;
           count++;
-          if (distance < rock.reach + 40 && !rock.asset.flat && rock.reach > 0.35) this.close.push(rock);
+          if (distance < rock.reach + 40 && !rock.asset.flat && rock.reach > 0.35 && grown > 0.6) this.close.push(rock);
         }
       }
     }

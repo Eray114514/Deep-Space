@@ -6868,6 +6868,8 @@ function frame(rafTs) {
     if (FARFLORA)sceneBuildBudget.run('far',farFlora.streamBudgetMs,
       budget=>farFlora.update(nearest?.type === 'artificialHabitat' ? null : nearest, _v, nearestAlt,
         Math.max(budget, PLANT_STREAM_FLOOR_MS)));
+    rockField.clearing = ship.parkedPlanet && ship.parkedLocal && !ship.orbitalStandby
+      ? { planet: ship.parkedPlanet, at: ship.parkedLocal, radius: 15, amount: ship.parkAmt } : null;
     sceneBuildBudget.run('rocks',rockField.streamBudgetMs,
       budget=>rockField.update(nearest?.type === 'artificialHabitat' ? null : nearest, _v, nearestAlt,
         Math.max(budget, PLANT_STREAM_FLOOR_MS)));
