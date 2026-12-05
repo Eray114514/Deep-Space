@@ -104,7 +104,12 @@ if (option('site', 'meadow') === 'forest') {
     const V = p.sunDirLocal.constructor;
     const up = new V(...base), e1 = new V(-up.z, 0, up.x).normalize(), e2 = new V().crossVectors(up, e1);
     const at = (x, y) => new V().copy(up).addScaledVector(e1, x / p.R).addScaledVector(e2, y / p.R).normalize();
-    const wooded = (d) => { const h = p.height(d, p.fullMaxFreq); return p.biomeAt(d, h) === 'forest' ? h : null; };
+    // forest climate is not yet a wood: ask the cover the trees are planted by
+    const wooded = (d) => {
+      const h = p.height(d, p.fullMaxFreq);
+      return p.biomeAt(d, h) === 'forest'
+        && p.woodlandCover(d, p.landT(h), p.landMoisture(d), p.fullMaxFreq) > 0.6 ? h : null;
+    };
     for (let ring = 1; ring < 400; ring++) {
       for (let k = 0; k < 12; k++) {
         const a = k / 12 * Math.PI * 2 + ring * 0.7, r = ring * 1500;

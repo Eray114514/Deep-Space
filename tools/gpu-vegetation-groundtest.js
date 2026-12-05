@@ -12,7 +12,7 @@ const planet=new Planet({...spec,tuning,posUniv:new Vector3(),deferRoots:true});
 planet.flora={grassTint:new Color(1,1,1)};
 const data=[];
 for (const wood of [false,true]) {
-  const normal=(wood ? new Vector3(0.7197480538134877,-0.26544460214293375,0.6414841402754058)
+  const normal=(wood ? new Vector3(0.7340454700367439,-0.2613807969566355,0.6267833173440799)
     : new Vector3(853474.9674566303,-197711.81489069137,820468.3361982373)).normalize();
   const point=normal.clone().multiplyScalar(planet.R+planet.height(normal,planet.fullMaxFreq));
   const radius=wood ? 140 : 20;

@@ -11,6 +11,9 @@ const soilPoint=new THREE.Vector3();
 const soilDirection=new THREE.Vector3();
 export const GRASS_GRID=6;
 const TREE_CONTACT_FULL=500, TREE_CONTACT_END=700;
+// A grove thins out through its edge: each tree needs a cover of its own to
+// stand in it, the same spread the ground shader gives its painted crowns.
+const GROVE_COVER=0.22, GROVE_EDGE=0.36;
 const grass = { grass:360, forest:250, dryland:150, slime:135, weird:90 };
 const shrubs = { grass:0.06, forest:0.22, dryland:0.06 };
 const trees = { forest:0.62, grass:0.035, dryland:0.012, slime:0.16, weird:0.2 };
@@ -100,16 +103,34 @@ function describe(p,cell,wood,size,shrub) {
   if (shrub && !shrubs[biome]) return null;
   let cover=biome === 'forest' ? 1 : 0;
   const temperate=p.type==='lush' || p.type==='ocean';
-  if (wood && temperate) cover=p.woodlandCover(centre,p.landT(h),p.landMoisture(centre),p.fullMaxFreq);
-  if (wood && !(temperate ? cover*trees[biome] : trees[biome])) return null;
   const seed=mixBits(p.intSeed ^ Math.imul(face+1,0x4ded731) ^ Math.imul(x,0x13c6ef37) ^ Math.imul(y,0x7c15d93b));
-  // Open country carries isolated small stands. Sample their occurrence
-  // before requesting four terrain heights, preserving expected coverage.
-  let treeDensity=temperate ? 0.62*cover : trees[biome]||0;
-  if (wood && treeDensity<0.08) {
-    if (mixBits(seed^0x9a42d4c3)/4294967296>=treeDensity/0.08) return null;
-    treeDensity=0.08;
-  }
+  let treeDensity=trees[biome]||0, openDensity=0, groveLow=0xffffffff, groveHigh=0xf;
+  if (wood && !treeDensity) return null;
+  if (wood && temperate) {
+    // A grove's edge is far finer than a cell. Each tree asks whether its
+    // own root is inside one, so groves keep their shape instead of filling
+    // whole cells; the cell carries one density for each side of the edge.
+    const land=p.landT(h), moisture=p.landMoisture(centre);
+    let inside=0, groveCover=0, openCover=0;
+    groveLow=0; groveHigh=0;
+    for (let lane=0;lane<36;lane++) {
+      const laneSeed=plantSeed(seed,lane,1);
+      direction(face,x+(lane%6+randomLane(laneSeed,1))/6,y+(Math.floor(lane/6)+randomLane(laneSeed,2))/6,n,dir);
+      const c=p.woodlandCover(dir,land,moisture,p.fullMaxFreq);
+      if (c<=GROVE_COVER+GROVE_EDGE*randomLane(laneSeed,9)) { openCover+=c; continue; }
+      inside++; groveCover+=c;
+      if (lane<32) groveLow=(groveLow|1<<lane)>>>0; else groveHigh|=1<<lane-32;
+    }
+    cover=inside ? groveCover/inside : 0;
+    treeDensity=0.62*cover;
+    openDensity=inside<36 ? 0.62*openCover/(36-inside) : 0;
+  } else if (wood) openDensity=treeDensity;
+  // Open country carries isolated trees. Sample their occurrence before
+  // requesting four terrain heights, preserving expected coverage.
+  if (wood && openDensity<0.08) openDensity=mixBits(seed^0x9a42d4c3)/4294967296<openDensity/0.08 ? 0.08 : 0;
+  if (wood && !(temperate ? groveLow || groveHigh || openDensity : openDensity)) return null;
+  if (wood && !temperate) treeDensity=openDensity;
+  if (!wood && temperate) treeDensity=0.62*cover;
   for (let j=0;j<4;j++) {
     const c=direction(face,x+(j&1),y+(j>>1),n,corners[j]);
     c.multiplyScalar(p.R+p.height(c,p.fullMaxFreq)-(wood ? 0.25 : 0));
@@ -117,8 +138,18 @@ function describe(p,cell,wood,size,shrub) {
   const origin=corners[0].clone();
   const dx=corners[1].sub(origin), dy=corners[2].sub(origin);
   const area=dir.crossVectors(dx,dy).length()/(size*size);
+  if (wood) {
+    // The ground shader turns steep ground to bare rock; trees leave it too.
+    const steep=1-Math.abs(dir.normalize().dot(centre));
+    const lo=p.pal.slopeLo, hi=p.pal.slopeHi;
+    const t=Math.min(1,Math.max(0,(steep-lo*0.5)/(hi*0.7-lo*0.5)));
+    const rooted=1-t*t*(3-2*t);
+    if (rooted<0.02) return null;
+    treeDensity*=rooted; openDensity*=rooted;
+  }
   const data=new Float32Array(CELL_FLOATS);
-  new Uint32Array(data.buffer)[3]=seed;
+  const words=new Uint32Array(data.buffer);
+  words[3]=seed;
   dx.toArray(data,4); dy.toArray(data,8);
   corners[3].sub(origin).sub(dx).sub(dy).toArray(data,12);
   data[7]=Math.min(1,(grass[biome]||0)/400*area);
@@ -132,6 +163,8 @@ function describe(p,cell,wood,size,shrub) {
   }
   data[15]=treeDensity*area;
   centre.toArray(data,16); data[19]=cover;
+  // A tree cell has no grass or shrubs: those two slots hold the grove bits.
+  if (wood) { words[7]=groveLow; words[11]=groveHigh; data[20]=openDensity*area; }
   if (!wood && !shrub) p.colorAt(centre,h,0.08,64,tint).lerp(p.flora.grassTint,0.44).toArray(data,20);
   data[23]=biome==='forest' ? 0.7 : biome==='slime' || biome==='weird' ? 0 : 0.9;
   return {origin,data,seed};
@@ -192,7 +225,7 @@ export class SurfaceCells {
       this.origin.multiplyScalar(planet.R+planet.height(this.origin,planet.fullMaxFreq));
       (this.publishedAnchor??=new THREE.Vector3()).copy(this.anchor);
       this.data=new Float32Array(Math.max(1,this.cells.length)*CELL_FLOATS);
-      const words=new Uint32Array(this.data.buffer);
+      const words=this.words=new Uint32Array(this.data.buffer);
       const soilStride=this.wood || this.shrub ? this.stride**2 : (GRASS_GRID+1)**2;
       this.contact=new Float32Array(1+job.contactCells*soilStride);
       this.contact[0]=job.contactCells;
@@ -230,13 +263,15 @@ export class SurfaceCells {
     const laneCount=stride*stride;
     const point=position.clone().sub(this.origin);
     const upper=this.prefix(radius+2*this.size,position);
+    const words=this.words?.buffer===this.data.buffer ? this.words : this.words=new Uint32Array(this.data.buffer);
     for (let c=0;c<upper;c++) {
       const base=c*CELL_FLOATS, d=this.data;
       if (Math.hypot(d[base]-point.x,d[base+1]-point.y,d[base+2]-point.z)>radius+2*this.size) continue;
       for (let lane=0;lane<laneCount;lane++) {
         const seed=plantSeed(this.cells[c].seed,lane,kind);
         const sample=k=>randomLane(seed,k);
-        if (sample(0)>=Math.fround(d[base+(kind===1 ? 15 : kind===2 ? 11 : 7)]*density)) continue;
+        const grove=!this.wood || kind!==1 || (lane<32 ? words[base+7]>>>lane : words[base+11]>>>lane-32)&1;
+        if (sample(0)>=Math.fround(d[base+(kind===1 ? grove ? 15 : 20 : kind===2 ? 11 : 7)]*density)) continue;
         const s=Math.fround((lane%stride+sample(1))/stride), t=Math.fround((Math.floor(lane/stride)+sample(2))/stride);
         const root=new THREE.Vector3();
         for (let k=0;k<3;k++) {
@@ -252,7 +287,7 @@ export class SurfaceCells {
         if (root.distanceToSquared(point)>radius*radius) continue;
         const variation=sample(3);
         const scale=kind===1 ? 0.7+0.6*variation : kind===2 ? 0.45+0.7*variation : 0.78+0.14*variation;
-        const width=kind===1 ? scale*(1+0.85*d[base+19]) : scale;
+        const width=kind===1 ? scale*(1+0.85*(grove ? d[base+19] : 0)) : scale;
         if (excludedRoot(this.boxData,this.boxCount,root,width*(kind===1 ? 1 : kind===2 ? 1.1 : 0.75))) continue;
         const id=this.cells[c].seed.toString(16)+'/'+kind+'/'+lane;
         const species=kind===1 ? Number(sample(4)>=d[base+23])+(variants>2 ? 2*Number(sample(8)>=0.5) : 0) : 0;
