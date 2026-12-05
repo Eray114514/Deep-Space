@@ -9,7 +9,10 @@ Each set becomes two 1K files in assets/halcyon/surfacing/:
                      multiplies it by the palette colour, divided by 0.80)
   <name>-normal.jpg  OpenGL tangent-space normal
 Colour lives in the palette, so a set only has to carry the texture of the
-surface: grain, tread, pores. Sources are listed in assets/halcyon/surfacing/SOURCES.md.
+surface: grain, tread, pores. A set flagged `hue` (timber) also keeps how its
+colour varies about its own mean, each channel normalised to 0.80, so figure
+and sapwood survive the palette multiply. Sets whose source folder is absent
+are skipped. Sources are listed in assets/halcyon/surfacing/SOURCES.md.
 """
 import sys
 from pathlib import Path
@@ -24,6 +27,11 @@ SETS = {
     'panel-satin': ('Plastic010', False, 0.60),
     'leather-pad': ('Leather037', False, 0.70),
     'ceiling-matte': ('Plastic013A', False, 0.50),
+    # habitation deck soft goods and joinery
+    'wall-weave': ('Fabric030', True, 0.85),
+    'carpet-loop': ('Carpet012', True, 0.60),
+    'linen-weave': ('Fabric066', True, 0.70),
+    'walnut': ('Wood026', False, 0.85, 'hue'),
 }
 SIZE = 1024
 MEAN = 0.80
@@ -44,17 +52,27 @@ def load(path):
 def main(src):
     out = Path(__file__).resolve().parents[3] / 'assets' / 'halcyon' / 'surfacing'
     out.mkdir(parents=True, exist_ok=True)
-    for name, (aid, use_ao, contrast) in SETS.items():
+    for name, (aid, use_ao, contrast, *flags) in SETS.items():
         base = Path(src) / aid / f'{aid}_2K-JPG'
+        if not Path(f'{base}_Color.jpg').exists():
+            print(name, aid, 'source missing, skipped')
+            continue
         rgb = srgb_to_linear(np.asarray(load(f'{base}_Color.jpg'), np.float32) / 255)
         lum = rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)
         if use_ao:
             ao = np.asarray(load(f'{base}_AmbientOcclusion.jpg'), np.float32)[..., 0] / 255
             lum = lum * (0.35 + 0.65 * ao)
-        rel = lum / max(lum.mean(), 1e-4)
-        detail = np.clip(MEAN * (1 + (rel - 1) * contrast), 0, 1)
-        grey = (linear_to_srgb(detail) * 255 + 0.5).astype(np.uint8)
-        Image.fromarray(np.stack([grey] * 3, -1)).save(out / f'{name}-detail.jpg', quality=90)
+            rgb = rgb * (0.35 + 0.65 * ao)[..., None]
+        if 'hue' in flags:
+            rel = rgb / np.maximum(rgb.reshape(-1, 3).mean(0), 1e-4)
+            detail = np.clip(MEAN * (1 + (rel - 1) * contrast), 0, 1)
+            Image.fromarray((linear_to_srgb(detail) * 255 + 0.5).astype(np.uint8)).save(
+                out / f'{name}-detail.jpg', quality=92)
+        else:
+            rel = lum / max(lum.mean(), 1e-4)
+            detail = np.clip(MEAN * (1 + (rel - 1) * contrast), 0, 1)
+            grey = (linear_to_srgb(detail) * 255 + 0.5).astype(np.uint8)
+            Image.fromarray(np.stack([grey] * 3, -1)).save(out / f'{name}-detail.jpg', quality=90)
         load(f'{base}_NormalGL.jpg').save(out / f'{name}-normal.jpg', quality=94)
         print(name, aid, 'mean', float(detail.mean()))
 
