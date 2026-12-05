@@ -1,5 +1,6 @@
 // Scanned rocks on the ground: stones in the grass, boulders alone and in
-// fields, shelves of bedrock, crags on the hillsides.
+// fields, shelves of bedrock, crags on the hillsides, pebbles and rubble at
+// their feet.
 //
 // Placement is a pure function of the planet and a cell of its surface, so a
 // boulder is where it was when you come back. The meshes are the packages
@@ -16,23 +17,41 @@ import { webgpuPort } from './webgpu/registry.js';
 import { direction, discover, mixBits } from './vegetation/surface-cells.js';
 import { excludedRoot, fieldFootprints } from './vegetation/plant-footprints.js';
 
-// Which rocks a kind of world has. A wood's boulders carry moss and lichen;
-// a world without Earth's green takes bare stone and the tint of its own rock.
+// Which rocks a kind of world has. A world's rocks are of one country: grey
+// granite under moss and lichen where it is green, sandstone in a desert,
+// lava on a dead or burning world. `tint` is how far they take the colour of
+// the world's own rock; `kin` how far they are drawn toward one another's.
 const TEMPERATE = {
-  stone: ['lichened_forest_boulder'], woodStone: ['lichened_forest_boulder', 'forest_cluster_rock'], boulder: ['mossy_forest_boulder', 'tundra_boulder'],
-  shore: ['nordic_beach_boulder'], outcrop: ['coastal_crag'], tint: 0,
+  stone: ['lichened_forest_boulder', 'granite_rock', 'sharp_granite'], woodStone: ['lichened_forest_boulder', 'forest_cluster_rock'],
+  shoreStone: ['beach_rock', 'granite_rock'], boulder: ['mossy_forest_boulder', 'tundra_boulder'],
+  shore: ['nordic_beach_boulder'], ledge: ['beach_shelf'], outcrop: ['beach_crag'],
+  snow: ['snowy_rocks', 'rocky_snow_pile'], pebbles: ['coast_pebbles'], rubble: ['limestone_rubble'], tint: 0, kin: 0.55,
 };
-const BARE = {
-  stone: ['canyon_sandstone_boulder'], boulder: ['icelandic_boulder', 'tundra_boulder'],
-  ledge: ['volcanic_rock_ledge'], outcrop: ['coastal_crag'], tint: 0.8,
+const SANDSTONE = {
+  stone: ['canyon_sandstone_boulder', 'sandstone_boulder_a', 'sandstone_boulder_b'],
+  boulder: ['sandstone_boulder_c', 'sandstone_boulder_a', 'sandstone_boulder_b'],
+  ledge: ['desert_ledge', 'quarry_shelf'], outcrop: ['sandstone_butte', 'quarry_wall'],
+  pebbles: ['coast_pebbles'], rubble: ['limestone_rubble'], tint: 0.6, kin: 0,
+};
+const VOLCANIC = {
+  stone: ['dolerite_rock_a', 'dolerite_rock_b', 'porous_lava_rock'], boulder: ['icelandic_boulder', 'tundra_boulder'],
+  ledge: ['volcanic_rock_ledge', 'volcanic_slab'], outcrop: ['coastal_crag'], rubble: ['limestone_rubble'], tint: 0.8, kin: 0,
+};
+// stone is stone under any sky: a living world's vivid ground colours it only a little
+const ALIEN = {
+  stone: ['granite_rock', 'sharp_granite', 'dolerite_rock_b'], boulder: ['icelandic_boulder', 'tundra_boulder'],
+  ledge: ['quarry_shelf'], outcrop: ['beach_crag'], pebbles: ['coast_pebbles'], rubble: ['limestone_rubble'], tint: 0.35, kin: 0.3,
 };
 const SETS = {
-  lush: TEMPERATE, ocean: TEMPERATE,
-  desert: { ...BARE, boulder: ['tundra_boulder', 'nordic_beach_boulder'], tint: 0.85 },
-  barren: BARE, lava: { ...BARE, tint: 0.9 }, ice: { ...BARE, tint: 0.55 },
-  // stone is stone under any sky: a living world's vivid ground colours it only a little
-  toxic: { ...BARE, tint: 0.35 }, exotic: { ...BARE, tint: 0.35 },
+  lush: TEMPERATE, ocean: TEMPERATE, desert: SANDSTONE, barren: VOLCANIC, lava: { ...VOLCANIC, tint: 0.9 },
+  // an ice world's rocks stand in snow
+  ice: { ...VOLCANIC, stone: ['granite_rock', 'sharp_granite', 'dolerite_rock_b'],
+    boulder: ['snowy_rocks', 'rocky_snow_pile', 'icelandic_boulder'], tint: 0.55 },
+  toxic: ALIEN, exotic: ALIEN,
 };
+const ROLES = ['stone', 'woodStone', 'shoreStone', 'boulder', 'shore', 'ledge', 'outcrop', 'snow', 'pebbles', 'rubble'];
+// ground with no turf over it, where broken stone lies in the open
+const BARE = new Set(['dryland', 'rock', 'sand', 'ice', 'ember', 'ash', 'regolith']);
 // Chance that one place of a cell holds a rock on plain, level ground of
 // each biome, before boulder fields and slopes raise it.
 const NEAR = {
@@ -43,15 +62,26 @@ const FAR = {
   grass: 0.07, forest: 0.05, dryland: 0.14, rock: 0.24, shore: 0.1, snow: 0.12, sand: 0.14,
   ice: 0.16, ember: 0.2, ash: 0.34, regolith: 0.26, slime: 0.1, weird: 0.1,
 };
+// Pebbles and rubble lying loose, where no rock stands over them.
+const LITTER = {
+  grass: 0, forest: 0.012, dryland: 0.1, rock: 0.2, shore: 0.3, snow: 0, sand: 0.05,
+  ice: 0.03, ember: 0.14, ash: 0.2, regolith: 0.22, slime: 0.05, weird: 0.05,
+};
 const TIERS = [
   { cell: 32, lanes: 6, radius: 340, salt: 0x51ed270b },
   { cell: 256, lanes: 2, radius: 3200, salt: 0x2f6b1d93 },
+  { cell: 16, lanes: 3, radius: 110, salt: 0x6d2b79f5, litter: true },
 ];
+// how long a rock laid in each part is, along its longest side, in metres
+const SIZE = { stone: [0.45, 1.7], woodStone: [0.45, 1.7], shoreStone: [0.4, 1.3], boulder: [1.4, 4.8], shore: [1.6, 4.4],
+  ledge: [2.4, 7], outcrop: [7, 26], snow: [3, 9], cobble: [0.14, 0.42], pebbles: [0.7, 1.5], rubble: [1.3, 2.9] };
+const STRETCH = [0.4, 3.2];   // no scan is laid smaller or larger than this many times its own size
 // how far a rock leans into the slope it lies on
-const SETTLE = { stone: 0.85, woodStone: 0.85, boulder: 0.6, shore: 0.6, ledge: 0.9, outcrop: 0.3 };
-const CAPACITY = { stone: 2600, boulder: 1400, shore: 500, ledge: 500, outcrop: 360 };
+const SETTLE = { stone: 0.85, woodStone: 0.85, shoreStone: 0.85, boulder: 0.6, shore: 0.6, ledge: 0.9, outcrop: 0.3, snow: 0.9, cobble: 0.85, pebbles: 1, rubble: 1 };
+const CAPACITY = { stone: 2600, boulder: 1400, ledge: 500, outcrop: 360, snow: 500, scatter: 2400 };
 const SHOW_BELOW = 9000;
 const SEEN = 300;       // a rock is drawn out to this many times its own size
+const SEEN_FLAT = 110;  // and what lies flat on the ground less far
 const STEP = 0.5;      // a walker steps up this much without jumping
 
 const loader = new GLTFLoader();
@@ -115,7 +145,8 @@ function loadRock(lib, id) {
       const about = gltf.scene.userData;
       const [sx, sy, sz] = about.size;
       return { id, role: lib.rocks[id].role, about, material, geometries: levels.map((mesh) => mesh.geometry),
-        reach: Math.hypot(sx, sy, sz) / 2, footprint: Math.max(sx, sz) / 2, mean: new THREE.Color(...about.mean) };
+        reach: Math.hypot(sx, sy, sz) / 2, footprint: Math.max(sx, sz) / 2, longest: Math.max(sx, sy, sz),
+        flat: lib.rocks[id].role === 'scatter', mean: new THREE.Color(...about.mean) };
     }).catch(() => null));
   }
   return lib.loaded.get(id);
@@ -154,7 +185,6 @@ export class RockField {
     if (!set) return;
     this.set = set;
     const token = ++this.token;
-    const ROLES = ['stone', 'woodStone', 'boulder', 'shore', 'ledge', 'outcrop'];
     const ids = [...new Set(ROLES.flatMap((role) => set[role] || []))];
     manifest().then((lib) => lib && Promise.all(ids.map((id) => loadRock(lib, id)))).then((assets) => {
       if (!assets || token !== this.token || this.planet !== planet) return;
@@ -165,20 +195,44 @@ export class RockField {
       }
       if (!this.roles.shore.length) this.roles.shore = this.roles.boulder;
       if (!this.roles.woodStone.length) this.roles.woodStone = this.roles.stone;
+      if (!this.roles.shoreStone.length) this.roles.shoreStone = this.roles.stone;
+      // the smallest stones are the same stones, a hand or two across
+      this.roles.cobble = this.roles.stone.filter((asset) => asset.longest < 1.6);
       this.tint = new Map();
       const rock = planet.pal?.rock;
       const luma = (c) => Math.max(1e-3, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b);
+      // the colour the set's rocks have between them, each counted alike, and how light they are
+      const kin = new THREE.Color(0, 0, 0);
+      const bare = [...byId.values()].filter((asset) => asset.role !== 'snow');
+      let light = 0;
+      for (const asset of bare) {
+        const l = luma(asset.mean);
+        kin.r += asset.mean.r / l; kin.g += asset.mean.g / l; kin.b += asset.mean.b / l;
+        light += Math.log(l);
+      }
+      kin.multiplyScalar(1 / Math.max(1, bare.length));
+      light = Math.exp(light / Math.max(1, bare.length));
       for (const asset of byId.values()) {
-        // A world's own stone: its hue in full, its brightness part of the way.
         const tint = new THREE.Color(1, 1, 1);
-        // Scans of wet northern rock are darker than stone lying in the sun: bring them part of the way up.
-        if (!set.tint) tint.multiplyScalar(1 + (Math.min(1.9, Math.max(1, 0.15 / luma(asset.mean))) - 1) * 0.7);
-        if (set.tint > 0 && rock) {
-          const want = luma(rock), have = luma(asset.mean);
+        const have = luma(asset.mean);
+        if (asset.role === 'snow') {
+          // snow is snow on any world
+        } else if (set.tint > 0 && rock) {
+          // A world's own stone: its hue in full, its brightness part of the way.
+          const want = luma(rock);
           const level = 1 + (Math.min(1.7, Math.max(0.45, want / have)) - 1) * 0.7;
           const hue = (k) => Math.min(1.7, Math.max(0.55, rock[k] / want / (asset.mean[k] / have)));
           tint.setRGB(hue('r'), hue('g'), hue('b'))
             .multiplyScalar(level).lerp(_colour.setRGB(1, 1, 1), 1 - set.tint);
+        } else {
+          // Rocks of one country are of one stone: each is drawn toward the colour
+          // they share, and what they have shed, being the same stone, further.
+          const near = Math.min(1, (set.kin ?? 0) + (asset.flat ? 0.35 : 0));
+          const hue = (k) => Math.min(1.5, Math.max(0.66, kin[k] / (asset.mean[k] / have)));
+          const level = Math.min(2.5, Math.max(0.5, light / have)) ** (near * 0.8);
+          tint.setRGB(hue('r'), hue('g'), hue('b')).lerp(_colour.setRGB(1, 1, 1), 1 - near).multiplyScalar(level);
+          // Scans of wet northern rock are darker than stone lying in the sun: bring them part of the way up.
+          tint.multiplyScalar(1 + (Math.min(1.9, Math.max(1, 0.15 / (have * level))) - 1) * 0.7);
         }
         this.tint.set(asset, tint);
         const capacity = CAPACITY[asset.role];
@@ -188,7 +242,7 @@ export class RockField {
           mesh.count = 0;
           mesh.frustumCulled = false;
           // a far rock's shadow is smaller than the shadow map can hold
-          mesh.castShadow = level < 2 || (level === 2 && asset.role === 'outcrop');
+          mesh.castShadow = !asset.flat && (level < 2 || (level === 2 && asset.role === 'outcrop'));
           mesh.receiveShadow = true;
           mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
           mesh.setColorAt(0, _colour.setRGB(1, 1, 1));
@@ -224,12 +278,12 @@ export class RockField {
   // Every rock of one cell. Heights come from the same field the walker stands on.
   build(tier, cell) {
     const p = this.planet, full = p.fullMaxFreq, rocks = [];
-    const far = tier.cell > 100;
+    const far = tier.cell > 100, litter = !!tier.litter;
     direction(cell.face, cell.x + 0.5, cell.y + 0.5, cell.n, _centre);
     const h0 = p.height(_centre, full);
     if (p.hasLiquid && h0 < p.seaLevel - 2) return rocks;
     const biome = p.biomeAt(_centre, h0);
-    const base = (far ? FAR : NEAR)[biome];
+    const base = (litter ? LITTER : far ? FAR : NEAR)[biome];
     if (!base) return rocks;
     tangents(_centre, _east, _north);
     const span = tier.cell * 0.3;
@@ -243,24 +297,27 @@ export class RockField {
     const field = far ? noise(x / 2400, y / 2400, z / 2400, p.intSeed ^ 0x77)
       : 0.62 * noise(x / 410, y / 410, z / 410, p.intSeed ^ 0x33) + 0.38 * noise(x / 97, y / 97, z / 97, p.intSeed ^ 0x55);
     const patch = far ? smooth(0.55, 0.78, field) : smooth(0.6, 0.76, field);
-    const chance = Math.min(far ? 0.3 : 0.42, base * (far ? 0.04 + 0.55 * patch + 2.2 * steep : 0.07 + 2.6 * patch + 1.7 * steep));
+    const chance = litter ? Math.min(0.6, base * (0.25 + 2.2 * patch + 1.5 * steep))
+      : Math.min(far ? 0.3 : 0.42, base * (far ? 0.04 + 0.55 * patch + 2.2 * steep : 0.07 + 2.6 * patch + 1.7 * steep));
     // camps, pads and buildings keep their ground clear
     const cover = { planet: p, origin: _w.copy(_centre).multiplyScalar(p.R + h0).clone(), radius: tier.cell, revision: 0 };
     fieldFootprints(cover);
 
-    const place = (role, s, t, lane, sizeLo, sizeHi) => {
+    // `within` narrows the part's range of sizes to a share of it, from the small end
+    const place = (role, s, t, lane, within = 1) => {
       const list = this.roles[role];
-      if (!list?.length) return;
+      if (!list?.length) return null;
       const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x27d4eb2f)) >>> 0);
       direction(cell.face, cell.x + s, cell.y + t, cell.n, _up);
       const h = p.height(_up, full);
-      if (p.hasLiquid && h < p.seaLevel - 0.4) return;
+      if (p.hasLiquid && h < p.seaLevel - 0.4) return null;
       const asset = list[Math.floor(unit(laneSeed, 3) * list.length) % list.length];
       const u = unit(laneSeed, 4);
-      const scale = sizeLo * (sizeHi / sizeLo) ** (u * u);
+      const [sizeLo, sizeHi] = SIZE[role];
+      const scale = Math.min(STRETCH[1], Math.max(role === 'cobble' ? 0.14 : STRETCH[0], sizeLo * (sizeHi / sizeLo) ** (u * u * within) / asset.longest));
       const footprint = asset.footprint * scale;
       const root = new THREE.Vector3().copy(_up).multiplyScalar(p.R + h);
-      if (cover.boxCount && excludedRoot(cover.boxData, cover.boxCount, _v.copy(root).sub(cover.origin), footprint + 1.5)) return;
+      if (cover.boxCount && excludedRoot(cover.boxData, cover.boxCount, _v.copy(root).sub(cover.origin), footprint + 1.5)) return null;
       // the ground under it, over its own width
       tangents(_up, _east, _north);
       const reach = Math.max(0.5, footprint * 0.7);
@@ -270,16 +327,31 @@ export class RockField {
       const lean = SETTLE[role];
       const axis = new THREE.Vector3().copy(_up).lerp(_normal, lean).normalize();
       const tilt = Math.hypot(ex, ez) / reach;
-      let sink = (1 - lean) * tilt * footprint + 0.05 * asset.about.size[1] * scale;
+      let sink = (1 - lean) * tilt * footprint + (asset.flat ? 0.02 + 0.12 : 0.05) * asset.about.size[1] * scale;
       // on level ground only the head of a crag stands out of the turf, a tor
       if (role === 'outcrop') sink += (0.18 + 0.3 * unit(laneSeed, 10)) * (1 - smooth(0.1, 0.4, tilt)) * asset.about.size[1] * scale;
       root.addScaledVector(axis, -sink);
       const quaternion = new THREE.Quaternion().setFromUnitVectors(Y, axis)
         .multiply(_yaw.setFromAxisAngle(Y, unit(laneSeed, 5) * Math.PI * 2));
-      const tall = scale * (0.88 + 0.26 * unit(laneSeed, 6));
-      rocks.push({ asset, root, quaternion, inverse: quaternion.clone().invert(), scale, tall,
-        up: _up.clone(), ground: p.R + h, lift: null, turn: laneSeed & 7,
-        reach: asset.reach * Math.max(scale, tall), shade: 0.84 + 0.24 * unit(laneSeed, 7) });
+      const tall = scale * (asset.flat ? 1 : 0.88 + 0.26 * unit(laneSeed, 6));
+      const rock = { asset, root, quaternion, inverse: quaternion.clone().invert(), scale, tall,
+        up: _up.clone(), ground: p.R + h, lift: null, turn: laneSeed & 7, footprint,
+        reach: asset.reach * Math.max(scale, tall), shade: 0.84 + 0.24 * unit(laneSeed, 7) };
+      rocks.push(rock);
+      return rock;
+    };
+    // What a rock has shed lies about its foot: pebbles and rubble, half under its edge.
+    // Water-worn pebbles lie by water, rubble on open ground, and single small stones anywhere.
+    const loose = (laneSeed) => biome === 'shore' && this.roles.pebbles?.length && unit(laneSeed, 30) < 0.6 ? 'pebbles'
+      : BARE.has(biome) && this.roles.rubble?.length && unit(laneSeed, 30) < 0.4 ? 'rubble' : 'cobble';
+    const shed = (rock, s, t, lane, most) => {
+      if (!rock || rock.asset.flat) return;
+      const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x7feb352d)) >>> 0);
+      const count = Math.floor(unit(laneSeed, 0) * (most + 1));
+      for (let k = 0; k < count; k++) {
+        const angle = unit(laneSeed, 1 + k) * Math.PI * 2, out = rock.footprint * (0.75 + 0.4 * unit(laneSeed, 9 + k)) / tier.cell;
+        place(loose(laneSeed + k), s + Math.cos(angle) * out, t + Math.sin(angle) * out, 1000 + lane * 8 + k);
+      }
     };
 
     const n = tier.lanes;
@@ -288,21 +360,25 @@ export class RockField {
       if (unit(laneSeed, 0) >= chance) continue;
       const s = (lane % n + unit(laneSeed, 1)) / n, t = (Math.floor(lane / n) + unit(laneSeed, 2)) / n;
       const pick = unit(laneSeed, 8);
-      if (far) {
-        place('outcrop', s, t, lane, 0.55, 1.9);
+      const snowy = biome === 'snow' && this.roles.snow?.length > 0;
+      if (litter) {
+        place(loose(laneSeed), s, t, lane);
+      } else if (far) {
+        const crag = place('outcrop', s, t, lane);
         // a crag sheds: boulders lie about its foot
-        const shed = 2 + Math.floor(unit(laneSeed, 9) * 5);
-        const around = 14 / tier.cell;
-        for (let k = 0; k < shed; k++) {
-          place('boulder', s + (unit(laneSeed, 20 + k) - 0.5) * around, t + (unit(laneSeed, 40 + k) - 0.5) * around, 100 + lane * 8 + k, 0.5, 1.5);
+        const fallen = 2 + Math.floor(unit(laneSeed, 9) * 5);
+        const around = ((crag?.footprint ?? 6) + 8) * 2 / tier.cell;
+        for (let k = 0; k < fallen; k++) {
+          place(snowy ? 'snow' : 'boulder', s + (unit(laneSeed, 20 + k) - 0.5) * around, t + (unit(laneSeed, 40 + k) - 0.5) * around, 100 + lane * 8 + k, 0.8);
         }
       } else if (biome === 'shore') {
-        place(pick < 0.4 ? 'shore' : 'stone', s, t, lane, 0.4, pick < 0.4 ? 0.9 : 1.5);
+        if (pick < 0.4) shed(place('shore', s, t, lane), s, t, lane, 2);
+        else shed(place('shoreStone', s, t, lane), s, t, lane, 0.6);
       } else {
         const big = 0.14 + 0.2 * patch + 0.1 * steep, shelf = big + 0.03 + 0.1 * steep * patch;
-        if (pick < big) place('boulder', s, t, lane, 0.5, 1.7);
-        else if (pick < shelf) place('ledge', s, t, lane, 0.6, 1.5);
-        else place(biome === 'forest' ? 'woodStone' : 'stone', s, t, lane, 0.45, 1.5);
+        if (pick < big) shed(place(snowy ? 'snow' : 'boulder', s, t, lane), s, t, lane, snowy ? 0 : 3.6);
+        else if (pick < shelf) shed(place(snowy ? 'snow' : 'ledge', s, t, lane), s, t, lane, snowy ? 0 : 3);
+        else shed(place(biome === 'forest' ? 'woodStone' : 'stone', s, t, lane), s, t, lane, snowy ? 0 : 0.8);
       }
     }
     return rocks;
@@ -336,7 +412,10 @@ export class RockField {
       }
     }
     const moved = this.assigned.distanceTo(camLocal), now = performance.now();
-    if ((this.dirty ? moved > 0.5 || built > 0 : moved > Math.max(3, alt * 0.05)) && now - this.assignedAt > 90) {
+    // The ground goes on being drawn finer after the walker has stopped, so
+    // rocks standing on the ground as drawn are looked at again while they stand still.
+    const settle = now - this.assignedAt > 350;
+    if ((this.dirty ? moved > 0.5 || built > 0 : settle || moved > Math.max(3, alt * 0.05)) && now - this.assignedAt > 90) {
       this.assignedAt = now;
       this.assign(camLocal, alt);
     }
@@ -361,7 +440,7 @@ export class RockField {
           const distance = rock.root.distanceTo(camLocal);
           // A rock is drawn as far as it can be made out, and rises out of the
           // ground over the last stretch, far too small there to be seen doing it.
-          const rim = Math.min(tier.radius, rock.reach * SEEN);
+          const rim = Math.min(tier.radius, rock.reach * (rock.asset.flat ? SEEN_FLAT : SEEN));
           const grown = 1 - smooth(rim * 0.78, rim, distance);
           if (grown < 0.02) continue;
           // Far ground is drawn coarser than it is walked on. A distant rock
@@ -381,7 +460,7 @@ export class RockField {
           _colour.copy(this.tint.get(rock.asset)).multiplyScalar(rock.shade).toArray(mesh.instanceColor.array, i * 3);
           mesh.count = i + 1;
           count++;
-          if (distance < rock.reach + 40) this.close.push(rock);
+          if (distance < rock.reach + 40 && !rock.asset.flat && rock.reach > 0.35) this.close.push(rock);
         }
       }
     }
