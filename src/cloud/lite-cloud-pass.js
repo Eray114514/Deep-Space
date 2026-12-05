@@ -585,8 +585,13 @@ const marchShader = /* glsl */`
       int subRemaining = 0;
       float subDt = 0.0;
       float prevD = 0.0;
-      for (int i = 0; i < max(MARCH_STEPS, 96) * 2; i++) {
-        if (i >= steps || t >= t1) break;
+      const int maxEdgeSteps = 12;
+      int stepsTaken = 0, edgeStepsLeft = maxEdgeSteps;
+      float parentStep = 0.0;
+      for (int i = 0; i < max(MARCH_STEPS, 96) * 2 + maxEdgeSteps; i++) {
+        bool refiningEdge = subRemaining > 0 && parentStep > 0.0;
+        if (t >= t1 || (stepsTaken >= steps && !refiningEdge)) break;
+        if (!refiningEdge) stepsTaken++;
         float dt;
         if (subRemaining > 0) {
           dt = min(subDt, t1 - t);
@@ -616,9 +621,10 @@ const marchShader = /* glsl */`
         float near = sat(1.0 - ts / 85000.0);
         gFootprint = ts * uPixelAngle;
         gSheet = ts * uSheetAngle;
-        gStepFilter = dt * 0.44;
-        gFarSmall = max(smoothstep(450.0, 1400.0, dt), smoothstep(650.0, 1800.0, gFootprint));
-        gFarWide = max(smoothstep(2400.0, 6000.0, dt), smoothstep(1400.0, 3200.0, gFootprint));
+        float filterStep = refiningEdge ? parentStep : dt;
+        gStepFilter = filterStep * 0.44;
+        gFarSmall = max(smoothstep(450.0, 1400.0, filterStep), smoothstep(650.0, 1800.0, gFootprint));
+        gFarWide = max(smoothstep(2400.0, 6000.0, filterStep), smoothstep(1400.0, 3200.0, gFootprint));
         gFarSmall = max(gFarSmall, edgeOn);
         gFarWide = max(gFarWide, edgeOn * 0.7);
         int sampleLod = near > 0.0 ? 2 : 1;
@@ -626,14 +632,30 @@ const marchShader = /* glsl */`
         float d = cov >= 0.025 && rp <= uShellBase + weather.y + uShellDepth
           ? cloudDensity(p, cov, sampleLod, near, weather.y) : 0.0;
         float crown = gCrown;
+        // Reintegrate visible cloud in long steps with the parent density filter.
+        // These extra samples leave the horizon and limb step budget intact.
+        float edgeStep = max(270.0, gFootprint * 1.1);
+        if (subRemaining == 0 && edgeStepsLeft >= 2 && dt > edgeStep * 1.7 && T > 0.08 && d > 0.003) {
+          float start = wasEmpty ? max(t - dt * 0.35, prevTs) : t;
+          float spanToRefine = t + dt - start;
+          int subN = clamp(int(ceil(spanToRefine / edgeStep)), 2, min(edgeStepsLeft, 7));
+          t = start;
+          parentStep = dt;
+          wasEmpty = false;
+          subRemaining = subN;
+          subDt = spanToRefine / float(subN);
+          edgeStepsLeft -= subN;
+          continue;
+        }
         // Single-call-site entry skin refinement: back up to the last confirmed
         // empty sample prevTs and subdivide [prevTs, ts] into 2..4 fine sub-steps
         // so every pixel catches the sunlit front rim regardless of jitter phase.
-        if (d > 0.002 && wasEmpty && subRemaining == 0 && T > 0.15 && i < steps - 12) {
+        if (d > 0.002 && wasEmpty && subRemaining == 0 && T > 0.15 && stepsTaken <= steps - 12) {
           float subSpan = min(ts - prevTs, dt * 1.15);
           if (subSpan > 35.0) {
             int subN = subSpan > 480.0 ? 4 : (subSpan > 160.0 ? 3 : 2);
             t = ts - subSpan;
+            parentStep = 0.0;
             wasEmpty = false;
             subRemaining = subN;
             subDt = subSpan / float(subN);

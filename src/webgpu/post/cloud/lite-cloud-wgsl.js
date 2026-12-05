@@ -175,6 +175,8 @@ export function makeCloudMarchWGSL({ steps = 96 } = {}) {
   return /* wgsl */`
 ${wgslStructFromLayout('CloudMarchUniforms', cloudMarchUniformLayout)}
 
+const MAX_EDGE_STEPS: i32 = 12;
+
 @group(0) @binding(0) var<uniform> U: CloudMarchUniforms;
 @group(0) @binding(1) var tSceneDepth: texture_depth_2d;
 @group(0) @binding(2) var tOpticalDepth: texture_2d<f32>;
@@ -388,8 +390,13 @@ fn sunAt(p: vec3f, sunDirection: vec3f) -> vec3f {
     var subRemaining: i32 = 0;
     var subDt: f32 = 0.0;
     var prevD: f32 = 0.0;
-    for (var i: i32 = 0; i < ${maxLoop}; i++) {
-      if (i >= steps || t >= t1) { break; }
+    var stepsTaken: i32 = 0;
+    var edgeStepsLeft = MAX_EDGE_STEPS;
+    var parentStep: f32 = 0.0;
+    for (var i: i32 = 0; i < ${maxLoop} + MAX_EDGE_STEPS; i++) {
+      let refiningEdge = subRemaining > 0 && parentStep > 0.0;
+      if (t >= t1 || (stepsTaken >= steps && !refiningEdge)) { break; }
+      if (!refiningEdge) { stepsTaken++; }
       var dt: f32;
       if (subRemaining > 0) {
         dt = min(subDt, t1 - t);
@@ -417,9 +424,10 @@ fn sunAt(p: vec3f, sunDirection: vec3f) -> vec3f {
       let near = sat(1.0 - ts / 85000.0);
       gFootprint = ts * U.uPixelAngle;
       gSheet = ts * U.uSheetAngle;
-      gStepFilter = dt * 0.44;
-      gFarSmall = max(smoothstep(450.0, 1400.0, dt), smoothstep(650.0, 1800.0, gFootprint));
-      gFarWide = max(smoothstep(2400.0, 6000.0, dt), smoothstep(1400.0, 3200.0, gFootprint));
+      let filterStep = select(dt, parentStep, refiningEdge);
+      gStepFilter = filterStep * 0.44;
+      gFarSmall = max(smoothstep(450.0, 1400.0, filterStep), smoothstep(650.0, 1800.0, gFootprint));
+      gFarWide = max(smoothstep(2400.0, 6000.0, filterStep), smoothstep(1400.0, 3200.0, gFootprint));
       gFarSmall = max(gFarSmall, edgeOn);
       gFarWide = max(gFarWide, edgeOn * 0.7);
       let sampleLod: i32 = select(1, 2, near > 0.0);
@@ -430,11 +438,28 @@ fn sunAt(p: vec3f, sunDirection: vec3f) -> vec3f {
         d = cloudDensity(p, cov, sampleLod, near, weather.y);
       }
       let crown = gCrown;
-      if (d > 0.002 && wasEmpty && subRemaining == 0 && T > 0.15 && i < steps - 12) {
+      // Reintegrate long steps that hit visible cloud, starting just before the
+      // hit when entering an edge. Keep the parent filter so the extra samples
+      // resolve the same density field. They don't spend the horizon budget.
+      let edgeStep = max(270.0, gFootprint * 1.1);
+      if (subRemaining == 0 && edgeStepsLeft >= 2 && dt > edgeStep * 1.7 && T > 0.08 && d > 0.003) {
+        let start = select(t, max(t - dt * 0.35, prevTs), wasEmpty);
+        let spanToRefine = t + dt - start;
+        let subN = clamp(i32(ceil(spanToRefine / edgeStep)), 2, min(edgeStepsLeft, 7));
+        t = start;
+        parentStep = dt;
+        wasEmpty = false;
+        subRemaining = subN;
+        subDt = spanToRefine / f32(subN);
+        edgeStepsLeft -= subN;
+        continue;
+      }
+      if (d > 0.002 && wasEmpty && subRemaining == 0 && T > 0.15 && stepsTaken <= steps - 12) {
         let subSpan = min(ts - prevTs, dt * 1.15);
         if (subSpan > 35.0) {
           let subN: i32 = select(select(2, 3, subSpan > 160.0), 4, subSpan > 480.0);
           t = ts - subSpan;
+          parentStep = 0.0;
           wasEmpty = false;
           subRemaining = subN;
           subDt = subSpan / f32(subN);
