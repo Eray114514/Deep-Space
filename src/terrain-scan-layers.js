@@ -7,15 +7,19 @@
 //   aerial.detail rg = tangent normal, b = roughness
 //
 // Each array starts as one neutral texel per layer, so the terrain renders
-// (as its plain palette) before the files arrive and if any are missing. A
-// layer listed in /assets/fab/scan/manifest.json replaces the shipped one.
-// That directory is not in the repository (Megascans may not be redistributed)
-// and is only looked for under the development server: a published build uses
-// the shipped scans alone, so the game must look right with those.
+// (as its plain palette) before the files arrive and if any are missing.
+//
+// A layer listed in the override manifest is replaced by a Megascans surface,
+// one bundle file per layer (see tools/import-megascans-scan.mjs). Those are
+// what the game is meant to look like; the shipped CC0 scans are what it falls
+// back to when the asset site cannot be reached.
 import * as THREE from 'three';
-import { NEAR_SCANS, AERIAL_SCANS, SCAN_DIRECTORY, NEAR_SIZE, AERIAL_SIZE } from './terrain-scan-manifest.js';
+import {
+  NEAR_SCANS, AERIAL_SCANS, SCAN_DIRECTORY, NEAR_SIZE, AERIAL_SIZE,
+  SCAN_OVERRIDES_PUBLISHED, SCAN_OVERRIDES_LOCAL,
+} from './terrain-scan-manifest.js';
 
-const OVERRIDE_DIRECTORY = '/assets/fab/scan/';
+let overrideDirectory = null;
 
 function placeholder(layers, texel, colorSpace) {
   const data = new Uint8Array(layers * 4);
@@ -48,7 +52,11 @@ export const terrainScans = {
 async function pixels(url, size) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url}: ${response.status}`);
-  const bitmap = await createImageBitmap(await response.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  return decoded(await response.blob(), size);
+}
+
+async function decoded(blob, size) {
+  const bitmap = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const canvas = new OffscreenCanvas(size, size);
   const context = canvas.getContext('2d', { willReadFrequently: true });
   context.drawImage(bitmap, 0, 0, size, size);
@@ -66,19 +74,34 @@ async function scanMaps(scan, size, withHeight) {
     ]);
     return { color, detail, hao };
   };
-  if (terrainScans.overrideLayers?.[scan.id]) {       // the manifest lists what is overridden
+  const lay = terrainScans.overrideLayers?.[scan.id];       // the manifest lists what is overridden
+  if (lay?.file) {
     try {
-      const maps = await read(OVERRIDE_DIRECTORY);
+      // A bundle: 'DSG1', the byte lengths of three WebP images, then the images.
+      const response = await fetch(overrideDirectory + lay.file);
+      if (!response.ok) throw new Error(`${lay.file}: ${response.status}`);
+      const bytes = await response.arrayBuffer();
+      const head = new DataView(bytes, 0, 16);
+      if (head.getUint32(0) !== 0x44534731) throw new Error(`${lay.file}: not a scan bundle`);
+      const parts = [];
+      for (let i = 0, at = 16; i < 3; i++) {
+        const length = head.getUint32(4 + i * 4, true);
+        parts.push(length ? new Blob([bytes.slice(at, at + length)], { type: 'image/webp' }) : null);
+        at += length;
+      }
+      const [color, detail, hao] = await Promise.all(parts.map((part) => (part ? decoded(part, size) : null)));
+      const maps = { color, detail, hao: withHeight ? hao : null };
       terrainScans.status.overrides.push(scan.id);
       // an override is a different scan: it may cover a different patch of ground
-      const lay = terrainScans.overrideLayers?.[scan.id];
       const layer = NEAR_SCANS.indexOf(scan);
       if (lay && layer >= 0) {
         const slot = terrainScans.nearLay.value[layer];
         slot.set(lay.tile ?? slot.x, lay.relief ?? slot.y, lay.bump ?? slot.z, 0);
       }
       return maps;
-    } catch { /* not overridden: use the shipped scan */ }
+    } catch (error) {
+      terrainScans.status.errors.push(String(error?.message || error));   // and use the shipped scan
+    }
   }
   return read(SCAN_DIRECTORY);
 }
@@ -138,12 +161,15 @@ export function configureTerrainScans(renderer) {
     console.warn(`terrain scans (${set}): the terrain keeps its plain palette`, error);
   };
   // The manifest lists the overridden layers, so nothing is requested that is
-  // not there. ?scans=cc0 skips it: what the game looks like without the
-  // local Megascans.
-  const shippedOnly = !globalThis.__NMS_DEV_SERVER__
-    || new URLSearchParams(globalThis.location?.search || '').get('scans') === 'cc0';
-  const probe = shippedOnly ? Promise.resolve(null)
-    : fetch(`${OVERRIDE_DIRECTORY}manifest.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  // not there. Under the development server they come from this machine;
+  // ?scans=published takes them from the asset site as a player would, and
+  // ?scans=cc0 shows the game without them.
+  const choice = new URLSearchParams(globalThis.location?.search || '').get('scans');
+  overrideDirectory = choice === 'cc0' ? null
+    : globalThis.__NMS_DEV_SERVER__ && choice !== 'published' ? SCAN_OVERRIDES_LOCAL : SCAN_OVERRIDES_PUBLISHED;
+  status.source = overrideDirectory;
+  const probe = !overrideDirectory ? Promise.resolve(null)
+    : fetch(`${overrideDirectory}manifest.json`, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   probe.then((manifest) => {
     terrainScans.overrideLayers = manifest?.layers || {};
     loadSet(NEAR_SCANS, NEAR_SIZE, true, terrainScans.nearColor, terrainScans.nearDetail, terrainScans.nearMean, anisotropy)

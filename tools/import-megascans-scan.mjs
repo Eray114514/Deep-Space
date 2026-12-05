@@ -5,9 +5,12 @@
 //   e.g. node tools/import-megascans-scan.mjs assets-src/megascans/wild_grass_pjwgw0 sparse_grass https://www.fab.com/listings/...
 //
 // Output goes to assets/fab/scan/, which is not in the repository: Megascans
-// may not be redistributed on their own. The game uses a layer from there when
-// assets/fab/scan/manifest.json exists, and the shipped CC0 scan otherwise.
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+// may not be redistributed on their own. Each layer is one bundle in the
+// game's own packing ('DSG1', three byte lengths, then albedo, normal+roughness
+// and height+occlusion as WebP), listed in manifest.json there.
+// tools/publish-megascans.mjs uploads that directory to the asset site.
+import { createHash } from 'node:crypto';
+import { mkdir, readdir, readFile, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
@@ -32,8 +35,8 @@ const raw = (file, edge, grey) => sharp(file).resize(edge, edge, { kernel: 'lanc
   .toColourspace(grey ? 'b-w' : 'srgb').removeAlpha().raw().toBuffer();
 
 await mkdir(out, { recursive: true });
-await sharp(map('BaseColor')).resize(size, size, { kernel: 'lanczos3' }).webp({ quality: 90, effort: 6 })
-  .toFile(path.join(out, `${layer}_color.webp`));
+const colorImage = await sharp(map('BaseColor')).resize(size, size, { kernel: 'lanczos3' }).webp({ quality: 90, effort: 6 })
+  .toBuffer();
 
 // The game wants OpenGL normals (green = up the image). Which way this map's
 // green points is read off the height map rather than assumed.
@@ -55,8 +58,9 @@ for (let i = 0; i < size * size; i++) {
   packed[i * 3 + 1] = flipGreen ? 255 - normal[i * 3 + 1] : normal[i * 3 + 1];
   packed[i * 3 + 2] = rough[i];
 }
-await sharp(packed, { raw: { width: size, height: size, channels: 3 } }).webp({ quality: 92, effort: 6 })
-  .toFile(path.join(out, `${layer}_nrm.webp`));
+const detailImage = await sharp(packed, { raw: { width: size, height: size, channels: 3 } }).webp({ quality: 92, effort: 6 })
+  .toBuffer();
+let reliefImage = Buffer.alloc(0);
 
 if (near) {
   const half = size / 2;
@@ -68,9 +72,20 @@ if (near) {
     hao[i * 3] = Math.round((height[i] - lo) * 255 / Math.max(1, hi - lo));
     hao[i * 3 + 1] = occlusion[i];
   }
-  await sharp(hao, { raw: { width: half, height: half, channels: 3 } }).webp({ quality: 86, effort: 6 })
-    .toFile(path.join(out, `${layer}_hao.webp`));
+  reliefImage = await sharp(hao, { raw: { width: half, height: half, channels: 3 } }).webp({ quality: 86, effort: 6 })
+    .toBuffer();
 }
+
+const head = Buffer.alloc(16);
+head.write('DSG1', 0, 'latin1');
+[colorImage, detailImage, reliefImage].forEach((image, i) => head.writeUInt32LE(image.length, 4 + i * 4));
+const bundle = Buffer.concat([head, colorImage, detailImage, reliefImage]);
+// named by content, so a changed layer is never served from a stale cache
+const file = `${layer}.${createHash('sha1').update(bundle).digest('hex').slice(0, 8)}.scan`;
+for (const old of await readdir(out)) {
+  if (old.startsWith(`${layer}.`) || old.startsWith(`${layer}_`)) await rm(path.join(out, old));
+}
+await writeFile(path.join(out, file), bundle);
 
 const manifestFile = path.join(out, 'manifest.json');
 const manifest = JSON.parse(await readFile(manifestFile, 'utf8').catch(() => '{"layers":{}}'));
@@ -78,7 +93,7 @@ const manifest = JSON.parse(await readFile(manifestFile, 'utf8').catch(() => '{"
 // (as a whole number of repeats of the base tile), not stretched.
 const about = files.find((name) => /\.json$/i.test(name));
 const metres = about ? Number(/"physicalSize":\s*"([\d.]+)x/.exec(await readFile(path.join(source, about), 'utf8'))?.[1]) : NaN;
-const entry = { source: path.basename(source), url, converted: new Date().toISOString().slice(0, 10) };
+const entry = { file, source: path.basename(source), url, converted: new Date().toISOString().slice(0, 10) };
 if (near && metres > 0) entry.tile = Math.max(1, Math.round(NEAR_TILE / metres));
 if (near && Number(reliefArg) > 0) entry.relief = Number(reliefArg);
 if (near && Number(bumpArg) > 0) entry.bump = Number(bumpArg);

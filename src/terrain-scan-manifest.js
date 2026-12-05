@@ -32,5 +32,11 @@ export const AERIAL_SCANS = [
 ];
 
 export const SCAN_DIRECTORY = '/assets/surfaces/scan/';
+// Layers replaced by Megascans surfaces. They are not in this repository: a
+// published game takes them from the asset site, the development server from
+// assets/fab/scan/ on this machine (tools/import-megascans-scan.mjs writes
+// them, tools/publish-megascans.mjs uploads them).
+export const SCAN_OVERRIDES_PUBLISHED = 'https://deep-space-assets.pages.dev/scan/';
+export const SCAN_OVERRIDES_LOCAL = '/assets/fab/scan/';
 export const NEAR_SIZE = 1024;
 export const AERIAL_SIZE = 1024;
