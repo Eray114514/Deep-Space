@@ -274,8 +274,8 @@ def berth_fittings(k):
 
 
 def work_desk_and_chair(k):
-    """Fitted starboard survey desk with lock-in mug holder, articulated lamp,
-    chart terminal and a multi-part shipboard task chair (replaces blocky seat)."""
+    """Fitted starboard survey desk with lock-in mug holder and articulated lamp.
+    The display and the task chair are runtime props (src/halcyon/ship/cabin-props.js)."""
     # Desktop (thin composite top with dark metal edge banding and rear cable riser).
     dx, dz = 2.38, .28
     k.box('Bamboo composite',(1.16,.048,2.26),(dx,.785,dz),bevel=.010,name='survey-desktop')
@@ -296,19 +296,14 @@ def work_desk_and_chair(k):
     k.box('metalDark',(.96,.06,.06),(2.38,.71,-.76),bevel=.008)
     k.box('metalDark',(.045,.42,1.52),(2.86,.52,-.04),bevel=.008)
     k.tube('metal',[(2.10,.16,-.76),(2.10,.16,.70)],.018,16)
-    # Tilted survey workstation tablet/monitor + compact keyboard deck.
+    # The workstation display is a runtime prop on a wall arm (cabin-props.js);
+    # only the keyboard deck is part of the desk.
     from .expedition_fitout import yaw
-    stand_r = yaw(-90) @ pitch(-26)
-    k.box('metalDark',(.18,.022,.22),(2.66,.82,.16),bevel=.006)
-    k.box('metalDark',(.06,.19,.08),(2.70,.91,.16),rot=yaw(-90)@pitch(18),bevel=.006)
-    k.box('panelDark',(.54,.33,.036),(2.62,1.04,.16),rot=stand_r,bevel=.008)
-    k.box('equipment-enamel',(.48,.27,.014),(2.60,1.04,.16),rot=stand_r,bevel=.003)
-    k.box('btnCyan' if 'btnCyan' in k.M else 'lampCyan',(.44,.012,.010),(2.58,.93,.16),rot=stand_r,bevel=.002)
     # Keyboard & stylus bay angled gently toward the chair.
     kb_r = yaw(-86) @ pitch(-6)
-    k.box('panelDark',(.42,.024,.15),(2.26,.822,.18),rot=kb_r,bevel=.006)
+    k.box('panelDark',(.42,.024,.15),(2.26,.822,-.12),rot=kb_r,bevel=.006)
     for row in range(3):
-        k.box('panelGrey',(.38,.010,.028),(2.24+.035*(row-1),.836,.18),rot=kb_r,bevel=.003)
+        k.box('panelGrey',(.38,.010,.028),(2.24+.035*(row-1),.836,-.12),rot=kb_r,bevel=.003)
     # Locking gimbal cup holder with a real stainless insulated travel mug (zero fake steam).
     mx, mz = 2.16, .66
     k.rev('metalDark',[(.054,0),(.064,.005),(.064,.024),(.052,.030)],(mx,.809,mz),(0,1,0),28)
@@ -320,8 +315,8 @@ def work_desk_and_chair(k):
     k.rev('panelDark',[(0,.122),(.044,.122),(.044,.140),(.036,.145),(0,.145)],(mx,.812,mz),(0,1,0),28)
     k.tube('metalDark',[(mx-.044,.905,mz),(mx-.072,.905,mz),(mx-.072,.845,mz),(mx-.044,.845,mz)],.008,12)
     # Bound field folio & specimen box on the forward half of the desk.
-    k.box('fabric',(.38,.032,.29),(2.30,.826,-.38),rot=yaw(12),bevel=.008)
-    k.box('linen',(.35,.010,.26),(2.30,.844,-.38),rot=yaw(12),bevel=.004)
+    k.box('fabric',(.38,.032,.29),(2.36,.826,.40),rot=yaw(12),bevel=.008)
+    k.box('linen',(.35,.010,.26),(2.36,.844,.40),rot=yaw(12),bevel=.004)
     k.box('crateOrange',(.22,.10,.18),(2.68,.86,-.52),rot=yaw(-6),bevel=.010)
     k.box('metalDark',(.23,.022,.19),(2.68,.90,-.52),rot=yaw(-6),bevel=.004)
     # Articulated swing-arm desk lamp bolted to the forward outboard corner.
@@ -330,36 +325,7 @@ def work_desk_and_chair(k):
     k.box('metalDark',(.040,.040,.040),(2.80,1.06,-.66),bevel=.006)
     k.box('panelDark',(.18,.045,.095),(2.50,1.245,-.55),rot=yaw(-18)@pitch(12),bevel=.010)
     k.box('lampWarm',(.14,.014,.068),(2.50,1.224,-.55),rot=yaw(-18)@pitch(12),bevel=.003)
-
-    # Multi-part shipboard task chair rotated naturally toward the starboard desk.
-    cx, cz = 1.50, .24
-    cr = yaw(104)
-    loc = lambda lx, ly, lz: Vector((cx, 0, cz)) + cr @ Vector((lx, ly, lz))
-    # Heavy bolted floor-lock swivel base & foot-release pedal.
-    k.rev('metalDark',[(0,0),(.31,0),(.31,.036),(.24,.062),(.12,.082),(0,.082)],(cx,.0,cz),(0,1,0),32)
-    for a in range(6):
-        ang = a * math.tau / 6
-        k.bolt((cx+math.cos(ang)*.27,.038,cz+math.sin(ang)*.27),(0,1,0),.012)
-    k.rev('chrome',[(0,0),(.044,0),(.044,.34),(0,.34)],(cx,.075,cz),(0,1,0),24)
-    k.rev('metalDark',[(.046,0),(.062,.010),(.062,.15),(.046,.16)],(cx,.08,cz),(0,1,0),24)
-    k.box('metalDark',(.28,.06,.30),loc(0,.40,0),rot=cr,bevel=.010)
-    # Contoured seat pan shell + upholstered seat cushion + side bolsters.
-    pan_r = cr @ pitch(4)
-    k.box('panelDark',(.50,.045,.48),loc(0,.445,0),rot=pan_r,bevel=.014)
-    k.box('fabric',(.46,.075,.45),loc(0,.488,-.01),rot=pan_r,bevel=.026,seg=3)
-    # Tubular metal spine supporting lumbar pad, upper back pad and adjustable headrest.
-    bk_r = cr @ pitch(11)
-    for s in (-1,1):
-        k.tube('metalDark',[loc(s*.16,.43,.21),loc(s*.16,.62,.27),
-                            loc(s*.15,1.02,.35),loc(s*.11,1.16,.38)],.016,14)
-        # Armrest brackets & soft top pads.
-        k.tube('metalDark',[loc(s*.24,.44,.04),loc(s*.29,.48,.04),loc(s*.29,.66,.04)],.015,12)
-        k.box('rubber',(.065,.036,.32),loc(s*.29,.675,-.01),rot=cr,bevel=.012)
-    k.box('panelDark',(.44,.26,.038),loc(0,.68,.265),rot=bk_r,bevel=.012)
-    k.box('fabric',(.42,.24,.065),loc(0,.68,.230),rot=bk_r,bevel=.022,seg=3)
-    k.box('panelDark',(.46,.32,.038),loc(0,.98,.325),rot=bk_r,bevel=.012)
-    k.box('fabric',(.44,.30,.065),loc(0,.98,.290),rot=bk_r,bevel=.022,seg=3)
-    k.box('cushion',(.28,.16,.065),loc(0,1.21,.345),rot=bk_r,bevel=.022,seg=3)
+    # The task chair is a runtime prop on deck seat tracks (cabin-props.js).
 
 
 def field_equipment(k):
