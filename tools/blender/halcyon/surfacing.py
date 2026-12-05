@@ -1,5 +1,5 @@
-"""Interior surfacing: the field bay's deck plates and the airlock, and the
-entry point for the habitation deck (habitation.py).
+"""Interior surfacing: the field bay's deck plates, and the entry point for
+the habitation deck (habitation.py). The aft ramp bay is ramp_bay.py.
 
 Game metres: +Y up, -Z forward, main deck at y = 0.
 
@@ -66,18 +66,7 @@ def field_bay_floor(k):
         plate_field(k, 'deckTread', sorted((s * 1.71, s * 2.84)), zs)
 
 
-def airlock_leaf(k):
-    from .doors import airlock_leaf as leaf
-    leaf(k)
-
-
-def airlock_frame(k):
-    from .doors import airlock_frame as frame
-    frame(k)
-
-
 def build(k):
-    airlock_frame(k)
     field_bay_floor(k)
     habitation.build(k)
 

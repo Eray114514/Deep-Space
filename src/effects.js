@@ -887,8 +887,8 @@ export class Ship {
   }
 
   /** queue a sound event at a ship-local position (ShipAudio drains it) */
-  emit(type, pos = null) {
-    (this.events ??= []).push({ type, pos });
+  emit(type, pos = null, detail = null) {
+    (this.events ??= []).push({ ...detail, type, pos });
     if (this.events.length > 16) this.events.shift();
   }
 

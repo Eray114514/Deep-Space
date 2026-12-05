@@ -6,6 +6,8 @@ const dims = {
   rampToeZ: 18.588, rampToeY: 2.469, rampToeDy: 2.529, rampToeDz: 3.438,
   rampToeLen: 0.42, rampBulge: 0.32, rampThickness: 0.036,
   rampHalfW: 2.18, rampTipHalfW: 2.38, rampControlZ: 12.4,
+  // half outline of the ramp-bay portal, sill to apex (tools/blender/halcyon/ramp_bay.py PORTAL)
+  rampPortal: [[1.92, 0.0], [1.92, 2.03], [1.34, 2.40], [0, 2.45]],
   deckY: 0, cockpitFrontZ: -10.4, bulkheadZ: -4.85, holdStartZ: 5.4, holdEndZ: 15.15,
   stairBaseZ: -3.34, stairTopZ: -4.96,
   seatZ: -7.10, seatY: 1.04, eyeY: 2.54, eyeZ: -7.42, nacX: 6.56,

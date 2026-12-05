@@ -153,6 +153,29 @@ const smootherstep01 = (t) => {
 };
 
 /**
+ * The ramp is the aft pressure door, and one motion. Its inner face (a node
+ * of its own, lit with the hold) turns with it, and each actuator stays
+ * pinned at both ends: the body hangs from a trunnion on the bay wall, the
+ * rod's eye rides the ramp, and both are aimed along the line between them.
+ */
+function driveRamp(ext, angle) {
+  const pivot = ext?.rampPivot;
+  if (!pivot) return;
+  pivot.rotation.x = angle;
+  if (ext.rampLiner) ext.rampLiner.rotation.x = angle;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  for (const { body, rod } of ext.rampStruts || []) {
+    const foot = rod.userData.closedFoot ??= { y: rod.position.y - pivot.position.y, z: rod.position.z - pivot.position.z };
+    rod.position.y = pivot.position.y + foot.y * c - foot.z * s;
+    rod.position.z = pivot.position.z + foot.y * s + foot.z * c;
+    const closed = Math.atan2(pivot.position.z + foot.z - body.position.z, pivot.position.y + foot.y - body.position.y);
+    const aim = Math.atan2(rod.position.z - body.position.z, rod.position.y - body.position.y) - closed;
+    body.rotation.x = aim;
+    rod.rotation.x = aim;
+  }
+}
+
+/**
  * Sample the actual GLB ramp underside envelope in rampPivot-local space so
  * terrain clamping tracks the curved outer belly and 0.42 m toe plate.
  */
@@ -694,7 +717,9 @@ export class ShipView {
 
   toggleRamp() {
     this.rampTarget = this.rampTarget > 0.5 ? 0 : 1;
-    this.ship.emit?.(this.rampTarget > 0.5 ? 'ramp-open' : 'ramp-close', [0, 1.2, this.def.dims.rampHingeZ]);
+    // In vacuum the containment field holds the hold's air (Ship.updateEngineFx); the cue says so.
+    this.ship.emit?.(this.rampTarget > 0.5 ? 'ramp-open' : 'ramp-close', [0, 1.2, this.def.dims.rampHingeZ],
+      { field: (this.ship.parkAmt ?? 0) < 0.8 });
     return this.rampTarget > 0.5;
   }
 
@@ -980,24 +1005,7 @@ export class ShipView {
     if (this.rampT < target) this.rampT = Math.min(target, this.rampT + step);
     else if (this.rampT > target) this.rampT = Math.max(target, this.rampT - step);
     const swing = this.rampSwing();
-    if (this.ship.ext?.rampPivot) {
-      this.ship.ext.rampPivot.rotation.x = swing * RAMP_MAX_SWING;
-    }
-    const plug = this.ship.ext?.pressurePlug;
-    if (plug) {
-      if (plug.userData.closedY === undefined) {
-        plug.userData.closedY = plug.position.y;
-        plug.userData.closedZ = plug.position.z;
-      }
-      // The leaf first backs off its seat into the hold, then rides its jamb
-      // posts up under the roof; the ramp follows a beat behind it.
-      plug.position.z = plug.userData.closedZ - 0.07 * smootherstep01(clamp(swing / 0.05, 0, 1));
-      const angle = Math.PI / 2 * smootherstep01(clamp((swing - 0.03) / 0.84, 0, 1));
-      // Roll the leaf under the fixed roof. Its top stays below the pressure
-      // lintel throughout the stroke, including when viewed from above.
-      plug.rotation.x = -angle;
-      plug.position.y = plug.userData.closedY + 2.56 * (1 - Math.cos(angle));
-    }
+    driveRamp(this.ship.ext, swing * RAMP_MAX_SWING);
     this.ship.rampT = swing;
 
     if (this.parkedCamBlend < 1) {

@@ -23,6 +23,7 @@ blender -b --factory-startup --python tools/blender/build_halcyon.py -- --previe
 | `halcyon/expedition_fitout.py` | Flight pedestal, hinged instrument, cockpit controls, workbenches and berth |
 | `halcyon/expedition_trim.py` | Cabin liners, atlas plates, automatic pressure door and hinged sample lockers |
 | `halcyon/expedition_assemblies.py` | Instrument bearings, windshield sill, berth drape, core scanner and ramp pressings |
+| `halcyon/ramp_bay.py` | Aft ramp bay: portal, bay liner, magnetic lock seats, the ramp's inner face (`ramp-liner`) and its two actuators (`ramp-strut-*`, `ramp-rod-*`) |
 | `halcyon/cockpit.py`, `interior.py` | Shared fitting primitives, display quads and pilot seat |
 | `halcyon/bake.py`, `probe.py` | Per-vertex irradiance, occlusion, wear and reflection panoramas |
 | `halcyon/export.py`, `pack-ship.mjs` | Moving nodes, display anchors and meshopt packing |

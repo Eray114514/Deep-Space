@@ -9,7 +9,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from halcyon import bake, cockpit, cockpit_shell, export, habitation, mats, probe, surfacing
+from halcyon import bake, cockpit, cockpit_shell, export, habitation, mats, probe, ramp_bay, surfacing
 from halcyon import cockpit_avionics, command_seat
 from halcyon.expedition_trim import cockpit_liner, fitted_cabin, galley_and_stowage, seat_back, stair_landing
 from halcyon.expedition_assemblies import (
@@ -126,11 +126,11 @@ for fn in (cabin, fitted_cabin, galley_and_stowage, field_equipment, surfacing.b
     fn(living)
     collect(living,'interior')
 
-# The pressure plug's hold-side panels ride with the leaf.
-leaf=Kit(palette,scene.collection)
-surfacing.airlock_leaf(leaf)
-groups['pressure-plug'].extend(leaf.parts)
-leaf.parts=[]
+# Aft ramp bay: portal, liner and lock seats are fixed; the ramp's inner face
+# and the two actuators are their own nodes (ramp-liner, ramp-strut-*, ramp-rod-*).
+bay=Kit(palette,scene.collection)
+ramp_bay.build(bay)
+collect(bay,'interior')
 
 for x,y,z,energy,color in [
         (0,3.21,-7.2,105,(.89,.94,1)),(0,2.8,-4.5,66,(1,.83,.60)),(0,3.88,-5.57,91,(.91,.90,.83)),
@@ -161,7 +161,7 @@ for name,objs in groups.items():
     me.color_attributes.active_color=col
     if not me.uv_layers:
         me.uv_layers.new(name='Metric')
-    if name in ('exterior','interior','cockpit','ramp'):
+    if name in ('exterior','interior','cockpit','ramp','ramp-liner'):
         bake.bake_wear(ob)
 # The seat turns on its carriage: the swivel node rides the sliding one.
 if 'pilot-seat-swivel' in nodes:
@@ -187,7 +187,7 @@ if args.export and not args.nobake:
         probe.render(scene,str(out),width=args.probe_width,samples=args.samples,
                      zones=[z for z in probe.ZONES if 'probe-'+z not in skip])
     flight=('cockpit','pilot-seat','pilot-seat-swivel','flight-cassette','stick','throttle')
-    interior=[ob for n,ob in nodes.items() if n in ('interior',*flight,'light-switch','pressure-plug') or n.startswith(('locker-', 'door-', 'bunk-lamp-'))]
+    interior=[ob for n,ob in nodes.items() if n in ('interior',*flight,'light-switch') or n.startswith(('locker-', 'door-', 'bunk-lamp-', 'ramp-'))]
     if 'cockpit' in skip:
         interior=[ob for ob in interior if ob.name not in flight]
     bake.bake_irradiance(scene,interior,args.samples)

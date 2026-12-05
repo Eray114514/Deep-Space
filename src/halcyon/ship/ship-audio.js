@@ -181,37 +181,53 @@ export class ShipAudio {
         break;
       case 'ramp-open':
       case 'ramp-close': {
-        // Aft pressure door, timed to RAMP_TRAVEL_SECONDS and its seal dwell
-        // (ship-view.js). The relief valve and the latches speak first; the
-        // drive is a low hum under them, never a siren.
+        // The ramp is the aft pressure door: magnetic locks, an electric
+        // drive, and in vacuum the containment field that holds the air.
+        // Timed to ship-view.js: RAMP_TRAVEL_SECONDS (5.2 s) with the swing
+        // held shut for the first 0.68 s (RAMP_SEAL_DWELL) while the locks
+        // let go. All of it is sine and filtered noise, and all of it quiet.
+        const lock = (delay, level = 1) => {                       // one pair of electromagnets
+          tone({ from: 150, to: 84, duration: 0.085, gain: 0.050 * level, type: 'sine', lowpass: 460, delay });
+          n({ from: 2300, to: 1500, duration: 0.022, gain: 0.020 * level, q: 2.4, delay });
+        };
+        const field = (delay, duration, rise) => {                 // containment field: a low body, a faint glassy top
+          tone({ from: 55, to: 55, duration, gain: 0.030, type: 'sine', lowpass: 220, delay, sustain: 0.88 });
+          tone({ from: 110.6, to: 110.6, duration, gain: 0.008, type: 'sine', lowpass: 400, delay, sustain: 0.88 });
+          tone({ from: 3520, to: 3520, duration: duration * 0.8, gain: 0.0020, type: 'sine', lowpass: 6000, delay, sustain: 0.5 });
+          tone({ from: 3527, to: 3527, duration: duration * 0.8, gain: 0.0016, type: 'sine', lowpass: 6000, delay, sustain: 0.5 });
+          if (rise) n({ from: 420, to: 1900, duration: 0.55, gain: 0.010, q: 0.8, delay });               // it comes up
+        };
         if (event.type === 'ramp-open') {
-          tone({ from: 1180, to: 1180, duration: 0.07, gain: 0.010, type: 'sine', lowpass: 4000 });              // cycle tone
-          n({ from: 2900, to: 2100, duration: 0.04, gain: 0.050, q: 2.0, delay: 0.10 });                         // latch pair
-          tone({ from: 96, to: 58, duration: 0.14, gain: 0.10, lowpass: 260, delay: 0.10 });
-          n({ from: 3000, to: 2200, duration: 0.04, gain: 0.045, q: 2.0, delay: 0.26 });
-          tone({ from: 90, to: 54, duration: 0.14, gain: 0.09, lowpass: 260, delay: 0.26 });
-          n({ from: 9000, to: 5200, duration: 0.22, gain: 0.050, q: 0.45, delay: 0.16 });                        // relief valve cracks
-          n({ from: 6400, to: 2400, duration: 1.70, gain: 0.046, q: 0.55, delay: 0.30, sustain: 0.35 });         // bleed-down
-          tone({ from: 2650, to: 1500, duration: 1.20, gain: 0.0045, type: 'sine', lowpass: 5000, delay: 0.32 }); // its whistle
-          tone({ from: 64, to: 84, duration: 4.30, gain: 0.050, type: 'sine', lowpass: 300, delay: 0.72, sustain: 0.9 });
-          tone({ from: 128, to: 168, duration: 4.30, gain: 0.012, lowpass: 520, delay: 0.72, sustain: 0.9 });
-          n({ from: 520, to: 360, duration: 4.20, gain: 0.016, q: 0.9, delay: 0.76, sustain: 0.85 });            // fluid in the lines
-          tone({ from: 70, to: 36, duration: 0.42, gain: 0.15, lowpass: 200, delay: 5.02 });                     // down on its stops
-          n({ from: 320, to: 130, duration: 0.20, gain: 0.05, q: 1.2, delay: 5.04 });
-          n({ from: 4200, to: 2600, duration: 0.30, gain: 0.014, q: 0.6, delay: 5.20 });                         // lines relax
+          tone({ from: 880, to: 880, duration: 0.05, gain: 0.007, type: 'sine', lowpass: 4000 });          // command accepted
+          tone({ from: 170, to: 238, duration: 0.56, gain: 0.010, type: 'sine', lowpass: 600, delay: 0.10, sustain: 0.6 }); // drive wakes
+          lock(0.14);
+          tone({ from: 430, to: 250, duration: 0.14, gain: 0.005, type: 'sine', lowpass: 1500, delay: 0.15 });  // coils let go
+          lock(0.36, 0.9);
+          tone({ from: 410, to: 240, duration: 0.14, gain: 0.005, type: 'sine', lowpass: 1500, delay: 0.37 });
+          if (event.field) field(0.46, 5.3, true);
+          tone({ from: 92, to: 118, duration: 4.46, gain: 0.038, type: 'sine', lowpass: 320, delay: 0.68, sustain: 0.9 });      // drive
+          tone({ from: 184, to: 236, duration: 4.46, gain: 0.008, type: 'triangle', lowpass: 560, delay: 0.68, sustain: 0.9 });
+          n({ from: 700, to: 520, duration: 4.40, gain: 0.009, q: 1.2, delay: 0.70, sustain: 0.85 });                           // gear train
+          tone({ from: 64, to: 34, duration: 0.40, gain: 0.12, type: 'sine', lowpass: 180, delay: 5.10 });                      // down on its stops
+          n({ from: 240, to: 110, duration: 0.18, gain: 0.030, q: 1.2, delay: 5.12 });
+          n({ from: 2200, to: 1500, duration: 0.025, gain: 0.014, q: 2.2, delay: 5.34 });                                       // brake sets
         } else {
-          tone({ from: 1180, to: 1180, duration: 0.07, gain: 0.010, type: 'sine', lowpass: 4000 });
-          tone({ from: 86, to: 62, duration: 4.40, gain: 0.050, type: 'sine', lowpass: 300, delay: 0.10, sustain: 0.9 });
-          tone({ from: 172, to: 124, duration: 4.40, gain: 0.012, lowpass: 520, delay: 0.10, sustain: 0.9 });
-          n({ from: 380, to: 540, duration: 4.30, gain: 0.016, q: 0.9, delay: 0.12, sustain: 0.85 });
-          tone({ from: 66, to: 34, duration: 0.45, gain: 0.17, lowpass: 200, delay: 4.50 });                     // home
-          n({ from: 300, to: 120, duration: 0.20, gain: 0.05, q: 1.2, delay: 4.52 });
-          n({ from: 2900, to: 2100, duration: 0.04, gain: 0.050, q: 2.0, delay: 4.72 });                         // latches drive in
-          tone({ from: 96, to: 58, duration: 0.14, gain: 0.10, lowpass: 260, delay: 4.72 });
-          n({ from: 3000, to: 2200, duration: 0.04, gain: 0.045, q: 2.0, delay: 4.86 });
-          tone({ from: 90, to: 54, duration: 0.14, gain: 0.09, lowpass: 260, delay: 4.86 });
-          n({ from: 2600, to: 6800, duration: 0.95, gain: 0.034, q: 0.55, delay: 4.90, sustain: 0.3 });          // seal inflates
-          tone({ from: 1180, to: 1570, duration: 0.09, gain: 0.010, type: 'sine', lowpass: 5000, delay: 5.90 });  // sealed
+          tone({ from: 880, to: 880, duration: 0.05, gain: 0.007, type: 'sine', lowpass: 4000 });
+          if (event.field) {
+            field(0, 4.9, false);
+            tone({ from: 300, to: 120, duration: 0.40, gain: 0.007, type: 'sine', lowpass: 900, delay: 4.75 });                 // field stands down
+          }
+          tone({ from: 118, to: 90, duration: 4.44, gain: 0.038, type: 'sine', lowpass: 320, delay: 0.06, sustain: 0.9 });
+          tone({ from: 236, to: 180, duration: 4.44, gain: 0.008, type: 'triangle', lowpass: 560, delay: 0.06, sustain: 0.9 });
+          n({ from: 520, to: 700, duration: 4.38, gain: 0.009, q: 1.2, delay: 0.08, sustain: 0.85 });
+          tone({ from: 66, to: 36, duration: 0.38, gain: 0.12, type: 'sine', lowpass: 190, delay: 4.50 });                      // home on the seal
+          n({ from: 260, to: 120, duration: 0.18, gain: 0.030, q: 1.2, delay: 4.52 });
+          tone({ from: 240, to: 420, duration: 0.14, gain: 0.005, type: 'sine', lowpass: 1500, delay: 4.60 });                  // coils take up
+          lock(4.68, 1.2);
+          tone({ from: 250, to: 430, duration: 0.14, gain: 0.005, type: 'sine', lowpass: 1500, delay: 4.80 });
+          lock(4.88, 1.1);
+          tone({ from: 660, to: 660, duration: 0.06, gain: 0.006, type: 'sine', lowpass: 4000, delay: 5.22 });                  // locked
+          tone({ from: 880, to: 880, duration: 0.08, gain: 0.006, type: 'sine', lowpass: 4000, delay: 5.31 });
         }
         break;
       }
