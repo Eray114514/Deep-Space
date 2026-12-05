@@ -139,7 +139,8 @@ fn fs(in: VOut) -> @location(0) vec4f {
     textureSample(uCockpitProbe, uCockpitProbeSampler, uv).rgb,
     cockpit,
   );
-  room = pow(max(min(room, vec3f(3.0)) - select(0.0, 2.6, cockpit), vec3f(0.0)), vec3f(1.6)) * (U.uRoomGain * U.uCabinLight);
+  // Flight-deck panes carry no baked room (see glass.js): only live reflections.
+  room = select(pow(min(room, vec3f(3.0)), vec3f(1.6)) * (U.uRoomGain * U.uCabinLight), vec3f(0.0), cockpit);
 
   var reflected = room * reflectance;
   if (cockpit) {

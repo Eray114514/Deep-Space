@@ -5,8 +5,8 @@ import { webgpuPort } from '../../../webgpu/registry.js';
 /* Canopy glazing seen from inside the ship.
  *
  * Clean glass is almost invisible. What makes it read as glass on film is
- * (1) faint, physically weighted reflections of the lit flight deck and the
- * live attitude display, with the second-ply ghost of a laminated pane, and
+ * (1) a faint, physically weighted reflection of the live attitude display,
+ * with the second-ply ghost of a laminated pane, and
  * (2) light catching the surface only where light really reaches the eye:
  * fine polishing scratches and dust specks that flare in a halo around the
  * sun when the pilot looks towards it, and stay invisible everywhere else.
@@ -128,12 +128,12 @@ export function makeCanopyGlass(probes) {
         float depth = min(distToWall.x, min(distToWall.y, distToWall.z));
         vec2 uv = equirectUv(normalize(vPosition + ray * depth - eye));
         vec3 room = cockpit ? texture2D(uCockpitProbe, uv).rgb : texture2D(uCabinProbe, uv).rgb;
-        // The panorama is soft; its dim liner smears into a grey veil once box
-        // projected over a big raked pane. A contrast curve keeps what the eye
-        // actually notices in a canopy at night: lamps, screens, lit trim.
-        // The flight deck's lit headliner is broad and bright; a knee drops it so only
-        // lamps and screens survive the coarse box projection.
-        room = pow(max(min(room, vec3(3.0)) - (cockpit ? 2.6 : 0.0), vec3(0.0)), vec3(1.6)) * (uRoomGain * uCabinLight);
+        // Cabin ports keep the baked room, with a contrast curve so only lamps
+        // and lit trim survive. The flight-deck panes do not use it: box
+        // projecting a fixed panorama over a big raked windscreen reads as a
+        // pattern stuck to the glass, so there the pane shows only what is
+        // live - the attitude display below and the sun's scatter.
+        room = cockpit ? vec3(0.0) : pow(min(room, vec3(3.0)), vec3(1.6)) * (uRoomGain * uCabinLight);
 
         vec3 reflected = room * reflectance;
         if (cockpit) {
