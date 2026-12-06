@@ -89,6 +89,9 @@ export const terrainWGSL = THREE_LIGHTING_WGSL + uniformStruct + /* wgsl */`
 // ---- varyings read as globals by the helper functions, and the patch globals
 var<private> gSnowW: f32 = 0.0;
 var<private> gWoodShade: f32 = 0.0;      // how far the canopy of a wood shuts the sky off from this ground
+var<private> gWoodSun: f32 = 0.0;        // how much of the sun that canopy keeps off it, where no shadow map can say
+var<private> gCanopyFar: f32 = 0.0;      // share of this pixel that is a wood's canopy painted on the ground, too far for trees
+var<private> gCanopySun: vec3f = vec3f(0.0); // the sun a canopy catches and passes on that the level ground it is painted on does not
 var<private> gMeadow: f32 = 0.0;
 var<private> gSlopeBreak: f32 = 0.0;
 var<private> gPatch: f32 = 0.0;
@@ -430,11 +433,13 @@ struct VOut {
         // ragged line like the trees standing on it. Further off only its
         // share of the ground is left.
         let crowns = 1.0 - smoothstep(4.0, 12.0, pixelMetres);
-        // Out to a kilometre the trees themselves are the canopy, and what
-        // shows between them is the floor of the wood in their shade. Painting
-        // crowns there put discs on the ground under real trees. Past that the
-        // trees thin out and the ground takes the canopy over from them.
-        let canopyFar = smoothstep(900.0, 2800.0, viewDist);
+        // Out to most of a kilometre the trees themselves are the canopy, and
+        // what shows between them is the floor of the wood in their shade.
+        // Painting crowns there put discs on the ground under real trees. Past
+        // that the ground under them turns to canopy, and is all canopy before
+        // the trees begin to thin out over it (tree-lod.js): no ring shows
+        // where they end.
+        let canopyFar = smoothstep(700.0, 1600.0, viewDist);
         // Too far for crowns, a wood still ends at an edge. The cover reaches
         // this pixel smeared across a coarse mesh; cutting it against a field
         // the size of a stand gives the wood back a frayed outline instead of
@@ -443,16 +448,21 @@ struct VOut {
         var canopyCover = mix(smoothstep(0.16, 0.74, spread + (standField - 0.5) * 0.2),
           smoothstep(0.30, 0.66, spread + (grove - 0.5) * 0.55 + (standField - 0.5) * 0.25), coarse);
         var relief = 0.0;
+        var crownShade = 0.0;         // the grain of a canopy seen from far off: crown by crown
         var standing = canopyCover;   // inside a wood, crown or the gap beside it
         if (crowns > 0.001) {
           // crowns stand where they fell, not in rows: bend the lattice they are counted on
-          let crownP = groveFrame * groveP.yzx * 8.3;
+          let crownP = groveFrame * groveP.yzx * 6.0;
           let c = canopyCrowns(crownP + (terrainField(crownP * 0.23 + 3.1) - 0.5) * vec3f(0.9, -0.8, 0.7)
             + (grove - 0.5) * vec3f(-0.8, 1.0, 1.2), groveFrame * (groveFrame * sunTangent).yzx);
           let member = smoothstep(-0.04, 0.04, vExtra.w - 0.22 - 0.36 * c.z);
           canopyCover = mix(canopyCover, member, crowns);
           standing = mix(standing, member, crowns);
           relief = crowns * -0.30 * (1.0 - canopyFar);
+          // Every crown has a lit side and a side in its neighbour's shade, a
+          // dark seam where it meets the next, and a tone of its own.
+          crownShade = crowns * canopyFar * (0.8 * c.y * sunlight - 0.42 * smoothstep(0.26, 0.5, c.x)
+            + (c.z - 0.5) * 0.3);
         }
         canopyCover *= canopyReach;
         let gaps = 0.92;
@@ -464,7 +474,7 @@ struct VOut {
         // earth, brown, not more canopy.
         let woodFloor = crowns * (1.0 - canopyFar);
         let leaves = mix(U.uCanopyC * understorey * max(0.22, 0.76 + (standField - 0.5) * 0.5
-          + coarse * ((grove - 0.5) * 0.4 + shoulders * 0.5 * sunlight) + relief),
+          + coarse * ((grove - 0.5) * 0.4 + shoulders * 0.5 * sunlight) + relief + crownShade),
           mix(vec3f(0.074, 0.052, 0.033), U.uForestC, 0.18) * (0.84 + 0.4 * standField + 0.3 * (grove - 0.5)), woodFloor);
         // Seen from above a wood shows the ground between its crowns; seen
         // along the ground the crowns stand in front of one another and it
@@ -479,8 +489,26 @@ struct VOut {
         // From above a wood shows its shadowed gaps; from the side, the lit
         // flanks of its crowns, which is the green a distant treeline has.
         base = mix(base, leaves * (1.0 + 0.4 * smoothstep(0.6, 4.0, behind)), canopyPaint);
+        gCanopyFar = canopyPaint * canopyFar;
+        // A canopy is lit as the trees in it are (lightTree in farflora-wgsl.js),
+        // or the last trees stand bright on dark paint. The sun finds the sides
+        // of crowns that level ground turns away from it, the more the lower it
+        // stands; and looking into it the leaves glow with what comes through
+        // them, yellower than what they reflect.
+        let sunUp = max(dot(nd, U.uCanopySun), 0.05);
+        let against = pow(saturate(dot(normalize(terrainDetailPosition()), U.uCanopySun)), 3.0);
+        // ...and the lower it stands, the more of every crown is in the shade
+        // of the next: only the tops are lit.
+        gCanopySun = (vec3f(1.46, 1.32, 1.08)
+          + vec3f(1.0, 0.95, 0.5) * clamp((sunUp + 0.32) / (1.32 * sunUp) - 1.0, 0.0, 3.0)
+          + vec3f(1.34, 1.26, 0.42) * min(1.1 * against / sunUp, 5.0))
+          * mix(0.5, 1.0, smoothstep(0.15, 0.8, sunUp)) - 1.0;
       }
-      gWoodShade = U.uEarthLike * smoothstep(0.2, 0.62, vExtra.w) * vertexFieldFade * (1.0 - smoothstep(900.0, 2800.0, viewDist));
+      gWoodShade = U.uEarthLike * smoothstep(0.2, 0.62, vExtra.w) * vertexFieldFade * (1.0 - smoothstep(700.0, 1600.0, viewDist));
+      // From the air the floor of a wood is in the shade of its crowns: a
+      // shadow map's texels are wider there than the gaps between them. Close
+      // to, the shadows themselves say where the sun comes through.
+      gWoodSun = gWoodShade * smoothstep(110.0, 380.0, viewDist);
       base = mix(base, U.uBlotchC, vExtra.y * vertexFieldFade);
       if (U.uStripeK > 0.001) {
         base = mix(base,
@@ -1048,8 +1076,18 @@ struct VOut {
 ${SURFACE_LIGHTING_WGSL}
   diffuseColor.a = 1.0;
   // Under a wood most of the sky is leaves: less light comes down, and greener.
+  // Seen from the air its floor is the dark between the crowns: nearly all of
+  // the sun is kept off it, and what light it has left is off trunks and
+  // litter, warm, not the blue of open sky.
   var fragColor = vec4f(outgoingLight + reflectedLight.indirectDiffuse
-    * (mix(vec3f(1.0), vec3f(0.50, 0.62, 0.38), gWoodShade) - 1.0), diffuseColor.a);
+    * (vec3f(-0.50, -0.38, -0.62) * gWoodShade + vec3f(0.10, -0.06, -0.17) * gWoodSun)
+    - (reflectedLight.directDiffuse + reflectedLight.directSpecular) * (0.80 * gWoodSun)
+    // A canopy is not flat ground. Its crowns stand in one another's way: the
+    // sky reaches less of it than it does a meadow, and greener; the sun finds
+    // the sides of its crowns and lights it a little more than its slope says.
+    + (reflectedLight.indirectDiffuse * vec3f(-0.66, -0.40, -0.86)
+      + reflectedLight.directDiffuse * gCanopySun) * gCanopyFar,
+    diffuseColor.a);
   // linearToOutputTexel: identity into the linear HDR frame target.
   {
     // valley mist: haze pools in the low country and thickens with distance
