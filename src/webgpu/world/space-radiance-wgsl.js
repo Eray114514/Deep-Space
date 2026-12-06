@@ -26,7 +26,7 @@ const RECIP_PI2: f32 = 0.15915494309;
   let dir = normalize(in.vDirection);
   let uv = vec2f(atan2(dir.z, dir.x) * RECIP_PI2 + 0.5,
     asin(clamp(dir.y, -1.0, 1.0)) * RECIP_PI + 0.5);
-  let radiance = textureSample(uMap, uMapSampler, uv).rgb * (1.0 - U.uDim * 0.985);
+  let radiance = textureSample(uMap, uMapSampler, uv).rgb * (1.0 - U.uDim);
   return vec4f(radiance, 1.0);
 }
 `;

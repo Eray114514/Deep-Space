@@ -209,7 +209,7 @@ export class SpaceRadiance {
           vec3 dir = normalize(vDirection);
           vec2 uv = vec2(atan(dir.z, dir.x) * RECIP_PI2 + 0.5,
             asin(clamp(dir.y, -1.0, 1.0)) * RECIP_PI + 0.5);
-          vec3 radiance = texture2D(uMap, uv).rgb * (1.0 - uDim * 0.985);
+          vec3 radiance = texture2D(uMap, uv).rgb * (1.0 - uDim);
           gl_FragColor = vec4(radiance, 1.0);
         }`,
       side: THREE.BackSide,
