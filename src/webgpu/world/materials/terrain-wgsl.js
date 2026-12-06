@@ -868,7 +868,15 @@ struct VOut {
         // in the fine grain the bare earth follows.
         let thatchField = terrainField(vLocalPos * 0.034 + 1.7) * 0.50 + terrainField(vLocalPos.yzx * 0.12 + 3.9) * 0.22
           + patchField * 0.28;
-        let thatch = smoothstep(0.585, 0.70, thatchField) * (1.0 - landRain);
+        // Such patches keep to their own country: a rise that dries out has
+        // many and they run together, the damp ground beside it has none. Laid
+        // evenly they read as a pattern from the air. Past the distance at
+        // which one can be told from the next, the ground takes their share.
+        let thatchBias = (terrainField(vLocalPos.zxy * 0.0019 + 6.3) - 0.5) * 0.46
+          + (terrainField(vLocalPos.yzx * 0.0083 + 2.2) - 0.5) * 0.26 - 0.035;
+        let thatchShare = clamp(0.2 + thatchBias * 2.4, 0.0, 0.62);
+        let thatch = mix(smoothstep(0.585, 0.70, thatchField + thatchBias), thatchShare,
+          smoothstep(450.0, 2000.0, viewDist)) * (1.0 - landRain);
         let soil = clamp(smoothstep(0.76 - 0.2 * landRain, 0.90 - 0.14 * landRain, patchField) * 0.7
           + (1.0 - gMeadow) * 0.3 * (1.0 - landHigh), 0.0, 1.0);
         let sand = beach * (1.0 - gShoreStony);
