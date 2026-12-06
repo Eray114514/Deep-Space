@@ -12,6 +12,7 @@ struct View {
   previousOriginDelta: vec4f,
   config: vec4u,
   lod: vec4f,
+  stage: vec4f,
 }
 @group(0) @binding(0) var<uniform> u: View;
 ${placed ? placementBindings : /* wgsl */`@group(0) @binding(1) var<storage, read> source: array<mat4x4f>;

@@ -5,7 +5,7 @@ import { vegetationCull, buildVegetationCull } from './vegetation-cull-wgsl.js';
 
 const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), eye = new THREE.Vector3();
 const limits = { near: [0,85], mid: [85,230], far: [230,850], horizon: [850,4400] };
-const scratch = new Float32Array(44), config = new Uint32Array(scratch.buffer,144,4);
+const scratch = new Float32Array(48), config = new Uint32Array(scratch.buffer,144,4);
 
 export class VegetationVisibility {
   constructor(device, debug) {
@@ -152,6 +152,7 @@ export class VegetationVisibility {
         scratch[41]=source.field.focalScale||1;
         scratch[42]=source.field.radius;
         scratch[43]=source.field.variants||1;
+        scratch.set(mesh.userData.stageScale||[1,1,1,1],44);
       }
       scratch.fill(0,32,36);
       if (temporal) {

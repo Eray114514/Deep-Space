@@ -51,7 +51,7 @@ export const SPECIES = {
   // The tall forest tree, on the beech habit: a clean grey bole, seven or
   // eight limbs climbing from its top, flat sprays at their ends.
   ash: {
-    height: 26, width: 17.5, bark: 'oak', cards: 3000,
+    height: 26, width: 17.5, bark: 'ash', cards: 3000,
     trunk: { radius: 0.4, flare: 0.5, gnarl: 0.03, lean: 0.035 },
     bole: 0.4, trunkTop: 0.6,
     profile: [0.8, 0.98, 1, 0.95, 0.82, 0.6, 0.34],
@@ -80,6 +80,38 @@ export const SPECIES = {
     clump: { scale: 1.9, cut: 0.2 },
     leaves: { card: 'oak', size: 1.05, width: 0.9, fold: 0.5, variants: [0.4, 0.3, 0.2, 0.1] },
   },
+  // A beech of the high forest: a smooth grey column of a bole carried far up,
+  // limbs leaving it steeply and levelling out, their fine twigs in flat
+  // layered sprays; the densest shade of any of them.
+  beech: {
+    height: 30, width: 19, bark: 'beech', cards: 3300,
+    trunk: { radius: 0.46, flare: 0.62, gnarl: 0.02, lean: 0.025, taper: 0.16 },
+    bole: 0.36, trunkTop: 0.68,
+    profile: [0.62, 0.9, 1, 0.98, 0.86, 0.64, 0.36],
+    limbs: { count: [9, 11], angle: [58, 14], bare: 0.3, fork: { at: [0.3, 0.46], angle: 32 }, upturn: 0.05, droop: 0.05, gnarl: 0.14 },
+    shoots: [
+      { every: 0.8, rest: 0.5, min: 0.9, max: 3.4, angle: [72, 54], plane: 0.8, flat: 0.62, bare: 0.18, upturn: 0.04, droop: 0.07, gnarl: 0.24, crown: true },
+      { every: 0.3, rest: 0.5, min: 0.45, max: 1.5, angle: [64, 48], plane: 0.9, flat: 0.55, bare: 0.1, upturn: 0.03, droop: 0.12, gnarl: 0.3 },
+      { every: 0.19, rest: 0.55, min: 0.3, max: 0.75, angle: [58, 46], plane: 0.9, flat: 0.45, bare: 0.05, upturn: 0.02, droop: 0.22, gnarl: 0.34 },
+    ],
+    clump: { scale: 1.7, cut: 0.16 },
+    leaves: { card: 'broadleaf', size: 1.0, width: 0.92, fold: 0.36, roll: 0.4, variants: [0.3, 0.38, 0.24, 0.08] },
+  },
+  // A birch: a thin white stem, often leaning, that keeps its leader; a light
+  // open crown of climbing limbs whose long twigs hang.
+  birch: {
+    height: 20, width: 10.5, bark: 'birch', cards: 1900,
+    trunk: { radius: 0.17, flare: 0.28, gnarl: 0.1, lean: 0.09, taper: 0.55 },
+    bole: 0.34, trunkTop: 1,
+    profile: [0.5, 0.86, 1, 0.94, 0.78, 0.54, 0.24],
+    limbs: { count: [13, 16], angle: [52, 24], bare: 0.26, fork: { at: [0.4, 0.6], angle: 28, chance: 0.4 }, upturn: 0.3, droop: 0.1, gnarl: 0.3 },
+    shoots: [
+      { every: 0.32, rest: 0.5, min: 0.45, max: 1.9, angle: [54, 42], plane: 0.3, flat: 0.1, bare: 0.1, upturn: 0, droop: 0.7, gnarl: 0.4 },
+      { every: 0.18, rest: 0.7, min: 0.3, max: 1.1, angle: [40, 32], plane: 0.3, flat: 0, bare: 0.05, upturn: 0, droop: 1.6, gnarl: 0.4 },
+    ],
+    clump: { scale: 1.1, cut: 0.42 },
+    leaves: { card: 'birch', size: 0.8, width: 0.84, fold: 0.38, roll: 1.0, variants: [0.3, 0.36, 0.24, 0.1] },
+  },
   // Aspen: a slender white stem that keeps its leader, short limbs climbing
   // steeply, fine twigs that hang; a narrow crown high off the ground.
   aspen: {
@@ -98,7 +130,7 @@ export const SPECIES = {
   // A fir: one straight leader, whorls of branches that sag under their own
   // weight and lift at the ends, flat needled sprays, a narrow spire.
   pine: {
-    height: 30, width: 10.5, bark: 'pine', cards: 2100,
+    height: 30, width: 12, bark: 'pine', cards: 2300,
     trunk: { radius: 0.36, flare: 0.4, gnarl: 0.012, lean: 0.02 },
     bole: 0.26, trunkTop: 1,
     profile: [1, 0.9, 0.76, 0.6, 0.44, 0.27, 0.08],
@@ -157,7 +189,7 @@ export const SPECIES = {
 // stem. `young` is a sapling: a leader with a few climbing branches.
 export const STAGES = {
   tall: { height: 1, width: 1, radius: 1, bole: 0, limbs: 1, steeper: 1, cards: 1, leader: 0, leaf: 1 },
-  mid: { height: 0.64, width: 0.66, radius: 0.5, bole: 0.06, limbs: 0.8, steeper: 0.9, cards: 0.5, leader: 0.3, leaf: 0.84 },
+  mid: { height: 0.64, width: 0.74, radius: 0.5, bole: 0.06, limbs: 0.8, steeper: 0.9, cards: 0.5, leader: 0.3, leaf: 0.84 },
   young: { height: 0.33, width: 0.42, radius: 0.2, bole: -0.12, limbs: 0.62, steeper: 0.78, cards: 0.2, leader: 1, leaf: 0.7 },
 };
 

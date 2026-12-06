@@ -2,10 +2,10 @@
 // buildFlora() for the home planet and a few other world types. Node only.
 //   node tools/plantstats.js [--json out.json]
 //   node tools/plantstats.js --catalog [--json out.json]
-// Each world lists its own two species (the mature trees every profile draws)
-// and the companion set the tree field adds at `variants: 4` (the same two
-// species as a mid-storey tree and a sapling), with what the crown measures
-// from overhead: height, lowest leaf, radius, leaf cover and mean albedo.
+// Each world lists its roster: every species at every stage and in every
+// individual the tree field draws at full detail (the first mature tree of
+// its two commonest species comes first), with what the crown measures from
+// overhead: height, lowest leaf, radius, leaf cover and mean albedo.
 // --catalog grows every species at every stage on one neutral palette.
 import * as THREE from 'three';
 import { writeFileSync } from 'node:fs';
@@ -13,7 +13,7 @@ import { canonicalHomeBody } from './canonical-planet-fixture.js';
 import { Planet } from '../src/planet.js';
 import { buildFlora } from '../src/flora.js';
 import { fieldSpecies } from '../src/vegetation/field-species.js';
-import { buildTreeSpecies, disposeTreeSpecies } from '../src/vegetation/tree-species.js';
+import { buildTreeSpecies, disposeTreeSpecies, entryFor, treeEntries } from '../src/vegetation/tree-species.js';
 import { SPECIES, STAGES } from '../src/vegetation/procgen/species.js';
 
 const tris = (g) => (g.index ? g.index.count : g.attributes.position.count) / 3;
@@ -25,7 +25,7 @@ function describe(sp) {
   return {
     name: sp.name, stage: sp.stage, height: +sp.height.toFixed(2), width: +sp.width.toFixed(2),
     trunkRadius: +sp.trunkRadius.toFixed(3), cards: sp.cards,
-    near: tris(g.near), mid: tris(g.mid), far: tris(g.far), horizon: tris(g.horizon),
+    near: tris(g.near), mid: tris(g.mid), far: tris(g.far), horizon: g.horizon ? tris(g.horizon) : 0,
     crown: { ...sp.crown, tint: sp.crown.tint.map((v) => +v.toFixed(4)), srgb: toSrgb(sp.crown.color) },
   };
 }
@@ -46,8 +46,8 @@ if (process.argv.includes('--catalog')) {
     out[name] = {};
     for (const stage of Object.keys(STAGES)) {
       const t0 = performance.now();
-      const set = buildTreeSpecies({ seed: 'CATALOG', intSeed: 7, type: 'lush' }, palette, { names: [name, name], stages: [stage, stage] });
-      const row = describe(set.species[0]);
+      const set = buildTreeSpecies({ seed: 'CATALOG', intSeed: 7, type: 'lush' }, palette, { names: [name] });
+      const row = describe(treeEntries(set)[entryFor(set, 0, Object.keys(STAGES).indexOf(stage), 0)]);
       row.setMs = Math.round(performance.now() - t0);
       out[name][stage] = row;
       print(row);
@@ -75,7 +75,7 @@ if (process.argv.includes('--catalog')) {
     const fieldMs = performance.now() - t1;
     const row = { ms: Math.round(ms), fieldMs: Math.round(fieldMs), species: [], field: [], grass: {} };
     for (const sp of [...flora.trees.species, flora.trees.shrub]) row.species.push(describe(sp));
-    for (const sp of field.slice(2)) row.field.push(describe(sp));
+    for (const sp of field) if (!flora.trees.species.includes(sp)) row.field.push(describe(sp));
     for (const k of ['grass', 'grassMid', 'grassFar']) {
       flora[k].computeBoundingBox();
       const b = flora[k].boundingBox;
@@ -83,10 +83,9 @@ if (process.argv.includes('--catalog')) {
     }
     row.shrubDrawn = tris(flora.shrub);
     out[label] = row;
-    console.log(`${label} (${planet.type}) build ${row.ms} ms, companion set ${row.fieldMs} ms`);
+    console.log(`${label} (${planet.type}) build ${row.ms} ms, the rest of the roster ${row.fieldMs} ms`);
     for (const s of [...row.species, ...row.field]) print(s);
     console.log(`  grass ${JSON.stringify(row.grass)}  shrub(drawn) ${row.shrubDrawn}`);
-    flora.fieldTrees?.dispose();
     flora.trees.dispose();
     planet.dispose?.();
   }

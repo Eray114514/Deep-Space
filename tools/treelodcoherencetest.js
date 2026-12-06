@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { buildTreeSpecies, disposeTreeSpecies } from '../src/vegetation/tree-species.js';
+import { buildTreeSpecies, disposeTreeSpecies, entryFor, treeEntries } from '../src/vegetation/tree-species.js';
 import { FarFlora } from '../src/farflora.js';
 
 function crownExtent(geometry) {
@@ -10,7 +10,7 @@ function crownExtent(geometry) {
   const v = new THREE.Vector3();
   let leafVerts = 0;
   for (let i = 0; i < pos.count; i++) {
-    if (uv.getX(i) < 0.5) continue; // foliage lives in u >= 0.5
+    if (uv.getX(i) < 0) continue; // wood is u < 0, foliage the atlas
     v.fromBufferAttribute(pos, i);
     box.expandByPoint(v);
     leafVerts++;
@@ -23,7 +23,7 @@ function leafColorSet(geometry) {
   const col = geometry.getAttribute('color');
   const set = new Set();
   for (let i = 0; i < uv.count; i += 4) {
-    if (uv.getX(i) < 0.5) continue;
+    if (uv.getX(i) < 0) continue;
     // Key by first vertex color rounded to 4 decimals
     const key = `${col.getX(i).toFixed(4)}:${col.getY(i).toFixed(4)}:${col.getZ(i).toFixed(4)}`;
     set.add(key);
@@ -41,7 +41,8 @@ for (const type of ['lush', 'ocean', 'exotic']) {
   const planet = { seed: `LOD-CHECK-${type}`, intSeed: 42421, type };
   const trees = buildTreeSpecies(planet, palette);
   try {
-    for (const sp of trees.species) {
+    const roster = treeEntries(trees).slice();
+    for (const sp of roster) {
       const near = crownExtent(sp.geometries.near);
       const mid = crownExtent(sp.geometries.mid);
       const far = crownExtent(sp.geometries.far);
@@ -73,6 +74,12 @@ for (const type of ['lush', 'ocean', 'exotic']) {
       const midColors = leafColorSet(sp.geometries.mid);
       assert.ok(nearColors.size > 10 && midColors.size > 5);
 
+      // Wood wears the tiling bark: every wood vertex is at u <= -1.
+      const uv = sp.geometries.near.getAttribute('uv');
+      let wood = 0;
+      for (let i = 0; i < uv.count; i++) if (uv.getX(i) < 0) { wood++; assert.ok(uv.getX(i) <= -1, `${sp.name}: wood u ${uv.getX(i)}`); }
+      assert.ok(wood > 100, `${sp.name}: no wood`);
+
       // What each level costs: a mature tree stays inside the triangle budget
       // the tree field was sized for.
       const tris = (g) => g.index.count / 3;
@@ -89,30 +96,48 @@ for (const type of ['lush', 'ocean', 'exotic']) {
     // The same seed grows the same trees, vertex for vertex.
     const again = buildTreeSpecies(planet, palette);
     try {
-      trees.species.forEach((sp, slot) => {
+      const second = treeEntries(again);
+      assert.equal(second.length, roster.length);
+      roster.forEach((sp, slot) => {
         for (const level of ['near', 'far']) {
           const a = sp.geometries[level].getAttribute('position').array;
-          const b = again.species[slot].geometries[level].getAttribute('position').array;
-          assert.ok(a.length === b.length && a.every((v, i) => v === b[i]), `${sp.name} ${level} is not deterministic`);
+          const b = second[slot].geometries[level].getAttribute('position').array;
+          assert.ok(a.length === b.length && a.every((v, i) => v === b[i]), `${sp.name} ${sp.stage} ${sp.variant} ${level} is not deterministic`);
         }
       });
     } finally {
       disposeTreeSpecies(again);
     }
 
-    // The tree field's second set is the same two species at the younger
-    // stages: a mid-storey tree and a sapling, each well under its parent.
-    const under = buildTreeSpecies({ ...planet, seed: planet.seed + ':field-variants-v1' }, palette, { companion: trees });
-    try {
-      assert.deepEqual(under.species.map((sp) => sp.name), trees.species.map((sp) => sp.name));
-      assert.deepEqual(under.species.map((sp) => sp.stage), ['mid', 'young']);
-      under.species.forEach((sp, slot) => {
-        const mature = trees.species[slot];
-        assert.ok(sp.height < mature.height * 0.85, `${sp.name} ${sp.stage} ${sp.height.toFixed(1)} m is not under its ${mature.height.toFixed(1)} m parent`);
-        assert.ok(sp.geometries.near.index.count < mature.geometries.near.index.count, `${sp.name} ${sp.stage} costs more than its parent`);
-      });
-    } finally {
-      disposeTreeSpecies(under);
+    // A wood is several species, each at three stages of growth and the
+    // commonest in more than one individual; every tree the field can plant
+    // has an entry, and a species has one horizon level for all its trees.
+    assert.ok(trees.kinds.length >= 2 && new Set(trees.kinds.map((kind) => kind.name)).size === trees.kinds.length);
+    for (const kind of trees.kinds) {
+      const own = roster.filter((sp) => sp.kind === kind.index);
+      assert.equal(own.filter((sp) => sp.geometries.horizon).length, 1, `${kind.name}: one horizon level`);
+      assert.ok(own.find((sp) => sp.geometries.horizon).stageScale.every((v) => v > 0.1 && v <= 1.05), `${kind.name}: stage scale`);
+      const tall = roster[entryFor(trees, kind.index, 0, 0)];
+      for (const stage of [0, 1, 2]) {
+        for (const roll of [0, 0.5, 0.999]) {
+          const sp = roster[entryFor(trees, kind.index, stage, roll)];
+          assert.ok(sp.kind === kind.index && (sp.stages >> stage & 1), `${kind.name}: stage ${stage} has no entry`);
+          if (sp.stage !== 'tall') {
+            assert.ok(sp.height < tall.height * 0.85, `${sp.name} ${sp.stage} ${sp.height.toFixed(1)} m is not under its ${tall.height.toFixed(1)} m parent`);
+            assert.ok(sp.geometries.near.index.count < tall.geometries.near.index.count, `${sp.name} ${sp.stage} costs more than its parent`);
+          }
+        }
+      }
+    }
+    assert.ok(roster.filter((sp) => sp.kind === 0 && sp.stage === 'tall').length >= 2, 'the commonest species needs more than one mature individual');
+    // the short list for a low-end machine covers the same trees with fewer models
+    const lean = treeEntries(trees, 'lean');
+    assert.ok(lean.length < roster.length && lean.length <= 2 * trees.kinds.length, `lean roster of ${lean.length}`);
+    for (const kind of trees.kinds) {
+      for (const stage of [0, 1, 2]) {
+        const sp = lean[entryFor(trees, kind.index, stage, 0.7)];
+        assert.ok(sp.kind === kind.index && (sp.stages >> stage & 1), `lean ${kind.name}: stage ${stage} has no entry`);
+      }
     }
 
     // Shadow depth material must NOT contain gl_FragCoord screen-door dither!
@@ -148,4 +173,4 @@ for (const type of ['lush', 'ocean', 'exotic']) {
     disposeTreeSpecies(trees);
   }
 }
-console.log('PASS: tree LOD crown envelopes, root collars, deterministic colours, and dither-free shadow depth shaders.');
+console.log('PASS: tree LOD crown envelopes, root collars, bark coordinates, deterministic rosters, and dither-free shadow depth shaders.');

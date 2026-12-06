@@ -19,6 +19,8 @@ import { hash3i, hashFloat } from './rng.js';
 import { buildFlora } from './flora.js';
 import { TIME, WIND } from './shaders.js';
 import { DISTURBANCE_GLSL, disturbanceUniforms, vegetationDisturbance } from './vegetation/disturbance.js';
+import { BARKS } from './vegetation/bark-catalog.js';
+import { barkLibrary, configureBark } from './vegetation/bark-library.js';
 import { webgpuPort } from './webgpu/registry.js';
 
 export const FAR_FLORA_ENABLED = true;
@@ -100,7 +102,7 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
           uniform vec3 uTreeSunDir;
           attribute float aRand;
           attribute float aBorn;
-          ${depthOnly ? '' : `
+          ${depthOnly ? 'varying float vTreeLeaf;' : `
           varying vec2 vTreeFade;
           varying vec2 vTreeUv;
           varying vec3 vTreeShading;
@@ -131,6 +133,7 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
             float lo = ${lo} * jitter, hi = ${hi} * jitter;
             float tileReveal = smoothstep(0.0, 0.65, uRevealTime - aBorn);
             ${depthOnly ? `
+            vTreeLeaf = step(0.0, uv.x);
             // Shadow casters switch cleanly at one deterministic distance per
             // tree — zero overlapping double casters and zero shadow-map dither
             // noise when moving across texels.
@@ -171,7 +174,7 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
             // At 230..850 m a shadow-map texel is 1.2..2.5 m across; pad the
             // lower trunk slightly in the shadow pass so it never falls between
             // texels and leaves the crown shadow detached from its root.
-            float stemMask = smoothstep(5.5, 0.8, max(transformed.y, 0.0)) * step(length(transformed.xz), 0.75);
+            float stemMask = smoothstep(5.5, 0.8, max(transformed.y, 0.0)) * step(length(transformed.xz), 0.75) * step(uv.x, 0.0);
             if (stemMask > 0.001) {
               vec2 radialXZ = length(transformed.xz) > 1e-4 ? normalize(transformed.xz) : vec2(1.0, 0.0);
               transformed.xz += radialXZ * (0.48 * stemMask);
@@ -189,9 +192,20 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
             transformed *= g;
           }
           #endif`);
-    if (!depthOnly) {
+    if (depthOnly) {
+      // wood is solid; a leaf card is cut to its picture
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
+            varying float vTreeLeaf;`)
+        .replace('#include <alphatest_fragment>', `#ifdef USE_ALPHATEST
+            if ( vTreeLeaf > 0.5 && diffuseColor.a < alphaTest ) discard;
+            #endif`);
+    } else {
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+            uniform highp sampler2DArray uBarkColor;
+            uniform vec4 uBark;
+            uniform vec3 uBarkMean;
             uniform vec3 uTreeSunColor;
             uniform vec3 uTreeSkyColor;
             uniform vec3 uTreeGroundColor;
@@ -217,15 +231,24 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
               float n = treeDither(gl_FragCoord.xy);
               if (n > vTreeFade.x || n <= 1.0 - vTreeFade.y) discard;
             }`)
+        // Wood (u < 0) wears the scanned bark, at a luminance of one under the
+        // tree's own colour; this fallback renderer takes its colour only.
+        .replace('#include <map_fragment>', `
+            if (vTreeUv.x >= 0.0) {
+              diffuseColor *= texture2D( map, vMapUv );
+            } else {
+              vec3 barkRgb = texture(uBarkColor, vec3(-vTreeUv.x - 1.0, vTreeUv.y, uBark.x)).rgb;
+              diffuseColor.rgb *= barkRgb / max(dot(uBarkMean, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+            }`)
         .replace('#include <alphatest_fragment>', `#ifdef USE_ALPHATEST
-            float isLeafA = step(0.5, vTreeUv.x);
+            float isLeafA = step(0.0, vTreeUv.x);
             // Gently lower foliage cutoff at distance to preserve mipmap crown volume.
             float effAlphaTest = mix(0.05, alphaTest * mix(1.0, 0.72, smoothstep(55.0, 260.0, vTreeDist)), isLeafA);
             if ( diffuseColor.a < effAlphaTest ) discard;
             #endif`)
         .replace('#include <color_fragment>', `#include <color_fragment>
             #ifdef USE_COLOR
-              float isLeafC = step(0.5, vTreeUv.x);
+              float isLeafC = step(0.0, vTreeUv.x);
               float rA = vTreeShading.x - 0.5;
               float rB = fract(vTreeShading.x * 13.73) - 0.5;
               vec3 treeVar = mix(
@@ -247,7 +270,7 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
         // live atmospherically-transmitted sunlight (ZERO fake constant self-emission!).
         .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
             #ifdef USE_COLOR
-              float isLeafE = step(0.5, vTreeUv.x);
+              float isLeafE = step(0.0, vTreeUv.x);
               float upK = vTreeShading.y;
               float backlit = vTreeShading.z;
               // Gentle self-occlusion on indirect fill only (preserves bright forest readability)
@@ -274,7 +297,7 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
             #endif`);
     }
   };
-  material.customProgramCacheKey = () => 'tree-field-v5-physical-' + tier.name + (depthOnly ? '-depth' : '');
+  material.customProgramCacheKey = () => 'tree-field-v6-bark-' + tier.name + (depthOnly ? '-depth' : '');
   return material;
 }
 
@@ -317,6 +340,11 @@ export class FarFlora {
       uTreeSkyColor: { value: new THREE.Color(0.42, 0.60, 0.86) },
       uTreeGroundColor: { value: new THREE.Color(0.18, 0.22, 0.12) },
       uTreeEnvParams: { value: new THREE.Vector2(1.0, 0.16) },
+      // the ground the planet's woods stand in, and the moss on the feet of their trees
+      uTreeFloor: { value: new THREE.Color(0.075, 0.058, 0.04) },
+      uTreeMoss: { value: new THREE.Vector4(0.05, 0.075, 0.025, 0.6) },
+      uBarkColor: barkLibrary.color,
+      uBarkDetail: barkLibrary.detail,
       ...disturbanceUniforms(),
     };
     this.uCamL = this.uniforms.uCamL;
@@ -357,13 +385,34 @@ export class FarFlora {
     const flora = planet.flora || (planet.flora = buildFlora(planet));
     const trees = flora.trees;
     const speciesList=this.speciesForField?.(planet) || trees.species;
+    configureBark();
+    const temperate = planet.type === 'lush' || planet.type === 'ocean';
+    const floor = this.uniforms.uTreeFloor.value.setRGB(0.075, 0.058, 0.04);
+    if (planet.pal?.forest) floor.lerp(planet.pal.forest, 0.3);
+    const canopy = planet.floraPal?.canopy || floor;
+    const mossLum = Math.max(1e-3, 0.2126 * canopy.r + 0.7152 * canopy.g + 0.0722 * canopy.b);
+    this.uniforms.uTreeMoss.value.set(canopy.r / mossLum * 0.075 * 1.05, canopy.g / mossLum * 0.075,
+      canopy.b / mossLum * 0.075 * 0.6, temperate ? 0.75 : 0.3);
     this.tiers = TIERS.map((tier) => ({
       tier,
-      meshes: speciesList.map((species,index) => {
+      // the horizon level of a species stands for every tree of it
+      meshes: speciesList.filter((species) => species.geometries[tier.geometry]).map((species,index) => {
         // the planet owns the species geometry; the per-instance attributes
         // live on this field's own shallow copy
         const geometry = species.geometries[tier.geometry].clone();
         const capacity=this.field ? 1 : tier.cap;
+        const horizon = tier.name === 'horizon';
+        // this tree's own bark and build, beside what the whole field shares
+        const layer = species.barkLayer ?? 0;
+        const barkSpec = new THREE.Vector4(layer, 0, BARKS[layer].width, BARKS[layer].length);
+        const uniforms = {
+          ...this.uniforms,
+          uBark: { get value() { barkSpec.y = barkLibrary.lay.value[layer].x; return barkSpec; } },
+          uBarkMean: { value: barkLibrary.mean.value[layer] },
+          // a slender tree bends further in the wind than a stout one of its height
+          uTreeSize: { value: new THREE.Vector4(species.height,
+            Math.min(1.8, Math.max(0.6, 0.012 * species.height / Math.max(0.05, species.trunkRadius || 0.3))), 0, 0) },
+        };
         const aRand = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
         aRand.setUsage(THREE.DynamicDrawUsage);
         geometry.setAttribute('aRand', aRand);
@@ -375,14 +424,23 @@ export class FarFlora {
         // Keep uniform direct and ambient diffuse lighting across every tree
         // level so no tier flashes specular silver in sunlight.
         const crown = new THREE.MeshLambertMaterial(foliage);
-        const material = applyTreeField(crown, this.uniforms, tier);
+        const material = applyTreeField(crown, uniforms, tier);
         const depthTier = this.cascadeShadows && !tier.shadow ? { ...tier, shadow: true } : tier;
-        webgpuPort('farflora')?.(material, this.field ? {...depthTier, gpuOwner:true} : depthTier, this.uniforms);
+        webgpuPort('farflora')?.(material, this.field ? {...depthTier, gpuOwner:true} : depthTier, uniforms);
         const im = new THREE.InstancedMesh(geometry, material, capacity);
         im.userData.plantCapacity=tier.cap;
-        if (this.field) im.userData.crownWidth=species.width;
         im.name = 'trees:' + tier.name + ':' + species.name;
-        if (index>=2) im.name+=':'+index;
+        if (this.field) {
+          // Which of the field's trees this mesh draws (vegetation-placement-wgsl.js),
+          // and room for the most of them a view can hold: its share of a wood.
+          im.userData.crownWidth=species.lodWidth;
+          im.userData.treePick=horizon ? species.kind | 7<<4
+            : species.kind | species.stages<<4 | species.variant<<8 | species.variants<<12;
+          im.userData.stageScale=horizon ? species.stageScale : null;
+          // (the horizon holds at most some 125,000 trees of one species in view)
+          im.userData.plantCapacity=Math.ceil(tier.cap*(horizon ? 0.56 : Math.min(1,species.share/species.variants*0.75+0.04)));
+          im.name+=':'+(horizon ? 'all' : species.stage+species.variant);
+        } else if (index>=2) im.name+=':'+index;
         im.userData.vegetationKind = tier.name;
         im.count = 0;
         im.visible = false;
@@ -396,7 +454,7 @@ export class FarFlora {
           im.customDepthMaterial = applyTreeField(new THREE.MeshDepthMaterial({
             depthPacking: THREE.RGBADepthPacking, map: atlas, alphaTest: 0.28,
             side: THREE.DoubleSide,
-          }), this.uniforms, tier, true);
+          }), uniforms, tier, true);
         }
         im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         planet.group.add(im);
@@ -709,7 +767,8 @@ export class FarFlora {
       const sc = 0.7 + hashFloat(h0, 2) * 0.6;
       // A woodland stand closes overhead; open-country trees keep their
       // isolated silhouettes. One transform serves every distance tier.
-      const spread = sc * (1 + 0.85 * cover);
+      // (No wider than this: the stretch takes the trunk and its roots along.)
+      const spread = sc * (1 + 0.3 * cover);
       _s.set(spread, sc * (0.9 + hashFloat(h0, 0) * 0.25), spread);
       _m.compose(_p, _q, _s);
       const variant = hash3i(ux, uy, uz, job.seedI ^ 0x3d1f);

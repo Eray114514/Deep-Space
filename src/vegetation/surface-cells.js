@@ -2,6 +2,7 @@
 // origin rebases, crossing a cube edge, different quality and camera paths.
 import * as THREE from 'three';
 import { excludedRoot } from './plant-footprints.js';
+import { entryFor, STAGE_SHARE } from './tree-species.js';
 
 const quarter = Math.PI / 4;
 const dir = new THREE.Vector3(), centre = new THREE.Vector3();
@@ -28,6 +29,46 @@ const trees = { forest:WOOD, grass:0.02, dryland:0.007, slime:0.09, weird:0.11 }
 // A tree that grew up among others is drawn up toward the light: a little
 // larger all round, never stretched sideways.
 export const GROVE_GROWTH=0.24;
+// Its crown reaches for the gaps beside it: a little wider again.
+export const GROVE_SPREAD=0.16;
+// Every species has country of its own, a few hundred metres across, where it
+// crowds the others out: a wood is a patchwork of stands, not one even mixture.
+const STAND_M=420, STAND_GAIN=2.0;
+// Where in the wooded belt of planet.landT the upland mixture takes over.
+const UPLAND=[0.22,0.38];
+const shares=[0,0,0,0];
+const ramp=(a,b,x)=>{ const t=Math.min(1,Math.max(0,(x-a)/(b-a))); return t*t*(3-2*t); };
+
+// Which species a tree is: three thresholds on one roll (data[21..23]), from
+// the shares each species holds inside a wood, at its edge and in open
+// country, and on high ground (tree-species.js).
+function speciesThresholds(p,centre,cover,land,data) {
+  const kinds=p.flora?.trees?.kinds;
+  if (!kinds?.length) { data[21]=data[23]; data[22]=1; data[23]=1; return; }
+  const inside=ramp(0.3,0.75,cover), high=ramp(UPLAND[0],UPLAND[1],land);
+  const f=p.R/STAND_M;
+  let total=0;
+  for (let k=0;k<4;k++) {
+    const kind=kinds[k];
+    shares[k]=0;
+    if (!kind) continue;
+    const [interior,edge,upland]=kind.share;
+    const stand=p.nC.noise(centre.x*f+17.3*k+5,centre.y*f-9.1*k,centre.z*f+3.7*k);
+    shares[k]=((edge+(interior-edge)*inside)*(1-high)+upland*high)*Math.exp(STAND_GAIN*stand);
+    total+=shares[k];
+  }
+  let run=0;
+  for (let k=0;k<3;k++) { run+=shares[k]/(total||1); data[21+k]=kinds[k+1] ? run : 1; }
+}
+
+// How old a tree is, 0 tall, 1 half grown, 2 young, from its own roll: a
+// closed wood has more young trees coming up under it than open country.
+// The same arithmetic runs in vegetation-placement-wgsl.js.
+export function treeStage(roll,crowd) {
+  const tall=STAGE_SHARE.open[0]+(STAGE_SHARE.wood[0]-STAGE_SHARE.open[0])*crowd;
+  const mid=tall+STAGE_SHARE.open[1]+(STAGE_SHARE.wood[1]-STAGE_SHARE.open[1])*crowd;
+  return Number(roll>=tall)+Number(roll>=mid);
+}
 export const CELL_FLOATS = 24;
 
 export function mixBits(x) {
@@ -207,6 +248,7 @@ function describe(p,cell,field) {
   if (wood) { words[7]=groveLow; words[11]=groveHigh; data[20]=openDensity*area; }
   if (!wood && !shrub) p.colorAt(centre,h,0.08,64,tint).lerp(p.flora.grassTint,0.44).toArray(data,20);
   data[23]=biome==='forest' ? 0.7 : biome==='slime' || biome==='weird' ? 0 : 0.9;
+  if (wood) speciesThresholds(p,centre,cover,p.landT(h),data);
   // A grass cell has no shrubs, trees or species split: those four slots
   // hold the depth of the sward (planet.swardDepth) at its corners, where
   // neighbouring cells agree. Under a forest it stays low.
@@ -364,7 +406,8 @@ export class SurfaceCells {
 
   // Only game interactions request CPU instances. Search the small sorted
   // prefix around the stream anchor, then test the actual query sphere.
-  nearby(position,radius,kind,density,variants=2) {
+  // A tree's `species` is its index in the planet's roster (treeEntries).
+  nearby(position,radius,kind,density) {
     const result=[];
     const stride=kind===2 && !this.shrub ? 1 : this.stride;
     const laneCount=stride*stride;
@@ -396,10 +439,15 @@ export class SurfaceCells {
         const scale=kind===1 ? (0.74+0.46*variation)*(1+GROVE_GROWTH*(grove ? d[base+19] : 0))
           : kind===2 ? 0.45+0.7*variation : 0.78+0.14*variation;
         const sward=kind===0 ? swardScale(d,base,s,t,sample(10)) : null;
-        const width=kind===0 ? scale*sward.width : scale;
-        if (excludedRoot(this.boxData,this.boxCount,root,width*(kind===1 ? 1 : kind===2 ? 1.1 : 0.75))) continue;
+        const width=kind===0 ? scale*sward.width : kind===1 ? scale*(1+GROVE_SPREAD*(grove ? d[base+19] : 0)) : scale;
+        if (excludedRoot(this.boxData,this.boxCount,root,kind===1 ? scale : width*(kind===2 ? 1.1 : 0.75))) continue;
         const id=this.cells[c].seed.toString(16)+'/'+kind+'/'+lane;
-        const species=kind===1 ? Number(sample(4)>=d[base+23])+(variants>2 ? 2*Number(sample(8)>=0.5) : 0) : 0;
+        let species=0;
+        if (kind===1) {
+          const roll=sample(4);
+          const sort=Number(roll>=d[base+21])+Number(roll>=d[base+22])+Number(roll>=d[base+23]);
+          species=entryFor(this.planet.flora?.trees,sort,treeStage(sample(8),grove ? d[base+19] : 0),sample(11));
+        }
         const height=kind===1 ? scale*(0.92+0.2*sample(5)) : kind===2 ? width : scale*(0.97+0.16*sample(5))*sward.height;
         result.push({id,species,root:root.add(this.origin),up,
           width,height,yaw:sample(6)*2*Math.PI,variation});

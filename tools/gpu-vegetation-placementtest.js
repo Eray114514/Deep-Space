@@ -15,9 +15,12 @@ try {
     const {SurfaceCells}=await import('/src/vegetation/surface-cells.js');
     const {buildVegetationCull}=await import('/src/webgpu/world/vegetation-cull-wgsl.js');
     const field=new SurfaceCells(true,100);
-    field.planet={R:100}; field.origin.set(0,100,0); field.anchor.copy(field.origin);
+    // Two species: the first in two mature individuals and one younger model, the second in one model for every stage.
+    const roster=[{kind:0,stages:1,variant:0,variants:2},{kind:0,stages:1,variant:1,variants:2},
+      {kind:0,stages:6,variant:0,variants:1},{kind:1,stages:7,variant:0,variants:1}];
+    field.planet={R:100,flora:{trees:{entries:roster}}}; field.origin.set(0,100,0); field.anchor.copy(field.origin);
     field.cells=[{seed:34572311}]; field.distances=[0];
-    field.data=new Float32Array([-6,0,-6,0, 12,0,0,0.68, 0,0,12,0.9, 0,0,0,0.83, 0,1,0,0.7, 1,1,1,0.57]);
+    field.data=new Float32Array([-6,0,-6,0, 12,0,0,0.68, 0,0,12,0.9, 0,0,0,0.83, 0,1,0,0.7, 1,0.57,1,1]);
     new Uint32Array(field.data.buffer)[3]=field.cells[0].seed;
     field.boxData=new Float32Array([1,0,-1,18,1,0,0,1,0,0,1,2]);
     const device=await (await navigator.gpu.requestAdapter()).requestDevice();
@@ -30,7 +33,7 @@ try {
       const b=device.createBuffer({size:data.byteLength,usage:usage|GPUBufferUsage.COPY_DST});
       device.queue.writeBuffer(b,0,data); return b;
     };
-    const p=new Float32Array(44);
+    const p=new Float32Array(48);
     p[0]=p[5]=p[10]=0.03; p[14]=0.5; p[15]=1; p.set([0.03,0.03,0.03,0],16);
     const lanes=field.stride**2;
     p[23]=2; p.set([0,1e6,1,field.stride,1024,1024,0,0],24); p[35]=64;
@@ -47,15 +50,32 @@ try {
     entries.push({binding:9,resource:depth.createView()});
     const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries});
     let maxError=0; const counts=[];
-    for (const [boxes,split,variants] of [[0,false,2],[1,false,2],[0,false,2],[0,true,2],[0,true,4]]) {
+    // The last pass draws every tree of a species with one mesh, as the horizon level does, scaling the younger ones.
+    const horizonScale=[0.8,0.5,0.7,0.4];
+    const stageOf=plant=>roster[plant.species].stages===1 ? 0 : treeStage(plant);
+    const {mixBits}=await import('/src/vegetation/surface-cells.js');
+    const treeStage=plant=>{
+      // the stage roll again, as the field made it: lane 8 of the plant's seed
+      const lane=Number(plant.id.split('/')[2]);
+      const seed=mixBits(field.cells[0].seed ^ Math.imul(lane+1,0x85ebca6b) ^ Math.imul(1,0xc2b2ae35));
+      const roll=(mixBits((seed+Math.imul(8,0x9e3779b9))>>>0)>>>8)/16777216;
+      const bits=new Uint32Array(field.data.buffer);
+      const grove=(lane<32 ? bits[7]>>>lane : bits[11]>>>lane-32)&1;
+      const crowd=grove ? field.data[19] : 0;
+      const tall=0.66+(0.6-0.66)*crowd, half=tall+0.2+(0.22-0.2)*crowd;
+      return Number(roll>=tall)+Number(roll>=half);
+    };
+    for (const [boxes,split,horizon] of [[0,false,false],[1,false,false],[0,false,false],[0,true,false],[0,true,true]]) {
       field.boxCount=boxes;
-      const cpu=field.nearby(field.origin,20,1,1,variants);
+      const cpu=field.nearby(field.origin,20,1,1);
       let total=0;
-      for (let species=0;species<variants;species++) {
-        const expected=cpu.filter(v=>v.species===species);
+      const owners=horizon ? [0,1].map(kind=>({pick:kind|7<<4,mine:v=>roster[v.species].kind===kind}))
+        : roster.map((e,index)=>({pick:e.kind|e.stages<<4|e.variant<<8|e.variants<<12,mine:v=>v.species===index}));
+      for (const {pick,mine} of owners) {
+        const expected=cpu.filter(mine);
         for (const [lo,hi] of split ? [[0,4],[4,1e6]] : [[0,1e6]]) {
-        p[24]=lo; p[25]=hi; p.set([1,1,1000,variants],40);
-        p[31]=boxes; new Uint32Array(p.buffer,144).set([lanes,1,1,species]);
+        p[24]=lo; p[25]=hi; p.set([1,1,1000,4],40); p.set(horizon ? horizonScale : [1,1,1,1],44);
+        p[31]=boxes; new Uint32Array(p.buffer,144,4).set([lanes,1,1,pick]);
         device.queue.writeBuffer(params,0,p); device.queue.writeBuffer(args,0,new Uint32Array(5));
         const encoder=device.createCommandEncoder(), pass=encoder.beginComputePass();
         pass.setPipeline(pipeline); pass.setBindGroup(0,group); pass.dispatchWorkgroups(1); pass.end();
@@ -68,7 +88,9 @@ try {
           const found=expected.findIndex(e=>root.distanceToSquared(e.root)<1e-8);
           if (found<0) throw Error('Unknown or duplicate root '+root.toArray());
           const [plant]=expected.splice(found,1);
-          maxError=Math.max(maxError,root.distanceTo(plant.root),Math.abs(matrix[i*16+5]-plant.height));
+          const stage=horizon ? stageOf(plant) : 0;
+          const tall=horizon && stage ? horizonScale[1+stage] : 1;
+          maxError=Math.max(maxError,root.distanceTo(plant.root),Math.abs(matrix[i*16+5]-plant.height*tall));
         }
         total+=drawn; read.destroy();
         }
@@ -85,5 +107,5 @@ try {
   assert.equal(result.counts[0],result.counts[3]);
   assert.equal(result.counts[0],result.counts[4]);
   assert.ok(result.maxError<0.0001);
-  console.log('PASS: seeded roots, species, scale and exclusion on deployment and recall',result);
+  console.log('PASS: seeded roots, species, stage, individual, scale and exclusion on deployment and recall',result);
 } finally { await browser.close(); server.close(); }

@@ -131,7 +131,7 @@ export class GpuFarFlora extends FarFlora {
     this.uniforms.uTreeWindPhase.value.set(phase%(2*Math.PI),phase*1.67%(2*Math.PI));
     vegetationDisturbance.copyRelative(this.uniforms.uDistPos.value,this.uniforms.uDistData.value,this.origin,planet.bodyId||planet.seed);
     this.displayDensity+=Math.sign(this.displayDensityTarget-this.displayDensity)*Math.min(0.02,Math.abs(this.displayDensityTarget-this.displayDensity));
-    for (const {meshes} of this.tiers) meshes.forEach((m,index)=>publish(f,m,camera,1,this.density*this.displayDensity,index));
+    for (const {meshes} of this.tiers) for (const m of meshes) publish(f,m,camera,1,this.density*this.displayDensity,m.userData.treePick);
   }
 
   resolveTrees(walk) {
@@ -142,7 +142,7 @@ export class GpuFarFlora extends FarFlora {
         this.queryRevision!==this.field.revision || this.queryBoxes!==this.field.boxVersion || this.queryDensity!==density) {
       (this.queryCentre??=new THREE.Vector3()).copy(foot);
       this.queryRevision=this.field.revision; this.queryBoxes=this.field.boxVersion; this.queryDensity=density;
-      this.trunks=this.field.nearby(foot,6,1,density,this.tiers[0].meshes.length);
+      this.trunks=this.field.nearby(foot,6,1,density);
       this.trunkSpecies=this.speciesForField(this.planet);
     }
     for (const plant of this.trunks) {
@@ -166,6 +166,6 @@ export class GpuFarFlora extends FarFlora {
     }
     return {...this.metrics,pending:this.pending(),cachedTiles:this.field.cache.size,activeTiles:this.field.cells.length,
       instances:Object.values(levels).reduce((a,b)=>a+b,0),levels,origin:this.origin.toArray(),sortLag:0,
-      variants:this.field.variants,extraSpeciesBuildMs:this.planet?.flora?.fieldTrees?.buildMs||0};
+      variants:this.field.variants,extraSpeciesBuildMs:this.planet?.flora?.trees?.buildMs||0};
   }
 }

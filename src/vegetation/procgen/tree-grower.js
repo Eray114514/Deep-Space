@@ -318,7 +318,16 @@ export class MeshBuilder {
 
 // Tubes for the woody stems, thickest first, until `budget` triangles are
 // spent; stems thinner than `minRadius` at their base are left out.
-// lod: { sides(r, trunk), step(r, trunk), minRadius, budget, lumps, barkRect, tileAround, tileAlong, color(p, stem) }
+// lod: { sides(r, trunk), step(r, trunk), minRadius, budget, lumps, flare (share of the habit's root
+//   flare this level can draw), color(p, stem), and either
+//   bark: { width, length }   metres one repeat of the bark covers around and along. A stem
+//         wraps it a whole number of times; u = -(1 + repeats around), v = repeats along,
+//         both free to tile (the tree material reads u < 0 as wood), or
+//   barkRect, tileAround, tileAlong   a strip of an atlas, for the shrub }
+// The foot of the trunk spreads into roots: a few ridges of unequal strength
+// that widen down to the ground and go on widening under it. Normals are those
+// of the surface as built, roots and swellings included.
+const ROOT_DEPTH = 1.5;
 export function meshWood(builder, plant, habit, lod, seed) {
   const { stems } = plant;
   const order = [];
@@ -328,6 +337,22 @@ export function meshWood(builder, plant, habit, lod, seed) {
   });
   order.sort((a, b) => (a === 0 ? -1 : b === 0 ? 1 : stems[b].radii[0] - stems[a].radii[0] || a - b));
   const zone = Math.min(2.2, Math.max(0.5, habit.trunk.radius * 4.5));
+  // the roots: where round the foot each leaves, and how strongly
+  const rootHash = (k) => { const x = Math.sin((seed % 9973) * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };
+  const rootCount = 4 + Math.floor(rootHash(0) * 3.99);
+  const roots = Array.from({ length: rootCount }, (_, k) => ({
+    at: (k + 0.15 + 0.7 * rootHash(k * 3 + 1)) / rootCount * Math.PI * 2,
+    strength: 0.45 + 0.75 * rootHash(k * 3 + 2),
+  }));
+  const rootPower = 2 + rootCount * 0.9;
+  const ridge = (theta) => {
+    let best = 0;
+    for (const root of roots) {
+      const c = Math.cos(theta - root.at);
+      if (c > 0) best = Math.max(best, root.strength * Math.pow(c, rootPower));
+    }
+    return best;
+  };
   let spent = 0;
   for (const index of order) {
     const stem = stems[index];
@@ -346,57 +371,86 @@ export function meshWood(builder, plant, habit, lod, seed) {
     if (keep.length < 2) continue;
     let sides = lod.sides(r0, index === 0);
     const around = 2 * Math.PI * r0;
-    const wraps = Math.max(1, Math.min(sides, Math.round(around / lod.tileAround)));
+    const tile = lod.bark ? lod.bark.width : lod.tileAround;
+    const wraps = Math.max(1, Math.min(sides, Math.round(around / tile)));
     const perWrap = Math.max(1, Math.ceil(sides / wraps));
     sides = perWrap * wraps;
     const cost = (keep.length - 1) * sides * 2;
     if (index > 0 && spent + cost > lod.budget) continue;
     spent += cost;
+    // a thin stem squeezes the bark round itself; it is squeezed along as much, and keeps its grain
+    const squeeze = lod.bark ? Math.min(1.5, Math.max(0.2, around / wraps / lod.bark.width)) : 1;
+    const along = lod.bark ? lod.bark.length * squeeze : lod.tileAlong;
     const thick = lod.lumps ? smoothstep(0.06, 0.2, r0) : 0;
     const h = (index * 7919 + seed * 31) | 0;
     const bulge0 = (h % 1000) / 10, bulge1 = ((h >> 10) % 1000) / 10;
-    const lobes = ((h >> 4) % 628) / 100;
     const vOffset = ((h >> 6) % 997) / 997;
-    const flare = index === 0 ? habit.trunk.flare : 0;
-    const base = builder.count;
+    const flare = index === 0 ? habit.trunk.flare * (lod.flare ?? 1) : 0;
     let normal = perpendicular(norm(sub(stem.points[1], stem.points[0])), 0);
     let distance = 0;
-    const rowVerts = sides + wraps;
-    // a stem that ends in a terminal shoot hands its tip to it; the tube closes to a point
-    keep.forEach((pi, k) => {
+    // the surface first, ring by ring, then its normals from the rings and columns beside each point
+    const rings = keep.map((pi, k) => {
       const p = stem.points[pi];
       const tangent = pi + 1 < stem.points.length
         ? norm(sub(stem.points[pi + 1], p)) : norm(sub(p, stem.points[pi - 1]));
       if (k > 0) distance += len(sub(p, stem.points[keep[k - 1]]));
       normal = norm(sub(normal, scale(tangent, dot(normal, tangent))), perpendicular(tangent, 0));
       const binormal = cross(tangent, normal);
+      // a stem that ends in a terminal shoot hands its tip to it; the tube closes to a point
       const tip = k === keep.length - 1;
-      const fl = flare * Math.pow(1 - smoothstep(0, zone, p[1]), 2);
-      const color = lod.color(p, stem);
-      for (let w = 0; w < wraps; w++) {
-        for (let j = 0; j <= perWrap; j++) {
-          const theta = ((w * perWrap + j) / sides) * Math.PI * 2;
-          const c = Math.cos(theta), s = Math.sin(theta);
-          const buttress = 1 + fl * (0.6 + 0.4 * Math.cos(theta * 5 + lobes));
-          let lump = 1;
-          if (thick > 0) {
-            lump = 1 + thick * (0.075 * fbm3(c * 1.3, distance * 0.9 + bulge0, s * 1.3, 3, 97)
-              + 0.03 * fbm3(c * 3.1, distance * 2.6 + bulge1, s * 3.1, 2, 98));
+      const fl = flare * Math.pow(1 - smoothstep(-0.3, zone, p[1]), 2.2);
+      const foot = flare * 0.9 * Math.exp(-Math.max(p[1], -0.2) / (0.2 * zone));
+      const points = [], outs = [];
+      for (let m = 0; m < sides; m++) {
+        const theta = (m / sides) * Math.PI * 2;
+        const c = Math.cos(theta), sn = Math.sin(theta);
+        const root = fl > 0.004 || foot > 0.004 ? ridge(theta) : 0;
+        const buttress = 1 + fl * (0.3 + 1.1 * root) + foot * root;
+        let lump = 1;
+        if (thick > 0) {
+          lump = 1 + thick * (0.075 * fbm3(c * 1.3, distance * 0.9 + bulge0, sn * 1.3, 3, 97)
+            + 0.03 * fbm3(c * 3.1, distance * 2.6 + bulge1, sn * 3.1, 2, 98));
+        }
+        const outward = add(scale(normal, c), scale(binormal, sn));
+        outs.push(outward);
+        points.push(madd(p, outward, tip ? stem.radii[pi] * 0.35 : stem.radii[pi] * buttress * lump));
+      }
+      return { p, points, outs, distance, color: lod.color(p, stem) };
+    });
+    if (flare > 0) {
+      // The roots go on down: on a slope the ground falls away from one side
+      // of the foot, and there must be wood there for it to fall away from.
+      const first = rings[0];
+      rings.unshift({
+        p: first.p, outs: first.outs, distance: -ROOT_DEPTH, color: first.color,
+        points: first.points.map((q, m) => madd(madd(q, first.outs[m], len(sub(q, first.p)) * 0.12), [0, 1, 0], -ROOT_DEPTH)),
+      });
+    }
+    const shaped = flare > 0 || thick > 0;
+    const base = builder.count;
+    const segments = lod.bark ? 1 : wraps, perSegment = lod.bark ? sides : perWrap;
+    const rowVerts = segments * (perSegment + 1);
+    rings.forEach((ring, k) => {
+      const below = rings[Math.max(0, k - 1)], above = rings[Math.min(rings.length - 1, k + 1)];
+      for (let seg = 0; seg < segments; seg++) {
+        for (let j = 0; j <= perSegment; j++) {
+          const m = (seg * perSegment + j) % sides;
+          let n = ring.outs[m];
+          if (shaped) {
+            const next = (m + 1) % sides, prev = (m + sides - 1) % sides;
+            const surface = cross(sub(ring.points[next], ring.points[prev]), sub(above.points[m], below.points[m]));
+            n = norm(dot(surface, n) < 0 ? scale(surface, -1) : surface, n);
           }
-          const outward = add(scale(normal, c), scale(binormal, s));
-          const radius = tip ? stem.radii[pi] * 0.35 : stem.radii[pi] * buttress * lump;
-          // buttresses lean the surface outward: tilt the normal up the flare
-          const n = fl > 0.02 ? norm(madd(outward, UP, fl * 0.35)) : outward;
-          builder.vertex(madd(p, outward, radius), n,
-            lod.barkRect.u0 + (j / perWrap) * (lod.barkRect.u1 - lod.barkRect.u0),
-            vOffset + distance / lod.tileAlong, color);
+          const u = lod.bark ? -(1 + (seg * perSegment + j) / sides * wraps)
+            : lod.barkRect.u0 + (j / perSegment) * (lod.barkRect.u1 - lod.barkRect.u0);
+          builder.vertex(ring.points[m], n, u, vOffset + ring.distance / along, ring.color);
         }
       }
     });
-    for (let k = 0; k < keep.length - 1; k++) {
-      for (let w = 0; w < wraps; w++) {
-        for (let j = 0; j < perWrap; j++) {
-          const a = base + k * rowVerts + w * (perWrap + 1) + j;
+    for (let k = 0; k < rings.length - 1; k++) {
+      for (let seg = 0; seg < segments; seg++) {
+        for (let j = 0; j < perSegment; j++) {
+          const a = base + k * rowVerts + seg * (perSegment + 1) + j;
           const b = a + 1, c = a + rowVerts + 1, d = a + rowVerts;
           builder.idx.push(a, c, b, a, d, c);
         }
