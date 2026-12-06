@@ -38,7 +38,7 @@ export class VegetationFrame {
   syncInteractions(planetId) {
     if (this.disturbanceRevision !== vegetationDisturbance.revision || this.planetId !== planetId) {
       vegetationDisturbance.copyRelative(this.uniforms.uDistPos.value, this.uniforms.uDistData.value,
-        this.origin, planetId);
+        this.origin, planetId, this.uniforms.uDistFwd.value, this.uniforms.uDistRight.value);
       this.disturbanceRevision = vegetationDisturbance.revision;
     }
     if (this.interactionRevision === this.field.revision && this.planetId === planetId) return;

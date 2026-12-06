@@ -2747,6 +2747,9 @@ document.addEventListener('visibilitychange', () => {
 
 // universe → app notifications (system handoffs during warp / manual flight)
 function wireUniverse(u) {
+  vegetationDisturbance.configurePersistence({
+    storageKey: `deep-space:${GALAXY_ID}:${SEED}:landing-scars-v1`,
+  });
   u.onSystemChange = (sys) => ui.setSystem(sys.name, sys._specs.length, SEED, sys.catalogId, WORLD_LAB);
   u.onBeforeSystemDispose = (sys) => {
     if ((walkCtl.planet && sys.planets.includes(walkCtl.planet))
@@ -3063,10 +3066,14 @@ function parkShipNear(planet, landDir) {
   ship.parkedLocalQuat = bestEval.parkedLocalQuat;
   ship.setParked(bestEval.padUniv, bestEval.parkedWorldQuat);
   ship.parkAmt = 1;
-  vegetationDisturbance.setPlanet(planet.bodyId || planet.seed);
+  const parkFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(bestEval.parkedLocalQuat);
+  vegetationDisturbance.setPlanet(planet.bodyId || planet.seed, planet);
   const padGround = groundPointUnder(planet, bestEval.padLocal, new THREE.Vector3());
-  const parkedScar = vegetationDisturbance.addScar(padGround, LANDING_SCAR_RADIUS);
-  vegetationDisturbance.setFell(parkedScar, 1);
+  vegetationDisturbance.addScar(padGround, LANDING_SCAR_RADIUS, {
+    fwd: parkFwd,
+    planet,
+    instant: true,
+  });
   return { ...bestEval, dryFound };
 }
 
@@ -3228,9 +3235,15 @@ function tryLand({ hover = false } = {}) {
   ship.parkedLocalQuat = landing.parkedLocalQuat;
   ship.setParked(landing.padUniv, landing.parkedWorldQuat);
 
-  vegetationDisturbance.setPlanet(planet.bodyId || planet.seed);
+  const landingFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(landing.parkedLocalQuat);
+  vegetationDisturbance.setPlanet(planet.bodyId || planet.seed, planet);
   const padGround = groundPointUnder(planet, landing.padLocal, new THREE.Vector3());
-  const landingScar = vegetationDisturbance.addScar(padGround, LANDING_SCAR_RADIUS);
+  const landingScar = vegetationDisturbance.addScar(padGround, LANDING_SCAR_RADIUS, {
+    fwd: landingFwd,
+    planet,
+  });
+  const woodCover = woodlandCoverAt(planet, padGround);
+  if (woodCover > 0.18) audio.cue('treefall', { density: clamp(woodCover, 0.25, 1), delay: 0.15 });
 
   const seq = createLandingSequence({
     planet,
@@ -3256,9 +3269,11 @@ function tryLand({ hover = false } = {}) {
   addTween(seq.duration, (k) => {
     const { descent } = seq.step(k);
     scriptedFlightSpd = entrySpd * (1 - descent);
-    vegetationDisturbance.setFell(landingScar, (descent - 0.18) / 0.72);
+    vegetationDisturbance.setFell(landingScar, (descent - 0.05) / 0.80);
+    vegetationDisturbance.setScarBlast(landingScar, smoothstep(0.02, 0.38, descent) * (1 - smoothstep(0.84, 1.0, k)));
     vegetationDisturbance.setDownwash(padGround, DOWNWASH_RADIUS, (0.35 + 0.65 * descent) * (1 - smoothstep(0.88, 1.0, k) * 0.75));
   }, () => {
+    vegetationDisturbance.setFell(landingScar, 1);
     scriptedFlightSpd = 0;
     ship.finishLanding();
     nodePipeline.cloudPass?.resetHistory();
@@ -3462,11 +3477,16 @@ function recallShip() {
     playerLookFwd: lookFwd,
     target,
   });
+  const recallFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(target.parkedLocalQuat);
   const padGround = groundPointUnder(planet, target.padLocal, new THREE.Vector3());
-  vegetationDisturbance.setPlanet(planet.bodyId || planet.seed);
+  vegetationDisturbance.setPlanet(planet.bodyId || planet.seed, planet);
   const recallScar = target.mode === 'landed'
-    ? vegetationDisturbance.addScar(padGround, LANDING_SCAR_RADIUS)
+    ? vegetationDisturbance.addScar(padGround, LANDING_SCAR_RADIUS, { fwd: recallFwd, planet })
     : null;
+  if (recallScar) {
+    const woodCover = woodlandCoverAt(planet, padGround);
+    if (woodCover > 0.18) audio.cue('treefall', { density: clamp(woodCover, 0.25, 1), delay: flyIn.duration * 0.30 });
+  }
 
   audio.cue('recall-flyin');
   ui.setHint(target.mode === 'hover-extract'
@@ -3478,13 +3498,15 @@ function recallShip() {
     if (!recallInFlight) return;
     flyIn.step(k);
     if (recallScar) {
-      vegetationDisturbance.setFell(recallScar, (k - 0.35) / 0.55);
+      vegetationDisturbance.setFell(recallScar, (k - 0.30) / 0.58);
+      vegetationDisturbance.setScarBlast(recallScar, smoothstep(0.28, 0.65, k) * (1 - smoothstep(0.92, 1.0, k)));
     }
-    if (k > 0.35) {
-      vegetationDisturbance.setDownwash(padGround, DOWNWASH_RADIUS, smoothstep(0.35, 0.92, k) * 0.9);
+    if (k > 0.30) {
+      vegetationDisturbance.setDownwash(padGround, DOWNWASH_RADIUS, smoothstep(0.30, 0.90, k) * 0.95);
     }
   }, () => {
     if (!recallInFlight) return;
+    if (recallScar) vegetationDisturbance.setFell(recallScar, 1);
     recallInFlight = false;
     ship.finishLanding();
     nodePipeline.cloudPass?.resetHistory();
@@ -6199,13 +6221,21 @@ function updateWaterInteraction(dt) {
 let surfacePressureTimer = 0;
 // metres: trees inside a landing scar are blown radially outward and cleared
 // beneath the hull/ramp pad; grass leans ~1.6x further out.
-const LANDING_SCAR_RADIUS = 26;
-const DOWNWASH_RADIUS = 30;
+const LANDING_SCAR_RADIUS = 30;
+const DOWNWASH_RADIUS = 36;
 const HOVER_DOWNWASH_ALT = 45;
 
 function groundPointUnder(planet, local, out) {
   _up.copy(local).normalize();
   return out.copy(_up).multiplyScalar(planet.surfaceRadius(_up));
+}
+
+function woodlandCoverAt(planet, local) {
+  if (!planet?.woodlandCover) return 0;
+  const dir = _up.copy(local).normalize();
+  const h = planet.height(dir, planet.fullMaxFreq);
+  if (planet.hasLiquid && h < planet.seaLevel + 0.4) return 0;
+  return planet.woodlandCover(dir, planet.landT(h), planet.landMoisture(dir), planet.fullMaxFreq) || 0;
 }
 
 const downwashPoint = new THREE.Vector3();
@@ -6219,7 +6249,7 @@ function updateSurfaceInteraction(dt) {
     return;
   }
   surfaceInteraction.setPlanet(p.bodyId || p.seed);
-  vegetationDisturbance.setPlanet(p.bodyId || p.seed);
+  vegetationDisturbance.setPlanet(p.bodyId || p.seed, p);
   // a ship hovering low pushes everything beneath it away
   if (state === 'space' && nearestAlt < HOVER_DOWNWASH_ALT) {
     groundPointUnder(p, p.worldPositionToLocal(nav.pos, downwashPoint), downwashPoint);
@@ -6887,6 +6917,7 @@ function frame(rafTs) {
   if (nearest && !nearest.isGasGiant) {
     _v.copy(nav.pos).sub(nearest.posUniv);
     nearest.worldOffsetToLocal(_v, _v);
+    nearest.terrainMaterial?.userData?.wgslWorld?.syncScars?.(_v, nearest.bodyId || nearest.seed);
     // Plant streams always get a small floor. A water-patch overrun on a
     // coastal frame used to leave them a zero grant frame after frame, so the
     // grass ring or the forest stopped filling in until the player stopped.

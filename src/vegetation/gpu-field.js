@@ -12,6 +12,10 @@ import { buildMeadowPatch, matchMeadowColor, meadowBreed } from './procgen/meado
 import { TREE_LOD } from './tree-lod.js';
 
 const delta=new THREE.Vector3();
+const _walkUp=new THREE.Vector3();
+const _walkFoot=new THREE.Vector3();
+const _segDir=new THREE.Vector3();
+const _segClosest=new THREE.Vector3();
 // how far the cells a level of trees draws from can lie: its far edge, for the tallest tree and the longest lens
 const treeReach=metres=>metres*TREE_LOD.max*1.15+40;
 const reach={near:treeReach(85),mid:treeReach(230),far:treeReach(TREE_LOD.handover),horizon:Infinity,grassNear:16,grassMid:48,grassFar:Infinity,grassWide:Infinity,shrub:Infinity};
@@ -132,7 +136,8 @@ export class GpuFarFlora extends FarFlora {
     this.uniforms.uRevealTime.value=0;
     const phase=this.origin.x*0.37+this.origin.z*0.29;
     this.uniforms.uTreeWindPhase.value.set(phase%(2*Math.PI),phase*1.67%(2*Math.PI));
-    vegetationDisturbance.copyRelative(this.uniforms.uDistPos.value,this.uniforms.uDistData.value,this.origin,planet.bodyId||planet.seed);
+    vegetationDisturbance.copyRelative(this.uniforms.uDistPos.value,this.uniforms.uDistData.value,this.origin,planet.bodyId||planet.seed,
+      this.uniforms.uDistFwd.value,this.uniforms.uDistRight.value);
     this.displayDensity+=Math.sign(this.displayDensityTarget-this.displayDensity)*Math.min(0.02,Math.abs(this.displayDensityTarget-this.displayDensity));
     // When frames run slow the governor asks for fewer trees. A wood with half
     // its trees is not a wood, and a tree may not vanish: every tree stays,
@@ -164,25 +169,74 @@ export class GpuFarFlora extends FarFlora {
 
   resolveTrees(walk) {
     if (this.planet!==walk.planet || !this.field.cells.length) return;
-    const foot=walk.posLocal.clone().addScaledVector(delta.copy(walk.posLocal).normalize(),-walk.eyeHeight);
+    const up=_walkUp.copy(walk.posLocal).normalize();
+    const foot=_walkFoot.copy(walk.posLocal).addScaledVector(up,-walk.eyeHeight);
     const density=this.density;
-    if (!this.queryCentre || foot.distanceToSquared(this.queryCentre)>4 ||
+    const nearScar=vegetationDisturbance.scars.some(s=>s.center.distanceToSquared(foot)<72*72);
+    const searchRadius=nearScar ? 30 : 6;
+    if (!this.queryCentre || foot.distanceToSquared(this.queryCentre)>4 || this.queryRadius!==searchRadius ||
         this.queryRevision!==this.field.revision || this.queryBoxes!==this.field.boxVersion || this.queryDensity!==density) {
       (this.queryCentre??=new THREE.Vector3()).copy(foot);
+      this.queryRadius=searchRadius;
       this.queryRevision=this.field.revision; this.queryBoxes=this.field.boxVersion; this.queryDensity=density;
-      this.trunks=this.field.nearby(foot,6,1,density);
+      this.trunks=this.field.nearby(foot,searchRadius,1,density);
       this.trunkSpecies=this.speciesForField(this.planet);
     }
+    let lift=0;
     for (const plant of this.trunks) {
-      if (vegetationDisturbance.scars.some(s=>s.fell>0.6 && s.center.distanceToSquared(plant.root)<(s.radius*0.7)**2)) continue;
+      const sp=this.trunkSpecies[plant.species];
+      const realHeight=(sp?.height ?? 16)*plant.height;
+      const realRadius=(sp?.trunkRadius ?? 0.3)*plant.width;
+      const pose=nearScar
+        ? vegetationDisturbance.evaluateTree(plant.root,plant.up,realHeight,realRadius,plant.variation)
+        : null;
+      if (pose?.fallen) {
+        // Saplings whip-bend flat and are brushed past; thicker uprooted trunks
+        // form a real step-over / walk-around log collider along the resting bole.
+        if (pose.archetype==='sapling') continue;
+        _segDir.copy(pose.tipPos).sub(pose.basePos);
+        const totalLen=_segDir.length();
+        const boleLen=totalLen*0.64;
+        if (boleLen<1.0) continue;
+        _segDir.multiplyScalar(1/totalLen);
+        delta.copy(foot).sub(pose.basePos);
+        const along=Math.max(0,Math.min(boleLen,delta.dot(_segDir)));
+        _segClosest.copy(pose.basePos).addScaledVector(_segDir,along);
+        const frac=along/boleLen;
+        const logR=realRadius*(1.05-0.62*frac);
+        delta.copy(foot).sub(_segClosest);
+        const vert=delta.dot(up);
+        if (vert>logR+0.2 || vert<-walk.eyeHeight-logR) continue;
+        delta.addScaledVector(up,-vert);
+        const horiz=delta.length();
+        const reach=0.3+logR;
+        if (horiz>=reach) continue;
+        const above=logR-vert;
+        if (above>0 && above<=0.62 && walk.vR<=0.5) {
+          lift=Math.max(lift,above);
+        } else if (horiz>1e-4) {
+          const push=(reach-horiz)/horiz;
+          walk.posLocal.addScaledVector(delta,push);
+          foot.addScaledVector(delta,push);
+        }
+        continue;
+      }
       delta.copy(walk.posLocal).sub(plant.root);
       const height=delta.dot(plant.up);
       if (height<0 || height>8*plant.height) continue;
       delta.addScaledVector(plant.up,-height);
       // the trunk as it was grown, and the walker's own shoulders: a sapling
       // is brushed past, an old ash is walked around
-      const distance=delta.length(), r=0.3+(this.trunkSpecies[plant.species]?.trunkRadius ?? 0.3)*plant.width;
-      if (distance>0 && distance<r) walk.posLocal.addScaledVector(delta,(r-distance)/distance);
+      const distance=delta.length(), r=0.3+realRadius;
+      if (distance>0 && distance<r) {
+        walk.posLocal.addScaledVector(delta,(r-distance)/distance);
+        foot.addScaledVector(delta,(r-distance)/distance);
+      }
+    }
+    if (lift>0) {
+      walk.posLocal.addScaledVector(up,lift);
+      walk.vR=Math.max(0,walk.vR);
+      walk.grounded=true;
     }
   }
 

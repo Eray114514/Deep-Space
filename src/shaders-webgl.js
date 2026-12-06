@@ -2166,66 +2166,68 @@ export function applyWindSway(material, amount, foliageLighting = false, frame =
         uniform vec3 uScatterCam;
         uniform vec2 uScatterFade;
         uniform vec2 uScatterBlend;
-        uniform vec4 uBendPos[${SURFACE_INTERACTION_CAP}];
-        uniform vec4 uBendData[${SURFACE_INTERACTION_CAP}];
-        ${foliageLighting ? 'varying float vFoliageTip; varying vec3 vFoliageViewDir;' : ''}
-        ${DISTURBANCE_GLSL}
-        // under a landing ship grass is flattened well past the hull and shrubs
-        // bend over. Normals stay as authored: grass carries up-facing field
-        // normals, and turning them with a flattened blade shades it black.
-        mat3 plantBend() {
+          uniform vec4 uBendPos[${SURFACE_INTERACTION_CAP}];
+          uniform vec4 uBendData[${SURFACE_INTERACTION_CAP}];
+          ${foliageLighting ? 'varying float vFoliageTip; varying vec3 vFoliageViewDir;' : ''}
+          ${DISTURBANCE_GLSL}
+          // under a landing ship grass is flattened well past the hull and shrubs
+          // bend over. Normals stay as authored: grass carries up-facing field
+          // normals, and turning them with a flattened blade shades it black.
+          mat3 plantBend() {
+            #ifdef USE_INSTANCING
+              ${amount > 0 ? `vec3 ip = instanceMatrix[3].xyz;
+              float r = fract((ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47) * 0.137);
+              return plantBendMatrix(plantDisturbance(ip, normalize(instanceMatrix[1].xyz), r, 1.25, 1.35),
+                mat3(instanceMatrix));` : 'return mat3(1.0);'}
+            #else
+              return mat3(1.0);
+            #endif
+          }`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          ${foliageLighting ? 'vFoliageTip = clamp(transformed.y * 2.2, 0.0, 1.0);' : ''}
           #ifdef USE_INSTANCING
-            ${amount > 0 ? `vec3 ip = instanceMatrix[3].xyz;
-            float r = fract((ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47) * 0.137);
-            return plantBendMatrix(plantDisturbance(ip, normalize(instanceMatrix[1].xyz), r, 1.25, 1.65),
-              mat3(instanceMatrix));` : 'return mat3(1.0);'}
-          #else
-            return mat3(1.0);
-          #endif
-        }`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        ${foliageLighting ? 'vFoliageTip = clamp(transformed.y * 2.2, 0.0, 1.0);' : ''}
-        #ifdef USE_INSTANCING
-        {
-          transformed *= uGrow;
-          vec3 ip = instanceMatrix[3].xyz;
-          float ph = ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47;
-          float crush = plantPadCrush(ip, normalize(instanceMatrix[1].xyz), fract(ph * 0.137),
-            ${amount > 0 ? '0.46, 0.58' : '0.36, 0.46'});
-          float k = uSway * max(transformed.y, 0.0) * uWind.z * (1.0 - crush * 0.85);
-          float gustEnvelope = 1.0 + uWind.w
-            * (0.52 + 0.48 * sin(uTime * 0.23 + ph * 0.11 + uWindPhase.w));
-          float along = (0.56 * sin(uTime * 0.82 + ph + uWindPhase.x)
-            + 0.29 * sin(uTime * 1.9 + ph * 1.67 + uWindPhase.y)
-            ${foliageLighting ? '+ 0.08 * sin(uTime * 7.6 + ph * 2.31 + uWindFlutterPhase)' : ''}) * gustEnvelope
-            + 0.34 * uWind.z;
-          float across = 0.13 * sin(uTime * 3.4 + ph * 0.73 + uWindPhase.z) * gustEnvelope;
-          transformed.x += (uWind.x * along - uWind.y * across) * k;
-          transformed.z += (uWind.y * along + uWind.x * across) * k;
-          float pressure = 0.0;
-          for (int i = 0; i < ${SURFACE_INTERACTION_CAP}; i++) {
-            float d = distance(ip, uBendPos[i].xyz);
-            float recovery = exp(-uBendData[i].x);
-            pressure = max(pressure, (1.0 - smoothstep(0.0, uBendPos[i].w, d))
-              * uBendData[i].y * recovery);
+          {
+            transformed *= uGrow;
+            vec3 ip = instanceMatrix[3].xyz;
+            float ph = ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47;
+            float crush = plantPadCrush(ip, normalize(instanceMatrix[1].xyz), fract(ph * 0.137),
+              ${amount > 0 ? '0.46, 0.58' : '0.36, 0.46'});
+            float k = uSway * max(transformed.y, 0.0) * uWind.z * (1.0 - crush * 0.85);
+            float gustEnvelope = 1.0 + uWind.w
+              * (0.52 + 0.48 * sin(uTime * 0.23 + ph * 0.11 + uWindPhase.w));
+            float along = (0.56 * sin(uTime * 0.82 + ph + uWindPhase.x)
+              + 0.29 * sin(uTime * 1.9 + ph * 1.67 + uWindPhase.y)
+              ${foliageLighting ? '+ 0.08 * sin(uTime * 7.6 + ph * 2.31 + uWindFlutterPhase)' : ''}) * gustEnvelope
+              + 0.34 * uWind.z;
+            float across = 0.13 * sin(uTime * 3.4 + ph * 0.73 + uWindPhase.z) * gustEnvelope;
+            transformed.x += (uWind.x * along - uWind.y * across) * k;
+            transformed.z += (uWind.y * along + uWind.x * across) * k;
+            float pressure = 0.0;
+            for (int i = 0; i < ${SURFACE_INTERACTION_CAP}; i++) {
+              float d = distance(ip, uBendPos[i].xyz);
+              float recovery = exp(-uBendData[i].x);
+              pressure = max(pressure, (1.0 - smoothstep(0.0, uBendPos[i].w, d))
+                * uBendData[i].y * recovery);
+            }
+            float tip = smoothstep(0.0, 0.65, max(transformed.y, 0.0));
+            transformed.x += sin(ph + uWindPhase.x) * pressure * tip * 0.7;
+            transformed.z += cos(ph + uWindPhase.x) * pressure * tip * 0.7;
+            transformed.y *= 1.0 - pressure * tip * 0.68;
+            transformed = plantBend() * transformed;
+            // Flatten vertically flush against the ground under hull/ramp without shrinking X/Z to zero
+            transformed.y *= mix(1.0, 0.05, crush);
+            float scatterScale = 1.0;
+            if (uScatterFade.y > 0.0) {
+              float sDist = distance(ip, uScatterCam);
+              float sJitter = (fract((ph + uWindPhase.x) * 0.271) - 0.5) * (uScatterFade.y - uScatterFade.x) * 0.48;
+              scatterScale = 1.0 - smoothstep(uScatterFade.x, uScatterFade.y, sDist + sJitter);
+            }
+            // A level of a plant gives way to the next halfway across its band. (The
+            // WebGPU renderer exchanges the two pixel by pixel: scatter-wgsl.js.)
+            if (uScatterBlend.y > 0.0 && distance(ip, uScatterCam) > 0.5 * (uScatterBlend.x + uScatterBlend.y)) scatterScale = 0.0;
+            transformed *= scatterScale;
           }
-          float tip = smoothstep(0.0, 0.65, max(transformed.y, 0.0));
-          transformed.x += sin(ph + uWindPhase.x) * pressure * tip * 0.7;
-          transformed.z += cos(ph + uWindPhase.x) * pressure * tip * 0.7;
-          transformed.y *= 1.0 - pressure * tip * 0.68;
-          transformed = plantBend() * transformed;
-          float scatterScale = 1.0;
-          if (uScatterFade.y > 0.0) {
-            float sDist = distance(ip, uScatterCam);
-            float sJitter = (fract((ph + uWindPhase.x) * 0.271) - 0.5) * (uScatterFade.y - uScatterFade.x) * 0.48;
-            scatterScale = 1.0 - smoothstep(uScatterFade.x, uScatterFade.y, sDist + sJitter);
-          }
-          // A level of a plant gives way to the next halfway across its band. (The
-          // WebGPU renderer exchanges the two pixel by pixel: scatter-wgsl.js.)
-          if (uScatterBlend.y > 0.0 && distance(ip, uScatterCam) > 0.5 * (uScatterBlend.x + uScatterBlend.y)) scatterScale = 0.0;
-          transformed *= (1.0 - crush) * scatterScale;
-        }
-        #endif`);
+          #endif`);
     if (foliageLighting) {
       shader.vertexShader = shader.vertexShader.replace(
         '#include <project_vertex>', `#include <project_vertex>

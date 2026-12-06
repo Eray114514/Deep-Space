@@ -131,7 +131,8 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
             return mix(1.0, ${HORIZON_KEEP_RIM.toFixed(2)}, smoothstep(${HORIZON_THIN_FROM.toFixed(1)}, ${RIM_M.toFixed(1)}, d));
           }
           ${DISTURBANCE_GLSL}
-          // a blown-over tree pivots about its base, away from the downwash
+          // a blown-over tree pivots about its base, away from the downwash;
+          // interior hull trees slide clear rather than scaling to zero.
           mat3 treeBend() {
             #ifdef USE_INSTANCING
               vec4 dist = plantDisturbance(instanceMatrix[3].xyz, normalize(instanceMatrix[1].xyz),
@@ -140,6 +141,35 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
             #else
               return mat3(1.0);
             #endif
+          }
+          vec3 treeHullSlide(vec3 base, mat3 instRot) {
+            vec3 worldSlide = vec3(0.0);
+            for (int i = 0; i < 8; i++) {
+              if (uDistRight[i].w <= 0.5 || (uDistData[i].x <= 1e-4 && uDistData[i].z <= 1e-4)) continue;
+              vec3 off = base - uDistPos[i].xyz;
+              vec3 fwd = uDistFwd[i].xyz;
+              vec3 right = uDistRight[i].xyz;
+              float sx = dot(off, right);
+              float sz = -dot(off, fwd);
+              if (sx * sx + sz * sz > 1600.0) continue;
+              vec3 fp = distShipFootprint(sx, sz, aRand);
+              float clearMargin = 2.2 + 1.4 * aRand;
+              if (fp.z < clearMargin) {
+                float slideDist = clearMargin - fp.z;
+                float tFail = 0.12 + 0.16 * aRand;
+                float u = (uDistData[i].z - tFail) / 1.0;
+                float slideT = smoothstep(0.0, 0.65, u);
+                vec3 upS = normalize(cross(right, fwd));
+                float dy = 0.0;
+                if (uDistFwd[i].w > 0.5) {
+                  float h0 = distSampleTerrain(i, sx, sz).x;
+                  float h1 = distSampleTerrain(i, sx + fp.x * slideDist, sz + fp.y * slideDist).x;
+                  dy = (h1 - h0) * slideT;
+                }
+                worldSlide += (right * fp.x - fwd * fp.y) * (slideDist * slideT) + upS * dy;
+              }
+            }
+            return inverse(instRot) * worldSlide;
           }`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
           objectNormal = treeBend() * objectNormal;`)
@@ -171,13 +201,12 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
             float keep = horizonKeep(d);
             g *= 1.0 - smoothstep(keep - 0.07, keep, r2);` : ''}
             vec4 treeView = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-            if (!isOrthographic && treeView.z > 40.0) g = 0.0;
+            if (!isOrthographic && treeView.z > 55.0) g = 0.0;
             // wind: the crown leans gently, the trunk base stays put.
             // Origin-rebased wind phase prevents sway snaps on tile crossings;
             // shadow pass omits the high-frequency flutter harmonic to avoid
             // sub-texel shadow-edge sparkling under leafy canopies.
             float crush = plantPadCrush(treeBase, normalize(instanceMatrix[1].xyz), aRand, 0.46, 0.58);
-            g *= 1.0 - crush;
             float lift = max(transformed.y, 0.0);
             float basePhase = treeBase.x * 0.37 + treeBase.z * 0.29;
             float p1 = basePhase + uTreeWindPhase.x + aRand * 6.283185;
@@ -186,7 +215,7 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
             float p2 = basePhase * 1.67 + uTreeWindPhase.y + aRand * 10.4929;
             float sway = (0.62 * sin(uTreeTime * 0.85 + p1) + 0.26 * sin(uTreeTime * 1.95 + p2))
               * (0.35 + uTreeWind.w) + 0.36;`}
-            float bend = lift * lift * 0.00105 * uTreeWind.z * (1.0 - crush) * ${tier.name === 'horizon' ? '0.0' : '1.0'};
+            float bend = lift * lift * 0.00105 * uTreeWind.z * (1.0 - crush * 0.85) * ${tier.name === 'horizon' ? '0.0' : '1.0'};
             transformed.x += uTreeWind.x * sway * bend;
             transformed.z += uTreeWind.y * sway * bend;
             ${depthOnly && tier.name === 'far' ? `
@@ -198,7 +227,7 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
               vec2 radialXZ = length(transformed.xz) > 1e-4 ? normalize(transformed.xz) : vec2(1.0, 0.0);
               transformed.xz += radialXZ * (0.48 * stemMask);
             }` : ''}
-            transformed = treeBend() * transformed;
+            transformed = treeBend() * transformed + treeHullSlide(treeBase, mat3(instanceMatrix));
             ${depthOnly ? '' : `
             vec3 instUp = normalize(instanceMatrix[1].xyz);
             vec3 worldN = normalize(mat3(instanceMatrix) * objectNormal);
@@ -436,9 +465,11 @@ export class FarFlora {
           ...this.uniforms,
           uBark: { get value() { barkSpec.y = barkLibrary.lay.value[layer].x; return barkSpec; } },
           uBarkMean: { value: barkLibrary.mean.value[layer] },
-          // a slender tree bends further in the wind than a stout one of its height
+          // a slender tree bends further in the wind than a stout one of its height;
+          // z = trunkRadius, w = crown width (used for disturbance archetypes & slope contact)
           uTreeSize: { value: new THREE.Vector4(species.height,
-            Math.min(1.8, Math.max(0.6, 0.012 * species.height / Math.max(0.05, species.trunkRadius || 0.3))), 0, 0) },
+            Math.min(1.8, Math.max(0.6, 0.012 * species.height / Math.max(0.05, species.trunkRadius || 0.3))),
+            species.trunkRadius || 0.3, species.width || species.height * 0.6) },
           // where this level begins and ends, and the lens (the GPU field keeps it up to date)
           uTreeLod: { value: new THREE.Vector4(tier.lo, Number.isFinite(tier.hi) ? tier.hi : 1e9, 1 / TREE_LOD.ref, 0) },
           uImpostor: { value: new THREE.Vector4(...(picture ? picture.rect : [0, 0, 1, 1])) },
@@ -687,7 +718,7 @@ export class FarFlora {
     // Copy disturbance records after repack() so uDistPos always uses the
     // exact render origin that the meshes will draw with on this frame.
     vegetationDisturbance.copyRelative(this.uniforms.uDistPos.value, this.uniforms.uDistData.value,
-      this.origin, p.bodyId || p.seed);
+      this.origin, p.bodyId || p.seed, this.uniforms.uDistFwd.value, this.uniforms.uDistRight.value);
   }
 
   sortQueue() {

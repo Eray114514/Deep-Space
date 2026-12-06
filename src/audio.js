@@ -394,6 +394,17 @@ export class FlightAudio {
       this.tone({ from: 440, to: 660, duration: 0.18, gain: 0.06, lowpass: 1800 });
       this.noiseBurst({ duration: 2.2, gain: 0.14, from: 220, to: 1650, q: 0.55, delay: 0.18 });
       this.tone({ from: 44, to: 104, duration: 2.1, gain: 0.15, type: 'sawtooth', lowpass: 920, delay: 0.2 });
+    } else if (kind === 'treefall') {
+      const k = Math.max(0.25, Math.min(1, Number(options.density) || 0.7));
+      const d = Math.max(0, Number(options.delay) || 0);
+      // Timber strain, root snap, then staggered heavy bole impacts & canopy rustle
+      this.tone({ from: 138, to: 74, duration: 0.42, gain: 0.07 * k, type: 'sawtooth', lowpass: 480, delay: d + 0.18 });
+      this.noiseBurst({ duration: 0.11, gain: 0.11 * k, from: 1450, to: 520, q: 2.4, delay: d + 0.36 });
+      this.noiseBurst({ duration: 0.13, gain: 0.09 * k, from: 1180, to: 420, q: 2.1, delay: d + 0.72 });
+      this.tone({ from: 76, to: 34, duration: 0.36, gain: 0.16 * k, lowpass: 240, delay: d + 1.08 });
+      this.noiseBurst({ duration: 0.65, gain: 0.12 * k, from: 880, to: 260, q: 0.9, delay: d + 1.04 });
+      this.tone({ from: 66, to: 30, duration: 0.38, gain: 0.13 * k, lowpass: 210, delay: d + 1.56 });
+      this.noiseBurst({ duration: 0.72, gain: 0.10 * k, from: 720, to: 210, q: 0.85, delay: d + 1.50 });
     }
   }
 

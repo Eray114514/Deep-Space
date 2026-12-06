@@ -34,7 +34,7 @@
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
-import { DISTURBANCE_CAP } from '../../../vegetation/disturbance.js';
+import { DISTURBANCE_CAP, SCAR_CAP, SCAR_PATCH_RES, SCAR_PATCH_HALF } from '../../../vegetation/disturbance.js';
 import { GROVE_SPREAD } from '../../../vegetation/surface-cells.js';
 import { TREE_LOD } from '../../../vegetation/tree-lod.js';
 import { IMPOSTOR_GRID } from '../../../vegetation/tree-impostor.js';
@@ -88,6 +88,8 @@ const FARFLORA_LAYOUT = [
   ['uTreeOrigin', 'vec4f'],
   ['uDistPos', `array<vec4f, ${DISTURBANCE_CAP}>`],
   ['uDistData', `array<vec4f, ${DISTURBANCE_CAP}>`],
+  ['uDistFwd', `array<vec4f, ${DISTURBANCE_CAP}>`],
+  ['uDistRight', `array<vec4f, ${DISTURBANCE_CAP}>`],
 ];
 
 const PATCH_UNIFORM_KEYS = [
@@ -96,7 +98,7 @@ const PATCH_UNIFORM_KEYS = [
   'uTreeSunColor', 'uTreeSkyColor', 'uTreeGroundColor', 'uTreeEnvParams',
   'uBark', 'uBarkMean', 'uTreeSize', 'uTreeFloor', 'uTreeMoss', 'uTreeLod', 'uImpostor', 'uImpostorBall',
   'uTreeMist', 'uTreeMistColor', 'uTreeOrigin',
-  'uDistPos', 'uDistData',
+  'uDistPos', 'uDistData', 'uDistFwd', 'uDistRight', 'uDistTerrain',
 ];
 
 // three r185 lights_lambert_pars_fragment (candidate to lift to three-chunks-wgsl.js).
@@ -122,64 +124,480 @@ fn RE_IndirectDiffuse_Lambert(irradiance: vec3f, geometryPosition: vec3f, geomet
 }
 `;
 
-// src/vegetation/disturbance.js DISTURBANCE_GLSL (candidate to share with scatter/near trees).
+// Shared vegetation disturbance primitives (also imported by scatter-wgsl.js).
+// Mirrors src/vegetation/disturbance.js: oriented Halcyon hull + ramp footprint,
+// organic ragged clearing rim, CPU TerrainHeightField patch sampler, and
+// gravity pendulum with two damped ground rebounds.
 export const DISTURBANCE_WGSL = /* wgsl */`
-fn plantDisturbance(base: vec3f, upW: vec3f, r: f32, fallAngle: f32, scarReach: f32) -> vec4f {
-  var lean = vec3f(0.0);
-  var angle = 0.0;
-  for (var i = 0; i < ${DISTURBANCE_CAP}; i++) {
-    var off = base - U.uDistPos[i].xyz;
-    off -= upW * dot(off, upW);
-    let d = length(off);
-    let radius = U.uDistPos[i].w;
-    var dir = vec3f(1.0, 0.0, 0.0);
-    if (d > 1e-3) { dir = off / d; }
-    let core = 1.0 - smoothstep(radius * 0.72, radius * scarReach, d);
-    let innerPad = 1.0 - smoothstep(radius * 0.58, radius * 0.78, d);
-    var stagger = clamp(U.uDistData[i].x * 1.7 - (d / max(radius, 1.0)) * 0.55 - r * 0.25, 0.0, 1.0);
-    stagger = stagger * stagger * (3.0 - 2.0 * stagger);
-    let scarAngle = fallAngle * mix(0.82 + 0.18 * r, 1.0, innerPad) * core * stagger;
-    let wash = U.uDistData[i].y * (1.0 - smoothstep(0.0, radius, d));
-    let washAngle = fallAngle * 0.42 * wash;
-    let a = max(scarAngle, washAngle);
-    if (a > angle) { angle = a; lean = dir; }
-  }
-  return vec4f(lean, angle);
+fn distShipHalfWidth(sz: f32) -> f32 {
+  let noseToCabin = mix(3.8, 5.2, smoothstep(-22.0, -10.0, sz));
+  let mainBody = mix(noseToCabin, 9.2, smoothstep(-8.5, -3.5, sz));
+  let wingAdd = 4.6 * smoothstep(2.5, 6.0, sz) * (1.0 - smoothstep(14.0, 17.5, sz));
+  return mix(mainBody + wingAdd, 4.4, smoothstep(18.5, 21.5, sz));
 }
-fn plantPadCrush(base: vec3f, upW: vec3f, r: f32, innerFrac: f32, outerFrac: f32) -> f32 {
-  var crush = 0.0;
-  for (var i = 0; i < ${DISTURBANCE_CAP}; i++) {
-    if (U.uDistData[i].x <= 1e-4) { continue; }
-    var off = base - U.uDistPos[i].xyz;
-    off -= upW * dot(off, upW);
-    let d = length(off);
-    let radius = U.uDistPos[i].w;
-    let pad = 1.0 - smoothstep(radius * innerFrac, radius * outerFrac, d);
-    let stagger = clamp(U.uDistData[i].x * 1.7 - (d / max(radius, 1.0)) * 0.55 - r * 0.25, 0.0, 1.0);
-    crush = max(crush, pad * smoothstep(0.45, 0.95, stagger));
+
+// Returns vec3f(outX, outZ, signedDist) in scar-local (right, aft) coordinates.
+// signedDist < 0 means strictly inside the ship hull, wing or open ramp envelope.
+fn distShipFootprint(sx: f32, sz: f32, r: f32) -> vec3f {
+  let zMin = -22.2;
+  let zMax = 24.8;
+  let cz = clamp(sz, zMin, zMax);
+  let hw = distShipHalfWidth(cz);
+  let signX = select(-1.0, 1.0, sx > 0.08 || (abs(sx) <= 0.08 && r >= 0.5));
+  let dx = abs(sx) - hw;
+  let dzNose = zMin - sz;
+  let dzAft = sz - zMax;
+  let dz = max(dzNose, dzAft);
+  if (dx < 0.0 && dz < 0.0) {
+    let penX = -dx;
+    let penZ = -dz;
+    if (penX <= penZ + 1.5) {
+      let tipZ = select(-1.0, 1.0, sz > 0.0) * smoothstep(5.0, 0.0, penZ);
+      let out2 = normalize(vec2f(signX, tipZ * 0.45));
+      return vec3f(out2.x, out2.y, -penX);
+    }
+    let outZ = select(-1.0, 1.0, dzAft > dzNose);
+    let out2 = normalize(vec2f(signX * 0.25 * smoothstep(4.5, 0.0, penX), outZ));
+    return vec3f(out2.x, out2.y, -penZ);
   }
-  return crush;
+  let ox = max(dx, 0.0) * signX;
+  let oz = select(0.0, select(-1.0, 1.0, dzAft > dzNose) * dz, dz > 0.0);
+  let dist = length(vec2f(ox, oz));
+  let dir = select(vec2f(signX, 0.0), vec2f(ox, oz) / max(dist, 1e-4), dist > 1e-3);
+  return vec3f(dir.x, dir.y, dist);
 }
-fn plantBendMatrix(dist: vec4f, instanceRotation: mat3x3f) -> mat3x3f {
-  let ident = mat3x3f(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
-  if (dist.w < 1e-4) { return ident; }
-  var l = transpose(instanceRotation) * dist.xyz;
-  l.y = 0.0;
-  let ll = length(l);
-  if (ll < 1e-4) { return ident; }
-  l /= ll;
-  let axis = normalize(cross(vec3f(0.0, 1.0, 0.0), l));
-  let c = cos(dist.w);
-  let s = sin(dist.w);
+
+fn distScarRagged(sx: f32, sz: f32, seed: f32, r: f32) -> f32 {
+  let phi = atan2(sz, sx);
+  let s = seed * 6.2831853;
+  return 1.0
+    + 0.22 * sin(phi * 2.0 + s * 1.3)
+    + 0.16 * sin(phi * 3.0 - s * 2.7 + 1.1)
+    + 0.11 * cos(phi * 5.0 + s * 4.1 - 0.6)
+    + 0.18 * (r - 0.5);
+}
+
+// Manual bilinear sample of scar idx's baked CPU TerrainHeightField RGBA32F patch:
+// x = h_rel (metres above scar center tangent plane), y = dh/dsx, z = dh/dsz, w = valid.
+fn distSampleTerrain(idx: i32, sx: f32, sz: f32) -> vec4f {
+  let res = ${SCAR_PATCH_RES}.0;
+  let u = clamp((sx / ${SCAR_PATCH_HALF}.0) * 0.5 + 0.5, 0.0, 1.0) * (res - 1.0);
+  let v = clamp((sz / ${SCAR_PATCH_HALF}.0) * 0.5 + 0.5, 0.0, 1.0) * (res - 1.0);
+  let ix0 = min(${SCAR_PATCH_RES - 2}, i32(floor(u)));
+  let iz0 = min(${SCAR_PATCH_RES - 2}, i32(floor(v)));
+  let fx = u - f32(ix0);
+  let fz = v - f32(iz0);
+  let rowBase = idx * ${SCAR_PATCH_RES};
+  let t00 = textureLoad(uDistTerrain, vec2i(ix0, rowBase + iz0), 0);
+  let t10 = textureLoad(uDistTerrain, vec2i(ix0 + 1, rowBase + iz0), 0);
+  let t01 = textureLoad(uDistTerrain, vec2i(ix0, rowBase + iz0 + 1), 0);
+  let t11 = textureLoad(uDistTerrain, vec2i(ix0 + 1, rowBase + iz0 + 1), 0);
+  return mix(mix(t00, t10, fx), mix(t01, t11, fx), fz);
+}
+
+// Gravity pendulum with slow creaking start, accelerating drop, two damped bounces,
+// and post-impact shudder. Returns vec4f(fallFrac, rebound, shudder, settled).
+fn distPendulum(u: f32, r: f32) -> vec4f {
+  if (u <= 0.0) { return vec4f(0.0); }
+  if (u < 1.0) {
+    let f = u * u * (0.28 + 0.72 * u);
+    return vec4f(f, 0.0, 0.0, 0.0);
+  }
+  let v = u - 1.0;
+  var rebound = 0.0;
+  if (v < 0.28) {
+    let b1 = v / 0.28;
+    rebound = (0.068 + 0.032 * r) * 4.0 * b1 * (1.0 - b1);
+  } else if (v < 0.46) {
+    let b2 = (v - 0.28) / 0.18;
+    rebound = (0.022 + 0.012 * r) * 4.0 * b2 * (1.0 - b2);
+  }
+  let shudder = sin(v * 32.0 + r * 6.2831853) * exp(-v * 5.8);
+  return vec4f(1.0 - rebound, rebound, shudder, clamp(v / 0.46, 0.0, 1.0));
+}
+
+fn distAxisAngle(axis: vec3f, angle: f32) -> mat3x3f {
+  let c = cos(angle);
+  let s = sin(angle);
   let t = 1.0 - c;
   return mat3x3f(
     t * axis.x * axis.x + c,          t * axis.x * axis.y + s * axis.z, t * axis.x * axis.z - s * axis.y,
     t * axis.x * axis.y - s * axis.z, t * axis.y * axis.y + c,          t * axis.y * axis.z + s * axis.x,
     t * axis.x * axis.z + s * axis.y, t * axis.y * axis.z - s * axis.x, t * axis.z * axis.z + c);
 }
-fn treeBend(instanceMatrix: mat4x4f, aRand: f32) -> mat3x3f {
-  let dist = plantDisturbance(instanceMatrix[3].xyz, normalize(instanceMatrix[1].xyz), aRand, 1.53, 1.0);
-  return plantBendMatrix(dist, mat3x3f(instanceMatrix[0].xyz, instanceMatrix[1].xyz, instanceMatrix[2].xyz));
+`;
+
+// Tree-specific physics: archetypes (sapling whip-bend / medium uproot + rootplate
+// heave / ancient veteran bend), oriented ship hull & ramp clearance slide, CPU
+// terrain slope resting angle, and per-vertex ground squash & lateral branch splay.
+const TREE_FALL_WGSL = /* wgsl */`
+struct TreeFallState {
+  scarIdx: i32,
+  archetype: i32,       // 0 = none/downwash, 1 = standing veteran/rim, 2 = sapling bend, 3 = uproot fall
+  fallFrac: f32,        // 0..1 pendulum progress (includes bounces)
+  rebound: f32,         // current bounce amplitude
+  shudder: f32,         // post-impact crown shudder (-1..1)
+  restAngle: f32,       // terrain-conforming resting fall angle (rad from vertical)
+  preBend: f32,         // elastic cantilever lean before/during blast (rad)
+  liveBlast: f32,       // active wind blast intensity (0..1) for high-freq thrashing
+  rootLift: f32,        // trunk base resting elevation above ground
+  fallDir: vec3f,       // horizontal unit fall / lean direction in mesh space
+  baseSlideWorld: vec3f,// outward terrain-following base displacement (hull/ramp clear)
+  scarUp: vec3f,
+  scarFwd: vec3f,
+  scarRight: vec3f,
+  hasPatch: f32,
+  hullClear: f32,
+  realHeight: f32,
+  realRadius: f32,
+}
+
+fn evalTreeFall(treeBase: vec3f, upW: vec3f, scaleX: f32, scaleY: f32, aRand: f32, isImpostor: bool) -> TreeFallState {
+  var st: TreeFallState;
+  st.scarIdx = -1;
+  st.archetype = 0;
+  st.fallFrac = 0.0;
+  st.rebound = 0.0;
+  st.shudder = 0.0;
+  st.restAngle = 1.5708;
+  st.preBend = 0.0;
+  st.liveBlast = 0.0;
+  st.rootLift = 0.0;
+  st.fallDir = vec3f(1.0, 0.0, 0.0);
+  st.baseSlideWorld = vec3f(0.0);
+  st.scarUp = upW;
+  st.scarFwd = vec3f(0.0, 0.0, -1.0);
+  st.scarRight = vec3f(1.0, 0.0, 0.0);
+  st.hasPatch = 0.0;
+  st.hullClear = 0.0;
+  let realHeight = max(U.uTreeSize.x * scaleY, 2.0);
+  var realRadius = max(U.uTreeSize.z * scaleX, 0.04);
+  if (isImpostor) {
+    realRadius = max(U.uTreeSize.z * scaleX * clamp((scaleY / max(scaleX, 0.1)) * 1.15 - 0.15, 0.45, 1.0), 0.04);
+  }
+  st.realHeight = realHeight;
+  st.realRadius = realRadius;
+  let isSapling = (realRadius < 0.21) || (realHeight < 13.0);
+
+  var bestScore = 0.0;
+  // 1. Evaluate landing scars
+  for (var i = 0; i < ${SCAR_CAP}; i++) {
+    let fell = U.uDistData[i].x;
+    let blast = U.uDistData[i].y;
+    let age = U.uDistData[i].z;
+    if (fell <= 1e-4 && blast <= 1e-4 && age <= 1e-4) { continue; }
+    let off = treeBase - U.uDistPos[i].xyz;
+    let radius = U.uDistPos[i].w;
+    let maxCheck = radius + 46.0;
+    if (dot(off, off) > maxCheck * maxCheck) { continue; }
+    let fwd = U.uDistFwd[i].xyz;
+    let right = U.uDistRight[i].xyz;
+    let upS = normalize(cross(right, fwd));
+    let sx = dot(off, right);
+    let sz = -dot(off, fwd);
+    let hasHull = U.uDistRight[i].w > 0.5;
+    var fp: vec3f;
+    if (hasHull) {
+      fp = distShipFootprint(sx, sz, aRand);
+    } else {
+      let d2 = length(vec2f(sx, sz));
+      let o2 = select(vec2f(1.0, 0.0), vec2f(sx, sz) / max(d2, 1e-4), d2 > 1e-3);
+      fp = vec3f(o2.x, o2.y, d2);
+    }
+    let shipDist = fp.z;
+    let ragged = distScarRagged(sx, sz, U.uDistData[i].w, aRand);
+    let outerReach = radius * 0.66 * ragged;
+    if (shipDist > outerReach + 18.0) { continue; }
+
+    let isVeteran = (!isSapling) && (realRadius > 0.52) && (shipDist > 6.5);
+    let willFall = (!isVeteran) && (shipDist < outerReach);
+    let blastK = blast * (1.0 - smoothstep(0.0, outerReach + 18.0, max(shipDist, 0.0)));
+    let worldOut = normalize(right * fp.x - fwd * fp.y);
+
+    if (!willFall) {
+      let rimFade = 1.0 - smoothstep(outerReach * 0.45, outerReach + 15.0, shipDist);
+      let permLean = select(0.08, 0.14, isVeteran) * (0.65 + 0.55 * aRand) * rimFade * smoothstep(0.0, 1.4, age);
+      let dynBend = blastK * select(0.28, 0.36, isVeteran) * (0.8 + 0.4 * aRand);
+      let score = permLean + dynBend;
+      if (score > bestScore) {
+        bestScore = score;
+        st.scarIdx = i;
+        st.archetype = 1;
+        st.fallFrac = 0.0;
+        st.rebound = 0.0;
+        st.shudder = 0.0;
+        st.preBend = permLean + dynBend;
+        st.liveBlast = blastK;
+        st.fallDir = worldOut;
+        st.baseSlideWorld = vec3f(0.0);
+        st.scarUp = upS;
+        st.scarFwd = fwd;
+        st.scarRight = right;
+        st.hasPatch = U.uDistFwd[i].w;
+        st.hullClear = U.uDistRight[i].w;
+      }
+      continue;
+    }
+
+    let clearMargin = select(0.0, 2.2 + 1.4 * aRand, hasHull);
+    let slideDist = select(0.0, clearMargin - shipDist, hasHull && shipDist < clearMargin);
+    let devScale = smoothstep(3.5, 10.0, shipDist);
+    let yawDev = (aRand * 2.0 - 1.0) * mix(0.10, 0.42, devScale);
+    let cs = cos(yawDev);
+    let sn = sin(yawDev);
+    let dx = fp.x * cs - fp.y * sn;
+    let dz = fp.x * sn + fp.y * cs;
+    let fallDir = normalize(right * dx - fwd * dz);
+
+    let sx1 = sx + fp.x * slideDist;
+    let sz1 = sz + fp.y * slideDist;
+    let hasPatch = U.uDistFwd[i].w > 0.5;
+    var h0 = 0.0;
+    var h1 = 0.0;
+    // Exact resting trunk centerline height after pivoting around (0.64*R, 0.18*R)
+    let baseH = select(clamp(realRadius * 0.82, 0.12, 0.44), 0.18, isSapling);
+    var restAngle = 1.5708;
+    if (hasPatch) {
+      h0 = distSampleTerrain(i, sx, sz).x;
+      h1 = distSampleTerrain(i, sx1, sz1).x;
+      let probeD = max(4.0, realHeight * 0.45);
+      let rawSlope = clamp((distSampleTerrain(i, sx1 + dx * probeD, sz1 + dz * probeD).x - h1) / probeD, -0.75, 0.75);
+      let cosA = inverseSqrt(1.0 + rawSlope * rawSlope);
+      var minTheta = 2.45;
+      let d1 = max(2.0, realHeight * 0.26) * cosA;
+      let d2 = max(3.5, realHeight * 0.52) * cosA;
+      let d3 = max(5.0, realHeight * 0.80) * cosA;
+      let dh1 = distSampleTerrain(i, sx1 + dx * d1, sz1 + dz * d1).x - h1 + clamp(realRadius * 0.78, 0.10, 0.42) - baseH;
+      let dh2 = distSampleTerrain(i, sx1 + dx * d2, sz1 + dz * d2).x - h1 + clamp(realRadius * 0.66, 0.10, 0.36) - baseH;
+      let dh3 = distSampleTerrain(i, sx1 + dx * d3, sz1 + dz * d3).x - h1 + clamp(realRadius * 0.54, 0.10, 0.30) - baseH;
+      minTheta = min(minTheta, atan2(d1, dh1));
+      minTheta = min(minTheta, atan2(d2, dh2));
+      minTheta = min(minTheta, atan2(d3, dh3));
+      restAngle = clamp(minTheta, 0.85, 2.25);
+    }
+
+    let isInner = shipDist < clearMargin;
+    let tFail = select(0.35 + 0.036 * max(shipDist, 0.0) + 0.42 * aRand, 0.12 + 0.16 * aRand, isInner);
+    let hScale = clamp(realHeight / 28.0, 0.5, 1.3);
+    let fallDur = select(1.05, 0.85, isInner) + 0.28 * hScale;
+    let u = (age - tFail) / fallDur;
+    let pend = distPendulum(u, aRand);
+    let preT = clamp(age / max(tFail, 0.04), 0.0, 1.0);
+    let prePeak = select(0.22 + 0.14 * aRand, 0.42 + 0.14 * aRand, isInner);
+    let preBend = (smoothstep(0.0, 1.0, preT) * prePeak + blastK * 0.18)
+      * (1.0 - smoothstep(0.0, 0.36, u));
+    let slideT = smoothstep(0.0, 0.65, u);
+    let baseSlide = (right * fp.x - fwd * fp.y) * (slideDist * slideT) + upS * ((h1 - h0) * slideT);
+    let score = 2.0 + pend.x + preBend;
+    if (score > bestScore) {
+      bestScore = score;
+      st.scarIdx = i;
+      st.archetype = select(3, 2, isSapling);
+      st.fallFrac = pend.x;
+      st.rebound = pend.y;
+      st.shudder = pend.z;
+      st.restAngle = restAngle;
+      st.preBend = preBend;
+      st.liveBlast = blastK * (1.0 - pend.w * 0.85);
+      st.rootLift = 0.0;
+      st.fallDir = fallDir;
+      st.baseSlideWorld = baseSlide;
+      st.scarUp = upS;
+      st.scarFwd = fwd;
+      st.scarRight = right;
+      st.hasPatch = U.uDistFwd[i].w;
+      st.hullClear = U.uDistRight[i].w;
+    }
+  }
+
+  // 2. Transient hover / takeoff / low-flight downwash (last slot)
+  let dwPush = U.uDistData[${SCAR_CAP}].y;
+  if (dwPush > 1e-4 && st.fallFrac < 0.5) {
+    var dOff = treeBase - U.uDistPos[${SCAR_CAP}].xyz;
+    dOff -= upW * dot(dOff, upW);
+    let dLen = length(dOff);
+    let dRad = max(U.uDistPos[${SCAR_CAP}].w, 1.0);
+    let w = dwPush * (1.0 - smoothstep(0.0, dRad, dLen));
+    if (w > 1e-4) {
+      let dDir = select(vec3f(1.0, 0.0, 0.0), dOff / max(dLen, 1e-4), dLen > 1e-3);
+      let washLean = w * select(0.32, 0.52, isSapling) * (0.85 + 0.3 * aRand);
+      if (st.archetype == 0 || washLean > st.preBend) {
+        if (st.archetype == 0) { st.archetype = 1; st.fallDir = dDir; }
+        st.preBend = max(st.preBend, washLean);
+        st.liveBlast = max(st.liveBlast, w);
+      }
+    }
+  }
+  return st;
+}
+
+struct TreeDeform {
+  worldPos: vec3f,
+  worldNormal: vec3f,
+}
+
+fn deformTreeVertex(
+  localPos: vec3f,
+  localNorm: vec3f,
+  rawY: f32,
+  isLeaf: f32,
+  treeBase: vec3f,
+  ax: vec3f,
+  ay: vec3f,
+  az: vec3f,
+  scaleX: f32,
+  scaleY: f32,
+  scaleZ: f32,
+  aRand: f32,
+  flutter: f32,
+  tf: TreeFallState,
+) -> TreeDeform {
+  var lp = localPos;
+  var ln = localNorm;
+  let isWood = isLeaf < 0.5;
+  // Uprooted trees: fold the deep underground root cylinder into a compact,
+  // lumpy earthen rootplate disc (~0.42 m thick) with gnarled radial root
+  // lobes and outward-facing soil normals (never a giant dark cone).
+  if (tf.archetype == 3 && isWood && rawY < 0.45 && tf.fallFrac > 0.02) {
+    let upK = smoothstep(0.04, 0.52, tf.fallFrac);
+    let phi = atan2(lp.z, lp.x);
+    let lobe = 0.92
+      + 0.22 * sin(phi * 3.0 + aRand * 13.7)
+      + 0.15 * cos(phi * 5.0 - aRand * 9.3)
+      + 0.08 * sin(phi * 7.0 + aRand * 21.1);
+    let underW = smoothstep(0.30, -0.22, rawY);
+    let capW = smoothstep(-0.70, -1.58, rawY);
+    let radial = mix(1.0, (0.94 + 0.16 * lobe) * mix(1.0, 0.24, capW), upK * underW);
+    lp.x *= radial;
+    lp.z *= radial;
+    if (rawY < 0.0) {
+      let compactY = -0.26 * (1.0 - exp(rawY * 1.9)) - 0.09 * lobe * smoothstep(-0.15, -1.25, rawY);
+      lp.y = mix(lp.y, compactY, upK);
+    }
+    if (rawY < -0.40) {
+      let capNorm = normalize(vec3f(ln.x * 0.35, -0.92, ln.z * 0.35));
+      ln = normalize(mix(ln, capNorm, upK * smoothstep(-0.40, -1.10, rawY)));
+    }
+  }
+
+  var pW = ax * (lp.x * scaleX) + ay * (lp.y * scaleY) + az * (lp.z * scaleZ);
+  var nW = normalize(ax * (ln.x / scaleX) + ay * (ln.y / scaleY) + az * (ln.z / scaleZ));
+  if (tf.archetype == 0) {
+    return TreeDeform(treeBase + pW, nW);
+  }
+
+  let hW = max(lp.y * scaleY, 0.0);
+  let ht = clamp(hW / tf.realHeight, 0.0, 1.25);
+  let rotAxis = normalize(cross(ay, tf.fallDir));
+  let sideAxis = normalize(cross(tf.fallDir, ay));
+
+  // Turbulent crown whip & branch thrash during active downwash or ground impact shudder
+  let gustPhase = U.uTreeTime * (4.2 + 2.4 * fract(aRand * 7.13)) + dot(treeBase, vec3f(0.23, 0.17, 0.31)) + aRand * 6.283;
+  let thrash = tf.liveBlast * (0.55 * sin(gustPhase) + 0.35 * sin(gustPhase * 2.13 + hW * 0.4)) * flutter;
+  let impactWhip = tf.shudder * (0.048 + 0.040 * isLeaf) * smoothstep(0.12, 0.85, ht);
+
+  if (tf.archetype == 1) {
+    // Standing ancient veteran / rim / downwash: progressive arc-length cantilever bend
+    let bendA = (tf.preBend + thrash * 0.14) * pow(ht, 1.45);
+    let rMat = distAxisAngle(rotAxis, bendA);
+    let sideOff = pW - ay * dot(pW, ay);
+    let bentCenter = tf.fallDir * (hW * sin(bendA * 0.65)) + ay * (hW * cos(bendA * 0.65));
+    let leafJitter = sideAxis * (thrash * 0.22 * pow(ht, 1.3) * (0.4 + 0.6 * isLeaf));
+    pW = select(pW, bentCenter + rMat * sideOff + leafJitter, rawY > 0.0);
+    nW = select(nW, rMat * nW, rawY > 0.0);
+    return TreeDeform(treeBase + pW, normalize(nW));
+  }
+
+  if (tf.archetype == 2) {
+    // Thin sapling: supple continuous whip-bend low near the root collar so it lays flat along the ground
+    let totalA = clamp(tf.restAngle * tf.fallFrac + (tf.preBend + thrash * 0.12) * (1.0 - tf.fallFrac * 0.8) + impactWhip, 0.0, 2.35);
+    let lBend = clamp(tf.realHeight * 0.14, 0.55, 1.35);
+    if (rawY > 0.0 && totalA > 1e-4) {
+      let sideOff = pW - ay * hW;
+      let aLoc = totalA * min(hW / lBend, 1.0);
+      var cFwd = 0.0;
+      var cUp = hW;
+      if (hW <= lBend) {
+        let rArc = lBend / totalA;
+        cFwd = rArc * (1.0 - cos(aLoc));
+        cUp = rArc * sin(aLoc);
+      } else {
+        let rArc = lBend / totalA;
+        cFwd = rArc * (1.0 - cos(totalA)) + (hW - lBend) * sin(totalA);
+        cUp = rArc * sin(totalA) + (hW - lBend) * cos(totalA);
+      }
+      let rLoc = distAxisAngle(rotAxis, aLoc);
+      pW = tf.fallDir * cFwd + ay * cUp + rLoc * sideOff;
+      nW = rLoc * nW;
+    }
+    pW += tf.baseSlideWorld;
+  } else {
+    // Medium / hull tree: progressive pre-yield flex -> uproot with rootplate heave -> gravity pendulum + bounces
+    let flexA = (tf.preBend + thrash * 0.11 + impactWhip) * pow(ht, 1.5);
+    if (rawY > 0.0 && abs(flexA) > 1e-4) {
+      let flexMat = distAxisAngle(rotAxis, flexA);
+      let sideOff = pW - ay * hW;
+      pW = tf.fallDir * (hW * sin(flexA * 0.6)) + ay * (hW * cos(flexA * 0.6)) + flexMat * sideOff;
+      nW = flexMat * nW;
+    }
+    let theta = tf.restAngle * tf.fallFrac;
+    if (theta > 1e-4) {
+      // Pivot at the forward root-edge so ship-facing rootplate heaves out of the soil
+      // while the resting trunk belly sits flush on the terrain surface (center ~0.82*R).
+      let pivotW = tf.fallDir * (tf.realRadius * 0.64) + ay * (tf.realRadius * 0.18);
+      let fallMat = distAxisAngle(rotAxis, theta);
+      pW = pivotW + fallMat * (pW - pivotW);
+      nW = fallMat * nW;
+    }
+    pW += tf.baseSlideWorld;
+  }
+
+  // Per-vertex terrain surface conformation: underside limbs compress & splay onto the slope,
+  // upper crown slumps slightly on ground contact, and stray twigs never intrude inside the hull/ramp.
+  if (tf.scarIdx >= 0 && tf.fallFrac > 0.22 && rawY * scaleY > 0.08) {
+    let squashW = smoothstep(0.22, 0.86, tf.fallFrac);
+    let scarPos = U.uDistPos[tf.scarIdx].xyz;
+    var vOff = (treeBase + pW) - scarPos;
+    let vx = dot(vOff, tf.scarRight);
+    let vz = -dot(vOff, tf.scarFwd);
+    let vy = dot(vOff, tf.scarUp);
+    if (tf.hasPatch > 0.5) {
+      let hGround = distSampleTerrain(tf.scarIdx, vx, vz).x;
+      let above = vy - hGround;
+      let minAbove = select(0.08, clamp(tf.realRadius * 0.42, 0.08, 0.24), isWood);
+      if (above < minAbove) {
+        let pen = minAbove - above;
+        let targetY = hGround + minAbove + 0.10 * log(1.0 + pen * 1.6);
+        pW += tf.scarUp * ((targetY - vy) * squashW);
+        // Splay crushed underside branches outward laterally from trunk axis
+        let baseRel = (treeBase + tf.baseSlideWorld) - scarPos;
+        let latDir = normalize(cross(tf.scarUp, tf.fallDir));
+        let latSigned = dot(vOff - baseRel, latDir);
+        let latSign = select(-1.0, 1.0, latSigned >= 0.0);
+        pW += latDir * (latSign * min(pen * 0.24, 1.25) * squashW);
+      } else if (isWood && rawY * scaleY > 1.2 && above > tf.realRadius * 1.65) {
+        // Settle fallen trunk gently across mild terrain hollows without rubbery bending
+        let settleDrop = min((above - tf.realRadius * 1.35) * 0.35, 0.55) * squashW * (1.0 - min(tf.rebound * 5.0, 0.8));
+        pW -= tf.scarUp * settleDrop;
+      } else if (above > 1.6 && (isLeaf > 0.5 || rawY > U.uTreeSize.x * 0.28)) {
+        // Gentle gravity slump of high fallen crown mass onto the forest floor
+        let slump = (above - 1.4) * 0.22 * squashW * (1.0 - min(tf.rebound * 5.0, 0.7));
+        pW -= tf.scarUp * slump;
+      }
+    }
+    // Bulletproof hull/ramp envelope guard: push any stray overhanging twig clear of hull & ramp
+    if (tf.hullClear > 0.5) {
+      let vOff2 = (treeBase + pW) - scarPos;
+      let vx2 = dot(vOff2, tf.scarRight);
+      let vz2 = -dot(vOff2, tf.scarFwd);
+      let vfp = distShipFootprint(vx2, vz2, aRand);
+      if (vfp.z < 0.75) {
+        let push = (0.75 - vfp.z) * squashW;
+        pW += (tf.scarRight * vfp.x - tf.scarFwd * vfp.y) * push;
+      }
+    }
+  }
+  return TreeDeform(treeBase + pW, normalize(nW));
 }
 `;
 
@@ -416,20 +834,40 @@ fn treeCard(corner: vec2f, instanceMatrix: mat4x4f, aRand: f32, aBorn: f32) -> C
   card.presence = 1.0 - gone / 31.0;
   let width = length(instanceMatrix[0].xyz);
   let height = length(instanceMatrix[1].xyz);
-  let ax = instanceMatrix[0].xyz / width;
-  let ay = instanceMatrix[1].xyz / height;
-  let az = instanceMatrix[2].xyz / width;
+  var ax = instanceMatrix[0].xyz / width;
+  let ayOrig = instanceMatrix[1].xyz / height;
+  var ay = ayOrig;
+  var az = instanceMatrix[2].xyz / width;
   // the crown's spread in a closed wood, taken as the whole tree's: nobody sees the trunk from here
   let spread = width * (1.0 + ${(GROVE_SPREAD * 0.94).toFixed(3)} * card.cover);
+  let treeBase = instanceMatrix[3].xyz;
+  let tf = evalTreeFall(treeBase, ayOrig, width, height, aRand, true);
+  var basePos = treeBase;
+  var tiltAngle = 0.0;
+  var fallenK = 0.0;
+  if (tf.archetype >= 2 && tf.fallFrac > 0.005) {
+    tiltAngle = tf.restAngle * tf.fallFrac;
+    fallenK = tf.fallFrac;
+    basePos = treeBase + tf.baseSlideWorld + ayOrig * (tf.rootLift * tf.fallFrac);
+  } else if (tf.archetype == 1 && tf.preBend > 0.005) {
+    tiltAngle = tf.preBend * 0.7;
+  }
+  if (tiltAngle > 1e-4) {
+    let rMat = distAxisAngle(normalize(cross(ayOrig, tf.fallDir)), tiltAngle);
+    ax = rMat * ax;
+    ay = rMat * ay;
+    az = rMat * az;
+  }
   card.axisX = vec4f(ax, spread);
   card.axisY = vec4f(ay, height);
-  let middle = instanceMatrix[3].xyz + ay * (U.uImpostorBall.x * height);
+  let middle = basePos + ay * (U.uImpostorBall.x * height)
+    + ayOrig * (0.18 * U.uImpostorBall.y * width * sin(min(tiltAngle, 1.5708)) * fallenK);
   // toward whoever looks, in the frame of the mesh
   let turn = mat3x3f(object.modelViewMatrix[0].xyz, object.modelViewMatrix[1].xyz, object.modelViewMatrix[2].xyz);
   var toEye = vec3f(0.0, 0.0, 1.0) * turn;
   if (frame.isOrthographic <= 0.5) { toEye = (-object.modelViewMatrix[3].xyz) * turn - middle; }
   var dir = normalize(vec3f(dot(toEye, ax) / spread, dot(toEye, ay) / height, dot(toEye, az) / spread));
-  dir.y = max(dir.y, 0.02);
+  dir.y = max(select(dir.y, abs(dir.y), fallenK > 0.3), 0.02);
   dir = normalize(dir);
   let grid = hemiCoord(dir) * (VIEWS - 1.0);
   let square = min(floor(grid), vec2f(VIEWS - 2.0));
@@ -437,9 +875,9 @@ fn treeCard(corner: vec2f, instanceMatrix: mat4x4f, aRand: f32, aBorn: f32) -> C
   card.views = vec4f(square, square + 1.0);
   card.third = square + select(vec2f(0.0, 1.0), vec2f(1.0, 0.0), f.x > f.y);
   card.weights = vec3f(1.0 - max(f.x, f.y), abs(f.x - f.y), min(f.x, f.y));
-  var g = 1.0 - plantPadCrush(instanceMatrix[3].xyz, ay, aRand, 0.46, 0.58);
-  let treeView = object.modelViewMatrix * vec4f(instanceMatrix[3].xyz, 1.0);
-  if (frame.isOrthographic <= 0.5 && treeView.z > 40.0) { g = 0.0; }
+  var g = 1.0;
+  let treeView = object.modelViewMatrix * vec4f(basePos, 1.0);
+  if (frame.isOrthographic <= 0.5 && treeView.z > 55.0) { g = 0.0; }
   let right = viewRight(dir);
   let up = cross(dir, right);
   // The card is cut to the tree, not to the sphere its pictures were taken
@@ -448,7 +886,13 @@ fn treeCard(corner: vec2f, instanceMatrix: mat4x4f, aRand: f32, aBorn: f32) -> C
   let reach = min(1.0, U.uImpostorBall.w * 1.12 + 0.04);
   let rise = min(1.0, sqrt(max(0.0, 1.0 - dir.y * dir.y)) + reach * dir.y);
   card.local = (right * (corner.x * reach) + up * (corner.y * rise)) * (U.uImpostorBall.y * g);
-  card.place = middle + ax * (card.local.x * spread) + ay * (card.local.y * height) + az * (card.local.z * spread);
+  var place = middle + ax * (card.local.x * spread) + ay * (card.local.y * height) + az * (card.local.z * spread);
+  // Compress vertical thickness of a fallen impostor crown to match the ground-squashed mesh
+  if (fallenK > 0.1) {
+    let dv = dot(place - middle, ayOrig);
+    place -= ayOrig * (dv * 0.28 * fallenK);
+  }
+  card.place = place;
   return card;
 }
 
@@ -536,12 +980,14 @@ ${struct('FarFloraUniforms', FARFLORA_LAYOUT)}
 @group(2) @binding(2) var pictureSampler: sampler;
 @group(2) @binding(3) var pictureDetail: texture_2d<f32>;
 @group(2) @binding(4) var pictureDetailSampler: sampler;
+@group(2) @binding(5) var uDistTerrain: texture_2d<f32>;
 
 fn glslMod2(x: vec2f, y: f32) -> vec2f {
   return x - y * floor(x / y);
 }
 
 ${DISTURBANCE_WGSL}
+${TREE_FALL_WGSL}
 ${LIGHT_WGSL}
 ${DITHER_WGSL}
 ${PICTURE_WGSL}
@@ -633,7 +1079,8 @@ struct VOut {
   let placed = normalize(ax * (own.x / in.vAxisX.w) + ay * (own.y / in.vAxisY.w) + az * (own.z / in.vAxisX.w));
   let normal = normalize(object.normalMatrix * placed);
   let ht = detail.b;
-  let upK = clamp(dot(placed, ay) * 0.5 + 0.5, 0.0, 1.0)
+  let worldUp = normalize(U.uTreeOrigin.xyz + vec3f(0.0, 1e-4, 0.0));
+  let upK = clamp(dot(placed, worldUp) * 0.5 + 0.5, 0.0, 1.0)
     * (0.72 + 0.28 * smoothstep(0.0, 2.2, ht * U.uTreeSize.x * in.vAxisY.w));
   let geometryPosition = -in.vViewPosition;
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
@@ -666,7 +1113,7 @@ export function buildFarFloraWGSL(tier) {
   const isHorizon = tier.name === 'horizon';
   const isFar = tier.name === 'far';
   // the horizon level stands still; leaves only flutter where they can be seen to
-  const wind = (flutter) => (isHorizon ? '' : `transformed = treeWind(transformed, treeBase, aRand, crush, step(0.0, uv.x), ${flutter});`);
+  const wind = (flutter) => (isHorizon ? '' : `transformed = treeWind(transformed, treeBase, aRand, tf.fallFrac * 0.88, step(0.0, uv.x), ${flutter});`);
 
   const shadowCode = tier.shadow ? /* wgsl */`
 struct ShadowVOut {
@@ -688,36 +1135,37 @@ struct ShadowVOut {
   let instanceMatrix = mat4x4f(im0, im1, im2, im3);
   var out: ShadowVOut;
   out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;
+  let treeBase = instanceMatrix[3].xyz;
+  let scaleX = max(length(im0.xyz), 1e-4);
+  let scaleY = max(length(im1.xyz), 1e-4);
+  let scaleZ = max(length(im2.xyz), 1e-4);
+  let ax = im0.xyz / scaleX;
+  let ay = im1.xyz / scaleY;
+  let az = im2.xyz / scaleZ;
   var transformed = vec3f(position);
-  {
-    let treeBase = instanceMatrix[3].xyz;
-    let d = distance(treeBase, U.uCamL);
-    let jitter = 1.0 + (aRand - 0.5) * 0.30;
-    let lo = ${lo} * jitter;
-    let hi = ${hi} * jitter;
-    let tileReveal = smoothstep(0.0, 0.65, U.uRevealTime - aBorn);
-    var g = U.uAltK * ${hasLo ? 'step(lo * 0.88, d)' : '1.0'} * ${hasHi ? 'step(d, hi * 0.88)' : '1.0'} * step(0.35, tileReveal);
-    ${tier.gpuOwner ? 'g = 1.0;' : ''}
-    let treeView = object.modelViewMatrix * instanceMatrix * vec4f(0.0, 0.0, 0.0, 1.0);
-    if (frame.isOrthographic <= 0.5 && treeView.z > 40.0) { g = 0.0; }
-    let crush = plantPadCrush(treeBase, normalize(instanceMatrix[1].xyz), aRand, 0.46, 0.58);
-    g *= 1.0 - crush;
-    ${tier.gpuOwner ? 'transformed = crownSpread(transformed, clamp(-aBorn - 100.0, 0.0, 1.0));' : ''}
-    // where this leaf stands across the light, in metres from the foot of its tree
-    out.vGap = (object.modelViewMatrix * (instanceMatrix * vec4f(transformed, 0.0))).xy * 0.75 + vec2f(61.0, 37.0) * aRand;
-    ${wind('0.0')}
-${isFar ? /* wgsl */`    let stemMask = glslSmoothstep(5.5, 0.8, max(transformed.y, 0.0)) * step(length(transformed.xz), 0.75) * step(uv.x, 0.0);
-    if (stemMask > 0.001) {
-      var radialXZ = vec2f(1.0, 0.0);
-      if (length(transformed.xz) > 1e-4) { radialXZ = normalize(transformed.xz); }
-      transformed.xz += radialXZ * (0.48 * stemMask);
-    }` : ''}
-    transformed = treeBend(instanceMatrix, aRand) * transformed;
-    transformed *= g;
-  }
-  var mvPosition = vec4f(transformed, 1.0);
-  mvPosition = instanceMatrix * mvPosition;
-  mvPosition = object.modelViewMatrix * mvPosition;
+  let d = distance(treeBase, U.uCamL);
+  let jitter = 1.0 + (aRand - 0.5) * 0.30;
+  let lo = ${lo} * jitter;
+  let hi = ${hi} * jitter;
+  let tileReveal = smoothstep(0.0, 0.65, U.uRevealTime - aBorn);
+  var g = U.uAltK * ${hasLo ? 'step(lo * 0.88, d)' : '1.0'} * ${hasHi ? 'step(d, hi * 0.88)' : '1.0'} * step(0.35, tileReveal);
+  ${tier.gpuOwner ? 'g = 1.0;' : ''}
+  let treeView = object.modelViewMatrix * vec4f(treeBase, 1.0);
+  if (frame.isOrthographic <= 0.5 && treeView.z > 55.0) { g = 0.0; }
+  let tf = evalTreeFall(treeBase, ay, scaleX, scaleY, aRand, false);
+  ${tier.gpuOwner ? 'transformed = crownSpread(transformed, clamp(-aBorn - 100.0, 0.0, 1.0));' : ''}
+  ${wind('0.0')}
+${isFar ? /* wgsl */`  let stemMask = glslSmoothstep(5.5, 0.8, max(transformed.y, 0.0)) * step(length(transformed.xz), 0.75) * step(uv.x, 0.0);
+  if (stemMask > 0.001) {
+    var radialXZ = vec2f(1.0, 0.0);
+    if (length(transformed.xz) > 1e-4) { radialXZ = normalize(transformed.xz); }
+    transformed.xz += radialXZ * (0.48 * stemMask);
+  }` : ''}
+  let def = deformTreeVertex(transformed, vec3f(0.0, 1.0, 0.0), position.y, step(0.0, uv.x),
+    treeBase, ax, ay, az, scaleX, scaleY, scaleZ, aRand, 0.0, tf);
+  let meshPos = treeBase + (def.worldPos - treeBase) * g;
+  out.vGap = (object.modelViewMatrix * vec4f(def.worldPos - treeBase, 0.0)).xy * 0.75 + vec2f(61.0, 37.0) * aRand;
+  let mvPosition = object.modelViewMatrix * vec4f(meshPos, 1.0);
   out.position = frame.projectionMatrix * mvPosition;
   return out;
 }
@@ -740,6 +1188,7 @@ ${struct('FarFloraUniforms', FARFLORA_LAYOUT)}
 @group(2) @binding(4) var barkSampler: sampler;
 @group(2) @binding(5) var barkDetail: texture_2d_array<f32>;
 @group(2) @binding(6) var barkDetailSampler: sampler;
+@group(2) @binding(7) var uDistTerrain: texture_2d<f32>;
 
 fn glslSmoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
   let t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
@@ -755,6 +1204,7 @@ fn horizonKeep(d: f32) -> f32 {
 }
 
 ${DISTURBANCE_WGSL}
+${TREE_FALL_WGSL}
 ${WIND_WGSL}
 ${SPREAD_WGSL}
 ${LIGHT_WGSL}
@@ -802,70 +1252,59 @@ struct VOut {
   @location(8) im2: vec4f,
   @location(9) im3: vec4f,
 ) -> VOut {
-  let instanceMatrix = mat4x4f(im0, im1, im2, im3);
   var out: VOut;
   out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;
   out.vColor = vec4f(color, 1.0);
-  var objectNormal = vec3f(normal);
-  objectNormal = treeBend(instanceMatrix, aRand) * objectNormal;
-  var transformedNormal = objectNormal;
-  let im = mat3x3f(instanceMatrix[0].xyz, instanceMatrix[1].xyz, instanceMatrix[2].xyz);
-  transformedNormal /= vec3f(dot(im[0], im[0]), dot(im[1], im[1]), dot(im[2], im[2]));
-  transformedNormal = im * transformedNormal;
-  transformedNormal = object.normalMatrix * transformedNormal;
-  out.vNormal = normalize(transformedNormal);
+  let treeBase = im3.xyz;
+  let scaleX = max(length(im0.xyz), 1e-4);
+  let scaleY = max(length(im1.xyz), 1e-4);
+  let scaleZ = max(length(im2.xyz), 1e-4);
+  let ax = im0.xyz / scaleX;
+  let ay = im1.xyz / scaleY;
+  let az = im2.xyz / scaleZ;
+  let d = distance(treeBase, U.uCamL);
+  let jitter = 1.0 + (aRand - 0.5) * 0.30;
+  let lo = ${lo} * jitter;
+  let hi = ${hi} * jitter;
+  let tileReveal = smoothstep(0.0, 0.65, U.uRevealTime - aBorn);
+  out.vTreeUv = uv;
+  out.vTreeDist = d;
+  out.vTreeFade = vec2f(${hasHi ? '1.0 - smoothstep(hi * 0.76, hi, d)' : '1.0'} * tileReveal, ${hasLo ? 'smoothstep(lo * 0.76, lo, d)' : '1.0'});
+  var g = U.uAltK * ${hasLo ? 'step(lo * 0.76, d)' : '1.0'} * ${hasHi ? 'step(d, hi)' : '1.0'} * (0.86 + 0.14 * tileReveal);
+${isHorizon ? /* wgsl */`  let r2 = fract(aRand * 7.13);
+  let rim = 4400.0 * (0.72 + 0.28 * r2);
+  g *= 1.0 - smoothstep(rim * 0.82, rim, d);
+  let keep = horizonKeep(d);
+  g *= 1.0 - smoothstep(keep - 0.07, keep, r2);` : ''}
+  ${tier.gpuOwner ? /* wgsl */`g = 1.0;
+  // by how tall the tree stands on the screen, as the field chose its level
+  let lodD = d / clamp(U.uTreeLod.z * U.uTreeSize.x * scaleY, ${TREE_LOD.min}, ${TREE_LOD.max});
+  out.vTreeFade = vec2f(${hasHi ? `1.0 - smoothstep(U.uTreeLod.y * jitter * ${TREE_LOD.band}, U.uTreeLod.y * jitter, lodD)` : '1.0'},
+    ${hasLo ? `smoothstep(U.uTreeLod.x * jitter * ${TREE_LOD.band}, U.uTreeLod.x * jitter, lodD)` : '1.0'});` : ''}
+  let treeView = object.modelViewMatrix * vec4f(treeBase, 1.0);
+  if (frame.isOrthographic <= 0.5 && treeView.z > 55.0) { g = 0.0; }
+  // the tree is planted a hand under the ground it was given
+  out.vTreeStand = vec3f(position.y * scaleY - 0.25, clamp(-aBorn - 100.0, 0.0, 1.0),
+    clamp(position.y / max(U.uTreeSize.x, 1.0), 0.0, 1.0));
+  let tf = evalTreeFall(treeBase, ay, scaleX, scaleY, aRand, false);
   var transformed = vec3f(position);
-  {
-    let treeBase = instanceMatrix[3].xyz;
-    let d = distance(treeBase, U.uCamL);
-    let jitter = 1.0 + (aRand - 0.5) * 0.30;
-    let lo = ${lo} * jitter;
-    let hi = ${hi} * jitter;
-    let tileReveal = smoothstep(0.0, 0.65, U.uRevealTime - aBorn);
-    out.vTreeUv = uv;
-    out.vTreeDist = d;
-    out.vTreeFade = vec2f(${hasHi ? '1.0 - smoothstep(hi * 0.76, hi, d)' : '1.0'} * tileReveal, ${hasLo ? 'smoothstep(lo * 0.76, lo, d)' : '1.0'});
-    var g = U.uAltK * ${hasLo ? 'step(lo * 0.76, d)' : '1.0'} * ${hasHi ? 'step(d, hi)' : '1.0'} * (0.86 + 0.14 * tileReveal);
-${isHorizon ? /* wgsl */`    let r2 = fract(aRand * 7.13);
-    let rim = 4400.0 * (0.72 + 0.28 * r2);
-    g *= 1.0 - smoothstep(rim * 0.82, rim, d);
-    let keep = horizonKeep(d);
-    g *= 1.0 - smoothstep(keep - 0.07, keep, r2);` : ''}
-    ${tier.gpuOwner ? /* wgsl */`g = 1.0;
-    // by how tall the tree stands on the screen, as the field chose its level
-    let lodD = d / clamp(U.uTreeLod.z * U.uTreeSize.x * length(instanceMatrix[1].xyz), ${TREE_LOD.min}, ${TREE_LOD.max});
-    out.vTreeFade = vec2f(${hasHi ? `1.0 - smoothstep(U.uTreeLod.y * jitter * ${TREE_LOD.band}, U.uTreeLod.y * jitter, lodD)` : '1.0'},
-      ${hasLo ? `smoothstep(U.uTreeLod.x * jitter * ${TREE_LOD.band}, U.uTreeLod.x * jitter, lodD)` : '1.0'});` : ''}
-    let treeView = object.modelViewMatrix * instanceMatrix * vec4f(0.0, 0.0, 0.0, 1.0);
-    if (frame.isOrthographic <= 0.5 && treeView.z > 40.0) { g = 0.0; }
-    let crush = plantPadCrush(treeBase, normalize(instanceMatrix[1].xyz), aRand, 0.46, 0.58);
-    g *= 1.0 - crush;
-    // the tree is planted a hand under the ground it was given
-    let scaleY = length(instanceMatrix[1].xyz);
-    out.vTreeStand = vec3f(position.y * scaleY - 0.25, clamp(-aBorn - 100.0, 0.0, 1.0),
-      clamp(position.y / max(U.uTreeSize.x, 1.0), 0.0, 1.0));
-    out.vTreeHeight = length(U.uTreeOrigin.xyz + treeBase) - U.uTreeOrigin.w + position.y * scaleY;
-    ${tier.gpuOwner ? 'transformed = crownSpread(transformed, out.vTreeStand.y);' : ''}
-    ${wind('1.0')}
-    transformed = treeBend(instanceMatrix, aRand) * transformed;
-    let instUp = normalize(instanceMatrix[1].xyz);
-    let worldN = normalize(im * objectNormal);
-    let upFactor = clamp(dot(worldN, instUp) * 0.5 + 0.5, 0.0, 1.0);
-    let trunkRootAo = smoothstep(0.0, 2.2, max(transformed.y, 0.0));
-    let localVert = (instanceMatrix * vec4f(transformed * g, 1.0)).xyz;
-    let toCam = normalize(U.uCamL - localVert + vec3f(1e-5));
-    let backlit = pow(clamp(dot(toCam, -U.uTreeSunDir), 0.0, 1.0), 3.0);
-    out.vTreeShading = vec3f(aRand, upFactor * (0.72 + 0.28 * trunkRootAo), backlit);
-    transformed *= g;
-  }
-  var mvPosition = vec4f(transformed, 1.0);
-  mvPosition = instanceMatrix * mvPosition;
-  mvPosition = object.modelViewMatrix * mvPosition;
+  ${tier.gpuOwner ? 'transformed = crownSpread(transformed, out.vTreeStand.y);' : ''}
+  ${wind('1.0')}
+  let def = deformTreeVertex(transformed, normal, position.y, step(0.0, uv.x),
+    treeBase, ax, ay, az, scaleX, scaleY, scaleZ, aRand, 1.0, tf);
+  let meshPos = treeBase + (def.worldPos - treeBase) * g;
+  out.vTreeHeight = length(U.uTreeOrigin.xyz + meshPos) - U.uTreeOrigin.w;
+  let transformedNormal = normalize(object.normalMatrix * def.worldNormal);
+  out.vNormal = transformedNormal;
+  let upFactor = clamp(dot(def.worldNormal, ay) * 0.5 + 0.5, 0.0, 1.0);
+  let trunkRootAo = smoothstep(0.0, 2.2, max(position.y * scaleY, 0.0));
+  let toCam = normalize(U.uCamL - meshPos + vec3f(1e-5));
+  let backlit = pow(clamp(dot(toCam, -U.uTreeSunDir), 0.0, 1.0), 3.0);
+  out.vTreeShading = vec3f(aRand, upFactor * (0.72 + 0.28 * trunkRootAo), backlit);
+  let mvPosition = object.modelViewMatrix * vec4f(meshPos, 1.0);
   out.position = frame.projectionMatrix * mvPosition;
   out.vViewPosition = -mvPosition.xyz;
-  var worldPosition = vec4f(transformed, 1.0);
-  worldPosition = instanceMatrix * worldPosition;
-  worldPosition = object.modelMatrix * worldPosition;
+  let worldPosition = object.modelMatrix * vec4f(meshPos, 1.0);
   let shadowWorldNormal = transformNormalByInverseViewMatrix(transformedNormal, frame.viewMatrix);
   if (lights.numDirectionalShadows > 0u) {
     let shadowWorldPosition = worldPosition + vec4f(shadowWorldNormal * lights.directionalLightShadows[0].shadowNormalBias, 0.0);
@@ -942,11 +1381,23 @@ ${isHorizon ? /* wgsl */`    let r2 = fract(aRand * 7.13);
       * smoothstep(0.42, 0.7, broad * 0.6 + patches * 0.25 + colour.a * 0.3);
     albedo = mix(albedo, U.uTreeMoss.rgb * (0.55 + 0.9 * colour.a), moss * 0.85);
     albedo = mix(albedo, U.uTreeFloor * (0.6 + 0.7 * colour.a), soil * 0.85);
-    roughness = mix(roughness, 0.97, max(soil, moss));
+    let rootMask = 1.0 - smoothstep(-0.32, 0.06, above);
+    var rootBump = vec2f(0.0);
+    if (rootMask > 0.01) {
+      let clod = barkNoise(barkUv * vec2f(14.0, 18.0) + in.vTreeShading.x * 53.0);
+      let fiber = barkNoise(barkUv * vec2f(29.0, 9.0) - in.vTreeShading.x * 17.0);
+      let earthCol = U.uTreeFloor * (0.34 + 0.56 * clod);
+      let rootWood = vec3f(0.23, 0.14, 0.075) * (0.55 + 0.85 * fiber);
+      let rootMix = mix(earthCol, rootWood, smoothstep(0.54, 0.80, fiber * 0.7 + colour.a * 0.3));
+      albedo = mix(albedo, rootMix, rootMask * 0.82);
+      occlusion *= mix(1.0, 0.52 + 0.48 * clod, rootMask);
+      rootBump = (vec2f(clod, fiber) - 0.5) * (0.72 * rootMask);
+    }
+    roughness = mix(roughness, 0.97, max(soil, max(moss, rootMask)));
     diffuseColor = vec4f(albedo * U.diffuse, 1.0);
     // the normal map; OpenGL green points up the image, against v
     let bump = mix(0.55, 1.0, 1.0 - smoothstep(30.0, 90.0, in.vTreeDist));
-    let slope = (detail.xy * 2.0 - 1.0) * vec2f(1.0, -1.0) * bump * step(1e-4, frameScale);
+    let slope = ((detail.xy * 2.0 - 1.0) * vec2f(1.0, -1.0) * bump + rootBump) * step(1e-4, frameScale);
     normal = normalize(tangent * slope.x + bitangent * slope.y + normal * sqrt(max(1.0 - dot(slope, slope), 0.04)));
   }
   let outgoingLight = lightTree(TreeSurface(diffuseColor.rgb, normal, roughness, occlusion, leafK,
@@ -1007,10 +1458,12 @@ export function portFarFlora(material, tier, fieldUniforms) {
     textures: tier.name === 'horizon' && tier.gpuOwner ? [
       { binding: 1, uniform: 'uImpostorColor', kind: '2d', sampler: { binding: 2 } },
       { binding: 3, uniform: 'uImpostorDetail', kind: '2d', sampler: { binding: 4 } },
+      { binding: 5, uniform: 'uDistTerrain', kind: '2d', sampleType: 'unfilterable-float', texelData: true },
     ] : [
       { binding: 1, uniform: 'map', kind: '2d', sampler: { binding: 2 } },
       { binding: 3, uniform: 'uBarkColor', kind: 'array', sampler: { binding: 4 } },
       { binding: 5, uniform: 'uBarkDetail', kind: 'array', sampler: { binding: 6 } },
+      { binding: 7, uniform: 'uDistTerrain', kind: '2d', sampleType: 'unfilterable-float', texelData: true },
     ],
     phase: 'opaque',
     castShadow: Boolean(tier.shadow),
