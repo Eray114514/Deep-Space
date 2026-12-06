@@ -43,14 +43,14 @@ export const WORLD_CONFIG = Object.freeze({
             }),
             radiusMeters: 1200000,
             atmosphereHeightMeters: 126000,
-            cloudCoverage: 0.64,
+            cloudCoverage: 0.42,
             weatherStyle: 'temperate-synoptic',
             cloudLayer: Object.freeze({
               minAltitudeMeters: 46000,
               maxAltitudeMeters: 84000,
             }),
             clouds: Object.freeze({
-              coverage: 0.64,
+              coverage: 0.42,
               probability: 0.9,
               condensates: Object.freeze(['H₂O液滴', 'H₂O冰晶']),
               regime: '多层温带锋面与对流云系',
