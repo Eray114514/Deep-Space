@@ -85,6 +85,7 @@ const uniformStruct = 'struct TerrainUniforms {\n'
 export const terrainWGSL = THREE_LIGHTING_WGSL + uniformStruct + /* wgsl */`
 // ---- varyings read as globals by the helper functions, and the patch globals
 var<private> gSnowW: f32 = 0.0;
+var<private> gWoodShade: f32 = 0.0;      // how far the canopy of a wood shuts the sky off from this ground
 var<private> gMeadow: f32 = 0.0;
 var<private> gSlopeBreak: f32 = 0.0;
 var<private> gPatch: f32 = 0.0;
@@ -425,8 +426,13 @@ struct VOut {
         // In shade the floor is lit by the sky alone, which turns a leaf
         // green toward teal; the understorey is warmer than that.
         let understorey = mix(vec3f(1.0), vec3f(1.04, 0.95, 0.8), crowns * (1.0 - canopyFar));
-        let leaves = U.uCanopyC * understorey * max(0.22, 0.76 + (standField - 0.5) * 0.5
-          + coarse * ((grove - 0.5) * 0.4 + shoulders * 0.5 * sunlight) + relief);
+        // Where the trees are drawn and their crowns can be told apart, what
+        // shows between them is the floor of the wood: old leaves and bare
+        // earth, brown, not more canopy.
+        let woodFloor = crowns * (1.0 - canopyFar);
+        let leaves = mix(U.uCanopyC * understorey * max(0.22, 0.76 + (standField - 0.5) * 0.5
+          + coarse * ((grove - 0.5) * 0.4 + shoulders * 0.5 * sunlight) + relief),
+          mix(vec3f(0.074, 0.052, 0.033), U.uForestC, 0.18) * (0.84 + 0.4 * standField + 0.3 * (grove - 0.5)), woodFloor);
         // Seen from above a wood shows the ground between its crowns; seen
         // along the ground the crowns stand in front of one another and it
         // closes. A crown is about twice as tall a target from the side as
@@ -441,6 +447,7 @@ struct VOut {
         // flanks of its crowns, which is the green a distant treeline has.
         base = mix(base, leaves * (1.0 + 0.4 * smoothstep(0.6, 4.0, behind)), canopyPaint);
       }
+      gWoodShade = U.uEarthLike * smoothstep(0.2, 0.62, vExtra.w) * vertexFieldFade * (1.0 - smoothstep(900.0, 2800.0, viewDist));
       base = mix(base, U.uBlotchC, vExtra.y * vertexFieldFade);
       if (U.uStripeK > 0.001) {
         base = mix(base,
@@ -952,7 +959,9 @@ struct VOut {
 
 ${SURFACE_LIGHTING_WGSL}
   diffuseColor.a = 1.0;
-  var fragColor = vec4f(outgoingLight, diffuseColor.a);
+  // Under a wood most of the sky is leaves: less light comes down, and greener.
+  var fragColor = vec4f(outgoingLight + reflectedLight.indirectDiffuse
+    * (mix(vec3f(1.0), vec3f(0.50, 0.62, 0.38), gWoodShade) - 1.0), diffuseColor.a);
   // linearToOutputTexel: identity into the linear HDR frame target.
   {
     // valley mist: haze pools in the low country and thickens with distance
