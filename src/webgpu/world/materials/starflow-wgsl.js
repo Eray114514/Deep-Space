@@ -183,7 +183,7 @@ fn fragmentColor(in: VOut) -> vec4f {
   if (r >= 1.0) { discard; }
   let a = smoothstep(1.0, 0.15, r);
   let c = starflowShift(vColor) * (1.0 + 0.5 * (1.0 - r));
-  return vec4f(c, 1.0) * a * starflowTrail() * vBright * vEnergy * (1.0 - U.uDim * 0.97) * U.uSky;
+  return vec4f(c, 1.0) * a * starflowTrail() * vBright * vEnergy * (1.0 - U.uDim) * U.uSky;
 }
 ${webglWindowFragmentWGSL()}
 `;
@@ -228,7 +228,7 @@ fn fragmentColor(in: VOut) -> vec4f {
   }
   if (a <= 0.0) { discard; }
   return vec4f(starflowShift(vColor) * 0.78,
-    a * starflowTrail() * vAlpha * pow(vEnergy, 1.8) * (1.0 - U.uDim * 0.985) * U.uSky);
+    a * starflowTrail() * vAlpha * pow(vEnergy, 1.8) * (1.0 - U.uDim) * U.uSky);
 }
 ${webglWindowFragmentWGSL()}
 `;

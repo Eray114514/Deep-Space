@@ -5978,10 +5978,14 @@ function ambience(dt = 1 / 60) {
   renderer.setClearAlpha(0);
   // Stars come out only once the sky itself goes dark (nautical twilight),
   // not when direct sunlight starts to fade: with the sun 6 degrees up the
-  // sky is still bright. The old day-based weight left a tenth of every
-  // star (and the galaxy's dotted core) showing on a noon sky.
+  // sky is still bright. A lit sky hides them completely while the air
+  // column above is more than ~15 km of Earth air; inAtmo is that column
+  // (about 0.77 on a lowland meadow), not a visibility, so using it as the
+  // weight left a quarter of every star and the galaxy band on a noon sky.
   const skyLit = nearest ? Math.max(day, 1 - (environmentState.night ?? 1)) : 0;
-  universe.setStarDimming(clamp(inAtmo * skyLit, 0, 1));
+  const skyVeil = smoothstep(0.004, 0.12, inAtmo);
+  const starsThrough = (1 - skyLit) * (1 - skyLit);
+  universe.setStarDimming(clamp(skyVeil * (1 - starsThrough), 0, 1));
   // a horizon sun seen through air dims and reddens — otherwise sunsets are
   // a white bloom explosion swallowing a third of the sky
   universe.setSunExtinction(nearest

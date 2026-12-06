@@ -187,7 +187,7 @@ export function makeStarflowStarMaterial() {
         if (r >= 1.0) discard;
         float a = smoothstep(1.0, 0.15, r);
         vec3 c = starflowShift(vColor) * (1.0 + 0.5 * (1.0 - r));
-        gl_FragColor = vec4(c, 1.0) * a * starflowTrail() * vBright * vEnergy * (1.0 - uDim * 0.97) * uSky;
+        gl_FragColor = vec4(c, 1.0) * a * starflowTrail() * vBright * vEnergy * (1.0 - uDim) * uSky;
       }`,
     transparent: true,
     depthWrite: false,
@@ -226,7 +226,7 @@ export function makeStarflowBackdropMaterial() {
         if (r >= 1.0) discard;
         float a = smoothstep(1.0, 0.1, r);
         gl_FragColor = vec4(starflowShift(vColor) * 0.78,
-          a * starflowTrail() * vAlpha * pow(vEnergy, 1.8) * (1.0 - uDim * 0.985) * uSky);
+          a * starflowTrail() * vAlpha * pow(vEnergy, 1.8) * (1.0 - uDim) * uSky);
       }`,
     transparent: true,
     depthWrite: false,
