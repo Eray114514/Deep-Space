@@ -5,6 +5,9 @@
 
 import * as THREE from 'three';
 import { clamp, lerp } from './noise.js';
+import {
+  TERRAIN_FOLLOW_CONFIG, speedCeilingDrag,
+} from './flight-terrain-follow.js';
 
 export const keys = {};
 if (typeof window !== 'undefined') {
@@ -38,11 +41,14 @@ export function pulseBurstDistance(speedScale, altitude = Infinity, hasBody = fa
 
 // The RMB boost governor is also the HUD's full-scale mark. Keep this as one
 // pure contract so flight physics and the cockpit pointer cannot drift apart.
-export function flightBoostSpeedLimit(speedScale, atmosphereFactor = 0, gravityPower = 1) {
+// lowAltitudeCeiling is the unboosted terrain-follow ceiling (Infinity aloft).
+export function flightBoostSpeedLimit(speedScale, atmosphereFactor = 0, gravityPower = 1,
+  lowAltitudeCeiling = Infinity) {
   const atmosphere = clamp(atmosphereFactor, 0, 1);
-  return Math.max(0, speedScale)
+  const governor = Math.max(0, speedScale)
     * (8.4 + (1 - atmosphere) * 2.62)
     * Math.max(0, gravityPower);
+  return Math.min(governor, lowAltitudeCeiling * TERRAIN_FOLLOW_CONFIG.capBoostFactor);
 }
 
 // Remove only roll around the current viewing direction. Forward/pitch remain
@@ -180,6 +186,9 @@ export class SpaceControls {
     this.atmosphereFactor = 0;
     this.surfaceUp = new THREE.Vector3(0, 1, 0);
     this.horizonAssist = 0;
+    // Low-altitude top speed (m/s, unboosted), set per frame by main from the
+    // keel clearance; see flight-terrain-follow.js. Infinity = no limit.
+    this.speedCeiling = Infinity;
     this.boosting = false;
     this.boostKick = 0;
     this._wasBoosting = false;
@@ -462,6 +471,13 @@ export class SpaceControls {
         nav.vel.copy(_f).multiplyScalar(vFwd).addScaledVector(_v, slipKeep);
       }
     }
+    // Near the ground the air thickens (see flight-terrain-follow.js): thrust
+    // runs into the low-altitude ceiling like the boost governor, and speed
+    // carried in from above it is dragged off gradually, never braked.
+    const ceiling = Number.isFinite(this.speedCeiling)
+      ? this.speedCeiling * (boosting ? TERRAIN_FOLLOW_CONFIG.capBoostFactor : 1)
+      : Infinity;
+    const speedBeforeThrust = nav.vel.length();
     if (this.enabled && this.wheelImpulse !== 0) {
       _f.set(0, 0, -1).applyQuaternion(nav.quat);
       const wheelGain = 0.012 * (1 - this.atmosphereFactor * 0.55);
@@ -504,6 +520,16 @@ export class SpaceControls {
     } else {
       this.throttleInput = 0;
       this.strafeInput = 0;
+    }
+    if (Number.isFinite(ceiling)) {
+      const speed = nav.vel.length();
+      if (speed > ceiling) {
+        // Already over it: thrust adds nothing and the excess bleeds off.
+        const limited = speedBeforeThrust <= ceiling
+          ? ceiling
+          : speedCeilingDrag(Math.min(speed, speedBeforeThrust), ceiling, dt);
+        nav.vel.multiplyScalar(limited / speed);
+      }
     }
     nav.pos.addScaledVector(nav.vel, dt);
   }

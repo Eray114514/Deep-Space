@@ -12,6 +12,7 @@ import { flushChunkQueue, pendingChunks, setGridCells, lodStats, lodStatsReset, 
   setTerrainScreenError } from './quadtree.js';
 import { SpaceControls, WalkControls, guidePlanetApproach, keys,
   flightBoostSpeedLimit, pulseBurstDistance } from './controls.js';
+import { TerrainFollow } from './flight-terrain-follow.js';
 import { PULSE_TIMING, emptyTransitChannels, pulseChannels, pulseChargeFromHold, pulseChargeScaling,
   pulseDisplacement, transitIntensity, warpSpeedFraction,
   warpApproachRemaining, warpChannels, warpDepartureTravel, warpPlan } from './transit.js';
@@ -1716,6 +1717,11 @@ const _eclipseSeparator = new THREE.Vector3();
 const flightStepStart = new THREE.Vector3();
 const flightProbeWorld = new THREE.Vector3();
 const flightProbeLocal = new THREE.Vector3();
+// Low-level terrain following (cushion, pitch assist, speed ceiling) and how
+// often the swept clamp below still had to catch the camera.
+const terrainFollow = new TerrainFollow();
+let flightTerrainContacts = 0;
+let terrainFollowEnabled = true;   // dev A/B switch: NMS.setTerrainFollow(false)
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const shipCollisionCurrent = new THREE.Vector3();
@@ -2770,6 +2776,7 @@ let recallInFlight = false;
 function setState(s) {
   const prevState = state;
   state = s;
+  if (s !== prevState) terrainFollow.reset();
   if (s === 'warp' || s === 'flyto' || s === 'boarding'
     || s === 'walk' || prevState === 'walk' || prevState === 'shipwalk') {
     shipView.resetZoom({ immediate: s === 'warp' || s === 'flyto' });
@@ -6511,6 +6518,11 @@ function frame(rafTs) {
       guidePlanetApproach(nav.vel, forward, radialOut, centerDistance,
         nearest.R + Math.max(nearest.atmoHeight * 0.28, nearest.hAmp), approachLimit, 0);
     }
+    // Terrain following applies only in atmosphere, low over solid ground,
+    // and never while the controller is holding position.
+    const terrainFollowing = terrainFollowEnabled && !!nearest && !nearest.isGasGiant && atmosphereFactor > 0.05
+      && nearestAlt < 3000 && !spaceCtl.holdingPosition?.();
+    spaceCtl.speedCeiling = terrainFollowing ? terrainFollow.speedCeiling : Infinity;
     flightStepStart.copy(nav.pos);
     spaceCtl.update(dt);
     if (pulseBurst?.charging && !keys.Space) {
@@ -6539,8 +6551,20 @@ function frame(rafTs) {
       const centerDistance = _v.length();
       const radialOut = _v.multiplyScalar(1 / Math.max(centerDistance, 1));
       const forward = _v2.set(0, 0, -1).applyQuaternion(nav.quat);
+      // Close over the ground the crosshair convergence would steer the path
+      // straight into the terrain the nose points at; the terrain cushion
+      // owns the vertical path there.
+      const approachDt = terrainFollowing ? dt * (1 - terrainFollow.engage) : dt;
       guidePlanetApproach(nav.vel, forward, radialOut, centerDistance,
-        nearest.R + Math.max(nearest.atmoHeight * 0.28, nearest.hAmp), approachLimit, dt);
+        nearest.R + Math.max(nearest.atmoHeight * 0.28, nearest.hAmp), approachLimit, approachDt);
+    }
+    if (terrainFollowing) {
+      terrainFollow.update(nearest, nav, dt, {
+        cockpit: shipView.isCockpit(),
+        playerPitchRate: spaceCtl.angularVelocity.x,
+      });
+    } else {
+      terrainFollow.reset();
     }
     // Sweep the camera's whole frame step against procedural terrain. Checking
     // only last frame's altitude allowed a low-FPS step to enter or cross a
@@ -6563,6 +6587,7 @@ function frame(rafTs) {
         const inward = Math.min(0, nav.vel.dot(_v));
         nav.vel.addScaledVector(_v, -inward);
         nearestAlt = 3;
+        flightTerrainContacts++;
         break;
       }
     }
@@ -6749,6 +6774,7 @@ function frame(rafTs) {
       spaceCtl.speedScale,
       spaceCtl.atmosphereFactor,
       flightPower.gravity,
+      spaceCtl.speedCeiling,
     );
     const speedRatio = state === 'space'
       ? clamp(nav.vel.length() / Math.max(fovSpeedLimit, 1), 0, 1) : 0;
@@ -7514,6 +7540,7 @@ function frame(rafTs) {
     spaceCtl.speedScale,
     spaceCtl.atmosphereFactor,
     flightPower.gravity,
+    state === 'space' ? spaceCtl.speedCeiling : Infinity,
   );
   // Manual cruise uses the RMB-governed velocity. A pulse moves nav.pos
   // directly and may be terrain-capped, so its cockpit value is expressed as
@@ -7973,6 +8000,15 @@ window.NMS = {
     return loadingCleared;
   },
   get state() { return state; },
+  terrainFollowState() {
+    return { ...terrainFollow.stats, speedCeiling: spaceCtl.speedCeiling, clampContacts: flightTerrainContacts };
+  },
+  setTerrainFollow(value = true) {
+    if (!DEV_SERVER) return null;
+    terrainFollowEnabled = !!value;
+    terrainFollow.reset();
+    return terrainFollowEnabled;
+  },
   surfaceWarmupState() {return {ready:surfacePipelinesReady,pending:surfaceBootstrapPending,
     expired:startupPrewarmExpired,remainingMeshes:surfaceBootstrapMeshes.length,stats:surfaceBootstrapStats};},
   sceneBuildState() {return sceneBuildBudget.snapshot();},
@@ -8398,6 +8434,7 @@ window.NMS = {
     tweens.length = 0;
     if (walkCtl.active) walkCtl.exit();
     setState('space');
+    terrainFollow.reset();
     const sunDir = p.sunDirLocal.clone();
     let dir = opts.dir ? new THREE.Vector3(...opts.dir).normalize()
       : p.isGasGiant
