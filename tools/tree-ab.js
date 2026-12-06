@@ -92,7 +92,7 @@ async function run(variant, round) {
   }
   const flora = await page.evaluate(() => {
     const trees = NMS._ff?.planet?.flora;
-    return trees ? { ms: NMS._ff.debugStats?.().extraSpeciesBuildMs, species: trees.trees.species.map((s) => s.name) } : null;
+    return trees ? { ms: NMS._ff.debugStats?.().extraSpeciesBuildMs, species: trees.trees.kinds.map((s) => s.name) } : null;
   });
   await page.close();
   console.log(variant, 'round', round, JSON.stringify(rows), JSON.stringify(flora), errors.length ? `errors: ${errors.length}` : '');

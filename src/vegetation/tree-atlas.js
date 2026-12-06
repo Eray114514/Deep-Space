@@ -1,15 +1,13 @@
-// Bark, foliage and impostor maps for the tree field, painted on the CPU into
-// one RGBA atlas per planet. No image files: every texel is a function of the
-// planet seed, like the trees themselves.
+// Foliage and impostor maps for the tree field, painted on the CPU into one
+// RGBA atlas per planet, and the painted bark that stands in where the scanned
+// bark (./bark-library.js) cannot be fetched. No image files: every texel is a
+// function of a seed.
 //
-//   u 0.00–0.25            bark of species slot 0 (and the shrub)
-//   u 0.25–0.50            bark of species slot 1
-//                          each column is 0.5 m around a stem by 2 m along it,
-//                          periodic both ways; stems wrap it a whole number of times
-//   u 0.5–1.0, 2×4 cells   foliage sprig cards (cells 0–2: one for each of the
-//                          two species and the shrub, each painted with that
-//                          species' own leaves; cell 3 is spare) and whole-tree
-//                          impostors (cells 4–7); alpha-tested with RGB edge dilation
+//   u 0–1/16               a strip of plain bark for the shrub's stems, tiling along v
+//   u 1/8–1/2, 3×8 cells   whole-tree impostors for the horizon level: cells
+//                          0–11 hold two side views each, 12–23 the view from overhead
+//   u 1/2–1, 2×4 cells     foliage sprig cards, one to a species (the shrub's
+//                          is the last of them); alpha-tested with RGB edge dilation
 //
 // Maps are near-white luminance patterns. Vertex colours carry the species'
 // actual bark and canopy colours, so one atlas serves every tint.
@@ -22,42 +20,48 @@
 
 import * as THREE from 'three';
 import { hash3 } from './procgen/noise.js';
+import { makeRng } from '../rng.js';
 
-export const ATLAS_SIZE = 1024;
+export const ATLAS_SIZE = 2048;
 const HALF = ATLAS_SIZE / 2;
-const CELL = ATLAS_SIZE / 4;          // 256 px foliage / impostor cells
-const COLUMN = HALF / 2;              // 256 px per bark column
+const CELL = ATLAS_SIZE / 4;          // 512 px sprig cells
+const SMALL = ATLAS_SIZE / 8;         // 256 px impostor cells
+const STRIP = ATLAS_SIZE / 16;        // the shrub's bark
 
-export const CELL_SPRIG_0 = 0;        // + species slot (0, 1; 2 is the shrub)
-export const CELL_IMPOSTOR_0 = 4;     // + species slot
+export const SPRIG_CELLS = 8;         // sprig cells in the atlas
+export const CELL_SHRUB = SPRIG_CELLS - 1;
+export const IMPOSTORS = 12;          // whole-tree impostors in the atlas
 
-// metres of stem one bark column covers around and along
+// metres of stem the shrub's strip covers around and along
 export const BARK_TILE_AROUND = 0.5;
 export const BARK_TILE_ALONG = 2.0;
 
-// The last cell holds a quarter-cell overhead projection per species.
-export function crownTopRect(slot) {
-  const u0 = 0.75 + (slot % 2) * 0.125;
-  const v0 = 0.75 + Math.floor(slot / 2) * 0.125;
-  const inset = 2 / ATLAS_SIZE;
-  return { u0: u0 + inset, u1: u0 + 0.125 - inset, v0: v0 + inset, v1: v0 + 0.125 - inset };
-}
+const smallRect = (cell, inset) => {
+  const col = cell % 3, row = Math.floor(cell / 3);
+  return {
+    u0: 0.125 + col * 0.125 + inset, u1: 0.125 + (col + 1) * 0.125 - inset,
+    v0: row * 0.125 + inset, v1: (row + 1) * 0.125 - inset,
+  };
+};
+// uv rectangle of a tree's two side views (each takes half its width)
+export const impostorRect = (index) => smallRect(index % IMPOSTORS, 3 / ATLAS_SIZE);
+// and of its view from overhead
+export const crownTopRect = (index) => smallRect(IMPOSTORS + index % IMPOSTORS, 3 / ATLAS_SIZE);
 
-// uv rectangle of a cell, inset so mip levels do not bleed across cells
+// uv rectangle of a sprig cell, inset so mip levels do not bleed across cells
 export function cellRect(cell) {
   const col = cell % 2, row = Math.floor(cell / 2);
-  const inset = 3 / ATLAS_SIZE;
+  const inset = 6 / ATLAS_SIZE;
   return {
     u0: 0.5 + col * 0.25 + inset, u1: 0.5 + (col + 1) * 0.25 - inset,
     v0: row * 0.25 + inset, v1: (row + 1) * 0.25 - inset,
   };
 }
-// u range of a bark column (v tiles freely)
-export function barkRect(slot) {
-  const u0 = (slot % 2) * 0.25;
-  return { u0: u0 + 3 / ATLAS_SIZE, u1: u0 + 0.25 - 3 / ATLAS_SIZE };
+// u range of the shrub's bark strip (v tiles freely)
+export function barkRect() {
+  return { u0: 4 / ATLAS_SIZE, u1: STRIP / ATLAS_SIZE - 4 / ATLAS_SIZE };
 }
-export const BARK_RECT = barkRect(0);
+export const BARK_RECT = barkRect();
 
 // ---- periodic lattice noise, precomputed (fast enough to paint per texel) ----
 class Lattice {
@@ -223,91 +227,107 @@ function furrowed(seed, tone) {
   };
 }
 
-function paintBarkColumn(data, slot, style, seed) {
+// One bark style as a tile `width` x `height` texels, a metre around by two
+// along (the styles are written for half a metre around, so two periods):
+// RGBA bytes, sRGB colour with its mean luminance at 0.46 and, in alpha, how
+// far each texel stands out (the dark of a fissure is its depth). Also the
+// tile's mean linear colour. This is what a tree wears where the scanned bark
+// cannot be fetched.
+export function paintBark(style, seed, width, height) {
   const fn = (BARK_STYLES[style] || BARK_STYLES.oak)(seed);
-  const x0 = slot * COLUMN;
-  // first pass to measure the mean, second to normalise it to 0.46
-  const buf = new Float32Array(COLUMN * ATLAS_SIZE * 3);
+  const buf = new Float32Array(width * height * 3);
   let lum = 0;
-  for (let y = 0; y < ATLAS_SIZE; y++) {
-    const v = y / ATLAS_SIZE;
-    for (let x = 0; x < COLUMN; x++) {
-      const c = fn(x / COLUMN, v);
-      const k = (y * COLUMN + x) * 3;
+  for (let y = 0; y < height; y++) {
+    const v = y / height;
+    for (let x = 0; x < width; x++) {
+      const c = fn(2 * x / width, v);
+      const k = (y * width + x) * 3;
       buf[k] = c[0]; buf[k + 1] = c[1]; buf[k + 2] = c[2];
       lum += 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     }
   }
-  const gain = 0.46 / Math.max(1e-3, lum / (COLUMN * ATLAS_SIZE));
-  for (let y = 0; y < ATLAS_SIZE; y++) {
-    for (let x = 0; x < COLUMN; x++) {
-      const k = (y * COLUMN + x) * 3, i = (y * ATLAS_SIZE + x0 + x) * 4;
-      data[i] = toByte(buf[k] * gain); data[i + 1] = toByte(buf[k + 1] * gain);
-      data[i + 2] = toByte(buf[k + 2] * gain); data[i + 3] = 255;
-    }
+  const gain = 0.46 / Math.max(1e-3, lum / (width * height));
+  const data = new Uint8Array(width * height * 4);
+  const mean = [0, 0, 0];
+  for (let k = 0, i = 0; k < buf.length; k += 3, i += 4) {
+    const r = buf[k] * gain, g = buf[k + 1] * gain, b = buf[k + 2] * gain;
+    data[i] = toByte(r); data[i + 1] = toByte(g); data[i + 2] = toByte(b);
+    data[i + 3] = Math.round(255 * Math.min(1, Math.max(0, (0.2126 * r + 0.7152 * g + 0.0722 * b) / 0.92)));
+    mean[0] += r; mean[1] += g; mean[2] += b;
   }
+  return { data, mean: mean.map((v) => v / (width * height)) };
+}
+
+// The shrub's stems are a finger thick: its strip is smooth bark, painted
+// small and repeated down the atlas.
+function paintShrubBark(data, seed) {
+  const tileH = ATLAS_SIZE / 8;
+  const tile = paintBark('beech', seed, STRIP, tileH).data;
+  for (let y = 0; y < ATLAS_SIZE; y++) {
+    data.set(tile.subarray((y % tileH) * STRIP * 4, (y % tileH + 1) * STRIP * 4), y * ATLAS_SIZE * 4);
+  }
+  for (let y = 0; y < ATLAS_SIZE; y++) for (let x = 0; x < STRIP; x++) data[(y * ATLAS_SIZE + x) * 4 + 3] = 255;
 }
 
 // ---- cell painting ----
 
 // Bleed opaque leaf RGB outward into adjacent transparent gutter pixels so
 // bilinear filtering and mipmap generation never darken or grey out leaf edges.
-function dilateCellRGB(data, x0, y0, width, height, passes = 5) {
-  const n = width * height;
-  const mask = new Uint8Array(n), nextMask = new Uint8Array(n);
-  const rgb = new Uint8Array(n * 3), nextRgb = new Uint8Array(n * 3);
+// Only the rim of the painted shapes is visited, one ring of pixels a pass.
+function dilateCellRGB(data, x0, y0, width, height, passes = 5, stride = ATLAS_SIZE) {
+  const filled = new Uint8Array(width * height);
+  let rim = [];
+  const at = (px, py) => ((y0 + py) * stride + x0 + px) * 4;
   for (let py = 0; py < height; py++) for (let px = 0; px < width; px++) {
-    const idx = py * width + px, di = ((y0 + py) * ATLAS_SIZE + x0 + px) * 4;
-    mask[idx] = data[di + 3] > 0 ? 1 : 0;
-    rgb[idx * 3] = data[di]; rgb[idx * 3 + 1] = data[di + 1]; rgb[idx * 3 + 2] = data[di + 2];
+    if (data[at(px, py) + 3] > 0) filled[py * width + px] = 1;
   }
-  for (let pass = 0; pass < passes; pass++) {
-    nextMask.set(mask); nextRgb.set(rgb);
-    let changed = false;
-    for (let py = 0; py < height; py++) for (let px = 0; px < width; px++) {
-      const idx = py * width + px;
-      if (mask[idx]) continue;
+  const open = (px, py) => px >= 0 && py >= 0 && px < width && py < height && !filled[py * width + px];
+  for (let py = 0; py < height; py++) for (let px = 0; px < width; px++) {
+    if (filled[py * width + px]) continue;
+    if ((px > 0 && filled[py * width + px - 1]) || (px < width - 1 && filled[py * width + px + 1])
+      || (py > 0 && filled[(py - 1) * width + px]) || (py < height - 1 && filled[(py + 1) * width + px])) rim.push(py * width + px);
+  }
+  for (let pass = 0; pass < passes && rim.length; pass++) {
+    const colours = new Uint8Array(rim.length * 3);
+    rim.forEach((idx, k) => {
+      const px = idx % width, py = (idx - px) / width;
       let sr = 0, sg = 0, sb = 0, count = 0;
-      for (let oy = -1; oy <= 1; oy++) {
-        const ny = py + oy;
-        if (ny < 0 || ny >= height) continue;
-        for (let ox = -1; ox <= 1; ox++) {
-          const nx = px + ox;
-          if ((ox === 0 && oy === 0) || nx < 0 || nx >= width) continue;
-          const nIdx = ny * width + nx;
-          if (!mask[nIdx]) continue;
-          sr += rgb[nIdx * 3]; sg += rgb[nIdx * 3 + 1]; sb += rgb[nIdx * 3 + 2]; count++;
-        }
+      for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+        const nx = px + ox, ny = py + oy;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height || !filled[ny * width + nx]) continue;
+        const di = at(nx, ny);
+        sr += data[di]; sg += data[di + 1]; sb += data[di + 2]; count++;
       }
-      if (count) {
-        nextMask[idx] = 1;
-        nextRgb[idx * 3] = Math.round(sr / count); nextRgb[idx * 3 + 1] = Math.round(sg / count);
-        nextRgb[idx * 3 + 2] = Math.round(sb / count);
-        changed = true;
+      colours[k * 3] = Math.round(sr / count); colours[k * 3 + 1] = Math.round(sg / count); colours[k * 3 + 2] = Math.round(sb / count);
+    });
+    const next = [];
+    rim.forEach((idx, k) => {
+      const px = idx % width, py = (idx - px) / width, di = at(px, py);
+      data[di] = colours[k * 3]; data[di + 1] = colours[k * 3 + 1]; data[di + 2] = colours[k * 3 + 2];
+      filled[idx] = 1;
+    });
+    for (const idx of rim) {
+      const px = idx % width, py = (idx - px) / width;
+      for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+        if (!open(px + ox, py + oy)) continue;
+        const n = (py + oy) * width + px + ox;
+        if (filled[n] === 0) { filled[n] = 2; next.push(n); }
       }
     }
-    mask.set(nextMask); rgb.set(nextRgb);
-    if (!changed) break;
-  }
-  for (let py = 0; py < height; py++) for (let px = 0; px < width; px++) {
-    const idx = py * width + px, di = ((y0 + py) * ATLAS_SIZE + x0 + px) * 4;
-    if (data[di + 3] === 0 && mask[idx]) {
-      data[di] = rgb[idx * 3]; data[di + 1] = rgb[idx * 3 + 1]; data[di + 2] = rgb[idx * 3 + 2];
-    }
+    for (const n of next) filled[n] = 0;
+    rim = next;
   }
 }
 
 const STALK_TINT = [236, 226, 196];
 const NEEDLE_TINT = [[226, 250, 200], [240, 250, 178]];
 
-// rasterise shapes into one cell (or one half of it); later shapes overwrite earlier
-function cellPainter(data, cell, side = null) {
-  const col = cell % 2, row = Math.floor(cell / 2);
-  const width = side === null ? CELL : CELL / 2;
-  const x0 = HALF + col * CELL + (side || 0) * width, y0 = row * CELL;
+// rasterise shapes into a pixel rectangle of the atlas; later shapes overwrite
+// earlier. Shapes are given in units of the rectangle (0..1 across and up).
+function cellPainter(data, x0, y0, width, CELL, stride = ATLAS_SIZE) {
   const put = (px, py, r, g, b, alpha = 255) => {
     if (px < 0 || py < 0 || px >= width || py >= CELL) return;
-    const i = ((y0 + py) * ATLAS_SIZE + x0 + px) * 4;
+    const i = ((y0 + py) * stride + x0 + px) * 4;
     if (alpha >= 255 || data[i + 3] === 0) {
       data[i] = r; data[i + 1] = g; data[i + 2] = b;
       if (alpha > data[i + 3]) data[i + 3] = alpha;
@@ -319,13 +339,15 @@ function cellPainter(data, cell, side = null) {
       data[i + 3] = Math.min(255, Math.max(data[i + 3], alpha));
     }
   };
+  // mottle and ragged edges keep their size in the picture whatever its resolution
+  const grain = Math.max(0, Math.round(Math.log2(CELL / 256)));
   return {
     width,
     put,
-    dilate(passes = 6) { dilateCellRGB(data, x0, y0, width, CELL, passes); },
+    dilate(passes = 6) { dilateCellRGB(data, x0, y0, width, CELL, passes, stride); },
     fill(r, g, b) {
       for (let py = 0; py < CELL; py++) for (let px = 0; px < width; px++) {
-        const i = ((y0 + py) * ATLAS_SIZE + x0 + px) * 4;
+        const i = ((y0 + py) * stride + x0 + px) * 4;
         data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 0;
       }
     },
@@ -377,7 +399,7 @@ function cellPainter(data, cell, side = null) {
           const side = Math.exp(-Math.pow((phase - Math.round(phase)) * 7, 2)) * (1 - d);
           const midrib = Math.exp(-Math.pow(across * Wd / 1.1, 2));
           const vein = Math.max(side * 0.6, midrib);
-          const mottle = hash3(px >> 1, py >> 1, seed, 911) - 0.5;
+          const mottle = hash3(px >> (1 + grain), py >> (1 + grain), seed, 911) - 0.5;
           let l = lum * (1 + 0.1 * mottle) * (1 - 0.16 * sstep(0.72, 1, d));
           l *= 0.9 + 0.1 * (1 - d);                             // slight dome
           l = l * (1 + 0.32 * vein);                            // veins paler
@@ -392,9 +414,9 @@ function cellPainter(data, cell, side = null) {
         for (let dx = -Math.ceil(rx * 1.28); dx <= Math.ceil(rx * 1.28); dx++) {
           const d = Math.hypot(dx / rx, dy / ry);
           const gx = Math.round(pcx + dx), gy = Math.round(pcy + dy);
-          const ragged = 0.70 + 0.54 * hash3(gx >> 2, gy >> 2, seed, 5);
+          const ragged = 0.70 + 0.54 * hash3(gx >> (2 + grain), gy >> (2 + grain), seed, 5);
           if (d >= ragged) continue;
-          const micro = hash3(gx, gy, seed, 6);
+          const micro = hash3(gx >> grain, gy >> grain, seed, 6);
           const shade = lum * (0.78 + 0.28 * (dy / ry) + 0.18 * (micro - 0.45));
           put(gx, gy, Math.min(255, shade * 238), Math.min(255, shade * 255), Math.min(255, shade * 210), 255);
         }
@@ -421,6 +443,8 @@ const SPRIG_STYLES = {
   oak: { shape: [0.95, 0.75], lobes: 0.34, leaf: 0.12, aspect: 0.64, twigs: 8, reach: 0.42, sub: 1, gap: 0.42, shoot: 0.006, bunch: 0.45 },
   // aspen: small round leaves on long stalks
   aspen: { shape: [0.45, 1.1], lobes: 0, leaf: 0.082, aspect: 0.98, twigs: 9, reach: 0.4, sub: 1, gap: 0.55, shoot: 0.004, stalk: 0.3 },
+  // birch: small pointed leaves, widest near the stalk, on fine hanging twigs
+  birch: { shape: [0.42, 1.25], lobes: 0, leaf: 0.074, aspect: 0.8, twigs: 10, reach: 0.42, sub: 1, gap: 0.6, shoot: 0.0038, stalk: 0.26 },
   // the shrub's sprig is a small card seen from a step away: few, larger leaves,
   // widest near the stalk and drawn to a point (Solstice Birch)
   round: { shape: [0.45, 1.2], lobes: 0, leaf: 0.115, aspect: 0.92, twigs: 5, reach: 0.38, sub: 0, gap: 0.5, shoot: 0.0045 },
@@ -503,7 +527,7 @@ function paintLeafySprig(p, rng, kind) {
     p.stalk(m[0], m[1], b[0], b[1], tw.w * 0.75, tw.w * 0.4, 0.42);
   }
   for (const l of leaves) if (!l.back) drawLeaf(l, 1);
-  p.dilate(6);
+  p.dilate(10);
 }
 
 // A fir shoot after Solstice's needle spray: needles splayed either side of each
@@ -541,7 +565,7 @@ function paintNeedleSprig(p, rng) {
   drawNeedles(0);
   for (const s of shoots) p.stalk(s.ax, s.ay, s.bx, s.by, s.w, s.w * 0.5, 0.38);
   drawNeedles(1);
-  p.dilate(6);
+  p.dilate(10);
 }
 
 const FROND_SHAPE = [0.6, 0.95];   // lance (Solstice Willow)
@@ -567,7 +591,7 @@ function paintFrondSprig(p, rng) {
   const [ax, ay] = at(0), [bx, by] = at(1);
   p.stalk(ax, ay, bx, by, 0.006, 0.002, 0.46);
   for (const q of pinnae) if (!q.back) p.leaf(q.x, q.y, q.a, q.len, q.w, FROND_SHAPE, q.lum, q.warm, Math.floor(q.lum * 1e4));
-  p.dilate(6);
+  p.dilate(10);
 }
 
 // Whole-tree silhouette for the horizon tier: the species' own crown clumps
@@ -585,54 +609,42 @@ function paintImpostor(painter, entry, seed, side) {
   painter.dilate(5);
 }
 
-// Mean linear colour of the texels of a sprig cell that pass the alpha test:
-// a card's vertex tint times this is the albedo a crown shows.
-function cellMean(data, cell) {
-  const col = cell % 2, row = Math.floor(cell / 2);
-  const x0 = HALF + col * CELL, y0 = row * CELL;
-  const toLinear = (b) => { const c = b / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
-  const sum = [0, 0, 0];
-  let n = 0;
-  for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
-    const i = ((y0 + y) * ATLAS_SIZE + x0 + x) * 4;
-    if (data[i + 3] < 102) continue;
-    sum[0] += toLinear(data[i]); sum[1] += toLinear(data[i + 1]); sum[2] += toLinear(data[i + 2]); n++;
+// A sprig is the picture of a kind of leaf, not of a planet: each style is
+// painted once a session and copied into every atlas that wants it.
+const sprigs = new Map();
+function sprigPicture(style) {
+  let picture = sprigs.get(style);
+  if (!picture) {
+    const data = new Uint8Array(CELL * CELL * 4);
+    const painter = cellPainter(data, 0, 0, CELL, CELL, CELL);
+    const rng = makeRng('sprig-v2:' + style);
+    if (style === 'needle') paintNeedleSprig(painter, rng);
+    else if (style === 'frond') paintFrondSprig(painter, rng);
+    else paintLeafySprig(painter, rng, style);
+    // mean linear colour of the texels that pass the alpha test, and the share that do:
+    // a card's vertex tint times this is the albedo a crown shows
+    const toLinear = (b) => { const c = b / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+    const sum = [0, 0, 0];
+    let n = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 102) continue;
+      sum[0] += toLinear(data[i]); sum[1] += toLinear(data[i + 1]); sum[2] += toLinear(data[i + 2]); n++;
+    }
+    picture = { data, mean: [...sum.map((v) => v / Math.max(1, n)), n / (CELL * CELL)] };
+    sprigs.set(style, picture);
   }
-  return [...sum.map((v) => v / Math.max(1, n)), n / (CELL * CELL)];
+  return picture;
 }
 
-// species: the two trees and the shrub, each
-// { card: a leaf style, 'needle' or 'frond', bark, impostor: { clumps, trunk } }
-export function buildTreeAtlas(seedInt, rng, species) {
+// An empty atlas with the shrub's bark in place. Sprigs and impostors are
+// painted into it as the species that need them are grown.
+export function createTreeAtlas(seedInt) {
   const data = new Uint8Array(ATLAS_SIZE * ATLAS_SIZE * 4);
-  paintBarkColumn(data, 0, species[0]?.bark || 'oak', seedInt);
-  paintBarkColumn(data, 1, species[1]?.bark || species[0]?.bark || 'oak', seedInt + 101);
-  species.slice(0, 3).forEach((entry, slot) => {
-    const painter = cellPainter(data, CELL_SPRIG_0 + slot);
-    if (entry.card === 'needle') paintNeedleSprig(painter, rng);
-    else if (entry.card === 'frond') paintFrondSprig(painter, rng);
-    else paintLeafySprig(painter, rng, entry.card);
-  });
-  const overhead = cellPainter(data, 7);
-  overhead.fill(120, 140, 105);
-  species.forEach((entry, index) => {
-    if (entry.impostor && index < 3) {
-      for (const clump of [...entry.impostor.clumps].sort((a, b) => a.y - b.y)) {
-        const { x, z, span } = entry.impostor.footprint;
-        const u = 0.5 + (clump.x - x) / span;
-        const v = 0.5 + (clump.z / entry.width - z) / span;
-        overhead.blob((index % 2 + u) * 0.5, (Math.floor(index / 2) + v) * 0.5,
-          clump.r / span * 0.5, 0.52 + clump.y * 0.47, seedInt + index);
-      }
-      for (let side = 0; side < 2; side++) {
-        paintImpostor(cellPainter(data, CELL_IMPOSTOR_0 + index, side), entry, seedInt + index, side);
-      }
-    }
-  });
-  overhead.dilate(5);
+  paintShrubBark(data, seedInt);
   const texture = new THREE.DataTexture(data, ATLAS_SIZE, ATLAS_SIZE, THREE.RGBAFormat);
   // per sprig cell: mean linear colour of its opaque texels, and the share that is opaque
-  texture.userData.cellMean = [0, 1, 2].map((slot) => cellMean(data, CELL_SPRIG_0 + slot));
+  texture.userData.cellMean = [];
+  texture.userData.seed = seedInt;
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.ClampToEdgeWrapping;
   texture.wrapT = THREE.RepeatWrapping;
@@ -642,4 +654,35 @@ export function buildTreeAtlas(seedInt, rng, species) {
   texture.anisotropy = 4;
   texture.needsUpdate = true;
   return texture;
+}
+
+// Put the sprig of a leaf style ('needle', 'frond' or a leafy style) in a cell.
+export function paintSprig(atlas, cell, style) {
+  const picture = sprigPicture(style);
+  const data = atlas.image.data;
+  const x0 = HALF + (cell % 2) * CELL, y0 = Math.floor(cell / 2) * CELL;
+  for (let y = 0; y < CELL; y++) data.set(picture.data.subarray(y * CELL * 4, (y + 1) * CELL * 4), ((y0 + y) * ATLAS_SIZE + x0) * 4);
+  atlas.userData.cellMean[cell] = picture.mean;
+  atlas.needsUpdate = true;
+}
+
+// Paint a grown tree's two side views and its view from overhead.
+// entry: { width, height, impostor: { clumps, footprint, trunk } }
+export function paintImpostors(atlas, index, entry) {
+  const data = atlas.image.data, seed = (atlas.userData.seed | 0) + index;
+  const cell = index % IMPOSTORS;
+  const x0 = SMALL + (cell % 3) * SMALL, y0 = Math.floor(cell / 3) * SMALL;
+  for (let side = 0; side < 2; side++) {
+    paintImpostor(cellPainter(data, x0 + side * SMALL / 2, y0, SMALL / 2, SMALL), entry, seed, side);
+  }
+  const top = IMPOSTORS + cell;
+  const overhead = cellPainter(data, SMALL + (top % 3) * SMALL, Math.floor(top / 3) * SMALL, SMALL, SMALL);
+  overhead.fill(120, 140, 105);
+  const { x, z, span } = entry.impostor.footprint;
+  for (const clump of [...entry.impostor.clumps].sort((a, b) => a.y - b.y)) {
+    overhead.blob(0.5 + (clump.x - x) / span, 0.5 + (clump.z / entry.width - z) / span, clump.r / span,
+      0.52 + clump.y * 0.47, seed);
+  }
+  overhead.dilate(5);
+  atlas.needsUpdate = true;
 }

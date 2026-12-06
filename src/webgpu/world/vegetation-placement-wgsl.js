@@ -2,6 +2,16 @@
 // The six vec4s are four bilinear ground coefficients, up/cover and biome tint.
 // The four w slots a kind of plant does not need carry something else for it:
 // grove bits for trees, and for grass the depth of the sward at the corners.
+// A tree cell has no tint either: tint.yzw are the thresholds that sort its
+// trees into species.
+//
+// Each tree mesh draws some of the trees: u.config.w says which. Bits 0-3 the
+// species, 4-6 the stages of growth (tall, half grown, young), 8-11 the
+// individual and 12-15 how many individuals share those trees (0: all of them
+// are this mesh's). A mesh that stands for several stages scales the others
+// from its own by u.stage (width then height, half grown then young).
+import { STAGE_SHARE } from '../../vegetation/tree-species.js';
+
 export const placementBindings = /* wgsl */`
 struct Cell { corner:vec4f, dx:vec4f, dy:vec4f, twist:vec4f, up:vec4f, tint:vec4f }
 struct Box { centre:vec4f, x:vec4f, z:vec4f }
@@ -41,6 +51,7 @@ export const generatePlant = /* wgsl */`
   let seed=mixBits(bitcast<u32>(cell.corner.w) ^ ((lane+1u)*0x85ebca6bu) ^ (u.config.y*0xc2b2ae35u));
   var density=select(select(cell.dx.w,cell.twist.w,tree),cell.dy.w,shrub);
   var crowd=cell.up.w;
+  var stage=0u;
   if (tree) {
     // One bit a tree: whether its own root is inside a grove. A tree cell has
     // no grass or shrubs, and those two density slots hold the bits.
@@ -50,9 +61,18 @@ export const generatePlant = /* wgsl */`
   }
   if (randomLane(seed,0u)>=density*u.range.z) { return; }
   if (tree) {
-    let species=select(1u,0u,randomLane(seed,4u)<cell.tint.w)
-      + select(0u,2u,u.lod.w>2.0 && randomLane(seed,8u)>=0.5);
-    if (species!=u.config.w) { return; }
+    let pick=u.config.w;
+    let sort=randomLane(seed,4u);
+    let species=u32(sort>=cell.tint.y)+u32(sort>=cell.tint.z)+u32(sort>=cell.tint.w);
+    if (species!=(pick&15u)) { return; }
+    // more young trees come up under a closed wood than in open country (treeStage)
+    let age=randomLane(seed,8u);
+    let tall=mix(${STAGE_SHARE.open[0]},${STAGE_SHARE.wood[0]},crowd);
+    let half=tall+mix(${STAGE_SHARE.open[1]},${STAGE_SHARE.wood[1]},crowd);
+    stage=u32(age>=tall)+u32(age>=half);
+    if ((((pick>>4u)>>stage)&1u)==0u) { return; }
+    let individuals=(pick>>12u)&15u;
+    if (individuals>0u && min(u32(randomLane(seed,11u)*f32(individuals)),individuals-1u)!=((pick>>8u)&15u)) { return; }
   }
   let s=(f32(lane%stride)+randomLane(seed,1u))/f32(stride);
   let t=(f32(lane/stride)+randomLane(seed,2u))/f32(stride);
@@ -62,11 +82,15 @@ export const generatePlant = /* wgsl */`
   var scale=mix(0.78,0.92,variation);
   var sward=0.5;
   var width=scale; var height=scale*(0.97+0.16*randomLane(seed,5u));
+  var girth=scale;
   if (tree) {
     // A tree that grew up among others is drawn up toward the light: a
-    // little larger all round, never stretched sideways (GROVE_GROWTH).
+    // little larger all round (GROVE_GROWTH), and its crown reaches for the
+    // gaps beside it, a little wider again (GROVE_SPREAD).
     scale=mix(0.74,1.2,variation)*(1.0+0.24*crowd);
-    width=scale; height=scale*(0.92+0.2*randomLane(seed,5u));
+    girth=scale;
+    width=scale*(1.0+0.16*crowd)*select(1.0,select(u.stage.x,u.stage.y,stage==2u),stage>0u);
+    height=scale*(0.92+0.2*randomLane(seed,5u))*select(1.0,select(u.stage.z,u.stage.w,stage==2u),stage>0u);
   } else if (shrub) {
     width=mix(0.45,1.15,variation); height=width;
   } else {
@@ -81,7 +105,7 @@ export const generatePlant = /* wgsl */`
   `;
 
 export const plantTransform = /* wgsl */`
-  let padding=select(select(0.75,1.1,shrub),1.0,tree)*width;
+  let padding=select(select(0.75,1.1,shrub)*width,girth,tree);
   if (excluded(root,padding)) { return; }
   let up=cell.up.xyz;
   let pole=select(vec3f(0,1,0),vec3f(1,0,0),abs(up.y)>0.93);
@@ -93,4 +117,5 @@ export const plantTransform = /* wgsl */`
   let seeded=smoothstep(0.55,1.0,sward);
   let attr=select(cell.tint.rgb*(0.95+0.16*randomLane(seed,7u))*mix(vec3f(1.0),vec3f(1.16,1.07,0.82),seeded),
     vec3f(0.94+0.12*variation),shrub);
-  let birth=-100.0;`;
+  // a tree carries how closed the wood is where it stands, for its shading
+  let birth=-100.0-select(0.0,crowd,tree);`;
