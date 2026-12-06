@@ -499,7 +499,11 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
           ls *= 2.05;
         }
         tau *= U.uExtinction;
-        if (U.uShadowOn > 0.5) { tau = max(tau, cloudCastTau(p, sunDirection) * U.uCloudCast); }
+        // Cast map texels stretch along a horizon sun (see the GLSL march).
+        if (U.uShadowOn > 0.5) {
+          tau = max(tau, cloudCastTau(p, sunDirection) * U.uCloudCast
+            * smoothstep(0.0, 0.08, dot(p / rp, sunDirection)));
+        }
         var scatter: f32 = 0.0;
         var scatter1: f32 = 0.0;
         var a: f32 = 1.0;
