@@ -19,6 +19,7 @@ import { setStarflowViewport, starflowUniforms } from './starflow.js';
 import { Scatter } from './scatter.js';
 import { FarFlora } from './farflora.js';
 import { RockField } from './rock-field.js';
+import { PlantField } from './plant-field.js';
 import { GpuScatter, GpuFarFlora } from './vegetation/gpu-field.js';
 import { updatePlantFootprints } from './vegetation/plant-footprints.js';
 import { createSurfaceWarmupScene } from './surface-warmup.js';
@@ -1438,6 +1439,8 @@ const farFlora = new (gpuVegetation ? GpuFarFlora : FarFlora)({
 });
 // scanned stones, boulders and crags (?rocks=0 leaves the ground bare)
 const rockField = new RockField({ reach: QUALITY_LOW ? 0.65 : 1, streamBudgetMs: QUALITY_LOW ? 0.6 : 1 });
+// scanned ferns, flowers and tussocks (?plants=0 leaves the ground to the grass)
+const plantField = new PlantField({ reach: QUALITY_LOW ? 0.6 : 1, streamBudgetMs: QUALITY_LOW ? 0.5 : 0.9 });
 const skyDome = new SkyDome(scene);
 const weatherEffects = new WeatherEffects(scene);
 const underwaterEffects = new UnderwaterSystem();
@@ -6873,10 +6876,14 @@ function frame(rafTs) {
     sceneBuildBudget.run('rocks',rockField.streamBudgetMs,
       budget=>rockField.update(nearest?.type === 'artificialHabitat' ? null : nearest, _v, nearestAlt,
         Math.max(budget, PLANT_STREAM_FLOOR_MS)));
+    sceneBuildBudget.run('plants',plantField.streamBudgetMs,
+      budget=>plantField.update(nearest?.type === 'artificialHabitat' ? null : nearest, _v, nearestAlt,
+        Math.max(budget, PLANT_STREAM_FLOOR_MS)));
   } else {
     if (scatter.planet) scatter.clear();
     if (farFlora.planet) farFlora.clear();
     if (rockField.planet) rockField.clear();
+    if (plantField.planet) plantField.clear();
   }
 
   ambience(dt);
@@ -7951,6 +7958,7 @@ window.NMS = {
   version: VERSION,
   _ff: farFlora,           // debug handle (headless diagnostics)
   _rocks: rockField,
+  _plants: plantField,
   _walk: walkCtl,
   _renderer: renderer,
   _pipeline: nodePipeline,  // debug handle (headless diagnostics)
