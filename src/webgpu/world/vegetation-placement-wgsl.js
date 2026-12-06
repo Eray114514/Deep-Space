@@ -11,6 +11,7 @@
 // are this mesh's). A mesh that stands for several stages scales the others
 // from its own by u.stage (width then height, half grown then young).
 import { STAGE_SHARE } from '../../vegetation/tree-species.js';
+import { GROVE_GROWTH, GROVE_SPREAD } from '../../vegetation/surface-cells.js';
 
 export const placementBindings = /* wgsl */`
 struct Cell { corner:vec4f, dx:vec4f, dy:vec4f, twist:vec4f, up:vec4f, tint:vec4f }
@@ -83,13 +84,17 @@ export const generatePlant = /* wgsl */`
   var sward=0.5;
   var width=scale; var height=scale*(0.97+0.16*randomLane(seed,5u));
   var girth=scale;
+  // how far past its own width a plant reaches, for whoever bounds it
+  var spread=1.0;
   if (tree) {
     // A tree that grew up among others is drawn up toward the light: a
-    // little larger all round (GROVE_GROWTH), and its crown reaches for the
-    // gaps beside it, a little wider again (GROVE_SPREAD).
-    scale=mix(0.74,1.2,variation)*(1.0+0.24*crowd);
+    // little larger all round (GROVE_GROWTH). Its crown reaches for the gaps
+    // beside it (GROVE_SPREAD): the tree's material spreads the crown, the
+    // trunk keeps its girth.
+    scale=mix(0.74,1.2,variation)*(1.0+${GROVE_GROWTH}*crowd);
     girth=scale;
-    width=scale*(1.0+0.16*crowd)*select(1.0,select(u.stage.x,u.stage.y,stage==2u),stage>0u);
+    spread=1.0+${GROVE_SPREAD}*crowd;
+    width=scale*select(1.0,select(u.stage.x,u.stage.y,stage==2u),stage>0u);
     height=scale*(0.92+0.2*randomLane(seed,5u))*select(1.0,select(u.stage.z,u.stage.w,stage==2u),stage>0u);
   } else if (shrub) {
     width=mix(0.45,1.15,variation); height=width;
@@ -117,5 +122,6 @@ export const plantTransform = /* wgsl */`
   let seeded=smoothstep(0.55,1.0,sward);
   let attr=select(cell.tint.rgb*(0.95+0.16*randomLane(seed,7u))*mix(vec3f(1.0),vec3f(1.16,1.07,0.82),seeded),
     vec3f(0.94+0.12*variation),shrub);
-  // a tree carries how closed the wood is where it stands, for its shading
-  let birth=-100.0-select(0.0,crowd,tree);`;
+  // A tree carries how closed the wood is where it stands, for its shading,
+  // and in steps of two above that how far it has faded out with distance.
+  let birth=-100.0-select(0.0,crowd+2.0*round((1.0-presence)*31.0),tree);`;

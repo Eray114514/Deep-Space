@@ -29,8 +29,10 @@ const trees = { forest:WOOD, grass:0.02, dryland:0.007, slime:0.09, weird:0.11 }
 // A tree that grew up among others is drawn up toward the light: a little
 // larger all round, never stretched sideways.
 export const GROVE_GROWTH=0.24;
-// Its crown reaches for the gaps beside it: a little wider again.
-export const GROVE_SPREAD=0.16;
+// Its crown reaches for the gaps beside it and closes them: the tree field's
+// shader spreads the crown, not the trunk, by this much in a closed wood, so
+// that crowns a tree's width apart meet overhead.
+export const GROVE_SPREAD=0.28;
 // Every species has country of its own, a few hundred metres across, where it
 // crowds the others out: a wood is a patchwork of stands, not one even mixture.
 const STAND_M=420, STAND_GAIN=2.0;
@@ -203,7 +205,9 @@ function describe(p,cell,field) {
       if (lane<32) groveLow=(groveLow|1<<lane)>>>0; else groveHigh|=1<<lane-32;
     }
     cover=inside ? groveCover/inside : 0;
-    treeDensity=WOOD*cover;
+    // Inside a grove nearly every place holds a tree: a wood is closed
+    // overhead, and thins out through its edge, not all through.
+    treeDensity=WOOD*Math.min(1,0.45+cover);
     openDensity=inside<places ? 0.35*openCover/(places-inside) : 0;
   } else if (wood) openDensity=treeDensity;
   // Open country carries isolated trees. Sample their occurrence before
@@ -439,7 +443,7 @@ export class SurfaceCells {
         const scale=kind===1 ? (0.74+0.46*variation)*(1+GROVE_GROWTH*(grove ? d[base+19] : 0))
           : kind===2 ? 0.45+0.7*variation : 0.78+0.14*variation;
         const sward=kind===0 ? swardScale(d,base,s,t,sample(10)) : null;
-        const width=kind===0 ? scale*sward.width : kind===1 ? scale*(1+GROVE_SPREAD*(grove ? d[base+19] : 0)) : scale;
+        const width=kind===0 ? scale*sward.width : scale;
         if (excludedRoot(this.boxData,this.boxCount,root,kind===1 ? scale : width*(kind===2 ? 1.1 : 0.75))) continue;
         const id=this.cells[c].seed.toString(16)+'/'+kind+'/'+lane;
         let species=0;

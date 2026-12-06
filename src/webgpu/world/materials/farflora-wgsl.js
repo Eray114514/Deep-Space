@@ -35,9 +35,16 @@ import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { DISTURBANCE_CAP } from '../../../vegetation/disturbance.js';
+import { GROVE_SPREAD } from '../../../vegetation/surface-cells.js';
+import { TREE_LOD } from '../../../vegetation/tree-lod.js';
+import { IMPOSTOR_GRID } from '../../../vegetation/tree-impostor.js';
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
+// How much of a crown, seen along the light, lets the sun straight through:
+// the level of a smooth noise above which a leaf casts no shadow (0.62 is
+// a little over a quarter of the crown).
+const SUN_GAP = 0.62;
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
 
 const FARFLORA_LAYOUT = [
@@ -66,6 +73,19 @@ const FARFLORA_LAYOUT = [
   // the ground a wood stands in, and the moss on the feet of its trees (a = how much)
   ['uTreeFloor', 'vec3f'],
   ['uTreeMoss', 'vec4f'],
+  // where this level begins and ends (metres, for the reference tree) and the lens over the reference height (tree-lod.js)
+  ['uTreeLod', 'vec4f'],
+  // a tree drawn as its pictures (tree-impostor.js): their corner and size in the texture,
+  // then the height of the middle of the pictured sphere, its radius, the share of a picture a metre takes,
+  // and how far the tree reaches from its stem over that radius
+  ['uImpostor', 'vec4f'],
+  ['uImpostorBall', 'vec4f'],
+  // The mist that lies over low ground (the terrain's own uMistK, uMistH and uT0; w is how low
+  // the sun stands over the wood, 0 overhead to 1 on the horizon), its colour,
+  // and where the field's origin is on the planet (w the planet's radius), to know how high a tree stands
+  ['uTreeMist', 'vec4f'],
+  ['uTreeMistColor', 'vec3f'],
+  ['uTreeOrigin', 'vec4f'],
   ['uDistPos', `array<vec4f, ${DISTURBANCE_CAP}>`],
   ['uDistData', `array<vec4f, ${DISTURBANCE_CAP}>`],
 ];
@@ -74,7 +94,8 @@ const PATCH_UNIFORM_KEYS = [
   'uCamL', 'uAltK', 'uTreeTime', 'uRevealTime',
   'uTreeWind', 'uTreeWindPhase', 'uTreeSunDir',
   'uTreeSunColor', 'uTreeSkyColor', 'uTreeGroundColor', 'uTreeEnvParams',
-  'uBark', 'uBarkMean', 'uTreeSize', 'uTreeFloor', 'uTreeMoss',
+  'uBark', 'uBarkMean', 'uTreeSize', 'uTreeFloor', 'uTreeMoss', 'uTreeLod', 'uImpostor', 'uImpostorBall',
+  'uTreeMist', 'uTreeMistColor', 'uTreeOrigin',
   'uDistPos', 'uDistData',
 ];
 
@@ -201,9 +222,439 @@ fn treeWind(local: vec3f, treeBase: vec3f, aRand: f32, crush: f32, leaf: f32, fl
 }
 `;
 
+// In a closed wood a crown reaches for the gaps beside it: the crown is
+// spread about the stem, most where it is widest, and the trunk and its roots
+// stay as they were grown. `cover` is how closed the wood is where the tree
+// stands (GROVE_SPREAD at 1).
+const SPREAD_WGSL = /* wgsl */`
+fn crownSpread(local: vec3f, cover: f32) -> vec3f {
+  let k = 1.0 + ${GROVE_SPREAD} * cover * smoothstep(0.12, 0.42, local.y / max(U.uTreeSize.x, 1.0));
+  return vec3f(local.x * k, local.y, local.z * k);
+}
+`;
+
+// How a tree is lit, whether it is drawn as a mesh or as a picture of one.
+const LIGHT_WGSL = /* wgsl */`
+// The valley mist the ground is seen through (terrain-wgsl.js), on a tree
+// standing in it: without it a far wood is sharper and greener than the
+// ground it stands on. height is metres above the planet's datum.
+fn treeMist(color: vec3f, height: f32, depth: f32) -> vec3f {
+  let mist = U.uTreeMist.x * smoothstep(U.uTreeMist.y, 0.0, height - U.uTreeMist.z) * (1.0 - exp(-depth * 3.2e-4));
+  return mix(color, U.uTreeMistColor, clamp(mist, 0.0, 0.6));
+}
+struct TreeSurface {
+  albedo: vec3f,
+  normal: vec3f,      // in view space
+  roughness: f32,
+  occlusion: f32,
+  leaf: f32,          // 1 on foliage, 0 on wood
+  cover: f32,         // how closed the wood is where the tree stands
+  ht: f32,            // height as a share of the tree's
+  upK: f32,           // how far the surface faces the sky, less at the foot of the trunk
+}
+@diagnostic(off, derivative_uniformity)
+fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, shadowCoord: vec4f, fragCoord: vec2f) -> vec3f {
+  let isLeaf = s.leaf > 0.5;
+  let leafK = s.leaf;
+  let roughness = s.roughness;
+  let occlusion = s.occlusion;
+  let diffuseColor = vec4f(s.albedo, 1.0);
+  var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
+  var material: LambertMaterial;
+  material.diffuseColor = s.albedo;
+  material.specularStrength = roughness;
+
+  // Where the tree stands. Inside a wood the canopy is a roof: the foot of a
+  // trunk sees a fifth of the sky a treetop does, and what does come down has
+  // been through leaves and is green. ht is 0 at the root, 1 at the top.
+  let cover = s.cover;
+  let ht = s.ht;
+  let upK = s.upK;
+  let skyOpen = mix(1.0, mix(0.52, 1.0, smoothstep(0.3, 0.95, ht)), cover);
+  let underLeaves = cover * (1.0 - skyOpen);
+  let leafFilter = mix(vec3f(1.0), vec3f(0.74, 1.0, 0.5), underLeaves);
+
+  let geometryNormal = s.normal;
+  let geometryClearcoatNormal = vec3f(0.0);
+  var directLight: IncidentLight;
+  var sunSpecular = vec3f(0.0);
+  var sunSide = 0.0;
+  for (var i = 0u; i < lights.numPointLights; i++) {
+    let pointLight = lights.pointLights[i];
+    directLight = getPointLightInfo(pointLight, geometryPosition);
+    RE_Direct_Lambert(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
+  }
+  for (var i = 0u; i < lights.numDirectionalLights; i++) {
+    let directionalLight = lights.directionalLights[i];
+    directLight = getDirectionalLightInfo(directionalLight);
+    var shade = 1.0;
+    if (i < lights.numDirectionalShadows) {
+      let directionalLightShadow = lights.directionalLightShadows[0];
+      shade = select(1.0, getShadow(directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity,
+        directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, shadowCoord, fragCoord),
+        directLight.visible && object.receiveShadow > 0.5);
+      // Past the reach of the shadow maps, and past where trees cast into
+      // them at all, the canopy still stands over the lower wood: there its
+      // shade is a share of the sun, not a pattern. The lower the sun, the
+      // further up a crown its neighbours' shade climbs (U.uTreeMist.w),
+      // till only the tops are lit.
+      var past = 1.0;
+      if (lights.cascadeCount > 0u) {
+        let reach = lights.cascadeParams[lights.cascadeCount - 1u].x;
+        past = smoothstep(reach * 0.7, reach, length(shadowCoord.xyz));
+      }
+      past = max(past, smoothstep(${TREE_LOD.shadowReach - TREE_LOD.shadowFade}.0, ${TREE_LOD.shadowReach}.0, length(geometryPosition)));
+      let shadeFrom = mix(0.4, 0.8, smoothstep(0.2, 0.85, U.uTreeMist.w));
+      shade *= mix(1.0, mix(0.22, 1.0, smoothstep(shadeFrom, min(shadeFrom + 0.5, 1.0), ht)), cover * past);
+    }
+    let nl = dot(geometryNormal, directLight.direction);
+    if (i == 0u) { sunSide = nl; }
+    if (isLeaf) {
+      // A crown is not a solid: light wraps round it, and a leaf with the sun
+      // behind it glows with what comes through, yellower than what it reflects.
+      let wrapped = saturate((nl + 0.32) / 1.32);
+      let lit = directLight.color * shade;
+      reflectedLight.directDiffuse += lit * wrapped * BRDF_Lambert(material.diffuseColor);
+      let against = pow(saturate(dot(-geometryViewDir, directLight.direction)), 3.0);
+      let through = (0.3 * saturate(0.5 - nl) + 1.5 * against) * mix(0.55, 1.0, upK);
+      reflectedLight.directDiffuse += directLight.color * mix(shade, 1.0, 0.45) * through
+        * BRDF_Lambert(material.diffuseColor * vec3f(1.34, 1.26, 0.42));
+    } else {
+      // sunlight does not reach the bottom of a crack as it reaches the ridge beside it
+      directLight.color *= shade * mix(1.0, occlusion, 0.55);
+      RE_Direct_Lambert(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
+      // the dull sheen of bark
+      let halfDir = normalize(directLight.direction + geometryViewDir);
+      let gloss = 1.0 - roughness;
+      sunSpecular += directLight.color * saturate(nl)
+        * pow(saturate(dot(geometryNormal, halfDir)), 4.0 + 60.0 * gloss * gloss) * (0.02 + 0.25 * gloss * gloss);
+    }
+  }
+  let iblIrradiance = vec3f(0.0);
+  var irradiance = getAmbientLightIrradiance(lights.ambientLightColor);
+  for (var i = 0u; i < lights.numHemisphereLights; i++) {
+    irradiance += getHemisphereLightIrradiance(lights.hemisphereLights[i], geometryNormal);
+  }
+  irradiance += iblIrradiance;
+  // The sky is not even: it is brighter round the sun, and sunlit leaves and
+  // ground lie that way too. A trunk in shade still has a light side.
+  irradiance *= occlusion * skyOpen * leafFilter * (1.0 + mix(0.3, 0.16, leafK) * sunSide);
+  RE_IndirectDiffuse_Lambert(irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
+  {
+    // the inside and underside of a crown are in its own shade
+    let crownAo = mix(0.70, 1.12, upK);
+    reflectedLight.indirectDiffuse *= crownAo;
+    // light from the ground below and the sky above
+    let envFillCol = mix(U.uTreeGroundColor * mix(1.0, 0.6, cover), U.uTreeSkyColor * skyOpen, mix(0.35, 0.88, upK));
+    let bounceGain = mix(0.32, 0.44, leafK) * U.uTreeEnvParams.y * crownAo * occlusion;
+    reflectedLight.indirectDiffuse += diffuseColor.rgb * envFillCol * leafFilter * bounceGain;
+    // the underside of a crown is lit through the leaves over it
+    let underCanopy = (1.0 - upK) * leafK;
+    let canopyTrans = diffuseColor.rgb * vec3f(1.18, 1.34, 0.68)
+      * (U.uTreeSkyColor * (0.30 * U.uTreeEnvParams.y) + U.uTreeSunColor * (0.22 * U.uTreeEnvParams.x));
+    reflectedLight.indirectDiffuse += canopyTrans * (0.30 + 0.70 * underCanopy) * leafK * mix(1.0, 0.7, underLeaves);
+  }
+  return reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + sunSpecular;
+}
+`;
+
+const DITHER_WGSL = /* wgsl */`
+fn treeDither(p: vec2f) -> f32 {
+  let c = glslMod2(floor(p), 4.0);
+  let idx = i32(c.x) + i32(c.y) * 4;
+  var b = 0.0;
+  if (idx == 0) { b = 0.0; } else if (idx == 1) { b = 8.0; } else if (idx == 2) { b = 2.0; } else if (idx == 3) { b = 10.0; }
+  else if (idx == 4) { b = 12.0; } else if (idx == 5) { b = 4.0; } else if (idx == 6) { b = 14.0; } else if (idx == 7) { b = 6.0; }
+  else if (idx == 8) { b = 3.0; } else if (idx == 9) { b = 11.0; } else if (idx == 10) { b = 1.0; } else if (idx == 11) { b = 9.0; }
+  else if (idx == 12) { b = 15.0; } else if (idx == 13) { b = 7.0; } else if (idx == 14) { b = 13.0; } else { b = 5.0; }
+  return (b + 0.5) / 16.0;
+}
+`;
+
+// ---- A tree as its pictures (the furthest level of a GPU-planted field) ----
+//
+// One card a tree, turned to face whoever looks: the eye, or the sun when it
+// is a shadow being cast. The three pictures taken from nearest that
+// direction (../../../vegetation/tree-impostor.js) are laid on it, each
+// projected as it was taken, and mixed; their normals, turned into the tree's
+// place in the world, are lit exactly as a mesh's are.
+const PICTURE_WGSL = /* wgsl */`
+const VIEWS = ${IMPOSTOR_GRID}.0;
+
+// where on the unfolded hemisphere a direction lies, and back (tree-impostor.js hemiDirection)
+fn hemiCoord(dir: vec3f) -> vec2f {
+  let d = dir / (abs(dir.x) + abs(dir.y) + abs(dir.z));
+  return vec2f(d.x + d.z, d.x - d.z) * 0.5 + 0.5;
+}
+fn hemiDirection(at: vec2f) -> vec3f {
+  let p = at * 2.0 - 1.0;
+  let x = (p.x + p.y) * 0.5;
+  let z = (p.x - p.y) * 0.5;
+  return normalize(vec3f(x, 1.0 - abs(x) - abs(z), z));
+}
+fn viewRight(dir: vec3f) -> vec3f {
+  if (abs(dir.y) > 0.999) { return vec3f(1.0, 0.0, 0.0); }
+  return normalize(vec3f(dir.z, 0.0, -dir.x));
+}
+
+struct Card {
+  local: vec3f,     // this corner from the middle of the pictured sphere, in the metres the tree was grown in
+  place: vec3f,     // the corner in the frame of the mesh
+  views: vec4f,     // the two views on the diagonal of the square the direction falls in
+  third: vec2f,     // and the one beside it
+  weights: vec3f,
+  axisX: vec4f,     // the tree's own x axis, w its width with the crown's spread
+  axisY: vec4f,     // its up, w its height
+  cover: f32,
+  presence: f32,    // 1 unless the tree is fading out with distance
+}
+fn treeCard(corner: vec2f, instanceMatrix: mat4x4f, aRand: f32, aBorn: f32) -> Card {
+  var card: Card;
+  let packed = -aBorn - 100.0;
+  let gone = floor(packed * 0.5 + 0.001);
+  card.cover = clamp(packed - 2.0 * gone, 0.0, 1.0);
+  card.presence = 1.0 - gone / 31.0;
+  let width = length(instanceMatrix[0].xyz);
+  let height = length(instanceMatrix[1].xyz);
+  let ax = instanceMatrix[0].xyz / width;
+  let ay = instanceMatrix[1].xyz / height;
+  let az = instanceMatrix[2].xyz / width;
+  // the crown's spread in a closed wood, taken as the whole tree's: nobody sees the trunk from here
+  let spread = width * (1.0 + ${(GROVE_SPREAD * 0.94).toFixed(3)} * card.cover);
+  card.axisX = vec4f(ax, spread);
+  card.axisY = vec4f(ay, height);
+  let middle = instanceMatrix[3].xyz + ay * (U.uImpostorBall.x * height);
+  // toward whoever looks, in the frame of the mesh
+  let turn = mat3x3f(object.modelViewMatrix[0].xyz, object.modelViewMatrix[1].xyz, object.modelViewMatrix[2].xyz);
+  var toEye = vec3f(0.0, 0.0, 1.0) * turn;
+  if (frame.isOrthographic <= 0.5) { toEye = (-object.modelViewMatrix[3].xyz) * turn - middle; }
+  var dir = normalize(vec3f(dot(toEye, ax) / spread, dot(toEye, ay) / height, dot(toEye, az) / spread));
+  dir.y = max(dir.y, 0.02);
+  dir = normalize(dir);
+  let grid = hemiCoord(dir) * (VIEWS - 1.0);
+  let square = min(floor(grid), vec2f(VIEWS - 2.0));
+  let f = grid - square;
+  card.views = vec4f(square, square + 1.0);
+  card.third = square + select(vec2f(0.0, 1.0), vec2f(1.0, 0.0), f.x > f.y);
+  card.weights = vec3f(1.0 - max(f.x, f.y), abs(f.x - f.y), min(f.x, f.y));
+  var g = 1.0 - plantPadCrush(instanceMatrix[3].xyz, ay, aRand, 0.46, 0.58);
+  let treeView = object.modelViewMatrix * vec4f(instanceMatrix[3].xyz, 1.0);
+  if (frame.isOrthographic <= 0.5 && treeView.z > 40.0) { g = 0.0; }
+  let right = viewRight(dir);
+  let up = cross(dir, right);
+  // The card is cut to the tree, not to the sphere its pictures were taken
+  // round: as wide as the crown reaches, and as tall as the tree stands seen
+  // from there. Overhead that is a fifth of the pixels to look up and throw away.
+  let reach = min(1.0, U.uImpostorBall.w * 1.12 + 0.04);
+  let rise = min(1.0, sqrt(max(0.0, 1.0 - dir.y * dir.y)) + reach * dir.y);
+  card.local = (right * (corner.x * reach) + up * (corner.y * rise)) * (U.uImpostorBall.y * g);
+  card.place = middle + ax * (card.local.x * spread) + ay * (card.local.y * height) + az * (card.local.z * spread);
+  return card;
+}
+
+// where in the texture a point of the card falls in one view: xy the place, z below 0 outside the view
+fn pictureAt(view: vec2f, q: vec3f) -> vec3f {
+  let dir = hemiDirection(view / (VIEWS - 1.0));
+  let right = viewRight(dir);
+  let up = cross(dir, right);
+  let at = vec2f(dot(q, right), dot(q, up)) * U.uImpostorBall.z + 0.5;
+  let uv = U.uImpostor.xy + (view + clamp(at, vec2f(0.008), vec2f(0.992))) * (U.uImpostor.zw / VIEWS);
+  return vec3f(uv, min(min(at.x, at.y), 1.0 - max(at.x, at.y)));
+}
+// how fast that place moves across the screen, for choosing a mip level
+fn pictureStep(view: vec2f, qd: vec3f) -> vec2f {
+  let dir = hemiDirection(view / (VIEWS - 1.0));
+  let right = viewRight(dir);
+  return vec2f(dot(qd, right), dot(qd, cross(dir, right))) * U.uImpostorBall.z * (U.uImpostor.zw / VIEWS);
+}
+fn pictureNormal(e: vec2f) -> vec3f {
+  let p = e * 2.0 - 1.0;
+  let z = 1.0 - abs(p.x) - abs(p.y);
+  let t = max(-z, 0.0);
+  return vec3f(p.x + select(t, -t, p.x >= 0.0), p.y + select(t, -t, p.y >= 0.0), z);
+}
+`;
+
+const pictureCodeCache = new Map();
+
+function buildTreePictureWGSL(tier) {
+  const key = tier.shadow ? 'shadow' : 'plain';
+  const cached = pictureCodeCache.get(key);
+  if (cached) return cached;
+  const sample = (name, texture, sampler, view) => /* wgsl */`
+  let ${name}At = pictureAt(${view}, in.vLocal);
+  var ${name} = textureSampleGrad(${texture}, ${sampler}, ${name}At.xy, pictureStep(${view}, qx), pictureStep(${view}, qy));`;
+  const shadowCode = tier.shadow ? /* wgsl */`
+struct ShadowVOut {
+  @builtin(position) position: vec4f,
+  @location(0) vLocal: vec3f,
+  @location(1) vViews: vec4f,
+  @location(2) vThird: vec2f,
+  @location(3) vWeights: vec3f,
+}
+
+@vertex fn vs_shadow(
+  @location(0) position: vec3f,
+  @location(4) aRand: f32,
+  @location(5) aBorn: f32,
+  @location(6) im0: vec4f,
+  @location(7) im1: vec4f,
+  @location(8) im2: vec4f,
+  @location(9) im3: vec4f,
+) -> ShadowVOut {
+  let card = treeCard(position.xy, mat4x4f(im0, im1, im2, im3), aRand, aBorn);
+  var out: ShadowVOut;
+  out.position = frame.projectionMatrix * (object.modelViewMatrix * vec4f(card.place, 1.0));
+  // too far from the eye to cast: the ground there is canopy already
+  if (distance(im3.xyz, U.uCamL) > ${TREE_LOD.shadowReach - TREE_LOD.shadowFade}.0 + ${TREE_LOD.shadowFade}.0 * aRand) {
+    out.position = vec4f(2.0, 2.0, 2.0, 1.0);
+  }
+  out.vLocal = card.local;
+  out.vViews = card.views;
+  out.vThird = card.third;
+  out.vWeights = card.weights;
+  return out;
+}
+
+@diagnostic(off, derivative_uniformity)
+@fragment fn fs_shadow(in: ShadowVOut) {
+  let qx = dpdx(in.vLocal);
+  let qy = dpdy(in.vLocal);
+  let viewA = round(in.vViews.xy);
+  let viewB = round(in.vThird);
+  let viewC = round(in.vViews.zw);${sample('a', 'pictureColor', 'pictureSampler', 'viewA')}${sample('b', 'pictureColor', 'pictureSampler', 'viewB')}${sample('c', 'pictureColor', 'pictureSampler', 'viewC')}
+  let cover = a.a * step(0.0, aAt.z) * in.vWeights.x + b.a * step(0.0, bAt.z) * in.vWeights.y
+    + c.a * step(0.0, cAt.z) * in.vWeights.z;
+  if (cover < 0.5) { discard; }
+}
+` : '';
+
+  const code = THREE_LIGHTING_WGSL + LAMBERT_PARS_WGSL + /* wgsl */`
+${struct('FarFloraUniforms', FARFLORA_LAYOUT)}
+@group(2) @binding(0) var<uniform> U: FarFloraUniforms;
+@group(2) @binding(1) var pictureColor: texture_2d<f32>;
+@group(2) @binding(2) var pictureSampler: sampler;
+@group(2) @binding(3) var pictureDetail: texture_2d<f32>;
+@group(2) @binding(4) var pictureDetailSampler: sampler;
+
+fn glslMod2(x: vec2f, y: f32) -> vec2f {
+  return x - y * floor(x / y);
+}
+
+${DISTURBANCE_WGSL}
+${LIGHT_WGSL}
+${DITHER_WGSL}
+${PICTURE_WGSL}
+
+struct VOut {
+  @builtin(position) position: vec4f,
+  @location(0) vViewPosition: vec3f,
+  @location(1) vLocal: vec3f,
+  @location(2) vFogDepth: vec2f,
+  @location(3) vDirectionalShadowCoord0: vec4f,
+  @location(4) vViews: vec4f,
+  // the third view, then the tree's own random number and how closed the wood is round it
+  @location(5) vThird: vec4f,
+  // the weights of the three views, then how much of the tree is to be drawn
+  @location(6) vWeights: vec4f,
+  @location(7) vAxisX: vec4f,
+  @location(8) vAxisY: vec4f,
+}
+
+@vertex fn vs(
+  @location(0) position: vec3f,
+  @location(4) aRand: f32,
+  @location(5) aBorn: f32,
+  @location(6) im0: vec4f,
+  @location(7) im1: vec4f,
+  @location(8) im2: vec4f,
+  @location(9) im3: vec4f,
+) -> VOut {
+  let instanceMatrix = mat4x4f(im0, im1, im2, im3);
+  let card = treeCard(position.xy, instanceMatrix, aRand, aBorn);
+  var out: VOut;
+  let mvPosition = object.modelViewMatrix * vec4f(card.place, 1.0);
+  out.position = frame.projectionMatrix * mvPosition;
+  out.vViewPosition = -mvPosition.xyz;
+  // how far off, and how high the middle of the tree stands above the planet's datum
+  out.vFogDepth = vec2f(-mvPosition.z, length(U.uTreeOrigin.xyz + instanceMatrix[3].xyz) - U.uTreeOrigin.w
+    + U.uImpostorBall.x * card.axisY.w);
+  out.vLocal = card.local;
+  out.vViews = card.views;
+  out.vThird = vec4f(card.third, aRand, card.cover);
+  out.vAxisX = card.axisX;
+  out.vAxisY = card.axisY;
+  // it comes in from the meshes as they go out, by how tall the tree stands on the screen
+  let d = distance(instanceMatrix[3].xyz, U.uCamL);
+  let jitter = 1.0 + (aRand - 0.5) * 0.30;
+  let lodD = d / clamp(U.uTreeLod.z * U.uTreeSize.x * card.axisY.w, ${TREE_LOD.min}, ${TREE_LOD.max});
+  out.vWeights = vec4f(card.weights,
+    smoothstep(U.uTreeLod.x * jitter * ${TREE_LOD.band}, U.uTreeLod.x * jitter, lodD) * card.presence);
+  // A card has no depth for its own shadow to fall across: it asks the
+  // shadow map from the sunward face of its crown, where only another tree
+  // can shade it.
+  let worldPosition = object.modelMatrix * vec4f(card.place, 1.0);
+  if (lights.numDirectionalShadows > 0u) {
+    let sunWorld = lights.directionalLights[0].direction
+      * mat3x3f(frame.viewMatrix[0].xyz, frame.viewMatrix[1].xyz, frame.viewMatrix[2].xyz);
+    out.vDirectionalShadowCoord0 = lights.directionalShadowMatrix[0]
+      * (worldPosition + vec4f(sunWorld * (U.uImpostorBall.y * card.axisX.w * 0.75), 0.0));
+  }
+  return out;
+}
+
+@diagnostic(off, derivative_uniformity)
+@fragment fn fs(in: VOut) -> @location(0) vec4f {
+  if (in.vWeights.w < 0.999) {
+    if (treeDither(fragCoordGL(in.position)) <= 1.0 - in.vWeights.w) { discard; }
+  }
+  let qx = dpdx(in.vLocal);
+  let qy = dpdy(in.vLocal);
+  let viewA = round(in.vViews.xy);
+  let viewB = round(in.vThird.xy);
+  let viewC = round(in.vViews.zw);${sample('a', 'pictureColor', 'pictureSampler', 'viewA')}${sample('b', 'pictureColor', 'pictureSampler', 'viewB')}${sample('c', 'pictureColor', 'pictureSampler', 'viewC')}
+  let w = vec3f(a.a * step(0.0, aAt.z), b.a * step(0.0, bAt.z), c.a * step(0.0, cAt.z)) * in.vWeights.xyz;
+  let cover = w.x + w.y + w.z;
+  if (cover < 0.5) { discard; }
+  let share = w / cover;
+  let detailA = textureSampleGrad(pictureDetail, pictureDetailSampler, aAt.xy, pictureStep(viewA, qx), pictureStep(viewA, qy));
+  let detailB = textureSampleGrad(pictureDetail, pictureDetailSampler, bAt.xy, pictureStep(viewB, qx), pictureStep(viewB, qy));
+  let detailC = textureSampleGrad(pictureDetail, pictureDetailSampler, cAt.xy, pictureStep(viewC, qx), pictureStep(viewC, qy));
+  let rA = in.vThird.z - 0.5;
+  let rB = fract(in.vThird.z * 13.73) - 0.5;
+  let albedo = (a.rgb * share.x + b.rgb * share.y + c.rgb * share.z) * U.diffuse
+    * vec3f(1.0 + rA * 0.14 + rB * 0.12, 1.0 + rB * 0.14, 1.0 - rA * 0.12 + rB * 0.10);
+  let detail = detailA * share.x + detailB * share.y + detailC * share.z;
+  let own = pictureNormal(detailA.xy) * share.x + pictureNormal(detailB.xy) * share.y + pictureNormal(detailC.xy) * share.z;
+  // the normal out of the tree's own frame into the mesh's, across its stretch
+  let ax = in.vAxisX.xyz;
+  let ay = in.vAxisY.xyz;
+  let az = cross(ax, ay);
+  let placed = normalize(ax * (own.x / in.vAxisX.w) + ay * (own.y / in.vAxisY.w) + az * (own.z / in.vAxisX.w));
+  let normal = normalize(object.normalMatrix * placed);
+  let ht = detail.b;
+  let upK = clamp(dot(placed, ay) * 0.5 + 0.5, 0.0, 1.0)
+    * (0.72 + 0.28 * smoothstep(0.0, 2.2, ht * U.uTreeSize.x * in.vAxisY.w));
+  let geometryPosition = -in.vViewPosition;
+  let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
+  let outgoingLight = lightTree(TreeSurface(albedo, normal, 0.96, 1.0, detail.a, in.vThird.w, ht, upK),
+    geometryPosition, geometryViewDir, in.vDirectionalShadowCoord0, fragCoordGL(in.position)) + U.emissive;
+  var fragColor = vec4f(treeMist(outgoingLight, in.vFogDepth.y, in.vFogDepth.x), 1.0);
+  if (U.fog > 0.5) {
+    fragColor = vec4f(applyFog(fragColor.rgb, in.vFogDepth.x), fragColor.a);
+  }
+  return fragColor;
+}
+${shadowCode}`;
+  pictureCodeCache.set(key, code);
+  return code;
+}
+
 const tierCodeCache = new Map();
 
 export function buildFarFloraWGSL(tier) {
+  // the furthest level of a field the GPU plants is drawn from pictures
+  if (tier.name === 'horizon' && tier.gpuOwner) return buildTreePictureWGSL(tier);
   const key = `${tier.name}|${tier.lo}|${tier.hi}|${tier.shadow ? 1 : 0}|${Boolean(tier.gpuOwner)}`;
   const cached = tierCodeCache.get(key);
   if (cached) return cached;
@@ -221,6 +672,7 @@ export function buildFarFloraWGSL(tier) {
 struct ShadowVOut {
   @builtin(position) position: vec4f,
   @location(0) vMapUv: vec2f,
+  @location(1) vGap: vec2f,
 }
 
 @vertex fn vs_shadow(
@@ -250,6 +702,9 @@ struct ShadowVOut {
     if (frame.isOrthographic <= 0.5 && treeView.z > 40.0) { g = 0.0; }
     let crush = plantPadCrush(treeBase, normalize(instanceMatrix[1].xyz), aRand, 0.46, 0.58);
     g *= 1.0 - crush;
+    ${tier.gpuOwner ? 'transformed = crownSpread(transformed, clamp(-aBorn - 100.0, 0.0, 1.0));' : ''}
+    // where this leaf stands across the light, in metres from the foot of its tree
+    out.vGap = (object.modelViewMatrix * (instanceMatrix * vec4f(transformed, 0.0))).xy * 0.75 + vec2f(61.0, 37.0) * aRand;
     ${wind('0.0')}
 ${isFar ? /* wgsl */`    let stemMask = glslSmoothstep(5.5, 0.8, max(transformed.y, 0.0)) * step(length(transformed.xz), 0.75) * step(uv.x, 0.0);
     if (stemMask > 0.001) {
@@ -268,9 +723,11 @@ ${isFar ? /* wgsl */`    let stemMask = glslSmoothstep(5.5, 0.8, max(transformed
 }
 
 @fragment fn fs_shadow(in: ShadowVOut) {
-  // wood is solid; a leaf card is cut to its picture
+  // Wood is solid; a leaf card is cut to its picture. A crown is not a lid:
+  // here and there the sun comes down through it, in shafts a stride wide
+  // that fall as flecks on the floor of a wood whose crowns have closed.
   let alpha = textureSample(mapTex, mapSampler, in.vMapUv).a;
-  if (in.vMapUv.x >= 0.0 && alpha < U.alphaTest) { discard; }
+  if (in.vMapUv.x >= 0.0 && (alpha < U.alphaTest || barkNoise(in.vGap) > ${SUN_GAP})) { discard; }
 }
 ` : '';
 
@@ -299,18 +756,10 @@ fn horizonKeep(d: f32) -> f32 {
 
 ${DISTURBANCE_WGSL}
 ${WIND_WGSL}
+${SPREAD_WGSL}
+${LIGHT_WGSL}
 
-fn treeDither(p: vec2f) -> f32 {
-  let c = glslMod2(floor(p), 4.0);
-  let idx = i32(c.x) + i32(c.y) * 4;
-  var b = 0.0;
-  if (idx == 0) { b = 0.0; } else if (idx == 1) { b = 8.0; } else if (idx == 2) { b = 2.0; } else if (idx == 3) { b = 10.0; }
-  else if (idx == 4) { b = 12.0; } else if (idx == 5) { b = 4.0; } else if (idx == 6) { b = 14.0; } else if (idx == 7) { b = 6.0; }
-  else if (idx == 8) { b = 3.0; } else if (idx == 9) { b = 11.0; } else if (idx == 10) { b = 1.0; } else if (idx == 11) { b = 9.0; }
-  else if (idx == 12) { b = 15.0; } else if (idx == 13) { b = 7.0; } else if (idx == 14) { b = 13.0; } else { b = 5.0; }
-  return (b + 0.5) / 16.0;
-}
-
+${DITHER_WGSL}
 // smooth noise over a tiling surface coordinate, for moss and soil on bark
 fn barkHash(p: vec2f) -> f32 {
   return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453);
@@ -337,6 +786,8 @@ struct VOut {
   @location(9) vTreeDist: f32,
   // x metres above the ground at the root, y how closed the wood is here, z height as a share of the tree's
   @location(10) vTreeStand: vec3f,
+  // metres above the planet's datum
+  @location(11) vTreeHeight: f32,
 }
 
 @vertex fn vs(
@@ -380,7 +831,11 @@ ${isHorizon ? /* wgsl */`    let r2 = fract(aRand * 7.13);
     g *= 1.0 - smoothstep(rim * 0.82, rim, d);
     let keep = horizonKeep(d);
     g *= 1.0 - smoothstep(keep - 0.07, keep, r2);` : ''}
-    ${tier.gpuOwner ? 'g = 1.0; out.vTreeFade = vec2f(1.0);' : ''}
+    ${tier.gpuOwner ? /* wgsl */`g = 1.0;
+    // by how tall the tree stands on the screen, as the field chose its level
+    let lodD = d / clamp(U.uTreeLod.z * U.uTreeSize.x * length(instanceMatrix[1].xyz), ${TREE_LOD.min}, ${TREE_LOD.max});
+    out.vTreeFade = vec2f(${hasHi ? `1.0 - smoothstep(U.uTreeLod.y * jitter * ${TREE_LOD.band}, U.uTreeLod.y * jitter, lodD)` : '1.0'},
+      ${hasLo ? `smoothstep(U.uTreeLod.x * jitter * ${TREE_LOD.band}, U.uTreeLod.x * jitter, lodD)` : '1.0'});` : ''}
     let treeView = object.modelViewMatrix * instanceMatrix * vec4f(0.0, 0.0, 0.0, 1.0);
     if (frame.isOrthographic <= 0.5 && treeView.z > 40.0) { g = 0.0; }
     let crush = plantPadCrush(treeBase, normalize(instanceMatrix[1].xyz), aRand, 0.46, 0.58);
@@ -389,6 +844,8 @@ ${isHorizon ? /* wgsl */`    let r2 = fract(aRand * 7.13);
     let scaleY = length(instanceMatrix[1].xyz);
     out.vTreeStand = vec3f(position.y * scaleY - 0.25, clamp(-aBorn - 100.0, 0.0, 1.0),
       clamp(position.y / max(U.uTreeSize.x, 1.0), 0.0, 1.0));
+    out.vTreeHeight = length(U.uTreeOrigin.xyz + treeBase) - U.uTreeOrigin.w + position.y * scaleY;
+    ${tier.gpuOwner ? 'transformed = crownSpread(transformed, out.vTreeStand.y);' : ''}
     ${wind('1.0')}
     transformed = treeBend(instanceMatrix, aRand) * transformed;
     let instUp = normalize(instanceMatrix[1].xyz);
@@ -427,7 +884,6 @@ ${isHorizon ? /* wgsl */`    let r2 = fract(aRand * 7.13);
   let isLeaf = in.vTreeUv.x >= 0.0;
   let leafK = select(0.0, 1.0, isLeaf);
   var diffuseColor = vec4f(U.diffuse, U.opacity);
-  var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   let totalEmissiveRadiance = U.emissive;
   // Foliage normals describe the crown as one rounded volume and are not
   // flipped on back faces; bark's are perturbed by its normal map below.
@@ -493,97 +949,10 @@ ${isHorizon ? /* wgsl */`    let r2 = fract(aRand * 7.13);
     let slope = (detail.xy * 2.0 - 1.0) * vec2f(1.0, -1.0) * bump * step(1e-4, frameScale);
     normal = normalize(tangent * slope.x + bitangent * slope.y + normal * sqrt(max(1.0 - dot(slope, slope), 0.04)));
   }
-  var material: LambertMaterial;
-  material.diffuseColor = diffuseColor.rgb;
-  material.specularStrength = roughness;
-
-  // Where the tree stands. Inside a wood the canopy is a roof: the foot of a
-  // trunk sees a fifth of the sky a treetop does, and what does come down has
-  // been through leaves and is green. ht is 0 at the root, 1 at the top.
-  let cover = in.vTreeStand.y;
-  let ht = in.vTreeStand.z;
-  let upK = in.vTreeShading.y;
-  let skyOpen = mix(1.0, mix(0.52, 1.0, smoothstep(0.3, 0.95, ht)), cover);
-  let underLeaves = cover * (1.0 - skyOpen);
-  let leafFilter = mix(vec3f(1.0), vec3f(0.74, 1.0, 0.5), underLeaves);
-
-  let geometryNormal = normal;
-  let geometryClearcoatNormal = vec3f(0.0);
-  var directLight: IncidentLight;
-  var sunSpecular = vec3f(0.0);
-  var sunSide = 0.0;
-  for (var i = 0u; i < lights.numPointLights; i++) {
-    let pointLight = lights.pointLights[i];
-    directLight = getPointLightInfo(pointLight, geometryPosition);
-    RE_Direct_Lambert(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
-  }
-  for (var i = 0u; i < lights.numDirectionalLights; i++) {
-    let directionalLight = lights.directionalLights[i];
-    directLight = getDirectionalLightInfo(directionalLight);
-    var shade = 1.0;
-    if (i < lights.numDirectionalShadows) {
-      let directionalLightShadow = lights.directionalLightShadows[0];
-      shade = select(1.0, getShadow(directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity,
-        directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, in.vDirectionalShadowCoord0, fragCoordGL(in.position)),
-        directLight.visible && object.receiveShadow > 0.5);
-      // Past the reach of the shadow maps the canopy still stands over the
-      // lower wood: there its shade is a share of the sun, not a pattern.
-      var past = 1.0;
-      if (lights.cascadeCount > 0u) {
-        let reach = lights.cascadeParams[lights.cascadeCount - 1u].x;
-        past = smoothstep(reach * 0.7, reach, length(in.vDirectionalShadowCoord0.xyz));
-      }
-      shade *= mix(1.0, mix(0.22, 1.0, smoothstep(0.4, 0.9, ht)), cover * past);
-    }
-    let nl = dot(geometryNormal, directLight.direction);
-    if (i == 0u) { sunSide = nl; }
-    if (isLeaf) {
-      // A crown is not a solid: light wraps round it, and a leaf with the sun
-      // behind it glows with what comes through, yellower than what it reflects.
-      let wrapped = saturate((nl + 0.32) / 1.32);
-      let lit = directLight.color * shade;
-      reflectedLight.directDiffuse += lit * wrapped * BRDF_Lambert(material.diffuseColor);
-      let against = pow(saturate(dot(-geometryViewDir, directLight.direction)), 3.0);
-      let through = (0.3 * saturate(0.5 - nl) + 1.5 * against) * mix(0.55, 1.0, upK);
-      reflectedLight.directDiffuse += directLight.color * mix(shade, 1.0, 0.45) * through
-        * BRDF_Lambert(material.diffuseColor * vec3f(1.34, 1.26, 0.42));
-    } else {
-      // sunlight does not reach the bottom of a crack as it reaches the ridge beside it
-      directLight.color *= shade * mix(1.0, occlusion, 0.55);
-      RE_Direct_Lambert(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
-      // the dull sheen of bark
-      let halfDir = normalize(directLight.direction + geometryViewDir);
-      let gloss = 1.0 - roughness;
-      sunSpecular += directLight.color * saturate(nl)
-        * pow(saturate(dot(geometryNormal, halfDir)), 4.0 + 60.0 * gloss * gloss) * (0.02 + 0.25 * gloss * gloss);
-    }
-  }
-  let iblIrradiance = vec3f(0.0);
-  var irradiance = getAmbientLightIrradiance(lights.ambientLightColor);
-  for (var i = 0u; i < lights.numHemisphereLights; i++) {
-    irradiance += getHemisphereLightIrradiance(lights.hemisphereLights[i], geometryNormal);
-  }
-  irradiance += iblIrradiance;
-  // The sky is not even: it is brighter round the sun, and sunlit leaves and
-  // ground lie that way too. A trunk in shade still has a light side.
-  irradiance *= occlusion * skyOpen * leafFilter * (1.0 + mix(0.3, 0.16, leafK) * sunSide);
-  RE_IndirectDiffuse_Lambert(irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
-  {
-    // the inside and underside of a crown are in its own shade
-    let crownAo = mix(0.70, 1.12, upK);
-    reflectedLight.indirectDiffuse *= crownAo;
-    // light from the ground below and the sky above
-    let envFillCol = mix(U.uTreeGroundColor * mix(1.0, 0.6, cover), U.uTreeSkyColor * skyOpen, mix(0.35, 0.88, upK));
-    let bounceGain = mix(0.32, 0.44, leafK) * U.uTreeEnvParams.y * crownAo * occlusion;
-    reflectedLight.indirectDiffuse += diffuseColor.rgb * envFillCol * leafFilter * bounceGain;
-    // the underside of a crown is lit through the leaves over it
-    let underCanopy = (1.0 - upK) * leafK;
-    let canopyTrans = diffuseColor.rgb * vec3f(1.18, 1.34, 0.68)
-      * (U.uTreeSkyColor * (0.30 * U.uTreeEnvParams.y) + U.uTreeSunColor * (0.22 * U.uTreeEnvParams.x));
-    reflectedLight.indirectDiffuse += canopyTrans * (0.30 + 0.70 * underCanopy) * leafK * mix(1.0, 0.7, underLeaves);
-  }
-  let outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + sunSpecular + totalEmissiveRadiance;
-  var fragColor = vec4f(outgoingLight, 1.0);
+  let outgoingLight = lightTree(TreeSurface(diffuseColor.rgb, normal, roughness, occlusion, leafK,
+    in.vTreeStand.y, in.vTreeStand.z, in.vTreeShading.y), geometryPosition, geometryViewDir,
+    in.vDirectionalShadowCoord0, fragCoordGL(in.position)) + totalEmissiveRadiance;
+  var fragColor = vec4f(treeMist(outgoingLight, in.vTreeHeight, in.vFogDepth), 1.0);
   if (U.fog > 0.5) {
     fragColor = vec4f(applyFog(fragColor.rgb, in.vFogDepth), fragColor.a);
   }
@@ -635,7 +1004,10 @@ export function portFarFlora(material, tier, fieldUniforms) {
       ['aRand', 'f32'],
       ['aBorn', 'f32'],
     ],
-    textures: [
+    textures: tier.name === 'horizon' && tier.gpuOwner ? [
+      { binding: 1, uniform: 'uImpostorColor', kind: '2d', sampler: { binding: 2 } },
+      { binding: 3, uniform: 'uImpostorDetail', kind: '2d', sampler: { binding: 4 } },
+    ] : [
       { binding: 1, uniform: 'map', kind: '2d', sampler: { binding: 2 } },
       { binding: 3, uniform: 'uBarkColor', kind: 'array', sampler: { binding: 4 } },
       { binding: 5, uniform: 'uBarkDetail', kind: 'array', sampler: { binding: 6 } },

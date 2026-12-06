@@ -1,6 +1,7 @@
 // A sphere around the planting point includes the entire bent plant. Test
 // its homogeneous clip bounds before the divide, including near-plane cuts.
 import { placementBindings, generatePlant, plantTransform } from './vegetation-placement-wgsl.js';
+import { TREE_LOD } from '../../vegetation/tree-lod.js';
 
 export function buildVegetationCull(placed) { return /* wgsl */`
 struct View {
@@ -57,20 +58,32 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var jitter = 1.0;
   if (tree${placed ? ' || u.config.y==0u' : ''}) { jitter = 1.0 + (variation-0.5)*0.30; }
   var lodDistance=distanceToEye;
+  // how much of a tree is still there, where the furthest thin out (1: all of it)
+  var presence=1.0;
   ${placed ? `if (u.lod.x>0.0) {
-    // The full generator bounds are common to every mesh for this species.
     // Focal length excludes FSR jitter and the main view also owns shadow LOD.
-    let footprintScale=clamp(sqrt(max(0.01,u.lod.x*width*u.lod.y)),0.64,1.58);
-    lodDistance/=footprintScale;
     let rank=randomLane(seed,9u);
     let rim=distanceToEye/u.lod.z;
-    let keep=select(1.0-smoothstep(0.62,1.0,rim),
-      (1.0-0.85*smoothstep(0.35,0.96,rim))*(1.0-smoothstep(0.82,1.0,rim)),tree);
-    if (rank>=keep) { return; }
+    if (tree) {
+      // A tree changes level by how tall it stands on the screen (tree-lod.js):
+      // u.lod.x is the height of this mesh's tree over the reference height.
+      lodDistance/=clamp(u.lod.x*height*u.lod.y,${TREE_LOD.min},${TREE_LOD.max});
+      // The furthest level thins out toward the edge of the field, a tree at
+      // a time, and each tree fades as its turn comes (u.lod.w: from where).
+      if (u.lod.w>0.0) {
+        let keep=1.0-smoothstep(u.lod.w,0.97,rim);
+        presence=clamp((keep*${1 + TREE_LOD.thinBand}-rank)/${TREE_LOD.thinBand},0.0,1.0);
+        if (presence<=0.0) { return; }
+      }
+    } else {
+      // The full generator bounds are common to every mesh for this species.
+      lodDistance/=clamp(sqrt(max(0.01,u.lod.x*width*u.lod.y)),0.64,1.58);
+      if (rank>=1.0-smoothstep(0.62,1.0,rim)) { return; }
+    }
   }` : ''}
   if (lodDistance < u.range.x*jitter || lodDistance >= u.range.y*jitter) { return; }
   let c = u.clip*vec4f(root,1.0);
-  let radius = u.eye.w * ${placed ? 'max(width,height)' : 'max(max(length(m[0].xyz),length(m[1].xyz)),length(m[2].xyz))'} + 0.2;
+  let radius = u.eye.w * ${placed ? 'max(width*spread,height)' : 'max(max(length(m[0].xyz),length(m[1].xyz)),length(m[2].xyz))'} + 0.2;
   let e = u.rowLengths*radius;
   if (any(abs(c.xy) > vec2f(c.w+e.w)+e.xy) || c.z < -e.z || c.z-e.z > c.w+e.w || behind(c,e)) { return; }
   // Upper bound including the perspective denominator. Sub-quarter-pixel
