@@ -9,16 +9,19 @@
 <p align="center">
   <a href="https://dp.eray.top"><img src="https://img.shields.io/badge/▶_Play_now-dp.eray.top-7c3aed?style=for-the-badge" alt="Play now"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3178c6?style=for-the-badge" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/WebGL_2-990000?style=for-the-badge&logo=webgl&logoColor=white" alt="WebGL 2">
+  <img src="https://img.shields.io/badge/WebGPU-005A9C?style=for-the-badge&logo=webgpu&logoColor=white" alt="WebGPU">
+  <img src="https://img.shields.io/badge/WebGL_2_fallback-990000?style=for-the-badge&logo=webgl&logoColor=white" alt="WebGL 2 fallback">
   <img src="https://img.shields.io/badge/Three.js-black?style=for-the-badge&logo=threedotjs&logoColor=white" alt="Three.js">
   <img src="https://img.shields.io/badge/JavaScript-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black" alt="JavaScript">
   <img src="https://img.shields.io/badge/ESM-222?style=for-the-badge&logo=javascript&logoColor=f7df1e" alt="ES Modules">
-  <img src="https://img.shields.io/badge/Vercel-000?style=for-the-badge&logo=vercel&logoColor=white" alt="Deployed on Vercel">
+  <img src="https://img.shields.io/badge/Cloudflare_Pages-F38020?style=for-the-badge&logo=cloudflarepages&logoColor=white" alt="Deployed on Cloudflare Pages">
 </p>
 
 A fully procedural universe you can explore seamlessly in the browser. Roll from interstellar space down to any planet's surface and **set foot on any world** — oceans, rivers, ice caps, craters, dunes, lava seas, clouds, rings and moons, all generated from a seed. Leave and come back, the same rock is still there. Once you're down, you can walk into a frontier outpost, trade fire with patrol robots in the rain, or step off the ramp at cloud top and fly a canopy to the ground.
 
-Built on native ES modules and Three.js. Runs directly during development and produces a self-contained static deployment to `dist/`. The render pipeline uses WebGL 2.
+Built on native ES modules and Three.js. Runs directly during development and produces a self-contained static deployment to `dist/`. The default renderer is **WebGPU** (hand-written WGSL shaders); browsers without WebGPU fall back to **WebGL 2** automatically.
+
+The shape of the universe and how it varies are all procedural; the surfaces you can see clearly within a few metres (ground materials, plants, rocks, bark) are Quixel Megascans scans, placed, tinted and combined procedurally.
 
 ## Features
 
@@ -27,13 +30,15 @@ Built on native ES modules and Three.js. Runs directly during development and pr
 - **A human frontier**: exactly **64 inhabited systems** are fixed inside the 1,024 — a core metropolis, orbital hubs, surface outposts, and an aerostat city above a remote gas giant. Sites are deterministic content records, not stacked baked geometry; the chart, a save and the live system all resolve the same coordinates.
 - **Seamless scale**: a state machine runs space flight → in-cabin walking → landing → walking → skydiving → takeoff → warp, with no loading screens. The scroll wheel goes from orbit to treetop; speed adapts to altitude.
 - **Terrain LOD**: a cubed-sphere quadtree, from the 6 root faces visible at system scale down to the ground beneath you (~3.6 m per vertex on the homeworld, 7.2 m on low quality), all evaluating the same pair of `height` / `colorAt` functions. Tile switches do geomorph — no terrain popping.
-- **Volumetric clouds and atmosphere**: near-field clouds are a real 3D density field (weather-driven, ray-marched), shaded at distance by split beam/point proxies; the sky dome, day/night cycle, sunset, cloud shadows and haze are all driven by the same atmosphere and weather state.
+- **Clouds and atmosphere**: clouds are driven by a shared weather field, layered by cloud species, continuous from orbit to below the deck and casting shadows; sky, day/night cycle, sunset, haze and aerial perspective all come from the same atmosphere and weather state.
 - **Weather**: one shared weather field decides cloud cover, rainfall and ground wetness. Rain is lit camera-facing streaks with ground splashes; wetness changes albedo and roughness in real time and layers in puddles and raindrop ripples.
-- **Alien flora**: each planet grows its own species (seeded grammar) — weird trunks, canopies, shrubs, glowing pods, multi-blade grass; near scatter bubbles to a ~4.5 km far proxy layer and on to orbital canopy terrain tinting, with no visible switch.
+- **Forests and vegetation**: each world grows its own set of tree species, each grown at three stages of life and as several individuals: forked trunks, spiralling limbs, leaf clouds at the branch tips, scanned bark. Canopies close over, sunflecks come through to the floor, and distant trees are baked pictures of their own species lit like the near ones. Species grow in stands, and the homeworld has an equatorial rainforest belt. On the ground stand scanned ferns, flowers, grass clumps and ground cover that change level through a per-pixel grain, so nothing appears to regrow as you walk.
+- **Scanned ground**: more than a dozen Megascans ground layers (rock, soil, sand, snow, leaf litter, moss and more) blended by climate, slope and cover, tinted per planet; boulders and stones are scanned meshes placed and tinted procedurally. Rainforest floors are wet and dark; dry grassland patches keep to their own country.
 - **Interstellar travel**: two modes — warp (stellar jump, folding the trip into a direct arrival) and rift (a real portal: both sides of the opening are the same space, and you fly through manually); real flight, not teleport. The target star swells from a point of light into a sun, planets materialize frame by frame.
 - **Black hole**: Sagittarius A\* exists as a destination under its own versioned RNG namespace (`compact-objects:v1`); the event horizon, photon ring and accretion disc are visible in space, without re-rolling any existing star system.
 - **Galactic chart**: a full 3D navigation mode (`M` key) exposing the local stellar network, routes, filters, target analysis and a deterministic planet-system view.
-- **Ship and interior**: the HALCYON VII, a 27.9 m × 21.6 m long-range exploration corvette — modelled and baked in Blender (per-vertex cavity occlusion and cabin irradiance) and assembled at runtime from `assets/halcyon/halcyon.glb`. It flies in the forward camera view, banking on turns with engine plumes burning by speed. Cockpit, corridor and hold are fully walkable and the rear ramp opens. A designed ship HUD carries power allocation, shields, altitude, pulse and damage feedback.
+- **Ship and interior**: the HALCYON VII, a long-range exploration corvette about 41 m long, modelled in Blender with baked cabin irradiance and exterior occlusion and assembled at runtime from `assets/halcyon/halcyon.glb`. Black paint, a canopy you can see into the real cockpit through, volumetric plumes that answer thrust and atmosphere, wings that unfold in air and stow in vacuum. Living deck, cockpit and hold are fully walkable; the pilot seat rides a rail and a turntable, sitting down is one continuous motion, and the rear ramp is itself the pressure door. A designed ship HUD carries power allocation, shields, altitude, pulse and damage feedback.
+- **Terrain following and landing**: low over the ground the ship reads the terrain ahead and lifts smoothly before a rise, skimming as if on a cushion; top speed drops near the ground so close vegetation has time to stream in. Landing in a wood, the downwash bends and fells trees (saplings bend flat, middling trees go over roots and all, old trees only sway), fallen trunks lie on the slope, and the clearing survives a reload and reads from the air.
 - **Ship and surface weapons**: pulse cannon array in space (left click); on foot you carry six modular weapons (PAC-9 LONGSHORE, KR-7 CARBINE, KR-7 VANTAGE, VESPER 9, M12 BREACHER, STRIX 9) sharing a first-person gloved rig with procedural optics, muzzles and underbarrels — aim, reload, switch, holster, and throw frag grenades.
 - **Outposts and combat**: surface outposts carry industrial props, habitat furniture, shootable glass and explosive crates, patrolled by Hound/Gull robots that shoot back, with Colonist crew and a K9 unit on site. The combat HUD shows ammo, crosshair and hit feedback.
 - **High-altitude skydiving**: hover at cloud top, leave the cabin, freefall, deploy manually and steer on the brake toggles — orbit to ramp to canopy without a single load.
@@ -59,15 +64,17 @@ npm run test:full      # Every browser suite: gameplay, pointer lock, star map, 
 npm run build          # npm test then recreate deployable dist/
 ```
 
-Release builds always use the curated `MILKY-038` seed and `milky-way` galaxy (1,024 star systems). Seed overrides are a dev-only world-lab tool: after `npm run dev`, append `?worldlab=1&seed=ANYTHING` (optionally `&galaxy=milky-way`, `&system=0,0,0&body=planet-0`); other dev params include `&nolock=1` (no pointer lock), `&quality=low`, `&post=0`, `&vclouds=0`, `&renderlook=legacy`. Permanent curation belongs in `src/world-config.js`; keep procedural generators seed-pure.
+Release builds always use the curated `MILKY-038` seed and `milky-way` galaxy (1,024 star systems). Seed overrides are a dev-only world-lab tool: after `npm run dev`, append `?worldlab=1&seed=ANYTHING` (optionally `&galaxy=milky-way`, `&system=0,0,0&body=planet-0`); other dev params include `&renderer=webgl` (force the WebGL 2 fallback), `&nolock=1` (no pointer lock), `&quality=low`, `&post=0`, `&renderlook=legacy`. Permanent curation belongs in `src/world-config.js`; keep procedural generators seed-pure.
 
 Headless screenshots and scene validation:
 
 ```bash
 npx playwright install chromium
-npm run shots            # screenshots/ — filter with SEED=… SHOTS=01,05
-node tools/ship-shots.js # ship beauty captures
-node tools/sanity.js     # Quick node-side check: height stats, LOD consistency, tile build
+npm run shots                 # screenshots/ — filter with SEED=… SHOTS=01,05
+node tools/visual-audit.js    # the full camera set: day and night, every planet type
+node tools/surface-shots.js   # one planet from orbit down to the ground
+node tools/ship-shots.js      # ship exterior captures
+node tools/sanity.js          # Quick node-side check: height stats, LOD consistency, tile build
 ```
 
 ## Controls
@@ -84,6 +91,7 @@ node tools/sanity.js     # Quick node-side check: height stats, LOD consistency,
 | **Space** | Pulse burst (hold to charge) |
 | **L / Shift + L** | Auto-land when low enough / hold position here; rough terrain or above 420 m becomes a hover |
 | **V** | Cockpit / chase view |
+| **Z / middle button (hold)** | Free look-back in the chase view |
 | **M / Tab** | Open the galactic chart |
 | **H** | Camera mode (hide HUD) |
 | **Esc** | Abort route / pause |
@@ -145,6 +153,14 @@ Every sampling builds on the same pair:
 - **Liquids**: sea, ice cap and lava are spheres at a seeded sea level; rivers are channels the `height` function carves below sea level, so they flood themselves.
 - **Scatter** (`src/scatter.js`): trees / rocks / crystals are placed by hashing the planet's fixed surface cells — leave and return, the same rock is still there.
 
+### Render backends
+
+WebGPU is the default: terrain, vegetation, clouds, atmosphere and post-processing are hand-written WGSL pipelines (`src/webgpu/`), with vegetation culled and placed on the GPU. Browsers without WebGPU fall back to WebGL 2 (`src/shaders-webgl.js` and friends); `?renderer=webgl` forces it. Final image quality is judged on WebGPU; WebGL 2 is kept playable and error-free.
+
+### Procedural and scanned
+
+Terrain, planets, atmosphere, clouds, water, the starfield, and the structure and distribution of vegetation must be procedural: every planet in 1,024 systems differs and no asset library can cover them. Surface detail seen up close (ground materials, plants, rocks, bark) uses Megascans scans, with procedural code doing the combining, blending and per-planet tinting. The scans are not in this repository (their licence forbids redistributing them on their own); a separate asset host serves them, and without them the game falls back to CC0 or procedural looks instead of failing.
+
 ### Planet-scale floating-point precision
 
 Uses camera-relative rendering: positions live in float64 universe coordinates, the camera stays at the scene origin, and the world repositions around it each frame (plus a logarithmic depth buffer). Tile-local vertex origins and float64 universe coordinates still keep millimetre precision at these scales.
@@ -167,22 +183,25 @@ Terrestrial planet radii **160–400 km** (the homeworld is authored at 1,200 km
 | `src/black-hole.js` | Sagittarius A\* event horizon, photon ring and accretion disc |
 | `src/portal/` / `src/warp-conduit.js` | Rift portal (geometry, mapped view, per-pixel composite) and warp conduit |
 | `src/civilization.js` / `src/artificial-sites.js` | Content records for the 64 inhabited systems, and artificial-site instantiation |
-| `src/scatter.js` / `src/flora.js` / `src/farflora.js` / `src/vegetation/` | Surface scatter, alien flora near/far layers, tree species and disturbance |
+| `src/scatter.js` / `src/flora.js` / `src/farflora.js` / `src/vegetation/` | Surface scatter, the tree field, tree growth, far pictures and landing disturbance |
+| `src/plant-field.js` / `src/plant-catalog.js` / `src/rock-field.js` / `src/rock-catalog.js` | Streamed placement of scanned plants and scanned rocks |
+| `src/terrain-scan-manifest.js` | Scanned ground layer list and asset host address |
 | `src/cloud/` / `src/clouds.js` / `src/volumetric-pass.js` | Volumetric cloud implementation, cloud species, weather field |
 | `src/weather/` / `src/weather-effects.js` | Rain, wet ground and weather presentation |
-| `src/controls.js` / `src/walkdial.js` / `src/skydive.js` / `src/skydive-rig.js` | Flight and spherical-gravity first-person walking, survey dial, skydiving and canopy rig |
+| `src/controls.js` / `src/flight-terrain-follow.js` / `src/walkdial.js` / `src/skydive.js` / `src/skydive-rig.js` | Flight, terrain following and the low-altitude speed limit, spherical-gravity first-person walking, survey dial, skydiving and canopy rig |
 | `src/effects.js` / `src/ship-hud.js` | Ship and pulse cannon, ship HUD |
 | `src/ship-view.js` / `src/halcyon/` | Cabin walking, rear ramp, GLB assembly, interior irradiance and ship audio |
 | `src/surface-weapons.js` / `src/weapons/` | Six surface weapons, first-person gloved rig, procedural weapon geometry and weapon SFX |
 | `src/surface/` | Outpost and habitat props, destructibles, robots, colonists and K9, surface gameplay coordinator |
 | `src/music.js` / `src/audio.js` / `src/audio/` | Score catalogue, flight audio and procedural SFX |
 | `src/world-config.js` | Authored source of the curated universe's identity, special destinations and stable tuning |
-| `src/renderer-runtime.js` / `src/renderer-policy.js` | WebGL 2 render runtime and policy |
+| `src/webgpu/` | The WebGPU backend: world materials, vegetation culling and placement, clouds and post-processing (WGSL) |
+| `src/renderer-runtime.js` / `src/renderer-policy.js` | Backend choice (WebGPU first, WebGL 2 fallback) and runtime |
 | `tools/blender/` | Blender build and GLB packing scripts for the HALCYON VII |
 | `vendor/` | Browser-ready Three.js files; do not edit unless intentionally upgrading the vendored dependency |
 | `assets/` | Static models (`halcyon/halcyon.glb` included), textures and audio, served at `/assets/...` from the URL root |
 | `tools/` | Dev, validation, performance and screenshot scripts |
-| `THIRD_PARTY_NOTICES.md` | Third-party asset provenance and licences: soundtrack, Three.js |
+| `THIRD_PARTY_NOTICES.md` | Third-party asset provenance and licences: soundtrack, scanned assets, CC0 textures, Three.js |
 | `worlds/milky-way.lock.json` | Canonical-universe compatibility snapshot (see below) |
 
 ## Canonical Universe Contract
@@ -200,4 +219,6 @@ This project's code is released under the **MIT License**.
 ### Third-party and exceptions
 
 - **Soundtrack** (42 MP3s under `assets/audio/`, ~250 MB): 27 tracks generated with **Google DeepMind Lyria 3.5** (via Google Flow Music) and 15 earlier **Suno AI** tracks. The copyright status of AI-generated music varies by jurisdiction and service terms; these tracks are **not** released under the MIT license and are distributed with this project for **non-commercial** use only. The full track table and scene bindings are in `THIRD_PARTY_NOTICES.md` and `src/music.js`. **Forkers note**: obtain your own authorisation before distributing or commercial use, or replace them with your own / CC0 tracks; the game still runs after removing the `assets/audio/` directory (audio load failures are silently handled).
+- **Quixel Megascans scans** (from Fab, standard licence): ground layers, plants, rocks and bark. The licence forbids redistributing them on their own, so neither the originals nor the converted game bundles are in this repository; the separate asset host `dp-assets.eray.top` serves them. Each asset's name and Fab link are recorded in `src/terrain-scan-manifest.js`, `src/plant-catalog.js`, `src/rock-catalog.js` and `src/vegetation/bark-catalog.js`. Forks should get them from Fab themselves; without them the game falls back to CC0 / procedural looks.
+- **CC0 textures**: from Poly Haven and ambientCG, recorded in each directory's `SOURCES.md`.
 - **Three.js**: vendored under `vendor/`, under its MIT license.

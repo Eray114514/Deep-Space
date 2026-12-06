@@ -72,3 +72,22 @@ royalty-free / CC0 audio. The game runs normally with the directory removed
 
 Vendored under `vendor/`. Copyright (c) 2010-2026 Three.js Authors. Distributed
 under the MIT License.
+
+## Quixel Megascans
+
+Ground layers, plants, rocks and bark are Quixel Megascans assets obtained from
+Fab under its Standard License. That licence does not allow redistributing the
+assets on their own, so neither the downloads nor the bundles converted from
+them are part of this repository: the game fetches them from its own asset host
+(`https://dp-assets.eray.top`) and falls back to CC0 or procedural surfaces when
+they are missing. Every asset's name and Fab listing are recorded beside its use:
+
+- ground layers: `src/terrain-scan-manifest.js`
+- plants: `src/plant-catalog.js`
+- rocks: `src/rock-catalog.js`
+- bark: `src/vegetation/bark-catalog.js`
+
+## CC0 textures
+
+Some surface and cabin textures are CC0 assets from Poly Haven and ambientCG;
+each directory that ships them lists its sources in a `SOURCES.md`.
