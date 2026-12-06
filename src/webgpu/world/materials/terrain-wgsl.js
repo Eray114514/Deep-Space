@@ -784,7 +784,11 @@ struct VOut {
         // Where a meadow's sward thins, what shows is last year's grass lying
         // flat, straw from any distance; earth is bare only in the middle of
         // the widest gaps and where little grows at all.
-        let thatch = smoothstep(0.56, 0.70, patchField);
+        // The straw lies in patches some paces across with frayed edges, not
+        // in the fine grain the bare earth follows.
+        let thatchField = terrainField(vLocalPos * 0.034 + 1.7) * 0.50 + terrainField(vLocalPos.yzx * 0.12 + 3.9) * 0.22
+          + patchField * 0.28;
+        let thatch = smoothstep(0.585, 0.70, thatchField);
         let soil = clamp(smoothstep(0.76, 0.90, patchField) * 0.7 + (1.0 - gMeadow) * 0.3 * (1.0 - landHigh), 0.0, 1.0);
         let sand = beach * (1.0 - gShoreStony);
         lw[NEAR_SAND] = sand * (1.0 - dampSand);
