@@ -328,6 +328,7 @@ struct VOut {
     var canopyPaint = 0.0;       // share of this pixel painted as tree crowns seen from afar
     var landDry = 0.0;
     var landWet = 0.0;           // rain-fed country: where moss keeps
+    var landRain = 0.0;          // rainforest floor: wet litter and dark earth, nothing gone to straw
     var landHigh = 0.0;          // above the meadows: bare ground of the high country
     if (U.uHasSea > 0.5 && hgt < U.uT0) {
       let t = clamp(1.0 - (U.uT0 - hgt) / U.uSeaDepthSpan, 0.0, 1.0);
@@ -408,8 +409,12 @@ struct VOut {
         base = mix(base, base * vec3f(0.72, 0.9, 0.78), wetW * 0.6);
         // litter lies where the trees stand, which is the cover the tree field plants by
         landForest = clamp(smoothstep(0.26, 0.72, vExtra.w) * (1.0 - chill), 0.0, 1.0);
-        landDry = clamp(dryW * 0.25 + aridW + chill * 0.6, 0.0, 1.0);
-        landWet = wetW;
+        // A rainforest's ground is darker and a deeper green than a temperate
+        // wood's: it never dries, and little light reaches it.
+        landRain = vExtra.y;
+        base = mix(base, base * vec3f(0.60, 0.86, 0.58), landRain * 0.7);
+        landDry = clamp(dryW * 0.25 + aridW + chill * 0.6, 0.0, 1.0) * (1.0 - landRain);
+        landWet = max(wetW, landRain);
         landHigh = smoothstep(0.50, 0.64, t);
       } else {
         base *= 0.86 + 0.28 * moisture;
@@ -509,7 +514,8 @@ struct VOut {
       // shadow map's texels are wider there than the gaps between them. Close
       // to, the shadows themselves say where the sun comes through.
       gWoodSun = gWoodShade * smoothstep(110.0, 380.0, viewDist);
-      base = mix(base, U.uBlotchC, vExtra.y * vertexFieldFade);
+      // (on a temperate world the slot is the rainforest, not a blotch)
+      base = mix(base, U.uBlotchC, vExtra.y * vertexFieldFade * (1.0 - U.uEarthLike));
       if (U.uStripeK > 0.001) {
         base = mix(base,
           mix(U.uStripeA, U.uStripeB, vExtra.z), U.uStripeK * vertexFieldFade);
@@ -799,7 +805,10 @@ struct VOut {
         // Under an open wood the floor is turf with drifts of litter; only a
         // close stand buries it. Moss keeps to the damp of a wood: more of it
         // in wet country and on the slope that faces away from the sun's path.
-        let litter = landForest * smoothstep(0.30, 0.62, patchField * 0.55 + landForest * 0.5);
+        // A rainforest drops leaves all year: its floor is litter nearly everywhere
+        // trees stand, and in drifts across its clearings.
+        let litter = max(landForest, landRain * 0.8)
+          * smoothstep(0.30 - 0.34 * landRain, 0.62 - 0.34 * landRain, patchField * 0.55 + landForest * 0.5);
         let poleward = (vec3f(0.0, 1.0, 0.0) - nd * nd.y) * sign(nd.y);
         let shaded = clamp(dot(faceN, poleward) * 4.0, -1.0, 1.0);
         let mossField = terrainField(vLocalPos.zxy * 0.071 + 4.3) * 0.65 + terrainField(vLocalPos * 0.31 + 8.1) * 0.35;
@@ -816,8 +825,9 @@ struct VOut {
         // in the fine grain the bare earth follows.
         let thatchField = terrainField(vLocalPos * 0.034 + 1.7) * 0.50 + terrainField(vLocalPos.yzx * 0.12 + 3.9) * 0.22
           + patchField * 0.28;
-        let thatch = smoothstep(0.585, 0.70, thatchField);
-        let soil = clamp(smoothstep(0.76, 0.90, patchField) * 0.7 + (1.0 - gMeadow) * 0.3 * (1.0 - landHigh), 0.0, 1.0);
+        let thatch = smoothstep(0.585, 0.70, thatchField) * (1.0 - landRain);
+        let soil = clamp(smoothstep(0.76 - 0.2 * landRain, 0.90 - 0.14 * landRain, patchField) * 0.7
+          + (1.0 - gMeadow) * 0.3 * (1.0 - landHigh), 0.0, 1.0);
         let sand = beach * (1.0 - gShoreStony);
         lw[NEAR_SAND] = sand * (1.0 - dampSand);
         lw[NEAR_WET_SAND] = sand * dampSand;
@@ -992,9 +1002,13 @@ struct VOut {
       // What stands proud catches the light and what lies between is in its
       // shade; the scan's own occlusion map is too gentle to say so.
       let hollow = mix(1.0, mix(0.60, 1.10, smoothstep(0.12, 0.78, stand)), 1.0 - smoothstep(10.0, 40.0, viewDist));
-      let scanned = mix(tinted, truth, trueK) * mix(1.0, detail.a, 0.7) * hollow;
+      var scanned = mix(tinted, truth, trueK) * mix(1.0, detail.a, 0.7) * hollow;
+      // A rainforest's floor is never dry: wet litter and earth are darker,
+      // deeper in colour and faintly glossy.
+      let soaked = landRain * 0.85;
+      scanned = mix(scanned, pow(max(scanned, vec3f(0.0)), vec3f(1.55)) * 1.25, soaked);
       diffuseColor = vec4f(mix(palette, scanned, nearK), diffuseColor.a);
-      gSurfaceRoughness = detail.b;
+      gSurfaceRoughness = detail.b * (1.0 - 0.42 * soaked);
       gNearK = nearK;
       relief *= min(1.0, 3.0 / max(length(relief), 1e-4));
       gScanSlope += vec2f(relief.x, -relief.y) * nearK;
