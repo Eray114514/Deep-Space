@@ -121,9 +121,10 @@ fn remap(v: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
   return c + (v - a) / (b - a) * (d - c);
 }
 
-fn weatherAt(p: vec3f) -> vec2f {
+fn weatherAt(p: vec3f) -> vec3f {
   let q = U.uCloudMat * p;
-  var c = weatherAtlasSample(uCloudTex, q).r;
+  let atlas = weatherAtlasSample(uCloudTex, q);
+  var c = atlas.r;
   if (U.uSynoptic > 0.5) { c = synopticCoverage(c, 0.42); }
   let ev = evolvePhase(U.uEvolve);
   let breakup = evolveBlend(
@@ -133,7 +134,7 @@ fn weatherAt(p: vec3f) -> vec2f {
   );
   c = sat(c * 1.15 + (breakup - 0.5) * 0.8 * (1.0 - 0.6 * c) - 0.07);
   let regime = textureSampleLevel(uNoise, sNoise, q.yzx / 310000.0 + 0.61, 0.0).b;
-  return vec2f(c * mix(0.42, 0.95, smoothstep(0.34, 0.66, regime)), liftAt(p));
+  return vec3f(sat(c * mix(0.75, 1.25, smoothstep(0.34, 0.66, regime))), liftAt(p), atlas.b);
 }
 
 var<private> gFarSmall: f32 = 0.0;
@@ -143,6 +144,7 @@ var<private> gStepFilter: f32 = 0.0;
 var<private> gSheet: f32 = 0.0;
 fn noiseLod(period: f32) -> f32 { return log2(max(max(gFootprint, gStepFilter) * 32.0 / period, 1.0)); }
 var<private> gCrown: f32 = 0.0;
+var<private> gStrat: f32 = 0.0;
 
 fn cloudSpace(p: vec3f) -> vec3f {
   let q = U.uCloudMat * p;
@@ -164,7 +166,7 @@ fn cloudCeiling(p: vec3f, lift: f32) -> f32 {
 fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let h = (length(p) - U.uShellBase - lift) / U.uShellDepth;
   if (h < 0.0 || h > 1.0) { return 0.0; }
-  let cov = cover * 0.86;
+  let cov = cover;
   if (cov < 0.02) { return 0.0; }
   let q = cloudSpace(p);
   var base = textureSampleLevel(uNoise, sNoise, q / 27000.0, noiseLod(27000.0)).r;
@@ -172,6 +174,7 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let thick = textureSampleLevel(uNoise, sNoise, q.zxy / 149000.0 + 0.37, noiseLod(149000.0)).b;
   let fine = select(0.0, 1.0 - gFarSmall, lod > 0);
   var small: f32 = 0.5;
+  var spread: f32 = 0.108;
   if (lod > 0) {
     let s = evolvePhase(U.uEvolve * 1.5 + 0.3);
     small = evolveBlend(
@@ -182,22 +185,31 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
     let nearField = base * 0.46 + wide * 0.2 + small * 0.34;
     let midField = base * 0.7 + wide * 0.3;
     base = mix(mix(midField, nearField, fine), base * 0.35 + wide * 0.65, gFarWide);
+    spread = mix(mix(0.110, 0.088, fine), 0.108, gFarWide);
   } else {
     base = base * 0.35 + wide * 0.65;
   }
-  base = mix(base, 0.6, smoothstep(1700.0, 4800.0, gSheet));
+  // Coverage is an area: threshold the field's rank (see cloudFieldGLSL).
+  let rank = 1.0 / (1.0 + exp(-1.702 * (base - 0.505) / spread));
+  let sheetBlend = smoothstep(1700.0, 4800.0, gSheet);
+  base = mix(base, 0.6, sheetBlend);
   base = sat((base - 0.22) / 0.6);
   var top = topBase(thick) * mix(0.5, 1.0, base * base);
   top += towerTop(wide, thick) * smoothstep(0.35, 0.7, base);
   if (fine > 0.0) {
     top *= 1.0 - fine * (0.22 * (1.0 - small) + 0.12 * (1.0 - textureSampleLevel(uNoise, sNoise, q / 7300.0, noiseLod(7300.0)).g));
   }
+  let strat = smoothstep(0.3, 0.6, gStrat);
+  top *= mix(1.0, 0.4, strat);
   gCrown = top;
   let stepSoft = smoothstep(130.0, 620.0, gStepFilter);
-  let baseRamp = mix(0.05, 0.16, stepSoft);
+  let baseRamp = mix(0.05, 0.16, stepSoft) * mix(1.0, 0.4, strat);
   // Original GLSL passes edge0=top > edge1=top*mix(0.45,0.74,fine); use glslSmoothstep.
   let profile = smoothstep(0.0, baseRamp, h) * glslSmoothstep(top, top * mix(0.45, 0.74, fine), h);
-  var d = sat(remap(base * profile, 1.0 - cov, 1.0, 0.0, 1.0));
+  let opening = mix(cov, min(0.172 + cov * (0.310 + cov * (2.571 - 1.604 * cov)), 1.25), fine);
+  let cut = 1.0 - opening;
+  var d = sat((rank * profile - max(cut, cut * profile)) / opening);
+  d = mix(d, 0.5 * cov * profile, sheetBlend);
   if (d <= 0.0) { return 0.0; }
   if (fine > 0.0) {
     var e = (1.0 - textureSampleLevel(uNoise, sNoise, q / 7300.0, noiseLod(7300.0)).g) * 0.34 * (1.0 - d);
@@ -212,7 +224,7 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let sharpStep = mix(U.uSharp, 1.38, stepSoft);
   let sharp = min(sharpFootprint, sharpStep);
   let haze = U.uHaze * (sharp - 1.0) / max(U.uSharp - 1.0, 1e-3);
-  return pow(sat((d - haze) * sharp), 1.15) * cov * 1.3;
+  return pow(sat((d - haze) * sharp), 1.15) * cov * 1.3 * mix(1.0, 1.4, strat);
 }
 `;
 

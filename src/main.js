@@ -6985,7 +6985,7 @@ function frame(rafTs) {
     const forcedRain = RAIN_OVERRIDE !== null || Boolean(activeWeather.fixture);
     const cloudCoverGate = forcedRain || !liteSample
       ? (hasClouds || forcedRain ? 1 : 0)
-      : smoothstep(0.42, 0.70, liteSample.cover);
+      : smoothstep(0.55, 0.80, liteSample.cover);
     const surfaceWeather = envInAtmo * underCloud * cloudCoverGate;
     const fxWeather = RAIN_OVERRIDE !== null && activeWeather
       ? { ...activeWeather, precipitationKind: 'rain', precipitation: RAIN_OVERRIDE } : activeWeather;
