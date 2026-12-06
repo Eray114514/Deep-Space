@@ -8,13 +8,15 @@
 // site, and a game that cannot fetch them simply has none of these plants.
 //
 // A scan comes as several plants (variants), each at several levels of detail.
-// `variants` is how many of them the package keeps, `near` and `mid` the most
+// `variants` is how many of them the package keeps (an even pick through the
+// scan, or the ones `pick` names by their letters), `near` and `mid` the most
 // triangles a plant may have at arm's length and across a clearing (no `mid`:
 // the plant goes straight from its near mesh to two crossed pictures of
-// itself), `texture` the edge of its leaf atlas in the package.
+// itself), `texture` the edge of its leaf atlas in the package: a leaf as
+// long as a forearm, met at eye level, wants the scan's full two thousand.
 // Where each grows is the plant field's business.
 export const PLANTS = [
-  { id: 'lady_fern', source: 'lady_fern_wdvlditia', variants: 5, near: 1500, mid: 260, texture: 1024,
+  { id: 'lady_fern', source: 'lady_fern_wdvlditia', variants: 5, near: 800, mid: 200, texture: 1024,
     name: 'Lady Fern', url: 'https://www.fab.com/listings/3eead001-af7f-4b65-afcc-89c368f089bc' },
   { id: 'bracken_fern', source: 'bracken_fern_seeow', variants: 4, near: 200, texture: 1024,
     name: 'Bracken Fern', url: 'https://www.fab.com/listings/b4bf4ef7-f341-48ee-b851-c3297909485d' },
@@ -30,12 +32,12 @@ export const PLANTS = [
     name: 'Field Poppy', url: 'https://www.fab.com/listings/66cb2706-bc30-4f26-92ec-cad48723bd4a' },
   { id: 'white_windflower', source: 'white_windflower_sktln', variants: 4, near: 1100, texture: 1024,
     name: 'White Windflower', url: 'https://www.fab.com/listings/c424145b-871b-4053-8fc2-d8e635f8a6a4' },
-  // broad leaves of the wet tropics: converted, and waiting for a rainforest to stand in
-  { id: 'canna_lily', source: 'canna_lily_ud0mcinia', variants: 4, near: 1000, texture: 1024,
+  // broad leaves of the wet tropics, for the rainforest floor
+  { id: 'canna_lily', source: 'canna_lily_ud0mcinia', variants: 6, pick: 'ABCDFG', near: 1200, mid: 180, texture: 2048,
     name: 'Canna Lily', url: 'https://www.fab.com/listings/1d434ef3-776d-4b85-9582-ea5f44888454' },
-  { id: 'money_plant', source: 'money_plant_uchmfdyia', variants: 4, near: 700, texture: 1024,
+  { id: 'money_plant', source: 'money_plant_uchmfdyia', variants: 4, near: 200, texture: 1024,
     name: 'Money Plant', url: 'https://www.fab.com/listings/ace17ad9-84af-4eea-ba72-c207ab1746d7' },
-  { id: 'xanadu', source: 'xanadu_siroz', variants: 4, near: 1400, texture: 1024,
+  { id: 'xanadu', source: 'xanadu_siroz', variants: 6, pick: 'ABCDEF', near: 800, mid: 150, texture: 2048,
     name: 'Xanadu', url: 'https://www.fab.com/listings/088ff3a1-c25e-46a3-8d16-b1260c468212' },
 ];
 

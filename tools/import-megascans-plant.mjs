@@ -186,9 +186,10 @@ async function convert(plant) {
     byVariant.get(match[1]).push({ lod: Number(match[2]), ...meshData(node) });
   }
   const names = [...byVariant.keys()].sort();
-  // an even pick through the scan's plants, which run from the largest to single fronds
+  // an even pick through the scan's plants, which run from the largest to single fronds, unless the catalogue names them
   const keep = Math.min(plant.variants, names.length);
-  const chosen = Array.from({ length: keep }, (_, i) => names[keep === 1 ? 0 : Math.round(i * (names.length - 1) / (keep - 1))]);
+  const chosen = plant.pick ? [...plant.pick].filter((name) => names.includes(name))
+    : Array.from({ length: keep }, (_, i) => names[keep === 1 ? 0 : Math.round(i * (names.length - 1) / (keep - 1))]);
 
   const pack = new Document();
   pack.createExtension(EXTTextureWebP).setRequired(true);
