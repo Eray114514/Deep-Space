@@ -855,6 +855,19 @@ export class Planet extends TerrainHeightField {
     return cover * (1 - smoothstep(0.46, 0.60, landT));
   }
 
+  // How far a wood is rainforest: 0 in the temperate woods, 1 in the hot, wet
+  // lowlands of the low latitudes. It says nothing of whether trees stand
+  // there: that is woodlandCover's. The belt's edge wanders with the planet's
+  // own noise, and the forest thins out of it upslope and into drier country.
+  rainforestAt(dir, h, sampledMoisture) {
+    if (this.type !== 'lush' && this.type !== 'ocean') return 0;
+    const lat = Math.abs(dir.y) + this.nD.noise(dir.x * 3.1 + 40, dir.y * 3.1 - 8, dir.z * 3.1 + 17) * 0.07;
+    const warm = 1 - smoothstep(0.2, 0.3, lat);
+    if (warm <= 0) return 0;
+    const moist = sampledMoisture ?? this.landMoisture(dir);
+    return warm * smoothstep(0.2, 0.3, moist) * (1 - smoothstep(0.24, 0.34, this.landT(h)));
+  }
+
   biomeAt(dir, h, sampledMoisture) {
     if ((this.type === 'lush' || this.type === 'ocean') && this.snowWeightAt(dir, h) > 0.28) return 'snow';
     if (this.hasLiquid && h < this.seaLevel + 1.5) return 'shore';
