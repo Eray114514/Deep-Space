@@ -413,6 +413,90 @@ test('FirstPersonBody culls upper body, aligns to planetary up normal across wal
   fp.update(1 / 60, { state: 'walk', pos, ads: 0.75, hasScope: false });
   assert.equal(fp.root.visible, true, 'stays visible during iron-sight/reflex ADS without magnified scope');
 
+  // Ship-local interior walking (`shipwalk`) & seated cockpit (`seatPose` + `seatBlend`)
+  const shipOrigin = new THREE.Vector3(2.5, -1.2, -4.0);
+  const shipQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.12, -0.45, 0.08, 'YXZ'));
+  const shipFloor = (_x, z) => (z < -4.96 ? 1.058 : z < -3.34 ? 1.058 * ((-3.34 - z) / 1.62) : 0);
+
+  fp.setLayer(6);
+  assert.equal(fp.mesh.layers.isEnabled(6), true, 'setLayer moves skinned mesh onto SHIP_INTERIOR_LAYER');
+  assert.equal(fp.mesh.layers.isEnabled(0), false, 'setLayer clears previous layer');
+  fp.setLighting({ indoor: true, cabinLight: 1, daylight: 0.8, inCockpit: true });
+
+  for (let step = 0; step < 30; step++) {
+    const z = -2.0 - step * 0.1;
+    const fy = shipFloor(0, z);
+    fp.update(1 / 60, {
+      state: 'shipwalk',
+      frameQuat: shipQuat,
+      frameOrigin: shipOrigin,
+      localPos: [0, fy, z],
+      eyeHeight: 1.7,
+      yaw: 0,
+      pitch: -0.9,
+      onGround: true,
+      groundHeight: shipFloor,
+    });
+  }
+  assert.equal(fp.root.visible, true, 'FirstPersonBody visible during shipwalk');
+  assertFiniteObject3D(fp.root, 'FirstPersonBody.shipwalk');
+
+  // Seated in command seat (driving pose)
+  fp.update(1 / 60, {
+    state: 'seated',
+    frameQuat: shipQuat,
+    frameOrigin: shipOrigin,
+    localPos: [0, 1.058, -7.10],
+    yaw: 0,
+    pitch: -1.05,
+    seatPose: {
+      pivot: [0, 1.04, -7.10],
+      yaw: 0,
+      slide: 0,
+      turn: 0,
+      rudder: 0.4,
+      floorY: 1.058,
+      blend: 1,
+    },
+  });
+  assert.equal(fp.root.visible, true, 'FirstPersonBody visible when seated in command seat');
+  assert.equal(fp.wSeat, 1, 'wSeat equals 1 when fully seated');
+  // In local joints array (relative to localPos = [0, 1.058, -7.10]):
+  // pelvis sits ~0.60m above floor, knees extend forward (-Z) ~0.40-0.55m, feet sit near floor
+  const pelvisRelY = fp.joints[3 * 3 + 1];
+  const lKneeRelZ = fp.joints[11 * 3 + 2];
+  const lFootRelY = fp.joints[12 * 3 + 1];
+  assert.ok(pelvisRelY > 0.50 && pelvisRelY < 0.72, `seated pelvis height above deck sensible: ${pelvisRelY}`);
+  assert.ok(lKneeRelZ < -0.35 && lKneeRelZ > -0.65, `seated knee extends forward over seat pan: ${lKneeRelZ}`);
+  assert.ok(lFootRelY > 0.05 && lFootRelY < 0.25, `seated foot sits above deck near pedals: ${lFootRelY}`);
+  assertFiniteObject3D(fp.root, 'FirstPersonBody.seated');
+
+  // Mid sit/stand transition: swiveling & rising out of turned seat
+  fp.update(1 / 60, {
+    state: 'shipwalk',
+    frameQuat: shipQuat,
+    frameOrigin: shipOrigin,
+    localPos: [0, 1.058, -6.15],
+    eyeHeight: 1.58,
+    yaw: Math.PI,
+    pitch: -0.4,
+    onGround: true,
+    groundHeight: shipFloor,
+    seatPose: {
+      pivot: [0, 1.04, -6.62],
+      yaw: Math.PI,
+      slide: 1,
+      turn: 1,
+      floorY: 1.058,
+      blend: 0.5,
+    },
+  });
+  assert.equal(fp.root.visible, true, 'FirstPersonBody visible during seat stand/sit transition');
+  assert.ok(fp.joints[11 * 3 + 2] > 0.0 || fp.joints[3 * 3 + 1] > 0.65, 'turned rise transition moves legs toward cabin');
+  assertFiniteObject3D(fp.root, 'FirstPersonBody.seatTransition');
+
+  fp.setLayer(0);
+  fp.setLighting({ indoor: false });
   fp.dispose();
 });
 
