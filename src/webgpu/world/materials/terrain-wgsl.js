@@ -38,6 +38,7 @@ import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { SURFACE_LAYOUT, SURFACE_ATMOSPHERE_WGSL, SURFACE_LIGHTING_WGSL, surfaceLutUniforms } from './surface-atmosphere-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
+import { SCAR_CAP, vegetationDisturbance } from '../../../vegetation/disturbance.js';
 
 const NEAR_LAYERS = NEAR_SCANS.length;
 
@@ -67,6 +68,10 @@ export const TERRAIN_LAYOUT = [
   ['uScanFrame', 'mat3x3f'], ['uScanPhase', 'array<vec4f, 4>'], ['uScanTile', 'array<vec4f, 4>'],
   ['uNearMean', `array<vec3f, ${NEAR_LAYERS}>`], ['uNearLay', `array<vec4f, ${NEAR_LAYERS}>`], ['uAerialMean', 'array<vec3f, 4>'],
   ['uNearReady', 'f32'], ['uAerialReady', 'f32'],
+  ['uScarPos', `array<vec4f, ${SCAR_CAP}>`],
+  ['uScarData', `array<vec4f, ${SCAR_CAP}>`],
+  ['uScarFwd', `array<vec4f, ${SCAR_CAP}>`],
+  ['uScarRight', `array<vec4f, ${SCAR_CAP}>`],
   ...SURFACE_LAYOUT,
 ];
 
@@ -223,6 +228,43 @@ fn landingOffset(local: vec3f) -> vec3f {
   if (U.uLandingPad.w == 0.0) { return vec3f(0.0); }
   let weight = 1.0 - smoothstep(U.uLandingRadius, 2.0 * U.uLandingRadius, distance(local, U.uLandingPad.xyz));
   return normalize(U.uLandingPad.xyz) * (U.uLandingPad.w * weight);
+}
+
+// Landing-scar clearing mask (0..1) so far canopy paint and overhead wood shade
+// open up over blown-down landing clearings identically to the tree/impostor layer.
+fn terrainScarClear(relCam: vec3f) -> f32 {
+  var clear = 0.0;
+  for (var i = 0; i < ${SCAR_CAP}; i++) {
+    let fell = U.uScarData[i].x;
+    let age = U.uScarData[i].z;
+    if (fell <= 1e-4 && age <= 1e-4) { continue; }
+    let off = relCam - U.uScarPos[i].xyz;
+    let radius = U.uScarPos[i].w;
+    let maxR = radius + 42.0;
+    if (dot(off, off) > maxR * maxR) { continue; }
+    let fwd = U.uScarFwd[i].xyz;
+    let right = U.uScarRight[i].xyz;
+    let sx = dot(off, right);
+    let sz = -dot(off, fwd);
+    let noseToCabin = mix(3.8, 5.2, smoothstep(-22.0, -10.0, sz));
+    let mainBody = mix(noseToCabin, 9.2, smoothstep(-8.5, -3.5, sz));
+    let wingAdd = 4.6 * smoothstep(2.5, 6.0, sz) * (1.0 - smoothstep(14.0, 17.5, sz));
+    let hw = mix(mainBody + wingAdd, 4.4, smoothstep(18.5, 21.5, sz));
+    let dx = max(abs(sx) - hw, 0.0);
+    let dz = max(max(-22.2 - sz, sz - 24.8), 0.0);
+    let shipDist = select(length(vec2f(dx, dz)), length(vec2f(sx, sz)), U.uScarRight[i].w <= 0.5);
+    let phi = atan2(sz, sx);
+    let s = U.uScarData[i].w * 6.2831853;
+    let ragged = 1.0
+      + 0.22 * sin(phi * 2.0 + s * 1.3)
+      + 0.16 * sin(phi * 3.0 - s * 2.7 + 1.1)
+      + 0.11 * cos(phi * 5.0 + s * 4.1 - 0.6);
+    let outerReach = radius * 0.68 * ragged;
+    let progress = smoothstep(0.25, 1.8, age);
+    let mask = (1.0 - smoothstep(outerReach * 0.35, outerReach * 1.05, shipDist)) * progress;
+    clear = max(clear, mask);
+  }
+  return clear;
 }
 
 struct VOut {
@@ -424,6 +466,7 @@ struct VOut {
       // same wet climate is lush grass, not ground the colour of a wood.
       let treed = mix(1.0, 0.3 + 0.7 * smoothstep(0.08, 0.55, vExtra.w), U.uEarthLike);
       base = mix(base, U.uForestC, forestW * 0.85 * vertexFieldFade * treed);
+      let scarClear = terrainScarClear(terrainDetailPosition());
       let canopyReach = U.uEarthLike * smoothstep(35.0, 310.0, viewDist);
       if (canopyReach * vExtra.w > 0.004) {
         let sunTangent = U.uCanopySun - nd * dot(nd, U.uCanopySun);
@@ -489,8 +532,8 @@ struct VOut {
         let behind = min(1.8 * sqrt(max(1.0 - rise * rise, 0.0)) / max(rise, 0.04), 5.0);
         // Only what is inside a wood closes, and a wood has an edge: closing
         // the smeared cover itself drags every grove out into a long stain.
-        let stand = standing * 0.85 * canopyReach;
-        canopyPaint = max(canopyCover * gaps, 1.0 - pow(1.0 - stand, 1.0 + behind));
+        let stand = standing * 0.85 * canopyReach * (1.0 - scarClear);
+        canopyPaint = max(canopyCover * gaps * (1.0 - scarClear), 1.0 - pow(1.0 - stand, 1.0 + behind));
         // From above a wood shows its shadowed gaps; from the side, the lit
         // flanks of its crowns, which is the green a distant treeline has.
         base = mix(base, leaves * (1.0 + 0.4 * smoothstep(0.6, 4.0, behind)), canopyPaint);
@@ -509,7 +552,7 @@ struct VOut {
           + vec3f(1.34, 1.26, 0.42) * min(1.1 * against / sunUp, 5.0))
           * mix(0.5, 1.0, smoothstep(0.15, 0.8, sunUp)) - 1.0;
       }
-      gWoodShade = U.uEarthLike * smoothstep(0.2, 0.62, vExtra.w) * vertexFieldFade * (1.0 - smoothstep(700.0, 1600.0, viewDist));
+      gWoodShade = U.uEarthLike * smoothstep(0.2, 0.62, vExtra.w) * vertexFieldFade * (1.0 - smoothstep(700.0, 1600.0, viewDist)) * (1.0 - scarClear * 0.85);
       // From the air the floor of a wood is in the shade of its crowns: a
       // shadow map's texels are wider there than the gaps between them. Close
       // to, the shadows themselves say where the sun comes through.
@@ -1130,8 +1173,30 @@ export function portTerrainMaterial(material /* , planet */) {
   const emissive = new THREE.Color();
   const landingPad = new THREE.Vector4(0, 0, 0, 0);
   const landingRadius = { value: 0 };
+  const scarPos = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(1e9, 1e9, 1e9, 1));
+  const scarData = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4());
+  const scarFwd = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(0, 0, -1, 0));
+  const scarRight = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(1, 0, 0, 0));
   const desc = {
     landingPad, landingRadius,
+    scarUniforms: { scarPos, scarData, scarFwd, scarRight },
+    syncScars(camLocal, planetId) {
+      const active = planetId != null && planetId === vegetationDisturbance.planetId;
+      for (let i = 0; i < SCAR_CAP; i++) {
+        const s = active ? vegetationDisturbance.scars[i] : null;
+        if (!s) {
+          scarPos[i].set(1e9, 1e9, 1e9, 1);
+          scarData[i].set(0, 0, 0, 0);
+          scarFwd[i].set(0, 0, -1, 0);
+          scarRight[i].set(1, 0, 0, 0);
+          continue;
+        }
+        scarPos[i].set(s.center.x - camLocal.x, s.center.y - camLocal.y, s.center.z - camLocal.z, s.radius);
+        scarData[i].set(s.fell, s.blast, s.age, s.seed);
+        scarFwd[i].set(s.fwd.x, s.fwd.y, s.fwd.z, s.patch ? 1 : 0);
+        scarRight[i].set(s.right.x, s.right.y, s.right.z, s.hullClear ? 1 : 0);
+      }
+    },
     terrainCaster: true,
     code: terrainWGSL,
     layout: TERRAIN_LAYOUT,
@@ -1157,6 +1222,10 @@ export function portTerrainMaterial(material /* , planet */) {
       const uniforms = { ...shader.uniforms };
       uniforms.uLandingPad = { value: landingPad };
       uniforms.uLandingRadius = landingRadius;
+      uniforms.uScarPos = { value: scarPos };
+      uniforms.uScarData = { value: scarData };
+      uniforms.uScarFwd = { value: scarFwd };
+      uniforms.uScarRight = { value: scarRight };
       uniforms.diffuse = { get value() { return mat.color; } };
       uniforms.opacity = { get value() { return mat.opacity; } };
       uniforms.emissive = { get value() { return emissive.copy(mat.emissive).multiplyScalar(mat.emissiveIntensity); } };

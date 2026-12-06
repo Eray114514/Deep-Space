@@ -32,7 +32,7 @@
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
-import { DISTURBANCE_CAP } from '../../../vegetation/disturbance.js';
+import { DISTURBANCE_CAP, SCAR_CAP } from '../../../vegetation/disturbance.js';
 import { SURFACE_INTERACTION_CAP } from '../../../surface-interaction.js';
 import { LAMBERT_PARS_WGSL, DISTURBANCE_WGSL } from './farflora-wgsl.js';
 
@@ -63,12 +63,14 @@ const SCATTER_LAYOUT = [
   ['uBendData', `array<vec4f, ${SURFACE_INTERACTION_CAP}>`],
   ['uDistPos', `array<vec4f, ${DISTURBANCE_CAP}>`],
   ['uDistData', `array<vec4f, ${DISTURBANCE_CAP}>`],
+  ['uDistFwd', `array<vec4f, ${DISTURBANCE_CAP}>`],
+  ['uDistRight', `array<vec4f, ${DISTURBANCE_CAP}>`],
 ];
 
 const PATCH_UNIFORM_KEYS = [
   'uTime', 'uGrow', 'uSway', 'uWindFlutterPhase', 'uWind', 'uWindPhase',
   'uScatterCam', 'uScatterFade', 'uScatterBlend', 'uFoliageSunDir', 'uFoliageSunRadiance', 'uFoliageSkyFill',
-  'uBendPos', 'uBendData', 'uDistPos', 'uDistData',
+  'uBendPos', 'uBendData', 'uDistPos', 'uDistData', 'uDistFwd', 'uDistRight', 'uDistTerrain',
 ];
 
 const codeCache = new Map();
@@ -123,34 +125,154 @@ ${struct('ScatterUniforms', SCATTER_LAYOUT)}
 @group(2) @binding(0) var<uniform> U: ScatterUniforms;
 ${card ? `@group(2) @binding(1) var mapTex: texture_2d<f32>;
 @group(2) @binding(2) var mapSampler: sampler;` : ''}
+@group(2) @binding(3) var uDistTerrain: texture_2d<f32>;
 
 ${DISTURBANCE_WGSL}
 
-// Where a ship has landed, shrubs bend over about their stem. A meadow patch
-// is many tufts side by side: turned as one body half of it would sink into
-// the ground and half lift off it, so each blade is laid over where it
-// stands. Normals stay as authored.
-fn plantBend(position: vec3f, rest: vec3f, instanceMatrix: mat4x4f) -> vec3f {
+struct ScatterDist {
+  leanDir: vec3f,    // horizontal world bend direction
+  angle: f32,        // bend angle (rad, slope-adjusted)
+  padFlatten: f32,   // 0..1 hull/ramp contact crush (flattens flush, never scales to zero)
+  rampPush: vec3f,   // gentle lateral slide off the steel ramp deck (cards only)
+  liveBlast: f32,    // 0..1 live wind flutter amplitude
+}
+
+fn evalScatterDist(ip: vec3f, upW: vec3f, r: f32, baseFall: f32, isCard: bool) -> ScatterDist {
+  var res: ScatterDist;
+  res.leanDir = vec3f(1.0, 0.0, 0.0);
+  res.angle = 0.0;
+  res.padFlatten = 0.0;
+  res.rampPush = vec3f(0.0);
+  res.liveBlast = 0.0;
+
+  for (var i = 0; i < ${SCAR_CAP}; i++) {
+    let fell = U.uDistData[i].x;
+    let blast = U.uDistData[i].y;
+    let age = U.uDistData[i].z;
+    if (fell <= 1e-4 && blast <= 1e-4 && age <= 1e-4) { continue; }
+    let off = ip - U.uDistPos[i].xyz;
+    let radius = U.uDistPos[i].w;
+    let maxR = radius + 44.0;
+    if (dot(off, off) > maxR * maxR) { continue; }
+    let fwd = U.uDistFwd[i].xyz;
+    let right = U.uDistRight[i].xyz;
+    let sx = dot(off, right);
+    let sz = -dot(off, fwd);
+    let hasHull = U.uDistRight[i].w > 0.5;
+    var fp: vec3f;
+    if (hasHull) {
+      fp = distShipFootprint(sx, sz, r);
+    } else {
+      let d2 = length(vec2f(sx, sz));
+      let o2 = select(vec2f(1.0, 0.0), vec2f(sx, sz) / max(d2, 1e-4), d2 > 1e-3);
+      fp = vec3f(o2.x, o2.y, d2);
+    }
+    let shipDist = fp.z;
+    let ragged = distScarRagged(sx, sz, U.uDistData[i].w, r);
+    let outerReach = radius * select(0.75, 0.68, isCard) * ragged;
+    if (shipDist > outerReach + 16.0) { continue; }
+
+    let worldDir = normalize(right * fp.x - fwd * fp.y);
+    let insideHull = 1.0 - smoothstep(0.4, 2.8, shipDist);
+    let inSwath = 1.0 - smoothstep(outerReach * 0.25, outerReach, max(shipDist, 0.0));
+    let tStart = select(0.35 + 0.03 * max(shipDist, 0.0) + 0.35 * r, 0.15 + 0.2 * r, shipDist < 2.0);
+    let pProg = smoothstep(0.0, 1.0, clamp((age - tStart) / 0.85, 0.0, 1.0));
+    let prog = max(pProg, smoothstep(0.12, 0.85, fell) * 0.35);
+
+    var targetA = mix(baseFall * inSwath, 1.48, insideHull);
+    // Conform bend angle to exact CPU TerrainHeightField slope so flattened grass/ferns
+    // lie parallel to 20-30 deg slopes instead of poking through or burying underground.
+    if (U.uDistFwd[i].w > 0.5 && (inSwath > 0.01 || insideHull > 0.01)) {
+      let tInfo = distSampleTerrain(i, sx, sz);
+      let slopeAlong = tInfo.y * fp.x + tInfo.z * fp.y;
+      targetA = clamp(targetA - atan(slopeAlong), 0.20, 2.18) * max(inSwath, insideHull);
+    }
+    let scarA = targetA * prog;
+    let blastK = blast * (1.0 - smoothstep(0.0, outerReach + 16.0, max(shipDist, 0.0)));
+    let ripple = 0.82 + 0.18 * sin(max(shipDist, 0.0) * 0.45 - U.uTime * 8.5 + r * 6.283);
+    let blastA = blastK * ripple * select(0.95, 0.85, isCard);
+    let a = max(scarA, blastA);
+    if (a > res.angle) {
+      res.angle = a;
+      res.leanDir = worldDir;
+    }
+    res.liveBlast = max(res.liveBlast, blastK);
+    res.padFlatten = max(res.padFlatten, insideHull * pProg);
+
+    // Clear the steel rear ramp deck specifically (z in 13.5..22.2, |x| < 3.4) by
+    // sweeping tall ferns/shrubs smoothly off to the sides of the ramp without shrinking them to zero.
+    if (isCard && hasHull && sz > 13.2 && sz < 22.4 && abs(sx) < 3.6) {
+      let rampMask = (1.0 - smoothstep(2.4, 3.6, abs(sx)))
+        * smoothstep(13.2, 14.4, sz) * (1.0 - smoothstep(21.2, 22.4, sz));
+      let sideSign = select(-1.0, 1.0, sx >= 0.0);
+      let pushDist = (3.4 - abs(sx)) * rampMask * pProg;
+      res.rampPush += right * (sideSign * pushDist);
+      res.padFlatten = max(res.padFlatten, rampMask * pProg);
+    }
+  }
+
+  // Transient hover / takeoff / low-flight downwash (recovers smoothly when ship leaves)
+  let dwPush = U.uDistData[${SCAR_CAP}].y;
+  if (dwPush > 1e-4) {
+    var dOff = ip - U.uDistPos[${SCAR_CAP}].xyz;
+    dOff -= upW * dot(dOff, upW);
+    let d = length(dOff);
+    let rad = max(U.uDistPos[${SCAR_CAP}].w, 1.0);
+    let w = dwPush * (1.0 - smoothstep(0.0, rad, d));
+    if (w > 1e-4) {
+      let dDir = select(vec3f(1.0, 0.0, 0.0), dOff / max(d, 1e-4), d > 1e-3);
+      let ripple = 0.78 + 0.22 * sin(d * 0.42 - U.uTime * 9.0 + r * 6.283);
+      let washA = select(1.05, 0.95, isCard) * w * ripple;
+      if (washA > res.angle) {
+        res.angle = washA;
+        res.leanDir = dDir;
+      }
+      res.liveBlast = max(res.liveBlast, w);
+    }
+  }
+  return res;
+}
+
+// Apply progressive, non-vanishing disturbance bend to shrubs, scanned plants and grass.
+// Normals stay as authored so flattened blades do not shade black.
+fn plantBend(position: vec3f, rest: vec3f, instanceMatrix: mat4x4f, sd: ScatterDist) -> vec3f {
+  if (sd.angle < 1e-4 && sd.padFlatten < 1e-4) { return position; }
   let ip = instanceMatrix[3].xyz;
   let r = fract((ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47) * 0.137);
-  let rotation = mat3x3f(instanceMatrix[0].xyz, instanceMatrix[1].xyz, instanceMatrix[2].xyz);
-${card ? `  return plantBendMatrix(plantDisturbance(ip, normalize(instanceMatrix[1].xyz), r, 1.25, 1.0), rotation) * position;`
-  : `  let bend = plantDisturbance(ip, normalize(instanceMatrix[1].xyz), r, 0.8, 1.0);
-  if (bend.w < 1e-4) { return position; }
-  var along = transpose(rotation) * bend.xyz;
+  let sx = max(length(instanceMatrix[0].xyz), 1e-4);
+  let sy = max(length(instanceMatrix[1].xyz), 1e-4);
+  let sz = max(length(instanceMatrix[2].xyz), 1e-4);
+  let rot = mat3x3f(instanceMatrix[0].xyz / sx, instanceMatrix[1].xyz / sy, instanceMatrix[2].xyz / sz);
+  var along = transpose(rot) * sd.leanDir;
   along.y = 0.0;
   let reach = length(along);
-  if (reach < 1e-4) { return position; }
-  along /= reach;
-  // tufts do not fall quite the same way; read where the blade grows, not
-  // where the wind has it now, so the lie does not shimmer
+  if (reach > 1e-4) { along /= reach; } else { along = vec3f(1.0, 0.0, 0.0); }
+${card ? `  // Shrubs and scanned ground plants: progressive height-curved bend + flush slope squash
+  // under the hull & ramp (never scales X/Z to zero).
+  let rise = max(position.y, 0.0);
+  let hFrac = clamp(rise / 1.25, 0.0, 1.0);
+  let flutter = sd.liveBlast * 0.12 * sin(U.uTime * 7.5 + r * 23.0 + rise * 3.0) * hFrac;
+  let angle = clamp(sd.angle * (0.45 + 0.55 * pow(hFrac, 0.75)) + flutter, 0.0, 2.18);
+  let axis = normalize(cross(vec3f(0.0, 1.0, 0.0), along));
+  var p = distAxisAngle(axis, angle) * position;
+  // Flatten vertical thickness flush against the ground under hull belly / gear / ramp
+  p.y *= mix(1.0, 0.04, sd.padFlatten);
+  // Sweep plants off the steel rear ramp deck onto the adjacent soil
+  let localPush = transpose(rot) * sd.rampPush;
+  p.x += localPush.x / sx;
+  p.z += localPush.z / sz;
+  return p;`
+  : `  // Meadow grass: each tuft bends individually along the slope without lifting or sinking.
   let own = 0.5 * sin(rest.x * 9.0 + rest.z * 7.0 + r * 6.28);
-  let angle = bend.w * (0.86 + 0.28 * own);
-  let turn = own * 0.9;
+  let angle = clamp(sd.angle * (0.86 + 0.28 * own), 0.0, 1.54);
+  let turn = own * mix(0.9, 0.25, sd.padFlatten);
   let way = vec2f(along.x * cos(turn) - along.z * sin(turn), along.x * sin(turn) + along.z * cos(turn));
   let rise = max(position.y, 0.0);
-  return vec3f(position.x + way.x * rise * sin(angle), position.y - rise * (1.0 - cos(angle)),
-    position.z + way.y * rise * sin(angle));`}
+  var p = vec3f(position.x + way.x * rise * sin(angle), position.y - rise * (1.0 - cos(angle)),
+    position.z + way.y * rise * sin(angle));
+  // Under hull belly & open ramp, press blades flush into the soil so zero tips poke through ramp plating
+  p.y *= mix(1.0, 0.07, sd.padFlatten);
+  return p;`}
 }
 
 // How much of a plant this level of it shows. A plant drawn at several levels
@@ -187,9 +309,8 @@ fn windSway(position: vec3f, instanceMatrix: mat4x4f) -> vec3f {
     transformed *= U.uGrow;
     let ip = instanceMatrix[3].xyz;
     let ph = ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47;
-    let crush = plantPadCrush(ip, normalize(instanceMatrix[1].xyz), fract(ph * 0.137),
-      0.46, 0.58);
-    let k = U.uSway * max(transformed.y, 0.0) * U.uWind.z * (1.0 - crush * 0.85);
+    let sd = evalScatterDist(ip, normalize(instanceMatrix[1].xyz), fract(ph * 0.137), ${card ? '1.18' : '0.92'}, ${card ? 'true' : 'false'});
+    let k = U.uSway * max(transformed.y, 0.0) * (U.uWind.z * (1.0 - sd.padFlatten * 0.88) + sd.liveBlast * 1.45);
     let gustEnvelope = 1.0 + U.uWind.w
       * (0.52 + 0.48 * sin(U.uTime * 0.23 + ph * 0.11 + U.uWindPhase.w));
     let along = (0.56 * sin(U.uTime * 0.82 + ph + U.uWindPhase.x)
@@ -210,14 +331,14 @@ fn windSway(position: vec3f, instanceMatrix: mat4x4f) -> vec3f {
     transformed.x += sin(ph + U.uWindPhase.x) * pressure * tip * 0.7;
     transformed.z += cos(ph + U.uWindPhase.x) * pressure * tip * 0.7;
     transformed.y *= 1.0 - pressure * tip * 0.68;
-    transformed = plantBend(transformed, position, instanceMatrix);
+    transformed = plantBend(transformed, position, instanceMatrix, sd);
     var scatterScale = 1.0;
     if (U.uScatterFade.y > 0.0) {
       let sDist = distance(ip, U.uScatterCam);
       let sJitter = (fract((ph + U.uWindPhase.x) * 0.271) - 0.5) * (U.uScatterFade.y - U.uScatterFade.x) * 0.48;
       scatterScale = 1.0 - smoothstep(U.uScatterFade.x, U.uScatterFade.y, sDist + sJitter);
     }
-    transformed *= (1.0 - crush${card ? '' : ' * 0.3'}) * scatterScale;
+    transformed *= scatterScale;
   }
   return transformed;
 }
@@ -410,7 +531,14 @@ export function portScatter(material) {
       : [['position', 'vec3f'], ['normal', 'vec3f'], ['color', 'vec3f']],
     instanceVertex: 'vs',
     instanceColorVertex: 'vsColor',
-    textures: card ? [{ binding: 1, uniform: 'map', kind: '2d', sampler: { binding: 2 } }] : [],
+    textures: card
+      ? [
+          { binding: 1, uniform: 'map', kind: '2d', sampler: { binding: 2 } },
+          { binding: 3, uniform: 'uDistTerrain', kind: '2d', sampleType: 'unfilterable-float', texelData: true },
+        ]
+      : [
+          { binding: 3, uniform: 'uDistTerrain', kind: '2d', sampleType: 'unfilterable-float', texelData: true },
+        ],
     phase: 'opaque',
     // Grass meshes set castShadow = false themselves; the shrub casts with
     // its customDepthMaterial's deformation and alpha test.
