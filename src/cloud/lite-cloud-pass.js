@@ -739,7 +739,12 @@ const marchShader = /* glsl */`
             ls *= 2.05;
           }
           tau *= uExtinction;
-          if (uShadowOn > 0.5) tau = max(tau, cloudCastTau(p, sunDirection) * uCloudCast);
+          // The cast map's texels run along the sun. With the sun at the
+          // horizon they reach hundreds of kilometres and their rows showed
+          // as fan stripes on a deck's underside, so the light march alone
+          // shades the cloud there.
+          if (uShadowOn > 0.5) tau = max(tau, cloudCastTau(p, sunDirection) * uCloudCast
+            * smoothstep(0.0, 0.08, dot(p / rp, sunDirection)));
           float scatter = 0.0, scatter1 = 0.0, a = 1.0;
           for (int k = 0; k < 4; k++) {
             float e = a * exp(-tau * a);
