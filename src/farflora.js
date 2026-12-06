@@ -13,6 +13,13 @@
 // complementary 4x4 Bayer ordered dither, while shadow casters switch cleanly
 // at the single deterministic midpoint with zero shadow-map dither noise.
 // Newly streamed tiles reveal smoothly over 0.65 s instead of popping in bulk.
+//
+// That is the field this file plants on the CPU, for the WebGL renderer. The
+// field the GPU plants (vegetation/gpu-field.js) draws the same meshes, but
+// changes level by how tall a tree stands on the screen (vegetation/tree-lod.js),
+// gives the far level up sooner, and past it draws every tree as a picture of
+// itself from the direction it is seen (vegetation/tree-impostor.js) instead
+// of the crossed silhouettes: those are a closed canopy from overhead too.
 
 import * as THREE from 'three';
 import { hash3i, hashFloat } from './rng.js';
@@ -21,6 +28,8 @@ import { TIME, WIND } from './shaders.js';
 import { DISTURBANCE_GLSL, disturbanceUniforms, vegetationDisturbance } from './vegetation/disturbance.js';
 import { BARKS } from './vegetation/bark-catalog.js';
 import { barkLibrary, configureBark } from './vegetation/bark-library.js';
+import { treeImpostors } from './vegetation/tree-impostor.js';
+import { TREE_LOD } from './vegetation/tree-lod.js';
 import { webgpuPort } from './webgpu/registry.js';
 
 export const FAR_FLORA_ENABLED = true;
@@ -44,6 +53,16 @@ const TIERS = [
   { name: 'mid',     geometry: 'mid',     lo: 85,  hi: 230,      cap: 1600,   shadow: true },
   { name: 'near',    geometry: 'near',    lo: 0,   hi: 85,       cap: 420,    shadow: true },
 ];
+// The levels of a field the GPU plants: metres for a tree of TREE_LOD.ref,
+// more for a taller one. The far mesh hands over to the pictures sooner than
+// it did to the silhouettes, and the levels hold more trees: a wood stands
+// closer, and a tall tree holds its level further.
+const FIELD_TIERS = TIERS.map((tier) => ({
+  ...tier,
+  lo: tier.name === 'horizon' ? TREE_LOD.handover : tier.lo,
+  hi: tier.name === 'far' ? TREE_LOD.handover : tier.hi,
+  cap: { horizon: 115000, far: 14000, mid: 3200, near: 800 }[tier.name],
+}));
 const BAND_JITTER = 0.15;
 const BAND_LO_FRAC = 0.76;     // wide 24% crossfade band eliminates abrupt morph perception
 const SHADOW_MID_FRAC = 0.88;  // single deterministic non-overlapping shadow handoff
@@ -345,6 +364,11 @@ export class FarFlora {
       uTreeMoss: { value: new THREE.Vector4(0.05, 0.075, 0.025, 0.6) },
       uBarkColor: barkLibrary.color,
       uBarkDetail: barkLibrary.detail,
+      // the ground's valley mist, which far trees stand in too, and in w how low the
+      // sun stands, 0 overhead to 1 on the horizon (the GPU field sets these)
+      uTreeMist: { value: new THREE.Vector4(0, 1, 0, 0) },
+      uTreeMistColor: { value: new THREE.Color(0.5, 0.6, 0.7) },
+      uTreeOrigin: { value: new THREE.Vector4(0, 0, 0, 0) },
       ...disturbanceUniforms(),
     };
     this.uCamL = this.uniforms.uCamL;
@@ -373,8 +397,7 @@ export class FarFlora {
       // Skip shadow-pass submission for tiers whose nearest caster lies outside
       // the active shadow frustum (e.g. far >= 202 m while on foot at 180 m).
       const minCasterDist = tier.lo * (1 - BAND_JITTER) * SHADOW_MID_FRAC;
-      const cast = Boolean(tier.shadow && minCasterDist <= r + 24);
-      for (const mesh of meshes) mesh.castShadow = cast;
+      for (const mesh of meshes) mesh.castShadow = Boolean((tier.shadow || mesh.userData.castsShadow) && minCasterDist <= r + 24);
     }
   }
 
@@ -385,6 +408,8 @@ export class FarFlora {
     const flora = planet.flora || (planet.flora = buildFlora(planet));
     const trees = flora.trees;
     const speciesList=this.speciesForField?.(planet) || trees.species;
+    // a field the GPU plants draws its furthest trees from their pictures
+    const pictures = this.field ? treeImpostors(trees) : null;
     configureBark();
     const temperate = planet.type === 'lush' || planet.type === 'ocean';
     const floor = this.uniforms.uTreeFloor.value.setRGB(0.075, 0.058, 0.04);
@@ -393,15 +418,17 @@ export class FarFlora {
     const mossLum = Math.max(1e-3, 0.2126 * canopy.r + 0.7152 * canopy.g + 0.0722 * canopy.b);
     this.uniforms.uTreeMoss.value.set(canopy.r / mossLum * 0.075 * 1.05, canopy.g / mossLum * 0.075,
       canopy.b / mossLum * 0.075 * 0.6, temperate ? 0.75 : 0.3);
-    this.tiers = TIERS.map((tier) => ({
+    this.tiers = (this.field ? FIELD_TIERS : TIERS).map((tier) => ({
       tier,
       // the horizon level of a species stands for every tree of it
-      meshes: speciesList.filter((species) => species.geometries[tier.geometry]).map((species,index) => {
+      meshes: speciesList.filter((species) => (pictures && tier.name === 'horizon' ? pictures.entries.includes(species)
+        : species.geometries[tier.geometry])).map((species,index) => {
+        const horizon = tier.name === 'horizon';
+        const picture = pictures && horizon ? pictures.sets[pictures.entries.indexOf(species)] : null;
         // the planet owns the species geometry; the per-instance attributes
         // live on this field's own shallow copy
-        const geometry = species.geometries[tier.geometry].clone();
+        const geometry = picture ? cardGeometry(picture) : species.geometries[tier.geometry].clone();
         const capacity=this.field ? 1 : tier.cap;
-        const horizon = tier.name === 'horizon';
         // this tree's own bark and build, beside what the whole field shares
         const layer = species.barkLayer ?? 0;
         const barkSpec = new THREE.Vector4(layer, 0, BARKS[layer].width, BARKS[layer].length);
@@ -412,6 +439,12 @@ export class FarFlora {
           // a slender tree bends further in the wind than a stout one of its height
           uTreeSize: { value: new THREE.Vector4(species.height,
             Math.min(1.8, Math.max(0.6, 0.012 * species.height / Math.max(0.05, species.trunkRadius || 0.3))), 0, 0) },
+          // where this level begins and ends, and the lens (the GPU field keeps it up to date)
+          uTreeLod: { value: new THREE.Vector4(tier.lo, Number.isFinite(tier.hi) ? tier.hi : 1e9, 1 / TREE_LOD.ref, 0) },
+          uImpostor: { value: new THREE.Vector4(...(picture ? picture.rect : [0, 0, 1, 1])) },
+          uImpostorBall: { value: new THREE.Vector4(...(picture ? picture.ball : [0, 1, 1, 1])) },
+          uImpostorColor: { value: pictures ? pictures.color : null },
+          uImpostorDetail: { value: pictures ? pictures.detail : null },
         };
         const aRand = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
         aRand.setUsage(THREE.DynamicDrawUsage);
@@ -426,6 +459,8 @@ export class FarFlora {
         const crown = new THREE.MeshLambertMaterial(foliage);
         const material = applyTreeField(crown, uniforms, tier);
         const depthTier = this.cascadeShadows && !tier.shadow ? { ...tier, shadow: true } : tier;
+        // a tree's picture casts its shadow into the far cascades as its meshes do into the near
+        const casts = tier.shadow || Boolean(picture && this.cascadeShadows);
         webgpuPort('farflora')?.(material, this.field ? {...depthTier, gpuOwner:true} : depthTier, uniforms);
         const im = new THREE.InstancedMesh(geometry, material, capacity);
         im.userData.plantCapacity=tier.cap;
@@ -433,7 +468,9 @@ export class FarFlora {
         if (this.field) {
           // Which of the field's trees this mesh draws (vegetation-placement-wgsl.js),
           // and room for the most of them a view can hold: its share of a wood.
-          im.userData.crownWidth=species.lodWidth;
+          im.userData.treeHeight=species.height;
+          im.userData.lodRange=[tier.lo,tier.hi];
+          im.userData.treeLod=uniforms.uTreeLod.value;
           im.userData.treePick=horizon ? species.kind | 7<<4
             : species.kind | species.stages<<4 | species.variant<<8 | species.variants<<12;
           im.userData.stageScale=horizon ? species.stageScale : null;
@@ -446,8 +483,10 @@ export class FarFlora {
         im.visible = false;
         im.frustumCulled = false;
         im.receiveShadow = true;
-        im.castShadow = tier.shadow;
-        if (this.cascadeShadows) im.userData.cascadeCasterMin = tier.lo * (1 - BAND_JITTER) * (this.field ? 0.42 : SHADOW_MID_FRAC);
+        im.castShadow = casts;
+        im.userData.castsShadow = casts;
+        if (this.cascadeShadows) im.userData.cascadeCasterMin = tier.lo * (1 - BAND_JITTER)
+          * (this.field ? TREE_LOD.min * TREE_LOD.shadow : SHADOW_MID_FRAC);
         if (tier.shadow) {
           // Slightly firmer alphaTest (0.28 vs 0.40) keeps leafy shadow silhouettes
           // solid across shadow texels without binary pinhole flickering.
@@ -919,6 +958,20 @@ export class FarFlora {
       born.needsUpdate = true;
     }
   }
+}
+
+// The card a tree's pictures are laid on: the shader turns it to face the eye
+// and sizes it to the sphere the pictures were taken round.
+function cardGeometry(picture) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(12).fill(1), 3));
+  geometry.setIndex([0, 1, 2, 0, 2, 3]);
+  // what culls the tree: the pictured sphere, about its own middle
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, picture.ball[0], 0), picture.ball[1]);
+  return geometry;
 }
 
 function tileDistanceSq(key, ax, ay, az) {

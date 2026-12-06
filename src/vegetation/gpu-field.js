@@ -9,9 +9,12 @@ import { fieldSpecies } from './field-species.js';
 import { VegetationFrame } from '../vegetation-frame.js';
 import { makeRng } from '../rng.js';
 import { buildMeadowPatch, matchMeadowColor, meadowBreed } from './procgen/meadow.js';
+import { TREE_LOD } from './tree-lod.js';
 
 const delta=new THREE.Vector3();
-const reach={near:160,mid:430,far:1580,horizon:Infinity,grassNear:16,grassMid:48,grassFar:Infinity,grassWide:Infinity,shrub:Infinity};
+// how far the cells a level of trees draws from can lie: its far edge, for the tallest tree and the longest lens
+const treeReach=metres=>metres*TREE_LOD.max*1.15+40;
+const reach={near:treeReach(85),mid:treeReach(230),far:treeReach(TREE_LOD.handover),horizon:Infinity,grassNear:16,grassMid:48,grassFar:Infinity,grassWide:Infinity,shrub:Infinity};
 const white=new THREE.Color(1,1,1);
 
 function publish(field,mesh,camera,kind,density,index=0) {
@@ -131,13 +134,38 @@ export class GpuFarFlora extends FarFlora {
     this.uniforms.uTreeWindPhase.value.set(phase%(2*Math.PI),phase*1.67%(2*Math.PI));
     vegetationDisturbance.copyRelative(this.uniforms.uDistPos.value,this.uniforms.uDistData.value,this.origin,planet.bodyId||planet.seed);
     this.displayDensity+=Math.sign(this.displayDensityTarget-this.displayDensity)*Math.min(0.02,Math.abs(this.displayDensityTarget-this.displayDensity));
-    for (const {meshes} of this.tiers) for (const m of meshes) publish(f,m,camera,1,this.density*this.displayDensity,m.userData.treePick);
+    // When frames run slow the governor asks for fewer trees. A wood with half
+    // its trees is not a wood, and a tree may not vanish: every tree stays,
+    // and is drawn from further down the levels instead. Half the trees asked
+    // for is half the ground the costly levels cover. The scale moves a
+    // little a frame, so no tree changes level but through its band.
+    const wanted=(f.lodScale||1)*Math.sqrt(this.displayDensity);
+    f.treeLodScale=f.treeLodScale ? f.treeLodScale+Math.max(-0.006,Math.min(0.006,wanted-f.treeLodScale)) : wanted;
+    // trees stand in the same valley mist the ground is seen through
+    const ground=planet.terrainMaterial?.userData.shader?.uniforms;
+    if (ground?.uMistK && ground.uT0) {
+      const mist=this.uniforms.uTreeMist.value;
+      mist.set(ground.uMistK.value,ground.uMistH.value,ground.uT0.value,mist.w);
+      this.uniforms.uTreeMistColor.value.copy(ground.uMistColor.value);
+    }
+    // how low the sun stands over the wood, 0 overhead to 1 on the horizon:
+    // the lower, the further up a crown its neighbours' shade climbs
+    const sun=planet.sunDirLocal, far=Math.hypot(f.origin.x,f.origin.y,f.origin.z);
+    this.uniforms.uTreeMist.value.w=sun && far>0
+      ? Math.min(1,Math.max(0,1-(f.origin.x*sun.x+f.origin.y*sun.y+f.origin.z*sun.z)/far)) : 0;
+    this.uniforms.uTreeOrigin.value.set(f.origin.x,f.origin.y,f.origin.z,planet.R);
+    const lodScale=f.treeLodScale, lens=(f.focalScale||1)/TREE_LOD.ref;
+    for (const {tier,meshes} of this.tiers) for (const m of meshes) {
+      // the level's reach and the lens, for the material's hand-over (vegetation-visibility.js has the same)
+      m.userData.treeLod.set(tier.lo*lodScale,Number.isFinite(tier.hi) ? tier.hi*lodScale : 1e9,lens,0);
+      publish(f,m,camera,1,this.density,m.userData.treePick);
+    }
   }
 
   resolveTrees(walk) {
     if (this.planet!==walk.planet || !this.field.cells.length) return;
     const foot=walk.posLocal.clone().addScaledVector(delta.copy(walk.posLocal).normalize(),-walk.eyeHeight);
-    const density=this.density*this.displayDensity;
+    const density=this.density;
     if (!this.queryCentre || foot.distanceToSquared(this.queryCentre)>4 ||
         this.queryRevision!==this.field.revision || this.queryBoxes!==this.field.boxVersion || this.queryDensity!==density) {
       (this.queryCentre??=new THREE.Vector3()).copy(foot);

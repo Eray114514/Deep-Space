@@ -53,7 +53,7 @@ try {
     // The last pass draws every tree of a species with one mesh, as the horizon level does, scaling the younger ones.
     const horizonScale=[0.8,0.5,0.7,0.4];
     const stageOf=plant=>roster[plant.species].stages===1 ? 0 : treeStage(plant);
-    const {mixBits}=await import('/src/vegetation/surface-cells.js');
+    const {mixBits,treeStage:stageFor}=await import('/src/vegetation/surface-cells.js');
     const treeStage=plant=>{
       // the stage roll again, as the field made it: lane 8 of the plant's seed
       const lane=Number(plant.id.split('/')[2]);
@@ -62,8 +62,7 @@ try {
       const bits=new Uint32Array(field.data.buffer);
       const grove=(lane<32 ? bits[7]>>>lane : bits[11]>>>lane-32)&1;
       const crowd=grove ? field.data[19] : 0;
-      const tall=0.66+(0.6-0.66)*crowd, half=tall+0.2+(0.22-0.2)*crowd;
-      return Number(roll>=tall)+Number(roll>=half);
+      return stageFor(roll,crowd);
     };
     for (const [boxes,split,horizon] of [[0,false,false],[1,false,false],[0,false,false],[0,true,false],[0,true,true]]) {
       field.boxCount=boxes;
@@ -74,7 +73,7 @@ try {
       for (const {pick,mine} of owners) {
         const expected=cpu.filter(mine);
         for (const [lo,hi] of split ? [[0,4],[4,1e6]] : [[0,1e6]]) {
-        p[24]=lo; p[25]=hi; p.set([1,1,1000,4],40); p.set(horizon ? horizonScale : [1,1,1,1],44);
+        p[24]=lo; p[25]=hi; p.set([1,1,1000,0],40); p.set(horizon ? horizonScale : [1,1,1,1],44);
         p[31]=boxes; new Uint32Array(p.buffer,144,4).set([lanes,1,1,pick]);
         device.queue.writeBuffer(params,0,p); device.queue.writeBuffer(args,0,new Uint32Array(5));
         const encoder=device.createCommandEncoder(), pass=encoder.beginComputePass();

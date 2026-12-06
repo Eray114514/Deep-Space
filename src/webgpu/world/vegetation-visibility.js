@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { previousValues } from './temporal-inputs.js';
 import { VegetationDepth } from './vegetation-depth.js';
 import { vegetationCull, buildVegetationCull } from './vegetation-cull-wgsl.js';
+import { TREE_LOD } from '../../vegetation/tree-lod.js';
 
 const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), eye = new THREE.Vector3();
 const limits = { near: [0,85], mid: [85,230], far: [230,850], horizon: [850,4400] };
@@ -130,15 +131,21 @@ export class VegetationVisibility {
       if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
       const sphere = mesh.geometry.boundingSphere;
       scratch[23] = sphere.center.length()+sphere.radius+1;
-      let [lo,hi] = limits[kind] || [0,1e15];
+      let [lo,hi] = mesh.userData.lodRange || limits[kind] || [0,1e15];
       scratch[24] = lo*(shadow ? 0.88 : 0.76);
       scratch[25] = kind === 'horizon' ? 5100 : hi*(shadow && tree ? 0.88 : 1);
       scratch[26] = 0; scratch[27] = 0;
       scratch.set([viewport[0],viewport[1],Number(Boolean(pyramid)),0],28);
       scratch.fill(0,40);
       if (source) {
-        const lodScale=source.field.lodScale||1;
+        const lodScale=(tree && source.field.treeLodScale) || source.field.lodScale || 1;
         scratch[24]=lo*lodScale; scratch[25]=kind==='horizon' ? 1e15 : hi*lodScale;
+        if (tree) {
+          // Neighbouring levels both draw a tree across a band and share its
+          // pixels; its shadow changes level once, part of the way.
+          scratch[24]*=shadow ? TREE_LOD.shadow : TREE_LOD.band;
+          if (shadow) scratch[25]*=TREE_LOD.shadow;
+        }
         if (!tree) {
           scratch[24]=kind==='grassMid' ? 8 : kind==='grassFar' ? 24 : 0;
           scratch[25]=kind==='grassNear' ? 8 : kind==='grassMid' ? 24 : 1e15;
@@ -148,10 +155,11 @@ export class VegetationVisibility {
         }
         scratch[26]=source.density; scratch[27]=source.stride;
         scratch[31]=source.field.boxCount;
-        scratch[40]=tree ? mesh.userData.crownWidth/9 : 1;
+        scratch[40]=tree ? mesh.userData.treeHeight/TREE_LOD.ref : 1;
         scratch[41]=source.field.focalScale||1;
         scratch[42]=source.field.radius;
-        scratch[43]=source.field.variants||1;
+        // the furthest trees thin out toward the edge of the field (not in a shadow map, which ends short of it)
+        scratch[43]=tree && kind==='horizon' && !shadow ? TREE_LOD.thin : 0;
         scratch.set(mesh.userData.stageScale||[1,1,1,1],44);
       }
       scratch.fill(0,32,36);

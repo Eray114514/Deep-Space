@@ -12,7 +12,9 @@
 //             33% of the cards, each 1.62x the size
 //   far       trunk and limbs; a nested 11% of the cards, each 2.6x the size
 //   horizon   crossed dome-lit silhouettes and an overhead crown projection
-//             (one for all the individuals of a species at a stage)
+//             (one for all the trees of a species; the WebGL renderer's
+//             furthest level. The GPU-planted field draws pictures of the
+//             far mesh instead: ./tree-impostor.js)
 //
 // Every level is one indexed geometry (wood has u < 0 and wears the tiling
 // bark of ./bark-library.js, foliage has u >= 0.5 in the atlas; vertex colours
@@ -29,6 +31,7 @@ import {
   barkRect, cellRect, createTreeAtlas, crownTopRect, impostorRect, paintImpostors, paintSprig,
 } from './tree-atlas.js';
 import { BARKS, barkLayer } from './bark-catalog.js';
+import { disposeTreeImpostors } from './tree-impostor.js';
 import { speciesByName } from './procgen/species.js';
 import { growPlant, layoutCards, MeshBuilder, meshCards, meshWood } from './procgen/tree-grower.js';
 
@@ -83,7 +86,7 @@ const ROSTER = {
 };
 // The share of trees at each stage of life: in open country, and in a closed
 // wood. vegetation-placement-wgsl.js and surface-cells.js draw from the same.
-export const STAGE_SHARE = { open: [0.66, 0.2, 0.14], wood: [0.6, 0.22, 0.18] };
+export const STAGE_SHARE = { open: [0.66, 0.2, 0.14], wood: [0.74, 0.16, 0.10] };
 
 // Mean reflectance of each bark style, and how far it takes the planet's own
 // trunk colour (a birch stays pale whatever the rock it grows on).
@@ -667,5 +670,6 @@ export function disposeTreeSpecies(trees) {
       geometry.dispose();
     }
   }
+  disposeTreeImpostors(trees);
   trees.atlas.dispose();
 }
