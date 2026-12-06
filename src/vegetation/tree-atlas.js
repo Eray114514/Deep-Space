@@ -371,7 +371,8 @@ function cellPainter(data, x0, y0, width, CELL, stride = ATLAS_SIZE) {
     // One leaf after Solstice's outline: half width s^a (1-s)^b, a midrib and side
     // veins leaving it towards the tip, mottled, darker at the edge.
     // (bx, by) petiole, angle of the midrib, length & width in cell units.
-    leaf(bx, by, angle, length, lwidth, shape, lum, warm, seed, lobes = 0) {
+    // `gloss` lays the sky's sheen along one half of a waxy leaf.
+    leaf(bx, by, angle, length, lwidth, shape, lum, warm, seed, lobes = 0, gloss = 0) {
       const ca = Math.cos(angle), sa = Math.sin(angle);
       const [pa, pb] = shape;
       const peak = pa / (pa + pb), max = Math.pow(peak, pa) * Math.pow(1 - peak, pb);
@@ -403,7 +404,13 @@ function cellPainter(data, x0, y0, width, CELL, stride = ATLAS_SIZE) {
           let l = lum * (1 + 0.1 * mottle) * (1 - 0.16 * sstep(0.72, 1, d));
           l *= 0.9 + 0.1 * (1 - d);                             // slight dome
           l = l * (1 + 0.32 * vein);                            // veins paler
-          put(px, py, Math.min(255, l * (238 + warm * 16)), Math.min(255, l * 250), Math.min(255, l * (196 - warm * 30)), a);
+          let sheen = 0;
+          if (gloss) {
+            const q = across / Math.max(1e-4, half) * (seed & 1 ? 1 : -1);
+            sheen = gloss * Math.exp(-Math.pow((q - 0.42) * 3.6, 2)) * sstep(0.08, 0.3, s) * (1 - sstep(0.62, 0.92, s));
+            l *= 1 + sheen;
+          }
+          put(px, py, Math.min(255, l * (238 + warm * 16)), Math.min(255, l * 250), Math.min(255, l * (196 - warm * 30 + 70 * sheen)), a);
         }
       }
     },
@@ -450,6 +457,11 @@ const SPRIG_STYLES = {
   round: { shape: [0.45, 1.2], lobes: 0, leaf: 0.115, aspect: 0.92, twigs: 5, reach: 0.38, sub: 0, gap: 0.5, shoot: 0.0045 },
   // the plain broad leaf, widest a third along (Solstice Broadleaf)
   broadleaf: { shape: [0.6, 0.9], lobes: 0.06, leaf: 0.11, aspect: 0.6, twigs: 8, reach: 0.42, sub: 1, gap: 0.5, shoot: 0.006 },
+  // a rainforest canopy's leaf: a hand and a half long, waxy, drawn out to a
+  // drip tip, few to a twig and overlapping
+  tropical: { shape: [0.62, 1.3], lobes: 0, leaf: 0.2, aspect: 0.44, twigs: 6, reach: 0.42, sub: 1, gap: 0.36, shoot: 0.0075, stalk: 0.1, bunch: 0.25, gloss: 0.34 },
+  // the kapok's: five to seven leaflets spread like fingers from the end of a long stalk
+  palmate: { shape: [0.8, 1.0], lobes: 0, leaf: 0.1, aspect: 0.3, twigs: 8, reach: 0.42, sub: 1, gap: 1.0, shoot: 0.0058, stalk: 0.55, palmate: 6 },
 };
 
 function paintLeafySprig(p, rng, kind) {
@@ -486,7 +498,9 @@ function paintLeafySprig(p, rng, kind) {
   }
   const leaves = [];
   const stalk = style.stalk || 0.12;
-  const fits = (x, y) => x > 0.025 && x < 0.975 && y > 0.01 && y < 0.985;
+  // (a hand of leaflets needs room for all its fingers)
+  const room = style.palmate ? style.leaf * 0.55 : 0;
+  const fits = (x, y) => x > 0.025 + room && x < 0.975 - room && y > 0.01 + room && y < 0.985 - room;
   for (const [ti, tw] of twigs.entries()) {
     const n = Math.max(2, Math.round(tw.length / (style.leaf * style.gap)));
     for (let k = 0; k < n; k++) {
@@ -518,7 +532,16 @@ function paintLeafySprig(p, rng, kind) {
   const drawLeaf = (l, dim) => {
     const bx = l.x + Math.cos(l.angle) * l.stalk, by = l.y + Math.sin(l.angle) * l.stalk;
     p.stalk(l.x, l.y, bx, by, 0.0022, 0.0016, 0.5 * dim);
-    p.leaf(bx, by, l.angle, l.len, l.w, style.shape, l.lum * dim, l.warm, Math.floor(l.lum * 1e4), style.lobes);
+    if (style.palmate) {
+      const seed = Math.floor(l.lum * 1e4), fingers = style.palmate - 1 + seed % 3;
+      for (let j = 0; j < fingers; j++) {
+        const k = j / (fingers - 1) * 2 - 1;
+        const len = l.len * (1 - 0.3 * k * k);
+        p.leaf(bx, by, l.angle + k * 1.25, len, len * style.aspect, style.shape, l.lum * dim * (1 - 0.08 * Math.abs(k)), l.warm, seed + j);
+      }
+      return;
+    }
+    p.leaf(bx, by, l.angle, l.len, l.w, style.shape, l.lum * dim, l.warm, Math.floor(l.lum * 1e4), style.lobes, style.gloss || 0);
   };
   for (const l of leaves) if (l.back) drawLeaf(l, 0.78);
   for (const tw of twigs) {

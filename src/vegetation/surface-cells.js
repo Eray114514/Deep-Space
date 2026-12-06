@@ -2,7 +2,7 @@
 // origin rebases, crossing a cube edge, different quality and camera paths.
 import * as THREE from 'three';
 import { excludedRoot } from './plant-footprints.js';
-import { entryFor, STAGE_SHARE } from './tree-species.js';
+import { entryFor, RAIN_KIND, RAIN_TREES, STAGE_SHARE } from './tree-species.js';
 
 const quarter = Math.PI / 4;
 const dir = new THREE.Vector3(), centre = new THREE.Vector3();
@@ -61,6 +61,29 @@ function speciesThresholds(p,centre,cover,land,data) {
   }
   let run=0;
   for (let k=0;k<3;k++) { run+=shares[k]/(total||1); data[21+k]=kinds[k+1] ? run : 1; }
+}
+
+// A rainforest and a temperate wood do not meet at a line. A tree cell says
+// how much of its wood is rainforest in RAIN_STEPS steps (added to data[21] two
+// a step, above the threshold kept there): from planet.rainforestAt, and from
+// stands a few hundred metres and a few kilometres across that take one side
+// or the other where the two are in balance. Inside a cell the trees go over
+// to rainforest in clumps of four places (rainClump). The same arithmetic runs
+// in vegetation-placement-wgsl.js.
+export const RAIN_STEPS=32;
+const RAIN_STAND_M=[380,2600];
+function rainShare(p,centre,h,moisture) {
+  if (!p.flora?.trees?.rain) return 0;
+  const rain=p.rainforestAt(centre,h,moisture);
+  if (rain<=0 || rain>=1) return rain>0 ? 1 : 0;
+  const a=p.R/RAIN_STAND_M[0], b=p.R/RAIN_STAND_M[1];
+  const stand=0.6*p.nC.noise(centre.x*a-31.7,centre.y*a+12.9,centre.z*a+58.1)
+    +0.4*p.nC.noise(centre.x*b+7.3,centre.y*b-44.1,centre.z*b-19.6);
+  return ramp(0.3,0.7,rain+2.4*stand*rain*(1-rain));
+}
+function rainClump(seed,lane,stride) {
+  const clump=(lane%stride>>1)+(Math.floor(lane/stride)>>1)*4;
+  return (mixBits((seed^Math.imul(clump+1,0x27d4eb2f)^0x51ed270b)>>>0)>>>8)/16777216;
 }
 
 // How old a tree is, 0 tall, 1 half grown, 2 young, from its own roll: a
@@ -185,13 +208,14 @@ function describe(p,cell,field) {
   let cover=biome === 'forest' ? 1 : 0;
   const temperate=p.type==='lush' || p.type==='ocean';
   const seed=mixBits(p.intSeed ^ Math.imul(face+1,0x4ded731) ^ Math.imul(x,0x13c6ef37) ^ Math.imul(y,0x7c15d93b));
-  let treeDensity=trees[biome]||0, openDensity=0, groveLow=0xffffffff, groveHigh=0xffffffff;
+  let treeDensity=trees[biome]||0, openDensity=0, groveLow=0xffffffff, groveHigh=0xffffffff, jungle=0;
   if (wood && !treeDensity) return null;
   if (wood && temperate) {
     // A grove's edge is far finer than a cell. Each tree asks whether its
     // own root is inside one, so groves keep their shape instead of filling
     // whole cells; the cell carries one density for each side of the edge.
     const land=p.landT(h), moisture=p.landMoisture(centre);
+    jungle=rainShare(p,centre,h,moisture);
     let inside=0, groveCover=0, openCover=0;
     groveLow=0; groveHigh=0;
     const places=TREE_LANES*TREE_LANES;
@@ -257,7 +281,10 @@ function describe(p,cell,field) {
     data[20]*=1-0.36*rain; data[21]*=1-0.10*rain; data[22]*=1-0.38*rain;
   }
   data[23]=biome==='forest' ? 0.7 : biome==='slime' || biome==='weird' ? 0 : 0.9;
-  if (wood) speciesThresholds(p,centre,cover,p.landT(h),data);
+  if (wood) {
+    speciesThresholds(p,centre,cover,p.landT(h),data);
+    data[21]+=2*Math.round(RAIN_STEPS*jungle);
+  }
   // A grass cell has no shrubs, trees or species split: those four slots
   // hold the depth of the sward (planet.swardDepth) at its corners, where
   // neighbouring cells agree. Under a forest it stays low.
@@ -386,7 +413,15 @@ export class SurfaceCells {
     // that edge, so grass never steps where one cell has them and the next
     // does not, and settles smoothly as the sampled ground grows outward.
     const edge=job.contactCells ? Math.min(this.contactReach ?? GRASS_CONTACT,job.distances[job.contactCells-1])-0.75*this.size : 0;
+    // the nearest cell with any rainforest in it, and the nearest with any
+    // temperate wood: whoever draws only one kind of tree need not look nearer
+    this.rainFirst=Infinity; this.temperateFirst=Infinity;
     this.cells.forEach((v,i)=>{
+      if (this.wood) {
+        const steps=Math.floor(v.data[21]/2);
+        if (steps>0 && i<this.rainFirst) this.rainFirst=i;
+        if (steps<RAIN_STEPS && i<this.temperateFirst) this.temperateFirst=i;
+      }
       const j=i*CELL_FLOATS;
       this.data.set(v.data,j);
       dir.copy(v.origin).sub(this.origin).toArray(this.data,j);
@@ -446,18 +481,24 @@ export class SurfaceCells {
         }
         if (root.distanceToSquared(point)>radius*radius) continue;
         const variation=sample(3);
-        const scale=kind===1 ? (0.74+0.46*variation)*(1+GROVE_GROWTH*(grove ? d[base+19] : 0))
+        let sort=0, jungle=false;
+        if (kind===1) {
+          const roll=sample(4), steps=Math.floor(d[base+21]/2);
+          sort=Number(roll>=d[base+21]-2*steps)+Number(roll>=d[base+22])+Number(roll>=d[base+23]);
+          if (steps>0 && rainClump(this.cells[c].seed,lane,stride)*RAIN_STEPS<steps) {
+            jungle=true;
+            const [first,second]=RAIN_TREES.sort[grove ? 0 : 1];
+            sort=RAIN_KIND+Number(roll>=first)+Number(roll>=second);
+          }
+        }
+        const scale=kind===1 ? (jungle ? RAIN_TREES.scale[0]+(RAIN_TREES.scale[1]-RAIN_TREES.scale[0])*variation : 0.74+0.46*variation)
+            *(1+GROVE_GROWTH*(grove ? d[base+19] : 0))
           : kind===2 ? 0.45+0.7*variation : 0.78+0.14*variation;
         const sward=kind===0 ? swardScale(d,base,s,t,sample(10)) : null;
         const width=kind===0 ? scale*sward.width : scale;
         if (excludedRoot(this.boxData,this.boxCount,root,kind===1 ? scale : width*(kind===2 ? 1.1 : 0.75))) continue;
         const id=this.cells[c].seed.toString(16)+'/'+kind+'/'+lane;
-        let species=0;
-        if (kind===1) {
-          const roll=sample(4);
-          const sort=Number(roll>=d[base+21])+Number(roll>=d[base+22])+Number(roll>=d[base+23]);
-          species=entryFor(this.planet.flora?.trees,sort,treeStage(sample(8),grove ? d[base+19] : 0),sample(11));
-        }
+        const species=kind===1 ? entryFor(this.planet.flora?.trees,sort,treeStage(sample(8),grove ? d[base+19] : 0),sample(11)) : 0;
         const height=kind===1 ? scale*(0.92+0.2*sample(5)) : kind===2 ? width : scale*(0.97+0.16*sample(5))*sward.height;
         result.push({id,species,root:root.add(this.origin),up,
           width,height,yaw:sample(6)*2*Math.PI,variation});

@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { makeRng } from './rng.js';
-import { buildTreeSpecies, disposeTreeSpecies, estimateCanopyColor } from './vegetation/tree-species.js';
+import { buildTreeSpecies, disposeTreeSpecies, estimateCanopyColor, estimateRainCanopyColor } from './vegetation/tree-species.js';
 import { buildMeadowPatch, estimateMeadowTint, matchMeadowColor, meadowBreed, meadowFlower } from './vegetation/procgen/meadow.js';
 
 // planet.js caches this at construction (planet.floraPal) so the terrain
@@ -34,6 +34,8 @@ export function floraPalette(planet, rng) {
   const palette = { canopy, canopy2, trunk, accent };
   // a wood seen from above; the terrain paints distant woodland with it
   palette.crown = estimateCanopyColor(palette);
+  // and its rainforest, where a temperate world has one
+  if (planet.type === 'lush' || planet.type === 'ocean') palette.crownRain = estimateRainCanopyColor(palette);
   return palette;
 }
 

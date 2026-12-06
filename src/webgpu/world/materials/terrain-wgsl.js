@@ -59,6 +59,7 @@ export const TERRAIN_LAYOUT = [
   ['uRockC', 'vec3f'], ['uTSpan', 'f32'],
   ['uCanopySun', 'vec3f'], ['uTCurve', 'f32'],
   ['uCanopyC', 'vec3f'], ['uSeaDepthSpan', 'f32'],
+  ['uCanopyRainC', 'vec3f'],
   ['uForestC', 'vec3f'], ['uSlopeLo', 'f32'],
   ['uBlotchC', 'vec3f'], ['uSlopeHi', 'f32'],
   ['uStripeA', 'vec3f'], ['uStripeK', 'f32'],
@@ -521,7 +522,11 @@ struct VOut {
         // shows between them is the floor of the wood: old leaves and bare
         // earth, brown, not more canopy.
         let woodFloor = crowns * (1.0 - canopyFar);
-        let leaves = mix(U.uCanopyC * understorey * max(0.22, 0.76 + (standField - 0.5) * 0.5
+        // A rainforest's canopy is its own trees' colour, deeper and more
+        // saturated than a temperate wood's; the two change over as the trees
+        // themselves do (rainShare in surface-cells.js).
+        let canopyC = mix(U.uCanopyC, U.uCanopyRainC, smoothstep(0.3, 0.7, vExtra.y));
+        let leaves = mix(canopyC * understorey * max(0.22, 0.76 + (standField - 0.5) * 0.5
           + coarse * ((grove - 0.5) * 0.4 + shoulders * 0.5 * sunlight) + relief + crownShade),
           mix(vec3f(0.074, 0.052, 0.033), U.uForestC, 0.18) * (0.84 + 0.4 * standField + 0.3 * (grove - 0.5)), woodFloor);
         // Seen from above a wood shows the ground between its crowns; seen

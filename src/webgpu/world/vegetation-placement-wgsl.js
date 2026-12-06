@@ -3,15 +3,17 @@
 // The four w slots a kind of plant does not need carry something else for it:
 // grove bits for trees, and for grass the depth of the sward at the corners.
 // A tree cell has no tint either: tint.yzw are the thresholds that sort its
-// trees into species.
+// trees into species, and tint.y carries above its threshold, two a step, how
+// much of the cell's wood is rainforest (RAIN_STEPS in surface-cells.js). A
+// rainforest tree is one of three species of its own, from RAIN_KIND up.
 //
 // Each tree mesh draws some of the trees: u.config.w says which. Bits 0-3 the
 // species, 4-6 the stages of growth (tall, half grown, young), 8-11 the
 // individual and 12-15 how many individuals share those trees (0: all of them
 // are this mesh's). A mesh that stands for several stages scales the others
 // from its own by u.stage (width then height, half grown then young).
-import { STAGE_SHARE } from '../../vegetation/tree-species.js';
-import { GROVE_GROWTH, GROVE_SPREAD } from '../../vegetation/surface-cells.js';
+import { RAIN_KIND, RAIN_TREES, STAGE_SHARE } from '../../vegetation/tree-species.js';
+import { GROVE_GROWTH, GROVE_SPREAD, RAIN_STEPS } from '../../vegetation/surface-cells.js';
 
 export const placementBindings = /* wgsl */`
 struct Cell { corner:vec4f, dx:vec4f, dy:vec4f, twist:vec4f, up:vec4f, tint:vec4f }
@@ -53,18 +55,32 @@ export const generatePlant = /* wgsl */`
   var density=select(select(cell.dx.w,cell.twist.w,tree),cell.dy.w,shrub);
   var crowd=cell.up.w;
   var stage=0u;
+  var grove=true;
+  var jungle=false;
   if (tree) {
     // One bit a tree: whether its own root is inside a grove. A tree cell has
     // no grass or shrubs, and those two density slots hold the bits.
     var bits=bitcast<u32>(cell.dx.w); var bit=lane;
     if (lane>=32u) { bits=bitcast<u32>(cell.dy.w); bit=lane-32u; }
-    if (((bits>>bit)&1u)==0u) { density=cell.tint.x; crowd=0.0; }
+    if (((bits>>bit)&1u)==0u) { density=cell.tint.x; crowd=0.0; grove=false; }
   }
   if (randomLane(seed,0u)>=density*u.range.z) { return; }
   if (tree) {
     let pick=u.config.w;
     let sort=randomLane(seed,4u);
-    let species=u32(sort>=cell.tint.y)+u32(sort>=cell.tint.z)+u32(sort>=cell.tint.w);
+    let rainSteps=floor(cell.tint.y*0.5);
+    var species=u32(sort>=cell.tint.y-2.0*rainSteps)+u32(sort>=cell.tint.z)+u32(sort>=cell.tint.w);
+    if (rainSteps>0.0) {
+      // the cell's trees go over to rainforest four places at a time
+      let clump=((lane%stride)>>1u)+((lane/stride)>>1u)*4u;
+      let turn=f32(mixBits(bitcast<u32>(cell.corner.w)^((clump+1u)*0x27d4eb2fu)^0x51ed270bu)>>8u)/16777216.0;
+      if (turn*${RAIN_STEPS}.0<rainSteps) {
+        jungle=true;
+        // emergent, canopy or palm: palms keep to the gaps and the edges
+        let shares=select(vec2f(${RAIN_TREES.sort[1].join(',')}),vec2f(${RAIN_TREES.sort[0].join(',')}),grove);
+        species=${RAIN_KIND}u+u32(sort>=shares.x)+u32(sort>=shares.y);
+      }
+    }
     if (species!=(pick&15u)) { return; }
     // more young trees come up under a closed wood than in open country (treeStage)
     let age=randomLane(seed,8u);
@@ -91,7 +107,7 @@ export const generatePlant = /* wgsl */`
     // little larger all round (GROVE_GROWTH). Its crown reaches for the gaps
     // beside it (GROVE_SPREAD): the tree's material spreads the crown, the
     // trunk keeps its girth.
-    scale=mix(0.74,1.2,variation)*(1.0+${GROVE_GROWTH}*crowd);
+    scale=mix(select(0.74,${RAIN_TREES.scale[0]},jungle),select(1.2,${RAIN_TREES.scale[1]},jungle),variation)*(1.0+${GROVE_GROWTH}*crowd);
     girth=scale;
     spread=1.0+${GROVE_SPREAD}*crowd;
     width=scale*select(1.0,select(u.stage.x,u.stage.y,stage==2u),stage>0u);
