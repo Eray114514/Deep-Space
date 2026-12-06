@@ -2149,6 +2149,7 @@ export function applyWindSway(material, amount, foliageLighting = false, frame =
     shader.uniforms.uWindFlutterPhase = { value: 0 };
     shader.uniforms.uScatterCam = { value: new THREE.Vector3() };
     shader.uniforms.uScatterFade = { value: new THREE.Vector2(0, 0) };
+    shader.uniforms.uScatterBlend = { value: new THREE.Vector2(0, 0) };
     Object.assign(shader.uniforms, disturbanceUniforms());
     if (frame) Object.assign(shader.uniforms, frame.uniforms);
     shader.vertexShader = shader.vertexShader
@@ -2161,6 +2162,7 @@ export function applyWindSway(material, amount, foliageLighting = false, frame =
         uniform float uWindFlutterPhase;
         uniform vec3 uScatterCam;
         uniform vec2 uScatterFade;
+        uniform vec2 uScatterBlend;
         uniform vec4 uBendPos[${SURFACE_INTERACTION_CAP}];
         uniform vec4 uBendData[${SURFACE_INTERACTION_CAP}];
         ${foliageLighting ? 'varying float vFoliageTip; varying vec3 vFoliageViewDir;' : ''}
@@ -2215,6 +2217,9 @@ export function applyWindSway(material, amount, foliageLighting = false, frame =
             float sJitter = (fract((ph + uWindPhase.x) * 0.271) - 0.5) * (uScatterFade.y - uScatterFade.x) * 0.48;
             scatterScale = 1.0 - smoothstep(uScatterFade.x, uScatterFade.y, sDist + sJitter);
           }
+          // A level of a plant gives way to the next halfway across its band. (The
+          // WebGPU renderer exchanges the two pixel by pixel: scatter-wgsl.js.)
+          if (uScatterBlend.y > 0.0 && distance(ip, uScatterCam) > 0.5 * (uScatterBlend.x + uScatterBlend.y)) scatterScale = 0.0;
           transformed *= (1.0 - crush) * scatterScale;
         }
         #endif`);

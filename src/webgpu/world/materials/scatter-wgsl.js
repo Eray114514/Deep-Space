@@ -55,6 +55,7 @@ const SCATTER_LAYOUT = [
   ['uWindPhase', 'vec4f'],
   ['uScatterCam', 'vec3f'],
   ['uScatterFade', 'vec2f'],
+  ['uScatterBlend', 'vec2f'],
   ['uFoliageSunDir', 'vec3f'],
   ['uFoliageSunRadiance', 'vec3f'],
   ['uFoliageSkyFill', 'vec3f'],
@@ -66,7 +67,7 @@ const SCATTER_LAYOUT = [
 
 const PATCH_UNIFORM_KEYS = [
   'uTime', 'uGrow', 'uSway', 'uWindFlutterPhase', 'uWind', 'uWindPhase',
-  'uScatterCam', 'uScatterFade', 'uFoliageSunDir', 'uFoliageSunRadiance', 'uFoliageSkyFill',
+  'uScatterCam', 'uScatterFade', 'uScatterBlend', 'uFoliageSunDir', 'uFoliageSunRadiance', 'uFoliageSkyFill',
   'uBendPos', 'uBendData', 'uDistPos', 'uDistData',
 ];
 
@@ -95,10 +96,13 @@ struct ShadowVOut {
   @location(2) uv: vec2f,
 ${matrixInputs}
 ) -> ShadowVOut {
-  let instanceMatrix = mat4x4f(im0, im1, im2, im3);
+  let instanceMatrix = mat4x4f(vec4f(im0.xyz, 0.0), vec4f(im1.xyz, 0.0), vec4f(im2.xyz, 0.0), im3);
   var out: ShadowVOut;
   out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;
-  let transformed = windSway(vec3f(position), instanceMatrix);
+  var transformed = windSway(vec3f(position), instanceMatrix);
+  // one level of a plant casts its shadow at a time: the one that is more than half there
+  let keep = scatterKeep(instanceMatrix, vec3f(im0.w, im1.w, im2.w));
+  if (keep.x < 0.5 || keep.y <= 0.5 || keep.z > 0.5) { transformed = vec3f(0.0); }
   var mvPosition = vec4f(transformed, 1.0);
   mvPosition = instanceMatrix * mvPosition;
   mvPosition = object.modelViewMatrix * mvPosition;
@@ -147,6 +151,32 @@ ${card ? `  return plantBendMatrix(plantDisturbance(ip, normalize(instanceMatrix
   let rise = max(position.y, 0.0);
   return vec3f(position.x + way.x * rise * sin(angle), position.y - rise * (1.0 - cos(angle)),
     position.z + way.y * rise * sin(angle));`}
+}
+
+// How much of a plant this level of it shows. A plant drawn at several levels
+// of detail changes from one to the next through the screen's own grain: over
+// a band of distance the finer level thins out pixel by pixel as the coarser
+// fills in through the same pixels, so nothing shrinks, grows or jumps.
+//   x: come in, 0 not yet .. 1 wholly. The band it comes in over is the
+//      instance's own (the bottom row of its matrix, which a rigid placement
+//      leaves at zero: no band, wholly in).
+//   y: still here, 1 wholly .. 0 gone, over the material's uScatterBlend.
+//   z: arriving, 1 just set down in plain sight .. 0 settled.
+fn scatterKeep(instanceMatrix: mat4x4f, own: vec3f) -> vec3f {
+  let ip = instanceMatrix[3].xyz;
+  let grain = fract((ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47 + U.uWindPhase.x) * 0.271) - 0.5;
+  let sDist = distance(ip, U.uScatterCam);
+  var keep = vec3f(1.0, 1.0, clamp(own.z, 0.0, 1.0));
+  if (own.y > 0.0) { keep.x = smoothstep(own.x, own.y, sDist + grain * (own.y - own.x) * 0.48); }
+  if (U.uScatterBlend.y > 0.0) {
+    keep.y = 1.0 - smoothstep(U.uScatterBlend.x, U.uScatterBlend.y, sDist + grain * (U.uScatterBlend.y - U.uScatterBlend.x) * 0.48);
+  }
+  return keep;
+}
+
+// Interleaved gradient noise: the grain two levels of a plant are exchanged through.
+fn scatterGrain(pixel: vec2f) -> f32 {
+  return fract(52.9829189 * fract(dot(pixel, vec2f(0.06711056, 0.00583715))));
 }
 
 // The applyWindSway begin_vertex block (USE_INSTANCING), shared by the colour
@@ -202,10 +232,13 @@ struct VOut {
   @location(5) vFoliageTip: f32,
   @location(6) vFoliageViewDir: vec3f,
 ${card ? '  @location(7) vMapUv: vec2f,' : ''}
+  @location(8) vScatterKeep: vec3f,
 }
 
-fn scatterVertex(position: vec3f, normal: vec3f, ${uvParam}color: vec3f, instanceMatrix: mat4x4f, instanceColor: vec3f) -> VOut {
+fn scatterVertex(position: vec3f, normal: vec3f, ${uvParam}color: vec3f, placed: mat4x4f, instanceColor: vec3f) -> VOut {
   var out: VOut;
+  let instanceMatrix = mat4x4f(vec4f(placed[0].xyz, 0.0), vec4f(placed[1].xyz, 0.0), vec4f(placed[2].xyz, 0.0), placed[3]);
+  out.vScatterKeep = scatterKeep(instanceMatrix, vec3f(placed[0].w, placed[1].w, placed[2].w));
 ${card ? '  out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;' : ''}
   out.vColor = vec4f(1.0);
   out.vColor = vec4f(out.vColor.rgb * color, out.vColor.a);
@@ -220,6 +253,8 @@ ${card ? '  out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;' : ''}
   var transformed = vec3f(position);
   out.vFoliageTip = clamp(transformed.y * 2.2, 0.0, 1.0);
   transformed = windSway(transformed, instanceMatrix);
+  // a level with no pixel of the plant to show is not drawn at all
+  if (out.vScatterKeep.x <= 0.0 || out.vScatterKeep.y <= 0.0 || out.vScatterKeep.z >= 1.0) { transformed = vec3f(0.0); }
   var mvPosition = vec4f(transformed, 1.0);
   mvPosition = instanceMatrix * mvPosition;
   mvPosition = object.modelViewMatrix * mvPosition;
@@ -258,6 +293,11 @@ ${matrixInputs}
 }
 
 @fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
+  if (in.vScatterKeep.x < 1.0 || in.vScatterKeep.y < 1.0 || in.vScatterKeep.z > 0.0) {
+    let grain = scatterGrain(floor(in.position.xy));
+    if (grain >= in.vScatterKeep.y || grain < 1.0 - in.vScatterKeep.x
+      || scatterGrain(floor(in.position.xy) + vec2f(37.0, 17.0)) < in.vScatterKeep.z) { discard; }
+  }
   var diffuseColor = vec4f(U.diffuse, U.opacity);
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   let totalEmissiveRadiance = U.emissive;
