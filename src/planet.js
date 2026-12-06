@@ -109,6 +109,30 @@ function sampleStops(st, t, out) {
   return out.copy(st[st.length - 1].c);
 }
 
+// terrainField of the terrain shader (terrain-wgsl.js), in single precision as
+// the GPU works it, for the few things the CPU must place where the shader
+// draws them. A lattice value now and then lands on the other side of a
+// `fract` from the GPU's; the field between is the same.
+const f32 = Math.fround;
+function shaderHash(x, y, z) {
+  let px = f32(x * f32(0.1031)), py = f32(y * f32(0.1031)), pz = f32(z * f32(0.1031));
+  px = f32(px - Math.floor(px)); py = f32(py - Math.floor(py)); pz = f32(pz - Math.floor(pz));
+  const d = f32(f32(px * f32(py + f32(33.33))) + f32(py * f32(pz + f32(33.33))) + f32(pz * f32(px + f32(33.33))));
+  px = f32(px + d); py = f32(py + d); pz = f32(pz + d);
+  const v = f32(f32(px + py) * pz);
+  return v - Math.floor(v);
+}
+function shaderField(x, y, z) {
+  x = f32(x); y = f32(y); z = f32(z);
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+  const fx = x - ix, fy = y - iy, fz = z - iz;
+  const wx = fx * fx * fx * (fx * (fx * 6 - 15) + 10), wy = fy * fy * fy * (fy * (fy * 6 - 15) + 10), wz = fz * fz * fz * (fz * (fz * 6 - 15) + 10);
+  const at = (a, b, c) => shaderHash(ix + a, iy + b, iz + c);
+  const mix = (a, b, t) => a + (b - a) * t;
+  return mix(mix(mix(at(0, 0, 0), at(1, 0, 0), wx), mix(at(0, 1, 0), at(1, 1, 0), wx), wy),
+    mix(mix(at(0, 0, 1), at(1, 0, 1), wx), mix(at(0, 1, 1), at(1, 1, 1), wx), wy), wz);
+}
+
 export class Planet extends TerrainHeightField {
   constructor({ seed, name, posUniv, type, isMoon = false, radius = null, atmosphere = null, clouds = null, equilibriumK = null, fadeIn = false, deferRoots = false, sunDir = null, tuning = null, formation = null, ringSystem = null }) {
     super();
@@ -757,12 +781,20 @@ export class Planet extends TerrainHeightField {
   // ground you see from orbit lies about what grows on it up close.
   snowWeightAt(dir, h) {
     if (!this.pal.snow || this.pal.snowLine >= 1e8) return 0;
-    // CPU counterpart of the shader snow mask. The same altitude and polar-cap
-    // logic is now authoritative for flora suitability as well as colour.
+    // The ground shader's own arithmetic for where snow lies ("per-pixel
+    // snowline" in terrain-wgsl.js), ragged edge and all, so that what grows
+    // stops where the snow is drawn. A plain band of height here used to put
+    // tall grass through unbroken snow and bare ground under the grass line.
+    // Not carried: the shader thins snow on steep faces, and frays the polar
+    // cap with a texture where this uses the planet's own noise.
     const lat = Math.abs(dir.y) + this.nD.noise(dir.x * 2, dir.y * 2, dir.z * 2) * 0.06;
     const sl = this.pal.snowLine * (1 - 0.65 * smoothstep(0.45, 0.95, lat));
-    return Math.max(smoothstep(sl, sl + Math.max(18, this.hAmp * 0.2), h),
-      smoothstep(this.pal.capLat, this.pal.capLat + 0.085, lat));
+    const band = this.hAmp * 0.1, r = this.R + h;
+    const x = dir.x * r, y = dir.y * r, z = dir.z * r;
+    const snowH = h + (shaderField(x * 0.00075 + 2.9, y * 0.00075 + 2.9, z * 0.00075 + 2.9) - 0.5) * band * 2.6
+      + (shaderField(z * 0.0052, x * 0.0052, y * 0.0052) - 0.5) * band * 1.1;
+    return Math.max(smoothstep(sl, sl + band * 0.55, snowH),
+      smoothstep(this.pal.capLat, this.pal.capLat + 0.07, lat));
   }
 
   landMoisture(dir, maxFreq = 64) {
