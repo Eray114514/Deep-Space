@@ -15,11 +15,17 @@
 // them has none of these plants and no errors.
 //
 // A plant is drawn at up to three levels: its mesh at arm's length, a lighter
-// mesh across a clearing, two crossed pictures of it beyond. Nothing appears:
-// at the far rim a plant is too small to see and grows as it nears, and where
-// two levels meet the finer one grows up inside the coarser, which is then
-// taken away from within it. They are drawn with the scatter material, so they
-// sway in the same wind as the grass and lie down under the same boots.
+// mesh across a clearing, two crossed pictures of it beyond. Nothing appears
+// and nothing grows: over a band of distance one level is exchanged for the
+// next through the grain of the screen, pixel by pixel (scatterKeep in
+// scatter-wgsl.js), and at the far rim the last thins out of sight the same
+// way. A walker sees a fern sharpen as it nears, not a fern come up out of the
+// ground. They are drawn with the
+// scatter material, so they sway in the same wind as the grass and lie down
+// under the same boots.
+//
+// The field is made ahead of where the eye is going: a ship low over a meadow
+// is fed the cells in front of it first.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PLANTS_LOCAL, PLANTS_PUBLISHED } from './plant-catalog.js';
@@ -135,13 +141,16 @@ const STEP = 1.5;            // the walker goes this far before the plants are h
 const PAST = 3.5;            // a level is kept this far past where it has shrunk to nothing: the step, and the ragged edge of the shrinking
 const SHOW_BELOW = 150;      // metres above the ground: higher than this none can be made out
 const CAPACITY = [700, 2600, 9000];   // plants one variant can show at once: near mesh, mid mesh, pictures
-const GROW_MS = 900;         // a plant set down in plain sight grows up over this long
+const ARRIVE_MS = 700;       // a cell made late, in plain sight, comes in through the screen's grain over this long
+const LEAD_S = 0.8;          // cells are made about where the eye will be this many seconds on
+const LATE_MS = 3.2;         // what a frame may spend on cells that should already be there
 const EXACT_WITHIN = 24;     // no plant waits to come nearer than this before it is set on the ground under its own root
 
 const loader = new GLTFLoader();
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _up = new THREE.Vector3();
 const _east = new THREE.Vector3(), _north = new THREE.Vector3(), _extras = new THREE.Vector4();
 const _colour = new THREE.Color();
+const _lead = new THREE.Vector3(), _eye = new THREE.Vector3();
 const _nodes = new Float64Array((GRID + 1) * (GRID + 1) * 4);
 const _climate = new Float64Array((GRID + 1) * (GRID + 1) * 7);
 const _thick = new Float64Array((GRID + 1) * (GRID + 1));
@@ -232,16 +241,22 @@ export class PlantField {
     this.radius = 0;
     this.stamp = 0;              // the origin the pictures of the cells are laid out about
     this.assignedAt = 0;
+    this.velocity = new THREE.Vector3();     // of the eye, metres a second, smoothed
+    this.seenFrom = new THREE.Vector3();
+    this.seenAt = 0;
+    this.late = 0;               // cells made after they could already be seen, since the field was made
   }
 
-  // Plants that fade over the same stretch share its uniforms.
-  frame(from, to) {
-    const key = from.toFixed(2) + ':' + to.toFixed(2);
+  // Levels that change over the same stretches share their uniforms. rim: where
+  // a plant shrinks away to nothing. out: the band a level gives way to the next over.
+  frame(rim, out) {
+    const key = (rim ? rim[0].toFixed(2) + ':' + rim[1].toFixed(2) : '-') + '/' + (out ? out[0].toFixed(2) + ':' + out[1].toFixed(2) : '-');
     let frame = this.frames.get(key);
     if (!frame) {
       frame = new VegetationFrame();
       frame.setOrigin(this.origin);
-      frame.uniforms.uScatterFade.value.set(from, to);
+      frame.uniforms.uScatterFade.value.set(rim ? rim[0] : 0, rim ? rim[1] : 0);
+      frame.uniforms.uScatterBlend.value.set(out ? out[0] : 0, out ? out[1] : 0);
       this.frames.set(key, frame);
     }
     return frame;
@@ -257,25 +272,33 @@ export class PlantField {
     manifest().then((lib) => lib && Promise.all(drawn.map((spec) => loadPlant(lib, spec.id)))).then((assets) => {
       if (!assets || token !== this.token || this.planet !== planet) return;
       this.radius = 0;
+      // Only the WGSL scatter material exchanges two levels pixel by pixel; under
+      // WebGL one gives way to the next at a line.
+      this.grain = Boolean(webgpuPort('scatter'));
       drawn.forEach((spec, index) => {
         const asset = assets[index];
         if (!asset?.variants.length) return;
         const far = spec.far * this.reach;
         // how thick it can stand by all its rules together: that many pictures of it may be wanted
         const thick = set.reduce((sum, rule) => sum + (rule.plant === spec.id ? rule.peak : 0), 0);
-        // close: within this a plant wants more than its picture. inner: its coarser levels begin here,
-        // well inside where the near mesh starts to shrink.
+        // The bands its levels are exchanged over: the near mesh for the next, the middle mesh for the pictures.
+        // Each plant's own band is ragged by a quarter of its width either way.
+        const nearBand = [spec.near * 0.78, spec.near], midBand = spec.mid ? [spec.mid * 0.82, spec.mid] : null;
+        const before = (band) => band[0] - (band[1] - band[0]) * 0.24 - STEP - 0.5;
+        // close: within this a plant wants more than its picture.
+        // inner, outer: the level after the near mesh, and the pictures after a middle mesh, are handed out from here,
+        // a step before the first pixel of them can show.
         // exact: nearer than this its root is set on the ground under it, a few steps before its mesh is wanted
-        const kind = { ...spec, far, asset, materials: [], close: (spec.mid ?? spec.near) + PAST, inner: spec.near * 0.5 - 1,
+        const kind = { ...spec, far, asset, materials: [], close: (spec.mid ?? spec.near) + PAST, inner: before(nearBand),
           exact: Math.min(EXACT_WITHIN, spec.near + PAST + 5),
-          // outer: its pictures begin here, a step inside where the most ragged of its middle meshes starts to shrink
-          outer: spec.mid ? spec.mid * (0.82 - 0.18 * 0.24) - STEP - 1 : 0,
+          outer: midBand ? before(midBand) : 0, nearBand, midBand,
           index: this.kinds.length };
-        // from the near mesh outward: where a level's plants shrink away, and the frame they do it in
-        const levels = spec.mid ? [[spec.near * 0.78, spec.near], [spec.mid * 0.82, spec.mid], [far * 0.7, far]]
-          : [[spec.near * 0.78, spec.near], [far * 0.7, far]];
-        const materials = levels.map(([from, to], level) => {
-          const frame = this.frame(from, to);
+        // From the near mesh outward: the band a level gives way over. The last gives way to nothing: at the
+        // far rim a plant thins out of sight through the same grain, where under WebGL it shrinks to nothing.
+        const rim = this.grain ? { out: [far * 0.7, far] } : { rim: [far * 0.7, far] };
+        const levels = midBand ? [{ out: nearBand }, { out: midBand }, rim] : [{ out: nearBand }, rim];
+        const materials = levels.map(({ rim, out }, level) => {
+          const frame = this.frame(rim, out);
           const last = level === levels.length - 1;
           let material = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide,
             map: last ? asset.far : asset.leaf, alphaTest: last ? 0.3 : 0.38 });
@@ -376,7 +399,9 @@ export class PlantField {
         if (p.hasLiquid && h < p.seaLevel + 1.2) wet++;
       }
     }
-    const plants = { count: 0, born: seen ? performance.now() : 0 };
+    // every cell knows where it is, the empty ones too: one still about the eye is not made twice
+    const middle = ((G / 2) * W + G / 2) * 4;
+    const plants = { count: 0, born: seen ? performance.now() : 0, centre: new THREE.Vector3(nodes[middle], nodes[middle + 1], nodes[middle + 2]) };
     if (wet === W * W) return plants;
     // the climate of the cell, at its corners
     for (let k = 0; k < 4; k++) {
@@ -410,8 +435,7 @@ export class PlantField {
     _east.addScaledVector(up, -_east.dot(up)).normalize();
     _north.crossVectors(up, _east);
     // camps, pads and buildings keep their ground clear
-    const o = ((G / 2) * W + G / 2) * 4;
-    const cover = { planet: p, origin: new THREE.Vector3(nodes[o], nodes[o + 1], nodes[o + 2]), radius: CELL, revision: 0 };
+    const cover = { planet: p, origin: plants.centre, radius: CELL, revision: 0 };
     fieldFootprints(cover);
     const cellSeed = mixBits((Math.imul(cell.face + 1, 0x9e3779b1) ^ Math.imul(cell.x, 0x85ebca77) ^ Math.imul(cell.y, 0xc2b2ae3d) ^ p.intSeed) >>> 0);
     const env = { wood: 0, moist: 0, snow: 0, rain: 0, t: 0, slope: 0, bank: 0 };
@@ -498,29 +522,54 @@ export class PlantField {
       return;
     }
     _up.copy(camLocal).normalize();
-    if (!this.centre || this.centre.distanceToSquared(camLocal) > (CELL * 0.5) ** 2) {
-      (this.centre ??= new THREE.Vector3()).copy(camLocal);
+    // Which way the eye is going, and how fast. A jump is not a speed.
+    if (this.seenAt && start > this.seenAt) {
+      const dt = Math.min(0.25, (start - this.seenAt) / 1000);
+      _w.copy(camLocal).sub(this.seenFrom).divideScalar(dt);
+      if (_w.lengthSq() < 1200 * 1200) this.velocity.lerp(_w, Math.min(1, dt * 5)); else this.velocity.set(0, 0, 0);
+    }
+    this.seenFrom.copy(camLocal);
+    this.seenAt = start;
+    // The cells are made about a point ahead of the eye, nearest that point
+    // first: what a ship is flying into is there before the ship is.
+    const speed = this.velocity.length(), reach = this.radius * 1.08 + CELL;
+    _lead.copy(this.velocity).multiplyScalar(Math.min(LEAD_S, speed > 1 ? this.radius * 0.6 / speed : 0)).add(camLocal);
+    if (!this.centre || this.centre.distanceToSquared(_lead) > (CELL * 0.5) ** 2) {
+      (this.centre ??= new THREE.Vector3()).copy(_lead);
       // From the air the plants in sight are those under the eye. Cells are
       // made a cell's width before any plant of theirs can be seen at all.
-      const radius = Math.sqrt(Math.max(CELL * CELL, (this.radius * 1.08 + CELL) ** 2 - alt * alt));
-      const cells = discover(_up, p, CELL, radius);
+      const radius = Math.sqrt(Math.max(CELL * CELL, reach ** 2 - alt * alt));
+      const cells = discover(_v.copy(_lead).normalize(), p, CELL, radius);
       const keep = new Set(cells.map((cell) => cell.key));
-      for (const key of this.cells.keys()) if (!keep.has(key)) { this.cells.delete(key); this.dirty = true; }
+      // what is behind the point ahead but still about the eye stays
+      for (const [key, plants] of this.cells) {
+        if (keep.has(key) || plants.centre.distanceToSquared(camLocal) < (reach + CELL) ** 2) continue;
+        this.cells.delete(key);
+        this.dirty = true;
+      }
       this.queue = cells.filter((cell) => !this.cells.has(cell.key));
     }
-    // A place just come to is filled in a second or two, whatever else the
-    // frame is busy with: until it is, its plants are still coming up. After
-    // that the rim keeps up on what the frame can spare.
-    const budget = this.queue.length > 24 ? Math.max(budgetMs, 1.6) : budgetMs;
+    // How far the eye is from the middle of a cell still to be made.
+    _eye.copy(camLocal).normalize();
+    const away = (cell) => { direction(cell.face, cell.x + 0.5, cell.y + 0.5, cell.n, _v); return Math.hypot(_v.distanceTo(_eye) * p.R, alt); };
+    // A cell that should already be there is made at once, whatever else the
+    // frame is busy with; so is a place just come to, which fills in a second
+    // or two. After that the rim keeps up on what the frame can spare.
+    const overdue = this.queue.length > 0 && away(this.queue[0]) < this.radius * 1.075 + CELL * 0.75;
+    // A ship going fast needs more cells a second than a walker: the time given
+    // grows with what is waiting, so the field falls no further behind.
+    const budget = Math.min(LATE_MS + 1, Math.max(budgetMs, overdue ? LATE_MS : 0, this.queue.length * 0.07));
     let built = 0;
     while (this.queue.length && (built === 0 || performance.now() - start < budget)) {
       const cell = this.queue.shift();
-      // a cell that comes late, inside the rim where its plants have a size, must not put them there full grown
-      const seen = Math.hypot(cell.distance, alt) < this.radius * 1.075 + CELL * 0.75 && this.assigned.x !== Infinity;
+      // a cell that comes late, inside the rim where its plants have a size, must not put them there all at once
+      const seen = this.assigned.x !== Infinity && away(cell) < this.radius * 1.075 + CELL * 0.75;
+      if (seen) this.late++;
       this.cells.set(cell.key, this.build(cell, seen));
       built++;
       this.dirty = true;
     }
+    this.fast = speed > 30;
     for (const frame of this.frames.values()) {
       frame.uniforms.uScatterCam.value.copy(camLocal).sub(this.origin);
       frame.syncInteractions(p.bodyId || p.seed);
@@ -582,14 +631,16 @@ export class PlantField {
     // A root is set on its own ground a few steps before its plant is near
     // enough for a mesh, where the hand's breadth it moves is lost in the
     // leaves about it; the few that reach the walker unset come first.
-    let count = 0, growing = false, refine = 300, refineNear = 120;
+    // No root is set on its own ground for an eye going by at a ship's speed.
+    let count = 0, growing = false, refine = this.fast ? 0 : 300, refineNear = this.fast ? 0 : 120;
+    const grain = this.grain;
     for (const plants of this.cells.values()) {
       if (!plants.count) continue;
       const away = plants.centre.distanceTo(camLocal);
       if (away > reachAll) continue;
       let grown = 1;
       if (plants.born) {
-        const age = (now - plants.born) / GROW_MS;
+        const age = (now - plants.born) / ARRIVE_MS;
         if (age >= 1) plants.born = 0; else { grown = age * age * (3 - 2 * age); growing = true; }
       }
       const { root, turn, up, east, north } = plants;
@@ -623,20 +674,30 @@ export class PlantField {
             root[i * 3] = x; root[i * 3 + 1] = y; root[i * 3 + 2] = z;
           }
           const levels = kind.variants[plants.variant[i]];
-          const scale = plants.scale[i] * grown, c = turn[i * 2] * scale, s = turn[i * 2 + 1] * scale;
+          // Under WebGL a cell that arrives late still grows up out of the ground: there is no grain to bring it in by.
+          const scale = plants.scale[i] * (grain ? 1 : grown), c = turn[i * 2] * scale, s = turn[i * 2 + 1] * scale;
           const red = plants.shade[i * 3], green = plants.shade[i * 3 + 1], blue = plants.shade[i * 3 + 2];
           const last = levels.length - 1, far = plants.far[i], light = last === 1 || (far & 2) !== 0;
           for (let level = 0; level <= last; level++) {
-            // a level is drawn from well inside the one before it to past where it has shrunk away itself
-            if (level === 0 ? d > kind.near + PAST
-              : level < last ? light || d < kind.inner || d > kind.mid + PAST
-                : !(far & 1) || d < (light ? kind.inner : kind.outer)) continue;
+            // A level is handed out from a step before the band it comes in over to past the one it gives way over.
+            // The band it comes in over goes with the plant, in the bottom row of its matrix (scatterKeep).
+            let band = null;
+            if (level === 0) {
+              if (d > kind.near + PAST) continue;
+            } else if (level < last) {
+              if (light || d < kind.inner || d > kind.mid + PAST) continue;
+              band = kind.nearBand;
+            } else {
+              if (!(far & 1) || d < (light ? kind.inner : kind.outer)) continue;
+              band = light ? kind.nearBand : kind.midBand;
+            }
             const mesh = levels[level], n = mesh.count;
             if (n >= mesh.instanceMatrix.count) continue;
             const m = mesh.instanceMatrix.array, at = n * 16;
-            m[at] = east.x * c + north.x * s; m[at + 1] = east.y * c + north.y * s; m[at + 2] = east.z * c + north.z * s; m[at + 3] = 0;
-            m[at + 4] = up.x * scale; m[at + 5] = up.y * scale; m[at + 6] = up.z * scale; m[at + 7] = 0;
-            m[at + 8] = north.x * c - east.x * s; m[at + 9] = north.y * c - east.y * s; m[at + 10] = north.z * c - east.z * s; m[at + 11] = 0;
+            m[at] = east.x * c + north.x * s; m[at + 1] = east.y * c + north.y * s; m[at + 2] = east.z * c + north.z * s;
+            m[at + 4] = up.x * scale; m[at + 5] = up.y * scale; m[at + 6] = up.z * scale;
+            m[at + 8] = north.x * c - east.x * s; m[at + 9] = north.y * c - east.y * s; m[at + 10] = north.z * c - east.z * s;
+            if (grain) { m[at + 3] = band ? band[0] : 0; m[at + 7] = band ? band[1] : 0; m[at + 11] = 1 - grown; } else { m[at + 3] = 0; m[at + 7] = 0; m[at + 11] = 0; }
             m[at + 12] = x - ox; m[at + 13] = y - oy; m[at + 14] = z - oz; m[at + 15] = 1;
             const colour = mesh.instanceColor.array;
             colour[n * 3] = red; colour[n * 3 + 1] = green; colour[n * 3 + 2] = blue;
@@ -681,6 +742,6 @@ export class PlantField {
     let plants = 0;
     for (const cell of this.cells.values()) plants += cell.count;
     const lit = Object.fromEntries(this.kinds.map((kind) => [kind.id, kind.materials[0].material.color.toArray().map((v) => +v.toFixed(2))]));
-    return { drawn: this.count, plants, cells: this.cells.size, queue: this.queue.length, kinds, lit };
+    return { drawn: this.count, plants, cells: this.cells.size, queue: this.queue.length, late: this.late, speed: +this.velocity.length().toFixed(1), kinds, lit };
   }
 }
