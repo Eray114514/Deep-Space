@@ -6006,7 +6006,10 @@ function ambience(dt = 1 / 60) {
   // weight left a quarter of every star and the galaxy band on a noon sky.
   const skyLit = nearest ? Math.max(day, 1 - (environmentState.night ?? 1)) : 0;
   const skyVeil = smoothstep(0.004, 0.12, inAtmo);
-  const starsThrough = (1 - skyLit) * (1 - skyLit);
+  // Fourth power: with the sun a degree or two down the sky is still
+  // bright, and the galaxy band showed through it as a dotted streak.
+  const skyDark = (1 - skyLit) * (1 - skyLit);
+  const starsThrough = skyDark * skyDark;
   universe.setStarDimming(clamp(skyVeil * (1 - starsThrough), 0, 1));
   // a horizon sun seen through air dims and reddens — otherwise sunsets are
   // a white bloom explosion swallowing a third of the sky
