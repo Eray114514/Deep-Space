@@ -114,7 +114,8 @@ async function convert(scan, size, near) {
 
 await mkdir(shipped, { recursive: true });
 const rows = [];
-for (const scan of NEAR_SCANS) rows.push(await convert(scan, NEAR_SIZE, true));
+// a layer with a `fallback` has no CC0 scan of its own: it is a Megascans surface, or the scan named
+for (const scan of NEAR_SCANS) if (!scan.fallback) rows.push(await convert(scan, NEAR_SIZE, true));
 for (const scan of AERIAL_SCANS) rows.push(await convert(scan, AERIAL_SIZE, false));
 await writeFile(path.join(shipped, 'SOURCES.md'), `# Ground scan sources
 

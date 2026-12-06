@@ -67,10 +67,11 @@ async function decoded(blob, size) {
 /** A scan's maps, from the override directory when it is there, else the shipped ones. */
 async function scanMaps(scan, size, withHeight) {
   const read = async (directory) => {
+    const shipped = scan.fallback || scan.id;     // a layer with no scan of its own in the repository borrows one
     const [color, detail, hao] = await Promise.all([
-      pixels(`${directory}${scan.id}_color.webp`, size),
-      pixels(`${directory}${scan.id}_nrm.webp`, size),
-      withHeight ? pixels(`${directory}${scan.id}_hao.webp`, size) : null,
+      pixels(`${directory}${shipped}_color.webp`, size),
+      pixels(`${directory}${shipped}_nrm.webp`, size),
+      withHeight ? pixels(`${directory}${shipped}_hao.webp`, size) : null,
     ]);
     return { color, detail, hao };
   };
@@ -108,6 +109,19 @@ async function scanMaps(scan, size, withHeight) {
 }
 
 const toLinear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+const toSrgb = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+
+// Grade a scan so that its mean colour is the one the manifest asks for: each
+// channel is scaled in linear light, through a table.
+function graded(colour, tone) {
+  let sum = [0, 0, 0], n = 0;
+  for (let i = 0; i < colour.length; i += 256) { for (let k = 0; k < 3; k++) sum[k] += toLinear(colour[i + k] / 255); n++; }
+  const tables = sum.map((total, k) => {
+    const gain = Math.min(3, Math.max(0.33, toLinear(tone[k] / 255) / Math.max(total / n, 1e-4)));
+    return Uint8Array.from({ length: 256 }, (_, v) => Math.round(255 * Math.min(1, toSrgb(toLinear(v / 255) * gain))));
+  });
+  for (let i = 0; i < colour.length; i += 4) { for (let k = 0; k < 3; k++) colour[i + k] = tables[k][colour[i + k]]; }
+}
 
 async function loadSet(scans, size, withHeight, colorSlot, detailSlot, meanSlot, maxAnisotropy) {
   const layerBytes = size * size * 4;
@@ -115,6 +129,7 @@ async function loadSet(scans, size, withHeight, colorSlot, detailSlot, meanSlot,
   const detail = new Uint8Array(layerBytes * scans.length);
   await Promise.all(scans.map(async (scan, layer) => {
     const maps = await scanMaps(scan, size, withHeight);
+    if (scan.tone) graded(maps.color, scan.tone);
     const base = layer * layerBytes;
     let r = 0, g = 0, b = 0, n = 0;
     for (let i = 0; i < layerBytes; i += 4) {

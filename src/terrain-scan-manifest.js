@@ -11,17 +11,28 @@
 // A near scan is laid NEAR_TILE metres across, or a whole fraction of that:
 // `tile` is how many times it repeats in one such square, for scans of a
 // smaller patch of ground. `relief` is the depth in metres its height map
-// stands for, `bump` scales its normal map.
+// stands for, `bump` scales its normal map. `tone` is the mean colour (sRGB)
+// a layer is graded to as it is loaded, whichever scan it comes from.
+//
+// The first eight have a CC0 scan of their own in the repository. The rest
+// exist only as Megascans surfaces on the asset site; `fallback` names the
+// shipped scan that stands in for one when the site cannot be reached.
 export const NEAR_TILE = 2.4;
 export const NEAR_SCANS = [
   { id: 'lawn_grass', ambientcg: 'Grass004', use: 'meadow floor: short grass', tile: 1, relief: 0.05, bump: 1.4 },
   { id: 'forest_leaves_03', use: 'woodland floor: leaf litter', tile: 1, relief: 0.04, bump: 1.3 },
   { id: 'forest_ground_04', use: 'bare soil with roots and pebbles', tile: 1, relief: 0.06, bump: 1.3 },
-  { id: 'withered_grass', use: 'dry grassland', tile: 1, relief: 0.05, bump: 1.4 },
+  // last year's grass is straw from any distance; a scan of it in overcast light is a dull olive
+  { id: 'withered_grass', use: 'dry grassland', tile: 1, relief: 0.05, bump: 1.4, tone: [124, 106, 54] },
   { id: 'rock_face_03', use: 'bedrock on steep ground', tile: 1, relief: 0.14, bump: 1.3 },
   { id: 'rocks_ground_02', use: 'scree and stony soil', tile: 1, relief: 0.09, bump: 1.3 },
   { id: 'coast_sand_03', use: 'beach sand', tile: 1, relief: 0.025, bump: 1.2 },
   { id: 'snow_02', use: 'snow', tile: 1, relief: 0.04, bump: 1.2 },
+  { id: 'moss', fallback: 'lawn_grass', use: 'damp woodland floor: moss', tile: 1, relief: 0.04, bump: 1.3 },
+  { id: 'wet_sand', fallback: 'coast_sand_03', use: 'sand the water has just left', tile: 1, relief: 0.012, bump: 1.0 },
+  { id: 'shingle', fallback: 'rocks_ground_02', use: 'pebbles: storm berm and stony shore', tile: 1, relief: 0.07, bump: 1.3 },
+  { id: 'alpine_rock', fallback: 'rock_face_03', use: 'bare ground of the high country', tile: 1, relief: 0.12, bump: 1.3 },
+  { id: 'snow_patches', fallback: 'snow_02', use: 'thawing snow with grass showing through', tile: 1, relief: 0.05, bump: 1.2 },
 ];
 
 export const AERIAL_SCANS = [

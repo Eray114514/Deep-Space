@@ -37,6 +37,9 @@ import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { SURFACE_LAYOUT, SURFACE_ATMOSPHERE_WGSL, SURFACE_LIGHTING_WGSL, surfaceLutUniforms } from './surface-atmosphere-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
+import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
+
+const NEAR_LAYERS = NEAR_SCANS.length;
 
 // Material uniform block U, in declaration order (only what the program reads).
 export const TERRAIN_LAYOUT = [
@@ -62,7 +65,7 @@ export const TERRAIN_LAYOUT = [
   ['uExtraC', 'vec3f'], ['uMistK', 'f32'],
   ['uMistColor', 'vec3f'], ['uMistH', 'f32'],
   ['uScanFrame', 'mat3x3f'], ['uScanPhase', 'array<vec4f, 4>'], ['uScanTile', 'array<vec4f, 4>'],
-  ['uNearMean', 'array<vec3f, 8>'], ['uNearLay', 'array<vec4f, 8>'], ['uAerialMean', 'array<vec3f, 4>'],
+  ['uNearMean', `array<vec3f, ${NEAR_LAYERS}>`], ['uNearLay', `array<vec4f, ${NEAR_LAYERS}>`], ['uAerialMean', 'array<vec3f, 4>'],
   ['uNearReady', 'f32'], ['uAerialReady', 'f32'],
   ...SURFACE_LAYOUT,
 ];
@@ -91,6 +94,8 @@ var<private> gSlopeBreak: f32 = 0.0;
 var<private> gPatch: f32 = 0.0;
 var<private> gShoreWet: f32 = 0.0;
 var<private> gSand: f32 = 0.0;
+var<private> gStrand: f32 = 0.0;         // on a beach, whatever it is made of
+var<private> gShoreStony: f32 = 0.0;     // share of that beach that is stones, not sand
 var<private> gSurfaceRoughness: f32 = 0.82;
 var<private> gNearK: f32 = 0.0;          // how much of the pixel is scanned ground
 var<private> gScanSlope: vec2f = vec2f(0.0);  // scan relief, along the chart's T and B
@@ -107,6 +112,12 @@ const NEAR_ROCK: i32 = 4;
 const NEAR_SCREE: i32 = 5;
 const NEAR_SAND: i32 = 6;
 const NEAR_SNOW: i32 = 7;
+const NEAR_MOSS: i32 = 8;
+const NEAR_WET_SAND: i32 = 9;
+const NEAR_SHINGLE: i32 = 10;
+const NEAR_ALPINE: i32 = 11;
+const NEAR_THAW: i32 = 12;
+const NEAR_LAYERS: i32 = ${NEAR_LAYERS};
 const SCAN_LUMA: vec3f = vec3f(0.2126, 0.7152, 0.0722);
 
 // An aerial scan laid without a repeat: each cell of a hexagonal grid takes
@@ -131,6 +142,24 @@ fn aerialUnrepeated(layer: i32, uv: vec2f, tile: vec2f, dx: vec2f, dy: vec2f) ->
   let a = textureSampleGrad(uAerialColor, uAerialColorSampler, uv + scanHash(cell + vec2f(s, s)), layer, dx, dy).rgb;
   let b = textureSampleGrad(uAerialColor, uAerialColorSampler, uv + scanHash(cell + vec2f(s, 1.0 - s)), layer, dx, dy).rgb;
   let c = textureSampleGrad(uAerialColor, uAerialColorSampler, uv + scanHash(cell + vec2f(1.0 - s, s)), layer, dx, dy).rgb;
+  return a * k.x + b * k.y + c * k.z;
+}
+// The same for a near scan's wide lay. Ten metres of slabs or pebbles laid
+// edge to edge show as rows across a hillside; here no two patches of ground
+// are the same ten metres.
+fn nearUnrepeated(layer: i32, uv: vec2f, tile: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
+  let skewed = mat2x2f(1.0, 0.0, -0.57735027, 1.15470054) * ((uv + tile) * 1.3);
+  let cell = floor(skewed);
+  let f = fract(skewed);
+  let z = 1.0 - f.x - f.y;
+  let s = step(0.0, -z);
+  let s2 = 2.0 * s - 1.0;
+  var k = vec3f(-z * s2, s - f.y * s2, s - f.x * s2);
+  k = k * k * k;
+  k /= k.x + k.y + k.z;
+  let a = textureSampleGrad(uNearColor, uNearColorSampler, uv + scanHash(cell + vec2f(s, s)), layer, dx, dy);
+  let b = textureSampleGrad(uNearColor, uNearColorSampler, uv + scanHash(cell + vec2f(s, 1.0 - s)), layer, dx, dy);
+  let c = textureSampleGrad(uNearColor, uNearColorSampler, uv + scanHash(cell + vec2f(1.0 - s, s)), layer, dx, dy);
   return a * k.x + b * k.y + c * k.z;
 }
 @diagnostic(off, derivative_uniformity)
@@ -295,6 +324,8 @@ struct VOut {
     var landForest = 0.0;
     var canopyPaint = 0.0;       // share of this pixel painted as tree crowns seen from afar
     var landDry = 0.0;
+    var landWet = 0.0;           // rain-fed country: where moss keeps
+    var landHigh = 0.0;          // above the meadows: bare ground of the high country
     if (U.uHasSea > 0.5 && hgt < U.uT0) {
       let t = clamp(1.0 - (U.uT0 - hgt) / U.uSeaDepthSpan, 0.0, 1.0);
       base = U.uSeaC[0];
@@ -375,6 +406,8 @@ struct VOut {
         // litter lies where the trees stand, which is the cover the tree field plants by
         landForest = clamp(smoothstep(0.26, 0.72, vExtra.w) * (1.0 - chill), 0.0, 1.0);
         landDry = clamp(dryW * 0.25 + aridW + chill * 0.6, 0.0, 1.0);
+        landWet = wetW;
+        landHigh = smoothstep(0.50, 0.64, t);
       } else {
         base *= 0.86 + 0.28 * moisture;
         forestW *= 0.85;
@@ -590,6 +623,12 @@ struct VOut {
       let strand = (1.0 - smoothstep(upperBeach * 0.48, upperBeach, shoreHeight))
         * smoothstep(-34.0, -9.0, shoreHeight);
       gSand = strand * (1.0 - rocky);
+      gStrand = strand;
+      // An exposed or steeper shore is a beach of stones; a sandy one keeps a
+      // berm of them along its top, where storms throw what they carry.
+      let berm = smoothstep(upperBeach * 0.30, upperBeach * 0.52, shoreHeight)
+        * smoothstep(0.36, 0.58, gravel + (exposure - 0.5) * 0.3);
+      gShoreStony = max(rocky, berm * 0.85);
       let sand = U.uLandC[0] * vec3f(1.05, 1.01, 0.91) * (0.82 + gravel * 0.36);
       let outcrop = U.uRockC * (0.60 + 0.54 * gravel);
       base = mix(base, mix(sand, outcrop, rocky), strand * 0.86);
@@ -711,46 +750,90 @@ struct VOut {
       let ground = (1.0 - rockW) * (1.0 - screeW);
       let patchField = triDetail(terrainDetailPosition(), w, U.uTerrainDomains[5], 1) * 0.6
         + terrainField(vLocalPos * 0.034 + 1.7) * 0.4;
-      var lw: array<f32, 8>;
+      var lw: array<f32, NEAR_LAYERS>;
+      // The palette knows the meadow, not the straw and bare earth this lays
+      // in it: of those two layers, the share that is such a patch.
+      var patchDry = 0.0;
+      var patchSoil = 0.0;
       lw[NEAR_ROCK] = rockW;
       lw[NEAR_SCREE] = screeW;
+      // Sand the sea has just left, and the sand under it, is the damp kind.
+      let dampSand = 1.0 - smoothstep(0.10, 0.85, hgt - U.uT0 + (patchField - 0.5) * 0.3);
       if (underwater) {
-        lw[NEAR_SAND] = ground * 0.7;
-        lw[NEAR_SCREE] += ground * 0.3;
+        // off a beach the bed is what the beach is; further out, sand with stony reaches
+        let stones = ground * mix(0.3, gShoreStony, gStrand);
+        lw[NEAR_WET_SAND] = ground - stones;
+        lw[NEAR_SHINGLE] = stones * gStrand;
+        lw[NEAR_SCREE] += stones * (1.0 - gStrand);
       } else if (U.uEarthLike > 0.5) {
-        let veg = ground * (1.0 - gSand);
+        let beach = ground * gStrand;
+        let veg = ground - beach;
         // Under an open wood the floor is turf with drifts of litter; only a
-        // close stand buries it.
+        // close stand buries it. Moss keeps to the damp of a wood: more of it
+        // in wet country and on the slope that faces away from the sun's path.
         let litter = landForest * smoothstep(0.30, 0.62, patchField * 0.55 + landForest * 0.5);
-        let open = veg * (1.0 - litter);
+        let poleward = (vec3f(0.0, 1.0, 0.0) - nd * nd.y) * sign(nd.y);
+        let shaded = clamp(dot(faceN, poleward) * 4.0, -1.0, 1.0);
+        let mossField = terrainField(vLocalPos.zxy * 0.071 + 4.3) * 0.65 + terrainField(vLocalPos * 0.31 + 8.1) * 0.35;
+        let moss = landForest * smoothstep(0.50, 0.66, mossField + landWet * 0.22 + shaded * 0.10 + landForest * 0.06);
+        // Above the meadows the ground is broken rock with thin grass in its hollows.
+        let high = veg * smoothstep(0.35, 0.65, landHigh + (patchField - 0.5) * 0.5);
+        let low = veg - high;
+        let open = low * (1.0 - litter) * (1.0 - moss);
         let green = open * (1.0 - landDry);
-        let soil = clamp(smoothstep(0.60, 0.74, patchField) * 0.7 + (1.0 - gMeadow) * 0.3, 0.0, 1.0);
-        lw[NEAR_SAND] = ground * gSand;
-        lw[NEAR_LITTER] = veg * litter;
-        lw[NEAR_DRY] = open * landDry;
+        // Where a meadow's sward thins, what shows is last year's grass lying
+        // flat, straw from any distance; earth is bare only in the middle of
+        // the widest gaps and where little grows at all.
+        let thatch = smoothstep(0.56, 0.70, patchField);
+        let soil = clamp(smoothstep(0.76, 0.90, patchField) * 0.7 + (1.0 - gMeadow) * 0.3 * (1.0 - landHigh), 0.0, 1.0);
+        let sand = beach * (1.0 - gShoreStony);
+        lw[NEAR_SAND] = sand * (1.0 - dampSand);
+        lw[NEAR_WET_SAND] = sand * dampSand;
+        lw[NEAR_SHINGLE] = beach * gShoreStony;
+        lw[NEAR_LITTER] = low * litter * (1.0 - moss * 0.6);
+        lw[NEAR_MOSS] = low * moss * (1.0 - litter * 0.4);
+        lw[NEAR_ALPINE] = high * 0.68;
+        let straw = green * thatch * (1.0 - soil);
+        lw[NEAR_DRY] = open * landDry + high * 0.32 + straw;
         lw[NEAR_SOIL] = green * soil;
-        lw[NEAR_TURF] = green * (1.0 - soil);
+        patchDry = straw / max(lw[NEAR_DRY], 1e-4);
+        patchSoil = 1.0;
+        lw[NEAR_TURF] = green * (1.0 - thatch) * (1.0 - soil);
         sward = lw[NEAR_TURF] * (1.0 - gSnowW);
       } else {
         let stony = smoothstep(0.35, 0.65, patchField) * 0.6;
         lw[NEAR_SCREE] += ground * stony;
         lw[NEAR_SOIL] = ground * (1.0 - stony);
       }
-      for (var i = 0; i < 7; i++) { lw[i] *= 1.0 - gSnowW; }
-      lw[NEAR_SNOW] = gSnowW;
+      // Snow does not end at a line: below the unbroken snow lies a belt where
+      // it has thawed to patches and the grass shows through.
+      let snowLies = smoothstep(0.04, 0.34, gSnowW);
+      let snowDeep = mix(1.0, smoothstep(0.52, 0.86, gSnowW), U.uEarthLike);
+      for (var i = 0; i < NEAR_LAYERS; i++) { lw[i] *= 1.0 - snowLies; }
+      lw[NEAR_SNOW] = snowLies * snowDeep;
+      lw[NEAR_THAW] = snowLies * (1.0 - snowDeep);
+      // How bright the palette takes each layer's ground to be. A patch in a
+      // meadow is lit as the turf about it is, and so keeps its own brightness
+      // beside it: straw paler than the green, not the green's dark in brown.
+      var lumaOf: array<f32, NEAR_LAYERS>;
+      for (var i = 0; i < NEAR_LAYERS; i++) { lumaOf[i] = dot(max(U.uNearMean[i], vec3f(0.02)), SCAN_LUMA); }
+      lumaOf[NEAR_DRY] = mix(lumaOf[NEAR_DRY], lumaOf[NEAR_TURF], patchDry);
+      lumaOf[NEAR_SOIL] = mix(lumaOf[NEAR_SOIL], lumaOf[NEAR_TURF], patchSoil);
       if (farK > 0.001 && !underwater) {
         var hue = vec3f(0.0);
         var sum = 0.0;
         var share = 0.0;
-        for (var i = 0; i < 8; i++) {
+        var taken = 0.0;
+        for (var i = 0; i < NEAR_LAYERS; i++) {
           // from above a wood shows its crowns; its floor shows only along the ground
-          let seen = lw[i] * select(0.85, mix(0.2, 0.8, grazing), i == NEAR_LITTER);
+          let seen = lw[i] * select(0.85, mix(0.2, 0.8, grazing), i == NEAR_LITTER || i == NEAR_MOSS);
           hue += U.uNearMean[i] * seen;
+          taken += lumaOf[i] * seen;
           share += seen;
           sum += lw[i];
         }
         hue /= max(share, 1e-4);
-        let lit = dot(diffuseColor.rgb, SCAN_LUMA) / max(dot(hue, SCAN_LUMA), 0.02);
+        let lit = dot(diffuseColor.rgb, SCAN_LUMA) / max(taken / max(share, 1e-4), 0.02);
         // what is painted as crowns is not ground, and keeps the crowns' colour
         diffuseColor = vec4f(mix(diffuseColor.rgb, hue * clamp(lit, 0.6, 1.5),
           farK * share / max(sum, 1e-4) * (1.0 - canopyPaint)), diffuseColor.a);
@@ -766,6 +849,7 @@ struct VOut {
       let wideUv = vec2f(-qw.y, qw.x);
       let wideX = vec2f(-scanDx.y, scanDx.x) * U.uScanPhase[1].w;
       let wideY = vec2f(-scanDy.y, scanDy.x) * U.uScanPhase[1].w;
+      let wideTile = vec2f(-U.uScanTile[1].y, U.uScanTile[1].x);
       let wideK = smoothstep(5.0, 26.0, viewDist) * 0.7;
       // Steep faces take the rock from the side instead of smearing it downhill.
       let alongT = abs(dot(faceN, U.uScanFrame[0])) > abs(dot(faceN, U.uScanFrame[1]));
@@ -778,7 +862,7 @@ struct VOut {
       // along the line of sight, so blades and stones hide what lies behind
       // them, and again towards the sun, so they shade what lies beside them.
       var lead = 0;
-      for (var i = 1; i < 8; i++) { if (lw[i] > lw[lead]) { lead = i; } }
+      for (var i = 1; i < NEAR_LAYERS; i++) { if (lw[i] > lw[lead]) { lead = i; } }
       let reliefK = 1.0 - smoothstep(6.0, 15.0, viewDist);
       var sink = vec2f(0.0);        // how far the ground is seen displaced, in base tiles
       if (reliefK > 0.01 && !underwater) {
@@ -820,9 +904,9 @@ struct VOut {
         }
       }
 
-      var col: array<vec4f, 8>;
+      var col: array<vec4f, NEAR_LAYERS>;
       var best = 0.0;
-      for (var i = 0; i < 8; i++) {
+      for (var i = 0; i < NEAR_LAYERS; i++) {
         if (lw[i] < 0.004) { lw[i] = 0.0; continue; }
         let repeats = U.uNearLay[i].x;
         var c = textureSampleGrad(uNearColor, uNearColorSampler, (q.xy + sink) * repeats, i, qx.xy * repeats, qy.xy * repeats);
@@ -830,7 +914,7 @@ struct VOut {
           c = mix(c, textureSampleGrad(uNearColor, uNearColorSampler, sideUv, i, sideX, sideY), sideK);
         }
         if (wideK > 0.01) {
-          let far = textureSampleGrad(uNearColor, uNearColorSampler, wideUv, i, wideX, wideY);
+          let far = nearUnrepeated(i, wideUv, wideTile, wideX, wideY);
           c = vec4f(mix(c.rgb, far.rgb, wideK), mix(c.a, far.a, wideK * 0.5));
         }
         col[i] = c;
@@ -838,24 +922,24 @@ struct VOut {
         best = max(best, lw[i]);
       }
       var total = 0.0;
-      for (var i = 0; i < 8; i++) {
+      for (var i = 0; i < NEAR_LAYERS; i++) {
         lw[i] = max(lw[i] - (best - 0.16), 0.0);
         total += lw[i];
       }
       var albedo = vec3f(0.0);
       var ratio = vec3f(0.0);
-      var meanMix = vec3f(0.0);
+      var taken = 0.0;
       var stand = 0.0;
       var detail = vec4f(0.0);
       var relief = vec2f(0.0);
-      for (var i = 0; i < 8; i++) {
+      for (var i = 0; i < NEAR_LAYERS; i++) {
         if (lw[i] <= 0.0) { continue; }
         let k = lw[i] / total;
         let mean = max(U.uNearMean[i], vec3f(0.02));
         albedo += col[i].rgb * k;
         stand += col[i].a * k;
         ratio += col[i].rgb / mean * k;
-        meanMix += mean * k;
+        taken += lumaOf[i] * k;
         let lay = U.uNearLay[i];
         var d = textureSampleGrad(uNearDetail, uNearDetailSampler, (q.xy + sink) * lay.x, i, qx.xy * lay.x, qy.xy * lay.x);
         if (i == NEAR_ROCK && sideK > 0.01) {
@@ -871,7 +955,7 @@ struct VOut {
       let tinted = palette * clamp(ratio, vec3f(0.25), vec3f(2.6));
       // On an Earth-like world the scan's own colour is the truth up close;
       // its brightness still follows the palette, which carries the shading.
-      let truth = albedo * clamp(dot(palette, SCAN_LUMA) / max(dot(meanMix, SCAN_LUMA), 0.02), 0.6, 1.5);
+      let truth = albedo * clamp(dot(palette, SCAN_LUMA) / max(taken, 0.02), 0.6, 1.5);
       let trueK = U.uEarthLike * 0.85;
       // What stands proud catches the light and what lies between is in its
       // shade; the scan's own occlusion map is too gentle to say so.
