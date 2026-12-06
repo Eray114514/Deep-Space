@@ -597,13 +597,17 @@ export class Planet extends TerrainHeightField {
     if (p.blotch) {
       const b = this.nD.billow(x - 17, y + 5, z, 5.5, 3, 0.5, 2.1, maxFreq);
       out.y = smoothstep(0.18, 0.5, b) * 0.7;
+    } else if (this.type === 'lush' || this.type === 'ocean') {
+      // a temperate world has no blotches: the slot says how far the ground
+      // is rainforest floor, for the ground shader
+      out.y = this.rainforestAt(dir, h);
     }
     if (p.stripes) {
       const d = x * this.stripeAxis.x + y * this.stripeAxis.y + z * this.stripeAxis.z;
       out.z = Math.sin(d * this.stripeFreq + this.nA.noise(x * 4, y * 4, z * 4) * 1.9) * 0.5 + 0.5;
     } else if (this.type === 'lush' || this.type === 'ocean') {
       // a temperate world has no stripes: the slot carries the depth of its grass
-      out.z = this.swardDepth(dir, maxFreq);
+      out.z = this.rainSward(this.swardDepth(dir, maxFreq), out.y);
     }
     if (this.liquid === 'lava') {
       const f = 1 - smoothstep(this.seaLevel + 2, this.seaLevel + this.hAmp * 0.22, h);
@@ -813,6 +817,11 @@ export class Planet extends TerrainHeightField {
     return clamp(0.5 + d, 0, 1);
   }
 
+  // Nothing goes to seed and pales in a rainforest: its grass stays short and green.
+  rainSward(depth, rain) {
+    return depth - rain * Math.max(0, depth - 0.42);
+  }
+
   woodlandCover(dir, landT, moisture, maxFreq) {
     const margin = Math.min((landT - 0.05) / 0.03, (0.45 - landT) / 0.045, (moisture - 0.14) / 0.075);
     const broad = this.R / 1300, fine = this.R / 240;
@@ -861,6 +870,8 @@ export class Planet extends TerrainHeightField {
   // own noise, and the forest thins out of it upslope and into drier country.
   rainforestAt(dir, h, sampledMoisture) {
     if (this.type !== 'lush' && this.type !== 'ocean') return 0;
+    // the belt's wandering edge never reaches this far: spare the noise
+    if (Math.abs(dir.y) > 0.38) return 0;
     const lat = Math.abs(dir.y) + this.nD.noise(dir.x * 3.1 + 40, dir.y * 3.1 - 8, dir.z * 3.1 + 17) * 0.07;
     const warm = 1 - smoothstep(0.2, 0.3, lat);
     if (warm <= 0) return 0;

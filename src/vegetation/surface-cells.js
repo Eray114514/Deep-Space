@@ -237,7 +237,9 @@ function describe(p,cell,field) {
   words[3]=seed;
   dx.toArray(data,4); dy.toArray(data,8);
   corners[3].sub(origin).sub(dx).sub(dy).toArray(data,12);
-  data[7]=Math.min(1,(grass[biome]||0)/400*area);
+  // Rainforest floor (0..1): little grass grows under it, and what does is deep green.
+  const rain=!wood && !shrub && temperate ? p.rainforestAt(centre,h) : 0;
+  data[7]=Math.min(1,(grass[biome]||0)/400*area)*(1-0.6*rain);
   data[11]=(shrubs[biome]||0)*area;
   if (shrub) {
     // Scrub grows in thickets with open ground between, not evenly.
@@ -250,7 +252,10 @@ function describe(p,cell,field) {
   centre.toArray(data,16); data[19]=cover;
   // A tree cell has no grass or shrubs: those two slots hold the grove bits.
   if (wood) { words[7]=groveLow; words[11]=groveHigh; data[20]=openDensity*area; }
-  if (!wood && !shrub) p.colorAt(centre,h,0.08,64,tint).lerp(p.flora.grassTint,0.44).toArray(data,20);
+  if (!wood && !shrub) {
+    p.colorAt(centre,h,0.08,64,tint).lerp(p.flora.grassTint,0.44).toArray(data,20);
+    data[20]*=1-0.36*rain; data[21]*=1-0.10*rain; data[22]*=1-0.38*rain;
+  }
   data[23]=biome==='forest' ? 0.7 : biome==='slime' || biome==='weird' ? 0 : 0.9;
   if (wood) speciesThresholds(p,centre,cover,p.landT(h),data);
   // A grass cell has no shrubs, trees or species split: those four slots
@@ -258,7 +263,8 @@ function describe(p,cell,field) {
   // neighbouring cells agree. Under a forest it stays low.
   if (!wood && !shrub) for (let j=0;j<4;j++) {
     direction(face,x+(j&1),y+(j>>1),n,dir);
-    data[11+4*j]=p.swardDepth(dir)*(biome==='forest' ? 0.55 : 1);
+    const depth=p.swardDepth(dir)*(biome==='forest' ? 0.55 : 1);
+    data[11+4*j]=rain>0 ? p.rainSward(depth,p.rainforestAt(dir,h)) : depth;
   }
   return {origin,data,seed};
 }

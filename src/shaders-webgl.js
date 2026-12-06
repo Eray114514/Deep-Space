@@ -570,6 +570,8 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
               // wet country is deeper and bluer-green, dry country warmer
               float wetW = smoothstep(0.46, 0.7, moisture);
               base = mix(base, base * vec3(0.72, 0.9, 0.78), wetW * 0.6);
+              // rainforest ground: darker, a deeper green
+              base = mix(base, base * vec3(0.60, 0.86, 0.58), vExtra.y * 0.7);
             } else {
               base *= 0.86 + 0.28 * moisture;
               forestW *= 0.85;
@@ -597,7 +599,8 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
                 + fine * ((crown - 0.5) * 0.86 + lit * 1.6 * sunlight));
               base = mix(base, leaves, canopyCover * gaps);
             }
-            base = mix(base, uBlotchC, vExtra.y * vertexFieldFade);
+            // (on a temperate world the slot is the rainforest, not a blotch)
+            base = mix(base, uBlotchC, vExtra.y * vertexFieldFade * (1.0 - uEarthLike));
             if (uStripeK > 0.001) base = mix(base,
               mix(uStripeA, uStripeB, vExtra.z), uStripeK * vertexFieldFade);
             if (uExtraMode > 2.5) base *= 1.0
