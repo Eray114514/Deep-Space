@@ -686,7 +686,9 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
   // trunk sees a fifth of the sky a treetop does, and what does come down has
   // been through leaves and is green. ht is 0 at the root, 1 at the top.
   let cover = s.cover;
-  let ht = s.ht;
+  // (measured against the canopy round the tree, where that is not its own
+  // height: U.uTreeLod.w, for a rainforest's emergents and its palms)
+  let ht = min(s.ht / select(1.0, U.uTreeLod.w, U.uTreeLod.w > 0.0), 1.0);
   let upK = s.upK;
   let skyOpen = mix(1.0, mix(0.52, 1.0, smoothstep(0.3, 0.95, ht)), cover);
   let underLeaves = cover * (1.0 - skyOpen);

@@ -326,7 +326,11 @@ export class MeshBuilder {
 //   barkRect, tileAround, tileAlong   a strip of an atlas, for the shrub }
 // The foot of the trunk spreads into roots: a few ridges of unequal strength
 // that widen down to the ground and go on widening under it. Normals are those
-// of the surface as built, roots and swellings included.
+// of the surface as built, roots and swellings included. A habit may shape
+// them (trunk.roots): `height` in metres they climb the bole, `swell` how far
+// the bole thickens between them, `sharp` how thin a ridge is (above 1, a
+// plank buttress) and `sides` the facets round the trunk its near level needs
+// to show that.
 const ROOT_DEPTH = 1.5;
 export function meshWood(builder, plant, habit, lod, seed) {
   const { stems } = plant;
@@ -336,7 +340,9 @@ export function meshWood(builder, plant, habit, lod, seed) {
     order.push(index);
   });
   order.sort((a, b) => (a === 0 ? -1 : b === 0 ? 1 : stems[b].radii[0] - stems[a].radii[0] || a - b));
-  const zone = Math.min(2.2, Math.max(0.5, habit.trunk.radius * 4.5));
+  const rootShape = habit.trunk.roots || {};
+  const zone = rootShape.height ?? Math.min(2.2, Math.max(0.5, habit.trunk.radius * 4.5));
+  const swell = rootShape.swell ?? 0.3;
   // the roots: where round the foot each leaves, and how strongly
   const rootHash = (k) => { const x = Math.sin((seed % 9973) * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };
   const rootCount = 4 + Math.floor(rootHash(0) * 3.99);
@@ -344,7 +350,7 @@ export function meshWood(builder, plant, habit, lod, seed) {
     at: (k + 0.15 + 0.7 * rootHash(k * 3 + 1)) / rootCount * Math.PI * 2,
     strength: 0.45 + 0.75 * rootHash(k * 3 + 2),
   }));
-  const rootPower = 2 + rootCount * 0.9;
+  const rootPower = (2 + rootCount * 0.9) * (rootShape.sharp ?? 1);
   const ridge = (theta) => {
     let best = 0;
     for (const root of roots) {
@@ -370,6 +376,7 @@ export function meshWood(builder, plant, habit, lod, seed) {
     }
     if (keep.length < 2) continue;
     let sides = lod.sides(r0, index === 0);
+    if (index === 0 && lod.lumps && rootShape.sides) sides = Math.max(sides, rootShape.sides);
     const around = 2 * Math.PI * r0;
     const tile = lod.bark ? lod.bark.width : lod.tileAround;
     const wraps = Math.max(1, Math.min(sides, Math.round(around / tile)));
@@ -405,7 +412,7 @@ export function meshWood(builder, plant, habit, lod, seed) {
         const theta = (m / sides) * Math.PI * 2;
         const c = Math.cos(theta), sn = Math.sin(theta);
         const root = fl > 0.004 || foot > 0.004 ? ridge(theta) : 0;
-        const buttress = 1 + fl * (0.3 + 1.1 * root) + foot * root;
+        const buttress = 1 + fl * (swell + 1.1 * root) + foot * root;
         let lump = 1;
         if (thick > 0) {
           lump = 1 + thick * (0.075 * fbm3(c * 1.3, distance * 0.9 + bulge0, sn * 1.3, 3, 97)

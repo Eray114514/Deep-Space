@@ -23,6 +23,9 @@
 // buildTreeSpecies grows what every renderer needs at once: the first mature
 // tree of the two commonest species, and the shrub. treeEntries grows the
 // rest for the tree field, when it is asked for.
+//
+// A temperate world with a rainforest (planet.rainforestAt) grows three more
+// species for it, after the four of its temperate woods: RAIN_TREES.
 
 import * as THREE from 'three';
 import { makeRng } from '../rng.js';
@@ -66,6 +69,51 @@ const DEFAULT_TREES = [
 ];
 const ALIEN = new Set(['toxic', 'exotic']);
 
+// The trees of a rainforest, in the order of their species index from
+// RAIN_KIND up: the emergent that stands a storey over everything else, the
+// broadleaf that makes the canopy, and the palm of the gaps, the edges and the
+// shade. `share` is of the rainforest's trees inside a wood and outside one;
+// `sort` are the same as thresholds on a tree's roll, which the tree field
+// (vegetation-placement-wgsl.js) and surface-cells.js both sort by.
+export const RAIN_KIND = 4;
+const RAIN_SHARE = { kapok: [0.055, 0], fig: [0.785, 0.4], palm: [0.16, 0.6] };
+export const RAIN_TREES = {
+  names: Object.keys(RAIN_SHARE),
+  sort: [0, 1].map((where) => {
+    const [first, second] = Object.values(RAIN_SHARE).map((share) => share[where]);
+    return [first, first + second];
+  }),
+  // A rainforest tree varies less in size than a temperate one: the canopy is
+  // one storey and the emergents another, not every height between.
+  scale: [0.86, 1.14],
+  // How far up each the canopy round it stands, as a share of its own height:
+  // an emergent's crown is clear of it in the sun, a palm is wholly under it.
+  storey: { kapok: 0.6, palm: 2.2 },
+};
+// The individuals of a rainforest species differ a little in the green of
+// their leaves (hue, saturation, lightness for each after the first): its
+// canopy is one species nearly everywhere, and is still not one colour.
+const RAIN_VARIANT_TONE = [[-0.014, -0.05, 0.012], [0.01, 0.03, -0.01]];
+
+// Whether a temperate world has rainforest enough to grow its trees for: a
+// spread of places along the warm belt, counted where they are wooded lowland
+// in the wet.
+function hasRainforest(planet) {
+  if (!planet.rainforestAt || !planet.woodlandCover || (planet.type !== 'lush' && planet.type !== 'ocean')) return false;
+  const dir = new THREE.Vector3();
+  let found = 0;
+  for (let i = 0; i < 480 && found < 4; i++) {
+    const y = ((i * 0.6180339887) % 1 * 2 - 1) * 0.3, a = i * 2.399963, r = Math.sqrt(1 - y * y);
+    dir.set(Math.cos(a) * r, y, Math.sin(a) * r);
+    const h = planet.height(dir, planet.fullMaxFreq);
+    if (planet.hasLiquid && h < planet.seaLevel + 0.6) continue;
+    const moisture = planet.landMoisture(dir);
+    if (planet.rainforestAt(dir, h, moisture) < 0.6) continue;
+    if (planet.woodlandCover(dir, planet.landT(h), moisture, planet.fullMaxFreq) > 0.4) found++;
+  }
+  return found >= 4;
+}
+
 // Stage bits, and which trees of each species are grown: [habit stage, the
 // stages of life it stands for, how many individuals]. A world's commonest
 // tree gets the most individuals. `lean` is the short list of a low-end machine.
@@ -76,11 +124,18 @@ const ROSTER = {
     [['tall', 1, 2], ['mid', 2, 1], ['young', 4, 1]],
     [['tall', 1, 2], ['mid', 2, 1], ['young', 4, 1]],
     [['tall', 1, 2], ['mid', 2, 1], ['young', 4, 1]],
+    // the rainforest's: emergent, canopy, palm
+    [['tall', 1, 2], ['mid', 6, 1]],
+    [['tall', 1, 2], ['mid', 2, 1], ['young', 4, 1]],
+    [['tall', 3, 1], ['young', 4, 1]],
   ],
   lean: [
     [['tall', 1, 1], ['mid', 6, 1]],
     [['tall', 7, 1]],
     [['tall', 3, 1], ['young', 4, 1]],
+    [['tall', 7, 1]],
+    [['tall', 7, 1]],
+    [['tall', 1, 1], ['mid', 6, 1]],
     [['tall', 7, 1]],
   ],
 };
@@ -93,6 +148,8 @@ export const STAGE_SHARE = { open: [0.66, 0.2, 0.14], wood: [0.74, 0.16, 0.10] }
 const BARK_TONE = {
   oak: [0.105, 1], ash: [0.11, 1], willow: [0.12, 1], pine: [0.095, 1], birch: [0.26, 0.35], beech: [0.165, 0.7],
   fir: [0.105, 0.8], ringed: [0.15, 1],
+  // a kapok's bole is pale grey whatever it stands on
+  smooth: [0.2, 0.4],
 };
 // What the old painted atlas and its gain made of a bark tint: the shrub's
 // stems still go that way (BARK_TONE above is for bark in the bark arrays).
@@ -105,6 +162,10 @@ const LEAF_TONE = {
   oak: [0, 0, 0, 0.16], ash: [1, 0, 0, 0.165], beech: [0.35, -0.014, 0.05, 0.185],
   birch: [0.8, -0.034, 0.02, 0.2], aspen: [1, -0.02, 0, 0.19], pine: [0.2, 0.03, -0.08, 0.125],
   willow: [0.7, -0.024, -0.02, 0.18], frond: [0, 0, 0, 0.17],
+  // A rainforest is a deeper, more saturated green than a temperate wood, and
+  // darker: its canopy most of all, the emergents over it a little lighter,
+  // its palms a yellower green.
+  kapok: [0.5, -0.012, 0.08, 0.172], fig: [0.15, 0.016, 0.14, 0.128], palm: [0.5, -0.02, 0.12, 0.165],
 };
 
 // Solstice's leaf colour variants (linear albedo), deep green to the first
@@ -116,6 +177,9 @@ const VARIANTS = {
   broadleaf: BROAD, ash: BROAD, oak: BROAD, round: ROUND, aspen: ROUND, birch: ROUND,
   needle: [[0.022, 0.050, 0.020], [0.030, 0.062, 0.030], [0.040, 0.075, 0.045], [0.060, 0.085, 0.030]],
   frond: [[0.062, 0.115, 0.024], [0.085, 0.140, 0.028], [0.115, 0.165, 0.036], [0.230, 0.205, 0.045]],
+  // evergreen: deep greens and the paler green of a new flush, no autumn in it
+  tropical: [[0.034, 0.080, 0.018], [0.048, 0.100, 0.021], [0.066, 0.122, 0.025], [0.110, 0.160, 0.034]],
+  palmate: [[0.045, 0.092, 0.019], [0.062, 0.114, 0.022], [0.084, 0.136, 0.027], [0.130, 0.170, 0.036]],
 };
 function variantMultipliers(kind, weights) {
   const set = VARIANTS[kind] || VARIANTS.broadleaf;
@@ -552,6 +616,20 @@ export function estimateCanopyColor(palette) {
     (a.b + b.b) * 0.5 * CROWN_OF_LEAF[2]);
 }
 
+// What a rainforest tree's crown seen from overhead weighs in the colour of
+// the whole: its share of the trees times the ground its crown covers (the
+// palms stand under the others).
+const RAIN_CANOPY_WEIGHT = { kapok: 0.055 * 2.1, fig: 0.785, palm: 0.16 * 0.05 };
+const RAIN_CROWN_OF_LEAF = [0.45, 0.46, 0.24];
+
+// The same for a rainforest, which is its canopy tree and a few emergents.
+// treeEntries replaces it with the measured colour when it grows them.
+export function estimateRainCanopyColor(palette) {
+  const a = leafColorOf('fig', 0, palette, false), b = leafColorOf('kapok', 0, palette, false);
+  return new THREE.Color(...[a.r * 0.87 + b.r * 0.13, a.g * 0.87 + b.g * 0.13, a.b * 0.87 + b.b * 0.13]
+    .map((v, k) => v * RAIN_CROWN_OF_LEAF[k]));
+}
+
 // The colour of one species' lit leaves on this planet.
 function leafColorOf(name, index, palette, alien) {
   const [second, turn, saturation, reflectance] = LEAF_TONE[name] || LEAF_TONE.oak;
@@ -567,7 +645,12 @@ function entryOf(trees, kind, group, stage, variant) {
     const rng = makeRng(`${trees.seed}:tree-v3:${kind.name}:${stage}:${variant}`);
     // one horizon level a species, drawn for every tree of it (treeEntries)
     const impostor = variant === 0 && group === 0 ? kind.index * 3 : -1;
-    const entry = growSpecies(kind.name, stage, rng, kind.colors, kind.index, impostor);
+    let colors = kind.colors;
+    if (kind.rain && variant > 0) {
+      const tone = RAIN_VARIANT_TONE[(variant - 1) % RAIN_VARIANT_TONE.length];
+      colors = { ...colors, leaf: colors.leaf.clone().offsetHSL(...tone) };
+    }
+    const entry = growSpecies(kind.name, stage, rng, colors, kind.index, impostor);
     Object.assign(entry, { kind: kind.index, variant, atlas: trees.atlas });
     const mean = trees.atlas.userData.cellMean[entry.cell];
     entry.crown.color = entry.crown.tint.map((v, k) => +(v * mean[k]).toFixed(4));
@@ -593,10 +676,20 @@ export function buildTreeSpecies(planet, palette, { names: wanted = null } = {})
       colors: { bark: palette.trunk.clone(), barkTint: alien ? 0.85 : 0.3, leaf: leafColorOf(name, index, palette, alien) },
     };
   });
+  // the rainforest's own, where the world has one (a tool that chooses the species gets none)
+  const rain = !wanted && palette.crownRain && hasRainforest(planet);
+  if (rain) RAIN_TREES.names.forEach((name, k) => {
+    kinds[RAIN_KIND + k] = {
+      index: RAIN_KIND + k, name, share: RAIN_SHARE[name], rain: true, storey: RAIN_TREES.storey[name] || 1,
+      colors: { bark: palette.trunk.clone(), barkTint: 0.3, leaf: leafColorOf(name, k, palette, false) },
+    };
+  });
   const atlas = createTreeAtlas(planet.intSeed | 0);
-  for (const kind of kinds) paintSprig(atlas, kind.index, speciesByName(kind.name).leaves.card);
+  for (const kind of kinds) if (kind) paintSprig(atlas, kind.index, speciesByName(kind.name).leaves.card);
   paintSprig(atlas, CELL_SHRUB, speciesByName('bush').leaves.card);
-  const trees = { seed: planet.seed, kinds, atlas, grown: new Map(), entries: null };
+  const trees = { seed: planet.seed, kinds, atlas, grown: new Map(), entries: null,
+    // the colour of the rainforest from above, for the ground painted as its canopy
+    rain: rain ? { canopy: palette.crownRain } : null };
   // the first mature tree of the two commonest species
   trees.species = kinds.slice(0, 2).map((kind) => entryOf(trees, kind, 0, 'tall', 0));
   trees.shrub = growSpecies('bush', 'tall', makeRng(planet.seed + ':tree-v3:bush'), {
@@ -623,6 +716,7 @@ export function treeEntries(trees, detail = 'full') {
     trees.detail = detail;
     trees.entries = [];
     for (const kind of trees.kinds) {
+      if (!kind) continue;
       (plan[kind.index] || [['tall', 7, 1]]).forEach(([stage, stages, count], group) => {
         const life = STAGES.reduce((sum, _, bit) => sum + (stages >> bit & 1 ? Math.max(STAGE_SHARE.open[bit], STAGE_SHARE.wood[bit]) : 0), 0);
         for (let variant = 0; variant < count; variant++) {
@@ -641,6 +735,18 @@ export function treeEntries(trees, detail = 'full') {
       const at = (bit) => trees.entries[entryFor(trees, entry.kind, bit, 0)];
       entry.stageScale = [at(1).lodWidth / entry.lodWidth, at(2).lodWidth / entry.lodWidth,
         at(1).height / entry.height, at(2).height / entry.height];
+    }
+    if (trees.rain) {
+      // the far canopy of the rainforest takes the colour of the trees that were grown
+      const sum = [0, 0, 0];
+      let weight = 0;
+      for (const entry of trees.entries) {
+        if (!trees.kinds[entry.kind].rain || !entry.geometries.horizon) continue;
+        const w = RAIN_CANOPY_WEIGHT[entry.name] || 0;
+        for (let k = 0; k < 3; k++) sum[k] += entry.crown.color[k] * w;
+        weight += w;
+      }
+      if (weight > 0) trees.rain.canopy.setRGB(sum[0] / weight, sum[1] / weight, sum[2] / weight);
     }
     trees.buildMs = (globalThis.performance?.now() ?? 0) - started;
   }

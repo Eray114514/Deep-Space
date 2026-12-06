@@ -6,6 +6,7 @@ import { SurfaceCells } from './surface-cells.js';
 import { fieldFootprints } from './plant-footprints.js';
 import { vegetationDisturbance } from './disturbance.js';
 import { fieldSpecies } from './field-species.js';
+import { RAIN_KIND } from './tree-species.js';
 import { VegetationFrame } from '../vegetation-frame.js';
 import { makeRng } from '../rng.js';
 import { buildMeadowPatch, matchMeadowColor, meadowBreed } from './procgen/meadow.js';
@@ -27,6 +28,9 @@ function publish(field,mesh,camera,kind,density,index=0) {
   const cells=field.prefix(reach[tier],camera);
   const source=mesh.plantField??={field,kind,stride,index};
   source.count=cells*stride*stride; source.density=density;
+  // a mesh of rainforest trees has nothing to draw where no cell this near has
+  // rainforest in it, nor a temperate one in the heart of a rainforest
+  if (kind===1 && ((index&15)>=RAIN_KIND ? field.rainFirst : field.temperateFirst)>=cells) source.count=0;
   // The resident CPU mesh only describes the vertex layout. Its instance
   // count gates collection; the GPU writes the actual count into indirect args.
   mesh.count=Number(source.count>0);
@@ -162,7 +166,9 @@ export class GpuFarFlora extends FarFlora {
     const lodScale=f.treeLodScale, lens=(f.focalScale||1)/TREE_LOD.ref;
     for (const {tier,meshes} of this.tiers) for (const m of meshes) {
       // the level's reach and the lens, for the material's hand-over (vegetation-visibility.js has the same)
-      m.userData.treeLod.set(tier.lo*lodScale,Number.isFinite(tier.hi) ? tier.hi*lodScale : 1e9,lens,0);
+      // ...and how far up its trees the canopy round them stands (an emergent's crown is clear of it)
+      m.userData.treeLod.set(tier.lo*lodScale,Number.isFinite(tier.hi) ? tier.hi*lodScale : 1e9,lens,
+        planet.flora?.trees?.kinds[m.userData.treePick&15]?.storey || 1);
       publish(f,m,camera,1,this.density,m.userData.treePick);
     }
   }
