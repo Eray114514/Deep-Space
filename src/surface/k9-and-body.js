@@ -4411,7 +4411,11 @@ export class FirstPersonBody {
     };
     this.rU = makeFpRigRig();
     this.rS = makeFpRigRig();
+    this.rSeat = makeFpRigRig();
     this.rO = makeFpRigRig();
+    this._layer = 0;
+    this._frameMode = 'tangent';
+    this.wSeat = 0;
 
     this._localPos = new THREE.Vector3();
     this._localRoot = new THREE.Vector3();
@@ -4430,6 +4434,7 @@ export class FirstPersonBody {
     this.time = 0;
     this.wCrouch = 0;
     this.wSlide = 0;
+    this.wSeat = 0;
     this.wSprint = 0;
     this.wAir = 0;
     this.wMove = 0;
@@ -4444,6 +4449,59 @@ export class FirstPersonBody {
     this.drop = 0;
     this._shift = 0;
     this._hasAnchor = false;
+  }
+
+  setLayer(layer) {
+    const next = layer | 0;
+    if (this._layer === next) return;
+    this._layer = next;
+    this.root.traverse((obj) => {
+      obj.layers.set(next);
+    });
+  }
+
+  setLighting({
+    indoor = false,
+    cabinLight = 1,
+    daylight = 0,
+    inCockpit = false,
+    envMap = null,
+    envMapRotation = null,
+    envMapIntensity = 1,
+  } = {}) {
+    if (!indoor) {
+      Up.fill.value.set(0.32, 0.34, 0.38);
+      Up.rim.value.set(0.14, 0.18, 0.24);
+      Up.sky.value.set(0.16, 0.19, 0.24);
+      Up.gnd.value.set(0.08, 0.08, 0.09);
+      Up.sun.value = 0.72;
+    } else {
+      const cabinK = 0.12 + 0.88 * Zt(Number(cabinLight) || 0, 0, 1);
+      const dayK = inCockpit ? Zt(Number(daylight) || 0, 0, 1) : 0;
+      const fillK = inCockpit ? (0.28 * cabinK + 0.34 * dayK) : (0.34 * cabinK);
+      Up.fill.value.set(0.24 * fillK, 0.25 * fillK, 0.28 * fillK);
+      Up.rim.value.set(
+        0.09 * fillK + 0.08 * dayK,
+        0.11 * fillK + 0.11 * dayK,
+        0.15 * fillK + 0.15 * dayK,
+      );
+      Up.sky.value.set(
+        0.11 * fillK + 0.10 * dayK,
+        0.13 * fillK + 0.12 * dayK,
+        0.16 * fillK + 0.16 * dayK,
+      );
+      Up.gnd.value.set(0.04 * fillK, 0.04 * fillK, 0.05 * fillK);
+      Up.sun.value = 0.90;
+    }
+    const nextEnv = envMap || null;
+    if (this.material.envMap !== nextEnv) {
+      this.material.envMap = nextEnv;
+      this.material.needsUpdate = true;
+    }
+    this.material.envMapIntensity = nextEnv ? envMapIntensity : 1;
+    if (nextEnv && envMapRotation && this.material.envMapRotation) {
+      this.material.envMapRotation.copy(envMapRotation);
+    }
   }
 
   _updateTangentFrame(upInput, worldPos) {
@@ -5032,6 +5090,73 @@ export class FirstPersonBody {
     a.toe[1] = 0;
   }
 
+  _solveSeated(seatPose) {
+    const a = this.rSeat;
+    const pivot = readVec3(seatPose.pivot, new THREE.Vector3());
+    const yaw = Number(seatPose.yaw) || 0;
+    const slide = Zt(Number(seatPose.slide) || 0, 0, 1);
+    const turn = Zt(Number(seatPose.turn) || 0, 0, 1);
+    const rudder = Zt(Number(seatPose.rudder) || 0, -1, 1);
+    const floorY = Number.isFinite(seatPose.floorY) ? seatPose.floorY : (pivot.y + 0.018);
+
+    const sinY = Math.sin(yaw);
+    const cosY = Math.cos(yaw);
+    const sFwd = new THREE.Vector3(-sinY, 0, -cosY);
+    const sRight = new THREE.Vector3(cosY, 0, -sinY);
+    const breath = Math.sin(this.time * 1.45) * 0.004;
+
+    // Pelvis sits squarely on the fluted seat cushion (top ~0.488 m above pivot.y)
+    // so thighs rest cleanly across the cushion and shins reach the rubber heel pads.
+    const pelvisY = 0.615;
+    const pelvisFwd = 0.11;
+    a.P.copy(pivot).addScaledVector(sFwd, pelvisFwd);
+    a.P.y = pivot.y + pelvisY;
+
+    // Backrest reclines gently aft (-sFwd), keeping chest well behind camera near plane.
+    a.N.copy(pivot).addScaledVector(sFwd, pelvisFwd - 0.12 + breath * 0.4);
+    a.N.y = pivot.y + pelvisY + 0.525 + breath;
+    a.pole.copy(sFwd).multiplyScalar(-1).addScaledVector(WORLD_UP, 0.25);
+    a.hip.copy(sRight);
+    a.sh.copy(sRight);
+
+    // Pull boots back off the rudder pedals as the seat slides aft and swivels,
+    // lifting slightly mid-turn to clear the floor tracks before planting on deck.
+    const tuckK = Zt(slide * 0.85 + turn * 0.5, 0, 1);
+    const driveK = (1 - Fo(0, 0.65, slide)) * (1 - Fo(0, 0.25, turn));
+    const swivelLift = Math.sin(Math.PI * turn) * 0.055;
+    const footOutToe = 0.07;
+
+    for (let idx = 0; idx < 2; idx++) {
+      const sgn = idx ? 1 : -1;
+      const rudOff = sgn * rudder * 0.045 * driveK;
+      const footFwd = Ht(0.79 + rudOff, 0.45, tuckK);
+      const footX = sgn * Ht(0.215, 0.14, tuckK);
+      const footY = floorY + Sn + 0.032 * (1 - tuckK) + swivelLift;
+
+      a.A[idx].copy(pivot)
+        .addScaledVector(sFwd, footFwd)
+        .addScaledVector(sRight, footX);
+      a.A[idx].y = footY;
+
+      a.Kp[idx].copy(sFwd)
+        .addScaledVector(sRight, sgn * Ht(0.11, 0.10, tuckK))
+        .addScaledVector(WORLD_UP, 0.18);
+
+      const footPitch = 0.30 * (1 - tuckK) - 0.12 * (swivelLift / 0.055);
+      const cT = Math.cos(footOutToe * sgn);
+      const sT = Math.sin(footOutToe * sgn);
+      const dir = new THREE.Vector3()
+        .copy(sFwd).multiplyScalar(cT)
+        .addScaledVector(sRight, sT)
+        .normalize();
+      const cp = Math.cos(footPitch);
+      const sp = Math.sin(footPitch);
+      a.fF[idx].copy(dir).multiplyScalar(cp).addScaledVector(WORLD_UP, sp).normalize();
+      a.fU[idx].copy(WORLD_UP).multiplyScalar(cp).addScaledVector(dir, -sp).normalize();
+      a.toe[idx] = 0;
+    }
+  }
+
   _commitSkeleton(fwd, right) {
     const c = this.rO;
     const f = this.joints;
@@ -5122,6 +5247,10 @@ export class FirstPersonBody {
     state = 'walk',
     pos = [0, 0, 0],
     renderPos = null,
+    frameQuat = null,
+    frameOrigin = null,
+    localPos = null,
+    seatPose = null,
     eyeHeight = null,
     yaw = 0,
     pitch = 0,
@@ -5144,67 +5273,94 @@ export class FirstPersonBody {
     hasScope = false,
     groundHeight = null,
   } = {}) {
+    const hasSeatPose = Boolean(seatPose && seatPose.pivot);
+    const seatBlend = hasSeatPose ? Zt(seatPose.blend !== undefined ? Number(seatPose.blend) : 1, 0, 1) : 0;
+    const isShipMode = state === 'shipwalk' || state === 'seated' || hasSeatPose;
+    const nextFrameMode = (frameQuat && frameOrigin && localPos) ? 'ship' : 'tangent';
+    if (nextFrameMode !== this._frameMode) {
+      this._frameMode = nextFrameMode;
+      this._live = false;
+      this._hasAnchor = false;
+      this.groundHeight = null;
+    }
     if (typeof groundHeight === 'function') this.groundHeight = groundHeight;
+    else if (nextFrameMode === 'ship') this.groundHeight = null;
+
     const resolvedOnGround = onGround !== undefined ? Boolean(onGround) : Boolean(grounded);
     const resolvedCrouch = crouch !== undefined ? Boolean(crouch) : Boolean(crouching);
     const resolvedSprint = sprint !== undefined ? Boolean(sprint) : Boolean(sprinting);
     const resolvedSlide = slide !== undefined ? Boolean(slide) : Boolean(sliding);
 
-    // Visibility gate: hide in cockpit, skydiving, non-walk states, or magnified scope ADS
+    // Visibility gate: show on foot (`walk`), aboard ship (`shipwalk`), or seated
+    // with an explicit `seatPose`; hide in chase/flight, skydiving, magnified scope,
+    // or legacy `inCockpit: true` calls without a seat pose.
     const scopedHide = (Number(ads) || 0) > 0.6 && Boolean(hasScope);
+    const allowedState = state === 'walk' || state === 'shipwalk' || (hasSeatPose && seatBlend > 1e-3);
+    const legacyCockpitHide = Boolean(inCockpit) && !hasSeatPose;
     const shouldShow =
       this.enabled &&
-      state === 'walk' &&
-      !inCockpit &&
+      allowedState &&
+      !legacyCockpitHide &&
       !skydiving &&
       !scopedHide;
 
     if (!shouldShow) {
       this.root.visible = false;
       this._live = false;
+      this.wSeat = 0;
       return;
     }
 
     this.root.visible = true;
-    const stepDt = dt > 1e-6 && Number.isFinite(dt) ? Math.min(dt, 0.05) : 1 / 60;
-    this.time += stepDt;
+    const pausedStep = !(dt > 1e-6 && Number.isFinite(dt));
+    const stepDt = pausedStep ? 1 / 60 : Math.min(dt, 0.05);
+    if (!pausedStep) this.time += stepDt;
 
-    const worldPos = readVec3(pos, new THREE.Vector3());
-    if (velocity) {
-      if (up) {
-        readVec3(up, _tmpV0);
-        if (_tmpV0.lengthSq() > 1e-8) {
-          _tmpV0.normalize();
-          if (this._up.dot(_tmpV0) < -0.999) {
-            _tmpV1.set(1, 0, 0);
-            if (Math.abs(this._up.dot(_tmpV1)) > 0.9) _tmpV1.set(0, 0, 1);
-            _tmpV1.addScaledVector(this._up, -_tmpV1.dot(this._up)).normalize();
-            _tmpQ0.setFromAxisAngle(_tmpV1, Math.PI);
-          } else {
-            _tmpQ0.setFromUnitVectors(this._up, _tmpV0);
-          }
-          this._basisQuat.premultiply(_tmpQ0).normalize();
-          this._up.copy(_tmpV0);
-        }
-      }
+    if (nextFrameMode === 'ship') {
+      readVec3(localPos, this._localPos);
+      this._basisQuat.copy(frameQuat).normalize();
       this._invBasisQuat.copy(this._basisQuat).invert();
-      const velBasis = readVec3(velocity, new THREE.Vector3()).applyQuaternion(this._invBasisQuat);
-      if (dt > 1e-6 && this._live) {
-        this._localPos.x += velBasis.x * stepDt;
-        this._localPos.z += velBasis.z * stepDt;
-      }
-      if (this._localPos.lengthSq() > 4096) {
-        this._localPos.set(0, 0, 0);
-        this._live = false;
-      }
+      this._up.set(0, 1, 0).applyQuaternion(this._basisQuat).normalize();
+      this.root.quaternion.copy(this._basisQuat);
+      this.root.position.copy(this._localPos).applyQuaternion(this._basisQuat).add(frameOrigin);
     } else {
-      this._updateTangentFrame(up, worldPos);
-    }
+      const worldPos = readVec3(pos, new THREE.Vector3());
+      if (velocity) {
+        if (up) {
+          readVec3(up, _tmpV0);
+          if (_tmpV0.lengthSq() > 1e-8) {
+            _tmpV0.normalize();
+            if (this._up.dot(_tmpV0) < -0.999) {
+              _tmpV1.set(1, 0, 0);
+              if (Math.abs(this._up.dot(_tmpV1)) > 0.9) _tmpV1.set(0, 0, 1);
+              _tmpV1.addScaledVector(this._up, -_tmpV1.dot(this._up)).normalize();
+              _tmpQ0.setFromAxisAngle(_tmpV1, Math.PI);
+            } else {
+              _tmpQ0.setFromUnitVectors(this._up, _tmpV0);
+            }
+            this._basisQuat.premultiply(_tmpQ0).normalize();
+            this._up.copy(_tmpV0);
+          }
+        }
+        this._invBasisQuat.copy(this._basisQuat).invert();
+        const velBasis = readVec3(velocity, new THREE.Vector3()).applyQuaternion(this._invBasisQuat);
+        if (!pausedStep && this._live) {
+          this._localPos.x += velBasis.x * stepDt;
+          this._localPos.z += velBasis.z * stepDt;
+        }
+        if (this._localPos.lengthSq() > 4096) {
+          this._localPos.set(0, 0, 0);
+          this._live = false;
+        }
+      } else {
+        this._updateTangentFrame(up, worldPos);
+      }
 
-    // Position and orient this.root on the planet's local up normal
-    if (renderPos) readVec3(renderPos, this.root.position);
-    else this.root.position.copy(worldPos);
-    this.root.quaternion.copy(this._basisQuat);
+      // Position and orient this.root on the planet's local up normal
+      if (renderPos) readVec3(renderPos, this.root.position);
+      else this.root.position.copy(worldPos);
+      this.root.quaternion.copy(this._basisQuat);
+    }
 
     const clampedPitch = Zt(Number(pitch) || 0, -1.5, 1.5);
     let resolvedYaw = yaw;
@@ -5219,10 +5375,51 @@ export class FirstPersonBody {
     const fwd = new THREE.Vector3(-sinY, 0, -cosY);
     const right = new THREE.Vector3(cosY, 0, -sinY);
 
-    const isSlide = resolvedSlide;
+    this.wSeat = seatBlend;
+
+    // Pure seated pose: skip upright gait solver and keep feet parked at seated
+    // ankles so standing up (`seatBlend` 1 -> 0) lifts seamlessly without foot pop.
+    if (hasSeatPose && seatBlend >= 0.999) {
+      this._solveSeated(seatPose);
+      const seatYaw = Number(seatPose.yaw) || 0;
+      const sFwd = new THREE.Vector3(-Math.sin(seatYaw), 0, -Math.cos(seatYaw));
+      const sRight = new THREE.Vector3(Math.cos(seatYaw), 0, -Math.sin(seatYaw));
+      const floorY = Number.isFinite(seatPose.floorY) ? seatPose.floorY : this._localPos.y;
+      for (let i = 0; i < 2; i++) {
+        const f = this.feet[i];
+        f.ankle.copy(this.rSeat.A[i]);
+        f.prevA.copy(f.ankle);
+        f.plant.set(f.ankle.x, floorY, f.ankle.z);
+        f.dir.copy(sFwd);
+        f.mode = 0;
+        f.pitch = 0;
+        f.toe = 0;
+        f.t = 1;
+        f.pEnd = 1;
+        f.blendT = 0;
+      }
+      this._localRoot.copy(this._localPos).addScaledVector(sFwd, -FP_GEOM.backStand);
+      this._prevRoot.copy(this._localRoot);
+      this.vel.set(0, 0, 0);
+      this.acc.set(0, 0, 0);
+      this.gaitOn = false;
+      this.off = 0;
+      this.wCrouch = 0;
+      this.wSlide = 0;
+      this._live = true;
+
+      zeroFpRig(this.rO);
+      addScaledFpRig(this.rO, this.rSeat, 1);
+      this._commitSkeleton(sFwd, sRight);
+      return;
+    }
+
+    const isSlide = resolvedSlide && !isShipMode;
     const isCrouch = resolvedCrouch && !isSlide;
     this.wSlide = Ee(this.wSlide, isSlide ? 1 : 0, 13, stepDt);
-    const wUpright = 1 - this.wSlide;
+    const wStanding = 1 - seatBlend;
+    const wUpright = wStanding * (1 - this.wSlide);
+    const wSlideEff = wStanding * this.wSlide;
     this.wCrouch = Ee(this.wCrouch, isCrouch ? 1 : 0, 11, stepDt);
 
     const prevSpeed = this.vel.length();
@@ -5242,8 +5439,8 @@ export class FirstPersonBody {
       this._teleportLocal(fwd, right, this.wCrouch, this.wSlide);
     }
 
-    const vx = (this._localRoot.x - this._prevRoot.x) / stepDt;
-    const vz = (this._localRoot.z - this._prevRoot.z) / stepDt;
+    const vx = pausedStep ? 0 : (this._localRoot.x - this._prevRoot.x) / stepDt;
+    const vz = pausedStep ? 0 : (this._localRoot.z - this._prevRoot.z) / stepDt;
     const vBlend = 1 - Math.exp(-22 * stepDt);
     const oldVx = this.vel.x, oldVz = this.vel.z;
     this.vel.x += (vx - this.vel.x) * vBlend;
@@ -5271,6 +5468,33 @@ export class FirstPersonBody {
     }
 
     zeroFpRig(this.rO);
+    if (seatBlend > 1e-3 && hasSeatPose) {
+      this._solveSeated(seatPose);
+      // During rise/lower (`0 < seatBlend < 1`), keep both boots pinned cleanly
+      // at the seated floor spots so rising out of the chair unbends the knees
+      // smoothly without dragging stale footprints from before the swivel.
+      const seatYaw = Number(seatPose.yaw) || 0;
+      const sFwd = new THREE.Vector3(-Math.sin(seatYaw), 0, -Math.cos(seatYaw));
+      const floorY = Number.isFinite(seatPose.floorY) ? seatPose.floorY : this._localPos.y;
+      for (let i = 0; i < 2; i++) {
+        const f = this.feet[i];
+        f.plant.set(this.rSeat.A[i].x, floorY, this.rSeat.A[i].z);
+        f.ankle.set(this.rSeat.A[i].x, floorY + Sn, this.rSeat.A[i].z);
+        f.prevA.copy(f.ankle);
+        f.dir.copy(sFwd);
+        f.mode = 0;
+        f.pitch = 0;
+        f.toe = 0;
+        f.t = 1;
+        f.pEnd = 1;
+        f.blendT = 0;
+      }
+      this.gaitOn = false;
+      this.vel.set(0, 0, 0);
+      this.drop = 0;
+      this.off = 0;
+      addScaledFpRig(this.rO, this.rSeat, seatBlend);
+    }
     if (wUpright > 1e-3) {
       this._solveUpright(
         stepDt,
@@ -5278,7 +5502,7 @@ export class FirstPersonBody {
         right,
         clampedPitch,
         this.wCrouch,
-        speed,
+        seatBlend > 1e-3 ? 0 : speed,
         resolvedOnGround,
         resolvedSprint,
         Number(vy) || 0,
@@ -5286,9 +5510,9 @@ export class FirstPersonBody {
       );
       addScaledFpRig(this.rO, this.rU, wUpright);
     }
-    if (this.wSlide > 1e-3) {
+    if (wSlideEff > 1e-3) {
       this._solveSlide(fwd, right, clampedPitch, speed, eyeLocal, resolvedSlideDir);
-      addScaledFpRig(this.rO, this.rS, this.wSlide);
+      addScaledFpRig(this.rO, this.rS, wSlideEff);
     }
 
     this._commitSkeleton(fwd, right);

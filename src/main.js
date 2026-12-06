@@ -5976,7 +5976,12 @@ function ambience(dt = 1 / 60) {
   // framebuffer with opaque blue.
   renderer.setClearColor(0x000000);
   renderer.setClearAlpha(0);
-  universe.setStarDimming(clamp(inAtmo * day * 0.92, 0, 1));
+  // Stars come out only once the sky itself goes dark (nautical twilight),
+  // not when direct sunlight starts to fade: with the sun 6 degrees up the
+  // sky is still bright. The old day-based weight left a tenth of every
+  // star (and the galaxy's dotted core) showing on a noon sky.
+  const skyLit = nearest ? Math.max(day, 1 - (environmentState.night ?? 1)) : 0;
+  universe.setStarDimming(clamp(inAtmo * skyLit, 0, 1));
   // a horizon sun seen through air dims and reddens — otherwise sunsets are
   // a white bloom explosion swallowing a third of the sky
   universe.setSunExtinction(nearest
@@ -7093,6 +7098,7 @@ function frame(rafTs) {
     navPos: nav.pos,
     walkCtl,
     ship,
+    shipView,
     recallInFlight,
     surfaceWeapons,
     weaponsList: SURFACE_WEAPONS,
@@ -7101,6 +7107,7 @@ function frame(rafTs) {
     sunDirWorld: RENDER_LOOK_NEXT ? lightingFrame.keyDirectionWorld : sunDirCam,
     sunColor: RENDER_LOOK_NEXT ? lightingFrame.keyColor : sunShadow.color,
     skyColor: RENDER_LOOK_NEXT ? lightingFrame.shadowTint : hemi.color,
+    deferFpBody: true,
   });
   document.body.classList.toggle('surface-ads', state === 'walk' && surfaceWeapons.ads);
 
@@ -7371,6 +7378,22 @@ function frame(rafTs) {
     camera.position.add(_v.set(0, 0, transitChannels.kick * kickScale).applyQuaternion(camera.quaternion));
   }
   applyTransitVisuals(dt);
+  // Sync first-person lower body after ship.update & shipView.applyShipPose so
+  // ship-local seated/shipwalk poses match the final hull transform & layer.
+  surfaceGameplay.updateFirstPersonBody(dt, {
+    state,
+    paused,
+    planet: walkCtl.planet || nearest,
+    navPos: nav.pos,
+    walkCtl,
+    ship,
+    shipView,
+    surfaceWeapons,
+    weaponsList: SURFACE_WEAPONS,
+    rudder: clamp((spaceCtl.lookInput.yaw || 0) + (spaceCtl.strafeInput || 0) * 0.6, -1, 1),
+    daylight: clamp(envDay * envInAtmo, 0, 1),
+    sprinting: Boolean(keys.ShiftLeft || keys.ShiftRight),
+  });
   // contextual F/E prompt inside the hull, in the pilot's seat, skydiving, or at the exterior ramp
   const interactText = paused ? ''
     : state === 'skydive' ? skydiveCtl.interactPrompt(touchHints)

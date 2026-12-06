@@ -18,6 +18,8 @@ import { CombatHud } from './combat-hud.js';
 import { createHabitatFurniture } from './furniture.js';
 import { OutpostDestructibles } from './destructibles.js';
 import { SurveyK9, ColonistRig, FirstPersonBody } from './k9-and-body.js';
+import { WORLD_LAYER, FOREGROUND_LAYER, SHIP_INTERIOR_LAYER } from '../render-layers.js';
+import { SEAT_PHASE, SEAT_SLIDE, SHIP_WALK_EYE_HEIGHT, seatSlideAt, seatTurnAt } from '../ship-view.js';
 import { waterInteraction } from '../water-interaction.js';
 import { webgpuPort } from '../webgpu/registry.js';
 
@@ -33,6 +35,26 @@ const _up = new THREE.Vector3();
 const _east = new THREE.Vector3();
 const _north = new THREE.Vector3();
 const _mat4 = new THREE.Matrix4();
+const _seatCamP = new THREE.Vector3();
+const _seatCamQ = new THREE.Quaternion();
+const _seatEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _shipInvQuat = new THREE.Quaternion();
+const _shipProbeEuler = new THREE.Euler();
+
+const smootherstep01 = (t) => {
+  const x = THREE.MathUtils.clamp(t, 0, 1);
+  return x * x * x * (x * (x * 6 - 15) + 10);
+};
+
+function shipDeckFloorY(shipView, z) {
+  const base = shipView.rampFloorY(z);
+  const dims = shipView.def?.dims;
+  const stairTop = dims?.stairTopZ ?? -4.96;
+  const stairBase = dims?.stairBaseZ ?? -3.34;
+  // Flight deck has an 18 mm deck plate over the structural floor (`DECK = 0.018`).
+  const plate = 0.018 * THREE.MathUtils.clamp((stairBase - z) / Math.max(0.01, stairBase - stairTop), 0, 1);
+  return base + plate;
+}
 
 // WebGPU: draw plain props with the WGSL MeshStandardMaterial port, as WebGL lights them.
 const portPlainStandard = (material) => (webgpuPort('standard-material')?.(material, true), material);
@@ -75,8 +97,9 @@ export class SurfaceGameplay {
     this.fx = createSurfaceFx({ scene, maxParticles: 640, maxDecals: 140 });
     this.hud = new CombatHud();
 
-    // First-person lower body (legs & boots when looking down on foot)
-    this.fpBody = new FirstPersonBody({ team: 0 });
+    // First-person lower body (legs & boots when looking down on foot or aboard ship)
+    this.fpBody = new FirstPersonBody({ role: 'explorer' });
+    this.fpBodyMode = 'hidden';
     this.scene.add(this.fpBody.root);
 
     // Outpost / Combat encounter robot fleet (separate from ship's 2 friendly survey units)
@@ -942,6 +965,7 @@ export class SurfaceGameplay {
     navPos,
     walkCtl = null,
     ship = null,
+    shipView = null,
     recallInFlight = false,
     surfaceWeapons = null,
     weaponsList = null,
@@ -950,6 +974,7 @@ export class SurfaceGameplay {
     sunDirWorld = null,
     sunColor = null,
     skyColor = null,
+    deferFpBody = false,
   } = {}) {
     // Update shared rain-wetness uniforms for outposts & pads
     RAIN_WET_UNIFORMS.uRainWet.value = rainWetness;
@@ -1075,39 +1100,19 @@ export class SurfaceGameplay {
       });
     }
 
-    // Update First-Person Lower Body
-    if (walking && navPos) {
-      const upLocal = _v1.copy(walkCtl.posLocal).normalize();
-      const upWorld = planet.localOffsetToWorld(upLocal, new THREE.Vector3()).normalize();
-      walkCtl.frame(upLocal, _east, _north);
-      const fwdLocal = _v2.copy(_north).multiplyScalar(Math.cos(walkCtl.yaw)).addScaledVector(_east, Math.sin(walkCtl.yaw));
-      const fwdWorld = planet.localOffsetToWorld(fwdLocal, new THREE.Vector3()).normalize();
-      const velWorld = planet.localOffsetToWorld(walkCtl.hSpeed, new THREE.Vector3());
-      const footWorld = _v3.copy(camWorld).addScaledVector(upWorld, -walkCtl.eyeHeight);
-      const slideDirWorld = walkCtl.sliding
-        ? planet.localOffsetToWorld(walkCtl.slideDir, new THREE.Vector3()).normalize()
-        : null;
-      const curWeaponDef = weaponsList && surfaceWeapons ? weaponsList[surfaceWeapons.index] : null;
-      const curVm = surfaceWeapons?.models?.[surfaceWeapons.index]?.viewmodel;
-      this.fpBody.update(paused ? 0 : dt, {
-        state: 'walk',
-        renderPos: footWorld,
-        up: upWorld,
-        forward: fwdWorld,
-        pitch: walkCtl.pitch,
-        eyeHeight: walkCtl.eyeHeight,
-        velocity: velWorld,
-        vy: walkCtl.vR,
-        onGround: walkCtl.grounded,
-        crouch: walkCtl.crouching,
-        slide: walkCtl.sliding,
-        slideDir: slideDirWorld,
-        sprint: walkCtl.running,
-        ads: curVm?.ads || 0,
-        hasScope: !!curWeaponDef?.hasScope,
+    // Update First-Person Lower Body unless main.js defers it until after shipView.applyShipPose
+    if (!deferFpBody) {
+      this.updateFirstPersonBody(dt, {
+        state,
+        paused,
+        planet,
+        navPos,
+        walkCtl,
+        ship,
+        shipView,
+        surfaceWeapons,
+        weaponsList,
       });
-    } else {
-      this.fpBody.root.visible = false;
     }
 
     // Grenades, FX, Shield & Environmental Audio
@@ -1171,6 +1176,177 @@ export class SurfaceGameplay {
     });
   }
 
+  updateFirstPersonBody(dt, {
+    state = 'space',
+    paused = false,
+    planet = null,
+    navPos = null,
+    walkCtl = null,
+    ship = null,
+    shipView = null,
+    surfaceWeapons = null,
+    weaponsList = null,
+    rudder = 0,
+    daylight = 0,
+    sprinting = false,
+  } = {}) {
+    const walking = state === 'walk' && !!planet && !!walkCtl && !!navPos;
+    if (walking) {
+      const camWorld = this.camera.getWorldPosition(_v3);
+      const upLocal = _v1.copy(walkCtl.posLocal).normalize();
+      const upWorld = planet.localOffsetToWorld(upLocal, new THREE.Vector3()).normalize();
+      walkCtl.frame(upLocal, _east, _north);
+      const fwdLocal = _v2.copy(_north).multiplyScalar(Math.cos(walkCtl.yaw)).addScaledVector(_east, Math.sin(walkCtl.yaw));
+      const fwdWorld = planet.localOffsetToWorld(fwdLocal, new THREE.Vector3()).normalize();
+      const velWorld = planet.localOffsetToWorld(walkCtl.hSpeed, new THREE.Vector3());
+      const footWorld = _v3.copy(camWorld).addScaledVector(upWorld, -walkCtl.eyeHeight);
+      const slideDirWorld = walkCtl.sliding
+        ? planet.localOffsetToWorld(walkCtl.slideDir, new THREE.Vector3()).normalize()
+        : null;
+      const curWeaponDef = weaponsList && surfaceWeapons ? weaponsList[surfaceWeapons.index] : null;
+      const curVm = surfaceWeapons?.models?.[surfaceWeapons.index]?.viewmodel;
+      this.fpBody.setLayer(WORLD_LAYER);
+      this.fpBody.mesh.castShadow = true;
+      this.fpBody.setLighting({ indoor: false, envMap: null });
+      this.fpBody.update(paused ? 0 : dt, {
+        state: 'walk',
+        renderPos: footWorld,
+        up: upWorld,
+        forward: fwdWorld,
+        pitch: walkCtl.pitch,
+        eyeHeight: walkCtl.eyeHeight,
+        velocity: velWorld,
+        vy: walkCtl.vR,
+        onGround: walkCtl.grounded,
+        crouch: walkCtl.crouching,
+        slide: walkCtl.sliding,
+        slideDir: slideDirWorld,
+        sprint: walkCtl.running,
+        ads: curVm?.ads || 0,
+        hasScope: !!curWeaponDef?.hasScope,
+      });
+      this.fpBodyMode = this.fpBody.root.visible ? 'walk' : 'hidden';
+      return;
+    }
+
+    const inShipWalk = state === 'shipwalk' && Boolean(shipView?.shipwalk);
+    const inPilotState = state === 'space' || state === 'landed' || state === 'landing' || state === 'takeoff' || state === 'warp';
+    const inCockpitSeated = Boolean(shipView && inPilotState && shipView.isCockpit() && !shipView.shipwalk);
+
+    if (ship?.group && shipView && (inShipWalk || inCockpitSeated)) {
+      const dims = ship.def?.dims || {};
+      const seatY = dims.seatY ?? 1.04;
+      const drivingZ = ship.int?.cockpit?.seat?.userData?.drivingZ ?? (dims.seatZ ?? -7.10);
+      const flightDeckY = seatY + 0.018;
+      const shipLayer = ship.separateInterior
+        ? SHIP_INTERIOR_LAYER
+        : (ship.foregroundOnly ? FOREGROUND_LAYER : WORLD_LAYER);
+      const inCockpitZone = inCockpitSeated || shipView.seatT < 1
+        || (shipView.walkPos.z < (dims.bulkheadZ ?? -4.85));
+      const envMap = inCockpitZone
+        ? (ship.probes?.cockpit ?? ship.radiance?.cockpitProbe?.texture ?? null)
+        : (ship.probes?.cabin ?? ship.radiance?.cabinProbe?.texture ?? null);
+      _shipProbeEuler.setFromQuaternion(_shipInvQuat.copy(ship.group.quaternion).invert());
+
+      this.fpBody.setLayer(shipLayer);
+      this.fpBody.mesh.castShadow = false;
+      this.fpBody.setLighting({
+        indoor: true,
+        cabinLight: ship.cabinLightT ?? 1,
+        daylight,
+        inCockpit: inCockpitZone,
+        envMap,
+        envMapRotation: _shipProbeEuler,
+        envMapIntensity: inCockpitZone ? 0.55 : 0.60,
+      });
+
+      if (inCockpitSeated) {
+        this.fpBody.update(paused ? 0 : dt, {
+          state: 'seated',
+          frameQuat: ship.group.quaternion,
+          frameOrigin: ship.group.position,
+          localPos: [0, flightDeckY, drivingZ],
+          yaw: 0,
+          pitch: shipView.freePitch || 0,
+          seatPose: {
+            pivot: [0, seatY, drivingZ],
+            yaw: 0,
+            slide: 0,
+            turn: 0,
+            rudder,
+            floorY: flightDeckY,
+            blend: 1,
+          },
+        });
+        this.fpBodyMode = this.fpBody.root.visible ? 'seated' : 'hidden';
+        return;
+      }
+
+      if (shipView.seatT < 1) {
+        const exiting = shipView.seatArrived === 'walk';
+        const phase = exiting ? shipView.seatT : 1 - shipView.seatT;
+        const slide = seatSlideAt(phase);
+        const turn = seatTurnAt(phase);
+        const rise = smootherstep01(THREE.MathUtils.clamp((phase - SEAT_PHASE.turn) / (SEAT_PHASE.rise - SEAT_PHASE.turn), 0, 1));
+        const seatZ = drivingZ + slide * SEAT_SLIDE;
+        const seatYaw = Math.PI * turn;
+        const seatBlend = 1 - rise;
+
+        shipView.evalSeatMove(_seatCamP, _seatCamQ);
+        _seatEuler.setFromQuaternion(_seatCamQ, 'YXZ');
+        const footFloorY = shipDeckFloorY(shipView, _seatCamP.z);
+        const localFoot = rise <= 1e-3
+          ? [0, flightDeckY, seatZ]
+          : [_seatCamP.x, footFloorY, _seatCamP.z];
+
+        this.fpBody.update(paused ? 0 : dt, {
+          state: 'shipwalk',
+          frameQuat: ship.group.quaternion,
+          frameOrigin: ship.group.position,
+          localPos: localFoot,
+          eyeHeight: Math.max(1.15, _seatCamP.y - footFloorY),
+          yaw: _seatEuler.y,
+          pitch: _seatEuler.x,
+          onGround: true,
+          groundHeight: (_lx, lz) => shipDeckFloorY(shipView, lz),
+          seatPose: {
+            pivot: [0, seatY, seatZ],
+            yaw: seatYaw,
+            slide,
+            turn,
+            rudder: 0,
+            floorY: flightDeckY,
+            blend: seatBlend,
+          },
+        });
+        this.fpBodyMode = this.fpBody.root.visible ? 'seat-transition' : 'hidden';
+        return;
+      }
+
+      const p = shipView.walkPos;
+      const floorY = shipDeckFloorY(shipView, p.z);
+      const eyeHeight = SHIP_WALK_EYE_HEIGHT + (shipView.eyeOffset || 0) - (floorY - shipView.rampFloorY(p.z));
+      this.fpBody.update(paused ? 0 : dt, {
+        state: 'shipwalk',
+        frameQuat: ship.group.quaternion,
+        frameOrigin: ship.group.position,
+        localPos: [p.x, floorY, p.z],
+        eyeHeight,
+        yaw: shipView.walkYaw,
+        pitch: shipView.walkPitch,
+        onGround: true,
+        sprint: Boolean(sprinting),
+        groundHeight: (_lx, lz) => shipDeckFloorY(shipView, lz),
+      });
+      this.fpBodyMode = this.fpBody.root.visible ? 'shipwalk' : 'hidden';
+      return;
+    }
+
+    this.fpBody.root.visible = false;
+    this.fpBody._live = false;
+    this.fpBodyMode = 'hidden';
+  }
+
   stats() {
     return {
       campDeployed: Boolean(this.campPlanet && this.campRoot.visible),
@@ -1179,6 +1355,8 @@ export class SurfaceGameplay {
       k9Deployed: Boolean(this.k9Companion && this.campRoot.visible),
       outpostRobots: this.outpostRobots.stats(),
       fpBodyVisible: this.fpBody.root.visible,
+      fpBodyMode: this.fpBodyMode,
+      fpBodyLayer: this.fpBody._layer,
       grenades: this.grenadeCount,
       liveGrenades: this.grenades.length,
       suitShield: Math.round(this.suitShield),
