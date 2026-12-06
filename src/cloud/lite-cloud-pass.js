@@ -22,6 +22,7 @@ import { atmosphereTransportGLSL, atmosphereUniformGLSL } from '../atmosphere-tr
 import { RING_SHADOW_GLSL, ringShadowUniforms, bindRingShadow } from '../rings.js';
 import { weatherAtlasGLSL, sampleWeatherAtlas } from './weather-atlas.js';
 import { liteCloudNoiseTexture } from './lite-cloud-noise.js';
+import { CLOUD_DIFFUSE_GAIN, CLOUD_AMBIENT_GAIN, shaderFloat } from './cloud-light.js';
 
 function fract(value) { return value - Math.floor(value); }
 function smoothstep(a, b, x) {
@@ -115,12 +116,13 @@ export const cloudFieldGLSL = /* glsl */`
 
   // Synoptic coverage from the shared weather atlas, with a mid-scale breakup
   // so the 256-texel atlas does not draw straight, blurry weather borders.
-  // Returns (coverage, lift). Lift raises the local cloud base over high
+  // Returns (coverage, lift, stratiform). Lift raises the local cloud base over high
   // ground (the weather system's regionally smoothed surface altitude), so
   // the layer rides over mountain ranges instead of slicing through them.
-  vec2 weatherAt(vec3 p) {
+  vec3 weatherAt(vec3 p) {
     vec3 q = uCloudMat * p;
-    float c = weatherAtlasSample(uCloudTex, q).r;
+    vec4 atlas = weatherAtlasSample(uCloudTex, q);
+    float c = atlas.r;
     // A weather system does not end at a wall. The synoptic mask is widened
     // into a long margin and the breakup noise eats into it, so a deck thins
     // into scattered cumulus before the sky clears.
@@ -132,8 +134,11 @@ export const cloudFieldGLSL = /* glsl */`
     c = sat(c * 1.15 + (breakup - 0.5) * 0.8 * (1.0 - 0.6 * c) - 0.07);
     // Mesoscale regimes inside a weather system: closed decks with cracks
     // alternate with broken, open-cell fields instead of one uniform texture.
+    // The gain averages to one: the regimes redistribute the weather's
+    // coverage, they do not take a third of it away.
     float regime = textureLod(uNoise, q.yzx / 310000.0 + 0.61, 0.0).b;
-    return vec2(c * mix(0.42, 0.95, smoothstep(0.34, 0.66, regime)), liftAt(p));
+    // Blue is the weather's stratiform share (stable air, little convection).
+    return vec3(sat(c * mix(0.75, 1.25, smoothstep(0.34, 0.66, regime))), liftAt(p), atlas.b);
   }
 
   // Distance fades set by the view march. A step grows with distance, so
@@ -153,6 +158,9 @@ export const cloudFieldGLSL = /* glsl */`
   float noiseLod(float period) { return log2(max(max(gFootprint, gStepFilter) * 32.0 / period, 1.0)); }
   // Height of the last sampled column's cloud top within the layer (0..1).
   float gCrown = 0.0;
+  // Stratiform share of the weather at the sample, set by the caller from the
+  // same interpolated weather that supplies the coverage.
+  float gStrat = 0.0;
 
   // lod 0: light march / shadow / far field. 1: view march. 2: near camera.
   // Noise-space position of a point in the layer.
@@ -179,7 +187,7 @@ export const cloudFieldGLSL = /* glsl */`
   float cloudDensity(vec3 p, float cover, int lod, float near, float lift) {
     float h = (length(p) - uShellBase - lift) / uShellDepth;
     if (h < 0.0 || h > 1.0) return 0.0;
-    float cov = cover * 0.86;                       // never fully closed: the deck keeps its pores
+    float cov = cover;
     if (cov < 0.02) return 0.0;
     vec3 q = cloudSpace(p);
     // Worley-led closed cells: values fall along cell walls, which opens a
@@ -188,7 +196,7 @@ export const cloudFieldGLSL = /* glsl */`
     float wide = textureLod(uNoise, q.yzx / 63000.0 + 0.5, noiseLod(63000.0)).r;
     float thick = textureLod(uNoise, q.zxy / 149000.0 + 0.37, noiseLod(149000.0)).b;
     float fine = lod > 0 ? 1.0 - gFarSmall : 0.0;
-    float small = 0.5;
+    float small = 0.5, spread = 0.108;
     if (lod > 0) {
       // Break every ~9 km cell into 2-3 km cumulus. Seen from the ground a
       // sky needs many small clouds receding to the horizon; a few huge
@@ -201,11 +209,20 @@ export const cloudFieldGLSL = /* glsl */`
       float nearField = base * 0.46 + wide * 0.2 + small * 0.34;
       float midField = base * 0.7 + wide * 0.3;
       base = mix(mix(midField, nearField, fine), base * 0.35 + wide * 0.65, gFarWide);
+      spread = mix(mix(0.110, 0.088, fine), 0.108, gFarWide);
     } else base = base * 0.35 + wide * 0.65;
+    // Coverage is an area: a weather coverage of 0.6 must put cloud over 0.6
+    // of the sky. These mixed fields are bell-shaped around 0.505 (spreads
+    // measured from the noise volume), so a threshold of 1 - coverage on the
+    // raw field put the 64% home-world deck on its thin tail as a few
+    // percent of scattered puffs. Their rank (a logistic approximation of
+    // the normal CDF) is uniform, and thresholding the rank honours the area.
+    float rank = 1.0 / (1.0 + exp(-1.702 * (base - 0.505) / spread));
     // From far enough that a cell is a few pixels, single clouds are not
     // seen at all: the fields read as continuous sheets shaped by the
     // weather, and break into cells as the camera comes closer.
-    base = mix(base, 0.6, smoothstep(1700.0, 4800.0, gSheet));
+    float sheetBlend = smoothstep(1700.0, 4800.0, gSheet);
+    base = mix(base, 0.6, sheetBlend);
     base = sat((base - 0.22) / 0.6);
     // Cumulus profile: flat base, cloud-top height driven by the slow
     // thickness field and by each cell (cell cores tower upward).
@@ -218,11 +235,30 @@ export const cloudFieldGLSL = /* glsl */`
     // Every small cumulus is its own dome and carries finer bumps: seen from
     // above the deck is a relief of lit tops and shaded gaps, not a flat sheet.
     if (fine > 0.0) top *= 1.0 - fine * (0.22 * (1.0 - small) + 0.12 * (1.0 - textureLod(uNoise, q / 7300.0, noiseLod(7300.0)).g));
+    // Stable air holds its cloud in one low sheet: a stratocumulus deck is a
+    // kilometre or two thick and its towers never get going. The weather
+    // calls a sky stratus above a stratiform share of 0.5. Scaling keeps the
+    // cells' relief, so the deck still reads as cells from above.
+    float strat = smoothstep(0.3, 0.6, gStrat);
+    top *= mix(1.0, 0.4, strat);
     gCrown = top;
     float stepSoft = smoothstep(130.0, 620.0, gStepFilter);
-    float baseRamp = mix(0.05, 0.16, stepSoft);
+    float baseRamp = mix(0.05, 0.16, stepSoft) * mix(1.0, 0.4, strat);
     float profile = smoothstep(0.0, baseRamp, h) * smoothstep(top, top * mix(0.45, 0.74, fine), h);   // crisp tops up close
-    float d = sat(remap(base * profile, 1.0 - cov, 1.0, 0.0, 1.0));
+    // Up close erosion strips a rim off every cloud, so the threshold opens
+    // past the bare area: the opening is fitted (tools/cloud-coverage-calibration.js)
+    // so the share of columns that read as cloud from the ground equals cov,
+    // up to a deck that still keeps a fifth of its sky in pores. Without the
+    // erosion (far away) the bare rank is already exact.
+    float opening = mix(cov, min(0.172 + cov * (0.310 + cov * (2.571 - 1.604 * cov)), 1.25), fine);
+    // Past full cover the cut goes negative; it scales with the profile so the
+    // deck fills its columns, not the empty layer above the tops.
+    float cut = 1.0 - opening;
+    float d = sat((rank * profile - max(cut, cut * profile)) / opening);
+    // Where single cells are smaller than a pixel the sheet carries their mean
+    // density (a uniform rank ramped over the covered share averages cov / 2),
+    // so a deck fades out where the weather thins instead of ending in steps.
+    d = mix(d, 0.5 * cov * profile, sheetBlend);
     if (d <= 0.0) return 0.0;
     if (fine > 0.0) {
       // Erode only where the cloud is already thin; cores stay solid.
@@ -242,7 +278,8 @@ export const cloudFieldGLSL = /* glsl */`
     float sharpStep = mix(uSharp, 1.38, stepSoft);
     float sharp = min(sharpFootprint, sharpStep);
     float haze = uHaze * (sharp - 1.0) / max(uSharp - 1.0, 1e-3);
-    return pow(sat((d - haze) * sharp), 1.15) * cov * 1.3;
+    // A thin deck carries more water per metre, so it still reads as cloud.
+    return pow(sat((d - haze) * sharp), 1.15) * cov * 1.3 * mix(1.0, 1.4, strat);
   }`;
 
 const shadowLookupGLSL = /* glsl */`
@@ -339,8 +376,8 @@ const shadowShader = /* glsl */`
         float m1 = lHit.y > lHit.x ? lHit.y : s0;
         if (m1 > m0) {
           float m0Init = m0, mSpanInit = max(m1 - m0, 1.0);
-          vec2 w0 = weatherAt(origin + sun * mix(m0, m1, 0.2));
-          vec2 w1 = weatherAt(origin + sun * mix(m0, m1, 0.8));
+          vec3 w0 = weatherAt(origin + sun * mix(m0, m1, 0.2));
+          vec3 w1 = weatherAt(origin + sun * mix(m0, m1, 0.8));
           if (max(w0.x, w1.x) > 0.03) {
             float c0 = cloudCeiling(origin + sun * mix(m0, m1, 0.15), mix(w0.y, w1.y, 0.0));
             float c1 = cloudCeiling(origin + sun * mix(m0, m1, 0.50), mix(w0.y, w1.y, 0.5));
@@ -366,6 +403,7 @@ const shadowShader = /* glsl */`
                 float s = m1 - (float(i) + 0.5) * ds;
                 float uw = sat(((s - m0Init) / mSpanInit - 0.2) / 0.6);
                 float currDepth = (s1 - s) / fullSpan;
+                gStrat = mix(w0.z, w1.z, uw);
                 float density = cloudDensity(origin + sun * s, mix(w0.x, w1.x, uw), 1, 0.0, mix(w0.y, w1.y, uw));
                 if (density > 0.002) {
                   if (!hit) {
@@ -394,6 +432,8 @@ const shadowShader = /* glsl */`
 const marchShader = /* glsl */`
   precision highp float;
   #define VIEW_STEPS 8
+  #define CLOUD_DIFFUSE_GAIN ${shaderFloat(CLOUD_DIFFUSE_GAIN)}
+  #define CLOUD_AMBIENT_GAIN ${shaderFloat(CLOUD_AMBIENT_GAIN)}
   uniform sampler2D tSceneDepth;
   uniform float uFrame, uExtinction, uScatterGain, uShaftStrength, uAltocumulus, uPixelAngle, uSheetAngle, uCloudCast;
   uniform vec3 uCloudTint;
@@ -423,6 +463,29 @@ const marchShader = /* glsl */`
       + uBetaMieExtinction * depth.g * uMieScaleHeight
       + uBetaOzone * depth.b * uOzoneHalfWidth) * uDensityScale;
     return exp(-min(tau, vec3(50.0))) * depth.a * ringShadowTransmission(p, sunDirection);
+  }
+
+  // Sunlight that has diffused through a thick cloud. The octave series is
+  // exponential in optical depth, so a deck a few optical depths thick went
+  // black inside and underneath. Diffusion theory gives the share a slab
+  // transmits as 1 / (1 + 0.75 (1 - g) tau), a power law (g ~ 0.85 for
+  // droplets); it only starts once there is depth to diffuse through.
+  float diffuseThrough(float tau) {
+    return (1.0 - exp(-tau)) / (1.0 + 0.1125 * tau);
+  }
+
+  // Sky light on a level surface per unit of sun irradiance: the air's
+  // multiple scattering (shared LUT) plus the single-scatter dome, as the
+  // terrain's surfaceSkyIrradiance, so a cloud and the ground under it are
+  // lit by the same sky. Blue by day, warm at dusk, nothing at night.
+  vec3 skyLight(float altitude, float sunMu) {
+    float betaMax = max(max(uBetaRayleigh.r, uBetaRayleigh.g), max(uBetaRayleigh.b, 1e-9));
+    vec3 rayleighChroma = clamp(uBetaRayleigh / betaMax, vec3(0.08), vec3(1.0));
+    vec3 coolSky = mix(vec3(0.55, 0.72, 1.0), rayleighChroma * vec3(0.75, 0.92, 1.25), 0.75);
+    float daySky = smoothstep(-0.08, 0.28, sunMu) * clamp(uDensityScale, 0.0, 1.2);
+    float dusk = smoothstep(-0.14, 0.02, sunMu) * (1.0 - smoothstep(0.04, 0.28, sunMu));
+    return multipleRadiance(altitude, sunMu)
+      + mix(coolSky * 0.095, vec3(0.22, 0.10, 0.075), dusk * 0.62) * daySky;
   }
 
   void main() {
@@ -560,7 +623,7 @@ const marchShader = /* glsl */`
     if (t1 > t0) {
       t1 = min(t1, t0 + 900000.0);
       float span = t1 - t0;
-      vec2 weatherA = vec2(0.0), weatherB = vec2(0.0);
+      vec3 weatherA = vec3(0.0), weatherB = vec3(0.0);
       int weatherCell = -2;
       const float weatherStep = 3500.0;
       vec3 sunNear = sunAt(ro + rd * t0, sunDirection);
@@ -615,9 +678,10 @@ const marchShader = /* glsl */`
           weatherB = weatherAt(ro + rd * (segment + weatherStep));
           weatherCell = cell;
         }
-        vec2 weather = mix(weatherA, weatherB, sat((ts - segment) / weatherStep));
+        vec3 weather = mix(weatherA, weatherB, sat((ts - segment) / weatherStep));
         float rp = length(p);
         float cov = weather.x;
+        gStrat = weather.z;
         float near = sat(1.0 - ts / 85000.0);
         gFootprint = ts * uPixelAngle;
         gSheet = ts * uSheetAngle;
@@ -684,8 +748,9 @@ const marchShader = /* glsl */`
             a *= 0.48;
           }
           float skin = 0.0796 * 0.55 * exp(-tau * 0.9);
-          scatter += skin;
-          scatter1 += skin;
+          float diffuse = 0.0796 * CLOUD_DIFFUSE_GAIN * diffuseThrough(tau);
+          scatter += skin + diffuse;
+          scatter1 += skin + diffuse;
           float powderK = (0.35 * sat(0.5 - 0.5 * mu) + 0.15) * (1.0 - smoothstep(14000.0, 65000.0, ts));
           float powder = mix(1.0, 1.0 - exp(-tau * 2.0 - d * 3.0), powderK)
             * mix(0.78, 1.0, exp(-tau * 0.3));
@@ -700,15 +765,18 @@ const marchShader = /* glsl */`
               * (scatter1 * powder * (eclipsing ? eclipseVisibility(p, sunDirection1) : 1.0));
           }
           float sunMuP = dot(p / rp, sunDirection);
-          float day = smoothstep(-0.12, 0.14, sunMuP) * mix(0.22, 1.0, ecl);
-          float twi = smoothstep(-0.16, -0.02, sunMuP) * (1.0 - smoothstep(0.02, 0.18, sunMuP)) * ecl;
           float nightW = 1.0 - smoothstep(-0.14, 0.08, sunMuP);
           float relH = sat(h / max(crown, 0.22));
-          // Daytime & twilight sky ambient (zero daytime solar leak onto the dark side!)
-          vec3 dayAmbCol = mix(vec3(0.018, 0.024, 0.036), vec3(0.052, 0.078, 0.128), smoothstep(0.0, 0.78, h));
-          vec3 twiAmbCol = mix(vec3(0.022, 0.018, 0.036), vec3(0.095, 0.046, 0.042), smoothstep(0.15, 0.85, relH));
-          vec3 ambient = irradiance * (dayAmbCol * day + twiAmbCol * twi * 0.45)
-            * (0.56 + 0.44 * exp(-d * 2.2)) * mix(0.76, 1.0, relH);
+          // Sky light from above and the lit ground's bounce from below. A
+          // cloud's top sees the whole sky, its base only the sky's rim and
+          // the ground, which is shaded where the weather's deck covers it.
+          vec3 groundPoint = p / rp * (uGroundR + 50.0);
+          vec3 groundLight = uGroundAlbedo * (sunAt(groundPoint, sunDirection)
+            * (max(sunMuP, 0.0) * (1.0 - 0.75 * cov)) + skyLight(0.0, sunMuP));
+          float skyW = mix(0.3, 1.0, smoothstep(0.0, 0.78, h));
+          float groundW = 1.0 - smoothstep(0.0, 0.6, h);
+          vec3 ambient = irradiance * (skyLight(max(rp - uGroundR, 0.0), sunMuP) * skyW + groundLight * groundW)
+            * (CLOUD_AMBIENT_GAIN * mix(0.22, 1.0, ecl)) * (0.56 + 0.44 * exp(-d * 2.2)) * mix(0.76, 1.0, relH);
           // Physical moonlight & night-sky cloud illumination:
           // silver-rimmed crowns + soft midnight-indigo bellies when viewed from
           // ground/2km, cleanly attenuated at orbital distances so the night
@@ -728,7 +796,7 @@ const marchShader = /* glsl */`
           }
           float open = mix(0.74, 1.0, smoothstep(0.25, 0.8, crown));
           open = mix(open, 1.0, 0.5 * smoothstep(100000.0, 400000.0, ts));
-          vec3 source = (sun * uScatterGain * mix(0.48, 1.0, smoothstep(0.0, 0.55, relH)) + ambient) * open * uCloudTint;
+          vec3 source = (sun * uScatterGain * mix(0.7, 1.0, smoothstep(0.0, 0.55, relH)) + ambient) * open * uCloudTint;
           float Ti = exp(-d * uExtinction * dt);
           float w = T * (1.0 - Ti);
           L += w * source; weighted += w * ts; weight += w;
@@ -1353,7 +1421,7 @@ export class LiteCloudPass extends Pass {
     const breakup = 0.5 + (bA * wa + bB * (1 - wa) - 0.5) / Math.hypot(wa, 1 - wa);
     c = Math.max(0, Math.min(1, c * 1.15 + (breakup - 0.5) * 0.8 * (1 - 0.6 * c) - 0.07));
     const regime = sampleLiteNoiseB(noiseTex, qy / 310000 + 0.61, qz / 310000 + 0.61, qx / 310000 + 0.61);
-    const cover = c * (0.42 + (0.95 - 0.42) * smoothstep(0.34, 0.66, regime));
+    const cover = Math.min(1, c * (0.75 + 0.5 * smoothstep(0.34, 0.66, regime)));
     return { cloudBaseAlt, cover };
   }
 
@@ -1415,7 +1483,8 @@ export class LiteCloudPass extends Pass {
         fragmentShader: `${cloudFieldGLSL}
           uniform vec3 uCameraLocal;
           void main() {
-            vec2 weather = weatherAt(uCameraLocal);
+            vec3 weather = weatherAt(uCameraLocal);
+            gStrat = weather.z;
             float d = cloudDensity(uCameraLocal, weather.x, 2, 1.0, weather.y);
             gl_FragColor = vec4(d, 0., 0., 1.);
           }`,

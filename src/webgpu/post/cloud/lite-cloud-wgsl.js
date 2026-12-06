@@ -16,6 +16,7 @@ import {
   shadowLookupWGSL,
   frontCoverageWGSL,
 } from './cloud-field-wgsl.js';
+import { CLOUD_DIFFUSE_GAIN, CLOUD_AMBIENT_GAIN, shaderFloat } from '../../../cloud/cloud-light.js';
 
 // ---------------------------------------------------------------- 1. Shadow map
 
@@ -112,6 +113,7 @@ ${cloudFieldWGSL}
               let s = m1 - (f32(i) + 0.5) * ds;
               let uw = sat(((s - m0Init) / mSpanInit - 0.2) / 0.6);
               let currDepth = (s1 - s) / fullSpan;
+              gStrat = mix(w0.z, w1.z, uw);
               let density = cloudDensity(origin + sun * s, mix(w0.x, w1.x, uw), 1, 0.0, mix(w0.y, w1.y, uw));
               if (density > 0.002) {
                 if (!hit) {
@@ -216,6 +218,23 @@ fn sunAt(p: vec3f, sunDirection: vec3f) -> vec3f {
     + U.uBetaMieExtinction * depth.g * U.uMieScaleHeight
     + U.uBetaOzone * depth.b * U.uOzoneHalfWidth) * U.uDensityScale;
   return exp(-min(tau, vec3f(50.0))) * depth.a * ringShadowTransmission(p, sunDirection);
+}
+
+const CLOUD_DIFFUSE_GAIN: f32 = ${shaderFloat(CLOUD_DIFFUSE_GAIN)};
+const CLOUD_AMBIENT_GAIN: f32 = ${shaderFloat(CLOUD_AMBIENT_GAIN)};
+
+fn diffuseThrough(tau: f32) -> f32 {
+  return (1.0 - exp(-tau)) / (1.0 + 0.1125 * tau);
+}
+
+fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
+  let betaMax = max(max(U.uBetaRayleigh.r, U.uBetaRayleigh.g), max(U.uBetaRayleigh.b, 1e-9));
+  let rayleighChroma = clamp(U.uBetaRayleigh / betaMax, vec3f(0.08), vec3f(1.0));
+  let coolSky = mix(vec3f(0.55, 0.72, 1.0), rayleighChroma * vec3f(0.75, 0.92, 1.25), 0.75);
+  let daySky = smoothstep(-0.08, 0.28, sunMu) * clamp(U.uDensityScale, 0.0, 1.2);
+  let dusk = smoothstep(-0.14, 0.02, sunMu) * (1.0 - smoothstep(0.04, 0.28, sunMu));
+  return multipleRadiance(altitude, sunMu)
+    + mix(coolSky * 0.095, vec3f(0.22, 0.10, 0.075), dusk * 0.62) * daySky;
 }
 
 @fragment fn fs(in: VsOut) -> MarchOut {
@@ -367,8 +386,8 @@ fn sunAt(p: vec3f, sunDirection: vec3f) -> vec3f {
   if (t1 > t0) {
     t1 = min(t1, t0 + 900000.0);
     let span = t1 - t0;
-    var weatherA = vec2f(0.0);
-    var weatherB = vec2f(0.0);
+    var weatherA = vec3f(0.0);
+    var weatherB = vec3f(0.0);
     var weatherCell: i32 = -2;
     let weatherStep = 3500.0;
     let sunNear = sunAt(ro + rd * t0, sunDirection);
@@ -421,6 +440,7 @@ fn sunAt(p: vec3f, sunDirection: vec3f) -> vec3f {
       let weather = mix(weatherA, weatherB, sat((ts - segment) / weatherStep));
       let rp = length(p);
       let cov = weather.x;
+      gStrat = weather.z;
       let near = sat(1.0 - ts / 85000.0);
       gFootprint = ts * U.uPixelAngle;
       gSheet = ts * U.uSheetAngle;
@@ -490,8 +510,9 @@ fn sunAt(p: vec3f, sunDirection: vec3f) -> vec3f {
           a *= 0.48;
         }
         let skin = 0.0796 * 0.55 * exp(-tau * 0.9);
-        scatter += skin;
-        scatter1 += skin;
+        let diffuse = 0.0796 * CLOUD_DIFFUSE_GAIN * diffuseThrough(tau);
+        scatter += skin + diffuse;
+        scatter1 += skin + diffuse;
         let powderK = (0.35 * sat(0.5 - 0.5 * mu) + 0.15) * (1.0 - smoothstep(14000.0, 65000.0, ts));
         let powder = mix(1.0, 1.0 - exp(-tau * 2.0 - d * 3.0), powderK)
           * mix(0.78, 1.0, exp(-tau * 0.3));
@@ -508,14 +529,15 @@ fn sunAt(p: vec3f, sunDirection: vec3f) -> vec3f {
           sun += irradiance1 * sunAt(p, sunDirection1) * (scatter1 * powder * ecl1);
         }
         let sunMuP = dot(p / rp, sunDirection);
-        let day = smoothstep(-0.12, 0.14, sunMuP) * mix(0.22, 1.0, ecl);
-        let twi = smoothstep(-0.16, -0.02, sunMuP) * (1.0 - smoothstep(0.02, 0.18, sunMuP)) * ecl;
         let nightW = 1.0 - smoothstep(-0.14, 0.08, sunMuP);
         let relH = sat(h / max(crown, 0.22));
-        let dayAmbCol = mix(vec3f(0.018, 0.024, 0.036), vec3f(0.052, 0.078, 0.128), smoothstep(0.0, 0.78, h));
-        let twiAmbCol = mix(vec3f(0.022, 0.018, 0.036), vec3f(0.095, 0.046, 0.042), smoothstep(0.15, 0.85, relH));
-        var ambient = irradiance * (dayAmbCol * day + twiAmbCol * twi * 0.45)
-          * (0.56 + 0.44 * exp(-d * 2.2)) * mix(0.76, 1.0, relH);
+        let groundPoint = p / rp * (U.uGroundR + 50.0);
+        let groundLight = U.uGroundAlbedo * (sunAt(groundPoint, sunDirection)
+          * (max(sunMuP, 0.0) * (1.0 - 0.75 * cov)) + skyLight(0.0, sunMuP));
+        let skyW = mix(0.3, 1.0, smoothstep(0.0, 0.78, h));
+        let groundW = 1.0 - smoothstep(0.0, 0.6, h);
+        var ambient = irradiance * (skyLight(max(rp - U.uGroundR, 0.0), sunMuP) * skyW + groundLight * groundW)
+          * (CLOUD_AMBIENT_GAIN * mix(0.22, 1.0, ecl)) * (0.56 + 0.44 * exp(-d * 2.2)) * mix(0.76, 1.0, relH);
         if (nightW > 0.001 && (U.uMoonEnergy > 0.0001 || U.uNightSkyEnergy > 0.0001)) {
           let nearNightVis = mix(0.08, 1.0, 1.0 - smoothstep(42000.0, 185000.0, ts));
           let moonDirP = normalize(U.uMoonDirection);
@@ -530,7 +552,7 @@ fn sunAt(p: vec3f, sunDirection: vec3f) -> vec3f {
         }
         var open = mix(0.74, 1.0, smoothstep(0.25, 0.8, crown));
         open = mix(open, 1.0, 0.5 * smoothstep(100000.0, 400000.0, ts));
-        let source = (sun * U.uScatterGain * mix(0.48, 1.0, smoothstep(0.0, 0.55, relH)) + ambient) * open * U.uCloudTint;
+        let source = (sun * U.uScatterGain * mix(0.7, 1.0, smoothstep(0.0, 0.55, relH)) + ambient) * open * U.uCloudTint;
         let Ti = exp(-d * U.uExtinction * dt);
         let w = T * (1.0 - Ti);
         L += w * source;
@@ -933,6 +955,7 @@ ${cloudFieldWGSL}
 
 @fragment fn fs(in: VsOut) -> @location(0) vec4f {
   let weather = weatherAt(U.uCameraLocal);
+  gStrat = weather.z;
   let d = cloudDensity(U.uCameraLocal, weather.x, 2, 1.0, weather.y);
   return vec4f(d, 0.0, 0.0, 1.0);
 }

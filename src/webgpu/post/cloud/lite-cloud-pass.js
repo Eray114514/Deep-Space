@@ -475,7 +475,7 @@ export class LiteCloudPassWebGPU {
     const breakup = 0.5 + (bA * wa + bB * (1 - wa) - 0.5) / Math.hypot(wa, 1 - wa);
     c = Math.max(0, Math.min(1, c * 1.15 + (breakup - 0.5) * 0.8 * (1 - 0.6 * c) - 0.07));
     const regime = sampleLiteNoiseB(noiseTex, qy / 310000 + 0.61, qz / 310000 + 0.61, qx / 310000 + 0.61);
-    const cover = c * (0.42 + (0.95 - 0.42) * smoothstep(0.34, 0.66, regime));
+    const cover = Math.min(1, c * (0.75 + 0.5 * smoothstep(0.34, 0.66, regime)));
     return { cloudBaseAlt, cover };
   }
 
