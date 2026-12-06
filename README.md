@@ -9,16 +9,19 @@
 <p align="center">
   <a href="https://dp.eray.top"><img src="https://img.shields.io/badge/▶_在线试玩-dp.eray.top-7c3aed?style=for-the-badge" alt="Play now"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3178c6?style=for-the-badge" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/WebGL_2-990000?style=for-the-badge&logo=webgl&logoColor=white" alt="WebGL 2">
+  <img src="https://img.shields.io/badge/WebGPU-005A9C?style=for-the-badge&logo=webgpu&logoColor=white" alt="WebGPU">
+  <img src="https://img.shields.io/badge/WebGL_2_回退-990000?style=for-the-badge&logo=webgl&logoColor=white" alt="WebGL 2 fallback">
   <img src="https://img.shields.io/badge/Three.js-black?style=for-the-badge&logo=threedotjs&logoColor=white" alt="Three.js">
   <img src="https://img.shields.io/badge/JavaScript-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black" alt="JavaScript">
   <img src="https://img.shields.io/badge/ESM-222?style=for-the-badge&logo=javascript&logoColor=f7df1e" alt="ES Modules">
-  <img src="https://img.shields.io/badge/Vercel-000?style=for-the-badge&logo=vercel&logoColor=white" alt="Deployed on Vercel">
+  <img src="https://img.shields.io/badge/Cloudflare_Pages-F38020?style=for-the-badge&logo=cloudflarepages&logoColor=white" alt="Deployed on Cloudflare Pages">
 </p>
 
 一个完全过程化、可在浏览器中无缝探索的宇宙。从恒星际空间滚动到任意行星表面并**踏上任何一颗星球**——海洋、河流、冰盖、陨石坑、沙丘、熔岩海、云层、星环与卫星，全部由种子生成，离开再回来，同一块石头还在原地。落地后可以走进边疆前哨补给、在雨里和巡逻机器人交火，也能从云顶跳下去拉伞滑翔。
 
-基于原生 ES 模块与 Three.js 构建，开发期直接运行，也能产出自包含的静态部署到 `dist/`。渲染管线使用 WebGL 2。
+基于原生 ES 模块与 Three.js 构建，开发期直接运行，也能产出自包含的静态部署到 `dist/`。默认渲染后端是 **WebGPU**（手写 WGSL 着色器），不支持 WebGPU 的浏览器自动回退到 **WebGL 2**。
+
+宇宙的形状与变化全部程序化；人眼几米内看得清的表面——地表材质、植物、岩石、树皮——使用 Quixel Megascans 扫描素材，由程序化负责摆放、染色和组合。
 
 ## 特性
 
@@ -27,13 +30,15 @@
 - **人类边疆**：1,024 个恒星系中固定了 **64 个有人星系**——核心都市、轨道枢纽、地表前哨，以及一颗远疆气态巨行星上的浮空城。站点是确定性的内容记录，不是堆出来的烘焙模型；星图、存档与实机看到的是同一批坐标。
 - **无缝尺度**：状态机贯穿 太空飞行 → 座舱内走动 → 着陆 → 步行 → 跳伞 → 起飞 → 跃迁，全程无加载。滚轮从轨道到树梢，速度随高度自适应。
 - **地形 LOD**：立方球面四叉树，从系统级可见的 6 个根面一路细分到脚下（母星上约 3.6 m 一个顶点，低画质 7.2 m），全部评估同一对 `height` / `colorAt` 函数。分块切换做几何形变（geomorph），无地形跳动。
-- **体积云与大气**：近距云层是真实 3D 密度场（天气场驱动、光线步进），远处用分裂的光束/点代理着色；天空穹顶、日夜循环、日落、云影、雾气由同一套大气与天气状态统一驱动。
+- **云与大气**：云由共享天气场驱动，按云种分层，从轨道到云下连续可见并投下云影；天空、日夜循环、日落、雾气与空气透视由同一套大气与天气状态统一驱动。
 - **天气**：共享天气场同时决定云量、降雨与地表湿润。雨是受光照的相机面向条带，落地有溅射；地面湿度实时改变反照与粗糙度，并叠出积水与雨滴涟漪。
-- **外星植物**：每颗行星生成自己的物种（种子化语法）——怪异树干、冠层、灌木、发光荚果、多叶片草地；近距散布气泡到 ~4.5 km 远景代理层，再到轨道级的冠层染色地形，全程无可见切换。
+- **森林与植被**：每颗星球长自己的树种组合，每种按成年、半大、幼树三个阶段生长出多个个体，主干分叉、螺旋大枝、枝端叶团，树皮是扫描贴图。林冠能合拢，林下有穿过叶层的光斑；远处的树是按树种烘焙的"自身照片"，与近处同一套光照。树种在林中成片分布，母星赤道还有一条雨林带。地面上是扫描的蕨、花、草丛与地被，换级时按屏幕颗粒互补交换，不会"重新长出来"。
+- **扫描地表**：岩、土、沙、雪、落叶、苔藓等十余种地表图层来自 Megascans，按气候、坡度与植被覆盖混合，并按星球调色；巨石与碎石是扫描网格，程序化摆放与染色。雨林地面潮湿深暗，草原的枯草斑块成片分布。
 - **星际旅行**：跃迁（恒星跃迁，折叠航程直接抵达）与弦界航道（真实传送门：开口两侧是同一片空间，手动穿越边界）两种方式；真实飞行而非传送，目标恒星从光点放大为太阳，行星逐帧物化。
 - **黑洞**：人马座 A\* 作为独立版本化 RNG 命名空间（`compact-objects:v1`）的目的地存在，事件视界、光子环与吸积盘在太空中可见，不重摇任何既有星系。
 - **银河星图**：完整 3D 导航模式（`M` 键），暴露本地恒星网络、航线、过滤器、目标分析与确定性行星系统视图。
-- **飞船与内舱**：HALCYON VII 远程探索护卫舰（27.9 m × 21.6 m，Blender 建模、逐顶点烘焙腔体遮蔽与舱内辐照，运行时装配 `assets/halcyon/halcyon.glb`），飞在相机前方，转弯时倾斜、引擎尾焰随速度燃烧。驾驶座、走廊与货舱可完整步行，尾舱坡道能开。设计化舰船 HUD 含配电、护盾、高度、脉冲与受损反馈。
+- **飞船与内舱**：HALCYON VII 远程探索护卫舰（船长约 41 m，Blender 建模、烘焙舱内辐照与外部遮蔽，运行时装配 `assets/halcyon/halcyon.glb`）：黑漆船体、能看进驾驶舱的座舱玻璃、随推力与大气变化的体积喷流，机翼在大气中展开、真空中收起。生活舱、驾驶舱与货舱可完整步行，驾驶座在滑轨与转盘上，入座是一套连贯动作；尾部坡道本身就是压力门。设计化舰船 HUD 含配电、护盾、高度、脉冲与受损反馈。
+- **贴地飞行与降落**：低空时飞船预读前方地形、在坡前平滑抬升，像垫着一层气垫贴地掠过；离地越近限速越低，让近处植被来得及加载。在林地降落时，下洗气流把树吹弯、吹倒（幼树压弯、中等树连根翻倒、老树只摇晃），倒木贴合坡面，痕迹跨读档保留，远看也是一片倒伏空地。
 - **舰船与地表武器**：太空用脉冲炮阵列（左键射击）；步行时携带六把模块化武器（PAC-9 LONGSHORE、KR-7 CARBINE、KR-7 VANTAGE、VESPER 9、M12 BREACHER、STRIX 9），共享第一人称手套骨架与程序化瞄具/枪口/挂件，可瞄准、换弹、切枪、收枪并投掷破片手雷。
 - **前哨与战斗**：地表前哨有工业道具、居住舱家具、可击碎的玻璃与会爆的物件，巡逻的猎犬/海鸥机器人会开火；殖民者与 K9 单位在场。战斗 HUD 给出弹药、准星与命中反馈。
 - **高空跳伞**：云顶悬停离舱，自由落体、手动开伞、拉刹车带转向——从轨道到坡道再到伞下没有一次加载。
@@ -59,15 +64,17 @@ npm run test:full      # 全部浏览器套件：玩法、指针锁定、星图�
 npm run build          # npm test 后重建可部署的 dist/
 ```
 
-发布构建始终使用策展过的 `MILKY-038` 种子与 `milky-way`（银河系，共 1,024 个恒星系）。种子覆写是仅开发期的世界实验室工具：`npm run dev` 后用 `?worldlab=1&seed=ANYTHING`（可再加 `&galaxy=milky-way`、`&system=0,0,0&body=planet-0`）；其他开发参数含 `&nolock=1`（无指针锁定）、`&quality=low`、`&post=0`、`&vclouds=0`、`&renderlook=legacy`。永久策展内容应落在 `src/world-config.js`，过程化生成器保持种子纯净。
+发布构建始终使用策展过的 `MILKY-038` 种子与 `milky-way`（银河系，共 1,024 个恒星系）。种子覆写是仅开发期的世界实验室工具：`npm run dev` 后用 `?worldlab=1&seed=ANYTHING`（可再加 `&galaxy=milky-way`、`&system=0,0,0&body=planet-0`）；其他开发参数含 `&renderer=webgl`（强制 WebGL 2 回退）、`&nolock=1`（无指针锁定）、`&quality=low`、`&post=0`、`&renderlook=legacy`。永久策展内容应落在 `src/world-config.js`，过程化生成器保持种子纯净。
 
 无头截图与场景验证：
 
 ```bash
 npx playwright install chromium
-npm run shots            # screenshots/ — 可用 SEED=… SHOTS=01,05 过滤
-node tools/ship-shots.js # 舰船 beauty 机位
-node tools/sanity.js     # 快速节点侧检查：高度统计、LOD 一致性、分块构建
+npm run shots                 # screenshots/ — 可用 SEED=… SHOTS=01,05 过滤
+node tools/visual-audit.js    # 全套机位：昼夜与各星球类型
+node tools/surface-shots.js   # 单颗星球从轨道一路到地面
+node tools/ship-shots.js      # 舰船外观机位
+node tools/sanity.js          # 快速节点侧检查：高度统计、LOD 一致性、分块构建
 ```
 
 ## 操作
@@ -84,6 +91,7 @@ node tools/sanity.js     # 快速节点侧检查：高度统计、LOD 一致性�
 | **Space** | 脉冲冲刺（按住蓄力） |
 | **L / Shift + L** | 低空自动着陆 / 在当前位置定高悬停；崎岖地形或 420 米以上自动转为悬停 |
 | **V** | 座舱 / 追尾视角切换 |
+| **Z / 中键（按住）** | 追尾视角下自由回看 |
 | **M / Tab** | 打开银河星图 |
 | **H** | 相机模式（隐藏 HUD） |
 | **Esc** | 中止航线 / 暂停 |
@@ -145,6 +153,14 @@ colorAt(dir, h, slope, maxFreq) -> 表面颜色
 - **液体**：海、冰盖、熔岩是种子化海平面处的球体；河流是 `height` 函数在海平面之下刻出的河道，故自行泛滥。
 - **散布**（`src/scatter.js`）：树/岩石/晶体按行星固定表面单元格哈希放置——离开再回来，同一块岩石还在原地。
 
+### 渲染后端
+
+默认走 WebGPU：地形、植被、云、大气、后处理等都是手写 WGSL 管线（`src/webgpu/`），植被在 GPU 上剔除与放置。浏览器不支持 WebGPU 时自动回退到 WebGL 2（`src/shaders-webgl.js` 等），也可用 `?renderer=webgl` 强制。正式画质以 WebGPU 为准，WebGL 2 保证能玩、不报错。
+
+### 程序化与扫描素材
+
+地形、星球、大气、云、水、星空，以及植被的结构与分布必须程序化：1,024 个恒星系里每颗星球都不同，素材覆盖不了。近处看得清的表面细节（地表材质、植物、岩石、树皮）用 Megascans 扫描素材，程序化负责组合、混合与按星球染色。扫描素材不进本仓库（许可不允许单独再分发），由独立的素材站提供；拿不到时游戏回退到 CC0 或程序化效果，不会报错。
+
 ### 行星尺度浮点精度
 
 采用**相机相对渲染**：位置存于 float64 宇宙坐标，相机停在场景原点，世界每帧围绕它重新定位（外加对数深度缓冲）。分块局部顶点原点与 float64 宇宙坐标在这些尺度下仍保持毫米精度。
@@ -167,22 +183,25 @@ colorAt(dir, h, slope, maxFreq) -> 表面颜色
 | `src/black-hole.js` | 人马座 A\* 的事件视界、光子环与吸积盘 |
 | `src/portal/` / `src/warp-conduit.js` | 弦界航道传送门（几何、映射视图、逐像素合成）与跃迁通道 |
 | `src/civilization.js` / `src/artificial-sites.js` | 64 个有人星系的内容记录与人工站点实例化 |
-| `src/scatter.js` / `src/flora.js` / `src/farflora.js` / `src/vegetation/` | 地表散布、外星植物近/远层、树种与扰动 |
+| `src/scatter.js` / `src/flora.js` / `src/farflora.js` / `src/vegetation/` | 地表散布、树木场、树种生长、远景照片与降落扰动 |
+| `src/plant-field.js` / `src/plant-catalog.js` / `src/rock-field.js` / `src/rock-catalog.js` | 扫描植物与扫描岩石的流式放置 |
+| `src/terrain-scan-manifest.js` | 扫描地表图层清单与素材站地址 |
 | `src/cloud/` / `src/clouds.js` / `src/volumetric-pass.js` | 体积云实现、云种、天气场与体积渲染 |
 | `src/weather/` / `src/weather-effects.js` | 降雨、湿地面与天气演出 |
-| `src/controls.js` / `src/walkdial.js` / `src/skydive.js` / `src/skydive-rig.js` | 飞行与球面重力第一人称步行、勘测表盘、跳伞与伞具 |
+| `src/controls.js` / `src/flight-terrain-follow.js` / `src/walkdial.js` / `src/skydive.js` / `src/skydive-rig.js` | 飞行、贴地飞行与低空限速、球面重力第一人称步行、勘测表盘、跳伞与伞具 |
 | `src/effects.js` / `src/ship-hud.js` | 舰船与脉冲炮、舰船 HUD |
 | `src/ship-view.js` / `src/halcyon/` | 内舱行走、尾舱坡道、GLB 装配、舱内辐照与飞船音频 |
 | `src/surface-weapons.js` / `src/weapons/` | 六把地表武器、第一人称手套骨架、程序化武器几何与武器音效 |
 | `src/surface/` | 前哨与居住道具、可破坏物、机器人、殖民者与 K9、地表玩法协调 |
 | `src/music.js` / `src/audio.js` / `src/audio/` | 配乐目录、飞行音频与程序化音效 |
 | `src/world-config.js` | 策展宇宙的身份、特殊目的地与稳定调参来源 |
-| `src/renderer-runtime.js` / `src/renderer-policy.js` | WebGL 2 渲染运行时与策略 |
+| `src/webgpu/` | WebGPU 渲染后端：世界材质、植被剔除与放置、云与后处理（WGSL） |
+| `src/renderer-runtime.js` / `src/renderer-policy.js` | 渲染后端选择（WebGPU 优先，WebGL 2 回退）与运行时 |
 | `tools/blender/` | HALCYON VII 的 Blender 建模与 GLB 打包脚本 |
 | `vendor/` | 浏览器版 Three.js 文件，除非有意升级依赖否则勿改 |
 | `assets/` | 静态模型（含 `halcyon/halcyon.glb`）、贴图与音频，以 `/assets/...` 提供于 URL 根 |
 | `tools/` | 开发、校验、性能与截图脚本 |
-| `THIRD_PARTY_NOTICES.md` | 第三方素材来源与许可：配乐、Three.js |
+| `THIRD_PARTY_NOTICES.md` | 第三方素材来源与许可：配乐、扫描素材、CC0 贴图、Three.js |
 | `worlds/milky-way.lock.json` | 规范宇宙兼容性快照（见下） |
 
 ## 规范宇宙契约
@@ -200,4 +219,6 @@ colorAt(dir, h, slope, maxFreq) -> 表面颜色
 ### 第三方与例外
 
 - **配乐**（`assets/audio/` 下 42 首 MP3，约 250 MB）：27 首由 **Google DeepMind Lyria 3.5**（经 Google Flow Music）生成，15 首为早期 **Suno AI** 曲目。AI 生成音乐的版权状态因法域与服务条款而异，这些曲目**不**随 MIT 许可发布，仅按**非商业**用途随本项目分发。完整曲目表与场景绑定见 `THIRD_PARTY_NOTICES.md` 与 `src/music.js`。**Fork 者注意**：自行分发或商业使用前须另行获取授权，或替换为自有 / CC0 曲目；移除 `assets/audio/` 目录后游戏仍可运行（音频加载失败被静默处理）。
+- **Quixel Megascans 扫描素材**（经 Fab 获取，标准许可）：地表图层、植物、岩石与树皮。许可禁止单独再分发，因此原始文件与转换后的游戏包都**不在**本仓库中，由独立素材站 `dp-assets.eray.top` 提供；每项素材的名称与 Fab 链接记在 `src/terrain-scan-manifest.js`、`src/plant-catalog.js`、`src/rock-catalog.js` 与 `src/vegetation/bark-catalog.js`。Fork 者请自行从 Fab 获取；缺失时游戏回退到 CC0 / 程序化效果。
+- **CC0 贴图**：来自 Poly Haven 与 ambientCG，来源记在对应目录的 `SOURCES.md`。
 - **Three.js**：vendored 于 `vendor/`，遵循其 MIT 许可。
