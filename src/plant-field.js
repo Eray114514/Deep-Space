@@ -1,6 +1,8 @@
 // Scanned plants on the ground of a living world: ferns and broad-leaved
 // weeds under its trees, flowers in drifts across its meadows, tussocks in the
-// grass and on the high ground.
+// grass and on the high ground. In the wet lowlands of its tropics the same
+// ground is rainforest floor: a carpet of heart-shaped leaves, ferns to the
+// waist, clumps of philodendron, and cannas and great fronds overhead.
 //
 // Where a plant stands is a pure function of the planet and a cell of its
 // surface, so a fern is where it was when you come back. Each kind grows where
@@ -29,42 +31,103 @@ import { excludedRoot, fieldFootprints } from './vegetation/plant-footprints.js'
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-// What grows on a temperate world.
+// What is drawn: a scanned plant, and how it is seen.
 //   near, mid, far   how far each level is drawn, in metres (no mid: two levels)
-//   size             a plant is laid between these many times its scanned size
-//   peak             plants to the square metre in the middle of a drift
-//   drift            the drifts: their size in metres, and between which values of
-//                    the field a drift's edge thickens to its middle
-//   stray            share of that density found anywhere the ground suits
-//   suit(e)          how well the ground suits, 0..1. e: wood (cover of the trees
-//                    above), moist (-0.5 dry .. 0.5 wet), t (height of the land,
-//                    0 shore .. 1 summit), slope (rise over run), snow
+//   sway             how far it moves in the wind
+//   shade            how many of its levels cast a shadow
 //   tone, pull       a scan's leaf is as dark as a leaf is; the grass it stands in is
 //                    the world's own green. The plant is lit up to `tone` times as
 //                    bright as that grass, and its green drawn `pull` of the way to
 //                    it. A flower keeps its own colours: `gain` alone brightens it.
-const open = (e) => 1 - smooth(0.03, 0.14, e.wood);
-const TEMPERATE = [
-  { id: 'lady_fern', near: 13, mid: 30, far: 95, size: [0.75, 1.25], peak: 0.4, drift: [17, 0.44, 0.62], stray: 0.05, sway: 0.045, shade: 2, tone: 0.62, pull: 0.35,
-    suit: (e) => smooth(0.28, 0.6, e.wood) * smooth(-0.08, 0.2, e.moist) * (1 - smooth(0.42, 0.52, e.t)) },
-  { id: 'bracken_fern', near: 13, far: 95, size: [0.85, 1.4], peak: 0.45, drift: [36, 0.47, 0.6], stray: 0.015, sway: 0.05, shade: 1, tone: 0.66, pull: 0.3,
-    suit: (e) => smooth(0.05, 0.22, e.wood) * (1 - smooth(0.6, 0.9, e.wood)) * smooth(-0.2, 0.05, e.moist) * (1 - smooth(0.42, 0.52, e.t)) },
-  { id: 'leather_fern', near: 10, mid: 24, far: 60, size: [0.9, 1.5], peak: 0.5, drift: [9, 0.5, 0.66], stray: 0.02, sway: 0.04, shade: 1, tone: 0.6, pull: 0.3,
-    suit: (e) => smooth(0.45, 0.78, e.wood) * smooth(0.12, 0.34, e.moist) * (1 - smooth(0.36, 0.46, e.t)) },
-  { id: 'leafy_weeds', near: 9, far: 40, size: [0.8, 1.5], peak: 0.9, drift: [6.5, 0.5, 0.68], stray: 0.03, sway: 0.02, shade: 0, tone: 1.0, pull: 0.4,
-    suit: (e) => (0.22 + 0.78 * smooth(0.1, 0.4, e.wood)) * smooth(-0.3, -0.05, e.moist) * (1 - smooth(0.44, 0.54, e.t)) },
-  { id: 'grass_clumps', near: 10, far: 55, size: [0.9, 1.7], peak: 0.6, drift: [23, 0.47, 0.62], stray: 0.04, sway: 0.07, shade: 0, tone: 0.9, pull: 0.5,
-    suit: (e) => (1 - smooth(0.25, 0.55, e.wood)) * (1 - smooth(0.5, 0.6, e.t)) * (0.5 + 0.5 * smooth(0.06, 0.2, e.slope)) },
-  { id: 'tundra_grass', near: 9, far: 60, size: [0.9, 1.6], peak: 0.9, drift: [13, 0.4, 0.58], stray: 0.1, sway: 0.07, shade: 0, tone: 1.15, pull: 0,
-    suit: (e) => Math.max(smooth(0.47, 0.58, e.t), smooth(0.02, 0.12, e.snow)) * (1 - smooth(0.34, 0.6, e.snow)) },
-  { id: 'field_poppy', near: 8, far: 120, size: [0.8, 1.2], peak: 1.2, drift: [64, 0.6, 0.72], fine: [8, 0.3, 0.62], stray: 0.004, sway: 0.08, shade: 0, gain: 2.1,
-    suit: (e) => open(e) * smooth(-0.34, -0.12, e.moist) * (1 - smooth(0.16, 0.34, e.moist)) * smooth(0.03, 0.07, e.t)
-      * (1 - smooth(0.34, 0.44, e.t)) * (1 - smooth(0.1, 0.22, e.slope)) },
-  { id: 'white_windflower', near: 8, far: 100, size: [0.5, 0.8], peak: 1.5, drift: [26, 0.53, 0.66], fine: [5, 0.25, 0.6], stray: 0.006, sway: 0.07, shade: 0, gain: 2.0,
-    suit: (e) => Math.max(smooth(0.03, 0.12, e.wood) * (1 - smooth(0.42, 0.7, e.wood)), 0.5 * smooth(0.12, 0.3, e.moist))
-      * smooth(-0.02, 0.16, e.moist) * (1 - smooth(0.4, 0.5, e.t)) },
+const DRAWN = [
+  { id: 'lady_fern', near: 13, mid: 30, far: 95, sway: 0.045, shade: 1, tone: 0.62, pull: 0.35 },
+  { id: 'bracken_fern', near: 13, far: 95, sway: 0.05, shade: 1, tone: 0.66, pull: 0.3 },
+  { id: 'leather_fern', near: 10, mid: 24, far: 60, sway: 0.04, shade: 0, tone: 0.6, pull: 0.3 },
+  { id: 'leafy_weeds', near: 9, far: 40, sway: 0.02, shade: 0, tone: 1.0, pull: 0.4 },
+  { id: 'grass_clumps', near: 10, far: 55, sway: 0.07, shade: 0, tone: 0.9, pull: 0.5 },
+  { id: 'tundra_grass', near: 9, far: 60, sway: 0.07, shade: 0, tone: 1.15, pull: 0 },
+  { id: 'field_poppy', near: 8, far: 120, sway: 0.08, shade: 0, gain: 2.1 },
+  { id: 'white_windflower', near: 8, far: 100, sway: 0.07, shade: 0, gain: 2.0 },
+  { id: 'money_plant', near: 8, far: 40, sway: 0.02, shade: 0, tone: 0.74, pull: 0.3 },
+  { id: 'xanadu', near: 12, mid: 30, far: 90, sway: 0.03, shade: 1, tone: 0.72, pull: 0.3 },
+  { id: 'canna_lily', near: 15, mid: 40, far: 110, sway: 0.05, shade: 1, tone: 0.8, pull: 0.25 },
 ];
-const SETS = { lush: TEMPERATE, ocean: TEMPERATE };
+
+// What grows, and where. One plant may grow by several rules: the lady fern
+// of a temperate wood is knee high and keeps to its drifts, the one on a
+// rainforest floor is half as big again and nearly everywhere.
+//   plant            which of the drawn plants
+//   size             it is laid between these many times its scanned size
+//   peak             plants to the square metre in the middle of a drift
+//   drift            the drifts: their size in metres, and between which values of
+//                    the field a drift's edge thickens to its middle
+//   fine             clumps inside a drift, the same three numbers
+//   stray            share of that density found anywhere the ground suits
+//   tint             what its leaves are multiplied by: the green of a rainforest
+//                    is deeper than the green of the grass the plants are lit to
+//   vary             how far one plant's green may lean from the next one's, toward
+//                    the yellow of a new leaf or the blue of an old one
+//   keep             share of its plants still drawn as pictures in the distance.
+//                    The small ones of a rainforest floor stand so thick that the
+//                    rest are not missed: those shrink away where their meshes end
+//   light            share of its plants that go from the near mesh straight to
+//                    their picture: among as many again with a mesh across the
+//                    clearing, a picture there is not told from one
+//   suit(e)          how well the ground suits, 0 and up (past 1: thicker than its
+//                    peak). e: wood (cover of the trees above), moist (-0.5 dry ..
+//                    0.5 wet), t (height of the land, 0 shore .. 1 summit), slope
+//                    (rise over run), snow, rain (0 temperate .. 1 rainforest),
+//                    bank (1 at the water's edge, 0 a few metres above it)
+const open = (e) => 1 - smooth(0.03, 0.14, e.wood);
+// The belt's edge: the temperate plants thin out as the rainforest's thicken.
+const jungle = (e) => smooth(0.12, 0.8, e.rain);
+const temperate = (e) => 1 - smooth(0.1, 0.7, e.rain);
+// Under the canopy the floor is full; where the trees stand apart it thins, and
+// where one has fallen the light brings up everything tall.
+const under = (e) => 0.3 + 0.7 * smooth(0.08, 0.5, e.wood);
+const gap = (e) => smooth(0.04, 0.2, e.wood) * (1 - smooth(0.55, 0.9, e.wood));
+const DEEP = [0.6, 0.82, 0.48];
+const GROWN = [
+  { plant: 'lady_fern', size: [0.75, 1.25], peak: 0.4, drift: [17, 0.44, 0.62], stray: 0.05,
+    suit: (e) => temperate(e) * smooth(0.28, 0.6, e.wood) * smooth(-0.08, 0.2, e.moist) * (1 - smooth(0.42, 0.52, e.t)) },
+  { plant: 'bracken_fern', size: [0.85, 1.4], peak: 0.45, drift: [36, 0.47, 0.6], stray: 0.015,
+    suit: (e) => temperate(e) * smooth(0.05, 0.22, e.wood) * (1 - smooth(0.6, 0.9, e.wood)) * smooth(-0.2, 0.05, e.moist) * (1 - smooth(0.42, 0.52, e.t)) },
+  { plant: 'leather_fern', size: [0.9, 1.5], peak: 0.5, drift: [9, 0.5, 0.66], stray: 0.02,
+    suit: (e) => temperate(e) * smooth(0.45, 0.78, e.wood) * smooth(0.12, 0.34, e.moist) * (1 - smooth(0.36, 0.46, e.t)) },
+  { plant: 'leafy_weeds', size: [0.8, 1.5], peak: 0.9, drift: [6.5, 0.5, 0.68], stray: 0.03,
+    suit: (e) => temperate(e) * (0.22 + 0.78 * smooth(0.1, 0.4, e.wood)) * smooth(-0.3, -0.05, e.moist) * (1 - smooth(0.44, 0.54, e.t)) },
+  { plant: 'grass_clumps', size: [0.9, 1.7], peak: 0.6, drift: [23, 0.47, 0.62], stray: 0.04,
+    suit: (e) => (1 - 0.7 * jungle(e)) * (1 - smooth(0.25, 0.55, e.wood)) * (1 - smooth(0.5, 0.6, e.t)) * (0.5 + 0.5 * smooth(0.06, 0.2, e.slope)) },
+  { plant: 'tundra_grass', size: [0.9, 1.6], peak: 0.9, drift: [13, 0.4, 0.58], stray: 0.1,
+    suit: (e) => temperate(e) * Math.max(smooth(0.47, 0.58, e.t), smooth(0.02, 0.12, e.snow)) * (1 - smooth(0.34, 0.6, e.snow)) },
+  { plant: 'field_poppy', size: [0.8, 1.2], peak: 1.2, drift: [64, 0.6, 0.72], fine: [8, 0.3, 0.62], stray: 0.004,
+    suit: (e) => temperate(e) * open(e) * smooth(-0.34, -0.12, e.moist) * (1 - smooth(0.16, 0.34, e.moist)) * smooth(0.03, 0.07, e.t)
+      * (1 - smooth(0.34, 0.44, e.t)) * (1 - smooth(0.1, 0.22, e.slope)) },
+  { plant: 'white_windflower', size: [0.5, 0.8], peak: 1.5, drift: [26, 0.53, 0.66], fine: [5, 0.25, 0.6], stray: 0.006,
+    suit: (e) => temperate(e) * Math.max(smooth(0.03, 0.12, e.wood) * (1 - smooth(0.42, 0.7, e.wood)), 0.5 * smooth(0.12, 0.3, e.moist))
+      * smooth(-0.02, 0.16, e.moist) * (1 - smooth(0.4, 0.5, e.t)) },
+
+  // The rainforest floor, from the ankle up.
+  // a carpet of heart-shaped leaves, and broad weeds through it
+  { name: 'rain:carpet', plant: 'money_plant', size: [1.4, 2.6], peak: 3, drift: [9, 0.3, 0.5], stray: 0.25, tint: DEEP, vary: 0.5, keep: 0.6,
+    suit: (e) => jungle(e) * under(e) },
+  { name: 'rain:weeds', plant: 'leafy_weeds', size: [1.5, 2.8], peak: 1.2, drift: [5.5, 0.36, 0.56], stray: 0.2, tint: DEEP, vary: 0.5, keep: 0.6,
+    suit: (e) => jungle(e) * (0.45 + 0.55 * under(e)) },
+  { name: 'rain:low_fern', plant: 'leather_fern', size: [1.1, 1.9], peak: 0.65, drift: [8, 0.34, 0.54], stray: 0.12, tint: DEEP, vary: 0.4, keep: 0.8, light: 0.5,
+    suit: (e) => jungle(e) * (0.25 + 0.75 * smooth(0.3, 0.75, e.wood)) },
+  // to the knee and the waist
+  { name: 'rain:fern', plant: 'lady_fern', size: [1.0, 1.9], peak: 0.7, drift: [14, 0.32, 0.52], stray: 0.15, tint: DEEP, vary: 0.4, light: 0.5,
+    suit: (e) => jungle(e) * under(e) },
+  { name: 'rain:philodendron', plant: 'xanadu', size: [1.3, 2.6], peak: 0.34, drift: [11, 0.32, 0.52], stray: 0.12, tint: DEEP, vary: 0.5, light: 0.4,
+    suit: (e) => jungle(e) * under(e) * (1 + 0.5 * e.bank) },
+  // to the chest and over the head: in the gaps, and along the water
+  { name: 'rain:frond', plant: 'bracken_fern', size: [1.6, 2.5], peak: 0.22, drift: [26, 0.38, 0.56], stray: 0.06, tint: DEEP, vary: 0.4,
+    suit: (e) => jungle(e) * (0.45 + 0.55 * gap(e)) },
+  { name: 'rain:canna', plant: 'canna_lily', size: [0.8, 1.25], peak: 0.34, drift: [24, 0.3, 0.5], fine: [4.2, 0.44, 0.62], stray: 0.015, tint: DEEP, vary: 0.5,
+    suit: (e) => jungle(e) * (0.5 + 0.5 * gap(e) + 0.9 * e.bank) },
+];
+const SETS = { lush: GROWN, ocean: GROWN };
+const WHITE = [1, 1, 1];
 
 const CELL = 16;             // metres across a cell of plants
 const GRID = 4;              // the ground under a cell is sampled on a grid this many squares across
@@ -73,16 +136,16 @@ const PAST = 3.5;            // a level is kept this far past where it has shrun
 const SHOW_BELOW = 150;      // metres above the ground: higher than this none can be made out
 const CAPACITY = [700, 2600, 9000];   // plants one variant can show at once: near mesh, mid mesh, pictures
 const GROW_MS = 900;         // a plant set down in plain sight grows up over this long
-const EXACT_WITHIN = 24;     // a plant in a cell this close stands on the ground under its own root
+const EXACT_WITHIN = 24;     // no plant waits to come nearer than this before it is set on the ground under its own root
 
 const loader = new GLTFLoader();
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _up = new THREE.Vector3();
 const _east = new THREE.Vector3(), _north = new THREE.Vector3(), _extras = new THREE.Vector4();
 const _colour = new THREE.Color();
 const _nodes = new Float64Array((GRID + 1) * (GRID + 1) * 4);
-const _climate = new Float64Array((GRID + 1) * (GRID + 1) * 5);
+const _climate = new Float64Array((GRID + 1) * (GRID + 1) * 7);
 const _thick = new Float64Array((GRID + 1) * (GRID + 1));
-const _corner = new Float64Array(12);
+const _corner = new Float64Array(16);
 const unit = (seed, k) => (mixBits((seed + Math.imul(k, 0x9e3779b9)) >>> 0) >>> 8) / 16777216;
 
 // Smooth noise over metres, the same wherever it is asked.
@@ -102,12 +165,12 @@ function noise(x, y, z, salt) {
 const drifted = (x, y, z, scale, salt) => 0.68 * noise(x / scale, y / scale, z / scale, salt)
   + 0.32 * noise(x / (scale * 0.29), y / (scale * 0.29), z / (scale * 0.29), salt ^ 0x5bd1e995);
 
-// How thick a kind stands at a place for its drifts alone, 0..1: thick in the
-// middle of one, a stray plant or none between them.
-function thickness(kind, x, y, z) {
-  let thick = smooth(kind.drift[1], kind.drift[2], drifted(x, y, z, kind.drift[0], kind.salt));
-  if (kind.fine && thick > 0) thick *= smooth(kind.fine[1], kind.fine[2], noise(x / kind.fine[0], y / kind.fine[0], z / kind.fine[0], kind.salt ^ 0x2545f491));
-  return Math.min(1, thick + kind.stray);
+// How thick a plant stands at a place for the drifts of its rule alone, 0..1:
+// thick in the middle of one, a stray plant or none between them.
+function thickness(rule, x, y, z) {
+  let thick = smooth(rule.drift[1], rule.drift[2], drifted(x, y, z, rule.drift[0], rule.salt));
+  if (rule.fine && thick > 0) thick *= smooth(rule.fine[1], rule.fine[2], noise(x / rule.fine[0], y / rule.fine[0], z / rule.fine[0], rule.salt ^ 0x2545f491));
+  return Math.min(1, thick + rule.stray);
 }
 
 function directory() {
@@ -153,7 +216,8 @@ export class PlantField {
     this.reach = reach;
     this.streamBudgetMs = streamBudgetMs;
     this.planet = null;
-    this.kinds = [];             // what grows here, with its meshes
+    this.kinds = [];             // what is drawn here, with its meshes
+    this.rules = [];             // what grows here, and where
     this.meshes = [];
     this.frames = new Map();     // fade range -> VegetationFrame
     this.cells = new Map();
@@ -189,17 +253,24 @@ export class PlantField {
     const set = planet && SETS[planet.type];
     if (!set) return;
     const token = ++this.token;
-    manifest().then((lib) => lib && Promise.all(set.map((kind) => loadPlant(lib, kind.id)))).then((assets) => {
+    const drawn = DRAWN.filter((spec) => set.some((rule) => rule.plant === spec.id));
+    manifest().then((lib) => lib && Promise.all(drawn.map((spec) => loadPlant(lib, spec.id)))).then((assets) => {
       if (!assets || token !== this.token || this.planet !== planet) return;
       this.radius = 0;
-      set.forEach((spec, index) => {
+      drawn.forEach((spec, index) => {
         const asset = assets[index];
         if (!asset?.variants.length) return;
         const far = spec.far * this.reach;
+        // how thick it can stand by all its rules together: that many pictures of it may be wanted
+        const thick = set.reduce((sum, rule) => sum + (rule.plant === spec.id ? rule.peak : 0), 0);
         // close: within this a plant wants more than its picture. inner: its coarser levels begin here,
         // well inside where the near mesh starts to shrink.
+        // exact: nearer than this its root is set on the ground under it, a few steps before its mesh is wanted
         const kind = { ...spec, far, asset, materials: [], close: (spec.mid ?? spec.near) + PAST, inner: spec.near * 0.5 - 1,
-          index: this.kinds.length, salt: mixBits((planet.intSeed ^ Math.imul(index + 1, 0x3c6ef372)) >>> 0) };
+          exact: Math.min(EXACT_WITHIN, spec.near + PAST + 5),
+          // outer: its pictures begin here, a step inside where the most ragged of its middle meshes starts to shrink
+          outer: spec.mid ? spec.mid * (0.82 - 0.18 * 0.24) - STEP - 1 : 0,
+          index: this.kinds.length };
         // from the near mesh outward: where a level's plants shrink away, and the frame they do it in
         const levels = spec.mid ? [[spec.near * 0.78, spec.near], [spec.mid * 0.82, spec.mid], [far * 0.7, far]]
           : [[spec.near * 0.78, spec.near], [far * 0.7, far]];
@@ -218,7 +289,7 @@ export class PlantField {
           const pictures = level === geometries.length - 1;
           const slot = pictures ? 2 : level;      // near, mid, pictures
           const { material, frame } = materials[pictures ? materials.length - 1 : level];
-          const mesh = new THREE.InstancedMesh(geometry, material, Math.round(CAPACITY[slot] * (slot === 2 ? Math.min(1.5, Math.max(0.35, spec.peak)) : 1)));
+          const mesh = new THREE.InstancedMesh(geometry, material, Math.round(CAPACITY[slot] * (slot === 2 ? Math.min(1.5, Math.max(0.35, thick)) : 1)));
           mesh.name = `plant:${spec.id}:${variant}:${level}`;
           mesh.count = 0;
           mesh.frustumCulled = false;
@@ -240,6 +311,11 @@ export class PlantField {
         }));
         this.kinds.push(kind);
         this.radius = Math.max(this.radius, far);
+      });
+      set.forEach((rule, index) => {
+        const kind = this.kinds.find((each) => each.id === rule.plant);
+        if (kind) this.rules.push({ ...rule, kind, name: rule.name ?? rule.plant, tint: rule.tint ?? WHITE,
+          salt: mixBits((planet.intSeed ^ Math.imul(index + 1, 0x3c6ef372)) >>> 0) });
       });
       this.ready = this.kinds.length > 0;
       this.dirty = true;
@@ -272,6 +348,7 @@ export class PlantField {
     }
     this.meshes = [];
     this.kinds = [];
+    this.rules = [];
     this.frames.clear();
     this.ready = false;
     this.toned = null;
@@ -284,7 +361,7 @@ export class PlantField {
   }
 
   // Every plant of one cell. The ground is sampled on a grid across the cell:
-  // how thick each kind stands is worked out at the grid's nodes, and a plant
+  // how thick each rule's plant stands is worked out at the grid's nodes, and a plant
   // stands on the plane between the nodes about it. One that the walker comes
   // close to is set on the ground under its own root.
   build(cell, seen) {
@@ -306,21 +383,24 @@ export class PlantField {
       const i = (k & 1) * G, j = (k >> 1) * G, h = nodes[(j * W + i) * 4 + 3];
       direction(cell.face, cell.x + (k & 1), cell.y + (k >> 1), cell.n, _v);
       p.extrasAt(_v, h, full, _extras);
-      _corner[k] = _extras.w; _corner[4 + k] = p.landMoisture(_v); _corner[8 + k] = p.snowWeightAt(_v, h);
+      const moist = p.landMoisture(_v);
+      _corner[k] = _extras.w; _corner[4 + k] = moist; _corner[8 + k] = p.snowWeightAt(_v, h);
+      _corner[12 + k] = p.rainforestAt?.(_v, h, moist) ?? 0;
     }
     const side = Math.hypot(nodes[G * 4] - nodes[0], nodes[G * 4 + 1] - nodes[1], nodes[G * 4 + 2] - nodes[2]);
     const step = side / G, area = side * side;
-    // and at every node: cover, wet, snow, height of the land, slope
+    // and at every node: cover, wet, snow, rainforest, height of the land, slope, the water's edge
     for (let j = 0; j <= G; j++) {
       for (let i = 0; i <= G; i++) {
         const n = j * W + i, s = i / G, t = j / G;
-        for (let f = 0; f < 3; f++) {
+        for (let f = 0; f < 4; f++) {
           _climate[f * W * W + n] = (_corner[f * 4] * (1 - s) + _corner[f * 4 + 1] * s) * (1 - t) + (_corner[f * 4 + 2] * (1 - s) + _corner[f * 4 + 3] * s) * t;
         }
         const i0 = Math.max(0, i - 1), i1 = Math.min(G, i + 1), j0 = Math.max(0, j - 1), j1 = Math.min(G, j + 1);
-        _climate[3 * W * W + n] = p.landT(nodes[n * 4 + 3]);
-        _climate[4 * W * W + n] = Math.hypot((nodes[(j * W + i1) * 4 + 3] - nodes[(j * W + i0) * 4 + 3]) / ((i1 - i0) * step),
+        _climate[4 * W * W + n] = p.landT(nodes[n * 4 + 3]);
+        _climate[5 * W * W + n] = Math.hypot((nodes[(j * W + i1) * 4 + 3] - nodes[(j * W + i0) * 4 + 3]) / ((i1 - i0) * step),
           (nodes[(j1 * W + i) * 4 + 3] - nodes[(j0 * W + i) * 4 + 3]) / ((j1 - j0) * step));
+        _climate[6 * W * W + n] = p.hasLiquid ? 1 - smooth(2.5, 9, nodes[n * 4 + 3] - p.seaLevel) : 0;
       }
     }
     direction(cell.face, cell.x + 0.5, cell.y + 0.5, cell.n, _up);
@@ -334,24 +414,24 @@ export class PlantField {
     const cover = { planet: p, origin: new THREE.Vector3(nodes[o], nodes[o + 1], nodes[o + 2]), radius: CELL, revision: 0 };
     fieldFootprints(cover);
     const cellSeed = mixBits((Math.imul(cell.face + 1, 0x9e3779b1) ^ Math.imul(cell.x, 0x85ebca77) ^ Math.imul(cell.y, 0xc2b2ae3d) ^ p.intSeed) >>> 0);
-    const env = { wood: 0, moist: 0, snow: 0, t: 0, slope: 0 };
-    const list = [];
-    let zone = 0;
-    for (const kind of this.kinds) {
-      // how thick the kind stands at each node: nothing of it grows in a cell where that is nowhere
+    const env = { wood: 0, moist: 0, snow: 0, rain: 0, t: 0, slope: 0, bank: 0 };
+    const list = [], spans = [];
+    for (const rule of this.rules) {
+      const kind = rule.kind, tint = rule.tint;
+      // how thick it stands at each node: nothing of it grows in a cell where that is nowhere
       let most = 0;
       for (let n = 0; n < W * W; n++) {
-        env.wood = _climate[n]; env.moist = _climate[W * W + n]; env.snow = _climate[2 * W * W + n];
-        env.t = _climate[3 * W * W + n]; env.slope = _climate[4 * W * W + n];
-        const suited = kind.suit(env);
-        _thick[n] = suited > 0.01 ? suited * thickness(kind, nodes[n * 4], nodes[n * 4 + 1], nodes[n * 4 + 2]) : 0;
+        env.wood = _climate[n]; env.moist = _climate[W * W + n]; env.snow = _climate[2 * W * W + n]; env.rain = _climate[3 * W * W + n];
+        env.t = _climate[4 * W * W + n]; env.slope = _climate[5 * W * W + n]; env.bank = _climate[6 * W * W + n];
+        const suited = rule.suit(env);
+        _thick[n] = suited > 0.01 ? suited * thickness(rule, nodes[n * 4], nodes[n * 4 + 1], nodes[n * 4 + 2]) : 0;
         if (_thick[n] > most) most = _thick[n];
       }
       if (most < 0.003) continue;
-      const lanes = Math.max(1, Math.ceil(Math.sqrt(kind.peak * area)));
-      const each = kind.peak * area / (lanes * lanes);          // chance of a lane in the middle of a drift on perfect ground
-      const kindSeed = mixBits((cellSeed ^ kind.salt) >>> 0);
-      let grew = false;
+      // ground that suits better than well is given more lanes, so each still holds one plant at most
+      const lanes = Math.max(1, Math.ceil(Math.sqrt(rule.peak * Math.max(1, most) * area)));
+      const each = rule.peak * area / (lanes * lanes);          // chance of a lane in the middle of a drift on perfect ground
+      const kindSeed = mixBits((cellSeed ^ rule.salt) >>> 0), from = list.length / 11;
       for (let lane = 0; lane < lanes * lanes; lane++) {
         const seed = mixBits((kindSeed ^ Math.imul(lane + 1, 0x165667b1)) >>> 0);
         const roll = unit(seed, 0);
@@ -370,34 +450,38 @@ export class PlantField {
         const mixed = (k) => (nodes[n00 + k] * (1 - a) + nodes[n10 + k] * a) * (1 - b) + (nodes[n01 + k] * (1 - a) + nodes[n11 + k] * a) * b;
         const x = mixed(0), y = mixed(1), z = mixed(2);
         if (cover.boxCount && excludedRoot(cover.boxData, cover.boxCount, _w.set(x, y, z).sub(cover.origin), 0.6)) continue;
-        const u = unit(seed, 3);
-        list.push(x, y, z, unit(seed, 4) * Math.PI * 2, kind.size[0] + (kind.size[1] - kind.size[0]) * u * u,
-          kind.index, Math.floor(unit(seed, 5) * kind.variants.length) % kind.variants.length, 0.86 + 0.26 * unit(seed, 6));
-        grew = true;
+        const u = unit(seed, 3), shade = 0.86 + 0.26 * unit(seed, 6), lean = rule.vary ? (unit(seed, 7) - 0.5) * rule.vary : 0;
+        list.push(x, y, z, unit(seed, 4) * Math.PI * 2, rule.size[0] + (rule.size[1] - rule.size[0]) * u * u,
+          kind.index, Math.floor(unit(seed, 5) * kind.variants.length) % kind.variants.length,
+          shade * tint[0] * (1 + lean), shade * tint[1] * (1 + lean * 0.25), shade * tint[2] * (1 - lean * 0.6),
+          (rule.keep === undefined || unit(seed, 8) < rule.keep ? 1 : 0) | (rule.light && unit(seed, 9) < rule.light ? 2 : 0));
       }
-      if (grew) zone = Math.max(zone, kind.close);
+      // nearer than its zone some plant of the rule may want more than its picture, or to be set on its own ground
+      if (list.length / 11 > from) spans.push({ kind, from, to: list.length / 11, zone: Math.max(kind.close, kind.exact) + side * 0.75, batches: null });
     }
-    const count = list.length / 8;
+    const count = list.length / 11;
     if (!count) return plants;
     plants.count = count;
-    // nearer than this some plant of the cell may want more than its picture, or to be set on its own ground
-    plants.zone = Math.max(zone, EXACT_WITHIN) + side * 0.75;
+    plants.spans = spans;
     plants.root = new Float64Array(count * 3);
     plants.turn = new Float32Array(count * 2);       // cosine and sine of its yaw
     plants.scale = new Float32Array(count);
-    plants.shade = new Float32Array(count);
+    plants.shade = new Float32Array(count * 3);       // what its leaves are multiplied by
     plants.kind = new Uint8Array(count);
     plants.variant = new Uint8Array(count);
     plants.exact = new Uint8Array(count);
+    plants.far = new Uint8Array(count);               // 1: still drawn where only its picture would be. 2: it has no mesh between
     plants.up = up; plants.east = _east.clone(); plants.north = _north.clone();
     plants.centre = cover.origin;
     plants.reach = side * 0.75;
     for (let i = 0; i < count; i++) {
-      const k = i * 8;
+      const k = i * 11;
       // a finger's depth into the ground: a root on the plane between samples must not show under it
       plants.root[i * 3] = list[k] - up.x * 0.03; plants.root[i * 3 + 1] = list[k + 1] - up.y * 0.03; plants.root[i * 3 + 2] = list[k + 2] - up.z * 0.03;
       plants.turn[i * 2] = Math.cos(list[k + 3]); plants.turn[i * 2 + 1] = Math.sin(list[k + 3]);
-      plants.scale[i] = list[k + 4]; plants.kind[i] = list[k + 5]; plants.variant[i] = list[k + 6]; plants.shade[i] = list[k + 7];
+      plants.scale[i] = list[k + 4]; plants.kind[i] = list[k + 5]; plants.variant[i] = list[k + 6];
+      plants.shade[i * 3] = list[k + 7]; plants.shade[i * 3 + 1] = list[k + 8]; plants.shade[i * 3 + 2] = list[k + 9];
+      plants.far[i] = list[k + 10];
     }
     return plants;
   }
@@ -443,17 +527,19 @@ export class PlantField {
     }
     const moved = this.assigned.distanceTo(camLocal);
     // new cells are handed out a few times a second while a place fills, and roots still to be set are set at that pace
-    if (moved > STEP || this.growing || (this.dirty && start - this.assignedAt > (this.queue.length ? 120 : 50))) this.assign(camLocal);
+    if (moved > STEP || this.growing || (this.dirty && start - this.assignedAt > (this.queue.length ? 120 : 80))) this.assign(camLocal);
   }
 
-  // The pictures of a cell's plants, laid out once for each mesh that draws
-  // them: a cell too far for anything finer is handed over whole.
-  pictures(plants) {
-    const groups = new Map();
-    for (let i = 0; i < plants.count; i++) {
-      const kind = this.kinds[plants.kind[i]], levels = kind.variants[plants.variant[i]], mesh = levels[levels.length - 1];
+  // The pictures of one rule's plants in a cell, laid out once for each mesh
+  // that draws them: where the cell is too far for anything finer of that
+  // plant, they are handed over whole.
+  pictures(plants, span) {
+    const groups = new Map(), kind = span.kind;
+    for (let i = span.from; i < span.to; i++) {
+      if (!(plants.far[i] & 1)) continue;
+      const levels = kind.variants[plants.variant[i]], mesh = levels[levels.length - 1];
       let group = groups.get(mesh);
-      if (!group) groups.set(mesh, group = { mesh, reach: kind.far * 1.08 + 1 + plants.reach, list: [] });
+      if (!group) groups.set(mesh, group = { mesh, list: [] });
       group.list.push(i);
     }
     const { root, turn, up, east, north } = plants, ox = this.origin.x, oy = this.origin.y, oz = this.origin.z;
@@ -466,9 +552,9 @@ export class PlantField {
         m[at + 4] = up.x * scale; m[at + 5] = up.y * scale; m[at + 6] = up.z * scale;
         m[at + 8] = north.x * c - east.x * s; m[at + 9] = north.y * c - east.y * s; m[at + 10] = north.z * c - east.z * s;
         m[at + 12] = root[i * 3] - ox; m[at + 13] = root[i * 3 + 1] - oy; m[at + 14] = root[i * 3 + 2] - oz; m[at + 15] = 1;
-        colour[n * 3] = colour[n * 3 + 1] = colour[n * 3 + 2] = plants.shade[i];
+        colour[n * 3] = plants.shade[i * 3]; colour[n * 3 + 1] = plants.shade[i * 3 + 1]; colour[n * 3 + 2] = plants.shade[i * 3 + 2];
       });
-      batches.push({ mesh: group.mesh, reach: group.reach, count, matrices: m, colours: colour });
+      batches.push({ mesh: group.mesh, count, matrices: m, colours: colour });
     }
     batches.stamp = this.stamp;
     return batches;
@@ -492,11 +578,11 @@ export class PlantField {
     for (const mesh of this.meshes) mesh.count = 0;
     const ox = this.origin.x, oy = this.origin.y, oz = this.origin.z;
     const cx = camLocal.x, cy = camLocal.y, cz = camLocal.z;
-    const kinds = this.kinds, reachAll = this.radius * 1.08 + 1 + CELL * 0.8;
-    // Roots are set on their own ground while their plants are still two
-    // cells off, where the hand's breadth they move cannot be seen; the few
-    // that reach the walker unset come first.
-    let count = 0, growing = false, refine = 220, refineNear = 64;
+    const reachAll = this.radius * 1.08 + 1 + CELL * 0.8;
+    // A root is set on its own ground a few steps before its plant is near
+    // enough for a mesh, where the hand's breadth it moves is lost in the
+    // leaves about it; the few that reach the walker unset come first.
+    let count = 0, growing = false, refine = 300, refineNear = 120;
     for (const plants of this.cells.values()) {
       if (!plants.count) continue;
       const away = plants.centre.distanceTo(camLocal);
@@ -506,51 +592,57 @@ export class PlantField {
         const age = (now - plants.born) / GROW_MS;
         if (age >= 1) plants.born = 0; else { grown = age * age * (3 - 2 * age); growing = true; }
       }
-      if (away > plants.zone && grown === 1) {
-        if (plants.pictures?.stamp !== this.stamp) plants.pictures = this.pictures(plants);
-        for (const batch of plants.pictures) {
-          if (away > batch.reach) continue;
-          const mesh = batch.mesh, n = mesh.count, take = Math.min(batch.count, mesh.instanceMatrix.count - n);
-          if (take <= 0) continue;
-          mesh.instanceMatrix.array.set(take === batch.count ? batch.matrices : batch.matrices.subarray(0, take * 16), n * 16);
-          mesh.instanceColor.array.set(take === batch.count ? batch.colours : batch.colours.subarray(0, take * 3), n * 3);
-          mesh.count = n + take;
-          count += take;
-        }
-        continue;
-      }
-      plants.pictures = null;       // a root that is set on its own ground moves
       const { root, turn, up, east, north } = plants;
-      for (let i = 0; i < plants.count; i++) {
-        let x = root[i * 3], y = root[i * 3 + 1], z = root[i * 3 + 2];
-        const d = Math.hypot(x - cx, y - cy, z - cz);
-        const kind = kinds[plants.kind[i]];
-        if (d > kind.far * 1.08 + 1) continue;
-        if (!plants.exact[i] && (d < EXACT_WITHIN ? refineNear-- > 0 : refine-- > 0)) {
-          plants.exact[i] = 1;
-          const r = Math.hypot(x, y, z), want = p.R + p.height(_v.set(x / r, y / r, z / r), p.fullMaxFreq) - 0.03;
-          x *= want / r; y *= want / r; z *= want / r;
-          root[i * 3] = x; root[i * 3 + 1] = y; root[i * 3 + 2] = z;
+      // The plants of each rule by themselves: a carpet is small and thick, and
+      // wants nothing but its pictures from a few steps off, however far the
+      // tall plants over it are still drawn as meshes.
+      for (const span of plants.spans) {
+        const kind = span.kind, seen = kind.far * 1.08 + 1;
+        if (away > seen + plants.reach) continue;
+        if (away > span.zone && grown === 1) {
+          if (span.batches?.stamp !== this.stamp) span.batches = this.pictures(plants, span);
+          for (const batch of span.batches) {
+            const mesh = batch.mesh, n = mesh.count, take = Math.min(batch.count, mesh.instanceMatrix.count - n);
+            if (take <= 0) continue;
+            mesh.instanceMatrix.array.set(take === batch.count ? batch.matrices : batch.matrices.subarray(0, take * 16), n * 16);
+            mesh.instanceColor.array.set(take === batch.count ? batch.colours : batch.colours.subarray(0, take * 3), n * 3);
+            mesh.count = n + take;
+            count += take;
+          }
+          continue;
         }
-        const levels = kind.variants[plants.variant[i]];
-        const scale = plants.scale[i] * grown, c = turn[i * 2] * scale, s = turn[i * 2 + 1] * scale, shade = plants.shade[i];
-        const last = levels.length - 1;
-        for (let level = 0; level <= last; level++) {
-          // a level is drawn from well inside the one before it to past where it has shrunk away itself
-          if (level === 0 ? d > kind.near + PAST
-            : level < last ? d < kind.inner || d > kind.mid + PAST
-              : d < (last === 1 ? kind.inner : kind.mid - 9)) continue;
-          const mesh = levels[level], n = mesh.count;
-          if (n >= mesh.instanceMatrix.count) continue;
-          const m = mesh.instanceMatrix.array, at = n * 16;
-          m[at] = east.x * c + north.x * s; m[at + 1] = east.y * c + north.y * s; m[at + 2] = east.z * c + north.z * s; m[at + 3] = 0;
-          m[at + 4] = up.x * scale; m[at + 5] = up.y * scale; m[at + 6] = up.z * scale; m[at + 7] = 0;
-          m[at + 8] = north.x * c - east.x * s; m[at + 9] = north.y * c - east.y * s; m[at + 10] = north.z * c - east.z * s; m[at + 11] = 0;
-          m[at + 12] = x - ox; m[at + 13] = y - oy; m[at + 14] = z - oz; m[at + 15] = 1;
-          const colour = mesh.instanceColor.array;
-          colour[n * 3] = shade; colour[n * 3 + 1] = shade; colour[n * 3 + 2] = shade;
-          mesh.count = n + 1;
-          count++;
+        span.batches = null;       // a root that is set on its own ground moves
+        for (let i = span.from; i < span.to; i++) {
+          let x = root[i * 3], y = root[i * 3 + 1], z = root[i * 3 + 2];
+          const d = Math.hypot(x - cx, y - cy, z - cz);
+          if (d > seen) continue;
+          if (!plants.exact[i] && d < kind.exact && (d < kind.near ? refineNear-- > 0 : refine-- > 0)) {
+            plants.exact[i] = 1;
+            const r = Math.hypot(x, y, z), want = p.R + p.height(_v.set(x / r, y / r, z / r), p.fullMaxFreq) - 0.03;
+            x *= want / r; y *= want / r; z *= want / r;
+            root[i * 3] = x; root[i * 3 + 1] = y; root[i * 3 + 2] = z;
+          }
+          const levels = kind.variants[plants.variant[i]];
+          const scale = plants.scale[i] * grown, c = turn[i * 2] * scale, s = turn[i * 2 + 1] * scale;
+          const red = plants.shade[i * 3], green = plants.shade[i * 3 + 1], blue = plants.shade[i * 3 + 2];
+          const last = levels.length - 1, far = plants.far[i], light = last === 1 || (far & 2) !== 0;
+          for (let level = 0; level <= last; level++) {
+            // a level is drawn from well inside the one before it to past where it has shrunk away itself
+            if (level === 0 ? d > kind.near + PAST
+              : level < last ? light || d < kind.inner || d > kind.mid + PAST
+                : !(far & 1) || d < (light ? kind.inner : kind.outer)) continue;
+            const mesh = levels[level], n = mesh.count;
+            if (n >= mesh.instanceMatrix.count) continue;
+            const m = mesh.instanceMatrix.array, at = n * 16;
+            m[at] = east.x * c + north.x * s; m[at + 1] = east.y * c + north.y * s; m[at + 2] = east.z * c + north.z * s; m[at + 3] = 0;
+            m[at + 4] = up.x * scale; m[at + 5] = up.y * scale; m[at + 6] = up.z * scale; m[at + 7] = 0;
+            m[at + 8] = north.x * c - east.x * s; m[at + 9] = north.y * c - east.y * s; m[at + 10] = north.z * c - east.z * s; m[at + 11] = 0;
+            m[at + 12] = x - ox; m[at + 13] = y - oy; m[at + 14] = z - oz; m[at + 15] = 1;
+            const colour = mesh.instanceColor.array;
+            colour[n * 3] = red; colour[n * 3 + 1] = green; colour[n * 3 + 2] = blue;
+            mesh.count = n + 1;
+            count++;
+          }
         }
       }
     }
@@ -569,16 +661,16 @@ export class PlantField {
     }
   }
 
-  // How thickly a kind grows at a place, as a share of its peak. For finding a stand of it.
-  densityAt(id, dir) {
-    const kind = this.kinds.find((each) => each.id === id), p = this.planet;
-    if (!kind) return 0;
+  // How thickly a rule's plant grows at a place, as a share of its peak. For finding a stand of it.
+  densityAt(name, dir) {
+    const rule = this.rules.find((each) => each.name === name), p = this.planet;
+    if (!rule) return 0;
     const h = p.height(dir, p.fullMaxFreq);
     if (p.hasLiquid && h < p.seaLevel + 1.6) return 0;
     p.extrasAt(dir, h, p.fullMaxFreq, _extras);
-    const r = p.R + h;
-    return kind.suit({ wood: _extras.w, moist: p.landMoisture(dir), snow: p.snowWeightAt(dir, h), t: p.landT(h), slope: 0.08 })
-      * thickness(kind, dir.x * r, dir.y * r, dir.z * r);
+    const r = p.R + h, moist = p.landMoisture(dir);
+    return rule.suit({ wood: _extras.w, moist, snow: p.snowWeightAt(dir, h), rain: p.rainforestAt?.(dir, h, moist) ?? 0, t: p.landT(h), slope: 0.08,
+      bank: p.hasLiquid ? 1 - smooth(2.5, 9, h - p.seaLevel) : 0 }) * thickness(rule, dir.x * r, dir.y * r, dir.z * r);
   }
 
   debugStats() {

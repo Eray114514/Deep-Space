@@ -8697,6 +8697,33 @@ window.NMS = {
     setState('walk');
     return true;
   },
+  // stand at one chosen place on planet i, the ship set down beside it exactly
+  // as land() leaves it. Fixtures that need a particular spot use this: a
+  // walker dropped far from the ship is drawn against a world still in orbit.
+  landAt(i, dirArray, forwardArray = null) {
+    const p = universe.system.planets[i];
+    if (!p || p.isGasGiant || p.landable === false || !Array.isArray(dirArray)) return false;
+    abortTransits();
+    nodePipeline.invalidateVolumeHistory('teleport');
+    window.NMS_NOLOCK = true;
+    tweens.length = 0;
+    const dir = new THREE.Vector3().fromArray(dirArray).normalize();
+    shipView.closeRamp();
+    shipView.rampT = 0;
+    parkShipNear(p, dir);
+    _v2.copy(dir).multiplyScalar(p.surfaceRadius(dir) + 1.7);
+    if (Array.isArray(forwardArray)) _v3.fromArray(forwardArray).projectOnPlane(dir).normalize();
+    else _v3.crossVectors(p.sunDirLocal, dir).normalize();
+    if (!(_v3.lengthSq() > 0.1)) _v3.set(dir.y, dir.z, dir.x).cross(dir).normalize();
+    walkCtl.enter(p, _v2, _v3);
+    walkCtl.update(0.001);
+    p.localPositionToWorld(walkCtl.posLocal, nav.pos);
+    nav.quat.copy(p.frameOrientation).multiply(walkCtl.quat);
+    focusPlanet = p;
+    spaceCtl.focus = p;
+    setState('walk');
+    return true;
+  },
   // stand on the seabed of planet i, eyes underwater (water-depth checks).
   // Picks a sunlit spot ~15 m down so light still reads through the surface.
   dive(i) {
