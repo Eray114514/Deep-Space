@@ -142,6 +142,18 @@ export async function run() {
       stages.push(compare(stage, refPixels ?? readGL(gl, refTarget), await readGPU(gpu, target), w, h));
     }
     await check('bright', reference.renderTargetBright, bloom.bright);
+    if (name === 'default') {
+      // The gently sloping source crosses the threshold across this row.
+      // The prefilter must preserve a smooth ramp through that crossing.
+      const { width } = bloom.bright;
+      const bright = await readGPU(gpu, bloom.bright);
+      const row = Array.from({ length: width }, (_, x) =>
+        T.DataUtils.fromHalfFloat(bright[(width * 6 + x) * 4]));
+      if (row[0] <= 0 || row.at(-1) <= row[0]
+          || row.some((value, x) => x > 0 && Math.abs(value - row[x - 1]) > 0.002)) {
+        throw Error('Bloom extraction introduced a contour in a smooth luminance ramp');
+      }
+    }
     for (const [i, mip] of bloom.mips.entries()) {
       await check('h' + i, reference.renderTargetsHorizontal[i], i === 0 ? savedH0 : mip.h, i === 0 ? glH0 : undefined);
       await check('v' + i, reference.renderTargetsVertical[i], mip.v);
@@ -153,7 +165,10 @@ export async function run() {
       const clean = await readGPU(gpu, bloom.bright);
       const i = (12 * bloom.bright.width + 12) * 4;
       const texel = Array.from(clean.slice(i, i + 4), T.DataUtils.fromHalfFloat);
-      if (texel.join(',') !== '0,64,0,0') throw Error('sanitize RGBA: ' + texel);
+      const cappedGreen = 64 - reference.threshold / 0.7152;
+      if (texel[0] !== 0 || Math.abs(texel[1] - cappedGreen) > 0.04 || texel[2] !== 0 || texel[3] !== 0) {
+        throw Error('sanitize RGBA: ' + texel);
+      }
     } else {
       await check('add', glInput, gpuInput);
     }

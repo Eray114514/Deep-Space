@@ -29,7 +29,12 @@ struct Params { threshold: f32, handoff: f32 }
   let nan = (bitcast<vec4u>(texel) & vec4u(0x7fffffffu)) > vec4u(0x7f800000u);
   let sanitized = clamp(select(texel, vec4f(0.0), nan), vec4f(0.0), vec4f(64.0, 64.0, 64.0, 1.0));
   let v = dot(sanitized.rgb, vec3f(0.2126, 0.7152, 0.0722));
-  var alpha = smoothstep(u.threshold, u.threshold + 0.01, v);
+  // Extract excess luminance with a soft knee. Admitting the whole pixel at
+  // the threshold traced a bright contour around the sunlit part of clouds.
+  let knee = max(0.5 * u.threshold, 1e-4);
+  let excess = v - u.threshold;
+  let soft = clamp(excess + knee, 0.0, 2.0 * knee);
+  var alpha = max(excess, soft * soft / (4.0 * knee)) / max(v, 1e-4);
   if (u.handoff > 0.0) { alpha *= 1.0 - smoothstep(0.5 * u.handoff, u.handoff, v); }
   return mix(vec4f(0.0), sanitized, alpha);
 }

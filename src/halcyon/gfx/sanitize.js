@@ -1,5 +1,4 @@
-// Bloom hardening — ported 1:1 from 3aaa-spaceship-flight-prototype/src/game/gfx/sanitize.ts
-// (types stripped only; logic, constants and comments unchanged).
+// HDR bloom hardening for the WebGL renderer.
 
 /* ------------------------------------------------------------------ *
  *  BLOOM HARDENING  —  what stopped the whole screen going black.
@@ -40,7 +39,6 @@ export function hardenBloom(bloom, maxRadiance = 64) {
     uniform vec3 defaultColor;
     uniform float defaultOpacity;
     uniform float luminosityThreshold;
-    uniform float smoothWidth;
     uniform float uMax;
     varying vec2 vUv;
     void main() {
@@ -52,7 +50,11 @@ export function hardenBloom(bloom, maxRadiance = 64) {
       texel = vec4( clamp( texel.rgb, 0.0, uMax ), clamp( texel.a, 0.0, 1.0 ) );
       float v = dot( texel.xyz, vec3( 0.2126, 0.7152, 0.0722 ) );
       vec4 outputColor = vec4( defaultColor.rgb, defaultOpacity );
-      float alpha = smoothstep( luminosityThreshold, luminosityThreshold + smoothWidth, v );
+      // Match the WebGPU soft knee so smooth highlights stay smooth in bloom.
+      float knee = max( 0.5 * luminosityThreshold, 1e-4 );
+      float excess = v - luminosityThreshold;
+      float soft = clamp( excess + knee, 0.0, 2.0 * knee );
+      float alpha = max( excess, soft * soft / (4.0 * knee) ) / max( v, 1e-4 );
       gl_FragColor = mix( outputColor, texel, alpha );
     }`;
   m.needsUpdate = true;
