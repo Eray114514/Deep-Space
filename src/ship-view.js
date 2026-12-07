@@ -43,8 +43,11 @@ export const RAMP_TRAVEL_SECONDS = 5.2;
 export const RAMP_SEAL_DWELL = 0.13;
 /** unified in-flight free-look tuning constants */
 export const FREE_LOOK_CONFIG = {
-  cockpitYawMax: 2.6,
+  cockpitYawMax: 1.58,          // ~90.5 deg: full side-window & console sweep without staring into headrest
   cockpitPitchMax: 1.1,
+  cockpitPitchMin: -1.1,        // full straight-down look at seated legs & rudder pedals
+  cockpitSidePitchStart: 0.4,   // yaw (rad) where chin-to-shoulder pitch taper begins
+  cockpitSidePitchMin: -0.45,   // downward pitch limit at full sideways head turn
   cockpitSensitivity: 0.003,
   chasePitchMin: -1.31,        // -75 deg
   chasePitchMax: 1.36,         // +78 deg
@@ -56,6 +59,12 @@ export const FREE_LOOK_CONFIG = {
   recenterRate: 7.5,           // ~97.7% recentered in 0.5 s
   doubleTapMs: 300,
 };
+
+/** Ergonomic seated cockpit downward pitch limit: full down-look forward, tapering smoothly near max side yaw. */
+export function cockpitPitchMin(yaw = 0) {
+  const k = smoothstep(Math.abs(Number(yaw) || 0), FREE_LOOK_CONFIG.cockpitSidePitchStart, FREE_LOOK_CONFIG.cockpitYawMax);
+  return THREE.MathUtils.lerp(FREE_LOOK_CONFIG.cockpitPitchMin, FREE_LOOK_CONFIG.cockpitSidePitchMin, k);
+}
 /** mouse-wheel optical FOV zoom (first-person) & chase distance zoom (third-person) */
 export const VIEW_ZOOM_CONFIG = {
   fpMin: 1.0,                  // 1.0x normal view floor (no wide-angle overshoot)
@@ -550,7 +559,7 @@ export class ShipView {
     if (this.isCockpit()) {
       const s = FREE_LOOK_CONFIG.cockpitSensitivity * this.fpLookScale();
       this.freeYaw = clamp(this.freeYaw - dx * s, -FREE_LOOK_CONFIG.cockpitYawMax, FREE_LOOK_CONFIG.cockpitYawMax);
-      this.freePitch = clamp(this.freePitch - dy * s, -FREE_LOOK_CONFIG.cockpitPitchMax, FREE_LOOK_CONFIG.cockpitPitchMax);
+      this.freePitch = clamp(this.freePitch - dy * s, cockpitPitchMin(this.freeYaw), FREE_LOOK_CONFIG.cockpitPitchMax);
     } else if (this.viewMode === 'chase' && !this.shipwalk && !this.parkedSeated) {
       this.freeYaw = wrapAnglePi(this.freeYaw - dx * FREE_LOOK_CONFIG.chaseYawSensitivity);
       this.freePitch = clamp(
@@ -1130,8 +1139,15 @@ export class ShipView {
     if (!this.isCockpit() || this.suppressCockpitSway) return;
     const blendWeight = this.parkedCamBlend < 1 ? smootherstep01(this.parkedCamBlend) : 1;
     const shake = cockpitShakeAmplitude(drive, atmosphere) * blendWeight / Math.sqrt(Math.max(1, this._fpZoom));
-    const lookY = (this.freeYaw - this.angVel.y * 0.055) * blendWeight;
-    const lookX = (this.freePitch + this.angVel.x * 0.035) * blendWeight;
+    const inEnvelope = Math.abs(this.freeYaw) <= FREE_LOOK_CONFIG.cockpitYawMax + 1e-4
+      && this.freePitch >= cockpitPitchMin(this.freeYaw) - 1e-4
+      && this.freePitch <= FREE_LOOK_CONFIG.cockpitPitchMax + 1e-4;
+    let lookY = (this.freeYaw - this.angVel.y * 0.055) * blendWeight;
+    let lookX = (this.freePitch + this.angVel.x * 0.035) * blendWeight;
+    if (inEnvelope) {
+      lookY = clamp(lookY, -FREE_LOOK_CONFIG.cockpitYawMax, FREE_LOOK_CONFIG.cockpitYawMax);
+      lookX = clamp(lookX, cockpitPitchMin(lookY), FREE_LOOK_CONFIG.cockpitPitchMax);
+    }
     _e.set(
       lookX + Math.sin(this.t * 27) * shake,
       lookY + Math.sin(this.t * 31) * shake,

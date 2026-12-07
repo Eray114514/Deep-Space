@@ -5112,9 +5112,10 @@ export class FirstPersonBody {
     a.P.copy(pivot).addScaledVector(sFwd, pelvisFwd);
     a.P.y = pivot.y + pelvisY;
 
-    // Backrest reclines gently aft (-sFwd), keeping chest well behind camera near plane.
-    a.N.copy(pivot).addScaledVector(sFwd, pelvisFwd - 0.12 + breath * 0.4);
-    a.N.y = pivot.y + pelvisY + 0.525 + breath;
+    // Backrest reclines naturally aft (~20 deg) against the bucket seat cushions,
+    // keeping upper chest and collar well behind the cockpit camera across all free-look angles.
+    a.N.copy(pivot).addScaledVector(sFwd, pelvisFwd - 0.19 + breath * 0.4);
+    a.N.y = pivot.y + pelvisY + 0.505 + breath;
     a.pole.copy(sFwd).multiplyScalar(-1).addScaledVector(WORLD_UP, 0.25);
     a.hip.copy(sRight);
     a.sh.copy(sRight);

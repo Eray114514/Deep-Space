@@ -40,7 +40,13 @@ const dispatch = (type, properties = {}, target = canvas) => {
   for (const item of [...path].reverse()) item.emit(event, false);
   return event;
 };
-const { ShipView, applyOpticalZoomFov, VIEW_ZOOM_CONFIG } = await import('../src/ship-view.js');
+const {
+  ShipView,
+  applyOpticalZoomFov,
+  cockpitPitchMin,
+  FREE_LOOK_CONFIG,
+  VIEW_ZOOM_CONFIG,
+} = await import('../src/ship-view.js');
 const { SpaceControls, keys } = await import('../src/controls.js');
 const camera = new THREE.PerspectiveCamera();
 camera.domElement = canvas;
@@ -174,6 +180,37 @@ view.clearFreeLook({ resetAngles: true, resetZoom: true });
 dispatch('wheel', { deltaY: 240, deltaMode: 0 });
 assert.ok(view.chaseZoomTarget > 1.2, 'chase wheel-down increases chase distance');
 assert.equal(view.chaseLookActive(), false, 'chase wheel zoom alone does not hide flight crosshair');
+
+// Cockpit free-look yaw & yaw-coupled downward pitch envelope prevents staring into
+// the empty headrest or headless collar while keeping full straight-down leg view.
+view.shipwalk = false;
+view.viewMode = 'cockpit';
+view.clearFreeLook({ resetAngles: true, resetZoom: true });
+assert.ok(FREE_LOOK_CONFIG.cockpitYawMax <= 1.65, 'cockpit yaw cap prevents turning back into headrest');
+assert.equal(cockpitPitchMin(0), FREE_LOOK_CONFIG.cockpitPitchMin, 'forward look keeps full downward pitch');
+assert.equal(cockpitPitchMin(FREE_LOOK_CONFIG.cockpitYawMax), FREE_LOOK_CONFIG.cockpitSidePitchMin,
+  'sideways yaw tapers downward pitch smoothly');
+view.applyFreeLookDelta(0, 1000);
+assert.equal(view.freePitch, FREE_LOOK_CONFIG.cockpitPitchMin, 'forward look reaches full seated leg view');
+view.applyFreeLookDelta(-2000, 0);
+assert.equal(view.freeYaw, FREE_LOOK_CONFIG.cockpitYawMax, 'cockpit yaw stops cleanly at side limit');
+assert.equal(view.freePitch, FREE_LOOK_CONFIG.cockpitSidePitchMin,
+  'panning sideways while looking down lifts pitch along ergonomic envelope');
+view.applyFreeLookDelta(0, -2000);
+assert.equal(view.freePitch, FREE_LOOK_CONFIG.cockpitPitchMax, 'sideways upward canopy view remains unrestricted');
+// Flight rotational sway cannot push an in-envelope cockpit gaze past the safe bounds.
+view.freeYaw = FREE_LOOK_CONFIG.cockpitYawMax;
+view.freePitch = FREE_LOOK_CONFIG.cockpitSidePitchMin;
+view.angVel.set(-6, -6, 0);
+camera.quaternion.identity();
+view.applyCockpitLook(camera, 0, 0);
+const swayedEuler = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
+assert.ok(swayedEuler.y <= FREE_LOOK_CONFIG.cockpitYawMax + 1e-4,
+  `flight yaw sway stays inside cockpitYawMax (${swayedEuler.y.toFixed(4)})`);
+assert.ok(swayedEuler.x >= cockpitPitchMin(swayedEuler.y) - 1e-4,
+  `flight pitch sway stays inside cockpitPitchMin (${swayedEuler.x.toFixed(4)})`);
+view.angVel.set(0, 0, 0);
+view.clearFreeLook({ resetAngles: true, resetZoom: true });
 
 controls.dispose();
 assert.equal((windowSurface.listeners.get('pointercancel') || []).length, 0,
