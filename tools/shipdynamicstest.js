@@ -7,7 +7,8 @@ import { CHASE_MOUNT_Y, CHASE_MOUNT_Z, VACUUM_SWEEP_DEG } from '../src/halcyon/s
 import { CHEVRON, EXHAUST_SHAPE } from '../src/halcyon/ship/exhaust-shape.js';
 import { launchHardwareBrowser, resolveSystemChromePath } from './browser.js';
 
-const out = 'test-results/halcyon-flight';
+const review = process.env.SHIP_REVIEW === '1';
+const out = review ? 'test-results/halcyon-flight-review' : 'test-results/halcyon-flight';
 await mkdir(out, { recursive: true });
 const { server, port } = await startServer(0);
 const browser = process.env.SHIP_GPU
@@ -19,10 +20,14 @@ page.on('pageerror', e => { errors.push(String(e)); console.error(e); });
 page.on('console', m => { if (m.type() === 'error') { errors.push(m.text()); console.error(m.text().slice(0,600)); } });
 const shot = async name => {
   await page.waitForTimeout(550);
-  await page.screenshot({ path: `${out}/${name}.jpg`, quality: 92 });
+  // Give temporal AA a full sequence after changing rooms, even at low FPS.
+  if (review) await page.evaluate(async () => {
+    for (let i = 0; i < 16; i++) await new Promise(resolve => requestAnimationFrame(resolve));
+  });
+  await page.screenshot({ path: `${out}/${name}.jpg`, quality: review ? 97 : 92 });
   console.log(name);
 };
-const wait = fn => page.waitForFunction(fn, null, { timeout: 90000 });
+const wait = (fn, timeout = 90000) => page.waitForFunction(fn, null, { timeout });
 // Probe the shipped triangles in both operating positions. A separate shaft
 // rotating on the right axis can still hang clear of the actual bearing.
 const checkMount = async () => {
@@ -60,7 +65,9 @@ try {
   // SHIP_ASSETS=test-results/x/ runs the route against another ship build (halcyon.glb + probes).
   const shipAssets = process.env.SHIP_ASSETS
     ? `&shipassets=/${process.env.SHIP_ASSETS.replace(/^\/+|\/+$/g, '')}/` : '';
-  await openTestGame(page, `http://127.0.0.1:${port}/?renderer=webgl&nohero=1&nolock=1&farflora=0&buildms=25${shipAssets}`);
+  const quality = review ? '&quality=ultra' : '';
+  await openTestGame(page, `http://127.0.0.1:${port}/?renderer=webgl&nohero=1&nolock=1&farflora=0&buildms=25${shipAssets}${quality}`);
+  if (review) await page.evaluate(() => NMS.setAdaptiveQualityLocked());
   await shot('01-chase');
   // Sample the centre of each injector through the assembled GLB. The volume
   // and its light can agree with one another yet be offset from the windows.
@@ -129,6 +136,14 @@ try {
   await page.evaluate(() => NMS.teleport(0, .13, { horizon: true, pitch: -.64 }));
   await shot('02-flight-deck');
   assert.ok(await page.evaluate(() => {
+    const box = selector => document.querySelector(selector).getBoundingClientRect();
+    const speed = box('#speed-value'), altitude = box('#ship-hud-altitude');
+    const center = innerWidth / 2;
+    return speed.width > 0 && altitude.width > 0 && speed.right < center && altitude.left > center
+      && Math.max(speed.bottom, altitude.bottom) < innerHeight * .6
+      && Math.max(box('#ship-hud-power').bottom, box('#ship-hud-integrity').bottom) < innerHeight * .6;
+  }), 'cockpit readings leave the physical displays unobstructed');
+  assert.ok(await page.evaluate(() => {
     const mode = NMS._internals.ship.exteriorMode;
     return ['vacuum', 'atmosphere', 'boost'].includes(mode);
   }), 'flight exteriorMode active in cockpit flight');
@@ -192,6 +207,16 @@ try {
   await shot('04f-stairs-aft');
   await stance(.66,2.32,.82,-.16);
   await shot('04-berth');
+  assert.ok(await page.evaluate(() => {
+    const ship = NMS._internals.ship;
+    const cloth = ship.int.group.getObjectByName('berth-curtain').geometry;
+    const light = cloth.getAttribute('aCabinIrradiance');
+    const initial = light.array.slice();
+    ship.berthCurtain.set(true);
+    const changed = initial.some((v, i) => Math.abs(v - light.array[i]) > 1e-6);
+    ship.berthCurtain.set(false);
+    return changed && initial.every((v, i) => Number.isFinite(v) && v === light.array[i]);
+  }), 'drawing and gathering the curtain preserves its original lighting');
   await stance(-1.32,.82,1.04,-.07);
   await shot('04b-berth-detail');
   await stance(-.35,2.20,-.84,-.18);
@@ -282,7 +307,8 @@ try {
   await wait(() => !NMS.shipViewState().shipwalk && NMS.shipViewState().seatT>=.999);
   await page.evaluate(() => {NMS.land(0,0,'meadow'); NMS.setLocalSunAltitude(0,32);});
   await wait(() => NMS._internals.ship.parkAmt>.98);
-  // Let the ground column reach full surface LOD and finish morphing before surface inspection.
+  // Ultra review locks adaptive quality. Allow extra streaming time on
+  // landing, but require the same full-resolution ground and finished morph.
   await wait(() => {
     const { ship } = NMS._internals;
     const p = ship.parkedPlanet;
@@ -298,7 +324,7 @@ try {
     };
     for (const r of p.lod.roots) walk(r);
     return Boolean(best && best.level >= p.maxLevel && best.morph < 0.01);
-  });
+  }, review ? 600000 : 90000);
   await page.evaluate(() => NMS.faceShip?.());
   await shot('06-parked');
   await page.evaluate(() => {
@@ -382,14 +408,33 @@ try {
     ship.group.updateWorldMatrix(true, true);
     p.group.updateWorldMatrix(true, true);
     const invShip = ship.group.matrixWorld.clone().invert();
-    const shipPosW = ship.group.getWorldPosition(new T.Vector3());
-    const shipQuatW = ship.group.getWorldQuaternion(new T.Quaternion());
-    const dnW = new T.Vector3(0, -1, 0).applyQuaternion(shipQuatW).normalize();
     const invLocalQ = ship.parkedLocalQuat.clone().invert();
+    // Test the same terrain triangles the vertex shader draws. A material
+    // type query includes props and misses terrain with a different shader.
+    // Evaluate the LOD displacement on private positions, never the live mesh.
     const terrainMeshes = [];
-    p.group.traverse(o => { if (o.isMesh && o.visible && o.material?.type === 'MeshStandardMaterial') terrainMeshes.push(o); });
+    const terrain = new T.MeshBasicMaterial({ side: T.DoubleSide });
+    const visit = node => {
+      if (node.children) node.children.forEach(visit);
+      if (!node.mesh?.visible) return;
+      const source = node.mesh.geometry;
+      const bound = source.boundingSphere;
+      if (bound && bound.center.clone().add(node.mesh.position).distanceTo(ship.parkedLocal) > bound.radius + 40) return;
+      const pos = source.getAttribute('position').clone();
+      const delta = source.getAttribute('aPositionDelta'), weight = source.getAttribute('aLodMorph');
+      if (delta && weight) for (let i = 0; i < pos.count; i++) {
+        const w = weight.getX(i);
+        pos.setXYZ(i, pos.getX(i) + delta.getX(i)*w, pos.getY(i) + delta.getY(i)*w, pos.getZ(i) + delta.getZ(i)*w);
+      }
+      const geo = new T.BufferGeometry().setAttribute('position', pos).setIndex(source.index);
+      const mesh = new T.Mesh(geo, terrain);
+      mesh.position.copy(node.mesh.position);
+      mesh.updateMatrixWorld();
+      terrainMeshes.push(mesh);
+    };
+    p.lod.roots.forEach(visit);
     const ray = new T.Raycaster();
-    ray.layers.enableAll();
+    const down = new T.Vector3(0, -1, 0).applyQuaternion(ship.parkedLocalQuat);
 
     const bins = new Map();
     const v = new T.Vector3();
@@ -411,18 +456,22 @@ try {
       const surfR = p.surfaceRadius(dir);
       const analyticY = dir.clone().multiplyScalar(surfR).sub(ship.parkedLocal).applyQuaternion(invLocalQ).y;
       const lodR = p.lod.renderedRadiusAt(dir);
-      const lodY = Number.isFinite(lodR)
-        ? dir.clone().multiplyScalar(lodR).sub(ship.parkedLocal).applyQuaternion(invLocalQ).y
-        : analyticY;
-      const origin = new T.Vector3(pt.x, 25, pt.z).applyQuaternion(shipQuatW).add(shipPosW);
-      ray.set(origin, dnW);
+      // renderedRadiusAt is radial, whereas the ship can sit on a slope.
+      ray.set(dir.clone().multiplyScalar(localP.length() + 25), dir.clone().negate());
       const hit = ray.intersectObjects(terrainMeshes, false)[0];
-      const meshY = hit ? hit.point.clone().applyMatrix4(invShip).y : analyticY;
-      maxLodErr = Math.max(maxLodErr, Math.abs(lodY - meshY));
+      if (!hit || !Number.isFinite(lodR)) throw new Error('No visible ground triangle under ramp');
+      maxLodErr = Math.max(maxLodErr, Math.abs(lodR - hit.point.length()));
+      // Physical contact still needs the point directly below the ramp in ship space.
+      ray.set(localP.clone().addScaledVector(down, -25), down);
+      const vertical = ray.intersectObjects(terrainMeshes, false)[0];
+      if (!vertical) throw new Error('No vertical ramp contact sample');
+      const meshY = 25 - vertical.distance;
       worstPenAnalytic = Math.max(worstPenAnalytic, analyticY - pt.y);
       worstPenMesh = Math.max(worstPenMesh, meshY - pt.y);
       minGapMesh = Math.min(minGapMesh, pt.y - Math.max(analyticY, meshY));
     }
+    terrainMeshes.forEach(mesh => mesh.geometry.dispose());
+    terrain.dispose();
     return {
       rampMax: +shipView.rampMax.toFixed(4),
       worstPenAnalytic: +worstPenAnalytic.toFixed(4),
@@ -431,6 +480,7 @@ try {
       maxLodErr: +maxLodErr.toFixed(4),
     };
   });
+  console.log('ramp contact (metres)', JSON.stringify(rampContact));
   assert.ok(rampContact.maxLodErr < 0.005, `renderedRadiusAt matches GPU terrain mesh (${JSON.stringify(rampContact)})`);
   assert.ok(rampContact.worstPenAnalytic <= 0.015 && rampContact.worstPenMesh <= 0.015,
     `open cargo ramp must not sink below analytic or rendered ground (${JSON.stringify(rampContact)})`);
