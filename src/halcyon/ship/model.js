@@ -147,15 +147,41 @@ const CABIN_LIGHTS = [
 const IRRADIANCE_RANGE = 8;
 const IRRADIANCE_GAIN = 0.34;
 
-function prepareBakedLight(geometry) {
+// The overall exposure is set for the flight deck. Restore some of the
+// brighter fixture pools on the fixed work surfaces without raising the
+// black level of the aisle. Preserve the baked shadowing and lamp colour.
+function pool(dx, dy, dz) {
+  return Math.max(0, 1 - dx * dx - dy * dy - dz * dz) ** 2;
+}
+
+function taskLightGain(position, i) {
+  const y = position.getY(i);
+  if (y < .42 || y > 2.12) return 1;
+  const x = position.getX(i), z = position.getZ(i);
+  if (z > 5.5 && z < 9.1) {
+    const end = Math.max(0, Math.abs(z - 7.29) - .70);
+    return 1 + 1.65 * pool((Math.abs(x) - 2) / .95, (y - 1.27) / .82, end / .96);
+  }
+  if (x > 1.75) {
+    return 1 + 1.25 * pool((x - 2.62) / .87, (y - 1.13) / .71, (z - 3.32) / 1.44);
+  }
+  if (x < -1.5) {
+    return 1 + .68 * pool((x + 2.52) / 1.02, (y - 1.03) / 1.08, (z + .34) / 1.66);
+  }
+  return 1;
+}
+
+function prepareBakedLight(geometry, fixedCabin) {
   const baked = geometry.getAttribute('_irradiance');
   if (!baked) return false;
+  const position = geometry.getAttribute('position');
   const values = new Float32Array(baked.count * 3);
   for (let i = 0; i < baked.count; i++) {
     const r = baked.getX(i), g = baked.getY(i), b = baked.getZ(i);
-    values[i * 3] = r * r * IRRADIANCE_RANGE * IRRADIANCE_GAIN;
-    values[i * 3 + 1] = g * g * IRRADIANCE_RANGE * IRRADIANCE_GAIN;
-    values[i * 3 + 2] = b * b * IRRADIANCE_RANGE * IRRADIANCE_GAIN;
+    const gain = IRRADIANCE_RANGE * IRRADIANCE_GAIN * (fixedCabin ? taskLightGain(position, i) : 1);
+    values[i * 3] = r * r * gain;
+    values[i * 3 + 1] = g * g * gain;
+    values[i * 3 + 2] = b * b * gain;
   }
   geometry.setAttribute('aCabinIrradiance', new THREE.BufferAttribute(values, 3));
   geometry.deleteAttribute('_irradiance');
@@ -236,7 +262,7 @@ export function assembleShip(gltf, def, probes = null) {
       return;
     }
     preparePaint(object.geometry);
-    if (prepareBakedLight(object.geometry)) bakedLight = true;
+    if (prepareBakedLight(object.geometry, object.parent?.name === 'interior')) bakedLight = true;
     if (object.material?.isMeshStandardMaterial) {
       const part = object.parent?.name;
       object.material = surface(object.material, part === 'wing-port' || part === 'wing-stbd');

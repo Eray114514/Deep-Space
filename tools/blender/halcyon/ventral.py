@@ -191,6 +191,14 @@ def aftbody(s):
                [(3.40,4.06),(3.03,4.98),(3.05,7.54),(3.43,8.24),
                 (3.43,10.64),(3.12,11.44),(2.33,13.78)]]
         line('Thermal return',pts,r,m)
+    # Terminate all three lines inside a bolted manifold at each bulkhead.
+    for y,x in [(4.08,3.63),(13.77,2.56)]:
+        band('Return manifold',s,[(y-.34,x-.38,x+.38),(y-.19,x-.53,x+.53),
+             (y+.19,x-.53,x+.53),(y+.34,x-.38,x+.38)],gunmetal,.322,.054)
+        band('Coupler cap',s,[(y-.19,x-.32,x+.32),(y+.19,x-.32,x+.32)],graph,.358,.022)
+        for u in (x-.404,x+.404):
+            z = height(u,y)
+            rod('Manifold stud',(s*u,y,z-.30),(s*u,y,z-.356),.059,ti,6)
     for y,x,w in [(4.97,3.25,.51),(7.15,3.25,.29),(8.64,3.65,1.63),(11.45,3.33,.36),
                   (11.98,3.15,.22),(13.28,2.72,.73)]:
         band('Line fairing',s,[(y-w*.5,x-.55,x+.58),(y+w*.5,x-.57,x+.54)],
