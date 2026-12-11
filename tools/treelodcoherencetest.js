@@ -2,6 +2,33 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { buildTreeSpecies, disposeTreeSpecies, entryFor, treeEntries } from '../src/vegetation/tree-species.js';
 import { FarFlora } from '../src/farflora.js';
+import { SurfaceCells, CELL_FLOATS } from '../src/vegetation/surface-cells.js';
+
+// An empty inner cell and an outer one with only the first species.
+// The filter must distinguish prefix, camera travel and soil correction.
+{
+  const field = new SurfaceCells(true, 700);
+  const pick = 7 << 4;
+  field.origin.set(0, 1200000, 0);
+  field.data = new Float32Array(2 * CELL_FLOATS);
+  field.cells = [0, 100].map((x, i) => {
+    const data = field.data.subarray(i * CELL_FLOATS, (i + 1) * CELL_FLOATS);
+    data[20] = i;
+    data[21] = data[22] = data[23] = 1;
+    return { data, seed: i + 37, origin: field.origin.clone().add(new THREE.Vector3(x, 0, 0)) };
+  });
+  field.contact = new Float32Array(1 + 2 * field.stride ** 2).fill(-7);
+  field.contact[0] = 2;
+  assert.equal(field.hasTreeGroup(pick, 1, 1), false);
+  assert.equal(field.hasTreeGroup(pick, 2, 1, 90), false);
+  assert.equal(field.hasTreeGroup(pick, 2, 1, 94), true);
+  assert.equal(field.hasTreeGroup(pick | 1, 2, 1), false);
+  assert.equal(field.hasTreeGroup(pick, 2, 0), false);
+  assert.equal(field.hasTreeGroup(pick, 2, 1), true);
+  field.cells[0].data[20] = 1;
+  field.revision++;
+  assert.equal(field.hasTreeGroup(pick, 1, 1), true);
+}
 
 function crownExtent(geometry) {
   const pos = geometry.getAttribute('position');

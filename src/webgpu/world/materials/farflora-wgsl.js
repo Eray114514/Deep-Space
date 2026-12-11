@@ -34,7 +34,7 @@
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
-import { DISTURBANCE_CAP, SCAR_CAP, SCAR_PATCH_RES, SCAR_PATCH_HALF } from '../../../vegetation/disturbance.js';
+import { DISTURBANCE_CAP, SCAR_CAP, SCAR_PATCH_RES, SCAR_PATCH_HALF, scarSpan } from '../../../vegetation/disturbance.js';
 import { GROVE_SPREAD } from '../../../vegetation/surface-cells.js';
 import { TREE_LOD } from '../../../vegetation/tree-lod.js';
 import { IMPOSTOR_GRID } from '../../../vegetation/tree-impostor.js';
@@ -85,6 +85,7 @@ const FARFLORA_LAYOUT = [
   // and where the field's origin is on the planet (w the planet's radius), to know how high a tree stands
   ['uTreeMist', 'vec4f'],
   ['uTreeMistColor', 'vec3f'],
+  ['uScarCount', 'i32'],
   ['uTreeOrigin', 'vec4f'],
   ['uDistPos', `array<vec4f, ${DISTURBANCE_CAP}>`],
   ['uDistData', `array<vec4f, ${DISTURBANCE_CAP}>`],
@@ -281,7 +282,7 @@ fn evalTreeFall(treeBase: vec3f, upW: vec3f, scaleX: f32, scaleY: f32, aRand: f3
 
   var bestScore = 0.0;
   // 1. Evaluate landing scars
-  for (var i = 0; i < ${SCAR_CAP}; i++) {
+  for (var i = 0; i < U.uScarCount; i++) {
     let fell = U.uDistData[i].x;
     let blast = U.uDistData[i].y;
     let age = U.uDistData[i].z;
@@ -1443,10 +1444,12 @@ export function portFarFlora(material, tier, fieldUniforms) {
     },
     map: { get value() { return material.map; } },
     ...(fieldUniforms || {}),
+    uScarCount: { get value() { return scarSpan(uniforms.uDistData?.value); } },
   };
 
   material.userData.wgslWorld = {
     code: buildFarFloraWGSL(tier),
+    cascadeInvariant: Boolean(tier.gpuOwner),
     layout: FARFLORA_LAYOUT,
     uniforms,
     attributes: [

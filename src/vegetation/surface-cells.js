@@ -102,15 +102,34 @@ export function mixBits(x) {
   return (x ^ x >>> 16) >>> 0;
 }
 
-function plantSeed(cell,lane,kind) {
+export function plantSeed(cell,lane,kind) {
   return mixBits(cell ^ Math.imul(lane+1,0x85ebca6b) ^ Math.imul(kind,0xc2b2ae35));
 }
-function randomLane(seed,k) { return (mixBits((seed+Math.imul(k,0x9e3779b9))>>>0)>>>8)/16777216; }
+export function randomLane(seed,k) { return (mixBits((seed+Math.imul(k,0x9e3779b9))>>>0)>>>8)/16777216; }
+function groveBit(words, base, lane) {
+  return (words[base + (lane < 32 ? 7 : 11)] >>> (lane & 31)) & 1;
+}
+
+function treeKind(d, base, cellSeed, lane, stride, grove, roll) {
+  const steps = Math.floor(d[base+21] / 2);
+  if (steps > 0 && rainClump(cellSeed,lane,stride) * RAIN_STEPS < steps) {
+    const [first, second] = RAIN_TREES.sort[grove ? 0 : 1];
+    return RAIN_KIND + Number(roll >= Math.fround(first)) + Number(roll >= Math.fround(second));
+  }
+  return Number(roll >= d[base+21] - 2*steps) + Number(roll >= d[base+22]) + Number(roll >= d[base+23]);
+}
 
 // Trees and shrubs are few and stand where the ground may be rough: each gets
 // the height under its own root. Grass reads a grid laid over its cell.
-function contactSamples(planet,cell,wood,stride,shrub) {
+function cellPoint(cell,s,t) {
   const d=cell.data;
+  for (let k=0;k<3;k++) {
+    soilPoint.setComponent(k,cell.origin.getComponent(k)+(d[4+k]*s+d[8+k]*t+d[12+k]*s*t));
+  }
+  return soilPoint;
+}
+
+function contactSamples(planet,cell,wood,stride,shrub) {
   const exact=wood || shrub;
   const n=exact ? stride : GRASS_GRID+1;
   const contact=new Float32Array(n*n);
@@ -118,8 +137,7 @@ function contactSamples(planet,cell,wood,stride,shrub) {
     const seed=plantSeed(cell.seed,lane,shrub ? 2 : 1);
     const s=exact ? (lane%stride+randomLane(seed,1))/stride : (lane%n)/GRASS_GRID;
     const t=exact ? (Math.floor(lane/stride)+randomLane(seed,2))/stride : Math.floor(lane/n)/GRASS_GRID;
-    soilPoint.copy(cell.origin);
-    for (let k=0;k<3;k++) soilPoint.setComponent(k,soilPoint.getComponent(k)+d[4+k]*s+d[8+k]*t+d[12+k]*s*t);
+    cellPoint(cell,s,t);
     const r=soilPoint.length();
     const h=planet.height(soilDirection.copy(soilPoint).multiplyScalar(1/r),planet.fullMaxFreq);
     contact[lane]=planet.R+h-r-(wood ? 0.25 : 0);
@@ -147,9 +165,9 @@ function groundOffset(field,c,lane,s,t,distance) {
 
 // What a plant of grass makes of that depth, at s,t inside its cell. The
 // same arithmetic runs in vegetation-placement-wgsl.js.
-function swardScale(d,base,s,t,own) {
+export function swardScale(d,base,s,t,own) {
   const depth=Math.min(1,Math.max(0,(d[base+11]*(1-s)+d[base+15]*s)*(1-t)+(d[base+19]*(1-s)+d[base+23]*s)*t+(own-0.5)*0.16));
-  return depth<0.5 ? {height:0.42+1.16*depth,width:0.9+0.2*depth} : {height:1+2.9*(depth-0.5),width:1+0.7*(depth-0.5)};
+  return depth<0.5 ? {height:0.42+1.16*depth,width:1.24-0.48*depth} : {height:1+2.9*(depth-0.5),width:1+0.7*(depth-0.5)};
 }
 
 // Neighbouring cells meet at their corners: each corner's height is asked of
@@ -293,7 +311,7 @@ function describe(p,cell,field) {
     const depth=p.swardDepth(dir)*(biome==='forest' ? 0.55 : 1);
     data[11+4*j]=rain>0 ? p.rainSward(depth,p.rainforestAt(dir,h)) : depth;
   }
-  return {origin,data,seed};
+  return {origin,data,seed,woodland:biome==='forest'};
 }
 
 export class SurfaceCells {
@@ -313,11 +331,13 @@ export class SurfaceCells {
     this.velocity=new THREE.Vector3();
     this.cells=[]; this.distances=[];
     this.revision=0;
+    this.soilRevision=0;
   }
 
   update(planet,camera,budget) {
     (this.camera??=new THREE.Vector3()).copy(camera);
     if (this.planet !== planet) {
+      this.baseContact=null;
       this.planet=planet; this.cache.clear(); this.heights.clear(); this.cells=[]; this.distances=[]; this.job=null;
       this.anchor.x=Infinity; this.lastGround=null; this.velocity.set(0,0,0); this.revision++;
     }
@@ -400,12 +420,19 @@ export class SurfaceCells {
   publish(job) {
     const planet=this.planet;
     const grass=!this.wood && !this.shrub;
-    this.cells=job.cells.slice(); this.distances=job.distances.slice();
-    this.origin.copy(this.anchor).normalize();
-    this.origin.multiplyScalar(planet.R+planet.height(this.origin,planet.fullMaxFreq));
-    (this.publishedAnchor??=new THREE.Vector3()).copy(this.anchor);
-    this.data=new Float32Array(Math.max(1,this.cells.length)*CELL_FLOATS);
-    const words=this.words=new Uint32Array(this.data.buffer);
+    // While settling the same grass job only the soil prefix grows.
+    // Keep the cell buffer, exclusions and GPU inputs resident.
+    const soilOnly=grass && job.settling && job.cellRevision===this.revision;
+    if (!soilOnly) {
+      this.cells=job.cells.slice(); this.distances=job.distances.slice();
+      this.origin.copy(this.anchor).normalize();
+      this.origin.multiplyScalar(planet.R+planet.height(this.origin,planet.fullMaxFreq));
+      (this.publishedAnchor??=new THREE.Vector3()).copy(this.anchor);
+      this.data=new Float32Array(Math.max(1,this.cells.length)*CELL_FLOATS);
+      this.words=new Uint32Array(this.data.buffer);
+      this.revision++;
+      if (job.settling) job.cellRevision=this.revision;
+    }
     const soilStride=this.wood || this.shrub ? this.stride**2 : (GRASS_GRID+1)**2;
     this.contact=new Float32Array(1+job.contactCells*soilStride);
     this.contact[0]=job.contactCells; job.published=job.contactCells;
@@ -416,20 +443,24 @@ export class SurfaceCells {
     // the nearest cell with any rainforest in it, and the nearest with any
     // temperate wood: whoever draws only one kind of tree need not look nearer
     this.rainFirst=Infinity; this.temperateFirst=Infinity;
-    this.cells.forEach((v,i)=>{
+    const count=soilOnly ? job.contactCells : this.cells.length;
+    for (let i=0;i<count;i++) {
+      const v=this.cells[i];
       if (this.wood) {
         const steps=Math.floor(v.data[21]/2);
         if (steps>0 && i<this.rainFirst) this.rainFirst=i;
         if (steps<RAIN_STEPS && i<this.temperateFirst) this.temperateFirst=i;
       }
       const j=i*CELL_FLOATS;
-      this.data.set(v.data,j);
-      dir.copy(v.origin).sub(this.origin).toArray(this.data,j);
-      words[j+3]=v.seed;
-      if (i>=job.contactCells) return;
+      if (!soilOnly) {
+        this.data.set(v.data,j);
+        dir.copy(v.origin).sub(this.origin).toArray(this.data,j);
+        this.words[j+3]=v.seed;
+      }
+      if (i>=job.contactCells) continue;
       const at=1+i*soilStride;
       this.contact.set(v.contact,at);
-      if (!grass) return;
+      if (!grass) continue;
       const d=v.data, n=GRASS_GRID+1;
       for (let k=0;k<soilStride;k++) {
         const s=(k%n)/GRASS_GRID, t=Math.floor(k/n)/GRASS_GRID;
@@ -437,8 +468,123 @@ export class SurfaceCells {
         const f=Math.min(1,Math.max(0,(reach-0.6*edge)/Math.max(1e-3,0.4*edge)));
         this.contact[at+k]*=1-f*f*(3-2*f);
       }
-    });
-    this.revision++;
+    }
+    this.soilRevision++;
+    this.baseContact=null;
+    this.alignedCells=null;
+    this.stableSamples=0;
+  }
+
+  // The analytical height used for collision can be a whole short blade
+  // above/below a displayed triangle. Follow that triangle (including its
+  // LOD morph) on the existing shared soil grid around the walker. Never
+  // write a view-dependent correction into the deterministic cell cache.
+  alignGrass(camera,alt=0) {
+    if (!this.cells.length || !this.contact?.[0] || !this.planet.lod?.renderedRadiusAt) return;
+    if (alt>35) {
+      if (this.baseContact) {
+        this.contact.set(this.baseContact);
+        this.baseContact=null;
+        this.soilRevision++;
+      }
+      return;
+    }
+    const now=performance.now();
+    const settled=this.stableSamples>=4 && this.alignedCamera.distanceToSquared(camera)<0.01;
+    if (this.baseContact && now-this.alignedAt<(settled ? 300 : 40)) return;
+    this.alignedAt=now;
+    (this.alignedCamera??=new THREE.Vector3()).copy(camera);
+    this.baseContact??=this.contact.slice();
+    this.alignedCells??=new Uint8Array(this.contact[0]);
+    const n=GRASS_GRID+1, extent=22;
+    let changed=false;
+    for (let i=0;i<this.contact[0];i++) {
+      const cell=this.cells[i];
+      const at=1+i*n*n;
+      const close=cell.origin.distanceToSquared(camera)<(extent+this.size*2)**2;
+      if (!close && !this.alignedCells[i]) continue;
+      this.alignedCells[i]=Number(close);
+      // The grid belongs to the cell, so a change of floating origin or a
+      // streaming publish doesn't invalidate its triangle intersections.
+      const samples=cell.surfaceSamples??=new Array(n*n);
+      for (let k=0;k<n*n;k++) {
+        let value=this.baseContact[at+k];
+        if (close) {
+          const point=cellPoint(cell,(k%n)/GRASS_GRID,Math.floor(k/n)/GRASS_GRID);
+          const distance=point.distanceTo(camera);
+          if (distance<extent) {
+            const r=point.length();
+            const sample=samples[k]??={track:true};
+            const node=sample.node, mesh=node?.mesh;
+            if (!mesh?.visible || node.splitActive || mesh.geometry.id!==sample.geometryId ||
+                mesh.geometry.attributes.aLodMorph?.version!==sample.version) {
+              sample.node=null;
+              sample.radius=this.planet.lod.renderedRadiusAt(soilDirection.copy(point).multiplyScalar(1/r),sample);
+            }
+            const radius=sample.radius;
+            // Ignore coarse approach tiles and their temporary landing offsets.
+            if (radius!=null && sample.cellSize<=12) {
+              const weight=1-THREE.MathUtils.smoothstep(distance,12,extent);
+              value+=weight*THREE.MathUtils.clamp(radius-r-value,-0.5,0.5);
+            }
+          }
+        }
+        if (Math.abs(value-this.contact[at+k])<0.0005) continue;
+        this.contact[at+k]=value;
+        changed=true;
+      }
+    }
+    this.stableSamples=changed ? 0 : this.stableSamples+1;
+    if (changed) this.soilRevision++;
+  }
+
+  // Open country may contain a few widely spaced trees. Avoid encoding a
+  // visibility pass and a draw for every absent species and age in every
+  // cascade. Only prove absence inside a bounded prefix. Outside it the GPU
+  // always decides. Ignore exclusions, variant and view direction here.
+  hasTreeGroup(pick, cells, density, reach = Infinity) {
+    if (!cells) return false;
+    const limit = Math.min(192, this.cells.length);
+    if (cells > limit) return true;
+    if (this.treeRevision !== this.revision || this.treeDensity !== density) {
+      const first = this.firstTree ??= new Uint16Array((RAIN_KIND + RAIN_TREES.names.length) * 3);
+      const nearest = this.nearestTree ??= new Float64Array(first.length);
+      first.fill(limit);
+      nearest.fill(Infinity);
+      const d = this.data, stride = this.stride;
+      const words = new Uint32Array(d.buffer, d.byteOffset, d.length);
+      const rate = Math.fround(density);
+      for (let c = 0; c < limit; c++) {
+        const base = c * CELL_FLOATS, id = this.cells[c].seed;
+        for (let lane = 0; lane < stride * stride; lane++) {
+          const seed = plantSeed(id,lane,1);
+          const grove = groveBit(words,base,lane);
+          if (randomLane(seed,0) >= Math.fround(d[base + (grove ? 15 : 20)] * rate)) continue;
+          const kind = treeKind(d,base,id,lane,stride,grove,randomLane(seed,4));
+          const age = randomLane(seed,8), crowd = grove ? d[base+19] : 0;
+          // Lower bound from the fixed field origin. Allow the full terrain
+          // correction even where it tapers away, plus a metre for rounding.
+          const s = (lane % stride + randomLane(seed,1)) / stride;
+          const t = (Math.floor(lane / stride) + randomLane(seed,2)) / stride;
+          const offset = c < this.contact[0] ? this.contact[1 + c * stride * stride + lane] : 0;
+          const distance = cellPoint(this.cells[c],s,t).distanceTo(this.origin) - Math.abs(offset) - 1;
+          // WGSL mix can round either way at an age threshold.
+          const last = treeStage(age + 1e-6, crowd);
+          for (let stage = treeStage(age - 1e-6, crowd); stage <= last; stage++) {
+            const slot = kind * 3 + stage;
+            if (first[slot] > c) first[slot] = c;
+            nearest[slot] = Math.min(nearest[slot], distance);
+          }
+        }
+      }
+      this.treeRevision = this.revision;
+      this.treeDensity = density;
+    }
+    const at = (pick & 15) * 3;
+    for (let s = 0; s < 3; s++) {
+      if ((pick & (16 << s)) && this.firstTree[at + s] < cells && this.nearestTree[at + s] <= reach) return true;
+    }
+    return false;
   }
 
   prefix(range,camera) {
@@ -465,7 +611,7 @@ export class SurfaceCells {
       for (let lane=0;lane<laneCount;lane++) {
         const seed=plantSeed(this.cells[c].seed,lane,kind);
         const sample=k=>randomLane(seed,k);
-        const grove=!this.wood || kind!==1 || (lane<32 ? words[base+7]>>>lane : words[base+11]>>>lane-32)&1;
+        const grove=!this.wood || kind!==1 || groveBit(words,base,lane);
         if (sample(0)>=Math.fround(d[base+(kind===1 ? grove ? 15 : 20 : kind===2 ? 11 : 7)]*density)) continue;
         const s=Math.fround((lane%stride+sample(1))/stride), t=Math.fround((Math.floor(lane/stride)+sample(2))/stride);
         const root=new THREE.Vector3();
@@ -481,16 +627,8 @@ export class SurfaceCells {
         }
         if (root.distanceToSquared(point)>radius*radius) continue;
         const variation=sample(3);
-        let sort=0, jungle=false;
-        if (kind===1) {
-          const roll=sample(4), steps=Math.floor(d[base+21]/2);
-          sort=Number(roll>=d[base+21]-2*steps)+Number(roll>=d[base+22])+Number(roll>=d[base+23]);
-          if (steps>0 && rainClump(this.cells[c].seed,lane,stride)*RAIN_STEPS<steps) {
-            jungle=true;
-            const [first,second]=RAIN_TREES.sort[grove ? 0 : 1];
-            sort=RAIN_KIND+Number(roll>=first)+Number(roll>=second);
-          }
-        }
+        const sort=kind===1 ? treeKind(d,base,this.cells[c].seed,lane,stride,grove,sample(4)) : 0;
+        const jungle=sort>=RAIN_KIND;
         const scale=kind===1 ? (jungle ? RAIN_TREES.scale[0]+(RAIN_TREES.scale[1]-RAIN_TREES.scale[0])*variation : 0.74+0.46*variation)
             *(1+GROVE_GROWTH*(grove ? d[base+19] : 0))
           : kind===2 ? 0.45+0.7*variation : 0.78+0.14*variation;

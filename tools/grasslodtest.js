@@ -1,0 +1,134 @@
+// The GPU changes index buffers at the end of a reduction. At that point
+// every non-degenerate triangle must be identical, including its shading.
+import assert from 'node:assert/strict';
+import { Vector3, Vector4 } from 'three';
+import { COVER_WAVES, coverPhase } from '../src/terrain-detail-frame.js';
+import { makeRng } from '../src/rng.js';
+import { buildMeadowPatch } from '../src/vegetation/procgen/meadow.js';
+import { GRASS_LOD, grassReach } from '../src/vegetation/grass-lod.js';
+import { GRASS_GRID, SurfaceCells } from '../src/vegetation/surface-cells.js';
+
+function triangles(mesh, target) {
+  const names = target ? ['lodPosition', 'lodNormal', 'lodColor'] : ['position', 'normal', 'color'];
+  const [positions, normals, colors] = names.map(name => mesh.getAttribute(name));
+  const vertices = [];
+  for (let i = 0; i < positions.count; i++) {
+    const vertex = [positions, normals, colors].flatMap(a => [a.getX(i), a.getY(i), a.getZ(i)]);
+    assert.ok(vertex.every(Number.isFinite));
+    vertices.push({ point: vertex.slice(0, 3).join(), data: vertex.join() });
+  }
+  const indices = mesh.index.array;
+  const result = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = vertices[indices[i]], b = vertices[indices[i + 1]], c = vertices[indices[i + 2]];
+    if (a.point === b.point || b.point === c.point || a.point === c.point) continue;
+    result.push([a.data, b.data, c.data]);
+  }
+  return result;
+}
+
+for (const breed of ['meadow', 'dry', 'verge', 'tall']) {
+  for (const flower of [null, 'daisy', 'clover', 'dandelion']) {
+    const { grass, grassMid, grassFar } = buildMeadowPatch(makeRng(breed + flower), breed, 'near',
+      { flower, accent: null, tint: [0.1, 0.2, 0.05] });
+    for (const [fine, coarse] of [[grass, grassMid], [grassMid, grassFar]]) {
+      assert.deepEqual(triangles(fine, true), triangles(coarse, false), breed + ' ' + flower);
+      assert.ok(coarse.index.count < fine.index.count * 0.5);
+    }
+    assert.ok(grassFar.index.count >= 3 * 13);
+    const cover = grass.getAttribute('lodPosition');
+    const detail = grass.getAttribute('lodNormal');
+    assert.equal(detail.itemSize, 4);
+    let marked = 0;
+    for (let i = 0; i < detail.count; i++) {
+      const uv = detail.getW(i);
+      if (uv === 0) continue;
+      assert.ok(Number.isInteger(uv) && uv >= 256 && uv < 129 * 256 && uv % 256 <= 254);
+      assert.notEqual(cover.getW(i), 0);
+      marked++;
+    }
+    assert.ok(marked > 60);
+    let straw = 0, runners = 0, rosettes = 0;
+    for (let i = 0; i < cover.count; i++) {
+      const t = cover.getW(i);
+      if (t === 2) { rosettes++; continue; }
+      assert.ok(Math.abs(t) <= 1);
+      if (t < 0) straw++;
+      if (t > 0) runners++;
+    }
+    assert.ok(straw > 0 && rosettes > 0);
+    assert.equal(runners > 0, ['meadow', 'verge'].includes(breed));
+    for (let i = 0; i < grassMid.attributes.lodPosition.count; i++) {
+      assert.equal(grassMid.attributes.lodPosition.getW(i), 0);
+    }
+  }
+}
+assert.ok(GRASS_LOD.near * GRASS_LOD.min * (1 - GRASS_LOD.jitter) > 8);
+assert.ok(GRASS_LOD.mid * GRASS_LOD.band > GRASS_LOD.near);
+assert.ok(grassReach(GRASS_LOD.mid) < 54);
+
+// Rebase either the ground shader or the vegetation grid while keeping
+// the same point in view, including negative body-local coordinates.
+const root = new Vector3(924321.11, -248351.49, 688619.31);
+for (const offset of [new Vector3(0, 1.7, -2.5), new Vector3(-32, 2.4, 17.1)]) {
+  const phase = coverPhase(root.clone().add(offset), new Vector4());
+  COVER_WAVES.forEach((v, i) => {
+    const wave = new Vector3(...v);
+    const atRoot = Math.fround(phase.getComponent(i)) - wave.dot(offset);
+    assert.ok(Math.abs(Math.sin(atRoot) - Math.sin(wave.dot(root))) < 1e-6);
+  });
+}
+
+// A level triangle twenty centimetres above the collision plane. The display
+// correction is local to the camera and must never leak into cached roots.
+const field = new SurfaceCells(false, 84);
+const camera = new Vector3(0, 1200001.7, 0);
+const ground = 1200000;
+const data = new Float32Array(24);
+data[4] = data[10] = field.size;
+const count = (GRASS_GRID + 1) ** 2;
+field.cells = [{ origin: new Vector3(-4.5, ground, -4.5), data, contact: new Float32Array(count) }];
+field.contact = new Float32Array(1 + count);
+field.contact[0] = 1;
+field.planet = { lod: { renderedRadiusAt(dir, sample) {
+  sample.cellSize = 3.6;
+  return (ground + 0.2) / dir.y;
+} } };
+field.alignGrass(camera);
+assert.ok(field.contact.subarray(1).every(h => Math.abs(h - 0.2) < 1e-5));
+assert.ok(field.cells[0].contact.every(h => h === 0));
+field.alignedAt = -Infinity;
+field.alignGrass(camera.clone().add(new Vector3(50, 0, 0)));
+assert.ok(field.contact.subarray(1).every(h => h === 0));
+assert.equal(field.soilRevision, 2);
+
+// The cached hit is valid only while the same visible geometry and its
+// per-vertex morph survive. Both a new LOD and edge stitching invalidate it.
+const mesh = { visible:true, geometry:{ id:1, attributes:{ aLodMorph:{ version:0 } } } };
+const node = { mesh, splitActive:false };
+let samples = 0;
+field.planet.lod.renderedRadiusAt = (dir, sample) => {
+  samples++;
+  sample.cellSize = 1;
+  sample.node = node;
+  sample.geometryId = mesh.geometry.id;
+  sample.version = mesh.geometry.attributes.aLodMorph.version;
+  return (ground + sample.geometryId * 0.1 + sample.version * 0.05) / dir.y;
+};
+const align = () => { field.alignedAt = -Infinity; field.alignGrass(camera); };
+align();
+assert.equal(samples, count);
+align();
+assert.equal(samples, count);
+mesh.geometry.attributes.aLodMorph.version++;
+align();
+assert.equal(samples, 2 * count);
+assert.ok(Math.abs(field.contact[1] - 0.15) < 1e-5);
+mesh.geometry.id++;
+align();
+assert.equal(samples, 3 * count);
+assert.ok(Math.abs(field.contact[1] - 0.25) < 1e-5);
+mesh.visible = false;
+align();
+assert.equal(samples, 4 * count);
+console.log('PASS: meadow LOD boundaries preserve geometry and shading for 16 patch variants');

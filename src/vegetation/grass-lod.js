@@ -1,0 +1,9 @@
+// Endpoints of the two continuous reductions, in metres at reference scale.
+// The cell prefix must include the last patch even at full zoom and jitter.
+export const GRASS_LOD = Object.freeze({
+  near: 12, mid: 30, band: 0.62, min: 0.82, max: 1.35, jitter: 0.15,
+});
+
+export function grassReach(distance) {
+  return distance * GRASS_LOD.max * (1 + GRASS_LOD.jitter);
+}

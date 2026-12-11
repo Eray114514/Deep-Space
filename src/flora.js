@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { makeRng } from './rng.js';
 import { buildTreeSpecies, disposeTreeSpecies, estimateCanopyColor, estimateRainCanopyColor } from './vegetation/tree-species.js';
-import { buildMeadowPatch, estimateMeadowTint, matchMeadowColor, meadowBreed, meadowFlower } from './vegetation/procgen/meadow.js';
+import { buildMeadowPatch, estimateMeadowTint, meadowBreed, meadowFlower } from './vegetation/procgen/meadow.js';
 
 // planet.js caches this at construction (planet.floraPal) so the terrain
 // palette can borrow the canopy colour BEFORE it gets blended — deriving it
@@ -59,17 +59,13 @@ export function buildFlora(planet) {
   const breed = meadowBreed(planet);
   const pick = meadowFlower(planet, breed, makeRng(planet.seed + ':meadow-v2-flower'));
   const look = { flower: pick.flower, accent: pick.alien ? pal.accent : null, tint: estimateMeadowTint(grassTint) };
-  const grass = buildMeadowPatch(makeRng(planet.seed + ':meadow-v2-near'), breed, 'near', look);
-  const meadowColor = grass.userData.meadowColor;
   return {
     trees,
     shrub: trees.shrub.geometries.mid,
     // The three meshes share the same deterministic placement field. Only
     // their blade complexity changes with distance: a dense meadow therefore
     // keeps its silhouette without paying near-blade cost at the far rim.
-    grass,
-    grassMid: matchMeadowColor(buildMeadowPatch(makeRng(planet.seed + ':meadow-v2-mid'), breed, 'mid', look), meadowColor),
-    grassFar: matchMeadowColor(buildMeadowPatch(makeRng(planet.seed + ':meadow-v2-far'), breed, 'far', look), meadowColor),
+    ...buildMeadowPatch(makeRng(planet.seed + ':meadow-v3'), breed, 'near', look),
     grassTint,
   };
 }

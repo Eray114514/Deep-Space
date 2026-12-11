@@ -32,6 +32,8 @@
 //               invariant for this material within one colour or shadow pass.
 //               Object-specific hooks resume per-draw packing for the rest
 //               of that pass. The default checks values after every draw hook.
+//   beforeBind  optional refresh of shared material inputs immediately
+//               before packing, including shadow passes.
 //   attributes  [[name, shaderInputType?], ...] in @location order. Omit the
 //               type for floating-point shader inputs, or give the WGSL type
 //               (e.g. vec3f, vec2i, u32). Legacy float32xN spellings work.
@@ -73,7 +75,7 @@
 //               'unfilterable-float'. Empty slots bind zero-initialized texels.
 //               Depth comparison samplers accept a GPUCompareFunction or true
 //               for 'less-equal'. three owns ordinary texture versioning/mips;
-//               texelData uses the versioned mip-zero RGBA8/RGBA32F table.
+//               texelData uses the versioned mip-zero R8/RGBA8/RGBA32F table.
 //   phase       'background' (before everything) | 'opaque' (before three's
 //               scene) | 'transparent' (after it, sorted back to front)
 //   state       { depthTest, depthWrite, cullMode: 'none' | 'front' | 'back',
@@ -91,6 +93,8 @@
 //               `shadowEntry: 'fs_shadow'` adds a fragment stage (alpha test),
 //               `shadowVertex: 'vs_shadow'` replaces the vertex stage (what
 //               a customDepthMaterial did on WebGL).
+//   cascadeInvariant  the shadow pipeline, vertex layout and material binding
+//               of one mesh are identical across all slices of one sun.
 //   onCompile   optional (material, renderer) => void, called once before the
 //               first pipeline is built: the moment WebGL would compile and run
 //               onBeforeCompile. Ports of patched materials create their
@@ -290,11 +294,18 @@ export class WgslWorldRenderer {
   gpuBuffer(attribute, usage) {
     const array = attribute.array;
     let entry = this.buffers.get(attribute);
-    if (!entry || entry.byteLength !== array.byteLength) {
-      entry?.buffer.destroy();
+    if (!entry || entry.byteLength !== array.byteLength || (entry.usage & usage) !== usage) {
+      // An instance can first be drawn directly, then join a visibility
+      // pass. STORAGE cannot be added to a live vertex buffer. Preserve
+      // existing usages and republish the whole CPU mirror on promotion.
+      if (entry) {
+        usage |= entry.usage;
+        entry.buffer.destroy();
+      }
       const size = Math.max(4, Math.ceil(array.byteLength / 4) * 4);
       if (this.vegetation?.sources.has(attribute)) usage |= GPUBufferUsage.STORAGE;
-      entry = { buffer: this.device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }), version: -1, byteLength: array.byteLength };
+      usage |= GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+      entry = { buffer: this.device.createBuffer({ size, usage }), usage, version: -1, byteLength: array.byteLength };
       this.buffers.set(attribute, entry);
     }
     if (entry.version !== attribute.version) {
@@ -761,6 +772,7 @@ export class WgslWorldRenderer {
       }
       state.bindingPass = this.passId;
     }
+    if (this.hooks) desc.beforeBind?.();
     let binding = state.shared;
     if (temporal) {
       if (desc.bindingScope === 'pass' && state.varyingPass !== this.passId) binding = state.temporalShared ??= {};
@@ -1023,8 +1035,12 @@ export class WgslWorldRenderer {
       // The orbital sun and the parked ship both freeze their maps. Leave
       // needsUpdate for three to consume when it draws its own casters.
       if (shadow === this.shadow && sun.shadow.cascades?.active) {
+        // A tree's atlas, bark and wind belong to the field. Only its visible
+        // instances and camera matrices change between slices of this sun.
+        // Keep this cache local to the synchronous cascade draw.
+        const treeDraws = new Map();
         shadow.drawCascades(sun, sun.shadow.cascades, lists.shadowCandidates,
-          (slice, target, candidates) => this.#renderShadow(scene, camera, slice, target, shadow.size, candidates));
+          (slice, target, candidates) => this.#renderShadow(scene, camera, slice, target, shadow.size, candidates, treeDraws));
       } else if (shadow.count || shadow.incomplete || shadow.light !== sun || shadow.layers !== camera.layers.mask
           || sun.shadow.autoUpdate || sun.shadow.needsUpdate
           || shadow.size[0] !== sun.shadow.mapSize.x || shadow.size[1] !== sun.shadow.mapSize.y) {
@@ -1062,7 +1078,7 @@ export class WgslWorldRenderer {
     this.#bindLights(this.shadow, lights);
   }
 
-  #renderShadow(scene, mainCamera, shadow, target, size, candidates) {
+  #renderShadow(scene, mainCamera, shadow, target, size, candidates, treeDraws = null) {
     shadow.incomplete = false;
     const casters = shadow.gather(candidates);
     const camera = shadow.camera;
@@ -1086,15 +1102,24 @@ export class WgslWorldRenderer {
       const desc = material.userData.wgslWorld;
       if (this.hooks) mesh.onBeforeShadow?.(this.renderer, scene, mainCamera, camera, mesh.geometry, material, group);
       const instanced = Boolean(mesh.isInstancedMesh);
-      const state = this.meshState(material, mesh, true);
-      const layout = this.vertexLayout(state, mesh.geometry, instanced);
-      const terrainCull = shadow.sampleMatrix && desc.terrainCaster ? 'back' : undefined;
-      const pipeline = this.pipeline(material, state, 'shadow', null, SHADOW_FORMAT, instanced, layout, 1, false, terrainCull);
-      if (!pipeline) {
-        shadow.incomplete = true;
-        continue;
+      const reusable = treeDraws && desc.cascadeInvariant && !group
+        && (!this.hooks || mesh.onBeforeShadow === THREE.Object3D.prototype.onBeforeShadow);
+      const draw = reusable && treeDraws.get(mesh);
+      let state, layout, pipeline, entry;
+      if (draw) {
+        ({ state, layout, pipeline, entry } = draw);
+      } else {
+        state = this.meshState(material, mesh, true);
+        layout = this.vertexLayout(state, mesh.geometry, instanced);
+        const terrainCull = shadow.sampleMatrix && desc.terrainCaster ? 'back' : undefined;
+        pipeline = this.pipeline(material, state, 'shadow', null, SHADOW_FORMAT, instanced, layout, 1, false, terrainCull);
+        if (!pipeline) {
+          shadow.incomplete = true;
+          continue;
+        }
+        entry = this.drawState(mesh, state, desc, group);
+        if (reusable) treeDraws.set(mesh, { state, layout, pipeline, entry });
       }
-      const entry = this.drawState(mesh, state, desc, group);
       if (pipeline !== activePipeline) pass.setPipeline(activePipeline = pipeline);
       this.#bindObject(pass, objects, mesh, camera.matrixWorldInverse);
       if (entry.materialGroup !== activeMaterial) pass.setBindGroup(2, activeMaterial = entry.materialGroup);
@@ -1298,6 +1323,7 @@ export class WgslWorldRenderer {
     if (plants) this.vegetation.prepare(this,encoder,items,camera,camera.projectionMatrix,
       [target.width,target.height],depthTexture,temporal,false);
     const pass = encoder.beginRenderPass({
+      label: plants ? 'wgsl-world:vegetation' : 'wgsl-world:' + phase,
       colorAttachments: [{ view: this.#attachmentView(msaa || colorTexture),
         resolveTarget: msaa ? this.#attachmentView(colorTexture) : undefined, loadOp: 'load', storeOp: 'store' },
         ...(temporal ? temporal.drawViews.map(view => ({ view, loadOp: 'load', storeOp: 'store' })) : [])],

@@ -6339,10 +6339,12 @@ function applyAdaptiveStage(stage, { defer = false } = {}) {
     portalView?.pipeline?.cloudPass?.setQuality({ scale });
   }
   const adaptiveGrassScale = detailStage >= 5 ? 0.52 : detailStage >= 2 ? 0.76 : 1;
-  scatter.setGrassDensity(QUALITY_PROFILE.grassDensity * adaptiveGrassScale);
   if (gpuVegetation) {
+    scatter.grassBudget=adaptiveGrassScale;
     const lodScale=QUALITY_PROFILE.gpuVegetation.lodScale*(detailStage>=5 ? 0.75 : detailStage>=2 ? 0.88 : 1);
     scatter.field.lodScale=farFlora.field.lodScale=lodScale;
+  } else {
+    scatter.setGrassDensity(QUALITY_PROFILE.grassDensity * adaptiveGrassScale);
   }
   setShadowDistance(QUALITY_PROFILE.shadowDistance * (detailStage >= 5 ? 0.62 : detailStage >= 2 ? 0.80 : 1));
   farFlora.setDisplayDensity(detailStage >= 5 ? 0.48 : detailStage >= 3 ? 0.72 : 1);
@@ -6948,6 +6950,7 @@ function frame(rafTs) {
     sceneBuildBudget.run('plants',plantField.streamBudgetMs,
       budget=>plantField.update(nearest?.type === 'artificialHabitat' ? null : nearest, _v, nearestAlt,
         Math.max(budget, PLANT_STREAM_FLOOR_MS)));
+    scatter.floor?.update(scatter, rockField, plantField, _v, nearestAlt);
   } else {
     if (scatter.planet) scatter.clear();
     if (farFlora.planet) farFlora.clear();

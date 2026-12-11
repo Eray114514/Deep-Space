@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { WoodlandFloor } from '../src/vegetation/woodland-floor.js';
+import { SurfaceCells } from '../src/vegetation/surface-cells.js';
+import { TexelData } from '../src/webgpu/world/texel-data.js';
+import { plantAxes } from '../src/plant-field.js';
+
+// Understory growth forms preserve the planted area and handedness of the
+// east/up/north frame, including on an inclined surface.
+{
+  const up = new THREE.Vector3(1, 2, 3).normalize();
+  const east = new THREE.Vector3(-2, 1, 0).normalize();
+  const north = up.clone().cross(east);
+  const axes = new Float32Array(9);
+  for (const tilt of [-0.27, 0, 0.27]) for (const spread of [1, 1.15, 1.39]) {
+    plantAxes(axes, 0, east, north, up, 2.71, 1.5, 0.8, spread, tilt);
+    const [x, y, z] = [0, 3, 6].map(i => new THREE.Vector3().fromArray(axes, i));
+    assert.ok(Math.abs(y.length() - 1.2) < 1e-6);
+    assert.ok(Math.max(Math.abs(x.dot(y)), Math.abs(y.dot(z)), Math.abs(z.dot(x))) < 1e-6);
+    assert.ok(Math.abs(x.cross(z).dot(y.normalize()) - 2.25) < 1e-6);
+  }
+}
+
+// A grassy nine-metre square straddling four chart tiles at the pole.
+const R = 1200000, camera = new THREE.Vector3(0, R + 1.7, 0);
+const data = new Float32Array(24);
+data[4] = data[10] = 9;
+data[7] = data[17] = 1;
+const cell = { data, seed:193, origin:new THREE.Vector3(-4.5, R, -4.5), woodland:true };
+const desc = {}, planet = { group:new THREE.Group(), terrainMaterial:{userData:{wgslWorld:desc}},
+  lod:{ renderedRadiusAt(dir, sample) {
+    sample.cellSize = 1;
+    sample.normal.set(0, 1, 0);
+    return R / dir.y;
+  } } };
+const field = new SurfaceCells(false, 84);
+Object.assign(field, { planet, cells:[cell], distances:[0], prefix:() => 1 });
+const geometry = new THREE.BoxGeometry(1, 0.1, 1);
+const material = new THREE.MeshBasicMaterial();
+const asset = { id:'dead_branch', geometries:[null, null, geometry], material, longest:1, about:{size:[1, 0.1, 1]} };
+const rocks = { ready:true, planet, assets:[asset], tint:new Map([[asset, new THREE.Color()]]) };
+const plants = { ready:false };
+const source = { visible:true, geometry:{userData:{crowns:[0, 0]}}, plantField:{density:0.91} };
+const scatter = { planet, field, meshes:{grassNear:source} };
+const floor = new WoodlandFloor();
+const update = x => floor.update(scatter, rocks, plants, camera.clone().setX(x), 2);
+update(0);
+assert.equal(desc.floor, floor);
+const image = floor.map.image, original = image.data.slice();
+// Replay the WebGPU uploads into a separate mirror. A turn at a seam
+// must not leave the old row of shade behind.
+const previousUsage = globalThis.GPUTextureUsage;
+globalThis.GPUTextureUsage ??= { TEXTURE_BINDING: 4, COPY_DST: 2 };
+let written = 0, destroyed = 0;
+const gpu = new TexelData({
+  createTexture({ size:[width, height], format }) {
+    assert.equal(format, 'r8unorm');
+    return { width, height, format, bytes:new Uint8Array(width * height), destroy() { destroyed++; } };
+  },
+  queue:{ writeTexture({ texture, origin:[x, y] = [0, 0] }, data, { offset = 0, bytesPerRow }, [w, h]) {
+    written += w * h;
+    for (let j = 0; j < h; j++) {
+      const start = offset + j * bytesPerRow;
+      texture.bytes.set(data.subarray(start, start + w), x + (j + y) * texture.width);
+    }
+  } },
+});
+const publish = () => {
+  written = 0;
+  assert.deepEqual(gpu.resolve(floor.map).bytes, image.data);
+  return written;
+};
+assert.equal(publish(), original.length);
+assert.equal(publish(), 0);
+assert.ok(original.some(v => v > 150));
+const count = floor.batches.get(asset.id).mesh.count;
+assert.ok(count > 0);
+const u = new THREE.Vector4(), v = new THREE.Vector4();
+floor.sync(camera, u, v);
+const root = new THREE.Vector4(1, -1.7, 2, 1);
+const uv = [root.dot(u), root.dot(v)];
+update(5);
+assert.ok(publish() > 0 && written < original.length);
+while (floor.pending) { update(5); publish(); }
+floor.sync(camera.clone().setX(5), u, v);
+root.x -= 5;
+assert.ok(Math.abs(root.dot(u) - uv[0]) < 1e-8 && Math.abs(root.dot(v) - uv[1]) < 1e-8);
+update(-13);
+update(0);
+assert.equal(publish(), original.length);
+assert.deepEqual(image.data, original);
+assert.equal(floor.batches.get(asset.id).mesh.count, count);
+let disposed = 0;
+floor.map.addEventListener('dispose', () => disposed++);
+geometry.addEventListener('dispose', () => assert.fail('floor disposed a shared scan'));
+material.addEventListener('dispose', () => assert.fail('floor disposed a shared material'));
+floor.clear();
+floor.clear();
+assert.equal(disposed, 1);
+assert.equal(destroyed, 1);
+if (previousUsage === undefined) delete globalThis.GPUTextureUsage;
+assert.equal(planet.group.children.length, 0);
+assert.equal(desc.floor, null);
+floor.update(scatter, {ready:false}, plants, camera, 1);
+assert.equal(floor.batches.size, 0);
+assert.ok(floor.map.image.data.some(v => v > 150));
+planet.R = R;
+field.publishedAnchor = new THREE.Vector3(0, R, 0);
+floor.update(scatter, {ready:false}, plants, camera.clone().setX(500), 1);
+assert.equal(desc.floor, null);
+assert.equal(floor.map, null);
+update(0);
+assert.ok(desc.floor);
+floor.update(scatter, rocks, plants, camera, 701);
+assert.equal(desc.floor, null);
+floor.clear();
+console.log('PASS: rolling floor returns to identical contact texels, respects camera offsets and borrows scans safely');

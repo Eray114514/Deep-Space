@@ -5,7 +5,9 @@
 //     [--sustained] also measure throughput without GPU timestamp readbacks,
 //     after destination publication in the warp pose, then time both backends
 //     every eighth frame outside the throughput interval.
-//     [--home-forest] append the home-planet woodland used in the clips.
+//     [--home-forest] append a closed wood on the home planet.
+//     --poses=meadow,short --home-forest --profile-vegetation --settle-ground
+//     measures the tall meadow, cropped grass and woodland on foot.
 //     [--settle-ground] finish terrain and water streaming before both windows.
 //     [--pair-indirect] follow each WebGPU ground pose with off/default/default/off
 //     lighting windows in the same page, with the terrain and water LODs pinned.
@@ -57,12 +59,21 @@ const POSES = {
   warp: 'warp',
 };
 const poses = argv.poses ? String(argv.poses).split(',') : Object.keys(POSES);
-if (argv['home-forest']) {
-  POSES['home-forest'] = `NMS.land(0, 0, 'meadow');
-    NMS.setWalkDirection([0.7197480538134877, -0.26544460214293375, 0.6414841402754058]);
-    NMS.setLocalSunAltitude(0, 55)`;
-  if (!poses.includes('home-forest')) poses.push('home-forest');
+// The scenic meadow search follows daylight and may even pick a forest
+// after another pose. Keep its original behaviour outside vegetation runs.
+if (argv['profile-vegetation']) {
+  POSES.meadow = `NMS.landAt(0, [0.7110618195911113, -0.16472108522397114, 0.6835627643475142], [0, 0, -1]);
+    NMS.setLocalSunAltitude(0, 38)`;
 }
+// Fix facing as well as position. Otherwise landAt faces perpendicular to
+// the sun left by the preceding pose, which changes the visible tree count.
+POSES.short = `NMS.landAt(0, [0.7111639051763997, -0.16372881189175806, 0.6836949437656872], [0, 0, -1]);
+  NMS.setLocalSunAltitude(0, 48)`;
+// The old clip coordinate now has only horizon trees. Use the same wood
+// as gpu-vegetation-groundtest.js and verify that it still contains trees.
+POSES['home-forest'] = `NMS.landAt(0, [0.7340454700370445, -0.2613807969558525, 0.6267833173440545], [0, 0, -1]);
+  NMS.setLocalSunAltitude(0, 55)`;
+if (argv['home-forest'] && !poses.includes('home-forest')) poses.push('home-forest');
 
 function gpuBusy() {
   try {
@@ -292,12 +303,23 @@ async function installSections(vegetation = false) {
     w(Scatter.prototype, 'commitJob', 'veg.scatter.publish');
     if (P.world?.vegetation) {
       const { GpuScatter } = await import('/src/vegetation/gpu-field.js');
+      const { WoodlandFloor } = await import('/src/vegetation/woodland-floor.js');
+      const { SurfaceCells } = await import('/src/vegetation/surface-cells.js');
       w(GpuScatter.prototype, 'update', 'veg.scatter');
+      w(WoodlandFloor.prototype, 'update', 'veg.floor');
+      w(SurfaceCells.prototype, 'alignGrass', 'veg.align');
       w(P.world.vegetation, 'prepare', 'veg.encodeVisibility');
     }
+    w(NMS._plants, 'update', 'veg.plants');
+    w(NMS._plants, 'assign', 'veg.plants.assign');
+    w(NMS._rocks, 'update', 'veg.rocks');
+    w(NMS._rocks, 'assign', 'veg.rocks.assign');
     w(NMS._ff, 'update', 'veg.forest');
     w(NMS._ff, 'repack', 'veg.forest.repack');
-    w(P.world, 'drawState', args => /^(scatter|trees):/.test(args[0].name) ? 'veg.drawState' : 'other.drawState');
+    w(P.world, 'drawState', args => {
+      if (args[0].name.startsWith('plant:')) return 'plant.drawState';
+      return /^(scatter|trees):/.test(args[0].name) ? 'veg.drawState' : 'other.drawState';
+    });
     const attributes = B.vegetationAttributes ??= new WeakSet();
     scene.traverse(mesh => {
       if (!/^(scatter|trees):/.test(mesh.name)) return;
@@ -607,7 +629,7 @@ async function runBackend(backend) {
           await page.evaluate(() => NMS.setBuildBudget(0));
         }
       }
-      if (pose === 'home-forest') {
+      if (pose === 'home-forest' || pose === 'short' || (pose === 'meadow' && argv['profile-vegetation'])) {
         await page.waitForFunction(() => {
           const stats = NMS.stats();
           return !stats.terrainPending && !stats.grassField.pending && !NMS._ff.pending();
@@ -631,8 +653,13 @@ async function runBackend(backend) {
                 && performance.now() < end) await new Promise(requestAnimationFrame);
           }
           const stats = NMS.stats();
-          return { grass:stats.grassLods, trees:NMS._ff.debugStats().levels, quality:stats.quality };
+          const submitted = field.meshes?.filter(mesh => mesh.visible && mesh.count) || [];
+          return { grass:stats.grassLods, trees:field.debugStats().levels, quality:stats.quality, plants:NMS._plants?.count,
+            treeMeshes:submitted.length, treeDraws:field.field ? submitted.filter(mesh => mesh.vegetationDrawn).length : submitted.length };
         });
+        if (pose === 'home-forest' && !entry.vegetation.trees?.near && !entry.vegetation.trees?.mid) {
+          throw Error('The home-forest view has no near or mid trees. Check the site before comparing performance.');
+        }
         console.log(pose, entry.power, JSON.stringify(entry.timing.sections));
       }
       if (argv.sustained) {
@@ -656,13 +683,22 @@ async function runBackend(backend) {
         await mkdir(argv.shots, { recursive: true });
         await page.screenshot({ path: `${argv.shots}/${backend}-${pose}.png` });
       }
-      if (argv['profile-vegetation'] && ['meadow', 'forest-sunset', 'home-forest'].includes(pose)) {
-        await page.evaluate(() => { NMS._internals.walkCtl.touchMove.y = 1; });
+      if (argv['profile-vegetation'] && ['meadow', 'short', 'forest-sunset', 'home-forest'].includes(pose)) {
+        const start = await page.evaluate(() => {
+          const w = NMS._internals.walkCtl;
+          w.touchMove.y = 1;
+          return w.posLocal.toArray();
+        });
         try {
           entry.walk = await page.evaluate(samplePage, SAMPLE);
         } finally {
-          await page.evaluate(() => { NMS._internals.walkCtl.touchMove.y = 0; });
+          entry.walkDistance = await page.evaluate(origin => {
+            const w = NMS._internals.walkCtl;
+            w.touchMove.y = 0;
+            return w.posLocal.distanceTo(w.posLocal.clone().fromArray(origin));
+          }, start);
         }
+        entry.walkPower = execSync('nvidia-smi --query-gpu=pstate,power.draw,clocks.gr --format=csv,noheader', {encoding:'utf8'}).trim();
       }
       entry.gpuUtil = gpuBusy();
       result.poses[pose] = entry;

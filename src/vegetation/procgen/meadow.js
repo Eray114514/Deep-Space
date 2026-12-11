@@ -64,18 +64,13 @@ const FLOWERS = {
   clover: { petals: [0.55, 0.5, 0.48], centre: [0.5, 0.42, 0.42], size: 0.009, height: [0.07, 0.14], dome: 0.9 },
 };
 
-// Levels of detail: the same breed with fewer, wider blades and simpler weeds.
+// The three walking meshes are reductions of a single patch. Only the wide
+// field seen from a ship has its own layout.
 // rows: heights along a blade that carry a pair of vertices (then one tip vertex);
 // arched blades (lean above `arch`) get the extra row so the arc stays smooth.
 const LEVELS = {
-  near: { tufts: 13, blades: [4, 7], rows: [0, 0.5], archRows: [0, 0.42, 0.75], arch: 0.6, width: [0.016, 0.024],
-    under: 34, underRows: [0, 0.5], rosette: 2, clover: true, flower: true },
-  mid: { tufts: 7, blades: [4, 6], rows: [0, 0.5], archRows: [0, 0.5], arch: 1, width: [0.024, 0.036],
-    under: 14, underRows: [0], rosette: 1, clover: false, flower: false },
-  // far blades are single wide triangles: past 25 m only their number and
-  // their colour are seen, and it is their number that closes the sward
-  far: { tufts: 6, blades: [3, 4], rows: [0], archRows: [0], arch: 1, width: [0.05, 0.07],
-    under: 0, underRows: [0], rosette: 0, clover: false, flower: false },
+  near: { tufts: 13, blades: [6, 8], rows: [0, 0.54], archRows: [0, 0.39, 0.73], arch: 0.62, width: [0.008, 0.014],
+    under: 52, underRows: [0], rosette: 2, clover: true, flower: true },
   // the sward past the planted ring, seen from a ship: one patch stands for
   // three metres of meadow, a few dozen blades as broad as a hand
   wide: { tufts: 11, blades: [3, 4], rows: [0], archRows: [0], arch: 1, width: [0.15, 0.21], spread: 1.5,
@@ -90,32 +85,240 @@ export function meadowBreed(planet) {
 }
 
 class Builder {
-  constructor() { this.pos = []; this.nrm = []; this.col = []; this.idx = []; }
+  constructor() {
+    this.pos = []; this.nrm = []; this.col = []; this.idx = [];
+    this.blades = [];
+    this.details = [];
+    this.leafUV = [];
+  }
   get count() { return this.pos.length / 3; }
   vertex(p, n, c) {
     this.pos.push(p[0], p[1], p[2]); this.nrm.push(n[0], n[1], n[2]); this.col.push(c[0], c[1], c[2]);
     return this.count - 1;
   }
-  geometry() {
+  strip(first, keep) {
+    // Paired edges, then a single tip. keep = last level using this blade.
+    const tip = this.count - 1;
+    this.blades.push({ first, tip, keep });
+    for (let l = first; l < tip - 2; l += 2) {
+      this.idx.push(l, l + 1, l + 3, l, l + 3, l + 2);
+    }
+    this.idx.push(tip - 2, tip - 1, tip);
+  }
+  geometry(end = this.idx.length) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nrm, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
     g.setIndex(new THREE.BufferAttribute(new Uint32Array(this.idx), 1));
     g.computeBoundingSphere();
+    g.userData.meadowColor = meanColor(this, end);
     return g;
   }
+}
+
+// Each surviving edge widens around its own centreline. Redundant rows meet
+// the tip, leaving exactly the triangles of the next mesh. Removed blades
+// close edge to edge, so even in tall grass their tips never slide sideways.
+function reducePatch(src, geometry, level) {
+  const dst = new Builder();
+  const target = new Int32Array(src.count).fill(-1);
+  const positions = geometry.attributes.position.array.slice();
+  const xyz = (array, i) => array.slice(3 * i, 3 * i + 3);
+  for (const { first, tip, keep } of src.blades) {
+    if (keep < level) {
+      for (let i = first; i < tip; i += 2) {
+        const centre = scale(add(xyz(src.pos, i), xyz(src.pos, i + 1)), 0.5);
+        positions.set(centre, 3 * i);
+        positions.set(centre, 3 * (i + 1));
+      }
+      continue;
+    }
+    const start = dst.count;
+    const rows = level === 1 && keep === 2 ? 2 : 1;
+    // A single triangle has less area than a curved strip of the same width.
+    const width = level === 2 ? 1.95 : rows === 2 ? 1.95 : 2.85;
+    for (let i = first; i < first + rows * 2; i += 2) {
+      const centre = scale(add(xyz(src.pos, i), xyz(src.pos, i + 1)), 0.5);
+      for (const j of [i, i + 1]) {
+        const p = add(centre, scale(sub(xyz(src.pos, j), centre), width));
+        target[j] = dst.vertex(p, xyz(src.nrm, j), xyz(src.col, j));
+      }
+    }
+    const end = dst.vertex(xyz(src.pos, tip), xyz(src.nrm, tip), xyz(src.col, tip));
+    target.fill(end, first + rows * 2, tip + 1);
+    dst.strip(start, keep);
+  }
+  for (const { start, end, root } of src.details) {
+    for (let i = start; i < end; i++) positions.set(root, i * 3);
+  }
+  const next = matchMeadowColor(dst.geometry(), geometry.userData.meadowColor);
+  // Use the final, colour-matched attributes as endpoints (including normals
+  // on rows folded into the tip). Wind and footsteps act after interpolation.
+  for (const [name, attr] of [['position', 'lodPosition'], ['normal', 'lodNormal'], ['color', 'lodColor']]) {
+    const values = name === 'position' ? positions : geometry.attributes[name].array.slice();
+    const source = next.attributes[name].array;
+    for (let i = 0; i < target.length; i++) {
+      const j = target[i] * 3;
+      if (j >= 0) values.set(source.subarray(j, j + 3), i * 3);
+    }
+    if (name === 'position') {
+      // w is zero for the blades. A signed threshold controls the spread
+      // of runners (+) and litter (-). Rosettes (2) keep growing everywhere.
+      const endpoints = new Float32Array(src.count * 4);
+      for (let i = 0; i < src.count; i++) endpoints.set(values.subarray(i * 3, i * 3 + 3), i * 4);
+      for (const { start, end, cover } of src.details) {
+        if (cover) for (let i = start; i < end; i++) endpoints[i * 4 + 3] = cover;
+      }
+      geometry.setAttribute(attr, new THREE.BufferAttribute(endpoints, 4));
+    } else if (name === 'normal') {
+      // Both morph levels share a layout. One packed scalar supplies blade-
+      // local coordinates without another vertex stream. Zero is unmarked.
+      const endpoints = new Float32Array(src.count * 4);
+      for (let i = 0; i < src.count; i++) {
+        endpoints.set(values.subarray(i * 3, i * 3 + 3), i * 4);
+        endpoints[i * 4 + 3] = src.leafUV[i] ?? 0;
+      }
+      geometry.setAttribute(attr, new THREE.BufferAttribute(endpoints, 4));
+    } else geometry.setAttribute(attr, new THREE.BufferAttribute(values, 3));
+  }
+  return { builder: dst, geometry: next };
 }
 
 // Normals lean far towards straight up so the sward shades with the field,
 // keeping a little of each surface's own facing for depth (as before).
 const upish = (n, keep = 0.32) => norm([n[0] * keep, Math.abs(n[1]) * keep + 1, n[2] * keep]);
 
+// Bake the sky occluded by neighbouring blades once, on the full patch.
+// Each strip casts onto the vertices underneath it. Push the lighting normal
+// towards the open side, so light from a gap also reaches the shorter shoots.
+// Carry this same field through the reductions, including the morph targets.
+function shelterPatch(b) {
+  const samples = [];
+  for (const { first, tip } of b.blades) {
+    const root = 3 * first;
+    for (let i = first + 2; i <= tip; i += 2) {
+      const a = i * 3, z = i === tip ? a : a + 3;
+      const area = 0.5 * (b.pos[a + 1] + b.pos[z + 1]) - b.pos[root + 1];
+      samples.push(first, (b.pos[a] + b.pos[z]) * 0.5, (b.pos[a + 1] + b.pos[z + 1]) * 0.5,
+        (b.pos[a + 2] + b.pos[z + 2]) * 0.5, Math.min(1, area * 5) * (i === tip ? 0.52 : 1));
+    }
+  }
+  let strip = 0;
+  for (let i = 0; i < b.count; i++) {
+    while (strip < b.blades.length && b.blades[strip].tip < i) strip++;
+    const own = b.blades[strip]?.first;
+    const p = i * 3;
+    let depth = 0, x = 0, z = 0;
+    for (let j = 0; j < samples.length; j += 5) {
+      const dy = samples[j + 2] - b.pos[p + 1];
+      if (dy < 0.015 || samples[j] === own) continue;
+      const dx = b.pos[p] - samples[j + 1], dz = b.pos[p + 2] - samples[j + 3];
+      const radius = 0.043 + 0.26 * dy;
+      const w = 1 - (dx * dx + dz * dz) / (radius * radius);
+      if (w <= 0) continue;
+      const weight = w * w * samples[j + 4];
+      depth += weight;
+      x += dx * weight / radius;
+      z += dz * weight / radius;
+    }
+    const shade = depth / (depth + 3.2);
+    const bend = 0.78 / (1 + depth);
+    const n = norm([b.nrm[p] + x * bend, b.nrm[p + 1], b.nrm[p + 2] + z * bend]);
+    for (let k = 0; k < 3; k++) {
+      b.nrm[p + k] = n[k];
+      b.col[p + k] *= 1.055 - shade * (k === 0 ? 0.51 : k === 1 ? 0.43 : 0.32);
+    }
+  }
+}
+
+// Low, folded ribbons. A dark midrib and two differently lit shoulders keep
+// the little leaves legible even when the light is directly overhead.
+function floorLeaf(b, base, angle, length, width, lift, tone) {
+  const axis = [Math.cos(angle), 0, Math.sin(angle)];
+  const side = cross(axis, Y);
+  const curl = Math.sin(angle * 3 + length * 101);
+  const first = b.count;
+  const leaf = (u, t, light) => {
+    const h = Math.sin(t * (2.47 - 0.44 * curl)) * lift;
+    const fold = (Math.abs(u) * 0.12 + u * curl * t * 0.16) * width;
+    const center = add(add(base, scale(axis, length * t)), scale(Y, h + fold));
+    const pos = add(center, scale(side, (u * 0.5 + curl * t * t * 0.21) * width));
+    const normal = norm(add(scale(side, -u * 0.53 - curl * 0.14), add(Y, scale(axis, 0.72 * t - 0.44))));
+    const i = b.vertex(pos, normal, scale(tone, light));
+    b.leafUV[i] = (1 + Math.round(127 * t)) * 256 + Math.round(127 * (u + 1));
+  };
+  leaf(0, 0, 0.39);
+  leaf(0.65 + 0.14 * curl, 0.26, 0.85);
+  leaf(-0.65, 0.24, 0.71);
+  leaf(1, 0.58, 1.09);
+  leaf(0, 0.55, 0.75);
+  leaf(-0.96, 0.52, 0.89);
+  leaf(0.68, 0.84 + 0.07 * curl, 1.17);
+  leaf(-0.61, 0.82, 0.98);
+  leaf(0, 1, 1.22);
+  b.idx.push(first, first + 1, first + 2, first + 1, first + 4, first + 2,
+    first + 1, first + 3, first + 4, first + 2, first + 4, first + 5,
+    first + 3, first + 6, first + 4, first + 4, first + 7, first + 5,
+    first + 4, first + 6, first + 7, first + 6, first + 8, first + 7);
+}
+
+function meadowFloor(b, rng, breed, spread) {
+  const turn = () => rng() * 2 * Math.PI;
+  const point = () => {
+    const r = spread * Math.sqrt(rng()), a = turn();
+    return [Math.cos(a) * r, 0.012, Math.sin(a) * r];
+  };
+  // A drift has a grain. A few stems lie across it, their ends tucked
+  // into the ground. Keep each fragment attached as its LOD closes up.
+  const grain = turn();
+  for (let i = 0; i < 16; i++) {
+    const start = b.count, root = point();
+    const a = i % 4 ? grain + (rng() - 0.5) * 1.6 : turn();
+    const axis = [Math.cos(a), 0, Math.sin(a)];
+    const edge = scale(cross(axis, Y), 0.0014 + rng() * 0.0022);
+    const tone = scale([3.2, 1.68, 1.44], 0.47 + rng() * 0.68);
+    const middle = add(root, [0, 0.012 + rng() * 0.035, 0]);
+    const end = add(root, scale(axis, 0.055 + rng() * 0.086));
+    const base = sub(root, scale(axis, 0.038 + rng() * 0.043));
+    base[1] = -0.006;
+    b.vertex(base, Y, scale(tone, 0.38));
+    b.vertex(sub(middle, edge), Y, tone);
+    b.vertex(add(middle, edge), Y, scale(tone, 0.72));
+    b.vertex(end, Y, scale(tone, 0.67));
+    b.idx.push(start, start + 1, start + 2, start + 2, start + 1, start + 3);
+    b.details.push({ start, end: b.count, root, cover: -(0.10 + 0.42 * rng()) });
+  }
+  for (let i = 0; i < 4; i++) {
+    const start = b.count, root = point();
+    const size = 0.071 + rng() * 0.091;
+    floorLeaf(b, root, turn(), size, size * (0.27 + rng() * 0.25), 0.018 + rng() * 0.032,
+      scale(i % 2 ? [3.69, 1.69, 1.56] : [2.48, 0.97, 0.72], 0.69 + rng() * 0.66));
+    b.details.push({ start, end: b.count, root, cover: -(0.18 + 0.078 * i) });
+  }
+  // Pairs of leaves along a runner rather than another upright grass tuft.
+  if (!breed.clover) return;
+  for (let i = 0; i < 2; i++) {
+    const start = b.count, root = point();
+    const a = turn(), axis = [Math.cos(a), 0, Math.sin(a)];
+    for (let j = 0; j < 4; j++) {
+      const node = add(root, scale(axis, (j - 1.5) * 0.044));
+      for (const sign of [-1, 1]) {
+        const size = 0.058 + rng() * 0.057;
+        const tone = scale([0.93, 1.53, 1.87], 0.85 + rng() * 0.62);
+        floorLeaf(b, node, a + sign * (0.55 + rng() * 1.45), size, size * (i ? 0.72 : 0.48),
+          0.052 + rng() * 0.065, tone);
+      }
+    }
+    b.details.push({ start, end: b.count, root, cover: 0.26 + i * 0.29 });
+  }
+}
+
 /**
  * Build one meadow patch geometry.
  * @param {() => number} rng seeded generator (src/rng.js)
  * @param {string} breedName key of BREEDS
- * @param {string} levelName near | mid | far
+ * @param {string} levelName near (all walking levels) | wide (aerial field)
  * @param {{ flower: string | null, accent: THREE.Color | null, tint: number[] }} look
  *   flower kind for this planet, an alien flower colour, and the estimated
  *   instance tint the flower colours are divided by
@@ -141,42 +344,42 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
 
   // brightness from the shaded crown to the lit tips, half by the blade's own
   // length and half by height in the sward (short shoots stay in its shade)
-  const ramp = (t, y) => 0.32 + 0.78 * Math.pow(Math.min(1, 0.5 * t + 0.5 * Math.max(0, y) / meanTop), 0.7);
+  const ramp = (t, y) => 0.135 + 1.235 * Math.pow(Math.min(1, 0.5 * t + 0.5 * Math.max(0, y) / meanTop), 0.94);
 
-  // Solstice's blade: a quadratic from the crown, arcing over so its tip is
-  // `lean` of its length out; flat side towards the bend, half width
-  // w/2 (1 - t^2.2); the fold lives in the two normals of each row.
-  const blade = (root, bend, length, width, lean, rows, tone) => {
-    const tip = add(add(root, scale(Y, length * Math.sqrt(1 - lean * lean) * 0.97)), scale(bend, length * lean));
-    const control = add(root, scale(Y, length * 0.6));
-    const point = (t) => add(add(scale(root, (1 - t) * (1 - t)), scale(control, 2 * t * (1 - t))), scale(tip, t * t));
-    const direction = (t) => norm(add(scale(sub(control, root), 1 - t), scale(sub(tip, control), t)));
+  // The crown holds the base upright. The longer outside blades yield under
+  // their own weight, twisting as they bend over their shorter neighbours.
+  const blade = (root, bend, length, width, lean, rows, tone, keep) => {
     const side = norm(cross(Y, bend), [1, 0, 0]);
+    const flex = rows.length > 1 ? lean * lean : 0;
+    const twist = flex * Math.sin(root[0] * 71 + root[2] * 83 + length * 21);
+    const reach = 0.97 * Math.sqrt(1 - lean * lean);
+    const point = t => {
+      const rise = t * (reach + (1 - t) * (0.19 + flex * (0.45 + 0.61 * t)));
+      const arc = add(scale(bend, lean * t * (0.18 + 0.82 * t)), scale(Y, rise));
+      return add(root, scale(add(arc, scale(side, 0.13 * twist * t * t)), length));
+    };
+    const direction = t => norm(sub(point(t + 0.01), point(t - 0.01)));
+    const tip = point(1);
     const first = b.count;
     for (const t of rows) {
       const c = point(t), along = direction(t);
-      const face = norm(cross(side, along));
-      const half = width * 0.5 * (1 - Math.pow(t, 2.2));
+      const face = norm(cross(add(side, scale(bend, twist * t * 1.65)), along));
+      const edge = norm(cross(along, face));
+      const half = width * 0.5 * (1 - Math.pow(t, 1.85));
       const k = ramp(t, c[1]);
       const color = [tone[0] * k, tone[1] * k, tone[2] * k];
-      b.vertex(sub(c, scale(side, half)), upish(norm(add(face, scale(side, 0.36)))), color);
-      b.vertex(add(c, scale(side, half)), upish(norm(sub(face, scale(side, 0.36)))), color);
+      b.vertex(sub(c, scale(edge, half)), upish(norm(add(face, scale(edge, 0.53))), 0.53), color);
+      b.vertex(add(c, scale(edge, half)), upish(norm(sub(face, scale(edge, 0.53))), 0.53), color);
     }
     const kt = ramp(1, tip[1]);
     b.vertex(tip, upish(norm(cross(side, direction(1)))), [tone[0] * kt, tone[1] * kt, tone[2] * kt]);
-    const n = rows.length;
-    for (let r = 0; r < n - 1; r++) {
-      const l0 = first + r * 2, r0 = l0 + 1, l1 = l0 + 2, r1 = l0 + 3;
-      b.idx.push(l0, r0, r1, l0, r1, l1);
-    }
-    const last = first + (n - 1) * 2;
-    b.idx.push(last, last + 1, last + 2);
+    b.strip(first, keep);
   };
 
   const bladeTone = (variant) => {
     const dead = rng() < breed.dry;
     const m = mult[dead ? 3 : variant];
-    const shade = 0.9 + rng() * 0.2;
+    const shade = 0.77 + rng() * 0.46;
     return [m[0] * shade, m[1] * shade, m[2] * shade];
   };
 
@@ -185,11 +388,13 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
   // tuft heights are stratified over the breed's range, so every level of
   // detail has the same mean height (a lone far tuft stands at the middle)
   const order = Array.from({ length: level.tufts }, (_, i) => i);
+  const crowns = [];
   for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
   for (let ti = 0; ti < level.tufts; ti++) {
     const r = level.tufts === 1 ? 0.04 * rng() : Math.sqrt((ti + rng()) / level.tufts) * spread * 0.8;
     const a = rng() * Math.PI * 2;
     const centre = [Math.cos(a) * r, 0, Math.sin(a) * r];
+    crowns.push(centre[0], centre[2]);
     const q = (order[ti] + 0.5 + (rng() - 0.5) * 0.3) / level.tufts;
     const height = breed.height[0] + (breed.height[1] - breed.height[0]) * q;
     const width = range(level.width);
@@ -203,45 +408,24 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
       const swing = (rng() * 2 - 1) * 0.7;
       const bend = [Math.cos(angle + swing), 0, Math.sin(angle + swing)];
       const lean = Math.min(0.9, breed.lean[0] + (breed.lean[1] - breed.lean[0]) * (reach * 0.6 + rng() * 0.4));
+      // Keep at least one stem of every crown all the way to the horizon.
+      const keep = i === 0 || (i === 1 && ti % 2 === 0) ? 2 : i < 3 ? 1 : 0;
       blade(root, bend, height * (0.65 + rng() * 0.5), width * (0.8 + rng() * 0.4), lean,
-        lean > level.arch ? level.archRows : level.rows, bladeTone(variant));
+        lean > level.arch ? level.archRows : level.rows, bladeTone(variant), keep);
     }
   }
   // short shoots and thatch between the tufts, reaching past them so the edge frays
   for (let i = 0; i < level.under; i++) {
     const r = Math.sqrt(rng()) * spread, a = rng() * Math.PI * 2;
     const angle = rng() * Math.PI * 2;
-    const root = [Math.cos(a) * r, -0.02, Math.sin(a) * r];
-    blade(root, [Math.cos(angle), 0, Math.sin(angle)], range(breed.under), range(level.width) * 0.9,
-      0.1 + rng() * 0.6, level.underRows, bladeTone(Math.floor(rng() * 3)));
+    const root = [Math.cos(a) * r, -0.012, Math.sin(a) * r];
+    blade(root, [Math.cos(angle), 0, Math.sin(angle)], range(breed.under), range(level.width) * 0.78,
+      0.1 + rng() * 0.78, level.underRows, bladeTone(Math.floor(rng() * 3)), i < 12 ? 1 : 0);
   }
 
   const bladeEnd = b.idx.length;
 
-  // weeds after Solstice's weed.rs: leaves lying nearly flat, widest where
-  // s^a (1-s)^b peaks, curling down to their tips
   const leafTone = (albedo, m = 1) => [0, 1, 2].map((k) => albedo[k] / mean[k] * m);
-  const leaf = (base, axis, length, ratio, [pa, pb], tone, detailed) => {
-    const face = norm(sub(Y, scale(axis, axis[1])));
-    const side = norm(cross(axis, face), [1, 0, 0]);
-    const peak = pa / (pa + pb), max = Math.pow(peak, pa) * Math.pow(1 - peak, pb);
-    const half = (s) => length * ratio * 0.5 * Math.pow(s, pa) * Math.pow(1 - s, pb) / max;
-    const at = (s) => sub(add(base, scale(axis, s * length)), scale(face, s * s * length * 0.15));
-    const n = upish(face, 0.5);
-    const first = b.vertex(base, n, scale(tone, 0.8));
-    if (detailed) {
-      const s = 0.45, c = at(s), h = half(s);
-      b.vertex(sub(c, scale(side, h)), upish(norm(add(face, scale(side, 0.3))), 0.5), tone);
-      b.vertex(add(c, scale(side, h)), upish(norm(sub(face, scale(side, 0.3))), 0.5), tone);
-      b.vertex(at(1), n, scale(tone, 1.08));
-      b.idx.push(first, first + 2, first + 1, first + 1, first + 2, first + 3);
-    } else {
-      const c = at(0.45), h = half(0.45);
-      b.vertex(add(c, scale(side, h)), n, tone);
-      b.vertex(sub(c, scale(side, h)), n, tone);
-      b.idx.push(first, first + 1, first + 2);
-    }
-  };
   const stalk = (base, top, halfWidth, tone) => {
     const along = norm(sub(top, base));
     const side = scale(norm(cross(along, [1, 0, 0]), [0, 0, 1]), halfWidth);
@@ -267,16 +451,22 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
   const rosettes = breed.rosette ? level.rosette : 0;
   let flowered = false;
   for (let k = 0; k < rosettes; k++) {
+    const start = b.count;
     const R = breed.rosette;
     const r = Math.sqrt(rng()) * spread * 0.85, a = rng() * Math.PI * 2;
     const root = [Math.cos(a) * r, 0.005, Math.sin(a) * r];
     const count = levelName === 'near' ? Math.round(range(R.leaves)) : 4;
     const turn = rng() * Math.PI * 2;
-    const tone = leafTone(R.leaf, 0.62 + rng() * 0.16);
+    const tone = leafTone(R.leaf, 0.91 + rng() * 0.37);
     for (let i = 0; i < count; i++) {
-      const angle = turn + ((i + (rng() * 2 - 1) * 0.3) / count) * Math.PI * 2;
-      const axis = norm([Math.cos(angle), 0.1 + rng() * 0.35, Math.sin(angle)]);
-      leaf(root, axis, range(R.length) * (levelName === 'near' ? 1 : 1.2), R.width, [0.9, 0.55], tone, levelName === 'near');
+      // Younger leaves at the centre curl up over the older, longer ones.
+      // Subtend the golden angle instead of stamping a regular star.
+      const age = i / (count - 1);
+      const angle = turn + i * 2.399963 + (rng() - 0.5) * 0.58;
+      const curl = 0.22 + 0.43 * age + 0.17 * rng();
+      const length = range(R.length) * (k ? 1.09 : 0.93);
+      floorLeaf(b, root, angle, length * (1.13 - 0.52 * age), length * R.width * (k ? 1.42 : 1.18),
+        length * curl, scale(tone, 0.92 + age * 0.58));
     }
     // the first rosette of the near patch may carry this planet's flower
     if (level.flower && look.flower && !flowered && FLOWERS[look.flower] && look.flower !== 'clover') {
@@ -289,8 +479,10 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
       const [petals, middle] = flowerColours(F, look);
       flowerHead(top, norm(add(Y, scale(norm(lean), 0.4))), F.size, F.dome, petals, middle, 6);
     }
+    b.details.push({ start, end: b.count, root, cover: 2 });
   }
   if (level.clover && breed.clover) {
+    const start = b.count;
     const C = breed.clover;
     const r = Math.sqrt(rng()) * spread * 0.85, a = rng() * Math.PI * 2;
     const root = [Math.cos(a) * r, 0, Math.sin(a) * r];
@@ -301,10 +493,17 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
       const height = range(C.stalk);
       const top = add(add(root, scale(Y, height)), scale(out, height * (0.1 + rng() * 0.3)));
       stalk(root, top, 0.0012, scale(tone, 1.1));
-      const length = range(C.length) * 1.4;
+      const length = range(C.length) * 2.35;
       for (let l = 0; l < 3; l++) {
         const la = angle + (l / 3) * Math.PI * 2;
-        leaf(top, norm([Math.cos(la), 0.1, Math.sin(la)]), length, 0.9, [0.5, 0.35], tone, false);
+        const out = [Math.cos(la), 0, Math.sin(la)];
+        const mid = add(add(top, scale(out, length * 0.6)), scale(Y, length * 0.23));
+        const side = scale(cross(out, Y), length * 0.44);
+        const first = b.vertex(top, Y, scale(tone, 0.65));
+        b.vertex(add(mid, side), Y, tone);
+        b.vertex(add(mid, scale(out, length * 0.42)), Y, scale(tone, 1.34));
+        b.vertex(sub(mid, side), Y, scale(tone, 0.89));
+        b.idx.push(first, first + 1, first + 2, first, first + 2, first + 3);
       }
     }
     if (look.flower === 'clover' && level.flower) {
@@ -315,10 +514,18 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
       const [petals, middle] = flowerColours(F, look);
       flowerHead(top, Y, F.size, F.dome, petals, middle, 6);
     }
+    b.details.push({ start, end: b.count, root });
   }
-  const geometry = b.geometry();
-  geometry.userData.meadowColor = meanColor(b, bladeEnd);
-  return geometry;
+  if (levelName === 'near') {
+    meadowFloor(b, rng, breed, spread);
+    shelterPatch(b);
+  }
+  const grass = b.geometry(bladeEnd);
+  if (levelName === 'wide') return grass;
+  grass.userData.crowns = crowns;
+  const mid = reducePatch(b, grass, 1);
+  const far = reducePatch(mid.builder, mid.geometry, 2);
+  return { grass, grassMid: mid.geometry, grassFar: far.geometry };
 }
 
 // Area-weighted mean vertex colour of the blades (the first `end` indices):
