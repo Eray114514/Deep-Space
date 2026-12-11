@@ -738,7 +738,7 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
       reflectedLight.directDiffuse += lit * wrapped * BRDF_Lambert(material.diffuseColor);
       let against = pow(saturate(dot(-geometryViewDir, directLight.direction)), 3.0);
       let through = (0.3 * saturate(0.5 - nl) + 1.5 * against) * mix(0.55, 1.0, upK);
-      reflectedLight.directDiffuse += directLight.color * mix(shade, 1.0, 0.45) * through
+      reflectedLight.directDiffuse += directLight.color * mix(shade, 1.0, 0.19) * through
         * BRDF_Lambert(material.diffuseColor * vec3f(1.34, 1.26, 0.42));
     } else {
       // sunlight does not reach the bottom of a crack as it reaches the ridge beside it
@@ -767,7 +767,10 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
     reflectedLight.indirectDiffuse *= crownAo;
     // light from the ground below and the sky above
     let envFillCol = mix(U.uTreeGroundColor * mix(1.0, 0.6, cover), U.uTreeSkyColor * skyOpen, mix(0.35, 0.88, upK));
-    let bounceGain = mix(0.32, 0.44, leafK) * U.uTreeEnvParams.y * crownAo * occlusion;
+    // Broad ground bounce on the vertical bole. Keep bark crevices dark
+    // while revealing the ridges on the side facing away from the sun.
+    let barkFill = cover * (1.0 - smoothstep(0.15, 0.72, ht)) * (1.0 - leafK);
+    let bounceGain = (mix(0.32, 0.44, leafK) + 0.53 * barkFill) * U.uTreeEnvParams.y * crownAo * occlusion;
     reflectedLight.indirectDiffuse += diffuseColor.rgb * envFillCol * leafFilter * bounceGain;
     // the underside of a crown is lit through the leaves over it
     let underCanopy = (1.0 - upK) * leafK;
@@ -781,14 +784,9 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
 
 const DITHER_WGSL = /* wgsl */`
 fn treeDither(p: vec2f) -> f32 {
-  let c = glslMod2(floor(p), 4.0);
-  let idx = i32(c.x) + i32(c.y) * 4;
-  var b = 0.0;
-  if (idx == 0) { b = 0.0; } else if (idx == 1) { b = 8.0; } else if (idx == 2) { b = 2.0; } else if (idx == 3) { b = 10.0; }
-  else if (idx == 4) { b = 12.0; } else if (idx == 5) { b = 4.0; } else if (idx == 6) { b = 14.0; } else if (idx == 7) { b = 6.0; }
-  else if (idx == 8) { b = 3.0; } else if (idx == 9) { b = 11.0; } else if (idx == 10) { b = 1.0; } else if (idx == 11) { b = 9.0; }
-  else if (idx == 12) { b = 15.0; } else if (idx == 13) { b = 7.0; } else if (idx == 14) { b = 13.0; } else { b = 5.0; }
-  return (b + 0.5) / 16.0;
+  // Both mesh and impostor evaluate the same stationary grain. Avoid
+  // changing a sixteenth of the entire silhouette at each threshold.
+  return max(0.000001, fract(52.9829189 * fract(dot(floor(p), vec2f(0.06711056, 0.00583715)))));
 }
 `;
 

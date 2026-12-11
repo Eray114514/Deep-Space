@@ -36,6 +36,7 @@ import {
 import { BARKS, barkLayer } from './bark-catalog.js';
 import { disposeTreeImpostors } from './tree-impostor.js';
 import { speciesByName } from './procgen/species.js';
+import { crownExposure } from './procgen/crown-light.js';
 import { growPlant, layoutCards, MeshBuilder, meshCards, meshWood } from './procgen/tree-grower.js';
 
 // The species a world of each type grows, commonest first: the first of
@@ -429,6 +430,7 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
   crownCenter.radius = Math.max(0.5, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 0.5);
   const centreArr = [crownCenter.x, crownCenter.y, crownCenter.z];
   const leafSpanY = Math.max(0.5, hi[1] - lo[1]);
+  const exposure = crownExposure(cards, lo, hi);
 
   // Every limb ends in its own cloud of leaves. A card is shaded by where it
   // sits in its cloud (the outside and the top are in the light) and where the
@@ -446,8 +448,8 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
     cloud.r2 += (c.centre[0] - cloud.centre[0]) ** 2 + (c.centre[1] - cloud.centre[1]) ** 2 + (c.centre[2] - cloud.centre[2]) ** 2;
   }
   let lightSum = 0;
-  for (const c of cards) {
-    const cloud = clouds.get(c.limb);
+  for (let i = 0; i < cards.length; i++) {
+    const c = cards[i], cloud = clouds.get(c.limb);
     // a cloud of a few cards (a palm frond) is shaded as part of the crown
     const own = cloud.n >= 6;
     const centre = own ? cloud.centre : centreArr;
@@ -458,7 +460,8 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
     const radial = Math.min(1, Math.hypot(c.centre[0] - crownCenter.x, (c.centre[1] - crownCenter.y) * 1.1, c.centre[2] - crownCenter.z) / crownCenter.radius);
     const heightK = Math.min(1, Math.max(0, (c.centre[1] - lo[1]) / leafSpanY));
     c.shade = { centre, crown: centreArr };
-    c.light = 0.34 + 0.24 * Math.pow(outer, 1.2) + 0.2 * top + 0.12 * Math.pow(radial, 0.8) + 0.14 * heightK;
+    const form = 0.34 + 0.24 * Math.pow(outer, 1.2) + 0.2 * top + 0.12 * Math.pow(radial, 0.8) + 0.14 * heightK;
+    c.light = form * (0.66 + 0.48 * exposure[i]);
     lightSum += c.light;
   }
   // the mean stays where the leaf reflectance was calibrated, whatever the habit
@@ -487,7 +490,9 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
   const cardTone = (card, ci) => {
     const m = mults[card.variant];
     const k = (0.86 + leafHash(seed, ci, 13) * 0.26) * card.light * lightGain;
-    const hue = (leafHash(seed, ci, 37) - 0.5) * 0.12;
+    // New growth reads in coherent sprays, even on the reduced silhouettes.
+    const hue = (leafHash(seed, ci, 37) - 0.5) * 0.09 + (leafHash(seed, card.limb, 59) - 0.5) * 0.24
+      + (exposure[ci] - 0.5) * 0.18;
     return [leafColor.r * m[0] * k * (1 + hue), leafColor.g * m[1] * k, leafColor.b * m[2] * k * (1 - hue)];
   };
   const cardColor = (card, ci, along) => {

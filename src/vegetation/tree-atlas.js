@@ -383,26 +383,35 @@ function cellPainter(data, x0, y0, width, CELL, stride = ATLAS_SIZE) {
       const xmin = Math.floor(Math.min(cx, ex) - pad), xmax = Math.ceil(Math.max(cx, ex) + pad);
       const ymin = Math.floor(Math.min(cy, ey) - pad), ymax = Math.ceil(Math.max(cy, ey) + pad);
       const veins = 6 + (seed % 4);
+      // The midrib bows, the two halves fold in different directions,
+      // and the paired lobes emerge at slightly different heights.
+      // Bake this into the shared sprig so all three mesh levels and the
+      // impostor see the same leaf at no additional texture cost.
+      const arc = ((seed % 29) / 28 - 0.5) * 0.19;
+      const fold = ((seed % 17) / 16 - 0.5) * 0.33;
+      const stagger = (seed % 13) * 0.043;
       for (let py = Math.max(0, ymin); py <= Math.min(CELL - 1, ymax); py++) {
         for (let px = Math.max(0, xmin); px <= Math.min(width - 1, xmax); px++) {
           const dx = px - cx, dy = py - cy;
           const s = (dx * ca + dy * sa) / L;
           if (s <= 0 || s >= 1) continue;
           let half = 0.5 * Math.pow(s, pa) * Math.pow(1 - s, pb) / max;
-          if (lobes) half *= 1 - lobes * Math.pow(Math.abs(Math.sin(s * Math.PI * 4.5)), 1.5);
-          const across = (-dx * sa + dy * ca) / Wd;           // -0.5..0.5 inside
+          const across = (-dx * sa + dy * ca) / Wd - arc * (4 * s * (1 - s));
+          const sign = across < 0 ? -1 : 1;
+          if (lobes) half *= 1 - lobes * Math.pow(Math.abs(Math.sin(s * Math.PI * 4.5 + sign * stagger)), 1.5);
           const d = Math.abs(across) / Math.max(1e-4, half);  // 0 midrib, 1 edge
           const edgePx = (half - Math.abs(across)) * Wd;
           if (edgePx < -0.5) continue;
           const a = edgePx >= 0.5 ? 255 : Math.round(255 * (edgePx + 0.5));
           if (a < 12) continue;
-          const phase = s * veins - d * 1.1;
+          const phase = s * veins - d * (0.82 + 0.37 * s) + sign * stagger;
           const side = Math.exp(-Math.pow((phase - Math.round(phase)) * 7, 2)) * (1 - d);
           const midrib = Math.exp(-Math.pow(across * Wd / 1.1, 2));
           const vein = Math.max(side * 0.6, midrib);
           const mottle = hash3(px >> (1 + grain), py >> (1 + grain), seed, 911) - 0.5;
           let l = lum * (1 + 0.1 * mottle) * (1 - 0.16 * sstep(0.72, 1, d));
-          l *= 0.9 + 0.1 * (1 - d);                             // slight dome
+          l *= (1 - 0.09 * d) * (1 + sign * fold * sstep(0, 0.33, d) * (1 - s * 0.55));
+          l *= 0.91 + 0.15 * s + 0.04 * warm;
           l = l * (1 + 0.32 * vein);                            // veins paler
           let sheen = 0;
           if (gloss) {
@@ -410,7 +419,7 @@ function cellPainter(data, x0, y0, width, CELL, stride = ATLAS_SIZE) {
             sheen = gloss * Math.exp(-Math.pow((q - 0.42) * 3.6, 2)) * sstep(0.08, 0.3, s) * (1 - sstep(0.62, 0.92, s));
             l *= 1 + sheen;
           }
-          put(px, py, Math.min(255, l * (238 + warm * 16)), Math.min(255, l * 250), Math.min(255, l * (196 - warm * 30 + 70 * sheen)), a);
+          put(px, py, Math.min(255, l * (220 + warm * 44)), Math.min(255, l * 250), Math.min(255, l * (219 - warm * 64 + 70 * sheen)), a);
         }
       }
     },
