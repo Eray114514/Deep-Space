@@ -410,6 +410,9 @@ ${morph ? `  let row = floor(leafCode / 256.0);
   out.vNormal = normalize(transformedNormal);
   var transformed = vec3f(position);
   out.vFoliageTip = clamp(transformed.y * 2.2, 0.0, 1.0);
+${!card ? `  // A low runner can emerge into the sun only a few cm above
+  // the soil. Preserve dark roots and share this response across LODs.
+  out.vFoliageTip = mix(out.vFoliageTip, smoothstep(0.012, 0.15, transformed.y), 0.43);` : ''}
   transformed = windSway(transformed, instanceMatrix);
   // a level with no pixel of the plant to show is not drawn at all
   if (out.vScatterKeep.x <= 0.0 || out.vScatterKeep.y <= 0.0 || out.vScatterKeep.z >= 1.0) { transformed = vec3f(0.0); }
@@ -450,7 +453,7 @@ ${matrixInputs}
   return scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), instanceColor);
 }
 
-@fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
+@fragment fn fs(in: VOut) -> @location(0) vec4f {
   if (in.vScatterKeep.x < 1.0 || in.vScatterKeep.y < 1.0 || in.vScatterKeep.z > 0.0) {
     let grain = scatterGrain(floor(in.position.xy));
     if (grain >= in.vScatterKeep.y || grain < 1.0 - in.vScatterKeep.x
@@ -481,12 +484,9 @@ ${morph ? `  // Evaluate fine venation only while resolvable. Measure the footpr
 ${card ? '  if (diffuseColor.a < U.alphaTest) { discard; }' : ''}
   var specularStrength: f32;
   specularStrength = 1.0;
-  let faceDirection = select(-1.0, 1.0, frontFacing);
-  var normal = normalize(in.vNormal);
-  normal *= faceDirection;
-  var nonPerturbedNormal = normal;
-  normal *= faceDirection;
-  nonPerturbedNormal = normal;
+  // Both sides use the same bent normal for the broad diffuse lobe. A
+  // frond turning edge-on must not switch which side sees the sky.
+  let normal = normalize(in.vNormal);
   var material: LambertMaterial;
   material.diffuseColor = diffuseColor.rgb;
   material.specularStrength = specularStrength;
@@ -496,7 +496,7 @@ ${card ? '  if (diffuseColor.a < U.alphaTest) { discard; }' : ''}
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
   let geometryClearcoatNormal = vec3f(0.0);
   var directLight: IncidentLight;
-  ${card ? '' : 'var sunShadow = 1.0;'}
+  var sunShadow = 1.0;
   for (var i = 0u; i < lights.numPointLights; i++) {
     let pointLight = lights.pointLights[i];
     directLight = getPointLightInfo(pointLight, geometryPosition);
@@ -511,7 +511,7 @@ ${card ? '  if (diffuseColor.a < U.alphaTest) { discard; }' : ''}
         directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, in.vDirectionalShadowCoord0, fragCoordGL(in.position)),
         directLight.visible && object.receiveShadow > 0.5);
       directLight.color *= visibility;
-      ${card ? '' : 'if (i == 0u) { sunShadow = visibility; }'}
+      if (i == 0u) { sunShadow = visibility; }
     }
     RE_Direct_Lambert(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   }
@@ -531,12 +531,29 @@ ${card ? '  if (diffuseColor.a < U.alphaTest) { discard; }' : ''}
     // Shadow-respecting threshold tuned for grazing 4-deg golden hour sunlight
     let directLuma = dot(reflectedLight.directDiffuse, vec3f(0.2126, 0.7152, 0.0722));
     let sunVis = smoothstep(0.0003, 0.010, directLuma);
-    // A transmission floor helps scanned leaf cards, but would light the
-    // shaded bases of the meadow blades and the creases in fallen leaves.
-    let sssTint = ${card ? 'max(diffuseColor.rgb, vec3f(0.055, 0.085, 0.018))' : 'diffuseColor.rgb'} * vec3f(1.55, 1.32, 0.44);
+${card ? `    // Retain the scan's small dark markings. Transmitted sunlight follows
+    // canopy visibility even when the viewer is facing into the light.
+    let sssTint = diffuseColor.rgb * vec3f(1.27, 1.22, 0.68);
+    let through = (0.13 + 1.08 * backScatter) * tipW * mix(0.6, 1.0, sunVis);
+    let localSun = (frame.viewMatrix * vec4f(U.uFoliageSunDir, 0.0)).xyz;
+    let h = normalize(geometryViewDir + localSun + vec3f(0.00001));
+    let sheen = pow(saturate(dot(normal, h)), 22.0) * saturate(dot(normal, localSun));
+    let film = sheen * tipW * (0.018 + 0.029 * (1.0 - abs(dot(geometryViewDir, normal))));
+    reflectedLight.directDiffuse += (sssTint * through + vec3f(film)) * U.uFoliageSunRadiance * sunShadow;` :
+    `    let sssTint = diffuseColor.rgb * vec3f(1.55, 1.32, 0.44);
     reflectedLight.directDiffuse += sssTint * U.uFoliageSunRadiance
-      * ${card ? '(0.20 + 1.15 * backScatter) * tipW * mix(0.24, 1.0, sunVis)' :
-        '(0.17 + 1.38 * backScatter) * tipW * mix(0.56, 1.0, sunVis) * sunShadow'};
+      * (0.17 + 1.38 * backScatter) * tipW * mix(0.56, 1.0, sunVis) * sunShadow;`}
+${morph ? `    // Broad glints across the curved shoulders, with a quiet sky
+    // reflection on the side turned away from the sun.
+    let sun = (frame.viewMatrix * vec4f(U.uFoliageSunDir, 0.0)).xyz;
+    let h = normalize(geometryViewDir + sun + vec3f(0.00001));
+    let halfDot = saturate(dot(normal, h));
+    let q = halfDot * halfDot * halfDot;
+    let glint = q * q * q * q * saturate(dot(normal, sun));
+    let edge = 1.0 - abs(dot(geometryViewDir, normal));
+    let surface = in.vFoliageTip * (1.0 - smoothstep(6.0, 16.0, length(in.vViewPosition)));
+    reflectedLight.directDiffuse += U.uFoliageSunRadiance * (0.009 * surface * glint * sunShadow);
+    reflectedLight.indirectDiffuse += U.uFoliageSkyFill * (0.007 * surface * edge * edge);` : ''}
   }
   let outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;
   diffuseColor.a = 1.0;
@@ -597,6 +614,9 @@ export function portScatter(material, beforeBind = null) {
 
   material.userData.wgslWorld = {
     code: buildScatterWGSL(card, morph),
+    // Scanned understory uses one plant frame throughout a synchronous
+    // cascade draw. Each slice still culls and binds its own instances.
+    cascadeInvariant: card && Boolean(beforeBind),
     beforeBind,
     layout: SCATTER_LAYOUT,
     uniforms,

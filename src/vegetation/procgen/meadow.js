@@ -296,18 +296,23 @@ function meadowFloor(b, rng, breed, spread) {
       scale(i % 2 ? [3.69, 1.69, 1.56] : [2.48, 0.97, 0.72], 0.69 + rng() * 0.66));
     b.details.push({ start, end: b.count, root, cover: -(0.18 + 0.078 * i) });
   }
-  // Pairs of leaves along a runner rather than another upright grass tuft.
+  // Paired leaves track a winding runner. A second colony grows in two
+  // small fans, with new leaves emerging upright between flatter old ones.
   if (!breed.clover) return;
   for (let i = 0; i < 2; i++) {
     const start = b.count, root = point();
     const a = turn(), axis = [Math.cos(a), 0, Math.sin(a)];
     for (let j = 0; j < 4; j++) {
-      const node = add(root, scale(axis, (j - 1.5) * 0.044));
+      const step = i ? (j < 2 ? -0.049 : 0.049) : (j - 1.5) * 0.043;
+      const node = add(add(root, scale(axis, step)), scale(cross(axis, Y), Math.sin(a + j * 2.2) * 0.014));
       for (const sign of [-1, 1]) {
-        const size = 0.058 + rng() * 0.057;
-        const tone = scale([0.93, 1.53, 1.87], 0.85 + rng() * 0.62);
-        floorLeaf(b, node, a + sign * (0.55 + rng() * 1.45), size, size * (i ? 0.72 : 0.48),
-          0.052 + rng() * 0.065, tone);
+        const young = i && j % 2;
+        const size = (0.046 + rng() * 0.049) * (young ? 0.74 : 1);
+        const tone = scale(young ? [1.32, 1.78, 1.16] : i ? [0.85, 1.38, 1.94] : [1.15, 1.36, 1.04],
+          0.86 + rng() * 0.49);
+        const angle = a + (i ? j * 1.62 : Math.sin(j * 2.2) * 0.34) + sign * (1.1 + rng() * 0.75);
+        floorLeaf(b, node, angle, size, size * (i ? 0.78 : 0.46),
+          (young ? 0.06 : 0.023) + rng() * 0.044, tone);
       }
     }
     b.details.push({ start, end: b.count, root, cover: 0.26 + i * 0.29 });
@@ -496,14 +501,22 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
       const length = range(C.length) * 2.35;
       for (let l = 0; l < 3; l++) {
         const la = angle + (l / 3) * Math.PI * 2;
-        const out = [Math.cos(la), 0, Math.sin(la)];
-        const mid = add(add(top, scale(out, length * 0.6)), scale(Y, length * 0.23));
-        const side = scale(cross(out, Y), length * 0.44);
-        const first = b.vertex(top, Y, scale(tone, 0.65));
-        b.vertex(add(mid, side), Y, tone);
-        b.vertex(add(mid, scale(out, length * 0.42)), Y, scale(tone, 1.34));
-        b.vertex(sub(mid, side), Y, scale(tone, 0.89));
-        b.idx.push(first, first + 1, first + 2, first, first + 2, first + 3);
+        const dir = [Math.cos(la), 0, Math.sin(la)], side = cross(dir, Y);
+        const first = b.count;
+        // A folded blade with a pale chevron below a notched lip.
+        const lobe = (t, u, lift, value) => {
+          const pos = add(add(top, scale(dir, t * length)), scale(side, u * length));
+          pos[1] += lift * length;
+          b.vertex(pos, norm(add(Y, scale(side, -u * 0.9))), scale(tone, value));
+        };
+        lobe(0, 0, 0, 0.52);
+        lobe(0.54, -0.46, 0.25, 0.89);
+        lobe(0.54, 0.46, 0.25, 1.04);
+        lobe(0.97, -0.28, 0.28, 1.16);
+        lobe(0.85, 0, 0.15, 1.43);
+        lobe(0.97, 0.28, 0.28, 1.29);
+        b.idx.push(first, first + 2, first + 1, first + 1, first + 2, first + 4,
+          first + 1, first + 4, first + 3, first + 2, first + 5, first + 4);
       }
     }
     if (look.flower === 'clover' && level.flower) {
