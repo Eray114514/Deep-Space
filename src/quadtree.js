@@ -342,6 +342,8 @@ export class ChunkedLOD {
       ? Math.max(1.25, planet.maxCellPixels) : 3.25;
     this.visible = true;
     this.camLocal = new THREE.Vector3(1e9, 0, 0);
+    this.horizonEye = new THREE.Vector3();
+    this.horizonCos = [];
     this.roots = [];
     this._frame = 0;
     this._camCell = null;
@@ -363,6 +365,13 @@ export class ChunkedLOD {
   }
 
   beyondHorizon(node) {
+    // Only during the synchronous tree walk: tools and external callers
+    // can move camLocal without running update(). All addresses of a level
+    // have exactly the same angular allowance, even across cube faces.
+    const walking = this._deferMorphUpload;
+    if (walking && this.horizonCos[node.level] !== undefined) {
+      return this.horizonEye.dot(node.centerDir) < this.horizonCos[node.level];
+    }
     const p = this.planet;
     const liveCamR = this.camLocal.length();
     const camR = this._orbitCapped && this.startupPriority
@@ -375,9 +384,10 @@ export class ChunkedLOD {
     const horizon = Math.acos(Math.min(1, R0 / camR))
       + Math.sqrt(2 * Math.max(p.hAmp, 1) / R0)
       + (node.size / p.R) * (node.level <= 3 ? 1.4 : 0.9) + 0.08;
-    const ang = Math.acos(Math.max(-1, Math.min(1,
-      _camDir.copy(this.camLocal).normalize().dot(node.centerDir))));
-    return ang > horizon;
+    const threshold = horizon < Math.PI ? Math.cos(horizon) : -Infinity;
+    if (walking) this.horizonCos[node.level] = threshold;
+    const direction = walking ? this.horizonEye : _camDir.copy(this.camLocal).normalize();
+    return direction.dot(node.centerDir) < threshold;
   }
 
   update(camLocal, dt = 0.016) {
@@ -452,6 +462,8 @@ export class ChunkedLOD {
       this._forceLevel = Math.min(this._levelCap,
         Math.max(0, baseForceLevel - detailOffset));
     }
+    this.horizonEye.copy(camLocal).normalize();
+    this.horizonCos.length = 0;
     this._deferMorphUpload = true;
     try {
       for (const root of this.roots) this.process(root);
@@ -1069,21 +1081,23 @@ export class ChunkedLOD {
         const attribute = node.mesh.geometry?.getAttribute('aLodMorph');
         if (attribute) {
           const base = node.morph;
-          const neighbourState = (addr) => {
-            if (!addr) return null;
-            const nb = this.findNode(addr.face, node.level, addr.ix, addr.iy, false);
+          // Keep the address resolution, never the state. Splits, fades and
+          // reappearing neighbours must still affect this very frame.
+          const peers = node.edgePeers ??= new Array(8);
+          const neighbourState = (i) => {
+            let nb = peers[i];
+            if (!nb || nb.dead) {
+              const addr = i < 4 ? cardinalNeighbourAddress(node.face, i, node.level, node.ix, node.iy)
+                : this.diagonalNeighbourAddress(node.face, node.level, node.ix, node.iy, i & 1 ? 1 : -1, i & 2 ? 1 : -1);
+              if (!addr) return null;
+              nb = peers[i] = this.findNode(addr.face, node.level, addr.ix, addr.iy, false);
+            }
             if (!nb || (!nb.mesh?.visible && !nb.splitActive)) return 1.0;
             if (nb.mesh?.visible) return Math.max(base, nb.morph);
             return -1.0; // finer children (L+1) are active; lock shared vertices to L (0)
           };
-          const s0 = neighbourState(cardinalNeighbourAddress(node.face, 0, node.level, node.ix, node.iy));
-          const s1 = neighbourState(cardinalNeighbourAddress(node.face, 1, node.level, node.ix, node.iy));
-          const s2 = neighbourState(cardinalNeighbourAddress(node.face, 2, node.level, node.ix, node.iy));
-          const s3 = neighbourState(cardinalNeighbourAddress(node.face, 3, node.level, node.ix, node.iy));
-          const sd00 = neighbourState(this.diagonalNeighbourAddress(node.face, node.level, node.ix, node.iy, -1, -1));
-          const sd10 = neighbourState(this.diagonalNeighbourAddress(node.face, node.level, node.ix, node.iy, 1, -1));
-          const sd01 = neighbourState(this.diagonalNeighbourAddress(node.face, node.level, node.ix, node.iy, -1, 1));
-          const sd11 = neighbourState(this.diagonalNeighbourAddress(node.face, node.level, node.ix, node.iy, 1, 1));
+          const s0 = neighbourState(0), s1 = neighbourState(1), s2 = neighbourState(2), s3 = neighbourState(3);
+          const sd00 = neighbourState(4), sd10 = neighbourState(5), sd01 = neighbourState(6), sd11 = neighbourState(7);
 
           const edgeMorph = (s) => (s < 0 ? 0 : s);
           const cornerMorph = (sa, sb, sd) => {
@@ -1183,6 +1197,7 @@ export class ChunkedLOD {
   disposeChildren(node) {
     for (const c of node.children) {
       c.dead = true;
+      c.edgePeers = null;
       if (c.children) this.disposeChildren(c);
       if (c.mesh) {
         this.planet.group.remove(c.mesh);
@@ -1301,6 +1316,8 @@ export class ChunkedLOD {
       ? node.parent?.mesh?.geometry?.getAttribute('aExtra') : null;
     const parentDepthAttribute = hasMorph
       ? node.parent?.mesh?.geometry?.getAttribute('aDepth') : null;
+    const sharedDepth = p.levelIndependentDepth && parentDepthAttribute && parentN === N && N >= 2 && !(N & (N - 1));
+    const depthStart = sharedDepth ? (node.childY * (N + 1) + node.childX) * (N / 2) : 0;
     const parentSurfaceHeightAttribute = hasMorph
       ? node.parent?.mesh?.geometry?.getAttribute('aSurfaceHeight') : null;
 
@@ -1334,7 +1351,11 @@ export class ChunkedLOD {
           aExtra[idx * 4 + 2] = _ex.z; aExtra[idx * 4 + 3] = _ex.w;
         }
         if (aDepth) {
-          const bakedDepth = p.bakeDepth(_dirV, maxFreq, node.level);
+          // On an equal dyadic grid, even/even samples have exactly the
+          // parent direction. Never interpolate bathymetry at a shoreline.
+          const bakedDepth = sharedDepth && !((i | j) & 1)
+            ? parentDepthAttribute.getX(depthStart + (j >> 1) * (N + 1) + (i >> 1))
+            : p.bakeDepth(_dirV, maxFreq, node.level);
           aDepth[idx] = bakedDepth;
           if (bakedDepth > maxBakedDepth) maxBakedDepth = bakedDepth;
         }
@@ -1679,8 +1700,13 @@ export class ChunkedLOD {
     // only when the material/program changes; adjacent chunks reuse both and
     // otherwise inherit the first draw's values for the whole frame.
     mesh.position.copy(node.centerPos);
+    // The local anchor never moves. Parent planet transforms (including
+    // rebases) still propagate through the normal matrixWorld path.
+    mesh.updateMatrix();
+    mesh.matrixAutoUpdate = false;
     if (p.underlayMaterial) {
       const underlay = new THREE.Mesh(geo, p.underlayMaterial);
+      underlay.matrixAutoUpdate = false;
       underlay.renderOrder = -10;
       underlay.castShadow = false;
       underlay.receiveShadow = false;

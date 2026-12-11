@@ -17,6 +17,37 @@ const node = (u0, v0, span, level, parent = null, childX = 0, childY = 0) => {
     childX, childY, ix: 0, iy: 0, morph: 0, centerPos: center.multiplyScalar(planet.R) };
 };
 const parent = node(0.13, -0.17, 2 / 8192, 13);
+// Signed depths on a canonical dyadic grid must remain bit-identical in
+// all four children. A per-level depth source must never inherit values.
+{
+  const water = Object.create(ChunkedLOD.prototype);
+  let samples = 0;
+  water.planet = { ...planet, pal: null, levelIndependentDepth: true,
+    bakeDepth(d) { samples++; return Math.sin(d.z * 41) * 131 + d.y * 7; } };
+  const tile = node(0, -0.5, 0.5, 2);
+  water.buildNodeMesh(tile);
+  for (const x of [0, 1]) for (const y of [0, 1]) {
+    const make = () => node(x * 0.25, -0.5 + y * 0.25, 0.25, 3, tile, x, y);
+    const build = inherit => {
+      samples = 0;
+      water.planet.levelIndependentDepth = inherit;
+      const child = make();
+      water.buildNodeMesh(child);
+      assert.equal(samples, (N + 1) ** 2 - (inherit ? (N / 2 + 1) ** 2 : 0));
+      const g = child.mesh.geometry;
+      const depths = ['aDepth', 'aDepthDelta'].map(key => {
+        const attr = g.getAttribute(key);
+        return Array.from({ length: attr.count }, (_, i) => attr.getX(i));
+      });
+      child.mesh.removeFromParent();
+      g.dispose();
+      return depths;
+    };
+    assert.deepEqual(build(true), build(false));
+  }
+  tile.mesh.removeFromParent();
+  tile.mesh.geometry.dispose();
+}
 lod.buildNodeMesh(parent);
 const parentPosition = parent.mesh.geometry.getAttribute('position');
 const parentLocal = parent.mesh.geometry.getAttribute('aLocal');
