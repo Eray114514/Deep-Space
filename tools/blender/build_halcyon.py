@@ -37,7 +37,9 @@ out = (args.export or args.preview).resolve()
 out.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 from halcyon import expedition_decks as hull
-from halcyon import isobath
+from halcyon import isobath, ventral
+
+ventral.build()
 
 scene = bpy.context.scene
 groups = defaultdict(list)
@@ -155,7 +157,14 @@ for name,objs in groups.items():
     paint=np.empty(len(col.data)*4,dtype=np.float32)
     col.data.foreach_get('color',paint)
     paint=paint.reshape(-1,4)
-    paint[paint[:,0]==0,0]=.5
+    if name == 'exterior' or name in isobath.pivots:
+        # Blender initializes a new FLOAT_COLOR layer to white. On the outer
+        # skin G=1 means a fully recessed seam and B=1 means fully occluded.
+        # Isobath models its seams; preserve authored panel tints, then bake AO.
+        blank = np.all(paint[:,:3] == 1, axis=1) | (paint[:,0] == 0)
+        paint[blank,:3] = (.5, 0, 0)
+    else:
+        paint[paint[:,0]==0,0]=.5
     paint[:,3]=.10
     col.data.foreach_set('color',paint.ravel())
     me.color_attributes.active_color=col

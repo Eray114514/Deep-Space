@@ -3,7 +3,7 @@ import { launchTestBrowser, openTestGame, testRenderer } from './test-renderer.j
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
-import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from '../src/halcyon/ship/ships/halcyon.js';
+import { CHASE_MOUNT_Y, CHASE_MOUNT_Z, VACUUM_SWEEP_DEG } from '../src/halcyon/ship/ships/halcyon.js';
 import { CHEVRON, EXHAUST_SHAPE } from '../src/halcyon/ship/exhaust-shape.js';
 import { launchHardwareBrowser, resolveSystemChromePath } from './browser.js';
 
@@ -90,6 +90,40 @@ try {
   assert.ok(injectors.hits.length === 24 && injectors.hits.every(d => d !== null && Math.abs(1 - d) < 0.01),
     'exhaust sheets meet all 24 injector windows ' + JSON.stringify(injectors.hits));
   assert.deepEqual(injectors.lamps, [0, 0], 'boarding lights are dark in flight');
+  // An all-white default vertex colour makes every tile a fully masked groove.
+  // Check the packed asset, and ray-test the actual doors against the hull.
+  const underside = await page.evaluate(() => {
+    const { ext } = NMS._internals.ship, T = NMS._THREE;
+    ext.group.updateWorldMatrix(true, true);
+    let exposed = 0, tiles = 0;
+    ext.hull.traverse(o => {
+      if (!o.isMesh || o.material.name !== 'hot-ceramic') return;
+      const paint = o.geometry.getAttribute('aPaint');
+      for (let i = 0; i < paint.count; i++) {
+        tiles++;
+        if (paint.getY(i) < .1) exposed++;
+      }
+    });
+    const up = new T.Vector3(0, 1, 0).transformDirection(ext.group.matrixWorld);
+    const fromBelow = (x, z, parts) => {
+      const eye = ext.group.localToWorld(new T.Vector3(x, -3, z));
+      const ray = new T.Raycaster(eye, up, 0, 3);
+      ray.layers.enableAll();
+      const first = ray.intersectObjects([ext.hull, ...parts], true)[0]?.object;
+      return parts.some(p => first && p.getObjectById(first.id));
+    };
+    const gear = ext.gear.flatMap(leg => leg.userData.doors.map(door =>
+      fromBelow(door.position.x - door.userData.side * .4, door.position.z, [door])));
+    const lifts = ext.lifts.flatMap(lift => lift.userData.covers.map(door =>
+      fromBelow(door.position.x, door.position.z, [door])));
+    const gap = Math.min(...ext.gear.slice(1).map(leg => leg.userData.doors[0].position.z - 1.425))
+      - Math.max(...ext.lifts.map(lift => lift.position.z + .92));
+    return { tiles, exposed, gear, lifts, gap };
+  });
+  assert.ok(underside.exposed > .95 * underside.tiles, 'ceramic plate faces use a neutral groove mask');
+  assert.ok(underside.gear.length === 6 && underside.gear.every(Boolean)
+    && underside.lifts.length === 8 && underside.lifts.every(Boolean) && underside.gap > .5,
+  'retracted landing and lift doors remain visible and separate ' + JSON.stringify(underside));
   await page.keyboard.press('KeyV');
   await wait(() => NMS.shipViewState().viewMode==='cockpit' && NMS.shipViewState().viewBlend>=.999);
   await page.evaluate(() => NMS.teleport(0, .13, { horizon: true, pitch: -.64 }));
@@ -444,15 +478,16 @@ try {
     NMS.faceShip();
   });
   await shot('06d-nose-gear');
-  assert.ok(await page.evaluate(() => {
+  assert.ok(await page.evaluate(vacuumSweep => {
     const ship = NMS._internals.ship;
     const ext = ship.ext;
     return ship.exteriorMode === 'parked'
-      && ext.wings?.length === 2 && ext.wings.every(w => w.visible && Math.abs(Math.abs(w.rotation.y) - (ship.airDensity > .025 ? 0 : 46) * Math.PI / 180) < .02)
+      && ext.wings?.length === 2 && ext.wings.every(w => w.visible && Math.abs(Math.abs(w.rotation.y) - (ship.airDensity > .025 ? 0 : vacuumSweep) * Math.PI / 180) < .02)
       && ext.louvers?.length > 0
       && ext.lifts?.length === 4
-      && ext.gear.length === 3 && ext.gear.every(g => g.visible && g.userData.doors.length === 2);
-  }), 'parked wings, louvers, lifts and 3 trailing landing gear with bay doors present');
+      && ext.gear.length === 3 && ext.gear.every(g => g.visible && g.userData.doors.length === 2
+        && g.userData.doors.every(d => d.rotation.z * d.userData.side > 1.5));
+  }, VACUUM_SWEEP_DEG), 'parked wings, louvers, lifts and 3 trailing landing gear with doors swung outwards');
   assert.equal(await page.evaluate(() => NMS.board()),true);
   await wait(() => NMS.shipViewState().shipwalk && NMS.shipViewState().rampWalkable);
   await shot('07-boarding');

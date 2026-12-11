@@ -19,6 +19,7 @@ blender -b --factory-startup --python tools/blender/build_halcyon.py -- --previe
 | File | Production geometry |
 |---|---|
 | `halcyon/isobath.py` | Hull stations, swept wings, lift cartridges, radiators, landing gear and hinged belly ramp |
+| `halcyon/ventral.py` | Conformal keel panels, survey optics, lift slides and landing bay surrounds |
 | `halcyon/expedition_decks.py` | Flight deck, raised habitation deck and lower field bay |
 | `halcyon/expedition_fitout.py` | Flight pedestal, hinged instrument, cockpit controls, workbenches and berth |
 | `halcyon/expedition_trim.py` | Cabin liners, atlas plates, automatic pressure door and hinged sample lockers |

@@ -2,6 +2,7 @@
 const num = (x) => Number(x).toFixed(4);
 const reliefs = {
   peel:     { span: 0.018, height: '(shipNoise(P * 145.0) * 0.65 + shipNoise(P * 320.0) * 0.35) * 0.00024' },
+  airframe: { span: 0.72, height: 'shipNoise(P * vec3f(2.5, 2.5, 1.3)) * 0.0031', roughGrain: '(shipNoise(P * vec3f(56.0, 56.0, 6.0)) - 0.5) * 0.16' },
   sheet:    { span: 0.55,  height: 'shipNoise(P * 2.15 + vec3f(vShipPaint.r * 9.3, vShipPaint.r * 4.7, 1.9)) * 0.00175 + shipNoise(P * 140.0) * 0.00014 * (1.0 - smoothstep(0.003, 0.014, shipFootprint))' },
   anodized: { span: 0.022, height: '(shipNoise(P * 115.0) * 0.58 + shipNoise(P * 285.0) * 0.42) * 0.00040', roughGrain: '(shipNoise(P * 78.0) - 0.5) * 0.11 + (shipNoise(P * 19.0) - 0.5) * 0.06' },
   brushed:  { span: 0.028, height: '(shipNoise(vec3f(p.x * 16.0, p.y * 230.0, 1.7)) * 0.62 + shipNoise(vec3f(p.x * 42.0, p.y * 510.0, 4.1)) * 0.38) * 0.00036', roughGrain: '(shipNoise(vec3f(p.x * 12.0, p.y * 140.0, 2.3)) - 0.5) * 0.13' },
@@ -165,6 +166,12 @@ export function shipFinish(spec) {
     }` : ''}
     c *= 1.0 + (tint - 0.5) * ${num(spec.tint)};
     c *= 1.0 - ${num(spec.grime)} * (0.55 * smoothstep(0.52, 0.95, streak) + 0.30 * (1.0 - broad));
+    ${reliefKey === 'airframe' ? `{
+      let film = smoothstep(0.15, 0.78, vShipPaint.b + 0.42 * (streak - 0.5));
+      c *= 1.0 + (streak - 0.5) * 0.17 + (broad - 0.5) * 0.13;
+      c *= mix(vec3f(1.0), vec3f(0.85, 0.78, 0.71), film);
+      shipBreakup += (streak - 0.5) * 0.42 + film * 0.33;
+    }` : ''}
     ${panels ? `{
       let panel = shipHullPanels(vShipPos, normalize(vShipNrm), footprint);
       var pStr = ${num(panels)};
@@ -257,7 +264,7 @@ export function shipFinish(spec) {
     material.specularF90 = 0.08;
     material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
     clearcoatRoughness += 0.09 * (vShipPaint.r - 0.5) + 0.045 * shipPanelTone
-      + 0.28 * shipChip + 0.08 * (shipBreakup - 0.5);` : ''}
+      + 0.28 * shipChip + ${reliefKey === 'airframe' ? '0.16' : '0.08'} * (shipBreakup - 0.5);` : ''}
     if (U.clearcoat > 0.0) {
       clearcoatRoughness = sqrt(clamp(clearcoatRoughness * clearcoatRoughness + specAA2 * 0.85, 0.002, 1.0));
     }

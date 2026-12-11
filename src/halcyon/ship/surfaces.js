@@ -19,15 +19,16 @@ import { webgpuPort } from '../../webgpu/registry.js';
    baked convexity); bare / bareMetal: what shows through when it does. */
 const PRIMER = [0.30, 0.31, 0.32], ALLOY = [0.56, 0.58, 0.62];
 const FINISH = {
-  'basalt-lacquer': { environment: 0.46, diffuseEnvironment: 0.060, coated: true, side: THREE.DoubleSide, tint: 0.06, rough: 0.16, grime: 0.07, noise: 0.055, coat: 1.0, coatRough: 0.10, relief: 'satin', roughOverride: 0.50, metalOverride: 0.01, wear: 0.07, panels: 0.18, colorBoost: 1.5 },
-  'graphite-satin': { environment: 0.32, diffuseEnvironment: 0.08, coated: true, side: THREE.DoubleSide, tint: 0.065, rough: 0.07, grime: 0.09, noise: 0.07, coat: 0.30, coatRough: 0.30, roughOverride: 0.62, metalOverride: 0.02, wear: 0.10, panels: 0.16, relief: 'anodized', colorBoost: 1.5 },
+  'basalt-lacquer': { environment: 0.46, diffuseEnvironment: 0.060, coated: true, side: THREE.DoubleSide, tint: 0.14, rough: 0.16, grime: 0.18, noise: 0.09, coat: 0.86, coatRough: 0.19, relief: 'airframe', roughOverride: 0.52, metalOverride: 0.01, wear: 0.12, bare: PRIMER, panels: 0.53, colorBoost: 1.42 },
+  'graphite-satin': { environment: 0.32, diffuseEnvironment: 0.08, coated: true, side: THREE.DoubleSide, tint: 0.26, rough: 0.16, grime: 0.17, noise: 0.11, coat: 0.30, coatRough: 0.32, roughOverride: 0.62, metalOverride: 0.02, wear: 0.14, bare: PRIMER, panels: 0.32, relief: 'airframe', colorBoost: 1.35 },
   'carbon-laminate': { environment: 0.42, diffuseEnvironment: 0.055, coated: true, side: THREE.DoubleSide, tint: 0.04, rough: 0.06, grime: 0.05, noise: 0.04, coat: 0.8, coatRough: 0.14, roughOverride: 0.50, metalOverride: 0.015, relief: 'weave', colorBoost: 1.6 },
-  'hot-ceramic': { planetDiffuse: true, tint: 0.06, rough: 0.07, grime: 0.11, noise: 0.045, environment: 0.30, roughOverride: 0.74, colorBoost: 1.5 },
+  'hot-ceramic': { planetDiffuse: true, tint: 0.14, rough: 0.14, grime: 0.22, noise: 0.14, environment: 0.29, roughOverride: 0.74, relief: 'anodized', panels: 0.52, colorBoost: 1.16 },
   'blasted-titanium': { tint: 0.04, rough: 0.09, grime: 0.09, noise: 0.06, environment: 0.92, relief: 'brushed', wear: 0.18 },
   'machined-nickel': { planetDiffuse: true, tint: 0.035, rough: 0.09, grime: 0.04, noise: 0.05, environment: 1.05, relief: 'brushed', wear: 0.11, temper: 0.12 },
   'heat-shield': { planetDiffuse: true, coat: 0.055, coatRough: 0.39, tint: 0.08, rough: 0.12, grime: 0.09, noise: 0.09, environment: 0.69, relief: 'anodized', wear: 0.14 },
   'thermal-bronze': { planetDiffuse: true, tint: 0.07, rough: 0.12, grime: 0.13, noise: 0.07, environment: 0.82, relief: 'brushed', wear: 0.12, temper: 0.27 },
-  'entry-ablator': { coated: true, coat: 0.12, coatRough: 0.39, diffuseEnvironment: 0.08, tint: 0.09, rough: 0.14, grime: 0.12, noise: 0.08, environment: 0.38, relief: 'satin', wear: 0.08 },
+  'entry-ablator': { coated: true, coat: 0.12, coatRough: 0.39, diffuseEnvironment: 0.08, tint: 0.48, rough: 0.21, grime: 0.24, noise: 0.14, environment: 0.38, relief: 'airframe', panels: 0.46, wear: 0.11, bare: PRIMER },
+  'survey-optic': { planetDiffuse: true, tint: 0.02, rough: 0.03, grime: 0.03, noise: 0.02, coat: 0.95, coatRough: 0.065, colorBoost: 1.24, environment: 0.87 },
   'service-graphite': { tint: 0.04, rough: 0.05, grime: 0.06, noise: 0.04, environment: 0.74 },
   'service-ink': { tint: 0.02, rough: 0.03, grime: 0.07, noise: 0.02, side: THREE.DoubleSide },
   'safety-ochre': { tint: 0.03, rough: 0.04, grime: 0.09, noise: 0.03, side: THREE.DoubleSide },
@@ -65,6 +66,8 @@ const FINISH = {
    out smoothly before aliasing, while complementary roughness grain stays
    readable at mid-distance so large panels never devolve into flat clay. */
 const RELIEF = {
+  // Shallow rolled sheet distortion and fine lengthwise finishing marks.
+  airframe: { span: 0.72, glsl: 'shipNoise(P * vec3(2.5, 2.5, 1.3)) * 0.0031', roughGrain: '(shipNoise(P * vec3(56.0, 56.0, 6.0)) - 0.5) * 0.16' },
   peel:     { span: 0.018, glsl: '(shipNoise(P * 145.0) * 0.65 + shipNoise(P * 320.0) * 0.35) * 0.00024' },
   sheet:    { span: 0.55,  glsl: 'shipNoise(P * 2.15 + vec3(vShipPaint.r * 9.3, vShipPaint.r * 4.7, 1.9)) * 0.00175 + shipNoise(P * 140.0) * 0.00014 * (1.0 - smoothstep(0.003, 0.014, shipFootprint))' },
   anodized: { span: 0.022, glsl: '(shipNoise(P * 115.0) * 0.58 + shipNoise(P * 285.0) * 0.42) * 0.00040', roughGrain: '(shipNoise(P * 78.0) - 0.5) * 0.11 + (shipNoise(P * 19.0) - 0.5) * 0.06' },
@@ -404,6 +407,14 @@ ${RELIEF_LIB}`)
     }` : ''}
     c *= 1.0 + (tint - 0.5) * ${glsl(spec.tint)};
     c *= 1.0 - ${glsl(spec.grime)} * (0.55 * smoothstep(0.52, 0.95, streak) + 0.30 * (1.0 - broad));
+    ${reliefKey === 'airframe' ? `{
+      // Dirt concentrates along lap joints and in the wake of raised fittings.
+      // Use the baked occlusion, so the clean centres keep a continuous sheen.
+      float film = smoothstep(0.15, 0.78, vShipPaint.b + 0.42 * (streak - 0.5));
+      c *= 1.0 + (streak - 0.5) * 0.17 + (broad - 0.5) * 0.13;
+      c *= mix(vec3(1.0), vec3(0.85, 0.78, 0.71), film);
+      shipBreakup += (streak - 0.5) * 0.42 + film * 0.33;
+    }` : ''}
     ${panels ? `{
       float pSeam, pRivet, pTone, pBump;
       shipHullPanels(vShipPos, normalize(vShipNrm), footprint, pSeam, pRivet, pTone, pBump);
@@ -499,7 +510,7 @@ ${RELIEF_LIB}`)
     material.specularF90 = 0.08;
     material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
     material.clearcoatRoughness += 0.09 * (vShipPaint.r - 0.5) + 0.045 * shipPanelTone
-      + 0.28 * shipChip + 0.08 * (shipBreakup - 0.5);` : ''}
+      + 0.28 * shipChip + ${reliefKey === 'airframe' ? '0.16' : '0.08'} * (shipBreakup - 0.5);` : ''}
     #ifdef USE_CLEARCOAT
       material.clearcoatRoughness = sqrt(clamp(material.clearcoatRoughness * material.clearcoatRoughness + specAA2 * 0.85, 0.002, 1.0));
     #endif
@@ -691,7 +702,9 @@ export function createSurfaceLibrary() {
     } else {
       const finish = FINISH[source.name] || DEFAULT_FINISH;
       // A low-gloss erosion coat covers the movable foil skins.
-      const spec = onFoil ? { ...finish, coat: 0.10, coatRough: 0.52, roughOverride: 0.73 } : finish;
+      const spec = onFoil ? {
+        ...finish, coat: 0.10, coatRough: 0.52, roughOverride: 0.73, noise: finish.noise * 0.52,
+      } : finish;
       /* gloss paint is a clear lacquer over pigment: the coat is what gives
          a white hull a hard star highlight instead of a chalky one */
       material = spec.coat || spec.inside?.clearcoat

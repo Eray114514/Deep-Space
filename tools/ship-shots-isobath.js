@@ -8,7 +8,8 @@
 //   08:    real cockpit first-person pilot view looking out
 //   09-12: all four operational states (parked, hover, atmosphere, vacuum)
 //   --shape-review adds a close chase and a terrain-level view 3 m from the shoulder.
-//   --with-hud also captures the three flight views with instruments visible.
+//   17-20: optional ventral views using the flight free-look camera.
+//   --with-hud also captures the flight views with instruments visible.
 //
 // Runs on system Chrome with WebGPU by default, records full per-shot engine
 // state and screen-space framing checks to <out>/status.json, and generates
@@ -16,6 +17,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startServer } from './server.js';
+import { VACUUM_SWEEP_DEG } from '../src/halcyon/ship/ships/halcyon.js';
 import {
   launchHardwareBrowser,
   launchWebGPUHardwareBrowser,
@@ -471,17 +473,17 @@ async function captureShot(page, rawDir, scene, {
   statusShots,
   errors,
 }) {
-  const expectedMode = scene.index === 3 || scene.index === 12 ? 'vacuum'
-    : scene.index === 10 ? 'hover' : [1, 2, 11, 13, 15, 16].includes(scene.index) ? 'atmosphere' : 'parked';
-  await page.waitForFunction(mode => {
+  const expectedMode = [3, 12, 17, 18, 20].includes(scene.index) ? 'vacuum'
+    : scene.index === 10 ? 'hover' : [1, 2, 11, 13, 15, 16, 19].includes(scene.index) ? 'atmosphere' : 'parked';
+  await page.waitForFunction(({ mode, vacuumSweep }) => {
     const s = NMS._internals.ship;
     // Parked wings stay spread in air. Match Ship.updateMotion on airless sites too.
-    const target = s.airDensity <= 0.025 ? 46 : mode === 'hover' ? 10 : 0;
+    const target = s.airDensity <= 0.025 ? vacuumSweep : mode === 'hover' ? 10 : 0;
     return s.exteriorMode === mode && Math.abs(s.sweepAngle - target) < 0.1
       && (mode === 'parked' || mode === 'hover' || s.rampT < 0.01)
       && Math.abs(s.radiatorOpen - Number(mode === 'vacuum')) < 0.01
       && Math.abs(s.liftOpen - Number(mode === 'hover')) < 0.01;
-  }, expectedMode, { timeout: 30000 });
+  }, { mode: expectedMode, vacuumSweep: VACUUM_SWEEP_DEG }, { timeout: 30000 });
   const sceneIdle = await waitSettle(page, settleMs);
   if (scene.id === '14-shoulder-at-three-metres') {
     const eyeDistanceM = await page.evaluate((target) => {
@@ -1002,7 +1004,7 @@ export async function runIsobathShots(argv = []) {
           sunDeg: 61, headingFromSunDeg: 155, pitchRad: -0.48,
         });
       }, site);
-      // Allow time for vacuum wing-sweep (46°) & dorsal radiator louver open animations.
+      // Allow time for vacuum wing-sweep & dorsal radiator louver open animations.
       await page.waitForTimeout(5500);
       await page.evaluate(() => {
         const b = window.__isobath.shipLocalExtBounds();
@@ -1078,6 +1080,32 @@ export async function runIsobathShots(argv = []) {
       }, { site, pose });
       await captureShot(page, rawDir, sceneById.get('16-nozzle-aft'), {
         framingApplicable: false, extraInfo: pose, statusShots, errors,
+      });
+    }
+    // Orbit the actual chase arm, including its off-centre pivot and distance
+    // limits. Keep the ship in its real pose so the light and shadows follow it.
+    for (const [id, clearanceM, sunDeg, headingFromSunDeg, pitchRad, yaw, pitch, zoom] of [
+      ['17-keel-eclipse', 227600, 68, 179, 0, -149, 65, 1.26],
+      ['18-keel-sun', 227600, 24, 142, -1.26, -104, 74, 1.13],
+      ['19-keel-pass', 1800, 29, 122, 0.06, -122, 58, 1.08],
+      ['20-keel-detail', 227600, 34, 157, -1.10, -68, 62, 0.56],
+    ]) {
+      if (!need(id)) continue;
+      const pose = { clearanceM, sunDeg, headingFromSunDeg, pitchRad, yaw, pitch, zoom };
+      await page.evaluate(({ site, pose }) => {
+        window.__isobathPose = null;
+        const { camera, shipView } = NMS._internals;
+        camera.zoom = 1;
+        camera.updateProjectionMatrix();
+        window.__isobath.placeAtmosphericFlight({ siteDir: site.dir, terrainRadius: site.terrainRadius, ...pose });
+        shipView.freeLookLocked = true;
+        shipView.freeYaw = pose.yaw * Math.PI / 180;
+        shipView.freePitch = pose.pitch * Math.PI / 180;
+        shipView.chaseZoom = pose.zoom;
+      }, { site, pose });
+      const scene = sceneById.get(id);
+      await captureShot(page, rawDir, scene, {
+        hudSheet, framingApplicable: !scene.closeCrop, extraInfo: pose, statusShots, errors,
       });
     }
     const statusDoc = {

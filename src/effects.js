@@ -14,6 +14,7 @@ import { shipAmbient, shipEngine } from './halcyon/ship/surfaces.js';
 import { applyInteriorIrradiance, bakeInteriorIrradiance } from './halcyon/gfx/interior-irradiance.js';
 import { applyProbeParallax, probeFrame } from './halcyon/gfx/probe-parallax.js';
 import { SHIPS } from './halcyon/ship/registry.js';
+import { VACUUM_SWEEP_DEG } from './halcyon/ship/ships/halcyon.js';
 import { setMaterialEnvironmentIntensity } from './pbr-materials.js';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z, SEAT_SLIDE, seatSlideAt, seatTurnAt } from './ship-view.js';
 
@@ -854,7 +855,9 @@ export class Ship {
         }
       }
       for (const door of leg.userData.doors) {
-        _gq.setFromAxisAngle(_gz, door.userData.side * -1.55 * doorT);
+        // The hinges sit on the outer edges. Swing down and slightly out
+        // to clear the skid instead of lifting both leaves into the fuselage.
+        _gq.setFromAxisAngle(_gz, door.userData.side * 1.73 * doorT);
         door.quaternion.copy(door.userData.baseQuat).premultiply(_gq);
       }
     }
@@ -872,18 +875,18 @@ export class Ship {
     const radians = THREE.MathUtils.degToRad;
     const slew = (value, target, rate) => value + THREE.MathUtils.clamp(target - value, -rate * dt, rate * dt);
     // Wings spread whenever there is air to fly in: cruising, hovering and parked
-    // on a world with an atmosphere. Boost half-sweeps them; vacuum folds them
-    // back over the radiators.
+    // on a world with an atmosphere. Leave a swept outer panel visible in
+    // cruise instead of burying the wing tips behind the drives.
     const inAir = this.airDensity > 0.025;
-    const target = !inAir ? 46
+    const target = !inAir ? VACUUM_SWEEP_DEG
       : mode === 'boost' ? 30 : mode === 'hover' ? 10 : 0;
     // Close the heat shutters before leaving their protected cruise configuration.
     const sweepTarget = inAir && this.radiatorOpen > 0.16 ? this.sweepAngle : target;
-    this.sweepAngle = slew(this.sweepAngle ?? target, sweepTarget, target === 46 ? 46 / 5.5 : 29 / 3.8);
+    this.sweepAngle = slew(this.sweepAngle ?? target, sweepTarget, inAir ? 29 / 3.8 : VACUUM_SWEEP_DEG / 4.2);
     for (const wing of this.ext.wings) {
       wing.rotation.y = (wing.name.endsWith('port') ? 1 : -1) * radians(this.sweepAngle);
     }
-    const opening = Number(mode === 'vacuum' && this.sweepAngle > 41);
+    const opening = Number(mode === 'vacuum' && this.sweepAngle > VACUUM_SWEEP_DEG - 3);
     this.radiatorOpen = slew(this.radiatorOpen ?? opening, opening, 0.8);
     for (const shutter of this.ext.louvers) {
       const delay = shutter.userData.openDelay;
@@ -899,11 +902,11 @@ export class Ship {
     const liftTarget = Number(mode === 'hover');
     this.liftOpen = slew(this.liftOpen ?? liftTarget, liftTarget, 0.75);
     for (const lift of this.ext.lifts) {
-      const travel = THREE.MathUtils.smoothstep(this.liftOpen, 0.4, 1);
+      const travel = THREE.MathUtils.smoothstep(this.liftOpen, 0.56, 1);
       lift.position.y = lift.userData.stowedY - travel * 0.30;
       for (const cover of lift.userData.covers) {
         const side = cover.name.endsWith('right') ? 1 : -1;
-        cover.position.x = cover.userData.closedX + side * 0.74 * THREE.MathUtils.smoothstep(this.liftOpen, 0, 0.6);
+        cover.position.x = cover.userData.closedX + side * 0.74 * THREE.MathUtils.smoothstep(this.liftOpen, 0, 0.56);
       }
     }
   }
