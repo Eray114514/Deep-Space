@@ -722,11 +722,19 @@ export class PlantField {
           continue;
         }
         span.batches = null;       // a root that is set on its own ground moves
+        // All the tests in a span use the same concentric bands. At a
+        // rainforest stop tens of thousands of roots cross this loop.
+        // Keep the overlap guards, including a band starting below zero.
+        const seen2 = seen * seen, exact2 = kind.exact * kind.exact;
+        const near2 = kind.near * kind.near, nearEnd2 = kind.nearEnd * kind.nearEnd;
+        const close2 = kind.close * kind.close;
+        const inner2 = Math.max(0, kind.inner) ** 2, outer2 = Math.max(0, kind.outer) ** 2;
         for (let i = span.from; i < span.to; i++) {
           let x = root[i * 3], y = root[i * 3 + 1], z = root[i * 3 + 2];
-          const d = Math.hypot(x - cx, y - cy, z - cz);
-          if (d > seen) continue;
-          if (!plants.exact[i] && d < kind.exact && (d < kind.near ? refineNear-- > 0 : refine-- > 0)) {
+          const dx = x - cx, dy = y - cy, dz = z - cz;
+          const d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 > seen2) continue;
+          if (!plants.exact[i] && d2 < exact2 && (d2 < near2 ? refineNear-- > 0 : refine-- > 0)) {
             plants.exact[i] = 1;
             const r = Math.hypot(x, y, z), want = p.R + p.height(_v.set(x / r, y / r, z / r), p.fullMaxFreq) - 0.03;
             x *= want / r; y *= want / r; z *= want / r;
@@ -741,12 +749,12 @@ export class PlantField {
             // The band it comes in over goes with the plant, in the bottom row of its matrix (scatterKeep).
             let band = null;
             if (level === 0) {
-              if (d > kind.nearEnd) continue;
+              if (d2 > nearEnd2) continue;
             } else if (level < last) {
-              if (light || d < kind.inner || d > kind.close) continue;
+              if (light || d2 < inner2 || d2 > close2) continue;
               band = kind.nearBand;
             } else {
-              if (!(far & 1) || d < (light ? kind.inner : kind.outer)) continue;
+              if (!(far & 1) || d2 < (light ? inner2 : outer2)) continue;
               band = light ? kind.nearBand : kind.midBand;
             }
             const mesh = levels[level], n = mesh.count;

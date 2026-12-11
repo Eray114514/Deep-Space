@@ -84,7 +84,7 @@ export class VegetationVisibility {
   }
 
   prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow) {
-    let pass, pyramid;
+    let pass, pyramid, activePipeline;
     const reads = [];
     for (const item of items) {
       const mesh=item.mesh||item;
@@ -106,7 +106,9 @@ export class VegetationVisibility {
       }
       const pipeline=source ? (this.placementPipeline??=this.device.createComputePipeline({label:'plant placement and visibility',
         layout:'auto',compute:{module:this.device.createShaderModule({code:buildVegetationCull(true)}),entryPoint:'main'}})) : this.pipeline;
-      pass.setPipeline(pipeline);
+      // Scans are consecutive in the field. Only a switch between
+      // procedural placement and uploaded instances changes this pipeline.
+      if (pipeline !== activePipeline) pass.setPipeline(activePipeline = pipeline);
       const vertex = a => world.gpuBuffer(a, GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE);
       const field=source && this.fieldBuffers(source.field);
       const matrix = field?.cells ?? vertex(mesh.instanceMatrix);
