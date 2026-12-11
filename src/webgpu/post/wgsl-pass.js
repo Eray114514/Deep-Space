@@ -202,6 +202,32 @@ export function packUniforms(compiledLayout, uniforms = {}, targetViews = null) 
     if (len === 0) continue;
 
     const first = value[0];
+    // Vegetation shares the same vec4 arrays across many materials and
+    // shadow draws. Copy them without dispatching the generic matrix,
+    // colour and vector writer for every element. Read live values on
+    // every draw: footsteps and disturbance data mutate in place.
+    if (field.components === 4 && field.view === 'f32' && !field.matrix) {
+      const base = field.offset >> 2;
+      if (value instanceof Float32Array && len === field.count * 4) {
+        views.f32.set(value, base);
+        continue;
+      }
+      if (first?.isVector4) {
+        const n = Math.min(len, field.count), out = views.f32;
+        for (let i = 0; i < n; i++) {
+          const v = value[i], at = base + 4 * i;
+          if (!v?.isVector4) {
+            writeElement(views, field, at * 4, v);
+            continue;
+          }
+          out[at] = v.x;
+          out[at + 1] = v.y;
+          out[at + 2] = v.z;
+          out[at + 3] = v.w;
+        }
+        continue;
+      }
+    }
     const isScalarList = typeof first === 'number' || typeof first === 'boolean';
 
     if (isScalarList) {
