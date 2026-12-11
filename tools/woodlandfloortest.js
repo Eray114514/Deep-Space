@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { WoodlandFloor } from '../src/vegetation/woodland-floor.js';
 import { SurfaceCells } from '../src/vegetation/surface-cells.js';
 import { TexelData } from '../src/webgpu/world/texel-data.js';
-import { plantAxes } from '../src/plant-field.js';
+import { PlantField, plantAxes } from '../src/plant-field.js';
 import { scanManifest } from '../src/surface-scan-library.js';
 
 // Two fields arriving concurrently share a retry. A missing collection
@@ -32,6 +32,42 @@ import { scanManifest } from '../src/surface-scan-library.js';
   const disabled = scanManifest('rocks', () => null, () => { calls++; });
   assert.equal(await disabled(), null);
   assert.equal(calls, 4);
+}
+
+// The CPU must submit both meshes throughout a handover, including its
+// boundary. The last plant uses the two-level shortcut on a three-level mesh.
+{
+  const field = new PlantField();
+  field.grain = true;
+  field.radius = 50;
+  const levels = Array.from({ length: 3 }, () => ({
+    instanceMatrix: new THREE.InstancedBufferAttribute(new Float32Array(16), 16),
+    instanceColor: new THREE.InstancedBufferAttribute(new Float32Array(3), 3),
+  }));
+  field.meshes = levels;
+  const kind = { variants: [levels], far: 50, near: 10, inner: 5, nearEnd: 12, outer: 18, close: 26,
+    nearBand: [7, 10], midBand: [20, 24] };
+  const plants = { count: 1, centre: new THREE.Vector3(), reach: 10,
+    spans: [{ from: 0, to: 1, kind, zone: 60 }], root: [0, 0, 0], variant: [0], far: [1],
+    axes: [1, 0, 0, 0, 1, 0, 0, 0, 1], shade: [1, 1, 1], exact: [1] };
+  field.cells.set('one', plants);
+  const draws = x => {
+    field.assign(new THREE.Vector3(x, 0, 0));
+    return levels.map(mesh => mesh.count);
+  };
+  assert.deepEqual(draws(4.99), [1, 0, 0]);
+  assert.deepEqual(draws(5), [1, 1, 0]);
+  assert.deepEqual(draws(12), [1, 1, 0]);
+  assert.deepEqual(draws(12.01), [0, 1, 0]);
+  assert.deepEqual(draws(18), [0, 1, 1]);
+  assert.deepEqual(draws(26), [0, 1, 1]);
+  assert.deepEqual(draws(26.01), [0, 0, 1]);
+  assert.deepEqual(draws(55), [0, 0, 1]);
+  assert.deepEqual(draws(55.01), [0, 0, 0]);
+  plants.far[0] = 3;
+  assert.deepEqual(draws(8), [1, 0, 1]);
+  kind.inner = -0.5;
+  assert.deepEqual(draws(0), [1, 0, 1]);
 }
 
 // Understory growth forms preserve the planted area and handedness of the
