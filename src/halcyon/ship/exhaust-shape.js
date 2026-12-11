@@ -5,19 +5,20 @@
 // both read these, so the two backends cannot drift apart.
 //
 // Emitter-local frame, metres: +z downstream (aft), +y up, +x outboard on the
-// starboard nacelle (the port mesh is mirrored).  The origin sits on the middle
-// slit where the chevron of the stern peaks.
+// starboard nacelle (the port mesh is mirrored). The origin is at mid-span,
+// level with the middle slit at the aft-most point of the chevron.
 export const EXHAUST_SHAPE = Object.freeze({
   // emitter origin in ship space, starboard side
-  origin: Object.freeze([6.45, 0.86, 18.64]),
-  halfWidth: 1.32,      // half length of one slit
-  rowPitch: 0.295,      // vertical distance between the three slits
-  rowRake: 0.254,       // the upper slit sits further aft: dz/dy
+  origin: Object.freeze([6.45, 1.24, 18.55]),
+  halfWidth: 0.95,      // half length of one slit inside the thermal collar
+  rowPitch: 0.48,       // vertical distance between the three slits
+  rowRake: 0.16,        // the upper slit sits further aft: dz/dy
   inboardDrop: 0.078,   // the inboard end of every slit dips: dy/dx past x = -0.68
-  sheetSigma: 0.030,    // half thickness of a sheet as it leaves its slit
+  outboardDrop: 0.30,   // the outer facets fall away from the crown
+  sheetSigma: 0.054,    // half thickness of a sheet as it leaves its slit
   nearZ: -0.95,         // upstream end of the bounding frustum
-  nearHalfX: 1.40,      // bay opening, half width
-  nearHalfY: 0.46,      // bay opening, half height
+  nearHalfX: 1.12,      // bay opening, half width
+  nearHalfY: 0.86,      // bay opening, half height
   capInset: 0.08,       // proxy cap sits this far behind the slit faces
   capBias: 0.45,        // depth pull toward an axial camera, see the vertex stage
   taper: 0.62,          // past this fraction of the length the bounds close in again
@@ -34,7 +35,9 @@ export const CHEVRON = Object.freeze([
 ]);
 
 // Lateral stations of the proxy mesh, as fractions of nearHalfX.
-export const PROXY_STATIONS = Object.freeze([-1, -1.32 / 1.40, -0.68 / 1.40, 0.31 / 1.40, 1.0 / 1.40, 1.32 / 1.40, 1]);
+const { halfWidth, nearHalfX } = EXHAUST_SHAPE;
+export const PROXY_STATIONS = Object.freeze([-nearHalfX, -halfWidth, -0.68, 0.31, halfWidth, nearHalfX]
+  .map(x => x / nearHalfX));
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -58,7 +61,7 @@ export function exhaustLook(thrust, boost, air, out) {
   out.spreadSheet = mix(0.032, 0.012, a);
   out.spreadBody = mix(0.058 + 0.018 * b, 0.030 - 0.008 * t, a);
   out.spreadSide = mix(0.050, 0.018, a);
-  out.bodySigma = 0.13;
+  out.bodySigma = 0.21;
   out.coreLength = mix(0.6 + 2.0 * t, 0.6 + 1.8 * t, a) + b * 0.35;
   out.bodyLength = out.length * mix(0.42, 0.17, a);
   out.coreGain = 2 + 6 * t ** 0.6 + 1 * b;
@@ -76,8 +79,8 @@ export function exhaustLook(thrust, boost, air, out) {
   out.sheetCool = mix(0.20, 0.10, a);
   out.veil = mix(1.3, 0.3, a);
   out.faceGain = mix(4.4 - 1.8 * t, 0, a);   // most at low thrust, where there is least light
-  out.light = 0.5 + 6 * t ** 1.2 + 3 * b;
-  out.slitGlow = 0.5 + 1.1 * t + 0.6 * b;
+  out.light = 1.5 + 7 * t ** 1.2 + 3 * b;
+  out.slitGlow = 1.5 + 1.6 * t + 0.6 * b;
   return out;
 }
 

@@ -24,6 +24,10 @@ const FINISH = {
   'carbon-laminate': { environment: 0.42, diffuseEnvironment: 0.055, coated: true, side: THREE.DoubleSide, tint: 0.04, rough: 0.06, grime: 0.05, noise: 0.04, coat: 0.8, coatRough: 0.14, roughOverride: 0.50, metalOverride: 0.015, relief: 'weave', colorBoost: 1.6 },
   'hot-ceramic': { planetDiffuse: true, tint: 0.06, rough: 0.07, grime: 0.11, noise: 0.045, environment: 0.30, roughOverride: 0.74, colorBoost: 1.5 },
   'blasted-titanium': { tint: 0.04, rough: 0.09, grime: 0.09, noise: 0.06, environment: 0.92, relief: 'brushed', wear: 0.18 },
+  'machined-nickel': { planetDiffuse: true, tint: 0.035, rough: 0.09, grime: 0.04, noise: 0.05, environment: 1.05, relief: 'brushed', wear: 0.11, temper: 0.12 },
+  'heat-shield': { planetDiffuse: true, coat: 0.055, coatRough: 0.39, tint: 0.08, rough: 0.12, grime: 0.09, noise: 0.09, environment: 0.69, relief: 'anodized', wear: 0.14 },
+  'thermal-bronze': { planetDiffuse: true, tint: 0.07, rough: 0.12, grime: 0.13, noise: 0.07, environment: 0.82, relief: 'brushed', wear: 0.12, temper: 0.27 },
+  'entry-ablator': { coated: true, coat: 0.12, coatRough: 0.39, diffuseEnvironment: 0.08, tint: 0.09, rough: 0.14, grime: 0.12, noise: 0.08, environment: 0.38, relief: 'satin', wear: 0.08 },
   'service-graphite': { tint: 0.04, rough: 0.05, grime: 0.06, noise: 0.04, environment: 0.74 },
   'service-ink': { tint: 0.02, rough: 0.03, grime: 0.07, noise: 0.02, side: THREE.DoubleSide },
   'safety-ochre': { tint: 0.03, rough: 0.04, grime: 0.09, noise: 0.03, side: THREE.DoubleSide },
@@ -169,6 +173,8 @@ function detailTexture(set, kind, size) {
 
 /* display intensities: the file's values are tuned as Cycles light sources */
 const EMISSIVE = {
+  'boarding-strip': 0.06,
+  'ion-liner': 0.72,
   'position-port': 1.7, 'position-starboard': 1.7, 'drive-slit': 1.40, 'radiator-core': 0.65, lampWarm: 1.26, lampCool: 1.24, lampAmber: 2.6, lampCyan: 1.5, lampStrip: 2.2,
   lampNeutral: 1.5, lampHab: 1.6, lampGuide: 0.9, lampWhite: 4.0, lampRed: 5.0, lampGreen: 5.0, strobe: 0.05,
   btnGreen: 1.8, btnAmber: 1.8, btnWhite: 1.8, engineCore: 3.2, screen: 1.0,

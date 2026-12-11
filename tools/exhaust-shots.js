@@ -9,6 +9,8 @@
 // Without TEST_RENDERER this uses the hardware WebGPU browser when there is one.
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
+import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from '../src/halcyon/ship/ships/halcyon.js';
+import { EXHAUST_SHAPE } from '../src/halcyon/ship/exhaust-shape.js';
 import { launchTestBrowser, openTestGame } from './test-renderer.js';
 
 const args = process.argv.slice(2);
@@ -22,15 +24,15 @@ await mkdir(OUT, { recursive: true });
 // name: [yaw, pitch, roll, distance, right, up], ship pose relative to the camera
 // (as tools/ship-shots.js), or { eye, aim } in ship space, metres.
 const VIEWS = {
-  game: [0, 0, 0, 41, 0, -6.2],            // the flight camera
+  game: [0, 0, 0, CHASE_MOUNT_Z, 0, -CHASE_MOUNT_Y],
   chase: [0, 14, 0, 42, 0, -3],
   rear34: [-34, 22, 0, 36, 0, -1],
   side: [-90, 4, 0, 46, 16, 0],
   low: [-18, 3, 0, 34, -2, 1.5],           // nearly in the plane of the sheets
   top: [-90, 78, 0, 52, 14, 0],
   front34: [-150, 14, 0, 44, 0, -1],
-  nozzle: { eye: [11.5, 2.6, 24.5], aim: [6.45, 0.86, 18.9] },
-  throat: { eye: [6.9, 1.5, 31], aim: [6.45, 0.86, 18.6] },
+  nozzle: { eye: [11.5, 2.6, 24.5], aim: EXHAUST_SHAPE.origin },
+  throat: { eye: [6.9, 1.5, 31], aim: EXHAUST_SHAPE.origin },
   wake: { eye: [16, 4.5, 34], aim: [6.45, 0.6, 27] },
 };
 // flight state handed to Ship.updateEngineFx: speed (m/s), warp, boost

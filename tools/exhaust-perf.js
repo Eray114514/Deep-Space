@@ -12,6 +12,8 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { measurePasses } from './webgpu-world/pass-timings.js';
 import { startServer } from './server.js';
+import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from '../src/halcyon/ship/ships/halcyon.js';
+import { EXHAUST_SHAPE } from '../src/halcyon/ship/exhaust-shape.js';
 import { launchWebGPUHardwareBrowser, launchHardwareBrowser, resolveSystemChromePath } from './browser.js';
 
 const args = process.argv.slice(2);
@@ -24,11 +26,11 @@ const rounds = Number(option('rounds', 4));
 const copies = Number(option('copies', 4));
 const sampleMs = Number(option('ms', 2500));
 const VIEWS = {
-  game: [0, 0, 0, 41, 0, -6.2],
+  game: [0, 0, 0, CHASE_MOUNT_Z, 0, -CHASE_MOUNT_Y],
   rear34: [-34, 22, 0, 36, 0, -1],
   low: [-18, 3, 0, 34, -2, 1.5],
-  nozzle: { eye: [11.5, 2.6, 24.5], aim: [6.45, 0.86, 18.9] },
-  throat: { eye: [6.9, 1.5, 31], aim: [6.45, 0.86, 18.6] },   // camera inside the plume
+  nozzle: { eye: [11.5, 2.6, 24.5], aim: EXHAUST_SHAPE.origin },
+  throat: { eye: [6.9, 1.5, 31], aim: EXHAUST_SHAPE.origin },   // camera inside the plume
 };
 const views = option('view', 'game,rear34,nozzle,throat').split(',').filter((k) => VIEWS[k]);
 const CASES = [

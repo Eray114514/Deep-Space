@@ -63,12 +63,18 @@ main = mat('basalt-lacquer', '202223', 0.52, 0.10, 0.045)
 graph = mat('graphite-satin', '323333', 0.49, 0.18, 0.075)
 carbon = mat('carbon-laminate', '191B1D', 0.38, 0.13, 0.14)
 tile = mat('hot-ceramic', '282727', 0.72, 0.05)
-ti = mat('blasted-titanium', '65615D', 0.39, 0.82)
+ti = mat('blasted-titanium', '85817C', 0.36, 0.74)
+alloy = mat('machined-nickel', 'ACA9A2', 0.31, 0.66)
+gunmetal = mat('heat-shield', '53565A', 0.48, 0.48)
+bronze = mat('thermal-bronze', '936847', 0.46, 0.61)
+ablator = mat('entry-ablator', '343536', 0.61, 0.16)
+boarding = mat('boarding-strip', 'FFE0B6', 0.4, emit=1)
 ink = mat('mineral-transfer', 'A0A49F', 0.53, 0.04)
 seal = mat('shadow-seal', '101316', 0.60, 0.02)
 glass = cabin.glass
 optic = mat('survey-optic', '283239', 0.18, 0.38)
-hot = mat('drive-slit', '86C6D8', 0.34, 0.08, 0, 1.3)
+hot = mat('drive-slit', '69D9FF', 0.34, 0.08, 0, 1.3)
+ion = mat('ion-liner', '248BDC', 0.38, 0.12, 0, 0.7)
 thermal = mat('radiator-core', '7A371C', 0.71, 0.15, 0, 0.7)
 nav_green = mat('position-starboard', '53C99D', 0.24, 0.08, emit=1.5)
 nav_red = mat('position-port', 'CA5341', 0.24, 0.08, emit=1.5)
@@ -173,7 +179,7 @@ def emboss_access_plate():
 
 access = emboss_access_plate()
 marking = mat('service-ink', 'A5ABA9', 0.61, 0.14)
-ochre = mat('safety-ochre', 'AD7943', 0.57, 0.12)
+ochre = mat('safety-ochre', 'DE8438', 0.46, 0.12)
 
 
 def plate_basis(right, up, outward):
@@ -597,9 +603,12 @@ for s in [-1, 1]:
         )
 
     # local inset polygon shaped with actual loft surface parameter
-    def patch(n, y0, y1, u0, u1, m, trim=0.13, raisez=0.018):
-        # Sample across length for curvature rather than a chord cutting into the skin.
-        Y = [y0 + i * (y1 - y0) / 20 for i in range(21)]
+    def patch(n, y0, y1, u0, u1, m, trim=0.13, raisez=0.018, skirt=0):
+        # Follow the loft, including the end chamfers on long covers. Short
+        # clips need only a few rings. Raised covers have a solid return.
+        steps = min(32, max(3, ceil((y1-y0)/.32)))
+        Y = sorted({y0 + i * (y1-y0) / steps for i in range(steps+1)} |
+                   {y0 + trim, y1 - trim})
         vs = []
         for y in Y:
             t = min(1, (y - y0) / trim, (y1 - y) / trim)
@@ -607,7 +616,15 @@ for s in [-1, 1]:
             r = u1 - (1 - t) * 0.15 * (u1 - u0)
             for i in range(7):
                 vs.append(P(s, y, l + (r - l) * i / 6) + Vector((0, 0, raisez)))
-        fs = [(i * 7 + j, i * 7 + j + 1, (i + 1) * 7 + j + 1, (i + 1) * 7 + j) for i in range(20) for j in range(6)]
+        fs = [(i, i+1, i+8, i+7) for i in range(len(vs)-7) if i%7 < 6]
+        if skirt:
+            edge = (list(range(6)) + list(range(6, len(vs)-1, 7)) +
+                    list(range(len(vs)-1, len(vs)-7, -1)) + list(range(len(vs)-7, 0, -7)))
+            rim = [vs[i] for i in edge]
+            count = len(rim)
+            sides = [(i, i+count, (i+1)%count+count, (i+1)%count) for i in range(count)]
+            mesh(n+' return', rim + [v-Vector((0,0,skirt)) for v in rim],
+                 sides if s > 0 else [f[::-1] for f in sides], m)
         if s < 0:
             fs = [f[::-1] for f in fs]
         return mesh(n, vs, fs, m, smooth=True)
@@ -640,13 +657,46 @@ for s in [-1, 1]:
     faces = [(i, i+1, i+5, i+4) for i in range(len(verts)-4) if i % 4 != 3]
     faces.extend([(0, 1, 2, 3), tuple(range(len(verts)-1, len(verts)-5, -1))])
     mesh('Instrument spine', verts, faces if s > 0 else [q[::-1] for q in faces], graph)
+    # A recessed survey bus follows the crown. Broad, quiet skins on either
+    # side are interrupted only at the two rows of removable raceway covers.
+    for a, b in [(-3.90, 3.78), (4.00, 9.92), (10.13, 15.58)]:
+        patch('Shoulder rebate', a, b, 1.10, 1.79, seal, .58, .022)
+        patch('Shoulder spar', a+.09, b-.10, 1.15, 1.70, graph, .54, .046, .044)
+        patch('Spar outer fold', a+.18, b-.16, 1.68, 1.725, ti, .12, .054)
+        patch('Recessed conduit', a+.24, b-.24, 1.46, 1.59, carbon, .20, .061)
+        for y in (a+.40, b-.63):
+            patch('Cover release', y, y+.21, 1.39, 1.65, gunmetal, .04, .073)
+    for y in (-3.95, -.65, 3.90, 10.02, 15.69):
+        x0 = .57 if y == 10.02 else 0
+        line('Deck expansion seal', [P(s,y+.29*t*t,blend(x0,1.98,t))+Vector((0,0,.009))
+                                     for t in (i/20 for i in range(21))], .018, seal)
+    patch('Engine sled', 3.46, 16.38, 3.11, 3.92, seal, .38, .034)
+    for u, m, radius in [(3.27,ti,.043), (3.49,gunmetal,.081), (3.78,bronze,.031)]:
+        line('Exchanger return', [P(s,3.8+j*.30,u)+Vector((0,0,.101)) for j in range(42)],radius,m)
+    for j in range(10):
+        y = 4.1+j*1.27
+        patch('Exchanger bridge',y,y+.24,3.12,3.92,gunmetal,.05,.192,.053)
+        for u in (3.12,3.86):
+            patch('Bridge foot',y+.016,y+.224,u,u+.06,gunmetal,.026,.153,.143)
+        patch('Bridge shoe',y+.045,y+.19,3.19,3.85,ti,.034,.206,.018)
+    # Stepped bands describe the load path from the engine over the wing glove.
+    for start, stop in [(-.45,4.78),(5.15,10.15),(10.75,16.33)]:
+        patch('Engine rail joint',start,stop,5.08,5.45,seal,.27,.030)
+        patch('Engine rail',start+.08,stop-.08,5.11,5.42,gunmetal,.27,.053,.048)
+        patch('Rail bevel',start+.16,stop-.16,5.12,5.16,ti,.10,.060)
+    for u0, u1, m in [(4.80,4.93,ochre),(4.95,4.99,ink)]:
+        patch('Drive identification',10.91,16.46,u0,u1,m,.22,.036)
+    for y, h, m in [(12.97,.10,ink),(13.20,.42,ochre)]:
+        patch('Spar marking',y,y+h,1.12,1.74,m,.030,.082)
     # Two fields of etched chevrons lie inside the outline of the spine.
     for start in (9.08, 11.31):
+        patch('Survey cooler',start-.04,start+1.98,.026,.434,seal,.14,.059)
         for i in range(10):
             y = start + i * 0.177
-            q = [spine_point(y + dy, t, 0.054)
-                 for dy, t in [(0, 0.055), (0.19, 0.81), (0.27, 0.81), (0.08, 0.055)]]
-            mesh('Etched spine vent', q, [(0,1,2,3) if s > 0 else (3,2,1,0)], seal)
+            q = [spine_point(y + dy, t, z)
+                 for dy, t, z in [(0, .068,.077), (.19,.81,.077), (.29,.81,.118), (.10,.068,.118)]]
+            mesh('Lapped spine vent', q, [(0,1,2,3) if s > 0 else (3,2,1,0)], gunmetal)
+            line('Exposed cooler edge', q[2:], .011, ti)
     if s > 0:
         lens = spine_point(6.62, 0, 0.054)
         rod('Survey sensor bezel', lens, lens + Vector((0,0,0.025)), 0.37, ti, 64)
@@ -685,6 +735,13 @@ for s in [-1, 1]:
             mesh('Recessed exchanger slot', pts, [(0,1,2,3) if s > 0 else (3,2,1,0)], seal)
     for y in (13.97, 14.23, 14.49):
         patch('Shoulder datum III', y, y+0.094, 5.52, 5.91, ink, 0.025, 0.015)
+    # Outboard service strip. Leave the leading half of the glove unbroken.
+    for a,b in [(6.12,9.82),(10.05,12.95),(13.21,15.77)]:
+        patch('Glove seam',a,b,6.12,6.77,seal,.32,.022,.025)
+        patch('Glove fairing',a+.070,b-.070,6.14,6.73,graph,.29,.052,.050)
+        patch('Glove fold',a+.14,b-.14,6.19,6.27,gunmetal,.14,.065,.016)
+        for y in (a+.33,b-.52):
+            patch('Flush latch',y,y+.18,6.45,6.57,ti,.036,.069,.021)
 
 # ---------------------------------------------------------------------------
 # Canopy structure. Every member lies on a line of the canopy grid, so one
@@ -975,8 +1032,19 @@ for s in (-1, 1):
 # engine pod and the pressure cabin keeps a hairline joint in the pod's faceted
 # skirt from showing the lit cabin through it.
 for s in (-1, 1):
-    wall = [Vector((s * 4.5, y, z)) for y, z in [(5.6, -0.55), (17.6, -0.55), (17.6, 3.0), (5.6, 3.0)]]
+    # Keep the internal partition below the falling deck and inside the heel.
+    wall = [Vector((s * 4.5, y, z)) for y, z in [(5.6, -0.55), (17.10, -0.26), (17.10, 1.92), (5.6, 1.92)]]
     mesh('Pod blanking wall', wall, [(0, 1, 2, 3), (3, 2, 1, 0)], seal)
+    # Short cambered fences on the inboard edge of the exchanger channels.
+    # Each has a rolled cap and a return into the shoulder.
+    ribs = [(7.6,.03), (9.1,.14), (12.2,.26), (15.5,.39), (16.18,.34), (16.43,.04)]
+    cross = [(-.12,-.12), (-.065,.76), (-.035,1), (.035,.96), (.095,.49), (.15,-.14)]
+    vs = [P(s,y,3) + Vector((s*x,0,k*h if k>0 else k)) for y,h in ribs for x,k in cross]
+    for i, material in enumerate((graph,gunmetal,ti,graph,carbon)):
+        faces = [(j,j+1,j+7,j+6)[::s] for j in range(i,len(vs)-6,6)]
+        mesh('Shoulder fence',vs,faces,material)
+    for i in (0,len(vs)-6):
+        quad('Fence end',[vs[i+j] for j in range(6)],carbon)
 
 
 F = 16.5
@@ -1015,17 +1083,15 @@ def tail_section(side, u, t):
     if u == 3:
         # The mating edge on the fixed ramp cheek is straight.
         return Vector((tip.x-side*0.13, tip.y-0.38, floor)).lerp(tip, t)
-    shoulder = max(0, min(1, u - 3))
-    # Converge on the nozzle axis and on a shallow transverse arc. The
-    # bottom shoe rolls forward into the belly, clear of the exhaust plane.
-    width = abs(tip.x)
-    exit_x = blend(width, 6.65 + 0.82 * (width - 6.85), shoulder)
-    exit_y = blend(tip.y, 18.91 - 0.34 * abs(exit_x - 6.75), shoulder)
-    floor_z = blend(floor, max(floor, -0.42), shoulder)
-    heel = Vector((side * (exit_x - 0.11), exit_y - 1.00, floor_z))
-    exit_top_z = blend(blend(floor, tip.z, 0.59), min(tip.z-0.12, 1.30), shoulder)
-    exit_top = Vector((side * exit_x, exit_y, exit_top_z))
-    exit_bottom = exit_top + Vector((-side*0.045, -0.22, -min(0.88, (exit_top_z-floor_z)*0.77)))
+    if u == 7:
+        heel = Vector((side*8.01, 17.50, -0.10))
+        exit_bottom = Vector((side*8.16, 18.15, 0.23))
+        exit_top = Vector((side*8.22, 18.31, 1.16))
+    else:
+        x = DRIVE_STATIONS[u]
+        exit_bottom = throat(side, x, -0.96, 0.26)
+        exit_top = throat(side, x, 0.96, 0.26)
+        heel = exit_bottom + Vector((-side*0.09, -0.78, -0.61))
     if t <= 0.26:
         return heel.lerp(exit_bottom, t / 0.26)
     if t <= 0.62:
@@ -1035,7 +1101,15 @@ def tail_section(side, u, t):
 
 NOZZLE_RAILS = (3, 3.45, 4, 5, 6, 6.55, 7)
 DECK_RAILS = (0, 1, 2) + NOZZLE_RAILS
-SLIT_ROWS = (0.32, 0.44, 0.56)
+DRIVE_STATIONS = {3.45: -1.32, 4: -0.68, 5: 0.31, 6: 1.00, 6.55: 1.32}
+SLIT_ROWS = (0.35, 0.44, 0.53)
+
+
+def throat(side, x, h, depth=0):
+    """Local injector coordinates, shared with exhaust-shape.js (positive depth aft)."""
+    aft = min(-0.31 + 0.844*(x+0.68), 0.313*(x-0.31), -0.333*(x-0.31))
+    drop = 0.078*max(0, -x-0.68) + 0.30*max(0, x-0.31)
+    return Vector((side*(6.45+x), 18.55+aft+0.16*h+depth, 1.24+h-drop))
 
 
 def heel_join(side, u):
@@ -1043,44 +1117,133 @@ def heel_join(side, u):
     return belly(side, min(abs(P(side,F,u).x), abs(P(side,F,8).x)))
 
 
-def nozzle_insert(side, u0, u1):
-    def at(u, height, recess):
-        return tail_section(side, u, height) - Vector((0, recess, 0))
+def nozzle_insert(side):
+    # The octagonal throat has a ceramic roll, a bright machined seating face
+    # and a second, deeper dark liner. Keep every longitudinal fold in the
+    # chevron in every loop, including the two clipped corners of each rail.
+    def loop(w, h, cut, d, z=0):
+        xs = [-w+cut, -0.68, 0.31, w-cut]
+        pts = [(x, -h) for x in xs] + [(w, -h+cut), (w, h-cut)]
+        pts += [(x, h) for x in reversed(xs)] + [(-w, h-cut), (-w, -h+cut)]
+        return [throat(side, x, z+y, d) for x, y in pts]
 
-    # Reveal the depth of the throat at its sill, ceiling and two jambs.
-    shell = [at(u, h, 0) for u, h in [(u0,0.26), (u1,0.26), (u1,0.62), (u0,0.62)]]
-    back = [p - Vector((0, 0.36, 0)) for p in shell]
-    skin('Nozzle back wall', back, graph, (0,1,0), 0.030)
-    for i, outward in [(0,(0,0,1)), (2,(0,0,-1)),
-                       (3,(side,0,0)), (1,(-side,0,0))]:
-        if (i == 3 and u0 != 3.45) or (i == 1 and u1 != 6.55):
-            continue
-        j = (i + 1) % 4
-        skin('Nozzle liner', [shell[i],shell[j],back[j],back[i]], ti, outward, 0.026, 0.008)
-    # Each slot sits on a recessed emitter rail. Vanes in front of and
-    # between the rails show the gas path even with the plume switched off.
-    for h in SLIT_ROWS:
-        face = [at(u, t, 0.15) for u,t in [(u0,h-0.017),(u1,h-0.017),(u1,h+0.017),(u0,h+0.017)]]
-        skin('Injector rail', face, graph, (0,1,0), 0.095, 0.007)
-        narrow = [(u0,h-0.012),(u1,h-0.012),(u1,h+0.012),(u0,h+0.012)]
-        skin('Recessed ion slit', [at(u,t,0.142) for u,t in narrow], hot, (0,1,0), 0.012, 0.003)
-    for h in (0.38, 0.50):
-        vane = [at(u0,h,0.065), at(u1,h,0.065), at(u1,h+0.035,0.34), at(u0,h+0.035,0.34)]
-        skin('Exhaust guide vane', vane, ti, (0,0,1), 0.038, 0.008)
-    # A thin ceramic web supports the vanes at each facet junction.
-    if u0 > 3.45:
-        web = [at(u0, t, d) for t,d in [(0.26,0.046),(0.62,0.046),(0.62,0.35),(0.26,0.35)]]
-        skin('Vane support', web, tile, (side,0,0), 0.048, 0.008)
+    def channel(name, z, profile):
+        prev = None
+        for w, h, cut, d, m in profile:
+            ring = loop(w, h, cut, d, z)
+            if prev:
+                n = len(ring)
+                faces = [(i, n+i, n+(i+1)%n, (i+1)%n) for i in range(n)]
+                mesh(name, prev+ring, faces if side > 0 else [f[::-1] for f in faces], m)
+            prev = ring
+
+    channel('Thermal collar', 0, [
+        (1.32, .96, .001, .26, None),
+        (1.32, .96, .22, .31, tile),
+        (1.28, .92, .21, .385, gunmetal),
+        (1.23, .87, .20, .395, alloy),
+        (1.20, .84, .19, .36, ti),
+        (1.20, .84, .19, .24, carbon),
+        (1.17, .81, .18, .22, bronze),
+        (1.15, .79, .17, .23, gunmetal),
+        (1.11, .75, .16, .27, ti),
+        (1.08, .72, .15, .255, alloy),
+        (1.075, .715, .15, -.17, tile),
+    ])
+    for left, right in zip(list(DRIVE_STATIONS.values()), list(DRIVE_STATIONS.values())[1:]):
+        quad('Throat shadow', [throat(side, x, h, -.16) for x, h in
+             [(left, -.90), (left, .90), (right, .90), (right, -.90)]][::side], seal)
+
+    for z in (-.48, 0, .48):
+        channel('Duct bell', z, [
+            (1.10, .235, .10, -.14, None),
+            (1.075, .224, .10, .135, carbon),
+            (1.052, .20, .09, .16, ti),
+            (1.015, .16, .08, .16, gunmetal),
+            (1.00, .145, .08, .145, bronze),
+            (.98, .125, .07, .05, tile),
+            (.96, .097, .06, .015, ti),
+            (.94, .08, .055, -.015, carbon),
+        ])
+        # Separate ceramic injectors on both sides of the thrust webs.
+        for left, right in [(-.96,-.68), (-.68,-.19), (-.19,.31), (.31,.96)]:
+            a, b = left+.010, right-.010
+            # The blue ceramic cavity shows past the narrow white-hot throat.
+            # Radial vanes break up the luminous edges, leaving the jet axis clear.
+            for h, d, material in [(.085,-.013,ion),(.041,0,hot)]:
+                skin('Ion window', [throat(side,x,z+dy,d) for x,dy in
+                     [(a,-h),(b,-h),(b,h),(a,h)]],material,(0,1,0),.018,.003)
+            count = max(3,round((b-a)/.083))
+            for j in range(count):
+                x = blend(a,b,(j+.5)/count)
+                for sign in (-1,1):
+                    pts = [throat(side,x+dx,z+sign*h,d) for dx,h,d in
+                           [(-.011,.033,.014),(.011,.033,.014),(.018,.126,.074),(-.018,.126,.074)]]
+                    quad('Injector vane',pts,bronze if j%4==0 else gunmetal)
+            if left > -.96:
+                # The web projects out to the ceramic lip, carrying a hot inner edge.
+                for w, height, d, material in [(.025,.149,.124,tile),(.012,.115,.129,ti)]:
+                    skin('Thrust web',[throat(side,left+dx,z+h,d) for dx,h in
+                         [(-w,-height),(w,-height),(w,height),(-w,height)]],material,(0,1,0),d+.016,.006)
+    # Serrated ribs conduct heat into the upper cowl. Each ends before the
+    # next change in slope, so the collar stays curved across the span.
+    for sign in (-1, 1):
+        for j in range(19):
+            x = (j-9)*.105
+            pts = [throat(side,x+dx,sign*h,d) for dx,h,d in
+                   [(-.031,.724,.045), (.031,.724,.045), (.031,.724,.23), (-.031,.724,.23)]]
+            skin('Liner finger', pts, bronze if j%5==4 else gunmetal, (0,0,-sign), .026, .004)
+        for x in (-1.25,1.25):
+            for h in (.18,.52):
+                p = throat(side,x,sign*h,.397)
+                rod('Collar bolt',p,p+Vector((0,.012,0)),.028,seal,8)
+
+
+def cowl_panel(side, u0, u1, upper):
+    # A bilinear skin resolves the twist between the bowed lip and the deck.
+    # Faceting here used to throw a diagonal flash across a whole engine.
+    edge, end = (.62, 1) if upper else (.26, 0)
+    def at(x, y, d=0):
+        a = tail_section(side, u0, edge).lerp(tail_section(side, u1, edge), x)
+        b = tail_section(side, u0, end).lerp(tail_section(side, u1, end), x)
+        return a.lerp(b, y) + Vector((0, d, d * (.42 if upper else -.52)))
+
+    def sheet(name, x0, x1, y0, y1, depth, m, n=6):
+        verts = [at(blend(x0,x1,i/n), blend(y0,y1,j/n),depth) for j in range(n+1) for i in range(n+1)]
+        faces = [(k,k+n+1,k+n+2,k+1) for k in range(n*(n+1)) if k%(n+1)<n]
+        mesh(name, verts, faces if (side > 0)==upper else [f[::-1] for f in faces],m,smooth=True)
+
+    sheet('Rolled thrust fairing',0,1,0,1,0,main if upper else tile)
+    sheet('Cowl hem',0,1,.015,.13,.009,gunmetal if upper else ti)
+    sheet('Cowl seal',0,1,.13,.17,.008,seal)
+    if upper and u0 in (3.45,4,5):
+        sheet('Bleed duct',.06,.94,.27,.87,.014,seal)
+        for j in range(5):
+            y = .29+j*.115
+            skin('Bleed lip',[at(x,y+dy,d) for x,dy,d in
+                 [(.08,0,.088),(.92,0,.088),(.92,.066,.028),(.08,.066,.028)]],
+                 gunmetal,(0,1,0),.055,.009)
+            line('Bleed lip edge',[at(x,y,.088) for x in (.091,.909)],.009,ti)
+        sheet('Thrust frame',.945,1,.19,.95,.020,ti,3)
+    if not upper and 3.45 <= u0 < 6.55:
+        sheet('Ceramic shoe',.045,.955,.23,.78,.014,gunmetal,4)
+        sheet('Shoe datum',.12,.88,.29,.34,.023,bronze,3)
 
 
 for side in (-1, 1):
+    nozzle_insert(side)
     for u0, u1 in zip(NOZZLE_RAILS, NOZZLE_RAILS[1:]):
-        for t0, t1, material in [(0,0.26,tile), (0.26,0.62,graph), (0.62,1,main)]:
-            if t0 == 0.26 and 3.45 <= u0 and u1 <= 6.55:
-                nozzle_insert(side, u0, u1)
-            else:
-                pts = [tail_section(side, u, t) for u,t in [(u0,t0),(u1,t0),(u1,t1),(u0,t1)]]
-                skin('Nozzle cowl', pts, material, (0,1,0), 0.048, 0.021)
+        cowl_panel(side, u0, u1, True)
+        cowl_panel(side, u0, u1, False)
+        if u0 == 3 or u1 == 7:
+            pts = [tail_section(side, u, t) for u,t in [(u0,.26),(u1,.26),(u1,.62),(u0,.62)]]
+            skin('Thrust frame end cap', pts, graph, (0,1,0), 0.048, 0.021)
+            for i, material in enumerate((gunmetal, ochre, ti)):
+                a, b = (.46,.74) if i==0 else (.75,.82) if i==1 else (.84,.87)
+                edge = [tail_section(side,u,t) for u,t in [(u0,.30),(u1,.30),(u1,.58),(u0,.58)]]
+                cap = [edge[0].lerp(edge[1],a), edge[0].lerp(edge[1],b),
+                       edge[3].lerp(edge[2],b), edge[3].lerp(edge[2],a)]
+                skin('Drive service band', [p+Vector((0,.027,0)) for p in cap],material,(0,1,0),.044,.006)
         a, b = tail_section(side, u0, 0), tail_section(side, u1, 0)
         skin(
             'Keel return',
@@ -1156,6 +1319,30 @@ def wing_span(s):
             0.012,
             seal,
         )
+    # Bonded trailing-edge flaps carry their hinge details with the swept wing.
+    def foil(name, lo, hi, y0, y1, dz, material):
+        js = sorted({blend(lo,hi,i/16) for i in range(17)} | {j for j in range(5) if lo<j<hi})
+        vs = [wpoint(j,blend(y0,y1,k/6),dz) for j in js for k in range(7)]
+        faces = [(k,k+7,k+8,k+1)[::s] for k in range(len(vs)-7) if k%7<6]
+        mesh(name,vs,faces,material,smooth=True)
+        if dz > .03:
+            for k in (0,6):
+                rim = vs[k::7]
+                base = [v-Vector((0,0,dz)) for v in rim]
+                count = len(rim)
+                mesh(name+' return',rim+base,[(i,i+1,i+1+count,i+count) for i in range(count-1)],carbon)
+
+    for a,b in [(1.26,2.38),(2.44,3.18),(3.24,4.08)]:
+        foil('Flap recess',a,b,.704,.938,.019,seal)
+        foil('Trailing flap',a+.018,b-.018,.738,.908,.034,gunmetal)
+        foil('Flap edge',a+.035,b-.035,.897,.908,.041,ti)
+        for j in (a+.077,b-.112):
+            skin('Flap hinge',[wpoint(j+x,t,h) for x,t,h in
+                 [(0,.674,.041),(.044,.674,.041),(.044,.806,.065),(0,.806,.065)]],
+                 gunmetal,(0,0,1),.072,.013)
+            line('Hinge pin',[wpoint(j+x,.726,.061) for x in (-.009,.053)],.025,ti)
+    foil('Survey band',3.65,3.85,.106,.70,.019,ochre)
+    foil('Survey registration',3.89,3.945,.106,.70,.018,ink)
     # Survey antenna end aperture, non-glowing ceramic insert / modest position light.
     line('Tip aperture', [wpoint(4.59, t, 0.012) for t in [0.23, 0.48, 0.75]], 0.034, ink)
     ell('Navigation lens', wpoint(4.87, 0.56, 0.035), (0.080, 0.14, 0.045), nav_green if s > 0 else nav_red)
@@ -1229,11 +1416,57 @@ for side in (-1, 1):
     r, up, n = plate_basis(across * side, climb, (0, 1, -1))
     cover(c + across * 0.54 + n * 0.018, r, up, n, 0.76)
     stencil('04   /   ACCESS', c + across * 0.50 - r * 0.34 - up * 0.37 + n * 0.025, r, up, n, 0.102)
-    for x0, x1 in [(0.20, 0.93), (1.04, 1.38), (1.51, 2.13)]:
+    # A segmented seal carrier follows the fixed jamb, outside the ramp sweep.
+    def jamb(u, t, depth):
+        foot = Vector(ramp_point(t,side,True))
+        return foot.lerp(cheek_edge(t),u) + n*depth
+
+    for u0,u1,d,m in [(.016,.256,.048,seal),(.064,.216,.091,ti),(.107,.18,.097,carbon)]:
+        skin('Portal tracking rail',[jamb(u,t,d) for u,t in [(u0,.09),(u1,.09),(u1,.90),(u0,.90)]],
+             m,n,.051,.009)
+    for t in (.19,.48,.76):
+        skin('Lock seat',[jamb(u,t+dt,.124) for u,dt in [(.032,-.039),(.28,-.039),(.28,.044),(.032,.044)]],
+             gunmetal,n,.088,.017)
+        line('Lock witness',[jamb(u,t,.127) for u in (.074,.217)],.023,ochre)
+    # The diagonal brace and the heat dump occupy the two large dark triangles
+    # either side of the door. Fit them in the actual planes of the gussets.
+    for start, finish, pivot in [(outer_heel,outer_tip,mid),(mid,bottom,outer_heel)]:
+        normal = (finish-start).cross(pivot-start).normalized()
+        if normal.y < 0:
+            normal.negate()
+        def land(a,b,d):
+            return start.lerp(finish,a).lerp(pivot,b) + normal*d
+        for w,depth,m in [(.07,.037,seal),(.14,.062,gunmetal)]:
+            skin('Cheek brace',[land(w,w,depth),land(1-w,w,depth),land(1-w,.82,depth),land(w,.82,depth)],
+                 m,normal,.047,.015)
+        for j in range(6):
+            a = .16+j*.108
+            skin('Cheek vent',[land(a,.21,.076),land(a+.068,.21,.076),
+                 land(a+.068,.63,.076),land(a,.63,.076)],seal,normal,.018,.004)
+            line('Cheek vent lip',[land(a,b,.086) for b in (.22,.62)],.012,ti)
+    for x0, x1 in [(0.42, 0.96), (1.52, 1.97)]:
         box(
             'Lintel lamp baffle', (side * (x0 + x1) / 2, 18.63, 2.536), (x1 - x0 + 0.05, 0.14, 0.064), carbon, 0.018
         )
-        line('Recessed boarding luminaire', [(side * x0, 18.688, 2.502), (side * x1, 18.688, 2.502)], 0.014, warm)
+        line('Recessed boarding luminaire', [(side * x0, 18.688, 2.502), (side * x1, 18.688, 2.502)], 0.014, boarding)
+    # Faceted, shallow titanium latch bar, set into the aft roof slope.
+    for u0,u1 in [(0,1),(1,2)]:
+        def header(u,t,lift):
+            a = P(side,F,u0).lerp(stern_lip(side,u0),t)
+            b = P(side,F,u1).lerp(stern_lip(side,u1),t)
+            return a.lerp(b,u) + Vector((0,.22,1))*lift
+        for t0,t1,z,m in [(.05,.94,.037,carbon),(.09,.71,.065,graph),(.75,.86,.06,ti)]:
+            skin('Lintel cap',[header(x,y,z) for x,y in [(.008,t0),(.985,t0),(.985,t1),(.008,t1)]],
+                 m,(0,0,1),.048,.013)
+        if u0 == 0:
+            for j in range(8):
+                x = .22+j*.089
+                skin('Header cooling slot',[header(x+i,t,.077) for i,t in
+                     [(0,.18),(.048,.18),(.103,.57),(.055,.57)]],seal,(0,0,1),.019,.005)
+        else:
+            for x,m in [(.13,ochre),(.34,ink)]:
+                skin('Aft identifier',[header(x+i,t,.078) for i,t in
+                     [(0,.11),(.12,.11),(.32,.68),(.20,.68)]],m,(0,0,1),.021,.003)
     # The fixed hinge coaming terminates ahead of the hinge axis. One skin
     # covers each interval; overlapped non-planar keel ngons made false
     # diagonal slivers visible from behind the original cargo door.
@@ -1274,6 +1507,11 @@ for side in (-1, 1):
     )
     edge = lower_fold(abs(outer_heel.x))
     skin('Shoulder heel bevel', [outer_heel, bottom, edge], graph, (0, 1, -1))
+    for a,b in [(.08,.72),(.79,1.58),(1.68,2.14),(2.21,2.61)]:
+        def sill(x,t):
+            return hinge_line(x).lerp(lower_fold(x),t) + Vector((0,.038,-.012))
+        skin('Sill ablator',[sill(a,.13),sill(a,.86),sill(b,.86),sill(b,.13)],gunmetal,(0,1,-1),.055,.019)
+        line('Sill lip',[sill(a+.045,.21),sill(b-.045,.21)],.025,ti)
     skin('Shoulder floor', [edge, bottom, P(side, F, 10), chine, keel_front(abs(edge.x))], tile, (0, 0, -1))
     skin(
         'Vestibule lining',
@@ -1311,7 +1549,7 @@ moving('ramp', (0, 15.15, -0.06))
 
 # Weld the outer surface across sections so the mid-panel camber catches one
 # continuous reflection. The tread face stays planar all the way to the toe.
-for outer, mat in [(True, graph), (False, graph)]:
+for outer, mat in [(True, tile), (False, graph)]:
     points = [ramp_point(i / 12, j / 4, outer) for i in range(13) for j in range(-4, 5)]
     faces = []
     for i in range(12):
@@ -1347,22 +1585,29 @@ def on_ramp(x, t, lift=0):
 
 
 for s in (-1, 1):
+    outline = [(.012,.17),(.73,.17),(1.63,.842),(.012,.842)]
+    skin('Aft door seal',[on_ramp(s*x,t,.012) for x,t in outline],seal,out,.018,.005)
+    inset = [(.012,.204),(.67,.204),(1.47,.807),(.012,.807)]
+    skin('Door centre leaf',[on_ramp(s*x,t,.032) for x,t in inset],ablator,out,.031,.011)
+    for x0,x1,h,m in [(1.985,2.145,.037,carbon),(2.015,2.113,.064,gunmetal)]:
+        skin('Door locking channel',[on_ramp(s*(x+.13*t),t,h) for x,t in
+             [(x0,.15),(x1,.15),(x1,.846),(x0,.846)]],m,out,.042,.011)
     corners = [(0.76, 0.19), (1.22, 0.19), (1.98, 0.77), (1.98, 0.84), (1.66, 0.84), (0.79, 0.32)]
     skin('Bonded load spreader', [on_ramp(s * x, t, 0.023) for x, t in corners], carbon, out, 0.042, 0.016)
     rail = [(1.02, 0.21), (1.13, 0.21), (1.87, 0.77), (1.78, 0.77)]
-    skin('Load rib crest', [on_ramp(s * x, t, 0.043) for x, t in rail], graph, out, 0.035, 0.012)
+    skin('Load rib crest', [on_ramp(s * x, t, 0.057) for x, t in rail], ti, out, 0.047, 0.012)
     for t in (0.23, 0.43, 0.63, 0.79):
         x = 0.89 + 1.23 * (t - 0.19)
-        rod('Flush rib fastener', on_ramp(s * x, t, 0.046), on_ramp(s * x, t, 0.053), 0.023, ti, 12)
+        rod('Flush rib fastener', on_ramp(s * x, t, 0.057), on_ramp(s * x, t, 0.064), 0.023, seal, 12)
     hinge = [(1.27, 0.05), (1.97, 0.05), (1.97, 0.13), (1.80, 0.18), (1.31, 0.16)]
     skin('Hinge shroud', [on_ramp(s * x, t, 0.046) for x, t in hinge], tile, out, 0.066, 0.023)
     line('Toe plate split', [on_ramp(s * 0.04, 0.905, 0.004), on_ramp(s * 2.35, 0.905, 0.004)], 0.0035, seal)
     for x in (0.46, 0.71, 1.58):
         q = [(x, 0.92), (x + 0.10, 0.92), (x + 0.16, 0.961), (x + 0.06, 0.961)]
         skin('Toe warning index', [on_ramp(s * k, t, 0.01) for k, t in q], ochre, out, 0.006)
-stencil('HX 2291', on_ramp(-0.77, 0.62, 0.007), (1, 0, 0), up, out, 0.33)
-stencil('HALCYON VII    /    AFT ACCESS', on_ramp(-0.77, 0.565, 0.007), (1, 0, 0), up, out, 0.094)
-stencil('CAUTION    /    RAMP TRAVEL', on_ramp(-0.76, 0.29, 0.007), (1, 0, 0), up, out, 0.089, ochre)
+stencil('HX-2291', on_ramp(-1.16, 0.69, 0.036), (1, 0, 0), up, out, 0.203)
+stencil('HALCYON VII    /    AFT ACCESS', on_ramp(-1.16, 0.646, 0.036), (1, 0, 0), up, out, 0.066)
+stencil('CAUTION    /    RAMP TRAVEL', on_ramp(-0.66, 0.29, 0.036), (1, 0, 0), up, out, 0.082, ochre)
 section = 'exterior'
 
 # The leg centres coincide with the three contact points in ship-landing.js.

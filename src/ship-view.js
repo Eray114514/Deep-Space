@@ -16,14 +16,14 @@
 
 import * as THREE from 'three';
 import { keys } from './controls.js';
+import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from './halcyon/ship/ships/halcyon.js';
+export { CHASE_MOUNT_Y, CHASE_MOUNT_Z };
 
 const clamp = THREE.MathUtils.clamp;
 const smoothstep = THREE.MathUtils.smoothstep;
 const damp = (a, b, l, dt) => THREE.MathUtils.lerp(a, b, 1 - Math.exp(-l * dt));
 const TWO_PI = Math.PI * 2;
 const wrapAnglePi = (a) => ((((a + Math.PI) % TWO_PI) + TWO_PI) % TWO_PI) - Math.PI;
-export const CHASE_MOUNT_Y = 6.2;
-export const CHASE_MOUNT_Z = 41.0;
 /** seconds the sit / stand camera move takes */
 const SEAT_MOVE = 4.6;
 /* Leaving the seat, as fractions of SEAT_MOVE (sitting down runs it backwards):

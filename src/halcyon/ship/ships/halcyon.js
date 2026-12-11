@@ -1,5 +1,10 @@
 // Expedition layout in metres, cabin deck at y=0 and bow toward -Z.
 // Authoring counterparts: isobath.py, expedition_decks.py and expedition_fitout.py.
+// Neutral chase eye relative to the ship origin. Keep the optical axis parallel
+// to flight so that the heading stays centred as more of the deck comes into view.
+export const CHASE_MOUNT_Y = 7.9;
+export const CHASE_MOUNT_Z = 41.6;
+
 const dims = {
   noseZ: -20.75, tailZ: 20.01, canopyFront: -12.7, canopyRear: -4.5,
   rampHingeZ: 15.15, rampHingeY: -0.06, rampTopZ: 18.25, rampTopY: 2.22,
