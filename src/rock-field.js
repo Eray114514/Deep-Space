@@ -11,6 +11,7 @@
 // ordinary instanced meshes with the standard material, one mesh for each
 // rock at each level of detail. That works on both renderers.
 import * as THREE from 'three';
+import { scanManifest } from './surface-scan-library.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROCKS_LOCAL, ROCKS_PUBLISHED } from './rock-catalog.js';
 import { webgpuPort } from './webgpu/registry.js';
@@ -129,16 +130,7 @@ function directory() {
   return globalThis.__NMS_DEV_SERVER__ && choice !== 'published' ? ROCKS_LOCAL : ROCKS_PUBLISHED;
 }
 
-let library;
-// What is published, or null where there is nothing to fetch.
-function manifest() {
-  const base = directory();
-  library ??= !base ? Promise.resolve(null) : fetch(base + 'manifest.json', { cache: 'no-cache', signal: AbortSignal.timeout(8000) })
-    .then((response) => response.ok ? response.json() : null)
-    .then((json) => json?.rocks ? { base, rocks: json.rocks, loaded: new Map() } : null)
-    .catch(() => null);
-  return library;
-}
+const manifest = scanManifest('rocks', directory);
 
 function loadRock(lib, id) {
   if (!lib.rocks[id]) return Promise.resolve(null);
@@ -157,7 +149,10 @@ function loadRock(lib, id) {
         reach: Math.hypot(sx, sy, sz) / 2, footprint: Math.max(sx, sz) / 2, longest: Math.max(sx, sy, sz),
         flat: lib.rocks[id].role === 'scatter' || lib.rocks[id].role === 'stick', wood: WOOD.has(lib.rocks[id].role),
         mean: new THREE.Color(...about.mean) };
-    }).catch(() => null));
+    }).catch(() => {
+      lib.loaded.delete(id);
+      return null;
+    }));
   }
   return lib.loaded.get(id);
 }
