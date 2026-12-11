@@ -44,6 +44,7 @@ const HW: f32 = ${f(S.halfWidth)};
 const ROW: f32 = ${f(S.rowPitch)};
 const RAKE: f32 = ${f(S.rowRake)};
 const DROP: f32 = ${f(S.inboardDrop)};
+const OUTER_DROP: f32 = ${f(S.outboardDrop)};
 const SIG_A: f32 = ${f(S.sheetSigma)};
 const Z_NEAR: f32 = ${f(S.nearZ)};
 const BX0: f32 = ${f(S.nearHalfX)};
@@ -184,7 +185,9 @@ fn exhaustRadiance(ro: vec3f, rd: vec3f, pixel: vec2f, lod: f32, side: f32, inne
     let bend: vec2f = vec2f(U.uDeflect.x * side, U.uDeflect.y) * (q * q);
     let x: f32 = pj.x - bend.x;
     let absX: f32 = abs(x);
-    let yoff: f32 = bend.y - DROP * max(0.0, -x - 0.68);
+    // The expanding skirt follows its nearest injector, even past the rim.
+    let nozzleX: f32 = clamp(x, -HW, HW);
+    let yoff: f32 = bend.y - DROP * max(0.0, -nozzleX - 0.68) - OUTER_DROP * max(0.0, nozzleX - 0.31);
     let ya: f32 = ro.y + rd.y * ta - yoff;
     let yb: f32 = ro.y + rd.y * tb - yoff;
 

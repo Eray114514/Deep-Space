@@ -316,10 +316,12 @@ export function assembleShip(gltf, def, probes = null) {
   const farHull = take('exterior-far');
   farHull.visible = false;
   extGroup.add(hull, farHull);
+  const boardingLights = [];
   for (const side of [-1, 1]) {
-    const lamp = new THREE.PointLight(0xffdfb8, 12, 4.5, 2);
+    const lamp = new THREE.PointLight(0xffdfb8, 0, 6.4, 2);
     lamp.name = 'aft-boarding-light';
     lamp.position.set(side * 1.18, 2.47, 18.74);
+    boardingLights.push(lamp);
     extGroup.add(lamp);
   }
   const rampPivot = take('ramp');
@@ -567,7 +569,7 @@ export function assembleShip(gltf, def, probes = null) {
   intGroup.add(barrier);
 
   return {
-    ext: { group: extGroup, hull, farHull, rampPivot, rampLiner, rampStruts, wings, louvers, lifts, plumes, glowRings, exhaust, strobes, strobeGlows, approachLamps, gear, engines },
+    ext: { group: extGroup, hull, farHull, rampPivot, rampLiner, rampStruts, wings, louvers, lifts, plumes, glowRings, exhaust, strobes, strobeGlows, approachLamps, boardingLights, gear, engines },
     bakedLight,
     int: {
       group: intGroup, barrier, lights, doors: cabinDoors, fans, hook, lightSwitch, lockers, bunkLamps,

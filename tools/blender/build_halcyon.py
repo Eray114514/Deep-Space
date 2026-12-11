@@ -175,8 +175,8 @@ def marker(name,xyz,r=1):
     o.scale=(r,)*3
 
 for i,s in enumerate((-1,1)):
-    mouth = isobath.tail_section(s,5,0.42)
-    marker('engine-'+str(i),(mouth.x,mouth.z,mouth.y-.22),.80)
+    mouth = isobath.throat(s,0.31,0)
+    marker('engine-'+str(i),(mouth.x,mouth.z,mouth.y),.80)
     marker('glow-landing-'+str(i),isobath.landing_lights[i])
 
 if args.export and not args.nobake:

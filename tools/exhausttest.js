@@ -10,8 +10,12 @@ const chevron = (x) => Math.min(...CHEVRON.map(([z0, slope, x0]) => z0 + slope *
 for (const [x, z] of [[-1.32, -0.85], [-0.68, -0.31], [0.31, 0], [1.0, -0.23], [1.32, -0.33]]) {
   assert.ok(Math.abs(chevron(x) - z) < 0.02, `slit face at x=${x}: ${chevron(x).toFixed(3)} vs ${z}`);
 }
-assert.ok(EXHAUST_SHAPE.nearZ < chevron(-EXHAUST_SHAPE.halfWidth) - EXHAUST_SHAPE.capInset,
-  'the frustum starts upstream of the deepest slit face');
+const { rowPitch, rowRake, inboardDrop, outboardDrop, halfWidth, sheetSigma } = EXHAUST_SHAPE;
+const edgeDrop = Math.max(inboardDrop * (halfWidth - 0.68), outboardDrop * (halfWidth - 0.31));
+assert.ok(EXHAUST_SHAPE.nearZ < chevron(-halfWidth) - rowPitch * rowRake - EXHAUST_SHAPE.capInset,
+  'the frustum starts upstream of the deepest, lowest slit face');
+assert.ok(EXHAUST_SHAPE.nearHalfY >= rowPitch + edgeDrop + 3 * sheetSigma,
+  'the lowest injector and the initial sheet thickness fit inside the proxy');
 assert.equal(PROXY_STATIONS[0], -1);
 assert.equal(PROXY_STATIONS.at(-1), 1);
 assert.ok(PROXY_STATIONS.every((u, i) => i === 0 || u > PROXY_STATIONS[i - 1]), 'proxy stations ascend');

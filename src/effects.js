@@ -494,7 +494,11 @@ export class Ship {
     // the hull; scale the custom hull hemisphere to act only as subtle directional
     // ground-bounce / sky-sheen without double-lighting the parked ship.
     this.airDensity = lightingFrame?.atmosphere ?? 0;
-    const parkedScale = this.foregroundOnly ? 1.0 : 0.28;
+    // A wide, sunlit ice or sand field still fills the shaded stern beyond
+    // the ship's own footprint. Keep the existing floor on dark sites.
+    const reflectedDay = THREE.MathUtils.smoothstep(lightingFrame?.surfaceAlbedoLuma ?? 0, 0.09, 0.62)
+      * (lightingFrame?.day ?? 0);
+    const parkedScale = this.foregroundOnly ? 1.0 : 0.28 + 0.45 * reflectedDay;
     // Direction from ship toward the nearest planet (-up), used for both orbital
     // planetshine reflection and live cockpit window illumination.
     if (up) shipAmbient.uShipPlanetDirWorld.value.copy(up).negate();
@@ -787,6 +791,14 @@ export class Ship {
     }
     const injector = this.mats['drive-slit'];
     if (injector) injector.emissiveIntensity = exhaust ? exhaust.slitGlow : parked ? 0 : 0.22 + power * 0.18;
+    const liner = this.mats['ion-liner'];
+    if (liner && injector) liner.emissiveIntensity = injector.emissiveIntensity * 0.52;
+    // A dim locator for the closed entry on the ground, full work lights as it unseats.
+    const locator = 0.24 * THREE.MathUtils.smoothstep(this.gearT ?? 0, 0.60, 0.99);
+    const boarding = THREE.MathUtils.lerp(locator, 1, THREE.MathUtils.smoothstep(this.rampT, 0.02, 0.56));
+    for (const lamp of this.ext.boardingLights) lamp.intensity = 16 * boarding;
+    const strip = this.mats['boarding-strip'];
+    if (strip) strip.emissiveIntensity = 0.06 + 1.2 * boarding;
     shipEngine.uShipEnginePower.value = power;
 
     /* strobes — kept modest so the bloom chain never saturates */
@@ -1120,10 +1132,7 @@ export class Ship {
     this.thrustPose = this.thrustPose ?? 0;
     const driveThrust = Math.max(boost, warp * 1.12, Math.max(0, throttleInput) * 0.28);
     this.thrustPose += (driveThrust - this.thrustPose) * (1 - Math.exp(-dt * 5.2));
-    // Heroic cinema 3rd-person chase framing (41.0 m aft, 6.2 m above deck, paired
-    // with 52° chase lens): lowers the downward viewing pitch to ~11.5° so the
-    // sculpted stern, deep turbine nozzles and twin stabilizers read with full
-    // vertical mass instead of wide-angle pancake compression.
+    // Keep the neutral eye shared with takeoff, view changes and terrain following.
     const rumbleT = this.animT ?? 0;
     const rumbleAmp = Math.max(0, this.thrustPose - 0.35) * 0.022;
     // Ease the flight-only offsets in after takeoff releases the authored hull.

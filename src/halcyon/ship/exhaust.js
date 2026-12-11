@@ -15,9 +15,8 @@ import { webgpuPort } from '../../webgpu/registry.js';
 import { EXHAUST_SHAPE, PROXY_STATIONS, exhaustBounds, exhaustLook } from './exhaust-shape.js';
 import { EXHAUST_CORE, EXHAUST_LAYOUT, EXHAUST_SHAPE_FN, toGLSL } from './exhaust-shader.js';
 
-// Offset from the exporter's `engine-N` empty to the emitter origin (the middle
-// slit at the chevron peak), starboard side.
-const NODE_TO_ORIGIN = [-0.32, 0.049, 0.088];
+// The engine marker is on the crown of the chevron, 31 cm outboard of centre.
+const NODE_TO_ORIGIN = [-0.31, 0, 0];
 
 /* Proxy hull.  position = (lateral station -1..1, vertical -1 | 1, ring 0 near |
    0.5 widest | 1 far); the vertex stage places the near ring on the chevron of
@@ -229,8 +228,8 @@ const TAU = Math.PI * 2;
 const COLOR_CORE = [1.0, 0.93, 0.84];
 const COLOR_BODY = [0.08, 0.34, 1.0];
 const COLOR_TAIL_VACUUM = [0.16, 0.12, 0.90];
-const COLOR_BODY_AIR = [0.30, 0.26, 1.0];
-const COLOR_TAIL_AIR = [0.72, 0.22, 0.86];
+const COLOR_BODY_AIR = [0.095, 0.48, 1.0];
+const COLOR_TAIL_AIR = [0.36, 0.32, 0.95];
 const COLOR_LIGHT = new THREE.Color().setRGB(0.36, 0.60, 1.0);
 
 /**
@@ -257,7 +256,7 @@ export function createExhaust(engines, parent) {
        the light count (and with it the WebGL light program) never changes. */
     const light = new THREE.PointLight(COLOR_LIGHT, 0, 26, 2);
     light.name = 'engine-exhaust-light';
-    light.position.set(mesh.position.x, mesh.position.y + 0.05, mesh.position.z + 2.4);
+    light.position.set(mesh.position.x, mesh.position.y + 0.05, mesh.position.z + 1.35);
     parent.add(light);
     lights.push(light);
   }

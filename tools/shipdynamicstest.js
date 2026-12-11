@@ -3,6 +3,8 @@ import { launchTestBrowser, openTestGame, testRenderer } from './test-renderer.j
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
+import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from '../src/halcyon/ship/ships/halcyon.js';
+import { CHEVRON, EXHAUST_SHAPE } from '../src/halcyon/ship/exhaust-shape.js';
 import { launchHardwareBrowser, resolveSystemChromePath } from './browser.js';
 
 const out = 'test-results/halcyon-flight';
@@ -60,6 +62,34 @@ try {
     ? `&shipassets=/${process.env.SHIP_ASSETS.replace(/^\/+|\/+$/g, '')}/` : '';
   await openTestGame(page, `http://127.0.0.1:${port}/?renderer=webgl&nohero=1&nolock=1&farflora=0&buildms=25${shipAssets}`);
   await shot('01-chase');
+  // Sample the centre of each injector through the assembled GLB. The volume
+  // and its light can agree with one another yet be offset from the windows.
+  const injectors = await page.evaluate(({ shape, facets }) => {
+    const { ext } = NMS._internals.ship, T = NMS._THREE;
+    ext.group.updateWorldMatrix(true, true);
+    const windows = [];
+    ext.hull.traverse(o => { if (o.isMesh && o.material.name === 'drive-slit') windows.push(o); });
+    const ray = new T.Raycaster();
+    ray.layers.enableAll();
+    const direction = new T.Vector3(0, 0, -1).transformDirection(ext.group.matrixWorld);
+    const hits = [];
+    for (const plume of ext.exhaust.meshes) {
+      const side = Math.sign(plume.position.x);
+      for (const x of [-0.81, -0.43, 0.06, 0.63]) {
+        const z = Math.min(...facets.map(([b, m, u]) => b + m * (x - u)));
+        const drop = shape.inboardDrop * Math.max(0, -x - 0.68) + shape.outboardDrop * Math.max(0, x - 0.31);
+        for (const h of [-shape.rowPitch, 0, shape.rowPitch]) {
+          const eye = new T.Vector3(side * x, h - drop, z + h * shape.rowRake + 1).add(plume.position);
+          ray.set(ext.group.localToWorld(eye), direction);
+          hits.push(ray.intersectObjects(windows, false)[0]?.distance ?? null);
+        }
+      }
+    }
+    return { hits, lamps: ext.boardingLights.map(light => light.intensity) };
+  }, { shape: EXHAUST_SHAPE, facets: CHEVRON });
+  assert.ok(injectors.hits.length === 24 && injectors.hits.every(d => d !== null && Math.abs(1 - d) < 0.01),
+    'exhaust sheets meet all 24 injector windows ' + JSON.stringify(injectors.hits));
+  assert.deepEqual(injectors.lamps, [0, 0], 'boarding lights are dark in flight');
   await page.keyboard.press('KeyV');
   await wait(() => NMS.shipViewState().viewMode==='cockpit' && NMS.shipViewState().viewBlend>=.999);
   await page.evaluate(() => NMS.teleport(0, .13, { horizon: true, pitch: -.64 }));
@@ -265,6 +295,7 @@ try {
     const pivot = ext.rampPivot, angle = pivot.rotation.x;
     return {
       angle, liner: ext.rampLiner.rotation.x,
+      lamps: ext.boardingLights.map(light => light.intensity),
       struts: ext.rampStruts.map(({ body, rod }) => {
         const foot = rod.userData.closedFoot;
         const dy = rod.position.y - body.position.y, dz = rod.position.z - body.position.z;
@@ -298,6 +329,8 @@ try {
   await shot('06a-ramp-open');
   // One motion: the inner face turns with the ramp, and each actuator stays pinned at both ends.
   const doorOpen = await rampDoor();
+  assert.ok(doorClosed.lamps.every((value, i) => value > 0 && value < doorOpen.lamps[i]),
+    'the parked entry lights brighten when the ramp opens');
   assert.equal(doorOpen.liner, doorOpen.angle, 'ramp inner face turns with the ramp');
   for (const [i, strut] of doorOpen.struts.entries()) {
     assert.ok(strut.radius < 1e-6 && Math.abs(strut.swept - doorOpen.angle) < 1e-6,
@@ -462,10 +495,10 @@ try {
   });
   assert.deepEqual(sightlines, [[], [], []], 'landing sightlines clear the short canopy, nose and flight instruments');
   // The aft camera formerly saw terrain through both corners below the hinge.
-  const closedHeel = await page.evaluate(() => {
+  const closedHeel = await page.evaluate(([y, z]) => {
     const { ship } = NMS._internals, T = NMS._THREE;
     ship.group.updateWorldMatrix(true, true);
-    const origin = ship.group.localToWorld(new T.Vector3(0, 6.2, 41));
+    const origin = ship.group.localToWorld(new T.Vector3(0, y, z));
     const ray = new T.Raycaster();
     ray.layers.enableAll();
     ray.far = 29;
@@ -474,7 +507,7 @@ try {
       ray.set(origin, heel.sub(origin).normalize());
       return ray.intersectObject(ship.ext.hull, true).length > 0;
     });
-  });
+  }, [CHASE_MOUNT_Y, CHASE_MOUNT_Z]);
   assert.ok(closedHeel, 'both lower transom corners cover the background from the chase camera');
   assert.deepEqual(errors,[]);
   console.log('PASS: printed atlas, live displays, seat, cassette, lockers, lamps, wings, louvers, lifts, ramp door, trailing gear and boarding route');

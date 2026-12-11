@@ -14,6 +14,7 @@
 
 import * as THREE from 'three';
 import { clamp, smoothstep } from './noise.js';
+import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from './halcyon/ship/ships/halcyon.js';
 
 export const TERRAIN_FOLLOW_CONFIG = {
   // --- cushion ---------------------------------------------------------
@@ -107,12 +108,11 @@ export function speedCeilingDrag(speed, ceiling, dt) {
   return Math.max(ceiling, speed - decel * dt);
 }
 
-// Hull keel points in the navigation (camera) frame. The chase formation puts
-// the hull 41 m ahead of and 6.2 m below the camera (effects.js); the cockpit
-// eye sits at (0, 2.54, -7.42) in the hull. Keel is 2.26 m below hull origin.
+// Hull keel points in the navigation (camera) frame. Mirror the neutral flight
+// formation in effects.js and the fixed cockpit eye relative to the hull.
 const KEEL_Y = -2.26;
 const HULL_KEEL_Z = [-18, 0, 18];
-const CHASE_HULL = new THREE.Vector3(0, -6.2, -41);
+const CHASE_HULL = new THREE.Vector3(0, -CHASE_MOUNT_Y, -CHASE_MOUNT_Z);
 const COCKPIT_HULL = new THREE.Vector3(0, -2.54, 7.42);
 
 const _pos = new THREE.Vector3();

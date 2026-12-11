@@ -8,6 +8,7 @@
 //   08:    real cockpit first-person pilot view looking out
 //   09-12: all four operational states (parked, hover, atmosphere, vacuum)
 //   --shape-review adds a close chase and a terrain-level view 3 m from the shoulder.
+//   --with-hud also captures the three flight views with instruments visible.
 //
 // Runs on system Chrome with WebGPU by default, records full per-shot engine
 // state and screen-space framing checks to <out>/status.json, and generates
@@ -297,6 +298,9 @@ async function installRuntimeHelpers(page) {
         horizon: true,
         pitch: pitchRad,
       });
+      // Teleport bypasses the takeoff sequence that normally seals the door.
+      // A ground review may have left it open in the preceding shot.
+      NMS._internals.shipView.closeRamp();
       NMS.setLocalSunAltitude(0, sunDeg);
       // Re-aim heading cleanly relative to the updated local sun vector.
       const upLocal = dirVec.clone();
@@ -460,6 +464,7 @@ async function recordFlightCycle(page, site, outDir) {
 
 async function captureShot(page, rawDir, scene, {
   settleMs = 2000,
+  hudSheet = null,
   framingApplicable = true,
   extraInfo = {},
   warnings = [],
@@ -470,8 +475,10 @@ async function captureShot(page, rawDir, scene, {
     : scene.index === 10 ? 'hover' : [1, 2, 11, 13, 15, 16].includes(scene.index) ? 'atmosphere' : 'parked';
   await page.waitForFunction(mode => {
     const s = NMS._internals.ship;
-    const target = mode === 'atmosphere' ? 0 : mode === 'hover' ? 29 : 46;
+    // Parked wings stay spread in air. Match Ship.updateMotion on airless sites too.
+    const target = s.airDensity <= 0.025 ? 46 : mode === 'hover' ? 10 : 0;
     return s.exteriorMode === mode && Math.abs(s.sweepAngle - target) < 0.1
+      && (mode === 'parked' || mode === 'hover' || s.rampT < 0.01)
       && Math.abs(s.radiatorOpen - Number(mode === 'vacuum')) < 0.01
       && Math.abs(s.liftOpen - Number(mode === 'hover')) < 0.01;
   }, expectedMode, { timeout: 30000 });
@@ -488,6 +495,14 @@ async function captureShot(page, rawDir, scene, {
   }
   const outPath = path.join(rawDir, `${scene.id}.png`);
   await page.screenshot({ path: outPath });
+  if (hudSheet) {
+    await hudSheet.evaluate(style => { style.disabled = true; });
+    try {
+      await page.screenshot({ path: path.join(rawDir, `${scene.id}-hud.png`) });
+    } finally {
+      await hudSheet.evaluate(style => { style.disabled = false; });
+    }
+  }
 
   const telemetry = await page.evaluate(({ applicable }) => {
     const stats = NMS.stats();
@@ -617,7 +632,8 @@ export async function runIsobathShots(argv = []) {
     }
     console.log(`Booted on ${bootMeta.backend} (${bootMeta.gpu || 'unknown GPU'}) via ${chromePath}`);
 
-    await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
+    const hideHud = await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
+    const hudSheet = argv.includes('--with-hud') ? hideHud : null;
     await installRuntimeHelpers(page);
 
     // Establish a deterministic flat meadow site on planet 0 once so flight,
@@ -650,6 +666,7 @@ export async function runIsobathShots(argv = []) {
         });
       }, site);
       if (need('01-chase-noon')) await captureShot(page, rawDir, sceneById.get('01-chase-noon'), {
+        hudSheet,
         settleMs: 3200,
         statusShots,
         errors,
@@ -687,6 +704,7 @@ export async function runIsobathShots(argv = []) {
         });
       }, site);
       await captureShot(page, rawDir, sceneById.get('02-chase-sunset'), {
+        hudSheet,
         settleMs: 3200,
         statusShots,
         errors,
@@ -703,6 +721,7 @@ export async function runIsobathShots(argv = []) {
         });
       }, site);
       await captureShot(page, rawDir, sceneById.get('03-chase-space'), {
+        hudSheet,
         settleMs: 3200,
         statusShots,
         errors,
