@@ -9,6 +9,25 @@ import {
   generateBoxMipmaps3D,
 } from '../../src/webgpu/post/wgsl-pass.js';
 
+// Reuse a vegetation uniform buffer across changing footprints and a
+// shorter list. Neither stale components nor padding may survive.
+{
+  const layout = computeUniformLayout([
+    ['count', 'i32'], ['pos', 'array<vec4f, 3>'], ['pressure', 'array<vec4<f32>, 2>'], ['tail', 'f32'],
+  ]);
+  const pos = [new THREE.Vector4(1, 2, 3, 4), new THREE.Vector4(5, 6, 7, 8), [9, 10, 11, 12]];
+  const pressure = new Float32Array([1, 0, 0.5, 1, 2, 3, 4, 5]);
+  const uniforms = { pos: { value: pos }, pressure: { value: pressure }, tail: { value: 42 } };
+  const buffer = packUniforms(layout, uniforms);
+  const f32 = new Float32Array(buffer);
+  assert.deepEqual([...f32.slice(4, 25)], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, ...pressure, 42]);
+  pos.length = 1;
+  pos[0].y = -9;
+  pressure[2] = 0.75;
+  packUniforms(layout, uniforms, { buffer, bytes: new Uint8Array(buffer), f32 });
+  assert.deepEqual([...f32.slice(4, 25)], [1, -9, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, ...pressure, 42]);
+}
+
 // 1. Scalar, vec2, vec3 + trailing scalar packing, vec4, mat3x3f, mat4x4f alignment
 {
   const layout = computeUniformLayout([
