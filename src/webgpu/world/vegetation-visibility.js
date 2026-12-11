@@ -3,10 +3,13 @@ import { previousValues } from './temporal-inputs.js';
 import { VegetationDepth } from './vegetation-depth.js';
 import { vegetationCull, buildVegetationCull } from './vegetation-cull-wgsl.js';
 import { TREE_LOD } from '../../vegetation/tree-lod.js';
+import { GRASS_LOD } from '../../vegetation/grass-lod.js';
+import { coverPhase } from '../../terrain-detail-frame.js';
 
 const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), eye = new THREE.Vector3();
 const limits = { near: [0,85], mid: [85,230], far: [230,850], horizon: [850,4400] };
-const scratch = new Float32Array(48), config = new Uint32Array(scratch.buffer,144,4);
+const scratch = new Float32Array(52), config = new Uint32Array(scratch.buffer,144,4);
+const cover = new THREE.Vector4();
 
 export class VegetationVisibility {
   constructor(device, debug) {
@@ -53,7 +56,7 @@ export class VegetationVisibility {
       b[key+'Revision']=revision;
     };
     upload('cells',field.data,field.revision);
-    upload('soil',field.contact,field.revision);
+    upload('soil',field.contact,field.soilRevision??field.revision);
     upload('boxes',field.boxData,field.boxVersion);
     return b;
   }
@@ -130,7 +133,9 @@ export class VegetationVisibility {
       (cam || eye.set(0,0,0)).toArray(scratch,20);
       if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
       const sphere = mesh.geometry.boundingSphere;
-      scratch[23] = sphere.center.length()+sphere.radius+1;
+      // Static stones cannot sway. A metre of wind padding before
+      // scaling would dwarf even the largest fragment in the litter.
+      scratch[23] = sphere.center.length()+sphere.radius+(kind==='stone' ? 0 : 1);
       let [lo,hi] = mesh.userData.lodRange || limits[kind] || [0,1e15];
       scratch[24] = lo*(shadow ? 0.88 : 0.76);
       scratch[25] = kind === 'horizon' ? 5100 : hi*(shadow && tree ? 0.88 : 1);
@@ -147,20 +152,21 @@ export class VegetationVisibility {
           if (shadow) scratch[25]*=TREE_LOD.shadow;
         }
         if (!tree) {
-          scratch[24]=kind==='grassMid' ? 8 : kind==='grassFar' ? 24 : 0;
-          scratch[25]=kind==='grassNear' ? 8 : kind==='grassMid' ? 24 : 1e15;
-          scratch[24]*=lodScale; scratch[25]*=lodScale;
-          // the broad patches past the planted ring begin where its blades thin out
-          if (kind==='grassWide') { scratch[24]=source.field.inner; scratch[25]=1e15; }
+          scratch[24]=kind==='grassMid' ? GRASS_LOD.near : kind==='grassFar' ? GRASS_LOD.mid : 0;
+          scratch[25]=kind==='grassNear' ? GRASS_LOD.near : kind==='grassMid' ? GRASS_LOD.mid : 1e15;
         }
         scratch[26]=source.density; scratch[27]=source.stride;
         scratch[31]=source.field.boxCount;
         scratch[40]=tree ? mesh.userData.treeHeight/TREE_LOD.ref : 1;
-        scratch[41]=source.field.focalScale||1;
+        scratch[41]=(tree ? source.field.treeFocalScale : source.field.grassScale)||1;
         scratch[42]=source.field.radius;
         // the furthest trees thin out toward the edge of the field (not in a shadow map, which ends short of it)
         scratch[43]=tree && kind==='horizon' && !shadow ? TREE_LOD.thin : 0;
-        scratch.set(mesh.userData.stageScale||[1,1,1,1],44);
+        if (source.kind===0) {
+          scratch[44]=source.field.grassBudget??1;
+          scratch[45]=kind==='grassWide' ? source.field.inner : 0;
+          if (kind==='grassNear') coverPhase(source.field.origin,cover).toArray(scratch,48);
+        } else scratch.set(mesh.userData.stageScale||[1,1,1,1],44);
       }
       scratch.fill(0,32,36);
       if (temporal) {

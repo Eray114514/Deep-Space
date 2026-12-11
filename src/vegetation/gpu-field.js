@@ -2,15 +2,17 @@ import * as THREE from 'three';
 import { Scatter } from '../scatter.js';
 import { FarFlora } from '../farflora.js';
 import { GROW } from '../shaders.js';
-import { SurfaceCells } from './surface-cells.js';
+import { GROVE_GROWTH, SurfaceCells } from './surface-cells.js';
 import { fieldFootprints } from './plant-footprints.js';
 import { vegetationDisturbance } from './disturbance.js';
 import { fieldSpecies } from './field-species.js';
-import { RAIN_KIND } from './tree-species.js';
+import { RAIN_KIND, RAIN_TREES } from './tree-species.js';
 import { VegetationFrame } from '../vegetation-frame.js';
 import { makeRng } from '../rng.js';
 import { buildMeadowPatch, matchMeadowColor, meadowBreed } from './procgen/meadow.js';
 import { TREE_LOD } from './tree-lod.js';
+import { GRASS_LOD, grassReach } from './grass-lod.js';
+import { WoodlandFloor } from './woodland-floor.js';
 
 const delta=new THREE.Vector3();
 const _walkUp=new THREE.Vector3();
@@ -19,7 +21,9 @@ const _segDir=new THREE.Vector3();
 const _segClosest=new THREE.Vector3();
 // how far the cells a level of trees draws from can lie: its far edge, for the tallest tree and the longest lens
 const treeReach=metres=>metres*TREE_LOD.max*1.15+40;
-const reach={near:treeReach(85),mid:treeReach(230),far:treeReach(TREE_LOD.handover),horizon:Infinity,grassNear:16,grassMid:48,grassFar:Infinity,grassWide:Infinity,shrub:Infinity};
+const easeScale=(value,target)=>value==null ? target : value+Math.max(-0.006,Math.min(0.006,target-value));
+const reach={near:treeReach(85),mid:treeReach(230),far:treeReach(TREE_LOD.handover),horizon:Infinity,
+  grassNear:grassReach(GRASS_LOD.near),grassMid:grassReach(GRASS_LOD.mid),grassFar:Infinity,grassWide:Infinity,shrub:Infinity};
 const white=new THREE.Color(1,1,1);
 
 function publish(field,mesh,camera,kind,density,index=0) {
@@ -30,7 +34,21 @@ function publish(field,mesh,camera,kind,density,index=0) {
   source.count=cells*stride*stride; source.density=density;
   // a mesh of rainforest trees has nothing to draw where no cell this near has
   // rainforest in it, nor a temperate one in the heart of a rainforest
-  if (kind===1 && ((index&15)>=RAIN_KIND ? field.rainFirst : field.temperateFirst)>=cells) source.count=0;
+  if (kind===1) {
+    const rain = (index & 15) >= RAIN_KIND;
+    if ((rain ? field.rainFirst : field.temperateFirst) >= cells) source.count=0;
+    else if (tier !== 'horizon') {
+      // Conservative upper envelope of the existing culler, including the
+      // tallest tree, maximum jitter, current zoom and travel since rebase.
+      // The camera range also includes every (shorter) shadow range.
+      const height = (rain ? RAIN_TREES.scale[1] : 1.2) * (1 + GROVE_GROWTH) * 1.12;
+      const scale = THREE.MathUtils.clamp(mesh.userData.treeHeight * height * (field.treeFocalScale || 1) / TREE_LOD.ref,
+        TREE_LOD.min,TREE_LOD.max);
+      const lod = field.treeLodScale || field.lodScale || 1;
+      const extent = camera.distanceTo(field.origin) + mesh.userData.lodRange[1] * lod * scale * 1.15;
+      if (!field.hasTreeGroup(index,cells,density,extent)) source.count=0;
+    }
+  }
   // The resident CPU mesh only describes the vertex layout. Its instance
   // count gates collection; the GPU writes the actual count into indirect args.
   mesh.count=Number(source.count>0);
@@ -43,7 +61,9 @@ export class GpuScatter extends Scatter {
     super(options);
     this.profile=options.profile;
     this.field=new SurfaceCells(false,this.profile.grassReach);
+    this.floor=new WoodlandFloor();
     this.field.lodScale=this.profile.lodScale;
+    this.grassBudget=1;
     this.field.stride=30;
     // Shrubs have their own field and so their own render origin.
     this.shrubField=new SurfaceCells(false,this.profile.shrubReach,true);
@@ -57,6 +77,11 @@ export class GpuScatter extends Scatter {
     this.wideField.contactReach=0;
     this.wideField.inner=this.profile.grassReach*0.8;
     this.wideFrame=new VegetationFrame();
+  }
+
+  clear() {
+    this.floor?.clear();
+    super.clear();
   }
 
   setPlanet(planet) {
@@ -74,7 +99,14 @@ export class GpuScatter extends Scatter {
     this.suspended=alt>700;
     if (this.suspended) { this.hideAll(); return; }
     const f=this.field;
+    // Resolution changes and governor steps must not change the whole meadow
+    // on one frame. Only the distant field is allowed to lose plants.
+    const target=f.lodScale*Math.sqrt(f.focalScale||1);
+    f.grassScale=easeScale(f.grassScale,Math.min(1.6,target));
+    f.grassBudget=easeScale(f.grassBudget,this.grassBudget);
+    this.wideField.grassBudget=f.grassBudget;
     f.update(planet,camera,budget);
+    f.alignGrass(camera,alt);
     fieldFootprints(f);
     if (!this.frame.origin.equals(f.origin)) this.frame.setOrigin(f.origin);
     this.frame.syncInteractions(planet.bodyId||planet.seed);
@@ -149,7 +181,10 @@ export class GpuFarFlora extends FarFlora {
     // for is half the ground the costly levels cover. The scale moves a
     // little a frame, so no tree changes level but through its band.
     const wanted=(f.lodScale||1)*Math.sqrt(this.displayDensity);
-    f.treeLodScale=f.treeLodScale ? f.treeLodScale+Math.max(-0.006,Math.min(0.006,wanted-f.treeLodScale)) : wanted;
+    f.treeLodScale=easeScale(f.treeLodScale,wanted);
+    // Resolution changes affect the lens term as well. The material and
+    // the culler must see the same value throughout the transition.
+    f.treeFocalScale=easeScale(f.treeFocalScale,f.focalScale||1);
     // trees stand in the same valley mist the ground is seen through
     const ground=planet.terrainMaterial?.userData.shader?.uniforms;
     if (ground?.uMistK && ground.uT0) {
@@ -163,7 +198,7 @@ export class GpuFarFlora extends FarFlora {
     this.uniforms.uTreeMist.value.w=sun && far>0
       ? Math.min(1,Math.max(0,1-(f.origin.x*sun.x+f.origin.y*sun.y+f.origin.z*sun.z)/far)) : 0;
     this.uniforms.uTreeOrigin.value.set(f.origin.x,f.origin.y,f.origin.z,planet.R);
-    const lodScale=f.treeLodScale, lens=(f.focalScale||1)/TREE_LOD.ref;
+    const lodScale=f.treeLodScale, lens=f.treeFocalScale/TREE_LOD.ref;
     for (const {tier,meshes} of this.tiers) for (const m of meshes) {
       // the level's reach and the lens, for the material's hand-over (vegetation-visibility.js has the same)
       // ...and how far up its trees the canopy round them stands (an emergent's crown is clear of it)

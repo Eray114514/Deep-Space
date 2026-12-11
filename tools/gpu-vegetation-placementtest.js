@@ -21,6 +21,8 @@ try {
     field.planet={R:100,flora:{trees:{entries:roster}}}; field.origin.set(0,100,0); field.anchor.copy(field.origin);
     field.cells=[{seed:34572311}]; field.distances=[0];
     field.data=new Float32Array([-6,0,-6,0, 12,0,0,0.68, 0,0,12,0.9, 0,0,0,0.83, 0,1,0,0.7, 1,0.57,1,1]);
+    field.cells[0].origin=new T.Vector3(-6,100,-6);
+    field.cells[0].data=field.data;
     new Uint32Array(field.data.buffer)[3]=field.cells[0].seed;
     field.boxData=new Float32Array([1,0,-1,18,1,0,0,1,0,0,1,2]);
     const device=await (await navigator.gpu.requestAdapter()).requestDevice();
@@ -33,7 +35,7 @@ try {
       const b=device.createBuffer({size:data.byteLength,usage:usage|GPUBufferUsage.COPY_DST});
       device.queue.writeBuffer(b,0,data); return b;
     };
-    const p=new Float32Array(48);
+    const p=new Float32Array(52);
     p[0]=p[5]=p[10]=0.03; p[14]=0.5; p[15]=1; p.set([0.03,0.03,0.03,0],16);
     const lanes=field.stride**2;
     p[23]=2; p.set([0,1e6,1,field.stride,1024,1024,0,0],24); p[35]=64;
@@ -41,7 +43,7 @@ try {
     const out=make(new Float32Array(64*16),storage|GPUBufferUsage.COPY_SRC);
     const args=make(new Uint32Array(5),storage|GPUBufferUsage.COPY_SRC);
     const params=make(p,GPUBufferUsage.UNIFORM);
-    const soil=new Float32Array(1+lanes).fill(0.375); soil[0]=1;
+    const soil=new Float32Array(1+Math.max(lanes,49)).fill(0.375); soil[0]=1;
     field.contact=soil; field.cells[0].contact=soil.subarray(1); field.camera=field.origin.clone();
     const buffers=[params,make(field.data,storage),make(field.boxData,storage),make(soil,storage),out,
       make(new Float32Array(192),storage),make(new Float32Array(64),storage),args,make(new Float32Array(1024),storage)];
@@ -49,6 +51,18 @@ try {
     const depth=device.createTexture({size:[1,1],format:'r32float',usage:GPUTextureUsage.TEXTURE_BINDING});
     entries.push({binding:9,resource:depth.createView()});
     const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries});
+    async function readMatrices() {
+      device.queue.writeBuffer(params,0,p); device.queue.writeBuffer(args,0,new Uint32Array(5));
+      const encoder=device.createCommandEncoder(), pass=encoder.beginComputePass();
+      pass.setPipeline(pipeline); pass.setBindGroup(0,group); pass.dispatchWorkgroups(1); pass.end();
+      const read=device.createBuffer({size:out.size+4,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+      encoder.copyBufferToBuffer(out,0,read,0,out.size); encoder.copyBufferToBuffer(args,4,read,out.size,4);
+      device.queue.submit([encoder.finish()]); await read.mapAsync(GPUMapMode.READ);
+      const raw=read.getMappedRange(), drawn=new Uint32Array(raw,out.size)[0];
+      const matrix=new Float32Array(raw,0,drawn*16).slice();
+      read.destroy();
+      return matrix;
+    }
     let maxError=0; const counts=[];
     // The last pass draws every tree of a species with one mesh, as the horizon level does, scaling the younger ones.
     const horizonScale=[0.8,0.5,0.7,0.4];
@@ -75,13 +89,8 @@ try {
         for (const [lo,hi] of split ? [[0,4],[4,1e6]] : [[0,1e6]]) {
         p[24]=lo; p[25]=hi; p.set([1,1,1000,0],40); p.set(horizon ? horizonScale : [1,1,1,1],44);
         p[31]=boxes; new Uint32Array(p.buffer,144,4).set([lanes,1,1,pick]);
-        device.queue.writeBuffer(params,0,p); device.queue.writeBuffer(args,0,new Uint32Array(5));
-        const encoder=device.createCommandEncoder(), pass=encoder.beginComputePass();
-        pass.setPipeline(pipeline); pass.setBindGroup(0,group); pass.dispatchWorkgroups(1); pass.end();
-        const read=device.createBuffer({size:out.size+4,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
-        encoder.copyBufferToBuffer(out,0,read,0,out.size); encoder.copyBufferToBuffer(args,4,read,out.size,4);
-        device.queue.submit([encoder.finish()]); await read.mapAsync(GPUMapMode.READ);
-        const raw=read.getMappedRange(), drawn=new Uint32Array(raw,out.size)[0], matrix=new Float32Array(raw);
+        const matrix=await readMatrices(), drawn=matrix.length/16;
+        if (drawn && !field.hasTreeGroup(pick,1,1)) throw Error('Rejected a populated tree draw');
         for (let i=0;i<drawn;i++) {
           const root=new T.Vector3().fromArray(matrix,i*16+12).add(field.origin);
           const found=expected.findIndex(e=>root.distanceToSquared(e.root)<1e-8);
@@ -91,14 +100,76 @@ try {
           const tall=horizon && stage ? horizonScale[1+stage] : 1;
           maxError=Math.max(maxError,root.distanceTo(plant.root),Math.abs(matrix[i*16+5]-plant.height*tall));
         }
-        total+=drawn; read.destroy();
+        total+=drawn;
         }
         if (expected.length) throw Error('Missing '+expected.length+' roots across LOD owners');
       }
       counts.push(total);
     }
+    // Test the empty-draw filter against GPU selections, including a mixed
+    // wood, a small density and republishing the same cells with new data.
+    const saved=field.data.slice();
+    p[24]=0; p[25]=1e6; p[31]=0;
+    for (const rain of [0,16,32]) {
+      field.data[21]=saved[21]+2*rain;
+      device.queue.writeBuffer(buffers[1],0,field.data);
+      field.revision++;
+      for (const density of [0,0.12,1]) {
+        p[26]=density;
+        for (let kind=0;kind<7;kind++) for (let stage=0;stage<3;stage++) {
+          const pick=kind|(16<<stage);
+          new Uint32Array(p.buffer,144,4).set([lanes,1,1,pick]);
+          const matrix=await readMatrices(), drawn=matrix.length>0;
+          if (drawn!==field.hasTreeGroup(pick,1,density)) throw Error('Wrong tree mask '+[rain,density,kind,stage]);
+          for (let j=0;j<matrix.length;j+=16) {
+            const root=new T.Vector3().fromArray(matrix,j+12);
+            if (!field.hasTreeGroup(pick,1,density,root.length())) throw Error('Distance bound lost a planted tree');
+          }
+        }
+      }
+    }
+    field.data.set(saved); device.queue.writeBuffer(buffers[1],0,field.data);
+    field.revision++;
+    // Grass owns each root exactly once, even mid-morph and at minimum
+    // adaptive quality. Check the packed morph against the actual eye distance.
+    const {GRASS_LOD:lod}=await import('/src/vegetation/grass-lod.js');
+    field.wood=false; field.boxCount=0; p[31]=0;
+    new Uint32Array(p.buffer,144,4).set([lanes,0,1,0]);
+    const grass=field.nearby(field.origin,20,0,1);
+    const wear=new Map();
+    const transitions=[0,0];
+    for (const [eye,scale,budget] of [[1.7,0.3,0.52],[7,0.3,1],[10,1,1],[21,1,1],[32,1.8,1],[48,1.8,1]]) {
+      p[21]=eye;
+      p.set([1,scale,1000,0,budget,0,0,0],40);
+      const expected=grass.slice();
+      const limits=[0,lod.near,lod.mid,1e15];
+      for (let level=0;level<3;level++) {
+        p[24]=limits[level]; p[25]=limits[level+1];
+        const matrices=await readMatrices();
+        for (let i=0;i<matrices.length;i+=16) {
+          const root=new T.Vector3().fromArray(matrices,i+12).add(field.origin);
+          const found=expected.findIndex(e=>root.distanceToSquared(e.root)<1e-8);
+          if (found<0) throw Error('Duplicate or unexpected grass patch');
+          const [plant]=expected.splice(found,1);
+          const cover=matrices[i+7];
+          if (level===0) {
+            if (!(cover>=0 && cover<=1) || (wear.has(plant.id) && wear.get(plant.id)!==cover)) throw Error('Moving ground cover');
+            wear.set(plant.id,cover);
+          } else if (cover!==0) throw Error('Ground detail on distant grass');
+          const d=root.distanceTo(new T.Vector3(0,100+eye,0));
+          const relative=d/(T.MathUtils.clamp(Math.sqrt(plant.width)*scale,lod.min,lod.max)
+            *(1+(plant.variation-0.5)*2*lod.jitter));
+          if (relative<limits[level] || relative>=limits[level+1]) throw Error('Wrong grass LOD');
+          const morph=T.MathUtils.smoothstep(relative/limits[level+1],lod.band,1);
+          if (Math.abs(matrices[i+3]-morph)>1e-4 || matrices[i+11]>1e-4) throw Error('Wrong grass morph or thinning');
+          if (morph>0 && morph<1) transitions[level]++;
+        }
+      }
+      if (expected.length) throw Error('Grass disappeared inside the protected field');
+    }
+    if (new Set(wear.values()).size<3) throw Error('Uniform ground cover');
     const error=await device.popErrorScope(); device.destroy();
-    return {counts,maxError,error:error?.message};
+    return {counts,maxError,transitions,error:error?.message};
   });
   assert.ifError(result.error);
   assert.ok(result.counts[0]>result.counts[1] && result.counts[1]>0);
@@ -106,5 +177,6 @@ try {
   assert.equal(result.counts[0],result.counts[3]);
   assert.equal(result.counts[0],result.counts[4]);
   assert.ok(result.maxError<0.0001);
+  assert.ok(result.transitions.every(n=>n>0));
   console.log('PASS: seeded roots, species, stage, individual, scale and exclusion on deployment and recall',result);
 } finally { await browser.close(); server.close(); }

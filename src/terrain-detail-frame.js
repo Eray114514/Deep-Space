@@ -25,6 +25,22 @@ export function terrainDetailDomains(scale1 = 1 / 26, scale2 = 1 / 3.2) {
 export const SCAN_SCALES = [1 / 2.4, 1 / 10.5, 1 / 18, 1 / 72];   // near, near-wide, aerial, aerial-wide
 const CHART_CELLS = 48;
 
+// Radians per metre in body space. The plant field and the terrain use
+// different floating origins. Reduce their phases before converting to f32
+// so the drift of dry leaves stays on the same soil across either rebase.
+export const COVER_WAVES = [
+  [1.32, -0.81, -1.67], [2.41, 2.73, 1.21],
+  [-3.88, 1.73, -2.95], [5.93, 4.63, -3.41],
+];
+
+export function coverPhase(origin, out) {
+  for (let i = 0; i < COVER_WAVES.length; i++) {
+    const [x, y, z] = COVER_WAVES[i];
+    out.setComponent(i, (origin.x * x + origin.y * y + origin.z * z) % (2 * Math.PI));
+  }
+  return out;
+}
+
 /**
  * Chart for a body-local position: `frame` gets columns T, B, N; `phases` one
  * (u, v, w, scale) per scale, the eye's position within its tile; `tiles` the
@@ -79,6 +95,7 @@ export function bindTerrainDetailFrame(material, planet, domains) {
   const uniforms = {
     uTerrainViewToLocal: frame.linear,
     uTerrainDomains: { value: domains.map(() => new THREE.Vector4()) },
+    uCoverPhase: { value: new THREE.Vector4() },
     uScanFrame: { value: new THREE.Matrix3() },
     uScanPhase: { value: SCAN_SCALES.map(() => new THREE.Vector4()) },
     uScanTile: { value: SCAN_SCALES.map(() => new THREE.Vector4()) },
@@ -90,6 +107,8 @@ export function bindTerrainDetailFrame(material, planet, domains) {
     // Common to all chunks: no per-object StandardMaterial uniform upload.
     // Actual draw camera includes cockpit offsets, remote views and rotation.
     if (!frame.sync(camera)) return;
+    coverPhase(frame.origin, uniforms.uCoverPhase.value);
+    material.userData.wgslWorld?.syncFloor?.(frame.origin);
     for (let index = 0; index < domains.length; index++) {
       const domain = domains[index];
       terrainDetailPhase(domain, frame.origin, phase);

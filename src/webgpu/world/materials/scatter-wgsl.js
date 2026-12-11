@@ -13,7 +13,8 @@
 // Translation notes:
 // - Every scatter mesh is a THREE.InstancedMesh with instanceColor (scatter.js
 //   calls setColorAt on each). Geometry inputs: card = position, normal, uv,
-//   color; leaf = position, normal, color. The renderer appends instanceMatrix
+//   color; leaf = position, normal, color, plus the same three attributes for
+//   the next shape where a meadow level reduces. The renderer appends instanceMatrix
 //   (4 x vec4f) after them and, for `vsColor`, instanceColor as the next
 //   location. `vs` (no instance colour) multiplies by 1.0, i.e. the program
 //   without USE_INSTANCING_COLOR.
@@ -32,7 +33,7 @@
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
-import { DISTURBANCE_CAP, SCAR_CAP } from '../../../vegetation/disturbance.js';
+import { DISTURBANCE_CAP, SCAR_CAP, scarSpan } from '../../../vegetation/disturbance.js';
 import { SURFACE_INTERACTION_CAP } from '../../../surface-interaction.js';
 import { LAMBERT_PARS_WGSL, DISTURBANCE_WGSL } from './farflora-wgsl.js';
 
@@ -56,11 +57,13 @@ const SCATTER_LAYOUT = [
   ['uScatterCam', 'vec3f'],
   ['uScatterFade', 'vec2f'],
   ['uScatterBlend', 'vec2f'],
+  ['uTuftFill', 'vec4f'],
   ['uFoliageSunDir', 'vec3f'],
   ['uFoliageSunRadiance', 'vec3f'],
   ['uFoliageSkyFill', 'vec3f'],
+  ['uScarCount', 'i32'],
   ['uBendPos', `array<vec4f, ${SURFACE_INTERACTION_CAP}>`],
-  ['uBendData', `array<vec4f, ${SURFACE_INTERACTION_CAP}>`],
+  ['uPressure', `array<vec4f, ${Math.ceil(SURFACE_INTERACTION_CAP / 4)}>`],
   ['uDistPos', `array<vec4f, ${DISTURBANCE_CAP}>`],
   ['uDistData', `array<vec4f, ${DISTURBANCE_CAP}>`],
   ['uDistFwd', `array<vec4f, ${DISTURBANCE_CAP}>`],
@@ -76,16 +79,23 @@ const PATCH_UNIFORM_KEYS = [
 const codeCache = new Map();
 
 /** card: shrub (atlas map, alpha test, shadow caster); leaf: grass. */
-export function buildScatterWGSL(card) {
-  const cached = codeCache.get(card);
+export function buildScatterWGSL(card, morph = false) {
+  const key = morph ? 'meadow' : card ? 'card' : 'leaf';
+  const cached = codeCache.get(key);
   if (cached) return cached;
 
   const uvInput = card ? '\n  @location(2) uv: vec2f,' : '';
   const colorLoc = card ? 3 : 2;
-  const m0 = colorLoc + 1;
+  const m0 = colorLoc + 1 + (morph ? 3 : 0);
+  const targets = morph ? `
+  @location(3) lodPosition: vec4f,
+  @location(4) lodNormal: vec4f,
+  @location(5) lodColor: vec3f,` : '';
+  const vertexArgs = morph
+    ? 'meadowPosition(position, lodPosition, im0.w, im1), mix(normal, lodNormal.xyz, im0.w), lodNormal.w, mix(color, lodColor, im0.w)'
+    : card ? 'position, normal, uv, color' : 'position, normal, color';
   const matrixInputs = [0, 1, 2, 3].map((i) => `  @location(${m0 + i}) im${i}: vec4f,`).join('\n');
-  const uvArg = card ? 'uv, ' : '';
-  const uvParam = card ? 'uv: vec2f, ' : '';
+  const uvParam = card ? 'uv: vec2f, ' : morph ? 'leafCode: f32, ' : '';
 
   const shadowCode = card ? /* wgsl */`
 struct ShadowVOut {
@@ -145,7 +155,7 @@ fn evalScatterDist(ip: vec3f, upW: vec3f, r: f32, baseFall: f32, isCard: bool) -
   res.rampPush = vec3f(0.0);
   res.liveBlast = 0.0;
 
-  for (var i = 0; i < ${SCAR_CAP}; i++) {
+  for (var i = 0; i < U.uScarCount; i++) {
     let fell = U.uDistData[i].x;
     let blast = U.uDistData[i].y;
     let age = U.uDistData[i].z;
@@ -238,7 +248,7 @@ fn evalScatterDist(ip: vec3f, upW: vec3f, r: f32, baseFall: f32, isCard: bool) -
 fn plantBend(position: vec3f, rest: vec3f, instanceMatrix: mat4x4f, sd: ScatterDist) -> vec3f {
   if (sd.angle < 1e-4 && sd.padFlatten < 1e-4) { return position; }
   let ip = instanceMatrix[3].xyz;
-  let r = fract((ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47) * 0.137);
+  let r = fract((ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47 + U.uWindPhase.x) * 0.159154943);
   let sx = max(length(instanceMatrix[0].xyz), 1e-4);
   let sy = max(length(instanceMatrix[1].xyz), 1e-4);
   let sz = max(length(instanceMatrix[2].xyz), 1e-4);
@@ -286,7 +296,9 @@ ${card ? `  // Shrubs and scanned ground plants: progressive height-curved bend 
 //   z: arriving, 1 just set down in plain sight .. 0 settled.
 fn scatterKeep(instanceMatrix: mat4x4f, own: vec3f) -> vec3f {
   let ip = instanceMatrix[3].xyz;
-  let grain = fract((ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47 + U.uWindPhase.x) * 0.271) - 0.5;
+  // uWindPhase.x wraps at 2 pi on render-origin changes. Keep each plant's
+  // handover distance fixed when the field recentres under a walking player.
+  let grain = fract((ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47 + U.uWindPhase.x) * 0.159154943) - 0.5;
   let sDist = distance(ip, U.uScatterCam);
   var keep = vec3f(1.0, 1.0, clamp(own.z, 0.0, 1.0));
   if (own.y > 0.0) { keep.x = smoothstep(own.x, own.y, sDist + grain * (own.y - own.x) * 0.48); }
@@ -309,8 +321,9 @@ fn windSway(position: vec3f, instanceMatrix: mat4x4f) -> vec3f {
     transformed *= U.uGrow;
     let ip = instanceMatrix[3].xyz;
     let ph = ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47;
-    let sd = evalScatterDist(ip, normalize(instanceMatrix[1].xyz), fract(ph * 0.137), ${card ? '1.18' : '0.92'}, ${card ? 'true' : 'false'});
-    let k = U.uSway * max(transformed.y, 0.0) * (U.uWind.z * (1.0 - sd.padFlatten * 0.88) + sd.liveBlast * 1.45);
+    let sd = evalScatterDist(ip, normalize(instanceMatrix[1].xyz), fract((ph + U.uWindPhase.x) * 0.159154943), ${card ? '1.18' : '0.92'}, ${card ? 'true' : 'false'});
+    let h = max(transformed.y, 0.0);
+    let k = U.uSway * h * (U.uWind.z * (1.0 - sd.padFlatten * 0.88) + sd.liveBlast * 1.45);
     let gustEnvelope = 1.0 + U.uWind.w
       * (0.52 + 0.48 * sin(U.uTime * 0.23 + ph * 0.11 + U.uWindPhase.w));
     let along = (0.56 * sin(U.uTime * 0.82 + ph + U.uWindPhase.x)
@@ -318,14 +331,17 @@ fn windSway(position: vec3f, instanceMatrix: mat4x4f) -> vec3f {
       + 0.08 * sin(U.uTime * 7.6 + ph * 2.31 + U.uWindFlutterPhase)) * gustEnvelope
       + 0.34 * U.uWind.z;
     let across = 0.13 * sin(U.uTime * 3.4 + ph * 0.73 + U.uWindPhase.z) * gustEnvelope;
-    transformed.x += (U.uWind.x * along - U.uWind.y * across) * k;
-    transformed.z += (U.uWind.y * along + U.uWind.x * across) * k;
+    ${card ? 'let flex = k;' : `// Anchor the stem and let the tip lag a gust. All three meadow
+    // levels evaluate the same field on the already morphed positions.
+    let flex = k * (0.27 + 1.14 * smoothstep(0.0, 0.37, h));`}
+    transformed.x += (U.uWind.x * along - U.uWind.y * across) * flex;
+    transformed.z += (U.uWind.y * along + U.uWind.x * across) * flex;
     var pressure = 0.0;
     for (var i = 0; i < ${SURFACE_INTERACTION_CAP}; i++) {
+      let strength = U.uPressure[i / 4][i % 4];
+      if (strength <= 0.0) { continue; }
       let d = distance(ip, U.uBendPos[i].xyz);
-      let recovery = exp(-U.uBendData[i].x);
-      pressure = max(pressure, (1.0 - smoothstep(0.0, U.uBendPos[i].w, d))
-        * U.uBendData[i].y * recovery);
+      pressure = max(pressure, (1.0 - smoothstep(0.0, U.uBendPos[i].w, d)) * strength);
     }
     let tip = smoothstep(0.0, 0.65, max(transformed.y, 0.0));
     transformed.x += sin(ph + U.uWindPhase.x) * pressure * tip * 0.7;
@@ -352,15 +368,36 @@ struct VOut {
   @location(4) vColor: vec4f,
   @location(5) vFoliageTip: f32,
   @location(6) vFoliageViewDir: vec3f,
-${card ? '  @location(7) vMapUv: vec2f,' : ''}
+${card || morph ? '  @location(7) vMapUv: vec2f,' : ''}
   @location(8) vScatterKeep: vec3f,
 }
+
+${morph ? `// im1.w carries the local wear of this patch. A runner grows in
+// sheltered grass, dry stems collect in openings. Neither grows waist-high
+// with the main canopy. Their endpoint is always the same point at the root.
+fn meadowPosition(p: vec3f, endpoint: vec4f, morph: f32, up: vec4f) -> vec3f {
+  if (endpoint.w == 0.0) { return mix(p, endpoint.xyz, morph); }
+  if (endpoint.w == 2.0) {
+    // The rosette occupies the exposed shelf even where the neighbouring
+    // grass is cropped close. Keep its relief independent of grass height.
+    let size = mix(0.82, 1.17, up.w);
+    let leaf = mix(endpoint.xyz, p, (1.0 - morph) * size);
+    return vec3f(leaf.x, leaf.y * (0.89 / max(0.35, length(up.xyz))), leaf.z);
+  }
+  let wear = select(up.w, 1.0 - up.w, endpoint.w > 0.0);
+  let t = abs(endpoint.w);
+  let spread = smoothstep(t - 0.16, t + 0.16, wear);
+  let local = mix(endpoint.xyz, p, (1.0 - morph) * spread);
+  return vec3f(local.x, local.y * (0.72 / max(0.35, length(up.xyz))), local.z);
+}` : ''}
 
 fn scatterVertex(position: vec3f, normal: vec3f, ${uvParam}color: vec3f, placed: mat4x4f, instanceColor: vec3f) -> VOut {
   var out: VOut;
   let instanceMatrix = mat4x4f(vec4f(placed[0].xyz, 0.0), vec4f(placed[1].xyz, 0.0), vec4f(placed[2].xyz, 0.0), placed[3]);
-  out.vScatterKeep = scatterKeep(instanceMatrix, vec3f(placed[0].w, placed[1].w, placed[2].w));
+  out.vScatterKeep = ${card ? 'scatterKeep(instanceMatrix, vec3f(placed[0].w, placed[1].w, placed[2].w))' : 'vec3f(1.0, 1.0, placed[2].w)'};
 ${card ? '  out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;' : ''}
+${morph ? `  let row = floor(leafCode / 256.0);
+  out.vMapUv = (vec2f(leafCode - row * 256.0, row) - vec2f(127.0, 1.0)) / 127.0;` : ''}
   out.vColor = vec4f(1.0);
   out.vColor = vec4f(out.vColor.rgb * color, out.vColor.a);
   out.vColor = vec4f(out.vColor.rgb * instanceColor.rgb, out.vColor.a);
@@ -397,20 +434,20 @@ ${card ? '  out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;' : ''}
 @vertex fn vs(
   @location(0) position: vec3f,
   @location(1) normal: vec3f,${uvInput}
-  @location(${colorLoc}) color: vec3f,
+  @location(${colorLoc}) color: vec3f,${targets}
 ${matrixInputs}
 ) -> VOut {
-  return scatterVertex(position, normal, ${uvArg}color, mat4x4f(im0, im1, im2, im3), vec3f(1.0));
+  return scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), vec3f(1.0));
 }
 
 @vertex fn vsColor(
   @location(0) position: vec3f,
   @location(1) normal: vec3f,${uvInput}
-  @location(${colorLoc}) color: vec3f,
+  @location(${colorLoc}) color: vec3f,${targets}
 ${matrixInputs}
   @location(${m0 + 4}) instanceColor: vec3f,
 ) -> VOut {
-  return scatterVertex(position, normal, ${uvArg}color, mat4x4f(im0, im1, im2, im3), instanceColor);
+  return scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), instanceColor);
 }
 
 @fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
@@ -423,8 +460,24 @@ ${matrixInputs}
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   let totalEmissiveRadiance = U.emissive;
 ${card ? `  let sampledDiffuseColor = textureSample(mapTex, mapSampler, in.vMapUv);
-  diffuseColor *= sampledDiffuseColor;` : ''}
+  diffuseColor *= vec4f(mix(sampledDiffuseColor.rgb, U.uTuftFill.rgb, U.uTuftFill.a), sampledDiffuseColor.a);` : ''}
   diffuseColor *= in.vColor;
+${morph ? `  // Evaluate fine venation only while resolvable. Measure the footprint
+  // before branching so derivatives stay uniform at the leaf silhouette.
+  let uv = in.vMapUv;
+  let footprint = fwidth(uv);
+  if (uv.y >= 0.0 && in.vFogDepth < 6.0) {
+    let x = abs(uv.x);
+    let rib = 1.0 - smoothstep(0.015, 0.052 + footprint.x, x);
+    let run = uv.y * 6.8 - x * (1.43 - 0.52 * uv.y) - x * x * 0.26;
+    let vein = 1.0 - smoothstep(0.012, 0.095, abs(fract(run + 0.5) - 0.5));
+    let detail = 1.0 - smoothstep(2.2, 6.0, in.vFogDepth);
+    let mid = rib * (1.0 - smoothstep(0.08, 0.48, footprint.x));
+    let side = vein * (1.0 - smoothstep(0.018, 0.09, footprint.y)) * (1.0 - x);
+    let tint = vec3f(0.83, 0.91, 0.86) + vec3f(0.40, 0.35, 0.19) * (mid + 0.55 * side)
+      + vec3f(0.28, 0.19, 0.10) * smoothstep(0.63, 1.0, x);
+    diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), tint, detail), diffuseColor.a);
+  }` : ''}
 ${card ? '  if (diffuseColor.a < U.alphaTest) { discard; }' : ''}
   var specularStrength: f32;
   specularStrength = 1.0;
@@ -443,6 +496,7 @@ ${card ? '  if (diffuseColor.a < U.alphaTest) { discard; }' : ''}
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
   let geometryClearcoatNormal = vec3f(0.0);
   var directLight: IncidentLight;
+  ${card ? '' : 'var sunShadow = 1.0;'}
   for (var i = 0u; i < lights.numPointLights; i++) {
     let pointLight = lights.pointLights[i];
     directLight = getPointLightInfo(pointLight, geometryPosition);
@@ -453,9 +507,11 @@ ${card ? '  if (diffuseColor.a < U.alphaTest) { discard; }' : ''}
     directLight = getDirectionalLightInfo(directionalLight);
     if (i < lights.numDirectionalShadows) {
       let directionalLightShadow = lights.directionalLightShadows[0];
-      directLight.color *= select(1.0, getShadow(directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity,
+      let visibility = select(1.0, getShadow(directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity,
         directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, in.vDirectionalShadowCoord0, fragCoordGL(in.position)),
         directLight.visible && object.receiveShadow > 0.5);
+      directLight.color *= visibility;
+      ${card ? '' : 'if (i == 0u) { sunShadow = visibility; }'}
     }
     RE_Direct_Lambert(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   }
@@ -475,9 +531,12 @@ ${card ? '  if (diffuseColor.a < U.alphaTest) { discard; }' : ''}
     // Shadow-respecting threshold tuned for grazing 4-deg golden hour sunlight
     let directLuma = dot(reflectedLight.directDiffuse, vec3f(0.2126, 0.7152, 0.0722));
     let sunVis = smoothstep(0.0003, 0.010, directLuma);
-    let sssTint = max(diffuseColor.rgb, vec3f(0.055, 0.085, 0.018)) * vec3f(1.55, 1.32, 0.44);
+    // A transmission floor helps scanned leaf cards, but would light the
+    // shaded bases of the meadow blades and the creases in fallen leaves.
+    let sssTint = ${card ? 'max(diffuseColor.rgb, vec3f(0.055, 0.085, 0.018))' : 'diffuseColor.rgb'} * vec3f(1.55, 1.32, 0.44);
     reflectedLight.directDiffuse += sssTint * U.uFoliageSunRadiance
-      * (0.20 + 1.15 * backScatter) * tipW * mix(0.24, 1.0, sunVis);
+      * ${card ? '(0.20 + 1.15 * backScatter) * tipW * mix(0.24, 1.0, sunVis)' :
+        '(0.17 + 1.38 * backScatter) * tipW * mix(0.56, 1.0, sunVis) * sunShadow'};
   }
   let outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;
   diffuseColor.a = 1.0;
@@ -490,7 +549,7 @@ ${card ? '  if (diffuseColor.a < U.alphaTest) { discard; }' : ''}
 }
 ${shadowCode}`;
 
-  codeCache.set(card, code);
+  codeCache.set(key, code);
   return code;
 }
 
@@ -501,15 +560,29 @@ const identityMat3 = new THREE.Matrix3();
  * shrub and grass LODs) through the WGSL world renderer. The variant follows
  * material.map, exactly like the patch's program key (card / leaf).
  */
-export function portScatter(material) {
+export function portScatter(material, beforeBind = null) {
   if (!material?.isMeshLambertMaterial) return material;
   const card = Boolean(material.map);
+  const morph = !card && material.userData.meadowMorph;
   const emissive = new THREE.Color();
+  const pressure = new Float32Array(4 * Math.ceil(SURFACE_INTERACTION_CAP / 4));
   const uniforms = {
+    uScarCount: { get value() { return scarSpan(uniforms.uDistData?.value); } },
+    // Footfall recovery is uniform across all plants, including the previous
+    // view used for motion vectors. Only its spatial falloff varies.
+    uPressure: { get value() {
+      const data = uniforms.uBendData?.value;
+      for (let i = 0; i < pressure.length; i++) {
+        const d = data?.[i];
+        pressure[i] = d?.y ? d.y * Math.exp(-d.x) : 0;
+      }
+      return pressure;
+    } },
     diffuse: { get value() { return material.color; } },
     opacity: { get value() { return material.opacity; } },
     emissive: { get value() { return emissive.copy(material.emissive).multiplyScalar(material.emissiveIntensity); } },
     alphaTest: { get value() { return material.alphaTest; } },
+    uTuftFill: { value: material.userData.tuftFill || new THREE.Vector4(0, 0, 0, 0) },
     fog: { get value() { return material.fog ? 1 : 0; } },
     mapTransform: {
       get value() {
@@ -523,12 +596,14 @@ export function portScatter(material) {
   };
 
   material.userData.wgslWorld = {
-    code: buildScatterWGSL(card),
+    code: buildScatterWGSL(card, morph),
+    beforeBind,
     layout: SCATTER_LAYOUT,
     uniforms,
     attributes: card
       ? [['position', 'vec3f'], ['normal', 'vec3f'], ['uv', 'vec2f'], ['color', 'vec3f']]
-      : [['position', 'vec3f'], ['normal', 'vec3f'], ['color', 'vec3f']],
+      : [['position', 'vec3f'], ['normal', 'vec3f'], ['color', 'vec3f'],
+        ...(morph ? [['lodPosition', 'vec4f'], ['lodNormal', 'vec4f'], ['lodColor', 'vec3f']] : [])],
     instanceVertex: 'vs',
     instanceColorVertex: 'vsColor',
     textures: card

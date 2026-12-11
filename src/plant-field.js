@@ -50,8 +50,8 @@ const DRAWN = [
   { id: 'bracken_fern', near: 13, far: 95, sway: 0.05, shade: 1, tone: 0.66, pull: 0.3 },
   { id: 'leather_fern', near: 10, mid: 24, far: 60, sway: 0.04, shade: 0, tone: 0.6, pull: 0.3 },
   { id: 'leafy_weeds', near: 9, far: 40, sway: 0.02, shade: 0, tone: 1.0, pull: 0.4 },
-  { id: 'grass_clumps', near: 10, far: 55, sway: 0.07, shade: 0, tone: 0.9, pull: 0.5 },
-  { id: 'tundra_grass', near: 9, far: 60, sway: 0.07, shade: 0, tone: 1.15, pull: 0 },
+  { id: 'grass_clumps', near: 10, far: 55, sway: 0.07, shade: 0, tone: 0.9, pull: 0.5, fill: 0.42 },
+  { id: 'tundra_grass', near: 9, far: 60, sway: 0.07, shade: 0, tone: 1.15, pull: 0, fill: 0.32 },
   { id: 'field_poppy', near: 8, far: 120, sway: 0.08, shade: 0, gain: 2.1 },
   { id: 'white_windflower', near: 8, far: 100, sway: 0.07, shade: 0, gain: 2.0 },
   { id: 'money_plant', near: 8, far: 40, sway: 0.02, shade: 0, tone: 0.74, pull: 0.3 },
@@ -138,13 +138,38 @@ const WHITE = [1, 1, 1];
 const CELL = 16;             // metres across a cell of plants
 const GRID = 4;              // the ground under a cell is sampled on a grid this many squares across
 const STEP = 1.5;            // the walker goes this far before the plants are handed out again
-const PAST = 3.5;            // a level is kept this far past where it has shrunk to nothing: the step, and the ragged edge of the shrinking
+// scatterKeep offsets either end by up to 24% of the band. Submit both
+// levels over that whole interval, plus the distance between assignments.
+const margin = (band) => (band[1] - band[0]) * 0.24 + STEP + 0.5;
 const SHOW_BELOW = 150;      // metres above the ground: higher than this none can be made out
 const CAPACITY = [700, 2600, 9000];   // plants one variant can show at once: near mesh, mid mesh, pictures
 const ARRIVE_MS = 700;       // a cell made late, in plain sight, comes in through the screen's grain over this long
 const LEAD_S = 0.8;          // cells are made about where the eye will be this many seconds on
 const LATE_MS = 3.2;         // what a frame may spend on cells that should already be there
 const EXACT_WITHIN = 24;     // no plant waits to come nearer than this before it is set on the ground under its own root
+const RECORD = 14;
+
+// Keep the same posture at every level, including the cached distant cards.
+// The two lateral scales are reciprocal, preserving the crown's footprint.
+export function plantAxes(out, at, east, north, up, yaw, size, height, spread, lean) {
+  const c = Math.cos(yaw), s = Math.sin(yaw), ct = Math.cos(lean), st = Math.sin(lean);
+  for (let k = 0; k < 3; k++) {
+    const e = east.getComponent(k), n = north.getComponent(k), u = up.getComponent(k);
+    const side = e * c + n * s;
+    out[at + k] = (side * ct - u * st) * (size * spread);
+    out[at + 3 + k] = (u * ct + side * st) * (size * height);
+    out[at + 6 + k] = (n * c - e * s) * (size / spread);
+  }
+}
+
+function writeAxes(m, at, axes, i, growth) {
+  const k = i * 9;
+  for (let j = 0; j < 3; j++) {
+    m[at + j] = axes[k + j] * growth;
+    m[at + 4 + j] = axes[k + j + 3] * growth;
+    m[at + 8 + j] = axes[k + j + 6] * growth;
+  }
+}
 
 const loader = new GLTFLoader();
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _up = new THREE.Vector3();
@@ -283,14 +308,19 @@ export class PlantField {
         const thick = set.reduce((sum, rule) => sum + (rule.plant === spec.id ? rule.peak : 0), 0);
         // The bands its levels are exchanged over: the near mesh for the next, the middle mesh for the pictures.
         // Each plant's own band is ragged by a quarter of its width either way.
-        const nearBand = [spec.near * 0.78, spec.near], midBand = spec.mid ? [spec.mid * 0.82, spec.mid] : null;
-        const before = (band) => band[0] - (band[1] - band[0]) * 0.24 - STEP - 0.5;
+        // Even on the short performance field, finish each exchange before
+        // the next can start, including the per-plant offset on both edges.
+        const mid = spec.mid && Math.min(spec.mid + 4, far * 0.59);
+        const near = Math.min(spec.near + Math.min(6, spec.near * 0.6), mid ? mid * 0.65 : far * 0.58);
+        const nearBand = [near * 0.69, near], midBand = mid ? [mid * 0.76, mid] : null;
+        const before = (band) => band[0] - margin(band);
+        const after = (band) => band[1] + margin(band);
         // close: within this a plant wants more than its picture.
         // inner, outer: the level after the near mesh, and the pictures after a middle mesh, are handed out from here,
         // a step before the first pixel of them can show.
         // exact: nearer than this its root is set on the ground under it, a few steps before its mesh is wanted
-        const kind = { ...spec, far, asset, materials: [], close: (spec.mid ?? spec.near) + PAST, inner: before(nearBand),
-          exact: Math.min(EXACT_WITHIN, spec.near + PAST + 5),
+        const kind = { ...spec, near, mid, far, asset, materials: [], close: after(midBand ?? nearBand),
+          nearEnd: after(nearBand), inner: before(nearBand), exact: Math.min(EXACT_WITHIN, after(nearBand) + 5),
           outer: midBand ? before(midBand) : 0, nearBand, midBand,
           index: this.kinds.length };
         // From the near mesh outward: the band a level gives way over. The last gives way to nothing: at the
@@ -303,17 +333,35 @@ export class PlantField {
           let material = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide,
             map: last ? asset.far : asset.leaf, alphaTest: last ? 0.3 : 0.38 });
           material = applyWindSway(material, spec.sway, true, frame);
-          webgpuPort('scatter')?.(material);
-          kind.materials.push({ material, mean: (last ? asset.about.farMean : asset.about.mean) || asset.about.mean });
-          return { material, frame };
+          const mean = (last ? asset.about.farMean : asset.about.mean) || asset.about.mean;
+          // The finest scanned stems contain almost black texels. Pull them
+          // toward the opaque texels' own mean, preserving the patch's mean
+          // lightness from mesh to billboard, even at the edge of a dry area.
+          if (spec.fill && mean) material.userData.tuftFill = new THREE.Vector4(...mean, spec.fill);
+          // All variants at this level share the same interaction frame.
+          // Synchronise after the last footstep but only once per material
+          // and pass. A per-mesh hook disables shared bindings in WebGPU.
+          const sync = () => frame.syncInteractions(planet.bodyId || planet.seed);
+          webgpuPort('scatter')?.(material, sync);
+          kind.materials.push({ material, mean });
+          return { material, frame, sync };
         });
         kind.variants = asset.variants.map((geometries, variant) => geometries.map((geometry, level) => {
           // a small variant may have no mid mesh where its kind has one: its last level is its pictures all the same
           const pictures = level === geometries.length - 1;
           const slot = pictures ? 2 : level;      // near, mid, pictures
-          const { material, frame } = materials[pictures ? materials.length - 1 : level];
-          const mesh = new THREE.InstancedMesh(geometry, material, Math.round(CAPACITY[slot] * (slot === 2 ? Math.min(1.5, Math.max(0.35, thick)) : 1)));
+          const { material, frame, sync } = materials[pictures ? materials.length - 1 : level];
+          // A dense colony can fill the enlarged transition band. Reserve
+          // enough instances per variant for the whole disc, including
+          // plants submitted just outside the visible band.
+          const radius = slot === 0 ? kind.nearEnd : kind.close;
+          const capacity = pictures ? CAPACITY[slot] * Math.min(1.5, Math.max(0.35, thick))
+            : Math.max(CAPACITY[slot], 1.3 * Math.PI * radius * radius * thick / asset.variants.length);
+          const mesh = new THREE.InstancedMesh(geometry, material, Math.ceil(capacity));
           mesh.name = `plant:${spec.id}:${variant}:${level}`;
+          // CPU owns placement and the two overlapping handover bands.
+          // Cull each scan independently in the colour view and each cascade.
+          mesh.userData.vegetationKind = 'understory';
           mesh.count = 0;
           mesh.frustumCulled = false;
           mesh.castShadow = !pictures && level < spec.shade;
@@ -324,9 +372,10 @@ export class PlantField {
           // the shadow of a plant sways and lies down as the plant does
           mesh.customDepthMaterial = applyWindSway(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking,
             map: material.map, alphaTest: material.alphaTest, side: THREE.DoubleSide }), spec.sway, true, frame);
-          const sync = () => frame.syncInteractions(planet.bodyId || planet.seed);
-          mesh.onBeforeRender = sync;
-          mesh.onBeforeShadow = sync;
+          if (!material.userData.wgslWorld?.beforeBind) {
+            mesh.onBeforeRender = sync;
+            mesh.onBeforeShadow = sync;
+          }
           mesh.position.copy(this.origin);
           planet.group.add(mesh);
           this.meshes.push(mesh);
@@ -455,7 +504,8 @@ export class PlantField {
       // ground that suits better than well is given more lanes, so each still holds one plant at most
       const lanes = Math.max(1, Math.ceil(Math.sqrt(rule.peak * Math.max(1, most) * area)));
       const each = rule.peak * area / (lanes * lanes);          // chance of a lane in the middle of a drift on perfect ground
-      const kindSeed = mixBits((cellSeed ^ rule.salt) >>> 0), from = list.length / 11;
+      const kindSeed = mixBits((cellSeed ^ rule.salt) >>> 0), from = list.length / RECORD;
+      const fern = kind.id.endsWith('_fern');
       for (let lane = 0; lane < lanes * lanes; lane++) {
         const seed = mixBits((kindSeed ^ Math.imul(lane + 1, 0x165667b1)) >>> 0);
         const roll = unit(seed, 0);
@@ -475,34 +525,50 @@ export class PlantField {
         const x = mixed(0), y = mixed(1), z = mixed(2);
         if (cover.boxCount && excludedRoot(cover.boxData, cover.boxCount, _w.set(x, y, z).sub(cover.origin), 0.6)) continue;
         const u = unit(seed, 3), shade = 0.86 + 0.26 * unit(seed, 6), lean = rule.vary ? (unit(seed, 7) - 0.5) * rule.vary : 0;
+        // Fronds stand upright in damp pockets. Older, spreading crowns
+        // acquire olive and rust tones, shared with their distant pictures.
+        const m0 = W * W + c00, m1 = W * W + c01;
+        const moist = fern ? smooth(-0.15, 0.45,
+          (_climate[m0] * (1 - a) + _climate[m0 + 1] * a) * (1 - b) +
+          (_climate[m1] * (1 - a) + _climate[m1 + 1] * a) * b) : 0;
+        const age = fern ? unit(seed, 10) : 0;
+        const dry = fern ? smooth(0.59, 0.98, age) * (1 - 0.58 * moist) : 0;
+        // A newly unfurled vase, a mature fan and a low, weathered crown.
+        // Growth form is independent of the chosen scanned specimen.
+        const young = fern ? 1 - smooth(0.08, 0.46, age) : 0;
+        const height = fern ? 0.68 + 0.36 * unit(seed, 11) + 0.18 * moist + 0.36 * young - 0.22 * dry : 1;
+        const spread = fern ? 1 + (0.12 + 0.27 * age) * unit(seed, 12) : 1;
+        const tilt = fern ? (unit(seed, 13) - 0.5) * (0.55 - 0.24 * young - 0.14 * dry) : 0;
         list.push(x, y, z, unit(seed, 4) * Math.PI * 2, rule.size[0] + (rule.size[1] - rule.size[0]) * u * u,
           kind.index, Math.floor(unit(seed, 5) * kind.variants.length) % kind.variants.length,
-          shade * tint[0] * (1 + lean), shade * tint[1] * (1 + lean * 0.25), shade * tint[2] * (1 - lean * 0.6),
-          (rule.keep === undefined || unit(seed, 8) < rule.keep ? 1 : 0) | (rule.light && unit(seed, 9) < rule.light ? 2 : 0));
+          shade * tint[0] * (1 + lean + dry * 0.85 - moist * 0.27),
+          shade * tint[1] * (1 + lean * 0.25 - dry * 0.28),
+          shade * tint[2] * (1 - lean * 0.6 + moist * 0.26),
+          (rule.keep === undefined || unit(seed, 8) < rule.keep ? 1 : 0) | (rule.light && unit(seed, 9) < rule.light ? 2 : 0),
+          height, spread, tilt);
       }
       // nearer than its zone some plant of the rule may want more than its picture, or to be set on its own ground
-      if (list.length / 11 > from) spans.push({ kind, from, to: list.length / 11, zone: Math.max(kind.close, kind.exact) + side * 0.75, batches: null });
+      if (list.length / RECORD > from) spans.push({ kind, from, to: list.length / RECORD, zone: Math.max(kind.close, kind.exact) + side * 0.75, batches: null });
     }
-    const count = list.length / 11;
+    const count = list.length / RECORD;
     if (!count) return plants;
     plants.count = count;
     plants.spans = spans;
     plants.root = new Float64Array(count * 3);
-    plants.turn = new Float32Array(count * 2);       // cosine and sine of its yaw
+    plants.axes = new Float32Array(count * 9);
     plants.scale = new Float32Array(count);
     plants.shade = new Float32Array(count * 3);       // what its leaves are multiplied by
     plants.kind = new Uint8Array(count);
     plants.variant = new Uint8Array(count);
     plants.exact = new Uint8Array(count);
     plants.far = new Uint8Array(count);               // 1: still drawn where only its picture would be. 2: it has no mesh between
-    plants.up = up; plants.east = _east.clone(); plants.north = _north.clone();
     plants.centre = cover.origin;
     plants.reach = side * 0.75;
     for (let i = 0; i < count; i++) {
-      const k = i * 11;
+      const k = i * RECORD;
+      plantAxes(plants.axes, 9 * i, _east, _north, up, list[k + 3], list[k + 4], list[k + 11], list[k + 12], list[k + 13]);
       // a finger's depth into the ground: a root on the plane between samples must not show under it
       plants.root[i * 3] = list[k] - up.x * 0.03; plants.root[i * 3 + 1] = list[k + 1] - up.y * 0.03; plants.root[i * 3 + 2] = list[k + 2] - up.z * 0.03;
-      plants.turn[i * 2] = Math.cos(list[k + 3]); plants.turn[i * 2 + 1] = Math.sin(list[k + 3]);
       plants.scale[i] = list[k + 4]; plants.kind[i] = list[k + 5]; plants.variant[i] = list[k + 6];
       plants.shade[i * 3] = list[k + 7]; plants.shade[i * 3 + 1] = list[k + 8]; plants.shade[i * 3 + 2] = list[k + 9];
       plants.far[i] = list[k + 10];
@@ -591,15 +657,13 @@ export class PlantField {
       if (!group) groups.set(mesh, group = { mesh, list: [] });
       group.list.push(i);
     }
-    const { root, turn, up, east, north } = plants, ox = this.origin.x, oy = this.origin.y, oz = this.origin.z;
+    const { root, axes } = plants, ox = this.origin.x, oy = this.origin.y, oz = this.origin.z;
     const batches = [];
     for (const group of groups.values()) {
       const count = group.list.length, m = new Float32Array(count * 16), colour = new Float32Array(count * 3);
       group.list.forEach((i, n) => {
-        const scale = plants.scale[i], c = turn[i * 2] * scale, s = turn[i * 2 + 1] * scale, at = n * 16;
-        m[at] = east.x * c + north.x * s; m[at + 1] = east.y * c + north.y * s; m[at + 2] = east.z * c + north.z * s;
-        m[at + 4] = up.x * scale; m[at + 5] = up.y * scale; m[at + 6] = up.z * scale;
-        m[at + 8] = north.x * c - east.x * s; m[at + 9] = north.y * c - east.y * s; m[at + 10] = north.z * c - east.z * s;
+        const at = n * 16;
+        writeAxes(m, at, axes, i, 1);
         m[at + 12] = root[i * 3] - ox; m[at + 13] = root[i * 3 + 1] - oy; m[at + 14] = root[i * 3 + 2] - oz; m[at + 15] = 1;
         colour[n * 3] = plants.shade[i * 3]; colour[n * 3 + 1] = plants.shade[i * 3 + 1]; colour[n * 3 + 2] = plants.shade[i * 3 + 2];
       });
@@ -643,7 +707,7 @@ export class PlantField {
         const age = (now - plants.born) / ARRIVE_MS;
         if (age >= 1) plants.born = 0; else { grown = age * age * (3 - 2 * age); growing = true; }
       }
-      const { root, turn, up, east, north } = plants;
+      const { root, axes } = plants;
       // The plants of each rule by themselves: a carpet is small and thick, and
       // wants nothing but its pictures from a few steps off, however far the
       // tall plants over it are still drawn as meshes.
@@ -675,7 +739,6 @@ export class PlantField {
           }
           const levels = kind.variants[plants.variant[i]];
           // Under WebGL a cell that arrives late still grows up out of the ground: there is no grain to bring it in by.
-          const scale = plants.scale[i] * (grain ? 1 : grown), c = turn[i * 2] * scale, s = turn[i * 2 + 1] * scale;
           const red = plants.shade[i * 3], green = plants.shade[i * 3 + 1], blue = plants.shade[i * 3 + 2];
           const last = levels.length - 1, far = plants.far[i], light = last === 1 || (far & 2) !== 0;
           for (let level = 0; level <= last; level++) {
@@ -683,9 +746,9 @@ export class PlantField {
             // The band it comes in over goes with the plant, in the bottom row of its matrix (scatterKeep).
             let band = null;
             if (level === 0) {
-              if (d > kind.near + PAST) continue;
+              if (d > kind.nearEnd) continue;
             } else if (level < last) {
-              if (light || d < kind.inner || d > kind.mid + PAST) continue;
+              if (light || d < kind.inner || d > kind.close) continue;
               band = kind.nearBand;
             } else {
               if (!(far & 1) || d < (light ? kind.inner : kind.outer)) continue;
@@ -694,9 +757,7 @@ export class PlantField {
             const mesh = levels[level], n = mesh.count;
             if (n >= mesh.instanceMatrix.count) continue;
             const m = mesh.instanceMatrix.array, at = n * 16;
-            m[at] = east.x * c + north.x * s; m[at + 1] = east.y * c + north.y * s; m[at + 2] = east.z * c + north.z * s;
-            m[at + 4] = up.x * scale; m[at + 5] = up.y * scale; m[at + 6] = up.z * scale;
-            m[at + 8] = north.x * c - east.x * s; m[at + 9] = north.y * c - east.y * s; m[at + 10] = north.z * c - east.z * s;
+            writeAxes(m, at, axes, i, grain ? 1 : grown);
             if (grain) { m[at + 3] = band ? band[0] : 0; m[at + 7] = band ? band[1] : 0; m[at + 11] = 1 - grown; } else { m[at + 3] = 0; m[at + 7] = 0; m[at + 11] = 0; }
             m[at + 12] = x - ox; m[at + 13] = y - oy; m[at + 14] = z - oz; m[at + 15] = 1;
             const colour = mesh.instanceColor.array;

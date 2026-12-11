@@ -257,6 +257,7 @@ export class RockField {
         asset.meshes = asset.geometries.map((geometry, level) => {
           const mesh = new THREE.InstancedMesh(geometry, asset.material, capacity);
           mesh.name = `rock:${asset.id}:${level}`;
+          mesh.userData.vegetationKind = 'stone';
           mesh.count = 0;
           mesh.frustumCulled = false;
           // a far rock's shadow is smaller than the shadow map can hold
@@ -497,8 +498,14 @@ export class RockField {
     this.count = count;
     for (const mesh of this.meshes) {
       mesh.visible = mesh.count > 0;
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.instanceColor.needsUpdate = true;
+      if (!mesh.visible) continue;
+      // Only the active prefix changed. Uploading the entire capacity of
+      // every LOD on each step can move megabytes for a handful of rocks.
+      for (const a of [mesh.instanceMatrix, mesh.instanceColor]) {
+        a.clearUpdateRanges();
+        a.addUpdateRange(0, mesh.count * a.itemSize);
+        a.needsUpdate = true;
+      }
       mesh.boundingSphere = null;
     }
   }

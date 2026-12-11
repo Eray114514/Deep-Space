@@ -15,9 +15,23 @@ import {
   disturbanceUniforms,
   pendulumCurve,
   sampleScarPatch,
+  scarSpan,
   scarRagged,
   shipFootprint,
 } from '../src/vegetation/disturbance.js';
+
+// The downwash slot is processed separately. Holes cannot renumber the
+// terrain patches used by trees and grass, including after clearing a scar.
+const records = disturbanceUniforms().uDistData.value;
+records[SCAR_CAP].y = 0.9;
+assert.equal(scarSpan(records), 0);
+records[0].x = 0.5;
+records[SCAR_CAP - 1].z = 1;
+assert.equal(scarSpan(records), SCAR_CAP);
+records[SCAR_CAP - 1].z = 0;
+assert.equal(scarSpan(records), 1);
+records[3].y = 0.4;
+assert.equal(scarSpan(records), 4);
 
 function createMockStorage() {
   const map = new Map();

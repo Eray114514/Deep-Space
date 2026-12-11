@@ -33,7 +33,7 @@ export const SCATTER_ENABLED = true;
 
 // wind strength per prop kind (0 = rigid)
 const SWAY = {
-  grass: 0.08, grassNear: 0.09, grassMid: 0.075, grassFar: 0.055, grassWide: 0.05,
+  grass: 0.08, grassNear: 0.08, grassMid: 0.08, grassFar: 0.08, grassWide: 0.05,
   shrub: 0.05,
 };
 
@@ -182,6 +182,7 @@ export class Scatter {
     // leaf surface.  Tell both renderer paths not to invert its lighting
     // normal on back faces.
     mat = applyWindSway(mat, SWAY[kind], true, frame);
+    mat.userData.meadowMorph = Boolean(this.field && geometry.attributes.lodPosition);
     const im = this.addMesh(planet, kind, geometry, mat, frame);
     im.castShadow = false;
     return im;

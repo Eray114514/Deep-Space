@@ -614,6 +614,16 @@ export class VegetationDisturbance {
 
 export const vegetationDisturbance = new VegetationDisturbance();
 
+// Length of the populated prefix, including any holes. Never move a scar
+// to another slot: that slot indexes its height patch. Hover is separate.
+export function scarSpan(data) {
+  for (let i = SCAR_CAP - 1; i >= 0; i--) {
+    const d = data?.[i];
+    if (d && (d.x > 0 || d.y > 0 || d.z > 0)) return i + 1;
+  }
+  return 0;
+}
+
 export function disturbanceUniforms() {
   return {
     uDistPos: { value: Array.from({ length: DISTURBANCE_CAP }, () => new THREE.Vector4(FAR, FAR, FAR, 1)) },

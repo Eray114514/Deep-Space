@@ -578,7 +578,15 @@ export class ChunkedLOD {
     const dPos = geo.getAttribute('aPositionDelta');
     const morph = geo.getAttribute('aLodMorph');
     const N = node.gridCells;
-    if (sample) sample.cellSize = node.size / N;
+    if (sample) {
+      sample.cellSize = node.size / N;
+      // Optional, caller-owned cache for a fixed point on the soil grid.
+      if (sample.track) {
+        sample.node = node;
+        sample.geometryId = geo.id;
+        sample.version = morph?.version;
+      }
+    }
     const gx = THREE.MathUtils.clamp(((u - node.u0) / (node.u1 - node.u0)) * N, 0, N);
     const gy = THREE.MathUtils.clamp(((v - node.v0) / (node.v1 - node.v0)) * N, 0, N);
     const x0 = Math.min(N - 1, Math.floor(gx));
@@ -615,6 +623,7 @@ export class ChunkedLOD {
     const ny = e1z * e2x - e1x * e2z;
     const nz = e1x * e2y - e1y * e2x;
     const denom = dir.x * nx + dir.y * ny + dir.z * nz;
+    if (sample?.normal) sample.normal.set(nx, ny, nz).normalize().multiplyScalar(denom < 0 ? -1 : 1);
     const cxPos = node.mesh.position.x;
     const cyPos = node.mesh.position.y;
     const czPos = node.mesh.position.z;

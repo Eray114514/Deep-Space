@@ -37,8 +37,10 @@ import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { SURFACE_LAYOUT, SURFACE_ATMOSPHERE_WGSL, SURFACE_LIGHTING_WGSL, surfaceLutUniforms } from './surface-atmosphere-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
+import { GROUND_COVER_WGSL } from '../ground-cover-wgsl.js';
+import { emptyContact } from '../../../vegetation/woodland-floor.js';
 import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
-import { SCAR_CAP, vegetationDisturbance } from '../../../vegetation/disturbance.js';
+import { SCAR_CAP, scarSpan, vegetationDisturbance } from '../../../vegetation/disturbance.js';
 
 const NEAR_LAYERS = NEAR_SCANS.length;
 
@@ -50,6 +52,8 @@ export const TERRAIN_LAYOUT = [
   ['uTime', 'f32'], ['uSeaCausticK', 'f32'], ['uSeaAbsorption', 'vec3f'], ['uEarthLike', 'f32'],
   ['uSeaScatter', 'vec3f'], ['uDetailK', 'f32'],
   ['uTerrainViewToLocal', 'mat3x3f'], ['uTerrainDomains', 'array<vec4f, 14>'],
+  ['uCoverPhase', 'vec4f'],
+  ['uFloorU', 'vec4f'], ['uFloorV', 'vec4f'], ['uFloorCentre', 'vec2f'],
   ['uMacroK', 'f32'], ['uSnowK', 'f32'], ['uSnowLine', 'f32'], ['uSnowBand', 'f32'],
   ['uSnowColor', 'vec3f'], ['uSnowCap', 'f32'],
   ['uLandT', 'array<vec4f, 7>'], ['uLandC', 'array<vec3f, 7>'],
@@ -69,6 +73,7 @@ export const TERRAIN_LAYOUT = [
   ['uScanFrame', 'mat3x3f'], ['uScanPhase', 'array<vec4f, 4>'], ['uScanTile', 'array<vec4f, 4>'],
   ['uNearMean', `array<vec3f, ${NEAR_LAYERS}>`], ['uNearLay', `array<vec4f, ${NEAR_LAYERS}>`], ['uAerialMean', 'array<vec3f, 4>'],
   ['uNearReady', 'f32'], ['uAerialReady', 'f32'],
+  ['uScarCount', 'i32'],
   ['uScarPos', `array<vec4f, ${SCAR_CAP}>`],
   ['uScarData', `array<vec4f, ${SCAR_CAP}>`],
   ['uScarFwd', `array<vec4f, ${SCAR_CAP}>`],
@@ -81,6 +86,7 @@ const TEXTURES = [
   ['uDetailTex', 1], ['uNearColor', 3, 'array'], ['uNearDetail', 5, 'array'],
   ['uAerialColor', 7, 'array'], ['uAerialDetail', 9, 'array'],
   ['air_tOpticalDepth', 15], ['air_tMultipleScattering', 17],
+  ['uFloorContact', 20],
 ];
 const MACRO_TERRAIN_BINDING = 19;
 
@@ -109,6 +115,7 @@ var<private> gSurfaceRoughness: f32 = 0.82;
 var<private> gNearK: f32 = 0.0;          // how much of the pixel is scanned ground
 var<private> gScanSlope: vec2f = vec2f(0.0);  // scan relief, along the chart's T and B
 ${SURFACE_ATMOSPHERE_WGSL}
+${GROUND_COVER_WGSL}
 
 fn terrainDetailPosition() -> vec3f { return U.uTerrainViewToLocal * -vViewPosition; }
 
@@ -235,7 +242,7 @@ fn landingOffset(local: vec3f) -> vec3f {
 // open up over blown-down landing clearings identically to the tree/impostor layer.
 fn terrainScarClear(relCam: vec3f) -> f32 {
   var clear = 0.0;
-  for (var i = 0; i < ${SCAR_CAP}; i++) {
+  for (var i = 0; i < U.uScarCount; i++) {
     let fell = U.uScarData[i].x;
     let age = U.uScarData[i].z;
     if (fell <= 1e-4 && age <= 1e-4) { continue; }
@@ -1002,6 +1009,27 @@ struct VOut {
         }
       }
 
+      // Reveal the scan of roots and pebbles in worn pockets. Do this after
+      // tracing the relief so these tiny patches don't switch the parallax
+      // surface. Only share the weight of live turf, never snow or beach.
+      if ((sward + lw[NEAR_MOSS] + lw[NEAR_LITTER]) > 0.01 && viewDist < 18.0) {
+        let wear = groundWear(terrainDetailPosition(), U.uCoverPhase);
+        let grain = triDetail(terrainDetailPosition(), w, U.uTerrainDomains[6], 1);
+        let bare = smoothstep(0.47, 0.73, wear + (grain - 0.5) * 0.54);
+        let close = 1.0 - smoothstep(6.0, 18.0, viewDist);
+        // A broken carpet of moss gives way to fallen leaves and exposed
+        // roots along the same drifts that collect small branches.
+        let duff = lw[NEAR_MOSS] * bare * close * 0.86;
+        let roots = lw[NEAR_LITTER] * bare * close * (0.53 - landRain * 0.38);
+        lw[NEAR_MOSS] -= duff;
+        lw[NEAR_LITTER] += duff * 0.73 - roots;
+        lw[NEAR_SOIL] += duff * 0.27 + roots;
+        let opening = lw[NEAR_TURF] * bare * 0.83 * close;
+        lw[NEAR_SOIL] += opening;
+        lw[NEAR_TURF] -= opening;
+        sward = max(0.0, sward - opening);
+      }
+
       var col: array<vec4f, NEAR_LAYERS>;
       var best = 0.0;
       for (var i = 0; i < NEAR_LAYERS; i++) {
@@ -1059,6 +1087,11 @@ struct VOut {
       // shade; the scan's own occlusion map is too gentle to say so.
       let hollow = mix(1.0, mix(0.60, 1.10, smoothstep(0.12, 0.78, stand)), 1.0 - smoothstep(10.0, 40.0, viewDist));
       var scanned = mix(tinted, truth, trueK) * mix(1.0, detail.a, 0.7) * hollow;
+      // Shade the matted layer underneath live turf. Use the actual scan
+      // relief so that pale strands remain visible across the darker gaps.
+      let underTurf = sward * (1.0 - smoothstep(5.0, 24.0, viewDist));
+      let shelter = 1.0 - 0.65 * smoothstep(0.28, 0.85, stand);
+      scanned *= mix(vec3f(1.0), vec3f(0.43, 0.52, 0.42), underTurf * shelter);
       // A rainforest's floor is never dry: wet litter and earth are darker,
       // deeper in colour and faintly glossy.
       let soaked = landRain * 0.85;
@@ -1074,6 +1107,18 @@ struct VOut {
       // the blades had, so the sward does not end at a line.
       let blades = sward * grazing * smoothstep(20.0, 90.0, viewDist) * farK;
       diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), vec3f(0.88, 0.90, 0.74), blades), diffuseColor.a);
+    }
+    // Occlusion at the actual tuft crowns survives beyond sun shadow
+    // resolution. A drawn camera's local origin keeps this centimetre
+    // chart locked to the soil even on million-metre planets.
+    if (viewDist < 7.8 && dot(U.uFloorU.xyz, U.uFloorU.xyz) > 0.0) {
+      let here = vec4f(terrainDetailPosition(), 1.0);
+      let uv = vec2f(dot(here, U.uFloorU), dot(here, U.uFloorV));
+      let contact = textureSampleLevel(uFloorContact, uFloorContactSampler, uv, 0.0).r;
+      let tileDist = abs(uv - U.uFloorCentre);
+      let occlusion = contact * (1.0 - smoothstep(4.5, 7.8, viewDist))
+        * (1.0 - smoothstep(0.49, 0.5, max(tileDist.x, tileDist.y)));
+      diffuseColor = vec4f(diffuseColor.rgb * (vec3f(1.0) - vec3f(0.75, 0.72, 0.66) * occlusion), diffuseColor.a);
     }
     // Open country is not one colour to the horizon: it runs drier and paler
     // over one rise, greener and darker in the next hollow, in swathes from a
@@ -1186,12 +1231,18 @@ export function portTerrainMaterial(material /* , planet */) {
   const emissive = new THREE.Color();
   const landingPad = new THREE.Vector4(0, 0, 0, 0);
   const landingRadius = { value: 0 };
+  const floorU = new THREE.Vector4(0, 0, 0, 0), floorV = new THREE.Vector4(0, 0, 0, 0);
+  const floorCentre = new THREE.Vector2();
   const scarPos = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(1e9, 1e9, 1e9, 1));
   const scarData = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4());
   const scarFwd = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(0, 0, -1, 0));
   const scarRight = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(1, 0, 0, 0));
   const desc = {
     landingPad, landingRadius,
+    syncFloor(eye) {
+      if (this.floor) this.floor.sync(eye, floorU, floorV, floorCentre);
+      else floorU.set(0, 0, 0, 0);
+    },
     scarUniforms: { scarPos, scarData, scarFwd, scarRight },
     syncScars(camLocal, planetId) {
       const active = planetId != null && planetId === vegetationDisturbance.planetId;
@@ -1222,7 +1273,8 @@ export function portTerrainMaterial(material /* , planet */) {
       ['aPositionDelta'], ['aNormalDelta'], ['aMatDelta'], ['aExtraDelta'], ['aLodMorph'],
     ],
     textures: [
-      ...TEXTURES.map(([uniform, binding, kind = '2d']) => ({ binding, uniform, kind, sampler: { binding: binding + 1 } })),
+      ...TEXTURES.map(([uniform, binding, kind = '2d']) => ({ binding, uniform, kind,
+        texelData: uniform === 'uFloorContact', sampler: { binding: binding + 1 } })),
       { binding: MACRO_TERRAIN_BINDING, uniform: 'uMacroTerrainMap', kind: '2d' },
     ],
     firstDrawRequired: true,
@@ -1235,6 +1287,11 @@ export function portTerrainMaterial(material /* , planet */) {
       const uniforms = { ...shader.uniforms };
       uniforms.uLandingPad = { value: landingPad };
       uniforms.uLandingRadius = landingRadius;
+      uniforms.uFloorU = { value: floorU };
+      uniforms.uFloorV = { value: floorV };
+      uniforms.uFloorCentre = { value: floorCentre };
+      uniforms.uFloorContact = { get value() { return desc.floor?.map ?? emptyContact; } };
+      uniforms.uScarCount = { get value() { return scarSpan(scarData); } };
       uniforms.uScarPos = { value: scarPos };
       uniforms.uScarData = { value: scarData };
       uniforms.uScarFwd = { value: scarFwd };

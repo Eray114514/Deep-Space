@@ -2,6 +2,8 @@
 // its homogeneous clip bounds before the divide, including near-plane cuts.
 import { placementBindings, generatePlant, plantTransform } from './vegetation-placement-wgsl.js';
 import { TREE_LOD } from '../../vegetation/tree-lod.js';
+import { GRASS_LOD } from '../../vegetation/grass-lod.js';
+import { GROUND_COVER_WGSL } from './ground-cover-wgsl.js';
 
 export function buildVegetationCull(placed) { return /* wgsl */`
 struct View {
@@ -14,7 +16,9 @@ struct View {
   config: vec4u,
   lod: vec4f,
   stage: vec4f,
+  ${placed ? 'coverPhase: vec4f,' : ''}
 }
+${placed ? GROUND_COVER_WGSL : ''}
 @group(0) @binding(0) var<uniform> u: View;
 ${placed ? placementBindings : /* wgsl */`@group(0) @binding(1) var<storage, read> source: array<mat4x4f>;
 @group(0) @binding(2) var<storage, read> aux: array<f32>;
@@ -56,7 +60,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   else { attr=vec3f(aux[3u*i],aux[3u*i+1u],aux[3u*i+2u]); }`}
   let distanceToEye = distance(root,u.eye.xyz);
   var jitter = 1.0;
-  if (tree${placed ? ' || u.config.y==0u' : ''}) { jitter = 1.0 + (variation-0.5)*0.30; }
+  if (tree) { jitter = 1.0 + (variation-0.5)*0.30; }
   var lodDistance=distanceToEye;
   // how much of a tree is still there, where the furthest thin out (1: all of it)
   var presence=1.0;
@@ -75,10 +79,18 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         presence=clamp((keep*${1 + TREE_LOD.thinBand}-rank)/${TREE_LOD.thinBand},0.0,1.0);
         if (presence<=0.0) { return; }
       }
-    } else {
-      // The full generator bounds are common to every mesh for this species.
-      lodDistance/=clamp(sqrt(max(0.01,u.lod.x*width*u.lod.y)),0.64,1.58);
+    } else if (shrub) {
       if (rank>=1.0-smoothstep(0.62,1.0,rim)) { return; }
+    } else {
+      jitter=1.0+(variation-0.5)*${2*GRASS_LOD.jitter};
+      lodDistance/=clamp(sqrt(width)*u.lod.y,${GRASS_LOD.min},${GRASS_LOD.max});
+      // Share a stable rank across levels. Adaptive thinning only affects
+      // distant patches. The broad field enters in world metres, even on zoom.
+      var keep=1.0-smoothstep(0.62,1.0,rim);
+      keep*=mix(1.0,u.stage.x,smoothstep(16.0,36.0,distanceToEye));
+      if (u.stage.y>0.0) { keep*=smoothstep(0.8*u.stage.y,1.2*u.stage.y,distanceToEye); }
+      presence=clamp((keep*1.12-rank)/0.12,0.0,1.0);
+      if (presence<=0.0) { return; }
     }
   }` : ''}
   if (lodDistance < u.range.x*jitter || lodDistance >= u.range.y*jitter) { return; }
@@ -95,9 +107,20 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   ${placed ? plantTransform : ''}
   let slot = atomicAdd(&args[1],1u);
   ${placed ? 'let capacity=u32(u.previousOriginDelta.w); if (slot>=capacity) { atomicMin(&args[1],capacity); return; }' : ''}
-  visible[slot] = m;
+  var placedMatrix = m;
+  ${placed ? `if (u.config.y==0u) {
+    // The affine bottom row is free. Morph before wind in the leaf shader.
+    let end=u.range.y*jitter;
+    placedMatrix[0].w=smoothstep(${GRASS_LOD.band}*end,end,lodDistance);
+    if (u.range.x==0.0 && u.stage.y==0.0) {
+      // Only the added floor details vary. No grass lane is dropped.
+      placedMatrix[1].w=clamp(groundWear(root,u.coverPhase)+(randomLane(seed,12u)-0.5)*0.34,0.0,1.0);
+    }
+    placedMatrix[2].w=1.0-presence;
+  }` : ''}
+  visible[slot] = placedMatrix;
   if (u.config.z != 0u) {
-    var old = m;
+    var old = placedMatrix;
     old[3] = vec4f(root + u.previousOriginDelta.xyz,1);
     prior[slot] = old;
   }

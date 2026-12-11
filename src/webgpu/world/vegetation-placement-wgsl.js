@@ -120,7 +120,8 @@ export const generatePlant = /* wgsl */`
     let depth=clamp(mix(mix(cell.dy.w,cell.twist.w,s),mix(cell.up.w,cell.tint.w,s),t)+(randomLane(seed,10u)-0.5)*0.16,0.0,1.0);
     let tall=max(depth-0.5,0.0);
     height*=select(1.0+2.9*tall,0.42+1.16*depth,depth<0.5);
-    width*=select(1.0+0.7*tall,0.9+0.2*depth,depth<0.5);
+    // Cropped turf spreads sideways into the gaps between crowns.
+    width*=select(1.0+0.7*tall,1.24-0.48*depth,depth<0.5);
     sward=depth;
   }
   `;
@@ -132,11 +133,30 @@ export const plantTransform = /* wgsl */`
   let pole=select(vec3f(0,1,0),vec3f(1,0,0),abs(up.y)>0.93);
   let tangent=normalize(cross(pole,up)); let bitangent=cross(tangent,up);
   let angle=randomLane(seed,6u)*6.28318530718;
-  let axis=tangent*cos(angle)+bitangent*sin(angle);
-  let m=mat4x4f(vec4f(axis*width,0),vec4f(up*height,0),vec4f(cross(axis,up)*width,0),vec4f(root,1));
+  var axis=tangent*cos(angle)+bitangent*sin(angle);
+  var side=cross(axis,up);
+  if (!tree && !shrub && i/lanes<u32(soil[0]) && distanceToEye<24.0) {
+    // Fit the patch's base to the same bilinear soil as its centre, keeping
+    // the stems upright. The corners otherwise float on the downhill side.
+    let uv=vec2f(s,t)*6.0;
+    let grid=min(vec2u(uv),vec2u(5));
+    let f=uv-vec2f(grid);
+    let j=1u+i/lanes*49u+grid.y*7u+grid.x;
+    let du=mix(soil[j+1u]-soil[j],soil[j+8u]-soil[j+7u],f.y);
+    let dv=mix(soil[j+7u]-soil[j],soil[j+8u]-soil[j+1u],f.x);
+    let n=cross(cell.dx.xyz+cell.twist.xyz*t+up*(6.0*du),cell.dy.xyz+cell.twist.xyz*s+up*(6.0*dv));
+    let slope=dot(n,up);
+    if (abs(slope)>0.001) {
+      let weight=1.0-smoothstep(14.0,24.0,distanceToEye);
+      axis-=up*(clamp(dot(n,axis)/slope,-0.65,0.65)*weight);
+      side-=up*(clamp(dot(n,side)/slope,-0.65,0.65)*weight);
+    }
+  }
+  let m=mat4x4f(vec4f(axis*width,0),vec4f(up*height,0),vec4f(side*width,0),vec4f(root,1));
   // Deep grass has gone to seed and pales toward straw at a distance; turf stays green.
   let seeded=smoothstep(0.55,1.0,sward);
-  let attr=select(cell.tint.rgb*(0.95+0.16*randomLane(seed,7u))*mix(vec3f(1.0),vec3f(1.16,1.07,0.82),seeded),
+  let tone=mix(vec3f(0.73,0.86,0.99),vec3f(1.33,1.20,1.07),randomLane(seed,7u));
+  let attr=select(cell.tint.rgb*tone*mix(vec3f(1.0),vec3f(1.16,1.07,0.82),seeded),
     vec3f(0.94+0.12*variation),shrub);
   // A tree carries how closed the wood is where it stands, for its shading,
   // and in steps of two above that how far it has faded out with distance.
