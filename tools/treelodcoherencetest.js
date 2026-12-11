@@ -3,6 +3,20 @@ import * as THREE from 'three';
 import { buildTreeSpecies, disposeTreeSpecies, entryFor, treeEntries } from '../src/vegetation/tree-species.js';
 import { FarFlora } from '../src/farflora.js';
 import { SurfaceCells, CELL_FLOATS } from '../src/vegetation/surface-cells.js';
+import { crownExposure } from '../src/vegetation/procgen/crown-light.js';
+
+// Overlapping branches share skylight only through gaps. Keep the top
+// exposed, and ensure the estimator is independent of generation order.
+{
+  const cards = [[0, 0, 0], [0, 0.6, 0], [0, 1.2, 0], [2, 0, 0]]
+    .map(centre => ({ centre, width: 1.2, length: 1.3 }));
+  const exposure = list => crownExposure(list, [-3, -1, -3], [3, 2, 3]);
+  const light = exposure(cards);
+  assert.ok(light[0] < light[1] && light[1] < light[2] && light[0] < light[3]);
+  assert.ok(Math.abs(light[2] - 1) < 1e-6);
+  assert.deepEqual(light, exposure(cards.slice().reverse()).reverse());
+  assert.ok(Math.abs(exposure([cards[0]])[0] - 1) < 1e-6);
+}
 
 // An empty inner cell and an outer one with only the first species.
 // The filter must distinguish prefix, camera travel and soil correction.
