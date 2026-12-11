@@ -98,6 +98,7 @@ import { UnderwaterSystem, computeUnderwaterEnvironment } from './underwater.js'
 import {
   configureCloudResourceManager, getCloudResourceManager,
 } from './cloud/cloud-resource-manager.js';
+import { atmosphereBody } from './cloud/atmosphere-body.js';
 
 const qs = new URLSearchParams(location.search);
 // The unified look is the production baseline. `renderlook=legacy` remains a
@@ -7734,7 +7735,10 @@ function frame(rafTs) {
   const warpMediumHidden = state === 'warp' && !!warpTransit?.swapped && !warpRevealActive;
   // Underwater optics are owned by Beer-Lambert water fog, seabed caustics,
   // Snell's window, and underwater shafts — never aerial haze or sky clouds.
-  const localAtmospherePlanet = (warpMediumHidden || envUnderwater) ? null : nearest;
+  const localAtmospherePlanet = (warpMediumHidden || envUnderwater) ? null
+    : nodePipeline.cloudPass && (state === 'space' || state === 'flyto')
+      ? atmosphereBody(universe.planets(), nearest, atmospherePass.activePlanet, nav.pos, camera)
+      : nearest;
   nodePipeline.setActiveAtmosphere(localAtmospherePlanet?.isGasGiant
     || localAtmospherePlanet?.type === 'artificialHabitat'
     ? null : localAtmospherePlanet, nav.pos);
