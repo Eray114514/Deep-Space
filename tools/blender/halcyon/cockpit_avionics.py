@@ -22,7 +22,7 @@ import bpy
 from mathutils import Matrix, Vector
 
 from . import avionics_layout as A
-from . import prims
+from . import prims, habitation
 from .common import G, add_bevel, apply_modifiers, new_object
 
 TILT_PINION = -27.0                         # degrees above aft where the tilt pinion meets the quadrant
@@ -584,6 +584,20 @@ def flight_cassette(k):
     S = Face(F.p(0, scy, 0), tilt)
     glass_seat(k, S, sw, sh, 0.018, 0.008)
     screen(k, 0, 'attitude', S, sw, sh, 0.0026)
+    # Inlaid switch banks and a hooded strip along the side of each encoder.
+    for s in (-1, 1):
+        x = s * .496
+        for dx in (-.078,.078):
+            k.box('metalDark', (.011,.35,.009), F.p(x+dx,0,.004), rot=tilt, bevel=.002, name='encoder-rail')
+        for y in (-.175,.175):
+            k.box('metal', (.166,.009,.006), F.p(x,y,.003), rot=tilt, bevel=.002, name='encoder-stop')
+        for y in (-.062,.062):
+            k.box('rubber', (.147,.004,.002), F.p(x,y,.0008), rot=tilt, bevel=0, name='selector-split')
+        k.box('btnAmber', (.036,.005,.002), F.p(x,.193,.001), rot=tilt, bevel=.0008, name='bank-marker')
+        k.box('metalDark', (.148,.012,.044), F.p(x,.213,.021), rot=tilt, bevel=.004, name='eyebrow')
+        k.box('lampWarm', (.11,.003,.012), F.p(x,.206,.029), rot=tilt, bevel=.001, name='dial-wash')
+        habitation.lamp_strip(F.p(x,.199,.031), .48, (1,.62,.34), .01,.11,
+                              F.v(0,-1,-.23), F.v(1,0,0))
     # soft keys, one under each legend on the page
     pitch_x = (sw - 0.015) / 8
     for i in range(8):
@@ -734,6 +748,19 @@ def side_console(k, s):
     cx = s * 0.95
     top = 1.8485
     k.box('panelDark', (0.58, 0.68, 1.58), (cx, 1.44, -7.91), bevel=0.026, name='side-pedestal')
+    # Replace the blank aft casting with the removable electronics intake.
+    k.box('metalDark',(.494,.528,.016),(cx,1.46,-7.119),bevel=.007,name='pedestal-gasket')
+    k.box('panelGrey',(.472,.506,.020),(cx,1.46,-7.11),bevel=.008,name='filter-access')
+    k.box('rubber',(.36,.212,.009),(cx,1.399,-7.097),bevel=.004,name='air-return')
+    for i in range(7):
+        k.box('metalDark',(.351,.011,.029),(cx,1.313+.028*i,-7.088),rot=pitch(32),bevel=.003,name='filter-fin')
+    for dx in (-.202,.202):
+        for yy in (1.24,1.676):
+            cap_screw(k,(cx+dx,yy,-7.10),(0,0,1),.008)
+    k.box('metalDark',(.224,.052,.014),(cx,1.616,-7.093),bevel=.006,name='filter-catch')
+    k.box('metal',(.16,.014,.025),(cx,1.626,-7.08),bevel=.004,name='filter-pull')
+    k.box('crateOrange',(.038,.012,.003),(cx,1.606,-7.085),bevel=.001,name='lock-flag')
+    k.label('AVIONICS   /   '+('01' if s < 0 else '02'),.015,(cx,1.55,-7.098),(1,0,0),(0,1,0),'decalLight')
     k.box('trim', (0.62, 0.082, 1.61), (cx, 1.099, -7.91), bevel=0.014, name='pedestal-kick')
     k.box('metalDark', (0.60, 0.055, 1.60), (cx, 1.81, -7.91), bevel=0.012, name='pedestal-rim')
     k.box('panelGrey', (0.55, 0.026, 1.52), (cx, 1.8355, -7.91), bevel=0.006, name='pedestal-deck')

@@ -21,7 +21,7 @@ const CLOTH = 2.36;               // cut width of the fabric
 const PLEATS = 12;
 const TIE_Y = 1.30, TIE_BAND = 0.019, TIE_SPAN = 0.120;
 const PLEAT_MAX = 0.055, PLEAT_TIED = 0.028;
-const NU = 288, NV = 30;
+const NU = 288, NV = 48;
 const TRAVEL_SECONDS = 1.7;
 
 const ease = (t) => t * t * t * (t * (t * 6 - 15) + 10);
@@ -48,7 +48,7 @@ function clothPoint(u, v, open, out) {
   const phase = Math.PI * 2 * PLEATS * u + 0.35 * Math.sin(u * 11.0) * v;
   out.set(
     X + depth * (Math.sin(phase + 0.6) + 0.16 * Math.sin(phase * 2 + 1.3)),
-    y,
+    y + .008 * v * v * Math.cos(phase + .3),
     Z_FIXED - span * (1 - u) + 0.012 * v * Math.sin(u * 9.0) * (1 - tie),
   );
   return out;
@@ -73,16 +73,28 @@ function clothGeometry() {
   return geometry;
 }
 
-function poseCloth(geometry, open) {
+function poseCloth(geometry, open, lightAtRest = null) {
   const position = geometry.getAttribute('position');
+  const light = geometry.getAttribute('aCabinIrradiance');
   const p = new THREE.Vector3();
   for (let i = 0; i <= NU; i++) {
     for (let j = 0; j <= NV; j++) {
       clothPoint(i / NU, j / NV, open, p);
-      position.setXYZ(i * (NV + 1) + j, p.x, p.y, p.z);
+      const index = i * (NV + 1) + j;
+      position.setXYZ(index, p.x, p.y, p.z);
+      // The cabin bake is static. Shade the valleys as the cloth bunches,
+      // always from the original sample so re-opening cannot darken it.
+      if (lightAtRest) {
+        const crest = THREE.MathUtils.smoothstep(p.x - X, -.032, .032);
+        const hem = j === NV - 1 || j === 1 ? .72 : 1;
+        const shade = (.42 + .91 * crest) * hem * (1 - .29 * tieAt(p.y, open));
+        light.setXYZ(index, lightAtRest[index * 3] * shade,
+          lightAtRest[index * 3 + 1] * shade, lightAtRest[index * 3 + 2] * shade);
+      }
     }
   }
   position.needsUpdate = true;
+  if (lightAtRest) light.needsUpdate = true;
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
 }
@@ -165,13 +177,14 @@ export function createBerthCurtain(ship) {
   for (const glide of glides) root.add(glide);
 
   addCabinProp(ship, root, { zone: 'cabin', name: 'berth-curtain-rig' });
+  const lightAtRest = cloth.geometry.getAttribute('aCabinIrradiance').array.slice();
 
   const p = new THREE.Vector3();
   let open = 1, target = 1, shown = -1;
   const pose = () => {
     if (Math.abs(open - shown) < 1e-4) return;
     shown = open;
-    poseCloth(cloth.geometry, open);
+    poseCloth(cloth.geometry, open, lightAtRest);
     glides.forEach((glide, i) => {
       clothPoint(i / PLEATS, 0, open, p);
       glide.position.set(X, TOP + 0.022, p.z);

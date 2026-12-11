@@ -326,7 +326,7 @@ def bedding(k):
     x0, x1 = BED_X[0] + 0.035, BED_X[1] - 0.02
     z0, z1 = -0.80, BED_Z[1] - 0.03
     y_top = 0.612
-    nx, nz = 24, 34
+    nx, nz = 64, 68
 
     def surface(u, v):
         edge_u, edge_v = min(u, 1.0 - u), min(v, 1.0 - v)
@@ -334,7 +334,10 @@ def bedding(k):
         ripple = .012 * math.sin(u * 9.5 + v * 4.2) + .008 * math.cos(v * 14.0 - u * 5.0) + .005 * math.sin((u + v) * 18.0)
         cuff = .024 * math.exp(-((v - .06) / .05) ** 2)
         drop = -.075 * max(0.0, (u - .92) / .08) ** 1.6
-        return y_top + .034 * falloff + ripple * falloff + cuff + drop
+        # Pinched channels in the wool and a loose crease below the turnover.
+        fold = .022 * math.exp(-((v-.22-.048*math.sin(5*u))/.048)**2)
+        seams = .009 * math.exp(-38 * math.sin(math.pi * (u*6 + v*.045))**2)
+        return y_top + (.046 + ripple + fold - seams) * falloff + cuff + drop
 
     grid = [[(x0 + (x1 - x0) * ix / nx, surface(ix / nx, iz / nz), z0 + (z1 - z0) * iz / nz) for ix in range(nx + 1)]
             for iz in range(nz + 1)]
@@ -513,7 +516,8 @@ def berth(k):
     # Reading strip under the soffit along the back wall, and the curtain track at its aisle edge.
     bar(k, 'metalDark', (0.050, 0.016, 2.30), (-3.16, sy0 - 0.012, -0.20), 0.003, 'soffit-lamp-housing')
     bar(k, 'lampWarm', (0.030, 0.004, 2.20), (-3.16, sy0 - 0.021, -0.20), 0.001, 'soffit-lamp')
-    lamp_strip((-3.16, sy0 - 0.030, -0.20), 60, WARM, 0.030, 2.20, (0.35, -1, 0))
+    lamp_strip((-3.16, sy0 - 0.030, -0.20), 72, (1,.68,.39), 0.030, 2.20, (0.35, -1, 0))
+    lamp_spot((-1.99, sy0-.055, -1.05), 18, WARM, 62, .92, (-.44,-1,.27), .08)
     curtain(k, sy0)
 
 
@@ -616,7 +620,7 @@ def galley(k):
             hinge(k, c + Vector((-0.022, (oy1 - oy0) / 2 - 0.02, dz * (third / 2 - 0.10))), PZ, 0.06)
     bar(k, 'metalDark', (0.050, 0.014, z1 - z0 - 0.16), (of + 0.14, oy0 - 0.008, zc), 0.003, 'task-lamp-housing')
     bar(k, 'lampWarm', (0.030, 0.004, z1 - z0 - 0.22), (of + 0.14, oy0 - 0.016, zc), 0.001, 'task-lamp')
-    lamp_strip((of + 0.14, oy0 - 0.024, zc), 30 * (z1 - z0), WARM, 0.030, z1 - z0 - 0.22, (0.1, -1, 0))
+    lamp_strip((of + 0.14, oy0 - 0.024, zc), 46 * (z1 - z0), SOFT_WHITE, 0.030, z1 - z0 - 0.22, (-0.38, -1, 0))
 
 
 # ---------------------------------------------------------------- lounge wall

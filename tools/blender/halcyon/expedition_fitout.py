@@ -2,7 +2,7 @@
 import math
 from mathutils import Matrix, Vector
 
-from . import cockpit
+from . import cockpit, habitation
 from .interior import Kit, crate, portal_frame, sewn_pad
 
 def pitch(degrees):
@@ -139,7 +139,32 @@ def cabin(k):
                 k.tube('metal',[(s*2.60,height,z-.68),(s*2.60,height,z+.68)],.032,16)
             k.box('metalDark',(.12,.33,.085),(s*2.59,2.0,z-.58),bevel=.012)
         k.box('panelGrey',(4.75,.11,1.28),(0,2.89,z),bevel=.020)
-        k.box('lampStrip',(.11,.026,.90),(0,2.817,z),bevel=.005)
+        k.box('metalDark',(.34,.056,1.35),(0,2.812,z),bevel=.011,name='service-spine')
+        k.box('metal',(.27,.036,1.10),(0,2.782,z),bevel=.009,name='lamp-tray')
+        k.box('rubber',(.225,.014,1.02),(0,2.762,z),bevel=.006,name='diffuser-seat')
+        for s in (-1,1):
+            k.box('lampCool',(.044,.014,.87),(.055*s,2.752,z),bevel=.005,name='task-diffuser')
+            k.box('metalDark',(2.18,.042,.054),(1.26*s,2.822,z+.645),bevel=.008,name='deck-rib')
+            k.box('metalDark',(.265,.025,1.17),(1.57*s,2.819,z),bevel=.006,name='air-return')
+            for j in range(5):
+                k.box('metal',(.014,.019,1.065),((1.48+.045*j)*s,2.801,z),bevel=.004,name='air-vane')
+    # Work lamps hang from the outboard duct on two short cantilevers.
+    for s in (-1,1):
+        x = 1.99*s
+        for z in (6.32,8.26):
+            k.box('metalDark',(.69,.09,.082),(s*2.235,2.46,z),bevel=.016,name='bench-arm')
+            k.box('metal',(.13,.21,.067),(x,2.37,z),bevel=.01,name='bench-hanger')
+        k.box('metalDark',(.29,.10,2.28),(x,2.262,7.29),bevel=.024,name='light-trough')
+        k.box('metal',(.235,.012,2.18),(x,2.211,7.29),bevel=.004,name='reflector')
+        k.box('lampCool',(.139,.013,1.96),(x,2.202,7.29),bevel=.004,name='bench-diffuser')
+        for z in (6.32,8.26):
+            k.box('crateOrange',(.296,.073,.047),(x,2.26,z),bevel=.009,name='captive-clip')
+        habitation.lamp_strip((x,2.18,7.29),68,(.72,.90,1),.13,1.94)
+        habitation.lamp_spot((s*.69,2.77,6.51),24,(1,.82,.59),77,.85,(s*.64,-.91,-.9),.09)
+        for z in (7.36,9.82,12.58):
+            k.box('metalDark',(.136,.102,.63),(s*1.41,.054,z),bevel=.014,name='sill-guard')
+            k.box('lampWarm',(.018,.021,.375),(s*1.342,.067,z),bevel=.004,name='aisle-guide')
+            habitation.lamp_strip((s*1.32,.066,z),3.2,(1,.58,.32),.025,.34,(-s,-.28,0))
     # Recessed guide lights and threshold inlays lead from the pressure leaf to the lab.
     for side in (-1, 1):
         for z in (6.6, 8.6, 10.6, 12.6, 14.3):
