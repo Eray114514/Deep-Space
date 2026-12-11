@@ -116,8 +116,8 @@ kbd {
 .ship-hud-key.is-on { color: #10181b; background: var(--ship-cream); }
 #ship-hud-gun { right: 954px; top: 203px; }
 #ship-hud-boost { left: 954px; top: 203px; }
-#ship-hud-speed { right: 1014px; top: 680px; }
-#ship-hud-pulse { left: 1014px; top: 680px; }
+#ship-hud-speed { right: 1052px; top: 620px; }
+#ship-hud-pulse { left: 1052px; top: 620px; }
 #ship-hud-pulse.is-low, #ship-hud-pulse-label.is-low { color: var(--ship-red); text-shadow: 0 0 8px rgba(226, 72, 61, .55); }
 
 .ship-hud-panel {
@@ -1214,9 +1214,24 @@ body.walking #app, body.walking #app * { cursor: none !important; }
    recall the power panel at full brightness while the pilot is routing power. */
 .flight-director-pip { display: none; }
 .on-flight-deck #ship-hud-svg > :not(.flight-director-pip),
-.on-flight-deck .ship-hud-label,
-.on-flight-deck #ship-hud-altitude,
+.on-flight-deck .ship-hud-label:not(#ship-hud-speed),
+.on-flight-deck #ship-hud-key-ws,
 .on-flight-deck #ship-hud-context { display: none; }
-.on-flight-deck .flight-director-pip { display: block; filter: drop-shadow(0 1px 2px #091016); }
-.on-flight-deck #ship-hud-integrity { scale: .66; transform-origin: bottom right; }
-.on-flight-deck #ship-hud-power { scale: .66; transform-origin: bottom left; }
+.on-flight-deck .flight-director-pip { display: block; }
+.on-flight-deck #ship-hud-speed, .on-flight-deck #ship-hud-altitude {
+  top: 486px; height: 28px; align-items: center; transform: none;
+  white-space: nowrap; letter-spacing: .05em; font-size: 15px;
+  text-shadow: 0 1px 3px #001017, 0 0 5px #03161b;
+}
+.on-flight-deck #ship-hud-speed { right: 943px; }
+.on-flight-deck #ship-hud-speed .ship-hud-readout { flex-direction: row-reverse; gap: 7px; }
+.on-flight-deck #speed-value { font-size: 21px; }
+.on-flight-deck #speed-value::after { content: ' m/s'; font-size: 14px; color: var(--ship-cyan); }
+.on-flight-deck #ship-hud-altitude { left: 943px; }
+.on-flight-deck #altitude-unit { font-size: 14px; }
+/* The physical side displays already show the nominal systems state. Bring
+   the full panels back above the consoles on input or damage. */
+.on-flight-deck #ship-hud-integrity { top: 158px; scale: .76; transform-origin: top right; }
+.on-flight-deck #ship-hud-power { top: 158px; scale: .76; transform-origin: top left; }
+.on-flight-deck #ship-hud-integrity.is-intact,
+.on-flight-deck #ship-hud-power.is-idle { opacity: 0; }

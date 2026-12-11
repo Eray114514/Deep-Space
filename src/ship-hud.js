@@ -169,13 +169,18 @@ export class ShipHUD {
     };
     this.innerRadius = innerRadius;
 
-    this.staticStroke('circle', {
-      cx: centerX, cy: centerY, r: innerRadius, fill: 'none', stroke: '#8fcad6',
-      'stroke-width': 1.6, opacity: .9, transform: `rotate(-90 ${centerX} ${centerY})`,
-    }, 0);
+    // Leave the chase-view deck and shoulders clear below the flight director.
+    // The cockpit replaces this instrument with its own director pip.
+    const endAngle = 30;
+    for (const end of [-endAngle, 180 + endAngle]) {
+      this.staticStroke('path', {
+        d: this.arc(innerRadius, 90, end), fill: 'none', stroke: '#8fcad6',
+        'stroke-width': 1.6, opacity: .9,
+      }, 0);
+    }
     // Fine bearing scale just inside the ring: 5 degree minor, 30 degree major.
     let ticks = '';
-    for (let angle = 0; angle < 360; angle += 5) {
+    for (let angle = -endAngle; angle <= 180 + endAngle; angle += 5) {
       const major = angle % 30 === 0;
       const [x1, y1] = this.point(innerRadius - 3, angle);
       const [x2, y2] = this.point(innerRadius - (major ? 13 : 7), angle);
@@ -191,10 +196,10 @@ export class ShipHUD {
       'stroke-width': width, opacity, 'stroke-linecap': 'butt',
     }, 60 + index * 70));
 
-    const yTop = centerY + outerRadius * Math.sin(6 * Math.PI / 180);
-    const yBottom = centerY + outerRadius * Math.sin(33 * Math.PI / 180);
-    const topAngle = Math.asin((yTop - centerY) / outerRadius) * 180 / Math.PI;
-    const bottomAngle = Math.asin((yBottom - centerY) / outerRadius) * 180 / Math.PI;
+    const topAngle = -5;
+    const bottomAngle = 20;
+    const yTop = centerY + outerRadius * Math.sin(topAngle * Math.PI / 180);
+    const yBottom = centerY + outerRadius * Math.sin(bottomAngle * Math.PI / 180);
     this.staticStroke('path', {
       d: this.arc(outerRadius, 162.8, 180 + topAngle - 1), fill: 'none', stroke: '#6a7a80',
       'stroke-width': 2.2, opacity: .82, 'stroke-linecap': 'butt',
@@ -218,10 +223,15 @@ export class ShipHUD {
       cx: centerX, cy: centerY, r: 2.8, fill: '#a6dbe5', opacity: .98, class: 'hud-pop', style: '--d:420ms',
     });
 
-    this.svgElement('path', {
-      d: `M ${centerX - 12} ${centerY} h 6 m 12 0 h 6 M ${centerX} ${centerY + 5} v 4`,
-      fill: 'none', stroke: '#d5e9e8', 'stroke-width': 1.5, class: 'flight-director-pip',
-    });
+    const director = this.svgElement('g', { class: 'flight-director-pip', transform: `translate(${centerX} ${centerY})` });
+    this.staticStroke('path', {
+      d: 'M-32 0h14l6 6h5 M32 0H18l-6 6H7 M-2 0h4',
+      fill: 'none', stroke: '#d5e9e8', 'stroke-width': 1.8,
+    }, 0, director);
+    this.staticStroke('path', {
+      d: 'M-130 -9v18l6 -3 M130 -9v18l-6 -3',
+      fill: 'none', stroke: '#97d4df', 'stroke-width': 1.5,
+    }, 100, director);
 
     const rowCount = 20;
     this.rows = [];
@@ -598,9 +608,11 @@ export class ShipHUD {
   }
 
   setCockpitView(active) {
+    const leaving = this.cockpitView && !active;
     this.cockpitView = !!active;
     this.stage?.classList.toggle('on-flight-deck', this.cockpitView);
     if (this.boostLabel) this.boostLabel.textContent = active ? '环视' : '助推';
+    if (leaving) this.layoutControlLabels();
   }
 
   getPowerState() {
@@ -821,6 +833,7 @@ export class ShipHUD {
     this.fuelPointer.setAttribute('stroke', lowFuel ? '#e2483d' : '#ece8d4');
     this.renderIntegrityMeter('shield', this.shield, 100, boot);
     this.renderIntegrityMeter('hull', this.hull, 100, boot);
+    this.integrityPanel.classList.toggle('is-intact', this.hull >= 100 && this.shield >= 100);
     const condition = this.hull < 30 ? 'critical' : (this.hull < 70 || this.shield <= 0) ? 'damaged' : 'nominal';
     if (condition !== this.integrityStateText && this.integrityState) {
       this.integrityStateText = condition;
