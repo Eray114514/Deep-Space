@@ -1024,8 +1024,16 @@ struct VOut {
         lw[NEAR_MOSS] -= duff;
         lw[NEAR_LITTER] += duff * 0.73 - roots;
         lw[NEAR_SOIL] += duff * 0.27 + roots;
-        let opening = lw[NEAR_TURF] * bare * 0.83 * close;
-        lw[NEAR_SOIL] += opening;
+        // The edges of gaps catch windblown fragments. Use the same
+        // anchored fine grain to break up both the turf and the litter,
+        // keeping exposed earth in the centre of worn patches.
+        let flecks = smoothstep(0.55, 0.72, grain + bare * 0.055);
+        let fringe = (1.0 - abs(bare * 2.0 - 1.0)) * 0.31;
+        let leafShare = (0.72 * flecks + fringe) * (1.0 - 0.73 * bare);
+        let opening = lw[NEAR_TURF] * max(bare * 0.83, leafShare) * close;
+        let fragments = min(opening, lw[NEAR_TURF] * leafShare * close);
+        lw[NEAR_LITTER] += fragments;
+        lw[NEAR_SOIL] += opening - fragments;
         lw[NEAR_TURF] -= opening;
         sward = max(0.0, sward - opening);
       }
