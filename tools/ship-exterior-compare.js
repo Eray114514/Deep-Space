@@ -154,6 +154,10 @@ export const ISOBATH_SCENES = [
     id: '16-nozzle-aft', index: 16, group: '近距评审', title: '推进器尾端 · 正后近景',
     closeCrop: true, cameraLabel: '右舷喷口 · 正后方', codexFile: '01-stern.png', codexNote: '等深线 · 尾端喷缝',
   },
+  { id: '17-keel-eclipse', index: 17, group: '船腹', title: '近轨逆光 · 船腹', cameraLabel: '第三人称环视' },
+  { id: '18-keel-sun', index: 18, group: '船腹', title: '近轨侧光 · 船腹', cameraLabel: '第三人称环视' },
+  { id: '19-keel-pass', index: 19, group: '船腹', title: '大气飞行 · 展翼', cameraLabel: '第三人称环视' },
+  { id: '20-keel-detail', index: 20, group: '船腹', title: '测绘镜组与升力舱', cameraLabel: '第三人称环视近景', closeCrop: true },
 ];
 
 function parseArgs(argv) {
@@ -268,6 +272,8 @@ export async function buildComparisons({
         console.warn(`skip compare ${scene.id}: raw capture not found in ${inDir}`);
         continue;
       }
+      // Free-look underside shots have no equivalent in the design studies.
+      if (!scene.codexFile) continue;
       const codexPath = path.join(codexDir, scene.codexFile);
       if (!existsSync(codexPath)) {
         throw new Error(`Missing Codex reference image: ${codexPath}`);

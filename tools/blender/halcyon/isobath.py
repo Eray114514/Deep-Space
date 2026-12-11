@@ -673,12 +673,17 @@ for s in [-1, 1]:
     patch('Engine sled', 3.46, 16.38, 3.11, 3.92, seal, .38, .034)
     for u, m, radius in [(3.27,ti,.043), (3.49,gunmetal,.081), (3.78,bronze,.031)]:
         line('Exchanger return', [P(s,3.8+j*.30,u)+Vector((0,0,.101)) for j in range(42)],radius,m)
-    for j in range(10):
-        y = 4.1+j*1.27
-        patch('Exchanger bridge',y,y+.24,3.12,3.92,gunmetal,.05,.192,.053)
+    # Pair retainers at the unions. Leave lengths of the return lines visible
+    # between the inspection boxes and the larger aft manifold.
+    for y,span in [(4.1,.29),(4.68,.17),(7.75,.22),(10.17,.19),(10.64,.19),(13.28,.27),(15.58,.33)]:
+        patch('Exchanger bridge',y,y+span,3.12,3.92,gunmetal,.05,.192,.053)
         for u in (3.12,3.86):
-            patch('Bridge foot',y+.016,y+.224,u,u+.06,gunmetal,.026,.153,.143)
-        patch('Bridge shoe',y+.045,y+.19,3.19,3.85,ti,.034,.206,.018)
+            patch('Bridge foot',y+.016,y+span-.016,u,u+.06,gunmetal,.026,.153,.143)
+        patch('Bridge shoe',y+.041,y+span-.041,3.19,3.85,ti,.025,.206,.018)
+    for y, length in [(5.28,1.67),(11.35,1.08),(13.89,1.22 if s>0 else .92)]:
+        patch('Return manifold',y,y+length,3.08,3.95,graph,.18,.248,.232)
+        patch('Manifold inset',y+.12,y+length-.12,3.21,3.83,carbon,.08,.26,.02)
+        patch('Service tongue',y+.20,y+.29,3.20,3.54,ochre,.02,.271)
     # Stepped bands describe the load path from the engine over the wing glove.
     for start, stop in [(-.45,4.78),(5.15,10.15),(10.75,16.33)]:
         patch('Engine rail joint',start,stop,5.08,5.45,seal,.27,.030)
@@ -1304,12 +1309,25 @@ def wing_span(s):
             if s < 0:
                 faces = [f[::-1] for f in faces]
             mesh('Metered foil skin', vs, faces, m, smooth=True)
-        upper = [wpoint(a, 0), wpoint(a + 1, 0), wpoint(a + 1, 1), wpoint(a, 1)]
-        bot = [v - Vector((0, 0, 0.10 if a < 3 else 0.05)) for v in upper]
-        if s < 0:
-            upper.reverse()
-            bot.reverse()
-        slab('Undersurface hot edge', upper, bot, tile, 0.014)
+        # A continuous underside, including both edges. The same foil stations
+        # drive the inlaid erosion bands and lower flap when the wing swings.
+        def underside(j,t,h=0):
+            return wpoint(j,0).lerp(wpoint(j,1),t) - Vector((0,0,.108-.013*j+h))
+        for t0,t1,m in [(0,.082,tile),(.082,.13,gunmetal),(.13,.695,ablator),
+                        (.695,.73,seal),(.73,.915,graph),(.915,1,tile)]:
+            pts = [underside(a+j,t) for j,t in [(0,t0),(0,t1),(1,t1),(1,t0)]]
+            quad('Lower foil',pts[::s],m)
+        for t in (0,1):
+            pts = [wpoint(a,t),wpoint(a+1,t),underside(a+1,t),underside(a,t)]
+            quad('Wing edge',pts[::s if t else -s],tile)
+    for j in (0,5):
+        vs = [p for i in range(25) for p in (wpoint(j,i/24),underside(j,i/24))]
+        mesh('Foil end cap',vs,[(i,i+1,i+3,i+2)[::s if j else -s] for i in range(0,48,2)],tile)
+    for j in (1.38,2.1,3.21,3.84):
+        line('Lower inspection joint',[underside(j,t,.01) for t in (.11,.70,.935)],.022,seal)
+    for j0,j1,m in [(3.65,3.85,ochre),(3.89,3.945,ink)]:
+        quad('Lower survey band',[underside(j,t,.016) for j,t in
+             [(j0,.13),(j0,.68),(j1,.68),(j1,.13)]][::s],m)
     for t in [0.074, 0.72, 0.93]:
         line('Wing scarf', [wpoint(i / 8, t, 0.012) for i in range(41)], 0.014, seal)
     for j in [1.32, 2.78, 4.13]:
@@ -1629,23 +1647,27 @@ for name, x, y in [('nose', 0, -7.60), ('main-port', -6.15, 9.70), ('main-stbd',
     rod('Pad trunnion', (x - 0.56, y, -2.02), (x + 0.56, y, -2.02), 0.18, ti, 32)
     box('Articulated skid', (x, y, -2.125), (1.45, 2.05, 0.27), graph, 0.105)
     for sign, door in [(-1, 'port'), (1, 'stbd')]:
-        pivot = (x + sign * 0.76, y - 0.12, roof - 0.08)
+        pivot = (x + sign * 0.83, y - 0.12, -1.285 if name == 'nose' else -1.135)
         moving(tag + '-door-' + door, pivot)
-        box('Bay door', (pivot[0] - sign * 0.38, pivot[1], pivot[2]), (0.76, 2.65, 0.074), tile, 0.032)
+        cx, cy, cz = x + sign * .414, pivot[1], pivot[2]
+        box('Bay door', (cx, cy, cz), (.80, 2.85, .078), ablator, .035)
+        box('Bay door rib', (cx+sign*.23, cy, cz-.042), (.096, 2.47, .038), ablator, .016)
 section = 'exterior'
 
 for side in (-1, 1):
-    for fore, x, y in [('fore', 4.05, -4.75), ('aft', 5.95, 8.40)]:
+    # Keep both sliding shutters forward of the main gear door sweep.
+    for fore, x, y in [('fore', 4.05, -4.75), ('aft', 5.95, 5.83)]:
         x *= side
         name = fore + '-' + ('stbd' if side > 0 else 'port')
-        z = -1.05 if fore == 'fore' else -0.87
+        z = -1.13 if fore == 'fore' else -1.01
         moving('lift-' + name, (x, y, z))
         box('Vectoring cassette', (x, y, z), (1.23, 1.65, 0.24), ti, 0.085)
         for k in range(5):
             box('Lift throat', (x, y + (k - 2) * 0.28, z - 0.14), (0.95, 0.12, 0.038), hot, 0.024)
         for sign, label in [(-1, 'left'), (1, 'right')]:
             moving('cover-' + name + '-' + label, (x + sign * 0.37, y, z - 0.19))
-            box('Lift well door', (x + sign * 0.37, y, z - 0.19), (0.735, 1.84, 0.065), carbon, 0.035)
+            box('Lift well door', (x + sign * 0.37, y, z - 0.19), (0.735, 1.84, 0.065), graph, 0.03)
+            box('Shutter stiffener', (x + sign * .52, y, z - .226), (.13, 1.49, .043), graph, .019)
         section = 'exterior'
 
 landing_lights = []
