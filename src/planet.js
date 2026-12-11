@@ -1008,6 +1008,9 @@ export class Planet extends TerrainHeightField {
         colorAt: (dir, h, slope, f, out) => out.setRGB(1, 1, 1),
         // water knows how deep the terrain lies beneath every vertex —
         // the shader turns that into Beer–Lambert absorption
+        // Every level samples the same full-frequency terrain. Coincident
+        // vertices may reuse the parent's signed depth exactly.
+        levelIndependentDepth: true,
         bakeDepth: (this.liquid === 'water' || this.liquid === 'toxic')
           // Preserve signed bathymetry. Clamping dry vertices to zero made a
           // triangle with one wet corner interpolate positive water across
