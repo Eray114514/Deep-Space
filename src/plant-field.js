@@ -29,6 +29,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PLANTS_LOCAL, PLANTS_PUBLISHED } from './plant-catalog.js';
+import { scanManifest } from './surface-scan-library.js';
 import { webgpuPort } from './webgpu/registry.js';
 import { applyWindSway } from './shaders.js';
 import { VegetationFrame } from './vegetation-frame.js';
@@ -213,16 +214,7 @@ function directory() {
   return globalThis.__NMS_DEV_SERVER__ && choice !== 'published' ? PLANTS_LOCAL : PLANTS_PUBLISHED;
 }
 
-let library;
-// What is published, or null where there is nothing to fetch.
-function manifest() {
-  const base = directory();
-  library ??= !base ? Promise.resolve(null) : fetch(base + 'manifest.json', { cache: 'no-cache', signal: AbortSignal.timeout(8000) })
-    .then((response) => response.ok ? response.json() : null)
-    .then((json) => json?.plants ? { base, plants: json.plants, loaded: new Map() } : null)
-    .catch(() => null);
-  return library;
-}
+const manifest = scanManifest('plants', directory);
 
 // One plant of the catalogue: its variants, each a list of geometries from near to far.
 function loadPlant(lib, id) {
@@ -240,7 +232,10 @@ function loadPlant(lib, id) {
       for (const map of [leaf, far]) if (map) map.anisotropy = 4;
       const about = gltf.scene.userData;
       return { id, about, variants: variants.filter(Boolean), leaf, far };
-    }).catch(() => null));
+    }).catch(() => {
+      lib.loaded.delete(id);
+      return null;
+    }));
   }
   return lib.loaded.get(id);
 }

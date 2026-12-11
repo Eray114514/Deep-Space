@@ -4,6 +4,35 @@ import { WoodlandFloor } from '../src/vegetation/woodland-floor.js';
 import { SurfaceCells } from '../src/vegetation/surface-cells.js';
 import { TexelData } from '../src/webgpu/world/texel-data.js';
 import { plantAxes } from '../src/plant-field.js';
+import { scanManifest } from '../src/surface-scan-library.js';
+
+// Two fields arriving concurrently share a retry. A missing collection
+// falls back immediately and can become available on another landing.
+{
+  let calls = 0;
+  const open = scanManifest('plants', () => '/plants/', async (url, options) => {
+    calls++;
+    assert.equal(url, '/plants/manifest.json');
+    assert.ok(options.signal);
+    if (calls === 1) throw new DOMException('timeout', 'TimeoutError');
+    if (calls === 2) return new Response(null, { status: 503 });
+    if (calls === 3) return new Response(null, { status: 404 });
+    return Response.json({ plants: { fern: { file: 'fern.glb' } } });
+  });
+  const landing = open();
+  assert.equal(open(), landing);
+  assert.equal(await landing, null);
+  assert.equal(calls, 2);
+  assert.equal(await open(), null);
+  assert.equal(calls, 3);
+  const library = await open();
+  assert.equal(library.plants.fern.file, 'fern.glb');
+  assert.equal(library, await open());
+  assert.equal(calls, 4);
+  const disabled = scanManifest('rocks', () => null, () => { calls++; });
+  assert.equal(await disabled(), null);
+  assert.equal(calls, 4);
+}
 
 // Understory growth forms preserve the planted area and handedness of the
 // east/up/north frame, including on an inclined surface.
