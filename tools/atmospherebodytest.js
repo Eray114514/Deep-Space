@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import { PerspectiveCamera, Vector3 } from 'three';
+import { atmosphereBody } from '../src/cloud/atmosphere-body.js';
+
+const camera = new PerspectiveCamera(55, 16 / 9);
+const body = (R, x, z) => ({ R, posUniv: new Vector3(x, 0, z), atmoMesh: {}, group: { visible: true } });
+const moon = body(240, 1500, 0);
+const planet = body(1200, 0, -3060);
+const eye = new Vector3();
+const select = (previous = moon) => atmosphereBody([moon, planet], moon, previous, eye, camera);
+assert.equal(select(), planet);
+camera.lookAt(moon.posUniv);
+assert.equal(select(planet), moon);
+camera.lookAt(planet.posUniv);
+planet.group.visible = false;
+assert.equal(select(), moon);
+planet.group.visible = true;
+eye.set(1240, 0, 0);
+assert.equal(select(planet), moon, 'local atmosphere takes precedence when looking away');
+eye.set(0, 0, 0);
+camera.lookAt(0, 0, -1);
+moon.posUniv.set(90, 0, -600);
+assert.equal(select(), moon, 'retain the previous atmosphere near a tie');
+assert.equal(select(planet), planet);
+assert.equal(atmosphereBody([], null, planet, eye, camera), null);
+console.log('PASS: atmosphere follows the visible world without switching the flight reference');
