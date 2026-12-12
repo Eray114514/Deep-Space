@@ -133,15 +133,12 @@ export function createReactionJets(root, group) {
   group.add(mesh);
 
   const rates = new THREE.Vector3();
-  const previous = new THREE.Vector3();
-  const local = new THREE.Vector3();
-  const inverse = new THREE.Quaternion();
   let mode = '', dockSpeed = 0;
   return {
     jets, mesh, forward: 0,
     // Read motion after integration. The display never writes velocity or
     // orientation. A steady rotation needs no torque; arresting it does.
-    update(dt, nav, input, active, air) {
+    update(dt, input, active) {
       if (dt <= 0) return;
       const dock = input?.berthSpeed;
       const next = Number.isFinite(dock) ? 'berth' : active ? 'flight' : '';
@@ -155,19 +152,13 @@ export function createReactionJets(root, group) {
           pitch = (x - rates.x) / (dt * 3.2);
           yaw = (y - rates.y) / (dt * 2.6);
           roll = (z - rates.z) / (dt * 4.2);
-          // Small counter-burns during assisted braking in vacuum. Discount
-          // aerodynamic deceleration and suppress transitions between modes.
-          local.subVectors(nav.vel,previous).applyQuaternion(inverse.copy(nav.quat).invert());
-          const gain = (1 - clamp(air,0,1)) / (dt * 90);
-          brake = clamp(local.z * gain,0,.44);
-          right = clamp(local.x * gain,-.32,.32);
-          up = clamp(local.y * gain,-.32,.32);
         }
         rates.set(x,y,z);
-        previous.copy(nav.vel);
-        if (input?.throttle) brake = Math.max(0,-input.throttle);
-        if (input?.boosting) brake = 0;
-        if (input?.strafe) right = input.strafe;
+        // Translation is the controller's actual thrust, never a camera
+        // change, rotating reference frame, collision or atmospheric drag.
+        up = input?.lift || 0;
+        right = input?.strafe || 0;
+        brake = Math.max(0, -(input?.throttle || 0));
         this.forward = Math.max(0,input?.throttle || 0);
       } else if (mode === 'berth') {
         if (continuous) {

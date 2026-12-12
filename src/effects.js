@@ -1119,21 +1119,21 @@ export class Ship {
     const rollResponse = Math.abs(rollTarget) > Math.abs(this.roll) ? 4.2 : 3.2;
     this.roll += (rollTarget - this.roll) * (1 - Math.exp(-dt * rollResponse));
 
-    // Sustained starship maneuver dynamics driven by real IFCS angular velocity
-    // & lateral drift: nose leads naturally into climbs and turns while the hull
-    // carves across the frame, exposing HALCYON VII's 3/4 stern, swept wings
-    // and curving Mach-diamond exhaust while staying rock-solid at rest.
+    // The chase camera already trails the actual rotation. Keep the
+    // shoulders nearly level in vacuum, banking into air only under lift.
+    const air = THREE.MathUtils.clamp(this.airDensity || 0, 0, 1);
     const dynDamp = 1 - Math.exp(-dt * 4.4);
     this.turnLagYaw = THREE.MathUtils.lerp(this.turnLagYaw ?? 0,
-      THREE.MathUtils.clamp(angVelY * 0.17, -0.16, 0.16), dynDamp);
+      THREE.MathUtils.clamp(angVelY * .085, -.09, .09), dynDamp);
     this.turnLagPitch = THREE.MathUtils.lerp(this.turnLagPitch ?? 0,
-      THREE.MathUtils.clamp(angVelX * 0.12, -0.11, 0.11), dynDamp);
+      THREE.MathUtils.clamp(angVelX * .065, -.07, .07), dynDamp);
     this.turnLagBank = THREE.MathUtils.lerp(this.turnLagBank ?? 0,
-      THREE.MathUtils.clamp(angVelY * 0.30 + angVelZ * 0.14, -0.32, 0.32), 1 - Math.exp(-dt * 4.0));
+      THREE.MathUtils.clamp(angVelY * (.055 + .19 * air) + angVelZ * .09, -.26, .26), dynDamp);
     this.slipOffsetX = THREE.MathUtils.lerp(this.slipOffsetX ?? 0,
-      THREE.MathUtils.clamp(-slipX * 2.5 + angVelY * 3.2, -3.6, 3.6), 1 - Math.exp(-dt * 3.6));
+      THREE.MathUtils.clamp(-slipX * 1.15 + angVelY * 1.5, -2, 2), 1 - Math.exp(-dt * 3.6));
     this.slipOffsetY = THREE.MathUtils.lerp(this.slipOffsetY ?? 0,
-      THREE.MathUtils.clamp(-slipY * 1.6 - angVelX * 2.0, -2.1, 0.75), 1 - Math.exp(-dt * 3.6));
+      THREE.MathUtils.clamp(-slipY * .75 - angVelX - (flightInput?.lift || 0) * .22, -1.4, .75),
+      1 - Math.exp(-dt * 3.6));
     this.brakePose = THREE.MathUtils.lerp(this.brakePose ?? 0,
       throttleInput < 0 ? -throttleInput : 0, 1 - Math.exp(-dt * 5.0));
 
@@ -1200,9 +1200,8 @@ export class Ship {
       this.int.group.visible = !far;
     }
     this.lastInput = flightInput;
-    this.ext?.jets?.update(dt, nav, flightInput,
-      state === 'space' && !flightInput?.folding && !scriptedHull && !this.hoverMode,
-      this.airDensity ?? 0);
+    this.ext?.jets?.update(dt, flightInput,
+      state === 'space' && !flightInput?.folding && !scriptedHull && !this.hoverMode);
     const effectiveBoost = this.hoverMode || (scriptedHull && !this.onFlightDeck) ? Math.max(boost, 0.34) : boost;
     this.updateEngineFx(dt, warp, Number.isFinite(flightInput?.berthSpeed) ? 0 : effectiveBoost);
     this.updateGear(dt);
