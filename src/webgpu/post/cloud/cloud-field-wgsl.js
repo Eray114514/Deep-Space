@@ -1,6 +1,6 @@
 // Unified planetary cloud field & shadow lookup WGSL module.
 // Consumes all weather atlas channels (low: potential, convective, stratiform,
-// humidity; high: highPotential, stationary terrain lift, convective, LCL)
+// humidity; high: highPotential, stationary terrain lift, rainband, LCL)
 // and multi-scale 3D base + detail/wisp noise volumes.
 
 export const cloudFieldUniformLayout = [
@@ -109,6 +109,7 @@ struct WeatherSample {
   conv: f32,
   lclShift: f32,
   highCov: f32,
+  rainband: f32,
 }
 
 // Orthonormal non-axial rotations eliminate 3D cube-grid alignments across the globe.
@@ -174,16 +175,18 @@ fn weatherSampleAt(p: vec3f) -> WeatherSample {
   let strat = low.b;
   var lclShift: f32 = 0.0;
   var highCov: f32 = 0.0;
+  var rainband: f32 = 0.0;
   if (U.uHasHiAtlas > 0.5) {
     let hi = weatherAtlasSample(uSurfaceTex, qWarped);
     highCov = select(hi.r, synopticCoverage(hi.r, 0.32), U.uSynoptic > 0.5);
+    rainband = select(0.0, smoothstep(0.10, 0.82, hi.b), U.uSynoptic > 0.5);
     // LCL range [350..4200 m] encoded in hi.a raises cloud base in dry air while staying >= uShellBase.
     lclShift = sat(hi.a) * 1600.0 * (U.uShellDepth / 11000.0);
   }
   // Deep convective towers feed high anvil cirrus outflow.
   highCov = sat(max(highCov, smoothstep(0.54, 0.90, conv) * 0.62 * c));
   let lift = liftAt(p);
-  return WeatherSample(c, lift, strat, conv, lclShift, highCov);
+  return WeatherSample(c, lift, strat, conv, lclShift, highCov, rainband);
 }
 
 `;
@@ -198,7 +201,8 @@ fn mixWeather(a: WeatherSample, b: WeatherSample, t: f32) -> WeatherSample {
     mix(a.strat, b.strat, t),
     mix(a.conv, b.conv, t),
     mix(a.lclShift, b.lclShift, t),
-    mix(a.highCov, b.highCov, t)
+    mix(a.highCov, b.highCov, t),
+    mix(a.rainband, b.rainband, t)
   );
 }
 
@@ -219,11 +223,13 @@ var<private> gCrown: f32 = 0.0;
 var<private> gHollow: f32 = 0.0;
 var<private> gStrat: f32 = 0.0;
 var<private> gConv: f32 = 0.35;
+var<private> gRainband: f32 = 0.0;
 var<private> gLclShift: f32 = 0.0;
 
 fn applyCloudWeather(w: WeatherSample) {
   gStrat = w.strat;
   gConv = w.conv;
+  gRainband = w.rainband;
   gLclShift = w.lclShift;
 }
 
@@ -234,10 +240,14 @@ struct CloudFrame {
 }
 
 fn cloudSpaceFrame(p: vec3f, hFrac: f32) -> CloudFrame {
-  let q = U.uCloudMat * p;
+  // Keep the roots of a deep updraught under its cap. Advect its
+  // footprint with the deck, preserving some vertical turbulence.
+  let column = smoothstep(0.22, 0.78, gConv) * (0.50 + 0.50 * gRainband);
+  let pos = U.uCloudMat * p;
+  let up = normalize(pos);
+  let q = pos - up * ((hFrac - 0.22) * U.uShellDepth * 0.76 * column);
   let qRot = cloudRotate1(q);
   let qRot2 = cloudRotate2(q);
-  let up = normalize(q);
   let zonal = safeZonal(up);
   // Bend the broad fronts independently from the cellular erosion field.
   let bend = textureSampleLevel(uNoise, sNoise, qRot2 / 635000.0 + 0.13, 0.0);
@@ -255,16 +265,20 @@ fn cloudSpaceFrame(p: vec3f, hFrac: f32) -> CloudFrame {
   return CloudFrame(qw, qw2, stream);
 }
 
-fn topBase(thick: f32) -> f32 { return mix(0.20, 0.45, smoothstep(0.28, 0.72, thick)); }
+fn topBase(thick: f32) -> f32 {
+  return mix(0.20, 0.45, smoothstep(0.28, 0.72, thick)) + 0.045 * gRainband;
+}
 fn towerTop(wide: f32, thick: f32, conv: f32) -> f32 {
-  return 0.54 * smoothstep(0.52, 0.80, wide) * smoothstep(0.38, 0.74, thick) * mix(0.45, 1.25, conv);
+  let cells = smoothstep(0.49, 0.78, wide) * smoothstep(0.29, 0.72, thick);
+  return cells * (0.24 + 0.74 * conv + gRainband * 0.20);
 }
 
 fn cloudCeiling(p: vec3f, lift: f32) -> f32 {
-  let cf = cloudSpaceFrame(p, 0.5);
+  let cf = cloudSpaceFrame(p, (length(p) - U.uShellBase - lift - gLclShift) / U.uShellDepth);
   let wide = textureSampleLevel(uNoise, sNoise, cf.qw2 / 78000.0 + 0.5, noiseLod(78000.0)).r;
   let thick = textureSampleLevel(uNoise, sNoise, cf.qw / 165000.0 + 0.37, noiseLod(165000.0)).b;
-  return U.uShellBase + lift + gLclShift + (topBase(thick) + towerTop(wide, thick, gConv)) * U.uShellDepth;
+  let conv = smoothstep(0.22, 0.78, gConv);
+  return U.uShellBase + lift + gLclShift + (topBase(thick) + towerTop(wide, thick, conv)) * U.uShellDepth;
 }
 
 // Ease resolved cellular relief back into the parent cloud field as
@@ -299,16 +313,21 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let mesoFar = max(orbital, (1.0 - near) * 0.88);
   let strat = smoothstep(0.26, 0.68, gStrat);
 
+  let distant = smoothstep(125.0, 620.0, gFootprint);
   var small: f32 = 0.5;
   var shape: f32;
   var spread: f32 = 0.125;
   if (lod > 0) {
-    let s = evolvePhase(U.uEvolve * 1.45 + 0.3);
-    small = evolveBlend(
-      textureSampleLevel(uNoise, sNoise, cf.qw2 / 7800.0 + 0.29 + s.offsetA, noiseLod(7800.0)).r,
-      textureSampleLevel(uNoise, sNoise, cf.qw2 / 7800.0 + 0.29 + s.offsetB, noiseLod(7800.0)).r,
-      s.w
-    );
+    // At orbital distances these two evolving samples only add shimmer.
+    if (distant < 1.0) {
+      let s = evolvePhase(U.uEvolve * 1.45 + 0.3);
+      let cell = evolveBlend(
+        textureSampleLevel(uNoise, sNoise, cf.qw2 / 7800.0 + 0.29 + s.offsetA, noiseLod(7800.0)).r,
+        textureSampleLevel(uNoise, sNoise, cf.qw2 / 7800.0 + 0.29 + s.offsetB, noiseLod(7800.0)).r,
+        s.w
+      );
+      small = mix(cell, 0.5, distant);
+    }
     // Keep 25 km & 7.8 km cellular relief strong up to 150km orbit; blend to sheared meso-bands smoothly toward space.
     let nearField = mix(base * 0.42 + wide * 0.22 + small * 0.36, base * 0.44 + wide * 0.24 + small * 0.32, strat * 0.55);
     let midField = base * 0.42 + meso * 0.30 + wide * 0.18 + small * 0.10;
@@ -320,6 +339,10 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
     shape = mix(base * 0.44 + wide * 0.56, orbitField, mesoFar * 0.82);
   }
 
+  // Unresolved cloudlets share the storm's envelope. Retain the
+  // sheared bands but let them merge in the moist conveyor.
+  let envelope = 0.30 * thick + 0.43 * band + 0.16 * wide + 0.11 * meso;
+  shape = mix(shape, envelope, 0.72 * distant);
   let rank = 1.0 / (1.0 + exp(-1.702 * (shape - 0.505) / spread));
   let baseVal = sat((shape - 0.18) / 0.64);
 
@@ -357,6 +380,10 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let saddle = (1.0 - cluster) * (1.0 - 0.52 * roll);
   top *= 1.0 - 0.24 * blanket * saddle;
   top += max(0.0, deck + tower - top) * blanket * dome * depth * 0.91;
+  // Strong updrafts support a deep column below the head. Leave
+  // adjacent subsiding cells low even under an unbroken cloud shield.
+  let plume = smoothstep(0.16, 0.62, tower) * smoothstep(0.35, 0.72, baseVal);
+  top = mix(top, deck + tower, plume * blanket * 0.65);
   let billow = smoothstep(0.18, 0.81, bump);
   let relief = blanket * resolved * (1.0 - smoothstep(125.0, 330.0, skinFilter));
   let crest = (billow - 0.48) * relief;
@@ -382,7 +409,9 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   nearOpening *= mix(1.0, 0.76, strat * (1.0 - smoothstep(0.60, 0.92, cov)));
   // Increase column occupancy in the moist part of a front while keeping gaps along its margins.
   let front = smoothstep(0.38, 0.72, band * 0.57 + thick * 0.43);
-  let farOpening = min(0.07 + cov * (0.73 + 0.31 * front), 1.03);
+  let cohesion = gRainband * smoothstep(0.32, 0.81, cov);
+  let farOpening = min(0.07 + cov * (0.73 + 0.31 * front)
+    + 0.19 * cohesion + distant * (0.12 * cohesion - 0.068), 1.10);
   let opening = mix(nearOpening, farOpening, max((1.0 - fine) * 0.7, mesoFar));
   let cut = 1.0 - opening;
 
@@ -406,9 +435,9 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
 
   // Deep folding tears smooth blobs into billowing cauliflower & dappled bases (even stratus gets cellular roll waves);
   // across 60km..150km..space, meso+base+band ridges carve clear ocean rifts & sculpted lanes into storm shields.
-  let nearFold = mix(0.70, 0.94, 1.0 - strat) * detailVis;
+  let nearFold = mix(0.70, 0.94, 1.0 - strat) * detailVis * (1.0 - 0.70 * distant);
   let farLane = 0.55 - (meso * 0.45 + base * 0.35 + band * 0.20);
-  let orbitCarve = farLane * mix(0.56, 0.86, mesoFar);
+  let orbitCarve = farLane * mix(0.56, 0.86, mesoFar) * (1.0 - 0.64 * cohesion) * (1.0 - 0.55 * distant);
   let bodyExcess = rawExcess - (cotton - 0.48) * nearFold * profile - orbitCarve * profile;
 
   // 1) Faint outer vapour veil

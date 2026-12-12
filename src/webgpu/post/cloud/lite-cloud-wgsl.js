@@ -410,22 +410,24 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
 
       // Map ice crystals along curved streamlines. A slowly varying
       // crosswind displaces the whole fan before it separates into fibres.
-      let gust = textureSampleLevel(uNoise, sNoise, qRot2 / 49000.0 + warpVec * 0.42, warpLod + 0.9).rg;
-      let bend = (warpA - 0.5) * 0.33 + (warpB - 0.5) * 0.14 + (gust.r - 0.5) * 0.062;
-      let flow = vec3f(q.x, q.y - 0.18 * q.z, q.z);
-      let bundleWidth = 21500.0;
-      let sheet = flow / vec3f(77000.0, bundleWidth, 77000.0) + vec3f(0.0, bend, 0.0);
+      let gust = textureSampleLevel(uNoise, sNoise, qRot2 / 49000.0 + warpVec * 0.42, warpLod + 0.9).rgb;
+      let bend = (warpA - 0.5) * 8500.0 + (warpB - 0.5) * 4600.0 + (gust.r - 0.5) * 1850.0;
+      let flow = vec3f(q.x, q.y - 0.18 * q.z + bend, q.z);
+      let bundleWidth = 16600.0;
+      let sheet = flow / vec3f(96000.0, bundleWidth, 96000.0);
       let bundle = cloudRotate1(sheet);
       let fibreLod = log2(max(cirrusFootprint * (35.0 / bundleWidth), 1.0));
       let f0 = textureSampleLevel(uNoise, sNoise, bundle, fibreLod).g;
-      let comb = cloudRotate2(sheet * vec3f(2.28, 6.7, 2.28) + vec3f(0.0, f0 * 0.25, 0.0));
+      // Falling ice drifts across the parent streamer in lower winds.
+      let fall = (gust.b - 0.5) * 2250.0 + f0 * 1170.0 - 0.18 * q.x;
+      let comb = cloudRotate2((flow + vec3f(0.0, fall, 0.0)) / vec3f(29000.0, 3550.0, 29000.0));
       let f1 = textureSampleLevel(uNoise, sNoise, comb, fibreLod + 2.1).g;
       let fineUv = comb * 3.81 + f1 * 0.31 + qRot / 7800.0;
       let fineIce = textureSampleLevel(uDetailNoise, sDetailNoise, fineUv, fibreLod + 3.48).g;
       let farVeil = smoothstep(75000.0, 260000.0, cirrusT);
-      let tuft = smoothstep(0.34, 0.70, gust.g * 0.53 + f0 * 0.29 + warpB * 0.18);
-      let fibre = sat(0.16 * f0 + 0.35 * f1 + 0.49 * fineIce);
-      let cirrusWisps = tuft * smoothstep(0.29, 0.78, fibre) * mix(0.20, 0.04, farVeil);
+      let tuft = smoothstep(0.39, 0.72, gust.g * 0.47 + f0 * 0.32 + warpB * 0.21);
+      let fibre = sat(0.13 * f0 + 0.47 * f1 + 0.40 * fineIce);
+      let cirrusWisps = tuft * smoothstep(0.29, 0.78, fibre) * mix(0.26, 0.04, farVeil);
 
       // Localized mackerel altocumulus fields (soft pearl wavelets in distinct patches, keeping upper blue sky serene)
       let cellCluster = smoothstep(0.52, 0.80, textureSampleLevel(uNoise, sNoise, qRot / 56000.0 + 0.19, 0.0).r);
@@ -509,8 +511,8 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
   if (t1 > t0) {
     t1 = min(t1, t0 + 900000.0);
     let span = t1 - t0;
-    var weatherA = WeatherSample(0.0, 0.0, 0.0, 0.35, 0.0, 0.0);
-    var weatherB = WeatherSample(0.0, 0.0, 0.0, 0.35, 0.0, 0.0);
+    var weatherA: WeatherSample;
+    var weatherB: WeatherSample;
     var weatherCell: i32 = -2;
     let weatherStep = 3500.0;
     let reach = clamp(span / 48000.0, 1.0, 2.2);

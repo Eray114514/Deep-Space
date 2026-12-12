@@ -116,6 +116,12 @@ try {
       const { data, width, height } = surface.image;
       const offset = (Math.floor(height / 2) * width + Math.floor(width / 2)) * 4;
       const expected = data.slice(offset, offset + 16);
+      const low = planet.cloudShadowTex.image.data;
+      let peak = 0, separation = 0;
+      for (let k = 2; k < data.length; k += 4) {
+        peak = Math.max(peak, data[k]);
+        separation = Math.max(separation, Math.abs(data[k] - low[k - 1]));
+      }
       // Read the actual resource bound by the volume shader, including when
       // Three.js initialized and owns the GPU allocation.
       const binding = cloudPass.marchPass._bindingSpecs.find(spec => spec.uniform === 'uSurfaceTex');
@@ -125,6 +131,7 @@ try {
       const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, 4, 1);
       return {
         format: texture.format,
+        peak, separation,
         error: Math.max(...expected.map((value, i) => Math.abs(value - DataUtils.fromHalfFloat(pixels[i])))),
       };
     };
@@ -146,6 +153,8 @@ try {
   console.log(atlas);
   assert.ok(atlas.publications >= 3, 'Weather must publish new forecasts during the GPU check');
   for (const capture of [atlas.before, atlas.after]) {
+    assert.ok(capture.peak > 0.3 && capture.peak <= 1, 'Expected organized rainbands in Hi.B');
+    assert.ok(capture.separation > 0.1, 'Hi.B must not duplicate convection from Lo.G');
     assert.equal(capture.format, 'rgba32float', 'The cloud surface atlas must be uploaded as floats');
     assert.ok(capture.error < 0.002, 'The volume shader must read the published atlas channels');
   }
@@ -176,10 +185,12 @@ try {
   // Average along the bands in the shadowed cloud face, then measure the
   // residual at a six-row scale to reject the cloud's broad lighting gradient.
   const { data, width } = PNG.sync.read(await page.screenshot());
-  // The illuminated shoulder now lies farther left on the same cloud.
-  // Check two separate gradients and retain the original plateau window
-  // for banding. A clear sky or uniform white deck cannot pass this check.
-  for (const [left, top, transition] of [[150, 275, true], [350, 245, true], [550, 245, false]]) {
+  // The taller shoulder crosses the sky on the left and a shaded slope
+  // on the right. Keep all three original face windows for banding too.
+  for (const [left, top, transition] of [
+    [150, 245, true], [450, 245, true],
+    [150, 275, false], [350, 245, false], [550, 245, false],
+  ]) {
     const rows = [];
     for (let y = top; y < top + 80; y++) {
       let luma = 0;
