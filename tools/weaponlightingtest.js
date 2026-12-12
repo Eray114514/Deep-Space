@@ -52,6 +52,39 @@ assert.equal(metal.envMapIntensity, 0);
 assert.equal(rig.root.visible, false);
 rig.dispose();
 assert.equal(rig.root.parent, null);
+// The foreground uses its own projection but samples the same daylight.
+// Translate the camera off the origin to catch positional hemisphere axes.
+camera.position.set(45, 70, -120);
+const worldFill = {
+  hemi: new THREE.HemisphereLight(0x87a9d8, 0x746542, 0.53),
+  ambient: new THREE.AmbientLight(0x506080, 0.044),
+};
+worldFill.hemi.skyMoments = { active: true };
+const close = new WeaponLighting(scene, camera, true, worldFill);
+close.register(weapon);
+const frame = {
+  atmosphere: 0.8, day: 1, night: 0, worldUp: new THREE.Vector3(-1, 0, 0),
+  keyColor: new THREE.Color(1, 0.85, 0.67), keyIntensity: 2.95,
+  keyDirectionWorld: new THREE.Vector3(-0.8, 0.6, 0),
+};
+const outdoor = { lightingFrame: frame, environmentIntensity: 0.81, outdoorEnvironment: texture };
+close.update(outdoor, {}, true);
+assert.ok(close.hemi.position.equals(frame.worldUp));
+assert.ok(close.hemi.color.equals(worldFill.hemi.color));
+assert.ok(close.hemi.groundColor.equals(worldFill.hemi.groundColor));
+assert.equal(close.hemi.intensity, worldFill.hemi.intensity);
+assert.equal(close.hemi.skyMoments, worldFill.hemi.skyMoments);
+assert.equal(close.ambient.intensity, worldFill.ambient.intensity);
+assert.equal(close.suns[0].intensity, frame.keyIntensity);
+assert.ok(close.reflectionScale > 1, 'world props retain their environment');
+assert.ok(metal.envMapIntensity > 0 && metal.envMapIntensity < 0.25, 'sky reflection is present and restrained');
+const reflected = metal.envMapIntensity;
+close.update(outdoor, {}, true);
+assert.equal(metal.envMapIntensity, reflected, 'probe weight does not accumulate');
+close.update({ ...outdoor, components: radiance.components }, {}, true);
+assert.equal(close.hemi.intensity, 0);
+assert.equal(metal.envMapIntensity, 0);
+close.dispose();
 const up = new THREE.Vector3(0, 1, 0);
 const daylight = weaponSkyPixels({ day: 1, atmosphere: 1, skyIrradiance: 1 }, up);
 const night = weaponSkyPixels({ day: 0, atmosphere: 1, skyIrradiance: 0 }, up);

@@ -2,16 +2,15 @@ import * as THREE from 'three';
 import { WEAPON_FOREGROUND_LAYER } from './render-layers.js';
 import { WeaponSkyProbe } from './weapon-sky-probe.js';
 
-const _hemiColor = new THREE.Color();
-
 // Outdoor first-person equipment shares the unified LightingFrame (atmospherically
 // transmitted sun, moonlight at night, true sky/ground hemisphere, and the live
 // outdoor PMREM probe) on WEAPON_FOREGROUND_LAYER so it matches terrain and ship
 // without leaking unshadowed light into the ship cabin.
 export class WeaponLighting {
-  constructor(scene, camera, cascadeShadows = false) {
+  constructor(scene, camera, cascadeShadows = false, worldFill = null) {
     this.scene = scene;
     this.camera = camera;
+    this.worldFill = worldFill;
     this.materials = new Set();
     this.origin = new THREE.Vector3();
     this.up = new THREE.Vector3(0, 1, 0);
@@ -48,7 +47,7 @@ export class WeaponLighting {
         // Preserve authored metal/roughness and imported maps. Opt in to the
         // explicit environment lifecycle instead of relying on scene.environment.
         material.userData.sharedPbrEnvironment = true;
-        material.userData.weaponEnvironmentIntensity = material.envMapIntensity ?? 1;
+        material.userData.weaponEnvironmentIntensity ??= material.envMapIntensity ?? 1;
         this.materials.add(material);
       }
     });
@@ -70,21 +69,22 @@ export class WeaponLighting {
     const reflOn = radiance?.components?.reflections !== false;
 
     if (lf) {
-      // Unified sky/ground hemisphere matching terrain & foliage indirect fill
-      this.hemi.position.copy(this.origin).addScaledVector(this.up, 20);
-      if (indirectOn) {
-        const atmo = THREE.MathUtils.clamp(lf.atmosphere, 0, 1);
+      // HemisphereLight uses its world position as a direction. A camera
+      // translation must never tilt the dome relative to the terrain.
+      this.hemi.position.copy(this.up);
+      if (indirectOn && this.worldFill) {
+        const { hemi, ambient } = this.worldFill;
+        this.hemi.color.copy(hemi.color);
+        this.hemi.groundColor.copy(hemi.groundColor);
+        this.hemi.intensity = hemi.intensity;
+        this.hemi.skyMoments = hemi.skyMoments;
+        this.ambient.color.copy(ambient.color);
+        this.ambient.intensity = ambient.intensity;
+      } else if (indirectOn) {
         this.hemi.color.copy(lf.shadowTint);
-        this.hemi.groundColor.copy(lf.groundBounce).multiplyScalar(1.35);
-        // Normalize hemi intensity so bright noon/golden/night colors drive exact energy
-        const skyPeak = Math.max(this.hemi.color.r, this.hemi.color.g, this.hemi.color.b, 0.01);
-        const gndPeak = Math.max(this.hemi.groundColor.r, this.hemi.groundColor.g, this.hemi.groundColor.b, 0.005);
-        const peak = Math.max(skyPeak, gndPeak);
-        this.hemi.color.multiplyScalar(1 / peak);
-        this.hemi.groundColor.multiplyScalar(1 / peak);
-        this.hemi.intensity = (peak * 1.45 + 0.03 * (1 - atmo));
-        this.ambient.color.copy(lf.shadowTint);
-        this.ambient.intensity = 0.04 + daylight * 0.08 + night * 0.05;
+        this.hemi.groundColor.copy(lf.groundBounce);
+        this.hemi.intensity = 0.72;
+        this.ambient.intensity = 0;
       } else {
         this.hemi.intensity = 0;
         this.ambient.intensity = 0;
@@ -92,7 +92,7 @@ export class WeaponLighting {
 
       // Primary directional key: atmospherically transmitted sun OR moonlight at night
       const primary = this.suns[0];
-      primary.intensity = directOn ? lf.keyIntensity * 0.88 : 0;
+      primary.intensity = directOn ? lf.keyIntensity : 0;
       primary.color.copy(lf.keyColor);
       primary.position.copy(this.origin).addScaledVector(lf.keyDirectionWorld, 80);
       primary.target.position.copy(this.origin);
@@ -107,13 +107,16 @@ export class WeaponLighting {
       if (secSrc?.direction) secondary.position.addScaledVector(secSrc.direction, 80);
       secondary.target.position.copy(this.origin);
 
-      // Strong PBR metallic/polymer sky reflection so anodized metal & rails read
-      // crisply at midday, golden hour, twilight, and moonlit night!
+      // Other world props consume reflectionScale directly. Only the close
+      // foreground gets the reduced sky share: its prefiltered probe already
+      // contains diffuse sky and ground, also supplied by the hemisphere.
       const reflectionScale = !reflOn ? 0
         : THREE.MathUtils.clamp((radiance?.environmentIntensity ?? 0.65) * (1.28 + daylight * 0.35 + night * 0.25), 0.35, 1.85);
       this.reflectionScale = reflectionScale;
+      const air = THREE.MathUtils.clamp((lf.atmosphere ?? 0) * 1.6, 0, 1);
+      const skyShare = THREE.MathUtils.lerp(1, 0.105 + night * 0.22, air);
       for (const material of this.materials) {
-        material.envMapIntensity = material.userData.weaponEnvironmentIntensity * reflectionScale;
+        material.envMapIntensity = material.userData.weaponEnvironmentIntensity * reflectionScale * skyShare;
       }
     } else {
       // Standalone/unit-test path without LightingFrame

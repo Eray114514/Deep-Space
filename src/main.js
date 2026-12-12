@@ -1598,6 +1598,7 @@ function unlockAudio() {
 const surfaceWeaponHud = document.getElementById('surface-weapon');
 const surfaceWeapons = new SurfaceWeapons(scene, camera, renderer.domElement, {
   cascadeShadows: Boolean(sunCascades),
+  worldFill: { hemi, ambient },
   canUse: () => state === 'walk' && !paused && !starMap?.isOpen
     && (document.pointerLockElement === renderer.domElement || window.NMS_NOLOCK),
   onChange: ({ index, weapon, ammo, reloading, holstered }) => {

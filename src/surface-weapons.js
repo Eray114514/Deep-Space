@@ -13,7 +13,9 @@ import {
 } from './weapons/viewmodels.js';
 
 // Triplanar scale per library material for first-person weapon viewmodels.
-const VIEWMODEL_MATERIAL_SCALE = { anodized_black: 2, gunmetal: 2, brass: 4, glove_fabric: 3, rubber: 4 };
+// Let the weave survive mip filtering at arm's length. The warm charcoal
+// dye is local to the close-up fabric variant in the material cache.
+const VIEWMODEL_MATERIAL_SCALE = { anodized_black: 2, gunmetal: 2, brass: 4, glove_fabric: 1.25, rubber: 4 };
 
 export function isSoftwareWebGL(renderer) {
   try {
@@ -71,6 +73,7 @@ export class SurfaceWeapons {
     shotResolver = null,
     renderer = null,
     cascadeShadows = false,
+    worldFill = null,
   }) {
     this.scene = scene;
     this.camera = camera;
@@ -119,7 +122,7 @@ export class SurfaceWeapons {
 
     this.rig = new THREE.Group();
     this.rig.layers.set(WEAPON_FOREGROUND_LAYER);
-    this.lighting = new WeaponLighting(scene, camera, cascadeShadows);
+    this.lighting = new WeaponLighting(scene, camera, cascadeShadows, worldFill);
     this.rig.renderOrder = 1000;
     this.viewCamera = new THREE.PerspectiveCamera(SURFACE_WEAPONS[0].viewFov, camera.aspect, 0.01, 50);
     this.viewCamera.name = 'weapon-view-camera';
@@ -218,7 +221,10 @@ export class SurfaceWeapons {
     const viewmodel = def.create({
       camera: this.camera,
       viewCamera: this.viewCamera,
-      material: (name) => this.materials?.get(name, { triplanar: true, vertexColors: true, scale: VIEWMODEL_MATERIAL_SCALE[name] || 1 }) || null,
+      material: (name) => this.materials?.get(name, {
+        triplanar: true, vertexColors: true, scale: VIEWMODEL_MATERIAL_SCALE[name] || 1,
+        color: name === 'glove_fabric' ? 0x221f1a : undefined,
+      }) || null,
       emit: (type, data) => {
         if (type === 'weapon:fire') this.onShot?.(def);
         this.onEvent?.(type, data, def);
