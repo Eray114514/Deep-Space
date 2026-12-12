@@ -427,6 +427,39 @@ export class SurfaceCells {
     return false;
   }
 
+  // prefix() measures travel along the planet. A camera kilometres above
+  // that footprint can still select every near tree. Bound the very same
+  // roots that placement computes, projected on the published field's up
+  // axis, so hills higher than the ground directly below the ship count.
+  aboveTreeRange(cells,camera,range) {
+    if (!cells) return true;
+    const axis=this.treeAxis??=new THREE.Vector3();
+    const heights=this.treeCeilings??=[];
+    if (this.ceilingRevision!==this.revision) {
+      this.ceilingRevision=this.revision;
+      axis.copy(this.origin).normalize();
+      heights.length=0;
+    }
+    const altitude=dir.copy(camera).sub(this.origin).dot(axis);
+    // Keep an extra cell for float error and early preparation on descent.
+    if (altitude<=range+this.size) return false;
+    const d=this.data, lanes=this.stride*this.stride;
+    const project=j=>axis.x*d[j]+axis.y*d[j+1]+axis.z*d[j+2];
+    let top=heights.at(-1)??-Infinity;
+    for (let i=heights.length;i<cells;i++) {
+      const j=i*CELL_FLOATS, x=project(j+4), y=project(j+8);
+      // A bilinear patch attains its maximum at one of the four corners.
+      let lift=0;
+      if (i<this.contact[0]) {
+        const at=1+i*lanes;
+        for (let k=at;k<at+lanes;k++) lift=Math.max(lift,Math.abs(this.contact[k]));
+      }
+      top=Math.max(top,project(j)+Math.max(0,x,y,x+y+project(j+12))+lift);
+      heights.push(top);
+    }
+    return altitude>heights[cells-1]+range+this.size;
+  }
+
   prefix(range,camera) {
     if (!Number.isFinite(range)) return this.cells.length;
     const limit=range+this.size*2+dir.copy(camera).normalize().multiplyScalar(this.planet.R).distanceTo(this.publishedAnchor||this.anchor);
