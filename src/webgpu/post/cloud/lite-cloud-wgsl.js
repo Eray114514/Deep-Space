@@ -667,7 +667,12 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
         // Between the close billows and the orbital view the march
         // still resolves broad saddles. Light the exposed crests but
         // retain the sky colour in the deeper cloud between them.
-        let above = smoothstep(0.05, 0.50, -dot(rd, p / rp));
+        let slope = dot(rd, p / rp);
+        let above = smoothstep(0.05, 0.50, -slope);
+        let underside = smoothstep(0.01, 0.33, slope) * (1.0 - smoothstep(0.30, 0.83, relH));
+        let umbra = smoothstep(0.28, 4.3, tau) * smoothstep(0.02, 0.45, d);
+        ambient *= vec3f(1.0) - underside * vec3f(0.56, 0.43, 0.27) * umbra;
+        sun *= 1.0 + underside * (0.32 - 0.79 * umbra);
         let deckLight = above * (1.0 - gOverhead) * smoothstep(0.04, 0.40, relH);
         let cap = smoothstep(0.34, 0.86, relH) * attenuation.x;
         let basin = (0.35 + 0.65 * hollow) * (1.0 - cap);

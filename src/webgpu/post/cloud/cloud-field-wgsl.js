@@ -237,6 +237,7 @@ struct CloudFrame {
   qw: vec3f,
   qw2: vec3f,
   stream: vec3f,
+  root: vec3f,
 }
 
 fn cloudSpaceFrame(p: vec3f, hFrac: f32) -> CloudFrame {
@@ -262,7 +263,8 @@ fn cloudSpaceFrame(p: vec3f, hFrac: f32) -> CloudFrame {
   // to zero at both poles and is continuous across the date line.
   let sweep = q.y * (1.32 - 0.81 * up.y * up.y) + 58000.0 * horizWarp.y;
   let stream = cloudRotate1(q + zonal * sweep + horizWarp * 18500.0);
-  return CloudFrame(qw, qw2, stream);
+  let root = cloudRotate1(up * U.uShellBase) + horizWarp * U.uWarp;
+  return CloudFrame(qw, qw2, stream, root);
 }
 
 fn topBase(thick: f32) -> f32 {
@@ -413,9 +415,20 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let farOpening = min(0.07 + cov * (0.73 + 0.31 * front)
     + 0.19 * cohesion + distant * (0.12 * cohesion - 0.068), 1.10);
   let opening = mix(nearOpening, farOpening, max((1.0 - fine) * 0.7, mesoFar));
-  let cut = 1.0 - opening;
+  // Sub-cloud dry slots stay vertically coherent, so a clear interval
+  // at cloud base doesn't just reveal another identical deck overhead.
+  let hold = gRainband * smoothstep(0.72, 1.0, cov);
+  let broken = smoothstep(0.28, 0.75, cov) * (1.0 - 0.76 * hold)
+    * (1.0 - smoothstep(18.0, 170.0, gFootprint));
+  var occupancy = opening;
+  if (broken > 0.0) {
+    let dry = textureSampleLevel(uNoise, sNoise, cf.root / 9200.0, noiseLod(9200.0)).ra;
+    let gap = 1.0 - smoothstep(0.31, 0.56, dry.r * 0.54 + dry.g * 0.46);
+    occupancy = mix(opening, min(opening, 0.99) * (1.0 - 0.83 * gap), broken);
+  }
+  let cut = 1.0 - occupancy;
 
-  let rawExcess = (rank * profile - max(cut, cut * profile)) / max(opening, 1e-4) + anvilBoost;
+  let rawExcess = (rank * profile - max(cut, cut * profile)) / max(occupancy, 1e-4) + anvilBoost;
   if (rawExcess <= -0.36) { return 0.0; }
 
   // Multi-scale cotton turbulence & curling 3D wisp filaments from uDetailNoise.
@@ -458,7 +471,7 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   // A column through many fine wisps used to accumulate a bright speck
   // even where none of the larger billows reached the line of sight.
   let attached = smoothstep(-0.095, 0.18, bodyExcess);
-  let vapour = mix(1.0, 0.035 + attached * 0.68, gOverhead);
+  let vapour = mix(1.0, 0.035 + attached * 0.68, max(gOverhead, broken));
   let d = veil * vapour + max(fringe * vapour * (1.0 - 0.65 * outer), body) * (1.0 + outer * (lobe * 1.75 - 0.98));
   // Softly feather outer storm shield edges instead of hard cookie-cutter bays.
   let borderTaper = smoothstep(0.02, 0.18, cov) * mix(1.0, smoothstep(0.06, 0.38, cov), mesoFar * 0.65);

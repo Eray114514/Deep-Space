@@ -48,6 +48,22 @@ function cloudStructure({ data, width }, left, top, right, bottom) {
   return { fraction: area / count, broad: broad / count, fragmentation: fine / Math.max(1, broad) };
 }
 
+// Sample only the sky. A blue gap has to be large enough to expose
+// the upper atmosphere, not just a cold tint on the underside of a cloud.
+function skyBreaks({ data, width, height }) {
+  let blue = 0, white = 0, count = 0;
+  for (let y = 24; y < height * 0.56; y += 3) {
+    for (let x = 56; x < width - 56; x += 3) {
+      const i = (y * width + x) * 4;
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      blue += Number(b - r > 39 && g - r > 15 && r < 166);
+      white += Number(r > 171 && b - r < 25);
+      count++;
+    }
+  }
+  return { blue: blue / count, white: white / count };
+}
+
 const browser = await launchWebGPUHardwareBrowser({ headless: true });
 assert.ok(browser, 'Cloud relief requires hardware WebGPU');
 const { server, port } = await startServer(0);
@@ -70,20 +86,21 @@ try {
     NMS.resetAdaptiveQuality();
   });
 
-  async function capture(dir, height, pitch, measure) {
-    await page.evaluate(({ dir, height, pitch, hours, forward }) => {
+  async function capture(dir, height, pitch, measure, clearance = false) {
+    const altitude = await page.evaluate(({ dir, height, pitch, hours, forward, clearance }) => {
       NMS.setTime(hours);
       const pose = pitch == null ? { dir } : { dir, pitch, forward, horizon: true };
-      NMS.teleport(0, height / NMS._planet(0).R, pose);
+      NMS.teleport(0, clearance ? 0.012 : height / NMS._planet(0).R, pose);
       NMS.shipVisible(false);
-    }, { dir, height, pitch, hours, forward });
+      return clearance ? NMS.setContinuousAtmosphereAltitude(0, 0, { ...pose, clearance: height }).altitude : height;
+    }, { dir, height, pitch, hours, forward, clearance });
     await page.waitForFunction(({ height, hours }) => {
       const c = NMS._pipeline.cloudPass;
       const p = NMS._planet(0);
       return c.activePlanet === p && c.target.width > 1 && c.settleFrames === 0
         && Math.abs(c.previousCamera.length() - p.R - height) < 10
         && Math.abs(p.cloudShadowTex.userData.weatherAtlas.hours - hours) < 0.001;
-    }, { height, hours }, { timeout: 90000 });
+    }, { height: altitude, hours }, { timeout: 90000 });
     await page.evaluate(async () => {
       NMS.shipVisible(false);
       for (let i = 0; i < 48; i++) await new Promise(requestAnimationFrame);
@@ -100,6 +117,11 @@ try {
   // Just above the lower deck, left of the sun. A flat layer misses the window.
   const towers = await capture(dusk, 8000, 0.23, image => cloudStructure(image, 200, 710, 760, 830));
   const orbit = await capture(coast, 640000, null, image => cloudStructure(image, 330, 150, 1590, 850));
+  // Two elevations under the same broken deck, plus an opaque storm core.
+  const meadow = [0.7111639051763997, -0.16372881189175806, 0.6836949437656872];
+  const low = await capture(meadow, 106, 0.27, skyBreaks, true);
+  const up = await capture(meadow, 106, 1.18, skyBreaks, true);
+  const overcast = await capture([0.995, 0.055, 0.05], 106, 1.18, skyBreaks, true);
   assert.deepEqual(errors, []);
   assert.ok(bank.contrast > 3.5 && bank.bright > 0.3 && bank.bright < 0.9, 'Daylit bank lost its shaded troughs or bright crests');
   assert.ok(ice.contrast > 1.8 && ice.bright < 0.05, 'Cirrus lost fine structure or filled the blue sky');
@@ -107,7 +129,10 @@ try {
   assert.ok(towers.fraction > 0.20 && towers.broad > 0.18, 'Expected separate sunlit towers above the deck');
   assert.ok(orbit.fraction > 0.25 && orbit.broad > 0.25 && orbit.fragmentation < 0.49,
     'Orbital weather should retain broad banks without dissolving into flecks');
-  console.log('PASS: daylight relief, cirrus, twilight towers and connected orbital weather');
+  assert.ok(low.blue > 0.05 && low.white > 0.20, 'Low flight should see both sky and cloud banks');
+  assert.ok(up.blue > 0.20 && up.white > 0.04, 'The broken deck became a solid ceiling or disappeared');
+  assert.ok(overcast.blue < 0.07, 'A dense storm should still close the sky');
+  console.log('PASS: daylight relief, cirrus, twilight towers, orbital weather and low-flight skies');
 } finally {
   await browser.close();
   server.close();
