@@ -232,7 +232,7 @@ export function shipFinish(spec) {
   var facet = cross(shipDx(vViewPosition), -dpdyCoarse(vViewPosition));
   normal = normalize(mix(normal, facet * inverseSqrt(max(dot(facet, facet), 1e-20)), shipGroove));
   nonPerturbedNormal = normal;` : '',
-    normal_fragment_maps: (relief || panels || spec.contact || spec.cooler) ? `
+    normal_fragment_maps: (relief || panels || spec.contact) ? `
   {
     var an = abs(vShipNrm);
     var p = select(select(vShipPos.xy, vShipPos.xz, an.y > an.z), vShipPos.zy, an.x > an.y && an.x > an.z);

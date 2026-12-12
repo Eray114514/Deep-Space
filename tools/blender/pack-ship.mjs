@@ -9,6 +9,7 @@ import { NodeIO, PropertyType } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extensions';
 import { dedup, prune, quantize, reorder, weld } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
+import { packCooler } from './pack-spine-cooler.mjs';
 
 const [input, output] = process.argv.slice(2);
 if (!input || !output) {
@@ -34,6 +35,7 @@ for (const mesh of document.getRoot().listMeshes()) {
       if (!metric) throw new Error('Missing Metric UVs on ' + name);
       primitive.setAttribute('TEXCOORD_0', metric);
       for (const key of layers) if (key !== 'TEXCOORD_0') primitive.setAttribute(key, null);
+      if (name === 'spine-cooler') await packCooler(document, primitive);
     }
     // Blender exports baked light as a second vertex colour. Three drops
     // COLOR_1, so the game reads it as a custom attribute.

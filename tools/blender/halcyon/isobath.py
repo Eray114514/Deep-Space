@@ -694,9 +694,8 @@ for s in [-1, 1]:
         patch('Drive identification',10.91,16.46,u0,u1,m,.22,.036)
     for y, h, m in [(12.97,.10,ink),(13.20,.42,ochre)]:
         patch('Spar marking',y,y+h,1.12,1.74,m,.030,.082)
-    # One continuous corrugated sheet per cassette. Project the vane banks
-    # with a filtered profile in the material. The old 22 mm chrome rods
-    # along each lip aliased against the dark gaps at chase distance.
+    # Guide grids for pack-spine-cooler.mjs. They supply the deck curvature
+    # and panel skew to the stepped mesh and its baked material.
     for start in (9.08, 11.31):
         patch('Survey cooler',start-.04,start+1.98,.026,.434,seal,.14,.059)
         grid = [(u, row / 14) for row in range(15) for u in (0, 1)]
