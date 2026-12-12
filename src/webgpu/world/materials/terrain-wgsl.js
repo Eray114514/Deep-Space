@@ -382,6 +382,7 @@ struct VOut {
     var canopyPaint = 0.0;       // share of this pixel painted as tree crowns seen from afar
     var landDry = 0.0;
     var landWet = 0.0;           // rain-fed country: where moss keeps
+    var bankBreakup = 0.0;
     var landRain = 0.0;          // rainforest floor: wet litter and dark earth, nothing gone to straw
     var landHigh = 0.0;          // above the meadows: bare ground of the high country
     if (U.uHasSea > 0.5 && hgt < U.uT0) {
@@ -610,6 +611,7 @@ struct VOut {
       if (fadeD > 0.0 || meadow > 0.001) { mD = terrainField(vLocalPos * 0.034 + 1.7); }
       let mottle = (mA - 0.5) * 0.9 + (mB - 0.5) * 0.7 * fadeB
         + (mC - 0.5) * 0.5 * fadeC + (mD - 0.5) * 0.35 * fadeD;
+      bankBreakup = (mA - 0.5) * 0.72 - mottle * 0.94;
       let lean = mix(vec3f(1.04, 1.0, 0.90), vec3f(0.86, 1.0, 0.92), clamp(mottle + 0.5, 0.0, 1.0));
       base *= mix(vec3f(1.0), lean, 0.42) * (1.0 + mottle * 0.30);
       if (meadow > 0.001) {
@@ -791,9 +793,10 @@ struct VOut {
       let strat = textureSample(uDetailTex, uDetailTexSampler, vec2f(vSurfaceHeight * 0.055, 0.31)).r - 0.5;
       var d = mix(grain, grain * 0.5 + strat * 1.15,
         vMat.x * vertexFieldFade);
-      if (vMat.y > 0.002) {
+      let organic = min(1.0, vExtra.x * 1.4);
+      if (organic > 0.002) {
         d += (triDetail(terrainDetailPosition(), w, U.uTerrainDomains[7], 0) - 0.5)
-          * vMat.y * vertexFieldFade * 0.75;
+          * organic * vertexFieldFade * 0.75;
       }
       diffuseColor = vec4f(diffuseColor.rgb * (1.0 + d * U.uDetailK * grainNear), diffuseColor.a);
     }
@@ -814,6 +817,22 @@ struct VOut {
       diffuseColor = vec4f(mix(diffuseColor.rgb,
         diffuseColor.rgb * vec3f(0.88, 0.97, 0.92),
         clamp(-pch * 1.8, 0.0, 0.5) * U.uMacroK), diffuseColor.a);
+    }
+
+    // Let sun-dried grass on the shoulders give way to damp turf along
+    // shallow washes. Preserve the canopy and the shoreline palette.
+    let lowland = U.uEarthLike * smoothstep(12.0, 100.0, hgt - U.uT0)
+      * (1.0 - smoothstep(780.0, 1550.0, hgt - U.uT0))
+      * (1.0 - smoothstep(0.04, 0.18, slope)) * (1.0 - canopyPaint)
+      * smoothstep(40.0, 360.0, viewDist);
+    if (lowland > 0.001) {
+      let relief = vMat.y + (bankBreakup + gPatch * 0.24) * smoothstep(0.0, 0.36, abs(vMat.y));
+      let hollow = smoothstep(0.17, 0.80, -relief);
+      let crest = smoothstep(0.12, 0.71, relief);
+      let wet = mix(vec3f(0.42, 0.69, 0.61), vec3f(0.29, 0.52, 0.49), landWet);
+      let ochre = vec3f(1.63, 1.19, 0.73);
+      let tint = mix(mix(vec3f(1.0), wet, hollow), ochre, crest);
+      diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), tint, lowland), diffuseColor.a);
     }
 
     // ---- per-pixel snowline

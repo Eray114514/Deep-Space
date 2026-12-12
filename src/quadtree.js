@@ -1388,7 +1388,7 @@ export class ChunkedLOD {
     // subtracting the centre irreversibly rounds 6 Mm positions to 0.5 m.
     const positions = new Float64Array(total * 3);
     const normals = new Float32Array(total * 3);
-    // per-vertex material weights: x = rockiness, y = vegetation,
+    // per-vertex material weights: x = rockiness, y = signed lowland relief,
     // z = baked ray-marched sun visibility (long mountain shadows)
     const aMat = p.pal ? new Float32Array(total * 3) : null;
     // Palette height is a scalar content attribute, not the radius of an
@@ -1433,7 +1433,9 @@ export class ChunkedLOD {
     // vertices), so 16-vertex batches stay well within interactive frame
     // grants while cutting generator yield/clock overhead by 4x.
     const batchMask = 15;
-    const samples = prefetch.take(node);
+    const grid = prefetch.take(node);
+    const samples = grid?.heights;
+    const material = p.lowlandAmp && aMat && !samples ? { lowland: 0 } : null;
     const borders = this.boundaries && (p.pal || p.hAmp > 2)
       ? boundarySamples(this.boundaries, node, N, maxFreq) : null;
 
@@ -1450,8 +1452,16 @@ export class ChunkedLOD {
         const border = borders && (row ? borders[Number(j === N)]
           : i === 0 ? borders[2] : i === N ? borders[3] : null);
         const slot = (row ? i : j) * 4;
+        const shared = border && !Number.isNaN(border[slot]);
         const h = samples && !aDepth ? samples[idx]
-          : border && !Number.isNaN(border[slot]) ? border[slot] : p.height(_dirV, maxFreq);
+          : shared ? border[slot] : p.height(_dirV, maxFreq, material);
+        if (aMat) {
+          // Organic detail lives in aExtra.x. Reuse aMat.y for the signed
+          // landform. Only a cached border without a grid lacks the field.
+          aMat[idx * 3 + 1] = material
+            ? (shared ? p.lowlandTint(_dirV, maxFreq, h) : material.lowland)
+            : grid?.lowland?.[idx] ?? 0;
+        }
         if (border) border[slot] = h;
         minHeight = Math.min(minHeight, h);
         maxHeight = Math.max(maxHeight, h);
@@ -1522,7 +1532,6 @@ export class ChunkedLOD {
         if (aMat) {
           const sl = (slope - p.pal.slopeLo) / (p.pal.slopeHi - p.pal.slopeLo);
           aMat[idx * 3] = Math.min(1, Math.max(0, sl));
-          aMat[idx * 3 + 1] = aExtra ? Math.min(1, aExtra[idx * 4] * 1.4) : 0;
           aMat[idx * 3 + 2] = 1;
         }
 

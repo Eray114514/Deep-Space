@@ -17,6 +17,9 @@ import { canonicalHomeBody } from './canonical-planet-fixture.js';
   const snapshot = home.createTerrainSnapshot();
   const plain = TerrainHeightField.fromSnapshot(snapshot);
   plain.alpineStrength = 0;
+  const uncut = TerrainHeightField.fromSnapshot(snapshot);
+  uncut.lowlandAmp = 0;
+  let hollows = 0, shelves = 0;
   const worker = TerrainHeightField.fromSnapshot(structuredClone(snapshot));
   const dir = new THREE.Vector3(), east = new THREE.Vector3(), across = new THREE.Vector3();
   let low = 0, peaks = 0, before = 0, after = 0, drift = 0;
@@ -26,6 +29,16 @@ import { canonicalHomeBody } from './canonical-planet-fixture.js';
     dir.set(r * Math.cos(phi), y, r * Math.sin(phi));
     const h = home.height(dir, home.fullMaxFreq);
     const base = plain.height(dir, home.fullMaxFreq);
+    const original = uncut.height(dir, home.fullMaxFreq);
+    const bank = original - home.landDatum;
+    if (bank <= 100) assert.equal(h, original, 'lowland relief moved the tidal shelf or river bed');
+    assert.equal(h > home.seaLevel, original > home.seaLevel, 'lowland relief changed water boundary');
+    if (bank > 120 && bank < 300) {
+      const delta = h - original;
+      assert.ok(delta * home.lowlandShape(dir, home.fullMaxFreq) >= 0, 'tint disagrees with relief');
+      if (delta < -5) hollows++;
+      if (delta > 5) shelves++;
+    }
     assert.equal(h, worker.height(dir, home.fullMaxFreq));
     assert.equal(h > home.seaLevel, base > home.seaLevel, 'alpine detail changed a water boundary');
     if (base < home.landDatum + home.hAmp * 0.038) {
@@ -43,9 +56,31 @@ import { canonicalHomeBody } from './canonical-planet-fixture.js';
     after += Math.abs(home.height(across, home.fullMaxFreq) - h);
   }
   assert.ok(low > count / 2 && peaks > 100, 'exercise both lowlands and ranges');
+  assert.ok(hollows > 100 && shelves > 100, 'exercise both hollows and shelves');
   assert.ok(after > 1.25 * before, 'mountain flanks need local relief');
   assert.ok(Math.abs(drift / peaks) < 160, 'mountain belts rise too much as detail resolves');
   home.dispose();
+}
+
+// The neighbouring ocean world's authored sea is above its natural datum.
+{
+  const { spec, tuning } = canonicalHomeBody({ bodyId: 'planet-1' });
+  const ocean = new Planet({ ...spec, tuning, posUniv: new THREE.Vector3(), deferRoots: true });
+  const uncut = TerrainHeightField.fromSnapshot(ocean.createTerrainSnapshot());
+  uncut.lowlandAmp = 0;
+  assert.ok(ocean.lowlandAmp > 0 && ocean.seaLevel > ocean.landDatum + 100);
+  const dir = new THREE.Vector3();
+  let shore = 0;
+  for (let i = 0; i < 4096; i++) {
+    const y = 1 - 2 * (i + 0.5) / 4096, r = Math.sqrt(1 - y * y), phi = i * 2.39996323;
+    dir.set(r * Math.cos(phi), y, r * Math.sin(phi));
+    const original = uncut.height(dir, ocean.fullMaxFreq);
+    if (Math.abs(original - ocean.seaLevel) >= 50) continue;
+    assert.equal(ocean.height(dir, ocean.fullMaxFreq), original, 'lowland relief moved the raised coast');
+    shore++;
+  }
+  assert.ok(shore > 0, 'sample the raised shoreline');
+  ocean.dispose();
 }
 
 const oldBlend = (f, maxFreq) => {
@@ -75,12 +110,18 @@ for (const type of Object.keys(TYPES)) {
   for (let face = 0; face < 6; face++) {
     for (const depth of [false, true]) {
       const frequency = depth ? planet.fullMaxFreq : planet.freqAtLevel(6);
-      const samples = sampleGrid(field, { face, depth, frequency, cells: 16,
+      const { heights, lowland } = sampleGrid(field, { face, depth, frequency, cells: 16,
         u0: -0.75, v0: 0.125, u1: -0.5, v1: 0.375 });
+      assert.equal(!!lowland, !!planet.lowlandAmp && !depth);
       for (let j = 0; j <= 16; j++) for (let i = 0; i <= 16; i++) {
         const dir = cubeFaces[face](-0.75 + i / 64, 0.125 + j / 64, new THREE.Vector3()).normalize();
         const h = planet.height(dir, frequency);
-        assert.equal(samples[j * 17 + i], depth ? planet.seaLevel - h : h);
+        assert.equal(heights[j * 17 + i], depth ? planet.seaLevel - h : h);
+        if (lowland) {
+          const bank = h - Math.max(planet.landDatum, planet.seaLevel);
+          const expected = bank > 0 && bank < 1800 ? planet.lowlandShape(dir, frequency) : 0;
+          assert.equal(lowland[j * 17 + i], Math.fround(expected));
+        }
       }
     }
   }
@@ -117,7 +158,7 @@ const first = nodes(makeTree('first')), second = nodes(makeTree('second'));
 pool.pump(first, first[0]);
 assert.equal(workers.length, 3);
 assert.ok(!pool.jobs.has(first[0]));
-const data = new Float64Array(81);
+const data = { heights: new Float64Array(81), lowland: null };
 pool.cancel(first[1]);
 workers.forEach(worker => worker.onmessage({ data }));
 assert.equal(pool.take(first[1]), undefined);
@@ -125,7 +166,7 @@ assert.equal(pool.take(first[2]), data);
 assert.equal(first[0].lod.sampleHits, 1);
 pool.pump(second);
 assert.ok(workers.every(worker => worker.message.snapshot.name === 'second'));
-workers[0].onmessage({ data: new Float64Array(3) });
+workers[0].onmessage({ data: { heights: new Float64Array(3), lowland: null } });
 assert.equal(pool.failed, true);
 assert.equal(pool.jobs.size, 0);
 assert.ok(workers.every(worker => worker.closed));

@@ -17,15 +17,18 @@ export function sampleGrid(field, { face, u0, v0, u1, v1, cells, frequency, dept
     this.y = y * inv;
     this.z = z * inv;
   } };
-  const out = new Float64Array((cells + 1) ** 2);
+  const heights = new Float64Array((cells + 1) ** 2);
+  const lowland = field.lowlandAmp && !depth ? new Float32Array(heights.length) : null;
+  const material = lowland ? { lowland: 0 } : null;
   let index = 0;
   for (let j = 0; j <= cells; j++) {
     const v = v0 + (v1 - v0) * (j / cells);
     for (let i = 0; i <= cells; i++) {
       project(u0 + (u1 - u0) * (i / cells), v, dir);
-      const height = field.height(dir, frequency);
-      out[index++] = depth ? field.seaLevel - height : height;
+      const height = field.height(dir, frequency, material);
+      if (lowland) lowland[index] = material.lowland;
+      heights[index++] = depth ? field.seaLevel - height : height;
     }
   }
-  return out;
+  return { heights, lowland };
 }

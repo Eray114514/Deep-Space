@@ -43,7 +43,7 @@ const PARAMETERS = [
   'blobFreq', 'duneAmp', 'duneFreq', 'spikeAmp', 'spikeFreq',
   // generator v2: physical-wavelength relief (see height())
   'landDatum', 'landRise', 'rangeFreq', 'rangeBias', 'ridgeFreq', 'ridgeAmp', 'alpineStrength',
-  'hillFreq', 'hillAmp', 'roughFreq', 'roughAmp', 'microFreq', 'microAmp', 'tidalCoast',
+  'hillFreq', 'hillAmp', 'lowlandAmp', 'roughFreq', 'roughAmp', 'microFreq', 'microAmp', 'tidalCoast',
 ];
 const NOISE_FIELDS = ['nA', 'nB', 'nC', 'nD', 'nOceanBasin'];
 
@@ -160,7 +160,7 @@ export class TerrainHeightField {
   //
   // Every octave fades in through frequencyBlend, so a coarse LOD is the same
   // world with the short wavelengths missing.
-  height(dir, maxFreq = 1e9) {
+  height(dir, maxFreq = 1e9, material = null) {
     const x = dir.x, y = dir.y, z = dir.z;
 
     // provinces: a very low-frequency field that decides the character of
@@ -392,6 +392,18 @@ export class TerrainHeightField {
     // Apply uplift only after drainage, cratering and shore shaping. A
     // river carved through the belt must keep its original bed, as must
     // the entire tidal shelf. Use the same height for collision and render.
+    // Flooded worlds can put their actual coast above the natural datum.
+    const lowlandBase = Math.max(this.landDatum, this.seaLevel);
+    const bank = h - lowlandBase;
+    let shape;
+    if (this.lowlandAmp && bank > 100 && bank < 1550) {
+      // Do not move the shoreline or deepen the existing river bed. Limit
+      // downward displacement to part of the available bank height.
+      shape = this.lowlandShape(dir, maxFreq);
+      const relief = shape * this.lowlandAmp
+        * smoothstep(100, 235, bank) * (1 - smoothstep(780, 1550, bank));
+      h += relief < 0 ? relief / (1 - relief / (bank - 100)) : relief;
+    }
     const elevation = h - this.landDatum;
     if (this.alpineStrength && elevation > this.hAmp * 0.038 && ridge > 0) {
       const relief = this.ridgeAmp * this.alpineStrength * mMask
@@ -402,7 +414,35 @@ export class TerrainHeightField {
       const rise = relief * (0.50 * ridge + (0.42 + ridge) * spurs + (0.86 + 0.50) * missing);
       h += rise >= 0 ? rise : rise / (1 - 2 * rise / elevation);
     }
+    // Builders also need the signed field for shading. Reuse both noise
+    // samples, including when a worker computes this vertex ahead of time.
+    if (material) material.lowland = this.lowlandTint(dir, maxFreq, h, shape);
     return h;
+  }
+
+  lowlandTint(dir, maxFreq, height, shape) {
+    const bank = height - Math.max(this.landDatum, this.seaLevel);
+    return bank > 0 && bank < 1800 ? shape ?? this.lowlandShape(dir, maxFreq) : 0;
+  }
+
+  // Broad interfluves separated by winding hollows. The main fold and
+  // its smaller cross-cutting ravines share the planet's continuous 3D
+  // domain. Negative values mark sheltered ground in the terrain shader.
+  lowlandShape(dir, maxFreq) {
+    const f = this.hillFreq * 0.79;
+    const coarse = frequencyBlend(f * 3, maxFreq);
+    if (coarse <= 0) return 0;
+    const x = dir.x * f, y = dir.y * f, z = dir.z * f;
+    const fold = this.nA.noise(x + 27.1, y - 11.3, z + 6.7);
+    const detail = frequencyBlend(f * 9, maxFreq);
+    const cut = detail > 0 ? this.nD.noise(x * 3.13, y * 3.13 + 19.7, z * 3.13) : 0;
+    const cross = cut * detail;
+    const bank = Math.abs(fold + 0.095 * cross);
+    const valley = 1 - smoothstep(0.018, 0.26, bank);
+    const shelf = smoothstep(0.22, 0.72, bank);
+    const ravine = detail * (1 - smoothstep(0.0, 0.33, Math.abs(cut)));
+    return coarse * (0.76 * shelf - 0.78 * valley + 0.21 * cross
+      - 0.46 * ravine * (1 - shelf) * (1 - valley));
   }
 
   // A second divide cuts across the principal range. It occupies a
