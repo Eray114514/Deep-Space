@@ -24,7 +24,7 @@ const rooms = [
   { name: 'steps', x0: -0.79, x1: 0.79, z0: -5.45, z1: -2.85 },
   { name: 'hab', x0: -3.25, x1: 3.25, z0: -3.45, z1: 5.34 },
   { name: 'pressure-door', x0: -0.93, x1: 0.93, z0: 4.52, z1: 6.24 },
-  { name: 'field-bay', x0: -2.70, x1: 2.70, z0: 5.50, z1: 15.48 },
+  { name: 'field-bay', x0: -2.60, x1: 2.60, z0: 5.50, z1: 15.48 },
 ];
 
 const blocks = [
@@ -38,7 +38,12 @@ const blocks = [
   { x0: 2.10, x1: 3.14, z0: 2.27, z1: 4.35 },
   { x0: -2.84, x1: -1.42, z0: 4.82, z1: 5.34 },
   ...[-1, 1].map(s => ({ x0: s * 2.03 - 0.53, x1: s * 2.03 + 0.53, z0: 6.06, z1: 8.54 })),
-  ...[-1, 1].map(s => ({ x0: s * 2.07 - 0.45, x1: s * 2.07 + 0.45, z0: 9.40, z1: 11.24 })),
+  // The port restraint rack extends beyond the cases on all four sides.
+  { x0: -2.65, x1: -1.55, z0: 9.23, z1: 11.45 },
+  { x0: 1.59, x1: 2.53, z0: 9.40, z1: 11.24 },
+  // Hold-liner grab handles protrude 15 cm beyond the restraint track.
+  { x0: -2.61, x1: -2.44, z0: 13.97, z1: 14.19 },
+  { x0: 2.44, x1: 2.61, z0: 12.62, z1: 12.84 },
   // the ramp-bay portal bulkhead either side of the opening (ramp_bay.py Z_FACE, PORTAL)
   ...[-1, 1].map(s => ({ x0: Math.min(s * 1.92, s * 2.80), x1: Math.max(s * 1.92, s * 2.80), z0: 14.82, z1: 15.60 })),
   { gate: true, x0: -2.65, x1: 2.65, z0: 15.01, z1: 15.69 },

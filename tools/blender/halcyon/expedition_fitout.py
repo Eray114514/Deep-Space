@@ -3,7 +3,8 @@ import math
 from mathutils import Matrix, Vector
 
 from . import cockpit, habitation
-from .interior import Kit, crate, portal_frame, sewn_pad
+from . import hold_liner
+from .interior import Kit, portal_frame, sewn_pad
 
 def pitch(degrees):
     return Matrix.Rotation(math.radians(degrees), 3, 'X')
@@ -129,15 +130,11 @@ def flight_deck(k):
 
 def cabin(k):
     # Field bay fittings. The habitation deck is habitation.py and habitation_fitout.py.
+    hold_liner.build(k)
     for i in range(7):
         z=5.98+i*1.35
         for s in (-1,1):
-            x=s*2.74
-            k.box('panelGrey',(.12,2.42,1.28),(x,1.25,z),bevel=.024)
             k.box('metalDark',(.10,.18,1.24),(s*2.65,.20,z),bevel=.018)
-            for height in (1.92,2.06):
-                k.tube('metal',[(s*2.60,height,z-.68),(s*2.60,height,z+.68)],.032,16)
-            k.box('metalDark',(.12,.33,.085),(s*2.59,2.0,z-.58),bevel=.012)
         k.box('panelGrey',(4.75,.11,1.28),(0,2.89,z),bevel=.020)
         k.box('metalDark',(.34,.056,1.35),(0,2.812,z),bevel=.011,name='service-spine')
         k.box('metal',(.27,.036,1.10),(0,2.782,z),bevel=.009,name='lamp-tray')
@@ -177,10 +174,6 @@ def cabin(k):
         for ti in range(18):
             k.box('rubber',(.034,.010,.055),(x,.030,6.25+ti*.48),bevel=.002)
     portal_frame(k,5.43,.92,.012,2.36,.22,'metalDark',chamfer=.16,t=.09,lamp='lampWarm')
-    k.label('FIELD LAB   /   02',.124,(1.98,2.15,5.658),(1,0,0),(0,1,0),'decalLight')
-    for s in (-1,1):
-        for i in range(2):
-            crate(k,s*2.07,9.80+i*1.04,(.87,.61,.75),'crateOrange' if i==0 and s<0 else 'crateGrey')
     # Individual survey samples nest in a shock-mounted rack with locking collars on the port workbench.
     for i in range(4):
         z=6.69+i*.37

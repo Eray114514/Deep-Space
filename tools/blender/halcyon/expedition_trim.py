@@ -7,7 +7,6 @@ from mathutils import Matrix, Vector
 
 from .common import G, new_object
 from .expedition_fitout import pitch
-from .interior import crate
 
 
 from .surfacing import metric_uv
@@ -78,17 +77,98 @@ def cockpit_liner(k):
         # The seat's rails are the command seat's own (command_seat.py).
 
 
+def lab_bulkhead(k, s):
+    """Two replaceable instruments and a separate supply riser on the bay wall."""
+    right, up, out = (1,0,0), (0,1,0), (0,0,1)
+    def panel(mat,x,y,front,w,h,d,r=.008):
+        k.box(mat,(w,h,d),(s*x,y,front-d/2),bevel=r,seg=4)
+    panel('metalDark',1.936,1.35,5.546,1.486,2.088,.048,.019)
+    panel('rubber',1.873,1.668,5.560,1.169,1.342,.021)
+    panel('equipment-enamel',1.873,1.678,5.584,1.148,1.300,.038,.015)
+    for x in (1.245,2.493):
+        panel('metal',x,1.35,5.583,.044,2.036,.051)
+        for y in (.39,.94,1.70,2.30):
+            k.bolt((s*x,y,5.582),out,.009,'metalDark')
+    panel('panelDark',2.60,1.35,5.598,.164,2.038,.064)
+    for y in (1.92,2.06):
+        panel('metal',2.60,y,5.606,.15,.13,.015,.006)
+    panel('panelGrey',1.873,.665,5.582,1.148,.623,.046,.016)
+    panel('metalDark',1.873,.76,5.588,.87,.082,.016,.005)
+    panel('metal',1.873,.78,5.613,.76,.032,.029)
+    # Stencilling sits on a single enamel face, inside the edge radius.
+    k.label('FIELD LAB' if s>0 else 'SURVEY',.072,(s*1.873,2.198,5.582),right,up,'decalLight')
+    panel('metalDark',1.873,2.085,5.594,1.07,.014,.016,.003)
+    panel('paintYellow',1.457,2.085,5.597,.205,.014,.01,.002)
+    panel('rubber',1.873,1.862,5.602,.97,.32,.022)
+    panel('metal',1.873,1.862,5.609,.943,.294,.014,.005)
+    panel('metalDark',1.873,1.862,5.619,.901,.262,.015,.005)
+    art = () if s>0 else ('equipment-plates.png','equipment-print')
+    print_plate(k,(s*1.873,1.862,5.621),right,up,.872,.218,
+                *([.001,.249] if s>0 else [.502,.997]),*art)
+    for x in (1.36,2.386):
+        for y in (1.086,1.63,2.265):
+            k.rev('metalDark',[(0,0),(.018,0),(.018,.004),(.014,.007),(0,.007)],
+                  (s*x,y,5.583),out,24)
+            k.bolt((s*x,y,5.588),out,.009)
+    # A removable intake grille, quarter-turn latches and a protected power panel.
+    panel('metalDark',1.707,1.36,5.612,.665,.427,.036,.014)
+    panel('rubber',1.707,1.36,5.619,.577,.362,.012,.005)
+    for i in range(10):
+        k.box('metal',(.543,.012,.046),(s*1.707,1.205+.034*i,5.636),
+              rot=Matrix.Rotation(.47,3,'X'),bevel=.004,seg=3)
+    for x in (1.401,2.013):
+        for y in (1.22,1.50):
+            k.bolt((s*x,y,5.611),out,.011)
+    panel('panelDark',2.214,1.36,5.618,.277,.427,.048,.014)
+    k.label('POWER',.027,(s*2.214,1.51,5.616),right,up,'decalLight')
+    for i,y in enumerate((1.416,1.302)):
+        k.rev('metal',[(0,0),(.049,0),(.049,.022),(.041,.027),(0,.027)],
+              (s*2.246,y,5.615),out,32)
+        k.rev('rubber',[(0,0),(.037,0),(.037,.024),(.032,.030),(0,.030)],
+              (s*2.246,y,5.639),out,32)
+        panel('metal',2.246,y,5.685,.018,.061,.021,.005)
+        panel('btnGreen' if not i else 'btnAmber',2.142,y,5.622,.036,.012,.009,.003)
+    k.label('28 VDC',.019,(s*2.214,1.202,5.616),right,up,'decalLight')
+
+
+def cabin_selector(k):
+    """Rotary day/night selector, pivoting ±0.3 rad about the wall normal."""
+    from .cockpit_avionics import fluted
+    right, up, out = (1,0,0), (0,1,0), (0,0,1)
+    x, y = -1.14, 1.235
+    # Full-depth back box on the door jamb, gasket and removable faceplate.
+    k.box('panelDark',(.185,.273,.114),(x,1.27,5.603),bevel=.014,seg=4)
+    k.box('rubber',(.200,.286,.012),(x,1.27,5.665),bevel=.005,seg=4)
+    k.box('metal',(.197,.283,.015),(x,1.27,5.677),bevel=.006,seg=4)
+    k.box('metalDark',(.184,.270,.009),(x,1.27,5.688),bevel=.004,seg=4)
+    for sign in (-1,1):
+        for dy in (-.117,.117):
+            k.bolt((x+sign*.076,1.27+dy,5.689),out,.005)
+        a = sign * .3
+        k.box('decalLight',(.003,.012,.0015),
+              (x-math.sin(a)*.065,y+math.cos(a)*.065,5.693),
+              rot=Matrix.Rotation(a,3,'Z'),bevel=.0005)
+        k.label('DAY' if sign > 0 else 'NIGHT',.012,(x-sign*.037,1.321,5.6895),right,up,'decalLight')
+    k.label('CABIN',.024,(x,1.368,5.6895),right,up,'decalLight')
+    k.box('metal',(.146,.002,.0015),(x,1.345,5.693),bevel=.0005)
+    k.rev('metal',[(.052,0),(.052,.006),(.049,.009),(.042,.009),(.042,0)],(x,y,5.692),out,64)
+    k.rev('rubber',[(0,0),(.043,0),(.043,.010),(.038,.012),(0,.012)],(x,y,5.692),out,64)
+    k.begin('light-switch',(x,y,5.703))
+    fluted(k,'metalDark',(x,y,5.703),out,.037,.028,40,depth=.055)
+    k.rev('metal',[(0,0),(.031,0),(.031,.002),(.029,.004),(0,.004)],(x,y,5.730),out,64)
+    k.rev('panelDark',[(0,0),(.027,0),(.026,.002),(0,.002)],(x,y,5.7335),out,64)
+    k.box('btnAmber',(.004,.018,.0018),(x,y+.020,5.736),bevel=.0007)
+    k.end()
+
+
 def fitted_cabin(k):
     # The berth and the rest of the habitation deck are in habitation_fitout.py.
     # The pocket door between habitation and field bay (doors.py).
     from .doors import pocket_door
     pocket_door(k)
-    k.box('metalDark',(.245,.31,.055),(-1.14,1.27,5.675),bevel=.014)
-    k.begin('light-switch',(-1.14,1.22,5.715))
-    k.box('paintYellow',(.074,.10,.047),(-1.14,1.24,5.724),bevel=.008)
-    k.end()
-    k.label('CABIN',.032,(-1.14,1.36,5.709),(1,0,0),(0,1,0),'decalLight')
+    cabin_selector(k)
     for s,tag in [(-1,'port'),(1,'stbd')]:
+        lab_bulkhead(k,s)
         # Locker bins and closing leaves stay below the worktop.
         x=s*2.08
         for z in (6.34,7.46,8.45):
@@ -104,8 +184,16 @@ def fitted_cabin(k):
             k.begin('locker-'+tag+'-'+str(leaf),(s*1.60,.45,edge))
             k.box('equipment-enamel',(.056,.76,.98),(s*1.60,.46,mid),bevel=.012)
             k.box('panelDark',(.032,.66,.88),(s*1.622,.46,mid),bevel=.008)
-            k.box('metalDark',(.034,.14,.18),(s*1.556,.60,handle_z),bevel=.010)
-            k.box('metal',(.042,.028,.12),(s*1.534,.62,handle_z),bevel=.005)
+            k.box('metalDark',(.035,.157,.21),(s*1.556,.60,handle_z),bevel=.014,seg=4)
+            k.box('rubber',(.012,.115,.173),(s*1.537,.60,handle_z),bevel=.005)
+            for dz in (-.071,.071):
+                k.box('metal',(.050,.038,.025),(s*1.516,.619,handle_z+dz),bevel=.009)
+            k.box('metal',(.027,.033,.164),(s*1.496,.619,handle_z),bevel=.011,seg=4)
+            k.box('metalDark',(.014,.015,.129),(s*1.566,.695,handle_z),bevel=.004)
+            for hy in (.16,.764):
+                k.box('panelDark',(.012,.023,.82),(s*1.57,hy,mid),bevel=.005)
+                for dz in (-.386,.386):
+                    k.bolt((s*1.565,hy,mid+dz),(-s,0,0),.009)
             # Visible hinge knuckles seated on the outer stile pivot line.
             for hy in (.22,.68):
                 k.rev('metal',[(.010,0),(.016,.004),(.016,.078),(.010,.082)],
@@ -117,9 +205,6 @@ def fitted_cabin(k):
         for ci in range(7):
             cz = 6.20 + ci * 1.32
             k.box('metal',(.22,.30,.07),(s*2.60,2.53,cz),bevel=.008)
-            k.box('metalDark',(.10,.26,.042),(s*2.58,1.99,cz),bevel=.006)
-    k.box('metalDark',(1.22,.34,.04),(1.90,1.52,5.64),bevel=.014)
-    print_plate(k,(1.90,1.52,5.667),(1,0,0),(0,1,0),1.18,.295,.001,.249)
 
     # Spans between ceiling panels and sidewall keep all wire runs inside a sealed liner.
     for s in (-1,1):
@@ -189,20 +274,8 @@ def galley_and_stowage(k):
             k.box('metalDark',(.073,1.87,.086),(xx,.96,zz),bevel=.013)
     for h in (.76,1.67):
         k.box('metal',(.99,.078,2.18),(-2.08,h,10.34),bevel=.016)
-    for i in range(2):
-        start=len(k.parts)
-        crate(k,-2.08,9.80+1.03*i,(.84,.70,.79),'crateGrey')
-        for part in k.parts[start:]:
-            part.data.transform(Matrix.Translation(G(0,.808,0)))
-        zz=9.80+i*1.03
-        # Paired vertical retention straps hugging the crate front and anchored into the shelf bar.
-        for dz in (-.20,.20):
-            sz = zz + dz
-            k.box('fabricOrange',(.014,.74,.044),(-1.648,1.158,sz),bevel=.003)
-            k.box('fabricOrange',(.86,.014,.044),(-2.08,1.522,sz),bevel=.003)
-            k.box('metalDark',(.032,.042,.058),(-1.622,.775,sz),bevel=.005)
-            k.box('metal',(.030,.095,.064),(-1.630,1.18,sz),bevel=.006)
-            k.box('metalDark',(.016,.050,.052),(-1.612,1.18,sz),bevel=.004)
+    from . import transit_cases
+    transit_cases.build(k)
 
 
 def seat_back(k):
