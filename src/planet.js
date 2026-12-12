@@ -1012,6 +1012,7 @@ export class Planet extends TerrainHeightField {
         // Every level samples the same full-frequency terrain. Coincident
         // vertices may reuse the parent's signed depth exactly.
         levelIndependentDepth: true,
+        depthField: this,
         bakeDepth: (this.liquid === 'water' || this.liquid === 'toxic')
           // Preserve signed bathymetry. Clamping dry vertices to zero made a
           // triangle with one wet corner interpolate positive water across

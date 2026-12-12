@@ -1,0 +1,91 @@
+// Speculation only. The scheduler still selects and commits every node on
+// the main thread in priority order, even when a worker misses its deadline.
+const capacity = 128;
+export class TerrainPrefetch {
+  constructor({ spawn, threads } = {}) {
+    this.spawn = spawn ?? (typeof Worker === 'undefined' ? null : url => new Worker(url, { type: 'module' }));
+    this.limit = Math.min(3, Math.floor((threads ?? globalThis.navigator?.hardwareConcurrency ?? 2) / 3));
+    this.jobs = new Map();
+    this.slots = [];
+    this.failed = false;
+  }
+
+  cancel(node) {
+    this.jobs.delete(node);
+  }
+
+  take(node) {
+    const values = this.jobs.get(node)?.values;
+    this.cancel(node);
+    if (values) node.lod.sampleHits++;
+    return values;
+  }
+
+  pump(queue, current) {
+    if (this.failed || !this.spawn || !this.limit || queue.length < 4) return;
+    if (this.timeout) {
+      clearTimeout(this.timeout);
+      this.timeout = null;
+    }
+    if (this.jobs.size >= capacity) return;
+    try {
+      for (let i = 0; i < this.limit && this.jobs.size < capacity; i++) {
+        let slot = this.slots[i];
+        if (slot?.busy) continue;
+        // The foreground builder prioritizes land. Let one sampler work
+        // ahead on signed water depth even while the land ladder refines.
+        let next, score = Infinity;
+        for (const node of queue) {
+          if (node === current || !node.lod.focused || this.jobs.has(node)) continue;
+          const p = node.lod.planet;
+          const field = p.depthField || p;
+          if (!field.createTerrainSnapshot || !p.gridCellsAtLevel || (p.depthField && !p.bakeDepth)) continue;
+          const cost = Number(!!p.depthField !== (i === 0)) * 1000
+            + node.level + Math.min(100, node.lod.nodeDistance(node) / node.size);
+          if (cost < score) { next = node; score = cost; }
+        }
+        if (!next) return;
+        if (!slot) {
+          const url = new URL('./terrain-grid-worker.js', import.meta.url);
+          url.search = new URL(import.meta.url).search;
+          const worker = this.spawn(url);
+          slot = { worker };
+          this.slots.push(slot);
+          worker.onerror = event => { event.preventDefault(); this.stop(true); };
+          worker.onmessageerror = () => this.stop(true);
+          worker.onmessage = ({ data }) => {
+            const job = slot.busy;
+            slot.busy = null;
+            if (!job || this.jobs.get(job.node) !== job) return;
+            if (!(data instanceof Float64Array) || data.length !== job.length) return this.stop(true);
+            job.values = data;
+          };
+        }
+        const { lod, level, face, u0, v0, u1, v1 } = next;
+        const p = lod.planet;
+        const field = p.depthField || p;
+        const cells = p.gridCellsAtLevel(level);
+        const depth = !!p.depthField;
+        const snapshot = slot.field?.deref() === field ? null : field.createTerrainSnapshot();
+        slot.field = new WeakRef(field);
+        slot.busy = { node: next, length: (cells + 1) ** 2 };
+        this.jobs.set(next, slot.busy);
+        slot.worker.postMessage({ snapshot, cells, face, u0, v0, u1, v1, depth,
+          frequency: depth ? field.fullMaxFreq : p.freqAtLevel(level) });
+      }
+    } catch { this.stop(true); }
+  }
+
+  idle() {
+    if (this.slots.length && !this.timeout) this.timeout = setTimeout(() => this.stop(), 15000);
+  }
+
+  stop(failed = false) {
+    clearTimeout(this.timeout);
+    this.timeout = null;
+    this.failed ||= failed;
+    for (const slot of this.slots) slot.worker.terminate();
+    this.slots.length = 0;
+    this.jobs.clear();
+  }
+}
