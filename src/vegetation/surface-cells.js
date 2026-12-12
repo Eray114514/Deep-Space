@@ -125,12 +125,16 @@ function cellPoint(cell,s,t) {
   return soilPoint;
 }
 
-function contactSamples(planet,cell,wood,stride,shrub) {
+function contactSamples(planet,cell,wood,stride,shrub,shrubDensity) {
   const exact=wood || shrub;
   const n=exact ? stride : GRASS_GRID+1;
   const contact=new Float32Array(n*n);
+  // Match the f32 rejection in vegetation-placement-wgsl before querying
+  // terrain. Empty lanes still own their slot, but need no root height.
+  const threshold=shrub && shrubDensity!=null ? Math.fround(cell.data[11]*Math.fround(shrubDensity)) : 1;
   for (let lane=0;lane<contact.length;lane++) {
     const seed=plantSeed(cell.seed,lane,shrub ? 2 : 1);
+    if (threshold<1 && randomLane(seed,0)>=threshold) continue;
     const s=exact ? (lane%stride+randomLane(seed,1))/stride : (lane%n)/GRASS_GRID;
     const t=exact ? (Math.floor(lane/stride)+randomLane(seed,2))/stride : Math.floor(lane/n)/GRASS_GRID;
     cellPoint(cell,s,t);
@@ -365,7 +369,7 @@ export class SurfaceCells {
         const saved=this.cache.get(cell.key);
         if (saved) {
           if (this.shrub || (this.wood && cell.distance<=TREE_CONTACT_END+margin*2+this.size)) {
-            saved.contact??=contactSamples(planet,saved,this.wood,this.stride,this.shrub);
+            saved.contact??=contactSamples(planet,saved,this.wood,this.stride,this.shrub,this.shrubDensity);
             job.contactCells++;
           }
           job.cells.push(saved); job.distances.push(cell.distance);

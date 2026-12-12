@@ -85,6 +85,70 @@ export class TerrainHeightField {
     return this.nC.fbm(dir.x + 11.3, dir.y - 4.1, dir.z + 7.7, 2.4, 3, 0.5, 2.15, maxFreq);
   }
 
+  // Match the canopy channel painted by Planet.extrasAt without sampling
+  // unrelated grass and rock fields in the understory placement worker.
+  treeCoverAt(dir, h, tl, moist, snow, maxFreq) {
+    if (!this.pal.forest || tl >= 0.6 || snow > 0.28 || (this.hasLiquid && h < this.seaLevel + 1.5)) return 0;
+    return this.woodlandCover(dir, tl, moist, maxFreq);
+  }
+
+  woodlandCover(dir, landT, moisture, maxFreq) {
+    const margin = Math.min((landT - 0.05) / 0.03, (0.45 - landT) / 0.045, (moisture - 0.14) / 0.075);
+    const broad = this.R / 1300, fine = this.R / 240;
+    const broadWeight = frequencyBlend(broad, maxFreq), fineWeight = frequencyBlend(fine, maxFreq);
+    // One octave of blobs makes groves of one size at one spacing. A slower
+    // field both bends the blobs out of round and joins them into woods in
+    // one place and thins them to nothing in another.
+    const large = this.R / 3600;
+    const largeWeight = frequencyBlend(large, maxFreq);
+    const drift = largeWeight ? this.nC.noise(dir.y * large + 3, dir.z * large - 11, dir.x * large + 47) * largeWeight : 0;
+    const patch = (broadWeight ? this.nD.noise(dir.x * broad + 17 + drift * 1.4, dir.y * broad - drift * 1.1,
+      dir.z * broad + drift * 0.9) * broadWeight * 0.56 : 0)
+      + drift * 0.34
+      + (fineWeight ? this.nC.noise(dir.z * fine, dir.x * fine - 29, dir.y * fine) * fineWeight * 0.18 : 0);
+    // Whole districts are wooded or open. A field tens of kilometres across
+    // and one a few across decide which, so that from high up the country
+    // shows woods of every size instead of one blot repeated to the horizon.
+    const region = this.R / 24000, wide = this.R / 7200, mid = this.R / 2100;
+    const district = this.nC.noise(dir.z * region + 13, dir.x * region - 7, dir.y * region + 29) * 0.45
+      + this.nD.noise(dir.y * wide - 5, dir.z * wide + 34.4, dir.x * wide) * 0.45
+      + this.nC.noise(dir.x * mid + 9, dir.y * mid, dir.z * mid - 23) * frequencyBlend(mid, maxFreq) * 0.2;
+    // The forest belt ends at a line the districts and groves bend, not in a
+    // wide belt of half-stocked ground: trees thinning evenly over kilometres
+    // are an orchard.
+    const forest = smoothstep(-0.30, 0.22, margin + district * 2.4 + patch * 0.8);
+    const pocket = smoothstep(-0.16, 0.40, patch);
+    // Outside the belt trees stand in groves with open grass between, never
+    // as an even sprinkle: a thin scatter of single crowns over a plain reads
+    // as dots from any height. Dry country has fewer groves, not thinner ones.
+    const gather = smoothstep(-0.18, 0.30, district) * (0.45 + 0.55 * smoothstep(-0.60, 0.0, moisture));
+    const edge = lerp(0.66, 0.02, gather);
+    const grove = smoothstep(edge, edge + 0.16, patch);
+    const outliers = 0.05 * smoothstep(edge - 0.10, edge, patch);
+    // A level of detail too coarse to carry the groves carries their share of
+    // the ground instead, so the country keeps its tone as it recedes.
+    const share = 1 / (1 + Math.exp((edge + 0.08) / 0.16));
+    const stands = lerp(share, Math.max(grove, outliers), broadWeight);
+    const meadow = (0.004 + 0.76 * stands) * smoothstep(-0.85, -0.45, moisture);
+    const cover = lerp(meadow, 0.77 + 0.23 * pocket, forest);
+    return cover * (1 - smoothstep(0.46, 0.60, landT));
+  }
+
+  // How far a wood is rainforest: 0 in the temperate woods, 1 in the hot, wet
+  // lowlands of the low latitudes. It says nothing of whether trees stand
+  // there: that is woodlandCover's. The belt's edge wanders with the planet's
+  // own noise, and the forest thins out of it upslope and into drier country.
+  rainforestAt(dir, h, sampledMoisture) {
+    if (this.type !== 'lush' && this.type !== 'ocean') return 0;
+    // the belt's wandering edge never reaches this far: spare the noise
+    if (Math.abs(dir.y) > 0.38) return 0;
+    const lat = Math.abs(dir.y) + this.nD.noise(dir.x * 3.1 + 40, dir.y * 3.1 - 8, dir.z * 3.1 + 17) * 0.07;
+    const warm = 1 - smoothstep(0.2, 0.3, lat);
+    if (warm <= 0) return 0;
+    const moist = sampledMoisture ?? this.landMoisture(dir);
+    return warm * smoothstep(0.2, 0.3, moist) * (1 - smoothstep(0.24, 0.34, this.landT(h)));
+  }
+
   biomeAt(dir, h, sampledMoisture) {
     if ((this.type === 'lush' || this.type === 'ocean') && this.snowWeightAt(dir, h) > 0.28) return 'snow';
     if (this.hasLiquid && h < this.seaLevel + 1.5) return 'shore';

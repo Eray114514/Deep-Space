@@ -331,7 +331,7 @@ export class WoodlandFloor {
       if (assets) this.attach(rocks);
     }
     const density = Math.fround(source.plantField.density);
-    const ready = plants.ready && plants.planet === planet && plants.queue.length === 0;
+    const ready = plants.ready && plants.planet === planet && plants.queue.length === 0 && !plants.pending?.size;
     if (!this.projected || this.density !== density || this.camp !== field.camp || this.site !== field.site ||
         this.origin.distanceToSquared(camera) > 512 ** 2 || (ready && !this.planted)) {
       this.reset(camera, field, density);

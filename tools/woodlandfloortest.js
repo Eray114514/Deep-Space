@@ -1,11 +1,92 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WoodlandFloor } from '../src/vegetation/woodland-floor.js';
-import { SurfaceCells } from '../src/vegetation/surface-cells.js';
+import { discover, SurfaceCells } from '../src/vegetation/surface-cells.js';
 import { TexelData } from '../src/webgpu/world/texel-data.js';
+import { Planet } from '../src/planet.js';
+import { canonicalHomeBody } from './canonical-planet-fixture.js';
+import { buildPlantCell, CELL, plantRules, plantSnapshot, SETS, createPlantProducer } from '../src/plant-placement.js';
 import { PlantField, plantAxes } from '../src/plant-field.js';
 import { scanManifest } from '../src/surface-scan-library.js';
 import { publishScanBatch } from '../src/vegetation/scan-batch.js';
+
+{
+  const { spec, tuning } = canonicalHomeBody();
+  const planet = new Planet({ ...spec, tuning, posUniv: new THREE.Vector3(), deferRoots: true });
+  const kinds = [...new Set(SETS.lush.map(rule => rule.plant))].map((id, index) =>
+    ({ id, index, variants: [0, 1, 2], close: 26, exact: 18 }));
+  const rules = plantRules(planet, kinds);
+  const up = new THREE.Vector3(0.8504506530692753, 0.4408375, 0.2870470088466227).normalize();
+  const cells = discover(up, planet, CELL, 80);
+  const produce = createPlantProducer(structuredClone(plantSnapshot(planet, kinds)));
+  const results = structuredClone(produce(cells));
+  const field = new PlantField();
+  Object.assign(field, { planet, kinds, rules, radius: 120, ready: true });
+  for (const cell of cells) {
+    field.pending.set(cell.key, cell);
+    field.wanted.add(cell.key);
+  }
+  field.finished = results;
+  field.accept(up.clone().multiplyScalar(planet.R), 0);
+  let count = 0;
+  for (const cell of cells) {
+    const local = buildPlantCell(planet, rules, cell);
+    // Node's three entry point and the renderer-free worker module load
+    // separate Vector3 constructors. Compare in the live scene's class.
+    local.centre = new THREE.Vector3().copy(local.centre);
+    assert.deepEqual(field.cells.get(cell.key), local);
+    count += local.count;
+  }
+  assert.ok(count > 0);
+  // A late result must not repopulate an old footprint or cross a new pad.
+  const occupied = results.find(r => r.plants.count);
+  const old = cells.find(c => c.key !== occupied.key);
+  field.cells.clear();
+  field.pending.set(old.key, old);
+  field.pending.set(occupied.key, cells.find(c => c.key === occupied.key));
+  field.wanted.delete(old.key);
+  field.exclusions = () => () => true;
+  field.finished = produce([...field.pending.values()]);
+  field.accept(up, 1);
+  assert.equal(field.cells.size, 0);
+  assert.deepEqual(field.queue.map(c => c.key), [occupied.key]);
+  assert.equal(field.build(field.queue[0], false).count, 0);
+  delete field.exclusions;
+
+  // A cold, vertical approach preloads a disk before the first visible frame.
+  // If dispatch fails the same cells are still available for the local pass.
+  field.toned = planet.flora?.grassTint ?? false;
+  field.assign = () => assert.fail('hidden fields must not draw');
+  field.worker = { postMessage() { throw new Error('test fallback'); }, terminate() {} };
+  field.update(planet, up.clone().multiplyScalar(planet.R + 320), 320, 0);
+  assert.equal(field.worker, null);
+  assert.equal(field.pending.size, 0);
+  const first = field.wanted.size;
+  field.seenAt = performance.now() - 100;
+  field.update(planet, up.clone().multiplyScalar(planet.R + 220), 220, 0);
+  assert.ok(field.wanted.size > first * 2);
+  assert.equal(field.cells.size + field.queue.length, field.wanted.size);
+  assert.equal(field.count, 0);
+
+  // Compare all visible shrub roots against sampling all 25 lanes. Count
+  // actual terrain queries so this cannot pass by silently doing full work.
+  const camera = up.clone().multiplyScalar(planet.R + planet.height(up, planet.fullMaxFreq));
+  const shrubRoots = density => {
+    let queries = 0;
+    const surface = Object.create(planet);
+    surface.height = (...args) => { queries++; return planet.height(...args); };
+    const shrubs = new SurfaceCells(false, 260, true);
+    shrubs.shrubDensity = density;
+    shrubs.update(surface, camera, Infinity);
+    return { roots: shrubs.nearby(camera, 260, 2, 1.5), queries };
+  };
+  const dense = shrubRoots(), sparse = shrubRoots(1.5);
+  assert.ok(dense.roots.length > 0);
+  assert.deepEqual(sparse.roots, dense.roots);
+  assert.ok(sparse.queries < dense.queries * 0.6);
+  planet.dispose();
+  console.log(`PASS: ${count} understory plants match worker placement, stale jobs, exclusions, vertical prefetch and fallback.`);
+}
 
 // Switching a batch to indirect drawing must leave the CPU-selected
 // instances, including the full LOD overlap, available to both paths.
