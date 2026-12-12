@@ -8,7 +8,7 @@ use it. The aft opening has no door of its own: the cargo ramp closes it
 
 Game metres: +Y up, -Z forward, +Z aft.
 """
-import bpy
+from math import cos, sin, pi
 
 from .interior import portal_frame
 from .surfacing import box as tbox
@@ -17,19 +17,49 @@ DOOR_Z = 5.40                 # centre plane of the pocket door
 LEAF_W, LEAF_H, LEAF_T = 0.935, 2.36, 0.10
 
 
-def _optics(k):
-    """Dark coated viewport glass; the game gives this name a mirror finish."""
-    if 'Survey optics' not in k.M:
-        material = bpy.data.materials.get('Survey optics')
-        if material is None:
-            material = bpy.data.materials.new('Survey optics')
-            material.use_nodes = True
-            bsdf = material.node_tree.nodes['Principled BSDF']
-            bsdf.inputs['Base Color'].default_value = (0.042, 0.120, 0.145, 1)
-            bsdf.inputs['Metallic'].default_value = 0.66
-            bsdf.inputs['Roughness'].default_value = 0.095
-        k.M['Survey optics'] = material
-    return 'Survey optics'
+def _viewport(k, s):
+    # A continuous through-bore. The same corner samples roll the skin
+    # into the machined seat and the two compression seals on the glass.
+    z = DOOR_Z
+    x, y = s * .296, 1.736
+
+    def loop(cx, cy, w, h, r, depth):
+        pts = []
+        for i, (sx, sy) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1))):
+            for j in range(9):
+                a = (i + j / 8) * pi / 2
+                pts.append((cx + sx * (w / 2 - r) + r * cos(a),
+                            cy + sy * (h / 2 - r) + r * sin(a), z + depth))
+        return pts
+
+    def band(key, outer, inner, f):
+        faces = []
+        for i in range(len(outer)):
+            face = [outer[i-1], outer[i], inner[i], inner[i-1]]
+            faces.append(face if f > 0 else face[::-1])
+        k.quads(key, faces, name='pressure-light-' + key)
+
+    for f in (-1, 1):
+        a = loop(s * .4775, 1.706, .768, 1.152, .012, .050 * f)
+        for key, cx, cy, w, h, r, d in (
+                ('panelGrey', s*.4775, 1.706, .738, 1.10, .024, .057),
+                ('panelDark', x, y, .331, .737, .104, .057),
+                ('metalDark', x, y, .313, .719, .095, .051),
+                ('rubber', x, y, .299, .705, .088, .051),
+                ('metal', x, y, .279, .685, .078, .070),
+                ('panelGrey', x, y, .236, .642, .057, .070),
+                ('metal', x, y, .229, .635, .054, .067),
+                ('metalDark', x, y, .199, .605, .045, .023),
+                ('rubber', x, y, .186, .592, .043, .020),
+                ('rubber', x, y, .186, .592, .043, .000)):
+            b = loop(cx, cy, w, h, r, f*d)
+            band(key, a, b, f)
+            a = b
+        for sign in (-1, 1):
+            for offset in (-.247, 0, .247):
+                k.bolt((x + sign*.129, y + offset, z + f*.070), (0, 0, f), r=.005)
+    k.quads('hudGlass', [[(x, y, z), a[i-1], a[i]] for i in range(len(a))],
+            name='sealed-sight-glass')
 
 
 # ---------------------------------------------------------------- pocket door
@@ -39,24 +69,15 @@ def _leaf(k, s):
     Nothing stands more than 0.10 m off the centre plane: the leaf retracts
     into a bulkhead 0.21 m thick."""
     z = DOOR_Z
-    cx = s * 0.47
     stile, rail = LEAF_T + 0.034, LEAF_T + 0.030
-    k.box('panelGrey', (LEAF_W, LEAF_H, LEAF_T), (cx, LEAF_H / 2, z), bevel=0.012, name='pocket-door')
+    k.box('panelGrey', (LEAF_W, 1.135, LEAF_T), (s * .47, .5675, z), bevel=0.012, name='pocket-door')
     # Machined frame: two full-height stiles, three rails between them.
     k.box('metalDark', (0.075, LEAF_H, stile), (s * 0.900, LEAF_H / 2, z), bevel=0.010, name='leaf-stile')
     k.box('metalDark', (0.090, LEAF_H, stile), (s * 0.0475, LEAF_H / 2, z), bevel=0.010, name='leaf-stile')
     fx, fw = s * 0.4775, 0.768
     for y, h in ((LEAF_H - 0.0425, 0.085), (1.085, 0.105), (0.055, 0.110)):
         k.box('metalDark', (fw, h, rail), (fx, y, z), bevel=0.010, name='leaf-rail')
-    # Upper field: anti-glare pad and a tall viewport by the meeting edge.
-    k.box('panelDark', (fw - 0.03, 1.10, LEAF_T + 0.014), (fx, 1.706, z), bevel=0.018, name='leaf-field')
-    wx, wy, ww, wh = s * 0.265, 1.735, 0.150, 0.640
-    bezel = LEAF_T + 0.046
-    for dx in (-1, 1):
-        k.box('metal', (0.034, wh + 0.068, bezel), (wx + dx * (ww / 2 + 0.017), wy, z), bevel=0.011, name='viewport-bezel')
-    for dy in (-1, 1):
-        k.box('metal', (ww, 0.034, bezel - 0.002), (wx, wy + dy * (wh / 2 + 0.017), z), bevel=0.011, name='viewport-bezel')
-    k.box(_optics(k), (ww + 0.006, wh + 0.006, LEAF_T + 0.020), (wx, wy, z), bevel=0.004, name='viewport-glass')
+    _viewport(k, s)
     # Lower field: a pressed kick panel.
     k.box('panelDark', (fw - 0.03, 0.89, LEAF_T + 0.014), (fx, 0.571, z), bevel=0.018, name='leaf-field')
     for i in range(5):
@@ -75,18 +96,15 @@ def _leaf(k, s):
         for bx in (0.16, 0.48, 0.80):
             k.bolt((s * bx, LEAF_H - 0.0425, face), (0, 0, f), r=0.008)
             k.bolt((s * bx, 0.055, face), (0, 0, f), r=0.008)
-        for by in (wy - wh / 2 - 0.017, wy + wh / 2 + 0.017):
-            for dx in (-1, 1):
-                k.bolt((wx + dx * (ww / 2 + 0.017), by, z + f * bezel / 2), (0, 0, f), r=0.006)
         pad = z + f * (LEAF_T + 0.014) / 2
         right = (f, 0, 0)
         if s > 0:
-            k.label('02', 0.185, (s * 0.615, 1.47, pad), right, (0, 1, 0), 'decalLight')
-            k.label('PRESSURE DOOR', 0.027, (s * 0.615, 1.31, pad), right, (0, 1, 0), 'decalLight')
+            k.label('02', 0.185, (s * 0.639, 1.47, pad), right, (0, 1, 0), 'decalLight')
+            k.label('PRESSURE DOOR', 0.027, (s * 0.639, 1.31, pad), right, (0, 1, 0), 'decalLight')
         else:
-            k.box('paintYellow', (0.30, 0.092, 0.006), (s * 0.615, 1.40, pad + f * 0.002), bevel=0.002, name='placard')
-            k.label('AUTOMATIC DOOR', 0.021, (s * 0.615, 1.411, pad + f * 0.006), right, (0, 1, 0), 'decal')
-            k.label('KEEP CLEAR OF TRACK', 0.013, (s * 0.615, 1.379, pad + f * 0.006), right, (0, 1, 0), 'decal')
+            k.box('paintYellow', (0.30, 0.092, 0.006), (s * 0.639, 1.40, pad + f * 0.002), bevel=0.002, name='placard')
+            k.label('AUTOMATIC DOOR', 0.021, (s * 0.639, 1.411, pad + f * 0.006), right, (0, 1, 0), 'decal')
+            k.label('KEEP CLEAR OF TRACK', 0.013, (s * 0.639, 1.379, pad + f * 0.006), right, (0, 1, 0), 'decal')
 
 
 def pocket_door(k):
