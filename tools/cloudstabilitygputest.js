@@ -195,6 +195,64 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log('PASS: distant cloud lighting is free of visible step bands at 13.8 km');
+
+  // In this orbital view the central crop contains both clear ocean gaps
+  // and a dense bank. Measure transmission before bloom and tone mapping.
+  const hours = 53.039775160270636;
+  await page.evaluate(hours => {
+    NMS.setTime(hours);
+    NMS.teleport(0, 271000 / NMS._planet(0).R, {
+      dir: [0.879267036107751, -0.017137202507462552, 0.47602079314301904],
+    });
+    NMS.shipVisible(false);
+  }, hours);
+  await page.waitForFunction(hours => {
+    const { cloudPass } = NMS._pipeline;
+    const planet = NMS._planet(0);
+    return Math.abs(cloudPass.previousCamera.length() - planet.R - 271000) < 10
+      && cloudPass.settleFrames === 0
+      && Math.abs(planet.cloudShadowTex.userData.weatherAtlas.hours - hours) < 0.001;
+  }, hours, { timeout: 90000 });
+  const gaps = await page.evaluate(async () => {
+    const { cloudPass } = NMS._pipeline;
+    for (let frame = 0; frame < 48; frame++) await new Promise(requestAnimationFrame);
+    const target = cloudPass.history[cloudPass.historyIndex];
+    const { fromHalfFloat } = NMS._THREE.DataUtils;
+    // Cover the central 63% of the width and 60% of the height in Ultra.
+    // Align half-float RGBA rows to the 256-byte readback boundary.
+    const width = Math.round(target.width * 0.63 / 32) * 32;
+    const height = Math.round(target.height * 0.60);
+    const pixels = await NMS._renderer.readRenderTargetPixelsAsync(target,
+      Math.floor((target.width - width) / 2), Math.floor((target.height - height) / 2), width, height);
+    const alpha = new Float32Array(width * height);
+    for (let i = 0; i < alpha.length; i++) alpha[i] = 1 - fromHalfFloat(pixels[i * 4 + 3]);
+    let clear = 0, opaque = 0, flecks = 0, count = 0;
+    // A disconnected fleck stands out against a mostly clear ring.
+    // Cloud edges with opaque neighbours should not count.
+    for (let y = 6; y < height - 6; y++) {
+      for (let x = 6; x < width - 6; x++) {
+        const i = y * width + x;
+        count++;
+        if (alpha[i] < 0.02) clear++;
+        if (alpha[i] > 0.9) opaque++;
+        if (alpha[i] < 0.12) continue;
+        let ring = 0;
+        for (const dy of [-5, 0, 5]) {
+          for (const dx of [-5, 0, 5]) {
+            if (dx || dy) ring += alpha[i + dy * width + dx];
+          }
+        }
+        if (ring < 8 * 0.12 && alpha[i] > ring / 8 + 0.10) flecks++;
+      }
+    }
+    return { clear: clear / count, opaque: opaque / count, flecks: flecks / count };
+  });
+  console.log(gaps);
+  assert.ok(gaps.opaque > 0.21, 'The fixture must retain the dense bank');
+  assert.ok(gaps.clear > 0.19, 'A thin sheet is filling the gaps between cloud banks');
+  assert.ok(gaps.flecks < 0.007, 'Isolated cloud samples are visible in clear gaps');
+  assert.deepEqual(errors, []);
+  console.log('PASS: orbital clouds retain open gaps and opaque banks at 271 km');
 } finally {
   await browser.close();
   server.close();

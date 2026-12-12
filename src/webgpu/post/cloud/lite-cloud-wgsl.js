@@ -362,6 +362,7 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
   }
 
   // ---- High cirrus & altocumulus (weather-atlas driven, wind-sheared streaks + clean tufts)
+  gOverhead = smoothstep(20000.0, 110000.0, r0 - U.uShellTop);
   let cirrusRadius = U.uShellTop + U.uShellDepth * 0.41;
   var cirrusT: f32 = -1.0;
   var cirrusA: f32 = 0.0;
@@ -410,7 +411,7 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
       var fibre = f0 * 0.27 + f1 * 0.23 + f2 * 0.30 + f3 * 0.20;
       // Smoothly attenuate resolved fine streaks at orbital distances without muddy haze bias
       let farVeil = smoothstep(75000.0, 260000.0, cirrusT);
-      fibre = mix(fibre, 0.54, farVeil * 0.45);
+      fibre = mix(fibre, 0.54, farVeil * mix(0.45, 0.10, gOverhead));
       let cirrusWisps = smoothstep(0.50, 0.86, fibre) * mix(0.26, 0.14, farVeil);
 
       // Localized mackerel altocumulus fields (soft pearl wavelets in distinct patches, keeping upper blue sky serene)
@@ -437,7 +438,11 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
       let ice = (0.075 + 0.64 * plume) * wHi.highCov * smoothstep(0.015, 0.54, patches);
       let haze = mix(0.18, 1.0, smoothstep(0.085, 0.66, cirrusT / U.uShellBase));
       let strands = mix(0.47, 1.12, smoothstep(0.27, 0.69, fibre));
-      let a = max(localWisps * patches, ice * haze * mix(strands, 1.0, farVeil)) * horizonFade;
+      // Retain broad wind-sheared filaments as the fine fibres disappear.
+      // Ice potential is not itself an opaque cover over the whole front.
+      let outflow = smoothstep(0.43, 0.79, 0.48 * broad.y + 0.32 * ridge + 0.20 * warpB);
+      let shield = mix(haze * mix(strands, 1.0, farVeil), min(haze, 0.30) * outflow * strands, gOverhead);
+      let a = max(localWisps * patches, ice * shield) * horizonFade;
       let cellThick = cellRegion * puff * smoothstep(0.64, 0.92, cell);
 
       cirrusA = 1.0 - pow(1.0 - sat(a), 1.0 / max(slant, 0.32));
@@ -585,7 +590,7 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
         let diffuse = 0.0796 * 0.46 * CLOUD_DIFFUSE_GAIN * diffuseThrough(tau);
         let scatter = dot(attenuation, primary.first) + tail * primary.tail + skin + diffuse;
 
-        let powderK = (0.44 * sat(0.5 - 0.5 * mu) + 0.18) * (1.0 - smoothstep(45000.0, 220000.0, ts));
+        let powderK = (0.44 * sat(0.5 - 0.5 * mu) + 0.18) * max(0.8 * gOverhead, 1.0 - smoothstep(45000.0, 220000.0, ts));
         let powder = mix(1.0, 1.0 - exp(-tau * 2.2 - d * 2.4), powderK)
           * mix(0.76, 1.0, exp(-tau * 0.28));
 
@@ -613,11 +618,11 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
         // A trough sees less sky than an exposed crest at the same
         // relative height. Direct sunlight reaches it only through the
         // neighbouring billows. Keep the cooler diffuse fill in shadow.
-        let recess = hollow * smoothstep(0.22, 0.77, relH) * (1.0 - orbital);
+        let recess = hollow * smoothstep(0.22, 0.77, relH) * max(1.0 - orbital, gOverhead);
         let detail = billowWeight(near);
         let shoulder = smoothstep(0.20, 2.8, tau);
         let shelter = recess * mix(shoulder, 0.32 + 0.68 * smoothstep(0.08, 2.45, tau), detail);
-        let shadow = smoothstep(0.24, 3.8, tau) * detail;
+        let shadow = smoothstep(0.24, 3.8, tau) * max(detail, gOverhead);
         let diffuseW = smoothstep(0.08, 0.48, sunMuP) * (1.0 - smoothstep(14500.0, 39000.0, ts));
         sun *= (1.0 - mix(0.58, 0.81, detail) * shelter) * (vec3f(1.0) - vec3f(0.46, 0.37, 0.23) * shadow);
         // Light catches the shallow outer rim before reaching the sheltered core.
@@ -625,6 +630,14 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
         sun *= mix(vec3f(1.0), vec3f(0.83, 0.94, 1.10), diffuseW) * (1.0 + 0.29 * rim);
         ambient *= vec3f(1.0) - vec3f(0.34, 0.25, 0.10) * shelter;
         ambient += irradiance * vec3f(0.001, 0.005, 0.014) * shadow * (1.0 - nightW) * ecl;
+        // The narrow sunlit caps and their sheltered shoulders occupy
+        // the same pixel from orbit. Keep the cool diffuse component
+        // and reserve the brightest direct light for exposed turrets.
+        let exposure = smoothstep(0.30, 0.91, relH) * attenuation.y * attenuation.y;
+        let prominence = smoothstep(0.10, 0.48, crown);
+        let skyView = (0.62 + 0.74 * exposure) * (0.77 + 0.23 * prominence);
+        sun *= mix(1.0, skyView, gOverhead);
+        ambient *= mix(vec3f(1.0), vec3f(0.73, 0.81, 0.94), gOverhead);
 
         if (nightW > 0.001 && (U.uMoonEnergy > 0.0001 || U.uNightSkyEnergy > 0.0001)) {
           let nearNightVis = mix(0.06, 1.0, 1.0 - smoothstep(42000.0, 185000.0, ts));
@@ -928,9 +941,15 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   // already has a depth mask and must not bleed into the sky.
   let outlier = smoothstep(0.65, 1.95, abs(nearest.a - m1.a) / max(0.032, sigma.a));
   let fringe = smoothstep(0.01, 0.075, sigma.a) * (1.0 - occluded);
-  let resolved = mix(nearest, m1, 0.68 * outlier * fringe);
+  // A connected bank should keep its edge, while a single ray through
+  // a wisp must not leave a bright tile in otherwise transparent sky.
+  let orbit = smoothstep(20000.0, 110000.0, r0 - U.uShellTop) * (1.0 - occluded);
+  let support = smoothstep(0.06, 0.38, 1.0 - m1.a);
+  let resolved = mix(nearest, m1, mix(0.68, 0.20, orbit * support) * outlier * fringe);
   let current = mix(spatial, resolved, exact);
-  let targetColor = mix(current, m1, max(0.48 * deck, 0.74 * distant));
+  let filtered = mix(current, m1, max(0.48 * deck, 0.74 * distant));
+  let gain = 1.0 - orbit * (1.0 - support) * smoothstep(0.025, 0.115, sigma.a);
+  let targetColor = mix(vec4f(0.0, 0.0, 0.0, 1.0), filtered, gain);
   return mix(history, targetColor, max(max(exact * U.uCurrentWeight, moving * 0.28), occluded * 0.5));
 }
 `;
