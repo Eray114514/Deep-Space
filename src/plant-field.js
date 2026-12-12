@@ -144,6 +144,7 @@ export class PlantField {
     this.assignedAt = 0;
     this.velocity = new THREE.Vector3();     // of the eye, metres a second, smoothed
     this.seenFrom = new THREE.Vector3();
+    this.trail = 0;
     this.seenAt = 0;
     this.late = 0;               // cells made after they could already be seen, since the field was made
   }
@@ -428,7 +429,14 @@ export class PlantField {
     // vertical dive the projected centre stays still while this disk grows.
     const predicted = Math.max(0, alt - Math.max(descent * 24, -radial * 0.75) - CELL);
     const radius = Math.sqrt(Math.max(CELL * CELL, reach ** 2 - predicted ** 2));
-    if (!this.centre || this.centre.distanceToSquared(_lead) * p.R ** 2 > (CELL * 0.5) ** 2
+    // Keep already built batches behind the ship through a hard turn or
+    // short stop. Decay over several updates, then release even if stationary.
+    // The margin affects eviction only, never discovery or drawing.
+    const travel = step * 8 >= CELL ? step * 8 : 0;
+    const trail = continuous ? Math.min(this.radius, Math.max(travel, this.trail - CELL * 0.5)) : 0;
+    const releaseTrail = !trail && this.trail > 0;
+    this.trail = trail;
+    if (releaseTrail || !this.centre || this.centre.distanceToSquared(_lead) * p.R ** 2 > (CELL * 0.5) ** 2
         || Math.abs(radius - this.plannedRadius) > CELL * 0.5) {
       (this.centre ??= new THREE.Vector3()).copy(_lead);
       this.plannedRadius = radius;
@@ -442,8 +450,9 @@ export class PlantField {
           if (!keep.has(cell.key)) { cells.push(cell); keep.add(cell.key); }
         }
       }
+      const retainSq = (reach + CELL + trail) ** 2;
       for (const [key, plants] of this.cells) {
-        if (keep.has(key) || plants.centre.distanceToSquared(camLocal) < (reach + CELL) ** 2) continue;
+        if (keep.has(key) || plants.centre.distanceToSquared(camLocal) < retainSq) continue;
         this.cells.delete(key);
         this.dirty = true;
       }
