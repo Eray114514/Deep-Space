@@ -35,11 +35,20 @@ export function dockGuidance(port,nav,view) {
   port.localPoint(approach.copy(nav.pos).sub(pose.applyQuaternion(nav.quat)),approach).sub(gate);
   const {x,y,z}=approach;
   if (approach.lengthSq()>2300**2) return null;
-  if (z<100 || z>1500 || Math.hypot(x,y)>Math.min(260,.43*z))
+  if (z<100 || z>1500)
     return '飞至 A01 舱门正前方  ·  100–1500 m';
   nose.set(0,0,-1).applyQuaternion(nav.quat).applyQuaternion(inverse.copy(port.group.quaternion).invert());
   if (nose.z>-.72) return '将船首转向 A01 舱门';
-  if (nav.vel.length()>120) return 'A01  ·  减速至 120 m/s 以下';
+  if (nav.vel.length()>120) return 'A01  ·  [X] 减速至 120 m/s 以下';
+  if (Math.hypot(x,y)>Math.min(380,.58*z)) {
+    // Resolve the miss in the pilot's axes, including roll. Only give
+    // trim cues once facing the port, not while circling behind it.
+    pose.set(-x,-y,0).applyQuaternion(port.group.quaternion)
+      .applyQuaternion(inverse.copy(nav.quat).invert());
+    const vertical=Math.abs(pose.y)>Math.abs(pose.x);
+    const dir=vertical ? (pose.y>0?'上移':'下移') : (pose.x>0?'右移':'左移');
+    return 'A01  ·  '+dir+'对正进港通道';
+  }
   if (!port.hall) return 'A01  ·  正在准备泊位';
   return '';
 }
