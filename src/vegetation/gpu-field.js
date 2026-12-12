@@ -47,10 +47,17 @@ function publish(field,mesh,camera,kind,density,index=0) {
   // rainforest in it, nor a temperate one in the heart of a rainforest
   if (kind===1) {
     if ((rain ? field.rainFirst : field.temperateFirst) >= cells) source.count=0;
-    else if (tier !== 'horizon') {
+    else if (tier === 'horizon') {
+      // The picture shadow vertex shader rejects every root beyond
+      // shadowReach, including its full per-tree fade. Colour keeps the
+      // entire field, and the GPU still selects individual trees at the rim.
+      source.shadowCount = Math.min(source.count, field.pictureShadowCells * stride * stride);
+    } else {
       const extent = camera.distanceTo(field.origin) + range;
-      if (field.aboveTreeRange(cells,camera,range) || !field.hasTreeGroup(index,cells,density,extent)) source.count=0;
+      if (field.abovePlantRange(cells,camera,range) || !field.hasTreeGroup(index,cells,density,extent)) source.count=0;
     }
+  } else if (field.abovePlantRange(cells,camera,Math.min(range,field.radius))) {
+    source.count=0;
   }
   // The resident CPU mesh only describes the vertex layout. Its instance
   // count gates collection; the GPU writes the actual count into indirect args.
@@ -218,6 +225,7 @@ export class GpuFarFlora extends FarFlora {
       ? Math.min(1,Math.max(0,1-(f.origin.x*sun.x+f.origin.y*sun.y+f.origin.z*sun.z)/far)) : 0;
     this.uniforms.uTreeOrigin.value.set(f.origin.x,f.origin.y,f.origin.z,planet.R);
     const lodScale=f.treeLodScale, lens=f.treeFocalScale/TREE_LOD.ref;
+    f.pictureShadowCells=f.shadowPrefix(camera,TREE_LOD.shadowReach);
     for (const {tier,meshes} of this.tiers) for (const m of meshes) {
       // the level's reach and the lens, for the material's hand-over (vegetation-visibility.js has the same)
       // ...and how far up its trees the canopy round them stands (an emergent's crown is clear of it)

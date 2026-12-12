@@ -85,6 +85,7 @@ class ShadowSlice {
     casters.length = 0;
     this.stats.culled = 0;
     for (const object of candidates) {
+      if (object.plantField?.shadowCount === 0) continue;
       if (this.terrainOnly && !object.material?.userData?.wgslWorld?.terrainCaster) continue;
       if (this.sampleMatrix) {
         if (object.userData.cascadeCasterMin > this.split + this.treeReach) continue;

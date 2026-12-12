@@ -137,9 +137,11 @@ export class VegetationVisibility {
       const record = world.vegetation.meshes.get(mesh);
       const tree = Boolean(mesh.geometry.attributes.aRand);
       const source = mesh.plantField;
-      const count = source?.count ?? mesh.count;
+      const count = (shadow ? source?.shadowCount : undefined) ?? source?.count ?? mesh.count;
       if (!count) continue;
-      this.allocate(record,mesh,source ? Math.min(count,mesh.userData.plantCapacity*2) : count,tree);
+      // Shadow and colour share these buffers. Allocate once for the larger
+      // colour pass even when the shorter shadow prefix draws first.
+      this.allocate(record,mesh,source ? Math.min(source.count,mesh.userData.plantCapacity*2) : count,tree);
       if (!pass) {
         pyramid = depth && camera.reversedDepth ? this.depth.build(encoder,depth) : null;
         pass = encoder.beginComputePass({label:shadow ? 'plant shadow visibility' : 'plant camera visibility'});
