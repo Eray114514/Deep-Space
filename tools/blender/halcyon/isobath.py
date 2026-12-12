@@ -1388,6 +1388,9 @@ def ramp_point(t, side, outer=False):
     return (side * width, 15.15 + 3.438 * t + 0.593 * bulge, -0.06 + 2.529 * t - 0.805 * bulge)
 
 
+# The modules use the construction functions above and the active assembly.
+from . import landing_train, transom
+
 # Fixed upper transom. The lower fairing and toe plate swing down together.
 for side in (-1, 1):
     for u0, u1 in zip(DECK_RAILS, DECK_RAILS[1:]):
@@ -1427,8 +1430,8 @@ for side in (-1, 1):
     shoulder_edge = tail_section(side, 3, 0.72)
     skin('Shoulder gusset', [outer_tip, shoulder, shoulder_edge], graph, (0, 1, 0), 0.085, 0.033)
     skin('Gusset return', [outer_tip, shoulder_edge, mid], graph, (0, 1, 0), 0.075, 0.029)
-    skin('Diagonal load face', [outer_heel, outer_tip, mid], graph, (0, 1, -1), 0.085, 0.033)
-    skin('Lower load face', [outer_heel, mid, bottom], tile, (0, 1, -1), 0.085, 0.033)
+    transom.shoulder(outer_heel,outer_tip,mid,True)
+    transom.shoulder(outer_heel,mid,bottom,False)
     # Shoulder service cartridge, held in its diagonal land rather than
     # crossing the knuckle. Lettering shares the exact plane of the cover.
     c = Vector(ramp_point(0.61, side, True))
@@ -1449,22 +1452,6 @@ for side in (-1, 1):
         skin('Lock seat',[jamb(u,t+dt,.124) for u,dt in [(.032,-.039),(.28,-.039),(.28,.044),(.032,.044)]],
              gunmetal,n,.088,.017)
         line('Lock witness',[jamb(u,t,.127) for u in (.074,.217)],.023,ochre)
-    # The diagonal brace and the heat dump occupy the two large dark triangles
-    # either side of the door. Fit them in the actual planes of the gussets.
-    for start, finish, pivot in [(outer_heel,outer_tip,mid),(mid,bottom,outer_heel)]:
-        normal = (finish-start).cross(pivot-start).normalized()
-        if normal.y < 0:
-            normal.negate()
-        def land(a,b,d):
-            return start.lerp(finish,a).lerp(pivot,b) + normal*d
-        for w,depth,m in [(.07,.037,seal),(.14,.062,gunmetal)]:
-            skin('Cheek brace',[land(w,w,depth),land(1-w,w,depth),land(1-w,.82,depth),land(w,.82,depth)],
-                 m,normal,.047,.015)
-        for j in range(6):
-            a = .16+j*.108
-            skin('Cheek vent',[land(a,.21,.076),land(a+.068,.21,.076),
-                 land(a+.068,.63,.076),land(a,.63,.076)],seal,normal,.018,.004)
-            line('Cheek vent lip',[land(a,b,.086) for b in (.22,.62)],.012,ti)
     for x0, x1 in [(0.42, 0.96), (1.52, 1.97)]:
         box(
             'Lintel lamp baffle', (side * (x0 + x1) / 2, 18.63, 2.536), (x1 - x0 + 0.05, 0.14, 0.064), carbon, 0.018
@@ -1502,15 +1489,8 @@ for side in (-1, 1):
     def hinge_line(x):
         return Vector((side * x, 15.145, -0.097))
 
+    transom.sill(side,hinge_line,lower_fold)
     for x0, x1 in [(0, 2.18), (2.18, abs(outer_heel.x))]:
-        skin(
-            'Under-hinge chamfer',
-            [hinge_line(x0), hinge_line(x1), lower_fold(x1), lower_fold(x0)],
-            tile,
-            (0, 1, -1),
-            0.065,
-            0.024,
-        )
         skin(
             'Keel underfold',
             [lower_fold(x0), lower_fold(x1), keel_front(x1), keel_front(x0)],
@@ -1528,11 +1508,6 @@ for side in (-1, 1):
     )
     edge = lower_fold(abs(outer_heel.x))
     skin('Shoulder heel bevel', [outer_heel, bottom, edge], graph, (0, 1, -1))
-    for a,b in [(.08,.72),(.79,1.58),(1.68,2.14),(2.21,2.61)]:
-        def sill(x,t):
-            return hinge_line(x).lerp(lower_fold(x),t) + Vector((0,.038,-.012))
-        skin('Sill ablator',[sill(a,.13),sill(a,.86),sill(b,.86),sill(b,.13)],gunmetal,(0,1,-1),.055,.019)
-        line('Sill lip',[sill(a+.045,.21),sill(b-.045,.21)],.025,ti)
     skin('Shoulder floor', [edge, bottom, P(side, F, 10), chine, keel_front(abs(edge.x))], tile, (0, 0, -1))
     skin(
         'Vestibule lining',
@@ -1633,28 +1608,7 @@ section = 'exterior'
 
 # The leg centres coincide with the three contact points in ship-landing.js.
 for name, x, y in [('nose', 0, -7.60), ('main-port', -6.15, 9.70), ('main-stbd', 6.15, 9.70)]:
-    tag = 'gear-' + name
-    # Nose bay is let into the keel. Retracted upper arms sit behind the flush door.
-    roof = -0.81 if name == 'nose' else -0.63
-    knee = (x, y - 0.78, -1.57)
-    moving(tag, (x, y - 0.80, roof))
-    for sign in (-1, 1):
-        dx = sign * 0.28
-        rod('Upper oleo', (x + dx, y - 0.80, roof + 0.35), (x + dx, y - 0.78, -1.47), 0.225, graph, 32, 0.19)
-        rod('Oleo slider', (x + dx, y - 0.78, -1.47), (x + dx, y - 0.73, -1.65), 0.15, ti, 24)
-    moving(tag + '-lower', knee)
-    for sign in (-1, 1):
-        dx = sign * 0.33
-        rod('Trailing fork', (x + dx, y - 0.78, -1.52), (x + dx, y, -2.02), 0.18, graph, 32, 0.145)
-        rod('Drag brace', (x + dx, y + 0.62, roof + 0.10), (x + dx, y, -2.00), 0.12, ti, 24)
-    rod('Pad trunnion', (x - 0.56, y, -2.02), (x + 0.56, y, -2.02), 0.18, ti, 32)
-    box('Articulated skid', (x, y, -2.125), (1.45, 2.05, 0.27), graph, 0.105)
-    for sign, door in [(-1, 'port'), (1, 'stbd')]:
-        pivot = (x + sign * 0.83, y - 0.12, -1.285 if name == 'nose' else -1.135)
-        moving(tag + '-door-' + door, pivot)
-        cx, cy, cz = x + sign * .414, pivot[1], pivot[2]
-        box('Bay door', (cx, cy, cz), (.80, 2.85, .078), ablator, .035)
-        box('Bay door rib', (cx+sign*.23, cy, cz-.042), (.096, 2.47, .038), ablator, .016)
+    landing_train.build(name,x,y)
 section = 'exterior'
 
 for side in (-1, 1):

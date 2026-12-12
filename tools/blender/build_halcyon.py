@@ -37,9 +37,10 @@ out = (args.export or args.preview).resolve()
 out.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 from halcyon import expedition_decks as hull
-from halcyon import isobath, ventral
+from halcyon import isobath, reaction, ventral
 
 ventral.build()
+jet_anchors = reaction.build()
 
 scene = bpy.context.scene
 groups = defaultdict(list)
@@ -188,6 +189,8 @@ for i,s in enumerate((-1,1)):
     mouth = isobath.throat(s,0.31,0)
     marker('engine-'+str(i),(mouth.x,mouth.z,mouth.y),.80)
     marker('glow-landing-'+str(i),isobath.landing_lights[i])
+for name,(xyz,radius) in jet_anchors.items():
+    marker(name,xyz,radius)
 
 if args.export and not args.nobake:
     bake.setup(scene,args.samples)
