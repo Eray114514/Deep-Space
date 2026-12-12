@@ -27,6 +27,7 @@
 
 import { fbm3, smoothstep } from './noise.js';
 import { crownProfile } from './species.js';
+import { makeRng } from '../../rng.js';
 
 const GOLDEN_ANGLE = 2.399963;
 const UP = [0, 1, 0];
@@ -107,6 +108,35 @@ function march(rng, start, direction, length, bend, step, { stop, kink, floor = 
   return points;
 }
 
+// A leader reaches sideways into a gap, then recovers towards the sky.
+// Integrate a few long changes of direction rather than increasing the
+// random walk of individual rings. Keep the collar at its planted centre.
+function trainLeader(points, habit, form) {
+  const { height, width, trunkTop } = habit;
+  const pine = habit.limbs.whorl > 0;
+  const strong = form();
+  const angle = 2 * Math.PI * form();
+  const reach = Math.min(height * trunkTop, width * 1.28);
+  const lean = pine ? 0.115 + 0.112 * strong : 0.07 + 0.205 * strong;
+  const elbow = reach * (0.23 + 0.24 * form());
+  const recovery = (pine ? 1.14 : 0.82) + form() * 1.4;
+  const lateral = (form() < 0.5 ? -1 : 1) * lean * (0.38 + form() * 0.64);
+  const x = Math.cos(angle), z = Math.sin(angle);
+  let dx = 0, dz = 0;
+  for (let i = 1; i < points.length; i++) {
+    const y = points[i][1], dy = y - points[i - 1][1];
+    const t = smoothstep(0.35, Math.min(1.8, elbow), y);
+    const bend = smoothstep(elbow * 0.74, elbow * 1.26, y);
+    const up = smoothstep(elbow * 1.5, reach * 0.97, y);
+    const along = lean * (1 - recovery * bend) * (1 - up);
+    const across = lateral * (bend - up);
+    dx += t * dy * (x * along - z * across);
+    dz += t * dy * (z * along + x * across);
+    points[i][0] += dx;
+    points[i][2] += dz;
+  }
+}
+
 // Grow the skeleton. `sink` starts the trunk below ground so it stays seated
 // on slopes; `density` multiplies how closely side shoots are set.
 // Returns { stems, twigs, carriers, limbs, crownCenter }.
@@ -128,19 +158,28 @@ export function growPlant(habit, rng, { sink = 0.45, density = 1, seed = 0 } = {
   const trunkLength = H * habit.trunkTop + sink;
   const trunkBend = { gnarl: habit.trunk.gnarl, upturn: 0.03, droop: 0 };
   const trunkStep = Math.min(0.3, Math.max(0.08, trunkLength / 12));
-  push(march(rng, [0, -sink, 0], [signed() * lean, 1, signed() * lean], trunkLength, trunkBend, trunkStep), 0, -1, 0, -1);
+  const form = makeRng('tree-form:' + seed);
+  const tree = habit.name !== 'bush' && habit.shoots.length > 0;
+  const path = march(rng, [0, -sink, 0], [signed() * lean, 1, signed() * lean], trunkLength, trunkBend, trunkStep);
+  if (tree) trainLeader(path, habit, form);
+  push(path, 0, -1, 0, -1);
   const trunk = stems[0];
 
   // ---- limbs ----
   const L = habit.limbs;
-  const y0 = habit.bole * H;
+  const forks = habit.trunkTop < 0.9;
+  const split = tree && forks && habit.stage === 'tall' && form() < 0.68;
+  const y0 = habit.bole * H * (tree ? (split ? 0.42 : 0.68) + 0.32 * form() : 1);
+  const top = trunk.points[trunk.points.length - 1];
   const beyond = (reachK) => (p) => {
     if (p[1] >= H) return true;
     const x = (p[1] - y0) / Math.max(1e-3, H - y0);
     if (x < -0.12) return true;
-    return Math.hypot(p[0], p[2]) >= R * reachK * crownProfile(habit.profile, x);
+    // Let the crown follow a leaning stem instead of clipping the limbs
+    // on one side against a profile centred on the roots.
+    const w = tree ? Math.min(1, p[1] / Math.max(1, top[1])) : 0;
+    return Math.hypot(p[0] - w * top[0], p[2] - w * top[2]) >= R * reachK * crownProfile(habit.profile, x);
   };
-  const forks = habit.trunkTop < 0.9;
   const count = Math.max(1, Math.round(range(L.count[0], L.count[1] + 0.999) - 0.5));
   const t0 = Math.min(0.98, (y0 + sink) / trunkLength), t1 = forks ? 0.97 : 0.985;
   const places = [];   // [t along the trunk, spin, k 0..1 from lowest to highest, leader]
@@ -169,10 +208,15 @@ export function growPlant(habit, rng, { sink = 0.45, density = 1, seed = 0 } = {
   places.push([1, range(0, Math.PI * 2), 1, true]);
   const axes = [];      // limbs and their forks: the stems that carry the first order of shoots
   const limbStep = Math.min(0.4, Math.max(0.06, R / 12));
+  // Promote an existing low limb into a second leader. Its continuation
+  // and the trunk diverge, then both turn upwards under their own buds.
+  const twin = split ? places[0][1] : 0;
   for (const [t, spin, k, leader] of places) {
     const from = trunk.at(t);
-    const side = perpendicular(from.direction, spin);
-    const angle = (leader ? range(3, 12) : L.angle[0] + (L.angle[1] - L.angle[0]) * k + signed() * 7) * Math.PI / 180;
+    const partner = split && !axes.length;
+    const side = perpendicular(from.direction, split && leader ? twin + Math.PI : spin);
+    const angle = (partner ? range(24, 38) : leader ? (split ? range(14, 26) : range(3, 12))
+      : L.angle[0] + (L.angle[1] - L.angle[0]) * k + signed() * 7) * Math.PI / 180;
     const direction = add(scale(from.direction, Math.cos(angle)), scale(side, Math.sin(angle)));
     const reachK = range(0.86, 1.08);
     const fixed = L.length ? L.length * range(0.8, 1.15) * (0.75 + 0.25 * Math.sin(Math.PI * Math.min(1, k * 1.2))) : 0;
@@ -195,8 +239,9 @@ export function growPlant(habit, rng, { sink = 0.45, density = 1, seed = 0 } = {
       };
     }
     const options = { stop: fixed ? null : beyond(reachK), kink };
-    const limb = push(march(rng, from.point, direction, longest, L, limbStep, options), 1, 0, t * trunk.length, axes.length);
-    axes.push({ stem: limb, bare: leader && !forks ? 0.05 : L.bare });
+    const bend = partner ? { ...L, upturn: L.upturn + 0.11, gnarl: L.gnarl * 0.58 } : L;
+    const limb = push(march(rng, from.point, direction, longest, bend, limbStep, options), 1, 0, t * trunk.length, axes.length);
+    axes.push({ stem: limb, bare: partner ? 0.44 : leader && !forks ? 0.05 : L.bare });
     if (kink && kink.index > 0 && kink.index < stems[limb].points.length - 2) {
       const main = stems[limb];
       const at = main.points[kink.index];
@@ -286,6 +331,26 @@ export function growPlant(habit, rng, { sink = 0.45, density = 1, seed = 0 } = {
   for (let i = 0; i < trunk.points.length; i++) {
     const y = trunk.points[i][1];
     trunk.radii[i] *= 1 + (habit.trunk.taper ?? 0.22) * Math.pow(1 - Math.min(1, Math.max(0, y / Math.max(0.5, y0))), 1.5);
+  }
+
+  // The oldest, shaded whorls on a pine have shed their needles. Leave
+  // some broken bases in the lower bole. These no longer feed the crown
+  // and use the same wood budget and radius cutoffs as living branches.
+  if (L.whorl && y0 > 3.2) {
+    const count = 2 + Math.floor(4 * form());
+    let spin = form() * Math.PI * 2;
+    for (let i = 0; i < count; i++) {
+      const arc = sink + 1.4 + (y0 - 1.7) * (i + form()) / count;
+      const at = trunk.at(arc / trunk.length);
+      spin += GOLDEN_ANGLE + form() * 0.65;
+      const side = perpendicular(at.direction, spin);
+      const length = at.radius * (1.7 + 3.6 * form());
+      const radius = at.radius * (0.14 + 0.12 * form());
+      const joint = madd(madd(at.point, side, length * 0.72), UP, length * (form() * 0.44 - 0.29));
+      const end = madd(madd(joint, side, length * 0.28), UP, length * (form() * 0.29 - 0.1));
+      const index = push([at.point, joint, end], 1, 0, arc, -1);
+      stems[index].radii = [radius, radius * 0.57, 0];
+    }
   }
 
   const twigs = [];
@@ -528,8 +593,6 @@ export function meshCards(builder, cards, opts, subset = null) {
       }
     }
     const side = norm(cross(card.axis, face));
-    const lift = Math.sin(card.fold * 0.9) * half;   // wings rise towards the face
-    const inward = Math.cos(card.fold * 0.9) * half;
     const lit = (n, at) => {
       const own = norm(sub(at, card.shade.centre), n), whole = norm(sub(at, card.shade.crown), n);
       const out = norm(add(scale(own, 0.6), scale(whole, 0.4)), n);
@@ -538,22 +601,36 @@ export function meshCards(builder, cards, opts, subset = null) {
     const u0 = opts.rect.u0, u1 = opts.rect.u1, v0 = opts.rect.v0, v1 = opts.rect.v1;
     const uOf = (x) => u0 + (card.flip ? 1 - x : x) * (u1 - u0);
     const first = builder.count;
+    // Keep the stalk and tip attached to the original axis. Turn the
+    // margins as the sprig opens along the twig. The two triangles of
+    // each wing now have different planes, without adding any vertices.
+    const left = opts.wings[card.flip ? 1 : 0], right = opts.wings[card.flip ? 0 : 1];
+    const twist = (card.flip ? -1 : 1) * (0.13 + card.variant * 0.055);
+    const wing = (fit, sign, tip) => {
+      const t = tip ? fit.end : fit.start;
+      const u = 0.5 + 0.5 * sign * fit.width;
+      const angle = card.fold * (tip ? 0.47 : 1.17) + sign * twist * (tip ? 1 : -0.5);
+      const s = Math.sin(angle), c = Math.cos(angle);
+      const p = madd(madd(madd(base, card.axis, length * t), side, sign * c * half * fit.width),
+        face, s * half * fit.width);
+      const n = madd(scale(face, c), side, -sign * s);
+      builder.vertex(p, lit(n, p), uOf(u), v0 + t * (v1 - v0), opts.color(card, ci, t, u));
+    };
     for (const r of [0, 1]) {
       const along = madd(base, card.axis, length * r);
       const vv = v0 + r * (v1 - v0);
       if (opts.folded) {
-        const wingL = madd(madd(along, side, -inward), face, lift);
-        const wingR = madd(madd(along, side, inward), face, lift);
-        const nL = lit(norm(madd(face, side, 0.45)), wingL);
-        const nC = lit(face, along);
-        const nR = lit(norm(madd(face, side, -0.45)), wingR);
-        builder.vertex(wingL, nL, uOf(0), vv, opts.color(card, ci, r, 0));
-        builder.vertex(along, nC, uOf(0.5), vv, opts.color(card, ci, r, 0.5));
-        builder.vertex(wingR, nR, uOf(1), vv, opts.color(card, ci, r, 1));
+        wing(left, -1, r);
+        builder.vertex(along, lit(face, along), uOf(0.5), vv, opts.color(card, ci, r, 0.5));
+        wing(right, 1, r);
       } else {
-        const l = madd(along, side, -half), rr = madd(along, side, half);
-        builder.vertex(l, lit(face, l), uOf(0), vv, opts.color(card, ci, r, 0));
-        builder.vertex(rr, lit(face, rr), uOf(1), vv, opts.color(card, ci, r, 1));
+        // Keep extra room for alpha at coarse mips. The actual texture
+        // coordinates on the remaining surface stay fixed.
+        const pad = opts.grow > 2 ? 0.20 : 0.09;
+        const l = Math.min(1, left.width + pad), rr = Math.min(1, right.width + pad);
+        const a = madd(along, side, -half * l), b = madd(along, side, half * rr);
+        builder.vertex(a, lit(face, a), uOf(0.5 - l * 0.5), vv, opts.color(card, ci, r, 0));
+        builder.vertex(b, lit(face, b), uOf(0.5 + rr * 0.5), vv, opts.color(card, ci, r, 1));
       }
     }
     if (opts.folded) {

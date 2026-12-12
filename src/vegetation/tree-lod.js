@@ -23,3 +23,22 @@ export const TREE_LOD = {
   // is painted as canopy, shade and all, and wants no shadow on top of that.
   shadowReach: 1500, shadowFade: 350,
 };
+
+// Each LOD has its own outline. Include splayed limbs and the sunk root,
+// and keep the result for all camera and shadow passes using this mesh.
+const treeBounds = new WeakMap();
+export function treeCylinder(geometry) {
+  const cached = treeBounds.get(geometry);
+  if (cached) return cached;
+  const p = geometry.attributes.position;
+  let low = Infinity, high = -Infinity, radial = 0;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    low = Math.min(low, y);
+    high = Math.max(high, y);
+    radial = Math.max(radial, x * x + z * z);
+  }
+  const bounds = { center: (low + high) / 2, half: (high - low) / 2, radius: Math.sqrt(radial) };
+  treeBounds.set(geometry, bounds);
+  return bounds;
+}

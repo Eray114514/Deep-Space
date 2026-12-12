@@ -4,7 +4,32 @@ import { buildTreeSpecies, disposeTreeSpecies, entryFor, treeEntries } from '../
 import { FarFlora } from '../src/farflora.js';
 import { SurfaceCells, CELL_FLOATS } from '../src/vegetation/surface-cells.js';
 import { crownExposure } from '../src/vegetation/procgen/crown-light.js';
-import { createTreeAtlas, paintSprig, SPRIG_CELLS } from '../src/vegetation/tree-atlas.js';
+import { makeRng } from '../src/rng.js';
+import { speciesByName } from '../src/vegetation/procgen/species.js';
+import { growPlant } from '../src/vegetation/procgen/tree-grower.js';
+import { createTreeAtlas, paintSprig, SPRIG_CELLS, sprigWings } from '../src/vegetation/tree-atlas.js';
+import { treeCylinder } from '../src/vegetation/tree-lod.js';
+
+// Changing the shoot density during fitting must not change the path of
+// the leader or move the branch collars. Check both a fork and a spire.
+for (const name of ['ash', 'pine']) {
+  const habit = speciesByName(name);
+  const grow = density => growPlant(habit, makeRng(name + '1'), { seed: 1, density }).stems;
+  const stems = grow(0.3), trunk = stems[0];
+  assert.deepEqual(trunk.points, grow(0.6)[0].points);
+  assert.deepEqual(trunk.points[0], [0, -0.45, 0]);
+  const [x, , z] = trunk.at(0.36).point;
+  assert.ok(Math.hypot(x, z) > habit.trunk.radius, 'leader still follows the root axis');
+  for (const stem of stems) {
+    if (stem.parent !== 0) continue;
+    const anchor = trunk.at(stem.parentArc / trunk.length).point;
+    assert.ok(anchor.every((v, i) => Math.abs(v - stem.points[0][i]) < 1e-6), 'detached limb');
+  }
+  if (name === 'ash') {
+    const limb = stems[1].points;
+    assert.ok(limb[0][1] < habit.height * 0.3 && limb.at(-1)[1] > habit.height * 0.8, 'missing low fork');
+  }
+}
 
 // Each close-up map covers only the sprig half of the colour atlas. Check
 // all rows including the shrub cell and preserve exact gaps between leaves.
@@ -15,7 +40,11 @@ import { createTreeAtlas, paintSprig, SPRIG_CELLS } from '../src/vegetation/tree
   const side = width / 2;
   assert.equal(height, side * SPRIG_CELLS / 2);
   for (let cell = 0; cell < SPRIG_CELLS; cell++) {
-    paintSprig(atlas, cell, ['ash', 'oak', 'frond', 'needle', 'aspen', 'birch', 'tropical', 'round'][cell]);
+    const style = ['ash', 'oak', 'frond', 'needle', 'aspen', 'birch', 'tropical', 'round'][cell];
+    paintSprig(atlas, cell, style);
+    const wings = sprigWings(style);
+    const area = wings.reduce((sum, w) => sum + w.width * (1 + w.end - w.start) / 4, 0);
+    assert.ok(area > 0 && area < 0.96, 'sprig must trim empty corners: ' + style);
     let folded = 0;
     for (let row = 0; row < side; row++) for (let col = 0; col < side; col++) {
       const x = col + (cell % 2) * side;
@@ -23,6 +52,13 @@ import { createTreeAtlas, paintSprig, SPRIG_CELLS } from '../src/vegetation/tree
       const i = (y * width + x) * 4;
       if (!data[i + 3]) continue;
       const a = atlas.image;
+      const u = (col * 2 - 5) / (side * 2 - 12);
+      const v = (row * 2 - 5) / (side * 2 - 12);
+      if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
+        const w = wings[u < 0.5 ? 0 : 1];
+        const f = Math.abs(u * 2 - 1) / w.width;
+        assert.ok(f <= 1 && v >= w.start * f && v <= 1 - (1 - w.end) * f, 'clipped leaf in ' + style);
+      }
       const j = (2 * y * a.width + a.width / 2 + 2 * x) * 4 + 3;
       const k = j + 4 * a.width;
       assert.ok(a.data[j] || a.data[j + 4] || a.data[k] || a.data[k + 4]);
@@ -119,6 +155,15 @@ for (const type of ['lush', 'ocean', 'exotic']) {
     const roster = treeEntries(trees).slice();
     for (const sp of roster) {
       const near = crownExtent(sp.geometries.near);
+      for (const level of ['near', 'mid', 'far']) {
+        const g = sp.geometries[level], p = g.attributes.position;
+        const cylinder = treeCylinder(g);
+        assert.equal(treeCylinder(g), cylinder);
+        for (let i = 0; i < p.count; i++) {
+          assert.ok(Math.abs(p.getY(i) - cylinder.center) <= cylinder.half + 1e-6);
+          assert.ok(Math.hypot(p.getX(i), p.getZ(i)) <= cylinder.radius + 1e-6);
+        }
+      }
       const mid = crownExtent(sp.geometries.mid);
       const far = crownExtent(sp.geometries.far);
       assert.ok(near.leafVerts > mid.leafVerts && mid.leafVerts > far.leafVerts && far.leafVerts > 0,
