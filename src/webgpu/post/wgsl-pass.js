@@ -933,6 +933,11 @@ export class WgslPass {
     return specs;
   }
 
+  // Compile a single-output pass without allocating render targets.
+  prewarm(format) {
+    this._getPipeline([this.format || format]);
+  }
+
   _getPipeline(formats) {
     const dynamic = typeof this.constants === 'function';
     const constants = dynamic ? this.constants() : this.constants;

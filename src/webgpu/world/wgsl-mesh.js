@@ -802,6 +802,12 @@ export class WgslWorldRenderer {
           const shadowLayout = this.vertexLayout(state, mesh.geometry, instanced);
           pending.add(this.pipeline(material, state, 'shadow', null, SHADOW_FORMAT, instanced, shadowLayout,
             1, false, undefined, 'ccw', true));
+          // Terrain cascades with a receiver-plane sample matrix use the
+          // front surface even when the ordinary shadow pass culls it.
+          if (desc.terrainCaster && shadowCullMode(material) !== 'back') {
+            pending.add(this.pipeline(material, state, 'shadow', null, SHADOW_FORMAT, instanced, shadowLayout,
+              1, false, 'back', 'ccw', true));
+          }
         }
       }
     });

@@ -31,6 +31,31 @@ async function run() {
   scene.updateMatrixWorld();
   const world = new WgslWorldRenderer(renderer, { deferPipelines: true });
   const device = renderer.backend.device;
+  // Cold descent must reuse the startup compute and AO pipelines even
+  // when startup preparation is requested more than once.
+  const { GTAOPassWebGPU } = await import('/src/webgpu/post/gtao/gtao-pass.js');
+  const { WebGPUFramePipeline } = await import('/src/webgpu/frame.js');
+  const gtao = new GTAOPassWebGPU(renderer, camera);
+  const frame = { world, post: { gtao } };
+  const compute = device.createComputePipeline.bind(device);
+  const render = device.createRenderPipeline.bind(device);
+  const compiled = [];
+  device.createComputePipeline = spec => { compiled.push(spec.label); return compute(spec); };
+  device.createRenderPipeline = spec => { compiled.push(spec.label); return render(spec); };
+  await WebGPUFramePipeline.prototype.prewarmPostPasses.call(frame);
+  const first = compiled.length;
+  await WebGPUFramePipeline.prototype.prewarmPostPasses.call(frame);
+  world.vegetation.visibilityPass().placement();
+  const output = target.clone();
+  gtao.render(target, output);
+  if (first !== 7 || compiled.length !== first || world.vegetation.visibility.fields.size) {
+    throw Error('Unexpected descent preparation: ' + compiled);
+  }
+  device.createComputePipeline = compute;
+  device.createRenderPipeline = render;
+  gtao.dispose();
+  output.dispose();
+
   const compile = device.createRenderPipelineAsync.bind(device);
   let count = 0, sync = 0, modules = 0, release;
   const block = new Promise(resolve => { release = resolve; });
@@ -43,6 +68,9 @@ async function run() {
   const msaa = target.clone();
   msaa.samples = 4;
   scene.children[1].layers.enable(3);
+  // Terrain needs the ordinary shadow variant and the back-face culling
+  // used by the sampled cascades, before the first shadowed approach.
+  scene.children[0].material.userData.wgslWorld.terrainCaster = true;
   const warm = world.prewarm(scene, camera, target, { foreground });
   const primedCold = world.primeMultisampleColor(target, msaa);
   world.beginFrame(scene, camera);
@@ -148,5 +176,5 @@ try {
   const result = await page.evaluate(run);
   assert.deepEqual(errors, []);
   console.log(result);
-  assert.deepEqual(result, { shadowPending: true, shadowReady: true, primedCold: false, primedReady: true, skipped: 0, critical: 2, ready: 2, worldTraversals: 1, layerTraversals: 1, objectUploads: 2, packedBoth: true, ranges: [[4, 8], [28, 4], [0, 32]], partialCorrect: true, count: 5, sync: 1, modules: 2 });
+  assert.deepEqual(result, { shadowPending: true, shadowReady: true, primedCold: false, primedReady: true, skipped: 0, critical: 2, ready: 2, worldTraversals: 1, layerTraversals: 1, objectUploads: 2, packedBoth: true, ranges: [[4, 8], [28, 4], [0, 32]], partialCorrect: true, count: 6, sync: 1, modules: 2 });
 } finally { await browser.close(); server.close(); }

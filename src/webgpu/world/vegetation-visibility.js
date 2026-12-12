@@ -59,6 +59,13 @@ export class VegetationVisibility {
     this.pages=[];
   }
 
+  placement() {
+    return this.placementPipeline ??= this.device.createComputePipeline({
+      label: 'plant placement and visibility', layout: 'auto',
+      compute: { module: this.device.createShaderModule({ code: buildVegetationCull(true) }), entryPoint: 'main' },
+    });
+  }
+
   // A cascade can use many species and LODs. Upload their constants together
   // while retaining a stable binding for each draw in every camera.
   claimUniform() {
@@ -137,8 +144,7 @@ export class VegetationVisibility {
         pyramid = depth && camera.reversedDepth ? this.depth.build(encoder,depth) : null;
         pass = encoder.beginComputePass({label:shadow ? 'plant shadow visibility' : 'plant camera visibility'});
       }
-      const pipeline=source ? (this.placementPipeline??=this.device.createComputePipeline({label:'plant placement and visibility',
-        layout:'auto',compute:{module:this.device.createShaderModule({code:buildVegetationCull(true)}),entryPoint:'main'}})) : this.pipeline;
+      const pipeline = source ? this.placement() : this.pipeline;
       // Scans are consecutive in the field. Only a switch between
       // procedural placement and uploaded instances changes this pipeline.
       if (pipeline !== activePipeline) pass.setPipeline(activePipeline = pipeline);

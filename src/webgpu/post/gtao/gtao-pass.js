@@ -117,6 +117,14 @@ export class GTAOPassWebGPU {
     this._height = 1;
   }
 
+  prewarm() {
+    // The two blur directions share a pipeline. No depth or full-size
+    // render targets are needed until the first low-altitude frame.
+    for (const pass of [this.aoPass, this.blurPass, this.compositePass]) {
+      pass.prewarm('rgba16float');
+    }
+  }
+
   async checkCompilation() {
     await Promise.all([
       this.aoPass.checkCompilation(),
