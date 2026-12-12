@@ -75,6 +75,18 @@ const pass = new AtmospherePass(new THREE.PerspectiveCamera());
 const bodies = Array.from({ length: 7 }, (_, i) => ({ R: 6000000 + i, atmoMesh: { visible: true },
   posUniv: new THREE.Vector3(), _invFrame: new THREE.Quaternion(), sunDirLocal: new THREE.Vector3(0, 1, 0),
   worldOffsetToLocal: (offset, out) => out.copy(offset) }));
+// A cancelled navigation must not publish half a destination LUT. Reuse
+// the fully prepared texture on arrival without changing the departure view.
+const cancel = new AbortController();
+const cancelled = pass.prewarmPlanetProfileAsync(bodies[0], { signal: cancel.signal });
+cancel.abort();
+assert.equal(await cancelled, false);
+assert.equal(pass.profileCache.size, 0);
+assert.equal(await pass.prewarmPlanetProfileAsync(bodies[0], { sliceRows: 4 }), true);
+const prepared = pass.profileCache.values().next().value.texture;
+assert.ok(!pass.activePlanet);
+pass.setActivePlanet(bodies[0], new THREE.Vector3());
+assert.equal(pass.lutTexture, prepared);
 let disposals = 0;
 for (const body of bodies) {
   pass.setActivePlanet(body, new THREE.Vector3());
