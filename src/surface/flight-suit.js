@@ -3,7 +3,7 @@ import * as THREE from 'three';
 // HALCYON survey suit. All dimensions below are metres in the rig's bind pose.
 // The low-profile oxygen manifold fits between the seat's lateral bolsters.
 export const surveySuit = {
-  camoA: 0x535f63, camoB: 0x52636c, camoC: 0x5d6b73, camoD: 0x54636e,
+  camoA: 0x646869, camoB: 0x52636c, camoC: 0x5d6b73, camoD: 0x54636e,
   shirt: 0x2a3033, gaiter: 0x242c32, mask: 0x141d23, dust: 0x8c8274,
   gear: 0x404c53, gearLt: 0x829092, gearDk: 0x202830, web: 0x343d43,
   hard: 0x212933, metal: 0x788084, pad: 0x65706e, boot: 0x38454d, sole: 0x171f26,
@@ -346,50 +346,143 @@ export function suitPrints() {
   return map;
 }
 
-// Bias-cut panels. The inner elbow and back of the knee gather under the
-// joint, while the outside is pulled taut across each pad. Work in metres
-// along the unposed limb so all folds follow the existing skin weights.
+// Pattern pieces in bind space. Each entry describes a dart or a crease
+// in metres: height, starting angle around the limb, arc, rake, width,
+// signed height. Pairs diverge from the same pinched point at a strap.
+const sleeveFolds = [
+  [.089, -.33, .85, -.043, .016, .0032],
+  [.152, .72, .68, .027, .011, .0038],
+  [.213, -.12, .94, -.034, .012, .0043],
+  [.217, .88, .8, .038, .009, .0048],
+  [.252, 1.18, 1.36, -.031, .012, .0064],
+  [.263, 1.78, 1.19, -.012, .007, .0042],
+  [.29, 1.46, 1.65, .021, .011, .0074],
+  [.317, 1.66, 1.37, .007, .009, .0057],
+  [.344, .86, 1.16, -.039, .01, .0051],
+  [.367, 1.88, 1, .023, .008, .0036],
+  [.42, 1.24, 1.28, .054, .015, .0028],
+  [.49, -.45, 1.38, -.026, .009, .0033],
+  [.506, 1.96, 1.42, .022, .01, .0038],
+];
+const trouserFolds = [
+  [.044, 2.45, .96, .049, .013, .0055],
+  [.064, 2.13, 1.18, .067, .016, .0053],
+  [.089, -1.32, 1.27, .046, .016, .0044],
+  [.119, -1.79, 1.01, -.022, .013, .0047],
+  [.169, -1.61, 1.25, -.066, .018, .0034],
+  [.10, 2.36, .86, .06, .016, .0043],
+  [.153, 1.23, .95, -.066, .015, .0038],
+  [.18, 1.26, 1.28, -.037, .008, .0041],
+  [.254, 1.08, .85, .041, .009, .0048],
+  [.278, .23, .96, -.041, .014, .0044],
+  [.323, 1.42, 1.35, -.029, .009, .0046],
+  [.377, -.63, 1.21, .061, .016, .0052],
+  [.397, -1.65, 1.5, -.029, .01, .0051],
+  [.424, -1.23, 1.38, .018, .0085, .0063],
+  [.455, -1.71, 1.6, -.015, .011, .0072],
+  [.481, -1.42, 1.13, .022, .008, .0047],
+  [.521, -.75, 1.13, -.061, .014, .0045],
+  [.623, -1.82, 1.21, .073, .021, .0029],
+  [.683, 1.82, 1.12, -.04, .013, .0034],
+  [.751, -.29, 1.68, -.018, .009, .0044],
+  [.77, 2.11, 1.33, .019, .008, .0041],
+];
+
+function panelLine(arm, z) {
+  return arm ? .93 - .26 * Math.cos(13 * z - .48) : .93 + .23 * Math.cos(11 * z + .34);
+}
+
+// Sew each leg to half of the waistband. The remaining vertices in its
+// first ring trace the same centre seam from the fly to the back rise.
+// Both sides are pelvis-weighted there, even when only one knee lifts.
+export function cutTrousers(grid, section, stations, segments, side, hip, disp) {
+  const panel = Math.round(segments * .34);
+  const coords = [], offsets = [], weights = [];
+  const step = THREE.MathUtils.smoothstep;
+  const mesh = grid(stations.length - 1, segments, (j, k, out) => {
+    const column = k - segments / 2;
+    const angle = k * 2 * Math.PI / segments + (side > 0 ? Math.PI : 0);
+    const outer = Math.min(1, Math.abs(column) / panel);
+    const a = outer * Math.PI / 2;
+    const rise = Math.max(0, Math.abs(column) - panel) / (segments / 2 - panel);
+    const seam = Math.PI / 2 * rise;
+    const top = -.085 + .168 * Math.sin(seam);
+    const axis = stations[j];
+    const t = step(axis, -.085, .172);
+    const z = axis + (top + .085) * (1 - THREE.MathUtils.clamp((axis + .085) / .257, 0, 1));
+    const spread = step(axis, -.085, .015);
+    const height = disp(z, angle) * spread;
+    section(z, angle, side, height, out);
+    if (t < 1) {
+      const width = .166 + .018 * step(z, -.085, .035);
+      const depth = .117 + .013 * step(z, -.085, .005);
+      const seat = .012 * Math.max(0, -Math.sin(angle));
+      const x = side * (width * Math.cos(a) - hip);
+      const front = Math.sign(column * side);
+      const forward = front * (depth + seat) * Math.sin(a) * Math.cos(seam);
+      out[0] = THREE.MathUtils.lerp(x, out[0], t);
+      out[2] = THREE.MathUtils.lerp(forward, out[2], t);
+    }
+    const index = j * (segments + 1) + k;
+    coords[index] = z;
+    offsets[index] = height;
+    weights[index] = axis + (z - axis) * t;
+  }, { wrapJ: true });
+  for (let j = 0; j < stations.length; j++) {
+    const start = j * (segments + 1);
+    for (const array of [coords, offsets, weights]) array[start + segments] = array[start];
+  }
+  mesh.s = coords;
+  mesh.d = offsets;
+  mesh.blend = weights;
+  return mesh;
+}
+
 export function pressureFabric(arm, side, base) {
-  const anchors = arm
-    ? [[.108, .05], [.239, .04], [.292, .053], [.343, .036], [.507, .03]]
-    : [[.066, .068], [.17, .044], [.287, .056], [.39, .041], [.458, .068], [.682, .05]];
-  const joint = arm ? .30 : .44;
-  const phase = side * 1.37;
+  const pattern = arm ? sleeveFolds : trouserFolds;
   return (z, angle) => {
-    const s = Math.sin(angle), x = side * Math.cos(angle);
-    const inside = .5 + .5 * (arm ? s : -s);
-    const nearBend = Math.exp(-(((z - joint) / .094) ** 2));
-    const slack = (1 - nearBend) * .75 + nearBend * (.18 + .92 * inside);
-    const gather = anchors.reduce((sum, [centre, width]) =>
-      sum + Math.exp(-(((z - centre) / width) ** 2)), 0);
-    const travel = z + .029 * x * side + .011 * Math.sin(3 * angle + z * 17 + phase);
-    const tension = .25 + .75 * (.5 + .5 * Math.sin(2 * angle + phase + 21 * z));
-    const diagonal = Math.sin(travel * 152 + .95 * Math.cos(2 * angle - z * 14));
-    const bias = Math.sin(92 * z - 3.2 * x + phase + 1.45 * Math.sin(4 * angle));
-    const fold = .64 * diagonal + .36 * bias;
-    const seam = x - .66 + .11 * Math.sin(17 * z + phase);
-    const piping = .002 * Math.exp(-((seam / .092) ** 2));
-    return base(z, angle) * .64 + piping + slack * gather * tension * (arm ? .0058 : .0065)
-      * (fold - .34 * Math.exp(-(((fold + .47) / .23) ** 2)));
+    const a = Math.atan2(Math.sin(angle), side * Math.cos(angle));
+    let offset = 0;
+    for (const [at, start, span, rake, width, height] of pattern) {
+      if (Math.abs(z - at) > Math.abs(rake) + width * 4) continue;
+      const delta = Math.abs(a - start);
+      const u = (delta > Math.PI ? a - start - Math.sign(a - start) * 2 * Math.PI : a - start) / span;
+      if (Math.abs(u) >= 1) continue;
+      const bias = .004 * Math.sin(start * 4 + side * 71 * at + u * 3);
+      const d = (z - at - rake * u - bias - .013 * u * u) / (width * (1 + .26 * u));
+      const crest = Math.exp(-d * d);
+      const pinch = Math.exp(-(((d - 1.15) / .64) ** 2));
+      offset += height * (1 - u * u) ** 1.5 * (crest - .82 * pinch);
+    }
+    const join = Math.abs(a) - panelLine(arm, z);
+    const welt = .0021 * Math.exp(-((join / .074) ** 2)) - .0013 * Math.exp(-(((join - .095) / .06) ** 2));
+    const cuff = arm ? .004 * THREE.MathUtils.smoothstep(z, .51, .545) : 0;
+    return offset + welt + .26 * base(z, angle) - cuff;
   };
 }
 
-// Light-absorbing stretch gussets carry the continuous seam under the straps.
-export function panelDye(arm, side, stations, fallback) {
-  const dye = new THREE.Color();
+// Read the pattern angle from the cut itself. The centre of a thigh section
+// shifts with height, so atan2 of the final vertex would make the seam drift.
+export function panelDye(arm, side, stations, segments, fallback) {
+  const dye = new THREE.Color(), tone = new THREE.Color();
+  const stretch = new THREE.Color(0xb2c5d3);
   return (x, y, z, k) => {
-    const axis = stations[k], lateral = x * side / Math.max(.001, Math.hypot(x, z));
-    const join = lateral - .66 + .11 * Math.sin(17 * axis + side * 1.37);
-    const rib = Math.exp(-((join / .09) ** 2));
-    const facing = z / Math.max(.001, Math.hypot(x, z));
-    const flex = THREE.MathUtils.smoothstep(arm ? facing : -facing, .17, .87);
-    const strength = .94 - .42 * flex - .22 * THREE.MathUtils.smoothstep(join, 0, .14) - .36 * rib;
-    return dye.setHex(fallback(x, y, z, k)).multiplyScalar(strength).getHex();
+    const axis = stations[k];
+    const a = Math.PI - (k % (segments + 1)) * 2 * Math.PI / segments;
+    const join = Math.abs(a) - panelLine(arm, axis);
+    const welt = Math.exp(-(((join - .075) / .09) ** 2));
+    const flex = THREE.MathUtils.smoothstep((arm ? -side : side) * Math.sin(a), .28, .86);
+    const inner = THREE.MathUtils.smoothstep(Math.abs(a), 1.98, 2.39);
+    const reinforcement = Math.max(.74 * inner, 1 - THREE.MathUtils.smoothstep(join, -.1, .04));
+    const strength = (1 - .48 * welt) * (1 - .27 * flex);
+    dye.setHex(fallback(x, y, z, k));
+    tone.copy(dye).multiply(stretch);
+    return dye.lerp(tone, reinforcement).multiplyScalar(strength * (1 - .18 * reinforcement)).getHex();
   };
 }
 
 export function finishSurveySuit(mesh) {
-  const { aux2, color, uv } = mesh.attributes;
+  const { aux, aux2, color, uv } = mesh.attributes;
   const textile = new THREE.Color(surveySuit.camoA);
   for (let i = 0; i < aux2.count; i++) {
     const coverage = aux2.getY(i);
@@ -399,7 +492,9 @@ export function finishSurveySuit(mesh) {
       continue;
     }
     color.setXYZ(i, color.getX(i) * textile.r, color.getY(i) * textile.g, color.getZ(i) * textile.b);
-    uv.setXY(i, uv.getX(i) * 2.8, uv.getY(i) * 2.8);
+    uv.setXY(i, uv.getX(i) * 3.1, uv.getY(i) * 3.1);
+    aux.setY(i, .78);
+    aux2.setX(i, 1.3);
     aux2.setY(i, -1);
   }
 }

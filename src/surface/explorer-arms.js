@@ -88,11 +88,13 @@ export class ExplorerArms {
       const aux = new THREE.BufferAttribute(new Float32Array(position.count * 4), 4);
       const aux2 = new THREE.BufferAttribute(new Float32Array(position.count * 3), 3);
       for (let k = 0; k < position.count; k++) {
-        const pad = color.getX(k) >= 20;
-        color.setXYZ(k, .015 * color.getX(k), .016 * color.getY(k), .017 * color.getZ(k));
-        aux.setXYZW(k, 0, pad ? .43 : .76, .025, 1);
-        aux2.setXYZ(k, pad ? .12 : .52, pad ? 0 : -1, 0);
-        uv.setXY(k, 3.2 * (position.getX(k) + position.getY(k) * .6), position.getZ(k) * 3.2);
+        const trim = color.getX(k) >= 17;
+        const leather = position.getZ(k) < .008 && !trim;
+        color.setXYZ(k, .011 * color.getX(k), .013 * color.getY(k), .015 * color.getZ(k));
+        aux.setXYZW(k, 0, trim ? .45 : leather ? .59 : .83, .025, 1);
+        aux2.setXYZ(k, trim ? .1 : 1.12, trim ? 0 : -1, leather ? 1 : 0);
+        const y = position.getY(k);
+        uv.setXY(k, 4.2 * (position.getX(k) + y * .63), 4.2 * (position.getZ(k) - y * .8));
       }
       open.setAttribute('aux', aux);
       open.setAttribute('aux2', aux2);

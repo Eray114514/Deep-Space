@@ -271,6 +271,10 @@ struct VOut {
   ${fpBody ? /* wgsl */`
   reflectedLight.directDiffuse *= U.ghFpSun;
   reflectedLight.directSpecular *= U.ghFpSun;
+  if (in.vAux2.y < 0.0 && in.vAux2.z < 0.5) {
+    let pile = pow(1.0 - saturate(dot(normal, normalize(in.vViewPosition))), 3.0);
+    reflectedLight.indirectDiffuse += U.ghFpSky * sqrt(diffuseColor.rgb) * (.17 * pile * in.vAux.w);
+  }
   if (in.vAux2.z > 1.5) {
     let V = normalize(in.vViewPosition);
     let edge = 1.0 - saturate(dot(normal, V));

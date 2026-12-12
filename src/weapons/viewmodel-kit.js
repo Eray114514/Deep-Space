@@ -409,7 +409,7 @@ export const HAND_FINGERS = [
 
 var Nv = [12, 34, 44, 68, 90, 112, 136, 146, 168, 192, 220, 245, 270, 295, 320, 348].map((i) => i * Math.PI / 180);
 const T_ = Nv.length, A_ = .00055, xC = [.1, .10, .068];
-const digitStations = [.11, .16, .21, .24, .28, .34, .41, .5, .59, .66, .72, .76, .79, .84, .89];
+const digitStations = [.10, .14, .17, .20, .24, .28, .34, .41, .5, .59, .66, .72, .76, .80, .83, .86, .90];
 
 function buildDigit(i) {
   let e = new RingStrip(T_), { base: t, qs: n, len: s, rad: o } = i, r = i.pads || [1, 1, 0], a = i.patchJ ?? 1, l = i.bump || xC, c = i.tipW || 1, u = i.tipH || 1, h = [], f = [], p = t.clone();
@@ -437,11 +437,13 @@ function buildDigit(i) {
       let G = w * U, j = T > 0 ? w * 0.96 * T * (C ? z : 1 + (z - 1) * 0.4) : w * 0.98 * T * H;
       if (S.pad && C) { G += U * A_ * S.pad; j += T * A_ * S.pad; }
       // Raised welt on each side, gathered fabric under the flexion crease.
-      if (q === 0 || q === 8) G += U * .00048 * Math.min(1, w / .005);
+      if (q === 0 || q === 8) G += U * .00063 * Math.min(1, w / .005);
       if (T < 0 && S.fold) j -= T * .00065 * S.fold;
       if (T > 0 && S.gather) {
         const crease = Math.sin(S.gather * 28 + .9 * Math.sin(2 * Nv[q]) + i.base.x * 121);
-        j += T * (.00055 * crease - .0003) * Math.max(0, 1 - S.gather * 2);
+        const pleat = Math.sin(44 * S.gather + 1.7 * U + i.base.z * 50);
+        const tension = xl(.55, .91, S.gather) + xl(.38, .11, S.gather);
+        j += T * (.0006 * pleat + .00027 * crease - .00027) * tension;
       }
       G *= S.wx || 1; j *= S.wy || 1;
       m.set(G, j, 0).applyQuaternion(M).add(E);
@@ -449,7 +451,9 @@ function buildDigit(i) {
       if (S.b >= 0) b(m, S.b);
       let N = D ? Bv : q >= 10 && q <= 14 ? am : lm, Q = O;
       // Continuous leather over the joints, gussets down the sides.
-      if (S.pad && C) Q *= 1 + .26 * S.pad;
+      if (S.pad && C) Q *= 1 + .36 * S.pad;
+      if (S.gather && T > 0) Q *= 1 + .14 * Math.cos(44 * S.gather + 1.7 * U + i.base.z * 50);
+      if (q === 1 || q === 7) Q *= .64;
       if (S.patch && C) Q *= .96;
       if (S.saddle && q >= 8) N = am;
       if (q === 0 || q === 8) N = gl;
@@ -471,9 +475,10 @@ function buildDigit(i) {
     const curve = new THREE.QuadraticBezierCurve3(root, h[0], end);
     for (let j = 1; j <= 13; j++) {
       const t = j / 13;
-      const radius = o[0] * (.67 + .41 * Math.sin(Math.PI * t) + .135 * t);
+      const radius = o[0] * (.67 + .36 * Math.sin(Math.PI * t) + .135 * t);
       A.slerpQuaternions(n[0], n[1], t);
-      _(A, curve.getPoint(t, Xo), radius, { a: -1, b: -1, saddle: true });
+      _(A, curve.getPoint(t, Xo), radius, { a: -1, b: -1, saddle: true,
+        gather: t * .4, ao: .96 + .049 * Math.sin(t * 14) });
     }
   }
   for (let M = 0; M < 3; M++) {
@@ -496,7 +501,7 @@ function buildDigit(i) {
         const pad = xl(.21, .3, w) * xl(.79, .7, w);
         _(n[M + 1], Xo.copy(h[M]).addScaledVector(f[M], s[M] * w), S, {
           a: M + 1, b: M, pad: r[M] && pad,
-          fold: w === .16 || w === .84, gather: w, stitch: w === .34 && M === 0,
+          fold: w === .17 || w === .83, gather: w, stitch: w === .34 || w === .66,
           saddle: i.saddle && M === 0, ao: M === 0 && !i.rootAo ? 0.86 + 0.14 * xl(0, 0.5, w) : 1,
         });
       }
@@ -554,27 +559,36 @@ function palmBackHeight(i, e) {
   return L_(t) * Math.pow(1 - Math.pow(n, 2.5), 0.4);
 }
 
-function palmFrontHeight(i, e) {
-  let t = um((Qc - e) / (Qc - Ov(i))), n = Hv(t), s = Math.min(0.999, Math.abs(i / n));
-  return k_(t) * Math.pow(1 - Math.pow(s, 2.5), 0.4) * (1 + 0.14 * Math.max(0, i / n) * Math.sin(Math.PI * t));
-}
-
 function buildPalm() {
-  let e = new RingStrip(40), t = new V3();
-  let n = [[0, 0, 1, 1], [0.1, 0, 1, 1], [0.22, 0, 1, 1], [0.36, 0, 1, 1], [0.5, 0, 1, 1], [0.64, 0, 1, 1], [0.77, 0, 1, 1], [0.89, 0, 1, 1], [1, 0, 1, 1], [1, -5e-3, 0.8, 1], [1, -9e-3, 0.45, 0.985], [1, -0.0105, 0.04, 0.97]];
+  const e = new RingStrip(64), t = new V3();
+  const n = Array.from({ length: 65 }, (_, j) => [j / 64, 0, 1, 1]);
+  n.push([1, -.005, .80, 1], [1, -.009, .45, .985], [1, -.0105, .04, .97]);
   for (let [s, o, r, a] of n) {
     let l = Hv(s) * a, c = L_(s) * r, u = k_(s) * r;
     for (let h = 0; h < e.N; h++) {
       let f = (h + 0.5) / e.N * Math.PI * 2, p = Math.cos(f), d = Math.sin(f);
       let v = l * Ff(p, 0.8), g = d >= 0 ? c * Ff(d, 0.8) : u * Ff(d, 0.8) * (1 + 0.14 * Math.max(0, v / l) * Math.sin(Math.PI * s));
-      // Thenar eminence and an inset palm centre, both fading into the cuff.
-      const heel = Math.exp(-(((v + .019) / .014) ** 2 + ((s - .34) / .29) ** 2));
-      if (d < 0) g -= (.004 * heel - .0015 * Math.max(0, 1 - Math.abs(v) / l)) * Math.sin(Math.PI * s);
+      let x = d > .3 ? Bv : d < -.3 ? am : lm, y = 1;
+      if (d < 0) {
+        // A broad thumb pad and a smaller heel flank the hollow of the
+        // palm. Shallow diagonal ribs follow the natural gripping crease.
+        const lateral = v / l;
+        const heel = Math.exp(-(((v + .019) / .014) ** 2 + ((s - .34) / .29) ** 2));
+        const outer = Math.exp(-(((lateral - .54) / .33) ** 2 + ((s - .33) / .21) ** 2));
+        const line = s - .55 - .10 * lateral - .08 * lateral ** 2;
+        const groove = Math.exp(-((line / .043) ** 2));
+        const press = xl(.04, .15, line) * xl(.39, .31, line) * xl(.91, .61, Math.abs(lateral));
+        const rib = .5 - .5 * Math.cos(103 * line);
+        const sink = Math.sin(Math.PI * s) * xl(0, .48, -d);
+        g -= (.004 * heel + .0026 * outer - .0015 * groove - .0014 * (1 - Math.abs(lateral))
+          + press * (.0011 + .0013 * rib)) * sink;
+        y *= .78 + .23 * heel + .26 * outer - .33 * groove - .25 * press * (1 - rib);
+        if (outer > .45 || press > .36) x = Fv;
+        if (outer > .33 && outer < .49) y *= .58;
+      }
       t.set(v, g, Qc + (Ov(v) - Qc) * s + o);
-      let x = d > 0.3 ? Bv : d < -0.3 ? am : lm, y = 1;
       if (s < .25) y *= .81 + .19 * s / .25;
       if (o < 0) { x = lm; y = 0.7 + o * 30; }
-      if (d < -0.3) y *= 0.82 + 0.18 * Math.abs(p);
       e.v(t, x, y);
     }
   }
@@ -656,8 +670,8 @@ export function buildHand(opts) {
   add('palm', buildPalm());
   // A single shaped back wraps the knuckles and blends into the gauntlet.
   // Piping, topstitching and the bonded scuff panel share vertices.
-  const stations = Array.from({ length: 53 }, (_, j) => j / 52);
-  const cuts = Array.from({ length: 41 }, (_, j) => j / 20 - 1);
+  const stations = Array.from({ length: 89 }, (_, j) => j / 88);
+  const cuts = Array.from({ length: 65 }, (_, j) => j / 32 - 1);
   add('dorsal', gridSurface(cuts, stations, (u, t, out) => {
     const w = Math.abs(u);
     const x = u * (.025 + .016 * xl(.04, .80, t) - .005 * xl(.78, 1, t))
@@ -684,30 +698,39 @@ export function buildHand(opts) {
     for (const { base } of HAND_FINGERS) {
       knuckles += Math.exp(-(((x - base[0]) / .009) ** 2 + ((t - .86) / .16) ** 2));
     }
-    const cut = Math.max(w, Math.abs(t - .4423) * 2.6);
-    const insert = 1 - xl(.54, .66, cut);
-    const crease = Math.sin(44 * t + u * 4.3 + Math.sin(u * 7));
-    const crown = .0015 + .0044 * knuckles + .0021 * insert
-      + .00087 * crease * (1 - insert) * Math.sin(t * Math.PI);
+    // The saddle narrows at the wrist and follows the line of the
+    // metacarpals. Sink a double seam into the leather on either side.
+    const tip = .718 + .055 * u - .087 * u * u;
+    const bottom = .16 + .061 * w ** 2 + .019 * u;
+    const margin = Math.min(tip - t, t - bottom, (.58 + .14 * t - Math.abs(u - .06)) * .34);
+    const insert = xl(-.02, .036, margin);
+    const piping = Math.exp(-(((margin - .023) / .012) ** 2));
+    const stitch = Math.exp(-((margin / .011) ** 2));
+    const pull = t + .052 * u + .027 * Math.sin(4 * u + 3.2 * t);
+    const gather = Math.sin(97 * pull + 1.1 * Math.cos(7 * u)) * Math.exp(-(((pull - .167) / .12) ** 2));
+    const crease = Math.sin(56 * t + 6.4 * u + Math.sin(u * 7) + .83 * Math.cos(t * 21 - u * 4))
+      * (1 - .88 * insert) * (.69 + .31 * Math.sin(17 * t + 4 * u));
+    const dart = t - .71 - .12 * u + .036 * Math.sin(5 * u);
+    const joint = Math.exp(-((dart / .029) ** 2)) - .8 * Math.exp(-(((dart + .036) / .022) ** 2));
+    const crown = .0019 + .0035 * knuckles + .0011 * insert + .00042 * piping - .0005 * stitch
+      + .00081 * gather + .00085 * joint * (1 - .48 * curl) + .00079 * crease;
     const turn = xl(.8, 1, t);
     const y = palmBackHeight(x, z) + crown * xl(0, .09, edge) - .005 * (1 - xl(0, .06, edge))
       - turn * (.002 + .0048 * curl + .003 * (1 - peak));
     out.set(x, y, z);
     if (edge < .02) return t > .9 ? Fv : Lv;
-    if (Math.abs(w - .85) < .01 && t < .76 && Math.round(t * 52) % 3 < 2) return gl;
-    if (cut < .56) {
-      if (t > .30 && t < .345 && u > -.47 && u < .06) return pC;
-      if (t > .30 && t < .345 && u > .19 && u < .37) return kf;
-      if (t > .47 && t < .605 && w < .35 && Math.round(52 * t) % 2) return Fv;
-      return [11.5, 11.4, 10.1];
-    }
-    return cut < .65 ? Lv : t > .78 ? Bv : Fv;
+    const stitchRun = Math.abs(u - .06) > .53 && t < tip - .044 && t > bottom + .036 ? t : x * 10;
+    const thread = piping * (Math.cos(139 * stitchRun) > -.26 ? 1 : .15);
+    const wear = 1 + .067 * Math.cos(43 * u + 17 * t) * Math.sin(87 * t + u) + .1 * joint;
+    const pad = insert * xl(.26, .56, t) * (1 - xl(.68, .75, t));
+    const value = (4.6 + insert * 1.7 + pad * 1.25 + knuckles * .6 + .95 * crease + .8 * gather)
+      * (1 - .58 * stitch) * wear + 4.3 * thread;
+    // Keep the HALCYON rescue stripe in the binding, clear of the flexion line.
+    if (margin > .022 && t < bottom + .057 && u > -.47 && u < -.05) return [28, 8.6, 2.3];
+    if (margin > .022 && t < bottom + .057 && u > .04 && u < .18) return [22, 23, 21];
+    return [value * (1 + .11 * insert), value, value * (1 - .11 * insert)];
   }));
-  for (let d = 0; d < 5; d++) {
-    add('grip', gloveStrap(.004, -.055 - .0048 * d, .028, .00125, .0012, Df, palmFrontHeight, null, true));
-  }
-  // The heel pad stays on the contact side only.
-  add('heelPad', gloveStrap(0.013, -0.03, 0.0135, 0.017, 17e-4, Fv, palmFrontHeight, null, true));
+  // Finger roots overlap the same palm in the open and closed meshes.
 
   let indexGeos = [];
   for (let d = 0; d < 4; d++) {
@@ -745,13 +768,28 @@ export function buildHand(opts) {
     for (let [y, b, m, A] of x) {
       for (let _ = 0; _ < v.N; _++) {
         let M = (_ + 0.5) / v.N * Math.PI * 2, E = Math.sin(M);
-        const crimp = y < .012 ? .00095 * Math.sin(5 * M + y * 560) : 0;
+        const crimp = y < .012 ? .0011 * Math.sin(5 * M + y * 560) + .0005 * Math.sin(13 * M - y * 165) : 0;
         v.v(bendWrist(g.set((0.0296 + b + crimp) * Ff(Math.cos(M), 0.8), (E >= 0 ? 0.0185 + b : 0.0204 + b) * Ff(E, 0.8), y)), m, A);
       }
     }
     add('cuff', v.geo(true));
   }
-  add('strapTab', gloveStrap(9e-3, 0.0215, 0.0135, 76e-4, 17e-4, (d) => (d > 0.55 ? kf.map((v) => v * 0.75) : [9, 9, 9.6]), (d) => 0.0217 * Math.pow(1 - Math.pow(Math.min(0.999, Math.abs(d / 0.0328)), 2.5), 0.4), bendWrist));
+  // A soft hook-and-loop closure wraps the wrist. Its folded edge ends
+  // on the thumb side so the tail stays clear of the pressure lock.
+  const tab = Array.from({ length: 37 }, (_, j) => j / 18 - 1);
+  add('strapTab', gridSurface(tab, tab, (u, t, p) => {
+    const x = .0235 * u - .003;
+    const z = .0215 - .0076 * t * (1 - .26 * u ** 6) - .0017 * u;
+    const edge = Math.max(Math.abs(t), Math.abs(u));
+    const height = .0217 * (1 - (Math.abs(x) / .0328) ** 2.5) ** .4;
+    const rim = Math.exp(-(((edge - .81) / .069) ** 2));
+    p.set(x, height + .0015 + .0005 * rim - .003 * xl(.85, 1, edge), z);
+    bendWrist(p);
+    if (edge > .9) return Lv;
+    if (rim > .4 && (Math.round(18 * (u + t)) % 3)) return gl;
+    if (u < -.53 && Math.abs(t) < .51) return u < -.68 ? pC : kf;
+    return Fv;
+  }));
   add('pullTab', gloveStrap(3e-3, 4e-3, 65e-4, 0.0115, 22e-4, pC, () => 0.022, bendWrist, true));
   const cuff = new RingStrip(48);
   for (const [z, r, color] of [
@@ -764,7 +802,7 @@ export function buildHand(opts) {
       const a = i * Math.PI * 2 / cuff.N;
       const latch = i % 12 < 3 && z > .041 && z < .059;
       const radius = r + (latch ? .0013 : 0);
-      cuff.v(bendWrist(Xo.set(radius * Math.cos(a), radius * .85 * Math.sin(a), z)), latch ? Lv : color);
+      cuff.v(bendWrist(Xo.set(radius * Math.cos(a), radius * .85 * Math.sin(a), z)), latch ? Lv : color, color === pC ? .58 : .87);
     }
   }
   add('pressure-lock', cuff.geo(true));
@@ -789,7 +827,7 @@ export function buildHand(opts) {
       sectionQ.setFromUnitVectors(forearmDir, tangent).multiply(forearmQ);
     };
     let A = [[.061, 0], [.063, 1], [.065, 2], [.067, 3], [.069, 3], [.071, 4], [.073, 5]];
-    let _ = [0.1415, 0.143, 0.157, 0.1582, 0.1662, 0.1674, 0.181, 0.1825], M = _.slice(), E = Math.ceil((m - 0.074) / 52e-4);
+    let _ = [0.1415, 0.143, 0.157, 0.1582, 0.1662, 0.1674, 0.181, 0.1825], M = _.slice(), E = Math.ceil((m - 0.074) / .0038);
     for (let z = 0; z <= E; z++) {
       let H = 0.074 + (m - 0.074) * z / E;
       if (!_.some((O) => Math.abs(O - H) < 16e-4)) M.push(H);
@@ -827,8 +865,16 @@ export function buildHand(opts) {
           const tension = Math.exp(-(((z - .117) / .037) ** 2));
           const bend = .58 * Math.sin(209 * z + 4.1 * Math.sin(q + z * 9))
             + .42 * Math.cos(147 * z + 5.2 * Math.cos(q));
-          U += .0032 * bend * tension;
-          T *= 1 + .21 * bend * tension;
+          // Short asymmetric folds pull away from the watch and the
+          // high-visibility band. The back of the forearm stays taut.
+          const draw = z + .021 * Math.cos(q - .42) + .009 * Math.sin(3 * q + 11 * z);
+          const tuck = Math.exp(-(((draw - .203) / .011) ** 2))
+            - .64 * Math.exp(-(((draw - .214) / .007) ** 2));
+          const crease = Math.exp(-(((draw - .126) / .009) ** 2))
+            - .8 * Math.exp(-(((draw - .134) / .006) ** 2));
+          const strain = tuck * (.56 + .44 * Math.sin(2 * q)) + crease * (.71 - .29 * Math.sin(q));
+          U += .0023 * bend * tension + .0042 * strain;
+          T *= (1 + .22 * bend * tension + .26 * strain) * (1 + .11 * Math.sin(q * 2 - .7));
           let ie = vC(w);
           if (z > .1425 && z < .1815) {
             const seam = z < .147 || z > .178;
