@@ -94,9 +94,8 @@ assert.ok(/for \(int i = 0; i < STEPS; i\+\+\)/.test(glsl), 'the march loop tran
     }
   }
   const rig = createReactionJets(root,new THREE.Group());
-  const nav = { vel: new THREE.Vector3(), quat: new THREE.Quaternion() };
   const tick = (input,active=true) => {
-    rig.update(1/60,nav,input,active,0);
+    rig.update(1/60,input,active);
     return rig.jets.filter(j => j.level > .1).map(j => j.name.slice(4)).sort();
   };
   assert.deepEqual(tick({}),[]);
@@ -117,7 +116,9 @@ assert.ok(/for \(int i = 0; i < STEPS; i\+\+\)/.test(glsl), 'the march loop tran
   assert.deepEqual(tick({berthSpeed:-1},false),['brake-port','brake-stbd']);
   tick({berthSpeed:-.4},false);
   assert.ok(rig.forward>.9);
-  assert.equal(nav.vel.length(),0);
-  assert.equal(nav.quat.w,1);
+  tick({},false);
+  assert.deepEqual(tick({lift:1}),['down-aft-port','down-aft-stbd','down-fore-port','down-fore-stbd']);
+  tick({},false);
+  assert.deepEqual(tick({lift:-1}),['up-aft-port','up-aft-stbd','up-fore-port','up-fore-stbd']);
 }
 console.log('exhaust contract: PASS');
