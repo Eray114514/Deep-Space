@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { Vector3, Color, Group, Mesh, BoxGeometry } from 'three';
 import { Planet } from '../src/planet.js';
-import { SurfaceCells, discover } from '../src/vegetation/surface-cells.js';
+import { CELL_FLOATS, SurfaceCells, discover } from '../src/vegetation/surface-cells.js';
 import { createTreeProducer } from '../src/vegetation/tree-producer.js';
 import { TreePrefetch } from '../src/vegetation/tree-prefetch.js';
 import { fieldFootprints, excludedRoot } from '../src/vegetation/plant-footprints.js';
@@ -12,6 +12,29 @@ import { canonicalHomeBody } from './canonical-planet-fixture.js';
 const {spec,tuning}=canonicalHomeBody();
 const planet=new Planet({...spec,tuning,posUniv:new Vector3(),deferRoots:true});
 planet.flora={grassTint:new Color(1,1,1)};
+// Two cells directly under the camera. The farther cell has a tall
+// opposite corner and a root correction. Its trees must survive even
+// when the ship is well above the near tier's range over the first cell.
+{
+  const field=new SurfaceCells(true,3800);
+  field.origin.set(0,10000,0);
+  field.data=new Float32Array(2*CELL_FLOATS);
+  field.data[CELL_FLOATS+5]=50;
+  field.data[CELL_FLOATS+9]=130;
+  field.data[CELL_FLOATS+13]=60;
+  field.contact=new Float32Array(1+2*field.stride**2);
+  field.contact[0]=2;
+  field.contact[field.contact.length-1]=120;
+  const camera=new Vector3(0,10420,0);
+  assert.ok(field.aboveTreeRange(1,camera,70));
+  assert.ok(!field.aboveTreeRange(2,camera,70));
+  assert.ok(field.aboveTreeRange(1,camera,70));
+  camera.y=14700;
+  assert.ok(field.aboveTreeRange(2,camera,950));
+  field.data[1]=4650;
+  field.revision++;
+  assert.ok(!field.aboveTreeRange(1,camera,70));
+}
 const data=[];
 for (const wood of [false,true]) {
   const normal=(wood ? new Vector3(0.7340454700367439,-0.2613807969566355,0.6267833173440799)

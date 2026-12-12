@@ -49,7 +49,7 @@ function publish(field,mesh,camera,kind,density,index=0) {
     if ((rain ? field.rainFirst : field.temperateFirst) >= cells) source.count=0;
     else if (tier !== 'horizon') {
       const extent = camera.distanceTo(field.origin) + range;
-      if (!field.hasTreeGroup(index,cells,density,extent)) source.count=0;
+      if (field.aboveTreeRange(cells,camera,range) || !field.hasTreeGroup(index,cells,density,extent)) source.count=0;
     }
   }
   // The resident CPU mesh only describes the vertex layout. Its instance
