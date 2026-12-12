@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>深空 · Deep Space</title>
+  <defs>
+    <linearGradient id="limb" x1="0" y1="0" x2=".6" y2="1">
+      <stop stop-color="#fff5d8"/>
+      <stop offset=".45" stop-color="#effaff"/>
+      <stop offset="1" stop-color="#639eba"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#091420"/>
+  <path fill="url(#limb)" d="M37 12A21 21 0 1 0 52 33C49 44 39 50 30 47C12 41 16 16 37 12Z"/>
+  <path fill="#091420" d="M2 50Q27 44 61 19Q41 48 3 57Z"/>
+  <path fill="#f3f9ff" d="M3 52Q34 42 60 21Q43 46 8 56Z"/>
+  <path fill="#ffb452" d="M46 4Q48 15 58 17Q48 19 46 30Q44 19 34 17Q44 15 46 4Z"/>
+</svg>
