@@ -15,6 +15,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { displayTexture } from './displays.js';
+import { binaryAsset } from '../../binary-asset.js';
+import { assetParts } from '../../asset-parts.js';
 import { getSharedPmremGenerator } from '../../shared-pmrem.js';
 import { makeCanopyGlass, bindGlass, reflectDisplay } from './cockpit/glass.js';
 import { makeScreenMaterial, bindScreen } from './cockpit/screen.js';
@@ -108,6 +110,7 @@ const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
 
 export function loadShipModel(url = SHIP_MODEL_URL) {
+  if (assetParts[url]) return binaryAsset(url).then(data => loader.parseAsync(data, SHIP_ASSET_BASE));
   return loader.loadAsync(url);
 }
 

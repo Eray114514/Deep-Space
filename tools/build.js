@@ -1,4 +1,5 @@
-import { cp, glob, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, glob, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +21,31 @@ const localOnly = join(ROOT, 'assets', 'fab');
 for (const folder of ['src', 'vendor', 'assets', 'worlds']) {
   await cp(join(ROOT, folder), join(OUT, folder), { recursive: true, filter: (source) => !source.startsWith(localOnly) });
 }
+
+// Pages accepts up to 25 MiB per file. Split only assets with a loader
+// that understands the manifest. Fail here on a new unsupported oversize file.
+const assetParts = {};
+const partSize = 20 * 1024 * 1024;
+for await (const name of glob('assets/**/*', { cwd: OUT })) {
+  const file = join(OUT, name);
+  const { size } = await stat(file);
+  if (size <= 25 * 1024 * 1024) continue;
+  const url = '/' + name.replaceAll('\\', '/');
+  if (!/^\/assets\/(station\/[^/]+\.glb|halcyon\/halcyon\.glb)$/.test(url)) {
+    throw new Error('No split asset loader for ' + url);
+  }
+  const data = await readFile(file);
+  const parts = assetParts[url] = [];
+  for (let offset = 0; offset < size; offset += partSize) {
+    const part = data.subarray(offset, offset + partSize);
+    const digest = createHash('sha256').update(part).digest('hex').slice(0, 16);
+    const suffix = '.' + digest + '.bin';
+    await writeFile(file + suffix, part);
+    parts.push({ url: url + suffix, offset, size: part.length });
+  }
+  await rm(file);
+}
+await writeFile(join(OUT, 'src/asset-parts.js'), `export const assetParts = ${JSON.stringify(assetParts)};\n`);
 
 const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));
 // Every module URL carries this key, and browsers keep a module for hours by

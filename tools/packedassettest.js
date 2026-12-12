@@ -1,0 +1,21 @@
+// Run after npm run build:pages. Exercise the versioned production reader
+// with actual dist bytes and check the complete decoded payload, in order.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { assetParts } from '../dist/src/asset-parts.js';
+import { binaryAsset } from '../dist/src/binary-asset.js';
+
+const paths = Object.keys(assetParts);
+const read = url => readFile('dist'+url);
+globalThis.fetch = async url => new Response(await read(url));
+for (const path of paths) {
+  const data = await binaryAsset(path);
+  const original = await readFile('.'+path);
+  assert.ok(original.equals(new Uint8Array(data)), path+' does not match');
+  assert.ok(assetParts[path].every(p => p.size <= 25*1024*1024));
+  console.log(path, data.byteLength, 'bytes verified');
+}
+if (paths.length) {
+  globalThis.fetch = async () => new Response('truncated');
+  await assert.rejects(binaryAsset(paths[0]), /Incomplete asset part/);
+}
