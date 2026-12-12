@@ -245,6 +245,7 @@ export function portShipSurface(material, spec = null, lamp = null, glass = fals
   const emissive = new THREE.Color();
   material.userData.wgslWorld = {
     code: build(spec, lamp, glass, !!material.normalMap), layout, bindingScope: 'pass',
+    rigidDepth: !glass,
     onCompile(mat, renderer) {
       const { uniforms } = runOnBeforeCompile(mat, renderer);
       zone = uniforms.uWorldToShip ? mat.userData.probeParallax : null;

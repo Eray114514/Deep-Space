@@ -1503,7 +1503,8 @@ export function portFarFlora(material, tier, fieldUniforms) {
     ],
     phase: 'opaque',
     castShadow: Boolean(tier.shadow),
-    ...(tier.shadow ? { shadowVertex: 'vs_shadow', shadowEntry: 'fs_shadow' } : {}),
+    ...(tier.shadow ? { shadowVertex: 'vs_shadow', shadowEntry: 'fs_shadow',
+      shadowLocations: tier.name === 'horizon' && tier.gpuOwner ? [0, 4, 5] : [0, 2, 4, 5] } : {}),
     get state() {
       return {
         depthTest: material.depthTest !== false,

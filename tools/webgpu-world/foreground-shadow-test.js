@@ -59,6 +59,9 @@ async function run() {
   const mainBare = await render(false,false);
   keyLight.shadow.autoUpdate = true;
   keyLight.shadow.needsUpdate = false;
+  // Compare the shared hull depth path against the original full material,
+  // including the layer-specific camera and frozen shadow map.
+  material.userData.wgslWorld.rigidDepth = true;
   const actual = await render(true,true);
   keyLight.shadow.autoUpdate = false;
   keyLight.shadow.needsUpdate = false;

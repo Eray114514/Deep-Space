@@ -93,6 +93,10 @@
 //               `shadowEntry: 'fs_shadow'` adds a fragment stage (alpha test),
 //               `shadowVertex: 'vs_shadow'` replaces the vertex stage (what
 //               a customDepthMaterial did on WebGL).
+//   shadowLocations  attribute indices read by the dedicated shadow vertex
+//               shader, excluding instance matrix slots, which never move.
+//   rigidDepth  position-only depth for non-instanced, undeformed opaque
+//               geometry. The source material still controls sidedness.
 //   cascadeInvariant  the shadow pipeline, vertex layout and material binding
 //               of one mesh are identical across all slices of one sun.
 //   onCompile   optional (material, renderer) => void, called once before the
@@ -157,6 +161,24 @@ struct Object {
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(1) @binding(0) var<uniform> object: Object;
 ` + LIGHTS_WGSL;
+
+// Opaque rigid hull panels share one depth pipeline regardless of finish.
+// Only materials whose exact clip position uses this transform opt in.
+const rigidDepth = {
+  name: 'rigid-depth',
+  userData: { wgslWorld: {
+    code: /* wgsl */`
+@vertex fn vs(@location(0) p: vec3f) -> @builtin(position) vec4f {
+  let mv = object.modelViewMatrix * vec4f(p, 1);
+  return frame.projectionMatrix * mv;
+}`,
+    attributes: [['position', 'vec3f']], bindingScope: 'pass', cascadeInvariant: true,
+  } },
+};
+
+function shadowMaterial(material, instanced) {
+  return !instanced && material.userData.wgslWorld.rigidDepth ? rigidDepth : material;
+}
 
 const SINGLE_DRAW = [undefined];
 const DOUBLE_DRAW = ['front', 'back']; // WebGLRenderer.renderObject: back faces first
@@ -553,7 +575,7 @@ export class WgslWorldRenderer {
   // slot per plain attribute, one per interleaved buffer, one stride-0 slot
   // for every attribute the geometry lacks. Cached per geometry and material
   // (terrain chunks share one geometry between the surface and its underlay).
-  vertexLayout(state, geometry, instanced = false, instanceColor = false, points = false) {
+  vertexLayout(state, geometry, instanced = false, instanceColor = false, points = false, shadow = false) {
     let perGeometry = this.layouts.get(geometry);
     if (!perGeometry) {
       this.layouts.set(geometry, perGeometry = new WeakMap());
@@ -562,7 +584,10 @@ export class WgslWorldRenderer {
     let variants = perGeometry.get(state);
     if (!variants) perGeometry.set(state, variants = []);
     const instanceSlots = Number(instanced) + Number(instanceColor);
-    const variant = points ? 3 : instanceSlots;
+    // Keep shader locations (including the instance matrix) fixed, but
+    // don't bind, pack or upload surface-only attributes for depth draws.
+    const locations = shadow && state.descriptor.shadowLocations;
+    const variant = locations ? 4 + instanceSlots : points ? 3 : instanceSlots;
     let layout = variants[variant];
     if (layout && (!points || layout.index === geometry.index)) {
       let i = 0;
@@ -576,7 +601,10 @@ export class WgslWorldRenderer {
     const buffers = [], sources = [], updates = [];
     let maxInstances = Infinity;
     let constants;
-    const fields = state.attributes.map(([name], location) => {
+    const fields = [];
+    for (let i = 0; i < (locations || state.attributes).length; i++) {
+      const location = locations ? locations[i] : i;
+      const [name] = state.attributes[location];
       const attribute = geometry.getAttribute(name);
       const input = state.inputs[location];
       // A scalar zero supplies (0,0,0,1) under all three numeric types.
@@ -596,8 +624,8 @@ export class WgslWorldRenderer {
         buffers.push({ arrayStride: field.arrayStride, stepMode: field.stepMode, attributes: [] });
       }
       buffers[slot].attributes.push({ shaderLocation: location, offset: field.offset, format: field.format });
-      return { name, attribute, data: attribute?.data, offset: attribute?.offset };
-    });
+      fields.push({ name, attribute, data: attribute?.data, offset: attribute?.offset });
+    }
     updates.push(...packVertexSlots(buffers, sources, this.device.limits.maxVertexBuffers - instanceSlots));
     layout = { buffers, sources, key: JSON.stringify(buffers), instanceSlot: buffers.length, maxInstances,
       instanced, instanceColor, points, constants, index: geometry.index, updates, fields };
@@ -799,9 +827,11 @@ export class WgslWorldRenderer {
           try { warmPass(); } finally { material.depthWrite = true; }
         }
         if (mesh.castShadow && !mesh.isPoints && desc.castShadow !== false) {
-          const shadowLayout = this.vertexLayout(state, mesh.geometry, instanced);
-          pending.add(this.pipeline(material, state, 'shadow', null, SHADOW_FORMAT, instanced, shadowLayout,
-            1, false, undefined, 'ccw', true));
+          const caster = shadowMaterial(material, instanced);
+          const shadowState = caster === material ? state : this.materialState(caster);
+          const shadowLayout = this.vertexLayout(shadowState, mesh.geometry, instanced, false, false, true);
+          pending.add(this.pipeline(caster, shadowState, 'shadow', null, SHADOW_FORMAT, instanced, shadowLayout,
+            1, false, shadowCullMode(material), 'ccw', true));
           // Terrain cascades with a receiver-plane sample matrix use the
           // front surface even when the ordinary shadow pass culls it.
           if (desc.terrainCaster && shadowCullMode(material) !== 'back') {
@@ -1108,12 +1138,12 @@ export class WgslWorldRenderer {
       // The orbital sun and the parked ship both freeze their maps. Leave
       // needsUpdate for three to consume when it draws its own casters.
       if (shadow === this.shadow && sun.shadow.cascades?.active) {
-        // A tree's atlas, bark and wind belong to the field. Only its visible
-        // instances and camera matrices change between slices of this sun.
+        // Rigid hulls and tree fields keep their bindings across these
+        // slices. Each still gets its own visible set and camera matrices.
         // Keep this cache local to the synchronous cascade draw.
-        const treeDraws = new Map();
+        const cascadeDraws = new Map();
         shadow.drawCascades(sun, sun.shadow.cascades, lists.shadowCandidates,
-          (slice, target, candidates) => this.#renderShadow(scene, camera, slice, target, shadow.size, candidates, treeDraws));
+          (slice, target, candidates) => this.#renderShadow(scene, camera, slice, target, shadow.size, candidates, cascadeDraws));
       } else if (shadow.count || shadow.incomplete || shadow.light !== sun || shadow.layers !== camera.layers.mask
           || sun.shadow.autoUpdate || sun.shadow.needsUpdate
           || shadow.size[0] !== sun.shadow.mapSize.x || shadow.size[1] !== sun.shadow.mapSize.y) {
@@ -1151,7 +1181,7 @@ export class WgslWorldRenderer {
     this.#bindLights(this.shadow, lights);
   }
 
-  #renderShadow(scene, mainCamera, shadow, target, size, candidates, treeDraws = null) {
+  #renderShadow(scene, mainCamera, shadow, target, size, candidates, cascadeDraws = null) {
     shadow.incomplete = false;
     const casters = shadow.gather(candidates);
     const camera = shadow.camera;
@@ -1172,26 +1202,27 @@ export class WgslWorldRenderer {
     for (const item of casters) {
       const mesh = item.isMesh ? item : item.mesh;
       const material = item.material, group = item.isMesh ? null : item.group;
-      const desc = material.userData.wgslWorld;
       if (this.hooks) mesh.onBeforeShadow?.(this.renderer, scene, mainCamera, camera, mesh.geometry, material, group);
       const instanced = Boolean(mesh.isInstancedMesh);
-      const reusable = treeDraws && desc.cascadeInvariant && !group
+      const depth = shadowMaterial(material, instanced);
+      const desc = depth.userData.wgslWorld;
+      const reusable = cascadeDraws && desc.cascadeInvariant && !group
         && (!this.hooks || mesh.onBeforeShadow === THREE.Object3D.prototype.onBeforeShadow);
-      const draw = reusable && treeDraws.get(mesh);
+      const draw = reusable && cascadeDraws.get(mesh);
       let state, layout, pipeline, entry;
       if (draw) {
         ({ state, layout, pipeline, entry } = draw);
       } else {
-        state = this.meshState(material, mesh, true);
-        layout = this.vertexLayout(state, mesh.geometry, instanced);
-        const terrainCull = shadow.sampleMatrix && desc.terrainCaster ? 'back' : undefined;
-        pipeline = this.pipeline(material, state, 'shadow', null, SHADOW_FORMAT, instanced, layout, 1, false, terrainCull);
+        state = this.meshState(depth, mesh, true);
+        layout = this.vertexLayout(state, mesh.geometry, instanced, false, false, true);
+        const cull = shadow.sampleMatrix && desc.terrainCaster ? 'back' : shadowCullMode(material);
+        pipeline = this.pipeline(depth, state, 'shadow', null, SHADOW_FORMAT, instanced, layout, 1, false, cull);
         if (!pipeline) {
           shadow.incomplete = true;
           continue;
         }
         entry = this.drawState(mesh, state, desc, group);
-        if (reusable) treeDraws.set(mesh, { state, layout, pipeline, entry });
+        if (reusable) cascadeDraws.set(mesh, { state, layout, pipeline, entry });
       }
       if (pipeline !== activePipeline) pass.setPipeline(activePipeline = pipeline);
       this.#bindObject(pass, objects, mesh, camera.matrixWorldInverse);
