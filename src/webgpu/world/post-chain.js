@@ -77,6 +77,18 @@ export class WebGPUPostChain {
     this.height = 1;
   }
 
+  // Performance starts without this pass. Attach it only after an explicit
+  // request, then reuse it across subsequent toggles and normal resizes.
+  ensureGtao(camera) {
+    if (!this.gtao) {
+      this.gtao = new GTAOPassWebGPU(this.renderer, camera);
+      this.gtao.enabled = false;
+      this.gtao.setSize(this.width, this.height);
+      this.gtao.prewarm();
+    }
+    return this.gtao;
+  }
+
   setSize(width, height, displayWidth = width, displayHeight = height) {
     // EffectComposer gives bloom the unrounded CSS size times pixel ratio.
     // Rounding before halving can change the first mip at fractional DPR.

@@ -312,15 +312,19 @@
       <nav class="gfx-tabs" aria-label="图形设置分类">
         <kbd>Q</kbd>
         <button type="button" data-tab="display"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="1"/><path d="M12 17v4M7 21h10"/></svg>显示与性能</button>
-        <button type="button" data-tab="world"><svg viewBox="0 0 24 24"><path d="M1 19 10 5l9 14ZM15 12l3-4 5 11h-4M6 11l4 2 3-3"/></svg>世界与地形</button>
-        <button type="button" data-tab="light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2.5 2.5m11 11L20 20M4 20l2.5-2.5m11-11L20 4"/></svg>光照与环境</button>
+        <button type="button" data-tab="world"><svg viewBox="0 0 24 24"><path d="M1 19 10 5l9 14ZM15 12l3-4 5 11h-4M6 11l4 2 3-3"/></svg>地形与环境</button>
+        <button type="button" data-tab="flora"><svg viewBox="0 0 24 24"><path d="M12 2 6 10h3l-5 7h16l-5-7h3ZM12 17v5"/></svg>植被细节</button>
+        <button type="button" data-tab="light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2.5 2.5m11 11L20 20M4 20l2.5-2.5m11-11L20 4"/></svg>光照与阴影</button>
         <kbd>E</kbd>
         <span class="gfx-summary"></span>
       </nav>
       <div class="gfx-body">
         <div class="gfx-list"></div>
         <aside class="gfx-guide" aria-label="选项说明">
-          <figure><img alt=""><figcaption></figcaption></figure>
+          <figure>
+            <img alt=""><figcaption></figcaption>
+            <button type="button" class="gfx-compare-open" aria-haspopup="dialog"><kbd>V</kbd>对比预设</button>
+          </figure>
           <div class="gfx-info">
             <h3></h3>
             <p id="gfx-description"></p>
@@ -329,6 +333,23 @@
           </div>
         </aside>
       </div>
+      <dialog class="gfx-compare" aria-label="画质预设对比">
+        <header><h3>预设对比</h3><span>WebGPU　/　原生抗锯齿　/　固定机位</span>
+          <button type="button" class="gfx-compare-close"><kbd>Esc</kbd>返回</button>
+        </header>
+        <div class="gfx-split">
+          <img alt="右侧预设"><img alt="左侧预设">
+          <i aria-hidden="true"></i>
+          <input type="range" min="0" max="100" value="50" aria-label="左右预设分界位置">
+          <span role="status"></span>
+        </div>
+        <div class="gfx-compare-controls">
+          <button type="button" data-side="left"></button>
+          <button type="button" data-scene><kbd>Q</kbd><strong></strong><kbd>E</kbd></button>
+          <button type="button" data-side="right"></button>
+        </div>
+        <p>拖动分界线或按 ← → 对照整套预设　·　点击两侧档位可切换，不影响当前设置</p>
+      </dialog>
       <footer>
         <button id="graphics-settings-close" type="button"><kbd>Esc</kbd>返回</button>
         <button id="graphics-settings-default" type="button"><kbd>R</kbd>恢复默认</button>

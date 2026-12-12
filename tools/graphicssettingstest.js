@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { adaptationPlan, FSR_SCALES, graphicsRestartNeeded, sanitizeGraphicsSettings,
+import { adaptationPlan, FSR_SCALES, initialScaleStage, graphicsRestartNeeded, sanitizeGraphicsSettings,
   GRAPHICS_SETTINGS_KEY, QUALITY_PROFILES, chooseAutomaticQuality,
   resolveGraphicsSettings, resolveQualityProfile, resolveIndirectLight, resolveSunCascades, writeGraphicsSettings } from '../src/graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from '../src/environment-state.js';
@@ -36,6 +36,14 @@ assert.equal(resolveRendererPolicy(new URLSearchParams('renderer=webgpu'), undef
 assert.equal(chooseAutomaticQuality('Intel(R) Arc(TM) Graphics'), 'performance');
 assert.equal(resolveQualityProfile({ quality: 'auto' }, 'NVIDIA RTX 5080 Laptop GPU').id, 'ultra');
 assert.equal(QUALITY_PROFILES.performance.dprMin, 0.85);
+const automatic = sanitizeGraphicsSettings();
+const autoProfile = resolveQualityProfile(automatic, 'NVIDIA RTX 5080 Laptop GPU');
+assert.equal(initialScaleStage(automatic, autoProfile, 1920 * 1080), 0);
+assert.equal(initialScaleStage(automatic, autoProfile, 2560 * 1440), 2);
+assert.equal(initialScaleStage(automatic, autoProfile, 3840 * 2160), 3);
+assert.equal(initialScaleStage(automatic, resolveQualityProfile({ quality: 'ultra' }), 3840 * 2160), 0);
+assert.equal(initialScaleStage({ ...automatic, fsr: 'native' }, autoProfile, 3840 * 2160), 0);
+assert.equal(initialScaleStage({ ...automatic, adaptive: 'off' }, autoProfile, 3840 * 2160), 0);
 const manual = sanitizeGraphicsSettings({ quality: 'high' });
 assert.deepEqual(adaptationPlan(manual, true), { scale: true, maxStage: 3, allowDprSteps: false });
 assert.equal(adaptationPlan(manual, false).maxStage, 0);
@@ -49,6 +57,16 @@ assert.equal(FSR_SCALES.performance, 0.5);
 assert.ok(FSR_SCALES.balanced < FSR_SCALES.quality);
 assert.equal(graphicsRestartNeeded(manual, { ...manual, sharpness: 30, fsr: 'balanced' }), false);
 assert.equal(graphicsRestartNeeded(manual, { ...manual, fsr: 'off' }), true);
+const legacy = { grass: 'performance', reach: 'ultra', shadows: 'balanced', lighting: 'performance' };
+storage.setItem(GRAPHICS_SETTINGS_KEY, JSON.stringify({ version: 1, quality: 'high', overrides: legacy }));
+assert.deepEqual(savedSettings().overrides, {
+  ...legacy, shrubs: legacy.grass, treeReach: legacy.reach, shadowRange: legacy.shadows, reflections: legacy.lighting,
+});
+for (const key of ['terrain', 'shadows', 'shadowRange', 'lighting', 'reflections', 'ao', 'bloom']) {
+  const change = { ...manual, overrides: { [key]: ['ao', 'bloom'].includes(key) ? false : 'balanced' } };
+  assert.equal(graphicsRestartNeeded(manual, change), false, key);
+  assert.equal(graphicsRestartNeeded(manual, change, false), key === 'ao', key);
+}
 const custom = writeGraphicsSettings({ ...manual, fsr: 'balanced', adaptive: 'full', target: 45,
   overrides: { trees: 'ultra', grass: 'performance', lighting: 'balanced', clouds: 'ultra',
     shadows: 'balanced', terrain: 'high', ao: false, bloom: true, bogus: 'ultra', lod: 'unknown' } }, storage);
@@ -64,7 +82,24 @@ assert.equal(mixed.gpuVegetation.lodScale, QUALITY_PROFILES.high.gpuVegetation.l
 assert.equal(mixed.liteClouds, QUALITY_PROFILES.ultra.liteClouds);
 assert.equal(mixed.ao, false);
 assert.equal(mixed.bloom, true);
-assert.equal(mixed.shadowDistance, QUALITY_PROFILES.balanced.shadowDistance);
+assert.equal(mixed.shadowDistance, QUALITY_PROFILES.high.shadowDistance);
+assert.equal(mixed.sunCascades.resolution, QUALITY_PROFILES.balanced.sunCascades.resolution);
+assert.equal(mixed.gpuVegetation.shrub, QUALITY_PROFILES.high.gpuVegetation.shrub);
+for (const first of Object.keys(QUALITY_PROFILES)) {
+  for (const second of Object.keys(QUALITY_PROFILES)) {
+    const p = resolveQualityProfile({ ...manual, overrides: {
+      shadows: first, shadowRange: second, lighting: first, reflections: second, treeReach: first, reach: second,
+    } });
+    assert.equal(p.gpuVegetation.treeReach, QUALITY_PROFILES[first].gpuVegetation.treeReach);
+    assert.equal(p.gpuVegetation.grassReach, QUALITY_PROFILES[second].gpuVegetation.grassReach);
+    assert.equal(resolveIndirectLight(p).taps, QUALITY_PROFILES[first].indirectLight.taps);
+    assert.equal(resolveIndirectLight(p).traceSteps, QUALITY_PROFILES[second].indirectLight.traceSteps);
+    for (const scale of [1, 0.8, 0.62]) {
+      const { splits, terrainRange } = resolveSunCascades(p, p.shadowDistance * scale);
+      assert.ok(splits.every((r, i) => r > (splits[i - 1] || 0) && r < terrainRange));
+    }
+  }
+}
 assert.deepEqual(resolveGraphicsSettings({ params: new URLSearchParams('quality=ultra'), storage }).overrides, {});
 assert.equal(savedSettings().target, 45);
 assert.equal(QUALITY_PROFILES.ultra.cloudSteps, 124);

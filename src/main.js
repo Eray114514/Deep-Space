@@ -87,7 +87,7 @@ import { createGameRenderer, installDeviceRecovery } from './renderer-runtime.js
 import { GameLegacyPipeline } from './legacy-render-pipeline.js';
 import { WebGPUFramePipeline, inertPassLog, installUnmigratedMaterialGuard, unmigratedReport } from './webgpu/frame.js';
 import { SurfaceShadowGrid } from './surface-shadow-grid.js';
-import { adaptationPlan, FSR_SCALES, graphicsRestartNeeded, chooseAutomaticQuality, isLowPowerGpu, rendererParamsForSettings, resolveGraphicsSettings,
+import { adaptationPlan, FSR_SCALES, FSR_SCALE_STEPS, initialScaleStage, graphicsRestartNeeded, chooseAutomaticQuality, isLowPowerGpu, rendererParamsForSettings, resolveGraphicsSettings,
   resolveQualityProfile, resolveSunCascades, resolveIndirectLight, writeGraphicsSettings } from './graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from './environment-state.js';
 import {
@@ -276,9 +276,9 @@ const RECOMMENDED_QUALITY = chooseAutomaticQuality(gpuName, {
 });
 const LOW_POWER_GPU = isLowPowerGpu(gpuName);
 const AUTO_LOW_GPU = graphicsSettings.quality === 'auto' && LOW_POWER_GPU;
-const QUALITY_PROFILE = resolveQualityProfile(graphicsSettings, gpuName, {
-  touch: IS_TOUCH, width: window.innerWidth, height: window.innerHeight,
-});
+// Keep the initial device recommendation stable across viewport resizes.
+const qualityDisplay = { touch: IS_TOUCH, width: window.innerWidth, height: window.innerHeight };
+let QUALITY_PROFILE = resolveQualityProfile(graphicsSettings, gpuName, qualityDisplay);
 const QUALITY_LOW = QUALITY_PROFILE.id === 'performance';
 // Chunk vertex density is never a performance-tier casualty. The scheduler
 // reduces distant screen error and effect ranges while the player's near field
@@ -292,9 +292,10 @@ renderer.setSize(window.innerWidth, window.innerHeight, false);
 const MAX_DPR = QUALITY_PROFILE.dprMax;
 const DESKTOP_DPR_FLOOR = QUALITY_PROFILE.dprMin;
 const useFsr = renderer.isWebGPURenderer && graphicsSettings.fsr !== 'off';
-const fsrScaleSteps = [1, 0.85, 0.75, 2 / 3];
-let fsrScale = FSR_SCALES[graphicsSettings.fsr] ?? 1;
 const displayDpr = () => window.devicePixelRatio || 1;
+const startupStage = useFsr ? initialScaleStage(graphicsSettings, QUALITY_PROFILE,
+  window.innerWidth * window.innerHeight * displayDpr() ** 2) : 0;
+let fsrScale = startupStage ? FSR_SCALE_STEPS[startupStage] : FSR_SCALES[graphicsSettings.fsr] ?? 1;
 function computeCeilingDpr(width = window.innerWidth, height = window.innerHeight) {
   if (useFsr) return Math.min(displayDpr(), 4096 / Math.max(width, height));
   const base = Math.min(Math.max(window.devicePixelRatio || 1, QUALITY_PROFILE.dprTarget), MAX_DPR);
@@ -402,7 +403,6 @@ sunShadow.castShadow = true;
 // outside surface range) so orbit, approach, low flight and walking share one
 // unified world shader program key instead of stalling ~3.5 s on first descent.
 sunShadow.visible = true;
-const SHADOW_MAP = QUALITY_PROFILE.shadowMap;
 sunShadow.shadow.mapSize.set(4, 4);
 sunShadow.shadow.autoUpdate = false;
 sunShadow.shadow.needsUpdate = true;
@@ -2444,7 +2444,7 @@ const ui = new UI({
   },
   onTakeoff: () => departure && state==='landed' ? launchParkedShip() : boardShip(),
   onApplyGraphics: (settings) => {
-    const restart = graphicsRestartNeeded(graphicsSettings, settings);
+    const restart = graphicsRestartNeeded(graphicsSettings, settings, !!renderer.isWebGPURenderer);
     const saved = writeGraphicsSettings(settings);
     // An explicit player change takes precedence over a launch shortcut.
     const url = new URL(location.href);
@@ -2459,7 +2459,20 @@ const ui = new UI({
     }
     const reset = graphicsSettings.fsr !== saved.fsr || graphicsSettings.adaptive !== saved.adaptive
       || graphicsSettings.target !== saved.target;
+    const detailChanged = JSON.stringify(graphicsSettings.overrides) !== JSON.stringify(saved.overrides);
     Object.assign(graphicsSettings, saved);
+    if (detailChanged) {
+      QUALITY_PROFILE = resolveQualityProfile(saved, gpuName, qualityDisplay);
+      setTerrainScreenError(QUALITY_PROFILE.terrainScreenError);
+      if (QUALITY_PROFILE.ao && !nodePipeline.gtaoPass && renderer.isWebGPURenderer &&
+          RENDER_LOOK_NEXT && qs.get('post') !== '0' && qs.get('gtao') !== '0') {
+        nodePipeline.gtaoPass = nodePipeline.post.ensureGtao(camera);
+      }
+      // Preserve current adaptive reductions. Switching a light must not
+      // temporarily promote all the other effects to their maximum level.
+      if (!reset) applyAdaptiveStage(adaptiveStage);
+      nodePipeline.invalidateTemporalHistory('graphics-detail');
+    }
     if (useFsr) nodePipeline.fsrSharpness = saved.sharpness ? saved.sharpness / 100 : null;
     if (reset) {
       adaptation = adaptationPlan(saved, useFsr);
@@ -6444,7 +6457,7 @@ let statAcc = 0;
 let devFpsElapsed = 0;
 let devFpsFrames = 0;
 let perfEmaMs = 16.7;
-let adaptiveStage = 0;
+let adaptiveStage = startupStage;
 let adaptiveQualityLocked = false;
 let adaptiveStableSince = 0;
 const ADAPTIVE_TARGET_FRAME_MS = QUALITY_LOW ? 21.5 : QUALITY_PROFILE.id === 'balanced' ? 17.5 : 16.67;
@@ -6492,9 +6505,11 @@ function setShadowDistance(distance) {
 function applyAdaptiveStage(stage, { defer = false } = {}) {
   const automaticScale = adaptation.scale;
   adaptiveStage = clamp(Math.round(stage), 0, adaptation.maxStage);
-  if (useFsr) fsrScale = automaticScale ? fsrScaleSteps[Math.min(adaptiveStage, 3)] : FSR_SCALES[graphicsSettings.fsr];
+  if (useFsr) fsrScale = automaticScale ? FSR_SCALE_STEPS[Math.min(adaptiveStage, 3)] : FSR_SCALES[graphicsSettings.fsr];
   const detailStage = automaticScale ? Math.max(0, adaptiveStage - 3) : adaptiveStage;
-  nodePipeline.indirectLight?.setQuality(resolveIndirectLight(QUALITY_PROFILE,detailStage));
+  const indirect = resolveIndirectLight(QUALITY_PROFILE, detailStage);
+  nodePipeline.indirectLight?.setQuality(indirect);
+  portalView?.pipeline?.indirectLight?.setQuality(indirect);
   effectiveWaterReflectionHz = QUALITY_PROFILE.waterReflectionHz
     * (detailStage >= 2 ? 0.5 : 1);
   // Scale internal cloud raymarch buffer without modifying MARCH_STEPS define
@@ -7357,10 +7372,10 @@ function updateFrame(rafTs) {
   // intensity outside surface range so orbit pays zero shadow draw/sample cost.
   sunShadow.visible = true;
   if (shadowBlend > 0.02) {
-    if (sunShadow.shadow.mapSize.x !== SHADOW_MAP) {
+    if (sunShadow.shadow.mapSize.x !== QUALITY_PROFILE.shadowMap) {
       sunShadow.shadow.map?.dispose();
       sunShadow.shadow.map = null;
-      sunShadow.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
+      sunShadow.shadow.mapSize.set(QUALITY_PROFILE.shadowMap, QUALITY_PROFILE.shadowMap);
     }
     sunShadow.shadow.autoUpdate = true;
     const dominantView = universe.system.dominantStarFrom(nearest?.posUniv || nav.pos);
@@ -7389,7 +7404,7 @@ function updateFrame(rafTs) {
     else if (shadowClearance > 440) activeShadowOctave = activeShadowOctave >= 4 ? 4 : 2;
     else if (shadowClearance > 145) activeShadowOctave = 2;
     else activeShadowOctave = activeShadowOctave >= 2 ? 2 : 1;
-    const groundedCap = SHADOW_MAP >= 2048 ? 180 : 110;
+    const groundedCap = QUALITY_PROFILE.shadowMap >= 2048 ? 180 : 110;
     const activeShadowRadius = groundedShadow
       ? Math.min(effectiveShadowDistance, groundedCap)
       : Math.min(4800, effectiveShadowDistance * activeShadowOctave);
@@ -7407,7 +7422,7 @@ function updateFrame(rafTs) {
     // 3..26 km far planes) and keep normalBias proportional to shadow texel
     // size so tree shadows stay rooted at their trunks instead of floating.
     const shadowRange = Math.max(1000, farDist - sunShadow.shadow.camera.near);
-    const shadowTexel = (2 * activeShadowRadius) / Math.max(512, SHADOW_MAP);
+    const shadowTexel = (2 * activeShadowRadius) / Math.max(512, QUALITY_PROFILE.shadowMap);
     sunShadow.shadow.bias = -0.16 / shadowRange;
     sunShadow.shadow.normalBias = Math.max(0.10, shadowTexel * 0.45);
     sunShadow.shadow.radius = groundedShadow ? 2.0 : 1.5;
@@ -8696,6 +8711,11 @@ window.NMS = {
       quality: QUALITY_PROFILE.id,
       qualityRequested: graphicsSettings.quality,
       graphicsOverrides: { ...graphicsSettings.overrides },
+      graphicsDetail: {
+        terrain: QUALITY_PROFILE.terrainScreenError, ao: QUALITY_PROFILE.ao, bloom: QUALITY_PROFILE.bloom,
+        diffuse: !!nodePipeline.indirectLight?.diffuse, reflections: !!nodePipeline.indirectLight?.reflections,
+        treeReach: QUALITY_PROFILE.gpuVegetation.treeReach, grassReach: QUALITY_PROFILE.gpuVegetation.grassReach,
+      },
       adaptiveMode: graphicsSettings.adaptive, adaptiveMaxStage: adaptation.maxStage,
       adaptiveTargetMs: adaptiveGovernor.targetFrameMs,
       fsrScale: useFsr ? fsrScale : null, fsrSharpness: useFsr ? nodePipeline.fsrSharpness : null,
@@ -8705,7 +8725,7 @@ window.NMS = {
       cloudLightSteps: effectiveCloudLightSteps,
       atmosphereSteps: effectiveAtmosphereSteps,
       localVolumeBudget: localVolumeBudgetKey,
-      shadowMap: SHADOW_MAP,
+      shadowMap: QUALITY_PROFILE.shadowMap,
       shadowDistance: effectiveShadowDistance,
       sunCascades: sunCascades?.active ? { splits: sunCascades.splits, resolution: sunCascades.resolution,
         terrainRange: sunCascades.terrainRange, terrainWeight: sunCascades.terrainWeight } : null,

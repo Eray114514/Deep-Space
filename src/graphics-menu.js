@@ -1,11 +1,12 @@
+import { GraphicsComparison } from './graphics-comparison.js';
 import {
   QUALITY_PROFILES, DETAIL_GROUPS, SWITCHES, defaultAdaptation, graphicsRestartNeeded,
-  sanitizeGraphicsSettings,
+  sanitizeGraphicsSettings, needsGraphicsRebuild,
 } from './graphics-settings.js';
 
 const tiers = Object.keys(QUALITY_PROFILES);
 const tierNames = tiers.map(id => QUALITY_PROFILES[id].label);
-const tabs = ['display', 'world', 'light'];
+const tabs = ['display', 'world', 'flora', 'light'];
 const sections = {
   display: [
     ['画质方案', 'quality', 'adaptive', 'target'],
@@ -13,36 +14,40 @@ const sections = {
   ],
   world: [
     ['地表', 'terrain', 'rocks'],
-    ['植被', 'trees', 'grass', 'reach', 'lod'],
+    ['大气与镜头', 'clouds', 'bloom'],
+  ],
+  flora: [
+    ['林木', 'trees', 'treeReach', 'lod'],
+    ['地被', 'grass', 'shrubs', 'reach'],
   ],
   light: [
-    ['光照', 'shadows', 'ao', 'lighting'],
-    ['大气与镜头', 'clouds', 'bloom'],
+    ['日光', 'shadows', 'shadowRange', 'ao'],
+    ['屏幕空间', 'lighting', 'reflections'],
   ],
 };
 
-// These are in-game stills for context, not live before/after renders.
-const scenes = {
-  orbit: '行星轨道', flight: '高空巡航', rock: '山地', wood: '林冠', sun: '晨昏线', cloud: '云海',
-};
 const help = {
-  quality: ['画质预设', 'orbit', 3, '自动推荐会根据图形设备选择起始画质。单独调整地形、植被或光照后，当前方案会标为自定义。'],
-  adaptive: ['自适应画质', 'flight', 3, '持续低于目标帧率时，全自动可降低云、阴影、光照和植被细节。关闭后保持所选画质。'],
-  target: ['目标帧率', 'flight', 2, '自适应画质尝试维持的帧率。目标越高，负载较重时越容易降低画质。此项不会限制最高帧率。'],
-  method: ['抗锯齿技术', 'orbit', 2, 'FSR 3.1 利用前几帧的画面重建细节。SMAA 只处理当前帧的边缘，适合对运动残影敏感的玩家。'],
-  fsr: ['FSR 模式', 'flight', 3, '原生抗锯齿保留完整分辨率。质量、均衡和性能模式分别以约 67%、59% 和 50% 的宽高渲染，再重建至屏幕分辨率。'],
-  sharpness: ['FSR 锐化', 'rock', 1, '增强重建后画面的边缘反差。若树梢或岩石边缘出现亮边，可适当调低。设为 0 关闭锐化。'],
-  terrain: ['地形细节', 'rock', 3, '提高远处地形的网格精度，让下降途中的山脊和海岸轮廓更连贯。近处地面保留完整精度。'],
-  rocks: ['岩石绘制距离', 'rock', 2, '控制山坡与滩岸上岩块的可见范围。较远的距离让低空飞行时的岩群更早出现。'],
-  trees: ['树木密度', 'wood', 3, '改变森林内的树木数量和树冠覆盖程度。提高密度会增加穿越密林时的渲染负担。'],
-  grass: ['草地与灌木密度', 'wood', 2, '调整草丛的覆盖程度和林下灌木的丰度。贴地行走时差异最明显。'],
-  reach: ['植被绘制距离', 'wood', 3, '控制草甸、灌丛和远景树林的覆盖范围。提高后，高速飞行时需要提前准备更多植被。'],
-  lod: ['植被模型细节', 'wood', 3, '让远处的树冠和草叶更久地保留精细形态，不改变植被覆盖范围。'],
-  shadows: ['日光阴影', 'sun', 3, '同时调整阴影精度和覆盖距离。较高档位能保留更远的山影与树影。'],
-  ao: ['环境光遮蔽', 'rock', 2, '加深岩缝、墙角及物体与地面的接触阴影，使近距离的形体更清晰。'],
-  lighting: ['间接光照与反射', 'sun', 3, '利用画面内的光线估算反射和漫反射补光。提高采样质量能改善暗部层次和反射细节。'],
-  clouds: ['体积云质量', 'cloud', 3, '提高云层的采样精度与渲染分辨率，改善云缘和云塔的层次。云量和天气分布保持不变。'],
-  bloom: ['泛光', 'sun', 1, '让恒星、舷灯和引擎等明亮区域的光线柔和地向周围扩散。'],
+  quality: ['画质预设', 'canopy', 3, '自动推荐会根据图形设备选择起始画质。单独调整地形、植被或光照后，当前方案会标为自定义。'],
+  adaptive: ['自适应画质', 'sky', 3, '持续低于目标帧率时，全自动可降低云、阴影、光照和植被细节。关闭后保持所选画质。'],
+  target: ['目标帧率', 'sky', 2, '自适应画质尝试维持的帧率。目标越高，负载较重时越容易降低画质。此项不会限制最高帧率。'],
+  method: ['抗锯齿技术', 'canopy', 2, 'FSR 3.1 利用前几帧的画面重建细节。SMAA 只处理当前帧的边缘，适合对运动残影敏感的玩家。'],
+  fsr: ['FSR 模式', 'sky', 3, '原生抗锯齿保留完整分辨率。质量、均衡和性能模式分别以约 67%、59% 和 50% 的宽高渲染，再重建至屏幕分辨率。'],
+  sharpness: ['FSR 锐化', 'ridge', 1, '增强重建后画面的边缘反差。若树梢或岩石边缘出现亮边，可适当调低。设为 0 关闭锐化。'],
+  terrain: ['地形细节', 'ridge', 3, '提高远处地形的网格精度，让下降途中的山脊和海岸轮廓更连贯。近处地面保留完整精度。'],
+  rocks: ['岩石绘制距离', 'ridge', 2, '控制山坡与滩岸上岩块的可见范围。较远的距离让低空飞行时的岩群更早出现。'],
+  trees: ['树木密度', 'canopy', 3, '改变森林内的树木数量和树冠覆盖程度。提高密度会增加穿越密林时的渲染负担。'],
+  treeReach: ['树木绘制距离', 'canopy', 3, '控制远景树林的覆盖范围。提高后可以更早看见远处的树冠，低飞时也要准备更大范围的树林。'],
+  grass: ['草地密度', 'grass', 2, '改变草丛的覆盖程度，贴地行走时差异最明显。'],
+  shrubs: ['灌木密度', 'grove', 2, '改变林缘和低地灌丛的丰度，保留草甸与乔木的密度。'],
+  reach: ['地被绘制距离', 'grass', 2, '调整近景草叶、远景草甸和灌丛的可见距离。'],
+  lod: ['植被模型细节', 'grove', 3, '让远处的树冠和草叶更久地保留精细形态，不改变植被覆盖范围。'],
+  shadows: ['日光阴影质量', 'grove', 3, '调整阴影分辨率和级联层数。较高档位能保留更细的枝叶与岩壁投影。'],
+  shadowRange: ['日光阴影距离', 'canopy', 3, '延长树影和山影的覆盖距离。若近处阴影变软，可同时提高阴影质量。'],
+  ao: ['环境光遮蔽', 'grove', 2, '加深岩缝、墙角及物体与地面的接触阴影，使近距离的形体更清晰。'],
+  lighting: ['间接光照', 'grove', 3, '利用画面内的光线估算漫反射补光。提高采样质量能改善林下和舱内的暗部层次。'],
+  reflections: ['屏幕空间反射', 'sky', 3, '提高光线追踪步数，改善光滑表面的反射细节。屏幕之外的景物仍由环境贴图提供。'],
+  clouds: ['体积云质量', 'sky', 3, '提高云层的采样精度与渲染分辨率，改善云缘和云塔的层次。云量和天气分布保持不变。'],
+  bloom: ['泛光', 'sky', 1, '让恒星、舷灯和引擎等明亮区域的光线柔和地向周围扩散。'],
 };
 
 const wrap = (index, length) => (index + length) % length;
@@ -52,6 +57,7 @@ export class GraphicsMenu {
   constructor(panel, sound, apply, close) {
     this.panel = panel;
     this.sound = sound;
+    this.comparison = new GraphicsComparison(panel, sound);
     this.apply = apply;
     this.close = close;
     this.list = panel.querySelector('.gfx-list');
@@ -78,8 +84,8 @@ export class GraphicsMenu {
     this.webgpu = webgpu;
     this.copy = webgpu ? help : {
       ...help,
-      grass: ['草地密度', 'wood', 2, '调整近处草丛的覆盖程度，贴地行走时差异最明显。'],
-      reach: ['草地绘制距离', 'wood', 2, '调整地表草丛的可见范围。'],
+      reach: ['草地绘制距离', 'grass', 2, '调整地表草丛的可见范围。'],
+      shadows: ['日光阴影质量', 'grove', 3, '提高日光阴影贴图的精度。'],
     };
   }
 
@@ -111,7 +117,7 @@ export class GraphicsMenu {
           ['自动', '原生抗锯齿', '质量', '均衡', '性能'], d.fsr === 'off' ? 'auto' : d.fsr];
       default:
         if (SWITCHES.includes(key)) return [[false, true], ['关闭', '开启'], d.overrides[key] ?? this.base !== 'performance'];
-        return [tiers, [key === 'lighting' ? '关闭' : '低', '中', '高', '极致'], d.overrides[key] ?? this.base];
+        return [tiers, [['lighting', 'reflections'].includes(key) ? '关闭' : '低', '中', '高', '极致'], d.overrides[key] ?? this.base];
     }
   }
 
@@ -159,7 +165,7 @@ export class GraphicsMenu {
     }
     this.list.replaceChildren();
     for (const [title, ...keys] of sections[tab]) {
-      const shown = keys.filter(key => this.webgpu || !['fsr', 'method', 'sharpness', 'lighting', 'lod'].includes(key));
+      const shown = keys.filter(key => this.webgpu || !['fsr', 'method', 'sharpness', 'lighting', 'reflections', 'lod', 'treeReach', 'shrubs'].includes(key));
       if (!shown.length) continue;
       const heading = document.createElement('h3');
       heading.textContent = title;
@@ -208,20 +214,19 @@ export class GraphicsMenu {
     const [label, scene, impact, description] = this.copy[key];
     for (const row of this.list.querySelectorAll('.gfx-row')) row.classList.toggle('selected', row === this.current);
     const guide = this.guide;
-    const image = guide.querySelector('img');
-    if (image.dataset.scene !== scene) {
-      image.dataset.scene = scene;
-      image.src = 'assets/graphics/' + scene + '.webp';
-      guide.querySelector('figcaption').textContent = '实机画面   /   ' + scenes[scene];
-    }
+    const value = this.draft.overrides[key] ?? this.base;
+    const previewTier = typeof value === 'boolean' ? (value ? 'ultra' : 'performance') : value;
+    this.comparison.preview(guide.querySelector('figure'), scene, previewTier);
     guide.querySelector('h3').textContent = label;
     guide.querySelector('p').textContent = description;
     guide.querySelector('.gfx-impact strong').textContent = ['', '低', '中', '高'][impact];
     guide.querySelector('.gfx-impact i').style.setProperty('--level', impact);
-    const tier = QUALITY_PROFILES[this.draft.overrides[key] || this.base];
+    const tier = QUALITY_PROFILES[previewTier];
     const field = tier.gpuVegetation;
     const tips = {
-      reach: this.webgpu ? '树木 ' + field.treeReach.toLocaleString('zh-CN') + ' m   /   近景草地 ' + field.grassReach + ' m' : '',
+      treeReach: '树木覆盖半径   /   ' + field.treeReach.toLocaleString('zh-CN') + ' m',
+      reach: this.webgpu ? '草叶 ' + field.grassReach + ' m   /   草甸 ' + field.grassWideReach + ' m   /   灌丛 ' + field.shrubReach + ' m' : '',
+      shadowRange: this.webgpu ? '树影 ' + tier.sunCascades.splits.at(-1) + ' m   /   山影 ' + tier.sunCascades.terrainRange / 1000 + ' km' : '',
       shadows: this.webgpu ? '日光阴影   /   ' + tier.sunCascades.splits.length + ' 级 · ' + tier.sunCascades.resolution + ' px' : '',
       target: '目标帧率只在自适应画质开启时生效。',
       quality: this.webgpu ? '切换预设将重置各项细节与自适应策略。' : '当前使用 WebGL 2，FSR 需要 WebGPU。',
@@ -230,7 +235,7 @@ export class GraphicsMenu {
       fsr: '自动模式会在原生与质量模式之间调整。',
     };
     guide.querySelector('.gfx-tip').textContent = tips[key] ||
-      (DETAIL_GROUPS.includes(key) || SWITCHES.includes(key) ? '修改后需要重新启动游戏。' : '应用后立即生效。');
+      (needsGraphicsRebuild(key, this.webgpu) ? '修改后需要重新启动游戏。' : '应用后立即生效。');
     guide.scrollTop = 0;
   }
 
@@ -254,7 +259,7 @@ export class GraphicsMenu {
       }
     }
     this.describe();
-    this.restart = graphicsRestartNeeded(this.saved, d);
+    this.restart = graphicsRestartNeeded(this.saved, d, this.webgpu);
     this.submit.disabled = same(this.saved, d);
     this.submit.querySelector('span').textContent = this.restart ? '应用并重启' : '应用';
     const custom = Object.keys(d.overrides).length;
@@ -292,6 +297,12 @@ export class GraphicsMenu {
 
   key(e) {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (this.comparison.dialog.open) return this.comparison.key(e);
+    if (e.code === 'KeyV' && !e.repeat) {
+      e.preventDefault();
+      this.comparison.open();
+      return;
+    }
     const rows = [...this.list.querySelectorAll('.gfx-row:not(.unavailable)')];
     const row = e.target.closest?.('[data-setting]');
     if (e.key === 'Tab') {

@@ -63,18 +63,19 @@ const FSR_MODES = new Set([...Object.keys(FSR_SCALES), 'off']);
 const QUALITY_VALUES = new Set(['auto', ...Object.keys(QUALITY_PROFILES)]);
 // Store only the departures from a base preset. Unchanged groups still
 // inherit the device recommendation and future updates to that preset.
-export const DETAIL_GROUPS = ['terrain', 'trees', 'grass', 'reach', 'lod', 'rocks', 'clouds', 'shadows', 'lighting'];
+export const DETAIL_GROUPS = ['terrain', 'trees', 'grass', 'shrubs', 'reach', 'treeReach', 'lod', 'rocks',
+  'clouds', 'shadows', 'shadowRange', 'lighting', 'reflections'];
 export const SWITCHES = ['ao', 'bloom'];
 
 const RENDERER_VALUES = new Set(['auto', 'webgl', 'webgpu']);
 
 export function resolveIndirectLight(profile, detailStage = 0) {
   const { stride, taps, traceSteps } = profile.indirectLight;
-  if (!stride || detailStage >= 5) return {stride:0,taps:0,traceSteps:0};
+  if (!stride || detailStage >= 5 || (!taps && detailStage >= 4)) return {stride:0,taps:0,traceSteps:0};
   return {
     stride: stride + Number(detailStage >= 2),
-    taps: Math.max(3,taps - 2*Number(detailStage >= 1) - Number(detailStage >= 3)),
-    traceSteps: detailStage >= 4 ? 0 : traceSteps - 8*Number(detailStage >= 1) - 6*Number(detailStage >= 3),
+    taps: taps ? Math.max(3, taps - 2 * Number(detailStage >= 1) - Number(detailStage >= 3)) : 0,
+    traceSteps: detailStage >= 4 || !traceSteps ? 0 : traceSteps - 8 * Number(detailStage >= 1) - 6 * Number(detailStage >= 3),
   };
 }
 
@@ -109,7 +110,7 @@ export function sanitizeGraphicsSettings(value = {}) {
   }
   const policy = value.adaptive;
   return {
-    version: GRAPHICS_SETTINGS_VERSION, renderer: 'auto', quality, fsr, overrides,
+    version: GRAPHICS_SETTINGS_VERSION, detailVersion: 2, renderer: 'auto', quality, fsr, overrides,
     adaptive: policy === 'off' || policy === 'full' || (policy === 'resolution' && fsr === 'auto')
       ? policy : defaultAdaptation(quality, fsr),
     target: [30, 45, 60].includes(value.target) ? value.target : 0,
@@ -118,9 +119,17 @@ export function sanitizeGraphicsSettings(value = {}) {
   };
 }
 
-export function graphicsRestartNeeded(before, after) {
+// Resource-backed changes rebuild the surface fields or the cloud shader.
+// WebGL inserts GTAO into the composer at startup. WebGPU can add it lazily.
+const rebuildGroups = ['trees', 'grass', 'shrubs', 'treeReach', 'reach', 'lod', 'rocks', 'clouds'];
+export function needsGraphicsRebuild(key, webgpu) {
+  return key === 'quality' || key === 'method' || rebuildGroups.includes(key) || (!webgpu && key === 'ao');
+}
+
+export function graphicsRestartNeeded(before, after, webgpu = true) {
   return before.quality !== after.quality || (before.fsr === 'off') !== (after.fsr === 'off')
-    || [...DETAIL_GROUPS, ...SWITCHES].some(key => before.overrides[key] !== after.overrides[key]);
+    || [...DETAIL_GROUPS, ...SWITCHES].some(key =>
+      needsGraphicsRebuild(key, webgpu) && before.overrides[key] !== after.overrides[key]);
 }
 
 export function adaptationPlan(settings, useFsr) {
@@ -129,11 +138,28 @@ export function adaptationPlan(settings, useFsr) {
   return { scale, maxStage: (scale ? 3 : 0) + (full ? 5 : 0), allowDprSteps: full && !useFsr };
 }
 
+export const FSR_SCALE_STEPS = Object.freeze([1, 0.85, 0.75, FSR_SCALES.quality]);
+
+// Avoid starting at native 4K and waiting through three slow observation
+// windows. This is only a starting point, never a ceiling on recovery.
+export function initialScaleStage(settings, profile, pixels) {
+  if (!profile.automatic || !adaptationPlan(settings, true).scale) return 0;
+  const budget = profile.id === 'ultra' ? 1920 * 1080 : profile.id === 'performance' ? 1280 * 720 : 1600 * 900;
+  const step = FSR_SCALE_STEPS.findIndex(scale => pixels * scale * scale <= budget * 1.05);
+  return step < 0 ? FSR_SCALE_STEPS.length - 1 : step;
+}
+
 export function readGraphicsSettings(storage = globalThis.localStorage) {
   try {
     const parsed = JSON.parse(storage?.getItem(GRAPHICS_SETTINGS_KEY) || 'null');
-    return parsed?.version === GRAPHICS_SETTINGS_VERSION
-      ? sanitizeGraphicsSettings(parsed) : sanitizeGraphicsSettings();
+    if (parsed?.version !== GRAPHICS_SETTINGS_VERSION) return sanitizeGraphicsSettings();
+    if (!parsed.detailVersion && parsed.overrides) {
+      // The first menu stored each of these pairs as a single choice.
+      const o = parsed.overrides;
+      parsed.overrides = { shrubs: o.grass, treeReach: o.reach, shadowRange: o.shadows,
+        reflections: o.lighting, ...o };
+    }
+    return sanitizeGraphicsSettings(parsed);
   } catch {
     return sanitizeGraphicsSettings();
   }
@@ -255,9 +281,20 @@ export function resolveQualityProfile(settings, gpuName = '', display = {}) {
   const base = QUALITY_PROFILES[id];
   const group = key => QUALITY_PROFILES[overrides[key]] ?? base;
   const trees = group('trees'), grass = group('grass'), reach = group('reach');
-  const clouds = group('clouds'), shadows = group('shadows');
+  const clouds = group('clouds'), shadows = group('shadows'), range = group('shadowRange');
+  const gi = group('lighting').indirectLight, ssr = group('reflections').indirectLight;
+  // Both estimators write the same reduced-resolution buffer. A disabled
+  // estimator contributes no samples and cannot force a finer grid.
+  const stride = gi.stride && ssr.stride ? Math.min(gi.stride, ssr.stride) : gi.stride || ssr.stride;
+  const splits = shadows.sunCascades.splits;
+  const ratio = range.sunCascades.splits.at(-1) / splits.at(-1);
+  const sunCascades = Object.freeze({
+    resolution: shadows.sunCascades.resolution, terrainRange: range.sunCascades.terrainRange,
+    splits: Object.freeze(splits.map((r, i) => i ? Math.round(r * ratio) : r)),
+  });
   const gpuVegetation = Object.freeze({
-    ...reach.gpuVegetation, grass: grass.gpuVegetation.grass, shrub: grass.gpuVegetation.shrub,
+    ...reach.gpuVegetation, grass: grass.gpuVegetation.grass, shrub: group('shrubs').gpuVegetation.shrub,
+    treeReach: group('treeReach').gpuVegetation.treeReach,
     tree: trees.gpuVegetation.tree, lodScale: group('lod').gpuVegetation.lodScale,
     variants: group('lod').gpuVegetation.variants,
   });
@@ -268,8 +305,8 @@ export function resolveQualityProfile(settings, gpuName = '', display = {}) {
     rockReach: { performance: 0.65, balanced: 1, high: 1.1, ultra: 1.2 }[group('rocks').id],
     cloudQuality: clouds.id, liteClouds: clouds.liteClouds, volumeScale: clouds.volumeScale,
     cloudSteps: clouds.cloudSteps, cloudStepsWebGPU: clouds.cloudStepsWebGPU,
-    sunCascades: shadows.sunCascades, shadowMap: shadows.shadowMap, shadowDistance: shadows.shadowDistance,
-    indirectLight: group('lighting').indirectLight,
+    sunCascades, shadowMap: shadows.shadowMap, shadowDistance: range.shadowDistance,
+    indirectLight: Object.freeze({ stride, taps: gi.taps, traceSteps: ssr.traceSteps }),
     ao: overrides.ao ?? id !== 'performance', bloom: overrides.bloom ?? id !== 'performance',
   });
 }

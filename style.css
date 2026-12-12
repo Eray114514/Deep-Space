@@ -1024,6 +1024,53 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
 .gfx-guide figure { margin: 0; position: relative; width: 100%; height: min(50%, max(110px, 100% - clamp(210px, 25vh, 286px))); min-height: 110px; background: #07090a; }
 .gfx-guide img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .gfx-guide figcaption { position: absolute; inset: auto 0 0; color: #e7e9eb; padding: 40px 6% 14px; white-space: pre; background: linear-gradient(transparent,rgba(0,0,0,.72)); font: 500 clamp(11px,.85vw,15px)/1.4 var(--font-latin); letter-spacing: .12em; }
+.gfx-shell .gfx-compare-open {
+  display: flex; align-items: center; gap: 7px; position: absolute; bottom: 8px; right: 4%;
+  padding: 5px 9px; font-size: clamp(12px,.94vw,16px); background: rgba(8,10,12,.76);
+  border: 1px solid rgba(255,255,255,.32); letter-spacing: .06em;
+}
+.gfx-compare {
+  margin: auto; width: min(91vw, 1440px, (100dvh - 180px) * 16 / 9); max-width: 100vw;
+  max-height: 100dvh; padding: 0; color: var(--menu-ink); background: #101214;
+  border: 0; border-top: 3px solid currentColor; --split: 50%;
+}
+.gfx-compare::backdrop { background: rgba(3,5,7,.94); }
+.gfx-compare header, .gfx-compare-controls { display: flex; align-items: center; justify-content: space-between; gap: 1em; }
+.gfx-compare header { padding: 10px 1.6%; }
+.gfx-compare h3 { font: 500 clamp(18px,1.52vw,28px)/1.2 var(--font-latin); letter-spacing: .09em; }
+.gfx-compare header span, .gfx-compare p { color: #b7bcbf; font-size: clamp(12px,.92vw,16px); letter-spacing: .05em; }
+.gfx-compare p { text-align: center; padding: 0 12px 14px; }
+.gfx-compare-controls { padding: 10px 1.6%; }
+.gfx-compare button {
+  padding: 9px 16px; display: flex; gap: 10px; align-items: center; white-space: pre;
+  background: var(--menu-row); font-size: clamp(13px,1.04vw,18px);
+}
+.gfx-compare button strong { font-weight: 500; min-width: 5em; letter-spacing: .1em; }
+.gfx-compare button:is(:hover,:focus-visible), .gfx-compare-open:is(:hover,:focus-visible) {
+  color: var(--menu-select-ink); background: var(--menu-select);
+}
+.gfx-split { position: relative; aspect-ratio: 16/9; overflow: hidden; background: #08090a; }
+.gfx-split img, .gfx-split input { position: absolute; inset: 0; width: 100%; height: 100%; }
+.gfx-split img + img { clip-path: inset(0 calc(100% - var(--split)) 0 0); }
+.gfx-split input { opacity: 0; cursor: ew-resize; touch-action: none; }
+.gfx-split i { position: absolute; height: 100%; width: 2px; left: var(--split); transform: translateX(-50%); background: white; box-shadow: 0 0 5px #0009; }
+.gfx-split i::before {
+  content: '‹  ›'; white-space: pre; position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
+  background: #16191bd9; border: 1px solid white; padding: 0 8px; font: 500 24px/1.35 var(--font-hud);
+}
+.gfx-split:focus-within i::before { background: var(--menu-select); color: var(--menu-select-ink); }
+.gfx-split span:not(:empty) { position: absolute; inset: 0; display: grid; place-items: center; background: #111315; }
+@media (max-width: 1050px) {
+  .gfx-tabs { gap: 1.7vw; }
+  .gfx-summary { font-size: 12px; }
+}
+@media (max-width: 700px), (max-height: 520px) {
+  .gfx-compare { width: min(100vw, (100dvh - 100px) * 16 / 9); }
+  .gfx-compare header { padding: 4px 8px; }
+  .gfx-compare header span, .gfx-compare p, .gfx-compare kbd { display: none; }
+  .gfx-compare button { padding: 8px; font-size: 12px; }
+  .gfx-compare-controls { padding: 5px; gap: 2px; }
+}
 .gfx-info { padding: clamp(16px,2.5vh,32px) 6%; }
 .gfx-info h3 { font: 500 clamp(19px,1.54vw,28px)/1.2 var(--font-latin); letter-spacing: .07em; margin: 0; }
 .gfx-info p, .gfx-tip { font: 400 clamp(13px,1.03vw,17px)/1.75 var(--font-latin); color: #b7bcbf; letter-spacing: .035em; }
@@ -1068,7 +1115,10 @@ body:has(.graphics-settings-panel:not(.hidden)) :is(#hero-overlay, #pause-overla
   .gfx-header { padding-block: 13px; }
   .gfx-list .gfx-row { height: 44px; }
   .gfx-list h3 { margin: 8px 0 4px; }
-  .gfx-guide figure, .gfx-impact { display: none; }
+  .gfx-guide figure { min-height: 0; height: 0; overflow: visible; }
+  .gfx-shell .gfx-compare-open { top: 4px; bottom: auto; right: 8px; }
+  .gfx-guide img, .gfx-guide figcaption, .gfx-impact { display: none; }
+  .gfx-tabs button { font-size: clamp(11px,3vw,13px); padding: 0 .25em; letter-spacing: 0; }
   .gfx-info { padding: 12px; }
   .gfx-info h3 { font-size: 15px; }
   .gfx-info p, .gfx-tip { margin: 5px 0 0; font-size: 12px; }

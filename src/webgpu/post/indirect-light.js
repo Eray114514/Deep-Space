@@ -28,7 +28,7 @@ export class IndirectLight {
     this.stride = stride || 2;
     this.taps = taps || 4;
     this.traceSteps = traceSteps;
-    this.diffuse = !!this.requested.diffuse && stride>0;
+    this.diffuse = !!this.requested.diffuse && stride>0 && taps>0;
     this.reflections = !!this.requested.reflections && traceSteps>0;
   }
 
