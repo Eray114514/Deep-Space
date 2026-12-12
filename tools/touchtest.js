@@ -3,6 +3,7 @@
 // tap-to-travel, virtual joystick walking, jump and take-off buttons.
 
 import { launchTestBrowser, openTestGame } from './test-renderer.js';
+import { PACE } from '../src/locomotion.js';
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
 import { devices } from 'playwright';
@@ -175,13 +176,19 @@ const w0 = await page.evaluate('NMS.pos()');
 await touch('touchStart', [{ x: joy.x, y: joy.y, id: 1 }]);
 await touch('touchMove', [{ x: joy.x, y: joy.y - 30, id: 1 }]);
 await sleep(1200);
-// speed-based check is fps-independent (SwiftShader clamps dt hard)
+// A 30 px deflection on the 36 px stick is below the run threshold.
 const stickSpeed = await page.evaluate('NMS.walkSpeed()');
+const walkTarget = PACE.walk * 30 / 36;
+check(Math.abs(stickSpeed - walkTarget) < 0.15,
+  `partial stick walks at the requested pace (${stickSpeed.toFixed(2)} m/s)`);
+await touch('touchMove', [{ x: joy.x, y: joy.y - 42, id: 1 }]);
 await sleep(1200);
+const runSpeed = await page.evaluate('NMS.walkSpeed()');
 await touch('touchEnd', []);
 const w1 = await page.evaluate('NMS.pos()');
 const walked = Math.hypot(w1[0] - w0[0], w1[1] - w0[1], w1[2] - w0[2]);
-check(stickSpeed > 3, `joystick drives the walker (speed ${stickSpeed.toFixed(1)} m/s)`);
+check(runSpeed > 3 && Math.abs(runSpeed - PACE.run) < 0.3,
+  `full stick drives a run (${runSpeed.toFixed(2)} m/s)`);
 check(walked > 1.2, `walker actually moved (${walked.toFixed(1)} m)`);
 
 // -- jump button ---------------------------------------------------------------

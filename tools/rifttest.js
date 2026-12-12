@@ -569,7 +569,8 @@ try {
   }, null, { timeout: 30000 });
   const offAxis = await page.evaluate(async () => {
     const T = NMS._THREE;
-    const { nav, riftPortal, shipView, nodePipeline } = NMS._internals;
+    const { nav, riftPortal, shipView, nodePipeline, spaceCtl } = NMS._internals;
+    const { FLIGHT_FEEL_CONFIG } = await import('/src/controls.js');
     const hw = riftPortal.halfWidth, hh = riftPortal.halfHeight;
     const latX = hw * 0.24, latY = -hh * 0.18;
     NMS.approachRift(95, { x: latX, y: latY, yaw: 0.14, pitch: -0.06 });
@@ -579,12 +580,21 @@ try {
     const tgtQ = riftPortal.target.quaternion.clone();
     const localVel = new T.Vector3(48, -22, -460);
     nav.vel.copy(localVel).applyQuaternion(srcQ);
-    const velBeforeDir = localVel.clone().normalize();
-    let lastPreCrossQuat = nav.quat.clone();
-    await new Promise((r) => setTimeout(r, 90));
-    // Measure velocity direction right before crossing (must keep lateral ratio).
-    const preCrossLocalVel = nav.vel.clone().applyQuaternion(srcQ.clone().invert()).normalize();
-    const lateralPullError = preCrossLocalVel.distanceTo(velBeforeDir);
+    // Predict free flight in the source frame, independently of the portal.
+    // Vacuum controls damp slip about the ship's nose even without input.
+    // Use simulated dt, since a wall-clock delay may span skipped frames.
+    const expectedDir = localVel.clone().normalize();
+    const sourceInverse = srcQ.clone().invert();
+    const update = spaceCtl.update;
+    spaceCtl.update = function (dt) {
+      update.call(this, dt);
+      const nose = new T.Vector3(0, 0, -1).applyQuaternion(nav.quat).applyQuaternion(sourceInverse);
+      const keep = Math.exp(-dt * FLIGHT_FEEL_CONFIG.vacuumSlipDamp);
+      const along = nose.dot(expectedDir);
+      expectedDir.multiplyScalar(keep).addScaledVector(nose, along * (1 - keep)).normalize();
+    };
+    const lastPreCrossQuat = nav.quat.clone();
+    let lateralPullError = 0, measured = false;
     const crossed = await new Promise((resolve) => {
       const deadline = performance.now() + 5000;
       const poll = () => {
@@ -602,7 +612,7 @@ try {
             lateralY: postLocal.y,
             expectedX: latX,
             expectedY: latY,
-            velDirError: postLocalVel.distanceTo(velBeforeDir),
+            velDirError: postLocalVel.distanceTo(expectedDir),
             quatError: nav.quat.angleTo(expectedQuat),
             hasCloudPass: !!nodePipeline.cloudPass,
             cloudValid: !!nodePipeline.cloudPass?.historyValid,
@@ -610,17 +620,20 @@ try {
           });
           return;
         }
+        const preCrossLocalVel = nav.vel.clone().applyQuaternion(sourceInverse).normalize();
+        lateralPullError = Math.max(lateralPullError, preCrossLocalVel.distanceTo(expectedDir));
+        measured = true;
         lastPreCrossQuat.copy(nav.quat);
         if (performance.now() > deadline) { resolve({ arrived: false }); return; }
         requestAnimationFrame(poll);
       };
       requestAnimationFrame(poll);
-    });
-    return { lateralPullError, ...crossed };
+    }).finally(() => { spaceCtl.update = update; });
+    return { lateralPullError, measured, ...crossed };
   });
   check(offAxis.arrived && offAxis.cockpit,
     'cockpit off-axis free flight crosses the planar lane directly');
-  check(offAxis.lateralPullError < 1e-4,
+  check(offAxis.measured && offAxis.lateralPullError < 1e-4,
     `free lateral approach preserves oblique velocity without axis pull (Δ ${offAxis.lateralPullError.toExponential(2)})`);
   check(offAxis.lateralX > offAxis.expectedX * 0.95 && offAxis.lateralY < offAxis.expectedY * 0.95
       && offAxis.velDirError < 1e-3 && offAxis.quatError < 0.02,
