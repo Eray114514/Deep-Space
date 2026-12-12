@@ -6401,8 +6401,26 @@ function renderWorldFrame() {
   return rendered;
 }
 
+// Finish only requested, invisible meshes in a GPU wait. LOD selection,
+// publication and morphing remain synchronous with the simulation tick.
+function streamWhileWaiting(budgetMs) {
+  if (paused || contextLost || document.hidden) return false;
+  if (flushChunkQueue(budgetMs)) lastBuildFrame = frameNo;
+  return pendingChunks() > 0;
+}
+
 function frame(rafTs) {
-  requestAnimationFrame(frame);
+  try {
+    updateFrame(rafTs);
+  } finally {
+    if (nodePipeline.framePacer?.schedule) {
+      const stream = loadingCleared && !debugBuildBudgetMs && pendingChunks() > 0;
+      nodePipeline.framePacer.schedule(frame, stream ? streamWhileWaiting : null);
+    } else requestAnimationFrame(frame);
+  }
+}
+
+function updateFrame(rafTs) {
   const frameCpuStart = performance.now();
   cloudResourceManager.tickFrame();
   const realDt = clock.getDelta();
@@ -7879,10 +7897,11 @@ function frame(rafTs) {
         finishSurfaceBootstrap();
         nodePipeline.primeCloudPrograms?.({ origin: nav.pos });
       });
-    } else {
+    } else if (!nodePipeline.framePacer?.canSubmit || nodePipeline.framePacer.canSubmit()) {
       worldRendered = frameGpuTimer.measure(() => renderWorldFrame(), {
         skip: Boolean(nodePipeline.profiler || VOLUME_ENABLED),
       });
+      if (worldRendered) nodePipeline.framePacer?.submittedFrame?.();
     }
     if(worldRendered) {
       // A paced-out RAF is simulation time, not another presented frame.

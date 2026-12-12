@@ -29,6 +29,15 @@ test('an active 109 second stall remains in the performance window',()=>{
   assert.equal(s.snapshot().maximumFrameMs,109000);assert.equal(s.snapshot().low1Fps,0);
   assert.equal(s.snapshot().performanceWindowSeconds,109.016);
 });
+test('submission percentiles retain gaps across deferred animation callbacks',()=>{
+  const s=new PresentedFrameStats();
+  for(let i=1;i<=38;i++)s.present(i*10);
+  s.present(410);s.present(500);
+  assert.equal(s.snapshot().medianFrameMs,10);
+  assert.equal(s.snapshot().p95FrameMs,30);
+  s.reset(500);
+  assert.equal(s.snapshot().p95FrameMs,0);
+});
 test('submitting while paused advances wall cadence without adding an active sample',()=>{
   const s=new PresentedFrameStats();s.present(20);s.setPaused(true,20);
   assert.deepEqual(s.present(90020),sample(90000,0,false));s.setPaused(false,90020);s.present(90040);

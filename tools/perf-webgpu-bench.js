@@ -46,7 +46,11 @@ const SAMPLE = Number(argv.sample) || 6000;
 const TRACE = Number(argv.trace) || 15000;
 const WIDTH = Number(argv.width) || 1600;
 const HEIGHT = Number(argv.height) || 900;
-const EXTRA = argv.extra || '';
+// Freeze the clock before boot. Freezing after shader warmup alone made
+// the same requested solar altitude select different days and azimuths.
+const extra = argv.extra || '';
+const query = new URLSearchParams(extra);
+const EXTRA = extra + (query.has('time') ? '' : '&time=0') + (query.has('freeze') ? '' : '&freeze=1');
 const quality = argv.quality || 'high';
 
 // Each pose: a setup expression evaluated in the page (null = boot view).
@@ -92,9 +96,17 @@ function pageInstrumentation() {
   };
   // rAF wrapper: group callbacks by their timestamp; one record per frame.
   const raf = window.requestAnimationFrame.bind(window);
+  B.presentation = () => window.NMS?._internals?.nodePipeline?.framePacer?.submitted ?? window.NMS?.frame?.();
   const flush = () => {
     if (B.frameTs < 0) return;
-    B.frames.push({ ts: B.frameTs, start: B.start, end: B.end, cpu: B.cpu, id: B.frameId, s: B.sections });
+    const serial = B.presentation();
+    const presented = serial == null || serial !== B.lastSerial;
+    B.lastSerial = serial;
+    if (presented && B.calls) {
+      const { render } = NMS._internals.renderer.info;
+      B.calls.push(render.drawCalls ?? render.calls);
+    }
+    B.frames.push({ ts: B.frameTs, start: B.start, end: B.end, cpu: B.cpu, id: B.frameId, s: B.sections, presented });
     if (B.frames.length > 30000) B.frames.splice(0, 10000);
   };
   window.requestAnimationFrame = (cb) => raf((ts) => {
@@ -244,7 +256,7 @@ function pageInstrumentation() {
       submit.call(this, [enc.finish()]);
       const frame = B.frameId;
       const labels = indices.map(i => String(g.labels[i] || '?').replace(/[0-9]+/g, '#'));
-      read.mapAsync(GPUMapMode.READ, 0, (hi - lo) * 8).then(() => {
+      const sample = read.mapAsync(GPUMapMode.READ, 0, (hi - lo) * 8).then(() => {
         const t = new BigUint64Array(read.getMappedRange(0, (hi - lo) * 8));
         let sum = 0, first = Infinity, last = 0;
         const byLabel = {};
@@ -262,8 +274,9 @@ function pageInstrumentation() {
         for (const [l, v] of Object.entries(byLabel)) (f.labels ||= {})[l] = ((f.labels ||= {})[l] || 0) + v;
         f.sum += sum / 1e6; f.first = Math.min(f.first, first); f.last = Math.max(f.last, last); f.passes += indices.length;
         B.gpuFrames.set(frame, f);
-      }).catch(() => g.pool.push(read));
-      // Indices are recycled when every in-flight submission has been read.
+      }).catch(error => { read.destroy(); g.readError = String(error); });
+      g.reads.push(sample);
+      // Copies into separate readback buffers are ordered on the same queue.
       if (g.next > 3000) g.next = 0;
       return r;
     };
@@ -370,13 +383,11 @@ async function samplePage(ms) {
   NMS.resetPerformanceStats();
   const startId = B.frameId + 1;
   const g0 = NMS._internals.nodePipeline.world?.stats?.drawn ?? 0;
-  const calls = [];
-  const info = NMS._internals.renderer.info;
-  let polling = true;
-  const poll = () => { if (!polling) return; calls.push(info.render.drawCalls ?? info.render.calls); requestAnimationFrame(poll); };
-  requestAnimationFrame(poll);
+  // Observe the game's callbacks passively. An unthrottled benchmark RAF
+  // was spending CPU on thousands of empty callbacks between presentations.
+  const calls = B.calls = [];
   await new Promise((r) => setTimeout(r, ms));
-  polling = false;
+  B.calls = null;
   const endId = B.frameId - 1;
   const st = NMS.stats();
   const g1 = NMS._internals.nodePipeline.world?.stats?.drawn ?? 0;
@@ -385,16 +396,27 @@ async function samplePage(ms) {
   // presentation interval. Advance both backends for the same extra window.
   const gpuStart = B.frameId + 1;
   B.gpuFrames.clear();
+  B.gpu.reads = [];
+  B.gpu.readError = null;
   B.gpu.enabled = true;
   await new Promise(r => setTimeout(r, Math.min(ms, 2000)));
   B.gpu.enabled = false;
   const gpuEnd = B.frameId - 1;
-  await new Promise((r) => setTimeout(r, 400)); // let timestamp readbacks land
+  await Promise.all(B.gpu.reads);
+  if (B.gpu.readError) throw Error(B.gpu.readError);
+  B.gpu.reads = [];
   const frames = B.frames.filter((f) => f.id >= startId && f.id <= endId);
   const intervals = [];
   for (let i = 1; i < frames.length; i++) intervals.push(frames[i].ts - frames[i - 1].ts);
-  const cpu = frames.map((f) => f.cpu);
-  const timed = Array.from(B.gpuFrames).filter(([id, g]) => id >= gpuStart && id <= gpuEnd && g.sum > 0).map(([, g]) => g);
+  const cpu = [];
+  let busy = 0;
+  for (const f of frames) {
+    busy += f.cpu;
+    if (f.presented) { cpu.push(busy); busy = 0; }
+  }
+  const draws = B.frames.filter(f => f.presented);
+  const timed = draws.filter(f => f.id >= gpuStart && f.id <= gpuEnd)
+    .map(f => B.gpuFrames.get(f.id)).filter(g => g?.sum > 0);
   const gpu = timed.map(g => g.sum);
   const gpuSpan = timed.map(g => (g.last - g.first) / 1e6);
   const passes = timed.map(g => g.passes);
@@ -403,7 +425,8 @@ async function samplePage(ms) {
   for (const k of Object.keys(gpuLabels)) gpuLabels[k] = +(gpuLabels[k] / Math.max(1, gpu.length)).toFixed(3);
   const sections = {};
   for (const f of frames) for (const [k, v] of Object.entries(f.s || {})) sections[k] = (sections[k] || 0) + v;
-  for (const k of Object.keys(sections)) sections[k] = +(sections[k] / Math.max(1, frames.length)).toFixed(3);
+  const submissions = frames.filter(f => f.presented).length;
+  for (const k of Object.keys(sections)) sections[k] = +(sections[k] / Math.max(1, submissions)).toFixed(3);
   const q = (arr, p) => { if (!arr.length) return null; const s = [...arr].sort((a, b) => a - b); return +s[Math.min(s.length - 1, Math.floor(p * s.length))].toFixed(2); };
   const mean = (arr) => arr.length ? +(arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(2) : null;
   // rAF timestamps are shared by all callbacks. Use actual callback starts
@@ -412,9 +435,10 @@ async function samplePage(ms) {
   // GPU span includes copies and gaps between passes, not just shader work.
   const windowStats = (first, last, withGpu) => {
     const interval = [], callbacks = [], gap = [], passMs = [], span = [], separation = [];
-    for (let i = 1; i < B.frames.length; i++) {
-      const f = B.frames[i - 1], next = B.frames[i];
-      if (f.id < first || next.id > last || next.id !== f.id + 1) continue;
+    const records = withGpu ? draws : B.frames;
+    for (let i = 1; i < records.length; i++) {
+      const f = records[i - 1], next = records[i];
+      if (f.id < first || next.id > last) continue;
       if (withGpu) {
         const g = B.gpuFrames.get(f.id);
         if (!(g?.sum > 0) || !(g.last >= g.first)) continue;
@@ -439,13 +463,15 @@ async function samplePage(ms) {
     timestampWindow: windowStats(gpuStart, gpuEnd, true),
     // Frames the game actually submitted (rAFs that rendered the world).
     presentedFps: st.averageFps, low1Fps: st.low1Fps,
+    presented: { frames: st.performanceFrames, p50: st.medianFrameMs, p95: st.p95FrameMs, max: st.maximumFrameMs },
+    pacing: st.renderPacing,
     rafFps: intervals.length ? +(1000 / mean(intervals)).toFixed(1) : null,
     interval: { mean: mean(intervals), p50: q(intervals, 0.5), p95: q(intervals, 0.95), p99: q(intervals, 0.99), max: q(intervals, 1) },
     cpu: { mean: mean(cpu), p50: q(cpu, 0.5), p95: q(cpu, 0.95), max: q(cpu, 1) },
     gpu: gpu.length ? { mean: mean(gpu), p50: q(gpu, 0.5), p95: q(gpu, 0.95), spanMean: mean(gpuSpan), passesPerFrame: mean(passes), frames: gpu.length, byLabel: gpuLabels } : null,
     gpuEmaGL: st.adaptiveGovernor?.gpuEmaMs ?? null,
     threeCalls: mean(calls),
-    worldDrawsPerFrame: endId >= startId ? +((g1 - g0) / (endId - startId + 2)).toFixed(1) : null,
+    worldDrawsPerFrame: st.performanceFrames ? +((g1 - g0) / st.performanceFrames).toFixed(1) : null,
     sections,
     state: st.state, dpr: st.dpr, quality: st.quality, adaptiveStage: st.adaptiveStage,
     tris: st.tris, chunks: st.terrainChunks, pending: st.pending, grass: st.grass, trees: st.trees,
@@ -455,43 +481,47 @@ async function samplePage(ms) {
 async function countPage(frames) {
   const B = window.__bench;
   B.counts = {};
-  const startId = B.frameId;
+  const serial = () => B.presentation() ?? B.frameId;
+  const startId = serial();
   B.counting = true;
-  await new Promise((resolve) => { const tick = () => (B.frameId - startId >= frames ? resolve() : requestAnimationFrame(tick)); requestAnimationFrame(tick); });
+  const until = performance.now() + 30000;
+  await new Promise((resolve, reject) => {
+    const tick = () => {
+      if (serial() - startId >= frames) resolve();
+      else if (performance.now() > until) reject(Error('Timed out counting presented frames'));
+      else setTimeout(tick, 16);
+    };
+    setTimeout(tick, 16);
+  });
   B.counting = false;
-  const n = B.frameId - startId;
+  const n = serial() - startId;
   return Object.fromEntries(Object.entries(B.counts).map(([k, v]) => [k, +(v / n).toFixed(1)]));
 }
 
 async function sampleSustained(ms) {
   const { universe, nodePipeline, camera, nav } = NMS._internals;
-  const intervals = [];
   const bench = window.__bench;
-  let elapsed;
   const firstFrame = bench.frameId + 1;
   bench.setThroughputMode(true);
   try {
     NMS.resetPerformanceStats();
-    let prev = await new Promise(requestAnimationFrame);
-    const start = prev;
-    while (prev - start < ms) {
-      const now = await new Promise(requestAnimationFrame);
-      intervals.push(now - prev);
-      prev = now;
-    }
-    elapsed = prev - start;
+    await new Promise(resolve => setTimeout(resolve, ms));
   } finally {
     bench.setThroughputMode(false);
   }
   const stats = NMS.stats();
+  const cpuFrames = bench.frames.filter(f => f.id >= firstFrame && f.id < bench.frameId);
+  const intervals = cpuFrames.slice(1).map((f, i) => f.ts - cpuFrames[i].ts);
+  const elapsed = cpuFrames.length > 1 ? cpuFrames.at(-1).ts - cpuFrames[0].ts : 0;
   intervals.sort((a, b) => a - b);
-  const result = { fps: stats.averageFps, raf: 1000 * intervals.length / elapsed,
+  const result = { fps: stats.averageFps, raf: elapsed ? 1000 * intervals.length / elapsed : null,
+    presented: { frames: stats.performanceFrames, p50: stats.medianFrameMs, p95: stats.p95FrameMs, max: stats.maximumFrameMs },
+    pacing: stats.renderPacing,
     frames: intervals.length, p95Ms: intervals[Math.floor(intervals.length * 0.95)],
     chunks: stats.terrainChunks, waterChunks: stats.waterChunks, terrainPending: stats.terrainPending,
     waterPending: stats.waterPending, bodies: universe.system.planets.length,
     visibleBodies: universe.system.planets.filter(p => p.group.visible).length };
-  const cpuFrames = bench.frames.filter(f => f.id >= firstFrame && f.id < bench.frameId);
-  result.cpuMs = cpuFrames.reduce((sum, f) => sum + f.cpu, 0) / Math.max(1, cpuFrames.length);
+  result.cpuMs = cpuFrames.reduce((sum, f) => sum + f.cpu, 0) / Math.max(1, cpuFrames.filter(f => f.presented).length);
   result.pose = { hours: NMS.time().hours, position: nav.pos.toArray(), quaternion: camera.quaternion.toArray(),
     planet: nodePipeline.atmospherePass.activePlanet?.name, fov: camera.fov };
   return result;
@@ -737,7 +767,7 @@ async function runBackend(backend) {
       entry.gpuUtil = gpuBusy();
       result.poses[pose] = entry;
       const t = entry.timing;
-      console.log(`${backend.padEnd(6)} ${pose.padEnd(14)} fps ${t.presentedFps} (raf ${t.rafFps})  interval p50 ${t.interval.p50} p95 ${t.interval.p95}  cpu ${t.cpu.mean}  gpu ${t.gpu?.mean ?? t.gpuEmaGL}  draws ${entry.counts.draw ?? 0}+${entry.counts.drawIndexed ?? 0}`);
+      console.log(`${backend.padEnd(6)} ${pose.padEnd(14)} fps ${t.presentedFps} (raf ${t.rafFps})  submitted p50 ${t.presented.p50} p95 ${t.presented.p95}  cpu ${t.cpu.mean}  gpu ${t.gpu?.mean ?? t.gpuEmaGL}  draws ${entry.counts.draw ?? 0}+${entry.counts.drawIndexed ?? 0}`);
     }
   } finally {
     result.errors = [...new Set(errors)].slice(0, 20);
@@ -763,7 +793,7 @@ for (const pose of poses) for (const r of results) {
   const gpu = t.gpu?.mean ?? t.gpuEmaGL;
   const pipes = (c.createRenderPipeline || 0) + (c.createRenderPipelineAsync || 0) + (c.linkProgram || 0);
   const kb = r.backend === 'webgpu' ? (c.writeBufferBytes || 0) / 1024 : ((c.bufferBytes || 0) + (c.uniformBytes || 0)) / 1024;
-  console.log([pose.padEnd(15), r.backend.padEnd(7), String(t.presentedFps).padEnd(6), String(t.rafFps).padEnd(6), String(t.interval.p50).padEnd(6), String(t.interval.p95).padEnd(6),
+  console.log([pose.padEnd(15), r.backend.padEnd(7), String(t.presentedFps).padEnd(6), String(t.rafFps).padEnd(6), String(t.presented.p50).padEnd(6), String(t.presented.p95).padEnd(6),
     String(t.cpu.mean).padEnd(7), String(gpu).padEnd(7), String(t.threeCalls).padEnd(10), String(t.worldDrawsPerFrame).padEnd(11),
     String(pipes).padEnd(10), String(c.createBindGroup || 0).padEnd(11), kb.toFixed(1)].join(' '));
 }
