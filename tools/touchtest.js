@@ -122,18 +122,23 @@ check(Math.abs(q0[0] - q1[0]) + Math.abs(q0[1] - q1[1]) + Math.abs(q0[3] - q1[3]
 
 // -- pinch = fly --------------------------------------------------------------
 await page.evaluate('NMS.teleport(0, 2.2)');
-const p0 = await page.evaluate('NMS.pos()');
-const altBefore = await page.evaluate('NMS.alt()');
+// Wait for altitude to reflect the new pose, then measure the coast after
+// the gesture. Pinch applies finite thrust only while the fingers move.
+const snapshot = () => page.evaluate(() => ({
+  pos: NMS.pos(), speed: NMS._internals.nav.vel.length(), altitude: NMS.alt(),
+}));
+await waitForIdle('pinch fixture', 120000);
 await pinch(CX, CY, 90, 360);
-await sleep(4500);
-const p1 = await page.evaluate('NMS.pos()');
-const d = Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
-check(d > 150, `pinch-out flies forward (moved ${d.toFixed(0)} m)`);
-const altAfter = await page.evaluate('NMS.alt()');
-// A 20 km descent in 4.5 s is unambiguous at any start altitude; the old 4%
-// ratio also scaled with how far the frame rate let the cruise ramp up.
-check(altBefore - altAfter > 20000,
-  `altitude dropped toward planet (${(altBefore / 1000).toFixed(0)} → ${(altAfter / 1000).toFixed(0)} km)`);
+await sleep(300);
+const release = await snapshot();
+await sleep(4200);
+const coast = await snapshot();
+const d = Math.hypot(...coast.pos.map((v, i) => v - release.pos[i]));
+const drop = release.altitude - coast.altitude;
+check(release.speed > 0.1 && Math.abs(release.speed - coast.speed) < 0.01,
+  `pinch-out accelerates and coasts after release (${release.speed.toFixed(2)} → ${coast.speed.toFixed(2)} m/s)`);
+check(d > release.speed && drop > 0.95 * d && drop < 1.05 * d,
+  `pinch-out flies toward the planet (${drop.toFixed(2)} m altitude loss over ${d.toFixed(2)} m)`);
 
 // -- tap a planet = travel ----------------------------------------------------
 await page.evaluate('NMS.teleport(0, 6)');
