@@ -670,6 +670,7 @@ struct TreeSurface {
   cover: f32,         // how closed the wood is where the tree stands
   ht: f32,            // height as a share of the tree's
   upK: f32,           // how far the surface faces the sky, less at the foot of the trunk
+  transmission: f32,
 }
 @diagnostic(off, derivative_uniformity)
 fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, shadowCoord: vec4f, fragCoord: vec2f) -> vec3f {
@@ -738,8 +739,13 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
       reflectedLight.directDiffuse += lit * wrapped * BRDF_Lambert(material.diffuseColor);
       let against = pow(saturate(dot(-geometryViewDir, directLight.direction)), 3.0);
       let through = (0.3 * saturate(0.5 - nl) + 1.5 * against) * mix(0.55, 1.0, upK);
-      reflectedLight.directDiffuse += directLight.color * mix(shade, 1.0, 0.19) * through
+      reflectedLight.directDiffuse += directLight.color * mix(shade, 1.0, 0.19) * through * s.transmission
         * BRDF_Lambert(material.diffuseColor * vec3f(1.34, 1.26, 0.42));
+      if (roughness < 0.95) {
+        let halfDir = normalize(directLight.direction + geometryViewDir);
+        sunSpecular += lit * saturate(nl) * pow(saturate(dot(geometryNormal, halfDir)), 21.0)
+          * (0.95 - roughness) * 0.13;
+      }
     } else {
       // sunlight does not reach the bottom of a crack as it reaches the ridge beside it
       directLight.color *= shade * mix(1.0, occlusion, 0.55);
@@ -1085,7 +1091,7 @@ struct VOut {
     * (0.72 + 0.28 * smoothstep(0.0, 2.2, ht * U.uTreeSize.x * in.vAxisY.w));
   let geometryPosition = -in.vViewPosition;
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
-  let outgoingLight = lightTree(TreeSurface(albedo, normal, 0.96, 1.0, detail.a, in.vThird.w, ht, upK),
+  let outgoingLight = lightTree(TreeSurface(albedo, normal, 0.96, 1.0, detail.a, in.vThird.w, ht, upK, 1.0),
     geometryPosition, geometryViewDir, in.vDirectionalShadowCoord0, fragCoordGL(in.position)) + U.emissive;
   var fragColor = vec4f(treeMist(outgoingLight, in.vFogDepth.y, in.vFogDepth.x), 1.0);
   if (U.fog > 0.5) {
@@ -1190,6 +1196,7 @@ ${struct('FarFloraUniforms', FARFLORA_LAYOUT)}
 @group(2) @binding(5) var barkDetail: texture_2d_array<f32>;
 @group(2) @binding(6) var barkDetailSampler: sampler;
 @group(2) @binding(7) var uDistTerrain: texture_2d<f32>;
+${tier.name === 'near' ? '@group(2) @binding(8) var leafDetail: texture_2d<f32>;' : ''}
 
 fn glslSmoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
   let t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
@@ -1329,18 +1336,42 @@ ${isHorizon ? /* wgsl */`  let r2 = fract(aRand * 7.13);
   // flipped on back faces; bark's are perturbed by its normal map below.
   var normal = normalize(in.vNormal);
   var roughness = 0.96;
+  var transmission = 1.0;
   var occlusion = 1.0;
   let geometryPosition = -in.vViewPosition;
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
   let rA = in.vTreeShading.x - 0.5;
   let rB = fract(in.vTreeShading.x * 13.73) - 0.5;
   if (isLeaf) {
+${tier.name === 'near' ? `    // Derivatives must be taken before the alpha test discards
+    // neighbours at a leaf edge. Fade subpixel and grazing details
+    // before sampling the extra map.
+    let uv = vec2f(2.0 * in.vMapUv.x - 1.0, in.vMapUv.y);
+    let dx = dpdx(uv);
+    let dy = dpdy(uv);
+    let px = dpdx(geometryPosition);
+    let py = dpdy(geometryPosition);
+    let close = 1.0 - smoothstep(8.0, 29.0, length(geometryPosition));
+    let focus = close * (1.0 - smoothstep(0.005, 0.023, max(length(dx), length(dy))));` : ''}
     diffuseColor *= textureSample(mapTex, mapSampler, in.vMapUv);
     diffuseColor *= in.vColor;
     diffuseColor = vec4f(diffuseColor.rgb
       * vec3f(1.0 + rA * 0.14 + rB * 0.12, 1.0 + rB * 0.14, 1.0 - rA * 0.12 + rB * 0.10), diffuseColor.a);
     // Gently lower the foliage cutoff at distance to preserve mipmap crown volume.
     if (diffuseColor.a < U.alphaTest * mix(1.0, 0.72, smoothstep(55.0, 260.0, in.vTreeDist))) { discard; }
+${tier.name === 'near' ? `    // Resolve the fold in the sprig's own frame, including mirrored sides.
+    if (focus > 0.0) {
+      let leaf = textureSampleGrad(leafDetail, mapSampler, uv, dx, dy);
+      let tx = px * dy.y - py * dx.y;
+      let ty = py * dx.x - px * dy.x;
+      let hand = sign(dx.x * dy.y - dx.y * dy.x);
+      let slope = 2.0 * leaf.rg - vec2f(leaf.a);
+      let tilt = tx * (slope.x * inverseSqrt(max(1e-22, dot(tx, tx))))
+               + ty * (slope.y * inverseSqrt(max(1e-22, dot(ty, ty))));
+      normal = normalize(normal + hand * focus * (tilt - normal * dot(tilt, normal)));
+      transmission += focus * (1.52 * leaf.b - leaf.a);
+      roughness -= focus * (0.37 * leaf.a - 0.1 * leaf.b);
+    }` : ''}
   } else {
     let layer = i32(U.uBark.x + 0.5);
     let barkUv = vec2f(-in.vTreeUv.x - 1.0, in.vTreeUv.y);
@@ -1402,7 +1433,7 @@ ${isHorizon ? /* wgsl */`  let r2 = fract(aRand * 7.13);
     normal = normalize(tangent * slope.x + bitangent * slope.y + normal * sqrt(max(1.0 - dot(slope, slope), 0.04)));
   }
   let outgoingLight = lightTree(TreeSurface(diffuseColor.rgb, normal, roughness, occlusion, leafK,
-    in.vTreeStand.y, in.vTreeStand.z, in.vTreeShading.y), geometryPosition, geometryViewDir,
+    in.vTreeStand.y, in.vTreeStand.z, in.vTreeShading.y, transmission), geometryPosition, geometryViewDir,
     in.vDirectionalShadowCoord0, fragCoordGL(in.position)) + totalEmissiveRadiance;
   var fragColor = vec4f(treeMist(outgoingLight, in.vTreeHeight, in.vFogDepth), 1.0);
   if (U.fog > 0.5) {
@@ -1441,6 +1472,7 @@ export function portFarFlora(material, tier, fieldUniforms) {
       },
     },
     map: { get value() { return material.map; } },
+    leafDetail: { get value() { return material.map?.userData.leafDetail; } },
     ...(fieldUniforms || {}),
     uScarCount: { get value() { return scarSpan(uniforms.uDistData?.value); } },
   };
@@ -1467,6 +1499,7 @@ export function portFarFlora(material, tier, fieldUniforms) {
       { binding: 3, uniform: 'uBarkColor', kind: 'array', sampler: { binding: 4 } },
       { binding: 5, uniform: 'uBarkDetail', kind: 'array', sampler: { binding: 6 } },
       { binding: 7, uniform: 'uDistTerrain', kind: '2d', sampleType: 'unfilterable-float', texelData: true },
+      ...(tier.name === 'near' ? [{ binding: 8, uniform: 'leafDetail', kind: '2d' }] : []),
     ],
     phase: 'opaque',
     castShadow: Boolean(tier.shadow),

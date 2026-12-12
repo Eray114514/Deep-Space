@@ -324,10 +324,11 @@ const NEEDLE_TINT = [[226, 250, 200], [240, 250, 178]];
 
 // rasterise shapes into a pixel rectangle of the atlas; later shapes overwrite
 // earlier. Shapes are given in units of the rectangle (0..1 across and up).
-function cellPainter(data, x0, y0, width, CELL, stride = ATLAS_SIZE) {
+function cellPainter(data, x0, y0, width, CELL, stride = ATLAS_SIZE, relief = null) {
   const put = (px, py, r, g, b, alpha = 255) => {
     if (px < 0 || py < 0 || px >= width || py >= CELL) return;
     const i = ((y0 + py) * stride + x0 + px) * 4;
+    if (relief && alpha >= 128) relief[i + 3] = 0; // a stalk may cover an earlier leaf
     if (alpha >= 255 || data[i + 3] === 0) {
       data[i] = r; data[i + 1] = g; data[i + 2] = b;
       if (alpha > data[i + 3]) data[i + 3] = alpha;
@@ -353,7 +354,11 @@ function cellPainter(data, x0, y0, width, CELL, stride = ATLAS_SIZE) {
     },
     // A stalk from a to b (cell units), tapering from w0 to w1 half-width.
     stalk(ax, ay, bx, by, w0, w1, lum, tint = STALK_TINT) {
-      const steps = Math.ceil(Math.hypot(bx - ax, by - ay) * CELL * 2) + 1;
+      const length = Math.hypot(bx - ax, by - ay);
+      const steps = Math.ceil(length * CELL * 2) + 1;
+      const needle = tint !== STALK_TINT && relief;
+      const ca = (bx - ax) / Math.max(length, 1e-6);
+      const sa = (by - ay) / Math.max(length, 1e-6);
       for (let s = 0; s <= steps; s++) {
         const t = s / steps;
         const px = (ax + (bx - ax) * t) * width, py = (ay + (by - ay) * t) * CELL;
@@ -363,8 +368,17 @@ function cellPainter(data, x0, y0, width, CELL, stride = ATLAS_SIZE) {
           const d = Math.hypot(ox + (px - Math.round(px)), oy + (py - Math.round(py)));
           if (d > w + 0.5) continue;
           const a = d <= w - 0.5 ? 255 : Math.round(255 * (w + 0.5 - d));
-          const shade = lum * (0.85 + 0.15 * (1 - d / (w + 0.5)));
-          put(Math.round(px) + ox, Math.round(py) + oy, Math.min(255, shade * tint[0]), Math.min(255, shade * tint[1]), Math.min(255, shade * tint[2]), a);
+          const shade = lum * (0.85 + 0.15 * (1 - d / (w + 0.5))) * (needle ? 0.71 + 0.48 * t : 1);
+          const x = Math.round(px) + ox, y = Math.round(py) + oy;
+          put(x, y, Math.min(255, shade * tint[0]), Math.min(255, shade * tint[1]), Math.min(255, shade * tint[2]), a);
+          if (needle && a >= 128 && x >= 0 && y >= 0 && x < width && y < CELL) {
+            const i = (y * stride + x) * 4;
+            const v = ((y - py) * ca - (x - px) * sa) / (w + 0.5);
+            relief[i] = 128 + (t * 74 - 14) * ca - v * sa * 83;
+            relief[i + 1] = 128 + (t * 74 - 14) * sa + v * ca * 83;
+            relief[i + 2] = 75 + 116 * t;
+            relief[i + 3] = a;
+          }
         }
       }
     },
@@ -385,8 +399,7 @@ function cellPainter(data, x0, y0, width, CELL, stride = ATLAS_SIZE) {
       const veins = 6 + (seed % 4);
       // The midrib bows, the two halves fold in different directions,
       // and the paired lobes emerge at slightly different heights.
-      // Bake this into the shared sprig so all three mesh levels and the
-      // impostor see the same leaf at no additional texture cost.
+      // The albedo and the close-up slopes use exactly the same fold.
       const arc = ((seed % 29) / 28 - 0.5) * 0.19;
       const fold = ((seed % 17) / 16 - 0.5) * 0.33;
       const stagger = (seed % 13) * 0.043;
@@ -420,6 +433,17 @@ function cellPainter(data, x0, y0, width, CELL, stride = ATLAS_SIZE) {
             l *= 1 + sheen;
           }
           put(px, py, Math.min(255, l * (220 + warm * 44)), Math.min(255, l * 250), Math.min(255, l * (219 - warm * 64 + 70 * sheen)), a);
+          if (relief && a >= 128) {
+            // A rolled blade with a raised rib, a drooping tip and shallow
+            // ridges along the secondary veins. Rotate into atlas coordinates.
+            const u = (s - 0.39) * 0.74 + 1.5 * arc + 0.11 * side;
+            const v = sign * (0.23 + 0.19 * d - 0.16 * midrib) + fold + 0.23 * (s - 0.5);
+            const i = (py * stride + px) * 4;
+            relief[i] = 128 + 121 * (u * ca - v * sa);
+            relief[i + 1] = 128 + 121 * (u * sa + v * ca);
+            relief[i + 2] = 185 + 42 * d - 128 * vein - 90 * gloss;
+            relief[i + 3] = a;
+          }
         }
       }
     },
@@ -583,14 +607,18 @@ function paintNeedleSprig(p, rng) {
       const axis = Math.atan2(s.by - s.ay, s.bx - s.ax);
       const n = Math.floor(len * CELL / 0.9);
       for (let i = 0; i < n; i++) {
-        const t = (i + rng()) / n;
+        const u = (i + rng()) / n;
         const sign = i % 2 ? 1 : -1;
         if ((pass === 0) !== (rng() < 0.45)) continue;
+        // Needles gather in alternating sprays. Preserve their number,
+        // but break up the straight, solid edges of an evenly combed shoot.
+        const phase = u * len * 125 + sign * 1.5 + axis;
+        const t = u + Math.sin(phase) * Math.min(0.008 / len, u, 1 - u);
         const x = s.ax + (s.bx - s.ax) * t, y = s.ay + (s.by - s.ay) * t;
-        const a = axis + sign * (NEEDLE_ANGLE + (rng() - 0.5) * 0.35);
-        const nl = (s.main ? 0.095 : 0.08) * (1 - 0.4 * t) * (0.8 + rng() * 0.4);
+        const a = axis + sign * (NEEDLE_ANGLE + (rng() - 0.5) * 0.35 + 0.21 * Math.sin(phase));
+        const nl = (s.main ? 0.095 : 0.08) * (1 - 0.4 * t) * (0.8 + rng() * 0.4) * (1 - 0.24 * Math.cos(phase));
         const lum = pass === 0 ? 0.56 + rng() * 0.18 : 0.78 + rng() * 0.24;
-        p.stalk(x, y, x + Math.cos(a) * nl, y + Math.sin(a) * nl, 0.006, 0.0026, lum, NEEDLE_TINT[rng() < 0.7 ? 0 : 1]);
+        p.stalk(x, y, x + Math.cos(a) * nl, y + Math.sin(a) * nl, 0.006, 0.001, lum, NEEDLE_TINT[rng() < 0.7 ? 0 : 1]);
       }
     }
   };
@@ -644,11 +672,33 @@ function paintImpostor(painter, entry, seed, side) {
 // A sprig is the picture of a kind of leaf, not of a planet: each style is
 // painted once a session and copied into every atlas that wants it.
 const sprigs = new Map();
+// Store premultiplied slopes and transmission. Empty pixels contribute
+// zero even after filtering into coarse mips. Only the right half of the
+// colour atlas contains sprigs, and folds need half its linear resolution.
+function leafDetail(source) {
+  const result = new Uint8Array(CELL * CELL);
+  for (let y = 0; y < CELL; y += 2) for (let x = 0; x < CELL; x += 2) {
+    let r = 0, g = 0, b = 0, a = 0;
+    for (let k = 0; k < 4; k++) {
+      const i = ((y + (k >> 1)) * CELL + x + (k & 1)) * 4;
+      const w = source[i + 3];
+      r += source[i] * w; g += source[i + 1] * w; b += source[i + 2] * w; a += w;
+    }
+    const j = y * CELL + 2 * x;
+    result[j] = Math.round(r / 1020);
+    result[j + 1] = Math.round(g / 1020);
+    result[j + 2] = Math.round(b / 1020);
+    result[j + 3] = Math.round(a / 4);
+  }
+  return result;
+}
+
 function sprigPicture(style) {
   let picture = sprigs.get(style);
   if (!picture) {
     const data = new Uint8Array(CELL * CELL * 4);
-    const painter = cellPainter(data, 0, 0, CELL, CELL, CELL);
+    const relief = new Uint8ClampedArray(data.length);
+    const painter = cellPainter(data, 0, 0, CELL, CELL, CELL, relief);
     const rng = makeRng('sprig-v2:' + style);
     if (style === 'needle') paintNeedleSprig(painter, rng);
     else if (style === 'frond') paintFrondSprig(painter, rng);
@@ -662,7 +712,7 @@ function sprigPicture(style) {
       if (data[i + 3] < 102) continue;
       sum[0] += toLinear(data[i]); sum[1] += toLinear(data[i + 1]); sum[2] += toLinear(data[i + 2]); n++;
     }
-    picture = { data, mean: [...sum.map((v) => v / Math.max(1, n)), n / (CELL * CELL)] };
+    picture = { data, detail: leafDetail(relief), mean: [...sum.map((v) => v / Math.max(1, n)), n / (CELL * CELL)] };
     sprigs.set(style, picture);
   }
   return picture;
@@ -674,6 +724,12 @@ export function createTreeAtlas(seedInt) {
   const data = new Uint8Array(ATLAS_SIZE * ATLAS_SIZE * 4);
   paintShrubBark(data, seedInt);
   const texture = new THREE.DataTexture(data, ATLAS_SIZE, ATLAS_SIZE, THREE.RGBAFormat);
+  const detail = new THREE.DataTexture(new Uint8Array(HALF * ATLAS_SIZE), HALF / 2, ATLAS_SIZE / 2);
+  detail.minFilter = THREE.LinearMipmapLinearFilter;
+  detail.magFilter = THREE.LinearFilter;
+  detail.generateMipmaps = true;
+  texture.userData.leafDetail = detail;
+  texture.addEventListener('dispose', () => detail.dispose());
   // per sprig cell: mean linear colour of its opaque texels, and the share that is opaque
   texture.userData.cellMean = [];
   texture.userData.seed = seedInt;
@@ -694,6 +750,14 @@ export function paintSprig(atlas, cell, style) {
   const data = atlas.image.data;
   const x0 = HALF + (cell % 2) * CELL, y0 = Math.floor(cell / 2) * CELL;
   for (let y = 0; y < CELL; y++) data.set(picture.data.subarray(y * CELL * 4, (y + 1) * CELL * 4), ((y0 + y) * ATLAS_SIZE + x0) * 4);
+  const detail = atlas.userData.leafDetail;
+  const size = CELL / 2;
+  const left = (cell % 2) * size, top = Math.floor(cell / 2) * size;
+  for (let y = 0; y < size; y++) {
+    const row = picture.detail.subarray(y * size * 4, (y + 1) * size * 4);
+    detail.image.data.set(row, ((top + y) * detail.image.width + left) * 4);
+  }
+  detail.needsUpdate = true;
   atlas.userData.cellMean[cell] = picture.mean;
   atlas.needsUpdate = true;
 }
