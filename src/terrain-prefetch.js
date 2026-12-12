@@ -1,6 +1,13 @@
 // Speculation only. The scheduler still selects and commits every node on
 // the main thread in priority order, even when a worker misses its deadline.
 const capacity = 128;
+
+// Match the foreground builder's critical path. A tile that used to block a
+// split can be quite far behind the ship a few frames later.
+export function blocksGround(node) {
+  return node.lod.focused && !node.lod.startupPriority
+    && node.urgentFrame != null && node.urgentFrame === node.lod._frame;
+}
 export class TerrainPrefetch {
   constructor({ spawn, threads } = {}) {
     this.spawn = spawn ?? (typeof Worker === 'undefined' ? null : url => new Worker(url, { type: 'module' }));
@@ -27,9 +34,8 @@ export class TerrainPrefetch {
       clearTimeout(this.timeout);
       this.timeout = null;
     }
-    if (this.jobs.size >= capacity) return;
     try {
-      for (let i = 0; i < this.limit && this.jobs.size < capacity; i++) {
+      for (let i = 0; i < this.limit; i++) {
         let slot = this.slots[i];
         if (slot?.busy) continue;
         // The foreground builder prioritizes land. Let one sampler work
@@ -40,11 +46,29 @@ export class TerrainPrefetch {
           const p = node.lod.planet;
           const field = p.depthField || p;
           if (!field.createTerrainSnapshot || !p.gridCellsAtLevel || (p.depthField && !p.bakeDepth)) continue;
-          const cost = Number(!!p.depthField !== (i === 0)) * 1000
-            + node.level + Math.min(100, node.lod.nodeDistance(node) / node.size);
+          const urgent = blocksGround(node);
+          if (!urgent && this.jobs.size >= capacity) continue;
+          const sibling = current?.parent && node.parent === current.parent;
+          const distance = Math.min(100, node.lod.nodeDistance(node) / node.size);
+          const cost = urgent
+            ? -1e6 + node.level * 1000 - (sibling ? 400 : 0) + distance
+            : Number(!!p.depthField !== (this.limit > 1 && i === 0)) * 1000
+              + node.level + distance - (sibling ? 200 : 0);
           if (cost < score) { next = node; score = cost; }
         }
         if (!next) return;
+        // A descent can fill the cache with broad horizon samples before
+        // the next set of children even exists. Reclaim only a completed,
+        // non-blocking result, never a busy worker or a live dependency.
+        if (this.jobs.size >= capacity) {
+          for (const [node, job] of this.jobs) {
+            if (job.values && !blocksGround(node)) {
+              this.jobs.delete(node);
+              break;
+            }
+          }
+          if (this.jobs.size >= capacity) return;
+        }
         if (!slot) {
           const url = new URL('./terrain-grid-worker.js', import.meta.url);
           url.search = new URL(import.meta.url).search;
@@ -58,7 +82,8 @@ export class TerrainPrefetch {
             slot.busy = null;
             if (!job || this.jobs.get(job.node) !== job) return;
             if (!(data?.heights instanceof Float64Array) || data.heights.length !== job.length
-              || (job.lowland && (!(data.lowland instanceof Float32Array) || data.lowland.length !== job.length))) {
+              || (job.lowland && (!(data.lowland instanceof Float32Array) || data.lowland.length !== job.length))
+              || (job.extra && (!(data.extra instanceof Float32Array) || data.extra.length !== job.length * 4))) {
               return this.stop(true);
             }
             job.values = data;
@@ -69,9 +94,11 @@ export class TerrainPrefetch {
         const field = p.depthField || p;
         const cells = p.gridCellsAtLevel(level);
         const depth = !!p.depthField;
-        const snapshot = slot.field?.deref() === field ? null : field.createTerrainSnapshot();
+        const snapshot = slot.field?.deref() === field ? null
+          : field.createGridSnapshot?.() ?? field.createTerrainSnapshot();
         slot.field = new WeakRef(field);
-        slot.busy = { node: next, length: (cells + 1) ** 2, lowland: !!field.lowlandAmp && !depth };
+        slot.busy = { node: next, length: (cells + 1) ** 2, lowland: !!field.lowlandAmp && !depth,
+          extra: !!field.pal && !!field.createGridSnapshot && !depth };
         this.jobs.set(next, slot.busy);
         slot.worker.postMessage({ snapshot, cells, face, u0, v0, u1, v1, depth,
           frequency: depth ? field.fullMaxFreq : p.freqAtLevel(level) });

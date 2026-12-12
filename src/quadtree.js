@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { cubeFaces as FACE_FN } from './terrain-grid.js';
-import { TerrainPrefetch } from './terrain-prefetch.js';
+import { blocksGround, TerrainPrefetch } from './terrain-prefetch.js';
 
 export let GRID_CELLS = 24;            // quads per chunk edge
 export function setGridCells(n) { GRID_CELLS = n; }   // quality presets
@@ -347,10 +347,8 @@ export function flushChunkQueue(budgetMs = 7) {
         // one wins the spatial priority race, finish its three siblings before
         // sampling another activation set; otherwise the queue can contain
         // dozens of isolated, unusable children while the centre stays coarse.
-        const isUrgent = e.lod.focused && !e.lod.startupPriority
-          && e.urgentFrame === e.lod._frame;
         let prio;
-        if (isUrgent) {
+        if (blocksGround(e)) {
           // Chunks on the active critical path blocking the camera's ground
           // column preempt distant horizon chunks and water shells. Build
           // coarser blockers first so 2:1 balance and cross-face barriers
@@ -1435,6 +1433,7 @@ export class ChunkedLOD {
     const batchMask = 15;
     const grid = prefetch.take(node);
     const samples = grid?.heights;
+    if (aExtra && grid?.extra) aExtra.set(grid.extra);
     const material = p.lowlandAmp && aMat && !samples ? { lowland: 0 } : null;
     const borders = this.boundaries && (p.pal || p.hAmp > 2)
       ? boundarySamples(this.boundaries, node, N, maxFreq) : null;
@@ -1470,7 +1469,7 @@ export class ChunkedLOD {
         positions[idx * 3 + 1] = _dirV.y * r;
         positions[idx * 3 + 2] = _dirV.z * r;
         if (aSurfaceHeight) aSurfaceHeight[idx * 2] = h;
-        if (aExtra) {
+        if (aExtra && !grid?.extra) {
           p.extrasAt(_dirV, h, maxFreq, _ex);
           aExtra[idx * 4] = _ex.x; aExtra[idx * 4 + 1] = _ex.y;
           aExtra[idx * 4 + 2] = _ex.z; aExtra[idx * 4 + 3] = _ex.w;

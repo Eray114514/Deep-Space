@@ -107,16 +107,24 @@ for (const type of Object.keys(TYPES)) {
     formation: { tectonicActivity:.7, volcanicActivity:.6, impactRate:.8, erosion:.4, waterInventory:.5 } });
   const snapshot = planet.createTerrainSnapshot();
   const field = TerrainHeightField.fromSnapshot(structuredClone(snapshot));
+  const gridField = TerrainHeightField.fromSnapshot(structuredClone(planet.createGridSnapshot()));
+  const mask = new THREE.Vector4();
   for (let face = 0; face < 6; face++) {
     for (const depth of [false, true]) {
       const frequency = depth ? planet.fullMaxFreq : planet.freqAtLevel(6);
-      const { heights, lowland } = sampleGrid(field, { face, depth, frequency, cells: 16,
+      const { heights, lowland, extra } = sampleGrid(gridField, { face, depth, frequency, cells: 16,
         u0: -0.75, v0: 0.125, u1: -0.5, v1: 0.375 });
       assert.equal(!!lowland, !!planet.lowlandAmp && !depth);
+      assert.equal(!!extra, !depth);
       for (let j = 0; j <= 16; j++) for (let i = 0; i <= 16; i++) {
         const dir = cubeFaces[face](-0.75 + i / 64, 0.125 + j / 64, new THREE.Vector3()).normalize();
         const h = planet.height(dir, frequency);
         assert.equal(heights[j * 17 + i], depth ? planet.seaLevel - h : h);
+        if (extra) {
+          planet.extrasAt(dir, h, frequency, mask);
+          const offset = (j * 17 + i) * 4;
+          for (let c = 0; c < 4; c++) assert.equal(extra[offset + c], Math.fround(mask.getComponent(c)));
+        }
         if (lowland) {
           const bank = h - Math.max(planet.landDatum, planet.seaLevel);
           const expected = bank > 0 && bank < 1800 ? planet.lowlandShape(dir, frequency) : 0;
@@ -172,4 +180,40 @@ assert.equal(pool.jobs.size, 0);
 assert.ok(workers.every(worker => worker.closed));
 pool.pump(first);
 assert.equal(pool.slots.length, 0);
+
+// A full horizon cache must not lock out the next split during a descent.
+const sampler = { postMessage() {}, terminate() {} };
+const flight = new TerrainPrefetch({ threads: 3, spawn: () => sampler });
+const land = makeTree('land');
+land._frame = 7;
+const horizon = Array.from({ length: 160 }, () => ({ lod: land, size: 12, level: 4 }));
+for (let i = 0; i < horizon.length; i++) {
+  flight.pump(horizon);
+  if (!flight.slots[0].busy) break;
+  sampler.onmessage({ data });
+}
+const full = flight.jobs.size;
+assert.ok(full > 1 && full < horizon.length);
+const parent = {};
+const active = { lod: land, parent, level: 10, size: 6, urgentFrame: 7 };
+const sibling = { ...active };
+const peer = { ...active, parent: {} };
+const blocker = { ...peer, level: 9 };
+const queue = [...horizon, active, peer, sibling, blocker];
+horizon[0].urgentFrame = 7;
+horizon[1].urgentFrame = 6;
+flight.pump(queue, active);
+assert.equal(flight.slots[0].busy.node, blocker);
+assert.equal(flight.jobs.size, full);
+assert.ok(flight.jobs.has(horizon[0]));
+assert.ok(!flight.jobs.has(horizon[1]));
+sampler.onmessage({ data });
+flight.pump(queue, active);
+assert.equal(flight.slots[0].busy.node, sibling);
+sampler.onmessage({ data });
+land._frame++;
+flight.pump(queue, active);
+assert.equal(flight.slots[0].busy, null);
+assert.equal(flight.take(sibling), data);
+flight.stop();
 console.log(`PASS: exact terrain snapshot/oracle (${heights} heights, all 8 planet types and 6 cutoffs; ${blends} blend cases), independent ownership and bounded crater cache.`);
