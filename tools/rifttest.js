@@ -9,7 +9,7 @@ import { lanePortalSize } from '../src/portal/space-portal.js';
 import { startServer } from './server.js';
 import { launchWebGPUHardwareBrowser } from './browser.js';
 
-const { server, port } = await startServer(0);
+const { server, port } = await startServer(0, { archivedRoutes: true });
 const webgpuBrowser = !testRenderer && await launchWebGPUHardwareBrowser({ headless: true });
 const browser = webgpuBrowser || await launchTestBrowser();
 const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });

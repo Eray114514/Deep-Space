@@ -70,12 +70,8 @@ try {
       await page.locator(`#sm-systemGlyph [data-glyph-index="${target.glyphIndex}"]`).click({ force: true });
       await page.waitForFunction(() => document.querySelector('#sm-planetLeft')?.classList.contains('active'));
       await page.locator('#sm-routeAction').click();
-      await page.waitForFunction(() => !document.querySelector('#route-choice')?.classList.contains('hidden'),
-        null, { timeout: 60000 });
-      await page.screenshot({ path: `${out}/${item.key}-route-choice.png` });
-      const preparation = await page.evaluate(() => NMS.warpPreparationState());
-      await page.locator('#route-warp-btn').click();
       await page.waitForFunction(() => NMS.state === 'warp', null, { timeout: 15000 });
+      const preparation = await page.evaluate(() => NMS.warpPreparationState());
       await page.waitForFunction((systemId) => NMS.system().id === systemId
         && NMS.state === 'space' && !document.body.classList.contains('travel-cinematic'),
       item.systemId, { timeout: 180000 });

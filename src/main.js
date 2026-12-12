@@ -73,6 +73,7 @@ import { StarMap } from './starmap.js';
 import './walkdial.js';
 import { SpacePortal, lanePortalProfile, lanePortalSize } from './portal/space-portal.js';
 import { WarpConduit } from './warp-conduit.js';
+import { manualCrossing } from './portal/navigation.js';
 import { PortalView } from './portal/portal-view.js';
 import { SurfaceWeapons, SURFACE_WEAPONS, isSoftwareWebGL } from './surface-weapons.js';
 import { SurveyUnits } from './surface/robots.js';
@@ -2009,7 +2010,7 @@ function cancelPulseBurst() {
 // before the jump and charges it (see transit.js), released in
 // releasePulseCharge(). Debug/test callers pass hold=false for a plain tap.
 function triggerPulse({ hold = false } = {}) {
-  if (state !== 'space' || paused || riftRoute) return false;
+  if (state !== 'space' || paused || pendingRoute || riftRoute) return false;
   // Chaining is allowed once the previous jump has landed; its release keeps
   // playing as an echo so the new charge picks up from the current visuals.
   if (pulseBurst && pulseBurst.elapsed < PULSE_TIMING.retrigger) return false;
@@ -2267,6 +2268,12 @@ renderer.domElement.addEventListener('pointerdown', () => {
 window.addEventListener('keydown', (e) => {
   unlockAudio();
   if (arrival || fleet.isOpen) return;
+  if (pendingRoute && !manualCrossing) {
+    // Don't admit another command while the destination is being built.
+    e.preventDefault();
+    if (e.code === 'Escape' && !e.repeat) clearPendingRoute();
+    return;
+  }
   if (e.code === 'KeyM' || e.code === 'Tab') {
     e.preventDefault();
     if (departure) return;
@@ -2719,7 +2726,7 @@ function clearFlightInput() {
 }
 
 function openStarMap() {
-  if (departure || !starMap || starMap.isOpen || paused || riftRoute?.arrived || ['warp', 'landing', 'takeoff', 'flyto', 'skydive'].includes(state)) return;
+  if (pendingRoute || departure || !starMap || starMap.isOpen || paused || riftRoute?.arrived || ['warp', 'landing', 'takeoff', 'flyto', 'skydive'].includes(state)) return;
   if (riftRoute) cancelRiftRoute();
   cancelTimeWarp();
   clearFlightInput();
@@ -3259,7 +3266,7 @@ function enterHighHover(planet, minClearance = 92) {
 // - Above the landing band L arrests flight at the pilot's chosen altitude.
 //   Shift+L (also in the pause menu) requests that same hover over a low pad.
 function tryLand({ hover = false } = {}) {
-  if (state !== 'space' || paused || starMap?.isOpen || pulseBurst || riftRoute) return;
+  if (state !== 'space' || paused || pendingRoute || starMap?.isOpen || pulseBurst || riftRoute) return;
   const port = universe.system?.homePort;
   const guidance = dockGuidance(port,nav,shipView);
   if (guidance !== null) {
@@ -3888,9 +3895,14 @@ function setPendingRoute(star, bodyId = null) {
   pendingRoute.label = label;
   spaceCtl.enabled = false;
   ui.setCrosshair(false);
-  ui.showRouteChoice(true, label);
-  ui.setHint('航线已锁定 · 选择恒星跃迁或弦界航道', true);
   prepareWarpDestination(pendingRoute);
+  if (manualCrossing) {
+    ui.showRouteChoice(true, label);
+    ui.setHint('航线已锁定 · 选择恒星跃迁或弦界航道', true);
+    return;
+  }
+  ui.setHint('正在同步目的地 · 恒星跃迁', true);
+  beginSelectedWarp();
 }
 
 function clearPreparedWaterWarmMesh() {
@@ -4538,10 +4550,7 @@ function prepareWarpDestination(route) {
         void prewarmPreparedWater(targetBody, token, route, prepared);
       };
       setTimeout(scheduleWaterWarm, 0);
-      // An immediate Warp click is accepted as a queued launch while the route
-      // screen constructs the selected body. Never move that synchronous
-      // constructor into live starflow: a complex ocean/cloud planet can cost
-      // hundreds of milliseconds even though unrelated bodies stay deferred.
+      // Keep synchronous construction out of the stellar flight sequence.
       if (route.warpRequested) scheduleQueuedWarpLaunch(route, token, prepared);
       return;
     }
@@ -4795,6 +4804,7 @@ function clearPendingRoute(restoreInput = true, keepPreparedWarp = false) {
   ui.showRouteChoice(false);
   ui.setDestinationMarker({ show: false });
   if (hadRoute && restoreInput && state === 'space') {
+    ui.setHint(spaceControlHint(), false);
     spaceCtl.enabled = true;
     ui.setCrosshair(true);
     requestGameplayPointerLock();
@@ -4807,7 +4817,7 @@ function beginSelectedWarp() {
   route.warpRequested = true;
   if (warpPreparedSystem?.star.id === route.star.id && route.bodyId
       && !warpPreparedSystem.built && !warpPreparedSystem.bodyById.has(route.bodyId)) {
-    ui.setWarpPreparing(true);
+    if (manualCrossing) ui.setWarpPreparing(true);
     scheduleQueuedWarpLaunch(route, warpPreparationToken, warpPreparedSystem);
     return;
   }
@@ -4858,7 +4868,7 @@ function cancelRiftRoute(message = '弦界航道已取消') {
 }
 
 function beginSelectedRift() {
-  if (!pendingRoute || state !== 'space' || riftRoute) return;
+  if (!manualCrossing || !pendingRoute || state !== 'space' || riftRoute) return;
   // The route can be chosen entirely through DOM buttons, without ever
   // touching the flight canvas or keyboard. Unlock inside this trusted click
   // path so both the opening tear and post-crossing seal are always audible.
@@ -5481,8 +5491,8 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
     } else {
       destination = universe.setSystem(star, true, { fadeInPlanets: false, deferRoots: true });
     }
-    // Route-choice idle time normally builds the selected body. A very fast
-    // confirmation can still arrive first; build only the target body.
+    // The queued launch prepares this body. Direct debugging jumps can
+    // bypass the queue, so build just the missing target in that case.
     if (preferBodyId && !destination.bodyById.has(preferBodyId) && typeof destination.buildBody === 'function') {
       destination.buildBody(preferBodyId, { deferRoots: true });
     } else {

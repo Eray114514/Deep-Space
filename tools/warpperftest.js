@@ -58,15 +58,6 @@ try {
   }, target.starId);
   await page.locator(`#sm-systemGlyph [data-glyph-index="${target.bodyIndex}"]`).click({ force: true });
   await page.waitForFunction(() => document.querySelector('#sm-planetLeft')?.classList.contains('active'));
-  await page.evaluate(() => NMS._internals.starMap.warpToSelection());
-  await page.waitForFunction(() => !document.getElementById('route-choice').classList.contains('hidden'), null,
-    { timeout: 60000 });
-  await page.waitForFunction(() => {
-    const state = NMS.warpPreparationState();
-    return state.targetReady && state.lodReady && state.waterReady;
-  }, null, { timeout: 30000 });
-
-  const preparation = await page.evaluate('NMS.warpPreparationState()');
   await page.evaluate(({ starId, bodyId }) => {
     const phases = {
       routeClick: [],
@@ -140,7 +131,9 @@ try {
     requestAnimationFrame(sample);
   }, target);
 
-  await page.evaluate(() => NMS.beginPreparedWarp());
+  await page.locator('#sm-routeAction').click();
+  await page.waitForFunction(() => NMS.state === 'warp');
+  const preparation = await page.evaluate('NMS.warpPreparationState()');
   await page.waitForFunction(() => window.__warpPerf, null, { timeout: 40000 });
 
   const result = await page.evaluate((bodyId) => {

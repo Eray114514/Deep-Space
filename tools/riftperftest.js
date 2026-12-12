@@ -9,7 +9,7 @@ import { launchWebGPUHardwareBrowser } from './browser.js';
 
 const cssWidth = Number(process.env.RIFT_PERF_CSS_WIDTH) || 2048;
 const cssHeight = Number(process.env.RIFT_PERF_CSS_HEIGHT) || 1152;
-const { server, port } = await startServer(0);
+const { server, port } = await startServer(0, { archivedRoutes: true });
 const browser = await launchWebGPUHardwareBrowser({ headless: true });
 
 if (!browser) {

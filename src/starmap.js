@@ -419,7 +419,7 @@ export class StarMap {
               <div class="detailRow"><span>水</span><span id="sm-detailWater">—</span></div>
             </div>
             <div class="routeActionWrap">
-              <button id="sm-routeAction" type="button" aria-label="为当前星球设定航线">
+              <button id="sm-routeAction" type="button" aria-label="导航至当前星球">
                 <span class="routeIcon" aria-hidden="true">
                   <svg viewBox="0 0 32 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                     <circle cx="5" cy="18" r="2.5" stroke="currentColor" stroke-width="1.6"/>
@@ -428,7 +428,7 @@ export class StarMap {
                     <path d="M20.7 6.9H24.8V11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
                   </svg>
                 </span>
-                <span class="routeActionLabel">设定航线</span>
+                <span class="routeActionLabel">导航</span>
                 <kbd class="routeKey">X</kbd>
               </button>
             </div>
@@ -871,7 +871,7 @@ export class StarMap {
 
   updateHints() {
     const hints = this.mode === 'system'
-      ? [['设定航线', 'X'], ['显示位置', 'V'], ['重置视角', 'Q'], ['返回银河', 'Esc']]
+      ? [[this.selectedStar?.id === this.getUniverse().system.star.id ? '自动导航' : '恒星跃迁', 'X'], ['显示位置', 'V'], ['重置视角', 'Q'], ['返回银河', 'Esc']]
       : [['点击恒星', 'LMB'], ['拖动星图', 'LMB'], ['滚轮缩放', '↕'], ['重置视野', 'Q'], ['返回', 'Esc']];
     this.els.controls.innerHTML = hints
       .map(([label, key]) => `<span class="hint">${label} <b class="key">${key}</b></span>`)
@@ -1529,8 +1529,9 @@ export class StarMap {
     label.textContent = !hasTarget ? '选择目标星球'
       : this.getState() !== 'space' ? '需返回飞船'
         : this.selectedPlanet.type === 'blackHole'
-          ? isCurrent ? '前往安全观测距离' : '设定黑洞跃迁航线'
-          : isCurrent ? '自动导航至目标轨道' : '设定航线至目标轨道';
+          ? isCurrent ? '前往安全观测距离' : '跃迁至黑洞观测点'
+          : isCurrent ? '自动导航至目标轨道' : '恒星跃迁至目标轨道';
+    this.els.routeAction.setAttribute('aria-label', label.textContent);
   }
 
   warpToSelection() {

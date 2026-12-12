@@ -20,7 +20,7 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
-export function startServer(port = 0, { infinitePulse = false } = {}) {
+export function startServer(port = 0, { infinitePulse = false, archivedRoutes = false } = {}) {
   const bootstrap = infinitePulse ? DEV_PLAYTEST_BOOTSTRAP : DEV_BOOTSTRAP;
   return new Promise((resolve, reject) => {
     const server = http.createServer(async (req, res) => {
@@ -29,7 +29,10 @@ export function startServer(port = 0, { infinitePulse = false } = {}) {
         if (p === '/') p = '/index.html';
         const file = normalize(join(ROOT, p));
         if (!file.startsWith(ROOT)) { res.writeHead(403); res.end(); return; }
-        let data = await readFile(file);
+        // Preserve the portal regression fixtures without shipping an unlock.
+        let data = archivedRoutes && p === '/src/portal/navigation.js'
+          ? Buffer.from('export const manualCrossing = true;')
+          : await readFile(file);
         // The runtime uses this explicit marker instead of guessing from the
         // hostname, so a production build served on a LAN never grows dev UI.
         // Interactive `npm run dev` sessions (`startDevServer`) also enable

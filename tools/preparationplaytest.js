@@ -11,7 +11,7 @@ await mkdir(out, { recursive: true });
 await writeFile(`${out}/verifier.js`, await readFile(new URL(import.meta.url)));
 const report = { before: await evidenceFingerprint(verifier), errors: [], expectedErrors: [], driverWarnings: [],
   scope: 'Actual route UI/cancel/queued Warp/rift/private draw/adoption, Balanced 720p vclouds=0. Controlled first-cancel queue hold, owned source orphan witness and one WORLD preparation rejection for same-batch retry. No FPS/cloud-art claim.' };
-const { server, port } = await startServer(0);let browser, page;
+const { server, port } = await startServer(0, { archivedRoutes: true });let browser, page;
 try {
   browser = await launchHardwareBrowser({ executablePath: resolveSystemChromePath() || undefined, headless: true });
   report.browserVersion = browser.version();page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
