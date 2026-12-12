@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { plantSeed, randomLane, swardScale } from './surface-cells.js';
 import { excludedRoot } from './plant-footprints.js';
+import { publishScanBatch } from './scan-batch.js';
 import { COVER_WAVES } from '../terrain-detail-frame.js';
 
 const TILE = 4, RES = 128, ROW = 5, SIZE = RES * ROW, PERIOD = TILE * ROW;
@@ -142,7 +143,6 @@ export class WoodlandFloor {
       if (!geometry) continue;
       const mesh = new THREE.InstancedMesh(geometry, asset.material, 1536);
       mesh.name = 'litter:' + asset.id;
-      mesh.userData.vegetationKind = 'stone';
       mesh.frustumCulled = false;
       mesh.receiveShadow = true;
       mesh.count = 0;
@@ -280,15 +280,7 @@ export class WoodlandFloor {
       if (refresh) tile.sampledAt = now;
       this.drawTile(tile, camera, lod, refresh);
     }
-    for (const { mesh } of this.batches.values()) {
-      mesh.visible = mesh.count > 0;
-      if (!mesh.visible) continue;
-      for (const a of [mesh.instanceMatrix, mesh.instanceColor]) {
-        a.clearUpdateRanges();
-        a.addUpdateRange(0, mesh.count * a.itemSize);
-        a.needsUpdate = true;
-      }
-    }
+    for (const { mesh } of this.batches.values()) publishScanBatch(mesh, 'stone');
   }
 
   drawTile(tile, camera, lod, refresh) {
