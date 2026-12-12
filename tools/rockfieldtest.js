@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { canonicalHomeBody } from './canonical-planet-fixture.js';
 import { Planet } from '../src/planet.js';
-import { RockField } from '../src/rock-field.js';
+import { RockField, rockGrowth } from '../src/rock-field.js';
 import { createRockProducer, rockSnapshot } from '../src/rock-stream.js';
 import { discover } from '../src/vegetation/surface-cells.js';
 import { updatePlantFootprints } from '../src/vegetation/plant-footprints.js';
@@ -117,6 +117,18 @@ flight.stopWorker();
 for (const tier of flight.tiers) {
   flight.schedule(tier, up);
   assert.equal(tier.queue.length, tier.wanted.size, 'worker failure must restore every missing cell');
+}
+
+// A 26 m descent step used to skip the whole fade of an 80 m stone.
+assert.ok(rockGrowth(111, 1, true, 110, 16) > 0.02, 'litter must begin fading before the old cutoff');
+assert.equal(rockGrowth(85, 1, true, 110, 16), 1);
+for (const flat of [true, false]) {
+  const reach = 80 / (flat ? 110 : 300);
+  const growth = d => rockGrowth(d, reach, flat, 110);
+  assert.equal(growth(110), 0);
+  assert.ok(growth(86) > 0.02 && growth(86) < 1);
+  assert.equal(growth(60), 1);
+  for (let d = 0; d < 110; d++) assert.ok(growth(d) >= growth(d + 1));
 }
 
 // walking

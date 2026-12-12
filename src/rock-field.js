@@ -78,6 +78,16 @@ const _m = new THREE.Matrix4(), _s = new THREE.Vector3();
 const _colour = new THREE.Color();
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
+// During a steep approach the camera can cross a small stone's entire
+// fade band in one frame. Extend only the outer edge so the full-size
+// distance and walk collision stay fixed. Limit extra subpixel debris.
+export function rockGrowth(distance, reach, flat, radius, padding = 0) {
+  const rim = Math.min(radius, reach * (flat ? SEEN_FLAT : SEEN));
+  const full = rim * 0.78;
+  const outer = Math.min(radius + padding, Math.max(rim, full + Math.min(42, rim * 0.78)));
+  return 1 - smooth(full, outer, distance);
+}
+
 function directory() {
   const choice = new URLSearchParams(globalThis.location?.search ?? '').get('rocks');
   if (choice === '0') return null;
@@ -127,6 +137,7 @@ export class RockField {
     this.assets = [];            // loaded rocks of this planet's set
     this.meshes = [];
     this.tiers = TIERS.map((tier) => ({ ...tier, radius: tier.radius * reach,
+      padding: tier.litter ? tier.cell : 0,
       cells: new Map(), queue: [], centre: null, pending: new Map(), local: [], wanted: new Set() }));
     this.origin = new THREE.Vector3();
     this.assigned = new THREE.Vector3(Infinity, 0, 0);
@@ -373,7 +384,7 @@ export class RockField {
     // the next discovery, plus a strip in the direction of travel.
     const offset = lead * 0.5;
     _centre.copy(up).addScaledVector(this.drift, offset / (Math.max(1, speed) * p.R)).normalize();
-    const cells = discover(_centre, p, tier.cell, tier.radius + offset + stride, false);
+    const cells = discover(_centre, p, tier.cell, tier.radius + tier.padding + offset + stride, false);
     const keep = tier.wanted;
     keep.clear();
     tier.queue.length = 0;
@@ -451,8 +462,7 @@ export class RockField {
           const distance = rock.root.distanceTo(camLocal);
           // A rock is drawn as far as it can be made out, and rises out of the
           // ground over the last stretch, far too small there to be seen doing it.
-          const rim = Math.min(tier.radius, rock.reach * (rock.asset.flat ? SEEN_FLAT : SEEN));
-          let grown = 1 - smooth(rim * 0.78, rim, distance);
+          let grown = rockGrowth(distance, rock.reach, rock.asset.flat, tier.radius, tier.padding);
           // A ship comes down on its pad whatever lay there: rocks under the hull go into the ground as it settles.
           if (clear && !rock.asset.flat) {
             const from = rock.root.distanceTo(clear.at) - rock.footprint;
