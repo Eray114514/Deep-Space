@@ -88,13 +88,17 @@ export class TerrainHeightField {
     const ax = x + this.nB.noise(x * wf + 31.4, y * wf, z * wf) * wa;
     const ay = y + this.nB.noise(x * wf, y * wf + 47.2, z * wf) * wa;
     const az = z + this.nB.noise(x * wf, y * wf, z * wf + 71.7) * wa;
-    let c = this.nA.fbm(ax, ay, az, this.contFreq, 4, 0.52, 2.05, maxFreq);
+    // The sea/land decision is amplified by the steep shelf below the
+    // datum. Keep the same continental outline at shared orbital vertices
+    // before applying the LOD filter to hills, crags and local erosion.
+    const coastFreq = this.hasLiquid ? Math.max(maxFreq, Math.min(this.fullMaxFreq, this.contFreq * 32)) : maxFreq;
+    let c = this.nA.fbm(ax, ay, az, this.contFreq, 4, 0.52, 2.05, coastFreq);
     if (this.hasLiquid) {
       // The four continental octaves stop near 70 km. Carry the same spectrum
       // down to a few hundred metres so shores are bays, headlands and islets
       // rather than the smooth outline of the last octave.
       c += this.bandFbm(this.nA, ax + 5.3, ay - 2.1, az + 8.7,
-        this.contFreq * 17.6, 9, 0.5, 2.03, maxFreq) * 0.075;
+        this.contFreq * 17.6, 9, 0.5, 2.03, coastFreq) * 0.075;
     } else {
       // Dry worlds have no marine shoreline; keep mid-scale basin undulation
       // smooth and band-limited so dry basins never form jagged sawtooth shelves.
@@ -161,7 +165,10 @@ export class TerrainHeightField {
 
     if (this.canyonAmp > 0) {
       if (this.hasLiquid) {
-        const cv = this.nD.fbm(x, y, z, this.canyonFreq, 4, 0.5, 2.3, maxFreq);
+        // Keep the channel centre fixed. Only the width of the valley
+        // should be filtered, otherwise river mouths slide along the coast.
+        const channelFreq = Math.max(maxFreq, Math.min(this.fullMaxFreq, this.canyonFreq * 32));
+        const cv = this.nD.fbm(x, y, z, this.canyonFreq, 4, 0.5, 2.3, channelFreq);
         const band = smoothstep(this.seaLevel - this.hAmp * 0.45, this.seaLevel + 4, h)
           * (1 - smoothstep(this.seaLevel + this.hAmp * 0.035,
             this.seaLevel + this.hAmp * 0.09, h));
@@ -192,7 +199,7 @@ export class TerrainHeightField {
 
         // tributaries: a finer branching carve feeding the main channels,
         // so valleys form dendritic drainage networks like real watersheds
-        const cv2 = this.nD.fbm(x + 7.7, y - 3.3, z + 1.1, this.canyonFreq * 3.1, 3, 0.5, 2.25, maxFreq);
+        const cv2 = this.nD.fbm(x + 7.7, y - 3.3, z + 1.1, this.canyonFreq * 3.1, 3, 0.5, 2.25, channelFreq);
         const cw2 = Math.max(this.canyonWidth * 0.82, 2.5 / maxFreq);
         const t2 = 1 - Math.abs(cv2) / cw2;
         if (t2 > 0) {

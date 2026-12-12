@@ -508,6 +508,7 @@ export class ChunkedLOD {
     if (this._orbitCapped == null) this._orbitCapped = radiusRatio > 1.022;
     else if (this._orbitCapped && radiusRatio < 1.018) this._orbitCapped = false;
     else if (!this._orbitCapped && radiusRatio > 1.026) this._orbitCapped = true;
+    this.approachLevel = -1;
     if (this._orbitCapped && Number.isFinite(this.planet.orbitLevelCap)) {
       // "Orbit" spans a full-disk view and a planet-filling 120 km approach;
       // one fixed cap cannot serve both. The old level-4 cap left ~2.7 km
@@ -523,6 +524,20 @@ export class ChunkedLOD {
       }
       this._levelCap = Math.min(this.planet.maxLevel,
         this.planet.orbitLevelCap + approachLevels);
+      // Allow one more level on a descending approach, in a growing
+      // patch below the camera. Do not warm the whole hemisphere or
+      // increase the startup shell. The ordinary split tests still apply.
+      if (this.focused && !this.startupPriority && this.planet.pal &&
+          this._levelCap < this.planet.maxLevel && approachLevels < thresholds.length) {
+        const threshold = thresholds[approachLevels];
+        const previous = approachLevels ? thresholds[approachLevels - 1] : 1.70;
+        const lead = (previous - threshold) * 0.85;
+        if (radiusRatio < threshold + lead) {
+          this.approachLevel = this._levelCap;
+          this._levelCap++;
+          this.approachProgress = 1 - (radiusRatio - threshold) / lead;
+        }
+      }
     } else {
       this._levelCap = this.planet.maxLevel;
     }
@@ -854,21 +869,28 @@ export class ChunkedLOD {
       && this._camCell.u >= node.u0 && this._camCell.u <= node.u1
       && this._camCell.v >= node.v0 && this._camCell.v <= node.v1;
     const groundWantSplit = containsCam && cameraAltitude < node.size * 1.25;
-    const naturalWantSplit = node.level < this._levelCap
+    // At the outer edge only advance tiles crossing the sea or spanning
+    // a large relief. Let inland plains follow, with a retention margin
+    // for turns. Cross-face and balance dependencies bypass this gate.
+    const approach = node.level === this.approachLevel;
+    const lead = approach ? this.approachProgress * (node.landmark ? 1 : 0.56) : 0;
+    const outsideLead = approach && node.centerDir.distanceToSquared(this.horizonEye)
+      > ((lead + (node.splitActive ? 0.065 : 0)) * node.size * 3.2 / this.planet.R) ** 2;
+    const naturalWantSplit = !outsideLead && node.level < this._levelCap
       && (d < node.size * splitDistance || screenWantSplit
         || node.level < this._forceLevel || groundWantSplit)
       && !beyond;
     const forcedAcrossFace = node.forceSplitUntil >= this._frame && !beyond;
     const wantSplit = naturalWantSplit || forcedAcrossFace;
     const wantMerge = node.level >= this._levelCap || beyond
-      || (!forcedAcrossFace && !groundWantSplit && d > node.size * mergeDistance && !screenRetainSplit);
+      || (!forcedAcrossFace && (outsideLead || (!groundWantSplit && d > node.size * mergeDistance && !screenRetainSplit)));
     const keepSplit = wantSplit || (node.splitActive && !wantMerge);
 
     if (!node.mesh) {
       enqueueBuild(node);
       return;
     }
-    if (!node.children && !beyond && node.level < this._levelCap) {
+    if (!node.children && !beyond && node.level < this._levelCap && (!outsideLead || forcedAcrossFace)) {
       // prefetch exists to feed morphs; water (noMorph) swaps sub-pixel and
       // creates at the display threshold like before
       // Focused terrain gets a modest lead for fast descents. Going much
@@ -1406,6 +1428,7 @@ export class ChunkedLOD {
     let maxMorphHeightDelta = 0;
     let maxMorphDelta = 0;
     let maxBakedDepth = -Infinity;
+    let minHeight = Infinity, maxHeight = -Infinity;
     // Pass-1 evaluates a single height sample per vertex (~0.08 ms per 16
     // vertices), so 16-vertex batches stay well within interactive frame
     // grants while cutting generator yield/clock overhead by 4x.
@@ -1430,6 +1453,8 @@ export class ChunkedLOD {
         const h = samples && !aDepth ? samples[idx]
           : border && !Number.isNaN(border[slot]) ? border[slot] : p.height(_dirV, maxFreq);
         if (border) border[slot] = h;
+        minHeight = Math.min(minHeight, h);
+        maxHeight = Math.max(maxHeight, h);
         const r = p.R + h;
         positions[idx * 3] = _dirV.x * r;
         positions[idx * 3 + 1] = _dirV.y * r;
@@ -1779,6 +1804,8 @@ export class ChunkedLOD {
     }
     mesh.visible = false;
     node.gridCells = N;
+    node.landmark = (p.hasLiquid && minHeight <= p.seaLevel && maxHeight >= p.seaLevel)
+      || maxHeight - minHeight > p.hAmp * 0.16;
     node.skirtSrc = edges.length ? edges : null;
     node._appliedMorph = null;
     node.mesh = mesh;
