@@ -3,6 +3,7 @@ import { eclipseFraction, TIME_SCALE } from '../astronomy.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { stationFinish } from './finish.js';
+import { binaryAsset } from '../binary-asset.js';
 import { A01, B01 } from './port.js';
 import { PortSun } from './sun.js';
 import { guardExterior } from './contact.js';
@@ -123,11 +124,8 @@ export class HomePort {
     const packages = trim ? stationTrim : stationShell;
     this.plan ??= new THREE.ImageLoader().loadAsync('/assets/station/halcyon-plan.png');
     const names=[...packages,...(trim?['districts.bin','freight.bin','hangar','hangar-store']:[])];
-    const [plan,...files] = await Promise.all([this.plan,...names.map(async name => {
-      const response = await fetch('/assets/station/'+name+(name.endsWith('.bin')?'':'.glb'));
-      if (!response.ok) throw new Error('Station GLB '+name+' '+response.status);
-      return response.arrayBuffer();
-    })]);
+    const [plan,...files] = await Promise.all([this.plan,...names.map(name =>
+      binaryAsset('/assets/station/'+name+(name.endsWith('.bin')?'':'.glb')))]);
     if (this.disposed) return;
     const finish = this.finish ??= stationFinish(plan);
     const hall=trim ? await Promise.all(files.splice(-2).map(bytes=>new GLTFLoader()
