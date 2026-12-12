@@ -284,6 +284,25 @@ fn cascadeSample(layer: u32, position: vec4f, slope: f32, px: vec3f, py: vec3f) 
   var bias = (min(0.001, params.y * 0.1) + params.y * 0.18) * params.z;
   if (abs(det) > 1e-24) {
     plane = vec2f(cy.z * cx.y - cx.z * cy.y, cy.z * cx.x - cx.z * cy.x) / det;
+    // In the distant terrain cascade a single texel can span a cliff.
+    // Hardware PCF compares four different heights to one depth. Compare
+    // each centre to its own receiver plane instead, then interpolate the
+    // four results. This avoids both striping and a cliff-sized depth bias.
+    if (params.y > 6.0) {
+      let grid = uv * lights.cascadeResolution - 0.5;
+      let f = fract(grid);
+      let centre = (floor(grid) + 0.5) * texel;
+      let dz = plane * texel;
+      let lift = dz * min(1.0, 12.0 * params.y * params.z / max(length(dz), 1e-12));
+      // Allow some curvature between the fragment and the sample centre.
+      let z00 = coord.z - bias - 0.14 * length(lift) - dot(f, lift);
+      let layerId = i32(layer);
+      let a = textureSampleCompareLevel(directionalShadowMap, shadowSampler, centre, layerId, z00);
+      let b = textureSampleCompareLevel(directionalShadowMap, shadowSampler, centre + vec2f(texel, 0), layerId, z00 + lift.x);
+      let c = textureSampleCompareLevel(directionalShadowMap, shadowSampler, centre + vec2f(0, texel), layerId, z00 + lift.y);
+      let d = textureSampleCompareLevel(directionalShadowMap, shadowSampler, centre + texel, layerId, z00 + lift.x + lift.y);
+      return mix(1.0, mix(mix(a, b, f.x), mix(c, d, f.x), f.y), params.w);
+    }
     // no steeper than the slope the old bias allowed for, three texels of depth per texel
     let steepest = 3.0 * params.y * params.z * lights.cascadeResolution;
     plane *= min(1.0, steepest / max(length(plane), 1e-12));
