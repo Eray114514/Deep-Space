@@ -37,7 +37,7 @@ import { landingDescentProgress, SHIP_LANDING_PROFILE,
 import { loadShipModel, loadShipProbes } from './halcyon/ship/model.js';
 import { loadCabinProp } from './halcyon/ship/cabin-props.js';
 import { ShipAudio } from './halcyon/ship/ship-audio.js';
-import { ShipView, SHIP_WALK_EYE_HEIGHT, applyOpticalZoomFov } from './ship-view.js';
+import { ShipView, SHIP_WALK_EYE_HEIGHT, RAMP_RUNOUT, applyOpticalZoomFov } from './ship-view.js';
 import {
   GEAR_GROUND_Y,
   GEAR_PADS,
@@ -343,6 +343,27 @@ window.addEventListener('pagehide', (event) => {
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x000000, 0.0);
 const BASE_FOV = 62;
+// Inspection only. No input binding or persisted camera preference.
+let explorerObserver = null;
+const observerTarget = new THREE.Vector3();
+const observerForward = new THREE.Vector3();
+const observerUp = new THREE.Vector3();
+const observerRight = new THREE.Vector3();
+
+function placeExplorerCamera(body, observer) {
+  const q = body.root.quaternion;
+  const a = body.facing + (observer.azimuth || 0);
+  observerUp.set(0, 1, 0).applyQuaternion(q);
+  observerForward.set(-Math.sin(a), 0, -Math.cos(a)).applyQuaternion(q);
+  observerRight.crossVectors(observerForward, observerUp);
+  observerTarget.copy(body.root.position).addScaledVector(observerUp, observer.height ?? 1)
+    .addScaledVector(observerForward, observer.offset ?? 0);
+  camera.position.copy(observerTarget).addScaledVector(observerForward, -(observer.distance ?? 2.8))
+    .addScaledVector(observerRight, observer.side ?? .35).addScaledVector(observerUp, observer.rise ?? .42);
+  _mObserver.lookAt(camera.position, observerTarget, observerUp);
+  camera.quaternion.setFromRotationMatrix(_mObserver);
+}
+const _mObserver = new THREE.Matrix4();
 const camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.12, 1.2e11);
 scene.add(camera);
 
@@ -1680,7 +1701,7 @@ foregroundPass.setLayerCamera(SKYDIVE_RIG_LAYER, skydiveViewCamera);
 function syncSkydiveViewCamera() {
   const aspect = camera.aspect;
   const cap = 2 * Math.atan(Math.tan(SKYDIVE_RIG_MAX_HFOV / 2) / aspect) * 180 / Math.PI;
-  const fov = Math.min(camera.fov, cap);
+  const fov = explorerObserver ? camera.fov : Math.min(camera.fov, cap);
   if (skydiveViewCamera.fov !== fov || skydiveViewCamera.aspect !== aspect) {
     skydiveViewCamera.fov = fov;
     skydiveViewCamera.aspect = aspect;
@@ -2781,8 +2802,9 @@ function setState(s) {
   const prevState = state;
   state = s;
   if (s !== prevState) terrainFollow.reset();
-  if (s === 'warp' || s === 'flyto' || s === 'boarding'
-    || s === 'walk' || prevState === 'walk' || prevState === 'shipwalk') {
+  const rampCrossing = (s === 'shipwalk' && prevState === 'walk') || (s === 'walk' && prevState === 'shipwalk');
+  if (!rampCrossing && (s === 'warp' || s === 'flyto' || s === 'boarding'
+    || s === 'walk' || prevState === 'walk' || prevState === 'shipwalk')) {
     shipView.resetZoom({ immediate: s === 'warp' || s === 'flyto' });
   }
   document.getElementById('touch-flight-menu').hidden = s !== 'space';
@@ -2926,9 +2948,9 @@ function resolveParkedShipCollision(controller, previousPosition) {
   if (rampOpen
       && Math.abs(shipCollisionCurrent.x) <= rampWalkHalfW + 0.20
       && shipCollisionCurrent.z >= ship.def.dims.rampHingeZ - 0.7
-      && shipCollisionCurrent.z <= rampTip.z + 0.65) {
-    const deckY = shipView.rampFloorY(shipCollisionCurrent.z);
-    const prevDeckY = shipView.rampFloorY(shipCollisionPrevious.z);
+      && shipCollisionCurrent.z <= rampTip.z + RAMP_RUNOUT) {
+    const deckY = shipView.rampFloorY(shipCollisionCurrent.z, shipCollisionCurrent.x);
+    const prevDeckY = shipView.rampFloorY(shipCollisionPrevious.z, shipCollisionPrevious.x);
     const feet = shipCollisionCurrent.y - eyeHeight;
     const prevFeet = shipCollisionPrevious.y - eyeHeight;
     const stepUpTolerance = ship.hoverMode === 'extract' ? 0.98 : 0.78;
@@ -2936,7 +2958,7 @@ function resolveParkedShipCollision(controller, previousPosition) {
         && prevFeet >= Math.min(prevDeckY, rampTip.y) - stepUpTolerance
         && controller.vR <= 0.85) {
       onOpenRamp = true;
-      if (feet <= deckY + 0.22) {
+      if (feet <= deckY + .22 || Math.abs(prevFeet - prevDeckY) < .09) {
         shipCollisionCurrent.y = deckY + eyeHeight;
         controller.vR = 0;
         controller.grounded = true;
@@ -3349,6 +3371,7 @@ function tryEnterShipFromRamp() {
   _q.copy(_rampInvQuat).multiply(nav.quat).normalize();
   _rampEuler.setFromQuaternion(_q, 'YXZ');
   const eyeOffset = p.y - (SHIP_WALK_EYE_HEIGHT + deckY);
+  const velocity = walkCtl.hSpeed.clone().applyQuaternion(_rampInvQuat.copy(ship.parkedLocalQuat).invert());
 
   walkCtl.exit();
   shipView.enterFromRamp(ship.parkedPosUniv, ship.parkedQuat, {
@@ -3358,6 +3381,8 @@ function tryEnterShipFromRamp() {
     pitch: _rampEuler.x,
     roll: _rampEuler.z,
     eyeOffset,
+    velocity,
+    stepPhase: walkCtl._stepPhase,
   });
   setState('shipwalk');
   return true;
@@ -3397,13 +3422,8 @@ function handOffRampExitToSurface() {
   const localCamQ = _q.copy(planet.frameOrientation).invert().multiply(nav.quat).normalize();
   const viewDir = new THREE.Vector3(0, 0, -1).applyQuaternion(localCamQ).normalize();
 
-  const f = clamp((keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + shipView.touchMove.y, -1, 1);
-  const s = clamp((keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + shipView.touchMove.x, -1, 1);
-  const run = keys.ShiftLeft || keys.ShiftRight;
-  const spd = run ? 4.8 : 2.2;
-  const dirX = Math.sin(shipView.walkYaw), dirZ = Math.cos(shipView.walkYaw);
-  const carryLocal = new THREE.Vector3((-dirX * f + dirZ * s) * spd, 0, (-dirZ * f - dirX * s) * spd)
-    .applyQuaternion(ship.parkedLocalQuat);
+  const run = shipView.running;
+  const carryLocal = shipView.walkVelocity.clone().applyQuaternion(ship.parkedLocalQuat);
 
   const posR = posLocal.length();
   const upDir = _v2.copy(posLocal).multiplyScalar(1 / Math.max(posR, 1));
@@ -3426,7 +3446,9 @@ function handOffRampExitToSurface() {
   }
 
   walkCtl.enter(planet, posLocal, viewDir);
-  walkCtl.hSpeed.copy(carryLocal);
+  walkCtl.hSpeed.copy(carryLocal).projectOnPlane(upDir);
+  walkCtl._stepPhase = shipView.stepPhase;
+  walkCtl.running = run;
   walkCtl.grounded = true;
   planet.localPositionToWorld(walkCtl.posLocal, nav.pos);
   nav.quat.copy(planet.frameOrientation).multiply(walkCtl.quat);
@@ -6510,6 +6532,7 @@ function frame(rafTs) {
   flightPower = ui.getPowerEffects();
   spaceCtl.gravityPower = flightPower.gravity;
   spaceCtl.navigationPower = flightPower.navigation;
+  let boardedViaRamp = false;
   if (!paused && state === 'space') {
     const atmosphereFactor = nearest
       ? 1 - smoothstep(0.42, 1.12, nearestAlt / Math.max(nearest.atmoHeight, 1))
@@ -6737,7 +6760,7 @@ function frame(rafTs) {
     if (skydiveCtl.collapsing) {
       skydiveCtl.updateCollapse(dt, walkCtl.planet, walkCtl.posLocal, walkCtl.quat);
     }
-    tryEnterShipFromRamp();
+    boardedViaRamp = tryEnterShipFromRamp();
   }
   // Export parked-seat and interior-walk nav BEFORE stepTweens, LOD, scatter,
   // farFlora and ambience read nav.pos; otherwise planetary orbital motion
@@ -6747,6 +6770,7 @@ function frame(rafTs) {
   const shipLanded = !ship.orbitalStandby && !!ship.parkedPosUniv && ship.parkAmt > 0.98;
   shipView.tick(paused ? 0 : dt, {
     nav,
+    boardedViaRamp,
     landed: shipLanded,
     seatedOnPad: state === 'landed',
     planet: ship.parkedPlanet,
@@ -7420,9 +7444,12 @@ function frame(rafTs) {
     camera.position.add(_v.set(0, 0, transitChannels.kick * kickScale).applyQuaternion(camera.quaternion));
   }
   applyTransitVisuals(dt);
-  // Sync first-person lower body after ship.update & shipView.applyShipPose so
+  // Sync the player after ship.update & shipView.applyShipPose so
   // ship-local seated/shipwalk poses match the final hull transform & layer.
   surfaceGameplay.updateFirstPersonBody(dt, {
+    external: !!explorerObserver,
+    radiance: sceneRadiance,
+    skydiveCtl,
     state,
     paused,
     planet: walkCtl.planet || nearest,
@@ -7436,6 +7463,18 @@ function frame(rafTs) {
     daylight: clamp(envDay * envInAtmo, 0, 1),
     sprinting: Boolean(keys.ShiftLeft || keys.ShiftRight),
   });
+  const explorer = surfaceGameplay.fpBody;
+  if (explorerObserver && explorer.root.visible) {
+    placeExplorerCamera(explorer, explorerObserver);
+  } else if (explorer.root.visible && (state === 'walk' || (state === 'shipwalk' && shipView.seatT >= 1))) {
+    // View-only motion, driven by the same planted feet indoors and out.
+    const weight = explorer.wMove * (1 - explorer.wSlide) * (1 - explorer.wAir)
+      * (state === 'walk' && surfaceWeapons.ads ? .15 : 1);
+    const phase = explorer.phase * Math.PI * 2;
+    camera.position.addScaledVector(_v.set(0, 1, 0).applyQuaternion(explorer.root.quaternion),
+      .013 * weight * Math.sin(2 * phase));
+    camera.rotateZ(.003 * weight * Math.sin(phase));
+  }
   // contextual F/E prompt inside the hull, in the pilot's seat, skydiving, or at the exterior ramp
   const interactText = paused ? ''
     : state === 'skydive' ? skydiveCtl.interactPrompt(touchHints)
@@ -7787,11 +7826,11 @@ function frame(rafTs) {
     const foregroundLayers = needsForegroundInterior
       ? [SHIP_FOREGROUND_LAYER, SHIP_INTERIOR_LAYER]
       : [SHIP_FOREGROUND_LAYER];
-    if (surfaceWeapons.rig.visible) foregroundLayers.push(WEAPON_FOREGROUND_LAYER);
+    if (!explorerObserver && surfaceWeapons.rig.visible) foregroundLayers.push(WEAPON_FOREGROUND_LAYER);
     if (skydiveCtl.rig?.root.visible) foregroundLayers.push(SKYDIVE_RIG_LAYER);
     foregroundPass.setLayers(foregroundLayers);
   } else {
-    const legacyLayers = surfaceWeapons.rig.visible
+    const legacyLayers = !explorerObserver && surfaceWeapons.rig.visible
       ? [SHIP_FOREGROUND_LAYER, WEAPON_FOREGROUND_LAYER] : [SHIP_FOREGROUND_LAYER];
     if (skydiveCtl.rig?.root.visible) legacyLayers.push(SKYDIVE_RIG_LAYER);
     foregroundPass.setLayers(legacyLayers);
@@ -9790,6 +9829,12 @@ window.NMS = {
   alt: () => nearestAlt,
   isTouch: IS_TOUCH,
   walkSpeed: () => walkCtl.hSpeed.length(),
+  ...(DEV_SERVER ? {
+    inspectExplorer(view = null) {
+      explorerObserver = view ? { ...view } : null;
+      if (skydiveCtl.rig) skydiveCtl.rig.root.userData.external = !!view;
+    },
+  } : {}),
   warp: () => warpIntensity,
   pulseFuel: () => pulseFuel,
   power: () => ({ state: ui.getPowerState(), effects: ui.getPowerEffects() }),

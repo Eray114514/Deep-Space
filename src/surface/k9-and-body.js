@@ -1,10 +1,12 @@
 // Articulated K9 robotic quadruped, Colonist humanoid rig, and first-person
-// lower-body controller (`fpbody`). Pure-Node safe and logarithmic-depth
+// player rig (`fpbody`). Pure-Node safe and logarithmic-depth
 // compatible (all meshes use `MeshStandardMaterial` / `ShaderMaterial` with
 // `#include <logdepthbuf_...>` preserved).
 
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { surveySuit, addFlightSuit, addPressureBoot, finishSurveySuit, suitPrints } from './flight-suit.js';
+import { ExplorerArms } from './explorer-arms.js';
 import { webgpuPort } from '../webgpu/registry.js';
 
 const Vn = mergeGeometries;
@@ -485,7 +487,8 @@ var LE = Math.PI * 2, ny = (o2, t, e) => o2 < t ? t : o2 > e ? e : o2, Gn = (o2,
 }, d2 = (o2, t) => Math.exp(-(o2 * o2) / (t * t)), oy = _n(4107), t4 = [
   { camoA: 0xcfd5da, camoB: 0x8d9aa5, camoC: 0xe3e7ea, camoD: 0x5d7280, shirt: 0xd4d9dd, gaiter: 0x3b4d59, mask: 0x1b242c, gear: 0x2c3e4a, gearLt: 0x455c6b, gearDk: 0x19232b, web: 0x3d515e, helmet: 0xdce2e6, hard: 0x1a222a, boot: 0x262c32, sole: 0x0d1014, glove: 0x242c34, knuckle: 0x435360, metal: 0x62707a, pad: 0x2c3c48, mag: 0x1c242b, lens: 0x35e0ff, glow: 0x35e0ff, glowK: 4.2, dust: 0x8f8a80 },
   { camoA: 0xb97e2e, camoB: 0x7a5320, camoC: 0xd1983e, camoD: 0x4e463c, shirt: 0xb57729, gaiter: 0x453d34, mask: 0x1e1c1a, gear: 0x383632, gearLt: 0x545048, gearDk: 0x1c1b18, web: 0x4a453c, helmet: 0xd69d2c, hard: 0x1d1c1a, boot: 0x332b22, sole: 0x0e0d0c, glove: 0x2e2923, knuckle: 0x4c443a, metal: 0x686258, pad: 0x36322c, mag: 0x22201d, lens: 0xffaa2b, glow: 0xffaa2b, glowK: 4.5, dust: 0x928572 },
-  { camoA: 0x2b313b, camoB: 0x1b2028, camoC: 0x3a424f, camoD: 0x232830, shirt: 0x242932, gaiter: 0x2d323c, mask: 0x12151a, gear: 0x1e222a, gearLt: 0x323844, gearDk: 0x111419, web: 0x2a2f3a, helmet: 0x222730, hard: 0x101318, boot: 0x191c22, sole: 0x0a0b0e, glove: 0x1a1e24, knuckle: 0x2e3440, metal: 0x48505c, pad: 0x1f242d, mag: 0x15181f, lens: 0xff4d2a, glow: 0xff4d2a, glowK: 5.2, dust: 0x7c7872 }
+  { camoA: 0x2b313b, camoB: 0x1b2028, camoC: 0x3a424f, camoD: 0x232830, shirt: 0x242932, gaiter: 0x2d323c, mask: 0x12151a, gear: 0x1e222a, gearLt: 0x323844, gearDk: 0x111419, web: 0x2a2f3a, helmet: 0x222730, hard: 0x101318, boot: 0x191c22, sole: 0x0a0b0e, glove: 0x1a1e24, knuckle: 0x2e3440, metal: 0x48505c, pad: 0x1f242d, mag: 0x15181f, lens: 0xff4d2a, glow: 0xff4d2a, glowK: 5.2, dust: 0x7c7872 },
+  surveySuit,
 ], sQ = [[0.834, 4e-3, 4e-3, 5e-3, 4e-3, 2], [0.842, 4e-3, 0.046, 0.054, 0.044, 2], [0.87, 4e-3, 0.098, 0.09, 0.072, 2.1], [0.905, 4e-3, 0.15, 0.118, 0.094, 2.2], [0.94, 4e-3, 0.174, 0.128, 0.106, 2.3], [0.99, 2e-3, 0.171, 0.12, 0.11, 2.3], [1.045, 0, 0.16, 0.106, 0.11, 2.3], [1.09, 0, 0.154, 0.1, 0.108, 2.3]], nQ = [[1.05, 0, 0.153, 0.099, 0.107, 2.3], [1.13, 0, 0.15, 0.1, 0.108, 2.3], [1.21, 2e-3, 0.157, 0.108, 0.114, 2.4], [1.29, 4e-3, 0.167, 0.116, 0.124, 2.5], [1.37, 6e-3, 0.173, 0.12, 0.128, 2.5], [1.43, 8e-3, 0.176, 0.118, 0.12, 2.4], [1.48, 0.01, 0.168, 0.108, 0.098, 2.3], [1.515, 0.01, 0.12, 0.094, 0.078, 2.2], [1.545, 8e-3, 0.074, 0.074, 0.064, 2], [1.57, 6e-3, 0.06, 0.062, 0.058, 2]], oQ = [[1.56, 4e-3, 0.056, 0.06, 0.056, 2], [1.59, -4e-3, 0.06, 0.062, 0.07, 2], [1.606, -8e-3, 0.064, 0.066, 0.09, 2.1], [1.626, -0.01, 0.07, 0.074, 0.098, 2.2], [1.65, -0.01, 0.075, 0.084, 0.101, 2.2], [1.676, -0.01, 0.078, 0.094, 0.1, 2.2], [1.705, -0.01, 0.079, 0.1, 0.099, 2.2], [1.74, -8e-3, 0.078, 0.101, 0.098, 2.1], [1.775, -6e-3, 0.068, 0.092, 0.084, 2], [1.798, -4e-3, 0.044, 0.06, 0.054, 2], [1.808, -4e-3, 4e-3, 6e-3, 6e-3, 2]], bH = l2(sQ), IR = l2(nQ), yH = l2(oQ), Lo = [0, 0, 0, 0, 0];
 function HR(o2, t, e, s, n) {
   o2(t, Lo);
@@ -834,7 +837,9 @@ function BN(o2, t) {
 function UN(o2, t) {
   Xy.length = 0;
   let e = PE(), s = (d, m) => o2.add(d, m), n = (d, m) => ({ color: d, rough: 0.82, surf: 1, nrm: 1, ...m }), i = (d, m) => ({ color: d, rough: 0.5, surf: 1, nrm: 0.12, ...m }), a = (d) => ({ color: t.glow, glow: t.glowK, rough: 0.3, nrm: 0, ...d }), r = { knit: 2895665, suede: 7298373, panel: 8021321, rubber: 1250067 }, l = (d, m, p, x, g, b = 4e-3, v = 1, y) => Tu(d, () => b > 0 ? Yg(m, p, x, g, b, v) : ON(m, p, x, g), y), c = { bone: Ve.chest }, h = 1.33, f = 6e-3, u = 0.032;
-  {
+  if (t === surveySuit) {
+    addFlightSuit(o2, Ve, { box: en, cylinder: l5, transform: ti, tube: dh });
+  } else {
     let d = (p, x, g) => {
       let b = ku(h, p - 1.06, p + 1.06, 16, f);
       return Tu(b, (v) => {
@@ -902,7 +907,7 @@ function UN(o2, t) {
     }
     s(mo(en(0.055, 0.095, 0.036, 0.01), io(1.245, 2.02, 0.036, ro)), n(t.gearLt, c)), s(mo(en(0.057, 0.03, 0.038, 6e-3), io(1.283, 2.02, 0.037, ro)), n(t.gear, c)), s(mo(ti(l5(0.029, 0.029, 0.105, 12), 0, 0, 0), io(1.25, 1.42, 0.047, ro)), n(t.gear, c)), s(mo(ti(l5(0.021, 0.024, 0.02, 10), 0, 0.062, 0), io(1.25, 1.42, 0.047, ro)), i(t.metal, { ...c, metal: 0.5, rough: 0.4 })), s(ti(en(0.034, 0.046, 0.02, 6e-3), -0.094, 1.405, -0.158, -0.2, 0.1, 0), i(t.hard, c));
   }
-  {
+  if (t !== surveySuit) {
     let d = { bone: Ve.pelvis }, m = (p) => {
       let x = ku(1.062, -lo, lo, 40, p);
       return x.pop(), x;
@@ -915,6 +920,14 @@ function UN(o2, t) {
     for (let p of [-0.6, -0.93]) s(mo(en(0.031, 0.082, 0.027, 6e-3), io(1.048, p, 0.031, ro)), i(t.hard, { ...d, rough: 0.45 })), s(mo(en(0.023, 0.022, 0.015, 3e-3), io(1.096, p, 0.031, ro)), i(t.mag, d));
     s(mo(en(0.078, 0.118, 0.034, 8e-3), io(1.036, -1.52, 0.034, ro)), n(t.gear, d)), s(mo(en(0.062, 0.04, 0.022, 4e-3), io(1.108, -1.52, 0.034, ro)), i(t.mag, { ...d, rough: 0.42 })), s(mo(ti(l5(0.034, 0.034, 0.115, 10), 0, 0, 0, 0, 0, lo / 2), io(1.02, -2.5, 0.045, ro)), n(t.gearLt, d)), s(mo(en(0.03, 0.075, 6e-3, 2e-3), io(1.03, -2.5, 0.082, ro)), n(t.web, d)), s(mo(en(0.13, 0.09, 0.058, 0.016), io(1.04, 2.56, 0.046, ro)), n(t.gearLt, d)), s(mo(en(0.132, 0.02, 0.06, 6e-3), io(1.058, 2.56, 0.047, ro)), n(t.gear, d)), s(mo(en(0.022, 0.03, 4e-3, 1e-3), io(1.03, 2.56, 0.078, ro)), n(6954262, d));
   }
+  // Full seals need a closing span. Inset the underside into the sleeve or
+  // padding so a flexed joint can't expose daylight beneath a raised band.
+  const suitBands = (shape, side, matrix, weights) =>
+    (station, half, height, color, start = 0, end = Math.PI * 2, inset = .005) => {
+      const path = G5(shape, station, side, height, 24, start, end);
+      const closed = end - start >= Math.PI * 2 - 1e-6;
+      s(l(path, -half, half, -inset, .005, .002, 1, { closed }), i(color, { m: matrix, weights }));
+    };
   for (let d = 0; d < 2; d++) {
     let m = d ? 1 : -1, p = d ? Au.legR : Au.legL, x = qr, g = d * d5, b = [0, 0, 0, 0, 0], v = (w, T, S, E) => FR(T, d, E), y = (w, T, S) => uh(6, 7, (E, _, R) => {
       let C = -1 + 2 * _ / 7, L = -1 + 2 * E / 6, A = Math.pow(Math.max(1 - Math.pow(Math.abs(C), 2.6), 0), 0.5) * Math.pow(Math.max(1 - Math.pow(Math.abs(L), 2.6), 0), 0.5);
@@ -926,7 +939,21 @@ function UN(o2, t) {
       let S = y(1.12, 25e-4, 6e-3), E = o2.count;
       s(S, n(t.gearDk, { m: p, weights: v })), Xy.push(NN(o2, S, 6, 7, E, 65e-4, n(t.gearDk, { ao: 0.6 })));
     }
-    s(l(G5(e4, x + 0.074, m, 3e-3, 18), -0.011, 0.011, 0, 4e-3, 0), n(t.gearDk, { m: p, weights: v }));
+    s(l(G5(e4, x + 0.074, m, 3e-3, 18), -0.011, 0.011, 0, 4e-3, 0, 1, { closed: true }), n(t.gearDk, { m: p, weights: v }));
+    if (t === surveySuit) {
+      const band = suitBands(e4, m, p, v);
+      band(.22, .024, .004, t.web);
+      band(.224, .004, .009, t.gearDk);
+      band(.349, .014, .004, t.gearDk);
+      for (let j = 0; j < 3; j++) {
+        band(.425 + j * .015, .003, .022, t.gear, 1.14, 2, .014);
+      }
+      band(.565, .018, .006, t.gearDk);
+      band(.63, .064, .009, t.gearLt, .57, 2.58, .013);
+      band(.619, .046, .016, t.hard, 1.05, 2.09);
+      band(.72, .021, .005, t.gearDk);
+      band(.719, .004, .01, t.gearLt);
+    }
     let M = d ? 0 : lo;
     s(l(G5(e4, 0.235, m, 2e-3, 7, M - 0.82, M + 0.82), -0.075, 0.075, 0, 0.02, 8e-3, 1), { color: 16777215, camo: 1, surf: 0, rough: 0.9, m: p, weights: v }), s(l(G5(e4, 0.18, m, 0.018, 7, M - 0.86, M + 0.86), -0.026, 0.026, 0, 7e-3, 3e-3, 1), { color: 15263976, camo: 1, surf: 0, rough: 0.9, m: p, weights: v }), s(l(G5(e4, 0.18, m, 0.0255, 5, M - 0.62, M + 0.62), -8e-3, 8e-3, 0, 3e-3, 0), a({ m: p, weights: v }));
   }
@@ -936,10 +963,21 @@ function UN(o2, t) {
       iy(x + 8e-3 + L * 0.046 * w, -lo / 2 + C * 0.8 * w, m, T + S * A, b), R[0] = b[0], R[1] = b[1], R[2] = b[2];
     });
     s(y(1, 45e-4, 0.01), i(t.pad, { m: p, weights: v, rough: 0.62, nrm: 0.3 })), s(y(1.1, 25e-4, 5e-3), n(t.gearDk, { m: p, weights: v }));
+    if (t === surveySuit) {
+      const band = suitBands(iy, m, p, v);
+      band(.184, .018, .004, t.gearDk);
+      band(.182, .005, .009, t.gearLt);
+      band(.387, .012, .006, t.gearDk);
+      band(.44, .045, .007, t.pad, d ? -1 : lo - 1, d ? 1 : lo + 1);
+      band(.47, .014, .004, t.web);
+      band(.468, .004, .009, t.gearLt);
+      band(.534, .023, .001, t.gearDk);
+      band(.518, .004, .007, t.metal);
+    }
     let M = d ? 0 : lo;
     s(l(G5(iy, 0.118, m, 2e-3, 7, M - 1, M + 1), -0.052, 0.052, 0, 7e-3, 3e-3, 1), { color: 15790320, camo: 1, surf: 0, rough: 0.9, m: p, weights: v }), s(l(G5(iy, 0.105, m, 9e-3, 7, M - 0.92, M + 0.92), -0.033, 0.033, 0, 3e-3, 0), n(t.gearDk, { surf: 0, m: p, weights: v })), s(l(G5(iy, 0.105, m, 0.012, 6, M - 0.8, M + 0.8), -0.021, 0.021, 0, 35e-4, 0), a({ m: p, weights: v }));
   }
-  for (let d = 0; d < 2; d++) {
+  if (t !== surveySuit) for (let d = 0; d < 2; d++) {
     let m = e[Ve.hand + d * Ru], p = { bone: Ve.hand + d * Ru, m }, x = d ? { f: [[40, 62, 30], [62, 88, 48], [64, 90, 50], [66, 92, 52]], th: [[0.036, -0.02, -4e-3], [0.054, 4e-3, 0.016], [0.052, 0.034, 0.034], [0.042, 0.058, 0.042]] } : { f: [[52, 74, 40], [60, 82, 44], [62, 84, 46], [64, 86, 48]], th: [[0.036, -0.02, -4e-3], [0.056, 2e-3, 0.018], [0.057, 0.032, 0.038], [0.05, 0.058, 0.05]] }, g = (S) => d ? S : tH(S), b = [[0.031, 0.046], [95e-4, 0.05], [-0.0125, 0.047], [-0.033, 0.04]], v = [[0.045, 0.027, 0.023], [0.05, 0.03, 0.024], [0.046, 0.028, 0.023], [0.036, 0.022, 0.021]], y = [5, 0, -4, -10];
     s(g(ti(en(0.088, 0.102, 0.031, 0.013), 0, -4e-3, -0.0125)), { color: (S, E, _) => _ > -0.0125 ? r.suede : r.knit, rough: 0.95, surf: 0, nrm: 0.9, ...p }), s(g(ti(en(0.078, 0.024, 8e-3, 4e-3), 0, 0.037, -0.0295)), i(r.rubber, { ...p, rough: 0.78 })), s(g(ti(en(0.05, 0.032, 5e-3, 2e-3), 2e-3, -0.02, -0.0295)), n(r.panel, { ...p, surf: 0, rough: 0.95 }));
     for (let S = 0; S < 4; S++) {
@@ -1005,6 +1043,10 @@ function UN(o2, t) {
     });
     s(O, { color: t.sole, rough: 0.95, nrm: 0.5, surf: 1, weights: v });
     for (let z of [-1, 1]) for (let k of [-0.185, -0.155, -0.125, -0.095, -0.065, 0.025, 0.05, 0.073]) y(k, w), s(ti(Xg(8e-3, 0.016, 0.017), m + z * (w[0] + 6e-3), 9e-3 + 0.012 * _2(-0.15, -0.218, k), k), { color: t.sole, rough: 0.95, nrm: 0.3, weights: v });
+    if (t === surveySuit) {
+      addPressureBoot(o2, m, v, en, ti);
+      continue;
+    }
     let H = (z, k) => {
       if (z < 0.45) {
         let I = -0.118 + z / 0.45 * 0.088;
@@ -1022,6 +1064,7 @@ function UN(o2, t) {
     }
     s(dh([[m, 0.2, 0.064], [m, 0.218, 0.073], [m, 0.236, 0.066], [m, 0.226, 0.058]], 35e-4, 4, false), n(t.gearDk, { weights: v }));
   }
+  if (t === surveySuit) return;
   {
     let d = { bone: Ve.head }, m = 9, p = 34, x = uh(m, p, (g, b, v) => {
       let y = _f * b / p, M = QT(q4(y)), w = g / m, T = M + (lo / 2 - 0.02 - M) * (1 - Math.pow(1 - w, 1.25));
@@ -1170,25 +1213,37 @@ vec3 ghCharacterFill( vec3 N, vec3 V, vec3 albedo, float ao ) {
         float ghGrime = 0.5;
         #ifdef USE_MAP
           vec4 ghCamo = texture2D( map, vMapUv );
-          diffuseColor.rgb *= mix( vec3( 1.0 ), ghCamo.rgb, vAux2.y );
+          diffuseColor.rgb *= vAux2.y < 0.0 ? vec3(.43 + 1.14 * ghCamo.a)
+            : mix( vec3( 1.0 ), ghCamo.rgb, vAux2.y );
           ghGrime = ghCamo.a;
         #endif
         diffuseColor.rgb *= mix( 1.0, vAux.w, 0.5 ) * mix( 0.9, 1.08, ghGrime );`).replace("#include <roughnessmap_fragment>", "float roughnessFactor = clamp( roughness * vAux.y * mix( 0.86, 1.12, ghGrime ), 0.04, 1.0 );").replace("#include <metalnessmap_fragment>", "float metalnessFactor = metalness * vAux.z;").replace("#include <normal_fragment_maps>", `
         #ifdef USE_NORMALMAP_TANGENTSPACE
           vec4 ghN = texture2D( normalMap, vNormalMapUv );
-          vec2 ghXY = ( mix( ghN.rg, ghN.ba, vAux2.z ) * 2.0 - 1.0 ) * normalScale * vAux2.x;
+          vec2 ghXY = ( mix( ghN.rg, ghN.ba, min(vAux2.z, 1.0) ) * 2.0 - 1.0 ) * normalScale * vAux2.x;
           normal = normalize( tbn * vec3( ghXY, sqrt( max( 1.0 - dot( ghXY, ghXY ), 0.05 ) ) ) );
         #endif`).replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
 totalEmissiveRadiance += vColor.rgb * vAux.x;`).replace("#include <aomap_fragment>", `
         #ifdef FP_BODY
           reflectedLight.directDiffuse *= ghFpSun; reflectedLight.directSpecular *= ghFpSun;
+          // Polarised visor. A copper to cyan grazing film over the actual
+          // sky/cabin probe, lit by the same softbox as the rest of the suit.
+          if (vAux2.z > 1.5) {
+            vec3 V = normalize(vViewPosition);
+            float edge = 1.0 - saturate(dot(normal, V));
+            vec3 R = reflect(-V, normal);
+            vec3 tint = mix(vec3(.44,.23,.12), vec3(.24,.62,.80), smoothstep(.08,.75,edge));
+            float sky = smoothstep(-.09,.12,R.y);
+            reflectedLight.indirectSpecular *= vec3(1.38,1.22,1.06);
+            reflectedLight.indirectSpecular += ghFpSky * tint * (.08 + 1.16 * sky + 2.45 * edge * edge);
+          }
         #endif
         reflectedLight.indirectDiffuse *= vAux.w;
         reflectedLight.indirectSpecular *= mix( 1.0, vAux.w, 0.85 );
         // character light: a soft camera-side fill and a cool sky rim keep operators readable in unlit rooms
         // (both are tiny next to real sunlight, so lit areas are unaffected)
         reflectedLight.indirectDiffuse += ghCharacterFill( normal, normalize( vViewPosition ), diffuseColor.rgb * ( 1.0 - metalnessFactor ), vAux.w );`);
-  }, o2.customProgramCacheKey = () => "gh-operator-5", webgpuPort('k9-operator-body')?.(o2), o2;
+  }, o2.customProgramCacheKey = () => "gh-operator-6", webgpuPort('k9-operator-body')?.(o2), o2;
 }
 var qk = { value: new THREE.Vector3(0.34, 0.39, 0.43) }, Kk = { value: new THREE.Vector4(0.05, 0.064, 0.078, 2.8) }, dt0 = typeof document > "u", Vk = [null, null, null];
 function makeNodeFlatTex(r, g, b, srgb = false) {
@@ -1210,7 +1265,7 @@ function Xk(o2, t) {
     e.map = makeNodeFlatTex((c >> 16) & 255, (c >> 8) & 255, c & 255, true);
     e.normalMap = makeNodeFlatTex(128, 128, 128, false);
   } else {
-    e.map = ut0(o2, t);
+    e.map = t === surveySuit ? suitPrints() : ut0(o2, t);
     e.normalMap = ft0();
   }
   e.userData.rim = Kk;
@@ -1242,6 +1297,7 @@ function aB(o2) {
   let s = t.idx.length;
   BN(t, e);
   let n = t.build();
+  if (e === surveySuit) finishSurveySuit(n);
   return n.setDrawRange(0, s), n.userData.triangles = s / 3, Zk[o2] = n;
 }
 function gt0() {
@@ -1765,13 +1821,8 @@ var YN = () => ({ mode: 0, plant: Me(), dir: new Ji(0, 0, -1), pitch: 0, toe: 0,
     At.v1.subVectors(l, r), A2(At.v1, On), i[0].a.copy(r).addScaledVector(At.v1, 0.07), i[0].b.copy(l).addScaledVector(At.v1, 0.03), i[1].a.copy(a), i[1].b.copy(r), Wr(t, ba.lFoot, At.v1), Wr(t, ba.rFoot, At.v2), i[2].a.addVectors(At.v1, At.v2).multiplyScalar(0.5), i[2].b.copy(a);
   }
 };
-function rB(o2) {
-  const idx = Math.max(0, Math.min(2, o2 | 0));
-  return GN(idx, t4[idx]);
-}
 var is = { ik2: Zy, rock: K5, herm5: s7, tab: G1, safeNorm: A2, ortho: nC, quatFromBasis: q5, G_V: sC, G_DUTY: jN, G_FREQ: $N, S_V: R2, S_YA: ZN, S_YB: QN, S_YC: JN, S_RE: tB, S_XA: eB, S_XB: sB, S_TH: nB, S_PH: oB, S_KL: iB }, eC = [null, null, null];
-function lB(o2) {
-  const idx = Math.max(0, Math.min(2, o2 | 0));
+function playerSections(idx) {
   if (eC[idx]) return eC[idx];
   const t = aB(idx);
   const e = t.index.array;
@@ -1788,12 +1839,15 @@ function lB(o2) {
     }
     return m;
   };
-  const r = [], l = [], c = [];
+  // Three index buffers share the same vertices, inverse binds and pose.
+  // Never cut a sleeve at a triangle edge when switching perspectives.
+  const lower = [], upper = [], sleeves = [];
   for (let d = 0; d < e.length; d += 3) {
-    (a(e[d]) + a(e[d + 1]) + a(e[d + 2]) > 0.75 ? l : i[e[d]] === 2 ? c : r).push(e[d], e[d + 1], e[d + 2]);
+    const v = e[d];
+    const arm = s[v * 4] >= Ve.shH && s[v * 4] < Ve.hipH;
+    const hidden = a(v) + a(e[d + 1]) + a(e[d + 2]) > 0.75 || i[v] === 2;
+    (arm ? sleeves : hidden ? upper : lower).push(v, e[d + 1], e[d + 2]);
   }
-  const h = r.length;
-  for (const d of c) r.push(d);
   const f = (d) => {
     const m = new THREE.BufferGeometry();
     for (const p in t.attributes) m.setAttribute(p, t.attributes[p]);
@@ -1803,8 +1857,7 @@ function lB(o2) {
     m.userData.triangles = d.length / 3;
     return m;
   };
-  const u = { view: f(r), rest: f(l) };
-  u.view.userData.core = h;
+  const u = { view: f(lower), rest: f(upper), arms: f(sleeves) };
   eC[idx] = u;
   return u;
 }
@@ -4226,7 +4279,7 @@ export class ColonistRig {
 }
 
 // -----------------------------------------------------------------------------
-// 3. FirstPersonBody — First-person lower-body controller ('X7' adaptation)
+// 3. Player skeleton. The first-person cut and the observer share all joints.
 // -----------------------------------------------------------------------------
 
 const FP_GEOM = {
@@ -4336,12 +4389,9 @@ function addScaledFpRig(dst, src, w) {
 
 export class FirstPersonBody {
   constructor({
-    role = 'explorer',
     scene = null,
     groundHeight = null,
   } = {}) {
-    this.role = ROLE_TO_INDEX[role] !== undefined ? role : 'explorer';
-    this.roleIndex = ROLE_TO_INDEX[this.role];
     this.enabled = true;
     this.groundHeight = typeof groundHeight === 'function' ? groundHeight : null;
 
@@ -4360,8 +4410,9 @@ export class FirstPersonBody {
       this._mats.push(new THREE.Matrix4());
     }
 
-    const split = lB(this.roleIndex);
-    this.material = rB(this.roleIndex);
+    const style = t4.indexOf(surveySuit);
+    const split = playerSections(style);
+    this.material = GN(style, surveySuit);
     // Warm sensible default first-person fill/sky lighting
     Up.fill.value.set(0.32, 0.34, 0.38);
     Up.rim.value.set(0.14, 0.18, 0.24);
@@ -4371,7 +4422,6 @@ export class FirstPersonBody {
 
     this.mesh = new THREE.SkinnedMesh(split.view, this.material);
     this.mesh.name = 'fpbody-lower-view';
-    this.mesh.geometry.setDrawRange(0, split.view.userData.core);
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
@@ -4379,7 +4429,21 @@ export class FirstPersonBody {
     this.skeleton = new THREE.Skeleton(this.bones, gt0().map((m) => m.clone()));
     this.mesh.bind(this.skeleton, new THREE.Matrix4());
     this.root.add(this.mesh);
-    this.triangles = split.view.userData.core / 3;
+    const section = (geometry, name) => {
+      const mesh = new THREE.SkinnedMesh(geometry, this.material);
+      mesh.name = name;
+      mesh.frustumCulled = false;
+      mesh.receiveShadow = true;
+      mesh.visible = false;
+      mesh.bind(this.skeleton, new THREE.Matrix4());
+      this.root.add(mesh);
+      return mesh;
+    };
+    this.upper = section(split.rest, 'explorer-helmet-and-harness');
+    this.arms = section(split.arms, 'explorer-sleeves');
+    this.triangles = split.view.userData.triangles;
+    this.hands = new ExplorerArms(this.root, this.material);
+    this.external = false;
 
     // Planetary tangent-frame state (parallel-transported +Y = local planet up)
     this._up = new THREE.Vector3(0, 1, 0);
@@ -4493,15 +4557,13 @@ export class FirstPersonBody {
       Up.gnd.value.set(0.04 * fillK, 0.04 * fillK, 0.05 * fillK);
       Up.sun.value = 0.90;
     }
-    const nextEnv = envMap || null;
-    if (this.material.envMap !== nextEnv) {
-      this.material.envMap = nextEnv;
+    if (this.material.envMap !== envMap) {
+      this.material.envMap = envMap;
       this.material.needsUpdate = true;
     }
-    this.material.envMapIntensity = nextEnv ? envMapIntensity : 1;
-    if (nextEnv && envMapRotation && this.material.envMapRotation) {
-      this.material.envMapRotation.copy(envMapRotation);
-    }
+    this.material.envMapIntensity = envMap ? envMapIntensity : 1;
+    if (envMap && envMapRotation) this.material.envMapRotation.copy(envMapRotation);
+    else this.material.envMapRotation.set(0, 0, 0);
   }
 
   _updateTangentFrame(upInput, worldPos) {
@@ -4552,6 +4614,20 @@ export class FirstPersonBody {
       .copy(rootPos)
       .addScaledVector(pr, sgn * Ht(0.15, idx ? 0.16 : 0.21, crouchK))
       .addScaledVector(pf, fwdOff);
+  }
+
+  // Change gait coordinates without restarting a stride. Planted feet and
+  // the endpoints of a swing are positions, the tracking errors are offsets.
+  _rebaseFeet(offset, rotation) {
+    const point = v => v.applyQuaternion(rotation).add(offset);
+    point(this._prevRoot);
+    for (const v of [this.vel, this.acc, this._pvd]) v.applyQuaternion(rotation);
+    for (const f of this.feet) {
+      for (const v of [f.plant, f.ankle, f.prevA, f.blendFrom, f.from, f.to]) point(v);
+      for (const v of [f.dir, f.dir0, f.rel, f.off, f.bo]) v.applyQuaternion(rotation);
+      f.gy0 += offset.y;
+      f.gyT += offset.y;
+    }
   }
 
   _teleportLocal(fwd, right, crouchK, slideK) {
@@ -5021,7 +5097,7 @@ export class FirstPersonBody {
     m.P.y -= this.drop;
     m.N.y -= this.drop;
 
-    const shTwist = Ht(0.3, this.off * 0.6, this.wSprint) - hipYaw * Ht(0.5, 1.2, this.wSprint);
+    const shTwist = Ht(this.motion.held ? 0.3 : 0, this.off * 0.6, this.wSprint) - hipYaw * Ht(0.5, 1.2, this.wSprint);
     m.sh.copy(right).multiplyScalar(Math.cos(shTwist)).addScaledVector(fwd, -Math.sin(shTwist));
     m.sh.y += hipDropTilt * 0.5;
     m.sh.normalize();
@@ -5213,11 +5289,7 @@ export class FirstPersonBody {
     writeRel(fs.pelvis, c.P);
     writeRel(fs.lShoulder, sL);
     writeRel(fs.rShoulder, sR);
-    // Arms are culled from this.mesh.geometry, keep finite rest positions on their bones
-    writeRel(fs.lElbow, sL.clone().addScaledVector(WORLD_UP, -Ca));
-    writeRel(fs.lHand, sL.clone().addScaledVector(WORLD_UP, -(Ca + mh)));
-    writeRel(fs.rElbow, sR.clone().addScaledVector(WORLD_UP, -Ca));
-    writeRel(fs.rHand, sR.clone().addScaledVector(WORLD_UP, -(Ca + mh)));
+    this.hands.solve(this, [sL, sR], fwd, right, chest, is.ik2, writeRel, fs);
     writeRel(fs.lHip, hL);
     writeRel(fs.lKnee, kL);
     writeRel(fs.lFoot, fL);
@@ -5226,6 +5298,11 @@ export class FirstPersonBody {
     writeRel(fs.rFoot, fR);
 
     const u = this._hint;
+    const pitch = Zt(this.motion.pitch * .64, -.75, .68);
+    const yaw = Zt(this.motion.lookYaw, -1.25, 1.25);
+    const gaze = u.headFwd.copy(fwd).multiplyScalar(Math.cos(yaw)).addScaledVector(right, -Math.sin(yaw));
+    u.headUp.copy(WORLD_UP).multiplyScalar(Math.cos(pitch)).addScaledVector(gaze, -Math.sin(pitch));
+    gaze.multiplyScalar(Math.cos(pitch)).addScaledVector(WORLD_UP, Math.sin(pitch));
     u.footW = 1;
     for (let idx = 0; idx < 2; idx++) {
       is.safeNorm(c.fF[idx], fwd);
@@ -5247,6 +5324,13 @@ export class FirstPersonBody {
   update(dt, {
     state = 'walk',
     pos = [0, 0, 0],
+    external = false,
+    foregroundArms = false,
+    reach = null,
+    release = 0,
+    held = null,
+    dive = null,
+    lookYaw = 0,
     renderPos = null,
     frameQuat = null,
     frameOrigin = null,
@@ -5278,9 +5362,10 @@ export class FirstPersonBody {
     const seatBlend = hasSeatPose ? Zt(seatPose.blend !== undefined ? Number(seatPose.blend) : 1, 0, 1) : 0;
     const isShipMode = state === 'shipwalk' || state === 'seated' || hasSeatPose;
     const nextFrameMode = (frameQuat && frameOrigin && localPos) ? 'ship' : 'tangent';
-    if (nextFrameMode !== this._frameMode) {
+    const frameChanged = nextFrameMode !== this._frameMode;
+    if (frameChanged) {
       this._frameMode = nextFrameMode;
-      this._live = false;
+      this._live = this._live && !!velocity && !dive && this.wSeat === 0;
       this._hasAnchor = false;
       this.groundHeight = null;
     }
@@ -5292,11 +5377,10 @@ export class FirstPersonBody {
     const resolvedSprint = sprint !== undefined ? Boolean(sprint) : Boolean(sprinting);
     const resolvedSlide = slide !== undefined ? Boolean(slide) : Boolean(sliding);
 
-    // Visibility gate: show on foot (`walk`), aboard ship (`shipwalk`), or seated
-    // with an explicit `seatPose`; hide in chase/flight, skydiving, magnified scope,
-    // or legacy `inCockpit: true` calls without a seat pose.
-    const scopedHide = (Number(ads) || 0) > 0.6 && Boolean(hasScope);
-    const allowedState = state === 'walk' || state === 'shipwalk' || (hasSeatPose && seatBlend > 1e-3);
+    // Hide the first-person cut behind magnified optics. An observer keeps
+    // the whole character, including when the harness owns the view.
+    const scopedHide = !external && (Number(ads) || 0) > 0.6 && Boolean(hasScope);
+    const allowedState = state === 'walk' || state === 'shipwalk' || dive || (hasSeatPose && seatBlend > 1e-3);
     const legacyCockpitHide = Boolean(inCockpit) && !hasSeatPose;
     const shouldShow =
       this.enabled &&
@@ -5313,11 +5397,22 @@ export class FirstPersonBody {
     }
 
     this.root.visible = true;
+    this.external = external;
+    this.motion = { held, seat: seatPose, pitch, lookYaw, dive, reach, release };
+    this.upper.visible = external;
+    this.arms.visible = external || (!held && !foregroundArms);
+    this.arms.castShadow = this.upper.castShadow = this.mesh.castShadow;
     const pausedStep = !(dt > 1e-6 && Number.isFinite(dt));
-    const stepDt = pausedStep ? 1 / 60 : Math.min(dt, 0.05);
+    const stepDt = pausedStep ? 1 / 60 : Math.min(dt, .1);
     if (!pausedStep) this.time += stepDt;
 
     if (nextFrameMode === 'ship') {
+      if (frameChanged && this._live) {
+        const rotation = _tmpQ0.copy(frameQuat).invert().multiply(this._basisQuat);
+        const offset = readVec3(localPos, _tmpV0).addScaledVector(velocity, -stepDt)
+          .sub(this._localPos.applyQuaternion(rotation));
+        this._rebaseFeet(offset, rotation);
+      }
       readVec3(localPos, this._localPos);
       this._basisQuat.copy(frameQuat).normalize();
       this._invBasisQuat.copy(this._basisQuat).invert();
@@ -5350,8 +5445,8 @@ export class FirstPersonBody {
           this._localPos.z += velBasis.z * stepDt;
         }
         if (this._localPos.lengthSq() > 4096) {
+          this._rebaseFeet(_tmpV0.copy(this._localPos).negate(), _tmpQ0.identity());
           this._localPos.set(0, 0, 0);
-          this._live = false;
         }
       } else {
         this._updateTangentFrame(up, worldPos);
@@ -5375,14 +5470,40 @@ export class FirstPersonBody {
     const cosY = Math.cos(resolvedYaw);
     const fwd = new THREE.Vector3(-sinY, 0, -cosY);
     const right = new THREE.Vector3(cosY, 0, -sinY);
+    this.facing = resolvedYaw;
 
     this.wSeat = seatBlend;
+    if (dive) {
+      // Frame is the harness, not the free-look camera. Legs trail behind the
+      // pelvis in freefall and swing under the body as the canopy takes load.
+      const fall = 1 - Ao(dive.deployT);
+      const tilt = fall * 1.08;
+      const pose = this.rO;
+      pose.N.set(0, -.15, .025);
+      pose.P.copy(pose.N).addScaledVector(WORLD_UP, -.53 * Math.cos(tilt)).addScaledVector(fwd, -.53 * Math.sin(tilt));
+      pose.sh.copy(right);
+      pose.hip.copy(right);
+      pose.pole.set(0, .35, 1);
+      for (let i = 0; i < 2; i++) {
+        const side = i ? 1 : -1;
+        const flutter = Math.sin(this.time * 4 + i * Math.PI) * .045;
+        pose.A[i].copy(pose.P).addScaledVector(right, side * (.14 + fall * .15))
+          .addScaledVector(fwd, .21 - .92 * fall).addScaledVector(WORLD_UP, -.79 + .87 * fall + flutter);
+        pose.Kp[i].set(side * .18, -.95 * fall, -1);
+        pose.fF[i].set(0, -.85 * fall, -1 + .6 * fall).normalize();
+        pose.fU[i].crossVectors(right, pose.fF[i]).normalize();
+        pose.toe[i] = 0;
+      }
+      this._commitSkeleton(fwd, right);
+      return;
+    }
 
     // Pure seated pose: skip upright gait solver and keep feet parked at seated
     // ankles so standing up (`seatBlend` 1 -> 0) lifts seamlessly without foot pop.
     if (hasSeatPose && seatBlend >= 0.999) {
       this._solveSeated(seatPose);
       const seatYaw = Number(seatPose.yaw) || 0;
+      this.facing = seatYaw;
       const sFwd = new THREE.Vector3(-Math.sin(seatYaw), 0, -Math.cos(seatYaw));
       const sRight = new THREE.Vector3(Math.cos(seatYaw), 0, -Math.sin(seatYaw));
       const floorY = Number.isFinite(seatPose.floorY) ? seatPose.floorY : this._localPos.y;
@@ -5521,6 +5642,7 @@ export class FirstPersonBody {
 
   dispose() {
     if (this.root && this.root.parent) this.root.parent.remove(this.root);
+    this.hands.dispose();
     this.skeleton.dispose();
   }
 }

@@ -307,7 +307,12 @@ function mergeColored(list) {
   return mergeGeometries(normalized, false) || new THREE.BufferGeometry();
 }
 
-var Bv = [31, 21.5, 12.5], Fv = [5.6, 5.3, 5], Lv = [3.2, 3.1, 3], am = [12.5, 10, 7.6], lm = [16, 11, 6.6], dC = [3, 2.6, 2.2], kf = [36, 27, 16], gl = [20, 14, 8.4], Df = [4.8, 4.5, 4.2], pC = [30, 9.5, 2.2], E_ = [5, 6.9, 9], mC = [30, 9.5, 2.2], gC = [26, 26, 25];
+// Linear multipliers over the shared dark woven material. Pale ceramic
+// knuckle caps, graphite stretch gussets and the suit's rescue-orange tape.
+const Bv = [7.6, 8.3, 8.2], Fv = [4.1, 4.7, 5.1], Lv = [2.4, 2.9, 3.2];
+const am = [5.6, 5.8, 5.6], lm = [3.8, 4.4, 4.7], dC = [1.4, 1.6, 1.8];
+const kf = [32, 30, 24], gl = [9.3, 10, 10], Df = [2.4, 2.9, 3.2];
+const pC = [44, 8.8, 1.3], E_ = [4.8, 5.7, 6.4];
 var um = (i) => (i < 0 ? 0 : i > 1 ? 1 : i);
 var xl = (i, e, t) => ((t = um((t - i) / (e - i))), t * t * (3 - 2 * t));
 var Ff = (i, e) => Math.sign(i) * Math.pow(Math.abs(i), e);
@@ -403,7 +408,8 @@ export const HAND_FINGERS = [
 ];
 
 var Nv = [12, 34, 44, 68, 90, 112, 136, 146, 168, 192, 220, 245, 270, 295, 320, 348].map((i) => i * Math.PI / 180);
-var T_ = Nv.length, A_ = 12e-4, R_ = [0.14, 0.22, 0.27, 0.73, 0.78, 0.88], xC = [0.1, 0.17, 0.1];
+const T_ = Nv.length, A_ = .0011, xC = [.12, .17, .11];
+const digitStations = [.11, .16, .21, .24, .28, .34, .41, .5, .59, .66, .72, .76, .79, .84, .89];
 
 function buildDigit(i) {
   let e = new RingStrip(T_), { base: t, qs: n, len: s, rad: o } = i, r = i.pads || [1, 1, 0], a = i.patchJ ?? 1, l = i.bump || xC, c = i.tipW || 1, u = i.tipH || 1, h = [], f = [], p = t.clone();
@@ -429,18 +435,22 @@ function buildDigit(i) {
     for (let q = 0; q < T_; q++) {
       let U = Math.cos(Nv[q]), T = Math.sin(Nv[q]), D = q >= 1 && q <= 7, C = q >= 2 && q <= 6;
       let G = w * U, j = T > 0 ? w * 0.96 * T * (C ? z : 1 + (z - 1) * 0.4) : w * 0.98 * T * H;
-      if (S.pad && C) { G += U * A_; j += T * A_; }
+      if (S.pad && C) { G += U * A_ * S.pad; j += T * A_ * S.pad; }
+      // Raised welt on each side, gathered fabric under the flexion crease.
+      if (q === 0 || q === 8) G += U * .00048 * Math.min(1, w / .005);
+      if (T < 0 && S.fold) j -= T * .00065 * S.fold;
       G *= S.wx || 1; j *= S.wy || 1;
       m.set(G, j, 0).applyQuaternion(M).add(E);
       if (S.a >= 0) y(m, S.a);
       if (S.b >= 0) b(m, S.b);
       let N = D ? Bv : q >= 10 && q <= 14 ? am : lm, Q = O;
-      if (S.pad && C) N = Fv;
+      if (S.pad && C) N = S.pad > .8 ? gl : Fv;
       else if (S.patch && C) { N = lm; Q *= 0.9; }
       if ((S.pad && D && !C) || (S.edge && D)) N = dC;
       if (S.saddle && q >= 8) { N = am; Q *= 0.9; }
       if (S.stitch && D) { N = kf; Q *= 0.8; }
-      if (q === 0 || q === 8 || q === 9 || q === 15) Q *= 0.72;
+      if (q === 0 || q === 8) { N = gl; Q *= .9; }
+      if (q === 9 || q === 15) Q *= .55;
       if (q >= 9) Q *= S.aoP || 1;
       e.v(m, N, Q);
     }
@@ -461,10 +471,12 @@ function buildDigit(i) {
       });
     }
     if (M < 2) {
-      for (let E = 0; E < R_.length; E++) {
-        let w = R_[E], S = (o[M] + (o[M + 1] - o[M]) * w) * (1 - 0.06 * Math.sin(Math.PI * w));
+      for (const w of digitStations) {
+        const S = (o[M] + (o[M + 1] - o[M]) * w) * (1 - 0.045 * Math.sin(Math.PI * w));
+        const pad = xl(.21, .3, w) * xl(.79, .7, w);
         _(n[M + 1], Xo.copy(h[M]).addScaledVector(f[M], s[M] * w), S, {
-          a: M + 1, b: M, pad: r[M] && (E === 2 || E === 3), edge: r[M] && (E === 1 || E === 4),
+          a: M + 1, b: M, pad: r[M] && pad, edge: r[M] && (w === .21 || w === .79),
+          fold: w === .16 || w === .84, stitch: w === .34 && M === 0,
           saddle: i.saddle && M === 0, ao: M === 0 && !i.rootAo ? 0.86 + 0.14 * xl(0, 0.5, w) : 1,
         });
       }
@@ -528,13 +540,16 @@ function palmFrontHeight(i, e) {
 }
 
 function buildPalm() {
-  let e = new RingStrip(24), t = new V3();
+  let e = new RingStrip(40), t = new V3();
   let n = [[0, 0, 1, 1], [0.1, 0, 1, 1], [0.22, 0, 1, 1], [0.36, 0, 1, 1], [0.5, 0, 1, 1], [0.64, 0, 1, 1], [0.77, 0, 1, 1], [0.89, 0, 1, 1], [1, 0, 1, 1], [1, -5e-3, 0.8, 1], [1, -9e-3, 0.45, 0.985], [1, -0.0105, 0.04, 0.97]];
   for (let [s, o, r, a] of n) {
     let l = Hv(s) * a, c = L_(s) * r, u = k_(s) * r;
-    for (let h = 0; h < 24; h++) {
-      let f = (h + 0.5) / 24 * Math.PI * 2, p = Math.cos(f), d = Math.sin(f);
+    for (let h = 0; h < e.N; h++) {
+      let f = (h + 0.5) / e.N * Math.PI * 2, p = Math.cos(f), d = Math.sin(f);
       let v = l * Ff(p, 0.8), g = d >= 0 ? c * Ff(d, 0.8) : u * Ff(d, 0.8) * (1 + 0.14 * Math.max(0, v / l) * Math.sin(Math.PI * s));
+      // Thenar eminence and an inset palm centre, both fading into the cuff.
+      const heel = Math.exp(-(((v + .019) / .014) ** 2 + ((s - .34) / .29) ** 2));
+      if (d < 0) g -= (.004 * heel - .0015 * Math.max(0, 1 - Math.abs(v) / l)) * Math.sin(Math.PI * s);
       t.set(v, g, Qc + (Ov(v) - Qc) * s + o);
       let x = d > 0.3 ? Bv : d < -0.3 ? am : lm, y = 1;
       if (s === 0.1 && d > 0.3) { x = kf; y = 0.75; }
@@ -543,12 +558,16 @@ function buildPalm() {
       e.v(t, x, y);
     }
   }
+  // Close the palm behind the four finger roots. Splayed fingers must not
+  // expose an open slit when viewed along the fingertips.
+  for (let h = 0; h < e.N; h++) e.v(t.set(0, 0, -.09), lm, .55);
+  e.collapse();
   return e.geo();
 }
 
 function buildThumbWeb(i) {
-  let t = new RingStrip(12), n = new V3(), s = new V3(), o = new V3(), r = new V3(), a = new V3();
-  let l = new V3(i.x, i.y, i.z - 1).normalize(), c = [-0.12, 0, 0.2, 0.4, 0.6, 0.78, 0.9];
+  let t = new RingStrip(24), n = new V3(), s = new V3(), o = new V3(), r = new V3(), a = new V3();
+  let l = new V3(i.x, i.y, i.z - 1).normalize(), c = [-.12, 0, .13, .15, .17, .3, .46, .62, .68, .71, .74, .82, .9];
   for (let d = 0; d < c.length; d++) {
     let v = c[d], g = d === 0 || d === c.length - 1;
     s.set(-0.028, -7e-3, -0.014).addScaledVector(i, 0.044 * v);
@@ -558,11 +577,12 @@ function buildThumbWeb(i) {
     r.normalize();
     a.crossVectors(r, l).normalize();
     let y = g ? 1e-5 : 85e-4 * (1 - 0.55 * v), b = g ? 1e-5 : x * (1 - 0.3 * v * v);
-    for (let m = 0; m < 12; m++) {
-      let A = (m + 0.5) / 12 * Math.PI * 2, _ = Math.cos(A), M = Math.sin(A);
+    for (let m = 0; m < t.N; m++) {
+      let A = (m + 0.5) / t.N * Math.PI * 2, _ = Math.cos(A), M = Math.sin(A);
       n.copy(s).add(o).multiplyScalar(0.5).addScaledVector(r, _ * b).addScaledVector(a, M * y);
       let E = a.y * M < 0;
-      t.v(n, E ? am : Bv, E ? 0.85 : 0.92);
+      const fold = v === .15 || v === .71;
+      t.v(n, fold ? Df : E ? am : Fv, fold ? .6 : .88);
     }
     if (g) t.collapse();
   }
@@ -615,7 +635,39 @@ export function buildHand(opts) {
       return [Lv[0] * _, Lv[1] * _, Lv[2] * _];
     }));
   }
-  for (let d = 0; d < 3; d++) add('bar', gloveStrap(1e-3, -0.034 - d * 0.015, 0.023 + d * 25e-4, 52e-4, 19e-4, Fv, palmBackHeight));
+  // Four individually crowned pads follow the metacarpal fan. The piping,
+  // edge stitches and inset flex gaps remain part of the one fabric draw.
+  for (const { base: [x] } of HAND_FINGERS) {
+    add('knuckle', gridSurface(GRID_STEPS, GRID_STEPS, (u, v, out) => {
+      const px = x * .95 + .0084 * u * (1 - .20 * v * v);
+      const z = D_(px) + .005 - v * .0105;
+      const rim = Math.min(gridEdge(u), gridEdge(v));
+      out.set(px, palmBackHeight(px, z) + rim * (.0096 - .0014 * (u * u + v * v)), z);
+      return rim < 0 ? Df : rim < 1 ? gl : kf;
+    }));
+  }
+  for (const side of [-1, 1]) {
+    add('welt', gridSurface(GRID_STEPS, Array.from({ length: 41 }, (_, i) => i / 40), (u, v, out) => {
+      const x = side * (.022 + .014 * v) + .0021 * u;
+      const z = -.009 - .06 * v;
+      out.set(x, palmBackHeight(x, z) + .0013 * gridEdge(u), z);
+      return Math.abs(u) < .6 ? (v * 40 % 4 < 2 ? kf : gl) : Df;
+    }));
+  }
+  // Overlapping ribs leave the thumb saddle free. Turn the ends into the
+  // textile, with a recessed border and a slight crown across the metacarpals.
+  for (let d = 0; d < 4; d++) {
+    add('rib', gridSurface(GRID_STEPS, GRID_STEPS, (u, v, out) => {
+      const x = u * (.019 + .0024 * d) * (1 - .1 * v * v);
+      const z = -.032 - d * .0118 - .0057 * v + .005 * u * u;
+      const rim = Math.min(gridEdge(u), gridEdge(v));
+      out.set(x, palmBackHeight(x, z) + rim * (.0037 - .0013 * v * v), z);
+      return rim < 0 ? dC : rim < 1 ? Lv : d === 0 && Math.abs(u) < .5 ? pC : gl;
+    }));
+  }
+  for (let d = 0; d < 5; d++) {
+    add('grip', gloveStrap(.004, -.055 - .0048 * d, .028, .00125, .0012, Df, palmFrontHeight, null, true));
+  }
   add('seam', gloveStrap(0, -0.0225, 0.027, 13e-4, 9e-4, kf.map((d) => d * 0.8), palmBackHeight, null, false, GRID_STEPS, [-1, 0, 1].map((d) => d * 0.9)));
   add('heelPad', gloveStrap(0.013, -0.03, 0.0135, 0.017, 17e-4, Fv, palmFrontHeight, null, true));
 
@@ -656,7 +708,23 @@ export function buildHand(opts) {
   }
   add('strapTab', gloveStrap(9e-3, 0.0215, 0.0135, 76e-4, 17e-4, (d) => (d > 0.55 ? kf.map((v) => v * 0.75) : [9, 9, 9.6]), (d) => 0.0217 * Math.pow(1 - Math.pow(Math.min(0.999, Math.abs(d / 0.0328)), 2.5), 0.4), bendWrist));
   add('pullTab', gloveStrap(3e-3, 4e-3, 65e-4, 0.0115, 22e-4, pC, () => 0.022, bendWrist, true));
-  {
+  const cuff = new RingStrip(48);
+  for (const [z, r, color] of [
+    [.031, .024, Df], [.032, .034, Df], [.034, .036, gl], [.037, .0365, kf],
+    [.04, .0365, kf], [.041, .035, Df], [.043, .035, Df], [.044, .037, pC],
+    [.054, .038, pC], [.055, .038, gl], [.056, .0385, Df], [.059, .039, gl],
+    [.064, .039, gl], [.067, .036, Df], [.075, .035, Df], [.079, .032, Df],
+  ]) {
+    for (let i = 0; i < cuff.N; i++) {
+      const a = i * Math.PI * 2 / cuff.N;
+      const latch = i % 12 < 3 && z > .041 && z < .059;
+      const radius = r + (latch ? .0013 : 0);
+      cuff.v(bendWrist(Xo.set(radius * Math.cos(a), radius * .85 * Math.sin(a), z)), latch ? Lv : color);
+    }
+  }
+  add('pressure-lock', cuff.geo(true));
+  const gloveCount = parts.reduce((sum, g) => sum + g.index.count, 0);
+  if (!opts.gloveOnly) {
     let d = [];
     for (let z = 0; z < 24; z++) {
       d.push(z * 15);
@@ -675,7 +743,7 @@ export function buildHand(opts) {
       tangent.copy(forearmDir).lerp(upperArmDir, blend).normalize();
       sectionQ.setFromUnitVectors(forearmDir, tangent).multiply(forearmQ);
     };
-    let A = [[0.0415, 0], [0.04, 1], [0.044, 2], [0.049, 3], [0.055, 3], [0.061, 3], [0.0655, 4], [0.0685, 5]];
+    let A = [[.061, 0], [.063, 1], [.065, 2], [.067, 3], [.069, 3], [.071, 4], [.073, 5]];
     let _ = [0.1415, 0.143, 0.157, 0.1582, 0.1662, 0.1674, 0.181, 0.1825], M = _.slice(), E = Math.ceil((m - 0.074) / 52e-4);
     for (let z = 0; z <= E; z++) {
       let H = 0.074 + (m - 0.074) * z / E;
@@ -689,8 +757,8 @@ export function buildHand(opts) {
       for (let O = 0; O < v; O++) {
         let q = d[O] * Math.PI / 180, U, T = 1, D = E_;
         if (H === 0) { U = 0.0292; T = 0.4; }
-        else if (H === 1) { U = 0.0372; T = 1.15; }
-        else if (H === 2) { U = 0.0377; T = 1.1; }
+        else if (H === 1) { U = .034; T = .48; }
+        else if (H === 2) { U = .036; T = .56; }
         else if (H === 3) {
           let C = Math.cos(q * 12);
           U = 0.0368 + 12e-4 * C; T = 0.62 + 0.26 * C;
@@ -712,8 +780,12 @@ export function buildHand(opts) {
           T = 0.78 + 0.26 * xl(-1.1, 0.5, (G * N + j * Q) / (G + j + 8e-4)) + 0.04 * K;
           if (opts.shoulderSocket) T += (.90 - T) * .55 * C;
           let ie = vC(w);
-          if (z > 0.1575 && z < 0.167) { D = gC; T *= 0.85 + 0.25 * ie; }
-          else if (z > 0.1425 && z < 0.1815) { D = mC; T *= 0.78 + 0.3 * ie; }
+          if (z > .1425 && z < .1815) {
+            const seam = z < .147 || z > .178;
+            U += seam ? .001 : .0024;
+            D = seam ? Df : z > .1575 && z < .167 ? (O < 8 ? pC : kf) : Lv;
+            T *= .78 + .3 * ie;
+          }
         }
         if (H > 0) {
           if (O === g || O === x) { U += 19e-4; T *= 1.3; }
@@ -748,6 +820,7 @@ export function buildHand(opts) {
     index: indexGeos.length ? indexGeos : null,
     knuckle: HAND_FINGERS[0].base.slice(),
   };
+  out.fabric.userData.gloveCount = gloveCount;
   if (opts.mirror) {
     mirrorGeometry(out.fabric);
     if (out.index) out.index.forEach(mirrorGeometry);

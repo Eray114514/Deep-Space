@@ -349,21 +349,27 @@ test('ColonistRig instantiates explorer, engineer & security palettes and animat
   }
 });
 
-test('FirstPersonBody culls upper body, aligns to planetary up normal across walk/sprint/jump/crouch/slide, and hides in cockpit/skydive/scope', () => {
-  const colonistRef = new ColonistRig({ role: 'explorer' });
-  const fullTris = colonistRef.triangles;
-  colonistRef.dispose();
-
+test('Explorer shares one skeleton across perspectives, locomotion, cockpit and harness poses', () => {
   const fp = new FirstPersonBody({
-    role: 'explorer',
     groundHeight: slopedGround,
   });
 
   assert.ok(fp.mesh.isSkinnedMesh && fp.skeleton instanceof THREE.Skeleton);
-  assert.ok(
-    fp.triangles > 10000 && fp.triangles < fullTris - 8000,
-    `expected FirstPersonBody to cull head/neck/shoulders/arms (${fp.triangles} vs full ${fullTris})`
-  );
+  // Compare the first-person cut with the same suit, independently of NPC detail.
+  const sections = [fp.mesh, fp.arms, fp.upper];
+  const fullTris = sections.reduce((sum, mesh) => sum + mesh.geometry.index.count / 3, 0);
+  assert.ok(fp.triangles > 10000 && fp.triangles < fullTris - 8000);
+  for (const mesh of sections) {
+    assert.equal(mesh.skeleton, fp.skeleton);
+    assert.equal(mesh.geometry.attributes.position, fp.mesh.geometry.attributes.position);
+    assert.ok(mesh.geometry.index.count > 0);
+  }
+  for (const glove of fp.hands.gloves) {
+    const g = glove.geometry;
+    assert.equal(g.morphAttributes.position[0].count, g.attributes.position.count);
+    assertFiniteArray(g.morphAttributes.position[0].array, 'curled glove');
+    assertFiniteArray(g.morphAttributes.normal[0].array, 'curled glove normals');
+  }
 
   // Tilted spherical-planet local surface normal
   const planetUp = new THREE.Vector3(0.31, 0.91, -0.27).normalize();
@@ -393,9 +399,15 @@ test('FirstPersonBody culls upper body, aligns to planetary up normal across wal
   }
 
   assert.equal(fp.root.visible, true, 'FirstPersonBody visible while walking on foot');
+  assert.equal(fp.upper.visible, false, 'the camera never sees the inside of its own helmet');
+  assert.equal(fp.arms.visible, true);
   const rootUp = new THREE.Vector3(0, 1, 0).applyQuaternion(fp.root.quaternion);
   assert.ok(rootUp.distanceTo(planetUp) < 1e-4, 'FirstPersonBody +Y aligns with planet local up normal');
   assertFiniteObject3D(fp.root, 'FirstPersonBody');
+  fp.update(1 / 60, { state: 'walk', pos, up: planetUp, external: true, hasScope: true, ads: 1 });
+  assert.ok(sections.every(section => section.visible) && fp.root.visible);
+  fp.update(1 / 60, { state: 'walk', pos, up: planetUp, foregroundArms: true });
+  assert.ok(!fp.arms.visible && fp.hands.gloves.every(hand => !hand.visible));
 
   // Auto-hide gates: cockpit, skydiving, non-walk flight state, magnified scope ADS
   fp.update(1 / 60, { state: 'walk', pos, inCockpit: true });
@@ -461,6 +473,15 @@ test('FirstPersonBody culls upper body, aligns to planetary up normal across wal
   });
   assert.equal(fp.root.visible, true, 'FirstPersonBody visible when seated in command seat');
   assert.equal(fp.wSeat, 1, 'wSeat equals 1 when fully seated');
+  assert.ok(fp.hands.gloves[1].morphTargetInfluences[0] > .85, 'right hand grasps the stick');
+  assert.ok(fp.hands.gloves[0].morphTargetInfluences[0] < .15, 'left hand rests on the keypad');
+  for (const [i, joint] of [6, 9].entries()) {
+    const wrist = new THREE.Vector3().fromArray(fp.joints, joint * 3);
+    const hand = fp.hands.gloves[i];
+    const seal = new THREE.Vector3(0, 0, .022).applyQuaternion(hand.quaternion).add(hand.position);
+    assert.ok(seal.distanceTo(wrist) < .001, 'wrist stays attached to the sleeve');
+    assert.ok(Math.abs(wrist.x) > .3 && wrist.y > .7 && wrist.y < .9);
+  }
   // In local joints array (relative to localPos = [0, 1.058, -7.10]):
   // pelvis sits ~0.60m above floor, knees extend forward (-Z) ~0.40-0.55m, feet sit near floor
   const pelvisRelY = fp.joints[3 * 3 + 1];
@@ -494,6 +515,22 @@ test('FirstPersonBody culls upper body, aligns to planetary up normal across wal
   assert.equal(fp.root.visible, true, 'FirstPersonBody visible during seat stand/sit transition');
   assert.ok(fp.joints[11 * 3 + 2] > 0.0 || fp.joints[3 * 3 + 1] > 0.65, 'turned rise transition moves legs toward cabin');
   assertFiniteObject3D(fp.root, 'FirstPersonBody.seatTransition');
+
+  for (const deployT of [0, .35, .57, .81, 1]) {
+    const hands = [-1, 1].map(side => ({
+      position: new THREE.Vector3(side * .31, -.05, -.39),
+      quaternion: new THREE.Quaternion(),
+      morphTargetInfluences: [deployT],
+    }));
+    fp.update(1 / 60, {
+      state: 'skydive', external: true,
+      localPos: [0, -1.7, 0], frameOrigin: shipOrigin, frameQuat: shipQuat,
+      dive: { deployT, hands },
+    });
+    assert.ok(fp.joints[1] > 1.45 && fp.joints[1] < 1.85, 'head at harness eye level');
+    assert.ok(fp.upper.visible && fp.root.visible);
+    assertFiniteObject3D(fp.root, 'parachute deployment');
+  }
 
   fp.setLayer(0);
   fp.setLighting({ indoor: false });

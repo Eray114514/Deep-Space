@@ -658,7 +658,7 @@ export function createSkydiveRig() {
       // past the face of the loop before curling around its lower edge.
       delta.set(0, .08 * Math.sin(Math.PI * takeGrip), 0).applyQuaternion(hand.quaternion);
       hand.position.add(delta);
-      hand.visible = release < .88;
+      hand.visible = release < .88 && !root.userData.external;
       if (release > 0) {
         // Let go: the gloves drop cleanly below the lower frame before the rifle rises.
         hand.position.x += side * .06 * release;
@@ -693,7 +693,8 @@ export function createSkydiveRig() {
       // two ranks of suspension lines. All anchors share the inflating wing.
       for (let row = 0; row < 2; row++) {
         const r = rings[row];
-        shoulder.set(side * (.31 * width + .125), -.35, .12 + row * .04);
+        if (root.userData.external) shoulder.set(side * .155, -.26, .06 + row * .04);
+        else shoulder.set(side * (.31 * width + .125), -.35, .12 + row * .04);
         ring.copy(r.position);
         connect(straps, shoulder, ring, .027, .005);
         for (let pair = 0; pair < 3; pair++) {
@@ -744,5 +745,5 @@ export function createSkydiveRig() {
     });
     for (const resource of resources) resource.dispose();
   }
-  return { root, canopy, update, dispose };
+  return { root, canopy, hands: arms.map(arm => arm.hand), update, dispose };
 }

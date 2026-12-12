@@ -198,7 +198,8 @@ struct VOut {
   var ghGrime = 0.5;
   if (U.useMap > 0.5) {
     let ghCamo = textureSample(mapTex, mapSampler, in.vMapUv);
-    diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), ghCamo.rgb, in.vAux2.y), diffuseColor.a);
+    let dye = select(mix(vec3f(1.0), ghCamo.rgb, in.vAux2.y), vec3f(.43 + 1.14 * ghCamo.a), in.vAux2.y < 0.0);
+    diffuseColor = vec4f(diffuseColor.rgb * dye, diffuseColor.a);
     ghGrime = ghCamo.a;
   }
   diffuseColor = vec4f(diffuseColor.rgb * (mix(1.0, in.vAux.w, 0.5) * mix(0.9, 1.08, ghGrime)), diffuseColor.a);
@@ -214,7 +215,7 @@ struct VOut {
   let nonPerturbedNormal = normal;
   if (U.useNormalMap > 0.5) {
     let ghN = textureSample(normalMapTex, normalMapSampler, in.vNormalMapUv);
-    let ghXY = (mix(ghN.rg, ghN.ba, in.vAux2.z) * 2.0 - 1.0) * U.normalScale * in.vAux2.x;
+    let ghXY = (mix(ghN.rg, ghN.ba, min(in.vAux2.z, 1.0)) * 2.0 - 1.0) * U.normalScale * in.vAux2.x;
     normal = normalize(tbn * vec3f(ghXY, sqrt(max(1.0 - dot(ghXY, ghXY), 0.05))));
   }
   totalEmissiveRadiance += in.vColor.rgb * in.vAux.x;
@@ -267,7 +268,18 @@ struct VOut {
   RE_IndirectDiffuse(irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   RE_IndirectSpecular(radiance, iblIrradiance, clearcoatRadiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
 
-  ${fpBody ? 'reflectedLight.directDiffuse *= U.ghFpSun; reflectedLight.directSpecular *= U.ghFpSun;' : ''}
+  ${fpBody ? /* wgsl */`
+  reflectedLight.directDiffuse *= U.ghFpSun;
+  reflectedLight.directSpecular *= U.ghFpSun;
+  if (in.vAux2.z > 1.5) {
+    let V = normalize(in.vViewPosition);
+    let edge = 1.0 - saturate(dot(normal, V));
+    let R = reflect(-V, normal);
+    let tint = mix(vec3f(.44,.23,.12), vec3f(.24,.62,.80), smoothstep(.08,.75,edge));
+    let sky = smoothstep(-.09,.12,R.y);
+    reflectedLight.indirectSpecular *= vec3f(1.38,1.22,1.06);
+    reflectedLight.indirectSpecular += U.ghFpSky * tint * (.08 + 1.16 * sky + 2.45 * edge * edge);
+  }` : ''}
   reflectedLight.indirectDiffuse *= in.vAux.w;
   reflectedLight.indirectSpecular *= mix(1.0, in.vAux.w, 0.85);
   reflectedLight.indirectDiffuse += ghCharacterFill(normal, normalize(in.vViewPosition), diffuseColor.rgb * (1.0 - metalnessFactor), in.vAux.w);

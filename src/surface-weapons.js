@@ -499,7 +499,7 @@ export class SurfaceWeapons {
     current = this.ensureModel(this.index);
     vm = current.viewmodel;
     const speed = Number.isFinite(motion.speed) ? motion.speed : 0;
-    const gait = speed <= 7 ? speed * (4 / 7) : 4 + (speed - 7) * (2.5 / 11);
+    const gait = Math.min(6.5, speed * 1.15);
     this.camera.getWorldPosition(this._eye);
     const fireNow = active && (this.trigger || this.justPressed) && this.switchT <= 0;
     if (fireNow || !active || this.switchT > 0) this.justPressed = false;

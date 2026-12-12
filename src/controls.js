@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import { clamp, lerp } from './noise.js';
+import { movementIntent, stepDistance, PACE } from './locomotion.js';
 import {
   TERRAIN_FOLLOW_CONFIG, speedCeilingDrag,
 } from './flight-terrain-follow.js';
@@ -574,8 +575,8 @@ export class WalkControls {
     this.pitch = 0;
     this.vR = 0;                            // radial (vertical) velocity
     this.grounded = false;
-    this.eyeHeight = 1.7;
-    this.standEyeHeight = 1.7;
+    this.eyeHeight = PACE.eye;
+    this.standEyeHeight = PACE.eye;
     this.crouching = false;
     this.sliding = false;
     this.stance = 'stand';
@@ -640,6 +641,7 @@ export class WalkControls {
     this.vR = 0;
     this.hSpeed.set(0, 0, 0);
     this.eyeHeight = this.standEyeHeight;
+    this.running = false;
     this.crouching = false;
     this.sliding = false;
     this.stance = 'stand';
@@ -657,7 +659,7 @@ export class WalkControls {
     _v.copy(viewDir).projectOnPlane(_u).normalize();
     if (_v.lengthSq() < 0.1) _v.copy(_f);
     this.yaw = Math.atan2(_v.dot(_r), _v.dot(_f));
-    this.pitch = clamp(Math.asin(clamp(viewDir.dot(_u), -1, 1)), -1.2, 1.2);
+    this.pitch = clamp(Math.asin(clamp(viewDir.dot(_u), -1, 1)), -1.5, 1.5);
     this.updateQuat();
   }
 
@@ -722,23 +724,20 @@ export class WalkControls {
     const fwd = _v.copy(_f).multiplyScalar(Math.cos(this.yaw)).addScaledVector(_r, Math.sin(this.yaw));
     const right = _v2.crossVectors(fwd, _u).normalize();
 
-    const fIn = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + this.touchMove.y;
-    const rIn = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + this.touchMove.x;
-    const stickMag = Math.hypot(this.touchMove.x, this.touchMove.y);
     const crouchHeld = Boolean(keys.KeyC || keys.ControlLeft);
+    const { forward: fIn, side: rIn, scale, run } = movementIntent(keys, this.touchMove, crouchHeld);
     const crouchPressed = crouchHeld && !this._wasCrouchKey;
     this._wasCrouchKey = crouchHeld;
-    const wantRun = Boolean(keys.ShiftLeft || keys.ShiftRight || stickMag > 0.92);
 
     // Sprint-slide (Golden Hour feel): pressing crouch while sprinting on ground
     // launches a low momentum slide that settles into crouch.
-    if (crouchPressed && this.grounded && !this.sliding && wantRun && (fIn > 0.1 || this.hSpeed.lengthSq() > 110)) {
+    if (crouchPressed && this.grounded && !this.sliding && this.running && this.hSpeed.length() > PACE.run * 0.6) {
       this.sliding = true;
       this.slideT = 0.62;
       this.slideDir.copy(this.hSpeed);
       if (this.slideDir.lengthSq() < 1) this.slideDir.copy(fwd);
       this.slideDir.projectOnPlane(_u).normalize();
-      this.hSpeed.copy(this.slideDir).multiplyScalar(22.5);
+      this.slideSpeed = Math.min(this.hSpeed.length(), PACE.run);
       this.onSlide?.('start');
     }
     if (this.sliding) {
@@ -766,28 +765,26 @@ export class WalkControls {
     const targetRoll = this.sliding ? -0.055 : 0;
     this._rollTilt += (targetRoll - this._rollTilt) * (1 - Math.exp(-dt * 12));
 
-    const run = wantRun && !this.crouching;
-    const speed = this.crouching ? 4.4 : run ? 18 : 7;
-    this.running = !!run && (fIn !== 0 || rIn !== 0);
+    this.running = run && !this.sliding && (fIn !== 0 || rIn !== 0);
     this.moveInput.x = rIn;
     this.moveInput.y = fIn;
 
     if (this.sliding) {
-      const slideSpd = 6 + 16.5 * Math.max(0, this.slideT / 0.62);
+      const slideSpd = lerp(PACE.crouch, this.slideSpeed, Math.max(0, this.slideT / 0.62));
       _f.copy(this.slideDir).multiplyScalar(slideSpd);
       this.hSpeed.lerp(_f, 1 - Math.exp(-dt * 8));
     } else {
       _f.set(0, 0, 0).addScaledVector(fwd, fIn).addScaledVector(right, rIn);
-      if (_f.lengthSq() > 1) _f.normalize();          // keep analog magnitudes
-      _f.multiplyScalar(speed);
+      _f.multiplyScalar(scale);
       // smooth accelerate / decelerate; a touchdown run-out keeps momentum
-      this.hSpeed.lerp(_f, 1 - Math.exp(-dt * lerp(10, 1.6, clamp(this.runOut / 0.8, 0, 1))));
+      this.hSpeed.lerp(_f, 1 - Math.exp(-dt * lerp(PACE.response, 1.6, clamp(this.runOut / 0.8, 0, 1))));
     }
     this.posLocal.addScaledVector(this.hSpeed, dt);
 
     // vertical: gravity toward the core, ground = the height function
-    let r = this.posLocal.length() + (this.eyeHeight - prevEye);
+    let r = this.posLocal.length();
     _u.copy(this.posLocal).multiplyScalar(1 / r);
+    r += this.eyeHeight - prevEye;
     const preLandingVr = this.vR;
     this.vR -= p.gravity * dt;
     if (this.grounded && (keys.Space || this.touchJump)) {
@@ -818,7 +815,7 @@ export class WalkControls {
     } else if (this.grounded && !this.sliding) {
       const horizSpeed = this.hSpeed.length();
       if (horizSpeed > 0.55) {
-        const stride = this.running ? 3.35 : this.crouching ? 1.65 : 2.15;
+        const stride = stepDistance(this.running, this.crouching);
         this._stepPhase += (horizSpeed * dt) / stride;
         if (this._stepPhase >= 1) {
           this._stepPhase -= Math.floor(this._stepPhase);

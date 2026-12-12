@@ -639,6 +639,7 @@ export function createPac9Viewmodel(ctx) {
     sleeve: 0.34,
   });
   const rightGroup = new THREE.Group();
+  rightGroup.name = 'fp-right-hand';
   rightGroup.quaternion.copy(gripQ);
   rightGroup.position.fromArray(PAC9.grip).sub(new Vec3(6e-3, -0.031, -0.085).applyQuaternion(gripQ));
   const glove = material('glove_fabric');
@@ -671,6 +672,7 @@ export function createPac9Viewmodel(ctx) {
     sleeve: 0.34,
   });
   const leftGroup = new THREE.Group();
+  leftGroup.name = 'fp-left-hand';
   leftGroup.add(mesh(leftHand.fabric, glove));
   root.add(leftGroup);
 

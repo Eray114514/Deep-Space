@@ -2,6 +2,7 @@
 // button events after canceled pointerdown. It is not a browser/visual gate.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { PACE } from '../src/locomotion.js';
 
 class EventSurface {
   listeners = new Map();
@@ -211,6 +212,21 @@ assert.ok(swayedEuler.x >= cockpitPitchMin(swayedEuler.y) - 1e-4,
   `flight pitch sway stays inside cockpitPitchMin (${swayedEuler.x.toFixed(4)})`);
 view.angVel.set(0, 0, 0);
 view.clearFreeLook({ resetAngles: true, resetZoom: true });
+
+// On a capped 100 ms tick a sprint can travel 56 cm. The final hull-space
+// collision check must allow the whole step before handing off to terrain.
+view.shipwalk = true;
+view.seatT = 1;
+view.rampTarget = view.rampT = 1;
+view.vol.threshold = 5;
+view.rampTipLocal = () => ({ z: 8 });
+view.walkYaw = Math.PI;
+view.walkPos.set(0, 0, 7.999);
+view.walkVelocity.set(0, 0, PACE.run);
+keys.KeyW = keys.ShiftLeft = true;
+view.walk(.1, true);
+assert.ok(Math.abs(view.walkPos.z - (7.999 + PACE.run * .1)) < 1e-6, 'uninterrupted sprint off lip');
+keys.KeyW = keys.ShiftLeft = false;
 
 controls.dispose();
 assert.equal((windowSurface.listeners.get('pointercancel') || []).length, 0,
