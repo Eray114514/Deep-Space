@@ -110,8 +110,8 @@ export class VegetationVisibility {
       usage:GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC});
     record.matrix = vertex('visible',cap*64);
     record.prior = vertex('previous',cap*64);
-    record.aux = vertex('attributes',cap*(tree ? 4 : 12));
-    record.born = vertex('reveal',tree ? cap*4 : 4);
+    record.aux = vertex('attributes',tree ? (mesh.plantField ? 4 : cap*4) : cap*12);
+    record.born = mesh.plantField ? null : vertex('reveal',tree ? cap*4 : 4);
     record.uniform=this.claimUniform();
     record.groups = new Map();
   }
@@ -160,7 +160,7 @@ export class VegetationVisibility {
       if (!binding || binding.matrix !== matrix || binding.aux !== aux || binding.born !== born) {
         const {page,slot}=record.uniform;
         const buffers = [page.buffer,matrix,aux,born,record.matrix,record.aux,record.born,record.args,record.prior];
-        const entries = buffers.map((buffer,binding)=>({binding,resource:{buffer}}));
+        const entries = buffers.flatMap((buffer,binding)=>buffer ? [{binding,resource:{buffer}}] : []);
         entries[0].resource={buffer:page.buffer,offset:slot*page.stride,size:scratch.byteLength};
         entries.push({binding:9,resource:z});
         binding = { matrix, aux, born, group:this.device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries}) };

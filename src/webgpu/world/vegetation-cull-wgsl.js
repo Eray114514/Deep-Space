@@ -25,7 +25,7 @@ ${placed ? placementBindings : /* wgsl */`@group(0) @binding(1) var<storage, rea
 @group(0) @binding(3) var<storage, read> reveal: array<f32>;`}
 @group(0) @binding(4) var<storage, read_write> visible: array<mat4x4f>;
 @group(0) @binding(5) var<storage, read_write> attributes: array<f32>;
-@group(0) @binding(6) var<storage, read_write> born: array<f32>;
+${placed ? '' : '@group(0) @binding(6) var<storage, read_write> born: array<f32>;'}
 @group(0) @binding(7) var<storage, read_write> args: array<atomic<u32>>;
 @group(0) @binding(8) var<storage, read_write> prior: array<mat4x4f>;
 @group(0) @binding(9) var pyramid: texture_2d<f32>;
@@ -126,7 +126,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let slot = atomicAdd(&args[1],1u);
   ${placed ? 'let capacity=u32(u.previousOriginDelta.w); if (slot>=capacity) { atomicMin(&args[1],capacity); return; }' : ''}
   var placedMatrix = m;
-  ${placed ? `if (u.config.y==0u) {
+  ${placed ? `if (tree) {
+    // Both tree vertex paths read xyz axes. Store the two scalar inputs in
+    // unused affine lanes so a compacted tree needs only one instance fetch.
+    placedMatrix[0].w = variation;
+    placedMatrix[1].w = birth;
+  } else if (u.config.y==0u) {
     // The affine bottom row is free. Morph before wind in the leaf shader.
     let end=u.range.y*jitter;
     placedMatrix[0].w=smoothstep(${GRASS_LOD.band}*end,end,lodDistance);
@@ -142,8 +147,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     old[3] = vec4f(root + u.previousOriginDelta.xyz,1);
     prior[slot] = old;
   }
-  if (tree) { attributes[slot] = variation; born[slot] = birth; }
-  else { for (var j=0u;j<3u;j++) { attributes[slot*3u+j] = attr[j]; } }
+  ${placed ? '' : 'if (tree) { attributes[slot] = variation; born[slot] = birth; }'}
+  if (!tree) { for (var j=0u;j<3u;j++) { attributes[slot*3u+j] = attr[j]; } }
 }
 `; }
 

@@ -6,6 +6,9 @@
 //     after destination publication in the warp pose, then time both backends
 //     every eighth frame outside the throughput interval.
 //     [--profile-cpu] record a separate V8 sampling window after timing.
+//     [--plant-scissor] retain plant vertex processing with 1px camera coverage.
+//     [--pair-crowns] compare tree coverage prepass on/off on the same settled pose.
+//     [--plant-groups] measure the cost of each tier by omitting its camera draws.
 //     [--probe-plants] omit only plant camera draws, bracketed by full draws.
 //     [--pair-shadow-inputs] compare full and depth-only vertex inputs on a settled WebGPU pose.
 //     [--home-forest] append a closed wood on the home planet.
@@ -629,15 +632,21 @@ async function profileCpu(page) {
 async function probePlants(page) {
   const samples = [];
   try {
-    for (const omit of [true, false]) {
+    const groups = argv['plant-groups'] ? ['near', 'mid', 'far', 'horizon', 'grass', 'understory'] : [];
+    for (const omit of [...groups, ...(argv['plant-scissor'] ? ['scissor'] : []), true, false]) {
       await page.evaluate(skip => {
         const veg = NMS._internals.nodePipeline.world.vegetation;
+        delete veg.draw;
         if (skip) {
           const draw = veg.draw;
           veg.draw = function (pass, mesh) {
-            if (pass.label !== 'wgsl-world:vegetation') draw.call(this, pass, mesh);
+            // Retain every instance and vertex, with almost no fragment coverage.
+            if (skip === 'scissor' && pass.label === 'wgsl-world:vegetation') pass.setScissorRect(0, 0, 1, 1);
+            const kind = mesh.userData.vegetationKind;
+            const group = mesh.geometry.attributes.aRand ? kind : kind.startsWith('grass') ? 'grass' : 'understory';
+            if (pass.label !== 'wgsl-world:vegetation' || (skip !== true && skip !== group)) draw.call(this, pass, mesh);
           };
-        } else delete veg.draw;
+        }
       }, omit);
       const timing = await page.evaluate(samplePage, SAMPLE);
       samples.push({ omit, timing });
@@ -650,13 +659,17 @@ async function probePlants(page) {
   return samples;
 }
 
-async function pairedShadowInputs(page) {
+async function pairedDepth(page, crowns = false) {
   const rows = [];
-  await page.evaluate(() => {
+  await page.evaluate(trees => {
     const saved = new Map();
     NMS._internals.scene.traverse(mesh => {
       for (const material of [].concat(mesh.material || [])) {
         const desc = material?.userData?.wgslWorld;
+        if (trees) {
+          if (desc?.depthEntry) saved.set(desc, ['depthEntry', desc.depthEntry]);
+          continue;
+        }
         if (desc?.rigidDepth) saved.set(desc, ['rigidDepth', desc.rigidDepth]);
         if (desc?.shadowLocations) saved.set(desc, ['shadowLocations', desc.shadowLocations]);
       }
@@ -665,7 +678,7 @@ async function pairedShadowInputs(page) {
     window.__bench.depthInputs = enabled => {
       for (const [desc, [key, value]] of saved) desc[key] = enabled ? value : undefined;
     };
-  });
+  }, crowns);
   try {
     // Mirror ABBA with BAAB. This balances both warmup drift and the cost
     // of switching pipelines versus repeating the previous sample.
@@ -678,15 +691,17 @@ async function pairedShadowInputs(page) {
       if (sample.terrainPending || sample.waterPending || sample.chunks !== ref.chunks ||
           sample.waterChunks !== ref.waterChunks || sample.pose.position.some((v, i) => v !== ref.pose.position[i]) ||
           sample.pose.quaternion.some((v, i) => Math.abs(v - ref.pose.quaternion[i]) > 1e-6)) {
-        throw Error('Scene changed during shadow comparison');
+        throw Error('Scene changed during depth comparison');
       }
       let power = null;
       try {
         power = execSync('nvidia-smi --query-gpu=pstate,power.draw,clocks.gr --format=csv,noheader',
           { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
       } catch { /* Optional on non-NVIDIA machines. */ }
-      rows.push({ depth, sample, counts, power });
-      console.log(depth ? 'depth' : 'full', sample.fps, sample.cpuMs.toFixed(2), counts.setVertexBuffer, counts.setBindGroup, power);
+      const timing = crowns ? await page.evaluate(samplePage, SAMPLE) : undefined;
+      rows.push({ depth, sample, counts, power, timing });
+      console.log(depth ? 'depth' : 'full', sample.fps, sample.cpuMs.toFixed(2), counts.setVertexBuffer, counts.setBindGroup, power,
+        ...(timing ? [timing.gpu?.mean, timing.gpu?.byLabel['wgsl-world:vegetation']] : []));
     }
   } finally {
     await page.evaluate(() => {
@@ -777,7 +792,7 @@ async function runBackend(backend) {
         await page.evaluate(setup);
       }
       await page.waitForTimeout(setup === 'trace' || setup === 'warp' ? 1000 : WARM);
-      if (argv['settle-ground'] || argv['pair-shadow-inputs']) {
+      if (argv['settle-ground'] || argv['pair-shadow-inputs'] || argv['pair-crowns']) {
         await page.evaluate(() => NMS.setBuildBudget(40));
         try {
           entry.initialBuild = await page.evaluate(waitForChunks, 240000);
@@ -796,8 +811,9 @@ async function runBackend(backend) {
       entry.timing = await page.evaluate(samplePage, SAMPLE);
       entry.counts = await page.evaluate(countPage, 60);
       if (argv['profile-cpu']) entry.cpuSamples = await profileCpu(page);
-      if (backend === 'webgpu' && argv['pair-shadow-inputs']) entry.shadowInputs = await pairedShadowInputs(page);
-      if (backend === 'webgpu' && argv['probe-plants']) entry.plantProbe = await probePlants(page);
+      if (backend === 'webgpu' && argv['pair-shadow-inputs']) entry.shadowInputs = await pairedDepth(page);
+      if (backend === 'webgpu' && argv['pair-crowns']) entry.crowns = await pairedDepth(page, true);
+      if (backend === 'webgpu' && (argv['probe-plants'] || argv['plant-groups'] || argv['plant-scissor'])) entry.plantProbe = await probePlants(page);
       if (argv['profile-vegetation']) {
         entry.power = execSync('nvidia-smi --query-gpu=pstate,power.draw,clocks.gr --format=csv,noheader', {encoding:'utf8'}).trim();
         entry.vegetation = await page.evaluate(async () => {

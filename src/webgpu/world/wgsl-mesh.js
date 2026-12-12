@@ -590,6 +590,9 @@ export class WgslWorldRenderer {
     const variant = locations ? 4 + instanceSlots : points ? 3 : instanceSlots;
     let layout = variants[variant];
     if (layout && (!points || layout.index === geometry.index)) {
+      // Grid attributes are installed before publication and never swapped.
+      // Per-frame morph updates still flow through gpuBuffer by version.
+      if (geometry.isStreamedGrid) return layout;
       let i = 0;
       for (; i < layout.fields.length; i++) {
         const field = layout.fields[i], attribute = geometry.attributes[field.name];
@@ -604,6 +607,7 @@ export class WgslWorldRenderer {
     const fields = [];
     for (let i = 0; i < (locations || state.attributes).length; i++) {
       const location = locations ? locations[i] : i;
+      if (instanced && state.descriptor.instanceAliases?.some(a => a.shaderLocation === location)) continue;
       const [name] = state.attributes[location];
       const attribute = geometry.getAttribute(name);
       const input = state.inputs[location];
@@ -626,7 +630,8 @@ export class WgslWorldRenderer {
       buffers[slot].attributes.push({ shaderLocation: location, offset: field.offset, format: field.format });
       fields.push({ name, attribute, data: attribute?.data, offset: attribute?.offset });
     }
-    updates.push(...packVertexSlots(buffers, sources, this.device.limits.maxVertexBuffers - instanceSlots));
+    const vertexSlots = state.descriptor.instanceAliases ? 1 : this.device.limits.maxVertexBuffers - instanceSlots;
+    updates.push(...packVertexSlots(buffers, sources, vertexSlots));
     layout = { buffers, sources, key: JSON.stringify(buffers), instanceSlot: buffers.length, maxInstances,
       instanced, instanceColor, points, constants, index: geometry.index, updates, fields };
     variants[variant] = layout;
@@ -677,7 +682,8 @@ export class WgslWorldRenderer {
     if (instanced) {
       buffers.push({
         arrayStride: 64, stepMode: 'instance',
-        attributes: [0, 1, 2, 3].map((c) => ({ shaderLocation: state.attributes.length + c, offset: c * 16, format: 'float32x4' })),
+        attributes: [0, 1, 2, 3].map((c) => ({ shaderLocation: state.attributes.length + c, offset: c * 16, format: 'float32x4' }))
+          .concat(desc.instanceAliases || []),
       });
     }
     if (layout.instanceColor) {
@@ -749,14 +755,25 @@ export class WgslWorldRenderer {
         } }),
       };
     }
+    // A cutout prepass shares the colour vertex entry, jitter, bindings and
+    // attachments. In particular, alpha holes never write a motion vector.
+    const prepass = desc.depthEntry && temporal && st.depthWrite !== false && st.depthTest !== false
+      ? { ...descriptor, label: descriptor.label + ':coverage', fragment: { module, entryPoint: desc.depthEntry,
+          targets: descriptor.fragment.targets.map(({ format }) => ({ format, writeMask: 0 })) } }
+      : null;
+    if (prepass) this.depthVariants ??= new WeakMap();
     if (required) {
       entry.pipeline = this.device.createRenderPipeline(descriptor);
+      if (prepass) this.depthVariants.set(entry.pipeline, this.device.createRenderPipeline(prepass));
       return entry.pipeline;
     }
-    entry.ready = this.device.createRenderPipelineAsync(descriptor).then(pipeline => {
-      entry.pipeline ??= pipeline;
-      return entry.pipeline;
-    });
+    const compile = this.device.createRenderPipelineAsync(descriptor);
+    entry.ready = (prepass
+      ? Promise.all([compile, this.device.createRenderPipelineAsync(prepass)]).then(([pipeline, depth]) => {
+          this.depthVariants.set(pipeline, depth);
+          return pipeline;
+        })
+      : compile).then(pipeline => entry.pipeline ??= pipeline);
     // Report failed speculative compiles even if nobody is awaiting a prewarm.
     entry.ready.catch(error => console.error(descriptor.label, error));
     return warming ? entry.ready : null;
@@ -1441,6 +1458,7 @@ export class WgslWorldRenderer {
     const passToken = {};
     let activeFrame, activePipeline, activeMaterial;
     const bundles = [];
+    const crowns = plants ? [] : null;
     const temporalKinds = temporal?.kinds[phase];
     for (const item of items) {
       const mesh = item.mesh || item;
@@ -1492,7 +1510,10 @@ export class WgslWorldRenderer {
       if (entry.materialGroup !== activeMaterial) pass.setBindGroup(2, activeMaterial = entry.materialGroup);
       if (state.deformationLayout) this.deformation.bind(pass, state, mesh, entry, this.passId, temporal, camera);
       if (first) {
-        if (first !== activePipeline) pass.setPipeline(activePipeline = first);
+        const depth = plants && desc.depthEntry && !group && !split && this.depthVariants?.get(first);
+        if (depth) crowns.push({ mesh, layout, entry, objectGroup, first, slot: objects.count - 1 });
+        const pipeline = depth || first;
+        if (pipeline !== activePipeline) pass.setPipeline(activePipeline = pipeline);
         this.#bindGeometry(pass, layout, mesh, instanced, group, entry);
         this.stats.drawn++;
       }
@@ -1502,6 +1523,15 @@ export class WgslWorldRenderer {
         this.stats.drawn++;
       }
       if (this.hooks) mesh.onAfterRender?.(this.renderer, scene, camera, geometry, material, group);
+    }
+    // All close crowns now occlude distant leaves and one another. Shade
+    // against that depth without re-running visibility, hooks or history.
+    if (crowns) for (const { mesh, layout, entry, objectGroup, first, slot } of crowns) {
+      pass.setBindGroup(1, objectGroup, objects.offsets, slot, 1);
+      pass.setBindGroup(2, entry.materialGroup);
+      if (first !== activePipeline) pass.setPipeline(activePipeline = first);
+      this.#bindGeometry(pass, layout, mesh, true, null, entry);
+      this.stats.drawn++;
     }
     if (bundles.length) pass.executeBundles(bundles);
     this.#submitObjects(encoder, pass, objects);
