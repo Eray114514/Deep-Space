@@ -100,6 +100,7 @@ const uniformStruct = 'struct TerrainUniforms {\n'
 export const terrainWGSL = THREE_LIGHTING_WGSL + uniformStruct + /* wgsl */`
 // ---- varyings read as globals by the helper functions, and the patch globals
 var<private> gSnowW: f32 = 0.0;
+var<private> gAlpineRelief: f32 = 0.0;
 var<private> gWoodShade: f32 = 0.0;      // how far the canopy of a wood shuts the sky off from this ground
 var<private> gWoodSun: f32 = 0.0;        // how much of the sun that canopy keeps off it, where no shadow map can say
 var<private> gCanopyFar: f32 = 0.0;      // share of this pixel that is a wood's canopy painted on the ground, too far for trees
@@ -812,14 +813,47 @@ struct VOut {
         clamp(-pch * 1.8, 0.0, 0.5) * U.uMacroK), diffuseColor.a);
     }
 
-    // ---- per-pixel snowline: crisp caps from orbit
+    // ---- per-pixel snowline
     if (U.uSnowK > 0.5) {
       let lat = abs(nd.y) + (textureSample(uDetailTex, uDetailTexSampler, nd.xz * 2.0 + nd.y).r - 0.5) * 0.12;
       let sl = U.uSnowLine * (1.0 - 0.65 * smoothstep(0.45, 0.95, lat));
-      let snowH = hgt + (terrainField(vLocalPos * 0.00075 + 2.9) - 0.5) * U.uSnowBand * 2.6
-        + (terrainField(vLocalPos.zxy * 0.0052) - 0.5) * U.uSnowBand * 1.1;
-      var sw = smoothstep(sl, sl + U.uSnowBand * 0.55, snowH);
-      sw = max(sw, smoothstep(U.uSnowCap, U.uSnowCap + 0.07, lat));
+      let cap = smoothstep(U.uSnowCap, U.uSnowCap + 0.07, lat);
+      let elevation = (hgt - sl) / U.uSnowBand;
+      let aerial = smoothstep(2200.0, 10000.0, viewDist);
+      var sw = cap;
+      // The ground drifts match Planet.snowWeightAt. Thresholding their
+      // 1.3 km lattice from above breaks even a continuous ridge into squares.
+      if (aerial < 1.0 && elevation > -1.85) {
+        let drifts = (terrainField(vLocalPos * 0.00075 + 2.9) - 0.5) * 2.6
+          + (terrainField(vLocalPos.zxy * 0.0052) - 0.5) * 1.1;
+        sw = max(cap, smoothstep(0.0, 0.55, elevation + drifts));
+      }
+      if (aerial > 0.0 && elevation > -2.0 && cap < 1.0) {
+        // Fold a warped contour into narrow spurs on the mountain flanks.
+        // Anchor it to the sphere so mesh refinement can't move the pattern.
+        let p = nd * U.uPlanetR;
+        let q = vec3f(dot(p, vec3f(0.36, 0.48, -0.8)), dot(p, vec3f(-0.8, 0.60, 0.0)),
+          dot(p, vec3f(0.48, 0.64, 0.60)));
+        let bend = terrainField(p * 0.00038) - 0.5;
+        let fold = terrainField(q * 0.00021 + bend * vec3f(0.58, -0.46, 0.32)) - 0.5;
+        let branch = (terrainField(q.yzx * 0.00073 + fold * 1.15) - 0.5)
+          * (1.0 - smoothstep(115.0, 490.0, pixelMetres));
+        let fine = (terrainField(p.zxy * 0.0023 + branch * 0.72) - 0.5)
+          * (1.0 - smoothstep(36.0, 145.0, pixelMetres));
+        // Round the crest and hand the shading back to resolved terrain on descent.
+        let coarse = smoothstep(12000.0, 65000.0, viewDist);
+        let crest = fold + branch * 0.51 + fine * 0.19;
+        let ridge = 0.235 - sqrt(crest * crest + 0.0064 * (1.0 - coarse));
+        let relief = ridge * 1.55 * (1.0 - smoothstep(350.0, 1500.0, pixelMetres));
+        let height = elevation + relief;
+        let cover = smoothstep(-0.21, 0.83, height);
+        sw = mix(sw, max(cap, cover), aerial);
+        // Let the snow thin over exposed rock before the green foothills.
+        let alpine = aerial * (1.0 - cap) * smoothstep(-1.45, -0.28, height);
+        let rock = U.uRockC * vec3f(0.84, 0.91, 1.02) * (0.82 + relief * 0.55);
+        diffuseColor = vec4f(mix(diffuseColor.rgb, rock, alpine * 0.85), diffuseColor.a);
+        gAlpineRelief = alpine * relief * min(U.uSnowBand, mix(130.0, 480.0, coarse));
+      }
       sw *= 1.0 - smoothstep(0.2, 0.42, slope) * 0.9;
       diffuseColor = vec4f(mix(diffuseColor.rgb, U.uSnowColor, sw), diffuseColor.a);
       gSnowW = sw;
@@ -1153,7 +1187,17 @@ struct VOut {
   var normal = normalize(in.vNormal);
   let nonPerturbedNormal = normal;
   {
-    normal = normalize(normal);
+    // Surface gradient of the sub-grid spurs, in view space. Evaluate the
+    // derivatives outside the snow mask so boundary pixels see both sides.
+    if (U.uSnowK > 0.5) {
+      let dx = dpdx(-vViewPosition);
+      let dy = dpdy(-vViewPosition);
+      let rx = cross(dy, normal);
+      let ry = cross(normal, dx);
+      let det = dot(dx, rx);
+      let grad = rx * dpdx(gAlpineRelief) + ry * dpdy(gAlpineRelief);
+      normal = normalize(normal - grad * sign(det) / max(max(abs(det), length(grad)), 1e-6));
+    }
     let viewDistNrm = length(vViewPosition);
     let pixelMetresNrm = max(length(dpdx(vLocalPos)), length(dpdy(vLocalPos)));
     let normalVertexFieldFade = 1.0 - smoothstep(4500.0, 24000.0, viewDistNrm);

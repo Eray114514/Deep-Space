@@ -402,6 +402,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
         varying vec3 vMat;
         varying vec4 vExtra;
         float gSnowW = 0.0;
+        float gAlpineRelief = 0.0;
         float gMeadow = 0.0;
         float gSlopeBreak = 0.0;
         float gPatch = 0.0;
@@ -838,15 +839,47 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
               clamp(-pch * 1.8, 0.0, 0.5) * uMacroK);
           }
 
-          // ---- per-pixel snowline: crisp caps from orbit
+          // ---- per-pixel snowline
           if (uSnowK > 0.5) {
             float lat = abs(nd.y) + (texture2D(uDetailTex, nd.xz * 2.0 + nd.y).r - 0.5) * 0.12;
             float sl = uSnowLine * (1.0 - 0.65 * smoothstep(0.45, 0.95, lat));
-            // a broken snowline: drifts reach down gullies, rock shows above
-            float snowH = hgt + (terrainField(vLocalPos * 0.00075 + 2.9) - 0.5) * uSnowBand * 2.6
-              + (terrainField(vLocalPos.zxy * 0.0052) - 0.5) * uSnowBand * 1.1;
-            float sw = smoothstep(sl, sl + uSnowBand * 0.55, snowH);
-            sw = max(sw, smoothstep(uSnowCap, uSnowCap + 0.07, lat));
+            float cap = smoothstep(uSnowCap, uSnowCap + 0.07, lat);
+            float elevation = (hgt - sl) / uSnowBand;
+            float aerial = smoothstep(2200.0, 10000.0, viewDist);
+            float sw = cap;
+            // The ground drifts match Planet.snowWeightAt. Thresholding their
+            // 1.3 km lattice from above breaks even a continuous ridge into squares.
+            if (aerial < 1.0 && elevation > -1.85) {
+              float drifts = (terrainField(vLocalPos * 0.00075 + 2.9) - 0.5) * 2.6
+                + (terrainField(vLocalPos.zxy * 0.0052) - 0.5) * 1.1;
+              sw = max(cap, smoothstep(0.0, 0.55, elevation + drifts));
+            }
+            if (aerial > 0.0 && elevation > -2.0 && cap < 1.0) {
+              // Fold a warped contour into narrow spurs on the mountain flanks.
+              // Anchor it to the sphere so mesh refinement can't move the pattern.
+              vec3 p = nd * uPlanetR;
+              vec3 q = vec3(dot(p, vec3(0.36, 0.48, -0.8)), dot(p, vec3(-0.8, 0.60, 0.0)),
+                dot(p, vec3(0.48, 0.64, 0.60)));
+              float bend = terrainField(p * 0.00038) - 0.5;
+              float fold = terrainField(q * 0.00021 + bend * vec3(0.58, -0.46, 0.32)) - 0.5;
+              float branch = (terrainField(q.yzx * 0.00073 + fold * 1.15) - 0.5)
+                * (1.0 - smoothstep(115.0, 490.0, pixelMetres));
+              float fine = (terrainField(p.zxy * 0.0023 + branch * 0.72) - 0.5)
+                * (1.0 - smoothstep(36.0, 145.0, pixelMetres));
+              // Round the crest and hand the shading back to resolved terrain on descent.
+              float coarse = smoothstep(12000.0, 65000.0, viewDist);
+              float crest = fold + branch * 0.51 + fine * 0.19;
+              float ridge = 0.235 - sqrt(crest * crest + 0.0064 * (1.0 - coarse));
+              float relief = ridge * 1.55 * (1.0 - smoothstep(350.0, 1500.0, pixelMetres));
+              float height = elevation + relief;
+              float cover = smoothstep(-0.21, 0.83, height);
+              sw = mix(sw, max(cap, cover), aerial);
+              // Let the snow thin over exposed rock before the green foothills.
+              float alpine = aerial * (1.0 - cap) * smoothstep(-1.45, -0.28, height);
+              vec3 rock = uRockC * vec3(0.84, 0.91, 1.02) * (0.82 + relief * 0.55);
+              diffuseColor.rgb = mix(diffuseColor.rgb, rock, alpine * 0.85);
+              gAlpineRelief = alpine * relief * min(uSnowBand, mix(130.0, 480.0, coarse));
+            }
             sw *= 1.0 - smoothstep(0.2, 0.42, slope) * 0.9;
             diffuseColor.rgb = mix(diffuseColor.rgb, uSnowColor, sw);
             gSnowW = sw;
@@ -874,6 +907,17 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
         {
           normal = normalize(normal);
+          // Surface gradient of the sub-grid spurs, in view space. Evaluate the
+          // derivatives outside the snow mask so boundary pixels see both sides.
+          if (uSnowK > 0.5) {
+            vec3 dx = dFdx(-vViewPosition);
+            vec3 dy = dFdy(-vViewPosition);
+            vec3 rx = cross(dy, normal);
+            vec3 ry = cross(normal, dx);
+            float det = dot(dx, rx);
+            vec3 grad = rx * dFdx(gAlpineRelief) + ry * dFdy(gAlpineRelief);
+            normal = normalize(normal - grad * sign(det) / max(max(abs(det), length(grad)), 1e-6));
+          }
           float viewDistNrm = length(vViewPosition);
           float pixelMetresNrm = max(length(dFdx(vLocalPos)), length(dFdy(vLocalPos)));
           float normalVertexFieldFade = 1.0 - smoothstep(4500.0, 24000.0, viewDistNrm);
