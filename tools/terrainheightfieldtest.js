@@ -7,6 +7,46 @@ import { TerrainPrefetch } from '../src/terrain-prefetch.js';
 import { TerrainHeightOracle } from './terrain-height-oracle.js';
 import { frequencyBlend, clamp } from '../src/noise.js';
 import { makeRng } from '../src/rng.js';
+import { canonicalHomeBody } from './canonical-planet-fixture.js';
+
+// Compare the same directions with and without alpine relief. Count
+// prominence over a five-kilometre traverse, not just absolute elevation.
+{
+  const { spec, tuning } = canonicalHomeBody();
+  const home = new Planet({ ...spec, tuning, posUniv: new THREE.Vector3(), deferRoots: true });
+  const snapshot = home.createTerrainSnapshot();
+  const plain = TerrainHeightField.fromSnapshot(snapshot);
+  plain.alpineStrength = 0;
+  const worker = TerrainHeightField.fromSnapshot(structuredClone(snapshot));
+  const dir = new THREE.Vector3(), east = new THREE.Vector3(), across = new THREE.Vector3();
+  let low = 0, peaks = 0, before = 0, after = 0, drift = 0;
+  const count = 16000;
+  for (let i = 0; i < count; i++) {
+    const y = 1 - 2 * (i + 0.5) / count, r = Math.sqrt(1 - y * y), phi = i * 2.39996323;
+    dir.set(r * Math.cos(phi), y, r * Math.sin(phi));
+    const h = home.height(dir, home.fullMaxFreq);
+    const base = plain.height(dir, home.fullMaxFreq);
+    assert.equal(h, worker.height(dir, home.fullMaxFreq));
+    assert.equal(h > home.seaLevel, base > home.seaLevel, 'alpine detail changed a water boundary');
+    if (base < home.landDatum + home.hAmp * 0.038) {
+      assert.equal(h, base, 'uplift reached a coastal plain or river bed');
+      low++;
+    }
+    if (h < 1800 + home.seaLevel) continue;
+    peaks++;
+    const coarse = home.height(dir, home.freqAtLevel(4));
+    assert.equal(coarse, worker.height(dir, home.freqAtLevel(4)));
+    drift += coarse - h;
+    east.set(-dir.z, 0, dir.x).normalize();
+    across.copy(dir).addScaledVector(east, 5000 / home.R).normalize();
+    before += Math.abs(plain.height(across, home.fullMaxFreq) - base);
+    after += Math.abs(home.height(across, home.fullMaxFreq) - h);
+  }
+  assert.ok(low > count / 2 && peaks > 100, 'exercise both lowlands and ranges');
+  assert.ok(after > 1.25 * before, 'mountain flanks need local relief');
+  assert.ok(Math.abs(drift / peaks) < 160, 'mountain belts rise too much as detail resolves');
+  home.dispose();
+}
 
 const oldBlend = (f, maxFreq) => {
   if (!Number.isFinite(maxFreq)) return 1;
