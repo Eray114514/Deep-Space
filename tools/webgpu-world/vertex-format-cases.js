@@ -128,7 +128,12 @@ struct Out { @builtin(position) pos: vec4f, @location(0) color: vec3f }
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const gltf = await loader.loadAsync('/assets/halcyon/halcyon.glb');
   let hull;
-  gltf.scene.getObjectByName('exterior').traverse((o) => { if (o.material?.name === 'hull') hull = o; });
+  // Use the largest opaque exterior primitive. Paint names change between
+  // ship builds, while the quantized vertex layout is the contract here.
+  gltf.scene.getObjectByName('exterior').traverse(o => {
+    if (o.isMesh && !o.material.transparent &&
+        (!hull || o.geometry.attributes.position.count > hull.geometry.attributes.position.count)) hull = o;
+  });
   check(hull, 'Could not find exterior hull in HALCYON asset');
   const normal = hull.geometry.getAttribute('normal');
   check(normal.normalized && normal.data?.array instanceof Int16Array, 'Expected quantized HALCYON normal');
