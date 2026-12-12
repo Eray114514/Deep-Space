@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { previousValues } from './temporal-inputs.js';
-import { VegetationDepth } from './vegetation-depth.js';
+import { OcclusionDepth } from './occlusion-depth.js';
 import { vegetationCull, buildVegetationCull } from './vegetation-cull-wgsl.js';
 import { TREE_LOD, treeCylinder } from '../../vegetation/tree-lod.js';
 import { SCAR_CAP } from '../../vegetation/disturbance.js';
@@ -54,7 +54,7 @@ export class VegetationVisibility {
     this.empty = device.createBuffer({size:64,usage:GPUBufferUsage.STORAGE});
     this.emptyDepth = device.createTexture({size:[1,1],format:'r32float',usage:GPUTextureUsage.TEXTURE_BINDING});
     this.emptyView = this.emptyDepth.createView();
-    this.depth = new VegetationDepth(device);
+    this.depth = new OcclusionDepth(device, 'vegetation');
     this.fields=new Map();
     this.pages=[];
   }
@@ -271,7 +271,7 @@ export class VegetationVisibility {
     this.fields.clear();
     for (const page of this.pages) page.buffer.destroy();
     this.pages.length=0;
-    this.depth.texture?.destroy();
+    this.depth.dispose();
     this.empty.destroy(); this.emptyDepth.destroy(); this.panel?.remove();
   }
 }

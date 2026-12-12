@@ -1,6 +1,5 @@
-// Line-for-line WGSL translation of src/atmosphere-transport-glsl.js and
-// src/atmosphere-quadrature.js. Preserves all function names, constants,
-// evaluation order, and comments.
+// Shared transport for the atmosphere, clouds and scattering LUT. Integrals
+// follow src/atmosphere-quadrature.js in planet-local metres.
 import { ATMOSPHERE_VIEW_STEPS } from '../../../atmosphere-quadrature.js';
 import { stellarOcclusionUniformLayout, stellarOcclusionWGSL } from '../common/stellar-occlusion-wgsl.js';
 
@@ -71,7 +70,10 @@ ${atmosphereQuadratureWGSL}
 
 fn sphereHits(origin: vec3f, radius: f32, direction: vec3f) -> vec2f {
   let b = dot(origin, direction);
-  let discriminant = b * b - dot(origin, origin) + radius * radius;
+  // Match the cloud shell at the limb. Subtracting two squared orbital
+  // distances loses the thin grazing chord as the camera moves away.
+  let closest = length(origin - direction * b);
+  let discriminant = (radius - closest) * (radius + closest);
   if (discriminant < 0.0) { return vec2f(-1.0); }
   let root = sqrt(discriminant);
   return vec2f(-b - root, -b + root);
@@ -142,8 +144,10 @@ fn starScatterWithPhase(
 
   var direct = vec3f(0.0);
   if (visibility > 0.0) {
-    let eclipse = select(1.0, eclipseVisibility(position, sunDirection),
-      U.uLocalOccluderCount > 0 || U.uEclipseEnabled >= 0.5);
+    var eclipse = 1.0;
+    if (U.uLocalOccluderCount > 0 || U.uEclipseEnabled >= 0.5) {
+      eclipse = eclipseVisibility(position, sunDirection);
+    }
     if (eclipse > 0.0) {
       let lightDepth = sunlightOpticalDepth(altitude, sunMu);
       let sunDepth = vec3f(
@@ -221,8 +225,10 @@ fn airSample(position: vec3f, direction: vec3f, distance: f32, extinction: ptr<f
   *extinction = vec3f(0.0);
   *source = vec3f(0.0);
   let radius = length(position);
-  let altitude = radius - U.uGroundR;
-  if (U.uEnabled < 0.5 || altitude < 0.0 || altitude > U.uTopAltitude) { return; }
+  // Reprojected sea-level points can round down by one ULP. They still
+  // contain air, including over a below-datum river or basin.
+  let altitude = max(0.0, radius - U.uGroundR);
+  if (U.uEnabled < 0.5 || altitude > U.uTopAltitude) { return; }
   let rayleighDensity = exp(-altitude / U.uRayleighScaleHeight) * U.uDensityScale;
   let mieDensity = exp(-altitude / U.uMieScaleHeight) * U.uDensityScale;
   *extinction = U.uBetaRayleigh * rayleighDensity + U.uBetaMieExtinction * mieDensity
@@ -299,11 +305,15 @@ fn airIntegrateSteps(origin: vec3f, direction: vec3f, t0: f32, t1: f32, steps: i
   gAirPhasesReady = true;
 
   let closest = -dot(origin, direction);
+  let center = clamp(closest, t0, t1);
+  let left = sqrt(center - t0);
+  let right = sqrt(t1 - center);
   var previous = t0;
   let invSteps = 1.0 / f32(steps);
   for (var i: i32 = 0; i < VIEW_STEPS; i++) {
     if (i >= steps) { break; }
-    let next = atmosphereSampleBoundary(t0, t1, closest, f32(i + 1) * invSteps);
+    let q = mix(-left, right, f32(i + 1) * invSteps);
+    let next = select(clamp(center + q * abs(q), previous, t1), t1, i + 1 == steps);
     let distance = next - previous;
     var position = origin + direction * (previous + next) * 0.5;
     // Oceans, coastal plains and dry basins can sit below the nominal

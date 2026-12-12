@@ -278,9 +278,16 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   if (cov < 0.02) { return 0.0; }
 
   let cf = cloudSpaceFrame(p, hRaw);
-  let base = textureSampleLevel(uNoise, sNoise, cf.qw / 25000.0, noiseLod(25000.0)).r;
   let wide = textureSampleLevel(uNoise, sNoise, cf.qw2 / 78000.0 + 0.5, noiseLod(78000.0)).r;
   let thick = textureSampleLevel(uNoise, sNoise, cf.qw / 165000.0 + 0.37, noiseLod(165000.0)).b;
+  // The deck and tower bound all later relief. evolveBlend may overshoot
+  // [0,1] by (sqrt(2)-1)/2, so the largest positive vertical jitter is
+  // 0.048 * 1.208 - 0.018 < 0.041. Keep the full field near that boundary.
+  let conv = smoothstep(0.22, 0.78, gConv);
+  let deck = topBase(thick);
+  let tower = towerTop(wide, thick, conv);
+  if (hRaw > min(0.96, deck + tower) + 0.042) { return 0.0; }
+  let base = textureSampleLevel(uNoise, sNoise, cf.qw / 25000.0, noiseLod(25000.0)).r;
   let band = textureSampleLevel(uNoise, sNoise, cf.stream / vec3f(195000.0, 125000.0, 82000.0) + 0.19, noiseLod(125000.0)).a;
   let meso = textureSampleLevel(uNoise, sNoise, cf.stream / 71000.0 + 0.61, noiseLod(71000.0)).a;
 
@@ -288,7 +295,6 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let orbital = smoothstep(240.0, 1500.0, gFootprint);
   let mesoFar = max(orbital, (1.0 - near) * 0.88);
   let strat = smoothstep(0.26, 0.68, gStrat);
-  let conv = smoothstep(0.22, 0.78, gConv);
 
   var small: f32 = 0.5;
   var shape: f32;
@@ -319,8 +325,6 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let h = hRaw - baseJitter;
   if (h <= 0.0 || h >= 1.0) { return 0.0; }
 
-  let deck = topBase(thick);
-  let tower = towerTop(wide, thick, conv);
   var top = deck * mix(0.46, 1.0, baseVal * baseVal);
   top += tower * smoothstep(0.28, 0.68, baseVal);
   // A long ray interval does not imply a wide projected footprint.

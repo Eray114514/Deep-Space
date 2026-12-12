@@ -1,4 +1,4 @@
-// Line-for-line WGSL translation of src/atmosphere-pass-webgl.js fragment shader.
+// Full-resolution aerial perspective and sky.
 import { ATMOSPHERE_VIEW_STEPS } from '../../../atmosphere-quadrature.js';
 import { wgslStructFromLayout, fullscreenVsWGSL, depthHelpersWGSL } from '../common/depth-wgsl.js';
 import { atmosphereTransportUniformLayout, makeAtmosphereTransportWGSL } from './atmosphere-transport-wgsl.js';
@@ -72,6 +72,15 @@ fn isNonFinite3(v: vec3f) -> bool {
       hasSurface
     );
     steps = min(VIEW_STEPS, i32(needed + 0.5));
+  }
+  // Homogeneous short segments have an analytic Beer integral. Bound the
+  // relative density change to 1% and keep the original quadrature around
+  // sunset, in eclipses, and for secondary lights and long rays.
+  let shortSpan = min(20.0, 0.01 * min(U.uMieScaleHeight, U.uRayleighScaleHeight));
+  if (hasSurface && span <= shortSpan && t0 == 0.0 && U.uEclipseEnabled < 0.5
+      && U.uLocalOccluderCount == 0 && U.uSunEnergy1 <= 0.00001
+      && dot(U.uCameraLocal, U.uSunDirection0) > 0.12 * U.uGroundR) {
+    steps = 1;
   }
   var radiance: vec3f;
   var transmittance: vec3f;
