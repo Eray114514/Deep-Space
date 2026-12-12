@@ -14,6 +14,7 @@ import { BodyFrame, generateStellarSpec, generateSystemSpec, orbitalPosition, or
 import { buildGalaxyBackdrop, CELL, GalaxyCatalog, HOME_SYSTEM_ID } from './galaxy-layout.js';
 import { buildCivilizationSites, civilizationSitesForSystem } from './civilization.js';
 import { ArtificialHabitat, createCivilizationVisual, disposeCivilizationVisual } from './artificial-sites.js';
+import { HomePort, TIANQUE } from './station/tianque.js';
 import { applySystemBodyTuning } from './world-config.js';
 import { adaptedStellarRgb, buildStellarLightField, referenceStellarTemperature } from './stellar-radiometry.js';
 import { SpaceRadiance } from './space-radiance.js';
@@ -433,7 +434,8 @@ export class Universe {
       p.updateVisual?.(nowSec);
     }
     for (const site of sys.artificialSites || []) {
-      if (!site.parentBody) site.group.position.copy(site.posUniv).sub(camPos);
+      if (site === sys.homePort) site.place(camPos, sys.starViews);
+      else if (!site.parentBody) site.group.position.copy(site.posUniv).sub(camPos);
     }
   }
 
@@ -631,6 +633,13 @@ export class StarSystem {
     this.bodyById.set(s.bodyId, planet);
     this._advanceBuildIndex();
     this.universe.group.add(planet.group);
+    // Authored home port, independent of the 64 distributed frontier sites.
+    // Publish with Rhea so it is present even during a deferred system build.
+    if (this.isHome && s.bodyId === TIANQUE.bodyId) {
+      this.homePort = new HomePort(planet, this.universe.timeHours);
+      this.artificialSites.push(this.homePort);
+      this.universe.group.add(this.homePort.group);
+    }
     if (this.built) this.buildCivilization();
     return planet;
   }
@@ -717,6 +726,7 @@ export class StarSystem {
     for (const habitat of this.planets.filter((body) => body instanceof ArtificialHabitat)) {
       habitat.followParent();
     }
+    this.homePort?.update(timeHours);
   }
 
   setSunExtinction(x) {
@@ -768,6 +778,7 @@ export class StarSystem {
   }
 
   dispose() {
+    if (this.homePort) this.homePort.disposed = true;
     for (const site of this.artificialSites) {
       if (!site.parentBody) {
         this.universe.group.remove(site.group);

@@ -1,0 +1,285 @@
+import * as THREE from 'three';
+import { eclipseFraction, TIME_SCALE } from '../astronomy.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { stationFinish } from './finish.js';
+import { A01, B01 } from './port.js';
+import { PortSun } from './sun.js';
+import { guardExterior } from './contact.js';
+import { Districts } from './districts.js';
+import { fitHangar, fitCargo } from './hangar.js';
+import { createOutpostProps } from '../surface/props.js';
+
+const X = new THREE.Vector3(1,0,0);
+const Y = new THREE.Vector3(0,1,0);
+// At 420 km the limb is ~42 degrees below the tangent. The departure
+// corridor skims the high atmosphere in the view through the pressure lock.
+const location = new THREE.Quaternion().setFromAxisAngle(X,-Math.PI/5)
+  .multiply(new THREE.Quaternion().setFromUnitVectors(Y,X))
+  .multiply(new THREE.Quaternion().setFromAxisAngle(X,.741));
+const tmp = new THREE.Vector3();
+const bayPoint = new THREE.Vector3();
+const inverse = new THREE.Quaternion();
+export const TIANQUE = Object.freeze({
+  id: 'RHEA-TQ', name: '天阙港', type: 'home-port', bodyId: 'planet-0',
+  altitude: 420000, anchor: 'orbit', systemId: '0,0,0',
+});
+
+// Blender exports orbiting and fixed assemblies separately, in metres relative
+// to their pivots. The two entrances retain small coordinates for close flight.
+export const stationShell = ['crown','orbital'];
+export const stationTrim = ['interchange','commercial','residential','industrial','terminals','a01','b01','districts'];
+export async function decodeStation(files, material) {
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  const glbs = await Promise.all(files.map(bytes => loader.parseAsync(bytes,'')));
+  const objects = glbs.flatMap(({scene}) => [...scene.children]);
+  return ['Shell','Trim'].map(suffix => {
+    const root = new THREE.Group();
+    root.name = 'Tianque / '+suffix;
+    const templates=[];
+    for (const mesh of objects) {
+      const prototype=suffix==='Trim' && mesh.name.startsWith('District');
+      if (!prototype && !mesh.name.endsWith(suffix)) continue;
+      const g = mesh.geometry;
+      for (const [source,target,size] of [['_axis','aAxis',3],['_coat','aCoat',4]]) {
+        const packed = g.getAttribute(source);
+        const data = new Float32Array(packed.count*size);
+        for (let i=0;i<packed.count;i++) {
+          for (let j=0;j<size;j++) {
+            data[i*size+j] = packed.array[i*4+j]/(size===3 ? 127 : j===3 ? 1024 : 32767);
+          }
+        }
+        g.setAttribute(target,new THREE.BufferAttribute(data,size));
+        g.deleteAttribute(source);
+      }
+      mesh.material.dispose();
+      mesh.material = material;
+      if (prototype) templates.push(mesh);
+      else root.add(mesh);
+    }
+    const lookup = id => root.getObjectByName(id+'_'+suffix);
+    const gates = [A01,B01].map(bay => {
+      const obj = lookup(bay.id);
+      if (!obj) return null;
+      obj.rotation.y = bay.yaw;
+      obj.position.set(bay.x,bay.y,bay.z).applyQuaternion(obj.quaternion);
+      obj.userData.bay = bay;
+      return obj;
+    }).filter(Boolean);
+    const leaves=['LeafL','LeafR'].map(lookup).filter(Boolean);
+    for (const obj of leaves) {
+      obj.position.set(A01.x,A01.y,A01.z);
+      obj.userData.bay=A01;
+      // Interior pressure plates travel with the door. Their service lights
+      // are independent of the lights on the outside of the lock.
+      const {aCoat,position}=obj.geometry.attributes;
+      for (let i=0;i<position.count;i++) {
+        if (position.getZ(i)<-.54 && aCoat.getW(i)<-21.5) aCoat.setW(i,-16);
+      }
+    }
+    return {root, rotor:lookup('Residence'), gates, shuttle:lookup('Train'), templates, leaves};
+  });
+}
+
+export class HomePort {
+  constructor(planet, hours) {
+    this.site = TIANQUE;
+    this.planet = planet;
+    this.posUniv = new THREE.Vector3();
+    this.group = new THREE.Group();
+    this.group.name = 'Tianque / Rhea orbital';
+    this.group.userData.site = this.site;
+    this.blockers = [{position: planet.posUniv, radius: planet.R}];
+    this.spinRate = .0185;
+    this.railRate = .0074;
+    this.aperture = 0;
+    this.update(hours);
+  }
+
+  update(hours) {
+    const p = this.planet;
+    p.localPositionToWorld(tmp.copy(X).multiplyScalar(p.R + this.site.altitude),this.posUniv);
+    this.group.quaternion.copy(p.frameOrientation).multiply(location);
+    const now = hours * 3600 / TIME_SCALE;
+    // Teleports and clock changes are not a physical sweep.
+    this.elapsed = Math.abs(now-this.seconds)<.5 ? now-this.seconds : 0;
+    this.seconds = now;
+  }
+
+  guardFlight(previous, nav, cockpit) {
+    return guardExterior(this,previous,nav,cockpit);
+  }
+
+  gatePose(id) {
+    const bay = id==='A01' ? A01 : id==='B01' ? B01 : null;
+    if (!bay) return null;
+    const quaternion = new THREE.Quaternion().setFromAxisAngle(Y,bay.yaw);
+    const position = new THREE.Vector3(bay.x,bay.y,bay.z).applyQuaternion(quaternion);
+    return {position, quaternion};
+  }
+
+  async load(trim) {
+    const packages = trim ? stationTrim : stationShell;
+    this.plan ??= new THREE.ImageLoader().loadAsync('/assets/station/halcyon-plan.png');
+    const names=[...packages,...(trim?['districts.bin','freight.bin','hangar','hangar-store']:[])];
+    const [plan,...files] = await Promise.all([this.plan,...names.map(async name => {
+      const response = await fetch('/assets/station/'+name+(name.endsWith('.bin')?'':'.glb'));
+      if (!response.ok) throw new Error('Station GLB '+name+' '+response.status);
+      return response.arrayBuffer();
+    })]);
+    if (this.disposed) return;
+    const finish = this.finish ??= stationFinish(plan);
+    const hall=trim ? await Promise.all(files.splice(-2).map(bytes=>new GLTFLoader()
+      .setMeshoptDecoder(MeshoptDecoder).parseAsync(bytes,''))) : [];
+    const freight=trim && new Uint8Array(files.pop());
+    const mounts=trim && files.pop();
+    const [structure,services] = await decodeStation(files,finish);
+    if (this.disposed) {
+      for (const {root} of [structure,services]) for (const mesh of root.children) mesh.geometry.dispose();
+      for (const mesh of services.templates) mesh.geometry.dispose();
+      for (const room of hall) for (const mesh of room.scene.children) {
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+      }
+      finish.dispose();
+      return;
+    }
+    if (!trim) {
+      this.material = finish;
+      finish.addEventListener('dispose', () => this.shadows?.dispose());
+      structure.root.visible = false;
+      this.structure = structure;
+      this.group.add(structure.root);
+    } else {
+      // The detail request can finish first. Only place() publishes the pair.
+      services.root.visible = false;
+      this.districts=new Districts(services.templates,mounts);
+      this.districts.root.visible=false;
+      this.group.add(this.districts.root);
+      this.hall=new THREE.Group();
+      this.hall.name='Tianque / A01 flight deck';
+      for (const room of hall) for (const mesh of [...room.scene.children]) this.hall.add(fitHangar(mesh,finish));
+      this.hall.add(fitCargo(finish,createOutpostProps({palette:'halcyon'}),freight));
+      this.hall.visible=false;
+      this.group.add(this.hall);
+      finish.addEventListener('dispose',()=>this.districts.dispose());
+      this.services = services;
+      this.group.add(services.root);
+    }
+  }
+
+  localPoint(position, out) {
+    return out.copy(position).sub(this.posUniv).applyQuaternion(inverse.copy(this.group.quaternion).invert());
+  }
+
+  prepare() {
+    this.foundation ??= this.load(false).catch(error=>console.error('Tianque',error));
+    this.ready ??= Promise.all([this.foundation,this.load(true)])
+      .then(()=>undefined).catch(error=>console.error('Tianque detail',error));
+    return this.ready;
+  }
+
+  drawShadows(renderer) {
+    if (!this.material) return;
+    const u = this.material.uniforms;
+    u.farTile.value.w = 0;
+    if (this.inBay || !this.services?.root.visible || !this.structure.root.visible || !this.group.visible
+      || u.flux.value.lengthSq() < 0.0001) return;
+    this.shadows ??= new PortSun(renderer,this);
+    this.shadows.draw(this);
+  }
+
+  // This is a flight proximity estimate, not the docking collision shape.
+  // Leave the large arcs between the spokes available for high-speed flight.
+  clearance(position) {
+    if (this.posUniv.distanceToSquared(position)>140000**2) return Infinity;
+    const {x,y,z} = this.localPoint(position,tmp);
+    const r = Math.hypot(x,z);
+    const phi = Math.atan2(x,z);
+    const t = phi - Math.round(phi/(2*Math.PI/3))*2*Math.PI/3;
+    const side = r*Math.abs(Math.sin(t)), forward = r*Math.cos(t);
+    const core = Math.hypot(Math.max(0,r-8500), Math.max(0,Math.abs(y)-45800));
+    const rim = Math.hypot(Math.max(0,Math.abs(r-34800)-3500), Math.max(0,Math.abs(y)-2700));
+    const spin = Math.hypot(Math.max(0,r-26400), Math.max(0,Math.abs(y-17800)-1150));
+    const works = Math.hypot(Math.max(0,r-29900), Math.max(0,Math.abs(y+16600)-1800));
+    const keel = Math.hypot(Math.max(0,r-14400), Math.max(0,Math.abs(y+29700)-600));
+    const spoke = Math.hypot(Math.max(0,side-2800), Math.max(0,Math.abs(y)-1500),Math.max(0,forward-33800));
+    const quay = Math.hypot(Math.max(0,side-4600), Math.max(0,Math.abs(y)-2340),
+      Math.max(0,Math.abs(forward-39100)-5450));
+    return Math.min(core,rim,spin,spoke,quay,works,keel);
+  }
+
+  place(camPos, stars) {
+    const centre = this.group.position.copy(this.posUniv).sub(camPos);
+    const range = centre.length();
+    // Child visibility only. System publication and rift previews own the root.
+    if (range > 14000000) {
+      if (this.districts) this.districts.root.visible=false;
+      if (this.hall) this.hall.visible=false;
+      if (this.structure) this.structure.root.visible = false;
+      if (this.services) this.services.root.visible = false;
+      return;
+    }
+    if (!this.structure) this.foundation ??= this.load(false).catch(error => console.error('Tianque',error));
+    // Leave time for the trim download and meshopt decode on a fast return.
+    // The title path already primes both sets before handing over control.
+    if (!this.services && range<580000 &&
+        (range<355000 || camPos.distanceToSquared(this.planet.posUniv)>(this.planet.R+60000)**2)) this.prepare();
+    if (!this.structure) return;
+    this.structure.root.visible = true;
+    if (this.services) {
+      this.services.root.visible = range<320000;
+      this.localPoint(camPos,tmp);
+      // The only view out of the hangar is the outward-facing A01 aperture.
+      // Retain the collar and both shutters, even during departure.
+      bayPoint.copy(tmp).sub(this.services.gates[0].position);
+      const inside=bayPoint.z<-.6 && bayPoint.z>-222 && Math.abs(bayPoint.x)<63
+        && bayPoint.y>-22.5 && bayPoint.y<31 && (bayPoint.z>-183 || Math.abs(bayPoint.x)<15);
+      if (this.inBay!==inside) {
+        this.inBay=inside;
+        for (const mesh of this.services.root.children) mesh.visible=!inside || mesh.userData.bay===A01;
+      }
+      this.structure.root.visible=!inside;
+      for (const gate of this.services.gates) gate.visible = tmp.distanceToSquared(gate.position)<28000**2;
+      if (this.hall) this.hall.visible=tmp.distanceToSquared(this.services.gates[0].position)<4300**2;
+    }
+    const u = this.material.uniforms;
+    u.up.value.copy(X).applyQuaternion(this.planet.frameOrientation);
+    u.flightDeck.value.set(this.aperture,this.padZ ?? -800,this.lift || 0);
+    u.warning.value=this.warning || 0;
+    u.sun.value.setScalar(0);
+    u.flux.value.setScalar(0);
+    // The binary is a close pair. Weight the common penumbra direction by
+    // true stellar flux and test each source separately against the home limb.
+    let total = 0;
+    for (const star of stars) {
+      const d = tmp.copy(star.positionUniv).sub(this.posUniv);
+      const power = star.spec.luminositySolar / d.lengthSq();
+      const light = eclipseFraction(this.posUniv,star.positionUniv,star.spec.radiusRender,this.blockers);
+      u.sun.value.addScaledVector(d.normalize(),power);
+      const {r,g,b} = star.light.color;
+      u.flux.value.addScaledVector(tmp.set(r,g,b),power*light);
+      total += power;
+    }
+    u.sun.value.normalize();
+    u.gateLight.value.copy(u.sun.value).applyQuaternion(inverse.copy(this.group.quaternion).invert());
+    u.toHall.value.makeRotationFromQuaternion(inverse);
+    u.flux.value.multiplyScalar(1.42 / Math.max(1e-30,total));
+    u.bounce.value = THREE.MathUtils.smoothstep(u.up.value.dot(u.sun.value),-.85,.46)*.84+.16;
+    u.phase.value = (this.seconds%2)*Math.PI;
+    const spin = (this.seconds*this.spinRate) % (2*Math.PI);
+    this.structure.rotor.rotation.y = spin;
+    if (this.services) {
+      this.services.rotor.rotation.y = spin;
+      this.services.shuttle.rotation.y = (this.seconds * this.railRate) % (2*Math.PI);
+      for (const [i,obj] of this.services.leaves.entries()) {
+        obj.visible=this.services.gates[0].visible;
+        obj.position.x=(i===0?-1:1)*this.aperture*50.5;
+      }
+      if (this.districts) {
+        this.districts.root.visible=!this.inBay && range<320000;
+        if (this.districts.root.visible) this.districts.update(this.localPoint(camPos,tmp),spin);
+      }
+    }
+  }
+}
