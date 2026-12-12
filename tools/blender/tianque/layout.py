@@ -16,6 +16,7 @@ class Yard:
         self.name=name
         self.detail=detail
         self.faces=[]
+        self.turned=[]
         self.angle=0
         self.rng=random.Random(name)
         self.parts=[]
@@ -65,6 +66,9 @@ class Yard:
         v=normal.cross(u)
         r=.707107 if n==4 else .5
         profile=[u*(r*w*cos(tau*(i+.5)/n))+v*(r*(h or w)*sin(tau*(i+.5)/n)) for i in range(n)]
+        if n>=8 and self.name.startswith('District'):
+            # Only the barrel. Leave both caps and rectangular beams flat.
+            self.turned.extend(range(len(self.faces)+1,len(self.faces)+n+1))
         self.skin([[self.point(*(x+i)) for i in profile] for x in (p,q)],c)
 
     def vessel(self,x,z,rows,c,n=20):

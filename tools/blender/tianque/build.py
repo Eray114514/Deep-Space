@@ -54,9 +54,10 @@ def read_profiles(name):
     assert sum(map(int,sizes))==len(corners)
     return corners[:,:3], sizes, corners[:,3:7], corners[:,7:]
 
-def build_profiles(name,draw):
+def build_profiles(name,draw,turned):
     f=Yard(name,name.endswith('_Trim'))
     draw(f)
+    turned.extend(f.turned)
     sizes=np.array([len(row) for c,row in f.faces],'i')
     ids=np.array([keys.index('steel' if c=='legend' else c) for c,row in f.faces],'i')
     xyz=np.array([v for c,row in f.faces for v in row],'f')
@@ -77,7 +78,8 @@ def up(a):
     return a[:,[0,2,1]] * np.array([1.,1.,-1.],'f')
 
 def assemble(name,draw,collection):
-    xyz,sizes,values,uv=read_profiles(name) if draw is None else build_profiles(name,draw)
+    turned=[]
+    xyz,sizes,values,uv=read_profiles(name) if draw is None else build_profiles(name,draw,turned)
     if name.endswith('_Shell') and not name.startswith(('A01','B01','Leaf')):
         groups[name[:-6]]=jacket(name,xyz,sizes,values)
     if name.endswith('_Trim') and name[:-5] in groups:
@@ -102,6 +104,10 @@ def assemble(name,draw,collection):
     me.polygons.foreach_set('material_index',material_idx.astype('i'))
     layer=me.attributes.new('Finish','FLOAT_COLOR','CORNER')
     layer.data.foreach_set('color',np.ascontiguousarray(values).ravel())
+    if turned:
+        smooth=np.zeros(len(me.polygons),bool)
+        smooth[turned]=True
+        me.polygons.foreach_set('use_smooth',smooth)
     if name=='A01_Trim':
         # Smooth only the side quads of turned parts. Flat end faces remain
         # separate so the rim has a crisp highlight under grazing sunlight.
