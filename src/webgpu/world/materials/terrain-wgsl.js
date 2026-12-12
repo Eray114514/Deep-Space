@@ -179,12 +179,15 @@ fn nearUnrepeated(layer: i32, uv: vec2f, tile: vec2f, dx: vec2f, dy: vec2f) -> v
   return a * k.x + b * k.y + c * k.z;
 }
 @diagnostic(off, derivative_uniformity)
-fn triDetail(p: vec3f, w: vec3f, domain: vec4f, ch: i32) -> f32 {
+fn triChannels(p: vec3f, w: vec3f, domain: vec4f) -> vec2f {
   let q = p * domain.w + domain.xyz;
   let a = textureSample(uDetailTex, uDetailTexSampler, q.yz).rg;
   let b = textureSample(uDetailTex, uDetailTexSampler, q.zx).rg;
   let c = textureSample(uDetailTex, uDetailTexSampler, q.xy).rg;
-  let m = a * w.x + b * w.y + c * w.z;
+  return a * w.x + b * w.y + c * w.z;
+}
+fn triDetail(p: vec3f, w: vec3f, domain: vec4f, ch: i32) -> f32 {
+  let m = triChannels(p, w, domain);
   return select(m.g, m.r, ch == 0);
 }
 fn terrainHash(pIn: vec3f) -> f32 {
@@ -771,10 +774,16 @@ struct VOut {
         diffuseColor = vec4f(diffuseColor.rgb + causticTint * causticWeb * causticMask * U.uSeaCausticK * 0.24, diffuseColor.a);
       }
     }
+    // Both scan bands end within this grain band. Reuse its second
+    // channel and the fine grain instead of projecting six more samples.
+    var patchGrain = 0.0;
+    var fineGrain = 0.0;
     let grainNear = 1.0 - smoothstep(2500.0, 9500.0, viewDist);
     if (grainNear > 0.001) {
-      let grain = (triDetail(terrainDetailPosition(), w, U.uTerrainDomains[5], 0) - 0.5)
-                + (triDetail(terrainDetailPosition(), w, U.uTerrainDomains[6], 1) - 0.5) * 0.8;
+      let channels = triChannels(terrainDetailPosition(), w, U.uTerrainDomains[5]);
+      patchGrain = channels.g;
+      fineGrain = triDetail(terrainDetailPosition(), w, U.uTerrainDomains[6], 1);
+      let grain = (channels.r - 0.5) + (fineGrain - 0.5) * 0.8;
       let strat = textureSample(uDetailTex, uDetailTexSampler, vec2f(vSurfaceHeight * 0.055, 0.31)).r - 0.5;
       var d = mix(grain, grain * 0.5 + strat * 1.15,
         vMat.x * vertexFieldFade);
@@ -832,8 +841,7 @@ struct VOut {
       let rockW = smoothstep(U.uSlopeLo, U.uSlopeHi, slope);
       let screeW = clamp(gSlopeBreak * 0.9 + smoothstep(0.10, 0.26, slope) * 0.7, 0.0, 1.0) * (1.0 - rockW);
       let ground = (1.0 - rockW) * (1.0 - screeW);
-      let patchField = triDetail(terrainDetailPosition(), w, U.uTerrainDomains[5], 1) * 0.6
-        + terrainField(vLocalPos * 0.034 + 1.7) * 0.4;
+      let patchField = patchGrain * 0.6 + terrainField(vLocalPos * 0.034 + 1.7) * 0.4;
       var lw: array<f32, NEAR_LAYERS>;
       // The palette knows the meadow, not the straw and bare earth this lays
       // in it: of those two layers, the share that is such a patch.
@@ -995,7 +1003,8 @@ struct VOut {
           let rise = 1.0 - t;
           let climb = sun.xy / max(sun.z, 0.12) * depth * toUv * (1.0 - rise);
           var shade = 0.0;
-          for (var i = 1; i <= 5; i++) {
+          // At k = 1 the ray is at unit height. No UNORM texel can occlude it.
+          for (var i = 1; i < 5; i++) {
             let k = f32(i) * 0.2;
             let h = textureSampleGrad(uNearColor, uNearColorSampler, uvLead - run * t + climb * k, lead, leadX, leadY).a;
             shade = max(shade, h - (rise + (1.0 - rise) * k));
@@ -1009,7 +1018,7 @@ struct VOut {
       // surface. Only share the weight of live turf, never snow or beach.
       if ((sward + lw[NEAR_MOSS] + lw[NEAR_LITTER]) > 0.01 && viewDist < 18.0) {
         let wear = groundWear(terrainDetailPosition(), U.uCoverPhase);
-        let grain = triDetail(terrainDetailPosition(), w, U.uTerrainDomains[6], 1);
+        let grain = fineGrain;
         let bare = smoothstep(0.47, 0.73, wear + (grain - 0.5) * 0.54);
         let close = 1.0 - smoothstep(6.0, 18.0, viewDist);
         // A broken carpet of moss gives way to fallen leaves and exposed
