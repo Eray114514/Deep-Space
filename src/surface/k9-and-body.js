@@ -6,9 +6,10 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  surveySuit, addFlightSuit, addPressureBoot, finishSurveySuit, suitPrints, pressureFabric, panelDye,
+  surveySuit, addFlightSuit, addPressureBoot, finishSurveySuit, suitPrints, pressureFabric, panelDye, cutTrousers,
 } from './flight-suit.js';
 import { ExplorerArms } from './explorer-arms.js';
+import { suitTextiles } from './suit-textiles.js';
 import { webgpuPort } from '../webgpu/registry.js';
 
 const Vn = mergeGeometries;
@@ -588,7 +589,7 @@ function TH(o2, t) {
     let l = new THREE.Color(i), c = new THREE.Color(a);
     return l.lerp(c, r), l.getHex();
   };
-  {
+  if (t !== surveySuit) {
     let i = sy([{ amp: 5e-3, lam: 0.045, k: 0, warp: 0.9, mask: (l, c) => Gn(0.9, 0.96, l) * Gn(1.05, 1, l) * (0.5 + 0.5 * Math.max(-c, 0)) }, { amp: 4e-3, lam: 0.06, k: 2, warp: 0.7, mask: (l) => Gn(0.86, 0.92, l) * Gn(1, 0.94, l) }], 3.3), a = Jg(bH, bc(0.834, 1.09, 0.0142), 32, { torso: true, seam: Math.PI / 2, disp: i }), r = o2.count;
     o2.add(a, { color: 16777215, camo: 1, surf: 0, rough: 0.9, ao: s(a), weights: (l, c, h, f) => xH(c, f) }), np(o2, r, a.p.length / 3 - 33, 32, { dir: [0, -1, 0], face: [0, 1, 0], depth: 0.035, shrink: 0.06, color: e });
   }
@@ -598,22 +599,26 @@ function TH(o2, t) {
   }
   for (let i = 0; i < 2; i++) {
     let a = i ? 1 : -1, r = qr, l = sy([{ amp: 75e-4, lam: 0.034, k: 0, warp: 0.9, sharp: 1.4, mask: (p, x) => d2(p - r, 0.085) * (0.25 + 0.75 * Gn(0.25, -0.5, x)) }, { amp: 5e-3, lam: 0.03, k: 0, warp: 0.7, mask: (p, x) => d2(p - (r - 0.1), 0.045) * Gn(0, 0.6, x) }, { amp: 55e-4, lam: 0.15, k: a, warp: 1.1, wf: 6, sharp: 2, mask: (p) => Gn(0.03, 0.12, p) * Gn(r - 0.04, r - 0.14, p) }, { amp: 6e-3, lam: 0.05, k: -2 * a, warp: 0.6, mask: (p, x, g) => Gn(-0.05, 0.02, p) * Gn(0.17, 0.08, p) * Gn(-0.2, 0.5, x) }, { amp: 5e-3, lam: 0.12, k: -a, warp: 1, wf: 6, sharp: 1.8, mask: (p) => Gn(r + 0.07, r + 0.14, p) * Gn(0.7, 0.62, p) }, { amp: 75e-4, lam: 0.027, k: 0, warp: 1.1, sharp: 1.3, mask: (p) => Gn(0.63, 0.7, p) * Gn(0.785, 0.765, p) }], 11 + i * 5.3), c = [...bc(-0.075, 0.06, 0.027), ...bc(0.078, 0.33, 0.0194), ...bc(0.345, 0.54, 0.0139), ...bc(0.556, 0.665, 0.0218), ...bc(0.68, 0.788, 0.0135)], suit = t === surveySuit;
-    const segments = suit ? 36 : 26;
-    const h = Jg(MH, suit ? bc(-.075, .788, .0062) : c, segments, {
-      side: a, seam: i ? Math.PI : 0, disp: suit ? pressureFabric(false, a, l) : l,
-    }), f = (p, x, g, b) => {
+    const segments = suit ? 52 : 26;
+    const h = suit
+      ? cutTrousers(uh, e4, bc(-.085, .788, .0039), segments, a, Pi, pressureFabric(false, a, l))
+      : Jg(MH, c, segments, { side: a, seam: i ? Math.PI : 0, disp: l });
+    const f = (p, x, g, b) => {
       let v = h.s[b], y = 0.28 * d2(v - r, 0.07) * Gn(-0.02, 0.05, g) + 0.22 * Gn(0.6, 0.78, v) + 0.1 * (oy.fbm(v * 9 + i * 7, p * 30, 2) - 0.5);
       return n(16777215, t.dust, ny(y, 0, 0.5));
     }, u = i ? Au.legR : Au.legL, d = h.s, m = o2.count;
-    o2.add(h, { color: suit ? panelDye(false, a, d, f) : f, camo: 1, surf: 0, rough: .9, ao: s(h, suit ? 43 : 26), m: u, weights: (p, x, g, b, v) => FR(d[v], i, b) }), np(o2, m, 0, segments, { dir: [0, 1, 0], depth: 0.03, color: 16777215, opts: { camo: 1, rough: 0.9 } });
+    const blend = suit ? h.blend : d;
+    o2.add(h, { color: suit ? panelDye(false, a, d, segments, f) : f, camo: 1, surf: 0,
+      rough: .9, ao: s(h, suit ? 43 : 26), m: u, weights: (p, x, g, b, v) => FR(blend[v], i, b) });
+    if (!suit) np(o2, m, 0, segments, { dir: [0, 1, 0], depth: 0.03, color: 16777215, opts: { camo: 1, rough: 0.9 } });
   }
   for (let i = 0; i < 2; i++) {
     let a = i ? 1 : -1, r = Ca, l = sy([{ amp: 6e-3, lam: 0.03, k: 0, warp: 0.9, sharp: 1.4, mask: (d, m) => d2(d - r, 0.07) * (0.3 + 0.7 * Gn(-0.3, 0.5, m)) }, { amp: 45e-4, lam: 0.11, k: a, warp: 1, wf: 7, sharp: 1.9, mask: (d) => Gn(0.04, 0.1, d) * Gn(r - 0.03, r - 0.1, d) }, { amp: 4e-3, lam: 0.09, k: -a, warp: 1, wf: 7, sharp: 1.8, mask: (d) => Gn(r + 0.05, r + 0.1, d) * Gn(0.5, 0.44, d) }, { amp: 5e-3, lam: 0.024, k: 0, warp: 1, mask: (d) => Gn(0.44, 0.48, d) * Gn(0.545, 0.525, d) }, { amp: 5e-3, lam: 0.04, k: 2 * a, warp: 0.7, mask: (d) => Gn(-0.05, 0, d) * Gn(0.09, 0.03, d) }], 23 + i * 3.7), c = [...bc(-0.055, 0.06, 0.0192), ...bc(0.076, 0.22, 0.018), ...bc(0.232, 0.37, 0.0125), ...bc(0.384, 0.545, 0.0161)], suit = t === surveySuit;
-    const segments = suit ? 32 : 20;
-    const h = Jg(wH, suit ? bc(-.055, .545, .0052) : c, segments, {
+    const segments = suit ? 44 : 20;
+    const h = Jg(wH, suit ? bc(-.055, .545, .0034) : c, segments, {
       side: a, seam: i ? Math.PI : 0, disp: suit ? pressureFabric(true, a, l) : l,
     }), f = h.s, u = (d, m, p, x) => n(16777215, t.dust, ny(0.22 * d2(f[x] - r, 0.06) * Gn(-0.01, -0.04, p) + 0.08 * (oy.fbm(f[x] * 11 + i * 3, d * 40, 2) - 0.5), 0, 0.4));
-    o2.add(h, { color: suit ? panelDye(true, a, f, u) : u, camo: 1, surf: 0, rough: .9, ao: s(h, suit ? 48 : 26), m: i ? Au.armR : Au.armL, weights: (d, m, p, x, g) => OR(f[g], i, x) });
+    o2.add(h, { color: suit ? panelDye(true, a, f, segments, u) : u, camo: 1, surf: 0, rough: .9, ao: s(h, suit ? 48 : 26), m: i ? Au.armR : Au.armL, weights: (d, m, p, x, g) => OR(f[g], i, x) });
   }
   {
     let i = (r, l) => {
@@ -943,7 +948,15 @@ function UN(o2, t) {
           section.b[1] = 1 - .42 * Math.abs(lateral) ** 3;
         }
       }
-      s(l(path, -half, half, -inset, .005, .002, 1, { closed }), i(color, { m: matrix, weights }));
+      const soft = closed && half > .008;
+      const mesh = l(path, -half, half, -inset, soft ? .003 : .005, .002, 1, { closed });
+      if (soft) {
+        for (let j = 0; j < mesh.uv.length; j += 2) {
+          mesh.uv[j] *= 3;
+          mesh.uv[j + 1] *= 5;
+        }
+      }
+      s(mesh, i(color, { m: matrix, weights, rough: soft ? .84 : .52, nrm: soft ? 1.28 : .23, surf: soft ? 0 : 1 }));
     };
   for (let d = 0; d < 2; d++) {
     const detailed = t === surveySuit;
@@ -978,7 +991,8 @@ function UN(o2, t) {
     if (t === surveySuit) {
       const band = suitBands(e4, m, p, v);
       band(.22, .024, .004, t.web);
-      band(.224, .004, .009, t.gearDk);
+      band(.202, .002, .005, t.gear);
+      band(.238, .002, .005, t.gear);
       band(.349, .014, .004, t.gearDk);
       band(.565, .018, .006, t.gearDk);
       band(.63, .064, .009, t.gearLt, .57, 2.58, .021);
@@ -986,6 +1000,34 @@ function UN(o2, t) {
       for (let j = 0; j < 3; j++) band(.644 + j * .009, .002, .02, t.gear, 1.19, 1.95);
       band(.72, .021, .005, t.gearDk);
       band(.719, .004, .01, t.gearLt);
+      // Cut the pocket on the thigh. The turned perimeter and zipper
+      // share the same skin weights, including on the seat.
+      const rows = 44, cols = 30;
+      const start = o2.count;
+      const pocket = uh(rows, cols, (row, col, out) => {
+        const u = col * 2 / cols - 1, h = row / rows;
+        const taper = .81 - .17 * h ** 6 - .10 * (1 - h) ** 6;
+        const angle = (d ? 0 : lo) + taper * u;
+        const station = .148 + h * .161 + .009 * m * u - .008 * u * u * h;
+        const edge = Math.min(1 - Math.abs(u), 2 * h, 2 * (1 - h));
+        const fold = .002 * Math.sin(h * 16 + m * u * 4) + .0013 * Math.cos(h * 31 + u * 7);
+        const lip = Math.exp(-(((h - .27) / .046) ** 2));
+        const fill = .014 + .003 * Math.cos(u * 3) + fold + .004 * lip;
+        const depth = .004 + fill * THREE.MathUtils.smoothstep(edge, 0, .29);
+        e4(station, angle, m, depth, out);
+      });
+      const thread = (x, y, z, k) => {
+        const row = Math.floor(k / (cols + 1)), col = k % (cols + 1);
+        if (row === 12 && col > 4 && col < 26) return col < 11 ? 0xcc6029 : t.metal;
+        if (row >= 10 && row <= 15) return t.hard;
+        if (col === 2 || col === cols - 2 || row === 2 || row === rows - 2) {
+          return (row + col) % 2 ? 0x536269 : t.gearDk;
+        }
+        return row < 10 ? t.gear : t.web;
+      };
+      s(pocket, n(thread, { m: p, weights: v, surf: 0 }));
+      Xy.push(NN(o2, pocket, rows, cols, start, .014, n(t.gearDk, { ao: .64 })));
+      continue;
     }
     let M = d ? 0 : lo;
     s(l(G5(e4, 0.235, m, 2e-3, 7, M - 0.82, M + 0.82), -0.075, 0.075, 0, 0.02, 8e-3, 1), { color: 16777215, camo: 1, surf: 0, rough: 0.9, m: p, weights: v }), s(l(G5(e4, 0.18, m, 0.018, 7, M - 0.86, M + 0.86), -0.026, 0.026, 0, 7e-3, 3e-3, 1), { color: 15263976, camo: 1, surf: 0, rough: 0.9, m: p, weights: v }), s(l(G5(e4, 0.18, m, 0.0255, 5, M - 0.62, M + 0.62), -8e-3, 8e-3, 0, 3e-3, 0), a({ m: p, weights: v }));
@@ -1009,8 +1051,9 @@ function UN(o2, t) {
       band(.44, .045, .007, t.pad, d ? -1 : lo - 1, d ? 1 : lo + 1);
       band(.47, .014, .004, t.web);
       band(.468, .004, .009, t.gearLt);
-      band(.534, .023, .001, t.gearDk);
-      band(.518, .004, .007, t.metal);
+      // Stop on the forearm side of the glove lock, including at full tilt.
+      band(.505, .011, .002, t.gearDk);
+      band(.499, .002, .005, t.metal);
       continue;
     }
     let M = d ? 0 : lo;
@@ -1265,6 +1308,10 @@ vec3 ghCharacterFill( vec3 N, vec3 V, vec3 albedo, float ao ) {
 totalEmissiveRadiance += vColor.rgb * vAux.x;`).replace("#include <aomap_fragment>", `
         #ifdef FP_BODY
           reflectedLight.directDiffuse *= ghFpSun; reflectedLight.directSpecular *= ghFpSun;
+          if (vAux2.y < 0.0 && vAux2.z < 0.5) {
+            float pile = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.0);
+            reflectedLight.indirectDiffuse += ghFpSky * sqrt(diffuseColor.rgb) * (.17 * pile * vAux.w);
+          }
           // Polarised visor. A copper to cyan grazing film over the actual
           // sky/cabin probe, lit by the same softbox as the rest of the suit.
           if (vAux2.z > 1.5) {
@@ -1309,7 +1356,7 @@ function Xk(o2, t) {
     e.normalMap = makeNodeFlatTex(128, 128, 128, false);
   } else {
     e.map = t === surveySuit ? suitPrints() : ut0(o2, t);
-    e.normalMap = ft0();
+    e.normalMap = t === surveySuit ? suitTextiles() : ft0();
   }
   e.userData.rim = Kk;
   e.userData.fill = qk;

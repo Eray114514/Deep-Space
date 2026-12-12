@@ -69,7 +69,7 @@ export function buildSkydiveRigWGSL({
   if (code) return code;
 
   const layout = glove ? GLOVE_LAYOUT : BASE_LAYOUT;
-  const hasCloth = sail || dial;
+  const hasCloth = sail || dial || glove;
   const instLoc = useColor ? 4 : 3;
 
   const vsParams = [
@@ -132,7 +132,7 @@ ${glove ? /* wgsl */`
 ` : ''}
   var out: VOut;
   out.tex = uv;
-  out.pLocal = transformed;
+  out.pLocal = position;
   out.tint = ${useColor ? 'color' : 'vec3f(1.0)'};
 ${sail ? /* wgsl */`
   let tail = smoothstep(0.65, 1.0, 1.0 - uv.y);
@@ -154,7 +154,7 @@ ${instanced ? /* wgsl */`
   mvPosition = object.modelViewMatrix * mvPosition;
   out.position = frame.projectionMatrix * mvPosition;
   out.nW = inverseTransformDirection(normalize(transformedNormal), frame.viewMatrix);
-  out.eyeW = inverseTransformDirection(normalize(-mvPosition.xyz), frame.viewMatrix);
+  out.eyeW = (vec4f(-mvPosition.xyz, 0.0) * frame.viewMatrix).xyz;
   return out;
 }
 
@@ -169,7 +169,7 @@ fn sampleSkyDome(d: vec3f) -> vec3f {
 }
 
 @fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
-  let N = normalize(in.nW) * select(-1.0, 1.0, frontFacing);
+  var N = normalize(in.nW) * select(-1.0, 1.0, frontFacing);
   let V = normalize(in.eyeW);
   let L = normalize(U.uKeyDir);
   let H = normalize(L + V);
@@ -197,20 +197,28 @@ ${sail ? /* wgsl */`
   sheenAmt = 0.32;
 ` : ''}
 ${glove ? /* wgsl */`
-  // The soft shell and suede dominate the hand. Only the pale bonded
-  // insert and wrist lock catch a tighter highlight. Filter the twill
-  // independently of the wider thread bundles at grazing angles.
-  let insert = smoothstep(9.0, 13.0, in.tint.r);
-  let thread = (in.pLocal.xz + in.pLocal.yy * vec2f(.63, -.8)) * 1000.0;
-  let weave = vec2f(thread.x * 2.8 + thread.y, thread.y * 3.9 - thread.x);
-  let footprint = length(fwidth(in.pLocal)) * 1000.0;
-  let yarn = sin(weave.x + .52 * sin(weave.y)) * cos(weave.y);
-  let grain = sin(thread.x * 1.94 + 1.9 * sin(thread.y * .83)) * cos(thread.y * 1.7 + .7 * sin(thread.x));
-  let relief = .22 * yarn * (1.0 - smoothstep(.3, 1.3, footprint))
-    + .105 * grain * (1.0 - smoothstep(.7, 2.4, footprint));
-  base *= vec3f(1.13, 1.02, .87) * (1.0 + relief * (1.0 - .66 * insert));
-  rough = mix(.83, .48, insert) + .21 * relief;
-  sheenAmt = mix(.43, .14, insert);
+  // The grain stays on the cut as the glove closes. Rebuild the tangent
+  // frame from the bent surface, with a bounded scale near the silhouette.
+  let lock = smoothstep(13.0, 20.0, in.tint.r);
+  let leather = (1.0 - smoothstep(.001, .008, in.tex.x)) * (1.0 - lock);
+  let patternUV = (in.pLocal.xz + in.pLocal.yy * vec2f(.63, -.8)) * 3.1;
+  let scan = textureSample(cloth, clothSampler, patternUV);
+  let relief = (mix(scan.rg, scan.ba, leather) * 2.0 - 1.0) * (1.0 - lock);
+  let across = cross(dpdy(-in.eyeW), N);
+  let down = cross(N, dpdx(-in.eyeW));
+  let dx = dpdx(patternUV);
+  let dy = dpdy(patternUV);
+  let T = across * dx.x + down * dy.x;
+  let B = across * dx.y + down * dy.y;
+  let scale = inverseSqrt(max(max(dot(T,T), dot(B,B)), 1e-20));
+  N = normalize(N + (T * relief.x + B * relief.y) * scale * 1.22);
+  var grain = clamp(relief.x - .73 * relief.y, -.44, .44);
+  let twill = sin(630.0 * patternUV.x + 332.0 * patternUV.y);
+  grain += .21 * twill * (1.0 - smoothstep(.0012, .005, length(fwidth(patternUV)))) * smoothstep(.046, .065, in.tex.x);
+  let inset = smoothstep(5.5, 9.0, in.tint.r);
+  base *= vec3f(1.13, 1.06, .94) * (1.0 + grain * .69);
+  rough = clamp(mix(.84, .61 - .12 * inset, leather) - .42 * lock + .35 * grain, .34, .94);
+  sheenAmt = mix(.49, .24, leather) * (1.0 - lock);
   let gap = (in.tex.x - .082) / .014;
   let cuffCrease = 1.0 - .24 * exp(-gap * gap);
   ao = clamp(cuffCrease * (.78 + .22 * (dot(N, U.vertical) * .5 + .5)), .45, 1.0);
@@ -296,7 +304,7 @@ export function portSkydiveRig(material, { instanced = false, hasColor = true } 
     layout: glove ? GLOVE_LAYOUT : BASE_LAYOUT,
     uniforms: material.uniforms,
     attributes,
-    textures: sail || dial ? CLOTH_TEXTURES : [],
+    textures: sail || dial || glove ? CLOTH_TEXTURES : [],
     deformation: glove,
     phase: 'opaque',
     get state() {

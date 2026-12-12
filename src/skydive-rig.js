@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { buildHand } from './weapons/viewmodel-kit.js';
 import { SKYDIVE_RIG_LAYER } from './render-layers.js';
+import { suitTextiles } from './surface/suit-textiles.js';
 import { webgpuPort } from './webgpu/registry.js';
 
 const CELLS = 9;
@@ -151,7 +152,7 @@ function rigMaterial(light, {
     uniforms: {
       ...light,
       ink: { value: new THREE.Color(color) },
-      cloth: { value: sail || dial },
+      cloth: { value: glove ? suitTextiles() : sail || dial },
       uMatParams: { value: new THREE.Vector3(metalness, roughness, sheen) },
     },
     defines: {
@@ -201,7 +202,7 @@ function rigMaterial(light, {
         }
         #endif
         tex = uv;
-        pLocal = transformed;
+        pLocal = position;
         tint = vec3(1.);
         #ifdef USE_COLOR
         tint = color;
@@ -214,7 +215,7 @@ function rigMaterial(light, {
         #include <defaultnormal_vertex>
         #include <project_vertex>
         nW = inverseTransformDirection(normalize(transformedNormal), viewMatrix);
-        eyeW = inverseTransformDirection(normalize(-mvPosition.xyz), viewMatrix);
+        eyeW = (vec4(-mvPosition.xyz, 0.0) * viewMatrix).xyz;
         #include <logdepthbuf_vertex>
       }`,
     fragmentShader: `
@@ -271,20 +272,28 @@ function rigMaterial(light, {
         #endif
 
         #ifdef GLOVE
-        // The soft shell and suede dominate the hand. Only the pale bonded
-        // insert and wrist lock catch a tighter highlight. Filter the twill
-        // independently of the wider thread bundles at grazing angles.
-        float insert = smoothstep(9.0, 13.0, tint.r);
-        vec2 thread = (pLocal.xz + pLocal.yy * vec2(.63, -.8)) * 1000.0;
-        vec2 weave = vec2(thread.x * 2.8 + thread.y, thread.y * 3.9 - thread.x);
-        float footprint = length(fwidth(pLocal)) * 1000.0;
-        float yarn = sin(weave.x + .52 * sin(weave.y)) * cos(weave.y);
-        float grain = sin(thread.x * 1.94 + 1.9 * sin(thread.y * .83)) * cos(thread.y * 1.7 + .7 * sin(thread.x));
-        float relief = .22 * yarn * (1.0 - smoothstep(.3, 1.3, footprint))
-          + .105 * grain * (1.0 - smoothstep(.7, 2.4, footprint));
-        base *= vec3(1.13, 1.02, .87) * (1.0 + relief * (1.0 - .66 * insert));
-        rough = mix(.83, .48, insert) + .21 * relief;
-        sheenAmt = mix(.43, .14, insert);
+        // The grain stays on the cut as the glove closes. Rebuild the tangent
+        // frame from the bent surface, with a bounded scale near the silhouette.
+        float lock = smoothstep(13.0, 20.0, tint.r);
+        float leather = (1.0 - smoothstep(.001, .008, tex.x)) * (1.0 - lock);
+        vec2 patternUV = (pLocal.xz + pLocal.yy * vec2(.63, -.8)) * 3.1;
+        vec4 scan = texture2D(cloth, patternUV);
+        vec2 relief = (mix(scan.rg, scan.ba, leather) * 2.0 - 1.0) * (1.0 - lock);
+        vec3 across = cross(dFdy(-eyeW), N);
+        vec3 down = cross(N, dFdx(-eyeW));
+        vec2 dx = dFdx(patternUV);
+        vec2 dy = dFdy(patternUV);
+        vec3 T = across * dx.x + down * dy.x;
+        vec3 B = across * dx.y + down * dy.y;
+        float scale = inversesqrt(max(max(dot(T,T), dot(B,B)), 1e-20));
+        N = normalize(N + (T * relief.x + B * relief.y) * scale * 1.22);
+        float grain = clamp(relief.x - .73 * relief.y, -.44, .44);
+        float twill = sin(630.0 * patternUV.x + 332.0 * patternUV.y);
+        grain += .21 * twill * (1.0 - smoothstep(.0012, .005, length(fwidth(patternUV)))) * smoothstep(.046, .065, tex.x);
+        float inset = smoothstep(5.5, 9.0, tint.r);
+        base *= vec3(1.13, 1.06, .94) * (1.0 + grain * .69);
+        rough = clamp(mix(.84, .61 - .12 * inset, leather) - .42 * lock + .35 * grain, .34, .94);
+        sheenAmt = mix(.49, .24, leather) * (1.0 - lock);
         float gap = (tex.x - .082) / .014;
         float cuffCrease = 1.0 - .24 * exp(-gap * gap);
         ao = clamp(cuffCrease * (.78 + .22 * (dot(N, vertical) * .5 + .5)), .45, 1.0);

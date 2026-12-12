@@ -359,7 +359,8 @@ test('Explorer shares one skeleton across perspectives, locomotion, cockpit and 
   const sections = [fp.mesh, fp.arms, fp.upper];
   const fullTris = sections.reduce((sum, mesh) => sum + mesh.geometry.index.count / 3, 0);
   assert.ok(fp.triangles > 10000 && fp.triangles < fullTris - 8000);
-  const { position, normal, skinWeight, skinIndex } = fp.mesh.geometry.attributes;
+  const { position, normal, skinWeight, skinIndex, aux2 } = fp.mesh.geometry.attributes;
+  const centreSeam = new Map();
   assertFiniteArray(position.array, 'suit vertices');
   assertFiniteArray(normal.array, 'suit normals');
   for (let i = 0; i < skinWeight.count; i++) {
@@ -370,7 +371,17 @@ test('Explorer shares one skeleton across perspectives, locomotion, cockpit and 
       sum += w;
     }
     assert.ok(Math.abs(sum - 1) < 1e-5, 'suit vertex must follow the skeleton');
+    // Both halves of the trouser rise must coincide and follow the same
+    // bone, including when a single knee is raised.
+    const y = position.getY(i);
+    if (aux2.getY(i) < 0 && Math.abs(position.getX(i)) < 1e-6 && y > .85 && y < 1.05) {
+      const key = [Math.round(y * 1e5), Math.round(position.getZ(i) * 1e5), skinIndex.getX(i)].join('/');
+      assert.equal(skinWeight.getX(i), 1);
+      centreSeam.set(key, (centreSeam.get(key) || 0) + 1);
+    }
   }
+  assert.ok(centreSeam.size > 2 && [...centreSeam.values()].every(count => count % 2 === 0),
+    'centre seam closes from front to back');
   for (const mesh of sections) {
     assert.equal(mesh.skeleton, fp.skeleton);
     assert.equal(mesh.geometry.attributes.position, fp.mesh.geometry.attributes.position);
