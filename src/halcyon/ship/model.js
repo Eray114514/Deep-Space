@@ -250,6 +250,12 @@ export function assembleShip(gltf, def, probes = null) {
     name: 'hud-glass', color: 0x6fd8f0, transparent: true, opacity: 0.085,
     depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
   });
+  // The door shares a glass export slot with the combiner. A neutral
+  // pane transmits the cabin lighting without adding cyan to the shadows.
+  const sightGlass = new THREE.MeshBasicMaterial({
+    name: 'pressure-door-glass', color: 0xb9bec6, transparent: true, opacity: .048,
+    depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
+  });
   root.traverse((object) => {
     if (!object.isMesh) return;
     const name = object.material?.name || '';
@@ -263,7 +269,7 @@ export function assembleShip(gltf, def, probes = null) {
       return;
     }
     if (name === 'hudGlass') {
-      object.material = hudGlass;
+      object.material = object.parent?.name.startsWith('door-2-') ? sightGlass : hudGlass;
       object.renderOrder = 5;
       object.castShadow = false;
       return;
