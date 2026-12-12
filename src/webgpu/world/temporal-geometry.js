@@ -38,11 +38,14 @@ export class TemporalGeometry {
     }
     let record = cameras.get(camera);
     if (!record || record.length !== attribute.array.length) {
-      record?.buffers.forEach(buffer => buffer.destroy());
-      const buffers = Array.from({ length: 2 }, () => this.device.createBuffer({
+      record?.buffers.forEach(buffer => this.streamBuffers
+        ? this.streamBuffers.discardSnapshot(attribute, buffer) : buffer.destroy());
+      const descriptor = {
         label: 'previous vertex stream', size: Math.max(64, attribute.array.byteLength),
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-      }));
+      };
+      const buffers = Array.from({ length: 2 }, () => this.streamBuffers
+        ? this.streamBuffers.allocate(attribute, descriptor, true) : this.device.createBuffer(descriptor));
       record = { length: attribute.array.length, current: 0, buffers };
       cameras.set(camera, record);
     }

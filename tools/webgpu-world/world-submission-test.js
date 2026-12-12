@@ -15,6 +15,7 @@ async function run() {
   renderer.setRenderTarget(target);
   renderer.clear();
   const geometry = new T.BoxGeometry();
+  geometry.isStreamedGrid = true;
   for (const x of [-1, 1]) {
     const mesh = new T.Mesh(geometry, portStandardMaterial(new T.MeshStandardMaterial()));
     mesh.position.set(x, 0, -4);
@@ -109,6 +110,13 @@ async function run() {
   attr.needsUpdate = true;
   world.gpuBuffer(attr, usage);
   await device.queue.onSubmittedWorkDone();
+  if (!world.streamBuffers.geometries.sources.size) throw Error('Missing stream ownership');
+  geometry.dispose();
+  if (!world.streamBuffers.bytes) throw Error('Released geometry did not return any vertex buffers');
+  world.dispose();
+  world.dispose();
+  if (world.streamBuffers.bytes || world.streamBuffers.geometries.sources.size
+      || world.objectBatches.length || world.pairBatches.length) throw Error('Renderer retained stream resources');
   return { shadowPending, shadowReady, primedCold, primedReady, skipped, critical, ready, worldTraversals, layerTraversals, objectUploads, packedBoth, ranges, partialCorrect, count, sync, modules };
 }
 
