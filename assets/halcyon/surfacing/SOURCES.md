@@ -13,5 +13,5 @@ multiplies it by the palette colour) and an OpenGL normal map, both 1024².
 | `ceiling-matte-*` | [Plastic013A](https://ambientcg.com/view?id=Plastic013A) | ceiling panels and light coves |
 | `wall-weave-*` | [Fabric030](https://ambientcg.com/view?id=Fabric030) | habitation wall pads, headliner, blanket and curtain (wool weave) |
 | `carpet-loop-*` | [Carpet012](https://ambientcg.com/view?id=Carpet012) | habitation deck runner |
-| `linen-weave-*` | [Fabric066](https://ambientcg.com/view?id=Fabric066) | berth linen |
+| `linen-weave-*` | [Fabric066](https://ambientcg.com/view?id=Fabric066) | berth linen and survey suit weave (detail map) |
 | `walnut-*` | [Wood026](https://ambientcg.com/view?id=Wood026) | habitation joinery (desk top, shelves, berth); keeps its colour variation, see the converter |

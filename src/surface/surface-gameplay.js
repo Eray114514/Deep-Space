@@ -5,7 +5,7 @@
 //  - Frontier Survey & Habitation Outpost (industrial props, furnished pavilion,
 //    shootable destructible glass & explosive props, Colonist crew & K9 unit)
 //  - Outpost robot patrols & active Hound/Gull combat encounters (`robots.js`)
-//  - First-person explorer lower body (`FirstPersonBody` from `k9-and-body.js`)
+//  - Player skeleton, independent of observer placement
 //  - Throwable Frag Grenades (`KeyQ`) with terrain bounce & blast physics
 //  - Walk-mode tactical HUD (`CombatHud`) & surface footsteps/wind/sea audio
 
@@ -97,8 +97,8 @@ export class SurfaceGameplay {
     this.fx = createSurfaceFx({ scene, maxParticles: 640, maxDecals: 140 });
     this.hud = new CombatHud();
 
-    // First-person lower body (legs & boots when looking down on foot or aboard ship)
-    this.fpBody = new FirstPersonBody({ role: 'explorer' });
+    // One explorer follows the local ground, the hull or the airborne harness.
+    this.fpBody = new FirstPersonBody();
     this.fpBodyMode = 'hidden';
     this.scene.add(this.fpBody.root);
 
@@ -1177,6 +1177,9 @@ export class SurfaceGameplay {
   }
 
   updateFirstPersonBody(dt, {
+    external = false,
+    radiance = null,
+    skydiveCtl = null,
     state = 'space',
     paused = false,
     planet = null,
@@ -1191,6 +1194,19 @@ export class SurfaceGameplay {
     sprinting = false,
   } = {}) {
     const walking = state === 'walk' && !!planet && !!walkCtl && !!navPos;
+    if (state === 'skydive' && skydiveCtl?.rig) {
+      const { rig, eyeHeight, deployT, pitch, glideYaw, yaw } = skydiveCtl;
+      this.fpBody.setLayer(WORLD_LAYER);
+      this.fpBody.mesh.castShadow = true;
+      this.fpBody.setLighting({ envMap: radiance?.outdoorEnvironment });
+      this.fpBody.update(paused ? 0 : dt, {
+        state, external, foregroundArms: true, pitch, lookYaw: glideYaw - yaw, frameQuat: rig.root.quaternion,
+        frameOrigin: rig.root.position, localPos: [0, -eyeHeight, 0],
+        dive: { deployT, hands: rig.hands },
+      });
+      this.fpBodyMode = state;
+      return;
+    }
     if (walking) {
       const camWorld = this.camera.getWorldPosition(_v3);
       const upLocal = _v1.copy(walkCtl.posLocal).normalize();
@@ -1205,11 +1221,31 @@ export class SurfaceGameplay {
         : null;
       const curWeaponDef = weaponsList && surfaceWeapons ? weaponsList[surfaceWeapons.index] : null;
       const curVm = surfaceWeapons?.models?.[surfaceWeapons.index]?.viewmodel;
+      const body = this.fpBody;
+      const footRadius = walkCtl.posLocal.length() - walkCtl.eyeHeight;
+      const surfaceAt = (x, z) => {
+        // Sample the CPU collision field in the current transported tangent
+        // frame. Local gait space is recentered independently of the planet.
+        const centre = body._localPos;
+        const delta = _v1.set(x - centre.x, 0, z - centre.z).applyQuaternion(body.root.quaternion);
+        planet.worldOffsetToLocal(delta, _v2);
+        _v2.add(walkCtl.posLocal).normalize();
+        return centre.y + planet.R + planet.height(_v2, planet.fullMaxFreq) - footRadius;
+      };
       this.fpBody.setLayer(WORLD_LAYER);
       this.fpBody.mesh.castShadow = true;
-      this.fpBody.setLighting({ indoor: false, envMap: null });
+      this.fpBody.setLighting({
+        envMap: radiance?.outdoorEnvironment || null,
+        envMapIntensity: radiance?.environmentIntensity ?? 1,
+      });
       this.fpBody.update(paused ? 0 : dt, {
         state: 'walk',
+        external,
+        foregroundArms: !!skydiveCtl?.rig?.root.visible,
+        held: surfaceWeapons?.rig.visible ? curVm?.root : null,
+        release: this.grenadeCooldown / .65,
+        reach: shipView?.reach && { age: shipView.t - shipView.reach.start },
+        groundHeight: surfaceAt,
         renderPos: footWorld,
         up: upWorld,
         forward: fwdWorld,
@@ -1231,7 +1267,8 @@ export class SurfaceGameplay {
 
     const inShipWalk = state === 'shipwalk' && Boolean(shipView?.shipwalk);
     const inPilotState = state === 'space' || state === 'landed' || state === 'landing' || state === 'takeoff' || state === 'warp';
-    const inCockpitSeated = Boolean(shipView && inPilotState && shipView.isCockpit() && !shipView.shipwalk);
+    const pilotVisible = shipView && (shipView.isCockpit() || shipView.canopyReveal > .001 || external);
+    const inCockpitSeated = Boolean(pilotVisible && inPilotState && !shipView.shipwalk);
 
     if (ship?.group && shipView && (inShipWalk || inCockpitSeated)) {
       const dims = ship.def?.dims || {};
@@ -1263,6 +1300,8 @@ export class SurfaceGameplay {
       if (inCockpitSeated) {
         this.fpBody.update(paused ? 0 : dt, {
           state: 'seated',
+          external: external || !shipView.isCockpit(),
+          lookYaw: shipView.freeYaw || 0,
           frameQuat: ship.group.quaternion,
           frameOrigin: ship.group.position,
           localPos: [0, flightDeckY, drivingZ],
@@ -1274,6 +1313,7 @@ export class SurfaceGameplay {
             slide: 0,
             turn: 0,
             rudder,
+            stick: ship.int?.cockpit?.stick?.quaternion,
             floorY: flightDeckY,
             blend: 1,
           },
@@ -1301,6 +1341,7 @@ export class SurfaceGameplay {
 
         this.fpBody.update(paused ? 0 : dt, {
           state: 'shipwalk',
+          external,
           frameQuat: ship.group.quaternion,
           frameOrigin: ship.group.position,
           localPos: localFoot,
@@ -1315,6 +1356,7 @@ export class SurfaceGameplay {
             slide,
             turn,
             rudder: 0,
+            stick: ship.int?.cockpit?.stick?.quaternion,
             floorY: flightDeckY,
             blend: seatBlend,
           },
@@ -1328,14 +1370,19 @@ export class SurfaceGameplay {
       const eyeHeight = SHIP_WALK_EYE_HEIGHT + (shipView.eyeOffset || 0) - (floorY - shipView.rampFloorY(p.z));
       this.fpBody.update(paused ? 0 : dt, {
         state: 'shipwalk',
+        external,
+        foregroundArms: !!skydiveCtl?.rig?.root.visible,
+        held: surfaceWeapons?.rig.visible ? surfaceWeapons.models[surfaceWeapons.index]?.viewmodel.root : null,
+        reach: shipView.reach && { ...shipView.reach, age: shipView.t - shipView.reach.start },
         frameQuat: ship.group.quaternion,
         frameOrigin: ship.group.position,
         localPos: [p.x, floorY, p.z],
+        velocity: shipView.walkVelocity,
         eyeHeight,
         yaw: shipView.walkYaw,
         pitch: shipView.walkPitch,
         onGround: true,
-        sprint: Boolean(sprinting),
+        sprint: shipView.running ?? Boolean(sprinting),
         groundHeight: (_lx, lz) => shipDeckFloorY(shipView, lz),
       });
       this.fpBodyMode = this.fpBody.root.visible ? 'shipwalk' : 'hidden';
