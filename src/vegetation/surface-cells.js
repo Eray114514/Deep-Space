@@ -1,5 +1,7 @@
 // Each signed cube face owns a disjoint, equiangular grid. Indices survive
 // origin rebases, crossing a cube edge, different quality and camera paths.
+import { direction, mixBits } from './cell-grid.js';
+export { direction, mixBits };
 import * as THREE from 'three';
 import { excludedRoot } from './plant-footprints.js';
 import { entryFor, RAIN_KIND, RAIN_TREES, STAGE_SHARE } from './tree-species.js';
@@ -96,12 +98,6 @@ export function treeStage(roll,crowd) {
 }
 export const CELL_FLOATS = 24;
 
-export function mixBits(x) {
-  x = Math.imul(x ^ x >>> 16,0x7feb352d);
-  x = Math.imul(x ^ x >>> 15,0x846ca68b);
-  return (x ^ x >>> 16) >>> 0;
-}
-
 export function plantSeed(cell,lane,kind) {
   return mixBits(cell ^ Math.imul(lane+1,0x85ebca6b) ^ Math.imul(kind,0xc2b2ae35));
 }
@@ -180,15 +176,7 @@ function cornerHeight(field,p,face,x,y,n,out) {
   return h;
 }
 
-export function direction(face,x,y,n,out) {
-  const axis = face >> 1;
-  out.setComponent(axis,face & 1 ? -1 : 1);
-  out.setComponent((axis+1)%3,Math.tan((2*x/n-1)*quarter));
-  out.setComponent((axis+2)%3,Math.tan((2*y/n-1)*quarter));
-  return out.normalize();
-}
-
-export function discover(up,planet,size,radius) {
+export function discover(up,planet,size,radius,ordered=true) {
   const n = Math.ceil(planet.R * Math.PI / (2*size));
   const reach = (radius+size*1.5)/planet.R;
   const cells = [];
@@ -208,7 +196,8 @@ export function discover(up,planet,size,radius) {
       }
     }
   }
-  return cells.sort((a,b)=>a.distance-b.distance || a.face-b.face || a.y-b.y || a.x-b.x);
+  if (ordered) cells.sort((a,b)=>a.distance-b.distance || a.face-b.face || a.y-b.y || a.x-b.x);
+  return cells;
 }
 
 function describe(p,cell,field) {

@@ -6,7 +6,9 @@ import * as THREE from 'three';
 import { canonicalHomeBody } from './canonical-planet-fixture.js';
 import { Planet } from '../src/planet.js';
 import { RockField } from '../src/rock-field.js';
+import { createRockProducer, rockSnapshot } from '../src/rock-stream.js';
 import { discover } from '../src/vegetation/surface-cells.js';
+import { updatePlantFootprints } from '../src/vegetation/plant-footprints.js';
 
 const home = canonicalHomeBody();
 const planet = new Planet({ seed: home.spec.seed, name: home.spec.name, posUniv: new THREE.Vector3(), type: home.spec.type,
@@ -31,14 +33,28 @@ function field() {
 // placement
 const up = planet.scenicDir().clone().normalize();
 const a = field(), b = field();
+const produce = createRockProducer(structuredClone(rockSnapshot(planet, b.roles, b.tiers)));
+const byId = new Map(Object.values(b.roles).flat().map(asset => [asset.id, asset]));
 let count = 0, loose = 0;
-for (const tier of a.tiers) {
+for (const [index, tier] of a.tiers.entries()) {
   const cells = discover(up, planet, tier.cell, Math.min(tier.radius, 900)).slice(0, 160);
+  const remote = b.tiers[index];
   for (const cell of cells) {
-    const first = a.build(tier, cell), again = b.build(tier, cell);
+    remote.pending.set(cell.key, cell);
+    remote.wanted.add(cell.key);
+  }
+  const result = produce(a.tiers.map((_, i) => i === index ? cells : []));
+  b.accept(structuredClone(result), byId);
+  assert.equal(remote.pending.size, 0);
+  for (const cell of cells) {
+    const first = a.build(tier, cell), again = remote.cells.get(cell.key);
     assert.equal(first.length, again.length, 'a cell holds the same rocks every time it is built');
     first.forEach((rock, i) => {
       assert.ok(rock.root.distanceTo(again[i].root) < 1e-6 && rock.scale === again[i].scale, 'the same rock in the same place');
+      assert.equal(byId.get(rock.asset.id), again[i].asset);
+      assert.deepEqual(rock.quaternion.toArray(), again[i].quaternion.toArray());
+      assert.deepEqual(rock.inverse.toArray(), again[i].inverse.toArray());
+      assert.equal(rock.shade, again[i].shade);
       assert.ok(Number.isFinite(rock.root.x + rock.root.y + rock.root.z) && rock.scale > 0);
       assert.ok(rock.scale >= 0.14 && rock.scale <= 3.2, 'no scan is stretched out of recognition');
       if (rock.asset.flat || rock.scale * rock.asset.longest < 0.45) loose++;
@@ -51,6 +67,57 @@ for (const tier of a.tiers) {
 }
 assert.ok(count > 0, 'the home world has rocks near its landing place');
 assert.ok(loose > 0, 'and small loose stones among them');
+
+// A pad added after dispatch must still clear its footprint, even when
+// the worker had already generated a parent boulder and its debris.
+const camp = field(), near = camp.tiers[0];
+const site = discover(up, planet, near.cell, near.radius).find(cell => camp.build(near, cell).length);
+assert.ok(site);
+near.pending.set(site.key, site);
+near.wanted.add(site.key);
+const ready = produce([[site], [], []]);
+const origin = new THREE.Vector3().fromArray(ready[0][0].origin);
+const xAxis = new THREE.Vector3(1, 0, 0).projectOnPlane(up).normalize();
+updatePlantFootprints({ campPlanet: planet, campOriginLocal: origin,
+  campAxes: [xAxis, up, xAxis.clone().cross(up)],
+  campColliders: [{ hw: 80, hd: 80, x: 0, z: 0, yaw: 0 }] }, planet);
+camp.accept(ready, byId);
+assert.equal(near.cells.has(site.key), false);
+assert.equal(near.local[0], site);
+camp.ready = true;
+camp.assign = () => {};
+camp.update(planet, origin, 1, 0);
+assert.deepEqual(near.cells.get(site.key), []);
+assert.equal(near.pending.size, 0);
+updatePlantFootprints({}, planet);
+
+// Flying must retain the complete original circle, even on a face seam.
+const flight = field(), seam = new THREE.Vector3(1, 0, 1).normalize();
+const heading = new THREE.Vector3(1, 0, -1).normalize();
+flight.trackMotion(seam, 1000);
+const next = seam.clone().addScaledVector(heading, 40 / planet.R).normalize();
+flight.trackMotion(next, 1100);
+assert.ok(flight.drift.dot(heading) > 250);
+for (const tier of flight.tiers) {
+  flight.schedule(tier, next);
+  const normal = discover(next, planet, tier.cell, tier.radius);
+  for (const { key } of normal) assert.ok(tier.wanted.has(key), 'forecast dropped a visible cell');
+  assert.ok(tier.wanted.size > normal.length);
+}
+let batch;
+flight.worker = { postMessage(jobs) { batch = jobs; }, terminate() {} };
+flight.dispatch(106);
+flight.trackMotion(up, 1120);
+assert.equal(flight.drift.length(), 0, 'a teleport is not motion');
+for (const tier of flight.tiers) flight.schedule(tier, up);
+flight.accept(produce(batch), byId);
+assert.ok(flight.tiers.every(tier => !tier.cells.size && !tier.pending.size), 'late work from the previous view was discarded');
+flight.dispatch(106);
+flight.stopWorker();
+for (const tier of flight.tiers) {
+  flight.schedule(tier, up);
+  assert.equal(tier.queue.length, tier.wanted.size, 'worker failure must restore every missing cell');
+}
 
 // walking
 const rocks = field();
@@ -84,4 +151,4 @@ const before = walk.posLocal.clone();
 rocks.resolveWalk(walk);
 assert.ok(walk.posLocal.equals(before), 'a walker beside a rock is left alone');
 
-console.log(`PASS: rock field places ${count} rocks (${loose} of them loose stones) the same way twice, none under the sea, and walkers step onto, stand on and go round them.`);
+console.log(`PASS: ${count} rocks (${loose} loose) match worker placement, with flight coverage, cancellation, fallback, camp exclusions and walk collision.`);
