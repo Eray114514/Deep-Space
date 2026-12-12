@@ -889,11 +889,16 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
     surfaceDistance = -1.0;
   }
   if (surfaceDistance >= 0.0 && r0 < U.uShellBase) {
-    let b = dot(U.uCameraLocal, rd);
-    let ld = length(U.uCameraLocal - b * rd);
-    let h = (U.uShellBase - ld) * (U.uShellBase + ld);
-    let deckExit = select(0.0, -b + sqrt(h), h >= 0.0);
-    if (surfaceDistance <= deckExit) { surfaceDistance = -1.0; }
+    // Both endpoints inside the inner sphere imply an entirely clear ray.
+    // Preserve sky history behind low foreground objects, but not where
+    // a slope crosses the base. The jittered composite can otherwise
+    // interpolate an unmasked cloud from just below the crossing.
+    let below = U.uShellBase - length(U.uCameraLocal + rd * surfaceDistance);
+    if (below >= 0.0) {
+      let footprint = 2.0 * abs(U.uInvProjection[1][1]) * U.uHistTexel.y * surfaceDistance;
+      if (below < max(4.0, 8.0 * footprint)) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+      surfaceDistance = -1.0;
+    }
   }
   cloudAbove = select(0.0, 1.0, r0 > U.uShellTop);
   let nearest = maskedTexel(cell);
