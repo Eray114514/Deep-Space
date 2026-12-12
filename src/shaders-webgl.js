@@ -484,6 +484,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
           vec3 nd = normalize(vLocalPos);
           float hgt = vSurfaceHeight;
           float bankBreakup = 0.0;
+          float canopyPaint = 0.0;
           vec3 patchDrift = vec3(0.0);
           float slope = 1.0 - clamp(dot(normalize(vLocalNrm), nd), 0.0, 1.0);
           // Keep the authored forest, soil and rock provinces visible from
@@ -614,7 +615,8 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
               vec3 leaves = uCanopyC * max(0.22, 0.88 + (standField - 0.5) * 0.85
                 + coarse * ((grove - 0.5) * 1.1 + shoulders * 1.2 * sunlight)
                 + fine * ((crown - 0.5) * 0.86 + lit * 1.6 * sunlight));
-              base = mix(base, leaves, canopyCover * gaps);
+              canopyPaint = canopyCover * gaps;
+              base = mix(base, leaves, canopyPaint);
             }
             // (on a temperate world the slot is the rainforest, not a blotch)
             base = mix(base, uBlotchC, vExtra.y * vertexFieldFade * (1.0 - uEarthLike));
@@ -647,7 +649,10 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             // Grass blades disappear at tens of metres. Keep their living colour
             // and multi-scale structure in the turf across 20..2000 m, with
             // stony soil breaks on rolling slope faces.
+            // Cover is a probability at a wood's edge. Once individual crowns
+            // resolve, keep the meadow in the gaps and off the crowns themselves.
             float meadow = gMeadow * (1.0 - smoothstep(0.22, 0.82, vExtra.w))
+              * (1.0 - canopyPaint * smoothstep(380.0, 1300.0, viewDist))
               * (1.0 - smoothstep(18.0, 110.0, pixelMetres));
             if (meadow > 0.001) {
               vec3 groundN = normalize(vLocalNrm);
@@ -690,7 +695,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
               // At flight altitude connect the colour of the sward to the same
               // washes as the mesh. Keep a broken fringe of dry seed heads on
               // sunny banks and darker turf where water gathers.
-              float bank = vMat.y * 0.54 + (dryBank - 0.5) * 0.56 + (mA - 0.5) * 0.46;
+              float bank = vMat.y * 0.72 + (dryBank - 0.5) * 0.39 + (mA - 0.5) * 0.55;
               float fringe = (mC - 0.5) * 0.29 * fadeC + (mD - 0.5) * 0.17 * fadeD;
               float straw = smoothstep(0.05, 0.39, bank + fringe);
               float watercourse = smoothstep(0.09, 0.43, -bank - fringe * 0.72);
@@ -714,14 +719,14 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             // exposures keep the bands local to the outcrop.
             float exposed = uEarthLike * smoothstep(0.095, 0.34, slope);
             if (exposed > 0.001) {
-              float bedding = hgt + dot(vLocalPos, vec3(0.13, -0.07, 0.09)) + 165.0 * mA + 68.0 * mB;
-              float seam = terrainField(vec3(bedding * 0.014, mA * 3.4, 11.7 + mB * 2.8));
+              float bedding = hgt + dot(vLocalPos, vec3(0.13, -0.07, 0.09)) + 220.0 * mA + 93.0 * mB + 26.0 * mC;
+              float seam = terrainField(vec3(bedding * 0.011, mA * 4.6 + mC, 11.7 + mB * 3.7));
               float layers = smoothstep(0.29, 0.7, seam) - 0.5;
-              layers *= 1.0 - smoothstep(12.0, 70.0, pixelMetres);
+              layers *= (1.0 - smoothstep(12.0, 70.0, pixelMetres)) * smoothstep(0.26, 0.69, 0.65 * mA + 0.35 * mC);
               float fracture = smoothstep(0.04, 0.23, abs(mC - 0.5 + 0.32 * layers));
-              float bench = smoothstep(0.26, 0.76, 0.64 * mB + 0.36 * mC + 0.42 * layers);
-              vec3 shale = mix(vec3(0.54, 0.63, 0.73), vec3(1.07, 1.02, 0.92), bench);
-              vec3 stone = shale * (0.91 + 0.24 * layers + 0.13 * fracture);
+              float bench = smoothstep(0.26, 0.76, 0.37 * mA + 0.42 * mB + 0.21 * mC + 0.22 * layers);
+              vec3 shale = mix(vec3(0.49, 0.61, 0.73), vec3(1.07, 1.02, 0.92), bench);
+              vec3 stone = shale * (0.91 + 0.16 * layers + 0.13 * fracture);
               base *= mix(vec3(1.0), stone * vec3(0.82, 0.91, 1.02), exposed);
             }
           }
@@ -875,9 +880,9 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             * smoothstep(40.0, 360.0, viewDist);
           if (lowland > 0.001) {
             float relief = vMat.y + (bankBreakup + gPatch * 0.24) * smoothstep(0.0, 0.36, abs(vMat.y));
-            float hollow = smoothstep(0.29, 0.84, -relief);
-            float crest = smoothstep(0.14, 0.68, relief);
-            float margin = 1.0 - smoothstep(0.025, 0.19, abs(relief + 0.31));
+            float hollow = smoothstep(0.22, 0.68, -relief);
+            float crest = smoothstep(0.12, 0.61, relief);
+            float margin = 1.0 - smoothstep(0.03, 0.25, abs(relief + 0.27));
             float grassBank = margin * smoothstep(0.0, 0.36, -vMat.y);
             vec3 tint = mix(mix(vec3(1.0), vec3(0.36, 0.61, 0.55), hollow), vec3(1.63, 1.19, 0.73), crest);
             tint *= mix(vec3(1.0), vec3(0.85, 1.14, 0.81), grassBank);
@@ -934,6 +939,15 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
               vec3 rock = uRockC * vec3(0.74, 0.83, 0.96) * (0.74 + relief * 0.52 + cuts * 0.44);
               diffuseColor.rgb = mix(diffuseColor.rgb, rock, alpine * (0.85 - 0.18 * alpineK));
               gAlpineRelief = alpine * (relief * min(uSnowBand, mix(130.0, 480.0, coarse)) + cuts * 29.0);
+            }
+            // Keep the ground snow mask. At flight scales let snow gather in
+            // sheltered runs and break across the steeper ribs of the same mesh.
+            float driftK = uEarthLike * smoothstep(480.0, 2200.0, viewDist)
+              * (1.0 - smoothstep(38.0, 140.0, pixelMetres));
+            if (driftK > 0.001 && sw > 0.001) {
+              float rill = terrainField(nd * (uPlanetR * 0.0067) + gPatch * 0.35) - 0.5;
+              float drift = sw + rill * 0.35 - smoothstep(0.08, 0.34, scarp) * 0.23;
+              sw = mix(sw, smoothstep(0.18, 0.78, drift), driftK);
             }
             sw *= 1.0 - smoothstep(0.2, 0.42, scarp) * 0.96;
             diffuseColor.rgb = mix(diffuseColor.rgb, uSnowColor, sw);
