@@ -484,6 +484,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
           vec3 nd = normalize(vLocalPos);
           float hgt = vSurfaceHeight;
           float bankBreakup = 0.0;
+          vec3 patchDrift = vec3(0.0);
           float slope = 1.0 - clamp(dot(normalize(vLocalNrm), nd), 0.0, 1.0);
           // Keep the authored forest, soil and rock provinces visible from
           // orbit too. The old distance mask removed their identity to hide
@@ -640,6 +641,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             float mottle = (mA - 0.5) * 0.9 + (mB - 0.5) * 0.7 * fadeB
               + (mC - 0.5) * 0.5 * fadeC + (mD - 0.5) * 0.35 * fadeD;
             bankBreakup = (mA - 0.5) * 0.72 - mottle * 0.94;
+            patchDrift = vec3(mA - 0.5, mB - 0.5, mA - mB) * vec3(153.0, 68.0, 57.0);
             vec3 lean = mix(vec3(1.04, 1.0, 0.90), vec3(0.86, 1.0, 0.92), clamp(mottle + 0.5, 0.0, 1.0));
             base *= mix(vec3(1.0), lean, 0.42) * (1.0 + mottle * 0.30);
             // Grass blades disappear at tens of metres. Keep their living colour
@@ -685,6 +687,17 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
               sward *= swardTex * (0.68 + 0.32 * clamp(fibre, 0.4, 1.7))
                 * (0.78 + 0.22 * clamp(breaks, 0.4, 1.6));
               sward *= 1.0 + resolved * (0.24 * (tuft - 0.5) + 0.53 * shoulder * lit);
+              // At flight altitude connect the colour of the sward to the same
+              // washes as the mesh. Keep a broken fringe of dry seed heads on
+              // sunny banks and darker turf where water gathers.
+              float bank = vMat.y * 0.54 + (dryBank - 0.5) * 0.56 + (mA - 0.5) * 0.46;
+              float fringe = (mC - 0.5) * 0.29 * fadeC + (mD - 0.5) * 0.17 * fadeD;
+              float straw = smoothstep(0.05, 0.39, bank + fringe);
+              float watercourse = smoothstep(0.09, 0.43, -bank - fringe * 0.72);
+              vec3 pasture = mix(mix(vec3(1.0), vec3(1.29, 1.13, 0.77), straw),
+                vec3(0.59, 0.82, 0.74), watercourse);
+              sward *= mix(vec3(1.0), pasture, smoothstep(80.0, 480.0, viewDist)
+                * (1.0 - smoothstep(18.0, 80.0, pixelMetres)));
               // Steeper rolling hillside shoulders expose stony soil breaks.
               float slopeBreak = smoothstep(0.11, 0.30,
                 slopeAng + (1.0 - breaks) * 0.12 + (dryBank - 0.5) * 0.08);
@@ -705,8 +718,11 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
               float seam = terrainField(vec3(bedding * 0.014, mA * 3.4, 11.7 + mB * 2.8));
               float layers = smoothstep(0.29, 0.7, seam) - 0.5;
               layers *= 1.0 - smoothstep(12.0, 70.0, pixelMetres);
-              vec3 shale = mix(vec3(0.64, 0.70, 0.74), vec3(1.16, 1.09, 0.97), mC);
-              base *= mix(vec3(1.0), shale * (0.87 + 0.36 * layers), exposed);
+              float fracture = smoothstep(0.04, 0.23, abs(mC - 0.5 + 0.32 * layers));
+              float bench = smoothstep(0.26, 0.76, 0.64 * mB + 0.36 * mC + 0.42 * layers);
+              vec3 shale = mix(vec3(0.54, 0.63, 0.73), vec3(1.07, 1.02, 0.92), bench);
+              vec3 stone = shale * (0.91 + 0.24 * layers + 0.13 * fracture);
+              base *= mix(vec3(1.0), stone * vec3(0.82, 0.91, 1.02), exposed);
             }
           }
           // Sheltered, low-gradient shores collect pale sand. Rock projects
@@ -782,7 +798,8 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
           if (grainNear > 0.001) {
             float grain = (triDetail(terrainDetailPosition() + gReliefDrift, w, terrainGrain, 0) - 0.5)
                         + (triDetail(terrainDetailPosition(), w, terrainGrainFine, 1) - 0.5) * 0.8;
-            float strat = texture2D(uDetailTex, vec2(vSurfaceHeight * 0.055, 0.31)).r - 0.5;
+            float strat = texture2D(uDetailTex, vec2((vSurfaceHeight + patchDrift.z) * 0.055,
+              0.31 + patchDrift.y * 0.018)).r - 0.5;
             float d = mix(grain, grain * 0.5 + strat * 1.15,
               vMat.x * vertexFieldFade);
             float organic = min(1.0, vExtra.x * 1.4);
@@ -843,8 +860,8 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
           // ---- mid-scale patchiness (~100–500 m)
           float patchNear = 1.0 - smoothstep(1800.0, 10000.0, viewDist);
           if (patchNear > 0.001) {
-            float pch = (triDetail(terrainDetailPosition(), w, terrainPatch, 1)
-                       + triDetail(terrainDetailPosition(), w, terrainPatchFine, 0) - 1.0) * patchNear;
+            float pch = (triDetail(terrainDetailPosition() + patchDrift, w, terrainPatch, 1)
+                       + triDetail(terrainDetailPosition() - patchDrift.zxy, w, terrainPatchFine, 0) - 1.0) * patchNear;
             gPatch = pch;
             diffuseColor.rgb *= 1.0 + pch * (0.30 + 0.20 * vMat.z) * (0.5 + uMacroK);
             diffuseColor.rgb = mix(diffuseColor.rgb,
@@ -858,9 +875,12 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             * smoothstep(40.0, 360.0, viewDist);
           if (lowland > 0.001) {
             float relief = vMat.y + (bankBreakup + gPatch * 0.24) * smoothstep(0.0, 0.36, abs(vMat.y));
-            float hollow = smoothstep(0.17, 0.80, -relief);
-            float crest = smoothstep(0.12, 0.71, relief);
+            float hollow = smoothstep(0.29, 0.84, -relief);
+            float crest = smoothstep(0.14, 0.68, relief);
+            float margin = 1.0 - smoothstep(0.025, 0.19, abs(relief + 0.31));
+            float grassBank = margin * smoothstep(0.0, 0.36, -vMat.y);
             vec3 tint = mix(mix(vec3(1.0), vec3(0.36, 0.61, 0.55), hollow), vec3(1.63, 1.19, 0.73), crest);
+            tint *= mix(vec3(1.0), vec3(0.85, 1.14, 0.81), grassBank);
             diffuseColor.rgb *= mix(vec3(1.0), tint, lowland);
           }
 
@@ -1009,7 +1029,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
         }`);
     installSurfaceAtmosphere(material, planet, shader);
   };
-  material.customProgramCacheKey = () => 'terrain-layered-pbr-v30-relief-' + hasSurfaceCloudMedium(planet);
+  material.customProgramCacheKey = () => 'terrain-layered-pbr-v31-pasture-' + hasSurfaceCloudMedium(planet);
   return prepareSurfaceAtmosphere(material, planet);
 }
 
