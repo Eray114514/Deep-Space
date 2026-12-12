@@ -35,7 +35,7 @@ function worldFixture({ busy = false, ready = true, shipPending = false, bootstr
     pipelineResizePending: true, pipelineResourcesBusy: () => false, sizePost() { events.push('resize'); },
     surfacePipelinesReady: ready, shipPipelineWarmPending: shipPending,
     bloomPass: { enabled: false }, gradePass_: { enabled: false, uniforms: { uTime: { value: -1 } } },
-    usePost: true, QUALITY_LOW: false, DEV_SERVER: true, devWaterWakeFixture: null, clock: { elapsedTime: 12 },
+    usePost: true, QUALITY_LOW: false, DEV_SERVER: true, FREEZE: false, devWaterWakeFixture: null, clock: { elapsedTime: 12 },
     nav: { pos: {} }, universe: { system: {} }, celestialClock: { epoch: 5 },
     state: 'space', shipView: { viewMode: 'chase' }, envUnderwater: false,
     ship: { group: {}, foregroundOnly: true }, foregroundPass: {}, rigidWorldObjects: new Map(),

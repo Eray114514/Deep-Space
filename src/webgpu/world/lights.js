@@ -47,6 +47,9 @@ struct HemisphereLight {
   direction: vec3f,
   skyColor: vec3f,
   groundColor: vec3f,
+  horizon: vec3f,
+  solar: vec3f,
+  azimuth: vec3f,
 }
 struct Lights {
   ambientLightColor: vec3f,
@@ -100,14 +103,15 @@ OFFSET.shadowMatrix = OFFSET.directionalShadow + 32 * MAX_DIRECTIONAL_SHADOWS;
 OFFSET.point = OFFSET.shadowMatrix + 64 * MAX_DIRECTIONAL_SHADOWS;
 OFFSET.pointStride = 48;
 OFFSET.hemisphere = OFFSET.point + 48 * MAX_POINT;
-OFFSET.hemisphereStride = 48;
-OFFSET.cascadeMatrices = OFFSET.hemisphere + 48 * MAX_HEMISPHERE;
+OFFSET.hemisphereStride = 96;
+OFFSET.cascadeMatrices = OFFSET.hemisphere + OFFSET.hemisphereStride * MAX_HEMISPHERE;
 OFFSET.cascadeParams = OFFSET.cascadeMatrices + 64 * MAX_CASCADES;
 OFFSET.cascadeConfig = OFFSET.cascadeParams + 16 * MAX_CASCADES;
 export const LIGHTS_BYTES = OFFSET.cascadeConfig + 16;
 
 const byShadowCastingFirst = (a, b) => (b.castShadow ? 2 : 0) - (a.castShadow ? 2 : 0) + (b.map ? 1 : 0) - (a.map ? 1 : 0);
 const _v = new THREE.Vector3();
+const _rotation = new THREE.Matrix3();
 const _t = new THREE.Vector3();
 const _c = new THREE.Color();
 
@@ -191,6 +195,12 @@ export class WorldLights {
         f[o + 4] = _c.r; f[o + 5] = _c.g; f[o + 6] = _c.b;
         _c.copy(light.groundColor).multiplyScalar(intensity);
         f[o + 8] = _c.r; f[o + 9] = _c.g; f[o + 10] = _c.b;
+        const sky = light.skyMoments;
+        if (sky?.active && intensity > 0) {
+          sky.horizon.toArray(f, o + 12);
+          sky.solar.toArray(f, o + 16);
+          _v.copy(sky.axis).applyMatrix3(_rotation.setFromMatrix4(view)).toArray(f, o + 20);
+        }
         hemi++;
       } else if (light.isSpotLight || light.isRectAreaLight || light.isLightProbe) {
         this.#overflow(light.type, 1, 0);

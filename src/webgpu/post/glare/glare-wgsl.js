@@ -26,12 +26,15 @@ export const glarePrefilterWGSL = fullscreen + /* wgsl */`
 struct Params { threshold: f32, ceiling: f32 }
 @group(0) @binding(0) var<uniform> u: Params;
 
-fn stellar(p: vec2i, size: vec2i) -> vec3f {
+fn stellar(p: vec2i, size: vec2i) -> vec4f {
   let texel = textureLoad(source, clamp(p, vec2i(0), size - 1), 0);
   let nan = (bitcast<vec4u>(texel) & vec4u(0x7fffffffu)) >= vec4u(0x7f800000u);
   let c = clamp(select(texel.rgb, vec3f(0.0), nan.rgb), vec3f(0.0), vec3f(u.ceiling));
   let l = dot(c, vec3f(0.2126, 0.7152, 0.0722));
-  return c * smoothstep(0.5 * u.threshold, u.threshold, l);
+  // Carry scene luminance independently of the stellar threshold in the
+  // unused alpha channel. Bound it before filtering so a specular glint
+  // cannot dominate the metering area around it.
+  return vec4f(c * smoothstep(0.5 * u.threshold, u.threshold, l), clamp(l, 0.00390625, 2.0));
 }
 
 @fragment fn fs(in: VertexOut) -> @location(0) vec4f {
@@ -40,7 +43,7 @@ fn stellar(p: vec2i, size: vec2i) -> vec3f {
   // resolution while the pyramid follows the display resolution).
   let p = vec2i(floor(in.uv * vec2f(size) - 0.5));
   let sum = stellar(p, size) + stellar(p + vec2i(1, 0), size) + stellar(p + vec2i(0, 1), size) + stellar(p + vec2i(1, 1), size);
-  return vec4f(sum * 0.25, 1.0);
+  return sum * 0.25;
 }
 `;
 
@@ -51,8 +54,8 @@ export const glareDownsampleWGSL = fullscreen + /* wgsl */`
 struct Params { texel: vec2f }
 @group(0) @binding(0) var<uniform> u: Params;
 
-fn tap(uv: vec2f, x: f32, y: f32) -> vec3f {
-  return textureSampleLevel(source, linearSampler, uv + u.texel * vec2f(x, y), 0.0).rgb;
+fn tap(uv: vec2f, x: f32, y: f32) -> vec4f {
+  return textureSampleLevel(source, linearSampler, uv + u.texel * vec2f(x, y), 0.0);
 }
 
 @fragment fn fs(in: VertexOut) -> @location(0) vec4f {
@@ -61,7 +64,7 @@ fn tap(uv: vec2f, x: f32, y: f32) -> vec3f {
   let corners = tap(uv, -2.0, -2.0) + tap(uv, 2.0, -2.0) + tap(uv, -2.0, 2.0) + tap(uv, 2.0, 2.0);
   let edges = tap(uv, 0.0, -2.0) + tap(uv, -2.0, 0.0) + tap(uv, 2.0, 0.0) + tap(uv, 0.0, 2.0);
   let inner = tap(uv, -1.0, -1.0) + tap(uv, 1.0, -1.0) + tap(uv, -1.0, 1.0) + tap(uv, 1.0, 1.0);
-  return vec4f(e * 0.125 + corners * 0.03125 + edges * 0.0625 + inner * 0.125, 1.0);
+  return e * 0.125 + corners * 0.03125 + edges * 0.0625 + inner * 0.125;
 }
 `;
 

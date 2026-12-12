@@ -14,7 +14,8 @@
 // the star is a small blinding disc the scene keeps its exposure; as it grows
 // the exposure comes down smoothly (log domain, asymmetric rates) until the
 // photosphere shows its surface.
-import { DataUtils, HalfFloatType, RenderTarget, Vector2 } from 'three';
+import { HalfFloatType, RenderTarget, Vector2 } from 'three';
+import { approachExposure, exposureBias, measureRadiance } from './exposure-meter.js';
 import { WgslPass } from '../wgsl-pass.js';
 import { glareCompositeWGSL, glareDownsampleWGSL, glarePrefilterWGSL, glareUpsampleWGSL } from './glare-wgsl.js';
 
@@ -109,10 +110,13 @@ export class GlarePassWebGPU {
     // Eye adaptation state.
     this.readbacks = Array.from({ length: READBACK_SLOTS }, () => ({ buffer: null, size: 0, state: 'idle' }));
     this.meteredStellar = 0;
+    this.meteredScene = 0;
+    this.sceneStops = 0;
+    this.sequence = 0;
+    this.lastSample = 0;
     this.meterFrames = 0;
     this.logExposure = 0;
     this.adaptationKey = ADAPT_KEY;
-    this._meterNext = false;
   }
 
   setSize(width, height) {
@@ -186,6 +190,7 @@ export class GlarePassWebGPU {
     }
     encoder.copyTextureToBuffer({ texture }, { buffer: slot.buffer, bytesPerRow }, [texture.width, texture.height]);
     slot.state = 'pending';
+    slot.sequence = ++this.sequence;
     slot.width = texture.width;
     slot.height = texture.height;
     slot.bytesPerRow = bytesPerRow;
@@ -195,21 +200,19 @@ export class GlarePassWebGPU {
   #readMeter(slot) {
     const buffer = slot.buffer;
     buffer.mapAsync(GPUMapMode.READ, 0, slot.bytesPerRow * slot.height).then(() => {
-      const data = new Uint16Array(buffer.getMappedRange(0, slot.bytesPerRow * slot.height));
-      const stride = slot.bytesPerRow / 2;
-      let sum = 0;
-      for (let y = 0; y < slot.height; y++) {
-        for (let x = 0; x < slot.width; x++) {
-          const i = y * stride + x * 4;
-          sum += 0.2126 * DataUtils.fromHalfFloat(data[i]) + 0.7152 * DataUtils.fromHalfFloat(data[i + 1])
-            + 0.0722 * DataUtils.fromHalfFloat(data[i + 2]);
-        }
+      if (slot.buffer !== buffer) return;
+      try {
+        if (slot.sequence <= this.lastSample) return;
+        const data = new Uint16Array(buffer.getMappedRange(0, slot.bytesPerRow * slot.height));
+        const { stellar, scene } = measureRadiance(data, slot.width, slot.height, slot.bytesPerRow / 2);
+        this.meteredStellar = stellar;
+        this.meteredScene = scene;
+        this.lastSample = slot.sequence;
+        this.meterFrames++;
+      } finally {
+        buffer.unmap();
+        slot.state = 'idle';
       }
-      buffer.unmap();
-      const mean = sum / Math.max(1, slot.width * slot.height);
-      this.meteredStellar = Number.isFinite(mean) ? mean : 0;
-      this.meterFrames++;
-      slot.state = 'idle';
     }).catch(() => {
       // Destroyed while mapping (resize or dispose): drop the sample.
       if (slot.buffer === buffer) slot.state = 'idle';
@@ -221,12 +224,13 @@ export class GlarePassWebGPU {
    * atmosphere: 0 in space .. 1 inside a sunlit atmosphere (the lit sky
    * raises the adaptation key and takes over the long glare tail).
    */
-  adapt(dt, { atmosphere = 0 } = {}) {
+  adapt(dt, { atmosphere = 0, reference = 1, daylight = 0 } = {}) {
     const air = Math.min(1, Math.max(0, atmosphere));
     this.tailScale = 1 - 0.8 * air;
     this.adaptationKey = ADAPT_KEY * (1 + 3 * air);
     if (!this.enabled) {
       this.logExposure = 0;
+      this.sceneStops = 0;
       return 1;
     }
     const e = Math.max(0, this.meteredStellar);
@@ -236,13 +240,25 @@ export class GlarePassWebGPU {
     // A long frame (hitch, tab switch) advances at most 0.1 s of adaptation.
     const k = 1 - Math.exp(-Math.min(0.1, Math.max(0, dt)) * rate);
     this.logExposure += (targetLog - this.logExposure) * k;
-    return Math.exp(this.logExposure);
+    const bias = exposureBias(this.meteredScene, reference, daylight);
+    this.sceneStops = approachExposure(this.sceneStops, bias, dt);
+    return Math.exp(this.logExposure) * 2 ** this.sceneStops;
+  }
+
+  resetMeter() {
+    // Drop late readbacks after camera cuts. Keep the current iris position
+    // across resolution changes and normal handoffs to avoid a visible pop.
+    this.lastSample = this.sequence;
+    this.meteredScene = 0;
+    this.meteredStellar = 0;
   }
 
   debugState() {
     return {
       enabled: this.enabled,
       meteredStellar: +this.meteredStellar.toFixed(4),
+      meteredScene: +this.meteredScene.toFixed(5),
+      sceneStops: +this.sceneStops.toFixed(4),
       exposureFactor: +Math.exp(this.logExposure).toFixed(4),
       tailScale: +this.tailScale.toFixed(3),
       meterFrames: this.meterFrames,

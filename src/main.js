@@ -93,7 +93,7 @@ import { vegetationDisturbance } from './vegetation/disturbance.js';
 import { configureSurfaceMaterials, surfaceMaterialStatus } from './surface-materials.js';
 import { configureTerrainScans, terrainScans } from './terrain-scan-layers.js';
 import { WeatherEffects } from './weather-effects.js';
-import { shapeDaylightFill, outdoorExposureGain } from './webgpu/world/daylight-fill.js';
+import { orientSkyLight, shapeDaylightFill, outdoorExposureGain } from './webgpu/world/daylight-fill.js';
 import { UnderwaterSystem, computeUnderwaterEnvironment } from './underwater.js';
 import {
   configureCloudResourceManager, getCloudResourceManager,
@@ -5920,6 +5920,7 @@ function ambience(dt = 1 / 60) {
       cameraAltitude: Math.max(0, cameraHeight),
     });
 
+    orientSkyLight(hemi, lightingFrame);
     let underwaterEnv = null;
     if (envUnderwater) {
       underwaterEnv = computeUnderwaterEnvironment(p, {
@@ -5998,6 +5999,7 @@ function ambience(dt = 1 / 60) {
     skyDome.update(_up, sunDir, _horC, _c2, skyBackdrop, envSunset,
       smoothstep(0.28, 0.72, altitudeFraction), p.stellarLightField);
   } else {
+    orientSkyLight(hemi, null);
     hemi.intensity = RENDER_LOOK_NEXT ? 0.014 : 0.035;
     hemi.color.setRGB(0.18, 0.24, 0.38);
     hemi.groundColor.setRGB(0.035, 0.045, 0.07);
@@ -6075,10 +6077,15 @@ function ambience(dt = 1 / 60) {
       lightingFrame,
       mode: radianceMode,
     });
-    // WebGPU star look: the eye adapts to a star that fills the view.
-    renderer.toneMappingExposure = sceneRadiance.exposure
-      * (nodePipeline.starAdaptation?.(dt, { atmosphere: clamp(inAtmo * day, 0, 1) }) ?? 1)
+    // The meter reads linear HDR before the display transform. Give it the
+    // baseline only, never the adapted exposure from the previous frame.
+    const reference = sceneRadiance.exposure
       * (renderer.isWebGPURenderer ? outdoorExposureGain(lightingFrame, radianceMode) : 1);
+    const atmosphere = clamp(inAtmo * day, 0, 1);
+    const daylight = radianceMode === 'planet' && !envUnderwater
+      ? clamp(environmentState.atmosphere * 1.6, 0, 1) * day : 0;
+    renderer.toneMappingExposure = reference
+      * (nodePipeline.starAdaptation?.(dt, { atmosphere, reference, daylight }) ?? 1);
     const keepProbeWarm = state === 'walk' || state === 'shipwalk' || state === 'landed' || state === 'boarding';
     surfaceWeapons.updateLighting(sceneRadiance, environmentState,
       nearest ? _v.copy(nav.pos).sub(nearest.posUniv).normalize() : null,
@@ -6390,7 +6397,7 @@ function renderWorldFrame() {
     if (gradePass_) {
       gradePass_.enabled = usePost && !QUALITY_LOW;
       gradePass_.uniforms.uTime.value = DEV_SERVER && devWaterWakeFixture?.held
-        ? devWaterWakeFixture.heldGradeTime : clock.elapsedTime;
+        ? devWaterWakeFixture.heldGradeTime : FREEZE ? 0 : clock.elapsedTime;
     }
     warpConduit.renderLowFog(renderer, camera);
     rigidWorldObjects.set(ship.group, ship.foregroundOnly ? foregroundPass : nodePipeline.renderPass);

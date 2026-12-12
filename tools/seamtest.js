@@ -68,6 +68,26 @@ async function settle(timeout = 240000) {
   await page.waitForTimeout(1800);   // let the last geomorphs relax
 }
 
+async function settleStaticExposure() {
+  // Hold the view until the iris settles. Small exposure changes can
+  // flip SMAA edge classification even on a completely static ocean.
+  await page.evaluate(async () => {
+    const { renderer } = NMS._internals;
+    const deadline = performance.now() + 12000;
+    let ref = renderer.toneMappingExposure;
+    let stable = 0;
+    while (stable < 3) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      const current = renderer.toneMappingExposure;
+      if (Math.abs(current - ref) > 0.00005 * ref) {
+        ref = current;
+        stable = 0;
+      } else stable++;
+      if (performance.now() > deadline) throw Error('Meter did not settle on the parked view');
+    }
+  });
+}
+
 // ---- phase 1: static shimmer ------------------------------------------------
 // Full ladder by default. FACTORS=2.0,1.2 runs a slice instead: the whole file
 // takes ~15 min, which is too slow to iterate against when only the static
@@ -82,6 +102,7 @@ console.log(`phase 1 — static shimmer at ${FACTORS.length} altitudes (seed=${S
 for (const f of FACTORS) {
   await page.evaluate(`NMS.teleport(0, ${f})`);
   await settle();
+  await settleStaticExposure();
   const a = await page.screenshot();
   await page.waitForTimeout(500);
   const b = await page.screenshot();
