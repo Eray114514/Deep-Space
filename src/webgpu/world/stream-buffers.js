@@ -1,0 +1,89 @@
+import { ResourceOwners } from './resource-owners.js';
+
+// Quadtree tiles own their vertex streams exclusively. A surface and its
+// underlay share the same geometry, and the grid index has a longer lifetime.
+// Retire the streams when the geometry is evicted, including temporal copies.
+// Submissions and rewrites are ordered on the same GPUQueue. A reused buffer
+// must always get a full upload before its first draw for the next tile.
+export class StreamBuffers {
+  constructor(device, vertices, histories, layouts, budget = 16 * 1024 * 1024) {
+    this.device = device;
+    this.vertices = vertices;
+    this.histories = histories;
+    this.layouts = layouts;
+    this.budget = budget;
+    this.free = new Map();
+    this.tiles = new WeakMap();
+    this.geometries = new ResourceOwners(geometry => this.retire(geometry));
+    this.owners = new WeakMap();
+    this.bytes = 0;
+    this.reused = 0;
+  }
+
+  watch(geometry) {
+    if (this.tiles.has(geometry)) return;
+    const tile = { attributes: new Set(), snapshots: new Set() };
+    for (const attr of Object.values(geometry.attributes)) {
+      const source = attr.data || attr;
+      tile.attributes.add(source);
+      this.owners.set(source, tile);
+    }
+    this.tiles.set(geometry, tile);
+    this.geometries.watch(geometry);
+  }
+
+  allocate(source, descriptor, snapshot = false) {
+    const tile = this.owners.get(source);
+    if (!tile) return this.device.createBuffer(descriptor);
+    const key = descriptor.size + '/' + descriptor.usage;
+    let buffer = this.free.get(key)?.pop();
+    if (buffer) {
+      this.bytes -= buffer.size;
+      this.reused++;
+    } else {
+      buffer = this.device.createBuffer(descriptor);
+    }
+    if (snapshot) tile.snapshots.add(buffer);
+    return buffer;
+  }
+
+  discardSnapshot(source, buffer) {
+    this.owners.get(source)?.snapshots.delete(buffer);
+    buffer.destroy();
+  }
+
+  recycle(buffer) {
+    if (this.bytes + buffer.size > this.budget) {
+      buffer.destroy();
+      return;
+    }
+    const key = buffer.size + '/' + buffer.usage;
+    let bucket = this.free.get(key);
+    if (!bucket) this.free.set(key, bucket = []);
+    bucket.push(buffer);
+    this.bytes += buffer.size;
+  }
+
+  retire(geometry) {
+    const tile = this.tiles.get(geometry);
+    if (!tile) return;
+    this.tiles.delete(geometry);
+    this.layouts.delete(geometry);
+    for (const attr of tile.attributes) {
+      const entry = this.vertices.get(attr);
+      if (entry) this.recycle(entry.buffer);
+      this.vertices.delete(attr);
+      this.histories.delete(attr);
+      this.owners.delete(attr);
+    }
+    for (const snapshot of tile.snapshots) this.recycle(snapshot);
+  }
+
+  dispose() {
+    this.budget = 0;
+    this.geometries.dispose();
+    for (const bucket of this.free.values()) for (const buffer of bucket) buffer.destroy();
+    this.free.clear();
+    this.bytes = 0;
+  }
+}

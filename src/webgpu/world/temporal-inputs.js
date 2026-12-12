@@ -34,7 +34,7 @@ export class TemporalInputs {
     this.images = [];
   }
 
-  begin(width, height, valid, jitter, lighting = false) {
+  begin(width, height, valid, jitter, lighting = false, deferClear = false) {
     if (this.width !== width || this.height !== height || this.lighting !== lighting) {
       this.dispose();
       this.lighting = lighting;
@@ -47,19 +47,35 @@ export class TemporalInputs {
         size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
       }));
       this.drawViews = this.images.map(t => t.createView());
+      this.initial = this.drawViews.map((view, i) => ({ view, clearValue: [i === 3 ? -1 : 0, 0, 0, 0],
+        loadOp: 'clear', storeOp: 'store' }));
+      this.preserved = this.drawViews.map(view => ({ view, loadOp: 'load', storeOp: 'store' }));
       this.views = this.drawViews.slice(0, temporalFormats.length);
     }
     // A numeric identity avoids keeping a linked list of old frame objects.
     const lastId = this.frame?.id ?? 0;
     this.frame = { id: lastId + 1, previousId: valid && lastId ? lastId : -1 };
     this.jitter = jitter;
-    this.clear();
+    this.clear(deferClear);
   }
 
-  clear() {
+  // Fold initialization into the first native colour pass. A view with
+  // only three.js objects still needs valid empty masks and a -1 depth tag.
+  clear(defer = false) {
+    this.clearPending = true;
+    if (!defer) this.flushClear();
+  }
+
+  attachments() {
+    if (!this.clearPending) return this.preserved;
+    this.clearPending = false;
+    return this.initial;
+  }
+
+  flushClear() {
+    if (!this.clearPending) return;
     const encoder = this.device.createCommandEncoder();
-    encoder.beginRenderPass({colorAttachments: this.drawViews.map((view, i) => ({ view,
-      clearValue: [i === 3 ? -1 : 0, 0, 0, 0], loadOp: 'clear', storeOp: 'store' }))}).end();
+    encoder.beginRenderPass({ label: 'empty temporal layer', colorAttachments: this.attachments() }).end();
     this.device.queue.submit([encoder.finish()]);
   }
 
@@ -114,5 +130,8 @@ export class TemporalInputs {
     this.nodeColor = null;
     this.images.forEach(t => t.destroy());
     this.images = [];
+    this.initial = this.preserved = this.views = this.drawViews = null;
+    this.width = this.height = 0;
+    this.clearPending = false;
   }
 }

@@ -94,7 +94,8 @@ try {
     renderer.setClearColor(0, 1);
     renderer.clear();
     renderer.autoClear = false;
-    temporal.begin(96, 96, false, jitter);
+    // A view with only three.js objects must flush the deferred MRT clear.
+    temporal.begin(96, 96, false, jitter, false, true);
     renderWithStableCulling(renderer, overlayScene, overlayCamera, overlayCamera.projectionMatrix.clone(),
       temporal, world.gpuTexture(target.texture));
     const encoder = device.createCommandEncoder();

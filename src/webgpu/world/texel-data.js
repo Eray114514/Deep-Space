@@ -1,4 +1,5 @@
 import { RedFormat } from 'three';
+import { ResourceOwners } from './resource-owners.js';
 
 // CPU-published lookup tables used at mip zero.
 // Reuse the GPU allocation while its format and dimensions match the source.
@@ -6,6 +7,10 @@ export class TexelData {
   constructor(device) {
     this.device = device;
     this.entries = new WeakMap();
+    this.owners = new ResourceOwners(texture => {
+      this.entries.get(texture)?.gpu?.destroy();
+      this.entries.delete(texture);
+    });
   }
 
   resolve(texture) {
@@ -21,12 +26,7 @@ export class TexelData {
     if (!entry) {
       entry = {};
       this.entries.set(texture, entry);
-      const dispose = () => {
-        entry.gpu.destroy();
-        this.entries.delete(texture);
-        texture.removeEventListener('dispose', dispose);
-      };
-      texture.addEventListener('dispose', dispose);
+      this.owners.watch(texture);
     }
     if (entry.gpu?.format !== format || entry.gpu.width !== width || entry.gpu.height !== height) {
       entry.gpu?.destroy();

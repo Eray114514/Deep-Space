@@ -567,7 +567,7 @@ export class WebGPUFramePipeline {
     const drawOptions = inputs ? { temporal: inputs } : undefined;
     try {
       if (inputs) {
-        inputs.begin(this.sceneTarget.width, this.sceneTarget.height, state.valid, state.current.jitterPixels, lighting);
+        inputs.begin(this.sceneTarget.width, this.sceneTarget.height, state.valid, state.current.jitterPixels, lighting, true);
         inputs.diffuseShare = lighting && this.indirectLight.diffuse ? this.indirectLight.fillShare : 0;
       }
       const target = privateFrame || (!this.post && !present) ? this.composer.readBuffer : this.sceneTarget;
@@ -675,11 +675,12 @@ export class WebGPUFramePipeline {
     if (framePipelines.get(this.renderer) === this) framePipelines.delete(this.renderer);
     this.programPreparation.abort();
     this.upscaler?.dispose();
-    this.world?.vegetation?.dispose();
+    this.world?.dispose();
     this.temporalSurface?.dispose();
     this.temporalInputs?.dispose();
     this.indirectLight.dispose();
     this.foregroundPass.dispose();
+    this.parkedInteriorPass?.dispose();
     this.post?.dispose();
     this.sceneTarget.dispose();
     this.composer.readBuffer.dispose();

@@ -9,6 +9,7 @@ const cullingStates = new WeakMap();
 const nodeBlend = item => !item.material.userData.wgslWorld;
 const nodeWithoutDepth = item => !item.material.depthWrite && nodeBlend(item);
 export function renderWithStableCulling(renderer, scene, camera, stable, inputs, color, sharedDepth = false) {
+  inputs?.flushClear();
   if (!stable) return renderer.render(scene, camera);
   let state = cullingStates.get(renderer);
   if (!state) {
@@ -96,12 +97,17 @@ export class WorldForegroundPass {
       let into = target;
       let depthCleared = false;
       if (this.clearDepth && inputs) {
-        this.singleTarget ??= new THREE.RenderTarget(1, 1, { type: THREE.HalfFloatType,
-          depthTexture: new THREE.DepthTexture(1, 1, THREE.FloatType) });
-        into = this.singleTarget;
-        into.setSize(target.width, target.height);
-        renderer.initRenderTarget(into);
-        renderer.copyTextureToTexture(target.texture, into.texture);
+        // The post chain's colour pair already owns independent, unused
+        // depth. The scene's depth must survive, even when no post pass ran.
+        if (target === sceneTarget || !target.depthTexture || target.depthTexture === sceneTarget.depthTexture
+            || target.samples > 1 || !reuseColor) {
+          this.singleTarget ??= new THREE.RenderTarget(1, 1, { type: THREE.HalfFloatType,
+            depthTexture: new THREE.DepthTexture(1, 1, THREE.FloatType) });
+          into = this.singleTarget;
+          into.setSize(target.width, target.height);
+          renderer.initRenderTarget(into);
+          renderer.copyTextureToTexture(target.texture, into.texture);
+        }
       } else if (this.clearDepth && this.msaaSamples > 1 && this.layers.length) {
         if (this.msaaTarget && this.msaaTarget.samples !== this.msaaSamples) this.releaseTargets();
         if (!this.msaaTarget) {
@@ -127,7 +133,7 @@ export class WorldForegroundPass {
         const view = this.layerCameras.get(layer) || camera;
         const sharedDepth = view === camera && !(firstLayer && this.clearDepth);
         firstLayer = false;
-        if (inputs && (surface || lighting)) inputs.clear();
+        if (inputs && (surface || lighting)) inputs.clear(true);
         if (view !== camera) renderer.clearDepth();
         const mask = view.layers.mask;
         const jitterLayer = temporal && view !== camera;

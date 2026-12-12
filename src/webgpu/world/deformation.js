@@ -1,6 +1,7 @@
 import { deformationChunks } from './three-chunks-wgsl.js';
 import { previousValues } from './temporal-inputs.js';
 import { shaderInput } from './vertex-formats.js';
+import { ResourceOwners } from './resource-owners.js';
 
 // RGB(A) texels follow WebGLMorphtargets: one array layer per target,
 // position/normal/color at offsets 0/1/2, even if an earlier slot is absent.
@@ -41,6 +42,10 @@ export class WorldDeformation {
     this.shaderModule = shaderModule;
     this.device = device;
     this.atlases = new WeakMap();
+    this.owners = new ResourceOwners(geometry => {
+      this.atlases.get(geometry)?.texture.destroy();
+      this.atlases.delete(geometry);
+    });
     this.palettes = new WeakMap();
     this.layouts = new Map();
   }
@@ -69,7 +74,8 @@ export class WorldDeformation {
       .replace('/* world_skin_vertex */', skin ? (base.descriptor.skinVertex || '') : '');
     const module = this.shaderModule(frameCode + chunks.declarations + code, 'wgsl-world.deformed');
     const attributes = skin ? [...base.attributes, ['skinIndex', 'vec4f'], ['skinWeight', 'vec4f']] : base.attributes;
-    const variant = { ...base, module, temporalModules: null, temporalShared: null, attributes, inputs: attributes.map(([, type]) => shaderInput(type)),
+    const variant = { ...base, module, temporalModules: null, temporalShared: null, pairLayout: null, streamLayout: null,
+      attributes, inputs: attributes.map(([, type]) => shaderInput(type)),
       pipelines: programs.variants(module, base.signature + key), deformationLayout: layout, morph, skin,
       pipelineLayout: this.device.createPipelineLayout({ bindGroupLayouts: [frameLayout, objectLayout, base.materialLayout, layout] }) };
     base.variants.set(key, variant);
@@ -88,14 +94,7 @@ export class WorldDeformation {
       }
     }
     if (!valid || i !== entry.sources.length) {
-      if (!entry) {
-        const dispose = () => {
-          this.atlases.get(geometry)?.texture.destroy();
-          this.atlases.delete(geometry);
-          geometry.removeEventListener('dispose', dispose);
-        };
-        geometry.addEventListener('dispose', dispose);
-      }
+      if (!entry) this.owners.watch(geometry);
       entry?.texture.destroy();
       entry = morphAtlas(this.device, geometry);
       this.atlases.set(geometry, entry);

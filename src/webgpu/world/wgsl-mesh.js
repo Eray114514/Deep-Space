@@ -124,6 +124,7 @@ import { resolveWorldMaterial } from '../registry.js';
 import { collectColorDraws } from './draw-groups.js';
 import { chunkBundle } from './chunk-bundle.js';
 import { TemporalGeometry, temporalStreams } from './temporal-geometry.js';
+import { StreamBuffers } from './stream-buffers.js';
 import { temporalFormats, temporalShader } from './temporal-material.js';
 import { lightingFormats } from './lighting-surface.js';
 import { previousValues } from './temporal-inputs.js';
@@ -166,7 +167,8 @@ const TREE_ORDER = { near: 0, mid: 1, far: 2, horizon: 3 };
 const plantRank = item => TREE_ORDER[(item.mesh || item).userData.vegetationKind] ?? -1;
 const plantOrder = (a, b) => a.renderOrder - b.renderOrder || plantRank(a) - plantRank(b);
 const FRAME_BYTES = 176;
-const OBJECT_BYTES = 384;
+const OBJECT_BYTES = 192;
+const PAIR_BYTES = OBJECT_BYTES * 2;
 const BLEND = {
   alpha: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } },
   additive: { color: { srcFactor: 'src-alpha', dstFactor: 'one' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } },
@@ -213,10 +215,11 @@ export class WgslWorldRenderer {
     if (!programs) devicePrograms.set(device, programs = { modules: new Map(), variants: new WeakMap() });
     this.programs = programs.modules;
     this.pipelineVariants = programs.variants;
-    this.streams = new TemporalGeometry(device, OBJECT_BYTES, attr => this.gpuBuffer(attr, GPUBufferUsage.VERTEX));
+    this.streams = new TemporalGeometry(device, PAIR_BYTES, attr => this.gpuBuffer(attr, GPUBufferUsage.VERTEX));
     this.deformation = new WorldDeformation(device, (code, label) => this.shaderModule(code, label));
     this.groupDraws = new WeakMap();
     this.objectBatches = [];
+    this.pairBatches = [];
     this.floatFilterable = device.features.has('float32-filterable');
     // WebGL never clips at the far plane in practice (its float32 projection
     // rounds the far clip away), and the game places stars and the galactic
@@ -235,6 +238,7 @@ export class WgslWorldRenderer {
     this.materials = new WeakMap();   // material -> { version, module, layouts, pipelines }
     this.draws = new WeakMap();       // mesh -> per-mesh buffers and bind groups
     this.buffers = new WeakMap();     // BufferAttribute -> { buffer, version }
+    this.gridIndices = new Set();
     this.byteIndices = new WeakMap();
     this.samplers = new Map();
     this.textureSamplers = new WeakMap();
@@ -260,6 +264,10 @@ export class WgslWorldRenderer {
       label: 'wgsl-world.object',
       entries: [{ binding: 0, visibility: STAGES, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: OBJECT_BYTES } }],
     });
+    this.pairLayout = device.createBindGroupLayout({
+      label: 'wgsl-world.object-pair',
+      entries: [{ binding: 0, visibility: STAGES, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: PAIR_BYTES } }],
+    });
 
     // three r185's DFG LUT (WebGL `dfgLUT`): 16x16 RG half floats, linear, clamp.
     this.dfg = device.createTexture({
@@ -275,6 +283,8 @@ export class WgslWorldRenderer {
     this.defaultVertexBuffer = device.createBuffer({ size: 16, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.defaultVertexBuffer, 0, new Float32Array([0, 0, 0, 1]));
     this.layouts = new WeakMap();     // geometry -> Map(material state -> vertex layout)
+    this.streamBuffers = new StreamBuffers(device, this.buffers, this.streams.attributes, this.layouts);
+    this.streams.streamBuffers = this.streamBuffers;
 
     this.frameGroup = null;
     // The shadow pass cannot sample the map it writes: its group 0 binds the dummy.
@@ -297,7 +307,39 @@ export class WgslWorldRenderer {
 
   /* ---- resources */
 
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.vegetation?.dispose();
+    this.texelData.owners.dispose();
+    this.deformation.owners.dispose();
+    this.halfRes?.dispose();
+    this.streamBuffers.dispose();
+    this.streams.empty.destroy();
+    for (const index of this.gridIndices) this.buffers.get(index)?.buffer.destroy();
+    this.gridIndices.clear();
+    for (const batch of this.objectBatches) batch.buffer?.destroy();
+    for (const batch of this.pairBatches) batch.buffer?.destroy();
+    for (const texture of this.emptyTextures.values()) texture.destroy();
+    this.objectBatches.length = 0;
+    this.pairBatches.length = 0;
+    this.emptyTextures.clear();
+    this.frameBuffer.destroy();
+    this.shadowFrameBuffer.destroy();
+    this.lightsBuffer.destroy();
+    this.layerShadow?.lightBuffer?.destroy();
+    this.layerShadow?.dispose();
+    this.shadow.dispose();
+    this.defaultVertexBuffer.destroy();
+    this.dfg.destroy();
+    this.colorLists = null;
+  }
+
   gpuBuffer(attribute, usage) {
+    if (attribute.gridTopology && !attribute.version && attribute.array === attribute.gridTopology.array) {
+      attribute = attribute.gridTopology;
+      this.gridIndices.add(attribute);
+    }
     const array = attribute.array;
     let entry = this.buffers.get(attribute);
     if (!entry || entry.byteLength !== array.byteLength || (entry.usage & usage) !== usage) {
@@ -311,7 +353,7 @@ export class WgslWorldRenderer {
       const size = Math.max(4, Math.ceil(array.byteLength / 4) * 4);
       if (this.vegetation?.sources.has(attribute)) usage |= GPUBufferUsage.STORAGE;
       usage |= GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
-      entry = { buffer: this.device.createBuffer({ size, usage }), usage, version: -1, byteLength: array.byteLength };
+      entry = { buffer: this.streamBuffers.allocate(attribute, { size, usage }), usage, version: -1, byteLength: array.byteLength };
       this.buffers.set(attribute, entry);
     }
     if (entry.version !== attribute.version) {
@@ -507,7 +549,10 @@ export class WgslWorldRenderer {
   // (terrain chunks share one geometry between the surface and its underlay).
   vertexLayout(state, geometry, instanced = false, instanceColor = false, points = false) {
     let perGeometry = this.layouts.get(geometry);
-    if (!perGeometry) this.layouts.set(geometry, perGeometry = new WeakMap());
+    if (!perGeometry) {
+      this.layouts.set(geometry, perGeometry = new WeakMap());
+      if (geometry.isStreamedGrid) this.streamBuffers.watch(geometry);
+    }
     let variants = perGeometry.get(state);
     if (!variants) perGeometry.set(state, variants = []);
     const instanceSlots = Number(instanced) + Number(instanceColor);
@@ -642,8 +687,7 @@ export class WgslWorldRenderer {
       })) : null;
       descriptor = {
         label: `wgsl-world:${material.name || 'material'}`,
-        layout: halfLayout || (streamMask ? (state.streamLayout ??= this.device.createPipelineLayout({bindGroupLayouts:[
-          this.frameLayout,this.streams.layout,state.materialLayout,...(state.deformationLayout ? [state.deformationLayout]:[])]})) : state.pipelineLayout),
+        layout: halfLayout || (temporal ? this.#temporalLayout(state, streamMask) : state.pipelineLayout),
         vertex,
         fragment: { module, entryPoint: fragment, constants, targets: halfRes ? [
           { format: colorFormat, blend },
@@ -843,21 +887,32 @@ export class WgslWorldRenderer {
     return entry;
   }
 
+  #temporalLayout(state, streams) {
+    const key = streams ? 'streamLayout' : 'pairLayout';
+    return state[key] ??= this.device.createPipelineLayout({ bindGroupLayouts: [
+      this.frameLayout, streams ? this.streams.layout : this.pairLayout, state.materialLayout,
+      ...(state.deformationLayout ? [state.deformationLayout] : []),
+    ] });
+  }
+
   // A draw hook can submit a nested view. Lease its CPU staging area and
   // group independently until the corresponding command buffer is submitted.
-  #acquireObjects(count) {
-    const batch = this.objectBatches.pop() || { capacity: 0 };
+  #acquireObjects(count, temporal = false) {
+    // Shadows, captures and single-frame passes do not read prior transforms.
+    // Keep their shorter dynamic offsets separate from the temporal bindings.
+    const pool = temporal ? this.pairBatches : this.objectBatches;
+    const batch = pool.pop() || { capacity: 0, pool, bytes: temporal ? PAIR_BYTES : OBJECT_BYTES };
     batch.count = 0;
     if (count <= batch.capacity) return batch;
     const alignment = this.device.limits.minUniformBufferOffsetAlignment;
-    batch.stride = Math.ceil(OBJECT_BYTES / alignment) * alignment;
+    batch.stride = Math.ceil(batch.bytes / alignment) * alignment;
     batch.capacity = Math.max(count, batch.capacity * 2);
     batch.buffer?.destroy();
     const size = batch.capacity * batch.stride;
     batch.buffer = this.device.createBuffer({ label: 'wgsl-world.objects', size,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    batch.group = this.device.createBindGroup({ layout: this.objectLayout,
-      entries: [{ binding: 0, resource: { buffer: batch.buffer, size: OBJECT_BYTES } }] });
+    batch.group = this.device.createBindGroup({ layout: temporal ? this.pairLayout : this.objectLayout,
+      entries: [{ binding: 0, resource: { buffer: batch.buffer, size: batch.bytes } }] });
     batch.data = new Float32Array(size / 4);
     batch.offsets = Uint32Array.from({ length: batch.capacity }, (_, i) => i * batch.stride);
     return batch;
@@ -886,11 +941,11 @@ export class WgslWorldRenderer {
   #submitObjects(encoder, pass, batch) {
     pass.end();
     if (batch.count) this.device.queue.writeBuffer(batch.buffer, 0, batch.data.buffer, 0,
-      (batch.count - 1) * batch.stride + OBJECT_BYTES);
+      (batch.count - 1) * batch.stride + batch.bytes);
     const copies = this.streams.finishCopies();
     const draw = encoder.finish();
     this.device.queue.submit(copies ? [copies, draw] : [draw]);
-    this.objectBatches.push(batch);
+    batch.pool.push(batch);
   }
 
   #writeFrame(buffer, projection, view, position, width, height, orthographic, near, far, temporal, camera) {
@@ -1305,10 +1360,10 @@ export class WgslWorldRenderer {
     }
     pass.end();
     if (objects.count) this.device.queue.writeBuffer(objects.buffer, 0, objects.data.buffer, 0,
-      (objects.count - 1) * objects.stride + OBJECT_BYTES);
+      (objects.count - 1) * objects.stride + objects.bytes);
     half.encodeComposite(encoder, this.#attachmentView(colorTexture), colorTexture.format, fullDepthView, temporal);
     this.device.queue.submit([encoder.finish()]);
-    this.objectBatches.push(objects);
+    objects.pool.push(objects);
     return items.length;
   }
 
@@ -1333,11 +1388,11 @@ export class WgslWorldRenderer {
       label: plants ? 'wgsl-world:vegetation' : 'wgsl-world:' + phase,
       colorAttachments: [{ view: this.#attachmentView(msaa || colorTexture),
         resolveTarget: msaa ? this.#attachmentView(colorTexture) : undefined, loadOp: 'load', storeOp: 'store' },
-        ...(temporal ? temporal.drawViews.map(view => ({ view, loadOp: 'load', storeOp: 'store' })) : [])],
+        ...(temporal ? temporal.attachments() : [])],
       depthStencilAttachment: { view: this.#attachmentView(depthTexture), depthLoadOp: 'load', depthStoreOp: 'store' },
     });
     this.passId++;
-    const objects = this.#acquireObjects(items.length);
+    const objects = this.#acquireObjects(items.length, temporal);
     // Surface bindings use this identity to share camera-dependent uniforms
     // across chunks. A nested draw receives its own identity.
     const passToken = {};
