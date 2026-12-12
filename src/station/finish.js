@@ -77,6 +77,7 @@ const shading = /* glsl */`
   float sheen = 0.26+0.74*joint;
   float gloss = max(.01,0.16+0.18*(1.0-wear)+buildup*.41);
   float burnish = clamp(scuff.g*0.45+oxide.g*0.27+patina.g*0.24,0.0,1.0);
+  float eclipse = 1.0-smoothstep(.035,1.31,flux.g);
   float emitter = max(0.0,-coat.w);
   float apron = max(0.0,-coat.w-22.0);
   if(coat.w < -21.5) {
@@ -134,7 +135,13 @@ const shading = /* glsl */`
     vec2 frameGlass = (vec2(1.0)-smoothstep(vec2(.20,.47)-aaGlass,vec2(.20,.47)+aaGlass,gridGlass))
       *(vec2(1.0)-smoothstep(vec2(.30),vec2(1.3),footprintGlass));
     float header = max(frameGlass.x,frameGlass.y);
-    glow = light*glazing*(.29+1.38*office)*(1.0-transom)*(1.0-.76*distant)*(1.0-.96*header);
+    // Offices already integrate the illuminated area of a floor in
+    // the glazing mip chain. Preserve it in eclipse when a window is
+    // subpixel. Vary district occupancy at a much coarser scale, without
+    // drawing the grid of individual mullions a second time at distance.
+    float rooms = smoothstep(.49,.85,a.r+.17*(patina.r-.5));
+    float exposure = mix(1.0-.76*distant,1.16+distant*(.95+rooms*.77),eclipse);
+    glow = light*glazing*(.29+1.38*office)*(1.0-transom)*exposure*(1.0-.96*header);
     albedo = mix(vec3(.007,.017,.024),vec3(.047,.06,.073)*wear,transom);
     albedo = mix(albedo,vec3(.065,.081,.099)*wear,header);
     gloss = (.29+.24*fresnel-.23*transom)*(1.0-.79*header);
@@ -170,6 +177,15 @@ const shading = /* glsl */`
   float diffuse = max(dot(plane,sun),0.0)*min(1.0,incidence*10.0);
   vec3 direct = flux*vec3(1.09,1.046,0.957)*(albedo*(diffuse*joint)+vec3((spec+rim)*sheen*min(1.0,incidence*5.0)));
   vec3 radiance = direct*visibility + albedo*(planet+vec3(0.012,0.014,0.019)) + reflected*sheen + glow;
+  // At night the windows and dock lamps are the remaining broad
+  // reflectors. Keep the fill directional and modulated by baked
+  // occlusion. No extra light on the interior or on the solar arrays.
+  if ((coat.w >= 0.0 && coat.w < 1.5) || (coat.w > -22.5 && coat.w < -21.5)) {
+    float hullSky = clamp(.5-.5*dot(plane,up),0.0,1.0);
+    float limb = smoothstep(.34,.97,dot(mirror,-up));
+    vec3 fill = mix(vec3(.032,.035,.044),vec3(.069,.096,.134),hullSky);
+    radiance += eclipse*joint*(albedo*fill+vec3(.079,.116,.16)*gloss*limb*(.19+.81*fresnel));
+  }
   float rangeFog = smoothstep(3400.0,104000.0,length(eye));
   radiance += vec3(.0045,.0067,.0105)*bounce*rangeFog;
   if (coat.w > 15.5) {
