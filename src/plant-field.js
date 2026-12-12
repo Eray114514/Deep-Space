@@ -329,6 +329,9 @@ export class PlantField {
           let material = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide,
             map: last ? asset.far : asset.leaf, alphaTest: last ? 0.3 : 0.38 });
           material = applyWindSway(material, spec.sway, true, frame);
+          // Both meshes share a pose. Return to the scan before any part
+          // of the flat photograph can appear, including band jitter.
+          if (!last && spec.id.endsWith('_fern')) material.userData.fernEnd = before(midBand ?? nearBand);
           const mean = (last ? asset.about.farMean : asset.about.mean) || asset.about.mean;
           // The finest scanned stems contain almost black texels. Pull them
           // toward the opaque texels' own mean, preserving the patch's mean
