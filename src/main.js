@@ -7299,7 +7299,8 @@ function updateFrame(rafTs) {
   ship.updateInterior(paused ? 0 : dt, shipView, ship.telemetry);
   const retiringPort=universe.system?.homePort;
   if (!paused && retiringPort?.departed && nav.pos.distanceToSquared(retiringPort.posUniv)>43700**2) {
-    retiringPort.aperture=Math.max(0,retiringPort.aperture-dt/6);
+    retiringPort.closeTime=Math.min(6,retiringPort.closeTime+dt);
+    retiringPort.aperture=1-THREE.MathUtils.smootherstep(retiringPort.closeTime,0,6);
     if (!retiringPort.aperture) retiringPort.departed=false;
   }
   universe.updateRelative(nav.pos);

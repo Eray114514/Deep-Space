@@ -342,6 +342,7 @@ export class Departure {
     ship.parkAmt=0;
     port.padZ=null;
     port.lift=0;
+    port.closeTime=0;
     port.departed=true;
     return true;
   }

@@ -23,7 +23,7 @@ const packages = {
   residential:['Residence_Trim'],
   industrial:['Works_Trim'],
   terminals:['Passenger_Trim','Capital_Trim','Freight_Trim','Train_Trim'],
-  a01:['A01_Trim','LeafL_Trim','LeafR_Trim'],
+  a01:['A01_Trim','LeafL_Trim','LeafR_Trim','LeafLockL_Trim','LeafLockR_Trim'],
   b01:['B01_Trim'],
   districts:Object.keys(manifest).filter(key=>key.startsWith('District')),
 };
