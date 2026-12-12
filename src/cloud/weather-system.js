@@ -262,10 +262,12 @@ function cycloneAt(cyclone, direction, hours, evolutionSpeed) {
   const center = rotateY(cyclone.center, hours * cyclone.drift);
   const cosine = clamp(dot(direction, center), -1, 1);
   const angular = Math.acos(cosine);
-  if (angular > cyclone.reach * 3.4) return null;
+  // The cold tail extends well past the cloud shield. Its taper must
+  // reach zero before the early exit, even for an oblique orbital view.
+  if (angular >= cyclone.reach * 5.2) return null;
 
   const { a, b } = tangentBasis(center);
-  const azimuth = Math.atan2(dot(direction, b), dot(direction, a));
+  const azimuth = Math.atan2(dot(direction, b), dot(direction, a)) * (center.y < 0 ? -1 : 1);
   const reach = cyclone.reach;
   const phase = cyclone.phase + hours * 0.012;
 
@@ -282,23 +284,26 @@ function cycloneAt(cyclone, direction, hours, evolutionSpeed) {
       * smoothstep(reach * 0.5, reach * 0.22, angular) * strength
     : 0;
 
-  // Integer-count logarithmic arms stay continuous across atan2's seam, so a
-  // cyclone reads as circulation from orbit rather than a round white stamp.
-  const arms = cyclone.tropical ? 2 : 3;
-  const wave = Math.sin(azimuth * arms - angular / Math.max(reach, 1e-4) * 2.6
-    - phase) * 0.5 + 0.5;
-  const spiral = smoothstep(reach * 0.3, reach * 0.6, angular)
-    * smoothstep(reach * 1.7, reach * 0.9, angular)
-    * smoothstep(0.42, 0.86, wave) * strength * (1 - eye);
+  // Wrap the moist conveyor and a neighbouring tongue of descending dry
+  // air around the same low. The head winds faster than the tail. Using
+  // cosines keeps the lobes continuous across the longitude seam.
+  const r = angular / reach;
+  const heading = phase * 0.4;
+  const sweep = 3.8 * Math.log1p(r * 1.6);
+  const turn = azimuth - heading + sweep - 4.65;
+  const wet = smoothstep(0.12, 0.94, Math.cos(turn));
+  const secondary = smoothstep(0.57, 0.99, Math.cos(turn + 2.8));
+  const spiral = smoothstep(0.12, 0.54, r) * smoothstep(2.65, 1.18, r)
+    * (wet + secondary * (cyclone.tropical ? 0.79 : 0.29)) * strength * (1 - eye);
+  const drySlot = smoothstep(0.32, 0.73, r) * smoothstep(2.45, 1.2, r)
+    * smoothstep(0.08, 0.93, Math.cos(turn - 1.67)) * strength;
 
   // Fronts are finite curved tails attached to the low, not great-circle belts.
-  const heading = phase * 0.4;
-  const frontReach = smoothstep(reach * 0.7, reach * 1.3, angular)
-    * smoothstep(reach * 6.0, reach * 3.2, angular);
-  const coldDelta = azimuth - heading - angular * 2.1;
+  const frontReach = smoothstep(0.9, 1.42, r) * smoothstep(5.2, 2.7, r);
+  const coldDelta = azimuth - heading + 0.58 * (r - 1.5);
   const coldDistance = Math.abs(Math.sin(coldDelta)) * Math.sin(angular);
   const coldFront = smoothstep(reach * 0.42, reach * 0.06, coldDistance)
-    * smoothstep(-0.05, 0.26, Math.cos(coldDelta)) * frontReach;
+    * smoothstep(-0.05, 0.26, Math.cos(coldDelta)) * frontReach * (0.32 + 0.68 * strength);
   const warmDelta = azimuth - heading + 1.74 + angular * 0.9;
   const warmDistance = Math.abs(Math.sin(warmDelta)) * Math.sin(angular);
   const warmFront = smoothstep(reach * 0.55, reach * 0.09, warmDistance)
@@ -313,6 +318,7 @@ function cycloneAt(cyclone, direction, hours, evolutionSpeed) {
     eye,
     eyewall,
     spiral,
+    drySlot,
     coldFront,
     warmFront,
     front: Math.max(coldFront, warmFront),
@@ -343,17 +349,18 @@ function evaluateField(system, directionValue, hours, full) {
   // -- Circulation skeleton -------------------------------------------------
   // The ITCZ meanders and breaks into tropical wave clusters rather than
   // forming an unbroken 360-degree rain wall along the equator.
-  const itczShift = fbm(system.macroNoise, advected, 1.1, 2) * 0.055;
+  const itczShift = fbm(system.macroNoise, advected, 1.1, 2) * 0.17
+    + 0.058 * Math.sin(lonAngle * 3 - system.wavePhase);
   const itczWave = smoothstep(-0.32, 0.42,
     fbm(system.macroNoise, advected, 2.1, 3));
-  const itcz = (0.44 + 0.94 * itczWave) * gaussian(sinLat, itczShift, 0.135);
+  const itcz = (0.35 + 0.98 * itczWave) * gaussian(sinLat, itczShift, 0.095 + 0.052 * itczWave);
 
   // Rossby waves displace the storm track in longitude, so mid latitudes are
   // alternately stormy and clear rather than banded.
   const rossby = Math.sin(lonAngle * 5 + system.wavePhase)
     * 0.55 + Math.sin(lonAngle * 3 - system.wavePhase * 1.7) * 0.45;
-  const trackCenter = 0.72 + rossby * 0.11;
-  const track = 0.92 * gaussian(absLatitude, trackCenter, 0.15);
+  const trackCenter = 0.71 + rossby * 0.15;
+  const track = 0.76 * gaussian(absLatitude, trackCenter, 0.14);
 
   const subsidenceBand = 0.62 * gaussian(absLatitude, 0.46, 0.185);
   const polarDry = 0.34 * smoothstep(0.84, 1.0, absLatitude);
@@ -367,6 +374,7 @@ function evaluateField(system, directionValue, hours, full) {
 
   let shield = 0;
   let spiral = 0;
+  let drySlot = 0;
   let eyewall = 0;
   let eye = 0;
   let front = 0;
@@ -380,6 +388,7 @@ function evaluateField(system, directionValue, hours, full) {
     if (!c) continue;
     shield = Math.max(shield, c.shield);
     spiral = Math.max(spiral, c.spiral);
+    drySlot = Math.max(drySlot, c.drySlot);
     eyewall = Math.max(eyewall, c.eyewall);
     eye = Math.max(eye, c.eye);
     front = Math.max(front, c.front);
@@ -422,13 +431,13 @@ function evaluateField(system, directionValue, hours, full) {
 
   const lowPotential = system.coverageBias
     + itcz + track + marine + macroTexture
-    + shield * 0.9 + spiral * 0.55 + eyewall * 1.3 + front * 1.15
+    + shield * 0.77 + spiral * 1.24 + eyewall * 1.3 + front * 1.18 - drySlot * 1.1
     + orographicLift * 0.8
     - subsidenceBand - polarDry - highCells * 0.95
     - leeDrying * 0.7 - eye * 1.6;
 
   const midPotential = system.coverageBias * 0.85
-    + midTexture + front * 1.05 + shield * 0.72 + itcz * 0.42
+    + midTexture + front * 1.05 + shield * 0.65 + spiral * 0.86 + itcz * 0.42 - drySlot * 0.95
     + orographicLift * 0.95
     - subsidenceBand * 0.85 - highCells * 0.8 - leeDrying * 0.5
     - polarDry * 0.5 - 0.18;
@@ -437,7 +446,7 @@ function evaluateField(system, directionValue, hours, full) {
   const jet = gaussian(absLatitude, 0.66, 0.2);
   const anvilOutflow = clamp(eyewall * 1.4 + spiral * 0.5 + itcz * 0.55);
   const highPotential = system.coverageBias * 0.8
-    + highTexture + jet * 0.5 + front * 0.95 + anvilOutflow * 0.9
+    + highTexture + jet * 0.5 + front * 0.95 + anvilOutflow * 0.9 - drySlot * 0.45
     + itcz * 0.35 - highCells * 0.55 - polarDry * 0.35 - 0.24;
 
   // Thresholding a low-frequency potential is what makes coverage an AREA
