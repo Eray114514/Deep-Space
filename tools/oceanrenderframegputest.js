@@ -56,7 +56,10 @@ try {
           const start=shader.fragmentShader.indexOf('float patchDistance = oceanPatchDistance(vOceanRelative);');
           if(start<0)throw Error('Missing production coverage gate.');
           const coverage=shader.fragmentShader.slice(start,shader.fragmentShader.indexOf('vec3 localUp = normalize(vLocalPos);',start));
-          shader.fragmentShader=`varying vec3 vOceanRelative,vProbeOld;varying float vNearPatchPass;uniform int uProbeMode;uniform float uNearPatchRadius;
+          // The production handoff includes the grazing-angle overlap for
+          // underwater views. Keep both of its vertex outputs in this probe.
+          shader.fragmentShader=`varying vec3 vOceanRelative,vProbeOld,vWaveUp,vViewPosition;
+            varying float vNearPatchPass;uniform int uProbeMode;uniform float uNearPatchRadius;
             uniform sampler2D uRippleTex,uDetailTex;${oceanRenderFrameGLSL}${oceanWaveGLSL}${oceanTidalEventGLSL}${oceanDetailGLSL(detail)}
             void main(){
               if(uProbeMode==0)gl_FragColor=vec4(vOceanRelative,oceanPatchDistance(vOceanRelative));

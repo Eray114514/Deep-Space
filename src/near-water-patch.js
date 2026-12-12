@@ -109,6 +109,9 @@ export class NearWaterPatch {
     this._surveyGrid = cells >= 256 ? { cells: 64, size, coreCells: 20,
       cellSize: Math.min(size / 64, centerCellSize * cells / 64) } : null;
     this._surveyIndices = this._surveyGrid ? buildIndices(64) : null;
+    this._previewGrid = this._surveyGrid ? { cells: 20, size, coreCells: 3,
+      cellSize: Math.min(size / 20, 64) } : null;
+    this._previewIndices = this._previewGrid ? buildIndices(this._previewGrid.cells) : null;
     this._showingSurvey = false;
 
     this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
@@ -176,6 +179,13 @@ export class NearWaterPatch {
     this.build.grid = grid;
     if (this.worker) {
       this.build.worker = true;
+      // On a cold approach the orbital shell can still be kilometres per
+      // triangle. Its chords dip below shallow seabeds. Cover the camera
+      // while the module worker starts, within the normal row budget.
+      if (grid === this._surveyGrid) {
+        this.build.preview = createWaterGeometryJob(direction, this._previewGrid.cells, this.planet.seaRadius);
+        this.build.preview.grid = this._previewGrid;
+      }
       this.build.workerProgress = -1;
       this.build.workerLastCheck = performance.now();
       this.build.workerObservedMs = 0;
@@ -211,6 +221,13 @@ export class NearWaterPatch {
     if (job.worker) {
       this.lastBuildRows=0; this.lastBuildMs=0;
       if (job.ready) { this._commit(); return; }
+      if (job.preview) {
+        this._sampleRows(job.preview, budgetMs);
+        if (job.preview.row > job.preview.grid.cells) {
+          this._commit(job.preview);
+          job.preview = null;
+        }
+      }
       const now = performance.now();
       // A blocked/hidden main thread cannot dispatch a completed worker's
       // message. Do not charge an entire driver stall or suspension as worker
@@ -225,15 +242,18 @@ export class NearWaterPatch {
       }
       return;
     }
+    this._sampleRows(job, budgetMs);
+    if (job.row > job.grid.cells) this._commit();
+  }
+
+  _sampleRows(job, budgetMs) {
     const grid = job.grid;
     const result = buildWaterGeometryRows(job, this.planet, i => waterGridCoordinate(grid, i),
       grid.cells, budgetMs, this.rowsPerFrame);
     this.lastBuildRows=result.rows; this.lastBuildMs=result.milliseconds;
-    if (job.row >= grid.cells+1) this._commit();
   }
 
-  _commit() {
-    const job = this.build;
+  _commit(job = this.build) {
     if (!job) return;
     const startedAt = performance.now();
     const geometry = new THREE.BufferGeometry();
@@ -248,8 +268,9 @@ export class NearWaterPatch {
     geometry.setAttribute('aLodMorph', new THREE.BufferAttribute(new Float32Array(job.depth.length), 1));
     geometry.setAttribute('aNearPatchPass',
       new THREE.BufferAttribute(new Float32Array(job.depth.length).fill(1), 1));
-    this._showingSurvey = job.grid === this._surveyGrid;
-    geometry.setIndex(this._showingSurvey ? this._surveyIndices : this._indices);
+    const preview = job.grid === this._previewGrid;
+    this._showingSurvey = preview || job.grid === this._surveyGrid;
+    geometry.setIndex(preview ? this._previewIndices : this._showingSurvey ? this._surveyIndices : this._indices);
     // Radial projection of the tangent square cannot increase its distance
     // from the centre. Avoid a full vertex scan in the atomic commit frame.
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), this.size / Math.sqrt(2) + 24);
@@ -259,6 +280,7 @@ export class NearWaterPatch {
       if (job.depth[i] > maxDepth) maxDepth = job.depth[i];
     }
     this.hasWetVertices = maxDepth > -1.0;
+    if (this.hasWetVertices) this.material?.userData?.updateShore?.(job);
 
     const previous = this.mesh.geometry;
     this.mesh.geometry = geometry;
@@ -267,7 +289,7 @@ export class NearWaterPatch {
     this._centerPosition.copy(job.centerPosition);
     this.mesh.visible = this.hasWetVertices;
     if (!this._showingSurvey) this.rebuilds++;
-    this.build = null;
+    if (job === this.build) this.build = null;
     previous.dispose();
 
     const uniforms = this.material?.userData?.waterUniforms

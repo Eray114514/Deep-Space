@@ -76,6 +76,14 @@ try {
   try {
     staged.update(cam, true, 1/60, 2);
     const surveyWorker = workers.at(-1);
+    // Hold the worker's first response. The coarse orbital shell alone
+    // would otherwise cut below the seabed for the entire startup delay.
+    staged.update(cam, true, 1/60, Infinity);
+    assert.equal(staged.mesh.geometry.index.count, 20 * 20 * 6);
+    assert.ok(staged.mesh.visible && staged.debugStats().pending);
+    assert.equal(staged.rebuilds, 0);
+    assert.equal(staged.mesh.geometry.getAttribute('aDepth').getX(220),
+      Math.fround(planet.seaLevel - planet.height(cam.clone().normalize())));
     for (const cells of [64, 256]) {
       assert.equal(surveyWorker.messages.at(-1).grid.cells, cells);
       const length = (cells + 1) ** 2;
