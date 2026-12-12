@@ -20,7 +20,7 @@ import { contactZones, finishDetail } from './finish-detail.js';
    baked convexity); bare / bareMetal: what shows through when it does. */
 const PRIMER = [0.30, 0.31, 0.32], ALLOY = [0.56, 0.58, 0.62];
 const FINISH = {
-  'spine-cooler': { cooler: true, tint: 0.02, rough: 0.03, grime: 0.02, noise: 0.015, environment: 0.62 },
+  'spine-cooler': { planetDiffuse: true, tint: 0.025, rough: 0.07, grime: 0.045, noise: 0.05, environment: 0.76 },
   'basalt-lacquer': { environment: 0.46, diffuseEnvironment: 0.060, coated: true, side: THREE.DoubleSide, tint: 0.14, rough: 0.16, grime: 0.18, noise: 0.09, coat: 0.86, coatRough: 0.19, relief: 'airframe', roughOverride: 0.52, metalOverride: 0.01, wear: 0.12, bare: PRIMER, panels: 0.53, colorBoost: 1.42 },
   'graphite-satin': { environment: 0.32, diffuseEnvironment: 0.08, coated: true, side: THREE.DoubleSide, tint: 0.26, rough: 0.16, grime: 0.17, noise: 0.11, coat: 0.30, coatRough: 0.32, roughOverride: 0.62, metalOverride: 0.02, wear: 0.14, bare: PRIMER, panels: 0.32, relief: 'airframe', colorBoost: 1.35 },
   'carbon-laminate': { environment: 0.42, diffuseEnvironment: 0.055, coated: true, side: THREE.DoubleSide, tint: 0.04, rough: 0.06, grime: 0.05, noise: 0.04, coat: 0.8, coatRough: 0.14, roughOverride: 0.50, metalOverride: 0.015, relief: 'weave', colorBoost: 1.6 },
@@ -495,7 +495,7 @@ ${RELIEF_LIB}`)
   vec3 facet = cross(dFdx(vViewPosition), dFdy(vViewPosition));
   normal = normalize(mix(normal, facet * inversesqrt(max(dot(facet, facet), 1e-20)), shipGroove));
   nonPerturbedNormal = normal;` : '#include <normal_fragment_begin>')
-      .replace('#include <normal_fragment_maps>', (relief || panels || spec.contact || spec.cooler) ? `#include <normal_fragment_maps>
+      .replace('#include <normal_fragment_maps>', (relief || panels || spec.contact) ? `#include <normal_fragment_maps>
   {
     vec3 an = abs(vShipNrm);
     vec2 p = an.x > an.y && an.x > an.z ? vShipPos.zy : (an.y > an.z ? vShipPos.xz : vShipPos.xy);
@@ -743,6 +743,13 @@ export function createSurfaceLibrary() {
       }
       material.normalMap = source.normalMap;
       if (source.normalMap) material.normalScale.copy(source.normalScale);
+      if (name === 'spine-cooler') {
+        // The chase angle foreshortens the fins along V. Average
+        // the metal and gaps along that axis while retaining narrow rails.
+        for (const map of [material.map, material.normalMap]) {
+          if (map) map.anisotropy = 8;
+        }
+      }
       material.roughness = spec.roughOverride ?? source.roughness;
       material.metalness = spec.metalOverride ?? source.metalness;
       // Isobath's own materials (hyphenated names) are single skins: render both

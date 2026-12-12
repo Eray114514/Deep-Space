@@ -84,6 +84,7 @@ try {
   });
   await wait(() => NMS._internals.ship.radiatorOpen > .99);
   await look('hull', -.42, -.42, .78);
+  await look('dorsal', .11, -.23, .79);
   await look('stern', -.19, -.04, .56);
   await look('wing', -.84, -.36, .65);
   await page.evaluate(() => {
@@ -140,18 +141,25 @@ try {
       }
       return [min, max];
     };
-    let folds;
+    let folds, cooler;
     ship.ext.hull.traverse(m => {
-      if (m.material?.name === 'spine-cooler') folds = range(m, 1);
+      if (m.material?.name !== 'spine-cooler') return;
+      folds = range(m, 1);
+      const { map, normalMap } = m.material;
+      cooler = {
+        triangles: m.geometry.index.count / 3,
+        filtered: [map, normalMap].every(t => t?.image?.width && t.generateMipmaps && t.anisotropy > 1),
+      };
     });
     return { eye: u.uEye.value.toArray(), sun: u.uSun.value.toArray(), face: u.uCorner.value.toArray(),
       bounds: pane.geometry.boundingBox, vertices: pane.geometry.attributes.position.count,
-      seal: range(pane, 0), folds };
+      seal: range(pane, 0), folds, cooler };
   });
   console.log('glass', JSON.stringify(state));
   assert.ok(Math.abs(state.eye[1] - 2.54) < .02, 'Pilot eye height');
   assert.ok(state.seal[0] < .05 && state.seal[1] > .8, 'Canopy clearance in metres');
   assert.ok(state.folds?.[0] < .01 && state.folds[1] > .99, 'Spine cooler UV coverage');
+  assert.ok(state.cooler.triangles > 500 && state.cooler.filtered, 'Cooler relief and filtered surface maps');
   await look('shoulder', -.87, .04);
   await look('beam', 1.41, -.08);
   await look('stars', 0, .46);

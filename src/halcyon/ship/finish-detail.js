@@ -2,7 +2,7 @@
 // so the wear on a pivoting control travels with the control.
 const zones = {
   skin: ['basalt-lacquer', 'graphite-satin', 'entry-ablator', 'hot-ceramic'],
-  alloy: ['blasted-titanium', 'machined-nickel', 'heat-shield', 'thermal-bronze', 'service-graphite'],
+  alloy: ['blasted-titanium', 'machined-nickel', 'heat-shield', 'thermal-bronze', 'service-graphite', 'spine-cooler'],
   console: ['panelGrey', 'panelDark', 'metal', 'metalDark', 'trim', 'equipment-enamel', 'habFrame', 'habCabinet'],
   tread: ['deckTread', 'deckRunner', 'deckPlate', 'habDeck'],
   counter: ['habSteel', 'habWood'],
@@ -10,41 +10,7 @@ const zones = {
 export const contactZones = Object.fromEntries(Object.entries(zones)
   .flatMap(([zone, names]) => names.map(name => [name, zone])));
 
-// Three banks of three vanes. At chase distance only the deep slots
-// between banks and the two retaining rails can be resolved.
-function cooler(wgsl) {
-  const f = wgsl ? 'let' : 'float';
-  return `{
-    ${f} banks = vShipUv.y * 3.0;
-    ${f} cycles = banks * 3.0;
-    ${f} pitch = fwidth(cycles);
-    ${f} side = min(vShipUv.x, 1.0 - vShipUv.x);
-    ${f} dx = max(0.004, fwidth(vShipUv.x) * 0.6);
-    ${f} rail = 1.0 - smoothstep(0.062 - dx, 0.062 + dx, side);
-    ${f} border = 1.0 - smoothstep(0.088 - dx, 0.088 + dx, side);
-    ${f} slot = abs(fract(banks + 0.5) - 0.5);
-    ${f} gap = (1.0 - smoothstep(0.038 - pitch * 0.13, 0.094 + pitch * 0.20, slot))
-      * (1.0 - smoothstep(0.85, 1.47, pitch));
-    // At arm's length resolve the bent lip, sloping face and shadow under
-    // the next vane. Cross-fade to its first harmonic before it undersamples.
-    ${f} phase = fract(cycles);
-    ${f} edge = 1.0 - smoothstep(0.060, 0.22, pitch);
-    ${f} blade = -cos(6.2831853 * cycles) * (1.0 - smoothstep(0.20, 0.48, pitch));
-    ${f} face = smoothstep(0.13, 0.18, phase) * (1.0 - smoothstep(0.80, 0.95, phase));
-    ${f} lip = 1.0 - smoothstep(0.022, 0.075, abs(phase - 0.21));
-    ${f} fold = 0.12 + face * (1.36 - 0.56 * phase) + 0.84 * lip;
-    ${f} vane = mix(0.94 + 0.42 * blade, fold, edge) * (1.0 - 0.84 * gap);
-    ${f} fastener = 1.0 - smoothstep(0.011, 0.018 + dx, length(${wgsl ? 'vec2f' : 'vec2'}(
-      side - 0.032, (slot - 0.11) * 0.78)));
-    ${f} bar = 1.26 + edge * (0.42 * (1.0 - smoothstep(0.002, 0.010, side)) - fastener);
-    c *= mix(mix(vane, 0.20, border), bar, rail);
-    finishRough = 0.025 - 0.06 * blade + 0.21 * gap;
-    shipPanelBump = edge * mix(0.006 * face + 0.002 * lip - 0.004 * gap, 0.003, rail);
-  }`;
-}
-
 export function finishDetail(spec, wgsl) {
-  if (spec.cooler) return cooler(wgsl);
   const zone = spec.contact;
   if (!zone) return '';
   const f = wgsl ? 'let' : 'float';
