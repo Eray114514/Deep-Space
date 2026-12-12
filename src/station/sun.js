@@ -272,7 +272,7 @@ export class PortSun {
     this.depth=new Backend(renderer,meshes,this.maps);
   }
 
-  draw(port) {
+  draw(port, camera) {
     this.tiles[0].w=mapSize[0];
     const u=port.material.uniforms;
     port.group.updateWorldMatrix(true,true);
@@ -290,12 +290,18 @@ export class PortSun {
     // Let the collar pull focus only on final approach. A camera beside
     // the tower can be kilometres from A01 but metres from its own shadow.
     const gateWeight=1-THREE.MathUtils.smootherstep(range,520,1350);
-    if (gateWeight>0) focus.multiplyScalar(gateWeight);
-    else focus.setScalar(0);
+    // At a grazing angle, a camera-centred tile spends half its texels
+    // behind the eye. Follow the actual view (including chase orbit) but
+    // keep the eye inside the unblended region even in a tight turn.
+    const localExtent=384;
+    if (camera) {
+      axis.set(0,0,-.58*localExtent).applyQuaternion(camera.quaternion).add(camera.position);
+    } else axis.setScalar(0);
+    if (gateWeight>0) focus.lerp(axis,1-gateWeight);
+    else focus.copy(axis);
     // A district centre is not a distance to the wall. Rescaling the
     // cascade with every passing fitting makes silhouettes crawl over
     // the receiving plate. Lock it to a station-space grid at 0.25 m.
-    const localExtent=384;
     const extent=gateWeight>0
       ? THREE.MathUtils.lerp(localExtent,Math.max(126,range*.90),gateWeight)
       : localExtent;

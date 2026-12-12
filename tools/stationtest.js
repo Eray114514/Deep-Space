@@ -53,12 +53,19 @@ const districts=new Districts(frames[1].templates,catalogue.buffer.slice(catalog
   const group=new THREE.Group(), gate=new THREE.Group();
   group.add(gate);
   const uniforms={lightView:{value:new THREE.Matrix4()},sun:{value:v(0,0,1)},up:{value:v(0,1,0)}};
-  const fit=()=>PortSun.prototype.draw.call({tiles,depth:{draw(){}}},{
+  const fit=camera=>PortSun.prototype.draw.call({tiles,depth:{draw(){}}},{
     group,material:{uniforms},services:{gates:[gate]},districts,
-  });
+  },camera);
   gate.visible=false;
   fit();
   assert.ok(tiles[1].z<tiles[2].z && tiles[2].z<tiles[0].z);
+  const camera=new THREE.PerspectiveCamera();
+  for (const sign of [-1,1]) {
+    camera.rotation.y=-sign*Math.PI/2;
+    fit(camera);
+    const lead=tiles[1].x*sign;
+    assert.ok(lead>190 && lead<.76*tiles[1].z,'fine tile looks ahead without losing the eye');
+  }
   gate.visible=true;
   gate.position.set(3800,0,0);
   fit();

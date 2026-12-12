@@ -7260,7 +7260,6 @@ function updateFrame(rafTs) {
     if (!retiringPort.aperture) retiringPort.departed=false;
   }
   universe.updateRelative(nav.pos);
-  universe.system?.homePort?.drawShadows(renderer);
   camera.position.set(0, 0, 0);
   camera.quaternion.copy(nav.quat);
   // cockpit dressing (free look + throttle shake + rotational sway)
@@ -7571,6 +7570,7 @@ function updateFrame(rafTs) {
     throttle: spaceCtl.throttleInput,
     strafe: spaceCtl.strafeInput,
   });
+  retiringPort?.drawShadows(renderer, camera);
   ui.setCrosshair((state === 'walk' || state === 'space') && !shipView.chaseLookActive());
   // Atmospheric buffeting is coherent, not per-frame random noise. Applied
   // additively after chase camera so it never overwrites orbit/elastic offsets.

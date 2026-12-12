@@ -179,14 +179,14 @@ export class HomePort {
     return this.ready;
   }
 
-  drawShadows(renderer) {
+  drawShadows(renderer, camera) {
     if (!this.material) return;
     const u = this.material.uniforms;
     u.farTile.value.w = 0;
     if (this.inBay || !this.services?.root.visible || !this.structure.root.visible || !this.group.visible
       || u.flux.value.lengthSq() < 0.0001) return;
     this.shadows ??= new PortSun(renderer,this);
-    this.shadows.draw(this);
+    this.shadows.draw(this, camera);
   }
 
   // This is a flight proximity estimate, not the docking collision shape.
