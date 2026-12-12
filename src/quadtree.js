@@ -4,6 +4,8 @@
 // is a faithful, coarser view of the exact same world.
 
 import * as THREE from 'three';
+import { cubeFaces as FACE_FN } from './terrain-grid.js';
+import { TerrainPrefetch } from './terrain-prefetch.js';
 
 export let GRID_CELLS = 24;            // quads per chunk edge
 export function setGridCells(n) { GRID_CELLS = n; }   // quality presets
@@ -37,14 +39,6 @@ export function setTerrainScreenError(error = 1) {
   PREFETCH = SPLIT * 1.25;
 }
 
-const FACE_FN = [
-  (u, v, out) => out.set(1, v, -u),
-  (u, v, out) => out.set(-1, v, u),
-  (u, v, out) => out.set(u, 1, -v),
-  (u, v, out) => out.set(u, -1, v),
-  (u, v, out) => out.set(u, v, 1),
-  (u, v, out) => out.set(-u, v, -1),
-];
 
 // [neighbour face, neighbour edge, edge-coordinate orientation].
 // Edge ids are v-, v+, u-, u+. Keeping both sides of each cube-face seam at
@@ -160,6 +154,12 @@ export function skirtDropForMorph(maxMorphHeightDelta) {
 function sampleSurface(p, dir, maxFreq, eps, outPos, outNrm) {
   const h = p.height(dir, maxFreq);
   outPos.copy(dir).multiplyScalar(p.R + h);
+  sampleNormal(p, dir, maxFreq, eps, outNrm);
+  _ss.h = h;
+  _ss.slope = Math.max(0, 1 - outNrm.dot(dir));
+}
+
+function sampleNormal(p, dir, maxFreq, eps, outNrm) {
   if (Math.abs(dir.y) < 0.95) _t1.set(-dir.z, 0, dir.x).normalize();
   else _t1.set(1, 0, 0).projectOnPlane(dir).normalize();
   _t2.crossVectors(dir, _t1);
@@ -173,8 +173,75 @@ function sampleSurface(p, dir, maxFreq, eps, outPos, outNrm) {
   _p2.addScaledVector(_d2, -(p.R + p.height(_d2, maxFreq)));
   outNrm.crossVectors(_p1, _p2).normalize();
   if (outNrm.dot(dir) < 0) outNrm.negate();
-  _ss.h = h;
-  _ss.slope = Math.max(0, 1 - outNrm.dot(dir));
+}
+
+// Adjacent tiles on a cube face have bit-identical boundary directions at
+// the same subdivision. Share their height and four tangent samples, never
+// interpolate between levels. Doubles preserve the slope before GPU packing.
+function boundarySamples(cache, node, n, frequency) {
+  const prefix = [node.face, node.level, n, frequency].join('/') + '/';
+  const edge = (axis, x, y, end) => {
+    const key = prefix + axis + x + '/' + y + '/' + end;
+    let data = cache.get(key);
+    if (!data) {
+      // The next sibling normally arrives within three builds. Keep this
+      // small even when many distant planets are resident.
+      if (cache.size >= 64) cache.delete(cache.keys().next().value);
+      data = new Float64Array((n + 1) * 4).fill(NaN);
+      cache.set(key, data);
+    }
+    return data;
+  };
+  const { u0, v0, u1, v1 } = node;
+  return [edge('u', u0, v0, u1), edge('u', u0, v1, u1), edge('v', u0, v0, v1), edge('v', u1, v0, v1)];
+}
+
+// Topology only depends on grid resolution and the ordered skirt edges.
+// Builders can interleave while yielding. Publish only a fully built index
+// and use whichever equivalent builder reached the cache first.
+const gridTopologies = new Map();
+
+export function* gridTopology(N, skirtEdgeIds) {
+  const key = N + '/' + skirtEdgeIds.join(',');
+  if (gridTopologies.has(key)) return gridTopologies.get(key);
+  const gridVerts = (N + 1) * (N + 1);
+  const gridIndexCount = N * N * 6;
+  const skirtIndexCount = skirtEdgeIds.length * N * 12;
+  const indices = new Uint16Array(gridIndexCount + skirtIndexCount);
+  let indexCursor = 0;
+  // all six FACE_FN have du×dv pointing outward, so CCW (front) is (a,b,c)
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const a = j * (N + 1) + i, b = a + 1, c = a + (N + 1), d = c + 1;
+      indices[indexCursor++] = a; indices[indexCursor++] = b;
+      indices[indexCursor++] = c; indices[indexCursor++] = b;
+      indices[indexCursor++] = d; indices[indexCursor++] = c;
+    }
+    yield;
+  }
+  // skirt quads (both windings; backface culling drops the wrong one)
+  const skirtEdge = (offset, count, gridIdx) => {
+    for (let s = 0; s < count - 1; s++) {
+      const g0 = gridIdx(s), g1 = gridIdx(s + 1);
+      const s0 = gridVerts + offset + s, s1 = gridVerts + offset + s + 1;
+      indices[indexCursor++] = g0; indices[indexCursor++] = g1;
+      indices[indexCursor++] = s0; indices[indexCursor++] = s0;
+      indices[indexCursor++] = g1; indices[indexCursor++] = s1;
+      indices[indexCursor++] = g0; indices[indexCursor++] = s0;
+      indices[indexCursor++] = g1; indices[indexCursor++] = g1;
+      indices[indexCursor++] = s0; indices[indexCursor++] = s1;
+    }
+  };
+  for (let edgeOffset = 0; edgeOffset < skirtEdgeIds.length; edgeOffset++) {
+    const edgeId = skirtEdgeIds[edgeOffset];
+    const offset = edgeOffset * (N + 1);
+    if (edgeId === 0) skirtEdge(offset, N + 1, (s) => s);
+    else if (edgeId === 1) skirtEdge(offset, N + 1, (s) => N * (N + 1) + s);
+    else if (edgeId === 2) skirtEdge(offset, N + 1, (s) => s * (N + 1));
+    else skirtEdge(offset, N + 1, (s) => s * (N + 1) + N);
+  }
+  if (!gridTopologies.has(key)) gridTopologies.set(key, new THREE.BufferAttribute(indices, 1));
+  return gridTopologies.get(key);
 }
 
 function* setInterleavedAttributes(geometry, count, definitions) {
@@ -203,15 +270,39 @@ function* setInterleavedAttributes(geometry, count, definitions) {
 
 // ---- global build scheduler -------------------------------------------------
 const buildQueue = [];
+const prefetch = new TerrainPrefetch();
 let activeBuildJob = null;
 let preferredBuildParent = null;
 
 export function pendingChunks(lod = null) {
-  let n = 0;
-  for (const e of buildQueue) if (!e.dead && (!lod || e.lod === lod)) n++;
-  if (activeBuildJob && !activeBuildJob.node.dead
-    && (!lod || activeBuildJob.node.lod === lod)) n++;
-  return n;
+  // Gas giants and artificial sites expose a count-only LOD.
+  return lod ? (lod.pendingBuilds ?? 0) : buildQueue.length;
+}
+
+// A suspended generator still owns its queue slot. Another LOD traversal
+// must not enqueue it a second time. Remove evicted work immediately so
+// neither a stale priority nor an iterator can retain a departed system.
+function enqueueBuild(node) {
+  if (node.queueIndex >= 0 || node.dead || node.mesh) return;
+  node.queueIndex = buildQueue.length;
+  buildQueue.push(node);
+  node.lod.pendingBuilds++;
+}
+
+function releaseBuild(node) {
+  prefetch.cancel(node);
+  if (preferredBuildParent === node) preferredBuildParent = null;
+  if (activeBuildJob?.node === node) activeBuildJob = null;
+  const i = node.queueIndex;
+  if (!(i >= 0)) return;
+  const tail = buildQueue.pop();
+  if (tail !== node) {
+    buildQueue[i] = tail;
+    tail.queueIndex = i;
+  }
+  node.queueIndex = -1;
+  node.lod.pendingBuilds--;
+  if (!buildQueue.length) prefetch.idle();
 }
 
 // budget is in MILLISECONDS: build as many chunks as fit, so refinement
@@ -221,11 +312,9 @@ export function flushChunkQueue(budgetMs = 7) {
   if (buildQueue.length === 0 && !activeBuildJob) return 0;
   const t0 = performance.now();
   const deadline = t0 + budgetMs;
+  let dispatched = false;
   let built = 0;
-  let attempted = false;
-  while (activeBuildJob || buildQueue.length) {
-    if (activeBuildJob?.node.dead || activeBuildJob?.node.mesh) activeBuildJob = null;
-
+  while (buildQueue.length) {
     // A full sort of 1–2k moving priorities every frame cost more than the
     // one or two chunks we normally build. Select only the best entry needed
     // this frame; focused terrain wins over background worlds.
@@ -234,7 +323,6 @@ export function flushChunkQueue(budgetMs = 7) {
       let bestPriority = Infinity;
       for (let i = 0; i < buildQueue.length; i++) {
         const e = buildQueue[i];
-        if (e.dead || e.mesh) continue;
         const focusK = e.lod.focused ? 0.18 : 1.0;
         const focusBonus = e.lod.focused && !e.lod.startupPriority ? -2000 : 0;
         // During the covered startup pass complete the whole coarse shell
@@ -280,30 +368,26 @@ export function flushChunkQueue(budgetMs = 7) {
           bestIndex = i;
         }
       }
-      if (bestIndex < 0) {
-        buildQueue.length = 0;
-        break;
-      }
+      if (bestIndex < 0) break;
       const node = buildQueue[bestIndex];
-      buildQueue[bestIndex] = buildQueue[buildQueue.length - 1];
-      buildQueue.pop();
-      node.queued = false;
-      if (node.dead || node.mesh) continue;
       activeBuildJob = node.lod.createBuildJob(node);
     }
 
-    attempted = true;
-    if (activeBuildJob.node.lod.stepBuildJob(activeBuildJob, deadline)) {
-      preferredBuildParent = activeBuildJob.node.parent;
-      activeBuildJob.node.lod.finishBuildJob(activeBuildJob);
-      activeBuildJob = null;
+    const job = activeBuildJob;
+    if (!dispatched) {
+      prefetch.pump(buildQueue, job.node);
+      dispatched = true;
+    }
+    if (job.node.lod.stepBuildJob(job, deadline)) {
+      preferredBuildParent = job.node.parent;
+      job.node.lod.finishBuildJob(job);
+      releaseBuild(job.node);
       built++;
     }
     // A partial chunk consumed this frame's budget. Keeping it active avoids
     // throwing away sampled vertices, while the next frame resumes exactly
     // where this one stopped.
     if (activeBuildJob || performance.now() >= deadline) break;
-    if (attempted && performance.now() - t0 >= budgetMs) break;
   }
   return built;
 }
@@ -318,7 +402,7 @@ function makeNode(lod, face, level, ix, iy) {
     centerDir: new THREE.Vector3(),
     centerPos: new THREE.Vector3(),
     parent: null, childX: 0, childY: 0,
-    children: null, mesh: null, queued: false, dead: false,
+    children: null, mesh: null, queueIndex: -1, dead: false,
     // geomorph state: 1 = parent's shape, 0 = own full detail
     // born settled at the parent's shape; the split path explicitly starts
     // the 1→0 relax when (and only when) the node is actually displayed —
@@ -348,11 +432,13 @@ export class ChunkedLOD {
     this._frame = 0;
     this._camCell = null;
     this.groundLodDeficit = 0;
+    this.pendingBuilds = 0;
+    this.sampleHits = 0;
+    this.boundaries = new Map();
     for (let f = 0; f < 6; f++) {
       const root = makeNode(this, f, 0, 0, 0);
       if (planet.deferRoots) {
-        root.queued = true;
-        buildQueue.push(root);
+        enqueueBuild(root);
       } else {
         this.buildNodeMesh(root);         // synchronous: planet visible immediately
       }
@@ -779,10 +865,7 @@ export class ChunkedLOD {
     const keepSplit = wantSplit || (node.splitActive && !wantMerge);
 
     if (!node.mesh) {
-      if (!node.queued) {
-        node.queued = true;
-        buildQueue.push(node);
-      }
+      enqueueBuild(node);
       return;
     }
     if (!node.children && !beyond && node.level < this._levelCap) {
@@ -889,10 +972,7 @@ export class ChunkedLOD {
       }
     }
 
-    if (!node.mesh && !node.queued) {
-      node.queued = true;
-      buildQueue.push(node);
-    }
+    if (!node.mesh) enqueueBuild(node);
     if (node.mesh) {
       if (!node.mesh.visible) node._appliedMorph = null;
       node.mesh.visible = true;
@@ -926,8 +1006,7 @@ export class ChunkedLOD {
         c.childX = dx;
         c.childY = dy;
         node.children.push(c);
-        c.queued = true;
-        buildQueue.push(c);
+        enqueueBuild(c);
       }
     }
   }
@@ -1197,6 +1276,7 @@ export class ChunkedLOD {
   disposeChildren(node) {
     for (const c of node.children) {
       c.dead = true;
+      releaseBuild(c);
       c.edgePeers = null;
       if (c.children) this.disposeChildren(c);
       if (c.mesh) {
@@ -1229,6 +1309,7 @@ export class ChunkedLOD {
   }
 
   buildNodeMesh(node) {
+    releaseBuild(node);
     const job = this.createBuildJob(node);
     while (!this.stepBuildJob(job, Infinity)) { /* synchronous root build */ }
     return this.finishBuildJob(job);
@@ -1329,6 +1410,9 @@ export class ChunkedLOD {
     // vertices), so 16-vertex batches stay well within interactive frame
     // grants while cutting generator yield/clock overhead by 4x.
     const batchMask = 15;
+    const samples = prefetch.take(node);
+    const borders = this.boundaries && (p.pal || p.hAmp > 2)
+      ? boundarySamples(this.boundaries, node, N, maxFreq) : null;
 
     // Pass 1: evaluate height/extras/depth once per grid vertex (reduces
     // terrain noise calls by ~2.7x compared to 3-tap finite differences at
@@ -1339,7 +1423,13 @@ export class ChunkedLOD {
         const u = node.u0 + (node.u1 - node.u0) * (i / N);
         const idx = j * (N + 1) + i;
         faceFn(u, v, _dirV).normalize();
-        const h = p.height(_dirV, maxFreq);
+        const row = j === 0 || j === N;
+        const border = borders && (row ? borders[Number(j === N)]
+          : i === 0 ? borders[2] : i === N ? borders[3] : null);
+        const slot = (row ? i : j) * 4;
+        const h = samples && !aDepth ? samples[idx]
+          : border && !Number.isNaN(border[slot]) ? border[slot] : p.height(_dirV, maxFreq);
+        if (border) border[slot] = h;
         const r = p.R + h;
         positions[idx * 3] = _dirV.x * r;
         positions[idx * 3 + 1] = _dirV.y * r;
@@ -1355,7 +1445,7 @@ export class ChunkedLOD {
           // parent direction. Never interpolate bathymetry at a shoreline.
           const bakedDepth = sharedDepth && !((i | j) & 1)
             ? parentDepthAttribute.getX(depthStart + (j >> 1) * (N + 1) + (i >> 1))
-            : p.bakeDepth(_dirV, maxFreq, node.level);
+            : samples ? samples[idx] : p.bakeDepth(_dirV, maxFreq, node.level);
           aDepth[idx] = bakedDepth;
           if (bakedDepth > maxBakedDepth) maxBakedDepth = bakedDepth;
         }
@@ -1392,20 +1482,14 @@ export class ChunkedLOD {
           _n.crossVectors(_p1, _p2).normalize();
           if (_n.dot(_dirV) < 0) _n.negate();
         } else {
-          if (Math.abs(_dirV.y) < 0.95) _t1.set(-_dirV.z, 0, _dirV.x).normalize();
-          else _t1.set(1, 0, 0).projectOnPlane(_dirV).normalize();
-          _t2.crossVectors(_dirV, _t1);
-          const nEps = cellAngle;
-          _d1.copy(_dirV).addScaledVector(_t1, nEps).normalize();
-          _p1.copy(_d1).multiplyScalar(p.R + p.height(_d1, maxFreq));
-          _d2.copy(_dirV).addScaledVector(_t1, -nEps).normalize();
-          _p1.addScaledVector(_d2, -(p.R + p.height(_d2, maxFreq)));
-          _d1.copy(_dirV).addScaledVector(_t2, nEps).normalize();
-          _p2.copy(_d1).multiplyScalar(p.R + p.height(_d1, maxFreq));
-          _d2.copy(_dirV).addScaledVector(_t2, -nEps).normalize();
-          _p2.addScaledVector(_d2, -(p.R + p.height(_d2, maxFreq)));
-          _n.crossVectors(_p1, _p2).normalize();
-          if (_n.dot(_dirV) < 0) _n.negate();
+          const row = j === 0 || j === N;
+          const border = borders && borders[row ? Number(j === N) : 2 + Number(i === N)];
+          const slot = (row ? i : j) * 4 + 1;
+          if (border && !Number.isNaN(border[slot])) _n.fromArray(border, slot);
+          else {
+            sampleNormal(p, _dirV, maxFreq, cellAngle, _n);
+            if (border) _n.toArray(border, slot);
+          }
         }
         normals[idx * 3] = _n.x; normals[idx * 3 + 1] = _n.y; normals[idx * 3 + 2] = _n.z;
         const slope = Math.max(0, 1 - _n.dot(_dirV));
@@ -1605,41 +1689,7 @@ export class ChunkedLOD {
       yield;
     }
 
-    const gridIndexCount = N * N * 6;
-    const skirtIndexCount = skirtEdgeIds.length * N * 12;
-    const indices = new Uint16Array(gridIndexCount + skirtIndexCount);
-    let indexCursor = 0;
-    // all six FACE_FN have du×dv pointing outward, so CCW (front) is (a,b,c)
-    for (let j = 0; j < N; j++) {
-      for (let i = 0; i < N; i++) {
-        const a = j * (N + 1) + i, b = a + 1, c = a + (N + 1), d = c + 1;
-        indices[indexCursor++] = a; indices[indexCursor++] = b;
-        indices[indexCursor++] = c; indices[indexCursor++] = b;
-        indices[indexCursor++] = d; indices[indexCursor++] = c;
-      }
-      yield;
-    }
-    // skirt quads (both windings; backface culling drops the wrong one)
-    const skirtEdge = (offset, count, gridIdx) => {
-      for (let s = 0; s < count - 1; s++) {
-        const g0 = gridIdx(s), g1 = gridIdx(s + 1);
-        const s0 = gridVerts + offset + s, s1 = gridVerts + offset + s + 1;
-        indices[indexCursor++] = g0; indices[indexCursor++] = g1;
-        indices[indexCursor++] = s0; indices[indexCursor++] = s0;
-        indices[indexCursor++] = g1; indices[indexCursor++] = s1;
-        indices[indexCursor++] = g0; indices[indexCursor++] = s0;
-        indices[indexCursor++] = g1; indices[indexCursor++] = g1;
-        indices[indexCursor++] = s0; indices[indexCursor++] = s1;
-      }
-    };
-    for (let edgeOffset = 0; edgeOffset < skirtEdgeIds.length; edgeOffset++) {
-      const edgeId = skirtEdgeIds[edgeOffset];
-      const offset = edgeOffset * (N + 1);
-      if (edgeId === 0) skirtEdge(offset, N + 1, (s) => s);
-      else if (edgeId === 1) skirtEdge(offset, N + 1, (s) => N * (N + 1) + s);
-      else if (edgeId === 2) skirtEdge(offset, N + 1, (s) => s * (N + 1));
-      else skirtEdge(offset, N + 1, (s) => s * (N + 1) + N);
-    }
+    const topology = yield* gridTopology(N, skirtEdgeIds);
 
     // store vertices relative to the chunk's own center: on 100 km planets
     // the f32 GPU subtraction (planet offset + huge local vertex) would
@@ -1682,7 +1732,11 @@ export class ChunkedLOD {
       const waterCellMetres = (Math.PI / 2) * p.R / (N * 2 ** node.level);
       geo.setAttribute('aWaterCell', new THREE.BufferAttribute(new Float32Array(total).fill(waterCellMetres), 1));
     }
-    geo.setIndex(new THREE.BufferAttribute(indices, 1));
+    // Three owns its wrapper per geometry (WebGL disposes it with the VAO).
+    // The native renderer can share the immutable index across all tiles.
+    geo.setIndex(new THREE.BufferAttribute(topology.array, 1));
+    geo.index.gridTopology = topology;
+    geo.isStreamedGrid = true;
     geo.computeBoundingSphere();
     // Bound morph displacement by the chunk's actual parent-delta envelope
     // rather than full-planet hAmp (~8.6 km), which bloated every local ground
@@ -1732,8 +1786,10 @@ export class ChunkedLOD {
   }
 
   dispose() {
+    this.boundaries?.clear();
     for (const root of this.roots) {
       root.dead = true;
+      releaseBuild(root);
       if (root.children) this.disposeChildren(root);
       if (root.mesh) {
         this.planet.group.remove(root.mesh);
@@ -1782,6 +1838,7 @@ export class ChunkedLOD {
       maxLevel: this.planet.maxLevel,
       activeMorphs,
       pending: pendingChunks(this),
+      prefetched: this.sampleHits,
       levels,
       visibleLevels,
     };

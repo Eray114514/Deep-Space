@@ -65,6 +65,37 @@ try {
   assert.ok(flushChunkQueue(Infinity)>0);assert.equal(pendingChunks(lod),0);
 } finally {lod.dispose();terrain.terrainMaterial.dispose();}
 
+// Suspend a root mid-build, traverse it again, then evict its entire world
+// while another world's roots live in the same queue.
+const deferred = () => new ChunkedLOD({ ...terrain, deferRoots: true, group: new THREE.Group(),
+  terrainMaterial: new THREE.MeshBasicMaterial() });
+const first = deferred(), second = deferred();
+try {
+  let suspended;
+  first.buildPriority = -10000;
+  first.beyondHorizon = () => false;
+  first.stepBuildJob = job => { suspended = job.node; return false; };
+  assert.equal(flushChunkQueue(Infinity), 0);
+  assert.ok(suspended);
+  for (let frame = 0; frame < 5; frame++) first.process(suspended);
+  assert.equal(pendingChunks(first), 6);
+  assert.equal(pendingChunks(), 12);
+  assert.equal(pendingChunks({ countChunks: () => 0 }), 0);
+  first.dispose();
+  assert.equal(pendingChunks(first), 0);
+  assert.equal(pendingChunks(), 6);
+  second.buildNodeMesh(second.roots[1]);
+  assert.equal(pendingChunks(second), 5);
+  assert.equal(flushChunkQueue(Infinity), 5);
+  assert.equal(second.planet.group.children.length, 6);
+  assert.equal(pendingChunks(), 0);
+} finally {
+  for (const tree of [first, second]) {
+    tree.dispose();
+    tree.planet.terrainMaterial.dispose();
+  }
+}
+
 // The former 2x2 render drew every world mesh and native full-size shadows.
 // Only the representative group can enter this scene; clone shadow maps and
 // cleanup must never own, move or dispose production resources.

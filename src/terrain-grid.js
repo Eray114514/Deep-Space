@@ -1,0 +1,31 @@
+// Shared by the main builder and module workers. Keep the arithmetic order
+// of Vector3.normalize so every sample agrees with the collision field.
+export const cubeFaces = [
+  (u, v, out) => out.set(1, v, -u),
+  (u, v, out) => out.set(-1, v, u),
+  (u, v, out) => out.set(u, 1, -v),
+  (u, v, out) => out.set(u, -1, v),
+  (u, v, out) => out.set(u, v, 1),
+  (u, v, out) => out.set(-u, v, -1),
+];
+
+export function sampleGrid(field, { face, u0, v0, u1, v1, cells, frequency, depth }) {
+  const project = cubeFaces[face];
+  const dir = { x: 0, y: 0, z: 0, set(x, y, z) {
+    const inv = 1 / Math.sqrt(x * x + y * y + z * z);
+    this.x = x * inv;
+    this.y = y * inv;
+    this.z = z * inv;
+  } };
+  const out = new Float64Array((cells + 1) ** 2);
+  let index = 0;
+  for (let j = 0; j <= cells; j++) {
+    const v = v0 + (v1 - v0) * (j / cells);
+    for (let i = 0; i <= cells; i++) {
+      project(u0 + (u1 - u0) * (i / cells), v, dir);
+      const height = field.height(dir, frequency);
+      out[index++] = depth ? field.seaLevel - height : height;
+    }
+  }
+  return out;
+}
