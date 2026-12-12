@@ -688,12 +688,12 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             // exposures keep the bands local to the outcrop.
             float exposed = uEarthLike * smoothstep(0.095, 0.34, slope);
             if (exposed > 0.001) {
-              float bedding = hgt + 95.0 * mA + 37.0 * mB;
-              float seam = terrainField(vec3(bedding * 0.021, mA * 1.4, 11.7));
+              float bedding = hgt + dot(vLocalPos, vec3(0.13, -0.07, 0.09)) + 165.0 * mA + 68.0 * mB;
+              float seam = terrainField(vec3(bedding * 0.014, mA * 3.4, 11.7 + mB * 2.8));
               float layers = smoothstep(0.29, 0.7, seam) - 0.5;
               layers *= 1.0 - smoothstep(12.0, 70.0, pixelMetres);
               vec3 shale = mix(vec3(0.64, 0.70, 0.74), vec3(1.16, 1.09, 0.97), mC);
-              base *= mix(vec3(1.0), shale * (0.92 + 0.52 * layers), exposed);
+              base *= mix(vec3(1.0), shale * (0.87 + 0.36 * layers), exposed);
             }
           }
           // Sheltered, low-gradient shores collect pale sand. Rock projects
@@ -846,6 +846,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             float elevation = (hgt - sl) / uSnowBand;
             float aerial = smoothstep(2200.0, 10000.0, viewDist);
             float sw = cap;
+            float scarp = slope;
             // The ground drifts match Planet.snowWeightAt. Thresholding their
             // 1.3 km lattice from above breaks even a continuous ridge into squares.
             if (aerial < 1.0 && elevation > -1.85) {
@@ -870,16 +871,25 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
               float crest = fold + branch * 0.51 + fine * 0.19;
               float ridge = 0.235 - sqrt(crest * crest + 0.0064 * (1.0 - coarse));
               float relief = ridge * 1.55 * (1.0 - smoothstep(350.0, 1500.0, pixelMetres));
-              float height = elevation + relief;
-              float cover = smoothstep(-0.21, 0.83, height);
+              // Keep snow in gullies and expose the same ribs as the WebGPU terrain.
+              float alpineK = uEarthLike * (1.0 - cap) * smoothstep(-1.6, -0.5, elevation)
+                * (1.0 - smoothstep(50.0, 190.0, pixelMetres));
+              float cuts = 0.0;
+              if (alpineK > 0.001) {
+                float seams = terrainField(q * 0.0084 + vec3(fine, branch, fine) * 1.65) - 0.5;
+                cuts = (branch * 0.46 + fine * 0.86 + seams * 0.55) * alpineK;
+                scarp += aerial * (0.052 * alpineK + cuts * 0.29);
+              }
+              float height = elevation + relief - cuts * 0.78;
+              float cover = smoothstep(-0.15, 0.65, height);
               sw = mix(sw, max(cap, cover), aerial);
               // Let the snow thin over exposed rock before the green foothills.
               float alpine = aerial * (1.0 - cap) * smoothstep(-1.45, -0.28, height);
-              vec3 rock = uRockC * vec3(0.84, 0.91, 1.02) * (0.82 + relief * 0.55);
-              diffuseColor.rgb = mix(diffuseColor.rgb, rock, alpine * 0.85);
-              gAlpineRelief = alpine * relief * min(uSnowBand, mix(130.0, 480.0, coarse));
+              vec3 rock = uRockC * vec3(0.74, 0.83, 0.96) * (0.74 + relief * 0.52 + cuts * 0.44);
+              diffuseColor.rgb = mix(diffuseColor.rgb, rock, alpine * (0.85 - 0.18 * alpineK));
+              gAlpineRelief = alpine * (relief * min(uSnowBand, mix(130.0, 480.0, coarse)) + cuts * 29.0);
             }
-            sw *= 1.0 - smoothstep(0.2, 0.42, slope) * 0.9;
+            sw *= 1.0 - smoothstep(0.2, 0.42, scarp) * 0.96;
             diffuseColor.rgb = mix(diffuseColor.rgb, uSnowColor, sw);
             gSnowW = sw;
           }
@@ -972,7 +982,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
         }`);
     installSurfaceAtmosphere(material, planet, shader);
   };
-  material.customProgramCacheKey = () => 'terrain-layered-pbr-v27-bedding-' + hasSurfaceCloudMedium(planet);
+  material.customProgramCacheKey = () => 'terrain-layered-pbr-v28-alpine-' + hasSurfaceCloudMedium(planet);
   return prepareSurfaceAtmosphere(material, planet);
 }
 
