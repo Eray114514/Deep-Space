@@ -76,7 +76,19 @@ export function swardScale(d,base,s,t,own) {
   return depth<0.5 ? {height:0.42+1.16*depth,width:1.24-0.48*depth} : {height:1+2.9*(depth-0.5),width:1+0.7*(depth-0.5)};
 }
 
+function compareCells(a,b) {
+  return a.distance-b.distance || a.face-b.face || a.y-b.y || a.x-b.x;
+}
+
 export function discover(up,planet,size,radius,ordered=true) {
+  return scanCells(up,planet,size,radius,ordered,false).next().value;
+}
+
+// Only a moving wood has both thousands of cells and a resident field to
+// draw while we scan. Sort its concentric rings independently so even the
+// last step fits the frame budget. Each ring retains the usual tie breaks.
+function* scanCells(up,planet,size,radius,ordered,sliced) {
+  const rings=sliced ? [] : null;
   const n = Math.ceil(planet.R * Math.PI / (2*size));
   const reach = (radius+size*1.5)/planet.R;
   const cells = [];
@@ -88,15 +100,30 @@ export function discover(up,planet,size,radius,ordered=true) {
     // On the cube the angle of either projected coordinate changes by at
     // most arc length / its shortest projected radius.
     const span=Math.ceil(reach*n/(2*quarter*Math.max(0.15,major-reach)))+2;
+    const x0=Math.max(0,Math.floor(cx)-span), x1=Math.min(n,Math.ceil(cx)+span);
+    if (x1<=x0) continue;
+    const u=(axis+1)%3, v=(axis+2)%3;
+    const columns=new Float64Array(x1-x0);
+    for (let x=x0;x<x1;x++) columns[x-x0]=Math.tan((2*(x+0.5)/n-1)*quarter);
     for (let y=Math.max(0,Math.floor(cy)-span);y<Math.min(n,Math.ceil(cy)+span);y++) {
-      for (let x=Math.max(0,Math.floor(cx)-span);x<Math.min(n,Math.ceil(cx)+span);x++) {
-        direction(face,x+0.5,y+0.5,n,dir);
+      const row=Math.tan((2*(y+0.5)/n-1)*quarter);
+      for (let x=x0;x<x1;x++) {
+        dir.setComponent(axis,face&1 ? -1 : 1).setComponent(u,columns[x-x0]).setComponent(v,row).normalize();
         const distance=dir.distanceTo(up)*planet.R;
-        if (distance <= radius+size) cells.push({face,x,y,n,distance,key:face+'/'+x+'/'+y});
+        if (distance>radius+size) continue;
+        const list=sliced ? (rings[Math.floor(distance/size)]??=[]) : cells;
+        list.push({face,x,y,n,distance,key:face+'/'+x+'/'+y});
       }
+      if (sliced && (y&7)===7) yield;
     }
   }
-  if (ordered) cells.sort((a,b)=>a.distance-b.distance || a.face-b.face || a.y-b.y || a.x-b.x);
+  if (sliced) {
+    for (const ring of rings) {
+      if (!ring) continue;
+      cells.push(...ring.sort(compareCells));
+      yield;
+    }
+  } else if (ordered) cells.sort(compareCells);
   return cells;
 }
 
@@ -157,12 +184,22 @@ export class SurfaceCells {
     // it whenever the ship outran it left a fast flight with no grass at all.
     if (ground.distanceTo(this.anchor)>margin && (!this.job || this.job.settling)) {
       this.anchor.copy(ground);
-      const plan=discover(ground.clone().normalize(),planet,this.size,this.radius+2*margin);
-      this.job={plan,index:0,cells:[],distances:[],contactCells:0,contactLimit:0,published:0};
+      const up=ground.clone().normalize(), radius=this.radius+2*margin;
+      const scan=this.wood && this.cells.length ? scanCells(up,planet,this.size,radius,true,true) : null;
+      const plan=scan ? null : discover(up,planet,this.size,radius);
+      this.job={scan,plan,index:0,cells:[],distances:[],contactCells:0,contactLimit:0,published:0};
     }
     const job=this.job;
     if (!job || budget<=0) return;
     const deadline=performance.now()+budget;
+    while (job.scan) {
+      const step=job.scan.next();
+      if (step.done) {
+        job.plan=step.value;
+        job.scan=null;
+      }
+      if (performance.now()>=deadline) return;
+    }
     const contactReach=TREE_CONTACT_END+margin*2+this.size;
     if (this.wood && this.rootDensity && typeof Worker!=='undefined') {
       this.prefetch??=new TreePrefetch(this,planet);

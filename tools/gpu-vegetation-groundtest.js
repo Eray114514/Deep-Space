@@ -59,6 +59,24 @@ for (const wood of [false,true]) {
       assert.deepEqual(streamed.nearby(point,500,1,density),field.nearby(point,500,1,density));
     }
     assert.ok(streamed.contact.filter(Boolean).length<field.contact.filter(Boolean).length);
+    // A replacement field may take several frames to plan. Neither a partial
+    // ring nor a second cube face may change the draw order or the old field.
+    const edge=new Vector3(1,-1,1).normalize().multiplyScalar(planet.R);
+    const resident=streamed.cells;
+    streamed.lastGround=null;
+    streamed.anchor.copy(edge).multiplyScalar(1-400/planet.R);
+    streamed.update(planet,edge,0);
+    const scan=streamed.job.scan;
+    let next, steps=0;
+    do {
+      next=scan.next();
+      steps++;
+      assert.equal(streamed.cells,resident);
+    } while (!next.done);
+    assert.ok(steps>2);
+    const expected=discover(streamed.anchor.clone().normalize(),planet,streamed.size,field.radius+560);
+    assert.equal(new Set(expected.map(c=>c.face)).size,3);
+    assert.deepEqual(next.value,expected);
     streamed.cache.clear();
     streamed.job={plan,index:0};
     pool.pump(streamed.job,1356);
