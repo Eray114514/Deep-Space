@@ -2,6 +2,10 @@
 // thrust only. Changing modes or power never disposes of kinetic energy.
 export const DRIVE = Object.freeze({
   main: 18, boost: 45, reverse: 8, lateral: 5, lift: 6, brake: 24,
+  // Translation keys select a low manoeuvring speed. Gravity-drive
+  // vectoring can arrest drift faster than the fine jets build it.
+  trimSpeed: 14, trimBrake: 26, vectorBrake: 38, boostVectorBrake: 76,
+  counterBurn: 48, boostCounterBurn: 135,
   normalLimit: 360, boostLimit: 620, cruiseLimit: 1200, spoolTime: 1.2,
 });
 

@@ -6929,7 +6929,7 @@ function updateFrame(rafTs) {
       takeoffEngineBoost=scriptedFlightSpd=0;
       setState('space');
       if (!touchHints && !shipView.isCockpit()) {
-        ui.setHint('<b>W / S</b> 推进与反推 · 松手滑行 · <b>X</b> 制动至停 · <b>G</b> 高速巡航 · 按住 <b>Z</b> 回看天阙港');
+        ui.setHint('<b>W / S</b> 推进与反推 · 松手滑行 · <b>R/C</b> 升降 · <b>A/D</b> 侧移 · <b>X</b> 刹停 · <b>Z</b> 回看');
       }
     }
   } else if (!paused && state === 'landed') {

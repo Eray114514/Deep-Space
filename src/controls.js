@@ -62,16 +62,48 @@ export function stabilizeHorizon(quat, surfaceUp, amount = 1) {
   return Math.abs(error);
 }
 
-// Keep transverse thrust available even at full speed. Normalising just
-// the candidate velocity allows a turn, but never trims an existing overspeed.
 const initialVelocity = new THREE.Vector3();
 const localDrive = new THREE.Vector3();
+const drift = new THREE.Vector3();
+
+// R/C and A/D are independent velocity servos. A released trim key
+// arrests only its own axis. A powered turn also takes out sideslip,
+// whereas turning on the float leaves the world velocity untouched.
+function trimStep(speed, stick, thrust, authority, dt) {
+  const target = stick * DRIVE.trimSpeed;
+  const building = stick && speed * stick >= 0 && Math.abs(speed) < Math.abs(target);
+  const step = (building ? thrust : authority) * dt;
+  if (speed * stick < 0 && Math.abs(speed) < step) {
+    return -speed + stick * thrust * (dt - Math.abs(speed) / authority);
+  }
+  return clamp(target - speed, -step, step);
+}
+
 export function applyFlightThrusters(velocity, quat, forward, right, up, dt,
-  gravity = 1, navigation = 1, limit = Infinity) {
+  gravity = 1, navigation = 1, limit = Infinity, trim = 0) {
+  if (!forward && !right && !up && !trim) return velocity;
+  // Cap the result so turns remain available at full speed. Switching
+  // out of boost alone must not dispose of kinetic energy.
   const cap = Math.max(limit, velocity.length());
-  localDrive.set(right * DRIVE.lateral * navigation, up * DRIVE.lift * navigation,
-    -forward * gravity).applyQuaternion(quat);
-  velocity.addScaledVector(localDrive, dt);
+  drift.copy(velocity).applyQuaternion(_q.copy(quat).invert());
+  const boost = forward >= DRIVE.boost;
+  const authority = boost ? DRIVE.boostVectorBrake : forward ? DRIVE.vectorBrake : DRIVE.trimBrake;
+  const dx = right || forward || (trim & 1)
+    ? trimStep(drift.x, right, DRIVE.lateral, authority, dt * navigation) : 0;
+  const dy = up || forward || (trim & 2)
+    ? trimStep(drift.y, up, DRIVE.lift, authority, dt * navigation) : 0;
+  // Split a reversal at zero. The higher arrest authority must never
+  // spill over into ordinary acceleration, even on a long frame.
+  let dz = -forward * gravity * dt;
+  if (drift.z * forward > 0) {
+    const arrest = boost ? DRIVE.boostCounterBurn : forward > 0 ? DRIVE.counterBurn : DRIVE.brake;
+    const rated = boost ? DRIVE.boost : forward > 0 ? DRIVE.main : DRIVE.reverse;
+    const cancelled = Math.min(Math.abs(drift.z), Math.abs(dz) * arrest / rated);
+    dz += Math.sign(dz) * cancelled * (1 - rated / arrest);
+  }
+  localDrive.set(dx, dy, 0).clampLength(0, authority * dt * navigation);
+  localDrive.z = dz;
+  velocity.add(localDrive.applyQuaternion(quat));
   if (velocity.lengthSq() > cap * cap) velocity.setLength(cap);
   return velocity;
 }
@@ -297,6 +329,7 @@ export class SpaceControls {
     this.charge = 0;
     this.boostLevel = 0;
     this.liftInput = 0;
+    this.trimAxes = 0;
     this.blockedInputs = 0;
   }
 
@@ -310,6 +343,7 @@ export class SpaceControls {
   // A fresh input on any thrust axis immediately hands control back.
   toggleBrake() {
     this.braking = !this.braking && this.nav.vel.lengthSq() > 0;
+    this.trimAxes = 0;
     this.blockedInputs = this.thrustMask();
     this.cruise = false;
     this.charge = 0;
@@ -318,6 +352,7 @@ export class SpaceControls {
   toggleCruise() {
     this.cruise = !this.cruise && this.atmosphereFactor === 0;
     this.braking = false;
+    this.trimAxes = 0;
     this.blockedInputs = this.thrustMask();
     this.charge = 0;
   }
@@ -428,7 +463,7 @@ export class SpaceControls {
     initialVelocity.copy(nav.vel);
     const speed = nav.vel.length();
     // Aerodynamic forces scale continuously from zero at the air boundary.
-    // Only the atmosphere bends a forward flight path toward the nose.
+    // Air still bends an unpowered flight path toward the nose.
     if (air && speed > 0) {
       _f.set(0, 0, -1).applyQuaternion(nav.quat);
       const axial = nav.vel.dot(_f);
@@ -453,7 +488,14 @@ export class SpaceControls {
       const limit = this.cruise ? DRIVE.cruiseLimit : boosting ? DRIVE.boostLimit : DRIVE.normalLimit;
       const forward = boosting ? DRIVE.boost : throttle * (throttle < 0 ? DRIVE.reverse : DRIVE.main);
       applyFlightThrusters(nav.vel, nav.quat, forward, right, up, dt,
-        this.gravityPower, this.navigationPower, limit);
+        this.gravityPower, this.navigationPower, limit, this.trimAxes);
+      if (this.trimAxes || right || up) {
+        drift.copy(nav.vel).applyQuaternion(_q.copy(nav.quat).invert());
+        const trimX = right || ((this.trimAxes & 1) && Math.abs(drift.x) > 1e-6);
+        const trimY = up || ((this.trimAxes & 2) && Math.abs(drift.y) > 1e-6);
+        this.trimAxes = (trimX ? 1 : 0) | (trimY ? 2 : 0);
+        if (!this.trimAxes && nav.vel.lengthSq() < 1e-12) nav.vel.setScalar(0);
+      }
     }
     // Derive presentation from delivered thrust, excluding drag and the
     // terrain cushion. Coasting at a governor should leave the jets cold.
