@@ -13,7 +13,7 @@
 //     lighting windows in the same page, with the terrain and water LODs pinned.
 // Same poses on both backends, adaptive quality locked at stage 0 and the
 // clock frozen. Per pose it records:
-//   - frame interval and main-thread CPU per frame (all rAF callbacks),
+//   - frame interval and wall time in main-thread rAF callbacks (includes stalls),
 //   - an exclusive-time breakdown of the render path (world phases, three's
 //     render, foreground, each post pass; composer passes on WebGL),
 //   - GPU time: WebGPU timestamp queries in a separate window (sum of pass
@@ -94,16 +94,17 @@ function pageInstrumentation() {
   const raf = window.requestAnimationFrame.bind(window);
   const flush = () => {
     if (B.frameTs < 0) return;
-    B.frames.push({ ts: B.frameTs, cpu: B.cpu, id: B.frameId, s: B.sections });
+    B.frames.push({ ts: B.frameTs, start: B.start, end: B.end, cpu: B.cpu, id: B.frameId, s: B.sections });
     if (B.frames.length > 30000) B.frames.splice(0, 10000);
   };
   window.requestAnimationFrame = (cb) => raf((ts) => {
     if (ts !== B.frameTs) {
       flush();
       B.frameTs = ts; B.cpu = 0; B.frameId++; B.sections = null;
+      B.start = performance.now();
     }
     const t0 = performance.now();
-    try { cb(ts); } finally { B.cpu += performance.now() - t0; }
+    try { cb(ts); } finally { B.end = performance.now(); B.cpu += B.end - t0; }
   });
 
   // Exclusive-time section timers (installed later on live objects).
@@ -405,8 +406,37 @@ async function samplePage(ms) {
   for (const k of Object.keys(sections)) sections[k] = +(sections[k] / Math.max(1, frames.length)).toFixed(3);
   const q = (arr, p) => { if (!arr.length) return null; const s = [...arr].sort((a, b) => a - b); return +s[Math.min(s.length - 1, Math.floor(p * s.length))].toFixed(2); };
   const mean = (arr) => arr.length ? +(arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(2) : null;
+  // rAF timestamps are shared by all callbacks. Use actual callback starts
+  // for gaps. Join by submission frame, never by asynchronous readback order.
+  // The clocks overlap: a gap can include browser work or pacing, and the
+  // GPU span includes copies and gaps between passes, not just shader work.
+  const windowStats = (first, last, withGpu) => {
+    const interval = [], callbacks = [], gap = [], passMs = [], span = [], separation = [];
+    for (let i = 1; i < B.frames.length; i++) {
+      const f = B.frames[i - 1], next = B.frames[i];
+      if (f.id < first || next.id > last || next.id !== f.id + 1) continue;
+      if (withGpu) {
+        const g = B.gpuFrames.get(f.id);
+        if (!(g?.sum > 0) || !(g.last >= g.first)) continue;
+        passMs.push(g.sum);
+        span.push((g.last - g.first) / 1e6);
+        const following = B.gpuFrames.get(next.id);
+        if (following?.sum > 0 && following.first >= g.last) separation.push((following.first - g.last) / 1e6);
+      }
+      interval.push(next.start - f.start);
+      callbacks.push(f.cpu);
+      gap.push(next.start - f.end);
+    }
+    if (!interval.length) return null;
+    return { frames: interval.length, intervalMs: mean(interval), callbacksMs: mean(callbacks),
+      betweenCallbacksMs: mean(gap), p95Ms: q(interval, 0.95),
+      ...(withGpu ? { passMs: mean(passMs), gpuSpanMs: mean(span),
+        betweenGpuSpansMs: mean(separation), adjacentPairs: separation.length } : {}) };
+  };
   return {
     frames: frames.length,
+    callbackWindow: windowStats(startId, endId, false),
+    timestampWindow: windowStats(gpuStart, gpuEnd, true),
     // Frames the game actually submitted (rAFs that rendered the world).
     presentedFps: st.averageFps, low1Fps: st.low1Fps,
     rafFps: intervals.length ? +(1000 / mean(intervals)).toFixed(1) : null,
@@ -699,6 +729,10 @@ async function runBackend(backend) {
           }, start);
         }
         entry.walkPower = execSync('nvidia-smi --query-gpu=pstate,power.draw,clocks.gr --format=csv,noheader', {encoding:'utf8'}).trim();
+        const pair = entry.walk.timestampWindow;
+        if (pair) console.log(`${pose} walk ${entry.walk.presentedFps} FPS, instrumented ${pair.frames} frames`
+          + ` interval ${pair.intervalMs} ms, callbacks ${pair.callbacksMs} ms, between ${pair.betweenCallbacksMs} ms`
+          + ` GPU passes ${pair.passMs} ms, span ${pair.gpuSpanMs} ms`);
       }
       entry.gpuUtil = gpuBusy();
       result.poses[pose] = entry;
