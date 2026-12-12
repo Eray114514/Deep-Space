@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import { Vector3, Color, Group, Mesh, BoxGeometry } from 'three';
 import { Planet } from '../src/planet.js';
-import { SurfaceCells } from '../src/vegetation/surface-cells.js';
+import { SurfaceCells, discover } from '../src/vegetation/surface-cells.js';
+import { createTreeProducer } from '../src/vegetation/tree-producer.js';
+import { TreePrefetch } from '../src/vegetation/tree-prefetch.js';
 import { fieldFootprints, excludedRoot } from '../src/vegetation/plant-footprints.js';
 import { canonicalHomeBody } from './canonical-planet-fixture.js';
 
@@ -16,6 +18,10 @@ for (const wood of [false,true]) {
     : new Vector3(853474.9674566303,-197711.81489069137,820468.3361982373)).normalize();
   const point=normal.clone().multiplyScalar(planet.R+planet.height(normal,planet.fullMaxFreq));
   const radius=wood ? 140 : 20;
+  if (wood) {
+    const kinds=[[5,1,1],[1,1,4],[1,3,1],[2,1,2]].map(share=>({share}));
+    planet.flora.trees={kinds,rain:true,entries:kinds.map((_,kind)=>({kind,stages:7,variants:1}))};
+  }
   const field=new SurfaceCells(wood,wood ? 700 : 78);
   // Each visit is a standing one. Two builds a moment apart would otherwise
   // read as a flight, and a field in flight is centred ahead of the camera.
@@ -24,6 +30,48 @@ for (const wood of [false,true]) {
   build(point);
   const first=query();
   assert.ok(first.length>30);
+  if (wood) {
+    // Simulate the worker boundary, including the structured clone of grove
+    // bits in float slots, and compare the resulting draws and exact roots.
+    const streamed=new SurfaceCells(true,field.radius);
+    streamed.rootDensity=1.24;
+    streamed.update(planet,point,0);
+    const plan=discover(point.clone().normalize(),planet,streamed.size,field.radius+560);
+    let sample;
+    const replies=[];
+    const worker={
+      postMessage(message) {
+        const batch=structuredClone(message);
+        if (batch.snapshot) sample=createTreeProducer(batch);
+        else replies.push(structuredClone(sample(batch)));
+      },
+      terminate() { this.closed=true; },
+    };
+    const pool=new TreePrefetch(streamed,planet,()=>worker);
+    pool.pump(streamed.job,1356);
+    assert.ok(replies.length>1);
+    while (replies.length) worker.onmessage({data:replies.shift()});
+    assert.equal(streamed.cache.size,plan.length-8);
+    streamed.update(planet,point,Infinity);
+    fieldFootprints(streamed);
+    assert.deepEqual(streamed.words,field.words);
+    for (const density of [1,streamed.rootDensity]) {
+      assert.deepEqual(streamed.nearby(point,500,1,density),field.nearby(point,500,1,density));
+    }
+    assert.ok(streamed.contact.filter(Boolean).length<field.contact.filter(Boolean).length);
+    streamed.cache.clear();
+    streamed.job={plan,index:0};
+    pool.pump(streamed.job,1356);
+    streamed.job=null;
+    while (replies.length) worker.onmessage({data:replies.shift()});
+    assert.equal(streamed.cache.size,0);
+    streamed.job={plan,index:0};
+    streamed.update(planet,point.clone().negate(),0);
+    assert.notEqual(streamed.job.plan,plan);
+    assert.equal(streamed.cells.length,0);
+    worker.onmessageerror();
+    assert.ok(worker.closed);
+  }
   const errors=first.map(p=>{
     const height=planet.height(p.root.clone().normalize(),planet.fullMaxFreq);
     return Math.abs(p.root.length()-planet.R-height+(wood ? 0.25 : 0));

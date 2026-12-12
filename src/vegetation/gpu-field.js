@@ -163,6 +163,15 @@ export class GpuFarFlora extends FarFlora {
     this.field.lodScale=options.profile.lodScale;
     this.field.variants=options.profile.variants;
     this.density*=options.profile.tree;
+    // The governor changes LOD scale only. This is the upper bound used
+    // by both the GPU placement pass and CPU trunk queries.
+    this.field.rootDensity=this.density;
+  }
+
+  clear() {
+    this.field?.prefetch?.stop();
+    if (this.field) this.field.prefetch=null;
+    super.clear();
   }
 
   speciesForField(planet) { return fieldSpecies(planet,this.field.variants); }
