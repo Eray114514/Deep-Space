@@ -2,14 +2,47 @@ import * as THREE from 'three';
 import { previousValues } from './temporal-inputs.js';
 import { VegetationDepth } from './vegetation-depth.js';
 import { vegetationCull, buildVegetationCull } from './vegetation-cull-wgsl.js';
-import { TREE_LOD } from '../../vegetation/tree-lod.js';
+import { TREE_LOD, treeCylinder } from '../../vegetation/tree-lod.js';
+import { SCAR_CAP } from '../../vegetation/disturbance.js';
 import { GRASS_LOD } from '../../vegetation/grass-lod.js';
 import { coverPhase } from '../../terrain-detail-frame.js';
 
 const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), eye = new THREE.Vector3();
 const limits = { near: [0,85], mid: [85,230], far: [230,850], horizon: [850,4400] };
-const scratch = new Float32Array(52), config = new Uint32Array(scratch.buffer,144,4);
+const scratch = new Float32Array(64), config = new Uint32Array(scratch.buffer,144,4);
 const cover = new THREE.Vector4();
+
+// The placement pass reuses the grass-only coverPhase slot for trees.
+function standingBounds(mesh, uniforms, out) {
+  // Keep the pivot sphere within reach of a landing, not for the entire
+  // forest. Three affected regions fit in the remaining uniform slot.
+  // More simultaneous landings or active downwash use the old bounds.
+  const data = uniforms.uDistData.value;
+  if (data[SCAR_CAP].y > 1e-4) return;
+  let slot = 52;
+  for (let i = 0, n = uniforms.uScarCount.value; i < n; i++) {
+    if (data[i].x <= 1e-4 && data[i].y <= 1e-4 && data[i].z <= 1e-4) continue;
+    const p = uniforms.uDistPos.value[i];
+    const reach = p.w + 46; // maxCheck in the tree fall shader
+    if (slot === out.length) return;
+    p.toArray(out, slot);
+    out[slot + 3] = reach * reach;
+    slot += 4;
+  }
+  const wind = uniforms.uTreeWind.value, size = uniforms.uTreeSize.value;
+  const { center, half, radius } = treeCylinder(mesh.geometry);
+  // Conservative envelope of treeWind: trunk, swinging limbs and flutter.
+  const gust = 0.35 + Math.abs(wind.w), strength = Math.abs(wind.z);
+  const height = Math.max(1, size.x);
+  const t = Math.min(1.25, (center + half) / height);
+  const sway = height * (0.006 + 0.021 * strength) * size.y * (0.88 * gust + 0.36) * t ** 2.2;
+  const limb = 0.015 + 0.075 * strength;
+  const flutter = 0.006 + 0.022 * strength;
+  out[48] = center;
+  out[49] = half + sway * sway / Math.max(1, 2 * t * height) + 0.45 * limb + flutter;
+  out[50] = radius + Math.hypot(wind.x, wind.y) * (sway + limb * gust) + Math.SQRT2 * flutter;
+  out[51] = 1;
+}
 
 export class VegetationVisibility {
   constructor(device, debug) {
@@ -168,7 +201,10 @@ export class VegetationVisibility {
           scratch[44]=source.field.grassBudget??1;
           scratch[45]=kind==='grassWide' ? source.field.inner : 0;
           if (kind==='grassNear') coverPhase(source.field.origin,cover).toArray(scratch,48);
-        } else scratch.set(mesh.userData.stageScale||[1,1,1,1],44);
+        } else {
+          scratch.set(mesh.userData.stageScale||[1,1,1,1],44);
+          if (tree && kind !== 'horizon') standingBounds(mesh, uniforms, scratch);
+        }
       }
       scratch.fill(0,32,36);
       if (temporal) {

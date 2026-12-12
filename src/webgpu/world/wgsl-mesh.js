@@ -159,6 +159,12 @@ struct Object {
 
 const SINGLE_DRAW = [undefined];
 const DOUBLE_DRAW = ['front', 'back']; // WebGLRenderer.renderObject: back faces first
+// The field publishes its tree meshes horizon first. For the opaque
+// camera pass, let the understory and near crowns write depth before
+// shading distant foliage. Preserve explicit priorities and tier batches.
+const TREE_ORDER = { near: 0, mid: 1, far: 2, horizon: 3 };
+const plantRank = item => TREE_ORDER[(item.mesh || item).userData.vegetationKind] ?? -1;
+const plantOrder = (a, b) => a.renderOrder - b.renderOrder || plantRank(a) - plantRank(b);
 const FRAME_BYTES = 176;
 const OBJECT_BYTES = 384;
 const BLEND = {
@@ -1309,7 +1315,8 @@ export class WgslWorldRenderer {
   #drawItems(items,scene,camera,target,phase,clipDepth,temporal,plants,presorted = false) {
     if (phase === 'transparent') {
       if (!presorted) this.#sortTransparent(items, camera);
-    } else items.sort((a, b) => a.renderOrder - b.renderOrder);
+    } else if (plants) items.sort(plantOrder);
+    else items.sort((a, b) => a.renderOrder - b.renderOrder);
 
     const colorTexture = this.gpuTexture(target.texture);
     const msaa = this.renderer.backend.get(target.texture).msaaTexture;

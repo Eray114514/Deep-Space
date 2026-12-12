@@ -19,33 +19,36 @@ const _walkUp=new THREE.Vector3();
 const _walkFoot=new THREE.Vector3();
 const _segDir=new THREE.Vector3();
 const _segClosest=new THREE.Vector3();
-// how far the cells a level of trees draws from can lie: its far edge, for the tallest tree and the longest lens
-const treeReach=metres=>metres*TREE_LOD.max*1.15+40;
 const easeScale=(value,target)=>value==null ? target : value+Math.max(-0.006,Math.min(0.006,target-value));
-const reach={near:treeReach(85),mid:treeReach(230),far:treeReach(TREE_LOD.handover),horizon:Infinity,
+const reach={horizon:Infinity,
   grassNear:grassReach(GRASS_LOD.near),grassMid:grassReach(GRASS_LOD.mid),grassFar:Infinity,grassWide:Infinity,shrub:Infinity};
 const white=new THREE.Color(1,1,1);
 
 function publish(field,mesh,camera,kind,density,index=0) {
   const tier=mesh.userData.vegetationKind;
   const stride=kind===2 && !field.shrub ? 1 : field.stride;
-  const cells=field.prefix(reach[tier],camera);
+  const rain = (index & 15) >= RAIN_KIND;
+  let range = reach[tier];
+  if (kind === 1 && tier !== 'horizon') {
+    // Bound the *dispatch* with the tallest possible individual of
+    // this species and stage, using the same lens as the GPU. Keep the
+    // full jitter, terrain margin and the cell padding in field.prefix.
+    // A shadow cascade never needs a longer range than the camera.
+    const height = (rain ? RAIN_TREES.scale[1] : 1.2) * (1 + GROVE_GROWTH) * 1.12;
+    const scale = THREE.MathUtils.clamp(mesh.userData.treeHeight * height * (field.treeFocalScale || 1) / TREE_LOD.ref,
+      TREE_LOD.min,TREE_LOD.max);
+    const lod = field.treeLodScale || field.lodScale || 1;
+    range = mesh.userData.lodRange[1] * lod * scale * 1.15;
+  }
+  const cells=field.prefix(kind === 1 ? range + 40 : range,camera);
   const source=mesh.plantField??={field,kind,stride,index};
   source.count=cells*stride*stride; source.density=density;
   // a mesh of rainforest trees has nothing to draw where no cell this near has
   // rainforest in it, nor a temperate one in the heart of a rainforest
   if (kind===1) {
-    const rain = (index & 15) >= RAIN_KIND;
     if ((rain ? field.rainFirst : field.temperateFirst) >= cells) source.count=0;
     else if (tier !== 'horizon') {
-      // Conservative upper envelope of the existing culler, including the
-      // tallest tree, maximum jitter, current zoom and travel since rebase.
-      // The camera range also includes every (shorter) shadow range.
-      const height = (rain ? RAIN_TREES.scale[1] : 1.2) * (1 + GROVE_GROWTH) * 1.12;
-      const scale = THREE.MathUtils.clamp(mesh.userData.treeHeight * height * (field.treeFocalScale || 1) / TREE_LOD.ref,
-        TREE_LOD.min,TREE_LOD.max);
-      const lod = field.treeLodScale || field.lodScale || 1;
-      const extent = camera.distanceTo(field.origin) + mesh.userData.lodRange[1] * lod * scale * 1.15;
+      const extent = camera.distanceTo(field.origin) + range;
       if (!field.hasTreeGroup(index,cells,density,extent)) source.count=0;
     }
   }

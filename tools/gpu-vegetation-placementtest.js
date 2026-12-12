@@ -35,7 +35,7 @@ try {
       const b=device.createBuffer({size:data.byteLength,usage:usage|GPUBufferUsage.COPY_DST});
       device.queue.writeBuffer(b,0,data); return b;
     };
-    const p=new Float32Array(52);
+    const p=new Float32Array(64);
     p[0]=p[5]=p[10]=0.03; p[14]=0.5; p[15]=1; p.set([0.03,0.03,0.03,0],16);
     const lanes=field.stride**2;
     p[23]=2; p.set([0,1e6,1,field.stride,1024,1024,0,0],24); p[35]=64;
@@ -106,6 +106,25 @@ try {
       }
       counts.push(total);
     }
+    // Orthographic cascade with a 20 m tree whose root is outside the
+    // bottom of the view. Moving the root past the *top* instead must
+    // reject the whole tree even though its old root sphere intersects.
+    p[24]=0; p[25]=1e6; p[31]=0; p[23]=24;
+    p.set([1,1,1,1],44);
+    new Uint32Array(p.buffer,144,4).set([lanes,1,1,7<<4]);
+    const all=(await readMatrices()).length;
+    p.set([10,10,3,1],48);
+    p[13]=-1.18;
+    if (!all || (await readMatrices()).length!==all) throw Error('Culled a visible treetop');
+    p[13]=1.18;
+    if ((await readMatrices()).length) throw Error('Kept a tree entirely above the cascade');
+    p.set([1e4,0,0,100],52);
+    if ((await readMatrices()).length) throw Error('A distant landing disabled tree culling');
+    p.set([0,0,0,1e6],56);
+    if ((await readMatrices()).length!==all) throw Error('Lost trees next to a second landing');
+    p.fill(0,48);
+    if ((await readMatrices()).length!==all) throw Error('Lost the fallen-tree fallback sphere');
+    p[13]=0; p[23]=2;
     // Test the empty-draw filter against GPU selections, including a mixed
     // wood, a small density and republishing the same cells with new data.
     const saved=field.data.slice();

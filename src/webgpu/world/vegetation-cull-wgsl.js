@@ -1,5 +1,5 @@
-// A sphere around the planting point includes the entire bent plant. Test
-// its homogeneous clip bounds before the divide, including near-plane cuts.
+// Standing trees use a cylinder. Other plants and trees that can fall
+// keep the sphere around their pivot. Test before the perspective divide.
 import { placementBindings, generatePlant, plantTransform } from './vegetation-placement-wgsl.js';
 import { TREE_LOD } from '../../vegetation/tree-lod.js';
 import { GRASS_LOD } from '../../vegetation/grass-lod.js';
@@ -16,7 +16,7 @@ struct View {
   config: vec4u,
   lod: vec4f,
   stage: vec4f,
-  ${placed ? 'coverPhase: vec4f,' : ''}
+  ${placed ? 'coverPhase: vec4f, scars: array<vec4f, 3>,' : ''}
 }
 ${placed ? GROUND_COVER_WGSL : ''}
 @group(0) @binding(0) var<uniform> u: View;
@@ -94,9 +94,27 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
   }` : ''}
   if (lodDistance < u.range.x*jitter || lodDistance >= u.range.y*jitter) { return; }
-  let c = u.clip*vec4f(root,1.0);
+  var c = u.clip*vec4f(root,1.0);
   let radius = u.eye.w * ${placed ? 'max(width*spread,height)' : 'max(max(length(m[0].xyz),length(m[1].xyz)),length(m[2].xyz))'} + 0.2;
-  let e = u.rowLengths*radius;
+  var e = u.rowLengths*radius;
+  ${placed ? `var standing = tree && u.coverPhase.w > 0.0;
+  if (standing) {
+    for (var k = 0u; k < 3u; k++) {
+      let scar = u.scars[k];
+      if (scar.w == 0.0) { break; }
+      let offset = root - scar.xyz;
+      if (dot(offset, offset) <= scar.w) { standing = false; break; }
+    }
+  }
+  if (standing) {
+    // Project the vertical span and the perpendicular disc separately.
+    // The local azimuth is irrelevant. This works for perspective views
+    // and orthographic shadow cascades before constructing the instance.
+    let axis = u.clip * vec4f(cell.up.xyz, 0.0);
+    let radial = sqrt(max(vec4f(0), u.rowLengths*u.rowLengths - axis*axis));
+    c += axis * (height*u.coverPhase.x);
+    e = abs(axis) * (height*u.coverPhase.y) + radial * (width*spread*u.coverPhase.z) + u.rowLengths*0.2;
+  }` : ''}
   if (any(abs(c.xy) > vec2f(c.w+e.w)+e.xy) || c.z < -e.z || c.z-e.z > c.w+e.w || behind(c,e)) { return; }
   // Upper bound including the perspective denominator. Sub-quarter-pixel
   // detail cannot produce a stable sample in the camera or the cascade.
