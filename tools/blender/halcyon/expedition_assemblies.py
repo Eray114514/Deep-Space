@@ -125,14 +125,21 @@ def field_equipment(k):
         for z in (6.32,8.27):
             for dx in (-.33,.33):
                 k.box('metalDark',(.13,.12,.16),(x+dx,.075,z),bevel=.013)
-        k.box('metalDark',(1.038,.047,2.49),(x,.895,7.3),bevel=.012)
-        for z in (6.20,8.39):
-            k.box('metal',(.98,.063,.047),(x,.995,z),bevel=.009)
+        # A matte work surface with a rolled edge and a replaceable bumper.
+        k.box('metalDark',(1.038,.091,2.49),(x,.917,7.3),bevel=.019,seg=4)
+        k.box('panelGrey',(1.052,.051,2.49),(x,.985,7.3),bevel=.014,seg=5)
+        k.box('rubber',(.024,.037,2.42),(side*1.531,.927,7.3),bevel=.01,seg=4)
+        for z in (6.15,8.45):
+            k.box('metalDark',(.97,.016,.051),(x,1.016,z),bevel=.006)
+            k.box('metal',(.95,.018,.036),(x,1.028,z),bevel=.007,seg=4)
+            for dx in (-.415,.415):
+                k.bolt((x+dx,1.036,z),(0,1,0),.009)
     k.box('rubber',(.54,.026,1.60),(-2.06,1.021,7.225),bevel=.019)
     for i in range(4):
         z=6.69+i*.37
         k.label('S' + str(i+1).zfill(2),.031,(-1.800,1.039,z),(0,0,1),(-1,0,0),'decalLight')
     cx,cy,cz=2.10,1.322,7.27
+    k.box('rubber',(.75,.018,1.59),(cx,1.015,cz),bevel=.007)
     k.box('metalDark',(.77,.105,1.62),(cx,1.069,cz),bevel=.031)
     for dx in (-.285,.285):
         k.rev('metal',[(0,0),(.026,0),(.026,1.44),(0,1.44)],
@@ -183,8 +190,10 @@ def field_equipment(k):
         # A continuous backing closes the reveals between individual liner panels.
         k.box('trim',(.054,2.50,9.46),(side*2.815,1.26,10.14),bevel=.007)
         for h in (1.92,2.06):
-            k.rev('metalDark',[(.038,0),(.057,0),(.057,.085),(.039,.10)],
-                  (side*2.60,h,5.40),(0,0,1),24)
+            k.rev('metalDark',[(.074,0),(.074,.023),(.055,.032),(.055,.085),(.044,.10)],
+                  (side*2.60,h,5.594),(0,0,1),36)
+            k.rev('metal',[(.056,0),(.062,.006),(.062,.027),(.035,.036)],
+                  (side*2.60,h,5.642),(0,0,1),32)
     # Transform the uninterrupted port liner into a replaceable filter bank.
     for z in (7.0,7.73):
         k.box('metalDark',(.14,.64,.64),(-2.62,1.61,z),bevel=.026)
@@ -193,20 +202,10 @@ def field_equipment(k):
             k.box('metal',(.042,.017,.494),(-2.519,1.39+i*.039,z),bevel=.004)
         for dz in (-.26,.26):
             k.box('panelGrey',(.048,.57,.040),(-2.505,1.61,z+dz),bevel=.007)
-    # Feet, edge protectors and cargo rating plates explain how the rack is restrained.
+    # The rack feet seat on the cargo deck, clear of the aisle lights.
     for zz in (9.28,11.40):
         for xx in (-2.60,-1.59):
             k.box('metal',(.16,.054,.18),(xx,.033,zz),bevel=.012)
-    for xx in (-2.07,2.07):
-        for i in range(2):
-            zz=9.8+1.04*i
-            s=1 if xx<0 else -1
-            face=xx+s*.427
-            for y in (.21,.41):
-                k.box('metalDark',(.036,.028,.52),(face,y,zz),bevel=.007)
-            k.box('panelGrey',(.028,.16,.24),(face+s*.018,.32,zz),bevel=.006)
-            k.label('HX  '+str(i+1).zfill(2),.037,(face+s*.034,.32,zz),
-                    (0,0,-s),(0,1,0),'decalLight')
 
 
 def ramp_outer_face(k):

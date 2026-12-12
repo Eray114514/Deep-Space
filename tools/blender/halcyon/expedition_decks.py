@@ -114,7 +114,6 @@ for y in [5.75, 9.4, 13.23]:        # the habitation deck's own frames are in ha
     bar('Frame crown', (-x + 0.57, y, 4.82), (x - 0.57, y, 4.82), 0.17, 0.22, grey)
 group = 'Cabin'
 for x in [-2.03, 2.08]:
-    box('Workbench', (x, 7.3, 2.62), (1.02, 2.46, 0.14), wood)
     for y in [6.5, 9.8, 13.25]:
         box('Service light', (x, y, 4.42), (0.53, 0.18, 0.07), warm)
         bpy.ops.object.light_add(type='POINT', location=(x, y, 4.25))
@@ -125,7 +124,6 @@ for x in [-2.03, 2.08]:
 group = 'Cabin'
 for x in [-2.35, 2.35]:
     box('Bay bulkhead', (x, 5.40, 3.18), (2.86, 0.21, 3.06), grey)
-    box('Recessed service door', (x, 5.54, 3.03), (1.93, 0.12, 2.13), navy, 0.06)
     box('Bay light', (x, 5.63, 4.17), (0.69, 0.08, 0.065), warm)
 box('Pressure lintel', (0, 5.40, 4.22), (2.1, 0.24, 0.37), dark)
 for s in (-1, 1):

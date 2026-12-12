@@ -13,9 +13,8 @@ carriage on two floor tracks.
              separate sewn panels (fluted woven inserts, leather bolsters) laid
              on the same surface, each with its welt and topstitch
   headrest   winged pad on two posts
-  harness    five points into a rotary buckle, left fastened: webbing with
-             thickness, adjusters, sewn ends, guides at the shoulders and an
-             inertia reel behind the shell
+  harness    retracted shoulder belts held in side clips with sewn returns
+             and tilt locks; lap receivers either side of the seat pan
   armrests   flip-up arms on the frame's rear cross tube; the sidestick (node
              `stick`) lives in the right one, a key pad in the left
   back       spine fairing with an access cover, louvres, data plate, loom
@@ -202,17 +201,6 @@ class Bucket(Surface):
                 hi = mid
         return (lo + hi) / 2
 
-    def s_at_z(self, z):
-        """s on the pan at a given station"""
-        lo, hi = self.ks[2], self.ks[5]
-        for _ in range(40):
-            mid = (lo + hi) / 2
-            if self.at(mid)[1] < z:
-                lo = mid
-            else:
-                hi = mid
-        return (lo + hi) / 2
-
 
 class Plane(Surface):
     def __init__(self, o, es, ex, n):
@@ -279,10 +267,6 @@ class Patch:
         lo, hi = self.xlo(s), self.xhi(s)
         return s, (lo + hi) / 2 + p / self.A * (hi - lo) / 2
 
-    def inv(self, s, x):
-        lo, hi = self.xlo(s), self.xhi(s)
-        return (x - (lo + hi) / 2) / max((hi - lo) / 2, 1e-6) * self.A, s - self.sm
-
 
 def _axis(half, e, interior, r=0.0, extra=()):
     """Sample positions across a pad: the boxing, the roll of depth e, then the
@@ -322,13 +306,6 @@ class Pad:
             h -= self.puff * crease * _ss(0.0, 0.035, half - abs(c))
         return h
 
-    def top(self, s, x):
-        """height of the upholstery over the base at a surface point, or None off the pad"""
-        p, q = self.patch.inv(s, x)
-        if abs(p) > self.patch.A or abs(q) > self.patch.B or self.patch.dist(p, q) < 0:
-            return None
-        return self.height(p, q)
-
     def at(self, p, q, lift=0.0):
         s, x = self.patch.sx(p, q)
         P, N, _, _ = self.patch.surf.frame(s, x)
@@ -346,7 +323,6 @@ class Seat:
         self.k = kit
         self.fixed = False
         self.bucket = Bucket(KEYS)
-        self.pads = []
 
     # ---- kit calls in seat-local coordinates
     def _n(self, name):
@@ -507,13 +483,11 @@ class Seat:
                 faces.append((j * n + i, j * n + i + 1, (j + 1) * n + i + 1, (j + 1) * n + i))
         centre, normal = pad.at(0.0, 0.0)
         self.mesh(key, verts, faces, name, hint=(centre, normal), weld=True, sharp=50, tint=tint)
-        self.pads.append(pad)
         if welt:
             loop = [pad.at(c.x, c.y, 0.0015)[0] for c, _ in pad.contour(0.0005, 0.015)]
             self.tube(welt, loop + [loop[0]], 0.0032, 4, name + '-welt')
         if stitch:
             self.stitches(pad, stitch, 0.0125, name + '-stitch')
-        return pad
 
     def stitches(self, pad, key, inset, name, pitch=0.0105, length=0.0062, width=0.0021):
         quads = []
@@ -531,51 +505,6 @@ class Seat:
             quads.append([a - sd + up * 0.0013, a + sd + up * 0.0013, b + sd + up * 0.0013, b - sd + up * 0.0013])
         centre, normal = pad.at(0.0, pad.patch.B - inset)
         self.marks(key, quads, normal, name)
-
-    def top(self, surf, s, x):
-        """upholstery height over the bare surface"""
-        best = 0.0
-        for pad in self.pads:
-            if pad.patch.surf is surf:
-                h = pad.top(s, x)
-                if h is not None:
-                    best = max(best, h)
-        return best
-
-    def follow(self, surf, a, b, lift=0.0015, h0=None, h1=None, step=0.012):
-        """Webbing pulled snug over the upholstery from surface point a to b
-        (each (s, x)): the upper hull of the cushion heights along the way."""
-        n = max(2, int(math.hypot(b[0] - a[0], b[1] - a[1]) / 0.004))
-        prof = []
-        for i in range(n + 1):
-            t = i / n
-            s, x = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
-            prof.append((t, self.top(surf, s, x) + lift))
-        if h0 is not None:
-            prof[0] = (0.0, h0)
-        if h1 is not None:
-            prof[-1] = (1.0, h1)
-        hull = []
-        for pt in prof:
-            while len(hull) >= 2 and ((hull[-1][0] - hull[-2][0]) * (pt[1] - hull[-2][1])
-                                      - (hull[-1][1] - hull[-2][1]) * (pt[0] - hull[-2][0])) >= 0:
-                hull.pop()
-            hull.append(pt)
-        length = math.hypot(b[0] - a[0], b[1] - a[1])
-        pts, nrm = [], []
-        for (t0, h0_), (t1, h1_) in zip(hull, hull[1:]):
-            m = max(1, int(math.ceil((t1 - t0) * length / step)))
-            for i in range(m):
-                f = i / m
-                pts.append((t0 + (t1 - t0) * f, h0_ + (h1_ - h0_) * f))
-        pts.append(hull[-1])
-        out = []
-        for t, h in pts:
-            s, x = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
-            P, N, _, _ = surf.frame(s, x)
-            out.append(P + N * h)
-            nrm.append(N)
-        return out, nrm
 
     # ------------------------------------------------------------------ deck
     def tracks(self):
@@ -844,12 +773,12 @@ class Seat:
         C = 0.148                                                                        # half width of the woven centre panels
         Bx = 0.157                                                                       # where the leather bolsters start
         y_top = bk.s_at_y(1.135)
-        self.seat_pad = self.pad('fabric', bk, ks[1] + 0.004, ks[6] + 0.020, -C, C, 0.052, 'seat-insert', flutes=0.052,
-                                 puff=0.011, wall=0.014)
-        self.lumbar = self.pad('fabric', bk, ks[8] + 0.010, ks[10] + 0.030, -C, C, 0.060, 'lumbar-insert', flutes=0.050,
-                               puff=0.011, wall=0.014)
-        self.upper = self.pad('fabric', bk, ks[10] + 0.040, y_top, -C, C, 0.046, 'back-insert', flutes=0.050, puff=0.010,
-                              wall=0.014)
+        self.pad('fabric', bk, ks[1] + 0.004, ks[6] + 0.020, -C, C, 0.052, 'seat-insert', flutes=0.052,
+                 puff=0.011, wall=0.014)
+        self.pad('fabric', bk, ks[8] + 0.010, ks[10] + 0.030, -C, C, 0.060, 'lumbar-insert', flutes=0.050,
+                 puff=0.011, wall=0.014)
+        self.pad('fabric', bk, ks[10] + 0.040, y_top, -C, C, 0.046, 'back-insert', flutes=0.050, puff=0.010,
+                 wall=0.014)
         for sx, tag in ((1, 'r'), (-1, 'l')):
             lo, hi = (Bx, edge) if sx > 0 else ((lambda s: -edge(s)), -Bx)
             self.pad('cushion', bk, ks[2] - 0.012, ks[5] + 0.035, lo, hi, 0.044, 'thigh-bolster-' + tag, wall=0.008,
@@ -936,168 +865,66 @@ class Seat:
         self.box('rubber', (width + 0.002, 0.0052, 0.011), tail[-1] + n * 0.0012, bevel=0.002, rot=R, name='tail-tab')
 
     def harness(self):
-        bk, pad = self.bucket, self.seat_pad
-        s_b = bk.s_at_z(0.045)
-        Pb, Nb, Tb, Xb = bk.frame(s_b, 0.0)
-        Pb = Pb + Nb * self.top(bk, s_b, 0.0)
-        Xb = Tb.cross(Nb).normalized()
-        if Xb.x < 0:
-            Xb = -Xb
-        # rotary buckle on its comfort pad
-        self.rev('cushion', [(0.0, -0.004), (0.054, -0.004), (0.058, 0.001), (0.055, 0.007), (0.0, 0.008)], Pb, Nb, 24, 'buckle-pad')
-        self.rev('metalDark', [(0.034, 0.007), (0.040, 0.010), (0.040, 0.023), (0.036, 0.028), (0.0, 0.028)], Pb, Nb, 28, 'buckle-body')
-        self.rev('metal', [(0.0405, 0.0135), (0.0415, 0.0145), (0.0415, 0.0195), (0.0405, 0.0205)], Pb, Nb, 28, 'buckle-band')
-        self.knob('metal', Pb + Nb * 0.028, Nb, 0.025, 0.0085, 12)
-        self.rev('accent', [(0.0, 0.0365), (0.012, 0.0365), (0.011, 0.0385), (0.0, 0.039)], Pb, Nb, 14, 'buckle-release')
-        self.box('metal', (0.050, 0.0045, 0.010), Pb + Nb * 0.0385, bevel=0.002, rot=_basis(Xb, Nb, Tb), name='buckle-bar')
-
-        def link(direction):
-            """tongue into the buckle and the slotted link the webbing is sewn through"""
-            d = Vector(direction).normalized()
-            sd = d.cross(Nb).normalized()
-            R = _basis(sd, Nb, d)
-            self.box('chrome', (0.030, 0.0032, 0.046), Pb + Nb * 0.0165 + d * 0.050, bevel=0.0012, rot=R, name='buckle-tongue')
-            self.box('metal', (0.060, 0.0050, 0.0085), Pb + Nb * 0.0165 + d * 0.074, bevel=0.002, rot=R, name='link-bar')
-            self.box('metal', (0.060, 0.0050, 0.0085), Pb + Nb * 0.0165 + d * 0.094, bevel=0.002, rot=R, name='link-bar')
-            for ds in (-1, 1):
-                self.box('metal', (0.0075, 0.0050, 0.0285), Pb + Nb * 0.0165 + d * 0.084 + sd * ds * 0.0262, bevel=0.002, rot=R,
-                         name='link-cheek')
-            return Pb + Nb * 0.0195 + d * 0.084
-
-        # ---- crotch strap up through its escutcheon in the seat panel
-        end = link(-Tb)
-        s_c = s_b - 0.215
-        pts, nrm = self.follow(bk, (s_c, 0.0), (s_b - 0.090, 0.0), h1=self.top(bk, s_b - 0.090, 0.0) + 0.014)
-        pts[-1] = end - Nb * 0.0012
-        P0, N0, T0, _ = bk.frame(s_c, 0.0)
-        h_c = self.top(bk, s_c, 0.0)
-        pts = [P0 + N0 * (h_c - 0.012)] + pts
-        nrm = [N0] + nrm
-        self.ribbon('fabricOrange', pts, nrm, 0.046, 0.0026, 'crotch-strap', side=Xb)
-        Rc = _basis(Xb, N0, T0)
-        for dz in (-0.0075, 0.0075):
-            self.box('metalDark', (0.072, 0.007, 0.0065), P0 + N0 * (h_c + 0.0005) + T0 * dz, bevel=0.0025, rot=Rc, name='strap-escutcheon')
-        for ds in (-1, 1):
-            self.box('metalDark', (0.0085, 0.007, 0.0215), P0 + N0 * (h_c + 0.0005) + Xb * ds * 0.032, bevel=0.0025, rot=Rc,
-                     name='strap-escutcheon')
-        self.strap_end(end - Nb * 0.001, -Tb * 0.96 - Nb * 0.28, Nb, 0.046)
-
+        """Empty, ingress-ready seat. The forward face of each side clip is
+        aligned with the tensioned webbing, clear of the bolster piping."""
+        X = Vector((1, 0, 0))
         for sx in (-1, 1):
-            # ---- lap strap: anchor on the wing behind the thigh bolster, over it to the buckle
-            end = link(Xb * sx)
-            s_a, x_a = bk.ks[5] + 0.075, sx * 0.214
-            Pa, Na, Ta, _ = bk.frame(s_a, x_a)
-            samples = []
-            x_e = sx * 0.090
-            n = 44
-            for i in range(1, n):
-                t = i / n
-                s, x = s_a + (s_b - s_a) * t, x_a + (x_e - x_a) * t
-                P, N, _, _ = bk.frame(s, x)
-                samples.append(P + N * (self.top(bk, s, x) + 0.002))
-            start = Pa + Na * 0.016
-            lap, lap_n = self.taut(start, end, samples, Vector((0, 1, 0)))
-            self.ribbon('fabricOrange', lap, lap_n, 0.048, 0.0026, 'lap-strap')
-            self.strap_end(lap[-1], lap[-4] - lap[-1], lap_n[-1])
-            self.strap_end(lap[0], lap[3] - lap[0], lap_n[0])
-            k = max(3, int(len(lap) * 0.52))
-            self.adjuster(lap[k], lap[k - 1] - lap[k + 1], lap_n[k])
-            # anchor: bracket bolted through the shell, swivelling link
-            out = Xb * sx
-            Ra = _basis(Ta, Na, Ta.cross(Na))
-            self.box('metalDark', (0.050, 0.008, 0.046), Pa + Na * 0.004, bevel=0.003, rot=Ra, name='lap-anchor')
-            self.rev('metal', [(0.0, 0.0), (0.012, 0.0), (0.012, 0.007), (0.008, 0.010), (0.0, 0.010)], Pa + Na * 0.008, Na, 6, 'anchor-bolt')
-            d0 = (lap[1] - lap[0]).normalized()
-            sd0 = d0.cross(lap_n[0]).normalized()
-            Rl = _basis(sd0, lap_n[0], d0)
-            for dz in (-0.010, 0.010):
-                self.box('metal', (0.062, 0.005, 0.008), start + d0 * dz, bevel=0.002, rot=Rl, name='anchor-link')
-            for ds in (-1, 1):
-                self.box('metal', (0.007, 0.005, 0.028), start + sd0 * ds * 0.0275, bevel=0.002, rot=Rl, name='anchor-link')
-            self.box('metal', (0.022, 0.006, 0.030), (Pa + Na * 0.010 + start) / 2 - d0 * 0.006, bevel=0.002, rot=Rl, name='anchor-tang')
+            # Anchor under the shoulder cap, running to the latch on the
+            # outboard edge. A straight, taut span over the raised bolsters.
+            top = Vector((sx * 0.183, 1.223, 0.325))
+            foot = Vector((sx * 0.235, 0.801, 0.201))
+            up = (top - foot).normalized()
+            sd = (X - up * up.x).normalized()
+            n = up.cross(sd)
+            rot = _basis(sd, up, -n)
 
-            # ---- shoulder strap: out of the guide, down the back, forward to the buckle
-            direction = (Tb * 0.93 + Xb * sx * 0.37).normalized()
-            end = link(direction)
-            s_g, x_g = bk.s_at_y(1.205), sx * 0.086
-            s_l = bk.ks[10] - 0.045                                    # leaves the lumbar panel here
-            x_l = sx * 0.074
-            pts, nrm = self.follow(bk, (s_g, x_g), (s_l, x_l), h0=0.004)
-            Pg, Ng, Tg, _ = bk.frame(s_g, x_g)
-            # the free hang from the lumbar to the buckle: a strap has stiffness, so a cubic
-            a, na = pts[-1], nrm[-1]
-            ta = (pts[-1] - pts[-3]).normalized()
-            reach = (end - a).length
-            c1, c2 = a + ta * reach * 0.42, end + direction * reach * 0.34 + Nb * reach * 0.06
-            side = Vector((1, 0, 0))
-            for i in range(1, 17):
-                t = i / 16
-                p = a * (1 - t) ** 3 + c1 * 3 * t * (1 - t) ** 2 + c2 * 3 * t * t * (1 - t) + end * t ** 3
-                tan = ((c1 - a) * (1 - t) ** 2 + (c2 - c1) * 2 * t * (1 - t) + (end - c2) * t * t).normalized()
-                sd = (side - tan * side.dot(tan)).normalized()
-                n = sd.cross(tan)
-                if n.dot(na * (1 - t) + Nb * t) < 0:
-                    n = -n
-                pts.append(p - n * 0.0013)
-                nrm.append(n)
-            self.ribbon('fabricOrange', pts, nrm, 0.048, 0.0026, 'shoulder-strap')
-            self.strap_end(pts[-1], pts[-3] - pts[-1], nrm[-1])
-            k = next(i for i, p in enumerate(pts) if p.y < 0.985)
-            self.adjuster(pts[k], pts[k - 1] - pts[k + 1], nrm[k])
-            # guide on the shell: escutcheon, roller, the dark of the slot
-            Rg = _basis(Vector((1, 0, 0)), Ng, Tg.cross(Vector((1, 0, 0))).normalized() * -1)
-            Rg = _basis(Vector((1, 0, 0)), Ng, Vector((1, 0, 0)).cross(Ng))
-            up = Rg @ Vector((0, 0, 1))
-            if up.dot(Tg) < 0:
-                Rg = _basis(Vector((-1, 0, 0)), Ng, -up)
-                up = -up
-            self.box('rubber', (0.060, 0.004, 0.020), Pg + Ng * 0.0005, bevel=0.0, rot=Rg, name='guide-slot')
-            for dz in (-0.014, 0.014):
-                self.box('metalDark', (0.084, 0.012, 0.010), Pg + Ng * 0.004 + up * dz, bevel=0.004, rot=Rg, name='guide-frame')
-            for ds in (-1, 1):
-                self.box('metalDark', (0.012, 0.012, 0.038), Pg + Ng * 0.004 + Vector((ds * 0.036, 0, 0)), bevel=0.004, rot=Rg,
-                         name='guide-frame')
-                self.screw(Pg + Ng * 0.010 + Vector((ds * 0.036, 0, 0)) + up * 0.014, Ng, 0.0036)
-                self.screw(Pg + Ng * 0.010 + Vector((ds * 0.036, 0, 0)) - up * 0.014, Ng, 0.0036)
-            self.tube('chrome', [Pg + Ng * 0.0065 + up * 0.0105 + Vector((-0.031, 0, 0)), Pg + Ng * 0.0065 + up * 0.0105 + Vector((0.031, 0, 0))],
-                      0.0042, 8, 'guide-roller')
+            def fitting(key, size, base, dx, dy, depth, label, r=0.002):
+                self.box(key, size, base + sd * dx + up * dy + n * depth,
+                         bevel=r, seg=3, rot=rot, name=label)
 
-    def taut(self, a, b, samples, out_hint, step=0.014):
-        """Webbing pulled tight from a to b over the points in between."""
-        a, b = Vector(a), Vector(b)
-        c = (b - a)
-        L = c.length
-        c.normalize()
-        out = (Vector(out_hint) - c * Vector(out_hint).dot(c)).normalized()
-        pts = [(0.0, 0.0)]
-        for p in samples:
-            t = (p - a).dot(c)
-            if pts[-1][0] + 1e-4 < t < L - 1e-4:
-                pts.append((t, (p - a).dot(out)))
-        pts.append((L, 0.0))
-        hull = []
-        for pt in pts:
-            while len(hull) >= 2 and ((hull[-1][0] - hull[-2][0]) * (pt[1] - hull[-2][1])
-                                      - (hull[-1][1] - hull[-2][1]) * (pt[0] - hull[-2][0])) >= 0:
-                hull.pop()
-            hull.append(pt)
-        # round the lift-off points a little: webbing does not kink
-        dense = []
-        for (t0, h0), (t1, h1) in zip(hull, hull[1:]):
-            m = max(1, int(math.ceil(math.hypot(t1 - t0, h1 - h0) / step)))
-            dense += [(t0 + (t1 - t0) * i / m, h0 + (h1 - h0) * i / m) for i in range(m)]
-        dense.append(hull[-1])
-        for _ in range(2):
-            dense = [dense[0]] + [((dense[i - 1][0] + 2 * dense[i][0] + dense[i + 1][0]) / 4,
-                                   max(dense[i][1], (dense[i - 1][1] + 2 * dense[i][1] + dense[i + 1][1]) / 4))
-                                  for i in range(1, len(dense) - 1)] + [dense[-1]]
-        P = [a + c * t + out * h for t, h in dense]
-        side = c.cross(out)
-        N = []
-        for i in range(len(P)):
-            tan = (P[min(i + 1, len(P) - 1)] - P[max(i - 1, 0)]).normalized()
-            N.append(side.cross(tan).normalized() * (1 if side.cross(tan).dot(out) > 0 else -1))
-        return P, N
+            # A cast ferrule is bolted into the shell above the leather.
+            fitting('panelDark', (0.079, 0.037, 0.087), top, 0, 0.006, -0.0355, 'guide-housing', 0.007)
+            fitting('metal', (0.071, 0.027, 0.007), top, 0, 0.005, 0.009, 'guide-surround', 0.003)
+            fitting('rubber', (0.055, 0.017, 0.004), top, 0, 0.005, 0.012, 'guide-slot')
+            self.tube('chrome', [top + sd * dx + n * 0.014 + up * 0.006 for dx in (-0.026, 0.026)],
+                      0.0035, 16, 'guide-roller')
+            for d in (-1, 1):
+                self.screw(top + sd * (d * 0.031) + n * 0.012, n, 0.003)
+
+            a = top + n * 0.014
+            b = foot + n * 0.014
+            self.ribbon('fabricOrange', [a.lerp(b, i / 24) for i in range(25)],
+                        [n] * 25, 0.048, 0.0026, 'shoulder-strap')
+            self.adjuster(a.lerp(b, 0.40), up, n)
+            self.strap_end(b, up, n)
+
+            # Trimmed webbing tab, steel tongue and a spring clip fixed to
+            # the rim, so the loose hardware doesn't sit under the pilot.
+            fitting('metal', (0.061, 0.007, 0.006), b, 0, 0, 0, 'tab-bar')
+            fitting('metal', (0.061, 0.007, 0.006), b, 0, -0.016, 0, 'tab-bar')
+            for d in (-1, 1):
+                fitting('metal', (0.006, 0.019, 0.006), b, 0.0275 * d, -0.008, 0, 'tab-cheek')
+            fitting('metal', (0.031, 0.027, 0.004), b, 0, -0.030, 0, 'tab-tongue')
+            fitting('metalDark', (0.052, 0.029, 0.021), b, 0, -0.049, -0.0005, 'parking-clip', 0.005)
+            fitting('metalDark', (0.014, 0.027, 0.076), b, sx * 0.022, -0.049, -0.042, 'clip-bracket', 0.004)
+            fitting('metalDark', (0.039, 0.027, 0.015), b, sx * 0.010, -0.049, -0.077, 'clip-clamp', 0.004)
+            fitting('rubber', (0.044, 0.022, 0.005), b, 0, -0.048, 0.010, 'parking-grip')
+            for d in (-1, 0, 1):
+                fitting('metal', (0.027, 0.0016, 0.002), b, 0, -0.048 + d * 0.005, 0.013, 'parking-rib', 0.0007)
+
+            # Retractors sit between the cradle rail and arm upright.
+            x = sx * 0.284
+            self.box('metalDark', (0.034, 0.128, 0.069), (x, 0.470, 0.067),
+                     bevel=0.008, seg=3, name='lap-reel')
+            self.box('rubber', (0.027, 0.012, 0.055), (x, 0.534, 0.067),
+                     bevel=0.005, seg=3, name='lap-slot')
+            self.box('metal', (0.007, 0.023, 0.036), (x, 0.549, 0.067), name='lap-tongue')
+            self.box('panelDark', (0.032, 0.041, 0.058), (x, 0.578, 0.067),
+                     bevel=0.006, seg=3, name='lap-retainer')
+            self.box('paintYellow', (0.021, 0.006, 0.039), (x, 0.599, 0.067),
+                     bevel=0.002, seg=2, name='lap-release')
+            for z in (0.047, 0.087):
+                self.screw((x + sx * 0.017, 0.495, z), X * sx, 0.005)
 
     # ------------------------------------------------------------------ behind the shell
     def back(self):
@@ -1182,8 +1009,8 @@ class Seat:
             self.rev('metalDark', [(0.019, 0.0), (0.019, 0.004), (0.012, 0.008), (0.0095, 0.008)], pt(hy, sx * 0.098, 0.0), aft, 14,
                      'handle-foot')
         self.text('C M D', 0.020, pt(1.078, 0, 0.0325), X, up, 'decalLight', lift=0.0009)
-        # lumbar adjuster on the left wing
-        s = bk.s_at_y(0.72)
+        # Keep the lumbar adjuster below the parked harness clip.
+        s = bk.s_at_y(0.665)
         Pk, Nk, _, _ = bk.frame(s, -bk.width(s) * 0.90)
         self.rev('metalDark', [(0.022, 0.0), (0.022, 0.004), (0.017, 0.007), (0.0, 0.007)], Pk - Nk * SHELL_T, -Nk, 16, 'lumbar-boss')
         self.knob('metal', Pk - Nk * (SHELL_T + 0.007), -Nk, 0.0165, 0.017, 14)

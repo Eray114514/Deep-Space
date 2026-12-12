@@ -935,7 +935,7 @@ export class Ship {
    */
   get interactables() {
     return this._interactables ??= [
-      { id: 'lights', x: -1.1, z: 5.76, reach: 0.85,
+      { id: 'lights', x: -1.14, y: 1.235, z: 5.736, faceZ: 1, reach: 1.55,
         prompt: () => this.cabinNight ? '[F] 恢复舱灯' : '[F] 切换夜间照明',
         act: () => this.toggleCabinLights() },
       ...[[-1,'port'],[1,'stbd']].map(([sign,side]) => ({

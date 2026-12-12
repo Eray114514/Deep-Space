@@ -825,6 +825,15 @@ export class ShipView {
       const d = Math.hypot(dx, dz);
       if (d >= item.reach) continue;
       const dot = d > 1e-4 ? (dx * fx + dz * fz) / d : 1;
+      // The cabin dial faces the field bay. Don't operate it through the
+      // bulkhead, and favour a direct look at it over an adjacent locker.
+      if (item.faceZ) {
+        if (dz * item.faceZ >= 0 || dot < 0.82) continue;
+        const dy = item.y - (SHIP_WALK_EYE_HEIGHT + this.rampFloorY(p.z));
+        const aim = (d * dot * Math.cos(this.walkPitch) + dy * Math.sin(this.walkPitch)) / Math.hypot(d, dy);
+        if (aim > 0.94) return item;
+        if (aim < 0.72) continue;
+      }
       // Distant fixtures (e.g. lockers viewed comfortably from mid-aisle) must lie in front of the gaze.
       if (d > 1.05 && dot < 0.35) continue;
       const score = d - Math.max(0, dot) * 1.15;
