@@ -405,6 +405,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
         float gMeadow = 0.0;
         float gSlopeBreak = 0.0;
         float gPatch = 0.0;
+        vec3 gReliefDrift = vec3(0.0);
         float gShoreWet = 0.0;
         float gSand = 0.0;
         float gSurfaceRoughness = 0.82;
@@ -441,6 +442,14 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
           vec2 c = texture2D(uDetailTex, q.xy).rg;
           vec2 m = a * w.x + b * w.y + c * w.z;
           return ch == 0 ? m.r : m.g;
+        }
+        // Same planet-anchored deformation as the WebGPU terrain pass.
+        vec3 terrainReliefDrift(vec3 p) {
+          vec3 q = p * terrainHeath.w + terrainHeath.xyz;
+          vec2 a = textureLod(uDetailTex, q.yz, 4.0).rg - 0.5;
+          vec2 b = textureLod(uDetailTex, q.zx + vec2(0.35, 0.61), 4.0).rg - 0.5;
+          vec2 c = textureLod(uDetailTex, q.xy + vec2(0.74, 0.23), 4.0).rg - 0.5;
+          return vec3(a.x + b.y, b.x + c.y, c.x + a.y) * 8.5;
         }
         float terrainHash(vec3 p) {
           p = fract(p * 0.1031);
@@ -481,6 +490,8 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
           // discontinuous source fields; those fields are continuous now.
           float vertexFieldFade = 1.0;
           float viewDist = length(vViewPosition);
+          float driftK = 1.0 - smoothstep(9500.0, 24000.0, viewDist);
+          if (driftK > 0.0) gReliefDrift = terrainReliefDrift(terrainDetailPosition()) * driftK;
           // From a full-disk orbit one terrain cell is several kilometres and
           // the mesh cannot carry the coast's bays and islets, so the shore
           // came out as the smooth outline of the coarsest octaves. Roughen
@@ -647,7 +658,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
                 mB * 0.30 + mC * 0.42 + mD * 0.28 + exposure * 0.32);
               // Sample the ground scans in two independent, phase-stable
               // domains (terrainDetailPosition) so nothing swims or tiles.
-              vec3 rel = terrainDetailPosition();
+              vec3 rel = terrainDetailPosition() + gReliefDrift;
               vec3 weights = pow(abs(groundN), vec3(6.0));
               weights /= max(dot(weights, vec3(1.0)), 1e-5);
               vec3 uv = rel * terrainSward.w + terrainSward.xyz;
@@ -673,7 +684,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
                 dryBank * 0.72 + (breaks - 0.85) * 0.55));
               sward *= swardTex * (0.68 + 0.32 * clamp(fibre, 0.4, 1.7))
                 * (0.78 + 0.22 * clamp(breaks, 0.4, 1.6));
-              sward *= 1.0 + resolved * (0.24 * (tuft - 0.5) + 0.70 * shoulder * lit);
+              sward *= 1.0 + resolved * (0.24 * (tuft - 0.5) + 0.53 * shoulder * lit);
               // Steeper rolling hillside shoulders expose stony soil breaks.
               float slopeBreak = smoothstep(0.11, 0.30,
                 slopeAng + (1.0 - breaks) * 0.12 + (dryBank - 0.5) * 0.08);
@@ -769,7 +780,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
           }
           float grainNear = 1.0 - smoothstep(2500.0, 9500.0, viewDist);
           if (grainNear > 0.001) {
-            float grain = (triDetail(terrainDetailPosition(), w, terrainGrain, 0) - 0.5)
+            float grain = (triDetail(terrainDetailPosition() + gReliefDrift, w, terrainGrain, 0) - 0.5)
                         + (triDetail(terrainDetailPosition(), w, terrainGrainFine, 1) - 0.5) * 0.8;
             float strat = texture2D(uDetailTex, vec2(vSurfaceHeight * 0.055, 0.31)).r - 0.5;
             float d = mix(grain, grain * 0.5 + strat * 1.15,
@@ -960,10 +971,11 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             // Mid-altitude turf swells & erosion micro-topography (26..110 m).
             float grainMid = 1.0 - smoothstep(14.0, 110.0, pixelMetresNrm);
             if (grainMid > 0.001) {
-              gx += (triDetail(detailPos + locT * 1.8, wN, terrainGrain, 0)
-                   - triDetail(detailPos - locT * 1.8, wN, terrainGrain, 0)) * 1.35 * grainMid;
-              gy += (triDetail(detailPos + locB * 1.8, wN, terrainGrain, 0)
-                   - triDetail(detailPos - locB * 1.8, wN, terrainGrain, 0)) * 1.35 * grainMid;
+              vec3 reliefPos = detailPos + gReliefDrift;
+              gx += (triDetail(reliefPos + locT * 1.8, wN, terrainGrain, 0)
+                   - triDetail(reliefPos - locT * 1.8, wN, terrainGrain, 0)) * 1.35 * grainMid;
+              gy += (triDetail(reliefPos + locB * 1.8, wN, terrainGrain, 0)
+                   - triDetail(reliefPos - locB * 1.8, wN, terrainGrain, 0)) * 1.35 * grainMid;
             }
             float scanNear = 1.0 - smoothstep(35.0, 420.0, viewDistNrm);
             float swardScanNear = (1.0 - smoothstep(10.0, 65.0, pixelMetresNrm)) * uEarthLike;
@@ -997,7 +1009,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
         }`);
     installSurfaceAtmosphere(material, planet, shader);
   };
-  material.customProgramCacheKey = () => 'terrain-layered-pbr-v29-lowland-' + hasSurfaceCloudMedium(planet);
+  material.customProgramCacheKey = () => 'terrain-layered-pbr-v30-relief-' + hasSurfaceCloudMedium(planet);
   return prepareSurfaceAtmosphere(material, planet);
 }
 

@@ -119,6 +119,17 @@ ${SURFACE_ATMOSPHERE_WGSL}
 ${GROUND_COVER_WGSL}
 
 fn terrainDetailPosition() -> vec3f { return U.uTerrainViewToLocal * -vViewPosition; }
+// Bend the repeated 26 m relief with a slower, independently phased
+// field. Mip 4 filters out sub-5 m wrinkles so the warp stays smooth.
+// Each axis uses both others, including on an axis-aligned plain.
+fn terrainReliefDrift(p: vec3f) -> vec3f {
+  let heath = U.uTerrainDomains[13];
+  let q = p * heath.w + heath.xyz;
+  let a = textureSampleLevel(uDetailTex, uDetailTexSampler, q.yz, 4.0).rg - vec2f(0.5);
+  let b = textureSampleLevel(uDetailTex, uDetailTexSampler, q.zx + vec2f(0.35, 0.61), 4.0).rg - vec2f(0.5);
+  let c = textureSampleLevel(uDetailTex, uDetailTexSampler, q.xy + vec2f(0.74, 0.23), 4.0).rg - vec2f(0.5);
+  return vec3f(a.x + b.y, b.x + c.y, c.x + a.y) * 8.5;
+}
 
 // Layers of the scan arrays (src/terrain-scan-manifest.js).
 const NEAR_TURF: i32 = 0;
@@ -360,6 +371,12 @@ struct VOut {
   let scanChart = terrainDetailPosition() * U.uScanFrame;
   let scanDx = dpdx(scanChart);
   let scanDy = dpdy(scanChart);
+  var reliefDrift = vec3f(0.0);
+  let driftK = 1.0 - smoothstep(9500.0, 24000.0, length(vViewPosition));
+  if (driftK > 0.0) {
+    reliefDrift = terrainReliefDrift(terrainDetailPosition()) * driftK;
+  }
+  let reliefPos = terrainDetailPosition() + reliefDrift;
   {
     // ---- the palette, per-pixel: exact height & slope
     let nd = normalize(vLocalPos);
@@ -367,6 +384,10 @@ struct VOut {
     let slope = 1.0 - clamp(dot(normalize(vLocalNrm), nd), 0.0, 1.0);
     let vertexFieldFade = 1.0;
     let viewDist = length(vViewPosition);
+    var w = pow(abs(normalize(vLocalNrm)), vec3f(4.0));
+    w /= max(w.x + w.y + w.z, 1e-5);
+    // The meadow and the general grain layer use the same triplanar taps.
+    var reliefSample = vec2f(-1.0);
     let coastFar = smoothstep(260000.0, 900000.0, viewDist) * U.uHasSea;
     let shoreBand = 1.0 - smoothstep(0.0, U.uTSpan * 0.03, abs(hgt - U.uT0));
     if (coastFar > 0.001 && shoreBand > 0.0) {
@@ -621,19 +642,17 @@ struct VOut {
         let exposure = -dot(groundN, poleward);
         let dryBank = smoothstep(0.36, 0.72,
           mB * 0.30 + mC * 0.42 + mD * 0.28 + exposure * 0.32);
-        let rel = terrainDetailPosition();
-        var weights = pow(abs(groundN), vec3f(6.0));
-        weights /= max(dot(weights, vec3f(1.0)), 1e-5);
-        let tuft = triDetail(rel, weights, U.uTerrainDomains[5], 0);
+        reliefSample = triChannels(reliefPos, w, U.uTerrainDomains[5]);
+        let tuft = reliefSample.r;
         let sunTangent = U.uCanopySun - nd * dot(nd, U.uCanopySun);
-        let shoulder = tuft - triDetail(rel + sunTangent * 3.2, weights, U.uTerrainDomains[5], 0);
+        let shoulder = tuft - triDetail(reliefPos + sunTangent * 3.2, w, U.uTerrainDomains[5], 0);
         let resolved = 1.0 - smoothstep(2.5, 28.0, pixelMetres);
         let lit = smoothstep(0.01, 0.3, dot(groundN, U.uCanopySun)) * vMat.z;
         let lush = mix(base, U.uMeadowC * vec3f(0.78, 0.94, 0.80), 0.76);
         let drySward = mix(lush, U.uMeadowC * vec3f(1.24, 1.08, 0.68), 0.58);
         var sward = mix(lush, drySward, smoothstep(0.12, 0.95, dryBank * 0.72));
         landDry = clamp(landDry + smoothstep(0.62, 0.98, dryBank) * 0.32 * meadow, 0.0, 1.0);
-        sward *= 1.0 + resolved * (0.24 * (tuft - 0.5) + 0.70 * shoulder * lit);
+        sward *= 1.0 + resolved * (0.24 * (tuft - 0.5) + 0.53 * shoulder * lit);
         let slopeBreak = smoothstep(0.11, 0.30, slopeAng + (dryBank - 0.5) * 0.08);
         gSlopeBreak = slopeBreak * meadow;
         let slopeSoil = mix(U.uRockC * vec3f(0.95, 0.92, 0.86), base * vec3f(0.74, 0.68, 0.56), 0.35);
@@ -653,7 +672,9 @@ struct VOut {
       // to the planet; far away the mips reach that mean and it fades itself.
       let aerialK = U.uAerialReady * smoothstep(18.0, 110.0, viewDist);
       if (aerialK > 0.001 && pixelMetres < 70.0) {
-        let qa = scanChart * U.uScanPhase[2].w + U.uScanPhase[2].xyz;
+        // Move scan colour and its normal together. Preserve the actual
+        // footprint for the mip choice even when the flow bends locally.
+        let qa = (scanChart + (reliefDrift * U.uScanFrame) * 0.65) * U.uScanPhase[2].w + U.uScanPhase[2].xyz;
         let qb = scanChart * U.uScanPhase[3].w + U.uScanPhase[3].xyz;
         let ax = scanDx.xy * U.uScanPhase[2].w;
         let ay = scanDy.xy * U.uScanPhase[2].w;
@@ -738,8 +759,6 @@ struct VOut {
       diffuseColor.rgb, vMat.z), diffuseColor.a);
 
     // ---- micro grain, biome-styled (gated by resolved camera distance)
-    var w = pow(abs(normalize(vLocalNrm)), vec3f(4.0));
-    w /= max(w.x + w.y + w.z, 1e-5);
     if (U.uHasSea > 0.5 && hgt >= U.uT0 && hgt - U.uT0 < 3.6 && viewDist < 4500.0) {
       let shoreDrift = triDetail(terrainDetailPosition(), w, U.uTerrainDomains[3], 1)
         + triDetail(terrainDetailPosition(), w, U.uTerrainDomains[4], 0) - 1.0;
@@ -786,7 +805,10 @@ struct VOut {
     var fineGrain = 0.0;
     let grainNear = 1.0 - smoothstep(2500.0, 9500.0, viewDist);
     if (grainNear > 0.001) {
-      let channels = triChannels(terrainDetailPosition(), w, U.uTerrainDomains[5]);
+      if (reliefSample.r < 0.0) {
+        reliefSample = triChannels(reliefPos, w, U.uTerrainDomains[5]);
+      }
+      let channels = reliefSample;
       patchGrain = channels.g;
       fineGrain = triDetail(terrainDetailPosition(), w, U.uTerrainDomains[6], 1);
       let grain = (channels.r - 0.5) + (fineGrain - 0.5) * 0.8;
@@ -1249,10 +1271,10 @@ struct VOut {
       // Mid-altitude turf swells & erosion micro-topography (26..110 m).
       let grainMid = 1.0 - smoothstep(14.0, 110.0, pixelMetresNrm);
       if (grainMid > 0.001) {
-        gx += (triDetail(detailPos + locT * 1.8, wN, U.uTerrainDomains[5], 0)
-             - triDetail(detailPos - locT * 1.8, wN, U.uTerrainDomains[5], 0)) * 1.35 * grainMid;
-        gy += (triDetail(detailPos + locB * 1.8, wN, U.uTerrainDomains[5], 0)
-             - triDetail(detailPos - locB * 1.8, wN, U.uTerrainDomains[5], 0)) * 1.35 * grainMid;
+        gx += (triDetail(reliefPos + locT * 1.8, wN, U.uTerrainDomains[5], 0)
+             - triDetail(reliefPos - locT * 1.8, wN, U.uTerrainDomains[5], 0)) * 1.35 * grainMid;
+        gy += (triDetail(reliefPos + locB * 1.8, wN, U.uTerrainDomains[5], 0)
+             - triDetail(reliefPos - locB * 1.8, wN, U.uTerrainDomains[5], 0)) * 1.35 * grainMid;
       }
       // Where the ground is scanned, the scan carries the fine relief.
       gx *= 1.0 - gNearK * 0.75;
