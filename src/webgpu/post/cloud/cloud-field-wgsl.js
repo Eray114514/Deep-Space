@@ -213,6 +213,7 @@ var<private> gFootprint: f32 = 0.0;
 var<private> gStepFilter: f32 = 0.0;
 fn noiseLod(period: f32) -> f32 { return log2(max(max(gFootprint, gStepFilter) * 24.0 / period, 1.0)); }
 var<private> gCrown: f32 = 0.0;
+var<private> gHollow: f32 = 0.0;
 var<private> gStrat: f32 = 0.0;
 var<private> gConv: f32 = 0.35;
 var<private> gLclShift: f32 = 0.0;
@@ -261,6 +262,12 @@ fn cloudCeiling(p: vec3f, lift: f32) -> f32 {
   let wide = textureSampleLevel(uNoise, sNoise, cf.qw2 / 78000.0 + 0.5, noiseLod(78000.0)).r;
   let thick = textureSampleLevel(uNoise, sNoise, cf.qw / 165000.0 + 0.37, noiseLod(165000.0)).b;
   return U.uShellBase + lift + gLclShift + (topBase(thick) + towerTop(wide, thick, gConv)) * U.uShellDepth;
+}
+
+// Ease resolved cellular relief back into the parent cloud field as
+// the march intervals grow beyond the width of the individual lobes.
+fn billowWeight(near: f32) -> f32 {
+  return smoothstep(0.63, 0.84, near);
 }
 
 fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
@@ -312,14 +319,39 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let h = hRaw - baseJitter;
   if (h <= 0.0 || h >= 1.0) { return 0.0; }
 
-  var top = topBase(thick) * mix(0.46, 1.0, baseVal * baseVal);
-  top += towerTop(wide, thick, conv) * smoothstep(0.28, 0.68, baseVal);
-  let bump = textureSampleLevel(uNoise, sNoise, cf.qw / 7200.0, noiseLod(7200.0)).g;
+  let deck = topBase(thick);
+  let tower = towerTop(wide, thick, conv);
+  var top = deck * mix(0.46, 1.0, baseVal * baseVal);
+  top += tower * smoothstep(0.28, 0.68, baseVal);
+  // A long ray interval does not imply a wide projected footprint.
+  // Keep the cross-ray structure of a resolved billow, with a gentler
+  // longitudinal prefilter to bound shimmer when the ray skips a lobe.
+  let resolved = billowWeight(near) * (1.0 - smoothstep(115.0, 430.0, gFootprint));
+  let skinFilter = max(gFootprint, mix(1.0, 0.38, resolved) * gStepFilter);
+  let bump = textureSampleLevel(uNoise, sNoise, cf.qw / 7200.0, log2(max(1.0, skinFilter / 300.0))).g;
   // Strong dome & canyon relief across 8km/30km/150km/space so storm fronts show towering turrets and troughs.
   let nearRelief = 0.24 * (1.0 - small) + 0.12 * (1.0 - bump);
   let farRelief = 0.36 * (1.0 - meso) + 0.28 * (1.0 - base) + 0.16 * (1.0 - band);
   top *= 1.0 - mix(nearRelief, farRelief, max(1.0 - fine, mesoFar));
   top *= mix(1.0, 0.62 * mix(0.82, 1.18, meso), strat);
+  // Neighbouring cells share a blanket but don't all reach its ceiling.
+  // Let groups of turrets grow into the unused headroom. The sun and
+  // camera rays use the same field and the same conservative upper bound.
+  let blanket = smoothstep(0.46, 0.82, cov) * (1.0 - 0.54 * strat)
+    * (1.0 - smoothstep(420.0, 2100.0, max(gFootprint, gStepFilter)));
+  let cluster = smoothstep(0.28, 0.79, 0.66 * base + 0.34 * meso);
+  let roll = smoothstep(0.28, 0.78, 0.58 * small + 0.42 * bump);
+  // Preserve the slope between a thin shoulder and a deep column.
+  // Lift the cellular peaks, leaving broad saddles between them.
+  let dome = smoothstep(0.26, 0.94, cluster * (0.25 + 0.75 * roll));
+  let depth = smoothstep(0.12, 0.37, top);
+  top += max(0.0, deck + tower - top) * blanket * dome * depth * 0.70;
+  let billow = smoothstep(0.18, 0.81, bump);
+  let relief = blanket * resolved * (1.0 - smoothstep(125.0, 330.0, skinFilter));
+  let crest = (billow - 0.48) * relief;
+  let trough = (1.0 - smoothstep(0.15, 0.68, small)) * relief;
+  top += clamp((crest * 0.40 - trough * 0.15) * min(top, 0.27), -0.067, max(0.0, deck + tower - top));
+  gHollow = sat((blanket - 0.70 * relief * billow) * (1.0 - dome) + 0.50 * trough);
   top = clamp(top, 0.070, 0.96);
   gCrown = top;
 
@@ -352,7 +384,7 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let wispVis = (1.0 - smoothstep(260.0, 1200.0, filterMax)) * select(0.0, 1.0, lod > 0);
 
   let swirl = vec3f(shape * 0.16, -h * 0.10, wide * 0.16);
-  let det = textureSampleLevel(uDetailNoise, sDetailNoise, cf.qw / 3200.0 + swirl, noiseLod(3200.0));
+  let det = textureSampleLevel(uDetailNoise, sDetailNoise, cf.qw / 3200.0 + swirl, log2(max(1.0, skinFilter * (24.0 / 3200.0))));
   var cotton = det.r * 0.58 + det.g * 0.42;
   var wisp = det.b;
   if (lod > 1 && near > 0.02) {
@@ -380,7 +412,10 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let body = smoothstep(0.0, edgeWidth, bodyExcess)
     * mix(0.50, mix(1.88, 1.25, strat), smoothstep(0.04, 0.65, bodyExcess)) * coreMod;
 
-  var d = veil + max(fringe, body);
+  let outer = relief * smoothstep(0.38, 0.95, h / top);
+  let lobe = smoothstep(0.21, 0.73, det.g);
+  gHollow = mix(gHollow, 1.0 - lobe, outer * 0.48);
+  var d = veil + max(fringe * (1.0 - 0.65 * outer), body) * (1.0 + outer * (lobe * 1.75 - 0.98));
   // Softly feather outer storm shield edges instead of hard cookie-cutter bays.
   let borderTaper = smoothstep(0.02, 0.18, cov) * mix(1.0, smoothstep(0.06, 0.38, cov), mesoFar * 0.65);
   let orbitalSoft = mix(1.0, 0.32 + 0.78 * sat(bodyExcess * 1.15), mesoFar);
