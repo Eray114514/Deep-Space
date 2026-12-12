@@ -52,6 +52,22 @@ async function sample() {
   }
   const lit = await render();
   const slices = structuredClone(world.shadow.stats.cascades);
+  // Compare identical rigid geometry using the original colour vertex shader
+  // and the shared position-only shadow path, then change transforms/ranges.
+  mat.userData.wgslWorld.rigidDepth = true;
+  const redraw = () => {
+    for (const layer of world.shadow.cascades) layer.incomplete = true;
+    return render();
+  };
+  const repeated = await redraw();
+  casters[0].position.y += 4;
+  const moved = await redraw();
+  casters[0].position.y -= 4;
+  casters[0].geometry.setDrawRange(0, 0);
+  const empty = await redraw();
+  casters[0].geometry.setDrawRange(0, Infinity);
+  const restored = await redraw();
+  delete mat.userData.wgslWorld.rigidDepth;
   const ridgeMaterial = portStandardMaterial(new T.MeshStandardMaterial({ color: 0xffffff, side: T.DoubleSide }));
   const bolt = new T.Mesh(new T.BoxGeometry(0.02,0.02,0.02),mat);
   bolt.position.set(0,0.5,2);
@@ -143,6 +159,8 @@ async function sample() {
   const slopeShade = await render(true);
   const slopeMin = Math.min(...slopeLit), slopeMax = Math.max(...slopeLit);
   return { slopeMin, slopeMax, ridgeShade:slopeShade[350],
+    matches: lit.every((v, i) => v === repeated[i] && v === restored[i]),
+    motion: moved[0] - lit[0], removed: empty[0] - lit[0],
     attenuation: bare.map((v,i)=>v-lit[i]), farShadow: bare.at(-1)-lowSun.at(-1), farCasters, slices,
     weapon: gunBare.map((v,i)=>v-gunLit[i]), boltLayers, drift: rebased.distanceTo(saved), redrawn, phase };
 }
@@ -158,6 +176,8 @@ try {
   const result = await page.evaluate(sample);
   console.log(result, errors);
   assert.deepEqual(errors, []);
+  assert.ok(result.matches, 'position-only and full shadow draws match across all cascades');
+  assert.ok(result.motion > 0.1 && result.removed > 0.1, 'shadow follows matrix and draw range changes');
   assert.ok(result.attenuation.slice(0,5).every(v=>v>0.1), 'each split and blend band receives its caster');
   assert.equal(result.attenuation[5], 0);
   assert.ok(result.farShadow > 0.1);

@@ -698,7 +698,7 @@ export function portScatter(material, beforeBind = null) {
     // Grass meshes set castShadow = false themselves; the shrub casts with
     // its customDepthMaterial's deformation and alpha test.
     castShadow: card,
-    ...(card ? { shadowVertex: 'vs_shadow', shadowEntry: 'fs_shadow' } : {}),
+    ...(card ? { shadowVertex: 'vs_shadow', shadowEntry: 'fs_shadow', shadowLocations: [0, 2] } : {}),
     get state() {
       return {
         depthTest: material.depthTest !== false,

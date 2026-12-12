@@ -1513,6 +1513,7 @@ export function portTerrainMaterial(material /* , planet */) {
     phase: 'opaque',
     state: { cullMode: CULL[material.side] ?? 'back' },
     shadowVertex: 'vs_shadow',
+    shadowLocations: [0, 2, 6, 10],
     onCompile(mat, renderer) {
       const shader = runOnBeforeCompile(mat, renderer);
       const uniforms = { ...shader.uniforms };
