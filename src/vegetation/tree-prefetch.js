@@ -24,21 +24,23 @@ export class TreePrefetch {
   }
 
   pump(job, contactReach) {
-    if (!this.worker || !job || job.settling) return;
+    if (!this.worker || !job?.plan || job.settling) return;
+    // Bound cache probes on long runs of resident cells during flight.
+    const end=Math.min(job.plan.length,Math.max(job.ahead || 0, job.index + 8)+2048);
     // Keep the worker busy while the render thread compiles or draws.
     // A single worker answers in order. Never wait for its next result.
     while (this.worker && this.batches.length < 6) {
-      if (!this.enqueue(job, contactReach)) break;
+      if (!this.enqueue(job, contactReach, end)) break;
     }
   }
 
-  enqueue(job, contactReach) {
+  enqueue(job, contactReach, end) {
     const field = this.field;
     // Leave the very first cells to the foreground while the worker starts.
     // Small groups near the eye limit the latency of exact root placement.
     const cells = [];
     let i = Math.max(job.ahead || 0, job.index + 8);
-    while (i < job.plan.length && cells.length < 256) {
+    while (i < end && cells.length < 256) {
       const cell = job.plan[i++];
       const cached = field.cache.get(cell.key);
       if (cached === undefined || (cached && !cached.contact && cell.distance <= contactReach)) cells.push(cell);
