@@ -87,7 +87,7 @@ export class UI {
     window.addEventListener('fold-nav', this._foldNav);
     $('fold-abort').addEventListener('click', this._abortFold);
     this.els.heroStart.addEventListener('click', () => {
-      // The overlay fades while main.js runs the pull-back camera cinematic.
+      if (this.els.hero.classList.contains('hero-leaving')) return;
       this.hideHero();
       this.cb.onStart?.();
       window.dispatchEvent(new CustomEvent('game-user-start'));
@@ -464,6 +464,11 @@ export class UI {
     // its resting place while the menu unfolds under the bar.
     const hero = this.els.hero;
     const card = hero.querySelector('.hero-card');
+    const beginEntrance = () => {
+      hero.classList.remove('hero-entering');
+      clearTimeout(this._heroSettleTimer);
+      this._heroSettleTimer = setTimeout(() => hero.classList.remove('hero-settling', 'hero-over-splash'), 1500);
+    };
     if (from && card) {
       const to = card.getBoundingClientRect();
       card.style.transition = 'none';
@@ -473,13 +478,11 @@ export class UI {
       requestAnimationFrame(() => requestAnimationFrame(() => {
         card.style.transition = '';
         card.style.transform = '';
-        hero.classList.remove('hero-entering');
+        beginEntrance();
       }));
     } else {
-      hero.classList.remove('hero-entering');
+      beginEntrance();
     }
-    clearTimeout(this._heroSettleTimer);
-    this._heroSettleTimer = setTimeout(() => hero.classList.remove('hero-settling', 'hero-over-splash'), 1500);
     // First user gesture — unlock audio so the hero start page has sound.
     this.cb.onEnterHero?.();
     setTimeout(() => {
@@ -519,19 +522,21 @@ export class UI {
     requestAnimationFrame(() => requestAnimationFrame(() => body.classList.remove('hud-cloaked')));
   }
 
-  // Called by main.js when the hero pull-back cinematic finishes — the ship is
-  // in formation, so cockpit chrome can fade in.
+  // Keep the HUD off until the opening camera has yielded to player input.
   revealChrome() { this._revealChrome('hero-active'); }
 
   // Start button: fade the overlay out, then hand off to the cinematic start.
-  // hero-active stays until revealChrome() lifts it at the end of the pull-back
-  // so cockpit chrome stays hidden while the ship slides into formation.
+  // hero-active stays until revealChrome() lifts it at the hand-off.
   hideHero() {
-    this.els.hero.classList.add('hero-leaving');
-    setTimeout(() => {
-      this.els.hero.classList.add('hidden');
-      this.els.hero.classList.remove('hero-faded');
-    }, 580);
+    const hero = this.els.hero;
+    hero.classList.add('hero-leaving');
+    const finish = () => {
+      hero.classList.add('hidden');
+      hero.classList.remove('hero-faded');
+    };
+    const fade = hero.getAnimations().find(animation => animation.transitionProperty === 'opacity');
+    if (fade) fade.finished.then(finish, finish);
+    else finish();
   }
 
   setTimeWarp(show, { label = '', progress = 0, scale = 60 } = {}) {

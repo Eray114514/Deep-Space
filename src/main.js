@@ -7,6 +7,11 @@ import { selectStellarOccluders } from './stellar-occlusion.js';
 
 import * as THREE from 'three';
 import { StarSystem, Universe } from './galaxy.js';
+import { Departure, dockGuidance } from './station/departure.js';
+import { portPulseRange } from './station/contact.js';
+import { StationArrival, TITLE_HOURS } from './station/arrival.js';
+import { A01, DISPATCH } from './station/port.js';
+import { FleetViewer } from './station/fleet.js';
 import { computeBlackHoleBasis } from './black-hole.js';
 import { flushChunkQueue, pendingChunks, setGridCells, lodStats, lodStatsReset, setPxPerRad,
   setTerrainScreenError } from './quadtree.js';
@@ -424,6 +429,7 @@ let weaponPipelinesWarmPending = false;
 let weaponPipelinesWarmed = false;
 let walkGameplayWarmPending = false;
 let heroTransitionActive = false;
+let arrival = null;
 let startupWarmStartedAt = performance.now();
 const STARTUP_WARM_BUDGET_MS = QUALITY_LOW ? 1800 : 24000;
 const STARTUP_SHADER_BUDGET_MS = isSoftwareWebGL(renderer) ? STARTUP_WARM_BUDGET_MS : 24000;
@@ -668,12 +674,26 @@ function prewarmLoadedShipPipelines() {
     // queued job could still be invalidated by resize or a later simulation.
     configureShipForegroundLightingLayers();
     const foreground = ship.foregroundOnly, sunVisible = sunShadow.visible;
+    const parkedProbe = layer === 0 && arrival && renderer.isWebGLRenderer && sceneRadiance.outdoorProbe;
+    const previousEnv = sceneRadiance.outdoorEnvironment || sceneRadiance.spaceEnvironment;
     try {
       if (layer === 0) { ship.setForegroundOnly(false);sunShadow.visible = true; }
+      if (parkedProbe) {
+        // WebGL bakes the PMREM atlas height into the program. The first
+        // parked draw uses the near-planet probe, even high above Rhea.
+        // Compilation can run before the first admitted world frame.
+        const sky = parkedProbe.target?.texture
+          || parkedProbe.update(renderer, environmentState, new THREE.Vector3(0, 1, 0));
+        ship.setExteriorEnvironment(sky);
+      }
       return compileRenderVariant(renderer, ship.group, camera, scene, {
         layer, target: nodePipeline.composer[buffer], shadowLight: layer === 0 ? sunShadow : null, signal,
       });
-    } finally { ship.setForegroundOnly(foreground);sunShadow.visible = sunVisible; }
+    } finally {
+      if (parkedProbe) ship.setExteriorEnvironment(previousEnv);
+      ship.setForegroundOnly(foreground);
+      sunShadow.visible = sunVisible;
+    }
   }, options);
   const prepare = async () => {
     await nodePipeline.prepare(() => {
@@ -1303,6 +1323,7 @@ const nav = {
   vel: new THREE.Vector3(),
 };
 let state = 'space';
+let departure = null;
 let focusPlanet = null;
 let nearest = null;
 let nearestAlt = Infinity;
@@ -1540,6 +1561,89 @@ const ship = new Ship(scene, {
   radiance: sceneRadiance,
 });
 const shipView = new ShipView(ship, camera);
+const dispatchMarker = document.getElementById('dispatch-marker');
+const dispatchPoint = new THREE.Vector3();
+const berthMarker = document.getElementById('berth-marker');
+function updateBerthMarker(port) {
+  berthMarker.hidden = true;
+  if (arrival || state !== 'space' || !port || paused || starMap?.isOpen || pulseBurst || riftRoute || ship.debugHidden) return;
+  dispatchPoint.copy(A01).applyQuaternion(port.group.quaternion).add(port.posUniv).sub(nav.pos);
+  const distance = dispatchPoint.length();
+  if (distance > 140000 || distance < 45) return;
+  // Keep sightseeing clear. On return distinguish the far side of the
+  // station from a direct approach to the pressure lock.
+  if (distance > 2300 && shipView.chaseLookActive()) return;
+  const behind = port.localPoint(nav.pos,_v).z < A01.z-100;
+  dispatchPoint.sub(camera.position).applyQuaternion(_q.copy(camera.quaternion).invert());
+  const facing = -dispatchPoint.z;
+  const projection = camera.projectionMatrix.elements;
+  const x = dispatchPoint.x*projection[0], y = dispatchPoint.y*projection[5];
+  const edge = Math.max(Math.abs(x)/.81,Math.abs(y)/.69);
+  const outside = facing <= edge;
+  if (outside) {
+    // At rest a pilot can find the direction back to the berth without
+    // having to start a turn blind. Avoid a jittery bearing straight aft.
+    if (nav.vel.lengthSq()>300**2 || distance<2300) return;
+    const aft = edge < .035 * distance;
+    dispatchPoint.set(aft ? .81 : x/edge, aft ? 0 : y/edge,0);
+    berthMarker.style.setProperty('--bearing', (aft ? 0 : Math.atan2(-y,x))+'rad');
+  } else dispatchPoint.set(x/facing,y/facing,0);
+  berthMarker.classList.toggle('offscreen',outside);
+  berthMarker.style.left = (dispatchPoint.x + 1) * 50 + '%';
+  berthMarker.style.top = (1 - dispatchPoint.y) * 50 + '%';
+  const label = (behind ? 'A01 背侧  ·  ' : 'A01  ·  ') +
+    (distance < 1000 ? Math.round(distance)+' m' : (distance/1000).toFixed(1)+' km');
+  if (berthMarker.textContent!==label) berthMarker.textContent=label;
+  berthMarker.hidden = false;
+}
+const fleet = new FleetViewer({ ship, onClose() {
+  clearFlightInput();
+  if (!document.hidden && !fleetEscHeld) void requestGameplayPointerLock();
+} });
+
+// Escape also releases the browser's pointer lock. Reacquire only after
+// keyup, so the same physical press cannot dismiss both the dialog and play.
+let fleetEscHeld = false;
+window.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !(fleet.isOpen || fleetEscHeld)) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  fleetEscHeld = true;
+  fleet.close();
+}, true);
+window.addEventListener('keyup', e => {
+  if (e.key !== 'Escape' || !fleetEscHeld) return;
+  fleetEscHeld = false;
+  if (!document.hidden && !paused && !fleet.isOpen && state === 'hangar') void requestGameplayPointerLock();
+}, true);
+window.addEventListener('blur', () => { fleetEscHeld = false; });
+
+function openDispatch() {
+  if (arrival || paused || fleet.isOpen || state !== 'hangar' || !departure.atDispatch()) return;
+  clearFlightInput();
+  stationTouch = null;
+  shipView.touchMove.set(0, 0);
+  departure.velocity.setScalar(0);
+  dispatchMarker.hidden = true;
+  fleet.open();
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+
+function updateDispatchMarker() {
+  dispatchMarker.hidden = true;
+  if (state !== 'hangar' || arrival || paused || departure.eye.z > -188 || departure.atDispatch()) return;
+  // Keep the marker just above the physical bezel, in the station frame.
+  dispatchPoint.copy(DISPATCH).sub(departure.eye);
+  dispatchPoint.y += .55;
+  dispatchPoint.applyQuaternion(departure.port.group.quaternion)
+    .applyQuaternion(_q.copy(camera.quaternion).invert());
+  if (dispatchPoint.z >= 0) return;
+  dispatchPoint.applyMatrix4(camera.projectionMatrix);
+  if (Math.abs(dispatchPoint.x) > .91 || Math.abs(dispatchPoint.y) > .85) return;
+  dispatchMarker.style.left = (dispatchPoint.x + 1) * 50 + '%';
+  dispatchMarker.style.top = (1 - dispatchPoint.y) * 50 + '%';
+  dispatchMarker.hidden = false;
+}
 shipView.onHint = (text) => { if (!paused && !starMap?.isOpen) ui.setHint(text, true); };
 shipView.onStep = () => audio.cabinStep();
 const skydiveCtl = new SkydiveController(renderer.domElement, scene, {
@@ -1854,7 +1958,7 @@ const spaceCtl = new SpaceControls(renderer.domElement, nav, {
 });
 spaceCtl.holdingPosition = () => Boolean(riftRoute && !riftRoute.anchorLocked && !riftRoute.arrived);
 function canUseViewZoom() {
-  return !paused
+  return !paused && !fleet.isOpen
     && !starMap?.isOpen
     && !pendingRoute
     && !document.body.classList.contains('hero-active')
@@ -1862,7 +1966,7 @@ function canUseViewZoom() {
     && state !== 'flyto'
     && state !== 'boarding';
 }
-shipView.canFreeLook = () => !paused && !starMap?.isOpen && (
+shipView.canFreeLook = () => !arrival && !paused && !starMap?.isOpen && (
   state === 'space'
   || (shipView.isCockpit() && (state === 'warp' || state === 'landed' || state === 'takeoff' || state === 'landing'))
 );
@@ -1872,7 +1976,7 @@ spaceCtl.canMouseBoost = () => !shipView.rmbLookActive();
 spaceCtl.steerScale = () => (shipView.isCockpit() ? shipView.fpLookScale() : 1);
 spaceCtl.onWheel = (e) => {
   if (!canUseViewZoom()) return false;
-  const mode = (state === 'walk' || state === 'skydive' || state === 'shipwalk' || shipView.isCockpit())
+  const mode = (state === 'hangar' || state === 'walk' || state === 'skydive' || state === 'shipwalk' || shipView.isCockpit())
     ? 'fp'
     : 'chase';
   return shipView.consumeWheel(e, { mode });
@@ -1925,7 +2029,7 @@ function triggerPulse({ hold = false } = {}) {
   pulseRechargeDelay = DEV_INFINITE_PULSE ? 0 : 1.4 / Math.max(.1, flightPower.thermal);
   audio.pulseCharge?.(0);
   if (!hold) releasePulseCharge();
-  return true;
+  return !!pulseBurst;
 }
 
 // The most charge the remaining fuel can pay for.
@@ -1946,12 +2050,33 @@ function releasePulseCharge() {
   burst.power = scaling.power;
   // The fold goes where the nose points at release, as far as the charge reaches.
   burst.direction.set(0, 0, -1).applyQuaternion(nav.quat).normalize();
-  burst.distance = pulseBurstDistance(spaceCtl.speedScale, nearestAlt, !!nearest) * scaling.distance;
+  const port = universe.system?.homePort;
+  // The precision thruster cap includes empty gaps between structures.
+  // A fold can use that space, subject to the actual forward sweep below.
+  const foldScale = port && nav.pos.distanceToSquared(port.posUniv)<60000**2
+    ? Math.max(260,spaceCtl.speedScale) : spaceCtl.speedScale;
+  const baseDistance = pulseBurstDistance(foldScale, nearestAlt, !!nearest);
+  burst.distance = baseDistance * scaling.distance;
   if (nearest && Number.isFinite(nearestAlt)) {
     // A charged fold never carries the ship deeper than a third of its
     // altitude toward terrain; the swept clearance probe handles the rest.
     const toward = Math.max(0, -burst.direction.dot(_v.copy(nav.pos).sub(nearest.posUniv).normalize()));
     if (toward > 0.05) burst.distance = Math.min(burst.distance, Math.max(80, nearestAlt * 0.33 / toward + 100));
+  }
+  const reach = portPulseRange(port,nav,burst.direction,burst.distance,shipView.isCockpit());
+  if (reach < 30) {
+    audio.pulseCharge?.(-1);
+    cancelPulseBurst();
+    ui.setHint('前方净空不足  ·  调整航向后再试', false);
+    return;
+  }
+  if (reach < burst.distance) {
+    burst.distance = reach;
+    // Keep the tap cost, but only spend charge that actually extended
+    // the jump. Invert the distance curve used by pulseChargeScaling.
+    const spent = Math.pow(Math.max(0,(reach/baseDistance-1)/7),1/1.4);
+    scaling.fuel = pulseChargeScaling(Math.min(spent,charge)).fuel;
+    ui.setHint('前方有结构  ·  脉冲距离缩短至 ' + Math.floor(reach) + ' m', false);
   }
   if (DEV_INFINITE_PULSE) {
     pulseFuel = PULSE_FUEL_MAX;
@@ -2130,9 +2255,29 @@ function applyTransitVisuals(dt = 1 / 60) {
   u.uColorMix.value = ch.colorMix;
 }
 
+document.addEventListener('mousemove',e=>{
+  if (!arrival && !fleet.isOpen && state==='hangar' && !paused && document.pointerLockElement===renderer.domElement) {
+    departure.look(e.movementX,e.movementY);
+  }
+});
+let stationTouch=null;
+renderer.domElement.addEventListener('pointerdown',e=>{
+  if (arrival || state!=='hangar' || e.pointerType!=='touch' || stationTouch) return;
+  stationTouch={id:e.pointerId,x:e.clientX,y:e.clientY};
+  renderer.domElement.setPointerCapture(e.pointerId);
+});
+renderer.domElement.addEventListener('pointermove',e=>{
+  if (state!=='hangar' || paused || stationTouch?.id!==e.pointerId) return;
+  departure.look(e.clientX-stationTouch.x,e.clientY-stationTouch.y);
+  stationTouch.x=e.clientX;
+  stationTouch.y=e.clientY;
+});
+renderer.domElement.addEventListener('lostpointercapture',e=>{
+  if (e.pointerId===stationTouch?.id) stationTouch=null;
+});
 renderer.domElement.addEventListener('pointerdown', () => {
   unlockAudio();
-  if ((state === 'walk' || state === 'skydive' || state === 'shipwalk' || state === 'landed') && !document.pointerLockElement
+  if ((state === 'hangar' || state === 'walk' || state === 'skydive' || state === 'shipwalk' || state === 'landed') && !document.pointerLockElement
     && !window.NMS_NOLOCK && pointerLockInput) {
     renderer.domElement.requestPointerLock();
   }
@@ -2140,8 +2285,10 @@ renderer.domElement.addEventListener('pointerdown', () => {
 
 window.addEventListener('keydown', (e) => {
   unlockAudio();
+  if (arrival || fleet.isOpen) return;
   if (e.code === 'KeyM' || e.code === 'Tab') {
     e.preventDefault();
+    if (departure) return;
     if (starMap?.isOpen) closeStarMap();
     else if (!paused && !['warp', 'landing', 'takeoff', 'flyto', 'skydive'].includes(state)) openStarMap();
     return;
@@ -2187,7 +2334,9 @@ window.addEventListener('keydown', (e) => {
     if (state === 'space') ui.setHint(spaceControlHint(), false);
   }
   if (!e.repeat && e.code === 'KeyF' && !paused) {
-    if (state === 'space' && shipView.isCockpit()) {
+    if (state === 'hangar' && departure.atDispatch()) return openDispatch();
+    if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp();
+    else if (state === 'space' && shipView.isCockpit()) {
       shipView.standUp(nav, { landed: false });
       setState('shipwalk');
     } else if (state === 'landing' && ship.hoverMode === 'high') {
@@ -2207,7 +2356,8 @@ window.addEventListener('keydown', (e) => {
     else nav.vel.set(0, 0, 0);
   }
   if (!e.repeat && e.code === 'KeyE' && !paused) {
-    if (state === 'walk' && isNearExteriorRamp()) shipView.toggleRamp();
+    if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp();
+    else if (state === 'walk' && isNearExteriorRamp()) shipView.toggleRamp();
     else if (state === 'shipwalk' && shipView.walkPos.z > ship.def.dims.rampControlZ) shipView.toggleRamp();
   }
   if (!e.repeat && e.code === 'KeyT' && state === 'walk') recallShip();
@@ -2216,7 +2366,7 @@ window.addEventListener('keydown', (e) => {
     document.body.classList.toggle('hide-hud', photoMode);
   }
   if (e.code === 'KeyB') usePost = !usePost;                           // bloom toggle
-  if (e.code === 'Escape') {
+  if (e.code === 'Escape' && !e.repeat && !e.defaultPrevented) {
     if (pendingRoute && state === 'space') {
       clearPendingRoute();
     } else if (state === 'flyto') {
@@ -2224,7 +2374,7 @@ window.addEventListener('keydown', (e) => {
       setState('space');
     } else if (paused) {
       resumeGame();
-    } else if (!['warp', 'landing', 'takeoff'].includes(state)) {
+    } else if (departure || !['warp', 'landing', 'takeoff'].includes(state)) {
       pauseGame();
     }
   }
@@ -2251,6 +2401,14 @@ const ui = new UI({
     // Pointer Lock must be requested in the original click gesture. Audio
     // was already unlocked when the player entered the hero start page.
     const lockAttempt = requestGameplayPointerLock();
+    if (arrival) {
+      heroTransitionActive = true;
+      clearFlightInput();
+      spaceCtl.enabled = false;
+      arrival.start();
+      await lockAttempt;
+      return;
+    }
     // One-shot cinematic: pull the camera back from the home planet's limb to
     // the full-orbit spawn frame while the ship slides into formation.
     startHeroPullBack(() => {
@@ -2277,12 +2435,14 @@ const ui = new UI({
   onJump: (down) => {
     if (state === 'walk') walkCtl.touchJump = down;
     if (!down || paused) return;
+    if (state === 'hangar' && departure.atDispatch()) return openDispatch();
     if (state === 'skydive') skydiveCtl.deployParachute();
-    if (state === 'landing' && ship.hoverMode === 'high') standAfterHover = true;
+    if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp();
+    else if (state === 'landing' && ship.hoverMode === 'high') standAfterHover = true;
     else if (state === 'shipwalk') shipView.interact(nav);
     else if (state === 'landed' && shipView.seatT >= 1 && shipView.standUp(nav, { landed: true })) setState('shipwalk');
   },
-  onTakeoff: () => boardShip(),
+  onTakeoff: () => departure && state==='landed' ? launchParkedShip() : boardShip(),
   onApplyGraphics: (settings) => {
     writeGraphicsSettings(settings);
     setTimeout(() => location.reload(), 180);
@@ -2578,7 +2738,7 @@ function clearFlightInput() {
 }
 
 function openStarMap() {
-  if (!starMap || starMap.isOpen || paused || riftRoute?.arrived || ['warp', 'landing', 'takeoff', 'flyto', 'skydive'].includes(state)) return;
+  if (departure || !starMap || starMap.isOpen || paused || riftRoute?.arrived || ['warp', 'landing', 'takeoff', 'flyto', 'skydive'].includes(state)) return;
   if (riftRoute) cancelRiftRoute();
   cancelTimeWarp();
   clearFlightInput();
@@ -2628,7 +2788,7 @@ function pauseGame() {
 }
 
 function requestGameplayPointerLock() {
-  if (window.NMS_NOLOCK || !pointerLockInput || !['space', 'walk', 'skydive', 'shipwalk', 'landed'].includes(state)) return Promise.resolve(true);
+  if (window.NMS_NOLOCK || !pointerLockInput || !(departure || ['space', 'walk', 'skydive', 'shipwalk', 'landed'].includes(state))) return Promise.resolve(true);
   if (document.pointerLockElement === renderer.domElement) return Promise.resolve(true);
   if (pointerLockRequest) return pointerLockRequest;
   pausePanel.classList.add('is-acquiring');
@@ -2662,7 +2822,7 @@ function requestGameplayPointerLock() {
 async function resumeGame() {
   if (!paused) return true;
   let locked = await requestGameplayPointerLock();
-  if (locked && !window.NMS_NOLOCK && pointerLockInput && ['space', 'walk', 'skydive', 'shipwalk', 'landed'].includes(state)) {
+  if (locked && !window.NMS_NOLOCK && pointerLockInput && ['space', 'hangar', 'walk', 'skydive', 'shipwalk', 'landed'].includes(state)) {
     // Some Chromium builds briefly report a successful lock and release it in
     // the following rendering task. Keep the game paused until ownership is
     // stable, so cursor-hidden/controller-disabled can never leak to play.
@@ -2740,13 +2900,14 @@ function updateTimeWarp() {
 }
 
 document.addEventListener('pointerlockchange', () => {
+  if (fleet.isOpen || fleetEscHeld) return;
   if (document.pointerLockElement === renderer.domElement && !paused && !starMap?.isOpen) {
-    spaceCtl.enabled = state === 'space';
+    spaceCtl.enabled = state === 'space' && !arrival;
     return;
   }
   if (!window.NMS_NOLOCK && pointerLockInput && !document.pointerLockElement
       && !paused && !starMap?.isOpen && !pendingRoute && !riftRoute
-      && (state === 'space' || state === 'walk' || state === 'skydive' || state === 'shipwalk' || state === 'landed')) {
+      && (departure || state === 'space' || state === 'walk' || state === 'skydive' || state === 'shipwalk' || state === 'landed')) {
     pauseGame();
   }
 });
@@ -2756,11 +2917,11 @@ document.addEventListener('visibilitychange', () => {
     // hidden.  The star map is already an input-gated, audio-paused mode, so
     // closing it and opening the flight pause screen destroys the player's
     // navigation context for no safety benefit.
-    if (starMap?.isOpen) {
+    if (starMap?.isOpen || fleet.isOpen) {
       clearFlightInput();
       return;
     }
-    if (!paused && !['warp', 'landing', 'takeoff'].includes(state)) pauseGame();
+    if (!paused && (departure || !['warp', 'landing', 'takeoff'].includes(state))) pauseGame();
     return;
   }
   if (starMap?.isOpen) requestAnimationFrame(() => starMap.resize());
@@ -2786,7 +2947,7 @@ function wireUniverse(u) {
 }
 
 function spaceControlHint() {
-  if (IS_TOUCH) return '<b>单指</b> 转向 · <b>双指缩放</b> 推进 · <b>M</b> 星图';
+  if (touchHints) return '<b>单指</b> 转向 · <b>双指缩放</b> 推进 · <b>M</b> 星图';
   const rmb = shipView.isCockpit()
     ? '<b>RMB/Z/中键</b> 自由环视 · <b>SHIFT</b> 加力'
     : '<b>RMB/SHIFT</b> 加力 · <b>Z/中键</b> 自由视角';
@@ -2801,12 +2962,14 @@ function setState(s) {
   const prevState = state;
   state = s;
   if (s !== prevState) terrainFollow.reset();
-  const rampCrossing = (s === 'shipwalk' && prevState === 'walk') || (s === 'walk' && prevState === 'shipwalk');
+  const rampCrossing = (s === 'shipwalk' && (prevState === 'walk' || prevState === 'hangar'))
+    || ((s === 'walk' || s === 'hangar') && prevState === 'shipwalk');
   if (!rampCrossing && (s === 'warp' || s === 'flyto' || s === 'boarding'
     || s === 'walk' || prevState === 'walk' || prevState === 'shipwalk')) {
     shipView.resetZoom({ immediate: s === 'warp' || s === 'flyto' });
   }
   document.getElementById('touch-flight-menu').hidden = s !== 'space';
+  ui.els.starMapBtn.classList.toggle('hidden',!!departure);
   if (s !== 'space' && riftRoute && !riftRoute.arrived) cancelRiftRoute();
   document.body.classList.toggle('walking', s === 'walk');
   if (s !== 'space') {
@@ -2818,7 +2981,12 @@ function setState(s) {
   }
   spaceCtl.enabled = s === 'space' && !starMap?.isOpen;
   ui.setCrosshair(s === 'walk' || s === 'space');
-  ui.showTouchUI(IS_TOUCH && ['walk', 'skydive', 'shipwalk', 'landed'].includes(s), s);
+  ui.showTouchUI(IS_TOUCH && ['hangar','walk', 'skydive', 'shipwalk', 'landed'].includes(s), s==='hangar'?'shipwalk':s);
+  if (IS_TOUCH && s==='landed' && departure) ui.els.btnTakeoff.classList.remove('hidden');
+  if (IS_TOUCH && s==='takeoff' && departure && !departure.returning) {
+    ui.showTouchUI(true,'shipwalk');
+    ui.els.btnJump.classList.add('hidden');
+  }
   walkDial?.setActive(s === 'walk');
   if (s === 'walk') dialAcc = 1;
   // Landing, parked cockpit/chase, cabin walk, warp and takeoff all preserve
@@ -2827,7 +2995,7 @@ function setState(s) {
   ui.setCockpitView(shipView.isCockpit());
   if (s === 'walk') ui.setHudMode('walk');
   else if (s === 'skydive') ui.setHudMode('skydive');
-  else if (s === 'shipwalk' || s === 'boarding') ui.setHudMode('shipwalk');
+  else if (s === 'hangar' || s === 'shipwalk' || s === 'boarding') ui.setHudMode('shipwalk');
   else if (s === 'landing' && !shipView.isCockpit()) ui.setHudMode('cinematic-landing');
   else ui.setHudMode('space');
 
@@ -2874,7 +3042,9 @@ function setState(s) {
     takeoff: '引擎点火升空中… <b>V</b> 切换视角',
     warp: '空间折叠中…',
   };
-  ui.setHint(hints[s] || '', !['space', 'walk', 'shipwalk', 'landed', 'skydive'].includes(s));
+  // The dock already owns the ramp, door and takeoff prompts. Don't
+  // superimpose the generic surface landing tutorial on top of them.
+  ui.setHint(departure ? '' : hints[s] || '', !['space', 'walk', 'shipwalk', 'landed', 'skydive'].includes(s));
 }
 
 // ---- actions ------------------------------------------------------------------
@@ -3108,8 +3278,17 @@ function enterHighHover(planet, minClearance = 92) {
 // - Above the landing band L arrests flight at the pilot's chosen altitude.
 //   Shift+L (also in the pause menu) requests that same hover over a low pad.
 function tryLand({ hover = false } = {}) {
-  if (state !== 'space' || !nearest || nearest.isGasGiant || nearest.landable === false
-    || paused || starMap?.isOpen || pulseBurst || riftRoute) return;
+  if (state !== 'space' || paused || starMap?.isOpen || pulseBurst || riftRoute) return;
+  const port = universe.system?.homePort;
+  const guidance = dockGuidance(port,nav,shipView);
+  if (guidance !== null) {
+    if (guidance) return ui.setHint(guidance,false);
+    cancelTimeWarp();
+    departure = new Departure(port,ship,shipView,nav,true);
+    setState('takeoff');
+    return;
+  }
+  if (!nearest || nearest.isGasGiant || nearest.landable === false) return;
   const clearance = landingClearanceMeters(nearest, nav.pos, nearestAlt);
   const jump = hover || clearance >= LANDING_CLEARANCE_METERS;
   if (jump ? !canStartJumpHover() : nav.vel.length() >= 4000) return;
@@ -3503,6 +3682,11 @@ function exitShip() {
 // Preserves whichever view (1st-person cockpit or 3rd-person chase) is active,
 // seals the cargo ramp, retracts landing gear and hands off smoothly to `space`.
 function launchParkedShip() {
+  if (departure && state==='landed') {
+    if (!departure.launch()) return false;
+    setState('takeoff');
+    return true;
+  }
   if (state !== 'landed' || !ship.parkedPlanet || !ship.parkedLocal) return false;
   const planet = ship.parkedPlanet;
   if (shipView.rampTarget > 0.5) {
@@ -5549,9 +5733,36 @@ function newUniverse(seed) {
 }
 
 // ---- spawn --------------------------------------------------------------------
-// hero=true parks the camera tight on the home planet's limb: the planet fills
-// the right half of the frame behind the start page, its arc and terminator
-// visible. startHeroPullBack() then eases the camera out to the standard orbit.
+function startDeparture(port) {
+  clearFlightInput();
+  departure=new Departure(port,ship,shipView,nav);
+  departure.walk(0,keys);
+  setState('hangar');
+  universe.updateRelative(nav.pos);
+  nodePipeline.invalidateTemporalHistory('station-entry');
+}
+
+function frameArrival() {
+  if (arrival.shot === 'threshold') {
+    // Both changes of reference frame are hidden by the closed airlock.
+    // The title preview must never write its lighting time to the save.
+    referenceBodyFrameValid = false;
+    startDeparture(arrival.port);
+    arrival.enter(departure);
+  }
+  if (arrival.shot === 'stores') {
+    arrival.settle(departure);
+  } else if (arrival.shot === 'done') {
+    arrival.settle(departure);
+    arrival.releaseFrame();
+    arrival = null;
+    heroTransitionActive = false;
+    ui.revealChrome();
+  } else {
+    arrival.pose(nav, camera.aspect);
+  }
+}
+
 function spawn(hero = false) {
   const sys = universe.system;
   const planet = sys.planets[0];
@@ -6331,7 +6542,7 @@ function updateFrame(rafTs) {
   frameNo++;
   // The map owns an opaque full-screen WebGL surface and its own RAF. Rendering
   // the universe underneath doubled GPU work for pixels nobody could see.
-  if (starMap?.isOpen) {
+  if (starMap?.isOpen || fleet.isOpen) {
     presentedFrames.suspend(performance.now());
     // Even though the 3D universe is skipped while the star map covers the
     // screen, the BGM director must still run so it can switch to the starmap
@@ -6340,18 +6551,26 @@ function updateFrame(rafTs) {
       dt: rawDt,
       state,
       heroActive: document.body.classList.contains('hero-active'),
-      starmapOpen: true,
+      starmapOpen: !!starMap?.isOpen,
     });
     return;
   }
 
   // Advance the persistent universe clock only during active play. The world
   // is updated before controls so a walker remains attached to the moving body.
-  celestialClock.update(rawDt, !photoMode);
+  const preview = arrival && (arrival.shot === 'orbit' || arrival.shot === 'gate');
+  if (arrival && !document.hidden) arrival.tick(dt);
+  celestialClock.update(rawDt, !photoMode && !preview);
   updateTimeWarp();
-  const followFrame = state === 'space' && referenceBody
+  const followFrame = !arrival && state === 'space' && referenceBody
     && nav.pos.distanceTo(referenceBodyPos) < Math.max(referenceBody.R * 10, referenceBody.atmoHeight * 5);
-  universe.update(nav.pos, state === 'space' || state === 'flyto', celestialClock.hours);
+  universe.update(nav.pos, !arrival && (state === 'space' || state === 'flyto'), preview ? TITLE_HOURS : celestialClock.hours);
+  if (preview && !arrival.reduced) arrival.port.seconds += arrival.idle + arrival.travelTime;
+  if (arrival) frameArrival();
+  if (departure) {
+    departure.attach();
+    if (state==='hangar' && paused) departure.walk(0,keys);
+  }
   if (followFrame && universe.planets().includes(referenceBody)) {
     _v.copy(referenceBody.posUniv).sub(referenceBodyPos);
     nav.pos.add(_v);
@@ -6428,7 +6647,7 @@ function updateFrame(rafTs) {
   spaceCtl.gravityPower = flightPower.gravity;
   spaceCtl.navigationPower = flightPower.navigation;
   let boardedViaRamp = false;
-  if (!paused && state === 'space') {
+  if (!paused && !arrival && state === 'space') {
     const atmosphereFactor = nearest
       ? 1 - smoothstep(0.42, 1.12, nearestAlt / Math.max(nearest.atmoHeight, 1))
       : 0;
@@ -6460,6 +6679,10 @@ function updateFrame(rafTs) {
       const starScale = clamp(1400 + starClearance * 0.02, 1400, 220000);
       spaceCtl.speedScale = Math.min(spaceCtl.speedScale, starScale);
     }
+    const portRange = universe.system?.homePort?.clearance(nav.pos) ?? Infinity;
+    if (portRange < 90000) {
+      spaceCtl.speedScale = Math.min(spaceCtl.speedScale, 28 + portRange * 0.095);
+    }
     pulseActive = !!pulseBurst;
     // Planet approach cap. A pulse never injects velocity (it displaces the
     // ship and hands back the exact pre-pulse velocity), so the cap needs no
@@ -6486,8 +6709,14 @@ function updateFrame(rafTs) {
     const terrainFollowing = terrainFollowEnabled && !!nearest && !nearest.isGasGiant && atmosphereFactor > 0.05
       && nearestAlt < 3000 && !spaceCtl.holdingPosition?.();
     spaceCtl.speedCeiling = terrainFollowing ? terrainFollow.speedCeiling : Infinity;
+    if (portRange < 90000) {
+      spaceCtl.speedCeiling = Math.min(spaceCtl.speedCeiling, 105 + portRange * 0.65);
+    }
     flightStepStart.copy(nav.pos);
     spaceCtl.update(dt);
+    if (!ship.debugHidden && portRange < 90000) {
+      universe.system.homePort.guardFlight(flightStepStart, nav, shipView.isCockpit());
+    }
     if (pulseBurst?.charging && !keys.Space) {
       releasePulseCharge();
     }
@@ -6503,10 +6732,15 @@ function updateFrame(rafTs) {
       pulseBurst.elapsed += dt;
       pulseBurst.charge = Math.max(0, pulseBurst.charge - dt * 4.5);
       const progress = pulseDisplacement(pulseBurst.elapsed);
-      nav.pos.addScaledVector(pulseBurst.direction,
-        pulseBurst.distance * Math.max(0, progress - pulseBurst.progress));
-      pulseBurst.progress = progress;
-      if (pulseBurst.elapsed >= PULSE_TIMING.total) pulseBurst = null;
+      const step = pulseBurst.distance * Math.max(0, progress - pulseBurst.progress);
+      const safeStep = portPulseRange(universe.system?.homePort,nav,pulseBurst.direction,step,shipView.isCockpit(),false);
+      nav.pos.addScaledVector(pulseBurst.direction,safeStep);
+      if (safeStep < step) {
+        cancelPulseBurst();
+      } else {
+        pulseBurst.progress = progress;
+        if (pulseBurst.elapsed >= PULSE_TIMING.total) pulseBurst = null;
+      }
       pulseActive = !!pulseBurst;
     }
     if (nearest) {
@@ -6630,6 +6864,27 @@ function updateFrame(rafTs) {
     } else {
       starThermalZoneActive = false;
     }
+  } else if (!paused && !arrival && state==='hangar') {
+    if (departure.walk(dt,keys)) {
+      boardedViaRamp=true;
+      setState('shipwalk');
+    }
+  } else if (!paused && departure && state==='takeoff') {
+    const docking=departure.returning;
+    const released=docking ? departure.dock(dt) : departure.advance(dt,keys);
+    scriptedFlightSpd=departure.speed;
+    takeoffEngineBoost=docking ? 0 : THREE.MathUtils.smoothstep(departure.elapsed,5.6,7.8)*(.12+.46*departure.speed/95);
+    if (released && docking) {
+      landedRequireKeyRelease=Boolean(keys.KeyW || keys.Space);
+      setState('landed');
+    } else if (released) {
+      departure=null;
+      takeoffEngineBoost=scriptedFlightSpd=0;
+      setState('space');
+      if (!touchHints && !shipView.isCockpit()) {
+        ui.setHint('<b>W / S</b> 推进与减速 · 按住 <b>Z</b> 移动鼠标回看天阙港 · <b>滚轮</b> 调整镜距');
+      }
+    }
   } else if (!paused && state === 'landed') {
     if (landedRequireKeyRelease && !keys.KeyW && !keys.Space) landedRequireKeyRelease = false;
     if (!landedRequireKeyRelease && shipView.seatT >= 1 && (keys.KeyW || keys.Space)) {
@@ -6675,7 +6930,10 @@ function updateFrame(rafTs) {
       ? shipView.rampPush : 0, ship.parkedPlanet, nav, nearestAlt);
   }
   if (state === 'shipwalk' && shipView.pendingSurfaceExit && !paused) {
-    handOffRampExitToSurface();
+    if (departure) {
+      departure.leaveShip();
+      setState('hangar');
+    } else handOffRampExitToSurface();
   } else if (state === 'shipwalk' && !shipView.shipwalk && !paused) {
     if (shipLanded) {
       landedRequireKeyRelease = Boolean(keys.KeyW || keys.Space);
@@ -6729,9 +6987,9 @@ function updateFrame(rafTs) {
     const skydiveRate = shipView.isFirstPersonZoomed() ? 16 : 7.5;
     camera.fov += (skydiveTarget - camera.fov) * (1 - Math.exp(-dt * skydiveRate));
     camera.updateProjectionMatrix();
-  } else if (state === 'space' || state === 'shipwalk' || state === 'landed' || state === 'landing' || state === 'takeoff') {
+  } else if (state === 'space' || state === 'hangar' || state === 'shipwalk' || state === 'landed' || state === 'landing' || state === 'takeoff') {
     const riftFov = riftRoute && !riftRoute.arrived ? riftPortal.open.flash * 3.0 : 0;
-    const fpLens = shipView.shipwalk || shipView.isCockpit();
+    const fpLens = state === 'hangar' || shipView.shipwalk || shipView.isCockpit();
     let fovResponse = (pulseBurst || pulseEchoes.length) ? 30
       : (state === 'landing' && shipView.landingFovBlend !== null) ? 18 : 6.2;
     const fovSpeedLimit = flightBoostSpeedLimit(
@@ -6746,7 +7004,8 @@ function updateFrame(rafTs) {
     const cruiseFov = Math.pow(speedRatio, 1.35) * (cockpitView ? 2.6 : 3.4);
     const boostFov = boostVisual * (cockpitView ? 4.4 : 5.4)
       + (state === 'space' ? spaceCtl.boostKick * (cockpitView ? 1.4 : 2.0) : 0);
-    const rawTargetFov = BASE_FOV + shipView.fovOffset() + boostFov + cruiseFov + transitChannels.fov + riftFov;
+    const rawTargetFov = state === 'hangar' ? BASE_FOV
+      : BASE_FOV + shipView.fovOffset() + boostFov + cruiseFov + transitChannels.fov + riftFov;
     const targetFov = fpLens ? applyOpticalZoomFov(rawTargetFov, shipView.fpZoom) : rawTargetFov;
     if (fpLens && (shipView.isFirstPersonZoomed() || Math.abs(targetFov - camera.fov) > 0.35)) {
       fovResponse = Math.max(fovResponse, 16);
@@ -6959,7 +7218,9 @@ function updateFrame(rafTs) {
   let landPromptCode = 'LAND — walk the surface (L)';
   if (overOpenWater) landPromptCode = 'DIVE — walk the seabed (L)';
   else if (inLowLandBand && !probeCanTripodLand(nearest)) landPromptCode = 'HOVER_RUGGED';
-  ui.showLand(!paused && inLowLandBand, landPromptCode);
+  const berth = !paused && state==='space' && !pulseBurst && !riftRoute && !starMap?.isOpen && !ship.debugHidden
+    ? dockGuidance(universe.system?.homePort,nav,shipView) : null;
+  ui.showLand(!paused && (inLowLandBand || (berth==='' && touchHints)), berth==='' ? 'A01  ·  进港着陆' : landPromptCode);
 
   if (state === 'walk') {
     if (exteriorRampPrompt()) {
@@ -6993,7 +7254,13 @@ function updateFrame(rafTs) {
   if (built > 0) lastBuildFrame = frameNo;
 
   ship.updateInterior(paused ? 0 : dt, shipView, ship.telemetry);
+  const retiringPort=universe.system?.homePort;
+  if (!paused && retiringPort?.departed && nav.pos.distanceToSquared(retiringPort.posUniv)>43700**2) {
+    retiringPort.aperture=Math.max(0,retiringPort.aperture-dt/6);
+    if (!retiringPort.aperture) retiringPort.departed=false;
+  }
   universe.updateRelative(nav.pos);
+  universe.system?.homePort?.drawShadows(renderer);
   camera.position.set(0, 0, 0);
   camera.quaternion.copy(nav.quat);
   // cockpit dressing (free look + throttle shake + rotational sway)
@@ -7195,7 +7462,7 @@ function updateFrame(rafTs) {
   // planet's rotation and falsely trigger continuous atmospheric buffeting.
   const flightSpd = state === 'space' ? nav.vel.length()
     : state === 'skydive' ? skydiveCtl.airspeed
-    : (state === 'landed' || state === 'shipwalk' || state === 'walk') ? 0
+    : (state === 'landed' || state === 'shipwalk' || state === 'walk' || state==='hangar') ? 0
     : (state === 'landing' || state === 'takeoff') ? scriptedFlightSpd
     : trueSpd;
 
@@ -7211,10 +7478,11 @@ function updateFrame(rafTs) {
     slipY = clamp(nav.vel.dot(_v2) * slipScale, -1, 1);
   }
   // the ship flies just ahead of the camera whenever we're in flight
+  ship.onFlightDeck=!!departure;
   ship.update(
     dt,
     nav,
-    state,
+    state==='hangar'?'boarding':state,
     flightSpd,
     warpIntensity,
     Math.max(boostVisual, pulseVisual * 1.3, state === 'takeoff' ? takeoffEngineBoost : 0),
@@ -7236,7 +7504,10 @@ function updateFrame(rafTs) {
     ship.group.position.addScaledVector(_v, devWaterWakeFixture.cameraLead);
   }
   // first-person modes re-place the hull around the camera
-  shipView.applyShipPose(dt, nav, state);
+  shipView.applyShipPose(dt, nav, state==='hangar'?'boarding':state);
+  // Keep the parked ship's two approach light slots in the foreground
+  // variant during prewarm. The lamps themselves remain at zero intensity.
+  if (preview) for (const { pool } of ship.ext?.approachLamps || []) pool.visible = true;
   if (wasShipForeground && !ship.foregroundOnly) {
     nodePipeline.cloudPass?.resetHistory();
   }
@@ -7277,13 +7548,18 @@ function updateFrame(rafTs) {
       nearest ? nearest.R / Math.max(nearest.R, nav.pos.distanceTo(nearest.posUniv)) : 0,
       lightingFrame);
     ship.updateLighting(sceneRadiance);
+    if (departure) departure.illuminate();
   } else {
     ship.updateSun(shipSunDir, clamp(envDay + 0.08, 0, 1));
   }
   // Third-person chase camera: elastic spring lag, acceleration surge, and
   // free-look orbit (decoupled from nav.quat while ship physics follow nav.quat).
   updateWaterInteraction(dt);
+  const stationFraming = state === 'space' && retiringPort
+    ? 1 - THREE.MathUtils.smootherstep(nav.pos.distanceTo(retiringPort.posUniv), 85000, 175000) : 0;
+  document.body.classList.toggle('station-orbit', stationFraming > .5 && Math.abs(shipView.freeYaw) > .72);
   shipView.applyChaseCamera(camera, nav, {
+    stationFraming,
     dt: paused ? 0 : dt,
     planet: nearest,
     nearestAlt,
@@ -7329,6 +7605,7 @@ function updateFrame(rafTs) {
   // Sync the player after ship.update & shipView.applyShipPose so
   // ship-local seated/shipwalk poses match the final hull transform & layer.
   surfaceGameplay.updateFirstPersonBody(dt, {
+    departure,
     external: !!explorerObserver,
     radiance: sceneRadiance,
     skydiveCtl,
@@ -7348,7 +7625,7 @@ function updateFrame(rafTs) {
   const explorer = surfaceGameplay.fpBody;
   if (explorerObserver && explorer.root.visible) {
     placeExplorerCamera(explorer, explorerObserver);
-  } else if (explorer.root.visible && (state === 'walk' || (state === 'shipwalk' && shipView.seatT >= 1))) {
+  } else if (explorer.root.visible && (state === 'hangar' || state === 'walk' || (state === 'shipwalk' && shipView.seatT >= 1))) {
     // View-only motion, driven by the same planted feet indoors and out.
     const weight = explorer.wMove * (1 - explorer.wSlide) * (1 - explorer.wAir)
       * (state === 'walk' && surfaceWeapons.ads ? .15 : 1);
@@ -7358,7 +7635,14 @@ function updateFrame(rafTs) {
     camera.rotateZ(.003 * weight * Math.sin(phase));
   }
   // contextual F/E prompt inside the hull, in the pilot's seat, skydiving, or at the exterior ramp
+  updateDispatchMarker();
+  updateBerthMarker(retiringPort);
   const interactText = paused ? ''
+    : state === 'hangar' ? departure.prompt(touchHints)
+    : departure && state==='takeoff' ? departure.flightPrompt(touchHints)
+    : berth==='' ? (touchHints ? '' : '[L] A01  ·  进港着陆')
+    : berth && !berthMarker.hidden ? berth
+    : departure && state==='landed' ? '[Space / W] 开门离港  ·  [V] 切换视角  ·  [F] 起身'
     : state === 'skydive' ? skydiveCtl.interactPrompt(touchHints)
     : state === 'shipwalk' ? shipView.interactPrompt(shipLanded)
     : state === 'landed' && shipView.seatT >= 1
@@ -7370,7 +7654,7 @@ function updateFrame(rafTs) {
   ui.setInteractPrompt(interactText);
   let zoomText = '';
   if (!paused && canUseViewZoom()) {
-    const fpMode = state === 'walk' || state === 'skydive' || state === 'shipwalk' || shipView.isCockpit();
+    const fpMode = state === 'hangar' || state === 'walk' || state === 'skydive' || state === 'shipwalk' || shipView.isCockpit();
     if (fpMode && shipView.fpZoom > 1.03) {
       zoomText = `视野 <b>${shipView.fpZoom.toFixed(1)}×</b> · 中键重置`;
     } else if (!fpMode && Math.abs(shipView.chaseZoom - 1) > 0.03) {
@@ -7534,6 +7818,7 @@ function updateFrame(rafTs) {
       civilizationSiteType,
       civilizationDistance,
       nearOrbitalStation,
+      atFlightDeck: Boolean(arrival?.started || departure),
       muffledCabin,
     });
   }
@@ -7703,7 +7988,7 @@ function updateFrame(rafTs) {
   // departure) keep the ship on ForegroundPass AFTER LiteCloudPass so clouds
   // never paste over the moving hull, while retaining the opaque scene depth
   // buffer so mountains, ridges and trees still properly occlude the ship.
-  const keepSceneDepthForShip = Boolean(ship.landingPose)
+  const keepSceneDepthForShip = (Boolean(ship.landingPose) || state==='hangar')
     && !nodePipeline.portalComposite.enabled
     && !nodePipeline.warp.enabled
     && (state === 'walk' || state === 'skydive' || !shipView.isCockpit());
@@ -7780,6 +8065,7 @@ function updateFrame(rafTs) {
   // no-ops render() anyway, but skipping avoids noise from the post chain
   // trying to read stale render targets. The context-lost HUD hint is
   // surfaced from the listener.
+  const menuReady = !arrival || (arrival.ready && arrival.shot === 'orbit');
   let worldRendered = false;
   if (!contextLost) {
     const startupDeferWorldDraw = !loadingCleared && (
@@ -7799,6 +8085,13 @@ function updateFrame(rafTs) {
       if (worldRendered) nodePipeline.framePacer?.submittedFrame?.();
     }
     if(worldRendered) {
+      if (arrival && !document.hidden) {
+        const shot = arrival.shot;
+        arrival.present(arrival.pending);
+        if (shot !== arrival.shot && arrival.shot === 'orbit') {
+          nodePipeline.invalidateTemporalHistory('station-gate');
+        }
+      }
       // A paced-out RAF is simulation time, not another presented frame.
       // Keep severe stalls and the full interval across skipped callbacks.
       const frameEndNow = performance.now();
@@ -7877,7 +8170,7 @@ function updateFrame(rafTs) {
     ui.setLoadingProgress(loadingProgress);
     if (cloudPreparation.failed) ui.setLoading(true, '渲染准备失败，请刷新重试');
   }
-  if (!loadingCleared && frameNo >= 3 && surfacePipelinesReady
+  if (!loadingCleared && menuReady && frameNo >= 3 && surfacePipelinesReady
     && !postPipelinesWarmPending && !weaponPipelinesWarmPending && !walkGameplayWarmPending
     && startupAssetsReady && terrainReady && worldRendered) {
     if (!shipPipelinesWarmed) {
@@ -7892,15 +8185,18 @@ function updateFrame(rafTs) {
     loadingCleared = true;
     ui.setLoading(false);
     for (const p of universe.system?.planets || []) p.deferWeatherStream = false;
-  } else if (!loadingCleared && !cloudPreparation.blocked && Boolean(universe.system?.built)
+  } else if (!loadingCleared && (!arrival || arrival.ready) && !cloudPreparation.blocked && Boolean(universe.system?.built)
     && performance.now() - startupWarmStartedAt
       > STARTUP_SHADER_BUDGET_MS + STARTUP_TERRAIN_GRACE_MS + 3000) {
     // Keep the older escape for unrelated startup stages, but never reveal an
     // empty canvas while a required cloud program still owns readiness. Its
     // own deadline/failure remains explicit; it is not a completed world draw.
-    console.warn('loading mask forced clear by safety-net timeout');
     if(!surfacePipelinesReady||surfaceBootstrapPending||postPipelinesWarmPending||weaponPipelinesWarmPending||walkGameplayWarmPending)
       releaseStartupPrewarm('loading mask safety deadline exceeded');
+    // Aborting a warmup is not a presented title frame. On a slow cold
+    // boot keep the opaque cover through the gate and first orbital draw.
+    if (arrival && (!menuReady || !worldRendered)) return;
+    console.warn('loading mask forced clear by safety-net timeout');
     loadingProgress = 1;
     ui.setLoadingProgress(1);
     loadingCleared = true;
@@ -7921,8 +8217,6 @@ for (let i = 1; i < (universe.system?.planets?.length || 0); i++) {
 }
 wireUniverse(universe);
 const SHOW_HERO = qs.get('nohero') !== '1' && !window.NMS_NOLOCK;
-// Hero opens tight on the home planet's limb behind the start page; the
-// nohero/test path keeps the classic spawn orbit so captures stay stable.
 spawn(SHOW_HERO);
 ui.setLoading(true, '加载中');
 // Bootstrap shows the pre-hero splash (clean "Deep Space" title card) behind
@@ -7930,6 +8224,32 @@ ui.setLoading(true, '加载中');
 ui.showSplash(SHOW_HERO);
 if (SHOW_HERO) {
   spaceCtl.enabled = false;
+  const port = universe.system?.homePort;
+  if (port && !qs.has('scene')) {
+    const dossier = document.getElementById('hero-dossier');
+    dossier.classList.add('orbital');
+    dossier.querySelector('.hero-port').hidden = false;
+    arrival = new StationArrival(port, document.getElementById('arrival-cut'),
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    // Keep HALCYON behind the camera, within the full-detail LOD. Hiding
+    // its group also removes the cabin lights from traverseVisible during
+    // startup, forcing a completely new set of shaders on the first step.
+    ship.introOffset.set(0, 0, -143);
+    universe.system.updateCelestial(TITLE_HOURS);
+    arrival.pose(nav, camera.aspect);
+    port.prepare().then(() => {
+      if (!arrival || arrival.port !== port) return;
+      if (port.hall && port.structure && !ship.heroLoadFailed) arrival.ready = true;
+      else {
+        arrival = null;
+        dossier.classList.remove('orbital');
+        dossier.querySelector('.hero-port').hidden = true;
+        universe.system.updateCelestial(celestialClock.hours);
+        spawn(true);
+        spaceCtl.enabled = false;
+      }
+    });
+  }
   // The hero backdrop is the home world; its dossier balances the menu card.
   try {
     ui.setHeroDossier(starMap?.bodyDossier(universe.system.star, universe.system.planets[0]?.name) || null);
@@ -8436,6 +8756,12 @@ window.NMS = {
   teleport(i, altFactor = 2.5, opts = {}) {
     const p = universe.system.planets[i];
     if (!p) return false;
+    if (departure) {
+      departure.port.aperture=0;
+      departure.port.padZ=null;
+      shipView.stationRampLimit=null;
+      departure=null;
+    }
     abortTransits();
     nodePipeline.invalidateVolumeHistory('teleport');
     tweens.length = 0;
@@ -9733,6 +10059,29 @@ window.NMS = {
   isTouch: IS_TOUCH,
   walkSpeed: () => walkCtl.hSpeed.length(),
   ...(DEV_SERVER ? {
+    stationView(eye = [-47400, 49100, 63500], aim = [0, -5700, 0], roll = -1.10, bay = null) {
+      const port = universe.system?.homePort;
+      if (!port || !this.teleport(0, 0.35)) return false;
+      const q = port.group.quaternion;
+      const gate = port.gatePose(bay);
+      const target = new THREE.Vector3(...aim);
+      nav.pos.set(...eye);
+      if (gate) {
+        nav.pos.applyQuaternion(gate.quaternion).add(gate.position);
+        target.applyQuaternion(gate.quaternion).add(gate.position);
+      }
+      nav.pos.applyQuaternion(q).add(port.posUniv);
+      target.applyQuaternion(q).add(port.posUniv);
+      lookQuatAt(nav.pos, target, nav.quat, new THREE.Vector3(0, 1, 0).applyQuaternion(q));
+      nav.quat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), roll));
+      ship.shipQuat?.copy(nav.quat);
+      referenceBody = port.planet;
+      referenceBodyPos.copy(referenceBody.posUniv);
+      referenceBodyFramePrev.copy(referenceBody.frameOrientation);
+      referenceBodyFrameValid = true;
+      universe.updateRelative(nav.pos);
+      return true;
+    },
     inspectExplorer(view = null) {
       explorerObserver = view ? { ...view } : null;
       if (skydiveCtl.rig) skydiveCtl.rig.root.userData.external = !!view;
@@ -9913,6 +10262,8 @@ window.NMS = {
   },
   get _internals() {
     return {
+      arrival,
+      departure,
       universe,
       warpConduit,
       nodePipeline,
@@ -9946,6 +10297,20 @@ window.NMS = {
 if (qs.get('scene') === 'walk') {
   window.NMS.land(Number(qs.get('planet') || 0), Number(qs.get('yaw') || 0), qs.get('bias') || 'meadow');
   if (qs.get('face') === 'ship') window.NMS.faceShip();
+}
+
+if (DEV_SERVER && qs.get('scene') === 'hangar') {
+  const port=universe.system.homePort;
+  await port.prepare();
+  if (port.hall && port.structure) startDeparture(port);
+}
+if (DEV_SERVER && qs.get('scene') === 'station') {
+  if (qs.get('view') === 'A01') window.NMS.stationView([-34, 24, 197], [-8, 3, 0], 0, 'A01');
+  else if (qs.get('view') === 'B01') window.NMS.stationView([-216, 85, 694], [0, 0, 0], 0, 'B01');
+  else if (qs.get('view') === 'bridge') window.NMS.stationView([2250,1080,15250],[900,100,16850],-.14);
+  else if (qs.get('view') === 'arc') window.NMS.stationView([17670,5510,37440],[10560,370,33290],-.18);
+  else if (qs.get('view') === 'orbit') window.NMS.stationView([62500,52100,-48700],[0,-4100,0],-.6);
+  else window.NMS.stationView();
 }
 
 if (DEV_SERVER && qs.get('scene') === 'bay-approach') {

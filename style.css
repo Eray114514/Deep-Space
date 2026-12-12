@@ -261,6 +261,14 @@ body:has(#fold-nav:not([hidden])) #ship-hud-altitude,
 body:has(#fold-nav:not([hidden])) #ship-hud-context { opacity: 0; visibility: hidden; }
 #sys-seed { display: none; }
 .hide-hud #ship-hud-stage { transition: none; }
+.station-orbit #ship-hud-stage {
+  opacity: 0;
+  transition: opacity .24s ease;
+}
+.station-orbit #hint { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .station-orbit #ship-hud-stage { transition: none; }
+}
 
 /* Contextual flight reactions: boost, pulse fold, fuel recharge, gun heat, warp routing */
 #ship-hud-stage.is-boosting #ship-hud-boost { color: var(--ship-cream); }
@@ -600,6 +608,43 @@ body.surface-ads #crosshair::after { opacity: 1; }
 }
 
 /* Contextual F/E prompt inside the HALCYON or beside exterior ramp */
+#dispatch-marker, #berth-marker {
+  --ship-cyan: #9fd4df;
+  --ship-cream: #ece8d4;
+  position: fixed;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 4;
+  transform: translate(-50%, -100%);
+  font: 600 14px/1.3 var(--font-hud);
+  color: var(--ship-cream);
+  letter-spacing: .12em;
+  text-shadow: 0 1px 3px #000, 0 0 7px #000, 0 0 14px #000;
+}
+#dispatch-marker::after, #berth-marker::after {
+  content: '';
+  display: block;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--ship-cyan);
+  margin: 6px auto 10px;
+  transform: rotate(45deg);
+  box-shadow: 0 0 5px #000, inset 0 0 4px #000;
+}
+.hide-hud #dispatch-marker, .hud-cloaked #dispatch-marker { display: none; }
+#berth-marker { margin-top: -28px; color: var(--ship-cyan); }
+#berth-marker.offscreen {
+  margin-top: 0;
+  font-size: 12px;
+  letter-spacing: .075em;
+  opacity: .8;
+}
+#berth-marker.offscreen::after {
+  border-width: 2px 2px 0 0;
+  transform: rotate(calc(45deg + var(--bearing)));
+  margin-bottom: 0;
+}
+.hide-hud #berth-marker, .hud-cloaked #berth-marker { display: none; }
 #interact-prompt {
   pointer-events: none; padding: 8px 16px;
   color: var(--menu-ink); background: var(--menu-plate);
@@ -755,6 +800,10 @@ body.hud-cloaked #time-warp-indicator, body.hud-cloaked #touch-ui, body.hud-cloa
 .menu-item:disabled small { color: var(--menu-faint); }
 
 /* ---- full-page hero / start screen ------------------------------------------- */
+#arrival-cut {
+  position: fixed; inset: 0; width: 100%; height: 100%; z-index: 47;
+  pointer-events: none; opacity: 0; background: #020304;
+}
 #hero-overlay {
   position: fixed; z-index: 48; inset: 0; overflow: hidden;
   background:
@@ -817,6 +866,35 @@ body.hero-active #version, body.hero-active #dev-fps { display: none !important;
 .hero-dossier dt { color: var(--menu-dim); font: 500 12px/1.3 var(--font-latin); letter-spacing: .1em; }
 .hero-dossier dd { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12px/1.3 var(--font-latin); }
 .hero-dossier.is-empty { display: none; }
+.hero-dossier.orbital {
+  width: 288px; padding: 14px 0 0; text-align: right;
+  background: none; border-top: 1px solid #ffffff80; backdrop-filter: none;
+  text-shadow: 0 2px 6px #000, 0 0 24px #000;
+}
+.orbital .hero-port {
+  display: flex; align-items: center; gap: 15px; text-align: left;
+}
+.hero-port svg { flex: 0 0 48px; height: 48px; }
+.hero-port span { margin-left: auto; font: 500 33px/1 var(--font-hud); letter-spacing: .06em; }
+.hero-port strong { margin-top: 6px; font-size: 23px; letter-spacing: .19em; }
+.hero-port small { margin: 0; font: 600 11px/1 var(--font-hud); letter-spacing: .16em; }
+.hero-dossier.orbital header, .hero-dossier.orbital dl { display: none; }
+.hero-dossier.orbital > strong, .hero-dossier.orbital > small {
+  display: inline-block; font: 500 13px/1.3 var(--font-latin); letter-spacing: .12em;
+  margin: 13px 0 0; color: var(--menu-ink);
+}
+.hero-dossier.orbital > small::before { content: ' / '; margin: 0 6px; }
+.hero-dossier.orbital > small::after { content: '　·　420 KM'; }
+#hero-overlay:has(.orbital) {
+  background: linear-gradient(0deg, #040608ad, transparent 31%),
+    linear-gradient(90deg, #05070ab5, #080a0c40 33%, transparent 58%);
+}
+@media (max-aspect-ratio: 5/4), (max-height: 640px) {
+  .hero-dossier.orbital { display: none; }
+}
+@media (max-aspect-ratio: 1/1) {
+  #hero-overlay:has(.orbital) { background: linear-gradient(0deg,#020305e6 0%, #04060985 28%,transparent 62%); }
+}
 
 /* Entrance from the splash: the card glides from screen centre (FLIP in
    ui.js), then menu rows, foot and dossier follow in sequence. */

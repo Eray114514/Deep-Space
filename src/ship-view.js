@@ -1200,6 +1200,7 @@ export class ShipView {
    */
   applyChaseCamera(camera, nav, {
     dt = 0,
+    stationFraming = 0,
     skim = 0,
     planet = null,
     nearestAlt = Infinity,
@@ -1272,6 +1273,17 @@ export class ShipView {
     _v.copy(pivot).negate().applyQuaternion(_qi);
     _v.x += this.chaseStrafeX * elasticPosWeight;
     _v.z += this.chaseSurgeZ * elasticPosWeight;
+    // At the rearward end of an inspection orbit, leave the departure
+    // gate visible past the nose. Keep tight zoom and narrow screens centred.
+    if (stationFraming > 0) {
+      const wide = stationFraming * smoothstep(this.chaseZoom, .75, 1.0) * smoothstep(camera.aspect, 1, 1.60);
+      const shift = wide * smoothstep(Math.abs(this.freeYaw), 1.56, 2.95);
+      // In profile the wings otherwise conceal the entire equatorial ring.
+      const profile = wide * Math.sin(this.freeYaw)**2;
+      _v.x += 12.5 * shift;
+      _v.y += 3.8 * shift + 8.6 * profile;
+      _v.z += 6 * shift + 9 * profile;
+    }
     _v.multiplyScalar(this.chaseZoom);
 
     _q.setFromEuler(_e.set(this.freePitch, this.freeYaw, 0, 'YXZ'));
@@ -1477,6 +1489,7 @@ export class ShipView {
    * flush above the terrain (both analytic height and displayed quadtree mesh).
    */
   groundClampedRampMax() {
+    if (this.stationRampLimit!=null) return this.stationRampLimit;
     if (this.ship.hoverMode === 'high') return 0.57;
     const planet = this.ship.parkedPlanet;
     const D = this.def.dims;
