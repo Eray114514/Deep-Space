@@ -53,7 +53,7 @@ export function atmosphereRenderProfile(planet) {
   return resolveAtmosphereModel(planet);
 }
 
-function opticalDepthCacheKey(profile) {
+export function opticalDepthCacheKey(profile) {
   return JSON.stringify([
     profile.groundRadiusMeters,
     profile.topAltitudeMeters,
@@ -137,8 +137,49 @@ function makeLutTextureFromData(lut) {
   return texture;
 }
 
-function makeLutTexture(profile) {
+export function makeLutTexture(profile) {
   return makeLutTextureFromData(createAtmosphereOpticalDepthLut(profile));
+}
+
+export function prewarmOpticalDepth(pass, planet, { signal, sliceRows = 12 } = {}) {
+  if (!planet?.atmoMesh) return Promise.resolve(false);
+  const { profile } = atmosphereRenderProfile(planet);
+  const cacheKey = opticalDepthCacheKey(profile);
+  if (pass.profileCache.has(cacheKey)) return Promise.resolve(true);
+  const data = new Float32Array(LUT_WIDTH * LUT_HEIGHT * 4);
+  let y = 0;
+  const schedule = typeof requestAnimationFrame === 'function'
+    ? (fn) => requestAnimationFrame(fn)
+    : (fn) => setTimeout(fn, 0);
+  return new Promise((resolve) => {
+    const step = () => {
+      if (signal?.aborted) { resolve(false); return; }
+      if (pass.profileCache.has(cacheKey)) { resolve(true); return; }
+      const end = Math.min(LUT_HEIGHT, y + Math.max(1, sliceRows));
+      computeAtmosphereOpticalDepthRows(data, profile, y, end, LUT_WIDTH, LUT_HEIGHT, LUT_STEPS);
+      y = end;
+      if (y < LUT_HEIGHT) {
+        schedule(step);
+        return;
+      }
+      if (signal?.aborted) { resolve(false); return; }
+      if (!pass.profileCache.has(cacheKey)) {
+        const cached = { texture: makeLutTextureFromData({ data, width: LUT_WIDTH, height: LUT_HEIGHT }) };
+        pass.profileCache.set(cacheKey, cached);
+        if (pass.profileCache.size > LUT_CACHE_LIMIT) {
+          for (const [key, entry] of pass.profileCache) {
+            if (entry === pass.activeCache) continue;
+            entry.texture.dispose();
+            entry.multiple?.dispose();
+            pass.profileCache.delete(key);
+            break;
+          }
+        }
+      }
+      resolve(true);
+    };
+    schedule(step);
+  });
 }
 
 function groundAlbedo(planet) {
@@ -328,45 +369,8 @@ export class AtmospherePass extends Pass {
       = this.activePlanet && this.visualEnabled ? 1 : 0;
   }
 
-  prewarmPlanetProfileAsync(planet, { signal, sliceRows = 12 } = {}) {
-    if (!planet?.atmoMesh) return Promise.resolve(false);
-    const { profile } = atmosphereRenderProfile(planet);
-    const cacheKey = opticalDepthCacheKey(profile);
-    if (this.profileCache.has(cacheKey)) return Promise.resolve(true);
-    const data = new Float32Array(LUT_WIDTH * LUT_HEIGHT * 4);
-    let y = 0;
-    const schedule = typeof requestAnimationFrame === 'function'
-      ? (fn) => requestAnimationFrame(fn)
-      : (fn) => setTimeout(fn, 0);
-    return new Promise((resolve) => {
-      const step = () => {
-        if (signal?.aborted) { resolve(false); return; }
-        if (this.profileCache.has(cacheKey)) { resolve(true); return; }
-        const end = Math.min(LUT_HEIGHT, y + Math.max(1, sliceRows));
-        computeAtmosphereOpticalDepthRows(data, profile, y, end, LUT_WIDTH, LUT_HEIGHT, LUT_STEPS);
-        y = end;
-        if (y < LUT_HEIGHT) {
-          schedule(step);
-          return;
-        }
-        if (signal?.aborted) { resolve(false); return; }
-        if (!this.profileCache.has(cacheKey)) {
-          const cached = { texture: makeLutTextureFromData({ data, width: LUT_WIDTH, height: LUT_HEIGHT }) };
-          this.profileCache.set(cacheKey, cached);
-          if (this.profileCache.size > LUT_CACHE_LIMIT) {
-            for (const [key, entry] of this.profileCache) {
-              if (entry === this.activeCache) continue;
-              entry.texture.dispose();
-              entry.multiple?.dispose();
-              this.profileCache.delete(key);
-              break;
-            }
-          }
-        }
-        resolve(true);
-      };
-      schedule(step);
-    });
+  prewarmPlanetProfileAsync(planet, options) {
+    return prewarmOpticalDepth(this, planet, options);
   }
 
   updatePlanetUniforms(planet, nav) {

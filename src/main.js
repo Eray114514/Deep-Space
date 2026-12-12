@@ -2734,6 +2734,13 @@ function openStarMap() {
   audio.setPaused(true);
   ui.setCrosshair(false);
   starMap.open();
+  // Turning onto a route can bring an unseen departure port into view.
+  // Prime its already-loaded shell while the map covers the flight camera.
+  const shell = universe.system?.homePort?.structure?.root;
+  if (shell && nodePipeline.prewarm) {
+    nodePipeline.prepare(() => nodePipeline.prewarm(shell, camera))
+      .catch(error => console.warn('Departure view prewarm failed', error));
+  }
   if (document.pointerLockElement) document.exitPointerLock();
 }
 
@@ -4213,7 +4220,12 @@ async function prewarmPreparedRiftPortal(targetBody, token, route, prepared) {
   try {
     await uploadPreparedLodMeshesOnce(targetBody, prepared, token, route);
     if (!preparedDestinationIsActive(token, route, prepared)) return;
-    await renderPreparedDestinationWarmFrame(targetBody, route, prepared, token);
+    // WebGPU already compiled the live temporal variants above. A private
+    // colour-only draw would synchronously compile a second set of terrain
+    // and water pipelines that stellar flight never presents.
+    if (!renderer.isWebGPURenderer || manualCrossing) {
+      await renderPreparedDestinationWarmFrame(targetBody, route, prepared, token);
+    }
     if (!preparedDestinationIsActive(token, route, prepared)) return;
     warpPreparedRiftWarmState = 'complete';
     warpPreparedRiftWarmError = null;
@@ -4276,7 +4288,8 @@ function prewarmPreparedLod(targetBody, token, route, prepared) {
       restorePriority();
       return;
     }
-    if (transferredPreparedDestination?.system === prepared
+    const inTransit = transferredPreparedDestination?.system === prepared;
+    if (inTransit && transferredPreparedDestination.owner !== 'warp'
         && warpPreparedRiftWarmState === 'complete') {
       // Once the crossing-critical root set and exact production pipelines are
       // warm, return the remaining LOD work to the ordinary 1.6 ms frame
@@ -4291,14 +4304,14 @@ function prewarmPreparedLod(targetBody, token, route, prepared) {
       do {
         // Drive the hidden destination from the exact arrival camera. Each
         // update exposes the next quadtree frontier; the bounded scheduler
-        // slice builds it while route-choice UI still owns the screen.
+        // slice refines it while still hidden behind the departure sky.
         terrain.focused = true;
         terrain.update(camLocal, 1);
         if (water) {
           water.focused = true;
           water.update(camLocal, 1);
         }
-        flushChunkQueue(QUALITY_LOW ? 2.5 : 4);
+        flushChunkQueue(inTransit ? 1.2 : QUALITY_LOW ? 2.5 : 4);
         terrain.update(camLocal, 1);
         water?.update(camLocal, 1);
 
@@ -4350,7 +4363,7 @@ function prewarmPreparedLod(targetBody, token, route, prepared) {
             });
           return;
         }
-      } while (performance.now() - sliceStartedAt < (QUALITY_LOW ? 3 : 4.5));
+      } while (!inTransit && performance.now() - sliceStartedAt < (QUALITY_LOW ? 3 : 4.5));
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(step);
       else setTimeout(step, 0);
     } catch (error) {
@@ -4531,7 +4544,7 @@ function prepareWarpDestination(route) {
       }
       if (targetBody && !targetBody.isGasGiant && targetBody.type !== 'artificialHabitat'
           && typeof atmospherePass !== 'undefined' && typeof warpCompile !== 'undefined') {
-        void atmospherePass?.prewarmPlanetProfileAsync?.(targetBody, { signal: warpCompile.signal });
+        void atmospherePass?.prewarmPlanetProfileAsync?.(targetBody, { signal: warpCompile.signal, sliceRows: 4 });
       }
       warpPreparedWaterWarmPlanet = targetBody;
       warpPreparedWaterWarmState = 'waiting';

@@ -72,7 +72,9 @@ try {
     let started = false;
     let finishedAt = null;
     let previousSystemId = NMS.system().id;
-    let previousVolumeBodyId = NMS.volumeState().activeBodyId;
+    const activeCloudBody = () => NMS._internals.nodePipeline.cloudPass?.activePlanet?.bodyId
+      ?? NMS.volumeState().activeBodyId;
+    let previousVolumeBodyId = activeCloudBody();
 
     const snapshot = (now) => {
       const system = NMS._internals.universe.system;
@@ -85,7 +87,7 @@ try {
         builtBodies: system?.bodyById?.size || 0,
         totalBodies: system?._specs?.length || 0,
         pendingChunks: NMS.stats().pending,
-        volumeBodyId: NMS.volumeState().activeBodyId,
+        volumeBodyId: activeCloudBody(),
       };
     };
 
@@ -138,22 +140,21 @@ try {
 
   const result = await page.evaluate((bodyId) => {
     const planet = NMS._internals.universe.system.bodyById.get(bodyId) || null;
-    const waterMeshes = planet?.waterLod?.roots
-      ?.map((root) => root.mesh)
-      .filter(Boolean) || [];
+    // Once refinement catches up, the visible ocean lives on child tiles.
+    const waterLod = planet?.waterLod?.debugStats?.() || null;
     return {
       perf: window.__warpPerf,
       gpuErrors: window.__warpGpuErrors || [],
       system: NMS.system(),
-      volume: NMS.volumeState(),
+      volume: { activeBodyId: NMS._internals.nodePipeline.cloudPass?.activePlanet?.bodyId
+        ?? NMS.volumeState().activeBodyId },
       terrain: planet?.lod?.debugStats?.() || null,
-      waterLod: planet?.waterLod?.debugStats?.() || null,
+      waterLod,
       water: {
         exists: !!planet?.waterLod,
         lodVisible: planet?.waterLod?.visible ?? null,
-        meshCount: waterMeshes.length,
-        visibleMeshCount: waterMeshes.filter((mesh) => mesh.visible).length,
-        material: waterMeshes[0]?.material?.userData?.nodeMaterial || null,
+        meshCount: waterLod?.chunks ?? 0,
+        visibleMeshCount: waterLod?.visible ?? 0,
       },
     };
   }, target.bodyId);

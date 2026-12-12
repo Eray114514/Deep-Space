@@ -6,7 +6,7 @@ import { atmosphereUniforms } from '../../../atmosphere-uniforms.js';
 import { bindStellarOcclusion } from '../../../stellar-occlusion.js';
 import {
   atmosphereRenderProfile,
-  createAtmosphereOpticalDepthLut,
+  makeLutTexture, opticalDepthCacheKey, prewarmOpticalDepth,
 } from '../../../atmosphere-pass-webgl.js';
 import { WgslPass } from '../wgsl-pass.js';
 import {
@@ -28,36 +28,6 @@ const _rotation = new THREE.Matrix4();
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
-}
-
-function opticalDepthCacheKey(profile) {
-  return JSON.stringify([
-    profile.groundRadiusMeters,
-    profile.topAltitudeMeters,
-    profile.rayleighScaleHeightMeters,
-    profile.mieScaleHeightMeters,
-    profile.ozoneCenterMeters,
-    profile.ozoneHalfWidthMeters,
-  ]);
-}
-
-function makeLutTexture(profile) {
-  const lut = createAtmosphereOpticalDepthLut(profile);
-  const half = new Uint16Array(lut.data.length);
-  for (let i = 0; i < lut.data.length; i++) {
-    half[i] = THREE.DataUtils.toHalfFloat(Math.min(65000, Math.max(-65000, lut.data[i])));
-  }
-  const texture = new THREE.DataTexture(
-    half, lut.width, lut.height, THREE.RGBAFormat, THREE.HalfFloatType,
-  );
-  texture.name = 'atmosphere.optical-depth';
-  texture.minFilter = THREE.LinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.wrapS = THREE.ClampToEdgeWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.generateMipmaps = false;
-  texture.needsUpdate = true;
-  return texture;
 }
 
 function groundAlbedo(planet) {
@@ -120,6 +90,10 @@ export class AtmospherePassWebGPU {
 
   async checkCompilation() {
     return this.pass.checkCompilation();
+  }
+
+  prewarmPlanetProfileAsync(planet, options) {
+    return prewarmOpticalDepth(this, planet, options);
   }
 
   setActivePlanet(planet, nav) {
