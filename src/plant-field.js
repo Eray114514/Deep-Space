@@ -35,6 +35,7 @@ import { applyWindSway } from './shaders.js';
 import { VegetationFrame } from './vegetation-frame.js';
 import { direction, discover, mixBits } from './vegetation/surface-cells.js';
 import { excludedRoot, fieldFootprints } from './vegetation/plant-footprints.js';
+import { publishScanBatch } from './vegetation/scan-batch.js';
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -354,9 +355,6 @@ export class PlantField {
             : Math.max(CAPACITY[slot], 1.3 * Math.PI * radius * radius * thick / asset.variants.length);
           const mesh = new THREE.InstancedMesh(geometry, material, Math.ceil(capacity));
           mesh.name = `plant:${spec.id}:${variant}:${level}`;
-          // CPU owns placement and the two overlapping handover bands.
-          // Cull each scan independently in the colour view and each cascade.
-          mesh.userData.vegetationKind = 'understory';
           mesh.count = 0;
           mesh.frustumCulled = false;
           mesh.castShadow = !pictures && level < spec.shade;
@@ -774,16 +772,7 @@ export class PlantField {
     this.count = count;
     this.growing = growing;
     if (refine < 0 || refineNear < 0) this.dirty = true;        // more roots to set: come back
-    for (const mesh of this.meshes) {
-      mesh.visible = mesh.count > 0;
-      if (!mesh.count) continue;
-      // only what is drawn goes to the card
-      for (const [attribute, width] of [[mesh.instanceMatrix, 16], [mesh.instanceColor, 3]]) {
-        attribute.clearUpdateRanges();
-        attribute.addUpdateRange(0, mesh.count * width);
-        attribute.needsUpdate = true;
-      }
-    }
+    for (const mesh of this.meshes) publishScanBatch(mesh, 'understory');
   }
 
   // How thickly a rule's plant grows at a place, as a share of its peak. For finding a stand of it.

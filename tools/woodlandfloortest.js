@@ -5,6 +5,28 @@ import { SurfaceCells } from '../src/vegetation/surface-cells.js';
 import { TexelData } from '../src/webgpu/world/texel-data.js';
 import { PlantField, plantAxes } from '../src/plant-field.js';
 import { scanManifest } from '../src/surface-scan-library.js';
+import { publishScanBatch } from '../src/vegetation/scan-batch.js';
+
+// Switching a batch to indirect drawing must leave the CPU-selected
+// instances, including the full LOD overlap, available to both paths.
+for (const indexed of [true, false]) {
+  const kind = indexed ? 'stone' : 'understory';
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(indexed ? 9 : 9216), 3));
+  if (indexed) geometry.setIndex(new THREE.Uint16BufferAttribute(new Uint16Array(3072), 1));
+  const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshBasicMaterial(), 128);
+  mesh.setColorAt(0, new THREE.Color(0xffffff));
+  for (const [count, indirect] of [[80, false], [100, true], [80, true], [50, false], [0, false]]) {
+    mesh.count = count;
+    publishScanBatch(mesh, kind);
+    assert.equal(mesh.count, count);
+    assert.equal(mesh.visible, count > 0);
+    assert.equal(mesh.userData.vegetationKind, indirect ? kind : null);
+    if (!count) continue;
+    assert.deepEqual(mesh.instanceMatrix.updateRanges, [{ start: 0, count: count * 16 }]);
+    assert.deepEqual(mesh.instanceColor.updateRanges, [{ start: 0, count: count * 3 }]);
+  }
+}
 
 // Two fields arriving concurrently share a retry. A missing collection
 // falls back immediately and can become available on another landing.
@@ -41,6 +63,7 @@ import { scanManifest } from '../src/surface-scan-library.js';
   field.grain = true;
   field.radius = 50;
   const levels = Array.from({ length: 3 }, () => ({
+    geometry: new THREE.PlaneGeometry(), userData: {},
     instanceMatrix: new THREE.InstancedBufferAttribute(new Float32Array(16), 16),
     instanceColor: new THREE.InstancedBufferAttribute(new Float32Array(3), 3),
   }));
