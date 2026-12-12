@@ -5,7 +5,9 @@
 
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
-import { surveySuit, addFlightSuit, addPressureBoot, finishSurveySuit, suitPrints } from './flight-suit.js';
+import {
+  surveySuit, addFlightSuit, addPressureBoot, finishSurveySuit, suitPrints, pressureFabric, panelDye,
+} from './flight-suit.js';
 import { ExplorerArms } from './explorer-arms.js';
 import { webgpuPort } from '../webgpu/registry.js';
 
@@ -595,15 +597,23 @@ function TH(o2, t) {
     o2.add(a, { color: t.shirt, camo: 0, surf: 0, rough: 0.92, nrm: 0.7, ao: s(a), weights: (l, c, h, f) => xH(c, f) }), np(o2, r, a.p.length / 3 - 31, 30, { dir: [0, 1, 0], depth: 0.02, color: t.shirt, opts: { nrm: 0.7 } });
   }
   for (let i = 0; i < 2; i++) {
-    let a = i ? 1 : -1, r = qr, l = sy([{ amp: 75e-4, lam: 0.034, k: 0, warp: 0.9, sharp: 1.4, mask: (p, x) => d2(p - r, 0.085) * (0.25 + 0.75 * Gn(0.25, -0.5, x)) }, { amp: 5e-3, lam: 0.03, k: 0, warp: 0.7, mask: (p, x) => d2(p - (r - 0.1), 0.045) * Gn(0, 0.6, x) }, { amp: 55e-4, lam: 0.15, k: a, warp: 1.1, wf: 6, sharp: 2, mask: (p) => Gn(0.03, 0.12, p) * Gn(r - 0.04, r - 0.14, p) }, { amp: 6e-3, lam: 0.05, k: -2 * a, warp: 0.6, mask: (p, x, g) => Gn(-0.05, 0.02, p) * Gn(0.17, 0.08, p) * Gn(-0.2, 0.5, x) }, { amp: 5e-3, lam: 0.12, k: -a, warp: 1, wf: 6, sharp: 1.8, mask: (p) => Gn(r + 0.07, r + 0.14, p) * Gn(0.7, 0.62, p) }, { amp: 75e-4, lam: 0.027, k: 0, warp: 1.1, sharp: 1.3, mask: (p) => Gn(0.63, 0.7, p) * Gn(0.785, 0.765, p) }], 11 + i * 5.3), c = [...bc(-0.075, 0.06, 0.027), ...bc(0.078, 0.33, 0.0194), ...bc(0.345, 0.54, 0.0139), ...bc(0.556, 0.665, 0.0218), ...bc(0.68, 0.788, 0.0135)], h = Jg(MH, c, 26, { side: a, seam: i ? Math.PI : 0, disp: l }), f = (p, x, g, b) => {
+    let a = i ? 1 : -1, r = qr, l = sy([{ amp: 75e-4, lam: 0.034, k: 0, warp: 0.9, sharp: 1.4, mask: (p, x) => d2(p - r, 0.085) * (0.25 + 0.75 * Gn(0.25, -0.5, x)) }, { amp: 5e-3, lam: 0.03, k: 0, warp: 0.7, mask: (p, x) => d2(p - (r - 0.1), 0.045) * Gn(0, 0.6, x) }, { amp: 55e-4, lam: 0.15, k: a, warp: 1.1, wf: 6, sharp: 2, mask: (p) => Gn(0.03, 0.12, p) * Gn(r - 0.04, r - 0.14, p) }, { amp: 6e-3, lam: 0.05, k: -2 * a, warp: 0.6, mask: (p, x, g) => Gn(-0.05, 0.02, p) * Gn(0.17, 0.08, p) * Gn(-0.2, 0.5, x) }, { amp: 5e-3, lam: 0.12, k: -a, warp: 1, wf: 6, sharp: 1.8, mask: (p) => Gn(r + 0.07, r + 0.14, p) * Gn(0.7, 0.62, p) }, { amp: 75e-4, lam: 0.027, k: 0, warp: 1.1, sharp: 1.3, mask: (p) => Gn(0.63, 0.7, p) * Gn(0.785, 0.765, p) }], 11 + i * 5.3), c = [...bc(-0.075, 0.06, 0.027), ...bc(0.078, 0.33, 0.0194), ...bc(0.345, 0.54, 0.0139), ...bc(0.556, 0.665, 0.0218), ...bc(0.68, 0.788, 0.0135)], suit = t === surveySuit;
+    const segments = suit ? 36 : 26;
+    const h = Jg(MH, suit ? bc(-.075, .788, .0062) : c, segments, {
+      side: a, seam: i ? Math.PI : 0, disp: suit ? pressureFabric(false, a, l) : l,
+    }), f = (p, x, g, b) => {
       let v = h.s[b], y = 0.28 * d2(v - r, 0.07) * Gn(-0.02, 0.05, g) + 0.22 * Gn(0.6, 0.78, v) + 0.1 * (oy.fbm(v * 9 + i * 7, p * 30, 2) - 0.5);
       return n(16777215, t.dust, ny(y, 0, 0.5));
     }, u = i ? Au.legR : Au.legL, d = h.s, m = o2.count;
-    o2.add(h, { color: f, camo: 1, surf: 0, rough: 0.9, ao: s(h), m: u, weights: (p, x, g, b, v) => FR(d[v], i, b) }), np(o2, m, 0, 26, { dir: [0, 1, 0], depth: 0.03, color: 16777215, opts: { camo: 1, rough: 0.9 } });
+    o2.add(h, { color: suit ? panelDye(false, a, d, f) : f, camo: 1, surf: 0, rough: .9, ao: s(h, suit ? 43 : 26), m: u, weights: (p, x, g, b, v) => FR(d[v], i, b) }), np(o2, m, 0, segments, { dir: [0, 1, 0], depth: 0.03, color: 16777215, opts: { camo: 1, rough: 0.9 } });
   }
   for (let i = 0; i < 2; i++) {
-    let a = i ? 1 : -1, r = Ca, l = sy([{ amp: 6e-3, lam: 0.03, k: 0, warp: 0.9, sharp: 1.4, mask: (d, m) => d2(d - r, 0.07) * (0.3 + 0.7 * Gn(-0.3, 0.5, m)) }, { amp: 45e-4, lam: 0.11, k: a, warp: 1, wf: 7, sharp: 1.9, mask: (d) => Gn(0.04, 0.1, d) * Gn(r - 0.03, r - 0.1, d) }, { amp: 4e-3, lam: 0.09, k: -a, warp: 1, wf: 7, sharp: 1.8, mask: (d) => Gn(r + 0.05, r + 0.1, d) * Gn(0.5, 0.44, d) }, { amp: 5e-3, lam: 0.024, k: 0, warp: 1, mask: (d) => Gn(0.44, 0.48, d) * Gn(0.545, 0.525, d) }, { amp: 5e-3, lam: 0.04, k: 2 * a, warp: 0.7, mask: (d) => Gn(-0.05, 0, d) * Gn(0.09, 0.03, d) }], 23 + i * 3.7), c = [...bc(-0.055, 0.06, 0.0192), ...bc(0.076, 0.22, 0.018), ...bc(0.232, 0.37, 0.0125), ...bc(0.384, 0.545, 0.0161)], h = Jg(wH, c, 20, { side: a, seam: i ? Math.PI : 0, disp: l }), f = h.s, u = (d, m, p, x) => n(16777215, t.dust, ny(0.22 * d2(f[x] - r, 0.06) * Gn(-0.01, -0.04, p) + 0.08 * (oy.fbm(f[x] * 11 + i * 3, d * 40, 2) - 0.5), 0, 0.4));
-    o2.add(h, { color: u, camo: 1, surf: 0, rough: 0.9, ao: s(h), m: i ? Au.armR : Au.armL, weights: (d, m, p, x, g) => OR(f[g], i, x) });
+    let a = i ? 1 : -1, r = Ca, l = sy([{ amp: 6e-3, lam: 0.03, k: 0, warp: 0.9, sharp: 1.4, mask: (d, m) => d2(d - r, 0.07) * (0.3 + 0.7 * Gn(-0.3, 0.5, m)) }, { amp: 45e-4, lam: 0.11, k: a, warp: 1, wf: 7, sharp: 1.9, mask: (d) => Gn(0.04, 0.1, d) * Gn(r - 0.03, r - 0.1, d) }, { amp: 4e-3, lam: 0.09, k: -a, warp: 1, wf: 7, sharp: 1.8, mask: (d) => Gn(r + 0.05, r + 0.1, d) * Gn(0.5, 0.44, d) }, { amp: 5e-3, lam: 0.024, k: 0, warp: 1, mask: (d) => Gn(0.44, 0.48, d) * Gn(0.545, 0.525, d) }, { amp: 5e-3, lam: 0.04, k: 2 * a, warp: 0.7, mask: (d) => Gn(-0.05, 0, d) * Gn(0.09, 0.03, d) }], 23 + i * 3.7), c = [...bc(-0.055, 0.06, 0.0192), ...bc(0.076, 0.22, 0.018), ...bc(0.232, 0.37, 0.0125), ...bc(0.384, 0.545, 0.0161)], suit = t === surveySuit;
+    const segments = suit ? 32 : 20;
+    const h = Jg(wH, suit ? bc(-.055, .545, .0052) : c, segments, {
+      side: a, seam: i ? Math.PI : 0, disp: suit ? pressureFabric(true, a, l) : l,
+    }), f = h.s, u = (d, m, p, x) => n(16777215, t.dust, ny(0.22 * d2(f[x] - r, 0.06) * Gn(-0.01, -0.04, p) + 0.08 * (oy.fbm(f[x] * 11 + i * 3, d * 40, 2) - 0.5), 0, 0.4));
+    o2.add(h, { color: suit ? panelDye(true, a, f, u) : u, camo: 1, surf: 0, rough: .9, ao: s(h, suit ? 48 : 26), m: i ? Au.armR : Au.armL, weights: (d, m, p, x, g) => OR(f[g], i, x) });
   }
   {
     let i = (r, l) => {
@@ -926,31 +936,54 @@ function UN(o2, t) {
     (station, half, height, color, start = 0, end = Math.PI * 2, inset = .005) => {
       const path = G5(shape, station, side, height, 24, start, end);
       const closed = end - start >= Math.PI * 2 - 1e-6;
+      if (!closed && half >= .04) {
+        for (const [j, section] of path.entries()) {
+          const lateral = j * 2 / (path.length - 1) - 1;
+          section.p[1] -= .012 * lateral ** 2;
+          section.b[1] = 1 - .42 * Math.abs(lateral) ** 3;
+        }
+      }
       s(l(path, -half, half, -inset, .005, .002, 1, { closed }), i(color, { m: matrix, weights }));
     };
   for (let d = 0; d < 2; d++) {
-    let m = d ? 1 : -1, p = d ? Au.legR : Au.legL, x = qr, g = d * d5, b = [0, 0, 0, 0, 0], v = (w, T, S, E) => FR(T, d, E), y = (w, T, S) => uh(6, 7, (E, _, R) => {
-      let C = -1 + 2 * _ / 7, L = -1 + 2 * E / 6, A = Math.pow(Math.max(1 - Math.pow(Math.abs(C), 2.6), 0), 0.5) * Math.pow(Math.max(1 - Math.pow(Math.abs(L), 2.6), 0), 0.5);
-      e4(x + 2e-3 + L * 0.058 * w, lo / 2 + C * 0.84 * w, m, T + S * A * (1 + 0.45 * Math.exp(-C * C / 0.1) * (1 - L * L)), b), R[0] = b[0], R[1] = b[1], R[2] = b[2];
+    const detailed = t === surveySuit;
+    const rows = detailed ? 32 : 6, cols = detailed ? 24 : 7;
+    const m = d ? 1 : -1, p = d ? Au.legR : Au.legL, b = [0, 0, 0, 0, 0];
+    const v = (w, T, S, E) => FR(T, d, E);
+    const pad = (scale, offset, depth) => uh(rows, cols, (row, col, out) => {
+      const u = -1 + 2 * col / cols, h = -1 + 2 * row / rows;
+      const arch = Math.sqrt(Math.max(1 - Math.abs(u) ** 2.6, 0) * Math.max(1 - Math.abs(h) ** 2.6, 0));
+      let height = depth * arch * (1 + .45 * Math.exp(-u * u / .1) * (1 - h * h));
+      // Mould the flutes into the pad. Separate strips lift off the sides when flexed.
+      if (detailed && scale === 1) {
+        const channel = Math.round(h * 4);
+        if (Math.abs(channel) <= 1) {
+          height -= .0036 * Math.exp(-(((h * 4 - channel) / .24) ** 2))
+            * (1 - THREE.MathUtils.smoothstep(Math.abs(u), .38, .68));
+        }
+      }
+      const cut = detailed ? 1 - .22 * h ** 4 : 1;
+      e4(qr + .002 + h * .058 * scale, lo / 2 + u * .84 * scale * cut, m, offset + height, b);
+      out[0] = b[0];
+      out[1] = b[1];
+      out[2] = b[2];
     });
     {
-      let w = y(1, 5e-3, 0.013), T = o2.count;
-      s(w, i(t.pad, { m: p, weights: v, rough: 0.62, nrm: 0.3 })), Xy.push(NN(o2, w, 6, 7, T, 9e-3, i(t.pad, { rough: 0.7, nrm: 0.3, ao: 0.7 })));
-      let S = y(1.12, 25e-4, 6e-3), E = o2.count;
-      s(S, n(t.gearDk, { m: p, weights: v })), Xy.push(NN(o2, S, 6, 7, E, 65e-4, n(t.gearDk, { ao: 0.6 })));
+      let w = pad(1, 5e-3, 0.013), T = o2.count;
+      s(w, i(t.pad, { m: p, weights: v, rough: 0.62, nrm: 0.3 })), Xy.push(NN(o2, w, rows, cols, T, 9e-3, i(t.pad, { rough: 0.7, nrm: 0.3, ao: 0.7 })));
+      let S = pad(1.12, 25e-4, 6e-3), E = o2.count;
+      s(S, n(t.gearDk, { m: p, weights: v })), Xy.push(NN(o2, S, rows, cols, E, 65e-4, n(t.gearDk, { ao: 0.6 })));
     }
-    s(l(G5(e4, x + 0.074, m, 3e-3, 18), -0.011, 0.011, 0, 4e-3, 0, 1, { closed: true }), n(t.gearDk, { m: p, weights: v }));
+    s(l(G5(e4, qr + 0.074, m, 3e-3, 18), -0.011, 0.011, 0, 4e-3, 0, 1, { closed: true }), n(t.gearDk, { m: p, weights: v }));
     if (t === surveySuit) {
       const band = suitBands(e4, m, p, v);
       band(.22, .024, .004, t.web);
       band(.224, .004, .009, t.gearDk);
       band(.349, .014, .004, t.gearDk);
-      for (let j = 0; j < 3; j++) {
-        band(.425 + j * .015, .003, .022, t.gear, 1.14, 2, .014);
-      }
       band(.565, .018, .006, t.gearDk);
-      band(.63, .064, .009, t.gearLt, .57, 2.58, .013);
-      band(.619, .046, .016, t.hard, 1.05, 2.09);
+      band(.63, .064, .009, t.gearLt, .57, 2.58, .021);
+      band(.625, .046, .016, t.hard, .91, 2.23);
+      for (let j = 0; j < 3; j++) band(.644 + j * .009, .002, .02, t.gear, 1.19, 1.95);
       band(.72, .021, .005, t.gearDk);
       band(.719, .004, .01, t.gearLt);
     }
@@ -966,6 +999,11 @@ function UN(o2, t) {
     if (t === surveySuit) {
       const band = suitBands(iy, m, p, v);
       band(.184, .018, .004, t.gearDk);
+      const axis = d ? 0 : lo;
+      band(.115, .044, .003, t.web, axis - 1, axis + 1);
+      band(.104, .022, .009, t.gearDk, axis - .92, axis + .92);
+      band(.104, .012, .013, 0xbc592a, axis - .8, axis + .8);
+      band(.104, .012, .015, t.gearLt, axis - .68, axis - .42);
       band(.182, .005, .009, t.gearLt);
       band(.387, .012, .006, t.gearDk);
       band(.44, .045, .007, t.pad, d ? -1 : lo - 1, d ? 1 : lo + 1);
@@ -973,6 +1011,7 @@ function UN(o2, t) {
       band(.468, .004, .009, t.gearLt);
       band(.534, .023, .001, t.gearDk);
       band(.518, .004, .007, t.metal);
+      continue;
     }
     let M = d ? 0 : lo;
     s(l(G5(iy, 0.118, m, 2e-3, 7, M - 1, M + 1), -0.052, 0.052, 0, 7e-3, 3e-3, 1), { color: 15790320, camo: 1, surf: 0, rough: 0.9, m: p, weights: v }), s(l(G5(iy, 0.105, m, 9e-3, 7, M - 0.92, M + 0.92), -0.033, 0.033, 0, 3e-3, 0), n(t.gearDk, { surf: 0, m: p, weights: v })), s(l(G5(iy, 0.105, m, 0.012, 6, M - 0.8, M + 0.8), -0.021, 0.021, 0, 35e-4, 0), a({ m: p, weights: v }));
@@ -1231,11 +1270,15 @@ totalEmissiveRadiance += vColor.rgb * vAux.x;`).replace("#include <aomap_fragmen
           if (vAux2.z > 1.5) {
             vec3 V = normalize(vViewPosition);
             float edge = 1.0 - saturate(dot(normal, V));
-            vec3 R = reflect(-V, normal);
-            vec3 tint = mix(vec3(.44,.23,.12), vec3(.24,.62,.80), smoothstep(.08,.75,edge));
-            float sky = smoothstep(-.09,.12,R.y);
-            reflectedLight.indirectSpecular *= vec3(1.38,1.22,1.06);
-            reflectedLight.indirectSpecular += ghFpSky * tint * (.08 + 1.16 * sky + 2.45 * edge * edge);
+            float radial = abs(vMapUv.x - .5) * 2.0;
+            float gasket = min(1.0 - radial, min(vMapUv.y, 1.0 - vMapUv.y) * 1.7);
+            float film = smoothstep(.025,.52,edge);
+            vec3 tint = mix(vec3(.55,.35,.15), vec3(.20,.56,.67), film);
+            float rim = smoothstep(.014,.11,gasket);
+            float interference = .5 + .5 * cos(42.0 * edge + .5);
+            reflectedLight.indirectSpecular *= mix(vec3(2.08,1.56,1.23), vec3(.93,1.2,1.36), film) * (.36 + .64 * rim);
+            reflectedLight.indirectSpecular += radiance * tint * (.139 + .27 * edge) * rim;
+            reflectedLight.indirectSpecular += ghFpSky * tint * (.10 + (1.38 + .29 * interference) * edge * edge) * rim;
           }
         #endif
         reflectedLight.indirectDiffuse *= vAux.w;

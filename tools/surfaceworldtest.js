@@ -359,6 +359,18 @@ test('Explorer shares one skeleton across perspectives, locomotion, cockpit and 
   const sections = [fp.mesh, fp.arms, fp.upper];
   const fullTris = sections.reduce((sum, mesh) => sum + mesh.geometry.index.count / 3, 0);
   assert.ok(fp.triangles > 10000 && fp.triangles < fullTris - 8000);
+  const { position, normal, skinWeight, skinIndex } = fp.mesh.geometry.attributes;
+  assertFiniteArray(position.array, 'suit vertices');
+  assertFiniteArray(normal.array, 'suit normals');
+  for (let i = 0; i < skinWeight.count; i++) {
+    let sum = 0;
+    for (let j = 0; j < skinWeight.itemSize; j++) {
+      const w = skinWeight.getComponent(i, j);
+      assert.ok(w >= 0 && w <= 1 && skinIndex.getComponent(i, j) < fp.skeleton.bones.length);
+      sum += w;
+    }
+    assert.ok(Math.abs(sum - 1) < 1e-5, 'suit vertex must follow the skeleton');
+  }
   for (const mesh of sections) {
     assert.equal(mesh.skeleton, fp.skeleton);
     assert.equal(mesh.geometry.attributes.position, fp.mesh.geometry.attributes.position);

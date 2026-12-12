@@ -197,19 +197,23 @@ ${sail ? /* wgsl */`
   sheenAmt = 0.32;
 ` : ''}
 ${glove ? /* wgsl */`
-  // Differentiate leather/rubber knuckle plates (darker vertex colors) from
-  // ballistic woven sleeves & suede palms, plus fine micro-weave & seam AO.
-  let lumBase = dot(base, vec3f(0.2126, 0.7152, 0.0722));
-  let isArmor = smoothstep(0.11, 0.045, lumBase) * (1.0 - smoothstep(0.08, 0.13, in.tex.x));
-  let stitch = in.pLocal.xz * 1250.0 + in.pLocal.xy * 680.0;
-  let weaveF = sin(stitch.x) * cos(stitch.y);
-  let pxScale = 1.0 - smoothstep(0.0005, 0.004, length(fwidth(in.pLocal)));
-  base *= 1.0 + 0.042 * weaveF * pxScale;
-  rough = mix(0.84, 0.44, isArmor);
-  sheenAmt = mix(0.38, 0.08, isArmor);
-  // Subtle anatomical cuff / palm-side ambient occlusion
-  let cuffCrease = 1.0 - 0.24 * exp(-pow((in.tex.x - 0.082) / 0.014, 2.0));
-  ao = clamp(cuffCrease * (0.74 + 0.26 * (dot(N, U.vertical) * 0.5 + 0.5)), 0.45, 1.0);
+  // The soft shell and suede dominate the hand. Only the pale bonded
+  // insert and wrist lock catch a tighter highlight. Filter the twill
+  // independently of the wider thread bundles at grazing angles.
+  let insert = smoothstep(9.0, 13.0, in.tint.r);
+  let thread = (in.pLocal.xz + in.pLocal.yy * vec2f(.63, -.8)) * 1000.0;
+  let weave = vec2f(thread.x * 2.8 + thread.y, thread.y * 3.9 - thread.x);
+  let footprint = length(fwidth(in.pLocal)) * 1000.0;
+  let yarn = sin(weave.x + .52 * sin(weave.y)) * cos(weave.y);
+  let grain = sin(thread.x * 1.94 + 1.9 * sin(thread.y * .83)) * cos(thread.y * 1.7 + .7 * sin(thread.x));
+  let relief = .22 * yarn * (1.0 - smoothstep(.3, 1.3, footprint))
+    + .105 * grain * (1.0 - smoothstep(.7, 2.4, footprint));
+  base *= vec3f(1.13, 1.02, .87) * (1.0 + relief * (1.0 - .66 * insert));
+  rough = mix(.83, .48, insert) + .21 * relief;
+  sheenAmt = mix(.43, .14, insert);
+  let gap = (in.tex.x - .082) / .014;
+  let cuffCrease = 1.0 - .24 * exp(-gap * gap);
+  ao = clamp(cuffCrease * (.78 + .22 * (dot(N, U.vertical) * .5 + .5)), .45, 1.0);
 ` : ''}
 ${webbing ? /* wgsl */`
   let rib = sin(in.pLocal.x * 1600.0 + in.pLocal.y * 1600.0) * 0.045;
