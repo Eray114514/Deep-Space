@@ -34,6 +34,7 @@ const OCEAN_LAYOUT = [
   ['uSunEnergy', 'f32'], ['uSecondarySunColor', 'vec3f'],
   ['uSecondarySunEnergy', 'f32'], ['uCloudK', 'f32'],
   ['uCloudMat', 'mat3x3f'], ['uRippleCount', 'i32'],
+  ['uRippleLow', 'vec3f'], ['uRippleHigh', 'vec3f'],
   ['uOceanDetailOffsets', 'array<vec4f, 8>'], ['air_uOzoneCenter', 'f32'],
   ['air_uBetaMieScatter', 'vec3f'], ['uTidalAxis', 'vec3f'],
   ['uTidalSide', 'vec3f'], ['uTidalUp', 'vec3f'],
@@ -128,7 +129,13 @@ fn oceanWaveField(relativePosition: vec3f, footprint: f32) -> vec4f {
     let slope = mode.w * (fundamental * cs + 2.0 * harmonic * (2.0 * cs * cs - 1.0));
     result += vec4f(height, mode.xyz * slope) * U.uOceanPhases[i].y;
   }
-  return result * max(0.0, U.uOceanHeight) * U.uOceanNormalization;
+  result *= U.uOceanNormalization;
+  let skew = 0.48 * smoothstep(8.0, 38.0, U.uOceanHeight);
+  let tail = min(0.0, result.x + 0.75);
+  let mean = 0.0625 * oceanWaveFilter(U.uOceanModes[0].w, footprint);
+  let gradient = result.yzw * (1.0 + 2.0 * skew * max(-0.75, result.x));
+  let height = result.x + skew * (result.x * result.x - tail * tail - mean);
+  return vec4f(height, gradient) * max(0.0, U.uOceanHeight);
 }
 
 fn synopticCoverage(encoded: f32, transitionWidth: f32) -> f32 {
@@ -139,6 +146,7 @@ var<private> gWaterWakeFoam: f32 = 0.0;
 var<private> gWaterLangmuir: f32 = 0.0;
 var<private> gWaterRoughness: f32 = 0.16;
 var<private> gWaterWind: vec2f = vec2f(0.0);
+var<private> gWaterWash: vec2f = vec2f(0.0);
 var<private> gWaterMacroSlope: vec2f = vec2f(0.0);
 var<private> gWaterShallow: f32 = 0.0;
 var<private> gWaterFacetLight: f32 = 0.5;
@@ -234,56 +242,66 @@ fn oceanShorePhase(relativePosition: vec3f, drift: vec2f) -> vec2f {
     dot(relativePosition, vec3f(-0.31894801570981374, 0.9108515432966781, 0.2619573044387812)) * 0.0030239439187460114) + drift + U.uOceanDetailOffsets[7].xy;
 }
 
-struct OceanWakePacket {
-  envelope: f32,
-  longitudinal: f32,
-  energy: f32,
-  armCenter: f32,
-  armDistance: f32,
-  width: f32,
-  coreWidth: f32,
-  length: f32,
-  centerAlong: f32,
-  propagation: f32,
-  trailDistance: f32,
-  armEnvelope: f32,
-  coreEnvelope: f32,
-  centerEnvelope: f32,
+// The first texel stores the head and chord length, the third the unit
+// travel axis and 1 + travel time. Interpolate time along the swept hull,
+// then expand two rolling shoulders around a low-pressure trough. Overlap
+// the ends without adding the energy of coincident segments twice.
+struct OceanWash {
+  height: f32,
+  gradient: vec3f,
+  foam: f32,
+  turbulence: f32,
 }
-fn oceanWakeLobe(coordinate: f32) -> f32 {
-  let q = abs(coordinate);
-  return exp(-0.5 * q * q) * (1.0 - smoothstep(2.0, 3.0, q));
-}
-fn oceanWakeAlongSupport(along: f32, age: f32, speed: f32) -> bool {
-  let t = clamp(age, 0.0, 8.0);
-  let velocity = clamp(speed, 0.0, 60.0);
-  return t < 8.0 && abs(along + velocity * 0.45 * t)
-    < 3.0 * (6.0 + velocity * 0.22 * t);
-}
-fn oceanWakePacket(along: f32, lateral: f32, age: f32, speed: f32, strength: f32) -> OceanWakePacket {
-  var p: OceanWakePacket;
-  let t = clamp(age, 0.0, 8.0);
-  let velocity = clamp(speed, 0.0, 60.0);
-  let expansion = sqrt(1.0 + t * 1.8);
-  p.width = 1.8 * expansion;
-  p.coreWidth = 0.55 * expansion;
-  p.length = 6.0 + velocity * 0.22 * t;
-  p.centerAlong = -velocity * 0.45 * t;
-  p.trailDistance = max(0.0, -along);
-  p.propagation = (0.65 + velocity * 0.09) * t;
-  p.armCenter = 3.4 + p.trailDistance * 0.354 + p.propagation;
-  p.armDistance = abs(abs(lateral) - p.armCenter);
-  p.longitudinal = oceanWakeLobe((along - p.centerAlong) / p.length);
-  p.energy = max(0.0, strength) * exp(-0.32 * t) * (1.0 - smoothstep(6.0, 8.0, t));
-  p.envelope = p.longitudinal * p.energy * 6.0 / p.length;
-  p.armEnvelope = p.envelope * 0.5
-    * (oceanWakeLobe((lateral - p.armCenter) / p.width)
-    + oceanWakeLobe((lateral + p.armCenter) / p.width)) * 1.8 / p.width;
-  p.coreEnvelope = p.envelope * 0.5
-    * (oceanWakeLobe((lateral - p.armCenter) / p.coreWidth)
-    + oceanWakeLobe((lateral + p.armCenter) / p.coreWidth)) * 0.55 / p.coreWidth;
-  p.centerEnvelope = p.envelope * oceanWakeLobe(lateral / p.width) * 1.8 / p.width;
-  return p;
+fn oceanWash(point: vec3f, up: vec3f) -> OceanWash {
+  var wash = OceanWash(0.0, vec3f(0.0), 0.0, 0.0);
+  if (any(point < U.uRippleLow) || any(point > U.uRippleHigh)) { return wash; }
+  var strongest = 0.0;
+  for (var i: i32 = 0; i < 12; i++) {
+    if (i >= U.uRippleCount) { break; }
+    let head = textureLoad(uRippleTex, vec2i(i, 0), 0);
+    let delta = point - head.xyz;
+    if (dot(delta, delta) > (head.w + 420.0) * (head.w + 420.0)) { continue; }
+    let rd = textureLoad(uRippleTex, vec2i(i, 1), 0);
+    let travel = textureLoad(uRippleTex, vec2i(i, 2), 0);
+    if (travel.w < 0.5) {
+      let dist = max(length(delta), 0.05);
+      let ring = dist - rd.x * rd.y;
+      let envelope = exp(-abs(ring) * 0.24 - rd.x * 0.42) * rd.z;
+      let core = exp(-dist * 0.45 - rd.x * 0.95) * rd.z * 0.85;
+      wash.foam = max(wash.foam, ((0.35 + 0.65 * max(0.0, sin(ring * 1.45)))
+        * envelope + core) * rd.w * 1.35);
+      wash.gradient += delta / dist * cos(ring * 1.4) * envelope * 0.46;
+      continue;
+    }
+    let along = -dot(delta, travel.xyz);
+    let path = clamp(along, 0.0, head.w);
+    let age = rd.x + path / max(head.w, 0.01) * (travel.w - 1.0);
+    let gap = abs(along - path);
+    if (gap > 9.0 + age * 3.0) { continue; }
+    let side = cross(up, travel.xyz);
+    let lateral = dot(delta, side);
+    let radius = 6.4 + rd.y * age / (1.0 + 0.52 * age);
+    let width = 3.1 + age * 2.65;
+    let q = (abs(lateral) - radius) / width;
+    if (q > 3.0) { continue; }
+    let energy = rd.z * exp(-0.49 * age) * (1.0 - smoothstep(5.5, 8.0, age))
+      * (1.0 - smoothstep(0.0, 9.0 + age * 3.0, gap));
+    let bank = exp(-q * q);
+    let inside = 1.0 - smoothstep(-1.5, 0.2, q);
+    let coverage = energy * (bank + inside * 0.36);
+    if (coverage <= strongest) { continue; }
+    strongest = coverage;
+    let trough = lateral / (radius * 0.72);
+    let hollow = exp(-trough * trough);
+    let roll = sin((radius - abs(lateral)) * 1.55 - age * 7.0);
+    wash.height = (1.45 * bank - 0.84 * hollow) * energy;
+    wash.gradient = side * energy * (sign(lateral) * bank * (-2.9 * q / width + 0.16 * roll)
+      + 1.68 * trough * hollow / (radius * 0.72));
+    wash.turbulence = energy * (0.66 * inside + bank);
+    wash.foam = max(wash.foam, energy * rd.w * (bank * 1.28
+      + inside * (0.12 + 0.26 * hollow + 0.105 * roll)));
+  }
+  return wash;
 }
 
 fn waterDetail(p: vec3f, scale: f32, drift: vec2f) -> vec2f {
@@ -517,7 +535,11 @@ struct VOut {
   }
   let shoal = min(1.0, max(0.0, out.wave.x) * 0.62 / max(U.uOceanHeight, 0.001));
   let tidalSample = oceanTidalEvent(out.vOceanRelative, out.wave.x);
-  let displacedWave = macroWave * shoal * geometryNear + tidalSample.x;
+  var displacedWave = macroWave * shoal * geometryNear + tidalSample.x;
+  if (U.uRippleCount > 0 && geometryNear > 0.001 && cameraDistance < 4500.0) {
+    displacedWave += oceanWash(out.vOceanRelative, waveUp).height * geometryNear
+      * smoothstep(0.0, 4.0, out.wave.x) * (1.0 - smoothstep(4.0, 12.0, aWaterCell));
+  }
   transformed += waveUp * (displacedWave + 0.18);
   out.vWaveUp = normalize(object.normalMatrix * waveUp);
   out.vSunDirView = normalize(object.normalMatrix * U.uSunDir);
@@ -699,64 +721,26 @@ ${tidal ? /* wgsl */`
     openWhitecap += tidalCrestFoam * 0.78;
 ` : ''}
 
-    var wakeFoam: f32 = 0.0;
+    let gale = smoothstep(12.0, 45.0, U.uOceanHeight) * offshore;
+    let froth = clamp(0.5 + (smallDetail - 0.5) * 2.6 + wind.w * 1.65, 0.0, 1.0);
+    // White water peels from the moving lip. Shred its lee edge with
+    // crossing chop and let the wind comb residual froth down the face.
+    let downwind = U.uOceanModes[0].xyz;
+    let face = -dot(gWaterMacroSlope, vec2f(dot(downwind, localT), dot(downwind, localB)));
+    let breaking = smoothstep(0.27, 0.59, incidentCrest * 0.79 + face * 0.7 + wind.w * 0.85);
+    let lip = smoothstep(0.35, 0.66, incidentCrest + face * 0.39);
+    let lace = smoothstep(0.29, 0.81, froth + 0.11 * steep);
+    let sheets = breaking * (0.006 + 0.48 * lace) * (0.26 + 0.74 * steep);
+    let flecks = smoothstep(0.15, 0.39, wind.w + 0.09 * steep) * (0.055 + 0.33 * lace);
+    openWhitecap = mix(openWhitecap, sheets + lip * (0.018 + 0.18 * lace) + flecks, gale);
+    gWaterCrest += gale * (breaking * (1.0 - lace) + steep * crestHeight * 0.6);
+
+    var wakeFoam = 0.0;
     if (U.uRippleCount > 0 && viewDist < 4500.0) {
-      for (var i: i32 = 0; i < 12; i++) {
-        if (i >= U.uRippleCount) { break; }
-        let ripplePosition = textureLoad(uRippleTex, vec2i(i, 0), 0).xyz;
-        let rd = textureLoad(uRippleTex, vec2i(i, 1), 0);
-        if (rd.z <= 0.001) { continue; }
-        let rdir = textureLoad(uRippleTex, vec2i(i, 2), 0);
-        let delta = vOceanRelative - ripplePosition;
-        let planar = vec2f(dot(delta, localT), dot(delta, localB));
-        let dist = max(length(planar), 0.05);
-        let ring = dist - rd.x * rd.y;
-        let impactEnvelope = exp(-abs(ring) * 0.24 - rd.x * 0.42) * rd.z;
-        let impactCore = exp(-dist * 0.45 - rd.x * 0.95) * rd.z * 0.85;
-        let impactFoam = ((0.35 + 0.65 * max(0.0, sin(ring * 1.45)))
-          * impactEnvelope + impactCore) * rd.w * 1.35;
-        let wakeAxis = normalize(rdir.xyz - localUp * dot(rdir.xyz, localUp)
-          + localT * 0.0001);
-        let wakeSide = normalize(cross(localUp, wakeAxis));
-        let along = dot(delta, wakeAxis);
-        let lateral = dot(delta, wakeSide);
-        if (rdir.w > 0.5 && !oceanWakeAlongSupport(along, rd.x, rd.y)) { continue; }
-        let packet = oceanWakePacket(along, lateral, rd.x, rd.y, rd.z);
-        let trailDistance = packet.trailDistance;
-        let armEnvelope = packet.armEnvelope;
-        let armCore = packet.coreEnvelope;
-        let centreEnvelope = packet.centerEnvelope;
-        let shoulderPhase = sin(trailDistance * 0.27 - rd.x * 3.1
-          + abs(lateral) * 0.09 + sign(lateral) * 1.37) * 0.5 + 0.5;
-        // Both divergent pressure shoulders must survive, while their
-        // crests still break into unequal packets instead of two rails.
-        let wakeBreak = waterFbm2(vec2f(trailDistance * 0.055,
-          lateral * 0.095) + vec2f(rd.x * 0.23, -rd.x * 0.17));
-        let shoulderBreak = smoothstep(0.40, 0.72,
-          shoulderPhase * 0.43 + wakeBreak * 0.57);
-        let sternWash = centreEnvelope;
-        let wedgeHalfWidth = packet.armCenter;
-        let insideWedge = 1.0 - smoothstep(wedgeHalfWidth - 2.0,
-          wedgeHalfWidth + 3.0, abs(lateral));
-        let transverseCrest = pow(max(0.0,
-          sin(trailDistance * 0.31 + abs(lateral) * 0.085 - rd.x * 2.4)), 2.0)
-          * insideWedge * packet.envelope
-          * smoothstep(0.45, 0.75, wakeBreak);
-        // A dim continuous pressure shoulder carries the V from the
-        // stern; stochastic breaking rides on top. Previously almost all
-        // visible energy lived in shoulderBreak, creating detached stamps.
-        let directionalFoam = (armEnvelope * (0.16 + shoulderBreak * 2.05)
-          + armCore * shoulderBreak * 0.72
-          + transverseCrest * 0.62
-          + centreEnvelope * (0.14 + smallDetail * 0.24)
-          + sternWash * 0.26) * rd.w * 1.05;
-        // A hull emits several overlapping pressure samples. Summing all
-        // of them filled the Kelvin wedge into a flat grey slab before
-        // either divergent shoulder could read. The physical surface at
-        // a pixel is owned by the strongest breaking event instead.
-        wakeFoam = max(wakeFoam,
-          mix(impactFoam, directionalFoam, step(0.5, rdir.w)));
-      }
+      let wash = oceanWash(vOceanRelative, localUp);
+      gWaterWash = vec2f(dot(wash.gradient, localT), dot(wash.gradient, localB));
+      gWaterWind *= 1.0 + wash.turbulence * 1.25;
+      wakeFoam = wash.foam * mix(1.0, 0.18 + froth * 1.12, smoothstep(0.0, 0.22, wash.turbulence));
     }
     gWaterWakeFoam = clamp(wakeFoam, 0.0, 0.78);
     gWaterFoam = clamp(shoreFoam * 0.92 + openWhitecap + langmuirStreak + wakeFoam, 0.0, 0.96);
@@ -794,45 +778,8 @@ ${tidal ? /* wgsl */`
     let upL = normalize(vLocalPos);
     let tanL = normalize(cross(upL, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(upL.y) < 0.92)));
     let bitL = cross(upL, tanL);
-    var g = vec2f(0.0);
-    if (U.uRippleCount > 0 && length(vViewPosition) < 4500.0) {
-      for (var i: i32 = 0; i < 12; i++) {
-        if (i >= U.uRippleCount) { break; }
-        let ripplePosition = textureLoad(uRippleTex, vec2i(i, 0), 0).xyz;
-        let rd = textureLoad(uRippleTex, vec2i(i, 1), 0);
-        if (rd.z <= 0.001) { continue; }
-        let rdir = textureLoad(uRippleTex, vec2i(i, 2), 0);
-        let delta = vOceanRelative - ripplePosition;
-        let planar = vec2f(dot(delta, tanL), dot(delta, bitL));
-        let dist = max(length(planar), 0.05);
-        let ring = dist - rd.x * rd.y;
-        let impactEnvelope = exp(-abs(ring) * 0.24 - rd.x * 0.42) * rd.z;
-        let impactGradient = planar / dist * cos(ring * 1.4) * impactEnvelope * 0.72;
-        let wakeAxis = normalize(rdir.xyz - upL * dot(rdir.xyz, upL)
-          + tanL * 0.0001);
-        let wakeSide = normalize(cross(upL, wakeAxis));
-        let along = dot(delta, wakeAxis);
-        let lateral = dot(delta, wakeSide);
-        if (rdir.w > 0.5 && !oceanWakeAlongSupport(along, rd.x, rd.y)) { continue; }
-        let packet = oceanWakePacket(along, lateral, rd.x, rd.y, rd.z);
-        let trailDistance = packet.trailDistance;
-        let armDistance = packet.armDistance;
-        let armEnvelope = packet.armEnvelope;
-        let centreEnvelope = packet.centerEnvelope;
-        let armOscillation = cos(armDistance * 2.1 - rd.x * 4.2);
-        let packetBreak = smoothstep(0.34, 0.72,
-          waterFbm2(vec2f(trailDistance * 0.052 + rd.x * 0.19,
-          lateral * 0.087 - rd.x * 0.13)));
-        let wakeGradientObject = wakeSide * sign(lateral) * armOscillation
-          * armEnvelope * mix(0.036, 0.115, packetBreak)
-          - wakeAxis * centreEnvelope * (0.014 + packetBreak * 0.026);
-        let wakeGradient = vec2f(dot(wakeGradientObject, tanL),
-          dot(wakeGradientObject, bitL));
-        g += mix(impactGradient * 1.18, wakeGradient, step(0.5, rdir.w));
-      }
-    }
     var finalSlope = gWaterMacroSlope * (0.72 + U.uWaterOpticsParams.w * 0.22)
-      + gWaterWind + g * 0.54;
+      + gWaterWind + gWaterWash;
     let slopeMag = length(finalSlope);
     if (slopeMag > 0.68) { finalSlope *= 0.68 / slopeMag; }
     // Project in the fragment. Interpolated polar tangent bases can
@@ -906,7 +853,8 @@ ${tidal ? /* wgsl */`
       let fresnel = clamp((0.0204 + 0.9796 * pow(grazing, 5.0))
         * U.uWaterOpticsParams.y / (1.0 + gWaterRoughness * 1.9 * grazing), 0.0, 0.96);
       let openFace = 1.0 - gWaterFoam * 0.92;
-      let visibleSky = smoothstep(-0.31, 0.05, reflUp);
+      let galeMask = smoothstep(12.0, 45.0, U.uOceanHeight) * (1.0 - gWaterShallow);
+      let visibleSky = smoothstep(-0.31, 0.05 + 0.29 * galeMask, reflUp);
       let sunElevation = dot(sunDirV, waveUp);
       let waterDay = smoothstep(-0.14, 0.23, sunElevation);
       let upLight = mix(U.uDeepC, U.uShelfC, gWaterShallow * 0.78);
@@ -916,7 +864,7 @@ ${tidal ? /* wgsl */`
       let horizon = mix(sampledSky, landLight + sampledSky * 0.13, coast);
       let reflection = mix(waveFace + horizon * 0.13, horizon, visibleSky);
       diffuseColor = vec4f(diffuseColor.rgb * (1.0 - fresnel * openFace * 0.92), diffuseColor.a);
-      totalEmissiveRadiance += (reflection * (fresnel * 1.14 + 0.01)
+      totalEmissiveRadiance += (reflection * (fresnel * (1.14 - galeMask * 0.36) + 0.01)
         + upLight * (0.005 + 0.095 * waterDay) * (1.0 - fresnel)) * openFace;
 
       // Narrow resolved solar image and the integrated trail of unresolved
@@ -940,6 +888,10 @@ ${tidal ? /* wgsl */`
       // Transmission is concentrated at thin, backlit crests. Dark troughs
       // remain the local sea colour, even under the grazing sky reflection.
       let backlight = pow(max(0.0, dot(viewDir, -sunDirV)), 3.0);
+      // Light scattered by bubbles beneath the white water. Keep its
+      // colour visible even under the diffuse sky of a storm.
+      totalEmissiveRadiance += U.uWaterSssColor * galeMask * waterDay * openFace
+        * (0.012 + 0.14 * gWaterCrest * (0.5 + 0.5 * gWaterFacetLight));
       let lift = gWaterCrest * (0.18 + gWaterFacetLight * 0.82);
       let tint = mix(U.uWaterSssColor, U.uShallowC, 0.24 + gWaterShallow * 0.34);
       totalEmissiveRadiance += tint * U.uWaterSssStrength * sunTrans * openFace

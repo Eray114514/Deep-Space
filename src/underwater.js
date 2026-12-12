@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { sampleOceanWaveField } from './ocean-wave-field.js';
+import { oceanSeconds } from './ocean-clock.js';
+import { Simplex } from './noise.js';
 import { makeRng } from './rng.js';
 import { OCEAN_ARCHETYPES } from './ocean-climate.js';
 import { webgpuPort } from './webgpu/registry.js';
@@ -132,11 +135,38 @@ export function computeUnderwaterEnvironment(planet, {
   };
 }
 
+// A turbulent jet with a broad foot, filamentary leading edge and detached
+// droplets. Bake once, mip-filter as the same spray recedes into the distance.
+function makeSprayTexture() {
+  const noise = new Simplex(makeRng('ocean-spray-grain:v1'));
+  const n = 128;
+  const data = new Uint8Array(n * n);
+  for (let i = 0; i < data.length; i++) {
+    const x = (i % n + 0.5) / n * 2 - 1;
+    const y = (Math.floor(i / n) + 0.5) / n * 2 - 1;
+    const r2 = x * x + y * y;
+    if (r2 >= 1) continue;
+    const thread = noise.noise(x * 13, y * 4, 0.1);
+    const grain = noise.noise(x * 42, y * 24, 2);
+    const billow = noise.noise(x * 4.5, y * 3, 0.7);
+    const density = 0.53 + billow * 0.4 + thread * 0.46 + grain * 0.42;
+    const falloff = Math.exp(-x * x * (3.4 + y * 2) - y * y * 1.24);
+    data[i] = Math.round(255 * clamp(density * 1.52, 0, 1)
+      * falloff * (1 - smoothstep(0.42, 1, r2)));
+  }
+  const tex = new THREE.DataTexture(data, n, n, THREE.RedFormat);
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 // Camera-local underwater marine snow / rising micro-bubbles, Snell-refracted
 // sunlit light shafts, and surface skim / water-entry spray droplets.
 // Pure-Node safe (no DOM/canvas calls) and zero GPU cost when inactive.
 export class UnderwaterSystem {
-  constructor({ snowCount = 520, shaftCount = 14, sprayCount = 160 } = {}) {
+  constructor({ snowCount = 520, shaftCount = 14, sprayCount = 2560 } = {}) {
     this.group = new THREE.Group();
     this.group.name = 'underwater-effects';
     this.group.frustumCulled = false;
@@ -360,12 +390,14 @@ export class UnderwaterSystem {
     sprayGeo.setAttribute('position', new THREE.BufferAttribute(this.sprayPositions, 3));
     sprayGeo.setAttribute('aLife', new THREE.BufferAttribute(new Float32Array(sprayCount), 1));
     sprayGeo.setAttribute('aSize', new THREE.BufferAttribute(this.spraySizes, 1));
+    sprayGeo.setAttribute('aVelocity', new THREE.BufferAttribute(this.sprayVelocities, 3));
     this.sprayMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       fog: false,
       uniforms: {
         uColor: { value: new THREE.Color(0.88, 0.95, 0.99) },
+        uJet: { value: makeSprayTexture() },
         uPixelRatio: { value: 1 },
       },
       vertexShader: /* glsl */`
@@ -373,13 +405,19 @@ export class UnderwaterSystem {
         #include <logdepthbuf_pars_vertex>
         attribute float aLife;
         attribute float aSize;
+        attribute vec3 aVelocity;
         uniform float uPixelRatio;
         varying float vLife;
+        varying vec2 vJet;
         void main() {
           vLife = aLife;
+          vec2 vel = (modelViewMatrix * vec4(aVelocity, 0.0)).xy;
+          // Give each jet its own shear angle while following the fan.
+          float shear = fract(aSize * 17.73) - 0.5;
+          vJet = normalize(vec2(vel.x, -vel.y) + shear * vec2(vel.y, vel.x) + vec2(0.0, 0.001));
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
           float dist = max(length(mvPosition.xyz), 0.5);
-          gl_PointSize = aLife > 0.001 ? clamp(aSize * uPixelRatio * (26.0 / dist), 1.5, 42.0) : 0.0;
+          gl_PointSize = aLife > 0.001 ? clamp(aSize * uPixelRatio * (600.0 / dist), 1.35, 155.0) : 0.0;
           gl_Position = projectionMatrix * mvPosition;
           #include <logdepthbuf_vertex>
         }
@@ -388,14 +426,13 @@ export class UnderwaterSystem {
         #include <common>
         #include <logdepthbuf_pars_fragment>
         uniform vec3 uColor;
+        uniform sampler2D uJet;
+        varying vec2 vJet;
         varying float vLife;
         void main() {
-          if (vLife <= 0.001) discard;
           vec2 uv = gl_PointCoord * 2.0 - 1.0;
-          float r2 = dot(uv, uv);
-          if (r2 > 1.0) discard;
-          float puff = exp(-r2 * 2.6) * (1.0 - r2);
-          float alpha = puff * vLife * 0.52;
+          vec2 sampleUV = vec2(dot(uv, vec2(vJet.y, -vJet.x)), dot(uv, vJet));
+          float alpha = texture2D(uJet, 0.5 + 0.5 * sampleUV).r * vLife * 0.64;
           if (alpha < 0.004) discard;
           gl_FragColor = vec4(uColor, alpha);
           #include <logdepthbuf_fragment>
@@ -410,6 +447,15 @@ export class UnderwaterSystem {
     this.group.add(this.sprayPoints);
     this._sprayRand = makeRng('ocean-spray:v1');
     this._sprayAccum = 0;
+    this._driftRand = makeRng('ocean-spindrift:v1');
+    this._sprayPlanet = null;
+    this._sprayOrigin = new THREE.Vector3();
+    this._sprayCamera = new THREE.Vector3();
+    this._sprayShift = new THREE.Vector3();
+    this._spraySource = new THREE.Vector3();
+    this._sprayLast = new THREE.Vector3();
+    this._skimming = false;
+    this.sprayOpacity = new Float32Array(sprayCount);
   }
 
   // Emit a radial splash burst (e.g. diving into or emerging from water)
@@ -434,7 +480,8 @@ export class UnderwaterSystem {
       this.sprayVelocities[idx * 3 + 2] = _up.z * upSpeed + (_right.z * cx + _forward.z * cz) * outSpeed;
       this.sprayAges[idx] = 0;
       this.sprayLifetimes[idx] = 0.65 + this._sprayRand() * 0.85;
-      this.spraySizes[idx] = size * (0.6 + this._sprayRand() * 1.15);
+      this.spraySizes[idx] = size * (0.06 + this._sprayRand() * 0.18);
+      this.sprayOpacity[idx] = 0.72;
     }
   }
 
@@ -451,6 +498,9 @@ export class UnderwaterSystem {
     shipOffset = null,
     shipVel = null,
     waterContact = 0,
+    keelClearance = 0,
+    sprayHidden = false,
+    sprayScale = 1,
     pixelRatio = 1,
   } = {}) {
     if (this.disposed) return;
@@ -521,63 +571,88 @@ export class UnderwaterSystem {
     }
 
     // ---- 3. Surface skim spray & splash burst simulation -------------------
-    if (!underwater && waterContact > 0.06 && shipOffset && shipVel && planet?.liquid !== 'lava') {
-      const rate = 22 + waterContact * 55;
-      this._sprayAccum += step * rate;
-      const emitCount = Math.min(8, Math.floor(this._sprayAccum));
-      this._sprayAccum -= emitCount;
-      for (let k = 0; k < emitCount; k++) {
-        const idx = this.sprayCursor++ % this.sprayCount;
-        const side = (this._sprayRand() < 0.5 ? -1 : 1) * (2.6 + this._sprayRand() * 4.5);
-        const back = -(2.0 + this._sprayRand() * 5.0);
-        const velLen = Math.max(1, shipVel.length());
-        const fx = shipVel.x / velLen, fy = shipVel.y / velLen, fz = shipVel.z / velLen;
-        // Lateral axis perpendicular to ship velocity and planet up
-        const sx = _up.y * fz - _up.z * fy;
-        const sy = _up.z * fx - _up.x * fz;
-        const sz = _up.x * fy - _up.y * fx;
-        const sInv = 1 / Math.max(Math.hypot(sx, sy, sz), 1e-5);
-        this.sprayPositions[idx * 3] = shipOffset.x + fx * back + sx * sInv * side - _up.x * 1.8;
-        this.sprayPositions[idx * 3 + 1] = shipOffset.y + fy * back + sy * sInv * side - _up.y * 1.8;
-        this.sprayPositions[idx * 3 + 2] = shipOffset.z + fz * back + sz * sInv * side - _up.z * 1.8;
-        const lift = 3.5 + this._sprayRand() * 7.5 * waterContact;
-        const spread = (this._sprayRand() - 0.5) * 6.0 + Math.sign(side) * (4.5 + this._sprayRand() * 5.0);
-        this.sprayVelocities[idx * 3] = _up.x * lift + sx * sInv * spread - fx * (velLen * 0.25);
-        this.sprayVelocities[idx * 3 + 1] = _up.y * lift + sy * sInv * spread - fy * (velLen * 0.25);
-        this.sprayVelocities[idx * 3 + 2] = _up.z * lift + sz * sInv * spread - fz * (velLen * 0.25);
-        this.sprayAges[idx] = 0;
-        this.sprayLifetimes[idx] = 0.45 + this._sprayRand() * 0.65;
-        this.spraySizes[idx] = (2.2 + this._sprayRand() * 3.8) * (0.65 + waterContact * 0.65);
+    const shift = this._sprayShift.set(0, 0, 0);
+    if (cameraPosUniv && planet?.worldPositionToLocal) {
+      // nav.pos is the floating origin (the chase camera can orbit it).
+      // Subtract in the rotating planet frame before converting to float.
+      planet.worldPositionToLocal(cameraPosUniv, this._sprayCamera);
+      if (this._sprayPlanet === planet) {
+        shift.subVectors(this._sprayCamera, this._sprayOrigin);
+        planet.localOffsetToWorld(shift, shift);
+        if (shift.lengthSq() > 500 * 500) this.clearSpray();
+      } else {
+        this.clearSpray();
+        this._sprayPlanet = planet;
       }
+      this._sprayOrigin.copy(this._sprayCamera);
     }
-
+    const gravity = clamp(planet?.gravity || 9.81, 2, 25);
+    if (this.sprayCursor) this.advanceSpray(step, gravity, shift);
+    if (!underwater && waterContact > 0.015 && shipOffset && shipVel
+        && Number.isFinite(keelClearance) && planet?.liquid !== 'lava') {
+      _forward.copy(shipVel).addScaledVector(_up, -shipVel.dot(_up));
+      const speed = _forward.length();
+      _forward.normalize();
+      _right.crossVectors(_up, _forward).normalize();
+      const source = this._spraySource.copy(shipOffset).addScaledVector(_up, -keelClearance - 2.4)
+        .addScaledVector(_forward, 9);
+      if (!this._skimming) this._sprayLast.copy(source);
+      else this._sprayLast.sub(shift);
+      this._skimming = true;
+      // Integrate births over the whole swept length, including sub-frame
+      // flight time. Large mist and short-lived jets share a ballistic fan.
+      const random = this._sprayRand;
+      const power = Math.sqrt(waterContact);
+      const rate = Math.min(2050, 260 + speed * 9) * power;
+      this._sprayAccum += step * rate;
+      const births = Math.floor(this._sprayAccum);
+      this._sprayAccum -= births;
+      for (let k = 0; k < births; k++) {
+        const i = this.sprayCursor++ % this.sprayCount;
+        const age = step * (k + random()) / births;
+        const side = k % 2 ? 1 : -1;
+        const jet = random();
+        const mist = random() < 0.44;
+        const spread = side * (0.59 + random() * 0.75) * clamp(speed * 0.38, 9, 80) * power;
+        const lift = (9 + 44 * jet * jet) * power;
+        const lateral = side * (4.8 + random() * 4.6);
+        const drift = speed * (0.05 + random() * 0.11);
+        const drag = Math.exp(-1.35 * age);
+        const travel = (1 - drag) / 1.35;
+        const p = i * 3;
+        this.sprayAges[i] = age;
+        this.sprayLifetimes[i] = (0.52 + 0.6 * random()) * (mist ? 1.2 : 0.84);
+        this.spraySizes[i] = (mist ? 1.6 + 4.2 * random() : 0.08 + 0.48 * random()) * (0.5 + 0.5 * power);
+        this.sprayOpacity[i] = (mist ? 0.36 : 1.16) * power;
+        _shaftAxis.lerpVectors(source, this._sprayLast, age / step)
+          .addScaledVector(_forward, drift * travel - random() * 6)
+          .addScaledVector(_right, lateral + spread * travel)
+          .addScaledVector(_up, 0.75 + lift * travel - gravity * (age - travel) / 1.35)
+          .toArray(this.sprayPositions, p);
+        _shaftAxis.copy(_forward).multiplyScalar(drift * drag).addScaledVector(_right, spread * drag)
+          .addScaledVector(_up, lift * drag - gravity * travel).toArray(this.sprayVelocities, p);
+      }
+      this._sprayLast.copy(source);
+    } else {
+      this._skimming = false;
+      this._sprayAccum = 0;
+    }
+    if (!underwater && planet?.oceanClimate?.stormLength && step > 0) {
+      this.emitSpindrift(planet, step);
+    }
+    const { aLife, position, aSize, aVelocity } = this.sprayPoints.geometry.attributes;
     let alive = 0;
-    const lifeAttr = this.sprayPoints.geometry.attributes.aLife;
-    const posAttr = this.sprayPoints.geometry.attributes.position;
-    const sizeAttr = this.sprayPoints.geometry.attributes.aSize;
-    const gravity = Math.max(2, Math.min(25, planet?.gravity || 9.81));
-    for (let i = 0; i < this.sprayCount; i++) {
-      const age = this.sprayAges[i];
-      const life = this.sprayLifetimes[i];
-      if (age >= life) {
-        lifeAttr.array[i] = 0;
+    for (let i = 0; i < Math.min(this.sprayCount, this.sprayCursor); i++) {
+      const t = this.sprayAges[i] / this.sprayLifetimes[i];
+      if (t >= 1) {
+        aLife.array[i] = 0;
         continue;
       }
       alive++;
-      const nextAge = age + step;
-      this.sprayAges[i] = nextAge;
-      const t = clamp(nextAge / life, 0, 1);
-      // Apply gravity + gentle drag in camera-relative space
-      const drag = Math.exp(-step * 1.8);
-      this.sprayVelocities[i * 3] = (this.sprayVelocities[i * 3] - _up.x * gravity * step) * drag;
-      this.sprayVelocities[i * 3 + 1] = (this.sprayVelocities[i * 3 + 1] - _up.y * gravity * step) * drag;
-      this.sprayVelocities[i * 3 + 2] = (this.sprayVelocities[i * 3 + 2] - _up.z * gravity * step) * drag;
-      this.sprayPositions[i * 3] += this.sprayVelocities[i * 3] * step;
-      this.sprayPositions[i * 3 + 1] += this.sprayVelocities[i * 3 + 1] * step;
-      this.sprayPositions[i * 3 + 2] += this.sprayVelocities[i * 3 + 2] * step;
-      lifeAttr.array[i] = Math.sin(t * Math.PI);
+      aLife.array[i] = this.sprayOpacity[i] * smoothstep(0, 0.065, t) * (1 - smoothstep(0.18, 1, t));
     }
-    this.sprayPoints.visible = alive > 0;
+    if (!alive) this.sprayCursor = 0;
+    this.sprayPoints.visible = alive > 0 && !sprayHidden;
     if (alive > 0) {
       const bright = 0.28 + 0.72 * clamp(day + sunset * 0.45, 0, 1);
       this.sprayMat.uniforms.uColor.value.setRGB(
@@ -585,10 +660,74 @@ export class UnderwaterSystem {
         (0.93 - sunset * 0.14) * bright,
         (0.98 - sunset * 0.28) * bright,
       );
-      this.sprayMat.uniforms.uPixelRatio.value = Math.max(1, pixelRatio);
-      posAttr.needsUpdate = true;
-      lifeAttr.needsUpdate = true;
-      sizeAttr.needsUpdate = true;
+      this.sprayMat.uniforms.uPixelRatio.value = sprayScale;
+      position.needsUpdate = aLife.needsUpdate = aSize.needsUpdate = aVelocity.needsUpdate = true;
+    }
+  }
+
+  // Blow spray off a sparse set of breaking crests near the viewer.
+  // Reject on the cheap analytic field before asking for local bathymetry.
+  // Spray shares the hull effect's fixed pool, depth test and draw call.
+  emitSpindrift(planet, dt) {
+    const center = this._sprayOrigin;
+    const altitude = center.length() - planet.seaRadius;
+    const height = planet.liquidMat?.userData.waterUniforms?.uOceanHeight?.value;
+    if (altitude > 680 || !(height > 18) || !planet.nearWaterPatch?.mesh.visible) return;
+    const field = planet.oceanSurface.waveField;
+    const seconds = oceanSeconds(planet.weatherHours);
+    const energy = smoothstep(18, 54, height) * (1 - smoothstep(270, 680, altitude));
+    const random = this._driftRand;
+    const direction = _shaftAxis.copy(center).normalize();
+    _right.fromArray(field.modes[0].axis).projectOnPlane(direction).normalize();
+    _forward.crossVectors(direction, _right);
+    const trials = Math.min(140, Math.floor(4800 * dt * energy + random()));
+    for (let k = 0; k < trials; k++) {
+      const angle = random() * Math.PI * 2;
+      const radius = 30 + random() * 860;
+      const point = _refrSun.copy(center).addScaledVector(_right, Math.cos(angle) * radius)
+        .addScaledVector(_forward, Math.sin(angle) * radius).setLength(planet.seaRadius);
+      const wave = sampleOceanWaveField(field, point, seconds, { significantHeight: height, footprint: 4 });
+      const foam = smoothstep(0.29, 0.55, wave.height / height - _right.dot(wave.gradient) * 0.28);
+      if (foam < 0.05) continue;
+      point.normalize();
+      if (planet.seaLevel - planet.height(point, planet.fullMaxFreq) < height / 0.62) continue;
+      point.multiplyScalar(planet.seaRadius + wave.height + 0.85).sub(center);
+      const span = 5 + radius * 0.024;
+      for (let j = 0; j < 3; j++) {
+        const i = this.sprayCursor++ % this.sprayCount;
+        const p = i * 3;
+        const pos = this._sprayCamera.copy(point).addScaledVector(_forward, (random() - 0.5) * span);
+        planet.localOffsetToWorld(pos, pos).toArray(this.sprayPositions, p);
+        const vel = this._sprayCamera.copy(_right).multiplyScalar(15 + random() * 21)
+          .addScaledVector(direction, 5 + 13 * random()).addScaledVector(_forward, random() * 5 - 2.5);
+        planet.localOffsetToWorld(vel, vel).toArray(this.sprayVelocities, p);
+        this.sprayAges[i] = 0;
+        this.sprayLifetimes[i] = 0.7 + random() * 0.83;
+        this.spraySizes[i] = span * (0.48 + 0.92 * random());
+        this.sprayOpacity[i] = foam * 0.45 * (1 - smoothstep(600, 890, radius));
+      }
+    }
+  }
+
+  clearSpray() {
+    this.sprayAges.fill(99);
+    this.sprayPoints.geometry.attributes.aLife.array.fill(0);
+    this.sprayPoints.visible = false;
+    this.sprayCursor = this._sprayAccum = 0;
+    this._skimming = false;
+  }
+
+  advanceSpray(dt, gravity, shift = this._sprayShift.set(0, 0, 0)) {
+    const drag = Math.exp(-1.35 * dt);
+    const travel = (1 - drag) / 1.35;
+    for (let i = 0; i < Math.min(this.sprayCount, this.sprayCursor); i++) {
+      if ((this.sprayAges[i] += dt) >= this.sprayLifetimes[i]) continue;
+      const p = i * 3;
+      _shaftAxis.fromArray(this.sprayVelocities, p);
+      _refrSun.fromArray(this.sprayPositions, p).sub(shift)
+        .addScaledVector(_shaftAxis, travel).addScaledVector(_up, -gravity * (dt - travel) / 1.35)
+        .toArray(this.sprayPositions, p);
+      _shaftAxis.multiplyScalar(drag).addScaledVector(_up, -gravity * travel).toArray(this.sprayVelocities, p);
     }
   }
 
@@ -600,6 +739,7 @@ export class UnderwaterSystem {
     this.shaftMesh?.geometry?.dispose();
     this.shaftMat?.dispose();
     this.sprayPoints?.geometry?.dispose();
+    this.sprayMat?.uniforms.uJet.value.dispose();
     this.sprayMat?.dispose();
   }
 }

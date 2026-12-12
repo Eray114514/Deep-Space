@@ -205,24 +205,31 @@ const SPRAY_LAYOUT = [
 export const underwaterSprayWGSL = /* wgsl */`
 ${struct('UnderwaterSprayUniforms', SPRAY_LAYOUT)}
 @group(2) @binding(0) var<uniform> U: UnderwaterSprayUniforms;
+@group(2) @binding(1) var uJet: texture_2d<f32>;
+@group(2) @binding(2) var jetSampler: sampler;
 
 struct VOut {
   @builtin(position) position: vec4f,
   @location(0) pointCoord: vec2f,
   @location(1) vLife: f32,
+  @location(2) vJet: vec2f,
 }
 
 @vertex fn vs(
   @location(0) position: vec3f,
   @location(1) aLife: f32,
   @location(2) aSize: f32,
+  @location(3) aVelocity: vec3f,
   @builtin(vertex_index) vertex: u32,
 ) -> VOut {
   var out: VOut;
   out.vLife = aLife;
+  let vel = (object.modelViewMatrix * vec4f(aVelocity, 0.0)).xy;
+  let shear = fract(aSize * 17.73) - 0.5;
+  out.vJet = normalize(vec2f(vel.x, -vel.y) + shear * vel.yx + vec2f(0.0, 0.001));
   let mvPosition = object.modelViewMatrix * vec4f(position, 1.0);
   let dist = max(length(mvPosition.xyz), 0.5);
-  let pointSize = select(0.0, clamp(aSize * U.uPixelRatio * (26.0 / dist), 1.5, 42.0), aLife > 0.001);
+  let pointSize = select(0.0, clamp(aSize * U.uPixelRatio * (600.0 / dist), 1.35, 155.0), aLife > 0.001);
   let sprite = worldPointSprite(frame.projectionMatrix * mvPosition, pointSize, vertex);
   out.position = sprite.position;
   out.pointCoord = sprite.pointCoord;
@@ -230,12 +237,9 @@ struct VOut {
 }
 
 @fragment fn fs(in: VOut) -> @location(0) vec4f {
-  if (in.vLife <= 0.001) { discard; }
   let uv = in.pointCoord * 2.0 - 1.0;
-  let r2 = dot(uv, uv);
-  if (r2 > 1.0) { discard; }
-  let puff = exp(-r2 * 2.6) * (1.0 - r2);
-  let alpha = puff * in.vLife * 0.52;
+  let sampleUV = vec2f(dot(uv, vec2f(in.vJet.y, -in.vJet.x)), dot(uv, in.vJet));
+  let alpha = textureSample(uJet, jetSampler, 0.5 + 0.5 * sampleUV).r * in.vLife * 0.64;
   if (alpha < 0.004) { discard; }
   return vec4f(U.uColor, alpha);
 }
@@ -255,7 +259,8 @@ export function portUnderwaterSpray(material) {
     code: underwaterSprayWGSL,
     layout: SPRAY_LAYOUT,
     uniforms: material.uniforms,
-    attributes: [['position'], ['aLife'], ['aSize']],
+    attributes: [['position'], ['aLife'], ['aSize'], ['aVelocity']],
+    textures: [{ binding: 1, uniform: 'uJet', sampler: { binding: 2 } }],
     pointSprites: true,
     phase: 'transparent',
     state: SPRAY_STATE,

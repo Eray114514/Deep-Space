@@ -1191,6 +1191,7 @@ export class ShipView {
    */
   applyChaseCamera(camera, nav, {
     dt = 0,
+    skim = 0,
     planet = null,
     nearestAlt = Infinity,
     state = 'space',
@@ -1218,7 +1219,11 @@ export class ShipView {
       const targetYaw = angVel ? clamp(-angVel.y * C.yawLagGain, -C.yawLagMax, C.yawLagMax) : 0;
       const targetPitch = angVel ? clamp(-angVel.x * C.pitchLagGain, -C.pitchLagMax, C.pitchLagMax) : 0;
       const targetRoll = angVel ? clamp(-angVel.z * C.rollLagGain, -C.rollLagMax, C.rollLagMax) : 0;
-      const targetSurgeZ = boost * C.boostPullBack
+      // Reveal the outboard spray fans during a fast low pass. Keep the
+      // pilot's aim fixed and return framing control to manual zoom/orbit.
+      const waterPull = smoothstep(skim, 0.02, 0.69) * 17
+        * (1 - smoothstep(Math.abs(this.chaseZoom - 1), 0, 0.28));
+      const targetSurgeZ = boost * C.boostPullBack + waterPull
         + boostKick * C.boostKickPullBack
         + Math.max(0, throttle) * C.throttlePullBack
         - Math.max(0, -throttle) * C.brakePushIn;

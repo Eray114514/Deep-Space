@@ -332,6 +332,7 @@ export class Planet extends TerrainHeightField {
     });
     this.oceanSurface = this.oceanClimate ? createOceanSurface(seed, {
       radius: this.seaRadius, gravity: this.gravity, period: this.oceanClimate.swellPeriod,
+      storm: this.oceanClimate.stormLength > 0,
       event: this.oceanClimate.event,
       sampleRegion: (direction, hours) => {
         const depth = this.seaLevel - this.height(direction, this.fullMaxFreq);

@@ -6110,7 +6110,6 @@ function ambience(dt = 1 / 60) {
 }
 const shipSunDir = new THREE.Vector3();
 
-let waterWakeTimer = 0;
 let previousWaterSeconds = null;
 let footRippleTimer = 0;
 let devWaterWakeFixture = null;
@@ -6122,7 +6121,6 @@ const waterVelocity = new THREE.Vector3();
 const waterWakePoint = new THREE.Vector3();
 const waterShipCenter = new THREE.Vector3();
 const waterShipWorld = new THREE.Vector3();
-const waterWakeSide = new THREE.Vector3();
 
 function updateDevWaterWakeFixture() {
   if (!DEV_SERVER || !devWaterWakeFixture) return;
@@ -6151,14 +6149,14 @@ function updateDevWaterWakeFixture() {
   // pressure field begins at the stern and opens across the surface. The
   // former near-nadir fixture camera hid that attachment point behind the
   // foreground hull and turned both shoulders into unrelated white stamps.
-  nav.quat.multiply(_q.setFromAxisAngle(_v3.set(1, 0, 0), fixture.height > 15 ? -0.22 : -0.34));
+  nav.quat.multiply(_q.setFromAxisAngle(_v3.set(1, 0, 0), fixture.pitch ?? (fixture.height > 15 ? -0.22 : -0.34)));
 }
 
 function updateWaterInteraction(dt) {
   const seconds = oceanSeconds(celestialClock.hours);
   if (oceanClockJumped(previousWaterSeconds, seconds, dt) || timeWarp) {
     waterInteraction.clear();
-    waterWakeTimer = 0;
+    underwaterEffects.clearSpray();
   }
   previousWaterSeconds = seconds;
   if (!devWaterWakeFixture?.held) waterInteraction.update(dt);
@@ -6184,43 +6182,27 @@ function updateWaterInteraction(dt) {
     ? hullHeight : (p.sampleWaterSurface(waterLocal, p.weatherHours, { normal: false })?.clearance ?? Infinity);
   waterSurfaceHeight = waterHeight;
 
-  if ((state === 'space' || state === 'flyto') && waterHeight > -8 && waterHeight < 38) {
+  if ((state === 'space' || state === 'flyto') && waterHeight > -12 && waterHeight < 54) {
     p.worldOffsetToLocal(nav.vel, waterVelocity);
     _up.copy(waterShipCenter).normalize();
     waterVelocity.addScaledVector(_up, -waterVelocity.dot(_up));
     const tangentSpeed = waterVelocity.length();
     waterTangentSpeed = tangentSpeed;
-    waterContact = smoothstep(18, 180, tangentSpeed) * (1 - smoothstep(4, 38, waterHeight));
-    waterWakeTimer -= dt;
-    if (waterContact > 0.03 && waterWakeTimer <= 0
-      && !devWaterWakeFixture?.muted && !devWaterWakeFixture?.held) {
-      waterWakeTimer = lerp(0.14, 0.045, clamp(tangentSpeed / 450, 0, 1));
+    // The bow pushes the shoulders apart before the keel arrives. Downwash
+    // weakens with distance from the *moving* surface and vanishes on a dive.
+    const reach = 25 + 29 * smoothstep(25, 240, tangentSpeed);
+    waterContact = smoothstep(8, 118, tangentSpeed) * (1 - smoothstep(2, reach, waterHeight))
+      * smoothstep(-12, -2, waterHeight);
+    if (waterContact > 0.01 && !devWaterWakeFixture?.muted && !devWaterWakeFixture?.held) {
       waterVelocity.normalize();
-      // Pressure is deposited below the actual wet hull footprint, never at
-      // a camera ray hit hundreds of metres away. Close skimming and the
-      // diminishing low-flight propulsion downwash share this surface field;
-      // clearance above the water is not claimed as physical keel contact.
-      // Store its base-sphere coordinate because GLSL evaluates that same
-      // undisplaced coordinate before applying the visible ocean surface.
-      waterShipCenter.copy(hullSurface.direction).multiplyScalar(p.seaRadius);
-      waterWakeSide.crossVectors(_up, waterVelocity).normalize();
-      const strength = 0.25 + waterContact * 0.75;
-      // One centreline pressure source per age produces the physical Kelvin
-      // pair in the shader. The former two lateral sources each generated a
-      // second mirrored pair, creating four thin luminous rails rather than a
-      // coherent hull-width wake.
-      waterWakePoint.copy(waterShipCenter)
-        .addScaledVector(waterVelocity, 2.5)
-        .normalize().multiplyScalar(p.seaRadius);
-      waterInteraction.inject(waterWakePoint, {
-        strength: strength * 0.82,
-        speed: 7 + tangentSpeed * 0.012,
-        foam: 0.34 + waterContact * 0.48,
-        direction: waterVelocity,
-        kind: 'wake',
-      });
+      waterWakePoint.copy(hullSurface.direction).multiplyScalar(p.seaRadius)
+        .addScaledVector(waterVelocity, 9).normalize().multiplyScalar(p.seaRadius);
+      waterInteraction.skim(waterWakePoint, waterVelocity, tangentSpeed, waterContact);
+      return;
     }
-  } else if (state === 'walk' && walkCtl.planet === p) {
+  }
+  if (!devWaterWakeFixture?.held) waterInteraction.endSkim();
+  if (state === 'walk' && walkCtl.planet === p) {
     // posLocal is the eye, so subtract the controller's actual eye height.
     // The old hard-coded 1.45 m left the sampled "feet" 25 cm in the air and
     // made a 0.9 m wade report negative depth, suppressing every foot ripple.
@@ -7028,21 +7010,6 @@ function frame(rafTs) {
       clock.elapsedTime, 0, { dt, origin: camera.getWorldPosition(_v4) });
   }
   surfaceWeapons.setWetness(weatherEffects.state.rainVisible ? weatherEffects.state.precipitation : 0, dt);
-  underwaterEffects.update({
-    dt,
-    underwater: envUnderwater,
-    planet: nearest,
-    subDepth: envSubDepth,
-    day: envDay,
-    sunset: envSunset,
-    upDir: nearest ? _up.copy(nav.pos).sub(nearest.posUniv).normalize() : null,
-    sunDirWorld: nearest?.sunDirWorld || null,
-    cameraPosUniv: nav.pos,
-    shipOffset: (state === 'space' || state === 'flyto') ? ship.group.position : null,
-    shipVel: (state === 'space' || state === 'flyto') ? nav.vel : null,
-    waterContact: (state === 'space' || state === 'flyto') ? waterContact : 0,
-    pixelRatio: renderer.getPixelRatio(),
-  });
   // Rain is heard on foot; aboard the ship the hull shuts it out.
   audio.weather({
     rain: state === 'walk' && weatherEffects.state.rainVisible ? weatherEffects.state.precipitation : 0,
@@ -7402,12 +7369,14 @@ function frame(rafTs) {
   }
   // Third-person chase camera: elastic spring lag, acceleration surge, and
   // free-look orbit (decoupled from nav.quat while ship physics follow nav.quat).
+  updateWaterInteraction(dt);
   shipView.applyChaseCamera(camera, nav, {
     dt: paused ? 0 : dt,
     planet: nearest,
     nearestAlt,
     state,
     angVel: spaceCtl.angularVelocity,
+    skim: waterContact,
     boost: boostVisual,
     boostKick: spaceCtl.boostKick,
     throttle: spaceCtl.throttleInput,
@@ -7496,7 +7465,24 @@ function frame(rafTs) {
     }
   }
   ui.setZoomIndicator(zoomText);
-  updateWaterInteraction(dt);
+  underwaterEffects.update({
+    dt: devWaterWakeFixture?.held ? 0 : dt,
+    sprayHidden: !!devWaterWakeFixture?.opticalHidden,
+    sprayScale: renderer.domElement.height * Math.abs(camera.projectionMatrix.elements[5]) / 1200,
+    keelClearance: waterSurfaceHeight,
+    underwater: envUnderwater,
+    planet: nearest,
+    subDepth: envSubDepth,
+    day: envDay,
+    sunset: envSunset,
+    upDir: nearest ? _up.copy(nav.pos).sub(nearest.posUniv).normalize() : null,
+    sunDirWorld: nearest?.sunDirWorld || null,
+    cameraPosUniv: nav.pos,
+    shipOffset: (state === 'space' || state === 'flyto') ? ship.group.position : null,
+    shipVel: (state === 'space' || state === 'flyto') ? nav.vel : null,
+    waterContact: (state === 'space' || state === 'flyto') ? waterContact : 0,
+    pixelRatio: renderer.getPixelRatio(),
+  });
   nearest?.liquidMat?.userData?.syncWaterInteractionTexture?.();
   // DEV optical A/B: hide only the packed render count, never field state.
   if (DEV_SERVER && devWaterWakeFixture?.opticalHidden) {
@@ -9050,6 +9036,7 @@ window.NMS = {
   },
   setTime(hours) {
     waterInteraction.clear();
+    underwaterEffects.clearSpray();
     celestialClock.set(hours);
     universe.update(nav.pos, false, celestialClock.hours);
     universe.updateRelative(nav.pos);
@@ -9252,7 +9239,7 @@ window.NMS = {
     spaceCtl.focus = p;
     return { altitude, dir: localDir.toArray(), forward: forward.toArray() };
   },
-  setWaterWake(i, { height = 8, speed = 180 } = {}) {
+  setWaterWake(i, { height = 8, speed = 180, cameraLead = 35, pitch } = {}) {
     if (DEV_SERVER && devWaterWakeFixture?.clockWasFrozen !== undefined) {
       celestialClock.frozen = devWaterWakeFixture.clockWasFrozen;
     }
@@ -9338,7 +9325,8 @@ window.NMS = {
       // the camera within 0.2 s at 150 m/s. Ordinary flight keeps the authored
       // 30 m formation; this offset exists only while the DEV_SERVER fixture
       // owns the trajectory.
-      cameraLead: 35,
+      cameraLead,
+      pitch,
       speed,
       startedAt: performance.now(),
       // Hold still while the deterministic fixture's terrain and 32 m near
@@ -9366,7 +9354,7 @@ window.NMS = {
     devWaterWakeFixture.muted = false;
     devWaterWakeFixture.held = false;
     waterInteraction.clear();
-    waterWakeTimer = 0;
+    underwaterEffects.clearSpray();
     return true;
   },
   holdWaterWake() {
@@ -9400,6 +9388,7 @@ window.NMS = {
     if (!DEV_SERVER || !devWaterWakeFixture?.held
       || !Number.isFinite(seconds) || seconds < 0 || seconds > 8) return false;
     waterInteraction.update(seconds);
+    underwaterEffects.advanceSpray(seconds, devWaterWakeFixture.planet.gravity);
     return true;
   },
   waterWakeDebug() {

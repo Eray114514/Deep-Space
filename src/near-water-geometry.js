@@ -45,7 +45,8 @@ export function createWaterGeometryJob(direction, cells, seaRadius, allocate = t
   };
 }
 
-export function buildWaterGeometryRows(job, field, gridCoordinate, cells, budgetMs, rowsPerFrame) {
+export function buildWaterGeometryRows(job, field, gridCoordinate, cells, budgetMs, rowsPerFrame,
+  surveyDepth = null) {
   if (budgetMs <= 0) return { rows: 0, milliseconds: 0 };
   const sample = job.sample ||= new Vector3();
   const direction = job.direction ||= new Vector3();
@@ -75,8 +76,8 @@ export function buildWaterGeometryRows(job, field, gridCoordinate, cells, budget
       job.local[offset] = sample.x;
       job.local[offset + 1] = sample.y;
       job.local[offset + 2] = sample.z;
-      job.depth[index] = field.seaLevel
-        - field.height(direction, field.fullMaxFreq);
+      job.depth[index] = surveyDepth ? surveyDepth(x, y)
+        : field.seaLevel - field.height(direction, field.fullMaxFreq);
       // Actual spherical row/column neighbour spacing, including the wider
       // cell on either side of a graded-grid vertex. Not distance from the
       // camera, average cell size, or the triangle's diagonal edge length.
@@ -104,6 +105,33 @@ export function buildWaterGeometryRows(job, field, gridCoordinate, cells, budget
     if (performance.now() - startedAt >= budgetMs) break;
   }
   return { rows: job.row-firstRow, milliseconds: performance.now()-startedAt };
+}
+
+// On a cold approach the first 20/64-cell bathymetry survey can be on
+// screen for seconds. Reuse its depth samples, but give displaced storm
+// waves a fine enough grid to keep their shape until full detail arrives.
+export function refineStormSurvey(source, field, grid) {
+  const { cells } = grid;
+  const job = createWaterGeometryJob(source.centerDirection, cells, field.seaRadius);
+  const positions = new Float64Array(cells + 1);
+  const base = new Uint16Array(cells + 1);
+  const fraction = new Float32Array(cells + 1);
+  const stride = source.grid.cells + 1;
+  for (let i = 0, j = 0; i <= cells; i++) {
+    const p = positions[i] = waterGridCoordinate(grid, i);
+    while (j < stride - 2 && waterGridCoordinate(source.grid, j + 1) < p) j++;
+    const left = waterGridCoordinate(source.grid, j);
+    base[i] = j;
+    fraction[i] = (p - left) / (waterGridCoordinate(source.grid, j + 1) - left);
+  }
+  const d = source.depth;
+  buildWaterGeometryRows(job, field, i => positions[i], cells, Infinity, cells + 1, (x, y) => {
+    const i = base[x] + base[y] * stride;
+    const upper = d[i] + fraction[x] * (d[i + 1] - d[i]);
+    const lower = d[i + stride] + fraction[x] * (d[i + stride + 1] - d[i + stride]);
+    return upper + fraction[y] * (lower - upper);
+  });
+  return job;
 }
 
 export const WATER_GEOMETRY_ATTRIBUTES = ['position', 'normal', 'local', 'depth',
