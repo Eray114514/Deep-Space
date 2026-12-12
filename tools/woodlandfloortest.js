@@ -68,6 +68,31 @@ import { publishScanBatch } from '../src/vegetation/scan-batch.js';
   assert.equal(field.cells.size + field.queue.length, field.wanted.size);
   assert.equal(field.count, 0);
 
+  // The aft edge is outside both discovery disks. Keep the actual batch
+  // long enough for an immediate turn, but never carry it across a jump.
+  field.assign = () => {};
+  const aft = field.build(cells[0], false);
+  field.cells.set(cells[0].key, aft);
+  const tangent = new THREE.Vector3(-up.z, 0, up.x).normalize();
+  const cameraAt = x => aft.centre.clone().addScaledVector(tangent, x);
+  field.seenFrom.copy(cameraAt(173));
+  field.lastAltitude = 32;
+  field.seenAt = performance.now() - 40;
+  field.update(planet, cameraAt(186), 32, 0);
+  assert.ok(!field.wanted.has(cells[0].key));
+  assert.equal(field.cells.get(cells[0].key), aft);
+  field.seenAt = performance.now() - 40;
+  field.update(planet, cameraAt(186), 32, 0);
+  assert.equal(field.cells.get(cells[0].key), aft);
+  for (let x = 173; x >= 95; x -= 13) {
+    field.seenAt = performance.now() - 40;
+    field.update(planet, cameraAt(x), 32, 0);
+    assert.equal(field.cells.get(cells[0].key), aft);
+  }
+  assert.ok(field.wanted.has(cells[0].key));
+  field.update(planet, cameraAt(1000), 32, 0);
+  assert.ok(!field.cells.has(cells[0].key));
+
   // Compare all visible shrub roots against sampling all 25 lanes. Count
   // actual terrain queries so this cannot pass by silently doing full work.
   const camera = up.clone().multiplyScalar(planet.R + planet.height(up, planet.fullMaxFreq));
