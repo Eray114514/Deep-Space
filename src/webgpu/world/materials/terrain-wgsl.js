@@ -157,7 +157,33 @@ fn scanHash(p: vec2f) -> vec2f {
   let r = q + dot(q, q.yzx + 33.33);
   return fract((r.xx + r.yz) * r.zy);
 }
-fn aerialUnrepeated(layer: i32, uv: vec2f, tile: vec2f, dx: vec2f, dy: vec2f) -> vec3f {
+// Build a different scan frame at each lattice vertex. The offset alone
+// cannot break a wall of identical diagonal slabs. Use the same transform
+// for the sample footprint and rotate the scanned slope back to the chart.
+struct AerialSample {
+  color: vec3f,
+  slope: vec2f,
+}
+fn aerialPatch(layer: i32, id: vec2f, offset: vec2f, dx: vec2f, dy: vec2f, lit: bool) -> AerialSample {
+  let hash = scanHash(id);
+  let turn = hash - vec2f(0.5);
+  let axis = turn * inverseSqrt(max(dot(turn, turn), 1e-8));
+  let basis = mat2x2f(axis, vec2f(-axis.y, axis.x));
+  let scale = 0.74 + 0.65 * fract(dot(hash, vec2f(13.71, 5.31)));
+  let frame = basis * scale;
+  let local = vec2f(offset.x + offset.y * 0.5, offset.y * 0.8660254) / 1.7;
+  let uv = frame * local + hash;
+  let gx = frame * dx;
+  let gy = frame * dy;
+  let rgb = textureSampleGrad(uAerialColor, uAerialColorSampler, uv, layer, gx, gy).rgb;
+  var slope = vec2f(0.0);
+  if (lit) {
+    let n = textureSampleGrad(uAerialDetail, uAerialDetailSampler, uv, layer, gx, gy).rg * 2.0 - 1.0;
+    slope = vec2f(n.x, -n.y) * basis;
+  }
+  return AerialSample(rgb, slope);
+}
+fn aerialUnrepeated(layer: i32, uv: vec2f, tile: vec2f, dx: vec2f, dy: vec2f, lit: bool) -> AerialSample {
   let skewed = mat2x2f(1.0, 0.0, -0.57735027, 1.15470054) * ((uv + tile) * 1.7);
   let cell = floor(skewed);
   let f = fract(skewed);
@@ -167,10 +193,14 @@ fn aerialUnrepeated(layer: i32, uv: vec2f, tile: vec2f, dx: vec2f, dy: vec2f) ->
   var k = vec3f(-z * s2, s - f.y * s2, s - f.x * s2);
   k = k * k * k;
   k /= k.x + k.y + k.z;
-  let a = textureSampleGrad(uAerialColor, uAerialColorSampler, uv + scanHash(cell + vec2f(s, s)), layer, dx, dy).rgb;
-  let b = textureSampleGrad(uAerialColor, uAerialColorSampler, uv + scanHash(cell + vec2f(s, 1.0 - s)), layer, dx, dy).rgb;
-  let c = textureSampleGrad(uAerialColor, uAerialColorSampler, uv + scanHash(cell + vec2f(1.0 - s, s)), layer, dx, dy).rgb;
-  return a * k.x + b * k.y + c * k.z;
+  let i = vec2f(s, s);
+  let j = vec2f(s, 1.0 - s);
+  let l = vec2f(1.0 - s, s);
+  let a = aerialPatch(layer, cell + i, f - i, dx, dy, lit);
+  let b = aerialPatch(layer, cell + j, f - j, dx, dy, lit);
+  let c = aerialPatch(layer, cell + l, f - l, dx, dy, lit);
+  return AerialSample(a.color * k.x + b.color * k.y + c.color * k.z,
+    a.slope * k.x + b.slope * k.y + c.slope * k.z);
 }
 // The same for a near scan's wide lay. Ten metres of slabs or pebbles laid
 // edge to edge show as rows across a hillside; here no two patches of ground
@@ -404,6 +434,8 @@ struct VOut {
     var landDry = 0.0;
     var landWet = 0.0;           // rain-fed country: where moss keeps
     var bankBreakup = 0.0;
+    var patchDrift = vec3f(0.0);
+    var rockLedge = 0.0;
     var landRain = 0.0;          // rainforest floor: wet litter and dark earth, nothing gone to straw
     var landHigh = 0.0;          // above the meadows: bare ground of the high country
     if (U.uHasSea > 0.5 && hgt < U.uT0) {
@@ -633,6 +665,9 @@ struct VOut {
       let mottle = (mA - 0.5) * 0.9 + (mB - 0.5) * 0.7 * fadeB
         + (mC - 0.5) * 0.5 * fadeC + (mD - 0.5) * 0.35 * fadeD;
       bankBreakup = (mA - 0.5) * 0.72 - mottle * 0.94;
+      // Break up both repeats of the regional tint with the existing
+      // kilometre and watershed fields, without another texture lookup.
+      patchDrift = vec3f(mA - 0.5, mB - 0.5, mA - mB) * vec3f(153.0, 68.0, 57.0);
       let lean = mix(vec3f(1.04, 1.0, 0.90), vec3f(0.86, 1.0, 0.92), clamp(mottle + 0.5, 0.0, 1.0));
       base *= mix(vec3f(1.0), lean, 0.42) * (1.0 + mottle * 0.30);
       if (meadow > 0.001) {
@@ -653,6 +688,17 @@ struct VOut {
         var sward = mix(lush, drySward, smoothstep(0.12, 0.95, dryBank * 0.72));
         landDry = clamp(landDry + smoothstep(0.62, 0.98, dryBank) * 0.32 * meadow, 0.0, 1.0);
         sward *= 1.0 + resolved * (0.24 * (tuft - 0.5) + 0.53 * shoulder * lit);
+        // At flight altitude connect the colour of the sward to the same
+        // washes as the mesh. Keep a broken fringe of dry seed heads on
+        // sunny banks and darker turf where water gathers.
+        let bank = vMat.y * 0.54 + (dryBank - 0.5) * 0.56 + (mA - 0.5) * 0.46;
+        let fringe = (mC - 0.5) * 0.29 * fadeC + (mD - 0.5) * 0.17 * fadeD;
+        let straw = smoothstep(0.05, 0.39, bank + fringe);
+        let watercourse = smoothstep(0.09, 0.43, -bank - fringe * 0.72);
+        let pasture = mix(mix(vec3f(1.0), vec3f(1.29, 1.13, 0.77), straw),
+          vec3f(0.59, 0.82, 0.74), watercourse);
+        sward *= mix(vec3f(1.0), pasture, smoothstep(80.0, 480.0, viewDist)
+          * (1.0 - smoothstep(18.0, 80.0, pixelMetres)));
         let slopeBreak = smoothstep(0.11, 0.30, slopeAng + (dryBank - 0.5) * 0.08);
         gSlopeBreak = slopeBreak * meadow;
         let slopeSoil = mix(U.uRockC * vec3f(0.95, 0.92, 0.86), base * vec3f(0.74, 0.68, 0.56), 0.35);
@@ -664,8 +710,12 @@ struct VOut {
         let seam = terrainField(vec3f(bedding * 0.014, mA * 3.4, 11.7 + mB * 2.8));
         var layers = smoothstep(0.29, 0.7, seam) - 0.5;
         layers *= 1.0 - smoothstep(12.0, 70.0, pixelMetres);
-        let shale = mix(vec3f(0.64, 0.70, 0.74), vec3f(1.16, 1.09, 0.97), mC);
-        base *= mix(vec3f(1.0), shale * (0.87 + 0.36 * layers), exposed);
+        let fracture = smoothstep(0.04, 0.23, abs(mC - 0.5 + 0.32 * layers));
+        let bench = smoothstep(0.26, 0.76, 0.64 * mB + 0.36 * mC + 0.42 * layers);
+        let shale = mix(vec3f(0.54, 0.63, 0.73), vec3f(1.07, 1.02, 0.92), bench);
+        let stone = shale * (0.91 + 0.24 * layers + 0.13 * fracture);
+        rockLedge = exposed * (0.32 + 0.68 * bench);
+        base *= mix(vec3f(1.0), stone * vec3f(0.82, 0.91, 1.02), exposed);
       }
       // ---- aerial scans: what the country looks like from the air. Each is
       // divided by its own mean, so it brings structure and leaves the colour
@@ -690,18 +740,27 @@ struct VOut {
         var relief = vec2f(0.0);
         if (bare < 0.995) {
           let k = 1.0 - bare;
-          fine += textureSampleGrad(uAerialColor, uAerialColorSampler, qa.xy, 0, ax, ay).rgb / max(U.uAerialMean[0], vec3f(0.02)) * k;
-          wide += aerialUnrepeated(2, ub, tileB, bx, by) / max(U.uAerialMean[2], vec3f(0.02)) * k;
-          let n0 = textureSampleGrad(uAerialDetail, uAerialDetailSampler, qa.xy, 0, ax, ay).rg * 2.0 - 1.0;
-          let n2 = textureSampleGrad(uAerialDetail, uAerialDetailSampler, ub, 2, bx, by).rg * 2.0 - 1.0;
-          relief += (vec2f(n0.x, -n0.y) * 0.55 + vec2f(-n2.y, -n2.x)) * k;
+          let coarse = aerialUnrepeated(2, ub, tileB, bx, by, fineK > 0.0);
+          wide += coarse.color / max(U.uAerialMean[2], vec3f(0.02)) * k;
+          if (fineK > 0.0) {
+            fine += textureSampleGrad(uAerialColor, uAerialColorSampler, qa.xy, 0, ax, ay).rgb / max(U.uAerialMean[0], vec3f(0.02)) * k;
+            let n = textureSampleGrad(uAerialDetail, uAerialDetailSampler, qa.xy, 0, ax, ay).rg * 2.0 - 1.0;
+            relief += (vec2f(n.x, -n.y) * 0.55 + vec2f(-coarse.slope.y, coarse.slope.x)) * k;
+          }
         }
         if (bare > 0.005) {
-          fine += textureSampleGrad(uAerialColor, uAerialColorSampler, qa.xy, 1, ax, ay).rgb / max(U.uAerialMean[1], vec3f(0.02)) * bare;
-          wide += aerialUnrepeated(3, ub, tileB, bx, by) / max(U.uAerialMean[3], vec3f(0.02)) * bare;
-          let n1 = textureSampleGrad(uAerialDetail, uAerialDetailSampler, qa.xy, 1, ax, ay).rg * 2.0 - 1.0;
-          let n3 = textureSampleGrad(uAerialDetail, uAerialDetailSampler, ub, 3, bx, by).rg * 2.0 - 1.0;
-          relief += (vec2f(n1.x, -n1.y) * 0.55 + vec2f(-n3.y, -n3.x)) * bare;
+          let k = bare;
+          let coarse = aerialUnrepeated(3, ub, tileB, bx, by, fineK > 0.0);
+          let slab = coarse.color / max(U.uAerialMean[3], vec3f(0.02));
+          let broken = smoothstep(0.15, 0.83, mC * 0.6 + mB * 0.4 + 0.26 * (mD - 0.5));
+          let rockK = U.uEarthLike * smoothstep(0.018, 0.12, slope);
+          let strength = 0.25 + 0.32 * broken + 0.23 * rockLedge;
+          wide += mix(slab, vec3f(1.0) + (slab - vec3f(1.0)) * strength, rockK) * k;
+          if (fineK > 0.0) {
+            fine += textureSampleGrad(uAerialColor, uAerialColorSampler, qa.xy, 1, ax, ay).rgb / max(U.uAerialMean[1], vec3f(0.02)) * k;
+            let n = textureSampleGrad(uAerialDetail, uAerialDetailSampler, qa.xy, 1, ax, ay).rg * 2.0 - 1.0;
+            relief += (vec2f(n.x, -n.y) * 0.55 + vec2f(-coarse.slope.y, coarse.slope.x)) * k;
+          }
         }
         base *= mix(vec3f(1.0), clamp(fine, vec3f(0.4), vec3f(2.0)), 0.70 * aerialK * fineK)
           * mix(vec3f(1.0), clamp(wide, vec3f(0.4), vec3f(2.0)), 0.65 * aerialK);
@@ -717,19 +776,23 @@ struct VOut {
         // Distort the far scan on exposed faces so its repeats cannot
         // line up with one another across a kilometre of steep rock.
         let uv = (vec2f(qv.y, -qv.x) + vec2f(U.uScanTile[3].y, -U.uScanTile[3].x)) * 0.125
-          + vec2f(mA - 0.5, mB - 0.5) * (0.46 * fadeB * exposed);
+          + vec2f(mA - 0.5, mB - 0.5) * (0.28 * fadeB * exposed);
         let vx = vec2f(scanDx.y, -scanDx.x) * U.uScanPhase[3].w * 0.125;
         let vy = vec2f(scanDy.y, -scanDy.x) * U.uScanPhase[3].w * 0.125;
         let steep = clamp(max(exposed, smoothstep(U.uSlopeLo * 0.6, U.uSlopeHi, slope))
           + (1.0 - U.uEarthLike) + landDry * 0.6, 0.0, 1.0);
         var vista = vec3f(0.0);
         if (steep < 0.995) {
-          vista += aerialUnrepeated(2, uv, vec2f(0.0), vx, vy) / max(U.uAerialMean[2], vec3f(0.02)) * (1.0 - steep);
+          vista += aerialUnrepeated(2, uv, vec2f(0.0), vx, vy, false).color / max(U.uAerialMean[2], vec3f(0.02)) * (1.0 - steep);
         }
         if (steep > 0.005) {
-          vista += aerialUnrepeated(3, uv, vec2f(0.0), vx, vy) / max(U.uAerialMean[3], vec3f(0.02)) * steep;
+          vista += aerialUnrepeated(3, uv, vec2f(0.0), vx, vy, false).color / max(U.uAerialMean[3], vec3f(0.02)) * steep;
         }
-        base *= mix(vec3f(1.0), clamp(vista, vec3f(0.45), vec3f(1.9)), vistaK * mix(0.45, 0.8 - 0.24 * exposed, steep));
+        // Ledges crop out in groups. Between them soil and talus mute the
+        // bright slabs, instead of stamping the same pale chips on every face.
+        let ledges = smoothstep(0.24, 0.77, mB * 0.52 + mC * 0.48 + 0.14 * exposed);
+        let mineral = mix(0.21, 0.66, ledges);
+        base *= mix(vec3f(1.0), clamp(vista, vec3f(0.45), vec3f(1.75)), vistaK * mix(0.46, mineral, steep));
       }
     }
     // Sheltered, low-gradient shores collect pale sand.
@@ -812,7 +875,8 @@ struct VOut {
       patchGrain = channels.g;
       fineGrain = triDetail(terrainDetailPosition(), w, U.uTerrainDomains[6], 1);
       let grain = (channels.r - 0.5) + (fineGrain - 0.5) * 0.8;
-      let strat = textureSample(uDetailTex, uDetailTexSampler, vec2f(vSurfaceHeight * 0.055, 0.31)).r - 0.5;
+      let strat = textureSample(uDetailTex, uDetailTexSampler,
+        vec2f((vSurfaceHeight + patchDrift.z) * 0.055, 0.31 + patchDrift.y * 0.018)).r - 0.5;
       var d = mix(grain, grain * 0.5 + strat * 1.15,
         vMat.x * vertexFieldFade);
       let organic = min(1.0, vExtra.x * 1.4);
@@ -832,8 +896,8 @@ struct VOut {
     // ---- mid-scale patchiness (~100-500 m)
     let patchNear = 1.0 - smoothstep(1800.0, 10000.0, viewDist);
     if (patchNear > 0.001) {
-      let pch = (triDetail(terrainDetailPosition(), w, U.uTerrainDomains[8], 1)
-                 + triDetail(terrainDetailPosition(), w, U.uTerrainDomains[9], 0) - 1.0) * patchNear;
+      let pch = (triDetail(terrainDetailPosition() + patchDrift, w, U.uTerrainDomains[8], 1)
+                 + triDetail(terrainDetailPosition() - patchDrift.zxy, w, U.uTerrainDomains[9], 0) - 1.0) * patchNear;
       gPatch = pch;
       diffuseColor = vec4f(diffuseColor.rgb * (1.0 + pch * (0.30 + 0.20 * vMat.z) * (0.5 + U.uMacroK)), diffuseColor.a);
       diffuseColor = vec4f(mix(diffuseColor.rgb,
@@ -849,11 +913,14 @@ struct VOut {
       * smoothstep(40.0, 360.0, viewDist);
     if (lowland > 0.001) {
       let relief = vMat.y + (bankBreakup + gPatch * 0.24) * smoothstep(0.0, 0.36, abs(vMat.y));
-      let hollow = smoothstep(0.17, 0.80, -relief);
-      let crest = smoothstep(0.12, 0.71, relief);
+      let hollow = smoothstep(0.29, 0.84, -relief);
+      let crest = smoothstep(0.14, 0.68, relief);
+      let margin = 1.0 - smoothstep(0.025, 0.19, abs(relief + 0.31));
+      let grassBank = margin * smoothstep(0.0, 0.36, -vMat.y);
       let wet = mix(vec3f(0.42, 0.69, 0.61), vec3f(0.29, 0.52, 0.49), landWet);
       let ochre = vec3f(1.63, 1.19, 0.73);
-      let tint = mix(mix(vec3f(1.0), wet, hollow), ochre, crest);
+      let tint = mix(mix(vec3f(1.0), wet, hollow), ochre, crest)
+        * mix(vec3f(1.0), vec3f(0.85, 1.14, 0.81), grassBank);
       diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), tint, lowland), diffuseColor.a);
     }
 
