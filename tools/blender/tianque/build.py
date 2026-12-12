@@ -8,6 +8,7 @@ node tools/blender/tianque/cargo.mjs
 blender -b --python-exit-code 1 -P tools/blender/tianque/freight.py
 See hangar/build.py for the two interior packages.
 Use -- --preview for fast framing iterations without baking.
+Pass -- --a01 to rebuild just the fixed A01 assembly, retaining other bakes.
 """
 import bpy
 import sys
@@ -241,10 +242,16 @@ def output(name,mesh,tree):
     print(name,len(pos),len(indices),'triangles',round(time.monotonic()-started,1),'s',flush=True)
 
 def station():
+ partial='--a01' in sys.argv
+ if partial:
+    if preview:
+        raise ValueError('Do not mix preview output with the production cache')
+    index.update(json.loads((out/'manifest.json').read_text()))
  for name,draw in [('Equator',equator),('Residence',residence),('Works',works),
                   ('Passenger',lambda f:terminal(f,0)),('Capital',lambda f:terminal(f,1)),
                   ('Freight',lambda f:terminal(f,2)),('Spindle',None),
                   ('A01',None),('LeafL',None),('LeafR',None),('LeafLockL',None),('LeafLockR',None),('B01',None),('Train',train)]:
+    if partial and name!='A01': continue
     group=bpy.data.collections.new(name)
     scene.collection.children.link(group)
     objects=[assemble(name+suffix,draw,group) for suffix in (['_Trim'] if name.startswith(('Leaf','Train')) else ['_Shell','_Trim'])]
@@ -260,7 +267,7 @@ def station():
         output(obj.name,me,tree)
         bpy.data.meshes.remove(me)
  (out/'manifest.json').write_text(json.dumps(index))
- if not preview:
+ if not preview and not partial:
     for area in bpy.context.screen.areas:
         if area.type=='VIEW_3D':
             area.spaces.active.clip_end=500000

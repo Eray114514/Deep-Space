@@ -266,6 +266,18 @@ for (const bay of [A01,B01]) {
         assert.ok(Math.abs(pipe.point.z-A01.z-z-20.1)<.15,'A01 line obscured at '+[x,y,z]);
       }
     }
+    // Trace the long end of each rear cheek, away from the tube clamps.
+    // These station-space probes catch a slope computed from local z
+    // mixed with an absolute rear flange position.
+    for (const s of [-1,1]) for (const t of [-1,1]) {
+      const along=82, y=13.3;
+      const x=59/2+11.5+9.5*along/98-y;
+      const origin=v(s*(393+x),A01.y+t*(137+y),A01.z-94-along);
+      const n=v(s,t,9.5/98).normalize();
+      const probe=new THREE.Raycaster(origin.addScaledVector(n,2),n.negate(),0,2.1);
+      const [hit]=probe.intersectObject(ribs,false);
+      assert.ok(hit && hit.distance<1.6 && hit.distance>.45,'buried cover or bad standoff '+[s,t]);
+    }
     // Check the exposed faces of the removable heat exchangers. A
     // continuous sloping wall behind them used to cut through the covers.
     for (const t of [-1,1]) for (let k=0;k<8;k++) {

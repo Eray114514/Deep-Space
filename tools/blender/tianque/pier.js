@@ -1,6 +1,6 @@
 // A01 load path from the lintel to the end towers. The large ties are
 // pre-tensioned during assembly and locked off, independent of the doors.
-import { Matrix4 } from 'three';
+import { pitched, ledge, servicePanel, cooler } from './exterior-kit.js';
 import { P } from './fabrication.js';
 
 const both = [-1,1];
@@ -8,22 +8,15 @@ const bronze = [.253,.119,.047,0];
 const graphite = [.014,.019,.023,0];
 const enamel = [.118,.154,.172,0];
 const turned = ([r,g,b]) => [r,g,b,.25];
+const rootZ = end => end ? -192 : -58;
 const joint = (s,t,u,h=0,d=0) => [s*(131+262*u),t*(91+46*u+h),12-90*u+d];
-
-// Mount equipment square to an inclined plate. Local +Z points out.
-function pitched(f,x,y,z,angle,draw) {
-  const saved=f.placement;
-  f.placement=saved.clone().multiply(new Matrix4().makeRotationX(angle).setPosition(x,y,z));
-  draw();
-  f.placement=saved;
-}
 
 // These housings go through the sheet-metal bevel in Blender.
 export function pierFrames(f,s,t) {
   for (const end of [0,1]) {
     const [x,y,z]=joint(s,t,end);
     const c=end ? 59 : 54;
-    f.hull([[end ? -192 : -58,x,y-t*19,c+34,78,16],[z-16,x,y-t*8,c+7,56,12],
+    f.hull([[rootZ(end),x,y-t*19,c+34,78,16],[z-16,x,y-t*8,c+7,56,12],
       [z+11,x,y,c-3,43,10],[z+17,x,y,c-13,35,8]],P.slate,P.blue);
     const [u,v,w]=joint(s,t,end ? .912 : .088);
     f.hull([[w-10,u,v,13,24,2.4],[w+22,u,v,12,22,1.8],[w+24,u,v,10,19,1.4]],P.steel,graphite);
@@ -103,18 +96,6 @@ function bearing(f,hand) {
     f.beam([0,y,23.34],[0,y,23.49],.84,k===hand ? bronze : P.alloy,.84,8);
     f.beam([0,y,23.49],[0,y,23.53],.52,P.basalt,.52,6);
     for (let j=-2;j<=2;j++) f.box(k*1.95,j*.32,23.05,.72,.139,.24,P.steel);
-  }
-}
-
-function ledge(f,w,y,z) {
-  f.box(0,y-.21,z-2.67,w,.42,5.34,P.steel,.11);
-  f.box(0,y-.04,z,w,.24,.15,P.alloy);
-  for (const h of [.5,1.08]) f.beam([-w/2,y+h,z],[w/2,y+h,z],.085,h>1?P.amber:P.steel);
-  const bays=Math.ceil(w/2.5);
-  for (let i=0;i<=bays;i++) {
-    const x=w*(i/bays-.5);
-    f.box(x,y+.51,z,.088,1.16,.093,P.alloy);
-    if (i%2===0) f.beam([x,y-.35,z-.35],[x,y-2.45,z-5.3],.24,P.slate,.31);
   }
 }
 
@@ -229,6 +210,41 @@ export function pierOutfit(f,s,t) {
     f.at(...joint(s,t,end),0,()=>{
       bearing(f,hand);
       roof(f,t,end);
+      // The forward cheek recedes 5 m in 27 m. The outer face carries
+      // the hydraulic lines, so put the service plates on the free cheek.
+      const flank=(end?59:54)/2+1;
+      f.at(-hand*flank,-t*3.1,-2.5,-hand*Math.atan2(27,5),()=>{
+        servicePanel(f,0,0,23,14,'access');
+      });
+      // Follow both diagonal shoulders of the formed casing. Each
+      // bevel is the plane |x|+t*y=width/2+height/2-cut+t*centreY.
+      for (const sign of both) {
+        const c=end?59:54;
+        // The chamfer tapers by 1.5 m from the rear to the nose.
+        const panelX=c/2-5;
+        const panelY=15.75;
+        f.at(sign*panelX,t*panelY,-2.5,sign*Math.PI/2,()=>{
+          pitched(f,0,0,0,-t*Math.PI/4,()=>{
+            f.at(0,0,0,-sign*Math.atan(1.5/(27*Math.SQRT2)),()=>servicePanel(f,0,0,25,9.3,'spine'));
+          });
+        });
+      }
+      // rootZ is in port space. Convert it to the bearing's frame
+      // before computing the tangent of the rear chamfer.
+      const run=joint(s,t,end)[2]-16-rootZ(end);
+      for (const sign of both) {
+        const y=13.3;
+        const x=(end?59:54)/2+11.5+9.5/2-y;
+        f.at(sign*x,t*y,-16-run/2,sign*Math.PI/2,()=>{
+          pitched(f,0,0,0,-t*Math.PI/4,()=>{
+            f.at(0,0,0,-sign*Math.atan(9.5/(run*Math.SQRT2)),()=>{
+              const n=end?3:2;
+              for (let k=0;k<n;k++) servicePanel(f,(k-(n-1)/2)*run/n,0,run/n-1,12,
+                k===0 ? 'access' : 'spine');
+            });
+          });
+        });
+      }
       // The service doors sit beside the keeper. The ledge is level
       // on both upper and lower housings.
       ledge(f,32,-17.18,20.61);
@@ -336,17 +352,10 @@ export function recoveryDeck(f,s) {
       for (let i=0;i<n;i++) {
         const y=b+(i-(n-1)/2)*28;
         f.hull([[-.24,x,y,60,27.56,2.81],[3.72,x,y,57,25,2.2],[4.4,x,y,55.78,24,1.8]],P.slate,P.blue);
-        for (const q of both) {
-          const u=x+q*12.69;
-          f.box(u,y,4.52,24.31,20.54,.66,graphite,1.17);
-          for (let j=-5;j<=5;j++) {
-            f.beam([u-11.49,y+j*1.72,5.15],[u+11.49,y+j*1.72,5.15],
-              2.26,(j+q+i)%5 ? P.steel : enamel,.54);
-          }
-          for (const k of both) f.box(u+6.6*k,y,5.84,.58,20.81,1.84,P.slate,.24);
-          f.box(x+q*26.23,y,4.81,1.39,17.65,1.01,P.alloy,.35);
-          if (i===0) f.box(x+q*26.23,y+5.23,5.38,.47,4.2,.23,P.gold);
-        }
+        // A service end on each bank, and stagger the bypass between
+        // supply and return. The two halves share a common plenum.
+        const section = i===n-1 ? 'header' : a===55 || (a===226.5 && s<0) ? 'bypass' : 'core';
+        f.at(x,y,4.4,0,()=>cooler(f,section,s*(a===149.5?1:-1)));
       }
     }
   });
@@ -389,6 +398,20 @@ export function recoveryDeck(f,s) {
 // Each tube enters the next stage on the back of a split coupling. A
 // plain cap seals the ends of the run rather than suggesting another feed.
 export function heatExchange(f,t) {
+  // Header inspection strips follow the actual upper roof planes.
+  if (t>0) {
+    for (const side of both) {
+      pitched(f,side*76,119.75,-69,-Math.atan2(84,31.5),()=>{
+        for (let j=-1;j<=1;j++) servicePanel(f,0,j*26,24,25.5,j===0?'access':'spine');
+      });
+      // A removable cover between pairs of pipe saddles on the visor.
+      for (const x of [109,169,233]) {
+        pitched(f,side*x,184+30*7/58,-158,-Math.atan2(58,7),()=>{
+          for (const j of both) servicePanel(f,j*11,0,21.5,31,j>0?'access':'spine');
+        });
+      }
+    }
+  }
   for (let k=0;k<8;k++) {
     const w=71+10*k, z=-10-24*k, y=t*(87+16*k);
     for (const s of both) {
