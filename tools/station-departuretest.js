@@ -287,7 +287,6 @@ try {
       const {nav,universe,spaceCtl}=NMS._internals;
       const port=universe.system.homePort;
       const p=port.localPoint(nav.pos,nav.pos.clone()), radius=p.z;
-      const vel=nav.vel.clone();
       window.onFinal=false;
       const up=p.clone().set(0,1,0), q=nav.quat.clone();
       window.bearing=0;
@@ -306,15 +305,11 @@ try {
         flightLog.minRadius=Math.min(flightLog.minRadius,r);
         flightLog.peakSpeed=Math.max(flightLog.peakSpeed,nav.vel.length());
         flightLog.passes++;
-        // Cruise along a circle by thrusting inward, not tangent to it.
-        // Match centripetal acceleration plus radial error and drift.
-        vel.copy(nav.vel).applyQuaternion(q.copy(port.group.quaternion).invert());
-        const radial=(vel.x*p.x+vel.z*p.z)/r;
-        const tangent=(vel.x*p.z-vel.z*p.x)/r;
-        const force=tangent*tangent/r+(r-target)*.0015+radial*.07;
-        const lead=Math.asin(Math.max(-.95,Math.min(.95,force/(45*spaceCtl.gravityPower))));
-        const heading=tangent>1 ? Math.atan2(-vel.x,-vel.z) : a-Math.PI/2;
-        nav.quat.copy(port.group.quaternion).multiply(q.setFromAxisAngle(up,heading+lead));
+        // A powered turn tracks the nose. Aim down the tangent and
+        // ask for a modest inward velocity when outside the target arc.
+        const correction=Math.atan2(r-target,11000);
+        const heading=a-Math.PI/2+correction;
+        nav.quat.copy(port.group.quaternion).multiply(q.setFromAxisAngle(up,heading));
         const stopAngle=Math.atan2(spaceCtl.stopDistance,r);
         window.onFinal=window.bearing>=finish-stopAngle;
         if(!window.onFinal) requestAnimationFrame(steer);

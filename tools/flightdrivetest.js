@@ -28,6 +28,33 @@ function near(value, expected, tolerance = 1e-6) {
 for (const hz of [30, 60, 120]) {
   ctl.clearTransientInput();
   ctl.atmosphereFactor = 0;
+  nav.quat.identity();
+  nav.vel.set(-22, 38, 108);
+  fly(1, hz, 'ShiftLeft', 'KeyW');
+  near(nav.vel.x, 0);
+  near(nav.vel.y, 0);
+  near(nav.vel.z, -9);
+  // A fixed overspeed in reverse used to take eight seconds to recover.
+  nav.vel.set(0, 0, DRIVE.normalLimit);
+  fly(3, hz, 'ShiftLeft', 'KeyW');
+  near(nav.vel.z, -15);
+  nav.vel.set(0, -19, -60);
+  fly(1, hz, 'KeyW');
+  near(nav.vel.y, 0);
+  near(nav.vel.z, -78);
+  fly(4, hz, 'KeyR');
+  near(nav.vel.y, DRIVE.trimSpeed);
+  fly(1, hz, 'KeyC');
+  assert.ok(nav.vel.y < -2);
+  fly(1, hz);
+  near(nav.vel.y, 0);
+  near(nav.vel.z, -78);
+  nav.vel.set(-40, 4, -11);
+  fly(.5, hz, 'KeyC');
+  fly(.5, hz);
+  near(nav.vel.x, -40);
+  near(nav.vel.y, 0);
+  near(nav.vel.z, -11);
   nav.vel.setScalar(0);
   nav.quat.identity();
   ctl.speedScale = 28;
@@ -39,6 +66,11 @@ for (const hz of [30, 60, 120]) {
   fly(1, hz, 'KeyR', 'KeyD');
   near(nav.vel.x, 5);
   near(nav.vel.y, 6);
+  fly(.4, hz);
+  near(nav.vel.x, 0);
+  near(nav.vel.y, 0);
+  near(nav.vel.z, -108);
+  nav.vel.set(5, 6, -108);
   const coast = nav.vel.clone();
   ctl.captureSteering(280, 0, .0034);
   fly(4, hz);
