@@ -294,13 +294,14 @@
   </section>
 
   <section id="graphics-settings-panel" class="graphics-settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="graphics-settings-title">
-    <header>
-      <div><span>AF/S9 · RENDER CONTROL</span><h2 id="graphics-settings-title">图形设置</h2></div>
-      <button id="graphics-settings-close" type="button" aria-label="关闭图形设置">×</button>
-    </header>
-    <div class="graphics-device">
-      <span>当前图形设备</span><strong id="graphics-gpu">检测中</strong>
-      <small id="graphics-backend">请求 AUTO · 实际检测中</small>
+    <div class="gfx-shell">
+      <header class="gfx-header">
+        <div><small>DEEP SPACE &nbsp; / &nbsp; GRAPHICS</small><h2 id="graphics-settings-title">图形设置</h2></div>
+        <div class="gfx-device">
+          <strong id="graphics-gpu"></strong>
+          <small id="graphics-backend"></small>
+        </div>
+      </header>
       <div id="graphics-gpu-alert" class="graphics-gpu-alert hidden">
         <div class="graphics-gpu-alert-copy">
           <b>检测到核显 / 低性能设备</b>
@@ -308,27 +309,33 @@
         </div>
         <button id="graphics-perf-tutorial-btn" type="button" aria-haspopup="dialog" aria-controls="perf-tutorial">启用独显教程</button>
       </div>
+      <nav class="gfx-tabs" aria-label="图形设置分类">
+        <kbd>Q</kbd>
+        <button type="button" data-tab="display"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="1"/><path d="M12 17v4M7 21h10"/></svg>显示与性能</button>
+        <button type="button" data-tab="world"><svg viewBox="0 0 24 24"><path d="M1 19 10 5l9 14ZM15 12l3-4 5 11h-4M6 11l4 2 3-3"/></svg>世界与地形</button>
+        <button type="button" data-tab="light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2.5 2.5m11 11L20 20M4 20l2.5-2.5m11-11L20 4"/></svg>光照与环境</button>
+        <kbd>E</kbd>
+        <span class="gfx-summary"></span>
+      </nav>
+      <div class="gfx-body">
+        <div class="gfx-list"></div>
+        <aside class="gfx-guide" aria-label="选项说明">
+          <figure><img alt=""><figcaption></figcaption></figure>
+          <div class="gfx-info">
+            <h3></h3>
+            <p id="gfx-description"></p>
+            <div class="gfx-impact"><span>性能影响</span><i></i><strong></strong></div>
+            <small class="gfx-tip"></small>
+          </div>
+        </aside>
+      </div>
+      <footer>
+        <button id="graphics-settings-close" type="button"><kbd>Esc</kbd>返回</button>
+        <button id="graphics-settings-default" type="button"><kbd>R</kbd>恢复默认</button>
+        <span id="graphics-settings-note" role="status"></span>
+        <button id="graphics-settings-apply" type="button"><kbd>F</kbd><span>应用</span></button>
+      </footer>
     </div>
-    <fieldset>
-      <legend>画质档位</legend>
-      <div class="graphics-choice-grid graphics-quality-grid">
-        <label><input type="radio" name="graphics-quality" value="auto"><span><b>自动</b><small>依据设备选择，推荐</small></span></label>
-        <label><input type="radio" name="graphics-quality" value="performance"><span><b>性能</b><small>清晰近景，缩短效果范围</small></span></label>
-        <label><input type="radio" name="graphics-quality" value="balanced"><span><b>均衡</b><small>完整材质与中等采样</small></span></label>
-        <label><input type="radio" name="graphics-quality" value="ultra"><span><b>极致</b><small>高密度体积与远景</small></span></label>
-      </div>
-    </fieldset>
-    <fieldset id="graphics-fsr-group" hidden>
-      <legend>抗锯齿与超分辨率</legend>
-      <div class="graphics-choice-grid graphics-quality-grid">
-        <label><input type="radio" name="graphics-fsr" value="auto"><span><b>自动</b><small>随帧率调整渲染分辨率</small></span></label>
-        <label><input type="radio" name="graphics-fsr" value="native"><span><b>Native AA</b><small>原生分辨率时序抗锯齿</small></span></label>
-        <label><input type="radio" name="graphics-fsr" value="quality"><span><b>Quality</b><small>以 67% 分辨率渲染并重建</small></span></label>
-        <label><input type="radio" name="graphics-fsr" value="off"><span><b>关闭 FSR</b><small>使用 SMAA</small></span></label>
-      </div>
-    </fieldset>
-    <p id="graphics-settings-note" class="graphics-settings-note">画质档位决定体积云、远景植被与采样密度。重型图形资源将在重新启动后生效。</p>
-    <footer><button id="graphics-settings-cancel" type="button">取消</button><button id="graphics-settings-apply" type="button">应用并重新启动</button></footer>
   </section>
 
   <div id="graphics-restart-mask" class="graphics-restart-mask hidden" role="status" aria-live="assertive">

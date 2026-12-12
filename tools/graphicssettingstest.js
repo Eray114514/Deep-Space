@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { GRAPHICS_SETTINGS_KEY, QUALITY_PROFILES, chooseAutomaticQuality,
+import { adaptationPlan, FSR_SCALES, graphicsRestartNeeded, sanitizeGraphicsSettings,
+  GRAPHICS_SETTINGS_KEY, QUALITY_PROFILES, chooseAutomaticQuality,
   resolveGraphicsSettings, resolveQualityProfile, resolveIndirectLight, resolveSunCascades, writeGraphicsSettings } from '../src/graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from '../src/environment-state.js';
 import { resolveRendererPolicy } from '../src/renderer-policy.js';
@@ -35,14 +36,45 @@ assert.equal(resolveRendererPolicy(new URLSearchParams('renderer=webgpu'), undef
 assert.equal(chooseAutomaticQuality('Intel(R) Arc(TM) Graphics'), 'performance');
 assert.equal(resolveQualityProfile({ quality: 'auto' }, 'NVIDIA RTX 5080 Laptop GPU').id, 'ultra');
 assert.equal(QUALITY_PROFILES.performance.dprMin, 0.85);
+const manual = sanitizeGraphicsSettings({ quality: 'high' });
+assert.deepEqual(adaptationPlan(manual, true), { scale: true, maxStage: 3, allowDprSteps: false });
+assert.equal(adaptationPlan(manual, false).maxStage, 0);
+assert.equal(adaptationPlan(sanitizeGraphicsSettings(), true).maxStage, 8);
+assert.equal(adaptationPlan({ adaptive: 'off', fsr: 'auto' }, true).maxStage, 0);
+assert.equal(adaptationPlan({ adaptive: 'full', fsr: 'native' }, true).maxStage, 5);
+assert.equal(sanitizeGraphicsSettings({ quality: 'ultra', fsr: 'quality' }).adaptive, 'off');
+assert.equal(sanitizeGraphicsSettings({ sharpness: -1 }).sharpness, 55);
+assert.equal(sanitizeGraphicsSettings({ sharpness: 0 }).sharpness, 0);
+assert.equal(FSR_SCALES.performance, 0.5);
+assert.ok(FSR_SCALES.balanced < FSR_SCALES.quality);
+assert.equal(graphicsRestartNeeded(manual, { ...manual, sharpness: 30, fsr: 'balanced' }), false);
+assert.equal(graphicsRestartNeeded(manual, { ...manual, fsr: 'off' }), true);
+const custom = writeGraphicsSettings({ ...manual, fsr: 'balanced', adaptive: 'full', target: 45,
+  overrides: { trees: 'ultra', grass: 'performance', lighting: 'balanced', clouds: 'ultra',
+    shadows: 'balanced', terrain: 'high', ao: false, bloom: true, bogus: 'ultra', lod: 'unknown' } }, storage);
+assert.equal(graphicsRestartNeeded(manual, custom), true);
+assert.deepEqual(savedSettings().overrides, {
+  trees: 'ultra', grass: 'performance', clouds: 'ultra', shadows: 'balanced', lighting: 'balanced', ao: false,
+});
+const mixed = resolveQualityProfile(savedSettings());
+assert.equal(mixed.gpuVegetation.tree, QUALITY_PROFILES.ultra.gpuVegetation.tree);
+assert.equal(mixed.gpuVegetation.treeReach, QUALITY_PROFILES.high.gpuVegetation.treeReach);
+assert.equal(mixed.gpuVegetation.grass, QUALITY_PROFILES.performance.gpuVegetation.grass);
+assert.equal(mixed.gpuVegetation.lodScale, QUALITY_PROFILES.high.gpuVegetation.lodScale);
+assert.equal(mixed.liteClouds, QUALITY_PROFILES.ultra.liteClouds);
+assert.equal(mixed.ao, false);
+assert.equal(mixed.bloom, true);
+assert.equal(mixed.shadowDistance, QUALITY_PROFILES.balanced.shadowDistance);
+assert.deepEqual(resolveGraphicsSettings({ params: new URLSearchParams('quality=ultra'), storage }).overrides, {});
+assert.equal(savedSettings().target, 45);
 assert.equal(QUALITY_PROFILES.ultra.cloudSteps, 124);
 assert.equal(QUALITY_PROFILES.performance.spaceRadianceResolution, 512);
 assert.equal(QUALITY_PROFILES.balanced.spaceRadianceResolution, 1024);
 assert.equal(QUALITY_PROFILES.ultra.reflectionProbeResolution, 256);
-for (const [tier, count] of [['performance', 2], ['balanced', 3], ['ultra', 4]]) {
+for (const [tier, count] of [['performance', 2], ['balanced', 3], ['high', 3], ['ultra', 4]]) {
   const profile = QUALITY_PROFILES[tier];
   const local = resolveIndirectLight(profile);
-  assert.equal(local.stride, tier==='ultra' ? 2 : tier==='balanced' ? 3 : 0);
+  assert.equal(local.stride, tier==='ultra' || tier==='high' ? 2 : tier==='balanced' ? 3 : 0);
   assert.equal(resolveIndirectLight(profile,4).traceSteps,0);
   assert.equal(resolveIndirectLight(profile,5).stride,0);
   if (local.stride) {

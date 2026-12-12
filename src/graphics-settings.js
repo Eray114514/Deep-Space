@@ -30,6 +30,18 @@ export const QUALITY_PROFILES = Object.freeze({
     adaptiveOrder: ['volumeScale', 'cloudSteps', 'waterReflectionHz', 'grassDensity',
       'shadowDistance', 'treeDensity', 'dpr'],
   }),
+  high: Object.freeze({
+    id: 'high', liteClouds: Object.freeze({ scale: 0.46, steps: 88, maxPixels: 640000 }), label: '高', dprMin: 0.95, dprTarget: 1, dprMax: 1.4,
+    volumeScale: 0.68, cloudSteps: 104, cloudStepsWebGPU: 48, shadowMap: 2048, shadowDistance: 500,
+    sunCascades: Object.freeze({ splits: Object.freeze([20, 160, 1920]), resolution: 1280, terrainRange: 10500 }),
+    indirectLight: Object.freeze({ stride: 2, taps: 6, traceSteps: 40 }),
+    terrainScreenError: 0.85, grassRadius: 58, grassDensity: 0.91,
+    gpuVegetation: Object.freeze({grassWideReach:300,grassReach:102,shrubReach:450,treeReach:4100,lodScale:0.96,grass:1.16,shrub:1.62,tree:1.31,variants:4}),
+    treeDensity: 0.9, waterInteractionSize: 512, waterReflectionHz: 45,
+    waterReflectionScale: 0.62, waterTransmissionScale: 0,
+    parallaxDistance: 10, analyticSkyFallback: false,
+    spaceRadianceResolution: 1024, reflectionProbeResolution: 256,
+  }),
   ultra: Object.freeze({
     id: 'ultra', liteClouds: Object.freeze({ scale: 0.5, steps: 96, maxPixels: 940000 }), label: '极致', dprMin: 0.9, dprTarget: 1.0, dprMax: 1.5,
     volumeScale: 0.75, cloudSteps: 124, cloudStepsWebGPU: 56, shadowMap: 2048, shadowDistance: 650,
@@ -46,8 +58,14 @@ export const QUALITY_PROFILES = Object.freeze({
   }),
 });
 
-const FSR_MODES = new Set(['auto', 'native', 'quality', 'off']);
-const QUALITY_VALUES = new Set(['auto', 'performance', 'balanced', 'ultra']);
+export const FSR_SCALES = Object.freeze({ auto: 1, native: 1, quality: 2 / 3, balanced: 1 / 1.7, performance: 0.5 });
+const FSR_MODES = new Set([...Object.keys(FSR_SCALES), 'off']);
+const QUALITY_VALUES = new Set(['auto', ...Object.keys(QUALITY_PROFILES)]);
+// Store only the departures from a base preset. Unchanged groups still
+// inherit the device recommendation and future updates to that preset.
+export const DETAIL_GROUPS = ['terrain', 'trees', 'grass', 'reach', 'lod', 'rocks', 'clouds', 'shadows', 'lighting'];
+export const SWITCHES = ['ao', 'bloom'];
+
 const RENDERER_VALUES = new Set(['auto', 'webgl', 'webgpu']);
 
 export function resolveIndirectLight(profile, detailStage = 0) {
@@ -71,15 +89,44 @@ export function resolveSunCascades(profile, distance = profile.shadowDistance) {
   };
 }
 
+export function defaultAdaptation(quality, fsr) {
+  return quality === 'auto' ? 'full' : fsr === 'auto' ? 'resolution' : 'off';
+}
+
 export function sanitizeGraphicsSettings(value = {}) {
+  const quality = QUALITY_VALUES.has(value.quality) ? value.quality : 'auto';
+  const fsr = FSR_MODES.has(value.fsr) ? value.fsr : 'auto';
+  const overrides = {};
+  for (const key of DETAIL_GROUPS) {
+    const tier = value.overrides?.[key];
+    if (typeof tier === 'string' && Object.hasOwn(QUALITY_PROFILES, tier) && tier !== quality) overrides[key] = tier;
+  }
+  for (const key of SWITCHES) {
+    const enabled = value.overrides?.[key];
+    if (typeof enabled === 'boolean' && (quality === 'auto' || enabled !== (quality !== 'performance'))) {
+      overrides[key] = enabled;
+    }
+  }
+  const policy = value.adaptive;
   return {
-    version: GRAPHICS_SETTINGS_VERSION,
-    fsr: FSR_MODES.has(value.fsr) ? value.fsr : 'auto',
-    quality: QUALITY_VALUES.has(value.quality) ? value.quality : 'auto',
-    // Renderer is not a player preference. Keep the field for V1 migration
-    // and diagnostics, but discard any previously saved manual backend.
-    renderer: 'auto',
+    version: GRAPHICS_SETTINGS_VERSION, renderer: 'auto', quality, fsr, overrides,
+    adaptive: policy === 'off' || policy === 'full' || (policy === 'resolution' && fsr === 'auto')
+      ? policy : defaultAdaptation(quality, fsr),
+    target: [30, 45, 60].includes(value.target) ? value.target : 0,
+    sharpness: Number.isInteger(value.sharpness) && value.sharpness >= 0 && value.sharpness <= 100
+      ? value.sharpness : 55,
   };
+}
+
+export function graphicsRestartNeeded(before, after) {
+  return before.quality !== after.quality || (before.fsr === 'off') !== (after.fsr === 'off')
+    || [...DETAIL_GROUPS, ...SWITCHES].some(key => before.overrides[key] !== after.overrides[key]);
+}
+
+export function adaptationPlan(settings, useFsr) {
+  const scale = useFsr && settings.fsr === 'auto' && settings.adaptive !== 'off';
+  const full = settings.adaptive === 'full';
+  return { scale, maxStage: (scale ? 3 : 0) + (full ? 5 : 0), allowDprSteps: full && !useFsr };
 }
 
 export function readGraphicsSettings(storage = globalThis.localStorage) {
@@ -101,6 +148,7 @@ export function writeGraphicsSettings(settings, storage = globalThis.localStorag
 function urlQuality(params) {
   const value = params?.get?.('quality');
   if (value === 'low') return 'performance';
+  // Historical QA links used high for Ultra. The menu stores the new high tier directly.
   if (value === 'high') return 'ultra';
   return QUALITY_VALUES.has(value) ? value : null;
 }
@@ -115,7 +163,7 @@ export function resolveGraphicsSettings({ params = new URLSearchParams(), storag
   const qualityOverride = urlQuality(params);
   const rendererOverride = urlRenderer(params);
   return {
-    ...sanitizeGraphicsSettings({ quality: qualityOverride || saved.quality,
+    ...sanitizeGraphicsSettings({ ...(qualityOverride ? { quality: qualityOverride } : saved),
       fsr: FSR_MODES.has(params.get('fsr')) ? params.get('fsr') : saved.fsr }),
     renderer: rendererOverride || 'auto',
     source: {
@@ -201,9 +249,29 @@ export function chooseAutomaticQuality(gpuName = '', { width = 1920, height = 10
 }
 
 export function resolveQualityProfile(settings, gpuName = '', display = {}) {
-  const requested = sanitizeGraphicsSettings(settings).quality;
-  const id = requested === 'auto' ? chooseAutomaticQuality(gpuName, display) : requested;
-  return Object.freeze({ ...QUALITY_PROFILES[id], requested, automatic: requested === 'auto' });
+  const { quality: requested, overrides } = sanitizeGraphicsSettings(settings);
+  const automatic = requested === 'auto';
+  const id = automatic ? chooseAutomaticQuality(gpuName, display) : requested;
+  const base = QUALITY_PROFILES[id];
+  const group = key => QUALITY_PROFILES[overrides[key]] ?? base;
+  const trees = group('trees'), grass = group('grass'), reach = group('reach');
+  const clouds = group('clouds'), shadows = group('shadows');
+  const gpuVegetation = Object.freeze({
+    ...reach.gpuVegetation, grass: grass.gpuVegetation.grass, shrub: grass.gpuVegetation.shrub,
+    tree: trees.gpuVegetation.tree, lodScale: group('lod').gpuVegetation.lodScale,
+    variants: group('lod').gpuVegetation.variants,
+  });
+  return Object.freeze({
+    ...base, requested, automatic, gpuVegetation,
+    grassRadius: reach.grassRadius, grassDensity: grass.grassDensity, treeDensity: trees.treeDensity,
+    terrainScreenError: group('terrain').terrainScreenError,
+    rockReach: { performance: 0.65, balanced: 1, high: 1.1, ultra: 1.2 }[group('rocks').id],
+    cloudQuality: clouds.id, liteClouds: clouds.liteClouds, volumeScale: clouds.volumeScale,
+    cloudSteps: clouds.cloudSteps, cloudStepsWebGPU: clouds.cloudStepsWebGPU,
+    sunCascades: shadows.sunCascades, shadowMap: shadows.shadowMap, shadowDistance: shadows.shadowDistance,
+    indirectLight: group('lighting').indirectLight,
+    ao: overrides.ao ?? id !== 'performance', bloom: overrides.bloom ?? id !== 'performance',
+  });
 }
 
 export function rendererParamsForSettings(settings, params = new URLSearchParams()) {

@@ -87,7 +87,7 @@ import { createGameRenderer, installDeviceRecovery } from './renderer-runtime.js
 import { GameLegacyPipeline } from './legacy-render-pipeline.js';
 import { WebGPUFramePipeline, inertPassLog, installUnmigratedMaterialGuard, unmigratedReport } from './webgpu/frame.js';
 import { SurfaceShadowGrid } from './surface-shadow-grid.js';
-import { chooseAutomaticQuality, isLowPowerGpu, rendererParamsForSettings, resolveGraphicsSettings,
+import { adaptationPlan, FSR_SCALES, graphicsRestartNeeded, chooseAutomaticQuality, isLowPowerGpu, rendererParamsForSettings, resolveGraphicsSettings,
   resolveQualityProfile, resolveSunCascades, resolveIndirectLight, writeGraphicsSettings } from './graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from './environment-state.js';
 import {
@@ -293,7 +293,7 @@ const MAX_DPR = QUALITY_PROFILE.dprMax;
 const DESKTOP_DPR_FLOOR = QUALITY_PROFILE.dprMin;
 const useFsr = renderer.isWebGPURenderer && graphicsSettings.fsr !== 'off';
 const fsrScaleSteps = [1, 0.85, 0.75, 2 / 3];
-let fsrScale = graphicsSettings.fsr === 'quality' ? 2 / 3 : 1;
+let fsrScale = FSR_SCALES[graphicsSettings.fsr] ?? 1;
 const displayDpr = () => window.devicePixelRatio || 1;
 function computeCeilingDpr(width = window.innerWidth, height = window.innerHeight) {
   if (useFsr) return Math.min(displayDpr(), 4096 / Math.max(width, height));
@@ -1170,7 +1170,7 @@ let localVolumeBudgetKey = '';
 let effectiveWaterReflectionHz = QUALITY_PROFILE.waterReflectionHz;
 let effectiveShadowDistance = QUALITY_PROFILE.shadowDistance;
 setVolumetricCloudsEnabled(VOLUME_ENABLED, {
-  quality: QUALITY_PROFILE.id,
+  quality: QUALITY_PROFILE.cloudQuality,
   steps: PROFILE_CLOUD_STEPS,
 });
 const cloudResourceManager = configureCloudResourceManager({
@@ -1192,11 +1192,11 @@ const MAIN_PIPELINE_OPTIONS = Object.freeze({
   cloudProgramPreparation: CLOUD_PROGRAM_PREP,
   cloudFarSplit: CLOUD_FAR_SPLIT,
   volumeScale: effectiveVolumeScale,
-  bloomEnabled: qs.get('post') !== '0' && !QUALITY_LOW,
+  bloomEnabled: qs.get('post') !== '0' && QUALITY_PROFILE.bloom,
   bloomStrength: RENDER_LOOK_NEXT ? (IS_TOUCH ? 0.18 : 0.21) : (IS_TOUCH ? 0.35 : 0.5),
   bloomRadius: RENDER_LOOK_NEXT ? 0.32 : 0.4,
   bloomThreshold: RENDER_LOOK_NEXT ? 1.38 : 1.05,
-  gtaoEnabled: RENDER_LOOK_NEXT && qs.get('post') !== '0' && qs.get('gtao') !== '0' && !QUALITY_LOW,
+  gtaoEnabled: RENDER_LOOK_NEXT && qs.get('post') !== '0' && qs.get('gtao') !== '0' && QUALITY_PROFILE.ao,
   foregroundLayer: SHIP_FOREGROUND_LAYER,
   interiorLayer: RENDER_LOOK_NEXT ? SHIP_INTERIOR_LAYER : null,
   foregroundMsaa: (QUALITY_LOW || window.matchMedia('(pointer: coarse)').matches || isSoftwareWebGL(renderer) || qs.get('fgmsaa') === '0') ? 0 : 4,
@@ -1210,7 +1210,10 @@ const createFramePipeline = (viewCamera, options) => (renderer.isWebGPURenderer
   ? new WebGPUFramePipeline(renderer, scene, viewCamera, options)
   : new GameLegacyPipeline(renderer, scene, viewCamera, options));
 const nodePipeline = createFramePipeline(camera, MAIN_PIPELINE_OPTIONS);
-if (useFsr) await nodePipeline.enableFsr(qs.get('fsrdebug'));
+if (useFsr) {
+  await nodePipeline.enableFsr(qs.get('fsrdebug'));
+  nodePipeline.fsrSharpness = graphicsSettings.sharpness ? graphicsSettings.sharpness / 100 : null;
+}
 if (TEMPORAL_AA_DEBUG !== 'off') nodePipeline.temporalAA?.setDebugMode(TEMPORAL_AA_DEBUG);
 const volumePass = nodePipeline.volumePass;
 if (volumePass && CLOUD_LIGHT_BATCHES) {
@@ -1227,7 +1230,7 @@ const foregroundPass = nodePipeline.foregroundPass;
 const parkedInteriorPass = nodePipeline.parkedInteriorPass;
 const bloomPass = nodePipeline.bloom;
 const gradePass_ = nodePipeline.grade;
-let usePost = !QUALITY_LOW && (bloomPass.enabled || VOLUME_ENABLED);
+let usePost = qs.get('post') !== '0';
 let riftPortal = null;
 let portalView = null;
 let warpConduit = null;
@@ -1282,7 +1285,7 @@ function setRenderDpr(next, { defer = false } = {}) {
   // native pixels) as soon as a landed view missed 60 fps, which read as a
   // blurry image. Keep resolution, the most visible budget, within a share of
   // the display's native ratio; the other adaptive levers still apply.
-  const nativeShare = QUALITY_PROFILE.id === 'ultra' ? 0.8 : QUALITY_PROFILE.id === 'balanced' ? 0.7 : 0;
+  const nativeShare = QUALITY_PROFILE.id === 'ultra' ? 0.8 : QUALITY_LOW ? 0 : 0.7;
   const qualityFloor = Math.max(QUALITY_PROFILE.dprMin, computeCeilingDpr() * nativeShare);
   const qualityCeiling = Math.max(qualityFloor, MAX_DPR);
   const dpr = useFsr ? Math.min(displayDpr() * fsrScale, 4096 / Math.max(window.innerWidth, window.innerHeight)) : clamp(next, qualityFloor, qualityCeiling);
@@ -1484,7 +1487,7 @@ const farFlora = new (gpuVegetation ? GpuFarFlora : FarFlora)({
   streamBudgetMs: QUALITY_LOW ? 0.85 : 1.25,
 });
 // scanned stones, boulders and crags (?rocks=0 leaves the ground bare)
-const rockField = new RockField({ reach: QUALITY_LOW ? 0.65 : 1, streamBudgetMs: QUALITY_LOW ? 0.6 : 1 });
+const rockField = new RockField({ reach: QUALITY_PROFILE.rockReach, streamBudgetMs: QUALITY_LOW ? 0.6 : 1 });
 // scanned ferns, flowers and tussocks (?plants=0 leaves the ground to the grass)
 const plantField = new PlantField({ reach: QUALITY_LOW ? 0.6 : 1, streamBudgetMs: QUALITY_LOW ? 0.5 : 0.9 });
 const skyDome = new SkyDome(scene);
@@ -2441,8 +2444,30 @@ const ui = new UI({
   },
   onTakeoff: () => departure && state==='landed' ? launchParkedShip() : boardShip(),
   onApplyGraphics: (settings) => {
-    writeGraphicsSettings(settings);
-    setTimeout(() => location.reload(), 180);
+    const restart = graphicsRestartNeeded(graphicsSettings, settings);
+    const saved = writeGraphicsSettings(settings);
+    // An explicit player change takes precedence over a launch shortcut.
+    const url = new URL(location.href);
+    if (url.searchParams.has('quality') || url.searchParams.has('fsr')) {
+      url.searchParams.delete('quality');
+      url.searchParams.delete('fsr');
+      history.replaceState(history.state, '', url);
+    }
+    if (restart) {
+      setTimeout(() => location.reload(), 180);
+      return;
+    }
+    const reset = graphicsSettings.fsr !== saved.fsr || graphicsSettings.adaptive !== saved.adaptive
+      || graphicsSettings.target !== saved.target;
+    Object.assign(graphicsSettings, saved);
+    if (useFsr) nodePipeline.fsrSharpness = saved.sharpness ? saved.sharpness / 100 : null;
+    if (reset) {
+      adaptation = adaptationPlan(saved, useFsr);
+      adaptiveGovernor.maxStage = adaptation.maxStage;
+      adaptiveGovernor.allowDprSteps = adaptation.allowDprSteps;
+      adaptiveGovernor.setTargetFrameMs(targetFrameTime());
+      resetAdaptiveQuality();
+    }
   },
 });
 // Surface a clickable low-power GPU hint on the hero start page and inside
@@ -6223,7 +6248,7 @@ function ambience(dt = 1 / 60) {
       sunShadowPreTransmitted: shadowBlend > 0.02,
     });
     if (nodePipeline.gtaoPass) {
-      const gtaoActive = usePost && !QUALITY_LOW && Boolean(nearest) && !nearest.isGasGiant
+      const gtaoActive = usePost && QUALITY_PROFILE.ao && Boolean(nearest) && !nearest.isGasGiant
         && !envUnderwater && nearestAlt < 420;
       nodePipeline.gtaoPass.enabled = gtaoActive;
       if (gtaoActive) nodePipeline.gtaoPass.setLightingFrame(lightingFrame);
@@ -6423,11 +6448,13 @@ let adaptiveStage = 0;
 let adaptiveQualityLocked = false;
 let adaptiveStableSince = 0;
 const ADAPTIVE_TARGET_FRAME_MS = QUALITY_LOW ? 21.5 : QUALITY_PROFILE.id === 'balanced' ? 17.5 : 16.67;
+const targetFrameTime = () => graphicsSettings.target ? 1000 / graphicsSettings.target : ADAPTIVE_TARGET_FRAME_MS;
+let adaptation = adaptationPlan(graphicsSettings, useFsr);
 const frameGpuTimer = new FrameGpuTimer(renderer);
 const adaptiveGovernor = new AdaptiveQualityGovernor({
-  targetFrameMs: ADAPTIVE_TARGET_FRAME_MS,
-  maxStage: useFsr && graphicsSettings.fsr === 'auto' ? 8 : 5,
-  allowDprSteps: !useFsr,
+  targetFrameMs: targetFrameTime(),
+  maxStage: adaptation.maxStage,
+  allowDprSteps: adaptation.allowDprSteps,
   initialNow: performance.now(),
 });
 const presentedFrames = new PresentedFrameStats({initialTime:performance.now()});
@@ -6463,9 +6490,9 @@ function setShadowDistance(distance) {
 }
 
 function applyAdaptiveStage(stage, { defer = false } = {}) {
-  const automaticScale = useFsr && graphicsSettings.fsr === 'auto';
-  adaptiveStage = clamp(Math.round(stage), 0, automaticScale ? 8 : 5);
-  if (automaticScale) fsrScale = fsrScaleSteps[Math.min(adaptiveStage, 3)];
+  const automaticScale = adaptation.scale;
+  adaptiveStage = clamp(Math.round(stage), 0, adaptation.maxStage);
+  if (useFsr) fsrScale = automaticScale ? fsrScaleSteps[Math.min(adaptiveStage, 3)] : FSR_SCALES[graphicsSettings.fsr];
   const detailStage = automaticScale ? Math.max(0, adaptiveStage - 3) : adaptiveStage;
   nodePipeline.indirectLight?.setQuality(resolveIndirectLight(QUALITY_PROFILE,detailStage));
   effectiveWaterReflectionHz = QUALITY_PROFILE.waterReflectionHz
@@ -6521,7 +6548,7 @@ function renderWorldFrame() {
       nodePipeline.primeCloudPrograms?.({ origin: nav.pos });
       return;
     }
-    bloomPass.enabled = usePost && !QUALITY_LOW;
+    bloomPass.enabled = usePost && QUALITY_PROFILE.bloom;
     if (gradePass_) {
       gradePass_.enabled = usePost && !QUALITY_LOW;
       gradePass_.uniforms.uTime.value = DEV_SERVER && devWaterWakeFixture?.held
@@ -8117,7 +8144,7 @@ function updateFrame(rafTs) {
             // A transit is a short covered cinematic: stepping quality inside it
             // would drop the nearby world's resolution in view of the camera
             // and reallocate every target mid-flight (a visible hitch).
-            locked: adaptiveQualityLocked || transitHoldsQuality(),
+            locked: !adaptation.maxStage || adaptiveQualityLocked || transitHoldsQuality(),
             streaming: streamingActive,
             activeMs: timing.activeMs,
             cpuWorkMs: renderCpuMs,
@@ -8668,6 +8695,10 @@ window.NMS = {
       adapterInfo: null,
       quality: QUALITY_PROFILE.id,
       qualityRequested: graphicsSettings.quality,
+      graphicsOverrides: { ...graphicsSettings.overrides },
+      adaptiveMode: graphicsSettings.adaptive, adaptiveMaxStage: adaptation.maxStage,
+      adaptiveTargetMs: adaptiveGovernor.targetFrameMs,
+      fsrScale: useFsr ? fsrScale : null, fsrSharpness: useFsr ? nodePipeline.fsrSharpness : null,
       qualityAutomatic: QUALITY_PROFILE.automatic,
       volumeScale: effectiveVolumeScale,
       cloudSteps: effectiveCloudSteps,
