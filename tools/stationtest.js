@@ -10,7 +10,7 @@ import { HomePort, TIANQUE, decodeStation, stationShell, stationTrim } from '../
 import { readFile } from 'node:fs/promises';
 import { TIME_SCALE } from '../src/astronomy.js';
 import { Districts } from '../src/station/districts.js';
-import { PortSun, casterOrder } from '../src/station/sun.js';
+import { PortSun, casterOrder, casterMask } from '../src/station/sun.js';
 import { fitCargo } from '../src/station/hangar.js';
 import { StationArrival } from '../src/station/arrival.js';
 import { createOutpostProps } from '../src/surface/props.js';
@@ -72,6 +72,15 @@ const meshes = frames.flatMap(({root}) => root.children);
 const catalogue=await readFile(new URL('../assets/station/districts.bin',import.meta.url));
 const districts=new Districts(frames[1].templates,catalogue.buffer.slice(catalogue.byteOffset,catalogue.byteOffset+catalogue.length));
 {
+  const caster={geometry:{boundingBox:new THREE.Box3(v(-2,-.25,-.1),v(2,.25,.1))}};
+  const transform=new THREE.Matrix4().makeRotationZ(Math.PI/2);
+  const testTiles=[0,1,2].map(i=>new THREE.Vector4(0,0,[100,10,40][i],4096));
+  const mask=(x,y)=>casterMask(caster,transform.setPosition(x,y,45000),testTiles);
+  assert.equal(mask(0,0),2,'near map fully covers a distant caster');
+  assert.equal(mask(0,11.9),6,'rotated tip in blend region casts on two maps');
+  assert.equal(mask(11,0),4,'sideways miss in light space');
+  assert.equal(mask(33,0),5,'keep both outer maps through transition');
+  assert.equal(mask(44,0),1,'off-axis caster still reaches far map');
   // Exercise the real shadow camera fit without a GPU or a static copy
   // of the range formula. No district is active on a cold approach.
   const tiles=[new THREE.Vector4(0,0,47000,4096),new THREE.Vector4(),new THREE.Vector4()];
@@ -89,8 +98,9 @@ const districts=new Districts(frames[1].templates,catalogue.buffer.slice(catalog
     camera.rotation.y=-sign*Math.PI/2;
     fit(camera);
     const lead=tiles[1].x*sign;
-    assert.ok(lead>190 && lead<.76*tiles[1].z,'fine tile looks ahead without losing the eye');
+    assert.ok(lead>.5*tiles[1].z && lead<.76*tiles[1].z,'fine tile looks ahead without losing the eye');
   }
+  assert.ok(2*tiles[1].z/tiles[1].w<.12,'fine tile resolves the thin handrails');
   gate.visible=true;
   gate.position.set(3800,0,0);
   fit();

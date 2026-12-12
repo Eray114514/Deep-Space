@@ -182,9 +182,19 @@ const shading = /* glsl */`
   // occlusion. No extra light on the interior or on the solar arrays.
   if ((coat.w >= 0.0 && coat.w < 1.5) || (coat.w > -22.5 && coat.w < -21.5)) {
     float hullSky = clamp(.5-.5*dot(plane,up),0.0,1.0);
-    float limb = smoothstep(.34,.97,dot(mirror,-up));
-    vec3 fill = mix(vec3(.032,.035,.044),vec3(.069,.096,.134),hullSky);
-    radiance += eclipse*joint*(albedo*fill+vec3(.079,.116,.16)*gloss*limb*(.19+.81*fresnel));
+    // The planet subtends a finite disc. Above it the polished metal
+    // sees dark space. Matte paint receives mostly indirect diffuse light.
+    float lobe = dot(mirror,-up);
+    float limb = smoothstep(.27,.57,lobe)*(1.0-smoothstep(.65,.97,lobe)*.61);
+    float alloy = clamp(turned+.44*burnish+.22*(1.0-skin),0.0,1.0);
+    float horizon = smoothstep(-.05,.48,dot(plane,sun));
+    float cavities = smoothstep(.007,.16,max(coat.r,max(coat.g,coat.b)));
+    vec3 fill = mix(vec3(.022,.023,.027),vec3(.105,.118,.139),hullSky);
+    float contrast = (.50+.50*cavities)*(.84+.34*horizon);
+    vec3 shine = mix(vec3(.11,.127,.153),vec3(.19,.178,.152),burnish);
+    vec3 environment = shine*(.19+.81*fresnel)*gloss*limb*alloy*contrast;
+    radiance += eclipse*(joint*(albedo*fill*contrast+environment)
+      -reflected*sheen*(.84-.35*alloy)-direct*visibility*(.34+.42*skin));
   }
   float rangeFog = smoothstep(3400.0,104000.0,length(eye));
   radiance += vec3(.0045,.0067,.0105)*bounce*rangeFog;
@@ -367,13 +377,22 @@ const layout = [['sun','vec3f'],['flux','vec3f'],['up','vec3f'],['phase','f32'],
   ['lightView','mat4x4f'],['farTile','vec4f'],['nearTile','vec4f'],['flightDeck','vec3f'],['gateLight','vec3f'],
   ['warning','f32'],['toHall','mat4x4f'],['midTile','vec4f']];
 
-// Separable 4x4 biweight PCF. The footprint moves continuously between texels,
-// including in the blend bands. Depth comparisons precede interpolation.
-const taps = [-1,0,1,2].map((y,row) => {
-  const sums = [-1,0,1,2].map((x,col) =>
-    `wx[${col}]*sunlight(lo+vec2(${x}.0,${y}.0)/tile.w,level,tile.w,z+dot(dz,vec2(${x}.0,${y}.0)-st))`);
-  return `wy[${row}]*(${sums.join('+')})`;
-}).join('+\n    ');
+// Separable biweight PCF. Smoothly admit an outer ring of taps only
+// on oblique receivers. Reuse the central comparisons in both kernels.
+function shadowTaps(outer) {
+  const sums=[];
+  const weight=(axis,i)=>i===-2 ? 'rim'+axis+'.x' : i===3 ? 'rim'+axis+'.y' : 'w'+axis+'['+(i+1)+']';
+  for (let y=-2;y<=3;y++) {
+    const row=[];
+    for (let x=-2;x<=3;x++) {
+      if ((x===-2 || x===3 || y===-2 || y===3)!==outer) continue;
+      const offset='vec2('+x+'.0,'+y+'.0)';
+      row.push(weight('x',x)+'*sunlight(lo+'+offset+'/tile.w,level,tile.w,z+dot(dz,'+offset+'-st))');
+    }
+    if (row.length) sums.push(weight('y',y)+'*('+row.join('+')+')');
+  }
+  return sums.join('+\n    ');
+}
 
 const sampleTile = /* glsl */`
   vec4 tile = mix(nearTile,midTile,step(0.5,level));
@@ -389,25 +408,44 @@ const sampleTile = /* glsl */`
   vec2 dz = faceNormal.xy*(texel*.00001/max(.045,faceNormal.z));
   vec4 dx = vec4(-1.0,0.0,1.0,2.0)-vec4(st.x);
   vec4 dy = vec4(-1.0,0.0,1.0,2.0)-vec4(st.y);
-  vec4 wx = vec4(1.0)-.25*dx*dx;
-  vec4 wy = vec4(1.0)-.25*dy*dy;
-  wx = wx*wx/dot(wx,wx);
-  wy = wy*wy/dot(wy,wy);
-  return ${taps};
+  float radius = 2.0+softness;
+  float falloff = 1.0/(radius*radius);
+  vec4 wx = vec4(1.0)-falloff*dx*dx;
+  vec4 wy = vec4(1.0)-falloff*dy*dy;
+  float sumX = dot(wx,wx);
+  float sumY = dot(wy,wy);
+  wx *= wx;
+  wy *= wy;
+  float total = ${shadowTaps(false)};
+  if (softness>0.0) {
+    vec2 edgeX = vec2(-2.0,3.0)-vec2(st.x);
+    vec2 edgeY = vec2(-2.0,3.0)-vec2(st.y);
+    vec2 rimx = max(vec2(0.0),vec2(1.0)-falloff*edgeX*edgeX);
+    vec2 rimy = max(vec2(0.0),vec2(1.0)-falloff*edgeY*edgeY);
+    sumX += dot(rimx,rimx);
+    sumY += dot(rimy,rimy);
+    rimx *= rimx;
+    rimy *= rimy;
+    total += ${shadowTaps(true)};
+  }
+  return total/(sumX*sumY);
 `;
 const shadowFilter = /* glsl */`
   float visibility = 1.0;
-  if (farTile.w > 0.0) {
+  if (farTile.w > 0.0 && lightNorm.z > 0.0) {
+    float face = abs(dot(normalize(norm),normalize(eye)));
+    float oblique = min(face,lightNorm.z);
+    float soften = 1.0-smoothstep(.21,.67,oblique);
     vec2 fine = abs(lightPos.xy-nearTile.xy)/nearTile.z;
     vec2 city = abs(lightPos.xy-midTile.xy)/midTile.z;
     float first = smoothstep(0.76,0.98,max(fine.x,fine.y));
     float second = smoothstep(0.76,0.98,max(city.x,city.y));
-    if (first < 1.0) { visibility = filterSun(lightPos,lightNorm,0.0); }
+    if (first < 1.0) { visibility = filterSun(lightPos,lightNorm,0.0,soften); }
     if (first > 0.0 && second < 1.0) {
-      visibility = mix(visibility,filterSun(lightPos,lightNorm,1.0),first);
+      visibility = mix(visibility,filterSun(lightPos,lightNorm,1.0,0.0),first);
     }
     if (second > 0.0) {
-      visibility = mix(visibility,filterSun(lightPos,lightNorm,2.0),second);
+      visibility = mix(visibility,filterSun(lightPos,lightNorm,2.0,0.0),second);
     }
   }
 `;
@@ -440,7 +478,7 @@ fn sunlight(uv: vec2f,edge: f32,res: f32,z: f32) -> f32 {
   if (edge < 1.5) { return step(z,textureLoad(midSun,pixel,0)); }
   return step(z,textureLoad(farSun,pixel,0));
 }
-fn filterSun(lightPos: vec3f,lightNorm: vec3f,level: f32) -> f32 {
+fn filterSun(lightPos: vec3f,lightNorm: vec3f,level: f32,softness: f32) -> f32 {
   let nearTile = U.nearTile;
   let midTile = U.midTile;
   let farTile = U.farTile;
@@ -618,7 +656,7 @@ export function stationFinish(plan) {
       float sunlight(vec2 p,float edge,float res,float z) {
         return step(z,edge<0.5 ? texture2D(nearSun,p).r : edge<1.5 ? texture2D(midSun,p).r : texture2D(farSun,p).r);
       }
-      float filterSun(vec3 lightPos, vec3 lightNorm, float level) {
+      float filterSun(vec3 lightPos, vec3 lightNorm, float level, float softness) {
         ${sampleTile}
       }
       void main() {
