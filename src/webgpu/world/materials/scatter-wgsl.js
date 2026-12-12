@@ -59,6 +59,7 @@ const SCATTER_LAYOUT = [
   ['uScatterBlend', 'vec2f'],
   ['uTuftFill', 'vec4f'],
   ['uFoliageSunDir', 'vec3f'],
+  ['uFernEnd', 'f32'],
   ['uFoliageSunRadiance', 'vec3f'],
   ['uFoliageSkyFill', 'vec3f'],
   ['uScarCount', 'i32'],
@@ -79,8 +80,8 @@ const PATCH_UNIFORM_KEYS = [
 const codeCache = new Map();
 
 /** card: shrub (atlas map, alpha test, shadow caster); leaf: grass. */
-export function buildScatterWGSL(card, morph = false) {
-  const key = morph ? 'meadow' : card ? 'card' : 'leaf';
+export function buildScatterWGSL(card, morph = false, fern = false) {
+  const key = fern ? 'fern' : morph ? 'meadow' : card ? 'card' : 'leaf';
   const cached = codeCache.get(key);
   if (cached) return cached;
 
@@ -111,7 +112,7 @@ ${matrixInputs}
   let instanceMatrix = mat4x4f(vec4f(im0.xyz, 0.0), vec4f(im1.xyz, 0.0), vec4f(im2.xyz, 0.0), im3);
   var out: ShadowVOut;
   out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;
-  var transformed = windSway(vec3f(position), instanceMatrix);
+  var transformed = windSway(${fern ? 'fernPose(position, vec3f(0.0), instanceMatrix).p' : 'vec3f(position)'}, instanceMatrix);
   // one level of a plant casts its shadow at a time: the one that is more than half there
   let keep = scatterKeep(instanceMatrix, vec3f(im0.w, im1.w, im2.w));
   if (keep.x < 0.5 || keep.y <= 0.5 || keep.z > 0.5) { transformed = vec3f(0.0); }
@@ -313,6 +314,31 @@ fn scatterGrain(pixel: vec2f) -> f32 {
   return fract(52.9829189 * fract(dot(pixel, vec2f(0.06711056, 0.00583715))));
 }
 
+${fern ? `// Spread young upright fronds between older arching ones. Continuous
+// angular lobes keep the two sides of a pinna attached to its stem. Use
+// the plant's axes, independent of world rebasing and mesh simplification.
+struct Frond { p: vec3f, n: vec3f, age: f32 }
+fn fernPose(p: vec3f, n: vec3f, m: mat4x4f) -> Frond {
+  let r2 = dot(p.xz, p.xz);
+  let dir = p.xz * inverseSqrt(r2 + 0.003);
+  let lobes = vec2f(dir.x * dir.x - dir.y * dir.y, 2.0 * dir.x * dir.y);
+  let seed = normalize(m[0].xyz);
+  let axis = vec2f(seed.x - 0.62 * seed.y, seed.z + 0.74 * seed.y);
+  let phase = dot(lobes, axis);
+  let fade = smoothstep(0.44 * U.uFernEnd, U.uFernEnd, distance(m[3].xyz, U.uScatterCam));
+  let reach = smoothstep(0.002, 0.145, r2) * (1.0 - fade);
+  let age = clamp(0.76 * phase + 0.47 * dot(dir, axis.yx), -1.0, 1.0) * reach;
+  let curl = (lobes.x * axis.y - lobes.y * axis.x) * reach * 0.14;
+  // Limit downward rotation on fronds already trailing on the soil.
+  let bend = max(-0.31 * age, -0.75 * max(p.y, 0.0) * inverseSqrt(r2 + 0.003));
+  let cosine = 1.0 - 0.5 * bend * bend;
+  let radial = dot(p.xz, dir);
+  let xz = p.xz + dir * ((cosine - 1.0) * radial - bend * p.y) + curl * vec2f(-p.z, p.x);
+  let nxz = n.xz - dir * (bend * n.y) + curl * vec2f(-n.z, n.x);
+  return Frond(vec3f(xz.x, cosine * p.y + bend * radial, xz.y),
+    vec3f(nxz.x, cosine * n.y + bend * dot(n.xz, dir), nxz.y), age);
+}` : ''}
+
 // The applyWindSway begin_vertex block (USE_INSTANCING), shared by the colour
 // program and the customDepthMaterial program.
 fn windSway(position: vec3f, instanceMatrix: mat4x4f) -> vec3f {
@@ -401,14 +427,17 @@ ${morph ? `  let row = floor(leafCode / 256.0);
   out.vColor = vec4f(1.0);
   out.vColor = vec4f(out.vColor.rgb * color, out.vColor.a);
   out.vColor = vec4f(out.vColor.rgb * instanceColor.rgb, out.vColor.a);
-  let objectNormal = vec3f(normal);
+${fern ? `  let frond = fernPose(position, normal, instanceMatrix);
+  out.vColor *= vec4f(1.0 + vec3f(0.19, -0.14, -0.29) * max(frond.age, 0.0)
+    + vec3f(0.15, 0.22, 0.08) * max(-frond.age, 0.0), 1.0);
+  let objectNormal = frond.n;` : '  let objectNormal = vec3f(normal);'}
   var transformedNormal = objectNormal;
   let im = mat3x3f(instanceMatrix[0].xyz, instanceMatrix[1].xyz, instanceMatrix[2].xyz);
   transformedNormal /= vec3f(dot(im[0], im[0]), dot(im[1], im[1]), dot(im[2], im[2]));
   transformedNormal = im * transformedNormal;
   transformedNormal = object.normalMatrix * transformedNormal;
   out.vNormal = normalize(transformedNormal);
-  var transformed = vec3f(position);
+  var transformed = ${fern ? 'frond.p' : 'vec3f(position)'};
   out.vFoliageTip = clamp(transformed.y * 2.2, 0.0, 1.0);
 ${!card ? `  // A low runner can emerge into the sun only a few cm above
   // the soil. Preserve dark roots and share this response across LODs.
@@ -454,6 +483,8 @@ ${matrixInputs}
 }
 
 @fragment fn fs(in: VOut) -> @location(0) vec4f {
+${fern ? `  let uvX = dpdx(in.vMapUv);
+  let uvY = dpdy(in.vMapUv);` : ''}
   if (in.vScatterKeep.x < 1.0 || in.vScatterKeep.y < 1.0 || in.vScatterKeep.z > 0.0) {
     let grain = scatterGrain(floor(in.position.xy));
     if (grain >= in.vScatterKeep.y || grain < 1.0 - in.vScatterKeep.x
@@ -482,6 +513,17 @@ ${morph ? `  // Evaluate fine venation only while resolvable. Measure the footpr
     diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), tint, detail), diffuseColor.a);
   }` : ''}
 ${card ? '  if (diffuseColor.a < U.alphaTest) { discard; }' : ''}
+${fern ? `  // Local contrast follows the actual pinnae and ribs in the scan.
+  // Discard the wide sample near gaps so it cannot draw a bright outline.
+  let resolved = 1.0 - smoothstep(2.4, 7.5, length(in.vViewPosition));
+  var ridge = 0.0;
+  if (resolved > 0.0) {
+    let wide = textureSampleGrad(mapTex, mapSampler, in.vMapUv, uvX * 4.0, uvY * 4.0);
+    let delta = (sampledDiffuseColor.g - wide.g) / max(0.038, wide.g);
+    ridge = clamp(delta, -0.55, 0.64) * smoothstep(0.45, 0.9, wide.a) * resolved;
+    diffuseColor = vec4f(diffuseColor.rgb * (1.0 + ridge * 0.71)
+      * mix(vec3f(1.0), vec3f(0.91, 1.0, 1.24), resolved), diffuseColor.a);
+  }` : ''}
   var specularStrength: f32;
   specularStrength = 1.0;
   // Both sides use the same bent normal for the broad diffuse lobe. A
@@ -534,7 +576,7 @@ ${card ? '  if (diffuseColor.a < U.alphaTest) { discard; }' : ''}
 ${card ? `    // Retain the scan's small dark markings. Transmitted sunlight follows
     // canopy visibility even when the viewer is facing into the light.
     let sssTint = diffuseColor.rgb * vec3f(1.27, 1.22, 0.68);
-    let through = (0.13 + 1.08 * backScatter) * tipW * mix(0.6, 1.0, sunVis);
+    let through = (0.13 + 1.08 * backScatter) * tipW * mix(0.6, 1.0, sunVis)${fern ? ' * (1.0 - 0.72 * ridge)' : ''};
     let localSun = (frame.viewMatrix * vec4f(U.uFoliageSunDir, 0.0)).xyz;
     let h = normalize(geometryViewDir + localSun + vec3f(0.00001));
     let sheen = pow(saturate(dot(normal, h)), 22.0) * saturate(dot(normal, localSun));
@@ -600,6 +642,7 @@ export function portScatter(material, beforeBind = null) {
     emissive: { get value() { return emissive.copy(material.emissive).multiplyScalar(material.emissiveIntensity); } },
     alphaTest: { get value() { return material.alphaTest; } },
     uTuftFill: { value: material.userData.tuftFill || new THREE.Vector4(0, 0, 0, 0) },
+    uFernEnd: { value: material.userData.fernEnd || 0 },
     fog: { get value() { return material.fog ? 1 : 0; } },
     mapTransform: {
       get value() {
@@ -613,7 +656,7 @@ export function portScatter(material, beforeBind = null) {
   };
 
   material.userData.wgslWorld = {
-    code: buildScatterWGSL(card, morph),
+    code: buildScatterWGSL(card, morph, Boolean(material.userData.fernEnd)),
     // Scanned understory uses one plant frame throughout a synchronous
     // cascade draw. Each slice still culls and binds its own instances.
     cascadeInvariant: card && Boolean(beforeBind),
