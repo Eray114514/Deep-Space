@@ -597,15 +597,30 @@ export class TerrainHeightField {
   // of its parent. Centre the signal so resolving it adds no broad shelf.
   alpineSpurs(x, y, z, maxFreq) {
     let f = this.ridgeFreq * 2.45, amp = 0.30, sum = 0, parent = 1;
+    let dx = 0, dy = 0, dz = 0;
     for (let o = 0; o < 7; o++) {
-      const blend = frequencyBlend(f * 1.65, maxFreq);
+      const tributary = o % 2 === 1;
+      const blend = frequencyBlend(f * (tributary ? 2.5 : 1.65), maxFreq);
       if (blend <= 0) break;
-      const n = this.nA.noise(x * f + 17.7, y * f + o * 23.1, z * f - 19.5);
-      const distance = Math.sqrt(n * n + 0.005);
-      sum += (0.39 - distance) * parent * amp * blend;
-      parent = 0.56 + 0.44 * smoothstep(0.0, 0.58, 0.78 - distance);
+      const u = x * f + 17.7, v = y * f + o * 23.1, w = z * f - 19.5;
+      let n;
+      if (tributary) {
+        n = this.nA.noise(u - dx, v - dy, w - dz);
+      } else {
+        n = this.nA.noiseD(u, v, w, _g);
+        // Project partway back toward the divide along its tangent-plane
+        // gradient. This stretches the next octave down the slope. Regularise
+        // flat saddles and reset each pair so the warp never compounds.
+        const radial = _g.x * x + _g.y * y + _g.z * z;
+        const gx = _g.x - radial * x, gy = _g.y - radial * y, gz = _g.z - radial * z;
+        const step = 1.76 * n / (3.4 + gx * gx + gy * gy + gz * gz + 12 * n * n);
+        dx = gx * step; dy = gy * step; dz = gz * step;
+      }
+      const distance = Math.sqrt(n * n + 0.003);
+      sum += (0.385 - distance) * parent * amp * blend;
+      parent = 0.48 + 0.62 * smoothstep(0.0, 0.58, 0.78 - distance);
       f *= 2.09;
-      amp *= 0.49;
+      amp *= 0.535;
     }
     return sum;
   }

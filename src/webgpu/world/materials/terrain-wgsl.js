@@ -644,7 +644,10 @@ struct VOut {
     if (!(U.uHasSea > 0.5 && hgt < U.uT0)) {
       // ---- ground mottle from 30 m to 3 km
       let mA = terrainField(vLocalPos.zxy * 0.00041 + 5.3);
+      // Cover is a probability at a wood's edge. Once individual crowns
+      // resolve, keep the meadow in the gaps and off the crowns themselves.
       let meadow = gMeadow * (1.0 - smoothstep(0.22, 0.82, vExtra.w))
+        * (1.0 - canopyPaint * smoothstep(380.0, 1300.0, viewDist))
         * (1.0 - smoothstep(18.0, 110.0, pixelMetres));
       let exposed = U.uEarthLike * smoothstep(0.095, 0.34, slope);
       let fadeB = 1.0 - smoothstep(60000.0, 160000.0, viewDist);
@@ -691,7 +694,7 @@ struct VOut {
         // At flight altitude connect the colour of the sward to the same
         // washes as the mesh. Keep a broken fringe of dry seed heads on
         // sunny banks and darker turf where water gathers.
-        let bank = vMat.y * 0.54 + (dryBank - 0.5) * 0.56 + (mA - 0.5) * 0.46;
+        let bank = vMat.y * 0.72 + (dryBank - 0.5) * 0.39 + (mA - 0.5) * 0.55;
         let fringe = (mC - 0.5) * 0.29 * fadeC + (mD - 0.5) * 0.17 * fadeD;
         let straw = smoothstep(0.05, 0.39, bank + fringe);
         let watercourse = smoothstep(0.09, 0.43, -bank - fringe * 0.72);
@@ -706,14 +709,14 @@ struct VOut {
         base = mix(base, sward, meadow);
       }
       if (exposed > 0.001) {
-        let bedding = hgt + dot(vLocalPos, vec3f(0.13, -0.07, 0.09)) + 165.0 * mA + 68.0 * mB;
-        let seam = terrainField(vec3f(bedding * 0.014, mA * 3.4, 11.7 + mB * 2.8));
+        let bedding = hgt + dot(vLocalPos, vec3f(0.13, -0.07, 0.09)) + 220.0 * mA + 93.0 * mB + 26.0 * mC;
+        let seam = terrainField(vec3f(bedding * 0.011, mA * 4.6 + mC, 11.7 + mB * 3.7));
         var layers = smoothstep(0.29, 0.7, seam) - 0.5;
-        layers *= 1.0 - smoothstep(12.0, 70.0, pixelMetres);
+        layers *= (1.0 - smoothstep(12.0, 70.0, pixelMetres)) * smoothstep(0.26, 0.69, 0.65 * mA + 0.35 * mC);
         let fracture = smoothstep(0.04, 0.23, abs(mC - 0.5 + 0.32 * layers));
-        let bench = smoothstep(0.26, 0.76, 0.64 * mB + 0.36 * mC + 0.42 * layers);
-        let shale = mix(vec3f(0.54, 0.63, 0.73), vec3f(1.07, 1.02, 0.92), bench);
-        let stone = shale * (0.91 + 0.24 * layers + 0.13 * fracture);
+        let bench = smoothstep(0.26, 0.76, 0.37 * mA + 0.42 * mB + 0.21 * mC + 0.22 * layers);
+        let shale = mix(vec3f(0.49, 0.61, 0.73), vec3f(1.07, 1.02, 0.92), bench);
+        let stone = shale * (0.91 + 0.16 * layers + 0.13 * fracture);
         rockLedge = exposed * (0.32 + 0.68 * bench);
         base *= mix(vec3f(1.0), stone * vec3f(0.82, 0.91, 1.02), exposed);
       }
@@ -913,9 +916,9 @@ struct VOut {
       * smoothstep(40.0, 360.0, viewDist);
     if (lowland > 0.001) {
       let relief = vMat.y + (bankBreakup + gPatch * 0.24) * smoothstep(0.0, 0.36, abs(vMat.y));
-      let hollow = smoothstep(0.29, 0.84, -relief);
-      let crest = smoothstep(0.14, 0.68, relief);
-      let margin = 1.0 - smoothstep(0.025, 0.19, abs(relief + 0.31));
+      let hollow = smoothstep(0.22, 0.68, -relief);
+      let crest = smoothstep(0.12, 0.61, relief);
+      let margin = 1.0 - smoothstep(0.03, 0.25, abs(relief + 0.27));
       let grassBank = margin * smoothstep(0.0, 0.36, -vMat.y);
       let wet = mix(vec3f(0.42, 0.69, 0.61), vec3f(0.29, 0.52, 0.49), landWet);
       let ochre = vec3f(1.63, 1.19, 0.73);
@@ -975,6 +978,15 @@ struct VOut {
         let rock = U.uRockC * vec3f(0.74, 0.83, 0.96) * (0.74 + relief * 0.52 + cuts * 0.44);
         diffuseColor = vec4f(mix(diffuseColor.rgb, rock, alpine * (0.85 - 0.18 * alpineK)), diffuseColor.a);
         gAlpineRelief = alpine * (relief * min(U.uSnowBand, mix(130.0, 480.0, coarse)) + cuts * 29.0);
+      }
+      // Keep the ground snow mask. At flight scales let snow gather in
+      // sheltered runs and break across the steeper ribs of the same mesh.
+      let driftK = U.uEarthLike * smoothstep(480.0, 2200.0, viewDist)
+        * (1.0 - smoothstep(38.0, 140.0, pixelMetres));
+      if (driftK > 0.001 && sw > 0.001) {
+        let rill = terrainField(nd * (U.uPlanetR * 0.0067) + gPatch * 0.35) - 0.5;
+        let drift = sw + rill * 0.35 - smoothstep(0.08, 0.34, scarp) * 0.23;
+        sw = mix(sw, smoothstep(0.18, 0.78, drift), driftK);
       }
       sw *= 1.0 - smoothstep(0.2, 0.42, scarp) * 0.96;
       diffuseColor = vec4f(mix(diffuseColor.rgb, U.uSnowColor, sw), diffuseColor.a);
