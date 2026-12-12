@@ -275,6 +275,10 @@ export class Planet extends TerrainHeightField {
       const ridgeLength = clamp(this.R * 0.03, 5000, 36000) * (0.8 + v2() * 0.4);
       this.ridgeFreq = frequencyOf(ridgeLength);
       this.ridgeAmp = Math.min(this.hAmp * 0.42 * tectonic, ridgeLength * 0.17);
+      // Only mature mountain belts on temperate worlds get alpine relief.
+      // Keep short, low-relief island chains and small moons subdued.
+      this.alpineStrength = type === 'lush' || type === 'ocean'
+        ? smoothstep(550, 2900, this.ridgeAmp) * clamp(tectonic, 0.45, 1) : 0;
       const hillLength = clamp(this.R * 0.006, 900, 7000) * (0.8 + v2() * 0.4);
       this.hillFreq = frequencyOf(hillLength);
       this.hillAmp = Math.min(this.hAmp * 0.04, hillLength * 0.075);

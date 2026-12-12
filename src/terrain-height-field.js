@@ -31,6 +31,7 @@ function shaderField(x, y, z) {
 }
 
 const _g = { x: 0, y: 0, z: 0 };
+const _ridge = { missing: 0 };
 const ORIG_RIDGE_NORM = 0.5 * (1 - Math.pow(0.56, 11)) / 0.44;
 
 const PARAMETERS = [
@@ -41,7 +42,7 @@ const PARAMETERS = [
   'canyonFreq', 'canyonWidth', 'craterAmp', 'craterFreq', 'blobAmp',
   'blobFreq', 'duneAmp', 'duneFreq', 'spikeAmp', 'spikeFreq',
   // generator v2: physical-wavelength relief (see height())
-  'landDatum', 'landRise', 'rangeFreq', 'rangeBias', 'ridgeFreq', 'ridgeAmp',
+  'landDatum', 'landRise', 'rangeFreq', 'rangeBias', 'ridgeFreq', 'ridgeAmp', 'alpineStrength',
   'hillFreq', 'hillAmp', 'roughFreq', 'roughAmp', 'microFreq', 'microAmp', 'tidalCoast',
 ];
 const NOISE_FIELDS = ['nA', 'nB', 'nC', 'nD', 'nOceanBasin'];
@@ -218,8 +219,11 @@ export class TerrainHeightField {
     const range = this.nD.ridged(x - 23.7, y + 8.1, z + 41.9, this.rangeFreq, 3, 0.5, 2.1, maxFreq, 0.1);
     const mMask = foothills * smoothstep(this.rangeBias, this.rangeBias + 0.34, range * 0.62 + belt * 0.38);
 
+    let ridge = 0, missing = 0;
     if (mMask > 0.002) {
-      h += (this.ridgedEroded(x, y, z, maxFreq) * 0.86 + 0.14 * mMask) * this.ridgeAmp * mMask;
+      ridge = this.ridgedEroded(x, y, z, maxFreq, _ridge);
+      missing = _ridge.missing;
+      h += (ridge * 0.86 + 0.14 * mMask) * this.ridgeAmp * mMask;
     }
 
     // hills: slope-damped fBm. Strong in the foothills and rugged provinces,
@@ -385,7 +389,39 @@ export class TerrainHeightField {
       h = this.seaLevel - (this.seaLevel - h) * depthScale;
     }
 
+    // Apply uplift only after drainage, cratering and shore shaping. A
+    // river carved through the belt must keep its original bed, as must
+    // the entire tidal shelf. Use the same height for collision and render.
+    const elevation = h - this.landDatum;
+    if (this.alpineStrength && elevation > this.hAmp * 0.038 && ridge > 0) {
+      const relief = this.ridgeAmp * this.alpineStrength * mMask
+        * smoothstep(0.038, 0.20, elevation / this.hAmp);
+      const spurs = this.alpineSpurs(x, y, z, maxFreq);
+      // Limit incision in lower saddles, including on smaller planets.
+      // Missing mass belongs to both the original ridge and its uplift.
+      const rise = relief * (0.50 * ridge + (0.42 + ridge) * spurs + (0.86 + 0.50) * missing);
+      h += rise >= 0 ? rise : rise / (1 - 2 * rise / elevation);
+    }
     return h;
+  }
+
+  // A second divide cuts across the principal range. It occupies a
+  // separate, unwarped domain so a stretched primary crest doesn't also
+  // stretch every gully along it. Each finer divide inherits the shoulders
+  // of its parent. Centre the signal so resolving it adds no broad shelf.
+  alpineSpurs(x, y, z, maxFreq) {
+    let f = this.ridgeFreq * 2.45, amp = 0.30, sum = 0, parent = 1;
+    for (let o = 0; o < 7; o++) {
+      const blend = frequencyBlend(f * 1.65, maxFreq);
+      if (blend <= 0) break;
+      const n = this.nA.noise(x * f + 17.7, y * f + o * 23.1, z * f - 19.5);
+      const distance = Math.sqrt(n * n + 0.005);
+      sum += (0.39 - distance) * parent * amp * blend;
+      parent = 0.56 + 0.44 * smoothstep(0.0, 0.58, 0.78 - distance);
+      f *= 2.09;
+      amp *= 0.49;
+    }
+    return sum;
   }
 
   /**
@@ -435,8 +471,9 @@ export class TerrainHeightField {
   // while the flanks run smooth into the valleys. Only the tangential part of
   // the gradient counts: the radial part is not a slope on a sphere. Returns
   // roughly [0, 1].
-  ridgedEroded(x, y, z, maxFreq) {
+  ridgedEroded(x, y, z, maxFreq, residual) {
     let sum = 0, amp = 0.5, f = this.ridgeFreq, weight = 1;
+    let unresolved = 0, remaining = 1;
     // Unwarped ridged noise closes into cell-like loops. Bending the domain
     // with a field a little longer than the ridges pulls them into ranges.
     const wf = f * 0.43, wa = 0.55 / f;
@@ -450,6 +487,16 @@ export class TerrainHeightField {
       // (1 - |n|)^2 ridge harmonics carry ~2.8x higher spatial bandwidth than
       // raw simplex octaves; require headroom so coarse meshes never sample sawtooths.
       const blend = o === 0 ? 1 : frequencyBlend(f * 2.8, maxFreq);
+      const g2 = gx * gx + gy * gy + gz * gz;
+      // Unlike signed noise, every squared ridge adds height. Estimate
+      // the missing tail from its parent's weight and slope, fading to
+      // the next estimate as the current octave resolves. The mean of a
+      // rounded ridge is ~0.43 and each child retains ~70% of its weight.
+      if (blend < 1 && this.alpineStrength) {
+        unresolved += remaining * (1 - blend) * amp * weight * 0.43
+          / ((1 - gain * 0.7) * (1 + 0.15 * g2));
+        remaining *= blend;
+      }
       if (blend <= 0) break;
       const n = this.nB.noiseD(x * f, y * f - o * 13.7, z * f, _g);
       const an = Math.abs(n), sign = n < 0 ? 1 : -1;
@@ -460,7 +507,6 @@ export class TerrainHeightField {
       const v = ridge * ridge * weight;
       // Damp octave o using only prior (lower-frequency) amp-weighted gradients
       // so an octave's own sign-flipping crest never cancels prior slope into a needle spike.
-      const g2 = gx * gx + gy * gy + gz * gz;
       const dk = 2 * ridge * slopeK * sign * weight * blend * (amp * 2);
       const radial = _g.x * x + _g.y * y + _g.z * z;
       gx += (_g.x - radial * x) * dk;
@@ -471,6 +517,8 @@ export class TerrainHeightField {
       amp *= gain;
       f *= 2.07;
     }
+    if (residual) residual.missing = unresolved / ORIG_RIDGE_NORM
+      * (1 - smoothstep(this.fullMaxFreq * 0.5, this.fullMaxFreq, maxFreq));
     return sum / ORIG_RIDGE_NORM;
   }
 
