@@ -583,12 +583,26 @@ export class TerrainHeightField {
     const detail = frequencyBlend(f * 9, maxFreq);
     const cut = detail > 0 ? this.nD.noise(x * 3.13, y * 3.13 + 19.7, z * 3.13) : 0;
     const cross = cut * detail;
-    const bank = Math.abs(fold + 0.095 * cross);
-    const valley = 1 - smoothstep(0.018, 0.26, bank);
-    const shelf = smoothstep(0.22, 0.72, bank);
-    const ravine = detail * (1 - smoothstep(0.0, 0.33, Math.abs(cut)));
-    return coarse * (0.76 * shelf - 0.78 * valley + 0.21 * cross
-      - 0.46 * ravine * (1 - shelf) * (1 - valley));
+    const bank = Math.abs(fold + 0.14 * cross);
+    const valley = 1 - smoothstep(0.025, 0.32, bank);
+    const shelf = smoothstep(0.18, 0.68, bank);
+    // Side valleys widen at the foot of the bank and die out on the
+    // divide. Offset their axes with the signed fold so the opposing
+    // slopes don't meet in a grid of straight, four-way crossings.
+    const flank = smoothstep(0.015, 0.16, bank) * (1 - smoothstep(0.37, 0.78, bank));
+    const offset = cut + fold * (0.48 + 0.32 * fold);
+    const fine = frequencyBlend(f * 22, maxFreq);
+    // Restrict bank erosion to the catchment. Its influence reaches zero
+    // before either sampling boundary so refinement cannot open a seam.
+    let bend = 0;
+    if (fine > 0 && flank > 0 && Math.abs(offset) < 0.62) {
+      bend = this.nB.noise(x * 9.3 - 13.1, y * 9.3, z * 9.3 + 41.7) * fine;
+    }
+    const width = 0.29 + 0.16 * valley + 0.065 * bend;
+    const tributary = detail * flank * (1 - smoothstep(0.0, width, Math.abs(offset + 0.085 * bend)));
+    const floor = 1 - smoothstep(0.015, 0.105, bank);
+    return coarse * (0.82 * shelf - 0.69 * valley - 0.31 * floor
+      + 0.19 * cross - (0.62 - 0.14 * bend) * tributary);
   }
 
   // A second divide cuts across the principal range. It occupies a

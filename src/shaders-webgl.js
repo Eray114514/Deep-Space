@@ -945,9 +945,13 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             float driftK = uEarthLike * smoothstep(480.0, 2200.0, viewDist)
               * (1.0 - smoothstep(38.0, 140.0, pixelMetres));
             if (driftK > 0.001 && sw > 0.001) {
-              float rill = terrainField(nd * (uPlanetR * 0.0067) + gPatch * 0.35) - 0.5;
-              float drift = sw + rill * 0.35 - smoothstep(0.08, 0.34, scarp) * 0.23;
-              sw = mix(sw, smoothstep(0.18, 0.78, drift), driftK);
+              // Break up the snow margin with the same outcrops as the exposed
+              // rock. Keep the high snowfield intact and filter out distant grit.
+              float rill = terrainField(nd * (uPlanetR * 0.0067) + bankBreakup * 0.67) - 0.5;
+              float grit = (bankBreakup * 0.44 + gPatch * 0.28) * (1.0 - smoothstep(7.0, 32.0, pixelMetres));
+              float rim = 4.0 * sw * (1.0 - sw);
+              float drift = sw + (rill * 0.53 + grit) * rim - smoothstep(0.06, 0.32, scarp) * 0.27;
+              sw = mix(sw, smoothstep(0.27, 0.69, drift), driftK);
             }
             sw *= 1.0 - smoothstep(0.2, 0.42, scarp) * 0.96;
             diffuseColor.rgb = mix(diffuseColor.rgb, uSnowColor, sw);
