@@ -23,10 +23,11 @@ assert.ok(Math.abs(sample().scene - 0.125) < 1e-12);
 assert.equal(exposureBias(0.18, 1, 1), 0);
 assert.equal(exposureBias(0, 1, 1), 0);
 assert.equal(exposureBias(0.01, 1, 0), 0);
-assert.equal(exposureBias(0.01, 1, 1), 0.72);
+assert.equal(exposureBias(0.01, 1, 1), 0.38);
+assert.ok(Math.abs(exposureBias(0.01, 1, 0.6) - 0.432) < 1e-8);
 assert.equal(exposureBias(4, 1, 1), -0.42);
 assert.equal(exposureBias(0.09, 2, 1), 0);
-for (const target of [0.72, -0.42]) {
+for (const target of [0.38, -0.42]) {
   const settle = fps => Array.from({ length: fps }).reduce(v => approachExposure(v, target, 1 / fps), 0);
   assert.ok(Math.abs(settle(120) - settle(20)) < 1e-10);
   assert.ok(Math.abs(settle(60)) < Math.abs(target));

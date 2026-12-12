@@ -1,5 +1,4 @@
-// Line-for-line WGSL translation of src/halcyon/gfx/grade.js.
-// Preserves function names, constants, evaluation order, and comments.
+// Port of src/halcyon/gfx/grade.js with a surface daylight print curve.
 //
 // Notes vs original GLSL:
 // - GLSL `smoothstep(1.12, 0.26, x)` passes edge0 > edge1 (undefined in GLSL ES 3.00,
@@ -17,6 +16,7 @@ export const gradeUniformLayout = [
   ['uGrain', 'f32'],
   ['uContrast', 'f32'],
   ['uVibrance', 'f32'],
+  ['uDaylight', 'f32'],
 ];
 
 export const gradeTextures = {
@@ -31,6 +31,7 @@ struct GradeUniforms {
   uGrain: f32,
   uContrast: f32,
   uVibrance: f32,
+  uDaylight: f32,
 }
 
 @group(0) @binding(0) var<uniform> U: GradeUniforms;
@@ -99,6 +100,19 @@ fn hash(p: vec2f) -> f32 {
     let sat = select(0.0, (maxC - minC) / maxC, maxC > 1e-4);
     let vibWeight = (1.0 - sat) * smoothstep(0.015, 0.14, luma) * (1.0 - smoothstep(0.75, 0.98, luma));
     col = mix(vec3f(luma), col, 1.0 + U.uVibrance * vibWeight);
+  }
+
+  if (U.uDaylight > 0.0) {
+    // Keep detail near black. Give the lower mids more density while
+    // separating sunlit surfaces, with a soft return to neutral white.
+    let mid = 4.0 * luma * (1.0 - luma);
+    let y = luma + 0.21 * mid * (luma - 0.47) * smoothstep(0.0, 0.23, luma);
+    let light = smoothstep(0.16, 0.63, luma);
+    let balance = mix(vec3f(-0.012, 0.001, 0.009), vec3f(0.021, 0.000, -0.017), light);
+    let chroma = col - vec3f(luma);
+    let green = smoothstep(0.01, 0.22, col.g - max(col.r, col.b));
+    let print = vec3f(y) + balance * mid + chroma * (0.99 - 0.21 * green);
+    col = mix(col, print, U.uDaylight);
   }
 
   let vig = glslSmoothstep(1.12, 0.26, r2 * 2.15);

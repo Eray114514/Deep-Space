@@ -10,6 +10,7 @@ export function createGradeUniforms({ realistic = false } = {}) {
     uGrain: { value: realistic ? 0.008 : 0.025 },
     uContrast: { value: realistic ? 0.075 : 0.0 },
     uVibrance: { value: realistic ? 0.10 : 0.0 },
+    uDaylight: { value: 0 },
   };
 }
 

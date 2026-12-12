@@ -34,8 +34,11 @@ export function exposureBias(luminance, reference, daylight) {
   const stops = Math.log2(0.18 / (reference * luminance));
   const magnitude = Math.max(0, Math.abs(stops) - 0.15);
   if (!magnitude) return 0;
+  // In full daylight, preserve the drop in light under a canopy. Let
+  // the eye open further at dusk, before the night response takes over.
+  const dusk = Math.min(1, Math.max(0, (1 - daylight) * 3));
   return Math.min(1, daylight) * (stops > 0
-    ? Math.min(0.72, magnitude * 0.36)
+    ? Math.min(0.38 + 0.34 * dusk, magnitude * (0.21 + 0.15 * dusk))
     : -Math.min(0.42, magnitude * 0.22));
 }
 
