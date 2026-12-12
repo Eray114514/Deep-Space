@@ -173,7 +173,7 @@ export class SkyDome {
 
 // ============================================================================
 // The ship: the HALCYON VII corvette flies just ahead of the camera whenever
-// you're in flight — banks into turns, engines burn with speed, fades out
+// you're in flight — banks into turns, engines burn with thrust, fades out
 // when you step onto a planet. We are no longer a disembodied camera.
 // ============================================================================
 
@@ -763,8 +763,10 @@ export class Ship {
     const parked = this.parkAmt > .98 && !this.hoverMode && (!this.landingPose || this.onFlightDeck);
     // Cruise inertia, strafing and reversing must not light the aft drive.
     const burn = this.ext.jets?.forward ?? Math.max(0, this.lastInput?.throttle || 0);
+    // Keep hot idle at the calibrated 10% for instruments and audio.
+    // The drive rig independently fades exhaust as the throttle closes.
     const targetPower = parked ? 0 : THREE.MathUtils.clamp(
-      Math.max(.008 + .57 * burn, boost + warp * 1.12), .008, 1.7);
+      Math.max(.1 + .48 * burn, boost + warp * 1.12), .1, 1.7);
     // Turbopumps spool up quickly and decay with stored pressure.  Smoothing
     // the render state removes single-frame flame pops without delaying input
     // or feeding anything back into the flight simulation.

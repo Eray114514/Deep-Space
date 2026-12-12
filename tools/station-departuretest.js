@@ -37,7 +37,8 @@ try {
     const port=universe.system.homePort;
     return {scene:NMS.state,local:port.localPoint(nav.pos,nav.pos.clone()).toArray().map(x=>+x.toFixed(2)),
       pad:port.padZ,eye:departure?.eye.toArray(),aboard:shipView.walkPos.z,elapsed:departure?.elapsed,
-      door:port.aperture,warning:port.warning,ramp:shipView.rampT,engine:ship.enginePower,park:ship.parkAmt,ship:ship.group.visible};
+      door:port.aperture,warning:port.warning,ramp:shipView.rampT,engine:ship.enginePower,
+      jets:ship.ext?.jets?.mesh.count,park:ship.parkAmt,ship:ship.group.visible};
   });
   const photo=async name=>{
     console.log(name,JSON.stringify(await state()));
@@ -178,6 +179,7 @@ try {
         assert.equal(s.door,1);
         assert.equal(s.ramp,0);
         assert.ok(s.engine>.085 && s.engine<.14,'main drive must idle during lift and hover');
+        assert.equal(s.jets,0,'no lateral or reverse thrust during steady lift and hover');
       }
       await photo(name);
     }
@@ -185,6 +187,7 @@ try {
     await wait(()=>NMS._internals.departure?.speed>24);
     await page.keyboard.up('w');
     await page.keyboard.down('s');
+    await wait(()=>NMS._internals.ship.ext.jets.mesh.count===2);
     await wait(()=>NMS._internals.departure?.speed===0);
     await page.keyboard.up('s');
     const stopped=await state();
@@ -341,6 +344,7 @@ try {
   assert.equal(parked.door,0);
   assert.equal(parked.pad,-94);
   assert.equal(parked.park,1);
+  assert.equal(parked.jets,0,'all manoeuvring jets cold on the pad');
   await photo('redocked');
   await page.keyboard.press('f');
   await wait(()=>NMS.state==='shipwalk' && NMS._internals.shipView.seatT===1);

@@ -299,8 +299,10 @@ export function createExhaust(engines, parent) {
       const airTarget = Math.min(1, Math.max(0, input.air * 1.5));
       rig.air += (airTarget - rig.air) * (1 - Math.exp(-step * 1.8));
       exhaustLook(thrust, input.boost, rig.air, look);
-      // spool: 0 with the drive cold, 1 from idle up
-      const spool = Math.min(1, Math.max(0, power / 0.1));
+      // Hot standby keeps the injector lips visible without an apparent
+      // eight-metre burn while braking, sliding sideways or waiting in A01.
+      const spool = Math.min(1, Math.max(0, power / 0.1))
+        * (0.08 + 0.92 * THREE.MathUtils.smoothstep(power, 0.1, 0.31));
 
       /* Ignition: one hard kick starts a pressure front that runs down the plume. */
       if (input.surge > 0.42 && rig.igniteArmed) {
