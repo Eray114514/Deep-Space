@@ -17,7 +17,7 @@ const cockpit = args.includes('--cockpit');
 const site = args.includes('--surface') ? 'surface' : args.includes('--space') ? 'space' : '';
 const quick = args.includes('--quick');
 const modes = args.filter((a) => !a.startsWith('--')).length ? args.filter((a) => !a.startsWith('--')) : ['pulse', 'warp'];
-const { server, port } = await startServer(0);
+const { server, port } = await startServer(0, { archivedRoutes: modes.includes('live-rift') });
 const browser = testRenderer ? await launchTestBrowser() : await launchHardwareBrowser();
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 page.on('pageerror', (e) => console.error('PAGEERROR:', String(e).split('\n')[0]));

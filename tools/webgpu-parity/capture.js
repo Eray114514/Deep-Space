@@ -1768,7 +1768,7 @@ export async function capturePass({
     throw new Error(`No capture adapter registered for pass "${passName}"`);
   }
 
-  const { server: gameServer, port: gamePort } = await startServer(0);
+  const { server: gameServer, port: gamePort } = await startServer(0, { archivedRoutes: passName === 'portal-composite' });
   const { server: uploadServer, port: uploadPort } = await startUploadServer(outDir);
   const uploadBaseUrl = `http://127.0.0.1:${uploadPort}`;
   const systemChrome = resolveSystemChromePath();

@@ -9,7 +9,7 @@ const mode = process.argv[2] || 'native';
 const only = new Set(process.argv.slice(3));
 const dir = 'test-results/fsr31-phase2/'+mode;
 await mkdir(dir,{recursive:true});
-const {server,port} = await startServer(0);
+const {server,port} = await startServer(0, { archivedRoutes: true });
 const browser = await launchWebGPUHardwareBrowser();
 const errors = new Set(), records = only.size
   ? JSON.parse(await readFile(dir+'/results.json','utf8').catch(()=>'{"records":[]}')).records.filter(r=>!only.has(r.name))
