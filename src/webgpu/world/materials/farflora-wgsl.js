@@ -1322,12 +1322,30 @@ ${isHorizon ? /* wgsl */`  let r2 = fract(aRand * 7.13);
   return out;
 }
 
-@diagnostic(off, derivative_uniformity)
-@fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
+fn treeCoverage(in: VOut) {
   if (in.vTreeFade.x < 0.999 || in.vTreeFade.y < 0.999) {
     let n = treeDither(fragCoordGL(in.position));
     if (n > in.vTreeFade.x || n <= 1.0 - in.vTreeFade.y) { discard; }
   }
+}
+
+// Keep the same mip-dependent silhouette in both passes. Gently lower the
+// foliage cutoff at distance to preserve crown volume.
+fn leafCoverage(alpha: f32, dist: f32) {
+  if (alpha < U.alphaTest * mix(1.0, 0.72, smoothstep(55.0, 260.0, dist))) { discard; }
+}
+
+@diagnostic(off, derivative_uniformity)
+@fragment fn treeDepth(in: VOut) {
+  treeCoverage(in);
+  if (in.vTreeUv.x >= 0.0) {
+    leafCoverage(U.opacity * textureSample(mapTex, mapSampler, in.vMapUv).a * in.vColor.a, in.vTreeDist);
+  }
+}
+
+@diagnostic(off, derivative_uniformity)
+@fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
+  treeCoverage(in);
   let isLeaf = in.vTreeUv.x >= 0.0;
   let leafK = select(0.0, 1.0, isLeaf);
   var diffuseColor = vec4f(U.diffuse, U.opacity);
@@ -1357,8 +1375,7 @@ ${tier.name === 'near' ? `    // Derivatives must be taken before the alpha test
     diffuseColor *= in.vColor;
     diffuseColor = vec4f(diffuseColor.rgb
       * vec3f(1.0 + rA * 0.14 + rB * 0.12, 1.0 + rB * 0.14, 1.0 - rA * 0.12 + rB * 0.10), diffuseColor.a);
-    // Gently lower the foliage cutoff at distance to preserve mipmap crown volume.
-    if (diffuseColor.a < U.alphaTest * mix(1.0, 0.72, smoothstep(55.0, 260.0, in.vTreeDist))) { discard; }
+    leafCoverage(diffuseColor.a, in.vTreeDist);
 ${tier.name === 'near' ? `    // Resolve the fold in the sprig's own frame, including mirrored sides.
     if (focus > 0.0) {
       let leaf = textureSampleGrad(leafDetail, mapSampler, uv, dx, dy);
@@ -1479,7 +1496,15 @@ export function portFarFlora(material, tier, fieldUniforms) {
 
   material.userData.wgslWorld = {
     code: buildFarFloraWGSL(tier),
+    // Only close crowns have enough overlapping foliage to repay another draw.
+    depthEntry: tier.gpuOwner && (tier.name === 'near' || tier.name === 'mid') ? 'treeDepth' : null,
     cascadeInvariant: Boolean(tier.gpuOwner),
+    // Alias aRand and aBorn to the unused w components of the first two
+    // columns. CPU-authored trees still supply the original vertex streams.
+    instanceAliases: tier.gpuOwner ? [
+      { shaderLocation: 4, offset: 12, format: 'float32' },
+      { shaderLocation: 5, offset: 28, format: 'float32' },
+    ] : null,
     layout: FARFLORA_LAYOUT,
     uniforms,
     attributes: [

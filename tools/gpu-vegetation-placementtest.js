@@ -46,7 +46,7 @@ try {
     const soil=new Float32Array(1+Math.max(lanes,49)).fill(0.375); soil[0]=1;
     field.contact=soil; field.cells[0].contact=soil.subarray(1); field.camera=field.origin.clone();
     const buffers=[params,make(field.data,storage),make(field.boxData,storage),make(soil,storage),out,
-      make(new Float32Array(192),storage),make(new Float32Array(64),storage),args,make(new Float32Array(1024),storage)];
+      make(new Float32Array(192),storage),null,args,make(new Float32Array(1024),storage)];
     const entries=buffers.flatMap((buffer,binding)=>buffer ? [{binding,resource:{buffer}}] : []);
     const depth=device.createTexture({size:[1,1],format:'r32float',usage:GPUTextureUsage.TEXTURE_BINDING});
     entries.push({binding:9,resource:depth.createView()});
@@ -68,15 +68,17 @@ try {
     const horizonScale=[0.8,0.5,0.7,0.4];
     const stageOf=plant=>roster[plant.species].stages===1 ? 0 : treeStage(plant);
     const {mixBits,treeStage:stageFor}=await import('/src/vegetation/surface-cells.js');
+    const crowdAt=lane=>{
+      const bits=new Uint32Array(field.data.buffer);
+      const grove=(lane<32 ? bits[7]>>>lane : bits[11]>>>lane-32)&1;
+      return grove ? field.data[19] : 0;
+    };
     const treeStage=plant=>{
       // the stage roll again, as the field made it: lane 8 of the plant's seed
       const lane=Number(plant.id.split('/')[2]);
       const seed=mixBits(field.cells[0].seed ^ Math.imul(lane+1,0x85ebca6b) ^ Math.imul(1,0xc2b2ae35));
       const roll=(mixBits((seed+Math.imul(8,0x9e3779b9))>>>0)>>>8)/16777216;
-      const bits=new Uint32Array(field.data.buffer);
-      const grove=(lane<32 ? bits[7]>>>lane : bits[11]>>>lane-32)&1;
-      const crowd=grove ? field.data[19] : 0;
-      return stageFor(roll,crowd);
+      return stageFor(roll,crowdAt(lane));
     };
     for (const [boxes,split,horizon] of [[0,false,false],[1,false,false],[0,false,false],[0,true,false],[0,true,true]]) {
       field.boxCount=boxes;
@@ -96,6 +98,10 @@ try {
           const found=expected.findIndex(e=>root.distanceToSquared(e.root)<1e-8);
           if (found<0) throw Error('Unknown or duplicate root '+root.toArray());
           const [plant]=expected.splice(found,1);
+          const birth=Math.fround(-100-crowdAt(Number(plant.id.split('/')[2])));
+          if (matrix[i*16+3]!==Math.fround(plant.variation) || matrix[i*16+7]!==birth) {
+            throw Error('Tree variation or reveal lost during compaction');
+          }
           const stage=horizon ? stageOf(plant) : 0;
           const tall=horizon && stage ? horizonScale[1+stage] : 1;
           maxError=Math.max(maxError,root.distanceTo(plant.root),Math.abs(matrix[i*16+5]-plant.height*tall));
