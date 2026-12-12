@@ -755,19 +755,21 @@ export class Ship {
    * Engine power for the plume / halo / core emissive, mapped from 深空's
    * flight state onto the demo's 0..1.7 throttle-power scale.
    */
-  updateEngineFx(dt, speed, warp, boost) {
+  updateEngineFx(dt, warp, boost) {
     // the FX rig is absent on headless test doubles
     if (!this.ext) return;
     // The flight deck already owns a scripted pose while the ship is
     // stationary and the ramp is still retracting.
     const parked = this.parkAmt > .98 && !this.hoverMode && (!this.landingPose || this.onFlightDeck);
+    // Cruise inertia, strafing and reversing must not light the aft drive.
+    const burn = this.ext.jets?.forward ?? Math.max(0, this.lastInput?.throttle || 0);
     const targetPower = parked ? 0 : THREE.MathUtils.clamp(
-      speed / 7e5 * 0.8 + boost * 1.0 + warp * 1.12, 0.1, 1.7);
+      Math.max(.008 + .57 * burn, boost + warp * 1.12), .008, 1.7);
     // Turbopumps spool up quickly and decay with stored pressure.  Smoothing
     // the render state removes single-frame flame pops without delaying input
     // or feeding anything back into the flight simulation.
     const prevPower = this.enginePower;
-    const powerResponse = targetPower > this.enginePower ? 9.5 : 3.2;
+    const powerResponse = targetPower > this.enginePower ? 9.5 : (burn || boost > .1 ? 3.2 : 7.5);
     const power = THREE.MathUtils.lerp(this.enginePower, targetPower,
       1 - Math.exp(-Math.max(0, dt) * powerResponse));
     this.enginePower = power;
@@ -1196,8 +1198,11 @@ export class Ship {
       this.int.group.visible = !far;
     }
     this.lastInput = flightInput;
+    this.ext?.jets?.update(dt, nav, flightInput,
+      state === 'space' && !flightInput?.folding && !scriptedHull && !this.hoverMode,
+      this.airDensity ?? 0);
     const effectiveBoost = this.hoverMode || (scriptedHull && !this.onFlightDeck) ? Math.max(boost, 0.34) : boost;
-    this.updateEngineFx(dt, speed, warp, effectiveBoost);
+    this.updateEngineFx(dt, warp, Number.isFinite(flightInput?.berthSpeed) ? 0 : effectiveBoost);
     this.updateGear(dt);
     this.updateMotion(dt, state, state === 'warp' || warp > 0.05 || boost > 0.6);
     // the cabin probes are baked in ship space: turn them with the hull,

@@ -20,6 +20,7 @@ import { makeCanopyGlass, bindGlass, reflectDisplay } from './cockpit/glass.js';
 import { makeScreenMaterial, bindScreen } from './cockpit/screen.js';
 import { barrierMaterial } from './fx.js';
 import { createExhaust } from './exhaust.js';
+import { createReactionJets } from './reaction-jets.js';
 import { createSurfaceLibrary, shipAmbient } from './surfaces.js';
 
 /* `?shipassets=/some/dir/` on the dev server loads halcyon.glb and the probe
@@ -462,7 +463,8 @@ export function assembleShip(gltf, def, probes = null) {
   /* Drive exhaust: plume volumes and hull lights on both nacelle exits (exhaust.js).
      ext.plumes keeps its old meaning, the meshes that show while the drive runs. */
   const exhaust = createExhaust(engines, extGroup);
-  const plumes = exhaust.meshes;
+  const jets = createReactionJets(root, extGroup);
+  const plumes = jets ? [...exhaust.meshes, jets.mesh] : exhaust.meshes;
   const glowRings = [];
 
   /* ------------------------------------------------------------ interior */
@@ -601,7 +603,7 @@ export function assembleShip(gltf, def, probes = null) {
   intGroup.add(barrier);
 
   return {
-    ext: { group: extGroup, hull, farHull, rampPivot, rampLiner, rampStruts, wings, louvers, lifts, plumes, glowRings, exhaust, strobes, strobeGlows, approachLamps, boardingLights, gear, engines },
+    ext: { group: extGroup, hull, farHull, rampPivot, rampLiner, rampStruts, wings, louvers, lifts, plumes, glowRings, exhaust, jets, strobes, strobeGlows, approachLamps, boardingLights, gear, engines },
     bakedLight,
     int: {
       group: intGroup, barrier, lights, doors: cabinDoors, fans, hook, lightSwitch, lockers, bunkLamps,
