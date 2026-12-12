@@ -81,6 +81,16 @@ if (pulseDisplacement(0) !== 0 || pulseDisplacement(PULSE_TIMING.total) !== 1
   }
   if (signChanges > 2) throw new Error(`Pulse camera kick oscillates (${signChanges} sign changes)`);
 }
+// Chaining must not teleport the visible release wave onto the next charge.
+{
+  const first = pulseChannels(.555);
+  const next = pulseChannels(.155);
+  const both = pulseChannels(.155, pulseChannels(.555));
+  const radii = [both.shockRadius, both.echoRadius];
+  if (!radii.includes(first.shockRadius) || !radii.includes(next.shockRadius) || both.echoAmp <= 0) {
+    throw new Error('Consecutive pulses lost the outbound wave');
+  }
+}
 // Holding the pulse charges a longer fold: a tap stays the base reach, a full
 // hold reaches 8x for 2.5x the fuel, and the charge never moves the ship
 // before release (the timeline parks before the jump window).
@@ -114,7 +124,7 @@ if (Math.abs(flightBoostSpeedLimit(620, 0, 1) - 6832.4) > 1e-8
 for (const distance of [2e11, 5e12, 8e13]) {
   const plan = warpPlan(distance);
   const dt = 1 / 120;
-  const limits = { streak: 0.05, aberr: 0.05, tunnel: 0.05, fov: 0.9, blur: 0.05, endGlow: 0.12, colorMix: 0.05 };
+  const limits = { streak: 0.05, aberr: 0.05, tunnel: 0.05, fov: 0.9, blur: 0.05, colorMix: 0.05 };
   let previous = warpChannels(0, plan);
   for (let t = dt; t <= plan.total; t += dt) {
     const current = warpChannels(t, plan);

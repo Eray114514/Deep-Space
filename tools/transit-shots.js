@@ -1,18 +1,21 @@
 // Fixed-camera captures of the pulse and warp transit looks on the real GPU.
 //
-//   node tools/transit-shots.js [pulse|warp|live-pulse|live-warp ...]
+//   node tools/transit-shots.js [pulse|warp|live-pulse|live-warp ...] [--surface|--space] [--quick]
 //
 // `pulse` / `warp` freeze the transit timeline at authored instants through
 // NMS.holdTransit (the ship does not move), so every phase can be judged on
 // its own. `live-*` runs the real transit and samples frames over time to
 // check hand-overs and the arrival. Output: screenshots/transit/<mode>/.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { warpPlan } from '../src/transit.js';
 import { startServer } from './server.js';
 import { launchHardwareBrowser } from './browser.js';
 import { launchTestBrowser, openTestGame, testRenderer } from './test-renderer.js';
 
 const args = process.argv.slice(2);
 const cockpit = args.includes('--cockpit');
+const site = args.includes('--surface') ? 'surface' : args.includes('--space') ? 'space' : '';
+const quick = args.includes('--quick');
 const modes = args.filter((a) => !a.startsWith('--')).length ? args.filter((a) => !a.startsWith('--')) : ['pulse', 'warp'];
 const { server, port } = await startServer(0);
 const browser = testRenderer ? await launchTestBrowser() : await launchHardwareBrowser();
@@ -27,30 +30,58 @@ const frames = (n = 2) => page.evaluate((count) => new Promise((resolve) => {
 }), n);
 
 try {
-  await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&farflora=0&time=0&freeze=1`);
+  await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&farflora=0&time=0&freeze=1${site === 'surface' ? '&weather=clear' : ''}`);
   const hideUi = () => page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
   let uiStyle = await hideUi();
   await page.waitForTimeout(2500);
+  if (site === 'surface') {
+    await page.evaluate(() => NMS.land(0, 0, 'meadow'));
+    await frames(5);
+    await page.evaluate(() => {
+      NMS.setSunAltitude(0, 38);
+      NMS.setTimeFrozen(true);
+    });
+    await frames(4);
+    await page.evaluate(() => {
+      const ref = NMS.referenceState(), radius = NMS.planets()[0].R;
+      const dir = ref.playerLocal.map(x => x / Math.hypot(...ref.playerLocal));
+      NMS.teleport(0, (ref.terrainRadius - radius + 460) / radius, { dir, horizon: true, pitch: -.14 });
+    });
+    await page.waitForTimeout(4500);
+    console.log('low flight', await page.evaluate(() => ({ state: NMS.state, alt: NMS.alt(),
+      clearance: NMS.referenceState()?.eyeClearance, pending: NMS.stats().pending,
+      skyDim: NMS._internals.universe.backdropMaterial.uniforms.uDim.value })));
+  } else if (site === 'space') {
+    await page.evaluate(() => NMS.teleport(0, 2.5, { horizon: true, pitch: -.35 }));
+    await frames(20);
+  }
   if (cockpit) { await page.evaluate(() => NMS.shipViewDebug.setViewMode('cockpit')); await page.waitForTimeout(2000); }
 
   for (const mode of modes) {
-    const out = `${process.env.SHOT_OUT || 'screenshots/transit'}/${mode}${cockpit ? "-cockpit" : ""}`;
+    const out = `${process.env.SHOT_OUT || 'screenshots/transit'}/${mode}${site ? "-" + site : ""}${cockpit ? "-cockpit" : ""}`;
     await mkdir(out, { recursive: true });
     if (mode === 'pulse' || mode === 'warp') {
-      // holdTransit pins the cinematic channels. The conduit also carries
-      // integrated travel and a wall-clock bend. Save both with the reference
-      // shots so a renderer comparison samples the same part of the tunnel.
+      // Match the integrated travel at each held instant, independent of
+      // how long the renderer needed to settle on earlier shots.
       const replay = process.env.SHOT_REFERENCE
         ? JSON.parse(await readFile(`${process.env.SHOT_REFERENCE}/${mode}/conduit.json`, 'utf8')) : null;
       const sampled = {};
       const info = await page.evaluate((kind) => NMS.holdTransit(kind, 0), mode);
       const plan = info.plan;
-      const instants = mode === 'pulse'
+      const travelCurve = warpPlan(5e12).travel;
+      const instants = quick
+        ? mode === 'pulse' ? [0, .15, .27, .45, .59] : [.18, .24, .32, .46, .59, .735, .79].map(u => u * plan.duration)
+        : mode === 'pulse'
         ? [0.0, 0.12, 0.22, 0.27, 0.32, 0.4, 0.55, 0.75, 1.0]
         : [0, .05, .1, .14, .18, .22, .26, .3, .34, .42, .52, .6, .64, .68, .72, .77, .82, .88, .95].map((u) => u * plan.duration);
       for (const t of instants) {
-        await page.evaluate(([kind, time]) => NMS.holdTransit(kind, time), [mode, t]);
-        await frames(24);
+        const distance = plan ? travelCurve[Math.round(t / plan.duration * (travelCurve.length - 1))] : 0;
+        await page.evaluate(([kind, time, seconds]) => {
+          const conduit = NMS._internals.warpConduit;
+          conduit.travel = seconds * 4000 * conduit.scale;
+          NMS.holdTransit(kind, time);
+        }, [mode, t, distance]);
+        await frames(quick ? 10 : 24);
         sampled[t] = await page.evaluate(snapshot => {
           const conduit = NMS._internals.warpConduit;
           const travel = snapshot?.travel ?? conduit.travel;

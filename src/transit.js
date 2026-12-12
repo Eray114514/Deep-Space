@@ -35,12 +35,10 @@ export function emptyTransitChannels() {
     fold: 0, // pulse: space pinched toward the vanishing point
     shockRadius: 0, // pulse: refractive ring radius (screen heights)
     shockAmp: 0,
+    echoRadius: 0, // keep the departing front when another pulse starts
+    echoAmp: 0,
     flash: 0, // brief exposure lift at the vanishing point
     tunnel: 0, // tunnel wall density / opacity
-    mouth: 1e4, // tunnel start depth (tunnel radii); large = not reached
-    exit: 1e4, // tunnel end depth; large = no exit in sight
-    endGlow: 0, // the exit light at the vanishing point
-    flowSpeed: 0, // tunnel radii per second
     colorMix: 0, // source star colour -> destination star colour
     fov: 0, // degrees added to the base field of view
     kick: 0, // camera push along its local +Z, in units of the shot's kick scale
@@ -101,7 +99,7 @@ export function pulseChannels(t, out = emptyTransitChannels(), { power = 1, char
   const p = Math.max(1, power);
   const ramp = smoothstep(0, PULSE_TIMING.charge, t);
   const breath = charge > 0 ? 0.5 + 0.5 * Math.sin(holdTime * 7.5) : 0;
-  const streak = Math.max(0.3 * ramp + 0.32 * charge, smoothstep(0.17, 0.27, t)) * (1 - smoothstep(0.30, 0.80, t));
+  const streak = Math.max(0.3 * ramp + 0.32 * charge, smoothstep(0.17, 0.27, t)) * (1 - smoothstep(0.30, 0.62, t));
   out.streak = Math.max(out.streak, Math.min(1, streak * (0.85 + 0.15 * p)));
   out.aberr += (0.13 * ramp * (1 - smoothstep(0.30, 0.48, t))
     + 0.40 * envelope(t, 0.18, 0.28, 0.30, 0.46)) * p
@@ -112,14 +110,20 @@ export function pulseChannels(t, out = emptyTransitChannels(), { power = 1, char
     (0.34 * ramp * (1 - smoothstep(0.26, 0.40, t)) + 0.66 * envelope(t, 0.18, 0.27, 0.29, 0.42)) * p
     + charge * (0.28 + 0.06 * breath));
   out.blur = Math.max(out.blur, Math.min(1, 0.85 * envelope(t, 0.15, 0.25, 0.31, 0.55) * p) + 0.25 * charge);
-  if (t > 0.33) {
-    const amp = envelope(t, 0.33, 0.40, 0.52, 1.08) * p;
-    if (amp >= out.shockAmp) {
-      out.shockAmp = amp;
-      out.shockRadius = (t - 0.33) / 0.72 * 1.55;
-    }
+  // A converging wave gathers during charge. Its waist travels back out
+  // through the viewing frustum after the displacement has peaked.
+  const amp = envelope(t, .025, .235, .415, .84) * p * (.68 + .32 * ramp) + .26 * charge;
+  const radius = .47 - .355 * smoothstep(.025, .29, t) + 1.12 * smoothstep(.29, .84, t);
+  if (amp >= out.shockAmp) {
+    out.echoRadius = out.shockRadius;
+    out.echoAmp = out.shockAmp;
+    out.shockRadius = radius;
+    out.shockAmp = amp;
+  } else if (amp > out.echoAmp) {
+    out.echoRadius = radius;
+    out.echoAmp = amp;
   }
-  out.flash = Math.max(out.flash, 0.32 * envelope(t, 0.23, 0.29, 0.31, 0.46) * p);
+  out.flash = Math.max(out.flash, .58 * envelope(t, .208, .282, .296, .423) * p);
   out.fov += (-3.2 * envelope(t, 0, 0.17, 0.19, 0.27)
     + 14.5 * envelope(t, 0.19, 0.29, 0.33, 0.72)
     - 2.2 * envelope(t, 0.56, 0.72, 0.80, 1.12)) * p
@@ -134,8 +138,7 @@ export function pulseChannels(t, out = emptyTransitChannels(), { power = 1, char
 //   spool     0    – .085  charge: space pinches, the lens tightens
 //   accelerate .085 – .16   near-field stars start to streak past
 //   enter     .16  – .33   a formation front sweeps from the far end back over
-//                           the ship; streaks are bent onto the conduit and
-//                           become its filaments (see warp-conduit.js)
+//                           the ship, overtaking the same sky (warp-conduit.js)
 //   covered   .33  – .66   inside the conduit; the universe is swapped here
 //   exit      .66  – .82   an opening front sweeps the same way; the
 //                           destination appears through the dissolving mouth
@@ -202,13 +205,17 @@ function sampleTable(table, u) {
 }
 
 // Fraction of the final approach distance still ahead (1 at the opening,
-// exactly 0 at the end), following the same speed curve as the streaks.
+// exactly 0 at the end). Blend integrated flow with a dolly eased in
+// projected size, so the globe keeps growing after the near banks clear.
 export function warpApproachRemaining(t, plan) {
   const u = clamp01(t / plan.duration);
   const start = sampleTable(plan.travel, WARP_MARKS.exitStart);
   const end = plan.travel[WARP_SAMPLES];
   if (u <= WARP_MARKS.exitStart) return 1;
-  return Math.max(0, (end - sampleTable(plan.travel, u)) / Math.max(end - start, 1e-9));
+  const flow = Math.max(0, (end - sampleTable(plan.travel, u)) / Math.max(end - start, 1e-9));
+  const size = smoothstep(WARP_MARKS.exitStart, .99, u);
+  const dolly = (1 - size) / (1 + 9 * size);
+  return .25 * flow + .75 * dolly;
 }
 
 // Departure drift before the ship is enclosed, as a fraction of the spool
@@ -237,7 +244,7 @@ export function warpChannels(t, plan, out = emptyTransitChannels()) {
   out.tunnel = coverage;
   // Keep the same stars in view until the wall overtakes them. On exit
   // the central opening reveals the sky before the near banks fall away.
-  out.sky = Math.max(1 - smoothstep(0.14, 0.92, enter), smoothstep(0, .30, exit));
+  out.sky = Math.max(1 - smoothstep(.52, .98, enter), smoothstep(0, .48, exit));
   const entrySurge = envelope(u, .09, .18, .21, .29);
   const exitSurge = envelope(u, .68, .75, .78, .86);
   out.streak = Math.min(1, (.82 * Math.sqrt(w) + .12 * charge) * out.sky + .42 * Math.max(entrySurge, exitSurge) * out.sky);
@@ -249,7 +256,7 @@ export function warpChannels(t, plan, out = emptyTransitChannels()) {
   // lens: tightens while charging, opens with the flow, punches with accel
   out.fov = 62 * (-0.045 * charge * (1 - w) + 0.19 * w + 0.07 * accel);
   out.kick += 0.85 * accel - 0.25 * charge * (1 - w);
-  out.flash = Math.max(out.flash, .30 * envelope(u, .21, .255, .26, .315), .36 * envelope(u, .70, .75, .76, .81));
+  out.flash = Math.max(out.flash, .52 * envelope(u, .153, .202, .21, .27), .62 * envelope(u, .68, .732, .742, .807));
   out.hull = Math.max(out.hull, 0.25 * charge + 0.75 * smoothstep(0.15, 1, w));
   return out;
 }
