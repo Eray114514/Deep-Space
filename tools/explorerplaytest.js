@@ -57,10 +57,12 @@ try {
   await page.keyboard.press('KeyG');
   await until(() => NMS.surfaceWeaponState().equip === 'holstered');
   await pose('helmet', { azimuth: -2.63, distance: .69, height: 1.56, rise: .04, side: 0 });
+  if (out) await pose('carrier', { azimuth: -2.94, distance: .73, height: 1.29, rise: .045, side: 0 });
   await pose('suit', { azimuth: 2.56, distance: 1.94, height: .93, rise: .25, side: 0 });
   await page.keyboard.down('KeyC');
   await until(() => NMS._internals.surfaceGameplay.fpBody.wCrouch > .9);
   await pose('crouch', { azimuth: -2.43, distance: 1.52, height: .64, rise: .18, side: 0 });
+  if (out) await pose('flex', { azimuth: 2.14, distance: .86, height: .9, rise: .075, side: 0 });
   await page.keyboard.up('KeyC');
   await until(() => NMS._internals.surfaceGameplay.fpBody.wCrouch < .02);
   await page.evaluate(() => {

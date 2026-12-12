@@ -274,11 +274,15 @@ struct VOut {
   if (in.vAux2.z > 1.5) {
     let V = normalize(in.vViewPosition);
     let edge = 1.0 - saturate(dot(normal, V));
-    let R = reflect(-V, normal);
-    let tint = mix(vec3f(.44,.23,.12), vec3f(.24,.62,.80), smoothstep(.08,.75,edge));
-    let sky = smoothstep(-.09,.12,R.y);
-    reflectedLight.indirectSpecular *= vec3f(1.38,1.22,1.06);
-    reflectedLight.indirectSpecular += U.ghFpSky * tint * (.08 + 1.16 * sky + 2.45 * edge * edge);
+    let radial = abs(in.vMapUv.x - .5) * 2.0;
+    let gasket = min(1.0 - radial, min(in.vMapUv.y, 1.0 - in.vMapUv.y) * 1.7);
+    let film = smoothstep(.025,.52,edge);
+    let tint = mix(vec3f(.55,.35,.15), vec3f(.20,.56,.67), film);
+    let rim = smoothstep(.014,.11,gasket);
+    let interference = .5 + .5 * cos(42.0 * edge + .5);
+    reflectedLight.indirectSpecular *= mix(vec3f(2.08,1.56,1.23), vec3f(.93,1.2,1.36), film) * (.36 + .64 * rim);
+    reflectedLight.indirectSpecular += radiance * tint * (.139 + .27 * edge) * rim;
+    reflectedLight.indirectSpecular += U.ghFpSky * tint * (.10 + (1.38 + .29 * interference) * edge * edge) * rim;
   }` : ''}
   reflectedLight.indirectDiffuse *= in.vAux.w;
   reflectedLight.indirectSpecular *= mix(1.0, in.vAux.w, 0.85);
