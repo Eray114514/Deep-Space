@@ -5,6 +5,10 @@ import { startServer } from './server.js';
 import { launchTestBrowser, openTestGame } from './test-renderer.js';
 
 const views = {
+  buttress: [[209,147,69],[138,103,7],-.07,1.51,false,'A01'],
+  cowl: [[178,131,-13],[134,96,-12],.06,.49,false,'A01'],
+  sink: [[206,-194,-56],[150,-186,-122],.12,1.53,false,'A01'],
+  darkFront: [[0,10,581],[0,-40,-25],.04,6.37,false,'A01',1],
   darkLimb: [[6600,180,-64634],[0,0,0],.02,6.37],
   darkPier: [[-4380,2040,45580],[-3150,510,41840],.06,6.37],
   darkQuay: [[11220,570,36650],[9800,107,35390],.05,6.37],
@@ -161,6 +165,15 @@ const browser = await launchTestBrowser();
 const errors = [];
 try {
   const page = await browser.newPage({viewport:{width,height:Math.round(width*9/16)}});
+  const frames = Number(process.env.BENCH_FRAMES || 0);
+  if (!Number.isInteger(frames) || frames<0 || frames>600) throw new RangeError('BENCH_FRAMES must be 0..600');
+  const reference = process.env.BENCH_A01;
+  if (frames && reference) {
+    if (!/^[0-9a-f]{7,40}$/i.test(reference)) throw new Error('Use a commit hash for BENCH_A01');
+    const {execFileSync} = await import('node:child_process');
+    const body = execFileSync('git',['show',reference+':assets/station/a01.glb'],{maxBuffer:128*1024*1024});
+    await page.route('**/assets/station/a01.glb',route=>route.fulfill({body,contentType:'model/gltf-binary'}));
+  }
   function report(msg) {
     if (errors.length<8) console.error(msg.slice(0,2000));
     errors.push(msg);
@@ -172,6 +185,7 @@ try {
   const navViews=['bearingAft','bearingRear','finalApproach'];
   const selected = process.argv[2]?.split(',') || Object.keys(views).filter(id=>!navViews.includes(id));
   await openTestGame(page,`http://127.0.0.1:${port}/?nolock=1&nohero=1&scene=station&time=0&freeze=1&quality=ultra&buildms=25`);
+  if (frames) await page.evaluate(()=>{ NMS.setAdaptiveQualityLocked(true); NMS.resetAdaptiveQuality(); });
   const mask = await page.addStyleTag({content:'body > *:not(#app) { visibility: hidden !important; }'});
   const settle = async () => {
     // Compilation and uploads can skip a world draw even when RAF runs.
@@ -200,6 +214,18 @@ try {
       return [u.sun.value.clone().applyQuaternion(p.group.quaternion.clone().invert()).toArray(),u.flux.value.toArray()];
     },pose);
     await settle();
+    if (frames) {
+      await page.evaluate(()=>NMS.resetPerformanceStats());
+      await page.waitForFunction(count=>NMS.stats().performanceFrames>=count,frames,{timeout:120000});
+      const stats = await page.evaluate(()=>{
+        const {performanceFrames,averageFps,medianFrameMs,p95FrameMs,dpr,adaptiveStage}=NMS.stats();
+        const gate = NMS._internals.universe.system.homePort.services.gates[0];
+        return {performanceFrames,averageFps,medianFrameMs,p95FrameMs,dpr,adaptiveStage,triangles:gate.geometry.index.count/3};
+      });
+      console.log('BENCH',reference || 'current',id,JSON.stringify(stats));
+      if (stats.adaptiveStage!==0) throw new Error('Adaptive quality changed');
+      continue;
+    }
     await page.screenshot({path:`${out}/${id}.png`,timeout:20000});
     if (navigation) {
       const marker=await page.evaluate(()=>{
