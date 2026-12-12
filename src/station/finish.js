@@ -81,7 +81,18 @@ const shading = /* glsl */`
   float apron = max(0.0,-coat.w-22.0);
   if(coat.w < -21.5) {
     glow = albedo * vec3(1.0,0.83,0.65) * apron;
-    albedo = mix(albedo,vec3(.31,.33,.32),burnish*.34)*wear;
+    float toolMarks = 1.0-smoothstep(28.0,215.0,length(eye));
+    float abrasion = toolMarks*(.31*(polish.r-.5)+.28*(scuff.r-.5)+.17*(streaks.r-.5));
+    albedo = mix(albedo,vec3(.31,.33,.32),burnish*.34)*wear*(1.0+abrasion);
+    gloss *= 1.0+toolMarks*(.57*polish.r-.37*scuff.g);
+    glow *= 1.0+abrasion;
+    // Reflected strip lighting on the recessed service gallery. Fall
+    // off across the jamb depth rather than washing the outside wall.
+    float jamb = smoothstep(44.0,46.0,abs(localPos.x))*(1.0-smoothstep(49.0,51.0,abs(localPos.x)))
+      *smoothstep(3.0,6.0,localPos.z)*(1.0-smoothstep(23.0,26.0,localPos.z));
+    float walkway = exp(-abs(localPos.y-1.6)*.53);
+    vec3 rackNormal = (toHall*vec4(plane,0.0)).xyz;
+    glow += albedo*vec3(.69,.82,.96)*jamb*(.15+.81*walkway+.29*max(0.0,rackNormal.y));
   } else if (emitter>0.5) {
     if (emitter>9.0) {
       emitter = 0.14+9.0*pow(max(0.0,cos(phase)),44.0);
@@ -186,6 +197,18 @@ const shading = /* glsl */`
     vec3 delta = vec3(lampX,localPos.y,-2.83-localPos.z);
     float pool = warning/(1.0+dot(delta,delta)*2.8);
     radiance = coat.rgb*(wash*1.95+vec3(.042)+vec3(3.0,.76,.08)*pool)*joint*wear;
+    // The form of a ram or turned bearing should read in the bay even
+    // when the sun is behind it. Resolve the deck and ceiling in its bevel.
+    vec3 lockNormal = (toHall*vec4(plane,0.0)).xyz;
+    vec3 lockRay = (toHall*vec4(mirror,0.0)).xyz;
+    float grazing = smoothstep(.16,.92,lockRay.y);
+    float overhead = smoothstep(.4,.99,lockRay.y);
+    float reflectedDeck = smoothstep(.49,.98,-lockRay.y);
+    float satinWear = .31*(polish.r-.5)+.27*(scuff.r-.5)+.17*(streaks.r-.5);
+    float steel = smoothstep(.035,.31,coat.g);
+    radiance *= (.86+.48*max(0.0,lockNormal.y)+.22*abs(lockNormal.x))*(1.0+satinWear);
+    radiance += vec3(.15,.193,.236)*(grazing*.33+overhead*.78+reflectedDeck*.41)
+      *(.15+steel)*(.31+gloss+fresnel)*joint;
     radiance += vec3(.08,.14,.18)*lamp*burnish*sheen;
   }
   // Baked area lights and a physical aperture: project each receiver onto
