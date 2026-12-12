@@ -263,6 +263,15 @@ fn behindSurface(uv: vec2f) -> bool {
   return true;
 }
 
+// Elevation of the star relative to the depressed horizon of the
+// sample. As the planet turns, high ice and turrets keep catching light
+// after the lower deck has entered shadow.
+fn grazingLight(radius: f32, solarCosine: f32) -> f32 {
+  let horizonDip = sqrt(max(0.0, (radius - U.uGroundR) * (radius + U.uGroundR))) / radius;
+  return smoothstep(0.0, 0.075, solarCosine + horizonDip)
+    * (1.0 - smoothstep(0.06, 0.39, solarCosine));
+}
+
 fn diffuseThrough(tau: f32) -> f32 {
   return (1.0 - exp(-tau)) / (1.0 + 0.1125 * tau);
 }
@@ -399,20 +408,24 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
       let warpB = textureSampleLevel(uNoise, sNoise, qRot2 / 58000.0 + 0.31, warpLod + 0.4).r;
       let warpVec = zonal * ((warpA - 0.5) * 0.44) + merid * ((warpB - 0.5) * 0.16);
 
-      // Stretch the ice field along the wind in planet space. Warp the
-      // fine strands independently so they gather and fray in patches.
-      let filament = q * vec3f(0.52, 1.72, 0.52) / 34000.0;
-      let baseF = cloudRotate1(filament + vec3f(0.0, warpA * 0.42 + warpB * 0.22, 0.0));
-      let fibreLod = log2(max(cirrusFootprint * 48.0 / 34000.0, 1.0));
-      let f0 = textureSampleLevel(uNoise, sNoise, baseF, fibreLod).g;
-      let f1 = textureSampleLevel(uNoise, sNoise, baseF * 2.43 + warpVec.yzx * 0.7, fibreLod + 1.2).g;
-      let f2 = textureSampleLevel(uNoise, sNoise, qRot2 / 27000.0 + warpVec, fibreLod).r;
-      let f3 = textureSampleLevel(uDetailNoise, sDetailNoise, baseF * 4.17 + f2 * 0.21, fibreLod + 1.9).a;
-      var fibre = f0 * 0.27 + f1 * 0.23 + f2 * 0.30 + f3 * 0.20;
-      // Smoothly attenuate resolved fine streaks at orbital distances without muddy haze bias
+      // Map ice crystals along curved streamlines. A slowly varying
+      // crosswind displaces the whole fan before it separates into fibres.
+      let gust = textureSampleLevel(uNoise, sNoise, qRot2 / 49000.0 + warpVec * 0.42, warpLod + 0.9).rg;
+      let bend = (warpA - 0.5) * 0.33 + (warpB - 0.5) * 0.14 + (gust.r - 0.5) * 0.062;
+      let flow = vec3f(q.x, q.y - 0.18 * q.z, q.z);
+      let bundleWidth = 21500.0;
+      let sheet = flow / vec3f(77000.0, bundleWidth, 77000.0) + vec3f(0.0, bend, 0.0);
+      let bundle = cloudRotate1(sheet);
+      let fibreLod = log2(max(cirrusFootprint * (35.0 / bundleWidth), 1.0));
+      let f0 = textureSampleLevel(uNoise, sNoise, bundle, fibreLod).g;
+      let comb = cloudRotate2(sheet * vec3f(2.28, 6.7, 2.28) + vec3f(0.0, f0 * 0.25, 0.0));
+      let f1 = textureSampleLevel(uNoise, sNoise, comb, fibreLod + 2.1).g;
+      let fineUv = comb * 3.81 + f1 * 0.31 + qRot / 7800.0;
+      let fineIce = textureSampleLevel(uDetailNoise, sDetailNoise, fineUv, fibreLod + 3.48).g;
       let farVeil = smoothstep(75000.0, 260000.0, cirrusT);
-      fibre = mix(fibre, 0.54, farVeil * mix(0.45, 0.10, gOverhead));
-      let cirrusWisps = smoothstep(0.50, 0.86, fibre) * mix(0.26, 0.14, farVeil);
+      let tuft = smoothstep(0.34, 0.70, gust.g * 0.53 + f0 * 0.29 + warpB * 0.18);
+      let fibre = sat(0.16 * f0 + 0.35 * f1 + 0.49 * fineIce);
+      let cirrusWisps = tuft * smoothstep(0.29, 0.78, fibre) * mix(0.20, 0.04, farVeil);
 
       // Localized mackerel altocumulus fields (soft pearl wavelets in distinct patches, keeping upper blue sky serene)
       let cellCluster = smoothstep(0.52, 0.80, textureSampleLevel(uNoise, sNoise, qRot / 56000.0 + 0.19, 0.0).r);
@@ -437,16 +450,21 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
       let plume = smoothstep(0.32, 0.79, ridge * 0.43 + broad.y * 0.39 + warpB * 0.18);
       let ice = (0.075 + 0.64 * plume) * wHi.highCov * smoothstep(0.015, 0.54, patches);
       let haze = mix(0.18, 1.0, smoothstep(0.085, 0.66, cirrusT / U.uShellBase));
-      let strands = mix(0.47, 1.12, smoothstep(0.27, 0.69, fibre));
+      let strands = mix(0.18, 0.82, tuft * smoothstep(0.18, 0.74, fibre));
       // Retain broad wind-sheared filaments as the fine fibres disappear.
       // Ice potential is not itself an opaque cover over the whole front.
       let outflow = smoothstep(0.43, 0.79, 0.48 * broad.y + 0.32 * ridge + 0.20 * warpB);
-      let shield = mix(haze * mix(strands, 1.0, farVeil), min(haze, 0.30) * outflow * strands, gOverhead);
+      let shield = mix(haze * mix(strands, 0.54, farVeil),
+        min(haze, 0.30) * outflow * mix(strands, 0.68, farVeil * 0.62), gOverhead);
       let a = max(localWisps * patches, ice * shield) * horizonFade;
       let cellThick = cellRegion * puff * smoothstep(0.64, 0.92, cell);
 
-      cirrusA = 1.0 - pow(1.0 - sat(a), 1.0 / max(slant, 0.32));
+      // Ease thin trails to zero before the cheap empty-ray return.
+      // A hard opacity cutoff leaves a contour in forward scattering.
+      let alpha = 1.0 - pow(1.0 - sat(a), 1.0 / max(slant, 0.32));
+      cirrusA = alpha * smoothstep(0.002, 0.017, alpha);
       let sunMuC = dot(p / length(p), sunDirection);
+      let grazingIce = grazingLight(cirrusRadius, sunMuC);
       var day = smoothstep(-0.12, 0.14, sunMuC);
       let ecl = select(1.0, eclipseVisibility(p, sunDirection), eclipsing);
       day *= mix(0.2, 1.0, ecl);
@@ -457,11 +475,13 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
       let moonCirrus = U.uMoonColor * (U.uMoonEnergy * 0.55 + U.uNightSkyEnergy * 0.18)
         * (mix(hgPhase(muMoonC, 0.65), 0.12, 0.58) * 1.85 + 0.16) * nightC * orbitFadeC;
       let phaseC = mix(hgPhase(mu, 0.76), 0.0796, 0.46);
-      var cirrusSun = irradiance * sunAt(p, sunDirection) * ecl * phaseC;
+      let iceFalloff = 0.72 - 0.49 * tuft;
+      var cirrusSun = irradiance * sunAt(p, sunDirection) * ecl * phaseC * (1.0 - grazingIce * iceFalloff);
       if (U.uSunEnergy1 > 0.001) {
         let ecl1 = select(1.0, eclipseVisibility(p, sunDirection1), eclipsing);
         let phaseC1 = mix(hgPhase(mu1, 0.76), 0.0796, 0.46);
-        cirrusSun += irradiance1 * sunAt(p, sunDirection1) * ecl1 * phaseC1;
+        let grazingIce1 = grazingLight(cirrusRadius, dot(p / cirrusRadius, sunDirection1));
+        cirrusSun += irradiance1 * sunAt(p, sunDirection1) * ecl1 * phaseC1 * (1.0 - grazingIce1 * iceFalloff);
       }
       cirrusL = (cirrusSun * U.uScatterGain * 0.86
         + irradiance * vec3f(0.044, 0.064, 0.102) * day
@@ -596,16 +616,22 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
 
         let ecl = select(1.0, eclipseVisibility(p, sunDirection), eclipsing);
         let sunTrans = sunAt(p, sunDirection);
-        var sun = irradiance * sunTrans * (scatter * powder * ecl);
+        let sunMuP = dot(p / rp, sunDirection);
+        let relH = sat(h / max(crown, 0.22));
+        let grazing = grazingLight(rp, sunMuP);
+        let highSunlit = smoothstep(0.015, 0.29, h) * smoothstep(0.10, 0.73, relH);
+        let silver = highSunlit * mix(attenuation.y, attenuation.z, 0.36) * (1.0 - 0.34 * hollow);
+        let profileLight = (0.84 + 2.71 * silver) * (0.82 + 0.18 * smoothstep(0.02, 0.31, d));
+        var sun = irradiance * sunTrans * (scatter * powder * ecl)
+          * mix(1.0, profileLight, grazing);
         if (U.uSunEnergy1 > 0.001) {
           let scatter1 = dot(attenuation, secondary.first) + tail * secondary.tail + skin + diffuse;
           let ecl1 = select(1.0, eclipseVisibility(p, sunDirection1), eclipsing);
-          sun += irradiance1 * sunAt(p, sunDirection1) * (scatter1 * powder * ecl1);
+          sun += irradiance1 * sunAt(p, sunDirection1) * (scatter1 * powder * ecl1)
+            * mix(1.0, profileLight, grazingLight(rp, dot(p / rp, sunDirection1)));
         }
 
-        let sunMuP = dot(p / rp, sunDirection);
         let nightW = 1.0 - smoothstep(-0.14, 0.08, sunMuP);
-        let relH = sat(h / max(crown, 0.22));
         let groundPoint = p / rp * (U.uGroundR + 50.0);
         let groundLight = U.uGroundAlbedo * (sunAt(groundPoint, sunDirection)
           * (max(sunMuP, 0.0) * (1.0 - 0.72 * cov)) + skyLight(0.0, sunMuP));
@@ -635,9 +661,18 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
         // and reserve the brightest direct light for exposed turrets.
         let exposure = smoothstep(0.30, 0.91, relH) * attenuation.y * attenuation.y;
         let prominence = smoothstep(0.10, 0.48, crown);
-        let skyView = (0.62 + 0.74 * exposure) * (0.77 + 0.23 * prominence);
-        sun *= mix(1.0, skyView, gOverhead);
-        ambient *= mix(vec3f(1.0), vec3f(0.73, 0.81, 0.94), gOverhead);
+        let skyView = (0.55 + 1.03 * exposure) * (0.76 + 0.24 * prominence);
+        // Between the close billows and the orbital view the march
+        // still resolves broad saddles. Light the exposed crests but
+        // retain the sky colour in the deeper cloud between them.
+        let above = smoothstep(0.05, 0.50, -dot(rd, p / rp));
+        let deckLight = above * (1.0 - gOverhead) * smoothstep(0.04, 0.40, relH);
+        let cap = smoothstep(0.34, 0.86, relH) * attenuation.x;
+        let basin = (0.35 + 0.65 * hollow) * (1.0 - cap);
+        sun *= mix(1.0, skyView, gOverhead) * (1.0 + deckLight * (0.23 * cap - 0.80 * basin));
+        ambient *= mix(vec3f(1.0), vec3f(0.73, 0.81, 0.94), gOverhead)
+          * (vec3f(1.0) - deckLight * basin * vec3f(0.44, 0.30, 0.11));
+        ambient += irradiance * vec3f(0.002, 0.006, 0.016) * grazing * ecl * (0.4 + 0.6 * relH);
 
         if (nightW > 0.001 && (U.uMoonEnergy > 0.0001 || U.uNightSkyEnergy > 0.0001)) {
           let nearNightVis = mix(0.06, 1.0, 1.0 - smoothstep(42000.0, 185000.0, ts));
@@ -670,14 +705,19 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
       t += dt;
     }
   }
-  if (weight < 1e-4 && cirrusA < 0.004) { return out; }
+  if (weight < 1e-4 && cirrusA < 0.0001) { return out; }
 
   // Merge the cirrus sheet in ray order.
   var cirrusWeight: f32 = 0.0;
-  if (cirrusA >= 0.004) {
+  if (cirrusA >= 0.0001) {
     cirrusWeight = cirrusA * select(T, 1.0, cirrusFront);
-    if (cirrusFront) { L = cirrusL * cirrusA + L * (1.0 - cirrusA); }
-    else { L += T * cirrusL * cirrusA; }
+    if (cirrusFront) {
+      // The ice occludes both the radiance and the depth contribution
+      // of the deck behind it. Reproject with the same visible weights.
+      L = cirrusL * cirrusA + L * (1.0 - cirrusA);
+      weight *= 1.0 - cirrusA;
+      weighted *= 1.0 - cirrusA;
+    } else { L += T * cirrusL * cirrusA; }
     T *= 1.0 - cirrusA;
     tFront = select(min(tFront, cirrusT), cirrusT, tFront < 0.0);
     tBack = max(tBack, cirrusT);
