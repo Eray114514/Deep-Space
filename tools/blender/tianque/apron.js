@@ -2,6 +2,7 @@
 // Large structure is built from the rear flange through an open, tapered
 // service trench, then folded back inside to meet the closed pressure door.
 import { P } from './fabrication.js';
+import { serviceWall, leafMechanisms, galleryFitout } from './lock-equipment.js';
 
 const both = [-1,1];
 const bronze = [.253,.119,.047,0];
@@ -139,11 +140,16 @@ function forebody(f,xl) {
 // the keeper on its own leaf before either pressure plate can move.
 export function latch(f) {
   const s=f.name.startsWith('LeafLockL') ? -1 : 1;
+  f.formedCorners=0;
   for (const y of [s*6,s*14]) {
-    f.box(s*1.35,y,-2.72,9.3,1.04,.63,P.alloy,.24);
-    f.box(s*1.35,y,-3.04,8.94,.69,.15,bronze,.14);
-    f.box(-s*1.28,y,-3.13,3.54,.33,.06,P.amber,.09);
-    f.box(s*3.1,y,-3.13,3.71,.19,.065,seal);
+    // Two polished rams pass through the split glands. A toothed
+    // bronze rack on the moving yoke indicates the remaining stroke.
+    for (const t of both) {
+      f.beam([-s*3.23,y+t*.29,-2.8],[s*6,y+t*.29,-2.8],.37,P.pearl,.37,24);
+      f.beam([-s*3.22,y+t*.29,-2.8],[-s*2.88,y+t*.29,-2.8],.47,bronze,.47,24);
+    }
+    f.box(s*1.38,y,-2.89,9.12,.19,.28,P.steel,.05);
+    for (let j=0;j<37;j++) f.box(s*(j*.24-2.94),y,-3.04,.14,.15,.07,bronze);
   }
   workLights(f,1);
 }
@@ -153,18 +159,14 @@ function lockFrame(f,s) {
   // all the way to the outer reveal, even when the shutters are parked.
   for (const t of both) {
     const y=t*12.7;
-    f.box(s*49.24,y,14.2,2.44,4.6,20.6,P.steel,.53);
+    f.box(s*49.3,y,14.2,2.52,4.4,20.8,P.steel,.53);
     for (const j of both) {
       f.box(s*48,y+j*1.67,14.1,.74,.39,20,P.alloy,.1);
       f.box(s*47.58,y+j*1.67,14.1,.13,.16,19.65,bronze);
     }
-    for (let i=0;i<5;i++) {
-      const z=6.4+3.82*i;
-      f.box(s*47.9,y,z,.58,2.46,3.31,seal,.18);
-      f.beam([s*48,y,z],[s*47.19,y,z],1.9,P.slate,1.9,16);
-      f.beam([s*47.2,y,z],[s*47.02,y,z],1.36,P.alloy,1.36,16);
-      f.beam([s*47.03,y,z],[s*46.93,y,z],.81,deck,.81,12);
-      f.box(s*47.58,y-t*1.68,z,.18,.2,1.93,P.ice);
+    for (const z of [7,14.2,21.4]) {
+      f.box(s*47.94,y,z,.58,2.7,4.5,seal,.18);
+      f.box(s*47.77,y,z,.51,2.54,4.11,oxidised,.32);
     }
     f.box(s*21,t*22.4,6.6,42,.96,2.4,P.slate,.23);
     f.box(s*21,t*21.85,6.6,42,.16,.49,bronze);
@@ -172,34 +174,32 @@ function lockFrame(f,s) {
       f.box(s*(3+6*i),t*21.74,6.6,3.4,.13,.19,P.ice);
     }
   }
+  // One pressure housing with two deep service recesses either side
+  // of a crew-level access walk. The dark return seals the pocket.
+  f.box(s*49.5,0,14.33,2.94,22,21,deck,.35);
   for (const t of both) {
-    f.box(s*49.08,0,14.33,1.98,15.7,20.8,deck,.5);
-    f.box(s*48.02,0,14.33,.44,13.63,19.8,P.steel,.21);
-    f.box(s*47.76,t*6.37,14.33,.19,.24,19,P.alloy);
-    for (let j=0;j<4;j++) {
-      const z=7.1+j*4.77;
-      f.box(s*47.78,t*3.16,z,.36,5.51,4.27,P.slate,.32);
-      f.box(s*47.52,t*3.16,z,.26,4.62,.35,P.alloy,.06);
-      f.box(s*47.34,t*3.16,z,.13,3.68,.22,j===0 ? P.gold : P.ice);
-    }
+    f.box(s*48.05,t*6.1,14.33,.36,7.53,20.47,seal);
+    f.box(s*47.88,t*9.85,14.33,.67,.72,20.7,oxidised,.12);
+    f.box(s*47.9,t*2.37,14.33,.8,.42,20.7,P.slate);
   }
+  f.box(s*48.07,0,14.33,1.04,4.1,20.6,P.steel);
 }
 
 function pressureTruss(f,s,t) {
   for (const u of [6,14]) {
     const y=t*u;
     const x=s*(s===t ? 5 : 2.56);
-    f.box(x,y,-1.86,3.18,2.75,1.19,P.slate,.46);
+    f.box(x,y,-1.81,2.52,2.12,1.1,P.slate,.36);
     for (const q of both) {
-      f.box(x,y+q*.93,-2.88,2.55,.65,1.27,P.steel,.12);
-      f.box(x,y+q*.93,-3.51,1.94,.19,.14,P.alloy);
+      f.box(x,y+q*.81,-2.87,1.87,.5,1.34,P.steel,.13);
+      f.box(x,y+q*.81,-3.51,1.55,.23,.09,oxidised);
     }
-    f.box(x,y,-3.45,1.78,1.83,.41,deck,.29);
-    f.box(x,y,-3.69,1.29,.17,.1,P.gold);
+    f.box(x,y,-3.32,1.21,1.59,.38,deck,.22);
     if (s===t) {
-      f.box(s*9.3,y,-2.38,6.18,2.05,2.18,deck,.39);
-      f.box(s*9.3,y,-3.5,5.07,1.32,.19,P.slate,.23);
-      for (let j=0;j<6;j++) f.box(s*(7.5+.64*j),y,-3.61,.3,.92,.16,seal);
+      f.box(s*9.37,y,-1.89,6.42,1.89,1.26,deck,.32);
+      for (const q of both) {
+        f.beam([s*6.16,y+q*.29,-2.8],[s*11.74,y+q*.29,-2.8],.58,P.steel,.58,24);
+      }
     }
   }
   for (const q of both) {
@@ -213,7 +213,7 @@ function pressureTruss(f,s,t) {
   }
   f.box(s*34,t*10.42,-1.98,4.6,4.4,1.53,deck,.72);
   for (const [z,w,mat] of [[-2.81,3.21,P.alloy],[-3,2.63,P.steel],[-3.18,1.47,bronze]]) {
-    f.beam([s*34,t*10.42,z+.17],[s*34,t*10.42,z-.06],w,mat,w,16);
+    f.beam([s*34,t*10.42,z+.17],[s*34,t*10.42,z-.06],w,mat,w,40);
   }
 }
 
@@ -979,6 +979,13 @@ function build(f,xl) {
     controlDeck(f,r);
     sill(f,r,xl);
   }
+  if (f.detail && !xl) {
+    f.formedCorners=f.pos.length/3;
+    for (const s of both) {
+      serviceWall(f,s);
+      galleryFitout(f,s);
+    }
+  }
   workLights(f,r);
 }
 
@@ -988,6 +995,8 @@ export function apron(f) {
 
 export function leaf(f) {
   shutter(f,false);
+  f.formedCorners=f.pos.length/3;
+  leafMechanisms(f,f.name.startsWith('LeafL') ? -1 : 1);
   workLights(f,1);
 }
 

@@ -135,6 +135,23 @@ def assemble(name,draw,collection):
         obj.modifiers.new('Sheet normals','WEIGHTED_NORMAL').keep_sharp=True
     elif name.endswith('_Shell') or gate:
         bevel=obj.modifiers.new('Formed edges','BEVEL')
+        if gate and draw is None:
+            formed=int((out/(name+'.formed')).read_text())
+            if formed<len(xyz):
+                # Keep the 45 mm skin radius off the instrument-scale parts.
+                # A vertex group alone would also bevel every longitudinal
+                # edge on round pipes. Restrict bevels to sharp folds.
+                active=np.zeros(len(me.vertices),bool)
+                active[remap[:formed]]=True
+                me.set_sharp_from_angle(angle=.78)
+                sharp=me.attributes.get('sharp_edge')
+                ends=read_array(me.edges,'vertices',2,'i')
+                mask=active[ends].all(axis=1)
+                if sharp:
+                    mask &= read_array(sharp.data,'value',1,bool)
+                weights=me.attributes.new('bevel_weight_edge','FLOAT','EDGE')
+                weights.data.foreach_set('value',mask.astype('f'))
+                bevel.limit_method='WEIGHT'
         bevel.width=(.045 if name.endswith('_Trim') else .24) if gate else 4.2
         bevel.segments=2 if gate else 1
         bevel.angle_limit=.78

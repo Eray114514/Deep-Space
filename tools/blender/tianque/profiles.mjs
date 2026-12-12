@@ -14,6 +14,8 @@ for (const [name,build] of Object.entries({Spindle:spindle,A01:apron,B01:heavyAp
     const id=name+(detail ? '_Trim' : '_Shell');
     const f=new Fabricator(id,detail);
     build(f);
+    // Small fasteners and drawn tubing have their final profiles already.
+    writeFileSync(dir+'/'+id+'.formed',String(f.formedCorners ?? f.pos.length/3));
     const attrs = new Float32Array(f.pos.length/3*9);
     for (let i=0;i<attrs.length/9;i++) {
       attrs.set(f.pos.slice(i*3,i*3+3),i*9);

@@ -5,6 +5,13 @@ import { startServer } from './server.js';
 import { launchTestBrowser, openTestGame } from './test-renderer.js';
 
 const views = {
+  latch: [[-5,6.6,-14],[3,6,0],0,1.5,false,'A01'],
+  innerGate: [[7,6,-65],[0,2,0],0,1.5,false,'A01'],
+  jamb: [[24,3,-4],[48,4,14],0,1.5,false,'A01',1],
+  carrier: [[38,10,7],[48,12.4,13],0,1.5,false,'A01',1],
+  passage: [[0,3,-47],[0,2,0],0,1.5,false,'A01',1],
+  airside: [[-16,9,38],[-7,5,0],0,.25,false,'A01'],
+  header: [[115,176,-41],[176,166,-120],0,.25,false,'A01'],
   liftDrum: [[-3370,1010,41402],[-3134,961,41652],.022,-3.9],
   grazing: [[-3660,1001,41555],[-3180,944,41598],-.065,-3.9],
   liftSeal: [[-3260,986,41527],[-3210,932,41597],-.12,-3.9],
