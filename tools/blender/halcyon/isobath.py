@@ -66,6 +66,7 @@ tile = mat('hot-ceramic', '282727', 0.72, 0.05)
 ti = mat('blasted-titanium', '85817C', 0.36, 0.74)
 alloy = mat('machined-nickel', 'ACA9A2', 0.31, 0.66)
 gunmetal = mat('heat-shield', '53565A', 0.48, 0.48)
+cooler = mat('spine-cooler', '52595C', 0.47, 0.46)
 bronze = mat('thermal-bronze', '936847', 0.46, 0.61)
 ablator = mat('entry-ablator', '343536', 0.61, 0.16)
 boarding = mat('boarding-strip', 'FFE0B6', 0.4, emit=1)
@@ -693,15 +694,18 @@ for s in [-1, 1]:
         patch('Drive identification',10.91,16.46,u0,u1,m,.22,.036)
     for y, h, m in [(12.97,.10,ink),(13.20,.42,ochre)]:
         patch('Spar marking',y,y+h,1.12,1.74,m,.030,.082)
-    # Two fields of etched chevrons lie inside the outline of the spine.
+    # One continuous corrugated sheet per cassette. Project the vane banks
+    # with a filtered profile in the material. The old 22 mm chrome rods
+    # along each lip aliased against the dark gaps at chase distance.
     for start in (9.08, 11.31):
         patch('Survey cooler',start-.04,start+1.98,.026,.434,seal,.14,.059)
-        for i in range(10):
-            y = start + i * 0.177
-            q = [spine_point(y + dy, t, z)
-                 for dy, t, z in [(0, .068,.077), (.19,.81,.077), (.29,.81,.118), (.10,.068,.118)]]
-            mesh('Lapped spine vent', q, [(0,1,2,3) if s > 0 else (3,2,1,0)], gunmetal)
-            line('Exposed cooler edge', q[2:], .011, ti)
+        grid = [(u, row / 14) for row in range(15) for u in (0, 1)]
+        vs = [spine_point(start + v*1.77 + u*.19, .068 + u*.742, .090) for u,v in grid]
+        quads = [(k,k+1,k+3,k+2) for k in range(0,28,2)]
+        face = mesh('Lapped spine cooler', vs, quads if s > 0 else [q[::-1] for q in quads], cooler, smooth=True)
+        metric = face.data.uv_layers.new(name='Metric')
+        for loop in face.data.loops:
+            metric.data[loop.index].uv = grid[loop.vertex_index]
     if s > 0:
         lens = spine_point(6.62, 0, 0.054)
         rod('Survey sensor bezel', lens, lens + Vector((0,0,0.025)), 0.37, ti, 64)

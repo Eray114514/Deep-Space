@@ -1,7 +1,7 @@
 // HALCYON GLB material library. The authored finish chunks are evaluated at
 // the same stages as their ShaderLib.physical counterparts in ship/surfaces.js.
 import * as THREE from 'three/webgpu';
-import { shipAmbient, shipEngine } from '../../../halcyon/ship/surfaces.js';
+import { finishTexture, shipAmbient, shipEngine } from '../../../halcyon/ship/surfaces.js';
 import { PROBE_ZONES, probeFrame } from '../../../halcyon/gfx/probe-parallax.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { TANGENT_FRAME_WGSL } from '../standard-wgsl.js';
@@ -77,6 +77,8 @@ ${normalMap ? `@group(2) @binding(7) var embossed: texture_2d<f32>;
 ${TANGENT_FRAME_WGSL}` : ''}
 ${glass ? `@group(2) @binding(9) var cockpitPano: texture_2d<f32>;
 @group(2) @binding(10) var cockpitPanoSampler: sampler;` : ''}
+${spec?.contact ? `@group(2) @binding(11) var finishTex: texture_2d<f32>;
+@group(2) @binding(12) var finishSampler: sampler;` : ''}
 ${ENVMAP_CUBE_UV_WGSL}
 ${probe}
 ${spec ? SHIP_FUNCTIONS : ''}
@@ -137,6 +139,7 @@ fn clearcoatDirect(light: IncidentLight, view: vec3f, n: vec3f, rough: f32) -> v
   var shipGroove: f32;
   var shipBreakup: f32;
   var shipChip: f32;
+  var finishRough = 0.0;
   ${chunks.color_fragment || ''}
   var roughnessFactor = U.roughness;
   var metalnessFactor = U.metalness;
@@ -251,6 +254,7 @@ export function portShipSurface(material, spec = null, lamp = null, glass = fals
       normalScale: { get value() { return material.normalScale; } },
       normalMap: { get value() { return material.normalMap; } },
       ...shipAmbient, ...shipEngine, ...probeFrame, ...envUniforms,
+      ...(spec?.contact ? { finishGrain: { value: finishTexture() } } : {}),
       envMapRotation: { get value() { return (box() ? probeUniforms : envUniforms).envMapRotation.value; } },
       diffuse: { get value() { return material.color; } },
       opacity: { get value() { return material.opacity; } },
@@ -288,6 +292,7 @@ export function portShipSurface(material, spec = null, lamp = null, glass = fals
       { binding: 5, uniform: 'emissiveMap', sampler: { binding: 6 } },
       ...(material.normalMap ? [{ binding: 7, uniform: 'normalMap', sampler: { binding: 8 } }] : []),
       ...(glass ? [{ binding: 9, uniform: 'cockpitPano', sampler: { binding: 10 } }] : []),
+      ...(spec?.contact ? [{ binding: 11, uniform: 'finishGrain', sampler: { binding: 12 } }] : []),
     ],
     phase: glass ? 'transparent' : 'opaque',
     get state() {

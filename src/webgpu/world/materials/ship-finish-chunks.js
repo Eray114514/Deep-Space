@@ -1,4 +1,5 @@
 // Procedural patches from HALCYON surfaces.js in WebGL shader-chunk order.
+import { finishDetail } from '../../../halcyon/ship/finish-detail.js';
 const num = (x) => Number(x).toFixed(4);
 const reliefs = {
   peel:     { span: 0.018, height: '(shipNoise(P * 145.0) * 0.65 + shipNoise(P * 320.0) * 0.35) * 0.00024' },
@@ -191,6 +192,7 @@ export function shipFinish(spec) {
       c *= mix(0.45, 1.0, seam) * (0.78 + 0.44 * tone);
       shipBreakup = mix(shipBreakup, tone, 0.6);
     }` : ''}
+    ${finishDetail(spec, true)}
     /* burnished chamfer wear: proud edges expose bright machined alloy */
     var chipNoise = 0.50 * shipNoise(vShipPos * 62.0)
       + 0.32 * shipNoise(vShipPos * 165.0)
@@ -218,7 +220,7 @@ export function shipFinish(spec) {
     var rFade = 1.0 - smoothstep(0.012, 0.065, shipFootprint);
     microRough = (${relief.roughGrain}) * rFade;` : ''}
     ${relief?.smudge ? `{ var P = vShipPos; microRough += ${relief.smudge}; }` : ''}
-    roughnessFactor = clamp(roughnessFactor + (vShipPaint.r - 0.5) * ${num(spec.rough)}
+    roughnessFactor = clamp(roughnessFactor + finishRough + (vShipPaint.r - 0.5) * ${num(spec.rough)}
       + (shipBreakup - 0.5) * ${num(spec.noise * 2)} + microRough + shipGroove * 0.30
       + shipPanelSeam * 0.24 + shipPanelTone * 0.09 + vShipPaint.b * 0.22, 0.055, 0.96);
     roughnessFactor = mix(roughnessFactor, 0.24, shipChip * ${num(spec.bareMetal || 0)});
@@ -230,7 +232,7 @@ export function shipFinish(spec) {
   var facet = cross(shipDx(vViewPosition), -dpdyCoarse(vViewPosition));
   normal = normalize(mix(normal, facet * inverseSqrt(max(dot(facet, facet), 1e-20)), shipGroove));
   nonPerturbedNormal = normal;` : '',
-    normal_fragment_maps: (relief || panels) ? `
+    normal_fragment_maps: (relief || panels || spec.contact || spec.cooler) ? `
   {
     var an = abs(vShipNrm);
     var p = select(select(vShipPos.xy, vShipPos.xz, an.y > an.z), vShipPos.zy, an.x > an.y && an.x > an.z);
@@ -264,7 +266,7 @@ export function shipFinish(spec) {
     material.specularF90 = 0.08;
     material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
     clearcoatRoughness += 0.09 * (vShipPaint.r - 0.5) + 0.045 * shipPanelTone
-      + 0.28 * shipChip + ${reliefKey === 'airframe' ? '0.16' : '0.08'} * (shipBreakup - 0.5);` : ''}
+      + 0.28 * shipChip + 0.55 * finishRough + ${reliefKey === 'airframe' ? '0.16' : '0.08'} * (shipBreakup - 0.5);` : ''}
     if (U.clearcoat > 0.0) {
       clearcoatRoughness = sqrt(clamp(clearcoatRoughness * clearcoatRoughness + specAA2 * 0.85, 0.002, 1.0));
     }

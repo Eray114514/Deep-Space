@@ -4,12 +4,9 @@ import { webgpuPort } from '../../../webgpu/registry.js';
 
 /* Canopy glazing seen from inside the ship.
  *
- * Clean glass is almost invisible. What makes it read as glass on film is
- * (1) a faint, physically weighted reflection of the live attitude display,
- * with the second-ply ghost of a laminated pane, and
- * (2) light catching the surface only where light really reaches the eye:
- * fine polishing scratches and dust specks that flare in a halo around the
- * sun when the pilot looks towards it, and stay invisible everywhere else.
+ * The laminated edge follows the actual gasket. The broad, out-of-focus
+ * reflection of the cabin is separate from the live instrument image.
+ * Fine polishing marks scatter light only close to the sun.
  *
  * Output is premultiplied: rgb = light the pane sends to the eye, alpha = the
  * fraction of the outside view it takes away (its reflectance).
@@ -24,6 +21,7 @@ export function makeCanopyGlass(probes) {
       uEye: { value: new THREE.Vector3() },
       uSun: { value: new THREE.Vector3(0.4, 0.7, 0.5) },
       uSunCol: { value: new THREE.Color(0) },
+      uSky: shipAmbient.uShipWinSky,
       uCockpitProbe: { value: probes?.cockpitPanorama ?? null },
       uCabinProbe: { value: probes?.cabinPanorama ?? null },
       uScreen: { value: null },
@@ -39,7 +37,9 @@ export function makeCanopyGlass(probes) {
       #include <logdepthbuf_pars_vertex>
       varying vec3 vPosition;
       varying vec3 vNormal;
+      varying float vSeal;
       void main() {
+        vSeal = uv.x;
         vPosition = position;
         vNormal = normal;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
@@ -48,11 +48,12 @@ export function makeCanopyGlass(probes) {
     fragmentShader: /* glsl */`
       #include <common>
       #include <logdepthbuf_pars_fragment>
-      uniform vec3 uEye, uSun, uSunCol, uCorner, uAcross, uDown;
+      uniform vec3 uEye, uSun, uSunCol, uCorner, uAcross, uDown, uSky;
       uniform float uCabinLight, uRoomGain, uSparkle;
       uniform sampler2D uCockpitProbe, uCabinProbe, uScreen;
       varying vec3 vPosition;
       varying vec3 vNormal;
+      varying float vSeal;
 
       float glassHash(vec2 p) {
         p = fract(p * vec2(443.897, 441.423));
@@ -70,7 +71,7 @@ export function makeCanopyGlass(probes) {
         vec2 suv = vec2(dot(off, uAcross) / max(dot(uAcross, uAcross), 1e-6),
                         dot(off, uDown) / max(dot(uDown, uDown), 1e-6));
         if (any(lessThan(suv, vec2(0.0))) || any(greaterThan(suv, vec2(1.0)))) return vec3(0.0);
-        vec2 soft = smoothstep(0.0, 0.02, suv) * smoothstep(1.0, 0.98, suv);
+        vec2 soft = smoothstep(0.0, 0.02, suv) * (1.0 - smoothstep(0.98, 1.0, suv));
         return texture2D(uScreen, suv).rgb * (soft.x * soft.y);
       }
 
@@ -110,7 +111,7 @@ export function makeCanopyGlass(probes) {
         vec3 normal = faceforward(normalize(vNormal), -view, normalize(vNormal));
         float NdotV = saturate(dot(normal, view));
         vec3 ray = reflect(-view, normal);
-        bool cockpit = vPosition.z < -5.0;
+        bool cockpit = vPosition.z < -4.8;
 
         // Two anti-reflection-coated air/glass faces of a laminated pane
         // (F0 ~1.2% each): faint head-on, strong only at grazing angles.
@@ -120,28 +121,38 @@ export function makeCanopyGlass(probes) {
         // Box-projected flight deck / cabin from the panorama baked with the
         // zone's own lamps (tools/blender/halcyon/probe.py).
         vec3 eye = cockpit ? vec3(0.0, 2.54, -7.42) : vec3(0.5, 1.52, 0.25);
-        vec3 lo = cockpit ? vec3(-3.2, 1.04, -11.7) : vec3(-4.2, 0.0, -3.4);
-        vec3 hi = cockpit ? vec3(3.2, 3.95, -4.8) : vec3(4.2, 3.1, 5.45);
+        vec3 lo = cockpit ? vec3(-3.65, 1.04, -14.1) : vec3(-4.2, 0.0, -3.4);
+        vec3 hi = cockpit ? vec3(3.65, 4.25, -4.8) : vec3(4.2, 3.1, 5.45);
         vec3 wall = mix(lo, hi, step(vec3(0.0), ray));
         vec3 distToWall = (wall - clamp(vPosition, lo + 0.001, hi - 0.001)) /
           (mix(vec3(-1.0), vec3(1.0), step(vec3(0.0), ray)) * max(abs(ray), vec3(0.0001)));
         float depth = min(distToWall.x, min(distToWall.y, distToWall.z));
         vec2 uv = equirectUv(normalize(vPosition + ray * depth - eye));
-        vec3 room = cockpit ? texture2D(uCockpitProbe, uv).rgb : texture2D(uCabinProbe, uv).rgb;
-        // Cabin ports keep the baked room, with a contrast curve so only lamps
-        // and lit trim survive. The flight-deck panes do not use it: box
-        // projecting a fixed panorama over a big raked windscreen reads as a
-        // pattern stuck to the glass, so there the pane shows only what is
-        // live - the attitude display below and the sun's scatter.
-        room = cockpit ? vec3(0.0) : pow(min(room, vec3(3.0)), vec3(1.6)) * (uRoomGain * uCabinLight);
-
-        vec3 reflected = room * reflectance;
+        vec3 room = cockpit ? textureLod(uCockpitProbe, uv, 3.6).rgb : texture2D(uCabinProbe, uv).rgb;
+        vec3 reflected;
         if (cockpit) {
+          float border = 1.0 - smoothstep(0.0, 0.21, vSeal);
+          float edge = 1.0 - smoothstep(0.002, 0.064, vSeal);
+          float rake = 1.0 - NdotV;
+          float energy = max(room.r, max(room.g, room.b));
+          // Keep the seat webbing and blank display cards in the same
+          // subdued range as the surrounding reflected console.
+          room = mix(room, vec3(dot(room, vec3(0.24, 0.68, 0.08))), 0.58);
+          room *= uCabinLight * uRoomGain / (1.0 + 3.8 * energy);
+          float fresnel = min(reflectance, 0.18);
+          reflected = room * vec3(0.82, 0.96, 1.0) * (0.032 + fresnel * 0.68 + border * 0.045);
+          vec3 fill = vec3(0.053, 0.076, 0.09) * uCabinLight + min(uSky, vec3(0.38)) * 0.24;
+          // A narrow return from the second ply, only along the gasket.
+          float line = 1.0 - smoothstep(0.0, 0.016 + fwidth(vSeal), abs(vSeal - 0.032));
+          reflected += fill * (0.009 + 0.021 * rake * rake + 0.026 * border + 0.057 * edge + 0.056 * line);
+          reflectance = fresnel + 0.016 + 0.085 * border + 0.25 * edge;
           // Live attitude display: the inner-face image plus the fainter ghost
           // from the outer ply, offset by the pane thickness.
           vec3 shift = -normal * 0.028 + (view - normal * NdotV) * 0.012;
-          reflected += screenAlong(vPosition, ray) * f * 1.6
-                     + screenAlong(vPosition + shift, ray) * f * 0.9;
+          reflected += (screenAlong(vPosition, ray) + screenAlong(vPosition + shift, ray) * 0.24)
+                     * min(f, 0.033) * 0.72;
+        } else {
+          reflected = pow(min(room, vec3(3.0)), vec3(1.6)) * (uRoomGain * uCabinLight * reflectance);
         }
 
         // Sunlight caught by the glass. Scattering from scratches and dust is
@@ -161,7 +172,7 @@ export function makeCanopyGlass(probes) {
                           + scratchLayer(p + 0.37, 0.16, 0.45, toSun, px)
                           + scratchLayer(vec2(p.y, -p.x) * 1.3 + 1.9, 0.12, 0.4, toSun, px) * 0.8;
           float dust = dustLayer(p, 0.035, 0.05, px) + dustLayer(p + 0.11, 0.015, 0.025, px) * 0.6;
-          reflected += uSunCol * (lobe * uSparkle) * (scratches * 1.4 + dust * 0.6 + 0.004);
+          reflected += uSunCol * (lobe * uSparkle) * (scratches * 0.72 + dust * 0.19 + 0.006);
         }
 
         gl_FragColor = vec4(reflected, reflectance);

@@ -15,8 +15,7 @@
 // - `textureSample(uScreen, ...)` inside `screenAlong` (early returns) and
 //   `if (cockpit)` carries `@diagnostic(off, derivative_uniformity)` on both
 //   `screenAlong` and `fs`.
-// - Reversed `smoothstep(1.0, 0.98, suv)` from the original GLSL is preserved
-//   as `smoothstep(vec2f(1.0), vec2f(0.98), suv)`.
+// - UV.x is the distance to the nearest gasket in metres.
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
@@ -30,6 +29,7 @@ const GLASS_LAYOUT = [
   ['uCorner', 'vec3f'],
   ['uAcross', 'vec3f'],
   ['uDown', 'vec3f'],
+  ['uSky', 'vec3f'],
 ];
 
 export const shipGlassWGSL = /* wgsl */`
@@ -49,15 +49,18 @@ struct VOut {
   @builtin(position) position: vec4f,
   @location(0) vPosition: vec3f,
   @location(1) vNormal: vec3f,
+  @location(2) vSeal: f32,
 }
 
 @vertex fn vs(
   @location(0) position: vec3f,
   @location(1) normal: vec3f,
+  @location(2) uv: vec2f,
 ) -> VOut {
   var out: VOut;
   out.vPosition = position;
   out.vNormal = normal;
+  out.vSeal = uv.x;
   out.position = frame.projectionMatrix * object.modelViewMatrix * vec4f(position, 1.0);
   return out;
 }
@@ -85,7 +88,7 @@ fn screenAlong(origin: vec3f, rayDir: vec3f) -> vec3f {
   let suv = vec2f(dot(off, U.uAcross) / max(dot(U.uAcross, U.uAcross), 1e-6),
                   dot(off, U.uDown) / max(dot(U.uDown, U.uDown), 1e-6));
   if (any(suv < vec2f(0.0)) || any(suv > vec2f(1.0))) { return vec3f(0.0); }
-  let soft = smoothstep(vec2f(0.0), vec2f(0.02), suv) * smoothstep(vec2f(1.0), vec2f(0.98), suv);
+  let soft = smoothstep(vec2f(0.0), vec2f(0.02), suv) * (1.0 - smoothstep(vec2f(0.98), vec2f(1.0), suv));
   return textureSample(uScreen, uScreenSampler, suv).rgb * (soft.x * soft.y);
 }
 
@@ -121,32 +124,42 @@ fn fs(in: VOut) -> @location(0) vec4f {
   let normal = faceForward(vn, -view, vn);
   let NdotV = saturate(dot(normal, view));
   let ray = reflect(-view, normal);
-  let cockpit = in.vPosition.z < -5.0;
+  let cockpit = in.vPosition.z < -4.8;
 
   let f = 0.012 + 0.988 * pow(1.0 - NdotV, 5.0);
-  let reflectance = 2.0 * f / (1.0 + f);
+  var reflectance = 2.0 * f / (1.0 + f);
 
   let eye = select(vec3f(0.5, 1.52, 0.25), vec3f(0.0, 2.54, -7.42), cockpit);
-  let lo = select(vec3f(-4.2, 0.0, -3.4), vec3f(-3.2, 1.04, -11.7), cockpit);
-  let hi = select(vec3f(4.2, 3.1, 5.45), vec3f(3.2, 3.95, -4.8), cockpit);
+  let lo = select(vec3f(-4.2, 0.0, -3.4), vec3f(-3.65, 1.04, -14.1), cockpit);
+  let hi = select(vec3f(4.2, 3.1, 5.45), vec3f(3.65, 4.25, -4.8), cockpit);
   let wall = mix(lo, hi, step(vec3f(0.0), ray));
   let distToWall = (wall - clamp(in.vPosition, lo + vec3f(0.001), hi - vec3f(0.001))) /
     (mix(vec3f(-1.0), vec3f(1.0), step(vec3f(0.0), ray)) * max(abs(ray), vec3f(0.0001)));
   let depth = min(distToWall.x, min(distToWall.y, distToWall.z));
   let uv = equirectUv(normalize(in.vPosition + ray * depth - eye));
-  var room = select(
-    textureSample(uCabinProbe, uCabinProbeSampler, uv).rgb,
-    textureSample(uCockpitProbe, uCockpitProbeSampler, uv).rgb,
-    cockpit,
-  );
-  // Flight-deck panes carry no baked room (see glass.js): only live reflections.
-  room = select(pow(min(room, vec3f(3.0)), vec3f(1.6)) * (U.uRoomGain * U.uCabinLight), vec3f(0.0), cockpit);
-
-  var reflected = room * reflectance;
+  var room: vec3f;
+  var reflected: vec3f;
   if (cockpit) {
+    room = textureSampleLevel(uCockpitProbe, uCockpitProbeSampler, uv, 3.6).rgb;
+    let border = 1.0 - smoothstep(0.0, 0.21, in.vSeal);
+    let edge = 1.0 - smoothstep(0.002, 0.064, in.vSeal);
+    let rake = 1.0 - NdotV;
+    let energy = max(room.r, max(room.g, room.b));
+    room = mix(room, vec3f(dot(room, vec3f(0.24, 0.68, 0.08))), 0.58);
+    room *= U.uCabinLight * U.uRoomGain / (1.0 + 3.8 * energy);
+    let fresnel = min(reflectance, 0.18);
+    reflected = room * vec3f(0.82, 0.96, 1.0) * (0.032 + fresnel * 0.68 + border * 0.045);
+    let fill = vec3f(0.053, 0.076, 0.09) * U.uCabinLight + min(U.uSky, vec3f(0.38)) * 0.24;
+    let line = 1.0 - smoothstep(0.0, 0.016 + fwidth(in.vSeal), abs(in.vSeal - 0.032));
+    reflected += fill * (0.009 + 0.021 * rake * rake + 0.026 * border + 0.057 * edge + 0.056 * line);
+    reflectance = fresnel + 0.016 + 0.085 * border + 0.25 * edge;
     let shift = -normal * 0.028 + (view - normal * NdotV) * 0.012;
-    reflected += screenAlong(in.vPosition, ray) * f * 1.6
-               + screenAlong(in.vPosition + shift, ray) * f * 0.9;
+    reflected += (screenAlong(in.vPosition, ray) + screenAlong(in.vPosition + shift, ray) * 0.24)
+               * min(f, 0.033) * 0.72;
+  } else {
+    room = textureSample(uCabinProbe, uCabinProbeSampler, uv).rgb;
+    room = pow(min(room, vec3f(3.0)), vec3f(1.6)) * (U.uRoomGain * U.uCabinLight);
+    reflected = room * reflectance;
   }
 
   let t = normalize(cross(normal, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(normal.y) < 0.9)));
@@ -168,7 +181,7 @@ fn fs(in: VOut) -> @location(0) vec4f {
                   + scratchLayer(p + vec2f(0.37), 0.16, 0.45, toSun, px)
                   + scratchLayer(vec2f(p.y, -p.x) * 1.3 + vec2f(1.9), 0.12, 0.4, toSun, px) * 0.8;
     let dust = dustLayer(p, 0.035, 0.05, px) + dustLayer(p + vec2f(0.11), 0.015, 0.025, px) * 0.6;
-    reflected += U.uSunCol * (lobe * U.uSparkle) * (scratches * 1.4 + dust * 0.6 + 0.004);
+    reflected += U.uSunCol * (lobe * U.uSparkle) * (scratches * 0.72 + dust * 0.19 + 0.006);
   }
 
   // @lighting exportMaterial(normalize(object.normalMatrix * normal), 0.065, 0.0, vec3f(0));
@@ -183,7 +196,7 @@ export function portShipGlass(material) {
     code: shipGlassWGSL,
     layout: GLASS_LAYOUT,
     uniforms: material.uniforms,
-    attributes: [['position', 'vec3f'], ['normal', 'vec3f']],
+    attributes: [['position', 'vec3f'], ['normal', 'vec3f'], ['uv', 'vec2f']],
     textures: [
       { binding: 1, uniform: 'uCockpitProbe', sampler: { binding: 2 } },
       { binding: 3, uniform: 'uCabinProbe', sampler: { binding: 4 } },

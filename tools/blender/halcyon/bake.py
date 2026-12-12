@@ -13,6 +13,31 @@ import numpy as np
 RANGE = 8.0
 
 
+def canopy_clearance(hull, cockpit):
+    """Metric UV.x on the glazing: distance to the real inner gasket.
+    The various frames follow the loft, including the raked side posts."""
+    from mathutils.bvhtree import BVHTree
+    frame = cockpit.data
+    rubber = frame.materials.find('rubber')
+    seals = [tuple(p.vertices) for p in frame.polygons if p.material_index == rubber]
+    assert rubber >= 0 and seals
+    to_hull = hull.matrix_world.inverted() @ cockpit.matrix_world
+    bvh = BVHTree.FromPolygons([to_hull @ v.co for v in frame.vertices], seals)
+    shell = hull.data
+    uv = shell.uv_layers['Metric']
+    glass = shell.materials.find('glass')
+    assert glass >= 0
+    distances = {}
+    for polygon in shell.polygons:
+        if polygon.material_index != glass:
+            continue
+        for loop in polygon.loop_indices:
+            i = shell.loops[loop].vertex_index
+            if i not in distances:
+                distances[i] = min(1.0, bvh.find_nearest(shell.vertices[i].co)[3])
+            uv.data[loop].uv = (distances[i], 0)
+
+
 def refine(obj, max_edge=0.22, passes=4):
     """Split long edges so a flat face has enough vertices to carry lighting."""
     bm = bmesh.new()
