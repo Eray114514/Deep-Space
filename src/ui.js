@@ -3,6 +3,8 @@
 
 import { ShipHUD } from './ship-hud.js';
 import { bindMenuList } from './menu-nav.js';
+import { QUALITY_PROFILES } from './graphics-settings.js';
+import { GraphicsMenu } from './graphics-menu.js';
 
 export class UI {
   constructor(callbacks = {}) {
@@ -31,9 +33,7 @@ export class UI {
       performanceNotice: $('performance-notice'), hero: $('hero-overlay'), heroStart: $('hero-start-btn'),
       heroSettings: $('hero-settings-btn'), pauseSettings: $('pause-settings-btn'),
       graphicsPanel: $('graphics-settings-panel'),
-      graphicsClose: $('graphics-settings-close'), graphicsCancel: $('graphics-settings-cancel'),
-      graphicsApply: $('graphics-settings-apply'), graphicsGpu: $('graphics-gpu'),
-      graphicsBackend: $('graphics-backend'), graphicsNote: $('graphics-settings-note'),
+      graphicsGpu: $('graphics-gpu'), graphicsBackend: $('graphics-backend'),
       graphicsGpuAlert: $('graphics-gpu-alert'), graphicsPerfBtn: $('graphics-perf-tutorial-btn'),
       graphicsRestartMask: $('graphics-restart-mask'),
       heroSplash: $('hero-splash'),
@@ -94,24 +94,10 @@ export class UI {
     });
     this.els.heroSettings?.addEventListener('click', () => this.showGraphicsSettings(true));
     this.els.pauseSettings?.addEventListener('click', () => this.showGraphicsSettings(true));
-    this.els.graphicsClose?.addEventListener('click', () => { playUiSound('ui_click'); this.showGraphicsSettings(false); });
-    this.els.graphicsCancel?.addEventListener('click', () => { playUiSound('ui_click'); this.showGraphicsSettings(false); });
-    this.els.graphicsPanel?.querySelectorAll('.graphics-choice-grid label, footer button, header button').forEach((el) => {
-      el.addEventListener('pointerenter', () => playUiSound('ui_hover'));
-    });
-    this.els.graphicsPanel?.querySelectorAll('.graphics-choice-grid input').forEach((input) => {
-      input.addEventListener('change', () => playUiSound('ui_click'));
-    });
-    this.els.graphicsPanel?.addEventListener('click', (event) => {
-      if (event.target === this.els.graphicsPanel) this.showGraphicsSettings(false);
-    });
-    this.els.graphicsApply?.addEventListener('click', () => {
-      playUiSound('ui_click');
-      const quality = this.els.graphicsPanel.querySelector('input[name="graphics-quality"]:checked')?.value || 'auto';
-      this.els.graphicsRestartMask?.classList.remove('hidden');
-      const fsr = this.els.graphicsPanel.querySelector('input[name="graphics-fsr"]:checked')?.value || 'auto';
-      this.cb.onApplyGraphics?.({ quality, fsr });
-    });
+    if (this.els.graphicsPanel) {
+      this.graphicsMenu = new GraphicsMenu(this.els.graphicsPanel, playUiSound,
+        settings => this.cb.onApplyGraphics?.(settings), () => this.showGraphicsSettings(false));
+    }
     if (this.els.heroPerfHint) {
       this.els.heroPerfHint.addEventListener('pointerenter', () => playUiSound('ui_hover'));
       this.els.heroPerfHint.addEventListener('click', () => {
@@ -144,11 +130,13 @@ export class UI {
         this.showPerfTutorial(false);
         return;
       }
-      if (e.key === 'Escape' && this.els.graphicsPanel && !this.els.graphicsPanel.classList.contains('hidden')) {
-        e.preventDefault();
+      if (this.els.graphicsPanel && !this.els.graphicsPanel.classList.contains('hidden')) {
         e.stopImmediatePropagation();
-        playUiSound('ui_click');
-        this.showGraphicsSettings(false);
+        if (this.els.perfTutorial?.classList.contains('hidden') !== false) this.graphicsMenu.key(e);
+        else if (e.key === 'Tab') {
+          e.preventDefault();
+          this.els.perfTutorialClose?.focus();
+        }
         return;
       }
       if (e.key === 'ArrowRight' && !e.repeat
@@ -578,7 +566,7 @@ export class UI {
       if (sub) {
         sub.textContent = quality === 'performance'
           ? '已设性能档（当前仍为核显）· 点击查看启用独显教程'
-          : quality === 'balanced' || quality === 'ultra'
+          : quality === 'balanced' || quality === 'high' || quality === 'ultra'
             ? '当前手动画质高于设备建议 · 点击查看启用独显教程'
             : isKnownGpu
               ? '画面可能偏卡 · 点击查看启用独显教程'
@@ -606,24 +594,18 @@ export class UI {
   setGraphicsSettings(settings, profile, { gpu = '', lowPowerGpu = false, recommendedQuality = profile.id, actualBackend = '', reason = '' } = {}) {
     const panel = this.els.graphicsPanel;
     if (!panel) return;
-    const quality = panel.querySelector(`input[name="graphics-quality"][value="${settings.quality}"]`);
-    if (quality) quality.checked = true;
-    panel.querySelector('#graphics-fsr-group').hidden = actualBackend !== 'webgpu';
-    panel.querySelector('input[name="graphics-fsr"][value="' + settings.fsr + '"]').checked = true;
-    for (const label of panel.querySelectorAll('.graphics-choice-grid label')) {
-      label.classList.toggle('is-recommended', label.querySelector('input[name="graphics-quality"]')?.value === recommendedQuality);
-    }
+    this.graphicsMenu.configure(settings, recommendedQuality, actualBackend === 'webgpu');
     // "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Laptop GPU (0x…) Direct3D11 …)" → the model.
     const model = /^ANGLE \([^,]+,\s*(.+?)\s*(?:\(0x[0-9a-f]+\)|Direct3D|OpenGL|Vulkan|Metal|,|\))/i.exec(gpu)?.[1];
     this._setText(this.els.graphicsGpu, model || gpu || '未能读取设备名称');
     const backend = actualBackend === 'webgpu' ? 'WebGPU'
       : `WebGL 2${reason && reason !== 'player-forced-webgl2' && reason !== 'webgl2-baseline' ? '（WebGPU 不可用，已回退）' : ''}`;
-    this._setText(this.els.graphicsBackend, `${backend} · ${profile.label}`);
+    this._setText(this.els.graphicsBackend, `${backend}   /   推荐画质 · ${QUALITY_PROFILES[recommendedQuality].label}`);
     if (this.els.graphicsGpuAlert) {
       this.els.graphicsGpuAlert.classList.toggle('hidden', !lowPowerGpu);
       const alertSub = document.getElementById('graphics-gpu-alert-sub');
       if (alertSub && lowPowerGpu) {
-        alertSub.textContent = settings.quality === 'balanced' || settings.quality === 'ultra'
+        alertSub.textContent = settings.quality === 'balanced' || settings.quality === 'high' || settings.quality === 'ultra'
           ? '当前手动画质高于核显建议（推荐“性能”或“自动”）；按教程设为高性能可启用独显。'
           : '浏览器当前运行在核显或低性能渲染器上，按教程设为高性能可启用独显。';
       }
@@ -637,7 +619,7 @@ export class UI {
     this.els.heroSettings?.setAttribute('aria-expanded', String(show));
     this.els.pauseSettings?.setAttribute('aria-expanded', String(show));
     if (show) {
-      queueMicrotask(() => panel.querySelector('input:checked')?.focus());
+      this.graphicsMenu.open();
     } else {
       const pauseOpen = document.getElementById('pause-overlay')?.classList.contains('hidden') === false;
       (pauseOpen ? this.els.pauseSettings : this.els.heroSettings)?.focus();

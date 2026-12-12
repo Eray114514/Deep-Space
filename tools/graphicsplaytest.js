@@ -108,9 +108,8 @@ try {
 
   await page.evaluate(() => document.querySelector('#hero-settings-btn').click());
   assert.equal(await page.locator('#graphics-settings-panel').evaluate((element) => element.classList.contains('hidden')), false);
-  await page.evaluate(() => {
-    document.querySelector('input[name="graphics-quality"][value="balanced"]').checked = true;
-  });
+  await page.locator('[data-setting="quality"]').click();
+  assert.equal(await page.locator('[data-setting="fsr"]').count(), 0, 'WebGL has no FSR');
   const applied = await page.evaluate(() => {
     document.querySelector('#graphics-settings-apply').click();
     return {
@@ -119,7 +118,9 @@ try {
     };
   });
   const saved = applied.saved;
-  assert.deepEqual(saved, { version: 1, quality: 'balanced', renderer: 'auto' });
+  assert.equal(saved.quality, 'balanced');
+  assert.equal(saved.renderer, 'auto');
+  assert.equal(saved.version, 1);
   assert.equal(applied.maskVisible, true);
 
   assert.deepEqual(errors, [], errors.join('\n'));
