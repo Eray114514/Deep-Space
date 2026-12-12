@@ -35,12 +35,30 @@ try {
   patch._buildRows(2);assert.equal(patch.build,null);assert.equal(patch.rebuilds,1);
   for(const [key,attribute] of Object.entries(fallback.mesh.geometry.attributes))
     assert.deepEqual(patch.mesh.geometry.attributes[key].array,attribute.array);
+  // Five constants must fit together without a WebGPU slot spill. Compare
+  // decoded components too: sharing bytes alone would miss a wrong offset.
+  const geometry=patch.mesh.geometry;
+  const layout=g=>Object.entries(g.attributes).map(([name,a])=>
+    [name,a.itemSize,a.data?.stride ?? a.itemSize,a.offset ?? 0]);
+  assert.equal(oldGeometry.attributes.position.count,1);
+  assert.equal(oldGeometry.index,null);
+  assert.deepEqual(layout(oldGeometry.clone()),layout(geometry),'Bootstrap clone must warm the full patch layout');
+  const flags=geometry.attributes.aNearPatchPass.data;
+  assert.equal(new Set(Object.values(geometry.attributes).map(a=>a.data || a)).size,6);
+  for (const name of ['aPositionDelta','aNormalDelta','aDepthDelta','aLodMorph','aNearPatchPass']) {
+    const attr=geometry.getAttribute(name);
+    assert.equal(attr.data,flags);
+    for (let i=0;i<attr.count;i++) for (let c=0;c<attr.itemSize;c++) {
+      assert.equal(attr.getComponent(i,c),Number(name==='aNearPatchPass'));
+    }
+  }
   patch._begin(direction);const abandoned=patch.build;
   patch.update(cam,false,1/60,0);assert.ok(worker.terminated);assert.equal(patch.build,null);
   worker.onmessage({data:{token:token+1,attributes}});assert.equal(patch.build,null,'Cancelled completion must stay dead');
   patch.update(cam,true,1/60,2);patch._begin(direction);const second=workers[1];
   second.onerror({message:'controlled failure'});assert.ok(second.terminated);assert.ok(!patch.build.worker);
   assert.notEqual(patch.build,abandoned);finish(patch);assert.equal(patch.rebuilds,2);
+  assert.equal(patch.mesh.geometry.attributes.aNearPatchPass.data,flags);
   for(const [key,attribute] of Object.entries(fallback.mesh.geometry.attributes))
     assert.deepEqual(patch.mesh.geometry.attributes[key].array,attribute.array);
   patch._begin(direction);assert.equal(workers.length,2,'Failed worker cannot respawn/retry every frame');finish(patch);
@@ -88,7 +106,7 @@ try {
       assert.equal(surveyWorker.messages.at(-1).grid.cells, cells);
       const length = (cells + 1) ** 2;
       const attributes = Object.fromEntries(WATER_GEOMETRY_ATTRIBUTES.map(key =>
-        [key, new Float32Array(length * (['depth', 'waterCell', 'depthDelta'].includes(key) ? 1 : 3))]));
+        [key, new Float32Array(length * (['depth', 'waterCell'].includes(key) ? 1 : 3))]));
       surveyWorker.onmessage({ data: { token: staged.workerToken, attributes } });
       staged.update(cam, true, 1/60, 2);
       assert.equal(staged.mesh.geometry.index.count, cells * cells * 6);

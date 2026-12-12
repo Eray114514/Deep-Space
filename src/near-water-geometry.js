@@ -39,9 +39,6 @@ export function createWaterGeometryJob(direction, cells, seaRadius, allocate = t
     local: new Float32Array(count * 3),
     depth: new Float32Array(count),
     waterCell: new Float32Array(count),
-    positionDelta: new Float32Array(count * 3),
-    normalDelta: new Float32Array(count * 3),
-    depthDelta: new Float32Array(count),
   };
 }
 
@@ -134,5 +131,4 @@ export function refineStormSurvey(source, field, grid) {
   return job;
 }
 
-export const WATER_GEOMETRY_ATTRIBUTES = ['position', 'normal', 'local', 'depth',
-  'waterCell', 'positionDelta', 'normalDelta', 'depthDelta'];
+export const WATER_GEOMETRY_ATTRIBUTES = ['position', 'normal', 'local', 'depth', 'waterCell'];
