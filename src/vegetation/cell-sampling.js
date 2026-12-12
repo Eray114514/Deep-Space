@@ -201,6 +201,12 @@ export function describe(p,cell,field) {
     const f=p.R/70;
     const thicket=p.nC.noise(centre.x*f+41,centre.y*f-13,centre.z*f+7);
     const t=Math.min(1,Math.max(0,(thicket+0.12)/0.5));
+    // Scrub fills some of the gaps between valley groves. Keep the
+    // original thicket pattern and existing dry slopes intact.
+    if (temperate && biome!=='forest' && p.lowlandAmp) {
+      const bank=p.shelteredBank(centre,p.landT(h),p.fullMaxFreq);
+      data[11]*=1+1.6*bank*ramp(-0.55,-0.18,p.landMoisture(centre));
+    }
     data[11]*=0.12+2.1*t*t*(3-2*t);
   }
   data[15]=treeDensity*area;

@@ -618,7 +618,8 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
                 + coarse * ((grove - 0.5) * 1.1 + shoulders * 1.2 * sunlight)
                 + fine * ((crown - 0.5) * 0.86 + lit * 1.6 * sunlight));
               canopyPaint = canopyCover * gaps;
-              base = mix(base, leaves, canopyPaint);
+              float sheltered = smoothstep(0.08, 0.61, -vMat.y) * smoothstep(700.0, 1600.0, viewDist);
+              base = mix(base, leaves * mix(vec3(1.0), vec3(0.44, 0.57, 0.73), sheltered), canopyPaint);
             }
             // (on a temperate world the slot is the rainforest, not a blotch)
             base = mix(base, uBlotchC, vExtra.y * vertexFieldFade * (1.0 - uEarthLike));

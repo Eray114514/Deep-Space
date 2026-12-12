@@ -403,6 +403,10 @@ struct VOut {
   let scanChart = terrainDetailPosition() * U.uScanFrame;
   let scanDx = dpdx(scanChart);
   let scanDy = dpdy(scanChart);
+  // Height is relative to the planet datum, not the current scan tile.
+  // Compute its footprint before entering the material branches.
+  let heightDx = dpdx(vSurfaceHeight);
+  let heightDy = dpdy(vSurfaceHeight);
   var reliefDrift = vec3f(0.0);
   let driftK = 1.0 - smoothstep(9500.0, 24000.0, length(vViewPosition));
   if (driftK > 0.0) {
@@ -608,7 +612,12 @@ struct VOut {
         canopyPaint = max(canopyCover * gaps * (1.0 - scarClear), 1.0 - pow(1.0 - stand, 1.0 + behind));
         // From above a wood shows its shadowed gaps; from the side, the lit
         // flanks of its crowns, which is the green a distant treeline has.
-        base = mix(base, leaves * (1.0 + 0.4 * smoothstep(0.6, 4.0, behind)), canopyPaint);
+        // A distant belt on a damp valley floor still has the shadowed
+        // gaps between crowns. A sunlit meadow is brighter than these gaps.
+        let sheltered = smoothstep(0.08, 0.61, -vMat.y) * canopyFar;
+        let crownLight = 1.0 + 0.28 * smoothstep(0.6, 4.0, behind);
+        let shade = mix(vec3f(1.0), vec3f(0.44, 0.57, 0.73), sheltered);
+        base = mix(base, leaves * crownLight * shade, canopyPaint);
         gCanopyFar = canopyPaint * canopyFar;
         // A canopy is lit as the trees in it are (lightTree in farflora-wgsl.js),
         // or the last trees stand bright on dark paint. The sun finds the sides
@@ -761,12 +770,19 @@ struct VOut {
         }
         if (bare > 0.005) {
           let k = bare;
-          let coarse = aerialUnrepeated(3, ub, tileB, bx, by, fineK > 0.0);
+          // Two overhead projections stretch into aligned streaks down a
+          // cliff. Incline the rock scans in different directions, carrying
+          // the matching gradients into the mip selection.
+          let tilt = vec2f(0.68, 0.49) * U.uScanPhase[3].w * U.uEarthLike;
+          let coarse = aerialUnrepeated(3, ub + tilt * vSurfaceHeight, tileB,
+            bx + tilt * heightDx, by + tilt * heightDy, fineK > 0.0);
           let slab = coarse.color / max(U.uAerialMean[3], vec3f(0.02));
           let broken = smoothstep(0.15, 0.83, mC * 0.6 + mB * 0.4 + 0.26 * (mD - 0.5));
           let rockK = U.uEarthLike * smoothstep(0.018, 0.12, slope);
-          let strength = 0.25 + 0.32 * broken + 0.23 * rockLedge;
-          wide += mix(slab, vec3f(1.0) + (slab - vec3f(1.0)) * strength, rockK) * k;
+          let strength = 0.24 + 0.32 * broken + 0.23 * rockLedge;
+          let contrast = slab - vec3f(1.0);
+          let weathered = contrast / (vec3f(1.0) + max(contrast, vec3f(0.0)) * 1.7);
+          wide += mix(slab, vec3f(1.0) + weathered * strength, rockK) * k;
           if (fineK > 0.0) {
             fine += textureSampleGrad(uAerialColor, uAerialColorSampler, qa.xy, 1, ax, ay).rgb / max(U.uAerialMean[1], vec3f(0.02)) * k;
             let n = textureSampleGrad(uAerialDetail, uAerialDetailSampler, qa.xy, 1, ax, ay).rg * 2.0 - 1.0;
@@ -797,7 +813,10 @@ struct VOut {
           vista += aerialUnrepeated(2, uv, vec2f(0.0), vx, vy, false).color / max(U.uAerialMean[2], vec3f(0.02)) * (1.0 - steep);
         }
         if (steep > 0.005) {
-          vista += aerialUnrepeated(3, uv, vec2f(0.0), vx, vy, false).color / max(U.uAerialMean[3], vec3f(0.02)) * steep;
+          let tilt = vec2f(-0.49, 0.68) * U.uScanPhase[3].w * 0.125 * U.uEarthLike;
+          let wall = aerialUnrepeated(3, uv + tilt * vSurfaceHeight, vec2f(0.0),
+            vx + tilt * heightDx, vy + tilt * heightDy, false);
+          vista += wall.color / max(U.uAerialMean[3], vec3f(0.02)) * steep;
         }
         // Ledges crop out in groups. Between them soil and talus mute the
         // bright slabs, instead of stamping the same pale chips on every face.
