@@ -7,5 +7,6 @@ self.onmessage = ({ data }) => {
   const values = sampleGrid(field, data);
   const transfer = [values.heights.buffer];
   if (values.lowland) transfer.push(values.lowland.buffer);
+  if (values.extra) transfer.push(values.extra.buffer);
   self.postMessage(values, transfer);
 };

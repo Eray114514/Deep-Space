@@ -175,6 +175,87 @@ export class TerrainHeightField {
     return 'rock';
   }
 
+  // Low-frequency tint masks baked per-vertex (they're smooth, so vertex
+  // resolution is fine): x=forest tint, y=blotch, z=stripe phase (sward depth
+  // on temperate worlds), w=woodland
+  // occupancy on living worlds or ember/crevasse/strata on other worlds.
+  extrasAt(dir, h, maxFreq, out) {
+    out.set(0, 0, 0, 0);
+    const p = this.pal;
+    if (this.hasLiquid && h < this.seaLevel && this.liquid !== 'lava') return out;
+    const x = dir.x, y = dir.y, z = dir.z;
+    const tl = this.landT(h);
+
+    if (p.forest && tl < 0.6) {
+      const moist = this.landMoisture(dir, maxFreq);
+      out.x = smoothstep(0.05, 0.3, moist) * smoothstep(0.04, 0.1, tl)
+        * (1 - smoothstep(0.4, 0.55, tl)) * 0.85;
+      const snow = this.snowWeightAt(dir, h);
+      if (snow > 0.28) out.x = 0;
+      out.w = this.treeCoverAt(dir, h, tl, moist, snow, maxFreq);
+    }
+    if (p.blotch) {
+      const b = this.nD.billow(x - 17, y + 5, z, 5.5, 3, 0.5, 2.1, maxFreq);
+      out.y = smoothstep(0.18, 0.5, b) * 0.7;
+    } else if (this.type === 'lush' || this.type === 'ocean') {
+      // a temperate world has no blotches: the slot says how far the ground
+      // is rainforest floor, for the ground shader
+      out.y = this.rainforestAt(dir, h);
+    }
+    if (p.stripes) {
+      const d = x * this.stripeAxis.x + y * this.stripeAxis.y + z * this.stripeAxis.z;
+      out.z = Math.sin(d * this.stripeFreq + this.nA.noise(x * 4, y * 4, z * 4) * 1.9) * 0.5 + 0.5;
+    } else if (this.type === 'lush' || this.type === 'ocean') {
+      // a temperate world has no stripes: the slot carries the depth of its grass
+      out.z = this.rainSward(this.swardDepth(dir, maxFreq), out.y);
+    }
+    if (this.liquid === 'lava') {
+      const f = 1 - smoothstep(this.seaLevel + 2, this.seaLevel + this.hAmp * 0.22, h);
+      out.w = f * f;
+    } else if (p.crevasse) {
+      out.w = smoothstep(0.52, 0.8, this.nB.ridged(x, y, z, 11, 3, 0.55, 2.1, maxFreq)) * 0.6;
+    } else if (p.strata) {
+      const moist = this.nC.fbm(x + 11.3, y - 4.1, z + 7.7, 2.4, 3, 0.5, 2.15, maxFreq);
+      out.w = Math.sin(h * 0.55 + moist * 2.0) * 0.5 + 0.5;
+    }
+    return out;
+  }
+
+  // How deep the grass stands: 0 is cropped turf, 0.5 an ordinary meadow, 1 a
+  // prairie to the waist. Tall-grass country and short are districts a few
+  // kilometres across; inside one the sward still rises and falls every few
+  // tens of metres. The grass field plants by it and the ground is toned by it.
+  swardDepth(dir, maxFreq = this.fullMaxFreq) {
+    const region = this.R / 2600, patch = this.R / 170, fine = this.R / 41;
+    const d = this.nD.noise(dir.x * region + 71, dir.y * region - 19, dir.z * region + 5) * 0.42 * frequencyBlend(region, maxFreq)
+      + this.nC.noise(dir.z * patch - 33, dir.x * patch + 8, dir.y * patch + 61) * 0.3 * frequencyBlend(patch, maxFreq)
+      + this.nD.noise(dir.y * fine + 3, dir.z * fine + 90, dir.x * fine - 47) * 0.13 * frequencyBlend(fine, maxFreq);
+    return clamp(0.5 + d, 0, 1);
+  }
+
+  // Nothing goes to seed and pales in a rainforest: its grass stays short and green.
+  rainSward(depth, rain) {
+    return depth - rain * Math.max(0, depth - 0.42);
+  }
+
+  // Only terrain tiles need the material palette. Water, plant and rock
+  // workers keep their existing height-only snapshot and climate inputs.
+  createGridSnapshot() {
+    const snapshot = this.createTerrainSnapshot();
+    if (!this.pal) return snapshot;
+    const { snowLine, capLat, snow, forest, blotch, stripes, crevasse, strata } = this.pal;
+    const axis = this.stripeAxis;
+    snapshot.material = {
+      type: this.type, liquid: this.liquid, landTCurve: this.landTCurve,
+      palU: { t0: this.palU.t0 },
+      pal: { snowLine, capLat, snow: !!snow, forest: !!forest, blotch: !!blotch,
+        stripes: !!stripes, crevasse: !!crevasse, strata: !!strata },
+      stripeFreq: this.stripeFreq,
+      stripeAxis: axis ? { x: axis.x, y: axis.y, z: axis.z } : null,
+    };
+    return snapshot;
+  }
+
   createTerrainSnapshot() {
     return { version: 1,
       coastalDrainage: this.coastalDrainage ? structuredClone(this.coastalDrainage) : null,
@@ -190,6 +271,7 @@ export class TerrainHeightField {
   static fromSnapshot(snapshot) {
     if (snapshot.version !== 1) throw new Error('Unsupported terrain snapshot');
     const field = new TerrainHeightField();
+    if (snapshot.material) Object.assign(field, structuredClone(snapshot.material));
     if (snapshot.coastalDrainage) field.coastalDrainage = structuredClone(snapshot.coastalDrainage);
     for (const key of PARAMETERS) field[key] = snapshot.parameters[key];
     field.duneAxis = snapshot.duneAxis ? { ...snapshot.duneAxis } : null;
