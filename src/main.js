@@ -15,7 +15,8 @@ import { FleetViewer } from './station/fleet.js';
 import { computeBlackHoleBasis } from './black-hole.js';
 import { flushChunkQueue, pendingChunks, setGridCells, lodStats, lodStatsReset, setPxPerRad,
   setTerrainScreenError } from './quadtree.js';
-import { SpaceControls, WalkControls, guidePlanetApproach, keys,
+import { DRIVE } from './flight-drive.js';
+import { SpaceControls, WalkControls, keys,
   flightBoostSpeedLimit, pulseBurstDistance } from './controls.js';
 import { TerrainFollow } from './flight-terrain-follow.js';
 import { PULSE_TIMING, emptyTransitChannels, pulseChannels, pulseChargeFromHold, pulseChargeScaling,
@@ -1564,6 +1565,7 @@ const shipView = new ShipView(ship, camera);
 const dispatchMarker = document.getElementById('dispatch-marker');
 const dispatchPoint = new THREE.Vector3();
 const berthMarker = document.getElementById('berth-marker');
+let berthPromptUntil = 0;
 function updateBerthMarker(port) {
   berthMarker.hidden = true;
   if (arrival || state !== 'space' || !port || paused || starMap?.isOpen || pulseBurst || riftRoute || ship.debugHidden) return;
@@ -1843,6 +1845,10 @@ const _v5 = new THREE.Vector3();
 const _up = new THREE.Vector3();
 const _eclipseSeparator = new THREE.Vector3();
 const flightStepStart = new THREE.Vector3();
+const flightPath = new THREE.Vector3();
+let hazardCheck = 0;
+let structureAhead = false;
+
 const flightProbeWorld = new THREE.Vector3();
 const flightProbeLocal = new THREE.Vector3();
 // Low-level terrain following (cushion, pitch assist, speed ceiling) and how
@@ -2018,6 +2024,7 @@ function triggerPulse({ hold = false } = {}) {
     ui.setHint(`脉冲燃料不足 · 需要 ${PULSE_FUEL_COST}`, false);
     return false;
   }
+  spaceCtl.cruise = false;
   if (pulseBurst) pulseEchoes.push(pulseBurst);
   pulseBurst = {
     elapsed: 0, progress: 0,
@@ -2051,7 +2058,7 @@ function releasePulseCharge() {
   // The fold goes where the nose points at release, as far as the charge reaches.
   burst.direction.set(0, 0, -1).applyQuaternion(nav.quat).normalize();
   const port = universe.system?.homePort;
-  // The precision thruster cap includes empty gaps between structures.
+  // The transit scale includes empty gaps between structures.
   // A fold can use that space, subject to the actual forward sweep below.
   const foldScale = port && nav.pos.distanceToSquared(port.posUniv)<60000**2
     ? Math.max(260,spaceCtl.speedScale) : spaceCtl.speedScale;
@@ -2339,9 +2346,11 @@ window.addEventListener('keydown', (e) => {
       shipView.toggleRamp();
     }
   }
-  if (!e.repeat && e.code === 'KeyX' && state === 'space' && !paused) {
-    if (riftRoute && !riftRoute.arrived) cancelRiftRoute();
-    else nav.vel.set(0, 0, 0);
+  if (!e.repeat && e.code === 'KeyX') requestBrake();
+  if (!e.repeat && e.code === 'KeyG' && state === 'space' && !paused
+      && spaceCtl.enabled && !pulseBurst && !riftRoute && !pendingRoute) {
+    if (spaceCtl.atmosphereFactor > 0) ui.setHint('高速巡航仅限真空环境', false);
+    else spaceCtl.toggleCruise();
   }
   if (!e.repeat && e.code === 'KeyE' && !paused) {
     if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp();
@@ -2476,6 +2485,12 @@ starMap = new StarMap({
   },
 });
 const walkDial = document.getElementById('walk-dial');
+function requestBrake() {
+  if (state !== 'space' || paused || starMap?.isOpen || pendingRoute) return;
+  if (riftRoute && !riftRoute.arrived) cancelRiftRoute();
+  else if (spaceCtl.enabled) spaceCtl.toggleBrake();
+}
+document.getElementById('touch-brake').addEventListener('click', requestBrake);
 const pauseOverlay = document.getElementById('pause-overlay');
 const pausePanel = pauseOverlay.querySelector('.pause-panel');
 const pauseStatus = document.getElementById('pause-status');
@@ -2721,7 +2736,7 @@ function clearFlightInput() {
   spaceCtl.clearTransientInput();
   cancelPulseBurst();
   spaceCtl.wheelImpulse = 0;
-  nav.vel.set(0, 0, 0);
+  // The starmap freezes simulation. Releasing controls must not stop the ship.
   walkCtl.hSpeed.set(0, 0, 0);
 }
 
@@ -2942,11 +2957,11 @@ function wireUniverse(u) {
 }
 
 function spaceControlHint() {
-  if (touchHints) return '<b>单指</b> 转向 · <b>双指缩放</b> 推进 · <b>M</b> 星图';
+  if (touchHints) return '<b>单指</b> 转向 · <b>双指缩放</b> 推进 · 松手滑行 · 点按<b>制动</b>停船';
   const rmb = shipView.isCockpit()
     ? '<b>RMB/Z/中键</b> 自由环视 · <b>SHIFT</b> 加力'
     : '<b>RMB/SHIFT</b> 加力 · <b>Z/中键</b> 自由视角';
-  return `<b>鼠标</b> 船头 · <b>W/S</b> 推进 · <b>A/D</b> 侧推 · <b>Q/E</b> 滚转 · ${rmb} · <b>滚轮</b> 视野缩放 · <b>V</b> 视角 · <b>M</b> 星图`;
+  return `<b>W/S</b> 推进/反推 · <b>A/D</b> 侧推 · <b>R/C</b> 升降 · <b>Q/E</b> 滚转 · ${rmb} · <b>X</b> 制动 · <b>G</b> 巡航 · <b>V</b> 视角 · <b>M</b> 星图`;
 }
 
 let landedRequireKeyRelease = false;
@@ -2954,6 +2969,10 @@ let takeoffEngineBoost = 0;
 let recallInFlight = false;
 
 function setState(s) {
+  if (s === 'space') {
+    spaceCtl.clearTransientInput();
+    berthPromptUntil = 0;
+  }
   const prevState = state;
   state = s;
   if (s !== prevState) terrainFollow.reset();
@@ -2964,6 +2983,7 @@ function setState(s) {
     shipView.resetZoom({ immediate: s === 'warp' || s === 'flyto' });
   }
   document.getElementById('touch-flight-menu').hidden = s !== 'space';
+  document.getElementById('touch-brake').hidden = s !== 'space';
   ui.els.starMapBtn.classList.toggle('hidden',!!departure);
   if (s !== 'space' && riftRoute && !riftRoute.arrived) cancelRiftRoute();
   document.body.classList.toggle('walking', s === 'walk');
@@ -3277,7 +3297,12 @@ function tryLand({ hover = false } = {}) {
   const port = universe.system?.homePort;
   const guidance = dockGuidance(port,nav,shipView);
   if (guidance !== null) {
-    if (guidance) return ui.setHint(guidance,false);
+    if (guidance) {
+      // Keep using live alignment and speed instead of pinning a stale
+      // second instruction while the pilot turns onto the approach.
+      berthPromptUntil = performance.now() + 8000;
+      return;
+    }
     cancelTimeWarp();
     departure = new Departure(port,ship,shipView,nav,true);
     setState('takeoff');
@@ -5738,6 +5763,7 @@ function newUniverse(seed) {
 // ---- spawn --------------------------------------------------------------------
 function startDeparture(port) {
   clearFlightInput();
+  nav.vel.set(0, 0, 0);
   departure=new Departure(port,ship,shipView,nav);
   departure.walk(0,keys);
   setState('hangar');
@@ -6656,9 +6682,7 @@ function updateFrame(rafTs) {
       : 0;
     spaceCtl.atmosphereFactor = atmosphereFactor;
     if (nearest) {
-      // One continuous travel curve. The previous branch changed scale by an
-      // order of magnitude at the atmosphere boundary, making orbit feel tiny
-      // and the high-altitude descent inexplicably slow.
+      // Altitude sets fold reach. Manual thrust is independent of this scale.
       const h = Math.max(nearest.atmoHeight, 1);
       const alt = Math.max(0, nearestAlt);
       spaceCtl.surfaceUp.copy(nav.pos).sub(nearest.posUniv).normalize();
@@ -6673,7 +6697,7 @@ function updateFrame(rafTs) {
       spaceCtl.speedScale = 220000;
       spaceCtl.horizonAssist = 0;
     }
-    // Distance-adaptive speed cap near stars so skimming a 18,000+ km corona
+    // Distance-adaptive fold reach near stars so skimming a 18,000+ km corona
     // conveys monumental scale instead of zipping through in two seconds.
     const nearStarBefore = nearbyStar();
     if (nearStarBefore && nearStarBefore.ratio < 14) {
@@ -6687,38 +6711,28 @@ function updateFrame(rafTs) {
       spaceCtl.speedScale = Math.min(spaceCtl.speedScale, 28 + portRange * 0.095);
     }
     pulseActive = !!pulseBurst;
-    // Planet approach cap. A pulse never injects velocity (it displaces the
-    // ship and hands back the exact pre-pulse velocity), so the cap needs no
-    // post-pulse settle window any more.
-    const safeInwardBase = 55 + Math.pow(Math.max(0, nearestAlt), 0.75) * 0.6;
-    const approachLimit = pulseBurst ? safeInwardBase * 1.18 : safeInwardBase;
-    if (nearest) {
-      // Planet approach is intentionally much slower than tangential flight.
-      // A distance-shaped radial cap preserves the scale of the world and
-      // guarantees a long high-altitude descent instead of crossing hundreds
-      // of kilometres in a few frames. Clamp once BEFORE integration so a
-      // velocity accumulated in deep space cannot cross the atmosphere in one
-      // frame. Scaling every component preserves the path instead of adding
-      // an outward kick that turns oblique/polar entries into fly-bys.
-      _v.copy(nav.pos).sub(nearest.posUniv);
-      const centerDistance = _v.length();
-      const radialOut = _v.multiplyScalar(1 / Math.max(centerDistance, 1));
-      const forward = _v2.set(0, 0, -1).applyQuaternion(nav.quat);
-      guidePlanetApproach(nav.vel, forward, radialOut, centerDistance,
-        nearest.R + Math.max(nearest.atmoHeight * 0.28, nearest.hAmp), approachLimit, 0);
-    }
     // Terrain following applies only in atmosphere, low over solid ground,
     // and never while the controller is holding position.
     const terrainFollowing = terrainFollowEnabled && !!nearest && !nearest.isGasGiant && atmosphereFactor > 0.05
       && nearestAlt < 3000 && !spaceCtl.holdingPosition?.();
     spaceCtl.speedCeiling = terrainFollowing ? terrainFollow.speedCeiling : Infinity;
-    if (portRange < 90000) {
-      spaceCtl.speedCeiling = Math.min(spaceCtl.speedCeiling, 105 + portRange * 0.65);
-    }
     flightStepStart.copy(nav.pos);
     spaceCtl.update(dt);
     if (!ship.debugHidden && portRange < 90000) {
       universe.system.homePort.guardFlight(flightStepStart, nav, shipView.isCockpit());
+    }
+    // Sweep along the velocity vector, even in reverse or free-look. Only
+    // warn, never brake because of an empty bounding volume or the camera.
+    const speed = nav.vel.length();
+    const warningRange = spaceCtl.stopDistance + speed * 2;
+    if (portRange > warningRange + 500 || speed < 3 || pulseBurst) {
+      structureAhead = false;
+      hazardCheck = 0;
+    } else if ((hazardCheck -= dt) <= 0) {
+      hazardCheck = .16;
+      flightPath.copy(nav.vel).normalize();
+      structureAhead = portPulseRange(universe.system.homePort, nav, flightPath,
+        warningRange, shipView.isCockpit(), 'forecast') < warningRange;
     }
     if (pulseBurst?.charging && !keys.Space) {
       releasePulseCharge();
@@ -6736,7 +6750,7 @@ function updateFrame(rafTs) {
       pulseBurst.charge = Math.max(0, pulseBurst.charge - dt * 4.5);
       const progress = pulseDisplacement(pulseBurst.elapsed);
       const step = pulseBurst.distance * Math.max(0, progress - pulseBurst.progress);
-      const safeStep = portPulseRange(universe.system?.homePort,nav,pulseBurst.direction,step,shipView.isCockpit(),false);
+      const safeStep = portPulseRange(universe.system?.homePort,nav,pulseBurst.direction,step,shipView.isCockpit(),'step');
       nav.pos.addScaledVector(pulseBurst.direction,safeStep);
       if (safeStep < step) {
         cancelPulseBurst();
@@ -6745,18 +6759,6 @@ function updateFrame(rafTs) {
         if (pulseBurst.elapsed >= PULSE_TIMING.total) pulseBurst = null;
       }
       pulseActive = !!pulseBurst;
-    }
-    if (nearest) {
-      _v.copy(nav.pos).sub(nearest.posUniv);
-      const centerDistance = _v.length();
-      const radialOut = _v.multiplyScalar(1 / Math.max(centerDistance, 1));
-      const forward = _v2.set(0, 0, -1).applyQuaternion(nav.quat);
-      // Close over the ground the crosshair convergence would steer the path
-      // straight into the terrain the nose points at; the terrain cushion
-      // owns the vertical path there.
-      const approachDt = terrainFollowing ? dt * (1 - terrainFollow.engage) : dt;
-      guidePlanetApproach(nav.vel, forward, radialOut, centerDistance,
-        nearest.R + Math.max(nearest.atmoHeight * 0.28, nearest.hAmp), approachLimit, approachDt);
     }
     if (terrainFollowing) {
       terrainFollow.update(nearest, nav, dt, {
@@ -6885,7 +6887,7 @@ function updateFrame(rafTs) {
       takeoffEngineBoost=scriptedFlightSpd=0;
       setState('space');
       if (!touchHints && !shipView.isCockpit()) {
-        ui.setHint('<b>W / S</b> 推进与减速 · 按住 <b>Z</b> 移动鼠标回看天阙港 · <b>滚轮</b> 调整镜距');
+        ui.setHint('<b>W / S</b> 推进与反推 · 松手滑行 · <b>X</b> 制动至停 · <b>G</b> 高速巡航 · 按住 <b>Z</b> 回看天阙港');
       }
     }
   } else if (!paused && state === 'landed') {
@@ -6976,8 +6978,7 @@ function updateFrame(rafTs) {
   }
   spaceCtl.firePressed = false;
 
-  const boostTarget = state === 'space' && !shipView.rmbLookActive()
-    && (spaceCtl.boosting || keys.ShiftLeft || keys.ShiftRight) ? 1 : 0;
+  const boostTarget = state === 'space' ? spaceCtl.boostLevel : 0;
   boostVisual += (boostTarget - boostVisual) * (1 - Math.exp(-dt * (boostTarget ? 7.5 : 8.5)));
   weaponVisual += ((weaponTrigger ? 1 : 0) - weaponVisual) * (1 - Math.exp(-dt * 16));
   updateTransitChannels(dt);
@@ -6995,16 +6996,13 @@ function updateFrame(rafTs) {
     const fpLens = state === 'hangar' || shipView.shipwalk || shipView.isCockpit();
     let fovResponse = (pulseBurst || pulseEchoes.length) ? 30
       : (state === 'landing' && shipView.landingFovBlend !== null) ? 18 : 6.2;
-    const fovSpeedLimit = flightBoostSpeedLimit(
-      spaceCtl.speedScale,
-      spaceCtl.atmosphereFactor,
-      flightPower.gravity,
-      spaceCtl.speedCeiling,
-    );
+    const fovSpeedLimit = flightBoostSpeedLimit(spaceCtl.speedCeiling);
     const speedRatio = state === 'space'
       ? clamp(nav.vel.length() / Math.max(fovSpeedLimit, 1), 0, 1) : 0;
     const cockpitView = shipView.isCockpit();
-    const cruiseFov = Math.pow(speedRatio, 1.35) * (cockpitView ? 2.6 : 3.4);
+    const highSpeed = state === 'space' ? smoothstep(DRIVE.normalLimit, DRIVE.cruiseLimit, nav.vel.length()) : 0;
+    const cruiseFov = Math.pow(speedRatio, 1.35) * (cockpitView ? 2.6 : 3.4)
+      + highSpeed * (cockpitView ? 4 : 6);
     const boostFov = boostVisual * (cockpitView ? 4.4 : 5.4)
       + (state === 'space' ? spaceCtl.boostKick * (cockpitView ? 1.4 : 2.0) : 0);
     const rawTargetFov = state === 'hangar' ? BASE_FOV
@@ -7473,7 +7471,7 @@ function updateFrame(rafTs) {
   // Compute ship-local lateral/vertical velocity slip for natural IFCS chase camera inertia.
   let slipX = 0, slipY = 0;
   if (state === 'space' && flightSpd > 1e-3) {
-    const slipScale = 1 / Math.max(spaceCtl.speedScale * 4.5, flightSpd * 0.55);
+    const slipScale = 1 / Math.max(140, flightSpd * 0.55);
     _v.set(1, 0, 0).applyQuaternion(nav.quat);
     _v2.set(0, 1, 0).applyQuaternion(nav.quat);
     slipX = clamp(nav.vel.dot(_v) * slipScale, -1, 1);
@@ -7491,6 +7489,7 @@ function updateFrame(rafTs) {
     {
       throttle: spaceCtl.throttleInput,
       strafe: spaceCtl.strafeInput,
+      lift: spaceCtl.liftInput,
       // Signed speed for the display only. The A01 carriage moves the
       // hull directly while nav.vel belongs to the scripted camera.
       berthSpeed: state === 'takeoff' && departure
@@ -7650,7 +7649,7 @@ function updateFrame(rafTs) {
     : state === 'hangar' ? departure.prompt(touchHints)
     : departure && state==='takeoff' ? departure.flightPrompt(touchHints)
     : berth==='' ? (touchHints ? '' : '[L] A01  ·  进港着陆')
-    : berth && !berthMarker.hidden ? berth
+    : berth && (!berthMarker.hidden || performance.now() < berthPromptUntil) ? berth
     : departure && state==='landed' ? '[Space / W] 开门离港  ·  [V] 切换视角  ·  [F] 起身'
     : state === 'skydive' ? skydiveCtl.interactPrompt(touchHints)
     : state === 'shipwalk' ? shipView.interactPrompt(shipLanded)
@@ -7833,18 +7832,9 @@ function updateFrame(rafTs) {
   }
 
   // HUD
-  const boostSpeedLimit = flightBoostSpeedLimit(
-    spaceCtl.speedScale,
-    spaceCtl.atmosphereFactor,
-    flightPower.gravity,
-    state === 'space' ? spaceCtl.speedCeiling : Infinity,
-  );
-  // Manual cruise uses the RMB-governed velocity. A pulse moves nav.pos
-  // directly and may be terrain-capped, so its cockpit value is expressed as
-  // full boost speed plus the pulse envelope, while still honoring a larger
-  // true frame displacement. The pointer itself remains capped at full boost.
-  // 仅在脉冲进行中(pulseBurst 存在)虚高显示;脉冲不改 nav.vel,结束后读数
-  // 直接回到玩家原本的巡航速度。
+  const boostSpeedLimit = spaceCtl.cruise || nav.vel.length() > DRIVE.boostLimit
+    ? DRIVE.cruiseLimit : flightBoostSpeedLimit(spaceCtl.speedCeiling);
+  // A pulse moves the ship without adding persistent velocity.
   const pulseDisplaySpeed = state === 'space' && pulseBurst
     ? lerp(nav.vel.length(), Math.max(_velActual.length(), boostSpeedLimit * (1 + pulseVisual * 1.8)),
       smoothstep(0, 0.15, pulseVisual))
@@ -7868,6 +7858,9 @@ function updateFrame(rafTs) {
     }
   }
   ui.setAltitude(telemetryAltitude < 2e7 ? Math.max(0, telemetryAltitude) : null, spd, altitudeReference);
+  const showDrive = state === 'space' && !pulseBurst && !arrival && !riftRoute && !pendingRoute;
+  if (showDrive) flightPath.copy(nav.vel).applyQuaternion(_q.copy(camera.quaternion).invert());
+  ui.shipHud.setFlightPath(showDrive, flightPath, camera, spaceCtl, structureAhead);
   ui.setFlightTelemetry({
     speed: spd,
     speedLimit: boostSpeedLimit,

@@ -223,6 +223,8 @@ try {
     await photo('lookback');
     await page.keyboard.up('w');
     await page.keyboard.press('x');
+    await wait(()=>NMS._internals.spaceCtl.braking);
+    await photo('braking');
     try {
       await wait(() => NMS._internals.universe.system.homePort.aperture === 0);
     } catch (error) {
@@ -242,7 +244,8 @@ try {
     assert.equal(musicRequests.has('/assets/audio/deep-space-station.mp3'),false);
     console.log('Released station cue',Array.from(musicRequests));
   }
-  await page.keyboard.press('x');
+  if (process.env.COCKPIT) await page.keyboard.press('x');
+  await wait(()=>NMS._internals.nav.vel.length()===0);
   await page.keyboard.press('l');
   assert.equal((await state()).scene,'space','cannot capture stern-first');
   const fold=async ms=>{
@@ -263,11 +266,13 @@ try {
     assert.ok(clear.local[2]>before.local[2]+2000);
     const laps=Number(process.env.LAP);
     assert.ok(Number.isInteger(laps) && laps>=1);
-    const finish=laps*2*Math.PI-.042;
+    const finish=laps*2*Math.PI;
     await page.evaluate(({finish,laps})=>{
-      const {nav,universe}=NMS._internals;
+      const {nav,universe,spaceCtl}=NMS._internals;
       const port=universe.system.homePort;
       const p=port.localPoint(nav.pos,nav.pos.clone()), radius=p.z;
+      const vel=nav.vel.clone();
+      window.onFinal=false;
       const up=p.clone().set(0,1,0), q=nav.quat.clone();
       window.bearing=0;
       window.flightLog={minRadius:radius,peakSpeed:0,passes:0};
@@ -285,14 +290,22 @@ try {
         flightLog.minRadius=Math.min(flightLog.minRadius,r);
         flightLog.peakSpeed=Math.max(flightLog.peakSpeed,nav.vel.length());
         flightLog.passes++;
-        const correction=Math.atan2(r-target,11000);
-        nav.quat.copy(port.group.quaternion).multiply(q.setFromAxisAngle(up,a-Math.PI/2+correction+.14));
-        if(window.bearing<finish) requestAnimationFrame(steer);
+        // Cruise along a circle by thrusting inward, not tangent to it.
+        // Match centripetal acceleration plus radial error and drift.
+        vel.copy(nav.vel).applyQuaternion(q.copy(port.group.quaternion).invert());
+        const radial=(vel.x*p.x+vel.z*p.z)/r;
+        const tangent=(vel.x*p.z-vel.z*p.x)/r;
+        const force=tangent*tangent/r+(r-target)*.0015+radial*.07;
+        const lead=Math.asin(Math.max(-.95,Math.min(.95,force/(45*spaceCtl.gravityPower))));
+        const heading=tangent>1 ? Math.atan2(-vel.x,-vel.z) : a-Math.PI/2;
+        nav.quat.copy(port.group.quaternion).multiply(q.setFromAxisAngle(up,heading+lead));
+        const stopAngle=Math.atan2(spaceCtl.stopDistance,r);
+        window.onFinal=window.bearing>=finish-stopAngle;
+        if(!window.onFinal) requestAnimationFrame(steer);
       }
       steer();
     },{finish,laps});
-    await page.keyboard.down('w');
-    await page.keyboard.down('Shift');
+    await page.keyboard.press('g');
     await page.keyboard.down('z');
     await page.evaluate(()=>document.dispatchEvent(new MouseEvent('mousemove',{
       bubbles:true,movementX:-444,movementY:-16,
@@ -300,19 +313,18 @@ try {
     for (let lap=0;lap<laps;lap++) {
       const bearings=lap ? [.64,1.58,2.025,2.12,3.08,4.12,4.27,5.23] : [1.50,3.04,4.58];
       for (const [i,b] of bearings.entries()) {
-        await page.waitForFunction(t=>window.bearing>=t,2*Math.PI*lap+b,{timeout:120000});
+        await page.waitForFunction(t=>window.bearing>=t,2*Math.PI*lap+b,{timeout:260000});
         await photo(lap ? 'sweep-'+lap+'-'+i : 'lap-'+(i+1));
         assert.ok(await page.evaluate(()=>document.querySelector('#berth-marker').hidden));
       }
     }
-    await page.waitForFunction(t=>window.bearing>=t,finish,{timeout:120000});
-    await page.keyboard.up('z');
-    await page.keyboard.up('Shift');
-    await page.keyboard.up('w');
+    await page.waitForFunction(()=>window.onFinal,null,{timeout:260000});
     await page.keyboard.press('x');
+    await page.keyboard.up('z');
+    await wait(()=>NMS._internals.nav.vel.length()===0);
     const flight=await page.evaluate(()=>window.flightLog);
     console.log('Circuits',laps,JSON.stringify(flight));
-    assert.ok(flight.peakSpeed>3000 && flight.minRadius>46000);
+    assert.ok(flight.peakSpeed>1199 && flight.peakSpeed<1201 && flight.minRadius>46000);
     if (laps>1) assert.ok(flight.minRadius<55000);
     await photo('lap-end');
   }
@@ -325,6 +337,18 @@ try {
     nav.quat.copy(port.group.quaternion).multiply(nav.quat.clone().setFromAxisAngle(p.set(0,1,0),yaw));
   });
   await page.waitForTimeout(1000);
+  if (!process.env.LAP && !process.env.COCKPIT) {
+    // At ~700 m from the closed port: build speed inbound until our
+    // actual stopping envelope first intersects the hangar, then brake.
+    await page.keyboard.down('Shift');
+    await wait(()=>document.querySelector('#flight-drive').classList.contains('is-warning'));
+    await page.keyboard.press('x');
+    await page.keyboard.up('Shift');
+    await wait(()=>NMS._internals.spaceCtl.braking);
+    await photo('warning');
+    await wait(()=>NMS._internals.nav.vel.length()===0);
+    assert.ok((await state()).local[2]>43660, 'flight-path warning left insufficient braking room');
+  }
   await photo('approach');
   const inbound=await state();
   const fuel=await page.evaluate(()=>NMS.stats().pulseFuel);

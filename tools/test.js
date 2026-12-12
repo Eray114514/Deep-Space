@@ -36,7 +36,8 @@ if (!runtimeVersion || pkg.version !== runtimeVersion || lock.version !== runtim
 
 const THREE = await import('three');
 const { startDevServer, startServer } = await import('./server.js');
-const { applyFlightThrusters, guidePlanetApproach, stabilizeHorizon,
+const { DRIVE } = await import('../src/flight-drive.js');
+const { applyFlightThrusters, stabilizeHorizon,
   applyFlightSteering, flightBoostSpeedLimit, pulseBurstDistance } = await import('../src/controls.js');
 const { Ship, landingDescentProgress, SHIP_LANDING_PROFILE } = await import('../src/effects.js');
 const { PULSE_TIMING, pulseChannels, pulseChargeFromHold, pulseChargeScaling, pulseDisplacement, warpApproachRemaining, warpChannels,
@@ -110,13 +111,11 @@ if (openPulseDistance !== 6200 || atmosphericPulseDistance !== 400) {
   throw new Error('Pulse distance scaling or terrain clearance cap drifted');
 }
 
-// Full gauge deflection is the real RMB governor in every atmosphere and at
-// every gravity allocation; pulse speed may exceed it only in the readout.
-if (Math.abs(flightBoostSpeedLimit(620, 0, 1) - 6832.4) > 1e-8
-    || Math.abs(flightBoostSpeedLimit(620, 1, 1) - 5208) > 1e-8
-    || Math.abs(flightBoostSpeedLimit(620, 0.5, 1.2) - 7224.24) > 1e-8) {
-  throw new Error('RMB boost governor no longer owns the HUD full-scale speed');
+// Power changes thrust, never the vacuum reference speed.
+if (flightBoostSpeedLimit() !== DRIVE.boostLimit || flightBoostSpeedLimit(60) >= 120) {
+  throw new Error('Boost gauge must respect the terrain-follow envelope');
 }
+await import('./flightdrivetest.js');
 
 // Warp is one continuous shot: no channel may jump between frames at any
 // phase boundary, the destination is swapped while the tunnel is opaque, and
@@ -181,44 +180,12 @@ if (forwardBefore.angleTo(forwardAfter) > 1e-6 || upAfter.angleTo(new THREE.Vect
   throw new Error('Horizon stabilization changed heading or failed to remove roll');
 }
 
-// Approach behavior must be rotationally invariant: aiming at a pole, the
-// opposite pole or the equator produces the same inward path and never an
-// artificial outward kick from the speed limiter.
-const approachResults = [];
-for (const radial of [
-  new THREE.Vector3(1, 0, 0),
-  new THREE.Vector3(0, 1, 0),
-  new THREE.Vector3(0, -1, 0),
-]) {
-  const forward = radial.clone().negate();
-  const reference = Math.abs(radial.y) < 0.9
-    ? new THREE.Vector3(0, 1, 0)
-    : new THREE.Vector3(1, 0, 0);
-  const tangent = new THREE.Vector3().crossVectors(radial, reference).normalize();
-  const velocity = forward.clone().multiplyScalar(4200).addScaledVector(tangent, 9000);
-  const beforeAngle = velocity.angleTo(forward);
-  const intersects = guidePlanetApproach(velocity, forward, radial, 480000, 390000, 1400, 0.2);
-  const inward = -velocity.dot(radial);
-  const afterAngle = velocity.angleTo(forward);
-  if (!intersects || inward <= 0 || inward > 1400.0001 || afterAngle >= beforeAngle) {
-    throw new Error(`Planet approach guidance failed for radial ${radial.toArray()}`);
-  }
-  approachResults.push({ speed: velocity.length(), inward, angle: afterAngle });
-}
-for (const result of approachResults.slice(1)) {
-  if (Math.abs(result.speed - approachResults[0].speed) > 1e-6
-      || Math.abs(result.inward - approachResults[0].inward) > 1e-6
-      || Math.abs(result.angle - approachResults[0].angle) > 1e-6) {
-    throw new Error('Planet approach changes with world-axis orientation');
-  }
-}
-
 // A/D must produce equal, opposite lateral thrust in the ship's local frame.
 const thrustQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.2, 0.7, -0.1));
 const localRight = new THREE.Vector3(1, 0, 0).applyQuaternion(thrustQuat);
-const dVelocity = applyFlightThrusters(new THREE.Vector3(), thrustQuat, 0, 1, 100, 0.1).clone();
-const aVelocity = applyFlightThrusters(new THREE.Vector3(), thrustQuat, 0, -1, 100, 0.1).clone();
-if (dVelocity.dot(localRight) < 41.99 || aVelocity.dot(localRight) > -41.99
+const dVelocity = applyFlightThrusters(new THREE.Vector3(), thrustQuat, 0, 1, 0, 0.1).clone();
+const aVelocity = applyFlightThrusters(new THREE.Vector3(), thrustQuat, 0, -1, 0, 0.1).clone();
+if (dVelocity.dot(localRight) < 0.499 || aVelocity.dot(localRight) > -0.499
     || dVelocity.clone().add(aVelocity).length() > 1e-8) {
   throw new Error('A/D lateral thrusters are missing, too weak, or asymmetric');
 }
@@ -300,7 +267,7 @@ for (let i = 0; i < 120; i++) {
   }
 }
 const lowNavVelocity = applyFlightThrusters(
-  new THREE.Vector3(), thrustQuat, 0, 1, 100, 0.1, 1, .5,
+  new THREE.Vector3(), thrustQuat, 0, 1, 0, 0.1, 1, .5,
 );
 if (Math.abs(lowNavVelocity.dot(localRight) - dVelocity.dot(localRight) * .5) > 1e-6) {
   throw new Error('Navigation power does not scale lateral thruster authority');
@@ -398,4 +365,4 @@ await import('./terraindetailframetest.js');
 await import('./oceanrenderframetest.js');
 await import('./musictest.js');
 
-console.log(`PASS: ${sourceFiles.length} modules parse; version ${runtimeVersion}, flight controls, stationary hover, polar approach guidance, horizon stabilization, terrain detail phases, and dev-port fallback are valid.`);
+console.log(`PASS: ${sourceFiles.length} modules parse; version ${runtimeVersion}, flight controls, stationary hover, inertial flight and vector braking, horizon stabilization, terrain detail phases, and dev-port fallback are valid.`);

@@ -399,15 +399,18 @@ for (const cockpit of [true,false]) {
   assert.ok(sample(0,540,0),'missing hangar');
 }
 {
-  const reach=(x,y,z,dx,dz,distance,cockpit=false)=>{
+  const reach=(x,y,z,dx,dz,distance,cockpit=false,speed=0)=>{
     const pos=v(x,y,z).applyQuaternion(port.group.quaternion).add(port.posUniv);
     const direction=v(dx,0,dz).normalize().applyQuaternion(port.group.quaternion);
-    const nav={pos,quat:new THREE.Quaternion().setFromUnitVectors(v(0,0,-1),direction),vel:v()};
+    const nav={pos,quat:new THREE.Quaternion().setFromUnitVectors(v(0,0,-1),direction),vel:direction.clone().multiplyScalar(speed)};
     return portPulseRange(port,nav,direction,distance,cockpit);
   };
   for (const cockpit of [true,false]) {
     const toDoor=z=>reach(0,A01.y,A01.z+z,0,-1,210000,cockpit);
     const stop=toDoor(45000);
+    const fast = reach(0,A01.y,A01.z+45000,0,-1,210000,cockpit,360);
+    assert.ok(Math.abs(stop-fast-3060)<1, 'forward fold reserves reaction and braking distance');
+    assert.equal(reach(0,A01.y,44100,0,1,16000,cockpit,360),16000);
     assert.ok(stop>44700 && stop<44930,'full port crossing stopped at '+stop);
     const close=toDoor(600);
     assert.ok(close>350 && close<530,'shorten rather than block '+close);
