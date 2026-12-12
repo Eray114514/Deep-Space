@@ -352,13 +352,17 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   // Lift the cellular peaks, leaving broad saddles between them.
   let dome = smoothstep(0.26, 0.94, cluster * (0.25 + 0.75 * roll));
   let depth = smoothstep(0.12, 0.37, top);
-  top += max(0.0, deck + tower - top) * blanket * dome * depth * 0.70;
+  // Give the shoulders of neighbouring cells a common shelf, with
+  // broad depressions between clusters even when fine relief fades.
+  let saddle = (1.0 - cluster) * (1.0 - 0.52 * roll);
+  top *= 1.0 - 0.24 * blanket * saddle;
+  top += max(0.0, deck + tower - top) * blanket * dome * depth * 0.91;
   let billow = smoothstep(0.18, 0.81, bump);
   let relief = blanket * resolved * (1.0 - smoothstep(125.0, 330.0, skinFilter));
   let crest = (billow - 0.48) * relief;
   let trough = (1.0 - smoothstep(0.15, 0.68, small)) * relief;
   top += clamp((crest * 0.40 - trough * 0.15) * min(top, 0.27), -0.067, max(0.0, deck + tower - top));
-  gHollow = sat((blanket - 0.70 * relief * billow) * (1.0 - dome) + 0.50 * trough);
+  gHollow = sat((blanket - 0.70 * relief * billow) * (1.0 - dome) * (0.56 + 0.88 * saddle) + 0.50 * trough);
   top = clamp(top, 0.070, 0.96);
   gCrown = top;
 
