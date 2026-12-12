@@ -130,8 +130,25 @@ export class TerrainHeightField {
     const share = 1 / (1 + Math.exp((edge + 0.08) / 0.16));
     const stands = lerp(share, Math.max(grove, outliers), broadWeight);
     const meadow = (0.004 + 0.76 * stands) * smoothstep(-0.85, -0.45, moisture);
-    const cover = lerp(meadow, 0.77 + 0.23 * pocket, forest);
+    let cover = lerp(meadow, 0.77 + 0.23 * pocket, forest);
+    // Broken belts of trees follow the banks in otherwise open country.
+    // Use the same signed relief as the meadow tint and the same patch
+    // field as upland groves, leaving gaps along the wettest channel.
+    if (this.lowlandAmp && cover < 0.76 && landT < 0.36 && moisture > -0.53) {
+      const clump = smoothstep(-0.02, 0.29, patch + district * 0.22);
+      if (clump > 0) {
+        const bank = this.shelteredBank(dir, landT, maxFreq);
+        cover = Math.max(cover, 0.76 * bank * clump * smoothstep(-0.53, -0.16, moisture));
+      }
+    }
     return cover * (1 - smoothstep(0.46, 0.60, landT));
+  }
+
+  shelteredBank(dir, landT, maxFreq) {
+    if (!this.lowlandAmp || landT <= 0.055 || landT >= 0.36) return 0;
+    const hollow = -this.lowlandShape(dir, maxFreq);
+    return smoothstep(0.055, 0.12, landT) * (1 - smoothstep(0.24, 0.36, landT))
+      * smoothstep(0.20, 0.63, hollow) * (1 - smoothstep(0.82, 1.10, hollow));
   }
 
   // How far a wood is rainforest: 0 in the temperate woods, 1 in the hot, wet

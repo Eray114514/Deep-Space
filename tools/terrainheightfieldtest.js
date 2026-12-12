@@ -19,7 +19,7 @@ import { canonicalHomeBody } from './canonical-planet-fixture.js';
   plain.alpineStrength = 0;
   const uncut = TerrainHeightField.fromSnapshot(snapshot);
   uncut.lowlandAmp = 0;
-  let hollows = 0, shelves = 0;
+  let hollows = 0, shelves = 0, gained = 0;
   const worker = TerrainHeightField.fromSnapshot(structuredClone(snapshot));
   const dir = new THREE.Vector3(), east = new THREE.Vector3(), across = new THREE.Vector3();
   let low = 0, peaks = 0, before = 0, after = 0, drift = 0;
@@ -40,6 +40,15 @@ import { canonicalHomeBody } from './canonical-planet-fixture.js';
       if (delta > 5) shelves++;
     }
     assert.equal(h, worker.height(dir, home.fullMaxFreq));
+    const t = home.landT(h), moisture = home.landMoisture(dir);
+    const old = uncut.woodlandCover(dir, t, moisture, home.fullMaxFreq);
+    const cover = home.woodlandCover(dir, t, moisture, home.fullMaxFreq);
+    assert.ok(cover >= old, 'valley woodland displaced existing stands');
+    assert.equal(cover, worker.woodlandCover(dir, t, moisture, home.fullMaxFreq));
+    if (cover > old) {
+      assert.ok(home.shelteredBank(dir, t, home.fullMaxFreq) > 0);
+      gained++;
+    }
     assert.equal(h > home.seaLevel, base > home.seaLevel, 'alpine detail changed a water boundary');
     if (base < home.landDatum + home.hAmp * 0.038) {
       assert.equal(h, base, 'uplift reached a coastal plain or river bed');
@@ -57,6 +66,7 @@ import { canonicalHomeBody } from './canonical-planet-fixture.js';
   }
   assert.ok(low > count / 2 && peaks > 100, 'exercise both lowlands and ranges');
   assert.ok(hollows > 100 && shelves > 100, 'exercise both hollows and shelves');
+  assert.ok(gained > 0, 'sample newly wooded banks');
   assert.ok(after > 1.25 * before, 'mountain flanks need local relief');
   assert.ok(Math.abs(drift / peaks) < 160, 'mountain belts rise too much as detail resolves');
   home.dispose();
