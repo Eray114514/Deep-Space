@@ -6085,6 +6085,10 @@ function ambience(dt = 1 / 60) {
     const atmosphere = clamp(inAtmo * day, 0, 1);
     const daylight = radianceMode === 'planet' && !envUnderwater
       ? clamp(environmentState.atmosphere * 1.6, 0, 1) * day : 0;
+    if (gradePass_?.uniforms.uDaylight) {
+      gradePass_.uniforms.uDaylight.value = daylight * smoothstep(0.95, 0.995, lightingFrame.proximity)
+        * (1 - 0.7 * lightingFrame.sunset);
+    }
     renderer.toneMappingExposure = reference
       * (nodePipeline.starAdaptation?.(dt, { atmosphere, reference, daylight }) ?? 1);
     const keepProbeWarm = state === 'walk' || state === 'shipwalk' || state === 'landed' || state === 'boarding';
