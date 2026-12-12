@@ -577,6 +577,7 @@ export class WalkControls {
     this.grounded = false;
     this.eyeHeight = PACE.eye;
     this.standEyeHeight = PACE.eye;
+    this.headroomLimit = Infinity;
     this.crouching = false;
     this.sliding = false;
     this.stance = 'stand';
@@ -641,6 +642,7 @@ export class WalkControls {
     this.vR = 0;
     this.hSpeed.set(0, 0, 0);
     this.eyeHeight = this.standEyeHeight;
+    this.headroomLimit = Infinity;
     this.running = false;
     this.crouching = false;
     this.sliding = false;
@@ -678,6 +680,7 @@ export class WalkControls {
     this._nodVel = 0;
     this.runOut = 0;
     this.eyeHeight = this.standEyeHeight;
+    this.headroomLimit = Infinity;
   }
 
   // A parachute or long-fall touchdown: knees take the load, the head nods
@@ -748,11 +751,15 @@ export class WalkControls {
       }
     }
 
-    this.crouching = this.sliding || crouchHeld;
+    const wasLow = this.crouching || this.eyeHeight < this.standEyeHeight - 0.12;
+    const forcedCrouch = wasLow && this.headroomLimit < this.standEyeHeight - 0.05;
+    this.crouching = this.sliding || crouchHeld || forcedCrouch;
     this.stance = this.sliding ? 'slide' : this.crouching ? 'crouch' : 'stand';
-    const targetEye = Math.max(0.8, (this.sliding ? 0.86 : this.crouching ? 1.08 : this.standEyeHeight) - this.landDip);
+    const rawTargetEye = (this.sliding ? 0.86 : this.crouching ? 1.08 : this.standEyeHeight) - this.landDip;
+    const targetEye = Math.max(0.8, wasLow ? Math.min(rawTargetEye, this.headroomLimit) : rawTargetEye);
     const prevEye = this.eyeHeight;
     this.eyeHeight += (targetEye - this.eyeHeight) * (1 - Math.exp(-dt * 14));
+    if (wasLow && this.eyeHeight > this.headroomLimit) this.eyeHeight = Math.max(0.8, this.headroomLimit);
     if (this._landHold > 0) this._landHold -= dt;
     else if (this.landDip > 0) this.landDip = this.landDip < 0.004 ? 0 : this.landDip * Math.exp(-dt * 3.4);
     if (this._nod !== 0 || this._nodVel !== 0) {
@@ -805,8 +812,9 @@ export class WalkControls {
     this.posLocal.copy(_u).multiplyScalar(r);
 
     // Optional authored props share the same planet-local frame as terrain.
-    // The resolver may push the capsule out of a volume or replace the terrain
-    // floor with a walkable top face.
+    // The resolver may push the capsule out of a volume, cap headroom under an
+    // overhang, or replace the terrain floor with a walkable top face.
+    this.headroomLimit = Infinity;
     this.resolveCollision?.(this, this.previousPosLocal);
 
     if (!wasGrounded && this.grounded && preLandingVr < -1.8) {

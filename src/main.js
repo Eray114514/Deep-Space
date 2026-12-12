@@ -37,7 +37,8 @@ import { landingDescentProgress, SHIP_LANDING_PROFILE,
 import { loadShipModel, loadShipProbes } from './halcyon/ship/model.js';
 import { loadCabinProp } from './halcyon/ship/cabin-props.js';
 import { ShipAudio } from './halcyon/ship/ship-audio.js';
-import { ShipView, SHIP_WALK_EYE_HEIGHT, RAMP_RUNOUT, applyOpticalZoomFov } from './ship-view.js';
+import { ShipView, SHIP_WALK_EYE_HEIGHT, applyOpticalZoomFov } from './ship-view.js';
+import { resolveParkedShipCollision as resolveShipCollision } from './ship-collision.js';
 import {
   GEAR_GROUND_Y,
   GEAR_PADS,
@@ -1747,9 +1748,6 @@ let flightTerrainContacts = 0;
 let terrainFollowEnabled = true;   // dev A/B switch: NMS.setTerrainFollow(false)
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
-const shipCollisionCurrent = new THREE.Vector3();
-const shipCollisionPrevious = new THREE.Vector3();
-const shipCollisionInverse = new THREE.Quaternion();
 const _sky = new THREE.Color();
 const _c2 = new THREE.Color();
 const _zenithMul = new THREE.Color(0.3, 0.42, 0.78);
@@ -2919,122 +2917,7 @@ function shipFootprintRange(planet, centerDir, localQuat) {
 }
 
 function resolveParkedShipCollision(controller, previousPosition) {
-  if (recallInFlight || ship.orbitalStandby
-      || controller.planet !== ship.parkedPlanet || !ship.parkedLocal
-      || !ship.parkedLocalQuat || ship.parkAmt < 0.98) {
-    ship.suppressHoverSway = false;
-    return;
-  }
-
-  shipCollisionInverse.copy(ship.parkedLocalQuat).invert();
-  shipCollisionCurrent.copy(controller.posLocal).sub(ship.parkedLocal)
-    .applyQuaternion(shipCollisionInverse);
-  shipCollisionPrevious.copy(previousPosition).sub(ship.parkedLocal)
-    .applyQuaternion(shipCollisionInverse);
-
-  const radius = 0.44;
-  const eyeHeight = controller.eyeHeight;
-  let resolved = false;
-  const rampOpen = shipView.rampWalkable(true);
-  const rampTip = shipView.rampTipLocal();
-  ship.suppressHoverSway = ship.hoverMode === 'extract'
-    && Math.abs(shipCollisionCurrent.x) < 2.6
-    && shipCollisionCurrent.z > ship.def.dims.rampHingeZ - 1
-    && shipCollisionCurrent.z < rampTip.z + 3.6;
-
-  // Open cargo ramp: walkable sloped deck leading smoothly from the terrain (or
-  // low-hover extraction lip) up into the cargo hold (y = -0.06 at hinge z = 15.15).
-  let onOpenRamp = false;
-  const rampWalkHalfW = Math.max(1.2, (ship.def.dims.rampHalfW ?? 2.18) - 0.30);
-  if (rampOpen
-      && Math.abs(shipCollisionCurrent.x) <= rampWalkHalfW + 0.20
-      && shipCollisionCurrent.z >= ship.def.dims.rampHingeZ - 0.7
-      && shipCollisionCurrent.z <= rampTip.z + RAMP_RUNOUT) {
-    const deckY = shipView.rampFloorY(shipCollisionCurrent.z, shipCollisionCurrent.x);
-    const prevDeckY = shipView.rampFloorY(shipCollisionPrevious.z, shipCollisionPrevious.x);
-    const feet = shipCollisionCurrent.y - eyeHeight;
-    const prevFeet = shipCollisionPrevious.y - eyeHeight;
-    const stepUpTolerance = ship.hoverMode === 'extract' ? 0.98 : 0.78;
-    if (feet <= deckY + 0.85
-        && prevFeet >= Math.min(prevDeckY, rampTip.y) - stepUpTolerance
-        && controller.vR <= 0.85) {
-      onOpenRamp = true;
-      if (feet <= deckY + .22 || Math.abs(prevFeet - prevDeckY) < .09) {
-        shipCollisionCurrent.y = deckY + eyeHeight;
-        controller.vR = 0;
-        controller.grounded = true;
-        resolved = true;
-      }
-      if (shipCollisionCurrent.z < rampTip.z - 0.12 && Math.abs(shipCollisionCurrent.x) > rampWalkHalfW) {
-        shipCollisionCurrent.x = clamp(shipCollisionCurrent.x, -rampWalkHalfW, rampWalkHalfW);
-        resolved = true;
-      }
-    }
-  }
-
-  if (!onOpenRamp) {
-    const hingeZ = ship.def.dims.rampHingeZ ?? 15.15;
-    const closedRampCollider = !rampOpen
-      ? [
-          { center: [0, 0.65, hingeZ + 0.80], half: [2.28, 0.72, 0.85] },
-          { center: [0, 1.80, hingeZ + 2.55], half: [2.38, 0.72, 0.95] },
-        ]
-      : [];
-    for (const collider of [...closedRampCollider, ...SHIP_LANDING_PROFILE.colliders]) {
-      const [cx, cy, cz] = collider.center;
-      const [hx, hy, hz] = collider.half;
-      const minX = cx - hx - radius;
-      const maxX = cx + hx + radius;
-      const minZ = cz - hz - radius;
-      const maxZ = cz + hz + radius;
-      const bottom = cy - hy;
-      const top = cy + hy;
-      const inside = shipCollisionCurrent.x >= minX && shipCollisionCurrent.x <= maxX
-        && shipCollisionCurrent.z >= minZ && shipCollisionCurrent.z <= maxZ;
-      if (!inside) continue;
-
-      const feet = shipCollisionCurrent.y - eyeHeight;
-      const previousFeet = shipCollisionPrevious.y - eyeHeight;
-      const mantleReach = top - feet;
-      if (controller.vR > 0 && mantleReach >= 0 && mantleReach <= 1.12) {
-        shipCollisionCurrent.y = top + eyeHeight;
-        controller.vR = 0;
-        controller.grounded = true;
-        resolved = true;
-        break;
-      }
-      if (controller.vR <= 0 && previousFeet >= top - 0.18 && feet <= top + 0.28) {
-        shipCollisionCurrent.y = top + eyeHeight;
-        controller.vR = 0;
-        controller.grounded = true;
-        resolved = true;
-        break;
-      }
-
-      const bodyOverlaps = shipCollisionCurrent.y > bottom
-        && feet < top - 0.03;
-      if (!bodyOverlaps) continue;
-
-      const previousInsideX = shipCollisionPrevious.x >= minX && shipCollisionPrevious.x <= maxX;
-      const previousInsideZ = shipCollisionPrevious.z >= minZ && shipCollisionPrevious.z <= maxZ;
-      if (!previousInsideX) shipCollisionCurrent.x = shipCollisionPrevious.x;
-      if (!previousInsideZ) shipCollisionCurrent.z = shipCollisionPrevious.z;
-      if (previousInsideX && previousInsideZ) {
-        const distances = [
-          [Math.abs(shipCollisionCurrent.x - minX), minX, 'x'],
-          [Math.abs(maxX - shipCollisionCurrent.x), maxX, 'x'],
-          [Math.abs(shipCollisionCurrent.z - minZ), minZ, 'z'],
-          [Math.abs(maxZ - shipCollisionCurrent.z), maxZ, 'z'],
-        ].sort((a, b) => a[0] - b[0]);
-        shipCollisionCurrent[distances[0][2]] = distances[0][1];
-      }
-      resolved = true;
-    }
-  }
-
-  if (!resolved) return;
-  controller.posLocal.copy(shipCollisionCurrent.applyQuaternion(ship.parkedLocalQuat))
-    .add(ship.parkedLocal);
+  resolveShipCollision(ship, shipView, controller, previousPosition, { recallInFlight });
 }
 
 // Set the ship down on flat, dry tripod-conforming ground ~22 m from where the

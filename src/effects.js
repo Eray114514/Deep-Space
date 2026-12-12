@@ -35,25 +35,29 @@ const _fallbackSunColor = new THREE.Color(1.0, 0.93, 0.84);
 // the loading veil and hands the parsed glTF to the Ship constructor, so
 // construction itself stays synchronous.
 
-// One authored size contract drives landing clearance and walk collision.
-// Values follow the HALCYON VII definition (src/halcyon/ship/ships/halcyon.js):
+// One authored size contract drives landing clearance and fallback walk collision.
+// Values follow the Isobath HALCYON VII hull (tools/blender/halcyon/isobath.py):
 // Metres, +Y up, cabin floor at zero. The deployed shoes reach y = -2.26.
 export const SHIP_LANDING_PROFILE = Object.freeze({
   scale: 1,
   bounds: Object.freeze({
-    minY: -2.26, maxY: 5.74, halfX: 13.0, halfZ: 18.4,
+    minY: -2.26, maxY: 4.25, halfX: 18.2, halfZ: 20.8,
   }),
   groundClearance: 0.55,
-  footprint: [[0,-18.4],[-2.8,-7.6],[2.8,-7.6],[-4.22,-1.8],[4.22,-1.8],[-6.15,9.7],[6.15,9.7],[-13,14],[13,14],[0,19.6]],
+  footprint: [[0,-20.75],[-3.9,-14.0],[3.9,-14.0],[-5.9,-9.0],[5.9,-9.0],[-9.5,0],[9.5,0],[-10.35,5.0],[10.35,5.0],[-8.9,14.5],[8.9,14.5],[0,19.6]],
   colliders: [
-    { center:[0,1.1,-14.8], half:[1.7,.83,3.35] },
-    { center:[0,1.87,-7.85], half:[2.77,1.72,3.62] },
-    { center:[0,1.98,4.75], half:[3.52,2.04,8.98] },
-    { center:[0,3.1,14.8], half:[2.8,.25,1.08] },
-    ...[-1,1].flatMap(s => [
-      { center:[s*3.02,1.4,14.72], half:[.62,1.45,1.2] },
-      { center:[s*6.40,1.52,9.20], half:[1.61,1.11,8.20] },
-      { center:[s*9.9,1.59,10.30], half:[1.38,.40,3.00] },
+    // Pointed nose & forward sensor keel (z = -20.5 .. -13.0)
+    { center: [0, 0.35, -16.75], half: [2.20, 2.00, 3.75] },
+    // Forward hull & cockpit flanks (z = -13.0 .. -3.5)
+    { center: [0, 1.30, -8.25], half: [5.60, 2.85, 4.75] },
+    // Main mid-fuselage & cabin body (z = -3.5 .. 15.15)
+    { center: [0, 1.05, 5.82], half: [9.00, 2.65, 9.33] },
+    // Aft dorsal brow above the cargo ramp portal (z = 15.15 .. 18.5)
+    { center: [0, 2.80, 16.82], half: [2.70, 0.45, 1.68] },
+    // Port & starboard aft nacelle pods and swept wings
+    ...[-1, 1].flatMap((s) => [
+      { center: [s * 5.85, 1.25, 16.65], half: [2.75, 2.30, 1.85] },
+      { center: [s * 12.60, 0.50, 4.30], half: [5.50, 0.45, 6.40] },
     ]),
   ],
 });
