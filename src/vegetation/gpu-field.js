@@ -70,6 +70,7 @@ export class GpuScatter extends Scatter {
     this.field.stride=30;
     // Shrubs have their own field and so their own render origin.
     this.shrubField=new SurfaceCells(false,this.profile.shrubReach,true);
+    this.shrubField.shrubDensity=this.profile.shrub;
     this.shrubFrame=new VegetationFrame();
     // Blades are planted out to grassReach. From a ship that ring is a small
     // disc on a bare plain, so the meadow carries on past it as broad patches,
@@ -100,7 +101,13 @@ export class GpuScatter extends Scatter {
     if (planet!==this.planet) this.setPlanet(alt<8000 ? planet : null);
     if (!this.planet) return;
     this.suspended=alt>700;
-    if (this.suspended) { this.hideAll(); return; }
+    if (this.suspended) {
+      // Prepare the incoming scrub while descending, before the meadow
+      // and the contact grass also start drawing from this frame's budget.
+      if (alt<1400) this.shrubField.update(planet,camera,budget);
+      this.hideAll();
+      return;
+    }
     const f=this.field;
     // Resolution changes and governor steps must not change the whole meadow
     // on one frame. Only the distant field is allowed to lose plants.
@@ -133,7 +140,7 @@ export class GpuScatter extends Scatter {
     this.wideFrame.uniforms.uScatterCam.value.copy(camera).sub(w.origin);
     this.wideFrame.uniforms.uScatterFade.value.set(0,0);
     for (const [kind,mesh] of Object.entries(this.meshes)) {
-      if (kind==='shrub') publish(s,mesh,camera,2,this.profile.shrub);
+      if (kind==='shrub') publish(s,mesh,camera,2,s.shrubDensity);
       else if (kind==='grassWide') publish(w,mesh,camera,0,this.grassDensity*this.profile.grass);
       else publish(f,mesh,camera,0,this.grassDensity*this.profile.grass);
     }
