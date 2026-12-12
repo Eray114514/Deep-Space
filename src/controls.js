@@ -357,6 +357,13 @@ export class SpaceControls {
     this.charge = 0;
   }
 
+  resumeLaunch(throttle, boost, stick) {
+    this.throttleInput = throttle;
+    this.boostLevel = boost;
+    this._wasBoosting = boost > 0;
+    if (this.canSteer()) this.captureSteering(stick.x, stick.y, .0034);
+  }
+
   clearTransientInput() {
     this.resetDrive();
     this.throttleInput = 0;

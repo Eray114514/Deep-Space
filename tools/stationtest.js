@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { HALCYON, CHASE_MOUNT_Y, CHASE_MOUNT_Z } from '../src/halcyon/ship/ships/halcyon.js';
 import { A01, B01 } from '../src/station/port.js';
 import { portPulseRange } from '../src/station/contact.js';
-import { dockGuidance } from '../src/station/departure.js';
+import { Departure, dockGuidance } from '../src/station/departure.js';
 import { HomePort, TIANQUE, decodeStation, stationShell, stationTrim } from '../src/station/tianque.js';
 import { readFile } from 'node:fs/promises';
 import { TIME_SCALE } from '../src/astronomy.js';
@@ -16,6 +16,30 @@ import { StationArrival } from '../src/station/arrival.js';
 import { createOutpostProps } from '../src/surface/props.js';
 
 const v = (...a) => new THREE.Vector3(...a);
+// Exercise the real departure integrator across frame rates, camera
+// distances and engine power. The browser test covers the actual camera.
+for (const hz of [30,60,120]) {
+  for (const [zoom,power,key] of [[0,1,'ShiftRight'],[1,1,'ShiftLeft'],[2,.65,'ShiftLeft']]) {
+    const d = Object.assign(Object.create(Departure.prototype), {
+      exitStick:new THREE.Vector2(), elapsed:7.82, speed:0, orbitPitch:0, orbitYaw:0,
+      port:{padZ:-94}, view:{touchMove:{y:0}, isCockpit:()=>zoom===0, chaseZoom:zoom},
+      ship:{parkedPosUniv:v(), parkedQuat:new THREE.Quaternion(), group:new THREE.Group()},
+      nav:{pos:v(), vel:v()}, moveHull(){},
+    });
+    const distance = Math.max(58,33+CHASE_MOUNT_Z*zoom)+94;
+    const time = Math.sqrt(2*distance/(45*power));
+    const input = {KeyW:true,[key]:true};
+    let frames = 1;
+    while (!d.advance(1/hz,input,power)) {
+      assert.ok(++frames <= Math.ceil(time*hz)+1, 'no scripted speed plateau');
+    }
+    assert.ok(Math.abs(frames/hz-time)<1/hz+.0001);
+    assert.ok(Math.abs(d.nav.vel.length()-frames/hz*45*power)<.001);
+    assert.equal(d.boost,1);
+    assert.ok(d.port.departed);
+  }
+}
+
 // A far caster in light-space Z can cross the same patch as a nearby fitting.
 // Check each prefix, including a scaled box whose centre is outside the tile.
 {

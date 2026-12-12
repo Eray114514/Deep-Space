@@ -8,11 +8,19 @@ import {launchTestBrowser,openTestGame} from './test-renderer.js';
 const out=process.env.SHOT_OUT || 'test-results/tianque/departure';
 const width=Number(process.env.WIDTH || 1440);
 const survey=!!process.env.CAPTURE, hero=!!process.env.HERO;
+const powered=!!process.env.POWER_EXIT;
 await mkdir(out,{recursive:true});
 const {server,port}=await startServer(0);
 const browser=await launchTestBrowser();
 const errors=[];
 try {
+  await run();
+} finally {
+  await browser.close();
+  server.close();
+}
+
+async function run() {
   const page=await browser.newPage({viewport:{width,height:Math.round(width*9/16)}});
   const musicRequests = new Set();
   page.on('request', request => {
@@ -112,6 +120,13 @@ try {
   await wait(()=>NMS.state==='shipwalk');
   await page.keyboard.up('Shift');
   await photo('ramp');
+  if (powered) {
+    await wait(()=>NMS._internals.shipView.walkPos.z<9.3);
+    await page.keyboard.up('w');
+    await page.waitForTimeout(500);
+    await photo('sight-glass');
+    await page.keyboard.down('w');
+  }
   await wait(()=>NMS._internals.shipView.walkPos.z<-5.68);
   await page.keyboard.up('w');
   await page.keyboard.press('f');
@@ -155,13 +170,58 @@ try {
     }
     frame();
   });
+  if (powered) await page.keyboard.down('Shift');
   await page.keyboard.down('w');
   await wait(()=>NMS.state==='takeoff');
+  if (powered) {
+    // One uninterrupted W+Shift run, including a downward gesture at
+    // the opening. Record the actual frames either side of handover.
+    await page.evaluate(()=>{
+      const {departure:d,nav,ship,spaceCtl}=NMS._internals;
+      const nose=nav.pos.clone(), q=nav.quat.clone();
+      window.exitFrames=[];
+      let last=-1, sent=false;
+      function frame(){
+        if (NMS.frame()!==last) {
+          last=NMS.frame();
+          const free=NMS.state==='space';
+          const speed=free?nav.vel.length():d.speed;
+          const z=d.port.padZ;
+          nose.set(0,0,-1).applyQuaternion(nav.quat).applyQuaternion(q.copy(d.port.group.quaternion).invert());
+          if (!free && z>25 && !sent) {
+            document.dispatchEvent(new MouseEvent('mousemove',{movementY:180}));
+            sent=true;
+          }
+          if (speed>5) exitFrames.push({free,z,speed,y:nose.y,power:ship.enginePower,
+            boost:free?spaceCtl.boostLevel:d.boost});
+        }
+        if (!exitFrames.at(-1)?.free || exitFrames.at(-1).speed<162) requestAnimationFrame(frame);
+      }
+      frame();
+    });
+    await wait(()=>NMS._internals.departure?.port.padZ>-31);
+    await photo('boosting');
+    await wait(()=>window.exitFrames.at(-1)?.speed>=162);
+    const frames=await page.evaluate(()=>window.exitFrames);
+    const index=frames.findIndex(f=>f.free);
+    console.log('Powered exit',frames[index-1],frames[index],frames.at(-1));
+    assert.ok(index>1 && frames[index-1].z<90);
+    assert.ok(frames[index-1].speed>105 && frames[index-1].power>.8);
+    assert.ok(frames.slice(0,index).every(f=>Math.abs(f.y)<.001));
+    assert.ok(frames.slice(1).every((f,i)=>f.speed>frames[i].speed && f.boost>.9));
+    assert.ok(frames.at(-1).y<-.01,'preserve the pitch input at the gate');
+    await photo('planet-bound');
+    await page.keyboard.up('Shift');
+    await page.keyboard.up('w');
+    assert.deepEqual(errors,[]);
+    console.log('PASS continuous powered departure');
+    return;
+  }
   await page.keyboard.up('w');
   if (process.env.FILM) {
     await wait(()=>NMS.state==='takeoff');
     let illuminated=false;
-    for (let i=0;i<296;i++) {
+    for (let i=0;i<260;i++) {
       const frame=await page.evaluate(t=>{
         NMS._internals.departure.frameTime=t;
         return NMS.frame()+1;
@@ -224,7 +284,7 @@ try {
   await page.keyboard.up('w');
   await photo('free');
   const end=await state();
-  assert.ok(end.local[2]>43690);
+  assert.ok(end.local[2]>43529 && end.local[2]<43690,'release once clear of the collar');
   assert.equal(end.park,0);
   if (!process.env.COCKPIT) {
     // Orbit the chase camera without steering. Stay on the departing
@@ -235,7 +295,7 @@ try {
     })));
     await wait(() => Math.abs(NMS._internals.shipView.freeYaw) > 3);
     await page.keyboard.down('w');
-    await page.waitForTimeout(900);
+    await page.waitForTimeout(1850);
     await photo('lookback');
     await page.keyboard.up('w');
     await page.keyboard.press('x');
@@ -436,7 +496,4 @@ try {
   await photo('back-on-deck');
   assert.deepEqual(errors,[]);
   console.log('PASS warehouse, ramp, seat, hover, braking, departure, pulse clearance, redock, disembark');
-} finally {
-  await browser.close();
-  server.close();
 }

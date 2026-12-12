@@ -2251,6 +2251,9 @@ function applyTransitVisuals(dt = 1 / 60) {
 document.addEventListener('mousemove',e=>{
   if (!arrival && !fleet.isOpen && state==='hangar' && !paused && document.pointerLockElement===renderer.domElement) {
     departure.look(e.movementX,e.movementY);
+  } else if (state==='takeoff' && departure && !paused && !shipView.freeLookActive()
+    && (document.pointerLockElement===renderer.domElement || window.NMS_NOLOCK)) {
+    departure.aimExit(e.movementX,e.movementY);
   }
 });
 let stationTouch=null;
@@ -6919,16 +6922,18 @@ function updateFrame(rafTs) {
     }
   } else if (!paused && departure && state==='takeoff') {
     const docking=departure.returning;
-    const released=docking ? departure.dock(dt) : departure.advance(dt,keys);
+    const released=docking ? departure.dock(dt) : departure.advance(dt,keys,flightPower.gravity);
     scriptedFlightSpd=departure.speed;
     takeoffEngineBoost=docking ? 0 : THREE.MathUtils.smoothstep(departure.elapsed,5.6,7.8)*(.12+.46*departure.speed/95);
     if (released && docking) {
       landedRequireKeyRelease=Boolean(keys.KeyW || keys.Space);
       setState('landed');
     } else if (released) {
+      const {throttle,boost,exitStick}=departure;
       departure=null;
       takeoffEngineBoost=scriptedFlightSpd=0;
       setState('space');
+      spaceCtl.resumeLaunch(throttle,boost,exitStick);
       if (!touchHints && !shipView.isCockpit()) {
         ui.setHint('<b>W / S</b> 推进与反推 · 松手滑行 · <b>R/C</b> 升降 · <b>A/D</b> 侧移 · <b>X</b> 刹停 · <b>Z</b> 回看');
       }
@@ -7021,7 +7026,8 @@ function updateFrame(rafTs) {
   }
   spaceCtl.firePressed = false;
 
-  const boostTarget = state === 'space' ? spaceCtl.boostLevel : 0;
+  const exitBoost = state === 'takeoff' && departure ? departure.boost : 0;
+  const boostTarget = state === 'space' ? spaceCtl.boostLevel : exitBoost;
   boostVisual += (boostTarget - boostVisual) * (1 - Math.exp(-dt * (boostTarget ? 7.5 : 8.5)));
   weaponVisual += ((weaponTrigger ? 1 : 0) - weaponVisual) * (1 - Math.exp(-dt * 16));
   updateTransitChannels(dt);
@@ -7299,7 +7305,7 @@ function updateFrame(rafTs) {
 
   ship.updateInterior(paused ? 0 : dt, shipView, ship.telemetry);
   const retiringPort=universe.system?.homePort;
-  if (!paused && retiringPort?.departed && nav.pos.distanceToSquared(retiringPort.posUniv)>43700**2) {
+  if (!paused && retiringPort?.departed) {
     retiringPort.closeTime=Math.min(6,retiringPort.closeTime+dt);
     retiringPort.aperture=1-THREE.MathUtils.smootherstep(retiringPort.closeTime,0,6);
     if (!retiringPort.aperture) retiringPort.departed=false;
@@ -7536,6 +7542,7 @@ function updateFrame(rafTs) {
       lift: spaceCtl.liftInput,
       // Signed speed for the display only. The A01 carriage moves the
       // hull directly while nav.vel belongs to the scripted camera.
+      berthBoost: exitBoost ? boostVisual : 0,
       berthSpeed: state === 'takeoff' && departure
         ? departure.speed * (departure.returning ? -1 : 1) : null,
       folding: !!pulseBurst,

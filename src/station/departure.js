@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { A01, DISPATCH } from './port.js';
+import { DRIVE } from '../flight-drive.js';
 import { PACE, movementIntent } from '../locomotion.js';
 import { GEAR_GROUND_Y } from '../ship-landing.js';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from '../halcyon/ship/ships/halcyon.js';
@@ -71,6 +72,9 @@ export class Departure {
     this.pitch=.025;
     this.elapsed=0;
     this.launching=false;
+    this.boost=0;
+    this.throttle=0;
+    this.exitStick=new THREE.Vector2();
     this.speed=0;
     this.returning=returning;
     this.phase=0;
@@ -274,6 +278,14 @@ export class Departure {
     return true;
   }
 
+  // Sample only the last part of the pilot's gesture across the sill.
+  // Never bank or pitch the hull while a wing can still strike the jamb.
+  aimExit(dx,dy) {
+    if (this.returning || this.port.padZ<-8 || this.speed<5) return;
+    this.exitStick.x=clamp(this.exitStick.x+dx,-210,210);
+    this.exitStick.y=clamp(this.exitStick.y+dy,-210,210);
+  }
+
   flightPrompt(touch) {
     if (this.returning) {
       if (this.elapsed<this.alignTime) return 'A01  ·  对正泊位';
@@ -282,7 +294,7 @@ export class Departure {
     if (this.elapsed<.76) return '尾舱密封中';
     if (this.elapsed<6.85) return 'A01  ·  舱门开启中';
     if (this.elapsed<hoverTime) return 'A01  ·  抬升中';
-    return touch ? '航向锁定  ·  摇杆前推离港，后拉制动' : '航向锁定  ·  [W] 推进离港   [S] 制动';
+    return touch ? '航向锁定  ·  摇杆前推离港，后拉制动' : '[W] 推进离港   [Shift] 加力   [S] 制动';
   }
 
   moveHull(gear) {
@@ -326,7 +338,7 @@ export class Departure {
     return true;
   }
 
-  advance(dt,keys) {
+  advance(dt,keys,gravityPower=1) {
     const {view,ship,nav,port}=this;
     const t=this.elapsed+=dt;
     port.aperture=smootherstep(t,.76,6.85);
@@ -337,14 +349,30 @@ export class Departure {
     const recenter=1-smootherstep(t,0,2.4);
     view.parkedOrbitPitch=this.orbitPitch*recenter;
     view.parkedOrbitYaw=this.orbitYaw*recenter;
+    this.exitStick.multiplyScalar(Math.exp(-1.55*dt));
     if (t>=hoverTime) {
-      const thrust=keys.KeyS ? -1 : clamp(Number(!!keys.KeyW)+view.touchMove.y,-1,1);
-      const accel=thrust>.05 ? 30*thrust : thrust<-.05 ? -68 : -22;
-      this.speed=clamp(this.speed+accel*dt,0,95);
-      port.padZ+=this.speed*dt;
+      const step=Math.min(dt,t-hoverTime);
+      const input=keys.KeyS ? -1 : clamp(Number(!!keys.KeyW)+view.touchMove.y,-1,1);
+      const boost=!!(keys.ShiftLeft || keys.ShiftRight) && input>0;
+      // The launch assist blends into the flight engine's acceleration
+      // before release. Never park on a scripted speed plateau.
+      const clear=smootherstep(port.padZ,-12,64);
+      const drive=boost ? DRIVE.boost : THREE.MathUtils.lerp(30,DRIVE.main,clear);
+      const accel=input>.05 ? input*drive*gravityPower : input<-.05 ? -68 : -22;
+      const previous=this.speed;
+      this.speed=Math.max(0,previous+accel*step);
+      this.throttle=clamp(input,0,1);
+      this.boost=boost ? this.throttle : 0;
+      port.padZ+=(previous+this.speed)*.5*step;
     }
     this.moveHull(1-smootherstep(t,5.25,7.56));
-    if (port.padZ<260) return false;
+    // The outer reveal ends at 29 m. Allow the chase arm to clear it,
+    // including the actual zoom. The flight rig reapplies zoom itself.
+    const chase=!view.isCockpit();
+    const arm=chase ? CHASE_MOUNT_Z*view.chaseZoom : 0;
+    if (port.padZ<Math.max(58,arm+33)) return false;
+    if (chase) nav.pos.copy(ship.parkedPosUniv).add(
+      pose.set(0,CHASE_MOUNT_Y,CHASE_MOUNT_Z).applyQuaternion(ship.parkedQuat));
     nav.vel.set(0,0,-this.speed).applyQuaternion(ship.parkedQuat);
     ship.group.quaternion.copy(ship.parkedQuat);
     ship.landingPose=null;
