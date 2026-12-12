@@ -1203,7 +1203,7 @@ export class Ship {
     this.ext?.jets?.update(dt, flightInput,
       state === 'space' && !flightInput?.folding && !scriptedHull && !this.hoverMode);
     const effectiveBoost = this.hoverMode || (scriptedHull && !this.onFlightDeck) ? Math.max(boost, 0.34) : boost;
-    this.updateEngineFx(dt, warp, Number.isFinite(flightInput?.berthSpeed) ? 0 : effectiveBoost);
+    this.updateEngineFx(dt, warp, Number.isFinite(flightInput?.berthSpeed) ? (flightInput.berthBoost || 0) : effectiveBoost);
     this.updateGear(dt);
     this.updateMotion(dt, state, state === 'warp' || warp > 0.05 || boost > 0.6);
     // the cabin probes are baked in ship space: turn them with the hull,
