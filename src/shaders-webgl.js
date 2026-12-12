@@ -402,6 +402,8 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
         varying vec4 vExtra;
         float gSnowW = 0.0;
         float gAlpineRelief = 0.0;
+        float gRockRelief = 0.0;
+        float gRockWeight = 0.0;
         float gMeadow = 0.0;
         float gSlopeBreak = 0.0;
         float gPatch = 0.0;
@@ -643,6 +645,12 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             float mottle = (mA - 0.5) * 0.9 + (mB - 0.5) * 0.7 * fadeB
               + (mC - 0.5) * 0.5 * fadeC + (mD - 0.5) * 0.35 * fadeD;
             bankBreakup = (mA - 0.5) * 0.72 - mottle * 0.94;
+            // Reuse the bedding fields as a height in metres. Apply the mask
+            // after differentiation so a changing slope cannot emboss its edge.
+            float rib = mB - 0.5 + (mC - 0.5) * 0.14;
+            gRockRelief = (0.18 - sqrt(rib * rib + 0.0025)) * 65.0 + (mC - 0.5) * 14.0;
+            gRockWeight = uEarthLike * smoothstep(0.055, 0.29, slope) * smoothstep(250.0, 950.0, viewDist)
+              * (1.0 - smoothstep(11.0, 44.0, pixelMetres)) * (1.0 - smoothstep(9500.0, 13500.0, viewDist));
             patchDrift = vec3(mA - 0.5, mB - 0.5, mA - mB) * vec3(153.0, 68.0, 57.0);
             vec3 lean = mix(vec3(1.04, 1.0, 0.90), vec3(0.86, 1.0, 0.92), clamp(mottle + 0.5, 0.0, 1.0));
             base *= mix(vec3(1.0), lean, 0.42) * (1.0 + mottle * 0.30);
@@ -880,12 +888,14 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             * smoothstep(40.0, 360.0, viewDist);
           if (lowland > 0.001) {
             float relief = vMat.y + (bankBreakup + gPatch * 0.24) * smoothstep(0.0, 0.36, abs(vMat.y));
-            float hollow = smoothstep(0.22, 0.68, -relief);
+            float hollow = smoothstep(0.19, 0.76, -relief);
             float crest = smoothstep(0.12, 0.61, relief);
             float margin = 1.0 - smoothstep(0.03, 0.25, abs(relief + 0.27));
             float grassBank = margin * smoothstep(0.0, 0.36, -vMat.y);
             vec3 tint = mix(mix(vec3(1.0), vec3(0.36, 0.61, 0.55), hollow), vec3(1.63, 1.19, 0.73), crest);
             tint *= mix(vec3(1.0), vec3(0.85, 1.14, 0.81), grassBank);
+            float bed = smoothstep(0.72, 1.08, -vMat.y - 0.9 * bankBreakup);
+            tint *= mix(vec3(1.0), vec3(0.69, 0.84, 0.82), bed);
             diffuseColor.rgb *= mix(vec3(1.0), tint, lowland);
           }
 
@@ -982,13 +992,14 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
           normal = normalize(normal);
           // Surface gradient of the sub-grid spurs, in view space. Evaluate the
           // derivatives outside the snow mask so boundary pixels see both sides.
-          if (uSnowK > 0.5) {
+          if (uSnowK > 0.5 || uEarthLike > 0.5) {
             vec3 dx = dFdx(-vViewPosition);
             vec3 dy = dFdy(-vViewPosition);
             vec3 rx = cross(dy, normal);
             vec3 ry = cross(normal, dx);
             float det = dot(dx, rx);
-            vec3 grad = rx * dFdx(gAlpineRelief) + ry * dFdy(gAlpineRelief);
+            vec3 grad = rx * dFdx(gAlpineRelief) + ry * dFdy(gAlpineRelief)
+              + (rx * dFdx(gRockRelief) + ry * dFdy(gRockRelief)) * gRockWeight * (1.0 - gSnowW);
             normal = normalize(normal - grad * sign(det) / max(max(abs(det), length(grad)), 1e-6));
           }
           float viewDistNrm = length(vViewPosition);
