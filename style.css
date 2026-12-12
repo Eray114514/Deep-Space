@@ -905,7 +905,11 @@ body.hero-active #version, body.hero-active #dev-fps { display: none !important;
 /* Entrance from the splash: the card glides from screen centre (FLIP in
    ui.js), then menu rows, foot and dossier follow in sequence. */
 .hero-card { transition: transform .8s cubic-bezier(.65, 0, .25, 1); }
-.hero-menu .menu-item, .hero-card-foot, .hero-dossier, .hero-topline, .hero-bottomline {
+/* The cursor measures rows relative to the list during entrance. Move the
+   list as a unit so the measured offset stays valid after it settles. */
+.hero-menu { transition: transform .45s var(--ease-out) .62s; }
+.hero-menu .menu-item { transition: opacity .35s ease; }
+.hero-card-foot, .hero-dossier, .hero-topline, .hero-bottomline {
   transition: opacity .35s ease, transform .45s var(--ease-out);
 }
 .hero-menu .menu-item:nth-child(2) { transition-delay: .62s; }
@@ -914,7 +918,8 @@ body.hero-active #version, body.hero-active #dev-fps { display: none !important;
 .hero-card-foot { transition-delay: .86s; }
 .hero-dossier { transition-delay: .9s; }
 .hero-topline, .hero-bottomline { transition-delay: 1s; }
-#hero-overlay.hero-entering .hero-menu .menu-item,
+#hero-overlay.hero-entering .hero-menu { transform: translateY(-8px); transition: none; }
+#hero-overlay.hero-entering .hero-menu .menu-item { opacity: 0; transition: none; }
 #hero-overlay.hero-entering .hero-card-foot,
 #hero-overlay.hero-entering .hero-perf-hint { opacity: 0; transform: translateY(-8px); transition: none; }
 #hero-overlay.hero-entering .hero-dossier { opacity: 0; transform: translateX(16px); transition: none; }
@@ -925,7 +930,7 @@ body.hero-active #version, body.hero-active #dev-fps { display: none !important;
   transition: opacity .35s ease .92s, transform .45s var(--ease-out) .92s, background .12s;
 }
 @media (prefers-reduced-motion: reduce) {
-  .hero-card, .hero-menu .menu-item, .hero-card-foot, .hero-perf-hint, .hero-dossier, .hero-topline, .hero-bottomline { transition: none; }
+  .hero-card, .hero-menu, .hero-menu .menu-item, .hero-card-foot, .hero-perf-hint, .hero-dossier, .hero-topline, .hero-bottomline { transition: none; }
 }
 
 /* ---- generic dialog plate (graphics settings, perf tutorial) ---------------- */
