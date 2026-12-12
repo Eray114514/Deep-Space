@@ -22,7 +22,7 @@ try {
   const press = key => page.keyboard.press(key);
   const panel = page.locator('#graphics-settings-panel');
   const shot = async name => {
-    await panel.locator('img').evaluate(img => img.decode());
+    await panel.locator('.gfx-guide img').evaluate(img => img.decode());
     await page.waitForTimeout(500);
     await page.screenshot({path: out + '/' + name + '.png'});
     const overflow = await panel.evaluate(el => [...el.querySelectorAll('.gfx-shell,.gfx-body,.gfx-row')]
@@ -36,9 +36,28 @@ try {
   await click('#hero-settings-btn');
   await shot('display');
   assert.equal(await panel.locator('.selected').getAttribute('data-setting'), 'quality');
+  const compareReady = () => page.waitForFunction(() =>
+    document.querySelector('.gfx-compare[open] [role=status]')?.textContent === '');
+  await press('KeyV');
+  await compareReady();
+  await shot('compare');
+  await press('ArrowRight');
+  assert.equal(await panel.locator('.gfx-compare input').inputValue(), '53');
   await press('KeyE');
-  await click('[data-setting=reach] i:first-of-type');
+  await click('[data-side=left]');
+  await compareReady();
+  assert.equal(await panel.locator('[data-scene] strong').textContent(), '林下');
+  await press('Escape');
+  assert.equal(await panel.isVisible(), true);
+  assert.equal(await panel.locator('#graphics-settings-apply').isDisabled(), true);
+  await press('KeyE');
   await shot('world');
+  await press('KeyE');
+  const tree = panel.locator('[data-setting=treeReach] strong');
+  const initial = await tree.textContent();
+  await click('[data-setting=reach] i:first-of-type');
+  assert.equal(await tree.textContent(), initial);
+  await shot('flora');
   await press('KeyE');
   await click('[data-setting=shadows]');
   await shot('light');
@@ -75,7 +94,21 @@ try {
   await press('Escape');
   await click('#pause-settings-btn');
   await shot('pause');
-  await press('Escape');
+  const before = await page.evaluate(() => NMS.stats());
+  await click('[data-tab=world]');
+  await click('[data-setting=terrain]');
+  await click('[data-setting=bloom]');
+  await click('[data-tab=light]');
+  for (const key of ['shadows', 'ao', 'lighting']) await click('[data-setting=' + key + ']');
+  await press('KeyF');
+  assert.equal(await panel.isVisible(), false);
+  const live = await page.evaluate(() => NMS.stats());
+  assert.notEqual(live.graphicsDetail.terrain, before.graphicsDetail.terrain);
+  assert.equal(live.graphicsDetail.bloom, !before.graphicsDetail.bloom);
+  assert.equal(live.graphicsDetail.ao, !before.graphicsDetail.ao);
+  assert.equal(live.graphicsDetail.reflections, before.graphicsDetail.reflections);
+  assert.equal(live.graphicsDetail.diffuse, live.graphicsOverrides.lighting !== 'performance');
+  assert.equal(live.shadowDistance, before.shadowDistance);
   assert.equal(await page.locator('#pause-overlay').isVisible(), true);
   await click('#pause-settings-btn');
   await press('KeyR');
@@ -84,13 +117,14 @@ try {
   await press('KeyE');
   await press('ArrowRight');
   await press('KeyE');
+  await press('KeyE');
   await press('ArrowRight');
   await Promise.all([page.waitForEvent('load'), press('KeyF')]);
   await ready();
   const after = await page.evaluate(() => NMS.stats());
   assert.equal(after.quality, 'high');
   assert.deepEqual(after.graphicsOverrides, { terrain: 'ultra', shadows: 'ultra' });
-  assert.equal(after.shadowDistance, 650);
+  assert.equal(after.shadowDistance, 500);
   assert.equal(after.adaptiveMaxStage, 3);
   assert.deepEqual(errors, []);
   console.log('PASS: hero, pause, cancellation, live settings and custom preset reload');
