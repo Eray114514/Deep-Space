@@ -1,14 +1,12 @@
 // Weather system invariants (phase 1).
 //
-// CPU model checks; production still uses weather-field.js. These do not prove
-// production weather/density consistency. Each assertion below pins one of the
-// user requirements that the previous implementation violated, and is written
-// to fail on the specific degenerate form that violation took.
+// CPU model checks for the synoptic forecast shared by the atlas and local
+// weather. The GPU tests exercise the subsequent reconstruction.
 
 import assert from 'node:assert/strict';
 import {
   COVERAGE_TOLERANCE, WEATHER_REGIMES, calibrateCoverage, createWeatherSystem,
-  liftingCondensationLevel, measureCoverage, sampleWeather, speciesWeights,
+  liftingCondensationLevel, measureCoverage, sampleWeather, sampleWeatherAtlasChannels, speciesWeights,
   weatherSystemFingerprint,
 } from '../src/cloud/weather-system.js';
 import {
@@ -31,6 +29,24 @@ const SEED = 'weather-system-test';
 const system = createWeatherSystem(SEED, { targetCoverage: 0.5 });
 const directions = fibonacci(3000);
 const samples = directions.map((d) => sampleWeather(system, d, 0));
+
+// A front used to stop abruptly at the cyclone's distance rejection
+// boundary. Sweep a ring around an isolated low, including both tails.
+{
+  const reach = 0.18;
+  const storm = { center: { x: 1, y: 0, z: 0 }, reach, drift: 0, phase: 0, strength: 1, tropical: false };
+  const isolated = { ...system, cyclones: [storm] };
+  for (const radius of [3.4, 5.2]) for (let i = 0; i < 96; i++) {
+    const angle = i * Math.PI / 48;
+    const sample = r => sampleWeatherAtlasChannels(isolated, {
+      x: Math.cos(r), y: Math.sin(r) * Math.sin(angle), z: -Math.sin(r) * Math.cos(angle),
+    });
+    const left = sample(radius * reach - 1e-7), right = sample(radius * reach + 1e-7);
+    for (const key of ['lowPotential', 'highPotential', 'convective']) {
+      assert.ok(Math.abs(left[key] - right[key]) < 0.001, `${key} jumps at radius ${radius}`);
+    }
+  }
+}
 
 // --- D5 / S1(b): cloud base is a property of local air, not a constant -------
 //
