@@ -2211,7 +2211,8 @@ function makeCloudTextures(simplex, coverage, offsets = [0, 0, 0],
         // rotate with wind; this one is always sampled without uSpin.
         highData[k + 1] = clamp(0.5 + weatherField.surfaceAt(dir)
           / (2 * weatherField.surfaceRangeMeters));
-        highData[k + 2] = w.convective;
+        // Hi.B follows the front and spiral arms. Lo.G already carries convection.
+        highData[k + 2] = w.rainband;
         highData[k + 3] = clamp((w.lclMeters - LCL_MIN_METERS)
           / (LCL_MAX_METERS - LCL_MIN_METERS));
         continue;

@@ -529,8 +529,12 @@ function evaluateField(system, directionValue, hours, full) {
     temperatureK, dewpointK, orographicLift, stability,
   });
 
+  // Keep the moist conveyor distinct from general cloud cover. Potential
+  // saturates across the whole low, including gaps between its arms.
+  const rainband = clamp(Math.max(front, spiral, eyewall, shield * 0.62, itcz * itczWave * 0.68)
+    - drySlot * 0.75 - eye);
   if (full === 'atlas') {
-    return { lowPotential, highPotential, convective, stability, humidity, lclMeters };
+    return { lowPotential, highPotential, rainband, convective, stability, humidity, lclMeters };
   }
 
   const sample = {
@@ -546,7 +550,7 @@ function evaluateField(system, directionValue, hours, full) {
     // Synoptic geometry
     frontDistance,
     frontProximity,
-    coldFront, warmFront,
+    coldFront, warmFront, rainband,
     cycloneField: {
       eyeDistance: cycloneEyeDistance * system.radiusMeters,
       eyewall, spiral, shield, eye,

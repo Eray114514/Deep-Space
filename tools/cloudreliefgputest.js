@@ -31,6 +31,23 @@ function detail(image, top, bottom) {
   return { contrast: contrast / count, bright: bright / count, clipped: clipped / count };
 }
 
+// Count changes across a few pixels relative to changes across whole cloud
+// clusters. The red channel separates white crests from the blue sea here.
+function cloudStructure({ data, width }, left, top, right, bottom) {
+  const bright = (x, y) => data[(y * width + x) * 4] > 170;
+  let area = 0, fine = 0, broad = 0;
+  for (let y = top; y < bottom; y++) {
+    for (let x = left; x < right; x++) {
+      const lit = bright(x, y);
+      area += Number(lit);
+      fine += Number(lit !== bright(x + 8, y));
+      broad += Number(lit !== bright(x + 72, y));
+    }
+  }
+  const count = (right - left) * (bottom - top);
+  return { fraction: area / count, broad: broad / count, fragmentation: fine / Math.max(1, broad) };
+}
+
 const browser = await launchWebGPUHardwareBrowser({ headless: true });
 assert.ok(browser, 'Cloud relief requires hardware WebGPU');
 const { server, port } = await startServer(0);
@@ -53,10 +70,11 @@ try {
     NMS.resetAdaptiveQuality();
   });
 
-  async function capture(dir, height, pitch, top, bottom) {
+  async function capture(dir, height, pitch, measure) {
     await page.evaluate(({ dir, height, pitch, hours, forward }) => {
       NMS.setTime(hours);
-      NMS.teleport(0, height / NMS._planet(0).R, { dir, pitch, forward, horizon: true });
+      const pose = pitch == null ? { dir } : { dir, pitch, forward, horizon: true };
+      NMS.teleport(0, height / NMS._planet(0).R, pose);
       NMS.shipVisible(false);
     }, { dir, height, pitch, hours, forward });
     await page.waitForFunction(({ height, hours }) => {
@@ -70,20 +88,26 @@ try {
       NMS.shipVisible(false);
       for (let i = 0; i < 48; i++) await new Promise(requestAnimationFrame);
     });
-    const stats = detail(PNG.sync.read(await page.screenshot()), top, bottom);
+    const stats = measure(PNG.sync.read(await page.screenshot()));
     console.log(height, stats);
     return stats;
   }
 
-  const bank = await capture(coast, 30000, -0.62, 240, 900);
-  const ice = await capture(coast, 9000, 0.35, 90, 650);
+  const bank = await capture(coast, 30000, -0.62, image => detail(image, 240, 900));
+  const ice = await capture(coast, 9000, 0.35, image => detail(image, 90, 650));
   // Exclude the stellar disc and the bright horizon.
-  const sunset = await capture(dusk, 56000, -0.45, 550, 980);
+  const sunset = await capture(dusk, 56000, -0.45, image => detail(image, 550, 980));
+  // Just above the lower deck, left of the sun. A flat layer misses the window.
+  const towers = await capture(dusk, 8000, 0.23, image => cloudStructure(image, 200, 710, 760, 830));
+  const orbit = await capture(coast, 640000, null, image => cloudStructure(image, 330, 150, 1590, 850));
   assert.deepEqual(errors, []);
   assert.ok(bank.contrast > 3.5 && bank.bright > 0.3 && bank.bright < 0.9, 'Daylit bank lost its shaded troughs or bright crests');
   assert.ok(ice.contrast > 1.8 && ice.bright < 0.05, 'Cirrus lost fine structure or filled the blue sky');
   assert.ok(sunset.bright > 0.003 && sunset.bright < 0.1 && sunset.clipped < 0.002, 'Sunset needs isolated, unclipped highlights');
-  console.log('PASS: daylight cloud relief, cirrus contrast and twilight highlights');
+  assert.ok(towers.fraction > 0.20 && towers.broad > 0.18, 'Expected separate sunlit towers above the deck');
+  assert.ok(orbit.fraction > 0.25 && orbit.broad > 0.25 && orbit.fragmentation < 0.49,
+    'Orbital weather should retain broad banks without dissolving into flecks');
+  console.log('PASS: daylight relief, cirrus, twilight towers and connected orbital weather');
 } finally {
   await browser.close();
   server.close();

@@ -35,7 +35,7 @@ self.onmessage = ({ data }) => {
       low.set([clamp(.5+w.lowPotential/4),w.convective,w.stability*(1-w.convective),w.humidity],k);
       const surface=sampleWeatherAtlas(descriptor.terrain,direction)[0];
       high.set([clamp(.5+w.highPotential/4),clamp(.5+surface/(2*surfaceRange)),
-        w.convective,clamp((w.lclMeters-350)/3850)],k);
+        w.rainband,clamp((w.lclMeters-350)/3850)],k);
     }
     const includeBands = data.includeBands !== false;
     if (includeBands) {

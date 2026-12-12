@@ -36,13 +36,21 @@ const samples = directions.map((d) => sampleWeather(system, d, 0));
   const reach = 0.18;
   const storm = { center: { x: 1, y: 0, z: 0 }, reach, drift: 0, phase: 0, strength: 1, tropical: false };
   const isolated = { ...system, cyclones: [storm] };
+  const tropical = { ...system, cyclones: [{ ...storm, tropical: true }] };
+  // The initial atlas and live forecasts take different sampling paths.
+  // A clear eye must survive even in a saturated tropical cloud shield.
+  for (const [radius, expected] of [[0, 0], [0.19, 1]]) {
+    const dir = { x: Math.cos(radius * reach), y: Math.sin(radius * reach), z: 0 };
+    assert.equal(sampleWeatherAtlasChannels(tropical, dir).rainband, expected);
+    assert.equal(sampleWeather(tropical, dir, 0).rainband, expected);
+  }
   for (const radius of [3.4, 5.2]) for (let i = 0; i < 96; i++) {
     const angle = i * Math.PI / 48;
     const sample = r => sampleWeatherAtlasChannels(isolated, {
       x: Math.cos(r), y: Math.sin(r) * Math.sin(angle), z: -Math.sin(r) * Math.cos(angle),
     });
     const left = sample(radius * reach - 1e-7), right = sample(radius * reach + 1e-7);
-    for (const key of ['lowPotential', 'highPotential', 'convective']) {
+    for (const key of ['lowPotential', 'highPotential', 'convective', 'rainband']) {
       assert.ok(Math.abs(left[key] - right[key]) < 0.001, `${key} jumps at radius ${radius}`);
     }
   }
