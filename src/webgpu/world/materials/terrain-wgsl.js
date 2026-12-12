@@ -639,12 +639,12 @@ struct VOut {
         base = mix(base, sward, meadow);
       }
       if (exposed > 0.001) {
-        let bedding = hgt + 95.0 * mA + 37.0 * mB;
-        let seam = terrainField(vec3f(bedding * 0.021, mA * 1.4, 11.7));
+        let bedding = hgt + dot(vLocalPos, vec3f(0.13, -0.07, 0.09)) + 165.0 * mA + 68.0 * mB;
+        let seam = terrainField(vec3f(bedding * 0.014, mA * 3.4, 11.7 + mB * 2.8));
         var layers = smoothstep(0.29, 0.7, seam) - 0.5;
         layers *= 1.0 - smoothstep(12.0, 70.0, pixelMetres);
         let shale = mix(vec3f(0.64, 0.70, 0.74), vec3f(1.16, 1.09, 0.97), mC);
-        base *= mix(vec3f(1.0), shale * (0.92 + 0.52 * layers), exposed);
+        base *= mix(vec3f(1.0), shale * (0.87 + 0.36 * layers), exposed);
       }
       // ---- aerial scans: what the country looks like from the air. Each is
       // divided by its own mean, so it brings structure and leaves the colour
@@ -691,7 +691,10 @@ struct VOut {
         * (1.0 - smoothstep(110.0, 360.0, pixelMetres));
       if (vistaK > 0.001) {
         let qv = scanChart * U.uScanPhase[3].w + U.uScanPhase[3].xyz;
-        let uv = (vec2f(qv.y, -qv.x) + vec2f(U.uScanTile[3].y, -U.uScanTile[3].x)) * 0.125;
+        // Distort the far scan on exposed faces so its repeats cannot
+        // line up with one another across a kilometre of steep rock.
+        let uv = (vec2f(qv.y, -qv.x) + vec2f(U.uScanTile[3].y, -U.uScanTile[3].x)) * 0.125
+          + vec2f(mA - 0.5, mB - 0.5) * (0.46 * fadeB * exposed);
         let vx = vec2f(scanDx.y, -scanDx.x) * U.uScanPhase[3].w * 0.125;
         let vy = vec2f(scanDy.y, -scanDy.x) * U.uScanPhase[3].w * 0.125;
         let steep = clamp(max(exposed, smoothstep(U.uSlopeLo * 0.6, U.uSlopeHi, slope))
@@ -703,7 +706,7 @@ struct VOut {
         if (steep > 0.005) {
           vista += aerialUnrepeated(3, uv, vec2f(0.0), vx, vy) / max(U.uAerialMean[3], vec3f(0.02)) * steep;
         }
-        base *= mix(vec3f(1.0), clamp(vista, vec3f(0.45), vec3f(1.9)), vistaK * mix(0.45, 0.8, steep));
+        base *= mix(vec3f(1.0), clamp(vista, vec3f(0.45), vec3f(1.9)), vistaK * mix(0.45, 0.8 - 0.24 * exposed, steep));
       }
     }
     // Sheltered, low-gradient shores collect pale sand.
@@ -821,6 +824,7 @@ struct VOut {
       let elevation = (hgt - sl) / U.uSnowBand;
       let aerial = smoothstep(2200.0, 10000.0, viewDist);
       var sw = cap;
+      var scarp = slope;
       // The ground drifts match Planet.snowWeightAt. Thresholding their
       // 1.3 km lattice from above breaks even a continuous ridge into squares.
       if (aerial < 1.0 && elevation > -1.85) {
@@ -845,16 +849,26 @@ struct VOut {
         let crest = fold + branch * 0.51 + fine * 0.19;
         let ridge = 0.235 - sqrt(crest * crest + 0.0064 * (1.0 - coarse));
         let relief = ridge * 1.55 * (1.0 - smoothstep(350.0, 1500.0, pixelMetres));
-        let height = elevation + relief;
-        let cover = smoothstep(-0.21, 0.83, height);
+        // Crags carry bare ribs while snow collects between them. Anchor
+        // the fracture field to the same chart as the distant folds.
+        let alpineK = U.uEarthLike * (1.0 - cap) * smoothstep(-1.6, -0.5, elevation)
+          * (1.0 - smoothstep(50.0, 190.0, pixelMetres));
+        var cuts = 0.0;
+        if (alpineK > 0.001) {
+          let seams = terrainField(q * 0.0084 + vec3f(fine, branch, fine) * 1.65) - 0.5;
+          cuts = (branch * 0.46 + fine * 0.86 + seams * 0.55) * alpineK;
+          scarp += aerial * (0.052 * alpineK + cuts * 0.29);
+        }
+        let height = elevation + relief - cuts * 0.78;
+        let cover = smoothstep(-0.15, 0.65, height);
         sw = mix(sw, max(cap, cover), aerial);
         // Let the snow thin over exposed rock before the green foothills.
         let alpine = aerial * (1.0 - cap) * smoothstep(-1.45, -0.28, height);
-        let rock = U.uRockC * vec3f(0.84, 0.91, 1.02) * (0.82 + relief * 0.55);
-        diffuseColor = vec4f(mix(diffuseColor.rgb, rock, alpine * 0.85), diffuseColor.a);
-        gAlpineRelief = alpine * relief * min(U.uSnowBand, mix(130.0, 480.0, coarse));
+        let rock = U.uRockC * vec3f(0.74, 0.83, 0.96) * (0.74 + relief * 0.52 + cuts * 0.44);
+        diffuseColor = vec4f(mix(diffuseColor.rgb, rock, alpine * (0.85 - 0.18 * alpineK)), diffuseColor.a);
+        gAlpineRelief = alpine * (relief * min(U.uSnowBand, mix(130.0, 480.0, coarse)) + cuts * 29.0);
       }
-      sw *= 1.0 - smoothstep(0.2, 0.42, slope) * 0.9;
+      sw *= 1.0 - smoothstep(0.2, 0.42, scarp) * 0.96;
       diffuseColor = vec4f(mix(diffuseColor.rgb, U.uSnowColor, sw), diffuseColor.a);
       gSnowW = sw;
     }
