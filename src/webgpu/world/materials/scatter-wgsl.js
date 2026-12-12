@@ -322,19 +322,36 @@ fn fernPose(p: vec3f, n: vec3f, m: mat4x4f) -> Frond {
   let r2 = dot(p.xz, p.xz);
   let dir = p.xz * inverseSqrt(r2 + 0.003);
   let lobes = vec2f(dir.x * dir.x - dir.y * dir.y, 2.0 * dir.x * dir.y);
-  let seed = normalize(m[0].xyz);
-  let axis = vec2f(seed.x - 0.62 * seed.y, seed.z + 0.74 * seed.y);
-  let phase = dot(lobes, axis);
+  let span = max(length(m[0].xyz), 0.001);
+  let seed = m[0].xyz / span;
+  let seedPlane = vec2f(seed.x - 0.62 * seed.y, seed.z + 0.74 * seed.y);
+  // Double the angle in object space so the long fronds of neighbouring
+  // plants do not line up when their instance rotations are applied.
+  let axis = vec2f(seedPlane.x * seedPlane.x - seedPlane.y * seedPlane.y,
+    2.0 * seedPlane.x * seedPlane.y) / (dot(seedPlane, seedPlane) + 0.06);
+  // Combine a dominant fan with smaller gaps between sprays. Azimuth
+  // alone would rotate the same two equally bent halves on every plant.
+  // The axis lengths encode the specimen's growth habit across mesh LODs.
+  let shape = length(m[1].xyz) / span;
+  let upright = smoothstep(0.60, 1.28, shape);
+  let fan = dot(dir, vec2f(axis.y, -axis.x));
+  let triples = vec2f(lobes.x * dir.x - lobes.y * dir.y, lobes.x * dir.y + lobes.y * dir.x);
+  let spray = dot(triples, axis.yx);
+  let phase = mix(dot(lobes, axis), spray, 0.28 + 0.56 * upright);
   let fade = smoothstep(0.44 * U.uFernEnd, U.uFernEnd, distance(m[3].xyz, U.uScatterCam));
   let reach = smoothstep(0.002, 0.145, r2) * (1.0 - fade);
-  let age = clamp(0.76 * phase + 0.47 * dot(dir, axis.yx), -1.0, 1.0) * reach;
-  let curl = (lobes.x * axis.y - lobes.y * axis.x) * reach * 0.14;
-  // Limit downward rotation on fronds already trailing on the soil.
-  let bend = max(-0.31 * age, -0.75 * max(p.y, 0.0) * inverseSqrt(r2 + 0.003));
+  let age = clamp(1.09 * phase + 0.62 * fan + 0.18 - 0.44 * upright, -1.0, 1.0) * reach;
+  let curl = ((lobes.x * axis.y - lobes.y * axis.x) * 0.14 + spray * 0.09) * reach;
+  // The middle of a frond arches over, while the oldest tips droop.
+  // The deformation and the tint both vanish before the picture handoff.
+  let tip = smoothstep(0.095, 0.44, r2);
+  let arch = reach * (0.18 - tip * (0.34 - 0.14 * upright));
+  let bend = clamp(arch - 0.4 * age, -0.54 * max(p.y, 0.0) * inverseSqrt(r2 + 0.003), 0.51);
   let cosine = 1.0 - 0.5 * bend * bend;
   let radial = dot(p.xz, dir);
-  let xz = p.xz + dir * ((cosine - 1.0) * radial - bend * p.y) + curl * vec2f(-p.z, p.x);
-  let nxz = n.xz - dir * (bend * n.y) + curl * vec2f(-n.z, n.x);
+  let extension = 1.0 + reach * (0.14 * fan - 0.09 * spray);
+  let xz = extension * (p.xz + dir * ((cosine - 1.0) * radial - bend * p.y) + curl * vec2f(-p.z, p.x));
+  let nxz = (n.xz + dir * ((cosine - 1.0) * dot(n.xz, dir) - bend * n.y) + curl * vec2f(-n.z, n.x)) / extension;
   return Frond(vec3f(xz.x, cosine * p.y + bend * radial, xz.y),
     vec3f(nxz.x, cosine * n.y + bend * dot(n.xz, dir), nxz.y), age);
 }` : ''}
