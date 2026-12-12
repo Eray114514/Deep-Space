@@ -42,7 +42,8 @@ const files = await Promise.all([...stationShell,...stationTrim].map(async name 
   return file.buffer.slice(file.byteOffset,file.byteOffset+file.length);
 }));
 const frames = await decodeStation(files,material);
-const leaves = frames[1].leaves;
+const {leaves,locks} = frames[1];
+assert.equal(locks.length,2);
 const meshes = frames.flatMap(({root}) => root.children);
 const catalogue=await readFile(new URL('../assets/station/districts.bin',import.meta.url));
 const districts=new Districts(frames[1].templates,catalogue.buffer.slice(catalogue.byteOffset,catalogue.byteOffset+catalogue.length));
@@ -243,17 +244,17 @@ for (const bay of [A01,B01]) {
     }
     // Verify the exact swept passage using the final posed door, including
     // inner runners at the sill and both service sides of the lock.
-    for (const [i,leaf] of leaves.entries()) {
-      leaf.position.x=i===0?-50.5:50.5;
+    for (const [i,leaf] of [...leaves,...locks].entries()) {
+      leaf.position.x=(i%2===0?-1:1)*(i<2?50.5:54.8);
       leaf.updateMatrixWorld();
       const box=new THREE.Box3().setFromObject(leaf,true);
-      assert.ok(i===0?box.max.x<-48:box.min.x>48);
+      assert.ok(i%2===0?box.max.x<-48:box.min.x>48);
     }
     for (const x of [-21,0,21]) for (const y of [-7,0,7]) {
       ray.ray.origin.set(x,A01.y+y,A01.z+1000);
       assert.equal(ray.intersectObjects(meshes,false).filter(h=>h.distance<1130).length,0);
     }
-    for (const leaf of leaves) {
+    for (const leaf of [...leaves,...locks]) {
       leaf.position.x=0;
       leaf.updateMatrixWorld();
     }
@@ -372,10 +373,40 @@ for (const z of [-205,-94,-5,9,142]) {
   const inside=z<0;
   const p=v(0,A01.y-16,A01.z+z).applyQuaternion(port.group.quaternion).add(port.posUniv);
   port.place(p,[]);
-  assert.equal(port.structure.root.visible,!inside);
+  assert.ok(port.structure.root.visible && port.structure.gates[0].visible);
+  assert.equal(port.structure.rotor.visible,!inside);
+  assert.ok(locks.every(o=>o.visible));
   assert.equal(port.districts.root.visible,!inside);
   assert.equal(port.services.rotor.visible,!inside);
   assert.ok(leaves.every(o=>o.visible));
+}
+// The cam releases the bolts before breaking the seal. The return
+// stroke must keep them out of the swept opening until the seam closes.
+for (const phase of [0,.045,.5,1,.5,.045,0]) {
+  port.aperture=phase;
+  port.place(world,[]);
+  for (const [i,leaf] of leaves.entries()) {
+    const sign=i===0?-1:1;
+    const dx=(locks[i].position.x-leaf.position.x)*sign;
+    assert.ok(Math.abs(dx-(phase===0?0:4.3))<1e-6);
+    assert.equal(leaf.position.z,locks[i].position.z);
+    if (phase<=.045) assert.equal(Math.abs(leaf.position.x),0);
+    if (phase===1) assert.equal(leaf.position.x*sign,50.5);
+  }
+}
+// View from the inner sill at the side returns and chamfered corners.
+// Check the shell alone, so lit strips cannot hide a missing wall.
+{
+  const shell=port.structure.gates[0];
+  shell.updateWorldMatrix(true,false);
+  for (const side of [-1,1]) for (const y of [-19,-12,0,12,19]) {
+    const origin=v(0,y,-5).applyMatrix4(shell.matrixWorld);
+    for (const z of [6,14,23]) {
+      const dir=v(side*52,0,z+5).transformDirection(shell.matrixWorld);
+      const ray=new THREE.Raycaster(origin,dir,0,65);
+      assert.ok(ray.intersectObject(shell,false).length,'missing A01 jamb '+[side,y,z]);
+    }
+  }
 }
 const active=Array.from(port.districts.cells[0].values()).flatMap(c=>c.parts);
 for (const cockpit of [true,false]) {

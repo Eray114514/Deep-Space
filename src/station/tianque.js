@@ -67,7 +67,8 @@ export async function decodeStation(files, material) {
       return obj;
     }).filter(Boolean);
     const leaves=['LeafL','LeafR'].map(lookup).filter(Boolean);
-    for (const obj of leaves) {
+    const locks=['LeafLockL','LeafLockR'].map(lookup).filter(Boolean);
+    for (const obj of [...leaves,...locks]) {
       obj.position.set(A01.x,A01.y,A01.z);
       obj.userData.bay=A01;
       // Interior pressure plates travel with the door. Their service lights
@@ -77,7 +78,7 @@ export async function decodeStation(files, material) {
         if (position.getZ(i)<-.54 && aCoat.getW(i)<-21.5) aCoat.setW(i,-16);
       }
     }
-    return {root, rotor:lookup('Residence'), gates, shuttle:lookup('Train'), templates, leaves};
+    return {root, rotor:lookup('Residence'), gates, shuttle:lookup('Train'), templates, leaves, locks};
   });
 }
 
@@ -237,15 +238,21 @@ export class HomePort {
         && bayPoint.y>-22.5 && bayPoint.y<31 && (bayPoint.z>-183 || Math.abs(bayPoint.x)<15);
       if (this.inBay!==inside) {
         this.inBay=inside;
-        for (const mesh of this.services.root.children) mesh.visible=!inside || mesh.userData.bay===A01;
+        for (const layer of [this.structure,this.services]) {
+          for (const mesh of layer.root.children) mesh.visible=!inside || mesh.userData.bay===A01;
+        }
       }
-      this.structure.root.visible=!inside;
       for (const gate of this.services.gates) gate.visible = tmp.distanceToSquared(gate.position)<28000**2;
       if (this.hall) this.hall.visible=tmp.distanceToSquared(this.services.gates[0].position)<4300**2;
     }
     const u = this.material.uniforms;
     u.up.value.copy(X).applyQuaternion(this.planet.frameOrientation);
-    u.flightDeck.value.set(this.aperture,this.padZ ?? -800,this.lift || 0);
+    // First release the cross-bolts, then break the seal and run the
+    // carriages. One reversible stroke also covers interrupted closures.
+    const unlock=THREE.MathUtils.smoothstep(this.aperture,0,.045);
+    const travel=Math.max(0,(this.aperture-.045)/.955);
+    const slide=travel*THREE.MathUtils.smoothstep(travel,0,.09);
+    u.flightDeck.value.set(slide,this.padZ ?? -800,this.lift || 0);
     u.warning.value=this.warning || 0;
     u.sun.value.setScalar(0);
     u.flux.value.setScalar(0);
@@ -274,7 +281,15 @@ export class HomePort {
       this.services.shuttle.rotation.y = (this.seconds * this.railRate) % (2*Math.PI);
       for (const [i,obj] of this.services.leaves.entries()) {
         obj.visible=this.services.gates[0].visible;
-        obj.position.x=(i===0?-1:1)*this.aperture*50.5;
+        const side=i===0?-1:1;
+        obj.position.x=side*slide*50.5;
+        obj.position.z=A01.z-.43*THREE.MathUtils.smoothstep(this.aperture,.045,.105);
+        const lock=this.services.locks[i];
+        if (lock) {
+          lock.visible=obj.visible;
+          lock.position.copy(obj.position);
+          lock.position.x+=side*unlock*4.3;
+        }
       }
       if (this.districts) {
         this.districts.root.visible=!this.inBay && range<320000;

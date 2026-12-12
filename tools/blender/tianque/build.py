@@ -227,7 +227,7 @@ def station():
  for name,draw in [('Equator',equator),('Residence',residence),('Works',works),
                   ('Passenger',lambda f:terminal(f,0)),('Capital',lambda f:terminal(f,1)),
                   ('Freight',lambda f:terminal(f,2)),('Spindle',None),
-                  ('A01',None),('LeafL',None),('LeafR',None),('B01',None),('Train',train)]:
+                  ('A01',None),('LeafL',None),('LeafR',None),('LeafLockL',None),('LeafLockR',None),('B01',None),('Train',train)]:
     group=bpy.data.collections.new(name)
     scene.collection.children.link(group)
     objects=[assemble(name+suffix,draw,group) for suffix in (['_Trim'] if name.startswith(('Leaf','Train')) else ['_Shell','_Trim'])]

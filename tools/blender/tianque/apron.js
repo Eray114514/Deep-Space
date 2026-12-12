@@ -135,6 +135,88 @@ function forebody(f,xl) {
   }
 }
 
+// Four alternating lock bars bridge the seam. Each retracts through
+// the keeper on its own leaf before either pressure plate can move.
+export function latch(f) {
+  const s=f.name.startsWith('LeafLockL') ? -1 : 1;
+  for (const y of [s*6,s*14]) {
+    f.box(s*1.35,y,-2.72,9.3,1.04,.63,P.alloy,.24);
+    f.box(s*1.35,y,-3.04,8.94,.69,.15,bronze,.14);
+    f.box(-s*1.28,y,-3.13,3.54,.33,.06,P.amber,.09);
+    f.box(s*3.1,y,-3.13,3.71,.19,.065,seal);
+  }
+  workLights(f,1);
+}
+
+function lockFrame(f,s) {
+  // Deep, lit jamb returns beyond the door pocket. The rails continue
+  // all the way to the outer reveal, even when the shutters are parked.
+  for (const t of both) {
+    const y=t*12.7;
+    f.box(s*49.24,y,14.2,2.44,4.6,20.6,P.steel,.53);
+    for (const j of both) {
+      f.box(s*48,y+j*1.67,14.1,.74,.39,20,P.alloy,.1);
+      f.box(s*47.58,y+j*1.67,14.1,.13,.16,19.65,bronze);
+    }
+    for (let i=0;i<5;i++) {
+      const z=6.4+3.82*i;
+      f.box(s*47.9,y,z,.58,2.46,3.31,seal,.18);
+      f.beam([s*48,y,z],[s*47.19,y,z],1.9,P.slate,1.9,16);
+      f.beam([s*47.2,y,z],[s*47.02,y,z],1.36,P.alloy,1.36,16);
+      f.beam([s*47.03,y,z],[s*46.93,y,z],.81,deck,.81,12);
+      f.box(s*47.58,y-t*1.68,z,.18,.2,1.93,P.ice);
+    }
+    f.box(s*21,t*22.4,6.6,42,.96,2.4,P.slate,.23);
+    f.box(s*21,t*21.85,6.6,42,.16,.49,bronze);
+    for (let i=0;i<7;i++) {
+      f.box(s*(3+6*i),t*21.74,6.6,3.4,.13,.19,P.ice);
+    }
+  }
+  for (const t of both) {
+    f.box(s*49.08,0,14.33,1.98,15.7,20.8,deck,.5);
+    f.box(s*48.02,0,14.33,.44,13.63,19.8,P.steel,.21);
+    f.box(s*47.76,t*6.37,14.33,.19,.24,19,P.alloy);
+    for (let j=0;j<4;j++) {
+      const z=7.1+j*4.77;
+      f.box(s*47.78,t*3.16,z,.36,5.51,4.27,P.slate,.32);
+      f.box(s*47.52,t*3.16,z,.26,4.62,.35,P.alloy,.06);
+      f.box(s*47.34,t*3.16,z,.13,3.68,.22,j===0 ? P.gold : P.ice);
+    }
+  }
+}
+
+function pressureTruss(f,s,t) {
+  for (const u of [6,14]) {
+    const y=t*u;
+    const x=s*(s===t ? 5 : 2.56);
+    f.box(x,y,-1.86,3.18,2.75,1.19,P.slate,.46);
+    for (const q of both) {
+      f.box(x,y+q*.93,-2.88,2.55,.65,1.27,P.steel,.12);
+      f.box(x,y+q*.93,-3.51,1.94,.19,.14,P.alloy);
+    }
+    f.box(x,y,-3.45,1.78,1.83,.41,deck,.29);
+    f.box(x,y,-3.69,1.29,.17,.1,P.gold);
+    if (s===t) {
+      f.box(s*9.3,y,-2.38,6.18,2.05,2.18,deck,.39);
+      f.box(s*9.3,y,-3.5,5.07,1.32,.19,P.slate,.23);
+      for (let j=0;j<6;j++) f.box(s*(7.5+.64*j),y,-3.61,.3,.92,.16,seal);
+    }
+  }
+  for (const q of both) {
+    const l=[s*13,t*(10.42+q*7.37),-1.6], r=[s*34,t*10.42,-1.6];
+    f.beam(l,r,.64,deck,1.36);
+    f.beam([l[0],l[1],-1.97],[r[0],r[1],-1.97],.19,P.slate,.82);
+    f.beam([l[0],l[1],-2.09],[r[0],r[1],-2.09],.08,P.alloy,.23);
+    f.box(l[0],l[1],-1.87,3.76,1.94,1.18,P.steel,.27);
+    f.box(l[0],l[1],-2.5,2.19,.47,.12,bronze);
+    f.beam([s*35,t*10.42,-1.61],[s*44,l[1],-1.61],.55,P.slate,1.01);
+  }
+  f.box(s*34,t*10.42,-1.98,4.6,4.4,1.53,deck,.72);
+  for (const [z,w,mat] of [[-2.81,3.21,P.alloy],[-3,2.63,P.steel],[-3.18,1.47,bronze]]) {
+    f.beam([s*34,t*10.42,z+.17],[s*34,t*10.42,z-.06],w,mat,w,16);
+  }
+}
+
 function shutter(f,xl) {
   const [w,h]=xl ? [360,160] : [96,44];
   const r=xl ? 3.6 : 1;
@@ -181,7 +263,7 @@ function shutter(f,xl) {
       f.box(s*(edge+4.4*r),j*11*r,27*r,.85*r,7*r,2*r,P.steel,.3*r);
       f.box(s*(edge+4.4*r),j*11*r,28.2*r,.26*r,3.8*r,.55*r,P.ice);
     }
-    if (!xl && !moving) continue;
+    if (!xl && !moving) { lockFrame(f,s); continue; }
     if (moving) {
       f.box(s*24.9,0,-.02,49.8,46,1.08,P.basalt,.12);
       // Ribbed pressure face seen from the apron. Runners and dog seats
@@ -198,6 +280,7 @@ function shutter(f,xl) {
             f.box(x,t*10.7+q*7.58,-1.31,4.7,.34,.21,P.slate);
           }
         }
+        pressureTruss(f,s,t);
         for (const x of [1.36,44.91]) {
           f.box(s*x,t*11,-1.47,1.32,22,1.36,deck,.29);
           f.box(s*x,t*11,-2.16,.91,21.5,.13,P.amber);
@@ -715,7 +798,44 @@ function tie(f,s,t) {
   }
 }
 
+// Two inset traffic galleries on the sloping roof. The lower plinths
+// disappear into the skin, while the visor projects over the glazing.
+function trafficGallery(f,s) {
+  const x=s*192;
+  f.hull([[-186,x,164,258,54,10],[-128,x,164,247,40,9],
+    [-111,x,165,218,25,6],[-104,x,165,206,21,5]],P.slate,P.steel);
+  f.box(x,165,-102,199,15,5,seal,3);
+  f.box(x,165,-99.6,193,10,2,P.office,1.1);
+  for (const t of both) {
+    f.box(x,165+8*t,-99,203,3.8,11,oxidised,.89);
+    f.box(x,165+8.9*t,-93.32,192,.94,.85,P.alloy,.23);
+    f.box(x,165+5.73*t,-97.19,191,.73,3.6,bronze);
+    f.box(x+t*99,165,-99,6,14,9,P.steel,1.4);
+  }
+  for (let j=-8;j<=8;j++) {
+    const u=x+j*11.28;
+    f.box(u,165,-98.1,j%4 ? .93 : 2.4,12,4,P.steel);
+    if (j%4) continue;
+    f.hull([[-124,u,177,12,24,2],[-100,u,178,11,17,2],
+      [-93,u,177,7,10,1]],P.alloy,deck);
+    f.box(u,177,-92.4,5,5,1.8,P.steel,.63);
+    f.box(u,177,-91.4,3.3,.81,.39,j===0 ? P.gold : P.white);
+  }
+  // Two coolant returns from the lift house turn down into the roof.
+  for (let i=0;i<2;i++) {
+    const y=188+5*i,z=-130-7*i;
+    duct(f,[[s*46,y,z-55],[s*46,y,z-12],[s*58,y,z],[s*273,y,z],
+      [s*299,y,z-26],[s*299,y,z-67]],3.8,i ? P.alloy : bronze,12);
+  }
+  for (const u of [81,137,202,265]) {
+    f.box(s*u,190,-157,7,17,28,deck,1);
+    f.box(s*u,190,-133,5,15,24,P.slate,1);
+    f.box(s*u,190,-120,2,9,2,ceramic);
+  }
+}
+
 function terminalRibs(f) {
+  for (const s of both) trafficGallery(f,s);
   for (const t of both) {
     for (const s of both) tie(f,s,t);
     // Main lift house above and below the departure level.
@@ -732,6 +852,26 @@ function terminalRibs(f) {
       const w=71+10*k, z=-10-24*k, y=t*(87+16*k);
       f.box(0,y,z,w,15,21,P.basalt,2.5);
       f.box(0,y+6*t,z,w+8,6,23,oxidised,1.8);
+      // The forward lips of the stepped cooling stack are seen almost
+      // edge on from the approach. Seat two feed headers on each lip.
+      for (const s of both) {
+        const x=s*(w/2-5);
+        f.box(x,y+5*t,z+10,9,12,7,P.steel,1.3);
+        f.box(x,y+5*t,z+14,6,8,2,P.alloy,.74);
+        f.box(x,y+5*t,z+15.2,3.9,5,.95,deck,.52);
+        if (k<7) {
+          for (const j of both) {
+            const u=x+j*1.79;
+            f.beam([u,y+8*t,z+14],[u+s*5,y+18*t,z-10],2.87,j===1 ? bronze : P.steel,2.87,12);
+          }
+        }
+      }
+      f.box(0,y+5.9*t,z+11.7,w-26,3.27,1.1,deck,.46);
+      for (let j=-2;j<=2;j++) {
+        const span=(w-30)/5;
+        f.box(j*span,y+6*t,z+12.37,span-1,2.19,.66,P.slate,.25);
+        f.box(j*span,y+6*t,z+12.74,span-2.6,.79,.43,seal);
+      }
       f.box(0,y+10*t,z,w-9,3.21,17,k%3 ? P.steel : P.alloy,.74);
       f.box(0,y,z+10.6,w-12,7,.9,P.seam,.8);
       for (const side of both) {
