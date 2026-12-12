@@ -1586,9 +1586,10 @@ function updateBerthMarker(port) {
   const edge = Math.max(Math.abs(x)/.81,Math.abs(y)/.69);
   const outside = facing <= edge;
   if (outside) {
-    // At rest a pilot can find the direction back to the berth without
-    // having to start a turn blind. Avoid a jittery bearing straight aft.
-    if (nav.vel.lengthSq()>300**2 || distance<2300) return;
+    // A stopped pilot needs a bearing most when the gate is behind
+    // them. Suppress it on departure, resume once they brake or call L.
+    if (nav.vel.lengthSq()>300**2 || (distance<2300 && nav.vel.lengthSq()>25**2
+      && performance.now()>=berthPromptUntil)) return;
     const aft = edge < .035 * distance;
     dispatchPoint.set(aft ? .81 : x/edge, aft ? 0 : y/edge,0);
     berthMarker.style.setProperty('--bearing', (aft ? 0 : Math.atan2(-y,x))+'rad');

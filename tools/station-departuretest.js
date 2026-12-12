@@ -339,19 +339,64 @@ try {
     if (laps>1) assert.ok(flight.minRadius<55000);
     await photo('lap-end');
   }
-  // Only steer the nose back at A01. No teleport or position writes.
-  await page.evaluate(()=>{
-    const {nav,universe}=NMS._internals;
-    const port=universe.system.homePort;
-    const p=port.localPoint(nav.pos,nav.pos.clone());
-    const yaw=Math.atan2(p.x,p.z-43500);
-    nav.quat.copy(port.group.quaternion).multiply(nav.quat.clone().setFromAxisAngle(p.set(0,1,0),yaw));
-  });
-  await page.waitForTimeout(1000);
+  if (!process.env.LAP && !process.env.COCKPIT) {
+    // Recover a missed approach using the actual controls. No writes
+    // to the ship's attitude, velocity or position during this turn.
+    await wait(()=>!document.querySelector('#berth-marker').hidden);
+    await page.keyboard.down('r');
+    await wait(()=>NMS._internals.nav.vel.length()>5);
+    await page.keyboard.up('r');
+    await wait(()=>NMS._internals.nav.vel.length()<.001);
+    const high=(await state()).local[1];
+    await page.keyboard.down('c');
+    await wait(()=>NMS._internals.nav.vel.length()>5);
+    await page.keyboard.up('c');
+    await wait(()=>NMS._internals.nav.vel.length()<.001);
+    assert.ok(high-(await state()).local[1]>1.5,'vertical trim and arrest');
+    await page.evaluate(()=>{
+      const {nav,universe,spaceCtl}=NMS._internals;
+      const port=universe.system.homePort;
+      const dir=nav.pos.clone(), q=nav.quat.clone();
+      window.onBearing=false;
+      function turn() {
+        dir.copy(port.services.gates[0].position).applyQuaternion(port.group.quaternion)
+          .add(port.posUniv).sub(nav.pos).applyQuaternion(q.copy(nav.quat).invert());
+        const yaw=Math.atan2(dir.x,-dir.z), pitch=Math.atan2(dir.y,Math.hypot(dir.x,dir.z));
+        const stick=spaceCtl.steerInput;
+        const bounded=x=>Math.max(-1,Math.min(1,x));
+        spaceCtl.captureSteering((bounded(yaw*2.7)-stick.x)/.0034,
+          (bounded(-pitch*2.6)-stick.y)/.0034,.0034);
+        if (Math.hypot(yaw,pitch)<.002 && spaceCtl.angularVelocity.length()<.004) window.onBearing=true;
+        else requestAnimationFrame(turn);
+      }
+      turn();
+    });
+    await wait(()=>window.onBearing);
+    await page.keyboard.down('s');
+    await wait(()=>NMS._internals.nav.vel.length()>12);
+    await page.keyboard.up('s');
+    const before=(await state()).local[2];
+    await page.keyboard.down('w');
+    await page.keyboard.down('Shift');
+    await page.waitForFunction(()=> {
+      const {nav}=NMS._internals;
+      return nav.vel.clone().applyQuaternion(nav.quat.clone().invert()).z < -3;
+    },null,{timeout:1500});
+    assert.ok((await state()).local[2]-before<3,'counter-burn travelled too far backwards');
+    await page.keyboard.up('w');
+  } else {
+    await page.evaluate(()=>{
+      const {nav,universe}=NMS._internals;
+      const port=universe.system.homePort;
+      const p=port.localPoint(nav.pos,nav.pos.clone());
+      const yaw=Math.atan2(p.x,p.z-43500);
+      nav.quat.copy(port.group.quaternion).multiply(nav.quat.clone().setFromAxisAngle(p.set(0,1,0),yaw));
+    });
+    await page.waitForTimeout(1000);
+  }
   if (!process.env.LAP && !process.env.COCKPIT) {
     // At ~700 m from the closed port: build speed inbound until our
     // actual stopping envelope first intersects the hangar, then brake.
-    await page.keyboard.down('Shift');
     await wait(()=>document.querySelector('#flight-drive').classList.contains('is-warning'));
     await page.keyboard.press('x');
     await page.keyboard.up('Shift');

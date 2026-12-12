@@ -424,7 +424,9 @@ for (const cockpit of [true,false]) {
   assert.ok(sample(0,450,121),'too fast');
   assert.ok(sample(0,450,0,Math.PI),'facing outbound');
   assert.ok(sample(0,-510,0),'behind bulkhead');
-  assert.ok(sample(96,110,0),'outside approach cone');
+  assert.match(sample(96,110,0),/左移/);
+  assert.match(sample(-96,110,0),/右移/);
+  assert.equal(sample(310,610,0),'','room to recover on final');
   assert.equal(sample(0,2800,0),null);
   port.hall=null;
   assert.ok(sample(0,540,0),'missing hangar');
