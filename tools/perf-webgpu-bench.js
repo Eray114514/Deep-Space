@@ -5,6 +5,9 @@
 //     [--sustained] also measure throughput without GPU timestamp readbacks,
 //     after destination publication in the warp pose, then time both backends
 //     every eighth frame outside the throughput interval.
+//     [--profile-cpu] record a separate V8 sampling window after timing.
+//     [--probe-plants] omit only plant camera draws, bracketed by full draws.
+//     [--pair-shadow-inputs] compare full and depth-only vertex inputs on a settled WebGPU pose.
 //     [--home-forest] append a closed wood on the home planet.
 //     --poses=meadow,short --home-forest --profile-vegetation --settle-ground
 //     measures the tall meadow, cropped grass and woodland on foot.
@@ -600,6 +603,100 @@ async function tracePage([ms, mode]) {
 
 /* ----------------------------------------------------------- node side */
 
+async function profileCpu(page) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send('Profiler.enable');
+    await session.send('Profiler.setSamplingInterval', { interval: 250 });
+    await session.send('Profiler.start');
+    await page.waitForTimeout(3200);
+    const { profile } = await session.send('Profiler.stop');
+    const hits = new Map();
+    for (const { callFrame: f, hitCount } of profile.nodes) {
+      if (!hitCount) continue;
+      const label = f.functionName + '@' + f.url.split('/').pop().split('?')[0] + ':' + (f.lineNumber + 1);
+      hits.set(label, (hits.get(label) || 0) + hitCount);
+    }
+    return Object.fromEntries([...hits].sort((a, b) => b[1] - a[1]).slice(0, 60));
+  } finally {
+    await session.detach();
+  }
+}
+
+// Keep placement, compute culling, shadows, traversal and bindings identical.
+// Removing coverage also changes downstream shading, so compare both the
+// individual pass timestamps and whole-frame throughput. Never ship this mode.
+async function probePlants(page) {
+  const samples = [];
+  try {
+    for (const omit of [true, false]) {
+      await page.evaluate(skip => {
+        const veg = NMS._internals.nodePipeline.world.vegetation;
+        if (skip) {
+          const draw = veg.draw;
+          veg.draw = function (pass, mesh) {
+            if (pass.label !== 'wgsl-world:vegetation') draw.call(this, pass, mesh);
+          };
+        } else delete veg.draw;
+      }, omit);
+      const timing = await page.evaluate(samplePage, SAMPLE);
+      samples.push({ omit, timing });
+      console.log('plant probe', { omit, fps: timing.presentedFps, gpu: timing.gpu?.mean,
+        plants: timing.gpu?.byLabel['wgsl-world:vegetation'], cpu: timing.cpu.mean });
+    }
+  } finally {
+    await page.evaluate(() => { delete NMS._internals.nodePipeline.world.vegetation.draw; });
+  }
+  return samples;
+}
+
+async function pairedShadowInputs(page) {
+  const rows = [];
+  await page.evaluate(() => {
+    const saved = new Map();
+    NMS._internals.scene.traverse(mesh => {
+      for (const material of [].concat(mesh.material || [])) {
+        const desc = material?.userData?.wgslWorld;
+        if (desc?.rigidDepth) saved.set(desc, ['rigidDepth', desc.rigidDepth]);
+        if (desc?.shadowLocations) saved.set(desc, ['shadowLocations', desc.shadowLocations]);
+      }
+    });
+    if (!saved.size) throw Error('No depth-only material inputs to compare');
+    window.__bench.depthInputs = enabled => {
+      for (const [desc, [key, value]] of saved) desc[key] = enabled ? value : undefined;
+    };
+  });
+  try {
+    // Mirror ABBA with BAAB. This balances both warmup drift and the cost
+    // of switching pipelines versus repeating the previous sample.
+    for (const depth of [false, true, true, false, true, false, false, true]) {
+      await page.evaluate(on => window.__bench.depthInputs(on), depth);
+      await page.waitForTimeout(1000);
+      const sample = await page.evaluate(sampleSustained, SAMPLE);
+      const counts = await page.evaluate(countPage, 64);
+      const ref = rows[0]?.sample ?? sample;
+      if (sample.terrainPending || sample.waterPending || sample.chunks !== ref.chunks ||
+          sample.waterChunks !== ref.waterChunks || sample.pose.position.some((v, i) => v !== ref.pose.position[i]) ||
+          sample.pose.quaternion.some((v, i) => Math.abs(v - ref.pose.quaternion[i]) > 1e-6)) {
+        throw Error('Scene changed during shadow comparison');
+      }
+      let power = null;
+      try {
+        power = execSync('nvidia-smi --query-gpu=pstate,power.draw,clocks.gr --format=csv,noheader',
+          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      } catch { /* Optional on non-NVIDIA machines. */ }
+      rows.push({ depth, sample, counts, power });
+      console.log(depth ? 'depth' : 'full', sample.fps, sample.cpuMs.toFixed(2), counts.setVertexBuffer, counts.setBindGroup, power);
+    }
+  } finally {
+    await page.evaluate(() => {
+      window.__bench.depthInputs(true);
+      delete window.__bench.depthInputs;
+    });
+  }
+  return rows;
+}
+
 async function pairedIndirect(page) {
   const rows = [];
   await page.evaluate(async () => {
@@ -680,7 +777,7 @@ async function runBackend(backend) {
         await page.evaluate(setup);
       }
       await page.waitForTimeout(setup === 'trace' || setup === 'warp' ? 1000 : WARM);
-      if (argv['settle-ground']) {
+      if (argv['settle-ground'] || argv['pair-shadow-inputs']) {
         await page.evaluate(() => NMS.setBuildBudget(40));
         try {
           entry.initialBuild = await page.evaluate(waitForChunks, 240000);
@@ -698,6 +795,9 @@ async function runBackend(backend) {
       await page.evaluate(installSections, Boolean(argv['profile-vegetation'])); // late-created objects (world, post)
       entry.timing = await page.evaluate(samplePage, SAMPLE);
       entry.counts = await page.evaluate(countPage, 60);
+      if (argv['profile-cpu']) entry.cpuSamples = await profileCpu(page);
+      if (backend === 'webgpu' && argv['pair-shadow-inputs']) entry.shadowInputs = await pairedShadowInputs(page);
+      if (backend === 'webgpu' && argv['probe-plants']) entry.plantProbe = await probePlants(page);
       if (argv['profile-vegetation']) {
         entry.power = execSync('nvidia-smi --query-gpu=pstate,power.draw,clocks.gr --format=csv,noheader', {encoding:'utf8'}).trim();
         entry.vegetation = await page.evaluate(async () => {
