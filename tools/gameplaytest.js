@@ -127,12 +127,31 @@ try {
     `takeoff retains a valid flight camera owner (${seatedView.viewMode})`);
   await page.evaluate(() => NMS.shipViewDebug.setViewMode('chase'));
 
-  await page.waitForTimeout(500);
+  // At sea level 45 m/s² of thrust balances drag around 300 m/s.
+  // Check acceleration in air, then exercise the 620 m/s governor in vacuum.
+  await page.mouse.move(cx, cy);
+  const liftSpeed = await page.evaluate(() => NMS._internals.nav.vel.length());
+  await page.mouse.down({ button: 'right' });
+  await page.waitForFunction(speed => NMS._internals.nav.vel.length() > speed + 35, liftSpeed);
+  await page.mouse.up({ button: 'right' });
+  await page.evaluate(() => {
+    const { universe, nav } = NMS._internals;
+    const p = universe.system.planets[0];
+    const radial = nav.pos.clone().sub(p.posUniv).normalize();
+    const pos = p.posUniv.clone().addScaledVector(radial, p.R + p.atmoHeight + 150000);
+    const look = pos.clone().addScaledVector(radial, 1000);
+    NMS.setPosition(...pos.toArray(), ...look.toArray());
+    nav.vel.set(0, 0, 0);
+  });
+  await page.waitForFunction(() => NMS._internals.spaceCtl.atmosphereFactor === 0);
   const speedBefore = await page.evaluate('NMS._internals.nav.vel.length()');
   await page.mouse.move(cx, cy);
   await page.mouse.down({ button: 'right' });
+  let duringBoost;
   try {
-    await page.waitForFunction(() => window.shipHUD?.getTelemetry().speedRatio > 0.995,
+    await page.waitForFunction(() => NMS.stats().boost > .65);
+    duringBoost = await page.evaluate('NMS.stats().boost');
+    await page.waitForFunction(() => window.shipHUD?.getTelemetry().speedRatio > 0.9999,
       null, { timeout: 90000 });
   } catch (error) {
     console.log('boost timeout diagnostics', await page.evaluate(() => ({
@@ -146,7 +165,14 @@ try {
     })));
     throw error;
   }
-  const duringBoost = await page.evaluate('NMS.stats().boost');
+  const stableGauge = await page.evaluate(async () => {
+    for (let i=0;i<12;i++) {
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      if (shipHUD.getTelemetry().speedLimit !== 620) return false;
+    }
+    return true;
+  });
+  check(stableGauge, 'full boost keeps the same gauge range over successive frames');
   const speedBoost = await page.evaluate('NMS._internals.nav.vel.length()');
   const boostGauge = await page.evaluate('shipHUD.getTelemetry()');
   await page.mouse.up({ button: 'right' });
@@ -218,9 +244,18 @@ try {
         ? new THREE.Vector3(0, 1, 0)
         : new THREE.Vector3(1, 0, 0);
       const tangent = new THREE.Vector3().crossVectors(radial, reference).normalize();
-      nav.vel.copy(radial).multiplyScalar(-2200).addScaledVector(tangent, 9000);
+      // A reachable off-axis approach within the 620 m/s boost envelope.
+      nav.vel.copy(radial).multiplyScalar(-220).addScaledVector(tangent, 310);
       return position.distanceTo(center) - p.R;
     }, axis);
+    // Coasting in vacuum preserves slip. Apply forward thrust to request
+    // alignment, as a pilot would, and verify that drift was not zeroed.
+    await page.waitForTimeout(300);
+    check(await page.evaluate(() => {
+      const { nav } = NMS._internals;
+      return nav.vel.angleTo(new NMS._THREE.Vector3(0,0,-1).applyQuaternion(nav.quat)) > .8;
+    }), label+' approach coasts across the heading until thrust is requested');
+    await page.keyboard.down('w');
     // Shader compilation and GPU scheduling can reduce the number of simulation
     // frames inside a fixed wall-time sleep. Observe the actual approach state.
     await page.waitForFunction(({ initialAltitude }) => {
@@ -233,6 +268,7 @@ try {
       return nav.pos.distanceTo(p.posUniv) - p.R < initialAltitude
         && pathError < 28 && forward.angleTo(toCenter) * 180 / Math.PI < 2;
     }, { initialAltitude: startAlt }, { timeout: 25000 });
+    await page.keyboard.up('w');
     const result = await page.evaluate(() => {
       const { universe, nav } = NMS._internals;
       const p = universe.planets()[0];
