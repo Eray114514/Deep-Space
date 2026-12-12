@@ -569,8 +569,7 @@ try {
   }, null, { timeout: 30000 });
   const offAxis = await page.evaluate(async () => {
     const T = NMS._THREE;
-    const { nav, riftPortal, shipView, nodePipeline, spaceCtl } = NMS._internals;
-    const { FLIGHT_FEEL_CONFIG } = await import('/src/controls.js');
+    const { nav, riftPortal, shipView, nodePipeline } = NMS._internals;
     const hw = riftPortal.halfWidth, hh = riftPortal.halfHeight;
     const latX = hw * 0.24, latY = -hh * 0.18;
     NMS.approachRift(95, { x: latX, y: latY, yaw: 0.14, pitch: -0.06 });
@@ -580,19 +579,10 @@ try {
     const tgtQ = riftPortal.target.quaternion.clone();
     const localVel = new T.Vector3(48, -22, -460);
     nav.vel.copy(localVel).applyQuaternion(srcQ);
-    // Predict free flight in the source frame, independently of the portal.
-    // Vacuum controls damp slip about the ship's nose even without input.
-    // Use simulated dt, since a wall-clock delay may span skipped frames.
+    // No trim or main thrust was commanded. Coasting in vacuum must
+    // preserve direction independently of both ship and portal attitude.
     const expectedDir = localVel.clone().normalize();
     const sourceInverse = srcQ.clone().invert();
-    const update = spaceCtl.update;
-    spaceCtl.update = function (dt) {
-      update.call(this, dt);
-      const nose = new T.Vector3(0, 0, -1).applyQuaternion(nav.quat).applyQuaternion(sourceInverse);
-      const keep = Math.exp(-dt * FLIGHT_FEEL_CONFIG.vacuumSlipDamp);
-      const along = nose.dot(expectedDir);
-      expectedDir.multiplyScalar(keep).addScaledVector(nose, along * (1 - keep)).normalize();
-    };
     const lastPreCrossQuat = nav.quat.clone();
     let lateralPullError = 0, measured = false;
     const crossed = await new Promise((resolve) => {
@@ -628,7 +618,7 @@ try {
         requestAnimationFrame(poll);
       };
       requestAnimationFrame(poll);
-    }).finally(() => { spaceCtl.update = update; });
+    });
     return { lateralPullError, measured, ...crossed };
   });
   check(offAxis.arrived && offAxis.cockpit,
@@ -904,7 +894,9 @@ try {
   const beforeMove = await page.evaluate('NMS.pos()');
   const frameBeforeMove = await page.evaluate('NMS.frame()');
   await page.keyboard.down('KeyW');
-  await page.waitForTimeout(1600);
+  // The main drive now accelerates from rest instead of setting cruise
+  // speed immediately. Allow time to cover the same 100 m under thrust.
+  await page.waitForTimeout(4000);
   await page.keyboard.up('KeyW');
   const afterMove = await page.evaluate('NMS.pos()');
   const frameAfterMove = await page.evaluate('NMS.frame()');
