@@ -428,22 +428,24 @@ export class SurfaceCells {
   }
 
   // prefix() measures travel along the planet. A camera kilometres above
-  // that footprint can still select every near tree. Bound the very same
+  // that footprint can still select every near plant. Bound the very same
   // roots that placement computes, projected on the published field's up
   // axis, so hills higher than the ground directly below the ship count.
-  aboveTreeRange(cells,camera,range) {
+  abovePlantRange(cells,camera,range) {
     if (!cells) return true;
-    const axis=this.treeAxis??=new THREE.Vector3();
-    const heights=this.treeCeilings??=[];
-    if (this.ceilingRevision!==this.revision) {
+    const axis=this.ceilingAxis??=new THREE.Vector3();
+    const heights=this.ceilings??=[];
+    if (this.ceilingRevision!==this.revision || this.ceilingSoil!==this.soilRevision) {
       this.ceilingRevision=this.revision;
+      this.ceilingSoil=this.soilRevision;
       axis.copy(this.origin).normalize();
       heights.length=0;
     }
     const altitude=dir.copy(camera).sub(this.origin).dot(axis);
     // Keep an extra cell for float error and early preparation on descent.
     if (altitude<=range+this.size) return false;
-    const d=this.data, lanes=this.stride*this.stride;
+    // Grass interpolates a 7x7 soil grid regardless of instance count.
+    const d=this.data, lanes=this.wood || this.shrub ? this.stride**2 : (GRASS_GRID+1)**2;
     const project=j=>axis.x*d[j]+axis.y*d[j+1]+axis.z*d[j+2];
     let top=heights.at(-1)??-Infinity;
     for (let i=heights.length;i<cells;i++) {
@@ -458,6 +460,17 @@ export class SurfaceCells {
       heights.push(top);
     }
     return altitude>heights[cells-1]+range+this.size;
+  }
+
+  // Project a sphere around the eye onto the planet. From distance d
+  // its tangent cone has sin(angle)=range/d. Using tan(angle) bounds
+  // the surface chord even below the datum. prefix adds cell padding
+  // and any drift from the last published (possibly predicted) anchor.
+  shadowPrefix(camera,range) {
+    const tangentSq=camera.lengthSq()-range*range;
+    const chord=tangentSq>0 ? this.planet.R*range/Math.sqrt(tangentSq) : Infinity;
+    const cells=this.prefix(chord,camera);
+    return this.abovePlantRange(cells,camera,range) ? 0 : cells;
   }
 
   prefix(range,camera) {

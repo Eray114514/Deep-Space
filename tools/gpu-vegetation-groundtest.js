@@ -26,14 +26,46 @@ planet.flora={grassTint:new Color(1,1,1)};
   field.contact[0]=2;
   field.contact[field.contact.length-1]=120;
   const camera=new Vector3(0,10420,0);
-  assert.ok(field.aboveTreeRange(1,camera,70));
-  assert.ok(!field.aboveTreeRange(2,camera,70));
-  assert.ok(field.aboveTreeRange(1,camera,70));
+  assert.ok(field.abovePlantRange(1,camera,70));
+  assert.ok(!field.abovePlantRange(2,camera,70));
+  assert.ok(field.abovePlantRange(1,camera,70));
   camera.y=14700;
-  assert.ok(field.aboveTreeRange(2,camera,950));
+  assert.ok(field.abovePlantRange(2,camera,950));
   field.data[1]=4650;
   field.revision++;
-  assert.ok(!field.aboveTreeRange(1,camera,70));
+  assert.ok(!field.abovePlantRange(1,camera,70));
+}
+{
+  // A forward-predicted anchor can put nearby shadow casters late in the list.
+  const field=new SurfaceCells(true,3800);
+  field.origin.set(0,10000,0);
+  field.planet={R:10000};
+  field.cells=[{},{}];
+  field.distances=[0,2900];
+  field.publishedAnchor=field.origin.clone();
+  field.data=new Float32Array(2*CELL_FLOATS);
+  field.contact=new Float32Array(1);
+  const camera=field.origin.clone();
+  assert.equal(field.shadowPrefix(camera,1500),1);
+  field.publishedAnchor.set(1700,9854,0);
+  assert.equal(field.shadowPrefix(camera,1500),2);
+  camera.y=13000;
+  assert.equal(field.shadowPrefix(camera,1500),0);
+}
+{
+  // A soil-only publication can lift an otherwise unreachable grass root.
+  const field=new SurfaceCells(false,84);
+  field.stride=30;
+  field.origin.set(0,10000,0);
+  field.data=new Float32Array(2*CELL_FLOATS);
+  field.contact=new Float32Array(1+2*49);
+  field.contact[0]=2;
+  const camera=new Vector3(0,10075,0);
+  assert.ok(field.abovePlantRange(2,camera,46.6));
+  field.contact[98]=32;
+  field.soilRevision++;
+  assert.ok(!field.abovePlantRange(2,camera,46.6));
+  assert.ok(field.abovePlantRange(1,camera,46.6));
 }
 const data=[];
 for (const wood of [false,true]) {
