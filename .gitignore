@@ -50,3 +50,6 @@ tools/_local/
 # Fab / Megascans 资产：原始下载和派生文件都不进公开仓库（见 AGENTS.md）
 assets-src/
 /assets/fab/
+
+# Local ship development archive
+/archive/ships/halcyon-vii-isobath-0.51.0/
