@@ -1,10 +1,9 @@
-// Scene-aware background music director. Streams 42 curated MP3 tracks (27
-// Google DeepMind Lyria 3.5 tracks + 15 retained classic tracks) mapped to
+// Scene-aware background music director. Streams curated MP3 tracks mapped to
 // game scenes, multi-track pools, biome time-of-day, civilization landmarks,
 // and tactical encounters.
 //
 // Tracks are loaded lazily: each <audio> element remains `preload="none"` with
-// no `src` until the first time it is cued, so the ~238 MB soundtrack costs
+// no `src` until the first time it is cued, so the soundtrack costs
 // 0 bytes at startup. Audio elements route through per-track GainNodes into a
 // shared low-pass BiquadFilterNode (used to gently muffle exterior score inside
 // an enclosed landed cabin) and master GainNode on FlightAudio's AudioContext.
@@ -14,6 +13,10 @@ export const TRACK_DEFS = [
   { id: 'hero-theme',               file: 'hero-theme.mp3',               pool: 'hero',                       source: 'lyria-3.5', title: '主菜单序曲 · 深空远征' },
   { id: 'starmap',                  file: 'starmap.mp3',                  pool: 'starmap',                    source: 'lyria-3.5', title: '银河星图 · 测绘静域' },
   { id: 'starmap-classic',          file: 'starmap-classic.mp3',          pool: 'starmap',                    source: 'classic',   title: '星图（经典版）' },
+
+  // --- Tianque. The residential cue is catalogued only. ---
+  { id: 'orbital-shipyard', file: 'orbital-shipyard.mp3', pool: 'flight-deck', source: 'lyria', title: 'Orbital Shipyard (Night Shift)' },
+  { id: 'deep-space-station', file: 'deep-space-station.mp3', pool: 'reserved:station-habitat', source: 'user', title: 'Deep Space Station' },
 
   // --- Deep Space Cruise Pool (6 tracks, shuffled non-repeating rotation) ---
   { id: 'deep-space-1',             file: 'deep-space-1.mp3',             pool: 'cruise',                     source: 'lyria-3.5', title: '深空巡航 I · 银盘微光' },
@@ -124,6 +127,7 @@ export function pickTrack(snapshot = {}, memory = null) {
     civilizationSiteType = null,
     civilizationDistance = Infinity,
     nearOrbitalStation = false,
+    atFlightDeck = false,
   } = snapshot;
 
   const stepDt = Math.max(0, Math.min(0.5, Number.isFinite(dt) ? dt : 0));
@@ -146,6 +150,9 @@ export function pickTrack(snapshot = {}, memory = null) {
 
   // 2. Galaxy star map & immediate warp/rift route-confirmation dialog
   if (starmapOpen || routeChoiceOpen) return 'pool:starmap';
+
+  // One uninterrupted cue from the title approach until release into free flight.
+  if (state === 'hangar' || atFlightDeck) return 'orbital-shipyard';
 
   // 3. Active hostile surface skirmish (+ 5 s cooldown tail)
   if (combatActive) return 'surface-combat';

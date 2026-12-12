@@ -10,7 +10,14 @@ const AUDIO_DIR = join(ROOT, 'assets', 'audio');
 // 1. Asset contract: 1-to-1 bijection between TRACK_DEFS and assets/audio/*.mp3
 const diskFiles = (await readdir(AUDIO_DIR)).filter((f) => f.endsWith('.mp3')).sort();
 const defFiles = TRACK_DEFS.map((t) => t.file).sort();
-assert.equal(TRACK_DEFS.length, 42, `Expected 42 tracks in TRACK_DEFS, got ${TRACK_DEFS.length}`);
+assert.equal(TRACK_DEFS.length, 44);
+assert.equal(pickTrack({ state: 'hangar' }), 'orbital-shipyard');
+for (const state of ['space','hangar','shipwalk','landed','takeoff']) {
+  assert.equal(pickTrack({ state, atFlightDeck:true, shipLanded:true, planetType:'lush' }), 'orbital-shipyard');
+}
+assert.equal(pickTrack({ state:'space', heroActive:true, atFlightDeck:true }), 'hero-theme');
+assert.equal(pickTrack({ state:'space', nearOrbitalStation:true }), 'frontier-metropolis');
+assert.equal(TRACK_DEFS.find(t=>t.id==='deep-space-station').pool,'reserved:station-habitat');
 assert.deepEqual(defFiles, diskFiles, 'TRACK_DEFS files must match assets/audio/*.mp3 1-to-1');
 
 const seenIds = new Set();
