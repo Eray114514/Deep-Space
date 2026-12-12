@@ -67,12 +67,13 @@ fn aberrate(d: vec3f, b: f32) -> vec3f {
   return U.uFlowAxis * c2 + perp / pl * sqrt(max(0.0, 1.0 - c2 * c2));
 }
 
-fn starflowVertex(position: vec3f, starView: vec3f, starSize: f32, seed: vec3f) {
+fn starflowVertex(position: vec3f, starView: vec3f, starSize: f32, seed: vec3f, exposure: f32) {
   let dist = length(starView);
   let d = starView / max(dist, 1e-6);
   let rnd = starHash(seed);
   let beta = clamp(U.uAberr, -0.6, 0.94);
-  let tailBeta = clamp(beta + U.uStreak * mix(0.30, 0.95, rnd) * 0.9, -0.6, 0.985);
+  let shutter = exposure * U.uStreak * (.055 + .72 * rnd * rnd);
+  let tailBeta = beta + (.978 - beta) * shutter;
   let head = aberrate(d, beta);
   let tail = aberrate(d, tailBeta);
   let range = dist;
@@ -96,7 +97,7 @@ fn starflowVertex(position: vec3f, starView: vec3f, starSize: f32, seed: vec3f) 
   tp = hp - u * len;
   let n = vec2f(-u.y, u.x);
   let h = max(starSize * 0.5, 0.5);
-  var extent = vec2f(h);
+  var extent = vec2f(mix(h, max(3.0, min(h, 1.5) * 5.0), smoothstep(.0, 6.0, len)));
   if (integrateBackdropStars && len < 0.001) {
     extent = vec2f(h * 1.0381) + 0.5 * U.uViewport / frame.viewport.zw;
   }
@@ -108,7 +109,7 @@ fn starflowVertex(position: vec3f, starView: vec3f, starSize: f32, seed: vec3f) 
   vHalf = h;
   // A streak spreads the same light over a longer path; keep it readable
   // without letting long trails turn into flat bars.
-  vEnergy = inverseSqrt(1.0 + len / (4.0 * h)) * (1.0 + 0.8 * U.uStreak);
+  vEnergy = inverseSqrt(1.0 + len / (4.0 * h)) * (1.0 + 1.8 * exposure * U.uStreak);
 }
 
 fn packVaryings(vColor: vec3f, vExtra: f32) -> VOut {
@@ -132,26 +133,26 @@ fn starflowAlong() -> f32 {
   return select(1.0, clamp(vSeg.x / vLen, 0.0, 1.0), vLen > 1.0);
 }
 
-// Same profile as the former round point sprite, swept along the segment.
-// A streak is an exposure of a moving point: widest and brightest at the
-// head, thinning toward the tail, so it never reads as a drawn line.
-fn starflowRadius() -> f32 {
-  let dx = max(0.0, max(-vSeg.x, vSeg.x - vLen));
-  let width = vHalf * mix(0.45, 1.0, starflowAlong());
-  return length(vec2f(dx, vSeg.y)) / width;
-}
-
-fn starflowTrail() -> f32 {
+// Integrate an intense point and its softer, tapered shutter trail.
+// The halo is broadest around the leading tip and dies before the quad edge.
+fn trailLight() -> f32 {
   let a = starflowAlong();
-  return mix(0.06, 1.0, a * a * (3.0 - 2.0 * a));
+  let dx = max(0.0, max(-vSeg.x, vSeg.x - vLen));
+  let rr = dx * dx + vSeg.y * vSeg.y;
+  let width = max(.56, min(vHalf, 1.5) * (.42 + .48 * a));
+  let q = rr / (width * width);
+  let head = (vSeg.x - vLen) / (width * 2.5);
+  let tip = exp(-head * head - q * .74);
+  let light = (.15 + .85 * a * a) * smoothstep(.0, .45, a);
+  return tip * .8 + light * (exp(-q * 1.25) + .105 * exp(-q * .135));
 }
 
 fn starflowShift(color: vec3f) -> vec3f {
   let blue = color * vec3f(0.72, 0.92, 1.38) + vec3f(0.02, 0.05, 0.12);
   let red = color * vec3f(1.25, 0.78, 0.55);
   let shifted = select(mix(color, red, clamp(-vShift, 0.0, 1.0)), mix(color, blue, clamp(vShift, 0.0, 1.0)), vShift >= 0.0);
-  // the older end of the exposure runs slightly warmer
-  return mix(shifted * vec3f(1.12, 0.92, 0.78), shifted, starflowAlong());
+  let tail = mix(shifted, vec3f(.14, .39, .87), .58);
+  return mix(tail, shifted, starflowAlong());
 }
 `;
 
@@ -171,7 +172,7 @@ ${STARFLOW_FRAGMENT_CORE}
   let size = clamp(max(1.8 + aSize * 0.55, discPx), 1.8, 28.0) * U.uPixelRatio;
   let vBright = clamp(2.2e10 / max(dist, 1.0), 0.42, 1.0)
     * (1.0 - smoothstep(7.5e10, 9.2e10, dist));
-  starflowVertex(position, mv.xyz, size, aStar * 1e-9);
+  starflowVertex(position, mv.xyz, size, aStar * 1e-9, .78);
   return packVaryings(vColor, vBright);
 }
 
@@ -179,11 +180,12 @@ fn fragmentColor(in: VOut) -> vec4f {
   unpackVaryings(in);
   let vColor = in.vColor;
   let vBright = in.vExtra;
-  let r = starflowRadius();
-  if (r >= 1.0) { discard; }
-  let a = smoothstep(1.0, 0.15, r);
-  let c = starflowShift(vColor) * (1.0 + 0.5 * (1.0 - r));
-  return vec4f(c, 1.0) * a * starflowTrail() * vBright * vEnergy * (1.0 - U.uDim) * U.uSky;
+  let r = length(vSeg) / vHalf;
+  let point = 1.0 - smoothstep(.15, 1.0, r);
+  let a = mix(point, trailLight(), smoothstep(.0, 6.0, vLen));
+  if (a < .001) { discard; }
+  let c = starflowShift(vColor) * (1.0 + .5 * max(0.0, 1.0 - r));
+  return vec4f(c, 1.0) * a * vBright * vEnergy * (1.0 - U.uDim) * U.uSky;
 }
 ${webglWindowFragmentWGSL()}
 `;
@@ -205,11 +207,12 @@ fn tentIntegral(x: vec2f) -> vec2f {
   return select(tail, 1.0 - tail, x >= vec2f(0.0));
 }
 
-@vertex fn vs(@location(0) position: vec3f, @location(1) aStar: vec3f, @location(2) aColor: vec3f, @location(3) aSize: f32, @location(4) aAlpha: f32) -> VOut {
+@vertex fn vs(@location(0) position: vec3f, @location(1) aStar: vec3f, @location(2) aColor: vec3f, @location(3) aSize: f32, @location(4) aAlpha: f32, @location(5) aDistant: f32) -> VOut {
   let vColor = aColor;
   let vAlpha = aAlpha;
-  let mv = object.modelViewMatrix * vec4f(aStar, 1.0);
-  starflowVertex(position, mv.xyz, aSize, aStar * 3.7e-8);
+  var view = (object.modelViewMatrix * vec4f(aStar, 1.0 - aDistant)).xyz;
+  if (aDistant > .5) { view *= 7e10; }
+  starflowVertex(position, view, aSize, aStar * mix(3.7e-8, 41.0, aDistant), mix(.18, 1.0, aDistant));
   return packVaryings(vColor, vAlpha);
 }
 
@@ -217,8 +220,8 @@ fn fragmentColor(in: VOut) -> vec4f {
   unpackVaryings(in);
   let vColor = in.vColor;
   let vAlpha = in.vExtra;
-  let r = starflowRadius();
-  var a = smoothstep(1.0, 0.1, r);
+  let point = 1.0 - smoothstep(.1, 1.0, length(vSeg) / vHalf);
+  var a = mix(point, trailLight(), smoothstep(.0, 6.0, vLen));
   if (integrateBackdropStars && vLen < 0.001) {
     let pixel = U.uViewport / frame.viewport.zw;
     let radius = 1.0381 * vHalf;
@@ -226,9 +229,9 @@ fn fragmentColor(in: VOut) -> vec4f {
       - tentIntegral((vSeg - 0.5 * pixel) / radius)) * radius / pixel;
     a = area.x * area.y;
   }
-  if (a <= 0.0) { discard; }
+  if (a < .001) { discard; }
   return vec4f(starflowShift(vColor) * 0.78,
-    a * starflowTrail() * vAlpha * pow(vEnergy, 1.8) * (1.0 - U.uDim) * U.uSky);
+    a * vAlpha * pow(vEnergy, 1.5) * (1.0 - U.uDim) * U.uSky);
 }
 ${webglWindowFragmentWGSL()}
 `;
@@ -265,7 +268,7 @@ export function portStarflowBackdrop(material) {
     temporalConstants: { integrateBackdropStars: 1 },
     layout: BACKDROP_LAYOUT,
     uniforms: material.uniforms,
-    attributes: [['position'], ['aStar'], ['aColor'], ['aSize'], ['aAlpha']],
+    attributes: [['position'], ['aStar'], ['aColor'], ['aSize'], ['aAlpha'], ['aDistant']],
     phase: 'transparent',
     state: STATE,
     castShadow: false,

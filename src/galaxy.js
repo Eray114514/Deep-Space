@@ -201,13 +201,18 @@ export class Universe {
 
   buildFiniteBackdrop() {
     const cellPositions = buildGalaxyBackdrop(this.seed, 20000, this.catalog.allSystems());
-    const positions = new Float32Array(cellPositions.length);
-    const colors = new Float32Array(cellPositions.length);
-    const sizes = new Float32Array(cellPositions.length / 3);
-    const alphas = new Float32Array(cellPositions.length / 3);
+    // The projected disc can be nearly edge-on. Keep a sparse, fixed sky of
+    // unresolved stars outside it, visible before, during and after a fold.
+    const finite = cellPositions.length / 3;
+    const count = finite + 4200;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const distant = new Float32Array(count);
+    const sizes = new Float32Array(count);
+    const alphas = new Float32Array(count);
     const rand = makeRng(`${this.seed}:space-backdrop:v1`);
     const tint = new THREE.Color();
-    for (let i = 0; i < sizes.length; i++) {
+    for (let i = 0; i < finite; i++) {
       positions[i * 3] = cellPositions[i * 3] * CELL;
       positions[i * 3 + 1] = cellPositions[i * 3 + 1] * CELL;
       positions[i * 3 + 2] = cellPositions[i * 3 + 2] * CELL;
@@ -220,7 +225,19 @@ export class Universe {
       sizes[i] = rand() < 0.94 ? 1 : 1.45 + rand() * 0.8;
       alphas[i] = 0.26 + Math.pow(rand(), 2.4) * 0.68;
     }
+    const halo = makeRng(`${this.seed}:stellar-halo:v1`);
+    for (let i = finite; i < count; i++) {
+      const z = 2 * halo() - 1, az = 2 * Math.PI * halo(), r = Math.sqrt(1 - z * z);
+      const magnitude = Math.pow(halo(), 3);
+      positions.set([r * Math.cos(az), r * Math.sin(az), z], i * 3);
+      distant[i] = 1;
+      tint.setHSL(halo() < .78 ? .59 + .055 * halo() : .085, .32 + .3 * halo(), .72 + .24 * halo());
+      tint.toArray(colors, i * 3);
+      sizes[i] = 1.12 + 1.65 * magnitude;
+      alphas[i] = .25 + .75 * magnitude;
+    }
     const geometry = buildStarflowGeometry(positions, {
+      aDistant: { array: distant, itemSize: 1 },
       aColor: { array: colors, itemSize: 3 },
       aSize: { array: sizes, itemSize: 1 },
       aAlpha: { array: alphas, itemSize: 1 },

@@ -1,33 +1,17 @@
-// Line-for-line WGSL translations of the two default-quality WarpConduit
-// ShaderMaterials in src/warp-conduit.js (conduit-volume, conduit-stars).
-// Source: the programs WebGL compiled, preprocessed
-// (test-results/webgpu-world/programs/conduit-volume-39.active.*,
-// conduit-stars-40.active.*). Logarithmic depth lines are dropped (reversed
-// depth, see ../wgsl-mesh.js).
-//
-// Translation notes:
-// - GLSL `gl_FragCoord.xy` becomes `fragCoordGL(in.position)` (bottom-up Y).
-// - GLSL `mod(x, y)` becomes `glslMod(x, y) = x - y * floor(x / y)` (WGSL `%`
-//   is truncated remainder).
-// - GLSL `vec +/- scalar` expands to `vec +/- vecNf(scalar)`.
-// - GLSL `lpx > 1e-3 ? dv / lpx : vec2(1.0, 0.0)` uses an `if` branch to avoid
-//   evaluating `dv / lpx` when `lpx == 0`.
-// - Low-quality `FILTERED_FOG` offscreen render target path is not ported here
-//   (requires offscreen target support in WgslWorldRenderer).
+// Mirrors the gas and dust passes in src/warp-conduit.js, using reversed
+// depth. Low quality marches 16 steps directly into the foreground target.
+// Only WebGL uses a separate half-resolution pass for that quality tier.
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
 const FORMATION_WGSL = /* wgsl */`
-fn frontPos(k: f32) -> f32 {
-  let q = 1.0 - k;
-  return mix(-U.uFrontNear * U.uScale, U.uDMax + 1500.0 * U.uScale, q * q);
-}
-fn formation(d: f32) -> f32 {
-  let fe = frontPos(U.uEnter);
-  let we = 120.0 * U.uScale + 0.22 * max(fe, 0.0);
-  let fx = frontPos(U.uExit);
-  let wx = 140.0 * U.uScale + 0.26 * max(fx, 0.0);
-  return smoothstep(fe - we, fe + we, d) * (1.0 - smoothstep(fx - wx, fx + wx, d));
+// A soft front travelling equal ratios of depth per unit time. This gives
+// both the distant opening and the last passing banks time on screen.
+fn formation(d: f32) -> f32{
+  let depth = clamp(d / U.uDMax, 0.0, 1.0);
+  let phase = .83 - .68 * log2(1.0 + 48.0 * depth) / log2(49.0);
+  return smoothstep(phase - .145, phase + .145, U.uEnter)
+    * (1.0 - smoothstep(phase - .145, phase + .145, U.uExit));
 }
 // The axis wanders: the far conduit curves away, the near part stays on the
 // heading so it lines up with the real sky at entry and exit.
@@ -47,11 +31,10 @@ const VOLUME_LAYOUT = [
   ['uExit', 'f32'],
   ['uDMax', 'f32'],
   ['uScale', 'f32'],
-  ['uFrontNear', 'f32'],
   ['uBend', 'vec2f'],
 ];
 
-export const conduitVolumeWGSL = /* wgsl */`
+const volumeShader = steps => /* wgsl */`
 ${struct('ConduitVolumeUniforms', VOLUME_LAYOUT)}
 @group(2) @binding(0) var<uniform> U: ConduitVolumeUniforms;
 @group(2) @binding(1) var uCloud: texture_3d<f32>;
@@ -69,80 +52,94 @@ struct VOut {
   return out;
 }
 
-const FOG_STEPS: i32 = 18;
-
-fn fragCoordGL(pos: vec4f) -> vec2f {
-  return vec2f(pos.x, frame.viewport.w - pos.y);
+const FOG_STEPS: i32 = ${steps};
+fn cloud(uv: vec3f) -> vec3f {
+  return textureSampleLevel(uCloud, uCloudSampler, uv, 0.0).rgb;
 }
 
 ${FORMATION_WGSL}
 
 @fragment fn fs(in: VOut) -> @location(0) vec4f {
   let ray = normalize(in.vRay);
-  let vanishing = ray.xy - U.uBend * 0.65 * max(-ray.z, 0.0);
-  let angle = length(vanishing);
-  let reach = min(58.0, 2.85 / max(angle, 0.025));
-  let stepLen = reach / f32(FOG_STEPS);
-  var jitter = 0.5;
-  jitter = fract(52.9829189 * fract(dot(fragCoordGL(in.position), vec2f(0.06711056, 0.00583715))));
+  let aim = ray.xy - U.uBend * .63 * max(-ray.z, 0.0);
+  let angle = length(aim);
+  let face = smoothstep(.1, .9, -ray.z);
+  // Ease into a finite integration distance. At the throat a 1/angle
+  // step would skip whole cloud cells, producing concentric hard bands.
+  let farZ = 2.45 * inverseSqrt(angle * angle + .125 * .125);
+  let stride = farZ / f32(FOG_STEPS);
   var transmit = 1.0;
-  var scatter = vec3f(0.0);
+  var scatter = vec3f(.0);
+  // March a ribbon of gas around a curved, hollow axis. Large masses
+  // advect as a body; the boundary shears into fine illuminated filaments.
+  // Fade fine structure before its footprint spans the distant throat.
+  let resolve = smoothstep(.075, .32, angle);
   for (var i: i32 = 0; i < FOG_STEPS; i++) {
-    var p = ray * ((f32(i) + 0.28 + 0.44 * jitter) * stepLen);
-    let d = -p.z * U.uR;
-    p = vec3f(p.xy - bendAt(d) / U.uR, p.z);
-    // Longitudinal flow stretches the large billows, with a separate
-    // shorter-scale curl folded into their boundaries.
-    var uv = p * vec3f(0.22, 0.22, 0.055) - vec3f(0.0, 0.0, U.uDrift);
-    let curl = textureSample(uCloud, uCloudSampler, uv * 0.5 + vec3f(0.31, 0.62, 0.17)).rgb - vec3f(0.5);
-    uv += curl * 0.36;
-    let field = textureSample(uCloud, uCloudSampler, uv).rgb;
-    let radius = length(p.xy);
-    let bank = smoothstep(0.15, 0.95, radius + (field.r - 0.5) * 2.4);
-    let depth = max(0.0, -p.z);
-    // Broad billows taper into the distance. Light cuts through torn
-    // membranes within them and rediscovers the same edge at several depths.
-    // Original GLSL subtracts 0.5 from curl.b a second time (kept verbatim).
-    let body = field.g + 0.35 * (curl.b - 0.5) + 0.12 * (textureSample(uCloud, uCloudSampler, uv * 2.5 + curl * 0.14).b - 0.5);
-    let fringe = exp(-abs(body - 0.52) * 13.0);
-    var density = (0.36 * smoothstep(0.44, 0.76, body) + 0.62 * fringe) * bank;
-    density *= smoothstep(0.004, 0.095, angle + 0.024 * (field.r - 0.5));
-    let opacity = 1.0 - exp(-density * min(stepLen, 1.4) * 1.68 * formation(d));
-    let shadow = textureSample(uCloud, uCloudSampler, uv + vec3f(-0.033, 0.023, -0.053)).g;
-    let grazing = smoothstep(-0.12, 0.22, field.g - shadow);
-    let beam = smoothstep(0.30, 0.71, textureSample(uCloud, uCloudSampler, vec3f(
-      p.xy / max(radius, 0.35) * 0.31 + vec2f(depth * 0.019), U.uDrift * 0.5)).r);
-    let lit = fringe * grazing * (0.10 + 1.2 * beam) * (0.57 + field.b * 0.6);
-    let radiance = vec3f(0.006, 0.021, 0.047)
-      + vec3f(0.19, 0.62, 1.01) * lit * (0.61 + 0.64 * smoothstep(0.5, 12.0, depth));
+    let z = (f32(i) + .5) * stride;
+    let depth = -ray.z * z;
+    let xy = ray.xy * z - bendAt(depth * U.uR) / U.uR;
+    let radius = length(xy);
+    let spin = .94 * log2(1.0 + z * .47) - .42 * radius;
+    let spiral = vec2f(cos(spin), sin(spin));
+    let crossSection = xy * spiral.x + vec2f(-xy.y, xy.x) * spiral.y;
+    let uv = vec3f(crossSection * .285, depth * .073 + U.uDrift);
+    let warp = cloud(uv * .5 + vec3f(.38, .52, .11)) - vec3f(.5);
+    var cell = cloud(uv + .35 * warp);
+    let fine = cloud(uv * 3.0 + .81 * warp + .29 * cell);
+    cell = mix(vec3f(.5), cell, .5 + .5 * resolve);
+    let body = dot(cell, vec3f(.44, .42, .14)) + .30 * warp.x
+      + resolve * dot(fine - vec3f(.5), vec3f(.23, .14, .09));
+    let inner = .87 + .52 * warp.y + .2 * cell.b;
+    let height = radius - inner + (body - .5) * .96;
+    let bank = smoothstep(-.25, .48, height) * (1.0 - smoothstep(1.0, 1.7, height));
+    let sheet = exp(-abs(height - .045) * 8.0);
+    let gas = smoothstep(.28, .74, body);
+    let density = (bank * (.24 + 1.85 * gas) + 1.15 * sheet) * formation(depth * U.uR);
+    let horizon = smoothstep(.024, .106, angle);
+    let opacity = 1.0 - exp(-density * min(stride, .68) * horizon);
+    // Blue reflected light, black extinction lanes and a warm, backlit
+    // seam coexist in the same gas. Highlights only live on exposed folds.
+    let lit = smoothstep(.34, .78, cell.x + .46 * warp.z + .2 * (fine.g - .5) * resolve);
+    let rim = sheet * (.105 + 2.9 * lit * lit) + .24 * gas * lit * lit;
+    let heat = smoothstep(.48, .85, cell.y - .36 * warp.x);
+    let ice = mix(vec3f(.039, .095, .44), vec3f(.17, .71, 1.28), lit);
+    let flame = mix(ice, vec3f(1.75, .53, .16), heat * heat);
+    let radiance = vec3f(.002, .004, .015) + vec3f(.007, .015, .062) * gas
+      + flame * rim * (.21 + 1.36 * smoothstep(.4, 7.5, depth));
     scatter += transmit * opacity * radiance;
     transmit *= 1.0 - opacity;
   }
-  // Behind the finite volume, the same front seals the gap during the
-  // system swap and exposes the destination through the centre on exit.
-  let backdrop = formation(min(U.uDMax, -ray.z * U.uR / max(angle, 0.012)));
-  let forward = smoothstep(0.15, 0.9, -ray.z);
-  let glow = forward * (0.24 * exp(-angle * 7.5) + 1.55 * exp(-angle * 42.0));
-  let sky = vec3f(0.0025, 0.009, 0.027) + glow * mix(vec3f(0.44, 0.88, 1.12), U.uColThroat, 0.32);
-  // Thin wisps peel off the inner cloud bank. At a fixed radial distance
-  // their depth projects as 1 / viewing angle: a wisp approaches from the
-  // throat, expands across the peripheral view, then passes the pilot.
-  let nearRange = 0.86 / max(length(ray.xy), 0.025);
-  let nearPoint = ray * nearRange;
-  let nearDepth = -nearPoint.z;
-  let nearUv = vec3f(nearPoint.xy * 0.64, nearPoint.z * 0.075 - U.uDrift * 1.5);
-  let wake = textureSample(uCloud, uCloudSampler, nearUv).rgb;
-  let fibres = textureSample(uCloud, uCloudSampler, nearUv * 2.0 + vec3f(0.23, 0.62, 0.49) + vec3f((wake.r - 0.5) * 0.17)).rgb;
-  let wisps = smoothstep(0.42, 0.76, wake.g) * smoothstep(0.36, 0.82, fibres.b);
-  let nearLight = wisps * smoothstep(0.035, 0.32, angle) * exp(-max(nearDepth, 0.0) * 0.09)
-    * formation(nearDepth * U.uR);
-  scatter += nearLight * vec3f(0.12, 0.35, 0.53);
-  transmit *= 1.0 - 0.30 * nearLight;
+
+  // An oblique veil close to the eye. A continuous projection gives its
+  // torn edges detail without increasing the volume sample count.
+  let range = .79 / max(length(ray.xy), .035);
+  let nearPoint = ray * range;
+  let twist = .39 * log2(1.0 + range);
+  let plane = nearPoint.xy * cos(twist) + vec2f(-nearPoint.y, nearPoint.x) * sin(twist);
+  let uv = vec3f(plane * .59, -nearPoint.z * .16 + U.uDrift * 1.5);
+  let rolls = cloud(uv);
+  let shear = cloud(uv * 2.0 + rolls * .19);
+  let threads = cloud(uv * 4.0 + shear * .13 + rolls * .27);
+  let torn = .53 * rolls.r + .27 * shear.x + .20 * threads.g;
+  let veil = smoothstep(.16, .55, angle) * formation(-nearPoint.z * U.uR);
+  let wisp = exp(-abs(torn - .62) * 22.0) * smoothstep(.4, .85, rolls.r);
+  scatter *= 1.0 - .88 * veil * smoothstep(.33, .71, torn);
+  scatter += veil * wisp * vec3f(.046, .14, .25);
+  // Opaque backing only behind the moving front. The opening's centre
+  // shares the same bend and the star colour changes under full coverage.
+  let backdrop = formation(min(U.uDMax, -ray.z * U.uR / max(angle, .012)));
+  let light = .085 * exp(-angle * 5.5) + .73 * exp(-angle * 19.0) + 6.4 * exp(-angle * 89.0);
+  let sky = vec3f(.002, .004, .018) + face * light * mix(vec3f(.39, .68, 1.15), U.uColThroat, .62);
   let alpha = 1.0 - transmit * (1.0 - backdrop);
-  if (alpha < 0.002) { return vec4f(0.0); }
-  return vec4f((scatter + transmit * backdrop * sky) / alpha, alpha);
+  var color = scatter + transmit * backdrop * sky;
+  color += backdrop * face * vec3f(.08, .20, .48) * exp(-angle * 12.0);
+  color += backdrop * face * U.uColThroat * .75 * exp(-abs(aim.y) * 195.0 - abs(aim.x) * 13.0);
+  return vec4f(color / max(alpha, .001), alpha);
 }
 `;
+
+export const conduitVolumeWGSL = volumeShader(24);
+const lowVolumeWGSL = volumeShader(16);
 
 /* ---- conduit-stars */
 
@@ -154,14 +151,12 @@ const STARS_LAYOUT = [
   ['uRes', 'vec2f'],
   ['uPx', 'f32'],
   ['uR', 'f32'],
-  ['uWide', 'f32'],
   ['uGain', 'f32'],
   ['uColFil', 'vec3f'],
   ['uEnter', 'f32'],
   ['uExit', 'f32'],
   ['uDMax', 'f32'],
   ['uScale', 'f32'],
-  ['uFrontNear', 'f32'],
   ['uBend', 'vec2f'],
 ];
 
@@ -194,14 +189,13 @@ ${FORMATION_WGSL}
   let mag = aSeed.w;
   let z = U.uFieldNear - U.uFieldLen + glslMod(aSeed.z * U.uFieldLen + U.uTravel, U.uFieldLen);
   let d = -z;
-  let F = formation(max(d, -60.0 * U.uScale));
-  let h = fract(mag * 17.13 + aSeed.z * 5.7);
-  let rt = U.uR * mix(U.uWide, 1.0, F) * (0.9 + 0.2 * h);
-  let r = mix(r0, rt, F);
-  th += F * (h - 0.5) * 0.18;
-  let axis = bendAt(d) * F;
+  // Only dust embedded in the luminous medium, never in front of a
+  // planet or open sky. Keep the particles moving through full enclosure.
+  let F = formation(d);
+  let r = U.uR * (.54 + .46 * r0);
+  let axis = bendAt(d);
   let head = vec3f(cos(th) * r + axis.x, sin(th) * r + axis.y, z);
-  let exposure = mix(1.0, mix(0.22, 1.18, mag), smoothstep(0.0, 0.12, U.uEnter));
+  let exposure = mix(.13, .8, mag);
   var tail = head - vec3f(0.0, 0.0, U.uStreak * exposure);
   tail.z = max(tail.z, U.uFieldNear - U.uFieldLen);
 
@@ -234,7 +228,7 @@ ${FORMATION_WGSL}
     dir = dv / lpx;
   }
   let nrm = vec2f(-dir.y, dir.x);
-  let hw = (0.55 + 1.35 * mag) * U.uPx;
+  let hw = (0.51 + .49 * mag) * U.uPx;
   let ext = hw * 2.0;
   let along = position.x;
   let side = position.y;
@@ -243,11 +237,10 @@ ${FORMATION_WGSL}
   out.vLen = lpx;
   out.vHW = hw;
   let energy = pow(hw * 3.0 / (lpx + hw * 3.0), mix(0.35, 0.75, 1.0 - mag));
-  let farFade = smoothstep(U.uFieldNear - U.uFieldLen, U.uFieldNear - U.uFieldLen + 700.0 * U.uScale, z);
-  let absorb = 1.0 - smoothstep(0.5, 0.95, F);
-  let flare = 1.0 + 1.1 * F * (1.0 - F) * 4.0;
-  out.vAlpha = (0.05 + 1.1 * mag * mag) * energy * farFade * absorb * flare * U.uGain;
-  out.vColor = mix(aColor, U.uColFil, smoothstep(0.1, 0.8, F));
+  let farFade = smoothstep(U.uFieldNear - U.uFieldLen, U.uFieldNear - U.uFieldLen + 150.0 * U.uScale, z);
+  let fade = farFade * smoothstep(.08, .68, d / U.uR) * (1.0 - smoothstep(3.0, 10.0, d / U.uR));
+  out.vAlpha = (.035 + 1.65 * mag * mag) * energy * fade * F * U.uGain;
+  out.vColor = mix(aColor, U.uColFil, .66);
   let cc = mix(ct, ch, along);
   out.position = vec4f((p / U.uRes) * 2.0 - vec2f(1.0), cc.z / cc.w, 1.0);
   return out;
@@ -274,10 +267,10 @@ const PREMUL_ADDITIVE = {
   alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
 };
 
-/** Default-quality warp conduit volume: BackSide, NormalBlending, depth-tested, no depth write. */
+/** Warp conduit volume: BackSide, NormalBlending, depth-tested, no depth write. */
 export function portConduitVolume(material) {
   material.userData.wgslWorld = {
-    code: conduitVolumeWGSL,
+    code: material.defines.FOG_STEPS === 16 ? lowVolumeWGSL : conduitVolumeWGSL,
     layout: VOLUME_LAYOUT,
     uniforms: material.uniforms,
     attributes: [['position']],

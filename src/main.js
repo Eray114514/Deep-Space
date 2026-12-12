@@ -19,7 +19,7 @@ import { SpaceControls, WalkControls, guidePlanetApproach, keys,
   flightBoostSpeedLimit, pulseBurstDistance } from './controls.js';
 import { TerrainFollow } from './flight-terrain-follow.js';
 import { PULSE_TIMING, emptyTransitChannels, pulseChannels, pulseChargeFromHold, pulseChargeScaling,
-  pulseDisplacement, transitIntensity, warpSpeedFraction,
+  pulseDisplacement, transitIntensity,
   warpApproachRemaining, warpChannels, warpDepartureTravel, warpPlan } from './transit.js';
 import { setStarflowViewport, starflowUniforms } from './starflow.js';
 import { Scatter } from './scatter.js';
@@ -1359,7 +1359,6 @@ let pulseRechargeDelay = 0;
 // One transit timeline (pulse and/or warp) drives starflow, the transit pass,
 // FOV, the camera kick and the hull light. See transit.js.
 const transitChannels = emptyTransitChannels();
-let transitFlow = 0;
 let warpTransit = null;
 let transitHold = null; // NMS.holdTransit visual lab
 const transitAxisWorld = new THREE.Vector3(0, 0, -1);
@@ -2108,9 +2107,8 @@ function updateTransitChannels(dt) {
   if (transitHold) {
     if (transitHold.kind === 'pulse') pulseChannels(transitHold.t, transitChannels, transitHold.pulse);
     else warpChannels(transitHold.t, transitHold.plan, transitChannels);
-    pulseVisual = 0;
-    warpIntensity = 0;
-    transitFlow += transitChannels.flowSpeed * dt;
+    pulseVisual = transitHold.kind === 'pulse' ? transitIntensity(transitChannels) : 0;
+    warpIntensity = transitChannels.warp;
     transitAxisWorld.set(0, 0, -1).applyQuaternion(nav.quat);
     return;
   }
@@ -2125,7 +2123,6 @@ function updateTransitChannels(dt) {
   if (warpTransit) warpChannels(warpTransit.t, warpTransit.plan, transitChannels);
   warpIntensity = warpTransit
     ? clamp(Math.max(transitChannels.warp, transitChannels.tunnel), 0, 1) : 0;
-  transitFlow += transitChannels.flowSpeed * dt;
   if (warpTransit) {
     // The two stellar frames can have entirely different world bearings.
     // In either frame the vanishing point stays on the pilot's flight axis.
@@ -2147,30 +2144,23 @@ const conduitBend = new THREE.Vector2();
 
 function applyTransitVisuals(dt = 1 / 60) {
   const ch = transitChannels;
-  // Near-field streaks and the conduit. A pulse uses the streaks alone.
+  // Only a formed passage contains luminous dust. Both drives work on the
+  // same depth-tested stars and refract the actual unobstructed view.
   const k = warpConduit.scale;
-  const peak = 4000 * k;
-  let flow = ch.warp || 0;
-  let speed = (ch.speed || 0) * peak;
-  if (!warpTransit && !transitHold?.plan?.duration) {
-    flow = Math.min(1, ch.streak * 0.85);
-    speed = warpSpeedFraction(flow) * peak * 0.5;
-  } else if (transitHold?.kind === 'pulse') {
-    flow = Math.min(1, ch.streak * 0.85);
-    speed = warpSpeedFraction(flow) * peak * 0.5;
-  }
-  const clock_ = clock.elapsedTime;
-  conduitBend.set(Math.sin(clock_ * 0.13) * 0.12 + Math.sin(clock_ * 0.051 + 1.3) * 0.05,
-    Math.cos(clock_ * 0.11 + 0.4) * 0.09 + Math.sin(clock_ * 0.037) * 0.04);
+  const speed = ch.speed * 4000 * k;
+  const phase = warpConduit.travel / warpConduit.radius;
+  const bend = ch.conduitEnter * (1 - ch.conduitExit);
+  conduitBend.set(.115 * Math.sin(phase * .016) + .035 * Math.cos(phase * .027),
+    .075 + .064 * Math.cos(phase * .018)).multiplyScalar(bend);
   conduitFrame.position.copy(camera.position);
-  if (warpTransit) conduitFrame.quaternion.copy(nav.quat);
+  if (warpTransit || transitHold) conduitFrame.quaternion.copy(nav.quat);
   else conduitFrame.quaternion.setFromUnitVectors(CONDUIT_FORWARD, transitAxisWorld);
   const conduit = warpConduit.update(dt, conduitFrame, {
     enter: ch.conduitEnter || 0,
     exit: ch.conduitExit || 0,
-    warp: flow,
+    warp: ch.warp,
     speed,
-    streak: Math.min(speed * 0.16 + flow * flow * 700 * k, 1100 * k),
+    streak: speed * .012,
     bend: conduitBend,
   });
   starflowUniforms.uSky.value = ch.sky ?? 1;
@@ -2182,22 +2172,27 @@ function applyTransitVisuals(dt = 1 / 60) {
   starflowUniforms.uDoppler.value = ch.doppler;
 
   transitEndColor.copy(transitColorA).lerp(transitColorB, ch.colorMix);
+  if (warpConduit.group.visible) warpConduit.setDestinationTint(transitEndColor, .68);
   // Both lights stay in the scene permanently (intensity 0 at rest): toggling
   // visibility would change the light count and recompile every hull program
   // on the first frame of a pulse or warp.
   transitHullLight.intensity = 0;
   transitHullAmbient.intensity = 0;
   if (ch.hull > 0.002 && (state === 'space' || state === 'warp')) {
-    // Key from the conduit's far throat ahead, fill from its walls; the
-    // ribs pulse light across the hull as they rush past.
-    const key = (0.1 + 0.9 * conduit.enclosure) * conduit.glow * Math.min(1, (ch.conduitEnter || 0) * 3);
-    transitHullLight.position.copy(ship.group.position).addScaledVector(transitAxisWorld, 40);
-    transitHullLight.color.copy(TRANSIT_COOL).lerp(transitEndColor, 0.4);
-    transitHullLight.intensity = Math.max(ch.hull * 0.9, key * 2.6);
-    transitHullAmbient.color.setRGB(0.16, 0.26, 0.52).lerp(transitEndColor, 0.15);
-    transitHullAmbient.intensity = conduit.enclosure * (0.35 + 0.2 * conduit.ribPulse) * 1.4;
-    if (ship.sun) ship.sun.intensity *= 1 - 0.85 * ch.tunnel;
-    if (ship.secondarySun) ship.secondarySun.intensity *= 1 - 0.85 * ch.tunnel;
+    // Sweep the light back over the shoulders on release. The hull and
+    // cockpit stay sharp because the optical pass only sees the world.
+    const wall = conduit.enclosure;
+    const wash = wall * (.55 + .45 * conduit.ribPulse);
+    const pulse = pulseVisual * (1 - ch.warp);
+    const side = Math.sin(phase * .043) * wash;
+    transitHullLight.position.set(side * 28, 12 + wash * 19, -36 + pulse * 48 + wall * 18)
+      .applyQuaternion(nav.quat).add(ship.group.position);
+    transitHullLight.color.setRGB(.28, .66, 1).lerp(transitEndColor, .32);
+    transitHullLight.intensity = ch.hull * (1.25 + 3.2 * wash + pulse * 3.6);
+    transitHullAmbient.color.setRGB(.18, .35, .76).lerp(transitEndColor, .14);
+    transitHullAmbient.intensity = ch.hull * (.32 * pulse + .75 * wash);
+    if (ship.sun) ship.sun.intensity *= 1 - .98 * wall;
+    if (ship.secondarySun) ship.secondarySun.intensity *= 1 - .98 * wall;
   } else if (riftRoute && riftPortal?.isVisible && state === 'space') {
     // The far side's starlight spills through the open fold onto the hull,
     // brightest as the ship slips through, so the hull is already lit by the
@@ -2215,7 +2210,7 @@ function applyTransitVisuals(dt = 1 / 60) {
   }
 
   const active = ch.blur > 0.002 || ch.fold > 0.002 || ch.shockAmp > 0.002
-    || ch.flash > 0.002 || ch.tunnel > 0.002 || ch.exit < 1e3;
+    || ch.flash > 0.002 || ch.tunnel > 0.002;
   warpDrivePass.enabled = active;
   if (!active) return;
   const u = warpDrivePass.uniforms;
@@ -2223,8 +2218,6 @@ function applyTransitVisuals(dt = 1 / 60) {
   const tanHalf = Math.tan(camera.fov * Math.PI / 360);
   u.uTime.value = time;
   u.uAspect.value = camera.aspect;
-  u.uTanHalfFov.value = tanHalf;
-  u.uAxis.value.copy(transitAxisView);
   if (transitAxisView.z < -0.05) {
     u.uCenter.value.set(
       clamp(0.5 + 0.5 * (transitAxisView.x / -transitAxisView.z) / (tanHalf * camera.aspect), 0, 1),
@@ -2237,19 +2230,7 @@ function applyTransitVisuals(dt = 1 / 60) {
   u.uShockR.value = ch.shockRadius;
   u.uShockAmp.value = ch.shockAmp;
   u.uFlash.value = ch.flash;
-  u.uTunnel.value = 0;
-  u.uMouth.value = ch.mouth;
-  u.uExit.value = 1e4;
-  u.uFlow.value = transitFlow;
-  u.uEndGlow.value = ch.endGlow;
-  // The passage wanders, so the far end is always just around a bend. It
-  // straightens at the mouth and at the exit, where the vanishing point must
-  // line up with the real sky (and the destination) behind it.
-  const bendScale = clamp(1 - ch.mouth / 40, 0, 1) * (ch.exit < 1e3 ? clamp(ch.exit / 70, 0, 1) : 1);
-  u.uBend.value.set(
-    Math.sin(time * 0.13) * 0.26 + Math.sin(time * 0.051 + 1.3) * 0.12,
-    Math.cos(time * 0.11 + 0.4) * 0.2 + Math.sin(time * 0.037) * 0.1).multiplyScalar(bendScale);
-  u.uTwist.value = 1;
+  u.uEcho.value.set(ch.echoRadius, ch.echoAmp);
   u.uColorA.value.copy(transitColorA);
   u.uColorB.value.copy(transitColorB);
   u.uColorMix.value = ch.colorMix;
@@ -5444,7 +5425,6 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
   const departColor = universe.system?.star?.color || star.color;
   if (departColor) transitColorA.copy(departColor).lerp(TRANSIT_COOL, 0.25);
   if (star.color) transitColorB.copy(star.color).lerp(TRANSIT_COOL, 0.25);
-  transitFlow = 0;
   warpTransit = { t: 0, plan };
   nav.vel.set(0, 0, 0);
   audio.cue('warp-spool');

@@ -1484,7 +1484,6 @@ const BUILTIN_CAPTURE_ADAPTERS = {
         }
         u.uTime.value = 12.345;
         u.uAspect.value = w / h;
-        u.uTanHalfFov.value = Math.tan(Math.PI / 6);
         u.uColorA.value.setRGB(1.0, 0.92, 0.82);
         u.uColorB.value.setRGB(0.75, 0.85, 1.0);
         if (scene === 'warp-noblur') {

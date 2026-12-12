@@ -10,22 +10,14 @@ import { wgslStructFromLayout, fullscreenVsWGSL } from '../common/depth-wgsl.js'
 export const transitUniformLayout = [
   ['uTime', 'f32'],
   ['uAspect', 'f32'],
-  ['uTanHalfFov', 'f32'],
   ['uBlur', 'f32'],
-  ['uAxis', 'vec3f'],
   ['uFold', 'f32'],
   ['uCenter', 'vec2f'],
-  ['uBend', 'vec2f'],
+  ['uEcho', 'vec2f'],
   ['uShockR', 'f32'],
   ['uShockAmp', 'f32'],
   ['uFlash', 'f32'],
-  ['uTunnel', 'f32'],
-  ['uMouth', 'f32'],
-  ['uExit', 'f32'],
-  ['uFlow', 'f32'],
-  ['uEndGlow', 'f32'],
   ['uColorA', 'vec3f'],
-  ['uTwist', 'f32'],
   ['uColorB', 'vec3f'],
   ['uColorMix', 'f32'],
 ];
@@ -43,20 +35,10 @@ ${wgslStructFromLayout('TransitUniforms', transitUniformLayout)}
 
 ${fullscreenVsWGSL}
 
-const TAU: f32 = 6.28318530718;
-const BEND_LENGTH: f32 = 22.0;
-const MAX_DEPTH: f32 = 3000.0;
-
 fn hash13(pIn: vec3f) -> f32 {
   var p = fract(pIn * 0.1031);
   p += vec3f(dot(p, p.zyx + 31.32));
   return fract((p.x + p.y) * p.z);
-}
-
-fn hash12(p: vec2f) -> f32 {
-  var q = fract(vec3f(p.x, p.y, p.x) * 0.1031);
-  q += vec3f(dot(q, q.yzx + 33.33));
-  return fract((q.x + q.y) * q.z);
 }
 
 fn noise3(p: vec3f) -> f32 {
@@ -78,18 +60,6 @@ fn noise3(p: vec3f) -> f32 {
   );
 }
 
-fn fbm(pIn: vec3f) -> f32 {
-  var p = pIn;
-  var v: f32 = 0.0;
-  var a: f32 = 0.5;
-  for (var i: i32 = 0; i < 4; i++) {
-    v += a * noise3(p);
-    p = p * 2.03 + vec3f(1.7, 9.2, 4.1);
-    a *= 0.5;
-  }
-  return v / 0.9375;
-}
-
 fn sceneSample(uv: vec2f) -> vec3f {
   return textureSampleLevel(tDiffuse, sDiffuse, clamp(uv, vec2f(0.001), vec2f(0.999)), 0.0).rgb;
 }
@@ -101,38 +71,67 @@ fn sceneSample(uv: vec2f) -> vec3f {
   let r = length(p);
   let dir = p / max(r, 1e-4);
 
-  // ---- space distortion: fold (pinch into the vanishing point) + shock ring
-  let fold = U.uFold * 0.30 * exp(-r * r * 7.0) * smoothstep(0.0, 0.06, r);
-  let g = (r - U.uShockR) / 0.065;
-  let edgeGuard = smoothstep(0.0, 0.05, min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y)));
-  let ring = U.uShockAmp * 0.032 * g * exp(-g * g) * edgeGuard;
-  let baseUv = center + (vUv - center) * (1.0 + fold) + dir * ring / vec2f(U.uAspect, 1.0);
-  // Lens-like dispersion stays a hint: strongest on the refractive ring.
-  let chroma = abs(ring) * 0.22 + U.uFold * 0.0016 * r + U.uBlur * 0.0018 * r;
-  let cd = dir / vec2f(U.uAspect, 1.0) * chroma;
-
-  // ---- radial motion blur of the lit scene
-  var scene: vec3f;
-  if (U.uBlur > 0.002) {
-    var acc = vec3f(0.0);
-    var wsum: f32 = 0.0;
-    let reach = U.uBlur * 0.11 * smoothstep(0.015, 0.55, r);
-    for (var i: i32 = 0; i < 12; i++) {
-      let k = f32(i) / 11.0;
-      let uv = center + (baseUv - center) * (1.0 - reach * k);
-      let w = 1.0 - k * 0.55;
-      acc += vec3f(sceneSample(uv + cd).r, sceneSample(uv).g, sceneSample(uv - cd).b) * w;
-      wsum += w;
-    }
-    scene = acc / wsum;
-  } else {
-    scene = vec3f(sceneSample(baseUv + cd).r, sceneSample(baseUv).g, sceneSample(baseUv - cd).b);
+  // A thin, uneven refractive front. Both sides come from the scene;
+  // the lensed horizon and cloud edges carry the apparent displacement.
+  let invAspect = vec2f(1.0 / U.uAspect, 1.0);
+  let guard = smoothstep(.0, .075, min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y)));
+  let fold = U.uFold * .46 * exp(-r * r * 6.5);
+  var ripple = 0.0;
+  var crest = 0.0;
+  var veil = 0.0;
+  // Both fronts remain continuous when the next charge overtakes an echo.
+  for (var wave: i32 = 0; wave < 2; wave++) {
+    let front = select(U.uEcho, vec2f(U.uShockR, U.uShockAmp), wave == 0);
+    let width = .023 + .041 * front.x;
+    let distanceFromFront = (r - front.x) / width;
+    if (front.y <= .001 || abs(distanceFromFront) > 7.0) { continue; }
+    let arc = vec2f(dir.x, -dir.y) * (1.0 + front.x);
+    let billow = noise3(vec3f(arc * 3.8, U.uTime * .95)) - .5;
+    let lace = noise3(vec3f(arc * 15.0, U.uTime * 1.65)) - .5;
+    let g = distanceFromFront + .66 * billow + .22 * lace;
+    let amp = front.y * (.74 + .64 * billow + .46 * lace) * smoothstep(.015, .10, r);
+    ripple += amp * (.067 * g * exp(-g * g) - .009 * exp(-g * g * .14));
+    // The thin leading lip breaks up into a second, slipping caustic.
+    let lit = smoothstep(-.23, .36, billow + .78 * lace);
+    let wake = g + 1.3 + .86 * billow - .42 * lace;
+    let lip = exp(-abs(g) * 7.0) + .23 * exp(-g * g * 1.8);
+    crest += amp * ((.18 + 1.48 * lit) * lip + .58 * exp(-abs(wake) * 6.0) * (1.0 - lit));
+    veil += amp * (.48 + .45 * lit) * exp(-g * g * .16);
+    ripple += .013 * amp * wake * exp(-wake * wake);
   }
-  let hot = vec3f(1.0, 0.98, 0.95);
+  let axis = dir * invAspect;
+  let baseUv = vUv + axis * (r * fold + ripple) * guard;
+  let split = guard * (.17 * abs(ripple) + .0013 * U.uFold * r + .0016 * crest);
+  let cd = axis * split;
+  var scene = vec3f(sceneSample(baseUv + cd).r, sceneSample(baseUv).g, sceneSample(baseUv - cd).b);
+
+  // Stratified shutter, accumulating in linear light. Bias the three
+  // channels slightly along the exposure instead of tripling the fetches.
+  if (U.uBlur > .002) {
+    let reach = .26 * U.uBlur * smoothstep(.025, .48, r);
+    let jitter = fract(52.9829189 * fract(dot(floor(vec2f(in.pos.x, f32(textureDimensions(tDiffuse).y) - in.pos.y)), vec2f(.06711056, .00583715))));
+    var acc = vec3f(.0);
+    var total = vec3f(.0);
+    for (var i: i32 = 0; i < 18; i++) {
+      let t = (f32(i) + jitter) / 18.0;
+      let weight = (1.0 - .78 * t) * (vec3f(1.0) + vec3f(-.25, .0, .25) * (2.0 * t - 1.0));
+      acc += weight * sceneSample(mix(baseUv, center, reach * t));
+      total += weight;
+    }
+    scene = mix(scene, acc / total, .81 * smoothstep(.0, .60, U.uBlur));
+  }
+
+  // A deep blue penumbra makes the breaking wave legible in bright air.
+  // Let the illuminated lip and the narrow anamorphic flare catch bloom.
+  let falloff = exp(-r * r * 8.0);
+  let iris = smoothstep(.08, .68, r) * min(1.0, U.uFold);
+  scene *= exp(-vec3f(1.06, .62, .32) * (iris + .78 * veil));
+  scene *= 1.0 + U.uFlash * 1.4 * falloff;
+  scene += vec3f(.14, .63, 1.17) * (.8 * crest + .115 * veil);
   let star = mix(U.uColorA, U.uColorB, U.uColorMix);
-  scene *= 1.0 + U.uFlash * 1.4 * exp(-r * r * 5.0);
-  scene += mix(star, hot, 0.5) * U.uFlash * 0.35 * exp(-r * r * 40.0);
-  scene += vec3f(0.35, 0.55, 1.0) * ring * ring * 30.0 * U.uShockAmp;
+  let glare = .082 * falloff + 1.65 * exp(-r * 38.0)
+    + .47 * exp(-abs(p.y) * 114.0 - abs(p.x) * 4.0);
+  scene += mix(star, vec3f(.27, .64, 1.0), .83) * U.uFlash * glare;
 
   return vec4f(scene, 1.0);
 }

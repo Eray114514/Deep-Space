@@ -70,12 +70,13 @@ const STARFLOW_VERTEX_CORE = /* glsl */`
     return uFlowAxis * c2 + perp / pl * sqrt(max(0.0, 1.0 - c2 * c2));
   }
 
-  void starflowVertex(vec3 starView, float starSize, vec3 seed) {
+  void starflowVertex(vec3 starView, float starSize, vec3 seed, float exposure) {
     float dist = length(starView);
     vec3 d = starView / max(dist, 1e-6);
     float rnd = starHash(seed);
     float beta = clamp(uAberr, -0.6, 0.94);
-    float tailBeta = clamp(beta + uStreak * mix(0.30, 0.95, rnd) * 0.9, -0.6, 0.985);
+    float shutter = exposure * uStreak * (.055 + .72 * rnd * rnd);
+    float tailBeta = beta + (.978 - beta) * shutter;
     vec3 head = aberrate(d, beta);
     vec3 tail = aberrate(d, tailBeta);
     float range = dist;
@@ -99,15 +100,16 @@ const STARFLOW_VERTEX_CORE = /* glsl */`
     tp = hp - u * len;
     vec2 n = vec2(-u.y, u.x);
     float h = max(starSize * 0.5, 0.5);
-    float along = position.x * (len + 2.0 * h) - h;
-    vec2 pixel = tp + u * along + n * position.y * h;
+    float ext = mix(h, max(3.0, min(h, 1.5) * 5.0), smoothstep(.0, 6.0, len));
+    float along = position.x * (len + 2.0 * ext) - ext;
+    vec2 pixel = tp + u * along + n * position.y * ext;
     gl_Position = vec4(pixel / halfVp * headClip.w, headClip.z, headClip.w);
-    vSeg = vec2(along, position.y * h);
+    vSeg = vec2(along, position.y * ext);
     vLen = len;
     vHalf = h;
     // A streak spreads the same light over a longer path; keep it readable
     // without letting long trails turn into flat bars.
-    vEnergy = inversesqrt(1.0 + len / (4.0 * h)) * (1.0 + 0.8 * uStreak);
+    vEnergy = inversesqrt(1.0 + len / (4.0 * h)) * (1.0 + 1.8 * exposure * uStreak);
   }
 `;
 
@@ -125,18 +127,18 @@ const STARFLOW_FRAGMENT_CORE = /* glsl */`
     return vLen > 1.0 ? clamp(vSeg.x / vLen, 0.0, 1.0) : 1.0;
   }
 
-  // Same profile as the former round point sprite, swept along the segment.
-  // A streak is an exposure of a moving point: widest and brightest at the
-  // head, thinning toward the tail, so it never reads as a drawn line.
-  float starflowRadius() {
-    float dx = max(0.0, max(-vSeg.x, vSeg.x - vLen));
-    float width = vHalf * mix(0.45, 1.0, starflowAlong());
-    return length(vec2(dx, vSeg.y)) / width;
-  }
-
-  float starflowTrail() {
+  // Integrate an intense point and its softer, tapered shutter trail.
+  // The halo is broadest around the leading tip and dies before the quad edge.
+  float trailLight() {
     float a = starflowAlong();
-    return mix(0.06, 1.0, a * a * (3.0 - 2.0 * a));
+    float dx = max(0.0, max(-vSeg.x, vSeg.x - vLen));
+    float rr = dx * dx + vSeg.y * vSeg.y;
+    float width = max(.56, min(vHalf, 1.5) * (.42 + .48 * a));
+    float q = rr / (width * width);
+    float head = (vSeg.x - vLen) / (width * 2.5);
+    float tip = exp(-head * head - q * .74);
+    float light = (.15 + .85 * a * a) * smoothstep(.0, .45, a);
+    return tip * .8 + light * (exp(-q * 1.25) + .105 * exp(-q * .135));
   }
 
   vec3 starflowShift(vec3 color) {
@@ -144,8 +146,8 @@ const STARFLOW_FRAGMENT_CORE = /* glsl */`
     vec3 red = color * vec3(1.25, 0.78, 0.55);
     vec3 shifted = vShift >= 0.0 ? mix(color, blue, clamp(vShift, 0.0, 1.0))
       : mix(color, red, clamp(-vShift, 0.0, 1.0));
-    // the older end of the exposure runs slightly warmer
-    return mix(shifted * vec3(1.12, 0.92, 0.78), shifted, starflowAlong());
+    vec3 tail = mix(shifted, vec3(.14, .39, .87), .58);
+    return mix(tail, shifted, starflowAlong());
   }
 `;
 
@@ -175,7 +177,7 @@ export function makeStarflowStarMaterial() {
         float size = clamp(max(1.8 + aSize * 0.55, discPx), 1.8, 28.0) * uPixelRatio;
         vBright = clamp(2.2e10 / max(dist, 1.0), 0.42, 1.0)
           * (1.0 - smoothstep(7.5e10, 9.2e10, dist));
-        starflowVertex(mv.xyz, size, aStar * 1e-9);
+        starflowVertex(mv.xyz, size, aStar * 1e-9, .78);
       }`,
     fragmentShader: /* glsl */`
       uniform float uDim;
@@ -183,11 +185,12 @@ export function makeStarflowStarMaterial() {
       varying float vBright;
       ${STARFLOW_FRAGMENT_CORE}
       void main() {
-        float r = starflowRadius();
-        if (r >= 1.0) discard;
-        float a = smoothstep(1.0, 0.15, r);
-        vec3 c = starflowShift(vColor) * (1.0 + 0.5 * (1.0 - r));
-        gl_FragColor = vec4(c, 1.0) * a * starflowTrail() * vBright * vEnergy * (1.0 - uDim) * uSky;
+        float r = length(vSeg) / vHalf;
+        float point = 1.0 - smoothstep(.15, 1.0, r);
+        float a = mix(point, trailLight(), smoothstep(0.0, 6.0, vLen));
+        if (a < .001) discard;
+        vec3 c = starflowShift(vColor) * (1.0 + .5 * max(0.0, 1.0 - r));
+        gl_FragColor = vec4(c, 1.0) * a * vBright * vEnergy * (1.0 - uDim) * uSky;
       }`,
     transparent: true,
     depthWrite: false,
@@ -207,14 +210,16 @@ export function makeStarflowBackdropMaterial() {
       attribute vec3 aColor;
       attribute float aSize;
       attribute float aAlpha;
+      attribute float aDistant;
       varying vec3 vColor;
       varying float vAlpha;
       ${STARFLOW_VERTEX_CORE}
       void main() {
         vColor = aColor;
         vAlpha = aAlpha;
-        vec4 mv = modelViewMatrix * vec4(aStar, 1.0);
-        starflowVertex(mv.xyz, aSize, aStar * 3.7e-8);
+        vec3 view = (modelViewMatrix * vec4(aStar, 1.0 - aDistant)).xyz;
+        if (aDistant > .5) view *= 7e10;
+        starflowVertex(view, aSize, aStar * mix(3.7e-8, 41.0, aDistant), mix(.18, 1.0, aDistant));
       }`,
     fragmentShader: /* glsl */`
       uniform float uDim;
@@ -222,11 +227,11 @@ export function makeStarflowBackdropMaterial() {
       varying float vAlpha;
       ${STARFLOW_FRAGMENT_CORE}
       void main() {
-        float r = starflowRadius();
-        if (r >= 1.0) discard;
-        float a = smoothstep(1.0, 0.1, r);
-        gl_FragColor = vec4(starflowShift(vColor) * 0.78,
-          a * starflowTrail() * vAlpha * pow(vEnergy, 1.8) * (1.0 - uDim) * uSky);
+        float point = 1.0 - smoothstep(.1, 1.0, length(vSeg) / vHalf);
+        float a = mix(point, trailLight(), smoothstep(.0, 6.0, vLen));
+        if (a < .001) discard;
+        gl_FragColor = vec4(starflowShift(vColor) * .78,
+          a * vAlpha * pow(vEnergy, 1.5) * (1.0 - uDim) * uSky);
       }`,
     transparent: true,
     depthWrite: false,
