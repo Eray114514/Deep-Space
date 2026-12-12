@@ -10,6 +10,7 @@
 // so it holds from formation distance to arm's length.
 import * as THREE from 'three';
 import { webgpuPort } from '../../webgpu/registry.js';
+import { contactZones, finishDetail } from './finish-detail.js';
 
 /* tint: panel-to-panel albedo spread.  rough: panel-to-panel gloss spread.
    grime: streaking and blotch depth.  noise: sub-panel gloss breakup.
@@ -19,6 +20,7 @@ import { webgpuPort } from '../../webgpu/registry.js';
    baked convexity); bare / bareMetal: what shows through when it does. */
 const PRIMER = [0.30, 0.31, 0.32], ALLOY = [0.56, 0.58, 0.62];
 const FINISH = {
+  'spine-cooler': { cooler: true, tint: 0.02, rough: 0.03, grime: 0.02, noise: 0.015, environment: 0.62 },
   'basalt-lacquer': { environment: 0.46, diffuseEnvironment: 0.060, coated: true, side: THREE.DoubleSide, tint: 0.14, rough: 0.16, grime: 0.18, noise: 0.09, coat: 0.86, coatRough: 0.19, relief: 'airframe', roughOverride: 0.52, metalOverride: 0.01, wear: 0.12, bare: PRIMER, panels: 0.53, colorBoost: 1.42 },
   'graphite-satin': { environment: 0.32, diffuseEnvironment: 0.08, coated: true, side: THREE.DoubleSide, tint: 0.26, rough: 0.16, grime: 0.17, noise: 0.11, coat: 0.30, coatRough: 0.32, roughOverride: 0.62, metalOverride: 0.02, wear: 0.14, bare: PRIMER, panels: 0.32, relief: 'airframe', colorBoost: 1.35 },
   'carbon-laminate': { environment: 0.42, diffuseEnvironment: 0.055, coated: true, side: THREE.DoubleSide, tint: 0.04, rough: 0.06, grime: 0.05, noise: 0.04, coat: 0.8, coatRough: 0.14, roughOverride: 0.50, metalOverride: 0.015, relief: 'weave', colorBoost: 1.6 },
@@ -161,7 +163,7 @@ const DETAIL = {
 const DETAIL_MEAN = 0.8;
 const detailLoader = new THREE.TextureLoader();
 const detailTextures = new Map();
-function detailTexture(set, kind, size) {
+export function detailTexture(set, kind, size) {
   const key = `${set}|${kind}|${size}`;
   if (!detailTextures.has(key)) {
     const texture = detailLoader.load(`/assets/halcyon/surfacing/${set}-${kind}.jpg`);
@@ -172,6 +174,18 @@ function detailTexture(set, kind, size) {
     detailTextures.set(key, texture);
   }
   return detailTextures.get(key);
+}
+
+// Linear data, unlike the colour detail maps. Mirroring keeps the cropped
+// plate continuous across repeats. Only the participating surfaces bind it.
+let grain;
+export function finishTexture() {
+  if (!grain) {
+    grain = detailLoader.load('/assets/halcyon/surfacing/finish-grain.jpg');
+    grain.wrapS = grain.wrapT = THREE.MirroredRepeatWrapping;
+    grain.anisotropy = 4;
+  }
+  return grain;
 }
 
 /* display intensities: the file's values are tuned as Cycles light sources */
@@ -303,6 +317,8 @@ vec3 shipSpecGGX(vec3 N, vec3 V, vec3 L, float rough, vec3 F0) {
 `;
 
 function install(material, spec, name) {
+  const contact = contactZones[name.replace(/-foil$/, '')];
+  if (contact) spec = { ...spec, contact };
   const tile = spec.tile ? 2 / spec.tile : 0;   // uv is metres / 2
   const panels = !spec.interior && spec.panels ? spec.panels : 0;
   const reliefKey = (spec.interior && spec.interiorRelief) ? spec.interiorRelief : spec.relief;
@@ -313,6 +329,7 @@ function install(material, spec, name) {
   material.userData.cockpitWindowUniform = cockpitWindow;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shipAmbient, shipEngine);
+    if (spec.contact) shader.uniforms.uFinishGrain = { value: finishTexture() };
     shader.uniforms.uShipCockpitWindow = cockpitWindow;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
@@ -356,6 +373,8 @@ float shipGroove;
 float shipPanelSeam;
 float shipPanelTone;
 float shipPanelBump;
+${spec.contact ? 'uniform sampler2D uFinishGrain;' : ''}
+float finishRough;
 ${NOISE}
 ${RELIEF_LIB}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -364,6 +383,7 @@ ${RELIEF_LIB}`)
     /* detail fades out as it drops below a pixel, or it turns to sparkle */
     float footprint = length(fwidth(vShipPos));
     shipFootprint = footprint;
+    finishRough = 0.0;
     shipPanelSeam = 0.0;
     shipPanelTone = 0.0;
     shipPanelBump = 0.0;
@@ -435,6 +455,7 @@ ${RELIEF_LIB}`)
       c *= mix(0.45, 1.0, seam) * (0.78 + 0.44 * tone);
       shipBreakup = mix(shipBreakup, tone, 0.6);
     }` : ''}
+    ${finishDetail(spec, false)}
     /* burnished chamfer wear: proud edges expose bright machined alloy */
     float chipNoise = 0.50 * shipNoise(vShipPos * 62.0)
       + 0.32 * shipNoise(vShipPos * 165.0)
@@ -462,7 +483,7 @@ ${RELIEF_LIB}`)
     float rFade = 1.0 - smoothstep(0.012, 0.065, shipFootprint);
     microRough = (${relief.roughGrain}) * rFade;` : ''}
     ${relief?.smudge ? `{ vec3 P = vShipPos; microRough += ${relief.smudge}; }` : ''}
-    roughnessFactor = clamp(roughnessFactor + (vShipPaint.r - 0.5) * ${glsl(spec.rough)}
+    roughnessFactor = clamp(roughnessFactor + finishRough + (vShipPaint.r - 0.5) * ${glsl(spec.rough)}
       + (shipBreakup - 0.5) * ${glsl(spec.noise * 2)} + microRough + shipGroove * 0.30
       + shipPanelSeam * 0.24 + shipPanelTone * 0.09 + vShipPaint.b * 0.22, 0.055, 0.96);
     roughnessFactor = mix(roughnessFactor, 0.24, shipChip * ${glsl(spec.bareMetal || 0)});
@@ -474,7 +495,7 @@ ${RELIEF_LIB}`)
   vec3 facet = cross(dFdx(vViewPosition), dFdy(vViewPosition));
   normal = normalize(mix(normal, facet * inversesqrt(max(dot(facet, facet), 1e-20)), shipGroove));
   nonPerturbedNormal = normal;` : '#include <normal_fragment_begin>')
-      .replace('#include <normal_fragment_maps>', (relief || panels) ? `#include <normal_fragment_maps>
+      .replace('#include <normal_fragment_maps>', (relief || panels || spec.contact || spec.cooler) ? `#include <normal_fragment_maps>
   {
     vec3 an = abs(vShipNrm);
     vec2 p = an.x > an.y && an.x > an.z ? vShipPos.zy : (an.y > an.z ? vShipPos.xz : vShipPos.xy);
@@ -510,7 +531,7 @@ ${RELIEF_LIB}`)
     material.specularF90 = 0.08;
     material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
     material.clearcoatRoughness += 0.09 * (vShipPaint.r - 0.5) + 0.045 * shipPanelTone
-      + 0.28 * shipChip + ${reliefKey === 'airframe' ? '0.16' : '0.08'} * (shipBreakup - 0.5);` : ''}
+      + 0.28 * shipChip + 0.55 * finishRough + ${reliefKey === 'airframe' ? '0.16' : '0.08'} * (shipBreakup - 0.5);` : ''}
     #ifdef USE_CLEARCOAT
       material.clearcoatRoughness = sqrt(clamp(material.clearcoatRoughness * material.clearcoatRoughness + specAA2 * 0.85, 0.002, 1.0));
     #endif
@@ -605,7 +626,7 @@ ${RELIEF_LIB}`)
     #endif
   }`);
   };
-  material.customProgramCacheKey = () => `halcyon-surface-16|${name}|${JSON.stringify(spec)}`;
+  material.customProgramCacheKey = () => `halcyon-surface-17|${name}|${JSON.stringify(spec)}`;
   /* three's Material.clone() does not carry onBeforeCompile, and the ship's
      radiance zones clone every interior material — keep the finish on the copy */
   const baseClone = Object.getPrototypeOf(material).clone;

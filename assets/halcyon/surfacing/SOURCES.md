@@ -1,4 +1,6 @@
-# HALCYON interior surfacing textures
+# HALCYON surfacing textures
+
+## Interior detail pairs
 
 All CC0 (public domain) from [ambientCG](https://ambientcg.com). Converted by
 `tools/blender/halcyon/surfacing_textures.py` into a grey detail map (the game
@@ -15,3 +17,11 @@ multiplies it by the palette colour) and an OpenGL normal map, both 1024².
 | `carpet-loop-*` | [Carpet012](https://ambientcg.com/view?id=Carpet012) | habitation deck runner |
 | `linen-weave-*` | [Fabric066](https://ambientcg.com/view?id=Fabric066) | berth linen and survey suit weave (detail map) |
 | `walnut-*` | [Wood026](https://ambientcg.com/view?id=Wood026) | habitation joinery (desk top, shelves, berth); keeps its colour variation, see the converter |
+
+## Finish grain
+
+`finish-grain.jpg` uses the roughness and displacement scans from Poly Haven's
+[Blue Metal Plate](https://polyhaven.com/a/blue_metal_plate) (CC0). The
+[source maps](../../props/halcyon/SOURCES.md) are already bundled with the props.
+Run `node tools/blender/pack-ship-finish.mjs` to crop the flat metal, add fine
+abrasion marks and pack sheen, scuffs and relief into one linear RGB texture.

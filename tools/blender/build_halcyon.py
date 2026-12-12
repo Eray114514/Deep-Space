@@ -170,8 +170,9 @@ for name,objs in groups.items():
     me.color_attributes.active_color=col
     if not me.uv_layers:
         me.uv_layers.new(name='Metric')
-    if name in ('exterior','interior','cockpit','ramp','ramp-liner'):
+    if name in ('exterior','interior','cockpit','ramp','ramp-liner','pilot-seat-swivel','flight-cassette','stick','throttle'):
         bake.bake_wear(ob)
+bake.canopy_clearance(nodes['exterior'], nodes['cockpit'])
 # The seat turns on its carriage: the swivel node rides the sliding one.
 if 'pilot-seat-swivel' in nodes:
     nodes['pilot-seat-swivel'].parent=nodes['pilot-seat']

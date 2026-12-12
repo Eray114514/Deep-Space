@@ -122,6 +122,12 @@ export async function loadShipProbes(renderer, base = SHIP_ASSET_BASE) {
   const load = async (zone) => {
     const equirect = await hdr.loadAsync(`${base}probe-${zone}.hdr`);
     equirect.mapping = THREE.EquirectangularReflectionMapping;
+    // The pilot focuses through the windscreen. Reflections should resolve
+    // the shapes of the console and lamps, never a second set of legends.
+    if (zone === 'cockpit') {
+      equirect.generateMipmaps = true;
+      equirect.minFilter = THREE.LinearMipmapLinearFilter;
+    }
     const target = pmrem.fromEquirectangular(equirect);
     equirect.wrapS = THREE.RepeatWrapping;
     target.texture.name = `halcyon-${zone}-probe`;

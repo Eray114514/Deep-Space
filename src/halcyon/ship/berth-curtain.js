@@ -11,6 +11,7 @@
 // of the ship model (tools/blender/halcyon/habitation_fitout.py, curtain()).
 import * as THREE from 'three';
 import { addCabinProp } from './cabin-props.js';
+import { detailTexture } from './surfaces.js';
 
 const X = -1.905;                 // the track's centreline
 const TOP = 2.385, HEM = 0.74;    // glide eyes to hem; the hem clears the made bed
@@ -147,6 +148,11 @@ export function createBerthCurtain(ship) {
   if (!ship.int?.group) return null;
   const root = new THREE.Group();
   const fabric = new THREE.MeshStandardMaterial({ name: 'curtain-cloth', color: 0x3a3b3f, roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
+  // UVs follow the cut fabric as it gathers, including under the tie.
+  fabric.map = detailTexture('wall-weave', 'detail', 1);
+  fabric.normalMap = detailTexture('wall-weave', 'normal', 1);
+  fabric.normalScale.set(.7, .7);
+  fabric.color.multiplyScalar(1.25);
   const leather = new THREE.MeshStandardMaterial({ name: 'curtain-strap', color: 0x5f3a26, roughness: 0.55, metalness: 0 });
   const steel = new THREE.MeshStandardMaterial({ name: 'curtain-hardware', color: 0x8e9196, roughness: 0.3, metalness: 1 });
 

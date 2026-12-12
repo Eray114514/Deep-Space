@@ -21,10 +21,22 @@ const io = new NodeIO()
   .registerExtensions(ALL_EXTENSIONS)
   .registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder });
 const document = await io.read(input);
-// Blender can only export baked light as a second vertex colour; the game
-// reads it as a custom attribute (three's loader drops COLOR_1).
 for (const mesh of document.getRoot().listMeshes()) {
   for (const primitive of mesh.listPrimitives()) {
+    // Joining procedural parts can leave Blender's empty default UV layer
+    // ahead of Metric. These two surfaces use only the authored layer.
+    const name = primitive.getMaterial()?.getName();
+    if (mesh.getName() === 'exterior' && (name === 'glass' || name === 'spine-cooler')) {
+      const axis = name === 'glass' ? 0 : 1;
+      const layers = primitive.listSemantics().filter(key => key.startsWith('TEXCOORD_'));
+      const metric = layers.map(key => primitive.getAttribute(key))
+        .find(uv => uv.getMax([])[axis] - uv.getMin([])[axis] > 0.8);
+      if (!metric) throw new Error('Missing Metric UVs on ' + name);
+      primitive.setAttribute('TEXCOORD_0', metric);
+      for (const key of layers) if (key !== 'TEXCOORD_0') primitive.setAttribute(key, null);
+    }
+    // Blender exports baked light as a second vertex colour. Three drops
+    // COLOR_1, so the game reads it as a custom attribute.
     const light = primitive.getAttribute('COLOR_1');
     if (!light) continue;
     primitive.setAttribute('_IRRADIANCE', light);
