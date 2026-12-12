@@ -265,7 +265,11 @@ export function createOceanClimate(seed, {
   // In enclosed lagoons and viscous brine only a short fetch develops.
   const pelagic = archetype === 'pelagic-storm';
   const sheltered = archetype === 'tropical-lagoon' || archetype === 'acid-brine';
-  const swellPeriod = pelagic ? lerp(11, 16, swellRoll)
+  // In the storm belt, size the dominant wavelength in metres first. A
+  // low-gravity ocean takes longer to move the same wall of water. Keeping
+  // Hs/L bounded also prevents fast local squalls turning into vertical fins.
+  const stormLength = pelagic ? lerp(480, 1050, swellRoll) : 0;
+  const swellPeriod = pelagic ? Math.sqrt(2 * Math.PI * stormLength / Math.max(0.1, gravity))
     : sheltered ? lerp(5.5, 9.5, swellRoll) : lerp(6, 16, swellRoll);
   return {
     version: 1,
@@ -278,7 +282,8 @@ export function createOceanClimate(seed, {
     scatter: [...optics.scatter],
     biologicalActivity: archetype === 'abyssal-biolum' ? Math.max(optics.life, 0.92) : optics.life,
     windScale: sheltered ? windScale * 0.72 : windScale,
-    swellScale: pelagic ? 2.85 : sheltered ? 0.44 : 1,
+    stormLength,
+    swellScale: sheltered ? 0.44 : 1,
     swellPeriod,
     event,
     field: new Simplex(makeRng(`${seed}:ocean-regions:v1`)),
@@ -303,14 +308,20 @@ export function sampleOceanClimate(climate, direction, {
     * climate.windScale;
   const openFetch = lerp(0.16, 1, basin);
   const fetch = openFetch * (1 - sheltered * 0.86);
-  const windHeight = 0.016 * wind * wind * Math.sqrt(fetch);
-  const incidentSwell = lerp(0.25, 2.4, basin) * (climate.swellScale ?? 1);
+  const stormLength = climate.stormLength || 0;
+  const windSea = (localFetch) => {
+    const height = 0.016 * wind * wind * Math.sqrt(localFetch);
+    return stormLength > 0 ? stormLength * 0.066 * Math.tanh(height / 30) : height;
+  };
+  const windHeight = windSea(fetch);
+  const incidentSwell = stormLength > 0
+    ? stormLength * lerp(0.022, 0.088, smoothstep(0.18, 0.92, basin))
+    : lerp(0.25, 2.4, basin) * (climate.swellScale ?? 1);
   const swellHeight = incidentSwell * (1 - sheltered * 0.88);
   const shelteredHeight = Math.hypot(windHeight, swellHeight);
-  const offshoreHeight = Math.hypot(0.016 * wind * wind * Math.sqrt(openFetch),
-    incidentSwell);
+  const offshoreHeight = Math.hypot(windSea(openFetch), incidentSwell);
   const significantHeight = Math.min(shelteredHeight, Math.max(0, depth) * 0.62);
-  const period = climate.swellPeriod * lerp(0.8, 1.2, basin);
+  const period = stormLength ? climate.swellPeriod : climate.swellPeriod * lerp(0.8, 1.2, basin);
   const breaking = smoothstep(0.38, 0.62, shelteredHeight / Math.max(depth, 0.1));
   return {
     composition: climate.composition,

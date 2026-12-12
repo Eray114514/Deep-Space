@@ -12,7 +12,7 @@ function waveFilter(k, footprint) {
   return 1 - t * t * (3 - 2 * t);
 }
 
-export function createOceanWaveField(seed, { gravity = 9.81, period = 10 } = {}) {
+export function createOceanWaveField(seed, { gravity = 9.81, period = 10, storm = false } = {}) {
   if (!(Number.isFinite(gravity) && gravity > 0 && Number.isFinite(period) && period > 0)) {
     throw new RangeError('Ocean gravity and period must be finite and positive.');
   }
@@ -25,8 +25,20 @@ export function createOceanWaveField(seed, { gravity = 9.81, period = 10 } = {})
     const azimuth = random() * TAU;
     const radius = Math.sqrt(Math.max(0, 1 - z * z));
     const axis = [radius * Math.cos(azimuth), radius * Math.sin(azimuth), z];
+    // Let long swells travel in trains. A second crossing sea and the
+    // short, less directional chop break up the ridges into moving peaks.
+    // Both systems are planet-fixed so a pole crossing cannot flip the wind.
+    if (storm && i > 1 && i < 10) {
+      const bearing = modes[i === 4 || i === 7 ? 1 : 0].axis;
+      const spread = 0.14 + 0.025 * i;
+      for (let j = 0; j < 3; j++) axis[j] = bearing[j] + axis[j] * spread;
+      const length = Math.hypot(...axis);
+      for (let j = 0; j < 3; j++) axis[j] /= length;
+    }
     const logScale = -1 + (i + random()) / MODE_COUNT * 2.8;
-    const k = dominantK * Math.exp(logScale);
+    // Reserve the high end of a storm spectrum for independently moving
+    // 30-120 m breakers, even when the underlying swell is a kilometre long.
+    const k = dominantK * Math.exp(logScale) * (storm ? 1 + Math.max(0, i - 8) * 0.56 : 1);
     const weight = Math.exp(-0.5 * (logScale / 0.8) ** 2);
     modes.push({ axis, k, omega: Math.sqrt(gravity * k), weight, phase: random() * TAU });
     variance += weight * weight * 0.5 * (1 + HARMONIC * HARMONIC);
@@ -36,12 +48,12 @@ export function createOceanWaveField(seed, { gravity = 9.81, period = 10 } = {})
   return { modes, normalization: 1 / (4 * Math.sqrt(variance)) };
 }
 
+function phaseAt({ axis, k, omega, phase }, p, seconds) {
+  return modulo(k * (p.x * axis[0] + p.y * axis[1] + p.z * axis[2]) - omega * seconds + phase);
+}
+
 export function oceanWavePhases(field, center, seconds) {
-  return field.modes.map(({ axis, k, omega, weight, phase }) => [
-    modulo(k * (center.x * axis[0] + center.y * axis[1] + center.z * axis[2])
-      - omega * seconds + phase),
-    weight,
-  ]);
+  return field.modes.map((mode) => [phaseAt(mode, center, seconds), mode.weight]);
 }
 
 // Ambient Cartesian gradient in the planet's stable local frame. Consumers
@@ -49,23 +61,35 @@ export function oceanWavePhases(field, center, seconds) {
 export function sampleOceanWaveField(field, position, seconds, {
   significantHeight = 1, footprint = 0,
 } = {}) {
-  const phases = oceanWavePhases(field, position, seconds);
   const scale = Math.max(0, significantHeight) * field.normalization;
   let height = 0;
   const gradient = { x: 0, y: 0, z: 0 };
   for (let i = 0; i < field.modes.length; i++) {
     const { axis, k, weight } = field.modes[i];
-    const phase = phases[i][0];
+    const phase = phaseAt(field.modes[i], position, seconds);
+    const sn = Math.sin(phase), cs = Math.cos(phase);
     const fundamental = waveFilter(k, footprint);
     const harmonic = HARMONIC * waveFilter(2 * k, footprint);
-    height += weight * (fundamental * Math.sin(phase) + harmonic * Math.sin(2 * phase));
+    height += weight * sn * (fundamental + 2 * harmonic * cs);
     const slope = scale * weight * k
-      * (fundamental * Math.cos(phase) + 2 * harmonic * Math.cos(2 * phase));
+      * (fundamental * cs + 2 * harmonic * (2 * cs * cs - 1));
     gradient.x += axis[0] * slope;
     gradient.y += axis[1] * slope;
     gradient.z += axis[2] * slope;
   }
-  return { height: height * scale, gradient };
+  // Bound harmonics of the combined train. Redistribute height from the
+  // shoulders into the crown, with no change to the zero-frequency level.
+  // Fade with the resolved spectrum and differentiate the same profile.
+  const x = height * field.normalization;
+  const t = Math.min(1, Math.max(0, (significantHeight - 8) / 30));
+  const skew = 0.48 * t * t * (3 - 2 * t);
+  const gain = 1 + 2 * skew * Math.max(-0.75, x);
+  gradient.x *= gain;
+  gradient.y *= gain;
+  gradient.z *= gain;
+  const parabola = x * x - Math.min(0, x + 0.75) ** 2;
+  const mean = 0.0625 * waveFilter(field.modes[0].k, footprint);
+  return { height: height * scale + skew * significantHeight * (parabola - mean), gradient };
 }
 
 // The draw owner supplies phases reduced on the CPU at its sampling anchor.
@@ -93,6 +117,12 @@ vec4 oceanWaveField(vec3 relativePosition, float footprint) {
     float slope = mode.w * (fundamental * cs + 2.0 * harmonic * (2.0 * cs * cs - 1.0));
     result += vec4(height, mode.xyz * slope) * uOceanPhases[i].y;
   }
-  return result * max(0.0, uOceanHeight) * uOceanNormalization;
+  result *= uOceanNormalization;
+  float skew = 0.48 * smoothstep(8.0, 38.0, uOceanHeight);
+  float tail = min(0.0, result.x + 0.75);
+  float mean = 0.0625 * oceanWaveFilter(uOceanModes[0].w, footprint);
+  result.yzw *= 1.0 + 2.0 * skew * max(-0.75, result.x);
+  result.x += skew * (result.x * result.x - tail * tail - mean);
+  return result * max(0.0, uOceanHeight);
 }
 `;

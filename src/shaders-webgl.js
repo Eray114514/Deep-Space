@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { DISTURBANCE_GLSL, disturbanceUniforms } from './vegetation/disturbance.js';
 import { Simplex } from './noise.js';
 import { makeRng } from './rng.js';
-import { WATER_IMPULSE_CAP, waterInteraction } from './water-interaction.js';
+import { WATER_IMPULSE_CAP, waterInteraction, oceanWashGLSL } from './water-interaction.js';
 import { SURFACE_INTERACTION_CAP, surfaceInteraction } from './surface-interaction.js';
 import { surfaceMaterialSlots } from './surface-materials.js';
 import { terrainScans } from './terrain-scan-layers.js';
@@ -22,7 +22,6 @@ import { createShoreReflection } from './ocean-shore.js';
 import { createOceanWaveField, oceanWavePhases, oceanWaveGLSL } from './ocean-wave-field.js';
 import { OCEAN_ARCHETYPES } from './ocean-climate.js';
 import { oceanSeconds } from './ocean-clock.js';
-import { oceanWakePacketGLSL } from './ocean-wake-packet.js';
 import { createOceanDetailFrame, oceanDetailOffsets, oceanDetailGLSL } from './ocean-detail-frame.js';
 import { OceanRenderFrame, oceanRenderFrameGLSL } from './ocean-render-frame.js';
 import { createOceanTidalEvent, oceanTidalEventUniforms, oceanTidalEventGLSL } from './ocean-tidal-event.js';
@@ -1077,6 +1076,8 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
     uNearPatchCenter: { value: new THREE.Vector3(1e9, 1e9, 1e9) },
     uNearPatchRadius: { value: 0 },
     uRippleCount: { value: 0 },
+    uRippleLow: { value: new THREE.Vector3() },
+    uRippleHigh: { value: new THREE.Vector3() },
     uDeepC: { value: initialOptics.deep.clone() },
     uShelfC: { value: initialOptics.shelf.clone() },
     uShallowC: { value: initialOptics.shallow.clone() },
@@ -1162,38 +1163,38 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
   interactionTexture.generateMipmaps = false;
   interactionTexture.colorSpace = THREE.NoColorSpace;
   let uploadedRippleCount = -1;
+  const rippleCorner = new THREE.Vector3();
   const syncWaterInteractionTexture = () => {
     // Pack only live impulses at the start of the texture. Most frames have no
     // contact at all; bounding the shader loops avoids dozens of dependent
     // texture reads per ocean pixel while retaining the complete 12-event
     // wake/impact budget when the ship actually touches water.
-    const directional = [];
-    const impacts = [];
+    const low = drawUniforms.uRippleLow.value.setScalar(1e9);
+    const high = drawUniforms.uRippleHigh.value.setScalar(-1e9);
+    let packedIndex = 0;
     for (let sourceIndex = 0; sourceIndex < WATER_IMPULSE_CAP; sourceIndex++) {
       const data = waterInteraction.data[sourceIndex];
       if (data.z <= 0.001 || waterInteraction.planetId !== planet.seed) continue;
       const direction = waterInteraction.directions[sourceIndex];
-      (direction.w > 0.5 ? directional : impacts).push(sourceIndex);
-    }
-    // Finite packets need the actual deposit spacing. Subsampling a 150 m/s
-    // track down to four sources left 50 m holes between 36 m-wide packets.
-    // Keep the bounded twelve-source history; the shader rejects pixels
-    // outside each packet before doing its noise/foam work.
-    directional.sort((a, b) => waterInteraction.data[a].x
-      - waterInteraction.data[b].x);
-    const sourceIndices = [...impacts, ...directional];
-    let packedIndex = 0;
-    for (const sourceIndex of sourceIndices) {
-      if (packedIndex >= WATER_IMPULSE_CAP) break;
-      const data = waterInteraction.data[sourceIndex];
       const position = waterInteraction.positions[sourceIndex];
-      const direction = waterInteraction.directions[sourceIndex];
       let offset = packedIndex * 4;
       const anchor = oceanFrame.anchor;
       interactionPixels[offset] = position.x - anchor.x;
       interactionPixels[offset + 1] = position.y - anchor.y;
       interactionPixels[offset + 2] = position.z - anchor.z;
-      interactionPixels[offset + 3] = 0;
+      interactionPixels[offset + 3] = waterInteraction.spans[sourceIndex];
+      // Conservative support of the oldest cross-section, including the
+      // soft end cap. Cull before fetching any texels in either stage.
+      const age = data.x + Math.max(0, direction.w - 1);
+      const reach = direction.w > 0.5
+        ? 26 + 11 * age + data.y * age / (1 + 0.52 * age)
+        : 45 + data.y * age;
+      rippleCorner.subVectors(position, anchor).addScalar(-reach);
+      low.min(rippleCorner);
+      low.min(rippleCorner.addScaledVector(direction, -waterInteraction.spans[sourceIndex]));
+      rippleCorner.subVectors(position, anchor).addScalar(reach);
+      high.max(rippleCorner);
+      high.max(rippleCorner.addScaledVector(direction, -waterInteraction.spans[sourceIndex]));
       offset = (WATER_IMPULSE_CAP + packedIndex) * 4;
       interactionPixels[offset] = data.x;
       interactionPixels[offset + 1] = data.y;
@@ -1294,6 +1295,8 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
     };
     shader.uniforms.uRippleTex = { value: interactionTexture };
     shader.uniforms.uRippleCount = drawUniforms.uRippleCount;
+    shader.uniforms.uRippleLow = drawUniforms.uRippleLow;
+    shader.uniforms.uRippleHigh = drawUniforms.uRippleHigh;
     // A material can have several live programs (shadow/light/fog variants).
     // Environment updates must reach every one, not only the last compilation.
     for (const [name, uniform] of Object.entries(shader.uniforms)) {
@@ -1323,6 +1326,7 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
         varying vec3 vLocalPos;
         varying vec3 vOceanRelative;
         ${oceanWaveGLSL}
+        ${oceanWashGLSL}
         ${tidalGLSL}
         varying vec3 vWaveUp;
         varying vec3 vSunDirView;
@@ -1359,6 +1363,10 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
         float shoal = min(1.0, max(0.0, vDepth) * 0.62 / max(uOceanHeight, 0.001));
         vec4 tidalSample = oceanTidalEvent(vOceanRelative, vDepth);
         float displacedWave = macroWave * shoal * geometryNear + tidalSample.x;
+        if (uRippleCount > 0 && geometryNear > 0.001 && cameraDistance < 4500.0) {
+          displacedWave += oceanWash(vOceanRelative, waveUp).height * geometryNear
+            * smoothstep(0.0, 4.0, vDepth) * (1.0 - smoothstep(4.0, 12.0, aWaterCell));
+        }
         transformed += waveUp * (displacedWave + 0.18);
         vWaveUp = normalize(normalMatrix * waveUp);
         vSunDirView = normalize(normalMatrix * uSunDir);
@@ -1371,6 +1379,7 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
         uniform float uTime, uCloudSynoptic;
         varying vec3 vOceanRelative;
         ${oceanWaveGLSL}
+        ${oceanWashGLSL}
         ${tidalGLSL}
         uniform float uSwell;
         ${weatherAtlasGLSL}
@@ -1412,8 +1421,6 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
         uniform vec3 uEclipseCenter;
         uniform float uEclipseRadius;
         uniform float uEclipseStarAngle;
-        uniform sampler2D uRippleTex;
-        uniform int uRippleCount;
         varying vec3 vLocalPos;
         varying vec3 vWaveUp;
         varying vec3 vSunDirView;
@@ -1428,6 +1435,7 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
         float gWaterLangmuir = 0.0;
         float gWaterRoughness = 0.16;
         vec2 gWaterWind = vec2(0.0);
+        vec2 gWaterWash = vec2(0.0);
         vec2 gWaterMacroSlope = vec2(0.0);
         float gWaterShallow = 0.0;
         float gWaterFacetLight = 0.5;
@@ -1444,7 +1452,6 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
           return clamp(0.5 + ((a * 0.65 + b * 0.35) - 0.5) * 2.0, 0.0, 1.0);
         }
         ${oceanDetailGLSL(detailFrame)}
-        ${oceanWakePacketGLSL}
         vec2 waterDetail(vec3 p, float scale, vec2 drift) {
           // Use the same rebased coordinates for the foam grain and swash.
           return vec2(
@@ -1686,63 +1693,26 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
             * smoothstep(0.38, 0.68, smallDetail * 0.6 + alongShoreBreak * 0.4);
           openWhitecap += tidalCrestFoam * 0.78;
           ` : ''}
+          float gale = smoothstep(12.0, 45.0, uOceanHeight) * offshore;
+          float froth = clamp(0.5 + (smallDetail - 0.5) * 2.6 + wind.w * 1.65, 0.0, 1.0);
+          // White water peels from the moving lip. Shred its lee edge with
+          // crossing chop and let the wind comb residual froth down the face.
+          vec3 downwind = uOceanModes[0].xyz;
+          float face = -dot(gWaterMacroSlope, vec2(dot(downwind, localT), dot(downwind, localB)));
+          float breaking = smoothstep(0.27, 0.59, incidentCrest * 0.79 + face * 0.7 + wind.w * 0.85);
+          float lip = smoothstep(0.35, 0.66, incidentCrest + face * 0.39);
+          float lace = smoothstep(0.29, 0.81, froth + 0.11 * steep);
+          float sheets = breaking * (0.006 + 0.48 * lace) * (0.26 + 0.74 * steep);
+          float flecks = smoothstep(0.15, 0.39, wind.w + 0.09 * steep) * (0.055 + 0.33 * lace);
+          openWhitecap = mix(openWhitecap, sheets + lip * (0.018 + 0.18 * lace) + flecks, gale);
+          gWaterCrest += gale * (breaking * (1.0 - lace) + steep * crestHeight * 0.6);
+
           float wakeFoam = 0.0;
-          if (uRippleCount > 0 && viewDist < 4500.0)
-          for (int i = 0; i < ${WATER_IMPULSE_CAP}; i++) {
-            if (i >= uRippleCount) break;
-            vec3 ripplePosition = texelFetch(uRippleTex, ivec2(i, 0), 0).xyz;
-            vec4 rd = texelFetch(uRippleTex, ivec2(i, 1), 0);
-            if (rd.z <= 0.001) continue;
-            vec4 rdir = texelFetch(uRippleTex, ivec2(i, 2), 0);
-            vec3 delta = vOceanRelative - ripplePosition;
-            vec2 planar = vec2(dot(delta, localT), dot(delta, localB));
-            float dist = max(length(planar), 0.05);
-            float ring = dist - rd.x * rd.y;
-            float impactEnvelope = exp(-abs(ring) * 0.24 - rd.x * 0.42) * rd.z;
-            float impactCore = exp(-dist * 0.45 - rd.x * 0.95) * rd.z * 0.85;
-            float impactFoam = ((0.35 + 0.65 * max(0.0, sin(ring * 1.45)))
-              * impactEnvelope + impactCore) * rd.w * 1.35;
-            vec3 wakeAxis = normalize(rdir.xyz - localUp * dot(rdir.xyz, localUp)
-              + localT * 0.0001);
-            vec3 wakeSide = normalize(cross(localUp, wakeAxis));
-            float along = dot(delta, wakeAxis);
-            float lateral = dot(delta, wakeSide);
-            if (rdir.w > 0.5 && !oceanWakeAlongSupport(along, rd.x, rd.y)) continue;
-            OceanWakePacket packet = oceanWakePacket(along, lateral, rd.x, rd.y, rd.z);
-            float trailDistance = packet.trailDistance;
-            float armEnvelope = packet.armEnvelope;
-            float armCore = packet.coreEnvelope;
-            float centreEnvelope = packet.centerEnvelope;
-            float shoulderPhase = sin(trailDistance * 0.27 - rd.x * 3.1
-              + abs(lateral) * 0.09 + sign(lateral) * 1.37) * 0.5 + 0.5;
-            // Both divergent pressure shoulders must survive, while their
-            // crests still break into unequal packets instead of two rails.
-            float wakeBreak = waterFbm2(vec2(trailDistance * 0.055,
-              lateral * 0.095) + vec2(rd.x * 0.23, -rd.x * 0.17));
-            float shoulderBreak = smoothstep(0.40, 0.72,
-              shoulderPhase * 0.43 + wakeBreak * 0.57);
-            float sternWash = centreEnvelope;
-            float wedgeHalfWidth = packet.armCenter;
-            float insideWedge = 1.0 - smoothstep(wedgeHalfWidth - 2.0,
-              wedgeHalfWidth + 3.0, abs(lateral));
-            float transverseCrest = pow(max(0.0,
-              sin(trailDistance * 0.31 + abs(lateral) * 0.085 - rd.x * 2.4)), 2.0)
-              * insideWedge * packet.envelope
-              * smoothstep(0.45, 0.75, wakeBreak);
-            // A dim continuous pressure shoulder carries the V from the
-            // stern; stochastic breaking rides on top. Previously almost all
-            // visible energy lived in shoulderBreak, creating detached stamps.
-            float directionalFoam = (armEnvelope * (0.16 + shoulderBreak * 2.05)
-              + armCore * shoulderBreak * 0.72
-              + transverseCrest * 0.62
-              + centreEnvelope * (0.14 + smallDetail * 0.24)
-              + sternWash * 0.26) * rd.w * 1.05;
-            // A hull emits several overlapping pressure samples. Summing all
-            // of them filled the Kelvin wedge into a flat grey slab before
-            // either divergent shoulder could read. The physical surface at
-            // a pixel is owned by the strongest breaking event instead.
-            wakeFoam = max(wakeFoam,
-              mix(impactFoam, directionalFoam, step(0.5, rdir.w)));
+          if (uRippleCount > 0 && viewDist < 4500.0) {
+            OceanWash wash = oceanWash(vOceanRelative, localUp);
+            gWaterWash = vec2(dot(wash.gradient, localT), dot(wash.gradient, localB));
+            gWaterWind *= 1.0 + wash.turbulence * 1.25;
+            wakeFoam = wash.foam * mix(1.0, 0.18 + froth * 1.12, smoothstep(0.0, 0.22, wash.turbulence));
           }
           gWaterWakeFoam = clamp(wakeFoam, 0.0, 0.78);
           gWaterFoam = clamp(shoreFoam * 0.92 + openWhitecap + langmuirStreak + wakeFoam, 0.0, 0.96);
@@ -1777,44 +1747,8 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
           vec3 tanL = normalize(cross(upL,
             abs(upL.y) < 0.92 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
           vec3 bitL = cross(upL, tanL);
-          vec2 g = vec2(0.0);
-          if (uRippleCount > 0 && length(vViewPosition) < 4500.0)
-          for (int i = 0; i < ${WATER_IMPULSE_CAP}; i++) {
-            if (i >= uRippleCount) break;
-            vec3 ripplePosition = texelFetch(uRippleTex, ivec2(i, 0), 0).xyz;
-            vec4 rd = texelFetch(uRippleTex, ivec2(i, 1), 0);
-            if (rd.z <= 0.001) continue;
-            vec4 rdir = texelFetch(uRippleTex, ivec2(i, 2), 0);
-            vec3 delta = vOceanRelative - ripplePosition;
-            vec2 planar = vec2(dot(delta, tanL), dot(delta, bitL));
-            float dist = max(length(planar), 0.05);
-            float ring = dist - rd.x * rd.y;
-            float impactEnvelope = exp(-abs(ring) * 0.24 - rd.x * 0.42) * rd.z;
-            vec2 impactGradient = planar / dist * cos(ring * 1.4) * impactEnvelope * 0.72;
-            vec3 wakeAxis = normalize(rdir.xyz - upL * dot(rdir.xyz, upL)
-              + tanL * 0.0001);
-            vec3 wakeSide = normalize(cross(upL, wakeAxis));
-            float along = dot(delta, wakeAxis);
-            float lateral = dot(delta, wakeSide);
-            if (rdir.w > 0.5 && !oceanWakeAlongSupport(along, rd.x, rd.y)) continue;
-            OceanWakePacket packet = oceanWakePacket(along, lateral, rd.x, rd.y, rd.z);
-            float trailDistance = packet.trailDistance;
-            float armDistance = packet.armDistance;
-            float armEnvelope = packet.armEnvelope;
-            float centreEnvelope = packet.centerEnvelope;
-            float armOscillation = cos(armDistance * 2.1 - rd.x * 4.2);
-            float packetBreak = smoothstep(0.34, 0.72,
-              waterFbm2(vec2(trailDistance * 0.052 + rd.x * 0.19,
-                lateral * 0.087 - rd.x * 0.13)));
-            vec3 wakeGradientObject = wakeSide * sign(lateral) * armOscillation
-              * armEnvelope * mix(0.036, 0.115, packetBreak)
-              - wakeAxis * centreEnvelope * (0.014 + packetBreak * 0.026);
-            vec2 wakeGradient = vec2(dot(wakeGradientObject, tanL),
-              dot(wakeGradientObject, bitL));
-            g += mix(impactGradient * 1.18, wakeGradient, step(0.5, rdir.w));
-          }
           vec2 finalSlope = gWaterMacroSlope * (0.72 + uWaterOpticsParams.w * 0.22)
-            + gWaterWind + g * 0.54;
+            + gWaterWind + gWaterWash;
           float slopeMag = length(finalSlope);
           if (slopeMag > 0.68) finalSlope *= 0.68 / slopeMag;
           // Project in the fragment. Interpolated polar tangent bases can
@@ -1889,7 +1823,8 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
             float fresnel = clamp((0.0204 + 0.9796 * pow(grazing, 5.0))
               * uWaterOpticsParams.y / (1.0 + gWaterRoughness * 1.9 * grazing), 0.0, 0.96);
             float openFace = 1.0 - gWaterFoam * 0.92;
-            float visibleSky = smoothstep(-0.31, 0.05, reflUp);
+            float galeMask = smoothstep(12.0, 45.0, uOceanHeight) * (1.0 - gWaterShallow);
+            float visibleSky = smoothstep(-0.31, 0.05 + 0.29 * galeMask, reflUp);
             float sunElevation = dot(sunDirV, waveUp);
             float waterDay = smoothstep(-0.14, 0.23, sunElevation);
             vec3 upLight = mix(uDeepC, uShelfC, gWaterShallow * 0.78);
@@ -1899,7 +1834,7 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
             vec3 horizon = mix(sampledSky, landLight + sampledSky * 0.13, coast);
             vec3 reflection = mix(waveFace + horizon * 0.13, horizon, visibleSky);
             diffuseColor = vec4(diffuseColor.rgb * (1.0 - fresnel * openFace * 0.92), diffuseColor.a);
-            totalEmissiveRadiance += (reflection * (fresnel * 1.14 + 0.01)
+            totalEmissiveRadiance += (reflection * (fresnel * (1.14 - galeMask * 0.36) + 0.01)
               + upLight * (0.005 + 0.095 * waterDay) * (1.0 - fresnel)) * openFace;
 
             // Narrow resolved solar image and the integrated trail of unresolved
@@ -1923,6 +1858,10 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
             // Transmission is concentrated at thin, backlit crests. Dark troughs
             // remain the local sea colour, even under the grazing sky reflection.
             float backlight = pow(max(0.0, dot(viewDir, -sunDirV)), 3.0);
+            // Light scattered by bubbles beneath the white water. Keep its
+            // colour visible even under the diffuse sky of a storm.
+            totalEmissiveRadiance += uWaterSssColor * galeMask * waterDay * openFace
+              * (0.012 + 0.14 * gWaterCrest * (0.5 + 0.5 * gWaterFacetLight));
             float lift = gWaterCrest * (0.18 + gWaterFacetLight * 0.82);
             vec3 tint = mix(uWaterSssColor, uShallowC, 0.24 + gWaterShallow * 0.34);
             totalEmissiveRadiance += tint * uWaterSssStrength * sunTrans * openFace
@@ -1948,7 +1887,7 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
         }`);
     installSurfaceAtmosphere(material, planet, shader);
   };
-  material.customProgramCacheKey = () => `water-regional-wave-field-v38-wind-sea:${hasSurfaceCloudMedium(planet)}:${tidalField ? 'tidal' : 'ordinary'}`;
+  material.customProgramCacheKey = () => `water-regional-wave-field-v39-storm-wash:${hasSurfaceCloudMedium(planet)}:${tidalField ? 'tidal' : 'ordinary'}`;
   return prepareSurfaceAtmosphere(material, planet);
 }
 

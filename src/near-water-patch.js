@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createWaterGeometryJob, buildWaterGeometryRows, waterGridCoordinate,
+import { createWaterGeometryJob, buildWaterGeometryRows, waterGridCoordinate, refineStormSurvey,
   WATER_GEOMETRY_ATTRIBUTES } from './near-water-geometry.js';
 
 const defaultWorkerFactory = typeof Worker === 'undefined' ? null : () => {
@@ -112,6 +112,9 @@ export class NearWaterPatch {
     this._previewGrid = this._surveyGrid ? { cells: 20, size, coreCells: 3,
       cellSize: Math.min(size / 20, 64) } : null;
     this._previewIndices = this._previewGrid ? buildIndices(this._previewGrid.cells) : null;
+    this._stormGrid = this._surveyGrid && planet.oceanClimate?.stormLength
+      ? { cells: 112, size, coreCells: 34, cellSize: Math.min(size / 112, 14) } : null;
+    this._stormIndices = this._stormGrid ? buildIndices(this._stormGrid.cells) : null;
     this._showingSurvey = false;
 
     this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
@@ -256,6 +259,12 @@ export class NearWaterPatch {
   _commit(job = this.build) {
     if (!job) return;
     const startedAt = performance.now();
+    const source = job;
+    const preview = source.grid === this._previewGrid;
+    this._showingSurvey = preview || source.grid === this._surveyGrid;
+    if (this._showingSurvey && this._stormGrid) {
+      job = refineStormSurvey(source, this.planet, this._stormGrid);
+    }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(job.position, 3));
     geometry.setAttribute('normal', new THREE.BufferAttribute(job.normal, 3));
@@ -268,9 +277,8 @@ export class NearWaterPatch {
     geometry.setAttribute('aLodMorph', new THREE.BufferAttribute(new Float32Array(job.depth.length), 1));
     geometry.setAttribute('aNearPatchPass',
       new THREE.BufferAttribute(new Float32Array(job.depth.length).fill(1), 1));
-    const preview = job.grid === this._previewGrid;
-    this._showingSurvey = preview || job.grid === this._surveyGrid;
-    geometry.setIndex(preview ? this._previewIndices : this._showingSurvey ? this._surveyIndices : this._indices);
+    const surveyIndices = this._stormIndices || (preview ? this._previewIndices : this._surveyIndices);
+    geometry.setIndex(this._showingSurvey ? surveyIndices : this._indices);
     // Radial projection of the tangent square cannot increase its distance
     // from the centre. Avoid a full vertex scan in the atomic commit frame.
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), this.size / Math.sqrt(2) + 24);
@@ -280,7 +288,7 @@ export class NearWaterPatch {
       if (job.depth[i] > maxDepth) maxDepth = job.depth[i];
     }
     this.hasWetVertices = maxDepth > -1.0;
-    if (this.hasWetVertices) this.material?.userData?.updateShore?.(job);
+    if (this.hasWetVertices) this.material?.userData?.updateShore?.(source);
 
     const previous = this.mesh.geometry;
     this.mesh.geometry = geometry;
@@ -289,7 +297,7 @@ export class NearWaterPatch {
     this._centerPosition.copy(job.centerPosition);
     this.mesh.visible = this.hasWetVertices;
     if (!this._showingSurvey) this.rebuilds++;
-    if (job === this.build) this.build = null;
+    if (source === this.build) this.build = null;
     previous.dispose();
 
     const uniforms = this.material?.userData?.waterUniforms

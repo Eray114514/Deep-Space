@@ -16,14 +16,14 @@ const scale = (p, s) => ({ x: p.x * s, y: p.y * s, z: p.z * s });
 // sampleRegion(direction, hours) owns geographically stable offshore Hs and
 // signed baseline bathymetry. It must not read the observer's local climate.
 export function createOceanSurface(seed, {
-  radius, gravity = 9.81, period = 10, event = null, sampleRegion,
+  radius, gravity = 9.81, period = 10, storm = false, event = null, sampleRegion,
 } = {}) {
   if (!(Number.isFinite(radius) && radius > 0) || typeof sampleRegion !== 'function') {
     throw new RangeError('Water surface needs a positive radius and regional sampler.');
   }
   return {
     radius, sampleRegion,
-    waveField: createOceanWaveField(seed, { gravity, period }),
+    waveField: createOceanWaveField(seed, { gravity, period, storm }),
     tidalField: event ? createOceanTidalEvent(event, { radius, gravity }) : null,
   };
 }
