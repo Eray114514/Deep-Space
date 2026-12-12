@@ -4,6 +4,40 @@ import { buildTreeSpecies, disposeTreeSpecies, entryFor, treeEntries } from '../
 import { FarFlora } from '../src/farflora.js';
 import { SurfaceCells, CELL_FLOATS } from '../src/vegetation/surface-cells.js';
 import { crownExposure } from '../src/vegetation/procgen/crown-light.js';
+import { createTreeAtlas, paintSprig, SPRIG_CELLS } from '../src/vegetation/tree-atlas.js';
+
+// Each close-up map covers only the sprig half of the colour atlas. Check
+// all rows including the shrub cell and preserve exact gaps between leaves.
+{
+  const atlas = createTreeAtlas(17);
+  const detail = atlas.userData.leafDetail;
+  const { width, height, data } = detail.image;
+  const side = width / 2;
+  assert.equal(height, side * SPRIG_CELLS / 2);
+  for (let cell = 0; cell < SPRIG_CELLS; cell++) {
+    paintSprig(atlas, cell, ['ash', 'oak', 'frond', 'needle', 'aspen', 'birch', 'tropical', 'round'][cell]);
+    let folded = 0;
+    for (let row = 0; row < side; row++) for (let col = 0; col < side; col++) {
+      const x = col + (cell % 2) * side;
+      const y = row + (cell >> 1) * side;
+      const i = (y * width + x) * 4;
+      if (!data[i + 3]) continue;
+      const a = atlas.image;
+      const j = (2 * y * a.width + a.width / 2 + 2 * x) * 4 + 3;
+      const k = j + 4 * a.width;
+      assert.ok(a.data[j] || a.data[j + 4] || a.data[k] || a.data[k + 4]);
+      if (Math.abs(2 * data[i] - data[i + 3]) > 25 && data[i + 2]) folded++;
+    }
+    assert.ok(folded > 100, 'missing blade detail in cell ' + cell);
+  }
+  const copy = data.slice();
+  paintSprig(atlas, 1, 'oak');
+  assert.deepEqual(data, copy);
+  let disposed = false;
+  detail.addEventListener('dispose', () => { disposed = true; });
+  atlas.dispose();
+  assert.ok(disposed);
+}
 
 // Overlapping branches share skylight only through gaps. Keep the top
 // exposed, and ensure the estimator is independent of generation order.
