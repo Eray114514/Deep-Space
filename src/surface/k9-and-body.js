@@ -4616,6 +4616,7 @@ export class FirstPersonBody {
 
   setLighting({
     indoor = false,
+    deckFill = 0,
     cabinLight = 1,
     daylight = 0,
     inCockpit = false,
@@ -4632,7 +4633,7 @@ export class FirstPersonBody {
     } else {
       const cabinK = 0.12 + 0.88 * Zt(Number(cabinLight) || 0, 0, 1);
       const dayK = inCockpit ? Zt(Number(daylight) || 0, 0, 1) : 0;
-      const fillK = inCockpit ? (0.28 * cabinK + 0.34 * dayK) : (0.34 * cabinK);
+      const fillK = inCockpit ? (0.28 * cabinK + 0.34 * dayK) : (0.34 * cabinK + deckFill);
       Up.fill.value.set(0.24 * fillK, 0.25 * fillK, 0.28 * fillK);
       Up.rim.value.set(
         0.09 * fillK + 0.08 * dayK,

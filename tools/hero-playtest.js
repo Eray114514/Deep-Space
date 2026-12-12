@@ -1,8 +1,5 @@
-// WebGL title-screen -> flight hand-off regression.
-//
-// The ship must start moving immediately, follow one monotonic pull-back, and
-// discover no new shader programs after the player presses "开始游戏". Those
-// are the two player-visible causes of the old pause-then-pop entrance.
+// WebGL title-screen -> A01 hand-off regression. The historical prewarm
+// reference still follows the original pull-back into flight.
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -62,12 +59,15 @@ try {
   if(reference)await page.route('**/src/main.js*',route=>route.fulfill({contentType:'text/javascript',
     body:execFileSync('git',['show','ebef3ed:src/main.js'],{encoding:'utf8'})}));
   const pageErrors = [];
-  page.on('pageerror', (error) => pageErrors.push(String(error)));
+  page.on('pageerror', (error) => {
+    if (!pageErrors.length) console.error(error);
+    pageErrors.push(String(error));
+  });
   page.on('console', (message) => {
     if (message.type() === 'error') pageErrors.push(message.text());
   });
 
-  const url = `http://127.0.0.1:${started.port}/?quality=low&post=0&vclouds=0&farflora=0`;
+  const url = `http://127.0.0.1:${started.port}/?renderer=webgl&quality=low&post=0&vclouds=0&farflora=0`;
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction('window.NMS?.booted === true', null, { timeout: 150000 });
   await page.click('#hero-splash');
@@ -89,13 +89,19 @@ try {
     const trace = { startedAt: 0, clickedAt: 0, frames: [] };
     window.__heroPlaytest = trace;
     const sample = (now) => {
+      const {arrival,departure}=NMS._internals;
       trace.frames.push({
         elapsed: now - trace.startedAt,
+        shot: arrival?.shot,
+        time: arrival?.time,
+        state: NMS.state,
+        z: departure?.eye.z,
+        cover: Number(document.querySelector('#arrival-cut')?.style.opacity || 0),
         offset: NMS._internals.ship.introOffset.length(),
         programs: NMS._renderer.info.programs?.length || 0,
         heroActive: document.body.classList.contains('hero-active'),
       });
-      if (now - trace.startedAt < 3800) requestAnimationFrame(sample);
+      if (now - trace.startedAt < 3800 || arrival) requestAnimationFrame(sample);
     };
     document.querySelector('#hero-start-btn')?.addEventListener('click', () => {
       trace.clickedAt=performance.now();trace.startedAt=trace.clickedAt;
@@ -103,8 +109,13 @@ try {
     }, {capture:true,once:true});
   }, before.programIds);
   await page.click('#hero-start-btn');
-  await page.waitForFunction(() => !document.body.classList.contains('hero-active')
-    && NMS._internals.ship.introOffset.length() < 0.001, null, { timeout: 30000 });
+  try {
+    await page.waitForFunction(() => !document.body.classList.contains('hero-active')
+      && NMS._internals.ship.introOffset.length() < 0.001, null, { timeout: 85000 });
+  } catch (error) {
+    console.error(await page.evaluate(() => window.__heroPlaytest.frames.slice(-2)), pageErrors.slice(0,2));
+    throw error;
+  }
   await page.waitForTimeout(900);
 
   const result = await page.evaluate(() => ({
@@ -125,23 +136,39 @@ try {
   const monotonic = offsets.every((value, index) => index === 0
     || value <= offsets[index - 1] + 0.025);
 
-  check(before.offset > 120 && earlyMotion,
-    'hero ship moves during the opening 850 ms instead of waiting then popping');
-  check(monotonic && result.offset < 0.001,
-    'hero ship follows one monotonic path into formation');
-  check(result.programs === before.programs && result.newPrograms.length === 0,
-    `hero click creates no shader programs (${before.programs} before / ${result.programs} after)`);
-  if (result.programs !== before.programs) {
-    console.log('new hero programs:', result.newPrograms);
-    for (const program of result.newPrograms.filter((item) => item.cacheKey.includes('dress|'))) {
-      const suffix = program.cacheKey.slice(program.cacheKey.indexOf('dress|'));
-      const oldKey = before.programKeys.find((key) => key.endsWith(suffix));
-      if (!oldKey) continue;
-      const oldParts = oldKey.split(',');
-      const newParts = program.cacheKey.split(',');
-      console.log('matching prewarm variant differs at:', newParts
-        .map((value, index) => value === oldParts[index] ? null : `${index}:${oldParts[index]}=>${value}`)
-        .filter(Boolean));
+  if (!reference) {
+    const frames = result.frames;
+    const stages = [...new Set(frames.map(f => f.shot).filter(s => s && !['threshold','done'].includes(s)))];
+    check(stages.join(',') === 'orbit,gate,stores', 'orbital menu approaches A01 before entering stores');
+    check(frames.some(f => f.elapsed < 850 && f.time > 0), 'camera begins moving on start');
+    const indoor = frames.filter(f => f.state === 'hangar');
+    check(indoor[0]?.cover > .94 && indoor.at(-1)?.cover === 0, 'change of reference frame is covered');
+    check(indoor[0]?.z < -207 && indoor.every((f,i) => !i || f.z >= indoor[i-1].z)
+      && Math.abs(indoor.at(-1).z+205)<.001, 'settles into walking position without a jump back');
+    check(frames.every(f => !f.shot || f.heroActive), 'HUD stays hidden throughout arrival');
+    check(result.programs === before.programs && result.newPrograms.length === 0,
+      `no new shader programs during the station arrival (${before.programs} before / ${result.programs} after)`);
+    console.log('Arrival ms', Math.round(frames.at(-1).elapsed), 'longest RAF interval',
+      Math.round(Math.max(...frames.slice(1).map((f,i) => f.elapsed-frames[i].elapsed))));
+  } else {
+    check(before.offset > 120 && earlyMotion,
+      'hero ship moves during the opening 850 ms instead of waiting then popping');
+    check(monotonic && result.offset < 0.001,
+      'hero ship follows one monotonic path into formation');
+    check(result.programs === before.programs && result.newPrograms.length === 0,
+      `hero click creates no shader programs (${before.programs} before / ${result.programs} after)`);
+    if (result.programs !== before.programs) {
+      console.log('new hero programs:', result.newPrograms);
+      for (const program of result.newPrograms.filter((item) => item.cacheKey.includes('dress|'))) {
+        const suffix = program.cacheKey.slice(program.cacheKey.indexOf('dress|'));
+        const oldKey = before.programKeys.find((key) => key.endsWith(suffix));
+        if (!oldKey) continue;
+        const oldParts = oldKey.split(',');
+        const newParts = program.cacheKey.split(',');
+        console.log('matching prewarm variant differs at:', newParts
+          .map((value, index) => value === oldParts[index] ? null : `${index}:${oldParts[index]}=>${value}`)
+          .filter(Boolean));
+      }
     }
   }
   check(pageErrors.length === 0, `hero hand-off has no page errors (${pageErrors.length})`);
@@ -170,4 +197,4 @@ try {
 if (failures.length) {
   throw new Error(`Hero hand-off failed: ${failures.join('; ')}`);
 }
-console.log('DONE - hero hand-off is continuous and prewarmed');
+console.log('DONE - hero hand-off');

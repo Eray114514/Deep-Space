@@ -758,7 +758,9 @@ export class Ship {
   updateEngineFx(dt, speed, warp, boost) {
     // the FX rig is absent on headless test doubles
     if (!this.ext) return;
-    const parked = this.parkAmt > .98 && !this.hoverMode && !this.landingPose;
+    // The flight deck already owns a scripted pose while the ship is
+    // stationary and the ramp is still retracting.
+    const parked = this.parkAmt > .98 && !this.hoverMode && (!this.landingPose || this.onFlightDeck);
     const targetPower = parked ? 0 : THREE.MathUtils.clamp(
       speed / 7e5 * 0.8 + boost * 1.0 + warp * 1.12, 0.1, 1.7);
     // Turbopumps spool up quickly and decay with stored pressure.  Smoothing
@@ -1081,7 +1083,7 @@ export class Ship {
     // so half-res volumetric/lite cloud history never composites over the
     // cockpit or open bay; main.js preserves scene depth on ForegroundPass
     // during exterior scripted surface manoeuvres so terrain still occludes.
-    const foregroundOnly = ['space', 'flyto', 'warp', 'takeoff'].includes(state)
+    const foregroundOnly = this.onFlightDeck || ['space', 'flyto', 'warp', 'takeoff'].includes(state)
       || (this.hoverMode === 'high' && ['landing', 'landed', 'shipwalk'].includes(state))
       || (state === 'shipwalk' && !this.parkedPosUniv)
       || scriptedHull;
@@ -1194,7 +1196,7 @@ export class Ship {
       this.int.group.visible = !far;
     }
     this.lastInput = flightInput;
-    const effectiveBoost = this.hoverMode || scriptedHull ? Math.max(boost, 0.34) : boost;
+    const effectiveBoost = this.hoverMode || (scriptedHull && !this.onFlightDeck) ? Math.max(boost, 0.34) : boost;
     this.updateEngineFx(dt, speed, warp, effectiveBoost);
     this.updateGear(dt);
     this.updateMotion(dt, state, state === 'warp' || warp > 0.05 || boost > 0.6);

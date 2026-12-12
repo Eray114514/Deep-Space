@@ -7,6 +7,7 @@
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="style.css?v=0.52.0" />
   <link rel="stylesheet" href="src/starmap.css?v=0.52.0" />
+  <link rel="stylesheet" href="src/station/fleet.css?v=0.52.0" />
   <script type="importmap">
     {
       "imports": {
@@ -166,6 +167,8 @@
     <div class="surface-weapon-slots"><span class="active" data-weapon-slot="0">1 PAC-9</span></div>
   </aside>
 
+  <div id="dispatch-marker" hidden>飞船档案</div>
+  <div id="berth-marker" hidden></div>
   <div id="bottom">
     <button id="land-btn" class="hidden">LAND — walk the surface</button>
     <div id="zoom-indicator" class="hidden" aria-live="off"></div>
@@ -217,6 +220,7 @@
     </div>
   </section>
 
+  <canvas id="arrival-cut" width="1" height="1" aria-hidden="true"></canvas>
   <section id="hero-overlay" class="hidden" aria-label="启动深空">
     <div class="hero-topline" aria-hidden="true">
       <span>HALCYON VII · 飞行计算机</span><span>远征序列 <b>01</b></span>
@@ -252,6 +256,19 @@
     </div>
     <!-- Dossier of the world the backdrop is showing (filled from the star map). -->
     <aside id="hero-dossier" class="hero-dossier" aria-label="母星档案">
+      <div class="hero-port" hidden>
+        <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.55" aria-hidden="true">
+          <g transform="rotate(-32 32 32)">
+            <path d="M32 1v62M28 6v13l4 4 4-4V6M30 22v31m4-31v31"/>
+            <ellipse cx="32" cy="21" rx="18" ry="5"/>
+            <ellipse cx="32" cy="34" rx="28" ry="8" stroke-width="2.6"/>
+            <ellipse cx="32" cy="47" rx="15" ry="4"/>
+            <path d="M4 34h56M32 34l14 7m-28 0 14-7"/>
+          </g>
+        </svg>
+        <div><small>TIANQUE　 /　 ORBITAL</small><strong>天阙港</strong></div>
+        <span>A01</span>
+      </div>
       <header><span>母星档案</span><b id="hero-dossier-catalog">—</b></header>
       <strong id="hero-dossier-name">—</strong>
       <small id="hero-dossier-system">—</small>
@@ -266,7 +283,7 @@
     <div class="hero-bottomline" aria-hidden="true">
       <span>宇宙 <b id="hero-seed">DEEP SPACE</b></span>
       <span>版本 <b id="hero-build">—</b></span>
-      <span>音频将在开始后启动 · 建议佩戴耳机</span>
+      <span>建议佩戴耳机</span>
     </div>
   </section>
 

@@ -1177,6 +1177,7 @@ export class SurfaceGameplay {
   }
 
   updateFirstPersonBody(dt, {
+    departure = null,
     external = false,
     radiance = null,
     skydiveCtl = null,
@@ -1265,7 +1266,8 @@ export class SurfaceGameplay {
       return;
     }
 
-    const inShipWalk = state === 'shipwalk' && Boolean(shipView?.shipwalk);
+    const onPad = state === 'hangar' && !!departure;
+    const inShipWalk = onPad || (state === 'shipwalk' && Boolean(shipView?.shipwalk));
     const inPilotState = state === 'space' || state === 'landed' || state === 'landing' || state === 'takeoff' || state === 'warp';
     const pilotVisible = shipView && (shipView.isCockpit() || shipView.canopyReveal > .001 || external);
     const inCockpitSeated = Boolean(pilotVisible && inPilotState && !shipView.shipwalk);
@@ -1278,8 +1280,8 @@ export class SurfaceGameplay {
       const shipLayer = ship.separateInterior
         ? SHIP_INTERIOR_LAYER
         : (ship.foregroundOnly ? FOREGROUND_LAYER : WORLD_LAYER);
-      const inCockpitZone = inCockpitSeated || shipView.seatT < 1
-        || (shipView.walkPos.z < (dims.bulkheadZ ?? -4.85));
+      const inCockpitZone = !onPad && (inCockpitSeated || shipView.seatT < 1
+        || shipView.walkPos.z < (dims.bulkheadZ ?? -4.85));
       const envMap = inCockpitZone
         ? (ship.probes?.cockpit ?? ship.radiance?.cockpitProbe?.texture ?? null)
         : (ship.probes?.cabin ?? ship.radiance?.cabinProbe?.texture ?? null);
@@ -1289,6 +1291,10 @@ export class SurfaceGameplay {
       this.fpBody.mesh.castShadow = false;
       this.fpBody.setLighting({
         indoor: true,
+        // Broad white light from the hangar ceiling falls away as the
+        // suit moves under the aft pressure frame, not at the input handoff.
+        deckFill: departure && inShipWalk ? 1.6 * THREE.MathUtils.smootherstep(
+          onPad ? departure.bodyPos.z : shipView.walkPos.z, 13, 19) : 0,
         cabinLight: ship.cabinLightT ?? 1,
         daylight,
         inCockpit: inCockpitZone,
@@ -1322,7 +1328,7 @@ export class SurfaceGameplay {
         return;
       }
 
-      if (shipView.seatT < 1) {
+      if (!onPad && shipView.seatT < 1) {
         const exiting = shipView.seatArrived === 'walk';
         const phase = exiting ? shipView.seatT : 1 - shipView.seatT;
         const slide = seatSlideAt(phase);
@@ -1365,9 +1371,10 @@ export class SurfaceGameplay {
         return;
       }
 
-      const p = shipView.walkPos;
-      const floorY = shipDeckFloorY(shipView, p.z);
-      const eyeHeight = SHIP_WALK_EYE_HEIGHT + (shipView.eyeOffset || 0) - (floorY - shipView.rampFloorY(p.z));
+      const p = onPad ? departure.bodyPos : shipView.walkPos;
+      const floorY = onPad ? p.y : shipDeckFloorY(shipView, p.z);
+      const eyeHeight = onPad ? SHIP_WALK_EYE_HEIGHT
+        : SHIP_WALK_EYE_HEIGHT + (shipView.eyeOffset || 0) - (floorY - shipView.rampFloorY(p.z));
       this.fpBody.update(paused ? 0 : dt, {
         state: 'shipwalk',
         external,
@@ -1377,15 +1384,15 @@ export class SurfaceGameplay {
         frameQuat: ship.group.quaternion,
         frameOrigin: ship.group.position,
         localPos: [p.x, floorY, p.z],
-        velocity: shipView.walkVelocity,
+        velocity: onPad ? departure.bodyVelocity : shipView.walkVelocity,
         eyeHeight,
-        yaw: shipView.walkYaw,
-        pitch: shipView.walkPitch,
+        yaw: onPad ? departure.yaw : shipView.walkYaw,
+        pitch: onPad ? departure.pitch : shipView.walkPitch,
         onGround: true,
-        sprint: shipView.running ?? Boolean(sprinting),
-        groundHeight: (_lx, lz) => shipDeckFloorY(shipView, lz),
+        sprint: onPad ? sprinting : shipView.running ?? Boolean(sprinting),
+        groundHeight: onPad ? (x,z) => departure.floorAt(x,z) : (_lx, lz) => shipDeckFloorY(shipView, lz),
       });
-      this.fpBodyMode = this.fpBody.root.visible ? 'shipwalk' : 'hidden';
+      this.fpBodyMode = this.fpBody.root.visible ? state : 'hidden';
       return;
     }
 
