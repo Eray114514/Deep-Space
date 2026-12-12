@@ -211,6 +211,9 @@ var<private> gFarSmall: f32 = 0.0;
 var<private> gFarWide: f32 = 0.0;
 var<private> gFootprint: f32 = 0.0;
 var<private> gStepFilter: f32 = 0.0;
+// Only elevated views need to integrate subpixel vapour into the parent
+// cloud. A long ray along the horizon from the ground stays in the deck.
+var<private> gOverhead: f32 = 0.0;
 fn noiseLod(period: f32) -> f32 { return log2(max(max(gFootprint, gStepFilter) * 24.0 / period, 1.0)); }
 var<private> gCrown: f32 = 0.0;
 var<private> gHollow: f32 = 0.0;
@@ -419,7 +422,11 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let outer = relief * smoothstep(0.38, 0.95, h / top);
   let lobe = smoothstep(0.21, 0.73, det.g);
   gHollow = mix(gHollow, 1.0 - lobe, outer * 0.48);
-  var d = veil + max(fringe * (1.0 - 0.65 * outer), body) * (1.0 + outer * (lobe * 1.75 - 0.98));
+  // A column through many fine wisps used to accumulate a bright speck
+  // even where none of the larger billows reached the line of sight.
+  let attached = smoothstep(-0.095, 0.18, bodyExcess);
+  let vapour = mix(1.0, 0.035 + attached * 0.68, gOverhead);
+  let d = veil * vapour + max(fringe * vapour * (1.0 - 0.65 * outer), body) * (1.0 + outer * (lobe * 1.75 - 0.98));
   // Softly feather outer storm shield edges instead of hard cookie-cutter bays.
   let borderTaper = smoothstep(0.02, 0.18, cov) * mix(1.0, smoothstep(0.06, 0.38, cov), mesoFar * 0.65);
   let orbitalSoft = mix(1.0, 0.32 + 0.78 * sat(bodyExcess * 1.15), mesoFar);
