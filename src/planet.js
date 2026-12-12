@@ -109,30 +109,6 @@ function sampleStops(st, t, out) {
   return out.copy(st[st.length - 1].c);
 }
 
-// terrainField of the terrain shader (terrain-wgsl.js), in single precision as
-// the GPU works it, for the few things the CPU must place where the shader
-// draws them. A lattice value now and then lands on the other side of a
-// `fract` from the GPU's; the field between is the same.
-const f32 = Math.fround;
-function shaderHash(x, y, z) {
-  let px = f32(x * f32(0.1031)), py = f32(y * f32(0.1031)), pz = f32(z * f32(0.1031));
-  px = f32(px - Math.floor(px)); py = f32(py - Math.floor(py)); pz = f32(pz - Math.floor(pz));
-  const d = f32(f32(px * f32(py + f32(33.33))) + f32(py * f32(pz + f32(33.33))) + f32(pz * f32(px + f32(33.33))));
-  px = f32(px + d); py = f32(py + d); pz = f32(pz + d);
-  const v = f32(f32(px + py) * pz);
-  return v - Math.floor(v);
-}
-function shaderField(x, y, z) {
-  x = f32(x); y = f32(y); z = f32(z);
-  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
-  const fx = x - ix, fy = y - iy, fz = z - iz;
-  const wx = fx * fx * fx * (fx * (fx * 6 - 15) + 10), wy = fy * fy * fy * (fy * (fy * 6 - 15) + 10), wz = fz * fz * fz * (fz * (fz * 6 - 15) + 10);
-  const at = (a, b, c) => shaderHash(ix + a, iy + b, iz + c);
-  const mix = (a, b, t) => a + (b - a) * t;
-  return mix(mix(mix(at(0, 0, 0), at(1, 0, 0), wx), mix(at(0, 1, 0), at(1, 1, 0), wx), wy),
-    mix(mix(at(0, 0, 1), at(1, 0, 1), wx), mix(at(0, 1, 1), at(1, 1, 1), wx), wy), wz);
-}
-
 export class Planet extends TerrainHeightField {
   constructor({ seed, name, posUniv, type, isMoon = false, radius = null, atmosphere = null, clouds = null, equilibriumK = null, fadeIn = false, deferRoots = false, sunDir = null, tuning = null, formation = null, ringSystem = null }) {
     super();
@@ -565,16 +541,6 @@ export class Planet extends TerrainHeightField {
     return out;
   }
 
-  // Where a land elevation falls on the palette, 0..1. Land is compressed
-  // toward the datum (plains a few hundred metres up, peaks a few kilometres),
-  // so a straight ramp would paint every lowland with the beach stop. The
-  // shader evaluates the same curve through uT0 / uTSpan / uTCurve.
-  landT(h) {
-    const t0 = this.palU ? this.palU.t0 : (this.hasLiquid ? this.seaLevel : -this.contAmp * 0.85);
-    const lin = clamp((h - t0) / (this.hAmp * 1.15 - t0), 0, 1);
-    return Math.pow(lin, this.landTCurve);
-  }
-
   // Low-frequency tint masks baked per-vertex (they're smooth, so vertex
   // resolution is fine): x=forest tint, y=blotch, z=stripe phase (sward depth
   // on temperate worlds), w=woodland
@@ -781,31 +747,6 @@ export class Planet extends TerrainHeightField {
     }
   }
 
-  // Biome classification for the prop scatter system. CRITICAL: this must
-  // mirror the same elevation/moisture bands that colorAt paints, or the
-  // ground you see from orbit lies about what grows on it up close.
-  snowWeightAt(dir, h) {
-    if (!this.pal.snow || this.pal.snowLine >= 1e8) return 0;
-    // The ground shader's own arithmetic for where snow lies ("per-pixel
-    // snowline" in terrain-wgsl.js), ragged edge and all, so that what grows
-    // stops where the snow is drawn. A plain band of height here used to put
-    // tall grass through unbroken snow and bare ground under the grass line.
-    // Not carried: the shader thins snow on steep faces, and frays the polar
-    // cap with a texture where this uses the planet's own noise.
-    const lat = Math.abs(dir.y) + this.nD.noise(dir.x * 2, dir.y * 2, dir.z * 2) * 0.06;
-    const sl = this.pal.snowLine * (1 - 0.65 * smoothstep(0.45, 0.95, lat));
-    const band = this.hAmp * 0.1, r = this.R + h;
-    const x = dir.x * r, y = dir.y * r, z = dir.z * r;
-    const snowH = h + (shaderField(x * 0.00075 + 2.9, y * 0.00075 + 2.9, z * 0.00075 + 2.9) - 0.5) * band * 2.6
-      + (shaderField(z * 0.0052, x * 0.0052, y * 0.0052) - 0.5) * band * 1.1;
-    return Math.max(smoothstep(sl, sl + band * 0.55, snowH),
-      smoothstep(this.pal.capLat, this.pal.capLat + 0.07, lat));
-  }
-
-  landMoisture(dir, maxFreq = 64) {
-    return this.nC.fbm(dir.x + 11.3, dir.y - 4.1, dir.z + 7.7, 2.4, 3, 0.5, 2.15, maxFreq);
-  }
-
   // How deep the grass stands: 0 is cropped turf, 0.5 an ordinary meadow, 1 a
   // prairie to the waist. Tall-grass country and short are districts a few
   // kilometres across; inside one the sward still rises and falls every few
@@ -878,32 +819,6 @@ export class Planet extends TerrainHeightField {
     if (warm <= 0) return 0;
     const moist = sampledMoisture ?? this.landMoisture(dir);
     return warm * smoothstep(0.2, 0.3, moist) * (1 - smoothstep(0.24, 0.34, this.landT(h)));
-  }
-
-  biomeAt(dir, h, sampledMoisture) {
-    if ((this.type === 'lush' || this.type === 'ocean') && this.snowWeightAt(dir, h) > 0.28) return 'snow';
-    if (this.hasLiquid && h < this.seaLevel + 1.5) return 'shore';
-    switch (this.type) {
-      case 'lush': case 'ocean': {
-        const tl = this.landT(h);
-        if (tl > 0.6) return 'rock';                 // olive-brown high country: bare
-        const moist = sampledMoisture ?? this.landMoisture(dir);
-        if (tl > 0.45) return moist > 0.25 ? 'grass' : 'rock';
-        // forests only where the palette actually darkens green
-        if (moist > 0.14 && tl > 0.05) return 'forest';
-        return moist > -0.12 ? 'grass' : 'dryland';  // tan zones get dry tufts
-      }
-      case 'desert': {
-        const tl = h + this.contAmp * 0.85;
-        return tl > this.hAmp * 1.1 ? 'rock' : 'sand';
-      }
-      case 'ice': return 'ice';
-      case 'lava': return h < this.seaLevel + this.hAmp * 0.2 ? 'ember' : 'ash';
-      case 'barren': return 'regolith';
-      case 'toxic': return 'slime';
-      case 'exotic': return 'weird';
-    }
-    return 'rock';
   }
 
   // ---- visual extras ------------------------------------------------------
