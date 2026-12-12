@@ -176,17 +176,19 @@ try {
 await page.evaluate('NMS.setBuildBudget(2.6)');
 await page.screenshot({ path: `${OUT}/phone-02-surface.png` });
 
+// Landing faces the closed ramp. Move away from the hull so the
+// running and jump checks have both a clear path and headroom.
 const joy = await rectOf('#joystick');
 const w0 = await page.evaluate('NMS.pos()');
 await touch('touchStart', [{ x: joy.x, y: joy.y, id: 1 }]);
-await touch('touchMove', [{ x: joy.x, y: joy.y - 30, id: 1 }]);
+await touch('touchMove', [{ x: joy.x, y: joy.y + 30, id: 1 }]);
 await sleep(1200);
 // A 30 px deflection on the 36 px stick is below the run threshold.
 const stickSpeed = await page.evaluate('NMS.walkSpeed()');
 const walkTarget = PACE.walk * 30 / 36;
 check(Math.abs(stickSpeed - walkTarget) < 0.15,
   `partial stick walks at the requested pace (${stickSpeed.toFixed(2)} m/s)`);
-await touch('touchMove', [{ x: joy.x, y: joy.y - 42, id: 1 }]);
+await touch('touchMove', [{ x: joy.x, y: joy.y + 42, id: 1 }]);
 await sleep(1200);
 const runSpeed = await page.evaluate('NMS.walkSpeed()');
 await touch('touchEnd', []);
