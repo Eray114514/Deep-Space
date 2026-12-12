@@ -48,10 +48,11 @@ export const impostorRect = (index) => smallRect(index % IMPOSTORS, 3 / ATLAS_SI
 // and of its view from overhead
 export const crownTopRect = (index) => smallRect(IMPOSTORS + index % IMPOSTORS, 3 / ATLAS_SIZE);
 
+const SPRIG_INSET = 6;
 // uv rectangle of a sprig cell, inset so mip levels do not bleed across cells
 export function cellRect(cell) {
   const col = cell % 2, row = Math.floor(cell / 2);
-  const inset = 6 / ATLAS_SIZE;
+  const inset = SPRIG_INSET / ATLAS_SIZE;
   return {
     u0: 0.5 + col * 0.25 + inset, u1: 0.5 + (col + 1) * 0.25 - inset,
     v0: row * 0.25 + inset, v1: (row + 1) * 0.25 - inset,
@@ -597,8 +598,9 @@ function paintNeedleSprig(p, rng) {
     const t = 0.1 + 0.78 * (k + rng() * 0.4) / 9;
     const sx = 0.5 + (shoots[0].bx - 0.5) * t, sy = 0.02 + 0.93 * t;
     const dir = (k % 2 ? 1 : -1);
-    const ang = Math.PI / 2 - dir * (0.75 + rng() * 0.25);
-    const l = 0.4 * (1 - t * 0.5) * (0.85 + rng() * 0.3);
+    // Older shoots splay sideways. Newer ones crowd the growing tip.
+    const ang = Math.PI / 2 - dir * (1.14 - 0.53 * t + (rng() - 0.5) * 0.39);
+    const l = 0.4 * (1 - t * 0.55) * (0.67 + rng() * 0.55);
     shoots.push({ ax: sx, ay: sy, bx: sx + Math.cos(ang) * l, by: sy + Math.sin(ang) * l, w: 0.0035, main: false });
   }
   const drawNeedles = (pass) => {
@@ -616,9 +618,9 @@ function paintNeedleSprig(p, rng) {
         const t = u + Math.sin(phase) * Math.min(0.008 / len, u, 1 - u);
         const x = s.ax + (s.bx - s.ax) * t, y = s.ay + (s.by - s.ay) * t;
         const a = axis + sign * (NEEDLE_ANGLE + (rng() - 0.5) * 0.35 + 0.21 * Math.sin(phase));
-        const nl = (s.main ? 0.095 : 0.08) * (1 - 0.4 * t) * (0.8 + rng() * 0.4) * (1 - 0.24 * Math.cos(phase));
+        const nl = (s.main ? 0.069 : 0.063) * (1 - 0.4 * t) * (0.76 + rng() * 0.48) * (1 - 0.33 * Math.cos(phase));
         const lum = pass === 0 ? 0.56 + rng() * 0.18 : 0.78 + rng() * 0.24;
-        p.stalk(x, y, x + Math.cos(a) * nl, y + Math.sin(a) * nl, 0.006, 0.001, lum, NEEDLE_TINT[rng() < 0.7 ? 0 : 1]);
+        p.stalk(x, y, x + Math.cos(a) * nl, y + Math.sin(a) * nl, 0.0031, 0.0007, lum, NEEDLE_TINT[rng() < 0.7 ? 0 : 1]);
       }
     }
   };
@@ -693,6 +695,36 @@ function leafDetail(source) {
   return result;
 }
 
+// Fit two wings to the painted shoot. Each runs from the base to the
+// tip of the central rib and has a straight outer edge. Bound the slope
+// of both cuts by the nearest nonempty texel, including a mip gutter.
+function fitWings(data) {
+  const wings = [];
+  const span = CELL - 2 * SPRIG_INSET;
+  for (const sign of [-1, 1]) {
+    let width = 0, bottom = 1, top = 1;
+    for (let y = 0; y < span; y++) {
+      const row = (y + SPRIG_INSET) * CELL + CELL / 2;
+      for (let x = span / 2; x > 0; x--) {
+        const col = sign < 0 ? -x : x - 1;
+        if (!data[4 * (row + col) + 3]) continue;
+        const far = x + 8;
+        width = Math.max(width, far);
+        bottom = Math.min(bottom, Math.max(0, y - 8) / far);
+        top = Math.min(top, Math.max(0, span - y - 9) / far);
+        break;
+      }
+    }
+    width = Math.min(span / 2, width);
+    wings.push({ width: 2 * width / span, start: bottom * width / span, end: 1 - top * width / span });
+  }
+  return wings;
+}
+
+export function sprigWings(style) {
+  return sprigPicture(style).wings;
+}
+
 function sprigPicture(style) {
   let picture = sprigs.get(style);
   if (!picture) {
@@ -712,7 +744,7 @@ function sprigPicture(style) {
       if (data[i + 3] < 102) continue;
       sum[0] += toLinear(data[i]); sum[1] += toLinear(data[i + 1]); sum[2] += toLinear(data[i + 2]); n++;
     }
-    picture = { data, detail: leafDetail(relief), mean: [...sum.map((v) => v / Math.max(1, n)), n / (CELL * CELL)] };
+    picture = { data, wings: fitWings(data), detail: leafDetail(relief), mean: [...sum.map((v) => v / Math.max(1, n)), n / (CELL * CELL)] };
     sprigs.set(style, picture);
   }
   return picture;

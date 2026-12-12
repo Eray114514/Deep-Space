@@ -31,7 +31,7 @@ import * as THREE from 'three';
 import { makeRng } from '../rng.js';
 import {
   BARK_TILE_ALONG, BARK_TILE_AROUND, CELL_SHRUB, IMPOSTORS,
-  barkRect, cellRect, createTreeAtlas, crownTopRect, impostorRect, paintImpostors, paintSprig,
+  barkRect, cellRect, createTreeAtlas, crownTopRect, impostorRect, paintImpostors, paintSprig, sprigWings,
 } from './tree-atlas.js';
 import { BARKS, barkLayer } from './bark-catalog.js';
 import { disposeTreeImpostors } from './tree-impostor.js';
@@ -419,6 +419,7 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
   const { plant, cards } = grown;
   const kind = habit.leaves.card;
   const rect = cellRect(cell);
+  const wings = sprigWings(kind);
   const layer = barkLayer(habit.bark);
 
   // crown bounds from the cards
@@ -497,7 +498,7 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
   };
   const cardColor = (card, ci, along) => {
     // the sprig's base is deeper in than its tip
-    const k = along < 0.5 ? 0.84 : 1.02;
+    const k = 0.84 + 0.18 * along;
     const c = cardTone(card, ci);
     return [c[0] * k, c[1] * k, c[2] * k];
   };
@@ -526,7 +527,7 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
     }, seed);
     meshCards(b, cards, {
       rect, folded: lod.folded, grow: lod.grow * nearGrow, normals: habit.leaves.normals, color: cardColor,
-      upright: lod.upright || 0,
+      upright: lod.upright || 0, wings,
     }, keepSubset);
     return toGeometry(b);
   };
