@@ -1,6 +1,7 @@
 // The forward exchange. All dimensions below are local to the threshold.
 // Large structure is built from the rear flange through an open, tapered
 // service trench, then folded back inside to meet the closed pressure door.
+import { pierFrames, pierOutfit, recoveryDeck, heatExchange, pipeRack } from './pier.js';
 import { P } from './fabrication.js';
 import { serviceWall, leafMechanisms, galleryFitout } from './lock-equipment.js';
 
@@ -740,64 +741,6 @@ function transferDeck(f,s) {
   }
 }
 
-// Anchors seat in the gallery and lift tower. All moving-axis hardware
-// references the same two centres, including the collar and keeper offsets.
-function tie(f,s,t) {
-  // The barrel and bearing caps use a continuous turned finish. A service
-  // plate pattern is only appropriate on the sheet-metal housing.
-  const turned=paint=>[paint[0],paint[1],paint[2],.25];
-  const point=(u,h=0,d=0)=>[s*(131+262*u),t*(91+46*u+h),12-90*u+d];
-  const tube=(a,b,r,coat,h=0,d=0,n=24)=>f.beam(point(a,h,d),point(b,h,d),r,turned(coat),r,Math.max(20,n));
-  for (const end of [0,1]) {
-    const [x,y,z]=point(end);
-    const c=end ? 59 : 54;
-    f.hull([[end ? -192 : -58,x,y-t*19,c+34,78,16],[z-16,x,y-t*8,c+7,56,12],
-      [z+11,x,y,c-3,43,10],[z+17,x,y,c-13,35,8]],P.slate,P.blue);
-    const pin=(a,b,r,coat)=>f.beam([x,y,z+a],[x,y,z+b],r,turned(coat),r,48);
-    pin(16,18.5,31,P.seam);
-    pin(18.5,20,28,P.alloy);
-    pin(20,21,21,oxidised);
-    pin(21,21.6,14,P.steel);
-    pin(21.6,22,12,deck);
-    pin(22,22.4,10,P.slate);
-    pin(22.4,22.8,6,P.steel);
-    pin(22.8,23,4,oxidised);
-    for (let k=0;k<12;k++) {
-      const a=k*Math.PI/6, u=x+12*Math.cos(a), v=y+12*Math.sin(a);
-      f.beam([u,v,z+20],[u,v,z+20.28],1.91,turned(P.seam),1.91,12);
-      f.beam([u,v,z+20.28],[u,v,z+20.8],1.5,turned(P.steel),1.5,6);
-      f.beam([u,v,z+20.8],[u,v,z+20.86],.86,turned(P.basalt),.86,6);
-    }
-    // The lines terminate in offset manifolds, clear of the bearing seal.
-    const [boss,by,bz]=point(end ? .912 : .088,0,24);
-    f.box(boss,by,bz-19,12,23,38,P.steel,2);
-    f.box(boss,by,bz+1,10.6,20,2,oxidised,1.6);
-    f.box(boss,by,bz+2.1,7.8,14,.45,P.seam,.9);
-    for (let k=-3;k<=3;k++) {
-      f.box(boss,by+k*1.72,bz+2.44,6.8,.82,.59,k===3 ? bronze : P.slate,.15);
-    }
-  }
-  tube(.065,.934,17,P.alloy,0,0,36);
-  tube(.076,.455,26,oxidised,0,0,24);
-  tube(.464,.54,20,P.steel);
-  tube(.738,.93,24,P.slate,0,0,24);
-  for (const [u,w,d] of [[.095,.03,30],[.163,.015,28],[.345,.014,28],
-    [.425,.036,30],[.53,.014,23],[.742,.028,28],[.886,.026,28]]) {
-    tube(u,u+w,d,P.steel,0,0,24);
-    tube(u+w*.25,u+w*.56,d+.48,u===.425 ? bronze : P.alloy,0,0,24);
-  }
-  for (const h of [-4,0,4]) {
-    tube(.089,.91,2.1,h===0 ? bronze : P.steel,h,19,12);
-    for (const u of [.12,.43,.75,.88]) tube(u-.012,u+.012,3.54,P.alloy,h,19,12);
-  }
-  for (const u of [.12,.43,.75,.88]) {
-    const [x,y,z]=point(u,0,15);
-    f.box(x,y,z,3.6,15,14,P.steel,.65);
-    f.box(x,y,z+7.5,2.8,14,1.6,oxidised,.43);
-    for (const sign of both) f.box(x,y+sign*5,z+8.4,1.3,1.8,.4,P.alloy,.26);
-  }
-}
-
 // Two inset traffic galleries on the sloping roof. The lower plinths
 // disappear into the skin, while the visor projects over the glazing.
 function trafficGallery(f,s) {
@@ -837,41 +780,23 @@ function trafficGallery(f,s) {
 function terminalRibs(f) {
   for (const s of both) trafficGallery(f,s);
   for (const t of both) {
-    for (const s of both) tie(f,s,t);
+    for (const s of both) pierFrames(f,s,t);
     // Main lift house above and below the departure level.
     const tY=82*t;
     f.hull([[-207,0,164*t,644,95,21],[-111,0,102*t,381,67,16],
       [-27,0,tY,193,44,11],[9,0,67*t,140,21,6]],oxidised,P.steel);
-    f.hull([[-211,0,t*173,158,131,18],[-79,0,t*111,129,71,16],
-      [6,0,t*69,72,29,6],[16,0,t*67,62,18,4]],P.steel,P.slate);
+    // Keep the spine behind the eight removable shelves. On the old
+    // pitch the sloping roof emerged through their upper faces.
+    f.hull([[-211,0,t*164,158,111,18],[-79,0,t*104,129,55,14],
+      [6,0,t*67,72,21,6],[16,0,t*67,62,18,4]],P.steel,P.slate);
     f.box(0,65*t,18,57,11.2,11,P.seam,1.92);
     f.box(0,65*t,24,48,4.4,3.5,P.glass,.77);
     f.box(0,68.1*t,24,62,2.6,7,P.alloy,.76);
     for (let k=-4;k<=4;k++) f.box(k*5.19,65*t,25.9,.51,5,1.66,P.slate);
     for (let k=0;k<8;k++) {
       const w=71+10*k, z=-10-24*k, y=t*(87+16*k);
-      f.box(0,y,z,w,15,21,P.basalt,2.5);
+      f.box(0,y-t*2,z-2.5,w,19,26,P.basalt,2.5);
       f.box(0,y+6*t,z,w+8,6,23,oxidised,1.8);
-      // The forward lips of the stepped cooling stack are seen almost
-      // edge on from the approach. Seat two feed headers on each lip.
-      for (const s of both) {
-        const x=s*(w/2-5);
-        f.box(x,y+5*t,z+10,9,12,7,P.steel,1.3);
-        f.box(x,y+5*t,z+14,6,8,2,P.alloy,.74);
-        f.box(x,y+5*t,z+15.2,3.9,5,.95,deck,.52);
-        if (k<7) {
-          for (const j of both) {
-            const u=x+j*1.79;
-            f.beam([u,y+8*t,z+14],[u+s*5,y+18*t,z-10],2.87,j===1 ? bronze : P.steel,2.87,12);
-          }
-        }
-      }
-      f.box(0,y+5.9*t,z+11.7,w-26,3.27,1.1,deck,.46);
-      for (let j=-2;j<=2;j++) {
-        const span=(w-30)/5;
-        f.box(j*span,y+6*t,z+12.37,span-1,2.19,.66,P.slate,.25);
-        f.box(j*span,y+6*t,z+12.74,span-2.6,.79,.43,seal);
-      }
       f.box(0,y+10*t,z,w-9,3.21,17,k%3 ? P.steel : P.alloy,.74);
       f.box(0,y,z+10.6,w-12,7,.9,P.seam,.8);
       for (const side of both) {
@@ -984,6 +909,10 @@ function build(f,xl) {
     for (const s of both) {
       serviceWall(f,s);
       galleryFitout(f,s);
+      for (const t of both) pierOutfit(f,s,t);
+      recoveryDeck(f,s);
+      heatExchange(f,s);
+      for (const t of both) pipeRack(f,s,t);
     }
   }
   workLights(f,r);

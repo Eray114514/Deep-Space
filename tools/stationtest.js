@@ -259,12 +259,21 @@ for (const bay of [A01,B01]) {
     // line, never a plate sticking through it or the housing behind it.
     const ribs=frames[1].gates.find(obj=>obj.userData.bay===A01);
     for (const s of [-1,1]) for (const t of [-1,1]) {
-      for (const u of [.25,.38,.63,.825]) {
-        const x=s*(131+262*u), y=t*(91+46*u), z=12-90*u;
+      for (const u of [.25,.38,.63,.825]) for (const h of [-4,0,4]) {
+        const x=s*(131+262*u), y=t*(91+46*u+h), z=12-90*u;
         ray.ray.origin.set(x,A01.y+y,A01.z+1000);
         const [pipe]=ray.intersectObject(ribs,false);
         assert.ok(Math.abs(pipe.point.z-A01.z-z-20.1)<.15,'A01 line obscured at '+[x,y,z]);
       }
+    }
+    // Check the exposed faces of the removable heat exchangers. A
+    // continuous sloping wall behind them used to cut through the covers.
+    for (const t of [-1,1]) for (let k=0;k<8;k++) {
+      const y=t*(87+16*k), z=-10-24*k;
+      const normal=new THREE.Raycaster(v(0,A01.y+y+t*26,A01.z+z),v(0,-t,0),0,26);
+      const [cover]=normal.intersectObject(ribs,false);
+      assert.ok(cover && Math.abs(cover.distance-13.965)<.12,
+        'buried A01 cooling shelf at '+[y,z]);
     }
     // Verify the exact swept passage using the final posed door, including
     // inner runners at the sill and both service sides of the lock.
