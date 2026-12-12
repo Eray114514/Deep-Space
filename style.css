@@ -265,6 +265,11 @@ body:has(#fold-nav:not([hidden])) #ship-hud-context { opacity: 0; visibility: hi
   opacity: 0;
   transition: opacity .24s ease;
 }
+.station-orbit #ship-hud-stage:has(#flight-drive:is(.is-warning, .is-braking):not([hidden])) {
+  opacity: 1;
+}
+.station-orbit #ship-hud-stage > :not(#flight-drive) { visibility: hidden; }
+.station-orbit #flight-drive { top: 160px; }
 .station-orbit #hint { opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
   .station-orbit #ship-hud-stage { transition: none; }
@@ -663,13 +668,14 @@ body.surface-ads #crosshair::after { opacity: 1; }
 }
 #zoom-indicator b { color: var(--ship-cream); font-weight: 600; }
 #zoom-indicator.hidden { display: none; }
-#touch-flight-menu { display: none; }
+#touch-flight-menu, #touch-brake { display: none; }
 @media (pointer: coarse) {
-  body.ui-space:not(.hero-active, .travel-cinematic, .hide-hud, .route-choice-active, .starmap-open) #touch-flight-menu:not([hidden]) {
+  body.ui-space:not(.hero-active, .travel-cinematic, .hide-hud, .route-choice-active, .starmap-open) :is(#touch-flight-menu, #touch-brake):not([hidden]) {
     display: block; position: fixed; z-index: 14; right: 15px; top: 54px;
     width: 44px; height: 44px; color: var(--ship-cream); background: transparent;
     border: 0; font: 600 18px/1 var(--font-hud); text-shadow: var(--hud-halo);
   }
+  body.ui-space:not(.hero-active, .travel-cinematic, .hide-hud, .route-choice-active, .starmap-open) #touch-brake:not([hidden]) { top: 100px; font-size: 15px; }
 }
 .ui-skydive #interact-prompt {
   border: 0; background: none; box-shadow: none; color: var(--ship-cream);
@@ -1290,6 +1296,20 @@ body.walking #app, body.walking #app * { cursor: none !important; }
 
 /* The pilot reads the panel at arm's length. Keep the sightline open, and
    recall the power panel at full brightness while the pilot is routing power. */
+#flight-drive {
+  position: absolute; top: 549px; left: 50%; transform: translateX(-50%);
+  white-space: nowrap; font-size: 17px; font-weight: 600; letter-spacing: .05em;
+  font-variant-numeric: tabular-nums;
+}
+#flight-drive.is-braking { color: var(--ship-cream); }
+#flight-drive.is-warning { color: #ffb677; }
+#flight-track {
+  position: absolute; top: 481px; left: 781px; display: none;
+  fill: none; stroke: #97edcf; stroke-width: 1.8;
+  filter: drop-shadow(0 1px 2px #001c23);
+}
+#flight-track:not(.off-axis) path:last-child,
+#flight-track.off-axis path:first-child { display: none; }
 .flight-director-pip { display: none; }
 .on-flight-deck #ship-hud-svg > :not(.flight-director-pip),
 .on-flight-deck .ship-hud-label:not(#ship-hud-speed),

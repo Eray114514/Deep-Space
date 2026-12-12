@@ -81,6 +81,8 @@ export class ShipHUD {
     this.shield = 100;
     this.hull = 100;
     this.gun = 100;
+    this.drive = document.getElementById('flight-drive');
+    this.track = document.getElementById('flight-track');
     this.scale = 1;
     this.lastWidth = 0;
     this.lastHeight = 0;
@@ -590,7 +592,7 @@ export class ShipHUD {
     this.gun = clamp(Number(gun) || 0, 0, 150);
     const speedText = this.speed >= 1e6
       ? `${(this.speed / 1e6).toFixed(1)}M`
-      : this.speed >= 1000 ? `${(this.speed / 1000).toFixed(1)}k` : this.speed.toFixed(0);
+      : this.speed >= 10000 ? `${(this.speed / 1000).toFixed(1)}k` : this.speed.toFixed(0);
     if (this.speedValue.textContent !== speedText) this.speedValue.textContent = speedText;
     const fuelText = this.pulseInfinite
       ? '∞'
@@ -605,6 +607,38 @@ export class ShipHUD {
     this.stage?.classList.toggle('is-recharging', this.pulseRecharging && !this.pulseInfinite && this.pulseFuelValue < this.pulseFuelMax - .5);
     this.stage?.classList.toggle('is-warp-routing', this.warpRouting);
     document.getElementById('ship-hud-gun')?.classList.toggle('is-gun-low', this.gun < 25);
+  }
+
+  // The reticle is the nose. The green pip is the velocity direction in
+  // camera space, independent of attitude, free-look and optical zoom.
+  setFlightPath(active, v, camera, ctl, hazard) {
+    const speed = active ? v.length() : 0;
+    const visible = active && (speed > .1 || ctl.cruise);
+    this.drive.hidden = !visible;
+    this.track.style.display = speed > .5 ? 'block' : 'none';
+    if (!visible) return;
+    const stop = ctl.stopDistance;
+    const distance = stop < 1000 ? Math.round(stop) + ' m' : (stop / 1000).toFixed(1) + ' km';
+    const mode = ctl.braking ? '制动' : ctl.cruise
+      ? (ctl.charge < 1 ? '巡航准备 ' + Math.floor(100 * ctl.charge) + '%' : '高速巡航')
+      : ctl.boostLevel > .01 ? '加力' : ctl.throttleInput < -.01 ? '反推'
+      : ctl.throttleInput > .01 ? '推进' : Math.abs(ctl.strafeInput) > .01 ? '侧推'
+      : Math.abs(ctl.liftInput) > .01 ? '升降' : ctl.atmosphereFactor > .01 ? '滑翔' : '滑行';
+    const info = ctl.atmosphereFactor > .01 || speed < 3 ? ''
+      : '  ·  ' + (ctl.braking ? ctl.stopTime.toFixed(1) + ' s' : 'X 制动') + '  ' + distance;
+    const label = (hazard ? '航迹受阻  ·  ' : '') + mode + info;
+    if (this.drive.textContent !== label) this.drive.textContent = label;
+    this.drive.classList.toggle('is-braking', ctl.braking);
+    this.drive.classList.toggle('is-warning', hazard);
+    if (speed <= .5) return;
+    const radial = Math.hypot(v.x, v.y);
+    const focal = camera.projectionMatrix.elements[5] * this.viewHeight / (2 * this.scale);
+    const offset = v.z < 0 ? radial * focal / -v.z : Infinity;
+    const angle = radial < speed * .001 ? Math.PI / 2 : Math.atan2(-v.y, v.x);
+    const d = Math.min(308, offset);
+    this.track.classList.toggle('off-axis', offset > d);
+    this.track.style.transform = 'translate(' + (d * Math.cos(angle)) + 'px,' + (d * Math.sin(angle))
+      + 'px) rotate(' + (offset > d ? angle : 0) + 'rad)';
   }
 
   setCockpitView(active) {
@@ -731,6 +765,7 @@ export class ShipHUD {
     const offsetY = viewport ? viewport.offsetTop : 0;
     const safeX = Math.max(4, Math.min(18, width * .012));
     const safeY = Math.max(4, Math.min(14, height * .014));
+    this.viewHeight = height;
     this.scale = Math.max(.05, Math.min((width - safeX * 2) / 1600, (height - safeY * 2) / 1000));
     const x = offsetX + (width - 1600 * this.scale) / 2;
     const y = offsetY + (height - 1000 * this.scale) / 2;

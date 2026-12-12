@@ -89,7 +89,7 @@ try {
     spaceCtl.clearTransientInput();
     shipView.clearFreeLook({ resetAngles: true });
     const fwd = new T.Vector3(0, 0, -1).applyQuaternion(nav.quat).normalize();
-    nav.vel.copy(fwd).multiplyScalar(1200);
+    nav.vel.copy(fwd).multiplyScalar(180);
   });
   await waitFrames(3);
 
@@ -101,7 +101,7 @@ try {
     spaceCtl.clearTransientInput();
     shipView.clearFreeLook({ resetAngles: true });
     const fwd = new T.Vector3(0, 0, -1).applyQuaternion(nav.quat).normalize();
-    nav.vel.copy(fwd).multiplyScalar(1200);
+    nav.vel.copy(fwd).multiplyScalar(180);
   });
   await waitFrames(3);
   const chaseBefore = await readPose();
@@ -148,7 +148,7 @@ try {
   await page.keyboard.up('KeyW');
   const afterW = await readPose();
   const navDriftW = await quatAngle(navQuatBeforeW, afterW.navQuat);
-  check(afterW.speed > speedBeforeW + 400,
+  check(afterW.speed > speedBeforeW + 1 && afterW.speed < speedBeforeW + 24,
     `KeyW accelerates ship during chase free-look (${speedBeforeW.toFixed(0)} -> ${afterW.speed.toFixed(0)} m/s)`);
   check(navDriftW < 1e-3,
     `KeyW during free-look leaves nav.quat invariant (${(navDriftW * 180 / Math.PI).toFixed(4)}°)`);
@@ -213,7 +213,7 @@ try {
     spaceCtl.clearTransientInput();
     shipView.clearFreeLook({ resetAngles: true });
     const fwd = new T.Vector3(0, 0, -1).applyQuaternion(nav.quat).normalize();
-    nav.vel.copy(fwd).multiplyScalar(600);
+    nav.vel.copy(fwd).multiplyScalar(180);
   });
   await waitFrames(3);
 
@@ -230,7 +230,7 @@ try {
     `cockpit KeyZ free-look turns head (${(cockpitDuring.camToNavAngle * 180 / Math.PI).toFixed(1)}°)`);
   check(navDriftCockpit < 1e-3,
     `cockpit KeyZ free-look keeps nav.quat invariant (${(navDriftCockpit * 180 / Math.PI).toFixed(4)}°)`);
-  check(cockpitDuring.speed > cockpitBefore.speed + 250,
+  check(cockpitDuring.speed > cockpitBefore.speed + 1 && cockpitDuring.speed < cockpitBefore.speed + 24,
     `KeyW accelerates ship during cockpit free-look (${cockpitBefore.speed.toFixed(0)} -> ${cockpitDuring.speed.toFixed(0)} m/s)`);
 
   await page.keyboard.up('KeyZ');
@@ -256,6 +256,37 @@ try {
   await page.mouse.up({ button: 'right' });
   check(rmbDuring.view.freeLookActive && rmbDuring.camToNavAngle > 0.7 && navDriftRmb < 1e-3 && rmbDuring.speed < 1,
     `cockpit RMB free-look still works without boosting (camAngle=${(rmbDuring.camToNavAngle * 180 / Math.PI).toFixed(1)}°, speed=${rmbDuring.speed.toFixed(1)})`);
+
+  // Real controls. Forward thrust at cruise, then engine cutoff, a change
+  // of attitude and an independent vector stop. No pose writes in this run.
+  const shot = async name => {
+    if (process.env.SHOT_OUT) await page.screenshot({path: process.env.SHOT_OUT + '/' + name + '.png'});
+  };
+  await page.keyboard.press('g');
+  await page.waitForFunction(() => NMS._internals.spaceCtl.charge === 1 && NMS._internals.nav.vel.length() > 90);
+  await shot('cruise');
+  await page.keyboard.press('g');
+  await waitFrames(3);
+  const coast = await readPose();
+  await page.mouse.move(110, 340, {steps: 7});
+  await waitFrames(28);
+  const turned = await readPose();
+  check(Math.abs(turned.speed - coast.speed) < .001 && turned.velAngleToNav > .06,
+    'turning in vacuum preserves course and speed');
+  await shot('drift');
+  await page.keyboard.press('x');
+  await waitFrames(4);
+  const braking = await readPose();
+  check(braking.speed > 0 && braking.speed < coast.speed, 'X applies a finite counter-burn');
+  await shot('stop');
+  await page.waitForFunction(() => NMS._internals.nav.vel.length() === 0);
+  await page.keyboard.down('r');
+  await page.waitForFunction(() => NMS._internals.nav.vel.length() >= 2);
+  await page.keyboard.up('r');
+  const lift = await readPose();
+  check(Math.abs(lift.velAngleToNav - Math.PI / 2) < .01, 'R moves vertically in the ship frame');
+  await page.keyboard.press('x');
+  await page.waitForFunction(() => NMS._internals.nav.vel.length() === 0);
 
   // 9. Pause menu displays updated flight & free-look keybind legend.
   await page.keyboard.press('Escape');

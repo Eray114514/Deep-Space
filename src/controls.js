@@ -1,10 +1,11 @@
 // Input controllers. SpaceControls: free-look + keyboard/boost flight where
-// speed scales with altitude (mouse wheel controls view zoom). WalkControls:
+// inertial translation and rate-command attitude (mouse wheel controls view zoom). WalkControls:
 // first-person on a sphere — gravity points at the planet core and the
 // ground is the planet's own height function, not a mesh raycast.
 
 import * as THREE from 'three';
 import { clamp, lerp } from './noise.js';
+import { DRIVE, brakeStep, stoppingDistance, stoppingTime } from './flight-drive.js';
 import { movementIntent, stepDistance, PACE } from './locomotion.js';
 import {
   TERRAIN_FOLLOW_CONFIG, speedCeilingDrag,
@@ -40,20 +41,10 @@ export function pulseBurstDistance(speedScale, altitude = Infinity, hasBody = fa
   return distance;
 }
 
-// The RMB boost governor is also the HUD's full-scale mark. Keep this as one
-// pure contract so flight physics and the cockpit pointer cannot drift apart.
-// lowAltitudeCeiling is the unboosted terrain-follow ceiling (Infinity aloft).
-export function flightBoostSpeedLimit(speedScale, atmosphereFactor = 0, gravityPower = 1,
-  lowAltitudeCeiling = Infinity) {
-  const atmosphere = clamp(atmosphereFactor, 0, 1);
-  const governor = Math.max(0, speedScale)
-    * (8.4 + (1 - atmosphere) * 2.62)
-    * Math.max(0, gravityPower);
-  return Math.min(governor, lowAltitudeCeiling * TERRAIN_FOLLOW_CONFIG.capBoostFactor);
+export function flightBoostSpeedLimit(ceiling = Infinity) {
+  return Math.min(DRIVE.boostLimit, ceiling * TERRAIN_FOLLOW_CONFIG.capBoostFactor);
 }
 
-// Remove only roll around the current viewing direction. Forward/pitch remain
-// untouched, so planetary horizon assist never steals aiming from the player.
 export function stabilizeHorizon(quat, surfaceUp, amount = 1) {
   _f.set(0, 0, -1).applyQuaternion(quat).normalize();
   _u.set(0, 1, 0).applyQuaternion(quat).projectOnPlane(_f);
@@ -71,75 +62,37 @@ export function stabilizeHorizon(quat, surfaceUp, amount = 1) {
   return Math.abs(error);
 }
 
-// Keep an approach on the line the player is actually aiming along. The old
-// limiter removed only the inward component of velocity; at an oblique polar
-// entry that preserved all sideways momentum and bent a planet-bound path
-// into an apparent climb/fly-by. Scaling the whole vector preserves its
-// direction, while the heading convergence makes arcade flight follow the
-// crosshair whenever that crosshair ray genuinely intersects the planet.
-export function guidePlanetApproach(velocity, forward, radialOut,
-  centerDistance, targetRadius, maxInwardSpeed, dt = 0) {
-  _f.copy(forward).normalize();
-  _u.copy(radialOut).normalize();
-  const b = centerDistance * _u.dot(_f);
-  const discriminant = b * b - centerDistance * centerDistance + targetRadius * targetRadius;
-  const intersects = b < 0 && discriminant >= 0;
-
-  if (intersects && dt > 0 && velocity.lengthSq() > 1e-6) {
-    const forwardSpeed = velocity.dot(_f);
-    if (forwardSpeed > 0) {
-      _v.copy(velocity).addScaledVector(_f, -forwardSpeed);
-      const proximity = 1 - clamp((centerDistance / Math.max(targetRadius, 1) - 1) / 5, 0, 1);
-      const align = 1 - Math.exp(-dt * (1.4 + proximity * 7.2));
-      velocity.copy(_f).multiplyScalar(forwardSpeed).addScaledVector(_v, 1 - align);
-    }
-  }
-
-  const inwardSpeed = -velocity.dot(_u);
-  if (inwardSpeed > maxInwardSpeed && maxInwardSpeed > 0) {
-    velocity.multiplyScalar(maxInwardSpeed / inwardSpeed);
-  }
-  return intersects;
-}
-
-export function applyFlightThrusters(velocity, quat, throttle, strafe, speedScale, dt,
-  gravityPower = 1, navigationPower = 1) {
-  if (throttle) {
-    _f.set(0, 0, -1).applyQuaternion(quat);
-    velocity.addScaledVector(_f, throttle * speedScale * 3.0 * gravityPower * dt);
-  }
-  if (strafe) {
-    _r.set(1, 0, 0).applyQuaternion(quat);
-    velocity.addScaledVector(_r, strafe * speedScale * 4.2 * navigationPower * dt);
-  }
+// Keep transverse thrust available even at full speed. Normalising just
+// the candidate velocity allows a turn, but never trims an existing overspeed.
+const initialVelocity = new THREE.Vector3();
+const localDrive = new THREE.Vector3();
+export function applyFlightThrusters(velocity, quat, forward, right, up, dt,
+  gravity = 1, navigation = 1, limit = Infinity) {
+  const cap = Math.max(limit, velocity.length());
+  localDrive.set(right * DRIVE.lateral * navigation, up * DRIVE.lift * navigation,
+    -forward * gravity).applyQuaternion(quat);
+  velocity.addScaledVector(localDrive, dt);
+  if (velocity.lengthSq() > cap * cap) velocity.setLength(cap);
   return velocity;
 }
 
-// Tunable flight feel parameters for HALCYON VII (36 m corvette):
-// fine micro-aiming near center, weighted rotational momentum, distinct
-// vacuum side-slip vs atmospheric wing bite, and a crisp boost ignition punch.
 export const FLIGHT_FEEL_CONFIG = {
-  steerLinearBlend: 0.55,
-  pitchMaxRate: 1.24,
-  yawMaxRate: 0.96,
-  rollMaxRate: 1.28,
-  pitchDamp: 3.9,
-  yawDamp: 3.5,
-  rollDamp: 4.6,
-  atmoDampBonus: 0.22,
-  vacuumBankCoupling: 0.20,
-  atmoBankCoupling: 0.54,
-  vacuumDrag: 0.64,
-  vacuumBoostDrag: 0.22,
-  atmoDragExtra: 1.48,
-  atmoBoostDragExtra: 0.58,
-  vacuumSlipDamp: 0.45,
+  steerLinearBlend: .62,
+  pitchMaxRate: 1.04, yawMaxRate: .89, rollMaxRate: 1.16,
+  pitchAccel: 2.65, yawAccel: 2.2, rollAccel: 3.2,
+  atmoBankCoupling: .54,
   atmoAeroAlign: 2.8,
-  atmoTurnConservation: 0.84,
-  boostKickDuration: 0.42,
-  boostKickCooldown: 0.75,
-  boostKickAccelBonus: 0.24,
+  boostKickDuration: .42,
+  boostKickCooldown: .75,
 };
+
+// Rate servo with finite torque. Give the counter-burn slightly more
+// authority than spin-up so small corrections settle without hunting.
+function servo(rate, target, torque, dt) {
+  const arrest = rate * (target - rate) < 0;
+  const step = torque * (arrest ? 1.45 : 1) * dt;
+  return rate + clamp((target - rate) * (1 - Math.exp(-(arrest ? 10 : 7) * dt)), -step, step);
+}
 
 function steerResponseCurve(v) {
   const b = FLIGHT_FEEL_CONFIG.steerLinearBlend;
@@ -148,28 +101,19 @@ function steerResponseCurve(v) {
 
 // Fly-by-wire starship steering: mouse input requests a curved, weighted angular
 // rate (never snapping the quaternion directly), Q/E command deliberate roll, and
-// yaw couples softly in vacuum or bites into a coordinated bank in atmosphere.
-export function applyFlightSteering(quat, angularVelocity, steerX, steerY, dt,
+// automatic banking is confined to aerodynamic flight.
+export function applyFlightSteering(quat, rates, steerX, steerY, dt,
   rollInput = 0, atmosphereFactor = 0) {
-  const atmo = clamp(atmosphereFactor, 0, 1);
-  const dampScale = 1 + atmo * FLIGHT_FEEL_CONFIG.atmoDampBonus;
-  const pitchTarget = -steerResponseCurve(steerY) * FLIGHT_FEEL_CONFIG.pitchMaxRate;
-  const yawTarget = -steerResponseCurve(steerX) * FLIGHT_FEEL_CONFIG.yawMaxRate;
-  const rollTarget = rollInput * FLIGHT_FEEL_CONFIG.rollMaxRate;
-  angularVelocity.x += (pitchTarget - angularVelocity.x) * (1 - Math.exp(-FLIGHT_FEEL_CONFIG.pitchDamp * dampScale * dt));
-  angularVelocity.y += (yawTarget - angularVelocity.y) * (1 - Math.exp(-FLIGHT_FEEL_CONFIG.yawDamp * dampScale * dt));
-  angularVelocity.z += (rollTarget - angularVelocity.z) * (1 - Math.exp(-FLIGHT_FEEL_CONFIG.rollDamp * dampScale * dt));
-  // Vacuum uses subtle RCS roll coupling; atmosphere bites into coordinated bank.
-  const bankCoupling = lerp(FLIGHT_FEEL_CONFIG.vacuumBankCoupling, FLIGHT_FEEL_CONFIG.atmoBankCoupling, atmo);
-  const bankRate = angularVelocity.y * bankCoupling;
-  _q.setFromEuler(_e.set(
-    angularVelocity.x * dt,
-    angularVelocity.y * dt,
-    (angularVelocity.z + bankRate) * dt,
-    'XYZ',
-  ));
-  quat.multiply(_q).normalize();
-  return quat;
+  const c = FLIGHT_FEEL_CONFIG;
+  const air = clamp(atmosphereFactor, 0, 1);
+  const { x, y, z } = rates;
+  rates.x = servo(x, -steerResponseCurve(steerY) * c.pitchMaxRate, c.pitchAccel, dt);
+  rates.y = servo(y, -steerResponseCurve(steerX) * c.yawMaxRate, c.yawAccel, dt);
+  rates.z = servo(z, rollInput * c.rollMaxRate, c.rollAccel, dt);
+  const yaw = (y + rates.y) * dt * .5;
+  _q.setFromEuler(_e.set((x + rates.x) * dt * .5, yaw,
+    (z + rates.z) * dt * .5 + yaw * air * c.atmoBankCoupling, 'XYZ'));
+  return quat.multiply(_q).normalize();
 }
 
 export class SpaceControls {
@@ -181,7 +125,7 @@ export class SpaceControls {
     this.nav = nav;                  // { pos, quat, vel } — pos in universe coords
     this.onClick = onClick;
     this.enabled = true;
-    this.speedScale = 1000;          // set per-frame by main from altitude
+    this.speedScale = 1000;          // transit reach only, never manual thrust
     this.gravityPower = 1;
     this.navigationPower = 1;
     this.atmosphereFactor = 0;
@@ -197,6 +141,7 @@ export class SpaceControls {
     this.firing = false;
     this.firePressed = false;
     this.wheelImpulse = 0;
+    this.resetDrive();
     this.throttleInput = 0;
     this.strafeInput = 0;
     this.rollInput = 0;
@@ -343,7 +288,42 @@ export class SpaceControls {
     this.lookInput.pitch = clamp(this.lookInput.pitch + dy * 0.038, -1, 1);
   }
 
+  get stopDistance() { return stoppingDistance(this.nav.vel.length()); }
+  get stopTime() { return stoppingTime(this.nav.vel.length()); }
+
+  resetDrive() {
+    this.braking = false;
+    this.cruise = false;
+    this.charge = 0;
+    this.boostLevel = 0;
+    this.liftInput = 0;
+    this.blockedInputs = 0;
+  }
+
+  thrustMask() {
+    return (keys.KeyW ? 1 : 0) | (keys.KeyS ? 2 : 0) | (keys.KeyD ? 4 : 0)
+      | (keys.KeyA ? 8 : 0) | (keys.KeyR ? 16 : 0) | (keys.KeyC ? 32 : 0)
+      | (keys.ShiftLeft || keys.ShiftRight || (this.boosting && this.canMouseBoost()) ? 64 : 0);
+  }
+
+  // X takes priority even when pressed one frame before releasing Shift.
+  // A fresh input on any thrust axis immediately hands control back.
+  toggleBrake() {
+    this.braking = !this.braking && this.nav.vel.lengthSq() > 0;
+    this.blockedInputs = this.thrustMask();
+    this.cruise = false;
+    this.charge = 0;
+  }
+
+  toggleCruise() {
+    this.cruise = !this.cruise && this.atmosphereFactor === 0;
+    this.braking = false;
+    this.blockedInputs = this.thrustMask();
+    this.charge = 0;
+  }
+
   clearTransientInput() {
+    this.resetDrive();
     this.throttleInput = 0;
     this.strafeInput = 0;
     this.rollInput = 0;
@@ -353,6 +333,7 @@ export class SpaceControls {
     this.steerInput.y = 0;
     this.angularVelocity.set(0, 0, 0);
     this.boostKick = 0;
+    this._boostKickCooldown = 0;
     this._wasBoosting = false;
   }
 
@@ -412,19 +393,26 @@ export class SpaceControls {
     this.rollInput = rollKey;
     // Crisp IFCS stick self-centring always runs (including during free-look)
     // so releasing free-look never resumes a stale stick deflection.
-    const centre = Math.exp(-3.8 * dt);
-    if (steering) {
-      applyFlightSteering(nav.quat, this.angularVelocity,
-        this.steerInput.x, this.steerInput.y, dt, rollKey, this.atmosphereFactor);
-      this.steerInput.x *= centre;
-      this.steerInput.y *= centre;
-    } else {
-      this.steerInput.x *= centre;
-      this.steerInput.y *= centre;
-      this.angularVelocity.multiplyScalar(Math.exp(-dt * 5));
-    }
-    const boosting = this.enabled
-      && ((this.boosting && this.canMouseBoost()) || keys.ShiftLeft || keys.ShiftRight);
+    const centre = Math.exp(-4.3 * dt);
+    applyFlightSteering(nav.quat, this.angularVelocity,
+      steering ? this.steerInput.x : 0, steering ? this.steerInput.y : 0,
+      dt, rollKey, this.atmosphereFactor);
+    this.steerInput.x *= centre;
+    this.steerInput.y *= centre;
+
+    const air = clamp(this.atmosphereFactor, 0, 1);
+    const held = this.enabled ? this.thrustMask() : 0;
+    this.blockedInputs &= held;
+    const input = held & ~this.blockedInputs;
+    const pinch = this.enabled ? clamp(this.wheelImpulse / Math.max(dt * 240, 1), -1, 1) : 0;
+    this.wheelImpulse = 0;
+    if (input || pinch) this.braking = false;
+    if (input || pinch || air || !this.enabled) this.cruise = false;
+    this.charge = this.cruise ? Math.min(1, this.charge + dt / DRIVE.spoolTime) : 0;
+    const throttle = clamp((input & 1) - ((input >> 1) & 1) + pinch, -1, 1);
+    const right = ((input >> 2) & 1) - ((input >> 3) & 1);
+    const up = ((input >> 4) & 1) - ((input >> 5) & 1);
+    const boosting = (Boolean(input & 64) && throttle >= 0) || this.charge >= 1;
     this._boostKickCooldown = Math.max(0, this._boostKickCooldown - dt);
     if (boosting && !this._wasBoosting && this._boostKickCooldown <= 0) {
       this.boostKick = 1;
@@ -437,102 +425,52 @@ export class SpaceControls {
     if (this.boostKick < 1e-4) this.boostKick = 0;
     this._wasBoosting = boosting;
 
-    const atmo = clamp(this.atmosphereFactor, 0, 1);
-    const drag = boosting
-      ? (FLIGHT_FEEL_CONFIG.vacuumBoostDrag + atmo * FLIGHT_FEEL_CONFIG.atmoBoostDragExtra)
-      : (FLIGHT_FEEL_CONFIG.vacuumDrag + atmo * FLIGHT_FEEL_CONFIG.atmoDragExtra);
-    nav.vel.multiplyScalar(Math.exp(-dt * drag));
+    initialVelocity.copy(nav.vel);
+    const speed = nav.vel.length();
+    // Aerodynamic forces scale continuously from zero at the air boundary.
+    // Only the atmosphere bends a forward flight path toward the nose.
+    if (air && speed > 0) {
+      _f.set(0, 0, -1).applyQuaternion(nav.quat);
+      const axial = nav.vel.dot(_f);
+      if (axial > 0 && !this.braking) {
+        const bite = 1 - Math.exp(-dt * air * air * FLIGHT_FEEL_CONFIG.atmoAeroAlign);
+        nav.vel.lerp(_f.multiplyScalar(speed), bite);
+      }
+      nav.vel.multiplyScalar(Math.exp(-dt * air * air * .15));
+    }
+    const before = _v.copy(nav.vel);
+    let elapsed = dt;
+    const braking = this.braking;
+    if (this.braking) {
+      const v = nav.vel.length();
+      const next = brakeStep(v, dt);
+      elapsed = Math.min(dt, stoppingTime(v));
+      nav.vel.setLength(next);
+      this.braking = next > 0;
+      if (!air && v > 0) nav.pos.addScaledVector(before,
+        (stoppingDistance(v) - stoppingDistance(next)) / v);
+    } else {
+      const limit = this.cruise ? DRIVE.cruiseLimit : boosting ? DRIVE.boostLimit : DRIVE.normalLimit;
+      const forward = boosting ? DRIVE.boost : throttle * (throttle < 0 ? DRIVE.reverse : DRIVE.main);
+      applyFlightThrusters(nav.vel, nav.quat, forward, right, up, dt,
+        this.gravityPower, this.navigationPower, limit);
+    }
+    // Derive presentation from delivered thrust, excluding drag and the
+    // terrain cushion. Coasting at a governor should leave the jets cold.
+    localDrive.subVectors(nav.vel, before).applyQuaternion(_q.copy(nav.quat).invert())
+      .multiplyScalar(1 / Math.max(elapsed, 1e-6));
+    this.throttleInput = clamp(-localDrive.z / (localDrive.z > 0 ? DRIVE.reverse : DRIVE.main), -1, 1);
+    this.strafeInput = clamp(localDrive.x / DRIVE.lateral, -1, 1);
+    this.liftInput = clamp(localDrive.y / DRIVE.lift, -1, 1);
+    this.boostLevel = boosting ? clamp(-localDrive.z / DRIVE.boost, 0, 1) : 0;
 
-    // Vacuum vs atmosphere flight dynamics:
-    // - In atmosphere, aerodynamic lift redirects transverse slip onto the nose
-    //   heading while conserving most speed, so atmospheric turns carve cleanly.
-    // - In vacuum, coupled-IFCS gently damps side-slip when not actively strafing,
-    //   preserving controllable inertial drift through turns.
-    const velLenSq = nav.vel.lengthSq();
-    if (velLenSq > 1e-4) {
-      _f.set(0, 0, -1).applyQuaternion(nav.quat);
-      const vFwd = nav.vel.dot(_f);
-      _v.copy(nav.vel).addScaledVector(_f, -vFwd);
-      if (atmo > 0.02 && vFwd > 0) {
-        const speedBefore = Math.sqrt(velLenSq);
-        const aeroRate = atmo * FLIGHT_FEEL_CONFIG.atmoAeroAlign * (boosting ? 1.3 : 1);
-        const keepSlip = Math.exp(-dt * aeroRate);
-        const targetSpeed = lerp(
-          speedBefore,
-          vFwd,
-          (1 - FLIGHT_FEEL_CONFIG.atmoTurnConservation) * (1 - keepSlip),
-        );
-        nav.vel.copy(_f).multiplyScalar(vFwd).addScaledVector(_v, keepSlip);
-        const newLen = nav.vel.length();
-        if (newLen > 1e-4 && newLen < targetSpeed) {
-          nav.vel.multiplyScalar(targetSpeed / newLen);
-        }
-      } else if (!this.enabled || (!(keys.KeyD || keys.KeyA))) {
-        const slipKeep = Math.exp(-dt * FLIGHT_FEEL_CONFIG.vacuumSlipDamp);
-        nav.vel.copy(_f).multiplyScalar(vFwd).addScaledVector(_v, slipKeep);
-      }
+    const ceiling = this.speedCeiling * (boosting ? TERRAIN_FOLLOW_CONFIG.capBoostFactor : 1);
+    if (nav.vel.lengthSq() > ceiling * ceiling) {
+      nav.vel.setLength(speedCeilingDrag(Math.min(nav.vel.length(), Math.max(speed, ceiling)), ceiling, dt));
     }
-    // Near the ground the air thickens (see flight-terrain-follow.js): thrust
-    // runs into the low-altitude ceiling like the boost governor, and speed
-    // carried in from above it is dragged off gradually, never braked.
-    const ceiling = Number.isFinite(this.speedCeiling)
-      ? this.speedCeiling * (boosting ? TERRAIN_FOLLOW_CONFIG.capBoostFactor : 1)
-      : Infinity;
-    const speedBeforeThrust = nav.vel.length();
-    if (this.enabled && this.wheelImpulse !== 0) {
-      _f.set(0, 0, -1).applyQuaternion(nav.quat);
-      const wheelGain = 0.012 * (1 - this.atmosphereFactor * 0.55);
-      nav.vel.addScaledVector(_f, this.wheelImpulse * wheelGain * this.speedScale * this.gravityPower);
-      this.wheelImpulse = 0;
-      // Loosen the atmospheric cruise cap a touch: the old 18→5 drop (−72%)
-      // felt like hitting a wall. 18→8 keeps space top speed intact while
-      // letting dense-air flight breathe.
-      const maxV = this.speedScale * (18 - this.atmosphereFactor * 10) * this.gravityPower;
-      if (nav.vel.length() > maxV) nav.vel.setLength(maxV);
-    } else {
-      this.wheelImpulse = 0;
+    if (!braking || air) {
+      nav.pos.addScaledVector(initialVelocity, elapsed * .5).addScaledVector(nav.vel, elapsed * .5);
     }
-    // Keyboard thrusters complement mouse steering. A/D used to share the
-    // same weak acceleration as W/S, so lateral motion was almost invisible
-    // against a planet or at orbital speed. Give the lateral jets their own
-    // stronger authority and expose the axes to the ship presentation.
-    if (this.enabled) {
-      const f = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
-      const r = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
-      this.throttleInput = f;
-      this.strafeInput = r;
-      applyFlightThrusters(nav.vel, nav.quat, f, r, this.speedScale, dt,
-        this.gravityPower, this.navigationPower);
-      if (boosting) {
-        _f.set(0, 0, -1).applyQuaternion(nav.quat);
-        const kickScale = 1 + this.boostKick * FLIGHT_FEEL_CONFIG.boostKickAccelBonus;
-        const boostAcceleration = this.speedScale * (10.0 + (1 - this.atmosphereFactor) * 7.1)
-          * this.gravityPower * kickScale;
-        nav.vel.addScaledVector(_f, boostAcceleration * dt);
-        // Raise the atmospheric floor (6.96 → 8.4) and trim the space bonus
-        // (4.06 → 2.62) so vacuum top speed is unchanged at 11.02.
-        const boostLimit = flightBoostSpeedLimit(
-          this.speedScale,
-          this.atmosphereFactor,
-          this.gravityPower,
-        );
-        if (nav.vel.length() > boostLimit) nav.vel.setLength(boostLimit);
-      }
-    } else {
-      this.throttleInput = 0;
-      this.strafeInput = 0;
-    }
-    if (Number.isFinite(ceiling)) {
-      const speed = nav.vel.length();
-      if (speed > ceiling) {
-        // Already over it: thrust adds nothing and the excess bleeds off.
-        const limited = speedBeforeThrust <= ceiling
-          ? ceiling
-          : speedCeilingDrag(Math.min(speed, speedBeforeThrust), ceiling, dt);
-        nav.vel.multiplyScalar(limited / speed);
-      }
-    }
-    nav.pos.addScaledVector(nav.vel, dt);
   }
 
   dispose() {

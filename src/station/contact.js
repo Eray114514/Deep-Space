@@ -2,6 +2,7 @@
 // Groups of neighbouring panels share a box. Only build the narrow-phase
 // index when a craft first comes close to a given assembly.
 import * as THREE from 'three';
+import { stoppingDistance } from '../flight-drive.js';
 import { HALCYON, CHASE_MOUNT_Y, CHASE_MOUNT_Z } from '../halcyon/ship/ships/halcyon.js';
 
 const chunks = new WeakMap();
@@ -132,11 +133,14 @@ const endpoint = new THREE.Vector3();
 // The bounding sphere only rejects distant queries. Sweep the entire
 // forward corridor against both meshes and the physical district catalogue,
 // independently of the visible LODs, even for jumps spanning the whole port.
-export function portPulseRange(port,nav,direction,distance,cockpit,planning=true) {
+export function portPulseRange(port,nav,direction,distance,cockpit,mode = 'plan') {
+  const planning = mode === 'plan';
+  const hullOnly = mode === 'forecast';
   if (!port || distance<=0) return distance;
   // Include runout in the query, even if a wall is just past the requested
   // endpoint. The actual displacement must never exceed the paid distance.
-  const reserve=planning ? 115+Math.min(450,Math.max(0,nav.vel.dot(direction))*.38) : 12;
+  const closing = Math.max(0, nav.vel.dot(direction));
+  const reserve = planning ? 115 + closing + stoppingDistance(closing) : 12;
   const probe=distance+reserve;
   relative.subVectors(port.posUniv,nav.pos);
   const along=relative.dot(direction);
@@ -154,7 +158,7 @@ export function portPulseRange(port,nav,direction,distance,cockpit,planning=true
     const angle=rate && !scale ? port.seconds*rate : null;
     const step=planning ? 0 : rate*port.elapsed;
     sweepAssembly(obj,mount,cockpit ? 25 : 30,angle,step,fold,scale);
-    if (!cockpit) sweepAssembly(obj,camera,5,angle,step,fold,scale);
+    if (!cockpit && !hullOnly) sweepAssembly(obj,camera,5,angle,step,fold,scale);
   };
   for (const layer of [port.structure,port.services]) {
     for (const obj of layer.root.children) {

@@ -202,7 +202,10 @@ export class UI {
     section.setAttribute('aria-label', '飞行键位');
     section.style.cssText = 'margin-top:14px;padding:12px 2px 0;border-top:1px solid var(--menu-line);';
     const items = [
-      ['W/S · A/D', '推进 / 侧推'],
+      ['W/S · A/D', '主推 / 反推 · 侧推'],
+      ['R / C', '上升 / 下降'],
+      ['X', '制动至停 / 取消'],
+      ['G', '高速巡航 / 滑行'],
       ['Q / E', '滚转'],
       ['RMB / SHIFT', '加力助推'],
       ['SPACE', '脉冲冲刺'],
