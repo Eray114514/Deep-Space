@@ -70,6 +70,7 @@ const basis = new THREE.Matrix4();
 const local = new THREE.Matrix4();
 const downArm = new V(), across = new V(), back = new V();
 const elbow = new V(), wrist = new V(), target = new V(), pole = new V(), goal = new V();
+const upper = new V(), forearm = new V();
 const seatRotation = new THREE.Quaternion();
 const grip = new THREE.Quaternion();
 const euler = new THREE.Euler();
@@ -130,6 +131,13 @@ export class ExplorerArms {
       this.root.updateMatrixWorld(true);
       local.copy(this.root.matrixWorld).invert();
     }
+    const walking = wMove * (1 - wAir) * (1 - wSlide);
+    const run = walking * wSprint * (1 - wSeat);
+    // Phase zero is left foot contact. The opposite arm drives forward
+    // with the rising knee, then starts coming back before touchdown.
+    const cycle = (phase + .12) * 2 * Math.PI;
+    // Ease through a strafe instead of flipping the arms when backing up.
+    const direction = 2 * smoothstep(body.vel.dot(fwd), -2.4, 2.4) - 1;
     for (let i = 0; i < 2; i++) {
       const sign = i ? 1 : -1;
       const hand = this.gloves[i], shoulder = shoulders[i];
@@ -137,11 +145,10 @@ export class ExplorerArms {
       const press = i === (left ? 0 : 1) && !held ? extend : 0;
       hand.visible = body.arms.visible && (!held || release > 0);
       hand.castShadow = body.mesh.castShadow;
-      const walking = wMove * (1 - wAir) * (1 - wSlide);
       const swing = sign * Math.cos(phase * 2 * Math.PI) * walking;
-      const reach = .095 + swing * (.18 + .11 * wSprint) + .13 * wSprint
+      const reach = .095 + swing * .18
         + .08 * wCrouch + .14 * wSlide + wAir * (.14 - .12 * sign);
-      const drop = .53 - .17 * wSprint - .08 * wCrouch - .13 * wSlide - .26 * wAir
+      const drop = .53 - .08 * wCrouch - .13 * wSlide - .26 * wAir
         - .08 * swing * swing - .036 * swing + .004 * Math.sin(time * 1.8);
       const spread = .081 + .04 * wCrouch + .165 * wAir + .083 * wSlide;
       target.copy(shoulder).addScaledVector(right, sign * spread).addScaledVector(fwd, reach);
@@ -149,6 +156,22 @@ export class ExplorerArms {
       pole.copy(fwd).negate().addScaledVector(right, sign * .49).addScaledVector(up, -.42);
       let curl = .34 + .41 * wSprint;
       const socket = this.current?.wrists[i];
+      if (run > 0 && !socket && !dive) {
+        const drive = sign * direction * Math.cos(cycle);
+        const shoulderAngle = -.32 + .73 * drive;
+        const elbowBend = 1.59 + .26 * drive + .11 * sign * direction * Math.sin(cycle);
+        const lowerAngle = shoulderAngle + elbowBend;
+        // Keep the elbows beside the vest and let the fists track inward
+        // on the upswing. Feed the two segment directions to the same IK
+        // as walking so reaching and transitions retain their full range.
+        upper.copy(fwd).multiplyScalar(Math.sin(shoulderAngle))
+          .addScaledVector(up, -Math.cos(shoulderAngle)).addScaledVector(right, sign * .18).normalize();
+        forearm.copy(fwd).multiplyScalar(Math.sin(lowerAngle))
+          .addScaledVector(up, -Math.cos(lowerAngle)).addScaledVector(right, -sign * (.21 + .21 * drive)).normalize();
+        goal.copy(shoulder).addScaledVector(upper, .30).addScaledVector(forearm, .278);
+        target.lerp(goal, run);
+        pole.lerp(goal.subVectors(upper, forearm).normalize(), run);
+      }
       if (socket) {
         goal.set(0, 0, .023).applyMatrix4(socket.matrixWorld).applyMatrix4(local);
         target.copy(goal).add(origin);

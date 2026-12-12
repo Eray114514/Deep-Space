@@ -5126,6 +5126,11 @@ export class FirstPersonBody {
     const neckBack = Ht(FP_GEOM.neckLevel, FP_GEOM.neckDown, lookDownK) + 0.02 * crouchK * (1 - lookDownK);
     m.N.copy(eyeLocal).addScaledVector(fwd, -neckBack);
     m.N.y -= FP_GEOM.neckDrop + 0.01 * lookDownK;
+    // Load the stance leg at mid-support, then rise into flight. Keep
+    // this motion in the skeleton so it doesn't shake the camera.
+    const run = this.wSprint * moveK * (1 - this.wAir) * (1 - crouchK);
+    m.N.addScaledVector(H, .064 * run);
+    m.N.y -= run * (.012 + .024 * Math.cos(2 * Vt * (this.phase - duty * .5)));
 
     const idleSway = Math.sin(this.time * 0.23) * (1 - moveK) * (1 - 0.6 * crouchK);
     let hipSide = Math.sin(this.time * 0.63) * 0.006 * (1 - moveK) + 0.012 * idleSway;
@@ -5144,7 +5149,7 @@ export class FirstPersonBody {
 
     m.P.copy(u)
       .addScaledVector(pr, hipSide + this._shift)
-      .addScaledVector(H, Math.min(speed, 7) * 0.006 * moveK * (this.back ? -0.4 : 1));
+      .addScaledVector(H, Math.min(speed, 7) * 0.006 * moveK * (this.back ? -0.4 : 1) - .025 * run);
     const spineLen = h2 + f2 - 0.014;
     const dxNP = m.N.x - m.P.x;
     const dzNP = m.N.z - m.P.z;
