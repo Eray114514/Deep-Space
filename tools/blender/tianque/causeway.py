@@ -191,6 +191,9 @@ def dorsal(f,k,lod):
                 (b-24,-z,y,w,h,5),(b,-z,y-h*.28,w*.84,h*.44,2)],c,0,
                ['slate','alloy','steel','steel',c,'alloy','slate','steel'])
     l,r=[(-401,-143),(63,403),(-208,32)][k]
+    lines=[(-18,17,'steel'),(6,14,'copper'),(30,23,'alloy')]
+    saddles=[u for u in (-444,-366,-252,-196,-89,28,144,204,306,414)
+             if not l-20<u<r+21 and not (k==1 and -350<u<-99)]
     if lod=='B':
         # Two continuous cable ducts, one closed and one in an open tray.
         rail(-500,500,-1,0,145,8,'slate',2)
@@ -198,14 +201,19 @@ def dorsal(f,k,lod):
         rail(-499,499,9,-51,32,21,'alloy',4)
         rail(-499,499,11,63,12,22,'steel',3)
         cover(l,r,19,10,89,35,['pearl','slate','alloy'][k])
+        if k==1: cover(-332,-120,23,10,87,42,'ivory')
         return
     if lod=='M':
-        for z,d,tone in [(-18,17,'steel'),(6,14,'copper'),(30,23,'alloy')]:
-            f.rod((-500,4+d*.49,z),(500,4+d*.49,z),d,tone,n=10)
-        for i in range(-459,500,92):
-            if l-15<i<r+15: continue
-            rail(i-7,i+7,28,11,96,7,'alloy',2)
-            for z in (-34,54): rail(i-6,i+6,15,z,7,27,'steel',2)
+        for z,d,tone in lines:
+            f.rod((-500,4+d*.49,z),(500,4+d*.49,z),d,tone,n=24)
+        for i in saddles:
+            # Cast bridge with flared shoes, rolled shoulders and a shallow
+            # channel. End the transverse brace before the walking path.
+            f.fair([(i-9,-10,28,96,3,1),(i-5,-10,30,96,6,2),
+                    (i+5,-10,30,96,6,2),(i+9,-10,28,96,3,1)],'alloy',0)
+            for z in (-34,54):
+                f.fair([(4,i,-z,24,10,2),(16,i,-z,17,7,1.5),
+                        (31,i,-z,13,9,2)],'steel',1)
         rail(l+28,r-34,37,8,56,4,'blue',1)
         rail(l+30,r-39,39,-22,5,5,'ivory',1)
         rail(l+30,r-39,39,39,5,5,'alloy',1)
@@ -213,9 +221,16 @@ def dorsal(f,k,lod):
         for u in (l+21,r-29):
             rail(u-4,u+4,37,10,83,7,'pearl',2)
             for z in (-34,54): rail(u-5,u+5,20,z,9,38,'slate',2)
-        if k==1: cover(-332,-120,23,10,87,42,'ivory')
-        if k==2:
-            for z in (0,25): f.rod((56,13,z),(323,13,z),26,'steel',n=10)
+        if k==1:
+            rail(-305,-159,44,12,23,2,'slate')
+            rail(-297,-208,45,12,9,2,'red')
+        # Separate compression collars on each pipe. The flanges follow
+        # the line centrelines instead of overlapping the adjacent pipe.
+        for z,d,_ in lines:
+            for u in (-483,483):
+                y=4+d*.49
+                f.rod((u-6,y,z),(u+6,y,z),d+3,'steel',n=24)
+                f.rod((u-2,y,z),(u+2,y,z),d+4,'alloy',n=24)
         return
     # Recessed heat exchanger with interlocking flanges, separate from the
     # exposed line. Leave one side free as a walking path along the tray.
@@ -226,13 +241,16 @@ def dorsal(f,k,lod):
         rail(u-6,u+6,20,-52,32,4,'slate',1)
         rail(u-23,u+23,22,63,8,2,'blue')
         rail(u-21,u+14,23,63,3,1.4,'gold' if k else 'ice')
-    for z in (-18,6,30):
-        for u in (-485,483):
-            f.rod((u-5,13,z),(u+5,13,z),27,'steel',n=12)
-            f.rod((u-1,13,z),(u+1,13,z),28,'alloy',n=12)
+    for i in saddles:
+        rail(i-3,i+3,33,10,66,1.5,'blue',.4)
+        for z in (-31,51):
+            f.vessel(i,z,[(32,3.8),(34,3.8),(35,3.1)],'slate',12)
+            f.vessel(i,z,[(34.9,2.4),(36.3,2.4)],'pearl',6)
+        if i in (-366,28,204):
+            rail(i-1,i+1,34,10,23,1.2,'red')
     if k==2:
-        for u in (61,104,245,315):
-            rail(u-2,u+2,27,12,59,4,'pearl')
+        for u in (61,104,245,275):
+            f.rod((u-2,15.27,30),(u+2,15.27,30),24.5,'pearl',n=24)
 
 def arteries(mounts):
     # Stations run along both sides of each tapered radial double girder.
