@@ -146,6 +146,7 @@ export class WoodlandFloor {
       mesh.frustumCulled = false;
       mesh.receiveShadow = true;
       mesh.count = 0;
+      mesh.visible = false;
       mesh.setColorAt(0, rocks.tint.get(asset));
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);

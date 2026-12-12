@@ -83,11 +83,26 @@ async function run() {
   const attr = new T.BufferAttribute(new Uint8Array(64).subarray(3, 32), 1);
   const usage = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC;
   const buffer = world.gpuBuffer(attr, usage);
-  const ranges = [];
+  const { publishScanBatch } = await import('/src/vegetation/scan-batch.js');
+  const batch = new T.InstancedMesh(geometry, new T.MeshBasicMaterial(), 1000);
+  batch.setColorAt(0,new T.Color());
+  const live = [], ranges = [];
   device.queue.writeBuffer = (dest, offset, data, start, size) => {
     if (dest === buffer) ranges.push([offset, size ?? data.byteLength]);
+    if (data === batch.instanceMatrix.array.buffer || data === batch.instanceColor.array.buffer) live.push(size);
     return write(dest, offset, data, start, size);
   };
+  for (const n of [3, 5, 9]) {
+    batch.count = n;
+    publishScanBatch(batch, 'understory');
+    if (n === 5) continue;
+    world.gpuBuffer(batch.instanceMatrix, usage);
+    world.gpuBuffer(batch.instanceColor, usage);
+  }
+  // An unrelated writer invalidates the live-prefix guarantee.
+  batch.instanceMatrix.needsUpdate = true;
+  world.gpuBuffer(batch.instanceMatrix, usage);
+  if (live.join() !== '192,36,576,108,64000') throw Error('Wrong instance uploads: '+live);
   attr.array.fill(33, 5, 11);
   attr.array[28] = 77;
   attr.addUpdateRange(28, 1);
