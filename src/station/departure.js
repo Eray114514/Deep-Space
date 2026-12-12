@@ -259,7 +259,9 @@ export class Departure {
     if (this.view.rampTarget>.5) this.view.toggleRamp();
     this.orbitPitch=this.view.parkedOrbitPitch;
     this.orbitYaw=this.view.parkedOrbitYaw;
-    this.view.resetZoom();
+    // W runs after the body frame has advanced. The parked camera no
+    // longer follows it once state changes, even on this very first frame.
+    this.moveHull(1);
     return true;
   }
 

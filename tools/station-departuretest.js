@@ -142,7 +142,22 @@ try {
       };
     });
   }
-  await page.keyboard.press('Space');
+  // Track the parked camera through the frame where W changes state.
+  await page.evaluate(()=>{
+    const {nav,departure}=NMS._internals;
+    const origin=departure.port.localPoint(nav.pos,nav.pos.clone());
+    const p=origin.clone();
+    window.launchDelta=0;
+    function frame() {
+      departure.port.localPoint(nav.pos,p);
+      window.launchDelta=Math.max(window.launchDelta,p.distanceTo(origin));
+      if (departure.elapsed<.2) requestAnimationFrame(frame);
+    }
+    frame();
+  });
+  await page.keyboard.down('w');
+  await wait(()=>NMS.state==='takeoff');
+  await page.keyboard.up('w');
   if (process.env.FILM) {
     await wait(()=>NMS.state==='takeoff');
     let illuminated=false;
@@ -171,6 +186,7 @@ try {
       await page.waitForFunction(t=>NMS._internals.departure?.elapsed>t,t,{timeout:30000});
       const s=await state();
       assert.equal(s.scene,'takeoff');
+      assert.ok(await page.evaluate(()=>window.launchDelta<.25),'launch camera must stay in berth frame');
       assert.equal(s.pad,-94);
       if (s.door<1) assert.equal(s.pad,-94);
       if (s.ramp>.01) assert.ok(s.engine<.01);
