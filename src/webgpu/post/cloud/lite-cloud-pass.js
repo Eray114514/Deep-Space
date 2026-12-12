@@ -6,6 +6,7 @@ import { ringShadowUniforms, bindRingShadow } from '../../../rings.js';
 import { sampleWeatherAtlas } from '../../../cloud/weather-atlas.js';
 import { liteCloudNoiseTexture, liteCloudDetailNoiseTexture } from '../../../cloud/lite-cloud-noise.js';
 import { WgslPass } from '../wgsl-pass.js';
+import { OcclusionDepth } from '../../world/occlusion-depth.js';
 import {
   cloudShadowWGSL,
   cloudShadowUniformLayout,
@@ -206,6 +207,8 @@ export class LiteCloudPassWebGPU {
       uInvProjection: cloudInverseProjection,
       uSceneJitterUv: sceneJitterUv,
       tSceneDepth: air.tSceneDepth || { value: null },
+      tOcclusionDepth: { value: null },
+      uOcclusionDepth: { value: 0 },
       uFrame: { value: 0 },
       uExtinction: extinction,
       uScatterGain: { value: 3.6 },
@@ -671,6 +674,25 @@ export class LiteCloudPassWebGPU {
 
     const sceneDepth = this.atmospherePass?.sceneDepthTexture || readBuffer.depthTexture || null;
     u.tSceneDepth.value = sceneDepth;
+    // The nearest point on the cloud shell is a lower bound in every
+    // direction. Convert that distance to a conservative reversed Z using
+    // the most oblique corner ray, including off-axis projections.
+    u.uOcclusionDepth.value = 0;
+    u.tOcclusionDepth.value = null;
+    const gap = u.uShellBase.value - u.uCameraLocal.value.length();
+    if (gap > 1 && !this.useLogDepth && this.camera.reversedDepth && this.camera.isPerspectiveCamera && sceneDepth) {
+      const depth = this.renderer.backend.get(sceneDepth)?.texture;
+      const m = u.uInvProjection.value.elements;
+      const z = gap * 0.98 / Math.hypot(1, Math.abs(m[0]) + Math.abs(m[8]), Math.abs(m[5]) + Math.abs(m[9]));
+      const limit = -(z * m[15] + m[14]) / (z * m[11] + m[10]);
+      if (depth && limit > 0 && limit < 1) {
+        this.occlusion ??= new OcclusionDepth(device, 'cloud', 1);
+        if (this.occlusion.build(encoder, depth)) {
+          u.tOcclusionDepth.value = this.occlusion.texture;
+          u.uOcclusionDepth.value = limit;
+        }
+      }
+    }
     this.marchPass.render(this.target, { encoder });
 
     const c = this.compositeUniforms;
@@ -746,6 +768,8 @@ export class LiteCloudPassWebGPU {
   }
 
   releaseTargets() {
+    this.occlusion?.dispose();
+    this.marchUniforms.tOcclusionDepth.value = null;
     this.target.dispose();
     this.shadowTarget.dispose();
     for (const target of this.history) target.dispose();

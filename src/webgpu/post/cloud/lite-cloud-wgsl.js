@@ -163,6 +163,7 @@ export const cloudMarchUniformLayout = [
   ['uSubpixel', 'vec2f'],
   ['uMarchTexel', 'vec2f'],
   ['uSceneJitterUv', 'vec2f'],
+  ['uOcclusionDepth', 'f32'],
 ];
 
 export const cloudMarchTextures = {
@@ -174,6 +175,7 @@ export const cloudMarchTextures = {
   9: { uniform: 'uSurfaceTex', kind: '2d' },
   10: { uniform: 'tShadow', kind: '2d', sampler: true },
   12: { uniform: 'uDetailNoise', kind: '3d', sampler: true },
+  14: { uniform: 'tOcclusionDepth', kind: '2d' },
 };
 
 export function makeCloudMarchWGSL({ steps = 96 } = {}) {
@@ -196,6 +198,7 @@ ${wgslStructFromLayout('CloudMarchUniforms', cloudMarchUniformLayout)}
 @group(0) @binding(11) var sShadow: sampler;
 @group(0) @binding(12) var uDetailNoise: texture_3d<f32>;
 @group(0) @binding(13) var sDetailNoise: sampler;
+@group(0) @binding(14) var tOcclusionDepth: texture_2d<f32>;
 
 ${fullscreenVsWGSL}
 ${depthHelpersWGSL}
@@ -212,13 +215,23 @@ struct MarchOut {
 
 fn hgPhase(mu: f32, g: f32) -> f32 {
   let g2 = g * g;
-  return (1.0 - g2) / (4.0 * PI * pow(1.0 + g2 - 2.0 * g * mu, 1.5));
+  let r = inverseSqrt(1.0 + g2 - 2.0 * g * mu);
+  return ((1.0 - g2) / (4.0 * PI)) * r * r * r;
 }
 
 fn cloudPhase(mu: f32, spread: f32) -> f32 {
   let broad = mix(hgPhase(mu, -0.26 * spread), hgPhase(mu, 0.74 * spread), 0.58);
   let aureole = hgPhase(mu, 0.93 * spread);
   return mix(broad, aureole, 0.06);
+}
+
+// Scattering direction is fixed for the entire ray. Leave only the
+// optical-depth-dependent part of the five octaves inside the march.
+struct PhaseSeries { first: vec4f, tail: f32 }
+fn phaseSeries(mu: f32) -> PhaseSeries {
+  return PhaseSeries(vec4f(cloudPhase(mu, 1.0), cloudPhase(mu, 0.5) * 0.58,
+    cloudPhase(mu, 0.25) * 0.3364, cloudPhase(mu, 0.125) * 0.195112),
+    cloudPhase(mu, 0.0625) * 0.11316496);
 }
 
 fn sunAt(p: vec3f, sunDirection: vec3f) -> vec3f {
@@ -233,6 +246,22 @@ fn sunAt(p: vec3f, sunDirection: vec3f) -> vec3f {
 
 const CLOUD_DIFFUSE_GAIN: f32 = ${shaderFloat(CLOUD_DIFFUSE_GAIN)};
 const CLOUD_AMBIENT_GAIN: f32 = ${shaderFloat(CLOUD_AMBIENT_GAIN)};
+
+fn behindSurface(uv: vec2f) -> bool {
+  // Include the resolve's 3x3 neighbourhood, reconstruction, subpixel
+  // sequence and the grazing filter. A single uncovered texel keeps the ray.
+  let dims = vec2f(textureDimensions(tSceneDepth));
+  let radius = 5.0 * U.uMarchTexel * dims + 2.0;
+  let p = (uv + U.uSceneJitterUv) * dims;
+  let lo = max(vec2i(0), vec2i(floor((p - radius) / 8.0)));
+  let hi = min(vec2i(textureDimensions(tOcclusionDepth)) - 1, vec2i(floor((p + radius) / 8.0)));
+  for (var y = lo.y; y <= hi.y; y++) {
+    for (var x = lo.x; x <= hi.x; x++) {
+      if (textureLoad(tOcclusionDepth, vec2i(x, y), 0).x <= U.uOcclusionDepth) { return false; }
+    }
+  }
+  return true;
+}
 
 fn diffuseThrough(tau: f32) -> f32 {
   return (1.0 - exp(-tau)) / (1.0 + 0.1125 * tau);
@@ -324,6 +353,12 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
     }
     if (eclipsing) { loss *= eclipseVisibility(ro, sunDirection); }
     out.gShaft = vec4f(loss * U.uShaftStrength * glslSmoothstep(baseHere + 900.0, baseHere - 500.0, r0), 1.0);
+  }
+
+  // Shafts in the air between the viewer and the surface remain visible.
+  if (U.uOcclusionDepth > 0.0 && behindSurface(rayUv)) {
+    out.gAux.w = -1.0;
+    return out;
   }
 
   // ---- High cirrus & altocumulus (weather-atlas driven, wind-sheared streaks + clean tufts)
@@ -465,6 +500,9 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
     // largest steps don't all fall on the low deck.
     let descending = smoothstep(8000.0, 42000.0, t0) * select(0.0, 1.0, r0 > U.uShellTop && inner.x > 0.0);
     let columnStep = span / f32(steps);
+    let primary = phaseSeries(mu);
+    var secondary: PhaseSeries;
+    if (U.uSunEnergy1 > 0.001) { secondary = phaseSeries(mu1); }
     var t = t0;
     tBack = t0;
     let entry = ro + rd * t0;
@@ -541,23 +579,11 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
         }
 
         // 5-octave multiple scattering cascade (Wrenninge / Hillaire approximation).
-        var scatter: f32 = 0.0;
-        var scatter1: f32 = 0.0;
-        var a: f32 = 1.0;
-        var pen: f32 = 1.0;
-        var spr: f32 = 1.0;
-        for (var k: i32 = 0; k < 5; k++) {
-          let atten = exp(-tau * pen);
-          scatter += a * atten * cloudPhase(mu, spr);
-          scatter1 += a * atten * cloudPhase(mu1, spr);
-          a *= 0.58;
-          pen *= 0.34;
-          spr *= 0.50;
-        }
+        let attenuation = exp(-tau * vec4f(1.0, 0.34, 0.1156, 0.039304));
+        let tail = exp(-tau * 0.01336336);
         let skin = 0.0796 * 0.42 * exp(-tau * 0.95);
         let diffuse = 0.0796 * 0.46 * CLOUD_DIFFUSE_GAIN * diffuseThrough(tau);
-        scatter += skin + diffuse;
-        scatter1 += skin + diffuse;
+        let scatter = dot(attenuation, primary.first) + tail * primary.tail + skin + diffuse;
 
         let powderK = (0.44 * sat(0.5 - 0.5 * mu) + 0.18) * (1.0 - smoothstep(45000.0, 220000.0, ts));
         let powder = mix(1.0, 1.0 - exp(-tau * 2.2 - d * 2.4), powderK)
@@ -567,6 +593,7 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
         let sunTrans = sunAt(p, sunDirection);
         var sun = irradiance * sunTrans * (scatter * powder * ecl);
         if (U.uSunEnergy1 > 0.001) {
+          let scatter1 = dot(attenuation, secondary.first) + tail * secondary.tail + skin + diffuse;
           let ecl1 = select(1.0, eclipseVisibility(p, sunDirection1), eclipsing);
           sun += irradiance1 * sunAt(p, sunDirection1) * (scatter1 * powder * ecl1);
         }
@@ -745,6 +772,7 @@ fn sampleHistoryCatmullRom(uv: vec2f, deck: f32, distant: f32) -> vec4f {
   let t4 = textureSampleLevel(tHistory, sHistory, clamp(vec2f(tc12.x, tc3.y), vec2f(0.0), vec2f(1.0)), 0.0);
   var result = (t0 * s0 + t1 * s1 + t2 * s2 + t3 * s3 + t4 * s4) / max(s0 + s1 + s2 + s3 + s4, 1e-5);
   let tapMin = min(min(min(t0, t1), min(t2, t3)), t4);
+  if (tapMin.a < 0.0) { return vec4f(-1.0); }
   let tapMax = max(max(max(t0, t1), max(t2, t3)), t4);
   result = clamp(result, tapMin, tapMax);
   // A stationary reprojection otherwise accumulates the same narrow
@@ -776,11 +804,18 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
 @fragment fn fs(in: ResolveVsOut) -> @location(0) vec4f {
   let vUv = in.vUv;
   occluded = 0.0;
-  let size = vec2f(1.0) / U.uCloudTexel;
+  // The reciprocal of the rounded texel size can truncate the last row
+  // or column, shifting both the coverage mask and the history lookup.
+  let size = vec2f(textureDimensions(tCurrent));
   maxCell = vec2i(size) - vec2i(1);
   let st = in.vUvGl * size - 0.5 - U.uSubpixel;
   let cellF = clamp(floor(st + 0.5), vec2f(0.0), size - 1.0);
   let cell = vec2i(cellF);
+  // Never reuse a hidden cloud as clear sky after disocclusion. Negative
+  // transmission tags only fully covered cells outside all display taps.
+  if (textureLoad(tCurrentAux, texelCoord(cell), 0).w < 0.0) {
+    return vec4f(0.0, 0.0, 0.0, -256.0);
+  }
   let off = st - cellF;
   let view = U.uInvProjection * vec4f(uvToNdc(vUv), 1.0, 1.0);
   let directionView = normalize(view.xyz / max(abs(view.w), 1e-6));
@@ -875,6 +910,7 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   let stationary = 1.0 - smoothstep(0.5, 2.0, motion);
   let distant = inAir * smoothstep(28000.0, 68000.0, distance) * select(0.0, 1.0, km > 0.0);
   var history = sampleHistoryCatmullRom(uv, deck * stationary, distant * stationary);
+  if (history.a < 0.0) { return spatial; }
   let clampDrive = max(smoothstep(0.25, 1.5, motion), occluded);
   let gamma = mix(1.85, 1.15, clampDrive);
   let pad = ((hi - lo) * 0.22 + vec4f(vec3f(0.018), 0.01)) * (1.0 - occluded * 0.85);
@@ -1004,6 +1040,7 @@ ${shadowLookupWGSL}
     }
   }
   let color = base.rgb * shade * mix(1.0, cloud.a, coverage) + cloud.rgb * coverage;
+  if (shaftMask <= 0.0) { return vec4f(max(color, vec3f(0.0)), base.a); }
   let so = U.uHistTexel * 1.5;
   let shaftAvg = (textureSampleLevel(tShaft, sShaft, cloudUv, 0.0).rgb * 2.0
     + textureSampleLevel(tShaft, sShaft, cloudUv + so, 0.0).rgb

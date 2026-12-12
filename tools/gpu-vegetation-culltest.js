@@ -13,7 +13,7 @@ try {
   await page.goto(`http://127.0.0.1:${port}/cull-fixture`);
   const result = await page.evaluate(async () => {
     const { vegetationCull } = await import('/src/webgpu/world/vegetation-cull-wgsl.js');
-    const { VegetationDepth } = await import('/src/webgpu/world/vegetation-depth.js');
+    const { OcclusionDepth } = await import('/src/webgpu/world/occlusion-depth.js');
     const { WgslWorldRenderer } = await import('/src/webgpu/world/wgsl-mesh.js');
     const adapter = await navigator.gpu.requestAdapter();
     const device = await adapter.requestDevice();
@@ -53,7 +53,7 @@ try {
       make(new Float32Array(3),storage),args,make(data,output)];
     const depth=device.createTexture({size:[64,64],format:'depth32float',
       usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
-    const hzb=new VegetationDepth(device);
+    const hzb=new OcclusionDepth(device,'vegetation');
     const counts=[];
     let scan;
     for (const [clear,shift,occlude,understory] of [[0.6,0,1],[0,0,1],[0.6,-3,0],[0.6,0,1,true]]) {
