@@ -47,19 +47,39 @@ try {
       const heartbeat=setInterval(()=>heartbeats++,10);
       patch._begin(dir);
       try {
-        while(!patch.build?.ready) {
-          if(patch.workerError)throw Error(patch.workerError);
-          if(performance.now()-started>30000)throw Error('Worker completion deadline');
-          await new Promise(resolve=>setTimeout(resolve,10));
-        }
-        const before=patch.mesh.geometry;
-        patch._buildRows(0);
-        if(patch.mesh.geometry!==before)throw Error('Published without grant');
-        const commit=performance.now();patch._buildRows(4);
-        const commitMs=performance.now()-commit;
+        // A cold 512-cell job publishes a survey first. Compare the
+        // full optical grid against the original full-resolution patch.
+        let commitMs=0;
+        do {
+          while(!patch.build?.ready) {
+            if(patch.workerError)throw Error(patch.workerError);
+            if(performance.now()-started>30000)throw Error('Worker completion deadline');
+            await new Promise(resolve=>setTimeout(resolve,10));
+          }
+          const before=patch.mesh.geometry;
+          patch._buildRows(0);
+          if(patch.mesh.geometry!==before)throw Error('Published without grant');
+          const commit=performance.now();patch._buildRows(4);
+          commitMs+=performance.now()-commit;
+          if(patch._showingSurvey)patch._begin(dir);
+        } while(patch._showingSurvey);
         let bytes=0;
         for(const [key,attribute]of Object.entries(original.mesh.geometry.attributes)) {
-          const expected=new Uint8Array(attribute.array.buffer),actual=new Uint8Array(patch.mesh.geometry.attributes[key].array.buffer);
+          const current=patch.mesh.geometry.attributes[key];
+          if(current.itemSize!==attribute.itemSize || current.count!==attribute.count)throw Error('Shape '+key);
+          // Read the exact native bytes for each lane even when several
+          // shader inputs now refer to the same interleaved buffer.
+          const expected=new Uint8Array(attribute.array.buffer);
+          let actual=new Uint8Array(current.array.buffer);
+          if(current.isInterleavedBufferAttribute) {
+            const unpacked=new Uint8Array(expected.length);
+            const size=current.itemSize*4;
+            for(let i=0;i<current.count;i++) {
+              const start=(current.data.stride*i+current.offset)*4;
+              unpacked.set(actual.subarray(start,start+size),i*size);
+            }
+            actual=unpacked;
+          }
           if(expected.length!==actual.length)throw Error(`Length ${key}`);
           for(let i=0;i<expected.length;i++)if(expected[i]!==actual[i])throw Error(`${cells} ${key} byte ${i}`);
           bytes+=actual.length;

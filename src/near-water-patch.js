@@ -106,6 +106,7 @@ export class NearWaterPatch {
     this._cameraDirection = new THREE.Vector3();
     this._centerPosition = new THREE.Vector3();
     this._indices = buildIndices(cells);
+    this._patchFlags = new Map();
     this._surveyGrid = cells >= 256 ? { cells: 64, size, coreCells: 20,
       cellSize: Math.min(size / 64, centerCellSize * cells / 64) } : null;
     this._surveyIndices = this._surveyGrid ? buildIndices(64) : null;
@@ -117,7 +118,10 @@ export class NearWaterPatch {
     this._stormIndices = this._stormGrid ? buildIndices(this._stormGrid.cells) : null;
     this._showingSurvey = false;
 
-    this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
+    // Expose the real vertex layout to surface prewarm before any water is
+    // requested. One unindexed vertex cannot draw a triangle or start a survey.
+    const stub = createWaterGeometryJob(new THREE.Vector3(0, 1, 0), 0, 0);
+    this.mesh = new THREE.Mesh(this._geometry(stub), material);
     this.mesh.name = `near-water:${planet.name}`;
     this.mesh.visible = false;
     // The patch follows the camera on a six-million-metre sphere. Culling its
@@ -155,7 +159,7 @@ export class NearWaterPatch {
           }
           const count = (this.build.grid.cells + 1) ** 2;
           if (!WATER_GEOMETRY_ATTRIBUTES.every(key => data.attributes?.[key] instanceof Float32Array
-            && data.attributes[key].length === count * (['depth', 'waterCell', 'depthDelta'].includes(key) ? 1 : 3))) {
+            && data.attributes[key].length === count * (['depth', 'waterCell'].includes(key) ? 1 : 3))) {
             this._workerFailed('Invalid near-water worker attributes'); return;
           }
           // Completion does not mutate a live mesh or uniforms. Only update's
@@ -256,6 +260,32 @@ export class NearWaterPatch {
     this.lastBuildRows=result.rows; this.lastBuildMs=result.milliseconds;
   }
 
+  _geometry(job) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(job.position, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(job.normal, 3));
+    geometry.setAttribute('aLocal', new THREE.BufferAttribute(job.local, 3));
+    geometry.setAttribute('aDepth', new THREE.BufferAttribute(job.depth, 1));
+    geometry.setAttribute('aWaterCell', new THREE.BufferAttribute(job.waterCell, 1));
+    // Unlike the ocean quadtree the patch never morphs. Share one immutable
+    // (0,0,0,1) stream across all rebuilds of a grid size. Six vertex buffers
+    // fit WebGPU's eight slots without repacking the entire patch at draw time.
+    const count = job.depth.length;
+    let flags = this._patchFlags.get(count);
+    if (!flags) {
+      const values = new Float32Array(count * 4);
+      for (let i = 3; i < values.length; i += 4) values[i] = 1;
+      flags = new THREE.InterleavedBuffer(values, 4);
+      this._patchFlags.set(count, flags);
+    }
+    geometry.setAttribute('aPositionDelta', new THREE.InterleavedBufferAttribute(flags, 3, 0));
+    geometry.setAttribute('aNormalDelta', new THREE.InterleavedBufferAttribute(flags, 3, 0));
+    geometry.setAttribute('aDepthDelta', new THREE.InterleavedBufferAttribute(flags, 1, 0));
+    geometry.setAttribute('aLodMorph', new THREE.InterleavedBufferAttribute(flags, 1, 0));
+    geometry.setAttribute('aNearPatchPass', new THREE.InterleavedBufferAttribute(flags, 1, 3));
+    return geometry;
+  }
+
   _commit(job = this.build) {
     if (!job) return;
     const startedAt = performance.now();
@@ -265,18 +295,7 @@ export class NearWaterPatch {
     if (this._showingSurvey && this._stormGrid) {
       job = refineStormSurvey(source, this.planet, this._stormGrid);
     }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(job.position, 3));
-    geometry.setAttribute('normal', new THREE.BufferAttribute(job.normal, 3));
-    geometry.setAttribute('aLocal', new THREE.BufferAttribute(job.local, 3));
-    geometry.setAttribute('aDepth', new THREE.BufferAttribute(job.depth, 1));
-    geometry.setAttribute('aWaterCell', new THREE.BufferAttribute(job.waterCell, 1));
-    geometry.setAttribute('aPositionDelta', new THREE.BufferAttribute(job.positionDelta, 3));
-    geometry.setAttribute('aNormalDelta', new THREE.BufferAttribute(job.normalDelta, 3));
-    geometry.setAttribute('aDepthDelta', new THREE.BufferAttribute(job.depthDelta, 1));
-    geometry.setAttribute('aLodMorph', new THREE.BufferAttribute(new Float32Array(job.depth.length), 1));
-    geometry.setAttribute('aNearPatchPass',
-      new THREE.BufferAttribute(new Float32Array(job.depth.length).fill(1), 1));
+    const geometry = this._geometry(job);
     const surveyIndices = this._stormIndices || (preview ? this._previewIndices : this._surveyIndices);
     geometry.setIndex(this._showingSurvey ? surveyIndices : this._indices);
     // Radial projection of the tangent square cannot increase its distance
@@ -402,6 +421,7 @@ export class NearWaterPatch {
     this._stopWorker();
     this.planet.group.remove(this.mesh);
     this.mesh.geometry.dispose();
+    this._patchFlags.clear();
     this.build = null;
   }
 }
