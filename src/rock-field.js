@@ -223,6 +223,7 @@ export class RockField {
           const mesh = new THREE.InstancedMesh(geometry, asset.material, capacity);
           mesh.name = `rock:${asset.id}:${level}`;
           mesh.count = 0;
+          mesh.visible = false;
           mesh.frustumCulled = false;
           // a far rock's shadow is smaller than the shadow map can hold
           mesh.castShadow = !asset.flat && (level < 2 || (level === 2 && asset.role === 'outcrop'));

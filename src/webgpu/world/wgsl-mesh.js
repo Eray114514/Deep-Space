@@ -358,7 +358,13 @@ export class WgslWorldRenderer {
     }
     if (entry.version !== attribute.version) {
       const ranges = attribute.updateRanges;
-      if (entry.version >= 0 && attribute.version === entry.version + 1 && ranges?.length
+      if (attribute.liveVersion === attribute.version && attribute.liveComponents > 0
+          && attribute.liveComponents <= array.length) {
+        // Scanned plants and rocks publish every live instance together.
+        // Leave capacity outside the draw untouched, even on first upload.
+        const end = Math.ceil(attribute.liveComponents * array.BYTES_PER_ELEMENT / 4) * 4;
+        this.#uploadRange(entry.buffer, array, 0, end);
+      } else if (entry.version >= 0 && attribute.version === entry.version + 1 && ranges?.length
           && ranges.every(r => Number.isInteger(r.start) && r.start >= 0 && Number.isInteger(r.count)
             && r.count >= 0 && r.start + r.count <= array.length)) {
         // Queue writes cover whole four-byte words. Read their neighbours

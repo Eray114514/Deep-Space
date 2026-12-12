@@ -21,6 +21,11 @@ export function publishScanBatch(mesh, kind) {
 
 function publish(attribute, count) {
   attribute.clearUpdateRanges();
-  attribute.addUpdateRange(0, count * attribute.itemSize);
+  const components = count * attribute.itemSize;
+  attribute.addUpdateRange(0, components);
   attribute.needsUpdate = true;
+  // This is the entire draw, even for a newly allocated buffer or after
+  // skipped frames. Ordinary dirty ranges cannot make that guarantee.
+  attribute.liveComponents = components;
+  attribute.liveVersion = attribute.version;
 }

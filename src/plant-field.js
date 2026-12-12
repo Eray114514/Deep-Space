@@ -240,6 +240,7 @@ export class PlantField {
           const mesh = new THREE.InstancedMesh(geometry, material, Math.ceil(capacity));
           mesh.name = `plant:${spec.id}:${variant}:${level}`;
           mesh.count = 0;
+          mesh.visible = false;
           mesh.frustumCulled = false;
           mesh.castShadow = !pictures && level < spec.shade;
           mesh.receiveShadow = true;
