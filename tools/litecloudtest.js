@@ -208,4 +208,28 @@ function makeStubPlanet() {
   assert.ok(!src.includes('smoothstep(2500.0, 5000.0, dt)'), 'abrupt 2500-5000m step-dither pop-in must remain removed');
 }
 
+// 4. WebGPU default lite-cloud shader & 3D detail-noise contracts.
+{
+  const [{ liteCloudDetailNoiseTexture }, wgslSrc, fieldSrc] = await Promise.all([
+    import('../src/cloud/lite-cloud-noise.js'),
+    readFile(new URL('../src/webgpu/post/cloud/lite-cloud-wgsl.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/webgpu/post/cloud/cloud-field-wgsl.js', import.meta.url), 'utf8'),
+  ]);
+  const detailTex = liteCloudDetailNoiseTexture();
+  assert.equal(detailTex.image.width, 64);
+  assert.equal(detailTex.image.height, 64);
+  assert.equal(detailTex.image.depth, 64);
+  assert.equal(detailTex.image.data.length, 64 * 64 * 64 * 4);
+  detailTex.dispose();
+
+  assert.ok(wgslSrc.includes('uDetailNoise'), 'WebGPU cloud march must bind 3D detail/wisp volume');
+  assert.ok(wgslSrc.includes('let gStepFilter = dt * 0.55;') || wgslSrc.includes('gStepFilter = dt * 0.55;'),
+    'WebGPU march must feed smooth step filter to cloudDensity');
+  assert.ok(wgslSrc.includes('let sj = fract(staticJitter + 0.37);'),
+    'un-resolved light-shaft pass must use static spatial jitter to prevent low-sun shimmer');
+  assert.ok(fieldSrc.includes('fn safeZonal('), 'cloud field must avoid polar zonal degeneracy');
+  assert.ok(fieldSrc.includes('fn weatherSampleAt(') && fieldSrc.includes('uHasHiAtlas'),
+    'weatherSampleAt must consume high weather atlas channels when present');
+}
+
 console.log('PASS: LiteCloudPass history decoupling, stratified march coverage, and shader anti-aliasing contracts');

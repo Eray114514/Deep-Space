@@ -42,18 +42,21 @@ try {
     const width = 192, height = 96;
     const phases = new Set();
     let previous, coverage = 0, differences = 0, largeChanges = 0;
+    let lastCapture = frameState.sequence;
     for (let frame = 0; frame < 32; frame++) {
-      const start = frameState.sequence;
-      // Seven frames sample different phases of the eight-frame native FSR cycle.
+      // Include frames spent mapping the previous GPU buffer. Adding seven
+      // more after a one-frame readback would revisit the same FSR phase.
       await new Promise((resolve, reject) => {
         const deadline = performance.now() + 10000;
         function wait() {
-          if (frameState.sequence >= start + 7) resolve();
+          const elapsed = frameState.sequence - lastCapture;
+          if (elapsed >= 7 && elapsed % 8 !== 0) resolve();
           else if (performance.now() > deadline) reject(new Error('Timed out waiting for presented frames'));
           else requestAnimationFrame(wait);
         }
         requestAnimationFrame(wait);
       });
+      lastCapture = frameState.sequence;
       phases.add(frameState.previous.jitterPixels.toArray().join(','));
       const target = cloudPass.history[cloudPass.historyIndex];
       // 192 pixels at eight bytes per pixel meet the 256-byte readback alignment.
@@ -170,20 +173,26 @@ try {
   // Average along the bands in the shadowed cloud face, then measure the
   // residual at a six-row scale to reject the cloud's broad lighting gradient.
   const { data, width } = PNG.sync.read(await page.screenshot());
-  const rows = [];
-  for (let y = 245; y < 325; y++) {
-    let luma = 0;
-    for (let x = 550; x < 650; x++) {
-      const i = (y * width + x) * 4;
-      luma += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+  // The illuminated shoulder now lies farther left on the same cloud.
+  // Check two separate gradients and retain the original plateau window
+  // for banding. A clear sky or uniform white deck cannot pass this check.
+  for (const [left, top, transition] of [[150, 275, true], [350, 245, true], [550, 245, false]]) {
+    const rows = [];
+    for (let y = top; y < top + 80; y++) {
+      let luma = 0;
+      for (let x = left; x < left + 100; x++) {
+        const i = (y * width + x) * 4;
+        luma += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+      }
+      rows.push(luma / 100);
     }
-    rows.push(luma / 100);
+    const bandingRms = Math.sqrt(rows.slice(3, -3).reduce((sum, luma, i) =>
+      sum + (luma - (rows[i] + rows[i + 6]) * 0.5) ** 2, 0) / (rows.length - 6));
+    const range = Math.max(...rows) - Math.min(...rows);
+    console.log({ left, top, range, bandingRms });
+    if (transition) assert.ok(range > 18, 'Fixture must include the cloud lighting transition');
+    assert.ok(bandingRms < 0.75, 'The distant cloud face has coherent horizontal bands');
   }
-  const bandingRms = Math.sqrt(rows.slice(3, -3).reduce((sum, luma, i) =>
-    sum + (luma - (rows[i] + rows[i + 6]) * 0.5) ** 2, 0) / (rows.length - 6));
-  console.log({ bandingRms });
-  assert.ok(Math.max(...rows) - Math.min(...rows) > 18, 'Fixture must include the cloud lighting transition');
-  assert.ok(bandingRms < 0.75, 'The distant cloud face has coherent horizontal bands');
   assert.deepEqual(errors, []);
   console.log('PASS: distant cloud lighting is free of visible step bands at 13.8 km');
 } finally {
