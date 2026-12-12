@@ -7883,7 +7883,9 @@ function updateFrame(rafTs) {
   }
 
   // HUD
-  const boostSpeedLimit = spaceCtl.cruise || nav.vel.length() > DRIVE.boostLimit
+  // Vector normalization can leave sub-millimetre excess speed at full
+  // boost. Keep the dial on its boost scale until actual cruise overspeed.
+  const boostSpeedLimit = spaceCtl.cruise || nav.vel.length() > DRIVE.boostLimit + .001
     ? DRIVE.cruiseLimit : flightBoostSpeedLimit(spaceCtl.speedCeiling);
   // A pulse moves the ship without adding persistent velocity.
   const pulseDisplaySpeed = state === 'space' && pulseBurst
