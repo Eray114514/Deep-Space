@@ -101,6 +101,8 @@ export const terrainWGSL = THREE_LIGHTING_WGSL + uniformStruct + /* wgsl */`
 // ---- varyings read as globals by the helper functions, and the patch globals
 var<private> gSnowW: f32 = 0.0;
 var<private> gAlpineRelief: f32 = 0.0;
+var<private> gRockRelief: f32 = 0.0;
+var<private> gRockWeight: f32 = 0.0;
 var<private> gWoodShade: f32 = 0.0;      // how far the canopy of a wood shuts the sky off from this ground
 var<private> gWoodSun: f32 = 0.0;        // how much of the sun that canopy keeps off it, where no shadow map can say
 var<private> gCanopyFar: f32 = 0.0;      // share of this pixel that is a wood's canopy painted on the ground, too far for trees
@@ -668,6 +670,12 @@ struct VOut {
       let mottle = (mA - 0.5) * 0.9 + (mB - 0.5) * 0.7 * fadeB
         + (mC - 0.5) * 0.5 * fadeC + (mD - 0.5) * 0.35 * fadeD;
       bankBreakup = (mA - 0.5) * 0.72 - mottle * 0.94;
+      // Reuse the bedding fields as a height in metres. Apply the mask
+      // after differentiation so a changing slope cannot emboss its edge.
+      let rib = mB - 0.5 + (mC - 0.5) * 0.14;
+      gRockRelief = (0.18 - sqrt(rib * rib + 0.0025)) * 65.0 + (mC - 0.5) * 14.0;
+      gRockWeight = U.uEarthLike * smoothstep(0.055, 0.29, slope) * smoothstep(250.0, 950.0, viewDist)
+        * (1.0 - smoothstep(11.0, 44.0, pixelMetres)) * (1.0 - smoothstep(9500.0, 13500.0, viewDist));
       // Break up both repeats of the regional tint with the existing
       // kilometre and watershed fields, without another texture lookup.
       patchDrift = vec3f(mA - 0.5, mB - 0.5, mA - mB) * vec3f(153.0, 68.0, 57.0);
@@ -794,7 +802,8 @@ struct VOut {
         // Ledges crop out in groups. Between them soil and talus mute the
         // bright slabs, instead of stamping the same pale chips on every face.
         let ledges = smoothstep(0.24, 0.77, mB * 0.52 + mC * 0.48 + 0.14 * exposed);
-        let mineral = mix(0.21, 0.66, ledges);
+        // Broad changes in bedding dominate over pale flecks on steep faces.
+        let mineral = mix(0.16, 0.51, ledges) * (1.0 - 0.32 * exposed);
         base *= mix(vec3f(1.0), clamp(vista, vec3f(0.45), vec3f(1.75)), vistaK * mix(0.46, mineral, steep));
       }
     }
@@ -916,14 +925,18 @@ struct VOut {
       * smoothstep(40.0, 360.0, viewDist);
     if (lowland > 0.001) {
       let relief = vMat.y + (bankBreakup + gPatch * 0.24) * smoothstep(0.0, 0.36, abs(vMat.y));
-      let hollow = smoothstep(0.22, 0.68, -relief);
+      let hollow = smoothstep(0.19, 0.76, -relief);
       let crest = smoothstep(0.12, 0.61, relief);
       let margin = 1.0 - smoothstep(0.03, 0.25, abs(relief + 0.27));
       let grassBank = margin * smoothstep(0.0, 0.36, -vMat.y);
-      let wet = mix(vec3f(0.42, 0.69, 0.61), vec3f(0.29, 0.52, 0.49), landWet);
+      let wet = mix(vec3f(0.55, 0.78, 0.68), vec3f(0.37, 0.60, 0.53), landWet);
       let ochre = vec3f(1.63, 1.19, 0.73);
+      // A narrow wet bed sits below the broader grass banks. Keep the
+      // channel tied to the height field as the material mips change.
+      let bed = smoothstep(0.72, 1.08, -vMat.y - 0.9 * bankBreakup);
       let tint = mix(mix(vec3f(1.0), wet, hollow), ochre, crest)
-        * mix(vec3f(1.0), vec3f(0.85, 1.14, 0.81), grassBank);
+        * mix(vec3f(1.0), vec3f(0.85, 1.14, 0.81), grassBank)
+        * mix(vec3f(1.0), vec3f(0.69, 0.84, 0.82), bed);
       diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), tint, lowland), diffuseColor.a);
     }
 
@@ -1114,9 +1127,13 @@ struct VOut {
         }
         hue /= max(share, 1e-4);
         let lit = dot(diffuseColor.rgb, SCAN_LUMA) / max(taken / max(share, 1e-4), 0.02);
-        // what is painted as crowns is not ground, and keeps the crowns' colour
+        // The average scan colour anchors the close view. Preserve regional
+        // changes in rock and grass beyond it, especially dark ravines that
+        // would otherwise all hit the same scan brightness floor.
+        let region = smoothstep(180.0, 1150.0, viewDist) * (1.0 - snowLies)
+          * max(lowland * 0.41, smoothstep(0.04, 0.34, slope) * 0.53);
         diffuseColor = vec4f(mix(diffuseColor.rgb, hue * clamp(lit, 0.6, 1.5),
-          farK * share / max(sum, 1e-4) * (1.0 - canopyPaint)), diffuseColor.a);
+          farK * share / max(sum, 1e-4) * (1.0 - canopyPaint) * (1.0 - region)), diffuseColor.a);
       }
       if (nearK > 0.001) {
 
@@ -1327,13 +1344,14 @@ struct VOut {
   {
     // Surface gradient of the sub-grid spurs, in view space. Evaluate the
     // derivatives outside the snow mask so boundary pixels see both sides.
-    if (U.uSnowK > 0.5) {
+    if (U.uSnowK > 0.5 || U.uEarthLike > 0.5) {
       let dx = dpdx(-vViewPosition);
       let dy = dpdy(-vViewPosition);
       let rx = cross(dy, normal);
       let ry = cross(normal, dx);
       let det = dot(dx, rx);
-      let grad = rx * dpdx(gAlpineRelief) + ry * dpdy(gAlpineRelief);
+      let grad = rx * dpdx(gAlpineRelief) + ry * dpdy(gAlpineRelief)
+        + (rx * dpdx(gRockRelief) + ry * dpdy(gRockRelief)) * gRockWeight * (1.0 - gSnowW);
       normal = normalize(normal - grad * sign(det) / max(max(abs(det), length(grad)), 1e-6));
     }
     let viewDistNrm = length(vViewPosition);

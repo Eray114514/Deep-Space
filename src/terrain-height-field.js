@@ -31,7 +31,7 @@ function shaderField(x, y, z) {
 }
 
 const _g = { x: 0, y: 0, z: 0 };
-const _ridge = { missing: 0 };
+const _ridge = { missing: 0, dx: 0, dy: 0, dz: 0 };
 const ORIG_RIDGE_NORM = 0.5 * (1 - Math.pow(0.56, 11)) / 0.44;
 
 const PARAMETERS = [
@@ -554,7 +554,7 @@ export class TerrainHeightField {
     if (this.alpineStrength && elevation > this.hAmp * 0.038 && ridge > 0) {
       const relief = this.ridgeAmp * this.alpineStrength * mMask
         * smoothstep(0.038, 0.20, elevation / this.hAmp);
-      const spurs = this.alpineSpurs(x, y, z, maxFreq);
+      const spurs = this.alpineSpurs(x, y, z, maxFreq, _ridge);
       // Limit incision in lower saddles, including on smaller planets.
       // Missing mass belongs to both the original ridge and its uplift.
       const rise = relief * (0.50 * ridge + (0.42 + ridge) * spurs + (0.86 + 0.50) * missing);
@@ -595,28 +595,39 @@ export class TerrainHeightField {
     // Restrict bank erosion to the catchment. Its influence reaches zero
     // before either sampling boundary so refinement cannot open a seam.
     let bend = 0;
-    if (fine > 0 && flank > 0 && Math.abs(offset) < 0.62) {
+    if (fine > 0 && flank > 0 && Math.abs(offset) < 0.72) {
       bend = this.nB.noise(x * 9.3 - 13.1, y * 9.3, z * 9.3 + 41.7) * fine;
     }
     const width = 0.29 + 0.16 * valley + 0.065 * bend;
     const tributary = detail * flank * (1 - smoothstep(0.0, width, Math.abs(offset + 0.085 * bend)));
-    const floor = 1 - smoothstep(0.015, 0.105, bank);
-    return coarse * (0.82 * shelf - 0.69 * valley - 0.31 * floor
-      + 0.19 * cross - (0.62 - 0.14 * bend) * tributary);
+    // Meandering wet bottom inside a broader floodplain. Move the bed
+    // within the parent valley without shifting its enclosing shoulders.
+    const bottom = Math.abs(fold + cross * (0.17 + 0.07 * cut));
+    const floor = 1 - smoothstep(0.008, 0.115, bottom);
+    // Branching gullies merge as the bank narrows downhill. The secondary
+    // cut only develops where we can resolve it, away from the divide.
+    const fork = Math.abs(offset - 0.12 * bend) - 0.38 * smoothstep(0.12, 0.65, bank);
+    const branch = fine * flank * (1 - smoothstep(0.0, 0.19, Math.abs(fork)));
+    return coarse * (0.84 * shelf - 0.48 * valley - 0.54 * floor
+      + 0.23 * cross - (0.49 - 0.14 * bend) * tributary - 0.32 * branch);
   }
 
-  // A second divide cuts across the principal range. It occupies a
-  // separate, unwarped domain so a stretched primary crest doesn't also
-  // stretch every gully along it. Each finer divide inherits the shoulders
-  // of its parent. Centre the signal so resolving it adds no broad shelf.
-  alpineSpurs(x, y, z, maxFreq) {
+  // A second divide cuts across the principal range. Only the middle
+  // scales follow the primary crest. Each finer divide inherits the
+  // shoulders of its parent. Centre the signal to limit LOD height drift.
+  alpineSpurs(x, y, z, maxFreq, divide) {
     let f = this.ridgeFreq * 2.45, amp = 0.30, sum = 0, parent = 1;
     let dx = 0, dy = 0, dz = 0;
     for (let o = 0; o < 7; o++) {
       const tributary = o % 2 === 1;
       const blend = frequencyBlend(f * (tributary ? 2.5 : 1.65), maxFreq);
       if (blend <= 0) break;
-      const u = x * f + 17.7, v = y * f + o * 23.1, w = z * f - 19.5;
+      // Stretch the middle pair down the main mountain flank. Leave the
+      // broad divides independent and preserve the fine surface frequency.
+      const offset = o === 2 || o === 3 ? f : 0;
+      const u = x * f + 17.7 - divide.dx * offset;
+      const v = y * f + o * 23.1 - divide.dy * offset;
+      const w = z * f - 19.5 - divide.dz * offset;
       let n;
       if (tributary) {
         n = this.nA.noise(u - dx, v - dy, w - dz);
@@ -631,10 +642,17 @@ export class TerrainHeightField {
         dx = gx * step; dy = gy * step; dz = gz * step;
       }
       const distance = Math.sqrt(n * n + 0.003);
-      sum += (0.385 - distance) * parent * amp * blend;
-      parent = 0.48 + 0.62 * smoothstep(0.0, 0.58, 0.78 - distance);
+      // Organise the first two pairs into broad rock buttresses cut by
+      // tributaries. Round the talus at their feet, keeping fine erosion
+      // strongest on the shoulders rather than corrugating the valley.
+      const shoulder = smoothstep(0.0, 0.58, 0.78 - distance);
+      const rib = 0.385 - distance;
+      const profile = o < 4 ? rib + (shoulder - 0.64) * (tributary ? 0.23 : 0.15) : rib;
+      const weight = o === 2 ? 1.65 : o === 3 ? 1.34 : 1;
+      sum += profile * parent * amp * blend * weight;
+      parent = 0.35 + 0.82 * shoulder;
       f *= 2.09;
-      amp *= 0.535;
+      amp *= 0.505;
     }
     return sum;
   }
@@ -724,6 +742,15 @@ export class TerrainHeightField {
       // so an octave's own sign-flipping crest never cancels prior slope into a needle spike.
       const dk = 2 * ridge * slopeK * sign * weight * blend * (amp * 2);
       const radial = _g.x * x + _g.y * y + _g.z * z;
+      if (o === 0 && residual && this.alpineStrength) {
+        // A damped step towards the principal crest, in planet units.
+        // Regularise near saddles and attenuate it on the valley floor.
+        const tx = _g.x - radial * x, ty = _g.y - radial * y, tz = _g.z - radial * z;
+        const step = 0.94 * n / (f * (2.5 + tx * tx + ty * ty + tz * tz + 9 * n * n));
+        residual.dx = tx * step;
+        residual.dy = ty * step;
+        residual.dz = tz * step;
+      }
       gx += (_g.x - radial * x) * dk;
       gy += (_g.y - radial * y) * dk;
       gz += (_g.z - radial * z) * dk;
