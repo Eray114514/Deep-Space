@@ -40,13 +40,14 @@ async function sample() {
   camera.updateMatrixWorld();
   const target = new T.RenderTarget(W,H,{type:T.FloatType,depthTexture:new T.DepthTexture(W,H,T.FloatType)});
   const world = new WgslWorldRenderer(renderer);
-  async function render() {
+  async function render(row = false) {
     scene.updateMatrixWorld(true);
     renderer.setRenderTarget(target); renderer.clear();
     world.beginFrame(scene,camera);
     world.draw(scene,camera,target,'opaque');
     const raw = await renderer.readRenderTargetPixelsAsync(target,0,0,W,H);
     const pixels = new Float32Array(raw.buffer,raw.byteOffset,W*H*4);
+    if (row) return Array.from({length:W}, (_,i)=>pixels[(32*W+i)*4]);
     return xs.map(x => pixels[(32*W+Math.floor((x+1)*8))*4]);
   }
   const lit = await render();
@@ -117,7 +118,32 @@ async function sample() {
     .add(body.posUniv).sub(context.origin).applyMatrix4(slice.sampleMatrix);
   const phase = [refreshed.x - saved.x, refreshed.y - saved.y]
     .map(d => d * context.resolution).map(d => Math.abs(d - Math.round(d)));
-  return { attenuation: bare.map((v,i)=>v-lit[i]), farShadow: bare.at(-1)-lowSun.at(-1), farCasters, slices,
+  // A low sun sees the same slope as a steep cliff in afternoon light.
+  // Check a whole row across many coarse shadow texels, with both a bare
+  // receiver and a separate ridge casting a real shadow at x=430 m.
+  scene.clear();
+  body.frameOrientation.identity();
+  body.posUniv.set(0,0,0);
+  context.origin.set(0,0,0);
+  context.terrainRange = 1280;
+  sun.position.set(1,0,0.15);
+  floor.scale.set(12,15,1);
+  floor.material = ridgeMaterial;
+  floor.castShadow = true;
+  scene.add(sun,sun.target,floor);
+  camera.left = 80;
+  camera.right = 720;
+  camera.updateProjectionMatrix();
+  const slopeLit = await render(true);
+  const ridge = new T.Mesh(new T.BoxGeometry(130,100,8),ridgeMaterial);
+  ridge.position.set(630,0,30);
+  ridge.castShadow = true;
+  scene.add(ridge);
+  for (const layer of maps.cascades) layer.incomplete = true;
+  const slopeShade = await render(true);
+  const slopeMin = Math.min(...slopeLit), slopeMax = Math.max(...slopeLit);
+  return { slopeMin, slopeMax, ridgeShade:slopeShade[350],
+    attenuation: bare.map((v,i)=>v-lit[i]), farShadow: bare.at(-1)-lowSun.at(-1), farCasters, slices,
     weapon: gunBare.map((v,i)=>v-gunLit[i]), boltLayers, drift: rebased.distanceTo(saved), redrawn, phase };
 }
 const { server, port } = await startServer(0);
@@ -135,6 +161,8 @@ try {
   assert.ok(result.attenuation.slice(0,5).every(v=>v>0.1), 'each split and blend band receives its caster');
   assert.equal(result.attenuation[5], 0);
   assert.ok(result.farShadow > 0.1);
+  assert.ok(result.slopeMin > 0.05 && result.slopeMin > 0.95 * result.slopeMax, 'no stripes on a grazing slope');
+  assert.ok(result.ridgeShade < 0.5 * result.slopeMin, 'coarse terrain still casts a shadow');
   assert.equal(result.farCasters, 1);
   assert.deepEqual(result.boltLayers, [true,false,false,false], 'tiny rigid fittings retain near detail');
   assert.equal(result.redrawn, false);
