@@ -57,7 +57,10 @@ export class TerrainPrefetch {
             const job = slot.busy;
             slot.busy = null;
             if (!job || this.jobs.get(job.node) !== job) return;
-            if (!(data instanceof Float64Array) || data.length !== job.length) return this.stop(true);
+            if (!(data?.heights instanceof Float64Array) || data.heights.length !== job.length
+              || (job.lowland && (!(data.lowland instanceof Float32Array) || data.lowland.length !== job.length))) {
+              return this.stop(true);
+            }
             job.values = data;
           };
         }
@@ -68,7 +71,7 @@ export class TerrainPrefetch {
         const depth = !!p.depthField;
         const snapshot = slot.field?.deref() === field ? null : field.createTerrainSnapshot();
         slot.field = new WeakRef(field);
-        slot.busy = { node: next, length: (cells + 1) ** 2 };
+        slot.busy = { node: next, length: (cells + 1) ** 2, lowland: !!field.lowlandAmp && !depth };
         this.jobs.set(next, slot.busy);
         slot.worker.postMessage({ snapshot, cells, face, u0, v0, u1, v1, depth,
           frequency: depth ? field.fullMaxFreq : p.freqAtLevel(level) });

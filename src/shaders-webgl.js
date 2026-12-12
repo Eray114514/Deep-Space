@@ -208,7 +208,7 @@ function blankTexture() {
 
 // Triplanar detail uses camera-relative metres plus CPU-reduced planet-local
 // phases. aLocal is retained only for radial and regional-scale fields.
-// Per-vertex biome weights (aMat) blend rock strata against organic mottle,
+// Per-vertex fields (aMat, aExtra) drive strata, lowland tint and organic mottle,
 // micro-normals give relief, and the planet's own cloud layer casts moving
 // shadows via one extra texture sample.
 export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.4, scale1 = 1 / 26, scale2 = 1 / 3.2) {
@@ -474,6 +474,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
           // depth gradients and rock bands stay crisp at every distance
           vec3 nd = normalize(vLocalPos);
           float hgt = vSurfaceHeight;
+          float bankBreakup = 0.0;
           float slope = 1.0 - clamp(dot(normalize(vLocalNrm), nd), 0.0, 1.0);
           // Keep the authored forest, soil and rock provinces visible from
           // orbit too. The old distance mask removed their identity to hide
@@ -627,6 +628,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             float fadeD = 1.0 - smoothstep(3000.0, 9000.0, viewDist);
             float mottle = (mA - 0.5) * 0.9 + (mB - 0.5) * 0.7 * fadeB
               + (mC - 0.5) * 0.5 * fadeC + (mD - 0.5) * 0.35 * fadeD;
+            bankBreakup = (mA - 0.5) * 0.72 - mottle * 0.94;
             vec3 lean = mix(vec3(1.04, 1.0, 0.90), vec3(0.86, 1.0, 0.92), clamp(mottle + 0.5, 0.0, 1.0));
             base *= mix(vec3(1.0), lean, 0.42) * (1.0 + mottle * 0.30);
             // Grass blades disappear at tens of metres. Keep their living colour
@@ -772,9 +774,10 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             float strat = texture2D(uDetailTex, vec2(vSurfaceHeight * 0.055, 0.31)).r - 0.5;
             float d = mix(grain, grain * 0.5 + strat * 1.15,
               vMat.x * vertexFieldFade);
-            if (vMat.y > 0.002) {
+            float organic = min(1.0, vExtra.x * 1.4);
+            if (organic > 0.002) {
               d += (triDetail(terrainDetailPosition(), w, terrainOrganic, 0) - 0.5)
-                * vMat.y * vertexFieldFade * 0.75;
+                * organic * vertexFieldFade * 0.75;
             }
             diffuseColor.rgb *= 1.0 + d * uDetailK * grainNear;
           }
@@ -836,6 +839,18 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             diffuseColor.rgb = mix(diffuseColor.rgb,
               diffuseColor.rgb * vec3(0.88, 0.97, 0.92),
               clamp(-pch * 1.8, 0.0, 0.5) * uMacroK);
+          }
+
+          float lowland = uEarthLike * smoothstep(12.0, 100.0, hgt - uT0)
+            * (1.0 - smoothstep(780.0, 1550.0, hgt - uT0))
+            * (1.0 - smoothstep(0.04, 0.18, slope)) * (1.0 - smoothstep(0.1, 0.6, vExtra.w))
+            * smoothstep(40.0, 360.0, viewDist);
+          if (lowland > 0.001) {
+            float relief = vMat.y + (bankBreakup + gPatch * 0.24) * smoothstep(0.0, 0.36, abs(vMat.y));
+            float hollow = smoothstep(0.17, 0.80, -relief);
+            float crest = smoothstep(0.12, 0.71, relief);
+            vec3 tint = mix(mix(vec3(1.0), vec3(0.36, 0.61, 0.55), hollow), vec3(1.63, 1.19, 0.73), crest);
+            diffuseColor.rgb *= mix(vec3(1.0), tint, lowland);
           }
 
           // ---- per-pixel snowline
@@ -982,7 +997,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
         }`);
     installSurfaceAtmosphere(material, planet, shader);
   };
-  material.customProgramCacheKey = () => 'terrain-layered-pbr-v28-alpine-' + hasSurfaceCloudMedium(planet);
+  material.customProgramCacheKey = () => 'terrain-layered-pbr-v29-lowland-' + hasSurfaceCloudMedium(planet);
   return prepareSurfaceAtmosphere(material, planet);
 }
 

@@ -5,5 +5,7 @@ let field;
 self.onmessage = ({ data }) => {
   if (data.snapshot) field = TerrainHeightField.fromSnapshot(data.snapshot);
   const values = sampleGrid(field, data);
-  self.postMessage(values, [values.buffer]);
+  const transfer = [values.heights.buffer];
+  if (values.lowland) transfer.push(values.lowland.buffer);
+  self.postMessage(values, transfer);
 };

@@ -282,6 +282,8 @@ export class Planet extends TerrainHeightField {
       const hillLength = clamp(this.R * 0.006, 900, 7000) * (0.8 + v2() * 0.4);
       this.hillFreq = frequencyOf(hillLength);
       this.hillAmp = Math.min(this.hAmp * 0.04, hillLength * 0.075);
+      this.lowlandAmp = type === 'lush' || type === 'ocean'
+        ? Math.min(hillLength * 0.015, this.hAmp * 0.014) : 0;
       const roughLength = clamp(this.R * 0.0004, 120, 420);
       this.roughFreq = frequencyOf(roughLength);
       this.roughAmp = roughLength * 0.065 * roughK;
