@@ -62,6 +62,34 @@ export function casterOrder(obj,light,tiles,packed,order,counts) {
   return all;
 }
 
+// A large static assembly can be kilometres outside both local maps.
+// Project its whole box, including rotation. Depth never rejects a caster.
+// When the entire projected box fits inside an unblended inner map,
+// no receiver of this caster can sample its shadow from the outer one.
+// Keep a generous border for normal offset and the PCF footprint.
+export function casterMask(obj,lightModel,tiles) {
+  if (obj.isInstancedMesh) return 7;
+  const g=obj.geometry;
+  if (!g.boundingBox) g.computeBoundingBox();
+  const box=g.boundingBox;
+  box.getCenter(middle).applyMatrix4(lightModel);
+  box.getSize(half).multiplyScalar(.5);
+  const a=lightModel.elements;
+  const rx=Math.abs(a[0])*half.x+Math.abs(a[4])*half.y+Math.abs(a[8])*half.z;
+  const ry=Math.abs(a[1])*half.x+Math.abs(a[5])*half.y+Math.abs(a[9])*half.z;
+  let mask=1;
+  for (const i of [2,1]) {
+    const tile=tiles[i];
+    const x=Math.abs(middle.x-tile.x), y=Math.abs(middle.y-tile.y);
+    if (x>tile.z+rx || y>tile.z+ry) continue;
+    const border=i===2 ? tiles[0] : tiles[2];
+    const inner=tile.z*.76-10*border.z/border.w;
+    if (x+rx<inner && y+ry<inner) mask=0;
+    mask|=1<<i;
+  }
+  return mask;
+}
+
 function clip(light, tile, gpu) {
   const scale = 1/tile.z;
   return projection.set(
@@ -75,6 +103,7 @@ function clip(light, tile, gpu) {
 class NativeDepth {
   constructor(renderer, objects, textures) {
     this.objects=objects;
+    this.mask=new Uint8Array(objects.length);
     this.device=renderer.backend.device;
     const d=this.device;
     this.geometry=new Map();
@@ -93,6 +122,9 @@ class NativeDepth {
     }
     const module=d.createShaderModule({label:'Tianque / sunlight',code:`
       @group(0) @binding(0) var<storage, read> transforms: array<mat4x4f>;
+      @vertex fn solid(@location(0) position: vec3f, @location(1) index: u32) -> @builtin(position) vec4f {
+        return transforms[index]*vec4f(position,1.0);
+      }
       struct DepthOut {
         @builtin(position) pos: vec4f,
         @location(0) @interpolate(flat) coverage: f32,
@@ -105,17 +137,28 @@ class NativeDepth {
       @fragment fn fs(i: DepthOut) {
         if (i.coverage < 1.0 && i.coverage <= fract(52.9829189*fract(dot(floor(i.pos.xy),vec2f(.06711056,.00583715))))) { discard; }
       }`});
+    // The permanent shells and gate assemblies have no coverage fades.
+    // Skip the per-instance transform and discard shader on these meshes.
+    const groupLayout=d.createBindGroupLayout({entries:[{
+      binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:'read-only-storage'},
+    }]});
+    const layout=d.createPipelineLayout({bindGroupLayouts:[groupLayout]});
+    const depthStencil={depthWriteEnabled:true,depthCompare:'less',format:'depth32float'};
+    const buffers=[
+      {arrayStride:12,attributes:[{format:'float32x3',offset:0,shaderLocation:0}]},
+      {arrayStride:4,stepMode:'instance',attributes:[{format:'uint32',offset:0,shaderLocation:1}]},
+    ];
+    this.solid=d.createRenderPipeline({
+      label:'Tianque / solid depth',layout,depthStencil,vertex:{module,entryPoint:'solid',buffers},
+    });
     this.pipeline=d.createRenderPipeline({
-      label:'Tianque / sunlight',layout:'auto',
-      vertex:{module,entryPoint:'vs',buffers:[
-        {arrayStride:12,attributes:[{format:'float32x3',offset:0,shaderLocation:0}]},
-        {arrayStride:4,stepMode:'instance',attributes:[{format:'uint32',offset:0,shaderLocation:1}]},
+      label:'Tianque / district depth',layout,depthStencil,
+      vertex:{module,entryPoint:'vs',buffers:[...buffers,
         {arrayStride:64,stepMode:'instance',attributes:[0,1,2,3].map(i=>({
           format:'float32x4',offset:16*i,shaderLocation:i+2,
         }))},
       ]},
       fragment:{module,entryPoint:'fs',targets:[]},
-      depthStencil:{depthWriteEnabled:true,depthCompare:'less',format:'depth32float'},
     });
     // Share local transforms between cascades. The permanent orbital decks
     // need a single upload even when the entire residence ring rotates.
@@ -142,7 +185,7 @@ class NativeDepth {
       renderer.initTexture(tex);
       const depth=renderer.backend.get(tex).texture;
       const buffer=d.createBuffer({size:this.transforms.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
-      const bind=d.createBindGroup({layout:this.pipeline.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer}}]});
+      const bind=d.createBindGroup({layout:groupLayout,entries:[{binding:0,resource:{buffer}}]});
       return {buffer,bind,attachment:depth.createView()};
     });
   }
@@ -151,8 +194,10 @@ class NativeDepth {
     const cmd=this.device.createCommandEncoder();
     for (let i=0;i<this.objects.length;i++) {
       const obj=this.objects[i], counts=this.counts[i];
-      if (!obj.visible || !obj.parent.visible || !counts || !obj.count) continue;
-      const active=casterOrder(obj,this.matrix.multiplyMatrices(light,obj.matrixWorld),
+      if (!obj.visible || !obj.parent.visible) continue;
+      this.mask[i]=casterMask(obj,this.matrix.multiplyMatrices(light,obj.matrixWorld),tiles);
+      if (!counts || !obj.count) continue;
+      const active=casterOrder(obj,this.matrix,
         tiles,this.packed,this.order,counts);
       if (active) this.device.queue.writeBuffer(this.local,this.starts[i]*64,this.packed,0,active*16);
     }
@@ -163,16 +208,22 @@ class NativeDepth {
       const pass=cmd.beginRenderPass({
         colorAttachments:[], depthStencilAttachment:{view:attachment,depthLoadOp:'clear',depthClearValue:1,depthStoreOp:'store'},
       });
-      pass.setPipeline(this.pipeline);
+      let activePipeline;
       pass.setBindGroup(0,bind);
       pass.setVertexBuffer(1,this.ids);
       pass.setVertexBuffer(2,this.local);
       for (let i=0;i<this.objects.length;i++) {
         const obj=this.objects[i];
-        if (!obj.visible || !obj.parent.visible) continue;
+        if (!obj.visible || !obj.parent.visible || !(this.mask[i] & (1<<k))) continue;
         const count=this.counts[i]?.[k] ?? (obj.isInstancedMesh ? obj.count : 1);
         if (!count) continue;
-        this.matrix.multiplyMatrices(m,obj.matrixWorld).toArray(this.transforms,i*16);
+        const pipeline=obj.isInstancedMesh ? this.pipeline : this.solid;
+        if (pipeline!==activePipeline) {
+          pass.setPipeline(pipeline);
+          activePipeline=pipeline;
+        }
+        this.matrix.multiplyMatrices(m,obj.matrixWorld);
+        this.matrix.toArray(this.transforms,i*16);
         const g=this.geometry.get(obj.geometry);
         pass.setVertexBuffer(0,g.position);
         pass.setIndexBuffer(g.index,g.format);
@@ -199,8 +250,10 @@ class GlDepth {
   constructor(renderer,objects,textures) {
     this.renderer=renderer;
     this.objects=objects;
+    this.mask=new Uint8Array(objects.length);
     this.scene=new THREE.Scene();
     this.camera=new THREE.OrthographicCamera();
+    this.matrix=new THREE.Matrix4();
     this.material=new THREE.ShaderMaterial({
       vertexShader:`varying float coverage;
       void main(){
@@ -235,13 +288,17 @@ class GlDepth {
     try {
       for (let i=0;i<this.objects.length;i++) {
         const mesh=this.scene.children[i];
-        mesh.visible=this.objects[i].visible && this.objects[i].parent.visible;
+        this.mask[i]=casterMask(this.objects[i],this.matrix.multiplyMatrices(light,this.objects[i].matrixWorld),tiles);
         if (mesh.isInstancedMesh) mesh.count=this.objects[i].count;
         mesh.matrix.copy(this.objects[i].matrixWorld);
         mesh.matrixWorldNeedsUpdate=true;
       }
       for (let i=0;i<tiles.length;i++) {
         this.camera.projectionMatrix.copy(clip(light,tiles[i],false));
+        for (let j=0;j<this.objects.length;j++) {
+          const obj=this.objects[j], mesh=this.scene.children[j];
+          mesh.visible=obj.visible && obj.parent.visible && !!(this.mask[j] & (1<<i));
+        }
         renderer.setRenderTarget(this.maps[i]);
         renderer.clearDepth();
         renderer.render(this.scene,this.camera);
@@ -289,11 +346,11 @@ export class PortSun {
     }
     // Let the collar pull focus only on final approach. A camera beside
     // the tower can be kilometres from A01 but metres from its own shadow.
-    const gateWeight=1-THREE.MathUtils.smootherstep(range,520,1350);
+    const gateWeight=1-THREE.MathUtils.smootherstep(range,180,505);
     // At a grazing angle, a camera-centred tile spends half its texels
     // behind the eye. Follow the actual view (including chase orbit) but
     // keep the eye inside the unblended region even in a tight turn.
-    const localExtent=384;
+    const localExtent=168;
     if (camera) {
       axis.set(0,0,-.58*localExtent).applyQuaternion(camera.quaternion).add(camera.position);
     } else axis.setScalar(0);
@@ -301,7 +358,7 @@ export class PortSun {
     else focus.copy(axis);
     // A district centre is not a distance to the wall. Rescaling the
     // cascade with every passing fitting makes silhouettes crawl over
-    // the receiving plate. Lock it to a station-space grid at 0.25 m.
+    // the receiving plate. Lock it to a station-space grid at 10.94 cm.
     const extent=gateWeight>0
       ? THREE.MathUtils.lerp(localExtent,Math.max(126,range*.90),gateWeight)
       : localExtent;
@@ -310,7 +367,7 @@ export class PortSun {
     this.tiles[1].set(Math.round(focus.x/texel)*texel,Math.round(focus.y/texel)*texel,extent,mapSize[1]);
     // Keep multi-kilometre surfaces off the 23 m/texel silhouette map
     // even when a nearby service panel pulls the first cascade very close.
-    const span=2560;
+    const span=1792;
     const pitch=2*span/mapSize[2];
     this.tiles[2].set(Math.round(focus.x/pitch)*pitch,Math.round(focus.y/pitch)*pitch,span,mapSize[2]);
     this.depth.draw(light,this.tiles);
