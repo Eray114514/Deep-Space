@@ -1,5 +1,5 @@
 // applyWaterWaves, MeshPhysicalMaterial. Translation sources: water-regional-
-// wave-field-v37-cinematic-snell ordinary and tidal .active.vert/.active.frag.
+// wave-field ordinary and tidal .active.vert/.active.frag.
 // Capture with tools/webgpu-world/capture-programs.js water-regional ocean-<view>.
 // The closed, double-sided surface uses signed vertex bathymetry and procedural
 // sky reflection. Transparency blends over the opaque scene with depth writes.
@@ -23,7 +23,8 @@ const OCEAN_LAYOUT = [
   ['uDeepC', 'vec3f'], ['uShelfC', 'vec3f'],
   ['uShallowC', 'vec3f'], ['uAbsorption', 'vec3f'],
   ['uShelfSpan', 'f32'], ['uBiologicalActivity', 'f32'],
-  ['uDepthHazeDistance', 'f32'], ['uMesoOffsets', 'vec4f'],
+  ['uWaterCloudR', 'f32'], ['uWindRows', 'array<vec4f, 36>'],
+  ['uShoreU', 'vec4f'], ['uShoreV', 'vec4f'], ['uShoreTint', 'vec3f'],
   ['uWaterSssColor', 'vec3f'], ['uWaterSssStrength', 'f32'],
   ['uWaterLangmuir', 'f32'], ['uWaterWhitecap', 'vec2f'],
   ['uWaterOpticsParams', 'vec4f'], ['uWaterBiolumColor', 'vec3f'],
@@ -48,6 +49,8 @@ const textures = [
   { binding: 5, uniform: 'uMacroTerrainMap', texelData: true },
   { binding: 6, uniform: 'air_tOpticalDepth', sampler: { binding: 7 } },
   { binding: 8, uniform: 'air_tMultipleScattering', sampler: { binding: 9 } },
+  { binding: 10, uniform: 'uWindSea', sampler: { binding: 11 } },
+  { binding: 12, uniform: 'uShoreHeight', sampler: { binding: 13 } },
 ];
 const bindings = 'struct OceanUniforms {\n'
   + OCEAN_LAYOUT.map(([name, type]) => `  ${name}: ${type},`).join('\n')
@@ -119,8 +122,10 @@ fn oceanWaveField(relativePosition: vec3f, footprint: f32) -> vec4f {
     let phase = mode.w * dot(relativePosition, mode.xyz) + U.uOceanPhases[i].x;
     let fundamental = oceanWaveFilter(mode.w, footprint);
     let harmonic = 0.22 * oceanWaveFilter(2.0 * mode.w, footprint);
-    let height = fundamental * sin(phase) + harmonic * sin(2.0 * phase);
-    let slope = mode.w * (fundamental * cos(phase) + 2.0 * harmonic * cos(2.0 * phase));
+    let sn = sin(phase);
+    let cs = cos(phase);
+    let height = sn * (fundamental + 2.0 * harmonic * cs);
+    let slope = mode.w * (fundamental * cs + 2.0 * harmonic * (2.0 * cs * cs - 1.0));
     result += vec4f(height, mode.xyz * slope) * U.uOceanPhases[i].y;
   }
   return result * max(0.0, U.uOceanHeight) * U.uOceanNormalization;
@@ -133,26 +138,12 @@ var<private> gWaterFoam: f32 = 0.0;
 var<private> gWaterWakeFoam: f32 = 0.0;
 var<private> gWaterLangmuir: f32 = 0.0;
 var<private> gWaterRoughness: f32 = 0.16;
-var<private> gWaterDetail: vec2f = vec2f(0.5);
+var<private> gWaterWind: vec2f = vec2f(0.0);
 var<private> gWaterMacroSlope: vec2f = vec2f(0.0);
-var<private> gWaterCloud: f32 = 0.0;
 var<private> gWaterShallow: f32 = 0.0;
 var<private> gWaterFacetLight: f32 = 0.5;
 var<private> gWaterCrest: f32 = 0.0;
 var<private> gWaterShoalMask: f32 = 1.0;
-fn waterHash21(p: vec2f) -> f32 {
-  var p3: vec3f = fract(vec3f(p.xyx) * vec3f(0.1031, 0.1030, 0.0973));
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
-fn waterNoise2(p: vec2f) -> f32 {
-  let i = floor(p);
-  var f: vec2f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(waterHash21(i), waterHash21(i + vec2f(1.0, 0.0)), f.x),
-    mix(waterHash21(i + vec2f(0.0, 1.0)),
-    waterHash21(i + vec2f(1.0, 1.0)), f.x), f.y);
-}
 @diagnostic(off, derivative_uniformity)
 fn waterFbm2(p: vec2f) -> f32 {
   // The shared tile already contains four octaves. Hardware mipmaps
@@ -296,19 +287,97 @@ fn oceanWakePacket(along: f32, lateral: f32, age: f32, speed: f32, strength: f32
 }
 
 fn waterDetail(p: vec3f, scale: f32, drift: vec2f) -> vec2f {
-  // Work in a camera-local tangent-sized frame near the patch so the
-  // 6,000 km planet does not quantise metre-scale facets in mediump
-  // arithmetic. Two unrelated world projections feed non-periodic
-  // value-noise fBm; unlike the old tiled normal texture and analytic
-  // sines, this cannot form kilometre-long rails or rectangular cells.
+  // Use the same rebased coordinates for the foam grain and swash.
   return vec2f(
     oceanDetailA(p, drift * 9.0),
     oceanDetailB(p, drift.yx * vec2f(-7.0, 11.0)));
 }
-@diagnostic(off, derivative_uniformity)
-fn waterWaveGradient() -> vec3f {
-  let footprint = max(length(dpdx(vOceanRelative)), length(dpdy(vOceanRelative)));
-  return oceanWaveField(vOceanRelative, footprint).yzw;
+// Recover the slope in body axes, not in the camera tangent frame. The
+// convergence channel is signed so it vanishes when the band is unresolved.
+fn windTrain(row: i32, point: vec3f, up: vec3f, footprint: f32) -> vec4f {
+  let a = U.uWindRows[row];
+  let b = U.uWindRows[row + 1];
+  let uv = vec2f(dot(point, a.xyz) + a.w, dot(point, b.xyz) + b.w);
+  let span = inverseSqrt(dot(a.xyz, a.xyz));
+  let lod = log2(max(1.0, footprint * 208.0 / span));
+  let axis = a.xyz * span;
+  let across = b.xyz * span;
+  let support = smoothstep(0.16, 0.88, abs(dot(cross(axis, across), up)));
+  if (support <= 0.0) { return vec4f(0.0); }
+  let wave = textureSampleLevel(uWindSea, uWindSeaSampler, uv, lod) - 0.5;
+  return vec4f(axis * wave.x + across * wave.y, wave.z * 0.78 + wave.w * 0.45) * support;
+}
+
+fn windBand(row: i32, point: vec3f, up: vec3f, footprint: f32) -> vec4f {
+  return windTrain(row, point, up, footprint)
+    + windTrain(row + 2, point, up, footprint)
+    + windTrain(row + 4, point, up, footprint);
+}
+
+// Transport energy from unresolved ripples to the sun lobe continuously.
+// Large bands bend and break up the smaller ones instead of tracing the
+// projection grid. Never phase-warp the contact solver's displaced geometry.
+var<private> gWaterDrift: vec3f;
+fn windSurface(point: vec3f, up: vec3f, footprint: f32) -> vec4f {
+  let large = windBand(30, point, up, footprint);
+  // Two independent long bands let the GPU overlap their reads.
+  // Bend each pair of shorter bands together to limit dependent fetches.
+  let banks = windBand(24, point, up, footprint);
+  gWaterDrift = large.xyz * 126.0 + banks.xyz * 26.0;
+  var sea = large * 0.135 + banks * 0.245;
+  if (footprint < 34.0) {
+    var warped = point + banks.xyz * 18.0 + large.xyz * 24.0;
+    let chop = windBand(18, warped, up, footprint);
+    sea += chop * (0.39 * (1.0 - smoothstep(17.0, 34.0, footprint)));
+    if (footprint < 8.6) {
+      warped = point + banks.xyz * 8.5 - large.xyz * 7.0;
+      let shortSea = windBand(12, warped, up, footprint);
+      sea += shortSea * (0.46 * (1.0 - smoothstep(5.0, 8.6, footprint)));
+      if (footprint < 1.9) {
+        warped = point + shortSea.xyz * 0.76 + chop.xyz * 0.95;
+        let ripple = windBand(6, warped, up, footprint);
+        sea += ripple * (0.41 * (1.0 - smoothstep(0.9, 1.9, footprint)));
+        if (footprint < 0.42) {
+          warped = point + shortSea.xyz * 0.3 - chop.xyz * 0.37;
+          sea += (windBand(0, warped, up, footprint))
+            * (0.35 * (1.0 - smoothstep(0.25, 0.42, footprint)));
+        }
+      }
+    }
+  }
+  return sea;
+}
+
+// Several kilometres of wind shadow and sediment circulation. Coordinates
+// are planet fixed, including when a near-mesh job is published mid-flight.
+fn waterMass(p: vec3f) -> vec2f {
+  let uv = vec2f(p.x + p.z * 0.62, p.y - p.z * 0.47);
+  let eddy = textureSample(uDetailTex, uDetailTexSampler, uv * 0.000018).rg - 0.5;
+  let drift = textureSample(uDetailTex, uDetailTexSampler, vec2f(p.z - p.y * 0.61, p.x + p.y * 0.46)
+    * 0.000129 + eddy * 0.53).gr - 0.5;
+  return clamp(eddy * 2.2 + drift * 1.65, vec2f(-1.0), vec2f(1.0));
+}
+// Trace low-elevation reflections against the actual signed water survey.
+// Fade individual hits at the map edge so a recenter never paints a box.
+fn shoreHorizon(ray: vec3f, elevation: f32, distanceToEye: f32) -> f32 {
+  if (U.uShoreU.w < 0.5 || U.uNearPatchRadius <= 0.0 || elevation > 0.49
+      || distanceToEye > 3400.0) { return 0.0; }
+  let fromCenter = vOceanRelative + U.uOceanAnchorToPatch;
+  let start = vec2f(dot(fromCenter, U.uShoreU.xyz), dot(fromCenter, U.uShoreV.xyz));
+  let stepUV = vec2f(dot(ray, U.uShoreU.xyz), dot(ray, U.uShoreV.xyz));
+  var reach = 24.0;
+  var hit = 0.0;
+  for (var j = 0; j < 6; j++) {
+    let sampleUV = start + stepUV * reach;
+    let extent = max(abs(sampleUV.x), abs(sampleUV.y));
+    let edge = 1.0 - smoothstep(0.35, 0.5, extent);
+    let encoded = textureSampleLevel(uShoreHeight, uShoreHeightSampler, sampleUV + 0.5, 0.0).r * 31.875;
+    let excess = (encoded * encoded - 0.6) / reach - elevation;
+    hit = max(hit, smoothstep(-0.006, 0.024, excess) * edge);
+    reach *= 2.26;
+  }
+  return hit * (1.0 - smoothstep(0.25, 0.49, elevation))
+    * (1.0 - smoothstep(1600.0, 3400.0, distanceToEye));
 }
 fn waterCloud(localDirection: vec3f) -> f32 {
   let cd = U.uCloudMat * normalize(localDirection);
@@ -362,7 +431,9 @@ fn surfaceWaterReflectedSky(localPos: vec3f, localReflectDir: vec3f, roughness: 
 
   // Ray-shell parallax cloud reflection using shared weather atlas
   let reflCloud = fallbackCloud;
-  let tCloud = 6000.0;
+  let offset = max(0.0, U.uWaterCloudR * U.uWaterCloudR - dot(localPos, localPos));
+  let b = dot(localPos, rDir);
+  let tCloud = sqrt(b * b + offset) - b;
   if (reflCloud > 0.005) {
     let airToCloudT = exp(-min(ext * min(tCloud, 32000.0), vec3f(12.0)));
     let cloudRad = cloudBaseLit * 0.42;
@@ -372,7 +443,8 @@ fn surfaceWaterReflectedSky(localPos: vec3f, localReflectDir: vec3f, roughness: 
   // Coastal mountain horizon occlusion on low-elevation reflection rays
   if (muR < 0.38 && length(vViewPosition) < 120000.0) {
     let coastOcc = mix(0.45, 1.0, surfaceMacroTerrainShadow(localPos, rDir));
-    skyRadiance *= mix(coastOcc, 1.0, smoothstep(0.08, 0.38, muR));
+    let fade = max(smoothstep(0.08, 0.38, muR), smoothstep(55000.0, 120000.0, length(vViewPosition)));
+    skyRadiance *= mix(coastOcc, 1.0, fade);
   }
   // Night-sky & moonlight reflection on dark-side ocean waters
   let sunMuW = dot(radial, normalize(U.air_uSunDirection0));
@@ -394,11 +466,8 @@ struct VOut {
   @location(2) vLocalPos: vec3f,
   @location(3) vOceanRelative: vec3f,
   @location(4) vWaveUp: vec3f,
-  @location(5) vWaveT: vec3f,
-  @location(6) vWaveB: vec3f,
   @location(7) vSunDirView: vec3f,
   @location(8) vSecondarySunDirView: vec3f,
-  @location(9) vMacroSlope: vec2f,
   // Pack scalar GLSL varyings into one inter-stage location.
   @location(10) wave: vec4f, // vDepth, vWaveHeight, vWaterCell, vWaveNear
   @location(11) vNearPatchPass: f32,
@@ -431,8 +500,6 @@ struct VOut {
   out.vNearPatchPass = aNearPatchPass;
   out.wave.z = aWaterCell;
   let waveUp = normalize(out.vLocalPos);
-  let waveT = normalize(cross(waveUp, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(waveUp.y) < 0.92)));
-  let waveB = cross(waveUp, waveT);
   var macroWave: f32 = 0.0;
   // Both meshes use the same pre-displacement rendered position and
   // sampling anchor. Never subtract planet-scale Float32 attributes.
@@ -443,24 +510,18 @@ struct VOut {
   let patchGeometry = 1.0 - smoothstep(U.uNearPatchRadius - 1840.0,
     U.uNearPatchRadius - 640.0, patchDistanceVertex);
   let geometryNear = step(0.5, aNearPatchPass) * patchGeometry;
-  var waveGradient: vec3f = vec3f(0.0);
   if (geometryNear > 0.0001) {
     let localCell = max(4.0, aWaterCell);
     let waveSample = oceanWaveField(out.vOceanRelative, localCell);
     macroWave = waveSample.x;
-    waveGradient = waveSample.yzw;
   }
   let shoal = min(1.0, max(0.0, out.wave.x) * 0.62 / max(U.uOceanHeight, 0.001));
   let tidalSample = oceanTidalEvent(out.vOceanRelative, out.wave.x);
   let displacedWave = macroWave * shoal * geometryNear + tidalSample.x;
   transformed += waveUp * (displacedWave + 0.18);
   out.vWaveUp = normalize(object.normalMatrix * waveUp);
-  out.vWaveT = normalize(object.normalMatrix * waveT);
-  out.vWaveB = normalize(object.normalMatrix * waveB);
   out.vSunDirView = normalize(object.normalMatrix * U.uSunDir);
   out.vSecondarySunDirView = normalize(object.normalMatrix * U.uSecondarySunDir);
-  out.vMacroSlope = vec2f(dot(waveGradient, waveT),
-    dot(waveGradient, waveB)) * shoal * geometryNear;
   out.wave.y = displacedWave;
   var mvPosition: vec4f = vec4f(transformed, 1.0);
   mvPosition = object.modelViewMatrix * mvPosition;
@@ -484,11 +545,8 @@ struct VOut {
   vLocalPos = in.vLocalPos;
   vOceanRelative = in.vOceanRelative;
   let vWaveUp = in.vWaveUp;
-  let vWaveT = in.vWaveT;
-  let vWaveB = in.vWaveB;
   let vSunDirView = in.vSunDirView;
   let vSecondarySunDirView = in.vSecondarySunDirView;
-  let vMacroSlope = in.vMacroSlope;
   let vWaveNear = in.wave.w;
   let vDepth = in.wave.x;
   let vWaveHeight = in.wave.y;
@@ -499,8 +557,6 @@ struct VOut {
   var totalEmissiveRadiance: vec3f = U.emissive;
 
   if (U.uSurfaceDepthOnly > 0.5) { return vec4f(0.0); }
-  initializeSurfaceCloudLighting(vLocalPos);
-  initializeSurfaceMedium(vLocalPos);
   {
     let patchDistance = oceanPatchDistance(vOceanRelative);
     if (U.uNearPatchRadius > 0.0) {
@@ -520,6 +576,8 @@ struct VOut {
       if (vNearPatchPass < 0.5 && patchDistance < patchHandoff - underwaterOverlap) { discard; }
       if (vNearPatchPass > 0.5 && patchDistance >= patchHandoff + underwaterOverlap) { discard; }
     }
+    initializeSurfaceCloudLighting(vLocalPos);
+    initializeSurfaceMedium(vLocalPos);
     let localUp = normalize(vLocalPos);
     let localT = normalize(cross(localUp, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(localUp.y) < 0.92)));
     let localB = cross(localUp, localT);
@@ -528,12 +586,11 @@ struct VOut {
     // into long vertical fabric streaks. The anchor remains unchanged.
     let viewDist = length(vViewPosition);
     let detailPosition = vOceanRelative + localUp * vWaveHeight;
-    let detailFade = 1.0 - smoothstep(22000.0, 48000.0, viewDist);
+    let detailFade = 1.0 - smoothstep(600.0, 1650.0, viewDist);
     var detailSample = vec2f(0.5);
     if (detailFade > 0.001) {
       detailSample = mix(vec2f(0.5), waterDetail(detailPosition, U.uWaveS, vec2f(U.uTime * 0.095, -U.uTime * 0.065)), detailFade);
     }
-    gWaterDetail = detailSample;
     // A real waterline advances and retreats over the authored contour.
     // Modulate depth with a broad stochastic swash field and the actual
     // geometric crest so the coverage, wet band and foam never collapse
@@ -544,7 +601,7 @@ struct VOut {
     // Kilometre-wide triangles can interpolate a dry cape across a
     // deep inlet. Opaque terrain already occludes inland water. Let it
     // own the silhouette until the bathymetry resolves the shoreline.
-    let coarseShell = (1.0 - vNearPatchPass) * smoothstep(150.0, 720.0, vWaterCell);
+    let coarseShell = smoothstep(mix(150.0, 400.0, vNearPatchPass), 720.0, vWaterCell);
     if (frontFacing && coarseShell < 0.001 && edgeDepth <= -0.85) { discard; }
     let edgeCoverage = select(1.0, mix(smoothstep(-0.85, 0.22, edgeDepth), 1.0, coarseShell), frontFacing);
     let dep = max(edgeDepth, coarseShell * 36.0);
@@ -560,140 +617,79 @@ struct VOut {
     gWaterShoalMask = mix(0.28, 1.0, clamp(dep / max(U.uOceanHeight * 2.2, 2.0), 0.0, 1.0));
     let viewCos = clamp(abs(dot(normalize(vWaveUp),
       normalize(vViewPosition))), 0.015, 1.0);
-    // Sea-floor light makes a down/up trip through the column. The
-    // coefficients scale with the planet's real bathymetry, preserving
-    // a broad shelf-to-abyss response instead of saturating at 20 m.
-    let waterPath = 2.0 * opticalDepth / viewCos;
+    let waterPath = opticalDepth * (1.0 + inverseSqrt(0.438 + 0.562 * viewCos * viewCos));
     let transmission = exp(-U.uAbsorption * waterPath);
-    let depthHaze = smoothstep(0.0, U.uDepthHazeDistance, opticalDepth) * 0.9;
-    let bodyTransmit = transmission * (1.0 - depthHaze);
     let fragmentShoal = min(1.0, dep * 0.62 / max(U.uOceanHeight, 0.001));
-    if (vWaveNear > 0.001) {
-      if (fragmentShoal > 0.001 && opticalFootprint < 900.0) {
-        let analyticWaveGradient = waterWaveGradient();
-        gWaterMacroSlope = vec2f(dot(analyticWaveGradient, localT),
-          dot(analyticWaveGradient, localB)) * fragmentShoal * vWaveNear;
-      }
-      let tidalFragment = oceanTidalEvent(vOceanRelative, dep);
-      let tidalGradient = tidalFragment.yzw;
-      gWaterMacroSlope += vec2f(dot(tidalGradient, localT), dot(tidalGradient, localB)) * vWaveNear;
-    } else {
-      let tidalFragment = vec4f(0.0);
+    let current = waterMass(vLocalPos);
+    let wind = windSurface(detailPosition, localUp, opticalFootprint);
+    let seaEnergy = smoothstep(0.7, 6.5, U.uOceanHeight);
+    let gust = clamp(0.82 + current.x * 0.48 + 0.28 * seaEnergy, 0.42, 1.42);
+    gWaterWind = vec2f(dot(wind.xyz, localT), dot(wind.xyz, localB))
+      * U.uWaterOpticsParams.z * gust * gWaterShoalMask;
+    var incidentCrest = 0.0;
+    if (vWaveNear > 0.001 && opticalFootprint < 400.0) {
+      // The fragment owns the optical crest on BOTH meshes. Using the
+      // mesh height here painted a bright disc around the near patch.
+      let distant = smoothstep(450.0, 2450.0, viewDist);
+      // Refract distant wave fronts through broad wind cells. Leave
+      // the near-field contact surface and its normal in phase.
+      let resolved = oceanWaveField(vOceanRelative + gWaterDrift * distant, opticalFootprint);
+      let support = fragmentShoal * vWaveNear * (1.0 - smoothstep(180.0, 400.0, opticalFootprint));
+      incidentCrest = resolved.x * support / max(U.uOceanHeight, 0.25);
+      let tidalGradient = oceanTidalEvent(vOceanRelative, dep).yzw;
+      let slope = resolved.yzw * support * (1.0 - 0.26 * distant) + tidalGradient * vWaveNear;
+      gWaterMacroSlope = vec2f(dot(slope, localT), dot(slope, localB));
     }
-    let smallDetail = clamp(detailSample.r * 0.58 + detailSample.g * 0.42,
-      0.0, 1.0);
-    var refractiveWarp: f32 = 0.0;
-    var caustic: f32 = 0.0;
-    if (dep < 95.0 && U.uDay > 0.002 && viewDist < 6500.0) {
-      let causticFade = 1.0 - smoothstep(4200.0, 6500.0, viewDist);
-      refractiveWarp = (oceanCausticWarp(vOceanRelative,
-        vec2f(U.uTime * 0.035, -U.uTime * 0.027)) - 0.5) * causticFade;
-      caustic = pow(smoothstep(0.51, 0.86,
-        oceanCaustic(vOceanRelative, vec2f(refractiveWarp * 3.2)
-        + vec2f(U.uTime * 0.19, -U.uTime * 0.13))), 2.0)
-        * exp(-dep * 0.024) * U.uDay * causticFade;
-    }
-    let seabed = U.uShallowC * (0.76 + caustic * 0.72)
-      * (0.92 + refractiveWarp * 0.2);
-    let shelfSpan = max(80.0, U.uShelfSpan);
-    let innerShelf = smoothstep(1.5, max(26.0, shelfSpan * 0.14), opticalDepth);
-    let outerShelf = smoothstep(max(24.0, shelfSpan * 0.09), shelfSpan * 1.4, opticalDepth);
-    let abyssRamp = smoothstep(shelfSpan * 0.85, shelfSpan * 3.0, opticalDepth);
-    let shelfColumn = mix(U.uShallowC * (0.86 + U.uDay * 0.28),
-      U.uShelfC * (0.74 + U.uDay * 0.34), innerShelf);
-    let abyssColumn = U.uDeepC * (0.76 + U.uDay * 0.38) * mix(1.0, 0.78, abyssRamp);
-    let waterScatter = mix(shelfColumn, abyssColumn, outerShelf);
-    diffuseColor = vec4f(seabed * bodyTransmit + waterScatter * (1.0 - bodyTransmit), diffuseColor.a);
-    let authoredDepthColor = mix(shelfColumn, abyssColumn, outerShelf);
-    diffuseColor = vec4f(mix(diffuseColor.rgb, authoredDepthColor,
-      0.22 + outerShelf * 0.42), diffuseColor.a);
-    // Looking down through a clear shelf retains its bright water column;
-    // at grazing angles the body darkens before Fresnel sky reflection
-    // takes over in emissivemap_fragment.
-    diffuseColor = vec4f(diffuseColor.rgb * (mix(0.76, 1.06, smoothstep(0.16, 0.78, viewCos))), diffuseColor.a);
-    diffuseColor = vec4f(diffuseColor.rgb * (0.88 + smallDetail * 0.18), diffuseColor.a);
-    // Approximate unresolved facet skylight below the specular lobe.
-    let facetLight = clamp(0.12 + smallDetail * 0.7
-      + detailSample.g * 0.34
-      + dot(gWaterMacroSlope, vec2f(0.71, -0.49)) * 0.16, 0.0, 1.0);
-    gWaterFacetLight = facetLight;
-    diffuseColor = vec4f(mix(diffuseColor.rgb * vec3f(0.77, 0.88, 0.94),
-      diffuseColor.rgb * vec3f(1.12, 1.1, 1.03), facetLight), diffuseColor.a);
-    let shoreFade = 1.0 - smoothstep(1800.0, 11500.0, viewDist);
-    var shoreFoam: f32 = 0.0;
-    let crestHeight = smoothstep(0.0, 0.12,
-      vWaveHeight / max(U.uOceanHeight, 0.25));
+    let smallDetail = clamp(detailSample.r * 0.58 + detailSample.g * 0.42, 0.0, 1.0);
+    let aeration = clamp(0.5 + wind.w * 1.8 + (smallDetail - 0.5) * 0.38, 0.0, 1.0);
+    gWaterFacetLight = aeration;
+
+    // Refracted view rays never approach grazing inside the denser medium.
+    // The bottom already contributes through alpha. Scattering ramps from
+    // optically thin shallows through suspended sediment to clear open water.
+    let shelfSpan = max(60.0, U.uShelfSpan * (0.38 + current.y * 0.14));
+    let innerShelf = 1.0 - exp(-opticalDepth * 0.052);
+    let outerShelf = 1.0 - exp(-opticalDepth * 1.65 / shelfSpan);
+    let shelfColumn = mix(U.uShallowC * 1.05, U.uShelfC * 0.74, innerShelf);
+    let abyssColumn = U.uDeepC * (0.54 + current.y * 0.12);
+    var body = mix(shelfColumn, abyssColumn, outerShelf);
+    let pigment = mix(U.uDeepC, U.uWaterSssColor * 0.28, 0.48);
+    let plume = smoothstep(-0.15, 0.88, current.y + current.x * 0.27);
+    body = mix(body, pigment, plume * (0.05 + 0.12 * innerShelf));
+    diffuseColor = vec4f(body * (0.74 + 0.26 * viewCos), diffuseColor.a);
+
+    // A shoaling front runs toward decreasing depth. Vary its spacing with
+    // slope and break it into connected sheets, bubble patches and backwash.
+    let shoreFade = (1.0 - smoothstep(2.0, 14.0, opticalFootprint))
+      * (1.0 - smoothstep(3600.0, 14500.0, viewDist));
+    var shoreFoam = 0.0;
+    let crestHeight = smoothstep(0.06, 0.54, incidentCrest + wind.w * 0.48);
     gWaterCrest = crestHeight;
-    let macroSlopeLen = length(gWaterMacroSlope);
-    let needAlongShore = (dep < 24.0 && shoreFade > 0.001)
-      || (crestHeight > 0.001 && macroSlopeLen > 0.035 && dep > 5.0)${tidal ? ' || true' : ''};
     var alongShoreBreak = 0.5;
-    if (needAlongShore) {
+    let breakerDepth = clamp(2.6 + U.uOceanHeight * 1.25, 3.5, 15.0);
+    if (dep < breakerDepth * 1.5 && shoreFade > 0.001) {
       alongShoreBreak = oceanShore(vOceanRelative, vec2f(U.uTime * 0.032, -U.uTime * 0.024));
+      let turbulent = (alongShoreBreak - 0.5) * 2.8 + wind.w * 0.96;
+      let line = sqrt(max(vDepth, 0.0) + 0.15) * 4.15 + U.uTime * 1.37 + turbulent;
+      let bore = sin(line) * 0.5 + 0.5;
+      let white = smoothstep(0.55, 1.05, bore + turbulent * 0.14 + incidentCrest * 0.64);
+      let patches = smoothstep(0.20, 0.76, smallDetail * 0.72 + aeration * 0.28);
+      let pores = mix(patches, 0.62, smoothstep(0.3, 3.0, opticalFootprint));
+      let surf = (1.0 - smoothstep(0.25, breakerDepth * 1.5, dep))
+        * smoothstep(0.28, 0.72, 0.33 + alongShoreBreak * 0.52 + incidentCrest * 0.6);
+      let swash = (1.0 - smoothstep(0.04, 1.5, dep)) * (0.32 + 0.68 * bore);
+      shoreFoam = (swash + surf * (white + 0.14)) * (0.18 + pores * 0.82) * shoreFade * U.uFoamK;
     }
-    if (dep < 24.0 && shoreFade > 0.001) {
-      let shoreCoordinates = oceanShorePhase(vOceanRelative, vec2f(0.0, U.uTime * 0.37 / 6.28318530718));
-      let shoreWarp = (alongShoreBreak - 0.5) * 3.4
-        + sin(shoreCoordinates.x * 6.28318530718) * 1.15
-        + sin(shoreCoordinates.y * 6.28318530718) * 0.85;
-      let shorePhase = sqrt(max(dep, 0.08)) * 3.35 - U.uTime * 1.75 + shoreWarp;
-      let waveLine = sin(shorePhase);
-      let shoreBand = pow(1.0 - smoothstep(0.12, 22.0, dep), 0.82);
-      let poreBreak = mix(0.68, smoothstep(0.32, 0.72, smallDetail),
-        1.0 - smoothstep(1.0, 9.0, opticalFootprint));
-      let alongBreak = smoothstep(0.28, 0.76, alongShoreBreak);
-      let breakingCrest = smoothstep(0.42, 0.90, waveLine) * poreBreak;
-      let trailingLace = smoothstep(0.08, 0.62, sin(shorePhase - 0.52))
-        * (1.0 - smoothstep(0.8, 12.0, dep)) * poreBreak * 0.34;
-      let swashNoise = smoothstep(0.40, 0.75,
-        alongShoreBreak * 0.62
-        + (sin(shorePhase * 0.65 + (alongShoreBreak - 0.5) * 2.2) * 0.5 + 0.5) * 0.44);
-      let swashRibbon = (1.0 - smoothstep(0.03, 2.2, dep))
-        * swashNoise * U.uFoamK * 0.40;
-      shoreFoam = ((shoreBand * breakingCrest + trailingLace)
-        * (0.36 + alongBreak * 0.64) * U.uFoamK * 0.82
-        + swashRibbon) * shoreFade;
-    }
-    var openWhitecap: f32 = 0.0;
-    var langmuirStreak: f32 = 0.0;
-    let seaEnergy = smoothstep(0.9, 4.8, U.uOceanHeight);
-    if (crestHeight > 0.001 && macroSlopeLen > 0.025 && dep > 4.0) {
-      let foamPoreUv = oceanCapillary(vOceanRelative + localUp * vWaveHeight,
-        vec2f(U.uTime * 0.08, -U.uTime * 0.055));
-      let foamPore = textureSample(uDetailTex, uDetailTexSampler, foamPoreUv).rg;
-      let resolvedPores = smoothstep(0.40, 0.60, foamPore.x * 0.58 + foamPore.y * 0.42);
-      let crestSlopeGate = smoothstep(0.025, 0.095, macroSlopeLen);
-      let detailGate = smoothstep(U.uWaterWhitecap.y, U.uWaterWhitecap.y + 0.28,
-        smallDetail * 0.65 + alongShoreBreak * 0.35);
-      openWhitecap = crestHeight * resolvedPores * crestSlopeGate
-        * smoothstep(4.0, 26.0, dep) * detailGate
-        * U.uFoamK * U.uWaterWhitecap.x * 0.58;
-      // Trailing aerated foam lace sliding down steep storm wave backs
-      let spumeTail = smoothstep(0.05, 0.16, macroSlopeLen)
-        * smoothstep(0.48, 0.80, foamPore.y)
-        * smoothstep(8.0, 42.0, dep) * seaEnergy * U.uWaterWhitecap.x * 0.24;
-      openWhitecap = max(openWhitecap, spumeTail * crestHeight);
-    }
-    // Wind-aligned Langmuir foam lanes on energetic / stormy seas
-    if (U.uWaterLangmuir > 0.02 && dep > 6.0 && viewDist < 9000.0 && vWaveNear > 0.01) {
-      let langFade = (1.0 - smoothstep(2600.0, 9000.0, viewDist))
-        * smoothstep(6.0, 32.0, dep) * (0.28 + 0.72 * seaEnergy) * vWaveNear;
-      if (langFade > 0.002) {
-        let windAxis = U.uOceanModes[0].xyz - localUp * dot(U.uOceanModes[0].xyz, localUp);
-        let windAxisLen = length(windAxis);
-        let wDir = select(localT, (windAxis / windAxisLen), windAxisLen > 1e-4);
-        let wSide = cross(localUp, wDir);
-        let wPos = vOceanRelative + localUp * vWaveHeight;
-        let lUv = vec2f(dot(wPos, wDir) * 0.0042 - U.uTime * 0.014,
-          dot(wPos, wSide) * 0.029);
-        let lWarp = (textureSample(uDetailTex, uDetailTexSampler, lUv * 0.45 + vec2f(0.19, 0.43)).r - 0.5) * 0.32;
-        let laneA = textureSample(uDetailTex, uDetailTexSampler, vec2f(lUv.x, lUv.y + lWarp)).g;
-        let laneB = textureSample(uDetailTex, uDetailTexSampler, vec2f(lUv.x * 1.9 + 0.31, lUv.y * 2.1 - lWarp)).r;
-        let laneSharp = smoothstep(0.60, 0.86, laneA * 0.62 + laneB * 0.38);
-        langmuirStreak = laneSharp * smoothstep(0.32, 0.78, smallDetail)
-          * U.uWaterLangmuir * langFade * 0.42;
-      }
-    }
+    // Cap the windward face in broken groups. Foam density changes with sea
+    // state and local fetch, and is filtered away before it becomes speckle.
+    let steep = smoothstep(0.035, 0.21, length(gWaterMacroSlope) + length(gWaterWind) * 0.57);
+    let group = incidentCrest + wind.w * 1.14 + (smallDetail - 0.5) * 0.30;
+    let cap = smoothstep(U.uWaterWhitecap.y + 0.095, U.uWaterWhitecap.y + 0.38, group);
+    let offshore = smoothstep(1.0, 9.0, dep) * (1.0 - smoothstep(7.0, 42.0, opticalFootprint));
+    var openWhitecap = cap * steep * offshore * (0.18 + 0.82 * seaEnergy)
+      * U.uWaterWhitecap.x * (0.14 + 0.62 * aeration);
+    let langmuirStreak = smoothstep(0.17, 0.44, wind.w) * (0.18 + crestHeight)
+      * U.uWaterLangmuir * offshore * (0.05 + 0.24 * seaEnergy);
     gWaterLangmuir = langmuirStreak;
 ${tidal ? /* wgsl */`
     let tidalFoamSample = oceanTidalEvent(vOceanRelative, dep);
@@ -767,8 +763,6 @@ ${tidal ? /* wgsl */`
     let foamAlbedo = mix(vec3f(0.93, 0.97, 0.99),
       normalize(max(U.uShallowC, vec3f(0.02))) * 0.95, 0.16);
     diffuseColor = vec4f(mix(diffuseColor.rgb, foamAlbedo, gWaterFoam * 0.92), diffuseColor.a);
-    let cloud = waterCloud(vLocalPos);
-    gWaterCloud = cloud;
     // Preserve a coherent water surface while allowing the actual shelf
     // geometry to read through clear shallows. Deep water is fully
     // opaque; foam locally restores full coverage. Underwater ceiling
@@ -783,9 +777,11 @@ ${tidal ? /* wgsl */`
       diffuseColor = vec4f(diffuseColor.rgb * (0.12), diffuseColor.a);
       diffuseColor.a = 0.97;
     }
-    let distanceRough = smoothstep(2.0, 32.0, opticalFootprint) * 0.12;
-    gWaterRoughness = clamp(0.044 + (1.0 - smallDetail) * 0.082 + distanceRough
-      + gWaterFoam * 0.50 + cloud * 0.05, 0.038, 0.78);
+    let unresolved = smoothstep(0.03, 1.4, opticalFootprint) * 0.04
+      + smoothstep(1.0, 14.0, opticalFootprint) * 0.08
+      + smoothstep(9.0, 115.0, opticalFootprint) * 0.12;
+    gWaterRoughness = clamp((0.043 + unresolved) * gust * U.uWaterOpticsParams.z
+      + gWaterFoam * 0.46, 0.035, 0.64);
   }
   var roughnessFactor: f32 = U.roughness;
   roughnessFactor = gWaterRoughness;
@@ -798,40 +794,7 @@ ${tidal ? /* wgsl */`
     let upL = normalize(vLocalPos);
     let tanL = normalize(cross(upL, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(upL.y) < 0.92)));
     let bitL = cross(upL, tanL);
-    // The stochastic fBm channels are unrelated slope axes. Keeping the
-    // normal field noise-owned removes the perspective-compressed sine
-    // rails that previously read as a brushed-metal plane. Cross-fade
-    // scales smoothly with pixelFootprint so total wave slope stays
-    // fluid and liquid at every altitude rather than stacking.
-    // Keep micro-normals smoothly liquid so wave backs never spike into
-    // dark black facets or reveal a circular near-patch seam.
-    var g: vec2f = (gWaterDetail - 0.5) * 0.68 * U.uWaterOpticsParams.z;
-    let pixelFootprint = max(length(dpdx(vOceanRelative)), length(dpdy(vOceanRelative)));
-    g *= (1.0 - smoothstep(3.0, 26.0, pixelFootprint)) * vWaveNear;
-    let capFade = (1.0 - smoothstep(0.35, 4.2, pixelFootprint)) * vWaveNear;
-    if (capFade > 0.001) {
-      let capillaryUv = oceanCapillary(vOceanRelative, vec2f(U.uTime * 0.42, -U.uTime * 0.29));
-      let capillary = textureSample(uDetailTex, uDetailTexSampler, capillaryUv).rg - 0.5;
-      let fineCapUv = mat2x2f(0.8, -0.6, 0.6, 0.8) * capillaryUv * 2.05 + vec2f(-U.uTime * 0.31, U.uTime * 0.38);
-      let fineCap = textureSample(uDetailTex, uDetailTexSampler, fineCapUv).rg - 0.5;
-      let fineFade = 1.0 - smoothstep(0.08, 1.1, pixelFootprint);
-      g += (capillary * 0.26 + fineCap * 0.16 * fineFade) * U.uWaterOpticsParams.z * capFade;
-    }
-    if (pixelFootprint < 110.0 && vWaveNear > 0.001) {
-      let mesoUv0 = vec2f(dot(vOceanRelative, vec3f(-0.4119600418138221, 0.7929230901901966, -0.44895645333593726)),
-        dot(vOceanRelative, vec3f(0.8961802980157306, 0.2634796293044786, -0.35698649608915256))) * 0.014
-        + U.uMesoOffsets.xy + vec2f(U.uTime * 0.052, -U.uTime * 0.036);
-      let mesoUv1 = vec2f(dot(vOceanRelative, vec3f(0.6181641443733902, -0.34109057157172507, 0.7081880488937868)),
-        dot(vOceanRelative, vec3f(-0.42854161037732325, 0.609037605185278, 0.6674018906516463))) * 0.0055
-        + U.uMesoOffsets.zw + vec2f(-U.uTime * 0.034, U.uTime * 0.026);
-      let meso0 = textureSample(uDetailTex, uDetailTexSampler, mesoUv0).rg - 0.5;
-      let meso1 = textureSample(uDetailTex, uDetailTexSampler, mesoUv1).rg - 0.5;
-      let mesoFade0 = mix(0.24, 0.42, smoothstep(1.5, 8.0, pixelFootprint))
-        * (1.0 - smoothstep(12.0, 48.0, pixelFootprint));
-      let mesoFade1 = mix(0.14, 0.36, smoothstep(5.0, 22.0, pixelFootprint))
-        * (1.0 - smoothstep(26.0, 105.0, pixelFootprint));
-      g += (meso0 * mesoFade0 + meso1 * mesoFade1) * gWaterShoalMask * vWaveNear;
-    }
+    var g = vec2f(0.0);
     if (U.uRippleCount > 0 && length(vViewPosition) < 4500.0) {
       for (var i: i32 = 0; i < 12; i++) {
         if (i >= U.uRippleCount) { break; }
@@ -868,14 +831,15 @@ ${tidal ? /* wgsl */`
         g += mix(impactGradient * 1.18, wakeGradient, step(0.5, rdir.w));
       }
     }
-    let opticalSwellBoost = mix(1.0, clamp(1.22 * U.uWaterOpticsParams.w, 1.0, 1.78),
-      vWaveNear * (1.0 - smoothstep(35.0, 260.0, pixelFootprint)));
-    var finalSlope: vec2f = gWaterMacroSlope * opticalSwellBoost + g * 0.34;
+    var finalSlope = gWaterMacroSlope * (0.72 + U.uWaterOpticsParams.w * 0.22)
+      + gWaterWind + g * 0.54;
     let slopeMag = length(finalSlope);
     if (slopeMag > 0.68) { finalSlope *= 0.68 / slopeMag; }
-    normal = normalize(normal
-      - vWaveT * finalSlope.x
-      - vWaveB * finalSlope.y);
+    // Project in the fragment. Interpolated polar tangent bases can
+    // cancel across the latitude where the reference axis changes.
+    let localSlope = tanL * finalSlope.x + bitL * finalSlope.y;
+    let eyeX = U.uOceanViewToLocal[0];
+    normal = normalize(normal - (localSlope * U.uOceanViewToLocal) * inverseSqrt(dot(eyeX, eyeX)));
   }
   {
     let viewDir = normalize(vViewPosition);
@@ -895,7 +859,13 @@ ${tidal ? /* wgsl */`
     let skySampleDir = select(refrSkyDir, reflectionDir, frontFacing);
     let skySampleRough = select(0.08, gWaterRoughness, frontFacing);
     let skyHeight = clamp(dot(skySampleDir, waveUp), 0.0, 1.0);
-    let cloud = gWaterCloud;
+    // Intersect the actual weather shell along the reflected ray. Surface
+    // cloud shadows are applied once by the cloud composite after this draw.
+    let skyLocal = normalize(U.uSurfaceViewToLocal * skySampleDir);
+    let radialRay = dot(vLocalPos, skyLocal);
+    let toDeck = max(0.0, U.uWaterCloudR * U.uWaterCloudR - dot(vLocalPos, vLocalPos));
+    let rayLength = sqrt(radialRay * radialRay + toDeck) - radialRay;
+    let cloud = waterCloud(vLocalPos + skyLocal * rayLength);
     var sampledSky: vec3f = mix(U.uSkyHorizon, U.uSkyZenith, sqrt(skyHeight));
     if (frontFacing) {
       sampledSky = mix(sampledSky, vec3f(0.46, 0.5, 0.56)
@@ -903,7 +873,7 @@ ${tidal ? /* wgsl */`
     }
     sampledSky = surfaceWaterReflectedSky(
       vLocalPos,
-      normalize(U.uSurfaceViewToLocal * skySampleDir),
+      skyLocal,
       skySampleRough,
       cloud,
       sampledSky
@@ -929,75 +899,53 @@ ${tidal ? /* wgsl */`
         * criticalRing * (0.16 + 0.40 * U.uDay) * (0.65 + 0.6 * gWaterFacetLight);
       totalEmissiveRadiance += mix(tirCol, windowCol, snellWindow) + rimCol;
     } else {
-      let ndv = clamp(abs(dot(normal, viewDir)), 0.0, 1.0);
-      let fresnelRaw = 0.0201 + 0.9799 * pow(1.0 - ndv, 5.0);
-      let fresnel = clamp(fresnelRaw * U.uWaterOpticsParams.y, 0.0, 0.96);
-      diffuseColor = vec4f(diffuseColor.rgb * (mix(1.0 - fresnel * 0.64, 1.0, gWaterFoam)), diffuseColor.a);
-      let reflectedSky = sampledSky;
-      let sunDot = max(dot(reflectionDir, sunDirV), 0.0);
-      var glitterField = 0.5;
-      if (sunDot > 0.008 || (U.uSunset > 1e-3 && sunDot > 1e-4)) {
-        glitterField = oceanGlitter(vOceanRelative, vec2f(U.uTime * 0.16, -U.uTime * 0.11));
+      // Smith-style masking softens only the grazing tail. A facet tilted
+      // below the horizon sees the next wave face, never a second sun.
+      let ndv = clamp(dot(normal, viewDir), 0.0, 1.0);
+      let grazing = 1.0 - ndv;
+      let fresnel = clamp((0.0204 + 0.9796 * pow(grazing, 5.0))
+        * U.uWaterOpticsParams.y / (1.0 + gWaterRoughness * 1.9 * grazing), 0.0, 0.96);
+      let openFace = 1.0 - gWaterFoam * 0.92;
+      let visibleSky = smoothstep(-0.31, 0.05, reflUp);
+      let sunElevation = dot(sunDirV, waveUp);
+      let waterDay = smoothstep(-0.14, 0.23, sunElevation);
+      let upLight = mix(U.uDeepC, U.uShelfC, gWaterShallow * 0.78);
+      let waveFace = upLight * (0.015 + 0.28 * waterDay);
+      let coast = shoreHorizon(skyLocal, max(reflUp, 0.0), length(vViewPosition));
+      let landLight = U.uShoreTint * (0.008 + waterDay * (0.26 + 0.46 * max(0.0, -dot(skySampleDir, sunDirV))));
+      let horizon = mix(sampledSky, landLight + sampledSky * 0.13, coast);
+      let reflection = mix(waveFace + horizon * 0.13, horizon, visibleSky);
+      diffuseColor = vec4f(diffuseColor.rgb * (1.0 - fresnel * openFace * 0.92), diffuseColor.a);
+      totalEmissiveRadiance += (reflection * (fresnel * 1.14 + 0.01)
+        + upLight * (0.005 + 0.095 * waterDay) * (1.0 - fresnel)) * openFace;
+
+      // Narrow resolved solar image and the integrated trail of unresolved
+      // facets share the same reflection vector and extinction through the air.
+      let spread = gWaterRoughness * gWaterRoughness;
+      let peak = U.uWaterOpticsParams.x / (0.00022 + 0.24 * spread);
+      let sunDot = clamp(dot(reflectionDir, sunDirV), 0.0, 1.0);
+      let disc = pow(sunDot, peak) * min(6.5, peak * 0.0055);
+      let halo = pow(sunDot, 28.0 / (1.0 + 34.0 * spread));
+      let lit = smoothstep(-0.01, 0.055, sunElevation);
+      let path = (disc + 0.11 * halo) * lit * visibleSky * openFace * (1.0 - coast);
+      totalEmissiveRadiance += U.uSunColor * sunTrans * min(U.uSunEnergy, 1.8) * path;
+      if (U.uSecondarySunEnergy > 0.0001) {
+        let second = normalize(vSecondarySunDirView);
+        let secondDot = clamp(dot(reflectionDir, second), 0.0, 1.0);
+        totalEmissiveRadiance += U.uSecondarySunColor * min(U.uSecondarySunEnergy, 1.8)
+          * pow(secondDot, peak) * min(5.0, peak * 0.005) * visibleSky * openFace
+          * surfaceStellarTransmission(normalize(U.uSurfaceViewToLocal * second));
       }
-      let glitterBreak = 0.12 + 0.88 * smoothstep(0.45, 0.79,
-        glitterField * 0.72 + gWaterFacetLight * 0.28);
-      let glintPower = mix(1550.0, 200.0, gWaterRoughness) * U.uWaterOpticsParams.x;
-      let broadPower = mix(105.0, 22.0, gWaterRoughness);
-      var sunGlint = 0.0;
-      if (sunDot > 1e-5) {
-        sunGlint = (pow(sunDot, glintPower) * mix(0.92, 0.30, gWaterRoughness) * glitterBreak
-          + pow(sunDot, broadPower) * 0.09 * smoothstep(0.42, 0.84, glitterField))
-          * min(U.uSunEnergy, 1.6);
-      }
-      let secondDot = max(dot(reflectionDir,
-        normalize(vSecondarySunDirView)), 0.0);
-      var secondGlint = 0.0;
-      if (secondDot > 1e-5 && U.uSecondarySunEnergy > 1e-5) {
-        secondGlint = pow(secondDot, glintPower) * mix(0.58, 0.20, gWaterRoughness) * min(U.uSecondarySunEnergy, 1.6);
-      }
-      totalEmissiveRadiance += reflectedSky
-        * (0.022 + gWaterShallow * 0.024
-        + fresnel * mix(0.46, 0.82, max(U.uDay, U.uSunset * 0.88)))
-        * (1.0 - gWaterFoam * 0.74);
-      // Rich upward internal ocean scatter keeps wave troughs luminous
-      // jewel-blue/emerald rather than muddy black when tilted away from sun.
-      let bodyUpScatter = mix(U.uDeepC, U.uShelfC, clamp(gWaterShallow * 0.75 + 0.25, 0.0, 1.0));
-      totalEmissiveRadiance += bodyUpScatter * (0.055 + 0.065 * U.uDay)
-        * (1.0 - fresnel * 0.55) * (1.0 - gWaterFoam * 0.85);
-      // Physical backlit wave-crest subsurface scattering (SSS): sunlight
-      // transmits through thin raised wave crests toward the camera, tinted
-      // by the planet's sea-state archetype and modulated by clouds & ring shadows.
-      let crestSlope = smoothstep(0.035, 0.18, length(gWaterMacroSlope));
-      let subsurfaceWave = clamp(gWaterCrest * 0.85 + crestSlope * 0.55 + gWaterShallow * 0.55, 0.0, 1.0);
-      let sssHalf = normalize(-sunDirV + normal * 0.42);
-      let crestBacklight = pow(clamp(dot(viewDir, sssHalf), 0.0, 1.0), 2.8) * 0.95
-        + max(0.0, dot(normal, sunDirV)) * 0.28;
-      let sssTint = mix(U.uWaterSssColor, U.uShallowC * 1.15, gWaterShallow * 0.48);
-      totalEmissiveRadiance += sssTint * U.uWaterSssStrength
-        * (0.018 + subsurfaceWave * mix(0.055, 0.36, vWaveNear) * (0.26 + crestBacklight * (0.55 + gWaterFacetLight * 0.45)))
-        * (0.14 + U.uDay * 0.86)
-        * mix(vec3f(0.38), sunTrans, 0.76)
-        * (1.0 - gWaterFoam * 0.84);
-      // The broad low-sun lobe stays chromatic while the much narrower
-      // solar core remains bright. Separating them avoids a clipped white
-      // pillar and preserves the warm path across individual wave facets.
-      var warmPath = 0.0;
-      if (sunDot > 1e-5 && U.uSunset > 1e-4) {
-        warmPath = (pow(sunDot, mix(18.0, 5.0, gWaterRoughness)) * 0.34 * glitterBreak
-          + pow(sunDot, 2.4) * 0.038 * smoothstep(0.38, 0.78, glitterField)) * U.uSunset;
-      }
-      let reflectedSunColor = mix(U.uSunColor, vec3f(1.0, 0.12, 0.018),
-        U.uSunset * 0.9);
-      sunGlint *= mix(1.0, 0.012, U.uSunset);
-      if (sunGlint + warmPath > 1e-6) {
-        totalEmissiveRadiance += reflectedSunColor * (sunGlint + warmPath) * sunTrans;
-      }
-      if (secondGlint > 1e-6) {
-        totalEmissiveRadiance += U.uSecondarySunColor * secondGlint
-          * surfaceStellarTransmission(normalize(U.uSurfaceViewToLocal * vSecondarySunDirView));
-      }
+
+      // Transmission is concentrated at thin, backlit crests. Dark troughs
+      // remain the local sea colour, even under the grazing sky reflection.
+      let backlight = pow(max(0.0, dot(viewDir, -sunDirV)), 3.0);
+      let lift = gWaterCrest * (0.18 + gWaterFacetLight * 0.82);
+      let tint = mix(U.uWaterSssColor, U.uShallowC, 0.24 + gWaterShallow * 0.34);
+      totalEmissiveRadiance += tint * U.uWaterSssStrength * sunTrans * openFace
+        * (lift * (0.052 + backlight * 0.23) + gWaterShallow * 0.025) * waterDay;
       totalEmissiveRadiance += vec3f(0.38, 0.46, 0.52)
-        * gWaterFoam * (0.05 + 0.065 * U.uDay);
+        * gWaterFoam * (0.01 + 0.11 * waterDay);
       // Aerated wake water remains bright even when it interrupts a dark
       // reflection. Keeping this separate from generic shore foam makes
       // the two Kelvin shoulders legible in a normal chase camera.
@@ -1010,7 +958,7 @@ ${tidal ? /* wgsl */`
         + gWaterWakeFoam * 2.4
         + gWaterLangmuir * 1.15
         + smoothstep(0.05, 0.20, length(gWaterMacroSlope)) * 0.42, 0.0, 1.0);
-      let biologicalNight = 1.0 - smoothstep(0.0, 0.22, U.uDay);
+      let biologicalNight = 1.0 - smoothstep(0.0, 0.22, waterDay);
       totalEmissiveRadiance += U.uWaterBiolumColor
         * U.uBiologicalActivity * biologicalAgitation * biologicalNight * 2.45;
     }

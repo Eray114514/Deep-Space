@@ -87,8 +87,10 @@ vec4 oceanWaveField(vec3 relativePosition, float footprint) {
     float phase = mode.w * dot(relativePosition, mode.xyz) + uOceanPhases[i].x;
     float fundamental = oceanWaveFilter(mode.w, footprint);
     float harmonic = 0.22 * oceanWaveFilter(2.0 * mode.w, footprint);
-    float height = fundamental * sin(phase) + harmonic * sin(2.0 * phase);
-    float slope = mode.w * (fundamental * cos(phase) + 2.0 * harmonic * cos(2.0 * phase));
+    float sn = sin(phase);
+    float cs = cos(phase);
+    float height = sn * (fundamental + 2.0 * harmonic * cs);
+    float slope = mode.w * (fundamental * cs + 2.0 * harmonic * (2.0 * cs * cs - 1.0));
     result += vec4(height, mode.xyz * slope) * uOceanPhases[i].y;
   }
   return result * max(0.0, uOceanHeight) * uOceanNormalization;

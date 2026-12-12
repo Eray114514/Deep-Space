@@ -755,25 +755,20 @@ struct VOut {
       let causticMask = smoothstep(0.0, 0.45, subDepth) * exp(-subDepth * 0.042)
         * sunElev * (0.30 + 0.70 * nDotSun) * vMat.z * subFade;
       if (causticMask > 0.002) {
-        let cRef = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(nd.y) < 0.9);
-        let cT = normalize(cross(cRef, nd));
-        let cB = cross(nd, cT);
+        // Focus light along two drifting, distorted contours. Both sample
+        // anchored sediment domains so moving the eye never drags the net.
         let relP = terrainDetailPosition() + U.uCanopySun * (subDepth * 0.24);
-        let cp = vec2f(dot(relP, cT), dot(relP, cB)) * 0.62;
-        let ct = U.uTime * 1.15;
-        let w1 = cp + vec2f(sin(cp.y * 0.7 + ct * 0.8), cos(cp.x * 0.7 - ct * 0.65)) * 0.85;
-        let w2 = mat2x2f(0.82, -0.57, 0.57, 0.82) * cp * 1.38
-          + vec2f(cos(cp.y * 0.9 - ct * 0.95), sin(cp.x * 0.85 + ct * 0.72)) * 0.75;
-        let g1 = abs(sin(w1.x + ct * 0.5) + cos(w1.y - ct * 0.42));
-        let g2 = abs(sin(w2.x - ct * 0.62) + cos(w2.y + ct * 0.54));
-        let net1 = pow(clamp(1.0 - g1 * 0.62, 0.0, 1.0), 4.0);
-        let net2 = pow(clamp(1.0 - g2 * 0.62, 0.0, 1.0), 4.0);
-        let causticWeb = clamp((net1 * 0.85 + net2 * 0.75 + net1 * net2 * 1.4), 0.0, 1.6)
-          * (1.0 - smoothstep(0.9, 8.5, pixelMetres));
+        let drift = vec3f(0.39, -0.23, 0.31) * U.uTime;
+        let broad = triDetail(relP + drift, w, U.uTerrainDomains[0], 0) - 0.5;
+        let focus = triDetail(relP - drift * 0.64 + broad * 1.65, w, U.uTerrainDomains[2], 1) - 0.5;
+        let lobe = abs(broad + focus * 0.32);
+        let fold = abs(focus - broad * 0.54);
+        let beam = 0.85 * exp(-lobe * 62.0) + 0.58 * exp(-fold * 75.0);
+        let causticWeb = beam * (1.0 - smoothstep(0.08, 0.95, pixelMetres));
         let causticSpectral = depthAtten / max(max(depthAtten.r, max(depthAtten.g, depthAtten.b)), 0.08);
         let causticTint = mix(causticSpectral, vec3f(1.0, 0.98, 0.92), exp(-subDepth * 0.22));
-        diffuseColor = vec4f(diffuseColor.rgb * mix(1.0, 0.62 + causticWeb * 1.15 * U.uSeaCausticK, clamp(causticMask, 0.0, 0.94)), diffuseColor.a);
-        diffuseColor = vec4f(diffuseColor.rgb + causticTint * causticWeb * causticMask * U.uSeaCausticK * 0.85, diffuseColor.a);
+        diffuseColor = vec4f(diffuseColor.rgb * mix(1.0, 0.93 + causticWeb * 0.84 * U.uSeaCausticK, clamp(causticMask, 0.0, 0.94)), diffuseColor.a);
+        diffuseColor = vec4f(diffuseColor.rgb + causticTint * causticWeb * causticMask * U.uSeaCausticK * 0.24, diffuseColor.a);
       }
     }
     let grainNear = 1.0 - smoothstep(2500.0, 9500.0, viewDist);
