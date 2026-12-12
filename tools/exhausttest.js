@@ -2,6 +2,8 @@
 // the measured slit geometry, the state mapping and the single shader source
 // that both backends run.   node tools/exhausttest.js
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { createReactionJets } from '../src/halcyon/ship/reaction-jets.js';
 import { CHEVRON, EXHAUST_SHAPE, PROXY_STATIONS, exhaustBounds, exhaustLook } from '../src/halcyon/ship/exhaust-shape.js';
 import { EXHAUST_CORE, EXHAUST_LAYOUT, EXHAUST_SHAPE_FN, toGLSL } from '../src/halcyon/ship/exhaust-shader.js';
 
@@ -78,4 +80,44 @@ for (const [name, type] of EXHAUST_LAYOUT) {
 assert.ok(!/\b(?:let|var)\s+\w+\s*=/.test(wgsl), 'every binding in the shared source carries its type');
 assert.ok(/for \(int i = 0; i < STEPS; i\+\+\)/.test(glsl), 'the march loop translated');
 
+// The rig consumes body rates, not steering direction. Spin up and arrest
+// must light opposite diagonals, with no firing during a steady rotation.
+{
+  const root = new THREE.Group();
+  for (const side of ['port','stbd']) {
+    for (const kind of ['brake','fore','aft','up-fore','up-aft','down-fore','down-aft']) {
+      const marker = new THREE.Object3D();
+      marker.name = 'rcs-' + kind + '-' + side;
+      marker.position.set(side === 'port' ? -5 : 5,0,kind.endsWith('aft') ? 14 : -11);
+      marker.scale.setScalar(.16);
+      root.add(marker);
+    }
+  }
+  const rig = createReactionJets(root,new THREE.Group());
+  const nav = { vel: new THREE.Vector3(), quat: new THREE.Quaternion() };
+  const tick = (input,active=true) => {
+    rig.update(1/60,nav,input,active,0);
+    return rig.jets.filter(j => j.level > .1).map(j => j.name.slice(4)).sort();
+  };
+  assert.deepEqual(tick({}),[]);
+  assert.deepEqual(tick({angVelY:.06}),['aft-port','fore-stbd']);
+  for (let i=0;i<30;i++) tick({angVelY:.06});
+  assert.equal(rig.mesh.count,0);
+  assert.deepEqual(tick({}),['aft-stbd','fore-port']);
+  assert.deepEqual(tick({},false),[]);
+  assert.deepEqual(tick({strafe:1}),['aft-port','fore-port']);
+  tick({},false);
+  assert.deepEqual(tick({throttle:-1}),['brake-port','brake-stbd']);
+  assert.equal(rig.forward,0);
+  tick({},false);
+  tick({});
+  assert.deepEqual(tick({angVelZ:.1}),['down-aft-stbd','down-fore-stbd','up-aft-port','up-fore-port']);
+  tick({},false);
+  tick({berthSpeed:0},false);
+  assert.deepEqual(tick({berthSpeed:-1},false),['brake-port','brake-stbd']);
+  tick({berthSpeed:-.4},false);
+  assert.ok(rig.forward>.9);
+  assert.equal(nav.vel.length(),0);
+  assert.equal(nav.quat.w,1);
+}
 console.log('exhaust contract: PASS');

@@ -7491,6 +7491,12 @@ function updateFrame(rafTs) {
     {
       throttle: spaceCtl.throttleInput,
       strafe: spaceCtl.strafeInput,
+      // Signed speed for the display only. The A01 carriage moves the
+      // hull directly while nav.vel belongs to the scripted camera.
+      berthSpeed: state === 'takeoff' && departure
+        ? departure.speed * (departure.returning ? -1 : 1) : null,
+      folding: !!pulseBurst,
+      boosting: boostTarget > 0,
       yaw: spaceCtl.lookInput.yaw,
       pitch: spaceCtl.lookInput.pitch,
       angVelX: spaceCtl.angularVelocity.x,
