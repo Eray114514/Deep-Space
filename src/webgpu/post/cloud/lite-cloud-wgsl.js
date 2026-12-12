@@ -303,7 +303,11 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
     let phaseM = hgPhase(mu, clamp(U.uMieAsymmetry, -0.95, 0.95));
     // gShaft is not temporally reprojected, so use static spatial dither (plus composite filter) to prevent low-sun shimmer.
     let sj = fract(staticJitter + 0.37);
-    for (var i: i32 = 0; i < 16; i++) {
+    // The full-resolution composite masks shafts out to 50 m. Avoid
+    // sixteen atmosphere and shadow lookups behind nearby solid surfaces.
+    // Keep the cloud history itself intact for disocclusion at leaf edges.
+    let shaftSteps = select(16, 0, tMax <= 50.0 && !isSkyDepth(sceneDepth));
+    for (var i: i32 = 0; i < shaftSteps; i++) {
       let x = (f32(i) + sj) / 16.0;
       let t = tMax * x * x;
       let dt = t - previous;
@@ -359,14 +363,16 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
       let warpB = textureSampleLevel(uNoise, sNoise, qRot2 / 58000.0 + 0.31, warpLod + 0.4).r;
       let warpVec = zonal * ((warpA - 0.5) * 0.44) + merid * ((warpB - 0.5) * 0.16);
 
-      // Feathery wind-sheared cirrus fibratus streaks (long silky mares' tails, not busy worms)
-      let fibreLod = log2(max(cirrusFootprint * 26.0 / 34000.0, 1.0));
-      let baseF = qRot / 34000.0 + warpVec;
+      // Stretch the ice field along the wind in planet space. Warp the
+      // fine strands independently so they gather and fray in patches.
+      let filament = q * vec3f(0.52, 1.72, 0.52) / 34000.0;
+      let baseF = cloudRotate1(filament + vec3f(0.0, warpA * 0.42 + warpB * 0.22, 0.0));
+      let fibreLod = log2(max(cirrusFootprint * 48.0 / 34000.0, 1.0));
       let f0 = textureSampleLevel(uNoise, sNoise, baseF, fibreLod).g;
-      let f1 = textureSampleLevel(uNoise, sNoise, baseF + zonal * 0.28, fibreLod).g;
-      let f2 = textureSampleLevel(uNoise, sNoise, baseF - zonal * 0.22 + 0.19, fibreLod).g;
-      let f3 = textureSampleLevel(uDetailNoise, sDetailNoise, (baseF + zonal * 0.16) * 2.0 + 0.4, fibreLod + 0.7).a;
-      var fibre = (f0 + f1 + f2) * 0.22 + f3 * 0.34;
+      let f1 = textureSampleLevel(uNoise, sNoise, baseF * 2.43 + warpVec.yzx * 0.7, fibreLod + 1.2).g;
+      let f2 = textureSampleLevel(uNoise, sNoise, qRot2 / 27000.0 + warpVec, fibreLod).r;
+      let f3 = textureSampleLevel(uDetailNoise, sDetailNoise, baseF * 4.17 + f2 * 0.21, fibreLod + 1.9).a;
+      var fibre = f0 * 0.27 + f1 * 0.23 + f2 * 0.30 + f3 * 0.20;
       // Smoothly attenuate resolved fine streaks at orbital distances without muddy haze bias
       let farVeil = smoothstep(75000.0, 260000.0, cirrusT);
       fibre = mix(fibre, 0.54, farVeil * 0.45);
@@ -395,7 +401,8 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
       let plume = smoothstep(0.32, 0.79, ridge * 0.43 + broad.y * 0.39 + warpB * 0.18);
       let ice = (0.075 + 0.64 * plume) * wHi.highCov * smoothstep(0.015, 0.54, patches);
       let haze = mix(0.18, 1.0, smoothstep(0.085, 0.66, cirrusT / U.uShellBase));
-      let a = max(localWisps * patches, ice * haze) * horizonFade;
+      let strands = mix(0.47, 1.12, smoothstep(0.27, 0.69, fibre));
+      let a = max(localWisps * patches, ice * haze * mix(strands, 1.0, farVeil)) * horizonFade;
       let cellThick = cellRegion * puff * smoothstep(0.64, 0.92, cell);
 
       cirrusA = 1.0 - pow(1.0 - sat(a), 1.0 / max(slant, 0.32));
@@ -510,6 +517,7 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
         d *= smoothstep(12.0, 220.0, ts);
       }
       let crown = gCrown;
+      let hollow = gHollow;
       if (d > 0.002) {
         if (tFront < 0.0) { tFront = ts; }
         let baseR = U.uShellBase + weather.lift + weather.lclShift;
@@ -575,6 +583,21 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
         let valleyAo = mix(mix(0.64, 0.46, orbital), 1.0, relH);
         var ambient = irradiance * (skyLight(max(rp - U.uGroundR, 0.0), sunMuP) * skyW + groundLight * groundW)
           * (CLOUD_AMBIENT_GAIN * mix(0.22, 1.0, ecl)) * (0.56 + 0.44 * exp(-d * 1.8)) * valleyAo;
+        // A trough sees less sky than an exposed crest at the same
+        // relative height. Direct sunlight reaches it only through the
+        // neighbouring billows. Keep the cooler diffuse fill in shadow.
+        let recess = hollow * smoothstep(0.22, 0.77, relH) * (1.0 - orbital);
+        let detail = billowWeight(near);
+        let shoulder = smoothstep(0.20, 2.8, tau);
+        let shelter = recess * mix(shoulder, 0.32 + 0.68 * smoothstep(0.08, 2.45, tau), detail);
+        let shadow = smoothstep(0.24, 3.8, tau) * detail;
+        let diffuseW = smoothstep(0.08, 0.48, sunMuP) * (1.0 - smoothstep(14500.0, 39000.0, ts));
+        sun *= (1.0 - mix(0.58, 0.81, detail) * shelter) * (vec3f(1.0) - vec3f(0.46, 0.37, 0.23) * shadow);
+        // Light catches the shallow outer rim before reaching the sheltered core.
+        let rim = smoothstep(0.48, 0.88, relH) * exp(-tau * 1.7) * (1.0 - orbital);
+        sun *= mix(vec3f(1.0), vec3f(0.83, 0.94, 1.10), diffuseW) * (1.0 + 0.29 * rim);
+        ambient *= vec3f(1.0) - vec3f(0.34, 0.25, 0.10) * shelter;
+        ambient += irradiance * vec3f(0.001, 0.005, 0.014) * shadow * (1.0 - nightW) * ecl;
 
         if (nightW > 0.001 && (U.uMoonEnergy > 0.0001 || U.uNightSkyEnergy > 0.0001)) {
           let nearNightVis = mix(0.06, 1.0, 1.0 - smoothstep(42000.0, 185000.0, ts));
@@ -696,7 +719,7 @@ var<private> cloudAbove: f32 = 0.0;
 var<private> occluded: f32 = 0.0;
 var<private> maxCell: vec2i = vec2i(0, 0);
 
-fn sampleHistoryCatmullRom(uv: vec2f) -> vec4f {
+fn sampleHistoryCatmullRom(uv: vec2f, deck: f32, distant: f32) -> vec4f {
   let pos = uv * U.uHistSize;
   let center = floor(pos - 0.5) + 0.5;
   let f = pos - center;
@@ -724,6 +747,14 @@ fn sampleHistoryCatmullRom(uv: vec2f) -> vec4f {
   let tapMin = min(min(min(t0, t1), min(t2, t3)), t4);
   let tapMax = max(max(max(t0, t1), max(t2, t3)), t4);
   result = clamp(result, tapMin, tapMax);
+  // A stationary reprojection otherwise accumulates the same narrow
+  // steps for many frames. Reuse the four bracketing taps, weighting by
+  // distance to keep the centroid on the projected UV. Keep transmission
+  // paired with premultiplied light across a distant, translucent edge.
+  let across = mix(t1, t3, (f.x + 1.0) / 3.0);
+  let along = mix(t0, t4, (f.y + 1.0) / 3.0);
+  let opaque = 1.0 - smoothstep(0.0, 0.04, tapMax.a);
+  result = mix(result, (across + along) * 0.5, max(0.055 * deck * opaque, 0.17 * distant));
   return vec4f(max(result.rgb, vec3f(0.0)), clamp(result.a, 0.0, 1.0));
 }
 
@@ -814,7 +845,6 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   let clip = U.uPrevProjection * vec4f(previousView, 1.0);
   let uv = ndcToUv(clip.xy / max(clip.w, 1e-6));
   if (!(clip.w > 0.0 && uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0)) { return spatial; }
-  var history = sampleHistoryCatmullRom(uv);
   let motion = length((uv - vUv) * size);
   var m1 = vec4f(0.0);
   var m2 = vec4f(0.0);
@@ -834,6 +864,17 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   if (max(hi.r, max(hi.g, hi.b)) < 1e-4 && lo.a > 0.999) {
     return spatial;
   }
+  // Resolve billows inside opaque decks according to local contrast.
+  // Beyond that, even a translucent edge can span multiple march steps.
+  // Both paths reject near geometry, and history diffusion stops in motion.
+  // At orbital altitude the entire deck is distant, but the march
+  // already prefilters it. Preserve the edges of small weather cells.
+  let inAir = (1.0 - smoothstep(4500.0, 48000.0, r0 - U.uShellTop)) * (1.0 - occluded);
+  let deck = inAir * smoothstep(10000.0, 26000.0, distance) * (1.0 - smoothstep(0.0, 0.04, hi.a))
+    * (1.0 - smoothstep(0.34, 0.78, sigma.g / max(m1.g, 0.08)));
+  let stationary = 1.0 - smoothstep(0.5, 2.0, motion);
+  let distant = inAir * smoothstep(28000.0, 68000.0, distance) * select(0.0, 1.0, km > 0.0);
+  var history = sampleHistoryCatmullRom(uv, deck * stationary, distant * stationary);
   let clampDrive = max(smoothstep(0.25, 1.5, motion), occluded);
   let gamma = mix(1.85, 1.15, clampDrive);
   let pad = ((hi - lo) * 0.22 + vec4f(vec3f(0.018), 0.01)) * (1.0 - occluded * 0.85);
@@ -852,7 +893,8 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   let outlier = smoothstep(0.65, 1.95, abs(nearest.a - m1.a) / max(0.032, sigma.a));
   let fringe = smoothstep(0.01, 0.075, sigma.a) * (1.0 - occluded);
   let resolved = mix(nearest, m1, 0.68 * outlier * fringe);
-  let targetColor = mix(spatial, resolved, exact);
+  let current = mix(spatial, resolved, exact);
+  let targetColor = mix(current, m1, max(0.48 * deck, 0.74 * distant));
   return mix(history, targetColor, max(max(exact * U.uCurrentWeight, moving * 0.28), occluded * 0.5));
 }
 `;
