@@ -556,6 +556,7 @@ export class WebGPUFramePipeline {
       state.begin(camera, origin, {
         context, timeEpoch, body: this.activePlanet, exposure: renderer.toneMappingExposure ?? 1,
       });
+      if (!state.valid) this.post?.glare?.resetMeter();
       state.current.deformationTime = performance.now() / 1000;
       if (temporal) {
         if (!state.valid) state.sequence = 0;

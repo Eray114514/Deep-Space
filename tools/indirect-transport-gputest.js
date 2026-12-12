@@ -85,6 +85,16 @@ try {
     const miss=await sample(2,0,false,true,0.17,-0.90);
     await sample(2,0,false);
     const revealed=await sample(0,0,true,false,0.17,0.90,1.5);
+    // At a half-turn of the view, the same receiver has the opposite
+    // screen-space normal. A real normal change at fixed view must reject it.
+    await sample(2,0,false);
+    const changedNormal=await sample(0,0,true,false,0.17,-0.90);
+    await sample(2,0,false);
+    camera.rotation.z=Math.PI;
+    camera.updateMatrixWorld();
+    const rolled=await sample(0,0,true,false,0.17,-0.90);
+    camera.rotation.z=0;
+    camera.updateMatrixWorld();
     const excluded = [];
     for (const reflection of [false, true]) {
       for (const donorMasks of [[1,0], [0,1]]) {
@@ -92,7 +102,7 @@ try {
       }
     }
     const validation=(await gpu.popErrorScope())?.message;
-    return {bounce,masked,cut,glossy,matte,miss,revealed,excluded,validation};
+    return {bounce,masked,cut,glossy,matte,miss,revealed,changedNormal,rolled,excluded,validation};
   });
   console.log(result);
   assert.ifError(result.validation);
@@ -100,6 +110,8 @@ try {
   assert.equal(result.masked.red,0);
   assert.equal(result.cut.red,0);
   assert.equal(result.revealed.red,0);
+  assert.equal(result.changedNormal.red,0);
+  assert.ok(result.rolled.red>0.002 && result.rolled.red<=0.004, 'retain only clamped light on a camera roll');
   for (const sample of result.excluded) assert.equal(sample.red, 0);
   assert.ok(result.masked.green>0.005 && result.cut.green>0.005);
   assert.ok(result.glossy.red>0.02 && result.glossy.minBlue< -0.005);

@@ -108,8 +108,17 @@ async function sample() {
   maps.drawCascades(sun, context, [], slice => { if (slice === maps.cascades[2]) redrawn = true; });
   const rebased = body.localOffsetToWorld(fixed,new T.Vector3())
     .add(body.posUniv).sub(context.origin).applyMatrix4(maps.cascades[2].sampleMatrix);
+  // Force a refresh after a body rotation and a camera rebase. A fixed
+  // receiver must remain at the same sub-texel coordinates on both axes.
+  const slice = maps.cascades[2];
+  slice.incomplete = true;
+  maps.drawCascades(sun, context, [], () => {});
+  const refreshed = body.localOffsetToWorld(fixed,new T.Vector3())
+    .add(body.posUniv).sub(context.origin).applyMatrix4(slice.sampleMatrix);
+  const phase = [refreshed.x - saved.x, refreshed.y - saved.y]
+    .map(d => d * context.resolution).map(d => Math.abs(d - Math.round(d)));
   return { attenuation: bare.map((v,i)=>v-lit[i]), farShadow: bare.at(-1)-lowSun.at(-1), farCasters, slices,
-    weapon: gunBare.map((v,i)=>v-gunLit[i]), boltLayers, drift: rebased.distanceTo(saved), redrawn };
+    weapon: gunBare.map((v,i)=>v-gunLit[i]), boltLayers, drift: rebased.distanceTo(saved), redrawn, phase };
 }
 const { server, port } = await startServer(0);
 const browser = await launchWebGPUHardwareBrowser();
@@ -129,6 +138,7 @@ try {
   assert.equal(result.farCasters, 1);
   assert.deepEqual(result.boltLayers, [true,false,false,false], 'tiny rigid fittings retain near detail');
   assert.equal(result.redrawn, false);
+  assert.ok(result.phase.every(d => d < 1e-5), 'refresh preserves the rotating body texel lattice');
   assert.ok(result.drift < 1e-8, 'cached projection tracks translation and body rotation');
   assert.ok(result.weapon.every(v=>v>0.1), 'weapon receives self and world occlusion');
   assert.ok(result.slices[0].casters < result.slices[2].casters);

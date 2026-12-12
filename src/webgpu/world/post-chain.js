@@ -156,6 +156,7 @@ export class WebGPUPostChain {
 
   resetHistory() {
     this.cloud?.resetHistory();
+    this.glare?.resetMeter();
   }
 
   dispose() {

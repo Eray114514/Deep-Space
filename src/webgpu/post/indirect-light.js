@@ -44,13 +44,11 @@ export class IndirectLight {
     const step = Math.min(1,(now-(this.lastTime ?? now-300))/220);
     this.fade += Math.sign(target-this.fade)*Math.min(step,Math.abs(target-this.fade));
     this.lastTime = now;
-    // The cabin has baked irradiance and dedicated fixtures. The authored
-    // hemisphere carries a larger share of daylight on outdoor geometry.
-    const day = this.lightingFrame?.day ?? 0;
-    this.fillShare = this.fade*(indoor ? 0.12 : 0.08+0.24*day);
-    // groundBounce already includes transmitted sunlight and ground albedo.
-    // The world seen through the cockpit still receives the outdoor irradiance.
-    this.groundShare = cabin ? 0.30 : 0.30 + 0.60 * day;
+    // Keep the entire sky integral on the receiver. A screen-space miss,
+    // silhouette or rejected history must never remove indirect daylight.
+    // Only the cabin's baked fill reserves a share for the fixtures.
+    this.fillShare = this.fade * (indoor ? 0.12 : 0);
+    this.groundShare = cabin ? 0.30 : 1 / Math.PI;
     const active = this.enabled && ((!suspended && !!this.debug) || this.fade>0);
     if (!active && this.active) this.transport.dispose();
     this.active = active;

@@ -41,6 +41,42 @@ const _grey = new THREE.Color();
 const _glow = new THREE.Color();
 const luma = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 
+// The world light is a root child. Its direction is the planet normal at
+// the observer, independent of camera roll and floating origin. Clear the
+// sky terms even when the next view bypasses daylight shaping.
+export function orientSkyLight(hemi, frame) {
+  const up = frame?.worldUp;
+  if (up && up.lengthSq() > 1e-12) hemi.position.copy(up).normalize();
+  else hemi.position.set(0, 1, 0);
+  if (hemi.skyMoments) hemi.skyMoments.active = false;
+}
+
+function projectSky(hemi, frame, weight) {
+  if (!frame.skyHorizon || !frame.skyZenith || !frame.skyHorizonSun || !frame.sunDirectionWorld || !weight) return;
+  const sky = hemi.skyMoments ??= {
+    horizon: new THREE.Color(), solar: new THREE.Color(), axis: new THREE.Vector3(),
+  };
+  // For radiance linear in elevation cosine the cosine-weighted mean
+  // elevation is 2/3 looking up and 4/(3*pi) on a vertical wall. A wall
+  // sees half a sky. The remainder vanishes at both poles.
+  const horizon = (1 / 3 - 2 / (3 * Math.PI)) * weight;
+  sky.horizon.setRGB(
+    (frame.skyHorizon.r - frame.skyZenith.r) * horizon,
+    (frame.skyHorizon.g - frame.skyZenith.g) * horizon,
+    (frame.skyHorizon.b - frame.skyZenith.b) * horizon,
+  );
+  // The first azimuthal moment of a half-cosine solar lobe on the upper
+  // hemisphere is 1/6. Do not normalize its projection: azimuth disappears
+  // smoothly when the light reaches the zenith.
+  sky.axis.copy(frame.sunDirectionWorld).projectOnPlane(hemi.position);
+  sky.solar.setRGB(
+    frame.skyHorizonSun.r - frame.skyHorizon.r,
+    frame.skyHorizonSun.g - frame.skyHorizon.g,
+    frame.skyHorizonSun.b - frame.skyHorizon.b,
+  ).multiplyScalar(weight / 6);
+  sky.active = true;
+}
+
 /**
  * Reshape hemi.color / groundColor / intensity in place.
  * Call after main.js has written the authored values for this frame.
@@ -51,6 +87,7 @@ export function shapeDaylightFill(hemi, frame, settings = DAYLIGHT_FILL) {
   if (day <= 0.001) return;
   const air = Math.min(1, Math.max(0, (frame.atmosphere ?? 0) * 1.6));
   const w = day * air;
+  projectSky(hemi, frame, w);
   const sunset = Math.min(1, Math.max(0, frame.sunset || 0));
   // Irradiance = colour x intensity. Work in irradiance, then renormalise.
   _sky.copy(hemi.color).multiplyScalar(hemi.intensity);

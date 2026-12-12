@@ -121,6 +121,7 @@ class Cascade extends ShadowSlice {
     this.originLocal = new THREE.Vector3();
     this.orientation = new THREE.Quaternion();
     this.lightLocal = new THREE.Vector3();
+    this.upLocal = new THREE.Vector3(0, 1, 0);
     this.sampleMatrix = new THREE.Matrix4();
     this.snapLight = { position: this.camera.position, target: { position: new THREE.Vector3() },
       shadow: { camera: this.camera, mapSize: new THREE.Vector2() } };
@@ -148,12 +149,26 @@ class Cascade extends ShadowSlice {
       this.lightLocal.distanceToSquared(_delta) > hold * hold;
     if (refresh || this.incomplete || turned || this.split !== split ||
         this.originLocal.distanceToSquared(_local) > (split * 0.045) ** 2) {
+      // Transport the light basis with the planet. A world-Y up vector rolls
+      // the map on every refresh even when the light is fixed relative to
+      // the ground. Keep the previous tangent through a solar pole crossing.
+      if (this.body !== body) this.upLocal.set(0, 1, 0);
       this.body = body;
       this.split = split;
       this.resolution = resolution;
       this.originLocal.copy(_local);
       this.orientation.copy(body.frameOrientation);
-      if (turned) this.lightLocal.copy(_delta);
+      if (turned) {
+        this.lightLocal.copy(_delta).normalize();
+        this.upLocal.projectOnPlane(this.lightLocal);
+        if (this.upLocal.lengthSq() < 1e-6) {
+          if (Math.abs(this.lightLocal.x) < 0.8) this.upLocal.set(1, 0, 0);
+          else this.upLocal.set(0, 0, 1);
+          this.upLocal.projectOnPlane(this.lightLocal);
+        }
+        this.upLocal.normalize();
+      }
+      body.localOffsetToWorld(this.upLocal, camera.up).normalize();
       body.localOffsetToWorld(this.lightLocal, _direction).normalize();
       const depth = Math.max(2200, radius + 18000);
       camera.position.copy(_direction).multiplyScalar(depth);
@@ -200,6 +215,14 @@ export class WorldShadow extends ShadowSlice {
 
   get bindingView() {
     return this.view || this.dummyView;
+  }
+
+  dispose() {
+    this.texture?.destroy();
+    this.dummy.destroy();
+    this.casters.length = 0;
+    this.cascades.length = 0;
+    this.light = this.contact = null;
   }
 
   allocate(width, height, layers) {

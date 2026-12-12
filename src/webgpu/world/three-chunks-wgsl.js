@@ -110,7 +110,9 @@ fn getHemisphereLightIrradiance(hemiLight: HemisphereLight, normal: vec3f) -> ve
   let dotNL = dot(normal, hemiLight.direction);
   let hemiDiffuseWeight = 0.5 * dotNL + 0.5;
   let irradiance = mix(hemiLight.groundColor, hemiLight.skyColor, hemiDiffuseWeight);
-  return irradiance;
+  let horizon = hemiLight.horizon * (1.0 - dotNL * dotNL);
+  let solar = hemiLight.solar * dot(normal, hemiLight.azimuth);
+  return max(vec3f(0.0), irradiance + horizon + solar);
 }
 `;
 
