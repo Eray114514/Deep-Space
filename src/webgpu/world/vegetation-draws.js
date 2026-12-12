@@ -35,9 +35,19 @@ export class VegetationDraws {
     this.visibility?.dispose();
   }
 
+  visibilityPass() {
+    return this.visibility ??= new VegetationVisibility(this.device,
+      new URLSearchParams(globalThis.location?.search).get('vegdebug') === '1');
+  }
+
+  prewarm() {
+    // Compile both the CPU-stream and GPU-placement variants. Actual field
+    // buffers, depth pyramids and draw arguments remain lazy.
+    this.visibilityPass().placement();
+  }
+
   prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow) {
-    this.visibility ??= new VegetationVisibility(this.device,new URLSearchParams(globalThis.location?.search).get('vegdebug') === '1');
-    this.visibility.prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow);
+    this.visibilityPass().prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow);
   }
 
   get counts() { return this.visibility?.counts; }

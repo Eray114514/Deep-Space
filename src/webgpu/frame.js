@@ -465,6 +465,9 @@ export class WebGPUFramePipeline {
   }
 
   async prewarmPostPasses() {
+    this.world ||= webgpuPort('world-renderer')?.(this.renderer);
+    this.world?.vegetation?.prewarm();
+    this.post?.gtao?.prewarm();
     await this.indirectLight?.prewarm?.();
   }
 
