@@ -13,6 +13,7 @@ import { resolveWorldMaterial, webgpuPort } from './registry.js';
 import { drawTemporalDebug, TemporalSurface } from './world/temporal-surface.js';
 import { TemporalInputs } from './world/temporal-inputs.js';
 import { IndirectLight } from './post/indirect-light.js';
+import { WebGPUFramePacer } from './frame-pacer.js';
 import { renderWithStableCulling, WorldForegroundPass } from './world/foreground.js';
 import { makeSubmergedBackground } from './world/submerged-background.js';
 
@@ -274,7 +275,8 @@ export class WebGPUFramePipeline {
     this.displayWidth = 1;
     this.programPreparation = new AbortController();
     this.frameSubmissionActive = false;
-    this.framePacer = null;
+    const queue = renderer.backend?.device?.queue;
+    this.framePacer = queue?.onSubmittedWorkDone ? new WebGPUFramePacer(queue) : null;
     this.profiler = null;
     this.cloudProgramsEnabled = false;
 

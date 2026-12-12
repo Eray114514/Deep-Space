@@ -215,23 +215,47 @@ for (const scene of SCENES) {
   if (ONLY.length && !ONLY.some((part) => scene.name.includes(part))) continue;
   const ok = await page.evaluate(scene.js(PLANET, site));
   if (ok === false) { console.warn(`${scene.name}: scene unavailable`); continue; }
+  const settleStart = Date.now();
+  let settled = true;
   try {
-    await page.waitForFunction('window.NMS.idle()', null, { timeout: 90000 });
+    const startFrame = await page.evaluate(() => NMS.frame());
+    await page.waitForFunction(frame => NMS.frame() > frame + 1 && NMS.idle(), startFrame, { timeout: 90000 });
   } catch {
-    console.warn(`${scene.name}: settle timeout (continuing)`);
+    settled = false;
+    const pending = await page.evaluate(() => {
+      const { terrainPending, waterPending, nearWater } = NMS.stats();
+      return { terrainPending, waterPending, patch: nearWater?.pending, trees: NMS._ff?.pending() };
+    });
+    console.warn(`${scene.name}: settle timeout (continuing)`, pending);
   }
+  const settleMs = Date.now() - settleStart;
   await page.waitForTimeout(2500);
   await page.screenshot({ path: `${OUT}/${scene.name}.png` });
-  const stats = await page.evaluate('window.NMS.stats()');
-  // frames presented over two seconds (headless Chrome is capped at 60)
-  const fps = await page.evaluate(() => new Promise((resolve) => {
-    let frames = 0; const start = performance.now();
-    const tick = () => { frames++; if (performance.now() - start < 2000) requestAnimationFrame(tick); else resolve(frames / 2); };
-    requestAnimationFrame(tick);
-  }));
-  stats.fps = fps;
-  report.push({ scene: scene.name, fps, draws: stats.calls, tris: stats.tris, chunks: stats.chunks, alt: Math.round(stats.alt) });
-  console.log(`ok ${scene.name}  fps=${fps} draws=${stats.calls} tris=${(stats.tris / 1e6).toFixed(2)}M chunks=${stats.chunks} alt=${Math.round(stats.alt)}`);
+  // A callback while the GPU queue is full does not present a new view.
+  const before = await page.evaluate(() => {
+    NMS.resetPerformanceStats();
+    return NMS._internals.nodePipeline.world?.stats?.drawn;
+  });
+  await page.waitForTimeout(2000);
+  const { stats, after, prefetched } = await page.evaluate(() => {
+    const { universe, nodePipeline } = NMS._internals;
+    const totals = { terrain: 0, water: 0 };
+    for (const body of universe.system.planets) {
+      totals.terrain += body.lod?.sampleHits || 0;
+      totals.water += body.waterLod?.sampleHits || 0;
+    }
+    return { stats: NMS.stats(), after: nodePipeline.world?.stats?.drawn, prefetched: totals };
+  });
+  const fps = stats.averageFps;
+  // Three's WebGPU render.calls is cumulative. Its triangle counter also
+  // excludes native render bundles and indirect draws.
+  const native = booted === 'webgpu';
+  const draws = native ? Math.round((after - before) / Math.max(1, stats.performanceFrames)) : stats.calls;
+  const tris = native ? null : stats.tris;
+  report.push({ scene: scene.name, settled, settleMs, prefetched, fps, p95Ms: stats.p95FrameMs, draws, tris,
+    chunks: stats.chunks, alt: Math.round(stats.alt) });
+  const geometry = native ? `worldDraws=${draws}` : `draws=${draws} tris=${(tris / 1e6).toFixed(2)}M`;
+  console.log(`ok ${scene.name}  fps=${fps} ${geometry} chunks=${stats.chunks} alt=${Math.round(stats.alt)}`);
 }
 
 await writeFile(`${OUT}/report.json`, JSON.stringify({ query, planet: PLANET, width: WIDTH, height: HEIGHT, site, report, errors }, null, 2));
