@@ -90,16 +90,35 @@ def build(name,x,y):
         # The entire ledger is carried by the lower knuckle. No fictitious
         # brace attaches a rotating part directly to a fixed point on the skin.
         dx=x+side*.202
-        a=(dx,y-.768,-1.581)
-        b=(dx,y+.12,-1.981)
-        spindle('Rebound damper',a,b,[(0,.063,h.graph),(.132,.065,h.graph),
-            (.16,.078,h.ti),(.194,.078,h.ti),(.21,.072,h.graph),
-            (.555,.072,h.graph),(.565,.08,h.carbon),(.604,.08,h.carbon),
-            (.613,.044,h.ti),(.872,.044,h.ti),(.884,.065,h.graph),(.927,.065,h.graph)])
-    spindle('Foot axle',(x-.392,y,-1.928),(x+.392,y,-1.928),
-            [(0,.072,h.ti),(.252,.072,h.ti),(.252,.081,h.carbon),
-             (.281,.081,h.ti),(.281,.06,h.ti),(.503,.06,h.graph),
-             (.503,.081,h.ti),(.532,.081,h.ti),(.532,.072,h.ti),(.784,.072,h.ti)],32)
+        # The oleo centres sit at ±264 mm. Keep the upper eyes between
+        # their feet, with clearance for the knuckle throughout folding.
+        a=Vector((x+side*.078,y-.78,-1.57))
+        b=Vector((dx,y,-1.928))
+        # The damper terminates at the axis of each bearing, not beyond
+        # the foot pin. Small flared rod ends seat into the eye forgings.
+        for pivot,r in ((a,.114),(b,.072)):
+            spindle('Damper eye',pivot-Vector((.061,0,0)),pivot+Vector((.061,0,0)),[
+                (0,r+.008,h.bronze),(.007,r+.008,h.bronze),(.012,r+.024,h.graph),
+                (.018,r+.029,h.graph),(.104,r+.029,h.graph),(.110,r+.024,h.graph),
+                (.115,r+.008,h.bronze),(.122,r+.008,h.bronze)],36)
+        end=(b-a).length-.077
+        spindle('Rebound damper',a,b,[(.115,.049,h.graph),(.163,.051,h.graph),
+            (.182,.068,h.graph),(.194,.068,h.ti),(.199,.068,h.ti),(.204,.064,h.graph),
+            (.473,.064,h.graph),(.48,.07,h.graph),(.501,.07,h.graph),
+            (.501,.071,h.ti),(.516,.071,h.ti),(.52,.061,h.carbon),
+            (.533,.061,h.carbon),(.536,.039,h.ti),(end-.079,.039,h.ti),
+            (end-.074,.051,h.graph),(end-.056,.051,h.graph),(end-.05,.045,h.ti),
+            (end-.04,.045,h.ti),(end-.026,.055,h.graph),(end,.055,h.graph)],32)
+        # A grease port is accessible between the link and the leg.
+        radial=Vector((0,.358,.78)).normalized()
+        centre=b+radial*.095
+        cylinder('Oil port seat',centre,centre+radial*.013,.023,h.ti,24)
+        cylinder('Oil port cap',centre+radial*.012,centre+radial*.025,.016,h.graph,6)
+    # Carry the through pin across the gap between each fork and shoe ear.
+    spindle('Foot axle',(x-.55,y,-1.928),(x+.55,y,-1.928),
+            [(0,.072,h.ti),(.410,.072,h.ti),(.410,.081,h.carbon),
+             (.439,.081,h.ti),(.439,.06,h.ti),(.661,.06,h.graph),
+             (.661,.081,h.ti),(.690,.081,h.ti),(.690,.072,h.ti),(1.10,.072,h.ti)],32)
     # A shallow forged shoe with a sloping nose, load-spreading gussets and
     # replaceable sole strips, all confined to the original retraction envelope.
     def shoe(name,width,length,height,thickness,cut,m):
@@ -125,7 +144,7 @@ def build(name,x,y):
                 (.173,.689,-2.043),(.51,.107,-1.958)]]
             h.skin('Web stiffener',pad,h.graph,(0,0,1),.049,.011)
         for fore in (-1,1):
-            a=Vector((x+side*.34,y+fore*.755,-2.074))
+            a=Vector((x+side*.368,y+fore*.782,-2.074))
             spindle('Anchor washer',a,a+Vector((0,0,1)),
                     [(0,.081,h.carbon),(.016,.081,h.carbon),(.021,.071,h.ti),(.025,.065,h.ti)])
             cylinder('Sole keeper',a+Vector((0,0,.023)),a+Vector((0,0,.053)),.045,h.graph,6)
