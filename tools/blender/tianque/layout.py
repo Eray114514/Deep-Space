@@ -357,32 +357,46 @@ def equator(f):
                 f.rod((0,-180,37500),(0,-80,37500),75,'gold')
     for k in range(3):
         f.angle=(k*2+.86)*pi/3
-        # A long open-frame array of inclined heat-exchanger leaves.
+        # Paired photovoltaic wings share a torque tube and a raked perimeter spar.
         if not f.detail:
             f.fair([(33600,0,-227,4150,2210,350),(36700,0,-435,2920,1960,337),
                     (38600,0,-780,1420,1200,330),(40200,0,-710,1720,1330,260),
                     (41600,0,-620,940,920,180)],'blue',trim=['slate','pearl','steel','slate','ivory','ivory','blue','blue'])
             f.rod((-6200,-690,39850),(6200,-690,39850),290,'alloy',340)
         for s in sides:
-            for j in range(5):
-                x=s*(1570+979*j)
-                y=-12100+j*1260
-                if not f.detail:
-                    f.rod((x,-524,39850),(x,y,38340),78,'pearl',166)
-                    f.fair([(y+335,x,-38470,517,68,17),(-2070,x,-39690,861,71,18),(-810,x,-39850,683,116,29)],
-                           'cells',1)
-                else:
-                    for m in (-1,1):
-                        f.rod((x+m*257,y+335,38470),(x+m*431,-2070,39690),42,'alloy')
-                    f.rod((x,y+359,38480),(x,y+173,38420),412,'copper',96)
-                    f.rod((x,y,38340),(x,y+71,38340),84,'strobe')
-                    for l in range(1,9):
-                        a=l/9
-                        z=38470+1220*a+32
-                        yy=y+335+(-2405-y)*a
-                        f.rod((x-255-169*a,yy,z),(x+255+169*a,yy,z),34,'slate')
+            def panel(x,y,offset=0):
+                return (s*x,y,39850+(y+690)*.16+offset)
             if not f.detail:
-                f.rod((s*1120,-310,36200),(s*6100,-710,39850),186,'steel',275)
+                f.rod((s*1120,-310,36200),panel(6100,-690),186,'steel',275)
+                for x in (1110,3620,6130):
+                    f.rod(panel(x,-690),panel(x,-8800),108,'pearl',166)
+                for y in (-1140,-5000,-8840):
+                    f.rod(panel(1060,y),panel(6180,y),136,'alloy',192)
+            for x in (2365,4875):
+                for top in (-1210,-5070):
+                    base=top+(-3710 if top==-1210 else -3700)
+                    if not f.detail:
+                        f.fair([(y,s*x,-panel(x,y)[2],2438,85,21) for y in (base,top)],'cells',1)
+                        for y in (base+76,top-76):
+                            f.rod(panel(x-1190,y),panel(x+1190,y),62,'copper',131)
+                        continue
+                    for face in sides:
+                        for i in range(-2,3):
+                            u=x+i*404
+                            f.rod(panel(u,base,face*48),panel(u,top,face*48),
+                                  34 if not i else 15,'alloy' if not i else 'blue')
+                        for i in range(1,8):
+                            y=base+(top-base)*i/8
+                            f.rod(panel(x-1210,y,face*50),panel(x+1210,y,face*50),
+                                  38 if i==4 else 15,'slate')
+                if f.detail:
+                    for side in sides:
+                        f.rod(panel(x,-703),panel(x+side*1020,-1160),72,'steel')
+                        for y in (-690,-5000,-8840):
+                            u=x+side*1120
+                            f.rod(panel(u-120,y),panel(u+120,y),243,'slate',270)
+                    f.rod(panel(x,-8840),panel(x,-9030),460,'steel',218)
+                    f.rod(panel(x,-9030),panel(x,-9100),116,'strobe')
     f.angle=0
 
 def customs(f):
