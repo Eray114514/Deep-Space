@@ -4,6 +4,8 @@
 
 export const ACTIVE_GALAXY_ID = 'milky-way';
 
+const HOME_CLOUD_COVERAGE = 0.64;
+
 export const WORLD_CONFIG = Object.freeze({
   worldId: 'deep-space',
   galaxies: Object.freeze({
@@ -43,14 +45,14 @@ export const WORLD_CONFIG = Object.freeze({
             }),
             radiusMeters: 1200000,
             atmosphereHeightMeters: 126000,
-            cloudCoverage: 0.42,
+            cloudCoverage: HOME_CLOUD_COVERAGE,
             weatherStyle: 'temperate-synoptic',
             cloudLayer: Object.freeze({
               minAltitudeMeters: 46000,
               maxAltitudeMeters: 84000,
             }),
             clouds: Object.freeze({
-              coverage: 0.42,
+              coverage: HOME_CLOUD_COVERAGE,
               probability: 0.9,
               condensates: Object.freeze(['H₂O液滴', 'H₂O冰晶']),
               regime: '多层温带锋面与对流云系',

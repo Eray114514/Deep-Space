@@ -25,8 +25,8 @@ assert.deepEqual(homeTuning.cloudLayer, {
   minAltitudeMeters: 46000,
   maxAltitudeMeters: 84000,
 }, 'the cloud shell floats clear of the surface like the pre-rewrite deck');
-assert.equal(homeTuning.cloudCoverage, 0.42,
-  'the home world retains synoptic-scale cloud coverage rather than a sparse film');
+assert.equal(homeTuning.clouds.coverage, homeTuning.cloudCoverage,
+  'the home world dossier and weather simulation share a cloud cover target');
 assert.deepEqual(resolveBodyTuning({
   galaxyId: galaxy.id, seed: galaxy.seed, systemId: HOME_SYSTEM_ID, bodyId: 'planet-0-moon-0',
 }), { orbitRadiusMeters: 4320000 }, 'the home moon remains outside the enlarged planet');

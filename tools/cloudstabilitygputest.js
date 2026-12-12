@@ -16,8 +16,11 @@ try {
       errors.push(message.text());
     }
   });
-  await page.goto(`http://127.0.0.1:${port}/?renderer=webgpu&quality=ultra&fsr=native&time=304&freeze=1&nohero=1`);
+  // The shoulder windows and clear-area thresholds were measured in this
+  // specific broken-cloud field. Keep it independent of the planet preset.
+  await page.goto(`http://127.0.0.1:${port}/?renderer=webgpu&quality=ultra&fsr=native&time=304&freeze=1&nohero=1&worldlab=1&clouds=0.42`);
   await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 180000 });
+  assert.equal(await page.evaluate(() => NMS._planet(0).cloudCoverage), 0.42);
   await page.evaluate(() => {
     const pose = {
       dir: [0.4354397797292774, -0.09214285714285708, -0.8954897498614205],
