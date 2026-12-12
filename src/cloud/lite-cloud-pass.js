@@ -932,17 +932,16 @@ const resolveShader = /* glsl */`
     surfaceDistance = sceneDepth < 0.999999
       ? (pow(uCameraFar + 1.0, sceneDepth) - 1.0) / max(-directionView.z, 0.0005) : -1.0;
     // When both the camera and the opaque surface lie strictly below the cloud
-    // shell, no cloud can exist in front of this pixel. Keep the temporal
-    // cloud history unmasked behind foreground geometry (trees, props, ground)
-    // and let the full-resolution composite cut it out cleanly: moving trees
-    // never inherit stale sky-cloud history, newly uncovered sky already has
-    // converged clouds, and bilinear filtering never bleeds across leaf edges.
+    // shell, no cloud can exist in front of this pixel. Keep sky history
+    // behind low foreground objects except in the filter footprint of a
+    // mountain crossing the shell. Unmasked taps there draw a bright seam.
     if (surfaceDistance >= 0.0 && r0 < uShellBase) {
-      float b = dot(uCameraLocal, rd);
-      float ld = length(uCameraLocal - b * rd);
-      float h = (uShellBase - ld) * (uShellBase + ld);
-      float deckExit = h >= 0.0 ? -b + sqrt(h) : 0.0;
-      if (surfaceDistance <= deckExit) surfaceDistance = -1.0;
+      float below = uShellBase - length(uCameraLocal + rd * surfaceDistance);
+      if (below >= 0.0) {
+        float footprint = 2.0 * abs(uInvProjection[1][1]) * uHistTexel.y * surfaceDistance;
+        if (below < max(4.0, 8.0 * footprint)) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+        surfaceDistance = -1.0;
+      }
     }
     // From above the deck every cloud lies in front of the ground.
     cloudAbove = r0 > uShellTop ? 1.0 : 0.0;

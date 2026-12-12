@@ -199,6 +199,13 @@ function makeStubPlanet() {
 // 3. Structural shader invariants in src/cloud/lite-cloud-pass.js.
 {
   const src = await readFile(new URL('../src/cloud/lite-cloud-pass.js', import.meta.url), 'utf8');
+  const gpu = await readFile(new URL('../src/webgpu/post/cloud/lite-cloud-wgsl.js', import.meta.url), 'utf8');
+  for (const resolve of [src, gpu]) {
+    // At a mountain crossing, the composite's bilinear taps straddle
+    // the boundary. A below-base tap must contribute zero cloud radiance
+    // and unit transmission before the low foreground history bypass.
+    assert.match(resolve, /if \(below >= 0\.0\) \{[^}]*footprint[^}]*vec4f?\(0\.0, 0\.0, 0\.0, 1\.0\)[^}]*\}\s*surfaceDistance = -1\.0;/);
+  }
   assert.ok(src.includes('sampleHistoryCatmullRom('), 'resolve shader must use Catmull-Rom history reconstruction');
   assert.ok(src.includes('result = clamp(result, tapMin, tapMax);'), 'Catmull-Rom history must clamp to 5-tap convex hull');
   assert.ok(src.includes('float gStepFilter = 0.0;'), 'cloud density must support step-aware bandlimiting');
