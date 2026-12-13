@@ -42,9 +42,6 @@ export const TERRAIN_FOLLOW_CONFIG = {
   liftAccel: 26,
   liftAccelUrgent: 70,
   liftRelease: 22,
-  // The keel points never count more than this far below the camera, so a
-  // vertical dive in the chase view does not stop the camera 60 m up.
-  maxKeelDrop: 34,
   // A rise steeper than this climb ratio cannot be taken at speed: the ship
   // eases off along its track instead of meeting it.
   maxClimbRatio: 1.1,
@@ -168,7 +165,7 @@ export class TerrainFollow {
    * cockpit: first-person hull placement instead of the chase formation
    * playerPitchRate: the controller's current pitch rate (rad/s)
    */
-  update(planet, nav, dt, { cockpit = false, playerPitchRate = 0 } = {}) {
+  update(planet, nav, dt, { cockpit = false, playerPitchRate = 0, thrustPose = 0 } = {}) {
     if (!planet || dt <= 0) { this.reset(); return this.stats; }
     planet.worldPositionToLocal(nav.pos, _pos);
     const r = _pos.length();
@@ -186,7 +183,7 @@ export class TerrainFollow {
     this.lastNose = noseAngle;
     this.noseRate += (rawNoseRate - this.noseRate) * (1 - Math.exp(-dt * C.noseRateSmoothing));
 
-    const w = _vel.dot(_up);
+    let w = _vel.dot(_up);
     _vh.copy(_vel).addScaledVector(_up, -w);
     const s = _vh.length();
     if (s > 2) _hdir.copy(_vh).multiplyScalar(1 / s);
@@ -199,6 +196,9 @@ export class TerrainFollow {
     // Keel points now: exact clearance under each, plus their along-track
     // offset and drop below the camera for the look-ahead constraints.
     const hull = cockpit ? COCKPIT_HULL : CHASE_HULL;
+    // The chase formation moves forward under thrust (effects.js).
+    // Account for the full bow in a vertical dive, including that offset.
+    const hullZ = hull.z - (cockpit ? 0 : 4.2 * thrustPose);
     const clearance = C.keelClearanceBase + C.keelClearancePerSpeed * s;
     let keelClearance = Infinity;
     let frontH = -Infinity;
@@ -206,8 +206,8 @@ export class TerrainFollow {
     let nowCmd = -Infinity;
     let floorDeficit = -Infinity;
     for (let k = 0; k < HULL_KEEL_Z.length; k++) {
-      _pt.set(hull.x, hull.y + KEEL_Y, hull.z + HULL_KEEL_Z[k]).applyQuaternion(_qLocal);
-      const z = Math.max(_pt.dot(_up), -C.maxKeelDrop);
+      _pt.set(hull.x, hull.y + KEEL_Y, hullZ + HULL_KEEL_Z[k]).applyQuaternion(_qLocal);
+      const z = _pt.dot(_up);
       const h = _pt.dot(_hdir);
       _keelH[k] = h;
       _keelZ[k] = z;
@@ -216,7 +216,6 @@ export class TerrainFollow {
       _pt.add(_pos);
       _dir.copy(_pt).normalize();
       const ground = planet.surfaceRadius(_dir);
-      // keel radius uses the clamped drop so it agrees with the constraints
       const keelR = r + z;
       keelClearance = Math.min(keelClearance, keelR - ground);
       const deficit = ground + clearance - keelR;
@@ -229,6 +228,18 @@ export class TerrainFollow {
       nowCmd = Math.max(nowCmd, need - this.noseRate * h);
     }
 
+    // A steep boosted dive can outrun the lift servo. Reserve time to
+    // flare before the keel enters the cushion. Do not slow level passes
+    // or pull-ups. Only remove the inward component of velocity.
+    const room = Math.max(0, keelClearance - clearance);
+    // Begin braking early enough for a heavy hull. Ease off the
+    // deceleration for the last few seconds instead of snapping to zero.
+    const sinkLimit = Math.min(Math.sqrt(2 * 235 * room), room * .75);
+    if (w < -sinkLimit) {
+      _vel.addScaledVector(_up, -sinkLimit - w);
+      w = -sinkLimit;
+      planet.localOffsetToWorld(_vel, nav.vel);
+    }
     const activeBelow = Math.max(C.activeBelow, s * C.activeTime);
     this.stats.keelClearance = keelClearance;
     this.speedCeiling = lowAltitudeSpeedCeiling(keelClearance);

@@ -620,13 +620,17 @@ export class ShipHUD {
     const stop = ctl.stopDistance;
     const distance = stop < 1000 ? Math.round(stop) + ' m' : (stop / 1000).toFixed(1) + ' km';
     const mode = ctl.braking ? '制动' : ctl.cruise
-      ? (ctl.charge < 1 ? '巡航准备 ' + Math.floor(100 * ctl.charge) + '%' : '高速巡航')
+      ? (ctl.charge < 1 ? '引擎蓄力 ' + Math.floor(100 * ctl.charge) + '%'
+        : ctl.fieldSpeed === 0 && ctl.fieldTime > 1 ? '主引擎接管'
+        : ctl.reentry ? '大气再入' : ctl.approach ? '轨道进近' : '高速航行')
+      : ctl.fieldSpeed > 0 ? '高速退出'
       : ctl.boostLevel > .01 ? '加力' : ctl.throttleInput < -.01 ? '反推'
       : ctl.throttleInput > .01 ? '推进' : Math.abs(ctl.strafeInput) > .01 ? '侧推'
       : Math.abs(ctl.liftInput) > .01 ? '升降' : ctl.atmosphereFactor > .01 ? '滑翔' : '滑行';
     const info = ctl.atmosphereFactor > .01 || speed < 3 ? ''
       : '  ·  ' + (ctl.braking ? ctl.stopTime.toFixed(1) + ' s' : 'X 制动') + '  ' + distance;
-    const label = (hazard ? '航迹受阻  ·  ' : '') + mode + info;
+    const label = (hazard ? '航迹受阻  ·  ' : '') + mode
+      + (ctl.cruise && ctl.approach && !ctl.reentry && ctl.atmoHeight ? '  ·  接近大气层' : '') + info;
     if (this.drive.textContent !== label) this.drive.textContent = label;
     this.drive.classList.toggle('is-braking', ctl.braking);
     this.drive.classList.toggle('is-warning', hazard);
