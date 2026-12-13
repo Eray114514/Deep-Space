@@ -105,14 +105,14 @@ try {
     NMS.resetAdaptiveQuality();
   });
 
-  async function capture(dir, height, pitch, measure, clearance = false) {
+  async function capture(dir, height, pitch, measure, clearance = false, heading = forward) {
     const altitude = await page.evaluate(({ dir, height, pitch, hours, forward, clearance }) => {
       NMS.setTime(hours);
       const pose = pitch == null ? { dir } : { dir, pitch, forward, horizon: true };
       NMS.teleport(0, clearance ? 0.012 : height / NMS._planet(0).R, pose);
       NMS.shipVisible(false);
       return clearance ? NMS.setContinuousAtmosphereAltitude(0, 0, { ...pose, clearance: height }).altitude : height;
-    }, { dir, height, pitch, hours, forward, clearance });
+    }, { dir, height, pitch, hours, forward: heading, clearance });
     await page.waitForFunction(({ height, hours }) => {
       const c = NMS._pipeline.cloudPass;
       const p = NMS._planet(0);
@@ -158,6 +158,44 @@ try {
   const rim = await capture(coast, 6200, -0.185, image => ({
     grain: edgeGrain(image), ...detail(image, 260, 850),
   }));
+  // Follow the rim at a small but nonzero velocity. Subtract the local
+  // mean before comparing frames so the passing banks do not count as
+  // flicker. Sample the presented image, including FSR reconstruction.
+  const flight = await page.evaluate(async ({ coast, forward }) => {
+    const source = NMS._internals.renderer.domElement;
+    const canvas = document.createElement('canvas');
+    const w = canvas.width = 960, h = canvas.height = 384;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const band = (p, i) => p[i] - (p[i - 8] + p[i + 8] + p[i - w * 8] + p[i + w * 8]) * 0.25;
+    let previous, sum = 0, detail = 0, count = 0;
+    const deadline = performance.now() + 30000;
+    for (let frame = 0; frame < 32; frame++) {
+      const dir = coast.map((v, i) => v + forward[i] * frame * 6 / 1200000);
+      NMS.setContinuousAtmosphereAltitude(0, 6200, { dir, forward, pitch: -0.185 });
+      const start = NMS._pipeline.frameState.sequence;
+      do {
+        await new Promise(requestAnimationFrame);
+        if (performance.now() > deadline) throw new Error('Timed out waiting for moving cloud frames');
+      } while (start === NMS._pipeline.frameState.sequence);
+      if (frame < 7) continue;
+      ctx.drawImage(source, 480, 200, w, h, 0, 0, w, h);
+      const pixels = ctx.getImageData(0, 0, w, h).data;
+      for (let y = 2; previous && y < h - 2; y += 2) {
+        for (let x = 2; x < w - 2; x += 2) {
+          const i = (y * w + x) * 4 + 1;
+          const value = band(pixels, i);
+          sum += (value - band(previous, i)) ** 2;
+          detail += value ** 2;
+          count++;
+        }
+      }
+      previous = pixels;
+    }
+    return { flicker: Math.sqrt(sum / count), detail: Math.sqrt(detail / count) };
+  }, { coast, forward });
+  console.log('Moving rim', flight);
+  assert.ok(flight.detail > 0.6 && flight.flicker < 0.6,
+    'Moving cloud edges should retain fine structure without sparkling');
   const mist = await capture(coast, 3400, -0.156, image => detail(image, 260, 850));
   // Follow the projected heading through the bank. The old deck stayed
   // opaque all the way through these three positions. A clear valley
@@ -216,6 +254,25 @@ try {
   const low = await capture(meadow, 106, 0.27, skyBreaks, true);
   const up = await capture(meadow, 106, 1.18, skyBreaks, true);
   const overcast = await capture([0.995, 0.055, 0.05], 106, 1.18, skyBreaks, true);
+  // At 22 degrees elevation a broken deck casts both shafts and
+  // shadows across these hills. The third MRT stores signed loss.
+  await capture([0.9990100507483439, -0.03534017373538466, -0.027018338663657604],
+    1350, 0.1, image => detail(image, 320, 900), false,
+    [0.02155129584616302, -0.1752685360930319, 1.0261171872175014]);
+  const beams = await page.evaluate(async () => {
+    const target = NMS._pipeline.cloudPass.target;
+    const width = Math.floor(target.width / 32) * 32;
+    const pixels = await NMS._renderer.readRenderTargetPixelsAsync(target, 0, 0, width, target.height, 2);
+    let lit = 0, shaded = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const loss = NMS._THREE.DataUtils.fromHalfFloat(pixels[i]);
+      if (loss < -0.08) lit++;
+      if (loss > 0.02) shaded++;
+    }
+    return { lit: lit / (width * target.height), shaded: shaded / (width * target.height) };
+  });
+  console.log('Beams', beams);
+  assert.ok(beams.lit > 0.04 && beams.shaded > 0.10, 'Expected both sunlit air and cast shadows');
   assert.deepEqual(errors, []);
   assert.ok(high.contrast > 7.5 && middle.contrast > 8.3,
     'Coastal ridges lost their relief during the approach');
@@ -252,7 +309,7 @@ try {
   assert.ok(low.blue > 0.05 && low.white > 0.20, 'Low flight should see both sky and cloud banks');
   assert.ok(up.blue > 0.20 && up.white > 0.04, 'The broken deck became a solid ceiling or disappeared');
   assert.ok(overcast.blue < 0.07, 'A dense storm should still close the sky');
-  console.log('PASS: daylight relief, cloud edges, interior mist, shell crossing, cirrus, twilight and orbital weather');
+  console.log('PASS: daylight relief, moving rims, shafts, interior mist, shell crossing, cirrus, twilight and orbital weather');
 } finally {
   await browser.close();
   server.close();

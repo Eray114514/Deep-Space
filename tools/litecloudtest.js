@@ -230,10 +230,12 @@ function makeStubPlanet() {
   detailTex.dispose();
 
   assert.ok(wgslSrc.includes('uDetailNoise'), 'WebGPU cloud march must bind 3D detail/wisp volume');
-  assert.ok(wgslSrc.includes('let gStepFilter = dt * 0.55;') || wgslSrc.includes('gStepFilter = dt * 0.55;'),
-    'WebGPU march must feed smooth step filter to cloudDensity');
-  assert.ok(wgslSrc.includes('let sj = fract(staticJitter + 0.37);'),
-    'un-resolved light-shaft pass must use static spatial jitter to prevent low-sun shimmer');
+  assert.ok(wgslSrc.includes('dt *= stepScale;') && wgslSrc.includes('gStepFilter = dt * 0.55 / stepScale;'),
+    'Subdividing a flight ray must preserve the parent interval for density filtering');
+  const shafts = wgslSrc.slice(wgslSrc.indexOf('fn shaftLight('), wgslSrc.indexOf('-> MarchOut {'))
+    .replace(/\/\/.*$/gm, '');
+  assert.ok(shafts.includes('lateral * dt / texel') && !/uFrame|[Jj]itter|rayPhaseHash\(/.test(shafts),
+    'Light shafts must filter the projected step without screen-space jitter');
   assert.ok(fieldSrc.includes('fn safeZonal('), 'cloud field must avoid polar zonal degeneracy');
   assert.ok(fieldSrc.includes('fn weatherSampleAt(') && fieldSrc.includes('uHasHiAtlas'),
     'weatherSampleAt must consume high weather atlas channels when present');

@@ -115,9 +115,9 @@ export function cloudShadowWedge(u, composite, left, right) {
       if (low >= high) return; // Sun or anti-sun in view, keep the full atlas.
     }
   }
-  // Leave the entire mip footprint of the cloud march (LOD <= 1.6)
-  // plus slack for roundoff on large planets and high orbits.
-  const padding = 12 * u.uShadowExtent.value / 512 + 32 + eye.length() * 1e-4;
+  // The wide reference for shafts uses up to mip 5. Keep its full
+  // bilinear footprint even for a sun just outside the frame.
+  const padding = 48 * u.uShadowExtent.value / 512 + 32 + eye.length() * 1e-4;
   const cx = eye.dot(x), cy = eye.dot(y);
   for (const plane of [left, right]) {
     const angle = plane === left ? low : high;
