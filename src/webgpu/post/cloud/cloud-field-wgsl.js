@@ -3,6 +3,22 @@
 // humidity; high: highPotential, stationary terrain lift, rainband, LCL)
 // and multi-scale 3D base + detail/wisp noise volumes.
 
+export const cloudFieldTextures = {
+  1: { uniform: 'uNoise', kind: '3d', sampler: true },
+  3: { uniform: 'uCloudTex', kind: '2d' },
+  4: { uniform: 'uSurfaceTex', kind: '2d' },
+  5: { uniform: 'uDetailNoise', kind: '3d', sampler: true },
+};
+
+export const cloudFieldBindingsWGSL = /* wgsl */`
+@group(0) @binding(1) var uNoise: texture_3d<f32>;
+@group(0) @binding(2) var sNoise: sampler;
+@group(0) @binding(3) var uCloudTex: texture_2d<f32>;
+@group(0) @binding(4) var uSurfaceTex: texture_2d<f32>;
+@group(0) @binding(5) var uDetailNoise: texture_3d<f32>;
+@group(0) @binding(6) var sDetailNoise: sampler;
+`;
+
 export const cloudFieldUniformLayout = [
   ['uCloudMat', 'mat3x3f'],
   ['uSynoptic', 'f32'],

@@ -6,6 +6,7 @@ import { ringShadowUniforms, bindRingShadow } from '../../../rings.js';
 import { sampleWeatherAtlas } from '../../../cloud/weather-atlas.js';
 import { liteCloudNoiseTexture, liteCloudDetailNoiseTexture } from '../../../cloud/lite-cloud-noise.js';
 import { WgslPass } from '../wgsl-pass.js';
+import { CloudLightVolume } from './cloud-light-volume.js';
 import { OcclusionDepth } from '../../world/occlusion-depth.js';
 import {
   cloudShadowWGSL,
@@ -258,6 +259,8 @@ export class LiteCloudPassWebGPU {
       uAltocumulus: { value: 1 },
       uPixelAngle: { value: 0.002 },
       uCloudCast: { value: 1 },
+      uLightOrigin: { value: new THREE.Vector4(0, 0, 0, 0) },
+      tCloudLight: { value: null },
       uShaftStrength: { value: 0.9 },
       uCloudTint: { value: new THREE.Color(1, 1, 1) },
       uSubpixel: subpixel,
@@ -338,6 +341,7 @@ export class LiteCloudPassWebGPU {
       layout: cloudShadowUniformLayout,
       textures: cloudShadowTextures,
     });
+    this.lightVolume = new CloudLightVolume(renderer, this.marchUniforms);
     this.marchPass = this._createMarchPass(steps);
     this.resolvePass = new WgslPass(renderer, {
       label: 'LiteCloudResolveWebGPU',
@@ -375,6 +379,7 @@ export class LiteCloudPassWebGPU {
   async checkCompilation() {
     await Promise.all([
       this.shadowPass.checkCompilation(),
+      ...this.lightVolume.passes.map(pass => pass.checkCompilation()),
       this.marchPass.checkCompilation(),
       this.resolvePass.checkCompilation(),
       this.compositePass.checkCompilation(),
@@ -693,6 +698,7 @@ export class LiteCloudPassWebGPU {
     const viewSpan = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov || 60) / 2);
     this.compositeUniforms.uFullPixelAngle.value = viewSpan / Math.max(1, readBuffer.height);
     if (this.shadowsEnabled) this.#renderShadowMap(planet, encoder);
+    this.lightVolume.render(encoder);
 
     const pixels = readBuffer.width * readBuffer.height;
     const pixelCapScale = Math.sqrt(this.maxPixels / Math.max(1, pixels));
@@ -826,6 +832,7 @@ export class LiteCloudPassWebGPU {
     this.marchUniforms.tOcclusionDepth.value = null;
     this.target.dispose();
     this.shadowTarget.dispose();
+    this.lightVolume.releaseTargets();
     for (const target of this.history) target.dispose();
     this.historyValid = false;
   }
@@ -841,6 +848,7 @@ export class LiteCloudPassWebGPU {
     this.activePlanet = null;
     this.releaseTargets();
     this.shadowPass.dispose();
+    this.lightVolume.dispose();
     this.marchPass.dispose();
     this.resolvePass.dispose();
     this.compositePass.dispose();
