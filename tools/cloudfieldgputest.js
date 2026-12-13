@@ -18,6 +18,17 @@ try {
     const { cloudFieldWGSL, frontCoverageWGSL } = await import('/src/webgpu/post/cloud/cloud-field-wgsl.js');
     const { buildLiteCloudNoise, buildCloudCells } = await import('/src/cloud/lite-cloud-noise.js');
     const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    // Both the atlas writer and the ray lookup specialize their slice
+    // addressing. Exercise a live quality switch in both directions.
+    const clouds = new LiteCloudPassWebGPU({ backend: { device } }, null, null);
+    const grids = [];
+    for (const steps of [96, 56, 80, 96]) {
+      clouds.setQuality({ steps });
+      await clouds.checkCompilation();
+      const { width, height } = clouds.lightVolume.targets[0];
+      grids.push(width * height);
+    }
+    clouds.dispose();
     const points = [new Vector3(0, 1, 0), new Vector3(0, -1, 0),
       new Vector3(1, 0, 1e-6), new Vector3(1, 0, -1e-6)];
     for (let i = 0; i < 252; i++) {
@@ -140,10 +151,11 @@ try {
     }));
     read.unmap();
     device.destroy();
-    return { masks, columns, maxCover: Math.max(...cover), meanCover: cover.reduce((a, b) => a + b) / cover.length,
+    return { masks, columns, grids, maxCover: Math.max(...cover), meanCover: cover.reduce((a, b) => a + b) / cover.length,
       maxBase: Math.max(...base) };
   });
-  const { masks, columns, ...errors } = result;
+  const { masks, columns, grids, ...errors } = result;
+  assert.deepEqual(grids, [160 ** 3, 48 ** 3, 48 ** 3, 160 ** 3]);
   console.table(columns);
   const { temperate, marine, polar, arid, front, storm, desertStorm, layered } = columns;
   assert.ok(layered.upper > 0.02 && layered.gap < 0.001

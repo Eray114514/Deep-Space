@@ -97,7 +97,8 @@ try {
   const coast = [0.879267036107751, -0.017137202507462552, 0.47602079314301904];
   const dusk = [0.8160902460924662, -0.09166666666666656, -0.5706083879991253];
   const forward = [0.573020950602349, 0, 0.8195407190437705];
-  await page.goto(`http://127.0.0.1:${port}/?renderer=webgpu&quality=balanced&fsr=native&time=${hours}&freeze=1&nohero=1`);
+  const quality = process.argv.includes('--ultra') ? 'ultra' : 'balanced';
+  await page.goto(`http://127.0.0.1:${port}/?renderer=webgpu&quality=${quality}&fsr=native&time=${hours}&freeze=1&nohero=1`);
   await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 180000 });
   await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
   await page.evaluate(() => {
@@ -301,9 +302,13 @@ try {
       if (result[k + 1] > 15) filled++;
       if (result[k] < 30 && result[k + 1] < 3) sheltered++;
     }
-    return { open, filled, sheltered };
+    const u = NMS._pipeline.cloudPass.marchUniforms;
+    const field = u.tCloudField.value === volume.targets[0].texture;
+    return { open, filled, sheltered, field, side };
   });
   console.log('Valley light probes', lighting);
+  assert.equal(lighting.side, quality === 'ultra' ? 160 : 48);
+  assert.ok(lighting.field, 'The march must sample the current density grid');
   assert.ok(lighting.open > 100 && lighting.filled > 15 && lighting.sheltered > 100,
     'Expected sky exposure, neighbour fill and deep shelter in the same valley');
   // The camera crosses the geometric shell at 2,152 m, slightly below

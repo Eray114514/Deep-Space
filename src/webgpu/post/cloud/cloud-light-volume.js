@@ -1,4 +1,4 @@
-// A 48³ cube fixed to the moving deck. Pack its slices in an 8 by 6
+// A cube fixed to the moving deck. Pack its slices in an eight-column
 // atlas so the ordinary fullscreen passes can build it on the GPU.
 import * as THREE from 'three';
 import { WgslPass } from '../wgsl-pass.js';
@@ -7,17 +7,31 @@ import {
   cloudFieldBindingsWGSL, cloudFieldTextures, cloudFieldUniformLayout, cloudFieldWGSL,
 } from './cloud-field-wgsl.js';
 
-const size = 48;
-const width = size * 8;
-const height = size * 6;
-// Keep nine cells beyond the fade for the gather (4), light path
-// (4.25) and interpolation. Allow half a cell for origin snapping.
-const reach = size / 2 - 10;
-// Snapping and trilinear filtering extend the sphere by at most
-// 1.5 * sqrt(3) cells. Incident light needs four more for the gather.
-const gatherRadius = reach + 3;
-const incidentRadius = gatherRadius + 4;
-const gridWGSL = /* wgsl */`
+export function gridSize(steps) {
+  return steps >= 96 ? 160 : 48;
+}
+
+// Leave room for gathering, the solar path and interpolation.
+function gridReach(size) {
+  return size / 2 - 10;
+}
+
+function gridWGSL(size) {
+  const width = size * 8;
+  const height = size * (size / 8);
+  // Keep nine cells beyond the fade for the gather (4), light path
+  // (4.25) and interpolation. Allow half a cell for origin snapping.
+  const reach = gridReach(size);
+  const bounceReach = 14;
+  // Snapping and trilinear filtering extend the sphere by at most
+  // 1.5 * sqrt(3) cells. Incident light needs four more for the gather.
+  const gatherRadius = reach + 3;
+  const incidentRadius = gatherRadius + 4;
+  return /* wgsl */`
+const LIGHT_REACH = ${reach}.0;
+const BOUNCE_REACH = ${bounceReach}.0;
+const GATHER_RADIUS = ${gatherRadius}.0;
+const INCIDENT_RADIUS = ${incidentRadius}.0;
 const SIDE = ${size};
 const CENTER = vec3f(${size / 2 - 0.5});
 
@@ -43,24 +57,28 @@ fn sampleGrid(tex: texture_2d<f32>, smp: sampler, coord: vec3f) -> vec4f {
   return mix(a, b, fract(p.z));
 }
 `;
+}
 
-export const cloudLightLookupWGSL = /* wgsl */`
-${gridWGSL}
-const LIGHT_REACH = ${reach}.0;
-fn sampleCloudLight(p: vec3f) -> vec2f {
+export function cloudLightLookupWGSL(steps) {
+  const size = gridSize(steps);
+  return /* wgsl */`
+${gridWGSL(size)}
+
+fn sampleCloudLight(p: vec3f, displaced: vec3f) -> vec3f {
   let q = (U.uCloudMat * p - U.uLightOrigin.xyz) / U.uLightOrigin.w + CENTER;
-  return sampleGrid(tCloudLight, sCloudLight, q).rg;
+  return sampleGrid(tCloudLight, sCloudLight, q + displaced).rgb;
 }
 `;
+}
 
 const densityLayout = [...cloudFieldUniformLayout, ['uLightOrigin', 'vec4f'], ['uExtinction', 'f32']];
-const densityWGSL = /* wgsl */`
+const densityWGSL = size => /* wgsl */`
 ${wgslStructFromLayout('DensityUniforms', densityLayout)}
 @group(0) @binding(0) var<uniform> U: DensityUniforms;
 ${cloudFieldBindingsWGSL}
 ${fullscreenVsWGSL}
 ${cloudFieldWGSL}
-${gridWGSL}
+${gridWGSL(size)}
 
 @fragment fn fs(in: VsOut) -> @location(0) vec4f {
   let step = U.uLightOrigin.w;
@@ -70,21 +88,21 @@ ${gridWGSL}
   if (radius < U.uShellBase || radius > U.uShellTop) { return vec4f(0.0); }
   let weather = weatherSampleAt(p);
   applyCloudWeather(weather);
-  gFootprint = step * 0.35;
-  gStepFilter = step * 0.5;
+  gFootprint = step * select(0.35, 0.10, SIDE > 48);
+  gStepFilter = step * select(0.5, 0.25, SIDE > 48);
   let d = cloudDensity(p, weather.cov, 1, 1.0, weather.lift);
-  return vec4f(min(d * step * U.uExtinction * 0.25, 1.0), 0.0, 0.0, 1.0);
+  return vec4f(min(d * step * U.uExtinction * 0.25, 1.0), gCrown, gHollow, gTurret);
 }
 `;
 
 const lightLayout = [['uLightOrigin', 'vec4f'], ['uCloudMat', 'mat3x3f'], ['uSunDirection0', 'vec3f']];
-const lightWGSL = /* wgsl */`
+const lightWGSL = size => /* wgsl */`
 ${wgslStructFromLayout('LightUniforms', lightLayout)}
 @group(0) @binding(0) var<uniform> U: LightUniforms;
 @group(0) @binding(1) var density: texture_2d<f32>;
 @group(0) @binding(2) var linearSampler: sampler;
 ${fullscreenVsWGSL}
-${gridWGSL}
+${gridWGSL(size)}
 
 fn depthToSky(q: vec3f, dir: vec3f) -> f32 {
   return 4.0 * (sampleGrid(density, linearSampler, q + dir).r
@@ -95,21 +113,23 @@ fn depthToSky(q: vec3f, dir: vec3f) -> f32 {
 @fragment fn fs(in: VsOut) -> @location(0) vec4f {
   let cell = cellIndex(vec2i(in.pos.xy));
   let q = vec3f(cell);
-  if (distance(q, CENTER) > ${incidentRadius}.0) { return vec4f(0.0); }
+  if (distance(q, CENTER) > INCIDENT_RADIUS) { return vec4f(0.0); }
   let up = normalize(U.uLightOrigin.xyz + (q - CENTER) * U.uLightOrigin.w);
   let tau = 4.0 * textureLoad(density, vec2i(in.pos.xy), 0).r;
   let sunlight = depthToSky(q, normalize(U.uCloudMat * U.uSunDirection0));
   let sky = exp(-0.45 * (0.5 * tau + depthToSky(q, up)));
   let transmission = exp(-tau);
   let reflected = (1.0 - transmission) * exp(-0.64 * sunlight);
-  return vec4f(sky, reflected, transmission, 1.0);
+  // Store optical depth, not transmittance. Dark probes still carry
+  // distinct higher scattering orders after trilinear reconstruction.
+  return vec4f(sky, reflected, transmission, min(1.0, sunlight / 16.0));
 }
 `;
 
-const gatherWGSL = /* wgsl */`
+const gatherWGSL = size => /* wgsl */`
 @group(0) @binding(1) var light: texture_2d<f32>;
 ${fullscreenVsWGSL}
-${gridWGSL}
+${gridWGSL(size)}
 
 fn incident(cell: vec3i) -> vec3f {
   return textureLoad(light, atlasPixel(clamp(cell, vec3i(0), vec3i(SIDE - 1))), 0).rgb;
@@ -134,7 +154,21 @@ fn corner(cell: vec3i, dir: vec3i) -> f32 {
 
 @fragment fn fs(in: VsOut) -> @location(0) vec4f {
   let cell = cellIndex(vec2i(in.pos.xy));
-  if (distance(vec3f(cell), CENTER) > ${gatherRadius}.0) { return vec4f(0.0); }
+  if (distance(vec3f(cell), CENTER) > GATHER_RADIUS) { return vec4f(0.0); }
+  let opticalDepth = textureLoad(light, vec2i(in.pos.xy), 0).a;
+  // Expand occupied cells along the diagonals. The marcher can use a
+  // longer stride in open air without jumping over the leading edge.
+  var occupied = 0.0;
+  if (SIDE > 48) {
+    for (var i = 0; i < 8; i++) {
+      let sign = vec3i(i & 1, (i >> 1) & 1, i >> 2) * 2 - 1;
+      occupied = max(occupied, 1.0 - incident(cell + sign).b);
+    }
+    occupied = max(occupied, 1.0 - incident(cell).b);
+  }
+  if (distance(vec3f(cell), CENTER) > BOUNCE_REACH + 3.0) {
+    return vec4f(0.0, 0.0, opticalDepth, occupied);
+  }
   let x = vec3i(1, 0, 0);
   let y = vec3i(0, 1, 0);
   let z = vec3i(0, 0, 1);
@@ -146,12 +180,16 @@ fn corner(cell: vec3i, dir: vec3i) -> f32 {
     + corner(cell, -x - y + z) + corner(cell, -x - y - z)) / 8.0;
   let here = incident(cell);
   let bounce = mix(around.g, diagonal, 0.42) * sqrt(here.b);
-  return vec4f(mix(around.r, here.r, 0.28), bounce, 0.0, 1.0);
+  return vec4f(mix(around.r, here.r, 0.28), bounce, opticalDepth, occupied);
 }
 `;
 
 export class CloudLightVolume {
-  constructor(renderer, uniforms) {
+  constructor(renderer, uniforms, steps) {
+    const size = gridSize(steps);
+    this.size = size;
+    const width = size * 8;
+    const height = size * (size / 8);
     this.uniforms = uniforms;
     this.center = new THREE.Vector3();
     this.targets = [];
@@ -163,17 +201,17 @@ export class CloudLightVolume {
       this.passes.push(new WgslPass(renderer, { label, code, layout, textures, uniforms }));
       return target.texture;
     };
-    const density = stage('CloudDensityGrid', densityWGSL, densityLayout, cloudFieldTextures);
-    const light = stage('CloudIncidentGrid', lightWGSL, lightLayout, { 1: { texture: density, kind: '2d', sampler: true } });
-    this.result = stage('CloudBounceGrid', gatherWGSL, [], { 1: { texture: light, kind: '2d' } });
+    this.density = stage('CloudDensityGrid', densityWGSL(size), densityLayout, cloudFieldTextures);
+    const light = stage('CloudIncidentGrid', lightWGSL(size), lightLayout, { 1: { texture: this.density, kind: '2d', sampler: true } });
+    this.result = stage('CloudBounceGrid', gatherWGSL(size), [], { 1: { texture: light, kind: '2d' } });
   }
 
   render(encoder) {
     const u = this.uniforms;
     const eye = u.uCameraLocal.value;
-    const step = Math.min(416, u.uShellDepth.value / 24);
+    const step = Math.min(this.size > 48 ? 192 : 416, u.uShellDepth.value / 24);
     const r = eye.length();
-    const range = reach * step;
+    const range = gridReach(this.size) * step;
     const sun = u.uSunDirection0.value;
     const dark = eye.dot(sun) < -(0.14 * r + range) * sun.length();
     // Refresh from this frame's weather and sun. Snapping to a cell
@@ -181,16 +219,19 @@ export class CloudLightVolume {
     if (dark || r > u.uShellTop.value + range || r < u.uShellBase.value - range) {
       u.uLightOrigin.value.setScalar(0);
       u.tCloudLight.value = null;
+      u.tCloudField.value = null;
       return;
     }
     const center = this.center.copy(eye).applyMatrix3(u.uCloudMat.value).divideScalar(step).round().multiplyScalar(step);
     u.uLightOrigin.value.set(center.x, center.y, center.z, step);
     for (let i = 0; i < this.passes.length; i++) this.passes[i].render(this.targets[i], { encoder });
     u.tCloudLight.value = this.result;
+    u.tCloudField.value = this.density;
   }
 
   releaseTargets() {
     this.uniforms.tCloudLight.value = null;
+    this.uniforms.tCloudField.value = null;
     for (const target of this.targets) target.dispose();
   }
 
