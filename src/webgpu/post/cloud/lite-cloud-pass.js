@@ -771,8 +771,13 @@ export class LiteCloudPassWebGPU {
 
     const pixels = readBuffer.width * readBuffer.height;
     const pixelCapScale = Math.sqrt(this.maxPixels / Math.max(1, pixels));
-    const scale = Math.min(this.scale, pixelCapScale);
-    const baseScale = Math.min(Math.max(this.baseScale || this.scale, scale), pixelCapScale);
+    const baseScale = Math.min(Math.max(this.baseScale || this.scale, this.scale), pixelCapScale);
+    // At low FSR input resolutions the final adaptive cut was stretching
+    // one ray over more than 2.6 history texels. Limit that stretch to
+    // 2.4 below 320 rows. Never exceed the preset or its pixel budget.
+    const floor = this.temporalEnabled && this.captureMotion && baseScale <= 0.55
+      ? Math.min(baseScale / 1.2, 320 / readBuffer.height) : 0;
+    const scale = Math.min(Math.max(this.scale, floor), pixelCapScale);
     const width = Math.max(1, Math.round(readBuffer.width * scale));
     const height = Math.max(1, Math.round(readBuffer.height * scale));
     const ratio = this.temporalEnabled && baseScale <= 0.55 ? 2 : 1;

@@ -286,7 +286,10 @@ function makeStubPlanet() {
   cells.dispose();
 
   assert.ok(wgslSrc.includes('uDetailNoise'), 'WebGPU cloud march must bind 3D detail/wisp volume');
-  assert.ok(wgslSrc.includes('dt *= stepScale;') && wgslSrc.includes('gStepFilter = dt * 0.55 / stepScale;'),
+  // The footprint coefficient varies between the local bank and distant
+  // rays. Both must undo subdivision, regardless of the coefficient.
+  assert.ok(wgslSrc.includes('dt *= stepScale;') &&
+    /gStepFilter = dt \* [^;]+ \/ stepScale;/.test(wgslSrc),
     'Subdividing a flight ray must preserve the parent interval for density filtering');
   const shafts = wgslSrc.slice(wgslSrc.indexOf('fn shaftLight('), wgslSrc.indexOf('-> MarchOut {'))
     .replace(/\/\/.*$/gm, '');

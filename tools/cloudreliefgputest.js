@@ -143,6 +143,58 @@ try {
   assert.equal(await page.evaluate(() => NMS._pipeline.cloudPass.marchUniforms.uLightOrigin.value.w), 0,
     'Local cloud lighting should be inactive above the deck at long range');
   const middle = await capture(coast, 56000, -0.74, approach);
+  // Arrive at exactly the same high-altitude view along two perpendicular
+  // paths. Stale subpixel history used to comb the cloud edges in whichever
+  // direction the camera had travelled, even with the upscaler disabled.
+  const sweep = await page.evaluate(async ({ coast, forward }) => {
+    const source = NMS._renderer.domElement;
+    const canvas = document.createElement('canvas');
+    const w = canvas.width = 660, h = canvas.height = 270;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const normal = new NMS._THREE.Vector3(...coast).normalize();
+    const along = new NMS._THREE.Vector3(...forward);
+    along.addScaledVector(normal, -along.dot(normal)).normalize();
+    const deadline = performance.now() + 45000;
+    async function approachFrom(axis, retry = true) {
+      for (let frame = -36; frame <= 0; frame++) {
+        const offset = (3459 / 22) * frame / NMS._planet(0).R;
+        const dir = normal.clone().addScaledVector(axis, offset).normalize().toArray();
+        NMS.setContinuousAtmosphereAltitude(0, 63700, { dir, forward, pitch: -0.72 });
+        const start = NMS._pipeline.frameState.sequence;
+        do {
+          await new Promise(requestAnimationFrame);
+          if (performance.now() > deadline) throw new Error('Timed out waiting for orbital cloud movement');
+        } while (start === NMS._pipeline.frameState.sequence);
+      }
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(source, 680, 270, w, h, 0, 0, w, h);
+      const pixels = ctx.getImageData(0, 0, w, h).data;
+      // The WebGPU canvas can already be cleared at readback. Replay
+      // the approach once: an extra still frame would hide the trail.
+      if (!pixels.some((v, i) => i % 4 === 1 && v > 0)) {
+        if (retry) return approachFrom(axis, false);
+        throw new Error('Empty cloud sweep readback');
+      }
+      return pixels;
+    }
+    const a = await approachFrom(along);
+    const b = await approachFrom(along.clone().cross(normal));
+    const edge = (p, i) => p[i] - (p[i - 16] + p[i + 16] + p[i - w * 16] + p[i + w * 16]) / 4;
+    let energy = 0, difference = 0, count = 0;
+    for (let y = 4; y < h - 4; y++) {
+      for (let x = 4; x < w - 4; x++) {
+        const i = (y * w + x) * 4 + 1;
+        const p = edge(a, i), q = edge(b, i);
+        energy += (p * p + q * q) / 2;
+        difference += (p - q) ** 2;
+        count++;
+      }
+    }
+    return { contrast: Math.sqrt(energy / count), mismatch: Math.sqrt(difference / energy) };
+  }, { coast, forward });
+  console.log('Orbital sweep', sweep);
+  assert.ok(sweep.contrast > 5.2 && sweep.mismatch < 0.48,
+    'Oblique cloud edges should retain detail without streaks along the flight path');
   const bank = await capture(coast, 30000, -0.62, image => detail(image, 240, 900));
   // Follow the same bank down. The left shelf rises above the skyline at
   // flight height, while the channel to its right exposes the sea from above.
