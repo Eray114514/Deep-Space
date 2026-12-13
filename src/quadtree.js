@@ -415,6 +415,26 @@ function makeNode(lod, face, level, ix, iy) {
   return node;
 }
 
+// Streamed tiles have immutable translation-only local matrices. Avoid a
+// full matrix multiply per tile, and defer inactive parents / prefetched
+// children until visible. Always read the current planet transform on reveal.
+class TerrainTile extends THREE.Mesh {
+  updateMatrixWorld(force) {
+    if (!this.visible) return;
+    if (!this.parent || this.matrixAutoUpdate || !this.matrixWorldAutoUpdate) {
+      return super.updateMatrixWorld(force);
+    }
+    const e = this.matrixWorld.copy(this.parent.matrixWorld).elements;
+    const t = this.matrix.elements;
+    const x = t[12], y = t[13], z = t[14];
+    e[12] += e[0] * x + e[4] * y + e[8] * z;
+    e[13] += e[1] * x + e[5] * y + e[9] * z;
+    e[14] += e[2] * x + e[6] * y + e[10] * z;
+    this.matrixWorldNeedsUpdate = false;
+    for (const child of this.children) child.updateMatrixWorld(true);
+  }
+}
+
 export class ChunkedLOD {
   constructor(planet) {
     this.planet = planet;
@@ -423,6 +443,9 @@ export class ChunkedLOD {
     this.maxCellPixels = Number.isFinite(planet.maxCellPixels)
       ? Math.max(1.25, planet.maxCellPixels) : 3.25;
     this.visible = true;
+    this.edgesDirty = true;
+    this.levelCells = [];
+    this.levelScales = [];
     this.camLocal = new THREE.Vector3(1e9, 0, 0);
     this.horizonEye = new THREE.Vector3();
     this.horizonCos = [];
@@ -563,6 +586,7 @@ export class ChunkedLOD {
     }
     this.horizonEye.copy(camLocal).normalize();
     this.horizonCos.length = 0;
+    this.levelCells.length = this.levelScales.length = 0;
     this._deferMorphUpload = true;
     try {
       for (const root of this.roots) this.process(root);
@@ -573,7 +597,12 @@ export class ChunkedLOD {
       this.groundLodDeficit = 0;
       for (const root of this.roots) this.hideSubtree(root);
     } else {
-      if (!this.planet.noMorph) this.syncVisibleEdgeMorphs();
+      // Camera motion alone cannot change a shared edge. Reconcile all
+      // neighbours on the same tick as any visibility, split or morph change.
+      if (!this.planet.noMorph && this.edgesDirty) {
+        this.syncVisibleEdgeMorphs();
+        this.edgesDirty = false;
+      }
       this.updateGroundUrgency(clearance);
     }
   }
@@ -806,6 +835,7 @@ export class ChunkedLOD {
   }
 
   setMorph(node, v, deferAttribute = false) {
+    this.edgesDirty = true;
     node.morph = v;
     if (node.mesh) {
       node.mesh.userData.lodMorph = v;
@@ -835,13 +865,13 @@ export class ChunkedLOD {
     node.processedFrame = this._frame;
     const d = this.nodeDistance(node);
     const px = (node.size / Math.max(d, 1)) * PX_PER_RAD;   // apparent size
-    const nodeGridCells = this.planet.gridCellsAtLevel
+    const nodeGridCells = this.levelCells[node.level] ??= this.planet.gridCellsAtLevel
       ? this.planet.gridCellsAtLevel(node.level)
       : this.planet.gridCells || GRID_CELLS;
     const cellPx = px / Math.max(1, nodeGridCells);
     node.pxBoost = Math.min(12, Math.max(1, 24 / Math.max(px, 0.01)));
     const beyond = this.beyondHorizon(node);
-    const distanceScale = this.planet.lodDistanceScaleAtLevel
+    const distanceScale = this.levelScales[node.level] ??= this.planet.lodDistanceScaleAtLevel
       ? this.planet.lodDistanceScaleAtLevel(node.level)
       : this.planet.lodDistanceScale || 1;
     const splitDistance = SPLIT * distanceScale;
@@ -936,7 +966,7 @@ export class ChunkedLOD {
             c.morphTo = 0;
           }
         }
-        if (node.mesh) node.mesh.visible = false;
+        this.setMeshVisible(node, false);
         for (const c of node.children) this.process(c);
         return;
       }
@@ -965,20 +995,17 @@ export class ChunkedLOD {
             if (done) {
               this.disposeChildren(node);
             } else {
-              node.mesh.visible = false;
+              this.setMeshVisible(node, false);
               for (const c of node.children) {
                 c.pxBoost = node.pxBoost;
-                if (c.mesh) {
-                  if (!c.mesh.visible) c._appliedMorph = null;
-                  c.mesh.visible = true;
-                }
+                this.setMeshVisible(c, true);
                 this.advanceMorph(c);
               }
               return;
             }
           } else {
             // grandchildren must collapse first; keep recursing
-            node.mesh.visible = false;
+            this.setMeshVisible(node, false);
             for (const c of node.children) this.process(c);
             return;
           }
@@ -994,8 +1021,7 @@ export class ChunkedLOD {
 
     if (!node.mesh) enqueueBuild(node);
     if (node.mesh) {
-      if (!node.mesh.visible) node._appliedMorph = null;
-      node.mesh.visible = true;
+      this.setMeshVisible(node, true);
       this.advanceMorph(node);
     }
     if (node.children) {
@@ -1012,8 +1038,15 @@ export class ChunkedLOD {
     }
   }
 
+  setMeshVisible(node, visible) {
+    if (!node.mesh || node.mesh.visible === visible) return;
+    node.mesh.visible = visible;
+    if (visible) node._appliedMorph = null;
+    this.edgesDirty = true;
+  }
+
   hideSubtree(node) {
-    if (node.mesh) node.mesh.visible = false;
+    this.setMeshVisible(node, false);
     if (node.children) for (const c of node.children) this.hideSubtree(c);
   }
 
@@ -1294,6 +1327,7 @@ export class ChunkedLOD {
   }
 
   disposeChildren(node) {
+    if (node.splitActive) this.edgesDirty = true;
     for (const c of node.children) {
       c.dead = true;
       releaseBuild(c);
@@ -1780,7 +1814,7 @@ export class ChunkedLOD {
     // morph envelope above never covers it.
     if (p.bakeDepth) geo.boundingSphere.radius += 56 + (p.hAmp || 0);
 
-    const mesh = new THREE.Mesh(geo, p.terrainMaterial);
+    const mesh = new TerrainTile(geo, p.terrainMaterial);
     mesh.userData.lodMorph = node.morph;
     // Morph and near-patch selection are vertex attributes, not mutable
     // MeshPhysicalMaterial uniforms. Three uploads shared material uniforms

@@ -126,12 +126,44 @@ for (const [type, radius, focusDir] of [
     assert.equal(stats.pending, 0, `${type} queue should drain`);
     assert.equal(stats.activeMorphs, 0, `${type} morphs should settle`);
 
+    // debugStats tolerates a 1e-4 residual. Finish the last sub-epsilon
+    // interpolation before checking the steady state.
+    planet.lod.update(camLocal, 0.05);
     const visibleNodes = [];
     const collect = (node) => {
       if (node.mesh?.visible) visibleNodes.push(node);
       if (node.children) for (const c of node.children) collect(c);
     };
     for (const root of planet.lod.roots) collect(root);
+
+    // An idle LOD should not rescan all eight neighbours per tile. A
+    // hidden tile must pick up any parent motion immediately on reveal.
+    const lod = planet.lod;
+    const sync = lod.syncVisibleEdgeMorphs;
+    let syncs = 0;
+    lod.syncVisibleEdgeMorphs = function () { syncs++; return sync.call(this); };
+    const tile = visibleNodes[0], parent = tile.mesh.parent;
+    const position = parent.position.clone(), rotation = parent.rotation.clone();
+    try {
+      lod.update(camLocal, 0.05);
+      assert.equal(syncs, 0, 'steady edges');
+      lod.setMeshVisible(tile, false);
+      parent.position.set(1e6, -95, -2e6);
+      parent.rotation.set(0.1, 0.45, 0.6);
+      parent.updateMatrixWorld(true);
+      lod.update(camLocal, 0.05);
+      assert.equal(syncs, 1, 'reconcile revealed edges in the same frame');
+      assert.ok(tile.mesh.visible);
+      parent.updateMatrixWorld(true);
+      const expected = new THREE.Matrix4().multiplyMatrices(parent.matrixWorld, tile.mesh.matrix);
+      assert.ok(tile.mesh.matrixWorld.equals(expected), 'translation follows rotation and origin rebase');
+      for (const child of tile.mesh.children) assert.ok(child.matrixWorld.equals(expected));
+    } finally {
+      delete lod.syncVisibleEdgeMorphs;
+      parent.position.copy(position);
+      parent.rotation.copy(rotation);
+      parent.updateMatrixWorld(true);
+    }
 
     const visibleAncestorAtOrAbove = (face, level, ix, iy) => {
       let curLevel = level;
