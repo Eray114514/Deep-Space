@@ -1065,7 +1065,7 @@ export class WgslPass {
     return this._cachedBindGroup;
   }
 
-  render(target = null, options = null) {
+  _uploadUniforms() {
     if (this._disposed) {
       throw new Error(`WgslPass[${this.label}]: render() called after dispose()`);
     }
@@ -1079,10 +1079,22 @@ export class WgslPass {
         this._uploadedWords.set(words);
       }
     }
+  }
 
+  render(target = null, options = null) {
+    this._uploadUniforms();
     const { views, formats, mipTextures } = this._resolveTarget(target);
     const pipeline = this._getPipeline(formats);
     const bindGroup = this._getBindGroup(pipeline);
+    // Independent additive overlays can keep the HDR attachment resident.
+    // Preserve both blend operations (and the intermediate rounding).
+    const overlay = options?.overlay;
+    let overlayPipeline, overlayGroup;
+    if (overlay) {
+      overlay._uploadUniforms();
+      overlayPipeline = overlay._getPipeline(formats);
+      overlayGroup = overlay._getBindGroup(overlayPipeline);
+    }
 
     const externalEncoder = options?.encoder || null;
     const enc = externalEncoder || this.device.createCommandEncoder({ label: this.label });
@@ -1105,6 +1117,11 @@ export class WgslPass {
     pass.setPipeline(pipeline);
     pass.setBindGroup(0, bindGroup);
     pass.draw(3);
+    if (overlay) {
+      pass.setPipeline(overlayPipeline);
+      pass.setBindGroup(0, overlayGroup);
+      pass.draw(3);
+    }
     pass.end();
 
     for (const tex of mipTextures) {

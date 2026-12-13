@@ -164,8 +164,10 @@ export class GlarePassWebGPU {
     }
     // The meter reads the glare pyramid, not the HDR target. Queue its
     // readback only after the combined command buffer has been submitted.
-    if (bloom) {
-      bloom.render(readBuffer, encoder);
+    if (bloom?.enabled) {
+      this.composite.uniforms.strength.value = this.strength;
+      bloom.render(readBuffer, encoder, this.composite);
+    } else if (bloom) {
       this.apply(readBuffer, encoder);
     }
     const slot = meter ? this.#encodeMeter(encoder) : null;

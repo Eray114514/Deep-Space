@@ -30,7 +30,12 @@ async function run() {
   const draw = async combined => {
     device.queue.writeTexture({ texture }, data, { bytesPerRow: width * 8 }, [width, height]);
     const queue = device.queue;
-    let submits = 0;
+    let submits = 0, hdrPasses = 0;
+    const begin = GPUCommandEncoder.prototype.beginRenderPass;
+    GPUCommandEncoder.prototype.beginRenderPass = function (desc) {
+      if (desc.label === 'bloom.add' || desc.label === 'glare.composite') hdrPasses++;
+      return begin.call(this, desc);
+    };
     const submit = queue.submit;
     queue.submit = function (buffers) { submits++; submit.call(this, buffers); };
     try {
@@ -42,17 +47,22 @@ async function run() {
       }
     } finally {
       queue.submit = submit;
+      GPUCommandEncoder.prototype.beginRenderPass = begin;
     }
     const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height);
-    return { submits, pixels: new Uint16Array(pixels.buffer, pixels.byteOffset, data.length).slice() };
+    return { submits, hdrPasses, pixels: new Uint16Array(pixels.buffer, pixels.byteOffset, data.length).slice() };
   };
   await draw(false); // Warm the render targets before counting submissions.
   const before = await draw(false), after = await draw(true);
+  bloom.enabled = false;
+  const solo = await draw(false), disabled = await draw(true);
   await device.queue.onSubmittedWorkDone();
   const error = await device.popErrorScope();
   if (error) throw Error(error.message);
   const result = {
     before: before.submits, after: after.submits, meter: glare.meterFrames,
+    passes: [before.hdrPasses, after.hdrPasses, disabled.hdrPasses],
+    glareOnly: solo.pixels.every((x, i) => x === disabled.pixels[i]),
     changed: before.pixels.some((x, i) => x !== data[i]),
     identical: before.pixels.every((x, i) => x === after.pixels[i]),
   };
@@ -71,8 +81,9 @@ try {
     body: '<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/webgpu":"/vendor/three.webgpu.js"}}</script>' }));
   await page.goto(`http://127.0.0.1:${port}/post.html`);
   const result = await page.evaluate(run);
-  assert.deepEqual(result, { before: 3, after: 1, meter: 1, changed: true, identical: true });
-  console.log('PASS: identical HDR output and one exposure readback', result);
+  assert.deepEqual(result, { before: 3, after: 1, meter: 2, passes: [2, 1, 1],
+    glareOnly: true, changed: true, identical: true });
+  console.log('PASS: identical HDR output and exposure readback with and without bloom', result);
 } finally {
   await browser.close();
   server.close();
