@@ -22,6 +22,7 @@ import { CLOUD_DIFFUSE_GAIN, CLOUD_AMBIENT_GAIN, shaderFloat } from '../../../cl
 
 export const cloudShadowUniformLayout = [
   ...cloudFieldUniformLayout,
+  ['uCameraLocal', 'vec3f'],
   ['uSunDirection0', 'vec3f'],
   ['uShadowExtent', 'f32'],
   ['uShadowX', 'vec3f'],
@@ -126,7 +127,9 @@ ${cloudFieldWGSL}
               let currDepth = (s1 - s) / fullSpan;
               let wi = mixWeather(w0, w1, uw);
               applyCloudWeather(wi);
-              let density = cloudDensity(origin + sun * s, wi.cov, 1, 0.0, wi.lift);
+              let samplePos = origin + sun * s;
+              gColumnDetail = columnDetail(distance(samplePos, U.uCameraLocal));
+              let density = cloudDensity(samplePos, wi.cov, 1, 0.0, wi.lift);
               if (density > 0.002) {
                 if (!hit) {
                   let frac = sat((0.002 - previous) / max(density - previous, 1e-4));
@@ -644,6 +647,7 @@ fn rayPhaseHash(pixel: vec2u) -> f32 {
       let near = sat(1.0 - ts / 90000.0);
       gFootprint = ts * U.uPixelAngle;
       gStepFilter = dt * 0.55;
+      gColumnDetail = columnDetail(ts);
       // A downward ray can still resolve kilometre-scale groups well
       // beyond the range of fine erosion. Share the result with the sun
       // march so a crest and its shadow transition together.

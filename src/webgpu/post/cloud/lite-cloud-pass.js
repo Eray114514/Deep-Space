@@ -265,6 +265,7 @@ export class LiteCloudPassWebGPU {
     };
     this.shadowUniforms = {
       ...field,
+      uCameraLocal: air.uCameraLocal || { value: new THREE.Vector3() },
       uSunDirection0: air.uSunDirection0 || { value: new THREE.Vector3(0, 1, 0) },
       uShadowX: shadow.uShadowX,
       uShadowY: shadow.uShadowY,
