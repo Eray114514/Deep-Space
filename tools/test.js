@@ -116,6 +116,7 @@ if (flightBoostSpeedLimit() !== DRIVE.boostLimit || flightBoostSpeedLimit(60) >=
   throw new Error('Boost gauge must respect the terrain-follow envelope');
 }
 await import('./flightdrivetest.js');
+await import('./flightattitudetest.js');
 
 // Warp is one continuous shot: no channel may jump between frames at any
 // phase boundary, the destination is swapped while the tunnel is opaque, and

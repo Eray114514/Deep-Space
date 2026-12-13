@@ -59,7 +59,7 @@ export const FREE_LOOK_CONFIG = {
   zoomMin: 0.55,
   zoomMax: 2.2,
   zoomWheelSensitivity: 0.0012,
-  recenterRate: 7.5,           // ~97.7% recentered in 0.5 s
+  recenterRate: 10,            // critically damped return, 96% in half a second
   doubleTapMs: 300,
 };
 
@@ -94,19 +94,17 @@ export function applyOpticalZoomFov(baseFovDeg, zoom = 1) {
 }
 /** elastic third-person chase camera lag & acceleration surge */
 export const CHASE_CAMERA_CONFIG = {
-  yawLagGain: 0.105,
-  yawLagMax: 0.115,            // ~6.6 deg max horizontal trail
-  pitchLagGain: 0.082,
-  pitchLagMax: 0.085,          // ~4.9 deg max vertical trail
-  rollLagGain: 0.125,
-  rollLagMax: 0.145,           // ~8.3 deg max roll trail
-  rotLagResponse: 5.2,
-  boostPullBack: 2.6,          // m steady pull-back during boost
-  boostKickPullBack: 3.1,      // m transient pull-back on boost ignition
-  throttlePullBack: 1.35,      // m forward cruise pull-back
-  brakePushIn: 1.85,           // m camera closes in under braking
-  strafeOffset: 1.45,          // m lateral counter-shift during strafe
-  offsetResponse: 4.8,
+  yawLagGain: .093, yawLagMax: .085,
+  pitchLagGain: .072, pitchLagMax: .07,
+  rollLagGain: .079, rollLagMax: .09,
+  rotLagResponse: 7.4,
+  followOrbit: .68,           // rotate most of the arm with the lens
+  boostPullBack: .85,
+  boostKickPullBack: .95,
+  throttlePullBack: .54,
+  brakePushIn: .88,
+  strafeOffset: .73,
+  offsetResponse: 4.1,
 };
 
 /* walkable region, inset by the player radius */
@@ -336,6 +334,7 @@ export class ShipView {
     /* unified flight free-look (Z / MMB in chase & cockpit; RMB also works in cockpit) */
     this.freeYaw = 0;
     this.freePitch = 0;
+    this.returnTime = 0;
     this._fpZoom = 1;
     this.fpZoomTarget = 1;
     this._chaseZoom = 1;
@@ -629,6 +628,7 @@ export class ShipView {
     this._mmbDown = null;
     this.freeLookKey = false;
     this.freeLookLocked = false;
+    this.returnTime = 0;
     this._freeLookDrag = null;
     if (resetAngles) {
       this.freeYaw = 0;
@@ -1037,12 +1037,17 @@ export class ShipView {
       this.angVel.set(0, 0, 0);
       this.prevQuat.copy(nav.quat);
     } else {
-      _qi.copy(nav.quat).multiply(this.prevQuat.invert());
+      // Camera sway belongs to the pilot's local axes. A yaw after a
+      // ninety-degree roll should still move the head horizontally.
+      _qi.copy(this.prevQuat).invert().multiply(nav.quat);
       _e.setFromQuaternion(_qi, 'YXZ');
       const invDt = 1 / Math.max(dt, 1e-4);
-      this.angVel.x = damp(this.angVel.x, _e.x * invDt, 6, dt);
-      this.angVel.y = damp(this.angVel.y, _e.y * invDt, 6, dt);
-      this.angVel.z = damp(this.angVel.z, _e.z * invDt, 6, dt);
+      if (Math.abs(_qi.w) < Math.cos(.15)) this.angVel.setScalar(0);
+      else {
+        this.angVel.x = damp(this.angVel.x, clamp(_e.x * invDt,-1.2,1.2), 8, dt);
+        this.angVel.y = damp(this.angVel.y, clamp(_e.y * invDt,-1.2,1.2), 8, dt);
+        this.angVel.z = damp(this.angVel.z, clamp(_e.z * invDt,-1.5,1.5), 8, dt);
+      }
       this.prevQuat.copy(nav.quat);
     }
 
@@ -1066,11 +1071,16 @@ export class ShipView {
     }
 
     if (!this.shipwalk) {
-      // Unified free-look recenter (~0.5 s smooth return when key/button is released)
-      if (!this.freeLookActive()) {
+      // Exact critically damped return from rest. Ease into the orbit
+      // instead of snapping through the first few degrees on release.
+      if (this.freeLookActive()) this.returnTime = 0;
+      else {
         const rate = FREE_LOOK_CONFIG.recenterRate;
-        this.freeYaw = damp(this.freeYaw, 0, rate, dt);
-        this.freePitch = damp(this.freePitch, 0, rate, dt);
+        const t = this.returnTime;
+        const fraction = Math.exp(-rate * dt) * (1 + rate * (t + dt)) / (1 + rate * t);
+        this.returnTime = Math.min(2, t + dt);
+        this.freeYaw *= fraction;
+        this.freePitch *= fraction;
         if (Math.abs(this.freeYaw) < 1e-4) this.freeYaw = 0;
         if (Math.abs(this.freePitch) < 1e-4) this.freePitch = 0;
       }
@@ -1176,16 +1186,16 @@ export class ShipView {
     const inEnvelope = Math.abs(this.freeYaw) <= FREE_LOOK_CONFIG.cockpitYawMax + 1e-4
       && this.freePitch >= cockpitPitchMin(this.freeYaw) - 1e-4
       && this.freePitch <= FREE_LOOK_CONFIG.cockpitPitchMax + 1e-4;
-    let lookY = (this.freeYaw - this.angVel.y * 0.055) * blendWeight;
-    let lookX = (this.freePitch + this.angVel.x * 0.035) * blendWeight;
+    let lookY = (this.freeYaw - this.angVel.y * .029) * blendWeight;
+    let lookX = (this.freePitch - this.angVel.x * .022) * blendWeight;
     if (inEnvelope) {
       lookY = clamp(lookY, -FREE_LOOK_CONFIG.cockpitYawMax, FREE_LOOK_CONFIG.cockpitYawMax);
       lookX = clamp(lookX, cockpitPitchMin(lookY), FREE_LOOK_CONFIG.cockpitPitchMax);
     }
     _e.set(
-      lookX + Math.sin(this.t * 27) * shake,
-      lookY + Math.sin(this.t * 31) * shake,
-      -this.angVel.z * 0.05 * blendWeight,
+      lookX + Math.sin(this.t * 21) * shake * .39,
+      lookY + Math.sin(this.t * 28) * shake * .29,
+      -this.angVel.z * .028 * blendWeight,
       'YXZ',
     );
     _q.setFromEuler(_e);
@@ -1286,6 +1296,11 @@ export class ShipView {
     }
     _v.multiplyScalar(this.chaseZoom);
 
+    // Follow the turn around the hull. Turning only the lens would
+    // slide the whole ship across the frame on each small correction.
+    const follow = C.followOrbit * elasticRotWeight;
+    _q2.setFromEuler(_e2.set(this.chaseLagPitch * follow, this.chaseLagYaw * follow, 0, 'YXZ'));
+    _v.applyQuaternion(_q2);
     _q.setFromEuler(_e.set(this.freePitch, this.freeYaw, 0, 'YXZ'));
     _v.applyQuaternion(_q).applyQuaternion(nav.quat).add(pivot);
     camera.position.copy(_v);

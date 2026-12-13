@@ -7092,19 +7092,19 @@ function updateFrame(rafTs) {
     const fpLens = state === 'hangar' || shipView.shipwalk || shipView.isCockpit();
     let fovResponse = (pulseBurst || pulseEchoes.length) ? 30
       : (state === 'landing' && shipView.landingFovBlend !== null) ? 18 : 6.2;
-    const fovSpeedLimit = spaceCtl.boostLimit;
+    const fovSpeedLimit = DRIVE.boostLimit;
     const speedRatio = state === 'space'
       ? clamp(nav.vel.length() / Math.max(fovSpeedLimit, 1), 0, 1) : 0;
     const cockpitView = shipView.isCockpit();
     const highSpeed = state === 'space' ? smoothstep(360, 2400, nav.vel.length()) : 0;
-    const cruiseFov = Math.pow(speedRatio, 1.35) * (cockpitView ? 2.6 : 3.4)
-      + highSpeed * (cockpitView ? 4 : 6);
-    const boostFov = boostVisual * (cockpitView ? 4.4 : 5.4)
-      + (state === 'space' ? spaceCtl.boostKick * (cockpitView ? 1.4 : 2.0) : 0);
+    const cruiseFov = Math.pow(speedRatio, 1.35) * (cockpitView ? 1.9 : 2.8)
+      + highSpeed * (cockpitView ? 3 : 4.2);
+    const boostFov = boostVisual * (cockpitView ? 1.25 : 2.1)
+      + (state === 'space' ? spaceCtl.boostKick * (cockpitView ? .55 : .85) : 0);
     const rawTargetFov = state === 'hangar' ? BASE_FOV
       : BASE_FOV + shipView.fovOffset() + boostFov + cruiseFov + transitChannels.fov + riftFov;
     const targetFov = fpLens ? applyOpticalZoomFov(rawTargetFov, shipView.fpZoom) : rawTargetFov;
-    if (fpLens && (shipView.isFirstPersonZoomed() || Math.abs(targetFov - camera.fov) > 0.35)) {
+    if (fpLens && (shipView.isFirstPersonZoomed() || (state !== 'space' && Math.abs(targetFov - camera.fov) > .35))) {
       fovResponse = Math.max(fovResponse, 16);
     }
     camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-dt * fovResponse));
@@ -7596,6 +7596,8 @@ function updateFrame(rafTs) {
       throttle: spaceCtl.throttleInput,
       strafe: spaceCtl.strafeInput,
       lift: spaceCtl.liftInput,
+      strafeCommand: spaceCtl.strafeCommand,
+      liftCommand: spaceCtl.liftCommand,
       // Signed speed for the display only. The A01 carriage moves the
       // hull directly while nav.vel belongs to the scripted camera.
       berthBoost: exitBoost ? boostVisual : 0,
@@ -7683,7 +7685,7 @@ function updateFrame(rafTs) {
     boost: boostVisual,
     boostKick: spaceCtl.boostKick,
     throttle: spaceCtl.throttleInput,
-    strafe: spaceCtl.strafeInput,
+    strafe: spaceCtl.strafeCommand,
   });
   retiringPort?.drawShadows(renderer, camera);
   ui.setCrosshair((state === 'walk' || state === 'space') && !shipView.chaseLookActive());
@@ -7693,13 +7695,13 @@ function updateFrame(rafTs) {
     const cockpitScale = shipView.isCockpit() ? 0.18 : 1;
     const freeLookScale = shipView.chaseLookActive() ? 0.3 : 1;
     const speedK = Math.min(1, (flightSpd - 180) / 3000);
-    const amp = speedK * envInAtmo * (0.16 + boostVisual * 0.09) * cockpitScale * freeLookScale;
+    const amp = speedK * envInAtmo * (.084 + boostVisual * .048) * cockpitScale * freeLookScale;
     const t = clock.elapsedTime;
     camera.position.x += Math.sin(t * 17.3) * amp;
     camera.position.y += Math.sin(t * 21.7 + 1.2) * amp * 0.65;
     camera.position.z += Math.sin(t * 13.1 + 2.4) * amp * 0.35;
     if (envInAtmo > 0.12 && !shipView.isCockpit()) {
-      const rotAmp = speedK * envInAtmo * (0.0020 + boostVisual * 0.0012) * freeLookScale;
+      const rotAmp = speedK * envInAtmo * (.0011 + boostVisual * .00068) * freeLookScale;
       _q.setFromEuler(_rampEuler.set(
         Math.sin(t * 19.1 + 0.7) * rotAmp * 0.6,
         Math.sin(t * 15.7 + 2.1) * rotAmp * 0.45,
@@ -7733,7 +7735,7 @@ function updateFrame(rafTs) {
     shipView,
     surfaceWeapons,
     weaponsList: SURFACE_WEAPONS,
-    rudder: clamp((spaceCtl.lookInput.yaw || 0) + (spaceCtl.strafeInput || 0) * 0.6, -1, 1),
+    rudder: clamp((spaceCtl.lookInput.yaw || 0) + spaceCtl.strafeCommand * 0.6, -1, 1),
     daylight: clamp(envDay * envInAtmo, 0, 1),
     sprinting: Boolean(keys.ShiftLeft || keys.ShiftRight),
   });
