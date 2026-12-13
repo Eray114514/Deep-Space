@@ -9,6 +9,8 @@ import { ringShadowUniformLayout, ringShadowWGSL } from '../common/ring-shadow-w
 import { atmosphereTransportUniformLayout, makeAtmosphereTransportWGSL } from '../atmosphere/atmosphere-transport-wgsl.js';
 import {
   cloudFieldUniformLayout,
+  cloudFieldBindingsWGSL,
+  cloudFieldTextures,
   shadowLookupUniformLayout,
   weatherAtlasWGSL,
   cloudHelpersWGSL,
@@ -17,6 +19,7 @@ import {
   frontCoverageWGSL,
 } from './cloud-field-wgsl.js';
 import { CLOUD_DIFFUSE_GAIN, CLOUD_AMBIENT_GAIN, shaderFloat } from '../../../cloud/cloud-light.js';
+import { cloudLightLookupWGSL } from './cloud-light-volume.js';
 
 // ---------------------------------------------------------------- 1. Shadow map
 
@@ -33,23 +36,13 @@ export const cloudShadowUniformLayout = [
   ['uClipRight', 'vec3f'],
 ];
 
-export const cloudShadowTextures = {
-  1: { uniform: 'uNoise', kind: '3d', sampler: true },
-  3: { uniform: 'uCloudTex', kind: '2d' },
-  4: { uniform: 'uSurfaceTex', kind: '2d' },
-  5: { uniform: 'uDetailNoise', kind: '3d', sampler: true },
-};
+export const cloudShadowTextures = cloudFieldTextures;
 
 export const cloudShadowWGSL = /* wgsl */`
 ${wgslStructFromLayout('CloudShadowUniforms', cloudShadowUniformLayout)}
 
 @group(0) @binding(0) var<uniform> U: CloudShadowUniforms;
-@group(0) @binding(1) var uNoise: texture_3d<f32>;
-@group(0) @binding(2) var sNoise: sampler;
-@group(0) @binding(3) var uCloudTex: texture_2d<f32>;
-@group(0) @binding(4) var uSurfaceTex: texture_2d<f32>;
-@group(0) @binding(5) var uDetailNoise: texture_3d<f32>;
-@group(0) @binding(6) var sDetailNoise: sampler;
+${cloudFieldBindingsWGSL}
 
 ${fullscreenVsWGSL}
 ${cloudFieldWGSL}
@@ -176,6 +169,7 @@ export const cloudMarchUniformLayout = [
   ['uAltocumulus', 'f32'],
   ['uPixelAngle', 'f32'],
   ['uCloudCast', 'f32'],
+  ['uLightOrigin', 'vec4f'],
   ['uCloudTint', 'vec3f'],
   ['uSubpixel', 'vec2f'],
   ['uMarchTexel', 'vec2f'],
@@ -193,6 +187,7 @@ export const cloudMarchTextures = {
   10: { uniform: 'tShadow', kind: '2d', sampler: true },
   12: { uniform: 'uDetailNoise', kind: '3d', sampler: true },
   14: { uniform: 'tOcclusionDepth', kind: '2d' },
+  15: { uniform: 'tCloudLight', kind: '2d', sampler: true },
 };
 
 export function makeCloudMarchWGSL({ steps = 96 } = {}) {
@@ -216,6 +211,8 @@ ${wgslStructFromLayout('CloudMarchUniforms', cloudMarchUniformLayout)}
 @group(0) @binding(12) var uDetailNoise: texture_3d<f32>;
 @group(0) @binding(13) var sDetailNoise: sampler;
 @group(0) @binding(14) var tOcclusionDepth: texture_2d<f32>;
+@group(0) @binding(15) var tCloudLight: texture_2d<f32>;
+@group(0) @binding(16) var sCloudLight: sampler;
 
 ${fullscreenVsWGSL}
 ${depthHelpersWGSL}
@@ -223,6 +220,7 @@ ${makeAtmosphereTransportWGSL({ viewSteps: 8 })}
 ${ringShadowWGSL}
 ${cloudFieldWGSL}
 ${shadowLookupWGSL}
+${cloudLightLookupWGSL}
 
 struct MarchOut {
   @location(0) color: vec4f,
@@ -790,9 +788,28 @@ fn rayPhaseHash(pixel: vec2u) -> f32 {
         ambient *= mix(vec3f(1.0), vec3f(0.73, 0.81, 0.94), gOverhead)
           * (vec3f(1.0) - deckLight * basin * vec3f(0.44, 0.30, 0.11));
         ambient *= vec3f(1.0) - daylight * (1.0 - skylight) * vec3f(0.37, 0.34, 0.30);
-        // Light returned from adjacent bright cloud faces is less blue
-        // than the unobstructed sky, particularly inside tall cloud banks.
-        ambient += irradiance * sunTrans * (0.036 * daylight * ecl * shelter * prominence);
+        // The distant approximation gives way to measured sky access
+        // and light returned by nearby illuminated banks inside the grid.
+        var fill = 0.036 * daylight * shelter * prominence;
+        var enclosed = 0.0;
+        if (ts < LIGHT_REACH * U.uLightOrigin.w) {
+          let local = sampleCloudLight(p);
+          let blend = (1.0 - smoothstep(8.0, LIGHT_REACH, ts / U.uLightOrigin.w)) * (1.0 - nightW);
+          let shaded = 1.0 - attenuation.x;
+          let aperture = smoothstep(0.08, 0.84, local.r);
+          let skyTint = mix(vec3f(0.39, 0.50, 0.67), vec3f(1.2), aperture);
+          ambient *= mix(vec3f(1.0), skyTint, blend * (0.25 + 0.75 * shaded));
+          // Leave exposed rims alone. Deep in shadow the broad orders
+          // of scattering also depend on how much sky the bank sees.
+          sun *= mix(vec3f(1.0), skyTint, blend * (1.0 - attenuation.y) * 0.75);
+          let bounce = local.g / (0.90 + 4.0 * local.g);
+          fill = mix(fill, bounce * (0.16 + 0.84 * shaded), blend);
+          // A sealed core gets little of the blue skylight that tints
+          // exposed walls. Avoid compounding that tint at every order.
+          enclosed = blend * interior * (1.0 - smoothstep(0.0, 0.24, local.r + local.g))
+            * (1.0 - smoothstep(0.03, 0.38, attenuation.y));
+        }
+        ambient += irradiance * sunTrans * (fill * ecl);
         // A broad footprint averages lit wisps with shaded material. Let
         // diffuse sky fill replace the unresolved directional contrast
         // before applying the atmospheric path to the integrated volume.
@@ -827,7 +844,9 @@ fn rayPhaseHash(pixel: vec2u) -> f32 {
 
         var open = mix(0.72, 1.0, smoothstep(0.25, 0.8, crown));
         open = mix(open, 1.0, 0.5 * smoothstep(100000.0, 400000.0, ts));
-        let source = (sun * U.uScatterGain * mix(0.58, 1.0, smoothstep(0.0, 0.55, relH)) + ambient) * open * U.uCloudTint;
+        let lit = sun * U.uScatterGain * mix(0.58, 1.0, smoothstep(0.0, 0.55, relH)) + ambient;
+        let neutral = vec3f(dot(lit, vec3f(0.2126, 0.7152, 0.0722)));
+        let source = mix(lit, neutral, 0.62 * enclosed) * open * U.uCloudTint;
         let Ti = exp(-d * U.uExtinction * dt);
         let w = T * (1.0 - Ti);
         L += w * source;
@@ -1294,12 +1313,7 @@ export const cloudListenerWGSL = /* wgsl */`
 ${wgslStructFromLayout('CloudListenerUniforms', cloudListenerUniformLayout)}
 
 @group(0) @binding(0) var<uniform> U: CloudListenerUniforms;
-@group(0) @binding(1) var uNoise: texture_3d<f32>;
-@group(0) @binding(2) var sNoise: sampler;
-@group(0) @binding(3) var uCloudTex: texture_2d<f32>;
-@group(0) @binding(4) var uSurfaceTex: texture_2d<f32>;
-@group(0) @binding(5) var uDetailNoise: texture_3d<f32>;
-@group(0) @binding(6) var sDetailNoise: sampler;
+${cloudFieldBindingsWGSL}
 
 ${fullscreenVsWGSL}
 ${cloudFieldWGSL}

@@ -140,6 +140,8 @@ try {
     ...cloudStructure(image, 360, 400, 1460, 900),
   });
   const high = await capture(coast, 90000, -0.85, approach);
+  assert.equal(await page.evaluate(() => NMS._pipeline.cloudPass.marchUniforms.uLightOrigin.value.w), 0,
+    'Local cloud lighting should be inactive above the deck at long range');
   const middle = await capture(coast, 56000, -0.74, approach);
   const bank = await capture(coast, 30000, -0.62, image => detail(image, 240, 900));
   // Follow the same bank down. The left shelf rises above the skyline at
@@ -170,6 +172,34 @@ try {
   });
   const passage = await capture(along(13000), 4500, 0.04, valley);
   const bend = await capture(along(16000), 4500, 0.04, valley);
+  // Inspect occupied cells in the sampled interior, excluding the atlas
+  // apron. Neighbours should light some shadowed cells but leave others
+  // sheltered. A global ambient boost would fail this check.
+  const lighting = await page.evaluate(async () => {
+    const volume = NMS._pipeline.cloudPass.lightVolume;
+    const [incident, gathered] = volume.targets.slice(1);
+    const { width, height } = gathered;
+    const side = Math.round(Math.cbrt(width * height));
+    const center = (side - 1) / 2;
+    const [source, result] = await Promise.all([incident, gathered].map(target =>
+      NMS._renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height)));
+    let open = 0, filled = 0, sheltered = 0;
+    for (let i = 0; i < width * height; i++) {
+      const x = i % width, y = Math.floor(i / width);
+      const z = Math.floor(y / side) * (width / side) + Math.floor(x / side);
+      if (Math.hypot(x % side - center, y % side - center, z - center) > 13) continue;
+      const k = i * 4;
+      if (source[k + 2] >= 250) continue; // nearly transparent
+      if (result[k] > 170) open++;
+      if (source[k + 1] >= 5) continue; // sunlit
+      if (result[k + 1] > 15) filled++;
+      if (result[k] < 30 && result[k + 1] < 3) sheltered++;
+    }
+    return { open, filled, sheltered };
+  });
+  console.log('Valley light probes', lighting);
+  assert.ok(lighting.open > 100 && lighting.filled > 15 && lighting.sheltered > 100,
+    'Expected sky exposure, neighbour fill and deep shelter in the same valley');
   // The camera crosses the geometric shell at 2,152 m, slightly below
   // this bank. The shadow on its underside used to flash at the crossing.
   const underside = image => detail(image, 30, 240).shade;
@@ -207,8 +237,11 @@ try {
   for (const view of [passage, bend]) {
     assert.ok(view.contrast > 2.0 && view.contrast > entrance.contrast + 1.0 && view.light - view.shade > 55,
       'Flight should emerge from mist into a connected valley between the towers');
-    assert.ok(view.wall.shade > 95 && view.wall.light - view.wall.shade > 22,
-      'The shaded side of the valley should retain a cloud wall');
+    // The height-only fill left about 54 levels across the wall on
+    // entry, dropping to 30 as the camera flew into its shadow.
+    const minSpan = view === passage ? 60 : 34;
+    assert.ok(view.wall.shade > 95 && view.wall.light - view.wall.shade > minSpan,
+      'The shaded wall should retain both an open core and lit folds around the bend');
   }
   assert.ok(Math.abs(beforeExit - afterExit) < 4, 'Cloud underside flashed when leaving the shell');
   assert.ok(ice.contrast > 1.8 && ice.bright < 0.05, 'Cirrus lost fine structure or filled the blue sky');
