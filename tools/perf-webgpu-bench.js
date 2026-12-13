@@ -9,6 +9,8 @@
 //     [--plant-scissor] retain plant vertex processing with 1px camera coverage.
 //     [--pair-refresh] alternate reusing an elapsed refresh and waiting for the next RAF.
 //     [--pair-crowns] compare tree coverage prepass on/off on the same settled pose.
+//     [--pair-crowns=shade] keep coverage and compare writable vs equal depth.
+//     [--verify-crowns] compare equal and writable crown shading pixel for pixel after timing.
 //     [--plant-groups] measure the cost of each tier by omitting its camera draws.
 //     [--probe-plants] omit only plant camera draws, bracketed by full draws.
 //     [--pair-shadow-inputs] compare full and depth-only vertex inputs on a settled WebGPU pose.
@@ -40,6 +42,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { execSync } from 'node:child_process';
 import { measurePasses } from './webgpu-world/pass-timings.js';
+import { verifyCrownDepth } from './webgpu-world/verify-crown-depth.js';
 import { startServer } from './server.js';
 import { launchHardwareBrowser, launchWebGPUHardwareBrowser, resolveSystemChromePath } from './browser.js';
 
@@ -724,6 +727,19 @@ async function probePlants(page) {
 async function pairedDepth(page, crowns = false) {
   const rows = [];
   await page.evaluate(trees => {
+    if (trees === 'shade') {
+      const variants = NMS._internals.nodePipeline.world.depthVariants;
+      if (!variants) throw Error('Crown coverage pipelines required');
+      const get = variants.get;
+      window.__bench.depthInputs = enabled => {
+        if (enabled) delete variants.get;
+        else variants.get = function (key) {
+          const pair = get.call(this, key);
+          return pair && { depth: pair.depth, shade: key };
+        };
+      };
+      return;
+    }
     const saved = new Map();
     NMS._internals.scene.traverse(mesh => {
       for (const material of [].concat(mesh.material || [])) {
@@ -909,7 +925,7 @@ async function runBackend(backend) {
       entry.counts = await page.evaluate(countPage, 60);
       if (argv['profile-cpu']) entry.cpuSamples = await profileCpu(page);
       if (backend === 'webgpu' && argv['pair-shadow-inputs']) entry.shadowInputs = await pairedDepth(page);
-      if (backend === 'webgpu' && argv['pair-crowns']) entry.crowns = await pairedDepth(page, true);
+      if (backend === 'webgpu' && argv['pair-crowns']) entry.crowns = await pairedDepth(page, argv['pair-crowns']);
       if (backend === 'webgpu' && (argv['probe-plants'] || argv['plant-groups'] || argv['plant-scissor'])) entry.plantProbe = await probePlants(page);
       if (argv['profile-vegetation']) {
         entry.power = execSync('nvidia-smi --query-gpu=pstate,power.draw,clocks.gr --format=csv,noheader', {encoding:'utf8'}).trim();
@@ -979,6 +995,10 @@ async function runBackend(backend) {
           + ` GPU passes ${pair.passMs} ms, span ${pair.gpuSpanMs} ms`);
       }
       entry.gpuUtil = gpuBusy();
+      if (backend === 'webgpu' && argv['verify-crowns']) {
+        entry.crownPixels = await page.evaluate(verifyCrownDepth);
+        console.log('Crown HDR comparison', entry.crownPixels);
+      }
       result.poses[pose] = entry;
       const t = entry.timing;
       console.log(`${backend.padEnd(6)} ${pose.padEnd(14)} fps ${t.presentedFps} (raf ${t.rafFps})  submitted p50 ${t.presented.p50} p95 ${t.presented.p95}  cpu ${t.cpu.mean}  gpu ${t.gpu?.mean ?? t.gpuEmaGL}  draws ${entry.counts.draw ?? 0}+${entry.counts.drawIndexed ?? 0}`);

@@ -182,11 +182,10 @@ function shadowMaterial(material, instanced) {
 
 const SINGLE_DRAW = [undefined];
 const DOUBLE_DRAW = ['front', 'back']; // WebGLRenderer.renderObject: back faces first
-// The field publishes its tree meshes horizon first. For the opaque
-// camera pass, let the understory and near crowns write depth before
-// shading distant foliage. Preserve explicit priorities and tier batches.
-const TREE_ORDER = { near: 0, mid: 1, far: 2, horizon: 3 };
-const plantRank = item => TREE_ORDER[(item.mesh || item).userData.vegetationKind] ?? -1;
+// Populate near crown depth before shading the understory behind the
+// trunks. The actual crown colour still waits for the grass depth.
+const TREE_ORDER = { near: 0, mid: 1, far: 3, horizon: 4 };
+const plantRank = item => TREE_ORDER[(item.mesh || item).userData.vegetationKind] ?? 2;
 const plantOrder = (a, b) => a.renderOrder - b.renderOrder || plantRank(a) - plantRank(b);
 const FRAME_BYTES = 176;
 const OBJECT_BYTES = 192;
@@ -774,16 +773,25 @@ export class WgslWorldRenderer {
           fragment: { module, entryPoint: desc.depthEntry,
           targets: descriptor.fragment.targets.map(({ format }) => ({ format, writeMask: 0 })) } }
       : null;
+    // At this point only the winning depth may shade. Keep the cutout
+    // test for coplanar leaves. The regular pipeline still handles draws
+    // with no prepass, including standalone captures and grouped meshes.
+    const covered = prepass && { ...descriptor, label: descriptor.label + ':covered',
+      depthStencil: { ...descriptor.depthStencil, depthCompare: 'equal', depthWriteEnabled: false } };
     if (prepass) this.depthVariants ??= new WeakMap();
     if (required) {
       entry.pipeline = this.device.createRenderPipeline(descriptor);
-      if (prepass) this.depthVariants.set(entry.pipeline, this.device.createRenderPipeline(prepass));
+      if (prepass) this.depthVariants.set(entry.pipeline, {
+        depth: this.device.createRenderPipeline(prepass),
+        shade: this.device.createRenderPipeline(covered),
+      });
       return entry.pipeline;
     }
     const compile = this.device.createRenderPipelineAsync(descriptor);
     entry.ready = (prepass
-      ? Promise.all([compile, this.device.createRenderPipelineAsync(prepass)]).then(([pipeline, depth]) => {
-          this.depthVariants.set(pipeline, depth);
+      ? Promise.all([compile, this.device.createRenderPipelineAsync(prepass),
+          this.device.createRenderPipelineAsync(covered)]).then(([pipeline, depth, shade]) => {
+          this.depthVariants.set(pipeline, { depth, shade });
           return pipeline;
         })
       : compile).then(pipeline => entry.pipeline ??= pipeline);
@@ -996,6 +1004,10 @@ export class WgslWorldRenderer {
       entries: [{ binding: 0, resource: { buffer: batch.buffer, size: batch.bytes } }] });
     batch.data = new Float32Array(size / 4);
     batch.offsets = Uint32Array.from({ length: batch.capacity }, (_, i) => i * batch.stride);
+    // Views belong to the staging allocation, not to an individual mesh.
+    // Rebuild on growth and keep nested draws on their own leased batch.
+    if (temporal) batch.current = Array.from(batch.offsets, offset =>
+      new Float32Array(batch.data.buffer, offset, OBJECT_BYTES / 4));
     return batch;
   }
 
@@ -1014,7 +1026,7 @@ export class WgslWorldRenderer {
       this.objectHistory ??= new WeakMap();
       let record = this.objectHistory.get(mesh);
       if (!record) this.objectHistory.set(mesh, record = {});
-      o.set(previousValues(record, camera, temporal.frame, o.subarray(base, base + 48)), base + 48);
+      o.set(previousValues(record, camera, temporal.frame, batch.current[slot]), base + 48);
     }
     if (pass) pass.setBindGroup(1, batch.group, batch.offsets, slot, 1);
   }
@@ -1354,12 +1366,20 @@ export class WgslWorldRenderer {
     if (phase === 'transparent') this.colorLists = null;
     if (!items.length) return 0;
     if (this.vegetation && phase === 'opaque') {
-      const plants = items.filter(item => (item.mesh || item).userData.vegetationKind);
+      // This phase owns its list. Compact it in place once, preserving
+      // equal-priority order and the original draw count.
+      const count = items.length, plants = [];
+      let kept = 0;
+      for (let i = 0; i < count; i++) {
+        const item = items[i];
+        if ((item.mesh || item).userData.vegetationKind) plants.push(item);
+        else items[kept++] = item;
+      }
       if (plants.length) {
-        const opaque = items.filter(item => !(item.mesh || item).userData.vegetationKind);
-        if (opaque.length) this.#drawItems(opaque,scene,camera,target,phase,clipDepth,temporal,false);
+        items.length = kept;
+        if (kept) this.#drawItems(items,scene,camera,target,phase,clipDepth,temporal,false);
         this.#drawItems(plants,scene,camera,target,phase,clipDepth,temporal,true);
-        return items.length;
+        return count;
       }
     }
     if (phase === 'transparent' && target.width >= 32 && target.height >= 32
@@ -1533,9 +1553,9 @@ export class WgslWorldRenderer {
       if (entry.materialGroup !== activeMaterial) pass.setBindGroup(2, activeMaterial = entry.materialGroup);
       if (state.deformationLayout) this.deformation.bind(pass, state, mesh, entry, this.passId, temporal, camera);
       if (first) {
-        const depth = plants && desc.depthEntry && !group && !split && this.depthVariants?.get(first);
-        if (depth) crowns.push({ mesh, layout, entry, objectGroup, first, slot: objects.count - 1 });
-        const pipeline = depth || first;
+        const coverage = plants && desc.depthEntry && !group && !split && this.depthVariants?.get(first);
+        if (coverage) crowns.push({ mesh, layout, entry, objectGroup, first: coverage.shade, slot: objects.count - 1 });
+        const pipeline = coverage ? coverage.depth : first;
         if (pipeline !== activePipeline) pass.setPipeline(activePipeline = pipeline);
         this.#bindGeometry(pass, layout, mesh, instanced, group, entry);
         this.stats.drawn++;

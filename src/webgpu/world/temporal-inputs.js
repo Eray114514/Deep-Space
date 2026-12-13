@@ -15,12 +15,16 @@ export function previousValues(owner, camera, frame, values) {
   owner.temporalHistory ??= new WeakMap();
   let pair = owner.temporalHistory.get(camera);
   if (!pair || pair.current.length !== values.length) {
-    pair = { current: values.slice(), previous: values.slice() };
+    pair = { frame: frame.id, current: values.slice(), previous: values.slice() };
     owner.temporalHistory.set(camera, pair);
+    return pair.previous;
   }
   if (pair.frame !== frame.id) {
     const scratch = pair.previous;
-    pair.previous = pair.frame === frame.previousId ? pair.current : values.slice();
+    pair.previous = pair.current;
+    // On re-entry after culling, snap to this pose without allocating a
+    // third snapshot for every returning object and material.
+    if (pair.frame !== frame.previousId) pair.previous.set(values);
     pair.current = scratch;
     pair.frame = frame.id;
   }

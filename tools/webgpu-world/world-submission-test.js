@@ -1,6 +1,27 @@
 import assert from 'node:assert/strict';
 import { startServer } from '../server.js';
 import { launchWebGPUHardwareBrowser } from '../browser.js';
+import { previousValues } from '../../src/webgpu/world/temporal-inputs.js';
+
+// Reusing staging slots must not alias earlier submissions or a second
+// camera. Reappearing geometry starts with zero motion after a gap.
+{
+  const mesh = {}, a = {}, b = {};
+  const values = new Float32Array(2);
+  const sample = (camera, id, n) =>
+    previousValues(mesh, camera, { id, previousId: id - 1 }, values.fill(n));
+  const first = sample(a, 1, 10);
+  const second = sample(a, 2, 20);
+  assert.deepEqual([...second], [10, 10]);
+  assert.equal(sample(a, 2, 21), second);
+  assert.deepEqual([...sample(b, 2, 50)], [50, 50]);
+  assert.deepEqual([...sample(a, 3, 30)], [21, 21]);
+  assert.deepEqual([...sample(b, 3, 60)], [50, 50]);
+  const returned = sample(a, 8, 80);
+  assert.ok(returned === first || returned === second);
+  assert.deepEqual([...returned], [80, 80]);
+  assert.deepEqual([...sample(a, 8, 81)], [80, 80]);
+}
 
 async function run() {
   const T = await import('three/webgpu');
