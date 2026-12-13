@@ -105,6 +105,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
   }` : ''}
   if (lodDistance < u.range.x*jitter || lodDistance >= u.range.y*jitter) { return; }
+  ${placed ? `// Sparser presets leave more space per crown. Scale its footprint
+  // after LOD selection so the blade mesh and morph distances stay put.
+  // Use only the preset, never local gaps, field fade or adaptive thinning.
+  if (!tree && !shrub && u.range.z<1.0) {
+    let span=inverseSqrt(max(0.64,u.range.z));
+    width*=mix(1.0,span,smoothstep(1.5,8.0,distanceToEye));
+  }` : ''}
   var c = u.clip*vec4f(root,1.0);
   let radius = u.eye.w * ${placed ? 'max(width*spread,height)' : 'max(max(length(m[0].xyz),length(m[1].xyz)),length(m[2].xyz))'} + 0.2;
   var e = u.rowLengths*radius;

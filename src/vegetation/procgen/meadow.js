@@ -73,7 +73,7 @@ const LEVELS = {
     under: 52, underRows: [0], rosette: 2, clover: true, flower: true },
   // the sward past the planted ring, seen from a ship: one patch stands for
   // three metres of meadow, a few dozen blades as broad as a hand
-  wide: { tufts: 11, blades: [3, 4], rows: [0], archRows: [0], arch: 1, width: [0.15, 0.21], spread: 1.5,
+  wide: { tufts: 19, blades: [2, 2], rows: [0], archRows: [0], arch: 1, width: [0.14, 0.22], spread: 1.78,
     under: 0, underRows: [0], rosette: 0, clover: false, flower: false },
 };
 
@@ -349,7 +349,10 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
 
   // brightness from the shaded crown to the lit tips, half by the blade's own
   // length and half by height in the sward (short shoots stay in its shade)
-  const ramp = (t, y) => 0.135 + 1.235 * Math.pow(Math.min(1, 0.5 * t + 0.5 * Math.max(0, y) / meanTop), 0.94);
+  // Wide blades represent many overlapping stems. A deep black base on
+  // each one would turn the distant crowns into rows of dark speckles.
+  const ramp = (t, y) => levelName === 'wide' ? 0.41 + 0.51 * t :
+    0.135 + 1.235 * Math.pow(Math.min(1, 0.5 * t + 0.5 * Math.max(0, y) / meanTop), 0.94);
 
   // The crown holds the base upright. The longer outside blades yield under
   // their own weight, twisting as they bend over their shorter neighbours.
@@ -397,7 +400,9 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
   for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
   for (let ti = 0; ti < level.tufts; ti++) {
     const r = level.tufts === 1 ? 0.04 * rng() : Math.sqrt((ti + rng()) / level.tufts) * spread * 0.8;
-    const a = rng() * Math.PI * 2;
+    // Stratify the broad field in angle as well as radius. Each patch
+    // still receives its own continuous rotation at placement.
+    const a = levelName === 'wide' ? ti * 2.39996323 + (rng() - 0.5) * 0.48 : rng() * Math.PI * 2;
     const centre = [Math.cos(a) * r, 0, Math.sin(a) * r];
     crowns.push(centre[0], centre[2]);
     const q = (order[ti] + 0.5 + (rng() - 0.5) * 0.3) / level.tufts;

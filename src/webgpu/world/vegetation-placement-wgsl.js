@@ -154,12 +154,34 @@ export const plantTransform = /* wgsl */`
       side-=up*(clamp(dot(n,side)/slope,-0.65,0.65)*weight);
     }
   }
-  let m=mat4x4f(vec4f(axis*width,0),vec4f(up*height,0),vec4f(side*width,0),vec4f(root,1));
+  var stem=up;
   // Deep grass has gone to seed and pales toward straw at a distance; turf stays green.
   let seeded=smoothstep(0.55,1.0,sward);
   let tone=mix(vec3f(0.73,0.86,0.99),vec3f(1.33,1.20,1.07),randomLane(seed,7u));
-  let attr=select(cell.tint.rgb*tone*mix(vec3f(1.0),vec3f(1.16,1.07,0.82),seeded),
-    vec3f(0.94+0.12*variation),shrub);
+  var attr=vec3f(0.94+0.12*variation);
+  if (!tree && !shrub) {
+    let wide=u.stage.y>0.0;
+    let stand=meadowStand(root,u.coverPhase,u.lod.w,select(0.0,1.3,wide));
+    // Keep roots fixed while nearby stems lean together. Body-local
+    // directions and a shared phase keep the silhouette through LOD swaps.
+    stem=normalize(up+cross(up,vec3f(0.31,0.91,0.27))*stand.w);
+    // Broad patches average the colour of many crowns. Leave individual
+    // blade variation in the mesh, but suppress patch-sized dark dots.
+    let average=select(tone,mix(tone,vec3f(1.18,1.12,1.12),0.78),wide);
+    attr=cell.tint.rgb*average*mix(vec3f(1.0),vec3f(1.16,1.07,0.82),seeded);
+    attr*=mix(vec3f(1.0),stand.rgb,0.32+0.68*smoothstep(3.0,14.0,distanceToEye));
+    if (wide) {
+      // The broad crown spans metres. Follow its cell's tangent plane
+      // instead of burying the uphill half and lifting the downhill tips.
+      let n=cross(cell.dx.xyz+cell.twist.xyz*t,cell.dy.xyz+cell.twist.xyz*s);
+      let slope=dot(n,up);
+      if (abs(slope)>0.001) {
+        axis-=up*clamp(dot(n,axis)/slope,-0.65,0.65);
+        side-=up*clamp(dot(n,side)/slope,-0.65,0.65);
+      }
+    }
+  }
+  let m=mat4x4f(vec4f(axis*width,0),vec4f(stem*height,0),vec4f(side*width,0),vec4f(root,1));
   // A tree carries how closed the wood is where it stands, for its shading,
   // and in steps of two above that how far it has faded out with distance.
   let birth=-100.0-select(0.0,crowd+2.0*round((1.0-presence)*31.0),tree);`;

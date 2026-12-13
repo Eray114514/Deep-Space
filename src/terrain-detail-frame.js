@@ -41,6 +41,19 @@ export function coverPhase(origin, out) {
   return out;
 }
 
+// Each slow meadow wave spans 64 turns of a ground-cover wave. Store the
+// four turn counts in 24 exact bits, leaving the fine phases at full
+// precision. Truncation matches the signed remainder in coverPhase.
+export function meadowTurns(origin) {
+  let turns = 0;
+  for (let i = 0; i < COVER_WAVES.length; i++) {
+    const [x, y, z] = COVER_WAVES[i];
+    const angle = origin.x * x + origin.y * y + origin.z * z;
+    turns |= (Math.trunc(angle / (2 * Math.PI)) & 63) << (6 * i);
+  }
+  return turns;
+}
+
 /**
  * Chart for a body-local position: `frame` gets columns T, B, N; `phases` one
  * (u, v, w, scale) per scale, the eye's position within its tile; `tiles` the
@@ -96,6 +109,7 @@ export function bindTerrainDetailFrame(material, planet, domains) {
     uTerrainViewToLocal: frame.linear,
     uTerrainDomains: { value: domains.map(() => new THREE.Vector4()) },
     uCoverPhase: { value: new THREE.Vector4() },
+    uMeadowTurns: { value: 0 },
     uScanFrame: { value: new THREE.Matrix3() },
     uScanPhase: { value: SCAN_SCALES.map(() => new THREE.Vector4()) },
     uScanTile: { value: SCAN_SCALES.map(() => new THREE.Vector4()) },
@@ -108,6 +122,7 @@ export function bindTerrainDetailFrame(material, planet, domains) {
     // Actual draw camera includes cockpit offsets, remote views and rotation.
     if (!frame.sync(camera)) return;
     coverPhase(frame.origin, uniforms.uCoverPhase.value);
+    uniforms.uMeadowTurns.value = meadowTurns(frame.origin);
     material.userData.wgslWorld?.syncFloor?.(frame.origin);
     for (let index = 0; index < domains.length; index++) {
       const domain = domains[index];

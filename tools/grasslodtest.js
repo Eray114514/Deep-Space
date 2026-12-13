@@ -2,7 +2,7 @@
 // every non-degenerate triangle must be identical, including its shading.
 import assert from 'node:assert/strict';
 import { Vector3, Vector4 } from 'three';
-import { COVER_WAVES, coverPhase } from '../src/terrain-detail-frame.js';
+import { COVER_WAVES, coverPhase, meadowTurns } from '../src/terrain-detail-frame.js';
 import { makeRng } from '../src/rng.js';
 import { buildMeadowPatch } from '../src/vegetation/procgen/meadow.js';
 import { GRASS_LOD, grassReach } from '../src/vegetation/grass-lod.js';
@@ -28,6 +28,10 @@ function triangles(mesh, target) {
 }
 
 for (const breed of ['meadow', 'dry', 'verge', 'tall']) {
+  const wide = buildMeadowPatch(makeRng(breed + ':wide'), breed, 'wide',
+    { flower: null, accent: null, tint: [1, 1, 1] });
+  assert.ok(wide.index.count <= 40 * 3);
+  assert.ok(wide.userData.meadowColor.every(v => Number.isFinite(v) && v > 0));
   for (const flower of [null, 'daisy', 'clover', 'dandelion']) {
     const { grass, grassMid, grassFar } = buildMeadowPatch(makeRng(breed + flower), breed, 'near',
       { flower, accent: null, tint: [0.1, 0.2, 0.05] });
@@ -70,12 +74,19 @@ assert.ok(grassReach(GRASS_LOD.mid) < 54);
 // Rebase either the ground shader or the vegetation grid while keeping
 // the same point in view, including negative body-local coordinates.
 const root = new Vector3(924321.11, -248351.49, 688619.31);
-for (const offset of [new Vector3(0, 1.7, -2.5), new Vector3(-32, 2.4, 17.1)]) {
-  const phase = coverPhase(root.clone().add(offset), new Vector4());
+for (const offset of [new Vector3(0, 1.7, -2.5), new Vector3(-32, 2.4, 17.1), new Vector3(297, -134, 57)]) {
+  const origin = root.clone().add(offset);
+  const phase = coverPhase(origin, new Vector4());
+  const packed = Math.fround(meadowTurns(origin));
   COVER_WAVES.forEach((v, i) => {
     const wave = new Vector3(...v);
     const atRoot = Math.fround(phase.getComponent(i)) - wave.dot(offset);
     assert.ok(Math.abs(Math.sin(atRoot) - Math.sin(wave.dot(root))) < 1e-6);
+    const turns = (packed >>> (6 * i)) & 63;
+    for (const cells of [4, 8, 16, 32, 64, 128]) {
+      const q = (atRoot + 2 * Math.PI * turns) / 64;
+      assert.ok(Math.abs(Math.sin(q * cells) - Math.sin(wave.dot(root) * cells / 64)) < 1e-6);
+    }
   });
 }
 
