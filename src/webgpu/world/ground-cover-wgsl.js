@@ -30,11 +30,20 @@ fn meadowNoise(p: vec3f, size: vec3u) -> f32 {
   let y = mix(z.xy, z.zw, w.y);
   return mix(y.x, y.y, w.x);
 }
-// RGB is the local reflectance multiplier. W is the resting lean of a
-// stand, before wind. Terrain only needs the reflectance.
-fn meadowStand(p: vec3f, phase: vec4f, turns: f32, footprint: f32) -> vec4f {
+fn meadowCoords(p: vec3f, phase: vec4f, turns: f32) -> vec4f {
   let cycles = (vec4u(u32(turns)) >> vec4u(0, 6, 12, 18)) & vec4u(63);
-  let q = (coverAngles(p, phase) * 0.15915494309 + vec4f(cycles)) / 64.0;
+  return (coverAngles(p, phase) * 0.15915494309 + vec4f(cycles)) / 64.0;
+}
+// Broad fronts move through the planted field and the terrain canopy at
+// the same speed. Integer harmonics keep both independent origins seamless.
+fn meadowWave(q: vec4f, time: f32) -> f32 {
+  let a = q * 6.28318530718;
+  let curl = sin(a.w + a.x - time * 0.34);
+  return 0.64 * sin(5.0 * a.x + a.y + 1.4 * curl - time * 0.78)
+       + 0.36 * sin(7.0 * a.x - 2.0 * a.z + curl - time * 1.21);
+}
+// RGB is the local reflectance multiplier. W is the resting lean.
+fn meadowStand(q: vec4f, footprint: f32) -> vec4f {
   let bank = meadowNoise(q.xyz, vec3u(8, 4, 4));
   var tuft = 0.0;
   var fine = 0.0;

@@ -13,6 +13,7 @@ try {
   const result=await page.evaluate(async()=>{
     const T=await import('three');
     const {SurfaceCells}=await import('/src/vegetation/surface-cells.js');
+    const {COVER_WAVES,coverPhase,meadowTurns}=await import('/src/terrain-detail-frame.js');
     const {buildVegetationCull}=await import('/src/webgpu/world/vegetation-cull-wgsl.js');
     const field=new SurfaceCells(true,100);
     // Two species: the first in two mature individuals and one younger model, the second in one model for every stage.
@@ -79,10 +80,22 @@ try {
             const b=i*16, j=52+4*k, time=p[60+2*k];
             const ph=m[b+12]*0.61+m[b+13]*0.53+m[b+14]*0.47;
             const gust=1+p[46+k]*(0.52+0.48*Math.sin(time*0.23+ph*0.11+p[j+3]));
-            const along=(0.56*Math.sin(time*0.82+ph+p[j])+0.29*Math.sin(time*1.9+ph*1.67+p[j+1])
+            const flutter=(0.56*Math.sin(time*0.82+ph+p[j])+0.29*Math.sin(time*1.9+ph*1.67+p[j+1])
               +0.08*Math.sin(time*7.6+ph*2.31+p[61+2*k]))*gust;
             const across=0.13*Math.sin(time*3.4+ph*0.73+p[j+2])*gust;
-            if (!(Math.abs(m[b+11]-along)<1e-4 && Math.abs(m[b+15]-across)<1e-4)) throw Error('Grass gust mismatch');
+            // Both exposure times sample the same physical point in the
+            // current meadow chart, even when the previous matrix rebased.
+            const [x,y,z,w]=COVER_WAVES.map(([a,c,d],n)=>(matrix[b+12]*a+matrix[b+13]*c+matrix[b+14]*d+
+              p[48+n]+2*Math.PI*((p[43]>>>(6*n))&63))/64);
+            const curl=Math.sin(w+x-time*0.34);
+            const wave=0.64*Math.sin(5*x+y+1.4*curl-time*0.78)+0.36*Math.sin(7*x-2*z+curl-time*1.21);
+            const along=0.62*flutter+0.56*wave+0.29;
+            // Flat fixture faces +Y. Transform packed gusts back to the
+            // shared (+Z,-X) basis to catch any residual random patch yaw.
+            const span=Math.hypot(m[b],m[b+2]);
+            const cos=m[b+2]/span, sin=-m[b]/span;
+            if (!(Math.abs(cos*m[b+11]-sin*m[b+15]-along)<1e-4 &&
+              Math.abs(sin*m[b+11]+cos*m[b+15]-across)<1e-4)) throw Error('Grass gust mismatch');
           }
         }
       }
@@ -251,7 +264,8 @@ try {
     }
     // Both grass fields rebase independently. Compare the same stems and
     // their colours by world position, not by the atomic compaction order.
-    const {coverPhase,meadowTurns}=await import('/src/terrain-detail-frame.js');
+    const {VegetationFrame}=await import('/src/vegetation-frame.js');
+    const frame=new VegetationFrame();
     const snapshot=async (shift)=>{
       const origin=new T.Vector3(853531.87,-197725.01,820481.96).add(shift);
       const translated=field.data.slice();
@@ -260,12 +274,16 @@ try {
       p[12]=shift.x*p[0]; p[14]=0.5+shift.z*p[10];
       p[20]=-shift.x; p[22]=-shift.z;
       p[43]=meadowTurns(origin);
+      p[40]=1.7;
       coverPhase(origin,new T.Vector4()).toArray(p,48);
+      frame.setOrigin(origin);
+      frame.uniforms.uWindPhase.value.toArray(p,52);
+      p[61]=frame.uniforms.uWindFlutterPhase.value;
       const m=await readMatrices();
       const result=new Map();
       for (let i=0;i<m.length;i+=16) {
         const key=[m[i+12]+shift.x,m[i+14]+shift.z].map(x=>Math.round(x*1000)).join('/');
-        result.set(key,[...m.slice(i+4,i+7),...grassColors.slice(i/4,i/4+3)]);
+        result.set(key,[...m.slice(i+4,i+7),m[i+11],m[i+15],...grassColors.slice(i/4,i/4+3)]);
       }
       return result;
     };
@@ -276,7 +294,7 @@ try {
       if (!a.size || a.size!==b.size) throw Error('Missing grass after rebase');
       for (const [key,values] of a) {
         const next=b.get(key);
-        if (!next || !values.every((v,k)=>Math.abs(v-next[k])<0.00015)) throw Error('Moving meadow colour or lean');
+        if (!next || !values.every((v,k)=>Math.abs(v-next[k])<0.00015)) throw Error('Moving meadow colour, lean or gust');
       }
     }
     if (new Set(wear.values()).size<3) throw Error('Uniform ground cover');

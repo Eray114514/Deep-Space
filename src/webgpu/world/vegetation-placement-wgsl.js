@@ -135,7 +135,8 @@ export const plantTransform = /* wgsl */`
   let pole=select(vec3f(0,1,0),vec3f(1,0,0),abs(up.y)>0.93);
   let tangent=normalize(cross(pole,up)); let bitangent=cross(tangent,up);
   let angle=randomLane(seed,6u)*6.28318530718;
-  var axis=tangent*cos(angle)+bitangent*sin(angle);
+  let rotation=vec2f(cos(angle),sin(angle));
+  var axis=tangent*rotation.x+bitangent*rotation.y;
   var side=cross(axis,up);
   if (!tree && !shrub && i/lanes<u32(soil[0]) && distanceToEye<24.0) {
     // Fit the patch's base to the same bilinear soil as its centre, keeping
@@ -159,9 +160,13 @@ export const plantTransform = /* wgsl */`
   let seeded=smoothstep(0.55,1.0,sward);
   let tone=mix(vec3f(0.73,0.86,0.99),vec3f(1.33,1.20,1.07),randomLane(seed,7u));
   var attr=vec3f(0.94+0.12*variation);
+  var meadowUV=vec4f(0.0);
+  var wave=0.0;
   if (!tree && !shrub) {
     let wide=u.stage.y>0.0;
-    let stand=meadowStand(root,u.coverPhase,u.lod.w,select(0.0,1.3,wide));
+    meadowUV=meadowCoords(root,u.coverPhase,u.lod.w);
+    let stand=meadowStand(meadowUV,select(0.0,1.3,wide));
+    wave=meadowWave(meadowUV,u.scars[2].x);
     // Keep roots fixed while nearby stems lean together. Body-local
     // directions and a shared phase keep the silhouette through LOD swaps.
     stem=normalize(up+cross(up,vec3f(0.31,0.91,0.27))*stand.w);
@@ -170,6 +175,7 @@ export const plantTransform = /* wgsl */`
     let average=select(tone,mix(tone,vec3f(1.18,1.12,1.12),0.78),wide);
     attr=cell.tint.rgb*average*mix(vec3f(1.0),vec3f(1.16,1.07,0.82),seeded);
     attr*=mix(vec3f(1.0),stand.rgb,0.32+0.68*smoothstep(3.0,14.0,distanceToEye));
+    attr*=1.0+0.105*wave*clamp(u.lod.x-1.0,0.0,1.0);
     if (wide) {
       // The broad crown spans metres. Follow its cell's tangent plane
       // instead of burying the uphill half and lifting the downhill tips.

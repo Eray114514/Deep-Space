@@ -52,7 +52,7 @@ export const TERRAIN_LAYOUT = [
   ['uTime', 'f32'], ['uSeaCausticK', 'f32'], ['uSeaAbsorption', 'vec3f'], ['uEarthLike', 'f32'],
   ['uSeaScatter', 'vec3f'], ['uDetailK', 'f32'],
   ['uTerrainViewToLocal', 'mat3x3f'], ['uTerrainDomains', 'array<vec4f, 14>'],
-  ['uCoverPhase', 'vec4f'], ['uMeadowTurns', 'f32'],
+  ['uCoverPhase', 'vec4f'], ['uMeadowTurns', 'f32'], ['uMeadowReach', 'f32'], ['uMeadowWind', 'vec4f'],
   ['uFloorU', 'vec4f'], ['uFloorV', 'vec4f'], ['uFloorCentre', 'vec2f'],
   ['uMacroK', 'f32'], ['uSnowK', 'f32'], ['uSnowLine', 'f32'], ['uSnowBand', 'f32'],
   ['uSnowColor', 'vec3f'], ['uSnowCap', 'f32'],
@@ -115,10 +115,37 @@ var<private> gSand: f32 = 0.0;
 var<private> gStrand: f32 = 0.0;         // on a beach, whatever it is made of
 var<private> gShoreStony: f32 = 0.0;     // share of that beach that is stones, not sand
 var<private> gSurfaceRoughness: f32 = 0.82;
+var<private> gGrassCanopy: f32 = 0.0;
 var<private> gNearK: f32 = 0.0;          // how much of the pixel is scanned ground
 var<private> gScanSlope: vec2f = vec2f(0.0);  // scan relief, along the chart's T and B
 ${SURFACE_ATMOSPHERE_WGSL}
 ${GROUND_COVER_WGSL}
+
+// Two heights in the same stand. At grazing angles a pixel may span tens
+// of metres of bare ground lengthwise while still resolving metre-wide
+// crowns across the slope. Filter for the standing stems, then fade out
+// the parallax before the ground footprint runs away at the horizon.
+fn meadowRelief(chart: vec2f, view: vec3f, sun: vec3f, depth: f32, footprint: f32,
+                grazing: f32, breeze: f32, lean: f32) -> vec3f {
+  let phase = U.uScanPhase[3];
+  let crown = chart * phase.w + phase.xy;
+  let scale = phase.w * f32(textureDimensions(uDetailTex, 0).x);
+  let mip = max(0.0, log2(max(footprint * scale, 1.0)));
+  let base = textureSampleLevel(uDetailTex, uDetailTexSampler, crown, mip).rg - 0.5;
+  let height = (0.18 + depth * 0.68) * (1.0 + base.x);
+  let parallax = view.xy * (height / max(abs(view.z), 0.18));
+  let drift = (U.uMeadowWind.xy * breeze + vec2f(lean,-lean)) * height * 0.42;
+  let offset = parallax - drift + vec2f(base.y, -base.x) * 1.7;
+  let head = textureSampleLevel(uDetailTex, uDetailTexSampler, crown + offset * phase.w, mip).rg - 0.5;
+  let fine = U.uScanPhase[2];
+  let tip = textureSampleLevel(uDetailTex, uDetailTexSampler,
+    (chart + offset) * fine.w + fine.xy, mip + 1.6).rg - 0.5;
+  let stalks = (tip.x + tip.y * 0.68) * (1.0 - smoothstep(0.55, 2.8, footprint));
+  let face = head.y + stalks * 0.8;
+  let shade = clamp(face + (head.x - base.x) * 0.52 + base.y * 0.34, -0.34, 0.41);
+  let normal = vec2f(head.x - base.x + stalks, face - base.y) + drift * 0.5;
+  return vec3f(normal * 0.46, shade * (0.66 + 0.34 * grazing) + dot(normal,sun.xy) * 0.15);
+}
 
 fn terrainDetailPosition() -> vec3f { return U.uTerrainViewToLocal * -vViewPosition; }
 // Bend the repeated 26 m relief with a slower, independently phased
@@ -1330,12 +1357,43 @@ struct VOut {
       // shade and the same groups of green and ripened shoots. Filter the
       // smaller groups first, particularly on slopes seen edge-on.
       let blades = pastureCover * farK * smoothstep(8.0, 34.0, viewDist)
-        * (1.0 - smoothstep(850.0, 2600.0, viewDist));
+        * (1.0 - smoothstep(1400.0, 3800.0, viewDist));
       if (blades > 0.001) {
-        let tint = meadowStand(terrainDetailPosition(), U.uCoverPhase, U.uMeadowTurns, pixelMetres).rgb;
+        // Use the short axis for grass silhouettes. The cross product
+        // also works when the horizon is diagonal on screen.
+        let major = max(max(length(scanDx),length(scanDy)),0.001);
+        let minor = length(cross(scanDx,scanDy)) / major;
+        // Take over the missing fine contrast and root occlusion across
+        // a wider band than the mesh fade (0.62..1). The distance is
+        // three-dimensional, so this also holds on vertical departures.
+        let rim = viewDist / max(1.0, U.uMeadowReach);
+        let handoff = smoothstep(0.48,1.18,rim) * (1.0 - smoothstep(950.0,2200.0,viewDist));
+        let footprint = min(major, minor * 1.3 + mix(0.11,0.07,handoff) * major);
+        let coords = meadowCoords(terrainDetailPosition(), U.uCoverPhase, U.uMeadowTurns);
+        let tint = meadowStand(coords, footprint);
         let shade = mix(vec3f(0.76, 0.84, 0.68), vec3f(0.54, 0.69, 0.47), grazing);
-        let stand = mix(vec3f(1.0), tint, 1.0 - smoothstep(5.0, 24.0, pixelMetres));
-        diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), shade * stand, blades), diffuseColor.a);
+        let stand = mix(vec3f(1.0), tint.rgb, 1.0 - smoothstep(5.0, 24.0, footprint));
+        var grass = shade * stand;
+        let canopy = smoothstep(38.0, 168.0, viewDist) * (1.0 - smoothstep(3.0, 12.0, footprint));
+        if (canopy > 0.001) {
+          let view = -normalize(terrainDetailPosition());
+          let sun = U.uCanopySun;
+          let depth = clamp(vExtra.z,0.0,1.0);
+          let breeze = meadowWave(coords, U.uTime) * min(1.0,U.uMeadowWind.z)
+            * (1.0 - smoothstep(2.0, 9.0, footprint));
+          let chart = scanChart.xy + (reliefDrift * U.uScanFrame).xy * 0.86;
+          let cover = meadowRelief(chart, view * U.uScanFrame, sun * U.uScanFrame,
+            depth, footprint, grazing, breeze, tint.w);
+          let lit = smoothstep(-0.02,0.24,dot(nd,sun)) * vMat.z;
+          let through = saturate(dot(view,-sun));
+          let transmission = through * through * (0.25 + 0.75 * grazing) * lit;
+          let roots = (0.06 + 0.11 * depth) * handoff * (0.58 + 0.42 * grazing);
+          let tips = 1.0 - 0.09 * depth - roots + cover.z * (0.78 + 0.42 * handoff) + 0.105 * breeze;
+          grass *= mix(vec3f(1.0), tips * (vec3f(1.0) + vec3f(0.48,0.34,0.09)*transmission), canopy);
+          gScanSlope += cover.xy * (blades * canopy);
+          gGrassCanopy = blades * canopy;
+        }
+        diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), grass, blades), diffuseColor.a);
       }
     }
     // Occlusion at the actual tuft crowns survives beyond sun shadow
@@ -1367,6 +1425,7 @@ struct VOut {
   roughnessFactor = clamp(roughnessFactor - gSnowW * 0.34
     - gShoreWet * 0.38 + gPatch * 0.12, 0.24, 1.0);
   roughnessFactor = mix(roughnessFactor, clamp(gSurfaceRoughness, 0.30, 1.0), gNearK * 0.8);
+  roughnessFactor = mix(roughnessFactor, max(roughnessFactor,0.96), gGrassCanopy);
   let metalnessFactor = U.metalness;
   var normal = normalize(in.vNormal);
   let nonPerturbedNormal = normal;
@@ -1529,6 +1588,7 @@ export function portTerrainMaterial(material /* , planet */) {
       const uniforms = { ...shader.uniforms };
       uniforms.uLandingPad = { value: landingPad };
       uniforms.uLandingRadius = landingRadius;
+      uniforms.uMeadowReach = { get value() { return desc.meadowReach ?? 0; } };
       uniforms.uFloorU = { value: floorU };
       uniforms.uFloorV = { value: floorV };
       uniforms.uFloorCentre = { value: floorCentre };

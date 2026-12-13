@@ -98,6 +98,9 @@ export class GpuScatter extends Scatter {
   setPlanet(planet) {
     super.setPlanet(planet);
     if (!planet) return;
+    // Let the terrain take over the broad crowns at this preset's reach.
+    const terrain=planet.terrainMaterial?.userData.wgslWorld;
+    if (terrain) terrain.meadowReach=this.wideField.radius;
     const flora=this.flora;
     flora.grassWide??=matchMeadowColor(buildMeadowPatch(makeRng(planet.seed+':meadow-v2-wide'),meadowBreed(planet),'wide',
       {flower:null,accent:null,tint:[1,1,1]}),flora.grass.userData.meadowColor);
