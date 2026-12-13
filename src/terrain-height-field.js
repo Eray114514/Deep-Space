@@ -5,6 +5,7 @@ import { hash3i, hashFloat } from './rng.js';
 import { TerrainSimplex } from './terrain-noise.js';
 import { TerrainCraterField } from './terrain-crater-field.js';
 import { carveCoastalDrainage } from './coastal-drainage.js';
+import { regionalHeight } from './regional-relief.js';
 
 // terrainField of the terrain shader (terrain-wgsl.js), in single precision as
 // the GPU works it, for the few things the CPU must place where the shader
@@ -276,6 +277,7 @@ export class TerrainHeightField {
   createTerrainSnapshot() {
     return { version: 1,
       coastalDrainage: this.coastalDrainage ? structuredClone(this.coastalDrainage) : null,
+      reliefChart: this.reliefChart ? structuredClone(this.reliefChart) : null,
       parameters: Object.fromEntries(PARAMETERS.map(key => [key, this[key]])),
       duneAxis: this.duneAxis ? { x: this.duneAxis.x, y: this.duneAxis.y, z: this.duneAxis.z } : null,
       tuning: { bathymetryScale: this.tuning?.bathymetryScale },
@@ -290,6 +292,7 @@ export class TerrainHeightField {
     const field = new TerrainHeightField();
     if (snapshot.material) Object.assign(field, structuredClone(snapshot.material));
     if (snapshot.coastalDrainage) field.coastalDrainage = structuredClone(snapshot.coastalDrainage);
+    if (snapshot.reliefChart) field.reliefChart = structuredClone(snapshot.reliefChart);
     for (const key of PARAMETERS) field[key] = snapshot.parameters[key];
     field.duneAxis = snapshot.duneAxis ? { ...snapshot.duneAxis } : null;
     field.tuning = { ...snapshot.tuning };
@@ -577,6 +580,7 @@ export class TerrainHeightField {
       const rise = relief * (0.50 * ridge + (0.42 + ridge) * spurs + (0.86 + 0.50) * missing);
       h += rise >= 0 ? rise : rise / (1 - 2 * rise / elevation);
     }
+    if (this.reliefChart) h = regionalHeight(this.reliefChart, dir, h, maxFreq);
     // Builders also need the signed field for shading. Reuse both noise
     // samples, including when a worker computes this vertex ahead of time.
     if (material) material.lowland = this.lowlandTint(dir, maxFreq, h, shape);

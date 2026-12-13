@@ -81,7 +81,7 @@
     "explore": "node tools/explore.js",
     "seamtest": "node tools/seamtest.js",
     "touchtest": "node tools/touchtest.js",
-    "test:terrain-continuity": "node tools/terrainlatticetest.js && node tools/terrainridgetest.js && node tools/terraincratertest.js",
+    "test:terrain-continuity": "node tools/terrainlatticetest.js && node tools/terrainridgetest.js && node tools/terraincratertest.js && node tools/regionalrelieftest.js",
     "test:stage-b:gpu": "node tools/stagebfoundationtest.js",
     "test:stage-b:player": "node tools/stagebplaytest.js",
     "test:b0": "node tools/mediumreferencetest.js && node tools/b0compositiontest.js",

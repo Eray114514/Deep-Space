@@ -15,6 +15,7 @@ import { clamp, lerp, smoothstep } from './noise.js';
 import { TerrainSimplex } from './terrain-noise.js';
 import { TerrainHeightField } from './terrain-height-field.js';
 import { buildCoastalDrainage } from './coastal-drainage.js';
+import { region, displacement, illumination } from './rhea-relief-data.js';
 import { ChunkedLOD, GRID_CELLS } from './quadtree.js';
 import { NearWaterPatch } from './near-water-patch.js';
 import {
@@ -107,6 +108,13 @@ function sampleStops(st, t, out) {
     }
   }
   return out.copy(st[st.length - 1].c);
+}
+
+function decodeChart(encoded) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(encoded);
+  const raw = atob(encoded), bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
 }
 
 export class Planet extends TerrainHeightField {
@@ -305,6 +313,13 @@ export class Planet extends TerrainHeightField {
     this.fullMaxFreq = this.canonicalFreqAtLevel(this.canonicalMaxLevel);
     if (this.tidalCoast && this.tuning.estuarySite) {
       this.coastalDrainage = buildCoastalDrainage(this, this.tuning.estuarySite);
+    }
+    if (this.tuning.alpineSurvey && this.seed === region.seed && this.R === 1200000) {
+      this.reliefChart = { ...region, delta: new Int8Array(decodeChart(displacement).buffer) };
+      this.reliefLight = new THREE.DataTexture(decodeChart(illumination), region.size, region.size);
+      this.reliefLight.name = 'alpine elevation, sky obstruction and runoff';
+      this.reliefLight.minFilter = this.reliefLight.magFilter = THREE.LinearFilter;
+      this.reliefLight.needsUpdate = true;
     }
     // Terrain noise, formation and sea-level inputs are complete before the
     // optional event reads them; placement never consumes the terrain RNG.
@@ -1916,6 +1931,7 @@ export class Planet extends TerrainHeightField {
         if (!o.material.userData.sharedLocalVolume) o.material.dispose();
       }
     });
+    this.reliefLight?.dispose();
     this.terrainMaterial.dispose();
   }
 }
