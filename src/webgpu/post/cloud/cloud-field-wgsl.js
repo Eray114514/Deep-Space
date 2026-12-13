@@ -469,10 +469,16 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let det = textureSampleLevel(uDetailNoise, sDetailNoise, cf.qw / 3200.0 + swirl, log2(max(1.0, skinFilter * (24.0 / 3200.0))));
   var cotton = det.r * 0.58 + det.g * 0.42;
   var wisp = det.b;
+  var filling = 1.0;
   if (lod > 1 && near > 0.02) {
     let detFine = textureSampleLevel(uDetailNoise, sDetailNoise, cf.qw2 / 1050.0 + vec3f(det.g * 0.18), noiseLod(1050.0));
     cotton = mix(cotton, detFine.r * 0.25 + detFine.g * 0.75, 0.55 * near);
     wisp = max(wisp, detFine.b * 0.82 * near);
+    // Inside the bank, entrained air leaves thinner pockets between
+    // dense folds. Use the same advected volumes for the view and sun
+    // rays, fading back to the bulk extinction beyond the first few km.
+    let fold = smoothstep(0.31, 0.69, det.r * 0.38 + detFine.r * 0.34 + detFine.a * 0.28);
+    filling = mix(1.0, 0.14 + 0.94 * fold, smoothstep(0.94, 0.99, near));
   }
 
   // Deep folding tears smooth blobs into billowing cauliflower & dappled bases (even stratus gets cellular roll waves);
@@ -506,7 +512,7 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   // Softly feather outer storm shield edges instead of hard cookie-cutter bays.
   let borderTaper = smoothstep(0.02, 0.18, cov) * mix(1.0, smoothstep(0.06, 0.38, cov), mesoFar * 0.65);
   let orbitalSoft = mix(1.0, 0.32 + 0.78 * sat(bodyExcess * 1.15), mesoFar);
-  return d * borderTaper * orbitalSoft * mix(1.0, 1.08, strat);
+  return d * filling * borderTaper * orbitalSoft * mix(1.0, 1.08, strat);
 }
 `;
 

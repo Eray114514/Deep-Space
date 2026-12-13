@@ -319,6 +319,12 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
     + mix(coolSky * 0.115, vec3f(0.14, 0.10, 0.13), dusk * 0.35) * daySky;
 }
 
+fn rayPhaseHash(pixel: vec2u) -> f32 {
+  let h = (pixel.x + pixel.y * 65536u) * 747796405u + 2891336453u;
+  let seed = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+  return f32((seed >> 22u) ^ seed) * (1.0 / 4294967296.0);
+}
+
 @fragment fn fs(in: VsOut) -> MarchOut {
   var out = MarchOut(
     vec4f(0.0, 0.0, 0.0, 1.0),
@@ -348,10 +354,14 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
   let staticJitter = fract(52.9829189 * fract(dot(fragCoord, vec2f(0.06711056, 0.00583715))));
   // Decorrelate adjacent rays without repeating the shaft dither on cloud edges.
   let pixel = vec2u(fragCoord);
-  let h = (pixel.x + pixel.y * 65536u) * 747796405u + 2891336453u;
-  let seed = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
-  let phase = f32((seed >> 22u) ^ seed) * (1.0 / 4294967296.0);
+  let phase = rayPhaseHash(pixel);
   let rayPhase = fract(phase + U.uFrame * 0.40450850);
+  // Stratify the four near-field rays in a 2x2 block. Rotate the
+  // strata per block to keep narrow sunlit rims free of diagonal bands.
+  let rotation = rayPhaseHash(pixel / 2u);
+  let quadrant = (pixel.x & 1u) * 2u + ((pixel.x ^ pixel.y) & 1u);
+  let stratified = (f32(quadrant) + phase) * 0.25 + rotation;
+  let interleave = fract(stratified - phase + 0.5) - 0.5;
   let outer = shellHits(ro, rd, U.uShellTop);
   let inner = shellHits(ro, rd, U.uShellBase);
   let eclipsing = U.uLocalOccluderCount > 0 || U.uEclipseEnabled >= 0.5;
@@ -359,7 +369,12 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
   // ---- Light shafts (smoothly transitioned across the local cloud base)
   let baseHere = U.uShellBase + weatherAt(ro).y;
   if (U.uShadowOn > 0.5 && r0 < baseHere + 900.0) {
-    var tMax = min(select(inner.y, outer.y, inner.y <= 0.0), 90000.0);
+    // Trace only the air below the local base. Switching to the outer
+    // shell as the camera crosses the inner sphere adds kilometres of
+    // shadow to upward rays in one frame. Keep downward shafts continuous.
+    let b = dot(ro, rd);
+    let gap = max(0.0, baseHere - r0);
+    var tMax = min(sqrt(b * b + gap * (2.0 * r0 + gap)) - b, 90000.0);
     let sceneDepth = sampleDepthNearest(tSceneDepth, rayUv + U.uSceneJitterUv);
     if (!isSkyDepth(sceneDepth)) {
       tMax = min(tMax, decodeLinearDepth(sceneDepth, U.uInvProjection, U.uCameraFar) / max(-directionView.z, 0.0005));
@@ -376,7 +391,7 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
     // The full-resolution composite masks shafts out to 50 m. Avoid
     // sixteen atmosphere and shadow lookups behind nearby solid surfaces.
     // Keep the cloud history itself intact for disocclusion at leaf edges.
-    let shaftSteps = select(16, 0, tMax <= 50.0 && !isSkyDepth(sceneDepth));
+    let shaftSteps = select(16, 0, tMax <= 0.0 || (tMax <= 50.0 && !isSkyDepth(sceneDepth)));
     for (var i: i32 = 0; i < shaftSteps; i++) {
       let x = (f32(i) + sj) / 16.0;
       let t = tMax * x * x;
@@ -548,7 +563,15 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
   }
   if (t1 > t0) {
     t1 = min(t1, t0 + 900000.0);
-    let span = t1 - t0;
+    // A grazing ray can pass below the cloud base and re-enter the
+    // deck beyond the horizon. Keep that second interval visible on
+    // both sides of the crossing, without marching the empty gap.
+    var farBank = false;
+    if (inner.x > 0.0 && !ground && inner.y < t0 + 900000.0) {
+      farBank = isSkyDepth(sampleDepthNearest(tSceneDepth, rayUv + U.uSceneJitterUv));
+    }
+    let farEnd = min(outer.y, t0 + 900000.0);
+    let span = t1 - t0 + select(0.0, farEnd - inner.y, farBank);
     var weatherA: WeatherSample;
     var weatherB: WeatherSample;
     var weatherCell: i32 = -2;
@@ -557,7 +580,7 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
     var baseSteps: f32 = f32(${steps});
     ${is56 ? 'baseSteps += 36.0 * smoothstep(10000.0, 40000.0, span);' : ''}
     let steps = i32(baseSteps * reach);
-    let dmin = max(min(min(40.0 + 0.0022 * t0, span / 84.0), 280.0), 20.0);
+    var dmin = max(min(min(40.0 + 0.0022 * t0, span / 84.0), 280.0), 20.0);
     let growth = max(0.044, 8.2 / f32(steps));
     let dtCap = max(dmin, (1.42 + 0.36 * reach) * span / f32(steps));
     // Descending rays meet the thinnest stratus at the far end of the
@@ -573,10 +596,22 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
     let entry = ro + rd * t0;
     let grazingMarch = (1.0 - smoothstep(0.28, 0.56, abs(dot(rd, ro / r0))))
       * (1.0 - descending) * (1.0 - gOverhead) * smoothstep(0.13, 0.44, dot(ro / r0, sunDirection));
-    let edgeOn = (1.0 - smoothstep(0.10, 0.42, abs(dot(rd, entry / length(entry))))) * smoothstep(45000.0, 170000.0, t0);
+    let slantFade = 1.0 - smoothstep(0.10, 0.42, abs(dot(rd, entry / length(entry))));
+    var edgeOn = slantFade * smoothstep(45000.0, 170000.0, t0);
     var prevD: f32 = 0.0;
     for (var i: i32 = 0; i < ${maxLoop}; i++) {
-      if (t >= t1 || i >= steps) { break; }
+      if (i >= steps) { break; }
+      if (t >= t1) {
+        if (!farBank) { break; }
+        farBank = false;
+        t0 = inner.y;
+        t = t0;
+        t1 = farEnd;
+        dmin = min(40.0 + 0.0022 * t0, 280.0);
+        edgeOn = slantFade * smoothstep(45000.0, 170000.0, t0);
+        prevD = 0.0;
+        weatherCell = -2;
+      }
       var dt = clamp(growth * (t - t0), dmin, dtCap);
       let inCloudSkin = smoothstep(0.005, 0.075, prevD) * glslSmoothstep(145000.0, 18000.0, t) * smoothstep(0.05, 0.42, T);
       dt *= mix(1.0, 0.50, inCloudSkin);
@@ -586,8 +621,9 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
       // Grazing rays can span a whole illuminated shoulder in one step.
       // Cover the full interval with a common phase along the ray there,
       // avoiding periodic gaps without clustering neighbouring samples.
-      let phaseStep = fract(rayPhase + f32(i) * 0.75487766);
-      let jitter = mix(mix(0.5, phaseStep, mix(0.75, 0.48, descending)), rayPhase, grazingMarch);
+      let samplePhase = fract(rayPhase + interleave * (1.0 - smoothstep(15000.0, 30000.0, t)));
+      let phaseStep = fract(samplePhase + f32(i) * 0.75487766);
+      let jitter = mix(mix(0.5, phaseStep, mix(0.75, 0.48, descending)), samplePhase, grazingMarch);
       let ts = t + dt * jitter;
       let p = ro + rd * ts;
       let cell = i32(floor((ts - t0) / weatherStep));
@@ -626,13 +662,24 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
         prevD = 0.0;
         continue;
       }
-      // Gentle near-camera entry envelope so flying into a cloud reveals wispy curtains.
-      if (ts < 220.0) {
-        d *= smoothstep(12.0, 220.0, ts);
-      }
+      // Integrate the mist in front of the camera too. A short ramp
+      // into the denser folds lets the next illuminated layer show through.
+      let interior = 1.0 - smoothstep(600.0, 3400.0, ts);
+      d *= smoothstep(0.0, 90.0, ts) * mix(0.26, 1.0, smoothstep(30.0, 820.0, ts));
       let crown = gCrown;
       let hollow = gHollow;
       if (d > 0.002) {
+        // Resolve drifting, tens-of-metres wisps only where a step
+        // can sample them. The warp and advection stay in cloud space.
+        var tuft = 0.0;
+        if (ts < 1600.0) {
+          let q = U.uCloudMat * p;
+          let air = textureSampleLevel(uDetailNoise, sDetailNoise,
+            q / 420.0 + vec3f(hollow, crown, (rp - U.uShellBase) / U.uShellDepth) * 0.22, noiseLod(420.0));
+          tuft = (smoothstep(0.29, 0.71, 0.62 * air.r + 0.38 * air.g) - 0.5)
+            * (1.0 - smoothstep(540.0, 1600.0, ts));
+          d *= 1.0 + 1.44 * tuft;
+        }
         if (tFront < 0.0) { tFront = ts; }
         let baseR = U.uShellBase + weather.lift + weather.lclShift;
         let h = sat((rp - baseR) / U.uShellDepth);
@@ -746,6 +793,17 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
         sun *= (1.0 - scatterFill) * (1.0 - 0.30 * daylight * (1.0 - attenuation.y));
         ambient += scatterFill * irradiance * (sky * 0.72 + sunTrans * 0.12) * ecl;
         ambient += irradiance * vec3f(0.002, 0.006, 0.016) * grazing * ecl * (0.4 + 0.6 * relH);
+
+        // The diffuse light in a thick bank arrives preferentially
+        // from the brighter sky above. Let locally sunlit filaments
+        // stand out against cooler, sheltered material below them.
+        let window = attenuation.y * (0.55 + 0.45 * attenuation.x);
+        let upLight = smoothstep(-0.65, 0.65, slope);
+        let inside = interior * (1.0 - nightW);
+        ambient *= mix(vec3f(1.0), vec3f(0.48, 0.59, 0.77) + 0.66 * upLight + 0.38 * window, inside);
+        sun *= 1.0 + inside * (0.72 * window + 0.44 * upLight - 0.61);
+        ambient *= 1.0 - 0.74 * tuft;
+        sun *= 1.0 - 1.10 * tuft;
 
         if (nightW > 0.001 && (U.uMoonEnergy > 0.0001 || U.uNightSkyEnergy > 0.0001)) {
           let nearNightVis = mix(0.06, 1.0, 1.0 - smoothstep(42000.0, 185000.0, ts));
@@ -1011,7 +1069,10 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   let clip = U.uPrevProjection * vec4f(previousView, 1.0);
   let uv = ndcToUv(clip.xy / max(clip.w, 1e-6));
   if (!(clip.w > 0.0 && uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0)) { return spatial; }
-  let motion = length((uv - vUv) * size);
+  // At the focus of expansion, forward flight has no screen velocity.
+  // Refresh nearby mist there as well, or a stale bright dot survives.
+  let travel = length(U.uDeckCameraDelta) / max(distance, 100.0);
+  let motion = max(length((uv - vUv) * size), 4.0 * smoothstep(0.008, 0.065, travel));
   var m1 = vec4f(0.0);
   var m2 = vec4f(0.0);
   var lo = nearest;
@@ -1042,21 +1103,31 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   let deck = inAir * smoothstep(10000.0, 26000.0, distance) * (1.0 - smoothstep(0.0, 0.04, hi.a))
     * (1.0 - smoothstep(0.34, 0.78, sigma.g / max(m1.g, 0.08)));
   let stationary = 1.0 - smoothstep(0.5, 2.0, motion);
+  // Nearby cloud edges are undersampled along the ray even where the
+  // deck is translucent. Filter the radiance and transmission together,
+  // with less mixing across an opaque silhouette or foreground geometry.
+  let close = (1.0 - smoothstep(17000.0, 32000.0, distance)) * (1.0 - occluded)
+    * select(0.0, 1.0, km > 0.0) * (1.0 - 0.46 * smoothstep(0.18, 0.43, sigma.a));
   let distant = inAir * smoothstep(28000.0, 68000.0, distance) * select(0.0, 1.0, km > 0.0);
   // A thin shoulder seen almost edge-on can cross several long ray steps
   // before becoming opaque. Include these faces in stationary history
   // diffusion, without softening the flying camera or near cloud silhouettes.
   let shoulder = inAir * smoothstep(16000.0, 42000.0, distance) * select(0.0, 1.0, km > 0.0);
-  var history = sampleHistoryCatmullRom(uv, deck * stationary, shoulder * stationary);
+  var history = sampleHistoryCatmullRom(uv, deck * stationary, max(shoulder, close * 0.31) * stationary);
   if (history.a < 0.0) { return spatial; }
-  let clampDrive = max(smoothstep(0.25, 1.5, motion), occluded);
+  // When a wisp uncovers distant cirrus, that background has almost
+  // no parallax. Bound the old foreground by the new neighbourhood
+  // even when reprojection reports a stationary background.
+  let crossing = smoothstep(0.5, 6.0, length(U.uCameraDelta))
+    * (1.0 - smoothstep(0.0, 18000.0, r0 - U.uShellTop));
+  let clampDrive = max(smoothstep(0.25, 1.5, motion), max(crossing, occluded));
   let gamma = mix(1.85, 1.15, clampDrive);
   let pad = ((hi - lo) * 0.22 + vec4f(vec3f(0.018), 0.01)) * (1.0 - occluded * 0.85);
   let varLo = max(lo - pad, m1 - sigma * gamma);
   let varHi = min(hi + pad, m1 + sigma * gamma);
   let boxLo = mix(lo - pad, varLo, clampDrive);
   let boxHi = mix(hi + pad, varHi, clampDrive);
-  let clampAmount = max(max(smoothstep(0.14, 0.80, motion), U.uSettling * 0.65), max(U.uDeckMoving * 0.18, occluded));
+  let clampAmount = max(clampDrive, max(smoothstep(0.14, 0.80, motion), max(U.uSettling * 0.65, U.uDeckMoving * 0.18)));
   history = mix(history, clamp(history, boxLo, boxHi), clampAmount);
   let exact = 1.0 - smoothstep(0.18, 0.44, max(abs(off.x), abs(off.y)));
   let moving = smoothstep(1.1, 3.6, motion);
@@ -1072,7 +1143,7 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   let support = smoothstep(0.06, 0.38, 1.0 - m1.a);
   let resolved = mix(nearest, m1, mix(0.68, 0.20, orbit * support) * outlier * fringe);
   let current = mix(spatial, resolved, exact);
-  let filtered = mix(current, m1, max(0.48 * deck, 0.74 * distant));
+  let filtered = mix(current, m1, max(0.89 * close, max(0.48 * deck, 0.74 * distant)));
   let gain = 1.0 - orbit * (1.0 - support) * smoothstep(0.025, 0.115, sigma.a);
   let targetColor = mix(vec4f(0.0, 0.0, 0.0, 1.0), filtered, gain);
   return mix(history, targetColor, max(max(exact * U.uCurrentWeight, moving * 0.28), occluded * 0.5));

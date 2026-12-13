@@ -35,6 +35,21 @@ function detail(image, top, bottom, left = 240, right = image.width - 240) {
     shade: luminance[Math.floor(count * 0.1)], light: luminance[Math.floor(count * 0.9)] };
 }
 
+// Compare pixel-scale variation to the contrast of the shaded folds.
+// Measure in green to avoid weighting the blue sky above the bank.
+function edgeGrain({ data, width }) {
+  let sum = 0, count = 0;
+  for (let y = 315; y < 650; y++) {
+    for (let x = 280; x < 1430; x++) {
+      const i = (y * width + x) * 4 + 1;
+      const mean = (data[i - 4] + data[i + 4] + data[i - width * 4] + data[i + width * 4]) / 4;
+      sum += (data[i] - mean) ** 2;
+      count++;
+    }
+  }
+  return Math.sqrt(sum / count);
+}
+
 // Count changes across a few pixels relative to changes across whole cloud
 // clusters. The red channel separates white crests from the blue sea here.
 function cloudStructure({ data, width }, left, top, right, bottom) {
@@ -135,6 +150,15 @@ try {
     // Sample the continuous deck below the skyline, excluding the sea gap.
     deck: detail(image, 560, 920, 264, 1248),
   }));
+  const rim = await capture(coast, 6200, -0.185, image => ({
+    grain: edgeGrain(image), ...detail(image, 260, 850),
+  }));
+  const mist = await capture(coast, 3400, -0.156, image => detail(image, 260, 850));
+  // The camera crosses the geometric shell at 2,152 m, slightly below
+  // this bank. The shadow on its underside used to flash at the crossing.
+  const underside = image => detail(image, 30, 240).shade;
+  const beforeExit = await capture(coast, 2158, -0.143, underside);
+  const afterExit = await capture(coast, 2146, -0.143, underside);
   const ice = await capture(coast, 9000, 0.35, image => detail(image, 90, 650));
   // Exclude the stellar disc and the bright horizon.
   const sunset = await capture(dusk, 56000, -0.45, image => detail(image, 550, 980));
@@ -158,6 +182,10 @@ try {
   assert.ok(crest.fraction > 0.15 && crest.fraction < 0.90, 'Expected a distinct crest with sky above the coastal bank');
   assert.ok(crest.deck.light > 205 && crest.deck.shade > 105 && crest.deck.light - crest.deck.shade > 65,
     'Daylight flight needs bright caps and distinct, open shadows on the same bank');
+  assert.ok(rim.grain < 1.0 && rim.contrast > 4.5, 'Cloud rims should retain folds without pixel-scale grain');
+  assert.ok(mist.light - mist.shade > 42 && mist.contrast > 0.22 && mist.contrast < 1.5,
+    'Inside the bank, mist should have soft layers without exposing the full landscape');
+  assert.ok(Math.abs(beforeExit - afterExit) < 4, 'Cloud underside flashed when leaving the shell');
   assert.ok(ice.contrast > 1.8 && ice.bright < 0.05, 'Cirrus lost fine structure or filled the blue sky');
   assert.ok(sunset.bright > 0.003 && sunset.bright < 0.1 && sunset.clipped < 0.002, 'Sunset needs isolated, unclipped highlights');
   assert.ok(towers.fraction > 0.20 && towers.broad > 0.18, 'Expected separate sunlit towers above the deck');
@@ -166,7 +194,7 @@ try {
   assert.ok(low.blue > 0.05 && low.white > 0.20, 'Low flight should see both sky and cloud banks');
   assert.ok(up.blue > 0.20 && up.white > 0.04, 'The broken deck became a solid ceiling or disappeared');
   assert.ok(overcast.blue < 0.07, 'A dense storm should still close the sky');
-  console.log('PASS: daylight relief, cirrus, twilight towers, orbital weather and low-flight skies');
+  console.log('PASS: daylight relief, cloud edges, interior mist, shell crossing, cirrus, twilight and orbital weather');
 } finally {
   await browser.close();
   server.close();
