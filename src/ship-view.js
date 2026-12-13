@@ -140,7 +140,12 @@ const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _v4 = new THREE.Vector3();
+const _yAxis = new THREE.Vector3(0, 1, 0);
+const _levelUp = new THREE.Vector3();
+const _levelAxis = new THREE.Vector3();
 const _rampInverse = new THREE.Quaternion();
+const _levelInv = new THREE.Quaternion();
+const _levelQ = new THREE.Quaternion();
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _qi = new THREE.Quaternion();
@@ -813,11 +818,42 @@ export class ShipView {
     return false;
   }
 
+  /** True when the hull is parked under planetary gravity (tilted to terrain). */
+  hasSurfaceGravity(landed = null, planet = null) {
+    const isLanded = landed ?? (Boolean(this.ship.parkedPosUniv) && (this.ship.parkAmt ?? 0) > 0.98);
+    const body = planet ?? this.ship.parkedPlanet;
+    return Boolean(isLanded && body && this.ship.parkedLocal && this.ship.parkedLocalQuat);
+  }
+
+  /**
+   * Minimal-twist ship-local rotation aligning the ship's deck normal (+Y) to
+   * local planet gravity (+radial). Identity in space, hangar, or level pads.
+   */
+  walkLevelQuat(out = new THREE.Quaternion(), { landed = null, planet = null } = {}) {
+    if (!this.hasSurfaceGravity(landed, planet)) return out.identity();
+    _levelUp.copy(this.ship.parkedLocal).normalize();
+    _levelInv.copy(this.ship.parkedLocalQuat).invert();
+    _levelUp.applyQuaternion(_levelInv).normalize();
+    if (_levelUp.y > 0.9999999) return out.identity();
+    if (_levelUp.y < -0.9999999) return out.setFromAxisAngle(_levelAxis.set(1, 0, 0), Math.PI);
+    return out.setFromUnitVectors(_yAxis, _levelUp).normalize();
+  }
+
+  /** World/local camera reference frame for standing interior walk. */
+  walkFrameQuat(baseQuat = this.anchorQuat, out = new THREE.Quaternion(), opts) {
+    this.walkLevelQuat(_levelQ, opts);
+    return out.copy(baseQuat).multiply(_levelQ).normalize();
+  }
+
   /** the interactable the walker is facing (or standing right beside) within reach */
   nearestInteractable() {
     const p = this.walkPos;
-    const fx = -Math.sin(this.walkYaw);
-    const fz = -Math.cos(this.walkYaw);
+    this.walkLevelQuat(_levelQ);
+    _q.setFromEuler(_e.set(this.walkPitch, this.walkYaw, 0, 'YXZ')).premultiply(_levelQ).normalize();
+    _v.set(0, 0, -1).applyQuaternion(_q).normalize();
+    const hl = Math.hypot(_v.x, _v.z);
+    const fx = hl > 1e-4 ? _v.x / hl : -Math.sin(this.walkYaw);
+    const fz = hl > 1e-4 ? _v.z / hl : -Math.cos(this.walkYaw);
     let best = null, bestScore = Infinity;
     for (const item of this.ship.interactables || []) {
       const dx = item.x - p.x;
@@ -829,8 +865,8 @@ export class ShipView {
       // bulkhead, and favour a direct look at it over an adjacent locker.
       if (item.faceZ) {
         if (dz * item.faceZ >= 0 || dot < 0.82) continue;
-        const dy = item.y - (SHIP_WALK_EYE_HEIGHT + this.rampFloorY(p.z));
-        const aim = (d * dot * Math.cos(this.walkPitch) + dy * Math.sin(this.walkPitch)) / Math.hypot(d, dy);
+        const dy = item.y - (SHIP_WALK_EYE_HEIGHT + this.rampFloorY(p.z, p.x));
+        const aim = (dx * _v.x + dy * _v.y + dz * _v.z) / Math.max(1e-4, Math.hypot(dx, dy, dz));
         if (aim > 0.94) return item;
         if (aim < 0.72) continue;
       }
@@ -902,9 +938,11 @@ export class ShipView {
 
   /** the ship-local camera pose the walk view settles at, for a given stance */
   walkPose(x, z, yaw, pitch) {
+    const q = this.walkLevelQuat(new THREE.Quaternion());
+    q.multiply(_qt.setFromEuler(_e.set(pitch, yaw, 0, 'YXZ'))).normalize();
     return {
-      p: new THREE.Vector3(x, SHIP_WALK_EYE_HEIGHT + this.rampFloorY(z), z),
-      q: new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ')),
+      p: new THREE.Vector3(x, SHIP_WALK_EYE_HEIGHT + this.rampFloorY(z, x), z),
+      q,
     };
   }
 
@@ -949,6 +987,11 @@ export class ShipView {
     outP.y += (aisle.p.y - eye.p.y) * lift - 0.045 * lean;
     outQ.setFromAxisAngle(_v4.set(0, 1, 0), angle).multiply(eye.q);
     outQ.multiply(_qt.setFromAxisAngle(_v4.set(1, 0, 0), -0.24 * lean));
+    if (rise > 0 && this.hasSurfaceGravity()) {
+      this.walkLevelQuat(_levelQ);
+      _qt.identity().slerp(_levelQ, rise);
+      outQ.premultiply(_qt).normalize();
+    }
     outP.lerp(aisle.p, step);
     outQ.slerp(aisle.q, step);
   }
@@ -1099,9 +1142,11 @@ export class ShipView {
       if (this.seatT >= 1) {
         if (this.seatArrived === 'walk') {
           this.walkPos.set(this.seatTo.p.x, 0, this.seatTo.p.z);
-          _e.setFromQuaternion(this.seatTo.q, 'YXZ');
+          this.walkLevelQuat(_levelQ, { landed, planet }).invert().multiply(this.seatTo.q).normalize();
+          _e.setFromQuaternion(_levelQ, 'YXZ');
           this.walkYaw = _e.y;
           this.walkPitch = _e.x;
+          this.rollCarry = _e.z;
         } else {
           this.releaseToCockpit();
         }
@@ -1127,7 +1172,9 @@ export class ShipView {
     const drive = jumpRamp ? smoothstep(p.z, lip - .32, lip) : 0;
     const crouch = plant * (1 - drive);
     _v.set(p.x, SHIP_WALK_EYE_HEIGHT + rampY + this.eyeOffset - .17 * crouch + .065 * drive, p.z);
+    this.walkLevelQuat(_levelQ, { landed, planet });
     _q.setFromEuler(_e.set(this.walkPitch - .13 * crouch + .035 * drive, this.walkYaw, this.rollCarry, 'YXZ'));
+    _q.premultiply(_levelQ).normalize();
     nav.pos.copy(this.anchorPos).add(_v.applyQuaternion(this.anchorQuat));
     nav.quat.copy(this.anchorQuat).multiply(_q);
 
@@ -1142,9 +1189,20 @@ export class ShipView {
     const { forward: f, side: s, scale, run, moving } = movementIntent(keys, this.touchMove);
     this.running = run && moving;
     const dirX = Math.sin(this.walkYaw), dirZ = Math.cos(this.walkYaw);
+    let fwdX = -dirX, fwdZ = -dirZ;
+    let sideX = dirZ, sideZ = -dirX;
+    if (this.hasSurfaceGravity(landed)) {
+      this.walkLevelQuat(_levelQ, { landed });
+      _v.set(-dirX, 0, -dirZ).applyQuaternion(_levelQ);
+      const fl = Math.hypot(_v.x, _v.z);
+      if (fl > 1e-4) { fwdX = _v.x / fl; fwdZ = _v.z / fl; }
+      _v.set(dirZ, 0, -dirX).applyQuaternion(_levelQ);
+      const sl = Math.hypot(_v.x, _v.z);
+      if (sl > 1e-4) { sideX = _v.x / sl; sideZ = _v.z / sl; }
+    }
     const velocity = this.walkVelocity;
-    velocity.x = damp(velocity.x, (-dirX * f + dirZ * s) * scale, PACE.response, dt);
-    velocity.z = damp(velocity.z, (-dirZ * f - dirX * s) * scale, PACE.response, dt);
+    velocity.x = damp(velocity.x, (fwdX * f + sideX * s) * scale, PACE.response, dt);
+    velocity.z = damp(velocity.z, (fwdZ * f + sideZ * s) * scale, PACE.response, dt);
     const dx = velocity.x * dt, dz = velocity.z * dt;
     const p = this.walkPos;
     const x = p.x, z = p.z;

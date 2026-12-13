@@ -3491,8 +3491,19 @@ function tryLand({ hover = false } = {}) {
 
 const BOARD_DISTANCE = 60;
 const _rampLocalProbe = new THREE.Vector3();
+const _rampBaseQuat = new THREE.Quaternion();
 const _rampInvQuat = new THREE.Quaternion();
 const _rampEuler = new THREE.Euler();
+const _rollRightA = new THREE.Vector3();
+const _rollRightB = new THREE.Vector3();
+const _rollUpB = new THREE.Vector3();
+
+function residualRollBetween(actualQuat, levelQuat) {
+  _rollRightA.set(1, 0, 0).applyQuaternion(actualQuat);
+  _rollRightB.set(1, 0, 0).applyQuaternion(levelQuat);
+  _rollUpB.set(0, 1, 0).applyQuaternion(levelQuat);
+  return Math.atan2(_rollRightA.dot(_rollUpB), _rollRightA.dot(_rollRightB));
+}
 
 function playerShipLocal(out = _rampLocalProbe) {
   if (!ship.parkedPlanet || !ship.parkedLocal || !ship.parkedLocalQuat) return null;
@@ -3543,7 +3554,8 @@ function tryEnterShipFromRamp() {
   planet.localPositionToWorld(walkCtl.posLocal, nav.pos);
   nav.quat.copy(planet.frameOrientation).multiply(walkCtl.quat);
 
-  _rampInvQuat.copy(ship.parkedQuat).invert();
+  shipView.walkFrameQuat(ship.parkedQuat, _rampBaseQuat, { landed: true, planet });
+  _rampInvQuat.copy(_rampBaseQuat).invert();
   _q.copy(_rampInvQuat).multiply(nav.quat).normalize();
   _rampEuler.setFromQuaternion(_q, 'YXZ');
   const eyeOffset = p.y - (SHIP_WALK_EYE_HEIGHT + deckY);
@@ -3622,6 +3634,11 @@ function handOffRampExitToSurface() {
   }
 
   walkCtl.enter(planet, posLocal, viewDir);
+  const carryRoll = residualRollBetween(localCamQ, walkCtl.quat);
+  if (Math.abs(carryRoll) > 1e-4) {
+    walkCtl._rollTilt = carryRoll;
+    walkCtl.updateQuat();
+  }
   walkCtl.hSpeed.copy(carryLocal).projectOnPlane(upDir);
   walkCtl._stepPhase = shipView.stepPhase;
   walkCtl.running = run;
@@ -3733,7 +3750,11 @@ function boardShip() {
   const spawnLocal = new THREE.Vector3(0, SHIP_WALK_EYE_HEIGHT, ship.def.dims.holdEndZ - 1.6);
   const targetLocal = ship.parkedLocal.clone()
     .add(spawnLocal.clone().applyQuaternion(ship.parkedLocalQuat));
-  const targetLocalQuat = ship.parkedLocalQuat.clone();
+  const targetLocalQuat = shipView.walkFrameQuat(
+    ship.parkedLocalQuat,
+    new THREE.Quaternion(),
+    { landed: true, planet },
+  );
   walkCtl.exit();
   nav.vel.set(0, 0, 0);
   setState('boarding');
@@ -3771,7 +3792,9 @@ function exitShip() {
   const exitDir = exitLocal.clone().normalize();
   const groundRadius = planet.surfaceRadius(exitDir);
   exitLocal.copy(exitDir).multiplyScalar(groundRadius + walkCtl.eyeHeight);
-  const exitLocalQuat = ship.parkedLocalQuat.clone();
+  const toShip = _v.copy(ship.parkedLocal).sub(exitLocal)
+    .projectOnPlane(exitDir).normalize();
+  const exitLocalQuat = horizonQuat(exitDir, toShip, new THREE.Quaternion());
   setState('boarding');
   shipView.shipwalk = false;
   audio.cue('board');
@@ -3781,9 +3804,9 @@ function exitShip() {
     nav.quat.copy(planet.frameOrientation)
       .multiply(_q.copy(startLocalQuat).slerp(exitLocalQuat, e));
   }, () => {
-    const toShip = _v.copy(ship.parkedLocal).sub(exitLocal)
+    const toShipDone = _v.copy(ship.parkedLocal).sub(exitLocal)
       .projectOnPlane(exitDir).normalize();
-    walkCtl.enter(planet, exitLocal.clone(), toShip);
+    walkCtl.enter(planet, exitLocal.clone(), toShipDone);
     planet.localPositionToWorld(walkCtl.posLocal, nav.pos);
     nav.quat.copy(planet.frameOrientation).multiply(walkCtl.quat);
     setState('walk');
