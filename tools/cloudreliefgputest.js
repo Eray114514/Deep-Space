@@ -5,14 +5,15 @@ import { PNG } from 'pngjs';
 import { launchWebGPUHardwareBrowser } from './browser.js';
 import { startServer } from './server.js';
 
-function detail(image, top, bottom) {
+function detail(image, top, bottom, left = 240, right = image.width - 240) {
   const { data, width } = image;
+  const luminance = [];
   let count = 0, contrast = 0, bright = 0, clipped = 0;
   // Average small blocks before comparing adjacent parts of each bank.
   // Single-pixel jitter should not count as relief.
   for (let y = top; y < bottom; y += 6) {
     let previous;
-    for (let x = 240; x < width - 240; x += 8) {
+    for (let x = left; x < right; x += 8) {
       let value = 0;
       for (let j = 0; j < 6; j++) {
         for (let i = 0; i < 8; i++) {
@@ -21,6 +22,7 @@ function detail(image, top, bottom) {
         }
       }
       value /= 48;
+      luminance.push(value);
       if (previous !== undefined) contrast += Math.abs(value - previous);
       previous = value;
       bright += Number(value > 180);
@@ -28,7 +30,9 @@ function detail(image, top, bottom) {
       count++;
     }
   }
-  return { contrast: contrast / count, bright: bright / count, clipped: clipped / count };
+  luminance.sort((a, b) => a - b);
+  return { contrast: contrast / count, bright: bright / count, clipped: clipped / count,
+    shade: luminance[Math.floor(count * 0.1)], light: luminance[Math.floor(count * 0.9)] };
 }
 
 // Count changes across a few pixels relative to changes across whole cloud
@@ -117,7 +121,11 @@ try {
     left: cloudStructure(image, 400, 610, 900, 870).fraction,
     right: cloudStructure(image, 1150, 610, 1490, 870).fraction,
   }));
-  const crest = await capture(coast, 8000, -0.13, image => cloudStructure(image, 380, 300, 660, 400));
+  const crest = await capture(coast, 8000, -0.13, image => ({
+    ...cloudStructure(image, 380, 300, 660, 400),
+    // Sample the continuous deck below the skyline, excluding the sea gap.
+    deck: detail(image, 560, 920, 264, 1248),
+  }));
   const ice = await capture(coast, 9000, 0.35, image => detail(image, 90, 650));
   // Exclude the stellar disc and the bright horizon.
   const sunset = await capture(dusk, 56000, -0.45, image => detail(image, 550, 980));
@@ -133,6 +141,8 @@ try {
   assert.ok(bank.contrast > 3.5 && bank.bright > 0.3 && bank.bright < 0.9, 'Daylit bank lost its shaded troughs or bright crests');
   assert.ok(channel.left > channel.right + 0.10, 'The low channel merged into the surrounding cloud deck');
   assert.ok(crest.fraction > 0.15 && crest.fraction < 0.90, 'Expected a distinct crest with sky above the coastal bank');
+  assert.ok(crest.deck.light > 205 && crest.deck.shade > 105 && crest.deck.light - crest.deck.shade > 65,
+    'Daylight flight needs bright caps and distinct, open shadows on the same bank');
   assert.ok(ice.contrast > 1.8 && ice.bright < 0.05, 'Cirrus lost fine structure or filled the blue sky');
   assert.ok(sunset.bright > 0.003 && sunset.bright < 0.1 && sunset.clipped < 0.002, 'Sunset needs isolated, unclipped highlights');
   assert.ok(towers.fraction > 0.20 && towers.broad > 0.18, 'Expected separate sunlit towers above the deck');

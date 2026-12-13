@@ -70,6 +70,7 @@ ${cloudFieldWGSL}
   var transmittance: f32 = 1.0;
   var front: f32 = 1.0;
   var back: f32 = 1.0;
+  var blockingDepth: f32 = 1.0;
   let top = shellHits(origin, sun, U.uShellTop);
   if (top.y > top.x) {
     let base = shellHits(origin, sun, U.uShellBase);
@@ -139,7 +140,14 @@ ${cloudFieldWGSL}
               }
               previous = density;
               prevDepth = currDepth;
-              tau += density * ds;
+              // Keep the first optical depth of one in the spare channel.
+              // A high turret can shadow a lower shelf across clear air.
+              let mass = density * ds;
+              let remaining = 1.0 / U.uExtinction - tau;
+              if (remaining > 0.0 && mass >= remaining) {
+                blockingDepth = currDepth + (remaining / mass - 0.5) * ds / fullSpan;
+              }
+              tau += mass;
             }
             transmittance = exp(-tau * U.uExtinction);
           }
@@ -147,7 +155,7 @@ ${cloudFieldWGSL}
       }
     }
   }
-  return vec4f(transmittance, front, back, 1.0);
+  return vec4f(transmittance, front, back, blockingDepth);
 }
 `;
 
@@ -561,6 +569,8 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
     var t = t0;
     tBack = t0;
     let entry = ro + rd * t0;
+    let grazingMarch = (1.0 - smoothstep(0.28, 0.56, abs(dot(rd, ro / r0))))
+      * (1.0 - descending) * (1.0 - gOverhead) * smoothstep(0.13, 0.44, dot(ro / r0, sunDirection));
     let edgeOn = (1.0 - smoothstep(0.10, 0.42, abs(dot(rd, entry / length(entry))))) * smoothstep(45000.0, 170000.0, t0);
     var prevD: f32 = 0.0;
     for (var i: i32 = 0; i < ${maxLoop}; i++) {
@@ -571,7 +581,11 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
       dt = mix(dt, columnStep, descending);
       dt = min(dt, t1 - t);
 
-      let jitter = mix(0.5, fract(rayPhase + f32(i) * 0.75487766), mix(0.75, 0.48, descending));
+      // Grazing rays can span a whole illuminated shoulder in one step.
+      // Cover the full interval with a common phase along the ray there,
+      // avoiding periodic gaps without clustering neighbouring samples.
+      let phaseStep = fract(rayPhase + f32(i) * 0.75487766);
+      let jitter = mix(mix(0.5, phaseStep, mix(0.75, 0.48, descending)), rayPhase, grazingMarch);
       let ts = t + dt * jitter;
       let p = ro + rd * ts;
       let cell = i32(floor((ts - t0) / weatherStep));
@@ -616,6 +630,9 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
         let baseR = U.uShellBase + weather.lift + weather.lclShift;
         let h = sat((rp - baseR) / U.uShellDepth);
         let orbital = max(smoothstep(240.0, 1500.0, gFootprint), smoothstep(65000.0, 210000.0, ts));
+        let sunMuP = dot(p / rp, sunDirection);
+        let daylight = smoothstep(0.13, 0.44, sunMuP) * (1.0 - gOverhead)
+          * smoothstep(0.0, 0.42, (r0 - baseR) / U.uShellDepth);
 
         // 6-step self-shadowing toward primary sun; keep detail on the first 4 steps for mottled relief,
         // and scale step reach smoothly at 150km..orbital scale so storm-top ridges cast real km-scale shadows.
@@ -630,7 +647,7 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
         }
         tau *= U.uExtinction;
         if (U.uShadowOn > 0.5) {
-          tau = max(tau, cloudCastTau(p, sunDirection) * U.uCloudCast);
+          tau = max(tau, cloudCastTau(p, sunDirection, daylight) * U.uCloudCast);
         }
 
         // 5-octave multiple scattering cascade (Wrenninge / Hillaire approximation).
@@ -646,7 +663,6 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
 
         let ecl = select(1.0, eclipseVisibility(p, sunDirection), eclipsing);
         let sunTrans = sunAt(p, sunDirection);
-        let sunMuP = dot(p / rp, sunDirection);
         let relH = sat(h / max(crown, 0.22));
         let grazing = grazingLight(rp, sunMuP);
         let highSunlit = smoothstep(0.015, 0.29, h) * smoothstep(0.10, 0.73, relH);
@@ -666,10 +682,11 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
         let groundLight = U.uGroundAlbedo * (sunAt(groundPoint, sunDirection)
           * (max(sunMuP, 0.0) * (1.0 - 0.72 * cov)) + skyLight(0.0, sunMuP));
         let skyW = mix(0.28, 1.0, smoothstep(0.0, 0.78, h));
+        let sky = skyLight(max(rp - U.uGroundR, 0.0), sunMuP);
         let groundW = 1.0 - smoothstep(0.0, 0.62, h);
         // Slightly deepen valley self-occlusion at orbital distances so convective towers pop crisply over storm shields.
         let valleyAo = mix(mix(0.64, 0.46, orbital), 1.0, relH);
-        var ambient = irradiance * (skyLight(max(rp - U.uGroundR, 0.0), sunMuP) * skyW + groundLight * groundW)
+        var ambient = irradiance * (sky * skyW + groundLight * groundW)
           * (CLOUD_AMBIENT_GAIN * mix(0.22, 1.0, ecl)) * (0.56 + 0.44 * exp(-d * 1.8)) * valleyAo;
         // A trough sees less sky than an exposed crest at the same
         // relative height. Direct sunlight reaches it only through the
@@ -701,12 +718,26 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
         let umbra = smoothstep(0.28, 4.3, tau) * smoothstep(0.02, 0.45, d);
         ambient *= vec3f(1.0) - underside * vec3f(0.56, 0.43, 0.27) * umbra;
         sun *= 1.0 + underside * (0.32 - 0.79 * umbra);
-        let deckLight = above * (1.0 - gOverhead) * smoothstep(0.04, 0.40, relH);
+        let deckLight = mix(above, 1.0, daylight) * (1.0 - gOverhead) * smoothstep(0.04, 0.40, relH);
         let cap = smoothstep(0.34, 0.86, relH) * attenuation.x;
-        let basin = (0.35 + 0.65 * hollow) * (1.0 - cap);
+        // A short sun path exposes the crest. Deeper shoulders see less
+        // of the sky even when the view is level with the cloud bank.
+        let skylight = (0.45 + 0.55 * prominence) * (1.0 - 0.58 * hollow);
+        let sheltered = (1.0 - skylight * attenuation.y) * (1.0 - cap);
+        let basin = mix((0.35 + 0.65 * hollow) * (1.0 - cap), sheltered, daylight);
         sun *= mix(1.0, skyView, gOverhead) * (1.0 + deckLight * (0.23 * cap - 0.80 * basin));
         ambient *= mix(vec3f(1.0), vec3f(0.73, 0.81, 0.94), gOverhead)
           * (vec3f(1.0) - deckLight * basin * vec3f(0.44, 0.30, 0.11));
+        ambient *= vec3f(1.0) - daylight * (1.0 - skylight) * vec3f(0.37, 0.34, 0.30);
+        // Light returned from adjacent bright cloud faces is less blue
+        // than the unobstructed sky, particularly inside tall cloud banks.
+        ambient += irradiance * sunTrans * (0.036 * daylight * ecl * shelter * prominence);
+        // A broad footprint averages lit wisps with shaded material. Let
+        // diffuse sky fill replace the unresolved directional contrast
+        // before applying the atmospheric path to the integrated volume.
+        let scatterFill = daylight * smoothstep(18000.0, 84000.0, ts) * 0.58;
+        sun *= (1.0 - scatterFill) * (1.0 - 0.30 * daylight * (1.0 - attenuation.y));
+        ambient += scatterFill * irradiance * (sky * 0.72 + sunTrans * 0.12) * ecl;
         ambient += irradiance * vec3f(0.002, 0.006, 0.016) * grazing * ecl * (0.4 + 0.6 * relH);
 
         if (nightW > 0.001 && (U.uMoonEnergy > 0.0001 || U.uNightSkyEnergy > 0.0001)) {
