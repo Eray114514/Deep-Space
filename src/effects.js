@@ -799,8 +799,8 @@ export class Ship {
       input.surge = this.engineSurge;
       input.air = this.airDensity ?? 0;
       input.parked = parked;
-      input.deflectX = THREE.MathUtils.clamp(-((this.lookYaw ?? 0) * 14.0 + (this.turnLagYaw ?? 0) * 3.2), -0.58, 0.58);
-      input.deflectY = THREE.MathUtils.clamp(-((this.lookPitch ?? 0) * 12.0 + (this.turnLagPitch ?? 0) * 3.0), -0.45, 0.45);
+      input.deflectX = THREE.MathUtils.clamp(-((this.lookYaw ?? 0) * 14.0), -0.58, 0.58);
+      input.deflectY = THREE.MathUtils.clamp(-((this.lookPitch ?? 0) * 12.0), -0.45, 0.45);
       exhaust.update(dt, input);
     }
     const injector = this.mats['drive-slit'];
@@ -1096,47 +1096,24 @@ export class Ship {
       || scriptedHull;
     this.setForegroundOnly(foregroundOnly);
 
-    // The hull's mass response is driven by raw pilot intent, never by speed
-    // or by the final camera quaternion. Therefore a zero-speed mouse turn
-    // still has weight, while passive planet-frame rotation remains stable.
-    const yawInput = flightInput?.yaw || 0;
-    const pitchInput = flightInput?.pitch || 0;
+    // Use one body-rate response. Positive mouse X/Y means right/down,
+    // both negative rotations in ship space. Only deliberate translation
+    // should roll the hull or displace it as if firing the trim jets.
+    const yaw = flightInput?.yaw || 0;
+    const pitch = flightInput?.pitch || 0;
     const throttleInput = flightInput?.throttle || 0;
-    const strafeInput = flightInput?.strafe || 0;
-    const angVelX = flightInput?.angVelX || 0;
-    const angVelY = flightInput?.angVelY || 0;
-    const angVelZ = flightInput?.angVelZ || 0;
-    const slipX = flightInput?.slipX || 0;
-    const slipY = flightInput?.slipY || 0;
-    const yawTarget = yawInput * 0.018;
-    const pitchTarget = pitchInput * 0.014 - throttleInput * 0.008;
-    this.lookYaw ??= 0;
-    this.lookPitch ??= 0;
-    const lookActive = Math.abs(yawInput) + Math.abs(pitchInput) > 0.03;
-    const lookResponse = lookActive ? 5.2 : 3.0;
-    this.lookYaw += (yawTarget - this.lookYaw) * (1 - Math.exp(-dt * lookResponse));
-    this.lookPitch += (pitchTarget - this.lookPitch) * (1 - Math.exp(-dt * lookResponse));
-
-    const rollTarget = THREE.MathUtils.clamp(
-      yawInput * 0.025 - strafeInput * 0.075, -0.12, 0.12);
-    const rollResponse = Math.abs(rollTarget) > Math.abs(this.roll) ? 4.2 : 3.2;
-    this.roll += (rollTarget - this.roll) * (1 - Math.exp(-dt * rollResponse));
-
-    // The chase camera already trails the actual rotation. Keep the
-    // shoulders nearly level in vacuum, banking into air only under lift.
+    const lateral = flightInput?.strafeCommand || 0;
+    const lift = flightInput?.liftCommand || 0;
     const air = THREE.MathUtils.clamp(this.airDensity || 0, 0, 1);
-    const dynDamp = 1 - Math.exp(-dt * 4.4);
-    this.turnLagYaw = THREE.MathUtils.lerp(this.turnLagYaw ?? 0,
-      THREE.MathUtils.clamp(angVelY * .085, -.09, .09), dynDamp);
-    this.turnLagPitch = THREE.MathUtils.lerp(this.turnLagPitch ?? 0,
-      THREE.MathUtils.clamp(angVelX * .065, -.07, .07), dynDamp);
-    this.turnLagBank = THREE.MathUtils.lerp(this.turnLagBank ?? 0,
-      THREE.MathUtils.clamp(angVelY * (.055 + .19 * air) + angVelZ * .09, -.26, .26), dynDamp);
-    this.slipOffsetX = THREE.MathUtils.lerp(this.slipOffsetX ?? 0,
-      THREE.MathUtils.clamp(-slipX * 1.15 + angVelY * 1.5, -2, 2), 1 - Math.exp(-dt * 3.6));
-    this.slipOffsetY = THREE.MathUtils.lerp(this.slipOffsetY ?? 0,
-      THREE.MathUtils.clamp(-slipY * .75 - angVelX - (flightInput?.lift || 0) * .22, -1.4, .75),
-      1 - Math.exp(-dt * 3.6));
+    const response = 1 - Math.exp(-dt * 5.4);
+    this.lookYaw += (-yaw * .018 - this.lookYaw) * response;
+    this.lookPitch += (-pitch * .014 - throttleInput * .005 - this.lookPitch) * response;
+    const bank = -yaw * (.049 + .096 * air) - lateral * .042;
+    this.roll += (bank - this.roll) * (1 - Math.exp(-dt * 4.3));
+    const slipX = THREE.MathUtils.clamp(flightInput?.slipX || 0, -1, 1);
+    const slipY = THREE.MathUtils.clamp(flightInput?.slipY || 0, -1, 1);
+    this.slipOffsetX = THREE.MathUtils.lerp(this.slipOffsetX ?? 0, -.62 * slipX, response);
+    this.slipOffsetY = THREE.MathUtils.lerp(this.slipOffsetY ?? 0, -.42 * slipY - lift * .16, response);
     this.brakePose = THREE.MathUtils.lerp(this.brakePose ?? 0,
       throttleInput < 0 ? -throttleInput : 0, 1 - Math.exp(-dt * 5.0));
 
@@ -1150,9 +1127,9 @@ export class Ship {
     this.thrustPose += (driveThrust - this.thrustPose) * (1 - Math.exp(-dt * 5.2));
     // Keep the neutral eye shared with takeoff, view changes and terrain following.
     const rumbleT = this.animT ?? 0;
-    const rumbleAmp = Math.max(0, this.thrustPose - 0.35) * 0.022;
+    const rumbleAmp = Math.max(0, this.thrustPose - 0.35) * .006;
     // Ease the flight-only offsets in after takeoff releases the authored hull.
-    const formation = THREE.MathUtils.smootherstep(this.flightFormationBlend, 0, 1);
+    const formation = THREE.MathUtils.smootherstep(this.flightFormationBlend ?? 1, 0, 1);
     if (state === 'space' && this.flightFormationBlend < 1) {
       this.flightFormationBlend = Math.min(1, this.flightFormationBlend + dt / 0.48);
     }
@@ -1168,9 +1145,9 @@ export class Ship {
         .addScaledVector(_sf, this.introOffset.z);
     }
     const formQuat = _sq2.copy(nav.quat)
-      .multiply(_sq.setFromAxisAngle(Y, (this.lookYaw + this.turnLagYaw) * formation))
-      .multiply(_sq.setFromAxisAngle(X, (this.lookPitch + this.turnLagPitch + this.thrustPose * 0.022 - this.brakePose * 0.018) * formation))
-      .multiply(_sq.setFromAxisAngle(_sr.set(0, 0, 1), (this.roll + this.turnLagBank) * formation));
+      .multiply(_sq.setFromAxisAngle(Y, this.lookYaw * formation))
+      .multiply(_sq.setFromAxisAngle(X, (this.lookPitch + this.thrustPose * .014 - this.brakePose * .009) * formation))
+      .multiply(_sq.setFromAxisAngle(_sr.set(0, 0, 1), this.roll * formation));
 
     if (scriptedHull) {
       // During landing and liftoff the hull follows an authored planet-local

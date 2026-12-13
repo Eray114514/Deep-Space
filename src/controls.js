@@ -45,7 +45,7 @@ export function flightBoostSpeedLimit(ceiling = Infinity) {
   return Math.min(DRIVE.boostLimit, ceiling * TERRAIN_FOLLOW_CONFIG.capBoostFactor);
 }
 
-export function stabilizeHorizon(quat, surfaceUp, amount = 1) {
+export function stabilizeHorizon(quat, surfaceUp, amount = 1, maxStep = Math.PI) {
   _f.set(0, 0, -1).applyQuaternion(quat).normalize();
   _u.set(0, 1, 0).applyQuaternion(quat).projectOnPlane(_f);
   _v.copy(surfaceUp).projectOnPlane(_f);
@@ -55,7 +55,7 @@ export function stabilizeHorizon(quat, surfaceUp, amount = 1) {
   const sin = clamp(_f.dot(_v2.crossVectors(_u, _v)), -1, 1);
   const cos = clamp(_u.dot(_v), -1, 1);
   const error = Math.atan2(sin, cos);
-  const correction = error * clamp(amount, 0, 1);
+  const correction = clamp(error * clamp(amount, 0, 1), -maxStep, maxStep);
   if (Math.abs(correction) > 1e-7) {
     quat.premultiply(_q.setFromAxisAngle(_f, correction)).normalize();
   }
@@ -69,6 +69,10 @@ const drift = new THREE.Vector3();
 // R/C and A/D are independent velocity servos. A released trim key
 // arrests only its own axis. A powered turn also takes out sideslip,
 // whereas turning on the float leaves the world velocity untouched.
+function vectorAuthority(speed, boost) {
+  return Math.max(boost ? DRIVE.boostVectorBrake : DRIVE.vectorBrake, speed * (boost ? 1.8 : 1.2));
+}
+
 function trimStep(speed, stick, thrust, authority, dt) {
   const target = stick * DRIVE.trimSpeed;
   const building = stick && speed * stick >= 0 && Math.abs(speed) < Math.abs(target);
@@ -87,9 +91,7 @@ export function applyFlightThrusters(velocity, quat, forward, right, up, dt,
   const speed = velocity.length();
   const cap = Math.max(limit, speed);
   drift.copy(velocity).applyQuaternion(_q.copy(quat).invert());
-  const authority = forward
-    ? Math.max(boost ? DRIVE.boostVectorBrake : DRIVE.vectorBrake, speed * (boost ? 1.8 : 1.2))
-    : DRIVE.trimBrake;
+  const authority = forward ? vectorAuthority(speed, boost) : DRIVE.trimBrake;
   const dx = right || forward || (trim & 1)
     ? trimStep(drift.x, right, DRIVE.lateral, authority, dt * navigation) : 0;
   const dy = up || forward || (trim & 2)
@@ -118,10 +120,11 @@ export function applyFlightThrusters(velocity, quat, forward, right, up, dt,
 }
 
 export const FLIGHT_FEEL_CONFIG = {
-  steerLinearBlend: .62,
+  steerLinearBlend: .46,
+  stickReturn: 4.1,
   pitchMaxRate: 1.04, yawMaxRate: .89, rollMaxRate: 1.16,
-  pitchAccel: 2.65, yawAccel: 2.2, rollAccel: 3.2,
-  atmoBankCoupling: .54,
+  pitchAccel: 2.35, yawAccel: 2.05, rollAccel: 2.6,
+  atmoBankCoupling: .26,
   atmoAeroAlign: 2.8,
   boostKickDuration: .42,
   boostKickCooldown: .75,
@@ -137,7 +140,9 @@ function servo(rate, target, torque, dt) {
 
 function steerResponseCurve(v) {
   const b = FLIGHT_FEEL_CONFIG.steerLinearBlend;
-  return v * (b + (1 - b) * Math.abs(v));
+  // Soft centre, with full authority available on a sustained sweep.
+  const x = Math.abs(v);
+  return v * (b + (1 - b) * x * (2 - x));
 }
 
 // Fly-by-wire starship steering: mouse input requests a curved, weighted angular
@@ -192,6 +197,9 @@ export class SpaceControls {
     this.throttleInput = 0;
     this.strafeInput = 0;
     this.rollInput = 0;
+    this.levelDelay = 0;
+    this.strafeCommand = 0;
+    this.liftCommand = 0;
     this.lookInput = { yaw: 0, pitch: 0 };
     this.steerInput = { x: 0, y: 0 };
     this.angularVelocity = new THREE.Vector3();
@@ -324,15 +332,43 @@ export class SpaceControls {
     const power = this.navigationPower * (this.steerScale ? this.steerScale() : 1);
     this.steerInput.x = clamp(this.steerInput.x + dx * sensitivity * power, -1, 1);
     this.steerInput.y = clamp(this.steerInput.y + dy * sensitivity * power, -1, 1);
-    this.captureLookInput(dx * power, dy * power);
   }
 
-  captureLookInput(dx, dy) {
-    // This is a short-lived presentation signal, not another steering system.
-    // It lets the visible hull react only to deliberate player motion instead
-    // of mistaking horizon assist or planetary rotation for pilot input.
-    this.lookInput.yaw = clamp(this.lookInput.yaw + dx * 0.038, -1, 1);
-    this.lookInput.pitch = clamp(this.lookInput.pitch + dy * 0.038, -1, 1);
+  updateAttitude(dt) {
+    const steering = this.enabled && this.canSteer();
+    const roll = steering ? Number(!!keys.KeyQ) - Number(!!keys.KeyE) : 0;
+    this.rollInput = roll;
+    const stick = this.steerInput;
+    if (!steering) stick.x = stick.y = 0;
+    const c = FLIGHT_FEEL_CONFIG;
+    // Integrate a decaying stick at the midpoint of short intervals.
+    // A six-pixel correction must not get an extra full frame at 30 Hz.
+    const steps = Math.max(1, Math.ceil(dt * 120));
+    const h = dt / steps;
+    const decay = Math.exp(-c.stickReturn * h);
+    const helm = (1 - .72 * this.fieldLoad) * Math.sqrt(decay);
+    const { quat } = this.nav;
+    for (let i = 0; i < steps; i++) {
+      this.levelDelay = roll ? .55 : Math.max(0, this.levelDelay - h);
+      let level = this.horizonAssist;
+      if (level > 0) {
+        // There is no useful horizon in a vertical dive. Fade the
+        // reference out before its projection flips across the pole.
+        _f.set(0, 0, -1).applyQuaternion(quat);
+        level *= 1 - smoothstep(.83, .985, Math.abs(_f.dot(this.surfaceUp)));
+        level *= 1 - smoothstep(0, .35, this.levelDelay);
+        if (level > 0) stabilizeHorizon(quat, this.surfaceUp,
+          1 - Math.exp(-h * 2.1 * level), .56 * h * level);
+      }
+      applyFlightSteering(quat, this.angularVelocity, stick.x * helm, stick.y * helm,
+        h, roll, this.atmosphereFactor * level);
+      stick.x *= decay;
+      stick.y *= decay;
+    }
+    // A single, signed body-rate signal feeds the stick, hull and pilot.
+    // Neither raw mouse packets nor passive planet rotation enter the pose.
+    this.lookInput.yaw = -this.angularVelocity.y / c.yawMaxRate;
+    this.lookInput.pitch = -this.angularVelocity.x / c.pitchMaxRate;
   }
 
   get boostLimit() { return flightBoostSpeedLimit(this.speedCeiling); }
@@ -465,6 +501,9 @@ export class SpaceControls {
     this.throttleInput = 0;
     this.strafeInput = 0;
     this.rollInput = 0;
+    this.levelDelay = 0;
+    this.strafeCommand = 0;
+    this.liftCommand = 0;
     this.lookInput.yaw = 0;
     this.lookInput.pitch = 0;
     this.steerInput.x = 0;
@@ -519,25 +558,7 @@ export class SpaceControls {
   update(dt) {
     if (this.holdingPosition?.()) return;
     const nav = this.nav;
-    const lookDecay = Math.exp(-dt * 7.5);
-    this.lookInput.yaw *= lookDecay;
-    this.lookInput.pitch *= lookDecay;
-    if (this.horizonAssist > 0) {
-      const response = 1 - Math.exp(-dt * (0.8 + this.horizonAssist * 5.2));
-      stabilizeHorizon(nav.quat, this.surfaceUp, response * this.horizonAssist);
-    }
-    const steering = this.enabled && this.canSteer();
-    const rollKey = steering ? ((keys.KeyQ ? 1 : 0) - (keys.KeyE ? 1 : 0)) : 0;
-    this.rollInput = rollKey;
-    // Crisp IFCS stick self-centring always runs (including during free-look)
-    // so releasing free-look never resumes a stale stick deflection.
-    const centre = Math.exp(-4.3 * dt);
-    const helm = steering ? 1 - .72 * this.fieldLoad : 0;
-    applyFlightSteering(nav.quat, this.angularVelocity,
-      this.steerInput.x * helm, this.steerInput.y * helm,
-      dt, rollKey, this.atmosphereFactor);
-    this.steerInput.x *= centre;
-    this.steerInput.y *= centre;
+    this.updateAttitude(dt);
 
     const air = clamp(this.atmosphereFactor, 0, 1);
     const held = this.enabled ? this.thrustMask() : 0;
@@ -552,6 +573,8 @@ export class SpaceControls {
     const throttle = input & 2 ? -1 : clamp((input & 1) + pinch, -1, 1);
     const right = ((input >> 2) & 1) - ((input >> 3) & 1);
     const up = ((input >> 4) & 1) - ((input >> 5) & 1);
+    this.strafeCommand = right;
+    this.liftCommand = up;
     const boosting = (Boolean(input & 64) && throttle >= 0) || this.charge >= 1;
     this._boostKickCooldown = Math.max(0, this._boostKickCooldown - dt);
     if (boosting && !this._wasBoosting && this._boostKickCooldown <= 0) {
@@ -611,8 +634,11 @@ export class SpaceControls {
     localDrive.subVectors(nav.vel, before).applyQuaternion(_q.copy(nav.quat).invert())
       .multiplyScalar(1 / Math.max(elapsed, 1e-6));
     this.throttleInput = clamp(-localDrive.z / (localDrive.z > 0 ? DRIVE.reverse : DRIVE.main), -1, 1);
-    this.strafeInput = clamp(localDrive.x / DRIVE.lateral, -1, 1);
-    this.liftInput = clamp(localDrive.y / DRIVE.lift, -1, 1);
+    // Course corrections at speed have much more authority than trim.
+    // Scale their jets to that authority, never to the low-speed A/D rating.
+    const vector = powered ? vectorAuthority(speed, boosting) : 0;
+    this.strafeInput = clamp(localDrive.x / (right || !vector ? DRIVE.lateral : vector), -1, 1);
+    this.liftInput = clamp(localDrive.y / (up || !vector ? DRIVE.lift : vector), -1, 1);
     const load = .8 + .2 * clamp((1 - speed / Math.max(1, limit)) * 8, 0, 1);
     this.boostLevel = boosting ? load : 0;
     if (powered) this.throttleInput = boosting ? load : throttle * load;
