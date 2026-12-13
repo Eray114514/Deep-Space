@@ -228,6 +228,93 @@ view.walk(.1, true);
 assert.ok(Math.abs(view.walkPos.z - (7.999 + PACE.run * .1)) < 1e-6, 'uninterrupted sprint off lip');
 keys.KeyW = keys.ShiftLeft = false;
 
+// Sloped planetary landing: standing cabin walk aligns camera up to local
+// planet gravity regardless of hull roll/pitch or planet rotation, while space
+// and hangar (no parkedPlanet) remain hull-aligned.
+{
+  const planetRot = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.37, -1.12, 0.24, 'YXZ'));
+  const padDir = new THREE.Vector3(0.42, 0.78, -0.46).normalize();
+  const east = new THREE.Vector3(0, 1, 0).cross(padDir).normalize();
+  const north = new THREE.Vector3().crossVectors(padDir, east).normalize();
+  const levelLocalQuat = new THREE.Quaternion().setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(east, padDir, north.clone().negate()),
+  );
+  // Park hull with 12 deg roll + 6 deg pitch relative to local planet horizon.
+  const tiltQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.105, 0, 0.21, 'YXZ'));
+  const parkedLocalQuat = levelLocalQuat.clone().multiply(tiltQuat).normalize();
+  const parkedQuat = planetRot.clone().multiply(parkedLocalQuat).normalize();
+  const planetUpWorld = padDir.clone().applyQuaternion(planetRot).normalize();
+  const parkedShip = {
+    def: {
+      dims: {
+        seatZ: -7.1, seatY: 1.04, eyeY: 2.54, eyeZ: -7.42,
+        stairBaseZ: -3.34, stairTopZ: -4.96, rampHingeZ: 15.15, rampHingeY: -0.06,
+        rampTopZ: 18.25, rampTopY: 2.22, rampHalfW: 2.18, rampControlZ: 12.4, holdEndZ: 15.15,
+      },
+      rooms: [
+        { x0: -2.04, x1: 2.04, z0: -9.95, z1: -4.57 },
+        { x0: -2.6, x1: 2.6, z0: 5.5, z1: 15.48 },
+      ],
+      blocks: [],
+    },
+    group: { position: new THREE.Vector3(), quaternion: parkedQuat.clone() },
+    parkedPlanet: { frameOrientation: planetRot, surfaceRadius: () => 599990 },
+    parkedLocal: padDir.clone().multiplyScalar(600000),
+    parkedLocalQuat,
+    parkedPosUniv: new THREE.Vector3(10, 20, 30),
+    parkedQuat,
+    parkAmt: 1,
+    interactables: [{ x: 0, y: 1.6, z: 10, reach: 3, faceZ: 1, act() {} }],
+  };
+  const slopedCam = new THREE.PerspectiveCamera();
+  slopedCam.domElement = canvas;
+  const slopedNav = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), quat: parkedQuat.clone() };
+  const slopedView = new ShipView(parkedShip, slopedCam);
+  assert.equal(slopedView.hasSurfaceGravity(false), false, 'space flight has no surface gravity leveling');
+  assert.equal(slopedView.walkLevelQuat(new THREE.Quaternion(), { landed: false }).angleTo(new THREE.Quaternion()), 0,
+    'space walkLevelQuat is identity');
+  const levelQ = slopedView.walkLevelQuat(new THREE.Quaternion(), { landed: true });
+  const leveledUpWorld = new THREE.Vector3(0, 1, 0).applyQuaternion(parkedQuat.clone().multiply(levelQ)).normalize();
+  assert.ok(leveledUpWorld.angleTo(planetUpWorld) < 1e-6,
+    `walkLevelQuat aligns hull up to planet gravity (${leveledUpWorld.angleTo(planetUpWorld)})`);
+
+  // Stand up from tilted cockpit seat: seat move starts at seated pose, finishes
+  // gravity-aligned with zero angular jump across seatT -> 1.
+  slopedView.viewMode = 'cockpit';
+  slopedCam.position.set(0, 2.54, -7.42).applyQuaternion(parkedQuat);
+  slopedCam.quaternion.copy(parkedQuat);
+  slopedView.standUp(slopedNav, { landed: true });
+  slopedView.tick(0, { nav: slopedNav, landed: true, planet: parkedShip.parkedPlanet });
+  assert.ok(slopedNav.quat.angleTo(parkedQuat) < 1e-5, 'stand-up starts seamlessly at seated tilt');
+  // Advance until seatT finishes.
+  let prevQ = slopedNav.quat.clone();
+  for (let i = 0; i < 47; i++) {
+    slopedView.tick(0.1, { nav: slopedNav, landed: true, planet: parkedShip.parkedPlanet });
+    if (slopedView.seatT >= 1) break;
+    prevQ.copy(slopedNav.quat);
+  }
+  assert.equal(slopedView.seatT, 1, 'stand-up reaches standing state');
+  const qAtFinish = slopedNav.quat.clone();
+  slopedView.tick(0.016, { nav: slopedNav, landed: true, planet: parkedShip.parkedPlanet });
+  assert.ok(qAtFinish.angleTo(slopedNav.quat) < 1e-5,
+    `zero angular pop when seat transition hands off to shipwalk (${qAtFinish.angleTo(slopedNav.quat)})`);
+
+  // Looking in any direction inside the tilted landed ship keeps horizon level.
+  for (const yaw of [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.35]) {
+    slopedView.walkYaw = yaw;
+    slopedView.walkPitch = -0.08;
+    slopedView.tick(0.016, { nav: slopedNav, landed: true, planet: parkedShip.parkedPlanet });
+    const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(slopedNav.quat);
+    assert.ok(Math.abs(camRight.dot(planetUpWorld)) < 1e-5,
+      `horizon stays level at yaw=${yaw.toFixed(2)} (right·up=${camRight.dot(planetUpWorld).toExponential(2)})`);
+  }
+
+  // Hangar (no parkedPlanet) leaves walkLevelQuat as identity.
+  parkedShip.parkedPlanet = null;
+  assert.equal(slopedView.walkLevelQuat(new THREE.Quaternion(), { landed: true }).angleTo(new THREE.Quaternion()), 0,
+    'hangar without parkedPlanet keeps hull-aligned up');
+}
+
 controls.dispose();
 assert.equal((windowSurface.listeners.get('pointercancel') || []).length, 0,
   'disposing controls removes global cancellation ownership');

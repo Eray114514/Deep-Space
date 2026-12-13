@@ -40,6 +40,13 @@ const _seatCamQ = new THREE.Quaternion();
 const _seatEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _shipInvQuat = new THREE.Quaternion();
 const _shipProbeEuler = new THREE.Euler();
+const _shipLevelQuat = new THREE.Quaternion();
+const _shipLevelInv = new THREE.Quaternion();
+const _shipBodyQuat = new THREE.Quaternion();
+const _shipBodyPos = new THREE.Vector3();
+const _shipBodyVel = new THREE.Vector3();
+const _shipFootProbe = new THREE.Vector3();
+const _shipReachPos = new THREE.Vector3();
 
 const smootherstep01 = (t) => {
   const x = THREE.MathUtils.clamp(t, 0, 1);
@@ -1374,23 +1381,63 @@ export class SurfaceGameplay {
       const p = onPad ? departure.bodyPos : shipView.walkPos;
       const floorY = onPad ? p.y : shipDeckFloorY(shipView, p.z);
       const eyeHeight = onPad ? SHIP_WALK_EYE_HEIGHT
-        : SHIP_WALK_EYE_HEIGHT + (shipView.eyeOffset || 0) - (floorY - shipView.rampFloorY(p.z));
+        : SHIP_WALK_EYE_HEIGHT + (shipView.eyeOffset || 0) - (floorY - shipView.rampFloorY(p.z, p.x));
+      let bodyFrameQuat = ship.group.quaternion;
+      let bodyFrameSpace = 'ship';
+      let bodyLocalPos = [p.x, floorY, p.z];
+      let bodyVelocity = onPad ? departure.bodyVelocity : shipView.walkVelocity;
+      let bodyReach = shipView.reach && { ...shipView.reach, age: shipView.t - shipView.reach.start };
+      let bodyGroundHeight = onPad
+        ? (x, z) => departure.floorAt(x, z)
+        : (_lx, lz) => shipDeckFloorY(shipView, lz);
+
+      if (!onPad && shipView.hasSurfaceGravity()) {
+        shipView.walkLevelQuat(_shipLevelQuat);
+        if (Math.abs(_shipLevelQuat.w) < 0.9999999) {
+          _shipLevelInv.copy(_shipLevelQuat).invert();
+          _shipBodyQuat.copy(ship.group.quaternion).multiply(_shipLevelQuat).normalize();
+          // Place the gravity-upright body directly beneath the standing eye.
+          _shipBodyPos.set(
+            p.x,
+            SHIP_WALK_EYE_HEIGHT + shipView.rampFloorY(p.z, p.x) + (shipView.eyeOffset || 0),
+            p.z,
+          ).applyQuaternion(_shipLevelInv);
+          _shipBodyPos.y -= eyeHeight;
+          _shipBodyVel.copy(shipView.walkVelocity).applyQuaternion(_shipLevelInv);
+          _shipBodyVel.y = 0;
+          if (bodyReach && Number.isFinite(bodyReach.x) && Number.isFinite(bodyReach.z)) {
+            _shipReachPos.set(bodyReach.x, floorY, bodyReach.z).applyQuaternion(_shipLevelInv);
+            bodyReach = { ...bodyReach, x: _shipReachPos.x, z: _shipReachPos.z };
+          }
+          const footRefY = _shipBodyPos.y;
+          bodyFrameQuat = _shipBodyQuat;
+          bodyFrameSpace = 'ship-level';
+          bodyLocalPos = _shipBodyPos;
+          bodyVelocity = _shipBodyVel;
+          bodyGroundHeight = (lx, lz) => {
+            _shipFootProbe.set(lx, footRefY, lz).applyQuaternion(_shipLevelQuat);
+            _shipFootProbe.y = shipDeckFloorY(shipView, _shipFootProbe.z);
+            return _shipFootProbe.applyQuaternion(_shipLevelInv).y;
+          };
+        }
+      }
       this.fpBody.update(paused ? 0 : dt, {
         state: 'shipwalk',
         external,
         foregroundArms: !!skydiveCtl?.rig?.root.visible,
         held: surfaceWeapons?.rig.visible ? surfaceWeapons.models[surfaceWeapons.index]?.viewmodel.root : null,
-        reach: shipView.reach && { ...shipView.reach, age: shipView.t - shipView.reach.start },
-        frameQuat: ship.group.quaternion,
+        reach: bodyReach,
+        frameQuat: bodyFrameQuat,
+        frameSpace: bodyFrameSpace,
         frameOrigin: ship.group.position,
-        localPos: [p.x, floorY, p.z],
-        velocity: onPad ? departure.bodyVelocity : shipView.walkVelocity,
+        localPos: bodyLocalPos,
+        velocity: bodyVelocity,
         eyeHeight,
         yaw: onPad ? departure.yaw : shipView.walkYaw,
         pitch: onPad ? departure.pitch : shipView.walkPitch,
         onGround: true,
         sprint: onPad ? sprinting : shipView.running ?? Boolean(sprinting),
-        groundHeight: onPad ? (x,z) => departure.floorAt(x,z) : (_lx, lz) => shipDeckFloorY(shipView, lz),
+        groundHeight: bodyGroundHeight,
       });
       this.fpBodyMode = this.fpBody.root.visible ? state : 'hidden';
       return;

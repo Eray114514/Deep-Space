@@ -5429,6 +5429,7 @@ export class FirstPersonBody {
     lookYaw = 0,
     renderPos = null,
     frameQuat = null,
+    frameSpace = 'ship',
     frameOrigin = null,
     localPos = null,
     seatPose = null,
@@ -5457,7 +5458,8 @@ export class FirstPersonBody {
     const hasSeatPose = Boolean(seatPose && seatPose.pivot);
     const seatBlend = hasSeatPose ? Zt(seatPose.blend !== undefined ? Number(seatPose.blend) : 1, 0, 1) : 0;
     const isShipMode = state === 'shipwalk' || state === 'seated' || hasSeatPose;
-    const nextFrameMode = (frameQuat && frameOrigin && localPos) ? 'ship' : 'tangent';
+    const nextFrameMode = (frameQuat && frameOrigin && localPos) ? (frameSpace || 'ship') : 'tangent';
+    const isFrameBased = nextFrameMode !== 'tangent';
     const frameChanged = nextFrameMode !== this._frameMode;
     if (frameChanged) {
       this._frameMode = nextFrameMode;
@@ -5466,7 +5468,7 @@ export class FirstPersonBody {
       this.groundHeight = null;
     }
     if (typeof groundHeight === 'function') this.groundHeight = groundHeight;
-    else if (nextFrameMode === 'ship') this.groundHeight = null;
+    else if (isFrameBased) this.groundHeight = null;
 
     const resolvedOnGround = onGround !== undefined ? Boolean(onGround) : Boolean(grounded);
     const resolvedCrouch = crouch !== undefined ? Boolean(crouch) : Boolean(crouching);
@@ -5502,7 +5504,7 @@ export class FirstPersonBody {
     const stepDt = pausedStep ? 1 / 60 : Math.min(dt, .1);
     if (!pausedStep) this.time += stepDt;
 
-    if (nextFrameMode === 'ship') {
+    if (isFrameBased) {
       if (frameChanged && this._live) {
         const rotation = _tmpQ0.copy(frameQuat).invert().multiply(this._basisQuat);
         const offset = readVec3(localPos, _tmpV0).addScaledVector(velocity, -stepDt)
