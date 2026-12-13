@@ -117,11 +117,17 @@ export class WebGPUPostChain {
     let read = sceneTarget;
     let write = this.a;
     const view = (target) => ({ texture: target.texture, depthTexture: sceneDepth, width: target.width, height: target.height });
-    if (this.atmosphere.enabled && this.atmosphere.activePlanet) this.atmosphere.prepareTransport(this.renderer);
+    // Air and cloud passes own distinct uniform buffers. Keep their ping-
+    // pong dependency on the GPU and flush before any downstream pass.
+    const device = this.renderer.backend.device;
+    const sky = this.atmosphere.enabled && this.cloud?.enabled && this.cloud.activePlanet
+      ? device.createCommandEncoder({ label: 'atmosphere and clouds' }) : null;
     if (scene?.userData?.blackHoles?.size || this.blackHole.activeBlackHole) this.blackHole.syncFromScene(scene);
     for (const pass of [this.gtao, this.atmosphere, this.cloud, this.blackHole, this.portal, this.warp]) {
       if (!pass?.enabled) continue;
-      pass.render(view(read), write, pass === this.cloud ? cloudView : null);
+      pass.render(view(read), write, pass === this.cloud ? cloudView : null,
+        pass === this.atmosphere || pass === this.cloud ? sky : null);
+      if (sky && pass === this.cloud) device.queue.submit([sky.finish()]);
       read = write;
       write = read === this.a ? this.b : this.a;
     }
@@ -134,9 +140,8 @@ export class WebGPUPostChain {
       read = resolve(read);
       if (!read) return null; // Diagnostic output was presented directly.
     }
-    this.glare?.prepare(read, { meter: present });
-    this.bloom.render(read);
-    this.glare?.apply(read);
+    if (this.glare?.enabled) this.glare.prepare(read, { meter: present, bloom: this.bloom });
+    else this.bloom.render(read);
     if (!present) return read;
     this.toneSource.value = read.texture;
     const renderer = this.renderer;

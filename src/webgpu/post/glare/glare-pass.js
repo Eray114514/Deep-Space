@@ -148,7 +148,7 @@ export class GlarePassWebGPU {
   }
 
   /** Builds the glare from the clean HDR frame (before the scene bloom adds to it). */
-  prepare(readBuffer, { meter = true } = {}) {
+  prepare(readBuffer, { meter = true, bloom = null } = {}) {
     if (!this.enabled) return;
     const encoder = this.device.createCommandEncoder({ label: 'glare' });
     const options = { encoder };
@@ -162,16 +162,22 @@ export class GlarePassWebGPU {
       pass.uniforms.lowerScale.value = i === LEVELS - 2 ? w[LEVELS - 1] : ONE;
       pass.render(this.up[i], options);
     }
+    // The meter reads the glare pyramid, not the HDR target. Queue its
+    // readback only after the combined command buffer has been submitted.
+    if (bloom) {
+      bloom.render(readBuffer, encoder);
+      this.apply(readBuffer, encoder);
+    }
     const slot = meter ? this.#encodeMeter(encoder) : null;
     this.device.queue.submit([encoder.finish()]);
     if (slot) this.#readMeter(slot);
   }
 
   /** Adds the prepared glare to the HDR frame. */
-  apply(readBuffer) {
+  apply(readBuffer, encoder = null) {
     if (!this.enabled) return;
     this.composite.uniforms.strength.value = this.strength;
-    this.composite.render(readBuffer);
+    this.composite.render(readBuffer, { encoder });
   }
 
   #encodeMeter(encoder) {

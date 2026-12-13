@@ -82,9 +82,9 @@ export class BloomPassWebGPU {
     }
   }
 
-  render(readBuffer) {
+  render(readBuffer, sharedEncoder = null) {
     if (!this.enabled) return;
-    const encoder = this.device.createCommandEncoder({ label: 'bloom' });
+    const encoder = sharedEncoder ?? this.device.createCommandEncoder({ label: 'bloom' });
     const options = { encoder };
     this.highPass.uniforms.source.value = readBuffer.texture;
     this.highPass.uniforms.threshold.value = this.threshold;
@@ -99,7 +99,7 @@ export class BloomPassWebGPU {
     this.composite.uniforms.tints.value = this.bloomTintColors;
     this.composite.render(this.mips[0].h, options);
     this.blend.render(readBuffer, options);
-    this.device.queue.submit([encoder.finish()]);
+    if (!sharedEncoder) this.device.queue.submit([encoder.finish()]);
   }
 
   dispose() {
