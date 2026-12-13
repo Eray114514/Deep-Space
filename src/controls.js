@@ -4,7 +4,7 @@
 // ground is the planet's own height function, not a mesh raycast.
 
 import * as THREE from 'three';
-import { clamp, lerp } from './noise.js';
+import { clamp, lerp, smoothstep } from './noise.js';
 import { DRIVE, brakeStep, stoppingDistance, stoppingTime } from './flight-drive.js';
 import { movementIntent, stepDistance, PACE } from './locomotion.js';
 import {
@@ -80,14 +80,16 @@ function trimStep(speed, stick, thrust, authority, dt) {
 }
 
 export function applyFlightThrusters(velocity, quat, forward, right, up, dt,
-  gravity = 1, navigation = 1, limit = Infinity, trim = 0) {
+  gravity = 1, navigation = 1, limit = Infinity, trim = 0, boost = forward >= DRIVE.boost) {
   if (!forward && !right && !up && !trim) return velocity;
   // Cap the result so turns remain available at full speed. Switching
   // out of boost alone must not dispose of kinetic energy.
-  const cap = Math.max(limit, velocity.length());
+  const speed = velocity.length();
+  const cap = Math.max(limit, speed);
   drift.copy(velocity).applyQuaternion(_q.copy(quat).invert());
-  const boost = forward >= DRIVE.boost;
-  const authority = boost ? DRIVE.boostVectorBrake : forward ? DRIVE.vectorBrake : DRIVE.trimBrake;
+  const authority = forward
+    ? Math.max(boost ? DRIVE.boostVectorBrake : DRIVE.vectorBrake, speed * (boost ? 1.8 : 1.2))
+    : DRIVE.trimBrake;
   const dx = right || forward || (trim & 1)
     ? trimStep(drift.x, right, DRIVE.lateral, authority, dt * navigation) : 0;
   const dy = up || forward || (trim & 2)
@@ -96,12 +98,19 @@ export function applyFlightThrusters(velocity, quat, forward, right, up, dt,
   // spill over into ordinary acceleration, even on a long frame.
   let dz = -forward * gravity * dt;
   if (drift.z * forward > 0) {
-    const arrest = boost ? DRIVE.boostCounterBurn : forward > 0 ? DRIVE.counterBurn : DRIVE.brake;
-    const rated = boost ? DRIVE.boost : forward > 0 ? DRIVE.main : DRIVE.reverse;
+    const arrest = forward < 0 ? Math.max(45, speed * .65)
+      : Math.max(Math.abs(forward), speed * 1.2, boost ? DRIVE.boostCounterBurn : DRIVE.counterBurn);
+    const rated = Math.abs(forward);
     const cancelled = Math.min(Math.abs(drift.z), Math.abs(dz) * arrest / rated);
     dz += Math.sign(dz) * cancelled * (1 - rated / arrest);
   }
-  localDrive.set(dx, dy, 0).clampLength(0, authority * dt * navigation);
+  // At speed the nose leads the track. Bleed lateral slip over time.
+  // cancelling the entire turn every frame makes the hull pivot on a rail.
+  const follow = forward > 0 ? smoothstep(150, 500, speed) : 0;
+  const response = 1 - Math.exp(-(boost ? 5.2 : 3.6) * navigation * dt);
+  const x = right ? dx : lerp(dx, -drift.x * response, follow);
+  const y = up ? dy : lerp(dy, -drift.y * response, follow);
+  localDrive.set(x, y, 0).clampLength(0, authority * dt * navigation);
   localDrive.z = dz;
   velocity.add(localDrive.applyQuaternion(quat));
   if (velocity.lengthSq() > cap * cap) velocity.setLength(cap);
@@ -158,6 +167,12 @@ export class SpaceControls {
     this.onClick = onClick;
     this.enabled = true;
     this.speedScale = 1000;          // transit reach only, never manual thrust
+    this.altitude = Infinity;
+    this.fieldAxis = new THREE.Vector3(0, 0, -1);
+    this._travelVelocity = new THREE.Vector3();
+    this.clearCorridor = () => true;
+    this.atmoHeight = 0;
+    this.density = 0;
     this.gravityPower = 1;
     this.navigationPower = 1;
     this.atmosphereFactor = 0;
@@ -210,7 +225,7 @@ export class SpaceControls {
     this._onBlur = () => {
       this.boosting = false;
       this.firing = false;
-      this.clearTransientInput();
+      this.clearTransientInput(true);
     };
     this._onWheel = (e) => this.wheel(e);
     this._onLockedMove = (e) => this.lockedMove(e);
@@ -320,13 +335,32 @@ export class SpaceControls {
     this.lookInput.pitch = clamp(this.lookInput.pitch + dy * 0.038, -1, 1);
   }
 
-  get stopDistance() { return stoppingDistance(this.nav.vel.length()); }
-  get stopTime() { return stoppingTime(this.nav.vel.length()); }
+  get boostLimit() { return flightBoostSpeedLimit(this.speedCeiling); }
+
+  // The field collapses in parallel with mechanical braking. The sum
+  // bounds the stopping corridor even during a steering correction.
+  get stopDistance() {
+    return stoppingDistance(this.nav.vel.length()) + this.fieldSpeed ** 2 / (2 * DRIVE.fieldBrake);
+  }
+  get stopTime() { return Math.max(stoppingTime(this.nav.vel.length()), this.fieldSpeed / DRIVE.fieldBrake); }
+  get travelVelocity() {
+    return this._travelVelocity.copy(this.nav.vel).addScaledVector(this.fieldAxis, this.fieldSpeed);
+  }
+  get speed() { return this.travelVelocity.length(); }
 
   resetDrive() {
     this.braking = false;
     this.cruise = false;
     this.charge = 0;
+    this.burnTime = 0;
+    this.fieldSpeed = 0;
+    this.fieldTime = 0;
+    this.exitBrake = 0;
+    this.fieldLoad = 0;
+    this.heat = 0;
+    this.vapour = 0;
+    this.approach = false;
+    this.reentry = false;
     this.boostLevel = 0;
     this.liftInput = 0;
     this.trimAxes = 0;
@@ -350,22 +384,84 @@ export class SpaceControls {
   }
 
   toggleCruise() {
-    this.cruise = !this.cruise && this.atmosphereFactor === 0;
+    if (this.cruise) {
+      this.cruise = false;
+      this.charge = 0;
+      return;
+    }
+    if (this.altitude < DRIVE.takeover || this.fieldSpeed > 0) return;
+    this.cruise = true;
     this.braking = false;
-    this.trimAxes = 0;
-    this.blockedInputs = this.thrustMask();
+    this.blockedInputs = 0;
     this.charge = 0;
+  }
+
+  // G bends the path through space without storing that extra speed
+  // in the hull. Shutdown leaves the pilot's mechanical velocity intact.
+  updateField(dt) {
+    const { nav } = this;
+    const prev = this.fieldSpeed;
+    let decel = DRIVE.fieldBrake;
+    if (this.cruise && this.charge >= 1) {
+      _f.set(0, 0, -1).applyQuaternion(nav.quat);
+      if (!prev) this.fieldAxis.copy(_f);
+      this.fieldAxis.lerp(_f, 1 - Math.exp(-dt * 2.1)).normalize();
+      this.fieldTime += dt;
+      const closing = -this.fieldAxis.dot(this.surfaceUp);
+      const airEdge = this.atmoHeight * 1.12;
+      this.reentry = this.altitude < airEdge && this.density > 0;
+      this.approach = closing > .05 && this.altitude < Math.max(airEdge * 1.45, 60000);
+      // Reserve a final conventional approach and flare. Crossing the gas
+      // boundary changes the signature, never the displacement in one step.
+      const room = Math.max(0, this.altitude - DRIVE.takeover);
+      const target = Math.min(DRIVE.cruiseLimit - DRIVE.boostLimit,
+        room * .051 / Math.max(.65, closing));
+      this.fieldSpeed += clamp(target - prev, -DRIVE.fieldBrake * dt,
+        DRIVE.fieldAccel * smoothstep(0, 2.8, this.fieldTime) * dt);
+      // Hand over the remaining glide once air drag cannot strand a
+      // coasting ship above the landing zone.
+      if (this.altitude < DRIVE.takeover && (this.altitude < 5500 || closing < .2
+          || (this.thrustMask() & 3))) {
+        this.cruise = false;
+        this.charge = 0;
+      }
+    } else {
+      if (this.fieldTime) this.exitBrake = Math.min(DRIVE.fieldBrake, prev / 2.8);
+      this.fieldTime = 0;
+      this.reentry = this.approach = false;
+      if (!this.braking && this.exitBrake) decel = this.exitBrake;
+      this.fieldSpeed = Math.max(0, prev - decel * dt);
+    }
+    if (prev || this.fieldSpeed) {
+      const elapsed = this.fieldSpeed ? dt : Math.min(dt, prev / decel);
+      nav.pos.addScaledVector(this.fieldAxis, (prev + this.fieldSpeed) * elapsed * .5);
+    }
+    const air = this.atmosphereFactor * this.density;
+    const speed = this.speed;
+    const heat = smoothstep(.01, .38, air) * smoothstep(1550, 4700, speed);
+    this.heat += (heat - this.heat) * (1 - Math.exp(-dt * 2.2));
+    this.vapour = smoothstep(.25, .85, air) * smoothstep(350, 1150, speed) * (1 - this.heat);
+    this.fieldLoad = smoothstep(0, 9500, this.fieldSpeed);
   }
 
   resumeLaunch(throttle, boost, stick) {
     this.throttleInput = throttle;
     this.boostLevel = boost;
     this._wasBoosting = boost > 0;
+    this.burnTime = throttle > 0 || boost > 0 ? 1 : 0;
     if (this.canSteer()) this.captureSteering(stick.x, stick.y, .0034);
   }
 
-  clearTransientInput() {
-    this.resetDrive();
+  clearTransientInput(preserveFlight = false) {
+    // Menus and focus loss release the stick, not accumulated field speed.
+    if (!preserveFlight) this.resetDrive();
+    else {
+      this.blockedInputs = 0;
+      this.trimAxes = 0;
+      this.burnTime = 0;
+      this.boostLevel = 0;
+      this.liftInput = 0;
+    }
     this.throttleInput = 0;
     this.strafeInput = 0;
     this.rollInput = 0;
@@ -436,8 +532,9 @@ export class SpaceControls {
     // Crisp IFCS stick self-centring always runs (including during free-look)
     // so releasing free-look never resumes a stale stick deflection.
     const centre = Math.exp(-4.3 * dt);
+    const helm = steering ? 1 - .72 * this.fieldLoad : 0;
     applyFlightSteering(nav.quat, this.angularVelocity,
-      steering ? this.steerInput.x : 0, steering ? this.steerInput.y : 0,
+      this.steerInput.x * helm, this.steerInput.y * helm,
       dt, rollKey, this.atmosphereFactor);
     this.steerInput.x *= centre;
     this.steerInput.y *= centre;
@@ -449,9 +546,10 @@ export class SpaceControls {
     const pinch = this.enabled ? clamp(this.wheelImpulse / Math.max(dt * 240, 1), -1, 1) : 0;
     this.wheelImpulse = 0;
     if (input || pinch) this.braking = false;
-    if (input || pinch || air || !this.enabled) this.cruise = false;
+    if ((input & 2) || pinch < 0 || !this.enabled) this.cruise = false;
+    if ((this.cruise || this.fieldSpeed > 0) && !this.braking && !this.clearCorridor(this)) this.cruise = false;
     this.charge = this.cruise ? Math.min(1, this.charge + dt / DRIVE.spoolTime) : 0;
-    const throttle = clamp((input & 1) - ((input >> 1) & 1) + pinch, -1, 1);
+    const throttle = input & 2 ? -1 : clamp((input & 1) + pinch, -1, 1);
     const right = ((input >> 2) & 1) - ((input >> 3) & 1);
     const up = ((input >> 4) & 1) - ((input >> 5) & 1);
     const boosting = (Boolean(input & 64) && throttle >= 0) || this.charge >= 1;
@@ -467,6 +565,9 @@ export class SpaceControls {
     if (this.boostKick < 1e-4) this.boostKick = 0;
     this._wasBoosting = boosting;
 
+    const powered = boosting || throttle > 0;
+    this.burnTime = powered ? Math.min(1, this.burnTime + dt) : 0;
+    const limit = boosting ? DRIVE.boostLimit : DRIVE.normalLimit;
     initialVelocity.copy(nav.vel);
     const speed = nav.vel.length();
     // Aerodynamic forces scale continuously from zero at the air boundary.
@@ -478,7 +579,7 @@ export class SpaceControls {
         const bite = 1 - Math.exp(-dt * air * air * FLIGHT_FEEL_CONFIG.atmoAeroAlign);
         nav.vel.lerp(_f.multiplyScalar(speed), bite);
       }
-      nav.vel.multiplyScalar(Math.exp(-dt * air * air * .15));
+      if (!this.braking) nav.vel.multiplyScalar(Math.exp(-dt * air * air * .125));
     }
     const before = _v.copy(nav.vel);
     let elapsed = dt;
@@ -489,13 +590,15 @@ export class SpaceControls {
       elapsed = Math.min(dt, stoppingTime(v));
       nav.vel.setLength(next);
       this.braking = next > 0;
-      if (!air && v > 0) nav.pos.addScaledVector(before,
+      if (v > 0) nav.pos.addScaledVector(before,
         (stoppingDistance(v) - stoppingDistance(next)) / v);
     } else {
-      const limit = this.cruise ? DRIVE.cruiseLimit : boosting ? DRIVE.boostLimit : DRIVE.normalLimit;
-      const forward = boosting ? DRIVE.boost : throttle * (throttle < 0 ? DRIVE.reverse : DRIVE.main);
+      const jet = boosting ? DRIVE.boost : DRIVE.main;
+      const ramp = .42 + .58 * smoothstep(0, .85, this.burnTime);
+      const forward = boosting ? jet * ramp : throttle * (throttle < 0 ? DRIVE.reverse : jet * ramp);
       applyFlightThrusters(nav.vel, nav.quat, forward, right, up, dt,
-        this.gravityPower, this.navigationPower, limit, this.trimAxes);
+        this.gravityPower, this.navigationPower, throttle < 0 ? 65 : powered ? limit : Infinity,
+        this.trimAxes, boosting);
       if (this.trimAxes || right || up) {
         drift.copy(nav.vel).applyQuaternion(_q.copy(nav.quat).invert());
         const trimX = right || ((this.trimAxes & 1) && Math.abs(drift.x) > 1e-6);
@@ -504,22 +607,24 @@ export class SpaceControls {
         if (!this.trimAxes && nav.vel.lengthSq() < 1e-12) nav.vel.setScalar(0);
       }
     }
-    // Derive presentation from delivered thrust, excluding drag and the
-    // terrain cushion. Coasting at a governor should leave the jets cold.
+    // A held burn remains under load at top speed and on approach.
     localDrive.subVectors(nav.vel, before).applyQuaternion(_q.copy(nav.quat).invert())
       .multiplyScalar(1 / Math.max(elapsed, 1e-6));
     this.throttleInput = clamp(-localDrive.z / (localDrive.z > 0 ? DRIVE.reverse : DRIVE.main), -1, 1);
     this.strafeInput = clamp(localDrive.x / DRIVE.lateral, -1, 1);
     this.liftInput = clamp(localDrive.y / DRIVE.lift, -1, 1);
-    this.boostLevel = boosting ? clamp(-localDrive.z / DRIVE.boost, 0, 1) : 0;
+    const load = .8 + .2 * clamp((1 - speed / Math.max(1, limit)) * 8, 0, 1);
+    this.boostLevel = boosting ? load : 0;
+    if (powered) this.throttleInput = boosting ? load : throttle * load;
+    else if (throttle < 0) this.throttleInput = throttle;
 
+    // A lower throttle setting never erases vacuum momentum.
     const ceiling = this.speedCeiling * (boosting ? TERRAIN_FOLLOW_CONFIG.capBoostFactor : 1);
-    if (nav.vel.lengthSq() > ceiling * ceiling) {
+    if (!braking && nav.vel.lengthSq() > ceiling * ceiling) {
       nav.vel.setLength(speedCeilingDrag(Math.min(nav.vel.length(), Math.max(speed, ceiling)), ceiling, dt));
     }
-    if (!braking || air) {
-      nav.pos.addScaledVector(initialVelocity, elapsed * .5).addScaledVector(nav.vel, elapsed * .5);
-    }
+    if (!braking) nav.pos.addScaledVector(initialVelocity, dt * .5).addScaledVector(nav.vel, dt * .5);
+    this.updateField(dt);
   }
 
   dispose() {

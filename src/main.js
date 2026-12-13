@@ -17,7 +17,7 @@ import { flushChunkQueue, pendingChunks, setGridCells, lodStats, lodStatsReset, 
   setTerrainScreenError } from './quadtree.js';
 import { DRIVE } from './flight-drive.js';
 import { SpaceControls, WalkControls, keys,
-  flightBoostSpeedLimit, pulseBurstDistance } from './controls.js';
+  pulseBurstDistance } from './controls.js';
 import { TerrainFollow } from './flight-terrain-follow.js';
 import { PULSE_TIMING, emptyTransitChannels, pulseChannels, pulseChargeFromHold, pulseChargeScaling,
   pulseDisplacement, transitIntensity,
@@ -1981,6 +1981,21 @@ shipView.canFreeLook = () => !arrival && !paused && !starMap?.isOpen && (
   || (shipView.isCockpit() && (state === 'warp' || state === 'landed' || state === 'takeoff' || state === 'landing'))
 );
 shipView.canResetZoom = canUseViewZoom;
+// Only G looks ahead for a clear acceleration corridor. The mechanical
+// engines never read the distance to the station.
+spaceCtl.clearCorridor = (ctl) => {
+  const port = universe.system?.homePort;
+  if (!port) return true;
+  const speed = ctl.speed;
+  const range = Math.max(8500, ctl.stopDistance + speed * 2.5);
+  if (nav.pos.distanceToSquared(port.posUniv) > (range + 54000) ** 2) return true;
+  flightPath.set(0, 0, -1).applyQuaternion(nav.quat);
+  if (ctl.fieldSpeed > 0) flightPath.copy(ctl.travelVelocity).normalize();
+  if (portPulseRange(port, nav, flightPath, range, shipView.isCockpit(), 'forecast') >= range) return true;
+  ui.setHint('高速航迹受阻 · 请驶离建筑区域', true);
+  if (ctl.fieldSpeed > 0) ctl.toggleBrake();
+  return false;
+};
 spaceCtl.canSteer = () => !shipView.freeLookActive();
 spaceCtl.canMouseBoost = () => !shipView.rmbLookActive();
 spaceCtl.steerScale = () => (shipView.isCockpit() ? shipView.fpLookScale() : 1);
@@ -2026,6 +2041,10 @@ function triggerPulse({ hold = false } = {}) {
   if (pulseBurst && pulseBurst.elapsed < PULSE_TIMING.retrigger) return false;
   if (!DEV_INFINITE_PULSE && pulseFuel + 1e-6 < PULSE_FUEL_COST) {
     ui.setHint(`脉冲燃料不足 · 需要 ${PULSE_FUEL_COST}`, false);
+    return false;
+  }
+  if (spaceCtl.fieldSpeed > 0) {
+    ui.setHint('请先按 G 退出高速航行', false);
     return false;
   }
   spaceCtl.cruise = false;
@@ -2133,6 +2152,19 @@ function updateTransitChannels(dt) {
   if (pulseBurst) pulseChannels(pulseBurst.elapsed, transitChannels, pulseBurst);
   pulseVisual = transitIntensity(transitChannels);
   if (warpTransit) warpChannels(warpTransit.t, warpTransit.plan, transitChannels);
+  if (state === 'space' && !pulseBurst && !pulseEchoes.length) {
+    const field = spaceCtl.fieldLoad;
+    const age = spaceCtl.fieldTime;
+    const onset = age > 0 ? Math.sin(Math.PI * Math.min(1, age / 1.6)) ** 2 : 0;
+    // Refract the unobstructed scene. No stellar streaks or opaque tunnel.
+    transitChannels.fold = .038 * field + .11 * onset;
+    transitChannels.blur = .09 * field + .15 * onset;
+    transitChannels.shockRadius = Math.min(1, age / 1.6) * .85;
+    transitChannels.shockAmp = .21 * onset;
+    transitChannels.kick = onset * .85;
+    transitChannels.hull = .22 * field + .45 * onset + .13 * spaceCtl.charge;
+    transitChannels.fov = 3.2 * field + 1.2 * onset;
+  }
   warpIntensity = warpTransit
     ? clamp(Math.max(transitChannels.warp, transitChannels.tunnel), 0, 1) : 0;
   if (warpTransit) {
@@ -2221,6 +2253,14 @@ function applyTransitVisuals(dt = 1 / 60) {
     transitHullAmbient.intensity = spill * near * 0.35;
   }
 
+  if (state === 'space' && spaceCtl.heat > .005) {
+    const heat = spaceCtl.heat;
+    transitHullLight.position.set(0, 6, -23).applyQuaternion(nav.quat).add(ship.group.position);
+    transitHullLight.color.setRGB(1, .22, .045);
+    transitHullLight.intensity = heat * (3.4 + .12 * Math.sin(clock.elapsedTime * 13));
+    transitHullAmbient.color.setRGB(1, .28, .09);
+    transitHullAmbient.intensity = .45 * heat;
+  }
   const active = ch.blur > 0.002 || ch.fold > 0.002 || ch.shockAmp > 0.002
     || ch.flash > 0.002 || ch.tunnel > 0.002;
   warpDrivePass.enabled = active;
@@ -2356,7 +2396,7 @@ window.addEventListener('keydown', (e) => {
   if (!e.repeat && e.code === 'KeyX') requestBrake();
   if (!e.repeat && e.code === 'KeyG' && state === 'space' && !paused
       && spaceCtl.enabled && !pulseBurst && !riftRoute && !pendingRoute) {
-    if (spaceCtl.atmosphereFactor > 0) ui.setHint('高速巡航仅限真空环境', false);
+    if (!spaceCtl.cruise && nearestAlt < DRIVE.takeover) ui.setHint('高速航行需要至少 12 km 净空', false);
     else spaceCtl.toggleCruise();
   }
   if (!e.repeat && e.code === 'KeyE' && !paused) {
@@ -2775,7 +2815,7 @@ function clearFlightInput() {
   spaceCtl.boosting = false;
   spaceCtl.firing = false;
   spaceCtl.firePressed = false;
-  spaceCtl.clearTransientInput();
+  spaceCtl.clearTransientInput(state === 'space');
   cancelPulseBurst();
   spaceCtl.wheelImpulse = 0;
   // The starmap freezes simulation. Releasing controls must not stop the ship.
@@ -3003,7 +3043,7 @@ function spaceControlHint() {
   const rmb = shipView.isCockpit()
     ? '<b>RMB/Z/中键</b> 自由环视 · <b>SHIFT</b> 加力'
     : '<b>RMB/SHIFT</b> 加力 · <b>Z/中键</b> 自由视角';
-  return `<b>W/S</b> 推进/反推 · <b>A/D</b> 侧推 · <b>R/C</b> 升降 · <b>Q/E</b> 滚转 · ${rmb} · <b>X</b> 制动 · <b>G</b> 巡航 · <b>V</b> 视角 · <b>M</b> 星图`;
+  return `<b>W/S</b> 推进/反推 · <b>A/D</b> 侧推 · <b>R/C</b> 升降 · <b>Q/E</b> 滚转 · ${rmb} · <b>X</b> 制动 · <b>G</b> 高速航行 · <b>V</b> 视角 · <b>M</b> 星图`;
 }
 
 let landedRequireKeyRelease = false;
@@ -3336,6 +3376,7 @@ function enterHighHover(planet, minClearance = 92) {
 //   Shift+L (also in the pause menu) requests that same hover over a low pad.
 function tryLand({ hover = false } = {}) {
   if (state !== 'space' || paused || pendingRoute || starMap?.isOpen || pulseBurst || riftRoute) return;
+  if (spaceCtl.fieldSpeed > 0) return;
   const port = universe.system?.homePort;
   const guidance = dockGuidance(port,nav,shipView);
   if (guidance !== null) {
@@ -6668,6 +6709,7 @@ function updateFrame(rafTs) {
         // the local frame so a held strafe/approach direction does not drift as
         // the ground turns underneath the ship.
         nav.vel.applyQuaternion(dq);
+        spaceCtl.fieldAxis.applyQuaternion(dq);
         if (riftRoute && !riftRoute.arrived) {
           riftEntranceUniv.sub(referenceBody.posUniv).applyQuaternion(dq).add(referenceBody.posUniv);
           riftOrientation.premultiply(dq);
@@ -6723,7 +6765,7 @@ function updateFrame(rafTs) {
   spaceCtl.navigationPower = flightPower.navigation;
   let boardedViaRamp = false;
   if (!paused && !arrival && state === 'space') {
-    const atmosphereFactor = nearest
+    const atmosphereFactor = nearest?.atmoMesh
       ? 1 - smoothstep(0.42, 1.12, nearestAlt / Math.max(nearest.atmoHeight, 1))
       : 0;
     spaceCtl.atmosphereFactor = atmosphereFactor;
@@ -6757,10 +6799,13 @@ function updateFrame(rafTs) {
       spaceCtl.speedScale = Math.min(spaceCtl.speedScale, 28 + portRange * 0.095);
     }
     pulseActive = !!pulseBurst;
-    // Terrain following applies only in atmosphere, low over solid ground,
+    spaceCtl.atmoHeight = nearest?.atmoMesh ? nearest.atmoHeight : 0;
+    spaceCtl.density = nearest?.atmoMesh ? clamp(nearest.atmoDensity, 0, 1.4) : 0;
+    spaceCtl.altitude = nearestAlt;
+    // Terrain following applies low over solid ground, even without air,
     // and never while the controller is holding position.
-    const terrainFollowing = terrainFollowEnabled && !!nearest && !nearest.isGasGiant && atmosphereFactor > 0.05
-      && nearestAlt < 3000 && !spaceCtl.holdingPosition?.();
+    const terrainFollowing = terrainFollowEnabled && !!nearest && !nearest.isGasGiant
+      && nearestAlt < 5500 && !spaceCtl.holdingPosition?.();
     spaceCtl.speedCeiling = terrainFollowing ? terrainFollow.speedCeiling : Infinity;
     flightStepStart.copy(nav.pos);
     spaceCtl.update(dt);
@@ -6769,14 +6814,15 @@ function updateFrame(rafTs) {
     }
     // Sweep along the velocity vector, even in reverse or free-look. Only
     // warn, never brake because of an empty bounding volume or the camera.
-    const speed = nav.vel.length();
+    const speed = spaceCtl.speed;
     const warningRange = spaceCtl.stopDistance + speed * 2;
-    if (portRange > warningRange + 500 || speed < 3 || pulseBurst) {
+    const port = universe.system?.homePort;
+    if (!port || nav.pos.distanceToSquared(port.posUniv) > (warningRange + 54000) ** 2 || speed < 3 || pulseBurst) {
       structureAhead = false;
       hazardCheck = 0;
     } else if ((hazardCheck -= dt) <= 0) {
       hazardCheck = .16;
-      flightPath.copy(nav.vel).normalize();
+      flightPath.copy(spaceCtl.travelVelocity).normalize();
       structureAhead = portPulseRange(universe.system.homePort, nav, flightPath,
         warningRange, shipView.isCockpit(), 'forecast') < warningRange;
     }
@@ -6810,6 +6856,7 @@ function updateFrame(rafTs) {
       terrainFollow.update(nearest, nav, dt, {
         cockpit: shipView.isCockpit(),
         playerPitchRate: spaceCtl.angularVelocity.x,
+        thrustPose: ship.thrustPose,
       });
     } else {
       terrainFollow.reset();
@@ -7045,11 +7092,11 @@ function updateFrame(rafTs) {
     const fpLens = state === 'hangar' || shipView.shipwalk || shipView.isCockpit();
     let fovResponse = (pulseBurst || pulseEchoes.length) ? 30
       : (state === 'landing' && shipView.landingFovBlend !== null) ? 18 : 6.2;
-    const fovSpeedLimit = flightBoostSpeedLimit(spaceCtl.speedCeiling);
+    const fovSpeedLimit = spaceCtl.boostLimit;
     const speedRatio = state === 'space'
       ? clamp(nav.vel.length() / Math.max(fovSpeedLimit, 1), 0, 1) : 0;
     const cockpitView = shipView.isCockpit();
-    const highSpeed = state === 'space' ? smoothstep(DRIVE.normalLimit, DRIVE.cruiseLimit, nav.vel.length()) : 0;
+    const highSpeed = state === 'space' ? smoothstep(360, 2400, nav.vel.length()) : 0;
     const cruiseFov = Math.pow(speedRatio, 1.35) * (cockpitView ? 2.6 : 3.4)
       + highSpeed * (cockpitView ? 4 : 6);
     const boostFov = boostVisual * (cockpitView ? 4.4 : 5.4)
@@ -7102,7 +7149,11 @@ function updateFrame(rafTs) {
   // When the player is near or on the ground and the terrain chunk directly
   // underfoot has not reached its target LOD yet, temporarily boost the build
   // slice so grass, trees, and feet never sit below a coarse triangle sheet.
-  const groundLodCatchup = nearTerrain && nearest?.lod && nearestAlt < 2500
+  // Give the column underneath a head start on steep approaches. Keep the
+  // true eye for culling and morphs, only advance local subdivision.
+  const descentLead = nearTerrain && state === 'space' && nearestAlt < 20000
+    ? clamp(-spaceCtl.travelVelocity.dot(spaceCtl.surfaceUp) * 1.8, 0, Math.max(0, nearestAlt * .55)) : 0;
+  const groundLodCatchup = nearTerrain && nearest?.lod && nearestAlt - descentLead < 2500
     && nearest.lod.groundLodDeficit > 0;
   const terrainBuildMs=debugBuildBudgetMs || (!loadingCleared
     ? QUALITY_LOW ? 5.5 : 110
@@ -7133,6 +7184,7 @@ function updateFrame(rafTs) {
     } else {
       _v.copy(nav.pos).sub(p.posUniv);
     }
+    p.lod.descentLead = p === nearest ? descentLead : 0;
     p.lod.startupPriority = !loadingCleared && p === nearest;
     if (p.waterLod) {
       p.waterLod.startupPriority = !loadingCleared && p === nearest;
@@ -7257,7 +7309,7 @@ function updateFrame(rafTs) {
 
   // land / hover / HALO skydive prompt
   const clearanceForLand = state === 'space' && nearest && !nearest.isGasGiant && nearest.landable !== false
-    && nav.vel.length() < 4000
+    && spaceCtl.speed < 4000
     ? landingClearanceMeters(nearest, nav.pos, nearestAlt)
     : Infinity;
   const overWaterColumn = Boolean(nearest && hasDiveableOcean(nearest)
@@ -7510,7 +7562,7 @@ function updateFrame(rafTs) {
   // Manual flight velocity is relative to the currently followed body. Using
   // absolute universe displacement here made a zero-speed hover inherit the
   // planet's rotation and falsely trigger continuous atmospheric buffeting.
-  const flightSpd = state === 'space' ? nav.vel.length()
+  const flightSpd = state === 'space' ? spaceCtl.speed
     : state === 'skydive' ? skydiveCtl.airspeed
     : (state === 'landed' || state === 'shipwalk' || state === 'walk' || state==='hangar') ? 0
     : (state === 'landing' || state === 'takeoff') ? scriptedFlightSpd
@@ -7537,6 +7589,9 @@ function updateFrame(rafTs) {
     warpIntensity,
     Math.max(boostVisual, pulseVisual * 1.3, state === 'takeoff' ? takeoffEngineBoost : 0),
     {
+      field: spaceCtl.fieldLoad,
+      heat: spaceCtl.heat,
+      vapour: spaceCtl.vapour,
       throttle: spaceCtl.throttleInput,
       strafe: spaceCtl.strafeInput,
       lift: spaceCtl.liftInput,
@@ -7759,6 +7814,7 @@ function updateFrame(rafTs) {
     cloud: skydiveCtl.cloud,
     brake: Math.max(skydiveCtl.brakeLeft || 0, skydiveCtl.brakeRight || 0),
     boosting: boostVisual > 0.12,
+    field: spaceCtl.fieldLoad, spool: spaceCtl.charge, heat: spaceCtl.heat,
     warp: Math.max(warpIntensity, pulseVisual * 0.68),
     rift: riftRoute ? riftPortal.openness * (riftRoute.arrived ? 0.35 : 1) : 0,
     water: waterContact,
@@ -7883,10 +7939,7 @@ function updateFrame(rafTs) {
   }
 
   // HUD
-  // Vector normalization can leave sub-millimetre excess speed at full
-  // boost. Keep the dial on its boost scale until actual cruise overspeed.
-  const boostSpeedLimit = spaceCtl.cruise || nav.vel.length() > DRIVE.boostLimit + .001
-    ? DRIVE.cruiseLimit : flightBoostSpeedLimit(spaceCtl.speedCeiling);
+  const boostSpeedLimit = spaceCtl.boostLimit + (DRIVE.cruiseLimit - DRIVE.boostLimit) * spaceCtl.fieldLoad;
   // A pulse moves the ship without adding persistent velocity.
   const pulseDisplaySpeed = state === 'space' && pulseBurst
     ? lerp(nav.vel.length(), Math.max(_velActual.length(), boostSpeedLimit * (1 + pulseVisual * 1.8)),
@@ -7896,7 +7949,7 @@ function updateFrame(rafTs) {
     : state === 'skydive' ? skydiveCtl.airspeed
     : state === 'landed' ? 0
     : (state === 'landing' || state === 'takeoff') ? scriptedFlightSpd
-    : state === 'space' ? Math.max(nav.vel.length(), pulseDisplaySpeed)
+    : state === 'space' ? Math.max(spaceCtl.speed, pulseDisplaySpeed)
     : _velActual.length();
   const telemetryBody = state === 'space' && focusPlanet ? focusPlanet : nearest;
   let telemetryAltitude = telemetryBody
@@ -7912,7 +7965,7 @@ function updateFrame(rafTs) {
   }
   ui.setAltitude(telemetryAltitude < 2e7 ? Math.max(0, telemetryAltitude) : null, spd, altitudeReference);
   const showDrive = state === 'space' && !pulseBurst && !arrival && !riftRoute && !pendingRoute;
-  if (showDrive) flightPath.copy(nav.vel).applyQuaternion(_q.copy(camera.quaternion).invert());
+  if (showDrive) flightPath.copy(spaceCtl.travelVelocity).applyQuaternion(_q.copy(camera.quaternion).invert());
   ui.shipHud.setFlightPath(showDrive, flightPath, camera, spaceCtl, structureAhead);
   ui.setFlightTelemetry({
     speed: spd,

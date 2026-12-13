@@ -603,7 +603,7 @@ export class ChunkedLOD {
         this.syncVisibleEdgeMorphs();
         this.edgesDirty = false;
       }
-      this.updateGroundUrgency(clearance);
+      this.updateGroundUrgency(clearance - (this.descentLead || 0));
     }
   }
 
@@ -896,7 +896,7 @@ export class ChunkedLOD {
     const containsCam = this._camCell !== null && node.face === this._camCell.face
       && this._camCell.u >= node.u0 && this._camCell.u <= node.u1
       && this._camCell.v >= node.v0 && this._camCell.v <= node.v1;
-    const groundWantSplit = containsCam && cameraAltitude < node.size * 1.25;
+    const groundWantSplit = containsCam && cameraAltitude - (this.descentLead || 0) < node.size * 1.25;
     // At the outer edge only advance tiles crossing the sea or spanning
     // a large relief. Let inland plains follow, with a retention margin
     // for turns. Cross-face and balance dependencies bypass this gate.

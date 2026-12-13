@@ -480,7 +480,7 @@ export class FlightAudio {
   }
 
   update({ state, speed, atmosphere, boosting, warp, rift = 0, water = 0, underwater = false,
-    canopy = 0, cloud = 0, brake = 0, paused }) {
+    canopy = 0, cloud = 0, brake = 0, field = 0, spool = 0, heat = 0, paused }) {
     if (this.disposed) return;
     if (!this.ready || !this.ctx) return;
     const now = this.ctx.currentTime;
@@ -490,6 +490,11 @@ export class FlightAudio {
     const speedK = clamp01(Math.log10(1 + Math.max(0, speed)) / 6.2);
     const boostK = boosting && state === 'space' ? 1 : 0;
     const warpK = clamp01(warp);
+    if (spool >= 1 && !this.fieldEngaged && !paused) {
+      this.tone({ from: 97, to: 34, duration: 1.25, gain: .16, lowpass: 410 });
+      this.noiseBurst({ duration: 1.45, gain: .095, from: 1200, to: 108, q: .7 });
+    }
+    this.fieldEngaged = spool >= 1;
     const riftK = clamp01(rift);
     const active = paused ? 0 : 1;
 
@@ -503,12 +508,12 @@ export class FlightAudio {
     set(this.engineBus.gain, active * driveGain * (flight ? 0.065 + speedK * 0.065 + boostK * 0.070 : 0),
       boostK ? 0.22 : 0.38);
     set(this.engineFilter.frequency, underwater ? 150 : 220 + speedK * 190 + boostK * 540, 0.32);
-    set(this.airGain.gain, jumping ? 0 : active * atmosphere * (flight ? driveGain : 1) * (0.02 + speedK * 0.25 + boostK * 0.12), 0.1);
+    set(this.airGain.gain, jumping ? 0 : active * atmosphere * (flight ? driveGain : 1) * (0.02 + speedK * 0.25 + boostK * 0.12 + heat * .42), 0.1);
     set(this.airFilter.frequency, 480 + speedK * 3200 + boostK * 1200, 0.08);
-    set(this.warpGain.gain, active * warpK * 0.26, 0.05);
-    set(this.warpFilter.frequency, 900 + warpK * 4800, 0.05);
-    set(this.warpToneGain.gain, active * warpK * 0.12, 0.07);
-    set(this.warpTone.frequency, 50 + warpK * 155, 0.05);
+    set(this.warpGain.gain, active * (warpK * .26 + field * .08), 0.05);
+    set(this.warpFilter.frequency, 900 + warpK * 4800 + field * 640, 0.05);
+    set(this.warpToneGain.gain, active * (warpK * .12 + field * .044 + spool * (1 - spool) * .31), .18);
+    set(this.warpTone.frequency, 50 + warpK * 155 + spool * (1 - field) * 74 + field * 16, .15);
     set(this.riftBus.gain, active * riftK * 0.15, riftK > 0 ? 0.16 : 0.055);
     set(this.riftFilter.frequency, 430 + riftK * 760, 0.12);
     set(this.riftLow.frequency, 31 + riftK * 8, 0.16);

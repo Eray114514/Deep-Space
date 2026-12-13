@@ -33,6 +33,8 @@ import { portArtificialSiteMaterial } from './artificial-sites-wgsl.js';
 registerWebGPUPort('artificial-site-pbr', portArtificialSiteMaterial);
 import { portShipBarrier } from './ship-fx-wgsl.js';
 registerWebGPUPort('ship-barrier', portShipBarrier);
+import { portFlightFlow } from './flight-flow-wgsl.js';
+registerWebGPUPort('flight-flow', portFlightFlow);
 import { portShipExhaust } from './ship-exhaust-wgsl.js';
 registerWebGPUPort('ship-exhaust', portShipExhaust);
 import { portShipHolo } from './ship-holo-wgsl.js';

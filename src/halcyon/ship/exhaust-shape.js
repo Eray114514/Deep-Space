@@ -57,17 +57,17 @@ export function exhaustLook(thrust, boost, air, out) {
   const t = clamp01(thrust), b = clamp01(boost), a = clamp01(air);
   // Vacuum: nothing confines the gas, so it fans out wide, thins and reaches far.
   // Atmosphere: ambient pressure pinches it into a blade with standing shocks.
-  out.length = mix(8 + 28 * t ** 0.8 + b * 5, 4 + 12 * t ** 0.9 + b * 3, a);
+  out.length = mix(8 + 28 * t ** 0.8 + b * 5, 4 + 12 * t ** 0.9 + b * 8, a);
   out.spreadSheet = mix(0.032, 0.012, a);
   out.spreadBody = mix(0.058 + 0.018 * b, 0.030 - 0.008 * t, a);
   out.spreadSide = mix(0.050, 0.018, a);
   out.bodySigma = 0.21;
   out.coreLength = mix(0.6 + 2.0 * t, 0.6 + 1.8 * t, a) + b * 0.35;
-  out.bodyLength = out.length * mix(0.42, 0.17, a);
+  out.bodyLength = out.length * mix(0.42, 0.17 + .13 * b, a);
   out.coreGain = 2 + 6 * t ** 0.6 + 1 * b;
   // a vacuum plume is mostly seen from the chase camera, across its thin axis
   // and over a sunlit planet: it needs the extra light to read at all
-  out.bodyGain = (0.3 + 1.9 * t ** 0.7 + 0.6 * b) * mix(1.8, 1, a);
+  out.bodyGain = (0.3 + 1.9 * t ** 0.7 + 0.6 * b) * mix(1.8, 1 + .55 * b, a);
   out.turbulence = mix(0, 0.28 + 0.5 * t, a);
   out.striation = mix(0.9, 0.6, a);
   out.shock = a * smooth(0.28, 0.72, t);
