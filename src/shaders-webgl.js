@@ -277,6 +277,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
     shader.uniforms.uSlopeLo = { value: U.slopeLo };
     shader.uniforms.uSlopeHi = { value: U.slopeHi };
     shader.uniforms.uCanopySun = { value: planet.sunDirLocal };
+    shader.uniforms.uMeadowWind = { value: WIND };
     shader.uniforms.uCanopyC = { value: planet.floraPal?.crown || U.forest };
     // (a world without a rainforest never reads it: there the ground's rainforest share is nought)
     shader.uniforms.uCanopyRainC = { value: planet.floraPal?.crownRain || planet.floraPal?.crown || U.forest };

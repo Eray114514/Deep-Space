@@ -225,6 +225,8 @@ export class VegetationVisibility {
           scratch[62] = old[4]; scratch[63] = old[5];
           scratch[44]=source.field.grassBudget??1;
           scratch[45]=kind==='grassWide' ? source.field.inner : 0;
+          // lod.x must remain positive even in still air (enables LOD).
+          scratch[40]=1+uniforms.uWind.value.z;
           scratch[43]=meadowTurns(source.field.origin); // lod.w is tree-only otherwise
           coverPhase(source.field.origin,cover).toArray(scratch,48);
         } else {

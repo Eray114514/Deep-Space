@@ -370,7 +370,7 @@ fn windSway(position: vec3f, instanceMatrix: mat4x4f${patchWind ? ', gust: vec2f
     let h = max(transformed.y, 0.0);
     let k = U.uSway * h * (U.uWind.z * (1.0 - sd.padFlatten * 0.88) + sd.liveBlast * 1.45);
     ${patchWind ? '' : 'let gust = gustAt(ph, U.uTime, U.uWindPhase, U.uWindFlutterPhase, U.uWind.w);'}
-    let along = gust.x + 0.34 * U.uWind.z;
+    let along = gust.x${patchWind ? '' : ' + 0.34 * U.uWind.z'};
     let across = gust.y;
     ${card ? 'let flex = k;' : `// Anchor the stem and let the tip lag a gust. All three meadow
     // levels evaluate the same field on the already morphed positions.
@@ -447,6 +447,12 @@ ${fern ? `  let frond = fernPose(position, normal, instanceMatrix);
     + vec3f(0.15, 0.22, 0.08) * max(-frond.age, 0.0), 1.0);
   let objectNormal = frond.n;` : '  let objectNormal = vec3f(normal);'}
   var transformedNormal = objectNormal;
+${patchWind ? `  // Inverse transpose of the local wind shear. Keep the root
+  // still while the lit face rolls over with the tip.
+  let gust = vec2f(placed[2].w, placed[3].w);
+  let lean = (U.uWind.xy * gust.x + vec2f(-U.uWind.y,U.uWind.x) * gust.y)
+    * U.uSway * U.uWind.z * (1.41 * smoothstep(0.0,0.37,position.y));
+  transformedNormal.y -= dot(lean,objectNormal.xz);` : ''}
   let im = mat3x3f(instanceMatrix[0].xyz, instanceMatrix[1].xyz, instanceMatrix[2].xyz);
   transformedNormal /= vec3f(dot(im[0], im[0]), dot(im[1], im[1]), dot(im[2], im[2]));
   transformedNormal = im * transformedNormal;
