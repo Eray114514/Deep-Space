@@ -591,6 +591,10 @@ ${fern ? `  // Local contrast follows the actual pinnae and ribs in the scan.
     let tipW = mix(0.32, 1.0, in.vFoliageTip);
     // Match terrain sky-dome indirect fill smoothly across day, twilight, and night
     reflectedLight.indirectDiffuse += diffuseColor.rgb * U.uFoliageSkyFill * (0.30 * tipW);
+${card && !fern ? `    // Above the shadow map's reach, catch the broad sky on unresolved crowns.
+    let remote = smoothstep(40.0, 260.0, in.vFogDepth);
+    reflectedLight.indirectDiffuse += U.uFoliageSkyFill * remote
+      * (diffuseColor.rgb * vec3f(0.54, 0.52, 0.32) + vec3f(0.025, 0.021, 0.012));` : ''}
     // Shadow-respecting threshold tuned for grazing 4-deg golden hour sunlight
     let directLuma = dot(reflectedLight.directDiffuse, vec3f(0.2126, 0.7152, 0.0722));
     let sunVis = smoothstep(0.0003, 0.010, directLuma);

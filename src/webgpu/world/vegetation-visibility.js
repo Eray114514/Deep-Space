@@ -6,6 +6,7 @@ import { TREE_LOD, treeCylinder } from '../../vegetation/tree-lod.js';
 import { SCAR_CAP } from '../../vegetation/disturbance.js';
 import { GRASS_LOD } from '../../vegetation/grass-lod.js';
 import { coverPhase, meadowTurns } from '../../terrain-detail-frame.js';
+import { SHELTER_SIZE } from '../../vegetation/scrub-contact.js';
 
 const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), eye = new THREE.Vector3();
 const limits = { near: [0,85], mid: [85,230], far: [230,850], horizon: [850,4400] };
@@ -52,11 +53,40 @@ export class VegetationVisibility {
     this.pipeline = device.createComputePipeline({ label:'plant visibility', layout:'auto',
       compute:{module:device.createShaderModule({code:vegetationCull}),entryPoint:'main'} });
     this.empty = device.createBuffer({size:64,usage:GPUBufferUsage.STORAGE});
+    this.shelter = device.createBuffer({label:'grass shelter', size:32 + SHELTER_SIZE ** 2,
+      usage:GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
+    this.axes = new Float32Array(8);
+    this.axisU = new THREE.Vector4();
+    this.axisV = new THREE.Vector4();
+    this.shelterEye = new THREE.Vector3();
     this.emptyDepth = device.createTexture({size:[1,1],format:'r32float',usage:GPUTextureUsage.TEXTURE_BINDING});
     this.emptyView = this.emptyDepth.createView();
     this.depth = new OcclusionDepth(device, 'vegetation');
     this.fields=new Map();
     this.pages=[];
+  }
+
+  // All grass rings have the same camera but independent floating origins.
+  // Upload the packed chart once per revision, and just its axes on motion.
+  syncShelter(field) {
+    const chart = field.planet?.terrainMaterial?.userData?.wgslWorld?.scrub;
+    const map = chart?.map;
+    if (!map) {
+      if (this.shelterMap) this.device.queue.writeBuffer(this.shelter,0,this.axes.fill(0));
+      this.shelterMap = null;
+      return;
+    }
+    if (this.shelterMap === map && this.shelterVersion === map.version && this.shelterEye.equals(field.camera)) return;
+    chart.sync(field.camera,this.axisU,this.axisV);
+    this.axisU.toArray(this.axes);
+    this.axisV.toArray(this.axes,4);
+    this.device.queue.writeBuffer(this.shelter,0,this.axes);
+    if (this.shelterMap !== map || this.shelterVersion !== map.version) {
+      this.device.queue.writeBuffer(this.shelter,32,map.image.data);
+      this.shelterMap = map;
+      this.shelterVersion = map.version;
+    }
+    this.shelterEye.copy(field.camera);
   }
 
   placement() {
@@ -160,7 +190,7 @@ export class VegetationVisibility {
       let binding = record.groups.get(z);
       if (!binding || binding.matrix !== matrix || binding.aux !== aux || binding.born !== born) {
         const {page,slot}=record.uniform;
-        const buffers = [page.buffer,matrix,aux,born,record.matrix,record.aux,record.born,record.args,record.prior];
+        const buffers = [page.buffer,matrix,aux,born,record.matrix,record.aux,source ? this.shelter : record.born,record.args,record.prior];
         const entries = buffers.flatMap((buffer,binding)=>buffer ? [{binding,resource:{buffer}}] : []);
         entries[0].resource={buffer:page.buffer,offset:slot*page.stride,size:scratch.byteLength};
         entries.push({binding:9,resource:z});
@@ -210,6 +240,7 @@ export class VegetationVisibility {
         // the furthest trees thin out toward the edge of the field (not in a shadow map, which ends short of it)
         scratch[43]=tree && kind==='horizon' && !shadow ? TREE_LOD.thin : 0;
         if (source.kind===0) {
+          this.syncShelter(source.field);
           const wind = record.wind ??= { values: new Float32Array(7) };
           const now = wind.values;
           uniforms.uWindPhase.value.toArray(now);
@@ -224,7 +255,7 @@ export class VegetationVisibility {
           scratch[60] = now[4]; scratch[61] = now[5];
           scratch[62] = old[4]; scratch[63] = old[5];
           scratch[44]=source.field.grassBudget??1;
-          scratch[45]=kind==='grassWide' ? source.field.inner : 0;
+          scratch[45]=source.field.inner??0;
           // lod.x must remain positive even in still air (enables LOD).
           scratch[40]=1+uniforms.uWind.value.z;
           scratch[43]=meadowTurns(source.field.origin); // lod.w is tree-only otherwise
@@ -300,6 +331,7 @@ export class VegetationVisibility {
     for (const page of this.pages) page.buffer.destroy();
     this.pages.length=0;
     this.depth.dispose();
+    this.shelter.destroy();
     this.empty.destroy(); this.emptyDepth.destroy(); this.panel?.remove();
   }
 }

@@ -7232,6 +7232,7 @@ function updateFrame(rafTs) {
       budget=>plantField.update(nearest?.type === 'artificialHabitat' ? null : nearest, _v, nearestAlt,
         Math.max(budget, PLANT_STREAM_FLOOR_MS)));
     scatter.floor?.update(scatter, rockField, plantField, _v, nearestAlt);
+    scatter.scrub?.update(scatter, rockField, _v, nearestAlt);
   } else {
     if (scatter.planet) scatter.clear();
     if (farFlora.planet) farFlora.clear();

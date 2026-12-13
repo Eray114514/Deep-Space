@@ -142,6 +142,8 @@ export class RockField {
     this.origin = new THREE.Vector3();
     this.assigned = new THREE.Vector3(Infinity, 0, 0);
     this.close = [];
+    this.groundContacts = [];
+    this.contactRevision = 0;
     this.dirty = false;
     this.token = 0;
     this.count = 0;
@@ -256,6 +258,8 @@ export class RockField {
     this.ready = false;
     this.planet = null;
     this.close = [];
+    this.groundContacts.length = 0;
+    this.contactRevision++;
     this.count = 0;
     this.previousAt = null;
     this.drift.set(0, 0, 0);
@@ -453,6 +457,7 @@ export class RockField {
     }
     for (const mesh of this.meshes) mesh.count = 0;
     this.close.length = 0;
+    let contacts = 0, changed = false;
     let count = 0;
     const lod = this.planet.lod, turn = this.turn = (this.turn + 1) & 7;
     const clear = this.clearing?.planet === this.planet && this.clearing.amount > 0 ? this.clearing : null;
@@ -486,11 +491,21 @@ export class RockField {
           _m.toArray(mesh.instanceMatrix.array, i * 16);
           _colour.copy(this.tint.get(rock.asset)).multiplyScalar(rock.shade).toArray(mesh.instanceColor.array, i * 3);
           mesh.count = i + 1;
+          if (distance < 540 && !rock.asset.flat && rock.footprint * grown > 0.45) {
+            const r = rock.footprint * grown;
+            if (this.groundContacts[contacts] !== rock || Math.abs(rock.contactRadius - r) > 0.1) {
+              changed = true;
+              rock.contactRadius = r;
+            }
+            this.groundContacts[contacts++] = rock;
+          }
           count++;
           if (distance < rock.reach + 40 && !rock.asset.flat && rock.reach > 0.35 && grown > 0.6) this.close.push(rock);
         }
       }
     }
+    if (changed || contacts !== this.groundContacts.length) this.contactRevision++;
+    this.groundContacts.length = contacts;
     this.count = count;
     for (const mesh of this.meshes) {
       publishScanBatch(mesh, 'stone');

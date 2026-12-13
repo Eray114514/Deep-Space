@@ -39,6 +39,7 @@ import { SURFACE_LAYOUT, SURFACE_ATMOSPHERE_WGSL, SURFACE_LIGHTING_WGSL, surface
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { GROUND_COVER_WGSL } from '../ground-cover-wgsl.js';
 import { emptyContact } from '../../../vegetation/woodland-floor.js';
+import { VALLEY_MIST_WGSL } from './valley-mist-wgsl.js';
 import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
 import { SCAR_CAP, scarSpan, vegetationDisturbance } from '../../../vegetation/disturbance.js';
 
@@ -54,6 +55,7 @@ export const TERRAIN_LAYOUT = [
   ['uTerrainViewToLocal', 'mat3x3f'], ['uTerrainDomains', 'array<vec4f, 14>'],
   ['uCoverPhase', 'vec4f'], ['uMeadowTurns', 'f32'], ['uMeadowReach', 'f32'], ['uMeadowWind', 'vec4f'],
   ['uFloorU', 'vec4f'], ['uFloorV', 'vec4f'], ['uFloorCentre', 'vec2f'],
+  ['uScrubU', 'vec4f'], ['uScrubV', 'vec4f'],
   ['uMacroK', 'f32'], ['uSnowK', 'f32'], ['uSnowLine', 'f32'], ['uSnowBand', 'f32'],
   ['uSnowColor', 'vec3f'], ['uSnowCap', 'f32'],
   ['uLandT', 'array<vec4f, 7>'], ['uLandC', 'array<vec3f, 7>'],
@@ -87,6 +89,7 @@ const TEXTURES = [
   ['uAerialColor', 7, 'array'], ['uAerialDetail', 9, 'array'],
   ['air_tOpticalDepth', 15], ['air_tMultipleScattering', 17],
   ['uFloorContact', 20],
+  ['uScrubContact', 22],
 ];
 const MACRO_TERRAIN_BINDING = 19;
 
@@ -98,6 +101,7 @@ const uniformStruct = 'struct TerrainUniforms {\n'
   + `@group(2) @binding(${MACRO_TERRAIN_BINDING}) var uMacroTerrainMap: texture_2d<f32>;\n`;
 
 export const terrainWGSL = THREE_LIGHTING_WGSL + uniformStruct + /* wgsl */`
+${VALLEY_MIST_WGSL}
 // ---- varyings read as globals by the helper functions, and the patch globals
 var<private> gSnowW: f32 = 0.0;
 var<private> gAlpineRelief: f32 = 0.0;
@@ -1408,6 +1412,29 @@ struct VOut {
         * (1.0 - smoothstep(0.49, 0.5, max(tileDist.x, tileDist.y)));
       diffuseColor = vec4f(diffuseColor.rgb * (vec3f(1.0) - vec3f(0.75, 0.72, 0.66) * occlusion), diffuseColor.a);
     }
+    // Let the coarse shelter footprint break up along the local grass and
+    // soil grain. Only the centre gets a deep contact shadow.
+    if (viewDist < 480.0 && dot(U.uScrubU.xyz, U.uScrubU.xyz) > 0.0) {
+      let here = vec4f(terrainDetailPosition(), 1.0);
+      let uv = vec2f(dot(here, U.uScrubU), dot(here, U.uScrubV));
+      let tileDist = abs(uv - 0.5);
+      let shelter = textureSampleLevel(uScrubContact, uScrubContactSampler, uv, 0.0).r
+        * (1.0 - smoothstep(0.44, 0.49, max(tileDist.x, tileDist.y)))
+        * smoothstep(3.0, 10.0, viewDist) * (1.0 - smoothstep(360.0, 480.0, viewDist));
+      let broken = saturate(shelter * (0.45 + patchGrain * 0.8 + fineGrain * 0.4));
+      let shade = vec3f(0.38, 0.23, 0.18) * broken + vec3f(0.32) * broken * broken;
+      diffuseColor = vec4f(diffuseColor.rgb * (1.0 - shade), diffuseColor.a);
+    }
+    // Separate sunny shoulders from the cooler lee slope, retaining the
+    // actual slope magnitude so a flat plain doesn't inherit a fake aspect.
+    if (viewDist > 90.0 && U.uEarthLike > 0.0 && !(U.uHasSea > 0.5 && hgt < U.uT0)) {
+      let sunUp = dot(nd, U.uCanopySun);
+      let aspect = dot(faceN - nd, U.uCanopySun - nd * sunUp);
+      let daylight = smoothstep(-0.02, 0.23, sunUp) * smoothstep(90.0, 350.0, viewDist)
+        * (1.0 - smoothstep(3200.0, 9500.0, viewDist)) * U.uEarthLike;
+      let relief = clamp(aspect * 1.35, -0.24, 0.19) * daylight;
+      diffuseColor = vec4f(diffuseColor.rgb * (1.0 + vec3f(1.0, 0.76, 0.35) * relief), diffuseColor.a);
+    }
     // Open country is not one colour to the horizon: it runs drier and paler
     // over one rise, greener and darker in the next hollow, in swathes from a
     // few hundred metres to a few kilometres across. Up close the scans carry
@@ -1506,10 +1533,8 @@ ${SURFACE_LIGHTING_WGSL}
   // linearToOutputTexel: identity into the linear HDR frame target.
   {
     // valley mist: haze pools in the low country and thickens with distance
-    let mist = U.uMistK
-      * smoothstep(U.uMistH, 0.0, vSurfaceHeight - U.uT0)
-      * (1.0 - exp(-vFogDepth * 3.2e-4));
-    fragColor = vec4f(mix(fragColor.rgb, U.uMistColor, clamp(mist, 0.0, 0.6)), fragColor.a);
+    let mist = valleyMist(vSurfaceHeight, vFogDepth, U.uMistK, U.uMistH, U.uT0);
+    fragColor = vec4f(mix(fragColor.rgb, U.uMistColor, mist), fragColor.a);
   }
   if (U.fog > 0.5) {
     fragColor = vec4f(applyFog(fragColor.rgb, vFogDepth), fragColor.a);
@@ -1533,6 +1558,7 @@ export function portTerrainMaterial(material /* , planet */) {
   const landingRadius = { value: 0 };
   const floorU = new THREE.Vector4(0, 0, 0, 0), floorV = new THREE.Vector4(0, 0, 0, 0);
   const floorCentre = new THREE.Vector2();
+  const scrubU = new THREE.Vector4(0, 0, 0, 0), scrubV = new THREE.Vector4(0, 0, 0, 0);
   const scarPos = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(1e9, 1e9, 1e9, 1));
   const scarData = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4());
   const scarFwd = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(0, 0, -1, 0));
@@ -1540,6 +1566,8 @@ export function portTerrainMaterial(material /* , planet */) {
   const desc = {
     landingPad, landingRadius,
     syncFloor(eye) {
+      if (this.scrub) this.scrub.sync(eye, scrubU, scrubV);
+      else scrubU.set(0, 0, 0, 0);
       if (this.floor) this.floor.sync(eye, floorU, floorV, floorCentre);
       else floorU.set(0, 0, 0, 0);
     },
@@ -1574,7 +1602,7 @@ export function portTerrainMaterial(material /* , planet */) {
     ],
     textures: [
       ...TEXTURES.map(([uniform, binding, kind = '2d']) => ({ binding, uniform, kind,
-        texelData: uniform === 'uFloorContact', sampler: { binding: binding + 1 } })),
+        texelData: uniform === 'uFloorContact' || uniform === 'uScrubContact', sampler: { binding: binding + 1 } })),
       { binding: MACRO_TERRAIN_BINDING, uniform: 'uMacroTerrainMap', kind: '2d' },
     ],
     firstDrawRequired: true,
@@ -1593,6 +1621,9 @@ export function portTerrainMaterial(material /* , planet */) {
       uniforms.uFloorV = { value: floorV };
       uniforms.uFloorCentre = { value: floorCentre };
       uniforms.uFloorContact = { get value() { return desc.floor?.map ?? emptyContact; } };
+      uniforms.uScrubU = { value: scrubU };
+      uniforms.uScrubV = { value: scrubV };
+      uniforms.uScrubContact = { get value() { return desc.scrub?.map ?? emptyContact; } };
       uniforms.uScarCount = { get value() { return scarSpan(scarData); } };
       uniforms.uScarPos = { value: scarPos };
       uniforms.uScarData = { value: scarData };
