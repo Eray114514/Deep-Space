@@ -217,7 +217,7 @@ function makeStubPlanet() {
 
 // 4. WebGPU default lite-cloud shader & 3D detail-noise contracts.
 {
-  const [{ liteCloudDetailNoiseTexture }, wgslSrc, fieldSrc] = await Promise.all([
+  const [{ liteCloudDetailNoiseTexture, liteCloudCellTexture, buildCloudCells }, wgslSrc, fieldSrc] = await Promise.all([
     import('../src/cloud/lite-cloud-noise.js'),
     readFile(new URL('../src/webgpu/post/cloud/lite-cloud-wgsl.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/webgpu/post/cloud/cloud-field-wgsl.js', import.meta.url), 'utf8'),
@@ -228,6 +228,26 @@ function makeStubPlanet() {
   assert.equal(detailTex.image.depth, 64);
   assert.equal(detailTex.image.data.length, 64 * 64 * 64 * 4);
   detailTex.dispose();
+
+  // The nearest and second-nearest sites must wrap together. Crossing
+  // the volume boundary should look like crossing any interior slice.
+  const cells = liteCloudCellTexture();
+  const { data, width: n } = cells.image;
+  assert.deepEqual(data, buildCloudCells(n), 'Cell walls must be reproducible');
+  for (const stride of [1, n, n * n]) {
+    for (const channel of [0, 2]) {
+      let seam = 0, interior = 0;
+      for (let i = 0; i < n ** 3; i++) {
+        const wraps = Math.floor(i / stride) % n === 0;
+        const previous = i + (wraps ? n - 1 : -1) * stride;
+        const delta = Math.abs(data[4 * i + channel] - data[4 * previous + channel]);
+        if (wraps) seam += delta;
+        else interior += delta;
+      }
+      assert.ok(interior > 0 && seam * (n - 1) < 1.4 * interior, 'Visible seam in the cloud cell field');
+    }
+  }
+  cells.dispose();
 
   assert.ok(wgslSrc.includes('uDetailNoise'), 'WebGPU cloud march must bind 3D detail/wisp volume');
   assert.ok(wgslSrc.includes('dt *= stepScale;') && wgslSrc.includes('gStepFilter = dt * 0.55 / stepScale;'),

@@ -16,7 +16,7 @@ try {
     const { Vector3 } = await import('three');
     const { LiteCloudPassWebGPU } = await import('/src/webgpu/post/cloud/lite-cloud-pass.js');
     const { cloudFieldWGSL, frontCoverageWGSL } = await import('/src/webgpu/post/cloud/cloud-field-wgsl.js');
-    const { buildLiteCloudNoise } = await import('/src/cloud/lite-cloud-noise.js');
+    const { buildLiteCloudNoise, buildCloudCells } = await import('/src/cloud/lite-cloud-noise.js');
     const device = await (await navigator.gpu.requestAdapter()).requestDevice();
     const points = [new Vector3(0, 1, 0), new Vector3(0, -1, 0),
       new Vector3(1, 0, 1e-6), new Vector3(1, 0, -1e-6)];
@@ -44,7 +44,7 @@ try {
     const reference = points.map(p => pass.weatherSampleAt(p));
     const c = Math.cos(0.63), s = Math.sin(0.63);
     // Identical directions, noise and potential isolate the climate response.
-    const climates = ['temperate', 'marine', 'polar', 'arid', 'front', 'storm', 'desertStorm'];
+    const climates = ['temperate', 'marine', 'polar', 'arid', 'front', 'storm', 'desertStorm', 'layered'];
     const code = /* wgsl */`
       struct Params {
         uCloudMat: mat3x3f, uSynoptic: f32, uShellBase: f32, uShellDepth: f32,
@@ -60,6 +60,7 @@ try {
       @group(0) @binding(4) var<storage, read_write> data: array<vec4f>;
       @group(0) @binding(5) var uDetailNoise: texture_3d<f32>;
       @group(0) @binding(6) var sDetailNoise: sampler;
+      @group(0) @binding(7) var uCells: texture_3d<f32>;
       ${cloudFieldWGSL}
       ${frontCoverageWGSL}
       @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -67,11 +68,14 @@ try {
         let p = normalize(data[index].xyz);
         if (id.y > 0u) {
           let desert = id.y == 4u || id.y == 7u;
-          U.uClimate = vec3f(vec3<bool>(id.y == 2u, id.y == 3u, desert));
-          let front = id.y >= 5u;
-          let tower = id.y >= 6u;
+          // Compare identical marine columns with and without upper moisture.
+          let layered = id.y == 8u;
+          U.uClimate = vec3f(vec3<bool>(id.y == 2u || layered, id.y == 3u, desert));
+          let front = id.y >= 5u && !layered;
+          let tower = id.y >= 6u && !layered;
           let weather = WeatherSample(0.84, 0.0, select(0.8, 0.05, tower),
-            select(0.10, 0.82, tower), 0.0, 0.4, select(0.04, 0.95, front), select(0.58, 0.86, tower));
+            select(0.10, 0.82, tower), 0.0, select(0.4, 1.0, layered),
+            select(0.04, 0.95, front), select(0.58, 0.86, tower));
           applyCloudWeather(weather);
           var column = vec4f(0.0);
           for (var k = 0; k < 32; k++) {
@@ -80,6 +84,7 @@ try {
             let d = cloudDensity(pos, weather.cov, 2, 1.0, 0.0);
             column.x += d;
             if (h > 0.30) { column.y += d; }
+            if (h > 0.30 && h < 0.47) { column.w += d; }
             if (d > 0.03) { column.z = h; }
           }
           data[index] = column;
@@ -101,6 +106,7 @@ try {
     };
     const weather = texture(atlas, [width, height], '2d');
     const volume = texture(noise, [n, n, n], '3d');
+    const cells = texture(buildCloudCells(64), [64, 64, 64], '3d');
     const sampler = device.createSampler({ minFilter: 'linear', magFilter: 'linear',
       addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
     const size = points.length * 16 * (1 + climates.length);
@@ -113,7 +119,7 @@ try {
     const pipeline = await device.createComputePipelineAsync({ layout: 'auto',
       compute: { module: device.createShaderModule({ code }), entryPoint: 'main' } });
     const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0),
-      entries: [weather, weather, volume, sampler, { buffer }, volume, sampler].map((resource, binding) => ({ binding, resource })) });
+      entries: [weather, weather, volume, sampler, { buffer }, volume, sampler, cells].map((resource, binding) => ({ binding, resource })) });
     const encoder = device.createCommandEncoder();
     const compute = encoder.beginComputePass();
     compute.setPipeline(pipeline);
@@ -130,7 +136,7 @@ try {
     const columns = Object.fromEntries(climates.map((key, j) => {
       const mean = channel => points.reduce((sum, _, i) =>
         sum + data[4 * ((j + 1) * points.length + i) + channel], 0) / points.length;
-      return [key, { density: mean(0), upper: mean(1), height: mean(2) }];
+      return [key, { density: mean(0), upper: mean(1), height: mean(2), gap: mean(3) }];
     }));
     read.unmap();
     device.destroy();
@@ -139,7 +145,10 @@ try {
   });
   const { masks, columns, ...errors } = result;
   console.table(columns);
-  const { temperate, marine, polar, arid, front, storm, desertStorm } = columns;
+  const { temperate, marine, polar, arid, front, storm, desertStorm, layered } = columns;
+  assert.ok(layered.upper > 0.02 && layered.gap < 0.001
+    && Math.abs(layered.density - layered.upper - marine.density) < 0.001,
+    'A detached middle deck should leave a clear interval and preserve the marine layer below');
   assert.ok(marine.density > polar.density * 1.4 && polar.density > 0.1,
     'Marine banks should be denser than cold broken sheets');
   assert.ok(arid.density > 0 && arid.density < temperate.density * 0.4,

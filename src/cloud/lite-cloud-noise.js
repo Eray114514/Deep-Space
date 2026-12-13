@@ -36,16 +36,20 @@ function makeNoiseSamplers(rnd) {
   // Evaluate the periodic Worley field once per octave. A site's influence
   // is zero at one cell, so scatter only its unit sphere into the volume.
   // Distances stay in doubles until the original channel normalisation.
-  const pointField = (f, n) => {
+  const pointField = (f, n, second = null) => {
+    // When baking cell walls we also need the next site beyond the
+    // normal unit support. Include its periodic copies at the corners.
+    const radius = second ? 1.5 : 1;
+    const apron = Math.ceil(radius);
     const points = new Float32Array(f * f * f * 3);
     for (let i = 0; i < points.length; i++) points[i] = rnd();
-    const d = new Float64Array(n * n * n).fill(1);
+    const d = new Float64Array(n * n * n).fill(radius * radius);
     const grid = new Float64Array(n);
     for (let i = 0; i < n; i++) grid[i] = (i + 0.5) / n * f;
-    const start = x => Math.max(0, Math.ceil((x - 1) * n / f - 0.5));
-    const end = x => Math.min(n, Math.floor((x + 1) * n / f - 0.5) + 1);
+    const start = x => Math.max(0, Math.ceil((x - radius) * n / f - 0.5));
+    const end = x => Math.min(n, Math.floor((x + radius) * n / f - 0.5) + 1);
     // Duplicate the outermost layer of sites across each wrap boundary.
-    for (let z = -1; z <= f; z++) for (let y = -1; y <= f; y++) for (let x = -1; x <= f; x++) {
+    for (let z = -apron; z < f + apron; z++) for (let y = -apron; y < f + apron; y++) for (let x = -apron; x < f + apron; x++) {
       const o = (((z + f) % f * f + (y + f) % f) * f + (x + f) % f) * 3;
       const px = x + points[o], py = y + points[o + 1], pz = z + points[o + 2];
       const ix = start(px), iy = start(py), iz = start(pz);
@@ -54,12 +58,17 @@ function makeNoiseSamplers(rnd) {
         const dz = pz - grid[k];
         for (let j = iy; j < ey; j++) {
           const dy = py - grid[j];
-          if (dy * dy + dz * dz >= 1) continue;
+          if (dy * dy + dz * dz >= radius * radius) continue;
           let at = (k * n + j) * n + ix;
           for (let i = ix; i < ex; i++, at++) {
             const dx = px - grid[i];
             const dist = dx * dx + dy * dy + dz * dz;
-            if (dist < d[at]) d[at] = dist;
+            if (dist < d[at]) {
+              if (second) second[at] = d[at];
+              d[at] = dist;
+            } else if (second && dist < second[at]) {
+              second[at] = dist;
+            }
           }
         }
       }
@@ -180,12 +189,26 @@ export function buildLiteCloudDetailNoise(N = LITE_CLOUD_DETAIL_SIZE) {
   return normalizeChannelsToRGBA(channels, n);
 }
 
-let shared = null;
-export function liteCloudNoiseTexture() {
-  if (shared) return shared;
-  const N = LITE_CLOUD_NOISE_SIZE;
-  const texture = new THREE.Data3DTexture(buildLiteCloudNoise(N), N, N, N);
-  texture.name = 'lite-cloud.noise';
+// F2 - F1 vanishes where neighbouring cells meet. Bake two scales of
+// wall distance and core strength so the entire sun march can reuse them.
+export function buildCloudCells(n = LITE_CLOUD_NOISE_SIZE) {
+  const { pointField } = makeNoiseSamplers(makeSeededRng(0x7312acde));
+  const data = new Uint8Array(n ** 3 * 4);
+  for (const [channel, count] of [[0, 5], [2, 9]]) {
+    const second = new Float64Array(n ** 3).fill(Infinity);
+    const cores = pointField(count, n, second);
+    for (let i = 0; i < cores.length; i++) {
+      const wall = Math.sqrt(second[i]) - (1 - cores[i]);
+      data[i * 4 + channel] = Math.round(Math.min(1, wall * 2.5) * 255);
+      data[i * 4 + channel + 1] = Math.round(Math.max(0, cores[i]) * 255);
+    }
+  }
+  return data;
+}
+
+function noiseTexture(name, build, size) {
+  const texture = new THREE.Data3DTexture(build(size), size, size, size);
+  texture.name = name;
   texture.format = THREE.RGBAFormat;
   texture.type = THREE.UnsignedByteType;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
@@ -194,24 +217,19 @@ export function liteCloudNoiseTexture() {
   texture.generateMipmaps = true;
   texture.unpackAlignment = 1;
   texture.needsUpdate = true;
-  shared = texture;
   return texture;
 }
 
-let sharedDetail = null;
+let shared, sharedDetail, sharedCells;
+
+export function liteCloudNoiseTexture() {
+  return shared ??= noiseTexture('lite-cloud.noise', buildLiteCloudNoise, LITE_CLOUD_NOISE_SIZE);
+}
+
 export function liteCloudDetailNoiseTexture() {
-  if (sharedDetail) return sharedDetail;
-  const N = LITE_CLOUD_DETAIL_SIZE;
-  const texture = new THREE.Data3DTexture(buildLiteCloudDetailNoise(N), N, N, N);
-  texture.name = 'lite-cloud.detail-noise';
-  texture.format = THREE.RGBAFormat;
-  texture.type = THREE.UnsignedByteType;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.wrapS = texture.wrapT = texture.wrapR = THREE.RepeatWrapping;
-  texture.generateMipmaps = true;
-  texture.unpackAlignment = 1;
-  texture.needsUpdate = true;
-  sharedDetail = texture;
-  return texture;
+  return sharedDetail ??= noiseTexture('lite-cloud.detail-noise', buildLiteCloudDetailNoise, LITE_CLOUD_DETAIL_SIZE);
+}
+
+export function liteCloudCellTexture() {
+  return sharedCells ??= noiseTexture('lite-cloud.cells', buildCloudCells, LITE_CLOUD_NOISE_SIZE);
 }

@@ -166,7 +166,6 @@ export const cloudMarchUniformLayout = [
   ['uExtinction', 'f32'],
   ['uScatterGain', 'f32'],
   ['uShaftStrength', 'f32'],
-  ['uAltocumulus', 'f32'],
   ['uPixelAngle', 'f32'],
   ['uCloudCast', 'f32'],
   ['uLightOrigin', 'vec4f'],
@@ -188,6 +187,7 @@ export const cloudMarchTextures = {
   12: { uniform: 'uDetailNoise', kind: '3d', sampler: true },
   14: { uniform: 'tOcclusionDepth', kind: '2d' },
   15: { uniform: 'tCloudLight', kind: '2d', sampler: true },
+  17: { uniform: 'uCells', kind: '3d' },
 };
 
 export function makeCloudMarchWGSL({ steps = 96 } = {}) {
@@ -214,6 +214,7 @@ ${wgslStructFromLayout('CloudMarchUniforms', cloudMarchUniformLayout)}
 @group(0) @binding(14) var tOcclusionDepth: texture_2d<f32>;
 @group(0) @binding(15) var tCloudLight: texture_2d<f32>;
 @group(0) @binding(16) var sCloudLight: sampler;
+@group(0) @binding(17) var uCells: texture_3d<f32>;
 
 ${fullscreenVsWGSL}
 ${depthHelpersWGSL}
@@ -445,7 +446,7 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
   let hidden = U.uOcclusionDepth > 0.0 && behindSurface(rayUv, rd, -directionView.z, r0);
   if (hidden) { out.gAux.w = -1.0; }
 
-  // ---- High cirrus & altocumulus (weather-atlas driven, wind-sheared streaks + clean tufts)
+  // ---- High cirrus (weather-atlas driven, wind-sheared streaks + clean tufts)
   gOverhead = smoothstep(20000.0, 110000.0, r0 - U.uShellTop);
   let cirrusRadius = U.uShellTop + U.uShellDepth * 0.41;
   var cirrusT: f32 = -1.0;
@@ -510,21 +511,9 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
       let fibre = sat(0.13 * f0 + 0.47 * f1 + 0.40 * fineIce);
       let cirrusWisps = tuft * smoothstep(0.29, 0.78, fibre) * mix(0.26, 0.04, farVeil);
 
-      // Localized mackerel altocumulus fields (soft pearl wavelets in distinct patches, keeping upper blue sky serene)
-      let cellCluster = smoothstep(0.39, 0.70, textureSampleLevel(uNoise, sNoise, qRot / 56000.0 + 0.19, 0.0).r);
-      let cellRegion = smoothstep(0.36, 0.68, textureSampleLevel(uNoise, sNoise, qRot2 / 145000.0 + 0.47, 0.0).b)
-        * cellCluster * U.uAltocumulus * (1.0 - wHi.strat * 0.5);
-      let cellLod = log2(max(cirrusFootprint * 26.0 / 12000.0, 1.0));
-      let cq = qRot2 / 12000.0 + warpVec * 0.48;
-      let cell = textureSampleLevel(uDetailNoise, sDetailNoise, cq, cellLod).g * 0.68
-        + textureSampleLevel(uNoise, sNoise, cq * 0.65 + 0.31, cellLod + 0.4).r * 0.32;
-      let cellFade = max(smoothstep(65000.0, 190000.0, cirrusT), 1.0 - smoothstep(0.18, 0.42, slant));
-      let puff = smoothstep(0.49, 0.75, cell) * (1.0 - cellFade);
       let horizonFade = smoothstep(0.05, 0.25, slant);
       let breakup = smoothstep(0.33, 0.68, fibre * 0.62 + fineIce * 0.38);
       let streamers = cirrusWisps * (1.0 + iceAir * (2.1 * breakup - 0.32));
-      let pearls = puff * cellRegion * (0.66 - 0.46 * iceAir);
-      let localWisps = max(streamers, pearls);
       // The forecast supplies the ice shield even when individual ice
       // filaments are subpixel. Shear along latitude before rotating, so
       // cloud streaks follow the same flow across the longitude seam.
@@ -542,8 +531,7 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
       let outflow = smoothstep(0.43, 0.79, 0.48 * broad.y + 0.32 * ridge + 0.20 * warpB);
       let shield = mix(haze * mix(strands, 0.54, farVeil),
         min(haze, 0.30) * outflow * mix(strands, 0.68, farVeil * 0.62), gOverhead);
-      let a = max(localWisps * patches, ice * shield) * horizonFade;
-      let cellThick = cellRegion * puff * smoothstep(0.64, 0.92, cell);
+      let a = max(streamers * patches, ice * shield) * horizonFade;
 
       // Ease thin trails to zero before the cheap empty-ray return.
       // A hard opacity cutoff leaves a contour in forward scattering.
@@ -574,7 +562,6 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
       cirrusL = (cirrusSun * U.uScatterGain * 0.86
         + irradiance * vec3f(0.044, 0.064, 0.102) * day
         + moonCirrus) * U.uCloudTint;
-      if (!cirrusFront) { cirrusL *= 1.0 - 0.38 * cellThick * (1.0 - smoothstep(0.7, 0.97, mu)); }
     }
   }
 
@@ -666,9 +653,14 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
       // Grazing rays can span a whole illuminated shoulder in one step.
       // Cover the full interval with a common phase along the ray there,
       // avoiding periodic gaps without clustering neighbouring samples.
-      let samplePhase = fract(rayPhase + interleave * (1.0 - smoothstep(15000.0, 30000.0, t)));
-      let phaseStep = fract(samplePhase + f32(i) * 0.75487766);
-      let jitter = mix(mix(0.5, phaseStep, mix(0.75, 0.48, descending)), samplePhase, grazingMarch);
+      let samplePhase = fract(rayPhase + interleave * (1.0 - smoothstep(26000.0, 56000.0, t)));
+      // Interpolating two wrapped phases biases samples towards the
+      // middle of the interval. Rotate a single uniform phase instead,
+      // so oblique rays keep sampling both edges of a thin distant bank.
+      let phaseOffset = fract(f32(i) * 0.75487766 + 0.5) - 0.5;
+      let phaseStep = fract(samplePhase + phaseOffset * (1.0 - grazingMarch));
+      let fullInterval = smoothstep(110.0, 310.0, dt) * (1.0 - descending);
+      let jitter = mix(0.5, phaseStep, mix(mix(0.75, 0.48, descending), 1.0, max(fullInterval, grazingMarch)));
       // Narrow the random phase where the shorter steps already
       // resolve a wisp. Retain the full distribution on long intervals.
       let centred = localRay * (1.0 - smoothstep(52.0, 155.0, dt));
@@ -718,6 +710,7 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
       let interior = 1.0 - smoothstep(600.0, 3400.0, ts);
       d *= smoothstep(0.0, 90.0, ts) * mix(0.26, 1.0, smoothstep(30.0, 820.0, ts));
       let crown = gCrown;
+      let deckBase = gDeckBase;
       let hollow = gHollow;
       let turret = gTurret;
       if (d > 0.002) {
@@ -773,7 +766,8 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
 
         let ecl = select(1.0, eclipseVisibility(p, sunDirection), eclipsing);
         let sunTrans = sunAt(p, sunDirection);
-        let relH = sat(h / max(crown, 0.22));
+        // Measure the underside relative to the bank we actually hit.
+        let relH = sat((h - deckBase) / max(crown - deckBase, select(0.22, 0.01, deckBase > 0.0)));
         let grazing = grazingLight(rp, sunMuP);
         let highSunlit = smoothstep(0.015, 0.29, h) * smoothstep(0.10, 0.73, relH);
         let silver = highSunlit * mix(attenuation.y, attenuation.z, 0.36) * (1.0 - 0.34 * hollow);
@@ -890,6 +884,11 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
         let lee = turret * (0.22 + 0.78 * hollow) * smoothstep(0.04, 0.74, tau + d);
         sun *= (1.0 - 0.68 * foldShade) * (1.0 - 0.56 * lee);
         ambient *= (1.0 - 0.34 * foldShade) * (1.0 - 0.27 * lee);
+        if (deckBase > 0.0) {
+          let diffuseFace = smoothstep(0.12, 0.90, relH) * attenuation.y;
+          sun *= 0.45 + 0.83 * diffuseFace;
+          ambient *= vec3f(0.53, 0.60, 0.70) + 0.43 * diffuseFace;
+        }
         ambient *= 1.0 - 0.74 * tuft;
         sun *= 1.0 - 1.10 * tuft;
 
