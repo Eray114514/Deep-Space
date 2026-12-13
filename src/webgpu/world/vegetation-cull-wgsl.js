@@ -4,6 +4,7 @@ import { placementBindings, generatePlant, plantTransform } from './vegetation-p
 import { TREE_LOD } from '../../vegetation/tree-lod.js';
 import { GRASS_LOD } from '../../vegetation/grass-lod.js';
 import { GROUND_COVER_WGSL } from './ground-cover-wgsl.js';
+import { GUST_WGSL } from './grass-wind.js';
 
 export function buildVegetationCull(placed) { return /* wgsl */`
 struct View {
@@ -18,7 +19,17 @@ struct View {
   stage: vec4f,
   ${placed ? 'coverPhase: vec4f, scars: array<vec4f, 3>,' : ''}
 }
-${placed ? GROUND_COVER_WGSL : ''}
+${placed ? GROUND_COVER_WGSL + GUST_WGSL + `
+// Grass reuses the twelve tree scar words for two phases, times and
+// flutter offsets. The last two stage lanes carry the gust amplitudes.
+fn withGust(m: mat4x4f, phase: vec4f, time: f32, flutter: f32, gust: f32) -> mat4x4f {
+  let ip = m[3].xyz;
+  let wind = gustAt(ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47, time, phase, flutter, gust);
+  var result = m;
+  result[2].w = wind.x;
+  result[3].w = wind.y;
+  return result;
+}` : ''}
 @group(0) @binding(0) var<uniform> u: View;
 ${placed ? placementBindings : /* wgsl */`@group(0) @binding(1) var<storage, read> source: array<mat4x4f>;
 @group(0) @binding(2) var<storage, read> aux: array<f32>;
@@ -139,16 +150,23 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       // Only the added floor details vary. No grass lane is dropped.
       placedMatrix[1].w=clamp(groundWear(root,u.coverPhase)+(randomLane(seed,12u)-0.5)*0.34,0.0,1.0);
     }
-    placedMatrix[2].w=1.0-presence;
+    placedMatrix=withGust(placedMatrix,u.scars[0],u.scars[2].x,u.scars[2].y,u.stage.z);
   }` : ''}
   visible[slot] = placedMatrix;
   if (u.config.z != 0u) {
     var old = placedMatrix;
     old[3] = vec4f(root + u.previousOriginDelta.xyz,1);
+    ${placed ? `if (u.config.y==0u) {
+      old=withGust(old,u.scars[1],u.scars[2].z,u.scars[2].w,u.stage.w);
+    }` : ''}
     prior[slot] = old;
   }
   ${placed ? '' : 'if (tree) { attributes[slot] = variation; born[slot] = birth; }'}
-  if (!tree) { for (var j=0u;j<3u;j++) { attributes[slot*3u+j] = attr[j]; } }
+  ${placed ? 'if (u.config.y==0u) { attributes[slot*4u+3u] = 1.0-presence; }' : ''}
+  if (!tree) {
+    let stride = ${placed ? 'select(3u,4u,u.config.y==0u)' : '3u'};
+    for (var j=0u;j<3u;j++) { attributes[slot*stride+j] = attr[j]; }
+  }
 }
 `; }
 

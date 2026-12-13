@@ -46,20 +46,45 @@ try {
     const soil=new Float32Array(1+Math.max(lanes,49)).fill(0.375); soil[0]=1;
     field.contact=soil; field.cells[0].contact=soil.subarray(1); field.camera=field.origin.clone();
     const buffers=[params,make(field.data,storage),make(field.boxData,storage),make(soil,storage),out,
-      make(new Float32Array(192),storage),null,args,make(new Float32Array(1024),storage)];
+      make(new Float32Array(256),storage|GPUBufferUsage.COPY_SRC),null,args,make(new Float32Array(1024),storage|GPUBufferUsage.COPY_SRC)];
     const entries=buffers.flatMap((buffer,binding)=>buffer ? [{binding,resource:{buffer}}] : []);
     const depth=device.createTexture({size:[1,1],format:'r32float',usage:GPUTextureUsage.TEXTURE_BINDING});
     entries.push({binding:9,resource:depth.createView()});
     const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries});
+    let partial = 0;
     async function readMatrices() {
       device.queue.writeBuffer(params,0,p); device.queue.writeBuffer(args,0,new Uint32Array(5));
       const encoder=device.createCommandEncoder(), pass=encoder.beginComputePass();
       pass.setPipeline(pipeline); pass.setBindGroup(0,group); pass.dispatchWorkgroups(1); pass.end();
-      const read=device.createBuffer({size:out.size+4,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+      const read=device.createBuffer({size:out.size*2+buffers[5].size+4,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
       encoder.copyBufferToBuffer(out,0,read,0,out.size); encoder.copyBufferToBuffer(args,4,read,out.size,4);
+      encoder.copyBufferToBuffer(buffers[8],0,read,out.size+4,out.size);
+      encoder.copyBufferToBuffer(buffers[5],0,read,2*out.size+4,buffers[5].size);
       device.queue.submit([encoder.finish()]); await read.mapAsync(GPUMapMode.READ);
       const raw=read.getMappedRange(), drawn=new Uint32Array(raw,out.size)[0];
       const matrix=new Float32Array(raw,0,drawn*16).slice();
+      if (new Uint32Array(p.buffer)[37]===0) {
+        const prior=new Float32Array(raw,out.size+4,drawn*16);
+        const colors=new Float32Array(raw,2*out.size+4,drawn*4);
+        for (let i=0;i<drawn;i++) {
+          const fade=colors[i*4+3];
+          if (!(fade>=0 && fade<1)) throw Error('Invalid grass fade');
+          if (fade>0) partial++;
+          for (let axis=0;axis<3;axis++) {
+            const j=i*16+12+axis;
+            if (!(Math.abs(prior[j]-matrix[j]-p[32+axis])<1e-5)) throw Error('Previous grass root missed origin shift');
+          }
+          for (const [m,k] of [[matrix,0],[prior,1]]) {
+            const b=i*16, j=52+4*k, time=p[60+2*k];
+            const ph=m[b+12]*0.61+m[b+13]*0.53+m[b+14]*0.47;
+            const gust=1+p[46+k]*(0.52+0.48*Math.sin(time*0.23+ph*0.11+p[j+3]));
+            const along=(0.56*Math.sin(time*0.82+ph+p[j])+0.29*Math.sin(time*1.9+ph*1.67+p[j+1])
+              +0.08*Math.sin(time*7.6+ph*2.31+p[61+2*k]))*gust;
+            const across=0.13*Math.sin(time*3.4+ph*0.73+p[j+2])*gust;
+            if (!(Math.abs(m[b+11]-along)<1e-4 && Math.abs(m[b+15]-across)<1e-4)) throw Error('Grass gust mismatch');
+          }
+        }
+      }
       read.destroy();
       return matrix;
     }
@@ -161,11 +186,13 @@ try {
     field.wood=false; field.boxCount=0; p[31]=0;
     new Uint32Array(p.buffer,144,4).set([lanes,0,1,0]);
     const grass=field.nearby(field.origin,20,0,1);
+    p[32]=3;
+    p.set([1,2,3,4, 2,3,4,5, 6,1,5,2],52);
     const wear=new Map();
     const transitions=[0,0];
     for (const [eye,scale,budget] of [[1.7,0.3,0.52],[7,0.3,1],[10,1,1],[21,1,1],[32,1.8,1],[48,1.8,1]]) {
       p[21]=eye;
-      p.set([1,scale,1000,0,budget,0,0,0],40);
+      p.set([1,scale,1000,0,budget,0,0.6,0.4],40);
       const expected=grass.slice();
       const limits=[0,lod.near,lod.mid,1e15];
       for (let level=0;level<3;level++) {
@@ -186,12 +213,21 @@ try {
             *(1+(plant.variation-0.5)*2*lod.jitter));
           if (relative<limits[level] || relative>=limits[level+1]) throw Error('Wrong grass LOD');
           const morph=T.MathUtils.smoothstep(relative/limits[level+1],lod.band,1);
-          if (Math.abs(matrices[i+3]-morph)>1e-4 || matrices[i+11]>1e-4) throw Error('Wrong grass morph or thinning');
+          if (Math.abs(matrices[i+3]-morph)>1e-4) throw Error('Wrong grass morph');
           if (morph>0 && morph<1) transitions[level]++;
         }
       }
       if (expected.length) throw Error('Grass disappeared inside the protected field');
     }
+    if (partial) throw Error('Thinning inside protected grass');
+    // Sweep the outer edge across the same grass. Verify fade survives
+    // packing gusts in the two remaining matrix lanes.
+    p[24]=0; p[25]=1e15;
+    for (let radius=50;radius<80;radius+=2) {
+      p[42]=radius;
+      await readMatrices();
+    }
+    if (!partial) throw Error('Missing partial grass coverage at field edge');
     if (new Set(wear.values()).size<3) throw Error('Uniform ground cover');
     const error=await device.popErrorScope(); device.destroy();
     return {counts,maxError,transitions,error:error?.message};
