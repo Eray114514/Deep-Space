@@ -26,6 +26,28 @@ import {
   cloudListenerTextures,
 } from './lite-cloud-wgsl.js';
 
+// Reject the entire rain march in dry regions. Bound the 34 km ray
+// segment on the forecast sphere, including bilinear taps and pole wraps.
+export function rainInRange(atlas, eye, spin) {
+  const { width, height, data } = atlas;
+  const radius = eye.length();
+  const arc = radius > 34000 ? Math.asin(34000 / radius) : Math.PI;
+  const lat = Math.atan2(eye.y, Math.hypot(eye.x, eye.z));
+  const lon = Math.atan2(eye.z, eye.x) + spin;
+  const half = Math.abs(lat) + arc >= Math.PI / 2 ? Math.PI : Math.asin(Math.sin(arc) / Math.cos(lat));
+  const left = Math.floor((lon - half) * width / (2 * Math.PI) - 0.5);
+  const right = Math.ceil((lon + half) * width / (2 * Math.PI) - 0.5);
+  const bottom = Math.max(0, Math.floor(((lat - arc) / Math.PI + 0.5) * height - 0.5));
+  const top = Math.min(height - 1, Math.ceil(((lat + arc) / Math.PI + 0.5) * height - 0.5));
+  for (let y = bottom; y <= top; y++) {
+    for (let x = left; x <= right; x++) {
+      const col = ((x % width) + width) % width;
+      if (data[(y * width + col) * 4 + 3] > 0.018) return true;
+    }
+  }
+  return false;
+}
+
 function fract(value) { return value - Math.floor(value); }
 function smoothstep(a, b, x) {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -57,6 +79,7 @@ const EVOLVE_HOURS = 14;
 const _matrix = new THREE.Matrix4();
 const _quaternion = new THREE.Quaternion();
 const _sun = new THREE.Vector3();
+const _stormUp = new THREE.Vector3();
 const _rotation = new THREE.Matrix3();
 const _ground = new THREE.Vector3();
 const _shadowView = new THREE.Matrix4();
@@ -263,6 +286,9 @@ export class LiteCloudPassWebGPU {
       uLightOrigin: { value: new THREE.Vector4(0, 0, 0, 0) },
       tCloudLight: { value: null },
       uShaftStrength: { value: 0.9 },
+      uPrecipitation: { value: null },
+      uRainClimate: { value: new THREE.Vector3() },
+      uFlash: { value: new THREE.Vector4(0, 0, 0, 0) },
       uCloudTint: { value: new THREE.Color(1, 1, 1) },
       uSubpixel: subpixel,
       uMarchTexel: marchTexel,
@@ -446,6 +472,9 @@ export class LiteCloudPassWebGPU {
     if (next !== this.activePlanet) {
       if (this.activePlanet) this.activePlanet.liteCloudActive = false;
       this.activePlanet = next;
+      this.rainTexture?.dispose();
+      this.rainTexture = null;
+      this.marchUniforms.uPrecipitation.value = null;
       if (next) {
         const u = this.marchUniforms;
         u.uNoise.value = liteCloudNoiseTexture();
@@ -499,6 +528,36 @@ export class LiteCloudPassWebGPU {
     if (enabled && !this.enabled) this.historyValid = false;
     this.enabled = enabled;
     if (planet) planet.liteCloudActive = this.enabled;
+  }
+
+  // The forecast already interpolated wind and precipitation for gameplay.
+  // Share its float array and account for south-first rows in the shader.
+  #updatePrecipitation(planet, u) {
+    const field = planet.weatherField;
+    const atlas = field?.precipitationAtlas;
+    u.uPrecipitation.value = planet.cloudShadowTex;
+    u.uRainClimate.value.set(0, 0, 0);
+    u.uFlash.value.set(0, 0, 0, 0);
+    if (!atlas || Math.abs(atlas.hours - planet.weatherHours) > 1 / 300 + 1e-9) return;
+    const eye = u.uCameraLocal.value;
+    const flash = field.stormLightAt(_stormUp.copy(eye).normalize(), planet.weatherHours);
+    if (flash) {
+      const r = u.uShellBase.value + 0.19 * u.uShellDepth.value;
+      u.uFlash.value.set(flash.x * r, flash.y * r, flash.z * r, flash.power);
+    }
+    if (eye.length() > u.uShellTop.value || !rainInRange(atlas, eye, planet.weatherHours * field.windRadiansPerHour)) return;
+    if (this.rainTexture?.image.data !== atlas.data) {
+      this.rainTexture?.dispose();
+      const tex = new THREE.DataTexture(atlas.data, atlas.width, atlas.height, THREE.RGBAFormat, THREE.FloatType);
+      tex.name = 'cloud.wind-precipitation';
+      this.rainTexture = tex;
+    }
+    if (this.rainTexture.userData.atlas !== atlas) {
+      this.rainTexture.userData.atlas = atlas;
+      this.rainTexture.needsUpdate = true;
+    }
+    u.uPrecipitation.value = this.rainTexture;
+    u.uRainClimate.value.set(field.profile.temperatureK, field.profile.polarCoolingK, 1);
   }
 
   weatherSampleAt(localPos) {
@@ -689,6 +748,7 @@ export class LiteCloudPassWebGPU {
     );
     const isSynoptic = Boolean(planet.weatherField?.synoptic);
     u.uCloudTex.value = planet.cloudShadowTex;
+    this.#updatePrecipitation(planet, u);
     u.uSurfaceTex.value = planet.cloudWeatherHiTex || planet.cloudShadowTex;
     u.uSynoptic.value = isSynoptic ? 1 : 0;
     u.uHasHiAtlas.value = planet.cloudWeatherHiTex ? 1 : 0;
@@ -856,6 +916,7 @@ export class LiteCloudPassWebGPU {
     if (this.activePlanet) this.activePlanet.liteCloudActive = false;
     this.activePlanet = null;
     this.releaseTargets();
+    this.rainTexture?.dispose();
     this.shadowPass.dispose();
     this.lightVolume.dispose();
     this.marchPass.dispose();

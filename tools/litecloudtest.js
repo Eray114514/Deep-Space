@@ -10,7 +10,43 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import * as THREE from 'three';
 import { LiteCloudPass } from '../src/cloud/lite-cloud-pass.js';
+import { rainInRange } from '../src/webgpu/post/cloud/lite-cloud-pass.js';
+import { stormCells, stormLight } from '../src/cloud/planet-weather.js';
+import { TIME_SCALE } from '../src/astronomy.js';
 import { QUALITY_PROFILES } from '../src/graphics-settings.js';
+
+// The forecast uses south-first rows. Test the wrapped longitude,
+// pole footprint and the same cloud pulse from flight and ground.
+{
+  const width = 256, height = 128;
+  const makeAtlas = () => ({ width, height, hours: 2, scale: 1, data: new Float32Array(width * height * 4) });
+  const wind = makeAtlas(), low = makeAtlas();
+  const eye = new THREE.Vector3(1200000, 0, 0);
+  const k = (width * (height / 2) - 1) * 4;
+  low.data[k + 1] = 0.9;
+  assert.equal(stormCells(low, wind).length, 0, 'Dry convection should not flash');
+  assert.equal(rainInRange(wind, eye, 0), false);
+  wind.data[k + 3] = 0.85;
+  assert.equal(rainInRange(wind, eye, 0), true);
+  assert.equal(rainInRange(wind, eye, Math.PI), false);
+  assert.equal(rainInRange(wind, eye, 8 * Math.PI), true);
+  const cells = stormCells(low, wind);
+  assert.equal(cells.length, 1);
+  const cell = cells[0];
+  const hours = ((4 - cell.phase) * cell.period + 0.075) * TIME_SCALE / 3600;
+  const spin = 0.93;
+  const dir = new THREE.Vector3(Math.cos(cell.lon - spin) * cell.r, cell.y, Math.sin(cell.lon - spin) * cell.r);
+  const peak = stormLight(cells, dir, eye.length(), spin, hours);
+  assert.ok(peak.power > 0.99 && peak.distance < 1e-6);
+  assert.equal(stormLight(cells, dir, eye.length(), spin, hours + TIME_SCALE / 3600), null);
+  assert.equal(stormLight(cells, dir.clone().negate(), eye.length(), spin, hours), null);
+  low.data[k + 1] = 0.1;
+  assert.equal(stormCells(low, wind).length, 0, 'Stratiform rain should not flash');
+  wind.data[3] = 0.75;
+  eye.set(0, -1200000, 0);
+  assert.equal(rainInRange(wind, eye, 3.1), true);
+  assert.equal(rainInRange(wind, eye.negate(), 3.1), false);
+}
 
 function makeStubAtmosphere() {
   return {

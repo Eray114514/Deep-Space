@@ -11,6 +11,45 @@ const CLOUD_DRIFT_GAIN = 2.5;
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 
+// One clock for the cloud, surface light and thunder. Use the same
+// advected texel for the whole pulse, even across a forecast update.
+export function stormCells(low, wind) {
+  const cells = [];
+  if (!wind || low.hours !== wind.hours || low.data.length !== wind.data.length) return cells;
+  for (let k = 0; k < wind.data.length; k += 4) {
+    if (wind.data[k + 3] <= 0.12) continue;
+    const convection = low.data[k + 1] / low.scale;
+    if (convection <= 0.58) continue;
+    const i = k / 4;
+    const lon = ((i % low.width) + 0.5) * 2 * Math.PI / low.width;
+    const lat = ((Math.floor(i / low.width) + 0.5) / low.height - 0.5) * Math.PI;
+    const power = smooth(0.58, 0.83, convection) * smooth(0.12, 0.48, wind.data[k + 3]);
+    const seed = Math.imul(i + 1, 0x9e3779b1) >>> 0;
+    cells.push({ lon, y: Math.sin(lat), r: Math.cos(lat), power,
+      period: 9 + (seed & 255) / 32, phase: (seed >>> 8) / 16777216 });
+  }
+  return cells;
+}
+
+export function stormLight(cells, direction, radius, spin, hours) {
+  const seconds = hours * 3600 / TIME_SCALE;
+  let best = null;
+  for (const cell of cells) {
+    const cycle = seconds / cell.period + cell.phase;
+    const t = (cycle - Math.floor(cycle)) * cell.period;
+    if (t >= 0.62) continue;
+    const angle = cell.lon - spin;
+    const x = Math.cos(angle) * cell.r, z = Math.sin(angle) * cell.r;
+    const distance = radius * Math.hypot(direction.x - x, direction.y - cell.y, direction.z - z);
+    if (distance >= 90000) continue;
+    const pulse = smooth(0, 0.075, t) * (1 - smooth(0.075, 0.32, t))
+      + 0.38 * smooth(0.24, 0.31, t) * (1 - smooth(0.31, 0.62, t));
+    const power = cell.power * pulse * (1 - smooth(42000, 90000, distance));
+    if (power > (best?.power ?? 0)) best = { x, y: cell.y, z, power, distance };
+  }
+  return best;
+}
+
 // A compact regional terrain source. Weather gradients use this fixed content
 // resolution, never a camera LOD or the synthetic weather-test continents.
 function terrainSource(body) {
@@ -54,7 +93,7 @@ export function createPlanetWeatherField(body, options = {}) {
     windSpeed: profile.windSpeed, weatherSpeed: profile.weatherSpeed,
     diurnalRangeK: 0, calibrationSamples: 1024,
   });
-  let lowAtlas = null, highAtlas = null,windAtlas=null;
+  let lowAtlas = null, highAtlas = null, windAtlas = null, cells = [];
   // Keep bulk advection in physical units; small planets do not inherit a
   // 6,000 km planet's linear cloud speed. weatherSpeed is an explicit time gain.
   // The celestial clock runs TIME_SCALE times real time. Wind carried at
@@ -96,8 +135,17 @@ export function createPlanetWeatherField(body, options = {}) {
       // regional source, including narrow peaks and coastal minima.
       return terrain.sample(direction).elevationMeters;
     },
-    bindAtlases(low, high) { lowAtlas = low; highAtlas = high; },
-    bindWind(atlas) {windAtlas=atlas;},
+    bindAtlases(low, high) {
+      lowAtlas = low;
+      highAtlas = high;
+      cells = stormCells(low, windAtlas);
+    },
+    bindWind(atlas) { windAtlas = atlas; },
+    get precipitationAtlas() { return windAtlas; },
+    stormLightAt(direction, hours) {
+      return cells.length && Math.abs(windAtlas.hours - hours) <= 1 / 300 + 1e-9
+        ? stormLight(cells, direction, body.R, angularSpeed * hours, hours) : null;
+    },
     sample(direction, hours) {
       const length = Math.hypot(direction.x, direction.y, direction.z);
       if (!(length > 0) || !Number.isFinite(length) || !Number.isFinite(hours)) {
@@ -150,7 +198,9 @@ export function createPlanetWeatherField(body, options = {}) {
       const kind = precipitation > 0.6 && convective > 0.5 ? 'storm'
         : precipitationKind === 'snow' ? 'snow' : precipitation > 0.1 ? 'rain'
           : coverage < 0.08 ? 'clear' : stratusMask > 0.5 ? 'stratus' : 'cumulus';
-      return { hours, direction: d, coverage, cloudType, stratusMask, humidity,
+      const flash = field.stormLightAt(d, hours);
+      const lightning = flash ? flash.power * (1 - smooth(4000, 22000, flash.distance)) : 0;
+      return { hours, direction: d, coverage, cloudType, stratusMask, humidity, lightning,
         highMask, highType: 0.7, multipleScatter: 0, convective, cloudBaseMeters,
         temperatureK, precipitation, precipitationKind, gust, fog, visibility, wind, kind,
         fixture: null, lo: [coverage, cloudType, stratusMask, 0], hi: [highMask, 0.7, 0, 0],
