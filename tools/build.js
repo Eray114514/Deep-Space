@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseJs } from 'acorn';
+import { simple as walk } from 'acorn-walk';
 
 const ROOT = dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
 const OUT = resolve(ROOT, 'dist');
@@ -68,6 +69,7 @@ const BUILD_VERSION = `${pkg.version}-${commitKey()}`;
 // transitive relative imports. A prefix mapping cannot safely carry a query
 // string because import-map prefix substitution must keep the trailing slash.
 const ADDON_ENTRIES = [
+  'utils/BufferGeometryUtils.js',
   'postprocessing/SMAAPass.js',
   'controls/OrbitControls.js',
   'geometries/RoundedBoxGeometry.js',
@@ -117,17 +119,29 @@ await writeFile(indexHtmlPath, indexHtml, 'utf8');
 // such as sysview.js, unchanged parent importers keep serving the cached
 // module unless the request URL changes. Append the release version to every
 // relative ES module import so each deployment invalidates the module graph.
-const staticImportRe = /((?:import|export)(?:\s+[^'"]+?from\s+)?)['"](\.{1,2}\/[^'"]+?)['"]/g;
-const dynamicImportRe = /(import\s*\(\s*)['"](\.{1,2}\/[^'"]+?)['"](\s*[,)])/g;
-
 function rewriteRelativeImports(text) {
-  const appendVersion = (match, prefix, path, suffix = '') => {
-    if (path.includes('?')) return match;
-    return `${prefix}'${path}?v=${BUILD_VERSION}'${suffix}`;
+  // Side-effect imports install material ports into the current registry.
+  // A stale installer would silently populate a different module instance.
+  const tree = parseJs(text, { ecmaVersion: 'latest', sourceType: 'module' });
+  const edits = [];
+  const collect = ({ source }) => {
+    if (source?.type !== 'Literal' || typeof source.value !== 'string') return;
+    const path = source.value;
+    if (!path.startsWith('./') && !path.startsWith('../')) return;
+    const url = new URL(path, 'https://build.invalid/');
+    url.searchParams.set('v', BUILD_VERSION);
+    edits.push({ ...source, replacement: JSON.stringify(path.split(/[?#]/)[0] + url.search + url.hash) });
   };
-  return text
-    .replace(staticImportRe, (match, prefix, path) => appendVersion(match, prefix, path))
-    .replace(dynamicImportRe, (match, prefix, path, suffix) => appendVersion(match, prefix, path, suffix));
+  walk(tree, {
+    ImportDeclaration: collect,
+    ExportNamedDeclaration: collect,
+    ExportAllDeclaration: collect,
+    ImportExpression: collect,
+  });
+  for (const { start, end, replacement } of edits.sort((a, b) => b.start - a.start)) {
+    text = text.slice(0, start) + replacement + text.slice(end);
+  }
+  return text;
 }
 
 async function versionModuleImports(dir) {
@@ -192,6 +206,19 @@ for (const rel of addonsNeeded) {
 // and browsers cache modules by URL, not by content hash).
 await versionModuleImports(join(OUT, 'src'));
 await versionModuleImports(join(OUT, 'vendor'));
+
+// Keep the side-effect installer and both registry imports on one release.
+for (const [file, dependency] of [
+  ['index.js', './materials/index.js'],
+  ['index.js', '../registry.js'],
+  ['materials/index.js', '../../registry.js'],
+]) {
+  const source = await readFile(join(OUT, 'src/webgpu/world', file), 'utf8');
+  const { body } = parseJs(source, { ecmaVersion: 'latest', sourceType: 'module' });
+  if (!body.some(node => node.type === 'ImportDeclaration' && node.source.value === `${dependency}?v=${BUILD_VERSION}`)) {
+    throw new Error(`Build failed: WebGPU world/${file} must import ${dependency} at ${BUILD_VERSION}`);
+  }
+}
 
 // Fail the deployment build if a runtime addon entry can still pull an
 // unversioned Three graph. This is intentionally checked in the build
