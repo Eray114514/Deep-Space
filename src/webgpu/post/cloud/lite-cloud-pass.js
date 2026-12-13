@@ -6,7 +6,7 @@ import { ringShadowUniforms, bindRingShadow } from '../../../rings.js';
 import { sampleWeatherAtlas } from '../../../cloud/weather-atlas.js';
 import { liteCloudNoiseTexture, liteCloudDetailNoiseTexture, liteCloudCellTexture } from '../../../cloud/lite-cloud-noise.js';
 import { WgslPass } from '../wgsl-pass.js';
-import { CloudLightVolume } from './cloud-light-volume.js';
+import { CloudLightVolume, gridSize } from './cloud-light-volume.js';
 import { OcclusionDepth } from '../../world/occlusion-depth.js';
 import {
   cloudShadowWGSL,
@@ -205,6 +205,10 @@ export class LiteCloudPassWebGPU {
     });
     this.shadowTarget.texture.name = 'lite-cloud.shadow';
     this.shadowAnchor = new THREE.Vector3();
+    this.shadowCache = {
+      age: Infinity, eye: new THREE.Vector3(), sun: new THREE.Vector3(),
+      deck: new THREE.Vector3(), sample: new THREE.Vector3(),
+    };
     this.shadowRight = new THREE.Vector3(1, 0, 0);
     this.previousShadowPlanet = null;
     this.previousShadowExtent = 0;
@@ -268,7 +272,9 @@ export class LiteCloudPassWebGPU {
     this.subpixelIndex = 0;
     this.historyRatio = 1;
 
+    const flightGrid = { value: 0 };
     this.marchUniforms = {
+      uFlightGrid: flightGrid,
       ...air,
       ...field,
       ...shadow,
@@ -285,6 +291,7 @@ export class LiteCloudPassWebGPU {
       uCloudCast: { value: 1 },
       uLightOrigin: { value: new THREE.Vector4(0, 0, 0, 0) },
       tCloudLight: { value: null },
+      tCloudField: { value: null },
       uShaftStrength: { value: 0.9 },
       uPrecipitation: { value: null },
       uRainClimate: { value: new THREE.Vector3() },
@@ -306,6 +313,7 @@ export class LiteCloudPassWebGPU {
       uExtinction: extinction,
     };
     this.resolveUniforms = {
+      uFlightGrid: flightGrid,
       tCurrent: { value: this.target.textures[0] },
       tCurrentAux: { value: this.target.textures[1] },
       tHistory: { value: null },
@@ -333,6 +341,7 @@ export class LiteCloudPassWebGPU {
       uCurrentWeight: { value: 0.18 },
     };
     this.compositeUniforms = {
+      uFlightGrid: flightGrid,
       ...field,
       ...shadow,
       tBase: { value: null },
@@ -368,7 +377,7 @@ export class LiteCloudPassWebGPU {
       layout: cloudShadowUniformLayout,
       textures: cloudShadowTextures,
     });
-    this.lightVolume = new CloudLightVolume(renderer, this.marchUniforms);
+    this.lightVolume = new CloudLightVolume(renderer, this.marchUniforms, steps);
     this.marchPass = this._createMarchPass(steps);
     this.resolvePass = new WgslPass(renderer, {
       label: 'LiteCloudResolveWebGPU',
@@ -429,6 +438,12 @@ export class LiteCloudPassWebGPU {
     }
     if (Number.isFinite(baseScale)) this.baseScale = THREE.MathUtils.clamp(baseScale, 0.2, 1);
     if (Number.isInteger(steps) && steps !== this.steps) {
+      if (gridSize(steps) !== this.lightVolume.size) {
+        this.historyValid = false;
+        this.lightVolume.releaseTargets();
+        this.lightVolume.dispose();
+        this.lightVolume = new CloudLightVolume(this.renderer, this.marchUniforms, steps);
+      }
       this.steps = steps;
       this.marchMaterial.defines.MARCH_STEPS = steps;
       this.marchPass.dispose();
@@ -632,7 +647,8 @@ export class LiteCloudPassWebGPU {
     const u = this.marchUniforms;
     _sun.copy(u.uSunDirection0.value).normalize();
     const camera = u.uCameraLocal.value;
-    const altitude = Math.max(0, camera.length() - planet.R);
+    const radius = camera.length();
+    const altitude = Math.max(0, radius - planet.R);
     const wanted = Math.max(25000, altitude * 3 + 25000);
     let extent = Math.min(planet.R * 1.15, 25000 * 2 ** (Math.ceil(Math.log2(wanted / 25000) * 2) / 2));
     if (planet === this.previousShadowPlanet && this.previousShadowExtent > extent
@@ -647,6 +663,26 @@ export class LiteCloudPassWebGPU {
       this.previousShadowPlanet = planet;
       this.previousShadowExtent = extent;
     }
+    // During cruise the deck moves a fraction of a shadow texel in
+    // several frames. Keep the entire sun projection with the map so
+    // neither camera rotation nor texel snapping can slide its shadows.
+    const cache = this.shadowCache;
+    const cruise = this.lightVolume.size > 48 && radius > u.uShellBase.value && radius < u.uShellTop.value;
+    const weather = u.uCloudTex.value;
+    const surface = u.uSurfaceTex.value;
+    if (cruise && this.historyValid && cache.age < 3
+      && cache.planet === planet && extent === u.uShadowExtent.value
+      && weather === cache.weather && weather.version === cache.version
+      && surface === cache.surface && surface.version === cache.surfaceVersion
+      && camera.distanceToSquared(cache.eye) < (3 * texel) ** 2
+      && _sun.distanceToSquared(cache.sun) < 1e-7
+      && Math.abs(u.uEvolve.value - cache.evolve) < 0.0005
+      && cache.sample.copy(cache.eye).applyMatrix3(u.uCloudMat.value)
+        .distanceToSquared(cache.deck) < (0.25 * texel) ** 2) {
+      cache.age++;
+      return;
+    }
+    cache.age = Infinity;
     const x = u.uShadowX.value;
     const y = u.uShadowY.value;
     x.copy(this.shadowRight).addScaledVector(_sun, -this.shadowRight.dot(_sun));
@@ -669,7 +705,21 @@ export class LiteCloudPassWebGPU {
     // the frame. Temporal cloud resolve still runs over its previous history.
     if (!cloudShadowInView(u, this.camera)) return;
     const { uClipLeft, uClipRight } = this.shadowUniforms;
-    if (this.camera?.isPerspectiveCamera) {
+    if (cruise) {
+      // A clipped wedge could reveal an unrendered region on a turn.
+      cache.planet = planet;
+      cache.eye.copy(camera);
+      cache.sun.copy(_sun);
+      cache.deck.copy(camera).applyMatrix3(u.uCloudMat.value);
+      cache.evolve = u.uEvolve.value;
+      cache.weather = weather;
+      cache.version = weather.version;
+      cache.surface = surface;
+      cache.surfaceVersion = surface.version;
+      cache.age = 0;
+      uClipLeft.value.setScalar(0);
+      uClipRight.value.setScalar(0);
+    } else if (this.camera?.isPerspectiveCamera) {
       cloudShadowWedge(u, this.compositeUniforms, uClipLeft.value, uClipRight.value);
     } else {
       uClipLeft.value.setScalar(0);
@@ -768,6 +818,14 @@ export class LiteCloudPassWebGPU {
     this.compositeUniforms.uFullPixelAngle.value = viewSpan / Math.max(1, readBuffer.height);
     if (this.shadowsEnabled) this.#renderShadowMap(planet, encoder);
     this.lightVolume.render(encoder);
+    // Keep stochastic reconstruction for the small grid, orbit and
+    // unlit scenes. Match the near-field transition used by the march.
+    const radius = u.uCameraLocal.value.length();
+    u.uFlightGrid.value = this.lightVolume.size > 48 && u.uLightOrigin.value.w > 0 && radius > 0
+      ? smoothstep(-1600, -250, radius - u.uShellBase.value)
+        * (1 - smoothstep(1500, 9000, radius - u.uShellTop.value))
+        * smoothstep(-0.14, -0.07, u.uCameraLocal.value.dot(_sun.copy(u.uSunDirection0.value).normalize()) / radius)
+      : 0;
 
     const pixels = readBuffer.width * readBuffer.height;
     const pixelCapScale = Math.sqrt(this.maxPixels / Math.max(1, pixels));
@@ -905,6 +963,7 @@ export class LiteCloudPassWebGPU {
     this.occlusion?.dispose();
     this.marchUniforms.tOcclusionDepth.value = null;
     this.target.dispose();
+    this.shadowCache.age = Infinity;
     this.shadowTarget.dispose();
     this.lightVolume.releaseTargets();
     for (const target of this.history) target.dispose();
