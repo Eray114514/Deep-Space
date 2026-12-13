@@ -166,6 +166,8 @@ export const cloudMarchUniformLayout = [
   ['uExtinction', 'f32'],
   ['uScatterGain', 'f32'],
   ['uShaftStrength', 'f32'],
+  ['uRainClimate', 'vec3f'],
+  ['uFlash', 'vec4f'],
   ['uPixelAngle', 'f32'],
   ['uCloudCast', 'f32'],
   ['uLightOrigin', 'vec4f'],
@@ -188,6 +190,7 @@ export const cloudMarchTextures = {
   14: { uniform: 'tOcclusionDepth', kind: '2d' },
   15: { uniform: 'tCloudLight', kind: '2d', sampler: true },
   17: { uniform: 'uCells', kind: '3d' },
+  18: { uniform: 'uPrecipitation', kind: '2d' },
 };
 
 export function makeCloudMarchWGSL({ steps = 96 } = {}) {
@@ -215,6 +218,7 @@ ${wgslStructFromLayout('CloudMarchUniforms', cloudMarchUniformLayout)}
 @group(0) @binding(15) var tCloudLight: texture_2d<f32>;
 @group(0) @binding(16) var sCloudLight: sampler;
 @group(0) @binding(17) var uCells: texture_3d<f32>;
+@group(0) @binding(18) var uPrecipitation: texture_2d<f32>;
 
 ${fullscreenVsWGSL}
 ${depthHelpersWGSL}
@@ -326,6 +330,70 @@ fn rayPhaseHash(pixel: vec2u) -> f32 {
   let h = (pixel.x + pixel.y * 65536u) * 747796405u + 2891336453u;
   let seed = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
   return f32((seed >> 22u) ^ seed) * (1.0 / 4294967296.0);
+}
+
+// Trace the space *below* the cloud march. Sample the published wind
+// and precipitation without the cloud-shape warp, as on the ground.
+// Rain shares the shaft attachment so it can also veil distant terrain.
+fn rainCurtain(rd: vec3f, limit: f32, cloudDepth: f32, opacity: f32) -> vec4f {
+  let ro = U.uCameraLocal;
+  let dt = limit / 22.0;
+  let spread = clamp(0.24 * cloudDepth, 180.0, 1700.0);
+  var mass = 0.0;
+  var height = 0.0;
+  for (var i = 0; i < 22; i++) {
+    let t = (f32(i) + 0.5) * dt;
+    let visible = 1.0 - opacity * smoothstep(cloudDepth - spread, cloudDepth + spread, t);
+    if (visible < 0.01) { break; }
+    let p = ro + rd * t;
+    let r = length(p);
+    let up = p / r;
+    let q = U.uCloudMat * up;
+    let uv = weatherAtlasUV(q);
+    let wind = weatherAtlasSampleUV(uPrecipitation, vec2f(uv.x, 1.0 - uv.y));
+    if (wind.a < 0.018) { continue; }
+    let low = weatherAtlasSampleUV(uCloudTex, uv);
+    let cover = smoothstep(0.55, 0.80, synopticCoverage(low.r, 0.35));
+    let surface = (weatherAtlasSample(uSurfaceTex, up).g * 2.0 - 1.0) * U.uSurfaceRange;
+    let kelvin = U.uRainClimate.x - up.y * up.y * U.uRainClimate.y - 0.0065 * surface;
+    let rain = cover * smoothstep(271.0, 275.0, kelvin) * smoothstep(0.018, 0.42, wind.a);
+    if (rain < 0.001) { continue; }
+    let lift = min(max(surface + 500.0 - U.uLiftBase, 0.0) * 0.85, U.uLiftMax);
+    let base = U.uShellBase + lift + weatherAtlasSampleUV(uSurfaceTex, uv).a * (1600.0 / 11000.0) * U.uShellDepth;
+    let fall = (base - r) / max(500.0, base - U.uGroundR - surface);
+    if (fall < -0.22) { continue; }
+    // Project the wind onto the tangent plane. Longer falls drift farther
+    // downwind. Light showers evaporate before they reach the surface.
+    let drift = (wind.xyz - up * dot(wind.xyz, up)) * (max(base - r, 0.0) * 0.052);
+    let root = U.uCloudMat * (up * U.uShellBase - drift);
+    let broad = textureSampleLevel(uNoise, sNoise, root / 54500.0, 0.0).rg;
+    let streak = textureSampleLevel(uNoise, sNoise, cloudRotate1(root / 13400.0), 0.35).ba;
+    let sheet = smoothstep(0.39, 0.69, dot(broad, vec2f(0.39, 0.24)) + dot(streak, vec2f(0.25, 0.12)));
+    let threads = textureSampleLevel(uDetailNoise, sDetailNoise,
+      cloudRotate2(root / 4100.0), 0.6 + 0.55 * t / 34000.0).rg;
+    let filament = smoothstep(0.28, 0.72, dot(threads, vec2f(0.45, 0.55)));
+    let reach = 0.21 + 1.06 * smoothstep(0.035, 0.39, wind.a) + 0.49 * (sheet - 0.5);
+    let evaporate = 1.0 - smoothstep(reach - 0.32, reach + 0.24, fall);
+    let drop = rain * (0.032 + (0.38 + 1.92 * filament) * sheet * sheet) * smoothstep(-0.22, 0.06, fall) * evaporate
+      * smoothstep(150.0, 1800.0, t) * (1.0 - smoothstep(19500.0, 34000.0, t)) * visible;
+    mass += drop;
+    height += drop * sat(1.0 - fall);
+  }
+  if (mass <= 0.0) { return vec4f(0.0); }
+  let sun = normalize(U.uSunDirection0);
+  let sun1 = normalize(U.uSunDirection1);
+  let mid = ro + rd * (0.38 * limit);
+  let mu = dot(normalize(mid), sun);
+  let day = smoothstep(-0.12, 0.32, mu);
+  let warm = 0.036 + 0.096 * smoothstep(0.55, 0.98, dot(rd, sun));
+  let light = U.uSunColor0 * U.uSunEnergy0 * U.uRadianceScale;
+  var tint = light * (day * vec3f(0.026, 0.048, 0.085) + warm * sunAt(mid, sun));
+  if (U.uSunEnergy1 > 0.001) {
+    tint += U.uSunColor1 * U.uSunEnergy1 * U.uRadianceScale * 0.12 * sunAt(mid, sun1);
+  }
+  let alpha = 1.0 - exp(-dt * (mass + 0.88 * height) * 0.000235);
+  let lit = tint * (0.70 - 0.48 * height / mass) + vec3f(0.004, 0.008, 0.016);
+  return vec4f(lit * alpha, alpha);
 }
 
 // Signed change to the clear-air integration. A shadow removes direct
@@ -565,6 +633,16 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
     }
   }
 
+  // Keep the transient radiance out of the cloud history. Integrate
+  // it with the same weights and extinction, stopping at scene geometry.
+  var flashLight = vec3f(0.0);
+  var flashLimit = 0.0;
+  if (U.uFlash.w > 0.0) {
+    let scene = sampleDepthNearest(tSceneDepth, rayUv + U.uSceneJitterUv);
+    flashLimit = select(decodeLinearDepth(scene, U.uInvProjection, U.uCameraFar)
+      / max(-directionView.z, 0.0005), 110000.0, isSkyDepth(scene));
+  }
+
   // ---- Cumulus shell
   var T: f32 = 1.0;
   var weight: f32 = 0.0;
@@ -627,6 +705,7 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
     let grazingMarch = max(litSlope, smoothstep(0.0, 0.18, elevation)) * (1.0 - descending) * (1.0 - gOverhead);
     let slantFade = 1.0 - smoothstep(0.10, 0.42, abs(dot(rd, entry / length(entry))));
     var edgeOn = slantFade * smoothstep(45000.0, 170000.0, t0);
+    let inDeck = 1.0 - smoothstep(0.48, 0.93, (r0 - U.uShellBase) / U.uShellDepth);
     var prevD: f32 = 0.0;
     for (var i: i32 = 0; i < ${maxLoop}; i++) {
       if (i >= budget) { break; }
@@ -643,7 +722,8 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
       }
       var dt = clamp(growth * (t - t0), dmin, dtCap);
       let localRay = flight * (1.0 - smoothstep(9000.0, 26000.0, t));
-      let stepScale = 1.0 - 0.46 * localRay;
+      // Empty steps need less subdivision than the surface of a billow.
+      let stepScale = 1.0 - localRay * (0.46 - 0.19 * inDeck * (1.0 - smoothstep(0.0, 0.026, prevD)));
       dt *= stepScale;
       let inCloudSkin = smoothstep(0.005, 0.075, prevD) * glslSmoothstep(145000.0, 18000.0, t) * smoothstep(0.05, 0.42, T);
       dt *= mix(1.0, 0.50, inCloudSkin);
@@ -733,18 +813,23 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
         let daylight = smoothstep(0.13, 0.44, sunMuP) * (1.0 - gOverhead)
           * smoothstep(0.0, 0.42, (r0 - baseR) / U.uShellDepth);
 
-        // 6-step self-shadowing toward primary sun; keep detail on the first 4 steps for mottled relief,
-        // and scale step reach smoothly at 150km..orbital scale so storm-top ridges cast real km-scale shadows.
-        var tau: f32 = 0.0;
-        var ls: f32 = 46.0 * mix(1.0, 4.8, orbital);
-        var pl = p;
-        for (var j: i32 = 0; j < 6; j++) {
-          pl += sunDirection * select(ls, ls * 0.65, j == 0);
-          let lLod = select(0, sampleLod, j < 4 && U.uLightLod > 0.5);
-          tau += cloudDensity(pl, cov, lLod, near, weather.lift) * ls;
-          ls *= 2.25;
+        // Spend the fine solar probes on the nearby lip. Integrate the
+        // longer intervals at their density-weighted centres and let the
+        // shadow atlas supply the full column behind the shoulder.
+        let reachSun = mix(1.0, 4.8, orbital);
+        // Below the crowns the last interval sits in the shadow
+        // volume. Share its mass with the preceding probe, retaining
+        // the longer ray when the local shadow volume is unavailable.
+        let local = inDeck * U.uShadowOn * (1.0 - smoothstep(14000.0, 30000.0, ts));
+        let offsets = vec4f(88.0, 582.0, 2070.0 + 625.0 * local, 4720.0);
+        let lengths = vec4f(150.0, 756.0, 1179.0 + 2652.0 * local, 2652.0 * (1.0 - local));
+        var tau = 0.0;
+        for (var j = 0; j < select(4, 3, local == 1.0); j++) {
+          let pl = p + sunDirection * (offsets[j] * reachSun);
+          let lLod = select(0, sampleLod, j < 2 && U.uLightLod > 0.5);
+          tau += cloudDensity(pl, cov, lLod, near, weather.lift) * lengths[j];
         }
-        tau *= U.uExtinction;
+        tau *= reachSun * U.uExtinction;
         if (U.uShadowOn > 0.5) {
           tau = max(tau, cloudCastTau(p, sunDirection, daylight) * U.uCloudCast);
         }
@@ -781,6 +866,16 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
         let silverEdge = turret * backlight * edgeLight * smoothstep(0.34, 0.86, relH);
         sun *= 1.0 - sqrt(turret) * smoothstep(0.72, 0.99, mu) * 0.81 * (1.0 - edgeLight);
         sun += irradiance * sunTrans * ecl * silverEdge * 0.50;
+        // Suppress the wide forward lobe in dense shoulders. Keep a
+        // narrow warm rim where both view and solar paths are short.
+        let lowSun = grazing * (1.0 - gOverhead);
+        let lip = attenuation.x * exp(-2.6 * d) * T;
+        let forwardPeak = smoothstep(0.63, 0.99, mu);
+        let thick = 1.0 - lip * exp(-0.9 * (tau + d));
+        sun *= 1.0 - lowSun * (0.20 + 0.43 * forwardPeak) * thick;
+        sun *= mix(vec3f(1.0), vec3f(1.13, 0.97, 0.66), lowSun * (0.46 + 0.54 * lip));
+        let peak = max(sun.r, max(sun.g, sun.b));
+        sun /= 1.0 + lowSun * (0.16 + 0.36 * thick) * peak;
         if (U.uSunEnergy1 > 0.001) {
           let scatter1 = dot(attenuation, secondary.first) + tail * secondary.tail + skin + diffuse;
           let ecl1 = select(1.0, eclipseVisibility(p, sunDirection1), eclipsing);
@@ -889,6 +984,9 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
           sun *= 0.45 + 0.83 * diffuseFace;
           ambient *= vec3f(0.53, 0.60, 0.70) + 0.43 * diffuseFace;
         }
+        let leeSky = lowSun * (1.0 - attenuation.y) * (1.0 - enclosed);
+        ambient *= mix(vec3f(1.0), vec3f(0.68, 0.84, 1.03), leeSky);
+        ambient += irradiance * vec3f(0.003, 0.007, 0.014) * leeSky * ecl;
         ambient *= 1.0 - 0.74 * tuft;
         sun *= 1.0 - 1.10 * tuft;
 
@@ -907,11 +1005,18 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
 
         var open = mix(0.72, 1.0, smoothstep(0.25, 0.8, crown));
         open = mix(open, 1.0, 0.5 * smoothstep(100000.0, 400000.0, ts));
+        let Ti = exp(-d * U.uExtinction * dt);
+        let w = T * (1.0 - Ti);
+        if (ts < flashLimit) {
+          let offset = p - U.uFlash.xyz;
+          let rise = dot(offset, p / rp);
+          let delta = (offset - (p / rp) * (0.42 * rise)) / 2950.0;
+          let energy = U.uFlash.w * exp(-dot(delta, delta)) * smoothstep(0.30, 0.77, weather.conv);
+          flashLight += w * vec3f(0.96, 1.34, 2.38) * energy * (0.35 + 0.65 * attenuation.y);
+        }
         let lit = sun * U.uScatterGain * mix(0.58, 1.0, smoothstep(0.0, 0.55, relH)) + ambient;
         let neutral = vec3f(dot(lit, vec3f(0.2126, 0.7152, 0.0722)));
         let source = mix(lit, neutral, 0.62 * enclosed) * open * U.uCloudTint;
-        let Ti = exp(-d * U.uExtinction * dt);
-        let w = T * (1.0 - Ti);
         L += w * source;
         weighted += w * ts;
         parallax += w / max(ts, 100.0);
@@ -943,7 +1048,20 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
       let delta = light * irradiance * (ecl * U.uShaftStrength * shaftFade);
       // Roll off strong forward scattering when looking straight down
       // an open column, preserving colour close to the solar disc.
-      out.gShaft = vec4f(-delta / (1.0 + 0.52 * max(delta, vec3f(0.0))), 1.0);
+      out.gShaft = vec4f(-delta / (1.0 + 0.52 * max(delta, vec3f(0.0))), 0.0);
+    }
+  }
+  if (U.uRainClimate.z > 0.5 && shaftFade > 0.0) {
+    let surface = sampleDepthNearest(tSceneDepth, rayUv + U.uSceneJitterUv);
+    var limit = 34000.0;
+    if (!isSkyDepth(surface)) {
+      limit = min(limit, decodeLinearDepth(surface, U.uInvProjection, U.uCameraFar) / max(-directionView.z, 0.0005));
+    } else if (ground) { limit = min(limit, groundHit.x); }
+    let depth = weighted / max(weight, 0.0001);
+    limit = min(limit, mix(limit, 1.4 * depth, smoothstep(0.89, 1.0, weight)));
+    if (limit > 150.0) {
+      let rain = rainCurtain(rd, limit, depth, weight) * shaftFade;
+      out.gShaft = vec4f(out.gShaft.rgb * (1.0 - rain.a) - rain.rgb, rain.a);
     }
   }
   if (weight < 1e-4 && cirrusA < 0.0001) { return out; }
@@ -970,6 +1088,10 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
   let representative = (weighted + cirrusWeight * cirrusT) / max(weight + cirrusWeight, 1e-5);
   airIntegrate(ro, rd, 0.0, representative, &airRadiance, &airTransmittance);
   out.color = vec4f(airRadiance * (1.0 - T) + airTransmittance * L, T);
+  if (flashLimit > 0.0) {
+    let clear = (1.0 - out.gShaft.a) * select(1.0, 1.0 - cirrusA, cirrusFront);
+    out.gShaft = vec4f(out.gShaft.rgb - clear * airTransmittance * flashLight, out.gShaft.a);
+  }
   // Air transport uses mean distance. Motion follows inverse distance:
   // a far cirrus layer must not pin a nearby wisp to the background.
   let motionDepth = (weight + cirrusWeight) / max(parallax + cirrusWeight / max(100.0, cirrusT), 1e-10);
@@ -1097,10 +1219,7 @@ struct MovingCloud {
 }
 
 fn movingFootprint(uv: vec2f) -> MovingCloud {
-  // At a texel centre each bilinear pair splits 2:1 over the next
-  // two rays. Equal tap weights give a separable [1 2 3 2 1] tent
-  // without periodically missing alternate rays on fast pans.
-  let o = U.uCloudTexel * (4.0 / 3.0);
+  let o = U.uCloudTexel * 1.06;
   let x = vec2f(o.x, 0.0);
   let y = vec2f(0.0, o.y);
   let centre = textureSampleLevel(tCurrent, sHistory, uv, 0.0);
@@ -1114,7 +1233,9 @@ fn movingFootprint(uv: vec2f) -> MovingCloud {
   let sw = textureSampleLevel(tCurrent, sHistory, uv - x + y, 0.0);
   let se = textureSampleLevel(tCurrent, sHistory, uv + x + y, 0.0);
   let corners = nw + ne + sw + se;
-  let filtered = (centre + axes + corners) / 9.0;
+  // A compact reconstruction kernel keeps the centre of a moving
+  // silhouette sharp without sampling the corners at full strength.
+  let filtered = (4.0 * centre + 2.0 * axes + corners) / 16.0;
   // Restore contrast at billow scale only. Leave single-ray grain out
   // of the detail band and keep premultiplied light and opacity paired.
   let d = 3.2 * U.uCloudTexel;
@@ -1123,7 +1244,7 @@ fn movingFootprint(uv: vec2f) -> MovingCloud {
     + textureSampleLevel(tCurrent, sHistory, uv - d, 0.0)
     + textureSampleLevel(tCurrent, sHistory, uv + e, 0.0)
     + textureSampleLevel(tCurrent, sHistory, uv - e, 0.0)) * 0.25;
-  let boost = clamp((filtered - surround) * 0.12, vec4f(-0.02), vec4f(0.02));
+  let boost = clamp((filtered - surround) * 0.18, vec4f(-0.045), vec4f(0.045));
   let enhanced = filtered + boost;
   // Sample the bounds on the same continuous grid as the colour.
   // An isolated bright tap has little influence on the mean deviation.
@@ -1301,7 +1422,7 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   // A new ray still replaces the history at disocclusions.
   let transport = tracking * (1.0 - occluded) * (1.0 - 0.6 * downward);
   let moving = smoothstep(1.1, 3.6, motion);
-  let diffusion = max(max(shoulder, close * 0.31) * stationary, (0.78 + 0.18 * moving) * transport);
+  let diffusion = max(max(shoulder, close * 0.31) * stationary, (0.28 + 0.22 * moving) * transport);
   var history = sampleHistoryCatmullRom(uv, deck * stationary, diffusion);
   if (history.a < 0.0) { return spatial; }
   // When a wisp uncovers distant cirrus, that background has almost
@@ -1348,7 +1469,7 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   let filtered = mix(mix(current, m1, filterWeight), footprint, tracking * (1.0 - occluded));
   let gain = 1.0 - orbit * (1.0 - support) * smoothstep(0.025, 0.115, sigma.a);
   let targetColor = mix(vec4f(0.0, 0.0, 0.0, 1.0), filtered, gain);
-  let update = mix(max(exact * U.uCurrentWeight, moving * 0.28), 0.081 + 0.028 * moving, tracking);
+  let update = mix(max(exact * U.uCurrentWeight, moving * 0.28), 0.097 + 0.047 * moving, tracking);
   return mix(history, targetColor, max(update, occluded * 0.5));
 }
 `;
@@ -1407,6 +1528,14 @@ ${weatherAtlasWGSL}
 ${cloudHelpersWGSL}
 ${shadowLookupWGSL}
 
+fn cloudRing(uv: vec2f, offset: vec2f) -> vec4f {
+  let cross = vec2f(offset.x, -offset.y);
+  return 0.25 * (textureSampleLevel(tCloud, sCloud, uv + offset, 0.0)
+    + textureSampleLevel(tCloud, sCloud, uv - offset, 0.0)
+    + textureSampleLevel(tCloud, sCloud, uv + cross, 0.0)
+    + textureSampleLevel(tCloud, sCloud, uv - cross, 0.0));
+}
+
 @fragment fn fs(in: VsOut) -> @location(0) vec4f {
   let vUv = in.vUv;
   let cloudUv = vUv - U.uSceneJitterUv;
@@ -1452,6 +1581,22 @@ ${shadowLookupWGSL}
   if (coverage > 0.0) {
     cloud = textureSampleLevel(tCloud, sCloud, cloudUv, 0.0);
   }
+  // Recover contrast at the scale of a fold after reprojection. Two
+  // filtered radii reject single-ray noise. Leave foreground geometry,
+  // clear sky, discontinuous depth and the premultiplied edge alone.
+  let flight = smoothstep(-1600.0, 0.0, r0 - U.uShellBase)
+    * (1.0 - smoothstep(0.35, 0.73, (r0 - U.uShellBase) / (U.uShellTop - U.uShellBase)));
+  if (flight > 0.0 && coverage > 0.99 && cloud.a >= 0.0 && cloud.a < 0.87) {
+    let a = U.uHistTexel * 1.65;
+    let b = U.uHistTexel * 5.2;
+    let inner = cloudRing(cloudUv, a);
+    let outer = cloudRing(cloudUv, b);
+    let valid = smoothstep(0.0, 0.12, min(inner.a, outer.a) + 0.12);
+    let weight = flight * valid * (1.0 - smoothstep(0.05, 0.38, abs(outer.a - cloud.a)));
+    let detail = (inner.rgb - outer.rgb) * 0.38;
+    let bound = max(0.14 * cloud.rgb, vec3f(0.0001));
+    cloud = vec4f(cloud.rgb + (detail * bound / (bound + abs(detail))) * weight, cloud.a);
+  }
   let far = smoothstep(25000.0, 90000.0, deck);
   if (far > 0.0 && coverage > 0.0) {
     let entryP = U.uCameraLocal + rd * deck;
@@ -1471,13 +1616,14 @@ ${shadowLookupWGSL}
   // Shafts use the current march grid, not the reprojected cloud grid.
   let shaftUv = cloudUv - vec2f(U.uSubpixel.x, -U.uSubpixel.y) * U.uCloudTexel;
   let so = U.uCloudTexel * 1.12;
-  let shaftAvg = (textureSampleLevel(tShaft, sShaft, shaftUv, 0.0).rgb * 2.0
-    + textureSampleLevel(tShaft, sShaft, shaftUv + so, 0.0).rgb
-    + textureSampleLevel(tShaft, sShaft, shaftUv - so, 0.0).rgb
-    + textureSampleLevel(tShaft, sShaft, shaftUv + vec2f(so.x, -so.y), 0.0).rgb
-    + textureSampleLevel(tShaft, sShaft, shaftUv + vec2f(-so.x, so.y), 0.0).rgb) / 6.0;
-  let shaftLoss = min(shaftAvg * shaftMask, min(color * 0.48, base.rgb * 0.82));
-  return vec4f(max(color - shaftLoss, vec3f(0.0)), base.a);
+  let shaftAvg = (textureSampleLevel(tShaft, sShaft, shaftUv, 0.0) * 2.0
+    + textureSampleLevel(tShaft, sShaft, shaftUv + so, 0.0)
+    + textureSampleLevel(tShaft, sShaft, shaftUv - so, 0.0)
+    + textureSampleLevel(tShaft, sShaft, shaftUv + vec2f(so.x, -so.y), 0.0)
+    + textureSampleLevel(tShaft, sShaft, shaftUv + vec2f(-so.x, so.y), 0.0)) / 6.0;
+  let shaftLoss = min(shaftAvg.rgb * shaftMask, min(color * 0.48, base.rgb * 0.82));
+  let through = 1.0 - shaftAvg.a * shaftMask;
+  return vec4f(max(color * through - shaftLoss, vec3f(0.0)), base.a);
 }
 `;
 

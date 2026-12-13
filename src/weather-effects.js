@@ -115,10 +115,10 @@ export class WeatherEffects {
 
     const storm = weather?.convective || 0;
     const flashWave = fract(seconds * 0.071 + (weather?.coverage || 0) * 0.37);
-    const flash = storm > 0.72
-      ? Math.pow(Math.max(0, 1 - Math.abs(flashWave - 0.035) / 0.035), 9)
-        * storm * atmosphere
+    const localPulse = storm > 0.72
+      ? Math.pow(Math.max(0, 1 - Math.abs(flashWave - 0.035) / 0.035), 9) * storm
       : 0;
+    const flash = (weather?.lightning ?? localPulse) * atmosphere;
     this.lightning.intensity = flash * 85;
     this.lightning.position.copy(_axis).multiplyScalar(30)
       .addScaledVector(_side, Math.sin(seconds * 0.19) * 42)

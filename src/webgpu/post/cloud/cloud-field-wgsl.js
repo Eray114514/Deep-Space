@@ -467,6 +467,12 @@ fn lowerDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   // Unresolved cloudlets share the storm's envelope. Retain the
   // sheared bands but let them merge in the moist conveyor.
   let envelope = 0.30 * thick + 0.43 * band + 0.16 * wide + 0.11 * meso;
+  // At shallow orbital angles fine isolated billows collapse to
+  // dots. Let the underlying cluster carry the silhouette instead.
+  let approach = smoothstep(0.0, 0.18, gOverhead) * (1.0 - smoothstep(325.0, 880.0, gFootprint));
+  let grouping = approach * (1.0 - 0.48 * gCellDetail);
+  let group = 0.32 * base + 0.29 * wide + 0.21 * meso + 0.18 * thick;
+  shape = mix(shape, group, 0.73 * grouping);
   shape = mix(shape, envelope, 0.72 * distant);
   let rank = 1.0 / (1.0 + exp(-1.702 * (shape - 0.505) / spread));
   let baseVal = sat((shape - 0.18) / 0.64);
@@ -504,6 +510,9 @@ fn lowerDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   // broad depressions between clusters even when fine relief fades.
   let saddle = (1.0 - cluster) * (1.0 - 0.52 * roll);
   top *= 1.0 - 0.24 * blanket * saddle;
+  // Lift the centres of broken banks above the surrounding shelf.
+  let mass = smoothstep(0.38, 0.68, group) * (1.0 - 0.65 * gMarine);
+  top += max(0.0, deck + tower - top) * approach * mass * (0.22 + 0.21 * roll);
   top += max(0.0, deck + tower - top) * blanket * dome * depth * 0.91;
   // Strong updrafts support a deep column below the head. Leave
   // adjacent subsiding cells low even under an unbroken cloud shield.
@@ -537,6 +546,10 @@ fn lowerDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   // crosswind bends several streets together. Keep the low rolls at
   // a fixed scale as the camera descends and as local weather changes.
   let inversion = gMarine + gIce;
+  // Above this conservative ceiling neither the inversion crown nor
+  // the frontal shelf can reach the ray. No need to evaluate the full
+  // cellular field of every empty sample on a long upward flight ray.
+  if (h >= max(top, deck) + 0.051) { return 0.0; }
   let stableDeck = max(inversion, strat * (1.0 - conv) * 0.27 * (1.0 - gDry)) * (1.0 - gSheet);
   var pattern = 0.5;
   var frontalBreak = 0.0;
@@ -657,6 +670,8 @@ fn lowerDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   occupancy *= 1.0 - 0.83 * frontalBreak * (1.0 - 0.86 * hold);
   // Condensation also collects along the upwind side of wet banks.
   occupancy += 0.064 * stableDeck * shelter * pattern;
+  let thinBank = smoothstep(0.14, 0.55, cov) * (1.0 - smoothstep(0.62, 0.94, cov));
+  occupancy *= 1.0 + grouping * thinBank * (0.47 * mass - 0.24);
   let cut = 1.0 - occupancy;
 
   let rawExcess = (rank * profile - max(cut, cut * profile)) / max(occupancy, 1e-4) + anvilBoost * (1.0 + 1.9 * gStorm)
@@ -706,7 +721,7 @@ fn lowerDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
 
   // Deep folding tears smooth blobs into billowing cauliflower & dappled bases (even stratus gets cellular roll waves);
   // across 60km..150km..space, meso+base+band ridges carve clear ocean rifts & sculpted lanes into storm shields.
-  let nearFold = mix(0.70, 0.94, 1.0 - strat) * detailVis * (1.0 - 0.70 * distant);
+  let nearFold = mix(0.70, 0.94, 1.0 - strat) * detailVis * (1.0 - 0.70 * distant) * (1.0 - 0.64 * grouping);
   let farLane = 0.55 - (meso * 0.45 + base * 0.35 + band * 0.20);
   let orbitCarve = farLane * mix(0.56, 0.86, mesoFar) * (1.0 - 0.64 * cohesion) * (1.0 - 0.55 * distant);
   // Secondary curls cling to the parent lobe. Keep the small positive
@@ -784,11 +799,15 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
     cloudRotate2(flow / vec3f(24000.0, 9500.0, 24000.0)), noiseLod(9500.0)).rg;
   let clumps = textureSampleLevel(uDetailNoise, sDetailNoise,
     cloudRotate1(flow + up * (h - centre) * U.uShellDepth) / 5100.0 + ripple.x * 0.15, noiseLod(5100.0)).g;
-  let tuft = 0.40 * ripple.r + 0.24 * ripple.g + 0.36 * clumps;
+  // As individual mid-level tufts shrink, retain the shared ridge
+  // instead of thresholding a field of disconnected white specks.
+  let bank = smoothstep(65.0, 245.0, gFootprint);
+  let tuft = mix(0.40 * ripple.r + 0.24 * ripple.g + 0.36 * clumps,
+    0.51 * ripple.r + 0.25 * belt.x + 0.24 * warp.z + 0.10, bank);
   let fill = smoothstep(0.44, 0.64, tuft + 0.065 * gSheet + 0.085 * (sheet - 0.65));
   let depth = 0.36 + 0.64 * fill;
   let profile = 1.0 - smoothstep(0.09, depth, abs(height));
-  let mid = gMiddle * sheet * profile * (0.39 * fill + 0.021 * gSheet);
+  let mid = gMiddle * sheet * profile * (0.39 * fill + 0.021 * gSheet) * (1.0 - 0.51 * bank);
   if (mid > low) {
     gDeckBase = centre - width;
     gCrown = centre + width;

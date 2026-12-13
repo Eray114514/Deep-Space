@@ -293,6 +293,25 @@ try {
   });
   console.log('Beams', beams);
   assert.ok(beams.lit > 0.04 && beams.shaded > 0.10, 'Expected both sunlit air and cast shadows');
+  // A shower over open water. The signed shaft target carries the
+  // independently integrated rain opacity in alpha, even below the deck.
+  await capture([0.9980190994291745, 0.04472120380243151, 0.04424806329140974],
+    1920, 0.18, image => detail(image, 470, 840), false,
+    [-0.07753770023995357, 0.8719020264968548, 0.48350259692392267]);
+  const shower = await page.evaluate(async () => {
+    const { target } = NMS._pipeline.cloudPass;
+    const width = Math.floor(target.width / 32) * 32;
+    const pixels = await NMS._renderer.readRenderTargetPixelsAsync(target, 0, 0, width, target.height, 2);
+    let rain = 0, clear = 0;
+    for (let i = 3; i < pixels.length; i += 4) {
+      const alpha = NMS._THREE.DataUtils.fromHalfFloat(pixels[i]);
+      if (alpha > 0.20) rain++;
+      if (alpha < 0.01) clear++;
+    }
+    return { rain: rain / (width * target.height), clear: clear / (width * target.height) };
+  });
+  console.log('Shower', shower);
+  assert.ok(shower.rain > 0.015 && shower.clear > 0.2, 'Expected a local rain curtain with open sky above');
   assert.deepEqual(errors, []);
   assert.ok(high.contrast > 7.5 && middle.contrast > 8.3,
     'Coastal ridges lost their relief during the approach');
