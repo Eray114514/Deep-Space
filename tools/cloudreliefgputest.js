@@ -111,6 +111,13 @@ try {
   }
 
   const bank = await capture(coast, 30000, -0.62, image => detail(image, 240, 900));
+  // Follow the same bank down. The left shelf rises above the skyline at
+  // flight height, while the channel to its right exposes the sea from above.
+  const channel = await capture(coast, 18000, -0.13, image => ({
+    left: cloudStructure(image, 400, 610, 900, 870).fraction,
+    right: cloudStructure(image, 1150, 610, 1490, 870).fraction,
+  }));
+  const crest = await capture(coast, 8000, -0.13, image => cloudStructure(image, 380, 300, 660, 400));
   const ice = await capture(coast, 9000, 0.35, image => detail(image, 90, 650));
   // Exclude the stellar disc and the bright horizon.
   const sunset = await capture(dusk, 56000, -0.45, image => detail(image, 550, 980));
@@ -124,6 +131,8 @@ try {
   const overcast = await capture([0.995, 0.055, 0.05], 106, 1.18, skyBreaks, true);
   assert.deepEqual(errors, []);
   assert.ok(bank.contrast > 3.5 && bank.bright > 0.3 && bank.bright < 0.9, 'Daylit bank lost its shaded troughs or bright crests');
+  assert.ok(channel.left > channel.right + 0.10, 'The low channel merged into the surrounding cloud deck');
+  assert.ok(crest.fraction > 0.15 && crest.fraction < 0.90, 'Expected a distinct crest with sky above the coastal bank');
   assert.ok(ice.contrast > 1.8 && ice.bright < 0.05, 'Cirrus lost fine structure or filled the blue sky');
   assert.ok(sunset.bright > 0.003 && sunset.bright < 0.1 && sunset.clipped < 0.002, 'Sunset needs isolated, unclipped highlights');
   assert.ok(towers.fraction > 0.20 && towers.broad > 0.18, 'Expected separate sunlit towers above the deck');

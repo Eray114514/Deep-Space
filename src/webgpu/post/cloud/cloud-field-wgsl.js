@@ -253,7 +253,7 @@ fn cloudSpaceFrame(p: vec3f, hFrac: f32) -> CloudFrame {
   let column = smoothstep(0.22, 0.78, gConv) * (0.50 + 0.50 * gRainband);
   let pos = U.uCloudMat * p;
   let up = normalize(pos);
-  let q = pos - up * ((hFrac - 0.22) * U.uShellDepth * 0.76 * column);
+  let q = pos - up * ((hFrac - 0.22) * U.uShellDepth * 0.32 * column);
   let qRot = cloudRotate1(q);
   let qRot2 = cloudRotate2(q);
   let zonal = safeZonal(up);
@@ -261,10 +261,11 @@ fn cloudSpaceFrame(p: vec3f, hFrac: f32) -> CloudFrame {
   let bend = textureSampleLevel(uNoise, sNoise, qRot2 / 635000.0 + 0.13, 0.0);
   let rawWarp = (bend.bar - 0.5) * vec3f(6.7, 4.2, 2.8);
   let horizWarp = rawWarp - up * dot(rawWarp, up);
-  // Subtle altitude wind shear tilts convective towers naturally in upper winds.
-  let shearOffset = zonal * (max(hFrac, 0.0) * U.uShellDepth * 0.22);
-  let qw = qRot + horizWarp * U.uWarp + shearOffset;
-  let qw2 = qRot2 + horizWarp.yzx * (U.uWarp * 0.65) + shearOffset * 0.72;
+  // The head drifts downwind faster than the shoulders. Apply shear in
+  // planet space so the fine and broad fields lean in the same direction.
+  let shear = max(hFrac, 0.0) * U.uShellDepth * (0.16 + 0.38 * column * max(hFrac, 0.0));
+  let qw = qRot + horizWarp * U.uWarp + cloudRotate1(zonal) * shear;
+  let qw2 = qRot2 + horizWarp.yzx * (U.uWarp * 0.65) + cloudRotate2(zonal) * shear;
   // Stretch the large-scale field along latitude. Apply differential
   // advection before rotating into noise coordinates. The velocity goes
   // to zero at both poles and is continuous across the date line.
@@ -277,9 +278,20 @@ fn cloudSpaceFrame(p: vec3f, hFrac: f32) -> CloudFrame {
 fn topBase(thick: f32) -> f32 {
   return mix(0.20, 0.45, smoothstep(0.28, 0.72, thick)) + 0.045 * gRainband;
 }
-fn towerTop(wide: f32, thick: f32, conv: f32) -> f32 {
-  let cells = smoothstep(0.49, 0.78, wide) * smoothstep(0.29, 0.72, thick);
-  return cells * (0.24 + 0.74 * conv + gRainband * 0.20);
+// The same low-frequency field feeds the sun and view marches. Project it
+// onto the cloud base so a dry channel cuts through the whole bank.
+fn bankStructure(root: vec3f) -> vec2f {
+  let bank = textureSampleLevel(uNoise, sNoise, root / 94000.0 + 0.21, noiseLod(94000.0));
+  let moisture = bank.r * 0.72 + bank.a * 0.28;
+  // Integrate narrow gaps back into the parent shield at orbital scale.
+  let channel = (1.0 - smoothstep(0.24, 0.50, moisture)) * (1.0 - smoothstep(320.0, 1150.0, gFootprint));
+  let updraft = smoothstep(0.55, 0.76, moisture);
+  return vec2f(channel, updraft);
+}
+fn towerTop(wide: f32, thick: f32, conv: f32, bank: vec2f) -> f32 {
+  let cells = smoothstep(0.48, 0.78, wide) * smoothstep(0.26, 0.71, thick);
+  let head = bank.y * (0.42 + 0.39 * conv) * (1.0 - 0.72 * gStrat);
+  return (cells * (0.17 + 0.58 * conv + gRainband * 0.17) + head) * (1.0 - 0.72 * bank.x);
 }
 
 fn cloudCeiling(p: vec3f, lift: f32) -> f32 {
@@ -287,7 +299,8 @@ fn cloudCeiling(p: vec3f, lift: f32) -> f32 {
   let wide = textureSampleLevel(uNoise, sNoise, cf.qw2 / 78000.0 + 0.5, noiseLod(78000.0)).r;
   let thick = textureSampleLevel(uNoise, sNoise, cf.qw / 165000.0 + 0.37, noiseLod(165000.0)).b;
   let conv = smoothstep(0.22, 0.78, gConv);
-  return U.uShellBase + lift + gLclShift + (topBase(thick) + towerTop(wide, thick, conv)) * U.uShellDepth;
+  let tower = towerTop(wide, thick, conv, bankStructure(cf.root));
+  return U.uShellBase + lift + gLclShift + (topBase(thick) + tower) * U.uShellDepth;
 }
 
 // Ease resolved cellular relief back into the parent cloud field as
@@ -311,7 +324,8 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   // 0.048 * 1.208 - 0.018 < 0.041. Keep the full field near that boundary.
   let conv = smoothstep(0.22, 0.78, gConv);
   let deck = topBase(thick);
-  let tower = towerTop(wide, thick, conv);
+  let bank = bankStructure(cf.root);
+  let tower = towerTop(wide, thick, conv, bank);
   if (hRaw > min(0.96, deck + tower) + 0.042) { return 0.0; }
   let base = textureSampleLevel(uNoise, sNoise, cf.qw / 25000.0, noiseLod(25000.0)).r;
   let band = textureSampleLevel(uNoise, sNoise, cf.stream / vec3f(195000.0, 125000.0, 82000.0) + 0.19, noiseLod(125000.0)).a;
@@ -360,8 +374,8 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let h = hRaw - baseJitter;
   if (h <= 0.0 || h >= 1.0) { return 0.0; }
 
-  var top = deck * mix(0.46, 1.0, baseVal * baseVal);
-  top += tower * smoothstep(0.28, 0.68, baseVal);
+  var top = deck * mix(0.46, 1.0, baseVal * baseVal) * (1.0 - 0.52 * bank.x);
+  top += tower * smoothstep(0.22, 0.72, baseVal);
   // A long ray interval does not imply a wide projected footprint.
   // Keep the cross-ray structure of a resolved billow, with a gentler
   // longitudinal prefilter to bound shimmer when the ray skips a lobe.
@@ -391,15 +405,19 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   top += max(0.0, deck + tower - top) * blanket * dome * depth * 0.91;
   // Strong updrafts support a deep column below the head. Leave
   // adjacent subsiding cells low even under an unbroken cloud shield.
-  let plume = smoothstep(0.16, 0.62, tower) * smoothstep(0.35, 0.72, baseVal);
-  top = mix(top, deck + tower, plume * blanket * 0.65);
+  let plume = smoothstep(0.08, 0.52, tower) * smoothstep(0.25, 0.70, baseVal);
+  top = mix(top, deck + tower, plume * blanket * (0.22 + 0.46 * roll));
   let billow = smoothstep(0.18, 0.81, bump);
   let relief = blanket * resolved * (1.0 - smoothstep(125.0, 330.0, skinFilter));
   let crest = (billow - 0.48) * relief;
   let trough = (1.0 - smoothstep(0.15, 0.68, small)) * relief;
   top += clamp((crest * 0.40 - trough * 0.15) * min(top, 0.27), -0.067, max(0.0, deck + tower - top));
   gHollow = sat((blanket - 0.70 * relief * billow) * (1.0 - dome) * (0.56 + 0.88 * saddle) + 0.50 * trough);
-  top = clamp(top, 0.070, 0.96);
+  // Round off the strongest columns under the inversion. Broad shoulders
+  // reach different heights even when the unsaturated tops exceed the shell.
+  let excess = max(0.0, top - 0.52);
+  let headroom = 0.20 + 0.14 * cluster + 0.10 * roll;
+  top = max(0.070, min(top, 0.52) + headroom * excess * inverseSqrt(headroom * headroom + excess * excess));
   gCrown = top;
 
   let stepSoft = smoothstep(180.0, 820.0, gStepFilter);
@@ -433,6 +451,7 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
     let gap = 1.0 - smoothstep(0.31, 0.56, dry.r * 0.54 + dry.g * 0.46);
     occupancy = mix(opening, min(opening, 0.99) * (1.0 - 0.83 * gap), broken);
   }
+  occupancy *= 1.0 - 0.64 * bank.x * (1.0 - 0.70 * hold);
   let cut = 1.0 - occupancy;
 
   let rawExcess = (rank * profile - max(cut, cut * profile)) / max(occupancy, 1e-4) + anvilBoost;
@@ -478,7 +497,8 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   // A column through many fine wisps used to accumulate a bright speck
   // even where none of the larger billows reached the line of sight.
   let attached = smoothstep(-0.095, 0.18, bodyExcess);
-  let vapour = mix(1.0, 0.035 + attached * 0.68, max(gOverhead, broken));
+  let upper = smoothstep(0.24, 0.58, h);
+  let vapour = mix(1.0, 0.035 + attached * 0.68, max(max(gOverhead, broken), upper));
   let d = veil * vapour + max(fringe * vapour * (1.0 - 0.65 * outer), body) * (1.0 + outer * (lobe * 1.75 - 0.98));
   // Softly feather outer storm shield edges instead of hard cookie-cutter bays.
   let borderTaper = smoothstep(0.02, 0.18, cov) * mix(1.0, smoothstep(0.06, 0.38, cov), mesoFar * 0.65);
