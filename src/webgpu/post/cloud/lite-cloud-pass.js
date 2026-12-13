@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { ringShadowUniforms, bindRingShadow } from '../../../rings.js';
 import { sampleWeatherAtlas } from '../../../cloud/weather-atlas.js';
-import { liteCloudNoiseTexture, liteCloudDetailNoiseTexture } from '../../../cloud/lite-cloud-noise.js';
+import { liteCloudNoiseTexture, liteCloudDetailNoiseTexture, liteCloudCellTexture } from '../../../cloud/lite-cloud-noise.js';
 import { WgslPass } from '../wgsl-pass.js';
 import { CloudLightVolume } from './cloud-light-volume.js';
 import { OcclusionDepth } from '../../world/occlusion-depth.js';
@@ -211,6 +211,7 @@ export class LiteCloudPassWebGPU {
     const field = {
       uNoise: { value: null },
       uDetailNoise: { value: null },
+      uCells: { value: null },
       uCloudTex: { value: null },
       uCloudMat: { value: new THREE.Matrix3() },
       uSynoptic: { value: 0 },
@@ -257,7 +258,6 @@ export class LiteCloudPassWebGPU {
       uFrame: { value: 0 },
       uExtinction: extinction,
       uScatterGain: { value: 3.6 },
-      uAltocumulus: { value: 1 },
       uPixelAngle: { value: 0.002 },
       uCloudCast: { value: 1 },
       uLightOrigin: { value: new THREE.Vector4(0, 0, 0, 0) },
@@ -450,6 +450,7 @@ export class LiteCloudPassWebGPU {
         const u = this.marchUniforms;
         u.uNoise.value = liteCloudNoiseTexture();
         u.uDetailNoise.value = liteCloudDetailNoiseTexture();
+        u.uCells.value = liteCloudCellTexture();
         u.uSynoptic.value = next.weatherField?.synoptic ? 1 : 0;
         // Marine inversion, freezing air and aridity. A diagnostic weather
         // fixture keeps its prescribed appearance on every planet.

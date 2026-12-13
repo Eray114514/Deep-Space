@@ -8,6 +8,7 @@ export const cloudFieldTextures = {
   3: { uniform: 'uCloudTex', kind: '2d' },
   4: { uniform: 'uSurfaceTex', kind: '2d' },
   5: { uniform: 'uDetailNoise', kind: '3d', sampler: true },
+  7: { uniform: 'uCells', kind: '3d' },
 };
 
 export const cloudFieldBindingsWGSL = /* wgsl */`
@@ -17,6 +18,7 @@ export const cloudFieldBindingsWGSL = /* wgsl */`
 @group(0) @binding(4) var uSurfaceTex: texture_2d<f32>;
 @group(0) @binding(5) var uDetailNoise: texture_3d<f32>;
 @group(0) @binding(6) var sDetailNoise: sampler;
+@group(0) @binding(7) var uCells: texture_3d<f32>;
 `;
 
 export const cloudFieldUniformLayout = [
@@ -263,6 +265,9 @@ var<private> gIce: f32;
 var<private> gDry: f32;
 var<private> gSheet: f32;
 var<private> gStorm: f32;
+var<private> gMiddle: f32;
+var<private> gDeckBase: f32;
+const MID_TOP = 0.83;
 
 fn applyCloudWeather(w: WeatherSample) {
   let stable = smoothstep(0.35, 0.88, w.strat);
@@ -276,6 +281,10 @@ fn applyCloudWeather(w: WeatherSample) {
   gDry = U.uClimate.z * (1.0 - 0.96 * moistStorm);
   gSheet = stable * front * (1.0 - ascent) * (1.0 - gDry);
   gStorm = smoothstep(0.40, 0.64, w.conv) * front * (1.0 - U.uClimate.y);
+  // A moist, stable column can support a detached middle bank. Leave
+  // dry slots open and let deep convection supply its own upper cloud.
+  gMiddle = smoothstep(0.42, 0.85, w.highCov) * smoothstep(0.12, 0.60, w.cov)
+    * stable * (1.0 - ascent) * (1.0 - gDry) * (1.0 - 0.72 * gIce);
   gStrat = w.strat;
   gConv = w.conv;
   gRainband = w.rainband;
@@ -349,7 +358,8 @@ fn cloudCeiling(p: vec3f, lift: f32) -> f32 {
   let thick = textureSampleLevel(uNoise, sNoise, cf.qw / 165000.0 + 0.37, noiseLod(165000.0)).b;
   let conv = smoothstep(0.22, 0.78, gConv);
   let tower = towerTop(wide, thick, conv, bankStructure(cf.root));
-  return U.uShellBase + lift + gLclShift + (topBase(thick) + tower) * U.uShellDepth;
+  let ceiling = max(topBase(thick) + tower, select(0.0, MID_TOP, gMiddle > 0.0));
+  return U.uShellBase + lift + gLclShift + ceiling * U.uShellDepth;
 }
 
 // Ease resolved cellular relief back into the parent cloud field as
@@ -399,7 +409,7 @@ fn tornRim(up: vec3f, height: f32, folds: vec4f, cell: vec4f, filterWidth: f32) 
   return vec2f(fibre - 0.49, smoothstep(0.39, 0.76, air.b * 0.55 + fibre * 0.70));
 }
 
-fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
+fn lowerDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let baseR = U.uShellBase + lift + gLclShift;
   let hRaw = (length(p) - baseR) / U.uShellDepth;
   if (hRaw < -0.04 || hRaw > 1.0) { return 0.0; }
@@ -523,7 +533,38 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   top = max(0.070, min(top, 0.52) + headroom * excess * inverseSqrt(headroom * headroom + excess * excess));
   // Project the cap onto the base so gaps between shallow cells do not
   // fill in at another height. A polar sheet stretches into wind rows.
+  // Follow the advected latitude without a longitude seam. A broad
+  // crosswind bends several streets together. Keep the low rolls at
+  // a fixed scale as the camera descends and as local weather changes.
   let inversion = gMarine + gIce;
+  let stableDeck = max(inversion, strat * (1.0 - conv) * 0.27 * (1.0 - gDry)) * (1.0 - gSheet);
+  var pattern = 0.5;
+  var frontalBreak = 0.0;
+  if (stableDeck > 0.0 || gSheet > 0.0) {
+    let root = cf.up * U.uShellBase;
+    let climate = textureSampleLevel(uNoise, sNoise, cf.root / 198000.0 + 0.38, noiseLod(198000.0)).rgb;
+    let eddy = textureSampleLevel(uNoise, sNoise, cf.root / 37400.0, noiseLod(37400.0)).rba - 0.5;
+    let flow = root + vec3f(0.0, 0.12 * root.z + (climate.b - 0.5) * 11500.0 + eddy.y * 2250.0, 0.0);
+    let stripe = textureSampleLevel(uNoise, sNoise,
+      cloudRotate2(flow / vec3f(112000.0, 10700.0, 112000.0)), noiseLod(10700.0)).ra;
+    let rows = smoothstep(0.39, 0.63, 0.68 * stripe.r + 0.32 * stripe.g);
+    // Dry centres leave a network of shared walls. In humid regions,
+    // neighbouring filled cores meet at narrow subsiding seams.
+    let grid = textureSampleLevel(uCells, sNoise, (cf.root + 5700.0 * eddy) / 42500.0 + 0.26, noiseLod(42500.0));
+    let closed = smoothstep(0.39, 0.57, climate.r + 0.28 * (cov - 0.70));
+    let walls = 1.0 - smoothstep(0.11, 0.48, grid.r);
+    let cores = smoothstep(0.14, 0.63, grid.r + (grid.g - 0.5) * 0.70);
+    let cells = mix(walls, cores, closed);
+    let streets = smoothstep(0.48, 0.61, climate.b + 0.16 * gIce);
+    pattern = sat(mix(cells, rows, streets) + 0.52 * (grid.a - 0.5) + 0.22 * (grid.b - 0.5) + 0.30 * eddy.x);
+    // A broad sheared rain shield with patchy dry intrusions at its edges.
+    if (gSheet > 0.0) {
+      let belt = textureSampleLevel(uNoise, sNoise,
+        cloudRotate1(flow / vec3f(312000.0, 69000.0, 312000.0)), noiseLod(69000.0)).ba;
+      frontalBreak = gSheet * (1.0 - smoothstep(0.28, 0.55, 0.40 * belt.x + 0.36 * belt.y + 0.24 * band));
+    }
+    top *= 1.0 - stableDeck * 0.29 * (1.0 - pattern);
+  }
   var cell = 0.5;
   if (inversion > 0.0) {
     let polar = cf.root * 0.32 + cloudRotate1(vec3f(0.0, cf.up.y * U.uShellBase, 0.0)) * 0.68;
@@ -534,6 +575,7 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
     let field = textureSampleLevel(uNoise, sNoise, aligned / scale, noiseLod(scale)).ra;
     let seam = field.x * 0.74 + field.y * 0.26;
     cell = smoothstep(0.31, 0.74, seam + gMarine * (0.13 * (base - 0.5) + 0.15 * (small - 0.5)));
+    cell = mix(cell, pattern, 0.49);
     let crown = 0.18 + 0.42 * cell + 0.18 * cluster + 0.22 * roll;
     top = mix(top, deck * crown, inversion);
   }
@@ -606,6 +648,15 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let pores = mix(0.17 + 0.96 * gaps, 1.0, smoothstep(280.0, 980.0, max(gFootprint, gStepFilter)));
   occupancy = mix(occupancy, min(1.12, opening * pores * (1.0 - 0.38 * bank.x)), inversion);
   occupancy = mix(occupancy, max(occupancy, 1.08 * cov), gSheet * 0.90);
+  // Keep the solid core of a saturated front. Rows open up along its
+  // drier flanks, with the strongest subsidence under marine inversions.
+  let organized = min(1.17, (0.16 + 1.12 * pattern) * (0.22 + 0.88 * opening));
+  let shelter = smoothstep(0.58, 0.92, cov) * (1.0 - inversion);
+  let ridges = max(occupancy, organized);
+  occupancy = mix(occupancy, mix(organized, ridges, shelter), stableDeck * 0.68);
+  occupancy *= 1.0 - 0.83 * frontalBreak * (1.0 - 0.86 * hold);
+  // Condensation also collects along the upwind side of wet banks.
+  occupancy += 0.064 * stableDeck * shelter * pattern;
   let cut = 1.0 - occupancy;
 
   let rawExcess = (rank * profile - max(cut, cut * profile)) / max(occupancy, 1e-4) + anvilBoost * (1.0 + 1.9 * gStorm)
@@ -704,6 +755,47 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let orbitalSoft = mix(1.0, 0.32 + 0.78 * sat(bodyExcess * 1.15), mesoFar);
   let condensate = 1.0 + 0.36 * gMarine + 0.44 * gSheet - 0.35 * gIce - 0.48 * gDry;
   return d * filling * borderTaper * orbitalSoft * mix(1.0, 1.08, strat) * condensate;
+}
+
+// A second volume in the same march gives the banks independent parallax,
+// self-shadowing and a continuous crossing, including rays between decks.
+fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
+  gDeckBase = 0.0;
+  let low = lowerDensity(p, cover, lod, near, lift);
+  let h = (length(p) - U.uShellBase - lift - gLclShift) / U.uShellDepth;
+  if (gMiddle <= 0.0 || h <= 0.47 || h >= MID_TOP) { return low; }
+
+  // Tilt the mid-level flow across the low rolls, below the ice streamers.
+  // Project the patch onto a fixed radius so it holds together vertically.
+  let up = normalize(U.uCloudMat * p);
+  let root = up * U.uShellBase;
+  let warp = textureSampleLevel(uNoise, sNoise, cloudRotate2(root) / 118000.0, noiseLod(118000.0)).rgb - 0.5;
+  let flow = root + vec3f(0.0, 0.34 * root.x, 0.0) + warp * 9200.0;
+  let belt = textureSampleLevel(uNoise, sNoise,
+    cloudRotate1(flow / vec3f(142000.0, 44000.0, 142000.0)), noiseLod(44000.0)).ba;
+  let sheet = smoothstep(0.46, 0.67, 0.64 * belt.x + 0.36 * belt.y + 0.09 * gSheet);
+  if (sheet <= 0.0) { return low; }
+
+  let centre = 0.65 + 0.10 * warp.x + 0.05 * (belt.y - 0.5);
+  let width = 0.072 + 0.022 * gSheet;
+  let height = (h - centre) / width;
+  if (abs(height) >= 1.0) { return low; }
+  let ripple = textureSampleLevel(uNoise, sNoise,
+    cloudRotate2(flow / vec3f(24000.0, 9500.0, 24000.0)), noiseLod(9500.0)).rg;
+  let clumps = textureSampleLevel(uDetailNoise, sDetailNoise,
+    cloudRotate1(flow + up * (h - centre) * U.uShellDepth) / 5100.0 + ripple.x * 0.15, noiseLod(5100.0)).g;
+  let tuft = 0.40 * ripple.r + 0.24 * ripple.g + 0.36 * clumps;
+  let fill = smoothstep(0.44, 0.64, tuft + 0.065 * gSheet + 0.085 * (sheet - 0.65));
+  let depth = 0.36 + 0.64 * fill;
+  let profile = 1.0 - smoothstep(0.09, depth, abs(height));
+  let mid = gMiddle * sheet * profile * (0.39 * fill + 0.021 * gSheet);
+  if (mid > low) {
+    gDeckBase = centre - width;
+    gCrown = centre + width;
+    gTurret = 0.0;
+    gHollow = 1.0 - fill * 0.78;
+  }
+  return max(low, mid);
 }
 `;
 
