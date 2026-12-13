@@ -470,9 +470,13 @@ fn lowerDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   // At shallow orbital angles fine isolated billows collapse to
   // dots. Let the underlying cluster carry the silhouette instead.
   let approach = smoothstep(0.0, 0.18, gOverhead) * (1.0 - smoothstep(325.0, 880.0, gFootprint));
-  let grouping = approach * (1.0 - 0.48 * gCellDetail);
+  let grouping = approach * (1.0 - 0.29 * gCellDetail);
   let group = 0.32 * base + 0.29 * wide + 0.21 * meso + 0.18 * thick;
-  shape = mix(shape, group, 0.73 * grouping);
+  shape = mix(shape, group, 0.86 * grouping);
+  // Keep the cap and base of the same column together. Otherwise the
+  // high-frequency vertical jitter still cuts holes through a thin bank
+  // long after the corresponding horizontal lobe has faded away.
+  small = mix(small, 0.6 * base + 0.4 * meso, 0.63 * grouping);
   shape = mix(shape, envelope, 0.72 * distant);
   let rank = 1.0 / (1.0 + exp(-1.702 * (shape - 0.505) / spread));
   let baseVal = sat((shape - 0.18) / 0.64);
@@ -649,7 +653,8 @@ fn lowerDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   if (broken > 0.0) {
     let dry = textureSampleLevel(uNoise, sNoise, cf.root / 9200.0, noiseLod(9200.0)).ra;
     let gap = 1.0 - smoothstep(0.31, 0.56, dry.r * 0.54 + dry.g * 0.46);
-    occupancy = mix(opening, min(opening, 0.99) * (1.0 - 0.83 * gap), broken);
+    let channel = mix(gap, smoothstep(0.30, 0.67, 1.0 - group), 0.74 * grouping);
+    occupancy = mix(opening, min(opening, 0.99) * (1.0 - 0.83 * channel), broken);
   }
   occupancy *= 1.0 - 0.64 * bank.x * (1.0 - 0.70 * hold);
   // Separate fair-weather tufts, stitch together wet frontal banks and
@@ -671,7 +676,10 @@ fn lowerDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   // Condensation also collects along the upwind side of wet banks.
   occupancy += 0.064 * stableDeck * shelter * pattern;
   let thinBank = smoothstep(0.14, 0.55, cov) * (1.0 - smoothstep(0.62, 0.94, cov));
-  occupancy *= 1.0 + grouping * thinBank * (0.47 * mass - 0.24);
+  // A sparse field should break along the boundary of its parent
+  // updraft, rather than into many translucent flecks at every height.
+  let family = smoothstep(0.31, 0.70, 0.48 * wide + 0.34 * meso + 0.18 * thick);
+  occupancy *= 1.0 + grouping * thinBank * (0.32 * mass + 0.64 * family - 0.54);
   let cut = 1.0 - occupancy;
 
   let rawExcess = (rank * profile - max(cut, cut * profile)) / max(occupancy, 1e-4) + anvilBoost * (1.0 + 1.9 * gStorm)
@@ -721,7 +729,7 @@ fn lowerDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
 
   // Deep folding tears smooth blobs into billowing cauliflower & dappled bases (even stratus gets cellular roll waves);
   // across 60km..150km..space, meso+base+band ridges carve clear ocean rifts & sculpted lanes into storm shields.
-  let nearFold = mix(0.70, 0.94, 1.0 - strat) * detailVis * (1.0 - 0.70 * distant) * (1.0 - 0.64 * grouping);
+  let nearFold = mix(0.70, 0.94, 1.0 - strat) * detailVis * (1.0 - 0.70 * distant) * (1.0 - 0.88 * grouping);
   let farLane = 0.55 - (meso * 0.45 + base * 0.35 + band * 0.20);
   let orbitCarve = farLane * mix(0.56, 0.86, mesoFar) * (1.0 - 0.64 * cohesion) * (1.0 - 0.55 * distant);
   // Secondary curls cling to the parent lobe. Keep the small positive
@@ -759,7 +767,7 @@ fn lowerDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   // even where none of the larger billows reached the line of sight.
   let attached = smoothstep(-0.095, 0.18, bodyExcess);
   let upper = smoothstep(0.24, 0.58, h);
-  let vapour = mix(1.0, 0.035 + attached * 0.68, max(max(gOverhead, broken), upper));
+  let vapour = mix(1.0, 0.035 + attached * 0.68, max(max(max(gOverhead, grouping), broken), upper));
   // Let wisps survive in the eroded pockets without stacking more
   // extinction on the sunlit core or filling a clear lane.
   let tendrils = 0.16 * ribbons * smoothstep(-0.25, 0.06, bodyExcess);
