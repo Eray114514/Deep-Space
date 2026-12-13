@@ -18,9 +18,11 @@ const soilPoint=new THREE.Vector3();
 const motion=new THREE.Vector3();
 const soilDirection=new THREE.Vector3();
 const TREE_CONTACT_FULL=500, TREE_CONTACT_END=700;
-// Grass this close to where the field is centred stands on sampled soil.
-// Further out it rides the plane of its cell, a few centimetres off.
+// Collision samples are the fallback while the display mesh streams in.
 const GRASS_CONTACT=90;
+// Full contact past the largest blade radius (120 m). Fade only the outer
+// broad patches, by root distance rather than by streaming cell.
+export const GRASS_FIT_FULL=130, GRASS_FIT_END=180;
 // A tree that grew up among others is drawn up toward the light: a little
 // larger all round, never stretched sideways.
 export const GROVE_GROWTH=0.24;
@@ -51,13 +53,46 @@ function treeKind(d, base, cellSeed, lane, stride, grove, roll) {
   return Number(roll >= d[base+21] - 2*steps) + Number(roll >= d[base+22]) + Number(roll >= d[base+23]);
 }
 
+// A cell usually touches only one terrain tile. Track its revision once
+// instead of retaining a quadtree reference at every point of the 7x7 grid.
+function currentGrassTile({node,geometryId,version}) {
+  const mesh=node.mesh;
+  return mesh?.visible && !node.splitActive && mesh.geometry.id===geometryId &&
+    mesh.geometry.attributes.aLodMorph?.version===version;
+}
+
+const grassHit={track:true};
+const grassSamples=(GRASS_GRID+1)**2;
+function sampleGrassFit(lod,cell,fit) {
+  fit.tiles.length=0;
+  fit.valid=true;
+  const n=GRASS_GRID+1;
+  for (let k=0;k<grassSamples;k++) {
+    const point=cellPoint(cell,(k%n)/GRASS_GRID,Math.floor(k/n)/GRASS_GRID);
+    const r=point.length();
+    const radius=lod.renderedRadiusAt(soilDirection.copy(point).multiplyScalar(1/r),grassHit);
+    const {node,geometryId,version}=grassHit;
+    grassHit.node=null;
+    if (node && !fit.tiles.some(tile=>tile.node===node)) fit.tiles.push({node,geometryId,version});
+    // Coarse approach tiles can still carry temporary landing offsets.
+    if (radius==null || grassHit.cellSize>12) {
+      if (radius==null) fit.tiles.length=0;
+      fit.valid=false;
+      return;
+    }
+    const base=cell.contact?.[k]??0;
+    fit.values[k]=base+THREE.MathUtils.clamp(radius-r-base,-0.5,0.5);
+  }
+}
+
 function groundOffset(field,c,lane,s,t,distance) {
   if (!field.wood && !field.shrub) {
     // the published grid, which eases out toward the edge of the sampled soil
     const soil=field.contact, g=GRASS_GRID, at=1+c*(g+1)*(g+1);
     const x=s*g, y=t*g, ix=Math.min(g-1,Math.floor(x)), iy=Math.min(g-1,Math.floor(y));
     const j=at+iy*(g+1)+ix, a=x-ix, b=y-iy;
-    return (soil[j]*(1-a)+soil[j+1]*a)*(1-b)+(soil[j+g+1]*(1-a)+soil[j+g+2]*a)*b;
+    const height=(soil[j]*(1-a)+soil[j+1]*a)*(1-b)+(soil[j+g+1]*(1-a)+soil[j+g+2]*a)*b;
+    return height*(1-THREE.MathUtils.smoothstep(distance,GRASS_FIT_FULL,GRASS_FIT_END));
   }
   const contact=field.cells[c].contact;
   if (!contact) return 0;
@@ -311,70 +346,67 @@ export class SurfaceCells {
     }
     this.soilRevision++;
     this.baseContact=null;
-    this.alignedCells=null;
-    this.stableSamples=0;
   }
 
-  // The analytical height used for collision can be a whole short blade
-  // above/below a displayed triangle. Follow that triangle (including its
-  // LOD morph) on the existing shared soil grid around the walker. Never
-  // write a view-dependent correction into the deterministic cell cache.
+  // Collision includes detail filtered out of the displayed triangles.
+  // A 20 cm difference can bury a whole patch of short grass. Fit all
+  // blade tiers and the broad patches throughout their overlap.
   alignGrass(camera,alt=0) {
-    if (!this.cells.length || !this.contact?.[0] || !this.planet.lod?.renderedRadiusAt) return;
+    const lod=this.planet?.lod;
+    if (!this.cells.length || !this.contact || !lod?.renderedRadiusAt) return;
     if (alt>35) {
       if (this.baseContact) {
-        this.contact.set(this.baseContact);
+        this.contact=this.baseContact;
         this.baseContact=null;
         this.soilRevision++;
       }
       return;
     }
-    const now=performance.now();
-    const settled=this.stableSamples>=4 && this.alignedCamera.distanceToSquared(camera)<0.01;
-    if (this.baseContact && now-this.alignedAt<(settled ? 300 : 40)) return;
-    this.alignedAt=now;
-    (this.alignedCamera??=new THREE.Vector3()).copy(camera);
-    this.baseContact??=this.contact.slice();
-    this.alignedCells??=new Uint8Array(this.contact[0]);
-    const n=GRASS_GRID+1, extent=22;
-    let changed=false;
-    for (let i=0;i<this.contact[0];i++) {
-      const cell=this.cells[i];
-      const at=1+i*n*n;
-      const close=cell.origin.distanceToSquared(camera)<(extent+this.size*2)**2;
-      if (!close && !this.alignedCells[i]) continue;
-      this.alignedCells[i]=Number(close);
-      // The grid belongs to the cell, so a change of floating origin or a
-      // streaming publish doesn't invalidate its triangle intersections.
-      const samples=cell.surfaceSamples??=new Array(n*n);
-      for (let k=0;k<n*n;k++) {
-        let value=this.baseContact[at+k];
-        if (close) {
-          const point=cellPoint(cell,(k%n)/GRASS_GRID,Math.floor(k/n)/GRASS_GRID);
-          const distance=point.distanceTo(camera);
-          if (distance<extent) {
-            const r=point.length();
-            const sample=samples[k]??={track:true};
-            const node=sample.node, mesh=node?.mesh;
-            if (!mesh?.visible || node.splitActive || mesh.geometry.id!==sample.geometryId ||
-                mesh.geometry.attributes.aLodMorph?.version!==sample.version) {
-              sample.node=null;
-              sample.radius=this.planet.lod.renderedRadiusAt(soilDirection.copy(point).multiplyScalar(1/r),sample);
-            }
-            const radius=sample.radius;
-            // Ignore coarse approach tiles and their temporary landing offsets.
-            if (radius!=null && sample.cellSize<=12) {
-              const weight=1-THREE.MathUtils.smoothstep(distance,12,extent);
-              value+=weight*THREE.MathUtils.clamp(radius-r-value,-0.5,0.5);
-            }
-          }
-        }
-        if (Math.abs(value-this.contact[at+k])<0.0005) continue;
-        this.contact[at+k]=value;
-        changed=true;
+    const now=performance.now(), wide=!!this.inner;
+    if (!this.baseContact) {
+      this.baseContact=this.contact;
+      // Include the travel margin so the next rebase cannot uncover a strip
+      // of uncorrected ground. The wide field has no collision samples.
+      const reach=Math.min(this.radius,GRASS_FIT_END)+(this.margin??18)+this.size*2;
+      let count=this.cells.length;
+      while (count && this.distances[count-1]>reach) count--;
+      this.contact=new Float32Array(1+count*grassSamples);
+      this.contact.set(this.baseContact.subarray(0,this.contact.length));
+      this.contact[0]=count;
+      this.fitCursor=0;
+      // Republish cached roots immediately. Rechecking the terrain tiles
+      // can take several frames and must never flash the old collision grid.
+      for (let i=0;i<count;i++) {
+        const cell=this.cells[i];
+        if (cell.fit?.valid) this.contact.set(cell.fit.values,1+i*grassSamples);
       }
+      this.soilRevision++;
+    } else if (!this.fitCursor && now-this.alignedAt<(wide ? 150 : 60)) return;
+
+    const deadline=now+(wide ? 0.35 : 0.6);
+    let changed=false;
+    while (this.fitCursor<this.contact[0]) {
+      const i=this.fitCursor++, cell=this.cells[i];
+      if (wide && cell.origin.distanceToSquared(camera)>(GRASS_FIT_END+2*this.size)**2) continue;
+      const fit=cell.fit??={values:new Float32Array(grassSamples),tiles:[],valid:false};
+      const stale=!fit.tiles.length || !fit.tiles.every(currentGrassTile);
+      if (stale) {
+        const wasValid=fit.valid;
+        sampleGrassFit(lod,cell,fit);
+        const at=1+i*grassSamples;
+        if (fit.valid) this.contact.set(fit.values,at);
+        else if (wasValid) {
+          if (i<this.baseContact[0]) this.contact.set(this.baseContact.subarray(at,at+grassSamples),at);
+          else this.contact.fill(0,at,at+grassSamples);
+        }
+        changed ||= fit.valid || wasValid;
+      }
+      if ((stale || !(i%64)) && performance.now()>=deadline) break;
     }
-    this.stableSamples=changed ? 0 : this.stableSamples+1;
+    if (this.fitCursor===this.contact[0]) {
+      this.fitCursor=0;
+      this.alignedAt=now;
+    }
     if (changed) this.soilRevision++;
   }
 

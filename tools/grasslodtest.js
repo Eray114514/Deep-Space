@@ -79,8 +79,8 @@ for (const offset of [new Vector3(0, 1.7, -2.5), new Vector3(-32, 2.4, 17.1)]) {
   });
 }
 
-// A level triangle twenty centimetres above the collision plane. The display
-// correction is local to the camera and must never leak into cached roots.
+// The same low turf used to disappear under this triangle past 22 m and
+// emerge again on approach. Neither travel direction may change the fit.
 const field = new SurfaceCells(false, 84);
 const camera = new Vector3(0, 1200001.7, 0);
 const ground = 1200000;
@@ -97,10 +97,14 @@ field.planet = { lod: { renderedRadiusAt(dir, sample) {
 field.alignGrass(camera);
 assert.ok(field.contact.subarray(1).every(h => Math.abs(h - 0.2) < 1e-5));
 assert.ok(field.cells[0].contact.every(h => h === 0));
-field.alignedAt = -Infinity;
-field.alignGrass(camera.clone().add(new Vector3(50, 0, 0)));
+for (const distance of [16, 22, 38, 50, 38, 22, 16, 0]) {
+  field.alignedAt = -Infinity;
+  field.alignGrass(camera.clone().add(new Vector3(distance, 0, 0)));
+  assert.ok(field.contact.subarray(1).every(h => Math.abs(h - 0.2) < 1e-5));
+}
+field.alignGrass(camera, 60);
 assert.ok(field.contact.subarray(1).every(h => h === 0));
-assert.equal(field.soilRevision, 2);
+assert.ok(field.cells[0].contact.every(h => h === 0));
 
 // The cached hit is valid only while the same visible geometry and its
 // per-vertex morph survive. Both a new LOD and edge stitching invalidate it.
@@ -131,4 +135,27 @@ assert.ok(Math.abs(field.contact[1] - 0.25) < 1e-5);
 mesh.visible = false;
 align();
 assert.equal(samples, 4 * count);
+
+// Broad replacements have no collision prefix. Their first visible
+// roots must still agree with the blade field, even after reordering.
+mesh.visible = true;
+const wide = new SurfaceCells(false, 340);
+wide.inner = 96;
+wide.margin = 54;
+wide.planet = field.planet;
+wide.cells = [{ origin:field.cells[0].origin.clone(), data }];
+wide.distances = [110];
+wide.contact = new Float32Array(1);
+const farEye = camera.clone().add(new Vector3(110, 0, 0));
+wide.alignGrass(farEye);
+assert.deepEqual(wide.contact, field.contact);
+const before = samples;
+wide.cells.unshift({ origin:new Vector3(0, ground, 80), data });
+wide.distances.unshift(30);
+wide.baseContact = null;
+wide.contact = new Float32Array(1);
+wide.alignGrass(farEye);
+assert.deepEqual(wide.contact.subarray(1 + count), field.contact.subarray(1));
+assert.equal(samples, before + count);
+assert.equal(wide.cells[1].contact, undefined);
 console.log('PASS: meadow LOD boundaries preserve geometry and shading for 16 patch variants');

@@ -228,6 +228,23 @@ try {
       await readMatrices();
     }
     if (!partial) throw Error('Missing partial grass coverage at field edge');
+    // Broad grass must keep the same contact as the blades, then ease back
+    // to the cell plane. Compare the GPU roots to the gameplay query.
+    p[42]=1000;
+    for (const eye of [110,155,190]) {
+      p[21]=eye;
+      field.camera.copy(field.origin);
+      field.camera.y+=eye;
+      const expected=field.nearby(field.origin,20,0,1);
+      const matrices=await readMatrices();
+      if (!expected.length || matrices.length!==16*expected.length) throw Error('Missing distant grass');
+      for (let i=0;i<matrices.length;i+=16) {
+        const root=new T.Vector3().fromArray(matrices,i+12).add(field.origin);
+        const found=expected.findIndex(e=>root.distanceToSquared(e.root)<1e-8);
+        if (found<0) throw Error('Broad grass contact diverged at '+eye);
+        expected.splice(found,1);
+      }
+    }
     if (new Set(wear.values()).size<3) throw Error('Uniform ground cover');
     const error=await device.popErrorScope(); device.destroy();
     return {counts,maxError,transitions,error:error?.message};
