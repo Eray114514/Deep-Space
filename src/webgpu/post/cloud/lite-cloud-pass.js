@@ -60,6 +60,7 @@ const _rotation = new THREE.Matrix3();
 const _ground = new THREE.Vector3();
 const _shadowView = new THREE.Matrix4();
 const _shadowFrustum = new THREE.Frustum();
+const _cornerRay = new THREE.Vector3();
 
 // All readers of the shadow atlas lie inside the cloud shell or the terrain
 // shadow fade below it. Use only the four lateral planes: the ray marcher
@@ -80,6 +81,48 @@ export function cloudShadowInView(u, camera) {
     if (_shadowFrustum.planes[i].constant < -radius - margin) return false;
   }
   return true;
+}
+
+// Project the view cone onto the sun's shadow plane. A plane normal with
+// positive dot product against all four corner rays also bounds every
+// intermediate ray (positive combinations). Include both FSR projections.
+export function cloudShadowWedge(u, composite, left, right) {
+  left.set(0, 0, 0);
+  right.set(0, 0, 0);
+  const x = u.uShadowX.value, y = u.uShadowY.value;
+  const eye = u.uCameraLocal.value;
+  // Surface taps shift up to .375 / .06 pixels. The coarser of the two
+  // trilinear levels spans <= 2 * 2^.35 * .35 / .06 pixels per texel,
+  // with a bilinear box footprint of <= 1.5 texels per axis.
+  const guard = 48 * composite.uFullPixelAngle.value + 0.0001;
+  let low = -Infinity, high = Infinity, reference;
+  for (const view of [u, composite]) {
+    for (let i = 0; i < 4; i++) {
+      const d = _cornerRay.set(i & 1 ? 1 : -1, i & 2 ? 1 : -1, 1)
+        .applyMatrix4(view.uInvProjection.value)
+        .transformDirection(u.uCameraWorld.value).transformDirection(u.uWorldToLocal.value);
+      const a = d.dot(x), b = d.dot(y);
+      const len = Math.hypot(a, b);
+      if (!(len > guard)) return;
+      let angle = Math.atan2(b, a);
+      reference ??= angle;
+      if (angle - reference > Math.PI) angle -= 2 * Math.PI;
+      if (angle - reference < -Math.PI) angle += 2 * Math.PI;
+      const half = Math.acos(guard / len);
+      low = Math.max(low, angle - half);
+      high = Math.min(high, angle + half);
+      if (low >= high) return; // Sun or anti-sun in view, keep the full atlas.
+    }
+  }
+  // Leave the entire mip footprint of the cloud march (LOD <= 1.6)
+  // plus slack for roundoff on large planets and high orbits.
+  const padding = 12 * u.uShadowExtent.value / 512 + 32 + eye.length() * 1e-4;
+  const cx = eye.dot(x), cy = eye.dot(y);
+  for (const plane of [left, right]) {
+    const angle = plane === left ? low : high;
+    plane.set(Math.cos(angle), Math.sin(angle), 0);
+    plane.z = padding - plane.x * cx - plane.y * cy;
+  }
 }
 
 const SUBPIXEL_CYCLE = [[-0.25, -0.25], [0.25, 0.25], [0.25, -0.25], [-0.25, 0.25]];
@@ -227,6 +270,8 @@ export class LiteCloudPassWebGPU {
       uShadowY: shadow.uShadowY,
       uShadowCenter: shadow.uShadowCenter,
       uShadowExtent: shadow.uShadowExtent,
+      uClipLeft: { value: new THREE.Vector3() },
+      uClipRight: { value: new THREE.Vector3() },
       uExtinction: extinction,
     };
     this.resolveUniforms = {
@@ -548,7 +593,15 @@ export class LiteCloudPassWebGPU {
     u.uShadowExtent.value = extent;
     // Keep the snapping anchor and basis continuous when the body re-enters
     // the frame. Temporal cloud resolve still runs over its previous history.
-    if (cloudShadowInView(u, this.camera)) this.shadowPass.render(this.shadowTarget, { encoder });
+    if (!cloudShadowInView(u, this.camera)) return;
+    const { uClipLeft, uClipRight } = this.shadowUniforms;
+    if (this.camera?.isPerspectiveCamera) {
+      cloudShadowWedge(u, this.compositeUniforms, uClipLeft.value, uClipRight.value);
+    } else {
+      uClipLeft.value.setScalar(0);
+      uClipRight.value.setScalar(0);
+    }
+    this.shadowPass.render(this.shadowTarget, { encoder });
   }
 
   #sampleListener(planet, u) {
@@ -636,6 +689,8 @@ export class LiteCloudPassWebGPU {
     // textures. Submit them in dependency order in one command buffer.
     const device = this.renderer.backend.device;
     const encoder = sharedEncoder ?? device.createCommandEncoder({ label: 'LiteCloud' });
+    const viewSpan = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov || 60) / 2);
+    this.compositeUniforms.uFullPixelAngle.value = viewSpan / Math.max(1, readBuffer.height);
     if (this.shadowsEnabled) this.#renderShadowMap(planet, encoder);
 
     const pixels = readBuffer.width * readBuffer.height;
@@ -669,7 +724,6 @@ export class LiteCloudPassWebGPU {
       sub.set(0, 0);
     }
     u.uMarchTexel.value.set(1 / width, 1 / height);
-    const viewSpan = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov || 60) / 2);
     u.uPixelAngle.value = viewSpan / Math.max(1, histH) * (ratio === 2 ? 1.15 : 1);
 
     const sceneDepth = this.atmospherePass?.sceneDepthTexture || readBuffer.depthTexture || null;
@@ -697,7 +751,6 @@ export class LiteCloudPassWebGPU {
 
     const c = this.compositeUniforms;
     c.uHistTexel.value.set(1 / histW, 1 / histH);
-    c.uFullPixelAngle.value = viewSpan / Math.max(1, readBuffer.height);
 
     const r = this.resolveUniforms;
     r.uHistTexel.value.set(1 / read.width, 1 / read.height);
