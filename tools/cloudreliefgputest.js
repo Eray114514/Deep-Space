@@ -168,6 +168,7 @@ try {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const band = (p, i) => p[i] - (p[i - 8] + p[i + 8] + p[i - w * 8] + p[i + w * 8]) * 0.25;
     let previous, sum = 0, detail = 0, count = 0;
+    let rimSum = 0, rimCount = 0, spikes = 0;
     const deadline = performance.now() + 30000;
     for (let frame = 0; frame < 32; frame++) {
       const dir = coast.map((v, i) => v + forward[i] * frame * 6 / 1200000);
@@ -184,18 +185,33 @@ try {
         for (let x = 2; x < w - 2; x += 2) {
           const i = (y * w + x) * 4 + 1;
           const value = band(pixels, i);
-          sum += (value - band(previous, i)) ** 2;
+          const change = value - band(previous, i);
+          sum += change ** 2;
+          // A few bright sparks can be hidden in the mean over the sky.
+          // Select edges in the previous frame, before measuring change.
+          const slope = Math.abs(previous[i + 8] - previous[i - 8])
+            + Math.abs(previous[i + w * 8] - previous[i - w * 8]);
+          if (slope >= 14) {
+            rimSum += change ** 2;
+            rimCount++;
+            if (Math.abs(change) > 3) spikes++;
+          }
           detail += value ** 2;
           count++;
         }
       }
       previous = pixels;
     }
-    return { flicker: Math.sqrt(sum / count), detail: Math.sqrt(detail / count) };
+    return {
+      flicker: Math.sqrt(sum / count), detail: Math.sqrt(detail / count),
+      rimRms: Math.sqrt(rimSum / rimCount), spikeRate: spikes / rimCount, rimCount,
+    };
   }, { coast, forward });
   console.log('Moving rim', flight);
-  assert.ok(flight.detail > 0.6 && flight.flicker < 0.6,
+  assert.ok(flight.detail > 0.75 && flight.flicker < 0.43,
     'Moving cloud edges should retain fine structure without sparkling');
+  assert.ok(flight.rimCount > 150000 && flight.rimRms < 0.55 && flight.spikeRate < 0.001,
+    'Bright moving rims should remain distinct and free of frequent high-contrast spikes');
   const mist = await capture(coast, 3400, -0.156, image => detail(image, 260, 850));
   // Follow the projected heading through the bank. The old deck stayed
   // opaque all the way through these three positions. A clear valley

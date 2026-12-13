@@ -661,8 +661,8 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
       let jitter = mix(mix(0.5, phaseStep, mix(0.75, 0.48, descending)), samplePhase, grazingMarch);
       // Narrow the random phase where the shorter steps already
       // resolve a wisp. Retain the full distribution on long intervals.
-      let centred = localRay * (1.0 - smoothstep(32.0, 110.0, dt));
-      let ts = t + dt * mix(jitter, 0.5, 0.66 * centred);
+      let centred = localRay * (1.0 - smoothstep(52.0, 155.0, dt));
+      let ts = t + dt * mix(jitter, 0.5, 0.80 * centred);
       let p = ro + rd * ts;
       let cell = i32(floor((ts - t0) / weatherStep));
       let segment = t0 + f32(cell) * weatherStep;
@@ -1068,20 +1068,44 @@ fn texelCoord(cellIn: vec2i) -> vec2i {
 
 // Nine bilinear taps centred on the ray. Reconstruct the full footprint
 // while in motion, when a single jittered ray cannot describe a thin rim.
-fn movingFootprint(uv: vec2f) -> vec4f {
-  let o = U.uCloudTexel * 1.36;
+struct MovingCloud {
+  color: vec4f,
+  deviation: vec4f,
+}
+
+fn movingFootprint(uv: vec2f) -> MovingCloud {
+  let o = U.uCloudTexel * 1.56;
   let x = vec2f(o.x, 0.0);
   let y = vec2f(0.0, o.y);
   let centre = textureSampleLevel(tCurrent, sHistory, uv, 0.0);
-  let axes = textureSampleLevel(tCurrent, sHistory, uv + x, 0.0)
-    + textureSampleLevel(tCurrent, sHistory, uv - x, 0.0)
-    + textureSampleLevel(tCurrent, sHistory, uv + y, 0.0)
-    + textureSampleLevel(tCurrent, sHistory, uv - y, 0.0);
-  let corners = textureSampleLevel(tCurrent, sHistory, uv + x + y, 0.0)
-    + textureSampleLevel(tCurrent, sHistory, uv + x - y, 0.0)
-    + textureSampleLevel(tCurrent, sHistory, uv - x + y, 0.0)
-    + textureSampleLevel(tCurrent, sHistory, uv - x - y, 0.0);
-  return (4.0 * centre + 2.0 * axes + corners) / 16.0;
+  let left = textureSampleLevel(tCurrent, sHistory, uv - x, 0.0);
+  let right = textureSampleLevel(tCurrent, sHistory, uv + x, 0.0);
+  let up = textureSampleLevel(tCurrent, sHistory, uv - y, 0.0);
+  let down = textureSampleLevel(tCurrent, sHistory, uv + y, 0.0);
+  let axes = left + right + up + down;
+  let nw = textureSampleLevel(tCurrent, sHistory, uv - x - y, 0.0);
+  let ne = textureSampleLevel(tCurrent, sHistory, uv + x - y, 0.0);
+  let sw = textureSampleLevel(tCurrent, sHistory, uv - x + y, 0.0);
+  let se = textureSampleLevel(tCurrent, sHistory, uv + x + y, 0.0);
+  let corners = nw + ne + sw + se;
+  let filtered = (4.0 * centre + 2.0 * axes + corners) / 16.0;
+  // Restore contrast at billow scale only. Leave single-ray grain out
+  // of the detail band and keep premultiplied light and opacity paired.
+  let d = 3.2 * U.uCloudTexel;
+  let e = vec2f(d.x, -d.y);
+  let surround = (textureSampleLevel(tCurrent, sHistory, uv + d, 0.0)
+    + textureSampleLevel(tCurrent, sHistory, uv - d, 0.0)
+    + textureSampleLevel(tCurrent, sHistory, uv + e, 0.0)
+    + textureSampleLevel(tCurrent, sHistory, uv - e, 0.0)) * 0.25;
+  let boost = clamp((filtered - surround) * 0.12, vec4f(-0.02), vec4f(0.02));
+  let enhanced = filtered + boost;
+  // Sample the bounds on the same continuous grid as the colour.
+  // An isolated bright tap has little influence on the mean deviation.
+  let dev = (4.0 * abs(centre - filtered)
+    + 2.0 * (abs(left - filtered) + abs(right - filtered) + abs(up - filtered) + abs(down - filtered))
+    + abs(nw - filtered) + abs(ne - filtered) + abs(sw - filtered) + abs(se - filtered)) / 16.0;
+  let color = clamp(enhanced, min(centre, filtered), max(centre, filtered));
+  return MovingCloud(color, dev);
 }
 
 fn maskedTexel(cellIn: vec2i) -> vec4f {
@@ -1157,9 +1181,11 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
       for (var x = -1; x <= 1; x++) {
         let tc = texelCoord(cell + vec2i(x, y));
         let z = textureLoad(tCurrentAux, tc, 0).w;
+        // The tent weight vanishes at the boundary where a tap
+        // leaves the 3x3 window, keeping the projected depth continuous.
         let delta = vec2f(f32(x), f32(y)) - off;
         let w = select(0.0, 1.0 - textureLoad(tCurrent, tc, 0).a, z > 0.0)
-          * max(0.0, 1.0 - dot(delta, delta) * 0.38);
+          * max(0.0, 1.0 - abs(delta.x) / 1.5) * max(0.0, 1.0 - abs(delta.y) / 1.5);
         coverage += w;
         parallax += w / max(z, 0.10);
       }
@@ -1226,7 +1252,7 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   }
   // Resolve billows inside opaque decks according to local contrast.
   // Beyond that, even a translucent edge can span multiple march steps.
-  // Both paths reject near geometry, and history diffusion stops in motion.
+  // Both paths reject near geometry.
   // At orbital altitude the entire deck is distant, but the march
   // already prefilters it. Preserve the edges of small weather cells.
   // Keep the grazing-ray filter at the horizon. Diffusing a short
@@ -1243,10 +1269,13 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
     * select(0.0, 1.0, km > 0.0) * (1.0 - 0.46 * smoothstep(0.18, 0.43, sigma.a));
   let distant = inAir * smoothstep(28000.0, 68000.0, distance) * select(0.0, 1.0, km > 0.0);
   // A thin shoulder seen almost edge-on can cross several long ray steps
-  // before becoming opaque. Include these faces in stationary history
-  // diffusion, without softening the flying camera or near cloud silhouettes.
+  // before becoming opaque. Diffuse stationary history on those faces.
   let shoulder = inAir * smoothstep(16000.0, 42000.0, distance) * select(0.0, 1.0, km > 0.0);
-  var history = sampleHistoryCatmullRom(uv, deck * stationary, max(shoulder, close * 0.31) * stationary);
+  // Damp subpixel ringing in the reprojected signal during flight.
+  // A new ray still replaces the history at disocclusions.
+  let transport = tracking * (1.0 - occluded) * (1.0 - 0.6 * downward);
+  let diffusion = max(max(shoulder, close * 0.31) * stationary, 0.78 * transport);
+  var history = sampleHistoryCatmullRom(uv, deck * stationary, diffusion);
   if (history.a < 0.0) { return spatial; }
   // When a wisp uncovers distant cirrus, that background has almost
   // no parallax. Bound the old foreground by the new neighbourhood
@@ -1254,16 +1283,23 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   let crossing = smoothstep(0.5, 6.0, length(U.uCameraDelta))
     * (1.0 - smoothstep(0.0, 18000.0, r0 - U.uShellTop));
   let clampDrive = max(smoothstep(0.25, 1.5, motion), max(crossing, occluded));
-  let gamma = mix(1.85, 1.15 + 0.46 * tracking * (1.0 - occluded), clampDrive);
+  let gamma = mix(1.85, 1.15 + 0.64 * tracking * (1.0 - occluded), clampDrive);
   var footprint = m1;
+  var deviation = sigma;
   if (tracking > 0.0 && occluded == 0.0) {
     let rayUv = vUv - vec2f(U.uSubpixel.x, -U.uSubpixel.y) * U.uCloudTexel;
-    footprint = movingFootprint(rayUv);
+    let sample = movingFootprint(rayUv);
+    footprint = sample.color;
+    deviation = sample.deviation;
   }
   let centre = mix(m1, footprint, tracking);
   let pad = ((hi - lo) * 0.22 + vec4f(vec3f(0.018), 0.01)) * (1.0 - occluded * 0.85);
-  let varLo = max(lo - pad, centre - sigma * gamma);
-  let varHi = min(hi + pad, centre + sigma * gamma);
+  // A hard zero-variance clamp snaps to the nearest ray when the last
+  // translucent sample exits the 3x3 neighbourhood. Retain a small
+  // tolerance around the continuous footprint during camera motion.
+  let margin = deviation * 1.12 + vec4f(vec3f(0.009), 0.005);
+  let varLo = mix(max(lo - pad, centre - sigma * gamma), centre - margin, transport);
+  let varHi = mix(min(hi + pad, centre + sigma * gamma), centre + margin, transport);
   let boxLo = mix(lo - pad, varLo, clampDrive);
   let boxHi = mix(hi + pad, varHi, clampDrive);
   let clampAmount = max(clampDrive, max(smoothstep(0.14, 0.80, motion), max(U.uSettling * 0.65, U.uDeckMoving * 0.18)));
@@ -1286,7 +1322,7 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   let filtered = mix(mix(current, m1, filterWeight), footprint, tracking * (1.0 - occluded));
   let gain = 1.0 - orbit * (1.0 - support) * smoothstep(0.025, 0.115, sigma.a);
   let targetColor = mix(vec4f(0.0, 0.0, 0.0, 1.0), filtered, gain);
-  let update = mix(max(exact * U.uCurrentWeight, moving * 0.28), 0.11 + 0.08 * moving, tracking);
+  let update = mix(max(exact * U.uCurrentWeight, moving * 0.28), 0.09 + 0.055 * moving, tracking);
   return mix(history, targetColor, max(update, occluded * 0.5));
 }
 `;
