@@ -445,7 +445,7 @@ export class SpaceControls {
       this.fieldTime += dt;
       const closing = -this.fieldAxis.dot(this.surfaceUp);
       const airEdge = this.atmoHeight * 1.12;
-      this.reentry = this.altitude < airEdge && this.density > 0;
+      this.reentry = closing > .05 && this.altitude < airEdge && this.density > 0;
       this.approach = closing > .05 && this.altitude < Math.max(airEdge * 1.45, 60000);
       // Reserve a final conventional approach and flare. Crossing the gas
       // boundary changes the signature, never the displacement in one step.
