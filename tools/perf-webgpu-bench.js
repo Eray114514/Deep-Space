@@ -7,6 +7,7 @@
 //     every eighth frame outside the throughput interval.
 //     [--profile-cpu] record a separate V8 sampling window after timing.
 //     [--plant-scissor] retain plant vertex processing with 1px camera coverage.
+//     [--pair-refresh] alternate reusing an elapsed refresh and waiting for the next RAF.
 //     [--pair-crowns] compare tree coverage prepass on/off on the same settled pose.
 //     [--plant-groups] measure the cost of each tier by omitting its camera draws.
 //     [--probe-plants] omit only plant camera draws, bracketed by full draws.
@@ -100,7 +101,8 @@ function pageInstrumentation() {
     frames: [], cpu: 0, frameTs: -1, sections: null, gpuFrames: new Map(), frameId: 0,
     counting: false, counts: {}, gpu: { enabled: false },
   };
-  // rAF wrapper: group callbacks by their timestamp; one record per frame.
+  // Group RAF callbacks by timestamp. Keep fence continuations separate
+  // even when a low-resolution clock gives both the same timestamp.
   const raf = window.requestAnimationFrame.bind(window);
   B.presentation = () => window.NMS?._internals?.nodePipeline?.framePacer?.submitted ?? window.NMS?.frame?.();
   const flush = () => {
@@ -112,18 +114,20 @@ function pageInstrumentation() {
       const { render } = NMS._internals.renderer.info;
       B.calls.push(render.drawCalls ?? render.calls);
     }
-    B.frames.push({ ts: B.frameTs, start: B.start, end: B.end, cpu: B.cpu, id: B.frameId, s: B.sections, presented });
+    B.frames.push({ ts: B.frameTs, resumed: B.resumed, start: B.start, end: B.end, cpu: B.cpu, id: B.frameId, s: B.sections, presented });
     if (B.frames.length > 30000) B.frames.splice(0, 10000);
   };
-  window.requestAnimationFrame = (cb) => raf((ts) => {
-    if (ts !== B.frameTs) {
+  B.invoke = (cb, ts, resumed = false) => {
+    if (ts !== B.frameTs || resumed !== B.resumed) {
       flush();
       B.frameTs = ts; B.cpu = 0; B.frameId++; B.sections = null;
       B.start = performance.now();
+      B.resumed = resumed;
     }
     const t0 = performance.now();
     try { cb(ts); } finally { B.end = performance.now(); B.cpu += B.end - t0; }
-  });
+  };
+  window.requestAnimationFrame = cb => raf(ts => B.invoke(cb, ts));
 
   // Exclusive-time section timers (installed later on live objects).
   const stack = [];
@@ -315,6 +319,27 @@ function pageInstrumentation() {
 async function installSections(vegetation = false) {
   const B = window.__bench;
   const { renderer, nodePipeline: P, scene } = NMS._internals;
+  // Time the fence callback and the next RAF separately. A delayed JS
+  // promise includes browser dispatch time, not just device execution.
+  const pacer = P.framePacer;
+  if (pacer && !B.pacerSamples) {
+    const samples = B.pacerSamples = [];
+    const submit = pacer.submittedFrame, wake = pacer.wake, resume = pacer.resume;
+    // A fence can release a refresh that has already happened. Track
+    // this CPU slice without counting it as another display callback.
+    if (resume) pacer.resume = callback => resume.call(pacer, ts => B.invoke(callback, ts, true));
+    pacer.submittedFrame = function () {
+      const now = performance.now();
+      if (samples.length >= 10000) samples.splice(0, 5000);
+      samples.push({ id: B.frameId, start: B.start, submit: now, queued: this.pending });
+      return submit.call(this);
+    };
+    pacer.wake = () => {
+      const last = samples.at(-1);
+      if (last && pacer.waiting) last.ready = performance.now();
+      wake();
+    };
+  }
   const done = [];
   const w = (o, n, l) => B.wrap(o, n, l) && done.push(typeof l === 'string' ? l : n);
   if (vegetation) {
@@ -415,7 +440,8 @@ async function samplePage(ms) {
   B.gpu.reads = [];
   const frames = B.frames.filter((f) => f.id >= startId && f.id <= endId);
   const intervals = [];
-  for (let i = 1; i < frames.length; i++) intervals.push(frames[i].ts - frames[i - 1].ts);
+  const refreshes = frames.filter(f => !f.resumed);
+  for (let i = 1; i < refreshes.length; i++) intervals.push(refreshes[i].ts - refreshes[i - 1].ts);
   const cpu = [];
   let busy = 0;
   for (const f of frames) {
@@ -467,6 +493,14 @@ async function samplePage(ms) {
   };
   // Attribute slow intervals to all callbacks between two submissions,
   // including skipped RAFs. Keep timestamps out of this window.
+  const samples = (B.pacerSamples || []).filter(f => f.id >= startId && f.id <= endId);
+  const submissionsMs = [];
+  for (let i = 1; i < samples.length; i++) {
+    const prev = samples[i - 1], f = samples[i];
+    const ready = prev.ready ?? prev.submit;
+    submissionsMs.push({ interval: f.submit - prev.submit, wait: ready - prev.submit,
+      dispatch: f.start - ready, cpu: f.submit - f.start, queued: f.queued });
+  }
   const slow = [];
   let interval;
   for (const f of frames) {
@@ -485,6 +519,11 @@ async function samplePage(ms) {
     for (const [k, v] of Object.entries(f.s || {})) interval.sections[k] = (interval.sections[k] || 0) + v;
   }
   return {
+    submissionTiming: submissionsMs.length ? {
+      mean: Object.fromEntries(['interval', 'wait', 'dispatch', 'cpu', 'queued'].map(k => [k, mean(submissionsMs.map(f => f[k]))])),
+      slowest: submissionsMs.sort((a, b) => b.interval - a.interval).slice(0, 8)
+        .map(row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, +v.toFixed(2)]))),
+    } : null,
     slowest: slow.sort((a, b) => b.ms - a.ms).slice(0, 8),
     frames: frames.length,
     callbackWindow: windowStats(startId, endId, false),
@@ -539,8 +578,9 @@ async function sampleSustained(ms) {
   }
   const stats = NMS.stats();
   const cpuFrames = bench.frames.filter(f => f.id >= firstFrame && f.id < bench.frameId);
-  const intervals = cpuFrames.slice(1).map((f, i) => f.ts - cpuFrames[i].ts);
-  const elapsed = cpuFrames.length > 1 ? cpuFrames.at(-1).ts - cpuFrames[0].ts : 0;
+  const refreshes = cpuFrames.filter(f => !f.resumed);
+  const intervals = refreshes.slice(1).map((f, i) => f.ts - refreshes[i].ts);
+  const elapsed = refreshes.length > 1 ? refreshes.at(-1).ts - refreshes[0].ts : 0;
   intervals.sort((a, b) => a - b);
   const result = { fps: stats.averageFps, raf: elapsed ? 1000 * intervals.length / elapsed : null,
     presented: { frames: stats.performanceFrames, p50: stats.medianFrameMs, p95: stats.p95FrameMs, max: stats.maximumFrameMs },
@@ -734,6 +774,41 @@ async function pairedDepth(page, crowns = false) {
   return rows;
 }
 
+// Compare a second RAF after an early refresh with consuming that refresh
+// at queue release. Keep both variants bounded to two pending submissions.
+async function pairedRefresh(page) {
+  const rows = [];
+  await page.evaluate(() => {
+    const pacer = NMS._internals.nodePipeline.framePacer;
+    if (!pacer?.resume) throw Error('A WebGPU refresh reservation is required');
+    const resume = pacer.resume;
+    window.__bench.reuseRefresh = reuse => {
+      pacer.resume = reuse ? resume : callback => requestAnimationFrame(callback);
+    };
+  });
+  try {
+    for (const reuse of [false, true, true, false, true, false, false, true]) {
+      await page.evaluate(value => window.__bench.reuseRefresh(value), reuse);
+      await page.waitForTimeout(500);
+      const sample = await page.evaluate(sampleSustained, SAMPLE);
+      const ref = rows[0]?.sample ?? sample;
+      if (sample.terrainPending || sample.waterPending || sample.chunks !== ref.chunks ||
+          sample.waterChunks !== ref.waterChunks || sample.pose.position.some((v, i) => v !== ref.pose.position[i]) ||
+          sample.pose.quaternion.some((v, i) => Math.abs(v - ref.pose.quaternion[i]) > 1e-6)) {
+        throw Error('Scene changed during refresh comparison');
+      }
+      rows.push({ reuse, sample });
+      console.log(reuse ? 'reuse' : 'next', sample.fps, sample.presented.p95, sample.cpuMs.toFixed(2));
+    }
+  } finally {
+    await page.evaluate(() => {
+      window.__bench.reuseRefresh(true);
+      delete window.__bench.reuseRefresh;
+    });
+  }
+  return rows;
+}
+
 async function pairedIndirect(page) {
   const rows = [];
   await page.evaluate(async () => {
@@ -814,7 +889,7 @@ async function runBackend(backend) {
         await page.evaluate(setup);
       }
       await page.waitForTimeout(setup === 'trace' || setup === 'warp' ? 1000 : WARM);
-      if (argv['settle-ground'] || argv['pair-shadow-inputs'] || argv['pair-crowns']) {
+      if (argv['pair-refresh'] || argv['settle-ground'] || argv['pair-shadow-inputs'] || argv['pair-crowns']) {
         await page.evaluate(() => NMS.setBuildBudget(40));
         try {
           entry.initialBuild = await page.evaluate(waitForChunks, 240000);
@@ -877,6 +952,7 @@ async function runBackend(backend) {
       if (argv['pair-indirect'] && backend === 'webgpu' && (pose === 'meadow' || pose === 'forest-sunset')) {
         entry.indirectPair = await pairedIndirect(page);
       }
+      if (argv['pair-refresh'] && backend === 'webgpu') entry.refreshPair = await pairedRefresh(page);
       if (argv.shots) {
         await mkdir(argv.shots, { recursive: true });
         await page.screenshot({ path: `${argv.shots}/${backend}-${pose}.png` });
