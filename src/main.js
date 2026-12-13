@@ -944,9 +944,23 @@ function prewarmWeaponAndPostPipelines() {
             surveyUnits.root,
             civVisual,
           ].filter(Boolean);
-          return Promise.all(targets.map((obj) => compileRenderVariant(renderer, obj, camera, scene, {
+          const tasks = targets.map((obj) => compileRenderVariant(renderer, obj, camera, scene, {
             layer: 0, target: nodePipeline.composer.readBuffer, shadowLight: sunShadow, signal,
-          })));
+          }));
+          if (surfaceGameplay.fpBody?.root) {
+            const interiorLayer = ship.separateInterior ? SHIP_INTERIOR_LAYER : SHIP_FOREGROUND_LAYER;
+            const prevLayer = surfaceGameplay.fpBody._layer;
+            configureShipForegroundLightingLayers();
+            surfaceGameplay.fpBody.setLayer(interiorLayer);
+            try {
+              tasks.push(compileRenderVariant(renderer, surfaceGameplay.fpBody.root, camera, scene, {
+                layer: interiorLayer, target: nodePipeline.composer.readBuffer, signal,
+              }));
+            } finally {
+              surfaceGameplay.fpBody.setLayer(prevLayer);
+            }
+          }
+          return Promise.all(tasks);
         } finally {
           surfaceGameplay.campRoot.visible = campVis;
           if (surfaceGameplay.fpBody?.root && fpVis !== undefined) surfaceGameplay.fpBody.root.visible = fpVis;
@@ -2833,11 +2847,7 @@ function openStarMap() {
   starMap.open();
   // Turning onto a route can bring an unseen departure port into view.
   // Prime its already-loaded shell while the map covers the flight camera.
-  const shell = universe.system?.homePort?.structure?.root;
-  if (shell && nodePipeline.prewarm) {
-    nodePipeline.prepare(() => nodePipeline.prewarm(shell, camera))
-      .catch(error => console.warn('Departure view prewarm failed', error));
-  }
+  prewarmHomePort(universe.system?.homePort);
   if (document.pointerLockElement) document.exitPointerLock();
 }
 
@@ -5844,6 +5854,26 @@ function newUniverse(seed) {
 }
 
 // ---- spawn --------------------------------------------------------------------
+const homePortWarmKeys = new WeakMap();
+function prewarmHomePort(port) {
+  if (!port?.group || !nodePipeline.prewarm) return;
+  const key = [
+    Boolean(port.structure),
+    Boolean(port.services),
+    Boolean(port.hall),
+    Boolean(port.districts),
+    Boolean(nodePipeline.fsrEnabled),
+    Boolean(nodePipeline.indirectLight?.enabled),
+  ].join('|');
+  if (homePortWarmKeys.get(port) === key) return;
+  homePortWarmKeys.set(port, key);
+  nodePipeline.prepare(() => nodePipeline.prewarm(port.group, camera))
+    .catch((error) => {
+      if (homePortWarmKeys.get(port) === key) homePortWarmKeys.delete(port);
+      console.warn('Home port prewarm failed', error);
+    });
+}
+
 function startDeparture(port) {
   clearFlightInput();
   nav.vel.set(0, 0, 0);
@@ -5852,6 +5882,7 @@ function startDeparture(port) {
   setState('hangar');
   universe.updateRelative(nav.pos);
   nodePipeline.invalidateTemporalHistory('station-entry');
+  prewarmHomePort(port);
 }
 
 function frameArrival() {
@@ -6555,6 +6586,7 @@ function applyAdaptiveStage(stage, { defer = false } = {}) {
   const indirect = resolveIndirectLight(QUALITY_PROFILE, detailStage);
   nodePipeline.indirectLight?.setQuality(indirect);
   portalView?.pipeline?.indirectLight?.setQuality(indirect);
+  if (departure?.port) prewarmHomePort(departure.port);
   effectiveWaterReflectionHz = QUALITY_PROFILE.waterReflectionHz
     * (detailStage >= 2 ? 0.5 : 1);
   // Scale internal cloud raymarch buffer without modifying MARCH_STEPS define
@@ -8350,8 +8382,10 @@ if (SHOW_HERO) {
     arrival.pose(nav, camera.aspect);
     port.prepare().then(() => {
       if (!arrival || arrival.port !== port) return;
-      if (port.hall && port.structure && !ship.heroLoadFailed) arrival.ready = true;
-      else {
+      if (port.hall && port.structure && !ship.heroLoadFailed) {
+        prewarmHomePort(port);
+        arrival.ready = true;
+      } else {
         arrival = null;
         dossier.classList.remove('orbital');
         dossier.querySelector('.hero-port').hidden = true;

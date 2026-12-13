@@ -32,29 +32,47 @@ export function previousValues(owner, camera, frame, values) {
   return pair.previous;
 }
 
+const BASE_LABELS = ['motion', 'reactive', 'composition', 'surface depth'];
+const LIGHTING_LABELS = ['material', 'probe specular'];
+const TARGET_USAGE = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
+
 export class TemporalInputs {
   constructor(device) {
     this.device = device;
     this.images = [];
+    this.baseImages = [];
+    this.lightingImages = [];
+    this.baseViews = [];
+    this.lightingViews = [];
   }
 
   begin(width, height, valid, jitter, lighting = false, deferClear = false) {
-    if (this.width !== width || this.height !== height || this.lighting !== lighting) {
+    const resized = this.width !== width || this.height !== height;
+    if (resized) {
       this.dispose();
+      this.width = width;
+      this.height = height;
+      this.baseImages = temporalFormats.map((format, i) => this.device.createTexture({
+        label: 'FSR ' + BASE_LABELS[i], size: [width, height], format, usage: TARGET_USAGE,
+      }));
+      this.baseViews = this.baseImages.map(t => t.createView());
+    }
+    if (resized || this.lighting !== lighting) {
+      if (lighting && !this.lightingImages.length) {
+        this.lightingImages = lightingFormats.map((format, i) => this.device.createTexture({
+          label: 'FSR ' + LIGHTING_LABELS[i], size: [width, height], format, usage: TARGET_USAGE,
+        }));
+        this.lightingViews = this.lightingImages.map(t => t.createView());
+      }
       this.lighting = lighting;
       this.kinds = lighting ? lightKinds : motionKinds;
       this.formats = lighting ? [...temporalFormats, ...lightingFormats] : temporalFormats;
-      this.width = width;
-      this.height = height;
-      this.images = this.formats.map((format, i) => this.device.createTexture({
-        label: 'FSR ' + ['motion', 'reactive', 'composition', 'surface depth', 'material', 'probe specular'][i],
-        size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
-      }));
-      this.drawViews = this.images.map(t => t.createView());
+      this.images = lighting ? [...this.baseImages, ...this.lightingImages] : this.baseImages;
+      this.drawViews = lighting ? [...this.baseViews, ...this.lightingViews] : this.baseViews;
       this.initial = this.drawViews.map((view, i) => ({ view, clearValue: [i === 3 ? -1 : 0, 0, 0, 0],
         loadOp: 'clear', storeOp: 'store' }));
       this.preserved = this.drawViews.map(view => ({ view, loadOp: 'load', storeOp: 'store' }));
-      this.views = this.drawViews.slice(0, temporalFormats.length);
+      this.views = this.baseViews;
     }
     // A numeric identity avoids keeping a linked list of old frame objects.
     const lastId = this.frame?.id ?? 0;
@@ -132,10 +150,16 @@ export class TemporalInputs {
   dispose() {
     this.nodeColor?.destroy();
     this.nodeColor = null;
-    this.images.forEach(t => t.destroy());
+    this.baseImages.forEach(t => t.destroy());
+    this.lightingImages.forEach(t => t.destroy());
+    this.baseImages = [];
+    this.lightingImages = [];
+    this.baseViews = [];
+    this.lightingViews = [];
     this.images = [];
     this.initial = this.preserved = this.views = this.drawViews = null;
     this.width = this.height = 0;
+    this.lighting = undefined;
     this.clearPending = false;
   }
 }
