@@ -191,7 +191,8 @@ export const cloudMarchTextures = {
 };
 
 export function makeCloudMarchWGSL({ steps = 96 } = {}) {
-  const maxLoop = Math.ceil(Math.max(steps, 96) * 2.2) + 36;
+  const flightSteps = 46;
+  const maxLoop = Math.ceil(Math.max(steps, 96) * 2.2) + flightSteps;
   const is56 = steps === 56;
   return /* wgsl */`
 ${wgslStructFromLayout('CloudMarchUniforms', cloudMarchUniformLayout)}
@@ -617,7 +618,7 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
     // ray. Keep the original step growth and full reach in the distance.
     let flight = (1.0 - smoothstep(1500.0, 9000.0, r0 - U.uShellTop))
       * smoothstep(-1600.0, -250.0, r0 - U.uShellBase);
-    let budget = steps + i32(36.0 * flight);
+    let budget = steps + i32(${flightSteps}.0 * flight);
     var dmin = max(min(min(40.0 + 0.0022 * t0, span / 84.0), 280.0), 20.0);
     let growth = max(0.044, 8.2 / f32(steps));
     let dtCap = max(dmin, (1.42 + 0.36 * reach) * span / f32(steps));
@@ -655,7 +656,7 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
       }
       var dt = clamp(growth * (t - t0), dmin, dtCap);
       let localRay = flight * (1.0 - smoothstep(9000.0, 26000.0, t));
-      let stepScale = 1.0 - 0.39 * localRay;
+      let stepScale = 1.0 - 0.46 * localRay;
       dt *= stepScale;
       let inCloudSkin = smoothstep(0.005, 0.075, prevD) * glslSmoothstep(145000.0, 18000.0, t) * smoothstep(0.05, 0.42, T);
       dt *= mix(1.0, 0.50, inCloudSkin);
@@ -718,6 +719,7 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
       d *= smoothstep(0.0, 90.0, ts) * mix(0.26, 1.0, smoothstep(30.0, 820.0, ts));
       let crown = gCrown;
       let hollow = gHollow;
+      let turret = gTurret;
       if (d > 0.002) {
         // Resolve drifting, tens-of-metres wisps only where a step
         // can sample them. The warp and advection stay in cloud space.
@@ -778,6 +780,13 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
         let profileLight = (0.84 + 2.71 * silver) * (0.82 + 0.18 * smoothstep(0.02, 0.31, d));
         var sun = irradiance * sunTrans * (scatter * powder * ecl)
           * mix(1.0, profileLight, grazing);
+        // Only the primary star is aligned with this transmission path.
+        // Narrow its forward peak to exposed, optically thin cloud edges.
+        let backlight = smoothstep(0.22, 0.90, mu);
+        let edgeLight = exp(-tau * 5.2) * (1.0 - smoothstep(0.045, 0.30, d)) * T;
+        let silverEdge = turret * backlight * edgeLight * smoothstep(0.34, 0.86, relH);
+        sun *= 1.0 - sqrt(turret) * smoothstep(0.72, 0.99, mu) * 0.81 * (1.0 - edgeLight);
+        sun += irradiance * sunTrans * ecl * silverEdge * 0.50;
         if (U.uSunEnergy1 > 0.001) {
           let scatter1 = dot(attenuation, secondary.first) + tail * secondary.tail + skin + diffuse;
           let ecl1 = select(1.0, eclipseVisibility(p, sunDirection1), eclipsing);
@@ -875,6 +884,12 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
         let inside = interior * (1.0 - nightW);
         ambient *= mix(vec3f(1.0), vec3f(0.48, 0.59, 0.77) + 0.66 * upLight + 0.38 * window, inside);
         sun *= 1.0 + inside * (0.72 * window + 0.44 * upLight - 0.61);
+        // Preserve the skylight between the sunlit lip and its recessed side.
+        let foldShade = turret * (0.40 + 0.60 * backlight) * (1.0 - attenuation.x)
+          * (0.46 + 0.54 * hollow);
+        let lee = turret * (0.22 + 0.78 * hollow) * smoothstep(0.04, 0.74, tau + d);
+        sun *= (1.0 - 0.68 * foldShade) * (1.0 - 0.56 * lee);
+        ambient *= (1.0 - 0.34 * foldShade) * (1.0 - 0.27 * lee);
         ambient *= 1.0 - 0.74 * tuft;
         sun *= 1.0 - 1.10 * tuft;
 
@@ -1083,7 +1098,10 @@ struct MovingCloud {
 }
 
 fn movingFootprint(uv: vec2f) -> MovingCloud {
-  let o = U.uCloudTexel * 1.56;
+  // At a texel centre each bilinear pair splits 2:1 over the next
+  // two rays. Equal tap weights give a separable [1 2 3 2 1] tent
+  // without periodically missing alternate rays on fast pans.
+  let o = U.uCloudTexel * (4.0 / 3.0);
   let x = vec2f(o.x, 0.0);
   let y = vec2f(0.0, o.y);
   let centre = textureSampleLevel(tCurrent, sHistory, uv, 0.0);
@@ -1097,7 +1115,7 @@ fn movingFootprint(uv: vec2f) -> MovingCloud {
   let sw = textureSampleLevel(tCurrent, sHistory, uv - x + y, 0.0);
   let se = textureSampleLevel(tCurrent, sHistory, uv + x + y, 0.0);
   let corners = nw + ne + sw + se;
-  let filtered = (4.0 * centre + 2.0 * axes + corners) / 16.0;
+  let filtered = (centre + axes + corners) / 9.0;
   // Restore contrast at billow scale only. Leave single-ray grain out
   // of the detail band and keep premultiplied light and opacity paired.
   let d = 3.2 * U.uCloudTexel;
@@ -1110,9 +1128,9 @@ fn movingFootprint(uv: vec2f) -> MovingCloud {
   let enhanced = filtered + boost;
   // Sample the bounds on the same continuous grid as the colour.
   // An isolated bright tap has little influence on the mean deviation.
-  let dev = (4.0 * abs(centre - filtered)
-    + 2.0 * (abs(left - filtered) + abs(right - filtered) + abs(up - filtered) + abs(down - filtered))
-    + abs(nw - filtered) + abs(ne - filtered) + abs(sw - filtered) + abs(se - filtered)) / 16.0;
+  let dev = (abs(centre - filtered)
+    + abs(left - filtered) + abs(right - filtered) + abs(up - filtered) + abs(down - filtered)
+    + abs(nw - filtered) + abs(ne - filtered) + abs(sw - filtered) + abs(se - filtered)) / 9.0;
   let color = clamp(enhanced, min(centre, filtered), max(centre, filtered));
   return MovingCloud(color, dev);
 }
@@ -1283,7 +1301,8 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   // Damp subpixel ringing in the reprojected signal during flight.
   // A new ray still replaces the history at disocclusions.
   let transport = tracking * (1.0 - occluded) * (1.0 - 0.6 * downward);
-  let diffusion = max(max(shoulder, close * 0.31) * stationary, 0.78 * transport);
+  let moving = smoothstep(1.1, 3.6, motion);
+  let diffusion = max(max(shoulder, close * 0.31) * stationary, (0.78 + 0.18 * moving) * transport);
   var history = sampleHistoryCatmullRom(uv, deck * stationary, diffusion);
   if (history.a < 0.0) { return spatial; }
   // When a wisp uncovers distant cirrus, that background has almost
@@ -1314,7 +1333,6 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   let clampAmount = max(clampDrive, max(smoothstep(0.14, 0.80, motion), max(U.uSettling * 0.65, U.uDeckMoving * 0.18)));
   history = mix(history, clamp(history, boxLo, boxHi), clampAmount);
   let exact = 1.0 - smoothstep(0.18, 0.44, max(abs(off.x), abs(off.y)));
-  let moving = smoothstep(1.1, 3.6, motion);
   // An isolated optically thin sample can survive several frames between
   // updates of the same quadrant. Reject only outliers in transmittance,
   // keeping premultiplied radiance and transmission paired. Near geometry
@@ -1331,7 +1349,7 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   let filtered = mix(mix(current, m1, filterWeight), footprint, tracking * (1.0 - occluded));
   let gain = 1.0 - orbit * (1.0 - support) * smoothstep(0.025, 0.115, sigma.a);
   let targetColor = mix(vec4f(0.0, 0.0, 0.0, 1.0), filtered, gain);
-  let update = mix(max(exact * U.uCurrentWeight, moving * 0.28), 0.09 + 0.055 * moving, tracking);
+  let update = mix(max(exact * U.uCurrentWeight, moving * 0.28), 0.081 + 0.028 * moving, tracking);
   return mix(history, targetColor, max(update, occluded * 0.5));
 }
 `;

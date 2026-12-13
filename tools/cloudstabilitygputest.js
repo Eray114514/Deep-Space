@@ -180,7 +180,11 @@ try {
     return altitude > 13000 && altitude < 16000 && cloudPass.settleFrames === 0
       && Math.abs(planet.cloudShadowTex.userData.weatherAtlas.hours - 127.2) < 0.001;
   }, null, { timeout: 90000 });
-  await page.waitForTimeout(2000);
+  // Only presented frames rebuild the history after a teleport. A fixed
+  // delay can capture a partly settled shoulder when the GPU is busy.
+  const start = await page.evaluate(() => NMS._pipeline.frameState.sequence);
+  await page.waitForFunction(first => NMS._pipeline.frameState.sequence - first >= 48,
+    start, { timeout: 90000 });
 
   // Average along the bands in the shadowed cloud face, then measure the
   // residual at a six-row scale to reject the cloud's broad lighting gradient.

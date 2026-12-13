@@ -249,6 +249,7 @@ var<private> gOverhead: f32 = 0.0;
 fn noiseLod(period: f32) -> f32 { return log2(max(max(gFootprint, gStepFilter) * 24.0 / period, 1.0)); }
 var<private> gCrown: f32 = 0.0;
 var<private> gHollow: f32 = 0.0;
+var<private> gTurret: f32 = 0.0;
 var<private> gStrat: f32 = 0.0;
 var<private> gConv: f32 = 0.35;
 var<private> gRainband: f32 = 0.0;
@@ -537,13 +538,38 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
     top = mix(top, deck * crown, inversion);
   }
   top = mix(top, deck * (0.58 + 0.20 * meso + 0.12 * roll), gSheet * 0.80);
+  // The head of an updraft spreads beyond its narrower neck. Anchor
+  // the rolling lobes in the moving column, including their underside.
+  // Leave the inversion and the broad frontal sheet intact.
+  let relative = h / top;
+  let convection = (1.0 - 0.88 * inversion) * (1.0 - gSheet) * (1.0 - 0.74 * strat)
+    * smoothstep(0.08, 0.26, top) * smoothstep(0.28, 0.65, cov);
+  let turret = sat(convection) * gColumnDetail * (1.0 - smoothstep(82.0, 245.0, skinFilter))
+    * smoothstep(0.26, 0.62, relative);
+  var flank = 0.0;
+  if (turret > 0.0 && relative < 1.28) {
+    let rise = length(p) - U.uShellBase;
+    let axis = cf.up * 0.52 + safeZonal(cf.up) * (0.19 + 0.15 * conv);
+    let centre = cf.root + cloudRotate1(axis * rise);
+    let turn = vec3f(roll, bump, cluster) - 0.5;
+    let head = textureSampleLevel(uDetailNoise, sDetailNoise,
+      centre / 2480.0 + 0.32 * turn, log2(max(1.0, skinFilter / 103.0)));
+    let bud = smoothstep(0.31, 0.72, 0.68 * head.g + 0.32 * head.a);
+    let neck = 1.0 - smoothstep(0.42, 0.70, relative);
+    let curl = (bud - 0.45) * turret;
+    let liftHead = curl * 0.23 + turret * (0.045 * roll - 0.028);
+    top += clamp(min(top, 0.30) * liftHead, -0.035, max(0.0, min(0.96, deck + tower) - top));
+    flank = turret * (0.085 * bud - 0.18 * neck) + curl * 0.28;
+    gHollow = sat(gHollow - 0.62 * curl + 0.22 * neck * turret);
+  }
+  gTurret = turret;
   gCrown = top;
 
   let stepSoft = smoothstep(180.0, 820.0, gStepFilter);
   // Don't let the base and top ramps extinguish thin layers when a
   // projected ray step is wider than their thickness.
   let baseRamp = min(mix(0.09, 0.24, stepSoft) * mix(1.0, 0.60, strat), top * 0.80);
-  let profile = smoothstep(0.0, baseRamp, h) * glslSmoothstep(top, top * mix(0.34, 0.66, fine), h);
+  let profile = smoothstep(0.0, baseRamp, h) * glslSmoothstep(top, top * mix(mix(0.34, 0.66, fine), 0.70, turret), h);
   if (profile <= 0.001) { return 0.0; }
 
   // Anvil flare near tropopause tops of deep convective towers.
@@ -583,7 +609,8 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let cut = 1.0 - occupancy;
 
   let rawExcess = (rank * profile - max(cut, cut * profile)) / max(occupancy, 1e-4) + anvilBoost * (1.0 + 1.9 * gStorm)
-    - 1.40 * cleft * (1.0 - inversion) * (1.0 - gSheet);
+    - 1.40 * cleft * (1.0 - inversion) * (1.0 - gSheet)
+    + flank * profile * smoothstep(0.16, 0.68, occupancy);
   if (rawExcess <= -0.36) { return 0.0; }
 
   // Multi-scale cotton turbulence & curling 3D wisp filaments from uDetailNoise.
@@ -631,7 +658,21 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let nearFold = mix(0.70, 0.94, 1.0 - strat) * detailVis * (1.0 - 0.70 * distant);
   let farLane = 0.55 - (meso * 0.45 + base * 0.35 + band * 0.20);
   let orbitCarve = farLane * mix(0.56, 0.86, mesoFar) * (1.0 - 0.64 * cohesion) * (1.0 - 0.55 * distant);
-  let bodyExcess = rawExcess - (cotton - 0.48) * nearFold * profile - orbitCarve * profile + erosion;
+  // Secondary curls cling to the parent lobe. Keep the small positive
+  // bulges and the indentations in phase with the lighting field.
+  let folds = turret * (1.0 - smoothstep(38.0, 108.0, skinFilter));
+  let lobes = (det.g - 0.48) * folds;
+  var microFold = 0.0;
+  if (folds > 0.0) {
+    // Smaller lobes roll around their parent instead of mixing a
+    // uniform veil of fine noise through the whole cloud.
+    let eddy = (det.agr - 0.5) * 0.34;
+    let detail = textureSampleLevel(uDetailNoise, sDetailNoise,
+      cf.qw2 / 760.0 + eddy, log2(max(1.0, skinFilter / 38.0)));
+    microFold = (detail.g * 0.78 + detail.a * 0.22 - 0.52) * folds;
+  }
+  let bodyExcess = rawExcess - (cotton - 0.48) * nearFold * profile * (1.0 - 0.82 * folds)
+    - orbitCarve * profile + erosion + (lobes * 0.68 + microFold * 0.92) * profile;
 
   // 1) Faint outer vapour veil
   let veil = 0.042 * smoothstep(-0.28, 0.02, bodyExcess) * profile;
@@ -647,7 +688,7 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
 
   let outer = relief * smoothstep(0.38, 0.95, h / top);
   let lobe = smoothstep(0.21, 0.73, det.g);
-  gHollow = mix(gHollow, 1.0 - lobe, outer * 0.48);
+  gHollow = sat(mix(gHollow, 1.0 - lobe, outer * 0.48) - lobes * 0.70 - microFold * 1.16);
   // A column through many fine wisps used to accumulate a bright speck
   // even where none of the larger billows reached the line of sight.
   let attached = smoothstep(-0.095, 0.18, bodyExcess);

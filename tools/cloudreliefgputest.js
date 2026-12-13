@@ -262,6 +262,10 @@ try {
   const ice = await capture(coast, 9000, 0.35, image => detail(image, 90, 650));
   // Exclude the stellar disc and the bright horizon.
   const sunset = await capture(dusk, 56000, -0.45, image => detail(image, 550, 980));
+  // Backlit cumulus below the sun. Include the crest and its shaded shoulder.
+  const silver = await capture([-0.8112135268666778, 0.2162222222222222, 0.54330522217793],
+    6900, -0.112, image => detail(image, 300, 840, 248, 1640), false,
+    [0.5664883777776956, 0.5209796179264364, 0.6384913120380099]);
   // Just above the lower deck, left of the sun. A flat layer misses the window.
   const towers = await capture(dusk, 8000, 0.23, image => cloudStructure(image, 200, 710, 760, 830));
   const orbit = await capture(coast, 640000, null, image => cloudStructure(image, 330, 150, 1590, 850));
@@ -319,6 +323,9 @@ try {
   assert.ok(Math.abs(beforeExit - afterExit) < 4, 'Cloud underside flashed when leaving the shell');
   assert.ok(ice.contrast > 1.8 && ice.bright < 0.05, 'Cirrus lost fine structure or filled the blue sky');
   assert.ok(sunset.bright > 0.003 && sunset.bright < 0.1 && sunset.clipped < 0.002, 'Sunset needs isolated, unclipped highlights');
+  assert.ok(silver.light > 205 && silver.light - silver.shade > 110
+    && silver.contrast > 5.5 && silver.clipped < 0.007,
+    'Backlit cumulus should retain a bright rim and shaded folds without bleaching the shoulder');
   assert.ok(towers.fraction > 0.20 && towers.broad > 0.18, 'Expected separate sunlit towers above the deck');
   assert.ok(orbit.fraction > 0.25 && orbit.broad > 0.25 && orbit.fragmentation < 0.49,
     'Orbital weather should retain broad banks without dissolving into flecks');
