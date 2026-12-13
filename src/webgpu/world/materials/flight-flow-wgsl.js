@@ -6,15 +6,17 @@ struct FlowUniforms { uFlow: vec4f, uState: vec4f }
 struct FlowVertex {
   @builtin(position) position: vec4f,
   @location(0) param: vec3f,
-  @location(1) view: vec3f,
+  @location(1) view: vec4f,
 }
 ${flowSource}
 @vertex fn vs(@location(0) position: vec3f) -> FlowVertex {
-  let world = object.modelMatrix * vec4f(flowPoint(position), 1.0);
+  let local = flowPoint(position);
+  let world = object.modelMatrix * vec4f(local, 1.0);
   let delta = frame.cameraPosition - world.xyz;
-  let view = vec3f(dot(delta, object.modelMatrix[0].xyz), dot(delta, object.modelMatrix[1].xyz),
-    distance(frame.cameraPosition, object.modelMatrix[3].xyz));
-  return FlowVertex(frame.projectionMatrix * frame.viewMatrix * world, position, view);
+  let plasma = position.z < .5;
+  let view = vec4f((vec4f(delta,0.0) * object.modelMatrix).xyz,
+    select(0.0, distance(frame.cameraPosition, object.modelMatrix[3].xyz), plasma));
+  return FlowVertex(frame.projectionMatrix * frame.viewMatrix * world, select(position,local,plasma), view);
 }
 @fragment fn fs(in: FlowVertex) -> @location(0) vec4f {
   return flowLight(in.param, in.view);
