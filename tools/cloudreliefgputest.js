@@ -114,6 +114,15 @@ try {
     return stats;
   }
 
+  // Follow the curved coastal bank as the camera levels out. Its shaded
+  // ridges must stay visible between orbit and flight without breaking
+  // the bank into isolated bright flecks.
+  const approach = image => ({
+    ...detail(image, 330, 880),
+    ...cloudStructure(image, 360, 400, 1460, 900),
+  });
+  const high = await capture(coast, 90000, -0.85, approach);
+  const middle = await capture(coast, 56000, -0.74, approach);
   const bank = await capture(coast, 30000, -0.62, image => detail(image, 240, 900));
   // Follow the same bank down. The left shelf rises above the skyline at
   // flight height, while the channel to its right exposes the sea from above.
@@ -138,6 +147,12 @@ try {
   const up = await capture(meadow, 106, 1.18, skyBreaks, true);
   const overcast = await capture([0.995, 0.055, 0.05], 106, 1.18, skyBreaks, true);
   assert.deepEqual(errors, []);
+  assert.ok(high.contrast > 7.5 && middle.contrast > 8.3,
+    'Coastal ridges lost their relief during the approach');
+  for (const view of [high, middle]) {
+    assert.ok(view.broad > 0.30 && view.fragmentation < 0.60,
+      'Mid-altitude cloud cells should still form connected banks');
+  }
   assert.ok(bank.contrast > 3.5 && bank.bright > 0.3 && bank.bright < 0.9, 'Daylit bank lost its shaded troughs or bright crests');
   assert.ok(channel.left > channel.right + 0.10, 'The low channel merged into the surrounding cloud deck');
   assert.ok(crest.fraction > 0.15 && crest.fraction < 0.90, 'Expected a distinct crest with sky above the coastal bank');

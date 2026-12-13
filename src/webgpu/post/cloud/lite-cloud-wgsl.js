@@ -500,7 +500,9 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
       // Ease thin trails to zero before the cheap empty-ray return.
       // A hard opacity cutoff leaves a contour in forward scattering.
       let alpha = 1.0 - pow(1.0 - sat(a), 1.0 / max(slant, 0.32));
-      cirrusA = alpha * smoothstep(0.002, 0.017, alpha);
+      // Fade the thin ice sheet through the camera before its ray
+      // intersection switches sides during descent.
+      cirrusA = alpha * smoothstep(0.002, 0.017, alpha) * smoothstep(0.0, 1800.0, cirrusT);
       let sunMuC = dot(p / length(p), sunDirection);
       let grazingIce = grazingLight(cirrusRadius, sunMuC);
       var day = smoothstep(-0.12, 0.14, sunMuC);
@@ -603,6 +605,11 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
       let near = sat(1.0 - ts / 90000.0);
       gFootprint = ts * U.uPixelAngle;
       gStepFilter = dt * 0.55;
+      // A downward ray can still resolve kilometre-scale groups well
+      // beyond the range of fine erosion. Share the result with the sun
+      // march so a crest and its shadow transition together.
+      gCellDetail = smoothstep(0.22, 0.62, -dot(rd, p / rp))
+        * (1.0 - smoothstep(65.0, 235.0, max(gFootprint, ts * 0.001)));
       gFarSmall = max(smoothstep(950.0, 2500.0, dt), smoothstep(950.0, 2400.0, gFootprint));
       gFarWide = max(smoothstep(3200.0, 7600.0, dt), smoothstep(2200.0, 5200.0, gFootprint));
       gFarSmall = max(gFarSmall, edgeOn);
@@ -735,7 +742,7 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
         // A broad footprint averages lit wisps with shaded material. Let
         // diffuse sky fill replace the unresolved directional contrast
         // before applying the atmospheric path to the integrated volume.
-        let scatterFill = daylight * smoothstep(18000.0, 84000.0, ts) * 0.58;
+        let scatterFill = daylight * smoothstep(18000.0, 84000.0, ts) * (0.58 - 0.30 * gCellDetail);
         sun *= (1.0 - scatterFill) * (1.0 - 0.30 * daylight * (1.0 - attenuation.y));
         ambient += scatterFill * irradiance * (sky * 0.72 + sunTrans * 0.12) * ecl;
         ambient += irradiance * vec3f(0.002, 0.006, 0.016) * grazing * ecl * (0.4 + 0.6 * relH);
@@ -1028,7 +1035,10 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   // Both paths reject near geometry, and history diffusion stops in motion.
   // At orbital altitude the entire deck is distant, but the march
   // already prefilters it. Preserve the edges of small weather cells.
-  let inAir = (1.0 - smoothstep(4500.0, 48000.0, r0 - U.uShellTop)) * (1.0 - occluded);
+  // Keep the grazing-ray filter at the horizon. Diffusing a short
+  // downward column every frame erases the cells during the approach.
+  let downward = smoothstep(0.30, 0.68, -dot(rd, U.uCameraLocal / r0));
+  let inAir = (1.0 - smoothstep(4500.0, 48000.0, r0 - U.uShellTop)) * (1.0 - occluded) * (1.0 - 0.84 * downward);
   let deck = inAir * smoothstep(10000.0, 26000.0, distance) * (1.0 - smoothstep(0.0, 0.04, hi.a))
     * (1.0 - smoothstep(0.34, 0.78, sigma.g / max(m1.g, 0.08)));
   let stationary = 1.0 - smoothstep(0.5, 2.0, motion);
