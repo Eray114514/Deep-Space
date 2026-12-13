@@ -39,6 +39,7 @@ export const WORLD_CONFIG = Object.freeze({
         // cloud pass owns its own shell (see src/cloud/lite-cloud-pass.js).
         '0,0,0': Object.freeze({
           'planet-0': Object.freeze({
+            alpineSurvey: true,
             estuarySite: Object.freeze({
               direction: Object.freeze([-0.289610982091806, -0.15724754005537944, 0.9441391265053849]),
               landward: Object.freeze([-0.9340368342676872, -0.16900839046615412, -0.31466070009334984]),

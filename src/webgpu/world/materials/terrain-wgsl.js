@@ -56,6 +56,7 @@ export const TERRAIN_LAYOUT = [
   ['uCoverPhase', 'vec4f'], ['uMeadowTurns', 'f32'], ['uMeadowReach', 'f32'], ['uMeadowWind', 'vec4f'],
   ['uFloorU', 'vec4f'], ['uFloorV', 'vec4f'], ['uFloorCentre', 'vec2f'],
   ['uScrubU', 'vec4f'], ['uScrubV', 'vec4f'],
+  ['uBasinUp', 'vec4f'], ['uBasinU', 'vec4f'], ['uBasinV', 'vec4f'],
   ['uMacroK', 'f32'], ['uSnowK', 'f32'], ['uSnowLine', 'f32'], ['uSnowBand', 'f32'],
   ['uSnowColor', 'vec3f'], ['uSnowCap', 'f32'],
   ['uLandT', 'array<vec4f, 7>'], ['uLandC', 'array<vec3f, 7>'],
@@ -90,6 +91,7 @@ const TEXTURES = [
   ['air_tOpticalDepth', 15], ['air_tMultipleScattering', 17],
   ['uFloorContact', 20],
   ['uScrubContact', 22],
+  ['uBasin', 24],
 ];
 const MACRO_TERRAIN_BINDING = 19;
 
@@ -102,6 +104,30 @@ const uniformStruct = 'struct TerrainUniforms {\n'
 
 export const terrainWGSL = THREE_LIGHTING_WGSL + uniformStruct + /* wgsl */`
 ${VALLEY_MIST_WGSL}
+// Linear filtering of both bytes preserves elevation across byte carries.
+fn surveyedElevation(sample: vec4f) -> f32 {
+  return dot(sample.rg, vec2f(65280.0,255.0)) - 4096.0;
+}
+
+// The distant planetary atlas misses narrow spurs. Trace the local horizon
+// against the static relief, never against a transient quadtree level.
+fn basinSun(uv: vec2f, h: f32, up: vec3f, mu: f32) -> f32 {
+  if (mu <= -0.02 || mu >= 0.68) { return 1.0; }
+  let ray = normalize(U.uCanopySun - mu*up);
+  let travel = vec2f(dot(ray,U.uBasinU.xyz),dot(ray,U.uBasinV.xyz)) * U.uBasinU.w / U.uMacroBodyR;
+  let slope = mu * inverseSqrt(1.0 - mu*mu);
+  var distanceM = U.uBasinV.w;
+  var excess = 0.0;
+  for (var k = 0; k < 10; k++) {
+    let at = uv + travel * distanceM;
+    if (any(at < vec2f(0.005)) || any(at > vec2f(0.995))) { break; }
+    let blocker = surveyedElevation(textureSampleLevel(uBasin,uBasinSampler,at,0.0));
+    let grade = (blocker - h - 9.0) / distanceM - distanceM / (2.0 * U.uMacroBodyR);
+    excess = max(excess,grade-slope);
+    distanceM *= 1.57;
+  }
+  return 1.0 - 0.86 * smoothstep(0.003,0.081,excess) * (1.0-smoothstep(0.48,0.68,mu));
+}
 // ---- varyings read as globals by the helper functions, and the patch globals
 var<private> gSnowW: f32 = 0.0;
 var<private> gAlpineRelief: f32 = 0.0;
@@ -422,6 +448,7 @@ struct VOut {
   let vExtra = in.vExtra;
   let vFogDepth = in.vFogDepth;
   var diffuseColor = vec4f(U.diffuse, U.opacity);
+  var blockedSky = 0.0;
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   let totalEmissiveRadiance = U.emissive;
   if (U.uSurfaceDepthOnly > 0.5) { return vec4f(0.0); }
@@ -1446,6 +1473,23 @@ struct VOut {
         + (terrainField(vLocalPos.zxy * 0.00027 + 1.9) - 0.5) * 0.9;
       diffuseColor = vec4f(diffuseColor.rgb * (vec3f(1.0) + roam * vec3f(0.62, 0.42, 0.06) * roamK), diffuseColor.a);
     }
+    let pole = dot(nd,U.uBasinUp.xyz);
+    if (pole > U.uBasinUp.w && hgt > U.uT0 && viewDist < 95000.0) {
+      let offset = vec2f(dot(nd,U.uBasinU.xyz),dot(nd,U.uBasinV.xyz)) * (U.uBasinU.w / pole);
+      let weight = (1.0-smoothstep(0.31,0.48,length(offset))) * smoothstep(60.0,290.0,hgt-U.uT0)
+        * (1.0-smoothstep(42000.0,95000.0,viewDist));
+      if (weight > 0.001) {
+        let uv = offset + 0.5;
+        let basin = textureSampleLevel(uBasin,uBasinSampler,uv,0.0);
+        let elevation = surveyedElevation(basin);
+        let sunlight = basinSun(uv,max(elevation,hgt-U.uT0),nd,dot(nd,U.uCanopySun));
+        gSunContact = min(gSunContact,mix(1.0,sunlight,weight));
+        blockedSky = weight * min(0.67,1.4*basin.b);
+        let runoff = basin.a * weight * (1.0-gSnowW) * (1.0-canopyPaint)
+          * (1.0-smoothstep(0.04,0.22,slope)) * (0.55 + 0.45 * patchGrain);
+        diffuseColor = vec4f(diffuseColor.rgb * (1.0 - vec3f(0.37,0.19,0.14)*runoff),diffuseColor.a);
+      }
+    }
   }
   var roughnessFactor = U.roughness;
   // snow glints, damp hollows go faintly glossy, dry rises stay matte
@@ -1530,6 +1574,7 @@ ${SURFACE_LIGHTING_WGSL}
     + (reflectedLight.indirectDiffuse * vec3f(-0.66, -0.40, -0.86)
       + reflectedLight.directDiffuse * gCanopySun) * gCanopyFar,
     diffuseColor.a);
+  fragColor = vec4f(fragColor.rgb - blockedSky * min(fragColor.rgb,reflectedLight.indirectDiffuse),fragColor.a);
   // linearToOutputTexel: identity into the linear HDR frame target.
   {
     // valley mist: haze pools in the low country and thickens with distance
@@ -1551,7 +1596,7 @@ const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.Doub
  * compile), so material.userData.shader is populated for the rest of the
  * game; three's built-in StandardMaterial uniforms read the material.
  */
-export function portTerrainMaterial(material /* , planet */) {
+export function portTerrainMaterial(material, planet) {
   if (!material?.isMeshStandardMaterial) return material;
   const emissive = new THREE.Color();
   const landingPad = new THREE.Vector4(0, 0, 0, 0);
@@ -1559,6 +1604,7 @@ export function portTerrainMaterial(material /* , planet */) {
   const floorU = new THREE.Vector4(0, 0, 0, 0), floorV = new THREE.Vector4(0, 0, 0, 0);
   const floorCentre = new THREE.Vector2();
   const scrubU = new THREE.Vector4(0, 0, 0, 0), scrubV = new THREE.Vector4(0, 0, 0, 0);
+  const chart = planet?.reliefChart;
   const scarPos = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(1e9, 1e9, 1e9, 1));
   const scarData = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4());
   const scarFwd = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(0, 0, -1, 0));
@@ -1602,7 +1648,7 @@ export function portTerrainMaterial(material /* , planet */) {
     ],
     textures: [
       ...TEXTURES.map(([uniform, binding, kind = '2d']) => ({ binding, uniform, kind,
-        texelData: uniform === 'uFloorContact' || uniform === 'uScrubContact', sampler: { binding: binding + 1 } })),
+        texelData: ['uFloorContact','uScrubContact','uBasin'].includes(uniform), sampler: { binding: binding + 1 } })),
       { binding: MACRO_TERRAIN_BINDING, uniform: 'uMacroTerrainMap', kind: '2d' },
     ],
     firstDrawRequired: true,
@@ -1624,6 +1670,10 @@ export function portTerrainMaterial(material /* , planet */) {
       uniforms.uScrubU = { value: scrubU };
       uniforms.uScrubV = { value: scrubV };
       uniforms.uScrubContact = { get value() { return desc.scrub?.map ?? emptyContact; } };
+      uniforms.uBasin = { value: planet?.reliefLight ?? emptyContact };
+      uniforms.uBasinUp = { value: chart ? new THREE.Vector4(...chart.up,chart.minDot) : new THREE.Vector4() };
+      uniforms.uBasinU = { value: chart ? new THREE.Vector4(...chart.u,chart.scale/chart.size) : new THREE.Vector4() };
+      uniforms.uBasinV = { value: chart ? new THREE.Vector4(...chart.v,planet.R/chart.scale) : new THREE.Vector4() };
       uniforms.uScarCount = { get value() { return scarSpan(scarData); } };
       uniforms.uScarPos = { value: scarPos };
       uniforms.uScarData = { value: scarData };

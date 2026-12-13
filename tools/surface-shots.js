@@ -9,6 +9,8 @@
 //
 // Reuse a captured forest location with --site forest --site-report path/to/report.json.
 // --site vista stands on open ground facing the nearest mountain: the long view.
+// --site basin replays the same surveyed valley on Rhea, independent of changes in peak height.
+// Add --only B4 --descent to time two continuous diagonal descents at the normal streaming budget.
 // The clear-sky weather fixture is the default: this tool judges the ground.
 // (vclouds=0 is not a substitute, it brings back the opaque legacy cloud shell.)
 
@@ -177,6 +179,24 @@ if (option('site', 'meadow') === 'vista') {
     { name: 'V5-down-600m', js: (i, s) => 'NMS.shipVisible(false); ' + flight(600, -1.2)(i, s) });
 }
 
+if (option('site', 'meadow') === 'basin') {
+  if (PLANET !== 0) throw new Error('The basin fixture is on Rhea');
+  Object.assign(site, await page.evaluate(() => {
+    const p = NMS._planet(0);
+    const dir = new NMS._THREE.Vector3(0.6990960995932617, -0.20012228739163196, 0.6864515377086932);
+    NMS.shipVisible(false);
+    return { dir: dir.toArray(), terrainRadius: p.R + p.height(dir, p.fullMaxFreq), R: p.R,
+      forward: [-0.14605116675421165, -0.9791825085691958, -0.14096336971664064] };
+  }));
+  SCENES.length = 0;
+  for (const [name, altitude, pitch] of [
+    ['B0-space-300km', 300000, -1.34], ['B1-orbit-120km', 120000, -1.37],
+    ['B2-high-30km', 30000, -1.18], ['B3-high-10km', 10000, -0.88],
+    ['B4-flight-3km', 3000, -0.39], ['B5-flight-500m', 500, -0.08], ['B6-eye', 2.2, 0.06],
+  ]) SCENES.push({ name, js: flight(altitude, pitch) });
+  SCENES.push({ name: 'B7-grazing-sun', js: (i, s) => 'NMS.setLocalSunAltitude(0,12);' + flight(1800, -0.24)(i, s) });
+}
+
 // --landing: land in the chosen site with the real L-key flow and record the
 // downwash: mid-descent, from the ramp after touchdown, and the scar from above
 if (flag('landing')) {
@@ -211,6 +231,7 @@ if (flag('landing')) {
 }
 
 const report = [];
+if (flag('descent') && option('site', '') !== 'basin') throw new Error('--descent requires --site basin');
 for (const scene of SCENES) {
   if (ONLY.length && !ONLY.some((part) => scene.name.includes(part))) continue;
   const ok = await page.evaluate(scene.js(PLANET, site));
@@ -256,6 +277,45 @@ for (const scene of SCENES) {
     chunks: stats.chunks, alt: Math.round(stats.alt) });
   const geometry = native ? `worldDraws=${draws}` : `draws=${draws} tris=${(tris / 1e6).toFixed(2)}M`;
   console.log(`ok ${scene.name}  fps=${fps} ${geometry} chunks=${stats.chunks} alt=${Math.round(stats.alt)}`);
+  if (flag('descent') && scene.name === 'B4-flight-3km') {
+    const descent = await page.evaluate(async (s) => {
+      const { Vector3 } = NMS._THREE;
+      const start = new Vector3(...s.dir);
+      const right = new Vector3(...s.forward).cross(start).normalize();
+      const pose = t => NMS.setContinuousAtmosphereAltitude(0, 0, {
+        dir: start.clone().addScaledVector(right, 2000*t/s.R).normalize().toArray(),
+        forward: s.forward, clearance: 3000-2520*t, pitch: -0.39+0.31*t,
+      });
+      const frame = () => new Promise(requestAnimationFrame);
+      const trials = [];
+      NMS.setBuildBudget(0);
+      for (let trial = 0; trial < 2; trial++) {
+        if (!pose(0)) throw new Error('Basin flight unavailable');
+        await new Promise(resolve => setTimeout(resolve, trial ? 5000 : 1500));
+        NMS.resetPerformanceStats();
+        const t0 = await frame();
+        let last = t0, maxRaf = 0, peak = 0, frames = 0;
+        do {
+          const now = await frame();
+          maxRaf = Math.max(maxRaf, now-last);
+          pose(Math.min(1, (now-t0)/13000));
+          last = now;
+          if (++frames%15 === 0) peak = Math.max(peak, NMS.stats().terrainPending);
+        } while (last-t0 < 13000);
+        const { averageFps, p95FrameMs, maximumFrameMs, performanceFrames, longFrames, terrainPending } = NMS.stats();
+        let stable = 0;
+        while (stable < 6 && performance.now()-last < 15000) {
+          await frame();
+          stable = NMS.stats().terrainPending ? 0 : stable+1;
+        }
+        trials.push({ averageFps, p95FrameMs, maximumFrameMs, performanceFrames, longFrames, maxRaf, peak,
+          terrainPending, drainMs: stable === 6 ? Math.round(performance.now()-last) : null });
+      }
+      return trials;
+    }, site);
+    console.log('basin descent', descent);
+    await writeFile(`${OUT}/descent.json`, JSON.stringify(descent, null, 2));
+  }
 }
 
 await writeFile(`${OUT}/report.json`, JSON.stringify({ query, planet: PLANET, width: WIDTH, height: HEIGHT, site, report, errors }, null, 2));
