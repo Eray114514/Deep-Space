@@ -52,7 +52,7 @@ export const TERRAIN_LAYOUT = [
   ['uTime', 'f32'], ['uSeaCausticK', 'f32'], ['uSeaAbsorption', 'vec3f'], ['uEarthLike', 'f32'],
   ['uSeaScatter', 'vec3f'], ['uDetailK', 'f32'],
   ['uTerrainViewToLocal', 'mat3x3f'], ['uTerrainDomains', 'array<vec4f, 14>'],
-  ['uCoverPhase', 'vec4f'],
+  ['uCoverPhase', 'vec4f'], ['uMeadowTurns', 'f32'],
   ['uFloorU', 'vec4f'], ['uFloorV', 'vec4f'], ['uFloorCentre', 'vec2f'],
   ['uMacroK', 'f32'], ['uSnowK', 'f32'], ['uSnowLine', 'f32'], ['uSnowBand', 'f32'],
   ['uSnowColor', 'vec3f'], ['uSnowCap', 'f32'],
@@ -1040,6 +1040,7 @@ struct VOut {
     let grazing = 1.0 - smoothstep(0.06, 0.30, abs(dot(normalize(terrainDetailPosition()), faceN)));
     let farK = U.uNearReady * U.uEarthLike * (1.0 - smoothstep(2500.0, 9000.0, viewDist));
     var sward = 0.0;
+    var pastureCover = 0.0;
     if (nearK > 0.001 || farK > 0.001) {
       let underwater = U.uHasSea > 0.5 && hgt < U.uT0;
       let rockW = smoothstep(U.uSlopeLo, U.uSlopeHi, slope);
@@ -1112,6 +1113,9 @@ struct VOut {
         patchSoil = 1.0;
         lw[NEAR_TURF] = green * (1.0 - thatch) * (1.0 - soil);
         sward = lw[NEAR_TURF] * (1.0 - gSnowW);
+        // Dry stems remain part of the meadow. Keep soil, scree, snow
+        // and the forest floor out of the distant blade layer.
+        pastureCover = (green * (1.0 - soil) + open * landDry * 0.36) * (1.0 - gSnowW);
       } else {
         let stony = smoothstep(0.35, 0.65, patchField) * 0.6;
         lw[NEAR_SCREE] += ground * stony;
@@ -1322,11 +1326,17 @@ struct VOut {
       relief *= min(1.0, 3.0 / max(length(relief), 1e-4));
       gScanSlope += vec2f(relief.x, -relief.y) * nearK;
       }
-      // Along the ground a meadow shows its blades, not the thatch between
-      // them: past the reach of the planted grass the turf takes the look
-      // the blades had, so the sward does not end at a line.
-      let blades = sward * grazing * smoothstep(20.0, 90.0, viewDist) * farK;
-      diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), vec3f(0.88, 0.90, 0.74), blades), diffuseColor.a);
+      // As individual stems run out of pixels, let the ground carry their
+      // shade and the same groups of green and ripened shoots. Filter the
+      // smaller groups first, particularly on slopes seen edge-on.
+      let blades = pastureCover * farK * smoothstep(8.0, 34.0, viewDist)
+        * (1.0 - smoothstep(850.0, 2600.0, viewDist));
+      if (blades > 0.001) {
+        let tint = meadowStand(terrainDetailPosition(), U.uCoverPhase, U.uMeadowTurns, pixelMetres).rgb;
+        let shade = mix(vec3f(0.76, 0.84, 0.68), vec3f(0.54, 0.69, 0.47), grazing);
+        let stand = mix(vec3f(1.0), tint, 1.0 - smoothstep(5.0, 24.0, pixelMetres));
+        diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), shade * stand, blades), diffuseColor.a);
+      }
     }
     // Occlusion at the actual tuft crowns survives beyond sun shadow
     // resolution. A drawn camera's local origin keeps this centimetre

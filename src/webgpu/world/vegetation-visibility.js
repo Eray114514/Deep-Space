@@ -5,7 +5,7 @@ import { vegetationCull, buildVegetationCull } from './vegetation-cull-wgsl.js';
 import { TREE_LOD, treeCylinder } from '../../vegetation/tree-lod.js';
 import { SCAR_CAP } from '../../vegetation/disturbance.js';
 import { GRASS_LOD } from '../../vegetation/grass-lod.js';
-import { coverPhase } from '../../terrain-detail-frame.js';
+import { coverPhase, meadowTurns } from '../../terrain-detail-frame.js';
 
 const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), eye = new THREE.Vector3();
 const limits = { near: [0,85], mid: [85,230], far: [230,850], horizon: [850,4400] };
@@ -225,7 +225,8 @@ export class VegetationVisibility {
           scratch[62] = old[4]; scratch[63] = old[5];
           scratch[44]=source.field.grassBudget??1;
           scratch[45]=kind==='grassWide' ? source.field.inner : 0;
-          if (kind==='grassNear') coverPhase(source.field.origin,cover).toArray(scratch,48);
+          scratch[43]=meadowTurns(source.field.origin); // lod.w is tree-only otherwise
+          coverPhase(source.field.origin,cover).toArray(scratch,48);
         } else {
           scratch.set(mesh.userData.stageScale||[1,1,1,1],44);
           if (tree && kind !== 'horizon') standingBounds(mesh, uniforms, scratch);

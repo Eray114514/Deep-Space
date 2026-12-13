@@ -51,7 +51,7 @@ try {
     const depth=device.createTexture({size:[1,1],format:'r32float',usage:GPUTextureUsage.TEXTURE_BINDING});
     entries.push({binding:9,resource:depth.createView()});
     const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries});
-    let partial = 0;
+    let partial = 0, grassColors;
     async function readMatrices() {
       device.queue.writeBuffer(params,0,p); device.queue.writeBuffer(args,0,new Uint32Array(5));
       const encoder=device.createCommandEncoder(), pass=encoder.beginComputePass();
@@ -66,6 +66,7 @@ try {
       if (new Uint32Array(p.buffer)[37]===0) {
         const prior=new Float32Array(raw,out.size+4,drawn*16);
         const colors=new Float32Array(raw,2*out.size+4,drawn*4);
+        grassColors=colors.slice();
         for (let i=0;i<drawn;i++) {
           const fade=colors[i*4+3];
           if (!(fade>=0 && fade<1)) throw Error('Invalid grass fade');
@@ -185,15 +186,16 @@ try {
     const {GRASS_LOD:lod}=await import('/src/vegetation/grass-lod.js');
     field.wood=false; field.boxCount=0; p[31]=0;
     new Uint32Array(p.buffer,144,4).set([lanes,0,1,0]);
-    const grass=field.nearby(field.origin,20,0,1);
     p[32]=3;
     p.set([1,2,3,4, 2,3,4,5, 6,1,5,2],52);
     const wear=new Map();
     const transitions=[0,0];
-    for (const [eye,scale,budget] of [[1.7,0.3,0.52],[7,0.3,1],[10,1,1],[21,1,1],[32,1.8,1],[48,1.8,1]]) {
-      p[21]=eye;
+    for (const [eye,scale,budget,density=1] of [
+      [1.7,0.3,0.52],[7,0.3,1],[10,1,1],[10,1,1,0.64],[21,1,1],[32,1.8,1],[48,1.8,1],
+    ]) {
+      p[21]=eye; p[26]=density;
       p.set([1,scale,1000,0,budget,0,0.6,0.4],40);
-      const expected=grass.slice();
+      const expected=field.nearby(field.origin,20,0,density);
       const limits=[0,lod.near,lod.mid,1e15];
       for (let level=0;level<3;level++) {
         p[24]=limits[level]; p[25]=limits[level+1];
@@ -203,6 +205,8 @@ try {
           const found=expected.findIndex(e=>root.distanceToSquared(e.root)<1e-8);
           if (found<0) throw Error('Duplicate or unexpected grass patch');
           const [plant]=expected.splice(found,1);
+          const span=new T.Vector3().fromArray(matrices,i).length();
+          if (density<1 && Math.abs(span-plant.width*1.25)>1e-4) throw Error('Wrong sparse crown span');
           const cover=matrices[i+7];
           if (level===0) {
             if (!(cover>=0 && cover<=1) || (wear.has(plant.id) && wear.get(plant.id)!==cover)) throw Error('Moving ground cover');
@@ -230,7 +234,7 @@ try {
     if (!partial) throw Error('Missing partial grass coverage at field edge');
     // Broad grass must keep the same contact as the blades, then ease back
     // to the cell plane. Compare the GPU roots to the gameplay query.
-    p[42]=1000;
+    p[42]=1000; p[45]=70;
     for (const eye of [110,155,190]) {
       p[21]=eye;
       field.camera.copy(field.origin);
@@ -243,6 +247,36 @@ try {
         const found=expected.findIndex(e=>root.distanceToSquared(e.root)<1e-8);
         if (found<0) throw Error('Broad grass contact diverged at '+eye);
         expected.splice(found,1);
+      }
+    }
+    // Both grass fields rebase independently. Compare the same stems and
+    // their colours by world position, not by the atomic compaction order.
+    const {coverPhase,meadowTurns}=await import('/src/terrain-detail-frame.js');
+    const snapshot=async (shift)=>{
+      const origin=new T.Vector3(853531.87,-197725.01,820481.96).add(shift);
+      const translated=field.data.slice();
+      translated[0]-=shift.x; translated[2]-=shift.z;
+      device.queue.writeBuffer(buffers[1],0,translated);
+      p[12]=shift.x*p[0]; p[14]=0.5+shift.z*p[10];
+      p[20]=-shift.x; p[22]=-shift.z;
+      p[43]=meadowTurns(origin);
+      coverPhase(origin,new T.Vector4()).toArray(p,48);
+      const m=await readMatrices();
+      const result=new Map();
+      for (let i=0;i<m.length;i+=16) {
+        const key=[m[i+12]+shift.x,m[i+14]+shift.z].map(x=>Math.round(x*1000)).join('/');
+        result.set(key,[...m.slice(i+4,i+7),...grassColors.slice(i/4,i/4+3)]);
+      }
+      return result;
+    };
+    for (const inner of [0,70]) {
+      p[45]=inner; p[21]=inner ? 110 : 28;
+      const a=await snapshot(new T.Vector3());
+      const b=await snapshot(new T.Vector3(24,0,-16));
+      if (!a.size || a.size!==b.size) throw Error('Missing grass after rebase');
+      for (const [key,values] of a) {
+        const next=b.get(key);
+        if (!next || !values.every((v,k)=>Math.abs(v-next[k])<0.00015)) throw Error('Moving meadow colour or lean');
       }
     }
     if (new Set(wear.values()).size<3) throw Error('Uniform ground cover');
