@@ -185,20 +185,60 @@ for (const hz of [30, 60, 120]) {
   nav.pos.set(0, 0, ctl.altitude);
   ctl.toggleCruise();
   keys.ShiftLeft = true;
-  let frames = 0, peak = 0;
+  let frames = 0, peak = 0, sawApproach = false, sawReentry = false;
   while (nav.pos.z > 1500 && frames < 100 * hz) {
     ctl.altitude = nav.pos.z;
     ctl.atmosphereFactor = Math.max(0, Math.min(1, (1.12 - ctl.altitude / ctl.atmoHeight) / .7));
     ctl.update(1 / hz);
     assert.ok(ctl.boostLevel >= .8 && ctl.throttleInput >= .8);
+    if (ctl.approach && !ctl.reentry) sawApproach = true;
+    if (ctl.reentry) sawReentry = true;
     peak = Math.max(peak, ctl.heat);
     frames++;
   }
   console.log(hz, 'Hz descent to 1500 m:', frames / hz, 's');
   assert.ok(frames / hz > 50 && frames / hz < 95);
+  assert.ok(sawApproach && sawReentry);
   assert.ok(peak > .7 && ctl.heat < .01);
   assert.equal(ctl.cruise, false);
   near(ctl.fieldSpeed, 0);
   assert.ok(nav.vel.length() > 1100 && nav.vel.length() < 1300);
+
+  // Outbound and level high-speed cruise inside atmosphere must not report reentry.
+  for (const up of [new Vector3(0, 0, -1), new Vector3(0, 1, 0)]) {
+    ctl.clearTransientInput();
+    nav.quat.identity();
+    nav.vel.setScalar(0);
+    ctl.surfaceUp.copy(up);
+    ctl.altitude = 40000;
+    ctl.atmoHeight = 126000;
+    ctl.density = 1;
+    ctl.atmosphereFactor = 1;
+    ctl.toggleCruise();
+    fly(4, hz);
+    assert.equal(ctl.cruise, true);
+    assert.ok(ctl.fieldSpeed > 0);
+    assert.equal(ctl.reentry, false);
+    assert.equal(ctl.approach, false);
+  }
+
+  // Turning away during atmospheric reentry clears reentry once the flight path climbs.
+  ctl.clearTransientInput();
+  nav.quat.identity();
+  nav.vel.setScalar(0);
+  ctl.surfaceUp.set(0, 0, 1);
+  ctl.altitude = 80000;
+  ctl.atmoHeight = 126000;
+  ctl.density = 1;
+  ctl.atmosphereFactor = .7;
+  ctl.toggleCruise();
+  fly(4, hz);
+  assert.equal(ctl.reentry, true);
+  assert.equal(ctl.approach, true);
+  nav.quat.setFromAxisAngle(new Vector3(0, 1, 0), Math.PI * .75);
+  fly(2, hz);
+  assert.equal(ctl.cruise, true);
+  assert.equal(ctl.reentry, false);
+  assert.equal(ctl.approach, false);
 }
 console.log('HALCYON inertial drive: 30/60/120 Hz coast, thrust, steering, braking and cruise OK');
