@@ -222,6 +222,7 @@ var<private> gFarSmall: f32 = 0.0;
 var<private> gFarWide: f32 = 0.0;
 var<private> gFootprint: f32 = 0.0;
 var<private> gStepFilter: f32 = 0.0;
+var<private> gCellDetail: f32 = 0.0;
 // Only elevated views need to integrate subpixel vapour into the parent
 // cloud. A long ray along the horizon from the ground stays in the deck.
 var<private> gOverhead: f32 = 0.0;
@@ -306,7 +307,7 @@ fn cloudCeiling(p: vec3f, lift: f32) -> f32 {
 // Ease resolved cellular relief back into the parent cloud field as
 // the march intervals grow beyond the width of the individual lobes.
 fn billowWeight(near: f32) -> f32 {
-  return smoothstep(0.63, 0.84, near);
+  return max(smoothstep(0.63, 0.84, near), 0.88 * gCellDetail);
 }
 
 fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
@@ -333,7 +334,9 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
 
   let fine = select(0.0, 1.0 - gFarSmall, lod > 0);
   let orbital = smoothstep(240.0, 1500.0, gFootprint);
-  let mesoFar = max(orbital, (1.0 - near) * 0.88);
+  // Keep the same cellular field in the outline, height and openings
+  // while individual cloud groups are still visible from above.
+  let mesoFar = max(orbital, (1.0 - near) * (0.88 - 0.57 * gCellDetail));
   let strat = smoothstep(0.26, 0.68, gStrat);
 
   let distant = smoothstep(125.0, 620.0, gFootprint);
@@ -444,7 +447,7 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   // at cloud base doesn't just reveal another identical deck overhead.
   let hold = gRainband * smoothstep(0.72, 1.0, cov);
   let broken = smoothstep(0.28, 0.75, cov) * (1.0 - 0.76 * hold)
-    * (1.0 - smoothstep(18.0, 170.0, gFootprint));
+    * (1.0 - smoothstep(18.0, 170.0 + 92.0 * gCellDetail, gFootprint));
   var occupancy = opening;
   if (broken > 0.0) {
     let dry = textureSampleLevel(uNoise, sNoise, cf.root / 9200.0, noiseLod(9200.0)).ra;
