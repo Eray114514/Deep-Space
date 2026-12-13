@@ -13,11 +13,27 @@
 // are this mesh's). A mesh that stands for several stages scales the others
 // from its own by u.stage (width then height, half grown then young).
 import { RAIN_KIND, RAIN_TREES, STAGE_SHARE } from '../../vegetation/tree-species.js';
+import { SHELTER_SIZE } from '../../vegetation/scrub-contact.js';
 import { GRASS_FIT_FULL, GRASS_FIT_END, GROVE_GROWTH, GROVE_SPREAD, RAIN_STEPS } from '../../vegetation/surface-cells.js';
 
 export const placementBindings = /* wgsl */`
 struct Cell { corner:vec4f, dx:vec4f, dy:vec4f, twist:vec4f, up:vec4f, tint:vec4f }
 struct Box { centre:vec4f, x:vec4f, z:vec4f }
+struct Shelter { axisU:vec4f, axisV:vec4f, pixels:array<u32> }
+@group(0) @binding(6) var<storage,read> shelter:Shelter;
+fn shelterValue(i:u32)->f32 {
+  return f32((shelter.pixels[i>>2u] >> ((i&3u)*8u)) & 255u) / 255.0;
+}
+fn grassShelter(delta:vec3f)->f32 {
+  let uv=vec2f(dot(shelter.axisU,vec4f(delta,1)),dot(shelter.axisV,vec4f(delta,1)));
+  if (any(uv<vec2f(0.002)) || any(uv>vec2f(0.998))) { return 0.0; }
+  let p=uv*${SHELTER_SIZE}.0-0.5;
+  let i=u32(p.y)*${SHELTER_SIZE}u+u32(p.x);
+  let j=i+${SHELTER_SIZE}u;
+  let f=fract(p);
+  return mix(mix(shelterValue(i),shelterValue(i+1u),f.x),
+    mix(shelterValue(j),shelterValue(j+1u),f.x),f.y);
+}
 @group(0) @binding(1) var<storage,read> cells:array<Cell>;
 @group(0) @binding(2) var<storage,read> boxes:array<Box>;
 @group(0) @binding(3) var<storage,read> soil:array<f32>;
@@ -176,6 +192,12 @@ export const plantTransform = /* wgsl */`
     attr=cell.tint.rgb*average*mix(vec3f(1.0),vec3f(1.16,1.07,0.82),seeded);
     attr*=mix(vec3f(1.0),stand.rgb,0.32+0.68*smoothstep(3.0,14.0,distanceToEye));
     attr*=1.0+0.105*wave*clamp(u.lod.x-1.0,0.0,1.0);
+    // Sample once per accepted tuft, not once per blade vertex. The crown
+    // and the soil underneath it then carry the same broken shelter edge.
+    if (distanceToEye<480.0) {
+      let shade=grassShelter(root-u.eye.xyz)*(1.0-smoothstep(360.0,480.0,distanceToEye));
+      attr*=1.0-vec3f(0.59,0.40,0.26)*shade;
+    }
     if (wide) {
       // The broad crown spans metres. Follow its cell's tangent plane
       // instead of burying the uphill half and lifting the downhill tips.

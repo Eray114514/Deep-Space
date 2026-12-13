@@ -32,6 +32,12 @@ for (const breed of ['meadow', 'dry', 'verge', 'tall']) {
     { flower: null, accent: null, tint: [1, 1, 1] });
   assert.ok(wide.index.count <= 40 * 3);
   assert.ok(wide.userData.meadowColor.every(v => Number.isFinite(v) && v > 0));
+  const crest = buildMeadowPatch(makeRng(breed + ':crest'), breed, 'crest',
+    { flower: null, accent: null, tint: [1, 1, 1] });
+  assert.equal(triangles(crest, false).length, 10);
+  assert.ok(crest.userData.meadowColor.every(v => Number.isFinite(v) && v > 0));
+  crest.computeBoundingBox();
+  assert.ok(crest.boundingBox.min.y < -0.15 && crest.boundingBox.max.y > 0.1);
   for (const flower of [null, 'daisy', 'clover', 'dandelion']) {
     const { grass, grassMid, grassFar } = buildMeadowPatch(makeRng(breed + flower), breed, 'near',
       { flower, accent: null, tint: [0.1, 0.2, 0.05] });

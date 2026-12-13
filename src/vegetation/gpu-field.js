@@ -13,6 +13,7 @@ import { buildMeadowPatch, matchMeadowColor, meadowBreed } from './procgen/meado
 import { TREE_LOD } from './tree-lod.js';
 import { GRASS_LOD, grassReach } from './grass-lod.js';
 import { WoodlandFloor } from './woodland-floor.js';
+import { ScrubContact } from './scrub-contact.js';
 
 const delta=new THREE.Vector3();
 const _walkUp=new THREE.Vector3();
@@ -21,7 +22,7 @@ const _segDir=new THREE.Vector3();
 const _segClosest=new THREE.Vector3();
 const easeScale=(value,target)=>value==null ? target : value+Math.max(-0.006,Math.min(0.006,target-value));
 const reach={horizon:Infinity,
-  grassNear:grassReach(GRASS_LOD.near),grassMid:grassReach(GRASS_LOD.mid),grassFar:Infinity,grassWide:Infinity,shrub:Infinity};
+  grassNear:grassReach(GRASS_LOD.near),grassMid:grassReach(GRASS_LOD.mid),grassFar:Infinity,grassWide:Infinity,grassCrest:Infinity,shrub:Infinity};
 const white=new THREE.Color(1,1,1);
 
 function publish(field,mesh,camera,kind,density,index=0) {
@@ -72,6 +73,7 @@ export class GpuScatter extends Scatter {
     this.profile=options.profile;
     this.field=new SurfaceCells(false,this.profile.grassReach);
     this.floor=new WoodlandFloor();
+    this.scrub=new ScrubContact();
     this.field.lodScale=this.profile.lodScale;
     this.grassBudget=1;
     this.field.stride=30;
@@ -88,10 +90,20 @@ export class GpuScatter extends Scatter {
     this.wideField.contactReach=0;
     this.wideField.inner=this.profile.grassReach*0.8;
     this.wideFrame=new VegetationFrame();
+    // Keep the high-density field intact. A coarser grid only supplies
+    // silhouettes where the line of sight grazes the ground.
+    this.crestField=new SurfaceCells(false,this.wideField.radius*2.08);
+    this.crestField.size=22;
+    this.crestField.stride=5;
+    this.crestField.margin=76;
+    this.crestField.contactReach=0;
+    this.crestField.inner=this.wideField.radius*0.81;
+    this.crestFrame=new VegetationFrame();
   }
 
   clear() {
     this.floor?.clear();
+    this.scrub?.clear();
     super.clear();
   }
 
@@ -105,6 +117,9 @@ export class GpuScatter extends Scatter {
     flora.grassWide??=matchMeadowColor(buildMeadowPatch(makeRng(planet.seed+':meadow-v2-wide'),meadowBreed(planet),'wide',
       {flower:null,accent:null,tint:[1,1,1]}),flora.grass.userData.meadowColor);
     this.addGrass(planet,'grassWide',flora.grassWide,this.wideFrame).setColorAt(0,white);
+    flora.grassCrest??=matchMeadowColor(buildMeadowPatch(makeRng(planet.seed+':meadow-crest'),meadowBreed(planet),'crest',
+      {flower:null,accent:null,tint:[1,1,1]}),flora.grass.userData.meadowColor);
+    this.addGrass(planet,'grassCrest',flora.grassCrest,this.crestFrame).setColorAt(0,white);
   }
 
   update(planet,camera,alt,budget=this.streamBudgetMs) {
@@ -150,9 +165,15 @@ export class GpuScatter extends Scatter {
     this.wideFrame.syncInteractions(planet.bodyId||planet.seed);
     this.wideFrame.uniforms.uScatterCam.value.copy(camera).sub(w.origin);
     this.wideFrame.uniforms.uScatterFade.value.set(0,0);
+    const c=this.crestField;
+    c.update(planet,camera,budget*0.25);
+    fieldFootprints(c);
+    if (!this.crestFrame.origin.equals(c.origin)) this.crestFrame.setOrigin(c.origin);
+    this.crestFrame.uniforms.uScatterCam.value.copy(camera).sub(c.origin);
     for (const [kind,mesh] of Object.entries(this.meshes)) {
       if (kind==='shrub') publish(s,mesh,camera,2,s.shrubDensity);
       else if (kind==='grassWide') publish(w,mesh,camera,0,this.grassDensity*this.profile.grass);
+      else if (kind==='grassCrest') publish(c,mesh,camera,0,this.grassDensity*this.profile.grass,1);
       else publish(f,mesh,camera,0,this.grassDensity*this.profile.grass);
     }
   }
@@ -163,7 +184,8 @@ export class GpuScatter extends Scatter {
       m.sampleVegetation=true; counts[kind]=m.visible ? m.vegetationDrawn||0 : 0;
     }
     return {counts,total:Object.values(counts).reduce((a,b)=>a+b,0),origin:this.field.origin.toArray(),
-      pending:Boolean(this.planet && !this.suspended && this.field.job),cachedCells:this.field.cache.size,signature:this.field.cells[0]?.seed||0};
+      pending:Boolean(this.planet && !this.suspended && (this.field.job || this.wideField.job || this.crestField.job)),
+      cachedCells:this.field.cache.size,signature:this.field.cells[0]?.seed||0};
   }
 }
 

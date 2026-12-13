@@ -37,6 +37,7 @@ import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { DISTURBANCE_CAP, SCAR_CAP, SCAR_PATCH_RES, SCAR_PATCH_HALF, scarSpan } from '../../../vegetation/disturbance.js';
 import { GROVE_SPREAD } from '../../../vegetation/surface-cells.js';
 import { TREE_LOD } from '../../../vegetation/tree-lod.js';
+import { VALLEY_MIST_WGSL } from './valley-mist-wgsl.js';
 import { IMPOSTOR_GRID } from '../../../vegetation/tree-impostor.js';
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
@@ -654,12 +655,12 @@ fn crownSpread(local: vec3f, cover: f32) -> vec3f {
 
 // How a tree is lit, whether it is drawn as a mesh or as a picture of one.
 const LIGHT_WGSL = /* wgsl */`
+${VALLEY_MIST_WGSL}
 // The valley mist the ground is seen through (terrain-wgsl.js), on a tree
 // standing in it: without it a far wood is sharper and greener than the
 // ground it stands on. height is metres above the planet's datum.
 fn treeMist(color: vec3f, height: f32, depth: f32) -> vec3f {
-  let mist = U.uTreeMist.x * smoothstep(U.uTreeMist.y, 0.0, height - U.uTreeMist.z) * (1.0 - exp(-depth * 3.2e-4));
-  return mix(color, U.uTreeMistColor, clamp(mist, 0.0, 0.6));
+  return mix(color, U.uTreeMistColor, valleyMist(height, depth, U.uTreeMist.x, U.uTreeMist.y, U.uTreeMist.z));
 }
 struct TreeSurface {
   albedo: vec3f,

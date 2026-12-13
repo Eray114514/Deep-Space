@@ -64,8 +64,8 @@ const FLOWERS = {
   clover: { petals: [0.55, 0.5, 0.48], centre: [0.5, 0.42, 0.42], size: 0.009, height: [0.07, 0.14], dome: 0.9 },
 };
 
-// The three walking meshes are reductions of a single patch. Only the wide
-// field seen from a ship has its own layout.
+// The three walking meshes are reductions of a single patch. Distant
+// crowns have their own layouts.
 // rows: heights along a blade that carry a pair of vertices (then one tip vertex);
 // arched blades (lean above `arch`) get the extra row so the arc stays smooth.
 const LEVELS = {
@@ -74,6 +74,10 @@ const LEVELS = {
   // the sward past the planted ring, seen from a ship: one patch stands for
   // three metres of meadow, a few dozen blades as broad as a hand
   wide: { tufts: 19, blades: [2, 2], rows: [0], archRows: [0], arch: 1, width: [0.14, 0.22], spread: 1.78,
+    under: 0, underRows: [0], rosette: 0, clover: false, flower: false },
+  // Only the tips resolve against a distant ridge. Each triangle stands
+  // for a fan of stems and extends below the interpolated soil.
+  crest: { tufts: 10, blades: [1, 1], rows: [0], archRows: [0], arch: 1, width: [0.54, 1.08], spread: 3.25,
     under: 0, underRows: [0], rosette: 0, clover: false, flower: false },
 };
 
@@ -323,7 +327,7 @@ function meadowFloor(b, rng, breed, spread) {
  * Build one meadow patch geometry.
  * @param {() => number} rng seeded generator (src/rng.js)
  * @param {string} breedName key of BREEDS
- * @param {string} levelName near (all walking levels) | wide (aerial field)
+ * @param {string} levelName near (all walking levels) | wide (aerial field) | crest (skyline)
  * @param {{ flower: string | null, accent: THREE.Color | null, tint: number[] }} look
  *   flower kind for this planet, an alien flower colour, and the estimated
  *   instance tint the flower colours are divided by
@@ -351,7 +355,7 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
   // length and half by height in the sward (short shoots stay in its shade)
   // Wide blades represent many overlapping stems. A deep black base on
   // each one would turn the distant crowns into rows of dark speckles.
-  const ramp = (t, y) => levelName === 'wide' ? 0.41 + 0.51 * t :
+  const ramp = (t, y) => levelName !== 'near' ? 0.41 + 0.51 * t :
     0.135 + 1.235 * Math.pow(Math.min(1, 0.5 * t + 0.5 * Math.max(0, y) / meanTop), 0.94);
 
   // The crown holds the base upright. The longer outside blades yield under
@@ -402,7 +406,7 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
     const r = level.tufts === 1 ? 0.04 * rng() : Math.sqrt((ti + rng()) / level.tufts) * spread * 0.8;
     // Stratify the broad field in angle as well as radius. Each patch
     // still receives its own continuous rotation at placement.
-    const a = levelName === 'wide' ? ti * 2.39996323 + (rng() - 0.5) * 0.48 : rng() * Math.PI * 2;
+    const a = levelName !== 'near' ? ti * 2.39996323 + (rng() - 0.5) * 0.48 : rng() * Math.PI * 2;
     const centre = [Math.cos(a) * r, 0, Math.sin(a) * r];
     crowns.push(centre[0], centre[2]);
     const q = (order[ti] + 0.5 + (rng() - 0.5) * 0.3) / level.tufts;
@@ -420,7 +424,9 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
       const lean = Math.min(0.9, breed.lean[0] + (breed.lean[1] - breed.lean[0]) * (reach * 0.6 + rng() * 0.4));
       // Keep at least one stem of every crown all the way to the horizon.
       const keep = i === 0 || (i === 1 && ti % 2 === 0) ? 2 : i < 3 ? 1 : 0;
-      blade(root, bend, height * (0.65 + rng() * 0.5), width * (0.8 + rng() * 0.4), lean,
+      const length = height * (0.65 + rng() * 0.5);
+      if (levelName === 'crest') root[1] -= 0.22;
+      blade(root, bend, levelName === 'crest' ? length * 1.25 + 0.22 : length, width * (0.8 + rng() * 0.4), lean,
         lean > level.arch ? level.archRows : level.rows, bladeTone(variant), keep);
     }
   }
@@ -539,7 +545,7 @@ export function buildMeadowPatch(rng, breedName, levelName, look) {
     shelterPatch(b);
   }
   const grass = b.geometry(bladeEnd);
-  if (levelName === 'wide') return grass;
+  if (levelName !== 'near') return grass;
   grass.userData.crowns = crowns;
   const mid = reducePatch(b, grass, 1);
   const far = reducePatch(mid.builder, mid.geometry, 2);

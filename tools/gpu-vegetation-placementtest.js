@@ -46,8 +46,10 @@ try {
     const params=make(p,GPUBufferUsage.UNIFORM);
     const soil=new Float32Array(1+Math.max(lanes,49)).fill(0.375); soil[0]=1;
     field.contact=soil; field.cells[0].contact=soil.subarray(1); field.camera=field.origin.clone();
+    const {SHELTER_SIZE}=await import('/src/vegetation/scrub-contact.js');
+    const shelter=new Uint8Array(32+SHELTER_SIZE**2);
     const buffers=[params,make(field.data,storage),make(field.boxData,storage),make(soil,storage),out,
-      make(new Float32Array(256),storage|GPUBufferUsage.COPY_SRC),null,args,make(new Float32Array(1024),storage|GPUBufferUsage.COPY_SRC)];
+      make(new Float32Array(256),storage|GPUBufferUsage.COPY_SRC),make(shelter,storage),args,make(new Float32Array(1024),storage|GPUBufferUsage.COPY_SRC)];
     const entries=buffers.flatMap((buffer,binding)=>buffer ? [{binding,resource:{buffer}}] : []);
     const depth=device.createTexture({size:[1,1],format:'r32float',usage:GPUTextureUsage.TEXTURE_BINDING});
     entries.push({binding:9,resource:depth.createView()});
@@ -248,6 +250,16 @@ try {
     // Broad grass must keep the same contact as the blades, then ease back
     // to the cell plane. Compare the GPU roots to the gameplay query.
     p[42]=1000; p[45]=70;
+    // The silhouette tier only contributes at grazing angles. Keep the
+    // ordinary wide tier intact when looking straight down at the same cell.
+    const config = new Uint32Array(p.buffer);
+    config[39]=1;
+    p[21]=110;
+    if ((await readMatrices()).length) throw Error('Crest clumps visible from overhead');
+    p[21]=0; p[22]=110;
+    if (!(await readMatrices()).length) throw Error('Missing grazing grass silhouettes');
+    p[22]=0;
+    config[39]=0;
     for (const eye of [110,155,190]) {
       p[21]=eye;
       field.camera.copy(field.origin);
@@ -262,6 +274,17 @@ try {
         expected.splice(found,1);
       }
     }
+    // Sample a fully sheltered cell. Atomic order may change, so compare
+    // the total light returned by all tufts rather than the first instance.
+    const red=()=>grassColors.reduce((sum,c,i)=>sum+(i%4===0 ? c : 0),0);
+    const open=red();
+    const axes=new Float32Array(shelter.buffer,0,8);
+    axes[3]=axes[7]=0.5;
+    shelter.fill(255,32);
+    device.queue.writeBuffer(buffers[6],0,shelter);
+    await readMatrices();
+    if (!(open>0 && Math.abs(red()/open-0.41)<1e-5)) throw Error('Missing packed shelter on grass');
+    device.queue.writeBuffer(buffers[6],0,axes.fill(0));
     // Both grass fields rebase independently. Compare the same stems and
     // their colours by world position, not by the atomic compaction order.
     const {VegetationFrame}=await import('/src/vegetation-frame.js');

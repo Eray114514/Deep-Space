@@ -104,6 +104,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       var keep=1.0-smoothstep(0.62,1.0,rim);
       keep*=mix(1.0,u.stage.x,smoothstep(16.0,36.0,distanceToEye));
       if (u.stage.y>0.0) { keep*=smoothstep(0.8*u.stage.y,1.2*u.stage.y,distanceToEye); }
+      if (u.config.w==1u) {
+        // Above a field the terrain represents the crowns. Against the
+        // skyline draw their actual profile, only on grass-bearing slopes.
+        let n=cross(cell.dx.xyz+cell.twist.xyz*t,cell.dy.xyz+cell.twist.xyz*s);
+        let normal=n*inverseSqrt(max(1e-8,dot(n,n)));
+        let angle=abs(dot(normal,root-u.eye.xyz))/max(1.0,distanceToEye);
+        keep*= (1.0-smoothstep(0.12,0.42,angle))*smoothstep(0.89,0.98,abs(dot(normal,cell.up.xyz)));
+      }
       presence=clamp((keep*1.12-rank)/0.12,0.0,1.0);
       if (presence<=0.0) { return; }
     }
