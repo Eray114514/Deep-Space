@@ -120,10 +120,13 @@ try {
         && Math.abs(c.previousCamera.length() - p.R - height) < 10
         && Math.abs(p.cloudShadowTex.userData.weatherAtlas.hours - hours) < 0.001;
     }, { height: altitude, hours }, { timeout: 90000 });
-    await page.evaluate(async () => {
+    // History only accumulates on rendered frames. A busy GPU can skip
+    // presentation across multiple animation callbacks after a teleport.
+    const start = await page.evaluate(() => {
       NMS.shipVisible(false);
-      for (let i = 0; i < 48; i++) await new Promise(requestAnimationFrame);
+      return NMS._pipeline.frameState.sequence;
     });
+    await page.waitForFunction(start => NMS._pipeline.frameState.sequence - start >= 48, start, { timeout: 90000 });
     const stats = measure(PNG.sync.read(await page.screenshot()));
     console.log(height, stats);
     return stats;
@@ -154,6 +157,19 @@ try {
     grain: edgeGrain(image), ...detail(image, 260, 850),
   }));
   const mist = await capture(coast, 3400, -0.156, image => detail(image, 260, 850));
+  // Follow the projected heading through the bank. The old deck stayed
+  // opaque all the way through these three positions. A clear valley
+  // should still have a wall on the right and a bank across its entrance.
+  const radial = coast.reduce((sum, v, i) => sum + v * forward[i], 0);
+  const tangent = forward.map((v, i) => v - radial * coast[i]);
+  const along = metres => coast.map((v, i) => v + tangent[i] * metres / (1200000 * Math.hypot(...tangent)));
+  const entrance = await capture(along(10500), 4500, 0.04, image => detail(image, 180, 864));
+  const valley = image => ({
+    ...detail(image, 180, 864),
+    wall: detail(image, 270, 720, 1060, 1540),
+  });
+  const passage = await capture(along(13000), 4500, 0.04, valley);
+  const bend = await capture(along(16000), 4500, 0.04, valley);
   // The camera crosses the geometric shell at 2,152 m, slightly below
   // this bank. The shadow on its underside used to flash at the crossing.
   const underside = image => detail(image, 30, 240).shade;
@@ -188,6 +204,12 @@ try {
     'Cloud rims should break into fine folds without grain or filling the shaded gaps');
   assert.ok(mist.light - mist.shade > 42 && mist.contrast > 0.22 && mist.contrast < 1.5,
     'Inside the bank, mist should have soft layers without exposing the full landscape');
+  for (const view of [passage, bend]) {
+    assert.ok(view.contrast > 2.0 && view.contrast > entrance.contrast + 1.0 && view.light - view.shade > 55,
+      'Flight should emerge from mist into a connected valley between the towers');
+    assert.ok(view.wall.shade > 95 && view.wall.light - view.wall.shade > 22,
+      'The shaded side of the valley should retain a cloud wall');
+  }
   assert.ok(Math.abs(beforeExit - afterExit) < 4, 'Cloud underside flashed when leaving the shell');
   assert.ok(ice.contrast > 1.8 && ice.bright < 0.05, 'Cirrus lost fine structure or filled the blue sky');
   assert.ok(sunset.bright > 0.003 && sunset.bright < 0.1 && sunset.clipped < 0.002, 'Sunset needs isolated, unclipped highlights');

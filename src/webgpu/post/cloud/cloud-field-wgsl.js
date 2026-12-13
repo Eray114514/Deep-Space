@@ -223,6 +223,7 @@ var<private> gFarWide: f32 = 0.0;
 var<private> gFootprint: f32 = 0.0;
 var<private> gStepFilter: f32 = 0.0;
 var<private> gCellDetail: f32 = 0.0;
+var<private> gColumnDetail: f32 = 1.0;
 // Only elevated views need to integrate subpixel vapour into the parent
 // cloud. A long ray along the horizon from the ground stays in the deck.
 var<private> gOverhead: f32 = 0.0;
@@ -309,6 +310,29 @@ fn cloudCeiling(p: vec3f, lift: f32) -> f32 {
 // the march intervals grow beyond the width of the individual lobes.
 fn billowWeight(near: f32) -> f32 {
   return max(smoothstep(0.63, 0.84, near), 0.88 * gCellDetail);
+}
+
+// Fade before widely spaced samples on a grazing ray turn walls into
+// bands. The local sun map uses the same range as the camera.
+fn columnDetail(distance: f32) -> f32 {
+  return 1.0 - smoothstep(11000.0, 24000.0, distance);
+}
+
+// A rising column bends with the deck. Its flanks separate at mid-height
+// and spread again under the cap, leaving both open gullies and covered
+// passages. Keep the roots in cloud space for the view and shadow rays.
+fn columnGrowth(cf: CloudFrame, height: f32, relative: f32, roll: f32, strength: f32) -> vec2f {
+  let axis = cf.up * 0.44 + safeZonal(cf.up) * (0.32 + 0.36 * gConv);
+  let q = cf.root + cloudRotate1(axis * height);
+  let cells = textureSampleLevel(uNoise, sNoise, q / 16800.0, noiseLod(16800.0));
+  let supply = 0.68 * cells.r + 0.32 * cells.a;
+  let stem = smoothstep(0.05, 0.42, relative);
+  let cap = smoothstep(0.54, 0.89, relative);
+  let breadth = 0.14 * (1.0 - stem) + 0.095 * cap * roll;
+  let core = supply + breadth + (roll - 0.5) * (0.075 + 0.12 * cap);
+  let rising = smoothstep(0.52, 0.76, core);
+  let cleft = (1.0 - smoothstep(0.35, 0.54, core)) * mix(0.68, 1.0, stem);
+  return vec2f(rising, cleft) * strength;
 }
 
 // Stretch the small eddies along latitude without a longitude seam.
@@ -434,6 +458,17 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let crest = (billow - 0.48) * relief;
   let trough = (1.0 - smoothstep(0.15, 0.68, small)) * relief;
   top += clamp((crest * 0.40 - trough * 0.15) * min(top, 0.27), -0.067, max(0.0, deck + tower - top));
+  // Keep the large openings in the local sun map, then merge them
+  // into the parent bank for coarse rays and the orbital view.
+  let growth = smoothstep(0.40, 0.79, cov) * (1.0 - 0.68 * strat) * (1.0 - 0.92 * gRainband)
+    * (1.0 - smoothstep(210.0, 540.0, gFootprint)) * (1.0 - smoothstep(320.0, 1050.0, gStepFilter))
+    * gColumnDetail;
+  var cleft = 0.0;
+  if (growth > 0.0) {
+    let columns = columnGrowth(cf, length(p) - U.uShellBase, h / max(top, 0.07), roll, growth);
+    top += max(0.0, deck + tower - top) * columns.x * (0.30 + 0.26 * roll);
+    cleft = columns.y;
+  }
   gHollow = sat((blanket - 0.70 * relief * billow) * (1.0 - dome) * (0.56 + 0.88 * saddle) + 0.50 * trough);
   // Round off the strongest columns under the inversion. Broad shoulders
   // reach different heights even when the unsaturated tops exceed the shell.
@@ -476,7 +511,7 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   occupancy *= 1.0 - 0.64 * bank.x * (1.0 - 0.70 * hold);
   let cut = 1.0 - occupancy;
 
-  let rawExcess = (rank * profile - max(cut, cut * profile)) / max(occupancy, 1e-4) + anvilBoost;
+  let rawExcess = (rank * profile - max(cut, cut * profile)) / max(occupancy, 1e-4) + anvilBoost - 1.40 * cleft;
   if (rawExcess <= -0.36) { return 0.0; }
 
   // Multi-scale cotton turbulence & curling 3D wisp filaments from uDetailNoise.
