@@ -141,6 +141,7 @@ export class GpuScatter extends Scatter {
     const w=this.wideField;
     w.lodScale=f.lodScale; w.focalScale=f.focalScale;
     w.update(planet,camera,budget*0.5);
+    w.alignGrass(camera,alt);
     fieldFootprints(w);
     if (!this.wideFrame.origin.equals(w.origin)) this.wideFrame.setOrigin(w.origin);
     this.wideFrame.syncInteractions(planet.bodyId||planet.seed);

@@ -13,7 +13,7 @@
 // are this mesh's). A mesh that stands for several stages scales the others
 // from its own by u.stage (width then height, half grown then young).
 import { RAIN_KIND, RAIN_TREES, STAGE_SHARE } from '../../vegetation/tree-species.js';
-import { GROVE_GROWTH, GROVE_SPREAD, RAIN_STEPS } from '../../vegetation/surface-cells.js';
+import { GRASS_FIT_FULL, GRASS_FIT_END, GROVE_GROWTH, GROVE_SPREAD, RAIN_STEPS } from '../../vegetation/surface-cells.js';
 
 export const placementBindings = /* wgsl */`
 struct Cell { corner:vec4f, dx:vec4f, dy:vec4f, twist:vec4f, up:vec4f, tint:vec4f }
@@ -25,9 +25,11 @@ fn groundOffset(cell:u32,lane:u32,s:f32,t:f32,d:f32,tree:bool,shrub:bool,lanes:u
   if (cell>=u32(soil[0])) { return 0.0; }
   if (shrub) { return soil[1u+cell*lanes+lane]; }
   if (tree) { return soil[1u+cell*lanes+lane]*(1.0-smoothstep(500.0,700.0,d)); }
+  if (d>=${GRASS_FIT_END}.0) { return 0.0; }
   let uv=vec2f(s,t)*6.0; let grid=min(vec2u(uv),vec2u(5));
   let f=uv-vec2f(grid); let j=1u+cell*49u+grid.y*7u+grid.x;
-  return mix(mix(soil[j],soil[j+1u],f.x),mix(soil[j+7u],soil[j+8u],f.x),f.y);
+  let offset=mix(mix(soil[j],soil[j+1u],f.x),mix(soil[j+7u],soil[j+8u],f.x),f.y);
+  return offset*(1.0-smoothstep(${GRASS_FIT_FULL}.0,${GRASS_FIT_END}.0,d));
 }
 fn mixBits(input:u32)->u32 {
   var x=(input^(input>>16u))*0x7feb352du;
