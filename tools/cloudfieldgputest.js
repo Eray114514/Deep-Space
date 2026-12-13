@@ -15,7 +15,7 @@ try {
   const result = await page.evaluate(async () => {
     const { Vector3 } = await import('three');
     const { LiteCloudPassWebGPU } = await import('/src/webgpu/post/cloud/lite-cloud-pass.js');
-    const { cloudWeatherWGSL, frontCoverageWGSL } = await import('/src/webgpu/post/cloud/cloud-field-wgsl.js');
+    const { cloudFieldWGSL, frontCoverageWGSL } = await import('/src/webgpu/post/cloud/cloud-field-wgsl.js');
     const { buildLiteCloudNoise } = await import('/src/cloud/lite-cloud-noise.js');
     const device = await (await navigator.gpu.requestAdapter()).requestDevice();
     const points = [new Vector3(0, 1, 0), new Vector3(0, -1, 0),
@@ -43,22 +43,48 @@ try {
       uNoise: { value: { image: { width: n, data: noise } } } };
     const reference = points.map(p => pass.weatherSampleAt(p));
     const c = Math.cos(0.63), s = Math.sin(0.63);
+    // Identical directions, noise and potential isolate the climate response.
+    const climates = ['temperate', 'marine', 'polar', 'arid', 'front', 'storm', 'desertStorm'];
     const code = /* wgsl */`
       struct Params {
         uCloudMat: mat3x3f, uSynoptic: f32, uShellBase: f32, uShellDepth: f32,
         uSurfaceRange: f32, uLiftOn: f32, uLiftBase: f32, uLiftMax: f32, uEvolve: f32, uHasHiAtlas: f32,
+        uClimate: vec3f, uWarp: f32,
       }
-      const U = Params(mat3x3f(${c},0.0,${s}, 0.0,1.0,0.0, ${-s},0.0,${c}),
-        1.0, 1201800.0, 11000.0, 7000.0, 1.0, 1800.0, 5000.0, 0.28, 1.0);
+      var<private> U = Params(mat3x3f(${c},0.0,${s}, 0.0,1.0,0.0, ${-s},0.0,${c}),
+        1.0, 1201800.0, 11000.0, 7000.0, 1.0, 1800.0, 5000.0, 0.28, 1.0, vec3f(0.0), 11000.0);
       @group(0) @binding(0) var uCloudTex: texture_2d<f32>;
       @group(0) @binding(1) var uSurfaceTex: texture_2d<f32>;
       @group(0) @binding(2) var uNoise: texture_3d<f32>;
       @group(0) @binding(3) var sNoise: sampler;
       @group(0) @binding(4) var<storage, read_write> data: array<vec4f>;
-      ${cloudWeatherWGSL}
+      @group(0) @binding(5) var uDetailNoise: texture_3d<f32>;
+      @group(0) @binding(6) var sDetailNoise: sampler;
+      ${cloudFieldWGSL}
       ${frontCoverageWGSL}
       @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
-        let p = normalize(data[id.x].xyz);
+        let index = id.y * ${points.length}u + id.x;
+        let p = normalize(data[index].xyz);
+        if (id.y > 0u) {
+          let desert = id.y == 4u || id.y == 7u;
+          U.uClimate = vec3f(vec3<bool>(id.y == 2u, id.y == 3u, desert));
+          let front = id.y >= 5u;
+          let tower = id.y >= 6u;
+          let weather = WeatherSample(0.84, 0.0, select(0.8, 0.05, tower),
+            select(0.10, 0.82, tower), 0.0, 0.4, select(0.04, 0.95, front), select(0.58, 0.86, tower));
+          applyCloudWeather(weather);
+          var column = vec4f(0.0);
+          for (var k = 0; k < 32; k++) {
+            let h = (f32(k) + 0.5) / 32.0;
+            let pos = p * (U.uShellBase + h * U.uShellDepth);
+            let d = cloudDensity(pos, weather.cov, 2, 1.0, 0.0);
+            column.x += d;
+            if (h > 0.30) { column.y += d; }
+            if (d > 0.03) { column.z = h; }
+          }
+          data[index] = column;
+          return;
+        }
         let w = weatherSampleAt(p * (U.uShellBase + liftAt(p)));
         let distance = 66000.0 + f32(id.x) * 64.0;
         // A cirrus sheet in front of low clouds, and an isolated thin wisp.
@@ -77,19 +103,22 @@ try {
     const volume = texture(noise, [n, n, n], '3d');
     const sampler = device.createSampler({ minFilter: 'linear', magFilter: 'linear',
       addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
-    const size = points.length * 16;
+    const size = points.length * 16 * (1 + climates.length);
     const buffer = device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
     const read = device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(buffer, 0, new Float32Array(points.flatMap(p => [...p.toArray(), 0])));
+    const directions = points.flatMap(p => [...p.toArray(), 0]);
+    const input = new Float32Array(size / 4);
+    for (let i = 0; i <= climates.length; i++) input.set(directions, i * directions.length);
+    device.queue.writeBuffer(buffer, 0, input);
     const pipeline = await device.createComputePipelineAsync({ layout: 'auto',
       compute: { module: device.createShaderModule({ code }), entryPoint: 'main' } });
     const group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0),
-      entries: [weather, weather, volume, sampler, { buffer }].map((resource, binding) => ({ binding, resource })) });
+      entries: [weather, weather, volume, sampler, { buffer }, volume, sampler].map((resource, binding) => ({ binding, resource })) });
     const encoder = device.createCommandEncoder();
     const compute = encoder.beginComputePass();
     compute.setPipeline(pipeline);
     compute.setBindGroup(0, group);
-    compute.dispatchWorkgroups(points.length / 64);
+    compute.dispatchWorkgroups(points.length / 64, 1 + climates.length);
     compute.end();
     encoder.copyBufferToBuffer(buffer, 0, read, 0, size);
     device.queue.submit([encoder.finish()]);
@@ -98,12 +127,27 @@ try {
     const cover = reference.map((w, i) => Math.abs(w.cover - data[i * 4]));
     const base = reference.map((w, i) => Math.abs(w.cloudBaseAlt - data[i * 4 + 1]));
     const masks = [2, 3].map(channel => reference.map((_, i) => data[i * 4 + channel]));
+    const columns = Object.fromEntries(climates.map((key, j) => {
+      const mean = channel => points.reduce((sum, _, i) =>
+        sum + data[4 * ((j + 1) * points.length + i) + channel], 0) / points.length;
+      return [key, { density: mean(0), upper: mean(1), height: mean(2) }];
+    }));
     read.unmap();
     device.destroy();
-    return { masks, maxCover: Math.max(...cover), meanCover: cover.reduce((a, b) => a + b) / cover.length,
+    return { masks, columns, maxCover: Math.max(...cover), meanCover: cover.reduce((a, b) => a + b) / cover.length,
       maxBase: Math.max(...base) };
   });
-  const { masks, ...errors } = result;
+  const { masks, columns, ...errors } = result;
+  console.table(columns);
+  const { temperate, marine, polar, arid, front, storm, desertStorm } = columns;
+  assert.ok(marine.density > polar.density * 1.4 && polar.density > 0.1,
+    'Marine banks should be denser than cold broken sheets');
+  assert.ok(arid.density > 0 && arid.density < temperate.density * 0.4,
+    'Dry weather should leave scattered low clouds');
+  assert.ok(front.height > 1.5 * marine.height && front.density > marine.density * 1.5,
+    'Wet frontal overcast must be thicker than a marine inversion');
+  assert.ok(storm.upper > 0.6 && desertStorm.upper > 0.5 && front.upper < storm.upper * 0.2,
+    'Moist convection should break through the cap even on a dry world');
   console.log('CPU vs WebGPU weather errors', errors);
   assert.ok(result.meanCover < 0.004 && result.maxCover < 0.025 && result.maxBase < 12);
   for (const mask of masks) {

@@ -214,6 +214,7 @@ export class LiteCloudPassWebGPU {
       uCloudTex: { value: null },
       uCloudMat: { value: new THREE.Matrix3() },
       uSynoptic: { value: 0 },
+      uClimate: { value: new THREE.Vector3() },
       uHasHiAtlas: { value: 0 },
       uEvolve: { value: 0 },
       uWarp: { value: 11000 },
@@ -450,6 +451,13 @@ export class LiteCloudPassWebGPU {
         u.uNoise.value = liteCloudNoiseTexture();
         u.uDetailNoise.value = liteCloudDetailNoiseTexture();
         u.uSynoptic.value = next.weatherField?.synoptic ? 1 : 0;
+        // Marine inversion, freezing air and aridity. A diagnostic weather
+        // fixture keeps its prescribed appearance on every planet.
+        u.uClimate.value.set(
+          next.type === 'ocean' ? 1 : 0,
+          next.type === 'ice' ? 1 : 0,
+          next.type === 'desert' ? 1 : 0,
+        ).multiplyScalar(u.uSynoptic.value);
         u.uHasHiAtlas.value = next.cloudWeatherHiTex ? 1 : 0;
         const floor = next.hasLiquid && Number.isFinite(next.seaLevel) ? Math.max(next.seaLevel, 0) : 0;
         const atmoTop = Math.max(1000, Number(this.atmospherePass?.profileState?.profile?.topAltitudeMeters) || next.R * 0.09);
