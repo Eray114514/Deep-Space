@@ -140,6 +140,15 @@ export function adaptationPlan(settings, useFsr) {
 
 export const FSR_SCALE_STEPS = Object.freeze([1, 0.85, 0.75, FSR_SCALES.quality]);
 
+// A frame budget for the adaptive governor, not a frame limiter. The
+// flight weight fades at the edges of the local daytime cloud volume.
+export function adaptiveFrameBudgetMs(tier, targetFps, cloudFlight = 0) {
+  if (targetFps) return 1000 / targetFps;
+  if (tier === 'performance') return 21.5;
+  if (tier === 'balanced') return 17.5;
+  return tier === 'ultra' ? 16.67 + (25 - 16.67) * cloudFlight : 16.67;
+}
+
 // Avoid starting at native 4K and waiting through three slow observation
 // windows. This is only a starting point, never a ceiling on recovery.
 export function initialScaleStage(settings, profile, pixels) {

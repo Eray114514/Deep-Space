@@ -88,7 +88,7 @@ import { GameLegacyPipeline } from './legacy-render-pipeline.js';
 import { WebGPUFramePipeline, inertPassLog, installUnmigratedMaterialGuard, unmigratedReport } from './webgpu/frame.js';
 import { SurfaceShadowGrid } from './surface-shadow-grid.js';
 import { adaptationPlan, FSR_SCALES, FSR_SCALE_STEPS, initialScaleStage, graphicsRestartNeeded, chooseAutomaticQuality, isLowPowerGpu, rendererParamsForSettings, resolveGraphicsSettings,
-  resolveQualityProfile, resolveSunCascades, resolveIndirectLight, writeGraphicsSettings } from './graphics-settings.js';
+  adaptiveFrameBudgetMs, resolveQualityProfile, resolveSunCascades, resolveIndirectLight, writeGraphicsSettings } from './graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from './environment-state.js';
 import {
   createLightingFrame, updateLightingFrame, planetMeanAlbedo, planetSelfShadowVisibility,
@@ -6559,8 +6559,12 @@ let perfEmaMs = 16.7;
 let adaptiveStage = startupStage;
 let adaptiveQualityLocked = false;
 let adaptiveStableSince = 0;
-const ADAPTIVE_TARGET_FRAME_MS = QUALITY_LOW ? 21.5 : QUALITY_PROFILE.id === 'balanced' ? 17.5 : 16.67;
-const targetFrameTime = () => graphicsSettings.target ? 1000 / graphicsSettings.target : ADAPTIVE_TARGET_FRAME_MS;
+const targetFrameTime = () => {
+  const clouds = nodePipeline.cloudPass;
+  const flight = state === 'space' && clouds?.enabled && clouds.activePlanet
+    ? clouds.marchUniforms.uFlightGrid.value : 0;
+  return adaptiveFrameBudgetMs(QUALITY_PROFILE.id, graphicsSettings.target, flight);
+};
 let adaptation = adaptationPlan(graphicsSettings, useFsr);
 const frameGpuTimer = new FrameGpuTimer(renderer);
 const adaptiveGovernor = new AdaptiveQualityGovernor({
@@ -8275,6 +8279,7 @@ function updateFrame(rafTs) {
             || (nearest?.waterLod && pendingChunks(nearest.waterLod) > 4)
             || nearest?.nearWaterPatch?.build
           );
+          adaptiveGovernor.setTargetFrameMs(targetFrameTime());
           const decision = adaptiveGovernor.update({
             now: frameEndNow,
             ready: adaptiveReady,

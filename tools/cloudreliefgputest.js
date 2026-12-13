@@ -265,6 +265,12 @@ try {
     'Moving cloud edges should retain fine structure without sparkling');
   assert.ok(flight.rimCount > 150000 && flight.rimRms < 0.55 && flight.spikeRate < 0.001,
     'Bright moving rims should remain distinct and free of frequent high-contrast spikes');
+  if (quality === 'ultra') {
+    // Test the presented image. Blurring every edge would also lower the
+    // spike count, so require a floor on the moving detail band as well.
+    assert.ok(flight.detail > 1.10 && flight.spikeRate < 0.0002,
+      'Ultra flight should retain fine folds with fewer than two rim spikes per 10,000 samples');
+  }
   const mist = await capture(coast, 3400, -0.156, image => detail(image, 260, 850));
   // Follow the projected heading through the bank. The old deck stayed
   // opaque all the way through these three positions. A clear valley
