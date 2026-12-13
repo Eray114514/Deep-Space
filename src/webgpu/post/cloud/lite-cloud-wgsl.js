@@ -197,9 +197,9 @@ export const cloudMarchTextures = {
 
 export function makeCloudMarchWGSL({ steps = 96 } = {}) {
   const flightSteps = 46;
-  // 20–62 m steps take up to 296 samples across the 13.44 km flight
+  // 10–62 m steps take up to 323 samples across the 13.44 km flight
   // grid. Leave room in the loop for the remaining horizon segment.
-  const gridSteps = gridSize(steps) > 48 ? 232 : 0;
+  const gridSteps = gridSize(steps) > 48 ? 266 : 0;
   const maxLoop = Math.ceil(Math.max(steps, 96) * 2.2) + flightSteps;
   const is56 = steps === 56;
   return /* wgsl */`
@@ -333,7 +333,7 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
 }
 
 fn flightStride(t: f32) -> f32 {
-  return min(62.0, 20.0 + 0.0058 * t);
+  return min(62.0, 20.0 + 0.0058 * t - 10.0 * (1.0 - smoothstep(0.0, 1700.0, t)));
 }
 
 fn rayPhaseHash(pixel: vec2u) -> f32 {
@@ -837,38 +837,67 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
         }
         if (reuse > 0.0) {
           let q = U.uCloudMat * p;
-          // Reconstruct sub-cell lobes directly in advected coordinates.
-          // Warp the light lookup by the same displacement as the mass.
-          let shapeUv = cloudRotate1(q) / 2730.0;
+          // Stretch rising columns along the local vertical. Warp all
+          // their children together so rolling shoulders stay attached
+          // to the same parent as the deck advects around the planet.
+          let up = q / rp;
+          let rise = rp - U.uShellBase;
+          let plume = q - up * (0.21 * rise);
+          let plumeUv = cloudRotate2(plume) / 5230.0;
+          let plumeFlow = textureSampleLevel(uNoise, sNoise, plumeUv, 0.0);
+          let lift = plumeFlow.a - 0.50;
+          let roll = q - up * (670.0 * lift) + 360.0 * (plumeFlow.bra - 0.5);
+          let shapeUv = cloudRotate1(roll) / 2780.0;
           let shape = textureSampleLevel(uDetailNoise, sDetailNoise, shapeUv, 0.0);
-          let cellUv = cloudRotate2(q) / 1270.0 + 0.18 * shape.arg;
+          let cellUv = cloudRotate2(roll) / 1235.0 + 0.21 * shape.arg;
           let cell = textureSampleLevel(uDetailNoise, sDetailNoise, cellUv, 0.0);
-          let microUv = q / 415.0 + 0.21 * cell.gar;
+          let curl = smoothstep(0.25, 0.72, shape.a + 0.47 * (cell.r - 0.5));
+          let microUv = roll / 480.0 + 0.29 * cell.gar;
           let micro = textureSampleLevel(uDetailNoise, sDetailNoise, microUv, 0.0);
-          let laceUv = cloudRotate1(q) / 192.0 + 0.235 * micro.agr;
+          let laceUv = cloudRotate1(roll) / 184.0 + 0.25 * micro.agr;
           let lace = textureSampleLevel(uDetailNoise, sDetailNoise, laceUv, 0.0);
-          displaced = ((shape.agr - 0.5) * 1.37 + (cell.gra - 0.5) * 0.62 + (micro.arg - 0.5) * 0.25) * reuse;
+          // The finest breakup is only resolved in the first few km.
+          // Fade its warp with its density so it cannot slide over a lip.
+          let wisps = 1.0 - smoothstep(700.0, 3000.0, ts);
+          var froth = vec4f(0.5);
+          if (wisps > 0.0) {
+            froth = textureSampleLevel(uDetailNoise, sDetailNoise, cloudRotate2(roll) / 93.0 + 0.25 * lace.arg, 0.0);
+          }
+          // The solar and density lookups must follow the same displaced volume.
+          displaced = ((shape.agr - 0.5) * 1.24 - up * (2.18 * lift)
+            + (cell.gra - 0.5) * 0.69 + (micro.arg - 0.5) * (0.25 + 0.18 * curl)
+            + (lace.rag - 0.5) * (0.10 + 0.08 * curl + wisps * 0.14)
+            + (froth.agr - 0.5) * 0.09 * wisps) * reuse;
           let coord = (q - U.uLightOrigin.xyz) / gridStep + CENTER + displaced;
           let field = sampleGrid(tCloudField, sCloudLight, coord);
           let mass = field.r * 4.0 / (gridStep * U.uExtinction);
-          // The parent controls where smoother buds break into lobes.
-          // Keep the dense core continuous while eroding the skin.
-          let drift = (shape.r - 0.5) * 0.82;
-          let bud = mix(cell.r, cell.g, smoothstep(0.23, 0.7, shape.a));
-          let lobe = (shape.g - 0.54) * 1.63 + (bud - 0.53) * 0.89 + drift
-            + (micro.g - 0.54) * 0.52 + (lace.g - 0.54) * 0.36;
-          let body = smoothstep(0.08, 0.28, mass + lobe * mix(1.0, 0.6, smoothstep(0.14, 0.48, mass)));
-          let detail = mass * body * max(0.075, 2.36 + 2.8 * lobe);
+          let parent = 0.62 * lift + 0.72 * (shape.r - 0.5) + 0.96 * (shape.g - 0.54);
+          let bud = dot(cell.rg - vec2f(0.5, 0.54), vec2f(0.55, 0.51));
+          let fringe = (micro.r - 0.5) * 0.33 + (micro.g - 0.54) * 0.42
+            + (lace.r - 0.5) * 0.25 + (lace.g - 0.54) * 0.16;
+          let wispy = (froth.r - 0.5) * 0.32 + (froth.a - 0.5) * 0.15;
+          let lobe = parent + bud + (0.51 + 0.77 * curl + wisps * 0.27) * fringe
+            + wisps * (wispy + (lace.a - 0.5) * 0.29);
+          let edge = mass + lobe * mix(1.0, 0.60, smoothstep(0.12, 0.46, mass));
+          let body = smoothstep(0.077, 0.266, edge);
+          let detail = mass * body * clamp(2.73 + 2.12 * lobe, 0.15, 4.5);
           let lightDir = U.uCloudMat * sunDirection;
-          let parentSun = textureSampleLevel(uDetailNoise, sDetailNoise, shapeUv + cloudRotate1(lightDir) * 0.065, 0.0);
-          let ahead = textureSampleLevel(uDetailNoise, sDetailNoise, cellUv + cloudRotate2(lightDir) * 0.085, 0.0);
-          let crest = textureSampleLevel(uDetailNoise, sDetailNoise, microUv + lightDir * 0.065, 0.0);
-          let laceSun = textureSampleLevel(uDetailNoise, sDetailNoise, laceUv + cloudRotate1(lightDir) * 0.085, 0.0);
-          slopeLight = clamp((shape.g - parentSun.g) * 1.14 + (cell.g - ahead.g) * 1.18
-            + (micro.g - crest.g) * 1.15 + (lace.g - laceSun.g) * 0.75, -0.65, 0.76) * reuse;
+          let parentSun = textureSampleLevel(uDetailNoise, sDetailNoise, shapeUv + cloudRotate1(lightDir) * 0.044, 0.0);
+          let ahead = textureSampleLevel(uDetailNoise, sDetailNoise, cellUv + cloudRotate2(lightDir) * 0.081, 0.0);
+          let crest = textureSampleLevel(uDetailNoise, sDetailNoise, microUv + lightDir * 0.104, 0.0);
+          // Match the directional differences to the density channels.
+          // Reserve the finest relief for exposed folds. An opaque core
+          // shouldn't pick up a separate glint from every small cell.
+          let slope = dot(shape.rg - parentSun.rg, vec2f(0.72, 0.96))
+            + dot(cell.rg - ahead.rg, vec2f(0.55, 0.51));
+          let grain = dot(micro.rg - crest.rg, vec2f(0.33, 0.42)) * (0.55 + curl);
+          let lip = 1.0 - smoothstep(0.20, 0.67, edge);
+          let exposed = 1.0 - smoothstep(0.055, 0.29, edge - slope - grain);
+          slopeLight = clamp(1.37 * slope + (0.30 + 1.11 * lip) * grain
+            + lip * (0.26 * exposed - 0.08) + wisps * (0.78 * wispy + 0.53 * (lace.r - 0.5)), -0.62, 0.74) * reuse;
           d = mix(d, detail, reuse);
           gCrown = mix(gCrown, field.g, reuse);
-          gHollow = mix(gHollow, sat(field.b - lobe), reuse);
+          gHollow = mix(gHollow, sat(0.58 * field.b - 0.72 * parent - 0.37 * bud + 0.10), reuse);
           gTurret = mix(gTurret, field.a, reuse);
           gDeckBase *= 1.0 - reuse;
         }
@@ -881,7 +910,7 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
       // Integrate the mist in front of the camera too. A short ramp
       // into the denser folds lets the next illuminated layer show through.
       let interior = 1.0 - smoothstep(600.0, 3400.0, ts);
-      d *= smoothstep(0.0, 90.0, ts) * mix(0.26, 1.0, smoothstep(30.0, 820.0, ts));
+      d *= smoothstep(0.0, 90.0, ts) * mix(0.26 - 0.09 * reuse, 1.0, smoothstep(30.0, 820.0, ts));
       let crown = gCrown;
       let deckBase = gDeckBase;
       let hollow = gHollow;
@@ -894,7 +923,7 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
           let q = U.uCloudMat * p;
           let air = textureSampleLevel(uDetailNoise, sDetailNoise,
             q / 420.0 + vec3f(hollow, crown, (rp - U.uShellBase) / U.uShellDepth) * 0.22, noiseLod(420.0));
-          tuft = (smoothstep(0.29, 0.71, 0.62 * air.r + 0.38 * air.g) - 0.5)
+          tuft = (smoothstep(0.29, 0.71, 0.62 * air.r + 0.38 * air.g) - 0.5) * (1.0 - 0.37 * reuse)
             * (1.0 - smoothstep(540.0, 1600.0, ts));
           d *= 1.0 + 1.44 * tuft;
         }
@@ -1100,13 +1129,13 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
         ambient += irradiance * vec3f(0.003, 0.007, 0.014) * leeSky * ecl;
         ambient *= 1.0 - 0.74 * tuft;
         // Separate exposed folds from the more diffuse cached core.
-        slopeLight *= 0.50 + 0.65 * sqrt(window);
-        let exposureGain = reuse * (0.38 * sqrt(window) - 0.066);
+        slopeLight *= 0.34 + 0.96 * sqrt(window);
+        let exposureGain = reuse * (0.43 * sqrt(window) - 0.084);
         // The small lobes occlude the direct beam before they block
         // the wider sky. Keep diffuse light on sheltered daytime walls.
         let diffuseReturn = reuse * (1.0 - window) * smoothstep(0.30, 0.72, sunMuP);
         sun *= (1.0 - 1.10 * tuft) * (1.0 + slopeLight + exposureGain);
-        ambient *= 1.0 + 0.54 * slopeLight + exposureGain * 0.47 + 0.22 * diffuseReturn;
+        ambient *= 1.0 + 0.48 * slopeLight + exposureGain * 0.47 + 0.18 * diffuseReturn;
 
         if (nightW > 0.001 && (U.uMoonEnergy > 0.0001 || U.uNightSkyEnergy > 0.0001)) {
           let nearNightVis = mix(0.06, 1.0, 1.0 - smoothstep(42000.0, 185000.0, ts));
@@ -1354,7 +1383,7 @@ fn movingFootprint(uv: vec2f, detail: f32) -> MovingCloud {
   let corners = nw + ne + sw + se;
   // A compact reconstruction kernel keeps the centre of a moving
   // silhouette sharp without sampling the corners at full strength.
-  let weight = 5.0 + 6.0 * detail;
+  let weight = 5.0 + 10.0 * detail;
   let filtered = (weight * centre + 2.0 * axes + corners) / (weight + 12.0);
   // Restore contrast at billow scale only. Leave single-ray grain out
   // of the detail band and keep premultiplied light and opacity paired.
@@ -1560,7 +1589,7 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   // Keep the wider filter for the stochastic horizon and uncovered sky.
   let detail = U.uFlightGrid * (1.0 - smoothstep(7200.0, 12600.0, distance));
   let diffusion = max(max(shoulder, close * 0.31) * stationary * (1.0 - 0.90 * transport),
-    mix(0.052 + 0.17 * moving, 0.028 + 0.08 * moving, U.uFlightGrid) * transport * (1.0 - 0.53 * detail));
+    mix(0.052 + 0.17 * moving, 0.012 + 0.037 * moving, U.uFlightGrid) * transport * (1.0 - 0.53 * detail));
   var history = sampleHistoryCatmullRom(uv, deck * stationary, diffusion);
   if (history.a < 0.0) { return spatial; }
   // When a wisp uncovers distant cirrus, that background has almost
@@ -1588,6 +1617,9 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   // fits the local contrast, but reject genuinely uncovered background.
   let margin = mix(deviation * 1.96 + vec4f(vec3f(0.020), 0.011),
     deviation * 3.25 + vec4f(vec3f(0.049), 0.03), U.uFlightGrid);
+  // History from a large translation can cross several unrelated folds.
+  let reject = smoothstep(0.035, 0.125, travel) * U.uFlightGrid;
+  history = mix(history, centre, reject);
   let varLo = mix(max(lo - pad, centre - sigma * gamma), centre - margin, transport);
   let varHi = mix(min(hi + pad, centre + sigma * gamma), centre + margin, transport);
   let boxLo = mix(lo - pad, varLo, clampDrive);
@@ -1617,7 +1649,12 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
   // A forward pass through a thin lip needs fresh detail even at the
   // centre of the frame where lateral parallax approaches zero.
   let approach = detail * smoothstep(0.0, 0.006, travel);
-  let rate = mix(0.045 + 0.11 * refresh, 0.018 + 0.11 * refresh + 0.12 * approach, U.uFlightGrid);
+  // Shorten the trail of fast, close wisps without refreshing a distant
+  // crown at the same rate during a pure camera rotation.
+  let proximity = 1.0 - smoothstep(650.0, 3400.0, distance);
+  let renew = smoothstep(0.002, 0.012, travel) * proximity;
+  let response = 0.017 + 0.08 * refresh + 0.08 * approach + 0.55 * renew;
+  let rate = mix(0.045 + 0.11 * refresh, response, U.uFlightGrid);
   let update = mix(max(exact * U.uCurrentWeight, moving * 0.28), rate, tracking);
   let window = 0.68 * sigma + vec4f(0.003);
   history = mix(history, clamp(history, spatial - window, spatial + window), sweep);
@@ -1740,17 +1777,17 @@ fn cloudRing(uv: vec2f, offset: vec2f) -> vec4f {
   let flight = smoothstep(-1600.0, 0.0, r0 - U.uShellBase)
     * (1.0 - smoothstep(0.35, 0.73, (r0 - U.uShellBase) / (U.uShellTop - U.uShellBase)));
   if (flight > 0.0 && coverage > 0.99 && cloud.a >= 0.0 && cloud.a < 0.87) {
-    let a = U.uHistTexel * mix(1.65, 1.42, U.uFlightGrid);
+    let a = U.uHistTexel * mix(1.65, 1.24, U.uFlightGrid);
     let b = U.uHistTexel * mix(8.0, 7.0, U.uFlightGrid);
     let inner = cloudRing(cloudUv, a);
     let outer = cloudRing(cloudUv, b);
     let valid = smoothstep(0.0, 0.12, min(inner.a, outer.a) + 0.12);
     let weight = flight * valid * (1.0 - smoothstep(0.05, 0.38, abs(outer.a - cloud.a)));
-    let detail = (inner.rgb - outer.rgb) * mix(0.72, 1.44, U.uFlightGrid);
+    let detail = (inner.rgb - outer.rgb) * mix(0.72, 1.25, U.uFlightGrid);
     let bound = max(mix(0.18, 0.26, U.uFlightGrid) * cloud.rgb, vec3f(0.0001));
     // Suppress isolated rays in both light and transmittance before
     // restoring billow contrast. Keep masked neighbours out of the mix.
-    cloud = mix(cloud, inner, 0.84 * U.uFlightGrid * weight * step(0.0, inner.a));
+    cloud = mix(cloud, inner, 0.71 * U.uFlightGrid * weight * step(0.0, inner.a));
     cloud = vec4f(cloud.rgb + (detail * bound / (bound + abs(detail))) * weight, cloud.a);
   }
   let far = smoothstep(25000.0, 90000.0, deck);
