@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { adaptationPlan, FSR_SCALES, initialScaleStage, graphicsRestartNeeded, sanitizeGraphicsSettings,
+import { adaptiveFrameBudgetMs, adaptationPlan, FSR_SCALES, initialScaleStage, graphicsRestartNeeded, sanitizeGraphicsSettings,
   GRAPHICS_SETTINGS_KEY, QUALITY_PROFILES, chooseAutomaticQuality,
   resolveGraphicsSettings, resolveQualityProfile, resolveIndirectLight, resolveSunCascades, writeGraphicsSettings } from '../src/graphics-settings.js';
 import { createEnvironmentState, updateEnvironmentState } from '../src/environment-state.js';
@@ -8,6 +8,13 @@ import * as THREE from 'three';
 import { WaterInteractionField } from '../src/water-interaction.js';
 
 const values = new Map();
+assert.equal(adaptiveFrameBudgetMs('ultra', 0), 16.67);
+assert.equal(adaptiveFrameBudgetMs('ultra', 0, 1), 25);
+assert.equal(adaptiveFrameBudgetMs('ultra', 0, 0.5), (16.67 + 25) / 2);
+for (const tier of Object.keys(QUALITY_PROFILES)) {
+  for (const target of [30, 45, 60]) assert.equal(adaptiveFrameBudgetMs(tier, target, 1), 1000 / target);
+  if (tier !== 'ultra') assert.equal(adaptiveFrameBudgetMs(tier, 0, 1), adaptiveFrameBudgetMs(tier, 0));
+}
 const storage = { getItem: (key) => values.get(key) || null, setItem: (key, value) => values.set(key, value) };
 storage.setItem(GRAPHICS_SETTINGS_KEY, JSON.stringify({ version: 1, quality: 'balanced' }));
 const savedSettings = () => resolveGraphicsSettings({ params: new URLSearchParams(), storage });

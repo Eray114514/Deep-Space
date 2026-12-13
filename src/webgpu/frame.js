@@ -615,6 +615,7 @@ export class WebGPUFramePipeline {
             this.world.gpuTexture(target.texture), this.world.gpuTexture(into.texture), false,
             this.post.cloud?.enabled && this.post.cloud.activePlanet && this.post.cloud.motionProjection ? {
               motionProjection: this.post.cloud.motionProjection,
+              flight: this.post.cloud.marchUniforms.uFlightGrid.value,
               deck: this.world.gpuTexture(this.post.cloud.target.textures[1]),
               resolved: this.world.gpuTexture(this.post.cloud.compositeUniforms.tCloud.value),
             } : null, this.post.warp.enabled || this.post.portal.enabled || this.post.blackHole.enabled);
