@@ -26,6 +26,17 @@ export class WebGPUFramePacer {
       this.allowance -= Math.max(slice, elapsed);
       if (more && this.allowance >= 0.5) this.idleHandle = requestIdleCallback(this.runIdle);
     };
+    // Require both a refresh and a free queue slot, in either order. If
+    // the refresh arrives first, a second RAF would add up to a full
+    // display interval after the fence. Never poll or outrun the display.
+    this.reserved = false;
+    this.ready = null;
+    this.onRefresh = ts => {
+      this.reserved = false;
+      const callback = this.ready;
+      this.ready = null;
+      if (callback) callback(ts);
+    };
     this.wake = () => {
       if (!this.waiting) return;
       const callback = this.waiting;
@@ -33,8 +44,16 @@ export class WebGPUFramePacer {
       clearTimeout(this.timer);
       if (this.idleHandle !== null) cancelIdleCallback(this.idleHandle);
       this.idleHandle = this.idleWork = null;
-      requestAnimationFrame(callback);
+      if (this.reserved) this.ready = callback;
+      else if (this.pending < 2 && !globalThis.document?.hidden) this.resume(callback);
+      else requestAnimationFrame(callback);
     };
+  }
+
+  resume(callback) {
+    // Let other promise continuations (especially completed readbacks)
+    // run first. A late start must use its own time for the CPU budget.
+    queueMicrotask(() => callback(performance.now()));
   }
 
   schedule(callback, idleWork = null) {
@@ -46,6 +65,8 @@ export class WebGPUFramePacer {
     // draws are in flight. Still service input, streaming, and device loss
     // during long frames, below the simulation's 100 ms delta clamp.
     this.waiting = callback;
+    this.reserved = true;
+    requestAnimationFrame(this.onRefresh);
     this.timer = setTimeout(this.wake, 48);
     if (idleWork && this.completionMs > 24 && typeof requestIdleCallback === 'function') {
       this.allowance = Math.min(12, (this.completionMs - 20) * 0.12);
