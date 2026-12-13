@@ -110,7 +110,8 @@ export class VegetationVisibility {
       usage:GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC});
     record.matrix = vertex('visible',cap*64);
     record.prior = vertex('previous',cap*64);
-    record.aux = vertex('attributes',tree ? (mesh.plantField ? 4 : cap*4) : cap*12);
+    const colorBytes = mesh.plantField?.kind === 0 ? 16 : 12;
+    record.aux = vertex('attributes',tree ? (mesh.plantField ? 4 : cap*4) : cap*colorBytes);
     record.born = mesh.plantField ? null : vertex('reveal',tree ? cap*4 : 4);
     record.uniform=this.claimUniform();
     record.groups = new Map();
@@ -172,6 +173,9 @@ export class VegetationVisibility {
       clip.toArray(scratch);
       for (let r=0;r<4;r++) scratch[16+r]=Math.hypot(scratch[r],scratch[r+4],scratch[r+8]);
       const uniforms = mesh.material.userData.wgslWorld.uniforms;
+      // Placement can precede a newly streamed patch's first draw. Resolve
+      // both the camera and wind uniforms before taking either snapshot.
+      if (source?.kind === 0 && !uniforms.uWind) world.materialState(mesh.material);
       const cam = tree ? uniforms.uCamL?.value : uniforms.uScatterCam?.value;
       (cam || eye.set(0,0,0)).toArray(scratch,20);
       if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
@@ -206,6 +210,19 @@ export class VegetationVisibility {
         // the furthest trees thin out toward the edge of the field (not in a shadow map, which ends short of it)
         scratch[43]=tree && kind==='horizon' && !shadow ? TREE_LOD.thin : 0;
         if (source.kind===0) {
+          const wind = record.wind ??= { values: new Float32Array(7) };
+          const now = wind.values;
+          uniforms.uWindPhase.value.toArray(now);
+          now[4] = uniforms.uTime.value;
+          now[5] = uniforms.uWindFlutterPhase.value;
+          now[6] = uniforms.uWind.value.w;
+          const old = temporal ? previousValues(wind, camera, temporal.frame, now) : now;
+          scratch[46] = now[6]; scratch[47] = old[6];
+          for (let i = 0; i < 4; i++) {
+            scratch[52 + i] = now[i]; scratch[56 + i] = old[i];
+          }
+          scratch[60] = now[4]; scratch[61] = now[5];
+          scratch[62] = old[4]; scratch[63] = old[5];
           scratch[44]=source.field.grassBudget??1;
           scratch[45]=kind==='grassWide' ? source.field.inner : 0;
           if (kind==='grassNear') coverPhase(source.field.origin,cover).toArray(scratch,48);

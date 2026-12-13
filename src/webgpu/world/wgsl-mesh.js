@@ -523,11 +523,22 @@ export class WgslWorldRenderer {
     }
     const textures = desc.textures || [];
     let state = this.materials.get(material);
+    // A changed texture (including a streamed replacement) can reuse the
+    // pipeline layout as long as every sample type is still compatible.
+    if (state?.descriptor === desc && state.version === (desc.version || 0)
+        && state.sampleTypes.length === textures.length) {
+      let i = 0;
+      for (; i < textures.length; i++) {
+        const slot = textures[i], type = state.sampleTypes[i];
+        const texture = desc.uniforms[slot.uniform]?.value;
+        if ((slot.sampleType || (texture ? this.sampleType(texture) : type)) !== type) break;
+      }
+      if (i === textures.length) return state;
+    }
     const types = textures.map((t, i) => {
       const texture = desc.uniforms[t.uniform]?.value;
       return t.sampleType || (texture ? this.sampleType(texture) : state?.sampleTypes[i] || 'float');
     }).join(',');
-    if (state?.descriptor === desc && state.version === (desc.version || 0) && state.types === types) return state;
     const layout = computeUniformLayout(desc.layout || []);
     const module = this.shaderModule(FRAME_WGSL + (desc.pointSprites ? POINT_SPRITE_WGSL : '') + desc.code, material.name);
     const entries = [];
@@ -687,8 +698,8 @@ export class WgslWorldRenderer {
       });
     }
     if (layout.instanceColor) {
-      buffers.push({ arrayStride: 12, stepMode: 'instance',
-        attributes: [{ shaderLocation: state.attributes.length + 4, offset: 0, format: 'float32x3' }] });
+      buffers.push({ arrayStride: desc.patchWind ? 16 : 12, stepMode: 'instance',
+        attributes: [{ shaderLocation: state.attributes.length + 4, offset: 0, format: desc.patchWind ? 'float32x4' : 'float32x3' }] });
     }
     let module = state.module;
     if (temporal) {
@@ -924,13 +935,23 @@ export class WgslWorldRenderer {
       }
       binding.passId = this.passId;
     }
-    const resources = [];
-    state.textures.forEach((slot, i) => {
+    // Compare the actual GPU handles in place. Most draws only refresh
+    // uniform contents and don't need a new array or a new bind group.
+    const resources = binding.bound ??= [];
+    let cursor = 0;
+    for (let i = 0; i < state.textures.length; i++) {
+      const slot = state.textures[i];
       const texture = desc.uniforms[slot.uniform]?.value;
-      resources.push(this.gpuTexture(texture, slot.texelData) || this.emptyTexture(state.sampleTypes[i], viewDimension(slot)));
-      if (slot.sampler) resources.push(this.sampler(texture, state.sampleTypes[i] === 'float', slot.sampler.compare));
-    });
-    if (!binding.materialGroup || resources.some((resource, i) => resource !== binding.bound[i])) {
+      const gpu = this.gpuTexture(texture, slot.texelData) || this.emptyTexture(state.sampleTypes[i], viewDimension(slot));
+      if (resources[cursor] !== gpu) binding.materialGroup = null;
+      resources[cursor++] = gpu;
+      if (slot.sampler) {
+        const sampler = this.sampler(texture, state.sampleTypes[i] === 'float', slot.sampler.compare);
+        if (resources[cursor] !== sampler) binding.materialGroup = null;
+        resources[cursor++] = sampler;
+      }
+    }
+    if (!binding.materialGroup) {
       const entries = [];
       if (binding.uniformBuffer) entries.push({ binding: 0, resource: { buffer: binding.uniformBuffer } });
       let index = 0;
@@ -940,7 +961,6 @@ export class WgslWorldRenderer {
         if (slot.sampler) entries.push({ binding: slot.sampler.binding, resource: resources[index++] });
       });
       binding.materialGroup = this.device.createBindGroup({ layout: state.materialLayout, entries });
-      binding.bound = resources;
     }
     entry.materialGroup = binding.materialGroup;
     return entry;
@@ -1045,12 +1065,13 @@ export class WgslWorldRenderer {
     const geometry = mesh.geometry;
     const plants = mesh.userData.vegetationKind && this.vegetation?.meshes.get(mesh);
     for (const update of layout.updates) update();
-    layout.sources.forEach((source, slot) => {
+    for (let slot = 0; slot < layout.sources.length; slot++) {
+      let source = layout.sources[slot];
       if (layout.constants && source === layout.constants.source) source = layout.constants.forDraw(entry);
-      if (plants?.aux && source === geometry.attributes.aRand) { pass.setVertexBuffer(slot,plants.aux); return; }
-      if (plants?.born && source === geometry.attributes.aBorn) { pass.setVertexBuffer(slot,plants.born); return; }
+      if (plants?.aux && source === geometry.attributes.aRand) { pass.setVertexBuffer(slot,plants.aux); continue; }
+      if (plants?.born && source === geometry.attributes.aBorn) { pass.setVertexBuffer(slot,plants.born); continue; }
       pass.setVertexBuffer(slot, source ? this.gpuBuffer(source, GPUBufferUsage.VERTEX) : this.defaultVertexBuffer);
-    });
+    }
     let instances = instanced ? Math.min(mesh.count, layout.maxInstances) : 1;
     if (geometry.isInstancedBufferGeometry) {
       // three: instanceCount, capped by the per-instance attributes' length.

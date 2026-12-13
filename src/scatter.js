@@ -183,6 +183,7 @@ export class Scatter {
     // normal on back faces.
     mat = applyWindSway(mat, SWAY[kind], true, frame);
     mat.userData.meadowMorph = Boolean(this.field && geometry.attributes.lodPosition);
+    mat.userData.patchWind = Boolean(this.field);
     const im = this.addMesh(planet, kind, geometry, mat, frame);
     im.castShadow = false;
     return im;

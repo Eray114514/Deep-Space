@@ -34,6 +34,7 @@ import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { DISTURBANCE_CAP, SCAR_CAP, scarSpan } from '../../../vegetation/disturbance.js';
+import { GUST_WGSL } from '../grass-wind.js';
 import { SURFACE_INTERACTION_CAP } from '../../../surface-interaction.js';
 import { LAMBERT_PARS_WGSL, DISTURBANCE_WGSL } from './farflora-wgsl.js';
 
@@ -80,8 +81,8 @@ const PATCH_UNIFORM_KEYS = [
 const codeCache = new Map();
 
 /** card: shrub (atlas map, alpha test, shadow caster); leaf: grass. */
-export function buildScatterWGSL(card, morph = false, fern = false) {
-  const key = fern ? 'fern' : morph ? 'meadow' : card ? 'card' : 'leaf';
+export function buildScatterWGSL(card, morph = false, fern = false, patchWind = false) {
+  const key = patchWind ? (morph ? 'patchMorph' : 'patch') : fern ? 'fern' : morph ? 'meadow' : card ? 'card' : 'leaf';
   const cached = codeCache.get(key);
   if (cached) return cached;
 
@@ -358,7 +359,8 @@ fn fernPose(p: vec3f, n: vec3f, m: mat4x4f) -> Frond {
 
 // The applyWindSway begin_vertex block (USE_INSTANCING), shared by the colour
 // program and the customDepthMaterial program.
-fn windSway(position: vec3f, instanceMatrix: mat4x4f) -> vec3f {
+${patchWind ? '' : GUST_WGSL}
+fn windSway(position: vec3f, instanceMatrix: mat4x4f${patchWind ? ', gust: vec2f' : ''}) -> vec3f {
   var transformed = position;
   {
     transformed *= U.uGrow;
@@ -367,13 +369,9 @@ fn windSway(position: vec3f, instanceMatrix: mat4x4f) -> vec3f {
     let sd = evalScatterDist(ip, normalize(instanceMatrix[1].xyz), fract((ph + U.uWindPhase.x) * 0.159154943), ${card ? '1.18' : '0.92'}, ${card ? 'true' : 'false'});
     let h = max(transformed.y, 0.0);
     let k = U.uSway * h * (U.uWind.z * (1.0 - sd.padFlatten * 0.88) + sd.liveBlast * 1.45);
-    let gustEnvelope = 1.0 + U.uWind.w
-      * (0.52 + 0.48 * sin(U.uTime * 0.23 + ph * 0.11 + U.uWindPhase.w));
-    let along = (0.56 * sin(U.uTime * 0.82 + ph + U.uWindPhase.x)
-      + 0.29 * sin(U.uTime * 1.9 + ph * 1.67 + U.uWindPhase.y)
-      + 0.08 * sin(U.uTime * 7.6 + ph * 2.31 + U.uWindFlutterPhase)) * gustEnvelope
-      + 0.34 * U.uWind.z;
-    let across = 0.13 * sin(U.uTime * 3.4 + ph * 0.73 + U.uWindPhase.z) * gustEnvelope;
+    ${patchWind ? '' : 'let gust = gustAt(ph, U.uTime, U.uWindPhase, U.uWindFlutterPhase, U.uWind.w);'}
+    let along = gust.x + 0.34 * U.uWind.z;
+    let across = gust.y;
     ${card ? 'let flex = k;' : `// Anchor the stem and let the tip lag a gust. All three meadow
     // levels evaluate the same field on the already morphed positions.
     let flex = k * (0.27 + 1.14 * smoothstep(0.0, 0.37, h));`}
@@ -434,10 +432,10 @@ fn meadowPosition(p: vec3f, endpoint: vec4f, morph: f32, up: vec4f) -> vec3f {
   return vec3f(local.x, local.y * (0.72 / max(0.35, length(up.xyz))), local.z);
 }` : ''}
 
-fn scatterVertex(position: vec3f, normal: vec3f, ${uvParam}color: vec3f, placed: mat4x4f, instanceColor: vec3f) -> VOut {
+fn scatterVertex(position: vec3f, normal: vec3f, ${uvParam}color: vec3f, placed: mat4x4f, instanceColor: vec3f${patchWind ? ', fade: f32' : ''}) -> VOut {
   var out: VOut;
-  let instanceMatrix = mat4x4f(vec4f(placed[0].xyz, 0.0), vec4f(placed[1].xyz, 0.0), vec4f(placed[2].xyz, 0.0), placed[3]);
-  out.vScatterKeep = ${card ? 'scatterKeep(instanceMatrix, vec3f(placed[0].w, placed[1].w, placed[2].w))' : 'vec3f(1.0, 1.0, placed[2].w)'};
+  let instanceMatrix = mat4x4f(vec4f(placed[0].xyz, 0.0), vec4f(placed[1].xyz, 0.0), vec4f(placed[2].xyz, 0.0), ${patchWind ? 'vec4f(placed[3].xyz, 1.0)' : 'placed[3]'});
+  out.vScatterKeep = ${card ? 'scatterKeep(instanceMatrix, vec3f(placed[0].w, placed[1].w, placed[2].w))' : patchWind ? 'vec3f(1.0, 1.0, fade)' : 'vec3f(1.0, 1.0, placed[2].w)'};
 ${card ? '  out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;' : ''}
 ${morph ? `  let row = floor(leafCode / 256.0);
   out.vMapUv = (vec2f(leafCode - row * 256.0, row) - vec2f(127.0, 1.0)) / 127.0;` : ''}
@@ -459,7 +457,7 @@ ${fern ? `  let frond = fernPose(position, normal, instanceMatrix);
 ${!card ? `  // A low runner can emerge into the sun only a few cm above
   // the soil. Preserve dark roots and share this response across LODs.
   out.vFoliageTip = mix(out.vFoliageTip, smoothstep(0.012, 0.15, transformed.y), 0.43);` : ''}
-  transformed = windSway(transformed, instanceMatrix);
+  transformed = windSway(transformed, instanceMatrix${patchWind ? ', vec2f(placed[2].w, placed[3].w)' : ''});
   // a level with no pixel of the plant to show is not drawn at all
   if (out.vScatterKeep.x <= 0.0 || out.vScatterKeep.y <= 0.0 || out.vScatterKeep.z >= 1.0) { transformed = vec3f(0.0); }
   var mvPosition = vec4f(transformed, 1.0);
@@ -486,7 +484,7 @@ ${!card ? `  // A low runner can emerge into the sun only a few cm above
   @location(${colorLoc}) color: vec3f,${targets}
 ${matrixInputs}
 ) -> VOut {
-  return scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), vec3f(1.0));
+  return scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), vec3f(1.0)${patchWind ? ', 0.0' : ''});
 }
 
 @vertex fn vsColor(
@@ -494,9 +492,9 @@ ${matrixInputs}
   @location(1) normal: vec3f,${uvInput}
   @location(${colorLoc}) color: vec3f,${targets}
 ${matrixInputs}
-  @location(${m0 + 4}) instanceColor: vec3f,
+  @location(${m0 + 4}) instanceColor: ${patchWind ? 'vec4f' : 'vec3f'},
 ) -> VOut {
-  return scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), instanceColor);
+  return scatterVertex(${vertexArgs}, mat4x4f(im0, im1, im2, im3), ${patchWind ? 'instanceColor.rgb, instanceColor.a' : 'instanceColor'});
 }
 
 @fragment fn fs(in: VOut) -> @location(0) vec4f {
@@ -673,7 +671,8 @@ export function portScatter(material, beforeBind = null) {
   };
 
   material.userData.wgslWorld = {
-    code: buildScatterWGSL(card, morph, Boolean(material.userData.fernEnd)),
+    patchWind: material.userData.patchWind,
+    code: buildScatterWGSL(card, morph, Boolean(material.userData.fernEnd), material.userData.patchWind),
     // Scanned understory uses one plant frame throughout a synchronous
     // cascade draw. Each slice still culls and binds its own instances.
     cascadeInvariant: card && Boolean(beforeBind),
