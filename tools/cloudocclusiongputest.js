@@ -1,4 +1,4 @@
-// Compare the actual HDR composite on both sides of the visibility test.
+// Compare the actual HDR composite with both forms of culling disabled.
 // Replay identical depth, jitter and history so the comparison also covers
 // holes in the canopy and the full-resolution edges of the shaft mask.
 import assert from 'node:assert/strict';
@@ -39,7 +39,16 @@ async function replay() {
     return read(output.texture, 8);
   }
   const aux = read(c.target.textures[1], 16);
+  const left = c.shadowUniforms.uClipLeft.value;
+  const right = c.shadowUniforms.uClipRight.value;
+  const l = left.clone(), r = right.clone();
+  left.setScalar(0);
+  right.setScalar(0);
+  c.shadowPass.render(c.shadowTarget);
   const reference = draw(0);
+  left.copy(l);
+  right.copy(r);
+  c.shadowPass.render(c.shadowTarget);
   const optimized = draw(limit);
   const [a, b, raw] = await Promise.all([reference, optimized, aux]);
   output.dispose();
@@ -52,7 +61,8 @@ async function replay() {
     changed += Number(first[i] !== second[i]);
     invalid += Number((second[i] & 0x7c00) === 0x7c00);
   }
-  return { limit, hidden, total: cells.length / 4, changed, invalid, width, height };
+  return { limit, hidden, total: cells.length / 4, changed, invalid, width, height,
+    wedge: l.lengthSq() > 0 && r.lengthSq() > 0 };
 }
 
 const { server, port } = await startServer(0);
@@ -83,6 +93,7 @@ try {
   console.log(sample);
   assert.deepEqual(errors, []);
   assert.ok(sample.limit > 0 && sample.hidden > 0 && sample.hidden < sample.total);
+  assert.ok(sample.wedge);
   assert.equal(sample.invalid, 0);
   assert.equal(sample.changed, 0);
 } finally {

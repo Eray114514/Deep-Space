@@ -193,16 +193,21 @@ fn starScatter(
 
 // Homogeneous-cell exact transfer, including the zero-extinction limit.
 // Radiance is unexposed; extinction is inverse metres.
-fn mediumIntegral(extinction: vec3f, distance: f32) -> vec3f {
+fn integratedLength(extinction: vec3f, distance: f32, transmission: vec3f) -> vec3f {
   let tau = extinction * distance;
   let small = vec3f(distance) * (vec3f(1.0) - tau * 0.5 + tau * tau / 6.0);
-  let exact = (vec3f(1.0) - exp(-tau)) / max(extinction, vec3f(1e-30));
+  let exact = (vec3f(1.0) - transmission) / max(extinction, vec3f(1e-30));
   return select(exact, small, abs(tau) < vec3f(0.001));
 }
 
+fn mediumIntegral(extinction: vec3f, distance: f32) -> vec3f {
+  return integratedLength(extinction, distance, exp(-extinction * distance));
+}
+
 fn mediumStep(L: ptr<function, vec3f>, T: ptr<function, vec3f>, extinction: vec3f, source: vec3f, distance: f32) {
-  *L += *T * source * mediumIntegral(extinction, distance);
-  *T *= exp(-extinction * distance);
+  let transmission = exp(-extinction * distance);
+  *L += *T * source * integratedLength(extinction, distance, transmission);
+  *T *= transmission;
 }
 
 var<private> gAirPhasesReady: bool = false;
@@ -284,6 +289,14 @@ fn airIntegrateSteps(origin: vec3f, direction: vec3f, t0: f32, t1: f32, steps: i
   gAirHasNight = (U.uMoonEnergy > 0.0001 || U.uNightSkyEnergy > 0.0001);
   gAirSunDir0 = select(vec3f(0.0, 1.0, 0.0), normalize(U.uSunDirection0), gAirHasSun0);
   gAirSunDir1 = select(vec3f(0.0, 1.0, 0.0), normalize(U.uSunDirection1), gAirHasSun1);
+  // The day cone dot(p,sun) >= 0.05 * length(p) is convex. Both
+  // endpoints inside guarantee zero night contribution along the ray,
+  // even when a below-datum sample is projected back to sea level.
+  let a = origin + direction * t0;
+  let b = origin + direction * t1;
+  if (dot(a, gAirSunDir0) > 0.051 * length(a) && dot(b, gAirSunDir0) > 0.051 * length(b)) {
+    gAirHasNight = false;
+  }
   let g = clamp(U.uMieAsymmetry, -0.95, 0.95);
   let g2 = g * g;
   let mu0 = dot(direction, gAirSunDir0);

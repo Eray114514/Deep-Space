@@ -28,6 +28,8 @@ export const cloudShadowUniformLayout = [
   ['uExtinction', 'f32'],
   ['uShadowY', 'vec3f'],
   ['uShadowCenter', 'vec2f'],
+  ['uClipLeft', 'vec3f'],
+  ['uClipRight', 'vec3f'],
 ];
 
 export const cloudShadowTextures = {
@@ -60,6 +62,10 @@ ${cloudFieldWGSL}
   gFarSmall = smoothstep(350.0, 1200.0, texel);
   gFarWide = smoothstep(2500.0, 8000.0, texel);
   let xy = U.uShadowCenter + (vUv * 2.0 - 1.0) * U.uShadowExtent;
+  let point = vec3f(xy, 1.0);
+  if (min(dot(U.uClipLeft, point), dot(U.uClipRight, point)) < 0.0) {
+    return vec4f(1.0);
+  }
   let origin = U.uShadowX * xy.x + U.uShadowY * xy.y;
   var transmittance: f32 = 1.0;
   var front: f32 = 1.0;
@@ -247,7 +253,7 @@ fn sunAt(p: vec3f, sunDirection: vec3f) -> vec3f {
 const CLOUD_DIFFUSE_GAIN: f32 = ${shaderFloat(CLOUD_DIFFUSE_GAIN)};
 const CLOUD_AMBIENT_GAIN: f32 = ${shaderFloat(CLOUD_AMBIENT_GAIN)};
 
-fn behindSurface(uv: vec2f) -> bool {
+fn behindSurface(uv: vec2f, rd: vec3f, forward: f32, r0: f32) -> bool {
   // Include the resolve's 3x3 neighbourhood, reconstruction, subpixel
   // sequence and the grazing filter. A single uncovered texel keeps the ray.
   let dims = vec2f(textureDimensions(tSceneDepth));
@@ -255,12 +261,30 @@ fn behindSurface(uv: vec2f) -> bool {
   let p = (uv + U.uSceneJitterUv) * dims;
   let lo = max(vec2i(0), vec2i(floor((p - radius) / 8.0)));
   let hi = min(vec2i(textureDimensions(tOcclusionDepth)) - 1, vec2i(floor((p + radius) / 8.0)));
+  var minDepth = 1.0;
   for (var y = lo.y; y <= hi.y; y++) {
     for (var x = lo.x; x <= hi.x; x++) {
-      if (textureLoad(tOcclusionDepth, vec2i(x, y), 0).x <= U.uOcclusionDepth) { return false; }
+      let z = textureLoad(tOcclusionDepth, vec2i(x, y), 0).x;
+      if (z <= 0.0) { return false; }
+      minDepth = min(minDepth, z);
     }
   }
-  return true;
+  if (minDepth > U.uOcclusionDepth) { return true; }
+  // A low hill may be farther away than the vertical gap and still
+  // completely hide the deck. Bound the entire filter cone, including
+  // jitter. Normalising a perspective ray (z = -1) cannot increase its
+  // differential. Each world/local rotation preserves that bound.
+  let slope = vec2f(U.uInvProjection[0][0], U.uInvProjection[1][1]);
+  let spread = 2.0 * length((radius + 2.0) / dims * slope) + 0.0001;
+  if (forward <= spread) { return false; }
+  let zFar = decodeLinearDepth(minDepth, U.uInvProjection, U.uCameraFar);
+  let t = zFar / (forward - spread);
+  let radial = dot(U.uCameraLocal / r0, rd) + spread;
+  // sqrt(R^2 + 2Rt*radial + t^2) <= R + t*radial + t^2/(2R).
+  // The starting point is inside the base sphere, so convexity covers
+  // all shorter rays. Retain a margin for float32 and grazing surfaces.
+  let gap = U.uShellBase - r0;
+  return t * (radial + 0.5 * t / r0) < gap - max(4.0, 0.02 * gap);
 }
 
 // Elevation of the star relative to the depressed horizon of the
@@ -356,16 +380,20 @@ fn skyLight(altitude: f32, sunMu: f32) -> vec3f {
       let mie = exp(-altitude / U.uMieScaleHeight) * U.uDensityScale;
       let ext = U.uBetaRayleigh * rayleigh + U.uBetaMieExtinction * mie
         + U.uBetaOzone * ozoneDensity(altitude) * U.uDensityScale;
-      let source = (U.uBetaRayleigh * rayleigh * phaseR + U.uBetaMieScatter * mie * phaseM) * sunAt(p, sunDirection) * irradiance;
-      loss += through * source * (1.0 - cloudShadowAt(p)) * mediumIntegral(ext, dt);
-      through *= exp(-ext * dt);
+      let transmission = exp(-ext * dt);
+      let blocked = 1.0 - cloudShadowAt(p);
+      if (blocked > 0.0) {
+        let source = (U.uBetaRayleigh * rayleigh * phaseR + U.uBetaMieScatter * mie * phaseM) * sunAt(p, sunDirection) * irradiance;
+        loss += through * source * blocked * integratedLength(ext, dt, transmission);
+      }
+      through *= transmission;
     }
     if (eclipsing) { loss *= eclipseVisibility(ro, sunDirection); }
     out.gShaft = vec4f(loss * U.uShaftStrength * glslSmoothstep(baseHere + 900.0, baseHere - 500.0, r0), 1.0);
   }
 
   // Shafts in the air between the viewer and the surface remain visible.
-  if (U.uOcclusionDepth > 0.0 && behindSurface(rayUv)) {
+  if (U.uOcclusionDepth > 0.0 && behindSurface(rayUv, rd, -directionView.z, r0)) {
     out.gAux.w = -1.0;
     return out;
   }
@@ -1084,8 +1112,15 @@ ${shadowLookupWGSL}
       let p = U.uCameraLocal + rd * distance;
       let r = length(p);
       let up = p / r;
-      let localBase = U.uShellBase + select(U.uLiftMax, liftAt(p), r < U.uShellBase + U.uLiftMax + 2600.0);
-      let under = 1.0 - smoothstep(localBase, localBase + 2600.0, r);
+      // Terrain lift is nonnegative. Only its transition band needs
+      // the four atlas taps and longitude/latitude conversion.
+      var under = 1.0;
+      if (r >= U.uShellBase + U.uLiftMax + 2600.0) {
+        under = 0.0;
+      } else if (r > U.uShellBase) {
+        let localBase = U.uShellBase + liftAt(p);
+        under = 1.0 - smoothstep(localBase, localBase + 2600.0, r);
+      }
       if (under > 0.0) {
         let day = smoothstep(0.0, 0.14, dot(up, normalize(U.uSunDirection0)));
         shade = mix(1.0, mix(U.uShadowFloor, 1.0, cloudSurfaceShadowAt(p, up, rd, distance, U.uFullPixelAngle)), day * under);
