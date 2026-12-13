@@ -870,7 +870,7 @@ fn sampleHistoryCatmullRom(uv: vec2f, deck: f32, distant: f32) -> vec4f {
   let across = mix(t1, t3, (f.x + 1.0) / 3.0);
   let along = mix(t0, t4, (f.y + 1.0) / 3.0);
   let opaque = 1.0 - smoothstep(0.0, 0.04, tapMax.a);
-  result = mix(result, (across + along) * 0.5, max(0.055 * deck * opaque, 0.17 * distant));
+  result = mix(result, (across + along) * 0.5, max(0.055 * deck * opaque, 0.30 * distant));
   return vec4f(max(result.rgb, vec3f(0.0)), clamp(result.a, 0.0, 1.0));
 }
 
@@ -1002,7 +1002,11 @@ fn maskedTexel(cellIn: vec2i) -> vec4f {
     * (1.0 - smoothstep(0.34, 0.78, sigma.g / max(m1.g, 0.08)));
   let stationary = 1.0 - smoothstep(0.5, 2.0, motion);
   let distant = inAir * smoothstep(28000.0, 68000.0, distance) * select(0.0, 1.0, km > 0.0);
-  var history = sampleHistoryCatmullRom(uv, deck * stationary, distant * stationary);
+  // A thin shoulder seen almost edge-on can cross several long ray steps
+  // before becoming opaque. Include these faces in stationary history
+  // diffusion, without softening the flying camera or near cloud silhouettes.
+  let shoulder = inAir * smoothstep(16000.0, 42000.0, distance) * select(0.0, 1.0, km > 0.0);
+  var history = sampleHistoryCatmullRom(uv, deck * stationary, shoulder * stationary);
   if (history.a < 0.0) { return spatial; }
   let clampDrive = max(smoothstep(0.25, 1.5, motion), occluded);
   let gamma = mix(1.85, 1.15, clampDrive);
