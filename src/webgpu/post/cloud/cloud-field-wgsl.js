@@ -536,13 +536,13 @@ fn cloudSurfaceShadowAt(p: vec3f, up: vec3f, rd: vec3f, distance: f32, pixelAngl
   return mix(1.0, s, edge.x * edge.y);
 }
 
-fn cloudCastTau(p: vec3f, sun: vec3f) -> f32 {
+fn cloudCastTau(p: vec3f, sun: vec3f, daylight: f32) -> f32 {
   let uv = (vec2f(dot(p, U.uShadowX), dot(p, U.uShadowY)) - U.uShadowCenter) / U.uShadowExtent * 0.5 + 0.5;
   let edge = smoothstep(vec2f(0.0), vec2f(0.06), uv) * smoothstep(vec2f(0.0), vec2f(0.06), 1.0 - uv);
   let sunMu = dot(normalize(p), sun);
   // Soften shadow-map mip at grazing sun angles instead of shutting off cast shadows at the terminator.
   let grazingLod = 1.6 * (1.0 - smoothstep(0.02, 0.16, sunMu));
-  let map = textureSampleLevel(tShadow, sShadow, uv, grazingLod).rgb;
+  let map = textureSampleLevel(tShadow, sShadow, uv, grazingLod);
   if (map.r > 0.985) { return 0.0; }
   let along = dot(p, sun);
   let origin = p - sun * along;
@@ -553,7 +553,14 @@ fn cloudCastTau(p: vec3f, sun: vec3f) -> f32 {
   let depth = sat((s1 - along) / max(s1 - s0, 1.0));
   let bias = mix(0.10, 0.07, smoothstep(0.0, 0.15, sunMu));
   let taken = sat((depth - map.g - bias) / max(map.b - map.g, 0.15));
-  return -log(max(map.r, 0.004)) * taken * edge.x * edge.y;
+  // Front/back interpolation spreads mass across air gaps. Use the
+  // optical crossing for separated layers, leaving the nearby light
+  // march in charge within the map's spatial uncertainty.
+  let separation = (depth - map.a) * (s1 - s0);
+  let penumbra = max(420.0, U.uShadowExtent / 128.0);
+  let blocked = smoothstep(0.0, penumbra, separation);
+  let column = -log(max(map.r, 0.004));
+  return max(column * taken, daylight * blocked * min(column, 3.5)) * edge.x * edge.y;
 }
 `;
 
