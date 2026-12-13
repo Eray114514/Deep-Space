@@ -766,10 +766,12 @@ export class WgslWorldRenderer {
         } }),
       };
     }
-    // A cutout prepass shares the colour vertex entry, jitter, bindings and
-    // attachments. In particular, alpha holes never write a motion vector.
+    // Use current-frame coverage only. The colour draw still evaluates
+    // both poses for motion and shares the same bindings and projection.
     const prepass = desc.depthEntry && temporal && st.depthWrite !== false && st.depthTest !== false
-      ? { ...descriptor, label: descriptor.label + ':coverage', fragment: { module, entryPoint: desc.depthEntry,
+      ? { ...descriptor, label: descriptor.label + ':coverage',
+          vertex: { ...vertex, entryPoint: desc.depthVertex ?? vertex.entryPoint },
+          fragment: { module, entryPoint: desc.depthEntry,
           targets: descriptor.fragment.targets.map(({ format }) => ({ format, writeMask: 0 })) } }
       : null;
     if (prepass) this.depthVariants ??= new WeakMap();

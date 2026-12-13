@@ -1231,7 +1231,7 @@ fn barkNoise(p: vec2f) -> f32 {
 }
 
 struct VOut {
-  @builtin(position) position: vec4f,
+  @invariant @builtin(position) position: vec4f,
   @location(0) vViewPosition: vec3f,
   @location(1) vNormal: vec3f,
   @location(2) vFogDepth: f32,
@@ -1248,17 +1248,19 @@ struct VOut {
   @location(11) vTreeHeight: f32,
 }
 
-@vertex fn vs(
-  @location(0) position: vec3f,
-  @location(1) normal: vec3f,
-  @location(2) uv: vec2f,
-  @location(3) color: vec3f,
-  @location(4) aRand: f32,
-  @location(5) aBorn: f32,
-  @location(6) im0: vec4f,
-  @location(7) im1: vec4f,
-  @location(8) im2: vec4f,
-  @location(9) im3: vec4f,
+// Coverage needs exactly the same deformed position as the colour pass.
+// Keep one implementation so wind, disturbance and LOD cannot diverge.
+fn treeVertex(
+  position: vec3f,
+  normal: vec3f,
+  uv: vec2f,
+  color: vec3f,
+  aRand: f32,
+  aBorn: f32,
+  im0: vec4f,
+  im1: vec4f,
+  im2: vec4f,
+  im3: vec4f,
 ) -> VOut {
   var out: VOut;
   out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;
@@ -1322,10 +1324,47 @@ ${isHorizon ? /* wgsl */`  let r2 = fract(aRand * 7.13);
   return out;
 }
 
-fn treeCoverage(in: VOut) {
-  if (in.vTreeFade.x < 0.999 || in.vTreeFade.y < 0.999) {
-    let n = treeDither(fragCoordGL(in.position));
-    if (n > in.vTreeFade.x || n <= 1.0 - in.vTreeFade.y) { discard; }
+@vertex fn vs(
+  @location(0) position: vec3f,
+  @location(1) normal: vec3f,
+  @location(2) uv: vec2f,
+  @location(3) color: vec3f,
+  @location(4) aRand: f32,
+  @location(5) aBorn: f32,
+  @location(6) im0: vec4f,
+  @location(7) im1: vec4f,
+  @location(8) im2: vec4f,
+  @location(9) im3: vec4f,
+) -> VOut {
+  return treeVertex(position, normal, uv, color, aRand, aBorn, im0, im1, im2, im3);
+}
+
+struct CrownCoverage {
+  @invariant @builtin(position) position: vec4f,
+  @location(0) uv: vec2f,
+  @location(1) fade: vec2f,
+  @location(2) leafX: f32,
+  @location(3) distanceToEye: f32,
+}
+
+@vertex fn crownVertex(
+  @location(0) position: vec3f,
+  @location(2) uv: vec2f,
+  @location(6) im0: vec4f,
+  @location(7) im1: vec4f,
+  @location(8) im2: vec4f,
+  @location(9) im3: vec4f,
+) -> CrownCoverage {
+  // GPU placements alias variation and birth to the first two matrix lanes.
+  // Normal and colour have no effect on position or coverage.
+  let v = treeVertex(position, vec3f(0, 1, 0), uv, vec3f(1), im0.w, im1.w, im0, im1, im2, im3);
+  return CrownCoverage(v.position, v.vMapUv, v.vTreeFade, v.vTreeUv.x, v.vTreeDist);
+}
+
+fn treeCoverage(pixel: vec4f, fade: vec2f) {
+  if (fade.x < 0.999 || fade.y < 0.999) {
+    let n = treeDither(fragCoordGL(pixel));
+    if (n > fade.x || n <= 1.0 - fade.y) { discard; }
   }
 }
 
@@ -1336,16 +1375,16 @@ fn leafCoverage(alpha: f32, dist: f32) {
 }
 
 @diagnostic(off, derivative_uniformity)
-@fragment fn treeDepth(in: VOut) {
-  treeCoverage(in);
-  if (in.vTreeUv.x >= 0.0) {
-    leafCoverage(U.opacity * textureSample(mapTex, mapSampler, in.vMapUv).a * in.vColor.a, in.vTreeDist);
+@fragment fn treeDepth(in: CrownCoverage) {
+  treeCoverage(in.position, in.fade);
+  if (in.leafX >= 0.0) {
+    leafCoverage(U.opacity * textureSample(mapTex, mapSampler, in.uv).a, in.distanceToEye);
   }
 }
 
 @diagnostic(off, derivative_uniformity)
 @fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
-  treeCoverage(in);
+  treeCoverage(in.position, in.vTreeFade);
   let isLeaf = in.vTreeUv.x >= 0.0;
   let leafK = select(0.0, 1.0, isLeaf);
   var diffuseColor = vec4f(U.diffuse, U.opacity);
@@ -1497,6 +1536,7 @@ export function portFarFlora(material, tier, fieldUniforms) {
   material.userData.wgslWorld = {
     code: buildFarFloraWGSL(tier),
     // Only close crowns have enough overlapping foliage to repay another draw.
+    depthVertex: 'crownVertex',
     depthEntry: tier.gpuOwner && (tier.name === 'near' || tier.name === 'mid') ? 'treeDepth' : null,
     cascadeInvariant: Boolean(tier.gpuOwner),
     // Alias aRand and aBorn to the unused w components of the first two
