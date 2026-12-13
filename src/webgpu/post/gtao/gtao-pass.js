@@ -199,21 +199,28 @@ export class GTAOPassWebGPU {
     }
 
     this.aoUniforms.tDepth.value = depthTex;
-    this.aoPass.render(this.aoTarget);
+    // The two directions reuse a uniform buffer. Submit the first before
+    // overwriting the step vector, and pair each blur with its neighbour.
+    const device = this.renderer.backend.device;
+    const horizontal = device.createCommandEncoder({ label: 'GTAO horizontal' });
+    this.aoPass.render(this.aoTarget, { encoder: horizontal });
 
     this.blurUniforms.tInput.value = this.aoTarget.texture;
     this.blurUniforms.uStep.value.set(1 / this._width, 0);
-    this.blurPass.render(this.blurTargetH);
+    this.blurPass.render(this.blurTargetH, { encoder: horizontal });
+    device.queue.submit([horizontal.finish()]);
 
     this.blurUniforms.tInput.value = this.blurTargetH.texture;
     this.blurUniforms.uStep.value.set(0, 1 / this._height);
-    this.blurPass.render(this.blurTargetV);
+    const vertical = device.createCommandEncoder({ label: 'GTAO vertical' });
+    this.blurPass.render(this.blurTargetV, { encoder: vertical });
 
     this.compositeUniforms.tBase.value = readBuffer.texture;
     this.compositeUniforms.tSceneDepth.value = depthTex;
     this.compositeUniforms.tAo.value = this.blurTargetV.texture;
     this.compositeUniforms.uAoStrength.value = this.strength;
-    this.compositePass.render(writeBuffer);
+    this.compositePass.render(writeBuffer, { encoder: vertical });
+    device.queue.submit([vertical.finish()]);
   }
 
   dispose() {

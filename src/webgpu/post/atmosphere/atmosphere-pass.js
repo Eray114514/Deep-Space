@@ -232,7 +232,7 @@ export class AtmospherePassWebGPU {
 
   // Accepts either render(readBuffer, writeBuffer) or EffectComposer-style
   // render(renderer, writeBuffer, readBuffer).
-  render(arg0, arg1 = null, arg2 = null) {
+  render(arg0, arg1 = null, arg2 = null, encoder = null) {
     let readBuffer;
     let writeBuffer;
     if (arg0 === this.renderer) {
@@ -255,7 +255,7 @@ export class AtmospherePassWebGPU {
       u.uInvProjection.value.copy(this.camera.projectionMatrixInverse);
       u.uCameraWorld.value.copy(this.camera.matrixWorld);
     }
-    this.pass.render(writeBuffer);
+    this.pass.render(writeBuffer, { encoder });
   }
 
   dispose() {

@@ -596,7 +596,7 @@ export class LiteCloudPassWebGPU {
   }
 
   // Accepts the native post chain's view, as well as the renderer-pass signature.
-  render(arg0, arg1 = null, arg2 = null) {
+  render(arg0, arg1 = null, arg2 = null, sharedEncoder = null) {
     let readBuffer;
     let writeBuffer;
     let view = null;
@@ -635,7 +635,7 @@ export class LiteCloudPassWebGPU {
     // These passes have distinct uniforms and consume the previous pass's
     // textures. Submit them in dependency order in one command buffer.
     const device = this.renderer.backend.device;
-    const encoder = device.createCommandEncoder({ label: 'LiteCloud' });
+    const encoder = sharedEncoder ?? device.createCommandEncoder({ label: 'LiteCloud' });
     if (this.shadowsEnabled) this.#renderShadowMap(planet, encoder);
 
     const pixels = readBuffer.width * readBuffer.height;
@@ -760,7 +760,7 @@ export class LiteCloudPassWebGPU {
     c.tBase.value = readBuffer.texture;
     c.tSceneDepth.value = sceneDepth;
     this.compositePass.render(writeBuffer, { encoder });
-    device.queue.submit([encoder.finish()]);
+    if (!sharedEncoder) device.queue.submit([encoder.finish()]);
   }
 
   resetHistory() {
