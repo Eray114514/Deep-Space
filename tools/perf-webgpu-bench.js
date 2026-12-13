@@ -318,6 +318,8 @@ async function installSections(vegetation = false) {
   const done = [];
   const w = (o, n, l) => B.wrap(o, n, l) && done.push(typeof l === 'string' ? l : n);
   if (vegetation) {
+    w(scene, 'updateMatrixWorld', 'world.matrices');
+    w(NMS._internals.universe, 'update', 'universe.update');
     const { Scatter } = await import('/src/scatter.js');
     w(Scatter.prototype, 'update', 'veg.scatter');
     w(Scatter.prototype, 'commitJob', 'veg.scatter.publish');
@@ -463,7 +465,27 @@ async function samplePage(ms) {
       ...(withGpu ? { passMs: mean(passMs), gpuSpanMs: mean(span),
         betweenGpuSpansMs: mean(separation), adjacentPairs: separation.length } : {}) };
   };
+  // Attribute slow intervals to all callbacks between two submissions,
+  // including skipped RAFs. Keep timestamps out of this window.
+  const slow = [];
+  let interval;
+  for (const f of frames) {
+    if (f.presented) {
+      if (interval) {
+        const ms = f.start - interval.start;
+        const { cpu, sections } = interval;
+        slow.push({ ms: +ms.toFixed(2), cpu: +cpu.toFixed(2), gaps: +(ms - cpu).toFixed(2),
+          sections: Object.fromEntries(Object.entries(sections).filter(([k]) => k !== '@total')
+            .sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => [k, +v.toFixed(2)])) });
+      }
+      interval = { start: f.start, cpu: 0, sections: {} };
+    }
+    if (!interval) continue;
+    interval.cpu += f.cpu;
+    for (const [k, v] of Object.entries(f.s || {})) interval.sections[k] = (interval.sections[k] || 0) + v;
+  }
   return {
+    slowest: slow.sort((a, b) => b.ms - a.ms).slice(0, 8),
     frames: frames.length,
     callbackWindow: windowStats(startId, endId, false),
     timestampWindow: windowStats(gpuStart, gpuEnd, true),
