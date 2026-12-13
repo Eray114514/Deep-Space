@@ -53,13 +53,15 @@ fn weatherAtlasUV(direction: vec3f) -> vec2f {
   return vec2f(u, weatherAtan2(length(d.xz), d.y) * 0.3183098861837907);
 }
 
-fn weatherAtlasSample(atlas: texture_2d<f32>, direction: vec3f) -> vec4f {
+fn weatherAtlasSampleUV(atlas: texture_2d<f32>, uv: vec2f) -> vec4f {
   let size = vec2i(textureDimensions(atlas, 0));
-  let p = weatherAtlasUV(direction) * vec2f(size) - 0.5;
+  let p = uv * vec2f(size) - 0.5;
   let cell = vec2i(floor(p));
   let f = fract(p);
-  let x0 = (cell.x % size.x + size.x) % size.x;
-  let x1 = (x0 + 1) % size.x;
+  // Longitude is in [0,1]. After the half-texel shift only the
+  // antimeridian footprint wraps, even for a one-texel fallback.
+  let x0 = select(cell.x, size.x - 1, cell.x < 0);
+  let x1 = select(x0 + 1, 0, x0 + 1 == size.x);
   let y0 = clamp(cell.y, 0, size.y - 1);
   let y1 = clamp(cell.y + 1, 0, size.y - 1);
   return mix(
@@ -67,6 +69,10 @@ fn weatherAtlasSample(atlas: texture_2d<f32>, direction: vec3f) -> vec4f {
     mix(textureLoad(atlas, vec2i(x0, y1), 0), textureLoad(atlas, vec2i(x1, y1), 0), f.x),
     f.y
   );
+}
+
+fn weatherAtlasSample(atlas: texture_2d<f32>, direction: vec3f) -> vec4f {
+  return weatherAtlasSampleUV(atlas, weatherAtlasUV(direction));
 }
 `;
 
@@ -152,7 +158,8 @@ fn weatherSampleAt(p: vec3f) -> WeatherSample {
   let atlasWarpRaw = textureSampleLevel(uNoise, sNoise, cloudRotate2(q) / 145000.0 + 0.17, 0.0).rgb - 0.5;
   let atlasWarpTan = atlasWarpRaw - qDir * dot(atlasWarpRaw, qDir);
   let qWarped = q + atlasWarpTan * (U.uShellBase * 0.026);
-  let low = weatherAtlasSample(uCloudTex, qWarped);
+  let uv = weatherAtlasUV(qWarped);
+  let low = weatherAtlasSampleUV(uCloudTex, uv);
   var c = low.r;
   if (U.uSynoptic > 0.5) { c = synopticCoverage(c, 0.35); }
   let qRot = cloudRotate1(q);
@@ -177,7 +184,7 @@ fn weatherSampleAt(p: vec3f) -> WeatherSample {
   var highCov: f32 = 0.0;
   var rainband: f32 = 0.0;
   if (U.uHasHiAtlas > 0.5) {
-    let hi = weatherAtlasSample(uSurfaceTex, qWarped);
+    let hi = weatherAtlasSampleUV(uSurfaceTex, uv);
     highCov = select(hi.r, synopticCoverage(hi.r, 0.32), U.uSynoptic > 0.5);
     rainband = select(0.0, smoothstep(0.10, 0.82, hi.b), U.uSynoptic > 0.5);
     // LCL range [350..4200 m] encoded in hi.a raises cloud base in dry air while staying >= uShellBase.
