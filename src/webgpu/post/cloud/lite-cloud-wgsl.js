@@ -471,7 +471,11 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
     let beltMask = smoothstep(0.40, 0.76, patchNoise);
     let synopticPatch = smoothstep(0.30, 0.74, wHi.highCov + (patchNoise - 0.5) * 0.32) * mix(0.35, 1.0, beltMask);
     let fallbackPatch = smoothstep(0.56, 0.84, patchNoise);
-    let patches = select(fallbackPatch, synopticPatch, U.uHasHiAtlas > 0.5);
+    // Ice streamers are a stronger signature of cold or arid air.
+    // Keep them tied to the high forecast, including clear gaps.
+    let iceAir = U.uClimate.y + 0.65 * U.uClimate.z;
+    let potential = synopticPatch + iceAir * smoothstep(0.12, 0.70, wHi.highCov) * (1.0 - synopticPatch) * 0.78;
+    let patches = select(fallbackPatch, potential, U.uHasHiAtlas > 0.5);
 
     if (patches > 0.005) {
       let cUp = normalize(q);
@@ -487,7 +491,7 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
       let gust = textureSampleLevel(uNoise, sNoise, qRot2 / 49000.0 + warpVec * 0.42, warpLod + 0.9).rgb;
       let bend = (warpA - 0.5) * 8500.0 + (warpB - 0.5) * 4600.0 + (gust.r - 0.5) * 1850.0;
       let flow = vec3f(q.x, q.y - 0.18 * q.z + bend, q.z);
-      let bundleWidth = 16600.0;
+      let bundleWidth = mix(16600.0, 9800.0, iceAir);
       let sheet = flow / vec3f(96000.0, bundleWidth, 96000.0);
       let bundle = cloudRotate1(sheet);
       let fibreLod = log2(max(cirrusFootprint * (35.0 / bundleWidth), 1.0));
@@ -495,26 +499,31 @@ fn shaftLight(rd: vec3f, sun: vec3f, limit: f32, cloudDepth: f32, opacity: f32) 
       // Falling ice drifts across the parent streamer in lower winds.
       let fall = (gust.b - 0.5) * 2250.0 + f0 * 1170.0 - 0.18 * q.x;
       let comb = cloudRotate2((flow + vec3f(0.0, fall, 0.0)) / vec3f(29000.0, 3550.0, 29000.0));
-      let f1 = textureSampleLevel(uNoise, sNoise, comb, fibreLod + 2.1).g;
+      let combLod = log2(max(1.0, cirrusFootprint * (35.0 / 3550.0)));
+      let f1 = textureSampleLevel(uNoise, sNoise, comb, mix(fibreLod + 2.1, combLod, iceAir)).g;
       let fineUv = comb * 3.81 + f1 * 0.31 + qRot / 7800.0;
-      let fineIce = textureSampleLevel(uDetailNoise, sDetailNoise, fineUv, fibreLod + 3.48).g;
+      let iceLod = log2(max(1.0, cirrusFootprint * (26.0 * 3.81 / 3550.0)));
+      let fineIce = textureSampleLevel(uDetailNoise, sDetailNoise, fineUv, mix(fibreLod + 3.48, iceLod, iceAir)).g;
       let farVeil = smoothstep(75000.0, 260000.0, cirrusT);
       let tuft = smoothstep(0.39, 0.72, gust.g * 0.47 + f0 * 0.32 + warpB * 0.21);
       let fibre = sat(0.13 * f0 + 0.47 * f1 + 0.40 * fineIce);
       let cirrusWisps = tuft * smoothstep(0.29, 0.78, fibre) * mix(0.26, 0.04, farVeil);
 
       // Localized mackerel altocumulus fields (soft pearl wavelets in distinct patches, keeping upper blue sky serene)
-      let cellCluster = smoothstep(0.52, 0.80, textureSampleLevel(uNoise, sNoise, qRot / 56000.0 + 0.19, 0.0).r);
-      let cellRegion = smoothstep(0.50, 0.74, textureSampleLevel(uNoise, sNoise, qRot2 / 145000.0 + 0.47, 0.0).b)
+      let cellCluster = smoothstep(0.39, 0.70, textureSampleLevel(uNoise, sNoise, qRot / 56000.0 + 0.19, 0.0).r);
+      let cellRegion = smoothstep(0.36, 0.68, textureSampleLevel(uNoise, sNoise, qRot2 / 145000.0 + 0.47, 0.0).b)
         * cellCluster * U.uAltocumulus * (1.0 - wHi.strat * 0.5);
       let cellLod = log2(max(cirrusFootprint * 26.0 / 12000.0, 1.0));
       let cq = qRot2 / 12000.0 + warpVec * 0.48;
       let cell = textureSampleLevel(uDetailNoise, sDetailNoise, cq, cellLod).g * 0.68
         + textureSampleLevel(uNoise, sNoise, cq * 0.65 + 0.31, cellLod + 0.4).r * 0.32;
       let cellFade = max(smoothstep(65000.0, 190000.0, cirrusT), 1.0 - smoothstep(0.18, 0.42, slant));
-      let puff = smoothstep(0.58, 0.86, cell) * (1.0 - cellFade);
+      let puff = smoothstep(0.49, 0.75, cell) * (1.0 - cellFade);
       let horizonFade = smoothstep(0.05, 0.25, slant);
-      let localWisps = max(cirrusWisps, puff * cellRegion * 0.40);
+      let breakup = smoothstep(0.33, 0.68, fibre * 0.62 + fineIce * 0.38);
+      let streamers = cirrusWisps * (1.0 + iceAir * (2.1 * breakup - 0.32));
+      let pearls = puff * cellRegion * (0.66 - 0.46 * iceAir);
+      let localWisps = max(streamers, pearls);
       // The forecast supplies the ice shield even when individual ice
       // filaments are subpixel. Shear along latitude before rotating, so
       // cloud streaks follow the same flow across the longitude seam.

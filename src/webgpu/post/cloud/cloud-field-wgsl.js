@@ -22,6 +22,7 @@ export const cloudFieldBindingsWGSL = /* wgsl */`
 export const cloudFieldUniformLayout = [
   ['uCloudMat', 'mat3x3f'],
   ['uSynoptic', 'f32'],
+  ['uClimate', 'vec3f'],
   ['uShellBase', 'f32'],
   ['uShellTop', 'f32'],
   ['uShellDepth', 'f32'],
@@ -132,6 +133,7 @@ struct WeatherSample {
   lclShift: f32,
   highCov: f32,
   rainband: f32,
+  humidity: f32,
 }
 
 // Orthonormal non-axial rotations eliminate 3D cube-grid alignments across the globe.
@@ -209,7 +211,7 @@ fn weatherSampleAt(p: vec3f) -> WeatherSample {
   // Deep convective towers feed high anvil cirrus outflow.
   highCov = sat(max(highCov, smoothstep(0.54, 0.90, conv) * 0.62 * c));
   let lift = liftAt(p);
-  return WeatherSample(c, lift, strat, conv, lclShift, highCov, rainband);
+  return WeatherSample(c, lift, strat, conv, lclShift, highCov, rainband, low.a);
 }
 
 `;
@@ -225,7 +227,8 @@ fn mixWeather(a: WeatherSample, b: WeatherSample, t: f32) -> WeatherSample {
     mix(a.conv, b.conv, t),
     mix(a.lclShift, b.lclShift, t),
     mix(a.highCov, b.highCov, t),
-    mix(a.rainband, b.rainband, t)
+    mix(a.rainband, b.rainband, t),
+    mix(a.humidity, b.humidity, t)
   );
 }
 
@@ -251,7 +254,27 @@ var<private> gConv: f32 = 0.35;
 var<private> gRainband: f32 = 0.0;
 var<private> gLclShift: f32 = 0.0;
 
+// These weights are continuous across forecast cells. Derive them once
+// for the view sample and its sun probes, including the coarse shadow
+// and indirect-light passes which use the same density function.
+var<private> gMarine: f32;
+var<private> gIce: f32;
+var<private> gDry: f32;
+var<private> gSheet: f32;
+var<private> gStorm: f32;
+
 fn applyCloudWeather(w: WeatherSample) {
+  let stable = smoothstep(0.35, 0.88, w.strat);
+  let ascent = smoothstep(0.19, 0.54, w.conv);
+  let front = smoothstep(0.32, 0.86, w.rainband) * smoothstep(0.56, 0.95, w.cov);
+  gMarine = U.uClimate.x * (0.65 + 0.35 * stable) * (1.0 - ascent) * (1.0 - 0.84 * front);
+  gIce = U.uClimate.y * (1.0 - 0.60 * ascent) * (1.0 - 0.44 * front);
+  // A front can pass over a desert without enough moisture for a
+  // continuous low deck. Keep the rare humid updraughts intact.
+  let moistStorm = smoothstep(0.53, 0.82, w.humidity) * ascent;
+  gDry = U.uClimate.z * (1.0 - 0.96 * moistStorm);
+  gSheet = stable * front * (1.0 - ascent) * (1.0 - gDry);
+  gStorm = smoothstep(0.40, 0.64, w.conv) * front * (1.0 - U.uClimate.y);
   gStrat = w.strat;
   gConv = w.conv;
   gRainband = w.rainband;
@@ -295,7 +318,11 @@ fn cloudSpaceFrame(p: vec3f, hFrac: f32) -> CloudFrame {
 }
 
 fn topBase(thick: f32) -> f32 {
-  return mix(0.20, 0.45, smoothstep(0.28, 0.72, thick)) + 0.045 * gRainband;
+  let deck = mix(0.20, 0.45, smoothstep(0.28, 0.72, thick)) + 0.045 * gRainband;
+  // Marine caps follow a shallow inversion. Saturated frontal sheets
+  // occupy a much deeper column, even with no convective towers.
+  let cap = mix(deck, 0.18 + thick * 0.10, gMarine + gIce);
+  return mix(cap, 0.40 + 0.14 * thick, gSheet) * (1.0 - 0.30 * gDry);
 }
 // The same low-frequency field feeds the sun and view marches. Project it
 // onto the cloud base so a dry channel cuts through the whole bank.
@@ -310,7 +337,9 @@ fn bankStructure(root: vec3f) -> vec2f {
 fn towerTop(wide: f32, thick: f32, conv: f32, bank: vec2f) -> f32 {
   let cells = smoothstep(0.48, 0.78, wide) * smoothstep(0.26, 0.71, thick);
   let head = bank.y * (0.42 + 0.39 * conv) * (1.0 - 0.72 * gStrat);
-  return (cells * (0.17 + 0.58 * conv + gRainband * 0.17) + head) * (1.0 - 0.72 * bank.x);
+  let towers = (cells * (0.17 + 0.58 * conv + gRainband * 0.17) + head) * (1.0 - 0.72 * bank.x);
+  return towers * (1.0 + 0.65 * gStorm) * (1.0 - 0.94 * (gMarine + gIce))
+    * (1.0 - 0.85 * gSheet) * (1.0 - 0.60 * gDry);
 }
 
 fn cloudCeiling(p: vec3f, lift: f32) -> f32 {
@@ -433,7 +462,7 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
 
   // Organic base undulation breaks flat horizontal shelves across all cloud types.
   let baseJitter = (1.0 - small) * 0.048 * (1.0 - strat * 0.25) - 0.018;
-  let h = hRaw - baseJitter;
+  let h = hRaw - baseJitter * (1.0 - 0.76 * (gMarine + gIce) - 0.18 * gSheet);
   if (h <= 0.0 || h >= 1.0) { return 0.0; }
 
   var top = deck * mix(0.46, 1.0, baseVal * baseVal) * (1.0 - 0.52 * bank.x);
@@ -491,6 +520,23 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let excess = max(0.0, top - 0.52);
   let headroom = 0.20 + 0.14 * cluster + 0.10 * roll;
   top = max(0.070, min(top, 0.52) + headroom * excess * inverseSqrt(headroom * headroom + excess * excess));
+  // Project the cap onto the base so gaps between shallow cells do not
+  // fill in at another height. A polar sheet stretches into wind rows.
+  let inversion = gMarine + gIce;
+  var cell = 0.5;
+  if (inversion > 0.0) {
+    let polar = cf.root * 0.32 + cloudRotate1(vec3f(0.0, cf.up.y * U.uShellBase, 0.0)) * 0.68;
+    // Keep coordinates fixed in the advected frame. Scaling a planet-
+    // sized position by local weather would slide cells across a front.
+    let aligned = mix(cf.root, polar, U.uClimate.y);
+    let scale = mix(9900.0, 7000.0, U.uClimate.y);
+    let field = textureSampleLevel(uNoise, sNoise, aligned / scale, noiseLod(scale)).ra;
+    let seam = field.x * 0.74 + field.y * 0.26;
+    cell = smoothstep(0.31, 0.74, seam + gMarine * (0.13 * (base - 0.5) + 0.15 * (small - 0.5)));
+    let crown = 0.18 + 0.42 * cell + 0.18 * cluster + 0.22 * roll;
+    top = mix(top, deck * crown, inversion);
+  }
+  top = mix(top, deck * (0.58 + 0.20 * meso + 0.12 * roll), gSheet * 0.80);
   gCrown = top;
 
   let stepSoft = smoothstep(180.0, 820.0, gStepFilter);
@@ -525,9 +571,19 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
     occupancy = mix(opening, min(opening, 0.99) * (1.0 - 0.83 * gap), broken);
   }
   occupancy *= 1.0 - 0.64 * bank.x * (1.0 - 0.70 * hold);
+  // Separate fair-weather tufts, stitch together wet frontal banks and
+  // leave narrow clear channels between the tops of stratocumulus.
+  let fair = (1.0 - strat) * (1.0 - conv) * (1.0 - smoothstep(0.42, 0.75, cov));
+  occupancy *= 1.0 - mix(0.28 * fair, 0.74, gDry) * (1.0 - cluster * 0.65);
+  occupancy *= 1.0 - 0.46 * gDry * (1.0 - smoothstep(0.42, 0.76, meso));
+  let gaps = smoothstep(0.22, 0.72, cell);
+  let pores = mix(0.17 + 0.96 * gaps, 1.0, smoothstep(280.0, 980.0, max(gFootprint, gStepFilter)));
+  occupancy = mix(occupancy, min(1.12, opening * pores * (1.0 - 0.38 * bank.x)), inversion);
+  occupancy = mix(occupancy, max(occupancy, 1.08 * cov), gSheet * 0.90);
   let cut = 1.0 - occupancy;
 
-  let rawExcess = (rank * profile - max(cut, cut * profile)) / max(occupancy, 1e-4) + anvilBoost - 1.40 * cleft;
+  let rawExcess = (rank * profile - max(cut, cut * profile)) / max(occupancy, 1e-4) + anvilBoost * (1.0 + 1.9 * gStorm)
+    - 1.40 * cleft * (1.0 - inversion) * (1.0 - gSheet);
   if (rawExcess <= -0.36) { return 0.0; }
 
   // Multi-scale cotton turbulence & curling 3D wisp filaments from uDetailNoise.
@@ -605,7 +661,8 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   // Softly feather outer storm shield edges instead of hard cookie-cutter bays.
   let borderTaper = smoothstep(0.02, 0.18, cov) * mix(1.0, smoothstep(0.06, 0.38, cov), mesoFar * 0.65);
   let orbitalSoft = mix(1.0, 0.32 + 0.78 * sat(bodyExcess * 1.15), mesoFar);
-  return d * filling * borderTaper * orbitalSoft * mix(1.0, 1.08, strat);
+  let condensate = 1.0 + 0.36 * gMarine + 0.44 * gSheet - 0.35 * gIce - 0.48 * gDry;
+  return d * filling * borderTaper * orbitalSoft * mix(1.0, 1.08, strat) * condensate;
 }
 `;
 
