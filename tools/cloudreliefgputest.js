@@ -182,7 +182,10 @@ try {
   assert.ok(crest.fraction > 0.15 && crest.fraction < 0.90, 'Expected a distinct crest with sky above the coastal bank');
   assert.ok(crest.deck.light > 205 && crest.deck.shade > 105 && crest.deck.light - crest.deck.shade > 65,
     'Daylight flight needs bright caps and distinct, open shadows on the same bank');
-  assert.ok(rim.grain < 1.0 && rim.contrast > 4.5, 'Cloud rims should retain folds without pixel-scale grain');
+  // The smoothed bank still scores about 5.6 on 8 px blocks. Require
+  // resolved folds while limiting both single-pixel noise and opaque fill.
+  assert.ok(rim.grain < 1.0 && rim.contrast > 5.8 && rim.bright < 0.72,
+    'Cloud rims should break into fine folds without grain or filling the shaded gaps');
   assert.ok(mist.light - mist.shade > 42 && mist.contrast > 0.22 && mist.contrast < 1.5,
     'Inside the bank, mist should have soft layers without exposing the full landscape');
   assert.ok(Math.abs(beforeExit - afterExit) < 4, 'Cloud underside flashed when leaving the shell');

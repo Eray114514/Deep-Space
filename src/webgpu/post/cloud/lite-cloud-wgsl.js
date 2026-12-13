@@ -594,8 +594,11 @@ fn rayPhaseHash(pixel: vec2u) -> f32 {
     var t = t0;
     tBack = t0;
     let entry = ro + rd * t0;
-    let grazingMarch = (1.0 - smoothstep(0.28, 0.56, abs(dot(rd, ro / r0))))
-      * (1.0 - descending) * (1.0 - gOverhead) * smoothstep(0.13, 0.44, dot(ro / r0, sunDirection));
+    let elevation = dot(rd, ro / r0);
+    // At low sun a bright tower seen from below exposes the same gaps
+    // between steps as a daylit, grazing view across the cloud deck.
+    let litSlope = (1.0 - smoothstep(0.28, 0.56, abs(elevation))) * smoothstep(0.13, 0.44, dot(ro / r0, sunDirection));
+    let grazingMarch = max(litSlope, smoothstep(0.0, 0.18, elevation)) * (1.0 - descending) * (1.0 - gOverhead);
     let slantFade = 1.0 - smoothstep(0.10, 0.42, abs(dot(rd, entry / length(entry))));
     var edgeOn = slantFade * smoothstep(45000.0, 170000.0, t0);
     var prevD: f32 = 0.0;

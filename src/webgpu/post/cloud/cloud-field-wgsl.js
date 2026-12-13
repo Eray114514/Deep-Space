@@ -246,6 +246,7 @@ struct CloudFrame {
   qw2: vec3f,
   stream: vec3f,
   root: vec3f,
+  up: vec3f,
 }
 
 fn cloudSpaceFrame(p: vec3f, hFrac: f32) -> CloudFrame {
@@ -273,7 +274,7 @@ fn cloudSpaceFrame(p: vec3f, hFrac: f32) -> CloudFrame {
   let sweep = q.y * (1.32 - 0.81 * up.y * up.y) + 58000.0 * horizWarp.y;
   let stream = cloudRotate1(q + zonal * sweep + horizWarp * 18500.0);
   let root = cloudRotate1(up * U.uShellBase) + horizWarp * U.uWarp;
-  return CloudFrame(qw, qw2, stream, root);
+  return CloudFrame(qw, qw2, stream, root, up);
 }
 
 fn topBase(thick: f32) -> f32 {
@@ -308,6 +309,24 @@ fn cloudCeiling(p: vec3f, lift: f32) -> f32 {
 // the march intervals grow beyond the width of the individual lobes.
 fn billowWeight(near: f32) -> f32 {
   return max(smoothstep(0.63, 0.84, near), 0.88 * gCellDetail);
+}
+
+// Stretch the small eddies along latitude without a longitude seam.
+// Compress the horizontal radius, then restore the vertical scale so
+// a lifted ribbon stays thin. Wind shear vanishes smoothly at the poles.
+fn tornRim(up: vec3f, height: f32, folds: vec4f, cell: vec4f, filterWidth: f32) -> vec2f {
+  let axis = vec3f(0.40, 1.0, 0.40);
+  let q = up * (axis * U.uShellBase + height);
+  let shear = height * (0.32 + 0.38 * gConv) + 175.0 * (folds.r - 0.5);
+  // Roll around the advected parent fold. A whole number of turns
+  // per weather cycle keeps the displacement continuous at the wrap.
+  let eddy = 6.2831853 * fract(8.0 * U.uEvolve) + 4.0 * folds.r;
+  let drift = safeZonal(up) * (shear + 52.0 * sin(eddy)) + up * (24.0 * cos(eddy));
+  let curl = (cell.rga - 0.5) * 0.21 + (folds.agr - 0.5) * 0.32;
+  let uv = cloudRotate1(q + drift) / 560.0 + curl;
+  let air = textureSampleLevel(uDetailNoise, sDetailNoise, uv, log2(max(1.0, filterWidth * (24.0 / 560.0))));
+  let fibre = air.g * 0.54 + air.a * 0.46;
+  return vec2f(fibre - 0.49, smoothstep(0.39, 0.76, air.b * 0.55 + fibre * 0.70));
 }
 
 fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
@@ -470,8 +489,13 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   var cotton = det.r * 0.58 + det.g * 0.42;
   var wisp = det.b;
   var filling = 1.0;
+  var erosion = 0.0;
+  var ribbons = 0.0;
   if (lod > 1 && near > 0.02) {
-    let detFine = textureSampleLevel(uDetailNoise, sDetailNoise, cf.qw2 / 1050.0 + vec3f(det.g * 0.18), noiseLod(1050.0));
+    let close = smoothstep(0.73, 0.90, near);
+    let cellFilter = mix(filterMax, skinFilter, close);
+    let detFine = textureSampleLevel(uDetailNoise, sDetailNoise, cf.qw2 / 1050.0 + vec3f(det.g * 0.18),
+      log2(max(1.0, cellFilter * (24.0 / 1050.0))));
     cotton = mix(cotton, detFine.r * 0.25 + detFine.g * 0.75, 0.55 * near);
     wisp = max(wisp, detFine.b * 0.82 * near);
     // Inside the bank, entrained air leaves thinner pockets between
@@ -479,6 +503,20 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
     // rays, fading back to the bulk extinction beyond the first few km.
     let fold = smoothstep(0.31, 0.69, det.r * 0.38 + detFine.r * 0.34 + detFine.a * 0.28);
     filling = mix(1.0, 0.14 + 0.94 * fold, smoothstep(0.94, 0.99, near));
+    // Break the density threshold itself, including the low-profile
+    // shoulders where multiplying detail by profile smooths it away.
+    let rim = close * (1.0 - smoothstep(110.0, 270.0, skinFilter))
+      * smoothstep(0.001, 0.13, profile) * smoothstep(-0.19, 0.12, rawExcess)
+      * (1.0 - smoothstep(0.36, 0.80, rawExcess));
+    if (rim > 0.0) {
+      erosion = rim * ((det.g - 0.50) * 0.44 + (detFine.g - 0.50) * 1.04 - 0.082);
+      let fibreWeight = rim * (1.0 - smoothstep(48.0, 162.0, skinFilter));
+      if (fibreWeight > 0.0) {
+        let air = tornRim(cf.up, length(p) - U.uShellBase, det, detFine, skinFilter);
+        erosion += fibreWeight * air.x * 0.88;
+        ribbons = fibreWeight * air.y;
+      }
+    }
   }
 
   // Deep folding tears smooth blobs into billowing cauliflower & dappled bases (even stratus gets cellular roll waves);
@@ -486,7 +524,7 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let nearFold = mix(0.70, 0.94, 1.0 - strat) * detailVis * (1.0 - 0.70 * distant);
   let farLane = 0.55 - (meso * 0.45 + base * 0.35 + band * 0.20);
   let orbitCarve = farLane * mix(0.56, 0.86, mesoFar) * (1.0 - 0.64 * cohesion) * (1.0 - 0.55 * distant);
-  let bodyExcess = rawExcess - (cotton - 0.48) * nearFold * profile - orbitCarve * profile;
+  let bodyExcess = rawExcess - (cotton - 0.48) * nearFold * profile - orbitCarve * profile + erosion;
 
   // 1) Faint outer vapour veil
   let veil = 0.042 * smoothstep(-0.28, 0.02, bodyExcess) * profile;
@@ -508,7 +546,11 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
   let attached = smoothstep(-0.095, 0.18, bodyExcess);
   let upper = smoothstep(0.24, 0.58, h);
   let vapour = mix(1.0, 0.035 + attached * 0.68, max(max(gOverhead, broken), upper));
-  let d = veil * vapour + max(fringe * vapour * (1.0 - 0.65 * outer), body) * (1.0 + outer * (lobe * 1.75 - 0.98));
+  // Let wisps survive in the eroded pockets without stacking more
+  // extinction on the sunlit core or filling a clear lane.
+  let tendrils = 0.16 * ribbons * smoothstep(-0.25, 0.06, bodyExcess);
+  let edge = max(fringe * vapour * (1.0 - 0.65 * outer), tendrils);
+  let d = veil * vapour + max(edge, body) * (1.0 + outer * (lobe * 1.75 - 0.98));
   // Softly feather outer storm shield edges instead of hard cookie-cutter bays.
   let borderTaper = smoothstep(0.02, 0.18, cov) * mix(1.0, smoothstep(0.06, 0.38, cov), mesoFar * 0.65);
   let orbitalSoft = mix(1.0, 0.32 + 0.78 * sat(bodyExcess * 1.15), mesoFar);
