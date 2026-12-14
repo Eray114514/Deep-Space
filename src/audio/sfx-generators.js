@@ -4,6 +4,7 @@
 // renderSound(name, variant = 0, sampleRate?) -> { sr, ch: Float32Array[], loop }
 //   channels are peak-normalised to the table's `peak`; SOUND_TABLE lists every
 //   name with its variant count `n`, bus, voice limit `max` and priority.
+import { FOOTSTEP_SOUND_TABLE, renderFootstepSound } from './footstep-sfx.js';
 var vt = Math.PI * 2;
 function seededRandom(i) {
   let e = i >>> 0;
@@ -745,6 +746,7 @@ function o_(i, e, t) {
   return { sr: t, ch: n, loop: !!i.loop };
 }
 function renderSound(i, e = 0, t) {
+  if (FOOTSTEP_SOUND_TABLE[i]) return renderFootstepSound(i, e, t);
   let n = SOUND_TABLE[i];
   if (!n) return null;
   let s = t || n.sr, o = e % n.n, r = n.gen(s, seededRandom(soundSeed(i) + o * 7919), o);
@@ -757,5 +759,6 @@ function renderSound(i, e = 0, t) {
   }
   return o_(n, r, s);
 }
+Object.assign(SOUND_TABLE, FOOTSTEP_SOUND_TABLE);
 
 export { renderSound, SOUND_TABLE };

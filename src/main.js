@@ -1665,7 +1665,7 @@ function updateDispatchMarker() {
   dispatchMarker.hidden = false;
 }
 shipView.onHint = (text) => { if (!paused && !starMap?.isOpen) ui.setHint(text, true); };
-shipView.onStep = () => audio.cabinStep();
+shipView.onStep = (info) => audio.cabinStep(info);
 const skydiveCtl = new SkydiveController(renderer.domElement, scene, {
   onDeploy: () => {
     audio.cue('chute-open');

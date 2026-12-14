@@ -4,6 +4,7 @@
 // time so the first shot never stalls the frame.
 import { renderSound, SOUND_TABLE } from './sfx-generators.js';
 import { renderWeaponSound, WEAPON_SOUND_TABLE } from '../weapons/weapon-sfx.js';
+import { makeRng } from '../rng.js';
 
 function lookupSoundDef(name) {
   return SOUND_TABLE[name] || WEAPON_SOUND_TABLE[name] || null;
@@ -24,6 +25,8 @@ export class ProceduralSfx {
     this.bus = null;
     this.buffers = new Map();   // `${name}#${variant}` -> AudioBuffer
     this.nextVariant = new Map();
+    this.variantBags = new Map(); // name -> { queue: number[], last: number[] }
+    this.variantRng = makeRng('sfx:variants:v1');
     this.voices = new Map();    // name -> [{ src, gain, end }]
     this.loops = new Map();     // name -> { src, gain }
     this.played = {};           // name -> count (diagnostics / tests)
@@ -64,17 +67,54 @@ export class ProceduralSfx {
     return buffer;
   }
 
-  // play(name, { gain, pitch, delay, variant }) -> source node or null
-  play(name, { gain = 1, pitch = 1, delay = 0, variant = null } = {}) {
+  _pickVariant(name, def) {
+    const count = def.n || 1;
+    if (count <= 1) return 0;
+    if (!def.shuffle) {
+      const v = this.nextVariant.get(name) || 0;
+      this.nextVariant.set(name, (v + 1) % count);
+      return v;
+    }
+    let state = this.variantBags.get(name);
+    if (!state) {
+      state = { queue: [], last: [] };
+      this.variantBags.set(name, state);
+    }
+    if (!state.queue.length) {
+      const bag = Array.from({ length: count }, (_, idx) => idx);
+      for (let i = bag.length - 1; i > 0; i--) {
+        const j = Math.floor(this.variantRng() * (i + 1));
+        const tmp = bag[i];
+        bag[i] = bag[j];
+        bag[j] = tmp;
+      }
+      // Avoid repeating the most recently played variant across bag boundaries.
+      if (state.last.length && count > 2 && state.last.includes(bag[0])) {
+        const swapIdx = bag.findIndex((x) => !state.last.includes(x));
+        if (swapIdx > 0) {
+          const tmp = bag[0];
+          bag[0] = bag[swapIdx];
+          bag[swapIdx] = tmp;
+        }
+      }
+      state.queue = bag;
+    }
+    const v = state.queue.shift();
+    state.last.push(v);
+    if (state.last.length > Math.min(2, count - 1)) state.last.shift();
+    return v;
+  }
+
+  // play(name, { gain, pitch, delay, variant, pan, lowpass }) -> source node or null
+  play(name, { gain = 1, pitch = 1, delay = 0, variant = null, pan = 0, lowpass = 0 } = {}) {
     const def = lookupSoundDef(name);
     if (!def || !this.ctx || !this.bus) return null;
     const count = def.n || 1;
     let v = variant;
     if (v === null) {
-      v = this.nextVariant.get(name) || 0;
-      this.nextVariant.set(name, (v + 1) % count);
+      v = this._pickVariant(name, def);
     }
-    const buffer = this.buffer(name, v % count);
+    const buffer = this.buffer(name, ((v % count) + count) % count);
     if (!buffer) return null;
     const now = this.ctx.currentTime + delay;
     const active = (this.voices.get(name) || []).filter((voice) => voice.end > this.ctx.currentTime);
@@ -88,7 +128,23 @@ export class ProceduralSfx {
     src.playbackRate.value = pitch;
     const amp = this.ctx.createGain();
     amp.gain.value = gain;
-    src.connect(amp).connect(this.bus);
+    let tail = src;
+    if (lowpass > 0 && typeof this.ctx.createBiquadFilter === 'function') {
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = lowpass;
+      filter.Q.value = 0.65;
+      tail.connect(filter);
+      tail = filter;
+    }
+    tail.connect(amp);
+    if (pan && typeof this.ctx.createStereoPanner === 'function') {
+      const panner = this.ctx.createStereoPanner();
+      panner.pan.value = Math.max(-1, Math.min(1, pan));
+      amp.connect(panner).connect(this.bus);
+    } else {
+      amp.connect(this.bus);
+    }
     src.start(now);
     active.push({ src, gain: amp, end: now + buffer.duration / pitch });
     this.played[name] = (this.played[name] || 0) + 1;

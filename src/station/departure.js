@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { A01, DISPATCH } from './port.js';
 import { DRIVE } from '../flight-drive.js';
-import { PACE, movementIntent } from '../locomotion.js';
+import { PACE, movementIntent, stepDistance } from '../locomotion.js';
 import { GEAR_GROUND_Y } from '../ship-landing.js';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from '../halcyon/ship/ships/halcyon.js';
 
@@ -209,10 +209,18 @@ export class Departure {
         else x=(Math.sign(eye.x)||1)*wx;
       }
     }
-    this.phase+=Math.hypot(x-eye.x,z-eye.z)/(run?1.58:.74);
-    if (this.phase>=1) {
-      this.phase%=1;
-      view.onStep?.();
+    const moved=Math.hypot(x-eye.x,z-eye.z);
+    const groundSpeed=dt>0 ? moved/dt : 0;
+    if (groundSpeed>.45) {
+      this.phase+=moved/stepDistance(run,false);
+      if (this.phase>=1) {
+        this.phase%=1;
+        const onRamp=aligned && dz>14.1 && dz<toe;
+        const surface=onRamp ? 'metal' : z<=-184 ? 'deck' : 'hangar';
+        view.onStep?.({ running:run, speed:groundSpeed, surface });
+      }
+    } else if (groundSpeed<.12) {
+      this.phase=Math.min(this.phase,.65);
     }
     const floorY=this.floorAt(-x,stand-z);
     this.bodyPos.set(-x,floorY,stand-z);
