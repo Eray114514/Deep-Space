@@ -913,38 +913,40 @@ export class SurfaceGameplay {
     this.hud.triggerDamage(relAngle, Math.min(1, amount / 45));
   }
 
-  onWalkStep({ running = false, crouching = false, posLocal = null, planet = null } = {}) {
+  onWalkStep({ running = false, crouching = false, speed = 0, posLocal = null, planet = null } = {}) {
     if (!planet || !posLocal) return;
-    const gain = running ? 0.38 : crouching ? 0.16 : 0.25;
-    const pitch = 0.94 + Math.random() * 0.12;
+    let surface = null;
 
-    // Check shallow water
-    if (planet.hasLiquid && planet.liquid !== 'lava') {
-      const dir = _v1.copy(posLocal).normalize();
-      const h = planet.height(dir, planet.fullMaxFreq);
-      if (h < planet.seaLevel + 0.25) {
-        this._playSfx('step_water', { gain: gain * 1.15, pitch });
-        return;
-      }
-    }
-    // Check artificial habitat or camp pavilion floor
     if (planet.type === 'artificialHabitat') {
-      this._playSfx('step_metal', { gain, pitch });
-      return;
-    }
-    if (this.campPlanet === planet && this.campRoot.visible) {
+      surface = 'metal';
+    } else if (this.campPlanet === planet && this.campRoot.visible) {
       const rel = _v1.copy(posLocal).sub(this.campOriginLocal);
       const lx = rel.dot(this.campAxes[0]), lz = rel.dot(this.campAxes[2]);
-      if (Math.abs(lx) < 6.4 && Math.abs(lz) < 4.4) {
-        this._playSfx('step_metal', { gain, pitch });
-        return;
-      }
-      if (lx * lx + lz * lz < 20 * 20) {
-        this._playSfx('step_concrete', { gain, pitch });
-        return;
+      if (Math.abs(lx) < 6.4 && Math.abs(lz) < 4.4) surface = 'deck';
+      else if (lx * lx + lz * lz < 20 * 20) surface = 'concrete';
+    }
+
+    if (!surface) {
+      const dir = _v1.copy(posLocal).normalize();
+      const h = planet.height(dir, planet.fullMaxFreq);
+      if (planet.hasLiquid && planet.liquid !== 'lava' && h < planet.seaLevel + 0.25) {
+        surface = 'water';
+      } else {
+        const biome = planet.biomeAt?.(dir, h);
+        if (biome === 'snow' || biome === 'ice') surface = 'snow';
+        else if (biome === 'sand' || biome === 'shore') surface = 'sand';
+        else if (biome === 'grass' || biome === 'forest' || biome === 'dryland') surface = 'grass';
+        else surface = 'concrete';
       }
     }
-    this._playSfx('step_concrete', { gain: gain * 0.82, pitch: pitch * 0.84 });
+
+    const audio = this.getAudio();
+    if (typeof audio?.playFootstep === 'function') {
+      audio.playFootstep({ surface, running, crouching, speed });
+      return;
+    }
+    const gain = running ? 0.31 : crouching ? 0.13 : 0.22;
+    this._playSfx(`step_${surface}`, { gain, pitch: running ? 1.05 : crouching ? 0.93 : 1.0 });
   }
 
   onWalkJump() {

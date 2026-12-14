@@ -1213,11 +1213,19 @@ export class ShipView {
     if (walkableIn(this.vol, p.x + dx, p.z + dz, allowRamp, rampHalfW, rampMaxZ)) { p.x += dx; p.z += dz; }
     else if (walkableIn(this.vol, p.x + dx, p.z, allowRamp, rampHalfW, rampMaxZ)) p.x += dx;
     else if (walkableIn(this.vol, p.x, p.z + dz, allowRamp, rampHalfW, rampMaxZ)) p.z += dz;
+    const moved = Math.hypot(p.x - x, p.z - z);
+    const groundSpeed = dt > 0 ? moved / dt : 0;
     velocity.set((p.x - x) / dt, 0, (p.z - z) / dt);
-    this.stepPhase += Math.hypot(p.x - x, p.z - z) / stepDistance(this.running, false);
-    if (this.stepPhase >= 1) {
-      this.stepPhase %= 1;
-      this.onStep?.();
+    if (groundSpeed > 0.45) {
+      this.stepPhase += moved / stepDistance(this.running, false);
+      if (this.stepPhase >= 1) {
+        this.stepPhase %= 1;
+        const holdStartZ = D?.holdStartZ ?? 5.4;
+        const surface = p.z >= holdStartZ ? 'metal' : 'deck';
+        this.onStep?.({ running: this.running, speed: groundSpeed, surface });
+      }
+    } else {
+      this.stepPhase = Math.min(this.stepPhase, 0.65);
     }
   }
 

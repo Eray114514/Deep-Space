@@ -11,6 +11,7 @@ export function movementIntent(keys, stick, crouch = false) {
   return { forward, side, scale, run, moving: magnitude > 0 };
 }
 
+// Grounded footstep stride lengths (walk ~2.2 steps/s, run ~3.1 steps/s, crouch ~1.8 steps/s).
 export function stepDistance(running, crouching) {
-  return running ? 1.58 : crouching ? 0.53 : 0.74;
+  return running ? 1.82 : crouching ? 0.68 : 0.96;
 }

@@ -9,9 +9,20 @@ import { SkydiveAudio } from './skydive-audio.js';
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const flightGain = (atmosphere = 0) => 0.52 + 0.20 * clamp01(atmosphere);
 
-// Deterministic brown-noise source: same seed yields the same buffer on every
-// load, keeping audio reproducible alongside the rest of the universe.
+// Deterministic brown-noise and footstep RNG sources: same seed yields
+// reproducible audio alongside the rest of the universe.
 const _noiseRng = makeRng('audio:noise:v1');
+
+const FOOTSTEP_SURFACE_MAP = {
+  hangar:   { sound: 'step_hangar',   gain: 1.00 },
+  deck:     { sound: 'step_deck',     gain: 0.94 },
+  metal:    { sound: 'step_metal',    gain: 0.96 },
+  concrete: { sound: 'step_concrete', gain: 1.00 },
+  grass:    { sound: 'step_grass',    gain: 0.92 },
+  sand:     { sound: 'step_sand',     gain: 0.96 },
+  snow:     { sound: 'step_snow',     gain: 0.96 },
+  water:    { sound: 'step_water',    gain: 1.14 },
+};
 
 export class FlightAudio {
   constructor() {
@@ -27,6 +38,8 @@ export class FlightAudio {
     this.started = false;
     this.pendingCues = [];
     this.disposed = false;
+    this._stepRng = makeRng('audio:footstep:v1');
+    this._stepFoot = 0;
   }
 
   async unlock() {
@@ -63,10 +76,12 @@ export class FlightAudio {
     this.compressor.release.value = 0.18;
     this.master.connect(this.compressor).connect(ctx.destination);
 
-    // Procedural synthesized foley (weapon, rain, thunder) on its own bus.
+    // Procedural synthesized foley (footsteps, weapon, rain, thunder) on its own bus.
     this.sfx = new ProceduralSfx();
     this.sfx.attach(ctx, this.master, 1.15);
-    this.sfx.prewarm(['rifle_shot', 'rifle_tail_out', 'rifle_dry', 'reload_magout', 'reload_magin',
+    this.sfx.prewarm(['step_deck', 'step_hangar', 'step_metal', 'step_concrete',
+      'step_grass', 'step_sand', 'step_snow', 'step_water',
+      'rifle_shot', 'rifle_tail_out', 'rifle_dry', 'reload_magout', 'reload_magin',
       'reload_bolt', 'shell_bounce', 'rain', 'thunder', 'wind', 'sea']);
 
     // Menu foley bypasses the master so it still plays while the game (and
@@ -463,9 +478,29 @@ export class FlightAudio {
     }
   }
 
-  cabinStep() {
+  playFootstep({ surface = 'deck', running = false, crouching = false, speed = 0, gainScale = 1 } = {}) {
     if (this.disposed || !this.ready || !this.sfx || this.paused) return;
-    this.sfx.play('step_metal', { gain: 0.26, pitch: 0.96 + Math.random() * 0.08 });
+    const entry = FOOTSTEP_SURFACE_MAP[surface] || FOOTSTEP_SURFACE_MAP.deck;
+    const foot = this._stepFoot;
+    this._stepFoot = 1 - foot;
+    const baseGain = running ? 0.31 : crouching ? 0.13 : 0.22;
+    const speedWeight = speed > 0 ? 0.72 + 0.28 * clamp01((speed - 0.45) / 1.4) : 1;
+    const footGain = foot === 0 ? 1.0 : 0.93;
+    const jitterGain = 0.94 + this._stepRng() * 0.12;
+    const basePitch = running ? 1.055 : crouching ? 0.935 : 1.0;
+    const footPitch = foot === 0 ? 1.012 : 0.988;
+    const jitterPitch = 0.97 + this._stepRng() * 0.06;
+    const pan = (foot === 0 ? -1 : 1) * 0.055;
+    this.sfx.play(entry.sound, {
+      gain: baseGain * entry.gain * gainScale * speedWeight * footGain * jitterGain,
+      pitch: basePitch * footPitch * jitterPitch,
+      pan,
+      lowpass: crouching ? 2400 : 0,
+    });
+  }
+
+  cabinStep(info = {}) {
+    this.playFootstep({ surface: 'deck', ...info });
   }
 
   // Surface weather beds: rain intensity 0..1, and a thunder clap when the
