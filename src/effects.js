@@ -502,6 +502,8 @@ export class Ship {
     // the hull; scale the custom hull hemisphere to act only as subtle directional
     // ground-bounce / sky-sheen without double-lighting the parked ship.
     this.airDensity = lightingFrame?.atmosphere ?? 0;
+    shipAmbient.uHullAir.value = THREE.MathUtils.smoothstep(this.airDensity, 0, 0.65)
+      * (lightingFrame?.day ?? 0);
     // A wide, sunlit ice or sand field still fills the shaded stern beyond
     // the ship's own footprint. Keep the existing floor on dark sites.
     const reflectedDay = THREE.MathUtils.smoothstep(lightingFrame?.surfaceAlbedoLuma ?? 0, 0.09, 0.62)
