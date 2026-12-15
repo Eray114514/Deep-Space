@@ -10,7 +10,8 @@ const AUDIO_DIR = join(ROOT, 'assets', 'audio');
 // 1. Asset contract: 1-to-1 bijection between TRACK_DEFS and assets/audio/*.mp3
 const diskFiles = (await readdir(AUDIO_DIR)).filter((f) => f.endsWith('.mp3')).sort();
 const defFiles = TRACK_DEFS.map((t) => t.file).sort();
-assert.equal(TRACK_DEFS.length, 44);
+assert.equal(TRACK_DEFS.length, 45);
+assert.equal(TRACK_DEFS.find((t) => t.id === 'cosmic-horizon')?.pool, 'cruise');
 assert.equal(pickTrack({ state: 'hangar' }), 'orbital-shipyard');
 for (const state of ['space','hangar','shipwalk','landed','takeoff']) {
   assert.equal(pickTrack({ state, atFlightDeck:true, shipLanded:true, planetType:'lush' }), 'orbital-shipyard');
@@ -221,6 +222,21 @@ try {
   assert.equal(bgm.filter.frequency.value, 1850);
   bgm.update({ state: 'walk', shipLanded: true, planetType: 'ice', muffledCabin: false });
   assert.equal(bgm.filter.frequency.value, 20000);
+
+  // External radio override suppresses BGM without fetching new tracks, and
+  // resumes the latest desired scene track once released
+  bgm.update({ state: 'space' });
+  const beforeOverrideTrack = bgm.current;
+  bgm.setExternalOverride(true, { fade: 0.2 });
+  assert.equal(bgm.externalOverride, true);
+  assert.ok(bgm.overrideGain.gain.value <= 0.001, 'Override gain must duck BGM');
+  // Scene changes to lava planet while overridden: should remember target without switching playback
+  bgm.update({ state: 'landed', shipLanded: true, planetType: 'lava' });
+  assert.equal(bgm.current, beforeOverrideTrack, 'BGM should not fetch/switch while overridden');
+  bgm.setExternalOverride(false, { fade: 0.2 });
+  assert.equal(bgm.externalOverride, false);
+  assert.equal(bgm.overrideGain.gain.value, 1, 'Releasing override restores BGM gain');
+  assert.equal(bgm.current, 'lava-planet', 'Releasing override cues the latest scene track');
 
   bgm.dispose();
 } finally {

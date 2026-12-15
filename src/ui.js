@@ -201,6 +201,7 @@ export class UI {
       ['滚轮 / 中键点击', '缩放视野 / 重置正常'],
       ['V / F', '切换视角 / 起身入座'],
       ['L / SHIFT+L', '自动着陆 / 定高悬停'],
+      ['N / [ ] / K', '舰载电台 / 切歌 / 开关'],
     ];
     const header = '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px;color:var(--menu-dim);font:500 11px/1 var(--font-latin);letter-spacing:.14em;"><span>飞行操控</span><small style="color:var(--menu-faint);font-weight:400;letter-spacing:.04em;">座舱内右键也可自由环视</small></div>';
     const rows = items.map(([k, v]) => (

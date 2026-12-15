@@ -70,6 +70,8 @@ import { CelestialClock, TIME_SCALE, eclipseFraction, generateSystemSpec, orbita
 import { VERSION } from './version.js';
 import { FlightAudio } from './audio.js';
 import { BackgroundMusic } from './music.js';
+import { ShipRadio } from './radio.js';
+import { ShipRadioUI } from './radio-ui.js';
 import { StarMap } from './starmap.js';
 import './walkdial.js';
 import { SpacePortal, lanePortalProfile, lanePortalSize } from './portal/space-portal.js';
@@ -1718,11 +1720,16 @@ const weapons = new ShipWeapons(scene);
 const audio = new FlightAudio();
 const shipAudio = new ShipAudio(audio);
 const music = new BackgroundMusic();
+const radio = new ShipRadio();
+radio.subscribe(() => {
+  music.setExternalOverride(radio.isOverridingBgm());
+});
 // Unlock the shared AudioContext on first user gesture, then bind the music
-// bus to the same context (avoids opening a second AudioContext per tab).
+// and radio buses to the same context (avoids opening extra AudioContexts).
 function unlockAudio() {
   audio.unlock();
   if (audio.ctx && !music.ready) music.attach(audio.ctx);
+  if (audio.ctx && !radio.ready) radio.attach(audio.ctx);
 }
 const surfaceWeaponHud = document.getElementById('surface-weapon');
 const surfaceWeapons = new SurfaceWeapons(scene, camera, renderer.domElement, {
@@ -1988,13 +1995,14 @@ spaceCtl.holdingPosition = () => Boolean(riftRoute && !riftRoute.anchorLocked &&
 function canUseViewZoom() {
   return !paused && !fleet.isOpen
     && !starMap?.isOpen
+    && !radioUI?.isOpen
     && !pendingRoute
     && !document.body.classList.contains('hero-active')
     && state !== 'warp'
     && state !== 'flyto'
     && state !== 'boarding';
 }
-shipView.canFreeLook = () => !arrival && !paused && !starMap?.isOpen && (
+shipView.canFreeLook = () => !arrival && !paused && !starMap?.isOpen && !radioUI?.isOpen && (
   state === 'space'
   || (shipView.isCockpit() && (state === 'warp' || state === 'landed' || state === 'takeoff' || state === 'landing'))
 );
@@ -2358,6 +2366,43 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
+  if (radioUI?.isOpen) {
+    radioUI.handleKey(e);
+    return;
+  }
+  if (!e.repeat && e.code === 'KeyN' && !pendingRoute && !photoMode.active && canUseShipRadio()) {
+    const gfxHidden = document.getElementById('graphics-settings-panel')?.classList.contains('hidden') !== false;
+    if (!paused || (!pauseOverlay.classList.contains('hidden') && gfxHidden)) {
+      e.preventDefault();
+      unlockAudio();
+      radioUI.open();
+      return;
+    }
+  }
+  if (!e.repeat && !paused && !pendingRoute && !photoMode.active && canUseShipRadio()) {
+    if (e.code === 'BracketLeft') {
+      e.preventDefault();
+      unlockAudio();
+      radio.prev();
+      radioUI.flashMiniDeck();
+      return;
+    }
+    if (e.code === 'BracketRight') {
+      e.preventDefault();
+      unlockAudio();
+      radio.next();
+      radioUI.flashMiniDeck();
+      return;
+    }
+    if (e.code === 'KeyK') {
+      e.preventDefault();
+      unlockAudio();
+      const on = radio.togglePower();
+      radioUI.flashMiniDeck();
+      if (!on) ui.setHint('舰载电台已关闭 · 恢复场景配乐', false);
+      return;
+    }
+  }
   if (pendingRoute && state === 'space' && (e.code === 'Digit1' || e.code === 'Numpad1')) {
     e.preventDefault();
     beginSelectedWarp();
@@ -2603,7 +2648,71 @@ const pausePanel = pauseOverlay.querySelector('.pause-panel');
 const pauseStatus = document.getElementById('pause-status');
 const resumeButton = document.getElementById('resume-btn');
 const hoverButton = document.getElementById('pause-hover-btn');
+const radioButton = document.getElementById('pause-radio-btn');
 const photoButton = document.getElementById('pause-photo-btn');
+function isShipRadioState(s = state) {
+  return ['space', 'flyto', 'landing', 'landed', 'takeoff', 'warp', 'shipwalk'].includes(s);
+}
+function canUseShipRadio() {
+  return loadingCleared
+    && !document.body.classList.contains('hero-active')
+    && !arrival && !fleet.isOpen && !starMap?.isOpen && !photoMode.active
+    && isShipRadioState(state);
+}
+let radioEscHeld = false;
+const radioUI = new ShipRadioUI({
+  radio,
+  onUserGesture: unlockAudio,
+  onOpen: () => {
+    if (paused) {
+      paused = false;
+      presentedFrames.setPaused(false, performance.now());
+      pauseOverlay.classList.add('hidden');
+      ui.showGraphicsSettings?.(false);
+      audio.setPaused(false);
+      music.setPaused(false);
+      radio.setGamePaused(false);
+    }
+    clearFlightInput();
+    spaceCtl.enabled = false;
+    shipView.clearFreeLook();
+    ui.setCrosshair(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+  },
+  onClose: async ({ restoreInput = true } = {}) => {
+    clearFlightInput();
+    spaceCtl.enabled = state === 'space' && !paused && !starMap?.isOpen;
+    ui.setCrosshair(state === 'space' || state === 'walk' || state === 'skydive');
+    if (restoreInput && !paused && !radioEscHeld && !window.NMS_NOLOCK && pointerLockInput
+      && ['space', 'walk', 'skydive', 'shipwalk', 'landed'].includes(state)) {
+      try { await renderer.domElement.requestPointerLock(); } catch { /* next click can reacquire */ }
+    }
+  },
+});
+// Escape also releases browser pointer lock; hold recovery until keyup so
+// closing the radio drawer with Esc never leaks into pauseGame().
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !(radioUI.isOpen || radioEscHeld)) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  radioEscHeld = true;
+  radioUI.close({ restoreInput: false });
+}, true);
+window.addEventListener('keyup', (e) => {
+  if (e.key !== 'Escape' || !radioEscHeld) return;
+  radioEscHeld = false;
+  if (!document.hidden && !paused && !radioUI.isOpen && !starMap?.isOpen && !fleet.isOpen
+    && !window.NMS_NOLOCK && pointerLockInput
+    && ['space', 'walk', 'skydive', 'shipwalk', 'landed'].includes(state)) {
+    try { renderer.domElement.requestPointerLock(); } catch { /* next click can reacquire */ }
+  }
+}, true);
+window.addEventListener('blur', () => { radioEscHeld = false; });
+radioButton?.addEventListener('click', () => {
+  if (!canUseShipRadio()) return;
+  unlockAudio();
+  radioUI.open();
+});
 document.getElementById('touch-flight-menu').addEventListener('click', () => {
   if (state === 'space' && !starMap?.isOpen) pauseGame();
 });
@@ -2681,6 +2790,7 @@ document.getElementById('pause-map-btn').addEventListener('click', async () => {
     // Opening the star map from the pause menu should restore BGM (which was
     // paused by pauseGame) and let the director switch to the starmap theme.
     music.setPaused(false);
+    radio.setGamePaused(false);
   }
   openStarMap();
 });
@@ -2853,6 +2963,7 @@ function clearFlightInput() {
 
 function openStarMap() {
   if (pendingRoute || departure || !starMap || starMap.isOpen || paused || riftRoute?.arrived || ['warp', 'landing', 'takeoff', 'flyto', 'skydive'].includes(state)) return;
+  if (radioUI.isOpen) radioUI.close({ restoreInput: false });
   if (riftRoute) cancelRiftRoute();
   cancelTimeWarp();
   clearFlightInput();
@@ -2976,10 +3087,12 @@ function enterPhotoMode() {
     }
     return false;
   }
+  if (radioUI.isOpen) radioUI.close({ restoreInput: false });
   if (paused) {
     ui.showGraphicsSettings?.(false);
     pauseOverlay.classList.add('hidden');
     music.setPaused(false);
+    radio.setGamePaused(false);
   } else {
     pauseGame({ overlay: false });
   }
@@ -3153,6 +3266,7 @@ function pauseGame({ overlay = true } = {}) {
   // fading out (or still up) creates the two overlays stacked on top of each
   // other.  Wait until the hand-off to flight is complete.
   if (document.body.classList.contains('hero-active')) return;
+  if (radioUI.isOpen) radioUI.close({ restoreInput: false });
   if (pulseBurst?.charging) cancelPulseBurst();
   cancelTimeWarp();
   paused = true;
@@ -3163,6 +3277,10 @@ function pauseGame({ overlay = true } = {}) {
     pauseOverlay.classList.remove('hidden');
     hoverButton.disabled = !canStartJumpHover();
     hoverButton.classList.toggle('hidden', hoverButton.disabled);
+    if (radioButton) {
+      radioButton.disabled = !canUseShipRadio();
+      radioButton.classList.toggle('hidden', radioButton.disabled);
+    }
     if (photoButton) {
       photoButton.disabled = !canEnterPhotoMode();
       photoButton.classList.toggle('hidden', photoButton.disabled);
@@ -3171,6 +3289,7 @@ function pauseGame({ overlay = true } = {}) {
     pausePanel.classList.remove('is-acquiring');
     pauseStatus.textContent = '指针已释放 · 点击继续以重新接管视角';
     music.setPaused(true);
+    radio.setGamePaused(true);
   }
   audio.setPaused(true);
   if (document.pointerLockElement) document.exitPointerLock();
@@ -3229,6 +3348,7 @@ async function resumeGame() {
   pauseOverlay.classList.add('hidden');
   audio.setPaused(false);
   music.setPaused(false);
+  radio.setGamePaused(false);
   unlockAudio();
   return true;
 }
@@ -3289,7 +3409,7 @@ function updateTimeWarp() {
 }
 
 document.addEventListener('pointerlockchange', () => {
-  if (fleet.isOpen || fleetEscHeld) return;
+  if (fleet.isOpen || fleetEscHeld || radioUI.isOpen || radioEscHeld) return;
   if (document.pointerLockElement === renderer.domElement && !paused && !starMap?.isOpen) {
     spaceCtl.enabled = state === 'space' && !arrival;
     return;
@@ -3306,7 +3426,7 @@ document.addEventListener('visibilitychange', () => {
     // hidden.  The star map is already an input-gated, audio-paused mode, so
     // closing it and opening the flight pause screen destroys the player's
     // navigation context for no safety benefit.
-    if (starMap?.isOpen || fleet.isOpen) {
+    if (starMap?.isOpen || fleet.isOpen || radioUI.isOpen) {
       clearFlightInput();
       return;
     }
@@ -3340,7 +3460,7 @@ function spaceControlHint() {
   const rmb = shipView.isCockpit()
     ? '<b>RMB/Z/中键</b> 自由环视 · <b>SHIFT</b> 加力'
     : '<b>RMB/SHIFT</b> 加力 · <b>Z/中键</b> 自由视角';
-  return `<b>W/S</b> 推进/反推 · <b>A/D</b> 侧推 · <b>R/C</b> 升降 · <b>Q/E</b> 滚转 · ${rmb} · <b>X</b> 制动 · <b>G</b> 高速航行 · <b>V</b> 视角 · <b>M</b> 星图`;
+  return `<b>W/S</b> 推进/反推 · <b>A/D</b> 侧推 · <b>R/C</b> 升降 · <b>Q/E</b> 滚转 · ${rmb} · <b>X</b> 制动 · <b>G</b> 高速航行 · <b>V</b> 视角 · <b>M</b> 星图 · <b>N</b> 电台`;
 }
 
 let landedRequireKeyRelease = false;
@@ -7016,10 +7136,15 @@ function updateFrame(rafTs) {
     // Even though the 3D universe is skipped while the star map covers the
     // screen, the BGM director must still run so it can switch to the starmap
     // theme (and back when the map closes).
+    const heroActiveMap = document.body.classList.contains('hero-active');
+    radio.setHeroActive(heroActiveMap);
+    radio.setInShip(isShipRadioState(state));
+    radioUI.setAvailable(false);
+    music.setExternalOverride(radio.isOverridingBgm());
     music.update({
       dt: rawDt,
       state,
-      heroActive: document.body.classList.contains('hero-active'),
+      heroActive: heroActiveMap,
       starmapOpen: !!starMap?.isOpen,
     });
     return;
@@ -8270,6 +8395,10 @@ function updateFrame(rafTs) {
       && !shipView.rampOpen(),
     );
 
+    radio.setHeroActive(heroActive);
+    radio.setInShip(isShipRadioState(state) && !arrival);
+    radioUI.setAvailable(canUseShipRadio());
+    music.setExternalOverride(radio.isOverridingBgm());
     music.update({
       dt: rawDt,
       state,
@@ -8781,6 +8910,27 @@ frame();
 
 window.NMS = {
   version: VERSION,
+  radio: {
+    open: () => { unlockAudio(); return radioUI.open(); },
+    close: (opts) => radioUI.close(opts),
+    toggle: () => { unlockAudio(); return radioUI.toggle(); },
+    setPower: (on) => { unlockAudio(); radio.setPower(on); return radio.getState(); },
+    playTrack: (id) => { unlockAudio(); radio.playTrack(id); return radio.getState(); },
+    next: () => { unlockAudio(); radio.next(); return radio.getState(); },
+    prev: () => { unlockAudio(); radio.prev(); return radio.getState(); },
+    setMode: (mode) => { radio.setMode(mode); return radio.getState(); },
+    setVolume: (v) => { radio.setVolume(v); return radio.getState(); },
+    setMuted: (m) => { radio.setMuted(m); return radio.getState(); },
+    setAcousticMode: (m) => { radio.setAcousticMode(m); return radio.getState(); },
+    setLyricsVisible: (v) => { radioUI.setLyricsVisible(v); return radioUI.showLyrics; },
+    isOpen: () => radioUI.isOpen,
+    state: () => radio.getState(),
+    bgmState: () => ({
+      current: music.current,
+      currentPool: music.currentPool,
+      externalOverride: music.externalOverride,
+    }),
+  },
   _ff: farFlora,           // debug handle (headless diagnostics)
   _rocks: rockField,
   _plants: plantField,
