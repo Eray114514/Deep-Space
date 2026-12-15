@@ -9,6 +9,7 @@ import {
   makeLutTexture, opticalDepthCacheKey, prewarmOpticalDepth,
 } from '../../../atmosphere-pass-webgl.js';
 import { WgslPass } from '../wgsl-pass.js';
+import { surfaceLightingLayout } from '../cloud/cloud-field-wgsl.js';
 import {
   atmospherePassWGSL,
   atmospherePassUniformLayout,
@@ -18,6 +19,8 @@ import {
   createMultipleScatteringLutWebGPU,
   disposeMultipleScatteringBakeCache,
 } from './atmosphere-multiple-scattering.js';
+
+const surfaceInputs = [...surfaceLightingLayout.map(([name]) => name), 'tShadow', 'uSurfaceTex'];
 
 const LUT_CACHE_LIMIT = 4;
 
@@ -77,7 +80,7 @@ export class AtmospherePassWebGPU {
     this.pass = new WgslPass(renderer, {
       label: 'AtmospherePassWebGPU',
       code: atmospherePassWGSL,
-      uniforms: this.uniforms,
+      uniforms: Object.create(this.uniforms),
       layout: atmospherePassUniformLayout,
       textures: atmospherePassTextures,
       format,
@@ -232,7 +235,7 @@ export class AtmospherePassWebGPU {
 
   // Accepts either render(readBuffer, writeBuffer) or EffectComposer-style
   // render(renderer, writeBuffer, readBuffer).
-  render(arg0, arg1 = null, arg2 = null, encoder = null) {
+  render(arg0, arg1 = null, arg2 = null, encoder = null, surface = null) {
     let readBuffer;
     let writeBuffer;
     if (arg0 === this.renderer) {
@@ -255,6 +258,7 @@ export class AtmospherePassWebGPU {
       u.uInvProjection.value.copy(this.camera.projectionMatrixInverse);
       u.uCameraWorld.value.copy(this.camera.matrixWorld);
     }
+    for (const key of surfaceInputs) this.pass.uniforms[key] = surface?.[key];
     this.pass.render(writeBuffer, { encoder });
   }
 

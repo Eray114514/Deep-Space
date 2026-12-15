@@ -123,10 +123,12 @@ export class WebGPUPostChain {
     const sky = this.atmosphere.enabled && this.cloud?.enabled && this.cloud.activePlanet
       ? device.createCommandEncoder({ label: 'atmosphere and clouds' }) : null;
     if (scene?.userData?.blackHoles?.size || this.blackHole.activeBlackHole) this.blackHole.syncFromScene(scene);
+    const surface = sky ? this.cloud.prepareSurfaceShadow(sky, cloudView, sceneTarget.height) : null;
     for (const pass of [this.gtao, this.atmosphere, this.cloud, this.blackHole, this.portal, this.warp]) {
       if (!pass?.enabled) continue;
+      const inSky = pass === this.atmosphere || pass === this.cloud;
       pass.render(view(read), write, pass === this.cloud ? cloudView : null,
-        pass === this.atmosphere || pass === this.cloud ? sky : null);
+        inSky ? sky : null, inSky ? surface : null);
       if (sky && pass === this.cloud) device.queue.submit([sky.finish()]);
       read = write;
       write = read === this.a ? this.b : this.a;

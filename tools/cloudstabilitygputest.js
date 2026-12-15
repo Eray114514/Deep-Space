@@ -6,7 +6,8 @@ import { startServer } from './server.js';
 
 const browser = await launchWebGPUHardwareBrowser({ headless: true });
 assert.ok(browser, 'Cloud stability requires a hardware WebGPU browser');
-const { server, port } = await startServer();
+const { server, port } = await startServer(0);
+const classic = process.argv.includes('--classic');
 try {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1040 } });
   const errors = [];
@@ -18,7 +19,7 @@ try {
   });
   // The shoulder windows and clear-area thresholds were measured in this
   // specific broken-cloud field. Keep it independent of the planet preset.
-  await page.goto(`http://127.0.0.1:${port}/?renderer=webgpu&quality=ultra&fsr=native&time=304&freeze=1&nohero=1&worldlab=1&clouds=0.42`);
+  await page.goto(`http://127.0.0.1:${port}/?renderer=webgpu&quality=ultra&fsr=native&time=304&freeze=1&nohero=1&worldlab=1&clouds=0.42${classic ? '&cloudModel=classic' : ''}`);
   await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 180000 });
   assert.equal(await page.evaluate(() => NMS._planet(0).cloudCoverage), 0.42);
   await page.evaluate(() => {
@@ -39,10 +40,13 @@ try {
   });
   await page.waitForTimeout(2000);
 
-  const result = await page.evaluate(async () => {
+  const result = await page.evaluate(async classic => {
     const { cloudPass, frameState, fsrEnabled } = NMS._pipeline;
     const { fromHalfFloat } = NMS._THREE.DataUtils;
+    if (!!cloudPass.volume === classic) throw new Error('Wrong cloud model');
     const width = 192, height = 96;
+    // The broken edge of the volume is east of the classic bank.
+    const left = classic ? 0.37 : 0.53;
     const phases = new Set();
     let previous, coverage = 0, differences = 0, largeChanges = 0;
     let lastCapture = frameState.sequence;
@@ -64,7 +68,7 @@ try {
       const target = cloudPass.history[cloudPass.historyIndex];
       // 192 pixels at eight bytes per pixel meet the 256-byte readback alignment.
       const pixels = await NMS._renderer.readRenderTargetPixelsAsync(target,
-        Math.floor(target.width * 0.37), Math.floor(target.height * 0.35), width, height);
+        Math.floor(target.width * left), Math.floor(target.height * 0.35), width, height);
       const alpha = new Float32Array(width * height);
       for (let i = 0; i < alpha.length; i++) {
         alpha[i] = 1 - fromHalfFloat(pixels[i * 4 + 3]);
@@ -82,7 +86,7 @@ try {
       averageChange: differences / (31 * width * height),
       fractionChanging: largeChanges / (31 * width * height),
     };
-  });
+  }, classic);
 
   console.log(result);
   assert.ok(result.fsrEnabled && result.phases >= 5, 'Native FSR jitter phases must be exercised');
@@ -189,20 +193,25 @@ try {
   // Average along the bands in the shadowed cloud face, then measure the
   // residual at a six-row scale to reject the cloud's broad lighting gradient.
   const { data, width } = PNG.sync.read(await page.screenshot());
-  // The taller shoulder crosses the sky on the left and a shaded slope
-  // on the right. Keep all three original face windows for banding too.
-  for (const [left, top, transition] of [
+  // Keep the five original windows on the classic shoulder. The higher
+  // volume is a broken wall here. Average across multiple updrafts so
+  // the test distinguishes screen-aligned bands from real folds.
+  const windows = classic ? [
     [150, 245, true], [450, 245, true],
     [150, 275, false], [350, 245, false], [550, 245, false],
-  ]) {
+  ] : [
+    [145, 158, true, 1635, 282], [190, 410, true, 1560, 389],
+    [295, 665, true, 1355, 298], [475, 340, true, 1060, 430],
+  ];
+  for (const [left, top, transition, span = 100, height = 80] of windows) {
     const rows = [];
-    for (let y = top; y < top + 80; y++) {
+    for (let y = top; y < top + height; y++) {
       let luma = 0;
-      for (let x = left; x < left + 100; x++) {
+      for (let x = left; x < left + span; x++) {
         const i = (y * width + x) * 4;
         luma += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
       }
-      rows.push(luma / 100);
+      rows.push(luma / span);
     }
     const bandingRms = Math.sqrt(rows.slice(3, -3).reduce((sum, luma, i) =>
       sum + (luma - (rows[i] + rows[i + 6]) * 0.5) ** 2, 0) / (rows.length - 6));
