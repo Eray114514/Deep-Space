@@ -6561,8 +6561,9 @@ let adaptiveQualityLocked = false;
 let adaptiveStableSince = 0;
 const targetFrameTime = () => {
   const clouds = nodePipeline.cloudPass;
+  // Only the WebGPU cloud pass publishes the local flight volume.
   const flight = state === 'space' && clouds?.enabled && clouds.activePlanet
-    ? clouds.marchUniforms.uFlightGrid.value : 0;
+    ? clouds.marchUniforms?.uFlightGrid?.value ?? 0 : 0;
   return adaptiveFrameBudgetMs(QUALITY_PROFILE.id, graphicsSettings.target, flight);
 };
 let adaptation = adaptationPlan(graphicsSettings, useFsr);
@@ -8288,6 +8289,9 @@ function updateFrame(rafTs) {
             // and reallocate every target mid-flight (a visible hitch).
             locked: !adaptation.maxStage || adaptiveQualityLocked || transitHoldsQuality(),
             streaming: streamingActive,
+            cloudQueueMs: adaptation.scale && adaptiveStage < 2 && nodePipeline.cloudPass?.volume
+                && nodePipeline.cloudPass.marchUniforms.uFlightGrid.value > 0.5
+              ? nodePipeline.framePacer?.completionMs : 0,
             activeMs: timing.activeMs,
             cpuWorkMs: renderCpuMs,
             gpuWorkMs: frameGpuTimer.latestMs(),

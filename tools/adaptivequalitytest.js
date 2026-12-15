@@ -15,7 +15,7 @@ import { AdaptiveQualityGovernor, FrameGpuTimer } from '../src/adaptive-quality.
   assert.equal(stage, 0, 'headroom restores all discrete stages');
 }
 
-function simulate(gov, state, { durationMs, stepMs, cpuWorkMs, gpuWorkMs, activeMs = stepMs, streaming = false }) {
+function simulate(gov, state, { durationMs, stepMs, cpuWorkMs, gpuWorkMs, activeMs = stepMs, streaming = false, cloudQueueMs = 0 }) {
   const transitions = [];
   const end = state.now + durationMs;
   while (state.now < end) {
@@ -28,6 +28,7 @@ function simulate(gov, state, { durationMs, stepMs, cpuWorkMs, gpuWorkMs, active
       ready: true,
       locked: false,
       streaming,
+      cloudQueueMs,
       activeMs: actVal,
       cpuWorkMs: cpuVal,
       gpuWorkMs: gpuVal,
@@ -70,6 +71,19 @@ function simulate(gov, state, { durationMs, stepMs, cpuWorkMs, gpuWorkMs, active
   });
   assert.equal(state.stage, 0, 'Transient streaming bursts must not push adaptiveStage above 0');
   assert.equal(changes.length, 0);
+}
+
+// During a long descent only sustained, GPU-bound cloud flight should
+// bypass streaming immunity. Keep CPU stalls and brief spikes protected.
+{
+  const flight = (overrides = {}) => simulate(new AdaptiveQualityGovernor({ targetFrameMs: 25 }),
+    { now: 0, stage: 0, dpr: 1 }, { streaming: true, durationMs: 3800, stepMs: 52,
+      cpuWorkMs: 7, cloudQueueMs: 92, ...overrides });
+  assert.equal(flight().at(0)?.stage, 1);
+  assert.equal(flight({ durationMs: 2500 }).length, 0);
+  assert.equal(flight({ cloudQueueMs: 0 }).length, 0);
+  assert.equal(flight({ cpuWorkMs: 32 }).length, 0);
+  assert.equal(flight({ stepMs: 31 }).length, 0);
 }
 
 // 3. Genuine overload downgrades, then 60 Hz VSync recovery (16.67 ms cadence,

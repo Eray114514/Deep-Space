@@ -237,6 +237,7 @@ export class AdaptiveQualityGovernor {
     ready = true,
     locked = false,
     streaming = false,
+    cloudQueueMs = 0,
     activeMs,
     cpuWorkMs,
     gpuWorkMs = null,
@@ -310,7 +311,13 @@ export class AdaptiveQualityGovernor {
       ? p50ActiveMs
       : Math.max(target, Math.min(p25ActiveMs, target * 1.05));
 
-    const streamProtected = Boolean(streaming) && this.streamAccumMs < this.maxStreamImmunityMs;
+    // At most two frames are in flight. A persistently late fence, slow
+    // presentations even in the fastest quartile and a quiet CPU point
+    // to GPU saturation during cloud flight. Don't wait for the terrain
+    // queue to drain in this case. Keep the usual warm-up and hold times.
+    const cloudBound = winLen === 21 && cloudQueueMs > 2 * target
+      && p25ActiveMs > Math.max(34, severeWorkThreshold) && this.cpuEmaMs < upgradeWorkThreshold;
+    const streamProtected = Boolean(streaming) && !cloudBound && this.streamAccumMs < this.maxStreamImmunityMs;
     if (streaming) this.streamAccumMs = Math.min(this.maxStreamImmunityMs + 1000, this.streamAccumMs + dtMs);
     else this.streamAccumMs = Math.max(0, this.streamAccumMs - dtMs * 2);
 
