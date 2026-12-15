@@ -7,9 +7,10 @@
   <link rel="icon" type="image/png" sizes="32x32" href="assets/deep-space-32.png" />
   <link rel="icon" type="image/svg+xml" sizes="any" href="assets/deep-space.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="assets/deep-space-180.png" />
-  <link rel="stylesheet" href="style.css?v=0.53.0" />
-  <link rel="stylesheet" href="src/starmap.css?v=0.53.0" />
-  <link rel="stylesheet" href="src/station/fleet.css?v=0.53.0" />
+  <link rel="stylesheet" href="style.css?v=0.54.0" />
+  <link rel="stylesheet" href="src/starmap.css?v=0.54.0" />
+  <link rel="stylesheet" href="src/photo-mode.css?v=0.54.0" />
+  <link rel="stylesheet" href="src/station/fleet.css?v=0.54.0" />
   <script type="importmap">
     {
       "imports": {
@@ -381,6 +382,7 @@
           <button id="resume-btn" class="pause-resume menu-item"><span class="menu-item-label">继续航行</span><kbd>ESC</kbd></button>
           <button id="pause-hover-btn" class="menu-item hidden" disabled><span class="menu-item-label">在此悬停跳伞</span><kbd>SHIFT + L</kbd></button>
           <button id="pause-map-btn" class="menu-item"><span class="menu-item-label">银河星图</span><kbd>M</kbd></button>
+          <button id="pause-photo-btn" class="menu-item" type="button"><span class="menu-item-label">拍照模式</span><kbd>P</kbd></button>
           <button id="pause-settings-btn" class="menu-item" type="button" aria-controls="graphics-settings-panel" aria-expanded="false"><span class="menu-item-label">图形设置</span></button>
         </section>
         <section class="pause-time" aria-label="星历快进">
@@ -458,6 +460,6 @@
     </div>
   </section>
 
-  <script type="module" src="src/main.js?v=0.53.0"></script>
+  <script type="module" src="src/main.js?v=0.54.0"></script>
 </body>
 </html>

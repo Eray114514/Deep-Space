@@ -107,6 +107,8 @@ import {
   configureCloudResourceManager, getCloudResourceManager,
 } from './cloud/cloud-resource-manager.js';
 import { atmosphereBody } from './cloud/atmosphere-body.js';
+import { PhotoMode } from './photo-mode.js';
+import { PHOTO_RADIUS, PHOTO_SPEED } from './photo-camera.js';
 
 const qs = new URLSearchParams(location.search);
 // The unified look is the production baseline. `renderlook=legacy` remains a
@@ -1363,7 +1365,9 @@ let loadingProgress = 0;
 let paused = false;
 let pointerLockRequest = null;
 let timeWarp = null;
-let photoMode = false;
+let photoEntry = null;
+const _photoCamWorld = new THREE.Vector3();
+const _photoCamQuat = new THREE.Quaternion();
 let boostVisual = 0;
 let pulseVisual = 0;
 const PULSE_FUEL_MAX = 140;
@@ -1827,7 +1831,7 @@ foregroundPass.setLayerCamera(SKYDIVE_RIG_LAYER, skydiveViewCamera);
 function syncSkydiveViewCamera() {
   const aspect = camera.aspect;
   const cap = 2 * Math.atan(Math.tan(SKYDIVE_RIG_MAX_HFOV / 2) / aspect) * 180 / Math.PI;
-  const fov = explorerObserver ? camera.fov : Math.min(camera.fov, cap);
+  const fov = (explorerObserver || photoMode.active) ? camera.fov : Math.min(camera.fov, cap);
   if (skydiveViewCamera.fov !== fov || skydiveViewCamera.aspect !== aspect) {
     skydiveViewCamera.fov = fov;
     skydiveViewCamera.aspect = aspect;
@@ -2419,9 +2423,16 @@ window.addEventListener('keydown', (e) => {
     else if (state === 'shipwalk' && shipView.walkPos.z > ship.def.dims.rampControlZ) shipView.toggleRamp();
   }
   if (!e.repeat && e.code === 'KeyT' && state === 'walk') recallShip();
-  if (e.code === 'KeyH') {
-    photoMode = !photoMode;
-    document.body.classList.toggle('hide-hud', photoMode);
+  if (!e.repeat && e.code === 'KeyP') {
+    const gfxHidden = document.getElementById('graphics-settings-panel')?.classList.contains('hidden') !== false;
+    if (!paused || (!pauseOverlay.classList.contains('hidden') && gfxHidden)) {
+      e.preventDefault();
+      enterPhotoMode();
+      return;
+    }
+  }
+  if (!e.repeat && e.code === 'KeyH' && !paused) {
+    document.body.classList.toggle('hide-hud');
   }
   if (e.code === 'KeyB') usePost = !usePost;                           // bloom toggle
   if (e.code === 'Escape' && !e.repeat && !e.defaultPrevented) {
@@ -2592,11 +2603,15 @@ const pausePanel = pauseOverlay.querySelector('.pause-panel');
 const pauseStatus = document.getElementById('pause-status');
 const resumeButton = document.getElementById('resume-btn');
 const hoverButton = document.getElementById('pause-hover-btn');
+const photoButton = document.getElementById('pause-photo-btn');
 document.getElementById('touch-flight-menu').addEventListener('click', () => {
   if (state === 'space' && !starMap?.isOpen) pauseGame();
 });
 hoverButton.addEventListener('click', async () => {
   if (paused && await resumeGame()) tryLand({ hover: true });
+});
+photoButton?.addEventListener('click', () => {
+  if (paused) enterPhotoMode();
 });
 
 function nearbyBlackHole() {
@@ -2866,7 +2881,273 @@ async function closeStarMap(restoreInput = true) {
 
 window.addEventListener('ui-sound', (event) => audio.playUi?.(event.detail));
 
-function pauseGame() {
+function photoAnchorBodyForState() {
+  if (state === 'space') return null;
+  const candidate = state === 'walk' ? walkCtl.planet
+    : state === 'skydive' ? skydiveCtl.planet
+      : (state === 'landed' || state === 'shipwalk') ? (ship.parkedPlanet || nearest)
+        : nearest;
+  return candidate && universe.planets().includes(candidate) ? candidate : null;
+}
+
+function formatSolarClock(hours) {
+  if (!Number.isFinite(hours)) return '—';
+  const wrapped = ((hours % 24) + 24) % 24;
+  const hh = Math.floor(wrapped);
+  const mm = Math.floor((wrapped - hh) * 60);
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+function canEnterPhotoMode() {
+  return loadingCleared
+    && !document.body.classList.contains('hero-active')
+    && !arrival && !fleet.isOpen && !starMap?.isOpen
+    && !pendingRoute && !riftRoute && !pulseBurst
+    && !departure && !contextLost && Boolean(universe?.system)
+    && ['space', 'walk', 'landed', 'shipwalk', 'skydive'].includes(state);
+}
+
+const photoMode = new PhotoMode({
+  host: {
+    context: () => {
+      const body = photoEntry?.body || nearest || null;
+      let timeLabel = '轨道';
+      if (body && !body.isGasGiant) {
+        const camWorld = _photoCamWorld.copy(nav.pos).add(camera.position);
+        const h = localSolarTimeAt(body, camWorld);
+        if (h != null) timeLabel = `当地 ${formatSolarClock(h)}`;
+      }
+      return {
+        system: universe.system?.name || '',
+        body: body?.name || '',
+        timeLabel,
+      };
+    },
+    timeAvailable: () => {
+      const body = photoEntry?.body;
+      return Boolean(body && !body.isGasGiant
+        && ['walk', 'skydive', 'landed', 'shipwalk'].includes(photoEntry?.state));
+    },
+    timeDisabledReason: () => '仅在行星表面可调',
+    setTimeFraction: (fraction) => {
+      const body = photoEntry?.body;
+      if (!body || body.isGasGiant || !photoEntry) return '轨道';
+      const period = Math.max(1, body.spec?.rotationPeriodHours || body.rotationPeriodHours || 24);
+      const h = photoEntry.hours + fraction * period;
+      waterInteraction.clear();
+      underwaterEffects.clearSpray();
+      celestialClock.set(h);
+      universe.update(nav.pos, false, h);
+      if (photoEntry.state === 'walk' && walkCtl.planet === body) {
+        walkCtl.planet.localPositionToWorld(walkCtl.posLocal, nav.pos);
+        nav.quat.copy(walkCtl.planet.frameOrientation).multiply(walkCtl.quat);
+      } else if (photoEntry.state === 'skydive' && skydiveCtl.planet === body) {
+        skydiveCtl.planet.localPositionToWorld(skydiveCtl.posLocal, nav.pos);
+        nav.quat.copy(skydiveCtl.planet.frameOrientation).multiply(skydiveCtl.quat);
+      } else if ((photoEntry.state === 'landed' || photoEntry.state === 'shipwalk')
+        && ship.parkedPlanet === body && ship.parkedLocal) {
+        ship.parkedPlanet.localPositionToWorld(ship.parkedLocal, ship.parkedPosUniv);
+        ship.parkedQuat.copy(ship.parkedPlanet.frameOrientation).multiply(ship.parkedLocalQuat);
+        shipView.tick(0, {
+          nav,
+          boardedViaRamp: false,
+          landed: !ship.orbitalStandby && !!ship.parkedPosUniv && ship.parkAmt > 0.98,
+          seatedOnPad: photoEntry.state === 'landed',
+          planet: ship.parkedPlanet,
+        });
+      }
+      universe.updateRelative(nav.pos);
+      body.localPositionToWorld(photoMode.rig.position, _photoCamWorld);
+      const solar = localSolarTimeAt(body, _photoCamWorld);
+      return solar != null ? `当地 ${formatSolarClock(solar)}` : '轨道';
+    },
+    hasPlayer: () => ['walk', 'skydive', 'shipwalk', 'landed'].includes(photoEntry?.state || state),
+    hasShip: () => !ship.orbitalStandby,
+    onExit: () => exitPhotoMode(),
+  },
+});
+
+function enterPhotoMode() {
+  if (photoMode.active) return true;
+  if (!canEnterPhotoMode()) {
+    if (loadingCleared && !document.body.classList.contains('hero-active')
+      && !arrival && !fleet.isOpen && !starMap?.isOpen) {
+      ui.setHint('当前状态暂不可进入拍照模式', true);
+    }
+    return false;
+  }
+  if (paused) {
+    ui.showGraphicsSettings?.(false);
+    pauseOverlay.classList.add('hidden');
+    music.setPaused(false);
+  } else {
+    pauseGame({ overlay: false });
+  }
+  cancelTimeWarp();
+  clearFlightInput();
+
+  const body = photoAnchorBodyForState();
+  const camWorld = new THREE.Vector3().copy(nav.pos).add(camera.position);
+  const seaBody = body || (nearest && !nearest.isGasGiant ? nearest : null);
+  const underwater = Boolean(
+    envUnderwater
+    || (seaBody && hasDiveableOcean(seaBody) && camWorld.distanceTo(seaBody.posUniv) < seaBody.seaRadius),
+  );
+  photoEntry = {
+    hideHud: document.body.classList.contains('hide-hud'),
+    shipHidden: ship.debugHidden,
+    skydiveRigVisible: Boolean(skydiveCtl.rig?.root.visible),
+    fov: camera.fov,
+    hours: celestialClock.hours,
+    body,
+    seaBodyId: seaBody && hasDiveableOcean(seaBody) ? seaBody.bodyId : null,
+    underwater,
+    state,
+  };
+
+  const posAnchor = new THREE.Vector3();
+  const quatAnchor = new THREE.Quaternion();
+  const upAnchor = new THREE.Vector3();
+  const centerAnchor = new THREE.Vector3();
+  if (body) {
+    body.worldPositionToLocal(camWorld, posAnchor);
+    body.worldPositionToLocal(nav.pos, centerAnchor);
+    const invFrame = new THREE.Quaternion().copy(body.frameOrientation).invert();
+    quatAnchor.copy(invFrame).multiply(camera.quaternion).normalize();
+    upAnchor.copy(posAnchor).normalize();
+  } else {
+    posAnchor.copy(camWorld);
+    centerAnchor.copy(nav.pos);
+    quatAnchor.copy(camera.quaternion).normalize();
+    upAnchor.set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
+  }
+
+  const radius = PHOTO_RADIUS[state] ?? PHOTO_RADIUS.space;
+  const speed = PHOTO_SPEED[state] ?? PHOTO_SPEED.space;
+  const grade = gradePass_?.uniforms ? {
+    contrast: gradePass_.uniforms.uContrast?.value ?? 0,
+    vignette: gradePass_.uniforms.uVignette?.value ?? 0,
+    grain: gradePass_.uniforms.uGrain?.value ?? 0,
+    aberration: gradePass_.uniforms.uAberration?.value ?? 0,
+  } : {};
+
+  photoMode.open({
+    position: posAnchor,
+    quaternion: quatAnchor,
+    up: upAnchor,
+    center: centerAnchor,
+    radius,
+    fov: camera.fov,
+    speed,
+    grade,
+  });
+  document.body.classList.add('photo-mode', 'hide-hud');
+  if (skydiveCtl.rig) skydiveCtl.rig.root.userData.external = true;
+  nodePipeline.invalidateTemporalHistory('photo-mode-enter');
+  return true;
+}
+
+function exitPhotoMode() {
+  if (!photoMode.active) return false;
+  const entry = photoEntry;
+  photoMode.close();
+  photoMode.restoreGrade(gradePass_?.uniforms);
+  if (entry) {
+    ship.debugHidden = entry.shipHidden;
+    ship.group.visible = !ship.debugHidden && !ship.orbitalStandby;
+    if (skydiveCtl.rig) skydiveCtl.rig.root.visible = entry.skydiveRigVisible;
+    if (Math.abs(celestialClock.hours - entry.hours) > 1e-6) {
+      waterInteraction.clear();
+      underwaterEffects.clearSpray();
+      celestialClock.set(entry.hours);
+      universe.update(nav.pos, false, entry.hours);
+      universe.updateRelative(nav.pos);
+    }
+    camera.fov = entry.fov;
+    camera.updateProjectionMatrix();
+    document.body.classList.toggle('hide-hud', entry.hideHud);
+  }
+  document.body.classList.remove('photo-mode');
+  if (skydiveCtl.rig) skydiveCtl.rig.root.userData.external = !!explorerObserver;
+  photoEntry = null;
+  nodePipeline.invalidateTemporalHistory('photo-mode-exit');
+  clearFlightInput();
+  resumeGame().then((ok) => {
+    if (!ok && paused) {
+      pauseOverlay.classList.remove('hidden');
+      ui.pauseMenu?.reset({ focus: true });
+    }
+  });
+  return true;
+}
+
+function applyPhotoCamera(rawDt) {
+  const step = clamp(rawDt, 0, 0.1);
+  photoMode.update(step);
+  const entry = photoEntry;
+  const anchorBody = entry?.body && universe.planets().includes(entry.body) ? entry.body : null;
+
+  if (anchorBody) {
+    anchorBody.localPositionToWorld(photoMode.rig.position, _photoCamWorld);
+    _photoCamQuat.copy(anchorBody.frameOrientation).multiply(photoMode.rig.quaternion).normalize();
+  } else {
+    _photoCamWorld.copy(photoMode.rig.position);
+    _photoCamQuat.copy(photoMode.rig.quaternion);
+  }
+
+  const clampBody = anchorBody
+    || (nearest && !nearest.isGasGiant && typeof nearest.altitudeAt === 'function' ? nearest : null);
+  if (clampBody) {
+    _v2.copy(_photoCamWorld).sub(clampBody.posUniv);
+    let r = _v2.length();
+    if (r > 1) {
+      _v3.copy(_v2).multiplyScalar(1 / r);
+      const alt = clampBody.altitudeAt(_v2);
+      const surfaceR = r - alt;
+      let adjusted = false;
+      const hasOcean = hasDiveableOcean(clampBody)
+        && (!entry?.seaBodyId || entry.seaBodyId === clampBody.bodyId);
+      if (hasOcean && entry?.underwater) {
+        const minR = surfaceR + 0.35;
+        const maxR = Math.max(minR, clampBody.seaRadius - 0.25);
+        if (r < minR) { r = minR; adjusted = true; }
+        else if (r > maxR) { r = maxR; adjusted = true; }
+      } else {
+        const minR = hasOcean
+          ? Math.max(surfaceR + 0.35, clampBody.seaRadius + 0.25)
+          : surfaceR + 0.35;
+        if (r < minR) { r = minR; adjusted = true; }
+      }
+      if (adjusted) {
+        _photoCamWorld.copy(clampBody.posUniv).addScaledVector(_v3, r);
+        if (anchorBody) {
+          anchorBody.worldPositionToLocal(_photoCamWorld, _v);
+          photoMode.rig.constrain(_v);
+        } else {
+          photoMode.rig.constrain(_photoCamWorld);
+        }
+      }
+    }
+  }
+
+  camera.position.copy(_photoCamWorld).sub(nav.pos);
+  camera.quaternion.copy(_photoCamQuat);
+  camera.fov = photoMode.rig.fov;
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld(true);
+
+  if (!photoMode.settings.showPlayer) {
+    surfaceGameplay.fpBody.root.visible = false;
+    if (skydiveCtl.rig) skydiveCtl.rig.root.visible = false;
+  } else if (skydiveCtl.rig && entry) {
+    skydiveCtl.rig.root.visible = entry.skydiveRigVisible;
+  }
+  ship.debugHidden = Boolean(entry?.shipHidden) || !photoMode.settings.showShip;
+  ship.group.visible = !ship.debugHidden && !ship.orbitalStandby;
+  if (ship.group.visible) shipView.syncCanopyCoat();
+}
+
+function pauseGame({ overlay = true } = {}) {
   if (paused) return;
   // The start page owns the screen; opening the pause surface while it is
   // fading out (or still up) creates the two overlays stacked on top of each
@@ -2878,14 +3159,20 @@ function pauseGame() {
   presentedFrames.setPaused(true,performance.now());
   spaceCtl.enabled = false;
   shipView.clearFreeLook();
-  pauseOverlay.classList.remove('hidden');
-  hoverButton.disabled = !canStartJumpHover();
-  hoverButton.classList.toggle('hidden', hoverButton.disabled);
-  ui.pauseMenu?.reset({ focus: true });
-  pausePanel.classList.remove('is-acquiring');
-  pauseStatus.textContent = '指针已释放 · 点击继续以重新接管视角';
+  if (overlay) {
+    pauseOverlay.classList.remove('hidden');
+    hoverButton.disabled = !canStartJumpHover();
+    hoverButton.classList.toggle('hidden', hoverButton.disabled);
+    if (photoButton) {
+      photoButton.disabled = !canEnterPhotoMode();
+      photoButton.classList.toggle('hidden', photoButton.disabled);
+    }
+    ui.pauseMenu?.reset({ focus: true });
+    pausePanel.classList.remove('is-acquiring');
+    pauseStatus.textContent = '指针已释放 · 点击继续以重新接管视角';
+    music.setPaused(true);
+  }
   audio.setPaused(true);
-  music.setPaused(true);
   if (document.pointerLockElement) document.exitPointerLock();
 }
 
@@ -6373,6 +6660,9 @@ function ambience(dt = 1 / 60) {
       directScale: 1, environmentIntensity: 0,
     }, environmentState, nearest ? _v.copy(nav.pos).sub(nearest.posUniv).normalize() : null);
   }
+  if (photoMode.active) {
+    renderer.toneMappingExposure *= photoMode.exposureScale();
+  }
   // DEV optical A/B owns only the output exposure while held. The normal
   // radiance controller continues updating above and resumes on release.
   if (DEV_SERVER && devWaterWakeFixture?.held
@@ -6668,17 +6958,20 @@ function renderWorldFrame() {
       nodePipeline.primeCloudPrograms?.({ origin: nav.pos });
       return;
     }
+    const photoActive = typeof photoMode !== 'undefined' && photoMode.active;
     bloomPass.enabled = usePost && QUALITY_PROFILE.bloom;
     if (gradePass_) {
-      gradePass_.enabled = usePost && !QUALITY_LOW;
+      gradePass_.enabled = (usePost && !QUALITY_LOW) || photoActive;
       gradePass_.uniforms.uTime.value = DEV_SERVER && devWaterWakeFixture?.held
         ? devWaterWakeFixture.heldGradeTime : FREEZE ? 0 : clock.elapsedTime;
+      if (photoActive) photoMode.applyGrade(gradePass_.uniforms);
     }
     warpConduit.renderLowFog(renderer, camera);
     rigidWorldObjects.set(ship.group, ship.foregroundOnly ? foregroundPass : nodePipeline.renderPass);
     rendered = draw({ origin: nav.pos, context: universe.system, timeEpoch: celestialClock.epoch,
       cameraMode: state + '/' + shipView.viewMode, rigidObjects: rigidWorldObjects, underwater: envUnderwater,
       parkedShip: state === 'walk' && !envUnderwater ? ship : null });
+    if (rendered && photoActive) photoMode.afterDraw(renderer.domElement);
   });
   return rendered;
 }
@@ -6736,7 +7029,7 @@ function updateFrame(rafTs) {
   // is updated before controls so a walker remains attached to the moving body.
   const preview = arrival && (arrival.shot === 'orbit' || arrival.shot === 'gate');
   if (arrival && !document.hidden) arrival.tick(dt);
-  celestialClock.update(rawDt, !photoMode && !preview);
+  celestialClock.update(rawDt, !photoMode.active && !preview);
   updateTimeWarp();
   const followFrame = !arrival && state === 'space' && referenceBody
     && nav.pos.distanceTo(referenceBodyPos) < Math.max(referenceBody.R * 10, referenceBody.atmoHeight * 5);
@@ -7252,7 +7545,7 @@ function updateFrame(rafTs) {
     // While the loading screen covers the canvas, settle finished LOD morphs
     // without waiting 0.7 s per level of invisible geomorph animation.
     const lodDt = !loadingCleared ? 2.0 : dt;
-    p.update(_v, lodDt, p === nearest, FREEZE || photoMode ? 0 : dt,sceneBuildBudget);
+    p.update(_v, lodDt, p === nearest, FREEZE || photoMode.active ? 0 : dt,sceneBuildBudget);
     // The destination ocean's first WebGPU production draw can synchronously
     // specialize the full physical water pipeline for nearly a second. During
     // stellar warp the planet is still covered by starflow and atmospheric
@@ -7783,7 +8076,7 @@ function updateFrame(rafTs) {
   // ship-local seated/shipwalk poses match the final hull transform & layer.
   surfaceGameplay.updateFirstPersonBody(dt, {
     departure,
-    external: !!explorerObserver,
+    external: !!explorerObserver || photoMode.active,
     radiance: sceneRadiance,
     skydiveCtl,
     state,
@@ -7811,6 +8104,7 @@ function updateFrame(rafTs) {
       .013 * weight * Math.sin(2 * phase));
     camera.rotateZ(.003 * weight * Math.sin(phase));
   }
+  if (photoMode.active) applyPhotoCamera(realDt);
   // contextual F/E prompt inside the hull, in the pilot's seat, skydiving, or at the exterior ramp
   updateDispatchMarker();
   updateBerthMarker(retiringPort);
@@ -8181,11 +8475,11 @@ function updateFrame(rafTs) {
     const foregroundLayers = needsForegroundInterior
       ? [SHIP_FOREGROUND_LAYER, SHIP_INTERIOR_LAYER]
       : [SHIP_FOREGROUND_LAYER];
-    if (!explorerObserver && surfaceWeapons.rig.visible) foregroundLayers.push(WEAPON_FOREGROUND_LAYER);
+    if (!explorerObserver && !photoMode.active && surfaceWeapons.rig.visible) foregroundLayers.push(WEAPON_FOREGROUND_LAYER);
     if (skydiveCtl.rig?.root.visible) foregroundLayers.push(SKYDIVE_RIG_LAYER);
     foregroundPass.setLayers(foregroundLayers);
   } else {
-    const legacyLayers = !explorerObserver && surfaceWeapons.rig.visible
+    const legacyLayers = !explorerObserver && !photoMode.active && surfaceWeapons.rig.visible
       ? [SHIP_FOREGROUND_LAYER, WEAPON_FOREGROUND_LAYER] : [SHIP_FOREGROUND_LAYER];
     if (skydiveCtl.rig?.root.visible) legacyLayers.push(SKYDIVE_RIG_LAYER);
     foregroundPass.setLayers(legacyLayers);
@@ -8227,7 +8521,7 @@ function updateFrame(rafTs) {
     adaptiveGovernor.markNotReady(adaptiveStableSince);
   }
 
-  if (!FREEZE && !photoMode && !(DEV_SERVER && devWaterWakeFixture?.held)) tickShaders(dt);
+  if (!FREEZE && !photoMode.active && !(DEV_SERVER && devWaterWakeFixture?.held)) tickShaders(dt);
   if (QUALITY_LOW && !surfacePipelinesReady
     && performance.now() - startupWarmStartedAt >= STARTUP_SHADER_BUDGET_MS) {
     releaseStartupPrewarm('low-tier startup deadline exceeded');
@@ -10426,6 +10720,40 @@ window.NMS = {
   lod: () => ({ ...lodStats }),
   lodReset: () => { lodStatsReset(); return true; },
   shipVisible(v) { ship.debugHidden = !v; ship.group.visible = v; return true; },
+  photo: {
+    open: () => enterPhotoMode(),
+    close: () => exitPhotoMode(),
+    state: () => photoMode.debugState(),
+    set: (patch) => { photoMode.setSettings(patch); return photoMode.debugState(); },
+    input: (patch) => { photoMode.debugInput(patch); return photoMode.debugState(); },
+    look: (dx, dy) => { photoMode.rig.look(dx, dy, window.innerHeight); return photoMode.debugState(); },
+    toggleUi: (force = null) => { photoMode.toggleUiHidden(force); return photoMode.debugState(); },
+    async capture(opts = {}) {
+      const res = await photoMode.requestCapture({ download: false, ...opts });
+      const bmp = await createImageBitmap(res.blob);
+      const c = document.createElement('canvas');
+      c.width = bmp.width;
+      c.height = bmp.height;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(bmp, 0, 0);
+      bmp.close?.();
+      const data = ctx.getImageData(0, 0, c.width, c.height).data;
+      let sum = 0;
+      let count = 0;
+      const step = Math.max(1, Math.floor((c.width * c.height) / 4096));
+      for (let i = 0; i < data.length; i += 4 * step) {
+        sum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+        count++;
+      }
+      return {
+        width: res.width,
+        height: res.height,
+        fileName: res.fileName,
+        size: res.blob.size,
+        meanLuma: count > 0 ? sum / count : 0,
+      };
+    },
+  },
   // internals, for the headless diagnosis harness
   // Every call main.js made on a not-yet-migrated WebGPU pass stand-in.
   // Which loading-mask gate is still closed (boot diagnosis on new backends).

@@ -17,6 +17,11 @@ export const gradeUniformLayout = [
   ['uContrast', 'f32'],
   ['uVibrance', 'f32'],
   ['uDaylight', 'f32'],
+  ['uPhotoTemperature', 'f32'],
+  ['uPhotoTint', 'f32'],
+  ['uPhotoSaturation', 'f32'],
+  ['uPhotoMono', 'f32'],
+  ['uPhotoFade', 'f32'],
 ];
 
 export const gradeTextures = {
@@ -32,6 +37,11 @@ struct GradeUniforms {
   uContrast: f32,
   uVibrance: f32,
   uDaylight: f32,
+  uPhotoTemperature: f32,
+  uPhotoTint: f32,
+  uPhotoSaturation: f32,
+  uPhotoMono: f32,
+  uPhotoFade: f32,
 }
 
 @group(0) @binding(0) var<uniform> U: GradeUniforms;
@@ -113,6 +123,20 @@ fn hash(p: vec2f) -> f32 {
     let green = smoothstep(0.01, 0.22, col.g - max(col.r, col.b));
     let print = vec3f(y) + balance * mid + chroma * (0.99 - 0.21 * green);
     col = mix(col, print, U.uDaylight);
+  }
+
+  if (abs(U.uPhotoTemperature) + abs(U.uPhotoTint) + abs(U.uPhotoSaturation) + U.uPhotoMono + U.uPhotoFade > 0.0001) {
+    let wb = vec3f(
+      1.0 + 0.14 * U.uPhotoTemperature + 0.05 * U.uPhotoTint,
+      1.0 + 0.02 * U.uPhotoTemperature - 0.10 * U.uPhotoTint,
+      1.0 - 0.16 * U.uPhotoTemperature + 0.05 * U.uPhotoTint,
+    );
+    col *= wb / dot(wb, vec3f(0.2126, 0.7152, 0.0722));
+    let pl = dot(col, vec3f(0.2126, 0.7152, 0.0722));
+    col = max(mix(vec3f(pl), col, 1.0 + U.uPhotoSaturation), vec3f(0.0));
+    col = mix(col, vec3f(pl), clamp(U.uPhotoMono, 0.0, 1.0));
+    col = mix(col, col * 0.84 + vec3f(0.07), clamp(U.uPhotoFade, 0.0, 1.0));
+    luma = dot(col, vec3f(0.2126, 0.7152, 0.0722));
   }
 
   let vig = glslSmoothstep(1.12, 0.26, r2 * 2.15);

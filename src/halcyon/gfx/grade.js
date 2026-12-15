@@ -38,6 +38,11 @@ export function gradePass({ realistic = false } = {}) {
       uGrain: { value: realistic ? 0.008 : 0.025 },
       uContrast: { value: realistic ? 0.075 : 0.0 },
       uVibrance: { value: realistic ? 0.10 : 0.0 },
+      uPhotoTemperature: { value: 0.0 },
+      uPhotoTint: { value: 0.0 },
+      uPhotoSaturation: { value: 0.0 },
+      uPhotoMono: { value: 0.0 },
+      uPhotoFade: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -50,6 +55,11 @@ export function gradePass({ realistic = false } = {}) {
       uniform float uGrain;
       uniform float uContrast;
       uniform float uVibrance;
+      uniform float uPhotoTemperature;
+      uniform float uPhotoTint;
+      uniform float uPhotoSaturation;
+      uniform float uPhotoMono;
+      uniform float uPhotoFade;
       varying vec2 vUv;
 
       float hash(vec2 p){
@@ -93,6 +103,20 @@ export function gradePass({ realistic = false } = {}) {
           float sat = maxC > 1e-4 ? (maxC - minC) / maxC : 0.0;
           float vibWeight = (1.0 - sat) * smoothstep(0.015, 0.14, luma) * (1.0 - smoothstep(0.75, 0.98, luma));
           col = mix(vec3(luma), col, 1.0 + uVibrance * vibWeight);
+        }
+
+        if (abs(uPhotoTemperature) + abs(uPhotoTint) + abs(uPhotoSaturation) + uPhotoMono + uPhotoFade > 0.0001) {
+          vec3 wb = vec3(
+            1.0 + 0.14 * uPhotoTemperature + 0.05 * uPhotoTint,
+            1.0 + 0.02 * uPhotoTemperature - 0.10 * uPhotoTint,
+            1.0 - 0.16 * uPhotoTemperature + 0.05 * uPhotoTint
+          );
+          col *= wb / dot(wb, vec3(0.2126, 0.7152, 0.0722));
+          float pl = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          col = max(mix(vec3(pl), col, 1.0 + uPhotoSaturation), 0.0);
+          col = mix(col, vec3(pl), clamp(uPhotoMono, 0.0, 1.0));
+          col = mix(col, col * 0.84 + 0.07, clamp(uPhotoFade, 0.0, 1.0));
+          luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
         }
 
         float vig = smoothstep(1.12, 0.26, r2 * 2.15);
