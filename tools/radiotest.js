@@ -12,7 +12,7 @@ const RADIO_DIR = join(AUDIO_DIR, 'radio');
 // 1. Asset contract: 1-to-1 bijection between RADIO_TRACKS and assets/audio/radio/*.mp3
 const diskFiles = (await readdir(RADIO_DIR)).filter((f) => f.endsWith('.mp3')).sort();
 const defFiles = RADIO_TRACKS.map((t) => t.file).sort();
-assert.equal(RADIO_TRACKS.length, 8, 'Expected 8 vocal radio tracks');
+assert.equal(RADIO_TRACKS.length, 18, 'Expected 18 vocal radio tracks');
 assert.deepEqual(defFiles, diskFiles, 'RADIO_TRACKS must match assets/audio/radio/*.mp3 1-to-1');
 
 // 2. Verify every radio MP3 + Cosmic Horizon BGM has valid embedded JPEG cover art
@@ -166,13 +166,13 @@ try {
   // Shuffle mode covers all tracks without immediate repeats
   radio.setMode('shuffle');
   const seenShuffle = new Set([radio.currentId]);
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < RADIO_TRACKS.length - 1; i++) {
     const prev = radio.currentId;
     radio.getCurrentDeck().el.emit('ended');
     assert.notEqual(radio.currentId, prev, 'Shuffle mode must not repeat back-to-back');
     seenShuffle.add(radio.currentId);
   }
-  assert.equal(seenShuffle.size, 8, 'Shuffle bag should visit all 8 tracks before cycling');
+  assert.equal(seenShuffle.size, RADIO_TRACKS.length, `Shuffle bag should visit all ${RADIO_TRACKS.length} tracks before cycling`);
 
   // Prev restarts current song when > 3.5s elapsed, and goes back in history when <= 3.5s
   const curBeforePrev = radio.currentId;
@@ -186,9 +186,9 @@ try {
 
   // Sequential mode advances in deterministic order and wraps around
   radio.setMode('sequential');
-  radio.playTrack(RADIO_TRACKS[6].id);
+  radio.playTrack(RADIO_TRACKS[RADIO_TRACKS.length - 2].id);
   radio.next();
-  assert.equal(radio.currentId, RADIO_TRACKS[7].id);
+  assert.equal(radio.currentId, RADIO_TRACKS[RADIO_TRACKS.length - 1].id);
   radio.next();
   assert.equal(radio.currentId, RADIO_TRACKS[0].id);
 
