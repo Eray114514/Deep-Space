@@ -475,7 +475,13 @@ export function thermalMarchWGSL(deferred) {
         let zScale = thickness * (U.uShellDepth / 11000.0);
         let vertical = abs(dot(rd, p)) / r;
         let rate = zScale / max(zScale, vertical + 0.15);
-        let metric = max(gap * 0.70, (clearance - 62.0) * 0.685) * rate;
+        // The field is displaced noise, not a distance transform. Across
+        // a cleft it rises two to three metres per metre travelled, and
+        // the folds condense some way outside its zero level. Leap only
+        // the clearance that slope guarantees. A longer stride clears a
+        // narrow tower from one camera position and not from the next,
+        // so the far crests boil as the viewer flies towards them.
+        let metric = max(gap * 0.245, (clearance - 62.0) * 0.24) * rate;
         let reach = min(max(metric, gapColumn * 0.525), 3560.0 * compact);
         let limit = select(reach, max(gap * 0.15 * rate, gapColumn * 0.18), fine);
         let empty = select(limit, 0.41 * gapColumn, belowBase);
