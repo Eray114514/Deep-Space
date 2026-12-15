@@ -150,8 +150,8 @@ fn cloudBeam(mu: f32) -> f32 {
     + 0.10 * hgPhase(mu, -0.26) * (4.0 * PI);
 }
 
-fn daylightOrders(tau: f32, mu: f32, beam: f32, aperture: f32) -> vec2f {
-  let through = exp(-tau * vec4f(1.0, 0.33, 0.095, 0.032));
+fn daylightOrders(tau: f32, mu: f32, beam: f32, aperture: f32, deep: f32) -> vec2f {
+  let through = exp(-tau * vec4f(1.0, 0.33 * deep, 0.095 * deep, 0.032 * deep));
   let direct = through.x * beam;
   let scattered = dot(through.yzw, vec3f(0.27 + 0.043 * mu, 0.155, 0.07));
   let relief = mix(1.0, 0.36 + 0.46 * aperture, smoothstep(0.08, 0.85, -mu));
@@ -285,7 +285,14 @@ fn scatterAt(rd: vec3f, ts: f32, t0: f32, dt: f32, filtered: f32, d: f32, base: 
     sky = mix(sky, 0.63 * sky + diffuseSky, influence);
   }
   let night = 1.0 - smoothstep(-0.14, 0.06, max(sunMu, select(-1.0, dot(up, sunDirection1), binary)));
-  let primary = daylightOrders(tau, mu, beam, sky);
+  // From orbit one pixel spans a whole cumulus and its shaded flank.
+  // Light diffusing through the droplets cannot cross that distance,
+  // so the side away from the star keeps far less of it than a fold
+  // seen from inside the deck. Near the terminator every column is
+  // long. Leave the diffuse orders there to carry the low red light.
+  let orbital = smoothstep(40000.0, 200000.0, length(U.uCameraLocal) - U.uGroundR);
+  let deep = 1.0 + 2.0 * orbital * smoothstep(0.05, 0.30, sunMu);
+  let primary = daylightOrders(tau, mu, beam, sky, deep);
   let solar = irradiance * sunAt(p, sunDirection) * ecl;
   var direct = solar * primary.x;
   var indirect = solar * primary.y;
@@ -295,7 +302,7 @@ fn scatterAt(rd: vec3f, ts: f32, t0: f32, dt: f32, filtered: f32, d: f32, base: 
     * (1.0 - night) * (0.31 + 0.73 * sky);
   indirect += irradiance * ambient * mix(0.18, 1.0, ecl);
   if (binary) {
-    let orders = daylightOrders(tau2, mu1, beam2, sky);
+    let orders = daylightOrders(tau2, mu1, beam2, sky, deep);
     let visible = select(1.0, eclipseVisibility(p, sunDirection1), eclipsing);
     let extra = irradiance1 * sunAt(p, sunDirection1) * visible;
     direct += extra * orders.x;
@@ -319,8 +326,12 @@ fn scatterAt(rd: vec3f, ts: f32, t0: f32, dt: f32, filtered: f32, d: f32, base: 
   let powder = (1.0 - exp(-4.3 * d)) * (1.0 - smoothstep(36.0, 172.0, filtered));
   let exposed = mix(0.16, 1.0, sky);
   let split = mix(0.79 + 0.31 * powder, 1.0, smoothstep(42.0, 164.0, filtered));
-  let directed = 0.55 + 0.078 * smoothstep(0.30, 0.91, -mu);
-  var lit = direct * directed + indirect * (0.198 + 0.244 * exposed) * split;
+  // The sunlit faces carry the relief of a cloud field seen whole.
+  // Weight them over the even skylight, most of all where grazing
+  // light picks out the crests along the terminator.
+  let relief = orbital * (1.2 + 1.2 * (1.0 - smoothstep(0.0, 0.30, sunMu)));
+  let directed = (0.55 + 0.078 * smoothstep(0.30, 0.91, -mu)) * (1.0 + relief);
+  var lit = direct * directed + indirect * (0.198 + 0.244 * exposed) * split * (1.0 - 0.35 * orbital);
   if (U.uInspect == 7) { lit = vec3f(bounce); }
   if (U.uInspect == 2) { lit = direct; }
   if (U.uInspect == 3) { lit = indirect; }
@@ -328,7 +339,9 @@ fn scatterAt(rd: vec3f, ts: f32, t0: f32, dt: f32, filtered: f32, d: f32, base: 
     // A shallow humid layer lowers the contrast between distant
     // banks. Count only the part of the ray inside the troposphere.
     let throughAir = max(0.0, ts - t0);
-    let veil = (1.0 - exp(-0.000018 * throughAir)) * (1.0 - night);
+    // A camera above the atmosphere already looks through the whole
+    // column once. The slant path inside the shell is not more haze.
+    let veil = (1.0 - exp(-0.000018 * throughAir)) * (1.0 - night) * (1.0 - 0.9 * orbital);
     let air = irradiance * (0.72 * light + vec3f(0.054, 0.091, 0.142))
       + solar * (0.053 + 0.048 * min(2.0, beam));
     lit = mix(lit, air, veil * 0.74);
