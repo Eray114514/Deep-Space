@@ -368,12 +368,20 @@ fn windSurface(point: vec3f, up: vec3f, footprint: f32) -> vec4f {
 
 // Several kilometres of wind shadow and sediment circulation. Coordinates
 // are planet fixed, including when a near-mesh job is published mid-flight.
+// Suppress projections seen edge-on so pigment in the gaps between
+// cloud shadows never stretches into spokes. Normalize the weights by
+// length to keep the variance of independent currents across seams.
+fn currentLayer(p: vec3f, w: vec3f, shift: vec2f) -> vec2f {
+  let x = textureSample(uDetailTex, uDetailTexSampler, p.yz + vec2f(0.23, -0.16) * p.x + shift).rg - 0.5;
+  let y = textureSample(uDetailTex, uDetailTexSampler, p.zx + vec2f(-0.15, 0.21) * p.y + shift).rg - 0.5;
+  let z = textureSample(uDetailTex, uDetailTexSampler, p.xy + vec2f(0.19, 0.24) * p.z + shift).rg - 0.5;
+  return x * w.x + y * w.y + z * w.z;
+}
 fn waterMass(p: vec3f) -> vec2f {
-  let uv = vec2f(p.x + p.z * 0.62, p.y - p.z * 0.47);
-  let eddy = textureSample(uDetailTex, uDetailTexSampler, uv * 0.000018).rg - 0.5;
-  let drift = textureSample(uDetailTex, uDetailTexSampler, vec2f(p.z - p.y * 0.61, p.x + p.y * 0.46)
-    * 0.000129 + eddy * 0.53).gr - 0.5;
-  return clamp(eddy * 2.2 + drift * 1.65, vec2f(-1.0), vec2f(1.0));
+  let w = normalize(p * p);
+  let eddy = currentLayer(p * 0.0000064, w, vec2f(0.0));
+  let drift = currentLayer(p * 0.000058, w, eddy * 1.65).gr;
+  return clamp(eddy * 1.88 + drift * 1.36, vec2f(-1.0), vec2f(1.0));
 }
 // Trace low-elevation reflections against the actual signed water survey.
 // Fade individual hits at the map edge so a recenter never paints a box.
