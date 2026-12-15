@@ -6,6 +6,7 @@ import { HALCYON, CHASE_MOUNT_Y, CHASE_MOUNT_Z } from '../src/halcyon/ship/ships
 import { A01, B01 } from '../src/station/port.js';
 import { portPulseRange } from '../src/station/contact.js';
 import { Departure, dockGuidance } from '../src/station/departure.js';
+import { DRIVE, stoppingDistance } from '../src/flight-drive.js';
 import { HomePort, TIANQUE, decodeStation, stationShell, stationTrim } from '../src/station/tianque.js';
 import { readFile } from 'node:fs/promises';
 import { TIME_SCALE } from '../src/astronomy.js';
@@ -27,14 +28,14 @@ for (const hz of [30,60,120]) {
       nav:{pos:v(), vel:v()}, moveHull(){},
     });
     const distance = Math.max(58,33+CHASE_MOUNT_Z*zoom)+94;
-    const time = Math.sqrt(2*distance/(45*power));
+    const time = Math.sqrt(2*distance/(DRIVE.boost*power));
     const input = {KeyW:true,[key]:true};
     let frames = 1;
     while (!d.advance(1/hz,input,power)) {
       assert.ok(++frames <= Math.ceil(time*hz)+1, 'no scripted speed plateau');
     }
     assert.ok(Math.abs(frames/hz-time)<1/hz+.0001);
-    assert.ok(Math.abs(d.nav.vel.length()-frames/hz*45*power)<.001);
+    assert.ok(Math.abs(d.nav.vel.length()-frames/hz*DRIVE.boost*power)<.001);
     assert.equal(d.boost,1);
     assert.ok(d.port.departed);
   }
@@ -497,7 +498,7 @@ for (const cockpit of [true,false]) {
     const toDoor=z=>reach(0,A01.y,A01.z+z,0,-1,210000,cockpit);
     const stop=toDoor(45000);
     const fast = reach(0,A01.y,A01.z+45000,0,-1,210000,cockpit,360);
-    assert.ok(Math.abs(stop-fast-3060)<1, 'forward fold reserves reaction and braking distance');
+    assert.ok(Math.abs(stop-fast-360-stoppingDistance(360))<1, 'forward fold reserves reaction and braking distance');
     assert.equal(reach(0,A01.y,44100,0,1,16000,cockpit,360),16000);
     assert.ok(stop>44700 && stop<44930,'full port crossing stopped at '+stop);
     const close=toDoor(600);
