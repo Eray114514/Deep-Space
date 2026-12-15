@@ -1,0 +1,49 @@
+// Optional, additive index data. A stale page must never address a new GLB.
+export const clusterMagic = 0x56470001;
+export const clusterWords = 8;
+export const clusterMode = new URLSearchParams(globalThis.location?.search).get('vg') === '1';
+export const clusterSources = new WeakSet();
+
+export function registerRigidMesh(mesh) {
+  if (clusterMode && clusterCandidate(mesh)) clusterSources.add(mesh.geometry);
+}
+
+export async function clusterKey(geometry) {
+  const hash = async array => {
+    const bytes = await crypto.subtle.digest('SHA-256', array);
+    return Array.from(new Uint8Array(bytes, 0, 12), n => n.toString(16).padStart(2, '0')).join('');
+  };
+  const [positions, indices] = await Promise.all([hash(geometry.attributes.position.array), hash(geometry.index.array)]);
+  return positions + indices;
+}
+
+export function clusterCandidate(mesh) {
+  const g = mesh.geometry;
+  return mesh.isMesh && !mesh.isSkinnedMesh && !mesh.isInstancedMesh && !mesh.morphTargetInfluences
+    && !g.groups.length && g.index?.count >= 3 * 45000 && g.index.count <= 3 * 1000000
+    && g.attributes.position.isBufferAttribute && g.attributes.position.array instanceof Float32Array
+    && g.attributes.position.itemSize === 3 && !g.attributes.position.normalized;
+}
+
+export function unpackClusters(buffer, geometry, decoder) {
+  const [magic, full, count, length] = new Uint32Array(buffer, 0, 4);
+  if (magic !== clusterMagic || full !== geometry.index.count || !count || count > 65535
+      || length < full || length > full * 2) throw new Error('Invalid geometry header');
+  const records = new Uint32Array(buffer, 16, count * clusterWords);
+  const values = new Float32Array(buffer, 16, records.length);
+  const indices = new Uint32Array(length);
+  decoder.decodeIndexSequence(new Uint8Array(indices.buffer), length, 4, new Uint8Array(buffer, 16 + records.byteLength));
+  let total = 0, cursor = 0;
+  for (let k = 0; k < records.length; k += clusterWords) {
+    const n = records[k + 5], coarse = records[k + 6];
+    if (records[k + 4] !== cursor || !n || n > 384 || n % 3 || coarse > n || coarse % 3
+        || !Number.isFinite(values[k] + values[k+1] + values[k+2] + values[k+3] + values[k+7])
+        || values[k+3] < 0 || values[k+7] < 0) throw new Error('Invalid cluster bounds or range');
+    total += n;
+    cursor += n + coarse;
+  }
+  if (total !== full || cursor !== length || indices.some(i => i >= geometry.attributes.position.count)) {
+    throw new Error('Invalid geometry indices');
+  }
+  return { records, indices, count, full };
+}

@@ -136,6 +136,8 @@ import { TexelData } from './texel-data.js';
 import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
 import { WorldShadow, SHADOW_FORMAT, shadowCullMode } from './world-shadow.js';
 import { VegetationDraws } from './vegetation-draws.js';
+import { clusterMode } from '../../geometry-clusters.js';
+import { RigidClusters } from './rigid-clusters.js';
 import { HalfResTransparent } from './half-res-transparent.js';
 import { DFG_LUT_DATA, DFG_LUT_SIZE } from './dfg-lut.js';
 
@@ -228,6 +230,7 @@ export class WgslWorldRenderer {
   constructor(renderer, { deferPipelines = false } = {}) {
     this.renderer = renderer;
     const device = this.device = renderer.backend.device;
+    this.rigid = clusterMode ? new RigidClusters(device) : null;
     this.vegetation = new URLSearchParams(globalThis.location?.search).get('gpuveg') === '0' ? null : new VegetationDraws(device);
     this.texelData = new TexelData(device);
     this.deferPipelines = deferPipelines;
@@ -332,6 +335,7 @@ export class WgslWorldRenderer {
     if (this.disposed) return;
     this.disposed = true;
     this.vegetation?.dispose();
+    this.rigid?.dispose();
     this.texelData.owners.dispose();
     this.deformation.owners.dispose();
     this.halfRes?.dispose();
@@ -1075,7 +1079,7 @@ export class WgslWorldRenderer {
     uploaded.set(words);
   }
 
-  #bindGeometry(pass, layout, mesh, instanced, group, entry) {
+  #bindGeometry(pass, layout, mesh, instanced, group, entry, rigid) {
     const geometry = mesh.geometry;
     const plants = mesh.userData.vegetationKind && this.vegetation?.meshes.get(mesh);
     for (const update of layout.updates) update();
@@ -1109,7 +1113,10 @@ export class WgslWorldRenderer {
       pass.draw(6, end - start, 0, start);
       return;
     }
-    if (geometry.index) {
+    if (rigid) {
+      pass.setIndexBuffer(rigid.output, 'uint32');
+      pass.drawIndexedIndirect(rigid.args, 0);
+    } else if (geometry.index) {
       let index = geometry.index;
       if (index.array instanceof Uint8Array) {
         let wide = this.byteIndices.get(index);
@@ -1485,6 +1492,8 @@ export class WgslWorldRenderer {
       Boolean(camera.isOrthographicCamera), camera.near, camera.far, temporal, camera);
 
     const encoder = this.device.createCommandEncoder({ label: `wgsl-world:${phase}` });
+    const rigid = !plants && phase === 'opaque'
+      ? this.rigid?.prepare(encoder, items, camera, target, this.renderer.domElement) : null;
     if (plants) this.vegetation.prepare(this,encoder,items,camera,camera.projectionMatrix,
       [target.width,target.height],depthTexture,temporal,false);
     const pass = encoder.beginRenderPass({
@@ -1557,12 +1566,12 @@ export class WgslWorldRenderer {
         if (coverage) crowns.push({ mesh, layout, entry, objectGroup, first: coverage.shade, slot: objects.count - 1 });
         const pipeline = coverage ? coverage.depth : first;
         if (pipeline !== activePipeline) pass.setPipeline(activePipeline = pipeline);
-        this.#bindGeometry(pass, layout, mesh, instanced, group, entry);
+        this.#bindGeometry(pass, layout, mesh, instanced, group, entry, rigid?.get(mesh));
         this.stats.drawn++;
       }
       if (second) {
         if (second !== activePipeline) pass.setPipeline(activePipeline = second);
-        this.#bindGeometry(pass, layout, mesh, instanced, group, entry);
+        this.#bindGeometry(pass, layout, mesh, instanced, group, entry, rigid?.get(mesh));
         this.stats.drawn++;
       }
       if (this.hooks) mesh.onAfterRender?.(this.renderer, scene, camera, geometry, material, group);

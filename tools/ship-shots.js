@@ -5,6 +5,7 @@
 //   node tools/ship-shots.js [view,view,...]
 //   node tools/ship-shots.js --isobath [--shape-review | --final-review] [--movie] [--out dir] [--only id,id] [--renderer webgpu|webgl] [--no-compare]
 import { mkdir } from 'node:fs/promises';
+import { sampleClusters } from './cluster-sample.js';
 import { startServer } from './server.js';
 import { launchBrowser, launchHardwareBrowser, resolveSystemChromePath } from './browser.js';
 import { launchTestBrowser, openTestGame, testRenderer } from './test-renderer.js';
@@ -23,6 +24,7 @@ if (isIsobathMode) {
 const OUT = process.env.SHOT_OUT || 'screenshots/ship';
 await mkdir(OUT, { recursive: true });
 const VIEWS = {
+  distant: [-90, 5, 0, 320, 0, 0],
   // name: [yaw°, pitch°, roll°, distance, right, up]   (ship pose relative to the camera)
   chase: [0, 14, 0, 42, 0, -3],
   rear34: [-34, 22, 0, 32, 0, -1],
@@ -53,7 +55,8 @@ const browser = testRenderer ? await launchTestBrowser()
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 page.on('pageerror', (e) => console.error('PAGEERROR:', String(e).split('\n')[0]));
 page.on('console', (m) => { if (m.type() === 'error') console.error('CONSOLE:', m.text().slice(0, 300)); });
-await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&farflora=0&buildms=25&time=0&freeze=1`);
+await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&farflora=0&buildms=25&time=0&freeze=1&vg=${process.env.VG || 0}`);
+if (process.env.VG) await page.evaluate(() => { NMS.setAdaptiveQualityLocked(true); NMS.resetAdaptiveQuality(); });
 await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
 await page.evaluate(() => {
   // Day-side grazing orbit puts the actual sun above the flight path and the limb below.
@@ -88,8 +91,33 @@ for (const name of wanted) {
   if (!view) { console.error('unknown view', name); continue; }
   await page.evaluate((pose) => { window.__shipPose = pose; }, view);
   await page.waitForTimeout(2600);
+  await sampleClusters(page, name);
   await page.screenshot({ path: `${OUT}/${name}.png` });
   console.log('✓', name);
+  if (name === 'distant' && process.env.VG_SWEEP === '1') {
+    // Sample the side-on hull at matched distances on approach and retreat.
+    // Diagnostic readbacks are deliberately outside the frame benchmark.
+    const samples = await page.evaluate(async () => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const samples = [];
+      for (let i = 0; i <= 240; i++) {
+        const metres = 320 * Math.pow(26/320, 1 - Math.abs(i/120 - 1));
+        window.__shipPose[3] = metres;
+        await frame();
+        if (i % 20) continue;
+        await frame();
+        await frame();
+        const { draws, errors } = await globalThis.__rigidClusterStats();
+        if (!draws.length || errors.length || draws.some(d => d.triangles > d.total)) throw new Error('Invalid cut');
+        samples.push({ metres: Math.round(metres), saved: draws.reduce((s,d) => s+d.savedByLod, 0) });
+      }
+      return samples;
+    });
+    console.log('SWEEP', JSON.stringify(samples));
+    if (samples[0].saved <= samples[6].saved || samples[12].saved <= samples[6].saved) {
+      throw new Error('Expected finer detail when approaching the hull');
+    }
+  }
 }
 await browser.close();
 server.close();

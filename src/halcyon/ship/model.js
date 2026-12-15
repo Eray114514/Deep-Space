@@ -14,6 +14,7 @@ import { webgpuPort } from '../../webgpu/registry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { registerRigidMesh } from '../../geometry-clusters.js';
 import { displayTexture } from './displays.js';
 import { binaryAsset } from '../../binary-asset.js';
 import { assetParts } from '../../asset-parts.js';
@@ -261,6 +262,7 @@ export function assembleShip(gltf, def, probes = null) {
   });
   root.traverse((object) => {
     if (!object.isMesh) return;
+    if (object.parent?.name === 'exterior') registerRigidMesh(object);
     const name = object.material?.name || '';
     if (name === 'glass') {
       object.material = glassMaterial;
