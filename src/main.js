@@ -3379,14 +3379,22 @@ async function beginTimeWarp(kind, body, findTarget) {
   const duration = clamp(delta * 0.4, 1.8, 7);
   const scale = Math.max(600, delta * 3600 / duration);
   celestialClock.scale = scale;
+  aimWeather(target);
   timeWarp = { kind, start, target, scale, label: TIME_WARP_LABELS[kind] };
   ui.setTimeWarp(true, { label: timeWarp.label, progress: 0, scale });
   ui.setHint(`星历快进 · ${timeWarp.label}`, true);
 }
 
+// The weather forecasts cannot be generated as fast as a skip crosses
+// them. Point each stream at the destination for the length of the skip.
+function aimWeather(hours) {
+  for (const planet of universe.system?.planets || []) planet.weatherStream?.aim(hours);
+}
+
 function cancelTimeWarp(message = '') {
   if (!timeWarp) return;
   timeWarp = null;
+  aimWeather(null);
   celestialClock.scale = TIME_SCALE;
   ui.setTimeWarp(false);
   if (message) ui.setHint(message, true);
@@ -3400,6 +3408,7 @@ function updateTimeWarp() {
     const completed = timeWarp;
     celestialClock.set(completed.target);
     timeWarp = null;
+    aimWeather(null);
     celestialClock.scale = TIME_SCALE;
     ui.setTimeWarp(false);
     ui.setHint(`已抵达${completed.label.replace('下一次', '')} · 星历倍率恢复`, true);
