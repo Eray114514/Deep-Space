@@ -16,11 +16,17 @@ const layout = [
   ['zone', 'f32'], ['boxCenter', 'vec3f'], ['boxMin', 'vec3f'], ['boxMax', 'vec3f'],
   ['uWorldToShip', 'mat4x4f'], ['uCabinIndirect', 'f32'], ['uShipCockpitWindow', 'f32'],
   ['normalScale', 'vec2f'], ['mapTransform', 'mat3x3f'], ['emissiveTransform', 'mat3x3f'], ['normalTransform', 'mat3x3f'],
-  ...Object.keys(shipAmbient).map((k) => [k, k === 'uShipPlanetCos' ? 'f32' : 'vec3f']),
+  ...Object.entries(shipAmbient).map(([k, u]) => [k, typeof u.value === 'number' ? 'f32' : 'vec3f']),
   ['uShipTime', 'f32'], ['uShipEnginePower', 'f32'], ['uGlassInterior', 'f32'], ['uGlassBack', 'f32'], ...ENVMAP_CUBE_UV_LAYOUT,
 ];
 
 const probe = /* wgsl */`
+// Match the exterior-only sky/planet overlap correction in surfaces.js.
+fn hullBounce(c: vec3f, gain: f32, tint: f32) -> vec3f {
+  let y = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+  let cool = smoothstep(0.0, 0.24 * y + 0.0001, max(c.b, c.g) - c.r);
+  return mix(c, mix(c, vec3f(y), tint * cool) * gain, U.uHullAir);
+}
 fn probeLocalDir(world: vec3f) -> vec3f {
   return normalize((U.uWorldToShip * vec4f(world, 0)).xyz);
 }
@@ -209,6 +215,10 @@ fn clearcoatDirect(light: IncidentLight, view: vec3f, n: vec3f, rough: f32) -> v
   reflectedLight.indirectDiffuse += material.diffuseContribution * i.baked * U.uCabinIndirect;
   var glassOut = vec4f(0);
   ${chunks.lights_fragment_end || (glass ? GLASS_COAT : '')}
+  ${spec && !spec.interior ? `
+  reflectedLight.indirectDiffuse = hullBounce(reflectedLight.indirectDiffuse, 0.78, 0.57);
+  reflectedLight.indirectSpecular = hullBounce(reflectedLight.indirectSpecular, 0.56, 0.62);
+  clearcoatSpecularIndirect = hullBounce(clearcoatSpecularIndirect, 0.72, 0.43);` : ''}
   var outgoing = (reflectedLight.directDiffuse+reflectedLight.indirectDiffuse)
     +(reflectedLight.directSpecular + reflectedLight.indirectSpecular) + totalEmissiveRadiance;
   if (U.clearcoat > 0) {

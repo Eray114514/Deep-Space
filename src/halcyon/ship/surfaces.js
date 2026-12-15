@@ -215,6 +215,7 @@ export const shipAmbient = {
   uShipPlanetFill: { value: new THREE.Color(0, 0, 0) },
   /* cosine of the nearest planet's angular radius seen from the ship (>1: none) */
   uShipPlanetCos: { value: 1.01 },
+  uHullAir: { value: 0 },
   uShipWinSky: { value: new THREE.Color(0.01, 0.015, 0.022) },
   uShipUpWorld: { value: new THREE.Vector3(0, 1, 0) },
   uShipFwdWorld: { value: new THREE.Vector3(0, 0, -1) },
@@ -362,6 +363,14 @@ uniform vec3 uShipPlanetDirWorld;
 uniform vec3 uShipPlanetColor;
 uniform vec3 uShipPlanetFill;
 uniform float uShipPlanetCos;
+uniform float uHullAir;
+// The dome, ground probe and planet disc overlap in air. Limit their
+// combined cool cast on opaque finishes, leaving warm radiance intact.
+vec3 hullBounce(vec3 c, float gain, float tint) {
+  float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float cool = smoothstep(0.0, 0.24 * y + 0.0001, max(c.b, c.g) - c.r);
+  return mix(c, mix(c, vec3(y), tint * cool) * gain, uHullAir);
+}
 uniform vec3 uShipWinSky;
 uniform vec3 uShipUpWorld;
 uniform vec3 uShipFwdWorld;
@@ -625,8 +634,17 @@ ${RELIEF_LIB}`)
       clearcoatSpecularIndirect += ccEnv * ccFresnel * (1.0 - material.clearcoatRoughness * 0.55) * 0.85 * occ;
     #endif
   }`);
+    if (!spec.interior) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <aomap_fragment>', `
+  reflectedLight.indirectDiffuse = hullBounce(reflectedLight.indirectDiffuse, 0.78, 0.57);
+  reflectedLight.indirectSpecular = hullBounce(reflectedLight.indirectSpecular, 0.56, 0.62);
+  #ifdef USE_CLEARCOAT
+    clearcoatSpecularIndirect = hullBounce(clearcoatSpecularIndirect, 0.72, 0.43);
+  #endif
+  #include <aomap_fragment>`);
+    }
   };
-  material.customProgramCacheKey = () => `halcyon-surface-17|${name}|${JSON.stringify(spec)}`;
+  material.customProgramCacheKey = () => `halcyon-surface-18|${name}|${JSON.stringify(spec)}`;
   /* three's Material.clone() does not carry onBeforeCompile, and the ship's
      radiance zones clone every interior material — keep the finish on the copy */
   const baseClone = Object.getPrototypeOf(material).clone;
