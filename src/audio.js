@@ -88,7 +88,7 @@ export class FlightAudio {
     // therefore the master gain) is paused.
     this.uiSfx = new ProceduralSfx();
     this.uiSfx.attach(ctx, this.compressor, 0.55);
-    this.uiSfx.prewarm(['ui_hover', 'ui_click']);
+    this.uiSfx.prewarm(['ui_hover', 'ui_click', 'shutter']);
 
     this.engineBus = ctx.createGain();
     this.engineBus.gain.value = 0;
