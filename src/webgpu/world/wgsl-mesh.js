@@ -136,7 +136,7 @@ import { TexelData } from './texel-data.js';
 import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
 import { WorldShadow, SHADOW_FORMAT, shadowCullMode } from './world-shadow.js';
 import { VegetationDraws } from './vegetation-draws.js';
-import { clusterMode } from '../../geometry-clusters.js';
+import { clusterInputs, clusterMode, clusterOcclusion, clusterSources, fixedSources } from '../../geometry-clusters.js';
 import { RigidClusters } from './rigid-clusters.js';
 import { HalfResTransparent } from './half-res-transparent.js';
 import { DFG_LUT_DATA, DFG_LUT_SIZE } from './dfg-lut.js';
@@ -376,7 +376,7 @@ export class WgslWorldRenderer {
         entry.buffer.destroy();
       }
       const size = Math.max(4, Math.ceil(array.byteLength / 4) * 4);
-      if (this.vegetation?.sources.has(attribute)) usage |= GPUBufferUsage.STORAGE;
+      if (this.vegetation?.sources.has(attribute) || clusterInputs.has(attribute)) usage |= GPUBufferUsage.STORAGE;
       usage |= GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
       entry = { buffer: this.streamBuffers.allocate(attribute, { size, usage }), usage, version: -1, byteLength: array.byteLength };
       this.buffers.set(attribute, entry);
@@ -1167,6 +1167,7 @@ export class WgslWorldRenderer {
       if (!object.layers.test(camera.layers)) return;
       if (object.isLight) lists.lights.push(object);
       if (!(object.isMesh || object.isPoints || object.isSprite)) return;
+      if (this.rigid && !lists.rigid && clusterSources.has(object.geometry)) lists.rigid = true;
       if (this.vegetation && object.userData.vegetationKind) {
         if (!object.count) return;
         this.vegetation.register(object);
@@ -1372,20 +1373,26 @@ export class WgslWorldRenderer {
     lists.next = phase === 'background' ? 'opaque' : 'transparent';
     if (phase === 'transparent') this.colorLists = null;
     if (!items.length) return 0;
-    if (this.vegetation && phase === 'opaque') {
+    if ((this.vegetation || lists.rigid) && phase === 'opaque') {
       // This phase owns its list. Compact it in place once, preserving
       // equal-priority order and the original draw count.
       const count = items.length, plants = [];
+      const deferred = lists.rigid && clusterOcclusion && camera.reversedDepth ? [] : null;
       let kept = 0;
       for (let i = 0; i < count; i++) {
         const item = items[i];
-        if ((item.mesh || item).userData.vegetationKind) plants.push(item);
+        const mesh = item.mesh || item;
+        if (this.vegetation && mesh.userData.vegetationKind) plants.push(item);
+        else if (deferred && fixedSources.has(mesh.geometry)) deferred.push(item);
         else items[kept++] = item;
       }
-      if (plants.length) {
+      if (plants.length || lists.rigid) {
         items.length = kept;
-        if (kept) this.#drawItems(items,scene,camera,target,phase,clipDepth,temporal,false);
-        this.#drawItems(plants,scene,camera,target,phase,clipDepth,temporal,true);
+        if (kept) this.#drawItems(items,scene,camera,target,phase,clipDepth,temporal,false,false,lists.rigid);
+        // Only use depth produced by this camera in this frame, before
+        // foliage/transparent passes. Hidden clusters reappear on the same frame.
+        if (deferred?.length) this.#drawItems(deferred,scene,camera,target,phase,clipDepth,temporal,false,false,true,kept > 0);
+        if (plants.length) this.#drawItems(plants,scene,camera,target,phase,clipDepth,temporal,true);
         return count;
       }
     }
@@ -1477,7 +1484,7 @@ export class WgslWorldRenderer {
     return items.length;
   }
 
-  #drawItems(items,scene,camera,target,phase,clipDepth,temporal,plants,presorted = false) {
+  #drawItems(items,scene,camera,target,phase,clipDepth,temporal,plants,presorted = false,clusters = false,occlusion = false) {
     if (phase === 'transparent') {
       if (!presorted) this.#sortTransparent(items, camera);
     } else if (plants) items.sort(plantOrder);
@@ -1492,8 +1499,7 @@ export class WgslWorldRenderer {
       Boolean(camera.isOrthographicCamera), camera.near, camera.far, temporal, camera);
 
     const encoder = this.device.createCommandEncoder({ label: `wgsl-world:${phase}` });
-    const rigid = !plants && phase === 'opaque'
-      ? this.rigid?.prepare(encoder, items, camera, target, this.renderer.domElement) : null;
+    const rigid = clusters ? this.rigid.prepare(this, encoder, items, camera, target, occlusion ? depthTexture : null) : null;
     if (plants) this.vegetation.prepare(this,encoder,items,camera,camera.projectionMatrix,
       [target.width,target.height],depthTexture,temporal,false);
     const pass = encoder.beginRenderPass({

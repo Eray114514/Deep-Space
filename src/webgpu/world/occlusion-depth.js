@@ -64,3 +64,23 @@ export class OcclusionDepth {
     this.texture = this.view = this.source = this.levels = null;
   }
 }
+
+// Both visibility passes use the current view's reversed-Z pyramid.
+export const behindDepthWGSL = /* wgsl */`
+fn behind(c: vec4f, e: vec4f) -> bool {
+  if (u.viewport.z == 0.0 || c.w <= e.w || c.z + e.z >= c.w - e.w) { return false; }
+  let a = (c.xy-e.xy)/(c.w-e.w); let b = (c.xy+e.xy)/(c.w-e.w);
+  let d = (c.xy-e.xy)/(c.w+e.w); let f = (c.xy+e.xy)/(c.w+e.w);
+  let lo = clamp(min(a,d)*0.5+0.5, vec2f(0), vec2f(1));
+  let hi = clamp(max(b,f)*0.5+0.5, vec2f(0), vec2f(1));
+  let p = vec2u(vec2f(lo.x, 1.0-hi.y)*u.viewport.xy)/8u;
+  let q = vec2u(vec2f(hi.x, 1.0-lo.y)*u.viewport.xy)/8u;
+  let level = min(u32(ceil(log2(f32(max(max(q.x-p.x,q.y-p.y),1u))))), textureNumLevels(pyramid)-1u);
+  let last = textureDimensions(pyramid,level)-1u;
+  let p0 = min(p >> vec2u(level),last); let p1 = min(q >> vec2u(level),last);
+  if (any(p1-p0 > vec2u(1))) { return false; }
+  let z = min(min(textureLoad(pyramid,p0,level).x,textureLoad(pyramid,p1,level).x),
+              min(textureLoad(pyramid,vec2u(p0.x,p1.y),level).x,textureLoad(pyramid,vec2u(p1.x,p0.y),level).x));
+  return (c.z+e.z)/(c.w-e.w) + 1e-6 < z;
+}
+`;

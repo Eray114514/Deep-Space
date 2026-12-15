@@ -1,7 +1,7 @@
 // Real campaign scene, hardware renderer and post. Poses are relative to the
 // moving port, in metres. Only HUD and (on survey views) the ship are hidden.
 import { mkdir } from 'node:fs/promises';
-import { sampleClusters } from './cluster-sample.js';
+import { clusterQuery, sampleClusters } from './cluster-sample.js';
 import { startServer } from './server.js';
 import { launchTestBrowser, openTestGame } from './test-renderer.js';
 
@@ -185,7 +185,7 @@ try {
   });
   const navViews=['bearingAft','bearingRear','finalApproach'];
   const selected = process.argv[2]?.split(',') || Object.keys(views).filter(id=>!navViews.includes(id));
-  await openTestGame(page,`http://127.0.0.1:${port}/?nolock=1&nohero=1&scene=station&time=0&freeze=1&quality=ultra&buildms=25&vg=${process.env.VG || 0}`);
+  await openTestGame(page,`http://127.0.0.1:${port}/?nolock=1&nohero=1&scene=station&time=0&freeze=1&quality=ultra&buildms=25${clusterQuery}`);
   if (frames) await page.evaluate(()=>{ NMS.setAdaptiveQualityLocked(true); NMS.resetAdaptiveQuality(); });
   const mask = await page.addStyleTag({content:'body > *:not(#app) { visibility: hidden !important; }'});
   const settle = async () => {
@@ -226,7 +226,7 @@ try {
       });
       console.log('BENCH',reference || 'current',id,JSON.stringify(stats));
       if (stats.adaptiveStage!==0) throw new Error('Adaptive quality changed');
-      continue;
+      if (!process.env.SHOT_OUT) continue;
     }
     await page.screenshot({path:`${out}/${id}.png`,timeout:20000});
     if (navigation) {

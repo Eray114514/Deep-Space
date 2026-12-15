@@ -1,29 +1,77 @@
 import { Matrix4 } from 'three';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { clusterKey, clusterSources, unpackClusters } from '../../geometry-clusters.js';
+import { clusterKey, clusterSources, clusterStats, clusterWords, fixedSources, unpackClusters } from '../../geometry-clusters.js';
+import { behindDepthWGSL, OcclusionDepth } from './occlusion-depth.js';
+
+const record = /* wgsl */`
+struct Cluster {
+  sphere: vec4f,
+  start: u32, full: u32, coarse: u32, error: f32,
+  extra: vec4u,
+}
+`;
+
+// Fixed-topology assemblies have no alternate indices. Bound consecutive
+// groups of 64 triangles once, directly from the original render buffers.
+const boundsCode = /* wgsl */`
+${record}
+@group(0) @binding(0) var<storage, read> vertices: array<f32>;
+@group(0) @binding(1) var<storage, read> source: array<u32>;
+@group(0) @binding(2) var<storage, read_write> bounds: array<Cluster>;
+var<workgroup> lows: array<vec3f, 64>;
+var<workgroup> highs: array<vec3f, 64>;
+@compute @workgroup_size(64)
+fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) lane: u32) {
+  let start = id.x * 192u;
+  let count = min(192u, arrayLength(&source) - start);
+  var lo = vec3f(1e30);
+  var hi = -lo;
+  for (var j = lane; j < count; j += 64u) {
+    let k = 3u * source[start+j];
+    let p = vec3f(vertices[k], vertices[k+1], vertices[k+2]);
+    lo = min(lo,p);
+    hi = max(hi,p);
+  }
+  lows[lane] = lo;
+  highs[lane] = hi;
+  for (var size = 32u; size > 0u; size >>= 1u) {
+    workgroupBarrier();
+    if (lane < size) {
+      lows[lane] = min(lows[lane],lows[lane+size]);
+      highs[lane] = max(highs[lane],highs[lane+size]);
+    }
+  }
+  if (lane == 0u) {
+    let halfSize = (highs[0]-lows[0])*0.5 + 0.002;
+    bounds[id.x] = Cluster(vec4f((highs[0]+lows[0])*0.5,length(halfSize)),start,count,0u,0.0,
+      vec4u(bitcast<vec3u>(halfSize),0u));
+  }
+}`;
 
 // Keep all original vertex streams, material bindings and object transforms.
 // One workgroup chooses a cut for a cluster and copies only visible indices.
 const code = /* wgsl */`
+${record}
 struct View {
   planes: array<vec4f, 4>,
   depth: vec4f,
   scale: vec4f,
-}
-struct Cluster {
-  sphere: vec4f,
-  start: u32, full: u32, coarse: u32, error: f32,
+  clip: mat4x4f,
+  viewport: vec4f,
 }
 struct Draw {
   count: atomic<u32>, instances: u32, start: u32, base: i32, first: u32,
   visible: atomic<u32>, simplified: atomic<u32>, saved: atomic<u32>,
+  distant: atomic<u32>, occluded: atomic<u32>,
 }
-@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(0) var<uniform> u: View;
 @group(0) @binding(1) var<storage, read> groups: array<Cluster>;
 @group(0) @binding(2) var<storage, read> source: array<u32>;
 @group(0) @binding(3) var<storage, read_write> outputIndices: array<u32>;
 @group(0) @binding(4) var<storage, read_write> draw: Draw;
 @group(0) @binding(5) var<storage, read_write> history: array<u32>;
+@group(0) @binding(6) var pyramid: texture_2d<f32>;
+${behindDepthWGSL}
 var<workgroup> span: vec3u;
 @compute @workgroup_size(64)
 fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) lane: u32) {
@@ -31,23 +79,43 @@ fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) lane:
     let c = groups[id.x];
     let p = vec4f(c.sphere.xyz, 1.0);
     let r = c.sphere.w;
-    let z = dot(p, view.depth);
-    var visible = z + r * view.scale.x > 0.0;
+    let fixed = u.scale.z > 0.0;
+    let ext = bitcast<vec3f>(c.extra.xyz);
+    let z = dot(p, u.depth);
+    var visible = z + r * u.scale.x > 0.0;
     for (var i = 0; i < 4; i++) {
-      visible = visible && dot(p, view.planes[i]) >= -r;
+      let plane = u.planes[i];
+      let support = select(r, dot(ext, abs(plane.xyz)), fixed);
+      visible = visible && dot(p, plane) >= -support;
+    }
+    if (visible && fixed && u.viewport.z != 0.0) {
+      let e = abs(u.clip[0])*ext.x + abs(u.clip[1])*ext.y + abs(u.clip[2])*ext.z;
+      if (behind(u.clip*p,e)) {
+        visible = false;
+        atomicAdd(&draw.occluded, 1u);
+      }
     }
     if (visible) {
-      let nearZ = z - r * view.scale.x;
-      let tolerance = select(0.55, 0.85, history[id.x] != 0u);
-      let small = c.coarse > 0u && c.error * view.scale.y < tolerance * nearZ;
-      history[id.x] = select(0u, 1u, small);
-      let count = select(c.full, c.coarse, small);
-      span = vec3u(c.start + select(0u, c.full, small), atomicAdd(&draw.count, count), count);
-      atomicAdd(&draw.visible, 1u);
-      if (small) {
-        atomicAdd(&draw.simplified, 1u);
-        atomicAdd(&draw.saved, c.full - count);
+      var first = c.start;
+      var count = c.full;
+      if (!fixed) {
+        let nearZ = z - r * u.scale.x;
+        let prior = history[id.x];
+        let mid = c.coarse > 0u && c.error * u.scale.y < select(0.5, 0.75, prior > 0u) * nearZ;
+        let far = c.extra.x > 0u && bitcast<f32>(c.extra.y) * u.scale.y < select(0.4, 0.6, prior == 2u) * nearZ;
+        history[id.x] = select(select(0u, 1u, mid), 2u, far);
+        if (far || mid) {
+          first += c.full + select(0u, c.coarse, far);
+          count = select(c.coarse, c.extra.x, far);
+          if (u.scale.w != 0.0) {
+            if (far) { atomicAdd(&draw.distant, 1u); }
+            atomicAdd(&draw.simplified, 1u);
+            atomicAdd(&draw.saved, c.full - count);
+          }
+        }
       }
+      span = vec3u(first, atomicAdd(&draw.count, count), count);
+      if (u.scale.w != 0.0) { atomicAdd(&draw.visible, 1u); }
     }
   }
   workgroupBarrier();
@@ -56,7 +124,7 @@ fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) lane:
   }
 }`;
 
-const reset = new Uint32Array([0, 1, 0, 0, 0, 0, 0, 0]);
+const reset = new Uint32Array([0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
 const mv = new Matrix4(), clip = new Matrix4();
 
 // Transform the side planes into object space. No near/far assumptions
@@ -97,7 +165,7 @@ export class RigidClusters {
     this.device = device;
     this.pages = new Map();
     this.active = new Map();
-    this.uniforms = new Float32Array(24);
+    this.uniforms = new Float32Array(44);
     this.errors = [];
     this.inspect = () => this.readStats();
   }
@@ -114,22 +182,40 @@ export class RigidClusters {
 
   async load(geometry, page) {
     try {
-      const key = await clusterKey(geometry);
-      const response = await fetch('/assets/virtual-geometry/' + key + '.bin', { signal: page.abort.signal });
-      if (!response.ok) throw new Error('Missing index page ' + key);
-      await MeshoptDecoder.ready;
-      const bytes = await response.arrayBuffer();
-      if (page.abort.signal.aborted) return;
-      const { count, full, records, indices } = unpackClusters(bytes, geometry, MeshoptDecoder);
       this.compiling ??= this.device.createComputePipelineAsync({
         label: 'rigid cluster selection', layout: 'auto',
         compute: { module: this.device.createShaderModule({ code }), entryPoint: 'main' },
       });
       this.pipeline = await this.compiling;
       if (page.abort.signal.aborted) return;
+      if (fixedSources.has(geometry)) {
+        this.building ??= this.device.createComputePipelineAsync({
+          label: 'fixed cluster bounds', layout: 'auto',
+          compute: { module: this.device.createShaderModule({ code: boundsCode }), entryPoint: 'main' },
+        });
+        this.builder = await this.building;
+        const full = geometry.index.count;
+        Object.assign(page, { count: Math.ceil(full / 192), full, fixed: true });
+        return;
+      }
+      // These indices are optional. Never compete with primary assets on
+      // a metered connection. Missing or pending data keeps the full GLB.
+      if (navigator.connection?.saveData) return;
+      const key = await clusterKey(geometry);
+      const response = await fetch('/assets/virtual-geometry/' + key + '.bin', { signal: page.abort.signal, priority: 'low' });
+      if (!response.ok) throw new Error('Missing index page ' + key);
+      await MeshoptDecoder.ready;
+      const bytes = await response.arrayBuffer();
+      // Multiple responses can arrive together on a warm cache. Spread
+      // decoding, validation and mapped uploads over separate frames.
+      this.nextUpload = (this.nextUpload ?? Promise.resolve())
+        .then(() => new Promise(resolve => requestAnimationFrame(resolve)));
+      await this.nextUpload;
+      if (page.abort.signal.aborted) return;
+      const { count, full, records, indices } = unpackClusters(bytes, geometry, MeshoptDecoder);
       page.records = this.buffer('clusters', GPUBufferUsage.STORAGE, records);
       page.source = this.buffer('indices', GPUBufferUsage.STORAGE, indices);
-      Object.assign(page, { count, full, fixed: indices.length === full });
+      Object.assign(page, { count, full });
     } catch (error) {
       if (page.abort.signal.aborted) return;
       this.errors.push(String(error));
@@ -139,29 +225,42 @@ export class RigidClusters {
     }
   }
 
+  boundRanges(world, encoder, g, page) {
+    const { STORAGE, VERTEX, INDEX } = GPUBufferUsage;
+    const vertices = world.gpuBuffer(g.attributes.position, VERTEX | STORAGE);
+    page.source = world.gpuBuffer(g.index, INDEX | STORAGE);
+    page.records = this.buffer('bounds', STORAGE, page.count * clusterWords * 4);
+    const group = this.device.createBindGroup({ layout: this.builder.getBindGroupLayout(0),
+      entries: [vertices, page.source, page.records].map((buffer, binding) => ({ binding, resource: { buffer } })) });
+    const pass = encoder.beginComputePass({ label: 'build rigid ranges' });
+    pass.setPipeline(this.builder);
+    pass.setBindGroup(0, group);
+    pass.dispatchWorkgroups(page.count);
+    pass.end();
+  }
+
   createDraw(page, mesh) {
     const { STORAGE, COPY_DST, COPY_SRC, UNIFORM, INDIRECT, INDEX } = GPUBufferUsage;
-    const view = this.buffer('view', UNIFORM | COPY_DST, 96);
+    const view = this.buffer('view', UNIFORM | COPY_DST, this.uniforms.byteLength);
     const output = this.buffer('visible', STORAGE | INDEX, page.full * 4);
-    const args = this.buffer('draw', STORAGE | INDIRECT | COPY_SRC | COPY_DST, 32);
-    const history = this.buffer('cut', STORAGE, page.count * 4);
-    const group = this.device.createBindGroup({ layout: this.pipeline.getBindGroupLayout(0),
-      entries: [view, page.records, page.source, output, args, history]
-        .map((buffer, binding) => ({ binding, resource: { buffer } })) });
-    const draw = { page, group, view, output, args, history };
+    const args = this.buffer('draw', STORAGE | INDIRECT | COPY_SRC | COPY_DST, reset.byteLength);
+    const history = this.buffer('cut', STORAGE, page.fixed ? 4 : page.count * 4);
+    const draw = { page, view, output, args, history };
     page.draws.set(mesh, draw);
     return draw;
   }
 
-  prepare(encoder, items, camera, target, canvas) {
+  prepare(world, encoder, items, camera, target, depth) {
     if (!camera.isPerspectiveCamera) return;
+    const canvas = world.renderer.domElement;
     let pass;
+    let pyramid;
     let selected = false;
     for (const item of items) {
       const mesh = item.mesh || item, g = mesh.geometry;
       if (!clusterSources.has(g) || item.group || mesh.isInstancedMesh || mesh.isSkinnedMesh
           || g.drawRange.start || g.drawRange.count < g.index.count || (selected && this.active.has(mesh))) continue;
-      globalThis.__rigidClusterStats = this.inspect;
+      if (clusterStats) globalThis.__rigidClusterStats = this.inspect;
       let page = this.pages.get(g);
       if (!page) {
         page = { abort: new AbortController(), pending: true, draws: new Map(), release: () => this.release(g) };
@@ -172,16 +271,43 @@ export class RigidClusters {
       if (!page.count) continue;
       if (!selected) {
         this.active.clear();
-        this.sampleTime = performance.now();
+        if (clusterStats) this.sampleTime = performance.now();
         selected = true;
       }
       clusterView(this.uniforms, mesh, camera, Math.max(target.width, canvas?.width || 0),
         Math.max(target.height, canvas?.height || 0));
-      if (page.fixed && fullyInside(this.uniforms, g.boundingBox)) {
+      if (page.fixed && !depth && fullyInside(this.uniforms, g.boundingBox)) {
         this.active.set(mesh, null);
         continue;
       }
+      if (!page.records) {
+        pass?.end();
+        pass = null;
+        this.boundRanges(world, encoder, g, page);
+      }
+      if (pyramid === undefined) {
+        if (depth) this.occlusion ??= new OcclusionDepth(this.device, 'rigid');
+        pyramid = depth ? this.occlusion.build(encoder, depth) : null;
+        if (!pyramid && !this.empty) {
+          this.empty = this.device.createTexture({ size: [1,1], format: 'r32float', usage: GPUTextureUsage.TEXTURE_BINDING });
+          this.emptyView = this.empty.createView();
+        }
+      }
       const draw = page.draws.get(mesh) ?? this.createDraw(page, mesh);
+      const texture = pyramid || this.emptyView;
+      if (texture !== draw.texture) {
+        const entries = [draw.view, page.records, page.source, draw.output, draw.args, draw.history]
+          .map((buffer, binding) => ({ binding, resource: { buffer } }));
+        entries.push({ binding: 6, resource: texture });
+        draw.group = this.device.createBindGroup({ layout: this.pipeline.getBindGroupLayout(0), entries });
+        draw.texture = texture;
+      }
+      this.uniforms[22] = Number(!!page.fixed);
+      this.uniforms[23] = Number(clusterStats);
+      if (pyramid) this.uniforms.set(clip.elements, 24);
+      this.uniforms[40] = target.width;
+      this.uniforms[41] = target.height;
+      this.uniforms[42] = Number(!!pyramid);
       this.device.queue.writeBuffer(draw.view, 0, this.uniforms);
       this.device.queue.writeBuffer(draw.args, 0, reset);
       if (!pass) {
@@ -210,17 +336,19 @@ export class RigidClusters {
       }
     }
     if (!entries.length) return result;
-    const read = this.buffer('stats', GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST, entries.length * 32);
+    const stride = reset.byteLength;
+    const read = this.buffer('stats', GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST, entries.length * stride);
     try {
       const encoder = this.device.createCommandEncoder();
-      entries.forEach(([, draw], i) => encoder.copyBufferToBuffer(draw.args, 0, read, i * 32, 32));
+      entries.forEach(([, draw], i) => encoder.copyBufferToBuffer(draw.args, 0, read, i * stride, stride));
       this.device.queue.submit([encoder.finish()]);
       await read.mapAsync(GPUMapMode.READ);
       const data = new Uint32Array(read.getMappedRange());
       entries.forEach(([mesh, { page }], i) => {
-        const k = i * 8;
+        const k = i * reset.length;
         result.draws.push({ name: mesh.name, total: page.full / 3, triangles: data[k] / 3,
-          clusters: page.count, visible: data[k+5], coarse: data[k+6], savedByLod: data[k+7] / 3 });
+          clusters: page.count, visible: data[k+5], coarse: data[k+6], savedByLod: data[k+7] / 3,
+          distant: data[k+8], occluded: data[k+9] });
       });
       return result;
     } finally {
@@ -233,7 +361,7 @@ export class RigidClusters {
     page.abort.abort();
     g.removeEventListener('dispose', page.release);
     page.records?.destroy();
-    page.source?.destroy();
+    if (!page.fixed) page.source?.destroy();
     for (const mesh of this.active.keys()) if (mesh.geometry === g) this.active.delete(mesh);
     for (const [mesh, draw] of page.draws) {
       this.active.delete(mesh);
@@ -244,6 +372,8 @@ export class RigidClusters {
 
   dispose() {
     for (const g of this.pages.keys()) this.release(g);
+    this.occlusion?.dispose();
+    this.empty?.destroy();
     if (globalThis.__rigidClusterStats === this.inspect) delete globalThis.__rigidClusterStats;
   }
 }

@@ -14,7 +14,7 @@ export async function bakeClusters(geometry) {
   const bounds = clusters.computeMeshletBounds(parts, pos, 3);
   const records = new Uint32Array(parts.meshletCount * clusterWords);
   const floats = new Float32Array(records.buffer);
-  const stream = new Uint32Array(full * 2);
+  const stream = new Uint32Array(full * 3);
   let cursor = 0, reduced = 0;
   for (let i = 0; i < parts.meshletCount; i++) {
     const { vertices, triangles } = clusters.extractMeshlet(parts, i);
@@ -25,21 +25,24 @@ export async function bakeClusters(geometry) {
     records[k+5] = triangles.length;
     for (const index of triangles) stream[cursor++] = vertices[index];
 
-    // Independent two-level cuts. Lock open boundaries so adjacent groups
+    // Independent cuts. Lock open boundaries so adjacent groups
     // can refine separately. Only reference original, fully shaded vertices.
     const xyz = new Float32Array(vertices.length * 3);
     for (let j = 0; j < vertices.length; j++) {
       const start = vertices[j] * 3;
       xyz.set(pos.subarray(start, start + 3), 3 * j);
     }
-    const [coarse, error] = MeshoptSimplifier.simplify(Uint32Array.from(triangles), xyz, 3,
-      Math.floor(triangles.length / 6) * 3, radius * 0.06, ['LockBorder', 'ErrorAbsolute']);
-    if (coarse.length && coarse.length < 0.94 * triangles.length) {
-      records[k+6] = coarse.length;
-      // QEM is an estimate, not a hard bound on attribute or silhouette error.
-      floats[k+7] = Math.max(error * 2, radius * 0.012, 0.0001);
-      for (const index of coarse) stream[cursor++] = vertices[index];
-      reduced += triangles.length - coarse.length;
+    let previous = triangles.length;
+    // Both cuts start at the original mesh to avoid accumulating error.
+    for (const [slot, share, limit, floor] of [[6, 0.55, 0.04, 0.015], [8, 0.22, 0.15, 0.055]]) {
+      const [cut, error] = MeshoptSimplifier.simplify(Uint32Array.from(triangles), xyz, 3,
+        Math.floor(triangles.length * share / 3) * 3, radius * limit, ['LockBorder', 'ErrorAbsolute']);
+      if (!cut.length || cut.length >= 0.94 * previous) continue;
+      records[k+slot] = cut.length;
+      floats[k+slot+1] = Math.max(error * 2, radius * floor, 0.0001, floats[k+7] * 1.65);
+      for (const index of cut) stream[cursor++] = vertices[index];
+      reduced += previous - cut.length;
+      previous = cut.length;
     }
   }
   const header = new Uint32Array([clusterMagic, full, parts.meshletCount, cursor]);
@@ -52,12 +55,12 @@ export async function bakeModels(out) {
   await mkdir(out, { recursive: true });
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
     .register(() => ({ name: 'geometry-only', loadTexture: () => Promise.resolve(null) }));
-  for (const id of ['station/a01', 'halcyon/halcyon']) {
+  for (const id of ['halcyon/halcyon']) {
     const file = await readFile(new URL('../assets/' + id + '.glb', import.meta.url));
     const { scene } = await loader.parseAsync(file.buffer.slice(file.byteOffset, file.byteOffset + file.length), '');
     const meshes = [];
     scene.traverse(mesh => {
-      if (clusterCandidate(mesh) && (id === 'station/a01' || mesh.parent.name === 'exterior')) meshes.push(mesh);
+      if (clusterCandidate(mesh) && mesh.parent.name === 'exterior') meshes.push(mesh);
     });
     if (!meshes.length) throw new Error('No rigid geometry in ' + id);
     for (const mesh of meshes) {

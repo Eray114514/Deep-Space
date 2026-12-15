@@ -22,6 +22,7 @@ const MIME = {
 
 export function startServer(port = 0, { infinitePulse = false, archivedRoutes = false } = {}) {
   const bootstrap = infinitePulse ? DEV_PLAYTEST_BOOTSTRAP : DEV_BOOTSTRAP;
+  let geometryBake;
   return new Promise((resolve, reject) => {
     const server = http.createServer(async (req, res) => {
       try {
@@ -29,6 +30,21 @@ export function startServer(port = 0, { infinitePulse = false, archivedRoutes = 
         if (p === '/') p = '/index.html';
         const file = normalize(join(ROOT, p));
         if (!file.startsWith(ROOT)) { res.writeHead(403); res.end(); return; }
+        // On a fresh checkout the optional hull indices don't exist yet.
+        // Bake only the fixed asset catalogue and share the job across requests.
+        if (/^\/assets\/virtual-geometry\/[a-f0-9]{8}-[a-f0-9]{48}\.bin$/.test(p)) {
+          try {
+            const data = await readFile(file);
+            res.writeHead(200, { 'content-type': 'application/octet-stream' });
+            res.end(data);
+            return;
+          } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+            geometryBake ??= import('./bake-virtual-geometry.js')
+              .then(({ bakeModels }) => bakeModels(new URL('../assets/virtual-geometry/', import.meta.url)));
+            await geometryBake;
+          }
+        }
         // Preserve the portal regression fixtures without shipping an unlock.
         let data = archivedRoutes && p === '/src/portal/navigation.js'
           ? Buffer.from('export const manualCrossing = true;')

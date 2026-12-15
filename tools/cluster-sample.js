@@ -1,6 +1,9 @@
-// Opt in only on the rigid-geometry survey. Run after the camera settles.
+// The ordinary shot path must exercise the same defaults as the actual game.
+export const clusterQuery = process.env.VG === 'default' ? '&vgstats=1'
+  : process.env.VG ? '&vg=' + encodeURIComponent(process.env.VG) : '';
+
 export async function sampleClusters(page, name) {
-  if (process.env.VG !== '1') return;
+  if (!['1', 'default'].includes(process.env.VG)) return;
   await page.waitForFunction(async () => {
     const stats = await globalThis.__rigidClusterStats?.();
     return stats && !stats.pending && (stats.errors.length || stats.draws.length);

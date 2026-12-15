@@ -5,7 +5,7 @@
 //   node tools/ship-shots.js [view,view,...]
 //   node tools/ship-shots.js --isobath [--shape-review | --final-review] [--movie] [--out dir] [--only id,id] [--renderer webgpu|webgl] [--no-compare]
 import { mkdir } from 'node:fs/promises';
-import { sampleClusters } from './cluster-sample.js';
+import { clusterQuery, sampleClusters } from './cluster-sample.js';
 import { startServer } from './server.js';
 import { launchBrowser, launchHardwareBrowser, resolveSystemChromePath } from './browser.js';
 import { launchTestBrowser, openTestGame, testRenderer } from './test-renderer.js';
@@ -55,8 +55,10 @@ const browser = testRenderer ? await launchTestBrowser()
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 page.on('pageerror', (e) => console.error('PAGEERROR:', String(e).split('\n')[0]));
 page.on('console', (m) => { if (m.type() === 'error') console.error('CONSOLE:', m.text().slice(0, 300)); });
-await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&farflora=0&buildms=25&time=0&freeze=1&vg=${process.env.VG || 0}`);
-if (process.env.VG) await page.evaluate(() => { NMS.setAdaptiveQualityLocked(true); NMS.resetAdaptiveQuality(); });
+await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&farflora=0&buildms=25&time=0&freeze=1${clusterQuery}`);
+const frames = Number(process.env.BENCH_FRAMES || 0);
+if (!Number.isInteger(frames) || frames < 0 || frames > 600) throw new RangeError('BENCH_FRAMES must be 0..600');
+if (process.env.VG || frames) await page.evaluate(() => { NMS.setAdaptiveQualityLocked(true); NMS.resetAdaptiveQuality(); });
 await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
 await page.evaluate(() => {
   // Day-side grazing orbit puts the actual sun above the flight path and the limb below.
@@ -92,6 +94,16 @@ for (const name of wanted) {
   await page.evaluate((pose) => { window.__shipPose = pose; }, view);
   await page.waitForTimeout(2600);
   await sampleClusters(page, name);
+  if (frames) {
+    await page.evaluate(() => NMS.resetPerformanceStats());
+    await page.waitForFunction(count => NMS.stats().performanceFrames >= count, frames, { timeout: 120000 });
+    const stats = await page.evaluate(() => {
+      const { performanceFrames, averageFps, medianFrameMs, p95FrameMs, dpr, adaptiveStage } = NMS.stats();
+      return { performanceFrames, averageFps, medianFrameMs, p95FrameMs, dpr, adaptiveStage };
+    });
+    console.log('BENCH', name, JSON.stringify(stats));
+    if (stats.adaptiveStage !== 0) throw new Error('Adaptive quality changed');
+  }
   await page.screenshot({ path: `${OUT}/${name}.png` });
   console.log('✓', name);
   if (name === 'distant' && process.env.VG_SWEEP === '1') {
@@ -109,12 +121,14 @@ for (const name of wanted) {
         await frame();
         const { draws, errors } = await globalThis.__rigidClusterStats();
         if (!draws.length || errors.length || draws.some(d => d.triangles > d.total)) throw new Error('Invalid cut');
-        samples.push({ metres: Math.round(metres), saved: draws.reduce((s,d) => s+d.savedByLod, 0) });
+        samples.push({ metres: Math.round(metres), saved: draws.reduce((s,d) => s+d.savedByLod, 0),
+          far: draws.reduce((s,d) => s+(d.distant || 0), 0) });
       }
       return samples;
     });
     console.log('SWEEP', JSON.stringify(samples));
-    if (samples[0].saved <= samples[6].saved || samples[12].saved <= samples[6].saved) {
+    if (samples[0].saved <= samples[6].saved || samples[12].saved <= samples[6].saved
+        || samples[0].far <= samples[6].far || samples[12].far <= samples[6].far) {
       throw new Error('Expected finer detail when approaching the hull');
     }
   }

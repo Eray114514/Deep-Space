@@ -1,11 +1,24 @@
 // Optional, additive index data. A stale page must never address a new GLB.
-export const clusterMagic = 0x56470001;
-export const clusterWords = 8;
-export const clusterMode = new URLSearchParams(globalThis.location?.search).get('vg') === '1';
+export const clusterMagic = 0x56470002;
+export const clusterWords = 12;
+const options = new URLSearchParams(globalThis.location?.search);
+export const clusterMode = options.get('vg') !== '0';
+export const clusterStats = options.has('vgstats') || options.get('vg') === '1';
+export const clusterOcclusion = options.get('vg') === '1';
 export const clusterSources = new WeakSet();
+export const fixedSources = new WeakSet();
+export const clusterInputs = new WeakSet();
 
-export function registerRigidMesh(mesh) {
-  if (clusterMode && clusterCandidate(mesh)) clusterSources.add(mesh.geometry);
+export function registerRigidMesh(mesh, fixed = false) {
+  if (!clusterMode || !clusterCandidate(mesh)) return;
+  const g = mesh.geometry;
+  if (fixed) {
+    if (!(g.index.array instanceof Uint32Array)) return;
+    fixedSources.add(g);
+    clusterInputs.add(g.attributes.position);
+    clusterInputs.add(g.index);
+  }
+  clusterSources.add(g);
 }
 
 export async function clusterKey(geometry) {
@@ -14,7 +27,7 @@ export async function clusterKey(geometry) {
     return Array.from(new Uint8Array(bytes, 0, 12), n => n.toString(16).padStart(2, '0')).join('');
   };
   const [positions, indices] = await Promise.all([hash(geometry.attributes.position.array), hash(geometry.index.array)]);
-  return positions + indices;
+  return clusterMagic.toString(16) + '-' + positions + indices;
 }
 
 export function clusterCandidate(mesh) {
@@ -28,22 +41,23 @@ export function clusterCandidate(mesh) {
 export function unpackClusters(buffer, geometry, decoder) {
   const [magic, full, count, length] = new Uint32Array(buffer, 0, 4);
   if (magic !== clusterMagic || full !== geometry.index.count || !count || count > 65535
-      || length < full || length > full * 2) throw new Error('Invalid geometry header');
+      || length < full || length > full * 3) throw new Error('Invalid geometry header');
   const records = new Uint32Array(buffer, 16, count * clusterWords);
   const values = new Float32Array(buffer, 16, records.length);
   const indices = new Uint32Array(length);
   decoder.decodeIndexSequence(new Uint8Array(indices.buffer), length, 4, new Uint8Array(buffer, 16 + records.byteLength));
   let total = 0, cursor = 0;
   for (let k = 0; k < records.length; k += clusterWords) {
-    const n = records[k + 5], coarse = records[k + 6];
+    const n = records[k + 5], coarse = records[k + 6], far = records[k + 8];
     if (records[k + 4] !== cursor || !n || n > 384 || n % 3 || coarse > n || coarse % 3
         || !Number.isFinite(values[k] + values[k+1] + values[k+2] + values[k+3] + values[k+7])
-        || values[k+3] < 0 || values[k+7] < 0) throw new Error('Invalid cluster bounds or range');
+        || values[k+3] < 0 || values[k+7] < 0 || far % 3 || far > (coarse || n)
+        || !Number.isFinite(values[k+9]) || (far && values[k+9] < values[k+7])) throw new Error('Invalid cluster bounds or range');
     total += n;
-    cursor += n + coarse;
+    cursor += n + coarse + far;
   }
-  if (total !== full || cursor !== length || indices.some(i => i >= geometry.attributes.position.count)) {
-    throw new Error('Invalid geometry indices');
-  }
+  if (total !== full || cursor !== length) throw new Error('Invalid geometry indices');
+  const vertices = geometry.attributes.position.count;
+  for (let i = 0; i < length; i++) if (indices[i] >= vertices) throw new Error('Invalid vertex reference');
   return { records, indices, count, full };
 }
