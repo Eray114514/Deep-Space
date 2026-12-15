@@ -42,7 +42,7 @@
 - **舰船与地表武器**：太空用脉冲炮阵列（左键射击）；步行时携带六把模块化武器（PAC-9 LONGSHORE、KR-7 CARBINE、KR-7 VANTAGE、VESPER 9、M12 BREACHER、STRIX 9），共享第一人称手套骨架与程序化瞄具/枪口/挂件，可瞄准、换弹、切枪、收枪并投掷破片手雷。
 - **前哨与战斗**：地表前哨有工业道具、居住舱家具、可击碎的玻璃与会爆的物件，巡逻的猎犬/海鸥机器人会开火；殖民者与 K9 单位在场。战斗 HUD 给出弹药、准星与命中反馈。
 - **高空跳伞**：云顶悬停离舱，自由落体、手动开伞、拉刹车带转向——从轨道到坡道再到伞下没有一次加载。
-- **音频**：42 首场景化配乐（27 首 Lyria 3.5 + 15 首经典曲目，详见许可证），按场景懒加载；武器、雨与脚步等程序化音效经共享 `AudioContext` 路由。
+- **音频**：45 首场景化配乐（28 首 Lyria 3.5 + 1 首 Lyria + 15 首 Suno v6 mini + 1 首预留曲目，详见许可证）与 18 首舰载电台人声曲目（8 首 Lyria 3.5 + 10 首 Lyria 4），按场景与按需流式懒加载；武器、雨与脚步等程序化音效经共享 `AudioContext` 路由。
 - **跨平台输入**：桌面（鼠标 + 键盘）与触屏（单指转向、双指推进、虚拟摇杆、环形按钮）都可玩；移动端自动降负载。
 - **画质档位**：自动 / 性能 / 均衡 / 极致，依据实际帧率而非 GPU 型号判定。
 
@@ -226,7 +226,7 @@ colorAt(dir, h, slope, maxFreq) -> 表面颜色
 
 ### 第三方与例外
 
-- **配乐**（`assets/audio/` 下 42 首 MP3，约 250 MB）：27 首由 **Google DeepMind Lyria 3.5**（经 Google Flow Music）生成，15 首为早期 **Suno AI** 曲目。AI 生成音乐的版权状态因法域与服务条款而异，这些曲目**不**随 MIT 许可发布，仅按**非商业**用途随本项目分发。完整曲目表与场景绑定见 `THIRD_PARTY_NOTICES.md` 与 `src/music.js`。**Fork 者注意**：自行分发或商业使用前须另行获取授权，或替换为自有 / CC0 曲目；移除 `assets/audio/` 目录后游戏仍可运行（音频加载失败被静默处理）。
+- **配乐与电台曲库**（`assets/audio/` 下 45 首场景配乐与 `assets/audio/radio/` 下 18 首人声曲目）：包含 **Google DeepMind Lyria 3.5 / Lyria 4**（经 Google Flow Music）生成曲目与 15 首早期 **Suno v6 mini** 曲目。AI 生成音乐的版权状态因法域与服务条款而异，这些曲目**不**随 MIT 许可发布，仅按**非商业**用途随本项目分发。完整曲目表与场景绑定见 `THIRD_PARTY_NOTICES.md`、`src/music.js` 与 `src/radio.js`。**Fork 者注意**：自行分发或商业使用前须另行获取授权，或替换为自有 / CC0 曲目；移除 `assets/audio/` 目录后游戏仍可运行（音频加载失败被静默处理）。
 - **Quixel Megascans 扫描素材**（经 Fab 获取，标准许可）：地表图层、植物、岩石与树皮。许可禁止单独再分发，因此原始文件与转换后的游戏包都**不在**本仓库中，由独立素材站 `dp-assets.eray.top` 提供；每项素材的名称与 Fab 链接记在 `src/terrain-scan-manifest.js`、`src/plant-catalog.js`、`src/rock-catalog.js` 与 `src/vegetation/bark-catalog.js`。Fork 者请自行从 Fab 获取；缺失时游戏回退到 CC0 / 程序化效果。
 - **CC0 贴图**：来自 Poly Haven 与 ambientCG，来源记在对应目录的 `SOURCES.md`。
 - **Three.js**：vendored 于 `vendor/`，遵循其 MIT 许可。
