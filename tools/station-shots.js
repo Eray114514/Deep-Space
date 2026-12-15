@@ -1,6 +1,7 @@
 // Real campaign scene, hardware renderer and post. Poses are relative to the
 // moving port, in metres. Only HUD and (on survey views) the ship are hidden.
 import { mkdir } from 'node:fs/promises';
+import { sampleClusters } from './cluster-sample.js';
 import { startServer } from './server.js';
 import { launchTestBrowser, openTestGame } from './test-renderer.js';
 
@@ -184,7 +185,7 @@ try {
   });
   const navViews=['bearingAft','bearingRear','finalApproach'];
   const selected = process.argv[2]?.split(',') || Object.keys(views).filter(id=>!navViews.includes(id));
-  await openTestGame(page,`http://127.0.0.1:${port}/?nolock=1&nohero=1&scene=station&time=0&freeze=1&quality=ultra&buildms=25`);
+  await openTestGame(page,`http://127.0.0.1:${port}/?nolock=1&nohero=1&scene=station&time=0&freeze=1&quality=ultra&buildms=25&vg=${process.env.VG || 0}`);
   if (frames) await page.evaluate(()=>{ NMS.setAdaptiveQualityLocked(true); NMS.resetAdaptiveQuality(); });
   const mask = await page.addStyleTag({content:'body > *:not(#app) { visibility: hidden !important; }'});
   const settle = async () => {
@@ -214,6 +215,7 @@ try {
       return [u.sun.value.clone().applyQuaternion(p.group.quaternion.clone().invert()).toArray(),u.flux.value.toArray()];
     },pose);
     await settle();
+    await sampleClusters(page, id);
     if (frames) {
       await page.evaluate(()=>NMS.resetPerformanceStats());
       await page.waitForFunction(count=>NMS.stats().performanceFrames>=count,frames,{timeout:120000});

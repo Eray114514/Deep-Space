@@ -2,9 +2,10 @@ import { cp, glob, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { dirname, join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse as parseJs } from 'acorn';
 import { simple as walk } from 'acorn-walk';
+import { bakeModels } from './bake-virtual-geometry.js';
 
 const ROOT = dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
 const OUT = resolve(ROOT, 'dist');
@@ -19,9 +20,12 @@ for (const file of ['index.html', 'style.css']) {
 // assets/fab holds locally converted Megascans. They are not in the repository
 // and are not part of a build: how they may be distributed is not settled.
 const localOnly = join(ROOT, 'assets', 'fab');
+const devClusters = join(ROOT, 'assets', 'virtual-geometry');
 for (const folder of ['src', 'vendor', 'assets', 'worlds']) {
-  await cp(join(ROOT, folder), join(OUT, folder), { recursive: true, filter: (source) => !source.startsWith(localOnly) });
+  await cp(join(ROOT, folder), join(OUT, folder), { recursive: true,
+    filter: source => !source.startsWith(localOnly) && source !== devClusters });
 }
+await bakeModels(new URL('assets/virtual-geometry/', pathToFileURL(join(OUT, 'index.html'))));
 
 // Pages accepts up to 25 MiB per file. Split only assets with a loader
 // that understands the manifest. Fail here on a new unsupported oversize file.

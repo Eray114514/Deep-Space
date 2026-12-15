@@ -3,6 +3,7 @@ import { eclipseFraction, TIME_SCALE } from '../astronomy.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { stationFinish } from './finish.js';
+import { registerRigidMesh } from '../geometry-clusters.js';
 import { binaryAsset } from '../binary-asset.js';
 import { A01, B01 } from './port.js';
 import { PortSun } from './sun.js';
@@ -42,6 +43,7 @@ export async function decodeStation(files, material) {
       const prototype=suffix==='Trim' && mesh.name.startsWith('District');
       if (!prototype && !mesh.name.endsWith(suffix)) continue;
       const g = mesh.geometry;
+      if (mesh.name === 'A01_Trim' || /^Leaf[LR]_Trim$/.test(mesh.name)) registerRigidMesh(mesh);
       for (const [source,target,size] of [['_axis','aAxis',3],['_coat','aCoat',4]]) {
         const packed = g.getAttribute(source);
         const data = new Float32Array(packed.count*size);
