@@ -10,6 +10,7 @@ export class PlanetWeatherStream {
     this.generations=new WeakMap();this.generation=0;
     this.publicationOwner={};
     this.token=0; this.disposed=false; this.error=null; this.lastUpdate=-Infinity;
+    this.target=null;this.published=false;this.held=null;this.blended=0;this.blendAt=-Infinity;
     const angularSpeed=Math.abs(planet.weatherField.windRadiansPerHour);
     this.frameHours=.5/2**Math.max(0,Math.ceil(Math.log2(angularSpeed*.5/.05)));
     this.startWorker();
@@ -46,7 +47,7 @@ export class PlanetWeatherStream {
           this.advance(this.planet.weatherHours,true);return;
         }
         const a=Math.floor(this.planet.weatherHours/this.frameHours)*this.frameHours;
-        if(data.hours>=a-this.frameHours&&data.hours<=a+this.frameHours*3)this.frames.set(data.hours,data);
+        if((data.hours>=a-this.frameHours&&data.hours<=a+this.frameHours*3)||this.aimedAt(data.hours))this.frames.set(data.hours,data);
         this.failedHours.delete(data.hours);if(!this.failedHours.size)this.error=null;
         this.advance(this.planet.weatherHours,true);
       };
@@ -72,6 +73,15 @@ export class PlanetWeatherStream {
         frameHours:this.frameHours,includeBands:Boolean(this.planet.cloudSpeciesTex)});
     } catch(error) {this.failWorker(String(error));}
   }
+  // A fast-forward outruns the worker, and every forecast it finishes is
+  // already behind the clock. Name the destination so its pair is built
+  // first and the published weather can travel there during the skip.
+  aim(hours) {this.target=Number.isFinite(hours)?hours:null;}
+  aimedAt(hours) {
+    if(this.target==null)return false;
+    const start=Math.floor(this.target/this.frameHours)*this.frameHours;
+    return hours>=start&&hours<=start+this.frameHours*2;
+  }
   revisionAt(hours) {
     const frame=this.frames.get(hours);
     if(!frame)return null;
@@ -91,15 +101,18 @@ export class PlanetWeatherStream {
     const FRAME_HOURS=this.frameHours;
     const a=Math.floor(hours/FRAME_HOURS)*FRAME_HOURS,b=a+FRAME_HOURS;
     // Forecast ahead of the normal clock; a jump drops obsolete queued jobs.
+    const ta=this.target==null?null:Math.floor(this.target/FRAME_HOURS)*FRAME_HOURS;
+    const aimed=ta!==null && Math.abs(ta-a)>FRAME_HOURS;
     if(this.anchor!==a) {
-      const distant=this.anchor!==undefined && Math.abs(a-this.anchor)>FRAME_HOURS*3;
+      const distant=!aimed && this.anchor!==undefined && Math.abs(a-this.anchor)>FRAME_HOURS*3;
       if(distant && this.pending.size) {
         this.dispose();
-        this.planet.weatherStream=new PlanetWeatherStream(this.planet);
-        this.planet.weatherStream.update(hours,true); return;
+        const next=this.planet.weatherStream=new PlanetWeatherStream(this.planet);
+        next.published=this.published;next.target=this.target;
+        next.update(hours,true); return;
       }
       this.anchor=a;
-      for(const h of this.frames.keys()) if(h<a-FRAME_HOURS || h>b+FRAME_HOURS*2) this.frames.delete(h);
+      for(const h of this.frames.keys()) if((h<a-FRAME_HOURS || h>b+FRAME_HOURS*2) && !this.aimedAt(h)) this.frames.delete(h);
     }
     // These are upload deduplication witnesses, not owners of expired or
     // replaced raw forecasts. Replacement can happen within the same anchor.
@@ -109,41 +122,72 @@ export class PlanetWeatherStream {
     }
     // Keep the desired set on the main thread. At most one frame has entered
     // the worker FIFO; a completion re-evaluates this absolute-time bracket.
-    this.desired=Array.from({length:this.forecastSteps+1},(_,index)=>a+index*FRAME_HOURS);this.dispatch();
-    const first=this.frames.get(a),second=this.frames.get(b);
+    this.desired=Array.from({length:this.forecastSteps+1},(_,index)=>a+index*FRAME_HOURS);
+    if(aimed)this.desired.unshift(ta,ta+FRAME_HOURS);
+    this.dispatch();
+    let first=this.frames.get(a),second=this.frames.get(b);
     this.ready=Boolean(first&&second);
+    // The published bytes ride the deck while their bracket is missing.
+    // Swapping in the next pair whole would redraw every cloud in a frame.
+    // Carry the held weather towards the pair that is ready instead: along
+    // the skip when its destination is known, over a moment afterwards
+    // when it is not.
+    const now=performance.now();
+    let blend=1,mix=(hours-a)/FRAME_HOURS;
+    if(!this.ready) {
+      const tf=aimed&&this.frames.get(ta),ts=aimed&&this.frames.get(ta+FRAME_HOURS);
+      if(!this.published||!tf||!ts){this.held||=this.published?this.snapshot():null;return;}
+      this.held||=this.snapshot();
+      this.travelFrom??=hours;
+      if(now-this.blendAt<70)return;
+      const travel=Math.min(1,Math.max(0,(hours-this.travelFrom)/Math.max(1e-6,this.target-this.travelFrom)));
+      blend=this.blended=Math.max(this.blended,travel*travel*(3-2*travel));
+      first=tf;second=ts;mix=(this.target-ta)/FRAME_HOURS;
+    } else if(this.held) {
+      this.settleFrom??=now;
+      const settle=Math.min(1,(now-this.settleFrom)/1200);
+      blend=this.blended+(1-this.blended)*settle*settle*(3-2*settle);
+      if(blend<1&&now-this.blendAt<70)return;
+      if(blend>=1){this.held=null;this.blended=0;this.travelFrom=this.settleFrom=undefined;}
+      force=true;
+    }
+    this.blendAt=now;
+    const held=blend<1?this.held:null;
     // A prefetched third frame must not re-upload an unchanged active pair.
     // Worker completion forces a ready pair to commit immediately, but does
     // not make identical absolute-time bytes a new rendering transaction.
-    if(this.ready && hours===this.lastUpdate && first===this.committedFirst && second===this.committedSecond)return;
-    if(!this.ready || (!force && Math.abs(hours-this.lastUpdate)<1/300)) return;
+    if(!held && this.ready && hours===this.lastUpdate && first===this.committedFirst && second===this.committedSecond)return;
+    if(!held && !force && Math.abs(hours-this.lastUpdate)<1/300) return;
     this.lastUpdate=hours;
-    const mix=(hours-a)/FRAME_HOURS, p=this.planet;
+    const p=this.planet;
+    const carry=(value,key,i)=>held?held[key][i]*(1-blend)+value*blend:value;
     // Commit the micro-density phase with the same absolute-time transaction.
     // Read-only probes and CPU consumers need not wait for a render-loop tick
     // to receive the new family advection phase.
     if(p.volCloudMat?.uniforms.uCloudAdvectionPhase)
       p.volCloudMat.uniforms.uCloudAdvectionPhase.value=hours*p.weatherField.windRadiansPerHour;
     this.windData ||= new Float32Array(first.wind.length);
-    for(let i=0;i<this.windData.length;i++) this.windData[i]=first.wind[i]*(1-mix)+second.wind[i]*mix;
+    for(let i=0;i<this.windData.length;i++) this.windData[i]=carry(first.wind[i]*(1-mix)+second.wind[i]*mix,'wind',i);
     p.weatherField.bindWind({width:first.width,height:first.height,data:this.windData,scale:1,hours});
     const bandData=p.cloudSpeciesTex?.image.data;
     if(bandData) {
       const length=p.cloudSpeciesTex.image.width*p.cloudSpeciesTex.image.height*4*PRODUCTION_PARAMETER_LAYERS;
-      for(let i=0;i<length;i++) bandData[i]=first.bands[i]*(1-mix)+second.bands[i]*mix;
+      for(let i=0;i<length;i++) bandData[i]=carry(first.bands[i]*(1-mix)+second.bands[i]*mix,'bands',i);
       p.cloudSpeciesTex.needsUpdate=true;
       p.cloudSpeciesTex.userData.hours=hours;
     }
-    if(p.cloudBoundsTex && (this.boundsAnchor!==a || this.boundsFirst!==first || this.boundsSecond!==second)) {
+    if(p.cloudBoundsTex && (held || this.boundsAnchor!==a || this.boundsFirst!==first || this.boundsSecond!==second)) {
       this.boundsAnchor=a;
-      this.boundsFirst=first;this.boundsSecond=second;
+      this.boundsFirst=held?null:first;this.boundsSecond=held?null:second;
       const data=p.cloudBoundsTex.image.data;
+      // A blend holds cloud from both ends. Enclose the held range too.
       for(let i=0;i<data.length;i++) data[i]=i%2===0
-        ? Math.min(first.bounds[i],second.bounds[i]) : Math.max(first.bounds[i],second.bounds[i]);
+        ? Math.min(first.bounds[i],second.bounds[i],held?held.bounds[i]:Infinity)
+        : Math.max(first.bounds[i],second.bounds[i],held?held.bounds[i]:-Infinity);
       p.cloudBoundsTex.needsUpdate=true;
       const candidates=p.cloudCandidatesTex?.image.data;
       if(candidates) {
-        for(let i=0;i<candidates.length;i++)candidates[i]=first.candidates[i]|second.candidates[i];
+        for(let i=0;i<candidates.length;i++)candidates[i]=first.candidates[i]|second.candidates[i]|(held?held.candidates[i]:0);
         p.cloudCandidatesTex.needsUpdate=true;
         const nearTex=p.volCloudMat?.uniforms?.uNearBandCandidates?.value;
         if(nearTex?.userData?.rawCandidates===p.cloudCandidatesTex && nearTex.image.data.length===candidates.length) {
@@ -160,7 +204,7 @@ export class PlanetWeatherStream {
       const atlas=texture.userData.weatherAtlas;
       // The planet allocates both sides as float32 before the first upload.
       // Only the values change during publication, so GPU views stay valid.
-      for(let i=0;i<atlas.data.length;i++) atlas.data[i]=first[key][i]*(1-mix)+second[key][i]*mix;
+      for(let i=0;i<atlas.data.length;i++) atlas.data[i]=carry(first[key][i]*(1-mix)+second[key][i]*mix,key,i);
       // The GPU's north-first texture and CPU's south-first atlas share values.
       for(let y=0;y<atlas.height;y++) texture.image.data.set(
         atlas.data.subarray(y*atlas.width*4,(y+1)*atlas.width*4),
@@ -168,12 +212,20 @@ export class PlanetWeatherStream {
       atlas.hours=hours; texture.needsUpdate=true;
     }
     p.weatherField.bindAtlases(p.cloudShadowTex.userData.weatherAtlas,p.cloudWeatherHiTex.userData.weatherAtlas);
+    this.published=true;
+    if(held)return;
     if(first!==this.committedFirst||second!==this.committedSecond) {
       // Temporal consumers keep identities, never references to worker arrays.
       p.cloudWeatherPublication={owner:this.publicationOwner,first:this.revisionAt(a),second:this.revisionAt(b)};
     }
     this.committedFirst=first;this.committedSecond=second;
     this.revision=`${p.weatherField.namespace}:${a}:${b}`;
+  }
+  snapshot() {
+    const p=this.planet,copy=data=>data?data.slice():null;
+    return {wind:copy(this.windData)||new Float32Array(0),bands:copy(p.cloudSpeciesTex?.image.data),
+      bounds:copy(p.cloudBoundsTex?.image.data),candidates:copy(p.cloudCandidatesTex?.image.data),
+      low:copy(p.cloudShadowTex.userData.weatherAtlas.data),high:copy(p.cloudWeatherHiTex.userData.weatherAtlas.data)};
   }
   dispose() {
     if(this.disposed) return;this.disposed=true;this.ready=false;this.worker?.terminate();this.frames.clear();this.pending.clear();
