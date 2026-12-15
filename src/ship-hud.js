@@ -381,8 +381,10 @@ export class ShipHUD {
       const powerKey = event.code.startsWith('Arrow')
         || (event.altKey && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code));
       if (!powerKey || this.warpRouting || !document.body.classList.contains('ui-space')) return;
-      // Arrow keys belong to the pause menu while it is open.
-      if (!this.hudVisible || document.getElementById('pause-overlay')?.classList.contains('hidden') === false) return;
+      // Arrow keys belong to the pause menu or onboard radio while open.
+      if (!this.hudVisible
+        || document.body.classList.contains('radio-open')
+        || document.getElementById('pause-overlay')?.classList.contains('hidden') === false) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.code === 'ArrowLeft' || event.code === 'KeyA') {

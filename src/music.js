@@ -18,13 +18,14 @@ export const TRACK_DEFS = [
   { id: 'orbital-shipyard', file: 'orbital-shipyard.mp3', pool: 'flight-deck', source: 'lyria', title: 'Orbital Shipyard (Night Shift)' },
   { id: 'deep-space-station', file: 'deep-space-station.mp3', pool: 'reserved:station-habitat', source: 'user', title: 'Deep Space Station' },
 
-  // --- Deep Space Cruise Pool (6 tracks, shuffled non-repeating rotation) ---
+  // --- Deep Space Cruise Pool (7 tracks, shuffled non-repeating rotation) ---
   { id: 'deep-space-1',             file: 'deep-space-1.mp3',             pool: 'cruise',                     source: 'lyria-3.5', title: '深空巡航 I · 银盘微光' },
   { id: 'deep-space-1-classic',     file: 'deep-space-1-classic.mp3',     pool: 'cruise',                     source: 'classic',   title: '深空巡航 1（经典版）' },
   { id: 'starfall-atrium',          file: 'starfall-atrium.mp3',          pool: 'cruise',                     source: 'lyria-3.5', title: '深空巡航 II · 星落中庭' },
   { id: 'starfall-atrium-classic',  file: 'starfall-atrium-classic.mp3',  pool: 'cruise',                     source: 'classic',   title: 'Starfall Atrium（经典版）' },
   { id: 'stellar-transition',       file: 'stellar-transition.mp3',       pool: 'cruise',                     source: 'lyria-3.5', title: '深空巡航 III · 双星日冕' },
   { id: 'deep-space-4',             file: 'deep-space-4.mp3',             pool: 'cruise',                     source: 'lyria-3.5', title: '深空巡航 IV · 远星孤航' },
+  { id: 'cosmic-horizon',           file: 'cosmic-horizon.mp3',           pool: 'cruise',                     source: 'lyria-3.5', title: '深空巡航 V · 宇宙地平线' },
 
   // --- Interstellar Transit, Rift Portals & Relativistic Hazards ---
   { id: 'interstellar-flight',      file: 'interstellar-flight.mp3',      pool: 'warp',                       source: 'classic',   title: '星际飞行 · 超空间跃迁' },
@@ -292,14 +293,18 @@ export class BackgroundMusic {
     this.ctx = null;
     this.filter = null;
     this.master = null;
+    this.overrideGain = null;
     this.tracks = new Map();       // id -> { el, source, gain, def, loaded, endedHandler, stopTimer }
     this.current = null;           // active track id
     this.currentPool = null;       // def.pool of active track
     this.activeTarget = null;      // canonical target ('pool:<name>' or track id)
+    this._desiredTarget = null;    // latest scene target (preserved across radio override)
     this.poolHistory = new Map();  // pool -> [trackId, ...] recent picks
     this.memory = createDirectorMemory();
     this.ready = false;
     this.paused = false;
+    this.externalOverride = false;
+    this._overrideTimer = null;
     this.muffled = false;
     this.targetVolume = MASTER_VOLUME;
     this.disposed = false;
@@ -311,9 +316,13 @@ export class BackgroundMusic {
     if (this.disposed || this.ctx || !ctx) return;
     this.ctx = ctx;
 
+    this.overrideGain = ctx.createGain();
+    this.overrideGain.gain.value = this.externalOverride ? 0.0001 : 1;
+    this.overrideGain.connect(ctx.destination);
+
     this.master = ctx.createGain();
     this.master.gain.value = 1;
-    this.master.connect(ctx.destination);
+    this.master.connect(this.overrideGain);
 
     if (typeof ctx.createBiquadFilter === 'function') {
       this.filter = ctx.createBiquadFilter();
@@ -533,9 +542,10 @@ export class BackgroundMusic {
   update(snapshot = {}) {
     if (this.disposed) return;
     const want = normalizeSelector(pickTrack(snapshot, this.memory));
+    this._desiredTarget = want;
     this._updateCabinFilter(snapshot.muffledCabin);
 
-    if (!this.ready) return;
+    if (!this.ready || this.externalOverride) return;
     if (!want) {
       if (this.current) this.silence();
       return;
@@ -544,10 +554,62 @@ export class BackgroundMusic {
     this.cue(want);
   }
 
+  // Hand audio output to an external player (e.g. onboard ShipRadio) without
+  // losing scene-director hysteresis or fetching unheard BGM tracks.
+  setExternalOverride(active, { fade = 1.0 } = {}) {
+    if (this.disposed) return;
+    const next = Boolean(active);
+    if (next === this.externalOverride) return;
+    this.externalOverride = next;
+    if (this._overrideTimer) {
+      clearTimeout(this._overrideTimer);
+      this._overrideTimer = null;
+    }
+    if (!this.ready) return;
+
+    const now = this.ctx.currentTime;
+    const dur = Math.max(0.05, fade);
+    if (this.overrideGain) {
+      this.overrideGain.gain.cancelScheduledValues(now);
+      this.overrideGain.gain.setValueAtTime(Math.max(0.0001, this.overrideGain.gain.value), now);
+      this.overrideGain.gain.linearRampToValueAtTime(next ? 0.0001 : 1, now + dur);
+    }
+
+    if (next) {
+      const pausedId = this.current;
+      const rec = pausedId ? this.tracks.get(pausedId) : null;
+      if (rec) {
+        this._overrideTimer = setTimeout(() => {
+          this._overrideTimer = null;
+          if (this.disposed || !this.externalOverride) return;
+          try { rec.el.pause(); } catch { /* already paused */ }
+        }, dur * 1000 + 60);
+      }
+      return;
+    }
+
+    // Returning control to the scene director: restore or switch directly to
+    // the latest desired scene target.
+    const want = this._desiredTarget;
+    if (!want) {
+      if (this.current) this.silence({ fade: dur });
+      return;
+    }
+    if (want === this.activeTarget && this.current) {
+      const rec = this.tracks.get(this.current);
+      if (rec && !this.paused) {
+        const p = rec.el.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      }
+      return;
+    }
+    this.cue(want, { fade: dur });
+  }
+
   setPaused(paused) {
     if (this.disposed) return;
     this.paused = paused;
-    if (!this.ready || !this.current) return;
+    if (!this.ready || !this.current || this.externalOverride) return;
     const now = this.ctx.currentTime;
     const rec = this.tracks.get(this.current);
     if (!rec) return;
@@ -565,6 +627,10 @@ export class BackgroundMusic {
     if (this.disposed) return;
     this.disposed = true;
     this.ready = false;
+    if (this._overrideTimer) {
+      clearTimeout(this._overrideTimer);
+      this._overrideTimer = null;
+    }
     for (const rec of this.tracks.values()) {
       if (rec.stopTimer) clearTimeout(rec.stopTimer);
       if (rec.endedHandler) rec.el.removeEventListener('ended', rec.endedHandler);
@@ -582,9 +648,14 @@ export class BackgroundMusic {
       try { this.master.disconnect(); } catch { /* noop */ }
       this.master = null;
     }
+    if (this.overrideGain) {
+      try { this.overrideGain.disconnect(); } catch { /* noop */ }
+      this.overrideGain = null;
+    }
     this.ctx = null;
     this.current = null;
     this.currentPool = null;
     this.activeTarget = null;
+    this._desiredTarget = null;
   }
 }

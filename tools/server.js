@@ -16,8 +16,11 @@ const MIME = {
   '.json': 'application/json',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  '.mp3': 'audio/mpeg',
+  '.woff2': 'font/woff2',
 };
 
 export function startServer(port = 0, { infinitePulse = false, archivedRoutes = false } = {}) {
@@ -57,8 +60,40 @@ export function startServer(port = 0, { infinitePulse = false, archivedRoutes = 
         if (extname(file).toLowerCase() === '.html') {
           data = Buffer.from(data.toString('utf8').replace('</head>', `  ${bootstrap}\n</head>`));
         }
+        const contentType = MIME[extname(file).toLowerCase()] || 'application/octet-stream';
+        const rangeHeader = req.headers.range;
+        if (rangeHeader && data.length > 0) {
+          const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+          if (match) {
+            const total = data.length;
+            let start = match[1] ? Number(match[1]) : 0;
+            let end = match[2] ? Number(match[2]) : total - 1;
+            if (!match[1] && match[2]) {
+              start = Math.max(0, total - Number(match[2]));
+              end = total - 1;
+            }
+            end = Math.min(end, total - 1);
+            if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start > end || start >= total) {
+              res.writeHead(416, { 'content-range': `bytes */${total}` });
+              res.end();
+              return;
+            }
+            const chunk = data.subarray(start, end + 1);
+            res.writeHead(206, {
+              'content-type': contentType,
+              'content-range': `bytes ${start}-${end}/${total}`,
+              'content-length': chunk.length,
+              'accept-ranges': 'bytes',
+              'cache-control': 'no-store',
+            });
+            res.end(chunk);
+            return;
+          }
+        }
         res.writeHead(200, {
-          'content-type': MIME[extname(file).toLowerCase()] || 'application/octet-stream',
+          'content-type': contentType,
+          'content-length': data.length,
+          'accept-ranges': 'bytes',
           'cache-control': 'no-store',
         });
         res.end(data);
