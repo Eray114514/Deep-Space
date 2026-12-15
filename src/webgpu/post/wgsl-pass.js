@@ -756,7 +756,7 @@ function uploadDataTexture(device, tex, kind, existing) {
   };
 }
 
-function resolveGpuTexture(renderer, device, tex, kind) {
+export function resolveGpuTexture(renderer, device, tex, kind) {
   if (!tex) return getDummyTexture(device, kind);
   if (typeof GPUTexture !== 'undefined' && tex instanceof GPUTexture) return tex;
 
@@ -898,6 +898,10 @@ export class WgslPass {
     for (const [key, raw] of Object.entries(textures || {})) {
       const binding = Number(key);
       if (!raw) continue;
+      if (raw.kind === 'buffer') {
+        specs.push({ binding, role: 'buffer', uniform: raw.uniform });
+        continue;
+      }
       if (raw.kind === 'sampler' || raw.samplerOnly) {
         specs.push({
           binding,
@@ -981,7 +985,9 @@ export class WgslPass {
 
     if (typeof GPUTexture !== 'undefined' && target instanceof GPUTexture) {
       return {
-        views: [target.createView({ baseMipLevel: 0, mipLevelCount: 1 })],
+        // An array render target uses the first layer as its colour
+        // attachment. Other layers may be bound separately for storage.
+        views: [target.createView({ dimension: '2d', baseMipLevel: 0, mipLevelCount: 1, arrayLayerCount: 1 })],
         formats: [this.format || target.format],
         mipTextures: [],
       };
@@ -1027,9 +1033,12 @@ export class WgslPass {
     }
 
     for (const spec of this._bindingSpecs) {
-      const threeTex = spec.uniform ? this.uniforms[spec.uniform]?.value : spec.texture;
-      if (spec.role === 'texture') {
-        const gpuTex = resolveGpuTexture(this.renderer, this.device, threeTex, spec.kind);
+      const input = spec.uniform ? this.uniforms[spec.uniform]?.value : spec.texture;
+      if (spec.role === 'buffer') {
+        entries.push({ binding: spec.binding, resource: { buffer: input } });
+        keyParts.push(input);
+      } else if (spec.role === 'texture') {
+        const gpuTex = resolveGpuTexture(this.renderer, this.device, input, spec.kind);
         keyParts.push(gpuTex);
         if (gpuTex !== spec.boundTexture) {
           spec.view = gpuTex.createView(spec.viewDescriptor || undefined);
@@ -1040,7 +1049,7 @@ export class WgslPass {
           resource: spec.view,
         });
       } else {
-        const desc = buildSamplerDescriptor(threeTex, spec.sampler);
+        const desc = buildSamplerDescriptor(input, spec.sampler);
         const sampler = getCachedSampler(this.device, desc);
         keyParts.push(sampler);
         entries.push({ binding: spec.binding, resource: sampler });
@@ -1113,6 +1122,10 @@ export class WgslPass {
     if (options?.viewport) {
       const vp = options.viewport;
       pass.setViewport(vp.x, vp.y, vp.width, vp.height, vp.minDepth ?? 0, vp.maxDepth ?? 1);
+    }
+    if (options?.scissor) {
+      const { x, y, width, height } = options.scissor;
+      pass.setScissorRect(x, y, width, height);
     }
     pass.setPipeline(pipeline);
     pass.setBindGroup(0, bindGroup);

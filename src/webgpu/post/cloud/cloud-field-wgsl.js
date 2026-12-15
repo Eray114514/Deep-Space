@@ -95,6 +95,15 @@ fn weatherAtlasSample(atlas: texture_2d<f32>, direction: vec3f) -> vec4f {
 }
 `;
 
+export const cloudLiftWGSL = /* wgsl */`
+// Stationary regional terrain elevation is stored in uSurfaceTex.g without spin.
+fn liftAt(p: vec3f) -> f32 {
+  if (U.uLiftOn <= 0.5) { return 0.0; }
+  let surface = (weatherAtlasSample(uSurfaceTex, p).g * 2.0 - 1.0) * U.uSurfaceRange;
+  return min(max(surface + 500.0 - U.uLiftBase, 0.0) * 0.85, U.uLiftMax);
+}
+`;
+
 export const cloudHelpersWGSL = /* wgsl */`
 fn sat(x: f32) -> f32 { return clamp(x, 0.0, 1.0); }
 
@@ -113,12 +122,7 @@ fn shellHits(origin: vec3f, direction: vec3f, radius: f32) -> vec2f {
   return vec2f(-b - h, -b + h);
 }
 
-// Stationary regional terrain elevation is stored in uSurfaceTex.g without spin.
-fn liftAt(p: vec3f) -> f32 {
-  if (U.uLiftOn <= 0.5) { return 0.0; }
-  let surface = (weatherAtlasSample(uSurfaceTex, p).g * 2.0 - 1.0) * U.uSurfaceRange;
-  return min(max(surface + 500.0 - U.uLiftBase, 0.0) * 0.85, U.uLiftMax);
-}
+${cloudLiftWGSL}
 `;
 
 export const cloudWeatherWGSL = /* wgsl */`
@@ -826,19 +830,25 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
 }
 `;
 
-export const shadowLookupWGSL = /* glsl */`
-fn cloudShadowAt(p: vec3f) -> f32 {
-  let uv = (vec2f(dot(p, U.uShadowX), dot(p, U.uShadowY)) - U.uShadowCenter) / U.uShadowExtent * 0.5 + 0.5;
-  let edge = smoothstep(vec2f(0.0), vec2f(0.06), uv) * smoothstep(vec2f(0.0), vec2f(0.06), 1.0 - uv);
-  return mix(1.0, textureSampleLevel(tShadow, sShadow, uv, 0.0).r, edge.x * edge.y);
-}
+export const surfaceLightingLayout = [
+  ...shadowLookupUniformLayout,
+  ['uShadowFloor', 'f32'],
+  ['uShellBase', 'f32'],
+  ['uLiftOn', 'f32'],
+  ['uLiftBase', 'f32'],
+  ['uLiftMax', 'f32'],
+  ['uSurfaceRange', 'f32'],
+  ['uFullPixelAngle', 'f32'],
+];
 
-fn cloudSurfaceShadowAt(p: vec3f, up: vec3f, rd: vec3f, distance: f32, pixelAngle: f32) -> f32 {
+export const surfaceShadowWGSL = /* wgsl */`
+fn cloudSurfaceShadowAt(p: vec3f, up: vec3f, rd: vec3f, distance: f32, pixelAngle: f32, border: f32) -> f32 {
   let uv = (vec2f(dot(p, U.uShadowX), dot(p, U.uShadowY)) - U.uShadowCenter) / U.uShadowExtent * 0.5 + 0.5;
-  let edge = smoothstep(vec2f(0.0), vec2f(0.06), uv) * smoothstep(vec2f(0.0), vec2f(0.06), 1.0 - uv);
+  let edge = smoothstep(vec2f(0.0), vec2f(border), uv) * smoothstep(vec2f(0.0), vec2f(border), 1.0 - uv);
   let shadowTexel = U.uShadowExtent / 512.0;
   let crossWidth = distance * pixelAngle;
   let ndotv = max(abs(dot(rd, up)), 0.06);
+  if (edge.x * edge.y == 0.0) { return 1.0; }
   let tangent = rd - up * dot(rd, up);
   let tLen = length(tangent);
   let majorDir = select(U.uShadowX, tangent / tLen, tLen > 1e-5);
@@ -853,6 +863,31 @@ fn cloudSurfaceShadowAt(p: vec3f, up: vec3f, rd: vec3f, distance: f32, pixelAngl
     + textureSampleLevel(tShadow, sShadow, uv + majorSpanUv * 0.375, lod).r
   );
   return mix(1.0, s, edge.x * edge.y);
+}
+
+fn cloudSurfaceLight(p: vec3f, rd: vec3f, distance: f32, border: f32) -> f32 {
+  let r = length(p);
+  let up = p / r;
+  // Terrain lift is nonnegative. Only its transition band needs the
+  // four atlas taps and longitude/latitude conversion.
+  if (r >= U.uShellBase + U.uLiftMax + 2600.0) { return 1.0; }
+  var under = 1.0;
+  if (r > U.uShellBase) {
+    let localBase = U.uShellBase + liftAt(p);
+    under = 1.0 - smoothstep(localBase, localBase + 2600.0, r);
+  }
+  let day = smoothstep(0.0, 0.14, dot(up, normalize(U.uSunDirection0)));
+  if (under * day <= 0.0) { return 1.0; }
+  let through = cloudSurfaceShadowAt(p, up, rd, distance, U.uFullPixelAngle, border);
+  return mix(1.0, mix(U.uShadowFloor, 1.0, through), day * under);
+}
+`;
+
+export const shadowLookupWGSL = /* wgsl */`
+fn cloudShadowAt(p: vec3f) -> f32 {
+  let uv = (vec2f(dot(p, U.uShadowX), dot(p, U.uShadowY)) - U.uShadowCenter) / U.uShadowExtent * 0.5 + 0.5;
+  let edge = smoothstep(vec2f(0.0), vec2f(0.06), uv) * smoothstep(vec2f(0.0), vec2f(0.06), 1.0 - uv);
+  return mix(1.0, textureSampleLevel(tShadow, sShadow, uv, 0.0).r, edge.x * edge.y);
 }
 
 fn cloudCastTau(p: vec3f, sun: vec3f, daylight: f32) -> f32 {

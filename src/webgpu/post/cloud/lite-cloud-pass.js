@@ -1,11 +1,15 @@
-// WebGPU port of src/cloud/lite-cloud-pass.js.
-// Preserves the exact CPU logic, setters, temporal history management, shadow
-// snapping, and uniform structure while executing all subpasses via WgslPass.
+// The WebGPU presets share temporal ownership, atmospheric transport and
+// composition. Ultra uses the world-space volume for the field and light.
 import * as THREE from 'three';
 import { ringShadowUniforms, bindRingShadow } from '../../../rings.js';
 import { sampleWeatherAtlas } from '../../../cloud/weather-atlas.js';
 import { liteCloudNoiseTexture, liteCloudDetailNoiseTexture, liteCloudCellTexture } from '../../../cloud/lite-cloud-noise.js';
 import { WgslPass } from '../wgsl-pass.js';
+import { ThermalVolume } from './thermal-volume.js';
+import { ThermalMarchPass } from './thermal-march-pass.js';
+import { thermalLayout, thermalShadow, thermalFieldTextures } from './thermal-field-wgsl.js';
+import { thermalNoise } from './thermal-noise.js';
+import { thermalTexture } from './thermal-forms.js';
 import { CloudLightVolume, gridSize } from './cloud-light-volume.js';
 import { OcclusionDepth } from '../../world/occlusion-depth.js';
 import {
@@ -239,6 +243,12 @@ export class LiteCloudPassWebGPU {
       uNoise: { value: null },
       uDetailNoise: { value: null },
       uCells: { value: null },
+      tForecast: { value: null },
+      uParcelShift: { value: new THREE.Vector3() },
+      uStudyAxis: { value: new THREE.Vector3() },
+      uIsolated: { value: 0 },
+      uReference: { value: 0 },
+      uInspect: { value: 0 },
       uCloudTex: { value: null },
       uCloudMat: { value: new THREE.Matrix3() },
       uSynoptic: { value: 0 },
@@ -292,6 +302,9 @@ export class LiteCloudPassWebGPU {
       uLightOrigin: { value: new THREE.Vector4(0, 0, 0, 0) },
       tCloudLight: { value: null },
       tCloudField: { value: null },
+      tThermalFar: { value: null },
+      tThermalBounds: { value: null },
+      tThermalFill: { value: null },
       uShaftStrength: { value: 0.9 },
       uPrecipitation: { value: null },
       uRainClimate: { value: new THREE.Vector3() },
@@ -313,6 +326,7 @@ export class LiteCloudPassWebGPU {
       uExtinction: extinction,
     };
     this.resolveUniforms = {
+      uThermal: { value: 0 },
       uFlightGrid: flightGrid,
       tCurrent: { value: this.target.textures[0] },
       tCurrentAux: { value: this.target.textures[1] },
@@ -341,9 +355,11 @@ export class LiteCloudPassWebGPU {
       uCurrentWeight: { value: 0.18 },
     };
     this.compositeUniforms = {
+      uSmoothDeck: { value: 1 },
       uFlightGrid: flightGrid,
       ...field,
       ...shadow,
+      uShadowOn: { value: 0 },
       tBase: { value: null },
       tSceneDepth: { value: null },
       tCloud: { value: this.target.textures[0] },
@@ -363,6 +379,8 @@ export class LiteCloudPassWebGPU {
       uSubpixel: subpixel,
     };
 
+    this.surfaceUniforms = { ...this.compositeUniforms, uShadowOn: shadow.uShadowOn };
+
     // Material-like aliases for callers/diagnostics inspecting `.marchMaterial.uniforms` etc.
     this.marchMaterial = { uniforms: this.marchUniforms, defines: { MARCH_STEPS: steps } };
     this.shadowMaterial = { uniforms: this.shadowUniforms };
@@ -370,14 +388,7 @@ export class LiteCloudPassWebGPU {
     this.compositeMaterial = { uniforms: this.compositeUniforms };
 
     const depthConsts = { USE_LOG_DEPTH: this.useLogDepth ? 1 : 0 };
-    this.shadowPass = new WgslPass(renderer, {
-      label: 'LiteCloudShadowWebGPU',
-      code: cloudShadowWGSL,
-      uniforms: this.shadowUniforms,
-      layout: cloudShadowUniformLayout,
-      textures: cloudShadowTextures,
-    });
-    this.lightVolume = new CloudLightVolume(renderer, this.marchUniforms, steps);
+    this._createVolume(steps);
     this.marchPass = this._createMarchPass(steps);
     this.resolvePass = new WgslPass(renderer, {
       label: 'LiteCloudResolveWebGPU',
@@ -398,17 +409,36 @@ export class LiteCloudPassWebGPU {
     });
   }
 
+  _createVolume(steps) {
+    const model = new URLSearchParams(globalThis.location?.search || '').get('cloudModel');
+    this.volume = steps >= 96 && model !== 'classic' ? new ThermalVolume(this.renderer, this.marchUniforms) : null;
+    this.compositeUniforms.uSmoothDeck.value = this.volume ? 0 : 1;
+    this.resolveUniforms.uThermal.value = this.volume ? 1 : 0;
+    this.lightVolume = this.volume || new CloudLightVolume(this.renderer, this.marchUniforms, steps);
+    const layout = this.volume ? [...cloudShadowUniformLayout, ...thermalLayout] : cloudShadowUniformLayout;
+    this.shadowPass = new WgslPass(this.renderer, {
+      label: 'LiteCloudShadowWebGPU',
+      code: this.volume ? thermalShadow(layout) : cloudShadowWGSL,
+      uniforms: this.shadowUniforms,
+      layout,
+      textures: this.volume ? thermalFieldTextures : cloudShadowTextures,
+    });
+  }
+
   _createMarchPass(steps) {
-    return new WgslPass(this.renderer, {
+    const options = {
       label: `LiteCloudMarchWebGPU(${steps})`,
-      code: makeCloudMarchWGSL({ steps }),
       uniforms: this.marchUniforms,
-      layout: cloudMarchUniformLayout,
-      textures: cloudMarchTextures,
       constants: () => ({
         USE_LOG_DEPTH: this.useLogDepth ? 1 : 0,
+        ...(this.volume ? { TRACE_CLOUD_SHADOW: this.marchUniforms.uReference.value } : {}),
         STELLAR_UNION_OCCLUSION: this.marchUniforms.uLocalOccluderCount?.value > 1 ? 1 : 0,
       }),
+    };
+    if (this.volume) return new ThermalMarchPass(this.renderer, options, steps);
+    return new WgslPass(this.renderer, {
+      ...options, code: makeCloudMarchWGSL({ steps }),
+      layout: cloudMarchUniformLayout, textures: cloudMarchTextures,
     });
   }
 
@@ -438,11 +468,20 @@ export class LiteCloudPassWebGPU {
     }
     if (Number.isFinite(baseScale)) this.baseScale = THREE.MathUtils.clamp(baseScale, 0.2, 1);
     if (Number.isInteger(steps) && steps !== this.steps) {
-      if (gridSize(steps) !== this.lightVolume.size) {
+      if (gridSize(steps) !== this.lightVolume.size || (this.steps >= 96) !== (steps >= 96)) {
         this.historyValid = false;
+        this._disposeListener();
         this.lightVolume.releaseTargets();
         this.lightVolume.dispose();
-        this.lightVolume = new CloudLightVolume(this.renderer, this.marchUniforms, steps);
+        this.marchUniforms.uIsolated.value = 0;
+        this.marchUniforms.uReference.value = 0;
+        this.marchUniforms.uInspect.value = 0;
+        this.shadowPass.dispose();
+        this.shadowCache.age = Infinity;
+        this._createVolume(steps);
+        const planet = this.activePlanet;
+        this.activePlanet = null;
+        this.setActivePlanet(planet);
       }
       this.steps = steps;
       this.marchMaterial.defines.MARCH_STEPS = steps;
@@ -487,14 +526,17 @@ export class LiteCloudPassWebGPU {
     if (next !== this.activePlanet) {
       if (this.activePlanet) this.activePlanet.liteCloudActive = false;
       this.activePlanet = next;
+      this.listenerDensity = 0;
       this.rainTexture?.dispose();
       this.rainTexture = null;
       this.marchUniforms.uPrecipitation.value = null;
       if (next) {
         const u = this.marchUniforms;
         u.uNoise.value = liteCloudNoiseTexture();
-        u.uDetailNoise.value = liteCloudDetailNoiseTexture();
-        u.uCells.value = liteCloudCellTexture();
+        u.uDetailNoise.value = this.volume ? thermalNoise() : liteCloudDetailNoiseTexture();
+        u.uCells.value = this.volume ? thermalTexture() : liteCloudCellTexture();
+        const seed = next.intSeed || 0;
+        u.uParcelShift.value.set(seed & 1023, (seed >>> 10) & 1023, (seed >>> 20) & 1023).multiplyScalar(1 / 1024);
         u.uSynoptic.value = next.weatherField?.synoptic ? 1 : 0;
         // Marine inversion, freezing air and aridity. A diagnostic weather
         // fixture keeps its prescribed appearance on every planet.
@@ -520,7 +562,7 @@ export class LiteCloudPassWebGPU {
         u.uShellDepth.value = shellDepth;
         u.uShellBase.value = next.R + base;
         u.uShellTop.value = next.R + base + shellDepth + maxLift + lclHeadroom;
-        u.uExtinction.value = 0.005 / Math.pow(tropoScale, 0.55);
+        u.uExtinction.value = (this.volume ? 0.063 : 0.005) / Math.pow(tropoScale, 0.55);
         u.uCloudTint.value.set(
           next.type === 'toxic' ? 0xc8e890
             : next.type === 'desert' ? 0xfff0dc
@@ -667,18 +709,24 @@ export class LiteCloudPassWebGPU {
     // several frames. Keep the entire sun projection with the map so
     // neither camera rotation nor texel snapping can slide its shadows.
     const cache = this.shadowCache;
-    const cruise = this.lightVolume.size > 48 && radius > u.uShellBase.value && radius < u.uShellTop.value;
+    const cruise = Boolean(this.volume) ||
+      (this.lightVolume.size > 48 && radius > u.uShellBase.value && radius < u.uShellTop.value);
+    // The full sun map is independent of the camera frustum. Keep its
+    // transform intact across turns and refresh before advection drifts
+    // by a third of a texel. The projected map fades at its margins.
+    const reuseDistance = this.volume ? extent * 0.045 : 3 * texel;
+    const reuseFrames = this.volume ? Infinity : 3;
     const weather = u.uCloudTex.value;
     const surface = u.uSurfaceTex.value;
-    if (cruise && this.historyValid && cache.age < 3
+    if (cruise && this.historyValid && cache.age < reuseFrames
       && cache.planet === planet && extent === u.uShadowExtent.value
       && weather === cache.weather && weather.version === cache.version
       && surface === cache.surface && surface.version === cache.surfaceVersion
-      && camera.distanceToSquared(cache.eye) < (3 * texel) ** 2
+      && camera.distanceToSquared(cache.eye) < reuseDistance ** 2
       && _sun.distanceToSquared(cache.sun) < 1e-7
       && Math.abs(u.uEvolve.value - cache.evolve) < 0.0005
       && cache.sample.copy(cache.eye).applyMatrix3(u.uCloudMat.value)
-        .distanceToSquared(cache.deck) < (0.25 * texel) ** 2) {
+        .distanceToSquared(cache.deck) < ((this.volume ? 0.33 : 0.25) * texel) ** 2) {
       cache.age++;
       return;
     }
@@ -736,12 +784,13 @@ export class LiteCloudPassWebGPU {
     }
     if (!this.listenerProbe) {
       const target = new THREE.RenderTarget(1, 1, { depthBuffer: false });
+      const layout = this.volume ? [...cloudListenerUniformLayout, ...thermalLayout] : cloudListenerUniformLayout;
       const pass = new WgslPass(this.renderer, {
         label: 'LiteCloudListenerProbeWebGPU',
-        code: cloudListenerWGSL,
+        code: this.volume ? thermalShadow(layout, true) : cloudListenerWGSL,
         uniforms: u,
-        layout: cloudListenerUniformLayout,
-        textures: cloudListenerTextures,
+        layout,
+        textures: this.volume ? thermalFieldTextures : cloudListenerTextures,
       });
       const device = this.renderer.backend.device;
       const readBuffer = device.createBuffer({
@@ -763,17 +812,53 @@ export class LiteCloudPassWebGPU {
     device.queue.submit([enc.finish()]);
     probe.readBuffer.mapAsync(GPUMapMode.READ).then(() => {
       const px = new Uint8Array(probe.readBuffer.getMappedRange());
-      if (this.activePlanet === planet && this.sampleListener) this.listenerDensity = px[0] / 255;
+      if (this.listenerProbe === probe && this.activePlanet === planet && this.sampleListener) this.listenerDensity = px[0] / 255;
       probe.readBuffer.unmap();
     }).catch(() => {
-      this.listenerDensity = 0;
+      if (this.listenerProbe === probe) this.listenerDensity = 0;
     }).finally(() => {
       probe.busy = false;
     });
   }
 
+  #prepareField(planet) {
+    const u = this.marchUniforms;
+    const isSynoptic = Boolean(planet.weatherField?.synoptic);
+    u.uCloudTex.value = planet.cloudShadowTex;
+    this.#updatePrecipitation(planet, u);
+    u.uSurfaceTex.value = planet.cloudWeatherHiTex || planet.cloudShadowTex;
+    u.uSynoptic.value = isSynoptic ? 1 : 0;
+    u.uHasHiAtlas.value = planet.cloudWeatherHiTex ? 1 : 0;
+    u.uLiftOn.value = isSynoptic && this.terrainLift && Boolean(planet.cloudWeatherHiTex) ? 1 : 0;
+    _matrix.makeRotationFromQuaternion(_quaternion.copy(planet.cloudMesh.quaternion).invert());
+    u.uCloudMat.value.setFromMatrix4(_matrix);
+    u.uFrame.value = this.temporalEnabled || this.animateJitter ? (this.frame = (this.frame + 1) % 1024) : 0;
+
+    u.uEvolve.value = ((planet.weatherHours || 0) / EVOLVE_HOURS) % 1024;
+    this.volume?.prepare(planet);
+    if (this.sampleListener || this.listenerDensity) this.#sampleListener(planet, u);
+    u.uShadowOn.value = this.shadowsEnabled ? 1 : 0;
+  }
+
+  // The sky and cloud draws share a command encoder. Give the air pass
+  // a complete sun projection before it integrates the view ray.
+  prepareSurfaceShadow(encoder, view, height) {
+    if (!this.volume || !this.shadowsEnabled || !this.atmospherePass.uniforms.uEnabled.value) return null;
+    const planet = this.activePlanet;
+    // The atmosphere normally refreshes these matrices later, during
+    // its draw. The shadow frustum must already see this frame's turn.
+    this.camera.updateWorldMatrix(false, false, true);
+    this.marchUniforms.uCameraWorld.value.copy(this.camera.matrixWorld);
+    this.marchUniforms.uInvProjection.value.copy(view?.inverseProjection || this.camera.projectionMatrixInverse);
+    this.#prepareField(planet);
+    this.#renderShadowMap(planet, encoder);
+    const c = this.compositeUniforms;
+    c.uFullPixelAngle.value = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov || 60) / 2) / Math.max(1, height);
+    return this.surfaceUniforms;
+  }
+
   // Accepts the native post chain's view, as well as the renderer-pass signature.
-  render(arg0, arg1 = null, arg2 = null, sharedEncoder = null) {
+  render(arg0, arg1 = null, arg2 = null, sharedEncoder = null, surface = null) {
     let readBuffer;
     let writeBuffer;
     let view = null;
@@ -796,27 +881,17 @@ export class LiteCloudPassWebGPU {
       (view?.jitterPixels.x ?? 0) / readBuffer.width,
       (view?.jitterPixels.y ?? 0) / readBuffer.height,
     );
-    const isSynoptic = Boolean(planet.weatherField?.synoptic);
-    u.uCloudTex.value = planet.cloudShadowTex;
-    this.#updatePrecipitation(planet, u);
-    u.uSurfaceTex.value = planet.cloudWeatherHiTex || planet.cloudShadowTex;
-    u.uSynoptic.value = isSynoptic ? 1 : 0;
-    u.uHasHiAtlas.value = planet.cloudWeatherHiTex ? 1 : 0;
-    u.uLiftOn.value = isSynoptic && this.terrainLift && Boolean(planet.cloudWeatherHiTex) ? 1 : 0;
-    _matrix.makeRotationFromQuaternion(_quaternion.copy(planet.cloudMesh.quaternion).invert());
-    u.uCloudMat.value.setFromMatrix4(_matrix);
-    u.uFrame.value = this.temporalEnabled || this.animateJitter ? (this.frame = (this.frame + 1) % 1024) : 0;
-
-    u.uEvolve.value = ((planet.weatherHours || 0) / EVOLVE_HOURS) % 1024;
-    if (this.sampleListener || this.listenerDensity) this.#sampleListener(planet, u);
-    u.uShadowOn.value = this.shadowsEnabled ? 1 : 0;
+    if (!surface) this.#prepareField(planet);
+    // Composite shading is the fallback for a standalone pass with no
+    // participating atmosphere, and for the lighter presets.
+    this.compositeUniforms.uShadowOn.value = surface ? 0 : u.uShadowOn.value;
     // These passes have distinct uniforms and consume the previous pass's
     // textures. Submit them in dependency order in one command buffer.
     const device = this.renderer.backend.device;
     const encoder = sharedEncoder ?? device.createCommandEncoder({ label: 'LiteCloud' });
     const viewSpan = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov || 60) / 2);
     this.compositeUniforms.uFullPixelAngle.value = viewSpan / Math.max(1, readBuffer.height);
-    if (this.shadowsEnabled) this.#renderShadowMap(planet, encoder);
+    if (!surface && this.shadowsEnabled) this.#renderShadowMap(planet, encoder);
     this.lightVolume.render(encoder);
     // Keep stochastic reconstruction for the small grid, orbit and
     // unlit scenes. Match the near-field transition used by the march.
@@ -966,17 +1041,23 @@ export class LiteCloudPassWebGPU {
     this.shadowCache.age = Infinity;
     this.shadowTarget.dispose();
     this.lightVolume.releaseTargets();
+    this.marchPass.releaseTargets?.();
     for (const target of this.history) target.dispose();
     this.historyValid = false;
   }
 
-  dispose() {
+  _disposeListener() {
+    this.listenerDensity = 0;
     if (this.listenerProbe) {
       this.listenerProbe.target.dispose();
       this.listenerProbe.pass.dispose();
       this.listenerProbe.readBuffer.destroy();
       this.listenerProbe = null;
     }
+  }
+
+  dispose() {
+    this._disposeListener();
     if (this.activePlanet) this.activePlanet.liteCloudActive = false;
     this.activePlanet = null;
     this.releaseTargets();

@@ -98,7 +98,10 @@ try {
   const dusk = [0.8160902460924662, -0.09166666666666656, -0.5706083879991253];
   const forward = [0.573020950602349, 0, 0.8195407190437705];
   const quality = process.argv.includes('--ultra') ? 'ultra' : 'balanced';
-  await page.goto(`http://127.0.0.1:${port}/?renderer=webgpu&quality=${quality}&fsr=native&time=${hours}&freeze=1&nohero=1`);
+  // Pixel windows below belong to the classic field. Exercise it even
+  // on Ultra so the opt-out path continues to meet its existing limits.
+  console.log('Classic cloud relief', quality);
+  await page.goto(`http://127.0.0.1:${port}/?renderer=webgpu&quality=${quality}&cloudModel=classic&fsr=native&time=${hours}&freeze=1&nohero=1`);
   await page.waitForFunction(() => window.NMS?.booted, null, { timeout: 180000 });
   await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
   await page.evaluate(() => {
@@ -106,7 +109,7 @@ try {
     NMS.resetAdaptiveQuality();
   });
 
-  async function capture(dir, height, pitch, measure, clearance = false, heading = forward) {
+  async function capture(dir, height, pitch, measure, clearance = false, heading = forward, settle = 48) {
     const altitude = await page.evaluate(({ dir, height, pitch, hours, forward, clearance }) => {
       NMS.setTime(hours);
       const pose = pitch == null ? { dir } : { dir, pitch, forward, horizon: true };
@@ -127,7 +130,8 @@ try {
       NMS.shipVisible(false);
       return NMS._pipeline.frameState.sequence;
     });
-    await page.waitForFunction(start => NMS._pipeline.frameState.sequence - start >= 48, start, { timeout: 90000 });
+    await page.waitForFunction(([start, frames]) => NMS._pipeline.frameState.sequence - start >= frames,
+      [start, settle], { timeout: 90000 });
     const stats = measure(PNG.sync.read(await page.screenshot()));
     console.log(height, stats);
     return stats;
@@ -320,8 +324,16 @@ try {
   // The camera crosses the geometric shell at 2,152 m, slightly below
   // this bank. The shadow on its underside used to flash at the crossing.
   const underside = image => detail(image, 30, 240).shade;
-  const beforeExit = await capture(coast, 2158, -0.143, underside);
-  const afterExit = await capture(coast, 2146, -0.143, underside);
+  // Jumping from the dark valley to the bright coastline leaves the
+  // exposure meter adapting beyond frame 48. Let both endpoints settle
+  // and also straddle the actual shell within one metre to separate a
+  // discontinuity from the normal parallax across the 12 m interval.
+  const atBase = height => capture(coast, height, -0.143, underside, false, forward, 96);
+  const beforeExit = await atBase(2158);
+  const afterExit = await atBase(2146);
+  const justBelow = await atBase(2151);
+  const justAbove = await atBase(2152);
+  assert.ok(Math.abs(justAbove - justBelow) < 1, 'Cloud underside jumped at the geometric base');
   const ice = await capture(coast, 9000, 0.35, image => detail(image, 90, 650));
   // Exclude the stellar disc and the bright horizon.
   const sunset = await capture(dusk, 56000, -0.45, image => detail(image, 550, 980));
@@ -418,4 +430,8 @@ try {
 } finally {
   await browser.close();
   server.close();
+}
+
+if (process.argv.includes('--ultra') && !process.argv.includes('--classic')) {
+  await import('./cloudvolumegputest.js');
 }

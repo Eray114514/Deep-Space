@@ -2,14 +2,17 @@
 import { ATMOSPHERE_VIEW_STEPS } from '../../../atmosphere-quadrature.js';
 import { wgslStructFromLayout, fullscreenVsWGSL, depthHelpersWGSL } from '../common/depth-wgsl.js';
 import { atmosphereTransportUniformLayout, makeAtmosphereTransportWGSL } from './atmosphere-transport-wgsl.js';
+import { cloudLiftWGSL, surfaceLightingLayout, surfaceShadowWGSL, weatherAtlasWGSL } from '../cloud/cloud-field-wgsl.js';
 
-export const atmospherePassUniformLayout = atmosphereTransportUniformLayout;
+export const atmospherePassUniformLayout = [...atmosphereTransportUniformLayout, ...surfaceLightingLayout];
 
 export const atmospherePassTextures = {
   1: { uniform: 'tBase', kind: '2d', sampler: true },
   3: { uniform: 'tSceneDepth', kind: 'depth' },
   4: { uniform: 'tOpticalDepth', kind: '2d', sampler: true },
   6: { uniform: 'tMultipleScattering', kind: '2d', sampler: true },
+  8: { uniform: 'tShadow', kind: '2d', sampler: true },
+  10: { uniform: 'uSurfaceTex', kind: '2d' },
 };
 
 export const atmospherePassWGSL = /* wgsl */`
@@ -23,6 +26,13 @@ ${wgslStructFromLayout('AtmosphereUniforms', atmospherePassUniformLayout)}
 @group(0) @binding(5) var sOpticalDepth: sampler;
 @group(0) @binding(6) var tMultipleScattering: texture_2d<f32>;
 @group(0) @binding(7) var sMultipleScattering: sampler;
+@group(0) @binding(8) var tShadow: texture_2d<f32>;
+@group(0) @binding(9) var sShadow: sampler;
+@group(0) @binding(10) var uSurfaceTex: texture_2d<f32>;
+
+${weatherAtlasWGSL}
+${cloudLiftWGSL}
+${surfaceShadowWGSL}
 
 ${fullscreenVsWGSL}
 ${depthHelpersWGSL}
@@ -57,7 +67,15 @@ fn isNonFinite3(v: vec3f) -> bool {
   if (hasSurface) {
     let forwardDistance = decodeLinearDepth(sceneDepth, U.uInvProjection, U.uCameraFar);
     let forwardCosine = max(-directionView.z, 0.0005);
-    t1 = min(t1, forwardDistance / forwardCosine);
+    let distance = forwardDistance / forwardCosine;
+    t1 = min(t1, distance);
+    // Shadow the surface before air transport. Projecting the shadow
+    // onto the final colour would also darken all the sky light between
+    // the camera and a distant ocean, revealing the edge of the atlas.
+    if (U.uShadowOn > 0.5) {
+      let shade = cloudSurfaceLight(U.uCameraLocal + direction * distance, direction, distance, 0.20);
+      base = vec4f(base.rgb * shade, base.a);
+    }
   }
   if (t1 <= t0) {
     return base;

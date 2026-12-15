@@ -1,0 +1,693 @@
+// Three nested, toroidally addressed grids. Voxels are fixed to the wind
+// frame, not the eye. Every view of a location reads the same eight cells.
+import * as THREE from 'three';
+import { computeUniformLayout, packUniforms, resolveGpuTexture } from '../wgsl-pass.js';
+import { wgslStructFromLayout } from '../common/depth-wgsl.js';
+import { cloudFieldBindingsWGSL, cloudFieldUniformLayout } from './cloud-field-wgsl.js';
+import { thermalFieldWGSL, thermalForecastWGSL, thermalLayout } from './thermal-field-wgsl.js';
+import { thermalTexture } from './thermal-forms.js';
+
+export const thermalSize = 160;
+// Screen-space interval tiles. The producer uses whole 8 × 8 workgroups.
+export const tileColumns = 136;
+export const tileRows = 80;
+const solarSide = 208;
+const layout = [
+  ...cloudFieldUniformLayout, ...thermalLayout,
+  ['uSolarFrame', 'mat3x3f'], ['uSolarOrigin', 'vec4f'],
+  ['uGrid', 'vec4f'], ['uPrevious', 'vec4f'],
+  ['uSunDirection0', 'vec3f'], ['uExtinction', 'f32'],
+  ['uSunDirection1', 'vec3f'], ['uSunEnergy1', 'f32'],
+  ['uReuse', 'vec4f'], ['uCameraLocal', 'vec3f'],
+  ['uInvProjection', 'mat4x4f'], ['uCameraWorld', 'mat4x4f'], ['uWorldToLocal', 'mat4x4f'],
+];
+const packed = computeUniformLayout(layout);
+
+const header = /* wgsl */`
+${wgslStructFromLayout('ThermalUniforms', layout)}
+@group(0) @binding(0) var<uniform> U: ThermalUniforms;
+@group(0) @binding(10) var result: texture_storage_3d<rgba8unorm, write>;
+fn side() -> i32 { return i32(textureDimensions(result).x); }
+fn cellAt(id: vec3u) -> vec3i {
+  return vec3i(id) + vec3i(U.uGrid.xyz) - side() / 2;
+}
+fn wrapped(cell: vec3i) -> vec3i {
+  return (cell % side() + side()) % side();
+}
+`;
+
+const forecastCode = /* wgsl */`
+${wgslStructFromLayout('ThermalUniforms', layout)}
+@group(0) @binding(0) var<uniform> U: ThermalUniforms;
+${cloudFieldBindingsWGSL}
+@group(0) @binding(10) var result: texture_storage_2d_array<rgba16float, write>;
+${thermalForecastWGSL}
+@compute @workgroup_size(8,8)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let size = textureDimensions(result);
+  let index = vec2i(id.xy);
+  let lon = ((f32(id.x) + 0.5) / f32(size.x) - 0.5) * 6.28318530718;
+  let angle = f32(id.y) / f32(size.y - 1u) * 3.14159265359;
+  let r = select(sin(angle), 0.0, id.y == 0u || id.y == size.y - 1u);
+  let q = vec3f(-r * cos(lon), cos(angle), -r * sin(lon)) * U.uShellBase;
+  let column = forecastAt(q);
+  textureStore(result, index, 0, column.bounds);
+  textureStore(result, index, 1, column.drift);
+  textureStore(result, index, 2, column.layers);
+}
+`;
+
+const horizonPitch = 512;
+const densityCode = /* wgsl */`
+${header}
+${cloudFieldBindingsWGSL}
+@group(0) @binding(8) var tForecast: texture_2d_array<f32>;
+${thermalFieldWGSL}
+@compute @workgroup_size(4,4,4)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let cell = cellAt(id);
+  if (all(abs(vec3f(cell) + 0.5 - U.uPrevious.xyz) < vec3f(U.uPrevious.w))) { return; }
+  let q = (vec3f(cell) + 0.5) * U.uGrid.w;
+  let index = wrapped(cell);
+  var output = vec4f(0.0);
+  let r = length(q);
+  if (r >= U.uShellBase && r <= U.uShellTop) {
+    let weather = thermalWeather(q);
+    let fw = min(62.0, 0.58 * U.uGrid.w);
+    let field = encodeParcel(thermalShape(q, weather, fw));
+    let extinction = vapourInColumn(q, field, fw, weather);
+    output = vec4f(field, 0.0, extinction, 1.0);
+  }
+  textureStore(result, index, output);
+}
+`;
+
+// The last part of the solar ray can pass through a narrow gap in a
+// separate bank. Integrating down the sun axis avoids filtering the
+// gap shut at each handoff between the three view-centred grids.
+export const solarWidth = 112;
+export const solarStep = 185;
+const solarCode = /* wgsl */`
+${header}
+${cloudFieldBindingsWGSL}
+@group(0) @binding(8) var tForecast: texture_2d_array<f32>;
+${thermalFieldWGSL}
+
+var<workgroup> prefix: array<f32, 256>;
+
+fn solarMass(cell: vec3f) -> f32 {
+  let pitch = vec3f(${solarWidth}.0, ${solarWidth}.0, ${solarStep}.0) * U.uSolarOrigin.w;
+  let q = U.uSolarFrame * ((cell + 0.5) * pitch);
+  let r = length(q);
+  if (r < U.uShellBase || r >= U.uShellTop) { return 0.0; }
+  let w = thermalWeather(q);
+  let offset = r - U.uShellBase - w.bounds.x;
+  if (layerGap(offset, w) > 460.0) { return 0.0; }
+  let field = thermalShape(q, w, 43.0 * U.uSolarOrigin.w);
+  let d = vapourInColumn(q, encodeParcel(field), 43.0 * U.uSolarOrigin.w, w);
+  return pitch.z * U.uExtinction * d;
+}
+
+@compute @workgroup_size(128)
+fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) k: u32) {
+  let size = textureDimensions(result);
+  let cell = U.uSolarOrigin.xyz + vec3f(vec3u(group.xy, k)) - vec3f(size) * 0.5;
+  let mass = solarMass(cell);
+  var a = mass;
+  var b = 0.0;
+  if (k + 128u < size.z + 92u) { b = solarMass(cell + vec3f(0.0, 0.0, 128.0)); }
+  // Inclusive scan of the preceding 128 cells. The extra 92 cells
+  // give every output the same 17 km of shadow, even at the edge
+  // of the box. Slots beyond 127 need two partial sums.
+  prefix[k] = a;
+  prefix[k + 128u] = b;
+  workgroupBarrier();
+  for (var stride = 1u; stride < 128u; stride *= 2u) {
+    if (k >= stride) { a += prefix[k - stride]; }
+    b += prefix[k + 128u - stride];
+    workgroupBarrier();
+    prefix[k] = a;
+    prefix[k + 128u] = b;
+    workgroupBarrier();
+  }
+  if (k < size.z) {
+    let tail = k + 92u;
+    var total = prefix[tail];
+    if (tail >= 128u) { total += prefix[tail - 128u]; }
+    let tau = max(0.0, total - a + 0.5 * mass);
+    textureStore(result, vec3i(vec2i(group.xy), i32(k)), vec4f(0.0, 1.0 / (1.0 + 0.25 * tau), 0.0, 1.0));
+  }
+}
+`;
+
+const lightCode = /* wgsl */`
+${header}
+@group(0) @binding(1) var field: texture_3d<f32>;
+@group(0) @binding(2) var linearRepeat: sampler;
+@group(0) @binding(3) var parent: texture_3d<f32>;
+
+fn mass(uv: vec3f) -> f32 {
+  return textureSampleLevel(field, linearRepeat, uv, 0).b;
+}
+
+// The last density ring extends the light rays past the shaded
+// volumes. At low sun a separate cloud bank can cast across the gap.
+fn horizon(uv: vec3f, s: vec3f, thickness: f32) -> f32 {
+  let k = 288.0 / ${horizonPitch}.0;
+  let start = (uv + 18.0 * s) * k;
+  // A low sun sees a long path through the same horizontal sheet.
+  // Allow for correlated holes along that path. The correction vanishes
+  // as the ray rises through separate layers.
+  let zenith = normalize(uv);
+  let vertical = smoothstep(0.08, 0.79, abs(dot(zenith, s)) * f32(side()));
+  let spread = mix(30.0, 7.5, vertical);
+  var tau = 0.0;
+  for (var i = 0; i < 25; i++) {
+    let point = start + s * (0.50 + f32(i));
+    let v = textureSampleLevel(parent, linearRepeat, point, 0.0);
+    let t = thickness * v.b / k;
+    tau += t * (0.005 + 0.73 * t / (spread + t));
+    // A ray entering from below can start in empty air and encounter
+    // a bank farther on. Only exit past the outer edge of the shell.
+    if (tau > 54.0) { break; }
+    if (v.a < 0.006 && length(point) * (f32(side()) * U.uGrid.w / k) > U.uShellTop) { break; }
+  }
+  return tau;
+}
+
+fn beam(uv: vec3f, s: vec3f, atCell: f32) -> f32 {
+  return 0.5 * atCell + mass(uv + s) + mass(uv + 2.0 * s)
+    + 1.5 * mass(uv + 3.25 * s) + 2.0 * mass(uv + 5.0 * s)
+    + 3.0 * mass(uv + 7.5 * s) + 4.0 * mass(uv + 11.0 * s)
+    + 5.0 * mass(uv + 15.5 * s);
+}
+
+@compute @workgroup_size(4,4,4)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let cell = cellAt(id);
+  let index = wrapped(cell);
+  // The halo is wider than the longest ray above. Previously valid
+  // probes are unchanged when just the ring buffer scrolls.
+  if (all(abs(vec3f(cell) + 0.5 - U.uReuse.xyz) < vec3f(U.uReuse.w))) { return; }
+  let here = textureLoad(field, index, 0);
+  let offset = vec3f(id) + 0.5 - f32(side() / 2);
+  if (any(abs(offset) > vec3f(f32(side() / 2 - 20)))) { return; }
+  let coord = vec3f(cell) + 0.5;
+  let uv = coord / f32(side());
+  let s = normalize(U.uCloudMat * U.uSunDirection0) / f32(side());
+  let up = normalize(coord) / f32(side());
+  let thickness = U.uGrid.w * U.uExtinction;
+  var tau = beam(uv, s, here.b) * thickness;
+  let s2 = U.uCloudMat * U.uSunDirection1 / f32(side());
+  var tau2 = 0.0;
+  if (U.uSunEnergy1 > 0.001) { tau2 = beam(uv, s2, here.b) * thickness; }
+  let zenith = 0.5 * here.b + 1.5 * mass(uv + 1.25 * up) + 3.0 * mass(uv + 3.5 * up)
+    + 5.0 * mass(uv + 7.5 * up) + 8.0 * mass(uv + 14.0 * up);
+  var sky = exp(-0.33 * zenith * thickness);
+  if (U.uPrevious.w > 0.0) {
+    let ratio = (U.uGrid.w * f32(side())) / (U.uPrevious.w * f32(textureDimensions(parent).x));
+    let beyond = textureSampleLevel(parent, linearRepeat, (uv + 18.0 * s) * ratio, 0);
+    let above = textureSampleLevel(parent, linearRepeat, (uv + 18.0 * up) * ratio, 0);
+    tau += 4.0 * (1.0 / max(beyond.b, 0.032) - 1.0);
+    if (U.uSunEnergy1 > 0.001) {
+      let other = textureSampleLevel(parent, linearRepeat, (uv + 18.0 * s2) * ratio, 0);
+      tau2 += 4.0 * (1.0 / max(other.g, 0.032) - 1.0);
+    }
+    sky *= above.a;
+  } else {
+    if (tau < 42.0) { tau += horizon(uv, s, thickness); }
+    if (U.uSunEnergy1 > 0.001 && tau2 < 42.0) { tau2 += horizon(uv, s2, thickness); }
+    if (sky > 0.01) { sky *= exp(-0.33 * horizon(uv, up, thickness)); }
+  }
+  textureStore(result, index, vec4f(here.r, 1.0 / (1.0 + 0.25 * vec2f(tau2, tau)), sky));
+}
+`;
+
+// Integrate an angular neighbourhood after all direct visibility is
+// available. Half-rate probes are fixed to pairs of cells. Their outer
+// six-cell stencil remains inside the visibility guard band. The three
+// levels share one texture. Unlike the rolling primary fields these small
+// volumes are addressed relative to the snapped centre, with a border.
+export const fillSize = 48;
+const fillCode = /* wgsl */`
+${header}
+@group(0) @binding(1) var lightGrid: texture_3d<f32>;
+@group(0) @binding(3) var densityGrid: texture_3d<f32>;
+@group(0) @binding(2) var linearRepeat: sampler;
+
+fn gather(origin: vec3f, dir: vec3f) -> vec3f {
+  var incident = vec3f(0.0);
+  var through = 1.0;
+  let stride = vec3f(1.7, 3.9, 6.8);
+  let sampleAt = vec3f(0.85, 3.50, 9.0);
+  for (var j = 0; j < 3; j++) {
+    let uv = origin + dir * (sampleAt[j] / f32(textureDimensions(lightGrid).x));
+    let v = textureSampleLevel(lightGrid, linearRepeat, uv, 0);
+    let density = textureSampleLevel(densityGrid, linearRepeat, uv, 0).b;
+    // Estimate the occupied fraction of this cone. Radiation reflected
+    // by a sunlit wall and open sky have different colours at sunset.
+    let radius = max(55.0, U.uGrid.w * 0.65 * stride[j]);
+    let interior = (v.r - 0.5) * 1344.0 - 20.0;
+    let covered = smoothstep(-radius, radius, interior);
+    let fill = mix(density, covered, 0.04 + 0.13 * f32(j));
+    let loss = 1.0 - exp(-0.32 * U.uExtinction * U.uGrid.w * stride[j] * fill);
+    let lit = select(v.b, mix(v.b, v.g, U.uSunEnergy1), U.uSunEnergy1 > 0.001);
+    incident.y += through * loss * lit * (0.46 + 0.54 * lit);
+    incident.z += through * loss * v.a;
+    through *= 1.0 - loss;
+  }
+  incident.x = through;
+  return incident;
+}
+
+@compute @workgroup_size(4,4,4)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let index = vec3i(id);
+  let centre = floor(U.uGrid.xyz * 0.5) * 2.0;
+  let cell = centre + 2.0 * vec3f(id) - ${fillSize - 1}.0;
+  let uv = cell / f32(textureDimensions(lightGrid).x);
+  let up = normalize(cell);
+  var sky = 0.0;
+  var sun = 0.0;
+  var diffuse = 0.0;
+  var open = 0.0;
+  // Antipodal quadrature. Rotate away from the axes of the data grid.
+  for (var i = 0u; i < 8u; i++) {
+    let f = vec3f(vec3u(i, i >> 1u, i >> 2u) & vec3u(1u)) - 0.5;
+    let direction = vec3f(dot(f, vec3f(0.8, -0.48, 0.36)), dot(f, vec3f(0.6, 0.64, -0.48)),
+      dot(f, vec3f(0.0, 0.6, 0.8))) * 1.15470054;
+    let probe = gather(uv, direction);
+    let weight = 1.0 + dot(up, direction);
+    sky += weight * probe.x;
+    sun += probe.y;
+    diffuse += probe.z;
+    open += probe.x;
+  }
+  textureStore(result, index, 0.125 * vec4f(sky, sun, diffuse, open));
+}
+`;
+
+
+// Short random walks in dense water redistribute light falling on the
+// exposed tops and neighbouring walls. Diffuse the incident flux, not
+// the line-of-sight opacity or the sharp single-scattering visibility.
+// Both shells are inside the two-probe margin at the grid handoff.
+const diffusionCode = /* wgsl */`
+${header}
+@group(0) @binding(1) var source: texture_3d<f32>;
+@group(0) @binding(2) var linearRepeat: sampler;
+
+fn average(uv: vec3f, radius: f32) -> vec4f {
+  var sum = vec4f(0.0);
+  for (var i = 0u; i < 8u; i++) {
+    let sign = vec3f(vec3u(i, i >> 1u, i >> 2u) & vec3u(1u)) - 0.5;
+    sum += textureSampleLevel(source, linearRepeat, uv + sign * (radius * 2.0 / ${fillSize}.0), 0);
+  }
+  return sum * 0.125;
+}
+
+@compute @workgroup_size(4,4,4)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let index = vec3i(id);
+  let uv = (vec3f(id) + 0.5) / ${fillSize}.0;
+  let local = textureLoad(source, index, 0);
+  let spread = 0.55 * average(uv, 0.78) + 0.45 * average(uv, 1.65);
+  let sky = 0.6 * local.z + 0.4 * spread.z + 0.35 * spread.x;
+  let sun = 0.49 * local.y + 0.78 * spread.y;
+  let layer = i32(U.uPrevious.x) * ${fillSize};
+  textureStore(result, index + vec3i(0, 0, layer), vec4f(local.x, sun, sky, local.a));
+}
+`;
+
+
+// A tile supplies potential intervals only. Neither its density nor
+// its depth is displayed. Sweep a padded cone along the centre ray,
+// retaining the outer support and the largest intervening clear run.
+const boundsCode = /* wgsl */`
+${wgslStructFromLayout('ThermalUniforms', layout)}
+@group(0) @binding(0) var<uniform> U: ThermalUniforms;
+${cloudFieldBindingsWGSL}
+@group(0) @binding(8) var tForecast: texture_2d_array<f32>;
+@group(0) @binding(10) var<storage, read_write> result: array<vec4f>;
+${thermalFieldWGSL}
+
+@compute @workgroup_size(8,8)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let size = vec2f(${tileColumns}.0, ${tileRows}.0);
+  let index = id.y * ${tileColumns}u + id.x;
+  let ndc = ((vec2f(id.xy) + 0.5) / size - 0.5) * vec2f(2.0, -2.0);
+  let view = U.uInvProjection * vec4f(ndc, 1.0, 1.0);
+  let look = U.uCameraWorld * vec4f(view.xyz, 0.0);
+  let rd = normalize((U.uWorldToLocal * look).xyz);
+  let ro = U.uCameraLocal;
+  let cone = length(vec2f(U.uInvProjection[0][0], U.uInvProjection[1][1]) / size);
+  let at = dot(ro, rd);
+  let outer = shellHits(ro, rd, U.uShellTop + 2000.0);
+  let end = min(outer.y + 6400.0, 296000.0);
+  let compact = min(1.0, U.uShellDepth / 7000.0);
+  var t = max(0.0, outer.x - 6400.0);
+  var lo = 1000000.0;
+  var hi = 0.0;
+  var gap = vec2f(0.0);
+  for (var i = 0; i < 1280 && t < end; i++) {
+    let q = U.uCloudMat * (ro + rd * t);
+    let r = length(q);
+    let pad = 1.20 * cone * t;
+    let above = r - U.uShellTop;
+    let below = U.uShellBase - r;
+    if (above > pad && t + at > 0.0) { break; }
+    if (below > pad + 140.0 && length(ro) > U.uShellBase && t + at < 0.0) { break; }
+    let stride = compact * (173.0 + 0.012 * t);
+    let extent = pad + 0.55 * stride;
+    var leap = max(above, below) - pad;
+    if (leap <= 0.56 * stride) {
+      let w = thermalWeather(q);
+      let h = r - U.uShellBase - w.bounds.x;
+      let altitude = layerGap(h, w) - 475.0;
+      if (altitude < 1.55 * extent) {
+        var candidate = extent > 570.0;
+        if (!candidate) {
+          let field = thermalShape(q, w, min(110.0, 0.23 * stride));
+          candidate = field > -350.0 - 1.67 * extent;
+        }
+        if (candidate) {
+          let margin = 1.6 * stride + pad + 150.0;
+          let a = max(0.0, t - margin);
+          if (hi > 0.0 && a - hi > gap.y - gap.x) { gap = vec2f(hi, a); }
+          lo = min(lo, a);
+          hi = t + margin;
+        }
+      }
+      leap = max(leap, 0.29 * (altitude - pad));
+    }
+    t += max(stride, leap);
+  }
+  result[index] = vec4f(lo, hi, gap);
+}
+`;
+
+function kernel(device, label, code) {
+  const module = device.createShaderModule({ label, code });
+  const pipeline = device.createComputePipeline({ label, layout: 'auto', compute: { module, entryPoint: 'main' } });
+  return {
+    pipeline,
+    async checkCompilation() {
+      const { messages } = await module.getCompilationInfo();
+      for (const m of messages) {
+        if (m.type === 'error') throw new Error(`${label}:${m.lineNum} ${m.message}`);
+      }
+    },
+  };
+}
+
+function voxelTexture(device, label, n = thermalSize, depth = n) {
+  return device.createTexture({
+    label, dimension: '3d', size: [n, n, depth],
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC,
+  });
+}
+
+function dispatch(device, encoder, pass, buffer, bindings, output, label, n = thermalSize) {
+  const entries = [{ binding: 0, resource: { buffer } }];
+  for (let i = 0; i < bindings.length; i++) {
+    if (bindings[i]) entries.push({ binding: i + 1, resource: bindings[i] });
+  }
+  entries.push({ binding: 10, resource: output });
+  const bind = device.createBindGroup({ layout: pass.pipeline.getBindGroupLayout(0), entries, label });
+  const run = encoder.beginComputePass({ label });
+  run.setPipeline(pass.pipeline);
+  run.setBindGroup(0, bind);
+  if (Array.isArray(n)) run.dispatchWorkgroups(...n);
+  else run.dispatchWorkgroups(n / 4, n / 4, n / 4);
+  run.end();
+}
+
+export class ThermalVolume {
+  constructor(renderer, uniforms) {
+    this.uniforms = uniforms;
+    this.renderer = renderer;
+    const device = renderer.backend.device;
+    this.size = thermalSize;
+    this.passes = [kernel(device, 'ThermalDensity', densityCode), kernel(device, 'ThermalVisibility', lightCode),
+      kernel(device, 'ThermalScattering', fillCode), kernel(device, 'ThermalForecast', forecastCode),
+      kernel(device, 'ThermalDiffusion', diffusionCode), kernel(device, 'ThermalBounds', boundsCode),
+      kernel(device, 'ThermalSolar', solarCode)];
+    this.sampler = device.createSampler({
+      addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat',
+      magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
+    });
+    this.grids = [];
+    this.eye = new THREE.Vector3();
+    uniforms.uSolarOrigin = { value: new THREE.Vector4(0, 0, 0, 0) };
+    uniforms.uSolarFrame = { value: new THREE.Matrix3() };
+    uniforms.tSolarBeam = { value: null };
+    this.solarSun = new THREE.Vector3();
+    this.solarPitch = new THREE.Vector3(solarWidth, solarWidth, solarStep);
+    this.solarDirection = new THREE.Vector3();
+    this.solarX = new THREE.Vector3();
+    this.solarY = new THREE.Vector3();
+    this.sun = new THREE.Vector3();
+    this.nextSun = new THREE.Vector3();
+    this.sun2 = new THREE.Vector3();
+    this.nextSun2 = new THREE.Vector3();
+    this.reuse = new THREE.Vector4();
+    uniforms.uReuse = { value: this.reuse };
+    // Share snapped, integral cell coordinates with the eye. Rounding
+    // the float32 eye again in the shader can shift a volume by two
+    // cells for one frame when the camera crosses a half-cell boundary.
+    uniforms.uFillOrigins = { value: new THREE.Matrix3() };
+  }
+
+  study({ seed, up, fw, radius, reference }) {
+    const u = this.uniforms;
+    u.uReference.value = Number(reference);
+    if (this.fixture) {
+      this.fixture.dispose();
+      this.fixture = null;
+    }
+    u.uIsolated.value = Number(seed !== null);
+    if (seed === null) {
+      u.uCells.value = thermalTexture();
+      return;
+    }
+    this.fixture = thermalTexture(seed);
+    u.uCells.value = this.fixture;
+    u.uStudyAxis.value.copy(up).addScaledVector(fw, 6000 / radius).normalize().applyMatrix3(u.uCloudMat.value);
+  }
+
+  // Only rebuild the global columns when the forecast pair is published.
+  // Advect them with the same deck frame as the 3D hierarchy between those
+  // updates. Re-entering the planet must not pick a different wind phase.
+  prepare(planet) {
+    const device = this.renderer.backend.device;
+    const u = this.uniforms;
+    const low = u.uCloudTex.value;
+    const high = u.uSurfaceTex.value;
+    const key = [planet, low, low.version, high, high.version, u.uShellBase.value, u.uLiftOn.value,
+      u.uIsolated.value, u.uReference.value, u.uCells.value];
+    if (this.forecastKey && key.every((v, i) => v === this.forecastKey[i])) return;
+    this.forecastKey = key;
+    const width = Math.min(2048, Math.max(512, 16 * Math.ceil(planet.R * 0.000182)));
+    const height = width / 2;
+    if (this.forecast?.width !== width) {
+      this.forecast?.destroy();
+      this.forecast = device.createTexture({
+        label: 'thermal.forecast', size: [width, height, 3], format: 'rgba16float',
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC,
+      });
+      this.forecastView = this.forecast.createView();
+      u.tForecast.value = this.forecast;
+    }
+    const view = (texture, kind) => resolveGpuTexture(this.renderer, device, texture, kind).createView();
+    this.inputs = [
+      view(u.uNoise.value, '3d'), this.sampler, view(low, '2d'), view(high, '2d'),
+      view(u.uDetailNoise.value, '3d'), this.sampler, view(u.uCells.value, '3d'), this.forecastView,
+    ];
+    const forecastInputs = this.inputs.slice(0, 6);
+    this.inputs[2] = this.inputs[3] = null;
+    if (u.uIsolated.value > 0) return;
+    this.forecastBuffer ??= device.createBuffer({ size: packed.byteSize, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const hours = low.userData?.weatherAtlas?.hours;
+    let settings = u;
+    if (Number.isFinite(hours) && Number.isFinite(planet.cloudSpinBase)) {
+      const angle = planet.cloudSpinBase + hours * (planet.weatherField?.windRadiansPerHour ?? 0.05);
+      const c = Math.cos(angle), s = Math.sin(angle);
+      const deck = new THREE.Matrix3().set(c, 0, -s, 0, 1, 0, s, 0, c);
+      settings = { ...u, uCloudMat: { value: deck }, uEvolve: { value: (hours / 14) % 1024 } };
+    }
+    device.queue.writeBuffer(this.forecastBuffer, 0, packUniforms(packed, settings));
+    const encoder = device.createCommandEncoder();
+    dispatch(device, encoder, this.passes[3], this.forecastBuffer, forecastInputs,
+      this.forecastView, 'Cloud forecast', [width / 8, height / 8, 1]);
+    device.queue.submit([encoder.finish()]);
+  }
+
+  createGrids() {
+    const device = this.renderer.backend.device;
+    const buffer = () => device.createBuffer({ size: packed.byteSize, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.fill = voxelTexture(device, 'thermal.scattering', fillSize, fillSize * 3);
+    this.fillView = this.fill.createView();
+    this.incident = voxelTexture(device, 'thermal.incident', fillSize, fillSize);
+    this.incidentView = this.incident.createView();
+    const outer = voxelTexture(device, 'thermal.horizon');
+    this.horizon = {
+      field: outer, fieldView: outer.createView(), densityBuffer: buffer(),
+      previous: new THREE.Vector4(), center: new THREE.Vector3(), pitch: horizonPitch,
+    };
+    for (const [i, pitch] of [288, 100, 20].entries()) {
+      const size = i === 1 ? 224 : thermalSize;
+      const field = voxelTexture(device, 'thermal.field.' + i, size);
+      const light = voxelTexture(device, 'thermal.probes.' + i, size);
+      this.grids.push({
+        pitch, layer: i, field, light, densityBuffer: buffer(), lightBuffer: buffer(),
+        fieldView: field.createView(), lightView: light.createView(),
+        previous: new THREE.Vector4(), center: new THREE.Vector3(),
+      });
+    }
+  }
+
+  updateSolar(encoder, sun, range, dirty) {
+    const u = this.uniforms;
+    const device = this.renderer.backend.device;
+    if (!this.solar) {
+      this.solar = voxelTexture(device, 'thermal.sun', solarSide, 128);
+      u.tSolarBeam.value = this.solar;
+      this.solarView = this.solar.createView();
+      this.solarBuffer = device.createBuffer({ size: packed.byteSize, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    }
+    const axis = this.solarDirection.copy(sun).normalize();
+    const x = Math.abs(axis.y) < 0.95 ? this.solarX.set(0, 1, 0) : this.solarX.set(0, 0, 1);
+    x.cross(axis).normalize();
+    const y = this.solarY.crossVectors(axis, x);
+    const pitch = this.solarPitch.x * range, step = this.solarPitch.z * range;
+    const sx = Math.round(this.eye.dot(x) / pitch), sy = Math.round(this.eye.dot(y) / pitch);
+    const sz = Math.round(this.eye.dot(axis) / step);
+    const cached = u.uSolarOrigin.value;
+    if (dirty || cached.w === 0 || Math.abs(cached.x - sx) > 4 || Math.abs(cached.y - sy) > 4
+        || Math.abs(cached.z - sz) > 3 || this.solarSun.distanceToSquared(axis) > 2.5e-7) {
+      this.solarSun.copy(axis);
+      cached.set(sx, sy, sz, range);
+      const frame = u.uSolarFrame.value;
+      frame.set(x.x, y.x, axis.x, x.y, y.y, axis.y, x.z, y.z, axis.z);
+      device.queue.writeBuffer(this.solarBuffer, 0, packUniforms(packed, u));
+      dispatch(device, encoder, this.passes[6], this.solarBuffer, this.inputs, this.solarView, 'Cloud sun columns', [solarSide, solarSide, 1]);
+    }
+  }
+
+  render(encoder) {
+    const u = this.uniforms;
+    const camera = u.uCameraLocal.value;
+    const range = Math.min(1, u.uShellDepth.value / 7000);
+    const r = camera.length();
+    // The full reference and the two real-time draws share this layout.
+    // Keep the small interval table in a buffer to leave the last sampled
+    // texture binding available for the solar volume.
+    const device = this.renderer.backend.device;
+    this.bounds ??= device.createBuffer({
+      label: 'thermal.bounds', size: tileColumns * tileRows * 16, usage: GPUBufferUsage.STORAGE,
+    });
+    u.tThermalBounds.value = this.bounds;
+    u.uLightOrigin.value.setScalar(0);
+    if (r > u.uShellTop.value + 15900 * range) return;
+    if (!this.grids.length) this.createGrids();
+    const [far, mid, near] = this.grids;
+    this.eye.copy(camera).applyMatrix3(u.uCloudMat.value);
+    u.uLightOrigin.value.set(this.eye.x, this.eye.y, this.eye.z, range);
+    u.tCloudField.value = near.light;
+    u.tCloudLight.value = mid.light;
+    u.tThermalFar.value = far.light;
+    u.tThermalFill.value = this.fill;
+    const inputs = this.inputs;
+    if (u.uReference.value === 0) {
+      this.boundsBuffer ??= device.createBuffer({ size: packed.byteSize, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(this.boundsBuffer, 0, packUniforms(packed, u));
+      dispatch(device, encoder, this.passes[5], this.boundsBuffer, inputs, { buffer: this.bounds }, 'Cloud ranges', [tileColumns / 8, tileRows / 8, 1]);
+    }
+    const gridKey = this.forecastKey;
+    const dirty = gridKey !== this.last;
+    const sun = this.nextSun.copy(u.uSunDirection0.value).applyMatrix3(u.uCloudMat.value);
+    const sun2 = this.nextSun2.copy(u.uSunDirection1.value).applyMatrix3(u.uCloudMat.value);
+    const sunChanged = dirty || this.sun.distanceToSquared(sun) > 2.5e-8
+      || (u.uSunEnergy1.value > 0.001 && this.sun2.distanceToSquared(sun2) > 2.5e-8);
+    if (sunChanged) {
+      this.sun.copy(sun);
+      this.sun2.copy(sun2);
+    }
+    if (!u.uReference.value) this.updateSolar(encoder, sun, range, dirty);
+    this.last = gridKey;
+    let parent;
+    for (const g of [this.horizon, ...this.grids]) {
+      const width = g.pitch * range;
+      const center = g.center.copy(this.eye).divideScalar(width).round();
+      if (g !== this.horizon) center.toArray(u.uFillOrigins.value.elements, 3 * g.layer);
+      const p = g.previous;
+      this.reuse.copy(p);
+      this.reuse.w = sunChanged ? 0 : g.field.width / 2 - 20;
+      if (dirty || p.x !== center.x || p.y !== center.y || p.z !== center.z) {
+        const grid = { value: new THREE.Vector4(center.x, center.y, center.z, width) };
+        if (dirty) p.w = 0;
+        device.queue.writeBuffer(g.densityBuffer, 0, packUniforms(packed, { ...u, uGrid: grid, uPrevious: { value: p } }));
+        dispatch(device, encoder, this.passes[0], g.densityBuffer, inputs, g.fieldView, 'Cloud mass ' + g.pitch, g.field.width);
+        p.set(center.x, center.y, center.z, g.field.width / 2);
+      } else if (!sunChanged) {
+        if (g !== this.horizon) parent = g;
+        continue;
+      }
+      if (g === this.horizon) continue;
+      const grid = { value: new THREE.Vector4(center.x, center.y, center.z, width) };
+      const previous = { value: new THREE.Vector4(g.layer, 0, 0, (parent?.pitch || 0) * range) };
+      device.queue.writeBuffer(g.lightBuffer, 0, packUniforms(packed, { ...u, uGrid: grid, uPrevious: previous }));
+      dispatch(device, encoder, this.passes[1], g.lightBuffer,
+        [g.fieldView, this.sampler, parent?.lightView || this.horizon.fieldView], g.lightView, 'Cloud lighting ' + g.pitch, g.field.width);
+      dispatch(device, encoder, this.passes[2], g.lightBuffer,
+        [g.lightView, this.sampler, g.fieldView], this.incidentView, 'Cloud scattering ' + g.pitch, fillSize);
+      dispatch(device, encoder, this.passes[4], g.lightBuffer,
+        [this.incidentView, this.sampler], this.fillView, 'Cloud diffusion ' + g.pitch, fillSize);
+      parent = g;
+    }
+  }
+
+  releaseTargets() {
+    const u = this.uniforms;
+    u.tCloudLight.value = null;
+    u.tCloudField.value = null;
+    u.tThermalFar.value = null;
+    u.tThermalFill.value = null;
+    u.tSolarBeam.value = null;
+    this.solar?.destroy();
+    this.solarBuffer?.destroy();
+    this.solar = this.solarView = this.solarBuffer = null;
+    u.uSolarOrigin.value.w = 0;
+    u.tForecast.value = null;
+    this.bounds?.destroy();
+    this.boundsBuffer?.destroy();
+    u.tThermalBounds.value = null;
+    this.bounds = this.boundsBuffer = null;
+    this.forecast?.destroy();
+    this.forecastBuffer?.destroy();
+    this.forecast = this.forecastView = this.forecastBuffer = null;
+    this.inputs = null;
+    this.forecastKey = null;
+    this.incident?.destroy();
+    this.incident = this.incidentView = null;
+    this.fill?.destroy();
+    this.fill = this.fillView = null;
+    this.horizon?.field.destroy();
+    this.horizon?.densityBuffer.destroy();
+    this.horizon = null;
+    for (const g of this.grids) {
+      g.field.destroy();
+      g.light.destroy();
+      g.densityBuffer.destroy();
+      g.lightBuffer.destroy();
+    }
+    this.grids.length = 0;
+    this.last = null;
+  }
+
+  dispose() {
+    this.releaseTargets();
+    this.fixture?.dispose();
+  }
+}

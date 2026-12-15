@@ -22,11 +22,17 @@ try {
     // addressing. Exercise a live quality switch in both directions.
     const clouds = new LiteCloudPassWebGPU({ backend: { device } }, null, null);
     const grids = [];
+    const models = [];
     for (const steps of [96, 56, 80, 96]) {
       clouds.setQuality({ steps });
       await clouds.checkCompilation();
-      const { width, height } = clouds.lightVolume.targets[0];
-      grids.push(width * height);
+      models.push(Boolean(clouds.volume));
+      if (clouds.volume) {
+        grids.push(clouds.volume.size ** 3);
+      } else {
+        const { width, height } = clouds.lightVolume.targets[0];
+        grids.push(width * height);
+      }
     }
     clouds.dispose();
     const points = [new Vector3(0, 1, 0), new Vector3(0, -1, 0),
@@ -151,10 +157,11 @@ try {
     }));
     read.unmap();
     device.destroy();
-    return { masks, columns, grids, maxCover: Math.max(...cover), meanCover: cover.reduce((a, b) => a + b) / cover.length,
+    return { masks, columns, grids, models, maxCover: Math.max(...cover), meanCover: cover.reduce((a, b) => a + b) / cover.length,
       maxBase: Math.max(...base) };
   });
-  const { masks, columns, grids, ...errors } = result;
+  const { masks, columns, grids, models, ...errors } = result;
+  assert.deepEqual(models, [true, false, false, true], 'Only Ultra should use the volumetric cache');
   assert.deepEqual(grids, [160 ** 3, 48 ** 3, 48 ** 3, 160 ** 3]);
   console.table(columns);
   const { temperate, marine, polar, arid, front, storm, desertStorm, layered } = columns;
