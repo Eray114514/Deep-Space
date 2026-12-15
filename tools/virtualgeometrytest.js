@@ -26,6 +26,7 @@ const order = data => {
   return keys.sort();
 };
 const full = [], point = new Vector3(), centre = new Vector3();
+let threeLevels = 0;
 for (let k = 0; k < records.length; k += clusterWords) {
   centre.fromArray(floats, k);
   const start = records[k+4], end = start + records[k+5];
@@ -35,8 +36,7 @@ for (let k = 0; k < records.length; k += clusterWords) {
     point.fromBufferAttribute(g.attributes.position, id);
     assert.ok(point.distanceTo(centre) <= floats[k+3]);
   }
-  if (!records[k+6]) continue;
-  const low = indices.subarray(end, end + records[k+6]);
+  if (records[k+6] && records[k+8]) threeLevels++;
   const boundary = stream => {
     const edges = new Set();
     for (let j = 0; j < stream.length; j++) {
@@ -45,8 +45,16 @@ for (let k = 0; k < records.length; k += clusterWords) {
     }
     return edges;
   };
-  assert.deepEqual(boundary(low), boundary(fine), 'Mixed-resolution boundary changed');
+  let offset = end;
+  for (const slot of [6, 8]) {
+    if (!records[k+slot]) continue;
+    const low = indices.subarray(offset, offset + records[k+slot]);
+    assert.deepEqual(boundary(low), boundary(fine), 'Mixed-resolution boundary changed');
+    assert.ok(low.every(index => fine.includes(index)));
+    offset += low.length;
+  }
 }
+assert.ok(threeLevels > 0);
 assert.deepEqual(order(full), order(original));
 assert.throws(() => unpackClusters(page.slice(0, 20), g, MeshoptDecoder));
 records[4] = indices.length;
