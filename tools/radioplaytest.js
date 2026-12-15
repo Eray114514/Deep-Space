@@ -1,7 +1,7 @@
 // End-to-end browser verification for HALCYON VII's Ship Radio:
 // - Zero console/page errors & zero eager radio MP3 fetches at boot
 // - Opening/closing console via N & Escape (without leaking into pause menu)
-// - Embedded ID3v2 APIC square cover art rendering on all 8 tracks & featured deck
+// - Embedded ID3v2 APIC square cover art rendering on all 18 tracks & featured deck
 // - Track selection, BGM override handoff, playback modes, acoustic EQ, lyrics view,
 //   volume/mute, floating HUD mini now-playing deck, and quick flight hotkeys ([ ] K)
 // - Saves visual audit screenshots to test-results/radio/ when --shots is passed.
@@ -59,11 +59,11 @@ try {
   await page.waitForFunction(() => NMS.radio.isOpen(), null, { timeout: 5000 });
   check(true, 'KeyN opens the Ship Radio console drawer');
 
-  // Wait for all 8 embedded ID3v2 APIC covers to finish loading from Range requests
+  // Wait for all 18 embedded ID3v2 APIC covers to finish loading from Range requests
   await page.waitForFunction(() => {
     const imgs = [...document.querySelectorAll('#ship-radio-panel [data-row-cover]')];
-    return imgs.length === 8 && imgs.every((img) => img.complete && img.naturalWidth > 0);
-  }, null, { timeout: 15000 });
+    return imgs.length === 18 && imgs.every((img) => img.complete && img.naturalWidth > 0);
+  }, null, { timeout: 20000 });
 
   const coverReport = await page.evaluate(() => {
     const imgs = [...document.querySelectorAll('#ship-radio-panel [data-row-cover]')];
@@ -76,7 +76,7 @@ try {
   });
   check(
     coverReport.every((c) => c.w === 768 && c.h === 768 && c.blob),
-    `all 8 tracklist covers extracted from MP3 ID3v2 APIC as 768x768 blobs`,
+    `all ${coverReport.length} tracklist covers extracted from MP3 ID3v2 APIC as 768x768 blobs`,
   );
   check(
     radioRequests.some((r) => r.range && r.range.startsWith('bytes=0-')),
@@ -103,11 +103,13 @@ try {
     await page.screenshot({ path: join(SHOTS_DIR, '01-radio-console-tracklist.png') });
   }
 
-  // Switch track via Freighter Mindset row and verify featured cover updates
-  await page.click('#ship-radio-panel .radio-track-row[data-track-id="freighter-mindset"]');
+  // Switch track via a Lyria 4 track row (Glass Clockwork) and verify featured cover + lyrics
+  const targetRow = page.locator('#ship-radio-panel .radio-track-row[data-track-id="glass-clockwork"]');
+  await targetRow.scrollIntoViewIfNeeded();
+  await targetRow.click();
   await page.waitForTimeout(220);
   const afterSecond = await page.evaluate(() => NMS.radio.state());
-  check(afterSecond.currentId === 'freighter-mindset', 'clicking another row switches tracks cleanly');
+  check(afterSecond.currentId === 'glass-clockwork', 'clicking another row switches tracks cleanly (Lyria 4: glass-clockwork)');
 
   // Test mode cycling, acoustic EQ, and lyrics view
   const modeBefore = afterSecond.mode;
@@ -122,7 +124,7 @@ try {
   await page.click('#ship-radio-panel [data-action="lyrics"]');
   await page.waitForFunction(() => {
     const el = document.querySelector('#ship-radio-panel [data-lyrics]');
-    return el && !el.classList.contains('hidden') && el.textContent.includes('freighter');
+    return el && !el.classList.contains('hidden') && el.textContent.includes('microwave');
   }, null, { timeout: 5000 });
   check(true, 'lyrics view displays embedded ID3v2 lyrics');
 
