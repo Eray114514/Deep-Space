@@ -355,6 +355,24 @@ const planet = {
   localPositionToWorld(p,out) { return out.copy(p).applyQuaternion(this.frameOrientation).add(this.posUniv); },
 };
 const port=new HomePort(planet,0);
+// A cold flyby needs the silhouette and districts, not the A01 interior.
+// Crossing the inner threshold and explicit prewarm must share one request.
+{
+  const cold=new HomePort(planet,0);
+  const requests=[];
+  cold.load=async trim=>{ requests.push(trim?'districts':'shell'); };
+  cold.loadHall=async ()=>{ requests.push('deck'); };
+  const approach=range=>cold.place(cold.posUniv.clone().add(v(range,0,0)),[]);
+  approach(270000);
+  approach(210000);
+  assert.deepEqual(requests,['shell','districts']);
+  approach(145000);
+  approach(110000);
+  assert.deepEqual(requests,['shell','districts','deck']);
+  const pending=cold.ready;
+  assert.equal(cold.prepare(),pending);
+  await pending;
+}
 // Confirm the menu and the moving camera share a pose. Every frame of
 // the orbit-to-gate handoff must be continuous, including wide windows.
 for (const aspect of [9/16,16/9,21/9]) {
