@@ -430,9 +430,54 @@ for (const aspect of [9/16,16/9,21/9]) {
 port.structure=frames[0];
 port.services=frames[1];
 const value = x => ({value:x});
-port.material={uniforms:{up:value(v()),sun:value(v()),flux:value(v()),bounce:value(0),phase:value(0),
+port.trimMaterial={uniforms:{layerCoverage:value(1)}};
+port.material={uniforms:{up:value(v()),sun:value(v()),flux:value(v()),bounce:value(0),phase:value(0),shadowWeight:value(1),
   flightDeck:value(v()),gateLight:value(v()),warning:value(0),toHall:value(new THREE.Matrix4())}};
 port.districts=districts;
+// Cross the old 320 km cut in both directions. The second layer and its
+// shadow must resolve together, including on a stationary optical zoom.
+{
+  const at=(range,zoom=1,camera=null)=>{
+    port.place(port.posUniv.clone().add(v(range,0,0)),[],zoom,camera);
+    const coverage=port.trimMaterial.uniforms.layerCoverage.value;
+    assert.equal(port.material.uniforms.shadowWeight.value,coverage);
+    assert.equal(port.services.root.visible,coverage>0);
+    assert.equal(districts.root.visible,coverage>0);
+    return coverage;
+  };
+  for (const dir of [1,-1]) {
+    let prev=dir===1 ? 1 : 0;
+    for (let k=0;k<=40;k++) {
+      const t=dir===1 ? k/40 : 1-k/40;
+      const coverage=at(320000+85000*t);
+      assert.ok((prev-coverage)*dir>=0 && Math.abs(coverage-prev)<.04);
+      prev=coverage;
+    }
+    assert.equal(prev,dir===1 ? 0 : 1);
+  }
+  assert.equal(at(725000,2),.5);
+  assert.equal(at(725000,3),1);
+  assert.equal(at(725000,1),0);
+  const camera=new THREE.PerspectiveCamera(18,16/9,.1,1e6);
+  const count=()=>districts.batches.reduce((n,b)=>n+b.count,0);
+  const zoomEye=v(58600,54300,-58300).applyQuaternion(port.group.quaternion);
+  const pos=zoomEye.clone().add(port.posUniv);
+  const focus=()=>{
+    port.place(pos,[],4,camera);
+    for (const batch of districts.batches) assert.ok(batch.count<batch.instanceMatrix.count);
+    assert.equal(districts.near.length,0);
+    return count();
+  };
+  camera.lookAt(zoomEye.clone().negate());
+  const n=focus();
+  assert.ok(n>0);
+  camera.lookAt(zoomEye);
+  assert.equal(focus(),0,'no zoom additions behind the camera');
+  camera.lookAt(zoomEye.clone().negate());
+  assert.equal(focus(),n,'reacquire without camera translation');
+  port.place(pos,[]);
+  assert.equal(count(),0);
+}
 for (const p of [v(2250,1080,15250),v(11550,1540,33340),v(20200,17800,13500)]) {
   districts.update(p,.18);
   const counts=[0,0,0];

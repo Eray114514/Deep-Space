@@ -184,13 +184,18 @@ class NativeDepth {
     this.solid=d.createRenderPipeline({
       label:'Tianque / solid depth',layout,depthStencil,vertex:{module,entryPoint:'solid',buffers},
     });
+    const instances={module,entryPoint:'vs',buffers:[...buffers,
+      {arrayStride:64,stepMode:'instance',attributes:[0,1,2,3].map(i=>({
+        format:'float32x4',offset:16*i,shaderLocation:i+2,
+      }))},
+    ]};
+    // Permanent decks have no per-instance fade. Their orbital shadows
+    // can use the depth-only path even during the global light blend.
+    this.deckPipeline=d.createRenderPipeline({
+      label:'Tianque / deck depth',layout,depthStencil,vertex:instances,
+    });
     this.pipeline=d.createRenderPipeline({
-      label:'Tianque / district depth',layout,depthStencil,
-      vertex:{module,entryPoint:'vs',buffers:[...buffers,
-        {arrayStride:64,stepMode:'instance',attributes:[0,1,2,3].map(i=>({
-          format:'float32x4',offset:16*i,shaderLocation:i+2,
-        }))},
-      ]},
+      label:'Tianque / district depth',layout,depthStencil,vertex:instances,
       fragment:{module,entryPoint:'fs',targets:[]},
     });
     // Share local transforms between cascades. The permanent orbital decks
@@ -226,17 +231,28 @@ class NativeDepth {
 
   draw(light, tiles) {
     const cmd=this.device.createCommandEncoder();
+    let activeTiles=0;
     for (let i=0;i<this.objects.length;i++) {
       const obj=this.objects[i], counts=this.counts[i];
       if (!obj.visible || !obj.parent.visible) continue;
       this.matrix.multiplyMatrices(light,obj.matrixWorld);
       this.mask[i]=this.decks[i] ? deckMask(this.decks[i],this.matrix,tiles) : casterMask(obj,this.matrix,tiles);
-      if (!counts || !obj.count) continue;
+      if (!counts) {
+        activeTiles|=this.mask[i];
+        continue;
+      }
       const active=casterOrder(obj,this.matrix,
         tiles,this.packed,this.order,counts);
+      this.mask[i]=(counts[0]?1:0) | (counts[1]?2:0) | (counts[2]?4:0);
+      activeTiles|=this.mask[i];
       if (active) this.device.queue.writeBuffer(this.local,this.starts[i]*64,this.packed,0,active*16);
     }
     for (let k=0;k<tiles.length;k++) {
+      // When both local cascades are out in space, clear each once on
+      // exit. Reuse that clear until a caster re-enters its footprint.
+      const empty=!(activeTiles & (1<<k));
+      if (empty && this.maps[k].empty) continue;
+      this.maps[k].empty=empty;
       const tile=tiles[k];
       const m=clip(light,tile,true);
       const {buffer,bind,attachment}=this.maps[k];
@@ -252,7 +268,7 @@ class NativeDepth {
         if (!obj.visible || !obj.parent.visible || !(this.mask[i] & (1<<k))) continue;
         const count=this.counts[i]?.[k] ?? (obj.isInstancedMesh ? obj.count : 1);
         if (!count) continue;
-        const pipeline=obj.isInstancedMesh ? this.pipeline : this.solid;
+        const pipeline=this.decks[i] ? this.deckPipeline : obj.isInstancedMesh ? this.pipeline : this.solid;
         if (pipeline!==activePipeline) {
           pass.setPipeline(pipeline);
           activePipeline=pipeline;

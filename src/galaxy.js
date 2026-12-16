@@ -428,7 +428,7 @@ export class Universe {
   }
 
   // camera-relative placement: camera sits at scene origin, the universe moves
-  relativizeSystem(sys, camPos) {
+  relativizeSystem(sys, camPos, deferredPort) {
     const d = camPos.distanceTo(sys.star.pos);
     const tg = clamp((6.5e9 - d) / 2.5e9, 0, 1);
     const fade = tg * tg * (3 - 2 * tg);
@@ -451,13 +451,14 @@ export class Universe {
       p.updateVisual?.(nowSec);
     }
     for (const site of sys.artificialSites || []) {
+      if (site === deferredPort) continue;
       if (site === sys.homePort) site.place(camPos, sys.starViews);
       else if (!site.parentBody) site.group.position.copy(site.posUniv).sub(camPos);
     }
   }
 
-  updateRelative(camPos) {
-    this.relativizeSystem(this.system, camPos);
+  updateRelative(camPos, deferredPort=null) {
+    this.relativizeSystem(this.system, camPos, deferredPort);
     if (this.fadingSystem) this.relativizeSystem(this.fadingSystem, camPos);
     if (this.nearStarsMesh) this.nearStarsMesh.position.copy(camPos).negate();
     if (this.backdropMesh) this.backdropMesh.position.copy(camPos).negate();

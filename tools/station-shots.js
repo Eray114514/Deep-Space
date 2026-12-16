@@ -9,6 +9,11 @@ import { TITLE_HOURS } from '../src/station/arrival.js';
 const views = {
   hero: [undefined,undefined,undefined,TITLE_HOURS,false,null,0,0],
   flyin: [undefined,undefined,undefined,TITLE_HOURS,false,null,0,2.15],
+  // Bracket the former 320 km transition and inspect the same structure
+  // through a longer lens without translating the camera.
+  orbitalOuter: [[190006,176064,-189033],[0,-1800,0],-.735,TITLE_HOURS],
+  orbitalInner: [[188822,174967,-187856],[0,-1800,0],-.735,TITLE_HOURS],
+  orbitalZoom: [[190006,176064,-189033],[0,-1800,0],-.735,TITLE_HOURS,false,null,0,null,3],
   buttress: [[209,147,69],[138,103,7],-.07,1.51,false,'A01'],
   cowl: [[178,131,-13],[134,96,-12],.06,.49,false,'A01'],
   sink: [[206,-194,-56],[150,-186,-122],.12,1.53,false,'A01'],
@@ -208,11 +213,14 @@ try {
     const pose = views[id] || JSON.parse(process.env.POSE);
     const navigation=navViews.includes(id);
     await mask.evaluate((el,show)=>{el.sheet.disabled=show;},navigation);
-    const info = await page.evaluate(async ([eye,aim,roll,time=0,ship=false,bay,open=0,arrival]) => {
+    const info = await page.evaluate(async ([eye,aim,roll,time=0,ship=false,bay,open=0,arrival,zoom=1]) => {
       const track=arrival==null ? null : await import('/src/station/arrival.js');
       NMS.setTime(time);
       if (!NMS.stationView(eye,aim,roll,bay)) throw new Error('Station not built');
       NMS.shipVisible(ship);
+      const { camera }=NMS._internals;
+      camera.zoom=zoom;
+      camera.updateProjectionMatrix();
       const p = NMS._internals.universe.system.homePort;
       if (track) {
         const { universe, nav, ship: hull }=NMS._internals;
