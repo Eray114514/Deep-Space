@@ -7672,6 +7672,16 @@ function updateFrame(rafTs) {
       _v.copy(nav.pos).sub(p.posUniv);
     }
     p.lod.descentLead = p === nearest ? descentLead : 0;
+    if (p === nearest && !p.noMorph) {
+      // Last presented lens is intentional: it includes cockpit sway and
+      // the free photo camera. The outer guard band leads quick turns.
+      const m=camera.projectionMatrix.elements;
+      const forward=p.lod.viewForward.set(0,0,-1).applyQuaternion(camera.quaternion);
+      p.worldOffsetToLocal(forward,forward);
+      p.lod.viewCone=1/Math.hypot(1,1/m[0],1/m[5]);
+      p.lod.focalPx = .5 * window.innerHeight * computeCeilingDpr() * m[5];
+      p.lod.opticalZoom = THREE.MathUtils.smoothstep(m[5], 1.85, 5);
+    }
     p.lod.startupPriority = !loadingCleared && p === nearest;
     if (p.waterLod) {
       p.waterLod.startupPriority = !loadingCleared && p === nearest;

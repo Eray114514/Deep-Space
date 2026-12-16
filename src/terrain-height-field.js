@@ -580,7 +580,7 @@ export class TerrainHeightField {
       const rise = relief * (0.50 * ridge + (0.42 + ridge) * spurs + (0.86 + 0.50) * missing);
       h += rise >= 0 ? rise : rise / (1 - 2 * rise / elevation);
     }
-    if (this.reliefChart) h = regionalHeight(this.reliefChart, dir, h, maxFreq);
+    if (this.reliefChart) h = regionalHeight(this.reliefChart, dir, h, maxFreq, this.nC);
     // Builders also need the signed field for shading. Reuse both noise
     // samples, including when a worker computes this vertex ahead of time.
     if (material) material.lowland = this.lowlandTint(dir, maxFreq, h, shape);

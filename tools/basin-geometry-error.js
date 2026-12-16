@@ -3,6 +3,7 @@
 // curvature and the frequency band added by the next level. No rendering.
 import { Vector3 } from 'three';
 import { Planet } from '../src/planet.js';
+import { directionToCubeFaceUV } from '../src/quadtree.js';
 import { cubeFaces } from '../src/terrain-grid.js';
 import { canonicalHomeBody } from './canonical-planet-fixture.js';
 
@@ -12,16 +13,18 @@ const rows = [];
 for (const [site, dir] of [
   ['valley', new Vector3(0.6990960995932617, -0.20012228739163196, 0.6864515377086932)],
   ['ridge', new Vector3(...planet.reliefChart.up)],
+  ['seam', new Vector3(1, -.29, 1.00001).normalize()],
+  ['coast', new Vector3(...planet.coastalDrainage.up)],
 ]) {
-  // Both positions lie on +X, whose cube coordinates are (1, v, -u).
+  const address = directionToCubeFaceUV(dir);
   for (const level of [7, 8, 9, 10, 11]) {
     const span = 2 ** (1 - level);
-    const origin = x => Math.floor((1 + x / dir.x) / span) * span - 1;
-    const u = origin(-dir.z), v = origin(dir.y);
+    const origin = x => Math.floor((1 + x) / span) * span - 1;
+    const u = origin(address.u), v = origin(address.v);
     const n = planet.gridCellsAtLevel(level);
     const child = 2 * planet.gridCellsAtLevel(level + 1);
     function point(i, j, cells, lod) {
-      const d = cubeFaces[0](u + i * span / cells, v + j * span / cells, new Vector3()).normalize();
+      const d = cubeFaces[address.face](u + i * span / cells, v + j * span / cells, new Vector3()).normalize();
       return d.multiplyScalar(planet.R + planet.height(d, planet.freqAtLevel(lod)));
     }
     const grid = Array.from({ length: (n+1)**2 }, (_, k) => point(k % (n+1), Math.floor(k / (n+1)), n, level));

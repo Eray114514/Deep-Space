@@ -11,6 +11,7 @@
 // --site vista stands on open ground facing the nearest mountain: the long view.
 // --site basin replays the same surveyed valley on Rhea, independent of changes in peak height.
 // Add --only B4 --descent to time two continuous diagonal descents at the normal streaming budget.
+// Add --return for a low pass out of the survey and back across the cube seam.
 // The clear-sky weather fixture is the default: this tool judges the ground.
 // (vclouds=0 is not a substitute, it brings back the opaque legacy cloud shell.)
 
@@ -64,6 +65,12 @@ const browser = await chromium.launch({
 });
 const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT } });
 const errors = [];
+page.on('console', message => {
+  if (/invalid shader|validation error|compilation failure/i.test(message.text()) && errors.length < 10) {
+    errors.push(message.text().slice(0,600));
+    console.error(errors.at(-1));
+  }
+});
 page.on('pageerror', (error) => { errors.push(String(error)); console.error('PAGEERROR:', String(error).split('\n')[0]); });
 
 const backend = option('renderer', '');
@@ -258,22 +265,23 @@ for (const scene of SCENES) {
     return NMS._internals.nodePipeline.world?.stats?.drawn;
   });
   await page.waitForTimeout(2000);
-  const { stats, after, prefetched } = await page.evaluate(() => {
+  const { stats, after, prefetched, residualSplits } = await page.evaluate(index => {
     const { universe, nodePipeline } = NMS._internals;
     const totals = { terrain: 0, water: 0 };
     for (const body of universe.system.planets) {
       totals.terrain += body.lod?.sampleHits || 0;
       totals.water += body.waterLod?.sampleHits || 0;
     }
-    return { stats: NMS.stats(), after: nodePipeline.world?.stats?.drawn, prefetched: totals };
-  });
+    return { stats: NMS.stats(), after: nodePipeline.world?.stats?.drawn, prefetched: totals,
+      residualSplits: NMS._planet(index).lod.reliefSplits };
+  }, PLANET);
   const fps = stats.averageFps;
   // Three's WebGPU render.calls is cumulative. Its triangle counter also
   // excludes native render bundles and indirect draws.
   const native = booted === 'webgpu';
   const draws = native ? Math.round((after - before) / Math.max(1, stats.performanceFrames)) : stats.calls;
   const tris = native ? null : stats.tris;
-  report.push({ scene: scene.name, settled, settleMs, prefetched, fps, p95Ms: stats.p95FrameMs, draws, tris,
+  report.push({ scene: scene.name, settled, settleMs, prefetched, residualSplits, fps, p95Ms: stats.p95FrameMs, draws, tris,
     chunks: stats.chunks, alt: Math.round(stats.alt) });
   const geometry = native ? `worldDraws=${draws}` : `draws=${draws} tris=${(tris / 1e6).toFixed(2)}M`;
   console.log(`ok ${scene.name}  fps=${fps} ${geometry} chunks=${stats.chunks} alt=${Math.round(stats.alt)}`);
@@ -315,6 +323,44 @@ for (const scene of SCENES) {
     }, site);
     console.log('basin descent', descent);
     await writeFile(`${OUT}/descent.json`, JSON.stringify(descent, null, 2));
+  }
+  if (flag('return') && scene.name === 'B4-flight-3km') {
+    const pass = await page.evaluate(async s => {
+      const { Vector3 } = NMS._THREE;
+      const start = new Vector3(...s.dir);
+      const side = new Vector3(...s.forward).cross(start).normalize();
+      const frame = () => new Promise(requestAnimationFrame);
+      NMS.setBuildBudget(0);
+      NMS.lodReset();
+      NMS.resetPerformanceStats();
+      const t0 = await frame();
+      const samples = [];
+      let peak = 0, last = t0;
+      do {
+        const now = await frame();
+        const t = Math.min(1,(now-t0)/26000);
+        const lateral = 18000*Math.sin(Math.PI*t)**2;
+        const dir = start.clone().addScaledVector(side,lateral/s.R).normalize();
+        const clearance = 480+2520*Math.abs(2*t-1)**6;
+        const pose = NMS.setContinuousAtmosphereAltitude(0,0,{dir:dir.toArray(),
+          forward:s.forward,clearance,pitch:-.08-.31*(clearance-480)/2520});
+        if (!pose) throw new Error('Basin return unavailable');
+        const lod = NMS._planet(0).lod;
+        peak = Math.max(peak,lod.pendingBuilds);
+        samples.push([now-t0,lateral,pose.altitude,lod.pendingBuilds,lod.reliefSplits]);
+        last = now;
+      } while (last-t0<26000);
+      const { averageFps, p95FrameMs, maximumFrameMs, longFrames } = NMS.stats();
+      let stable = 0;
+      while (stable<6 && performance.now()-last<15000) {
+        await frame();
+        stable = NMS.stats().terrainPending ? 0 : stable+1;
+      }
+      return { averageFps,p95FrameMs,maximumFrameMs,longFrames,peak,
+        drainMs: stable===6 ? Math.round(performance.now()-last) : null, lod:NMS.lod(), samples };
+    },site);
+    await writeFile(`${OUT}/return.json`,JSON.stringify(pass));
+    console.log('basin return', { ...pass, samples:pass.samples.length });
   }
 }
 

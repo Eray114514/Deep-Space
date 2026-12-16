@@ -28,14 +28,16 @@ function blur(field, stride) {
 // Runoff and entrained sediment travel downhill in a single sorted sweep.
 // Divergent slopes divide the load. When transport capacity falls the excess
 // settles on the fan. Evaluate all fluxes against the previous bed.
-function erode(bed, datum) {
+function erode(bed, datum, strength) {
   const order = Uint32Array.from(bed, (_, i) => i);
   const discharge = grid(), load = grid(), change = grid(), weights = new Float64Array(8);
-  for (let pass = 0; pass < 12; pass++) {
+  const fans = grid(), outlets = grid();
+  for (let pass = 0; pass < 18; pass++) {
     order.sort((a,b) => bed[b] - bed[a] || a - b);
     discharge.fill(1);
     load.fill(0);
     change.fill(0);
+    outlets.fill(0);
     for (const i of order) {
       if (i < size || i >= count-size || i%size === 0 || i%size === size-1 || bed[i] <= datum) continue;
       let total = 0, slope = 0;
@@ -43,27 +45,39 @@ function erode(bed, datum) {
         const [offset, scale] = neighbours[j];
         const fall = Math.max(0, bed[i]-bed[i+offset]) * scale / step;
         slope = Math.max(slope, fall);
-        total += weights[j] = fall ** 3;
+        // Split sheet flow on the piedmont, then focus it into channels
+        // on steeper bedrock. A single steepest-cell trace makes stairs.
+        total += weights[j] = fall*fall*(0.14+fall*fall);
       }
       const water = discharge[i];
-      const capacity = 10 * Math.log2(1 + water) * Math.sqrt(slope);
-      const incision = Math.min(0.21 * step * slope, Math.max(0, capacity-load[i]) * 0.72);
-      const deposit = Math.min(5, Math.max(0, load[i]-capacity) * 0.46);
-      change[i] += deposit - incision;
+      const soft = 1-strength[i];
+      const capacity = (5 + 3*soft) * (1 + 1.37*Math.log2(water)) * slope**0.72;
+      const incision = Math.min(0.26 * step * slope, Math.max(0, capacity-load[i]) * (0.32+0.54*soft));
+      const deposit = Math.min(14, Math.max(0, load[i]-capacity) * 0.62);
+      // A stream leaving a confined gully loses carrying capacity. Spread
+      // this fraction laterally instead of filling the last cell vertically.
+      const spill = deposit * smoothstep(4,32,water) * (1-smoothstep(.15,.55,slope));
+      outlets[i] = spill;
+      change[i] += deposit - spill - incision;
       if (!total) continue;
       for (let j = 0; j < 8; j++) {
         if (!weights[j]) continue;
         const next = i + neighbours[j][0], fraction = weights[j] / total;
         discharge[next] += water * fraction;
         load[next] += (load[i]+incision-deposit) * fraction;
-        const slide = fraction * 0.12 * Math.max(0, bed[i]-bed[next]-step*1.12/neighbours[j][1]);
+        const repose = 0.72 + 1.16*strength[i];
+        const slide = fraction * 0.16 * Math.max(0, bed[i]-bed[next]-step*repose/neighbours[j][1]);
         change[i] -= slide;
         change[next] += slide;
       }
     }
-    for (let i = 0; i < count; i++) bed[i] += change[i];
+    const spread = blur(blur(outlets,1),2);
+    for (let i = 0; i < count; i++) {
+      bed[i] += change[i] + spread[i];
+      fans[i] += spread[i];
+    }
   }
-  return discharge;
+  return { discharge, fans };
 }
 
 export function survey(chart, x, y, out = new Vector3()) {
@@ -80,7 +94,7 @@ export function bakeRelief() {
   const scale = p.R / step, datum = Math.max(p.landDatum, p.seaLevel);
   const chart = { size, scale, up: up.toArray(), u: u.toArray(), v: v.toArray(), datum,
     minDot: 1/Math.sqrt(1+2*(centre/scale)**2), baseFreq: scale/18, detailFreq: scale/4 };
-  const dir = new Vector3(), raw = grid(), bed = grid(), mask = grid();
+  const dir = new Vector3(), raw = grid(), bed = grid(), mask = grid(), strength = grid();
   for (let i = 0; i < count; i++) {
     const x = i%size, y = Math.floor(i/size);
     raw[i] = p.height(survey(chart,x,y,dir), scale * 0.65);
@@ -97,12 +111,26 @@ export function bakeRelief() {
     const warp = 320*p.nD.noise(x/2300,y/2100,1.3);
     const strike = Math.abs(p.nA.noise((x+warp)/1780,(y-0.44*x)/3890,4.7));
     const joints = Math.abs(p.nB.noise((x+0.38*y)/1510,(y+warp)/1080,11.3));
-    const hard = smoothstep(370,1230,raw[i]-datum);
-    const spine = 310*(0.46-strike) + 165*(0.42-joints);
-    const uplift = 0.72*(raw[i]-regional[i]) + 0.55*(raw[i]-local[i]);
-    bed[i] = raw[i] + clamp(uplift, -180, 435) + hard*spine;
+    const hard = smoothstep(440,1450,raw[i]-datum);
+    const seam = p.nC.noise((x+warp)/1450,y/2210,(local[i]+.16*x-.13*y)/683);
+    const strata = smoothstep(-.4,.48,seam);
+    strength[i] = hard*(.34+.42*strata+.24*(1-smoothstep(.02,.43,joints)));
+    const spine = 354*(0.43-strike) + 187*(0.41-joints);
+    // Keep asymmetric ribs on the divides. Resistant outcrops interrupt
+    // the crest, while the original lowland belt keeps its soil and trees.
+    const spur = Math.abs(p.nD.noise((x+warp)/960,(y-.57*x)/2310,8.1));
+    const uplift = .72*(raw[i]-regional[i]) + .51*(raw[i]-local[i]);
+    bed[i] = raw[i] + clamp(uplift,-165,398) + hard*(spine+77*(strata-.4)+128*(.32-spur));
   }
-  const flow = erode(bed,datum);
+  const { discharge:flow, fans } = erode(bed,datum,strength);
+  const valley = blur(blur(bed,1),2);
+  for (let i=0;i<count;i++) {
+    const high = smoothstep(260,860,raw[i]-datum);
+    const convergence = smoothstep(1.3,5.8,Math.log2(flow[i]));
+    const channel = convergence*smoothstep(-12,96,valley[i]-bed[i]);
+    const cliff = clamp((bed[i]-valley[i])*.34,-41,84);
+    bed[i] += high*(cliff*(.24+strength[i])-channel*73);
+  }
   const diff = bed.map((h,i) => h-raw[i]);
   const broad = [1,2].reduce(blur,diff);
   const delta = chart.delta = new Int8Array(count*2);
@@ -125,7 +153,11 @@ export function bakeRelief() {
       blocked += horizon/Math.hypot(1,horizon);
     }
     const z = clamp(Math.round(bed[i]-datum+4096),0,65535);
-    light.set([z>>8,z&255,255*blocked/dirs.length,255*smoothstep(0.5,6,Math.log2(flow[i]))],i*4);
+    // Centre the signed transport field at 128. Wet channels and dry
+    // overlapping fans can now drive different material responses.
+    const channel = smoothstep(.5,6,Math.log2(flow[i]));
+    const fan = smoothstep(1,13,fans[i])*(1-smoothstep(.53,1,channel));
+    light.set([z>>8,z&255,255*blocked/dirs.length,128+127*channel-128*fan],i*4);
   }
   const { delta: heights, ...meta } = chart;
   const encode = bytes => Buffer.from(bytes.buffer).toString('base64').match(/.{1,4096}/g)

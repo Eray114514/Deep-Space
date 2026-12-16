@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { Vector3 } from 'three';
 import { Planet } from '../src/planet.js';
 import { TerrainHeightField } from '../src/terrain-height-field.js';
+import { terrainResidualPixels } from '../src/quadtree.js';
 import { regionalHeight } from '../src/regional-relief.js';
 import { canonicalHomeBody } from './canonical-planet-fixture.js';
 import { bakeRelief, survey } from './bake-regional-relief.js';
@@ -19,7 +20,7 @@ base.reliefChart = null;
 assert.notEqual(worker.reliefChart.delta.buffer, chart.delta.buffer);
 const light = home.reliefLight.image.data;
 assert.equal(light.length, chart.size**2 * 4);
-let cut = 0, raised = 0, dark = 0, wet = 0;
+let cut = 0, raised = 0, dark = 0, wet = 0, fans = 0, ledges = 0;
 const d = new Vector3();
 for (let i = 0; i < chart.size**2; i += 13) {
   const x = i%chart.size, y = Math.floor(i/chart.size);
@@ -28,22 +29,68 @@ for (let i = 0; i < chart.size**2; i += 13) {
   if (h < original-25) cut++;
   if (h > original+25) raised++;
   if (light[i*4+2] > 45) dark++;
-  if (light[i*4+3] > 100) wet++;
+  if (light[i*4+3] > 183) wet++;
+  if (light[i*4+3] < 80) fans++;
+  if (Math.abs(h-regionalHeight(chart,d,original,home.fullMaxFreq))>4) ledges++;
   const metres = light[i*4]*256 + light[i*4+1] - 4096 + chart.datum;
   assert.ok(Math.abs(home.height(d,chart.scale*0.65)-metres) <= 0.501);
   if (original <= chart.datum+100 || Math.hypot(x-centre,y-centre) >= centre) assert.equal(h,original);
   assert.equal(h > chart.datum,original > chart.datum);
-  for (const f of [chart.baseFreq,chart.detailFreq,home.fullMaxFreq]) {
+  for (const f of [chart.baseFreq,chart.detailFreq,chart.scale*.68,chart.scale*1.43,home.fullMaxFreq]) {
     assert.equal(home.height(d,f),worker.height(d,f));
     if (f===chart.baseFreq) assert.equal(home.height(d,f),base.height(d,f));
     for (const edge of [f,2*f]) {
-      const sample = rate => regionalHeight(chart,d,800,rate);
+      const sample = rate => regionalHeight(chart,d,1100,rate,home.nC);
       assert.ok(Math.abs(sample(edge*0.999999)-sample(edge*1.000001)) < 0.001);
     }
   }
 }
-assert.ok(Math.min(cut,raised,dark,wet)>50);
+assert.ok(Math.min(cut,raised,dark,wet,fans,ledges)>50);
+// Walk through the outer chart border, the +X/+Z face seam and both
+// new octave boundaries. No new displacement can leak into the river mouth.
+for (let k=0;k<64;k++) {
+  const phi=k*Math.PI/32;
+  for (const r of [.995,1,1.005]) {
+    survey(chart,centre*(1+r*Math.cos(phi)),centre*(1+r*Math.sin(phi)),d);
+    assert.equal(home.height(d),base.height(d));
+  }
+  const seam = eps => new Vector3(1,-.302+k*.00038,1+eps).normalize();
+  for (const f of [chart.detailFreq,chart.scale*1.43,home.fullMaxFreq]) {
+    const a=home.height(seam(-1e-10),f), b=worker.height(seam(1e-10),f);
+    assert.ok(Math.abs(a-b)<.005,'continuous face crossing');
+  }
+}
 const opposite = new Vector3(...chart.up).negate();
 assert.equal(home.height(opposite),base.height(opposite));
+// Compare the projected error to actual built parent/child grids.
+const lod=home.lod;
+let peak=lod.roots[0];
+lod.buildNodeMesh(peak);
+for (let level=1;level<=9;level++) {
+  lod.createChildren(peak);
+  const u=-chart.up[2]/chart.up[0], v=chart.up[1]/chart.up[0];
+  peak=peak.children.find(c=>c.u0<=u && c.u1>u && c.v0<=v && c.v1>v);
+  lod.buildNodeMesh(peak);
+}
+lod.createChildren(peak);
+for (const child of peak.children) {
+  assert.equal(peak.childPeak, null);
+  lod.buildNodeMesh(child);
+}
+const measured=Math.max(...peak.children.map(c=>c.parentPeak));
+assert.equal(peak.childPeak,measured);
+assert.ok(measured>1 && measured<300);
+lod.disposeChildren(peak);
+assert.equal(peak.childPeak,measured);
+const horizontal=new Vector3(...chart.u);
+const projected=(axis,scale,sign=1)=>{
+  const eye=peak.centerPos.clone().addScaledVector(axis,-25000);
+  return terrainResidualPixels(peak,eye,axis.clone().multiplyScalar(sign),.65,scale,
+    Math.max(1,eye.distanceTo(peak.centerPos)-peak.size*.75));
+};
+assert.equal(projected(horizontal,900,-1),0);
+assert.ok(projected(horizontal,900)>projected(peak.centerDir,900)*2);
+assert.equal(projected(horizontal,1800),2*projected(horizontal,900));
+home.dispose();
 console.log('PASS: regional relief, runoff, sky visibility, coastal protection, LOD and worker parity',
-  {cut,raised,dark,wet});
+  {cut,raised,dark,wet,fans,ledges});
