@@ -201,9 +201,9 @@ const markup = `
     <span data-reg></span>
   </div>
   <div class="fleet-index">
-    <button data-prev title="上一艘" aria-label="上一艘">${icon('M15 4L7 12L15 20')}</button>
+    <button data-prev aria-label="上一艘">${icon('M15 4L7 12L15 20')}</button>
     <span data-count></span>
-    <button data-next title="下一艘" aria-label="下一艘">${icon('M9 4L17 12L9 20')}</button>
+    <button data-next aria-label="下一艘">${icon('M9 4L17 12L9 20')}</button>
   </div>
   <dl>${['全长','翼展','高度'].map(label => `<div><dt>${label}</dt><dd></dd></div>`).join('')}</dl>
   <div class="fleet-zoom">

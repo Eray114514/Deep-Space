@@ -361,8 +361,8 @@ export class ShipHUD {
         pips.appendChild(pip);
       }
       const title = `${system.short} · ${system.name}：${system.description}`;
-      this.powerCols[index].title = title;
-      this.powerLabels[index].title = title;
+      this.powerCols[index].setAttribute('aria-label', title);
+      this.powerLabels[index].setAttribute('aria-label', title);
     }
     const fragment = document.createDocumentFragment();
     for (let index = 0; index < POWER_CAPACITY; index++) {

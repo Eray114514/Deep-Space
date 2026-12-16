@@ -1456,7 +1456,7 @@ export class PhotoMode {
     for (const entry of this.captures) {
       const btn = createEl('button', 'pm-thumb');
       btn.type = 'button';
-      btn.title = entry.fileName;
+      btn.setAttribute('aria-label', entry.fileName);
       const img = createEl('img');
       img.src = entry.url;
       img.alt = entry.fileName;

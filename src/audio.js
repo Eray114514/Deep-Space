@@ -2,6 +2,7 @@
 // no downloaded samples, no copyright/licensing dependency, and engine tone can
 // follow actual simulation state continuously.
 
+import { mixBus } from './audio-mix.js';
 import { makeRng } from './rng.js';
 import { ProceduralSfx } from './audio/sfx.js';
 import { SkydiveAudio } from './skydive-audio.js';
@@ -74,7 +75,9 @@ export class FlightAudio {
     this.compressor.ratio.value = 5;
     this.compressor.attack.value = 0.006;
     this.compressor.release.value = 0.18;
-    this.master.connect(this.compressor).connect(ctx.destination);
+    this.master.connect(mixBus(ctx, 'sfx')).connect(this.compressor);
+    // The compressor glues sfx and menu foley; player volumes sit in front of it.
+    this.compressor.connect(mixBus(ctx, 'out'));
 
     // Procedural synthesized foley (footsteps, weapon, rain, thunder) on its own bus.
     this.sfx = new ProceduralSfx();
@@ -87,7 +90,7 @@ export class FlightAudio {
     // Menu foley bypasses the master so it still plays while the game (and
     // therefore the master gain) is paused.
     this.uiSfx = new ProceduralSfx();
-    this.uiSfx.attach(ctx, this.compressor, 0.55);
+    this.uiSfx.attach(ctx, mixBus(ctx, 'ui'), 0.55);
     this.uiSfx.prewarm(['ui_hover', 'ui_click', 'shutter']);
 
     this.engineBus = ctx.createGain();

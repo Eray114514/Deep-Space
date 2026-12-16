@@ -65,6 +65,8 @@ import {
   setWeatherWind, tickShaders,
 } from './shaders.js';
 import { UI } from './ui.js';
+import { installGameShell, enterFullscreen } from './game-shell.js';
+import { gamePrefs, tutorialHintsEnabled } from './game-prefs.js';
 import { clamp, lerp, smoothstep } from './noise.js';
 import { makeWord } from './names.js';
 import { CelestialClock, TIME_SCALE, eclipseFraction, generateSystemSpec, orbitalPosition, orientationAt } from './astronomy.js';
@@ -2501,6 +2503,7 @@ window.addEventListener('cancel-fold-route', () => {
 });
 
 // ---- UI ---------------------------------------------------------------------
+installGameShell();
 const ui = new UI({
   worldLab: WORLD_LAB,
   galaxyName: GALAXY.name,
@@ -2508,6 +2511,7 @@ const ui = new UI({
     // The splash "点击进入" click is the first user gesture — unlock audio
     // here so the hero start page already has sound, and the later "开始游戏"
     // click only needs to handle pointer lock + the pull-back cinematic.
+    enterFullscreen();
     unlockAudio();
     audio.setPaused(false);
     music.setPaused(false);
@@ -2516,6 +2520,8 @@ const ui = new UI({
     // Pointer Lock must be requested in the original click gesture. Audio
     // was already unlocked when the player entered the hero start page.
     const lockAttempt = requestGameplayPointerLock();
+    // Fullscreen consumes the click's activation, so it follows the lock.
+    enterFullscreen();
     if (arrival) {
       heroTransitionActive = true;
       clearFlightInput();
