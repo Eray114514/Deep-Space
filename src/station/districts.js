@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { panelAreas } from '../geometry-clusters.js';
 
 const up = new THREE.Vector3(0,1,0);
 const types = 23;
@@ -23,12 +24,15 @@ const { smoothstep } = THREE.MathUtils;
 // down to docking range. The complementary index buffer adds the return
 // edges and trim without overlapping any of the permanent triangles.
 function splitDeck(geometry,area) {
-  const face=new THREE.Triangle();
+  const areas=panelAreas(geometry);
+  const coat=geometry.attributes.aCoat;
   const indices=geometry.index.array;
   const orbital=[],local=[];
   for (let i=0;i<indices.length;i+=3) {
-    face.setFromAttributeAndIndices(geometry.attributes.position,indices[i],indices[i+1],indices[i+2]);
-    const target=face.getArea()>=area ? orbital : local;
+    // Narrow atrium windows contribute light long after a painted panel
+    // of the same size has merged into the background.
+    const glass=coat.getW(indices[i])===1;
+    const target=areas[i/3]>=(glass ? 4800 : area) ? orbital : local;
     target.push(indices[i],indices[i+1],indices[i+2]);
   }
   if (!orbital.length) return {local:geometry};
@@ -81,7 +85,9 @@ export class Districts {
       // The same anchor always gets the same lead independent of draw
       // order and speed. Adjacent spans do not dissolve as a single row.
       const lead=1+.12*THREE.MathUtils.euclideanModulo(.001793*x+.00237*y+.00491*z,1);
-      mounts[rotor*types+type].push(matrix);
+      // Keep neighbouring mounts together for static shadow ranges. The
+      // unsorted contact catalogue and dynamic coverage order stay intact.
+      mounts[rotor*types+type].push({key,matrix});
       const radius=Math.hypot(sx*510,sy*(type>=8 && type<12?1000:350),sz*230);
       cell.radius=Math.max(cell.radius||0,Math.hypot(x-cell.x,y-cell.y,z-cell.z)+radius+185);
       cell.parts.push({x,y,z,matrix,offset:rotor*perFrame+type*3,rotor,street:type>=8,
@@ -94,13 +100,14 @@ export class Districts {
       this.contactGeometry.push(src.geometry);
       let geometry=src.geometry;
       if (i%3===0) {
-        if (!deckParts.has(src)) deckParts.set(src,splitDeck(geometry,i%perFrame<24 ? 16500 : 9400));
+        if (!deckParts.has(src)) deckParts.set(src,splitDeck(geometry,i%perFrame<24 ? 19000 : 9400));
         const {local,far}=deckParts.get(src);
         geometry=local;
         const transforms=mounts[i/3];
         if (far && transforms.length) {
           const deck=new THREE.InstancedMesh(far,src.material,transforms.length);
-          transforms.forEach((m,j)=>deck.setMatrixAt(j,m));
+          transforms.sort((a,b)=>a.key-b.key);
+          transforms.forEach(({matrix},j)=>deck.setMatrixAt(j,matrix));
           deck.name=src.name+' / primary';
           deck.userData.rotor=i>=perFrame;
           deck.frustumCulled=false;

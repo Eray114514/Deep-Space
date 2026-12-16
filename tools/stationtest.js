@@ -11,7 +11,7 @@ import { HomePort, TIANQUE, decodeStation, stationShell, stationTrim } from '../
 import { readFile } from 'node:fs/promises';
 import { TIME_SCALE } from '../src/astronomy.js';
 import { Districts } from '../src/station/districts.js';
-import { PortSun, casterOrder, casterMask } from '../src/station/sun.js';
+import { PortSun, casterOrder, casterMask, deckRanges, deckMask } from '../src/station/sun.js';
 import { fitCargo } from '../src/station/hangar.js';
 import { StationArrival } from '../src/station/arrival.js';
 import { createOutpostProps } from '../src/surface/props.js';
@@ -139,6 +139,10 @@ assert.equal(frames[1].templates.length,69);
   districts.update(v(60000,54000,-58000),.3);
   assert.ok(districts.batches.every(b=>!b.count));
   assert.ok(districts.decks.length>0);
+  const tiles=[47000,168,1792].map(z=>new THREE.Vector4(0,0,z,3072));
+  const light=new THREE.Matrix4().makeRotationX(.71);
+  const m=new THREE.Matrix4(), local=new THREE.Matrix4();
+  let total=0, mid=0;
   for (const deck of districts.decks) {
     const i=districts.batches.findIndex(b=>b.name.split(' / ')[0]===deck.name.split(' / ')[0] &&
       b.name.endsWith(deck.userData.rotor?'residence':'fixed'));
@@ -146,7 +150,28 @@ assert.equal(frames[1].templates.length,69);
     assert.equal(deck.geometry.index.count+districts.batches[i].geometry.index.count,
       districts.contactGeometry[i].index.count,deck.name);
     assert.equal(deck.rotation.y,deck.userData.rotor ? .3 : 0);
+    deck.updateMatrix();
+    const ranges=deckRanges(deck);
+    m.multiplyMatrices(light,deck.matrix);
+    deck.getMatrixAt(0,local);
+    const anchor=v().setFromMatrixPosition(local).applyMatrix4(m);
+    for (const tile of tiles.slice(1)) tile.setX(anchor.x).setY(anchor.y);
+    assert.equal(deckMask(ranges,m,tiles),7);
+    let cursor=0;
+    for (const {start,end,mask} of ranges) {
+      assert.equal(start,cursor);
+      for (;cursor<end;cursor++) {
+        deck.getMatrixAt(cursor,local);
+        const individual=casterMask({geometry:deck.geometry},local.premultiply(m),tiles);
+        assert.equal(individual & 6 & ~mask,0,'deck range lost a shadow caster');
+      }
+      if (mask & 4) mid+=(end-start)*deck.geometry.index.count/3;
+    }
+    assert.equal(cursor,deck.count);
+    total+=deck.count*deck.geometry.index.count/3;
   }
+  console.log('Orbital decks', {total,mid});
+  assert.ok(mid<total);
 }
 // Traverse a single service panel on approach and departure. The three
 // cumulative layers must already be fully visible at the old switching

@@ -71,7 +71,10 @@ export function casterMask(obj,lightModel,tiles) {
   if (obj.isInstancedMesh) return 7;
   const g=obj.geometry;
   if (!g.boundingBox) g.computeBoundingBox();
-  const box=g.boundingBox;
+  return boxMask(g.boundingBox,lightModel,tiles);
+}
+
+function boxMask(box,lightModel,tiles) {
   box.getCenter(middle).applyMatrix4(lightModel);
   box.getSize(half).multiplyScalar(.5);
   const a=lightModel.elements;
@@ -86,6 +89,36 @@ export function casterMask(obj,lightModel,tiles) {
     const inner=tile.z*.76-10*border.z/border.w;
     if (x+rx<inner && y+ry<inner) mask=0;
     mask|=1<<i;
+  }
+  return mask;
+}
+
+// Keep the full silhouette draw contiguous. The two high resolution
+// cascades cover only a small fraction of a ring, even on a grazing pass.
+// Group consecutive mounts in local space once, including on the rotor.
+export function deckRanges(obj) {
+  const g=obj.geometry;
+  if (!g.boundingBox) g.computeBoundingBox();
+  const matrix=new THREE.Matrix4(), placed=new THREE.Box3();
+  const ranges=[];
+  for (let start=0;start<obj.count;start+=64) {
+    const box=new THREE.Box3();
+    const end=Math.min(start+64,obj.count);
+    for (let i=start;i<end;i++) {
+      obj.getMatrixAt(i,matrix);
+      box.union(placed.copy(g.boundingBox).applyMatrix4(matrix));
+    }
+    box.expandByScalar(.25);
+    ranges.push({start,end,box,mask:0});
+  }
+  return ranges;
+}
+
+export function deckMask(ranges,lightModel,tiles) {
+  let mask=1;
+  for (const range of ranges) {
+    range.mask=boxMask(range.box,lightModel,tiles);
+    mask|=range.mask;
   }
   return mask;
 }
@@ -179,6 +212,7 @@ class NativeDepth {
     this.order=new Uint32Array(n);
     this.packed=new Float32Array(n*16);
     this.counts=objects.map(o=>o.userData.detailLevel!=null ? new Uint32Array(3) : null);
+    this.decks=objects.map(o=>o.isInstancedMesh && o.userData.detailLevel==null ? deckRanges(o) : null);
     this.transforms=new Float32Array(objects.length*16);
     this.matrix=new THREE.Matrix4();
     this.maps=textures.map(tex=>{
@@ -195,7 +229,8 @@ class NativeDepth {
     for (let i=0;i<this.objects.length;i++) {
       const obj=this.objects[i], counts=this.counts[i];
       if (!obj.visible || !obj.parent.visible) continue;
-      this.mask[i]=casterMask(obj,this.matrix.multiplyMatrices(light,obj.matrixWorld),tiles);
+      this.matrix.multiplyMatrices(light,obj.matrixWorld);
+      this.mask[i]=this.decks[i] ? deckMask(this.decks[i],this.matrix,tiles) : casterMask(obj,this.matrix,tiles);
       if (!counts || !obj.count) continue;
       const active=casterOrder(obj,this.matrix,
         tiles,this.packed,this.order,counts);
@@ -227,7 +262,16 @@ class NativeDepth {
         const g=this.geometry.get(obj.geometry);
         pass.setVertexBuffer(0,g.position);
         pass.setIndexBuffer(g.index,g.format);
-        pass.drawIndexed(obj.geometry.index.count,count,0,0,this.starts[i]);
+        const ranges=k>0 && this.decks[i];
+        if (ranges) {
+          // Merge contiguous visible blocks without repacking any matrices.
+          for (let j=0;j<ranges.length;j++) {
+            if (!(ranges[j].mask & (1<<k))) continue;
+            const start=ranges[j].start;
+            while (j+1<ranges.length && (ranges[j+1].mask & (1<<k))) j++;
+            pass.drawIndexed(obj.geometry.index.count,ranges[j].end-start,0,0,this.starts[i]+start);
+          }
+        } else pass.drawIndexed(obj.geometry.index.count,count,0,0,this.starts[i]);
       }
       pass.end();
       this.device.queue.writeBuffer(buffer,0,this.transforms);
