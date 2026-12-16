@@ -65,6 +65,11 @@ const shading = /* glsl */`
   float skin = step(-.01,coat.w)*(1.0-step(.125,coat.w));
   float broad = skin*smoothstep(2200.0,16000.0,length(eye));
   float orbital = smoothstep(1.0,12.0,max(footprintGlass.x,footprintGlass.y));
+  // Estimate the footprint in metres along the face. The narrow returns
+  // of the trusses catch the full sun even when nearly edge-on.
+  vec3 span = fwidth(localPos);
+  float unresolved = smoothstep(35.0,185.0,max(span.x,max(span.y,span.z)));
+  float glancing = unresolved*(1.0-smoothstep(.08,.52,facing));
   float gauge = smoothstep(.68,.94,a.r+.41*(patina.r-.5)+.28*(stock.x-.5));
   float wear = clamp(.93+skin*(.86*a.r*mix(.827,b.r,.29+.71*gauge)-.59)+buildup*.69,0.13,1.18);
   vec2 slope = skin*((a.gb-vec2(.502))*.44+(b.bg-vec2(.502))*vec2(-.66,.66)*(.19+.81*gauge));
@@ -184,7 +189,7 @@ const shading = /* glsl */`
   float sky = clamp(0.43-0.57*dot(n,up),0.0,1.0);
   // Roll off the solar glint on matte pressure shells. A kilometre-wide
   // facet should not flash like the turned metal of a docking fixture.
-  float lobeScale = 1.0-.48*orbital*step(0.0,coat.w);
+  float lobeScale = (1.0-.48*orbital*step(0.0,coat.w))*(1.0-.54*glancing);
   float spec = pow(max(0.0,dot(plane,h)),(152.0-57.0*burnish)*(1.0-.54*skin)*lobeScale)*gloss*4.85*lobeScale;
   spec /= 1.0+skin*(.78+spec*4.6);
   float rim = pow(max(0.0,dot(plane,h)),18.0)*0.041;
@@ -219,6 +224,11 @@ const shading = /* glsl */`
     radiance += eclipse*(joint*(albedo*fill*contrast+environment)
       -reflected*sheen*(.84-.35*alloy)-direct*visibility*(.34+.42*skin));
   }
+  // Roll off unresolved highlights together to preserve the colour of
+  // the metal. Leave broad sunlit faces and resolved markings alone.
+  float peak = max(radiance.r,max(radiance.g,radiance.b));
+  float excess = max(0.0,peak-.10);
+  radiance *= 1.0-(.78*glancing+.17*unresolved)*excess/(.28+excess);
   float rangeFog = smoothstep(3400.0,104000.0,length(eye));
   radiance += vec3(.0045,.0067,.0105)*bounce*rangeFog;
   if (coat.w > 15.5) {
@@ -398,7 +408,7 @@ const shading = /* glsl */`
 
 const layout = [['sun','vec3f'],['flux','vec3f'],['up','vec3f'],['phase','f32'],['bounce','f32'],
   ['lightView','mat4x4f'],['farTile','vec4f'],['nearTile','vec4f'],['flightDeck','vec3f'],['gateLight','vec3f'],
-  ['warning','f32'],['toHall','mat4x4f'],['midTile','vec4f']];
+  ['warning','f32'],['layerCoverage','f32'],['shadowWeight','f32'],['toHall','mat4x4f'],['midTile','vec4f']];
 
 // Separable biweight PCF. Smoothly admit an outer ring of taps only
 // on oblique receivers. Reuse the central comparisons in both kernels.
@@ -470,6 +480,7 @@ const shadowFilter = /* glsl */`
     if (second > 0.0) {
       visibility = mix(visibility,filterSun(lightPos,lightNorm,2.0,0.0),second);
     }
+    visibility = mix(1.0,visibility,shadowWeight);
   }
 `;
 
@@ -533,7 +544,7 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec3f) -> Out {
   out.norm = (object.modelMatrix*vec4f(n,0.0)).xyz;
   out.uv = uv;
   out.localPos = pos;
-  out.coverage = 1.0;
+  out.coverage = U.layerCoverage;
   out.coat = coat;
   out.lightPos = (U.lightView * object.modelMatrix * vec4f(pos,1.0)).xyz;
   out.lightNorm = (U.lightView * vec4f(out.norm,0.0)).xyz;
@@ -551,7 +562,7 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec3f) -> Out {
   let factors=vec3f(dot(mx,mx),dot(my,my),dot(mz,mz));
   let st=select(uv*vec2f(length(m*tangent),length(m*cross(n,tangent)))+mt.xz,uv,coat.w>3.5);
   var out = placed(m*pos+mt.xyz,normalize(m*(n/factors)),st,coat,normalize(m*tangent));
-  out.coverage = mt.w;
+  out.coverage *= mt.w;
   return out;
 }
 @fragment fn fs(i: Out) -> @location(0) vec4f {
@@ -563,6 +574,7 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec3f) -> Out {
   let flux = U.flux;
   let phase = U.phase;
   let warning = U.warning;
+  let shadowWeight = U.shadowWeight;
   let toHall = U.toHall;
   let up = U.up;
   let bounce = U.bounce;
@@ -603,6 +615,18 @@ const port = worldMaterialPort((material) => {
   return material;
 }, { bindingScope: 'pass' });
 
+// Share the shell's lighting, shadow bindings and textures. Only the
+// coverage of the secondary structure differs during orbital approach.
+export function trimFinish(shell) {
+  const trim = port(new THREE.ShaderMaterial({
+    name: 'Tianque / orbital fittings',
+    uniforms: { ...shell.uniforms, layerCoverage: { value: 1 } },
+    vertexShader: shell.vertexShader, fragmentShader: shell.fragmentShader,
+  }));
+  shell.addEventListener('dispose', () => trim.dispose());
+  return trim;
+}
+
 export function stationFinish(plan) {
   const hull = hullTexture(), markings = signs(plan), districts = districtTexture();
   const shadow = new THREE.TextureLoader().load('/assets/station/pad-shadow.png');
@@ -625,6 +649,7 @@ export function stationFinish(plan) {
       flightDeck: { value: new THREE.Vector3() }, gateLight:{ value:new THREE.Vector3() }, shadeTex:{value:shadow},
       freightShade:{ value:freight },
       bounce: { value: 1 }, phase: { value: 0 },
+      layerCoverage: { value: 1 }, shadowWeight: { value: 1 },
       warning: { value: 0 }, toHall: { value: new THREE.Matrix4() },
       lightView: { value: new THREE.Matrix4() },
       farTile: { value: new THREE.Vector4(0,0,0,0) }, nearTile: { value: new THREE.Vector4() },
@@ -637,15 +662,16 @@ export function stationFinish(plan) {
       attribute vec4 aCoat;
       attribute vec3 aAxis;
       uniform mat4 lightView;
+      uniform float layerCoverage;
       varying float coverage;
       ${vary}
       void main() {
         vec3 p=position, n=normal, t=aAxis;
         st=uv;
         localPos=position;
-        coverage=1.0;
+        coverage=layerCoverage;
         #ifdef USE_INSTANCING
-          coverage=instanceMatrix[3].w;
+          coverage*=instanceMatrix[3].w;
           mat3 m=mat3(instanceMatrix);
           p=m*position+instanceMatrix[3].xyz;
           localPos=p;
@@ -674,7 +700,7 @@ export function stationFinish(plan) {
       uniform highp sampler2D farSun, nearSun, midSun;
       uniform vec4 farTile, nearTile, midTile;
       uniform vec3 sun, flux, up, flightDeck, gateLight;
-      uniform float phase, bounce, warning;
+      uniform float phase, bounce, warning, shadowWeight;
       uniform mat4 toHall;
       varying float coverage;
       ${vary}

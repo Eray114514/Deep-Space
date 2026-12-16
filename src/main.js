@@ -7850,7 +7850,8 @@ function updateFrame(rafTs) {
     retiringPort.aperture=1-THREE.MathUtils.smootherstep(retiringPort.closeTime,0,6);
     if (!retiringPort.aperture) retiringPort.departed=false;
   }
-  universe.updateRelative(nav.pos);
+  // Place the active port once the cockpit / photo lens is final.
+  universe.updateRelative(nav.pos, retiringPort);
   camera.position.set(0, 0, 0);
   camera.quaternion.copy(nav.quat);
   // cockpit dressing (free look + throttle shake + rotational sway)
@@ -8174,7 +8175,6 @@ function updateFrame(rafTs) {
     throttle: spaceCtl.throttleInput,
     strafe: spaceCtl.strafeCommand,
   });
-  retiringPort?.drawShadows(renderer, camera);
   ui.setCrosshair((state === 'walk' || state === 'space') && !shipView.chaseLookActive());
   // Atmospheric buffeting is coherent, not per-frame random noise. Applied
   // additively after chase camera so it never overwrites orbit/elastic offsets.
@@ -8239,6 +8239,14 @@ function updateFrame(rafTs) {
     camera.rotateZ(.003 * weight * Math.sin(phase));
   }
   if (photoMode.active) applyPhotoCamera(realDt);
+  if (retiringPort) {
+    // The chase and cockpit lenses have different native fields of view.
+    // A seat change alone must not request the zoom detail tier.
+    const nativeFov = state === 'space' && !photoMode.active ? BASE_FOV + shipView.fovOffset() : BASE_FOV;
+    const magnification = camera.projectionMatrix.elements[5] * Math.tan(nativeFov*Math.PI/360);
+    retiringPort.place(nav.pos, universe.system.starViews, magnification, camera);
+    retiringPort.drawShadows(renderer, camera);
+  }
   // contextual F/E prompt inside the hull, in the pilot's seat, skydiving, or at the exterior ramp
   updateDispatchMarker();
   updateBerthMarker(retiringPort);

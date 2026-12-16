@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { eclipseFraction, TIME_SCALE } from '../astronomy.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { stationFinish } from './finish.js';
+import { stationFinish, trimFinish } from './finish.js';
 import { registerRigidMesh } from '../geometry-clusters.js';
 import { binaryAsset } from '../binary-asset.js';
 import { A01, B01 } from './port.js';
@@ -22,6 +22,7 @@ const location = new THREE.Quaternion().setFromAxisAngle(X,-Math.PI/5)
 const tmp = new THREE.Vector3();
 const bayPoint = new THREE.Vector3();
 const inverse = new THREE.Quaternion();
+const clip = new THREE.Matrix4(), localView = new THREE.Matrix4();
 export const TIANQUE = Object.freeze({
   id: 'RHEA-TQ', name: '天阙港', type: 'home-port', bodyId: 'planet-0',
   altitude: 420000, anchor: 'orbit', systemId: '0,0,0',
@@ -133,7 +134,8 @@ export class HomePort {
     if (this.disposed) return;
     const finish = this.finish ??= stationFinish(plan);
     const mounts=trim && files.pop();
-    const [structure,services] = await decodeStation(files,finish);
+    const surface = trim ? trimFinish(finish) : finish;
+    const [structure,services] = await decodeStation(files,surface);
     if (this.disposed) {
       for (const {root} of [structure,services]) for (const mesh of root.children) mesh.geometry.dispose();
       for (const mesh of services.templates) mesh.geometry.dispose();
@@ -154,6 +156,7 @@ export class HomePort {
       this.group.add(this.districts.root);
       finish.addEventListener('dispose',()=>this.districts.dispose());
       this.services = services;
+      this.trimMaterial = surface;
       this.group.add(services.root);
     }
   }
@@ -233,7 +236,7 @@ export class HomePort {
     return Math.min(core,rim,spin,spoke,quay,works,keel);
   }
 
-  place(camPos, stars) {
+  place(camPos, stars, magnification=1, camera=null) {
     const centre = this.group.position.copy(this.posUniv).sub(camPos);
     const range = centre.length();
     // Child visibility only. System publication and rift previews own the root.
@@ -247,7 +250,20 @@ export class HomePort {
     if (!this.structure) this.foundation ??= this.load(false).catch(error => console.error('Tianque',error));
     // Leave time for the trim download and meshopt decode on a fast return.
     // The title path already primes both sets before handing over control.
-    if (!this.services && range<580000 &&
+    // Keep flight, contact and interior streaming in metres. Only the
+    // projected exterior should change when looking through a long lens.
+    let zoom=magnification>1.001 ? Math.min(magnification,4) : 1;
+    if (zoom>1 && camera && range>320000) {
+      // Avoid drawing the entire district layer when looking elsewhere,
+      // e.g. aiming at the ground beneath the station. The 80 km sphere
+      // encloses the rotating exterior with room for a guard band.
+      tmp.copy(centre).sub(camera.position).applyQuaternion(inverse.copy(camera.quaternion).invert());
+      const m=camera.projectionMatrix.elements;
+      if (Math.abs(tmp.x*m[0]+tmp.z*m[8]) + tmp.z > 80000*Math.hypot(m[0],1) ||
+          Math.abs(tmp.y*m[5]+tmp.z*m[9]) + tmp.z > 80000*Math.hypot(m[5],1)) zoom=1;
+    }
+    const apparent=range/zoom;
+    if (!this.services && apparent<580000 &&
         (range<355000 || camPos.distanceToSquared(this.planet.posUniv)>(this.planet.R+60000)**2)) this.prepareExterior();
     // On a cold approach this still leaves over 110 km before A01's
     // interior can enter view. The title sequence calls prepare() directly.
@@ -255,7 +271,10 @@ export class HomePort {
     if (!this.structure) return;
     this.structure.root.visible = true;
     if (this.services) {
-      this.services.root.visible = range<320000;
+      const coverage=1-THREE.MathUtils.smoothstep(apparent,320000,405000);
+      this.services.root.visible = coverage>0;
+      this.trimMaterial.uniforms.layerCoverage.value=coverage;
+      this.material.uniforms.shadowWeight.value=coverage;
       this.localPoint(camPos,tmp);
       // The only view out of the hangar is the outward-facing A01 aperture.
       // Retain the collar and both shutters, even during departure.
@@ -318,8 +337,16 @@ export class HomePort {
         }
       }
       if (this.districts) {
-        this.districts.root.visible=!this.inBay && range<320000;
-        if (this.districts.root.visible) this.districts.update(this.localPoint(camPos,tmp),spin);
+        this.districts.root.visible=!this.inBay && this.services.root.visible;
+        if (this.districts.root.visible) {
+          const focused=zoom>1 && camera;
+          if (focused) {
+            localView.makeRotationFromQuaternion(this.group.quaternion).setPosition(tmp.copy(centre).sub(camera.position));
+            clip.makeRotationFromQuaternion(inverse.copy(camera.quaternion).invert())
+              .multiply(localView).premultiply(camera.projectionMatrix);
+          }
+          this.districts.update(this.localPoint(camPos,tmp),spin,zoom,focused ? clip : null);
+        }
       }
     }
   }

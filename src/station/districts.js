@@ -9,6 +9,15 @@ const basis = new THREE.Matrix4();
 const pose = new THREE.Object3D();
 const segment = new THREE.Line3();
 const closest = new THREE.Vector3();
+const lens = new THREE.Frustum(), rotatedClip = new THREE.Matrix4();
+function inLens(part) {
+  // Only test the four lateral planes. Retain the original shadow casters
+  // outside the lens and allow a guard band at the edge for camera jitter.
+  for (let i=0;i<4;i++) {
+    if (lens.planes[i].distanceToPoint(part)<-part.radius-185) return false;
+  }
+  return true;
+}
 function withinPath(p,radius) {
   segment.closestPointToPoint(p,true,closest);
   return closest.distanceToSquared(p)<=radius*radius;
@@ -133,21 +142,27 @@ export class Districts {
     this.last = new THREE.Vector3(Infinity,0,0);
   }
 
-  update(eye,spin) {
+  update(eye,spin,zoom=1,clip=null) {
     const turn=Math.abs(spin-this.angle)*26300;
     this.angle=spin;
     for (const deck of this.decks) if (deck.userData.rotor) deck.rotation.y=spin;
     for (let i=perFrame;i<this.batches.length;i++) this.batches[i].rotation.y=spin;
-    if (eye.distanceToSquared(this.last)<2 && turn<.01) return;
+    if (!clip && !this.focused && eye.distanceToSquared(this.last)<2 && turn<.01 && zoom===this.lastZoom) return;
+    this.focused=!!clip;
+    this.lastZoom=zoom;
     this.last.copy(eye);
     this.near.length=0;
     for (const batch of this.batches) batch.count=0;
     for (let rotor=0;rotor<2;rotor++) {
       const p=here.copy(eye);
       if (rotor) p.applyAxisAngle(up,-spin);
+      if (clip) lens.setFromProjectionMatrix(rotor ? rotatedClip.makeRotationY(spin).premultiply(clip) : clip);
       for (const cell of this.cells[rotor].values()) {
-        if ((cell.x-p.x)**2+(cell.y-p.y)**2+(cell.z-p.z)**2>(horizon+cell.radius)**2) continue;
+        const distanceSq=(cell.x-p.x)**2+(cell.y-p.y)**2+(cell.z-p.z)**2;
+        const extended=distanceSq>(horizon+cell.radius)**2;
+        if (extended && (zoom===1 || distanceSq>(horizon*zoom+cell.radius)**2 || (clip && !inLens(cell)))) continue;
         for (const part of cell.parts) {
+          if (extended && !part.street) continue;
           const dx=p.x-part.x, dy=p.y-part.y, dz=p.z-part.z;
           const n=part.normal;
           const h=dx*n.x+dy*n.y+dz*n.z;
@@ -157,13 +172,17 @@ export class Districts {
           // can be exposed for kilometres. Don't erase an entire row as
           // the eye crosses the tangent plane.
           const side=part.street ? 1 : smoothstep(h,-part.radius-1850,-part.radius*.63);
-          const range=dist-part.radius;
+          // Resolve the major buildings and spans through a long lens.
+          // Leave the dense service fittings and contact probes in metres.
+          const metres=dist-part.radius;
+          const range=zoom>1 && part.street && (!clip || inLens(part)) ? metres/zoom : metres;
           if (!side || range>=Math.min(horizon,start[0]*part.scale)) continue;
           for (let i=0;i<3;i++) {
             const scale=i===0 ? part.scale : Math.max(.5,part.scale);
             const end=Math.min(start[i]*scale,horizon);
-            if (range>=end) break;
-            const coverage=side*(1-smoothstep(range,Math.min(full[i]*scale,26900),end));
+            const distance=i===2 ? metres : range;
+            if (distance>=end) break;
+            const coverage=side*(1-smoothstep(distance,Math.min(full[i]*scale,26900),end));
             const batch=this.batches[part.offset+i];
             if (batch.count>=batch.instanceMatrix.count) break;
             batch.setMatrixAt(batch.count++,part.matrix);
