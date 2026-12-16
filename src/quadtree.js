@@ -30,6 +30,23 @@ export function lodStatsReset() {
 }
 let PX_PER_RAD = 900;                  // set by main from the real projection
 export function setPxPerRad(v) { PX_PER_RAD = v; }
+
+// Project an actual radial displacement, rather than a whole grid cell.
+// Near the horizon it moves the outline by its full length. Looking
+// straight down it mostly changes depth. Keep a floor for oblique facets.
+export function terrainResidualPixels(node, eye, forward, cone, focalPx, d) {
+  const dx=node.centerPos.x-eye.x, dy=node.centerPos.y-eye.y, dz=node.centerPos.z-eye.z;
+  const distance=d + .75*node.size;
+  const z=dx*forward.x+dy*forward.y+dz*forward.z;
+  if (z + node.size < distance*cone) return 0;
+  const n=node.centerDir;
+  const radial=(dx*n.x+dy*n.y+dz*n.z)/distance;
+  const silhouette=Math.sqrt(Math.max(.12,1-radial*radial));
+  // A tile without children has only its incoming octave. On a return
+  // flight the measured outgoing residual survives eviction of all four.
+  const peak = node.childPeak ?? .44 * node.parentPeak;
+  return peak * silhouette * focalPx / d;
+}
 export function setTerrainScreenError(error = 1) {
   const value = Math.max(0.65, Math.min(1.5, Number(error) || 1));
   // Even performance keeps the near field at the historical highest detail;
@@ -121,7 +138,7 @@ const _visibilityProbe = {
   face: 0, level: 0, ix: 0, iy: 0, size: 0, centerDir: new THREE.Vector3(),
 };
 
-function directionToCubeFaceUV(dir) {
+export function directionToCubeFaceUV(dir) {
   const ax = Math.abs(dir.x), ay = Math.abs(dir.y), az = Math.abs(dir.z);
   if (ax >= ay && ax >= az) {
     const inv = 1 / Math.max(ax, 1e-12);
@@ -399,7 +416,7 @@ function makeNode(lod, face, level, ix, iy) {
     size: (Math.PI / 2) * lod.planet.R / (1 << level),
     centerDir: new THREE.Vector3(),
     centerPos: new THREE.Vector3(),
-    parent: null, childX: 0, childY: 0,
+    parent: null, childX: 0, childY: 0, parentPeak: 0, childPeak: null,
     children: null, mesh: null, queueIndex: -1, dead: false,
     // geomorph state: 1 = parent's shape, 0 = own full detail
     // born settled at the parent's shape; the split path explicitly starts
@@ -447,6 +464,10 @@ export class ChunkedLOD {
     this.levelCells = [];
     this.levelScales = [];
     this.camLocal = new THREE.Vector3(1e9, 0, 0);
+    this.viewForward = new THREE.Vector3();
+    this.focalPx = 0;
+    this.opticalZoom = 0;
+    this.reliefSplits = 0;
     this.horizonEye = new THREE.Vector3();
     this.horizonCos = [];
     this.roots = [];
@@ -498,6 +519,7 @@ export class ChunkedLOD {
   }
 
   update(camLocal, dt = 0.016) {
+    this.reliefSplits = 0;
     this.camLocal.copy(camLocal);
     this._dt = dt;
     this._frame++;
@@ -890,9 +912,16 @@ export class ChunkedLOD {
     // cells that cannot appear in a 62-degree chase view.
     const screenInfluence = THREE.MathUtils.smoothstep(cameraAltitude, 5000, 15000);
     const screenCellPx = cellPx * screenInfluence;
-    const screenWantSplit = node.level <= 10 && screenCellPx > this.maxCellPixels;
-    const screenRetainSplit = node.level <= 10
-      && screenCellPx > this.maxCellPixels * 0.75;
+    // Stay inside the existing retention band in wide shots on every
+    // profile. Only optical zoom can request a whole extra level.
+    const reach = node.size * splitDistance * (1.14 + this.opticalZoom * .76);
+    const residual = this.focalPx && this.focused && !this.startupPriority &&
+      node.level >= 5 && node.level <= 11 && !beyond && d < reach * 1.13 && d >= node.size * splitDistance
+      ? terrainResidualPixels(node, this.camLocal, this.viewForward, this.viewCone, this.focalPx, d) : 0;
+    const refineRelief = residual > 1.3 && d < reach;
+    const screenWantSplit = (node.level <= 10 && screenCellPx > this.maxCellPixels) || refineRelief;
+    const screenRetainSplit = (node.level <= 10 && screenCellPx > this.maxCellPixels * 0.75)
+      || residual > .88;
     const containsCam = this._camCell !== null && node.face === this._camCell.face
       && this._camCell.u >= node.u0 && this._camCell.u <= node.u1
       && this._camCell.v >= node.v0 && this._camCell.v <= node.v1;
@@ -910,6 +939,7 @@ export class ChunkedLOD {
       && !beyond;
     const forcedAcrossFace = node.forceSplitUntil >= this._frame && !beyond;
     const wantSplit = naturalWantSplit || forcedAcrossFace;
+    if (naturalWantSplit && refineRelief && screenCellPx <= this.maxCellPixels) this.reliefSplits++;
     const wantMerge = node.level >= this._levelCap || beyond
       || (!forcedAcrossFace && (outsideLead || (!groundWantSplit && d > node.size * mergeDistance && !screenRetainSplit)));
     const keepSplit = wantSplit || (node.splitActive && !wantMerge);
@@ -1846,11 +1876,18 @@ export class ChunkedLOD {
     }
     mesh.visible = false;
     node.gridCells = N;
+    node.parentPeak = maxMorphHeightDelta;
     node.landmark = (p.hasLiquid && minHeight <= p.seaLevel && maxHeight >= p.seaLevel)
       || maxHeight - minHeight > p.hAmp * 0.16;
     node.skirtSrc = edges.length ? edges : null;
     node._appliedMorph = null;
     node.mesh = mesh;
+    // Incomplete siblings underestimate the next band, which can cancel a
+    // pending split after its first (flat) quadrant arrives.
+    const siblings = node.parent?.children;
+    if (siblings && node.parent.childPeak === null && siblings.every(child => child.mesh)) {
+      node.parent.childPeak = Math.max(...siblings.map(child => child.parentPeak));
+    }
     p.group.add(mesh);
   }
 

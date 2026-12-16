@@ -29,7 +29,12 @@ export class TerrainPrefetch {
   }
 
   pump(queue, current) {
-    if (this.failed || !this.spawn || !this.limit || queue.length < 4) return;
+    // A worker can finish several grids during a long presentation interval.
+    // Always use the current live queue, never a copy from a previous body.
+    if (this.failed || !this.spawn || !this.limit) return;
+    this.queue = queue;
+    this.current = current;
+    if (queue.length < 4) return;
     if (this.timeout) {
       clearTimeout(this.timeout);
       this.timeout = null;
@@ -87,6 +92,9 @@ export class TerrainPrefetch {
               return this.stop(true);
             }
             job.values = data;
+            if (this.queue?.length >= 24 && this.jobs.size < capacity) {
+              this.pump(this.queue, this.current);
+            }
           };
         }
         const { lod, level, face, u0, v0, u1, v1 } = next;
@@ -107,10 +115,12 @@ export class TerrainPrefetch {
   }
 
   idle() {
+    this.queue = this.current = null;
     if (this.slots.length && !this.timeout) this.timeout = setTimeout(() => this.stop(), 15000);
   }
 
   stop(failed = false) {
+    this.queue = this.current = null;
     clearTimeout(this.timeout);
     this.timeout = null;
     this.failed ||= failed;

@@ -226,4 +226,15 @@ flight.pump(queue, active);
 assert.equal(flight.slots[0].busy, null);
 assert.equal(flight.take(sibling), data);
 flight.stop();
+
+// When the renderer stalls, keep filling the live backlog. An unrelated
+// queue or a retired generation must not be captured by the worker closure.
+const continuous = new TerrainPrefetch({ threads: 3, spawn: () => sampler });
+continuous.pump(horizon, horizon[0]);
+sampler.onmessage({ data });
+assert.equal(continuous.slots[0].busy.node, horizon[2]);
+continuous.idle();
+sampler.onmessage({ data });
+assert.equal(continuous.slots[0].busy, null);
+continuous.stop();
 console.log(`PASS: exact terrain snapshot/oracle (${heights} heights, all 8 planet types and 6 cutoffs; ${blends} blend cases), independent ownership and bounded crater cache.`);

@@ -112,21 +112,21 @@ fn surveyedElevation(sample: vec4f) -> f32 {
 // The distant planetary atlas misses narrow spurs. Trace the local horizon
 // against the static relief, never against a transient quadtree level.
 fn basinSun(uv: vec2f, h: f32, up: vec3f, mu: f32) -> f32 {
-  if (mu <= -0.02 || mu >= 0.68) { return 1.0; }
+  if (mu <= -0.02 || mu >= 0.87) { return 1.0; }
   let ray = normalize(U.uCanopySun - mu*up);
   let travel = vec2f(dot(ray,U.uBasinU.xyz),dot(ray,U.uBasinV.xyz)) * U.uBasinU.w / U.uMacroBodyR;
   let slope = mu * inverseSqrt(1.0 - mu*mu);
   var distanceM = U.uBasinV.w;
   var excess = 0.0;
-  for (var k = 0; k < 10; k++) {
+  for (var k = 0; k < 15; k++) {
     let at = uv + travel * distanceM;
     if (any(at < vec2f(0.005)) || any(at > vec2f(0.995))) { break; }
     let blocker = surveyedElevation(textureSampleLevel(uBasin,uBasinSampler,at,0.0));
     let grade = (blocker - h - 9.0) / distanceM - distanceM / (2.0 * U.uMacroBodyR);
     excess = max(excess,grade-slope);
-    distanceM *= 1.57;
+    distanceM *= 1.39;
   }
-  return 1.0 - 0.86 * smoothstep(0.003,0.081,excess) * (1.0-smoothstep(0.48,0.68,mu));
+  return 1.0 - 0.88 * smoothstep(0.003,0.068,excess) * (1.0-smoothstep(0.66,0.87,mu));
 }
 // ---- varyings read as globals by the helper functions, and the patch globals
 var<private> gSnowW: f32 = 0.0;
@@ -449,6 +449,7 @@ struct VOut {
   let vFogDepth = in.vFogDepth;
   var diffuseColor = vec4f(U.diffuse, U.opacity);
   var blockedSky = 0.0;
+  var basinBounce = vec3f(0.0);
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   let totalEmissiveRadiance = U.emissive;
   if (U.uSurfaceDepthOnly > 0.5) { return vec4f(0.0); }
@@ -1484,10 +1485,33 @@ struct VOut {
         let elevation = surveyedElevation(basin);
         let sunlight = basinSun(uv,max(elevation,hgt-U.uT0),nd,dot(nd,U.uCanopySun));
         gSunContact = min(gSunContact,mix(1.0,sunlight,weight));
-        blockedSky = weight * min(0.67,1.4*basin.b);
-        let runoff = basin.a * weight * (1.0-gSnowW) * (1.0-canopyPaint)
-          * (1.0-smoothstep(0.04,0.22,slope)) * (0.55 + 0.45 * patchGrain);
-        diffuseColor = vec4f(diffuseColor.rgb * (1.0 - vec3f(0.37,0.19,0.14)*runoff),diffuseColor.a);
+        blockedSky = weight * min(0.56,1.22*basin.b);
+        let transport = (basin.a - 128.0/255.0)*2.0;
+        let openBed = weight * (1.0-gSnowW) * (1.0-canopyPaint);
+        let runoff = max(0.0,transport) * openBed * (0.6 + 0.4 * patchGrain);
+        let fan = max(0.0,-transport) * openBed * (1.0-smoothstep(0.05,0.20,slope));
+        // Inclined beds break into ledges where folds expose the formation.
+        // All coordinates are fixed to the survey, including on cube seams.
+        let metres = offset * U.uMacroBodyR / U.uBasinU.w;
+        let fold = terrainField(vec3f(metres*0.0012, elevation*.0017));
+        let layers = hgt + dot(metres,vec2f(.16,-.13)) + 235.0*fold;
+        let shear = dot(metres,vec2f(1.0,.32));
+        let bands = terrainField(vec3f(metres*.0083,layers*.015));
+        let breakage = terrainField(vec3f(shear*.017+fold,metres.y*.003,layers*.005));
+        let ledge = smoothstep(.32,.68,bands+.32*(breakage-.5));
+        let cliff = openBed*smoothstep(.04,.26,slope)*(1.0-smoothstep(10.0,48.0,pixelMetres));
+        let strata = (ledge-.5)*.40+(breakage-.5)*.57;
+        let rib = abs(terrainField(vec3f(shear*.037,metres.y*.012,layers*.008)+breakage)-.47);
+        let fine = (1.0-smoothstep(3.0,12.0,pixelMetres))*(.21-rib);
+        gAlpineRelief += cliff*(strata*12.0 + (fold-.5)*24.0 + fine*8.0);
+        let pigment = vec3f(1.0) + cliff*(strata + vec3f(.11,.035,-.054)*(fold-.5))
+          + cliff*fine*.62 + fan*vec3f(.23,.075,-.09) - runoff*vec3f(.39,.25,.18);
+        diffuseColor = vec4f(diffuseColor.rgb*pigment,diffuseColor.a);
+        // Diffuse rock bounce opens the skylit side of the ravine, but
+        // keeps the deepest crevices and night side dark.
+        let twilight = smoothstep(-.02,.16,dot(nd,U.uCanopySun));
+        basinBounce = diffuseColor.rgb * vec3f(.108,.123,.143) * weight * twilight
+          * (1.0-blockedSky) * (1.0-sunlight) * (.53+.47*ledge);
       }
     }
   }
@@ -1574,7 +1598,8 @@ ${SURFACE_LIGHTING_WGSL}
     + (reflectedLight.indirectDiffuse * vec3f(-0.66, -0.40, -0.86)
       + reflectedLight.directDiffuse * gCanopySun) * gCanopyFar,
     diffuseColor.a);
-  fragColor = vec4f(fragColor.rgb - blockedSky * min(fragColor.rgb,reflectedLight.indirectDiffuse),fragColor.a);
+  fragColor = vec4f(fragColor.rgb - blockedSky * min(fragColor.rgb,reflectedLight.indirectDiffuse)
+    + basinBounce,fragColor.a);
   // linearToOutputTexel: identity into the linear HDR frame target.
   {
     // valley mist: haze pools in the low country and thickens with distance
