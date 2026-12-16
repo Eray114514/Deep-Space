@@ -1,3 +1,5 @@
+import { Triangle } from 'three';
+
 // Optional, additive index data. A stale page must never address a new GLB.
 export const clusterMagic = 0x56470002;
 export const clusterWords = 12;
@@ -8,6 +10,37 @@ export const clusterOcclusion = options.get('vg') === '1';
 export const clusterSources = new WeakSet();
 export const fixedSources = new WeakSet();
 export const clusterInputs = new WeakSet();
+
+// Keep a connected panel together when a diagonal splits it into a large
+// and a thin triangle. The station exporter splits vertices on hard edges,
+// material and chart boundaries. Only use this on such rigid templates.
+export function panelAreas(geometry) {
+  const index = geometry.index.array;
+  const { position } = geometry.attributes;
+  const parent = new Uint32Array(position.count);
+  const area = new Float64Array(position.count);
+  for (let i = 0; i < parent.length; i++) parent[i] = i;
+  function root(i) {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  }
+  for (let i = 0; i < index.length; i += 3) {
+    const a = root(index[i]);
+    parent[root(index[i+1])] = a;
+    parent[root(index[i+2])] = a;
+  }
+  const result = new Float64Array(index.length/3);
+  const face = new Triangle();
+  for (let i = 0; i < index.length; i += 3) {
+    face.setFromAttributeAndIndices(position,index[i],index[i+1],index[i+2]);
+    area[root(index[i])] += face.getArea();
+  }
+  for (let i = 0; i < result.length; i++) result[i] = area[root(index[3*i])];
+  return result;
+}
 
 export function registerRigidMesh(mesh, fixed = false) {
   if (!clusterMode || !clusterCandidate(mesh)) return;

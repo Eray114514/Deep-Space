@@ -4,8 +4,11 @@ import { mkdir } from 'node:fs/promises';
 import { clusterQuery, sampleClusters } from './cluster-sample.js';
 import { startServer } from './server.js';
 import { launchTestBrowser, openTestGame } from './test-renderer.js';
+import { TITLE_HOURS } from '../src/station/arrival.js';
 
 const views = {
+  hero: [undefined,undefined,undefined,TITLE_HOURS,false,null,0,0],
+  flyin: [undefined,undefined,undefined,TITLE_HOURS,false,null,0,2.15],
   buttress: [[209,147,69],[138,103,7],-.07,1.51,false,'A01'],
   cowl: [[178,131,-13],[134,96,-12],.06,.49,false,'A01'],
   sink: [[206,-194,-56],[150,-186,-122],.12,1.53,false,'A01'],
@@ -205,11 +208,21 @@ try {
     const pose = views[id] || JSON.parse(process.env.POSE);
     const navigation=navViews.includes(id);
     await mask.evaluate((el,show)=>{el.sheet.disabled=show;},navigation);
-    const info = await page.evaluate(([eye,aim,roll,time=0,ship=false,bay,open=0]) => {
+    const info = await page.evaluate(async ([eye,aim,roll,time=0,ship=false,bay,open=0,arrival]) => {
+      const track=arrival==null ? null : await import('/src/station/arrival.js');
       NMS.setTime(time);
       if (!NMS.stationView(eye,aim,roll,bay)) throw new Error('Station not built');
       NMS.shipVisible(ship);
       const p = NMS._internals.universe.system.homePort;
+      if (track) {
+        const { universe, nav, ship: hull }=NMS._internals;
+        const shot=new track.StationArrival(p,null,false);
+        shot.start();
+        shot.time=arrival;
+        shot.pose(nav,innerWidth/innerHeight);
+        hull.shipQuat?.copy(nav.quat);
+        universe.updateRelative(nav.pos);
+      }
       p.aperture=open;
       const u = p.material.uniforms;
       return [u.sun.value.clone().applyQuaternion(p.group.quaternion.clone().invert()).toArray(),u.flux.value.toArray()];

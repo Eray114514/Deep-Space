@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { hullTexture, signs } from './surfaces.js';
+import { districtTexture, hullTexture, signs } from './surfaces.js';
 import { worldMaterialPort } from '../webgpu/registry.js';
 
 // The two backends share the same arithmetic. Only local declarations,
@@ -19,6 +19,7 @@ const shading = /* glsl */`
   vec2 pitchB = vec2(.69,.76)+stock.yx*.68;
   vec4 a = mill(chartA,pitchA,stock);
   vec4 b = mill(chartB,pitchB,stock.yx+vec2(.22,.37));
+  vec4 block = districtSheet(uv/vec2(12288.0,6144.0));
   vec3 scuff = grain(uv*vec2(0.141,0.079)+vec2(uv.y,-uv.x)*0.024);
   vec3 oxide = grain(uv.yx*vec2(0.0061,-0.014)+uv*.0015);
   vec3 patina = grain(uv*vec2(0.00068,0.00133)+vec2(uv.y,-uv.x)*0.00037);
@@ -62,9 +63,11 @@ const shading = /* glsl */`
   // Sheet joints belong to large exterior skins only. The deck already
   // has its own joints, so give it just abrasion and micro-roughness.
   float skin = step(-.01,coat.w)*(1.0-step(.125,coat.w));
+  float broad = skin*smoothstep(2200.0,16000.0,length(eye));
   float gauge = smoothstep(.68,.94,a.r+.41*(patina.r-.5)+.28*(stock.x-.5));
   float wear = clamp(.93+skin*(.86*a.r*mix(.827,b.r,.29+.71*gauge)-.59)+buildup*.69,0.13,1.18);
   vec2 slope = skin*((a.gb-vec2(.502))*.44+(b.bg-vec2(.502))*vec2(-.66,.66)*(.19+.81*gauge));
+  slope.x += broad*(block.g-.502)*1.12;
   slope += (scuff.rb-vec2(.5))*.088+(oxide.br-vec2(.5))*.051+(polish.rb-vec2(.5))*.074;
   float closeMetal = (1.0-smoothstep(46.0,320.0,length(eye))) *
                      step(-.01,coat.w)*(1.0-step(.5,coat.w));
@@ -113,6 +116,14 @@ const shading = /* glsl */`
     float recoat = skin*(1.0-smoothstep(18000.0,68000.0,length(eye)));
     primer *= mix(vec3(1.0),mix(vec3(.80,.86,.91),vec3(1.15,1.11,1.04),stock.y),recoat);
     albedo = mix(albedo*surface*primer,vec3(.184,.143,.12),efflorescence*.22)*wear*grime;
+    albedo *= 1.0+broad*(block.r-.61)*1.62;
+    // Inspection runs are recessed in the skin. Retain the strip's
+    // integrated light in shadow, without tinting the adjacent panels.
+    // Keep an entire run at the same colour temperature in its local
+    // frame, including on the rotating habitat.
+    float level = sin(localPos.y*.0027+length(localPos.xz)*.00057);
+    vec3 strip = mix(vec3(.42,.8,1.23),vec3(1.63,.78,.26),smoothstep(.25,.68,level));
+    glow += strip*block.b*broad*(.26+.78*(1.0-visibility*incidence));
     albedo += vec3(.069,.073,.075)*rubbed;
     gloss *= (1.0-.70*seam)*(.72+exposed*.58)+.85*rubbed;
     float clean = closeMetal*smoothstep(.24,.69,polish.r+.27*oxide.b);
@@ -142,6 +153,11 @@ const shading = /* glsl */`
     float rooms = smoothstep(.49,.85,a.r+.17*(patina.r-.5));
     float exposure = mix(1.0-.76*distant,1.16+distant*(.95+rooms*.77),eclipse);
     glow = light*glazing*(.29+1.38*office)*(1.0-transom)*exposure*(1.0-.96*header);
+    // At orbital distances a pixel spans dozens of floors. Resolve the
+    // occupancy of a whole block, still bounded by real glass geometry.
+    float windows = smoothstep(.3,4.0,min(footprintGlass.x,footprintGlass.y));
+    vec3 interior = mix(vec3(.48,.84,1.24),vec3(1.94,1.04,.39),warm);
+    glow = mix(glow,interior*glazing*(.21+block.a*32.0)*(.91+.42*eclipse),windows);
     albedo = mix(vec3(.007,.017,.024),vec3(.047,.06,.073)*wear,transom);
     albedo = mix(albedo,vec3(.065,.081,.099)*wear,header);
     gloss = (.29+.24*fresnel-.23*transom)*(1.0-.79*header);
@@ -468,6 +484,8 @@ struct Finish {
 @group(2) @binding(9) var shadeTex: texture_2d<f32>;
 @group(2) @binding(10) var shadeSampler: sampler;
 @group(2) @binding(11) var freightShade: texture_2d<f32>;
+@group(2) @binding(13) var districts: texture_2d<f32>;
+fn districtSheet(st:vec2f) -> vec4f { return textureSample(districts,hullSampler,st); }
 fn cargoShadow(st:vec2f) -> f32 { return textureSampleLevel(freightShade,shadeSampler,st,0.0).r; }
 fn pad(st:vec2f,lod:f32) -> vec3f { return textureSampleLevel(shadeTex,shadeSampler,st,lod).rgb; }
 fn grain(st:vec2f) -> vec3f { return textureSample(finishTex,finishSampler,st).rgb; }
@@ -568,7 +586,8 @@ const port = worldMaterialPort((material) => {
       {binding: 7, uniform: 'finishTex', sampler: {binding: 8}},
       {binding: 9, uniform: 'shadeTex', sampler: {binding: 10}},
       {binding: 11, uniform: 'freightShade'},
-      {binding: 12, uniform: 'midSun', sampleType: 'depth'}],
+      {binding: 12, uniform: 'midSun', sampleType: 'depth'},
+      {binding: 13, uniform: 'districts'}],
     // At spawn this mesh surrounds the eye. A deferred first draw would
     // show the parked ship suspended in front of the planet for one frame.
     phase: 'opaque', castShadow: false, firstDrawRequired:true,
@@ -578,7 +597,7 @@ const port = worldMaterialPort((material) => {
 }, { bindingScope: 'pass' });
 
 export function stationFinish(plan) {
-  const hull = hullTexture(), markings = signs(plan);
+  const hull = hullTexture(), markings = signs(plan), districts = districtTexture();
   const shadow = new THREE.TextureLoader().load('/assets/station/pad-shadow.png');
   shadow.flipY = false;
   const freight=new THREE.DataTexture(new Uint8Array(512*1024),512,1024,THREE.RedFormat);
@@ -594,6 +613,7 @@ export function stationFinish(plan) {
     name: 'Tianque / orbital cladding',
     uniforms: {
       hull: { value: hull }, signs: { value: markings }, finishTex: { value: grain }, sun: { value: new THREE.Vector3() },
+      districts: { value: districts },
       up: { value: new THREE.Vector3() }, flux: { value: new THREE.Vector3() },
       flightDeck: { value: new THREE.Vector3() }, gateLight:{ value:new THREE.Vector3() }, shadeTex:{value:shadow},
       freightShade:{ value:freight },
@@ -638,7 +658,8 @@ export function stationFinish(plan) {
     fragmentShader: /* glsl */`
       #include <common>
       #include <logdepthbuf_pars_fragment>
-      uniform sampler2D hull, signs, finishTex, shadeTex, freightShade;
+      uniform sampler2D hull, signs, finishTex, shadeTex, freightShade, districts;
+      vec4 districtSheet(vec2 st) { return texture2D(districts,st); }
       float cargoShadow(vec2 st) { return textureLod(freightShade,st,0.0).r; }
       vec3 pad(vec2 st,float lod) { return textureLod(shadeTex,st,lod).rgb; }
       vec3 grain(vec2 st) { return texture2D(finishTex,st).rgb; }
@@ -671,7 +692,7 @@ export function stationFinish(plan) {
       }`,
   });
   mat.addEventListener('dispose', () => {
-    hull.dispose(); markings.dispose(); grain.dispose(); shadow.dispose(); freight.dispose();
+    hull.dispose(); markings.dispose(); grain.dispose(); shadow.dispose(); freight.dispose(); districts.dispose();
   });
   return port(mat);
 }

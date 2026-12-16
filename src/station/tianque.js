@@ -43,7 +43,9 @@ export async function decodeStation(files, material) {
       const prototype=suffix==='Trim' && mesh.name.startsWith('District');
       if (!prototype && !mesh.name.endsWith(suffix)) continue;
       const g = mesh.geometry;
-      if (mesh.name === 'A01_Trim' || /^Leaf[LR]_Trim$/.test(mesh.name)) registerRigidMesh(mesh, true);
+      // The port's rigid shells and service structures use their original
+      // index buffers. Repeated district templates have a separate cut.
+      if (!prototype) registerRigidMesh(mesh, true);
       for (const [source,target,size] of [['_axis','aAxis',3],['_coat','aCoat',4]]) {
         const packed = g.getAttribute(source);
         const data = new Float32Array(packed.count*size);

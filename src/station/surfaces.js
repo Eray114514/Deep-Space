@@ -1,6 +1,53 @@
 import * as THREE from 'three';
 import { makeRng } from '../rng.js';
 
+// A secondary metric chart for assemblies spanning many hull sheets.
+// Each texel covers 12 m. Store reflectance, folded edge slope, service
+// lighting and the lit fraction of adjacent floors. Filter in linear space.
+export function districtTexture() {
+  const width = 1024, height = 512;
+  const data = new Uint8ClampedArray(width*height*4);
+  const rand = makeRng('tianque:service-decks');
+  for (let y = 0; y < height;) {
+    const h = Math.min(height-y, 14+Math.floor(rand()*30));
+    const pitch = 23+Math.floor(rand()*38);
+    for (let x = 0; x < width;) {
+      const w = Math.min(width-x, Math.round(pitch*(.64+rand()*.78)));
+      const tone = 137+rand()*65;
+      const inset = rand() < .29;
+      const workLights = inset && rand()<.42;
+      const edge = rand() < .5 ? 2 : h-6;
+      const occupied = rand() < .32 ? .06 : .42+rand()*.58;
+      const step = 5+Math.floor(rand()*8);
+      for (let j = 0; j < h; j++) {
+        const row = ((y+j)*width+x)*4;
+        const office = occupied*(rand()<.22 ? .10 : .48+.52*rand());
+        for (let i = 0; i < w; i++) {
+          const k = row+i*4;
+          const duct = inset && j>=edge && j<edge+4 && i>2 && i<w-3;
+          const rib = (i-3)%step===0;
+          const base = duct ? (rib ? 136 : 37) : tone;
+          data[k] = !i || !j ? 60 : (i===1 || j===1 ? 1.16 : 1)*base;
+          data[k+1] = i===1 ? 42 : i===w-1 ? 207 : 128;
+          data[k+2] = workLights && duct && !rib ? (j===edge+1 ? 240 : 22) : 0;
+          data[k+3] = i && j && !rib ? office*(125+rand()*130) : 0;
+        }
+      }
+      x += w;
+    }
+    y += h;
+  }
+  const tex = new THREE.DataTexture(new Uint8Array(data.buffer),width,height);
+  tex.name = 'Tianque / district relief';
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.generateMipmaps = true;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 // Linear tile. R = coating value including cavity occlusion, GB = joint
 // slopes. Alpha is an independent, mip-filtered array of inhabited decks.
 // Generate on typed arrays, so this also runs in the geometry tests.

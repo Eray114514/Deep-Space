@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict';
-import { Mesh, PerspectiveCamera, TorusGeometry, Vector3 } from 'three';
+import { BufferGeometry, Float32BufferAttribute, Mesh, PerspectiveCamera, TorusGeometry, Vector3 } from 'three';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { bakeClusters } from './bake-virtual-geometry.js';
-import { clusterCandidate, clusterKey, clusterWords, unpackClusters } from '../src/geometry-clusters.js';
+import { clusterCandidate, clusterKey, clusterWords, panelAreas, unpackClusters } from '../src/geometry-clusters.js';
 import { clusterView, fullyInside } from '../src/webgpu/world/rigid-clusters.js';
+
+// The narrow return shares an edge with a 10 m² panel. A second panel at
+// the same position with split vertices belongs to a different UV chart.
+const panel = new BufferGeometry();
+panel.setAttribute('position', new Float32BufferAttribute([
+  0,0,0, 10,0,0, 0,2,0, 1,2,0, 0,0,0, 1,0,0, 0,0,1,
+],3));
+panel.setIndex([0,1,2, 1,3,2, 4,5,6]);
+assert.deepEqual([...panelAreas(panel)], [11,11,.5]);
 
 // A model unknown to either asset loader, including an open UV seam.
 const mesh = new Mesh(new TorusGeometry(5, 0.3, 128, 256));
