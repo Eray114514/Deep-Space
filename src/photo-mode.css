@@ -27,12 +27,12 @@ body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#webgl-error):not(sc
   inset: 0;
   z-index: 1;
   pointer-events: auto;
-  cursor: grab;
+  cursor: var(--cursor-grab);
   touch-action: none;
 }
 
 .pm-stage.is-dragging {
-  cursor: grabbing;
+  cursor: var(--cursor-grab);
 }
 
 /* 四面裁切遮罩 */
@@ -313,7 +313,7 @@ body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#webgl-error):not(sc
   font: 500 13px/1 var(--font-latin);
   letter-spacing: .08em;
   padding: 12px 4px;
-  cursor: pointer;
+  cursor: inherit;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -445,11 +445,11 @@ body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#webgl-error):not(sc
   background: transparent;
   appearance: none;
   -webkit-appearance: none;
-  cursor: pointer;
+  cursor: inherit;
 }
 
 .pm-slider:disabled {
-  cursor: default;
+  cursor: var(--cursor);
 }
 
 .pm-slider::-webkit-slider-runnable-track {
@@ -502,7 +502,7 @@ body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#webgl-error):not(sc
   font: 500 12px/1 var(--font-hud);
   letter-spacing: .06em;
   padding: 7px 9px;
-  cursor: pointer;
+  cursor: inherit;
   flex: 1 0 auto;
   text-align: center;
   transition: background-color .14s ease, color .14s ease, border-color .14s ease;
@@ -542,7 +542,7 @@ body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#webgl-error):not(sc
   min-width: 48px;
   padding: 6px 10px;
   border-radius: 999px;
-  cursor: pointer;
+  cursor: inherit;
   transition: background-color .14s ease, color .14s ease, border-color .14s ease;
 }
 
@@ -587,7 +587,7 @@ body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#webgl-error):not(sc
   flex-direction: column;
   align-items: stretch;
   gap: 5px;
-  cursor: pointer;
+  cursor: inherit;
   text-align: left;
   transition: border-color .14s ease, background-color .14s ease;
 }
@@ -637,7 +637,7 @@ body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#webgl-error):not(sc
   gap: 10px;
   font: 600 15px/1 var(--font-latin);
   letter-spacing: .12em;
-  cursor: pointer;
+  cursor: inherit;
   transition: opacity .14s ease, transform .08s ease;
 }
 
@@ -651,7 +651,7 @@ body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#webgl-error):not(sc
 
 .pm-capture-btn:disabled {
   opacity: .45;
-  cursor: default;
+  cursor: var(--cursor);
 }
 
 .pm-capture-btn kbd {
@@ -677,7 +677,7 @@ body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#webgl-error):not(sc
   padding: 4px 6px;
   font: 500 11px/1.1 var(--font-latin);
   letter-spacing: .04em;
-  cursor: pointer;
+  cursor: inherit;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -762,7 +762,7 @@ body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#webgl-error):not(sc
   background: #080a0c;
   width: 96px;
   height: 54px;
-  cursor: pointer;
+  cursor: inherit;
   overflow: hidden;
   box-shadow: 0 6px 18px rgba(0, 0, 0, .55);
   animation: pm-thumb-in .24s var(--ease-out) both;
@@ -896,7 +896,7 @@ body.photo-mode > :not(#app):not(#photo-mode):not(#err):not(#webgl-error):not(sc
   padding: 8px 16px;
   font: 500 12px/1 var(--font-latin);
   letter-spacing: .08em;
-  cursor: pointer;
+  cursor: inherit;
 }
 
 .pm-lightbox-btn.is-primary {

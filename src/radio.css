@@ -14,7 +14,7 @@
   color: rgba(230, 239, 241, .84); background: transparent;
   border: 0; opacity: .88;
   text-shadow: 0 0 3px rgba(0, 8, 12, .92), 0 1px 6px rgba(0, 8, 12, .68);
-  cursor: pointer; font: 600 12px/1 var(--font-latin); letter-spacing: .1em;
+  cursor: inherit; font: 600 12px/1 var(--font-latin); letter-spacing: .1em;
   transition: background .14s ease, color .14s ease, opacity .14s ease;
 }
 #ship-radio-btn kbd { background: rgba(0, 8, 12, .38); border-color: rgba(226, 236, 238, .48); }
@@ -68,7 +68,7 @@ body.radio-unavailable #ship-radio-btn {
   display: flex; align-items: center; gap: 12px;
   padding: 4px 2px 4px 10px;
   color: #e6eff1; background: transparent; border: 0;
-  cursor: pointer; text-align: right;
+  cursor: inherit; text-align: right;
   font-family: var(--font-hud);
   text-shadow: 0 0 3px rgba(0, 8, 12, .94), 0 1px 6px rgba(0, 8, 12, .75);
   transition: opacity .24s var(--ease-out), transform .24s var(--ease-out);
@@ -211,7 +211,7 @@ body:has(#performance-notice:not(.hidden)) #ship-radio-mini { top: 82px; }
 
 .radio-power-btn {
   display: inline-flex; align-items: center; gap: 7px;
-  height: 32px; padding: 0 11px; cursor: pointer;
+  height: 32px; padding: 0 11px; cursor: inherit;
   color: var(--menu-ink); background: var(--menu-row);
   border: 1px solid var(--menu-line-strong);
   font: 600 11px/1 var(--font-latin); letter-spacing: .08em;
@@ -232,7 +232,7 @@ body:has(#performance-notice:not(.hidden)) #ship-radio-mini { top: 82px; }
 .radio-power-btn:hover i, .radio-power-btn:focus-visible i { background: #14171a; }
 
 .radio-close-btn {
-  width: 32px; height: 32px; display: grid; place-items: center; cursor: pointer;
+  width: 32px; height: 32px; display: grid; place-items: center; cursor: inherit;
   color: var(--menu-dim); background: transparent; border: 1px solid var(--menu-line-strong);
   font: 400 18px/1 var(--font-latin);
   transition: background .12s ease, color .12s ease, border-color .12s ease;
@@ -308,7 +308,7 @@ body:has(#performance-notice:not(.hidden)) #ship-radio-mini { top: 82px; }
 /* Progress scrubber */
 .radio-progress-wrap { display: grid; gap: 6px; }
 .radio-scrubber {
-  position: relative; height: 16px; display: flex; align-items: center; cursor: pointer;
+  position: relative; height: 16px; display: flex; align-items: center; cursor: inherit;
 }
 .radio-scrubber-rail {
   position: relative; width: 100%; height: 3px; background: rgba(255, 255, 255, .12);
@@ -347,7 +347,7 @@ body:has(#performance-notice:not(.hidden)) #ship-radio-mini { top: 82px; }
 
 .radio-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  height: 32px; padding: 0 9px; cursor: pointer; white-space: nowrap;
+  height: 32px; padding: 0 9px; cursor: inherit; white-space: nowrap;
   color: var(--menu-ink); background: var(--menu-row);
   border: 1px solid var(--menu-line);
   font: 500 11px/1 var(--font-latin); letter-spacing: .06em;
@@ -376,7 +376,7 @@ body:has(#performance-notice:not(.hidden)) #ship-radio-mini { top: 82px; }
 }
 .radio-vol-slider {
   -webkit-appearance: none; appearance: none; width: 100%; height: 18px;
-  background: transparent; cursor: pointer;
+  background: transparent; cursor: inherit;
 }
 .radio-vol-slider::-webkit-slider-runnable-track {
   height: 3px; background: rgba(255, 255, 255, .15);
@@ -418,7 +418,7 @@ body:has(#performance-notice:not(.hidden)) #ship-radio-mini { top: 82px; }
 .radio-track-row {
   width: 100%; display: grid; grid-template-columns: 22px 34px minmax(0, 1fr) auto;
   align-items: center; gap: 10px;
-  padding: 5px 8px; text-align: left; cursor: pointer;
+  padding: 5px 8px; text-align: left; cursor: inherit;
   color: var(--menu-ink); background: transparent;
   border: 1px solid transparent;
   transition: background .12s ease, color .12s ease, border-color .12s ease;
@@ -490,7 +490,7 @@ body:has(#performance-notice:not(.hidden)) #ship-radio-mini { top: 82px; }
   min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   padding: 14px 18px 18px;
   scrollbar-width: thin; scrollbar-color: #4f5458 transparent;
-  user-select: text;
+  user-select: none;
 }
 .radio-lyrics.hidden, .radio-tracklist.hidden { display: none !important; }
 .radio-lyrics-line {

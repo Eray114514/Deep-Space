@@ -5,6 +5,7 @@
 // coordinates cleanly with BackgroundMusic so turning the radio on fades out
 // scene BGM while turning it off (or stepping outside the ship) restores BGM.
 
+import { mixBus } from './audio-mix.js';
 import { loadEmbeddedTrackMeta } from './audio/id3-cover.js';
 
 export const RADIO_AUDIO_BASE = '/assets/audio/radio/';
@@ -324,7 +325,7 @@ export class ShipRadio {
 
     this.masterGain = ctx.createGain();
     this.masterGain.gain.value = this._effectiveMasterGain();
-    this.masterGain.connect(ctx.destination);
+    this.masterGain.connect(mixBus(ctx, 'radio'));
 
     let chainTail = this.masterGain;
     if (typeof ctx.createAnalyser === 'function') {

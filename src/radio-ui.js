@@ -75,7 +75,7 @@ export class ShipRadioUI {
     const btn = document.createElement('button');
     btn.id = 'ship-radio-btn';
     btn.type = 'button';
-    btn.title = '打开舰载电台';
+    btn.setAttribute('aria-label', '打开舰载电台');
     btn.innerHTML = '<span>舰载电台</span><kbd>N</kbd><i class="radio-btn-dot" aria-hidden="true"></i>';
     document.body.appendChild(btn);
 
@@ -145,10 +145,10 @@ export class ShipRadioUI {
           </div>
         </div>
         <div class="radio-header-actions">
-          <button type="button" class="radio-power-btn" data-action="power" aria-pressed="false" title="开启或关闭电台（关闭恢复场景配乐）">
+          <button type="button" class="radio-power-btn" data-action="power" aria-pressed="false" aria-label="开启或关闭电台（关闭恢复场景配乐）">
             <i aria-hidden="true"></i><span data-power-label>开启电台</span>
           </button>
-          <button type="button" class="radio-close-btn" data-action="close" aria-label="关闭电台面板" title="返回驾驶 (N / Esc)">×</button>
+          <button type="button" class="radio-close-btn" data-action="close" aria-label="关闭电台面板">×</button>
         </div>
       </header>
 
@@ -188,27 +188,27 @@ export class ShipRadioUI {
 
         <div class="radio-controls">
           <div class="radio-ctrl-group">
-            <button type="button" class="radio-btn" data-action="mode" title="切换播放模式 (R)">
+            <button type="button" class="radio-btn" data-action="mode" aria-label="切换播放模式 (R)">
               <span data-mode-icon>${ICONS.shuffle}</span><span data-mode-label>随机</span>
             </button>
           </div>
           <div class="radio-ctrl-group is-center">
-            <button type="button" class="radio-btn is-icon" data-action="prev" aria-label="上一首" title="上一首 ([)">${ICONS.prev}</button>
-            <button type="button" class="radio-btn is-play" data-action="play" aria-label="播放或暂停" title="播放 / 暂停 (Space)">${ICONS.play}</button>
-            <button type="button" class="radio-btn is-icon" data-action="next" aria-label="下一首" title="下一首 (])">${ICONS.next}</button>
+            <button type="button" class="radio-btn is-icon" data-action="prev" aria-label="上一首">${ICONS.prev}</button>
+            <button type="button" class="radio-btn is-play" data-action="play" aria-label="播放或暂停">${ICONS.play}</button>
+            <button type="button" class="radio-btn is-icon" data-action="next" aria-label="下一首">${ICONS.next}</button>
           </div>
           <div class="radio-ctrl-group is-right">
-            <button type="button" class="radio-btn" data-action="acoustic" aria-pressed="false" title="切换高保真 / 座舱扬声器声场">
+            <button type="button" class="radio-btn" data-action="acoustic" aria-pressed="false" aria-label="切换高保真 / 座舱扬声器声场">
               ${ICONS.acoustic}<span data-acoustic-label>高保真</span>
             </button>
-            <button type="button" class="radio-btn" data-action="lyrics" aria-pressed="false" title="查看歌词 (L)">
+            <button type="button" class="radio-btn" data-action="lyrics" aria-pressed="false" aria-label="查看歌词 (L)">
               ${ICONS.lyrics}<span>歌词</span>
             </button>
           </div>
         </div>
 
         <div class="radio-volume-row">
-          <button type="button" class="radio-btn is-icon" data-action="mute" aria-label="静音切换" title="静音 (M)">${ICONS.volOn}</button>
+          <button type="button" class="radio-btn is-icon" data-action="mute" aria-label="静音切换">${ICONS.volOn}</button>
           <input type="range" class="radio-vol-slider" data-volume min="0" max="100" step="1" value="72" aria-label="电台音量" />
           <span class="radio-vol-value" data-vol-value>72%</span>
         </div>

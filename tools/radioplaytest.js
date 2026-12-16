@@ -46,13 +46,16 @@ try {
   check(errors.length === 0, `no runtime errors during boot${errors.length ? `: ${errors[0]}` : ''}`);
   check(radioRequests.length === 0, `zero eager radio network fetches at boot (${radioRequests.length})`);
 
-  const btnVisible = await page.evaluate(() => {
+  // The clickable corner entry is touch-only; keyboard play opens it with N
+  // or from the pause menu.
+  const btnState = await page.evaluate(() => {
     const btn = document.getElementById('ship-radio-btn');
-    if (!btn) return false;
-    const style = getComputedStyle(btn);
-    return style.display !== 'none' && style.visibility !== 'hidden';
+    if (!btn) return null;
+    const fine = matchMedia('(pointer: fine)').matches;
+    const shown = getComputedStyle(btn).display !== 'none';
+    return { fine, shown };
   });
-  check(btnVisible, 'HUD entry button #ship-radio-btn is visible in flight');
+  check(btnState && btnState.shown === !btnState.fine, `HUD entry button #ship-radio-btn shows only on touch (${JSON.stringify(btnState)})`);
 
   // Open Radio Console with N key
   await page.keyboard.press('KeyN');

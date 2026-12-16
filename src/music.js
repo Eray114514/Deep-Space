@@ -8,6 +8,8 @@
 // shared low-pass BiquadFilterNode (used to gently muffle exterior score inside
 // an enclosed landed cabin) and master GainNode on FlightAudio's AudioContext.
 
+import { mixBus } from './audio-mix.js';
+
 export const TRACK_DEFS = [
   // --- Interface & Navigation ---
   { id: 'hero-theme',               file: 'hero-theme.mp3',               pool: 'hero',                       source: 'lyria-3.5', title: '主菜单序曲 · 深空远征' },
@@ -318,7 +320,7 @@ export class BackgroundMusic {
 
     this.overrideGain = ctx.createGain();
     this.overrideGain.gain.value = this.externalOverride ? 0.0001 : 1;
-    this.overrideGain.connect(ctx.destination);
+    this.overrideGain.connect(mixBus(ctx, 'music'));
 
     this.master = ctx.createGain();
     this.master.gain.value = 1;

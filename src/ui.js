@@ -355,11 +355,6 @@ export class UI {
     this._hint = text;
     clearTimeout(this._hintTimer);
     this.els.hint.innerHTML = text || '';
-    if (text && (/WASD|摇杆/.test(text)) && !(/舱内|控伞|滑翔/.test(text))) {
-      this.setHudMode('walk');
-    } else if (text && (/鼠标|单指/.test(text))) {
-      this.setHudMode('space');
-    }
     this.els.hint.classList.toggle('hidden', !text);
     this.els.hint.classList.remove('hint-faded');
     if (text && !persistent) {
@@ -367,7 +362,7 @@ export class UI {
     }
   }
 
-  showLand(show, text = 'LAND — walk the surface') {
+  showLand(show, text = 'LAND') {
     if (!show) {
       this.els.land.classList.add('hidden');
       this._landHintUntil = 0;
