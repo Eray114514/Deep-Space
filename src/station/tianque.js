@@ -127,23 +127,16 @@ export class HomePort {
   async load(trim) {
     const packages = trim ? stationTrim : stationShell;
     this.plan ??= new THREE.ImageLoader().loadAsync('/assets/station/halcyon-plan.png');
-    const names=[...packages,...(trim?['districts.bin','freight.bin','hangar','hangar-store']:[])];
+    const names=trim ? [...packages,'districts.bin'] : packages;
     const [plan,...files] = await Promise.all([this.plan,...names.map(name =>
       binaryAsset('/assets/station/'+name+(name.endsWith('.bin')?'':'.glb')))]);
     if (this.disposed) return;
     const finish = this.finish ??= stationFinish(plan);
-    const hall=trim ? await Promise.all(files.splice(-2).map(bytes=>new GLTFLoader()
-      .setMeshoptDecoder(MeshoptDecoder).parseAsync(bytes,''))) : [];
-    const freight=trim && new Uint8Array(files.pop());
     const mounts=trim && files.pop();
     const [structure,services] = await decodeStation(files,finish);
     if (this.disposed) {
       for (const {root} of [structure,services]) for (const mesh of root.children) mesh.geometry.dispose();
       for (const mesh of services.templates) mesh.geometry.dispose();
-      for (const room of hall) for (const mesh of room.scene.children) {
-        mesh.geometry.dispose();
-        mesh.material.dispose();
-      }
       finish.dispose();
       return;
     }
@@ -159,26 +152,54 @@ export class HomePort {
       this.districts=new Districts(services.templates,mounts);
       this.districts.root.visible=false;
       this.group.add(this.districts.root);
-      this.hall=new THREE.Group();
-      this.hall.name='Tianque / A01 flight deck';
-      for (const room of hall) for (const mesh of [...room.scene.children]) this.hall.add(fitHangar(mesh,finish));
-      this.hall.add(fitCargo(finish,createOutpostProps({palette:'halcyon'}),freight));
-      this.hall.visible=false;
-      this.group.add(this.hall);
       finish.addEventListener('dispose',()=>this.districts.dispose());
       this.services = services;
       this.group.add(services.root);
     }
   }
 
+  // The pressurised deck and freight are not needed for exterior flight
+  // or collision. Fetch them concurrently on an explicit entry, but give
+  // the exterior decoder priority and publish the interior atomically.
+  async loadHall() {
+    const [,freight,...rooms] = await Promise.all([
+      this.prepareExterior(),
+      binaryAsset('/assets/station/freight.bin'),
+      binaryAsset('/assets/station/hangar.glb'),
+      binaryAsset('/assets/station/hangar-store.glb'),
+    ]);
+    if (this.disposed || !this.structure || !this.services) return;
+    const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+    const hall=await Promise.all(rooms.map(bytes=>loader.parseAsync(bytes,'')));
+    if (this.disposed) {
+      for (const room of hall) for (const mesh of room.scene.children) {
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+      }
+      return;
+    }
+    const deck=new THREE.Group();
+    deck.name='Tianque / A01 flight deck';
+    for (const room of hall) for (const mesh of [...room.scene.children]) deck.add(fitHangar(mesh,this.finish));
+    deck.add(fitCargo(this.finish,createOutpostProps({palette:'halcyon'}),new Uint8Array(freight)));
+    deck.visible=false;
+    this.group.add(deck);
+    this.hall=deck;
+  }
+
   localPoint(position, out) {
     return out.copy(position).sub(this.posUniv).applyQuaternion(inverse.copy(this.group.quaternion).invert());
   }
 
-  prepare() {
+  prepareExterior() {
     this.foundation ??= this.load(false).catch(error=>console.error('Tianque',error));
-    this.ready ??= Promise.all([this.foundation,this.load(true)])
+    this.exterior ??= Promise.all([this.foundation,this.load(true)])
       .then(()=>undefined).catch(error=>console.error('Tianque detail',error));
+    return this.exterior;
+  }
+
+  prepare() {
+    this.ready ??= this.loadHall().catch(error=>console.error('Tianque hangar',error));
     return this.ready;
   }
 
@@ -227,7 +248,10 @@ export class HomePort {
     // Leave time for the trim download and meshopt decode on a fast return.
     // The title path already primes both sets before handing over control.
     if (!this.services && range<580000 &&
-        (range<355000 || camPos.distanceToSquared(this.planet.posUniv)>(this.planet.R+60000)**2)) this.prepare();
+        (range<355000 || camPos.distanceToSquared(this.planet.posUniv)>(this.planet.R+60000)**2)) this.prepareExterior();
+    // On a cold approach this still leaves over 110 km before A01's
+    // interior can enter view. The title sequence calls prepare() directly.
+    if (this.exterior && !this.ready && range<160000) this.prepare();
     if (!this.structure) return;
     this.structure.root.visible = true;
     if (this.services) {
