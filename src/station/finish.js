@@ -64,16 +64,22 @@ const shading = /* glsl */`
   // has its own joints, so give it just abrasion and micro-roughness.
   float skin = step(-.01,coat.w)*(1.0-step(.125,coat.w));
   float broad = skin*smoothstep(2200.0,16000.0,length(eye));
+  float orbital = smoothstep(1.0,12.0,max(footprintGlass.x,footprintGlass.y));
   float gauge = smoothstep(.68,.94,a.r+.41*(patina.r-.5)+.28*(stock.x-.5));
   float wear = clamp(.93+skin*(.86*a.r*mix(.827,b.r,.29+.71*gauge)-.59)+buildup*.69,0.13,1.18);
   vec2 slope = skin*((a.gb-vec2(.502))*.44+(b.bg-vec2(.502))*vec2(-.66,.66)*(.19+.81*gauge));
-  slope.x += broad*(block.g-.502)*1.12;
   slope += (scuff.rb-vec2(.5))*.088+(oxide.br-vec2(.5))*.051+(polish.rb-vec2(.5))*.074;
+  // Fine scratches no longer steer a whole pixel's reflection once it
+  // spans several floors. Keep the much larger panel returns directional.
+  slope *= 1.0-.72*orbital;
+  slope += broad*(block.gb-vec2(.502))*vec2(.85,.74);
   float closeMetal = (1.0-smoothstep(46.0,320.0,length(eye))) *
                      step(-.01,coat.w)*(1.0-step(.5,coat.w));
   float turned = step(.125,coat.w)*(1.0-step(.375,coat.w));
   slope = mix(slope,(polish.rb-vec2(.5))*.086+(scuff.br-vec2(.5))*.052,turned);
   vec2 collectorUV = uv*vec2(.03125,.0625);
+  float stripe = (uv.x+uv.y)*.46;
+  float stripeFilter = smoothstep(.08,.65,fwidth(stripe));
   vec2 footprintPV = clamp(fwidth(collectorUV),vec2(.001),vec2(1.0));
   vec3 plane = normalize(n + tangentU*slope.x + cross(n,tangentU)*slope.y);
   float joint = max(0.16,1.0-length(slope)*1.34);
@@ -116,14 +122,8 @@ const shading = /* glsl */`
     float recoat = skin*(1.0-smoothstep(18000.0,68000.0,length(eye)));
     primer *= mix(vec3(1.0),mix(vec3(.80,.86,.91),vec3(1.15,1.11,1.04),stock.y),recoat);
     albedo = mix(albedo*surface*primer,vec3(.184,.143,.12),efflorescence*.22)*wear*grime;
-    albedo *= 1.0+broad*(block.r-.61)*1.62;
-    // Inspection runs are recessed in the skin. Retain the strip's
-    // integrated light in shadow, without tinting the adjacent panels.
-    // Keep an entire run at the same colour temperature in its local
-    // frame, including on the rotating habitat.
-    float level = sin(localPos.y*.0027+length(localPos.xz)*.00057);
-    vec3 strip = mix(vec3(.42,.8,1.23),vec3(1.63,.78,.26),smoothstep(.25,.68,level));
-    glow += strip*block.b*broad*(.26+.78*(1.0-visibility*incidence));
+    albedo *= 1.0+broad*(block.r-.61)*1.42;
+    gloss *= 1.0-broad*(1.0-smoothstep(.22,.63,block.r))*.68;
     albedo += vec3(.069,.073,.075)*rubbed;
     gloss *= (1.0-.70*seam)*(.72+exposed*.58)+.85*rubbed;
     float clean = closeMetal*smoothstep(.24,.69,polish.r+.27*oxide.b);
@@ -153,11 +153,12 @@ const shading = /* glsl */`
     float rooms = smoothstep(.49,.85,a.r+.17*(patina.r-.5));
     float exposure = mix(1.0-.76*distant,1.16+distant*(.95+rooms*.77),eclipse);
     glow = light*glazing*(.29+1.38*office)*(1.0-transom)*exposure*(1.0-.96*header);
-    // At orbital distances a pixel spans dozens of floors. Resolve the
-    // occupancy of a whole block, still bounded by real glass geometry.
-    float windows = smoothstep(.3,4.0,min(footprintGlass.x,footprintGlass.y));
-    vec3 interior = mix(vec3(.48,.84,1.24),vec3(1.94,1.04,.39),warm);
-    glow = mix(glow,interior*glazing*(.21+block.a*32.0)*(.91+.42*eclipse),windows);
+    // At orbit the glazing mip already integrates the lit fraction of
+    // dozens of rooms. Keep a low contrast band behind the actual glass.
+    float windows = smoothstep(.45,3.8,min(footprintGlass.x,footprintGlass.y));
+    vec3 interior = mix(vec3(.87,.95,1.0),vec3(1.0,.95,.85),warm);
+    float transmission = (.19+.81*facing)*(.4+.6*eclipse);
+    glow = mix(glow,interior*glazing*(.55+1.85*block.a)*transmission,windows);
     albedo = mix(vec3(.007,.017,.024),vec3(.047,.06,.073)*wear,transom);
     albedo = mix(albedo,vec3(.065,.081,.099)*wear,header);
     gloss = (.29+.24*fresnel-.23*transom)*(1.0-.79*header);
@@ -172,7 +173,7 @@ const shading = /* glsl */`
     albedo += vec3(.12,.15,.17)*jointPV;
     gloss = .42+.21*patina.r-.23*jointPV;
   } else if (coat.w<3.5) {
-    albedo *= wear*(0.04+0.96*step(0.47,fract((uv.x+uv.y)*0.46)));
+    albedo *= wear*(0.04+0.96*mix(step(.47,fract(stripe)),.53,stripeFilter));
   } else {
     plane = n;
     joint = 1.0;
@@ -183,7 +184,8 @@ const shading = /* glsl */`
   float sky = clamp(0.43-0.57*dot(n,up),0.0,1.0);
   // Roll off the solar glint on matte pressure shells. A kilometre-wide
   // facet should not flash like the turned metal of a docking fixture.
-  float spec = pow(max(0.0,dot(plane,h)),(152.0-57.0*burnish)*(1.0-.54*skin))*gloss*4.85;
+  float lobeScale = 1.0-.48*orbital*step(0.0,coat.w);
+  float spec = pow(max(0.0,dot(plane,h)),(152.0-57.0*burnish)*(1.0-.54*skin)*lobeScale)*gloss*4.85*lobeScale;
   spec /= 1.0+skin*(.78+spec*4.6);
   float rim = pow(max(0.0,dot(plane,h)),18.0)*0.041;
   vec3 mirror = reflect(-v,plane);
@@ -205,6 +207,11 @@ const shading = /* glsl */`
     float alloy = clamp(turned+.44*burnish+.22*(1.0-skin),0.0,1.0);
     float horizon = smoothstep(-.05,.48,dot(plane,sun));
     float cavities = smoothstep(.007,.16,max(coat.r,max(coat.g,coat.b)));
+    // Broad reflection from the planetary limb on exposed metal. Use
+    // baked visibility so recesses stay dark as the viewing angle moves.
+    float exposedMetal = orbital*cavities*step(0.0,coat.w)*(1.0-step(.5,coat.w));
+    radiance += vec3(.068,.081,.099)*exposedMetal*limb*joint*bounce
+      *(.32+.68*fresnel)*(.54+.46*alloy);
     vec3 fill = mix(vec3(.022,.023,.027),vec3(.105,.118,.139),hullSky);
     float contrast = (.50+.50*cavities)*(.84+.34*horizon);
     vec3 shine = mix(vec3(.11,.127,.153),vec3(.19,.178,.152),burnish);
