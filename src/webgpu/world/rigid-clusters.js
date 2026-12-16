@@ -3,6 +3,10 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clusterKey, clusterSources, clusterStats, clusterWords, fixedSources, unpackClusters } from '../../geometry-clusters.js';
 import { behindDepthWGSL, OcclusionDepth } from './occlusion-depth.js';
 
+// Optional, synchronous-to-the-sampled-frame readback for geometry-motion.
+// Normal gameplay never allocates the extra per-cluster status buffer.
+const inspectCuts = clusterStats && new URLSearchParams(globalThis.location?.search).has('vginspect');
+
 const record = /* wgsl */`
 struct Cluster {
   sphere: vec4f,
@@ -100,7 +104,7 @@ fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) lane:
       var count = c.full;
       if (!fixed) {
         let nearZ = z - r * u.scale.x;
-        let prior = history[id.x];
+        let prior = history[id.x] & 3u;
         let mid = c.coarse > 0u && c.error * u.scale.y < select(0.5, 0.75, prior > 0u) * nearZ;
         let far = c.extra.x > 0u && bitcast<f32>(c.extra.y) * u.scale.y < select(0.4, 0.6, prior == 2u) * nearZ;
         history[id.x] = select(select(0u, 1u, mid), 2u, far);
@@ -117,6 +121,7 @@ fn main(@builtin(workgroup_id) id: vec3u, @builtin(local_invocation_index) lane:
       span = vec3u(first, atomicAdd(&draw.count, count), count);
       if (u.scale.w != 0.0) { atomicAdd(&draw.visible, 1u); }
     }
+    ${inspectCuts ? 'history[id.x] = (history[id.x] & 3u) | select(4u, 0u, visible);' : ''}
   }
   workgroupBarrier();
   for (var i = lane; i < span.z; i += 64u) {
@@ -167,7 +172,7 @@ export class RigidClusters {
     this.active = new Map();
     this.uniforms = new Float32Array(44);
     this.errors = [];
-    this.inspect = () => this.readStats();
+    this.inspect = detail => detail && inspectCuts ? this.readCuts() : this.readStats();
   }
 
   buffer(label, usage, data) {
@@ -213,7 +218,7 @@ export class RigidClusters {
       await this.nextUpload;
       if (page.abort.signal.aborted) return;
       const { count, full, records, indices } = unpackClusters(bytes, geometry, MeshoptDecoder);
-      page.records = this.buffer('clusters', GPUBufferUsage.STORAGE, records);
+      page.records = this.buffer('clusters', GPUBufferUsage.STORAGE | (inspectCuts ? GPUBufferUsage.COPY_SRC : 0), records);
       page.source = this.buffer('indices', GPUBufferUsage.STORAGE, indices);
       Object.assign(page, { count, full });
     } catch (error) {
@@ -229,7 +234,7 @@ export class RigidClusters {
     const { STORAGE, VERTEX, INDEX } = GPUBufferUsage;
     const vertices = world.gpuBuffer(g.attributes.position, VERTEX | STORAGE);
     page.source = world.gpuBuffer(g.index, INDEX | STORAGE);
-    page.records = this.buffer('bounds', STORAGE, page.count * clusterWords * 4);
+    page.records = this.buffer('bounds', STORAGE | (inspectCuts ? GPUBufferUsage.COPY_SRC : 0), page.count * clusterWords * 4);
     const group = this.device.createBindGroup({ layout: this.builder.getBindGroupLayout(0),
       entries: [vertices, page.source, page.records].map((buffer, binding) => ({ binding, resource: { buffer } })) });
     const pass = encoder.beginComputePass({ label: 'build rigid ranges' });
@@ -244,7 +249,7 @@ export class RigidClusters {
     const view = this.buffer('view', UNIFORM | COPY_DST, this.uniforms.byteLength);
     const output = this.buffer('visible', STORAGE | INDEX, page.full * 4);
     const args = this.buffer('draw', STORAGE | INDIRECT | COPY_SRC | COPY_DST, reset.byteLength);
-    const history = this.buffer('cut', STORAGE, page.fixed ? 4 : page.count * 4);
+    const history = this.buffer('cut', STORAGE | (inspectCuts ? COPY_SRC : 0), page.fixed && !inspectCuts ? 4 : page.count * 4);
     const draw = { page, view, output, args, history };
     page.draws.set(mesh, draw);
     return draw;
@@ -302,6 +307,10 @@ export class RigidClusters {
         draw.group = this.device.createBindGroup({ layout: this.pipeline.getBindGroupLayout(0), entries });
         draw.texture = texture;
       }
+      if (inspectCuts) {
+        draw.clip = clip.elements.slice();
+        draw.viewScale = this.uniforms.slice(16, 22);
+      }
       this.uniforms[22] = Number(!!page.fixed);
       this.uniforms[23] = Number(clusterStats);
       if (pyramid) this.uniforms.set(clip.elements, 24);
@@ -323,6 +332,38 @@ export class RigidClusters {
   }
 
   // Explicit diagnostics only. No readback or queue waits on the frame path.
+  async readCuts() {
+    // Capture the bounds and the selected cuts from the same submission.
+    const entries = [];
+    let size = 0;
+    for (const [mesh,draw] of this.active) {
+      if (!draw?.clip) continue;
+      const { count, records, fixed } = draw.page;
+      entries.push({ name: mesh.name, clip: draw.clip, scale: draw.viewScale,
+        history: draw.history, count, records, fixed, offset: size });
+      size += (clusterWords+1)*4*count;
+    }
+    if (!size) return [];
+    const read = this.buffer('cut snapshot', GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST, size);
+    try {
+      const encoder = this.device.createCommandEncoder();
+      for (const { count, records, history, offset } of entries) {
+        encoder.copyBufferToBuffer(records,0,read,offset,count*clusterWords*4);
+        encoder.copyBufferToBuffer(history,0,read,offset+count*clusterWords*4,count*4);
+      }
+      this.device.queue.submit([encoder.finish()]);
+      await read.mapAsync(GPUMapMode.READ);
+      const data = read.getMappedRange();
+      return entries.map(({ name, clip, scale, count, fixed, offset }) => ({
+        name, clip, fixed: !!fixed, scale: [...scale],
+        bounds: new Float32Array(data,offset,count*clusterWords).slice(),
+        cuts: new Uint32Array(data,offset+count*clusterWords*4,count).slice(),
+      }));
+    } finally {
+      read.destroy();
+    }
+  }
+
   async readStats() {
     const result = { pending: [...this.pages.values()].filter(p => p.pending).length, errors: this.errors, draws: [] };
     if (performance.now() - this.sampleTime >= 250) return result;

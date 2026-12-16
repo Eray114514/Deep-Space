@@ -238,7 +238,8 @@ try {
     await settle();
     await sampleClusters(page, id);
     if (frames) {
-      await page.evaluate(()=>NMS.resetPerformanceStats());
+      // Restore the gameplay terrain grant before timing the camera.
+      await page.evaluate(()=>{ NMS.setBuildBudget(0); NMS.resetPerformanceStats(); });
       await page.waitForFunction(count=>NMS.stats().performanceFrames>=count,frames,{timeout:120000});
       const stats = await page.evaluate(()=>{
         const {performanceFrames,averageFps,medianFrameMs,p95FrameMs,dpr,adaptiveStage}=NMS.stats();

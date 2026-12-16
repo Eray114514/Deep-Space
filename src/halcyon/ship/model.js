@@ -14,6 +14,7 @@ import { webgpuPort } from '../../webgpu/registry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { geometryAsset, geometryPages } from '../../geometry-pages.js';
 import { registerRigidMesh } from '../../geometry-clusters.js';
 import { displayTexture } from './displays.js';
 import { binaryAsset } from '../../binary-asset.js';
@@ -111,6 +112,16 @@ const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
 
 export function loadShipModel(url = SHIP_MODEL_URL) {
+  if (url === '/assets/halcyon/halcyon.glb') {
+    return geometryAsset(url).then(async asset => {
+      const model = await loader.parseAsync(asset.bytes, SHIP_ASSET_BASE);
+      if (asset.report) {
+        model.pageAsset = { report: asset.report };
+        model.scene.getObjectByName('exterior').userData.contactGrid = asset.grid;
+      }
+      return model;
+    });
+  }
   if (assetParts[url]) return binaryAsset(url).then(data => loader.parseAsync(data, SHIP_ASSET_BASE));
   return loader.loadAsync(url);
 }
@@ -262,7 +273,14 @@ export function assembleShip(gltf, def, probes = null) {
   });
   root.traverse((object) => {
     if (!object.isMesh) return;
-    if (object.parent?.name === 'exterior') registerRigidMesh(object);
+    const hull = object.parent?.name === 'exterior';
+    const fixedCabin = object.parent?.name === 'interior';
+    const streamed = gltf.pageAsset && geometryPages.bind(object, gltf.pageAsset, (geometry) => {
+      preparePaint(geometry);
+      prepareBakedLight(geometry, fixedCabin);
+      if (hull) registerRigidMesh({ isMesh: true, geometry });
+    });
+    if (hull && !streamed) registerRigidMesh(object);
     const name = object.material?.name || '';
     if (name === 'glass') {
       object.material = glassMaterial;

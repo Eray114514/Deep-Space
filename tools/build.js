@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse as parseJs } from 'acorn';
 import { simple as walk } from 'acorn-walk';
-import { bakeModels } from './bake-virtual-geometry.js';
+import { bakeModels, bakePages } from './bake-virtual-geometry.js';
 
 const ROOT = dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
 const OUT = resolve(ROOT, 'dist');
@@ -25,7 +25,10 @@ for (const folder of ['src', 'vendor', 'assets', 'worlds']) {
   await cp(join(ROOT, folder), join(OUT, folder), { recursive: true,
     filter: source => !source.startsWith(localOnly) && source !== devClusters });
 }
-await bakeModels(new URL('assets/virtual-geometry/', pathToFileURL(join(OUT, 'index.html'))));
+const geometryOut = new URL('assets/virtual-geometry/', pathToFileURL(join(OUT, 'index.html')));
+const geometryContacts = await bakeModels(geometryOut);
+await writeFile(join(OUT, 'src/geometry-catalog.js'),
+  await bakePages(geometryOut, geometryContacts, new URL('../assets/virtual-geometry/', import.meta.url)));
 
 // Pages accepts up to 25 MiB per file. Split only assets with a loader
 // that understands the manifest. Fail here on a new unsupported oversize file.
@@ -36,7 +39,7 @@ for await (const name of glob('assets/**/*', { cwd: OUT })) {
   const { size } = await stat(file);
   if (size <= 25 * 1024 * 1024) continue;
   const url = '/' + name.replaceAll('\\', '/');
-  if (!/^\/assets\/(station\/[^/]+\.glb|halcyon\/halcyon\.glb)$/.test(url)) {
+  if (!/^\/assets\/(station\/[^/]+\.glb|halcyon\/halcyon\.glb|virtual-geometry\/[a-f0-9]{32}\.glb)$/.test(url)) {
     throw new Error('No split asset loader for ' + url);
   }
   const data = await readFile(file);

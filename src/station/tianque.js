@@ -3,6 +3,7 @@ import { eclipseFraction, TIME_SCALE } from '../astronomy.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { stationFinish, trimFinish } from './finish.js';
+import { geometryAsset, geometryPages } from '../geometry-pages.js';
 import { registerRigidMesh } from '../geometry-clusters.js';
 import { binaryAsset } from '../binary-asset.js';
 import { A01, B01 } from './port.js';
@@ -32,9 +33,38 @@ export const TIANQUE = Object.freeze({
 // to their pivots. The two entrances retain small coordinates for close flight.
 export const stationShell = ['crown','orbital'];
 export const stationTrim = ['interchange','commercial','residential','industrial','terminals','a01','b01','districts'];
+function prepareStationGeometry(g, door) {
+  for (const [source,target,size] of [['_axis','aAxis',3],['_coat','aCoat',4]]) {
+    const packed = g.getAttribute(source);
+    const data = new Float32Array(packed.count*size);
+    for (let i=0;i<packed.count;i++) {
+      for (let j=0;j<size;j++) {
+        data[i*size+j] = packed.array[i*4+j]/(size===3 ? 127 : j===3 ? 1024 : 32767);
+      }
+    }
+    g.setAttribute(target,new THREE.BufferAttribute(data,size));
+    g.deleteAttribute(source);
+  }
+  if (door) {
+    // Interior pressure plates travel with the door. Their service lights
+    // are independent of the lights on the outside of the lock.
+    const {aCoat,position}=g.attributes;
+    for (let i=0;i<position.count;i++) {
+      if (position.getZ(i)<-.54 && aCoat.getW(i)<-21.5) aCoat.setW(i,-16);
+    }
+  }
+}
+
 export async function decodeStation(files, material) {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const glbs = await Promise.all(files.map(bytes => loader.parseAsync(bytes,'')));
+  const glbs = await Promise.all(files.map(async asset => {
+    const glb = await loader.parseAsync(asset.bytes ?? asset, '');
+    if (asset.report) for (const mesh of glb.scene.children) {
+      const door = mesh.name.startsWith('Leaf');
+      geometryPages.bind(mesh, asset, g => prepareStationGeometry(g, door));
+    }
+    return glb;
+  }));
   const objects = glbs.flatMap(({scene}) => [...scene.children]);
   return ['Shell','Trim'].map(suffix => {
     const root = new THREE.Group();
@@ -47,17 +77,7 @@ export async function decodeStation(files, material) {
       // The port's rigid shells and service structures use their original
       // index buffers. Repeated district templates have a separate cut.
       if (!prototype) registerRigidMesh(mesh, true);
-      for (const [source,target,size] of [['_axis','aAxis',3],['_coat','aCoat',4]]) {
-        const packed = g.getAttribute(source);
-        const data = new Float32Array(packed.count*size);
-        for (let i=0;i<packed.count;i++) {
-          for (let j=0;j<size;j++) {
-            data[i*size+j] = packed.array[i*4+j]/(size===3 ? 127 : j===3 ? 1024 : 32767);
-          }
-        }
-        g.setAttribute(target,new THREE.BufferAttribute(data,size));
-        g.deleteAttribute(source);
-      }
+      prepareStationGeometry(g, mesh.name.startsWith('Leaf'));
       mesh.material.dispose();
       mesh.material = material;
       if (prototype) templates.push(mesh);
@@ -77,12 +97,6 @@ export async function decodeStation(files, material) {
     for (const obj of [...leaves,...locks]) {
       obj.position.set(A01.x,A01.y,A01.z);
       obj.userData.bay=A01;
-      // Interior pressure plates travel with the door. Their service lights
-      // are independent of the lights on the outside of the lock.
-      const {aCoat,position}=obj.geometry.attributes;
-      for (let i=0;i<position.count;i++) {
-        if (position.getZ(i)<-.54 && aCoat.getW(i)<-21.5) aCoat.setW(i,-16);
-      }
     }
     return {root, rotor:lookup('Residence'), gates, shuttle:lookup('Train'), templates, leaves, locks};
   });
@@ -130,7 +144,7 @@ export class HomePort {
     this.plan ??= new THREE.ImageLoader().loadAsync('/assets/station/halcyon-plan.png');
     const names=trim ? [...packages,'districts.bin'] : packages;
     const [plan,...files] = await Promise.all([this.plan,...names.map(name =>
-      binaryAsset('/assets/station/'+name+(name.endsWith('.bin')?'':'.glb')))]);
+      name.endsWith('.bin') ? binaryAsset('/assets/station/'+name) : geometryAsset('/assets/station/'+name+'.glb'))]);
     if (this.disposed) return;
     const finish = this.finish ??= stationFinish(plan);
     const mounts=trim && files.pop();
@@ -153,6 +167,10 @@ export class HomePort {
       services.root.visible = false;
       this.districts=new Districts(services.templates,mounts);
       this.districts.root.visible=false;
+      for (const root of [services.root,this.districts.root]) {
+        root.traverse(obj => { if (obj.isMesh) obj.renderOrder=1; });
+      }
+      this.trimReadyAt = performance.now();
       this.group.add(this.districts.root);
       finish.addEventListener('dispose',()=>this.districts.dispose());
       this.services = services;
@@ -192,6 +210,10 @@ export class HomePort {
 
   localPoint(position, out) {
     return out.copy(position).sub(this.posUniv).applyQuaternion(inverse.copy(this.group.quaternion).invert());
+  }
+
+  primeApproach() {
+    geometryPages.prime(this.services?.root, performance.now()+9000);
   }
 
   prepareExterior() {
@@ -236,7 +258,7 @@ export class HomePort {
     return Math.min(core,rim,spin,spoke,quay,works,keel);
   }
 
-  place(camPos, stars, magnification=1, camera=null) {
+  place(camPos, stars, magnification=1, camera=null, now=performance.now()) {
     const centre = this.group.position.copy(this.posUniv).sub(camPos);
     const range = centre.length();
     // Child visibility only. System publication and rift previews own the root.
@@ -271,7 +293,13 @@ export class HomePort {
     if (!this.structure) return;
     this.structure.root.visible = true;
     if (this.services) {
-      const coverage=1-THREE.MathUtils.smoothstep(apparent,320000,405000);
+      // A late network response may arrive well past the projected-size
+      // threshold. Ease in its lighting and geometry together. Never fade
+      // the actual approach gates within the station's operational volume.
+      const elapsed = this.trimReadyAt == null ? 600 : now-this.trimReadyAt;
+      const ready = 1-THREE.MathUtils.smoothstep(range,82000,142000)*
+        (1-THREE.MathUtils.smoothstep(elapsed,0,560));
+      const coverage=ready*(1-THREE.MathUtils.smoothstep(apparent,320000,405000));
       this.services.root.visible = coverage>0;
       this.trimMaterial.uniforms.layerCoverage.value=coverage;
       this.material.uniforms.shadowWeight.value=coverage;

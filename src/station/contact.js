@@ -2,6 +2,7 @@
 // Groups of neighbouring panels share a box. Only build the narrow-phase
 // index when a craft first comes close to a given assembly.
 import * as THREE from 'three';
+import { contactGeometry } from '../geometry-pages.js';
 import { stoppingDistance } from '../flight-drive.js';
 import { HALCYON, CHASE_MOUNT_Y, CHASE_MOUNT_Z } from '../halcyon/ship/ships/halcyon.js';
 
@@ -78,7 +79,7 @@ const query=new THREE.Box3();
 const expanded=new THREE.Box3();
 const ray=new THREE.Ray();
 function sweepAssembly(obj, offset, radius, angle, step, hit, scale=null) {
-  const g = obj.geometry;
+  const g = contactGeometry(obj);
   if (angle == null) local.copy(obj.quaternion);
   else local.setFromAxisAngle(up,angle);
   inverse.copy(local).invert();
