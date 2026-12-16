@@ -183,6 +183,17 @@ fn scatterAt(rd: vec3f, ts: f32, t0: f32, dt: f32, filtered: f32, d: f32, base: 
   let h = sat((r - U.uShellBase) / U.uShellDepth);
   let sunMu = dot(sunDirection, up);
   let ecl = select(1.0, eclipseVisibility(p, sunDirection), eclipsing);
+  let solar = irradiance * sunAt(p, sunDirection) * ecl;
+  var extra = vec3f(0.0);
+  if (binary) {
+    let visible = select(1.0, eclipseVisibility(p, sunDirection1), eclipsing);
+    extra = irradiance1 * sunAt(p, sunDirection1) * visible;
+  }
+  let night = 1.0 - smoothstep(-0.14, 0.06, max(sunMu, select(-1.0, dot(up, sunDirection1), binary)));
+  // The planet can already block the whole solar disc. In full night
+  // the solar depth then multiplies zero in every scattering order,
+  // including the shelter term. Keep the sky cone for moonlight.
+  let traceSun = night < 1.0 || any(solar + extra > vec3f(0.0));
   var tau = 0.0;
   var tau2 = 0.0;
   var sky = 0.0;
@@ -215,9 +226,11 @@ fn scatterAt(rd: vec3f, ts: f32, t0: f32, dt: f32, filtered: f32, d: f32, base: 
       let fresh = cap * exp(-0.33 * U.uExtinction * (33.0 * d + 134.0 * k));
       sky = mix(sky, fresh, outside);
     }
-    tau = localShadow(q, s, ts, d, scale, filtered, base - probe.r, w, false);
-    if (binary) {
-      tau2 = localShadow(q, s2, ts, d, scale, filtered, base - probe.r, w, true);
+    if (traceSun) {
+      tau = localShadow(q, s, ts, d, scale, filtered, base - probe.r, w, false);
+      if (binary) {
+        tau2 = localShadow(q, s2, ts, d, scale, filtered, base - probe.r, w, true);
+      }
     }
   }
   if (scale <= 0.0 || farLight > 0.0) {
@@ -250,8 +263,10 @@ fn scatterAt(rd: vec3f, ts: f32, t0: f32, dt: f32, filtered: f32, d: f32, base: 
     if (filtered < 142.0) {
       let cap = lightCone(surface, normalize(surface), w, d, filtered);
       let detail = 1.0 - smoothstep(75.0, 142.0, filtered);
-      let cone = lightCone(surface, s, w, d, filtered);
-      beyond = mix(beyond, cone, detail);
+      if (traceSun) {
+        let cone = lightCone(surface, s, w, d, filtered);
+        beyond = mix(beyond, cone, detail);
+      }
       openSky = mix(openSky, exp(-0.33 * cap), detail);
     }
 
@@ -260,7 +275,7 @@ fn scatterAt(rd: vec3f, ts: f32, t0: f32, dt: f32, filtered: f32, d: f32, base: 
     // Let light from a second star escape the primary penumbra.
     let alignment = smoothstep(0.84, 1.0, dot(s, s2));
     var other = beyond;
-    if (binary && filtered < 97.0) {
+    if (traceSun && binary && filtered < 97.0) {
       let beam = lightCone(surface, s2, w, d, filtered);
       other = mix(other, beam, 1.0 - smoothstep(46.0, 97.0, filtered));
     }
@@ -284,7 +299,6 @@ fn scatterAt(rd: vec3f, ts: f32, t0: f32, dt: f32, filtered: f32, d: f32, base: 
     bounce = angles.y * influence;
     sky = mix(sky, 0.63 * sky + diffuseSky, influence);
   }
-  let night = 1.0 - smoothstep(-0.14, 0.06, max(sunMu, select(-1.0, dot(up, sunDirection1), binary)));
   // From orbit one pixel spans a whole cumulus and its shaded flank.
   // Light diffusing through the droplets cannot cross that distance,
   // so the side away from the star keeps far less of it than a fold
@@ -293,7 +307,6 @@ fn scatterAt(rd: vec3f, ts: f32, t0: f32, dt: f32, filtered: f32, d: f32, base: 
   let orbital = smoothstep(40000.0, 200000.0, length(U.uCameraLocal) - U.uGroundR);
   let deep = 1.0 + 2.0 * orbital * smoothstep(0.05, 0.30, sunMu);
   let primary = daylightOrders(tau, mu, beam, sky, deep);
-  let solar = irradiance * sunAt(p, sunDirection) * ecl;
   var direct = solar * primary.x;
   var indirect = solar * primary.y;
   var diffuseSun = solar;
@@ -303,8 +316,6 @@ fn scatterAt(rd: vec3f, ts: f32, t0: f32, dt: f32, filtered: f32, d: f32, base: 
   indirect += irradiance * ambient * mix(0.18, 1.0, ecl);
   if (binary) {
     let orders = daylightOrders(tau2, mu1, beam2, sky, deep);
-    let visible = select(1.0, eclipseVisibility(p, sunDirection1), eclipsing);
-    let extra = irradiance1 * sunAt(p, sunDirection1) * visible;
     direct += extra * orders.x;
     indirect += extra * orders.y;
     diffuseSun += extra;
