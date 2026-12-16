@@ -289,7 +289,8 @@ export function getShipCollisionShape(ship) {
   if (ship?._collisionShape && ship._collisionShape.hullNode === hullNode) {
     return ship._collisionShape;
   }
-  const hullGrid = hullNode ? buildHeightGrid(hullNode, { step: GRID_STEP, relativeTo: ship.ext?.group || hullNode }) : null;
+  const hullGrid = hullNode?.userData?.contactGrid ??
+    (hullNode ? buildHeightGrid(hullNode, { step: GRID_STEP, relativeTo: ship.ext?.group || hullNode }) : null);
   const wings = [];
   if (hullGrid && Array.isArray(ship.ext?.wings)) {
     for (const wing of ship.ext.wings) {

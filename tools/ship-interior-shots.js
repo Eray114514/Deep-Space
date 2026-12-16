@@ -6,6 +6,7 @@
 // stance (deck x, z, yaw, pitch). `--assets` points the game at another ship
 // build (halcyon.glb + probe-*.hdr) through `?shipassets=`.
 import { mkdir } from 'node:fs/promises';
+import { clusterQuery } from './cluster-sample.js';
 import { startServer } from './server.js';
 import { launchTestBrowser, openTestGame } from './test-renderer.js';
 
@@ -104,7 +105,7 @@ page.on('pageerror', (e) => console.error('PAGEERROR:', String(e).split('\n')[0]
 const wait = (fn) => page.waitForFunction(fn, null, { timeout: 90000 });
 const settle = (ms = 900) => page.waitForTimeout(ms);
 try {
-  const query = `?nohero=1&nolock=1&farflora=0&buildms=25${assets ? '&shipassets=' + assets : ''}`;
+  const query = `?nohero=1&nolock=1&farflora=0&buildms=25${clusterQuery}${assets ? '&shipassets=' + assets : ''}`;
   await openTestGame(page, `http://127.0.0.1:${port}/${query}`);
   await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
   if (args.includes('--landed')) {

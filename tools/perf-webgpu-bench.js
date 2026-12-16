@@ -40,6 +40,7 @@
 // state under this load: check `nvidia-smi -q -d PERFORMANCE` before
 // reading GPU-bound poses as absolute numbers.
 import { mkdir, writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
 import { execSync } from 'node:child_process';
 import { measurePasses } from './webgpu-world/pass-timings.js';
 import { verifyCrownDepth } from './webgpu-world/verify-crown-depth.js';
@@ -113,6 +114,10 @@ function pageInstrumentation() {
     const serial = B.presentation();
     const presented = serial == null || serial !== B.lastSerial;
     B.lastSerial = serial;
+    if (presented && B.terrain && window.NMS?.booted) {
+      const t = NMS.sceneBuildState().records.find(r => r.name === 'terrain');
+      B.terrain.push([B.end,B.cpu,t?.elapsedMs ?? 0,t?.grantMs ?? 0]);
+    }
     if (presented && B.calls) {
       const { render } = NMS._internals.renderer.info;
       B.calls.push(render.drawCalls ?? render.calls);
@@ -523,6 +528,8 @@ async function samplePage(ms) {
   }
   return {
     submissionTiming: submissionsMs.length ? {
+      p99: q(submissionsMs.map(f => f.interval), .99),
+      long: submissionsMs.filter(f => f.interval > 50).length,
       mean: Object.fromEntries(['interval', 'wait', 'dispatch', 'cpu', 'queued'].map(k => [k, mean(submissionsMs.map(f => f[k]))])),
       slowest: submissionsMs.sort((a, b) => b.interval - a.interval).slice(0, 8)
         .map(row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, +v.toFixed(2)]))),
@@ -1011,33 +1018,37 @@ async function runBackend(backend) {
   return result;
 }
 
-const busy = gpuBusy();
-if (busy !== null && busy > 20) console.warn(`GPU utilisation is ${busy}% before the run: another session may be using it.`);
-const results = [];
-for (const backend of backends) results.push(await runBackend(backend));
-await mkdir('test-results/perf', { recursive: true });
-const file = `test-results/perf/webgpu-bench-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-await writeFile(file, JSON.stringify({ width: WIDTH, height: HEIGHT, warm: WARM, sample: SAMPLE, results }, null, 2));
+export { pageInstrumentation, installSections, samplePage, countPage, profileCpu };
 
-console.log('\npose            backend  fps    raf    p50ms  p95ms  cpu ms  gpu ms  threeCalls worldDraws  pipelines  bindGroups  writeBuf(KB)');
-for (const pose of poses) for (const r of results) {
-  const e = r.poses[pose];
-  if (!e) continue;
-  const t = e.timing, c = e.counts;
-  const gpu = t.gpu?.mean ?? t.gpuEmaGL;
-  const pipes = (c.createRenderPipeline || 0) + (c.createRenderPipelineAsync || 0) + (c.linkProgram || 0);
-  const kb = r.backend === 'webgpu' ? (c.writeBufferBytes || 0) / 1024 : ((c.bufferBytes || 0) + (c.uniformBytes || 0)) / 1024;
-  console.log([pose.padEnd(15), r.backend.padEnd(7), String(t.presentedFps).padEnd(6), String(t.rafFps).padEnd(6), String(t.presented.p50).padEnd(6), String(t.presented.p95).padEnd(6),
-    String(t.cpu.mean).padEnd(7), String(gpu).padEnd(7), String(t.threeCalls).padEnd(10), String(t.worldDrawsPerFrame).padEnd(11),
-    String(pipes).padEnd(10), String(c.createBindGroup || 0).padEnd(11), kb.toFixed(1)].join(' '));
-}
-for (const r of results) {
-  for (const [pose, e] of Object.entries(r.poses)) {
-    const top = Object.entries(e.timing.sections).sort((a, b) => b[1] - a[1]).slice(0, 12);
-    console.log(`\n${r.backend} ${pose} sections (ms/frame, exclusive):`, top.map(([k, v]) => `${k}=${v}`).join('  '));
-    if (e.timing.gpu?.byLabel) console.log(`${r.backend} ${pose} GPU by pass label (ms/frame):`, Object.entries(e.timing.gpu.byLabel).sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, v]) => `${k}=${v}`).join('  '));
-    if (e.trace) console.log(`${r.backend} ${e.trace.mode} trace ${e.trace.star || 'planet ' + e.trace.planet}:`, e.trace.rows.map((x) => `${x.t}ms:${x.state === 'warp' ? 'W' : ''}${x.chunks}c/${x.frames}f/${x.buildMs}b`).join(' '));
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const busy = gpuBusy();
+  if (busy !== null && busy > 20) console.warn(`GPU utilisation is ${busy}% before the run: another session may be using it.`);
+  const results = [];
+  for (const backend of backends) results.push(await runBackend(backend));
+  await mkdir('test-results/perf', { recursive: true });
+  const file = `test-results/perf/webgpu-bench-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+  await writeFile(file, JSON.stringify({ width: WIDTH, height: HEIGHT, warm: WARM, sample: SAMPLE, results }, null, 2));
+
+  console.log('\npose            backend  fps    raf    p50ms  p95ms  cpu ms  gpu ms  threeCalls worldDraws  pipelines  bindGroups  writeBuf(KB)');
+  for (const pose of poses) for (const r of results) {
+    const e = r.poses[pose];
+    if (!e) continue;
+    const t = e.timing, c = e.counts;
+    const gpu = t.gpu?.mean ?? t.gpuEmaGL;
+    const pipes = (c.createRenderPipeline || 0) + (c.createRenderPipelineAsync || 0) + (c.linkProgram || 0);
+    const kb = r.backend === 'webgpu' ? (c.writeBufferBytes || 0) / 1024 : ((c.bufferBytes || 0) + (c.uniformBytes || 0)) / 1024;
+    console.log([pose.padEnd(15), r.backend.padEnd(7), String(t.presentedFps).padEnd(6), String(t.rafFps).padEnd(6), String(t.presented.p50).padEnd(6), String(t.presented.p95).padEnd(6),
+      String(t.cpu.mean).padEnd(7), String(gpu).padEnd(7), String(t.threeCalls).padEnd(10), String(t.worldDrawsPerFrame).padEnd(11),
+      String(pipes).padEnd(10), String(c.createBindGroup || 0).padEnd(11), kb.toFixed(1)].join(' '));
   }
-  if (r.errors.length) console.log(r.backend, 'errors:', r.errors);
+  for (const r of results) {
+    for (const [pose, e] of Object.entries(r.poses)) {
+      const top = Object.entries(e.timing.sections).sort((a, b) => b[1] - a[1]).slice(0, 12);
+      console.log(`\n${r.backend} ${pose} sections (ms/frame, exclusive):`, top.map(([k, v]) => `${k}=${v}`).join('  '));
+      if (e.timing.gpu?.byLabel) console.log(`${r.backend} ${pose} GPU by pass label (ms/frame):`, Object.entries(e.timing.gpu.byLabel).sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, v]) => `${k}=${v}`).join('  '));
+      if (e.trace) console.log(`${r.backend} ${e.trace.mode} trace ${e.trace.star || 'planet ' + e.trace.planet}:`, e.trace.rows.map((x) => `${x.t}ms:${x.state === 'warp' ? 'W' : ''}${x.chunks}c/${x.frames}f/${x.buildMs}b`).join(' '));
+    }
+    if (r.errors.length) console.log(r.backend, 'errors:', r.errors);
+  }
+  console.log('\nwritten', file);
 }
-console.log('\nwritten', file);

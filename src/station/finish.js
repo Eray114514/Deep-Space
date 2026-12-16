@@ -191,7 +191,9 @@ const shading = /* glsl */`
   // facet should not flash like the turned metal of a docking fixture.
   float lobeScale = (1.0-.48*orbital*step(0.0,coat.w))*(1.0-.54*glancing);
   float spec = pow(max(0.0,dot(plane,h)),(152.0-57.0*burnish)*(1.0-.54*skin)*lobeScale)*gloss*4.85*lobeScale;
-  spec /= 1.0+skin*(.78+spec*4.6);
+  // Subpixel struts contribute a broad highlight, not the peak of an
+  // isolated polished face. Keep the near-field metal response unchanged.
+  spec /= 1.0+skin*(.78+spec*4.6)+unresolved*(.28+spec*1.65);
   float rim = pow(max(0.0,dot(plane,h)),18.0)*0.041;
   vec3 mirror = reflect(-v,plane);
   float disc = smoothstep(0.51,0.85,dot(mirror,-up));
@@ -589,8 +591,7 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec3f) -> Out {
   let gateLight = U.gateLight;
   ${mathWGSL(shadowFilter)}
   ${mathWGSL(shading)}
-  if (i.coverage < 1.0 && i.coverage <= fract(52.9829189*fract(dot(floor(i.position.xy),vec2f(.06711056,.00583715))))) { discard; }
-  return vec4f(radiance,1.0);
+  return vec4f(radiance,i.coverage);
 }`;
 
 const vary = 'varying vec3 eye, norm, lightPos, lightNorm, tangentU, localPos; varying vec2 st; varying vec4 coat;';
@@ -620,9 +621,14 @@ const port = worldMaterialPort((material) => {
 export function trimFinish(shell) {
   const trim = port(new THREE.ShaderMaterial({
     name: 'Tianque / orbital fittings',
+    blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.One, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     uniforms: { ...shell.uniforms, layerCoverage: { value: 1 } },
     vertexShader: shell.vertexShader, fragmentShader: shell.fragmentShader,
   }));
+  // Blend over the shell, still writing opaque depth and motion for the
+  // foremost fitting. Noise-based coverage sparkles under optical zoom.
+  trim.userData.wgslWorld.state.blend = 'alpha';
   shell.addEventListener('dispose', () => trim.dispose());
   return trim;
 }
@@ -718,8 +724,7 @@ export function stationFinish(plan) {
         vec2 uv = st;
         ${shadowFilter}
         ${shading}
-        if (coverage<1.0 && coverage<=fract(52.9829189*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715))))) discard;
-        gl_FragColor = vec4(radiance,1.0);
+        gl_FragColor = vec4(radiance,coverage);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,

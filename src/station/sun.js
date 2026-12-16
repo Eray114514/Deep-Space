@@ -2,6 +2,7 @@
 // Three orthographic footprints cover the silhouette, station blocks and
 // nearby fittings. All use a 100 km depth interval (including the spire).
 import * as THREE from 'three';
+import { contactGeometry } from '../geometry-pages.js';
 
 const mapSize = [4096, 3072, 3072];
 const view = new THREE.Matrix4();
@@ -386,7 +387,13 @@ export class PortSun {
     this.tiles[0].set(0,0,47000,mapSize[0]);
     const meshes=[...port.structure.root.children,...port.services.root.children,...port.districts.batches,...port.districts.decks];
     const Backend=renderer.isWebGPURenderer ? NativeDepth : GlDepth;
-    this.depth=new Backend(renderer,meshes,this.maps);
+    // Depth only needs position and topology. Keep one stable stream for
+    // both backends, following the original moving leaf's live matrix.
+    this.depth=new Backend(renderer,meshes.map(mesh => {
+      const geometry = contactGeometry(mesh);
+      if (geometry === mesh.geometry) return mesh;
+      return Object.create(mesh, { geometry: { value: geometry } });
+    }),this.maps);
   }
 
   draw(port, camera) {

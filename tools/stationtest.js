@@ -437,8 +437,8 @@ port.districts=districts;
 // Cross the old 320 km cut in both directions. The second layer and its
 // shadow must resolve together, including on a stationary optical zoom.
 {
-  const at=(range,zoom=1,camera=null)=>{
-    port.place(port.posUniv.clone().add(v(range,0,0)),[],zoom,camera);
+  const at=(range,zoom=1,camera=null,now=1000)=>{
+    port.place(port.posUniv.clone().add(v(range,0,0)),[],zoom,camera,now);
     const coverage=port.trimMaterial.uniforms.layerCoverage.value;
     assert.equal(port.material.uniforms.shadowWeight.value,coverage);
     assert.equal(port.services.root.visible,coverage>0);
@@ -455,6 +455,11 @@ port.districts=districts;
     }
     assert.equal(prev,dir===1 ? 0 : 1);
   }
+  port.trimReadyAt=1000;
+  assert.equal(at(250000),0);
+  assert.equal(at(250000,1,null,1280),.5);
+  assert.equal(at(250000,1,null,1560),1);
+  delete port.trimReadyAt;
   assert.equal(at(725000,2),.5);
   assert.equal(at(725000,3),1);
   assert.equal(at(725000,1),0);

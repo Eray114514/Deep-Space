@@ -32,6 +32,7 @@ export class StationArrival {
   }
 
   start() {
+    this.port.primeApproach?.();
     this.shot = 'orbit';
     this.started = true;
     this.time = this.pending = 0;

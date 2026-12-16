@@ -1070,6 +1070,23 @@ export class Ship {
     page.map.userData.redraw({ ...(telemetry || {}), power: this.enginePower, time: this.animT });
   }
 
+  // Use the final camera, after photo-mode and ship pose overrides. The
+  // authored distant hull only replaces a sub-pixel cross section. Preserve
+  // the stepped deck and louvers through the cluster selection range.
+  chooseHull(camera, outputHeight) {
+    if (!this.ext) return;
+    const distance = this.group.position.distanceTo(camera.position);
+    const focal = .5 * outputHeight * camera.projectionMatrix.elements[5];
+    const far = distance > focal * (this.ext.farHull.visible ? 4.5 : 6);
+    this.ext.hull.visible = !far;
+    this.ext.farHull.visible = far;
+    // The pressurised cabin is behind glazing and a separate airlock.
+    // Once a cabin fitting projects below a pixel, keep only the hull.
+    // Never retire it earlier than the original walk-up distance.
+    const cabin = this.int.group;
+    cabin.visible = distance < (cabin.visible ? Math.max(165,.44*focal) : Math.max(145,.36*focal));
+  }
+
   update(dt, nav, state, speed, warp, boost = 0, flightInput = null, camera = null) {
     this.frameNo = (this.frameNo ?? 0) + 1;
     if (this.orbitalStandby && !this.landingPose) {
@@ -1172,15 +1189,6 @@ export class Ship {
       this.group.quaternion.copy(formQuat);
     }
 
-    if (this.ext) {
-      // Navigation keeps the camera at the origin. A little hysteresis avoids
-      // alternating hulls when the player pauses at the switching distance.
-      const distance2 = this.group.position.lengthSq();
-      const far = distance2 > (this.ext.farHull.visible ? 145 ** 2 : 165 ** 2);
-      this.ext.hull.visible = !far;
-      this.ext.farHull.visible = far;
-      this.int.group.visible = !far;
-    }
     this.lastInput = flightInput;
     this.ext?.jets?.update(dt, flightInput,
       state === 'space' && !flightInput?.folding && !scriptedHull && !this.hoverMode);

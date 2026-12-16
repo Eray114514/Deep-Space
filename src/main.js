@@ -6,6 +6,7 @@ import { selectStellarOccluders } from './stellar-occlusion.js';
 // (atmosphere, fog, day/night, star dimming).
 
 import * as THREE from 'three';
+import { geometryPages } from './geometry-pages.js';
 import { StarSystem, Universe } from './galaxy.js';
 import { Departure, dockGuidance } from './station/departure.js';
 import { portPulseRange } from './station/contact.js';
@@ -8249,6 +8250,9 @@ function updateFrame(rafTs) {
     camera.rotateZ(.003 * weight * Math.sin(phase));
   }
   if (photoMode.active) applyPhotoCamera(realDt);
+  const outputHeight = window.innerHeight * computeCeilingDpr();
+  ship.chooseHull(camera, outputHeight);
+  if (geometryPages.pages.size) geometryPages.update(camera, outputHeight);
   if (retiringPort) {
     // The chase and cockpit lenses have different native fields of view.
     // A seat change alone must not request the zoom detail tier.
@@ -8986,6 +8990,7 @@ window.NMS = {
   },
   surfaceWarmupState() {return {ready:surfacePipelinesReady,pending:surfaceBootstrapPending,
     expired:startupPrewarmExpired,remainingMeshes:surfaceBootstrapMeshes.length,stats:surfaceBootstrapStats};},
+  geometryPageStats() { return geometryPages.snapshot(); },
   sceneBuildState() {return sceneBuildBudget.snapshot();},
   warpPreparationState() {
     const prepared = warpPreparedSystem || transferredPreparedDestination?.system || null;

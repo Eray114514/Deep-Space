@@ -31,10 +31,19 @@ await MeshoptDecoder.ready;
 const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
 
-const glbBuf = fs.readFileSync(path.resolve('assets/halcyon/halcyon.glb'));
+const source = '/assets/halcyon/halcyon.glb';
+const entry = process.env.VG_PAGES === '1' ?
+  (await import('../assets/virtual-geometry/catalog.js')).geometryCatalog[source] : null;
+const glbBuf = fs.readFileSync(path.resolve(entry ? 'assets/virtual-geometry/' + entry.rootFile : source.slice(1)));
 const ab = glbBuf.buffer.slice(glbBuf.byteOffset, glbBuf.byteOffset + glbBuf.byteLength);
 const gltf = await new Promise((resolve, reject) => loader.parse(ab, '', resolve, reject));
 const root = gltf.scene;
+if (entry) {
+  const { restoreGrid } = await import('../src/geometry-pages.js');
+  const bytes = fs.readFileSync(path.resolve('assets/virtual-geometry/' + entry.collision.file));
+  root.getObjectByName('exterior').userData.contactGrid = restoreGrid(
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), entry.collision);
+}
 
 // Mount exterior meshes under a tilted, translated ship group (just like on a planet)
 // to verify ship-local grid extraction cancels world transforms completely.

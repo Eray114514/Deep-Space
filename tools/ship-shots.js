@@ -95,7 +95,8 @@ for (const name of wanted) {
   await page.waitForTimeout(2600);
   await sampleClusters(page, name);
   if (frames) {
-    await page.evaluate(() => NMS.resetPerformanceStats());
+    // Do not charge the accelerated capture queue to gameplay frames.
+    await page.evaluate(() => { NMS.setBuildBudget(0); NMS.resetPerformanceStats(); });
     await page.waitForFunction(count => NMS.stats().performanceFrames >= count, frames, { timeout: 120000 });
     const stats = await page.evaluate(() => {
       const { performanceFrames, averageFps, medianFrameMs, p95FrameMs, dpr, adaptiveStage } = NMS.stats();

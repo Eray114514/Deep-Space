@@ -1,7 +1,7 @@
 import { Triangle } from 'three';
 
 // Optional, additive index data. A stale page must never address a new GLB.
-export const clusterMagic = 0x56470002;
+export const clusterMagic = 0x56470003; // indexed chart boundaries are locked
 export const clusterWords = 12;
 const options = new URLSearchParams(globalThis.location?.search);
 export const clusterMode = options.get('vg') !== '0';

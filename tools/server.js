@@ -1,7 +1,7 @@
 // Tiny static file server (no dependencies). `npm run dev` → http://127.0.0.1:8000
 
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -23,7 +23,7 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
-export function startServer(port = 0, { infinitePulse = false, archivedRoutes = false } = {}) {
+export function startServer(port = 0, { infinitePulse = false, archivedRoutes = false, cacheAssets = false } = {}) {
   const bootstrap = infinitePulse ? DEV_PLAYTEST_BOOTSTRAP : DEV_BOOTSTRAP;
   let geometryBake;
   return new Promise((resolve, reject) => {
@@ -33,6 +33,20 @@ export function startServer(port = 0, { infinitePulse = false, archivedRoutes = 
         if (p === '/') p = '/index.html';
         const file = normalize(join(ROOT, p));
         if (!file.startsWith(ROOT)) { res.writeHead(403); res.end(); return; }
+        // Never attach pages from an older local Blender export.
+        if (p === '/src/geometry-catalog.js') {
+          const catalog = join(ROOT, 'assets/virtual-geometry/catalog.js');
+          try {
+            const baked = (await stat(catalog)).mtimeMs;
+            const inputs = await Promise.all(['assets/halcyon/halcyon.glb', 'assets/station/a01.glb',
+              'tools/bake-virtual-geometry.js', 'tools/pack-geometry.js','src/ship-collision.js'].map(name => stat(join(ROOT, name))));
+            if (inputs.every(input => input.mtimeMs <= baked)) {
+              res.writeHead(200, { 'content-type': MIME['.js'] });
+              res.end(await readFile(catalog));
+              return;
+            }
+          } catch (error) { if (error.code !== 'ENOENT') throw error; }
+        }
         // On a fresh checkout the optional hull indices don't exist yet.
         // Bake only the fixed asset catalogue and share the job across requests.
         if (/^\/assets\/virtual-geometry\/[a-f0-9]{8}-[a-f0-9]{48}\.bin$/.test(p)) {
@@ -94,7 +108,7 @@ export function startServer(port = 0, { infinitePulse = false, archivedRoutes = 
           'content-type': contentType,
           'content-length': data.length,
           'accept-ranges': 'bytes',
-          'cache-control': 'no-store',
+          'cache-control': cacheAssets && p.startsWith('/assets/') ? 'private, max-age=600' : 'no-store',
         });
         res.end(data);
       } catch {
