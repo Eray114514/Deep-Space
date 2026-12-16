@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { panelAreas } from '../geometry-clusters.js';
+import { panelMetrics } from '../geometry-clusters.js';
 
 const up = new THREE.Vector3(0,1,0);
 const types = 23;
@@ -23,16 +23,18 @@ const { smoothstep } = THREE.MathUtils;
 // Keep the large faces of the actual decks and rail bridges from orbit
 // down to docking range. The complementary index buffer adds the return
 // edges and trim without overlapping any of the permanent triangles.
-function splitDeck(geometry,area) {
-  const areas=panelAreas(geometry);
+function splitDeck(geometry,threshold) {
+  const { panels,area,top }=panelMetrics(geometry);
   const coat=geometry.attributes.aCoat;
   const indices=geometry.index.array;
   const orbital=[],local=[];
   for (let i=0;i<indices.length;i+=3) {
-    // Narrow atrium windows contribute light long after a painted panel
-    // of the same size has merged into the background.
+    // Local Y follows the mounting normal. The tapered shafts of relay
+    // towers and hoists above the roofline matter even at grazing angles.
+    const id=panels[i/3];
     const glass=coat.getW(indices[i])===1;
-    const target=areas[i/3]>=(glass ? 4800 : area) ? orbital : local;
+    const limit=top[id]>185 ? 1850 : glass ? 4800 : threshold;
+    const target=area[id]>=limit ? orbital : local;
     target.push(indices[i],indices[i+1],indices[i+2]);
   }
   if (!orbital.length) return {local:geometry};

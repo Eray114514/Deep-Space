@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { makeRng } from '../rng.js';
 
 // A secondary metric chart for assemblies spanning many hull sheets.
-// Each texel covers 12 m. Store reflectance, folded edge slope, service
-// lighting and the lit fraction of adjacent floors. Filter in linear space.
+// Each texel covers 12 m. Store reflectance, two signed edge slopes and
+// the occupied fraction of a whole gallery. Filter in linear space.
 export function districtTexture() {
   const width = 1024, height = 512;
   const data = new Uint8ClampedArray(width*height*4);
@@ -15,22 +15,23 @@ export function districtTexture() {
       const w = Math.min(width-x, Math.round(pitch*(.64+rand()*.78)));
       const tone = 137+rand()*65;
       const inset = rand() < .29;
-      const workLights = inset && rand()<.42;
+      const deep = inset && rand()<.42;
       const edge = rand() < .5 ? 2 : h-6;
       const occupied = rand() < .32 ? .06 : .42+rand()*.58;
       const step = 5+Math.floor(rand()*8);
       for (let j = 0; j < h; j++) {
         const row = ((y+j)*width+x)*4;
-        const office = occupied*(rand()<.22 ? .10 : .48+.52*rand());
+        const office = occupied*(rand()<.22 ? .40 : .68+.32*rand());
         for (let i = 0; i < w; i++) {
           const k = row+i*4;
           const duct = inset && j>=edge && j<edge+4 && i>2 && i<w-3;
           const rib = (i-3)%step===0;
-          const base = duct ? (rib ? 136 : 37) : tone;
+          const base = duct ? (rib ? 136 : deep ? 37 : 68) : tone;
           data[k] = !i || !j ? 60 : (i===1 || j===1 ? 1.16 : 1)*base;
           data[k+1] = i===1 ? 42 : i===w-1 ? 207 : 128;
-          data[k+2] = workLights && duct && !rib ? (j===edge+1 ? 240 : 22) : 0;
-          data[k+3] = i && j && !rib ? office*(125+rand()*130) : 0;
+          data[k+2] = j===1 ? 60 : j===h-1 ? 193 :
+            duct && !rib ? (j===edge ? 208 : j===edge+3 ? 48 : 128) : 128;
+          data[k+3] = i && j && !rib ? office*(172+rand()*52) : 0;
         }
       }
       x += w;
