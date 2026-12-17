@@ -29,6 +29,18 @@ planet.flora={grassTint:new Color(1,1,1)};
   assert.ok(field.abovePlantRange(1,camera,70));
   assert.ok(!field.abovePlantRange(2,camera,70));
   assert.ok(field.abovePlantRange(1,camera,70));
+  assert.ok(!field.outsideNearTrees(2,camera,70));
+  field.data[CELL_FLOATS]=880;
+  field.revision++;
+  assert.ok(!field.abovePlantRange(2,camera,70));
+  assert.ok(field.outsideNearTrees(2,camera,70));
+  assert.ok(!field.outsideNearTrees(2,camera,850));
+  camera.x=880;
+  assert.ok(!field.outsideNearTrees(2,camera,70));
+  field.contact.fill(0);
+  field.soilRevision++;
+  assert.ok(field.outsideNearTrees(2,camera,70));
+  camera.x=0;
   camera.y=14700;
   assert.ok(field.abovePlantRange(2,camera,950));
   field.data[1]=4650;
@@ -156,6 +168,14 @@ for (const wood of [false,true]) {
   const first=query();
   assert.ok(first.length>30);
   if (wood) {
+    // A turn beside a slope can bring a crown back into range without
+    // changing the grid. No query may reject a real root in that radius.
+    for (const height of [0,90,220,470]) for (const drift of [-180,0,180]) {
+      const eye = point.clone().addScaledVector(normal,height);
+      eye.x += drift;
+      const nearest = Math.min(...first.map(tree=>tree.root.distanceTo(eye)));
+      assert.ok(!field.outsideNearTrees(field.cells.length,eye,nearest));
+    }
     // Simulate the worker boundary, including the structured clone of grove
     // bits in float slots, and compare the resulting draws and exact roots.
     const streamed=new SurfaceCells(true,field.radius);

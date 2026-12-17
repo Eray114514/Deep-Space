@@ -56,7 +56,9 @@ function publish(field,mesh,camera,kind,density,index=0) {
       source.shadowCount = Math.min(source.count, field.pictureShadowCells * stride * stride);
     } else {
       const extent = camera.distanceTo(field.origin) + range;
-      if (field.abovePlantRange(cells,camera,range) || !field.hasTreeGroup(index,cells,density,extent)) source.count=0;
+      if (field.abovePlantRange(cells,camera,range)
+          || (tier === 'near' && field.outsideNearTrees(cells,camera,range))
+          || !field.hasTreeGroup(index,cells,density,extent)) source.count=0;
     }
   } else if (field.abovePlantRange(cells,camera,Math.min(range,field.radius))) {
     source.count=0;
