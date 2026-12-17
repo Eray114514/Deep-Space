@@ -127,11 +127,22 @@ export class GpuScatter extends Scatter {
   update(planet,camera,alt,budget=this.streamBudgetMs) {
     if (planet!==this.planet) this.setPlanet(alt<8000 ? planet : null);
     if (!this.planet) return;
+    const ascending=alt>this.previousAltitude;
+    this.previousAltitude=alt;
     this.suspended=alt>700;
     if (this.suspended) {
-      // Prepare the incoming scrub while descending, before the meadow
-      // and the contact grass also start drawing from this frame's budget.
-      if (alt<1400) this.shrubField.update(planet,camera,budget);
+      // Stage the two largest scans during approach. They used to sort
+      // both whole discs on the same frame at 700 m. Do not warm the
+      // contact grid or submit geometry until the usual visibility gate.
+      if (alt<1400) {
+        const approaching=alt<1160 && !ascending;
+        this.shrubField.update(planet,camera,approaching ? budget*0.5 : budget);
+        if (approaching) {
+          this.warmCrest=alt>960 || !this.warmCrest;
+          const field=this.warmCrest ? this.crestField : this.wideField;
+          field.update(planet,camera,budget*0.5,true);
+        }
+      }
       this.hideAll();
       return;
     }
