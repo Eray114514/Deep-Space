@@ -520,12 +520,19 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
   // double builder. The separate render attribute is cast only after CPU
   // rebasing below; no Float64 buffers are uploaded or retained by the mesh.
   // Yield during both passes to keep asynchronous build ownership intact.
-  const attributes = yield* packAttributes(total, [
+  // A single sun cascade can see dozens of tiles behind the camera.
+  // Keep the two shadow inputs together, so those tiles never upload
+  // surface colour, normals and their morph deltas just to cast a shadow.
+  const shape = [
     { name: 'aLocal', array: positions, itemSize: 3 },
+    { name: 'aPositionDelta', array: dPos, itemSize: 3 },
+  ];
+  const shadow = aMat ? yield* packAttributes(total, shape) : null;
+  const attributes = yield* packAttributes(total, [
+    ...(shadow ? [] : shape),
     { name: 'aMat', array: aMat, itemSize: 3 },
     { name: 'aSurfaceHeight', array: aSurfaceHeight, itemSize: 2 },
     { name: 'aExtra', array: aExtra, itemSize: 4 },
-    { name: 'aPositionDelta', array: dPos, itemSize: 3 },
     { name: 'aNormalDelta', array: dNrm, itemSize: 3 },
     { name: 'aMatDelta', array: dMat, itemSize: 3 },
     { name: 'aExtraDelta', array: dExtra, itemSize: 4 },
@@ -542,7 +549,7 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
   }
 
   const diagonals = yield* ridgeDiagonals(p, node, N, parent, aSurfaceHeight, maxFreq, maxHeight - minHeight);
-  return { ...attributes, relativePositions, normals, edges, skirtEdgeIds, diagonals,
+  return { ...attributes, shadow, relativePositions, normals, edges, skirtEdgeIds, diagonals,
     maxMorphHeightDelta, maxMorphDelta, minHeight, maxHeight, maxBakedDepth };
 }
 

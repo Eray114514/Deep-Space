@@ -1373,6 +1373,7 @@ export class ChunkedLOD {
     const total = relativePositions.length / 3;
     const topology = yield* gridTopology(N, skirtEdgeIds);
     const geo = new THREE.BufferGeometry();
+    if (payload.shadow) setInterleavedAttributes(geo, payload.shadow);
     setInterleavedAttributes(geo, payload);
     geo.setAttribute('position', new THREE.BufferAttribute(relativePositions, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));

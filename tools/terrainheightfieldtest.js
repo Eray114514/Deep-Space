@@ -114,6 +114,10 @@ import { canonicalHomeBody } from './canonical-planet-fixture.js';
     assert.deepEqual(data.relativePositions, attributes.position.array);
     assert.deepEqual(data.normals, attributes.normal.array);
     assert.deepEqual(data.packed, attributes.aMat.data.array);
+    assert.deepEqual(data.shadow.packed, attributes.aLocal.data.array);
+    assert.equal(attributes.aLocal.data, attributes.aPositionDelta.data);
+    assert.notEqual(attributes.aLocal.data, attributes.aMat.data);
+    assert.equal(data.shadow.stride, 6);
     assert.equal(data.maxMorphHeightDelta, child.parentPeak);
     parent = child;
   }

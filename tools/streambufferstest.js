@@ -85,6 +85,18 @@ for (let cycle = 0; cycle < 100; cycle++) {
   assert.ok(!vertices.has(source) && !histories.has(source) && !layouts.has(geometry));
 }
 assert.equal(pool.reused, 198);
+const ridge = new THREE.BufferGeometry().setIndex([0,1,3,0,3,2]);
+ridge.ridgeDiagonals = new Uint8Array([1]);
+pool.watch(ridge);
+const privateIndex = pool.allocate(ridge.index, { size: 12, usage: 4 });
+vertices.set(ridge.index, { buffer: privateIndex });
+ridge.dispose();
+assert.ok(!vertices.has(ridge.index));
+const regular = new THREE.BufferGeometry().setIndex([0,1,2,1,3,2]);
+regular.index.gridTopology = {};
+pool.watch(regular);
+assert.ok(!pool.owners.has(regular.index));
+regular.dispose();
 pool.watch(geometry);
 vertices.set(source, { buffer: pool.allocate(source, { size: 64, usage: 1 }) });
 pool.allocate(source, { size: 64, usage: 2 }, true);
