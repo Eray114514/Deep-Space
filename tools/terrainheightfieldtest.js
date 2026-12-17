@@ -268,6 +268,33 @@ assert.equal(flight.slots[0].busy, null);
 assert.equal(flight.take(sibling), data);
 flight.stop();
 
+// A high-altitude descent can leave many prepared water grids queued
+// behind all the new land tiles. No dependency is marked urgent up here.
+const coast = new TerrainPrefetch({ threads: 24, spawn: () => ({
+  postMessage() {}, terminate() {},
+}) });
+const sea = makeTree('water');
+sea.planet.depthField = land.planet;
+sea.planet.bakeDepth = true;
+const ocean = horizon.map(node => ({ ...node, lod: sea }));
+coast.pump(ocean);
+for (let i = 0; i < full; i++) {
+  for (const slot of coast.slots) if (slot.busy) slot.worker.onmessage({ data });
+}
+assert.ok(coast.jobs.size > 0 && coast.jobs.size < full, 'water should warm without saturating the pool');
+const mixed = [...ocean,...horizon];
+land._frame = 10;
+coast.pump(mixed);
+assert.equal(coast.slots.length, coast.limit);
+for (let wave = 0; wave < 2; wave++) {
+  for (const slot of coast.slots) {
+    assert.equal(slot.busy?.node.lod, land, 'all workers can still prepare terrain');
+    slot.worker.onmessage({ data });
+  }
+}
+assert.equal(coast.jobs.size, full);
+coast.stop();
+
 const reuse = new TerrainPrefetch({ threads: 3, spawn: () => sampler });
 const tree = makeTree('reuse');
 tree.sampleReuses = 0;

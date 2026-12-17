@@ -112,7 +112,13 @@ export class TerrainPrefetch {
           const field = p.depthField || p;
           if (!field.createTerrainSnapshot || !p.gridCellsAtLevel || (p.depthField && !p.bakeDepth)) continue;
           const urgent = blocksGround(node);
-          if (!urgent && this.jobs.size >= capacity) continue;
+          // Land is published before its water shell. Ready depth grids
+          // can otherwise occupy every slot and leave the foreground
+          // building land synchronously while all the workers sit idle.
+          // Keep two waves of land work free, even on a water-only pass
+          // just before a new set of terrain children enters the queue.
+          const limit = p.depthField ? capacity - 2 * this.limit : capacity;
+          if (!urgent && this.jobs.size >= limit) continue;
           const sibling = current?.parent && node.parent === current.parent;
           const distance = Math.min(100, node.lod.nodeDistance(node) / node.size);
           const cost = urgent
