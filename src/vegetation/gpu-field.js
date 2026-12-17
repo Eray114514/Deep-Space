@@ -12,6 +12,7 @@ import { makeRng } from '../rng.js';
 import { buildMeadowPatch, matchMeadowColor, meadowBreed } from './procgen/meadow.js';
 import { TREE_LOD } from './tree-lod.js';
 import { GRASS_LOD, grassReach } from './grass-lod.js';
+import { CanopyAtlas } from './canopy-atlas.js';
 import { WoodlandFloor } from './woodland-floor.js';
 import { ScrubContact } from './scrub-contact.js';
 
@@ -212,6 +213,7 @@ export class GpuScatter extends Scatter {
 export class GpuFarFlora extends FarFlora {
   constructor(options) {
     super(options);
+    this.stands = new CanopyAtlas();
     this.field=new SurfaceCells(true,options.profile.treeReach);
     this.field.lodScale=options.profile.lodScale;
     this.field.variants=options.profile.variants;
@@ -222,6 +224,7 @@ export class GpuFarFlora extends FarFlora {
   }
 
   clear() {
+    this.stands?.clear();
     this.field?.prefetch?.stop();
     if (this.field) this.field.prefetch=null;
     super.clear();
@@ -239,6 +242,7 @@ export class GpuFarFlora extends FarFlora {
     const f=this.field;
     f.update(planet,camera,budget);
     fieldFootprints(f);
+    this.stands.update(f,this.density);
     this.origin.copy(f.origin); this.cameraLocal.copy(camera);
     this.uCamL.value.copy(camera).sub(f.origin); this.uAltK.value=1;
     this.uniforms.uRevealTime.value=0;

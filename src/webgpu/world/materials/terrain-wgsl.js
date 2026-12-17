@@ -56,6 +56,7 @@ export const TERRAIN_LAYOUT = [
   ['uCoverPhase', 'vec4f'], ['uMeadowTurns', 'f32'], ['uMeadowReach', 'f32'], ['uMeadowWind', 'vec4f'],
   ['uFloorU', 'vec4f'], ['uFloorV', 'vec4f'], ['uFloorCentre', 'vec2f'],
   ['uScrubU', 'vec4f'], ['uScrubV', 'vec4f'],
+  ['uStandU', 'vec4f'], ['uStandV', 'vec4f'], ['uStandRange', 'vec4f'],
   ['uBed', 'vec4f'], ['uIceSurface', 'f32'],
   ['uBasinUp', 'vec4f'], ['uBasinU', 'vec4f'], ['uBasinV', 'vec4f'],
   ['uMacroK', 'f32'], ['uSnowK', 'f32'], ['uSnowLine', 'f32'], ['uSnowBand', 'f32'],
@@ -91,7 +92,7 @@ const TEXTURES = [
   ['air_tOpticalDepth', 15], ['air_tMultipleScattering', 17],
   ['uFloorContact', 20],
   ['uScrubContact', 22],
-  ['uBasin', 24], ['uBeds', 26],
+  ['uBasin', 24], ['uBeds', 26], ['uStand', 28],
 ];
 const MACRO_TERRAIN_BINDING = 19;
 
@@ -415,6 +416,28 @@ struct VOut {
   // vRadialView is written by the GLSL vertex stage but never read: not carried.
   out.vMat = aMat + aMatDelta * aLodMorph;
   out.vExtra = aExtra + aExtraDelta * aLodMorph;
+  // Beyond the fading impostors the forest has its own skyline. Use the
+  // same linearly morphed woodland channel on both sides of tile seams.
+  // Never move the local ground coordinates used for material queries.
+  if (U.uEarthLike > 0.5 && out.vExtra.w > 0.0) {
+    let dist = length((object.modelViewMatrix * vec4f(transformed,1.0)).xyz);
+    let reach = mix(4200.0,U.uStandRange.y,U.uStandRange.x);
+    let envelope = smoothstep(0.60*reach,1.04*reach,dist)*(1.0-smoothstep(12000.0,26000.0,dist));
+    if (envelope > 0.0) {
+      let up = normalize(out.vLocalPos);
+      let slope = 1.0 - saturate(dot(up,out.vLocalNrm));
+      var height = out.vExtra.w * 21.0;
+      if (U.uStandRange.x > 0.0 && dist < 16000.0) {
+        let local = vec4f(out.vLocalPos,1.0);
+        let uv = vec2f(dot(local,U.uStandU),dot(local,U.uStandV));
+        let sample = textureSampleLevel(uStand,uStandSampler,uv,0.0);
+        let radial = length(uv-0.5)/(U.uStandRange.y*U.uStandRange.z);
+        height = mix(height, sample.g*64.0, U.uStandRange.x * (1.0-smoothstep(0.58,0.98,radial))
+          * (1.0-smoothstep(11000.0,15900.0,dist)));
+      }
+      transformed += up * (height * envelope * (1.0-smoothstep(0.5*U.uSlopeLo,0.7*U.uSlopeHi,slope)));
+    }
+  }
   var mvPosition = vec4f(transformed, 1.0);
   mvPosition = object.modelViewMatrix * mvPosition;
   out.position = frame.projectionMatrix * mvPosition;
@@ -501,6 +524,7 @@ struct VOut {
       hgt += cn * U.uTSpan * 0.011 * coastFar * shoreBand;
     }
     let pixelMetres = max(length(dpdx(vLocalPos)), length(dpdy(vLocalPos)));
+    let footprintArea = length(cross(dpdx(vLocalPos),dpdy(vLocalPos)));
     var base: vec3f;
     var landForest = 0.0;
     var canopyPaint = 0.0;       // share of this pixel painted as tree crowns seen from afar
@@ -607,19 +631,30 @@ struct VOut {
       base = mix(base, U.uForestC, forestW * 0.85 * vertexFieldFade * treed);
       let scarClear = terrainScarClear(terrainDetailPosition());
       let canopyReach = U.uEarthLike * smoothstep(35.0, 310.0, viewDist);
+      let standUV = vec2f(dot(vec4f(vLocalPos,1.0),U.uStandU),dot(vec4f(vLocalPos,1.0),U.uStandV));
+      let standRadius = U.uStandRange.y*U.uStandRange.z;
+      let atlas = U.uStandRange.x * smoothstep(600.0,1300.0,viewDist)
+        * (1.0-smoothstep(11000.0,15900.0,viewDist))
+        * (1.0-smoothstep(standRadius*0.54, max(standRadius,0.001), length(standUV-0.5)));
+      // Outside woodland avoid the expensive crown loop even if the
+      // planting chart happens to span this part of the meadow.
       if (canopyReach * vExtra.w > 0.004) {
         let sunTangent = U.uCanopySun - nd * dot(nd, U.uCanopySun);
         let groveFrame = mat3x3f(0.36, 0.48, -0.8, -0.8, 0.60, 0.0, 0.48, 0.64, 0.60);
         let groveP = groveFrame * vLocalPos * 0.012 + standField * vec3f(2.3, -3.1, 1.7);
         let grove = terrainField(groveP);
-        let coarse = 1.0 - smoothstep(12.0, 68.0, pixelMetres);
+        // Use the area of a pixel on the slope. A grazing view can still
+        // resolve individual crowns horizontally when the far side of the
+        // footprint is already tens of metres away.
+        let crownPixel = sqrt(max(footprintArea,0.0));
+        let coarse = 1.0 - smoothstep(19.0, 86.0, crownPixel);
         let sunlight = smoothstep(-0.01, 0.30, dot(nd, U.uCanopySun)) * vMat.z;
         let shoulders = grove - terrainField(groveP + groveFrame * sunTangent * 0.264);
         // The edge of a wood is made of crowns. Where they can be told apart
         // each crown is in the wood or out of it whole, so a grove ends in a
         // ragged line like the trees standing on it. Further off only its
         // share of the ground is left.
-        let crowns = 1.0 - smoothstep(4.0, 12.0, pixelMetres);
+        let crowns = 1.0 - smoothstep(4.0, 14.0, crownPixel);
         // Out to most of a kilometre the trees themselves are the canopy, and
         // what shows between them is the floor of the wood in their shade.
         // Painting crowns there put discs on the ground under real trees. Past
@@ -651,6 +686,50 @@ struct VOut {
           crownShade = crowns * canopyFar * (0.8 * c.y * sunlight - 0.42 * smoothstep(0.26, 0.5, c.x)
             + (c.z - 0.5) * 0.3);
         }
+        // The atlas stores projected crown area and premultiplied height,
+        // colour and rainforest fraction. Look up the crown intercepted by
+        // this ray, then a second sample along the sun, even across a gap.
+        // Replace subpixel crowns with the sunlit shoulders of groups of
+        // trees. Both regimes share the same world-space relief, including
+        // beyond the local planting chart. No circular edge around the eye.
+        let clumpK = (1.0-smoothstep(21.0,55.0,crownPixel))*canopyFar;
+        if (clumpK > 0.001) {
+          let warped = groveFrame * groveP.zxy * 2.85 + vec3f(2.1,-1.7,1.3)*(grove-0.5);
+          let ahead = (groveFrame * (groveFrame * sunTangent).zxy) * 0.82;
+          let top = terrainField(warped);
+          let light = top-terrainField(warped+ahead);
+          let tuft = terrainField(warped.yzx*1.81+grove*1.43) - 0.5;
+          let pores = (1.0-smoothstep(11.0,26.0,crownPixel)) * tuft;
+          let ragged = 0.82*(top-0.5)+pores;
+          let rim = canopyCover*(1.0-canopyCover);
+          canopyCover = saturate(canopyCover + clumpK*(rim*ragged*2.7 - 0.095*canopyCover));
+          standing = saturate(standing + clumpK*rim*ragged*2.3);
+          crownShade += clumpK*(0.39*light*sunlight + 0.17*(top-0.5) + 0.34*pores);
+        }
+        var tint = 1.0;
+        var rainMix = smoothstep(0.3,0.7,vExtra.y);
+        if (atlas > 0.001) {
+          let ray = normalize(terrainDetailPosition());
+          let parallax = vec2f(dot(ray,U.uStandU.xyz),dot(ray,U.uStandV.xyz));
+          let stepSun = vec2f(dot(sunTangent,U.uStandU.xyz),dot(sunTangent,U.uStandV.xyz));
+          let uv = standUV - parallax * (13.0 / max(abs(dot(ray,nd)),0.34));
+          let top = textureSampleLevel(uStand,uStandSampler,uv,0.0);
+          let neighbour = textureSampleLevel(uStand,uStandSampler,uv + stepSun*U.uStandRange.w*1.35,0.0);
+          let mean = top.gba / max(top.r,0.004);
+          let shadeHeight = neighbour.g - top.g;
+          let edge = (top.r-neighbour.r)*0.36 - shadeHeight*0.92;
+          let rooted = (1.0-smoothstep(0.5*U.uSlopeLo,0.7*U.uSlopeHi,slope))
+            * mix(1.0,smoothstep(1.5,6.0,hgt-U.uT0),U.uHasSea);
+          let area = saturate(top.r * (1.34 + 0.19*(grove-0.5))) * rooted;
+          standing = mix(standing,area,atlas);
+          canopyCover = mix(canopyCover,area,atlas);
+          tint += (mean.y-0.5)*0.46*atlas;
+          rainMix = mix(rainMix,mean.z,atlas);
+          crownShade += atlas*canopyFar*(sunlight*clamp(edge,-0.29,0.25)
+            + 0.26*(mean.x-0.32) - 0.035*top.r);
+          let gapShadow = max(0.0,shadeHeight)*sunlight*canopyFar*atlas*(1.0-area);
+          base *= vec3f(1.0) - vec3f(0.72,0.62,0.46)*gapShadow;
+        }
         canopyCover *= canopyReach;
         let gaps = 0.92;
         // In shade the floor is lit by the sky alone, which turns a leaf
@@ -663,9 +742,9 @@ struct VOut {
         // A rainforest's canopy is its own trees' colour, deeper and more
         // saturated than a temperate wood's; the two change over as the trees
         // themselves do (rainShare in surface-cells.js).
-        let canopyC = mix(U.uCanopyC, U.uCanopyRainC, smoothstep(0.3, 0.7, vExtra.y));
+        let canopyC = mix(U.uCanopyC, U.uCanopyRainC, rainMix) * tint;
         let leaves = mix(canopyC * understorey * max(0.22, 0.76 + (standField - 0.5) * 0.5
-          + coarse * ((grove - 0.5) * 0.4 + shoulders * 0.5 * sunlight) + relief + crownShade),
+          + coarse * ((grove - 0.5) * 0.23 + shoulders * 0.39 * sunlight) + relief + crownShade),
           mix(vec3f(0.074, 0.052, 0.033), U.uForestC, 0.18) * (0.84 + 0.4 * standField + 0.3 * (grove - 0.5)), woodFloor);
         // Seen from above a wood shows the ground between its crowns; seen
         // along the ground the crowns stand in front of one another and it
@@ -1760,6 +1839,7 @@ export function portTerrainMaterial(material, planet) {
   const emissive = new THREE.Color();
   const landingPad = new THREE.Vector4(0, 0, 0, 0);
   const landingRadius = { value: 0 };
+  const noStand = new THREE.Vector4(0,0,0,0);
   const floorU = new THREE.Vector4(0, 0, 0, 0), floorV = new THREE.Vector4(0, 0, 0, 0);
   const floorCentre = new THREE.Vector2();
   const scrubU = new THREE.Vector4(0, 0, 0, 0), scrubV = new THREE.Vector4(0, 0, 0, 0);
@@ -1808,7 +1888,7 @@ export function portTerrainMaterial(material, planet) {
     ],
     textures: [
       ...TEXTURES.map(([uniform, binding, kind = '2d']) => ({ binding, uniform, kind,
-        texelData: ['uFloorContact','uScrubContact','uBasin','uBeds'].includes(uniform), sampler: { binding: binding + 1 } })),
+        texelData: ['uFloorContact','uScrubContact','uBasin','uBeds','uStand'].includes(uniform), sampler: { binding: binding + 1 } })),
       { binding: MACRO_TERRAIN_BINDING, uniform: 'uMacroTerrainMap', kind: '2d' },
     ],
     firstDrawRequired: true,
@@ -1832,6 +1912,10 @@ export function portTerrainMaterial(material, planet) {
       uniforms.uScrubContact = { get value() { return desc.scrub?.map ?? emptyContact; } };
       uniforms.uIceSurface = { value: planet?.type === 'ice' ? 1 : 0 };
       uniforms.uBed = { value: desc.pages?.params ?? new THREE.Vector4() };
+      uniforms.uStand = { get value() { return desc.stands?.map ?? emptyContact; } };
+      uniforms.uStandU = { get value() { return desc.stands?.u ?? noStand; } };
+      uniforms.uStandV = { get value() { return desc.stands?.v ?? noStand; } };
+      uniforms.uStandRange = { get value() { return desc.stands?.range ?? noStand; } };
       uniforms.uBeds = { get value() { return desc.pages?.map ?? emptyContact; } };
       uniforms.uBasin = { value: planet?.reliefLight ?? emptyContact };
       uniforms.uBasinUp = { value: chart ? new THREE.Vector4(...chart.up,chart.minDot) : new THREE.Vector4() };

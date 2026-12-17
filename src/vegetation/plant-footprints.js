@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.core.js';
 
 const campSites=new WeakMap(), permanentSites=new WeakMap();
 const empty=[];
