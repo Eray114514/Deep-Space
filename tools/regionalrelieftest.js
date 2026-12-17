@@ -4,6 +4,8 @@ import { Vector3 } from 'three';
 import { Planet } from '../src/planet.js';
 import { TerrainHeightField } from '../src/terrain-height-field.js';
 import { terrainResidualPixels } from '../src/quadtree.js';
+import { vertexRequest, prepareVertices } from '../src/terrain-vertices.js';
+import { sampleGrid } from '../src/terrain-grid.js';
 import { regionalHeight } from '../src/regional-relief.js';
 import { canonicalHomeBody } from './canonical-planet-fixture.js';
 import { bakeRelief, survey } from './bake-regional-relief.js';
@@ -77,6 +79,43 @@ for (const child of peak.children) {
   assert.equal(peak.childPeak, null);
   lod.buildNodeMesh(child);
 }
+// Check a real alpine tile. A changed diagonal must improve the centre
+// sample or continue a coarse crease. Both halves of that crease have to
+// survive subdivision, including for a worker's cropped parent quadrant.
+let changes = 0, inherited = 0, saved = 0;
+for (const child of peak.children) {
+  const { level, face, u0, v0, u1, v1, gridCells: n, childX, childY } = child;
+  const frequency = home.freqAtLevel(level);
+  const job = structuredClone({ level, face, u0, v0, u1, v1, cells: n, frequency, vertices: vertexRequest(child) });
+  const grid = sampleGrid(worker, job);
+  const data = prepareVertices(worker, job, grid);
+  const geo = child.mesh.geometry;
+  assert.deepEqual(data.diagonals, geo.ridgeDiagonals);
+  assert.deepEqual(data.packed, geo.attributes.aMat.data.array);
+  const height = geo.attributes.aSurfaceHeight;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = j * n + i, a = k + j, c = a + n + 1;
+    const flip = !!geo.ridgeDiagonals?.[k];
+    const parentKey = ((j + childY * n) >> 1) * n + ((i + childX * n) >> 1);
+    const coarse = !!peak.mesh.geometry.ridgeDiagonals?.[parentKey];
+    assert.deepEqual([...geo.index.array.subarray(k*6, k*6+6)], flip
+      ? [a,a+1,c+1,a,c+1,c] : [a,a+1,c,a+1,c+1,c]);
+    if (coarse === ((i & 1) === (j & 1))) {
+      assert.equal(flip, coarse);
+      if (coarse) inherited++;
+    } else if (flip) {
+      const centre = new Vector3(1, v0 + (v1-v0) * (j+.5)/n, -u0 - (u1-u0) * (i+.5)/n).normalize();
+      const h = home.height(centre, frequency);
+      const oldError = Math.abs(h - (height.getX(a+1)+height.getX(c))*.5);
+      const newError = Math.abs(h - (height.getX(a)+height.getX(c+1))*.5);
+      assert.ok(newError < oldError);
+      changes++;
+      saved += oldError - newError;
+    }
+  }
+}
+assert.ok(changes > 0 && saved > 0 && inherited > 0);
+console.log('Ridge diagonals', { changes, inherited, saved });
 const measured=Math.max(...peak.children.map(c=>c.parentPeak));
 assert.equal(peak.childPeak,measured);
 assert.ok(measured>1 && measured<300);

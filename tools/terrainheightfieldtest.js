@@ -117,6 +117,27 @@ import { canonicalHomeBody } from './canonical-planet-fixture.js';
     assert.equal(data.maxMorphHeightDelta, child.parentPeak);
     parent = child;
   }
+  const sea = p.waterLod;
+  const root = sea.roots[2];
+  sea.buildNodeMesh(root);
+  sea.createChildren(root);
+  for (const child of root.children) {
+    const { level, face, u0, v0, u1, v1 } = child;
+    const cells = sea.planet.gridCellsAtLevel(level);
+    const job = structuredClone({ level, face, u0, v0, u1, v1, cells, depth: true,
+      frequency: p.fullMaxFreq, vertices: vertexRequest(child) });
+    let count = 0;
+    const grid = sampleGrid({ seaLevel: field.seaLevel, height(d, f) {
+      count++;
+      return field.height(d, f);
+    } }, job);
+    assert.equal(count, (cells + 1) ** 2 - (cells / 2 + 1) ** 2);
+    const data = prepareVertices(field, job, grid);
+    const { attributes } = sea.buildNodeMesh(child).geometry;
+    assert.deepEqual(data.relativePositions, attributes.position.array);
+    assert.deepEqual(data.normals, attributes.normal.array);
+    assert.deepEqual(data.packed, attributes.aDepth.data.array);
+  }
   p.dispose();
 }
 

@@ -187,7 +187,7 @@ export class TerrainPrefetch {
           rim: !depth && (field.pal || field.hAmp > 2) ? cells * 12 : 0, length: (cells + 1) ** 2, lowland: !!field.lowlandAmp && !depth,
           extra: !!field.pal && !!field.createGridSnapshot && !depth };
         this.jobs.set(next, slot.busy);
-        const vertices = depth ? null : vertexRequest(next);
+        const vertices = vertexRequest(next);
         slot.worker.postMessage({ snapshot, level, vertices, cells, face, u0, v0, u1, v1, depth,
           frequency: depth ? field.fullMaxFreq : p.freqAtLevel(level) }, vertices ? [vertices.parent.packed.buffer] : []);
       }

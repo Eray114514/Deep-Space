@@ -80,6 +80,44 @@ function* packAttributes(count, definitions) {
   return { packed, stride, layout: active.map(({ name, itemSize }) => ({ name, itemSize })) };
 }
 
+// A saddle has two possible piecewise-linear surfaces. Probe the actual
+// height only when the two diagonals disagree enough to affect a ridge.
+// Preserve the parent's crease through every child it traverses. Otherwise
+// even a child fully morphed to its parent would cut across that crease.
+function* ridgeDiagonals(p, node, n, parent, heights, frequency, relief) {
+  const size = node.size / n;
+  const inherited = parent?.diagonals;
+  const probe = size >= 6 && size <= 360 && relief > size * 2;
+  if (!heights || !parent || (!inherited && !probe)) return null;
+  const ratio = 2 * n / parent.cells;
+  if (!Number.isInteger(ratio)) return null;
+  const project = FACE_FN[node.face];
+  let diagonals = null;
+  for (let j = 0; j < n; j++) {
+    const y = node.childY * n + j, py = Math.floor(y / ratio);
+    for (let i = 0; i < n; i++) {
+      const x = node.childX * n + i, px = Math.floor(x / ratio);
+      const flip = inherited?.[py * parent.cells + px];
+      const onCrease = flip ? x % ratio === y % ratio : x % ratio + y % ratio === ratio - 1;
+      if (!onCrease) {
+        if (!probe) continue;
+        const a = 2 * (j * (n + 1) + i), c = a + 2 * (n + 1);
+        const bc = (heights[a + 2] + heights[c]) * .5;
+        const ad = (heights[a] + heights[c + 2]) * .5;
+        if (Math.abs(ad - bc) < size * .075) continue;
+        project(node.u0 + (node.u1 - node.u0) * ((i + .5) / n),
+          node.v0 + (node.v1 - node.v0) * ((j + .5) / n), _dirV).normalize();
+        const h = p.height(_dirV, frequency);
+        if (Math.abs(h - ad) >= Math.abs(h - bc)) continue;
+      } else if (!flip) continue;
+      diagonals ??= new Uint8Array(n * n);
+      diagonals[j * n + i] = 1;
+    }
+    if ((j & 3) === 3) yield;
+  }
+  return diagonals;
+}
+
 export function* buildVertices(p, node, N, parent, grid, boundaries) {
   const parentN = parent?.cells ?? 0;
   const parentWidth = parent?.width ?? parentN + 1;
@@ -158,7 +196,7 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
   const parentDepthAttribute = hasMorph
     ? parent?.attributes?.aDepth : null;
   const sharedDepth = p.levelIndependentDepth && parentDepthAttribute && parentN === N && N >= 2 && !(N & (N - 1));
-  const depthStart = sharedDepth ? (node.childY * (N + 1) + node.childX) * (N / 2) : 0;
+  const depthStart = sharedDepth ? (node.childY * parentWidth + node.childX) * (N / 2) - parentStart : 0;
   const parentSurfaceHeightAttribute = hasMorph
     ? parent?.attributes?.aSurfaceHeight : null;
 
@@ -217,7 +255,7 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
         // On an equal dyadic grid, even/even samples have exactly the
         // parent direction. Never interpolate bathymetry at a shoreline.
         const bakedDepth = sharedDepth && !((i | j) & 1)
-          ? parentDepthAttribute.getX(depthStart + (j >> 1) * (N + 1) + (i >> 1))
+          ? parentDepthAttribute.getX(depthStart + (j >> 1) * parentWidth + (i >> 1))
           : samples ? samples[idx] : p.bakeDepth(_dirV, maxFreq, node.level);
         aDepth[idx] = bakedDepth;
         if (bakedDepth > maxBakedDepth) maxBakedDepth = bakedDepth;
@@ -289,7 +327,10 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
           const c = a + parentWidth;
           const d = c + 1;
           let i0, i1, i2, w0, w1, w2;
-          if (tx + ty <= 1) {
+          if (parent.diagonals?.[y0 * parentN + x0]) {
+            i0 = a; i1 = tx > ty ? b : c; i2 = d;
+            w0 = 1 - Math.max(tx, ty); w1 = Math.abs(tx - ty); w2 = Math.min(tx, ty);
+          } else if (tx + ty <= 1) {
             i0 = a; i1 = b; i2 = c;
             w0 = 1 - tx - ty; w1 = tx; w2 = ty;
           } else {
@@ -500,7 +541,8 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
     if ((i & 127) === 127) yield;
   }
 
-  return { ...attributes, relativePositions, normals, edges, skirtEdgeIds,
+  const diagonals = yield* ridgeDiagonals(p, node, N, parent, aSurfaceHeight, maxFreq, maxHeight - minHeight);
+  return { ...attributes, relativePositions, normals, edges, skirtEdgeIds, diagonals,
     maxMorphHeightDelta, maxMorphDelta, minHeight, maxHeight, maxBakedDepth };
 }
 
@@ -510,15 +552,18 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
 export function vertexRequest(node) {
   const mesh = node.parent?.mesh;
   const p = node.lod.planet;
-  if (!mesh || !p.pal || !p.createGridSnapshot || p.sunVis || p.noMorph || p.bakeDepth) return null;
-  const { position, normal, aMat, aSurfaceHeight, aExtra } = mesh.geometry.attributes;
-  if (!aExtra || !aMat || !aSurfaceHeight || !node.parent.gridCells) return null;
+  if (!mesh || !node.parent.gridCells || p.noMorph || p.sunVis) return null;
+  const { position, normal, aMat, aSurfaceHeight, aExtra, aDepth } = mesh.geometry.attributes;
+  const water = !!p.depthField;
+  if (water ? !p.levelIndependentDepth || !p.bakeDepth || !aDepth
+    : !p.pal || !p.createGridSnapshot || !aExtra || !aMat || !aSurfaceHeight || p.bakeDepth) return null;
   const { level, ix, iy, childX, childY, size, centerDir, centerPos } = node;
   const cells = node.parent.gridCells;
   const x = Math.floor(childX*cells/2), y = Math.floor(childY*cells/2);
   const width = Math.min(cells+1, Math.floor((childX+1)*cells/2)+2) - x;
   const height = Math.min(cells+1, Math.floor((childY+1)*cells/2)+2) - y;
-  const packed = new Float32Array(width*height*14);
+  const stride = water ? 7 : 14;
+  const packed = new Float32Array(width*height*stride);
   let dst = 0;
   for (let j = y; j < y+height; j++) for (let i = x; i < x+width; i++) {
     const k = j*(cells+1)+i;
@@ -528,6 +573,7 @@ export function vertexRequest(node) {
     packed[dst++] = normal.getX(k);
     packed[dst++] = normal.getY(k);
     packed[dst++] = normal.getZ(k);
+    if (water) { packed[dst++] = aDepth.getX(k); continue; }
     packed[dst++] = aMat.getX(k);
     packed[dst++] = aMat.getY(k);
     packed[dst++] = aMat.getZ(k);
@@ -539,9 +585,10 @@ export function vertexRequest(node) {
   }
   return {
     node: { level, ix, iy, childX, childY, size, centerDir, centerPos },
-    parent: { cells, x, y, width, center: mesh.position, packed },
+    parent: { cells, x, y, width, center: mesh.position, packed, stride, diagonals: mesh.geometry.ridgeDiagonals },
     options: { noSkirt: p.noSkirt, faceBoundarySkirts: p.faceBoundarySkirts, skirtDrop: p.skirtDrop },
-    slopeLo: p.pal.slopeLo, slopeHi: p.pal.slopeHi,
+    slopeLo: p.pal?.slopeLo, slopeHi: p.pal?.slopeHi,
+    water: water ? { R: p.R, hAmp: p.hAmp } : null,
   };
 }
 
@@ -549,18 +596,26 @@ export function prepareVertices(field, request, grid) {
   const { node, parent, options, slopeLo, slopeHi } = request.vertices;
   const { face, u0, v0, u1, v1, cells, frequency } = request;
   Object.assign(node, { face, u0, v0, u1, v1, centerDir: new THREE.Vector3().copy(node.centerDir) });
-  const pack = new THREE.InterleavedBuffer(parent.packed, 14);
+  const pack = new THREE.InterleavedBuffer(parent.packed, parent.stride);
   const attributes = {
     position: new THREE.InterleavedBufferAttribute(pack, 3, 0),
     normal: new THREE.InterleavedBufferAttribute(pack, 3, 3),
+  };
+  if (request.depth) attributes.aDepth = new THREE.InterleavedBufferAttribute(pack, 1, 6);
+  else Object.assign(attributes, {
     aMat: new THREE.InterleavedBufferAttribute(pack, 3, 6),
     aSurfaceHeight: new THREE.InterleavedBufferAttribute(pack, 1, 9),
     aExtra: new THREE.InterleavedBufferAttribute(pack, 4, 10),
-  };
+  });
   // Parent samples are already present, so the coarse cutoff is never
   // evaluated here. The exact height field isn't mutated by mesh options.
-  const body = Object.assign(Object.create(field), options,
-    { pal: { slopeLo, slopeHi }, freqAtLevel: () => frequency });
+  // Sea vertices lie on the water sphere, not the terrain field. Only
+  // signed depth varies, including dry samples on crossing triangles.
+  const body = request.depth
+    ? { ...request.vertices.water, ...options, levelIndependentDepth: true,
+      height: () => 0, freqAtLevel: () => frequency, bakeDepth: dir => field.seaLevel - field.height(dir, frequency) }
+    : Object.assign(Object.create(field), options,
+      { pal: { slopeLo, slopeHi }, freqAtLevel: () => frequency });
   const task = buildVertices(body, node, cells, { ...parent, attributes }, grid);
   let step;
   do step = task.next(); while (!step.done);
