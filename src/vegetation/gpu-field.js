@@ -274,6 +274,44 @@ export class GpuFarFlora extends FarFlora {
     }
   }
 
+  // Prepare the incoming far silhouettes on descent. Restrict work to
+  // species present in the approaching field. No changes to cull ranges,
+  // instance counts or the closer high-poly models.
+  stageApproach(world, alt) {
+    if (!world?.stageTreeGeometry || !this.planet || this.suspended || alt > 1850 || alt < 250) return;
+    const f = this.field;
+    if (!f.cells.length) return;
+    if (!this.stageTier(world, f, 'far') && alt < 1420) this.stageTier(world, f, 'mid');
+  }
+
+  stageTier(world, f, name) {
+    const tier = this.tiers.find(entry => entry.tier.name === name);
+    if (!tier || tier.prepared === world) return false;
+    if (tier.world !== world) {
+      tier.world = world;
+      tier.staged = new Uint8Array(tier.meshes.length);
+    }
+    let missing = false;
+    for (let i = 0; i < tier.meshes.length; i++) {
+      if (tier.staged[i] === 2) continue;
+      const mesh = tier.meshes[i], pick = mesh.userData.treePick;
+      if (mesh.visible) { tier.staged[i] = 2; continue; }
+      const first = (pick & 15) >= RAIN_KIND ? f.rainFirst : f.temperateFirst;
+      // Outside the exact 192-cell occupancy prefix the culler accepts a
+      // whole biome. Use the same conservative bound for an empty summit
+      // above a wooded valley, or the first view still uploads every age.
+      if (first >= f.cells.length || !f.hasTreeGroup(pick, f.cells.length, this.density)) {
+        missing = true;
+        continue;
+      }
+      world.stageTreeGeometry(mesh, tier.staged[i] === 1);
+      tier.staged[i]++;
+      return true;
+    }
+    if (!missing) tier.prepared = world;
+    return false;
+  }
+
   resolveTrees(walk) {
     if (this.planet!==walk.planet || !this.field.cells.length) return;
     const up=_walkUp.copy(walk.posLocal).normalize();

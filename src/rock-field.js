@@ -269,6 +269,7 @@ export class RockField {
     this.previousAt = null;
     this.drift.set(0, 0, 0);
     this.buildTurn = 0;
+    this.followUp = false;
     for (const tier of this.tiers) { tier.cells.clear(); tier.queue = []; tier.centre = null; }
     this.assigned.set(Infinity, 0, 0);
   }
@@ -286,6 +287,12 @@ export class RockField {
         if (this.worker !== worker) return;
         this.busy = false;
         this.accept(data, byId);
+        // Keep a single batch in flight. One refill can overlap the
+        // next render without waiting a whole display interval.
+        if (this.followUp) {
+          this.followUp = false;
+          this.dispatch(this.flightAltitude);
+        }
       };
       worker.postMessage(rockSnapshot(this.planet, this.roles, this.tiers));
     } catch {
@@ -386,7 +393,9 @@ export class RockField {
     const p = this.planet;
     const speed = this.drift.length();
     const lead = Math.min(tier.radius * 0.32, Math.max(0, speed - 12) * 0.38);
-    const stride = tier.cell * (lead > tier.cell ? 1 : 0.5);
+    // Amortise discovery over several cells at speed. The extra travel
+    // is included in the conservative search disc below.
+    const stride = tier.cell * (lead > tier.cell ? (tier.cell < 100 ? 2 : 1) : 0.5);
     if (tier.centre && tier.centre.distanceToSquared(up) * p.R ** 2 < tier.stride ** 2) return;
     tier.stride = stride;
     (tier.centre ??= new THREE.Vector3()).copy(up);
@@ -423,6 +432,8 @@ export class RockField {
     }
     // Let the worker absorb the regular fringe. Keep the main-thread
     // budget for bursts, blocked sites and the synchronous fallback.
+    this.flightAltitude = alt;
+    this.followUp = this.drift.lengthSq() > 80 ** 2;
     this.dispatch(alt);
     // A long near queue must not starve crags and ground litter.
     let built = 0, empty = 0;
@@ -430,6 +441,14 @@ export class RockField {
       const tier = this.tiers[BUILD_ORDER[this.buildTurn]];
       this.buildTurn = (this.buildTurn + 1) % BUILD_ORDER.length;
       if ((!tier.queue.length && !tier.local.length) || (tier.cell < 100 && alt > 1800)) { empty++; continue; }
+      // On a fast flyover the near strip will move on before most of
+      // its stones can be drawn. Keep generating it in the worker, but
+      // spend main-thread time on cliffs and the imminent landing zone.
+      const ahead = this.worker && this.drift.lengthSq() > 80 ** 2 && !tier.local.length;
+      if (ahead && (alt > tier.radius + 100 || performance.now() - start >= budgetMs)) {
+        empty++;
+        continue;
+      }
       const cell = tier.local.shift() || tier.queue.shift();
       tier.pending.delete(cell.key);
       if (!tier.wanted.has(cell.key)) continue;

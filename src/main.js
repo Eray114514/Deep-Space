@@ -7917,9 +7917,11 @@ function updateFrame(rafTs) {
         for (const mesh of Object.values(scatter.meshes)) mesh.visible = false;
       }
     }
-    if (FARFLORA)sceneBuildBudget.run('far',farFlora.streamBudgetMs,
-      budget=>farFlora.update(nearest?.type === 'artificialHabitat' ? null : nearest, _v, nearestAlt,
-        Math.max(budget, PLANT_STREAM_FLOOR_MS)));
+    if (FARFLORA) sceneBuildBudget.run('far', farFlora.streamBudgetMs, budget => {
+      farFlora.update(nearest?.type === 'artificialHabitat' ? null : nearest, _v, nearestAlt,
+        Math.max(budget, PLANT_STREAM_FLOOR_MS));
+      if (budget > 0) farFlora.stageApproach?.(nodePipeline.world, nearestAlt);
+    });
     rockField.clearing = ship.parkedPlanet && ship.parkedLocal && !ship.orbitalStandby
       ? { planet: ship.parkedPlanet, at: ship.parkedLocal, radius: 15, amount: ship.parkAmt } : null;
     sceneBuildBudget.run('rocks',rockField.streamBudgetMs,

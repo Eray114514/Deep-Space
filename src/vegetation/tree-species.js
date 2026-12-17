@@ -71,26 +71,8 @@ const DEFAULT_TREES = [
 const ALIEN = new Set(['toxic', 'exotic']);
 
 // The trees of a rainforest, in the order of their species index from
-// RAIN_KIND up: the emergent that stands a storey over everything else, the
-// broadleaf that makes the canopy, and the palm of the gaps, the edges and the
-// shade. `share` is of the rainforest's trees inside a wood and outside one;
-// `sort` are the same as thresholds on a tree's roll, which the tree field
-// (vegetation-placement-wgsl.js) and surface-cells.js both sort by.
-export const RAIN_KIND = 4;
-const RAIN_SHARE = { kapok: [0.055, 0], fig: [0.785, 0.4], palm: [0.16, 0.6] };
-export const RAIN_TREES = {
-  names: Object.keys(RAIN_SHARE),
-  sort: [0, 1].map((where) => {
-    const [first, second] = Object.values(RAIN_SHARE).map((share) => share[where]);
-    return [first, first + second];
-  }),
-  // A rainforest tree varies less in size than a temperate one: the canopy is
-  // one storey and the emergents another, not every height between.
-  scale: [0.86, 1.14],
-  // How far up each the canopy round it stands, as a share of its own height:
-  // an emergent's crown is clear of it in the sun, a palm is wholly under it.
-  storey: { kapok: 0.6, palm: 2.2 },
-};
+import { RAIN_KIND, RAIN_SHARE, RAIN_TREES, STAGE_SHARE, entryFor } from './tree-lanes.js';
+export { RAIN_KIND, RAIN_TREES, STAGE_SHARE, entryFor };
 // The individuals of a rainforest species differ a little in the green of
 // their leaves (hue, saturation, lightness for each after the first): its
 // canopy is one species nearly everywhere, and is still not one colour.
@@ -140,10 +122,6 @@ const ROSTER = {
     [['tall', 7, 1]],
   ],
 };
-// The share of trees at each stage of life: in open country, and in a closed
-// wood. vegetation-placement-wgsl.js and surface-cells.js draw from the same.
-export const STAGE_SHARE = { open: [0.66, 0.2, 0.14], wood: [0.74, 0.16, 0.10] };
-
 // Mean reflectance of each bark style, and how far it takes the planet's own
 // trunk colour (a birch stays pale whatever the rock it grows on).
 const BARK_TONE = {
@@ -757,19 +735,6 @@ export function treeEntries(trees, detail = 'full') {
     trees.buildMs = (globalThis.performance?.now() ?? 0) - started;
   }
   return trees.entries;
-}
-
-// Which entry stands for a tree of species `kind` at `stage` (0 tall, 1 mid,
-// 2 young), `roll` in 0..1 choosing among its individuals: its index in
-// trees.entries, which treeEntries must have filled.
-export function entryFor(trees, kind, stage, roll) {
-  const entries = trees?.entries || [];
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i];
-    if (e.kind !== kind || !(e.stages >> stage & 1)) continue;
-    return i + Math.min(e.variants - 1, Math.floor(roll * e.variants));
-  }
-  return 0;
 }
 
 export function disposeTreeSpecies(trees) {

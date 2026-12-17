@@ -30,6 +30,19 @@ export function packVertexSlots(buffers, sources, maxSlots) {
       if (slots.every(({ source }, i) => versions[i] === source.version)) return;
       for (const field of fields) {
         const array = field.source.array;
+        // Tree positions, UVs and vertex colours are all word-aligned.
+        // Move integer words (also preserving float NaN payloads) instead
+        // of running a byte loop for every leaf vertex in each pass.
+        if (!((array.byteOffset | field.stride | field.offset | field.length | field.dest) & 3)) {
+          const src = new Uint32Array(array.buffer, array.byteOffset, array.byteLength >>> 2);
+          const dst = new Uint32Array(target.array.buffer);
+          const step = field.stride >>> 2, next = stride >>> 2, width = field.length >>> 2;
+          let a = field.offset >>> 2, b = field.dest >>> 2;
+          for (let vertex = 0; vertex < count; vertex++, a += step, b += next) {
+            for (let j = 0; j < width; j++) dst[b+j] = src[a+j];
+          }
+          continue;
+        }
         const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
         for (let vertex = 0; vertex < count; vertex++) {
           const start = vertex * field.stride + field.offset;

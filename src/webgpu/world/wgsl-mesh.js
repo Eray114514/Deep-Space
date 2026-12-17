@@ -430,6 +430,18 @@ export class WgslWorldRenderer {
     }
   }
 
+  // A tree's first shadow and colour draw otherwise pack two large
+  // static buffers at once. Stage one variant per grant, using the very
+  // same layout and buffer identities that the draw path will consume.
+  stageTreeGeometry(mesh, shadow) {
+    const material = shadow ? shadowMaterial(mesh.material, true) : mesh.material;
+    const state = this.meshState(material, mesh);
+    const layout = this.vertexLayout(state, mesh.geometry, true, false, false, shadow);
+    for (const update of layout.updates) update();
+    for (const source of layout.sources) if (source) this.gpuBuffer(source, GPUBufferUsage.VERTEX);
+    if (!shadow && mesh.geometry.index) this.gpuBuffer(mesh.geometry.index, GPUBufferUsage.INDEX);
+  }
+
   gpuTexture(texture, texelData = false) {
     if (!texture) return null;
     if (texelData) return this.texelData.resolve(texture);
