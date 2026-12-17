@@ -28,17 +28,21 @@
 
 /* ---- stage & dual-layer zoom viewport ------------------------------------ */
 .sm-viewport, #sm-stage, #sm-canvas, #sm-sysview { position: absolute; inset: 0; }
+/* Deep space, not a page background: near-black with a faint cool lift in
+   the middle. Colour and structure come from the 3D haze, glow and grid. */
 #sm-stage {
   background:
-    radial-gradient(circle at 50% 49%, rgba(150, 122, 82, .16) 0, rgba(113, 92, 60, .09) 18%, rgba(24, 27, 28, 0) 46%),
-    radial-gradient(circle at 50% 50%, #232625 0, #151819 34%, #0c0f10 72%, #080a0c 100%);
+    radial-gradient(ellipse 72% 62% at 50% 52%, rgba(22, 27, 36, .62) 0, rgba(9, 11, 15, .3) 46%, rgba(3, 4, 6, 0) 78%),
+    #030406;
 }
 #sm-stage::after {
   content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 2;
-  opacity: .05; mix-blend-mode: screen;
-  background-image:
-    repeating-linear-gradient(0deg, rgba(255, 255, 255, .02) 0, rgba(255, 255, 255, .02) 1px, transparent 1px, transparent 4px),
-    radial-gradient(circle at 50% 50%, transparent 58%, rgba(0, 0, 0, .55) 100%);
+  background: radial-gradient(ellipse 85% 80% at 50% 50%, transparent 55%, rgba(0, 0, 0, .55) 100%);
+}
+/* lens vignette over both renderers, under the HUD */
+.sm-viewport::after {
+  content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none;
+  background: radial-gradient(ellipse 90% 86% at 50% 50%, transparent 62%, rgba(0, 0, 0, .42) 100%);
 }
 #sm-canvas, #sm-sysview { z-index: 1; will-change: opacity; }
 #sm-canvas canvas, #sm-sysview canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
@@ -72,35 +76,45 @@
 
 /* ---- HUD anchors ----------------------------------------------------------- */
 .hudAnchor { position: absolute; pointer-events: none; will-change: transform; }
-#sm-leftHud { width: 418px; height: 730px; transform: scale(var(--hud-scale)); transform-origin: top left; }
+#sm-leftHud { width: 370px; height: 730px; transform: scale(var(--hud-scale)); transform-origin: top left; }
 #sm-rightHud { width: 360px; height: 550px; transform: scale(var(--hud-scale)); transform-origin: top right; }
 #sm-bottomHud { transform: scale(var(--hud-scale)); transform-origin: bottom right; }
 
-#sm-leftHud #sm-leftRail { left: 0; top: 0; width: 28px; height: 650px; }
-#sm-leftHud #sm-sysPanel { left: 48px; top: 0; width: 370px; border-top: 2px solid var(--ink); }
-#sm-leftHud #sm-planetLeft, #sm-leftHud #sm-galaxyTools { left: 48px; top: 278px; width: 370px; border-top: 1px solid var(--line-strong); }
+#sm-leftHud #sm-sysPanel { left: 0; top: 0; width: 370px; border-top: 2px solid var(--ink); }
+#sm-leftHud #sm-planetLeft, #sm-leftHud #sm-galaxyTools { left: 0; top: 278px; width: 370px; border-top: 1px solid var(--line-strong); }
 #sm-rightHud #sm-faction { right: 0; top: 0; width: 360px; min-height: 92px; border-top: 2px solid var(--ink); }
 #sm-rightHud #sm-planetRight { right: 0; top: 278px; width: 360px; height: 208px; border-top: 1px solid var(--line-strong); }
 #sm-bottomHud #sm-controls { position: relative; right: auto; bottom: auto; gap: 14px; font-size: 13px; }
 
-/* ---- left rail -------------------------------------------------------------- */
-#sm-leftRail {
-  position: absolute; height: 68.3vh;
-  border-left: 1px solid var(--line-strong); border-right: 1px solid var(--line);
-  background: rgba(14, 16, 18, .66);
+/* ---- mode bar: chart level tabs + back key (replaces the old side rail) ----- */
+#sm-modeBar {
+  position: absolute; left: 0; top: -48px; height: 34px; width: max-content;
+  display: flex; align-items: stretch; gap: 0; pointer-events: auto;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, .9);
 }
-#sm-leftRail .back {
-  width: 100%; height: 30px; display: grid; place-items: center; padding: 0;
-  background: rgba(255, 255, 255, .07); border: 0; border-bottom: 1px solid var(--line);
-  font-size: 12px; color: var(--ink); cursor: pointer; pointer-events: auto;
-  transition: background .12s ease, color .12s ease;
+#sm-modeBar button {
+  position: relative; display: flex; align-items: center; gap: 9px; padding: 0 2px;
+  background: none; border: 0; color: var(--muted);
+  font: 500 14px/1 var(--font-latin); letter-spacing: .12em; white-space: nowrap;
+  transition: color .14s ease;
 }
-#sm-leftRail .back:hover, #sm-leftRail .back:focus-visible {
-  background: var(--select); color: var(--select-ink); outline: 0;
+#sm-modeBar .modeBack { padding-right: 18px; margin-right: 18px; border-right: 1px solid var(--line-strong); font-size: 13px; letter-spacing: .1em; }
+#sm-modeBar .modeBack kbd { transition: background .14s ease, color .14s ease, border-color .14s ease; }
+#sm-modeBar .modeBack:is(:hover, :focus-visible) { color: var(--ink); }
+#sm-modeBar .modeBack:is(:hover, :focus-visible) kbd { background: var(--select); color: var(--select-ink); border-color: var(--select); }
+.modeTabs { display: flex; align-items: stretch; }
+.modeTab::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--ink);
+  transform: scaleX(0); transform-origin: left; transition: transform .2s var(--ease-out);
 }
-#sm-leftRail .vertical {
-  writing-mode: vertical-rl; margin: 18px auto 0;
-  font-weight: 500; font-size: 13px; letter-spacing: 4px; color: var(--muted);
+#sm-modeBar .modeTab:is(:hover, :focus-visible) { color: var(--ink); }
+#sm-modeBar .modeTab.active { color: #fff; font-weight: 600; }
+.modeTab.active::after { transform: scaleX(1); }
+.modeTab b { font-weight: 500; color: var(--faint); letter-spacing: .06em; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.modeTab.active b { color: var(--muted); }
+.modeSep {
+  width: 7px; height: 7px; align-self: center; margin: 0 16px 0 14px;
+  border-top: 1.5px solid var(--faint); border-right: 1.5px solid var(--faint); transform: rotate(45deg);
 }
 
 /* ---- system panel ----------------------------------------------------------- */
@@ -111,7 +125,7 @@
 }
 #sm-sysPanel .head span:last-child { font: 600 11px/1 var(--font-hud); color: var(--muted); letter-spacing: .1em; }
 #sm-sysPanel .identity {
-  min-height: 67px; padding: 9px 14px 8px; display: grid; grid-template-columns: 1fr auto; align-items: center;
+  min-height: 67px; padding: 9px 14px 8px; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center;
   border-bottom: 1px solid var(--line);
 }
 .eyebrow { font: 600 11px/1.3 var(--font-hud); color: var(--muted); letter-spacing: .1em; }
@@ -125,7 +139,7 @@
 #sm-systemGlyph .gMain, #sm-systemGlyph .gNode { position: absolute; border-radius: 50%; }
 #sm-systemGlyph .gMain { width: 56px; height: 56px; left: 40%; top: 55px; transform: translate(-50%, -50%); }
 #sm-systemGlyph .gMain.gMainBh {
-  width: 48px; height: 48px; cursor: pointer; pointer-events: auto;
+  width: 48px; height: 48px; pointer-events: auto;
   background: radial-gradient(circle at 48% 50%, #020305 0 49%, #fff6e0 52%, #e9a356 58%, rgba(168, 76, 28, .28) 72%, rgba(5, 8, 11, 0) 100%);
   box-shadow: 0 0 18px rgba(242, 178, 104, .34);
   transition: transform .14s ease;
@@ -137,10 +151,10 @@
   pointer-events: none;
 }
 #sm-systemGlyph .gMain.gMainBh:hover { transform: translate(-50%, -50%) scale(1.12); }
-#sm-systemGlyph .gNode.gCapturedStar { pointer-events: none; cursor: default; }
+#sm-systemGlyph .gNode.gCapturedStar { pointer-events: none; }
 #sm-systemGlyph .gNode {
   top: 55px; border: 1.5px solid #9ea7aa; transform: translate(-50%, -50%);
-  cursor: pointer; pointer-events: auto; transition: transform .14s var(--ease-out), box-shadow .14s ease;
+  pointer-events: auto; transition: transform .14s var(--ease-out), box-shadow .14s ease;
 }
 #sm-systemGlyph .gNode:hover { transform: translate(-50%, -50%) scale(1.32); box-shadow: 0 0 0 2px rgba(255, 255, 255, .25); }
 
@@ -161,37 +175,67 @@
 .metaRow b { color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
 
 /* ---- galaxy tools (search / filter) ----------------------------------------- */
-#sm-galaxyTools { position: absolute; padding: 12px 14px; display: none; }
+#sm-galaxyTools { position: absolute; padding: 0 0 14px; display: none; }
 .mode-galaxy #sm-galaxyTools { display: block; animation: sm-panel-in .2s var(--ease-out) both; }
 .mode-galaxy #sm-planetLeft, .mode-galaxy #sm-planetRight, .mode-galaxy #sm-faction { display: none; }
 .mode-system #sm-galaxyMeta, .mode-system #sm-galaxyTools { display: none; }
 @keyframes sm-panel-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 
-.toolRow { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px; }
-.toolRow span { font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: .1em; }
-.toolRow input {
-  width: 100%; padding: 7px 10px; color: var(--ink); background: var(--row);
-  border: 1px solid var(--line-strong); outline: none; font-size: 13px; pointer-events: auto;
-  transition: border-color .14s ease, background .14s ease;
+.toolHead {
+  height: 34px; padding: 0 14px; display: flex; justify-content: space-between; align-items: center;
+  font-size: 14px; font-weight: 600; letter-spacing: .12em; border-bottom: 1px solid var(--line);
 }
-.toolRow input::placeholder { color: var(--faint); }
-.toolRow input:focus {
-  border-color: var(--ink); background: rgba(255, 255, 255, .07);
+.toolCount { color: var(--muted); font: 600 11px/1 var(--font-hud); letter-spacing: .12em; }
+.toolCount b { margin-left: 6px; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* underline search field with a lens glyph; the rule fills white on focus */
+.searchField {
+  position: relative; display: flex; align-items: center; gap: 11px; height: 40px; margin: 10px 14px 0;
+  border-bottom: 1px solid var(--line-strong); pointer-events: auto; cursor: text;
 }
-.toolFilters { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 9px; }
+.searchField::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--ink);
+  transform: scaleX(0); transform-origin: left; transition: transform .22s var(--ease-out);
+}
+.searchField:focus-within::after { transform: scaleX(1); }
+.searchIcon { flex: none; width: 17px; height: 17px; fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; transition: stroke .14s ease; }
+.searchField:focus-within .searchIcon { stroke: var(--ink); }
+#sm-search {
+  flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent;
+  color: var(--ink); font: 500 14px/1 var(--font-latin); letter-spacing: .04em; caret-color: var(--ink);
+  -webkit-appearance: none; appearance: none;
+}
+#sm-search::placeholder { color: var(--faint); letter-spacing: .06em; }
+#sm-search::-webkit-search-decoration { -webkit-appearance: none; }
+#sm-search::-webkit-search-cancel-button {
+  -webkit-appearance: none; width: 10px; height: 10px;
+  background:
+    linear-gradient(45deg, transparent 44%, var(--muted) 44% 56%, transparent 56%),
+    linear-gradient(-45deg, transparent 44%, var(--muted) 44% 56%, transparent 56%);
+}
+
+/* segmented filter strip — one rule, hairline dividers, white inverse active */
+.toolFilters {
+  display: grid; grid-template-columns: repeat(5, 1fr); margin: 14px 14px 0;
+  border: 1px solid var(--line-strong);
+}
 .toolFilters button {
-  padding: 6px 3px; color: var(--muted); background: var(--row);
-  border: 1px solid var(--line); cursor: pointer; font-size: 12px; font-weight: 500; letter-spacing: .06em;
-  pointer-events: auto; transition: background .12s ease, color .12s ease, border-color .12s ease;
+  position: relative; height: 32px; padding: 0 2px; border: 0; background: transparent;
+  color: var(--muted); font: 500 13px/1 var(--font-latin); letter-spacing: .12em;
+  pointer-events: auto; transition: background .12s ease, color .12s ease;
 }
-.toolFilters button:hover { color: var(--ink); background: rgba(255, 255, 255, .08); }
+.toolFilters button + button { border-left: 1px solid var(--line); }
+.toolFilters button:is(:hover, :focus-visible) { color: var(--ink); background: rgba(255, 255, 255, .06); outline: 0; }
 /* White inverse active state — matches Hero & Pause selection language */
-.toolFilters button.active {
-  color: var(--select-ink); background: var(--select); border-color: var(--select);
-  font-weight: 600;
+.toolFilters button.active { color: var(--select-ink); background: var(--select); font-weight: 600; }
+.toolFilters button.active + button { border-left-color: transparent; }
+
+.toolMeta { display: grid; gap: 2px; margin: 12px 14px 0; }
+.toolReadout {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 7px 9px;
+  background: var(--row); color: var(--muted); font-size: 12px; font-weight: 500; letter-spacing: .06em;
 }
-.toolMeta { display: flex; justify-content: space-between; margin-top: 10px; color: var(--faint); font: 600 11px/1 var(--font-hud); letter-spacing: .08em; }
-.toolMeta b { color: var(--muted); font-weight: 600; font-variant-numeric: tabular-nums; }
+.toolReadout b { min-width: 0; color: var(--ink); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 
 /* ---- faction / navigation jurisdiction --------------------------------------- */
 #sm-faction { position: absolute; padding: 11px 16px 12px; overflow: hidden; animation: sm-panel-in .24s var(--ease-out) both; }
@@ -237,7 +281,7 @@
   background: rgba(255, 255, 255, .06); color: var(--ink);
   display: grid; grid-template-columns: 36px 1fr auto; align-items: center; padding: 0 10px 0 6px;
   font: 500 15px/1 var(--font-latin); letter-spacing: .08em; text-shadow: none;
-  cursor: pointer; box-shadow: none;
+  box-shadow: none;
   transition: background .14s var(--ease-out), border-color .14s var(--ease-out), color .14s var(--ease-out);
 }
 #sm-routeAction:hover:not(:disabled), #sm-routeAction:focus-visible:not(:disabled) {
@@ -249,7 +293,7 @@
 #sm-routeAction:focus-visible:not(:disabled) .routeKey {
   color: var(--select-ink); background: transparent; border-color: rgba(15, 17, 19, .35);
 }
-#sm-routeAction:disabled { opacity: .4; cursor: not-allowed; }
+#sm-routeAction:disabled { opacity: .4; }
 .routeIcon { width: 25px; height: 20px; justify-self: center; color: var(--ink); transition: color .14s ease; }
 .routeIcon svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .routeActionLabel { text-align: left; padding-left: 4px; }
@@ -306,6 +350,17 @@
 .worldLabel .diamond::after { content: ""; position: absolute; inset: 3px; border: 1px solid #dce5e5; }
 .worldLabel.target .diamond { border-color: #ece8d4; background: rgba(24, 24, 20, .94); box-shadow: 0 0 0 1px rgba(0, 0, 0, .8), 0 0 8px rgba(236, 232, 212, .25); }
 .worldLabel.target .diamond::after { border-color: #ece8d4; background: #ece8d4; }
+.worldLabel .wlText {
+  position: absolute; left: 50%; top: 50%; transform: translate(13px, -50%);
+  display: grid; gap: 3px; padding-left: 8px; border-left: 1px solid rgba(236, 240, 240, .38);
+  white-space: nowrap; pointer-events: none; text-shadow: var(--hud-halo, 0 0 2px #000, 0 1px 5px rgba(0, 0, 0, .6));
+}
+.worldLabel .wlText b { color: rgba(234, 240, 240, .86); font: 600 13px/1 var(--font-hud); letter-spacing: .1em; }
+.worldLabel .wlText small { display: none; color: var(--ship-cream, #ece8d4); font: 600 11px/1 var(--font-hud); letter-spacing: .12em; opacity: .82; }
+.worldLabel.target .wlText { border-left-color: var(--ship-cream, #ece8d4); }
+.worldLabel.target .wlText b { color: #fff; }
+.worldLabel.target .wlText small { display: block; }
+.worldLabel.blackHole .wlText b { color: #f2e6d5; }
 
 #sm-navArrow {
   position: absolute; display: none; width: 0; height: 0;
@@ -325,20 +380,24 @@
 /* galaxy-level star labels — keep exact dot geometry aligned with 3D star projections */
 .sm-map-label {
   position: absolute; left: 0; top: 0; display: grid; grid-template-columns: 10px auto; grid-template-rows: auto auto;
-  align-items: center; gap: 1px 6px; min-width: 52px; padding: 1px 2px;
-  color: var(--ink); text-align: left; text-shadow: 0 2px 5px #000;
-  border: 0; background: transparent; pointer-events: auto; cursor: pointer; transform-origin: left center;
-  font-family: inherit; opacity: .84;
+  align-items: center; gap: 2px 7px; min-width: 52px; padding: 1px 2px;
+  color: var(--ink); text-align: left; text-shadow: 0 0 3px rgba(0, 0, 0, .95), 0 1px 7px rgba(0, 0, 0, .85);
+  border: 0; background: transparent; pointer-events: auto; transform-origin: left center;
+  font-family: inherit; opacity: .88; transition: opacity .14s ease;
 }
+.sm-map-label:hover { opacity: 1; }
+.sm-map-label:hover strong { color: #fff; }
 .sm-map-label[hidden] { display: none; }
+/* the anchor is an invisible hit/alignment slot: the star itself is drawn in 3D */
 .sm-map-label i {
   --label-color: #fff; grid-row: 1 / -1; width: 6px; height: 6px; margin-left: -5px;
-  border-radius: 50%; background: var(--label-color); box-shadow: 0 0 8px var(--label-color);
+  border-radius: 50%; background: transparent;
 }
-.sm-map-label strong { font-size: 12px; font-weight: 500; line-height: 1.08; white-space: nowrap; }
-.sm-map-label small { color: rgba(235, 238, 233, .46); font: 9px/1.1 var(--font-hud); }
+.sm-map-label strong { font: 500 13px/1.08 var(--font-latin); letter-spacing: .03em; white-space: nowrap; }
+.sm-map-label small { color: rgba(226, 231, 233, .7); font: 600 11px/1.1 var(--font-hud); letter-spacing: .08em; white-space: nowrap; }
 .sm-map-label.current { opacity: 1; }
-.sm-map-label.current strong { color: #ffffff; font-size: 13px; }
+.sm-map-label.current strong { color: #ffffff; font-size: 14px; font-weight: 600; }
+.sm-map-label.current small { color: var(--ship-cream, #ece8d4); }
 .sm-map-label.selected:not(.current) { color: #ece8d4; opacity: 1; }
 .sm-map-label.black-hole { color: #f2e6d5; opacity: .94; }
 .sm-map-label.black-hole i {
@@ -351,13 +410,22 @@
 }
 
 #sm-hoverMark {
-  position: absolute; left: 0; top: 0; width: 22px; height: 22px;
-  margin: -11px 0 0 -11px; border: 1.5px solid rgba(236, 232, 212, .88);
-  border-radius: 50%; pointer-events: none; z-index: 5; will-change: transform;
-  box-shadow: 0 0 10px rgba(0, 0, 0, .55);
+  position: absolute; left: 0; top: 0; width: 26px; height: 26px;
+  margin: -13px 0 0 -13px; pointer-events: none; z-index: 5; will-change: transform;
+  background:
+    linear-gradient(rgba(236, 232, 212, .9), rgba(236, 232, 212, .9)) left top / 7px 1.5px,
+    linear-gradient(rgba(236, 232, 212, .9), rgba(236, 232, 212, .9)) left top / 1.5px 7px,
+    linear-gradient(rgba(236, 232, 212, .9), rgba(236, 232, 212, .9)) right top / 7px 1.5px,
+    linear-gradient(rgba(236, 232, 212, .9), rgba(236, 232, 212, .9)) right top / 1.5px 7px,
+    linear-gradient(rgba(236, 232, 212, .9), rgba(236, 232, 212, .9)) left bottom / 7px 1.5px,
+    linear-gradient(rgba(236, 232, 212, .9), rgba(236, 232, 212, .9)) left bottom / 1.5px 7px,
+    linear-gradient(rgba(236, 232, 212, .9), rgba(236, 232, 212, .9)) right bottom / 7px 1.5px,
+    linear-gradient(rgba(236, 232, 212, .9), rgba(236, 232, 212, .9)) right bottom / 1.5px 7px;
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, .8));
 }
 #sm-hoverName {
-  position: absolute; left: 28px; top: 50%; min-width: max-content; padding: 4px 10px 5px;
+  position: absolute; left: 32px; top: 50%; min-width: max-content; padding: 4px 10px 5px;
   transform: translateY(-50%); border: 1px solid var(--line); border-left: 2px solid var(--ink);
   background: rgba(15, 17, 19, .92); color: var(--ink);
   font-size: 12px; font-weight: 500; letter-spacing: .06em;
@@ -383,11 +451,7 @@
 #starmap-overlay.hudCompact .routeActionWrap { flex-basis: 54px; padding-top: 6px; padding-bottom: 8px; }
 #starmap-overlay.hudCompact #sm-routeAction { height: 38px; font-size: 14px; }
 
-#starmap-overlay.hudNarrow #sm-leftRail { display: none; }
-#starmap-overlay.hudNarrow #sm-leftHud #sm-sysPanel,
-#starmap-overlay.hudNarrow #sm-leftHud #sm-planetLeft,
-#starmap-overlay.hudNarrow #sm-leftHud #sm-galaxyTools { left: 0; }
-#starmap-overlay.hudNarrow #sm-leftHud { width: 370px; }
+#starmap-overlay.hudNarrow .modeTab b { display: none; }
 #starmap-overlay.hudNarrow #sm-controls { gap: 10px; }
 #starmap-overlay.hudNarrow #sm-controls .hint:first-child { display: none; }
 
@@ -407,5 +471,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   #starmap-overlay.sm-opening, .mode-galaxy #sm-galaxyTools, #sm-faction { animation: none; }
-  .planetInfo, #starmap-overlay .bar::before { transition: none; }
+  .planetInfo, #starmap-overlay .bar::before, .modeTab::after, .searchField::after { transition: none; }
 }
