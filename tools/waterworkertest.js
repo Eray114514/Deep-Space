@@ -90,7 +90,7 @@ try {
   const count=moving.rebuilds;moving.dispose();timed.onmessage({data:{token:moving.workerToken,attributes}});
   assert.equal(moving.rebuilds,count);moving._begin(direction);assert.equal(moving.build,null);
   const workerOriginal=globalThis.Worker;let workerUrl;
-  const staged = new NearWaterPatch(planet, material, { cells: 256, workerFactory: factory });
+  const staged = new NearWaterPatch(planet, material, { cells: 512, workerFactory: factory });
   try {
     staged.update(cam, true, 1/60, 2);
     const surveyWorker = workers.at(-1);
@@ -102,13 +102,40 @@ try {
     assert.equal(staged.rebuilds, 0);
     assert.equal(staged.mesh.geometry.getAttribute('aDepth').getX(220),
       Math.fround(planet.seaLevel - planet.height(cam.clone().normalize())));
-    for (const cells of [64, 256]) {
+    const uploaded = [];
+    staged.stageAttribute = (attribute, index) => uploaded.push({attribute, index});
+    for (const cells of [64, staged.cells]) {
       assert.equal(surveyWorker.messages.at(-1).grid.cells, cells);
       const length = (cells + 1) ** 2;
       const attributes = Object.fromEntries(WATER_GEOMETRY_ATTRIBUTES.map(key =>
         [key, new Float32Array(length * (['depth', 'waterCell'].includes(key) ? 1 : 3))]));
       surveyWorker.onmessage({ data: { token: staged.workerToken, attributes } });
+      if (cells === staged.cells) {
+        const old = staged.mesh.geometry;
+        assert.equal(uploaded.length, 1, 'Prepare the shared index during the worker build');
+        staged.update(cam, true, 1/60, 0);
+        assert.equal(uploaded.length, 1);
+        for (let frame=1; frame<5; frame++) {
+          staged.update(cam, true, 1/60, 2);
+          assert.equal(uploaded.length, frame + 1);
+          assert.equal(staged.mesh.geometry, old);
+          assert.ok(staged.debugStats().pending && staged.mesh.visible);
+        }
+      }
       staged.update(cam, true, 1/60, 2);
+      if (cells === staged.cells) {
+        const g = staged.mesh.geometry;
+        assert.equal(uploaded.length, 7);
+        const sizes = uploaded.map(({ attribute }) => attribute.array.byteLength);
+        const batches = [...sizes.slice(0, 5), sizes[5] + sizes[6]];
+        assert.ok(sizes.reduce((a, b) => a + b) > 21 * 1024**2);
+        assert.equal(Math.max(...batches), 6 * 1024**2);
+        assert.ok(uploaded[0].index && uploaded[0].attribute === g.index);
+        assert.equal(uploaded[1].attribute, g.attributes.aNearPatchPass.data);
+        for (const name of ['position','normal','aLocal','aDepth','aWaterCell']) {
+          assert.ok(uploaded.some(({attribute}) => attribute === g.attributes[name]));
+        }
+      } else assert.equal(uploaded.length, 0);
       assert.equal(staged.mesh.geometry.index.count, cells * cells * 6);
       assert.equal(staged.mesh.geometry.getAttribute('aDepth').count, length);
       assert.equal(staged.debugStats().pending, cells === 64);
