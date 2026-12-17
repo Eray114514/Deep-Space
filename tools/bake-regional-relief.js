@@ -104,6 +104,13 @@ export function bakeRelief() {
   // relief so that elevated but flat plateaux don't become isolated spikes.
   const regional = [1,2,4,8,16].reduce(blur,raw);
   const local = [1,2,4].reduce(blur,raw);
+  const relief = grid();
+  // A catchment is wider than a single rock rib. Route the initial
+  // drainage over the broad shoulders before resolving smaller joints.
+  const catchment = blur(local, 3);
+  const { discharge } = erode(catchment, datum, strength);
+  const trunk = discharge.map(q => smoothstep(4.4, 8.6, Math.log2(q)));
+  const gorge = blur(trunk,1), mouth = blur(blur(gorge,2),3);
   for (let i = 0; i < count; i++) {
     // Two crossing fracture sets in resistant strata expose ridges above
     // the softer foot slopes. Route water only after the bed has folded.
@@ -111,7 +118,11 @@ export function bakeRelief() {
     const warp = 320*p.nD.noise(x/2300,y/2100,1.3);
     const strike = Math.abs(p.nA.noise((x+warp)/1780,(y-0.44*x)/3890,4.7));
     const joints = Math.abs(p.nB.noise((x+0.38*y)/1510,(y+warp)/1080,11.3));
-    const hard = smoothstep(440,1450,raw[i]-datum);
+    // A wide, soft foot receives debris below the steeper headwalls.
+    // Key the transition to the surrounding bed, not a contour line.
+    const height = local[i]-datum;
+    const high = relief[i] = smoothstep(690,1670,height+.49*(local[i]-regional[i])+warp*.46);
+    const hard = smoothstep(440,1450,raw[i]-datum)*(.16+.84*high);
     const seam = p.nC.noise((x+warp)/1450,y/2210,(local[i]+.16*x-.13*y)/683);
     const strata = smoothstep(-.4,.48,seam);
     strength[i] = hard*(.34+.42*strata+.24*(1-smoothstep(.02,.43,joints)));
@@ -120,7 +131,14 @@ export function bakeRelief() {
     // the crest, while the original lowland belt keeps its soil and trees.
     const spur = Math.abs(p.nD.noise((x+warp)/960,(y-.57*x)/2310,8.1));
     const uplift = .72*(raw[i]-regional[i]) + .51*(raw[i]-local[i]);
-    bed[i] = raw[i] + clamp(uplift,-165,398) + hard*(spine+77*(strata-.4)+128*(.32-spur));
+    const toe = smoothstep(250,520,height)*(1-high);
+    const trough = smoothstep(0, .56, mouth[i]);
+    // Tributary mouths widen and shallow downstream. Leave the steeper
+    // walls either side of the trunk standing above its floodplain.
+    const scour = (151*gorge[i] + 185*trough) * smoothstep(380,1040,height);
+    bed[i] = raw[i] + toe*(.99*(local[i]-raw[i])+32*trough)
+      + clamp(uplift,-165,398)*(.015+.985*high) - scour
+      + hard*(spine+77*(strata-.4)+128*(.32-spur));
   }
   const { discharge:flow, fans } = erode(bed,datum,strength);
   const valley = blur(blur(bed,1),2);
@@ -129,7 +147,8 @@ export function bakeRelief() {
     const convergence = smoothstep(1.3,5.8,Math.log2(flow[i]));
     const channel = convergence*smoothstep(-12,96,valley[i]-bed[i]);
     const cliff = clamp((bed[i]-valley[i])*.34,-41,84);
-    bed[i] += high*(cliff*(.24+strength[i])-channel*73);
+    const mass = relief[i];
+    bed[i] += high*(cliff*(.07+.17*mass+strength[i])-channel*(12+61*mass));
   }
   const diff = bed.map((h,i) => h-raw[i]);
   const broad = [1,2].reduce(blur,diff);
@@ -141,6 +160,7 @@ export function bakeRelief() {
   }
   // RG encodes elevation in metres, B blocked sky, A relative contributing area.
   const light = new Uint8ClampedArray(count*4);
+  const sheet = blur(blur(flow, 1), 2);
   for (let i = 0; i < count; i++) {
     const x = i%size, y = Math.floor(i/size);
     let blocked = 0;
@@ -155,7 +175,10 @@ export function bakeRelief() {
     const z = clamp(Math.round(bed[i]-datum+4096),0,65535);
     // Centre the signed transport field at 128. Wet channels and dry
     // overlapping fans can now drive different material responses.
-    const channel = smoothstep(.5,6,Math.log2(flow[i]));
+    // Only converging water darkens a channel. Diffuse sheet flow across
+    // an apron can have a large catchment without cutting a stream.
+    const channel = smoothstep(.9,6.6,Math.log2(flow[i]))
+      * (.46+.54*smoothstep(.55,1.7,flow[i]/sheet[i]));
     const fan = smoothstep(1,13,fans[i])*(1-smoothstep(.53,1,channel));
     light.set([z>>8,z&255,255*blocked/dirs.length,128+127*channel-128*fan],i*4);
   }
