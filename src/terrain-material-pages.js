@@ -9,7 +9,11 @@ export const PAGE = 40;
 export const SIDE = PAGE + 2;
 export const RATIO = 4;
 export const PLANES = 3;
-export const ROW = SIDE * PLANES;
+// Two 21x21 RGBA horizon grids fit beside a coarse page. The shared
+// outer row and column are evaluated on the very same lattice as the
+// neighbour, including when tiles are processed in the opposite order.
+export const LIGHT_SIDE = PAGE / 2 + 1;
+export const ROW = SIDE * PLANES + LIGHT_SIDE;
 export const pageCount = radius => Math.max(4, Math.ceil(radius * Math.PI / (2 * PAGE * 20 * RATIO))) * RATIO;
 
 function direction(face, x, y, size, dir) {
@@ -25,16 +29,59 @@ function blend(a, b, c, d, u, v) {
   return mix(mix(a, b, u), mix(c, d, u), v);
 }
 
+const directions = [[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]];
+const steps = [1,2,4,7,12,20,32,48];
+
+// The maximum elevation in each azimuth, stored as a sine. Using actual
+// chord lengths accounts for the distortion of the cubemap near corners.
+export function bakeHorizon(read, i, j, radius, out, offset, planeStride) {
+  const origin = read(i,j);
+  for (let k = 0; k < directions.length; k++) {
+    const [u,v] = directions[k];
+    let slope = 0;
+    for (const step of steps) {
+      const q = read(i+u*step,j+v*step);
+      const dx = q.x-origin.x, dy = q.y-origin.y, dz = q.z-origin.z;
+      const d2 = (dx*dx + dy*dy + dz*dz) * radius*radius;
+      const rise = q.h - origin.h - 7 - d2 / (2*radius);
+      if (rise > 0) slope = Math.max(slope, rise / Math.sqrt(d2));
+    }
+    out[offset + (k >= 4 ? planeStride : 0) + (k & 3)] = byte(slope / Math.sqrt(1+slope*slope));
+  }
+}
+
+// Evict a batch at a time. Repeatedly restarting a Map iterator on a long
+// flight scans the same increasing prefix of deleted buckets.
+function remember(map, limit, key, value) {
+  if (map.size >= limit) {
+    const cursor = map.keys();
+    for (let i = 0; i < limit / 8; i++) map.delete(cursor.next().value);
+  }
+  map.set(key, value);
+  return value;
+}
+
 export class MaterialBaker {
   constructor(field) {
     this.field = field;
     this.size = pageCount(field.R) * PAGE;
     this.spacing = field.R * Math.PI / (2 * this.size);
     this.grid = new Map();
+    this.relief = new Map();
     this.dir = { set(x, y, z) {
       const r = 1 / Math.sqrt(x*x + y*y + z*z);
       this.x = x*r; this.y = y*r; this.z = z*r;
     } };
+  }
+
+  elevation(face, i, j) {
+    const key = (face * 1e7 + i) * 1e7 + j;
+    const cached = this.relief.get(key);
+    if (cached) return cached;
+    const field = this.field;
+    const n = direction(face, i * stride, j * stride, this.size, this.dir);
+    const h = field.height(n, Math.min(field.fullMaxFreq, field.R / (this.spacing * stride * 2)));
+    return remember(this.relief, 65536, key, { x: n.x, y: n.y, z: n.z, h });
   }
 
   sample(face, i, j) {
@@ -42,8 +89,8 @@ export class MaterialBaker {
     let point = this.grid.get(key);
     if (point) return point;
     const field = this.field;
-    const n = direction(face, i * stride, j * stride, this.size, this.dir);
-    const h = field.height(n, Math.min(field.fullMaxFreq, field.R / (this.spacing * stride * 2)));
+    const n = this.elevation(face, i, j);
+    const h = n.h;
     const water = field.drainage && field.hasLiquid ? channelAt(field, n) : null;
     const moisture = field.landMoisture(n);
     const cover = field.pal.forest
@@ -51,9 +98,7 @@ export class MaterialBaker {
     const k = field.R / 2900;
     point = { h, moisture, cover, valley: water?.valley ?? 0, fan: water?.fan ?? 0,
       fold: field.nD.noise(n.x*k + 15, n.y*k - 6, n.z*k) };
-    if (this.grid.size >= 32768) this.grid.delete(this.grid.keys().next().value);
-    this.grid.set(key, point);
-    return point;
+    return remember(this.grid, 32768, key, point);
   }
 
   node(face, i, j) {
@@ -142,6 +187,13 @@ export class MaterialBaker {
       for (let plane = 0; plane < PLANES; plane++) {
         const dst = (j*ROW + plane*SIDE + i)*4;
         for (let channel = 0; channel < 4; channel++) data[dst+channel] = byte(sum[plane*4+channel]*weight);
+      }
+    }
+    if (mip) {
+      const read = (u,v) => this.elevation(face,u,v);
+      for (let j = 0; j < LIGHT_SIDE; j++) for (let i = 0; i < LIGHT_SIDE; i++) {
+        bakeHorizon(read, offsetX/stride+i, offsetY/stride+j, field.R, data,
+          (j*ROW+SIDE*PLANES+i)*4, LIGHT_SIDE*ROW*4);
       }
     }
     return data;

@@ -237,17 +237,10 @@ export class GpuFarFlora extends FarFlora {
     // Resolution changes affect the lens term as well. The material and
     // the culler must see the same value throughout the transition.
     f.treeFocalScale=easeScale(f.treeFocalScale,f.focalScale||1);
-    // trees stand in the same valley mist the ground is seen through
-    const ground=planet.terrainMaterial?.userData.shader?.uniforms;
-    if (ground?.uMistK && ground.uT0) {
-      const mist=this.uniforms.uTreeMist.value;
-      mist.set(ground.uMistK.value,ground.uMistH.value,ground.uT0.value,mist.w);
-      this.uniforms.uTreeMistColor.value.copy(ground.uMistColor.value);
-    }
     // how low the sun stands over the wood, 0 overhead to 1 on the horizon:
     // the lower, the further up a crown its neighbours' shade climbs
     const sun=planet.sunDirLocal, far=Math.hypot(f.origin.x,f.origin.y,f.origin.z);
-    this.uniforms.uTreeMist.value.w=sun && far>0
+    this.uniforms.uCrownShade.value=sun && far>0
       ? Math.min(1,Math.max(0,1-(f.origin.x*sun.x+f.origin.y*sun.y+f.origin.z*sun.z)/far)) : 0;
     this.uniforms.uTreeOrigin.value.set(f.origin.x,f.origin.y,f.origin.z,planet.R);
     const lodScale=f.treeLodScale, lens=f.treeFocalScale/TREE_LOD.ref;

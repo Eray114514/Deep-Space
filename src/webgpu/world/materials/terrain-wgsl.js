@@ -39,7 +39,6 @@ import { SURFACE_LAYOUT, SURFACE_ATMOSPHERE_WGSL, SURFACE_LIGHTING_WGSL, surface
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { GROUND_COVER_WGSL } from '../ground-cover-wgsl.js';
 import { emptyContact } from '../../../vegetation/woodland-floor.js';
-import { VALLEY_MIST_WGSL } from './valley-mist-wgsl.js';
 import { TerrainPageCache, PAGE_WGSL } from '../terrain-page-cache.js';
 import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
 import { SCAR_CAP, scarSpan, vegetationDisturbance } from '../../../vegetation/disturbance.js';
@@ -73,8 +72,7 @@ export const TERRAIN_LAYOUT = [
   ['uBlotchC', 'vec3f'], ['uSlopeHi', 'f32'],
   ['uStripeA', 'vec3f'], ['uStripeK', 'f32'],
   ['uStripeB', 'vec3f'], ['uExtraMode', 'f32'],
-  ['uExtraC', 'vec3f'], ['uMistK', 'f32'],
-  ['uMistColor', 'vec3f'], ['uMistH', 'f32'],
+  ['uExtraC', 'vec3f'],
   ['uScanFrame', 'mat3x3f'], ['uScanPhase', 'array<vec4f, 4>'], ['uScanTile', 'array<vec4f, 4>'],
   ['uNearMean', `array<vec3f, ${NEAR_LAYERS}>`], ['uNearLay', `array<vec4f, ${NEAR_LAYERS}>`], ['uAerialMean', 'array<vec3f, 4>'],
   ['uNearReady', 'f32'], ['uAerialReady', 'f32'],
@@ -105,7 +103,6 @@ const uniformStruct = 'struct TerrainUniforms {\n'
   + `@group(2) @binding(${MACRO_TERRAIN_BINDING}) var uMacroTerrainMap: texture_2d<f32>;\n`;
 
 export const terrainWGSL = THREE_LIGHTING_WGSL + uniformStruct + PAGE_WGSL + /* wgsl */`
-${VALLEY_MIST_WGSL}
 // Linear filtering of both bytes preserves elevation across byte carries.
 fn surveyedElevation(sample: vec4f) -> f32 {
   return dot(sample.rg, vec2f(65280.0,255.0)) - 4096.0;
@@ -120,12 +117,15 @@ fn basinSun(uv: vec2f, h: f32, up: vec3f, mu: f32) -> f32 {
   let slope = mu * inverseSqrt(1.0 - mu*mu);
   var distanceM = U.uBasinV.w;
   var excess = 0.0;
+  // The regional horizon already covers distant blockers. Keep the
+  // higher-frequency survey for crests within the first kilometre.
   for (var k = 0; k < 15; k++) {
+    if (k >= 9 && gRidgeSun.y >= 1.0) { break; }
     let at = uv + travel * distanceM;
     if (any(at < vec2f(0.005)) || any(at > vec2f(0.995))) { break; }
     let blocker = surveyedElevation(textureSampleLevel(uBasin,uBasinSampler,at,0.0));
     let grade = (blocker - h - 9.0) / distanceM - distanceM / (2.0 * U.uMacroBodyR);
-    excess = max(excess,grade-slope);
+    excess = max(excess,(grade-slope) * select(1.0,1.0-gRidgeSun.y,k >= 9));
     distanceM *= 1.39;
   }
   return 1.0 - 0.88 * smoothstep(0.003,0.068,excess) * (1.0-smoothstep(0.66,0.87,mu));
@@ -452,6 +452,7 @@ struct VOut {
   var diffuseColor = vec4f(U.diffuse, U.opacity);
   var blockedSky = 0.0;
   var basinBounce = vec3f(0.0);
+  gRidgeDirection = U.uCanopySun;
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   let totalEmissiveRadiance = U.emissive;
   if (U.uSurfaceDepthOnly > 0.5) { return vec4f(0.0); }
@@ -459,7 +460,6 @@ struct VOut {
     return vec4f(cascadeDebugColor(in.vDirectionalShadowCoord0), 1.0);
   }
   initializeSurfaceCloudLighting(vLocalPos);
-  initializeSurfaceMedium(vLocalPos);
   // Scan chart: metres along the chart's T, B and N from the eye.
   var bedSlope = vec3f(0.0);
   var bedRoughness = 0.0;
@@ -1498,6 +1498,24 @@ struct VOut {
       let stone = bed.pigment.a;
       let silt = bed.cover.g;
       let meadow = bed.cover.b;
+      // Sky visibility is the projected solid angle above the local
+      // skyline. Unlike surface pigment it remains on snow and canopy.
+      let lightK = bed.weight * coast * (1.0-smoothstep(8600.0,13500.0,viewDist));
+      let mu = dot(nd,U.uCanopySun);
+      let horizon = bed.light.x;
+      let sun = 1.0 - 0.88 * smoothstep(0.012,0.115,horizon - max(0.0,mu));
+      gRidgeSun = vec2f(sun,lightK);
+      let bowl = bed.light.z;
+      blockedSky = lightK * min(0.64,bowl*1.52);
+      // A wall opposite the sun can return warm diffuse light to the
+      // shady side. Keep the response proportional to its projected area,
+      // the receiving pigment and available incident energy.
+      let facing = max(0.0,-dot(normalize(vLocalNrm),U.uCanopySun));
+      let wall = bed.light.y;
+      let bounce = (0.32*wall*wall + 0.28*bowl) * (0.45+facing) * lightK
+        * smoothstep(0.0,0.23,mu) * (1.0-blockedSky);
+      let earth = mix(vec3f(1.0,0.87,0.70),vec3f(0.65,0.84,0.48),meadow);
+      basinBounce = diffuseColor.rgb * earth * bounce;
       // Resolve bedding with the real surface height. Only weathered
       // outcrops carry the broken lip, not every elevation contour.
       let wear = bed.cover.a;
@@ -1541,9 +1559,12 @@ struct VOut {
         let uv = offset + 0.5;
         let basin = textureSampleLevel(uBasin,uBasinSampler,uv,0.0);
         let elevation = surveyedElevation(basin);
-        let sunlight = basinSun(uv,max(elevation,hgt-U.uT0),nd,dot(nd,U.uCanopySun));
-        gSunContact = min(gSunContact,mix(1.0,sunlight,weight));
-        blockedSky = weight * min(0.56,1.22*basin.b);
+        let detailSun = basinSun(uv,max(elevation,hgt-U.uT0),nd,dot(nd,U.uCanopySun));
+        let sunlight = min(detailSun, mix(1.0,gRidgeSun.x,gRidgeSun.y));
+        let confidence = max(gRidgeSun.y,weight);
+        gRidgeSun.x = 1.0-max((1.0-gRidgeSun.x)*gRidgeSun.y,(1.0-detailSun)*weight)/confidence;
+        gRidgeSun.y = confidence;
+        blockedSky = max(blockedSky,weight * min(0.56,1.22*basin.b));
         let transport = (basin.a - 128.0/255.0)*2.0;
         let openBed = weight * (1.0-gSnowW) * (1.0-canopyPaint);
         let runoff = max(0.0,transport) * openBed * (0.6 + 0.4 * patchGrain);
@@ -1568,11 +1589,12 @@ struct VOut {
         // Diffuse rock bounce opens the skylit side of the ravine, but
         // keeps the deepest crevices and night side dark.
         let twilight = smoothstep(-.02,.16,dot(nd,U.uCanopySun));
-        basinBounce = diffuseColor.rgb * vec3f(.108,.123,.143) * weight * twilight
-          * (1.0-blockedSky) * (1.0-sunlight) * (.53+.47*ledge);
+        basinBounce = max(basinBounce,diffuseColor.rgb * vec3f(.108,.123,.143) * weight * twilight
+          * (1.0-blockedSky) * (1.0-sunlight) * (.53+.47*ledge));
       }
     }
   }
+  initializeSurfaceMedium(vLocalPos);
   var roughnessFactor = U.roughness;
   // snow glints, damp hollows go faintly glossy, dry rises stay matte
   roughnessFactor = clamp(roughnessFactor - gSnowW * 0.34
@@ -1672,13 +1694,8 @@ ${SURFACE_LIGHTING_WGSL}
       + reflectedLight.directDiffuse * gCanopySun) * gCanopyFar,
     diffuseColor.a);
   fragColor = vec4f(fragColor.rgb - blockedSky * min(fragColor.rgb,reflectedLight.indirectDiffuse)
-    + basinBounce,fragColor.a);
+    + basinBounce * U.air_uSunColor0 * U.air_uSunEnergy0 * gStarVis0,fragColor.a);
   // linearToOutputTexel: identity into the linear HDR frame target.
-  {
-    // valley mist: haze pools in the low country and thickens with distance
-    let mist = valleyMist(vSurfaceHeight, vFogDepth, U.uMistK, U.uMistH, U.uT0);
-    fragColor = vec4f(mix(fragColor.rgb, U.uMistColor, mist), fragColor.a);
-  }
   if (U.fog > 0.5) {
     fragColor = vec4f(applyFog(fragColor.rgb, vFogDepth), fragColor.a);
   }

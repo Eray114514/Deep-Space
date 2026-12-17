@@ -393,10 +393,8 @@ export class FarFlora {
       uTreeMoss: { value: new THREE.Vector4(0.05, 0.075, 0.025, 0.6) },
       uBarkColor: barkLibrary.color,
       uBarkDetail: barkLibrary.detail,
-      // the ground's valley mist, which far trees stand in too, and in w how low the
-      // sun stands, 0 overhead to 1 on the horizon (the GPU field sets these)
-      uTreeMist: { value: new THREE.Vector4(0, 1, 0, 0) },
-      uTreeMistColor: { value: new THREE.Color(0.5, 0.6, 0.7) },
+      // Low sun lifts the shade line on each crown.
+      uCrownShade: { value: 0 },
       uTreeOrigin: { value: new THREE.Vector4(0, 0, 0, 0) },
       ...disturbanceUniforms(),
     };

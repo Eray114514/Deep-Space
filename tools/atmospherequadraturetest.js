@@ -4,6 +4,17 @@ import { AtmospherePass, atmosphereRenderProfile, createAtmosphereOpticalDepthLu
   from '../src/atmosphere-pass-webgl.js';
 import { ATMOSPHERE_VIEW_STEPS, atmosphereSampleBoundary } from '../src/atmosphere-quadrature.js';
 import { referenceColumn, columnFixtures } from './atmosphere-reference.js';
+import { boundaryAerosol } from '../src/webgpu/post/atmosphere/atmosphere-pass.js';
+
+const humid = { liquid: 'water', surfaceAerosol: 2.8 };
+const wetSurface = boundaryAerosol(humid, 0);
+assert.ok(wetSurface > boundaryAerosol({ liquid: 'water', surfaceAerosol: 0 }, 0));
+assert.equal(boundaryAerosol(humid, -100), wetSurface);
+assert.equal(boundaryAerosol(humid, 15250), wetSurface * 0.5);
+assert.equal(boundaryAerosol(humid, 24000), 0);
+assert.equal(boundaryAerosol(humid, 120000), 0);
+assert.equal(boundaryAerosol({ liquid: 'lava' }, 100), 0);
+assert.equal(boundaryAerosol({}, 0), 0);
 
 const profiles = [
   { R: 6000000, type: 'lush', weatherProfile: { temperatureK: 286 } },

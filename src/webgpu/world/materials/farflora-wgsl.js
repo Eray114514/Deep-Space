@@ -37,7 +37,6 @@ import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { DISTURBANCE_CAP, SCAR_CAP, SCAR_PATCH_RES, SCAR_PATCH_HALF, scarSpan } from '../../../vegetation/disturbance.js';
 import { GROVE_SPREAD } from '../../../vegetation/surface-cells.js';
 import { TREE_LOD } from '../../../vegetation/tree-lod.js';
-import { VALLEY_MIST_WGSL } from './valley-mist-wgsl.js';
 import { IMPOSTOR_GRID } from '../../../vegetation/tree-impostor.js';
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
@@ -81,11 +80,7 @@ const FARFLORA_LAYOUT = [
   // and how far the tree reaches from its stem over that radius
   ['uImpostor', 'vec4f'],
   ['uImpostorBall', 'vec4f'],
-  // The mist that lies over low ground (the terrain's own uMistK, uMistH and uT0; w is how low
-  // the sun stands over the wood, 0 overhead to 1 on the horizon), its colour,
-  // and where the field's origin is on the planet (w the planet's radius), to know how high a tree stands
-  ['uTreeMist', 'vec4f'],
-  ['uTreeMistColor', 'vec3f'],
+  ['uCrownShade', 'f32'],
   ['uScarCount', 'i32'],
   ['uTreeOrigin', 'vec4f'],
   ['uDistPos', `array<vec4f, ${DISTURBANCE_CAP}>`],
@@ -99,7 +94,7 @@ const PATCH_UNIFORM_KEYS = [
   'uTreeWind', 'uTreeWindPhase', 'uTreeSunDir',
   'uTreeSunColor', 'uTreeSkyColor', 'uTreeGroundColor', 'uTreeEnvParams',
   'uBark', 'uBarkMean', 'uTreeSize', 'uTreeFloor', 'uTreeMoss', 'uTreeLod', 'uImpostor', 'uImpostorBall',
-  'uTreeMist', 'uTreeMistColor', 'uTreeOrigin',
+  'uCrownShade', 'uTreeOrigin',
   'uDistPos', 'uDistData', 'uDistFwd', 'uDistRight', 'uDistTerrain',
 ];
 
@@ -655,13 +650,6 @@ fn crownSpread(local: vec3f, cover: f32) -> vec3f {
 
 // How a tree is lit, whether it is drawn as a mesh or as a picture of one.
 const LIGHT_WGSL = /* wgsl */`
-${VALLEY_MIST_WGSL}
-// The valley mist the ground is seen through (terrain-wgsl.js), on a tree
-// standing in it: without it a far wood is sharper and greener than the
-// ground it stands on. height is metres above the planet's datum.
-fn treeMist(color: vec3f, height: f32, depth: f32) -> vec3f {
-  return mix(color, U.uTreeMistColor, valleyMist(height, depth, U.uTreeMist.x, U.uTreeMist.y, U.uTreeMist.z));
-}
 struct TreeSurface {
   albedo: vec3f,
   normal: vec3f,      // in view space
@@ -719,7 +707,7 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
       // Past the reach of the shadow maps, and past where trees cast into
       // them at all, the canopy still stands over the lower wood: there its
       // shade is a share of the sun, not a pattern. The lower the sun, the
-      // further up a crown its neighbours' shade climbs (U.uTreeMist.w),
+      // further up a crown its neighbours' shade climbs (U.uCrownShade),
       // till only the tops are lit.
       var past = 1.0;
       if (lights.cascadeCount > 0u) {
@@ -727,7 +715,7 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
         past = smoothstep(reach * 0.7, reach, length(shadowCoord.xyz));
       }
       past = max(past, smoothstep(${TREE_LOD.shadowReach - TREE_LOD.shadowFade}.0, ${TREE_LOD.shadowReach}.0, length(geometryPosition)));
-      let shadeFrom = mix(0.4, 0.8, smoothstep(0.2, 0.85, U.uTreeMist.w));
+      let shadeFrom = mix(0.4, 0.8, smoothstep(0.2, 0.85, U.uCrownShade));
       shade *= mix(1.0, mix(0.22, 1.0, smoothstep(shadeFrom, min(shadeFrom + 0.5, 1.0), ht)), cover * past);
     }
     let nl = dot(geometryNormal, directLight.direction);
@@ -1094,7 +1082,7 @@ struct VOut {
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
   let outgoingLight = lightTree(TreeSurface(albedo, normal, 0.96, 1.0, detail.a, in.vThird.w, ht, upK, 1.0),
     geometryPosition, geometryViewDir, in.vDirectionalShadowCoord0, fragCoordGL(in.position)) + U.emissive;
-  var fragColor = vec4f(treeMist(outgoingLight, in.vFogDepth.y, in.vFogDepth.x), 1.0);
+  var fragColor = vec4f(outgoingLight, 1.0);
   if (U.fog > 0.5) {
     fragColor = vec4f(applyFog(fragColor.rgb, in.vFogDepth.x), fragColor.a);
   }
@@ -1489,7 +1477,7 @@ ${tier.name === 'near' ? `    // Resolve the fold in the sprig's own frame, incl
   let outgoingLight = lightTree(TreeSurface(diffuseColor.rgb, normal, roughness, occlusion, leafK,
     in.vTreeStand.y, in.vTreeStand.z, in.vTreeStand.w, transmission), geometryPosition, geometryViewDir,
     in.vDirectionalShadowCoord0, fragCoordGL(in.position)) + totalEmissiveRadiance;
-  var fragColor = vec4f(treeMist(outgoingLight, in.vTreeHeight, in.vViewPosition.z), 1.0);
+  var fragColor = vec4f(outgoingLight, 1.0);
   if (U.fog > 0.5) {
     fragColor = vec4f(applyFog(fragColor.rgb, in.vViewPosition.z), fragColor.a);
   }
