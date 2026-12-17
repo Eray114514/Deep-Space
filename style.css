@@ -65,8 +65,8 @@ button { color: inherit; }
    text selection or image dragging, no tap flash. Text fields keep their
    caret and selection. */
 :root {
-  --cursor: url("assets/ui/cursor.svg") 3 2, default;
-  --cursor-grab: url("assets/ui/cursor-grab.svg") 16 16, grab;
+  --cursor: url("/assets/ui/cursor.svg") 3 2, default;
+  --cursor-grab: url("/assets/ui/cursor-grab.svg") 16 16, grab;
 }
 html { cursor: var(--cursor); }
 body {
@@ -105,7 +105,7 @@ kbd {
   --ship-red: #e2483d;
   /* HUD language: strokes over the world, no plates. A tight dark halo (not a
      coloured glow) keeps every glyph readable over bright cloud and ice. */
-  --hud-halo: 0 0 2px rgba(0, 8, 12, .85), 0 1px 5px rgba(0, 8, 12, .55);
+  --hud-halo: 0 0 2px rgba(0, 8, 12, .92), 0 0 6px rgba(0, 8, 12, .62), 0 1px 14px rgba(0, 8, 12, .42);
   position: fixed; z-index: 9; left: 0; top: 0;
   width: 1600px; height: 1000px;
   transform-origin: 0 0; will-change: transform;
@@ -127,14 +127,20 @@ kbd {
 .ship-hud-readout { display: inline-flex; align-items: baseline; gap: 10px; line-height: 1; }
 .ship-hud-readout > span { display: inline-block; line-height: 1; }
 .ship-hud-readout > span:first-child { font-variant-numeric: tabular-nums; font-weight: 700; color: #e9f4f6; }
-.ship-hud-key {
-  display: inline-block; padding: 3px 8px 4px;
-  color: #e4f0f2; background: rgba(0, 8, 12, .32);
-  border: 1px solid rgba(216, 231, 233, .78); border-radius: 2px;
-  font-size: 16px; font-weight: 600; letter-spacing: .08em;
-  text-shadow: none; transition: background .1s, color .1s;
+/* Control keys are drawn glyphs (src/key-glyphs.js); lit while held. */
+.ship-hud-key { display: inline-flex; align-items: center; font-size: 22px; color: #e4f0f2; }
+.ship-hud-key .kg { margin: 0; vertical-align: 0; }
+.ship-hud-key .kc { transition: background .1s, color .1s; }
+.ship-hud-key .kc-mouse svg { width: 1.05em; height: 1.42em; }
+.ship-hud-key.is-on .kc:not(.kc-mouse) { color: #10181b; background: var(--ship-cream); }
+.ship-hud-key.is-on .kc-mouse { color: var(--ship-cream); }
+#sys-planets { display: none; }
+/* Over bright cloud the line-art panels keep a soft local scrim. */
+#ship-hud-power::before, #ship-hud-integrity::before, #ship-hud-pulse::before, #ship-hud-speed::before {
+  content: ''; position: absolute; z-index: -1; inset: -34px -46px; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(0, 7, 11, .4), rgba(0, 7, 11, .18) 62%, transparent);
 }
-.ship-hud-key.is-on { color: #10181b; background: var(--ship-cream); }
+#ship-hud-pulse::before, #ship-hud-speed::before { inset: -16px -30px; }
 #ship-hud-gun { right: 954px; top: 203px; }
 #ship-hud-boost { left: 954px; top: 203px; }
 #ship-hud-speed { right: 1052px; top: 620px; }
@@ -671,12 +677,12 @@ body.surface-ads #crosshair::after { opacity: 1; }
   margin-bottom: 0;
 }
 .hide-hud #berth-marker, .hud-cloaked #berth-marker { display: none; }
+/* World prompts are HUD, not cards: keycap glyph + verb over a dark halo. */
 #interact-prompt {
-  pointer-events: none; padding: 8px 16px;
-  color: var(--menu-ink); background: var(--menu-plate);
-  border: 1px solid var(--menu-line); border-left: 2px solid #ece8d4;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, .44);
-  font: 600 12px/1.2 var(--font-latin); letter-spacing: .1em; white-space: nowrap;
+  pointer-events: none; padding: 4px 0;
+  color: #eef2f1; background: none;
+  font: 600 max(12px, calc(17px * var(--ship-hud-scale, .72)))/1.4 var(--font-latin); letter-spacing: .08em; white-space: nowrap;
+  text-shadow: 0 0 3px rgba(0, 8, 12, .95), 0 1px 8px rgba(0, 8, 12, .8);
 }
 #interact-prompt.hidden { display: none; }
 #zoom-indicator {
@@ -699,7 +705,7 @@ body.surface-ads #crosshair::after { opacity: 1; }
   body.ui-space:not(.hero-active, .travel-cinematic, .hide-hud, .route-choice-active, .starmap-open) #touch-brake:not([hidden]) { top: 100px; font-size: 15px; }
 }
 .ui-skydive #interact-prompt {
-  border: 0; background: none; box-shadow: none; color: var(--ship-cream);
+  color: var(--ship-cream);
   text-shadow: var(--hud-halo); font: 500 13px/1.4 var(--font-hud); letter-spacing: .08em;
 }
 .ui-skydive #star-map-btn, .ui-skydive #brand, .ui-skydive #crosshair { display: none; }
@@ -1544,4 +1550,97 @@ body.walking #app, body.walking #app * { cursor: none !important; }
 .hud-dimmed :is(#ship-hud-stage, #walk-hud, #surface-weapon, #destination-marker,
   #dispatch-marker, #berth-marker, #crosshair, #ship-radio-mini) {
   filter: opacity(var(--hud-opacity, 1));
+}
+
+/* Pause: leaving the voyage sits apart from the play actions and asks twice. */
+.pause-actions .pause-quit { margin-top: 10px; position: relative; }
+.pause-actions .pause-quit::before { content: ''; position: absolute; left: 2px; right: 2px; top: -6px; height: 1px; background: var(--menu-line); }
+.pause-actions .pause-quit.is-armed .menu-item-label { color: var(--menu-warn); }
+.pause-actions .pause-quit.is-armed.is-current .menu-item-label,
+.pause-actions .pause-quit.is-armed:hover .menu-item-label { color: inherit; }
+#pause-status { color: var(--menu-dim); letter-spacing: .12em; }
+
+/* Autosave mark: a quiet corner tick, never a toast. */
+#save-indicator {
+  position: fixed; z-index: 21; right: clamp(18px, 2.4vw, 44px); bottom: clamp(18px, 3vh, 40px);
+  display: flex; align-items: center; gap: 10px; pointer-events: none;
+  color: var(--ship-cream, #ece8d4); font: 600 12px/1 var(--font-hud); letter-spacing: .22em;
+  text-shadow: 0 0 2px rgba(0, 8, 12, .85), 0 1px 5px rgba(0, 8, 12, .55);
+  opacity: 0;
+}
+#save-indicator i { width: 12px; height: 12px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; }
+#save-indicator.is-shown { animation: save-mark 2.6s ease both; }
+#save-indicator.is-shown i { animation: save-spin .9s linear 2; }
+@keyframes save-mark { 0% { opacity: 0; transform: translateY(4px); } 12%, 72% { opacity: .92; transform: none; } 100% { opacity: 0; } }
+@keyframes save-spin { to { transform: rotate(360deg); } }
+
+/* ---- key glyphs (src/key-glyphs.js) ----------------------------------------- */
+.kg { display: inline-flex; align-items: center; gap: .14em; white-space: nowrap; margin-right: .32em; vertical-align: -.32em; }
+.kc {
+  box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+  min-width: 1.78em; height: 1.78em; padding: 0 .4em;
+  color: #f4f1e6; background: rgba(4, 10, 14, .46);
+  border: 1px solid rgba(236, 232, 212, .86); border-bottom-width: 2px; border-radius: 3px;
+  font: 700 .74em/1 var(--font-hud); letter-spacing: .04em; text-shadow: none;
+  box-shadow: 0 0 8px rgba(0, 8, 12, .5);
+}
+.kc-wide { padding: 0 .62em; }
+.kc-or { font-style: normal; opacity: .55; margin: 0 .06em; }
+.kc-mouse { min-width: 0; padding: 0 .1em; border: 0; background: none; box-shadow: none; }
+.kc-mouse svg { width: .98em; height: 1.32em; fill: none; stroke: currentColor; stroke-width: 1.1; filter: drop-shadow(0 0 2px rgba(0, 8, 12, .9)); }
+.kc-mouse .on { fill: currentColor; }
+.kc-pad { border-bottom-width: 1px; }
+.kc-face { width: 1.78em; padding: 0; border-radius: 50%; }
+.kc-stick { width: 1.78em; padding: 0; border-radius: 50%; border-style: double; border-width: 3px; }
+.kc-shoulder { border-radius: .7em .7em 3px 3px; }
+.kc-dpad { width: 1.78em; padding: 0; font-size: .82em; }
+#hint .kg, #land-btn .kg { margin-right: .22em; }
+#land-btn { display: inline-flex; align-items: center; }
+
+/* A controller holds a virtual pointer lock: no cursor over the game. */
+body.pad-locked, body.pad-locked * { cursor: none !important; }
+body.input-gamepad kbd.kc-static[data-pad] { font-size: 0 !important; letter-spacing: 0 !important; }
+body.input-gamepad kbd.kc-static[data-pad]::after { content: attr(data-pad); font-size: 10px; letter-spacing: .04em; }
+body.input-gamepad kbd.kc-static:not([data-pad]) { display: none !important; }
+
+/* ---- opening: letterbox, hold-to-skip, location card ------------------------ */
+#cine-bars { position: fixed; inset: 0; z-index: 46; pointer-events: none; }
+#cine-bars::before, #cine-bars::after {
+  content: ''; position: absolute; left: 0; right: 0; height: 10.5vh; background: #000;
+  transform: scaleY(0); transition: transform 1.1s cubic-bezier(.65, 0, .35, 1);
+}
+#cine-bars::before { top: 0; transform-origin: top; }
+#cine-bars::after { bottom: 0; transform-origin: bottom; }
+body.cinematic-bars #cine-bars::before, body.cinematic-bars #cine-bars::after { transform: scaleY(1); }
+#skip-hold {
+  position: fixed; z-index: 49; right: 4.2vw; bottom: calc(10.5vh + 22px);
+  display: flex; align-items: center; gap: 10px; pointer-events: none;
+  color: rgba(236, 232, 212, .9); font: 600 12px/1 var(--font-latin); letter-spacing: .12em;
+  text-shadow: var(--hud-halo); transition: opacity .35s;
+}
+#skip-hold.hidden { display: flex; opacity: 0; }
+#skip-hold svg { width: 22px; height: 22px; transform: rotate(-90deg); fill: none; stroke-width: 2; }
+#skip-hold circle { stroke: rgba(236, 232, 212, .26); }
+#skip-hold .skip-hold-fill { stroke: #ece8d4; stroke-dasharray: 1; stroke-dashoffset: calc(1 - var(--skip, 0)); }
+#skip-hold .kg { margin-right: .5em; }
+#location-card {
+  position: fixed; z-index: 15; left: 5.4vw; bottom: 21vh; pointer-events: none;
+  display: grid; justify-items: start; gap: 10px; color: #f2efe4;
+  text-shadow: 0 0 3px rgba(0, 6, 10, .9), 0 2px 18px rgba(0, 6, 10, .65);
+}
+#location-card.hidden { display: none; }
+.location-eyebrow { display: flex; align-items: center; gap: 12px; font: 600 11px/1 var(--font-hud); letter-spacing: .34em; color: rgba(236, 232, 212, .78); }
+#location-card strong { font: 500 clamp(40px, 4.6vw, 68px)/1 var(--font-latin); letter-spacing: .14em; margin-left: -2px; }
+.location-rule { display: block; width: min(30vw, 420px); height: 2px; background: linear-gradient(90deg, rgba(236, 232, 212, .85), rgba(236, 232, 212, 0)); transform-origin: left; }
+#location-card small { font: 500 13px/1.2 var(--font-latin); letter-spacing: .18em; color: rgba(225, 233, 234, .8); }
+#location-card.is-shown .location-eyebrow { animation: loc-rise .7s var(--ease-out, ease-out) .1s backwards; }
+#location-card.is-shown strong { animation: loc-rise .9s var(--ease-out, ease-out) .25s backwards; }
+#location-card.is-shown .location-rule { animation: loc-draw 1s cubic-bezier(.65, 0, .35, 1) .45s backwards; }
+#location-card.is-shown small { animation: loc-rise .8s var(--ease-out, ease-out) .7s backwards; }
+#location-card.is-leaving { opacity: 0; transform: translateY(-6px); transition: opacity 1.1s ease, transform 1.1s ease; }
+@keyframes loc-rise { from { opacity: 0; transform: translateY(10px); filter: blur(4px); } }
+@keyframes loc-draw { from { transform: scaleX(0); } }
+.hide-hud #location-card, .starmap-open #location-card { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  #location-card.is-shown *, #cine-bars::before, #cine-bars::after { animation: none; transition: none; }
 }

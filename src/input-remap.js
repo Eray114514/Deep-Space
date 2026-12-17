@@ -110,6 +110,7 @@ function load(bindings) {
 
 export function setRemapSuspended(fn) { suspended = fn; }
 export function setLookContext(fn) { lookContext = fn; }
+export function currentLookContext() { return lookContext(); }
 
 function editableTarget(target) {
   return target?.closest?.('input[type="text"], input[type="search"], textarea, [contenteditable="true"]');
@@ -219,7 +220,7 @@ export function isInjected(event) { return ours.has(event); }
 
 let installed = false;
 export function installInputRemap() {
-  if (installed) return;
+  if (installed || typeof window === 'undefined') return;
   installed = true;
   window.addEventListener('keydown', onKey, true);
   window.addEventListener('keyup', onKey, true);

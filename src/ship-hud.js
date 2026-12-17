@@ -1,3 +1,7 @@
+import { formatPrompt } from './key-glyphs.js';
+
+const POWER_HELP = '[ALT] + 方向键';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const POWER_MAX = 8;
 const POWER_CAPACITY = 23;
@@ -548,7 +552,7 @@ export class ShipHUD {
     const finish = () => {
       this.warpRouting = false;
       this.preWarpPower = null;
-      this.powerHelp.textContent = 'ALT+WASD / 方向键';
+      this.powerHelp.innerHTML = formatPrompt(POWER_HELP);
       this.selectedPower = POWER_SYSTEMS.findIndex((system) => system.id === 'gravity');
       this.renderPower();
     };

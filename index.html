@@ -7,11 +7,11 @@
   <link rel="icon" type="image/png" sizes="32x32" href="assets/deep-space-32.png" />
   <link rel="icon" type="image/svg+xml" sizes="any" href="assets/deep-space.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="assets/deep-space-180.png" />
-  <link rel="stylesheet" href="style.css?v=0.55.2" />
-  <link rel="stylesheet" href="src/starmap.css?v=0.55.2" />
-  <link rel="stylesheet" href="src/photo-mode.css?v=0.55.2" />
-  <link rel="stylesheet" href="src/radio.css?v=0.55.2" />
-  <link rel="stylesheet" href="src/station/fleet.css?v=0.55.2" />
+  <link rel="stylesheet" href="style.css?v=0.56.0" />
+  <link rel="stylesheet" href="src/starmap.css?v=0.56.0" />
+  <link rel="stylesheet" href="src/photo-mode.css?v=0.56.0" />
+  <link rel="stylesheet" href="src/radio.css?v=0.56.0" />
+  <link rel="stylesheet" href="src/station/fleet.css?v=0.56.0" />
   <script type="importmap">
     {
       "imports": {
@@ -64,7 +64,7 @@
         </g>
       </svg>
       <div class="ship-hud-power-subrow">
-        <div class="ship-hud-power-help" id="ship-hud-power-help">ALT+WASD / 方向键</div>
+        <div class="ship-hud-power-help" id="ship-hud-power-help"></div>
         <div class="ship-hud-dpad" id="ship-hud-dpad"><span>◄</span><span class="ship-hud-dpad-vertical"><span>▲</span><span>▼</span></span><span>►</span></div>
         <div class="ship-hud-power-counter"><small>余电</small><strong id="ship-hud-power-counter">6/23</strong></div>
       </div>
@@ -246,7 +246,7 @@
           <button id="hero-start-btn" class="hero-menu-item menu-item">
             <span class="menu-item-label">开始游戏</span><kbd>ENTER</kbd>
           </button>
-          <button class="hero-menu-item menu-item" disabled aria-disabled="true">
+          <button id="hero-continue-btn" class="hero-menu-item menu-item" type="button" disabled aria-disabled="true">
             <span class="menu-item-label">继续航行</span><small>暂无存档</small>
           </button>
           <button id="hero-settings-btn" class="hero-menu-item menu-item" type="button" aria-controls="graphics-settings-panel" aria-expanded="false">
@@ -379,7 +379,7 @@
           <span class="pause-eyebrow"><i class="brand-stripe" aria-hidden="true"></i>HALCYON VII</span>
           <h2 id="pause-title">航行暂停</h2>
         </div>
-        <div class="pause-state"><i></i><span>姿态保持</span><b>HOLD</b></div>
+        <div class="pause-state"><i></i><span id="pause-state-label">姿态保持</span><b id="pause-state-code">HOLD</b></div>
       </header>
       <div class="pause-actions menu-list">
         <section class="pause-primary" aria-label="继续航行">
@@ -389,6 +389,7 @@
           <button id="pause-radio-btn" class="menu-item" type="button"><span class="menu-item-label">舰载电台</span><kbd>N</kbd></button>
           <button id="pause-photo-btn" class="menu-item" type="button"><span class="menu-item-label">拍照模式</span><kbd>P</kbd></button>
           <button id="pause-settings-btn" class="menu-item" type="button" aria-controls="graphics-settings-panel" aria-expanded="false"><span class="menu-item-label">设置</span></button>
+          <button id="pause-menu-btn" class="menu-item pause-quit" type="button"><span class="menu-item-label">返回主菜单</span><small></small></button>
         </section>
         <section class="pause-time" aria-label="星历快进">
           <header><span>星历快进</span><small>恢复控制后实时推进</small></header>
@@ -397,9 +398,18 @@
           <button id="wait-eclipse-btn" class="menu-item"><i class="event-glyph eclipse"></i><span class="menu-item-label">下一次食象</span><small>轨道事件</small></button>
         </section>
       </div>
-      <footer><span id="pause-status" role="status" aria-live="polite">指针已释放 · 点击继续以重新接管视角</span><span><kbd>↑</kbd><kbd>↓</kbd> 选择 <kbd>ENTER</kbd> 确认</span></footer>
+      <footer><span id="pause-status" role="status" aria-live="polite"></span><span><kbd>↑</kbd><kbd>↓</kbd> 选择 <kbd>ENTER</kbd> 确认</span></footer>
     </div>
   </div>
+  <div id="cine-bars" aria-hidden="true"></div>
+  <div id="skip-hold" class="hidden" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle class="skip-hold-fill" cx="12" cy="12" r="10" pathLength="1"/></svg><span></span></div>
+  <section id="location-card" class="hidden" role="status" aria-live="polite">
+    <div class="location-eyebrow"><i class="brand-stripe" aria-hidden="true"></i><span></span></div>
+    <strong></strong>
+    <i class="location-rule" aria-hidden="true"></i>
+    <small></small>
+  </section>
+  <div id="save-indicator" class="hidden" role="status" aria-live="polite"><i aria-hidden="true"></i><span>已存档</span></div>
   <div id="time-warp-indicator" class="hidden" role="status" aria-live="polite">
     <span>星历快进</span><strong id="time-warp-label">下一次日落</strong><i><b id="time-warp-progress"></b></i><small id="time-warp-rate">×60</small>
   </div>
@@ -465,6 +475,6 @@
     </div>
   </section>
 
-  <script type="module" src="src/main.js?v=0.55.2"></script>
+  <script type="module" src="src/main.js?v=0.56.0"></script>
 </body>
 </html>
