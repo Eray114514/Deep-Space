@@ -7,7 +7,7 @@
   --ink: var(--menu-ink, #e8eaeb);
   --muted: var(--menu-dim, #8e9599);
   --faint: var(--menu-faint, #5d6468);
-  --plate: rgba(16, 18, 20, .92);
+  --plate: #101214;
   --row: rgba(255, 255, 255, .038);
   --line: rgba(255, 255, 255, .10);
   --line-strong: rgba(255, 255, 255, .24);
