@@ -40,8 +40,12 @@ export function erodedFlank(field, dir, h, cap, mask, divide) {
   const ribs = (0.30 - Math.abs(side)) * fine;
   const fracture = frequencyBlend(rate*48, cap);
   const joint = fracture ? field.nB.noise(u*5.2+0.46*side, v*5.2-15, w*5.2) : 0;
-  const profile = broad * (0.089*shoulder - 0.105*cut + (ice ? 0.019 : 0.005))
-    + (0.096*ribs + fracture*(0.075*ledge + 0.039*(0.32-Math.abs(joint)))) * (0.36+rock);
+  // A weak slope buries fractures under colluvium. Keep the wide
+  // divide but reserve the full fluting for exposed walls. The two
+  // strengths share a smooth mask, including across mesh detail levels.
+  const exposed = smoothstep(.13, .40, elevation/unit + .065*province);
+  const profile = broad * (.36 + .64*exposed) * (0.089*shoulder - 0.105*cut + (ice ? 0.019 : 0.005))
+    + (0.096*ribs + fracture*(0.075*ledge + 0.039*(0.32-Math.abs(joint)))) * (0.36+rock) * (.28+.72*exposed);
   const strength = field.type === 'barren' ? 0.20 : field.type === 'desert' ? 0.58 : 1;
   return h + unit * mask * exposure * strength * profile;
 }
@@ -84,8 +88,13 @@ export function regionalHeight(chart, d, h, frequency, rock) {
       const across = x + .32*y, along = y - .32*x;
       const fold = rock.noise(across*.29,along*.21,4.36);
       const cut = Math.abs(rock.noise(across*.71+fold*.36,along*.32,7.23));
+      // Follow the same dipping beds as the regional solve. Step the
+      // *height across* an outcrop so a bedding plane can wrap a spur.
+      const level = (out - chart.datum) / 144 + .16*(x-centre) - .13*(y-centre);
+      const dip = rock.noise(across*.047,along*.041,level*.58);
       const ledge = rock.noise(x*1.35,y*.63+fold,9.52);
-      out += bare * ((.34-cut)*64*frequencyBlend(chart.scale*.68,frequency)
+      const shelf = .5 - smoothstep(-.45, .57, dip + .27*fold);
+      out += bare * (((.34-cut)*42 + 32*shelf)*frequencyBlend(chart.scale*.68,frequency)
         + ledge*11*frequencyBlend(chart.scale*1.43,frequency));
     }
   }

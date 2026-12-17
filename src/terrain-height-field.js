@@ -592,7 +592,10 @@ export class TerrainHeightField {
       if (blend <= 0) break;
       // Stretch the middle pair down the main mountain flank. Leave the
       // broad divides independent and preserve the fine surface frequency.
-      const offset = o === 2 || o === 3 ? f : 0;
+      // Pull the first subsidiary rib towards its parent. The next
+      // tributary cuts diagonally across it rather than tracing the
+      // very same downhill line for a second octave.
+      const offset = o === 2 ? f * (.22 + .57*crag) : o === 3 ? f*.26 : 0;
       const u = x * f + 17.7 - divide.dx * offset;
       const v = y * f + o * 23.1 - divide.dy * offset;
       const w = z * f - 19.5 - divide.dz * offset;
@@ -631,7 +634,7 @@ export class TerrainHeightField {
       }
       // Only bare headwalls sustain long projected ribs. Below them
       // retain the two independent divides and the fine broken ground.
-      const weight = o === 2 ? .29 + 1.45*crag : o === 3 ? .24 + 1.18*crag : 1;
+      const weight = o === 2 ? .24 + 1.34*crag : o === 3 ? .18 + 1.04*crag : 1;
       sum += profile * parent * amp * blend * weight;
       parent = 0.35 + 0.82 * shoulder;
       f *= 2.09;

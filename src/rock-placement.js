@@ -149,19 +149,33 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
     const anchor = _centre.clone().addScaledVector(strike, (unit(seed, 602) - .5) * 86 / p.R).normalize();
     const size = .93 + 1.24 * unit(seed, 603);
     const [sx, sy, sz] = asset.about.size;
+    // Continue the bed into the slope on both ends. The central faces
+    // keep their seed lanes, the two returns follow the local contour.
     const pieces = 2 + Math.floor(unit(seed, 604) * 2);
-    const step = size * sx * .53;
+    const step = size * sx * .44;
+    const rake = (unit(seed, 605) - .5) * .68;
     const origin = new Vector3();
-    for (let k = 0; k < pieces; k++) {
-      const t = k - (pieces - 1) * .5, lane = 630 + k * 8;
+    for (let k = 0; k < pieces + 2; k++) {
+      const end = k >= pieces;
+      const t = end ? (k === pieces ? -1 : 1) * (pieces + .6) * .5 : k - (pieces - 1) * .5;
+      const lane = 630 + k * 8;
       const core = k === (pieces >> 1);
-      const scale = size * (core ? 1 : .55 + .31 * unit(seed, lane));
-      const tall = scale * (core ? 1.07 : .7 + .32 * unit(seed, lane + 1));
+      const scale = size * (core ? 1 : (end ? .36 : .66) + .31 * unit(seed, lane));
+      const tall = scale * (core ? 1.07 : (end ? .66 : .83) + .20 * unit(seed, lane + 1));
       const reach = Math.hypot(sx * scale * .5, sy * tall, sz * scale * .5);
       const footprint = asset.footprint * scale;
+      const stagger = t*step*rake + (unit(seed, lane + 2) - .5) * sz * scale * .52;
       const up = anchor.clone().addScaledVector(strike, t * step / p.R)
-        .addScaledVector(down, (unit(seed, lane + 2) - .5) * sz * scale * .63 / p.R).normalize();
-      const h = p.height(up, full);
+        .addScaledVector(down, stagger / p.R).normalize();
+      // Project the ends onto a dipping bed instead of stamping an
+      // identical cliff at each sample of the hillside.
+      let h = p.height(up, full);
+      if (end) {
+        const dip = .16*strike.x - .13*strike.z + rake;
+        const slide = Math.max(-step, Math.min(step, (h - h0 + dip*t*step) / slope));
+        up.addScaledVector(down, slide / p.R).normalize();
+        h = p.height(up, full);
+      }
       if (p.hasLiquid && h < p.seaLevel + reach) continue;
       // A cliff scanned from the front is open at its back. Face +Z
       // downhill and require a wall of actual terrain behind the crown.
@@ -169,10 +183,10 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
       if (rise < sy * tall * .26) continue;
       const quaternion = new Quaternion().setFromUnitVectors(Y, up);
       origin.copy(down).applyQuaternion(quaternion.clone().invert());
-      quaternion.multiply(_yaw.setFromAxisAngle(Y, Math.atan2(origin.x, origin.z) + (core ? .38 : 1.35) * (unit(seed, lane + 3) - .5)));
+      quaternion.multiply(_yaw.setFromAxisAngle(Y, Math.atan2(origin.x, origin.z) + (end ? 1.24 : core ? .38 : .87) * (unit(seed, lane + 3) - .5) + .08*t));
       // Check the toe and both returns AFTER yaw. A centre-only probe
       // leaves a horizontal lip in the air where the slope falls away.
-      let sink = Math.max(.23 * sy * tall, .92 * sy * tall - rise * .7);
+      let sink = Math.max((end ? .52 : .23) * sy * tall, .92 * sy * tall - rise * .7);
       for (const [x, z] of sole) {
         _v.set(x * sx, 0, z * sz).applyQuaternion(quaternion).multiplyScalar(scale / p.R).add(up).normalize();
         sink = Math.max(sink, h - p.height(_v, full) + 1.4);
@@ -184,6 +198,7 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
         ground: p.R + h, lift: null, turn: seed & 7, footprint, reach, shade: .91 + .1 * unit(seed, lane + 4) });
       // Break up the foot across the strike and down the runout. Place
       // each fragment on its own ground, even across a cell boundary.
+      if (end) continue;
       const face = new Vector3(0,0,1).applyQuaternion(quaternion);
       const side = new Vector3(1,0,0).applyQuaternion(quaternion);
       const skew = ((seed & 7) - 3.5)*.057;
@@ -197,7 +212,10 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
           : j === 2 ? .11 : (j ? -1 : 1)*(.32+.12*unit(seed,id+12));
         const at = _v.copy(up).addScaledVector(side, width*sx*scale/p.R)
           .addScaledVector(face, length*sz*scale/p.R).normalize();
-        place(apron ? 'boulder' : 'outcrop', 0, 0, id, apron ? 1 : .72, at);
+        // Keep the large detached blocks close to the scarp. Small
+        // pieces extend the footprint downhill instead of forming a ring.
+        const block = !apron || (j === 3 && length < .87);
+        place(block ? 'outcrop' : 'boulder', 0, 0, id, block ? 1 : .94, at);
       }
     }
   }

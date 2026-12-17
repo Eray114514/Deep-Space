@@ -107,9 +107,17 @@ export function bakeRelief() {
   const relief = grid();
   // A catchment is wider than a single rock rib. Route the initial
   // drainage over the broad shoulders before resolving smaller joints.
-  const catchment = blur(local, 3);
+  // Route tributaries on the folded massif, before the thin exposed
+  // layers. Otherwise every local spur gets its own parallel outlet.
+  const folded = local.map((z,i) => {
+    const x = step*(i%size), y = step*Math.floor(i/size);
+    const dip = p.nB.noise((x-.48*y)/3600,(y+.24*x)/3380,6.1);
+    const fault = Math.abs(p.nD.noise(x/4150+dip*.24,y/3670,1.18));
+    return z + smoothstep(250,1090,z-datum)*(215*dip + 326*(fault-.36));
+  });
+  const catchment = blur(folded, 2);
   const { discharge } = erode(catchment, datum, strength);
-  const trunk = discharge.map(q => smoothstep(4.4, 8.6, Math.log2(q)));
+  const trunk = discharge.map(q => smoothstep(3.2, 7.6, Math.log2(q)));
   const gorge = blur(trunk,1), mouth = blur(blur(gorge,2),3);
   for (let i = 0; i < count; i++) {
     // Two crossing fracture sets in resistant strata expose ridges above
@@ -123,7 +131,8 @@ export function bakeRelief() {
     const height = local[i]-datum;
     const high = relief[i] = smoothstep(690,1670,height+.49*(local[i]-regional[i])+warp*.46);
     const hard = smoothstep(440,1450,raw[i]-datum)*(.16+.84*high);
-    const seam = p.nC.noise((x+warp)/1450,y/2210,(local[i]+.16*x-.13*y)/683);
+    const level = local[i]-datum+.16*(x-centre*step)-.13*(y-centre*step);
+    const seam = p.nC.noise((x+warp)/2940,y/3580,level/488);
     const strata = smoothstep(-.4,.48,seam);
     strength[i] = hard*(.34+.42*strata+.24*(1-smoothstep(.02,.43,joints)));
     const spine = 354*(0.43-strike) + 187*(0.41-joints);
@@ -135,10 +144,15 @@ export function bakeRelief() {
     const trough = smoothstep(0, .56, mouth[i]);
     // Tributary mouths widen and shallow downstream. Leave the steeper
     // walls either side of the trunk standing above its floodplain.
-    const scour = (151*gorge[i] + 185*trough) * smoothstep(380,1040,height);
+    const scour = (182*gorge[i] + 224*trough) * smoothstep(350,1100,height);
+    const mass = smoothstep(240,925,height) * (1-.55*high);
+    const crossFold = (folded[i]-local[i]) * (.64*mass+.34*high);
+    // Keep distinct escarpments on the interfluves. Their soft side
+    // rolls into the major drainage instead of repeating every joint.
+    const scarp = (strata-.47) * (172+74*high) * (1-.68*trough);
     bed[i] = raw[i] + toe*(.99*(local[i]-raw[i])+32*trough)
-      + clamp(uplift,-165,398)*(.015+.985*high) - scour
-      + hard*(spine+77*(strata-.4)+128*(.32-spur));
+      + clamp(uplift,-165,398)*(.015+.985*high) + crossFold - scour
+      + hard*(.68*spine + scarp + 74*(.32-spur));
   }
   const { discharge:flow, fans } = erode(bed,datum,strength);
   const valley = blur(blur(bed,1),2);
@@ -177,7 +191,7 @@ export function bakeRelief() {
     // overlapping fans can now drive different material responses.
     // Only converging water darkens a channel. Diffuse sheet flow across
     // an apron can have a large catchment without cutting a stream.
-    const channel = smoothstep(.9,6.6,Math.log2(flow[i]))
+    const channel = smoothstep(1.35,6.6,Math.log2(flow[i]))
       * (.46+.54*smoothstep(.55,1.7,flow[i]/sheet[i]));
     const fan = smoothstep(1,13,fans[i])*(1-smoothstep(.53,1,channel));
     light.set([z>>8,z&255,255*blocked/dirs.length,128+127*channel-128*fan],i*4);
