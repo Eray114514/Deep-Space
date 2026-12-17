@@ -992,7 +992,7 @@ struct VOut {
   @builtin(position) position: vec4f,
   @location(0) vViewPosition: vec3f,
   @location(1) vLocal: vec3f,
-  @location(2) vFogDepth: vec2f,
+  @location(2) vFogDepth: vec3f,
   @location(3) vDirectionalShadowCoord0: vec4f,
   @location(4) vViews: vec4f,
   // the third view, then the tree's own random number and how closed the wood is round it
@@ -1019,8 +1019,17 @@ struct VOut {
   out.position = frame.projectionMatrix * mvPosition;
   out.vViewPosition = -mvPosition.xyz;
   // how far off, and how high the middle of the tree stands above the planet's datum
-  out.vFogDepth = vec2f(-mvPosition.z, length(U.uTreeOrigin.xyz + instanceMatrix[3].xyz) - U.uTreeOrigin.w
-    + U.uImpostorBall.x * card.axisY.w);
+  let root = U.uTreeOrigin.xyz + instanceMatrix[3].xyz;
+  // Height and exposure in a stand vary together. Preserve the difference
+  // between the warmer emergent tops and cool crowns tucked underneath.
+  let height = U.uTreeSize.x * card.axisY.w;
+  let p = root * 0.0071;
+  let fold = sin(p + p.yzx*0.64 + sin(p.zxy*1.83));
+  let district = dot(fold,vec3f(0.32,0.42,0.26));
+  let sunlit = smoothstep(10.0,31.0,height + district*9.0);
+  let edge = smoothstep(400.0,990.0,length(mvPosition.xyz))*card.cover;
+  out.vFogDepth = vec3f(-mvPosition.z, length(root) - U.uTreeOrigin.w
+    + U.uImpostorBall.x * card.axisY.w, edge*(0.42*sunlit - 0.27 + district*0.25));
   out.vLocal = card.local;
   out.vViews = card.views;
   out.vThird = vec4f(card.third, aRand, card.cover);
@@ -1065,6 +1074,7 @@ struct VOut {
   let rA = in.vThird.z - 0.5;
   let rB = fract(in.vThird.z * 13.73) - 0.5;
   let albedo = (a.rgb * share.x + b.rgb * share.y + c.rgb * share.z) * U.diffuse
+    * (vec3f(1.0) + in.vFogDepth.z*vec3f(1.26,0.96,0.53))
     * vec3f(1.0 + rA * 0.14 + rB * 0.12, 1.0 + rB * 0.14, 1.0 - rA * 0.12 + rB * 0.10);
   let detail = detailA * share.x + detailB * share.y + detailC * share.z;
   let own = pictureNormal(detailA.xy) * share.x + pictureNormal(detailB.xy) * share.y + pictureNormal(detailC.xy) * share.z;
