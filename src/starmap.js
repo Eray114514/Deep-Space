@@ -1677,6 +1677,7 @@ export class StarMap {
       button.classList.toggle('current', star.id === current.id);
       button.classList.toggle('selected', star.id === this.selectedStar?.id);
       button.classList.toggle('black-hole', identity.isBlackHoleSystem);
+      button.classList.toggle('notable', priority >= 80);
       button.setAttribute('role', 'button');
       button.setAttribute('aria-label', identity.isBlackHoleSystem ? `${identity.properName} · 唯一黑洞系统` : identity.properName);
       button.addEventListener('click', (event) => {
@@ -1689,6 +1690,7 @@ export class StarMap {
         button, position, star,
         width: identity.isBlackHoleSystem ? 178 : Math.min(176, 26 + identity.properName.length * 12.5),
         height: star.id === current.id ? 36 : 32,
+        compactHeight: 18,
         priority,
       };
     });
@@ -1703,7 +1705,12 @@ export class StarMap {
     // Labels stay legible (>= ~11px subtitles at 1080p); zooming out thins
     // them through the budget and collision pass instead of shrinking text.
     const labelScale = 1;
-    const labelBudget = Math.round(THREE.MathUtils.clamp(6 + 520 / Math.max(1, cameraDistance), 10, 34));
+    // A chart, not a directory: at the default range only names show and only
+    // about sixteen of them; the class/planet line appears on hover, on the
+    // selected and current systems, and everywhere once zoomed in close.
+    const labelBudget = Math.round(THREE.MathUtils.clamp(3 + 300 / Math.max(1, cameraDistance), 8, 30));
+    const detailed = cameraDistance < 12;
+    this.root.classList.toggle('labels-detailed', detailed);
     this.root.style.setProperty('--galaxy-label-scale', labelScale.toFixed(3));
     for (const item of this.labelData) {
       point.copy(item.position).project(this.camera);
@@ -1732,7 +1739,8 @@ export class StarMap {
     let placedLabels = 0;
     for (const entry of projected) {
       const { item, x, y } = entry;
-      const halfHeight = item.height * 0.5;
+      const full = detailed || item.button.matches('.current, .selected, .black-hole');
+      const halfHeight = (full ? item.height : item.compactHeight) * 0.5;
       const box = { left: x - 6, top: y - halfHeight - 3, right: x + item.width, bottom: y + halfHeight + 3 };
       const overlaps = (other) => !(box.right < other.left || box.left > other.right
         || box.bottom < other.top || box.top > other.bottom);
@@ -1902,7 +1910,10 @@ export class StarMap {
     this.els.detailGravity.textContent = profile.gravity;
     this.els.detailTemperature.textContent = profile.temperature;
     this.els.detailAtmosphere.textContent = profile.atmosphere;
+    // long readings ellipsize in the row; the full line stays one hover away
+    this.els.detailAtmosphere.title = profile.atmosphere;
     this.els.detailMagnetosphere.textContent = profile.magnetosphere;
+    this.els.detailMagnetosphere.title = profile.magnetosphere;
     this.els.detailFauna.textContent = profile.fauna;
     this.els.detailFlora.textContent = profile.flora;
     this.els.detailWater.textContent = profile.water;
