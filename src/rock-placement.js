@@ -54,6 +54,7 @@ const SIZE = { stone: [0.45, 1.7], woodStone: [0.45, 1.7], shoreStone: [0.4, 1.3
   ledge: [2.4, 7], outcrop: [7, 26], snow: [3, 9], cobble: [0.14, 0.42], pebbles: [0.7, 1.5], rubble: [1.3, 2.9],
   log: [1.5, 6.5], stump: [1.1, 2.2], snag: [1.8, 3.8], stick: [0.8, 2.4] };
 const STRETCH = [0.4, 3.2];   // no scan is laid smaller or larger than this many times its own size
+const sole = [[0, .5], [-.36, .41], [.36, .41], [-.5, 0], [.5, 0]];
 // how far a rock leans into the slope it lies on
 const SETTLE = { stone: 0.85, woodStone: 0.85, shoreStone: 0.85, boulder: 0.6, shore: 0.6, ledge: 0.9, outcrop: 0.3, snow: 0.9, cobble: 0.85, pebbles: 1, rubble: 1,
   log: 1, stump: 0.35, snag: 0.12, stick: 1 };
@@ -85,11 +86,12 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
   const blocked = exclusions?.(_centre, h0, tier.cell);
 
   // `within` narrows the part's range of sizes to a share of it, from the small end
-  const place = (role, s, t, lane, within = 1) => {
+  const place = (role, s, t, lane, within = 1, at = null) => {
     const list = roles[role];
     if (!list?.length) return null;
     const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x27d4eb2f)) >>> 0);
-    direction(cell.face, cell.x + s, cell.y + t, cell.n, _up);
+    if (at) _up.copy(at);
+    else direction(cell.face, cell.x + s, cell.y + t, cell.n, _up);
     const h = p.height(_up, full);
     if (p.hasLiquid && h < p.seaLevel - 0.4) return null;
     const asset = list[Math.floor(unit(laneSeed, 3) * list.length) % list.length];
@@ -134,6 +136,62 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
       place(loose(laneSeed + k), s + Math.cos(angle) * out, t + Math.sin(angle) * out, 1000 + lane * 8 + k);
     }
   };
+
+  // A resistant bed crops out along a contour, with lower detached
+  // blocks below it. Work in a tangent frame, never in cube-face axes.
+  // This is a separate seed lane, so small stones keep their positions.
+  const cliffs = roles.cliff;
+  if (far && cliffs?.length && slope > .38 && h0 > (p.landDatum ?? 0) + 180
+    && unit(seed, 600) < smooth(.38, .94, slope) * (.046 + .21 * patch)) {
+    const asset = cliffs[Math.floor(unit(seed, 601) * cliffs.length)];
+    const down = _east.clone().multiplyScalar(h0 - hx).addScaledVector(_north, h0 - hz).normalize();
+    const strike = new Vector3().crossVectors(_centre, down);
+    const anchor = _centre.clone().addScaledVector(strike, (unit(seed, 602) - .5) * 86 / p.R).normalize();
+    const size = .93 + 1.24 * unit(seed, 603);
+    const [sx, sy, sz] = asset.about.size;
+    const pieces = 2 + Math.floor(unit(seed, 604) * 2);
+    const step = size * sx * .53;
+    const origin = new Vector3();
+    for (let k = 0; k < pieces; k++) {
+      const t = k - (pieces - 1) * .5, lane = 630 + k * 8;
+      const core = k === (pieces >> 1);
+      const scale = size * (core ? 1 : .55 + .31 * unit(seed, lane));
+      const tall = scale * (core ? 1.07 : .7 + .32 * unit(seed, lane + 1));
+      const reach = Math.hypot(sx * scale * .5, sy * tall, sz * scale * .5);
+      const footprint = asset.footprint * scale;
+      const up = anchor.clone().addScaledVector(strike, t * step / p.R)
+        .addScaledVector(down, (unit(seed, lane + 2) - .5) * sz * scale * .63 / p.R).normalize();
+      const h = p.height(up, full);
+      if (p.hasLiquid && h < p.seaLevel + reach) continue;
+      // A cliff scanned from the front is open at its back. Face +Z
+      // downhill and require a wall of actual terrain behind the crown.
+      const rise = p.height(_v.copy(up).addScaledVector(down, -sz * scale * .65 / p.R).normalize(), full) - h;
+      if (rise < sy * tall * .26) continue;
+      const quaternion = new Quaternion().setFromUnitVectors(Y, up);
+      origin.copy(down).applyQuaternion(quaternion.clone().invert());
+      quaternion.multiply(_yaw.setFromAxisAngle(Y, Math.atan2(origin.x, origin.z) + (core ? .38 : 1.35) * (unit(seed, lane + 3) - .5)));
+      // Check the toe and both returns AFTER yaw. A centre-only probe
+      // leaves a horizontal lip in the air where the slope falls away.
+      let sink = Math.max(.23 * sy * tall, .92 * sy * tall - rise * .7);
+      for (const [x, z] of sole) {
+        _v.set(x * sx, 0, z * sz).applyQuaternion(quaternion).multiplyScalar(scale / p.R).add(up).normalize();
+        sink = Math.max(sink, h - p.height(_v, full) + 1.4);
+      }
+      if (sink > sy * tall * .99) continue;
+      const root = up.clone().multiplyScalar(p.R + h - sink);
+      if (blocked?.(root, footprint + 3)) continue;
+      rocks.push({ asset, root, quaternion, inverse: quaternion.clone().invert(), scale, tall, up,
+        ground: p.R + h, lift: null, turn: seed & 7, footprint, reach, shade: .91 + .1 * unit(seed, lane + 4) });
+      // Break up the foot across the strike and down the runout. Place
+      // each fragment on its own ground, even across a cell boundary.
+      for (let j = 0; j < 5; j++) {
+        const id = 710 + 16 * k + j;
+        const at = _v.copy(up).addScaledVector(strike, (unit(seed, id) - .5) * sx * scale / p.R)
+          .addScaledVector(down, (.33 + unit(seed, id + 6) * .53) * sz * scale / p.R).normalize();
+        place(j === 0 ? 'outcrop' : 'boulder', 0, 0, id, 1, at);
+      }
+    }
+  }
 
   const n = tier.lanes;
   const deadwood = !far && !litter && roles.log?.length ? DEADWOOD[biome] ?? 0 : 0;

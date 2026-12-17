@@ -81,7 +81,7 @@ export function terrainScanChart(origin, frame, phases, tiles) {
     const scale = SCAN_SCALES[i];
     phases[i].set(fract(u * scale), fract(v * scale), fract(w * scale), scale);
     const wrap = (value) => ((Math.floor(value) % 1024) + 1024) % 1024;
-    tiles?.[i].set(wrap(u * scale), wrap(v * scale), 0, 0);
+    tiles?.[i].set(wrap(u * scale), wrap(v * scale), wrap(w * scale), 0);
   }
 }
 

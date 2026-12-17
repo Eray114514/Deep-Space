@@ -3868,6 +3868,7 @@ function evaluateFlightLanding(planet, allowSubmerged = false) {
   return findLandingSite(planet, shipLocal, shipLocalQuat, {
     horizonQuat,
     allowSubmerged,
+    clearPad: local => rockField.clearPad(planet, local),
   });
 }
 
@@ -7547,7 +7548,8 @@ function updateFrame(rafTs) {
         nearest.worldPositionToLocal(flightProbeWorld, flightProbeLocal);
         const radius = flightProbeLocal.length();
         _up.copy(flightProbeLocal).multiplyScalar(1 / Math.max(radius, 1));
-        const groundRadius = nearest.surfaceRadius(_up);
+        const groundRadius = Math.max(nearest.surfaceRadius(_up),
+          radius + rockField.cliffHeight(nearest, flightProbeLocal));
         const clearance = radius - groundRadius;
         if (i === steps) nearestAlt = clearance;
         if (clearance >= 3) continue;

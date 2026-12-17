@@ -26,6 +26,7 @@ import { publishScanBatch } from './vegetation/scan-batch.js';
 // lava on a dead or burning world. `tint` is how far they take the colour of
 // the world's own rock; `kin` how far they are drawn toward one another's.
 const TEMPERATE = {
+  cliff: ['coastal_cliff'],
   stone: ['lichened_forest_boulder', 'granite_rock', 'sharp_granite'], woodStone: ['lichened_forest_boulder', 'forest_cluster_rock'],
   shoreStone: ['beach_rock', 'granite_rock'], boulder: ['mossy_forest_boulder', 'tundra_boulder'],
   shore: ['nordic_beach_boulder'], ledge: ['beach_shelf'], outcrop: ['beach_crag'],
@@ -34,12 +35,14 @@ const TEMPERATE = {
   log: ['mossy_log', 'fallen_trunk', 'uprooted_tree'], stump: ['mossy_stump'], snag: ['birch_snag'], stick: ['dead_branch'],
 };
 const SANDSTONE = {
+  cliff: ['sandstone_cliff'],
   stone: ['canyon_sandstone_boulder', 'sandstone_boulder_a', 'sandstone_boulder_b'],
   boulder: ['sandstone_boulder_c', 'sandstone_boulder_a', 'sandstone_boulder_b'],
   ledge: ['desert_ledge', 'quarry_shelf'], outcrop: ['sandstone_butte', 'quarry_wall'],
   pebbles: ['coast_pebbles'], rubble: ['limestone_rubble'], tint: 0.6, kin: 0,
 };
 const VOLCANIC = {
+  cliff: ['coastal_cliff'],
   stone: ['dolerite_rock_a', 'dolerite_rock_b', 'porous_lava_rock'], boulder: ['icelandic_boulder', 'tundra_boulder'],
   ledge: ['volcanic_rock_ledge', 'volcanic_slab'], outcrop: ['coastal_crag'], rubble: ['limestone_rubble'], tint: 0.8, kin: 0,
 };
@@ -55,7 +58,7 @@ const SETS = {
     boulder: ['snowy_rocks', 'rocky_snow_pile', 'icelandic_boulder'], tint: 0.55 },
   toxic: ALIEN, exotic: ALIEN,
 };
-const ROLES = ['stone', 'woodStone', 'shoreStone', 'boulder', 'shore', 'ledge', 'outcrop', 'snow', 'pebbles', 'rubble',
+const ROLES = ['cliff', 'stone', 'woodStone', 'shoreStone', 'boulder', 'shore', 'ledge', 'outcrop', 'snow', 'pebbles', 'rubble',
   'log', 'stump', 'snag', 'stick'];
 const WOOD = new Set(['log', 'stump', 'snag', 'stick']);
 const TIERS = [
@@ -63,7 +66,7 @@ const TIERS = [
   { cell: 256, lanes: 2, radius: 3200, batch: 16, salt: 0x2f6b1d93 },
   { cell: 16, lanes: 3, radius: 110, batch: 40, salt: 0x6d2b79f5, litter: true },
 ];
-const CAPACITY = { stone: 2600, boulder: 1400, ledge: 500, outcrop: 360, snow: 500, scatter: 2400,
+const CAPACITY = { cliff: 384, stone: 2600, boulder: 1400, ledge: 500, outcrop: 360, snow: 500, scatter: 2400,
   log: 500, stump: 300, snag: 200, stick: 900 };
 const SHOW_BELOW = 9000;
 const BUILD_ORDER = [0, 1, 0, 2, 0, 2];
@@ -142,6 +145,7 @@ export class RockField {
     this.origin = new THREE.Vector3();
     this.assigned = new THREE.Vector3(Infinity, 0, 0);
     this.close = [];
+    this.cliffs = [];
     this.groundContacts = [];
     this.contactRevision = 0;
     this.dirty = false;
@@ -258,6 +262,7 @@ export class RockField {
     this.ready = false;
     this.planet = null;
     this.close = [];
+    this.cliffs.length = 0;
     this.groundContacts.length = 0;
     this.contactRevision++;
     this.count = 0;
@@ -457,6 +462,7 @@ export class RockField {
     }
     for (const mesh of this.meshes) mesh.count = 0;
     this.close.length = 0;
+    this.cliffs.length = 0;
     let contacts = 0, changed = false;
     let count = 0;
     const lod = this.planet.lod, turn = this.turn = (this.turn + 1) & 7;
@@ -470,7 +476,8 @@ export class RockField {
           // ground over the last stretch, far too small there to be seen doing it.
           let grown = rockGrowth(distance, rock.reach, rock.asset.flat, tier.radius, tier.padding);
           // A ship comes down on its pad whatever lay there: rocks under the hull go into the ground as it settles.
-          if (clear && !rock.asset.flat) {
+          const cliff = rock.asset.role === 'cliff';
+          if (clear && !cliff && !rock.asset.flat) {
             const from = rock.root.distanceTo(clear.at) - rock.footprint;
             if (from < clear.radius) grown *= 1 - clear.amount * (1 - smooth(clear.radius * 0.7, clear.radius, from));
           }
@@ -481,8 +488,9 @@ export class RockField {
             const shown = distance > 24 ? lod?.renderedRadiusAt?.(rock.up) : null;
             rock.lift = shown ? shown - rock.ground : 0;
           }
-          const lift = rock.lift * smooth(24, 110, distance);
-          const level = distance < rock.reach * 12 ? 0 : distance < rock.reach * 40 ? 1 : distance < rock.reach * 110 ? 2 : 3;
+          const lift = rock.lift * (cliff ? smooth(120, 310, distance) : smooth(24, 110, distance));
+          const span = cliff ? rock.footprint : rock.reach;
+          const level = distance < span * 12 ? 0 : distance < span * 40 ? 1 : distance < span * 110 ? 2 : 3;
           const mesh = rock.asset.meshes[level];
           const i = mesh.count;
           if (i >= mesh.instanceMatrix.count) continue;
@@ -491,6 +499,7 @@ export class RockField {
           _m.toArray(mesh.instanceMatrix.array, i * 16);
           _colour.copy(this.tint.get(rock.asset)).multiplyScalar(rock.shade).toArray(mesh.instanceColor.array, i * 3);
           mesh.count = i + 1;
+          if (cliff && distance < 800 && grown > .99) this.cliffs.push(rock);
           if (distance < 540 && !rock.asset.flat && rock.footprint * grown > 0.45) {
             const r = rock.footprint * grown;
             if (this.groundContacts[contacts] !== rock || Math.abs(rock.contactRadius - r) > 0.1) {
@@ -513,6 +522,32 @@ export class RockField {
     }
   }
 
+  // The scanned top grid is in asset metres. Large cliff blocks are
+  // upright, so a radial flight probe can use the same roof as a boot.
+  cliffHeight(planet, local) {
+    if (planet !== this.planet) return -Infinity;
+    let above = -Infinity;
+    for (const rock of this.cliffs) {
+      _v.copy(local).sub(rock.root);
+      if (_v.lengthSq() > (rock.reach + 5) ** 2) continue;
+      _v.applyQuaternion(rock.inverse);
+      const h = topAt(rock.asset.about.grid, _v.x / rock.scale, _v.z / rock.scale);
+      above = Math.max(above, h * rock.tall - _v.y);
+    }
+    return above;
+  }
+
+  clearPad(planet, local) {
+    if (planet !== this.planet) return true;
+    for (const rock of this.cliffs) {
+      _v.copy(local).sub(rock.root).applyQuaternion(rock.inverse);
+      const [x,y,z] = rock.asset.about.size;
+      if (_v.y > y * rock.tall + 5 || _v.y < -15) continue;
+      if (Math.abs(_v.x) < x * rock.scale * .5 + 15 && Math.abs(_v.z) < z * rock.scale * .5 + 15) return false;
+    }
+    return true;
+  }
+
   // A walker steps onto what is low enough, stands on what they land on, and
   // is turned aside by the rest.
   resolveWalk(walk) {
@@ -530,7 +565,11 @@ export class RockField {
         topAt(grid, x + dx, z + dz + r), topAt(grid, x + dx, z + dz - r)) - y) * rock.tall;
       const above = over(0, 0);
       if (!(above > 0)) continue;
-      if (above <= STEP && walk.vR <= 0.5) { lift = Math.max(lift, above); continue; }
+      // Catch a falling walker crossing the top in one long frame, but
+      // never snap someone approaching a vertical face up to its roof.
+      const falling = rock.asset.role === 'cliff' && walk.previousPosLocal && walk.vR < 0
+        && walk.previousPosLocal.length() - walk.posLocal.length() >= above;
+      if ((above <= STEP || falling) && walk.vR <= 0.5) { lift = Math.max(lift, above); continue; }
       // too high to step on: out by the shortest way, which is away from its middle
       const length = Math.hypot(x, z) || 1, ox = x / length, oz = z / length;
       let out = 0;

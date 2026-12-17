@@ -25,7 +25,11 @@ function field() {
   const rocks = new RockField();
   rocks.planet = planet;
   const block = standIn('block', 'boulder', 1), slab = standIn('slab', 'stone', 0.25), pebbles = standIn('pebbles', 'scatter', 0.1);
-  rocks.roles = { stone: [slab], woodStone: [slab], shoreStone: [slab], boulder: [block], shore: [block], ledge: [], outcrop: [block],
+  const cliff = standIn('cliff', 'cliff', 33);
+  cliff.about.size = [23, 33, 37];
+  cliff.footprint = 18.5;
+  cliff.longest = 37;
+  rocks.roles = { cliff: [cliff], stone: [slab], woodStone: [slab], shoreStone: [slab], boulder: [block], shore: [block], ledge: [], outcrop: [block],
     snow: [block], cobble: [slab], pebbles: [pebbles], rubble: [pebbles] };
   return rocks;
 }
@@ -67,6 +71,30 @@ for (const [index, tier] of a.tiers.entries()) {
 }
 assert.ok(count > 0, 'the home world has rocks near its landing place');
 assert.ok(loose > 0, 'and small loose stones among them');
+
+// An alpine flank outside the authored chart. Trimming the source mesh
+// or losing its base below the hillside must never shift the worker copy.
+const slope = new THREE.Vector3(.67687, -.26813, .68555).normalize();
+const tier = a.tiers[1];
+const cliffCells = discover(slope, planet, tier.cell, 2300);
+const remote = produce([[], cliffCells, []])[1];
+let cliffs = 0;
+for (let i = 0; i < cliffCells.length; i++) {
+  const local = a.build(tier, cliffCells[i]);
+  assert.equal(local.length, remote[i].rocks.length);
+  for (const [j, rock] of local.entries()) {
+    if (rock.asset.role !== 'cliff') continue;
+    const copy = remote[i].rocks[j];
+    assert.equal(copy.id, rock.asset.id);
+    assert.deepEqual(copy.root, rock.root.toArray());
+    assert.deepEqual(copy.quaternion, rock.quaternion.toArray());
+    const burial = rock.ground - rock.root.length();
+    assert.ok(burial > 0 && burial < rock.asset.about.size[1] * rock.tall);
+    assert.ok(rock.up.dot(new THREE.Vector3(0, 1, 0).applyQuaternion(rock.quaternion)) > .99999);
+    cliffs++;
+  }
+}
+assert.ok(cliffs > 0, 'exercise the cliff mesh on a real slope');
 
 // A pad added after dispatch must still clear its footprint, even when
 // the worker had already generated a parent boulder and its debris.
@@ -140,6 +168,22 @@ const east = new THREE.Vector3(-up.y, up.x, 0).addScaledVector(up, 0).normalize(
 east.addScaledVector(up, -east.dot(up)).normalize();
 const walker = (along, above) => ({ planet, eyeHeight: 1.7, vR: 0, grounded: false,
   posLocal: root.clone().addScaledVector(east, along).addScaledVector(up, above + 1.7) });
+
+const crag = rock(standIn('crag', 'cliff', 8));
+crag.tall = 2;
+crag.reach = 18;
+rocks.cliffs.push(crag);
+assert.ok(Math.abs(rocks.cliffHeight(planet, root.clone().addScaledVector(up, 12)) - 4) < 1e-6);
+assert.equal(rocks.cliffHeight(planet, root.clone().addScaledVector(east, 4)), -Infinity);
+assert.equal(rocks.cliffHeight({}, root), -Infinity);
+assert.equal(rocks.clearPad(planet, root), false);
+assert.equal(rocks.clearPad(planet, root.clone().addScaledVector(east, 30)), true);
+rocks.close = [crag];
+const fall = walker(0, 15);
+fall.vR = -20;
+fall.previousPosLocal = fall.posLocal.clone().addScaledVector(up, 1.5);
+rocks.resolveWalk(fall);
+assert.ok(fall.grounded && Math.abs(fall.posLocal.clone().sub(root).dot(up) - 17.7) < 1e-6);
 
 rocks.close = [rock(rocks.roles.boulder[0])];
 let walk = walker(0.4, 0);
