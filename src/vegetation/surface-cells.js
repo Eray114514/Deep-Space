@@ -5,7 +5,8 @@ export { direction, mixBits };
 import * as THREE from 'three';
 import { excludedRoot } from './plant-footprints.js';
 import { TreePrefetch } from './tree-prefetch.js';
-import { entryFor, RAIN_KIND, RAIN_TREES, STAGE_SHARE } from './tree-species.js';
+import { entryFor, GROVE_GROWTH, GROVE_SPREAD, RAIN_KIND, RAIN_TREES, treeKind, treeStage } from './tree-lanes.js';
+export { GROVE_GROWTH, GROVE_SPREAD, treeStage };
 import {
   CELL_FLOATS, GRASS_GRID, RAIN_STEPS, TREE_LANES, cellPoint, contactSamples,
   describe, groveBit, plantSeed, randomLane,
@@ -23,36 +24,6 @@ const GRASS_CONTACT=90;
 // Full contact past the largest blade radius (120 m). Fade only the outer
 // broad patches, by root distance rather than by streaming cell.
 export const GRASS_FIT_FULL=130, GRASS_FIT_END=180;
-// A tree that grew up among others is drawn up toward the light: a little
-// larger all round, never stretched sideways.
-export const GROVE_GROWTH=0.24;
-// Its crown reaches for the gaps beside it and closes them: the tree field's
-// shader spreads the crown, not the trunk, by this much in a closed wood, so
-// that crowns a tree's width apart meet overhead.
-export const GROVE_SPREAD=0.28;
-function rainClump(seed,lane,stride) {
-  const clump=(lane%stride>>1)+(Math.floor(lane/stride)>>1)*4;
-  return (mixBits((seed^Math.imul(clump+1,0x27d4eb2f)^0x51ed270b)>>>0)>>>8)/16777216;
-}
-
-// How old a tree is, 0 tall, 1 half grown, 2 young, from its own roll: a
-// closed wood has more young trees coming up under it than open country.
-// The same arithmetic runs in vegetation-placement-wgsl.js.
-export function treeStage(roll,crowd) {
-  const tall=STAGE_SHARE.open[0]+(STAGE_SHARE.wood[0]-STAGE_SHARE.open[0])*crowd;
-  const mid=tall+STAGE_SHARE.open[1]+(STAGE_SHARE.wood[1]-STAGE_SHARE.open[1])*crowd;
-  return Number(roll>=tall)+Number(roll>=mid);
-}
-
-function treeKind(d, base, cellSeed, lane, stride, grove, roll) {
-  const steps = Math.floor(d[base+21] / 2);
-  if (steps > 0 && rainClump(cellSeed,lane,stride) * RAIN_STEPS < steps) {
-    const [first, second] = RAIN_TREES.sort[grove ? 0 : 1];
-    return RAIN_KIND + Number(roll >= Math.fround(first)) + Number(roll >= Math.fround(second));
-  }
-  return Number(roll >= d[base+21] - 2*steps) + Number(roll >= d[base+22]) + Number(roll >= d[base+23]);
-}
-
 // A cell usually touches only one terrain tile. Track its revision once
 // instead of retaining a quadtree reference at every point of the 7x7 grid.
 function currentGrassTile({node,geometryId,version}) {
@@ -220,10 +191,10 @@ export class SurfaceCells {
     if (ground.distanceTo(this.anchor)>margin && (!this.job || this.job.settling)) {
       this.anchor.copy(ground);
       const up=ground.clone().normalize(), radius=this.radius+2*margin;
-      const large=this.wood || this.radius>24*this.size;
+      const large=this.wood || this.shrub || this.radius>24*this.size;
       // In flight the cold wide and crest fields may cover 10k cells
       // before a single one is published. Slice those scans too.
-      const scan=large && (this.cells.length || warming) ? scanCells(up,planet,this.size,radius,true,true) : null;
+      const scan=large && (this.cells.length || warming || this.shrub) ? scanCells(up,planet,this.size,radius,true,true) : null;
       const plan=scan ? null : discover(up,planet,this.size,radius);
       this.job={scan,plan,index:0,cells:[],distances:[],contactCells:0,contactLimit:0,published:0};
     }
@@ -246,10 +217,10 @@ export class SurfaceCells {
     const grass=!this.wood && !this.shrub;
     let laid=false;
     if (!job.settling) {
-      // Build the next grass cache during the already budgeted traversal.
+      // Build the next field cache during the already budgeted traversal.
       // Sweeping both discs, a temporary key set and thousands of deletes
       // at publication could take longer than the entire frame grant.
-      if (grass && !job.index && this.cache.size > job.plan.length * 1.65) job.retain=new Map();
+      if (!job.index && this.cache.size > job.plan.length * (grass ? 1.65 : 2)) job.retain=new Map();
       do {
         const cell=job.plan[job.index++];
         if (!cell) break;
@@ -275,10 +246,6 @@ export class SurfaceCells {
       }
       this.initial=false;
       if (job.retain) this.cache=job.retain;
-      else if (!grass && this.cache.size>job.plan.length*2) {
-        const keep=new Set(job.plan.map(c=>c.key));
-        for (const key of this.cache.keys()) if (!keep.has(key)) this.cache.delete(key);
-      }
       if (this.heights.size>job.plan.length*8) {
         this.heights.clear();
         this.depths?.clear();
