@@ -15,6 +15,7 @@ import { clamp, lerp, smoothstep } from './noise.js';
 import { TerrainSimplex } from './terrain-noise.js';
 import { TerrainHeightField } from './terrain-height-field.js';
 import { buildCoastalDrainage } from './coastal-drainage.js';
+import { buildDrainage } from './terrain-drainage.js';
 import { region, displacement, illumination } from './rhea-relief-data.js';
 import { ChunkedLOD, GRID_CELLS } from './quadtree.js';
 import { NearWaterPatch } from './near-water-patch.js';
@@ -239,12 +240,14 @@ export class Planet extends TerrainHeightField {
     if (type === 'desert') {
       this.duneAmp = 2.2 + rand() * 2.5; this.duneFreq = 320 + rand() * 260;
       this.duneAxis = new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize();
-      this.canyonAmp = this.hAmp * 0.5; this.canyonFreq = 2.6 + rand() * 1.6; this.canyonWidth = 0.07 + rand() * 0.05;
+      this.canyonAmp = this.hAmp * 0.5;
     }
     if (type === 'lush' || type === 'ocean' || type === 'toxic') {
-      // rivers: channels carved below the waterline so they flood
-      this.canyonAmp = this.hAmp * 0.42; this.canyonFreq = 3.0 + rand() * 1.8; this.canyonWidth = 0.05 + rand() * 0.035;
+      this.canyonAmp = this.hAmp * 0.42;
     }
+    // Preserve all subsequent seeded draws after retiring the two contour parameters.
+    if (this.canyonAmp) { rand(); rand(); }
+    if (type === 'ice') this.canyonAmp = this.hAmp * 0.4;
     if (type === 'toxic') { this.blobAmp = this.hAmp * 0.3; this.blobFreq = 14 + rand() * 10; }
     if (type === 'exotic') {
       this.blobAmp = this.hAmp * 0.35; this.blobFreq = 9 + rand() * 7;
@@ -311,6 +314,7 @@ export class Planet extends TerrainHeightField {
     this.canonicalMaxLevel = clamp(Math.ceil(Math.log2(rootCell / 1.5)), 4, 16);
     this.canonicalFreqAtLevel = (lvl) => 0.4 * canonicalGridCells * Math.pow(2, lvl) / (Math.PI / 2);
     this.fullMaxFreq = this.canonicalFreqAtLevel(this.canonicalMaxLevel);
+    if (this.canyonAmp) this.drainage = buildDrainage(this);
     if (this.tidalCoast && this.tuning.estuarySite) {
       this.coastalDrainage = buildCoastalDrainage(this, this.tuning.estuarySite);
     }
@@ -512,7 +516,7 @@ export class Planet extends TerrainHeightField {
       const tl = this.landT(h);
       sampleStops(p.land, tl, out);
 
-      const moist = this.nC.fbm(x + 11.3, y - 4.1, z + 7.7, 2.4, 3, 0.5, 2.15, maxFreq);
+      const moist = this.landMoisture(dir, maxFreq);
 
       if (p.forest && tl > 0.04 && tl < 0.55) {
         const f = smoothstep(0.05, 0.3, moist) * smoothstep(0.04, 0.1, tl) * (1 - smoothstep(0.4, 0.55, tl));

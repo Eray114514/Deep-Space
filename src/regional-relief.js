@@ -1,7 +1,50 @@
-// Body-local tangent chart. Only the two displacement bands go to workers.
-// Coarse triangles take the long wavelengths; small gullies enter with
+// Coarse triangles take the long wavelengths. Small gullies enter with
 // resolution, never with elapsed time or the arrival of a background job.
 import { frequencyBlend, smoothstep } from './noise.js';
+
+// Rock provinces in planet coordinates. Project the middle frequencies
+// towards the divide so adjacent gullies share the same uphill direction.
+// The joint sets and the softer beds cut across that strike independently.
+export function erodedFlank(field, dir, h, cap, mask, divide) {
+  const elevation = h - field.landDatum;
+  const unit = field.ridgeAmp;
+  const rate = field.ridgeFreq;
+  const broad = frequencyBlend(rate * 6, cap);
+  if (!broad || elevation <= 0.06*unit || !unit) return h;
+  const { x, y, z } = dir;
+  const province = field.nC.noise(x*rate*0.49+7.8, y*rate*0.49, z*rate*0.49-33);
+  const exposure = smoothstep(0.06, 0.36, elevation/unit);
+  const rock = smoothstep(-0.49, 0.48, province);
+  const scale = rate * 4.1;
+  const u = (x-divide.dx*0.55)*scale, v = (y-divide.dy*0.55)*scale, w = (z-divide.dz*0.55)*scale;
+  const fold = field.nA.noise(u, v+19.7, w);
+  const side = field.nD.noise(u*1.87 + fold*0.26, v*1.87, w*1.87 + 9.5);
+  const fine = frequencyBlend(rate*17, cap);
+  let seam = fold + side * fine * 0.21;
+  if (field.type === 'desert' && field.duneAxis && fine) {
+    // Stretch the softer rock in the same prevailing wind as the dunes.
+    const wind = field.duneAxis;
+    const along = (u*wind.x + v*wind.y + w*wind.z) * 0.83;
+    const flute = field.nC.noise((u-along*wind.x)*2.1, (v-along*wind.y)*2.1, (w-along*wind.z)*2.1);
+    seam += fine * 0.39 * flute * (1-rock);
+  }
+  const ice = field.type === 'ice';
+  const cut = smoothstep(ice ? 0.01 : 0.18, ice ? 0.39 : 0.75, seam);
+  const shoulder = smoothstep(-0.12, 0.64, -seam);
+  // Wide glacial troughs, blocky volcanic steps, and broken escarpments
+  // above a gentler talus apron. Keep the high-frequency tail centred.
+  const bed = elevation/unit + (0.13*x - 0.17*y + 0.09*z)*rate + 0.032*fold;
+  const layer = bed * (field.type === 'lava' ? 8 : 13);
+  const phase = layer - Math.floor(layer);
+  const ledge = smoothstep(0.31, 0.69, phase) - phase;
+  const ribs = (0.30 - Math.abs(side)) * fine;
+  const fracture = frequencyBlend(rate*48, cap);
+  const joint = fracture ? field.nB.noise(u*5.2+0.46*side, v*5.2-15, w*5.2) : 0;
+  const profile = broad * (0.089*shoulder - 0.105*cut + (ice ? 0.019 : 0.005))
+    + (0.096*ribs + fracture*(0.075*ledge + 0.039*(0.32-Math.abs(joint)))) * (0.36+rock);
+  const strength = field.type === 'barren' ? 0.20 : field.type === 'desert' ? 0.58 : 1;
+  return h + unit * mask * exposure * strength * profile;
+}
 
 const dot = (d, a) => d.x * a[0] + d.y * a[1] + d.z * a[2];
 
