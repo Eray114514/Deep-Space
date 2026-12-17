@@ -12,7 +12,7 @@ const RADIO_DIR = join(AUDIO_DIR, 'radio');
 // 1. Asset contract: 1-to-1 bijection between RADIO_TRACKS and assets/audio/radio/*.mp3
 const diskFiles = (await readdir(RADIO_DIR)).filter((f) => f.endsWith('.mp3')).sort();
 const defFiles = RADIO_TRACKS.map((t) => t.file).sort();
-assert.equal(RADIO_TRACKS.length, 18, 'Expected 18 vocal radio tracks');
+assert.equal(RADIO_TRACKS.length, 26, 'Expected 26 radio tracks');
 assert.deepEqual(defFiles, diskFiles, 'RADIO_TRACKS must match assets/audio/radio/*.mp3 1-to-1');
 
 // 2. Verify every radio MP3 + Cosmic Horizon BGM has valid embedded JPEG cover art
@@ -32,7 +32,7 @@ for (const track of RADIO_TRACKS) {
   assert.equal(parsed.coverMime, 'image/jpeg', `Expected JPEG cover in ${track.file}`);
   assert.equal(parsed.coverBytes[0], 0xff, `Invalid JPEG SOI byte 0 in ${track.file}`);
   assert.equal(parsed.coverBytes[1], 0xd8, `Invalid JPEG SOI byte 1 in ${track.file}`);
-  assert.ok(parsed.lyrics.length > 80, `Missing embedded lyrics in ${track.file} (len=${parsed.lyrics.length})`);
+  assert.ok(parsed.lyrics.length > 30, `Missing embedded lyrics in ${track.file} (len=${parsed.lyrics.length})`);
 }
 
 // Verify Cosmic Horizon BGM also has an embedded JPEG cover

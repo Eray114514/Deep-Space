@@ -7,7 +7,7 @@ The packaged score under `assets/audio/` (45 scene MP3 tracks) combines
 1 **Lyria** flight-deck cue, 1 reserved station cue, and 15 earlier tracks
 generated with **Suno v6 mini**, bundled for non-commercial use with this
 project. In addition, `assets/audio/radio/` contains 18 vocal MP3 tracks for the
-onboard ship radio (8 generated with **Lyria 3.5** and 10 generated with
+onboard ship radio (8 generated with **Lyria 3.5** and 18 generated with
 **Lyria 4**). The in-game bindings are documented in `src/music.js` (`TRACK_DEFS`)
 and `src/radio.js` (`RADIO_TRACKS`).
 
@@ -76,6 +76,14 @@ and `src/radio.js` (`RADIO_TRACKS`).
 | `radio/dream-recipe.mp3` | Lyria 4 | Dream Recipe | Ship Radio CH 16 (`123.3 MHz`) |
 | `radio/mint-man.mp3` | Lyria 4 | Mint Man | Ship Radio CH 17 (`124.7 MHz`) |
 | `radio/glass-clockwork.mp3` | Lyria 4 | Glass Clockwork | Ship Radio CH 18 (`126.1 MHz`) |
+| `radio/glass-clock.mp3` | Lyria 4 | Glass Clock | Ship Radio CH 19 (`127.5 MHz`) |
+| `radio/glass-clock-alt.mp3` | Lyria 4 | Glass Clock (Alt. Version) | Ship Radio CH 20 (`128.9 MHz`) |
+| `radio/door-with-ten-fingers.mp3` | Lyria 4 | Door With Ten Fingers | Ship Radio CH 21 (`130.3 MHz`) |
+| `radio/geometric-shadows.mp3` | Lyria 4 | Geometric Shadows | Ship Radio CH 22 (`131.7 MHz`) |
+| `radio/still-pendulum.mp3` | Lyria 4 | Still Pendulum | Ship Radio CH 23 (`133.1 MHz`) |
+| `radio/desert-mirage.mp3` | Lyria 4 | Desert Mirage | Ship Radio CH 24 (`134.5 MHz`) |
+| `radio/first-snow.mp3` | Lyria 4 | First Snow | Ship Radio CH 25 (`135.9 MHz`) |
+| `radio/winter-melting.mp3` | Lyria 4 | Winter Melting | Ship Radio CH 26 (`137.3 MHz`) |
 
 Tracks are streamed lazily via HTML `<audio preload="none">` elements routed
 through the shared `AudioContext` (provided by `FlightAudio`). The full
