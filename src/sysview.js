@@ -399,6 +399,66 @@ function makeCoronaTexture(color, limbFraction, falloff, peak, size = 512) {
   return t;
 }
 
+// Limb flames: a camera-facing card around the photosphere that draws ragged,
+// slowly boiling filaments just outside the limb. The disc itself hides the
+// card's inner part, so only the fringe and its loops show.
+function buildCoronaFlames(radius, color, seed = 0) {
+  const extent = 1.75;
+  const uniforms = {
+    uTime: { value: 0 },
+    uSeed: { value: (seed % 997) * 0.173 },
+    uHot: { value: color.clone().lerp(new THREE.Color(1, 1, 1), 0.55) },
+    uCool: { value: color.clone().multiplyScalar(0.9).lerp(new THREE.Color(1.0, 0.42, 0.12), 0.35) },
+  };
+  const material = new THREE.ShaderMaterial({
+    uniforms,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    // add light without touching canvas alpha: the chart's backdrop is CSS
+    // behind a transparent canvas, and an opaque card would black it out
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.ZeroFactor,
+    blendDstAlpha: THREE.OneFactor,
+    toneMapped: false,
+    vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+    fragmentShader: `precision highp float;
+varying vec2 vUv;
+uniform float uTime;
+uniform float uSeed;
+uniform vec3 uHot;
+uniform vec3 uCool;
+float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float v=0.0,a=0.5;for(int i=0;i<5;i++){v+=vn(p)*a;p=p*2.07+vec2(5.3,1.9);a*=0.5;}return v;}
+void main(){
+  vec2 c=(vUv-0.5)*2.0*${extent.toFixed(2)};
+  float rr=length(c);
+  if(rr<0.96) discard;
+  vec2 dir=c/rr;
+  float h=rr-1.0;
+  // flame height varies around the limb; tongues lean and drift outward
+  float body=fbm(dir*2.3+uSeed+vec2(uTime*0.02,-uTime*0.015));
+  float reach=0.05+0.34*pow(body,2.4);
+  float streak=fbm(dir*11.0+vec2(h*3.2-uTime*0.09,h*2.1+uSeed));
+  float tongue=exp(-max(h,0.0)/max(reach*(0.55+streak),0.015));
+  float fringe=smoothstep(0.96,1.0,rr);
+  float wisps=pow(streak,2.0)*tongue;
+  float intensity=(tongue*0.55+wisps*1.4)*fringe;
+  vec3 col=mix(uCool,uHot,exp(-max(h,0.0)*9.0));
+  gl_FragColor=vec4(col*intensity*0.9,0.0);
+}`,
+  });
+  const size = radius * extent * 2;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), material);
+  mesh.renderOrder = 4;
+  return { mesh, uniforms };
+}
+
 // ---------------------------------------------------------------------------
 // gravity-well survey sheet: the chart's signature layer. One displaced polar
 // mesh sagging under the star (and dimpled by every planet); its contour lines
@@ -438,30 +498,49 @@ function buildGravitySheet(radius, masses, starColor, seed = 0) {
 
   const massData = [];
   for (let i = 0; i < SHEET_MAX_MASSES; i++) massData.push(new THREE.Vector4(0, 0, 0, 1));
+  // Per-system asymmetry: the rings drift off the star towards the rim and the
+  // whole field is stretched along one axis, so no two charts sag alike.
+  const rng = makeRng('sheet:' + seed);
+  const driftAngle = rng() * Math.PI * 2;
+  const driftLength = radius * (0.08 + rng() * 0.07);
+  const stretchAngle = rng() * Math.PI;
+  // Contours follow rho^k: spacing widens away from the star, the classic read
+  // of a well. Pick the step so rim lines sit ~radius/60 apart.
+  const exponent = 0.7;
+  const rimGap = Math.max(0.8, radius / 60);
+  const spacing = exponent * Math.pow(radius * 0.75, exponent - 1) * rimGap;
   const uniforms = {
     uMass: { value: massData },
     uMassCount: { value: 0 },
+    uStarCount: { value: 1 },
     uRadius: { value: radius },
-    uBaseY: { value: ORBIT_PLANE_Y - 0.95 },
-    uDepth: { value: 1.0 },
-    uSpacing: { value: Math.max(0.62, radius / 78) },
+    uBaseY: { value: ORBIT_PLANE_Y - 0.7 },
+    uDepth: { value: 2.6 },
+    uSpacing: { value: spacing },
+    uExponent: { value: exponent },
     uWell: { value: new THREE.Vector2(3.0, 6.5) },
+    uDrift: { value: new THREE.Vector2(Math.cos(driftAngle), Math.sin(driftAngle)).multiplyScalar(driftLength) },
+    uStretch: { value: new THREE.Vector3(Math.cos(stretchAngle), Math.sin(stretchAngle), 1.1 + rng() * 0.1) },
     uSeed: { value: (seed % 1000) * 0.137 },
+    uStarPos: { value: new THREE.Vector3(0, STAR_CENTER_Y, 0) },
     uLine: { value: new THREE.Color(0xd2d4cb) },
-    uWarm: { value: starColor.clone().lerp(new THREE.Color(0xffffff), 0.35) },
+    uWarm: { value: starColor.clone().lerp(new THREE.Color(0xffffff), 0.3) },
     uTime: { value: 0 },
   };
   const common = `
 uniform vec4 uMass[${SHEET_MAX_MASSES}];
 uniform int uMassCount;
+uniform int uStarCount;
 uniform float uDepth;
+float massTerm(int i,vec2 p){
+  vec2 d=p-uMass[i].xy;
+  float q=dot(d,d)/(uMass[i].w*uMass[i].w);
+  // soft 1/r far field plus a tighter throat, so the star sits in a funnel
+  return uMass[i].z*(0.72*inversesqrt(1.0+q)+0.28*exp(-q*1.6));
+}
 float wellAt(vec2 p){
   float f=0.0;
-  for(int i=0;i<${SHEET_MAX_MASSES};i++){
-    if(i>=uMassCount) break;
-    vec2 d=p-uMass[i].xy;
-    f+=uMass[i].z*inversesqrt(1.0+dot(d,d)/(uMass[i].w*uMass[i].w));
-  }
+  for(int i=0;i<${SHEET_MAX_MASSES};i++){ if(i>=uMassCount) break; f+=massTerm(i,p); }
   return f;
 }`;
   const material = new THREE.ShaderMaterial({
@@ -474,26 +553,29 @@ float wellAt(vec2 p){
     vertexShader: `${common}
 uniform float uBaseY;
 varying vec2 vXZ;
-varying float vSag;
+varying vec3 vW;
 void main(){
   vec3 p=position;
-  float f=wellAt(p.xz);
-  p.y=uBaseY-f*uDepth;
+  p.y=uBaseY-wellAt(p.xz)*uDepth;
   vXZ=p.xz;
-  vSag=f;
-  gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);
+  vec4 w=modelMatrix*vec4(p,1.0);
+  vW=w.xyz;
+  gl_Position=projectionMatrix*viewMatrix*w;
 }`,
     fragmentShader: `precision highp float;
 ${common}
 uniform float uRadius;
 uniform float uSpacing;
+uniform float uExponent;
 uniform vec2 uWell;
+uniform vec2 uDrift;
+uniform vec3 uStretch;
 uniform float uSeed;
+uniform vec3 uStarPos;
 uniform vec3 uLine;
 uniform vec3 uWarm;
-uniform float uTime;
 varying vec2 vXZ;
-varying float vSag;
+varying vec3 vW;
 float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
   return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
@@ -503,33 +585,45 @@ float contour(float v,float width){
   float d=abs(fract(v-0.5)-0.5)/fw;
   float line=1.0-smoothstep(width-0.5,width+0.5,d);
   // fade a contour family out before its lines crowd under ~3 px
-  return line*(1.0-smoothstep(0.18,0.42,fw));
+  return line*(1.0-smoothstep(0.2,0.45,fw));
 }
 void main(){
   float r=length(vXZ);
-  float f=wellAt(vXZ);
-  // invert the star's own profile so far-field contours sit evenly spaced,
-  // while every planet's dimple bends nearby lines into closed loops
+  float t=clamp(r/uRadius,0.0,1.0);
+  // the star's rings drift and stretch towards the rim; planets stay put
+  vec2 axis=uStretch.xy;
+  vec2 ps=vXZ-uDrift*pow(t,1.5);
+  float along=dot(ps,axis);
+  ps+=axis*along*(1.0/uStretch.z-1.0)*t;
+  vec2 w=vXZ*0.03+uSeed;
+  ps+=(vec2(fbm(w),fbm(w+5.2))-0.5)*(1.0+t*5.0);
+  float fs=0.0, fp=0.0;
+  for(int i=0;i<${SHEET_MAX_MASSES};i++){
+    if(i>=uMassCount) break;
+    if(i<uStarCount) fs+=massTerm(i,ps); else fp+=massTerm(i,vXZ);
+  }
+  // equal-radius rings from the star's own (inverted) profile, bent by planets
   float A=uWell.x, s=uWell.y;
-  float q=A/max(f,1e-3);
+  float q=A/max(fs+fp,1e-3);
   float rho=s*sqrt(max(q*q-1.0,0.0));
-  // slow topographic meander, stronger towards the rim
-  vec2 w=vXZ*0.032+uSeed;
-  float meander=(fbm(w+vec2(fbm(w*1.3),fbm(w*1.3+4.2))*1.2)-0.5)*(0.35+r/uRadius*1.1);
-  rho+=meander;
-  float v=rho/uSpacing;
-  float minor=contour(v,0.62);
-  float major=contour(v/5.0,0.85);
-  float rim=1.0-smoothstep(uRadius*0.62,uRadius*0.98,r);
-  float core=smoothstep(s*0.18,s*0.55,r);
-  float lit=exp(-r*r/(s*s*5.5));
-  vec3 col=mix(uLine,uWarm,clamp(lit*1.4,0.0,1.0));
-  float a=(minor*0.05+major*0.035)*(0.75+lit*2.4);
+  float v=pow(rho+0.6,uExponent)/uSpacing;
+  float minor=contour(v,0.6);
+  float major=contour(v/5.0,0.8);
+  // light: the wall that faces the star catches it; grazing sheet falls dark
+  vec3 N=normalize(cross(dFdx(vW),dFdy(vW)));
+  if(N.y<0.0) N=-N;
+  vec3 L=uStarPos-vW;
+  float dist=length(L);
+  float lambert=clamp(dot(N,L/dist),0.0,1.0);
+  float glow=exp(-dist*dist/(s*s*7.0));
+  float shade=0.28+1.25*lambert*(0.45+0.55*exp(-dist/(uRadius*0.55)))+glow*1.6;
+  vec3 col=mix(uLine,uWarm,clamp(glow*1.2+lambert*0.25,0.0,1.0));
+  float rim=1.0-smoothstep(0.6,0.97,t);
+  float a=(minor*0.045+major*0.03)*shade*rim;
   // faint warm pool where the star lights the sheet
-  float pool=0.035*exp(-r/(s*2.6));
-  a=a*rim*core;
-  vec3 outCol=col*a+uWarm*pool*rim;
-  float outA=max(a,pool*rim);
+  float pool=(0.03*glow+0.012*lambert*exp(-dist/(s*3.0)))*rim;
+  vec3 outCol=col*a+uWarm*pool;
+  float outA=max(a,pool);
   gl_FragColor=vec4(outCol/max(outA,1e-4),outA);
 }`,
   });
@@ -909,15 +1003,22 @@ export class SystemView {
       if (record.body.type === 'blackHole') continue;
       masses.push({ x: record.group.position.x, z: record.group.position.z, a: 0.1 + record.radius * 0.12, s: 0.9 + record.radius * 0.55 });
     }
-    return masses.slice(0, SHEET_MAX_MASSES);
+    masses.starCount = preview.isBlackHoleSystem ? 1 : stars.length;
+    const out = masses.slice(0, SHEET_MAX_MASSES);
+    out.starCount = masses.starCount;
+    return out;
   }
 
   _buildGravitySheet(preview, outermost) {
     const color = new THREE.Color(preview.stars[0]?.color || 0xffffff);
     const masses = this._sheetMasses(preview);
     const sheet = buildGravitySheet(outermost * 1.34, masses, color, strHash32(preview.star.id));
-    const well = preview.isBlackHoleSystem ? new THREE.Vector2(3.4, 5.2) : new THREE.Vector2(3.0, 6.5);
+    // The inversion reference sits above any summed peak (binaries, a planet
+    // beside the star) so no region clips flat and creases the contours.
+    const well = preview.isBlackHoleSystem ? new THREE.Vector2(3.4 * 1.5, 5.2) : new THREE.Vector2(3.0 * 1.5, 6.5);
     sheet.uniforms.uWell.value.copy(well);
+    sheet.uniforms.uStarCount.value = masses.starCount || 1;
+    sheet.uniforms.uStarPos.value.copy(this.starLight.position);
     this.sheetMasses = masses;
     this.sheet = sheet;
     this._syncSheetMasses();
@@ -1039,8 +1140,10 @@ export class SystemView {
       group.add(halo2);
       const prominences = new THREE.Group();
       group.add(prominences);
+      const flames = buildCoronaFlames(radius, color, strHash32(preview.star.id + ':flame:' + index));
+      group.add(flames.mesh);
 
-      records.push({ group, core, halo1, halo2, prominences, radius, uniforms, orbit: starSpec.orbit, orbitScale: capturedScale });
+      records.push({ group, core, halo1, halo2, prominences, flames, radius, uniforms, orbit: starSpec.orbit, orbitScale: capturedScale });
     });
 
     // light follows the primary, tinted by its spectral class
@@ -1356,6 +1459,10 @@ export class SystemView {
       star.prominences.rotation.y = t * 0.05;
       star.halo1.material.rotation = t * 0.018;
       star.halo2.material.rotation = -t * 0.012;
+      if (star.flames) {
+        star.flames.mesh.quaternion.copy(this.camera.quaternion);
+        star.flames.uniforms.uTime.value = t;
+      }
       if (star.orbit && star.orbitScale) {
         const position = orbitalPosition(star.orbit, this.timeHours + t * 18, new THREE.Vector3());
         star.group.position.set(position.x * star.orbitScale, position.y * star.orbitScale + STAR_CENTER_Y, position.z * star.orbitScale);
@@ -1364,6 +1471,7 @@ export class SystemView {
     if (this.sheet) {
       this.sheet.uniforms.uTime.value = t;
       if (this.preview?.isBlackHoleSystem) this._syncSheetMasses();
+      this.sheet.uniforms.uStarPos.value.copy(this.starLight.position);
     }
     if (this.preview?.isBlackHoleSystem && this.starRecords?.[0]) {
       this.starLight.position.copy(this.starRecords[0].group.position);
