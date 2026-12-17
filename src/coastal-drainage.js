@@ -59,7 +59,9 @@ export function buildCoastalDrainage(field, site) {
     return path;
   }
   const main = upstream(outlet);
-  const fork = main.filter(cell => cell.row >= 3 && cell.row <= 20)
+  // A broad inlet can split at the mouth itself. Choose a substantial
+  // tributary feeding the tidal reach, not a late fork above the tide.
+  const fork = main.filter(cell => cell.row <= 9)
     .map(cell => cell.children[1]).filter(Boolean).sort((l, r) => r.area - l.area)[0];
   const paths = [main];
   if (fork) paths.push([...main.slice(0, fork.row), ...upstream(fork)]);

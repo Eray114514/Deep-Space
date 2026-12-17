@@ -10,6 +10,8 @@
 // Reuse a captured forest location with --site forest --site-report path/to/report.json.
 // --site vista stands on open ground facing the nearest mountain: the long view.
 // --site basin replays the same surveyed valley on Rhea, independent of changes in peak height.
+// --site survey --site-report path/to/report.json reuses the basin camera ladder
+// at any fixed site.dir and site.forward, with local sunlight and fresh heights.
 // Add --only B4 --descent to time two continuous diagonal descents at the normal streaming budget.
 // Add --return for a low pass out of the survey and back across the cube seam.
 // The clear-sky weather fixture is the default: this tool judges the ground.
@@ -133,6 +135,10 @@ if (option('site', 'meadow') === 'forest') {
   })()`);
   if (!forest) throw new Error('no sunlit woodland found near the landing site');
   Object.assign(site, forest);
+  if (prior) site.terrainRadius = await page.evaluate(({ i, dir }) => {
+    const p = NMS._planet(i);
+    return p.R + p.height(new NMS._THREE.Vector3(...dir), p.fullMaxFreq);
+  }, { i: PLANET, dir: site.dir });
   SCENES.push({ name: '11-forest-down-8km', js: flight(8000, -1.44) },
     { name: '12-forest-down-2km', js: flight(2000, -1.44) },
     { name: '13-forest-down-400m', js: flight(400, -1.44) });
@@ -186,22 +192,37 @@ if (option('site', 'meadow') === 'vista') {
     { name: 'V5-down-600m', js: (i, s) => 'NMS.shipVisible(false); ' + flight(600, -1.2)(i, s) });
 }
 
-if (option('site', 'meadow') === 'basin') {
-  if (PLANET !== 0) throw new Error('The basin fixture is on Rhea');
-  Object.assign(site, await page.evaluate(() => {
-    const p = NMS._planet(0);
-    const dir = new NMS._THREE.Vector3(0.6990960995932617, -0.20012228739163196, 0.6864515377086932);
-    NMS.shipVisible(false);
-    return { dir: dir.toArray(), terrainRadius: p.R + p.height(dir, p.fullMaxFreq), R: p.R,
-      forward: [-0.14605116675421165, -0.9791825085691958, -0.14096336971664064] };
-  }));
+const survey = option('site', '') === 'survey';
+if (survey || option('site', 'meadow') === 'basin') {
+  if (survey) {
+    const prior = JSON.parse(await readFile(option('site-report', ''), 'utf8')).site;
+    Object.assign(site, await page.evaluate(({ i, prior, sun }) => {
+      const p = NMS._planet(i);
+      const dir = new NMS._THREE.Vector3(...prior.dir).normalize();
+      const terrainRadius = p.R + p.height(dir, p.fullMaxFreq);
+      NMS.shipVisible(false);
+      NMS.teleport(i, (terrainRadius + 3000) / p.R - 1, { dir: dir.toArray(), horizon: true,
+        forward: prior.forward, pitch: -0.39 });
+      NMS.setLocalSunAltitude(i, sun);
+      return { dir: dir.toArray(), terrainRadius, R: p.R, forward: prior.forward };
+    }, { i: PLANET, prior, sun: Number(option('sun', 38)) }));
+  } else {
+    if (PLANET !== 0) throw new Error('The basin fixture is on Rhea');
+    Object.assign(site, await page.evaluate(() => {
+      const p = NMS._planet(0);
+      const dir = new NMS._THREE.Vector3(0.6990960995932617, -0.20012228739163196, 0.6864515377086932);
+      NMS.shipVisible(false);
+      return { dir: dir.toArray(), terrainRadius: p.R + p.height(dir, p.fullMaxFreq), R: p.R,
+        forward: [-0.14605116675421165, -0.9791825085691958, -0.14096336971664064] };
+    }));
+  }
   SCENES.length = 0;
   for (const [name, altitude, pitch] of [
     ['B0-space-300km', 300000, -1.34], ['B1-orbit-120km', 120000, -1.37],
     ['B2-high-30km', 30000, -1.18], ['B3-high-10km', 10000, -0.88],
     ['B4-flight-3km', 3000, -0.39], ['B5-flight-500m', 500, -0.08], ['B6-eye', 2.2, 0.06],
   ]) SCENES.push({ name, js: flight(altitude, pitch) });
-  SCENES.push({ name: 'B7-grazing-sun', js: (i, s) => 'NMS.setLocalSunAltitude(0,12);' + flight(1800, -0.24)(i, s) });
+  SCENES.push({ name: 'B7-grazing-sun', js: (i, s) => `NMS.setLocalSunAltitude(${i},12);` + flight(1800, -0.24)(i, s) });
 }
 
 // --landing: land in the chosen site with the real L-key flow and record the

@@ -5,7 +5,8 @@ import { hash3i, hashFloat } from './rng.js';
 import { TerrainSimplex } from './terrain-noise.js';
 import { TerrainCraterField } from './terrain-crater-field.js';
 import { carveCoastalDrainage } from './coastal-drainage.js';
-import { regionalHeight } from './regional-relief.js';
+import { erodedFlank, regionalHeight } from './regional-relief.js';
+import { carveDrainage, channelAt } from './terrain-drainage.js';
 
 // terrainField of the terrain shader (terrain-wgsl.js), in single precision as
 // the GPU works it, for the few things the CPU must place where the shader
@@ -40,7 +41,7 @@ const PARAMETERS = [
   'regFreq', 'beltBias', 'warpFreq', 'warpAmp', 'contFreq', 'contAmp',
   'mountMaskLo', 'mountMaskHi', 'mountFreq', 'mountAmp', 'detailFreq',
   'detailAmp', 'plainsCalm', 'plateauAmt', 'plateauH', 'canyonAmp',
-  'canyonFreq', 'canyonWidth', 'craterAmp', 'craterFreq', 'blobAmp',
+  'type', 'craterAmp', 'craterFreq', 'blobAmp',
   'blobFreq', 'duneAmp', 'duneFreq', 'spikeAmp', 'spikeFreq',
   // generator v2: physical-wavelength relief (see height())
   'landDatum', 'landRise', 'rangeFreq', 'rangeBias', 'ridgeFreq', 'ridgeAmp', 'alpineStrength',
@@ -49,7 +50,10 @@ const PARAMETERS = [
 const NOISE_FIELDS = ['nA', 'nB', 'nC', 'nD', 'nOceanBasin'];
 
 export class TerrainHeightField {
-  constructor() { this._craterField = new TerrainCraterField(); }
+  constructor() {
+    this._craterField = new TerrainCraterField();
+    this._channel = {};
+  }
 
   // Where a land elevation falls on the palette, 0..1. Land is compressed
   // toward the datum (plains a few hundred metres up, peaks a few kilometres),
@@ -83,7 +87,10 @@ export class TerrainHeightField {
   }
 
   landMoisture(dir, maxFreq = 64) {
-    return this.nC.fbm(dir.x + 11.3, dir.y - 4.1, dir.z + 7.7, 2.4, 3, 0.5, 2.15, maxFreq);
+    const climate = this.nC.fbm(dir.x + 11.3, dir.y - 4.1, dir.z + 7.7, 2.4, 3, 0.5, 2.15, maxFreq);
+    if (!this.drainage || !this.hasLiquid) return climate;
+    const flow = channelAt(this, dir);
+    return climate + (0.28*flow.valley + 0.09*flow.fan) * (1-climate);
   }
 
   // Match the canopy channel painted by Planet.extrasAt without sampling
@@ -233,7 +240,7 @@ export class TerrainHeightField {
     } else if (p.crevasse) {
       out.w = smoothstep(0.52, 0.8, this.nB.ridged(x, y, z, 11, 3, 0.55, 2.1, maxFreq)) * 0.6;
     } else if (p.strata) {
-      const moist = this.nC.fbm(x + 11.3, y - 4.1, z + 7.7, 2.4, 3, 0.5, 2.15, maxFreq);
+      const moist = this.landMoisture(dir, maxFreq);
       out.w = Math.sin(h * 0.55 + moist * 2.0) * 0.5 + 0.5;
     }
     return out;
@@ -276,6 +283,7 @@ export class TerrainHeightField {
 
   createTerrainSnapshot() {
     return { version: 1,
+      drainage: this.drainage ? structuredClone(this.drainage) : null,
       coastalDrainage: this.coastalDrainage ? structuredClone(this.coastalDrainage) : null,
       reliefChart: this.reliefChart ? structuredClone(this.reliefChart) : null,
       parameters: Object.fromEntries(PARAMETERS.map(key => [key, this[key]])),
@@ -291,6 +299,7 @@ export class TerrainHeightField {
     if (snapshot.version !== 1) throw new Error('Unsupported terrain snapshot');
     const field = new TerrainHeightField();
     if (snapshot.material) Object.assign(field, structuredClone(snapshot.material));
+    if (snapshot.drainage) field.drainage = structuredClone(snapshot.drainage);
     if (snapshot.coastalDrainage) field.coastalDrainage = structuredClone(snapshot.coastalDrainage);
     if (snapshot.reliefChart) field.reliefChart = structuredClone(snapshot.reliefChart);
     for (const key of PARAMETERS) field[key] = snapshot.parameters[key];
@@ -383,7 +392,8 @@ export class TerrainHeightField {
     // provinces, not a mask that covers every interior
     const foothills = smoothstep(this.mountMaskLo - 0.1, this.mountMaskHi, c);
     const range = this.nD.ridged(x - 23.7, y + 8.1, z + 41.9, this.rangeFreq, 3, 0.5, 2.1, maxFreq, 0.1);
-    const mMask = foothills * smoothstep(this.rangeBias, this.rangeBias + 0.34, range * 0.62 + belt * 0.38);
+    const province = range * 0.62 + belt * 0.38;
+    const mMask = foothills * smoothstep(this.rangeBias, this.rangeBias + 0.34, province);
 
     let ridge = 0, missing = 0;
     if (mMask > 0.002) {
@@ -394,7 +404,8 @@ export class TerrainHeightField {
 
     // hills: slope-damped fBm. Strong in the foothills and rugged provinces,
     // a low swell on the calm plains
-    const hilliness = (0.36 + 0.64 * Math.max(mMask, belt * 0.55))
+    const apron = foothills * smoothstep(this.rangeBias-0.18, this.rangeBias+0.15, province);
+    const hilliness = (0.36 + 0.64 * Math.max(mMask, belt * 0.55, apron * 0.85))
       * (1 - this.plainsCalm * 0.5 * (1 - belt)) * (0.25 + 0.75 * dry);
     h += this.hillsEroded(x, y, z, maxFreq) * this.hillAmp * hilliness;
 
@@ -418,80 +429,7 @@ export class TerrainHeightField {
       h = this.applyPlateau(x, y, z, h, mMask, maxFreq);
     }
 
-    if (this.canyonAmp > 0) {
-      if (this.hasLiquid) {
-        // Keep the channel centre fixed. Only the width of the valley
-        // should be filtered, otherwise river mouths slide along the coast.
-        const channelFreq = Math.max(maxFreq, Math.min(this.fullMaxFreq, this.canyonFreq * 32));
-        const cv = this.nD.fbm(x, y, z, this.canyonFreq, 4, 0.5, 2.3, channelFreq);
-        const band = smoothstep(this.seaLevel - this.hAmp * 0.45, this.seaLevel + 4, h)
-          * (1 - smoothstep(this.seaLevel + this.hAmp * 0.035,
-            this.seaLevel + this.hAmp * 0.09, h));
-        // A river is a broad alluvial valley with a much narrower wet
-        // channel. The old single profile drove the entire strip directly to
-        // sea level; from orbit its steep banks became dotted black ink lines.
-        // Both widths expand at coarse LOD so the carved volume remains
-        // resolvable and converges continuously during approach.
-        const valleyWidth = Math.max(this.canyonWidth * 2.5, 4 / maxFreq);
-        const valleyT = 1 - Math.abs(cv) / valleyWidth;
-        if (valleyT > 0) {
-          const valleyShape = valleyT * valleyT * (3 - 2 * valleyT);
-          const valleyDepth = Math.min(this.hAmp * 0.012,
-            Math.max(0, h - this.seaLevel) * 0.55 + this.hAmp * 0.002);
-          h -= valleyShape * valleyDepth * band;
-        }
-        // In a drowned valley the tidal mouth is wider than the upstream
-        // channel. Use the natural datum so moving the water level does not
-        // move the valley. A tributary can open into the same floodplain.
-        const mouth = this.tidalCoast ? 1 - smoothstep(5, 95, h - this.landDatum) : 0;
-        const channelWidth = Math.max(this.canyonWidth * (0.72 + mouth * 0.86), 2.5 / maxFreq);
-        const channelT = 1 - Math.abs(cv) / channelWidth;
-        if (channelT > 0) {
-          const channelShape = channelT * channelT * (3 - 2 * channelT);
-          const channelTarget = this.seaLevel - this.hAmp * 0.018;
-          h = lerp(h, Math.min(h, channelTarget), channelShape * band * 0.9);
-        }
-
-        // tributaries: a finer branching carve feeding the main channels,
-        // so valleys form dendritic drainage networks like real watersheds
-        const cv2 = this.nD.fbm(x + 7.7, y - 3.3, z + 1.1, this.canyonFreq * 3.1, 3, 0.5, 2.25, channelFreq);
-        const cw2 = Math.max(this.canyonWidth * 0.82, 2.5 / maxFreq);
-        const t2 = 1 - Math.abs(cv2) / cw2;
-        if (t2 > 0) {
-          const tt2 = t2 * t2 * (3 - 2 * t2) * (this.canyonWidth * 0.55 / cw2);
-          const band2 = smoothstep(this.seaLevel - this.hAmp * 0.35, this.seaLevel + 3, h) *
-                        (1 - smoothstep(this.seaLevel + this.hAmp * 0.02, this.seaLevel + this.hAmp * 0.05, h));
-          const tributaryTarget = this.seaLevel - this.hAmp * 0.008;
-          const floodplain = Math.min(this.hAmp * 0.006, Math.max(0, h - this.seaLevel) * 0.4 + this.hAmp * 0.001);
-          h -= tt2 * floodplain * band2;
-          h = lerp(h, Math.min(h, tributaryTarget), tt2 * band2 * 0.68);
-        }
-      } else {
-        // Dry canyons keep their width resolved by scaling the LOD guard with
-        // canyonFreq so coarse meshes carve broad valleys instead of sawtooth walls.
-        const canyonCap = maxFreq * 0.35;
-        const cv = this.nD.fbm(x, y, z, this.canyonFreq, 3, 0.48, 2.0, canyonCap);
-        const baseCw = Math.max(this.canyonWidth * 1.5, 0.12);
-        const cw = Math.max(baseCw, (6.0 * this.canyonFreq) / Math.max(maxFreq, 1));
-        const depthScale = baseCw / cw;
-        const t = 1 - Math.abs(cv) / cw;
-        if (t > 0) {
-          const tt = t * t * (3 - 2 * t) * depthScale;
-          const band = smoothstep(-this.hAmp * 0.3, 0, h)
-            * (1 - smoothstep(this.hAmp * 0.45, this.hAmp * 0.8, h));
-          h -= tt * this.canyonAmp * 0.55 * band;
-        }
-        const cv2 = this.nD.fbm(x + 7.7, y - 3.3, z + 1.1, this.canyonFreq * 3.1, 2, 0.48, 2.0, canyonCap);
-        const baseCw2 = Math.max(this.canyonWidth * 1.1, 0.09);
-        const cw2 = Math.max(baseCw2, (6.0 * this.canyonFreq * 3.1) / Math.max(maxFreq, 1));
-        const t2 = 1 - Math.abs(cv2) / cw2;
-        if (t2 > 0) {
-          const tt2 = t2 * t2 * (3 - 2 * t2) * (baseCw2 / cw2);
-          const band2 = smoothstep(-this.hAmp * 0.25, 0, h) * (1 - smoothstep(this.hAmp * 0.4, this.hAmp * 0.7, h));
-          h -= tt2 * this.canyonAmp * 0.24 * band2;
-        }
-      }
-    }
+    if (mMask > 0.002) h = erodedFlank(this, dir, h, maxFreq, mMask-0.002, _ridge);
 
     if (this.craterAmp > 0) {
       const craterBlend = frequencyBlend(this.craterFreq * 6, maxFreq);
@@ -524,6 +462,8 @@ export class TerrainHeightField {
       h += this.spikes(x, y, z, this.spikeFreq, this.spikeAmp) * spikeBlend;
     }
 
+    // Runoff routes over the cratered surface, including low impact rims.
+    if (this.drainage && this.canyonAmp > 0) h = carveDrainage(this, dir, h, maxFreq);
     if (this.tidalCoast && Math.abs(h - this.landDatum) < 180) {
       // Resistant headlands rise behind a wave-cut bench; intervening soft
       // coast stays open to beaches. Both follow the actual terrain, so the
@@ -592,45 +532,27 @@ export class TerrainHeightField {
     return bank > 0 && bank < 1800 ? shape ?? this.lowlandShape(dir, maxFreq) : 0;
   }
 
-  // Broad interfluves separated by winding hollows. The main fold and
-  // its smaller cross-cutting ravines share the planet's continuous 3D
-  // domain. Negative values mark sheltered ground in the terrain shader.
+  // Signed weathering on rolling interfluves. An absolute-value contour
+  // would turn every zero crossing into a closed ditch seen from orbit.
+  // Reserve the deep, damp troughs for actual converging flow paths.
   lowlandShape(dir, maxFreq) {
     const f = this.hillFreq * 0.79;
-    const coarse = frequencyBlend(f * 3, maxFreq);
-    if (coarse <= 0) return 0;
+    const coarse = frequencyBlend(f * 1.65, maxFreq);
+    if (!coarse) return 0;
     const x = dir.x * f, y = dir.y * f, z = dir.z * f;
     const fold = this.nA.noise(x + 27.1, y - 11.3, z + 6.7);
-    const detail = frequencyBlend(f * 9, maxFreq);
-    const cut = detail > 0 ? this.nD.noise(x * 3.13, y * 3.13 + 19.7, z * 3.13) : 0;
-    const cross = cut * detail;
-    const bank = Math.abs(fold + 0.14 * cross);
-    const valley = 1 - smoothstep(0.025, 0.32, bank);
-    const shelf = smoothstep(0.18, 0.68, bank);
-    // Side valleys widen at the foot of the bank and die out on the
-    // divide. Offset their axes with the signed fold so the opposing
-    // slopes don't meet in a grid of straight, four-way crossings.
-    const flank = smoothstep(0.015, 0.16, bank) * (1 - smoothstep(0.37, 0.78, bank));
-    const offset = cut + fold * (0.48 + 0.32 * fold);
-    const fine = frequencyBlend(f * 22, maxFreq);
-    // Restrict bank erosion to the catchment. Its influence reaches zero
-    // before either sampling boundary so refinement cannot open a seam.
-    let bend = 0;
-    if (fine > 0 && flank > 0 && Math.abs(offset) < 0.72) {
-      bend = this.nB.noise(x * 9.3 - 13.1, y * 9.3, z * 9.3 + 41.7) * fine;
+    const detail = frequencyBlend(f * 5, maxFreq);
+    const cut = detail ? this.nD.noise(x * 2.71, y * 2.71 + 19.7, z * 2.71) * detail : 0;
+    const fine = frequencyBlend(f * 15, maxFreq);
+    const bend = fine ? this.nB.noise(x * 6.8 - 13.1, y * 6.8, z * 6.8 + 41.7) * fine : 0;
+    const bank = fold + 0.32*cut;
+    const gully = smoothstep(0.13, 0.72, -bank) * smoothstep(-0.2, 0.58, cut + bend*0.25);
+    let shape = 0.79*bank + 0.085*bend - 0.41*gully;
+    if (this.drainage) {
+      const flow = channelAt(this, dir);
+      shape = shape * (1 - 0.78*flow.valley) - 0.65*flow.valley - 0.38*flow.bed + 0.32*flow.fan;
     }
-    const width = 0.29 + 0.16 * valley + 0.065 * bend;
-    const tributary = detail * flank * (1 - smoothstep(0.0, width, Math.abs(offset + 0.085 * bend)));
-    // Meandering wet bottom inside a broader floodplain. Move the bed
-    // within the parent valley without shifting its enclosing shoulders.
-    const bottom = Math.abs(fold + cross * (0.17 + 0.07 * cut));
-    const floor = 1 - smoothstep(0.008, 0.115, bottom);
-    // Branching gullies merge as the bank narrows downhill. The secondary
-    // cut only develops where we can resolve it, away from the divide.
-    const fork = Math.abs(offset - 0.12 * bend) - 0.38 * smoothstep(0.12, 0.65, bank);
-    const branch = fine * flank * (1 - smoothstep(0.0, 0.19, Math.abs(fork)));
-    return coarse * (0.84 * shelf - 0.48 * valley - 0.54 * floor
-      + 0.23 * cross - (0.49 - 0.14 * bend) * tributary - 0.32 * branch);
+    return coarse * shape;
   }
 
   // A second divide cuts across the principal range. Only the middle
@@ -763,7 +685,7 @@ export class TerrainHeightField {
       // so an octave's own sign-flipping crest never cancels prior slope into a needle spike.
       const dk = 2 * ridge * slopeK * sign * weight * blend * (amp * 2);
       const radial = _g.x * x + _g.y * y + _g.z * z;
-      if (o === 0 && residual && this.alpineStrength) {
+      if (o === 0 && residual) {
         // A damped step towards the principal crest, in planet units.
         // Regularise near saddles and attenuate it on the valley floor.
         const tx = _g.x - radial * x, ty = _g.y - radial * y, tz = _g.z - radial * z;
