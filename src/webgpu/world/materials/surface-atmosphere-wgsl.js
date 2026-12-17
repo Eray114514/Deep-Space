@@ -39,6 +39,10 @@ var<private> gFallbackSunTrans: vec3f = vec3f(1.0);
 // How much of the sun the surface's own relief lets through at this pixel:
 // a material that marches its height map writes it, the rest leave it at 1.
 var<private> gSunContact: f32 = 1.0;
+// x is the primary sun's regional visibility, y is residency. Oceans,
+// other suns and uncovered regions retain the planetary horizon.
+var<private> gRidgeSun: vec2f = vec2f(1.0,0.0);
+var<private> gRidgeDirection: vec3f = vec3f(0.0);
 
 // Driver atan/acos approximations can shift steep regional terrain by metres.
 // Reduce atan to |x| <= tan(pi/8), then use the convergent odd series.
@@ -188,10 +192,12 @@ fn surfaceCloudLighting(direction: vec3f) -> f32 {
 fn surfaceMacroTerrainShadow(localPos: vec3f, direction: vec3f) -> f32 {
   let bodyR = U.uMacroBodyR;
   let surfaceRange = U.uMacroTerrainRange;
-  if (surfaceRange <= 1.0 || bodyR <= 1000.0) { return 1.0; }
+  let local = gRidgeSun.y * smoothstep(0.998,0.9998,dot(direction,gRidgeDirection));
+  if (local >= 1.0) { return gRidgeSun.x; }
+  if (surfaceRange <= 1.0 || bodyR <= 1000.0) { return mix(1.0,gRidgeSun.x,local); }
   let radial = normalize(localPos);
   let sunMu = dot(radial, direction);
-  if (sunMu <= -0.08 || sunMu >= 0.62) { return 1.0; }
+  if (sunMu <= -0.08 || sunMu >= 0.62) { return mix(1.0,gRidgeSun.x,local); }
   var horizDir = direction - radial * sunMu;
   let horizLen = length(horizDir);
   if (horizLen < 1e-4) { return 1.0; }
@@ -210,7 +216,7 @@ fn surfaceMacroTerrainShadow(localPos: vec3f, direction: vec3f) -> f32 {
   }
   let lowSunWeight = 1.0 - smoothstep(0.42, 0.62, sunMu);
   let penumbra = 1.0 - smoothstep(0.008, 0.085, maxExcess) * 0.82 * lowSunWeight;
-  return clamp(penumbra, 0.18, 1.0);
+  return mix(clamp(penumbra, 0.18, 1.0),gRidgeSun.x,local);
 }
 
 fn surfaceSunTransmission(direction: vec3f) -> vec3f {

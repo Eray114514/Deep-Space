@@ -57,6 +57,7 @@ fn atmosphereSampleBoundary(t0: f32, t1: f32, closest: f32, fraction: f32) -> f3
 
 export function makeAtmosphereTransportWGSL({
   viewSteps = ATMOSPHERE_VIEW_STEPS,
+  boundaryLayer = false,
   opticalDepthTex = 'tOpticalDepth',
   opticalDepthSampler = 'sOpticalDepth',
   multipleScatteringTex = 'tMultipleScattering',
@@ -160,7 +161,9 @@ fn starScatterWithPhase(
         + U.uBetaOzone * sunDepth.z;
       let transmission = exp(-min(opticalDepth, vec3f(50.0)));
       let coefficient = U.uBetaRayleigh * rayleighDensity * rayleighPhase
-        + U.uBetaMieScatter * mieDensity * miePhase;
+        + U.uBetaMieScatter * mieDensity * ${boundaryLayer
+          ? 'mix(miePhase, rayleighPhase, 0.60 * gLowAerosol / (1.0 + gLowAerosol))'
+          : 'miePhase'};
       direct = coefficient * transmission * (visibility * eclipse);
     }
   }
@@ -210,6 +213,7 @@ fn mediumStep(L: ptr<function, vec3f>, T: ptr<function, vec3f>, extinction: vec3
   *T *= transmission;
 }
 
+${boundaryLayer ? 'var<private> gLowAerosol: f32 = 0.0;' : ''}
 var<private> gAirPhasesReady: bool = false;
 var<private> gAirHasSun0: bool = false;
 var<private> gAirHasSun1: bool = false;
@@ -235,7 +239,11 @@ fn airSample(position: vec3f, direction: vec3f, distance: f32, extinction: ptr<f
   let altitude = max(0.0, radius - U.uGroundR);
   if (U.uEnabled < 0.5 || altitude > U.uTopAltitude) { return; }
   let rayleighDensity = exp(-altitude / U.uRayleighScaleHeight) * U.uDensityScale;
-  let mieDensity = exp(-altitude / U.uMieScaleHeight) * U.uDensityScale;
+  let mieProfile = exp(-altitude / U.uMieScaleHeight);
+  // The extra half-scale-height aerosol participates in the same extinction,
+  // stellar phase, eclipse and in-scattering as the clear atmosphere.
+  ${boundaryLayer ? 'gLowAerosol = mieProfile * U.uBoundaryLayer;' : ''}
+  let mieDensity = mieProfile * U.uDensityScale${boundaryLayer ? ' * (1.0 + gLowAerosol)' : ''};
   *extinction = U.uBetaRayleigh * rayleighDensity + U.uBetaMieExtinction * mieDensity
     + U.uBetaOzone * ozoneDensity(altitude) * U.uDensityScale;
   if (gAirPhasesReady) {

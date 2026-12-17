@@ -1,12 +1,20 @@
 import { DataTexture, LinearFilter, RGBAFormat, Vector4 } from 'three';
-import { pageCount, RATIO, ROW, SIDE, PAGE } from '../../terrain-material-pages.js';
+import { pageCount, RATIO, ROW, SIDE, PAGE, LIGHT_SIDE } from '../../terrain-material-pages.js';
 
 // Table and physical pages share one allocation and one binding. Each
 // (face,mip) gets a 16x16 torus. Absolute coordinates are tagged so an old
-// page can never reappear after a warp. A third texel stores corner weights.
+// page can never reappear after a warp. A second texel stores corner weights.
 const columns = 16, capacity = columns * 10, header = 12;
 const width = ROW * columns, height = header + capacity / columns * SIDE;
-const indexOf = (face, mip, x, y) => (face * 2 + mip) * width + ((y & 15) * 16 + (x & 15)) * 3;
+const indexOf = (face, mip, x, y) => (face * 2 + mip) * width + ((y & 15) * 16 + (x & 15)) * 2;
+// The torus address already represents the low four bits of each axis.
+// Pack the remaining two twelve-bit tags and physical slot into one load.
+export function writePageTag(pixels, k, x, y, slot) {
+  pixels[k] = x >> 4;
+  pixels[k+1] = y >> 4;
+  pixels[k+2] = (x >> 12) | ((y >> 8) & 240);
+  pixels[k+3] = slot + 1;
+}
 const keyOf = (face, mip, x, y) => ((face * 2 + mip) * 65536 + y) * 65536 + x;
 const project = [
   (x,y,z) => [x,-z,y], (x,y,z) => [-x,z,y],
@@ -133,9 +141,10 @@ export class TerrainPageCache {
     if (rects.length) this.fadeUntil = now + 380;
     if (!rects.length && !this.fadeUntil && this.lastWanted === this.wanted) return;
     if (now >= this.fadeUntil) this.fadeUntil = 0;
+    const changed = this.lastWanted !== this.wanted || rects.length !== 0;
     this.lastWanted = this.wanted;
     const pixels = this.map.image.data;
-    pixels.fill(0, 0, width*header*4);
+    if (changed) pixels.fill(0, 0, width*header*4);
     // Shared corners interpolate confidence across page boundaries. A
     // missing neighbour falls back continuously to its resident parent.
     for (const key of this.wanted) {
@@ -143,22 +152,26 @@ export class TerrainPageCache {
       if (!entry) continue;
       const { face, mip, x, y, n } = entry.page;
       const k = indexOf(face, mip, x, y)*4;
-      pixels[k] = x; pixels[k+1] = x >> 8; pixels[k+2] = y; pixels[k+3] = y >> 8;
-      pixels[k+4] = entry.slot + 1;
+      if (changed) writePageTag(pixels,k,x,y,entry.slot);
+      const corners = entry.corners ??= new Float64Array(4);
       for (let corner = 0; corner < 4; corner++) {
-        const a = x + (corner & 1), b = y + (corner >> 1);
-        let age = 1;
-        for (let v = Math.max(0,b-1); v <= Math.min(n-1,b); v++) {
-          for (let u = Math.max(0,a-1); u <= Math.min(n-1,a); u++) {
-            const id = keyOf(face,mip,u,v);
-            const neighbour = this.wanted.has(id) && this.entries.get(id);
-            age = neighbour ? Math.min(age,(now-neighbour.born)/360) : 0;
+        if (changed) {
+          const a = x + (corner & 1), b = y + (corner >> 1);
+          let born = entry.born;
+          for (let v = Math.max(0,b-1); v <= Math.min(n-1,b); v++) {
+            for (let u = Math.max(0,a-1); u <= Math.min(n-1,a); u++) {
+              const id = keyOf(face,mip,u,v);
+              const neighbour = this.wanted.has(id) && this.entries.get(id);
+              born = neighbour ? Math.max(born,neighbour.born) : Infinity;
+            }
           }
+          corners[corner] = born;
         }
-        pixels[k+8+corner] = Math.round(255*age*age*(3-2*age));
+        const age = Math.max(0,Math.min(1,(now-corners[corner])/360));
+        pixels[k+4+corner] = Math.round(255*age*age*(3-2*age));
       }
     }
-    rects.push({ x: 0, y: 0, width: 768, height: header });
+    rects.push({ x: 0, y: 0, width: 512, height: header });
     this.map.needsUpdate = true;
     this.map.userData.uploadRegions = { version: this.map.version, rects };
   }
@@ -171,22 +184,42 @@ struct BedSample {
   cover: vec4f,
   weight: f32,
   variance: f32,
+  light: vec3f,
 }
 
-fn sampleBed(chart: vec2f, face: i32, mip: i32) -> BedSample {
+// Transform the sun with the Jacobian of the angular chart. Interpolate
+// the horizon and the opposite lit wall between neighbouring octants.
+fn ridgeLight(ray: vec2f, l: vec4f, r: vec4f) -> vec3f {
+  let u = abs(ray);
+  let ew = select(vec2f(r.x,l.x),vec2f(l.x,r.x),ray.x>0.0);
+  let ns = select(vec2f(r.z,l.z),vec2f(l.z,r.z),ray.y>0.0);
+  let ne = select(vec2f(r.y,l.y),vec2f(l.y,r.y),ray.y>0.0);
+  let nw = select(vec2f(r.w,l.w),vec2f(l.w,r.w),ray.y>0.0);
+  let h = mix(select(ew,ns,u.y>u.x), select(nw,ne,ray.x*ray.y>0.0),
+    min(u.x,u.y)/max(0.00001,max(u.x,u.y)));
+  return vec3f(h,0.125*(dot(l,l)+dot(r,r)));
+}
+
+fn sampleBed(chart: vec2f, face: i32, mip: i32, ray: vec2f) -> BedSample {
   var bed: BedSample;
   let n = U.uBed.x / select(1.0, ${RATIO}.0, mip == 1);
   let page = clamp(chart*n, vec2f(0.0), vec2f(n-0.0001));
   let cell = min(vec2i(page), vec2i(i32(n)-1));
   let frac = page - vec2f(cell);
-  let addr = vec2i(3*((cell.x & 15) + 16*(cell.y & 15)), face*2 + mip);
+  let addr = vec2i(2*((cell.x & 15) + 16*(cell.y & 15)), face*2 + mip);
   let tag = vec4i(round(textureLoad(uBeds, addr, 0)*255.0));
-  let slot = i32(round(textureLoad(uBeds, addr+vec2i(1,0), 0).r*255.0)) - 1;
-  if (slot < 0 || any(cell != tag.xz + tag.yw*256)) { return bed; }
-  let coverage = textureLoad(uBeds, addr+vec2i(2,0), 0);
+  let slot = tag.w - 1;
+  if (slot < 0 || any(cell / 16 != tag.xy + vec2i(tag.z & 15, tag.z / 16)*256)) { return bed; }
+  let coverage = textureLoad(uBeds, addr+vec2i(1,0), 0);
   let ramp = mix(coverage.xy, coverage.zw, frac.y);
   bed.weight = mix(ramp.x, ramp.y, frac.x);
   let start = vec2f(f32(slot % ${columns})*${ROW}.0, ${header}.0 + f32(slot / ${columns})*${SIDE}.0);
+  if (mip == 1) {
+    let light = start + vec2f(${3*SIDE}.5,0.5) + frac * ${LIGHT_SIDE-1}.0;
+    let l = textureSampleLevel(uBeds,uBedsSampler,light*U.uBed.zw,0.0);
+    let r = textureSampleLevel(uBeds,uBedsSampler,(light+vec2f(0,${LIGHT_SIDE}.0))*U.uBed.zw,0.0);
+    bed.light = ridgeLight(ray,l,r);
+  }
   let pos = start + 1.0 + frac * ${PAGE}.0;
   bed.pigment = textureSampleLevel(uBeds,uBedsSampler,pos*U.uBed.zw,0.0);
   bed.moment = textureSampleLevel(uBeds,uBedsSampler,(pos+vec2f(${SIDE}.0,0))*U.uBed.zw,0.0);
@@ -198,21 +231,26 @@ fn terrainBed(n: vec3f, distance: f32, footprint: f32) -> BedSample {
   let a = abs(n);
   var face = 0;
   var uv: vec2f;
+  var d: vec3f;
+  let sun = U.uCanopySun;
   if (a.x >= max(a.y,a.z)) {
     face = select(1,0,n.x >= 0.0);
     uv = vec2f(-sign(n.x)*n.z,n.y)/a.x;
+    d = sun.zyx * vec3f(-sign(n.x),1,sign(n.x));
   } else if (a.y >= a.z) {
     face = select(3,2,n.y >= 0.0);
     uv = vec2f(n.x,-sign(n.y)*n.z)/a.y;
+    d = sun.xzy * vec3f(1,-sign(n.y),sign(n.y));
   } else {
     face = select(5,4,n.z >= 0.0);
     uv = vec2f(sign(n.z)*n.x,n.y)/a.z;
+    d = sun * vec3f(sign(n.z),1,sign(n.z));
   }
   let chart = atan(uv) * 0.63661977237 + 0.5;
-  var bed = sampleBed(chart, face, 1);
+  var bed = sampleBed(chart, face, 1, (d.xy-d.z*uv)/(1.0+uv*uv));
   let fineK = 1.0 - smoothstep(0.95, 2.85, max(distance,footprint*80.0)/U.uBed.y);
   if (fineK > 0.001) {
-    let fine = sampleBed(chart, face, 0);
+    let fine = sampleBed(chart, face, 0, vec2f(0.0));
     let alpha = fine.weight * fineK;
     bed.pigment = mix(bed.pigment,fine.pigment,alpha);
     bed.moment = mix(bed.moment,fine.moment,alpha);

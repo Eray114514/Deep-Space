@@ -4,7 +4,8 @@ import { wgslStructFromLayout, fullscreenVsWGSL, depthHelpersWGSL } from '../com
 import { atmosphereTransportUniformLayout, makeAtmosphereTransportWGSL } from './atmosphere-transport-wgsl.js';
 import { cloudLiftWGSL, surfaceLightingLayout, surfaceShadowWGSL, weatherAtlasWGSL } from '../cloud/cloud-field-wgsl.js';
 
-export const atmospherePassUniformLayout = [...atmosphereTransportUniformLayout, ...surfaceLightingLayout];
+export const atmospherePassUniformLayout = [...atmosphereTransportUniformLayout, ...surfaceLightingLayout,
+  ['uBoundaryLayer', 'f32']];
 
 export const atmospherePassTextures = {
   1: { uniform: 'tBase', kind: '2d', sampler: true },
@@ -36,7 +37,7 @@ ${surfaceShadowWGSL}
 
 ${fullscreenVsWGSL}
 ${depthHelpersWGSL}
-${makeAtmosphereTransportWGSL({ viewSteps: ATMOSPHERE_VIEW_STEPS })}
+${makeAtmosphereTransportWGSL({ viewSteps: ATMOSPHERE_VIEW_STEPS, boundaryLayer: true })}
 
 fn isNonFinite3(v: vec3f) -> bool {
   let bits = bitcast<vec3u>(v);
@@ -95,10 +96,16 @@ fn isNonFinite3(v: vec3f) -> bool {
   // relative density change to 1% and keep the original quadrature around
   // sunset, in eclipses, and for secondary lights and long rays.
   let shortSpan = min(20.0, 0.01 * min(U.uMieScaleHeight, U.uRayleighScaleHeight));
-  if (hasSurface && span <= shortSpan && t0 == 0.0 && U.uEclipseEnabled < 0.5
+  if (hasSurface && span < 16000.0 && t0 == 0.0 && U.uEclipseEnabled < 0.5
       && U.uLocalOccluderCount == 0 && U.uSunEnergy1 <= 0.00001
-      && dot(U.uCameraLocal, U.uSunDirection0) > 0.12 * U.uGroundR) {
-    steps = 1;
+      && dot(U.uCameraLocal, U.uSunDirection0) > 0.12 * length(U.uCameraLocal) + span) {
+    // For a grazing view the optical path can be long even when the
+    // density barely changes. Bound the total vertical excursion with
+    // radial velocity and curvature, keeping the full limb integration.
+    let vertical = span * (abs(dot(normalize(U.uCameraLocal),direction)) + span/(2.0*U.uGroundR));
+    let scale = min(U.uMieScaleHeight,U.uRayleighScaleHeight);
+    let slices = 3.0 + 2.8*vertical/scale + span/4800.0;
+    steps = select(min(steps,i32(ceil(slices))),1,span <= shortSpan);
   }
   var radiance: vec3f;
   var transmittance: vec3f;

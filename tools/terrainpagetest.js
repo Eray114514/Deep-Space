@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { Vector3 } from 'three';
 import { Planet } from '../src/planet.js';
 import { TerrainHeightField } from '../src/terrain-height-field.js';
-import { MaterialBaker, PAGE, SIDE, ROW, RATIO, pageCount } from '../src/terrain-material-pages.js';
-import { TerrainPageCache, requestedPages } from '../src/webgpu/world/terrain-page-cache.js';
+import { MaterialBaker, PAGE, SIDE, ROW, RATIO, LIGHT_SIDE, bakeHorizon, pageCount } from '../src/terrain-material-pages.js';
+import { TerrainPageCache, requestedPages, writePageTag } from '../src/webgpu/world/terrain-page-cache.js';
 import { canonicalHomeBody } from './canonical-planet-fixture.js';
 
 const { spec, tuning } = canonicalHomeBody();
@@ -21,6 +21,28 @@ const a = baker.bake(base);
 const east = baker.bake({ ...base, x: base.x + 1 });
 const north = baker.bake({ ...base, y: base.y + 1 });
 const parent = baker.bake(coarse);
+// Check the light lattice separately from the colour gutters. Adjacent
+// pages share both the first ray and its thousands-of-metres hinterland.
+const next = baker.bake({ ...coarse, x: coarse.x + 1 });
+for (let j = 0; j < SIDE; j++) {
+  const k = 4*(j*ROW+3*SIDE);
+  const border = k + (LIGHT_SIDE-1)*4;
+  assert.deepEqual(parent.subarray(border,border+4), next.subarray(k,k+4));
+}
+const rays = new Uint8Array(8);
+const relief = (x,y) => ({ x: x/10000, y: y/10000, z: 1, h: y===0 && x===12 ? 1207 : 0 });
+bakeHorizon(relief,0,0,1000000,rays,0,4);
+assert.equal(rays[0],180, '45 degree eastern skyline');
+assert.ok(rays.slice(1).every(v=>v===0), 'open sky elsewhere');
+bakeHorizon(relief,0,0,20000000,rays,0,4);
+assert.equal(rays[0],13, 'same wall subtends a lower angle farther away');
+const tag = new Uint8Array(4);
+for (const x of [0,15,16,255,256,4096,65535]) for (const y of [0,16,912,61440,65535]) {
+  writePageTag(tag,0,x,y,159);
+  assert.equal(tag[3],160);
+  assert.equal((x & 15) + 16*(tag[0] + (tag[2]&15)*256), x);
+  assert.equal((y & 15) + 16*(tag[1] + (tag[2]>>4)*256), y);
+}
 const offset = (x, y, p, c) => 4*(y*ROW + p*SIDE + x) + c;
 assert.deepEqual(a, new MaterialBaker(field).bake(base), 'generation order independent');
 for (let p = 0; p < 3; p++) for (let c = 0; c < 4; c++) {

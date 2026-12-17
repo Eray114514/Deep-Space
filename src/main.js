@@ -6670,6 +6670,8 @@ function ambience(dt = 1 / 60) {
     const transit = p.cloudTransit && Number.isFinite(transitOffset.lengthSq()) ? p.cloudTransit(transitOffset) : 0;
     const weatherDirection = p.worldOffsetToLocal?.(_up, _v3).normalize() || _up;
     activeWeather = p.weatherAt?.(weatherDirection) || null;
+    p.surfaceAerosol = clamp((activeWeather?.humidity ?? 0.5) * 1.8
+      + (activeWeather?.coverage ?? 0) * 0.45 + (activeWeather?.precipitation ?? 0) * 0.8, 0, 3);
     const eyeWater = p.sampleWaterSurface?.(p.worldPositionToLocal(nav.pos, _v2),
       p.weatherHours, { normal: false });
     envUnderwater = !!eyeWater?.wet && eyeWater.clearance < (wasUnderwater ? 0.12 : -0.08);

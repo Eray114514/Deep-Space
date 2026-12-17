@@ -33,6 +33,15 @@ function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
+// Local weather cannot describe a whole visible hemisphere from orbit.
+// Limit it to the full-resolution depth pass. The reduced cloud history
+// uses its own representative depth, which diverges at ridgelines.
+export function boundaryAerosol(planet, altitude) {
+  if (planet.liquid !== 'water' && planet.liquid !== 'toxic') return 0;
+  const layer = 1 - THREE.MathUtils.smoothstep(altitude, 6500, 24000);
+  return layer * (1.35 + (planet.surfaceAerosol ?? 0.9));
+}
+
 function groundAlbedo(planet) {
   const palette = planet?.palU;
   if (!palette) return new THREE.Color(0.18, 0.2, 0.16);
@@ -70,6 +79,7 @@ export class AtmospherePassWebGPU {
 
     this.uniforms = {
       ...atmosphereUniforms(camera || undefined),
+      uBoundaryLayer: { value: 0 },
       tBase: { value: null },
       tSceneDepth: { value: null },
     };
@@ -110,6 +120,7 @@ export class AtmospherePassWebGPU {
     this.uniforms.uEnabled.value = this.activePlanet && this.visualEnabled ? 1 : 0;
     if (!this.activePlanet) {
       this.activeCache = null;
+      this.uniforms.uBoundaryLayer.value = 0;
       this.lutTexture = null;
       this.profileState = null;
       this.uniforms.tOpticalDepth.value = null;
@@ -184,6 +195,7 @@ export class AtmospherePassWebGPU {
     _cameraOffset.add(_eyeOffset.setFromMatrixPosition(this.camera.matrixWorld));
     planet.worldOffsetToLocal?.(_cameraOffset, _localCamera);
     u.uCameraLocal.value.copy(_localCamera);
+    u.uBoundaryLayer.value = boundaryAerosol(planet, _localCamera.length() - planet.R);
     _rotation.makeRotationFromQuaternion(planet._invFrame);
     u.uWorldToLocal.value.copy(_rotation);
     u.uRadianceScale.value = planet.stellarLightField?.radianceScale ?? 3.2;
