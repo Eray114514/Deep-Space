@@ -182,7 +182,7 @@ export class SurfaceCells {
     this.soilRevision=0;
   }
 
-  update(planet,camera,budget) {
+  update(planet,camera,budget,warming=false) {
     (this.camera??=new THREE.Vector3()).copy(camera);
     if (this.planet !== planet) {
       this.baseContact=null;
@@ -221,7 +221,9 @@ export class SurfaceCells {
       this.anchor.copy(ground);
       const up=ground.clone().normalize(), radius=this.radius+2*margin;
       const large=this.wood || this.radius>24*this.size;
-      const scan=large && this.cells.length ? scanCells(up,planet,this.size,radius,true,true) : null;
+      // In flight the cold wide and crest fields may cover 10k cells
+      // before a single one is published. Slice those scans too.
+      const scan=large && (this.cells.length || warming) ? scanCells(up,planet,this.size,radius,true,true) : null;
       const plan=scan ? null : discover(up,planet,this.size,radius);
       this.job={scan,plan,index:0,cells:[],distances:[],contactCells:0,contactLimit:0,published:0};
     }
@@ -244,11 +246,16 @@ export class SurfaceCells {
     const grass=!this.wood && !this.shrub;
     let laid=false;
     if (!job.settling) {
+      // Build the next grass cache during the already budgeted traversal.
+      // Sweeping both discs, a temporary key set and thousands of deletes
+      // at publication could take longer than the entire frame grant.
+      if (grass && !job.index && this.cache.size > job.plan.length * 1.65) job.retain=new Map();
       do {
         const cell=job.plan[job.index++];
         if (!cell) break;
         if (!this.cache.has(cell.key)) this.cache.set(cell.key,describe(planet,cell,this));
         const saved=this.cache.get(cell.key);
+        job.retain?.set(cell.key,saved);
         if (saved) {
           if (this.shrub || (this.wood && cell.distance<=contactReach)) {
             saved.contact??=contactSamples(planet,saved,this.wood,this.stride,this.shrub,this.shrubDensity,this.rootDensity);
@@ -267,7 +274,8 @@ export class SurfaceCells {
         return;
       }
       this.initial=false;
-      if (this.cache.size>job.plan.length*2) {
+      if (job.retain) this.cache=job.retain;
+      else if (!grass && this.cache.size>job.plan.length*2) {
         const keep=new Set(job.plan.map(c=>c.key));
         for (const key of this.cache.keys()) if (!keep.has(key)) this.cache.delete(key);
       }

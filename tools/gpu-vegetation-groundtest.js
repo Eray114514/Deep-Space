@@ -103,6 +103,18 @@ const data=[];
   const wide = new SurfaceCells(false,230);
   wide.contactReach = 0;
   wide.update(planet,eye,Infinity);
+  const staged = new SurfaceCells(false,230);
+  staged.contactReach = 0;
+  staged.update(planet,eye,0,true);
+  assert.ok(staged.job.scan && !staged.cells.length);
+  staged.update(planet,eye,Infinity,true);
+  assert.deepEqual(staged.words,wide.words);
+  const old = staged.cache;
+  for (let i=1;i<=wide.cache.size;i++) old.set(-i,null);
+  staged.lastGround = null;
+  staged.update(planet,eye.clone().setY(eye.y + 80),Infinity);
+  assert.notEqual(staged.cache,old);
+  assert.ok(!staged.cache.has(-1));
   wide.lastGround = null;
   eye.y += 80;
   wide.update(planet,eye,0);
@@ -111,6 +123,11 @@ const data=[];
   let result;
   do { result = wide.job.scan.next(); } while (!result.done);
   assert.deepEqual(result.value,plan);
+  assert.deepEqual([...staged.cache.keys()],plan.map(c=>c.key));
+  wide.job.scan=null;
+  wide.job.plan=plan;
+  wide.update(planet,eye,Infinity);
+  assert.deepEqual(staged.words,wide.words);
 }
 for (const wood of [false,true]) {
   const normal=(wood ? new Vector3(0.7340454700367439,-0.2613807969566355,0.6267833173440799)
