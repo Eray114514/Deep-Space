@@ -82,7 +82,7 @@ export class VegetationVisibility {
     this.axisV.toArray(this.axes,4);
     this.device.queue.writeBuffer(this.shelter,0,this.axes);
     if (this.shelterMap !== map || this.shelterVersion !== map.version) {
-      this.device.queue.writeBuffer(this.shelter,32,map.image.data);
+      this.device.queue.writeBuffer(this.shelter,32,map.image.data,0,SHELTER_SIZE ** 2);
       this.shelterMap = map;
       this.shelterVersion = map.version;
     }

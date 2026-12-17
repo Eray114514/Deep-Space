@@ -58,18 +58,41 @@ export class ScrubContact {
     v.set(this.v.x, this.v.y, this.v.z, 0.5 + eye.dot(this.v) - this.y);
   }
 
-  stamp(root, radius, strength, dx = 0, dy = 0) {
+  stamp(root, radius, strength, dx = 0, dy = 0, start = 0) {
     const x = (root.dot(this.u) - this.x + 0.5) * SIZE - 0.5 + dx / STEP;
     const y = (root.dot(this.v) - this.y + 0.5) * SIZE - 0.5 + dy / STEP;
     const r = radius / STEP, k = 1 / (r * r);
     const x1 = Math.min(SIZE - 1, Math.floor(x+r)), y1 = Math.min(SIZE - 1, Math.floor(y+r));
     const data = this.map.image.data;
     for (let j = Math.max(0, Math.ceil(y-r)); j <= y1; j++) {
-      const row = j * SIZE, w = 1 - (y-j)*(y-j)*k;
+      const row = start + j * SIZE, w = 1 - (y-j)*(y-j)*k;
       for (let i = Math.max(0, Math.ceil(x-r)); i <= x1; i++) {
         const f = w - (x-i)*(x-i)*k;
         if (f > 0) data[row+i] = Math.max(data[row+i], 255 * strength * f * f);
       }
+    }
+  }
+
+  // Work in the same orientation as the actual scan. A narrow skirt
+  // follows the buried toe, then broadens where blocks roll downslope.
+  scree(rock) {
+    const [sx,,sz] = rock.asset.about.size;
+    const w = sx*rock.scale, depth = sz*rock.scale;
+    const down = point.set(0,0,1).applyQuaternion(rock.quaternion);
+    const side = local.set(1,0,0).applyQuaternion(rock.quaternion);
+    const dx = down.dot(this.u)*SPAN, dy = down.dot(this.v)*SPAN;
+    const sxu = side.dot(this.u)*SPAN, syv = side.dot(this.v)*SPAN;
+    const start = SIZE * SIZE;
+    for (let k = -1; k <= 1; k++) {
+      const along = depth*(k === 0 ? .32 : .22), across = w*k*.32;
+      this.stamp(rock.root, w*.37 + depth*.16, .95,
+        dx*along + sxu*across, dy*along + syv*across, start);
+    }
+    const skew = (rock.turn-3.5)*w*.057;
+    for (let k=1; k<=3; k++) {
+      const along = depth*(.31+.28*k), across = skew*k*.48;
+      this.stamp(rock.root, w*(.22+.064*k) + depth*.21, .85-.16*k,
+        dx*along + sxu*across, dy*along + syv*across, start);
     }
   }
 
@@ -107,6 +130,11 @@ export class ScrubContact {
     this.site = field.site;
     this.x = Math.round(camera.dot(this.u)*SIZE)/SIZE;
     this.y = Math.round(camera.dot(this.v)*SIZE)/SIZE;
+    // The upper R8 square remains the grass input. Allocate a second
+    // square only on encountering a cliff, without changing its UVs.
+    if (this.map.image.height === SIZE && stones?.some(rock => rock.asset?.role === 'cliff')) {
+      this.map.image = { data: new Uint8Array(2*SIZE*SIZE), width: SIZE, height: SIZE*2 };
+    }
     this.map.image.data.fill(0);
     for (const cell of field.cells) {
       for (const {root, width, rank, angle} of roots(cell, field)) {
@@ -121,6 +149,11 @@ export class ScrubContact {
       }
     }
     if (stones) for (const rock of stones) {
+      if (rock.asset?.role === 'cliff') {
+        this.scree(rock);
+        this.stamp(rock.root, 1.14*rock.contactRadius, .65);
+        continue;
+      }
       const r = Math.min(16, rock.contactRadius);
       this.stamp(rock.root, 2.1 + r * 2.25, Math.min(1, r));
       this.stamp(rock.root, 2.8 + r * 2.4, Math.min(0.44, r * 0.32), r * 1.4, -r * 0.7);
