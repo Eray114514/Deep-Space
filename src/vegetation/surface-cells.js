@@ -481,6 +481,46 @@ export class SurfaceCells {
     return altitude>heights[cells-1]+range+this.size;
   }
 
+  // A high summit can lift the ceiling of a whole prefix even when its
+  // trees are far to one side of the flight path. Only the near meshes
+  // need this second test. All ages and species share one incremental
+  // lower bound. Reusing a longer prefix can only admit extra draws.
+  outsideNearTrees(cells,camera,range) {
+    const eye = this.boundEye ??= new THREE.Vector3();
+    if (this.boundRevision !== this.revision || this.boundSoil !== this.soilRevision || !eye.equals(camera)) {
+      eye.copy(camera);
+      this.boundRevision = this.revision;
+      this.boundSoil = this.soilRevision;
+      this.boundCount = 0;
+      this.closestSq = Infinity;
+    }
+    const margin = this.size;
+    if (this.closestSq <= margin*margin) return false;
+    const d = this.data, lanes = this.stride**2;
+    dir.copy(eye).sub(this.origin);
+    for (let c = this.boundCount; c < cells; c++) {
+      const base = c*CELL_FLOATS;
+      let lift = 0;
+      if (c < this.contact[0]) {
+        const at = 1+c*lanes;
+        for (let k = 0; k < lanes; k++) lift = Math.max(lift,Math.abs(this.contact[at+k]));
+      }
+      // A bilinear root is a convex combination of the four corners.
+      // Expand each axis by the full terrain correction in either direction.
+      let squared = 0;
+      for (let k = 0; k < 3; k++) {
+        const j = base+k, x = d[j+4], y = d[j+8], xy = x+y+d[j+12];
+        const e = dir.getComponent(k)-d[j];
+        const delta = Math.max(0,Math.min(0,x,y,xy)-lift-e,e-Math.max(0,x,y,xy)-lift);
+        squared += delta*delta;
+      }
+      this.closestSq = Math.min(this.closestSq,squared);
+      if (this.closestSq <= margin*margin) return false;
+    }
+    this.boundCount = Math.max(cells,this.boundCount);
+    return this.closestSq > (range+margin)**2;
+  }
+
   // Project a sphere around the eye onto the planet. From distance d
   // its tangent cone has sin(angle)=range/d. Using tan(angle) bounds
   // the surface chord even below the datum. prefix adds cell padding
