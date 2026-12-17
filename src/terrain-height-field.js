@@ -33,7 +33,7 @@ function shaderField(x, y, z) {
 }
 
 const _g = { x: 0, y: 0, z: 0 };
-const _ridge = { missing: 0, dx: 0, dy: 0, dz: 0 };
+const _ridge = { crest: 0, missing: 0, dx: 0, dy: 0, dz: 0 };
 const ORIG_RIDGE_NORM = 0.5 * (1 - Math.pow(0.56, 11)) / 0.44;
 
 const PARAMETERS = [
@@ -517,7 +517,7 @@ export class TerrainHeightField {
       const spurs = this.alpineSpurs(x, y, z, maxFreq, _ridge);
       // Limit incision in lower saddles, including on smaller planets.
       // Missing mass belongs to both the original ridge and its uplift.
-      const rise = relief * (0.50 * ridge + (0.42 + ridge) * spurs + (0.86 + 0.50) * missing);
+      const rise = relief * (0.50 * ridge + _ridge.crest + (0.42 + ridge) * spurs + (0.86 + 0.50) * missing);
       h += rise >= 0 ? rise : rise / (1 - 2 * rise / elevation);
     }
     if (this.reliefChart) h = regionalHeight(this.reliefChart, dir, h, maxFreq, this.nC);
@@ -584,14 +584,27 @@ export class TerrainHeightField {
         const step = 1.76 * n / (3.4 + gx * gx + gy * gy + gz * gz + 12 * n * n);
         dx = gx * step; dy = gy * step; dz = gz * step;
       }
-      const distance = Math.sqrt(n * n + 0.003);
+      // Only a resolved divide should have a narrow crest. Broad folds
+      // retain their mass on the approach mesh.
+      const distance = Math.sqrt(n * n + (o < 4 ? 0.0014 : 0.003));
       // Organise the first two pairs into broad rock buttresses cut by
       // tributaries. Round the talus at their feet, keeping fine erosion
       // strongest on the shoulders rather than corrugating the valley.
       const shoulder = smoothstep(0.0, 0.58, 0.78 - distance);
       const rib = 0.385 - distance;
       const profile = o < 4 ? rib + (shoulder - 0.64) * (tributary ? 0.23 : 0.15) : rib;
-      const weight = o === 2 ? 1.65 : o === 3 ? 1.34 : 1;
+      // Projected tributaries have a shared head with the primary
+      // divide. At their intersections leave a resistant rock horn,
+      // with a saddle either side. Keep the low foothill tail subdued.
+      if (o === 1 || o === 3) {
+        const horn = 1 - smoothstep(.015, .52, distance);
+        const ridge = smoothstep(.5, 1.12, parent);
+        // Keep the unresolved shoulder on the approach mesh until
+        // there are enough samples to separate the saddle from the horn.
+        const crest = .18 + (horn - .63) * frequencyBlend(f * 3.8, maxFreq);
+        sum += crest * ridge * (o === 1 ? .105 : .039) * blend;
+      }
+      const weight = o === 2 ? 1.74 : o === 3 ? 1.42 : 1;
       sum += profile * parent * amp * blend * weight;
       parent = 0.35 + 0.82 * shoulder;
       f *= 2.09;
@@ -680,6 +693,16 @@ export class TerrainHeightField {
       let ridge, slopeK;
       if (an < 0.24) { ridge = 1 - (0.12 + an * an / 0.48); slopeK = an / 0.24; }
       else { ridge = 1 - an; slopeK = 1; }
+      // Resolve the narrower main arête only in the alpine uplift term.
+      // The unmodified base ridge owns drainage and the coastal contour.
+      if (o === 0 && residual) {
+        const sharp = an < .15 ? 1 - (.075 + an * an / .30) : 1 - an;
+        // Before the narrow cap resolves, conserve its mass with a
+        // wider shoulder. Avoid an apparent uplift on final approach.
+        const broad = .032 * (1 - smoothstep(.02, .26, an));
+        const blend = frequencyBlend(f * 7, maxFreq);
+        residual.crest = frequencyBlend(f * 3, maxFreq) * (broad + blend * (sharp - ridge - broad));
+      }
       const v = ridge * ridge * weight;
       // Damp octave o using only prior (lower-frequency) amp-weighted gradients
       // so an octave's own sign-flipping crest never cancels prior slope into a needle spike.

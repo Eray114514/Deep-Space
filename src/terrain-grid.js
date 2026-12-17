@@ -48,7 +48,7 @@ export function rimOffset(i, j, n) {
   return 3 * (j === 0 ? i : j === n ? n + 1 + i : (i === 0 ? 2*n + 1 : 3*n) + j);
 }
 
-export function sampleGrid(field, { face, u0, v0, u1, v1, cells, frequency, depth, level }) {
+export function sampleGrid(field, { face, u0, v0, u1, v1, cells, frequency, depth, level, vertices }) {
   const project = cubeFaces[face];
   const dir = { x: 0, y: 0, z: 0, set(x, y, z) {
     const inv = 1 / Math.sqrt(x * x + y * y + z * z);
@@ -56,6 +56,10 @@ export function sampleGrid(field, { face, u0, v0, u1, v1, cells, frequency, dept
     this.y = y * inv;
     this.z = z * inv;
   } };
+  // Dyadic sea grids share every even/even sample with the parent.
+  // Its packed quadrant begins exactly at the child's first vertex.
+  const parent = depth && vertices?.water && vertices.parent.cells === cells && cells >= 2
+    && !(cells & (cells - 1)) ? vertices.parent : null;
   const heights = new Float64Array((cells + 1) ** 2);
   const lowland = field.lowlandAmp && !depth ? new Float32Array(heights.length) : null;
   const material = lowland ? { lowland: 0 } : null;
@@ -68,6 +72,10 @@ export function sampleGrid(field, { face, u0, v0, u1, v1, cells, frequency, dept
   for (let j = 0; j <= cells; j++) {
     const v = v0 + (v1 - v0) * (j / cells);
     for (let i = 0; i <= cells; i++) {
+      if (parent && !((i | j) & 1)) {
+        heights[index++] = parent.packed[((j >> 1) * parent.width + (i >> 1)) * parent.stride + 6];
+        continue;
+      }
       project(u0 + (u1 - u0) * (i / cells), v, dir);
       const height = field.height(dir, frequency, material);
       if (lowland) lowland[index] = material.lowland;

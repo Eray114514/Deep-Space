@@ -12,6 +12,7 @@ self.onmessage = ({ data }) => {
   if (values.rim) transfer.push(values.rim.buffer);
   if (data.vertices) {
     const mesh = values.vertices = prepareVertices(field, data, values);
+    if (mesh.diagonals) transfer.push(mesh.diagonals.buffer);
     transfer.push(mesh.packed.buffer, mesh.relativePositions.buffer, mesh.normals.buffer);
   }
   self.postMessage(values, transfer);

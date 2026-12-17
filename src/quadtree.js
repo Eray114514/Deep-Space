@@ -694,7 +694,10 @@ export class ChunkedLOD {
     const c = a + N + 1;
     const d = c + 1;
     let i0, i1, i2, w0, w1, w2;
-    if (tx + ty <= 1) {
+    if (geo.ridgeDiagonals?.[y0 * N + x0]) {
+      i0 = a; i1 = tx > ty ? b : c; i2 = d;
+      w0 = 1 - Math.max(tx, ty); w1 = Math.abs(tx - ty); w2 = Math.min(tx, ty);
+    } else if (tx + ty <= 1) {
       i0 = a; i1 = b; i2 = c;
       w0 = 1 - tx - ty; w1 = tx; w2 = ty;
     } else {
@@ -1360,7 +1363,7 @@ export class ChunkedLOD {
     const hasMorph = node.level > 0 && !p.noMorph;
     const parent = node.parent?.mesh && {
       cells: node.parent.gridCells, center: node.parent.mesh.position,
-      attributes: node.parent.mesh.geometry.attributes,
+      attributes: node.parent.mesh.geometry.attributes, diagonals: node.parent.mesh.geometry.ridgeDiagonals,
     };
     const grid = prefetch.take(node);
     if (!grid && node.level > 0 && node.lod) this.sampleMisses++;
@@ -1383,8 +1386,20 @@ export class ChunkedLOD {
     }
     // Three owns its wrapper per geometry (WebGL disposes it with the VAO).
     // The native renderer can share the immutable index across all tiles.
-    geo.setIndex(new THREE.BufferAttribute(topology.array, 1));
-    geo.index.gridTopology = topology;
+    if (payload.diagonals) {
+      const indices = topology.array.slice();
+      geo.ridgeDiagonals = payload.diagonals;
+      for (let i = 0; i < payload.diagonals.length; i++) {
+        if (!payload.diagonals[i]) continue;
+        // abc, bdc -> abd, adc. All four edges and skirts are unchanged.
+        indices[i * 6 + 2] = indices[i * 6 + 4];
+        indices[i * 6 + 3] = indices[i * 6];
+      }
+      geo.setIndex(new THREE.BufferAttribute(indices, 1));
+    } else {
+      geo.setIndex(new THREE.BufferAttribute(topology.array, 1));
+      geo.index.gridTopology = topology;
+    }
     geo.isStreamedGrid = true;
     geo.computeBoundingSphere();
     // Bound morph displacement by the chunk's actual parent-delta envelope
