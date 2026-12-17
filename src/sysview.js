@@ -344,88 +344,100 @@ float fbm(vec3 p){float v=0.0,a=.5;for(int i=0;i<5;i++){v+=n3(p)*a;p=p*2.03+17.1
 
 function starSurfaceMaterial(color) {
   const base = color.clone();
-  const warm = THREE.MathUtils.clamp(base.r - base.b, 0, 1);
-  const deep = base.clone().multiplyScalar(0.5)
-    .lerp(new THREE.Color().setRGB(1.0, 0.35, 0.09), warm * 0.5)
-    .lerp(new THREE.Color().setRGB(0.16, 0.3, 1.0), (1 - warm) * 0.4);
+  const white = new THREE.Color(1, 1, 1);
+  // Photosphere: near-white core, spectral colour towards the limb, darker
+  // and redder right at the edge (limb darkening). Values above 1 feed bloom.
   const uniforms = {
     uTime: { value: 0 },
-    uColorA: { value: deep },
-    uColorB: { value: base.clone().multiplyScalar(1.05) },
-    uColorC: { value: base.clone().lerp(new THREE.Color(1, 1, 1), 0.82).multiplyScalar(1.35) },
+    uCore: { value: base.clone().lerp(white, 0.5).multiplyScalar(1.18) },
+    uMid: { value: base.clone().multiplyScalar(0.98) },
+    uLimb: { value: base.clone().multiplyScalar(0.5).lerp(new THREE.Color(0.5, 0.12, 0.03), 0.3) },
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
-    vertexShader: `varying vec3 vP;varying vec3 vN;uniform float uTime;${starNoiseGLSL}void main(){vec3 p=position;float q=fbm(normalize(position)*4.3+vec3(uTime*.16,uTime*.09,-uTime*.12));p+=normal*(q-.46)*.28;vP=normalize(p);vN=normalize(normalMatrix*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`,
-    fragmentShader: `precision highp float;varying vec3 vP;varying vec3 vN;uniform float uTime;uniform vec3 uColorA;uniform vec3 uColorB;uniform vec3 uColorC;${starNoiseGLSL}void main(){float n=fbm(vP*5.1+vec3(uTime*.20,-uTime*.12,uTime*.14));float hot=smoothstep(.42,.88,n);vec3 col=mix(uColorA,uColorB,smoothstep(.16,.74,n));col=mix(col,uColorC,pow(hot,2.6));float rim=pow(1.0-max(dot(normalize(vN),vec3(0.,0.,1.)),0.0),2.1);col+=uColorA*rim*.34;gl_FragColor=vec4(col,1.0);}`,
+    vertexShader: `varying vec3 vP;varying vec3 vWN;varying vec3 vWP;void main(){vP=normalize(position);vWN=normalize(mat3(modelMatrix)*normal);vec4 w=modelMatrix*vec4(position,1.0);vWP=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`,
+    fragmentShader: `precision highp float;varying vec3 vP;varying vec3 vWN;varying vec3 vWP;uniform float uTime;uniform vec3 uCore;uniform vec3 uMid;uniform vec3 uLimb;${starNoiseGLSL}
+void main(){
+  vec3 N=normalize(vWN);vec3 V=normalize(cameraPosition-vWP);
+  float mu=clamp(dot(N,V),0.0,1.0);
+  vec3 col=mix(uLimb,uMid,smoothstep(0.0,0.55,pow(mu,0.65)));
+  col=mix(col,uCore,smoothstep(0.35,1.0,mu));
+  // fine, low-contrast granulation that slowly boils; no blotches
+  float g=n3(vP*38.0+vec3(uTime*.05,-uTime*.04,uTime*.03))*0.6+n3(vP*80.0-vec3(uTime*.07))*0.4;
+  col*=0.955+0.09*g;
+  // faint supergranule brightening near the limb, keeps the disc alive
+  float fac=smoothstep(.62,.9,fbm(vP*6.0+uTime*.015));
+  col+=uMid*fac*0.08*(1.0-mu);
+  gl_FragColor=vec4(col,1.0);
+}`,
     toneMapped: false,
   });
   return { material, uniforms };
 }
 
+// Corona falloff baked into a sprite: flat inside the limb (hidden behind the
+// photosphere by depth test), steep exponential skirt outside it.
+function makeCoronaTexture(color, limbFraction, falloff, peak, size = 512) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  const tint = color.clone().lerp(new THREE.Color(1, 1, 1), 0.38);
+  const rgb = `${Math.round(tint.r * 255)},${Math.round(tint.g * 255)},${Math.round(tint.b * 255)}`;
+  for (let i = 0; i <= 24; i++) {
+    const t = i / 24;
+    const d = Math.max(0, t - limbFraction) / Math.max(1e-3, 1 - limbFraction);
+    const a = t <= limbFraction ? peak : peak * Math.exp(-d * falloff) * (1 - d) ** 1.5;
+    g.addColorStop(t, `rgba(${rgb},${a.toFixed(4)})`);
+  }
+  x.fillStyle = g;
+  x.fillRect(0, 0, size, size);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 // ---------------------------------------------------------------------------
-// gravity-well contour backdrop: the survey-chart signature of the reference
+// ecliptic reference: a sparse bezel ring with degree ticks at the edge of the
+// chart, plus two faint guide rings. Replaces the old dense contour field,
+// which moired badly at 1080p.
 // ---------------------------------------------------------------------------
-function buildContourField(masses, fieldRadius) {
-  function potentialField(x, z) {
-    let f = 0;
-    for (const m of masses) {
-      const dx = x - m.x, dz = z - m.z;
-      const ell = ((dx * dx) * m.anisX + (dz * dz) * m.anisZ) / (m.s * m.s);
-      f += m.a * Math.exp(-ell);
+function buildEclipticReference(radius) {
+  const positions = [];
+  const colors = [];
+  const push = (x0, z0, x1, z1, a) => {
+    positions.push(x0, ORBIT_PLANE_Y - 0.02, z0, x1, ORBIT_PLANE_Y - 0.02, z1);
+    colors.push(a, a, a, a, a, a);
+  };
+  const ring = (r, alpha, segments, dash = 0) => {
+    for (let i = 0; i < segments; i++) {
+      if (dash && i % dash === dash - 1) continue;
+      const a0 = i / segments * Math.PI * 2, a1 = (i + 1) / segments * Math.PI * 2;
+      push(Math.cos(a0) * r, Math.sin(a0) * r, Math.cos(a1) * r, Math.sin(a1) * r, alpha);
     }
-    f += 0.14 * Math.exp(-((x + 2.2) * (x + 2.2) + (z - 1.2) * (z - 1.2)) / 220.0);
-    return f;
+  };
+  ring(radius, 0.2, 256);
+  for (let t = 0; t < 120; t++) {
+    const a = t / 120 * Math.PI * 2;
+    const major = t % 10 === 0;
+    const len = major ? 1.6 : 0.6;
+    push(Math.cos(a) * radius, Math.sin(a) * radius, Math.cos(a) * (radius + len), Math.sin(a) * (radius + len), major ? 0.3 : 0.14);
   }
-  function contourElevation(x, z) {
-    const f = potentialField(x, z);
-    const shear = 0.15 * Math.sin(z * 0.18 + x * 0.05) + 0.08 * Math.sin(x * 0.09 - z * 0.13);
-    return -1.78 - f * 0.62 + shear;
+  ring(radius * 0.5, 0.06, 192, 6);
+  // cardinal spokes, short and faint, only in the outer band
+  for (let k = 0; k < 8; k++) {
+    const a = k / 8 * Math.PI * 2;
+    push(Math.cos(a) * radius * 0.86, Math.sin(a) * radius * 0.86, Math.cos(a) * radius * 0.98, Math.sin(a) * radius * 0.98, 0.1);
   }
-  const group = new THREE.Group();
-  const ringCount = Math.round(THREE.MathUtils.clamp(fieldRadius * 0.88, 36, 54));
-  for (let i = 0; i < ringCount; i++) {
-    const base = THREE.MathUtils.lerp(4.08, fieldRadius, i / Math.max(1, ringCount - 1));
-    const phase = i * 0.27;
-    const pts = [];
-    const samples = 300;
-    for (let j = 0; j < samples; j++) {
-      const a = j / samples * Math.PI * 2;
-      const ripple = 1.0 + 0.030 * Math.sin(a * 3.0 + phase) + 0.015 * Math.sin(a * 7.0 - phase * 0.6);
-      const rx = base * (1.035 + 0.024 * Math.sin(i * 0.23));
-      const rz = base * (0.86 + 0.028 * Math.cos(i * 0.17));
-      let x = Math.cos(a) * rx * ripple;
-      let z = Math.sin(a) * rz * ripple;
-      for (const m of masses.slice(1)) {
-        const mr = Math.hypot(m.x, m.z);
-        // Central compact objects at (0, 0) are already represented in masses[0];
-        // applying an off-axis radial pull at mr ~ 0 folded the inner contour lines.
-        if (mr < 1.5) continue;
-        const ma = Math.atan2(m.z, m.x);
-        let dAng = a - ma;
-        dAng = Math.atan2(Math.sin(dAng), Math.cos(dAng));
-        const radial = Math.exp(-Math.pow((base - mr) / 2.6, 2));
-        const angular = Math.exp(-Math.pow(dAng / 0.42, 2));
-        const pull = radial * angular * (0.42 + m.a * 0.28);
-        x += Math.cos(ma) * pull;
-        z += Math.sin(ma) * pull;
-      }
-      const y = contourElevation(x, z) + 0.10;
-      pts.push(new THREE.Vector3(x, y, z));
-    }
-    const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    const mat = new THREE.LineBasicMaterial({
-      color: 0xcbd4d2,
-      transparent: true,
-      opacity: 0.075 + (i / ringCount) * 0.085,
-      depthWrite: false,
-      depthTest: true,
-    });
-    const line = new THREE.LineLoop(geo, mat);
-    line.renderOrder = -1;
-    group.add(line);
-  }
-  return group;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
+    color: 0xd6dcdc, vertexColors: true, transparent: true, opacity: 1,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  lines.renderOrder = -1;
+  return lines;
 }
 
 function createSelectionReticle(scene) {
@@ -455,12 +467,13 @@ function createSelectionReticle(scene) {
 // SystemView
 // ---------------------------------------------------------------------------
 export class SystemView {
-  constructor({ host, labelHost, navArrow, nameTag, onSelect, pixelRatioCap = 1.75 }) {
+  constructor({ host, labelHost, navArrow, nameTag, onSelect, describeBody, pixelRatioCap = 1.75 }) {
     this.host = host;
     this.labelHost = labelHost;
     this.navArrow = navArrow;
     this.nameTag = nameTag;
     this.onSelect = onSelect || (() => {});
+    this.describeBody = describeBody || (() => '');
     this.pixelRatioCap = pixelRatioCap;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -766,7 +779,7 @@ export class SystemView {
     const primaryRecords = this._buildStars(preview, timeHours);
     this._buildOrbits(preview, timeHours, anisotropy, rand);
     const outermost = Math.max(14, this.starOrbitRadiusMax || 0, ...this.bodies.map((b) => b.orbitRadius));
-    this._buildContours(outermost, preview.isBlackHoleSystem);
+    this.world.add(buildEclipticReference(outermost * 1.14));
 
     // frame the whole system: outermost orbit decides the default distance
     this.defaultView.elevation = preview.isBlackHoleSystem ? 0.21 : 0.557;
@@ -865,49 +878,20 @@ export class SystemView {
       group.add(core);
       this.pickMeshes.push(core);
 
-      const haloTex = makeRadialTexture(768,
-        `#${color.clone().lerp(new THREE.Color(0xffffff), 0.86).getHexString()}`,
-        `rgba(${Math.round(color.r * 255)},${Math.round(color.g * 255)},${Math.round(color.b * 255)},.16)`,
-        'rgba(255,105,20,0)');
+      // inner corona hugs the limb; the outer glow is a wide, faint bloom.
       const halo1 = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: haloTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.5,
+        map: makeCoronaTexture(color, 1 / 2.6, 4.6, 0.8), transparent: true, depthWrite: false,
+        blending: THREE.AdditiveBlending, opacity: 0.6, toneMapped: false,
       }));
-      halo1.scale.set(radius * 2.33, radius * 2.33, 1);
+      halo1.scale.set(radius * 5.2, radius * 5.2, 1);
       group.add(halo1);
       const halo2 = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: makeRadialTexture(512, `rgba(${Math.round(color.r * 255)},${Math.round(Math.min(255, color.g * 220))},${Math.round(Math.min(255, color.b * 150))},.10)`, 'rgba(255,130,35,.05)', 'rgba(255,90,20,0)'),
-        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.22,
+        map: makeCoronaTexture(color, 1 / 7, 3.6, 0.3, 256), transparent: true, depthWrite: false,
+        blending: THREE.AdditiveBlending, opacity: 0.32, toneMapped: false,
       }));
-      halo2.scale.set(radius * 2.87, radius * 2.87, 1);
+      halo2.scale.set(radius * 14, radius * 14, 1);
       group.add(halo2);
-
-      // prominences (scaled proportionally to star radius so compact captured
-      // stars never sprout loops larger than their own photosphere)
       const prominences = new THREE.Group();
-      const prand = makeRng(preview.star.id + ':prom:' + index);
-      const promScale = radius / 4.15;
-      for (let j = 0; j < 7; j++) {
-        const a = prand() * Math.PI * 2, span = 0.34 + prand() * 0.5;
-        const rad = radius * 0.96, lift = (0.6 + prand() * 1.05) * promScale;
-        const axis = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
-        const tangent = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
-        const pts = [];
-        for (let i = 0; i < 18; i++) {
-          const t = i / 17;
-          const theta = (t - 0.5) * span;
-          const surf = axis.clone().multiplyScalar(Math.cos(theta) * rad)
-            .add(tangent.clone().multiplyScalar(Math.sin(theta) * rad));
-          surf.y += Math.sin(t * Math.PI) * lift + (prand() - 0.5) * 0.08 * promScale;
-          pts.push(surf);
-        }
-        const curve = new THREE.CatmullRomCurve3(pts);
-        const tubeColor = color.clone().lerp(new THREE.Color(0xffe2a0), j % 3 ? 0.35 : 0.72);
-        const tube = new THREE.Mesh(
-          new THREE.TubeGeometry(curve, 48, (0.026 + prand() * 0.038) * promScale, 4, false),
-          new THREE.MeshBasicMaterial({ color: tubeColor, transparent: true, opacity: 0.56, blending: THREE.AdditiveBlending, depthWrite: false }),
-        );
-        prominences.add(tube);
-      }
       group.add(prominences);
 
       records.push({ group, core, halo1, halo2, prominences, radius, uniforms, orbit: starSpec.orbit, orbitScale: capturedScale });
@@ -986,6 +970,7 @@ export class SystemView {
     const orbitRadius = isBlackHole ? 0
       : (plannedOrbitRadius ?? (9 + Math.log1p(body.orbit / 4e7) / Math.log1p(maxOrbit / 4e7) * 36));
     const k = isBlackHole ? 0 : orbitRadius / body.orbitSpec.renderRadius;
+    let orbitLine = null;
     // true elliptical track, sampled from the same ephemeris the game uses
     if (!isBlackHole) {
       const pts = [];
@@ -997,10 +982,11 @@ export class SystemView {
       }
       const line = new THREE.LineLoop(
         new THREE.BufferGeometry().setFromPoints(pts),
-        new THREE.LineBasicMaterial({ color: 0xe1e6e5, transparent: true, opacity: 0.12 + (i % 4) * 0.02, depthWrite: false, depthTest: true }),
+        new THREE.LineBasicMaterial({ color: 0xe1e6e5, transparent: true, opacity: 0.26, depthWrite: false, depthTest: true }),
       );
       line.renderOrder = 1;
       this.world.add(line);
+      orbitLine = line;
     }
 
     // Preserve the authored size hierarchy in the compressed system chart
@@ -1112,7 +1098,7 @@ export class SystemView {
 
     const record = {
       kind: 'planet', body, group, mesh, cloud, radius: visualRadius,
-      orbitRadius,
+      orbitRadius, orbitLine,
       spin: 0.00055 + (strHash32(body.seed) % 1000) / 1000 * 0.00025,
       moonPivots: [],
     };
@@ -1148,46 +1134,19 @@ export class SystemView {
     }
     const ring = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(ringPts),
-      new THREE.LineBasicMaterial({ color: 0x9db8bc, transparent: true, opacity: 0.1, depthWrite: false }),
+      new THREE.LineBasicMaterial({ color: 0xc4d2d4, transparent: true, opacity: 0.14, depthWrite: false }),
     );
     pivot.add(ring);
     parent.moonPivots.push({ pivot, speed: 0.05 + (strHash32(moon.seed) % 100) * 0.001 });
     this.moons.push({ body: moon, mesh, parent });
   }
 
-  _buildContours(outermost, compactObject = false) {
-    const masses = [compactObject
-      ? { x: 0, z: 0, a: 10.6, s: 7.5, anisX: 0.92, anisZ: 0.92 }
-      : { x: 0, z: 0, a: 8.8, s: 8.0, anisX: 0.76, anisZ: 1.18 }];
-    for (const record of this.bodies) {
-      if (record.body.type === 'blackHole') continue;
-      masses.push({
-        x: record.group.position.x,
-        z: record.group.position.z,
-        a: 0.34 + record.radius * 0.5,
-        s: 1.9 + record.radius * 0.5,
-        anisX: 1, anisZ: 1,
-      });
-    }
-    if (compactObject) {
-      for (const star of this.starRecords || []) {
-        if (!star.orbitScale) continue;
-        masses.push({
-          x: star.group.position.x,
-          z: star.group.position.z,
-          a: 0.42 + star.radius * 0.45,
-          s: 2.1 + star.radius * 0.5,
-          anisX: 1, anisZ: 1,
-        });
-      }
-    }
-    this.world.add(buildContourField(masses, outermost * 1.12));
-  }
-
   _addMarker(record) {
     const el = document.createElement('div');
-    el.className = 'worldLabel';
-    el.innerHTML = '<div class="diamond"></div>';
+    el.className = record.body?.type === 'blackHole' ? 'worldLabel blackHole' : 'worldLabel';
+    el.innerHTML = '<div class="diamond"></div><div class="wlText"><b></b><small></small></div>';
+    el.querySelector('b').textContent = record.body?.name || '';
+    el.querySelector('small').textContent = this.describeBody(record.body) || '';
     this.labelHost.appendChild(el);
     const yOffset = record.body?.type === 'blackHole' ? record.radius * 1.62 + 1.05 : record.radius + 0.78;
     this.markers.push({ record, el, offset: new THREE.Vector3(0, yOffset, 0) });
@@ -1198,6 +1157,12 @@ export class SystemView {
     this.selected = this.bodies.find((record) => record.body === body) || null;
     for (const marker of this.markers) {
       marker.el.classList.toggle('target', marker.record === this.selected);
+    }
+    for (const record of this.bodies) {
+      if (!record.orbitLine) continue;
+      const active = record === this.selected;
+      record.orbitLine.material.opacity = active ? 0.62 : this.selected ? 0.16 : 0.26;
+      record.orbitLine.material.color.set(active ? 0xf0ecdc : 0xe1e6e5);
     }
     if (!this.selected) {
       this.reticle.visible = false;
@@ -1211,10 +1176,9 @@ export class SystemView {
     }
     this.reticle.visible = true;
     if (this.navArrow) this.navArrow.style.display = 'block';
-    if (this.nameTag) {
-      this.nameTag.textContent = this.selected.body.name;
-      this.nameTag.style.display = 'block';
-    }
+    // The marker itself now carries the name and type; the plated tag would
+    // only repeat it.
+    if (this.nameTag) this.nameTag.style.display = 'none';
     const pos = this.selected.group.position;
     const focusTarget = new THREE.Vector3(pos.x * 0.22, 1.1, pos.z * 0.22);
     if (this._cameraTween) {

@@ -193,18 +193,6 @@ function disposeObject(root) {
   });
 }
 
-function lineLoop(radius, color, opacity = 0.22, segments = 128) {
-  const points = [];
-  for (let i = 0; i <= segments; i++) {
-    const angle = i / segments * Math.PI * 2;
-    points.push(new THREE.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius));
-  }
-  return new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints(points),
-    new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false }),
-  );
-}
-
 function makePointTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 32;
@@ -225,21 +213,249 @@ function makePointTexture() {
   return texture;
 }
 
+// Target reticle: a broken ring with four outboard ticks, drawn in the
+// cream HUD accent rather than a plain cyan circle.
 function makeSelectionTexture() {
+  const size = 128;
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 64;
+  canvas.width = canvas.height = size;
   const context = canvas.getContext('2d');
-  context.strokeStyle = 'rgba(126,211,222,.9)';
-  context.lineWidth = 4;
-  context.beginPath();
-  context.arc(32, 32, 20, 0, Math.PI * 2);
-  context.stroke();
+  const c = size / 2;
+  context.lineCap = 'butt';
+  context.strokeStyle = 'rgba(0,0,0,.55)';
+  context.lineWidth = 7;
+  const drawRing = () => {
+    for (let i = 0; i < 4; i++) {
+      const start = i * Math.PI / 2 + 0.2;
+      context.beginPath();
+      context.arc(c, c, 38, start, start + Math.PI / 2 - 0.4);
+      context.stroke();
+    }
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2;
+      context.beginPath();
+      context.moveTo(c + Math.cos(a) * 46, c + Math.sin(a) * 46);
+      context.lineTo(c + Math.cos(a) * 58, c + Math.sin(a) * 58);
+      context.stroke();
+    }
+  };
+  drawRing();
+  context.strokeStyle = 'rgba(240,236,220,.96)';
+  context.lineWidth = 3;
+  drawRing();
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.minFilter = THREE.LinearFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.generateMipmaps = false;
   return texture;
+}
+
+// Stellar glow: a tight bright core with an exponential skirt. Tinted per
+// instance, so one texture serves every spectral class.
+function makeGlowTexture(size = 128) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const context = canvas.getContext('2d');
+  const c = size / 2;
+  const gradient = context.createRadialGradient(c, c, 0, c, c, c);
+  for (let i = 0; i <= 16; i++) {
+    const t = i / 16;
+    const a = Math.min(1, 0.62 * Math.exp(-t * 3.1) * (1 - t) ** 2 + 0.55 * Math.exp(-t * 16));
+    gradient.addColorStop(t, `rgba(255,255,255,${a.toFixed(4)})`);
+  }
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, size, size);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  return texture;
+}
+
+function blurGrid(src, n, radius, passes = 3) {
+  let a = src;
+  let b = new Float32Array(n * n);
+  const norm = 1 / (radius * 2 + 1);
+  for (let pass = 0; pass < passes; pass++) {
+    for (let y = 0; y < n; y++) {
+      const row = y * n;
+      let acc = 0;
+      for (let x = -radius; x <= radius; x++) acc += a[row + Math.min(n - 1, Math.max(0, x))];
+      for (let x = 0; x < n; x++) {
+        b[row + x] = acc * norm;
+        acc += a[row + Math.min(n - 1, x + radius + 1)] - a[row + Math.max(0, x - radius)];
+      }
+    }
+    for (let x = 0; x < n; x++) {
+      let acc = 0;
+      for (let y = -radius; y <= radius; y++) acc += b[Math.min(n - 1, Math.max(0, y)) * n + x];
+      for (let y = 0; y < n; y++) {
+        a[y * n + x] = acc * norm;
+        acc += b[Math.min(n - 1, y + radius + 1) * n + x] - b[Math.max(0, y - radius) * n + x];
+      }
+    }
+  }
+  return a;
+}
+
+// Galactic haze, baked once from the same backdrop cells that draw the
+// overview arms: a broad warm bulge, cool arm nebulosity and dark dust lanes.
+// Static, one textured quad, no per-frame cost.
+function makeNebulaTexture(cells, seed, extentCells, n = 512) {
+  const fine = new Float32Array(n * n);
+  const scale = n / (extentCells * 2);
+  for (let i = 0; i < cells.length; i += 3) {
+    const x = Math.floor((cells[i] + extentCells) * scale);
+    const y = Math.floor((cells[i + 2] + extentCells) * scale);
+    if (x < 0 || y < 0 || x >= n || y >= n) continue;
+    fine[y * n + x] += 1;
+  }
+  const broad = blurGrid(Float32Array.from(fine), n, 14, 3);
+  const arms = blurGrid(fine, n, 4, 3);
+  let maxBroad = 1e-6;
+  let maxArms = 1e-6;
+  for (let i = 0; i < n * n; i++) {
+    if (broad[i] > maxBroad) maxBroad = broad[i];
+    if (arms[i] > maxArms) maxArms = arms[i];
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = n;
+  const context = canvas.getContext('2d');
+  const image = context.createImageData(n, n);
+  const data = image.data;
+  const noiseSeed = 1 + ((makeRng(`${seed}:starmap-nebula`)() * 997) | 0);
+  const hash = (x, y) => {
+    const s = Math.sin(x * 127.1 + y * 311.7 + noiseSeed * 74.7) * 43758.5453;
+    return s - Math.floor(s);
+  };
+  const valueNoise = (x, y) => {
+    const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
+    const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    const a = hash(ix, iy), b = hash(ix + 1, iy), c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1);
+    return (a + (b - a) * u) + ((c + (d - c) * u) - (a + (b - a) * u)) * v;
+  };
+  const fbm = (x, y) => {
+    let sum = 0, amp = 0.55, freq = 1;
+    for (let o = 0; o < 4; o++) { sum += valueNoise(x * freq, y * freq) * amp; freq *= 2.07; amp *= 0.5; }
+    return sum;
+  };
+  const warm = [1.0, 0.78, 0.52];
+  const cool = [0.42, 0.62, 0.92];
+  const violet = [0.62, 0.48, 0.86];
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      const gx = (x / n) * 2 - 1;
+      const gy = (y / n) * 2 - 1;
+      const radius = Math.hypot(gx, gy);
+      const b = Math.sqrt(broad[i] / maxBroad);
+      const a = Math.pow(arms[i] / maxArms, 0.7);
+      const bulge = Math.exp(-(radius * radius) / 0.018);
+      const coreMix = 1 - THREE.MathUtils.smoothstep(radius, 0.04, 0.42);
+      const n1 = fbm(gx * 7 + 3.1, gy * 7 - 1.7);
+      const lane = THREE.MathUtils.smoothstep(Math.abs(n1 - 0.5), 0.0, 0.2);
+      const dust = 0.55 + 0.45 * lane;
+      const tintMix = THREE.MathUtils.smoothstep(fbm(gx * 3 - 4.2, gy * 3 + 2.6), 0.42, 0.7);
+      const edge = 1 - THREE.MathUtils.smoothstep(radius, 0.78, 0.98);
+      const glow = Math.min(1.1, (b * 0.55 + a * 0.75) * dust * edge + bulge * 0.62);
+      for (let k = 0; k < 3; k++) {
+        const armTint = cool[k] + (violet[k] - cool[k]) * tintMix;
+        const tint = armTint + (warm[k] - armTint) * Math.min(1, coreMix * 0.9 + bulge);
+        data[i * 4 + k] = Math.min(255, tint * glow * 138);
+      }
+      data[i * 4 + 3] = 255;
+    }
+  }
+  context.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  return texture;
+}
+
+// Faint polar reference grid in the galactic plane: rings every sixth of
+// the disk radius and thirty-degree spokes, fading towards the rim.
+function makeGalacticGrid(radius) {
+  const positions = [];
+  const colors = [];
+  const push = (x0, z0, x1, z1, a0, a1) => {
+    positions.push(x0, 0, z0, x1, 0, z1);
+    colors.push(a0, a0, a0, a1, a1, a1);
+  };
+  const rings = 6;
+  for (let r = 1; r <= rings; r++) {
+    const rr = radius * r / rings;
+    const alpha = r === rings ? 0.16 : 0.085;
+    const segments = 96 + r * 24;
+    for (let s = 0; s < segments; s++) {
+      const a0 = s / segments * Math.PI * 2;
+      const a1 = (s + 1) / segments * Math.PI * 2;
+      push(Math.cos(a0) * rr, Math.sin(a0) * rr, Math.cos(a1) * rr, Math.sin(a1) * rr, alpha, alpha);
+    }
+    // degree ticks on the rim ring
+    if (r === rings) {
+      for (let t = 0; t < 72; t++) {
+        const a = t / 72 * Math.PI * 2;
+        const len = t % 6 === 0 ? 2.4 : 1.1;
+        push(Math.cos(a) * rr, Math.sin(a) * rr, Math.cos(a) * (rr + len), Math.sin(a) * (rr + len), 0.2, 0.2);
+      }
+    }
+  }
+  for (let s = 0; s < 12; s++) {
+    const a = s / 12 * Math.PI * 2;
+    const inner = radius / rings * 0.5;
+    const steps = 12;
+    for (let k = 0; k < steps; k++) {
+      const r0 = inner + (radius - inner) * k / steps;
+      const r1 = inner + (radius - inner) * (k + 1) / steps;
+      const f0 = 0.075 * (1 - k / steps * 0.6);
+      const f1 = 0.075 * (1 - (k + 1) / steps * 0.6);
+      push(Math.cos(a) * r0, Math.sin(a) * r0, Math.cos(a) * r1, Math.sin(a) * r1, f0, f1);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
+    color: 0xd8dee0, vertexColors: true, transparent: true, opacity: 1,
+    blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false,
+  }));
+  lines.name = 'galactic-grid';
+  lines.renderOrder = -2;
+  return lines;
+}
+
+// Local survey range rings around the ship's current system, with short
+// cardinal ticks so the zoomed-in chart still reads as an instrument.
+function makeRangeRings(radii) {
+  const positions = [];
+  for (const radius of radii) {
+    const segments = 160;
+    for (let s = 0; s < segments; s++) {
+      if (s % 8 === 7) continue; // dashed
+      const a0 = s / segments * Math.PI * 2;
+      const a1 = (s + 1) / segments * Math.PI * 2;
+      positions.push(Math.cos(a0) * radius, 0, Math.sin(a0) * radius, Math.cos(a1) * radius, 0, Math.sin(a1) * radius);
+    }
+    for (let t = 0; t < 4; t++) {
+      const a = t * Math.PI / 2;
+      positions.push(Math.cos(a) * (radius - 0.35), 0, Math.sin(a) * (radius - 0.35),
+        Math.cos(a) * (radius + 0.35), 0, Math.sin(a) * (radius + 0.35));
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  const lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
+    color: 0xe8e4d6, transparent: true, opacity: 0.1,
+    blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false,
+  }));
+  lines.name = 'range-rings';
+  lines.renderOrder = -1;
+  return lines;
 }
 
 function makeSoftDisc(size = 256, rgb = '215,200,170') {
@@ -374,7 +590,14 @@ export class StarMap {
       </main>
       <div id="sm-ui">
         <div id="sm-leftHud" class="hudAnchor">
-          <div id="sm-leftRail"><button id="sm-back" class="back" aria-label="返回">◀</button><div class="vertical" id="sm-railLabel">银河图</div></div>
+          <nav id="sm-modeBar" aria-label="星图层级">
+            <button id="sm-back" class="modeBack" type="button" aria-label="返回飞行"><kbd>Esc</kbd><span id="sm-railLabel">驾驶舱</span></button>
+            <div class="modeTabs">
+              <button type="button" class="modeTab" data-sm-tab="galaxy" aria-label="银河图">银河图</button>
+              <span class="modeSep" aria-hidden="true"></span>
+              <button type="button" class="modeTab" data-sm-tab="system" aria-label="星系预览"><span>星系</span><b id="sm-tabSystem"></b></button>
+            </div>
+          </nav>
           <section id="sm-sysPanel" class="panel">
             <div class="head"><span>系统</span><span id="sm-targetCode">—</span></div>
             <div class="identity">
@@ -392,15 +615,22 @@ export class StarMap {
             </div>
           </section>
           <section id="sm-galaxyTools" class="panel">
-            <label class="toolRow"><span>检索</span><input id="sm-search" type="search" maxlength="32" autocomplete="off" placeholder="星系名称 / 坐标" /></label>
-            <div class="toolFilters">
-              <button class="active" data-sm-filter="all">全部</button>
-              <button data-sm-filter="habitable">宜居</button>
-              <button data-sm-filter="anomaly">异常</button>
-              <button data-sm-filter="frontier">边界</button>
-              <button data-sm-filter="blackHole">黑洞</button>
+            <div class="toolHead"><span>星图检索</span><span class="toolCount">已编目 <b id="sm-count">—</b></span></div>
+            <label class="searchField">
+              <svg class="searchIcon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.6"/><path d="M12.8 12.8L17.4 17.4"/></svg>
+              <input id="sm-search" type="search" maxlength="32" autocomplete="off" spellcheck="false" placeholder="搜索星系名称或编号" aria-label="搜索星系" />
+            </label>
+            <div class="toolFilters" role="tablist" aria-label="星系筛选">
+              <button class="active" type="button" role="tab" aria-selected="true" data-sm-filter="all">全部</button>
+              <button type="button" role="tab" aria-selected="false" data-sm-filter="habitable">宜居</button>
+              <button type="button" role="tab" aria-selected="false" data-sm-filter="anomaly">异常</button>
+              <button type="button" role="tab" aria-selected="false" data-sm-filter="frontier">边界</button>
+              <button type="button" role="tab" aria-selected="false" data-sm-filter="blackHole">黑洞</button>
             </div>
-            <div class="toolMeta"><span id="sm-sector">—</span><b id="sm-count">—</b></div>
+            <div class="toolMeta">
+              <div class="toolReadout"><span>当前星系</span><b id="sm-sector">—</b></div>
+              <div class="toolReadout"><span>筛选结果</span><b id="sm-match">—</b></div>
+            </div>
           </section>
           <section id="sm-planetLeft" class="panel planetInfo" aria-hidden="true">
             <div class="detailTitle"><div class="name" id="sm-detailName">—</div><div class="system" id="sm-detailSystem">—</div></div>
@@ -474,6 +704,7 @@ export class StarMap {
       galaxyMeta: $('#sm-galaxyMeta'), distance: $('#sm-distance'), planets: $('#sm-planets'),
       temperature: $('#sm-temperature'),
       galaxyTools: $('#sm-galaxyTools'), search: $('#sm-search'), sector: $('#sm-sector'), count: $('#sm-count'),
+      match: $('#sm-match'), tabSystem: $('#sm-tabSystem'), modeBar: $('#sm-modeBar'),
       planetLeft: $('#sm-planetLeft'), planetRight: $('#sm-planetRight'),
       detailName: $('#sm-detailName'), detailSystem: $('#sm-detailSystem'),
       detailSurveyValue: $('#sm-detailSurveyValue'), detailSurveyBar: $('#sm-detailSurveyBar'),
@@ -517,6 +748,7 @@ export class StarMap {
         navArrow: this.els.navArrow,
         nameTag: this.els.nameTag,
         onSelect: (body) => this.onBodySelect(body),
+        describeBody: (body) => TYPE_LABELS[body.type] || '',
         pixelRatioCap: 1.25,
       });
       return this.sysview;
@@ -549,6 +781,7 @@ export class StarMap {
     this.selectionTexture = makeSelectionTexture();
     this.softTexture = makeSoftDisc();
     this.blackHoleMarkerTexture = makeBlackHoleMarkerTexture();
+    this.glowTexture = makeGlowTexture();
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
@@ -583,17 +816,46 @@ export class StarMap {
   bindUI() {
     this.els.back.addEventListener('pointerenter', () => playMapSound('ui_hover'));
     this.els.back.addEventListener('click', () => this.goBack());
+    for (const tab of this.root.querySelectorAll('[data-sm-tab]')) {
+      tab.addEventListener('pointerenter', () => {
+        if (tab.dataset.smTab !== this.mode && !tab.disabled) playMapSound('ui_hover');
+      });
+      tab.addEventListener('click', () => {
+        const target = tab.dataset.smTab;
+        if (target === this.mode || this._viewTransition) return;
+        if (target === 'galaxy') this.setMode('galaxy');
+        else if (this.selectedStar) this.enterSystem();
+      });
+    }
     for (const button of this.root.querySelectorAll('[data-sm-filter]')) {
       button.addEventListener('pointerenter', () => playMapSound('ui_hover'));
       button.addEventListener('click', () => {
         playMapSound('ui_click');
         this.filter = button.dataset.smFilter;
-        this.root.querySelectorAll('[data-sm-filter]').forEach((item) => item.classList.toggle('active', item === button));
+        this.root.querySelectorAll('[data-sm-filter]').forEach((item) => {
+          item.classList.toggle('active', item === button);
+          item.setAttribute('aria-selected', item === button ? 'true' : 'false');
+        });
         if (this.mode === 'galaxy') this.buildGalaxy(true);
       });
     }
     this.els.search.addEventListener('input', () => {
       if (this.mode === 'galaxy') this.buildGalaxy(true);
+    });
+    // The game's window-level key handler swallows every key while the map
+    // is open (preventDefault), so typing must not bubble out of the field.
+    this.els.search.addEventListener('keydown', (event) => {
+      if (event.code === 'Tab') return;
+      event.stopPropagation();
+      if (event.code === 'Escape') {
+        event.preventDefault();
+        if (this.els.search.value) {
+          this.els.search.value = '';
+          if (this.mode === 'galaxy') this.buildGalaxy(true);
+        } else this.els.search.blur();
+      } else if (event.code === 'Enter') {
+        this.els.search.blur();
+      }
     });
     this.els.routeAction.addEventListener('pointerenter', () => {
       if (!this.els.routeAction.disabled) playMapSound('ui_hover');
@@ -610,6 +872,7 @@ export class StarMap {
     this._canvasEventsBound = true;
     const canvas = this.renderer.domElement;
     canvas.addEventListener('pointerdown', (event) => {
+      if (document.activeElement === this.els.search) this.els.search.blur();
       this.pointerStart = { x: event.clientX, y: event.clientY };
     });
     canvas.addEventListener('pointerup', (event) => {
@@ -736,6 +999,10 @@ export class StarMap {
     this.selectionTexture?.dispose();
     this.softTexture?.dispose();
     this.blackHoleMarkerTexture?.dispose();
+    this.glowTexture?.dispose();
+    this.nebulaTexture?.dispose();
+    this.nebulaTexture = null;
+    this._backdropCache = null;
     if (this.world) disposeObject(this.world);
     if (this.renderer) {
       this.renderer.domElement.removeEventListener('webglcontextlost', this._onContextLost, false);
@@ -865,8 +1132,21 @@ export class StarMap {
   }
 
   updateRail() {
-    this.els.railLabel.textContent = this.mode === 'system' ? '银河图' : '驾驶舱';
+    this.els.railLabel.textContent = this.mode === 'system' ? '返回银河图' : '返回驾驶舱';
     this.els.back.setAttribute('aria-label', this.mode === 'system' ? '返回银河图' : '返回飞行');
+    for (const tab of this.root.querySelectorAll('[data-sm-tab]')) {
+      const active = tab.dataset.smTab === this.mode;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-current', active ? 'page' : 'false');
+    }
+    this.updateModeTabTarget();
+  }
+
+  updateModeTabTarget() {
+    if (!this.els.tabSystem) return;
+    const star = this.selectedStar;
+    const name = star ? this.systemLabelIdentity(star).properName : '';
+    this.els.tabSystem.textContent = name ? ` · ${name}` : '';
   }
 
   updateHints() {
@@ -1103,9 +1383,36 @@ export class StarMap {
     };
     this.globalStarLight = makeStarLayer(globalStars, this.globalMapPositions, 5.6, 0.92);
     this.localStarLight = makeStarLayer(stars, this.localMapPositions, 7.4, 0.28);
+    this.starGlow = this.buildStarGlowLayer(globalStars, this.globalMapPositions);
+    // Search / filter feedback on the chart itself: systems that do not match
+    // recede to embers, matches keep their full glow. Picking is unaffected.
+    if (this.filter !== 'all' || this.els.search.value.trim()) {
+      const matches = new Set(stars.map((star) => star.id));
+      const tint = new THREE.Color();
+      for (let i = 0; i < globalStars.length; i++) {
+        if (matches.has(globalStars[i].id)) continue;
+        this.globalStarLight.getColorAt(i, tint);
+        this.globalStarLight.setColorAt(i, tint.multiplyScalar(0.3));
+        this.starGlow.getColorAt(i, tint);
+        this.starGlow.setColorAt(i, tint.multiplyScalar(0.12));
+      }
+      this.globalStarLight.instanceColor.needsUpdate = true;
+      this.starGlow.instanceColor.needsUpdate = true;
+    }
 
-    const backdropCells = buildGalaxyBackdrop(
-      this.getSeed(), GALAXY_BACKDROP_COUNT, this.getUniverse().catalog.allSystems());
+    // The backdrop sampler sorts neighbours per anchor; it depends only on the
+    // seed, so filtering and searching must not rebuild it.
+    const backdropKey = `${this.getSeed()}:${GALAXY_LAYOUT_VERSION}`;
+    if (this._backdropCache?.key !== backdropKey) {
+      this.nebulaTexture?.dispose();
+      this.nebulaTexture = null;
+      this._backdropCache = {
+        key: backdropKey,
+        cells: buildGalaxyBackdrop(
+          this.getSeed(), GALAXY_BACKDROP_COUNT, this.getUniverse().catalog.allSystems()),
+      };
+    }
+    const backdropCells = this._backdropCache.cells;
     const backdropPositions = new Float32Array(backdropCells.length);
     const currentCells = current.pos.clone().multiplyScalar(1 / CELL);
     for (let i = 0; i < backdropCells.length; i += 3) {
@@ -1159,18 +1466,59 @@ export class StarMap {
       this.centralMarker = marker;
     }
 
-    // faint survey range rings + a soft gravity-well glow — no route spaghetti
-    for (const radius of [18, 36, 58, 78]) {
-      const ring = lineLoop(radius, 0xcbd4d2, radius === 78 ? 0.10 : 0.055, 160);
-      this.world.add(ring);
+    // Galactic frame: baked haze under the disk, a polar reference grid on
+    // the galactic plane, and range rings around the ship's own system.
+    const galaxyRadius = GALAXY_RADIUS_CELLS * CELL * globalScale;
+    const galacticCenter = new THREE.Vector3(-currentCells.x * CELL * globalScale, 0, -currentCells.z * CELL * globalScale);
+    const nebulaExtentCells = GALAXY_RADIUS_CELLS * 1.18;
+    if (!this.nebulaTexture) {
+      this.nebulaTexture = makeNebulaTexture(backdropCells, this.getSeed(), nebulaExtentCells);
     }
-    const well = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: this.softTexture, transparent: true, opacity: 0.16,
-      blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+    const nebulaSize = nebulaExtentCells * 2 * CELL * globalScale;
+    const nebulaGeometry = new THREE.PlaneGeometry(nebulaSize, nebulaSize);
+    nebulaGeometry.rotateX(-Math.PI / 2);
+    this.nebula = new THREE.Mesh(nebulaGeometry, new THREE.MeshBasicMaterial({
+      map: this.nebulaTexture, transparent: true, opacity: 0.5,
+      blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false,
     }));
-    well.scale.set(150, 44, 1);
-    well.position.y = -3;
-    this.world.add(well);
+    this.nebula.position.set(galacticCenter.x, -2.6, galacticCenter.z);
+    this.nebula.renderOrder = -4;
+    this.world.add(this.nebula);
+
+    this.galacticGrid = makeGalacticGrid(galaxyRadius);
+    this.galacticGrid.position.set(galacticCenter.x, -0.05, galacticCenter.z);
+    this.world.add(this.galacticGrid);
+    this.rangeRings = makeRangeRings([4, 8, 14]);
+    this.rangeRings.position.y = -0.04;
+    this.world.add(this.rangeRings);
+
+    // Distant field stars well below the disk: they parallax against the
+    // chart while panning, which is what gives the flat map its depth.
+    if (!this._deepFieldCache) {
+      const rand = makeRng(`${this.getSeed()}:starmap-deep-field`);
+      const count = 2600;
+      const positions = new Float32Array(count * 3);
+      const colors = new Float32Array(count * 3);
+      const tint = new THREE.Color();
+      for (let i = 0; i < count; i++) {
+        positions[i * 3] = (rand() - 0.5) * 420;
+        positions[i * 3 + 1] = -60 - rand() * 50;
+        positions[i * 3 + 2] = (rand() - 0.5) * 420;
+        tint.setHSL(rand() < 0.5 ? 0.6 : 0.09, 0.25, 0.32 + rand() * 0.32);
+        colors[i * 3] = tint.r; colors[i * 3 + 1] = tint.g; colors[i * 3 + 2] = tint.b;
+      }
+      this._deepFieldCache = { positions, colors };
+    }
+    const deepGeometry = new THREE.BufferGeometry();
+    deepGeometry.setAttribute('position', new THREE.BufferAttribute(this._deepFieldCache.positions, 3));
+    deepGeometry.setAttribute('color', new THREE.BufferAttribute(this._deepFieldCache.colors, 3));
+    this.deepField = new THREE.Points(deepGeometry, new THREE.PointsMaterial({
+      size: 1.3, sizeAttenuation: false, vertexColors: true, transparent: true, opacity: 0.7,
+      depthWrite: false, blending: THREE.AdditiveBlending, fog: false, toneMapped: false,
+    }));
+    this.deepField.frustumCulled = false;
+    this.deepField.renderOrder = -5;
+    this.world.add(this.deepField);
 
     if (resetView) {
       const focusedResult = stars.length <= 3 && this.localMapPositions.length
@@ -1180,7 +1528,9 @@ export class StarMap {
       this.resetGalaxyView(focusedResult);
     }
     this.els.count.textContent = `${globalStars.filter((star) => star.kind !== 'blackHole').length} / 1024`;
-    this.els.sector.textContent = current.id;
+    this.els.sector.textContent = this.systemLabelIdentity(current).properName;
+    const filtered = this.filter !== 'all' || this.els.search.value.trim();
+    this.els.match.textContent = filtered ? `${stars.length} 个星系` : '附近 ' + stars.length + ' 个星系';
     this.buildGalaxyLabels(this.galaxyLabelCandidates(stars, globalStars), current);
     this.updateSelectionMarker();
     this.updateGalaxyOverview(true);
@@ -1194,6 +1544,14 @@ export class StarMap {
     this.globalStarLight.material.opacity = THREE.MathUtils.lerp(0.92, 0.98, amount);
     this.localStarLight.material.opacity = 0.28 * (1 - amount);
     this.galaxyBackdrop.material.opacity = 0.46 * amount;
+    if (this.starGlow) {
+      this.starGlow.userData.pixelSize = THREE.MathUtils.lerp(52, 15, amount);
+      this.starGlow.material.opacity = THREE.MathUtils.lerp(0.9, 0.5, amount);
+      this.updateStarLayerScale(this.starGlow, distance);
+    }
+    if (this.nebula) this.nebula.material.opacity = THREE.MathUtils.lerp(0.34, 0.62, amount);
+    if (this.galacticGrid) this.galacticGrid.material.opacity = THREE.MathUtils.lerp(0.2, 0.6, amount);
+    if (this.rangeRings) this.rangeRings.material.opacity = 0.11 * (1 - amount);
     this.updateStarLayerScale(this.globalStarLight, distance);
     this.updateStarLayerScale(this.localStarLight, distance);
     this.updateSelectionMarkerScale(distance);
@@ -1226,7 +1584,9 @@ export class StarMap {
     const scale = new THREE.Vector3(worldSize, worldSize, worldSize);
     const zeroScale = new THREE.Vector3(0, 0, 0);
     const layerStars = layer.userData.stars;
+    const factors = layer.userData.sizeFactors;
     for (let i = 0; i < layer.userData.starPositions.length; i++) {
+      if (factors) scale.setScalar(worldSize * factors[i]);
       matrix.compose(
         layer.userData.starPositions[i],
         rotation,
@@ -1237,12 +1597,48 @@ export class StarMap {
     layer.instanceMatrix.needsUpdate = true;
   }
 
+  // Soft spectral glow under every catalogue star. Size follows the
+  // primary's rendered radius (log scale), colour stays saturated so the
+  // chart reads red dwarfs from blue giants at a glance.
+  buildStarGlowLayer(layerStars, positions) {
+    const geometry = new THREE.PlaneGeometry(1, 1);
+    geometry.rotateX(-Math.PI / 2);
+    const material = new THREE.MeshBasicMaterial({
+      map: this.glowTexture, transparent: true, opacity: 0.7,
+      blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false,
+    });
+    const glow = new THREE.InstancedMesh(geometry, material, layerStars.length);
+    const radii = layerStars.map((star) => Math.max(1, star.radius || 7e8));
+    const sorted = [...radii].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)] || 7e8;
+    const factors = new Float32Array(layerStars.length);
+    const color = new THREE.Color();
+    const white = new THREE.Color(0xffffff);
+    for (let i = 0; i < layerStars.length; i++) {
+      const rel = Math.log2(radii[i] / median);
+      factors[i] = THREE.MathUtils.clamp(1 + rel * 0.32, 0.62, 1.75);
+      const brightness = THREE.MathUtils.clamp(0.85 + rel * 0.2, 0.6, 1.25);
+      color.copy(layerStars[i].color || white).lerp(white, 0.12).multiplyScalar(brightness);
+      glow.setColorAt(i, color);
+    }
+    if (glow.instanceColor) glow.instanceColor.needsUpdate = true;
+    glow.frustumCulled = false;
+    glow.renderOrder = -1;
+    glow.userData.stars = layerStars;
+    glow.userData.starPositions = positions;
+    glow.userData.pixelSize = 46;
+    glow.userData.worldSize = 0;
+    glow.userData.sizeFactors = factors;
+    this.world.add(glow);
+    return glow;
+  }
+
   updateSelectionMarkerScale(distance) {
     const marker = this.world?.getObjectByName('selection-marker');
     if (!marker) return;
     const worldPerPixel = 2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5))
       / Math.max(1, this.renderer.domElement.clientHeight);
-    marker.scale.setScalar(worldPerPixel * 16);
+    marker.scale.setScalar(worldPerPixel * 34);
   }
 
   buildGalaxyLabels(stars, current) {
@@ -1281,7 +1677,8 @@ export class StarMap {
       button.classList.toggle('current', star.id === current.id);
       button.classList.toggle('selected', star.id === this.selectedStar?.id);
       button.classList.toggle('black-hole', identity.isBlackHoleSystem);
-      button.title = identity.isBlackHoleSystem ? '唯一黑洞系统 · 单击查看' : `${identity.properName} · 单击查看`;
+      button.setAttribute('role', 'button');
+      button.setAttribute('aria-label', identity.isBlackHoleSystem ? `${identity.properName} · 唯一黑洞系统` : identity.properName);
       button.addEventListener('click', (event) => {
         event.stopPropagation();
         this.selectStar(star, false);
@@ -1290,8 +1687,8 @@ export class StarMap {
       this.els.labelLayer.appendChild(button);
       return {
         button, position, star,
-        width: identity.isBlackHoleSystem ? 154 : Math.min(132, 20 + identity.properName.length * 10),
-        height: star.id === current.id ? 31 : 25,
+        width: identity.isBlackHoleSystem ? 178 : Math.min(176, 26 + identity.properName.length * 12.5),
+        height: star.id === current.id ? 36 : 32,
         priority,
       };
     });
@@ -1303,8 +1700,10 @@ export class StarMap {
     const point = new THREE.Vector3();
     const projected = [];
     const cameraDistance = this.camera.position.distanceTo(this.controls.target);
-    const labelScale = THREE.MathUtils.clamp(38 / Math.max(1, cameraDistance), 0.46, 0.88);
-    const labelBudget = Math.round(THREE.MathUtils.clamp(10 + 620 / Math.max(1, cameraDistance), 14, 56));
+    // Labels stay legible (>= ~11px subtitles at 1080p); zooming out thins
+    // them through the budget and collision pass instead of shrinking text.
+    const labelScale = 1;
+    const labelBudget = Math.round(THREE.MathUtils.clamp(6 + 520 / Math.max(1, cameraDistance), 10, 34));
     this.root.style.setProperty('--galaxy-label-scale', labelScale.toFixed(3));
     for (const item of this.labelData) {
       point.copy(item.position).project(this.camera);
@@ -1319,7 +1718,7 @@ export class StarMap {
     }
     projected.sort((a, b) => (b.item.priority || 0) - (a.item.priority || 0));
     const occupied = [];
-    for (const blocker of [this.els.leftHud]) {
+    for (const blocker of [this.els.leftHud, this.els.modeBar]) {
       const bounds = blocker?.getBoundingClientRect();
       if (!bounds || bounds.width < 2 || bounds.height < 2) continue;
       occupied.push({
@@ -1371,7 +1770,7 @@ export class StarMap {
     const distance = this.camera.position.distanceTo(this.controls.target);
     const worldPerPixel = 2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5))
       / Math.max(1, this.renderer.domElement.clientHeight);
-    marker.scale.setScalar(worldPerPixel * 16);
+    marker.scale.setScalar(worldPerPixel * 34);
     this.world.add(marker);
   }
 
@@ -1414,10 +1813,9 @@ export class StarMap {
     this.els.classBox.style.color = '#041007';
     this.els.surveyValue.textContent = `${survey}%`;
     this.els.surveyBar.style.setProperty('--survey-progress', this.els.surveyValue.textContent);
-    this.els.surveyBar.title = survey === 100 ? '已到访：完整星系数据' : `远程传感器覆盖 · ${status.advisory}`;
+    this.els.surveyBar.setAttribute('aria-label', survey === 100 ? '已到访：完整星系数据' : `远程传感器覆盖 · ${status.advisory}`);
     this.els.factionName.textContent = siteLabel ? '人类边疆共同体' : status.name;
     const advisoryText = siteLabel ? `${siteLabel} · 已登记文明航标` : status.advisory;
-    this.els.faction.title = advisoryText;
     if (this.els.factionSub) this.els.factionSub.textContent = advisoryText;
     this.els.faction.dataset.tone = preview.isBlackHoleSystem || /高风险|禁区/.test(status.name + status.advisory)
       ? 'hazard'
@@ -1427,6 +1825,7 @@ export class StarMap {
     this.els.planets.textContent = `${primaryCount} 行星 / ${moonCount - compactCount} 卫星${compactCount ? ` / ${compactCount} 致密天体` : ''}`;
     this.els.temperature.textContent = cls.temp;
     this.updateSelectionMarker();
+    this.updateModeTabTarget();
     if (focus && this.mode === 'galaxy' && this.visibleStars) {
       const index = this.visibleStars.findIndex((item) => item.id === star.id);
       if (index >= 0) this.controls.target.lerp(this.mapPositions[index], 0.75);
@@ -1447,20 +1846,20 @@ export class StarMap {
     const parts = [];
     if (preview.isBlackHoleSystem) {
       const mainAttrs = compact
-        ? ` role="button" data-glyph-index="${compact.index}" title="${compact.name} · 单击查看"`
+        ? ` role="button" data-glyph-index="${compact.index}" aria-label="${compact.name}"`
         : '';
       parts.push(`<i class="gMain gMainBh"${mainAttrs}></i>`);
       preview.stars.slice(0, 6).forEach((capturedStar, i) => {
         const cHex = new THREE.Color(capturedStar.color).getHexString();
         const size = 12 + Math.min(5, (capturedStar.radiusRender / 7e6) * 5);
-        parts.push(`<i class="gNode gCapturedStar" title="${capturedStar.displayName || '伴星'}" style="left:${slots[i] ?? 86}%;width:${size.toFixed(0)}px;height:${size.toFixed(0)}px;background:#${cHex};border-color:#fff6e5;box-shadow:0 0 8px #${cHex}88"></i>`);
+        parts.push(`<i class="gNode gCapturedStar" aria-label="${capturedStar.displayName || '伴星'}" style="left:${slots[i] ?? 86}%;width:${size.toFixed(0)}px;height:${size.toFixed(0)}px;background:#${cHex};border-color:#fff6e5;box-shadow:0 0 8px #${cHex}88"></i>`);
       });
     } else {
       parts.push(`<i class="gMain" style="background:${starBackground};box-shadow:0 0 18px #${starColor.getHexString()}88"></i>`);
       primaries.forEach((body, i) => {
         const size = 10 + Math.min(16, (body.radius / 310_000) * 16) * (body.type === 'gasGiant' || body.type === 'iceGiant' ? 1.35 : 1);
         const color = TYPE_COLORS[body.type] || 0x9ea7aa;
-        parts.push(`<i class="gNode" role="button" data-glyph-index="${body.index}" title="${body.name}" style="left:${slots[i] ?? 90}%;width:${size.toFixed(0)}px;height:${size.toFixed(0)}px;background:rgba(13,19,27,.82);border-color:#${new THREE.Color(color).getHexString()}"></i>`);
+        parts.push(`<i class="gNode" role="button" data-glyph-index="${body.index}" aria-label="${body.name}" style="left:${slots[i] ?? 90}%;width:${size.toFixed(0)}px;height:${size.toFixed(0)}px;background:rgba(13,19,27,.82);border-color:#${new THREE.Color(color).getHexString()}"></i>`);
       });
     }
     this.els.glyph.innerHTML = parts.join('');
@@ -1503,9 +1902,7 @@ export class StarMap {
     this.els.detailGravity.textContent = profile.gravity;
     this.els.detailTemperature.textContent = profile.temperature;
     this.els.detailAtmosphere.textContent = profile.atmosphere;
-    this.els.detailAtmosphere.title = profile.atmosphere;
     this.els.detailMagnetosphere.textContent = profile.magnetosphere;
-    this.els.detailMagnetosphere.title = profile.magnetosphere;
     this.els.detailFauna.textContent = profile.fauna;
     this.els.detailFlora.textContent = profile.flora;
     this.els.detailWater.textContent = profile.water;
@@ -1592,7 +1989,7 @@ export class StarMap {
     this.root.style.setProperty('--marker-scale', markerScale.toFixed(4));
 
     const side = Math.max(14, 34 * hudScale);
-    const top = Math.max(14, 52 * hudScale);
+    const top = Math.max(48, 76 * hudScale);
     const bottom = Math.max(10, 26 * hudScale);
     this.els.leftHud.style.left = `${side}px`;
     this.els.leftHud.style.top = `${top}px`;
