@@ -393,8 +393,9 @@
   align-items: center; gap: 2px 7px; min-width: 52px; padding: 1px 2px;
   color: var(--ink); text-align: left; text-shadow: 0 0 3px rgba(0, 0, 0, .95), 0 1px 7px rgba(0, 0, 0, .85);
   border: 0; background: transparent; pointer-events: auto; transform-origin: left center;
-  font-family: inherit; opacity: .88; transition: opacity .14s ease;
+  font-family: inherit; opacity: .72; transition: opacity .14s ease;
 }
+.sm-map-label.notable { opacity: .9; }
 .sm-map-label:hover { opacity: 1; }
 .sm-map-label:hover strong { color: #fff; }
 .sm-map-label[hidden] { display: none; }
@@ -404,7 +405,9 @@
   border-radius: 50%; background: transparent;
 }
 .sm-map-label strong { font: 500 13px/1.08 var(--font-latin); letter-spacing: .03em; white-space: nowrap; }
-.sm-map-label small { color: rgba(226, 231, 233, .7); font: 600 11px/1.1 var(--font-hud); letter-spacing: .08em; white-space: nowrap; }
+.sm-map-label small { display: none; color: rgba(226, 231, 233, .7); font: 600 11px/1.1 var(--font-hud); letter-spacing: .08em; white-space: nowrap; }
+.labels-detailed .sm-map-label small,
+.sm-map-label:is(.current, .selected, .black-hole, :hover) small { display: block; }
 .sm-map-label.current { opacity: 1; }
 .sm-map-label.current strong { color: #ffffff; font-size: 14px; font-weight: 600; }
 .sm-map-label.current small { color: var(--ship-cream, #ece8d4); }
