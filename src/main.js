@@ -7829,6 +7829,9 @@ function updateFrame(rafTs) {
     && nearest.lod.groundLodDeficit > 0;
   const terrainBuildMs=debugBuildBudgetMs || (!loadingCleared
     ? QUALITY_LOW ? 5.5 : 110
+    // Prepared meshes need only bounds and publication. Leave room for
+    // newly visible GPU buffers, instead of spending the old noise budget.
+    : heavySurfaceBacklog && nearest.lod.parallelSampling ? (groundLodCatchup ? 6 : 4.2)
     : groundLodCatchup ? (QUALITY_LOW ? 8 : 14)
     : shorelineBacklog ? 9 : heavySurfaceBacklog ? 4.2 : state === 'walk' ? 2.6 : nearTerrain ? 3.4 : 1.6);
   const waterBuildMs=nearest?.nearWaterPatch?.preferredBudget(nav.pos.distanceTo(nearest.posUniv)-nearest.seaRadius,dt)||0;

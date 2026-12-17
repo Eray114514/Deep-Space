@@ -1,6 +1,18 @@
+import { vertexRequest } from './terrain-vertices.js';
+
 // Speculation only. The scheduler still selects and commits every node on
 // the main thread in priority order, even when a worker misses its deadline.
-const capacity = 128;
+const capacity = 48;
+const reuseBytes = 48 * 1024 * 1024;
+
+// Grids are immutable after sampling. Cache just these arrays across a
+// reversal, never parent-relative morphs, meshes or a reference to the tree.
+function gridKey(node) {
+  const { face, level, u0, v0 } = node;
+  const p = node.lod.planet;
+  return [face, level, u0, v0, p.gridCellsAtLevel(level),
+    p.depthField ? p.depthField.fullMaxFreq : p.freqAtLevel(level)].join('/');
+}
 
 // Match the foreground builder's critical path. A tile that used to block a
 // split can be quite far behind the ship a few frames later.
@@ -11,10 +23,52 @@ export function blocksGround(node) {
 export class TerrainPrefetch {
   constructor({ spawn, threads } = {}) {
     this.spawn = spawn ?? (typeof Worker === 'undefined' ? null : url => new Worker(url, { type: 'module' }));
-    this.limit = Math.min(3, Math.floor((threads ?? globalThis.navigator?.hardwareConcurrency ?? 2) / 3));
+    const cores = threads ?? globalThis.navigator?.hardwareConcurrency ?? 2;
+    this.limit = Math.min(cores < 16 ? 3 : 8, Math.floor(cores / 3));
+    this.snapshots = new WeakMap();
+    this.recent = new Set();
+    this.bytes = 0;
     this.jobs = new Map();
     this.slots = [];
     this.failed = false;
+  }
+
+  restore(node) {
+    const cache = node.lod.recentGrids;
+    if (!cache?.size) return;
+    const entry = cache.get(gridKey(node));
+    if (!entry) return;
+    this.evict(entry);
+    this.jobs.set(node, { values: entry.values, reused: true });
+  }
+
+  evict(entry) {
+    this.recent.delete(entry);
+    entry.cache.delete(entry.key);
+    this.bytes -= entry.bytes;
+  }
+
+  forget(lod) {
+    if (lod.recentGrids) for (const entry of lod.recentGrids.values()) this.evict(entry);
+  }
+
+  remember(node, values) {
+    if (node.face == null || !node.lod.focused || node.lod.startupPriority) return;
+    // Parent-relative deltas and GPU buffers are not cacheable grid data.
+    if (values.vertices) {
+      const { heights, lowland, extra, rim } = values;
+      values = { heights, lowland, extra, rim };
+    }
+    const cache = node.lod.recentGrids ??= new Map();
+    const key = gridKey(node);
+    if (cache.has(key)) this.evict(cache.get(key));
+    let bytes = 0;
+    for (const array of Object.values(values)) bytes += array?.byteLength ?? 0;
+    const entry = { cache, key, values, bytes };
+    cache.set(key, entry);
+    this.recent.add(entry);
+    this.bytes += bytes;
+    while (this.bytes > reuseBytes) this.evict(this.recent.keys().next().value);
   }
 
   cancel(node) {
@@ -22,9 +76,14 @@ export class TerrainPrefetch {
   }
 
   take(node) {
-    const values = this.jobs.get(node)?.values;
+    const job = this.jobs.get(node);
+    const values = job?.values;
     this.cancel(node);
-    if (values) node.lod.sampleHits++;
+    if (values) {
+      node.lod.sampleHits++;
+      if (job.reused) node.lod.sampleReuses++;
+      this.remember(node, values);
+    }
     return values;
   }
 
@@ -34,13 +93,14 @@ export class TerrainPrefetch {
     if (this.failed || !this.spawn || !this.limit) return;
     this.queue = queue;
     this.current = current;
-    if (queue.length < 4) return;
+    if (queue.length < 4 && !this.slots.length) return;
+    const lanes = queue.length >= 12 ? this.limit : Math.min(this.limit, 3);
     if (this.timeout) {
       clearTimeout(this.timeout);
       this.timeout = null;
     }
     try {
-      for (let i = 0; i < this.limit; i++) {
+      for (let i = 0; i < lanes; i++) {
         let slot = this.slots[i];
         if (slot?.busy) continue;
         // The foreground builder prioritizes land. Let one sampler work
@@ -85,8 +145,12 @@ export class TerrainPrefetch {
           worker.onmessage = ({ data }) => {
             const job = slot.busy;
             slot.busy = null;
-            if (!job || this.jobs.get(job.node) !== job) return;
+            if (!job || this.jobs.get(job.node) !== job) {
+              if (this.queue?.length >= 24) this.pump(this.queue, this.current);
+              return;
+            }
             if (!(data?.heights instanceof Float64Array) || data.heights.length !== job.length
+              || (job.rim && (!(data.rim instanceof Float64Array) || data.rim.length !== job.rim))
               || (job.lowland && (!(data.lowland instanceof Float32Array) || data.lowland.length !== job.length))
               || (job.extra && (!(data.extra instanceof Float32Array) || data.extra.length !== job.length * 4))) {
               return this.stop(true);
@@ -102,14 +166,24 @@ export class TerrainPrefetch {
         const field = p.depthField || p;
         const cells = p.gridCellsAtLevel(level);
         const depth = !!p.depthField;
-        const snapshot = slot.field?.deref() === field ? null
-          : field.createGridSnapshot?.() ?? field.createTerrainSnapshot();
+        // Each worker owns its copy. Serialize immutable world inputs once
+        // per field instead of cloning drainage and uplift for every lane.
+        let snapshot = null;
+        if (slot.field?.deref() !== field) {
+          snapshot = this.snapshots.get(field);
+          if (!snapshot) {
+            snapshot = field.createGridSnapshot?.() ?? field.createTerrainSnapshot();
+            this.snapshots.set(field, snapshot);
+          }
+        }
         slot.field = new WeakRef(field);
-        slot.busy = { node: next, length: (cells + 1) ** 2, lowland: !!field.lowlandAmp && !depth,
+        slot.busy = { node: next, started: performance.now(),
+          rim: !depth && (field.pal || field.hAmp > 2) ? cells * 12 : 0, length: (cells + 1) ** 2, lowland: !!field.lowlandAmp && !depth,
           extra: !!field.pal && !!field.createGridSnapshot && !depth };
         this.jobs.set(next, slot.busy);
-        slot.worker.postMessage({ snapshot, cells, face, u0, v0, u1, v1, depth,
-          frequency: depth ? field.fullMaxFreq : p.freqAtLevel(level) });
+        const vertices = depth ? null : vertexRequest(next);
+        slot.worker.postMessage({ snapshot, level, vertices, cells, face, u0, v0, u1, v1, depth,
+          frequency: depth ? field.fullMaxFreq : p.freqAtLevel(level) }, vertices ? [vertices.parent.packed.buffer] : []);
       }
     } catch { this.stop(true); }
   }
@@ -127,5 +201,6 @@ export class TerrainPrefetch {
     for (const slot of this.slots) slot.worker.terminate();
     this.slots.length = 0;
     this.jobs.clear();
+    this.snapshots = new WeakMap();
   }
 }

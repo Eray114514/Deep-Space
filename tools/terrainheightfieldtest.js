@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Planet, TYPES } from '../src/planet.js';
 import { TerrainHeightField } from '../src/terrain-height-field.js';
-import { cubeFaces, sampleGrid } from '../src/terrain-grid.js';
+import { cubeFaces, sampleGrid, rimOffset } from '../src/terrain-grid.js';
+import { vertexRequest, prepareVertices } from '../src/terrain-vertices.js';
 import { TerrainPrefetch } from '../src/terrain-prefetch.js';
 import { TerrainHeightOracle } from './terrain-height-oracle.js';
 import { frequencyBlend, clamp } from '../src/noise.js';
@@ -93,6 +94,32 @@ import { canonicalHomeBody } from './canonical-planet-fixture.js';
   ocean.dispose();
 }
 
+// A prepared grid must land on the same triangle and carry the same
+// surface weights as a cold synchronous build across the 32->64 step.
+{
+  const { spec, tuning } = canonicalHomeBody();
+  const p = new Planet({ ...spec, tuning, posUniv: new THREE.Vector3(), deferRoots: true });
+  const field = TerrainHeightField.fromSnapshot(p.createGridSnapshot());
+  const lod = p.lod;
+  let parent = lod.roots[0];
+  lod.buildNodeMesh(parent);
+  for (const index of [1, 0, 3, 1, 0]) {
+    lod.createChildren(parent);
+    const child = parent.children[index];
+    const { level, face, u0, v0, u1, v1 } = child;
+    const job = structuredClone({ level, face, u0, v0, u1, v1, cells: p.gridCellsAtLevel(level),
+      frequency: p.freqAtLevel(level), vertices: vertexRequest(child) });
+    const data = prepareVertices(field, job, sampleGrid(field, job));
+    const { attributes } = lod.buildNodeMesh(child).geometry;
+    assert.deepEqual(data.relativePositions, attributes.position.array);
+    assert.deepEqual(data.normals, attributes.normal.array);
+    assert.deepEqual(data.packed, attributes.aMat.data.array);
+    assert.equal(data.maxMorphHeightDelta, child.parentPeak);
+    parent = child;
+  }
+  p.dispose();
+}
+
 const oldBlend = (f, maxFreq) => {
   if (!Number.isFinite(maxFreq)) return 1;
   const t = clamp(Math.log2(Math.max(maxFreq,1e-12)/Math.max(f,1e-12)),0,1);
@@ -122,7 +149,7 @@ for (const type of Object.keys(TYPES)) {
   for (let face = 0; face < 6; face++) {
     for (const depth of [false, true]) {
       const frequency = depth ? planet.fullMaxFreq : planet.freqAtLevel(6);
-      const { heights, lowland, extra } = sampleGrid(gridField, { face, depth, frequency, cells: 16,
+      const { heights, lowland, extra, rim } = sampleGrid(gridField, { face, depth, frequency, cells: 16, level: 6,
         u0: -0.75, v0: 0.125, u1: -0.5, v1: 0.375 });
       assert.equal(!!lowland, !!planet.lowlandAmp && !depth);
       assert.equal(!!extra, !depth);
@@ -130,6 +157,20 @@ for (const type of Object.keys(TYPES)) {
         const dir = cubeFaces[face](-0.75 + i / 64, 0.125 + j / 64, new THREE.Vector3()).normalize();
         const h = planet.height(dir, frequency);
         assert.equal(heights[j * 17 + i], depth ? planet.seaLevel - h : h);
+        if (!depth && (!i || !j || i === 16 || j === 16)) {
+          // Original intrinsic normal, including the polar tangent.
+          const t = Math.abs(dir.y) < 0.95
+            ? new THREE.Vector3(-dir.z, 0, dir.x).normalize()
+            : new THREE.Vector3(1, 0, 0).projectOnPlane(dir).normalize();
+          const point = (tangent, sign) => {
+            const n = dir.clone().addScaledVector(tangent, sign * (Math.PI/2) / (16*64)).normalize();
+            return n.multiplyScalar(planet.R + planet.height(n, frequency));
+          };
+          const diff = tangent => point(tangent,1).sub(point(tangent,-1));
+          const normal = diff(t).cross(diff(dir.clone().cross(t))).normalize();
+          if (normal.dot(dir) < 0) normal.negate();
+          assert.deepEqual(new THREE.Vector3().fromArray(rim, rimOffset(i,j,16)), normal);
+        }
         if (extra) {
           planet.extrasAt(dir, h, frequency, mask);
           const offset = (j * 17 + i) * 4;
@@ -226,6 +267,24 @@ flight.pump(queue, active);
 assert.equal(flight.slots[0].busy, null);
 assert.equal(flight.take(sibling), data);
 flight.stop();
+
+const reuse = new TerrainPrefetch({ threads: 3, spawn: () => sampler });
+const tree = makeTree('reuse');
+tree.sampleReuses = 0;
+const tiles = nodes(tree).map((node,i) => ({ ...node, face: 1, u0: i/16, v0: 0 }));
+reuse.pump(tiles);
+sampler.onmessage({ data });
+assert.equal(reuse.take(tiles[0]), data);
+const revisit = { ...tiles[0] };
+reuse.restore({ ...revisit, lod: makeTree('elsewhere') });
+assert.equal(reuse.jobs.size, 0);
+reuse.restore(revisit);
+assert.equal(reuse.take(revisit), data);
+assert.equal(tree.sampleReuses, 1);
+assert.equal(reuse.bytes, data.heights.byteLength);
+reuse.forget(tree);
+assert.equal(reuse.bytes, 0);
+reuse.stop();
 
 // When the renderer stalls, keep filling the live backlog. An unrelated
 // queue or a retired generation must not be captured by the worker closure.

@@ -1,4 +1,5 @@
 import { TerrainHeightField } from './terrain-height-field.js';
+import { prepareVertices } from './terrain-vertices.js';
 import { sampleGrid } from './terrain-grid.js';
 
 let field;
@@ -8,5 +9,10 @@ self.onmessage = ({ data }) => {
   const transfer = [values.heights.buffer];
   if (values.lowland) transfer.push(values.lowland.buffer);
   if (values.extra) transfer.push(values.extra.buffer);
+  if (values.rim) transfer.push(values.rim.buffer);
+  if (data.vertices) {
+    const mesh = values.vertices = prepareVertices(field, data, values);
+    transfer.push(mesh.packed.buffer, mesh.relativePositions.buffer, mesh.normals.buffer);
+  }
   self.postMessage(values, transfer);
 };
