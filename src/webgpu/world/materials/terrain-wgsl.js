@@ -40,6 +40,7 @@ import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { GROUND_COVER_WGSL } from '../ground-cover-wgsl.js';
 import { emptyContact } from '../../../vegetation/woodland-floor.js';
 import { VALLEY_MIST_WGSL } from './valley-mist-wgsl.js';
+import { TerrainPageCache, PAGE_WGSL } from '../terrain-page-cache.js';
 import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
 import { SCAR_CAP, scarSpan, vegetationDisturbance } from '../../../vegetation/disturbance.js';
 
@@ -56,6 +57,7 @@ export const TERRAIN_LAYOUT = [
   ['uCoverPhase', 'vec4f'], ['uMeadowTurns', 'f32'], ['uMeadowReach', 'f32'], ['uMeadowWind', 'vec4f'],
   ['uFloorU', 'vec4f'], ['uFloorV', 'vec4f'], ['uFloorCentre', 'vec2f'],
   ['uScrubU', 'vec4f'], ['uScrubV', 'vec4f'],
+  ['uBed', 'vec4f'], ['uIceSurface', 'f32'],
   ['uBasinUp', 'vec4f'], ['uBasinU', 'vec4f'], ['uBasinV', 'vec4f'],
   ['uMacroK', 'f32'], ['uSnowK', 'f32'], ['uSnowLine', 'f32'], ['uSnowBand', 'f32'],
   ['uSnowColor', 'vec3f'], ['uSnowCap', 'f32'],
@@ -91,7 +93,7 @@ const TEXTURES = [
   ['air_tOpticalDepth', 15], ['air_tMultipleScattering', 17],
   ['uFloorContact', 20],
   ['uScrubContact', 22],
-  ['uBasin', 24],
+  ['uBasin', 24], ['uBeds', 26],
 ];
 const MACRO_TERRAIN_BINDING = 19;
 
@@ -102,7 +104,7 @@ const uniformStruct = 'struct TerrainUniforms {\n'
     + `@group(2) @binding(${binding + 1}) var ${name}Sampler: sampler;`).join('\n') + '\n'
   + `@group(2) @binding(${MACRO_TERRAIN_BINDING}) var uMacroTerrainMap: texture_2d<f32>;\n`;
 
-export const terrainWGSL = THREE_LIGHTING_WGSL + uniformStruct + /* wgsl */`
+export const terrainWGSL = THREE_LIGHTING_WGSL + uniformStruct + PAGE_WGSL + /* wgsl */`
 ${VALLEY_MIST_WGSL}
 // Linear filtering of both bytes preserves elevation across byte carries.
 fn surveyedElevation(sample: vec4f) -> f32 {
@@ -459,6 +461,12 @@ struct VOut {
   initializeSurfaceCloudLighting(vLocalPos);
   initializeSurfaceMedium(vLocalPos);
   // Scan chart: metres along the chart's T, B and N from the eye.
+  var bedSlope = vec3f(0.0);
+  var bedRoughness = 0.0;
+  var bedVariance = 0.0;
+  var ledgeRelief = 0.0;
+  var ledgeWeight = 0.0;
+  var bedWeight = 0.0;
   let scanChart = terrainDetailPosition() * U.uScanFrame;
   let scanDx = dpdx(scanChart);
   let scanDy = dpdy(scanChart);
@@ -799,7 +807,12 @@ struct VOut {
       // ---- aerial scans: what the country looks like from the air. Each is
       // divided by its own mean, so it brings structure and leaves the colour
       // to the planet; far away the mips reach that mean and it fades itself.
-      let aerialK = U.uAerialReady * smoothstep(18.0, 110.0, viewDist);
+      // Wind-packed ice covers the rock scan except at exposed scarps.
+      // Treating every non-temperate surface as bare stone magnified
+      // individual grains to half-kilometre patches on glacier flats.
+      let iceSheet = U.uIceSurface * (1.0 - smoothstep(0.035,0.18,slope));
+      let mineralScan = 1.0 - iceSheet * 0.94;
+      let aerialK = U.uAerialReady * smoothstep(18.0, 110.0, viewDist) * mineralScan;
       if (aerialK > 0.001 && pixelMetres < 70.0) {
         // Move scan colour and its normal together. Preserve the actual
         // footprint for the mip choice even when the flow bends locally.
@@ -855,7 +868,7 @@ struct VOut {
       // ---- the same scans once more, laid half a kilometre wide: crags and
       // gullies look much alike at any size, and a mountainside several
       // kilometres off is otherwise past the reach of every other lay.
-      let vistaK = U.uAerialReady * smoothstep(500.0, 2200.0, viewDist)
+      let vistaK = U.uAerialReady * mineralScan * smoothstep(500.0, 2200.0, viewDist)
         * (1.0 - smoothstep(110.0, 360.0, pixelMetres));
       if (vistaK > 0.001) {
         let qv = scanChart * U.uScanPhase[3].w + U.uScanPhase[3].xyz;
@@ -1474,6 +1487,51 @@ struct VOut {
         + (terrainField(vLocalPos.zxy * 0.00027 + 1.9) - 0.5) * 0.9;
       diffuseColor = vec4f(diffuseColor.rgb * (vec3f(1.0) + roam * vec3f(0.62, 0.42, 0.06) * roamK), diffuseColor.a);
     }
+    // Same planet-fixed material in ordinary country and the survey. Carry
+    // the beds underneath the scans, and let snow, canopy and water own
+    // their surfaces. Only the unresolved rock and soil change the BRDF.
+    if (U.uBed.x > 0.0 && viewDist < 13500.0 && (U.uHasSea < 0.5 || hgt > U.uT0)) {
+      let bed = terrainBed(nd,viewDist,pixelMetres);
+      let coast = mix(1.0,smoothstep(0.0,24.0,hgt-U.uT0),U.uHasSea);
+      let fade = (1.0-smoothstep(6400.0,13500.0,viewDist))*(1.0-smoothstep(60.0,180.0,pixelMetres));
+      let strength = bed.weight*coast*fade*(1.0-gSnowW)*(1.0-canopyPaint)*(1.0-gNearK*0.68);
+      let stone = bed.pigment.a;
+      let silt = bed.cover.g;
+      let meadow = bed.cover.b;
+      // Resolve bedding with the real surface height. Only weathered
+      // outcrops carry the broken lip, not every elevation contour.
+      let wear = bed.cover.a;
+      let outcrop = smoothstep(0.055,0.27,slope + stone*0.069 - 0.095*silt);
+      let rockK = strength * outcrop * (1.0-smoothstep(8.0,36.0,pixelMetres));
+      var fracture = 0.0;
+      if (rockK > 0.001) {
+        let q = vLocalPos;
+        let drift = terrainField(q.yzx*0.0058 + 0.37);
+        let bedding = hgt + dot(q,vec3f(0.095,-0.068,0.051)) + 74.0*drift;
+        let bedLine = terrainField(vec3f((q.x-q.z)*0.004,bedding*0.026,(q.y+q.z)*0.006));
+        // Differentiate only the continuous bed. The metre-scale grain
+        // belongs to pigment, never to the height of a six-metre ledge.
+        let lip = smoothstep(0.24,0.69,bedLine);
+        fracture = (lip-0.5)*(0.58+0.38*drift);
+        ledgeRelief = fracture*5.2 + (drift-0.5)*11.0;
+        ledgeWeight = rockK * smoothstep(120.0,480.0,viewDist);
+      }
+      var weathered = bed.pigment.rgb*2.0 + vec3f(fracture*0.36*rockK);
+      if (U.uIceSurface > 0.5) {
+        let compact = smoothstep(0.025,0.46,silt + 0.39*vExtra.w);
+        let packedIce = vec3f(1.0) + (weathered-vec3f(1.0))*0.40
+          - vec3f(0.26,0.15,0.066)*compact;
+        weathered = mix(packedIce, weathered, stone);
+      }
+      let soil = vec3f(0.21,0.088,-0.061)*silt - vec3f(0.08,0.018,0.02)*meadow
+        + vec3f(0.095,0.039,-0.012)*(0.5-wear)*(1.0-stone);
+      let modulate = (weathered + soil*U.uEarthLike)*bed.cover.r;
+      diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0),modulate,strength),diffuseColor.a);
+      bedSlope = bed.moment.xyz * strength;
+      bedWeight = strength*(0.36+0.44*stone)*(1.0-gShoreWet);
+      bedRoughness = bed.moment.a;
+      bedVariance = bed.variance*strength;
+    }
     let pole = dot(nd,U.uBasinUp.xyz);
     if (pole > U.uBasinUp.w && hgt > U.uT0 && viewDist < 95000.0) {
       let offset = vec2f(dot(nd,U.uBasinU.xyz),dot(nd,U.uBasinV.xyz)) * (U.uBasinU.w / pole);
@@ -1521,6 +1579,7 @@ struct VOut {
     - gShoreWet * 0.38 + gPatch * 0.12, 0.24, 1.0);
   roughnessFactor = mix(roughnessFactor, clamp(gSurfaceRoughness, 0.30, 1.0), gNearK * 0.8);
   roughnessFactor = mix(roughnessFactor, max(roughnessFactor,0.96), gGrassCanopy);
+  roughnessFactor = mix(roughnessFactor, bedRoughness, bedWeight);
   let metalnessFactor = U.metalness;
   var normal = normalize(in.vNormal);
   let nonPerturbedNormal = normal;
@@ -1534,6 +1593,7 @@ struct VOut {
       let ry = cross(normal, dx);
       let det = dot(dx, rx);
       let grad = rx * dpdx(gAlpineRelief) + ry * dpdy(gAlpineRelief)
+        + (rx * dpdx(ledgeRelief) + ry * dpdy(ledgeRelief)) * ledgeWeight
         + (rx * dpdx(gRockRelief) + ry * dpdy(gRockRelief)) * gRockWeight * (1.0 - gSnowW);
       normal = normalize(normal - grad * sign(det) / max(max(abs(det), length(grad)), 1e-6));
     }
@@ -1548,12 +1608,19 @@ struct VOut {
       var wN = pow(abs(locN), vec3f(4.0));
       wN /= max(wN.x + wN.y + wN.z, 1e-5);
       let detailPos = terrainDetailPosition();
-      var gx = triDetail(detailPos + locT * 0.35, wN, U.uTerrainDomains[6], 1)
-             - triDetail(detailPos - locT * 0.35, wN, U.uTerrainDomains[6], 1);
-      var gy = triDetail(detailPos + locB * 0.35, wN, U.uTerrainDomains[6], 1)
-             - triDetail(detailPos - locB * 0.35, wN, U.uTerrainDomains[6], 1);
+      // A sub-metre difference no longer describes a slope once a pixel
+      // spans several metres. Keep the 26 m band, filter the finer one.
+      let fineNormal = 1.0 - smoothstep(0.65, 3.2, pixelMetresNrm);
+      var gx = 0.0;
+      var gy = 0.0;
+      if (fineNormal > 0.001) {
+        gx = (triDetail(detailPos + locT * 0.35, wN, U.uTerrainDomains[6], 1)
+             - triDetail(detailPos - locT * 0.35, wN, U.uTerrainDomains[6], 1))*fineNormal;
+        gy = (triDetail(detailPos + locB * 0.35, wN, U.uTerrainDomains[6], 1)
+             - triDetail(detailPos - locB * 0.35, wN, U.uTerrainDomains[6], 1))*fineNormal;
+      }
       // Mid-altitude turf swells & erosion micro-topography (26..110 m).
-      let grainMid = 1.0 - smoothstep(14.0, 110.0, pixelMetresNrm);
+      let grainMid = (1.0 - smoothstep(4.0, 26.0, pixelMetresNrm)) * (1.0 - 0.8*U.uIceSurface);
       if (grainMid > 0.001) {
         gx += (triDetail(reliefPos + locT * 1.8, wN, U.uTerrainDomains[5], 0)
              - triDetail(reliefPos - locT * 1.8, wN, U.uTerrainDomains[5], 0)) * 1.35 * grainMid;
@@ -1569,7 +1636,7 @@ struct VOut {
       normal = normalize(normal + localPerturb * U.uTerrainViewToLocal);
     }
     let scanPerturb = U.uScanFrame[0] * gScanSlope.x + U.uScanFrame[1] * gScanSlope.y;
-    normal = normalize(normal + scanPerturb * U.uTerrainViewToLocal);
+    normal = normalize(normal + (scanPerturb + bedSlope) * U.uTerrainViewToLocal);
   }
   var material: PhysicalMaterial;
   material.diffuseColor = diffuseColor.rgb;
@@ -1578,7 +1645,13 @@ struct VOut {
   let dxy = max(abs(dpdx(nonPerturbedNormal)), abs(dpdy(nonPerturbedNormal)));
   let geometryRoughness = max(max(dxy.x, dxy.y), dxy.z);
   material.roughness = max(roughnessFactor, 0.0525); material.roughness += geometryRoughness;
-  material.roughness = min(material.roughness, 1.0);
+  // Filter the GGX alpha squared, including unresolved slope variation
+  // inside the material footprint and resolved scan-normal changes.
+  let dnX = dpdx(normal - nonPerturbedNormal);
+  let dnY = dpdy(normal - nonPerturbedNormal);
+  let variance = min(0.078,bedVariance + 0.075*(dot(dnX,dnX)+dot(dnY,dnY)));
+  let alpha = material.roughness*material.roughness;
+  material.roughness = min(sqrt(sqrt(alpha*alpha + variance)), 1.0);
   material.specularColor = vec3f(0.04);
   material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
   material.specularF90 = 1.0;
@@ -1635,6 +1708,7 @@ export function portTerrainMaterial(material, planet) {
   const scarFwd = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(0, 0, -1, 0));
   const scarRight = Array.from({ length: SCAR_CAP }, () => new THREE.Vector4(1, 0, 0, 0));
   const desc = {
+    pages: planet?.createGridSnapshot ? new TerrainPageCache(planet) : null,
     landingPad, landingRadius,
     syncFloor(eye) {
       if (this.scrub) this.scrub.sync(eye, scrubU, scrubV);
@@ -1673,7 +1747,7 @@ export function portTerrainMaterial(material, planet) {
     ],
     textures: [
       ...TEXTURES.map(([uniform, binding, kind = '2d']) => ({ binding, uniform, kind,
-        texelData: ['uFloorContact','uScrubContact','uBasin'].includes(uniform), sampler: { binding: binding + 1 } })),
+        texelData: ['uFloorContact','uScrubContact','uBasin','uBeds'].includes(uniform), sampler: { binding: binding + 1 } })),
       { binding: MACRO_TERRAIN_BINDING, uniform: 'uMacroTerrainMap', kind: '2d' },
     ],
     firstDrawRequired: true,
@@ -1695,6 +1769,9 @@ export function portTerrainMaterial(material, planet) {
       uniforms.uScrubU = { value: scrubU };
       uniforms.uScrubV = { value: scrubV };
       uniforms.uScrubContact = { get value() { return desc.scrub?.map ?? emptyContact; } };
+      uniforms.uIceSurface = { value: planet?.type === 'ice' ? 1 : 0 };
+      uniforms.uBed = { value: desc.pages?.params ?? new THREE.Vector4() };
+      uniforms.uBeds = { get value() { return desc.pages?.map ?? emptyContact; } };
       uniforms.uBasin = { value: planet?.reliefLight ?? emptyContact };
       uniforms.uBasinUp = { value: chart ? new THREE.Vector4(...chart.up,chart.minDot) : new THREE.Vector4() };
       uniforms.uBasinU = { value: chart ? new THREE.Vector4(...chart.u,chart.scale/chart.size) : new THREE.Vector4() };

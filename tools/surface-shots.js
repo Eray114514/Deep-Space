@@ -286,14 +286,17 @@ for (const scene of SCENES) {
     return NMS._internals.nodePipeline.world?.stats?.drawn;
   });
   await page.waitForTimeout(2000);
-  const { stats, after, prefetched, residualSplits } = await page.evaluate(index => {
+  const { stats, after, prefetched, residualSplits, pages } = await page.evaluate(index => {
     const { universe, nodePipeline } = NMS._internals;
     const totals = { terrain: 0, water: 0 };
     for (const body of universe.system.planets) {
       totals.terrain += body.lod?.sampleHits || 0;
       totals.water += body.waterLod?.sampleHits || 0;
     }
-    return { stats: NMS.stats(), after: nodePipeline.world?.stats?.drawn, prefetched: totals,
+    const cache = NMS._planet(index).terrainMaterial?.userData.wgslWorld?.pages;
+    const pages = cache && { resident: cache.entries.size, uploads: cache.uploads, pending: cache.queue.length,
+      failed: !!cache.failed };
+    return { pages, stats: NMS.stats(), after: nodePipeline.world?.stats?.drawn, prefetched: totals,
       residualSplits: NMS._planet(index).lod.reliefSplits };
   }, PLANET);
   const fps = stats.averageFps;
@@ -302,7 +305,7 @@ for (const scene of SCENES) {
   const native = booted === 'webgpu';
   const draws = native ? Math.round((after - before) / Math.max(1, stats.performanceFrames)) : stats.calls;
   const tris = native ? null : stats.tris;
-  report.push({ scene: scene.name, settled, settleMs, prefetched, residualSplits, fps, p95Ms: stats.p95FrameMs, draws, tris,
+  report.push({ scene: scene.name, settled, settleMs, prefetched, pages, residualSplits, fps, p95Ms: stats.p95FrameMs, draws, tris,
     chunks: stats.chunks, alt: Math.round(stats.alt) });
   const geometry = native ? `worldDraws=${draws}` : `draws=${draws} tris=${(tris / 1e6).toFixed(2)}M`;
   console.log(`ok ${scene.name}  fps=${fps} ${geometry} chunks=${stats.chunks} alt=${Math.round(stats.alt)}`);
@@ -355,10 +358,27 @@ for (const scene of SCENES) {
       NMS.lodReset();
       NMS.resetPerformanceStats();
       const t0 = await frame();
+      const stats = () => {
+        const { sampleHits, sampleReuses, sampleMisses } = NMS._planet(0).lod;
+        return [sampleHits, sampleReuses, sampleMisses];
+      };
+      const initial = stats();
+      const pacer = NMS._internals.nodePipeline.framePacer;
+      const submitted = pacer?.submitted, completed = pacer?.completed;
+      // Measure scene cadence too. A RAF may advance the scripted flight
+      // while the renderer waits on two outstanding GPU submissions.
+      const submit = pacer?.submittedFrame;
+      const draws = [];
+      if (submit) pacer.submittedFrame = function () {
+        draws.push(performance.now());
+        return submit.call(this);
+      };
       const samples = [];
-      let peak = 0, last = t0;
+      let peak = 0, last = t0, maxRaf = 0, rafOver50 = 0;
       do {
         const now = await frame();
+        maxRaf = Math.max(maxRaf, now-last);
+        if (now-last > 50) rafOver50++;
         const t = Math.min(1,(now-t0)/26000);
         const lateral = 18000*Math.sin(Math.PI*t)**2;
         const dir = start.clone().addScaledVector(side,lateral/s.R).normalize();
@@ -371,13 +391,30 @@ for (const scene of SCENES) {
         samples.push([now-t0,lateral,pose.altitude,lod.pendingBuilds,lod.reliefSplits]);
         last = now;
       } while (last-t0<26000);
+      if (submit) pacer.submittedFrame = submit;
+      const gaps = draws.slice(1).map((t,i) => t - draws[i]).sort((a,b) => a-b);
+      const submissionGaps = gaps.length ? {
+        p95Ms: gaps[Math.ceil(gaps.length*0.95)-1],
+        p99Ms: gaps[Math.ceil(gaps.length*0.99)-1],
+        maxMs: gaps.at(-1), over50: gaps.filter(dt => dt > 50).length,
+      } : null;
+      const fullRouteSubmitted = pacer ? pacer.submitted - submitted : null;
+      const fullRouteCompleted = pacer ? pacer.completed - completed : null;
+      const fullRouteGpuFps = pacer ? fullRouteCompleted * 1000 / (last-t0) : null;
       const { averageFps, p95FrameMs, maximumFrameMs, longFrames } = NMS.stats();
       let stable = 0;
       while (stable<6 && performance.now()-last<15000) {
         await frame();
         stable = NMS.stats().terrainPending ? 0 : stable+1;
       }
-      return { averageFps,p95FrameMs,maximumFrameMs,longFrames,peak,
+      const [prefetched, reused, synchronous] = stats().map((n, i) => n-initial[i]);
+      // Engine stats cover a rolling window. Keep the full 26 s cadence
+      // separate so a fast final ascent cannot hide a slow low pass.
+      const intervals = samples.map((row,i) => row[0] - (samples[i-1]?.[0] ?? 0)).sort((a,b) => a-b);
+      const fullRouteRafHz = samples.length * 1000 / (last-t0);
+      const fullRouteP95Ms = intervals[Math.ceil(intervals.length*.95)-1];
+      return { averageFps,p95FrameMs,maximumFrameMs,longFrames,peak,fullRouteRafHz,fullRouteP95Ms,
+        fullRouteSubmitted,fullRouteCompleted,fullRouteGpuFps,submissionGaps,maxRaf,rafOver50,prefetched,reused,synchronous,
         drainMs: stable===6 ? Math.round(performance.now()-last) : null, lod:NMS.lod(), samples };
     },site);
     await writeFile(`${OUT}/return.json`,JSON.stringify(pass));

@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { Vector3 } from 'three';
+import { Planet } from '../src/planet.js';
+import { TerrainHeightField } from '../src/terrain-height-field.js';
+import { MaterialBaker, PAGE, SIDE, ROW, RATIO, pageCount } from '../src/terrain-material-pages.js';
+import { TerrainPageCache, requestedPages } from '../src/webgpu/world/terrain-page-cache.js';
+import { canonicalHomeBody } from './canonical-planet-fixture.js';
+
+const { spec, tuning } = canonicalHomeBody();
+const planet = new Planet({ ...spec, tuning, posUniv: new Vector3(), deferRoots: true });
+const field = TerrainHeightField.fromSnapshot(planet.createGridSnapshot());
+const baker = new MaterialBaker(field);
+const eye = new Vector3(0.680532468164023, -0.262278011918867, 0.6841679649314705)
+  .normalize().multiplyScalar(planet.R + 3200);
+const count = pageCount(field.R);
+const request = requestedPages(eye, count, true);
+const coarse = request[0];
+assert.equal(coarse.mip, 1);
+const base = { face: coarse.face, x: coarse.x*RATIO, y: coarse.y*RATIO, mip: 0 };
+const a = baker.bake(base);
+const east = baker.bake({ ...base, x: base.x + 1 });
+const north = baker.bake({ ...base, y: base.y + 1 });
+const parent = baker.bake(coarse);
+const offset = (x, y, p, c) => 4*(y*ROW + p*SIDE + x) + c;
+assert.deepEqual(a, new MaterialBaker(field).bake(base), 'generation order independent');
+for (let p = 0; p < 3; p++) for (let c = 0; c < 4; c++) {
+  for (let k = 0; k < SIDE; k++) for (let i = 0; i < 2; i++) {
+    assert.equal(a[offset(PAGE+i,k,p,c)], east[offset(i,k,p,c)]);
+    assert.equal(a[offset(k,PAGE+i,p,c)], north[offset(k,i,p,c)]);
+  }
+  for (let y = 0; y < PAGE/RATIO; y++) for (let x = 0; x < PAGE/RATIO; x++) {
+    let sum = 0;
+    for (let v = 1; v <= RATIO; v++) for (let u = 1; u <= RATIO; u++) {
+      sum += a[offset(x*RATIO+u,y*RATIO+v,p,c)];
+    }
+    assert.ok(Math.abs(parent[offset(x+1,y+1,p,c)] - sum/(RATIO*RATIO)) <= 1, 'mip conserves material moments');
+  }
+}
+const seam = requestedPages(new Vector3(1,0,1), count, true);
+assert.deepEqual([...new Set(seam.map(p => p.face))].sort(), [0,4]);
+assert.equal(new Set(seam.map(p => p.key)).size, seam.length);
+assert.ok(seam.length <= 136);
+
+const originalWorker = globalThis.Worker;
+try {
+  globalThis.Worker = class {
+    postMessage({ page }) { this.page = page; }
+    terminate() { this.closed = true; }
+  };
+  const cache = new TerrainPageCache(planet);
+  const settle = () => {
+    for (let i = 0; i < 200 && cache.busy; i++) {
+      cache.worker.onmessage({ data: a });
+      cache.update(eye);
+    }
+    assert.equal(cache.busy, null);
+    assert.ok(cache.entries.size <= 160);
+    assert.ok([...cache.wanted].every(key => cache.entries.has(key)));
+    assert.equal(new Set([...cache.entries.values()].map(e => e.slot)).size, cache.entries.size);
+  };
+  cache.update(eye);
+  const stale = cache.busy.key;
+  eye.negate();
+  cache.update(eye);
+  settle();
+  assert.ok(!cache.entries.has(stale), 'late response cannot occupy a slot on another hemisphere');
+  eye.negate();
+  cache.update(eye);
+  settle();
+  const version = cache.map.version;
+  assert.equal(cache.map.userData.uploadRegions.version, version);
+  const worker = cache.worker;
+  cache.update(null);
+  assert.equal(cache.entries.size, 0);
+  assert.ok(worker.closed && !cache.map && cache.params.x === 0);
+  cache.update(eye);
+  cache.worker.onmessage({ data: null });
+  assert.ok(cache.failed && !cache.map && cache.params.x === 0);
+} finally {
+  if (originalWorker) globalThis.Worker = originalWorker;
+  else delete globalThis.Worker;
+}
+console.log('PASS: material mip energy, exact gutters, cross-face demand, bounded residency and stale worker rejection');
