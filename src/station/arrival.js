@@ -31,6 +31,15 @@ export class StationArrival {
     this.turn = new THREE.Quaternion();
   }
 
+  // Hold-to-skip: close the cover quickly, then cut to the airlock.
+  skip() {
+    if (this.started && (this.shot === 'orbit' || this.shot === 'gate') && this.skipping == null) this.skipping = 0;
+  }
+
+  get skippable() {
+    return this.started && this.skipping == null && (this.shot === 'orbit' || this.shot === 'gate');
+  }
+
   start() {
     this.port.primeApproach?.();
     this.shot = 'orbit';
@@ -99,6 +108,12 @@ export class StationArrival {
       return;
     }
     this.time += dt;
+    if (this.skipping != null) {
+      this.skipping += dt;
+      this.cover.style.opacity = Math.max(Number(this.cover.style.opacity) || 0, smootherstep(this.skipping, 0, .3));
+      if (this.skipping >= .32) { this.skipping = null; this.cut('threshold'); }
+      return;
+    }
     if (this.shot === 'orbit') {
       if (this.reduced) {
         this.cover.style.opacity = smootherstep(this.time, 0, .35);

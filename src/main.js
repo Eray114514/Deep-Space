@@ -67,6 +67,8 @@ import {
 import { UI } from './ui.js';
 import { installGameShell, enterFullscreen } from './game-shell.js';
 import { setLookContext } from './input-remap.js';
+import { installGamepad } from './gamepad.js';
+import { readSave, writeSave, describeSave } from './game-save.js';
 import { gamePrefs, tutorialHintsEnabled } from './game-prefs.js';
 import { clamp, lerp, smoothstep } from './noise.js';
 import { makeWord } from './names.js';
@@ -2507,6 +2509,7 @@ window.addEventListener('cancel-fold-route', () => {
 
 // ---- UI ---------------------------------------------------------------------
 installGameShell();
+installGamepad({ canvas: () => renderer.domElement });
 const FOOT_LOOK_STATES = new Set(['walk', 'shipwalk', 'hangar', 'skydive', 'boarding']);
 setLookContext(() => (FOOT_LOOK_STATES.has(state) ? 'walk' : 'flight'));
 const ui = new UI({
@@ -2532,6 +2535,7 @@ const ui = new UI({
       clearFlightInput();
       spaceCtl.enabled = false;
       arrival.start();
+      ui.setCinematic(true);
       await lockAttempt;
       return;
     }
@@ -2569,6 +2573,7 @@ const ui = new UI({
     else if (state === 'landed' && shipView.seatT >= 1 && shipView.standUp(nav, { landed: true })) setState('shipwalk');
   },
   onTakeoff: () => departure && state==='landed' ? launchParkedShip() : boardShip(),
+  onContinue: () => continueVoyage(),
   onApplyGraphics: (settings) => {
     const restart = graphicsRestartNeeded(graphicsSettings, settings, !!renderer.isWebGPURenderer);
     const saved = writeGraphicsSettings(settings);
@@ -3297,9 +3302,9 @@ function pauseGame({ overlay = true } = {}) {
       photoButton.disabled = !canEnterPhotoMode();
       photoButton.classList.toggle('hidden', photoButton.disabled);
     }
+    describePause();
     ui.pauseMenu?.reset({ focus: true });
     pausePanel.classList.remove('is-acquiring');
-    pauseStatus.textContent = '指针已释放 · 点击继续以重新接管视角';
     music.setPaused(true);
     radio.setGamePaused(true);
   }
@@ -3363,6 +3368,132 @@ async function resumeGame() {
   radio.setGamePaused(false);
   unlockAudio();
   return true;
+}
+
+// ---- pause context, voyage save, return to title -------------------------
+const PAUSE_CONTEXT = {
+  hangar: ['港内待命', '继续', '停泊', 'DOCKED'],
+  shipwalk: ['舱内待命', '继续', '舱内', 'CABIN'],
+  landed: ['着陆待命', '继续', '着陆', 'LANDED'],
+  walk: ['探索暂停', '继续探索', '地表', 'SURFACE'],
+  skydive: ['降落暂停', '继续', '降落', 'DESCENT'],
+};
+function currentBody() {
+  if (walkCtl.active && walkCtl.planet) return walkCtl.planet;
+  if (ship.parkedPlanet) return ship.parkedPlanet;
+  return nearest && nearestAlt < nearest.R * 4 ? nearest : null;
+}
+function describePause() {
+  const [title, resume, status, code] = (departure && PAUSE_CONTEXT.hangar)
+    || PAUSE_CONTEXT[state] || ['航行暂停', '继续航行', '姿态保持', 'HOLD'];
+  document.getElementById('pause-title').textContent = title;
+  resumeButton.querySelector('.menu-item-label').textContent = resume;
+  document.getElementById('pause-state-label').textContent = status;
+  document.getElementById('pause-state-code').textContent = code;
+  const body = departure ? null : currentBody();
+  pauseStatus.textContent = [universe.system?.name, departure ? '母港' : body?.name].filter(Boolean).join('  ·  ');
+  // Ephemeris skips need a world under the ship, not a station berth.
+  const timeSection = document.querySelector('.pause-time');
+  timeSection.hidden = Boolean(departure);
+  for (const button of timeSection.querySelectorAll('button')) button.disabled = timeSection.hidden;
+  armQuit(false);
+}
+
+const quitButton = document.getElementById('pause-menu-btn');
+let quitArmed = false;
+function armQuit(armed) {
+  quitArmed = armed;
+  quitButton.classList.toggle('is-armed', armed);
+  quitButton.querySelector('.menu-item-label').textContent = armed ? '确认返回主菜单' : '返回主菜单';
+  const saving = gamePrefs.get().game.autosave && Boolean(captureProgress());
+  quitButton.querySelector('small').textContent = armed ? (saving ? '当前位置将自动存档' : '当前位置不会存档') : '';
+}
+quitButton.addEventListener('click', () => {
+  if (!quitArmed) return armQuit(true);
+  persistProgress('menu', { quiet: true });
+  const fade = document.getElementById('fade');
+  fade.style.transition = 'opacity .32s';
+  fade.style.opacity = '1';
+  audio.setPaused(true);
+  music.setPaused(true);
+  setTimeout(() => location.reload(), 340);
+});
+
+// A save is only where the ship is; everything else regenerates from seeds.
+function captureProgress() {
+  const system = universe.system;
+  if (!system?.star || !loadingCleared || departure || arrival
+    || document.body.classList.contains('hero-active')) return null;
+  if (['warp', 'flyto', 'landing', 'takeoff', 'boarding'].includes(state)) return null;
+  let body = null, mode = 'orbit', alt = 2.5;
+  const dir = new THREE.Vector3();
+  if (walkCtl.active && walkCtl.planet) {
+    body = walkCtl.planet; dir.copy(walkCtl.posLocal); mode = 'surface';
+  } else if (ship.parkedPlanet && ship.parkedLocal) {
+    body = ship.parkedPlanet; dir.copy(ship.parkedLocal); mode = 'surface';
+  } else if (nearest) {
+    body = nearest;
+    body.worldPositionToLocal(nav.pos, dir);
+    alt = clamp(nearestAlt / body.R, 0.02, 8);
+  }
+  const bodyIndex = body ? system.planets.indexOf(body) : -1;
+  const base = { systemId: system.star.id, systemName: system.name };
+  if (bodyIndex < 0 || dir.lengthSq() < 1e-12) return { ...base, bodyIndex: 0, mode: 'orbit', dir: null, alt: 2.5 };
+  dir.normalize();
+  return {
+    ...base, bodyIndex, bodyName: body.name, mode,
+    dir: dir.toArray().map((v) => Number(v.toFixed(5))),
+    // A surface save resumes in low flight over the spot, ~6 km up.
+    alt: Number((mode === 'surface' ? clamp(6000 / body.R, 0.001, 0.02) : alt).toFixed(5)),
+  };
+}
+let lastSaveAt = 0;
+function persistProgress(reason, { quiet = false } = {}) {
+  if (!gamePrefs.get().game.autosave) return false;
+  const save = captureProgress();
+  if (!save || !writeSave({ ...save, reason })) return false;
+  lastSaveAt = performance.now();
+  if (!quiet) ui.flashSaved();
+  return true;
+}
+let autosaveTimer = 0;
+function scheduleAutosave(reason) {
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(() => persistProgress(reason), 1800);
+}
+setInterval(() => {
+  if (!paused && performance.now() - lastSaveAt > 120000) persistProgress('interval', { quiet: true });
+}, 30000);
+window.addEventListener('pagehide', () => persistProgress('exit', { quiet: true }));
+
+// Title-screen "继续航行": put the ship back where the save says. A save in
+// another system starts at home and jumps there, as the drive would.
+function continueVoyage() {
+  const save = readSave();
+  heroTransitionActive = false;
+  if (arrival) { arrival.releaseFrame(); arrival = null; }
+  ship.introOffset.set(0, 0, 0);
+  universe.system.updateCelestial(celestialClock.hours);
+  const sameSystem = save && save.systemId === universe.system.star?.id;
+  const index = sameSystem && universe.system.planets[save.bodyIndex] ? save.bodyIndex : 0;
+  window.NMS.teleport(index, sameSystem ? save.alt : 2.5,
+    sameSystem && save.dir ? { dir: save.dir, horizon: save.mode === 'surface' } : {});
+  const lockAttempt = requestGameplayPointerLock();
+  enterFullscreen();
+  spaceCtl.enabled = true;
+  ui.revealChrome();
+  ui.setHint(spaceControlHint(), false);
+  const star = save && !sameSystem ? universe.starById(save.systemId) : null;
+  const body = universe.system.planets[index];
+  if (!star && body) {
+    ui.showLocation({
+      eyebrow: '继续航行 · RESUME',
+      title: body.name || universe.system.name,
+      sub: `${save?.mode === 'surface' ? '低空' : '轨道'} · ${universe.system.name}`,
+    });
+  }
+  if (star) setTimeout(() => { if (state === 'space') warpTo(star); }, 900);
+  return lockAttempt;
 }
 
 const TIME_WARP_LABELS = {
@@ -3476,7 +3607,9 @@ function wireUniverse(u) {
   updateStarProj();
 }
 
+// Full control legends are a tutorial: first sessions only (Settings > 游戏).
 function spaceControlHint() {
+  if (!tutorialHintsEnabled()) return '';
   if (touchHints) return '<b>单指</b> 转向 · <b>双指缩放</b> 推进 · 松手滑行 · 点按<b>制动</b>停船';
   const rmb = shipView.isCockpit()
     ? '<b>RMB/Z/中键</b> 自由环视 · <b>SHIFT</b> 加力'
@@ -3495,6 +3628,8 @@ function setState(s) {
   }
   const prevState = state;
   state = s;
+  if (s !== prevState && (s === 'landed' || (s === 'walk' && prevState === 'skydive')
+    || (s === 'space' && (prevState === 'takeoff' || prevState === 'warp')))) scheduleAutosave(s);
   if (s !== prevState) terrainFollow.reset();
   const rampCrossing = (s === 'shipwalk' && (prevState === 'walk' || prevState === 'hangar'))
     || ((s === 'walk' || s === 'hangar') && prevState === 'shipwalk');
@@ -3577,6 +3712,7 @@ function setState(s) {
     takeoff: '引擎点火升空中… <b>V</b> 切换视角',
     warp: '空间折叠中…',
   };
+  if (!tutorialHintsEnabled()) hints.walk = hints.shipwalk = '';
   // The dock already owns the ramp, door and takeoff prompts. Don't
   // superimpose the generic surface landing tutorial on top of them.
   ui.setHint(departure ? '' : hints[s] || '', !['space', 'walk', 'shipwalk', 'landed', 'skydive'].includes(s));
@@ -6336,6 +6472,34 @@ function startDeparture(port) {
   prewarmHomePort(port);
 }
 
+// Hold Space / Enter (or A) to skip the arrival shot. Any key shows the ring.
+const skipHold = { down: false, t: 0, seen: -1e9 };
+window.addEventListener('keydown', (e) => {
+  if (!arrival?.skippable) return;
+  skipHold.seen = performance.now();
+  if (e.code === 'Space' || e.code === 'Enter') { skipHold.down = true; e.preventDefault(); }
+}, true);
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space' || e.code === 'Enter') skipHold.down = false;
+}, true);
+window.addEventListener('pointerdown', () => { if (arrival?.skippable) skipHold.seen = performance.now(); }, true);
+function updateSkipHold(dt) {
+  if (!arrival?.skippable) {
+    if (skipHold.t || skipHold.down) { skipHold.t = 0; skipHold.down = false; ui.setSkipProgress(null); }
+    return;
+  }
+  skipHold.t = skipHold.down ? skipHold.t + dt : Math.max(0, skipHold.t - dt * 2.5);
+  const hold = 0.85;
+  if (skipHold.t >= hold) {
+    skipHold.t = 0;
+    arrival.skip();
+    ui.setSkipProgress(null);
+    return;
+  }
+  const visible = skipHold.t > 0 || performance.now() - skipHold.seen < 2600;
+  ui.setSkipProgress(visible ? skipHold.t / hold : null);
+}
+
 function frameArrival() {
   if (arrival.shot === 'threshold') {
     // Both changes of reference frame are hidden by the closed airlock.
@@ -6343,6 +6507,8 @@ function frameArrival() {
     referenceBodyFrameValid = false;
     startDeparture(arrival.port);
     arrival.enter(departure);
+    ui.setCinematic(false);
+    ui.setSkipProgress(null);
   }
   if (arrival.shot === 'stores') {
     arrival.settle(departure);
@@ -6352,6 +6518,10 @@ function frameArrival() {
     arrival = null;
     heroTransitionActive = false;
     ui.revealChrome();
+    ui.showLocation({
+      title: '天阙港',
+      sub: `A01 泊位 · ${universe.system?.planets?.[0]?.name || ''} 轨道 · ${universe.system?.name || ''}`,
+    });
   } else {
     arrival.pose(nav, camera.aspect);
   }
@@ -7177,6 +7347,7 @@ function updateFrame(rafTs) {
   // is updated before controls so a walker remains attached to the moving body.
   const preview = arrival && (arrival.shot === 'orbit' || arrival.shot === 'gate');
   if (arrival && !document.hidden) arrival.tick(dt);
+  updateSkipHold(dt);
   celestialClock.update(rawDt, !photoMode.active && !preview);
   updateTimeWarp();
   const followFrame = !arrival && state === 'space' && referenceBody
@@ -7482,7 +7653,7 @@ function updateFrame(rafTs) {
       takeoffEngineBoost=scriptedFlightSpd=0;
       setState('space');
       spaceCtl.resumeLaunch(throttle,boost,exitStick);
-      if (!touchHints && !shipView.isCockpit()) {
+      if (!touchHints && !shipView.isCockpit() && tutorialHintsEnabled()) {
         ui.setHint('<b>W / S</b> 推进与反推 · 松手滑行 · <b>R/C</b> 升降 · <b>A/D</b> 侧移 · <b>X</b> 刹停 · <b>Z</b> 回看');
       }
     }
@@ -8864,6 +9035,7 @@ ui.setLoading(true, '加载中');
 // Bootstrap shows the pre-hero splash (clean "Deep Space" title card) behind
 // the loading veil; a click dissolves into the full hero start page.
 ui.showSplash(SHOW_HERO);
+ui.setContinue(SHOW_HERO ? (readSave() && describeSave(readSave())) : null);
 if (SHOW_HERO) {
   spaceCtl.enabled = false;
   const port = universe.system?.homePort;

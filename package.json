@@ -1,6 +1,6 @@
 {
   "name": "deep-space",
-  "version": "0.55.2",
+  "version": "0.56.0",
   "description": "A fully procedural explorable universe in the browser. Stars, planets with consistent terrain from orbit to on-foot, all generated from a seed.",
   "type": "module",
   "scripts": {
@@ -32,7 +32,8 @@
     "test:near-water:player": "node tools/nearwaterplaytest.js",
     "test:ocean-player": "node tools/oceanplaytest.js",
     "test:ocean-worlds": "node tools/oceanworldtest.js",
-    "test:full": "npm run test:gameplay && npm run test:pointerlock && npm run test:starmap && npm run test:rift && npm run test:astronomy:browser && npm run test:sysview && npm run seamtest && npm run touchtest && npm run test:ship",
+    "test:gamepad": "node tools/gamepadtest.js",
+    "test:full": "npm run test:gameplay && npm run test:pointerlock && npm run test:gamepad && npm run test:starmap && npm run test:rift && npm run test:astronomy:browser && npm run test:sysview && npm run seamtest && npm run touchtest && npm run test:ship",
     "test:stage-a": "node tools/stageatest.js && npm run test:terrain-continuity && node tools/quadtreeprecisiontest.js && node tools/oceanclimatetest.js && node tools/oceanclocktest.js && node tools/oceanwavefieldtest.js && node tools/oceantidaleventtest.js && node tools/oceantidalsitetest.js && node tools/oceansurfacetest.js && node tools/oceandetailframetest.js && node tools/oceanwakepackettest.js && node tools/terrainnoisediag.js",
     "test:quadtree-precision": "node tools/quadtreeprecisiontest.js",
     "test:ocean-gpu": "node tools/oceangpuparitytest.js",

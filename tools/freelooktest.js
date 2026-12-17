@@ -288,16 +288,18 @@ try {
   await page.keyboard.press('x');
   await page.waitForFunction(() => NMS._internals.nav.vel.length() === 0);
 
-  // 9. Pause menu displays updated flight & free-look keybind legend.
+  // 9. The key reference lives in Settings > Controls, reachable from pause.
   await page.keyboard.press('Escape');
   await page.waitForFunction(
     () => !document.getElementById('pause-overlay').classList.contains('hidden'),
     null,
     { timeout: 10000 },
   );
-  const pauseText = await page.evaluate(() => document.querySelector('#pause-overlay .pause-controls')?.textContent || '');
-  check(pauseText.includes('自由视角') && pauseText.includes('Z') && pauseText.includes('中键'),
-    'pause overlay displays updated flight and free-look keybindings');
+  await page.evaluate(() => document.getElementById('pause-settings-btn').click());
+  await page.evaluate(() => document.querySelector('#graphics-settings-panel [data-tab=controls]').click());
+  const controlsText = await page.evaluate(() => document.querySelector('#graphics-settings-panel .gfx-list')?.textContent || '');
+  check(controlsText.includes('自由视角') && controlsText.includes('切换视角'),
+    'settings controls page lists the flight and free-look keybindings');
 
   assert.deepEqual(errors, [], `unexpected runtime/console errors: ${errors.join(' | ')}`);
 } finally {

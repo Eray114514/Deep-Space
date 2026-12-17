@@ -6,6 +6,8 @@ import { bindMenuList } from './menu-nav.js';
 import { QUALITY_PROFILES } from './graphics-settings.js';
 import { GraphicsMenu } from './graphics-menu.js';
 import { setRemapSuspended } from './input-remap.js';
+import { decorateStaticKeys, formatPrompt, onInputDevice } from './key-glyphs.js';
+import { gamePrefs } from './game-prefs.js';
 
 export class UI {
   constructor(callbacks = {}) {
@@ -93,8 +95,30 @@ export class UI {
       this.cb.onStart?.();
       window.dispatchEvent(new CustomEvent('game-user-start'));
     });
+    this.els.heroContinue = $('hero-continue-btn');
+    this.els.heroContinue?.addEventListener('click', () => {
+      if (this.els.hero.classList.contains('hero-leaving') || this.els.heroContinue.disabled) return;
+      this.hideHero();
+      this.cb.onContinue?.();
+      window.dispatchEvent(new CustomEvent('game-user-start'));
+    });
     this.els.heroSettings?.addEventListener('click', () => this.showGraphicsSettings(true));
     this.els.pauseSettings?.addEventListener('click', () => this.showGraphicsSettings(true));
+    // Prompts redraw their key glyphs when bindings or the input device change.
+    const hudKeys = { 'ship-hud-key-lmb': '[LMB]', 'ship-hud-key-rmb': '[RMB]', 'ship-hud-key-ws': '[W/S]', 'ship-hud-key-space': '[SPACE]' };
+    const redrawPrompts = () => {
+      for (const [id, token] of Object.entries(hudKeys)) {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = formatPrompt(token);
+      }
+      const power = document.getElementById('ship-hud-power-help');
+      if (power && (!power.textContent || power.querySelector('.kg'))) power.innerHTML = formatPrompt('[ALT] + 方向键');
+      if (this._hint) this.els.hint.innerHTML = formatPrompt(this._hint);
+      if (this._interactPrompt && this.els.interactPrompt) this.els.interactPrompt.innerHTML = formatPrompt(this._interactPrompt);
+    };
+    decorateStaticKeys();
+    onInputDevice(redrawPrompts);
+    gamePrefs.subscribe(redrawPrompts);
     // Key capture and menu hotkeys read physical keys while settings are open.
     setRemapSuspended(() => this.els.graphicsPanel?.classList.contains('hidden') === false);
     if (this.els.graphicsPanel) {
@@ -180,38 +204,7 @@ export class UI {
     }
     this.heroMenu = bindMenuList(document.querySelector('.hero-menu'));
     this.pauseMenu = bindMenuList(document.querySelector('.pause-actions'));
-    this.initPauseControlsLegend();
     this.setupTouch();
-  }
-
-  initPauseControlsLegend() {
-    const panel = document.querySelector('#pause-overlay .pause-panel');
-    const footer = panel?.querySelector('footer');
-    if (!panel || !footer || panel.querySelector('.pause-controls')) return;
-    const section = document.createElement('section');
-    section.className = 'pause-controls';
-    section.setAttribute('aria-label', '飞行键位');
-    section.style.cssText = 'margin-top:14px;padding:12px 2px 0;border-top:1px solid var(--menu-line);';
-    const items = [
-      ['W/S · A/D', '主推 / 反推 · 侧推'],
-      ['R / C', '上升 / 下降'],
-      ['X', '制动至停 / 取消'],
-      ['G', '高速航行 / 退出'],
-      ['Q / E', '滚转'],
-      ['RMB / SHIFT', '按住持续加力'],
-      ['SPACE', '脉冲冲刺'],
-      ['按住 Z / 中键', '自由视角（双击锁定）'],
-      ['滚轮 / 中键点击', '缩放视野 / 重置正常'],
-      ['V / F', '切换视角 / 起身入座'],
-      ['L / SHIFT+L', '自动着陆 / 定高悬停'],
-      ['N / [ ] / K', '舰载电台 / 切歌 / 开关'],
-    ];
-    const header = '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px;color:var(--menu-dim);font:500 11px/1 var(--font-latin);letter-spacing:.14em;"><span>飞行操控</span><small style="color:var(--menu-faint);font-weight:400;letter-spacing:.04em;">座舱内右键也可自由环视</small></div>';
-    const rows = items.map(([k, v]) => (
-      `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font:400 11px/1.35 var(--font-latin);color:var(--menu-dim);"><kbd style="padding:2px 5px;border:1px solid var(--menu-line);font:600 10px/1 var(--font-hud);letter-spacing:.06em;color:var(--menu-ink);white-space:nowrap;">${k}</kbd><span style="color:var(--menu-faint);text-align:right;">${v}</span></div>`
-    )).join('');
-    section.innerHTML = `${header}<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;">${rows}</div>`;
-    panel.insertBefore(section, footer);
   }
 
   setupTouch() {
@@ -277,11 +270,12 @@ export class UI {
   setSystem(name, planetCount, seed, catalogId = '', showSeed = false) {
     this.els.system.textContent = name;
     this.els.planetCount.textContent = `已测绘天体 · ${planetCount}`;
+    // The HUD names the place; catalogue numbers belong to the star map.
     const galaxyName = this.cb.galaxyName || '银河系';
     this.els.seed.textContent = showSeed
       ? `银河实验 · ${galaxyName} / ${seed}`
       : `银河 · ${galaxyName}`;
-    if (this.els.systemCatalog) this.els.systemCatalog.textContent = catalogId;
+    if (this.els.systemCatalog) this.els.systemCatalog.textContent = name;
     if (this.els.brandSystem) this.els.brandSystem.textContent = name;
   }
 
@@ -302,7 +296,10 @@ export class UI {
     const hour = ((hours % 24) + 24) % 24;
     const local = localHours == null ? '' : ` · 本地 ${String(Math.floor(localHours) % 24).padStart(2, '0')}:${String(Math.floor((localHours % 1) * 60)).padStart(2, '0')}`;
     const rate = scale >= 1000 ? `${(scale / 1000).toFixed(scale >= 10000 ? 0 : 1)}k` : Math.round(scale);
-    if (this.els.cosmicTime) this.els.cosmicTime.textContent = `UT ${String(day).padStart(4, '0')}:${String(Math.floor(hour)).padStart(2, '0')} · ×${rate}${local}`;
+    // Local solar time when over a world; otherwise the voyage day.
+    const text = local ? local.replace(' · ', '') : `星历第 ${day + 1} 日 ${String(Math.floor(hour)).padStart(2, '0')} 时`;
+    if (this.els.cosmicTime) this._setText(this.els.cosmicTime, text);
+    void rate;
   }
 
   setFlightTelemetry({ speed = 0, speedLimit = 1, boost = 0, atmosphere = 0,
@@ -357,7 +354,7 @@ export class UI {
     if (this._hint === text) return;
     this._hint = text;
     clearTimeout(this._hintTimer);
-    this.els.hint.innerHTML = text || '';
+    this.els.hint.innerHTML = formatPrompt(text);
     this.els.hint.classList.toggle('hidden', !text);
     this.els.hint.classList.remove('hint-faded');
     if (text && !persistent) {
@@ -378,10 +375,11 @@ export class UI {
       this.els.land.classList.add('hidden');
       return;
     }
-    this.els.land.textContent = text.startsWith('DIVE') ? '潜入海底着陆  [L]'
-      : text.startsWith('HOVER_RUGGED') ? '地形崎岖 · 悬停跳伞  [L]'
-      : text.startsWith('LAND') ? '自动驾驶着陆  [L]'
-      : text;
+    this._landText = text;
+    this.els.land.innerHTML = formatPrompt(text.startsWith('DIVE') ? '[L] 潜入海底着陆'
+      : text.startsWith('HOVER_RUGGED') ? '[L] 地形崎岖 · 悬停跳伞'
+      : text.startsWith('LAND') ? '[L] 自动驾驶着陆'
+      : text);
     this.els.land.classList.toggle('hidden', !show);
   }
 
@@ -392,7 +390,7 @@ export class UI {
     if (!el) return;
     if (this._interactPrompt === text) return;
     this._interactPrompt = text;
-    el.textContent = text;
+    el.innerHTML = formatPrompt(text);
     el.classList.toggle('hidden', !text);
   }
 
@@ -420,13 +418,13 @@ export class UI {
     if (show && fromSplash) {
       // The splash hand-off animates the card itself; no overlay fade.
       hero.classList.add('hero-entering', 'hero-settling', 'hero-over-splash');
-      queueMicrotask(() => this.els.heroStart.focus({ preventScroll: true }));
+      queueMicrotask(() => this._heroDefault().focus({ preventScroll: true }));
     } else if (show) {
       // Fade the overlay in (used when dissolving from the splash). hero-faded
       // holds opacity 0 for one committed frame before the transition fires.
       hero.classList.add('hero-faded');
       requestAnimationFrame(() => requestAnimationFrame(() => hero.classList.remove('hero-faded')));
-      queueMicrotask(() => this.els.heroStart.focus());
+      queueMicrotask(() => this._heroDefault().focus());
     } else {
       hero.classList.remove('hero-faded');
     }
@@ -514,6 +512,64 @@ export class UI {
 
   // Keep the HUD off until the opening camera has yielded to player input.
   revealChrome() { this._revealChrome('hero-active'); }
+
+  _heroDefault() {
+    const resume = this.els.heroContinue;
+    return resume && !resume.disabled ? resume : this.els.heroStart;
+  }
+
+  // Title-screen "继续航行": enabled with a one-line summary of the save.
+  setContinue(label) {
+    const button = this.els.heroContinue;
+    if (!button) return;
+    button.disabled = !label;
+    button.setAttribute('aria-disabled', String(!label));
+    this._setText(button.querySelector('small'), label || '暂无存档');
+  }
+
+  // Letterbox for authored camera shots.
+  setCinematic(on) { document.body.classList.toggle('cinematic-bars', !!on); }
+
+  // Hold-to-skip ring; progress null hides it.
+  setSkipProgress(progress, legend = '[SPACE] 按住跳过') {
+    const el = document.getElementById('skip-hold');
+    if (!el) return;
+    if (progress == null) { el.classList.add('hidden'); return; }
+    if (el.classList.contains('hidden') || el._legend !== legend) {
+      el._legend = legend;
+      el.querySelector('span').innerHTML = formatPrompt(legend);
+    }
+    el.classList.remove('hidden');
+    el.style.setProperty('--skip', Math.max(0, Math.min(1, progress)).toFixed(3));
+  }
+
+  // Arrival title: where the player now stands.
+  showLocation({ eyebrow = '抵达 · ARRIVAL', title, sub = '' }) {
+    const card = document.getElementById('location-card');
+    if (!card || !title) return;
+    card.querySelector('.location-eyebrow span').textContent = eyebrow;
+    card.querySelector('strong').textContent = title;
+    card.querySelector('small').textContent = sub;
+    card.classList.remove('hidden', 'is-shown', 'is-leaving');
+    void card.offsetWidth;
+    card.classList.add('is-shown');
+    clearTimeout(this._locationTimer);
+    clearTimeout(this._locationHide);
+    this._locationTimer = setTimeout(() => {
+      card.classList.add('is-leaving');
+      this._locationHide = setTimeout(() => card.classList.add('hidden'), 1200);
+    }, 5200);
+  }
+
+  flashSaved() {
+    const el = document.getElementById('save-indicator');
+    if (!el) return;
+    el.classList.remove('hidden', 'is-shown');
+    void el.offsetWidth;
+    el.classList.add('is-shown');
+    clearTimeout(this._saveTimer);
+    this._saveTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+  }
 
   // Start button: fade the overlay out, then hand off to the cinematic start.
   // hero-active stays until revealChrome() lifts it at the hand-off.
