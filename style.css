@@ -65,8 +65,8 @@ button { color: inherit; }
    text selection or image dragging, no tap flash. Text fields keep their
    caret and selection. */
 :root {
-  --cursor: url("/assets/ui/cursor.svg") 3 2, default;
-  --cursor-grab: url("/assets/ui/cursor-grab.svg") 16 16, grab;
+  --cursor: url("/assets/ui/cursor.svg?v=2") 2 2, default;
+  --cursor-grab: url("/assets/ui/cursor-grab.svg?v=2") 12 12, grab;
 }
 html { cursor: var(--cursor); }
 body {
