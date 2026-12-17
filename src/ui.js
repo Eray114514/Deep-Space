@@ -8,6 +8,7 @@ import { GraphicsMenu } from './graphics-menu.js';
 import { setRemapSuspended } from './input-remap.js';
 import { decorateStaticKeys, formatPrompt, onInputDevice } from './key-glyphs.js';
 import { gamePrefs } from './game-prefs.js';
+import { SAVES_ENABLED } from './game-save.js';
 
 export class UI {
   constructor(callbacks = {}) {
@@ -522,8 +523,10 @@ export class UI {
   setContinue(label) {
     const button = this.els.heroContinue;
     if (!button) return;
-    button.disabled = !label;
-    button.setAttribute('aria-disabled', String(!label));
+    // Saves are sealed for now: the title menu offers only a fresh voyage.
+    button.classList.toggle('hidden', !SAVES_ENABLED);
+    button.disabled = !label || !SAVES_ENABLED;
+    button.setAttribute('aria-disabled', String(button.disabled));
     this._setText(button.querySelector('small'), label || '暂无存档');
   }
 

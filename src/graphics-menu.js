@@ -4,6 +4,7 @@ import {
   sanitizeGraphicsSettings, needsGraphicsRebuild,
 } from './graphics-settings.js';
 import { gamePrefs } from './game-prefs.js';
+import { SAVES_ENABLED } from './game-save.js';
 import { ACTIONS, BINDABLE, keyLabel, rebind } from './input-remap.js';
 
 // The settings page. Graphics keep their own draft (a change there may need
@@ -16,7 +17,7 @@ const tabs = ['game', 'display', 'world', 'flora', 'light', 'audio', 'controls']
 const GRAPHICS_TABS = new Set(['display', 'world', 'flora', 'light']);
 const sections = {
   game: [
-    ['游戏性', 'game.hints', 'game.cameraShake', 'game.autosave'],
+    ['游戏性', 'game.hints', 'game.cameraShake', ...(SAVES_ENABLED ? ['game.autosave'] : [])],
     ['画面', 'display.fullscreen', 'display.fov', 'display.brightness', 'display.hudOpacity'],
   ],
   display: [
