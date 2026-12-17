@@ -1575,7 +1575,7 @@ body.walking #app, body.walking #app * { cursor: none !important; }
 @keyframes save-spin { to { transform: rotate(360deg); } }
 
 /* ---- key glyphs (src/key-glyphs.js) ----------------------------------------- */
-.kg { display: inline-flex; align-items: center; gap: .14em; white-space: nowrap; margin-right: .32em; vertical-align: -.32em; }
+.kg { display: inline-flex; align-items: center; gap: .14em; white-space: nowrap; margin-right: .32em; vertical-align: .12em; }
 .kc {
   box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
   min-width: 1.78em; height: 1.78em; padding: 0 .4em;
