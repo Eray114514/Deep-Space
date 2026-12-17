@@ -227,6 +227,14 @@ export class NearWaterPatch {
     if (!job || budgetMs <= 0) { this.lastBuildRows=0; this.lastBuildMs=0; return; }
     if (job.worker) {
       this.lastBuildRows=0; this.lastBuildMs=0;
+      // Keep drawing the previous water surface until the last attribute
+      // is resident. A survey or a dry tile needs no staged geometry.
+      if (this.stageAttribute && job.grid.cells >= 256 && job.grid.cells === this.cells) {
+        const start = performance.now();
+        const staged = this._stageWater(job);
+        this.lastBuildMs = performance.now() - start;
+        if (staged) return;
+      }
       if (job.ready) { this._commit(); return; }
       if (job.preview) {
         this._sampleRows(job.preview, budgetMs);
@@ -260,6 +268,56 @@ export class NearWaterPatch {
     this.lastBuildRows=result.rows; this.lastBuildMs=result.milliseconds;
   }
 
+  _stageWater(job) {
+    // When surveying a wet region the fixed topology and flags can be
+    // prepared separately while the worker is still sampling the depth.
+    if (!job.ready && !this.hasWetVertices) return false;
+    if (job.ready && !(job.wet ??= this._hasWater(job))) return false;
+    if (this.stagedIndex !== this.stageAttribute) {
+      this.stageAttribute(this._indices, true);
+      this.stagedIndex = this.stageAttribute;
+      return true;
+    }
+    if (this.stagedFlags !== this.stageAttribute) {
+      this.stageAttribute(this._flags((this.cells+1)**2));
+      this.stagedFlags = this.stageAttribute;
+      return true;
+    }
+    if (!job.ready) return false;
+    if (!job.geometry) {
+      job.geometry = this._geometry(job);
+      job.upload = 0;
+    }
+    const a = job.geometry.attributes;
+    // At 512 cells each vector stream is 3 MiB. Share the last slot
+    // between the two scalars, then publish in that same frame.
+    switch (job.upload++) {
+      case 0: this.stageAttribute(a.position); return true;
+      case 1: this.stageAttribute(a.normal); return true;
+      case 2: this.stageAttribute(a.aLocal); return true;
+      default:
+        this.stageAttribute(a.aDepth);
+        this.stageAttribute(a.aWaterCell);
+        return false;
+    }
+  }
+
+  _hasWater(job) {
+    for (let i=0; i<job.depth.length; i++) if (job.depth[i] > -1) return true;
+    return false;
+  }
+
+  _flags(count) {
+    let flags = this._patchFlags.get(count);
+    if (!flags) {
+      const values = new Float32Array(count * 4);
+      for (let i = 3; i < values.length; i += 4) values[i] = 1;
+      flags = new THREE.InterleavedBuffer(values, 4);
+      this._patchFlags.set(count, flags);
+    }
+    return flags;
+  }
+
   _geometry(job) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(job.position, 3));
@@ -270,14 +328,7 @@ export class NearWaterPatch {
     // Unlike the ocean quadtree the patch never morphs. Share one immutable
     // (0,0,0,1) stream across all rebuilds of a grid size. Six vertex buffers
     // fit WebGPU's eight slots without repacking the entire patch at draw time.
-    const count = job.depth.length;
-    let flags = this._patchFlags.get(count);
-    if (!flags) {
-      const values = new Float32Array(count * 4);
-      for (let i = 3; i < values.length; i += 4) values[i] = 1;
-      flags = new THREE.InterleavedBuffer(values, 4);
-      this._patchFlags.set(count, flags);
-    }
+    const flags = this._flags(job.depth.length);
     geometry.setAttribute('aPositionDelta', new THREE.InterleavedBufferAttribute(flags, 3, 0));
     geometry.setAttribute('aNormalDelta', new THREE.InterleavedBufferAttribute(flags, 3, 0));
     geometry.setAttribute('aDepthDelta', new THREE.InterleavedBufferAttribute(flags, 1, 0));
@@ -295,18 +346,14 @@ export class NearWaterPatch {
     if (this._showingSurvey && this._stormGrid) {
       job = refineStormSurvey(source, this.planet, this._stormGrid);
     }
-    const geometry = this._geometry(job);
+    const geometry = job.geometry ?? this._geometry(job);
     const surveyIndices = this._stormIndices || (preview ? this._previewIndices : this._surveyIndices);
     geometry.setIndex(this._showingSurvey ? surveyIndices : this._indices);
     // Radial projection of the tangent square cannot increase its distance
     // from the centre. Avoid a full vertex scan in the atomic commit frame.
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), this.size / Math.sqrt(2) + 24);
 
-    let maxDepth = -Infinity;
-    for (let i = 0; i < job.depth.length; i++) {
-      if (job.depth[i] > maxDepth) maxDepth = job.depth[i];
-    }
-    this.hasWetVertices = maxDepth > -1.0;
+    this.hasWetVertices = job.wet ?? this._hasWater(job);
     if (this.hasWetVertices) this.material?.userData?.updateShore?.(source);
 
     const previous = this.mesh.geometry;

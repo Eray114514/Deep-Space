@@ -7254,6 +7254,10 @@ function applyAdaptiveStage(stage, { defer = false } = {}) {
   }
 }
 
+function stageWaterAttribute(attribute, index = false) {
+  nodePipeline.world.gpuBuffer(attribute, index ? GPUBufferUsage.INDEX : GPUBufferUsage.VERTEX);
+}
+
 // The simulation can advance while the previous GPU frame is in flight. Every
 // ordinary auxiliary draw shares the main graph's admission and final fence.
 // Startup may submit only its private warm draw, before the world graph is ready.
@@ -7878,6 +7882,9 @@ function updateFrame(rafTs) {
     p.lod.startupPriority = !loadingCleared && p === nearest;
     if (p.waterLod) {
       p.waterLod.startupPriority = !loadingCleared && p === nearest;
+      if (p.nearWaterPatch) {
+        p.nearWaterPatch.stageAttribute = nodePipeline.world?.gpuBuffer ? stageWaterAttribute : null;
+      }
     }
     // While the loading screen covers the canvas, settle finished LOD morphs
     // without waiting 0.7 s per level of invisible geomorph animation.
