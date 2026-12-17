@@ -514,11 +514,17 @@ export class TerrainHeightField {
     if (this.alpineStrength && elevation > this.hAmp * 0.038 && ridge > 0) {
       const relief = this.ridgeAmp * this.alpineStrength * mMask
         * smoothstep(0.038, 0.20, elevation / this.hAmp);
-      const spurs = this.alpineSpurs(x, y, z, maxFreq, _ridge);
+      const crag = smoothstep(.10, .32, elevation / this.ridgeAmp);
+      const spurs = this.alpineSpurs(x, y, z, maxFreq, _ridge, crag);
       // Limit incision in lower saddles, including on smaller planets.
       // Missing mass belongs to both the original ridge and its uplift.
       const rise = relief * (0.50 * ridge + _ridge.crest + (0.42 + ridge) * spurs + (0.86 + 0.50) * missing);
       h += rise >= 0 ? rise : rise / (1 - 2 * rise / elevation);
+      // Cross-cut exposed divides with a second joint set. Use the same
+      // geological coordinates at all resolutions. The wider shoulders
+      // stay visible while the narrower gullies resolve between them.
+      const high = smoothstep(.31, .62, (h - this.landDatum) / this.ridgeAmp);
+      if (high > 0) h += high * relief * this.summitJoints(x, y, z, maxFreq);
     }
     if (this.reliefChart) h = regionalHeight(this.reliefChart, dir, h, maxFreq, this.nC);
     // Builders also need the signed field for shading. Reuse both noise
@@ -555,10 +561,29 @@ export class TerrainHeightField {
     return coarse * shape;
   }
 
+  summitJoints(x, y, z, cap) {
+    const f = this.ridgeFreq * 14;
+    const coarse = frequencyBlend(f * 3, cap);
+    if (!coarse) return 0;
+    const u = x*f, v = y*f, w = z*f;
+    const joint = this.nD.noise(u+40.8, v, w-15.5);
+    const fault = this.nB.noise(u*1.83, v*1.83+joint*.28, w*1.83);
+    const crest = .36 - Math.sqrt(.0009 + joint*joint);
+    const shoulder = smoothstep(.17, .67, .68 - Math.abs(joint));
+    const fine = frequencyBlend(f*6, cap);
+    const splinter = fine ? this.nC.noise(u*4.3+fault*.3, v*4.3, w*4.3+13.8) : 0;
+    // One side drops abruptly into a cirque. Fracture the resistant
+    // side down to the last resolvable octave instead of rounding its lip.
+    const scarp = smoothstep(-.30,.17,fault) - .5;
+    const broken = .35 - Math.abs(splinter);
+    return coarse * (.112*crest + .052*scarp*(.4+shoulder))
+      + fine * .046*broken*(.52+shoulder);
+  }
+
   // A second divide cuts across the principal range. Only the middle
   // scales follow the primary crest. Each finer divide inherits the
   // shoulders of its parent. Centre the signal to limit LOD height drift.
-  alpineSpurs(x, y, z, maxFreq, divide) {
+  alpineSpurs(x, y, z, maxFreq, divide, crag) {
     let f = this.ridgeFreq * 2.45, amp = 0.30, sum = 0, parent = 1;
     let dx = 0, dy = 0, dz = 0;
     for (let o = 0; o < 7; o++) {
@@ -602,9 +627,11 @@ export class TerrainHeightField {
         // Keep the unresolved shoulder on the approach mesh until
         // there are enough samples to separate the saddle from the horn.
         const crest = .18 + (horn - .63) * frequencyBlend(f * 3.8, maxFreq);
-        sum += crest * ridge * (o === 1 ? .105 : .039) * blend;
+        sum += crest * ridge * (o === 1 ? .105 : .039*crag) * blend;
       }
-      const weight = o === 2 ? 1.74 : o === 3 ? 1.42 : 1;
+      // Only bare headwalls sustain long projected ribs. Below them
+      // retain the two independent divides and the fine broken ground.
+      const weight = o === 2 ? .29 + 1.45*crag : o === 3 ? .24 + 1.18*crag : 1;
       sum += profile * parent * amp * blend * weight;
       parent = 0.35 + 0.82 * shoulder;
       f *= 2.09;

@@ -48,6 +48,23 @@ for (let i = 0; i < chart.size**2; i += 13) {
   }
 }
 assert.ok(Math.min(cut,raised,dark,wet,fans,ledges)>50);
+// Cross the same slopes before and after the survey at one cell per
+// sample. Short parallel ribs must flatten on the apron but not on the
+// exposed walls above it. Use the unmodified bed to classify both.
+const apron = [0, 0], wall = [0, 0];
+for (let y = 40; y < 144; y += 6) {
+  const section = field => Array.from({ length: 109 }, (_, i) =>
+    field.height(survey(chart, i + 56, y, d)) - chart.datum);
+  const old = section(base), next = section(home);
+  for (let i = 1; i < old.length - 1; i++) {
+    const band = old[i] >= 550 && old[i] < 950 ? apron : old[i] >= 1300 ? wall : null;
+    if (!band) continue;
+    band[0] += Math.abs(old[i-1] + old[i+1] - 2*old[i]);
+    band[1] += Math.abs(next[i-1] + next[i+1] - 2*next[i]);
+  }
+}
+assert.ok(apron[1] < .8 * apron[0] && apron[1] > .25 * apron[0], 'Subdued, uneven foot slopes');
+assert.ok(wall[1] > wall[0], 'Keep the upper ribs and buttresses');
 // Walk through the outer chart border, the +X/+Z face seam and both
 // new octave boundaries. No new displacement can leak into the river mouth.
 for (let k=0;k<64;k++) {

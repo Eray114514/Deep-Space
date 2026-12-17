@@ -80,7 +80,7 @@ export function regionalHeight(chart, d, h, frequency, rock) {
   if (rock && frequency > chart.scale*.68 && out > chart.datum+530) {
     const r2 = ((x-centre)**2 + (y-centre)**2)/(centre*centre);
     if (r2 < .87) {
-      const bare = smoothstep(530,1330,out-chart.datum)*(1-smoothstep(.35,.87,r2));
+      const bare = smoothstep(735,1610,out-chart.datum)*(1-smoothstep(.35,.87,r2));
       const across = x + .32*y, along = y - .32*x;
       const fold = rock.noise(across*.29,along*.21,4.36);
       const cut = Math.abs(rock.noise(across*.71+fold*.36,along*.32,7.23));

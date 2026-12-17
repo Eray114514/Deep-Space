@@ -849,16 +849,18 @@ export class ChunkedLOD {
     // cells that cannot appear in a 62-degree chase view.
     const screenInfluence = THREE.MathUtils.smoothstep(cameraAltitude, 5000, 15000);
     const screenCellPx = cellPx * screenInfluence;
-    // Stay inside the existing retention band in wide shots on every
-    // profile. Only optical zoom can request a whole extra level.
-    const reach = node.size * splitDistance * (1.14 + this.opticalZoom * .76);
+    // Only a resolved wall in the view cone may reach beyond the normal
+    // retention band. Keep the foothills and sea on their usual ladder.
+    const wall = node.crest && node.level <= 10;
+    const reach = node.size * splitDistance * ((wall ? 1.66 : 1.14) + this.opticalZoom * .76);
     const residual = this.focalPx && this.focused && !this.startupPriority &&
       node.level >= 5 && node.level <= 11 && !beyond && d < reach * 1.13 && d >= node.size * splitDistance
       ? terrainResidualPixels(node, this.camLocal, this.viewForward, this.viewCone, this.focalPx, d) : 0;
-    const refineRelief = residual > 1.3 && d < reach;
+    const outer = wall && d > node.size * splitDistance * (1.14 + this.opticalZoom * .76);
+    const refineRelief = residual > (outer ? 2.35 : 1.3) && d < reach;
     const screenWantSplit = (node.level <= 10 && screenCellPx > this.maxCellPixels) || refineRelief;
     const screenRetainSplit = (node.level <= 10 && screenCellPx > this.maxCellPixels * 0.75)
-      || residual > .88;
+      || residual > (outer ? 1.55 : .88);
     const containsCam = this._camCell !== null && node.face === this._camCell.face
       && this._camCell.u >= node.u0 && this._camCell.u <= node.u1
       && this._camCell.v >= node.v0 && this._camCell.v <= node.v1;
@@ -1445,6 +1447,8 @@ export class ChunkedLOD {
     mesh.visible = false;
     node.gridCells = N;
     node.parentPeak = maxMorphHeightDelta;
+    node.crest = !!p.alpineStrength && maxHeight - p.landDatum > p.ridgeAmp*.32
+      && maxHeight - minHeight > node.size*.33;
     node.landmark = (p.hasLiquid && minHeight <= p.seaLevel && maxHeight >= p.seaLevel)
       || maxHeight - minHeight > p.hAmp * 0.16;
     node.skirtSrc = edges.length ? edges : null;
