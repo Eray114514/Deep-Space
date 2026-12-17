@@ -93,7 +93,7 @@ export function discover(up,planet,size,radius,ordered=true) {
 // A moving wood or wide meadow can span thousands of cells. Sort its
 // concentric rings independently while the last full field stays visible.
 // Each ring retains the usual tie breaks.
-function* scanCells(up,planet,size,radius,ordered,sliced) {
+function* scanCells(up,planet,size,radius,ordered,sliced,spare) {
   const rings=sliced ? [] : null;
   const n = Math.ceil(planet.R * Math.PI / (2*size));
   const reach = (radius+size*1.5)/planet.R;
@@ -118,7 +118,12 @@ function* scanCells(up,planet,size,radius,ordered,sliced) {
         const distance=dir.distanceTo(up)*planet.R;
         if (distance>radius+size) continue;
         const list=sliced ? (rings[Math.floor(distance/size)]??=[]) : cells;
-        list.push({face,x,y,n,distance,key:(face*2097152+y)*2097152+x});
+        const key=(face*2097152+y)*2097152+x;
+        const slot=spare?.pop();
+        if (slot) {
+          slot.face=face; slot.x=x; slot.y=y; slot.n=n; slot.distance=distance; slot.key=key;
+          list.push(slot);
+        } else list.push({face,x,y,n,distance,key});
       }
       if (sliced && (y&7)===7) yield;
     }
@@ -194,7 +199,7 @@ export class SurfaceCells {
       const large=this.wood || this.shrub || this.radius>24*this.size;
       // In flight the cold wide and crest fields may cover 10k cells
       // before a single one is published. Slice those scans too.
-      const scan=large && (this.cells.length || warming || this.shrub) ? scanCells(up,planet,this.size,radius,true,true) : null;
+      const scan=large && (this.cells.length || warming || this.shrub) ? scanCells(up,planet,this.size,radius,true,true,this.grassPlan) : null;
       const plan=scan ? null : discover(up,planet,this.size,radius);
       this.job={scan,plan,index:0,cells:[],distances:[],contactCells:0,contactLimit:0,published:0};
     }
@@ -252,6 +257,9 @@ export class SurfaceCells {
       }
       job.contactLimit=job.contactCells;
       if (grass) {
+        // Only the discovery records are scratch. The published roots and
+        // distances are independent of them. Never recycle worker requests.
+        if (this.radius>24*this.size) this.grassPlan=job.plan;
         // soil already sampled on an earlier pass still counts, as far as it is unbroken
         while (job.distances[job.contactLimit]<=(this.contactReach ?? GRASS_CONTACT)) job.contactLimit++;
         while (job.contactCells<job.contactLimit && job.cells[job.contactCells].contact) job.contactCells++;
