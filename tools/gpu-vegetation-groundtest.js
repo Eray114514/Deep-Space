@@ -68,6 +68,50 @@ planet.flora={grassTint:new Color(1,1,1)};
   assert.ok(field.abovePlantRange(1,camera,46.6));
 }
 const data=[];
+// Flight prefetch must preserve both shrub placement and the per-lane
+// heights of every occupied root, including empty cells between patches.
+{
+  const eye = new Vector3(853474.9674566303,-197711.81489069137,820468.3361982373);
+  const sync = new SurfaceCells(false,520,true);
+  const streamed = new SurfaceCells(false,520,true);
+  streamed.shrubDensity = sync.shrubDensity = 1.75;
+  sync.update(planet,eye,Infinity);
+  streamed.update(planet,eye,0);
+  const replies=[];
+  let produce;
+  const worker = {
+    postMessage(message) {
+      const batch = structuredClone(message);
+      if (batch.snapshot) produce = createTreeProducer(batch);
+      else replies.push(structuredClone(produce(batch)));
+    },
+    terminate() {},
+  };
+  const pool = new TreePrefetch(streamed,planet,()=>worker);
+  pool.pump(streamed.job,Infinity);
+  while (replies.length) worker.onmessage({data:replies.shift()});
+  assert.ok(streamed.cache.size>100 && sync.contact.length>1);
+  streamed.update(planet,eye,Infinity);
+  assert.deepEqual(streamed.words,sync.words);
+  assert.deepEqual(streamed.contact,sync.contact);
+  pool.stop();
+}
+// An incremental wide meadow must finish in exactly the same order as
+// the synchronous discovery, including the distance tiebreaks.
+{
+  const eye = new Vector3(853474.9674566303,-197711.81489069137,820468.3361982373);
+  const wide = new SurfaceCells(false,230);
+  wide.contactReach = 0;
+  wide.update(planet,eye,Infinity);
+  wide.lastGround = null;
+  eye.y += 80;
+  wide.update(planet,eye,0);
+  assert.ok(wide.job.scan);
+  const plan = discover(wide.anchor.clone().normalize(),planet,wide.size,wide.radius+36);
+  let result;
+  do { result = wide.job.scan.next(); } while (!result.done);
+  assert.deepEqual(result.value,plan);
+}
 for (const wood of [false,true]) {
   const normal=(wood ? new Vector3(0.7340454700367439,-0.2613807969566355,0.6267833173440799)
     : new Vector3(853474.9674566303,-197711.81489069137,820468.3361982373)).normalize();

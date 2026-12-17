@@ -17,7 +17,7 @@ export class TreePrefetch {
       const snapshot = planet.createGridSnapshot();
       snapshot.material.pal.slopeLo = planet.pal.slopeLo;
       snapshot.material.pal.slopeHi = planet.pal.slopeHi;
-      worker.postMessage({ snapshot, size: field.size, trees: {
+      worker.postMessage({ snapshot, size: field.size, shrub: field.shrub, stride: field.stride, trees: {
         kinds: kinds?.map(kind => kind && { share: kind.share }), rain: !!rain,
       } });
     } catch { this.stop(); }
@@ -49,7 +49,7 @@ export class TreePrefetch {
     job.ahead = i;
     if (!cells.length) return false;
     this.batches.push({ job, cells, contactReach });
-    try { this.worker.postMessage({ cells, contactReach, density: field.rootDensity }); }
+    try { this.worker.postMessage({ cells, contactReach, density: field.shrub ? field.shrubDensity : field.rootDensity }); }
     catch { this.stop(); }
     return true;
   }

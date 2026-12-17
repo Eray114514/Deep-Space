@@ -102,6 +102,8 @@ export class GpuScatter extends Scatter {
   }
 
   clear() {
+    this.shrubField?.prefetch?.stop();
+    if (this.shrubField) this.shrubField.prefetch=null;
     this.floor?.clear();
     this.scrub?.clear();
     super.clear();
@@ -140,7 +142,14 @@ export class GpuScatter extends Scatter {
     f.grassScale=easeScale(f.grassScale,Math.min(1.6,target));
     f.grassBudget=easeScale(f.grassBudget,this.grassBudget);
     this.wideField.grassBudget=f.grassBudget;
-    f.update(planet,camera,budget);
+    // From cruise the small blade field is entirely below the visibility
+    // volume. Continue warming it, but let the visible patches, scrub and
+    // terrain spend the foreground budget. Require a second full blade
+    // radius above even the highest root, and restore the whole grant on
+    // descent well before placement could submit the first blade.
+    const overhead=f.planet===planet && f.cells.length && alt>2*f.radius+90
+      && f.abovePlantRange(f.cells.length,camera,2*f.radius+90);
+    f.update(planet,camera,overhead ? Math.min(budget,0.22) : budget);
     f.alignGrass(camera,alt);
     fieldFootprints(f);
     if (!this.frame.origin.equals(f.origin)) this.frame.setOrigin(f.origin);
