@@ -7,13 +7,12 @@ const KEY = 'deepspace.prefs.v1';
 export const PREF_DEFAULTS = Object.freeze({
   game: Object.freeze({
     hints: 'auto',          // auto: tutorial lines fade after a few sessions; always; off
-    cameraBob: true,        // first-person head motion while walking
+    cameraShake: true,      // cockpit throttle and atmosphere shake
     autosave: true,
   }),
   display: Object.freeze({
     fullscreen: true,
     fov: 0,                 // degrees added to the native lenses (-8 .. +16)
-    uiScale: 100,           // percent
     hudOpacity: 100,        // percent
     brightness: 0,          // exposure stops * 10 (-10 .. +10)
   }),
@@ -32,7 +31,7 @@ export const PREF_DEFAULTS = Object.freeze({
 });
 
 const RANGES = {
-  'display.fov': [-8, 16], 'display.uiScale': [80, 130], 'display.hudOpacity': [40, 100],
+  'display.fov': [-8, 16], 'display.hudOpacity': [40, 100],
   'display.brightness': [-10, 10],
   'audio.master': [0, 100], 'audio.music': [0, 100], 'audio.sfx': [0, 100], 'audio.radio': [0, 100], 'audio.ui': [0, 100],
   'controls.sensitivity': [25, 300], 'controls.gamepadLook': [25, 300],

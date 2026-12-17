@@ -250,7 +250,7 @@
             <span class="menu-item-label">继续航行</span><small>暂无存档</small>
           </button>
           <button id="hero-settings-btn" class="hero-menu-item menu-item" type="button" aria-controls="graphics-settings-panel" aria-expanded="false">
-            <span class="menu-item-label">图形设置</span>
+            <span class="menu-item-label">设置</span>
           </button>
         </nav>
         <div class="hero-card-foot"><span>深空 · 连续宇宙</span><span><kbd>↑</kbd><kbd>↓</kbd> 选择 <kbd>ENTER</kbd> 确认</span></div>
@@ -300,7 +300,7 @@
   <section id="graphics-settings-panel" class="graphics-settings-panel hidden" role="dialog" aria-modal="true" aria-labelledby="graphics-settings-title">
     <div class="gfx-shell">
       <header class="gfx-header">
-        <div><small>DEEP SPACE &nbsp; / &nbsp; GRAPHICS</small><h2 id="graphics-settings-title">图形设置</h2></div>
+        <div><small>DEEP SPACE &nbsp; / &nbsp; SETTINGS</small><h2 id="graphics-settings-title">设置</h2></div>
         <div class="gfx-device">
           <strong id="graphics-gpu"></strong>
           <small id="graphics-backend"></small>
@@ -313,12 +313,15 @@
         </div>
         <button id="graphics-perf-tutorial-btn" type="button" aria-haspopup="dialog" aria-controls="perf-tutorial">启用独显教程</button>
       </div>
-      <nav class="gfx-tabs" aria-label="图形设置分类">
+      <nav class="gfx-tabs" aria-label="设置分类">
         <kbd>Q</kbd>
-        <button type="button" data-tab="display"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="1"/><path d="M12 17v4M7 21h10"/></svg>显示与性能</button>
+        <button type="button" data-tab="game"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-4 4 9 2-5h6"/><circle cx="12" cy="12" r="10"/></svg>游戏</button>
+        <button type="button" data-tab="display"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="1"/><path d="M12 17v4M7 21h10"/></svg>画质与性能</button>
         <button type="button" data-tab="world"><svg viewBox="0 0 24 24"><path d="M1 19 10 5l9 14ZM15 12l3-4 5 11h-4M6 11l4 2 3-3"/></svg>地形与环境</button>
         <button type="button" data-tab="flora"><svg viewBox="0 0 24 24"><path d="M12 2 6 10h3l-5 7h16l-5-7h3ZM12 17v5"/></svg>植被细节</button>
         <button type="button" data-tab="light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2.5 2.5m11 11L20 20M4 20l2.5-2.5m11-11L20 4"/></svg>光照与阴影</button>
+        <button type="button" data-tab="audio"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 8.5a5 5 0 0 1 0 7M19 5.5a9 9 0 0 1 0 13"/></svg>音频</button>
+        <button type="button" data-tab="controls"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="1"/><path d="M6 10h1m3 0h1m3 0h1m3 0h1M7 14h10"/></svg>操控</button>
         <kbd>E</kbd>
         <span class="gfx-summary"></span>
       </nav>
@@ -356,7 +359,7 @@
       </dialog>
       <footer>
         <button id="graphics-settings-close" type="button"><kbd>Esc</kbd>返回</button>
-        <button id="graphics-settings-default" type="button"><kbd>R</kbd>恢复默认</button>
+        <button id="graphics-settings-default" type="button"><kbd>R</kbd><span>恢复默认</span></button>
         <span id="graphics-settings-note" role="status"></span>
         <button id="graphics-settings-apply" type="button"><kbd>F</kbd><span>应用</span></button>
       </footer>
@@ -385,7 +388,7 @@
           <button id="pause-map-btn" class="menu-item"><span class="menu-item-label">银河星图</span><kbd>M</kbd></button>
           <button id="pause-radio-btn" class="menu-item" type="button"><span class="menu-item-label">舰载电台</span><kbd>N</kbd></button>
           <button id="pause-photo-btn" class="menu-item" type="button"><span class="menu-item-label">拍照模式</span><kbd>P</kbd></button>
-          <button id="pause-settings-btn" class="menu-item" type="button" aria-controls="graphics-settings-panel" aria-expanded="false"><span class="menu-item-label">图形设置</span></button>
+          <button id="pause-settings-btn" class="menu-item" type="button" aria-controls="graphics-settings-panel" aria-expanded="false"><span class="menu-item-label">设置</span></button>
         </section>
         <section class="pause-time" aria-label="星历快进">
           <header><span>星历快进</span><small>恢复控制后实时推进</small></header>

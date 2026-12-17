@@ -16,6 +16,7 @@
 
 import * as THREE from 'three';
 import { keys } from './controls.js';
+import { gamePrefs } from './game-prefs.js';
 import { movementIntent, stepDistance, PACE } from './locomotion.js';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from './halcyon/ship/ships/halcyon.js';
 export { CHASE_MOUNT_Y, CHASE_MOUNT_Z };
@@ -1248,7 +1249,8 @@ export class ShipView {
   applyCockpitLook(camera, drive, atmosphere = 0) {
     if (!this.isCockpit() || this.suppressCockpitSway) return;
     const blendWeight = this.parkedCamBlend < 1 ? smootherstep01(this.parkedCamBlend) : 1;
-    const shake = cockpitShakeAmplitude(drive, atmosphere) * blendWeight / Math.sqrt(Math.max(1, this._fpZoom));
+    const shake = gamePrefs.get().game.cameraShake
+      ? cockpitShakeAmplitude(drive, atmosphere) * blendWeight / Math.sqrt(Math.max(1, this._fpZoom)) : 0;
     const inEnvelope = Math.abs(this.freeYaw) <= FREE_LOOK_CONFIG.cockpitYawMax + 1e-4
       && this.freePitch >= cockpitPitchMin(this.freeYaw) - 1e-4
       && this.freePitch <= FREE_LOOK_CONFIG.cockpitPitchMax + 1e-4;

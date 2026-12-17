@@ -51,9 +51,10 @@ export function installGameShell() {
 
   const root = doc.documentElement;
   gamePrefs.subscribe((prefs) => {
-    root.style.setProperty('--ui-scale', String(prefs.display.uiScale / 100));
     root.style.setProperty('--hud-opacity', String(prefs.display.hudOpacity / 100));
     root.classList.toggle('hud-dimmed', prefs.display.hudOpacity < 100);
     if (!prefs.display.fullscreen && isFullscreen()) exitFullscreen();
+    // Turning it on in Settings is a click, which may enter fullscreen now.
+    else if (prefs.display.fullscreen && !isFullscreen() && navigator.userActivation?.isActive) enterFullscreen();
   });
 }

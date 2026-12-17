@@ -66,6 +66,7 @@ import {
 } from './shaders.js';
 import { UI } from './ui.js';
 import { installGameShell, enterFullscreen } from './game-shell.js';
+import { setLookContext } from './input-remap.js';
 import { gamePrefs, tutorialHintsEnabled } from './game-prefs.js';
 import { clamp, lerp, smoothstep } from './noise.js';
 import { makeWord } from './names.js';
@@ -358,7 +359,9 @@ window.addEventListener('pagehide', (event) => {
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x000000, 0.0);
-const BASE_FOV = 62;
+// The native lens is 62°; the player may widen or narrow it in Settings.
+let BASE_FOV = 62;
+gamePrefs.subscribe((prefs) => { BASE_FOV = 62 + prefs.display.fov; });
 // Inspection only. No input binding or persisted camera preference.
 let explorerObserver = null;
 const observerTarget = new THREE.Vector3();
@@ -2504,6 +2507,8 @@ window.addEventListener('cancel-fold-route', () => {
 
 // ---- UI ---------------------------------------------------------------------
 installGameShell();
+const FOOT_LOOK_STATES = new Set(['walk', 'shipwalk', 'hangar', 'skydive', 'boarding']);
+setLookContext(() => (FOOT_LOOK_STATES.has(state) ? 'walk' : 'flight'));
 const ui = new UI({
   worldLab: WORLD_LAB,
   galaxyName: GALAXY.name,
@@ -6796,6 +6801,8 @@ function ambience(dt = 1 / 60) {
       directScale: 1, environmentIntensity: 0,
     }, environmentState, nearest ? _v.copy(nav.pos).sub(nearest.posUniv).normalize() : null);
   }
+  // Player brightness: up to half a stop of exposure compensation.
+  renderer.toneMappingExposure *= 2 ** (gamePrefs.get().display.brightness / 20);
   if (photoMode.active) {
     renderer.toneMappingExposure *= photoMode.exposureScale();
   }

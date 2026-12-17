@@ -22,7 +22,7 @@ try {
   const press = key => page.keyboard.press(key);
   const panel = page.locator('#graphics-settings-panel');
   const shot = async name => {
-    await panel.locator('.gfx-guide img').evaluate(img => img.decode());
+    await panel.locator('.gfx-guide img').evaluate(img => (img.offsetParent && img.currentSrc ? img.decode() : null));
     await page.waitForTimeout(500);
     await page.screenshot({path: out + '/' + name + '.png'});
     const overflow = await panel.evaluate(el => [...el.querySelectorAll('.gfx-shell,.gfx-body,.gfx-row')]
@@ -34,6 +34,33 @@ try {
   await ready();
   await click('#hero-splash');
   await click('#hero-settings-btn');
+  assert.equal(await panel.locator('[data-tab=game]').getAttribute('aria-pressed'), 'true');
+  await shot('game');
+  // Preferences preview live and revert on Esc; F saves them.
+  await page.locator('[data-setting="display.fov"] input').focus();
+  await press('ArrowRight');
+  assert.equal(await panel.locator('[data-setting="display.fov"] output').textContent(), '63°');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('deepspace.prefs.v1') || 'null')), null);
+  await press('Escape');
+  await click('#hero-settings-btn');
+  assert.equal(await panel.locator('[data-setting="display.fov"] output').textContent(), '62°');
+  await click('#graphics-settings-panel [data-tab=controls]');
+  await click('[data-setting="bind.KeyW"]');
+  await press('KeyT');
+  assert.equal(await panel.locator('[data-setting="bind.KeyW"] kbd').textContent(), 'T');
+  assert.equal(await panel.locator('[data-setting="bind.KeyT"] kbd').textContent(), 'W');
+  await shot('controls');
+  await click('#graphics-settings-panel [data-tab=audio]');
+  await page.locator('[data-setting="audio.music"] input').focus();
+  await press('ArrowLeft');
+  await shot('audio');
+  await press('KeyF');
+  assert.equal(await panel.isVisible(), false);
+  const prefs = await page.evaluate(() => JSON.parse(localStorage.getItem('deepspace.prefs.v1')));
+  assert.equal(prefs.audio.music, 95);
+  assert.deepEqual(prefs.controls.bindings, { KeyW: 'KeyT', KeyT: 'KeyW' });
+  await click('#hero-settings-btn');
+  await click('#graphics-settings-panel [data-tab=display]');
   await shot('display');
   assert.equal(await panel.locator('.selected').getAttribute('data-setting'), 'quality');
   const compareReady = () => page.waitForFunction(() =>
@@ -65,6 +92,7 @@ try {
   assert.equal(await panel.isVisible(), false);
   await click('#hero-settings-btn');
   assert.equal(await panel.locator('#graphics-settings-apply').isDisabled(), true);
+  await click('#graphics-settings-panel [data-tab=display]');
   await click('[data-setting=adaptive]');
   await click('[data-setting=fsr]');
   await page.locator('[data-setting=sharpness] input').focus();
@@ -95,10 +123,10 @@ try {
   await click('#pause-settings-btn');
   await shot('pause');
   const before = await page.evaluate(() => NMS.stats());
-  await click('[data-tab=world]');
+  await click('#graphics-settings-panel [data-tab=world]');
   await click('[data-setting=terrain]');
   await click('[data-setting=bloom]');
-  await click('[data-tab=light]');
+  await click('#graphics-settings-panel [data-tab=light]');
   for (const key of ['shadows', 'ao', 'lighting']) await click('[data-setting=' + key + ']');
   await press('KeyF');
   assert.equal(await panel.isVisible(), false);
@@ -112,6 +140,7 @@ try {
   assert.equal(await page.locator('#pause-overlay').isVisible(), true);
   await click('#pause-settings-btn');
   await press('KeyR');
+  await click('#graphics-settings-panel [data-tab=display]');
   await page.locator('[data-setting=quality]').focus();
   for (let i = 0; i < 3; i++) await press('ArrowRight');
   await press('KeyE');

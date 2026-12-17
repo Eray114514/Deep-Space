@@ -5,6 +5,7 @@ import { ShipHUD } from './ship-hud.js';
 import { bindMenuList } from './menu-nav.js';
 import { QUALITY_PROFILES } from './graphics-settings.js';
 import { GraphicsMenu } from './graphics-menu.js';
+import { setRemapSuspended } from './input-remap.js';
 
 export class UI {
   constructor(callbacks = {}) {
@@ -94,6 +95,8 @@ export class UI {
     });
     this.els.heroSettings?.addEventListener('click', () => this.showGraphicsSettings(true));
     this.els.pauseSettings?.addEventListener('click', () => this.showGraphicsSettings(true));
+    // Key capture and menu hotkeys read physical keys while settings are open.
+    setRemapSuspended(() => this.els.graphicsPanel?.classList.contains('hidden') === false);
     if (this.els.graphicsPanel) {
       this.graphicsMenu = new GraphicsMenu(this.els.graphicsPanel, playUiSound,
         settings => this.cb.onApplyGraphics?.(settings), () => this.showGraphicsSettings(false));
