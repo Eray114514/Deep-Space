@@ -35,6 +35,16 @@
     radial-gradient(ellipse 72% 62% at 50% 52%, rgba(22, 27, 36, .62) 0, rgba(9, 11, 15, .3) 46%, rgba(3, 4, 6, 0) 78%),
     #030406;
 }
+/* The system chart sits on a lit survey sheet: a warm graphite lift with fine
+   grain instead of the galaxy's cool void. */
+#sm-stage::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .5s var(--ease-out);
+  background:
+    radial-gradient(ellipse 70% 64% at 50% 54%, rgba(64, 61, 53, .55) 0, rgba(30, 30, 28, .42) 48%, rgba(10, 11, 11, 0) 86%),
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .07 0'/></filter><rect width='220' height='220' filter='url(%23n)'/></svg>"),
+    #0b0c0c;
+}
+.mode-system #sm-stage::before { opacity: 1; }
 #sm-stage::after {
   content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 2;
   background: radial-gradient(ellipse 85% 80% at 50% 50%, transparent 55%, rgba(0, 0, 0, .55) 100%);

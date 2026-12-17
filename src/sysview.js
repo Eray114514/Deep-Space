@@ -349,8 +349,8 @@ function starSurfaceMaterial(color) {
   // and redder right at the edge (limb darkening). Values above 1 feed bloom.
   const uniforms = {
     uTime: { value: 0 },
-    uCore: { value: base.clone().lerp(white, 0.5).multiplyScalar(1.18) },
-    uMid: { value: base.clone().multiplyScalar(0.98) },
+    uCore: { value: base.clone().lerp(white, 0.42).multiplyScalar(0.98) },
+    uMid: { value: base.clone().multiplyScalar(0.86) },
     uLimb: { value: base.clone().multiplyScalar(0.5).lerp(new THREE.Color(0.5, 0.12, 0.03), 0.3) },
   };
   const material = new THREE.ShaderMaterial({
@@ -363,8 +363,10 @@ void main(){
   vec3 col=mix(uLimb,uMid,smoothstep(0.0,0.55,pow(mu,0.65)));
   col=mix(col,uCore,smoothstep(0.35,1.0,mu));
   // fine, low-contrast granulation that slowly boils; no blotches
+  // convection cells: a coarse boiling mottle over fine granulation
+  float cells=fbm(vP*9.0+vec3(uTime*.03,-uTime*.02,uTime*.025));
   float g=n3(vP*38.0+vec3(uTime*.05,-uTime*.04,uTime*.03))*0.6+n3(vP*80.0-vec3(uTime*.07))*0.4;
-  col*=0.955+0.09*g;
+  col*=0.78+0.34*smoothstep(.28,.78,cells)+0.1*g;
   // faint supergranule brightening near the limb, keeps the disc alive
   float fac=smoothstep(.62,.9,fbm(vP*6.0+uTime*.015));
   col+=uMid*fac*0.08*(1.0-mu);
@@ -398,46 +400,143 @@ function makeCoronaTexture(color, limbFraction, falloff, peak, size = 512) {
 }
 
 // ---------------------------------------------------------------------------
-// ecliptic reference: a sparse bezel ring with degree ticks at the edge of the
-// chart, plus two faint guide rings. Replaces the old dense contour field,
-// which moired badly at 1080p.
+// gravity-well survey sheet: the chart's signature layer. One displaced polar
+// mesh sagging under the star (and dimpled by every planet); its contour lines
+// are drawn analytically per pixel so they never moire, and thin out where
+// perspective packs them tighter than a few pixels.
 // ---------------------------------------------------------------------------
-function buildEclipticReference(radius) {
-  const positions = [];
-  const colors = [];
-  const push = (x0, z0, x1, z1, a) => {
-    positions.push(x0, ORBIT_PLANE_Y - 0.02, z0, x1, ORBIT_PLANE_Y - 0.02, z1);
-    colors.push(a, a, a, a, a, a);
-  };
-  const ring = (r, alpha, segments, dash = 0) => {
-    for (let i = 0; i < segments; i++) {
-      if (dash && i % dash === dash - 1) continue;
-      const a0 = i / segments * Math.PI * 2, a1 = (i + 1) / segments * Math.PI * 2;
-      push(Math.cos(a0) * r, Math.sin(a0) * r, Math.cos(a1) * r, Math.sin(a1) * r, alpha);
+const SHEET_MAX_MASSES = 24;
+
+function buildGravitySheet(radius, masses, starColor, seed = 0) {
+  const rings = 150;
+  const segments = 256;
+  const positions = new Float32Array((rings + 1) * segments * 3);
+  for (let r = 0; r <= rings; r++) {
+    const rr = Math.pow(r / rings, 1.55) * radius;
+    for (let s = 0; s < segments; s++) {
+      const a = s / segments * Math.PI * 2;
+      const o = (r * segments + s) * 3;
+      positions[o] = Math.cos(a) * rr;
+      positions[o + 1] = 0;
+      positions[o + 2] = Math.sin(a) * rr;
     }
-  };
-  ring(radius, 0.2, 256);
-  for (let t = 0; t < 120; t++) {
-    const a = t / 120 * Math.PI * 2;
-    const major = t % 10 === 0;
-    const len = major ? 1.6 : 0.6;
-    push(Math.cos(a) * radius, Math.sin(a) * radius, Math.cos(a) * (radius + len), Math.sin(a) * (radius + len), major ? 0.3 : 0.14);
   }
-  ring(radius * 0.5, 0.06, 192, 6);
-  // cardinal spokes, short and faint, only in the outer band
-  for (let k = 0; k < 8; k++) {
-    const a = k / 8 * Math.PI * 2;
-    push(Math.cos(a) * radius * 0.86, Math.sin(a) * radius * 0.86, Math.cos(a) * radius * 0.98, Math.sin(a) * radius * 0.98, 0.1);
+  const index = [];
+  for (let r = 0; r < rings; r++) {
+    for (let s = 0; s < segments; s++) {
+      const a = r * segments + s;
+      const b = r * segments + (s + 1) % segments;
+      const c = (r + 1) * segments + s;
+      const d = (r + 1) * segments + (s + 1) % segments;
+      index.push(a, c, b, b, c, d);
+    }
   }
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
-    color: 0xd6dcdc, vertexColors: true, transparent: true, opacity: 1,
-    blending: THREE.AdditiveBlending, depthWrite: false,
-  }));
-  lines.renderOrder = -1;
-  return lines;
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setIndex(index);
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, -2, 0), radius * 1.05);
+
+  const massData = [];
+  for (let i = 0; i < SHEET_MAX_MASSES; i++) massData.push(new THREE.Vector4(0, 0, 0, 1));
+  const uniforms = {
+    uMass: { value: massData },
+    uMassCount: { value: 0 },
+    uRadius: { value: radius },
+    uBaseY: { value: ORBIT_PLANE_Y - 0.95 },
+    uDepth: { value: 1.0 },
+    uSpacing: { value: Math.max(0.62, radius / 78) },
+    uWell: { value: new THREE.Vector2(3.0, 6.5) },
+    uSeed: { value: (seed % 1000) * 0.137 },
+    uLine: { value: new THREE.Color(0xd2d4cb) },
+    uWarm: { value: starColor.clone().lerp(new THREE.Color(0xffffff), 0.35) },
+    uTime: { value: 0 },
+  };
+  const common = `
+uniform vec4 uMass[${SHEET_MAX_MASSES}];
+uniform int uMassCount;
+uniform float uDepth;
+float wellAt(vec2 p){
+  float f=0.0;
+  for(int i=0;i<${SHEET_MAX_MASSES};i++){
+    if(i>=uMassCount) break;
+    vec2 d=p-uMass[i].xy;
+    f+=uMass[i].z*inversesqrt(1.0+dot(d,d)/(uMass[i].w*uMass[i].w));
+  }
+  return f;
+}`;
+  const material = new THREE.ShaderMaterial({
+    uniforms,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    side: THREE.DoubleSide,
+    extensions: { derivatives: true },
+    vertexShader: `${common}
+uniform float uBaseY;
+varying vec2 vXZ;
+varying float vSag;
+void main(){
+  vec3 p=position;
+  float f=wellAt(p.xz);
+  p.y=uBaseY-f*uDepth;
+  vXZ=p.xz;
+  vSag=f;
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);
+}`,
+    fragmentShader: `precision highp float;
+${common}
+uniform float uRadius;
+uniform float uSpacing;
+uniform vec2 uWell;
+uniform float uSeed;
+uniform vec3 uLine;
+uniform vec3 uWarm;
+uniform float uTime;
+varying vec2 vXZ;
+varying float vSag;
+float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float v=0.0,a=0.5;for(int i=0;i<4;i++){v+=vn(p)*a;p=p*2.03+vec2(7.1,3.7);a*=0.5;}return v;}
+float contour(float v,float width){
+  float fw=max(fwidth(v),1e-4);
+  float d=abs(fract(v-0.5)-0.5)/fw;
+  float line=1.0-smoothstep(width-0.5,width+0.5,d);
+  // fade a contour family out before its lines crowd under ~3 px
+  return line*(1.0-smoothstep(0.18,0.42,fw));
+}
+void main(){
+  float r=length(vXZ);
+  float f=wellAt(vXZ);
+  // invert the star's own profile so far-field contours sit evenly spaced,
+  // while every planet's dimple bends nearby lines into closed loops
+  float A=uWell.x, s=uWell.y;
+  float q=A/max(f,1e-3);
+  float rho=s*sqrt(max(q*q-1.0,0.0));
+  // slow topographic meander, stronger towards the rim
+  vec2 w=vXZ*0.032+uSeed;
+  float meander=(fbm(w+vec2(fbm(w*1.3),fbm(w*1.3+4.2))*1.2)-0.5)*(0.35+r/uRadius*1.1);
+  rho+=meander;
+  float v=rho/uSpacing;
+  float minor=contour(v,0.62);
+  float major=contour(v/5.0,0.85);
+  float rim=1.0-smoothstep(uRadius*0.62,uRadius*0.98,r);
+  float core=smoothstep(s*0.18,s*0.55,r);
+  float lit=exp(-r*r/(s*s*5.5));
+  vec3 col=mix(uLine,uWarm,clamp(lit*1.4,0.0,1.0));
+  float a=(minor*0.05+major*0.035)*(0.75+lit*2.4);
+  // faint warm pool where the star lights the sheet
+  float pool=0.035*exp(-r/(s*2.6));
+  a=a*rim*core;
+  vec3 outCol=col*a+uWarm*pool*rim;
+  float outA=max(a,pool*rim);
+  gl_FragColor=vec4(outCol/max(outA,1e-4),outA);
+}`,
+  });
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.renderOrder = -2;
+  mesh.frustumCulled = false;
+  return { mesh, uniforms };
 }
 
 function createSelectionReticle(scene) {
@@ -748,6 +847,8 @@ export class SystemView {
     this.starUniformsList = [];
     this.selected = null;
     this.blackHoleRecord = null;
+    this.sheet = null;
+    this.sheetMasses = [];
     this.reticle.visible = false;
     if (this.navArrow) this.navArrow.style.display = 'none';
     if (this.nameTag) this.nameTag.style.display = 'none';
@@ -779,13 +880,58 @@ export class SystemView {
     const primaryRecords = this._buildStars(preview, timeHours);
     this._buildOrbits(preview, timeHours, anisotropy, rand);
     const outermost = Math.max(14, this.starOrbitRadiusMax || 0, ...this.bodies.map((b) => b.orbitRadius));
-    this.world.add(buildEclipticReference(outermost * 1.14));
+    this._buildGravitySheet(preview, outermost);
 
     // frame the whole system: outermost orbit decides the default distance
     this.defaultView.elevation = preview.isBlackHoleSystem ? 0.21 : 0.557;
     this.defaultView.distance = THREE.MathUtils.clamp(outermost * 1.42, 34, 72);
     this.resetView({ immediate: true });
     return primaryRecords;
+  }
+
+  _sheetMasses(preview) {
+    const masses = [];
+    const stars = this.starRecords || [];
+    if (preview.isBlackHoleSystem) {
+      masses.push({ x: 0, z: 0, a: 3.4, s: 5.2 });
+      for (const star of stars) {
+        if (!star.orbitScale) continue;
+        masses.push({ x: star.group.position.x, z: star.group.position.z, a: 0.5 + star.radius * 0.32, s: 1.6 + star.radius * 0.7, star });
+      }
+    } else {
+      const total = preview.stars.reduce((sum, s) => sum + s.massSolar, 0) || 1;
+      stars.forEach((star, i) => {
+        const share = stars.length > 1 ? preview.stars[i].massSolar / total : 1;
+        masses.push({ x: star.group.position.x, z: star.group.position.z, a: 3.0 * share, s: 6.5 * Math.sqrt(share) });
+      });
+    }
+    for (const record of this.bodies) {
+      if (record.body.type === 'blackHole') continue;
+      masses.push({ x: record.group.position.x, z: record.group.position.z, a: 0.1 + record.radius * 0.12, s: 0.9 + record.radius * 0.55 });
+    }
+    return masses.slice(0, SHEET_MAX_MASSES);
+  }
+
+  _buildGravitySheet(preview, outermost) {
+    const color = new THREE.Color(preview.stars[0]?.color || 0xffffff);
+    const masses = this._sheetMasses(preview);
+    const sheet = buildGravitySheet(outermost * 1.34, masses, color, strHash32(preview.star.id));
+    const well = preview.isBlackHoleSystem ? new THREE.Vector2(3.4, 5.2) : new THREE.Vector2(3.0, 6.5);
+    sheet.uniforms.uWell.value.copy(well);
+    this.sheetMasses = masses;
+    this.sheet = sheet;
+    this._syncSheetMasses();
+    this.world.add(sheet.mesh);
+  }
+
+  _syncSheetMasses() {
+    if (!this.sheet) return;
+    const data = this.sheet.uniforms.uMass.value;
+    this.sheetMasses.forEach((m, i) => {
+      if (m.star) { m.x = m.star.group.position.x; m.z = m.star.group.position.z; }
+      data[i].set(m.x, m.z, m.a, m.s);
+    });
+    this.sheet.uniforms.uMassCount.value = this.sheetMasses.length;
   }
 
   _buildBackdrop(rand) {
@@ -1214,6 +1360,10 @@ export class SystemView {
         const position = orbitalPosition(star.orbit, this.timeHours + t * 18, new THREE.Vector3());
         star.group.position.set(position.x * star.orbitScale, position.y * star.orbitScale + STAR_CENTER_Y, position.z * star.orbitScale);
       }
+    }
+    if (this.sheet) {
+      this.sheet.uniforms.uTime.value = t;
+      if (this.preview?.isBlackHoleSystem) this._syncSheetMasses();
     }
     if (this.preview?.isBlackHoleSystem && this.starRecords?.[0]) {
       this.starLight.position.copy(this.starRecords[0].group.position);
