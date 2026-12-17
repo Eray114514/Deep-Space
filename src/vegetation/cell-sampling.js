@@ -227,7 +227,16 @@ export function describe(p,cell,field) {
   // neighbouring cells agree. Under a forest it stays low.
   if (!wood && !shrub) for (let j=0;j<4;j++) {
     direction(face,x+(j&1),y+(j>>1),n,dir);
-    const depth=p.swardDepth(dir)*(biome==='forest' ? 0.55 : 1);
+    // The dry depth depends only on the shared corner. Apply cell biome
+    // and rain afterwards, since those depend on the cell centre.
+    const key=(face*2097152+y+(j>>1))*2097152+x+(j&1);
+    const depths=field.depths??=new Map();
+    let dry=depths.get(key);
+    if (dry===undefined) {
+      dry=p.swardDepth(dir);
+      depths.set(key,dry);
+    }
+    const depth=dry*(biome==='forest' ? 0.55 : 1);
     data[11+4*j]=rain>0 ? p.rainSward(depth,p.rainforestAt(dir,h)) : depth;
   }
   return {origin,data,seed,woodland:biome==='forest'};

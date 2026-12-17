@@ -119,9 +119,9 @@ export function discover(up,planet,size,radius,ordered=true) {
   return scanCells(up,planet,size,radius,ordered,false).next().value;
 }
 
-// Only a moving wood has both thousands of cells and a resident field to
-// draw while we scan. Sort its concentric rings independently so even the
-// last step fits the frame budget. Each ring retains the usual tie breaks.
+// A moving wood or wide meadow can span thousands of cells. Sort its
+// concentric rings independently while the last full field stays visible.
+// Each ring retains the usual tie breaks.
 function* scanCells(up,planet,size,radius,ordered,sliced) {
   const rings=sliced ? [] : null;
   const n = Math.ceil(planet.R * Math.PI / (2*size));
@@ -147,7 +147,7 @@ function* scanCells(up,planet,size,radius,ordered,sliced) {
         const distance=dir.distanceTo(up)*planet.R;
         if (distance>radius+size) continue;
         const list=sliced ? (rings[Math.floor(distance/size)]??=[]) : cells;
-        list.push({face,x,y,n,distance,key:face+'/'+x+'/'+y});
+        list.push({face,x,y,n,distance,key:(face*2097152+y)*2097152+x});
       }
       if (sliced && (y&7)===7) yield;
     }
@@ -188,7 +188,7 @@ export class SurfaceCells {
       this.baseContact=null;
       this.prefetch?.stop();
       this.prefetch=null;
-      this.planet=planet; this.cache.clear(); this.heights.clear(); this.cells=[]; this.distances=[]; this.job=null;
+      this.planet=planet; this.cache.clear(); this.heights.clear(); this.depths?.clear(); this.cells=[]; this.distances=[]; this.job=null;
       this.anchor.x=Infinity; this.lastGround=null; this.velocity.set(0,0,0); this.revision++;
     }
     const margin=this.margin ?? (this.wood ? 280 : this.shrub ? 90 : 18);
@@ -220,7 +220,8 @@ export class SurfaceCells {
     if (ground.distanceTo(this.anchor)>margin && (!this.job || this.job.settling)) {
       this.anchor.copy(ground);
       const up=ground.clone().normalize(), radius=this.radius+2*margin;
-      const scan=this.wood && this.cells.length ? scanCells(up,planet,this.size,radius,true,true) : null;
+      const large=this.wood || this.radius>24*this.size;
+      const scan=large && this.cells.length ? scanCells(up,planet,this.size,radius,true,true) : null;
       const plan=scan ? null : discover(up,planet,this.size,radius);
       this.job={scan,plan,index:0,cells:[],distances:[],contactCells:0,contactLimit:0,published:0};
     }
@@ -235,8 +236,8 @@ export class SurfaceCells {
       }
       if (performance.now()>=deadline) return;
     }
-    const contactReach=TREE_CONTACT_END+margin*2+this.size;
-    if (this.wood && this.rootDensity && typeof Worker!=='undefined') {
+    const contactReach=this.shrub ? Infinity : TREE_CONTACT_END+margin*2+this.size;
+    if (((this.wood && this.rootDensity) || (this.shrub && this.shrubDensity)) && typeof Worker!=='undefined') {
       this.prefetch??=new TreePrefetch(this,planet);
       this.prefetch.pump(job,contactReach);
     }
@@ -270,7 +271,10 @@ export class SurfaceCells {
         const keep=new Set(job.plan.map(c=>c.key));
         for (const key of this.cache.keys()) if (!keep.has(key)) this.cache.delete(key);
       }
-      if (this.heights.size>job.plan.length*8) this.heights.clear();
+      if (this.heights.size>job.plan.length*8) {
+        this.heights.clear();
+        this.depths?.clear();
+      }
       job.contactLimit=job.contactCells;
       if (grass) {
         // soil already sampled on an earlier pass still counts, as far as it is unbroken

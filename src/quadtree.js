@@ -391,7 +391,7 @@ export class ChunkedLOD {
     this.maxCellPixels = Number.isFinite(planet.maxCellPixels)
       ? Math.max(1.25, planet.maxCellPixels) : 3.25;
     this.visible = true;
-    this.edgesDirty = true;
+    this.edgeChanges = new Set();
     this.levelCells = [];
     this.levelScales = [];
     this.camLocal = new THREE.Vector3(1e9, 0, 0);
@@ -551,12 +551,13 @@ export class ChunkedLOD {
     if (!this.visible) {
       this.groundLodDeficit = 0;
       for (const root of this.roots) this.hideSubtree(root);
+      this.edgeChanges.clear();
     } else {
       // Camera motion alone cannot change a shared edge. Reconcile all
       // neighbours on the same tick as any visibility, split or morph change.
-      if (!this.planet.noMorph && this.edgesDirty) {
+      if (!this.planet.noMorph && this.edgeChanges.size) {
         this.syncVisibleEdgeMorphs();
-        this.edgesDirty = false;
+        this.edgeChanges.clear();
       }
       this.updateGroundUrgency(clearance - (this.descentLead || 0));
     }
@@ -790,7 +791,7 @@ export class ChunkedLOD {
   }
 
   setMorph(node, v, deferAttribute = false) {
-    this.edgesDirty = true;
+    if (!this.planet.noMorph) this.edgeChanges.add(node);
     node.morph = v;
     if (node.mesh) {
       node.mesh.userData.lodMorph = v;
@@ -923,6 +924,7 @@ export class ChunkedLOD {
         }
         if (!node.splitActive) {
           node.splitActive = true;
+          if (!this.planet.noMorph) this.edgeChanges.add(node);
           // children appear in the parent's exact shape, then relax into detail
           for (const c of node.children) {
             this.setMorph(c, 1, !!this._deferMorphUpload);
@@ -1005,7 +1007,7 @@ export class ChunkedLOD {
     if (!node.mesh || node.mesh.visible === visible) return;
     node.mesh.visible = visible;
     if (visible) node._appliedMorph = null;
-    this.edgesDirty = true;
+    if (!this.planet.noMorph) this.edgeChanges.add(node);
   }
 
   hideSubtree(node) {
@@ -1111,58 +1113,58 @@ export class ChunkedLOD {
   // Maintain an 8-connected 2:1 level balance across the quadtree: if `node`
   // at level L wants to display children at L+1, every cardinal & diagonal
   // level-L neighbour's parent (L-1) must stay split to level L.
-  synchronizeBalancePeers(node) {
-    if (node.level < 1) return;
-    const parentIx = node.ix >> 1;
-    const parentIy = node.iy >> 1;
+  balanceNeighbours(node) {
+    // At most three different parent addresses in an eight-neighbour
+    // ring. They never move, but their live owners can be retired.
+    if (node.balance) return node.balance;
+    const peers = node.balance = [];
+    const { face, level, ix, iy } = node;
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
         if (dx === 0 && dy === 0) continue;
-        let addr;
-        if (dx === 0) addr = cardinalNeighbourAddress(node.face, dy < 0 ? 0 : 1, node.level, node.ix, node.iy);
-        else if (dy === 0) addr = cardinalNeighbourAddress(node.face, dx < 0 ? 2 : 3, node.level, node.ix, node.iy);
-        else addr = this.diagonalNeighbourAddress(node.face, node.level, node.ix, node.iy, dx, dy);
-        if (!addr) continue;
-        const pIx = addr.ix >> 1;
-        const pIy = addr.iy >> 1;
-        if (addr.face === node.face && pIx === parentIx && pIy === parentIy) continue;
-        const existingParent = this.findNode(addr.face, node.level - 1, pIx, pIy, false);
-        if (existingParent ? this.beyondHorizon(existingParent)
-          : this.beyondHorizonForAddress(addr.face, node.level - 1, pIx, pIy)) continue;
-        const peerParent = this.findNode(addr.face, node.level - 1, pIx, pIy, true);
-        if (!peerParent || this.beyondHorizon(peerParent)) continue;
-        for (let owner = peerParent; owner; owner = owner.parent) {
-          owner.forceSplitUntil = Math.max(owner.forceSplitUntil || 0, this._frame + 2);
-        }
-        if (!peerParent.children && peerParent.level < this._levelCap) {
-          this.createChildren(peerParent);
+        const a = dx === 0 ? cardinalNeighbourAddress(face, dy < 0 ? 0 : 1, level, ix, iy)
+          : dy === 0 ? cardinalNeighbourAddress(face, dx < 0 ? 2 : 3, level, ix, iy)
+          : this.diagonalNeighbourAddress(face, level, ix, iy, dx, dy);
+        if (!a) continue;
+        const x = a.ix >> 1, y = a.iy >> 1;
+        if (a.face === face && x === (ix >> 1) && y === (iy >> 1)) continue;
+        if (!peers.some(p => p.face === a.face && p.x === x && p.y === y)) {
+          peers.push({ face: a.face, x, y, tile: null });
         }
       }
+    }
+    return peers;
+  }
+
+  synchronizeBalancePeers(node) {
+    if (node.level < 1) return;
+    const level = node.level-1;
+    for (const a of this.balanceNeighbours(node)) {
+      let parent = a.tile;
+      if (!parent || parent.dead) {
+        parent = this.findNode(a.face, level, a.x, a.y, false);
+        if (!parent && !this.beyondHorizonForAddress(a.face, level, a.x, a.y)) {
+          parent = this.findNode(a.face, level, a.x, a.y, true);
+        }
+        a.tile = parent;
+      }
+      if (!parent || this.beyondHorizon(parent)) continue;
+      const until = this._frame + 2;
+      for (let owner = parent; owner && !(owner.forceSplitUntil >= until); owner = owner.parent) {
+        owner.forceSplitUntil = until;
+      }
+      if (!parent.children && parent.level < this._levelCap) this.createChildren(parent);
     }
   }
 
   balancePeersReady(node) {
     if (node.level < 1) return true;
-    const parentIx = node.ix >> 1;
-    const parentIy = node.iy >> 1;
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        if (dx === 0 && dy === 0) continue;
-        let addr;
-        if (dx === 0) addr = cardinalNeighbourAddress(node.face, dy < 0 ? 0 : 1, node.level, node.ix, node.iy);
-        else if (dy === 0) addr = cardinalNeighbourAddress(node.face, dx < 0 ? 2 : 3, node.level, node.ix, node.iy);
-        else addr = this.diagonalNeighbourAddress(node.face, node.level, node.ix, node.iy, dx, dy);
-        if (!addr) continue;
-        const pIx = addr.ix >> 1;
-        const pIy = addr.iy >> 1;
-        if (addr.face === node.face && pIx === parentIx && pIy === parentIy) continue;
-        const peerParent = this.findNode(addr.face, node.level - 1, pIx, pIy, false);
-        if (peerParent ? this.beyondHorizon(peerParent)
-          : this.beyondHorizonForAddress(addr.face, node.level - 1, pIx, pIy)) continue;
-        if (!peerParent || !peerParent.splitActive) {
-          return false;
-        }
-      }
+    const level = node.level-1;
+    for (const a of this.balanceNeighbours(node)) {
+      let parent = a.tile;
+      if (!parent || parent.dead) parent = a.tile = this.findNode(a.face, level, a.x, a.y, false);
+      if (parent ? this.beyondHorizon(parent) : this.beyondHorizonForAddress(a.face,level,a.x,a.y)) continue;
+      if (!parent?.splitActive) return false;
     }
     return true;
   }
@@ -1171,22 +1173,32 @@ export class ChunkedLOD {
   // neighbours along shared edges and corners so mixed-LOD boundaries are
   // watertight without vertical skirts.
   syncVisibleEdgeMorphs() {
+    // At a given level only the eight adjacent tiles can observe a change.
+    // Re-resolve dead links after merges, including changes on cube seams.
+    const epoch = this.edgeEpoch = (this.edgeEpoch ?? 0) + 1;
+    const peer = (node,i) => {
+      const peers = node.edgePeers ??= new Array(8);
+      let nb = peers[i];
+      if (!nb || nb.dead) {
+        const addr = i < 4 ? cardinalNeighbourAddress(node.face, i, node.level, node.ix, node.iy)
+          : this.diagonalNeighbourAddress(node.face, node.level, node.ix, node.iy, i & 1 ? 1 : -1, i & 2 ? 1 : -1);
+        if (!addr) return null;
+        nb = this.findNode(addr.face, node.level, addr.ix, addr.iy, false);
+        if (!node.dead) peers[i] = nb;
+      }
+      return nb;
+    };
     const applyNode = (node) => {
+      if (!node || node.edgeEpoch === epoch) return;
+      node.edgeEpoch = epoch;
       if (node.mesh?.visible && node.level > 0) {
         const attribute = node.mesh.geometry?.getAttribute('aLodMorph');
         if (attribute) {
           const base = node.morph;
           // Keep the address resolution, never the state. Splits, fades and
           // reappearing neighbours must still affect this very frame.
-          const peers = node.edgePeers ??= new Array(8);
           const neighbourState = (i) => {
-            let nb = peers[i];
-            if (!nb || nb.dead) {
-              const addr = i < 4 ? cardinalNeighbourAddress(node.face, i, node.level, node.ix, node.iy)
-                : this.diagonalNeighbourAddress(node.face, node.level, node.ix, node.iy, i & 1 ? 1 : -1, i & 2 ? 1 : -1);
-              if (!addr) return null;
-              nb = peers[i] = this.findNode(addr.face, node.level, addr.ix, addr.iy, false);
-            }
+            const nb = peer(node,i);
             if (!nb || (!nb.mesh?.visible && !nb.splitActive)) return 1.0;
             if (nb.mesh?.visible) return Math.max(base, nb.morph);
             return -1.0; // finer children (L+1) are active; lock shared vertices to L (0)
@@ -1284,14 +1296,20 @@ export class ChunkedLOD {
           }
         }
       }
-      if (node.children) for (const c of node.children) applyNode(c);
     };
-    for (const root of this.roots) applyNode(root);
+    for (const node of this.edgeChanges) {
+      if (node.level === 0) continue;
+      applyNode(node);
+      for (let i=0; i<8; i++) applyNode(peer(node,i));
+      if (node.dead) node.edgePeers = null;
+    }
   }
 
   disposeChildren(node) {
-    if (node.splitActive) this.edgesDirty = true;
+    if (node.splitActive && !this.planet.noMorph) this.edgeChanges.add(node);
     for (const c of node.children) {
+      if (c.mesh?.visible && !this.planet.noMorph) this.edgeChanges.add(c);
+      c.balance = null;
       c.dead = true;
       releaseBuild(c);
       c.edgePeers = null;
@@ -1439,6 +1457,7 @@ export class ChunkedLOD {
       }
     }
     this.roots = [];
+    this.edgeChanges.clear();
   }
 
   countChunks() {

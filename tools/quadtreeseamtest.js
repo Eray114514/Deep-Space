@@ -117,6 +117,20 @@ for (const [type, radius, focusDir] of [
     planet.lod.focused = true;
     for (let step = 0; step < 90; step++) {
       planet.lod.update(camLocal, 0.05);
+      // Revisit every edge while the tree is still splitting. A complete
+      // reconciliation must never change an incremental result.
+      if (step % 4 === 1) {
+        const check = node => {
+          if (node.mesh?.visible) planet.lod.edgeChanges.add(node);
+          if (node.children) node.children.forEach(check);
+        };
+        planet.lod.roots.forEach(check);
+        const changed = [...planet.lod.edgeChanges];
+        const versions = changed.map(node => node.mesh.geometry.attributes.aLodMorph.version);
+        planet.lod.syncVisibleEdgeMorphs();
+        planet.lod.edgeChanges.clear();
+        assert.deepEqual(changed.map(node => node.mesh.geometry.attributes.aLodMorph.version),versions);
+      }
       flushChunkQueue(500);
       const stats = planet.lod.debugStats();
       if (step > 25 && stats.pending === 0 && stats.activeMorphs === 0) break;

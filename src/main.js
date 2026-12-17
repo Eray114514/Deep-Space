@@ -8958,6 +8958,9 @@ function updateFrame(rafTs) {
     }
   }
   prevNavPos.copy(nav.pos);
+  // startupTerrainReady walks both quadtrees. Never run this opening
+  // gate (or snapshot cloud preparation) in a playable flight.
+  if (loadingCleared) return;
   const startupAssetsReady = ship.heroLoadSettled
     && (shipPipelinesWarmed || ship.heroLoadFailed);
   const startupTerrainTimedOut = performance.now() - startupWarmStartedAt
