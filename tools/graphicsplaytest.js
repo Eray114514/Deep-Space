@@ -108,6 +108,7 @@ try {
 
   await page.evaluate(() => document.querySelector('#hero-settings-btn').click());
   assert.equal(await page.locator('#graphics-settings-panel').evaluate((element) => element.classList.contains('hidden')), false);
+  await page.locator('[data-tab="display"]').click();
   await page.locator('[data-setting="quality"]').click();
   assert.equal(await page.locator('[data-setting="fsr"]').count(), 0, 'WebGL has no FSR');
   const applied = await page.evaluate(() => {

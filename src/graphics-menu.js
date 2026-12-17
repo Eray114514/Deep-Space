@@ -3,11 +3,22 @@ import {
   QUALITY_PROFILES, DETAIL_GROUPS, SWITCHES, defaultAdaptation, graphicsRestartNeeded,
   sanitizeGraphicsSettings, needsGraphicsRebuild,
 } from './graphics-settings.js';
+import { gamePrefs } from './game-prefs.js';
+import { ACTIONS, BINDABLE, keyLabel, rebind } from './input-remap.js';
+
+// The settings page. Graphics keep their own draft (a change there may need
+// a pipeline rebuild); player preferences preview live while the page is
+// open and fall back to the saved values on Esc.
 
 const tiers = Object.keys(QUALITY_PROFILES);
 const tierNames = tiers.map(id => QUALITY_PROFILES[id].label);
-const tabs = ['display', 'world', 'flora', 'light'];
+const tabs = ['game', 'display', 'world', 'flora', 'light', 'audio', 'controls'];
+const GRAPHICS_TABS = new Set(['display', 'world', 'flora', 'light']);
 const sections = {
+  game: [
+    ['游戏性', 'game.hints', 'game.cameraShake', 'game.autosave'],
+    ['画面', 'display.fullscreen', 'display.fov', 'display.brightness', 'display.hudOpacity'],
+  ],
   display: [
     ['画质方案', 'quality', 'adaptive', 'target'],
     ['抗锯齿与超分辨率', 'method', 'fsr', 'sharpness'],
@@ -23,6 +34,15 @@ const sections = {
   light: [
     ['日光', 'shadows', 'shadowRange', 'ao'],
     ['屏幕空间', 'lighting', 'reflections'],
+  ],
+  audio: [
+    ['音量', 'audio.master', 'audio.music', 'audio.sfx', 'audio.radio', 'audio.ui'],
+    ['行为', 'audio.muteUnfocused'],
+  ],
+  controls: [
+    ['鼠标', 'controls.sensitivity', 'controls.invertFlightY', 'controls.invertWalkY'],
+    ['手柄', 'controls.gamepadLook', 'controls.vibration'],
+    ...ACTIONS.map(([title, rows]) => ['按键 · ' + title, ...rows.map(([code]) => 'bind.' + code)]),
   ],
 };
 
@@ -50,6 +70,49 @@ const help = {
   bloom: ['泛光', 'sky', 1, '让恒星、舷灯和引擎等明亮区域的光线柔和地向周围扩散。'],
 };
 
+const onOff = { values: [false, true], labels: ['关闭', '开启'] };
+const percent = (v) => v + '%';
+const volume = { min: 0, max: 100, step: 5, format: percent };
+// Player preferences: [label, kind, spec, description, tip].
+const PREFS = {
+  'game.hints': ['操作提示', 'cycle', { values: ['auto', 'always', 'off'], labels: ['前三次启动', '始终显示', '关闭'] },
+    '整套控制图例只在前三次启动时出现。登船、开舱门这类交互提示始终显示。'],
+  'game.cameraShake': ['驾驶舱震动', 'cycle', onOff,
+    '加力推进和穿越大气时驾驶舱视角的抖动。关闭后画面保持平稳。'],
+  'game.autosave': ['自动存档', 'cycle', onOff,
+    '着陆、起飞、跃迁到达和返回主菜单时记录航行进度。主菜单的“继续航行”从最近的存档开始。'],
+  'display.fullscreen': ['全屏', 'cycle', onOff,
+    '开始游戏时进入全屏。全屏中短按 Esc 打开菜单，长按 Esc 退出全屏。'],
+  'display.fov': ['视野', 'slider', { min: -8, max: 16, step: 1, format: v => 62 + v + '°' },
+    '驾驶舱、外视角与步行时的基础视野。加力、巡航等速度效果在此基础上叠加。', '默认 62°'],
+  'display.brightness': ['亮度', 'slider', { min: -10, max: 10, step: 1, format: v => (v > 0 ? '+' : '') + v },
+    '整体画面的曝光补偿。夜面与深空过暗时可以适当调高。', '默认 0'],
+  'display.hudOpacity': ['界面不透明度', 'slider', { min: 40, max: 100, step: 5, format: percent },
+    '降低飞行与地表界面的不透明度，让画面更开阔。菜单与星图不受影响。'],
+  'audio.master': ['主音量', 'slider', volume, '所有声音的总音量。'],
+  'audio.music': ['音乐', 'slider', volume, '场景配乐的音量。'],
+  'audio.sfx': ['音效', 'slider', volume, '引擎、武器、环境与脚步声的音量。'],
+  'audio.radio': ['舰载电台', 'slider', volume, '舰载电台播放的音量。'],
+  'audio.ui': ['界面音效', 'slider', volume, '菜单选择与确认的提示音。'],
+  'audio.muteUnfocused': ['后台静音', 'cycle', onOff, '切换到其他窗口或标签页时静音，回来后恢复。'],
+  'controls.sensitivity': ['鼠标灵敏度', 'slider', { min: 25, max: 300, step: 5, format: percent },
+    '飞行转向、驾驶舱自由视角与步行视角共用此灵敏度。', '默认 100%'],
+  'controls.invertFlightY': ['飞行反转 Y 轴', 'cycle', onOff, '开启后，鼠标前推时机头上仰，与飞行摇杆一致。'],
+  'controls.invertWalkY': ['步行反转 Y 轴', 'cycle', onOff, '开启后，鼠标前推时视角向上。'],
+  'controls.gamepadLook': ['手柄视角灵敏度', 'slider', { min: 25, max: 300, step: 5, format: percent },
+    '右摇杆转动视角与飞行转向的速度。', '默认 100%'],
+  'controls.vibration': ['手柄震动', 'cycle', onOff, '开火、着陆冲击与脉冲冲刺时的震动反馈。'],
+};
+const ACTION_LABELS = Object.fromEntries(ACTIONS.flatMap(([, rows]) => rows));
+const getPath = (obj, path) => path.split('.').reduce((o, k) => o?.[k], obj);
+const setPath = (obj, path, value) => {
+  const keys = path.split('.');
+  keys.slice(0, -1).reduce((o, k) => o[k], obj)[keys.at(-1)] = value;
+};
+const isPref = (key) => key in PREFS;
+const isBind = (key) => key.startsWith('bind.');
+const PREF_GROUPS = { game: ['game', 'display'], audio: ['audio'], controls: ['controls'] };
+
 const wrap = (index, length) => (index + length) % length;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -64,6 +127,7 @@ export class GraphicsMenu {
     this.note = panel.querySelector('#graphics-settings-note');
     this.submit = panel.querySelector('#graphics-settings-apply');
     this.guide = panel.querySelector('.gfx-guide');
+    this.capturing = null;
     panel.querySelector('#graphics-settings-close').onclick = () => this.cancel();
     panel.querySelector('#graphics-settings-default').onclick = () => this.reset();
     this.submit.onclick = () => this.save();
@@ -74,6 +138,9 @@ export class GraphicsMenu {
       if (!e.movementX && !e.movementY) return;
       const row = e.target.closest('[data-setting]');
       if (row && this.current !== row) this.highlight(row);
+    });
+    panel.addEventListener('pointerdown', e => {
+      if (this.capturing && !e.target.closest('.gfx-row.capturing')) this.endCapture();
     });
     this.list.addEventListener('focusin', e => this.highlight(e.target.closest('[data-setting]')));
   }
@@ -89,16 +156,26 @@ export class GraphicsMenu {
     };
   }
 
-  open() {
+  // Reopening returns to the page the player last used this session.
+  open(tab = this.tab || 'game') {
     this.draft = structuredClone(this.saved);
-    this.selectTab('display', false);
+    this.prefsSaved = structuredClone(gamePrefs.get());
+    this.prefs = structuredClone(this.prefsSaved);
+    this.capturing = null;
+    this.selectTab(tab, false);
   }
+
+  get isOpen() { return !this.panel.classList.contains('hidden'); }
 
   get base() {
     return this.draft.quality === 'auto' ? this.recommended : this.draft.quality;
   }
 
   choices(key) {
+    if (isPref(key)) {
+      const { values, labels } = PREFS[key][2];
+      return [values, labels, getPath(this.prefs, key)];
+    }
     const d = this.draft;
     const custom = Object.keys(d.overrides).length > 0;
     switch (key) {
@@ -121,7 +198,18 @@ export class GraphicsMenu {
     }
   }
 
+  // Preferences apply at once (and revert on cancel), so the player hears a
+  // volume or sees a field of view while choosing it.
+  changePref(key, value) {
+    setPath(this.prefs, key, value);
+    this.prefs = gamePrefs.set(this.prefs, { persist: false });
+    this.prefs = structuredClone(this.prefs);
+    if (key.startsWith('audio.') && key !== 'audio.muteUnfocused') this.sound('ui_hover');
+    this.refresh();
+  }
+
   change(key, value) {
+    if (isPref(key)) return this.changePref(key, value);
     const d = this.draft;
     if (key === 'quality') {
       d.quality = value;
@@ -145,10 +233,20 @@ export class GraphicsMenu {
     this.refresh();
   }
 
+  sliderSpec(key) {
+    return key === 'sharpness' ? { min: 0, max: 100, step: 5, format: percent } : PREFS[key][2];
+  }
+
+  sliderValue(key) {
+    return key === 'sharpness' ? this.draft.sharpness : getPath(this.prefs, key);
+  }
+
   step(row, direction) {
     const key = row.dataset.setting;
-    if (key === 'sharpness') {
-      this.change(key, Math.max(0, Math.min(100, this.draft.sharpness + direction * 5)));
+    if (isBind(key)) return;
+    if (row.dataset.kind === 'slider') {
+      const { min, max, step } = this.sliderSpec(key);
+      this.change(key, Math.max(min, Math.min(max, this.sliderValue(key) + direction * step)));
     } else {
       const [values, , current, custom] = this.choices(key);
       // The first step out of a custom preset restores its base.
@@ -158,12 +256,15 @@ export class GraphicsMenu {
   }
 
   selectTab(tab, play = true) {
+    this.endCapture();
     this.tab = tab;
     if (play) this.sound('ui_click');
     for (const button of this.panel.querySelectorAll('[data-tab]')) {
       button.setAttribute('aria-pressed', String(button.dataset.tab === tab));
     }
+    this.panel.classList.toggle('gfx-graphics-tab', GRAPHICS_TABS.has(tab));
     this.list.replaceChildren();
+    let index = 0;
     for (const [title, ...keys] of sections[tab]) {
       const shown = keys.filter(key => this.webgpu || !['fsr', 'method', 'sharpness', 'lighting', 'reflections', 'lod', 'treeReach', 'shrubs'].includes(key));
       if (!shown.length) continue;
@@ -171,18 +272,27 @@ export class GraphicsMenu {
       heading.textContent = title;
       this.list.append(heading);
       for (const key of shown) {
-        const slider = key === 'sharpness';
-        const row = document.createElement(slider ? 'label' : 'button');
+        const kind = isBind(key) ? 'bind' : (key === 'sharpness' || PREFS[key]?.[1] === 'slider') ? 'slider' : 'cycle';
+        const row = document.createElement(kind === 'slider' ? 'label' : 'button');
         row.dataset.setting = key;
+        row.dataset.kind = kind;
         row.className = 'gfx-row';
-        row.innerHTML = '<span></span>' + (slider
-          ? '<input type="range" min="0" max="100" step="5"><output></output>'
-          : '<i></i><strong></strong><i></i>');
-        row.firstChild.textContent = this.copy[key][0];
-        if (slider) {
+        row.style.animationDelay = Math.min(index++, 14) * 14 + 'ms';
+        row.innerHTML = '<span></span>' + (kind === 'slider'
+          ? '<input type="range"><output></output>'
+          : kind === 'bind' ? '<b class="gfx-bind"><kbd></kbd></b>'
+            : '<i></i><strong></strong><i></i>');
+        row.firstChild.textContent = this.label(key);
+        if (kind === 'slider') {
           const input = row.querySelector('input');
+          const { min, max, step } = this.sliderSpec(key);
+          Object.assign(input, { min, max, step });
+          input.setAttribute('aria-label', this.label(key));
           input.oninput = () => this.change(key, input.valueAsNumber);
           input.onchange = () => this.sound('ui_click');
+        } else if (kind === 'bind') {
+          row.type = 'button';
+          row.onclick = () => this.beginCapture(row);
         } else {
           row.type = 'button';
           row.onclick = e => this.step(row, e.target === row.children[1] ? -1 : 1);
@@ -196,7 +306,54 @@ export class GraphicsMenu {
     this.focusRow(this.current);
   }
 
+  label(key) {
+    if (isBind(key)) return ACTION_LABELS[key.slice(5)];
+    if (isPref(key)) return PREFS[key][0];
+    return this.copy[key][0];
+  }
+
+  boundCode(code) {
+    return this.prefs.controls.bindings[code] || code;
+  }
+
+  beginCapture(row) {
+    this.endCapture();
+    this.capturing = row.dataset.setting.slice(5);
+    row.classList.add('capturing');
+    row.querySelector('kbd').textContent = '按下新按键';
+    this.note.textContent = 'Esc 取消';
+    this.sound('ui_click');
+  }
+
+  endCapture() {
+    if (!this.capturing) return;
+    this.capturing = null;
+    for (const row of this.list.querySelectorAll('.capturing')) row.classList.remove('capturing');
+    this.refresh();
+  }
+
+  capture(e) {
+    e.preventDefault();
+    if (e.repeat) return;
+    if (e.code === 'Escape') { this.sound('ui_click'); this.endCapture(); return; }
+    if (!BINDABLE.has(e.code)) {
+      this.note.textContent = keyLabel(e.code) + ' 保留给菜单，不能绑定';
+      return;
+    }
+    const code = this.capturing;
+    const before = this.boundCode(code);
+    const holder = Object.keys(ACTION_LABELS).find(d => d !== code && this.boundCode(d) === e.code);
+    this.prefs.controls.bindings = rebind(this.prefs.controls.bindings, code, e.code);
+    this.capturing = null;
+    this.sound('ui_click');
+    this.refresh();
+    if (holder && before !== e.code) {
+      this.note.textContent = `已与「${ACTION_LABELS[holder]}」互换为 ${keyLabel(before)}`;
+    }
+  }
+
   focusRow(row) {
+    if (!row) return;
     this.highlight(row);
     (row.querySelector('input') || row).focus({ preventScroll: true });
     row.scrollIntoView({ block: 'nearest' });
@@ -210,10 +367,27 @@ export class GraphicsMenu {
   }
 
   describe() {
+    if (!this.current) return;
     const key = this.current.dataset.setting;
-    const [label, scene, impact, description] = this.copy[key];
     for (const row of this.list.querySelectorAll('.gfx-row')) row.classList.toggle('selected', row === this.current);
     const guide = this.guide;
+    guide.scrollTop = 0;
+    if (isPref(key) || isBind(key)) {
+      let title, description, tip;
+      if (isBind(key)) {
+        const code = key.slice(5);
+        title = ACTION_LABELS[code];
+        description = 'Enter 或点击后按下新按键。若新按键已被占用，两项会互换，不会留下空位。';
+        tip = '默认按键   /   ' + keyLabel(code) + (this.boundCode(code) !== code ? '\n当前按键   /   ' + keyLabel(this.boundCode(code)) : '');
+      } else {
+        [title, , , description, tip] = PREFS[key];
+      }
+      guide.querySelector('h3').textContent = title;
+      guide.querySelector('p').textContent = description;
+      guide.querySelector('.gfx-tip').textContent = tip || '调整时立即预览，应用后保存。';
+      return;
+    }
+    const [label, scene, impact, description] = this.copy[key];
     const value = this.draft.overrides[key] ?? this.base;
     const previewTier = typeof value === 'boolean' ? (value ? 'ultra' : 'performance') : value;
     this.comparison.preview(guide.querySelector('figure'), scene, previewTier);
@@ -236,22 +410,30 @@ export class GraphicsMenu {
     };
     guide.querySelector('.gfx-tip').textContent = tips[key] ||
       (needsGraphicsRebuild(key, this.webgpu) ? '修改后需要重新启动游戏。' : '应用后立即生效。');
-    guide.scrollTop = 0;
   }
 
   refresh() {
     const d = this.draft;
     for (const row of this.list.querySelectorAll('.gfx-row')) {
       const key = row.dataset.setting;
+      if (isBind(key)) {
+        const code = key.slice(5);
+        if (this.capturing !== code) row.querySelector('kbd').textContent = keyLabel(this.boundCode(code));
+        row.toggleAttribute('data-custom', this.boundCode(code) !== code);
+        continue;
+      }
       const disabled = (key === 'target' && (d.adaptive === 'off' || (!this.webgpu && d.adaptive === 'resolution')))
         || (['fsr', 'sharpness'].includes(key) && d.fsr === 'off');
       row.classList.toggle('unavailable', disabled);
       row.toggleAttribute('data-custom', key in d.overrides);
-      if (key === 'sharpness') {
+      if (row.dataset.kind === 'slider') {
         const input = row.querySelector('input');
-        input.value = d.sharpness;
+        const value = this.sliderValue(key);
+        input.value = value;
         input.disabled = disabled;
-        row.querySelector('output').textContent = d.sharpness + '%';
+        const { min, max, format } = this.sliderSpec(key);
+        row.style.setProperty('--fill', ((value - min) / (max - min) * 100) + '%');
+        row.querySelector('output').textContent = format(value);
       } else {
         const [values, labels, value, custom] = this.choices(key);
         row.disabled = disabled;
@@ -259,23 +441,37 @@ export class GraphicsMenu {
       }
     }
     this.describe();
-    this.restart = graphicsRestartNeeded(this.saved, d, this.webgpu);
-    this.submit.disabled = same(this.saved, d);
+    const graphicsChanged = !same(this.saved, d);
+    const prefsChanged = !same(this.prefsSaved, this.prefs);
+    this.restart = graphicsChanged && graphicsRestartNeeded(this.saved, d, this.webgpu);
+    this.submit.disabled = !graphicsChanged && !prefsChanged;
     this.submit.querySelector('span').textContent = this.restart ? '应用并重启' : '应用';
     const custom = Object.keys(d.overrides).length;
-    this.panel.querySelector('.gfx-summary').textContent =
-      (custom ? '自定义   /   ' : d.quality === 'auto' ? '自动推荐   /   ' : '预设   /   ') + QUALITY_PROFILES[this.base].label;
+    this.panel.querySelector('.gfx-summary').textContent = GRAPHICS_TABS.has(this.tab)
+      ? (custom ? '自定义   /   ' : d.quality === 'auto' ? '自动推荐   /   ' : '预设   /   ') + QUALITY_PROFILES[this.base].label
+      : '';
+    this.panel.querySelector('#graphics-settings-default span').textContent =
+      GRAPHICS_TABS.has(this.tab) ? '恢复画质默认' : '恢复本页默认';
     this.note.textContent = this.submit.disabled ? '↑ ↓  选择　　← →  调整' : this.restart ? '重启将返回主菜单' : '无需重新启动';
   }
 
   cancel() {
     this.sound('ui_click');
+    this.endCapture();
+    if (this.prefsSaved && !same(this.prefsSaved, gamePrefs.get())) gamePrefs.set(this.prefsSaved, { persist: false });
     this.close();
   }
 
   reset() {
     this.sound('ui_click');
-    this.draft = sanitizeGraphicsSettings();
+    this.endCapture();
+    if (GRAPHICS_TABS.has(this.tab)) {
+      this.draft = sanitizeGraphicsSettings();
+    } else {
+      const defaults = gamePrefs.defaults();
+      for (const group of PREF_GROUPS[this.tab]) this.prefs[group] = structuredClone(defaults[group]);
+      this.prefs = structuredClone(gamePrefs.set(this.prefs, { persist: false }));
+    }
     this.refresh();
     this.focusRow(this.list.querySelector('.gfx-row'));
   }
@@ -283,22 +479,26 @@ export class GraphicsMenu {
   save() {
     if (this.submit.disabled) return;
     this.sound('ui_click');
+    this.endCapture();
     try {
-      this.apply(this.draft);
+      gamePrefs.set(this.prefs);
+      if (!same(this.saved, this.draft)) this.apply(this.draft);
     } catch (error) {
       this.note.textContent = '无法保存设置，请检查浏览器存储权限';
       console.error(error);
       return;
     }
+    this.prefsSaved = structuredClone(this.prefs);
     this.saved = this.draft;
     if (this.restart) document.getElementById('graphics-restart-mask').classList.remove('hidden');
     else this.close();
   }
 
   key(e) {
+    if (this.capturing) return this.capture(e);
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     if (this.comparison.dialog.open) return this.comparison.key(e);
-    if (e.code === 'KeyV' && !e.repeat) {
+    if (e.code === 'KeyV' && !e.repeat && GRAPHICS_TABS.has(this.tab)) {
       e.preventDefault();
       this.comparison.open();
       return;
