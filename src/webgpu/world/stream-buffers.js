@@ -28,6 +28,12 @@ export class StreamBuffers {
       tile.attributes.add(source);
       this.owners.set(source, tile);
     }
+    // A ridge tile owns its diagonal choices. The regular grid index
+    // remains shared between tiles and must outlive a single eviction.
+    if (geometry.ridgeDiagonals && geometry.index && !geometry.index.gridTopology) {
+      tile.attributes.add(geometry.index);
+      this.owners.set(geometry.index, tile);
+    }
     this.tiles.set(geometry, tile);
     this.geometries.watch(geometry);
   }
