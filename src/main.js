@@ -68,7 +68,7 @@ import { UI } from './ui.js';
 import { installGameShell, enterFullscreen } from './game-shell.js';
 import { setLookContext } from './input-remap.js';
 import { installGamepad } from './gamepad.js';
-import { readSave, writeSave, describeSave } from './game-save.js';
+import { readSave, writeSave, describeSave, SAVES_ENABLED } from './game-save.js';
 import { gamePrefs, tutorialHintsEnabled } from './game-prefs.js';
 import { clamp, lerp, smoothstep } from './noise.js';
 import { makeWord } from './names.js';
@@ -3406,7 +3406,8 @@ function armQuit(armed) {
   quitButton.classList.toggle('is-armed', armed);
   quitButton.querySelector('.menu-item-label').textContent = armed ? '确认返回主菜单' : '返回主菜单';
   const saving = gamePrefs.get().game.autosave && Boolean(captureProgress());
-  quitButton.querySelector('small').textContent = armed ? (saving ? '当前位置将自动存档' : '当前位置不会存档') : '';
+  const note = !SAVES_ENABLED ? '下次从天阙港出发' : saving ? '当前位置将自动存档' : '当前位置不会存档';
+  quitButton.querySelector('small').textContent = armed ? note : '';
 }
 quitButton.addEventListener('click', () => {
   if (!quitArmed) return armQuit(true);

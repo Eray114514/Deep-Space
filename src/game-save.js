@@ -4,7 +4,15 @@
 
 const KEY = 'deepspace.save.v1';
 
+// Sealed (2026-12-17): a free "resume anywhere" save stranded players far from
+// Tianque, the one hand-built station, and the homeworld. Every launch now opens
+// at the station; the design for anchored saves is in docs/save-system.md.
+// `?save=1` re-enables the old path for development. Stored saves are kept.
+export const SAVES_ENABLED = typeof location !== 'undefined'
+  && new URLSearchParams(location.search).get('save') === '1';
+
 export function readSave() {
+  if (!SAVES_ENABLED) return null;
   try {
     const save = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (!save || save.v !== 1 || typeof save.systemId !== 'string') return null;
@@ -18,6 +26,7 @@ export function readSave() {
 }
 
 export function writeSave(save) {
+  if (!SAVES_ENABLED) return false;
   try {
     localStorage.setItem(KEY, JSON.stringify({ v: 1, savedAt: Date.now(), ...save }));
     return true;

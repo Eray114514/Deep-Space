@@ -2,6 +2,8 @@
 // controls. Graphics keep their own store (graphics-settings.js) because a
 // change there can rebuild the render pipeline; everything here applies live.
 
+import { SAVES_ENABLED } from './game-save.js';
+
 const KEY = 'deepspace.prefs.v1';
 
 export const PREF_DEFAULTS = Object.freeze({
@@ -51,6 +53,8 @@ function sanitize(raw) {
         value = Number.isFinite(value) ? value : fallback;
         const range = RANGES[group + '.' + key];
         if (range) value = Math.max(range[0], Math.min(range[1], Math.round(value)));
+      } else if (key === 'autosave' && !SAVES_ENABLED) {
+        value = false; // saves are sealed: nothing may write one
       } else if (typeof fallback === 'boolean') {
         value = typeof value === 'boolean' ? value : fallback;
       } else if (key === 'hints') {
