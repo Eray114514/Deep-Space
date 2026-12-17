@@ -852,13 +852,21 @@ struct VOut {
           let broken = smoothstep(0.15, 0.83, mC * 0.6 + mB * 0.4 + 0.26 * (mD - 0.5));
           let rockK = U.uEarthLike * smoothstep(0.018, 0.12, slope);
           let strength = 0.24 + 0.32 * broken + 0.23 * rockLedge;
-          let contrast = slab - vec3f(1.0);
+          // For the rotated chart (y + a*h, -x + b*h) the sampled
+          // area scales with dot(N, (b,-a,1)). Suppress the singular
+          // direction in both albedo and normal, leaving the side scan.
+          let chartN = normalize(vLocalNrm) * U.uScanFrame;
+          let area = abs(dot(chartN, vec3f(vec2f(0.49,-0.68) * U.uEarthLike, 1.0)));
+          let coverage = smoothstep(0.09, 0.48, area);
+          let contrast = (slab - vec3f(1.0)) * coverage;
           let weathered = contrast / (vec3f(1.0) + max(contrast, vec3f(0.0)) * 1.7);
-          wide += mix(slab, vec3f(1.0) + weathered * strength, rockK) * k;
+          wide += (vec3f(1.0) + mix(contrast, weathered * strength, rockK)) * k;
           if (fineK > 0.0) {
-            fine += textureSampleGrad(uAerialColor, uAerialColorSampler, qa.xy, 1, ax, ay).rgb / max(U.uAerialMean[1], vec3f(0.02)) * k;
+            let overhead = smoothstep(0.24, 0.82, abs(chartN.z));
+            let grain = textureSampleGrad(uAerialColor, uAerialColorSampler, qa.xy, 1, ax, ay).rgb;
+            fine += mix(vec3f(1.0), grain / max(U.uAerialMean[1], vec3f(0.02)), overhead) * k;
             let n = textureSampleGrad(uAerialDetail, uAerialDetailSampler, qa.xy, 1, ax, ay).rg * 2.0 - 1.0;
-            relief += (vec2f(n.x, -n.y) * 0.55 + vec2f(-coarse.slope.y, coarse.slope.x)) * k;
+            relief += (vec2f(n.x, -n.y) * (0.55 * overhead) + vec2f(-coarse.slope.y, coarse.slope.x) * coverage) * k;
           }
         }
         base *= mix(vec3f(1.0), clamp(fine, vec3f(0.4), vec3f(2.0)), 0.70 * aerialK * fineK)
@@ -1232,7 +1240,11 @@ struct VOut {
       }
       if (nearK > 0.001) {
 
-      let q = scanChart * U.uScanPhase[0].w + U.uScanPhase[0].xyz;
+      // Bend the fine normal and colour together. A periodic 2.4 m
+      // normal otherwise survives the randomized colour on a lit cliff.
+      let stone = smoothstep(0.055, 0.21, slope);
+      let rockDrift = (reliefDrift * U.uScanFrame) * (0.32 * stone);
+      let q = (scanChart + rockDrift) * U.uScanPhase[0].w + U.uScanPhase[0].xyz;
       let qx = scanDx * U.uScanPhase[0].w;
       let qy = scanDy * U.uScanPhase[0].w;
       // A second, wider lay of the same scan takes over with distance, so the
@@ -1242,7 +1254,8 @@ struct VOut {
       let wideX = vec2f(-scanDx.y, scanDx.x) * U.uScanPhase[1].w;
       let wideY = vec2f(-scanDy.y, scanDy.x) * U.uScanPhase[1].w;
       let wideTile = vec2f(-U.uScanTile[1].y, U.uScanTile[1].x);
-      let wideK = smoothstep(5.0, 26.0, viewDist) * 0.7;
+      let stoneK = stone * smoothstep(9.0, 74.0, viewDist);
+      let wideK = smoothstep(5.0, 26.0, viewDist) * (0.7 + 0.24 * stoneK);
       // Steep faces take the rock from the side instead of smearing it downhill.
       let alongT = abs(dot(faceN, U.uScanFrame[0])) > abs(dot(faceN, U.uScanFrame[1]));
       let sideUv = select(vec2f(q.x, q.z), vec2f(q.y, q.z), alongT);
@@ -1336,7 +1349,26 @@ struct VOut {
           c = mix(c, textureSampleGrad(uNearColor, uNearColorSampler, sideUv, i, sideX, sideY), sideK);
         }
         if (wideK > 0.01) {
-          let far = nearUnrepeated(i, wideUv, wideTile, wideX, wideY);
+          // Prefer the side plane on cliffs. A fixed oblique projection
+          // becomes edge-on somewhere on every mountain. Blend samples,
+          // not UVs, so no direction of view can stretch a rock into a line.
+          let wall = select(0.0, smoothstep(0.14, 0.31, slope), i == NEAR_ROCK || i == NEAR_SCREE);
+          var far = vec4f(0.0);
+          if (wall < 0.999) {
+            far = nearUnrepeated(i, wideUv, wideTile, wideX, wideY) * (1.0 - wall);
+          }
+          if (wall > 0.001) {
+            let axis = abs(faceN * U.uScanFrame);
+            let across = smoothstep(-0.15, 0.15, axis.x - axis.y);
+            let dx = scanDx * U.uScanPhase[1].w;
+            let dy = scanDy * U.uScanPhase[1].w;
+            if (across < 0.999) {
+              far += nearUnrepeated(i, qw.xz, U.uScanTile[1].xz, dx.xz, dy.xz) * (wall * (1.0 - across));
+            }
+            if (across > 0.001) {
+              far += nearUnrepeated(i, qw.yz, U.uScanTile[1].yz, dx.yz, dy.yz) * (wall * across);
+            }
+          }
           c = vec4f(mix(c.rgb, far.rgb, wideK), mix(c.a, far.a, wideK * 0.5));
         }
         col[i] = c;
@@ -1396,7 +1428,7 @@ struct VOut {
       gSurfaceRoughness = detail.b * (1.0 - 0.42 * soaked);
       gNearK = nearK;
       relief *= min(1.0, 3.0 / max(length(relief), 1e-4));
-      gScanSlope += vec2f(relief.x, -relief.y) * nearK;
+      gScanSlope += vec2f(relief.x, -relief.y) * nearK * (1.0 - 0.82 * stoneK);
       }
       // As individual stems run out of pixels, let the ground carry their
       // shade and the same groups of green and ripened shoots. Filter the

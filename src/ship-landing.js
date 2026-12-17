@@ -221,6 +221,7 @@ export function findLandingSite(planet, shipStartLocal, shipStartLocalQuat, {
   horizonQuat,
   allowSubmerged = false,
   forceFallback = false,
+  clearPad,
 }) {
   const startR = shipStartLocal.length();
   const startDir = shipStartLocal.clone().multiplyScalar(1 / Math.max(startR, 1));
@@ -266,7 +267,7 @@ export function findLandingSite(planet, shipStartLocal, shipStartLocalQuat, {
           allowSubmerged,
           maxSlopeRad,
         });
-        if (!evalRes) continue;
+        if (!evalRes || (clearPad && !clearPad(evalRes.padLocal))) continue;
         const score = evalRes.slopeDeg * 0.14
           + rad * 0.055
           + Math.abs(yawOffset) * 0.35
@@ -298,11 +299,15 @@ export function findLandingSite(planet, shipStartLocal, shipStartLocalQuat, {
     allowSubmerged: true,
     maxSlopeRad: Math.PI * 0.45,
   });
-  if (relaxed) return { ...relaxed, dryFound: false };
+  if (relaxed) {
+    if (clearPad && !clearPad(relaxed.padLocal)) return { landable: false, dryFound: false };
+    return { ...relaxed, dryFound: false };
+  }
 
   const parkedLocalQuat = horizonQuat(aimDir, candFwd, new THREE.Quaternion());
   const groundR = planet.surfaceRadius(aimDir);
   const padLocal = aimDir.clone().multiplyScalar(groundR - GEAR_GROUND_Y);
+  if (clearPad && !clearPad(padLocal)) return { landable: false, dryFound: false };
   const padUniv = planet.localPositionToWorld(padLocal, new THREE.Vector3());
   const parkedWorldQuat = planet.frameOrientation.clone().multiply(parkedLocalQuat);
   return {
