@@ -1652,6 +1652,7 @@ export class Planet extends TerrainHeightField {
     }
     camLocal = this.worldOffsetToLocal(camLocal, _msp);
     const camR = camLocal.length();
+    this.terrainMaterial.userData.wgslWorld?.pages?.update(focused ? camLocal : null);
     this.lod.focused = focused;
     this.lod.update(camLocal, dt);
     if (this.waterLod) {
@@ -1896,6 +1897,7 @@ export class Planet extends TerrainHeightField {
     this.cloudResourceUnsubscribe = null;
     this.cloudResourceLease = null;
     this.cloudResource = null;
+    this.terrainMaterial.userData.wgslWorld?.pages?.stop();
     this.lod.dispose();
     if (this.waterLod) this.waterLod.dispose();
     this.nearWaterPatch?.dispose();
