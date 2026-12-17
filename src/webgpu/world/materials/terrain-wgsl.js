@@ -1119,12 +1119,29 @@ struct VOut {
     let faceN = normalize(vLocalNrm);
     let grazing = 1.0 - smoothstep(0.06, 0.30, abs(dot(normalize(terrainDetailPosition()), faceN)));
     let farK = U.uNearReady * U.uEarthLike * (1.0 - smoothstep(2500.0, 9000.0, viewDist));
+    var contactShade = 0.0;
+    var talus = 0.0;
+    if (viewDist < 480.0 && dot(U.uScrubU.xyz, U.uScrubU.xyz) > 0.0) {
+      let here = vec4f(terrainDetailPosition(), 1.0);
+      let uv = vec2f(dot(here, U.uScrubU), dot(here, U.uScrubV));
+      let tileDist = abs(uv - 0.5);
+      let weight = (1.0 - smoothstep(0.44, 0.49, max(tileDist.x, tileDist.y)))
+        * (1.0 - smoothstep(360.0, 480.0, viewDist));
+      let size = textureDimensions(uScrubContact, 0);
+      let st = vec2f(uv.x, uv.y * select(1.0, 0.5, size.y > size.x));
+      contactShade = textureSampleLevel(uScrubContact, uScrubContactSampler, st, 0.0).r
+        * weight * smoothstep(3.0, 10.0, viewDist);
+      if (size.y > size.x) {
+        let bed = textureSampleLevel(uScrubContact, uScrubContactSampler, st+vec2f(0.0,0.5), 0.0).r;
+        talus = weight * smoothstep(0.09, 0.7, bed * (0.03 + 1.28*patchGrain + 0.59*fineGrain));
+      }
+    }
     var sward = 0.0;
     var pastureCover = 0.0;
     if (nearK > 0.001 || farK > 0.001) {
       let underwater = U.uHasSea > 0.5 && hgt < U.uT0;
-      let rockW = smoothstep(U.uSlopeLo, U.uSlopeHi, slope);
-      let screeW = clamp(gSlopeBreak * 0.9 + smoothstep(0.10, 0.26, slope) * 0.7, 0.0, 1.0) * (1.0 - rockW);
+      let rockW = mix(smoothstep(U.uSlopeLo, U.uSlopeHi, slope), 0.24 + patchGrain*0.49, .56*talus);
+      let screeW = clamp(gSlopeBreak * 0.9 + smoothstep(0.10, 0.26, slope) * 0.7 + .6*talus, 0.0, 1.0) * (1.0 - rockW);
       let ground = (1.0 - rockW) * (1.0 - screeW);
       let patchField = patchGrain * 0.6 + terrainField(vLocalPos * 0.034 + 1.7) * 0.4;
       var lw: array<f32, NEAR_LAYERS>;
@@ -1487,16 +1504,11 @@ struct VOut {
     }
     // Let the coarse shelter footprint break up along the local grass and
     // soil grain. Only the centre gets a deep contact shadow.
-    if (viewDist < 480.0 && dot(U.uScrubU.xyz, U.uScrubU.xyz) > 0.0) {
-      let here = vec4f(terrainDetailPosition(), 1.0);
-      let uv = vec2f(dot(here, U.uScrubU), dot(here, U.uScrubV));
-      let tileDist = abs(uv - 0.5);
-      let shelter = textureSampleLevel(uScrubContact, uScrubContactSampler, uv, 0.0).r
-        * (1.0 - smoothstep(0.44, 0.49, max(tileDist.x, tileDist.y)))
-        * smoothstep(3.0, 10.0, viewDist) * (1.0 - smoothstep(360.0, 480.0, viewDist));
-      let broken = saturate(shelter * (0.45 + patchGrain * 0.8 + fineGrain * 0.4));
+    if (contactShade > 0.0 || talus > 0.0) {
+      let broken = saturate(contactShade * (0.45 + patchGrain * 0.8 + fineGrain * 0.4));
       let shade = vec3f(0.38, 0.23, 0.18) * broken + vec3f(0.32) * broken * broken;
-      diffuseColor = vec4f(diffuseColor.rgb * (1.0 - shade), diffuseColor.a);
+      let stone = vec3f(1.26, 1.0, 0.76) * dot(diffuseColor.rgb, SCAN_LUMA);
+      diffuseColor = vec4f(mix(diffuseColor.rgb, stone, .59*talus) * (1.0 - shade), diffuseColor.a);
     }
     // Separate sunny shoulders from the cooler lee slope, retaining the
     // actual slope magnitude so a flat plain doesn't inherit a fake aspect.

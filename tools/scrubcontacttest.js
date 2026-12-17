@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { Vector3, Vector4 } from 'three';
+import { Quaternion, Vector3, Vector4 } from 'three';
 import { ScrubContact } from '../src/vegetation/scrub-contact.js';
 
 const desc = {}, planet = { terrainMaterial: { userData: { wgslWorld: desc } } };
@@ -37,6 +37,27 @@ field.boxCount = 1;
 chart.update(scatter, rocks, eye, 0);
 assert.equal(sample(eye, 120), 0);
 assert.equal(sample(eye, -60), rock);
+// An outcrop adds its debris only to the material plane, directed
+// towards the scan's local +Z, without spilling into grass shelter.
+const cliff = { root: eye, asset: {role:'cliff', about:{size:[30,40,44]}},
+  quaternion: new Quaternion(), turn:4, scale:1, contactRadius:22 };
+rocks.groundContacts.push(cliff);
+chart.update(scatter, rocks, offset(39), 0);
+const { data: pixels, width, height } = chart.map.image;
+assert.equal(height, 2*width);
+assert.equal(sample(eye,-60), rock);
+const debris = z => {
+  chart.sync(eye,u,v);
+  const delta = new Vector4(0,0,z,1);
+  return pixels[Math.floor(delta.dot(u)*width) + (width+Math.floor(delta.dot(v)*width))*width];
+};
+assert.ok(debris(35) > 85 && debris(-35) === 0);
+cliff.quaternion.setFromAxisAngle(new Vector3(0,1,0),Math.PI);
+chart.update(scatter,rocks,eye,0);
+assert.ok(debris(-35) > 85 && debris(35) === 0);
+rocks.groundContacts.pop();
+chart.update(scatter,rocks,offset(39),0);
+assert.equal(debris(-35),0);
 chart.update(scatter, rocks, eye, 800);
 assert.equal(desc.scrub, null);
 assert.equal(chart.map, null);

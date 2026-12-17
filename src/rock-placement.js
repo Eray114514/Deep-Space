@@ -184,11 +184,20 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
         ground: p.R + h, lift: null, turn: seed & 7, footprint, reach, shade: .91 + .1 * unit(seed, lane + 4) });
       // Break up the foot across the strike and down the runout. Place
       // each fragment on its own ground, even across a cell boundary.
-      for (let j = 0; j < 5; j++) {
-        const id = 710 + 16 * k + j;
-        const at = _v.copy(up).addScaledVector(strike, (unit(seed, id) - .5) * sx * scale / p.R)
-          .addScaledVector(down, (.33 + unit(seed, id + 6) * .53) * sz * scale / p.R).normalize();
-        place(j === 0 ? 'outcrop' : 'boulder', 0, 0, id, 1, at);
+      const face = new Vector3(0,0,1).applyQuaternion(quaternion);
+      const side = new Vector3(1,0,0).applyQuaternion(quaternion);
+      const skew = ((seed & 7) - 3.5)*.057;
+      for (let j = 0; j < 11; j++) {
+        const id = 710 + 32*k + j;
+        // A broken return on each side connects the exposed bed to
+        // smaller, more widely dispersed fragments on the debris fan.
+        const apron = j >= 3;
+        const length = apron ? .38 + .93*unit(seed,id) : .22 + .24*unit(seed,id);
+        const width = apron ? (unit(seed,id+12)-.5)*(.56+length*.39) + length*skew
+          : j === 2 ? .11 : (j ? -1 : 1)*(.32+.12*unit(seed,id+12));
+        const at = _v.copy(up).addScaledVector(side, width*sx*scale/p.R)
+          .addScaledVector(face, length*sz*scale/p.R).normalize();
+        place(apron ? 'boulder' : 'outcrop', 0, 0, id, apron ? 1 : .72, at);
       }
     }
   }
