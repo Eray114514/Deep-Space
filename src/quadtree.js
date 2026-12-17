@@ -5,6 +5,8 @@
 
 import * as THREE from 'three';
 import { cubeFaces as FACE_FN } from './terrain-grid.js';
+import { buildVertices } from './terrain-vertices.js';
+export { skirtDropForMorph } from './terrain-vertices.js';
 import { blocksGround, TerrainPrefetch } from './terrain-prefetch.js';
 
 export let GRID_CELLS = 24;            // quads per chunk edge
@@ -115,24 +117,6 @@ export function cardinalNeighbourAddress(face, edge, level, ix, iy) {
 }
 
 const _v = new THREE.Vector3();
-const _d1 = new THREE.Vector3();
-const _d2 = new THREE.Vector3();
-const _t1 = new THREE.Vector3();
-const _t2 = new THREE.Vector3();
-const _p0 = new THREE.Vector3();
-const _p1 = new THREE.Vector3();
-const _p2 = new THREE.Vector3();
-const _n = new THREE.Vector3();
-const _dirV = new THREE.Vector3();
-const _cP = new THREE.Vector3();
-const _cN = new THREE.Vector3();
-const _edgeP0 = new THREE.Vector3();
-const _edgeP1 = new THREE.Vector3();
-const _edgeN0 = new THREE.Vector3();
-const _edgeN1 = new THREE.Vector3();
-const _edgeD0 = new THREE.Vector3();
-const _edgeD1 = new THREE.Vector3();
-const _ex = new THREE.Vector4();
 const _camDir = new THREE.Vector3();
 const _visibilityProbe = {
   face: 0, level: 0, ix: 0, iy: 0, size: 0, centerDir: new THREE.Vector3(),
@@ -156,61 +140,6 @@ export function directionToCubeFaceUV(dir) {
   return dir.z >= 0
     ? { face: 4, u: dir.x * inv, v: dir.y * inv }
     : { face: 5, u: -dir.x * inv, v: dir.y * inv };
-}
-
-// position/normal of the surface at one LOD cutoff; height and slope are
-// left in _ss for the caller (colors are the fragment shader's job now)
-const _ss = { h: 0, slope: 0 };
-
-export function skirtDropForMorph(maxMorphHeightDelta) {
-  // The skirt only seals the actual parent/fine height delta. A fixed six
-  // metre minimum turned centimetre-scale high-LOD seams into visible black
-  // canyon walls, most obviously through shallow water and at the limb.
-  return Math.max(0.08, Math.max(0, maxMorphHeightDelta) * 1.12 + 0.04);
-}
-function sampleSurface(p, dir, maxFreq, eps, outPos, outNrm) {
-  const h = p.height(dir, maxFreq);
-  outPos.copy(dir).multiplyScalar(p.R + h);
-  sampleNormal(p, dir, maxFreq, eps, outNrm);
-  _ss.h = h;
-  _ss.slope = Math.max(0, 1 - outNrm.dot(dir));
-}
-
-function sampleNormal(p, dir, maxFreq, eps, outNrm) {
-  if (Math.abs(dir.y) < 0.95) _t1.set(-dir.z, 0, dir.x).normalize();
-  else _t1.set(1, 0, 0).projectOnPlane(dir).normalize();
-  _t2.crossVectors(dir, _t1);
-  _d1.copy(dir).addScaledVector(_t1, eps).normalize();
-  _p1.copy(_d1).multiplyScalar(p.R + p.height(_d1, maxFreq));
-  _d2.copy(dir).addScaledVector(_t1, -eps).normalize();
-  _p1.addScaledVector(_d2, -(p.R + p.height(_d2, maxFreq)));
-  _d1.copy(dir).addScaledVector(_t2, eps).normalize();
-  _p2.copy(_d1).multiplyScalar(p.R + p.height(_d1, maxFreq));
-  _d2.copy(dir).addScaledVector(_t2, -eps).normalize();
-  _p2.addScaledVector(_d2, -(p.R + p.height(_d2, maxFreq)));
-  outNrm.crossVectors(_p1, _p2).normalize();
-  if (outNrm.dot(dir) < 0) outNrm.negate();
-}
-
-// Adjacent tiles on a cube face have bit-identical boundary directions at
-// the same subdivision. Share their height and four tangent samples, never
-// interpolate between levels. Doubles preserve the slope before GPU packing.
-function boundarySamples(cache, node, n, frequency) {
-  const prefix = [node.face, node.level, n, frequency].join('/') + '/';
-  const edge = (axis, x, y, end) => {
-    const key = prefix + axis + x + '/' + y + '/' + end;
-    let data = cache.get(key);
-    if (!data) {
-      // The next sibling normally arrives within three builds. Keep this
-      // small even when many distant planets are resident.
-      if (cache.size >= 64) cache.delete(cache.keys().next().value);
-      data = new Float64Array((n + 1) * 4).fill(NaN);
-      cache.set(key, data);
-    }
-    return data;
-  };
-  const { u0, v0, u1, v1 } = node;
-  return [edge('u', u0, v0, u1), edge('u', u0, v1, u1), edge('v', u0, v0, v1), edge('v', u1, v0, v1)];
 }
 
 // Topology only depends on grid resolution and the ordered skirt edges.
@@ -261,20 +190,7 @@ export function* gridTopology(N, skirtEdgeIds) {
   return gridTopologies.get(key);
 }
 
-function* setInterleavedAttributes(geometry, count, definitions) {
-  const active = definitions.filter((definition) => definition.array);
-  const stride = active.reduce((sum, definition) => sum + definition.itemSize, 0);
-  const packed = new Float32Array(count * stride);
-  for (let vertex = 0; vertex < count; vertex++) {
-    let targetOffset = vertex * stride;
-    for (const definition of active) {
-      const sourceOffset = vertex * definition.itemSize;
-      for (let component = 0; component < definition.itemSize; component++) {
-        packed[targetOffset++] = definition.array[sourceOffset + component];
-      }
-    }
-    if ((vertex & 127) === 127) yield;
-  }
+function setInterleavedAttributes(geometry, { packed, stride, layout: active }) {
   const interleaved = new THREE.InterleavedBuffer(packed, stride);
   let attributeOffset = 0;
   for (const definition of active) {
@@ -302,6 +218,7 @@ export function pendingChunks(lod = null) {
 function enqueueBuild(node) {
   if (node.queueIndex >= 0 || node.dead || node.mesh) return;
   node.queueIndex = buildQueue.length;
+  prefetch.restore(node);
   buildQueue.push(node);
   node.lod.pendingBuilds++;
 }
@@ -329,7 +246,11 @@ export function flushChunkQueue(budgetMs = 7) {
   if (buildQueue.length === 0 && !activeBuildJob) return 0;
   const t0 = performance.now();
   const deadline = t0 + budgetMs;
-  let dispatched = false;
+  // Start workers before the foreground builder claims a grid. If the
+  // winner is in flight, commit ready siblings first, then other ready work
+  // on the same body. Never spin or recompute a whole grid during a frame.
+  prefetch.pump(buildQueue, activeBuildJob?.node);
+  let prepared = 0;
   let built = 0;
   while (buildQueue.length) {
     // A full sort of 1–2k moving priorities every frame cost more than the
@@ -338,6 +259,7 @@ export function flushChunkQueue(budgetMs = 7) {
     if (!activeBuildJob) {
       let bestIndex = -1;
       let bestPriority = Infinity;
+      let ready = null, readyPriority = Infinity;
       for (let i = 0; i < buildQueue.length; i++) {
         const e = buildQueue[i];
         const focusK = e.lod.focused ? 0.18 : 1.0;
@@ -378,21 +300,30 @@ export function flushChunkQueue(budgetMs = 7) {
           prio = activationSetPriority + focusBonus + explicitPriority + startupLevel
             + focusAngle + (e.lod.nodeDistance(e) / e.size) * focusK;
         }
+        if (prio < readyPriority && prefetch.jobs.get(e)?.values) {
+          readyPriority = prio;
+          ready = e;
+        }
         if (prio < bestPriority) {
           bestPriority = prio;
           bestIndex = i;
         }
       }
       if (bestIndex < 0) break;
-      const node = buildQueue[bestIndex];
+      let node = buildQueue[bestIndex];
+      const task = prefetch.jobs.get(node);
+      if (!task?.values && node.lod.focused && !node.lod.startupPriority) {
+        if (ready?.lod === node.lod && (!blocksGround(node) || blocksGround(ready))) node = ready;
+        else if (Number.isFinite(budgetMs) && task && performance.now() - task.started < 120) break;
+        else if (!task && built && node.lod.parallelSampling && !blocksGround(node)) break;
+      }
       activeBuildJob = node.lod.createBuildJob(node);
     }
 
     const job = activeBuildJob;
-    if (!dispatched) {
-      prefetch.pump(buildQueue, job.node);
-      dispatched = true;
-    }
+    // Amortize the GPU upload burst too. The ready meshes can otherwise
+    // exhaust an entire frame of staging buffers in a single CPU slice.
+    if (prefetch.jobs.get(job.node)?.values?.vertices) prepared++;
     if (job.node.lod.stepBuildJob(job, deadline)) {
       preferredBuildParent = job.node.parent;
       job.node.lod.finishBuildJob(job);
@@ -402,7 +333,7 @@ export function flushChunkQueue(budgetMs = 7) {
     // A partial chunk consumed this frame's budget. Keeping it active avoids
     // throwing away sampled vertices, while the next frame resumes exactly
     // where this one stopped.
-    if (activeBuildJob || performance.now() >= deadline) break;
+    if (activeBuildJob || performance.now() >= deadline || (budgetMs <= 8 && prepared >= 6)) break;
   }
   return built;
 }
@@ -476,6 +407,8 @@ export class ChunkedLOD {
     this.groundLodDeficit = 0;
     this.pendingBuilds = 0;
     this.sampleHits = 0;
+    this.sampleMisses = 0;
+    this.sampleReuses = 0;
     this.boundaries = new Map();
     for (let f = 0; f < 6; f++) {
       const root = makeNode(this, f, 0, 0, 0);
@@ -1374,6 +1307,10 @@ export class ChunkedLOD {
     node.mergePending = false;
   }
 
+  get parallelSampling() {
+    return !prefetch.failed && prefetch.slots.length >= 4 && this.sampleHits > 0;
+  }
+
   createBuildJob(node) {
     return { node, iterator: this.buildNodeMeshGenerator(node) };
   }
@@ -1401,424 +1338,21 @@ export class ChunkedLOD {
 
   *buildNodeMeshGenerator(node) {
     const p = this.planet;
-    // flat liquid surfaces don't need dense grids — p.gridCells overrides
     const N = p.gridCellsAtLevel ? p.gridCellsAtLevel(node.level) : p.gridCells || GRID_CELLS;
-    const cellAngle = (Math.PI / 2) / (N * (1 << node.level));
-    const maxFreq = p.freqAtLevel(node.level);
-    const eps = cellAngle * 0.5;
-    // Non-root chunks carry parent-minus-child deltas in fixed vertex
-    // attributes, so LOD transitions can relax without native morph targets.
-    const supportsMorph = !p.noMorph;
-    const hasMorph = node.level > 0 && supportsMorph;
-    const parentFreq = node.level > 0 ? p.freqAtLevel(node.level - 1) : 0;
-    const coarseFreq = hasMorph ? parentFreq : 0;
-    // The rendered parent is its Float32 relative position plus its double
-    // precision mesh centre. aLocal is a shader-only large-coordinate copy
-    // and has already lost sub-metre precision on terrestrial-size planets.
-    const parentPositionAttribute = hasMorph
-      ? node.parent?.mesh?.geometry?.getAttribute('position') : null;
-    const parentCenter = hasMorph ? node.parent?.mesh?.position : null;
-    const parentNormalAttribute = hasMorph
-      ? node.parent?.mesh?.geometry?.getAttribute('normal') : null;
-    const parentN = hasMorph && node.parent
-      ? (p.gridCellsAtLevel
-        ? p.gridCellsAtLevel(node.parent.level) : p.gridCells || GRID_CELLS)
-      : 0;
-
-    const gridVerts = (N + 1) * (N + 1);
-    // A spherical level surface can still crack at mixed quadtree levels:
-    // the coarse edge is a longer chord while the fine edge follows the arc.
-    // Water therefore uses short, radial skirts rather than skipping them.
-    // Parent-edge constraints remove T-junction disagreement; a tightly
-    // fitted skirt remains as a conservative seal for arbitrary neighbour
-    // level differences while the asynchronous tree refines. Limiting skirts
-    // to levels < 3 left the moving fine/coarse frontier visibly unsealed.
-    const faceSpan = 1 << node.level;
-    const skirtEdgeIds = [];
-    const basinUp = p.coastalDrainage?.up;
-    const valleyEdge = basinUp && node.level >= 4 && node.centerDir.dot(_edgeD1.fromArray(basinUp))
-      > Math.cos((42000 + node.size) / p.R);
-    const sealEdges = !p.noSkirt || valleyEdge;
-    if (sealEdges || (p.faceBoundarySkirts && node.iy === 0)) skirtEdgeIds.push(0);
-    if (sealEdges || (p.faceBoundarySkirts && node.iy === faceSpan - 1)) skirtEdgeIds.push(1);
-    if (sealEdges || (p.faceBoundarySkirts && node.ix === 0)) skirtEdgeIds.push(2);
-    if (sealEdges || (p.faceBoundarySkirts && node.ix === faceSpan - 1)) skirtEdgeIds.push(3);
-    const hasSkirt = skirtEdgeIds.length > 0;
-    const skirtVerts = skirtEdgeIds.length * (N + 1);
-    const total = gridVerts + skirtVerts;
-    // Retain doubles through sampling, skirts and rebasing. Casting BEFORE
-    // subtracting the centre irreversibly rounds 6 Mm positions to 0.5 m.
-    const positions = new Float64Array(total * 3);
-    const normals = new Float32Array(total * 3);
-    // per-vertex material weights: x = rockiness, y = signed lowland relief,
-    // z = baked ray-marched sun visibility (long mountain shadows)
-    const aMat = p.pal ? new Float32Array(total * 3) : null;
-    // Palette height is a scalar content attribute, not the radius of an
-    // interpolated triangle chord. Keep its morph target on the parent's
-    // scalar triangle as well, independent of rendered geometry curvature.
-    const aSurfaceHeight = p.pal ? new Float32Array(total * 2) : null;
-    if (aMat) aMat.fill(1);
-    // low-frequency tint masks (forest/blotch/stripe/extra) — the actual
-    // palette is evaluated per-pixel in the fragment shader
-    const aExtra = p.extrasAt ? new Float32Array(total * 4) : null;
-    // Terrain material semantics must follow the same parent-triangle morph
-    // as geometry. Root arrays remain zero; child arrays store parent-minus-
-    // child deltas consumed by the shared NodeMaterial.
-    const dMat = aMat ? new Float32Array(total * 3) : null;
-    const dExtra = aExtra ? new Float32Array(total * 4) : null;
-    // water depth beneath each sea-surface vertex (Beer–Lambert absorption)
-    const aDepth = p.bakeDepth ? new Float32Array(total) : null;
-    const dDepth = aDepth ? new Float32Array(total) : null;
-    // Keep every chunk sharing this material on one vertex layout. Three's
-    // native morph path uploads per-chunk position/normal targets as WebGPU
-    // storage textures; custom attributes remain ordinary vertex buffers.
-    // Root chunks carry zero deltas, so refinement never changes topology.
-    const dPos = supportsMorph ? new Float32Array(total * 3) : null;
-    const dNrm = supportsMorph ? new Float32Array(total * 3) : null;
-    const parentMatAttribute = hasMorph
-      ? node.parent?.mesh?.geometry?.getAttribute('aMat') : null;
-    const parentExtraAttribute = hasMorph
-      ? node.parent?.mesh?.geometry?.getAttribute('aExtra') : null;
-    const parentDepthAttribute = hasMorph
-      ? node.parent?.mesh?.geometry?.getAttribute('aDepth') : null;
-    const sharedDepth = p.levelIndependentDepth && parentDepthAttribute && parentN === N && N >= 2 && !(N & (N - 1));
-    const depthStart = sharedDepth ? (node.childY * (N + 1) + node.childX) * (N / 2) : 0;
-    const parentSurfaceHeightAttribute = hasMorph
-      ? node.parent?.mesh?.geometry?.getAttribute('aSurfaceHeight') : null;
-
-    const faceFn = FACE_FN[node.face];
-    let maxMorphHeightDelta = 0;
-    let maxMorphDelta = 0;
-    let maxBakedDepth = -Infinity;
-    let minHeight = Infinity, maxHeight = -Infinity;
-    // Pass-1 evaluates a single height sample per vertex (~0.08 ms per 16
-    // vertices), so 16-vertex batches stay well within interactive frame
-    // grants while cutting generator yield/clock overhead by 4x.
-    const batchMask = 15;
+    const hasMorph = node.level > 0 && !p.noMorph;
+    const parent = node.parent?.mesh && {
+      cells: node.parent.gridCells, center: node.parent.mesh.position,
+      attributes: node.parent.mesh.geometry.attributes,
+    };
     const grid = prefetch.take(node);
-    const samples = grid?.heights;
-    if (aExtra && grid?.extra) aExtra.set(grid.extra);
-    const material = p.lowlandAmp && aMat && !samples ? { lowland: 0 } : null;
-    const borders = this.boundaries && (p.pal || p.hAmp > 2)
-      ? boundarySamples(this.boundaries, node, N, maxFreq) : null;
-
-    // Pass 1: evaluate height/extras/depth once per grid vertex (reduces
-    // terrain noise calls by ~2.7x compared to 3-tap finite differences at
-    // every interior vertex while keeping border normals seam-exact).
-    for (let j = 0; j <= N; j++) {
-      const v = node.v0 + (node.v1 - node.v0) * (j / N);
-      for (let i = 0; i <= N; i++) {
-        const u = node.u0 + (node.u1 - node.u0) * (i / N);
-        const idx = j * (N + 1) + i;
-        faceFn(u, v, _dirV).normalize();
-        const row = j === 0 || j === N;
-        const border = borders && (row ? borders[Number(j === N)]
-          : i === 0 ? borders[2] : i === N ? borders[3] : null);
-        const slot = (row ? i : j) * 4;
-        const shared = border && !Number.isNaN(border[slot]);
-        const h = samples && !aDepth ? samples[idx]
-          : shared ? border[slot] : p.height(_dirV, maxFreq, material);
-        if (aMat) {
-          // Organic detail lives in aExtra.x. Reuse aMat.y for the signed
-          // landform. Only a cached border without a grid lacks the field.
-          aMat[idx * 3 + 1] = material
-            ? (shared ? p.lowlandTint(_dirV, maxFreq, h) : material.lowland)
-            : grid?.lowland?.[idx] ?? 0;
-        }
-        if (border) border[slot] = h;
-        minHeight = Math.min(minHeight, h);
-        maxHeight = Math.max(maxHeight, h);
-        const r = p.R + h;
-        positions[idx * 3] = _dirV.x * r;
-        positions[idx * 3 + 1] = _dirV.y * r;
-        positions[idx * 3 + 2] = _dirV.z * r;
-        if (aSurfaceHeight) aSurfaceHeight[idx * 2] = h;
-        if (aExtra && !grid?.extra) {
-          p.extrasAt(_dirV, h, maxFreq, _ex);
-          aExtra[idx * 4] = _ex.x; aExtra[idx * 4 + 1] = _ex.y;
-          aExtra[idx * 4 + 2] = _ex.z; aExtra[idx * 4 + 3] = _ex.w;
-        }
-        if (aDepth) {
-          // On an equal dyadic grid, even/even samples have exactly the
-          // parent direction. Never interpolate bathymetry at a shoreline.
-          const bakedDepth = sharedDepth && !((i | j) & 1)
-            ? parentDepthAttribute.getX(depthStart + (j >> 1) * (N + 1) + (i >> 1))
-            : samples ? samples[idx] : p.bakeDepth(_dirV, maxFreq, node.level);
-          aDepth[idx] = bakedDepth;
-          if (bakedDepth > maxBakedDepth) maxBakedDepth = bakedDepth;
-        }
-        if ((i & batchMask) === batchMask || i === N) yield;
-      }
-    }
-
-    // Pass 2: central-difference normals for interior vertices (zero extra
-    // noise evaluations), exact intrinsic tangent normals along the 4 edges,
-    // and parent-triangle morph deltas.
-    for (let j = 0; j <= N; j++) {
-      const v = node.v0 + (node.v1 - node.v0) * (j / N);
-      for (let i = 0; i <= N; i++) {
-        const u = node.u0 + (node.u1 - node.u0) * (i / N);
-        const idx = j * (N + 1) + i;
-        _p0.set(positions[idx * 3], positions[idx * 3 + 1], positions[idx * 3 + 2]);
-        faceFn(u, v, _dirV).normalize();
-
-        if (!p.pal && p.hAmp <= 2) {
-          _n.copy(_dirV);
-        } else if (i > 0 && i < N && j > 0 && j < N) {
-          const idxL = idx - 1, idxR = idx + 1;
-          const idxD = idx - (N + 1), idxU = idx + (N + 1);
-          _p1.set(
-            positions[idxR * 3] - positions[idxL * 3],
-            positions[idxR * 3 + 1] - positions[idxL * 3 + 1],
-            positions[idxR * 3 + 2] - positions[idxL * 3 + 2],
-          );
-          _p2.set(
-            positions[idxU * 3] - positions[idxD * 3],
-            positions[idxU * 3 + 1] - positions[idxD * 3 + 1],
-            positions[idxU * 3 + 2] - positions[idxD * 3 + 2],
-          );
-          _n.crossVectors(_p1, _p2).normalize();
-          if (_n.dot(_dirV) < 0) _n.negate();
-        } else {
-          const row = j === 0 || j === N;
-          const border = borders && borders[row ? Number(j === N) : 2 + Number(i === N)];
-          const slot = (row ? i : j) * 4 + 1;
-          if (border && !Number.isNaN(border[slot])) _n.fromArray(border, slot);
-          else {
-            sampleNormal(p, _dirV, maxFreq, cellAngle, _n);
-            if (border) _n.toArray(border, slot);
-          }
-        }
-        normals[idx * 3] = _n.x; normals[idx * 3 + 1] = _n.y; normals[idx * 3 + 2] = _n.z;
-        const slope = Math.max(0, 1 - _n.dot(_dirV));
-
-        if (aMat) {
-          const sl = (slope - p.pal.slopeLo) / (p.pal.slopeHi - p.pal.slopeLo);
-          aMat[idx * 3] = Math.min(1, Math.max(0, sl));
-          aMat[idx * 3 + 2] = 1;
-        }
-
-        if (hasMorph) {
-          if (parentPositionAttribute && parentCenter && parentNormalAttribute && parentN > 0) {
-            const gx = (node.childX + i / N) * parentN * 0.5;
-            const gy = (node.childY + j / N) * parentN * 0.5;
-            const x0 = Math.min(parentN - 1, Math.floor(gx));
-            const y0 = Math.min(parentN - 1, Math.floor(gy));
-            const tx = gx - x0;
-            const ty = gy - y0;
-            const a = y0 * (parentN + 1) + x0;
-            const b = a + 1;
-            const c = a + parentN + 1;
-            const d = c + 1;
-            let i0, i1, i2, w0, w1, w2;
-            if (tx + ty <= 1) {
-              i0 = a; i1 = b; i2 = c;
-              w0 = 1 - tx - ty; w1 = tx; w2 = ty;
-            } else {
-              i0 = b; i1 = d; i2 = c;
-              w0 = 1 - ty; w1 = tx + ty - 1; w2 = 1 - tx;
-            }
-            _cP.set(
-              parentPositionAttribute.getX(i0) * w0
-                + parentPositionAttribute.getX(i1) * w1
-                + parentPositionAttribute.getX(i2) * w2 + parentCenter.x,
-              parentPositionAttribute.getY(i0) * w0
-                + parentPositionAttribute.getY(i1) * w1
-                + parentPositionAttribute.getY(i2) * w2 + parentCenter.y,
-              parentPositionAttribute.getZ(i0) * w0
-                + parentPositionAttribute.getZ(i1) * w1
-                + parentPositionAttribute.getZ(i2) * w2 + parentCenter.z,
-            );
-            _cN.set(
-              parentNormalAttribute.getX(i0) * w0
-                + parentNormalAttribute.getX(i1) * w1
-                + parentNormalAttribute.getX(i2) * w2,
-              parentNormalAttribute.getY(i0) * w0
-                + parentNormalAttribute.getY(i1) * w1
-                + parentNormalAttribute.getY(i2) * w2,
-              parentNormalAttribute.getZ(i0) * w0
-                + parentNormalAttribute.getZ(i1) * w1
-                + parentNormalAttribute.getZ(i2) * w2,
-            ).normalize();
-            if (dMat && parentMatAttribute) {
-              dMat[idx * 3] = parentMatAttribute.getX(i0) * w0
-                + parentMatAttribute.getX(i1) * w1
-                + parentMatAttribute.getX(i2) * w2 - aMat[idx * 3];
-              dMat[idx * 3 + 1] = parentMatAttribute.getY(i0) * w0
-                + parentMatAttribute.getY(i1) * w1
-                + parentMatAttribute.getY(i2) * w2 - aMat[idx * 3 + 1];
-              dMat[idx * 3 + 2] = parentMatAttribute.getZ(i0) * w0
-                + parentMatAttribute.getZ(i1) * w1
-                + parentMatAttribute.getZ(i2) * w2 - aMat[idx * 3 + 2];
-            }
-            if (dExtra && parentExtraAttribute) {
-              dExtra[idx * 4] = parentExtraAttribute.getX(i0) * w0
-                + parentExtraAttribute.getX(i1) * w1
-                + parentExtraAttribute.getX(i2) * w2 - aExtra[idx * 4];
-              dExtra[idx * 4 + 1] = parentExtraAttribute.getY(i0) * w0
-                + parentExtraAttribute.getY(i1) * w1
-                + parentExtraAttribute.getY(i2) * w2 - aExtra[idx * 4 + 1];
-              dExtra[idx * 4 + 2] = parentExtraAttribute.getZ(i0) * w0
-                + parentExtraAttribute.getZ(i1) * w1
-                + parentExtraAttribute.getZ(i2) * w2 - aExtra[idx * 4 + 2];
-              dExtra[idx * 4 + 3] = parentExtraAttribute.getW(i0) * w0
-                + parentExtraAttribute.getW(i1) * w1
-                + parentExtraAttribute.getW(i2) * w2 - aExtra[idx * 4 + 3];
-            }
-            if (dDepth && parentDepthAttribute) {
-              dDepth[idx] = parentDepthAttribute.getX(i0) * w0
-                + parentDepthAttribute.getX(i1) * w1
-                + parentDepthAttribute.getX(i2) * w2 - aDepth[idx];
-            }
-            if (aSurfaceHeight && parentSurfaceHeightAttribute) {
-              aSurfaceHeight[idx * 2 + 1] = parentSurfaceHeightAttribute.getX(i0) * w0
-                + parentSurfaceHeightAttribute.getX(i1) * w1
-                + parentSurfaceHeightAttribute.getX(i2) * w2 - aSurfaceHeight[idx * 2];
-            } else if (aSurfaceHeight) {
-              aSurfaceHeight[idx * 2 + 1] = p.height(_dirV, coarseFreq) - aSurfaceHeight[idx * 2];
-            }
-          } else {
-            sampleSurface(p, _dirV, coarseFreq, eps * 2, _cP, _cN);
-            if (aSurfaceHeight) aSurfaceHeight[idx * 2 + 1] = _ss.h - aSurfaceHeight[idx * 2];
-          }
-          dPos[idx * 3] = _cP.x - _p0.x;
-          dPos[idx * 3 + 1] = _cP.y - _p0.y;
-          dPos[idx * 3 + 2] = _cP.z - _p0.z;
-          dNrm[idx * 3] = _cN.x - _n.x;
-          dNrm[idx * 3 + 1] = _cN.y - _n.y;
-          dNrm[idx * 3 + 2] = _cN.z - _n.z;
-          maxMorphHeightDelta = Math.max(maxMorphHeightDelta,
-            Math.abs(_cP.length() - _p0.length()));
-          maxMorphDelta = Math.max(maxMorphDelta,
-            Math.hypot(dPos[idx * 3], dPos[idx * 3 + 1], dPos[idx * 3 + 2]));
-        }
-        if ((i & 31) === 31 || i === N) yield;
-      }
-    }
-
-    // Optional static worlds may still provide a baked visibility function.
-    // Rotating planets deliberately omit it so moving sunlight never leaves
-    // stale mountain shadows in rebuilt chunks.
-    if (aMat && p.sunVis && p.sunDirLocal) {
-      const SN = N / 2;
-      const sub = new Float32Array((SN + 1) * (SN + 1));
-      for (let sj = 0; sj <= SN; sj++) {
-        const v = node.v0 + (node.v1 - node.v0) * ((sj * 2) / N);
-        for (let si = 0; si <= SN; si++) {
-          const u = node.u0 + (node.u1 - node.u0) * ((si * 2) / N);
-          faceFn(u, v, _dirV).normalize();
-          const idx = (sj * 2) * (N + 1) + si * 2;
-          const hh = Math.hypot(positions[idx * 3], positions[idx * 3 + 1], positions[idx * 3 + 2]) - p.R;
-          sub[sj * (SN + 1) + si] = p.sunVis(_dirV, hh);
-          if ((si & 15) === 15 || si === SN) yield;
-        }
-      }
-      for (let j = 0; j <= N; j++) {
-        const fj = j / 2, j0 = Math.min(SN - 1, fj | 0), tj = fj - j0;
-        for (let i = 0; i <= N; i++) {
-          const fi = i / 2, i0 = Math.min(SN - 1, fi | 0), ti = fi - i0;
-          const a = sub[j0 * (SN + 1) + i0], b = sub[j0 * (SN + 1) + i0 + 1];
-          const c = sub[(j0 + 1) * (SN + 1) + i0], d = sub[(j0 + 1) * (SN + 1) + i0 + 1];
-          aMat[(j * (N + 1) + i) * 3 + 2] = (a * (1 - ti) + b * ti) * (1 - tj) + (c * (1 - ti) + d * ti) * tj;
-        }
-        yield;
-      }
-    }
-
-    // skirt vertices: copies of the border ring, pulled toward planet center
-    // A skirt only has to cover the radial gap to the neighbouring parent LOD.
-    // The former radius×cellAngle formula was 14–22× oversized near the
-    // surface, bloating bounds and exposing dark walls at grazing angles.
-    let skirtDrop = Number.isFinite(p.skirtDrop)
-      ? Math.max(0.05, p.skirtDrop)
-      : skirtDropForMorph(maxMorphHeightDelta);
-    const edges = [];
-    for (const edgeId of skirtEdgeIds) {
-      if (edgeId === 0) for (let i = 0; i <= N; i++) edges.push(i);
-      else if (edgeId === 1) for (let i = 0; i <= N; i++) edges.push(N * (N + 1) + i);
-      else if (edgeId === 2) for (let j = 0; j <= N; j++) edges.push(j * (N + 1));
-      else for (let j = 0; j <= N; j++) edges.push(j * (N + 1) + N);
-    }
-
-    for (let s = 0; s < edges.length; s++) {
-      const src = edges[s], dst = gridVerts + s;
-      const px = positions[src * 3], py = positions[src * 3 + 1], pz = positions[src * 3 + 2];
-      const len = Math.hypot(px, py, pz);
-      // Seal exposed canyon walls during mixed LOD, keeping skirts out of
-      // transparent shallow water and off the flat intertidal bench.
-      const drop = valleyEdge ? Math.min(skirtDrop, Math.max(0, len - p.seaRadius - 15)) : skirtDrop;
-      const k = (len - drop) / len;
-      positions[dst * 3] = px * k; positions[dst * 3 + 1] = py * k; positions[dst * 3 + 2] = pz * k;
-      if (aSurfaceHeight) {
-        const actualDrop = len - Math.hypot(positions[dst * 3], positions[dst * 3 + 1], positions[dst * 3 + 2]);
-        aSurfaceHeight[dst * 2] = aSurfaceHeight[src * 2] - actualDrop;
-        // The geometric skirt copies its top's morph displacement; its scalar
-        // endpoint likewise remains the parent's top attribute minus this drop.
-        aSurfaceHeight[dst * 2 + 1] = aSurfaceHeight[src * 2 + 1];
-      }
-      normals[dst * 3] = normals[src * 3]; normals[dst * 3 + 1] = normals[src * 3 + 1]; normals[dst * 3 + 2] = normals[src * 3 + 2];
-      if (aMat) {
-        aMat[dst * 3] = aMat[src * 3];
-        aMat[dst * 3 + 1] = aMat[src * 3 + 1];
-        aMat[dst * 3 + 2] = aMat[src * 3 + 2];
-      }
-      if (aExtra) {
-        aExtra[dst * 4] = aExtra[src * 4]; aExtra[dst * 4 + 1] = aExtra[src * 4 + 1];
-        aExtra[dst * 4 + 2] = aExtra[src * 4 + 2]; aExtra[dst * 4 + 3] = aExtra[src * 4 + 3];
-      }
-      if (dMat) {
-        dMat[dst * 3] = dMat[src * 3];
-        dMat[dst * 3 + 1] = dMat[src * 3 + 1];
-        dMat[dst * 3 + 2] = dMat[src * 3 + 2];
-      }
-      if (dExtra) {
-        dExtra[dst * 4] = dExtra[src * 4];
-        dExtra[dst * 4 + 1] = dExtra[src * 4 + 1];
-        dExtra[dst * 4 + 2] = dExtra[src * 4 + 2];
-        dExtra[dst * 4 + 3] = dExtra[src * 4 + 3];
-      }
-      if (aDepth) aDepth[dst] = aDepth[src];
-      if (dDepth) dDepth[dst] = dDepth[src];
-      if (supportsMorph) {
-        dPos[dst * 3] = dPos[src * 3]; dPos[dst * 3 + 1] = dPos[src * 3 + 1]; dPos[dst * 3 + 2] = dPos[src * 3 + 2];
-        dNrm[dst * 3] = dNrm[src * 3]; dNrm[dst * 3 + 1] = dNrm[src * 3 + 1]; dNrm[dst * 3 + 2] = dNrm[src * 3 + 2];
-      }
-      yield;
-    }
-
+    if (!grid && node.level > 0 && node.lod) this.sampleMisses++;
+    const payload = grid?.vertices ?? (yield* buildVertices(p, node, N, parent, grid, this.boundaries));
+    const { relativePositions, normals, edges, skirtEdgeIds, maxMorphHeightDelta, maxMorphDelta,
+      minHeight, maxHeight, maxBakedDepth } = payload;
+    const total = relativePositions.length / 3;
     const topology = yield* gridTopology(N, skirtEdgeIds);
-
-    // store vertices relative to the chunk's own center: on 100 km planets
-    // the f32 GPU subtraction (planet offset + huge local vertex) would
-    // otherwise lose centimetres and make geometry shimmer near the camera.
-    // aLocal keeps the ORIGINAL planet-local position: the detail shaders
-    // need coordinates that don't move with camera-relative rebasing.
     const geo = new THREE.BufferGeometry();
-    // Pack the shader's immutable large-coordinate copy directly from the
-    // double builder. The separate render attribute is cast only after CPU
-    // rebasing below; no Float64 buffers are uploaded or retained by the mesh.
-    // Yield during both passes to keep asynchronous build ownership intact.
-    yield* setInterleavedAttributes(geo, total, [
-      { name: 'aLocal', array: positions, itemSize: 3 },
-      { name: 'aMat', array: aMat, itemSize: 3 },
-      { name: 'aSurfaceHeight', array: aSurfaceHeight, itemSize: 2 },
-      { name: 'aExtra', array: aExtra, itemSize: 4 },
-      { name: 'aPositionDelta', array: dPos, itemSize: 3 },
-      { name: 'aNormalDelta', array: dNrm, itemSize: 3 },
-      { name: 'aMatDelta', array: dMat, itemSize: 3 },
-      { name: 'aExtraDelta', array: dExtra, itemSize: 4 },
-      { name: 'aDepth', array: aDepth, itemSize: 1 },
-      { name: 'aDepthDelta', array: dDepth, itemSize: 1 },
-    ]);
-    const ax = node.centerPos.x, ay = node.centerPos.y, az = node.centerPos.z;
-    const relativePositions = new Float32Array(total * 3);
-    for (let i = 0; i < total; i++) {
-      relativePositions[i * 3] = positions[i * 3] - ax;
-      relativePositions[i * 3 + 1] = positions[i * 3 + 1] - ay;
-      relativePositions[i * 3 + 2] = positions[i * 3 + 2] - az;
-      if ((i & 127) === 127) yield;
-    }
-
+    setInterleavedAttributes(geo, payload);
     geo.setAttribute('position', new THREE.BufferAttribute(relativePositions, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
     const lodMorphAttribute = new THREE.BufferAttribute(new Float32Array(total).fill(node.morph), 1);
@@ -1892,6 +1426,7 @@ export class ChunkedLOD {
   }
 
   dispose() {
+    prefetch.forget(this);
     this.boundaries?.clear();
     for (const root of this.roots) {
       root.dead = true;
@@ -1945,6 +1480,8 @@ export class ChunkedLOD {
       activeMorphs,
       pending: pendingChunks(this),
       prefetched: this.sampleHits,
+      reused: this.sampleReuses,
+      synchronous: this.sampleMisses,
       levels,
       visibleLevels,
     };
