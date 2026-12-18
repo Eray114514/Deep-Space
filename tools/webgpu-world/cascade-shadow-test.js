@@ -157,8 +157,28 @@ async function sample() {
   scene.add(ridge);
   for (const layer of maps.cascades) layer.incomplete = true;
   const slopeShade = await render(true);
+  // Repeat the same depth pass via cached terrain commands. A moved
+  // caster must still update its object uniform without rebuilding them.
+  ridgeMaterial.userData.wgslWorld.cascadeInvariant = true;
+  ridge.geometry.isStreamedGrid = true;
+  let bundles = 0;
+  const execute = GPURenderPassEncoder.prototype.executeBundles;
+  GPURenderPassEncoder.prototype.executeBundles = function (list) {
+    bundles += list.length;
+    return execute.call(this, list);
+  };
+  const refresh = () => {
+    for (const layer of maps.cascades) layer.incomplete = true;
+    return render(true);
+  };
+  await refresh();
+  const cached = await refresh();
+  ridge.position.y += 150;
+  const shifted = await refresh();
+  GPURenderPassEncoder.prototype.executeBundles = execute;
   const slopeMin = Math.min(...slopeLit), slopeMax = Math.max(...slopeLit);
-  return { slopeMin, slopeMax, ridgeShade:slopeShade[350],
+  return { bundles, cachedMatch: cached.every((v,i) => v === slopeShade[i]), shifted: shifted[350],
+    slopeMin, slopeMax, ridgeShade:slopeShade[350],
     matches: lit.every((v, i) => v === repeated[i] && v === restored[i]),
     motion: moved[0] - lit[0], removed: empty[0] - lit[0],
     attenuation: bare.map((v,i)=>v-lit[i]), farShadow: bare.at(-1)-lowSun.at(-1), farCasters, slices,
@@ -171,7 +191,7 @@ try {
   const errors = [];
   page.on('console', m => { if (/GPUValidationError|Error while parsing WGSL|GPUPipelineError/.test(m.text())) errors.push(m.text()); });
   await page.route('**/csm-fixture', r => r.fulfill({ contentType: 'text/html',
-    body: '<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/webgpu":"/vendor/three.webgpu.js"}}</script>' }));
+    body: '<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/webgpu":"/vendor/three.webgpu.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>' }));
   await page.goto(`http://127.0.0.1:${port}/csm-fixture`);
   const result = await page.evaluate(sample);
   console.log(result, errors);
@@ -183,6 +203,8 @@ try {
   assert.ok(result.farShadow > 0.1);
   assert.ok(result.slopeMin > 0.05 && result.slopeMin > 0.95 * result.slopeMax, 'no stripes on a grazing slope');
   assert.ok(result.ridgeShade < 0.5 * result.slopeMin, 'coarse terrain still casts a shadow');
+  assert.ok(result.bundles > 0 && result.cachedMatch, 'terrain bundles match direct depth draws');
+  assert.ok(result.shifted > 0.9 * result.slopeMin, 'cached terrain uses current transforms');
   assert.equal(result.farCasters, 1);
   assert.deepEqual(result.boltLayers, [true,false,false,false], 'tiny rigid fittings retain near detail');
   assert.equal(result.redrawn, false);

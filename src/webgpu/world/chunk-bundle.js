@@ -1,7 +1,36 @@
+// Draw order changes with depth and visibility. Keep surviving chunks
+// in the same dynamic uniform slots without changing that draw order.
+// Scratch belongs to the leased batch so nested cameras cannot overwrite it.
+export function chunkSlots(owner, batch, items) {
+  const count = items.length;
+  if (!count) return null;
+  const previous = owner.chunkSlots ??= new WeakMap();
+  if (!batch.slots || batch.slots.length < count) {
+    batch.slots = new Int32Array(batch.capacity);
+    batch.taken = new Uint8Array(batch.capacity);
+  }
+  const { slots, taken } = batch;
+  taken.fill(0, 0, count);
+  for (let i = 0; i < count; i++) {
+    const slot = previous.get(items[i]);
+    if (slot < count && !taken[slot]) {
+      slots[i] = slot;
+      taken[slot] = 1;
+    } else slots[i] = -1;
+  }
+  for (let i = 0, next = 0; i < count; i++) {
+    if (slots[i] >= 0) continue;
+    while (taken[next]) next++;
+    slots[i] = next++;
+    if (items[i].geometry?.isStreamedGrid) previous.set(items[i], slots[i]);
+  }
+  return slots;
+}
+
 // Reuse the recorded vertex/index bindings of an indexed terrain or water
 // chunk. Its LOD morph can still upload into the same buffer on every frame.
 // The caller stages object uniforms before executing the bundles in draw order.
-export function chunkBundle(world, entry, geometry, layout, objects, first, second, color, depth, formats = null, objectGroup = objects.group) {
+export function chunkBundle(world, entry, geometry, layout, objects, first, second, color, depth, formats = null, objectGroup = objects.group, slot = objects.count, shadow = null) {
   const index = geometry.index;
   if (!index || !first || layout.constants || layout.updates.length || layout.sources.includes(null)) return null;
   const format = index.array instanceof Uint32Array ? 'uint32' : 'uint16';
@@ -10,11 +39,16 @@ export function chunkBundle(world, entry, geometry, layout, objects, first, seco
   const end = Math.min(index.count, geometry.drawRange.start + geometry.drawRange.count);
   if (end <= start) return null;
 
-  const slot = objects.count;
+  const frame = shadow ? world.shadowPassFrameGroup : world.frameGroup;
   const indexBuffer = world.gpuBuffer(index, GPUBufferUsage.INDEX);
-  const cache = entry.chunkCommands ??= { vertices: [] };
+  let cache;
+  if (shadow) {
+    const commands = shadow.chunkCommands ??= new WeakMap();
+    cache = commands.get(entry);
+    if (!cache) commands.set(entry, cache = { vertices: [] });
+  } else cache = entry.chunkCommands ??= { vertices: [] };
   let changed = cache.layout !== layout || cache.slot !== slot || cache.first !== first || cache.second !== second
-    || cache.frame !== world.frameGroup || cache.objects !== objectGroup || cache.material !== entry.materialGroup
+    || cache.frame !== frame || cache.objects !== objectGroup || cache.material !== entry.materialGroup
     || cache.index !== indexBuffer || cache.format !== format || cache.start !== start || cache.end !== end;
   for (let i = 0; i < layout.sources.length; i++) {
     const vertex = world.gpuBuffer(layout.sources[i], GPUBufferUsage.VERTEX);
@@ -27,14 +61,14 @@ export function chunkBundle(world, entry, geometry, layout, objects, first, seco
     // Streaming often moves a chunk to a new slot on every draw. Only record
     // commands after the same bindings have survived a second draw.
     cache.vertices.length = layout.sources.length;
-    Object.assign(cache, { layout, slot, first, second, frame: world.frameGroup, objects: objectGroup,
+    Object.assign(cache, { layout, slot, first, second, frame, objects: objectGroup,
       material: entry.materialGroup, index: indexBuffer, format, start, end, bundle: null });
     return null;
   }
   if (!cache.bundle) {
     const encoder = world.device.createRenderBundleEncoder({ label: 'wgsl-world.chunk',
-      colorFormats: formats ? [color.format, ...formats] : [color.format], depthStencilFormat: depth.format, sampleCount: depth.sampleCount });
-    encoder.setBindGroup(0, world.frameGroup);
+      colorFormats: shadow ? [] : formats ? [color.format, ...formats] : [color.format], depthStencilFormat: depth.format, sampleCount: depth.sampleCount });
+    encoder.setBindGroup(0, frame);
     encoder.setBindGroup(1, objectGroup, objects.offsets, slot, 1);
     encoder.setBindGroup(2, entry.materialGroup);
     for (let i = 0; i < cache.vertices.length; i++) encoder.setVertexBuffer(i, cache.vertices[i]);

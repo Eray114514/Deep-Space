@@ -126,7 +126,7 @@ import { packVertexSlots } from './pack-vertex-slots.js';
 import { WorldDeformation } from './deformation.js';
 import { resolveWorldMaterial } from '../registry.js';
 import { collectColorDraws, orderTerrain } from './draw-groups.js';
-import { chunkBundle } from './chunk-bundle.js';
+import { chunkBundle, chunkSlots } from './chunk-bundle.js';
 import { TemporalGeometry, temporalStreams } from './temporal-geometry.js';
 import { StreamBuffers } from './stream-buffers.js';
 import { temporalFormats, temporalShader } from './temporal-material.js';
@@ -182,6 +182,7 @@ function shadowMaterial(material, instanced) {
   return !instanced && material.userData.wgslWorld.rigidDepth ? rigidDepth : material;
 }
 
+const shadowDepth = { format: SHADOW_FORMAT, sampleCount: 1 };
 const SINGLE_DRAW = [undefined];
 const DOUBLE_DRAW = ['front', 'back']; // WebGLRenderer.renderObject: back faces first
 // Populate near crown depth before shading the understory behind the
@@ -1027,10 +1028,11 @@ export class WgslWorldRenderer {
     return batch;
   }
 
-  #bindObject(pass, batch, mesh, view, temporal, camera) {
+  #bindObject(pass, batch, mesh, view, temporal, camera, slot = batch.count) {
     _mv.multiplyMatrices(view, mesh.matrixWorld);
     _n.getNormalMatrix(_mv);
-    const slot = batch.count++, o = batch.data, base = batch.offsets[slot] / 4;
+    batch.count = Math.max(batch.count, slot + 1);
+    const o = batch.data, base = batch.offsets[slot] / 4;
     o.set(mesh.matrixWorld.elements, base);
     o.set(_mv.elements, base + 16);
     const n = _n.elements;
@@ -1269,9 +1271,11 @@ export class WgslWorldRenderer {
     });
     this.passId++;
     const objects = this.#acquireObjects(casters.length);
-    pass.setBindGroup(0, this.shadowPassFrameGroup);
-    let activePipeline, activeMaterial;
-    for (const item of casters) {
+    const slots = cascadeDraws && chunkSlots(shadow, objects, casters);
+    const bundles = [];
+    let activeFrame, activePipeline, activeMaterial;
+    for (let i = 0; i < casters.length; i++) {
+      const item = casters[i];
       const mesh = item.isMesh ? item : item.mesh;
       const material = item.material, group = item.isMesh ? null : item.group;
       if (this.hooks) mesh.onBeforeShadow?.(this.renderer, scene, mainCamera, camera, mesh.geometry, material, group);
@@ -1296,12 +1300,29 @@ export class WgslWorldRenderer {
         entry = this.drawState(mesh, state, desc, group);
         if (reusable) cascadeDraws.set(mesh, { state, layout, pipeline, entry });
       }
+      const slot = slots ? slots[i] : objects.count;
+      if (slots && reusable && desc.terrainCaster && mesh.geometry.isStreamedGrid && !instanced && !state.deformationLayout) {
+        const bundle = chunkBundle(this, entry, mesh.geometry, layout, objects, pipeline, null,
+          null, shadowDepth, null, objects.group, slot, shadow);
+        if (bundle) {
+          this.#bindObject(null, objects, mesh, camera.matrixWorldInverse, null, null, slot);
+          bundles.push(bundle);
+          continue;
+        }
+      }
+      if (bundles.length) {
+        pass.executeBundles(bundles);
+        bundles.length = 0;
+        activeFrame = activePipeline = activeMaterial = null;
+      }
+      if (!activeFrame) pass.setBindGroup(0, activeFrame = this.shadowPassFrameGroup);
       if (pipeline !== activePipeline) pass.setPipeline(activePipeline = pipeline);
-      this.#bindObject(pass, objects, mesh, camera.matrixWorldInverse);
+      this.#bindObject(pass, objects, mesh, camera.matrixWorldInverse, null, null, slot);
       if (entry.materialGroup !== activeMaterial) pass.setBindGroup(2, activeMaterial = entry.materialGroup);
       if (state.deformationLayout) this.deformation.bind(pass, state, mesh, entry, this.passId);
       this.#bindGeometry(pass, layout, mesh, instanced, group, entry);
     }
+    if (bundles.length) pass.executeBundles(bundles);
     this.#submitObjects(encoder, pass, objects);
     this.stats.shadowCasters += casters.length;
   }
@@ -1533,7 +1554,10 @@ export class WgslWorldRenderer {
     const bundles = [];
     const crowns = plants ? [] : null;
     const temporalKinds = temporal?.kinds[phase];
-    for (const item of items) {
+    const slots = phase === 'opaque' && !plants && chunkSlots(this, objects, items);
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const slot = slots ? slots[i] : objects.count;
       const mesh = item.mesh || item;
       const material = item.material, group = item.group ?? null;
       const desc = material.userData.wgslWorld, geometry = mesh.geometry;
@@ -1563,9 +1587,9 @@ export class WgslWorldRenderer {
           && !geometry.isInstancedBufferGeometry && !state.deformationLayout && (!split || second)
           && mesh.onBeforeRender === THREE.Object3D.prototype.onBeforeRender
           && mesh.onAfterRender === THREE.Object3D.prototype.onAfterRender) {
-        const bundle = chunkBundle(this, entry, geometry, layout, objects, first, second, colorTexture, depthTexture, temporal?.formats, objectGroup);
+        const bundle = chunkBundle(this, entry, geometry, layout, objects, first, second, colorTexture, depthTexture, temporal?.formats, objectGroup, slot);
         if (bundle) {
-          this.#bindObject(null, objects, mesh, camera.matrixWorldInverse, temporal, camera);
+          this.#bindObject(null, objects, mesh, camera.matrixWorldInverse, temporal, camera, slot);
           bundles.push(bundle);
           this.stats.drawn += split ? 2 : 1;
           continue;
@@ -1578,8 +1602,8 @@ export class WgslWorldRenderer {
         activeFrame = activePipeline = activeMaterial = null;
       }
       if (activeFrame !== this.frameGroup) pass.setBindGroup(0, activeFrame = this.frameGroup);
-      this.#bindObject(streamMask ? null : pass, objects, mesh, camera.matrixWorldInverse, temporal, camera);
-      if (streamMask) pass.setBindGroup(1, objectGroup, objects.offsets, objects.count - 1, 1);
+      this.#bindObject(streamMask ? null : pass, objects, mesh, camera.matrixWorldInverse, temporal, camera, slot);
+      if (streamMask) pass.setBindGroup(1, objectGroup, objects.offsets, slot, 1);
       if (entry.materialGroup !== activeMaterial) pass.setBindGroup(2, activeMaterial = entry.materialGroup);
       if (state.deformationLayout) this.deformation.bind(pass, state, mesh, entry, this.passId, temporal, camera);
       if (first) {
