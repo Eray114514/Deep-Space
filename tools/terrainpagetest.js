@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { Matrix4, Vector3 } from 'three';
 import { chunkSlots } from '../src/webgpu/world/chunk-bundle.js';
-import { orderTerrain } from '../src/webgpu/world/draw-groups.js';
+import { orderTerrain, takeCoveredGround } from '../src/webgpu/world/draw-groups.js';
 import { Planet } from '../src/planet.js';
 import { TerrainHeightField } from '../src/terrain-height-field.js';
 import { MaterialBaker, PAGE, SIDE, ROW, RATIO, LIGHT_SIDE, bakeHorizon, pageCount } from '../src/terrain-material-pages.js';
@@ -35,6 +35,25 @@ import { canonicalHomeBody } from './canonical-planet-fixture.js';
   orderTerrain(items, { matrixWorldInverse: new Matrix4() }, scratch);
   assert.deepEqual(items,[b,a,marker,c,d]);
   assert.equal(scratch.length,0);
+}
+
+// In a rebased view only nearby opaque ground moves after plant depth.
+{
+  const grid = x => ({ geometry: { isStreamedGrid: true }, matrixWorld: new Matrix4().makeTranslation(x,0,0),
+    material: { userData: { wgslWorld: { terrainCaster: true } } } });
+  const eye = { matrixWorld: new Matrix4().makeTranslation(1000,0,0) };
+  const a = grid(10), b = grid(1100), c = grid(1020), d = grid(1030);
+  c.renderOrder = 1;
+  d.material.userData.wgslWorld.terrainCaster = false;
+  const items = [a,b,c,d];
+  const plants = [{ userData: { vegetationKind: 'grassNear' }, material: { userData: { wgslWorld: {} } } }];
+  assert.equal(takeCoveredGround(items, [], eye), null);
+  d.material.userData.wgslWorld.state = { blend: 'alpha' };
+  assert.equal(takeCoveredGround(items, plants, eye), null);
+  assert.deepEqual(items,[a,b,c,d]);
+  d.material.userData.wgslWorld.state = { blend: 'none' };
+  assert.deepEqual(takeCoveredGround(items, plants, eye),[b]);
+  assert.deepEqual(items,[a,c,d]);
 }
 
 const { spec, tuning } = canonicalHomeBody();

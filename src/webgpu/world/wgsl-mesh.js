@@ -127,7 +127,7 @@ import { vertexField, shaderInput } from './vertex-formats.js';
 import { packVertexSlots } from './pack-vertex-slots.js';
 import { WorldDeformation } from './deformation.js';
 import { resolveWorldMaterial } from '../registry.js';
-import { collectColorDraws, orderTerrain } from './draw-groups.js';
+import { collectColorDraws, orderTerrain, takeCoveredGround } from './draw-groups.js';
 import { chunkBundle, chunkSlots } from './chunk-bundle.js';
 import { TemporalGeometry, temporalStreams } from './temporal-geometry.js';
 import { StreamBuffers } from './stream-buffers.js';
@@ -1526,11 +1526,13 @@ export class WgslWorldRenderer {
       }
       if (plants.length || lists.rigid) {
         items.length = kept;
-        if (kept) this.#drawItems(items,scene,camera,target,phase,clipDepth,temporal,false,false,lists.rigid);
+        const ground = temporal && !clipDepth && camera.reversedDepth
+          ? takeCoveredGround(items, plants, camera) : null;
+        if (items.length) this.#drawItems(items,scene,camera,target,phase,clipDepth,temporal,{ clusters: lists.rigid });
         // Only use depth produced by this camera in this frame, before
         // foliage/transparent passes. Hidden clusters reappear on the same frame.
-        if (deferred?.length) this.#drawItems(deferred,scene,camera,target,phase,clipDepth,temporal,false,false,true,kept > 0);
-        if (plants.length) this.#drawItems(plants,scene,camera,target,phase,clipDepth,temporal,true);
+        if (deferred?.length) this.#drawItems(deferred,scene,camera,target,phase,clipDepth,temporal,{ clusters: true, occlusion: items.length > 0 });
+        if (plants.length) this.#drawItems(plants,scene,camera,target,phase,clipDepth,temporal,{ plants: true, ground });
         return count;
       }
     }
@@ -1544,12 +1546,12 @@ export class WgslWorldRenderer {
         while (j < items.length && Boolean(items[j].material.userData.wgslWorld?.halfRes) === isHalf) j++;
         const run = items.slice(i, j);
         if (isHalf) this.#drawHalfRes(run, scene, camera, target, clipDepth, temporal);
-        else this.#drawItems(run, scene, camera, target, phase, clipDepth, temporal, false, true);
+        else this.#drawItems(run, scene, camera, target, phase, clipDepth, temporal, { presorted: true });
         i = j;
       }
       return items.length;
     }
-    return this.#drawItems(items,scene,camera,target,phase,clipDepth,temporal,false);
+    return this.#drawItems(items,scene,camera,target,phase,clipDepth,temporal);
   }
 
   #sortTransparent(items, camera) {
@@ -1622,7 +1624,8 @@ export class WgslWorldRenderer {
     return items.length;
   }
 
-  #drawItems(items,scene,camera,target,phase,clipDepth,temporal,plants,presorted = false,clusters = false,occlusion = false) {
+  #drawItems(items, scene, camera, target, phase, clipDepth, temporal,
+    { plants, presorted, clusters, occlusion, ground } = {}) {
     if (phase === 'transparent') {
       if (!presorted) this.#sortTransparent(items, camera);
     } else if (plants) items.sort(plantOrder);
@@ -1643,6 +1646,12 @@ export class WgslWorldRenderer {
     const rigid = clusters ? this.rigid.prepare(this, encoder, items, camera, target, occlusion ? depthTexture : null) : null;
     if (plants) this.vegetation.prepare(this,encoder,items,camera,camera.projectionMatrix,
       [target.width,target.height],depthTexture,temporal,false);
+    // Append after GPU instance preparation. All draws still own a unique
+    // object slot and share the same HDR, depth and motion attachments.
+    if (ground) {
+      orderTerrain(ground, camera, this.terrainRun ??= []);
+      for (const tile of ground) items.push(tile);
+    }
     const pass = encoder.beginRenderPass({
       label: plants ? 'wgsl-world:vegetation' : 'wgsl-world:' + phase,
       colorAttachments: [{ view: this.#attachmentView(msaa || colorTexture),
