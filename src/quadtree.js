@@ -346,7 +346,14 @@ export function flushChunkQueue(budgetMs = 7) {
     // Amortize the GPU upload burst too. The ready meshes can otherwise
     // exhaust an entire frame of staging buffers in a single CPU slice.
     if (job.prepared) prepared++;
-    if (job.node.lod.stepBuildJob(job, deadline)) {
+    // During fast passes, a speculative synchronous noise grid can
+    // monopolise a series of frames even as workers supply useful tiles.
+    // Yield the foreground generator sooner only while the pool is live.
+    const lod = job.node.lod;
+    const racing = !job.prepared && budgetMs <= 8 && lod.motion?.speed > 80
+      && lod.parallelSampling && prefetch.delivering(lod, t0);
+    const slice = racing ? Math.min(deadline, t0 + (blocksGround(job.node) ? 2.4 : 1.2)) : deadline;
+    if (job.node.lod.stepBuildJob(job, slice)) {
       preferredBuildParent = job.node.parent;
       job.node.lod.finishBuildJob(job);
       releaseBuild(job.node);
