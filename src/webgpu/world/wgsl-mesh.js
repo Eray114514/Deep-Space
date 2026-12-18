@@ -265,6 +265,8 @@ export class WgslWorldRenderer {
     this.materials = new WeakMap();   // material -> { version, module, layouts, pipelines }
     this.draws = new WeakMap();       // mesh -> per-mesh buffers and bind groups
     this.buffers = new WeakMap();     // BufferAttribute -> { buffer, version }
+    this.staticGroups = new WeakMap();
+    this.uploadBytes = 0;
     this.gridIndices = new Set();
     this.byteIndices = new WeakMap();
     this.samplers = new Map();
@@ -363,11 +365,7 @@ export class WgslWorldRenderer {
     this.colorLists = null;
   }
 
-  gpuBuffer(attribute, usage) {
-    if (attribute.gridTopology && !attribute.version && attribute.array === attribute.gridTopology.array) {
-      attribute = attribute.gridTopology;
-      this.gridIndices.add(attribute);
-    }
+  #bufferEntry(attribute, usage) {
     const array = attribute.array;
     let entry = this.buffers.get(attribute);
     if (!entry || entry.byteLength !== array.byteLength || (entry.usage & usage) !== usage) {
@@ -381,9 +379,20 @@ export class WgslWorldRenderer {
       const size = Math.max(4, Math.ceil(array.byteLength / 4) * 4);
       if (this.vegetation?.sources.has(attribute) || clusterInputs.has(attribute)) usage |= GPUBufferUsage.STORAGE;
       usage |= GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
-      entry = { buffer: this.streamBuffers.allocate(attribute, { size, usage }), usage, version: -1, byteLength: array.byteLength };
+      entry = { buffer: this.streamBuffers.allocate(attribute, { size, usage }), usage, version: -1,
+        byteLength: array.byteLength, staged: 0, stagingVersion: -1 };
       this.buffers.set(attribute, entry);
     }
+    return entry;
+  }
+
+  gpuBuffer(attribute, usage) {
+    if (attribute.gridTopology && !attribute.version && attribute.array === attribute.gridTopology.array) {
+      attribute = attribute.gridTopology;
+      this.gridIndices.add(attribute);
+    }
+    const array = attribute.array;
+    const entry = this.#bufferEntry(attribute, usage);
     if (entry.version !== attribute.version) {
       const ranges = attribute.updateRanges;
       if (attribute.liveVersion === attribute.version && attribute.liveComponents > 0
@@ -412,7 +421,10 @@ export class WgslWorldRenderer {
         }
         if (end > start) this.#uploadRange(entry.buffer, array, start, end);
       } else {
-        this.#uploadRange(entry.buffer, array, 0, Math.ceil(array.byteLength / 4) * 4);
+        // A camera cut can outrun speculative uploads. Complete the same
+        // buffer before binding it, restarting if the CPU mirror changed.
+        const start = entry.stagingVersion === attribute.version ? entry.staged : 0;
+        this.#uploadRange(entry.buffer, array, start, Math.ceil(array.byteLength / 4) * 4);
       }
       // Other consumers see an empty list and safely do a full upload. A
       // consumer that missed a version cannot use only the last dirty range.
@@ -424,6 +436,7 @@ export class WgslWorldRenderer {
 
   #uploadRange(buffer, array, start, end) {
     if (start === end) return;
+    this.uploadBytes += end - start;
     if (end <= array.byteLength) {
       this.device.queue.writeBuffer(buffer, start, array.buffer, array.byteOffset + start, end - start);
     } else {
@@ -431,6 +444,56 @@ export class WgslWorldRenderer {
       bytes.set(new Uint8Array(array.buffer, array.byteOffset + start, array.byteLength - start));
       this.device.queue.writeBuffer(buffer, start, bytes);
     }
+  }
+
+  // Only for immutable, non-instanced exterior layers. A partially filled
+  // buffer stays at version -1 and can never be mistaken for a drawable one.
+  stageStaticGeometry(root, budget) {
+    let work = this.staticGroups.get(root);
+    if (!work) {
+      work = [];
+      const textures = new Set();
+      root.traverse(mesh => {
+        if (!mesh.isMesh || mesh.isInstancedMesh || !mesh.material?.userData?.wgslWorld) return;
+        const state = this.meshState(mesh.material, mesh);
+        for (const slot of state.textures) {
+          const texture = state.descriptor.uniforms[slot.uniform]?.value;
+          if (!slot.texelData && texture && !texture.isRenderTargetTexture && !texture.isDepthTexture
+              && !texture.isFramebufferTexture) textures.add(texture);
+        }
+        const layout = this.vertexLayout(state, mesh.geometry);
+        if (layout.updates.length) return;
+        for (const source of layout.sources) if (source) work.push([source, GPUBufferUsage.VERTEX]);
+        if (mesh.geometry.index) work.push([mesh.geometry.index, GPUBufferUsage.INDEX]);
+      });
+      // Three owns image copies and mip generation. Give each new texture
+      // its own turn, separate from both pipeline creation and buffer writes.
+      for (const texture of textures) work.push([texture, 0]);
+      this.staticGroups.set(root, work);
+    }
+    while (work.length && budget >= 4) {
+      const [source, usage] = work[work.length - 1];
+      if (!usage) {
+        work.pop();
+        if (this.renderer.backend.get(source).texture) continue;
+        this.gpuTexture(source);
+        return work.length === 0;
+      }
+      const entry = this.#bufferEntry(source, usage);
+      if (entry.version < 0) {
+        const start = entry.stagingVersion === source.version ? entry.staged : 0;
+        const size = Math.ceil(source.array.byteLength / 4) * 4;
+        const end = Math.min(size, start + Math.floor(budget / 4) * 4);
+        this.#uploadRange(entry.buffer, source.array, start, end);
+        entry.staged = end;
+        entry.stagingVersion = source.version;
+        budget -= end - start;
+        if (end < size) return false;
+        entry.version = source.version;
+      }
+      work.pop();
+    }
+    return work.length === 0;
   }
 
   // A tree's first shadow and colour draw otherwise pack two large
@@ -821,7 +884,7 @@ export class WgslWorldRenderer {
 
   // Enumerate the variants synchronously, while the caller owns the temporary
   // layer mask and visibility. Await only GPU compilation, after restoration.
-  prewarm(scene, camera, target, { foreground, parked, temporal = false, lighting = false } = {}) {
+  prewarm(scene, camera, target, { foreground, parked, temporal = false, lighting = false, programsOnly = false } = {}) {
     this.renderer.initRenderTarget(target);
     const color = this.gpuTexture(target.texture);
     const depth = this.gpuTexture(target.depthTexture || this.renderer._textures.get(target).depthTexture);
@@ -845,7 +908,7 @@ export class WgslWorldRenderer {
         const desc = resolveWorldMaterial(material);
         if (!desc || (mesh.isPoints && !desc.pointSprites)) continue;
         const state = this.meshState(material, mesh);
-        for (const slot of state.textures) {
+        if (!programsOnly) for (const slot of state.textures) {
           const texture = desc.uniforms[slot.uniform]?.value;
           if (texture) this.gpuTexture(texture, slot.texelData);
         }

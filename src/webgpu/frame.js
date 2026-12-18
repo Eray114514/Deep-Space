@@ -456,9 +456,10 @@ export class WebGPUFramePipeline {
     }
   }
 
-  prewarm(scene, camera) {
+  prewarm(scene, camera, { programsOnly = false } = {}) {
     this.world ||= webgpuPort('world-renderer')?.(this.renderer);
     return this.world?.prewarm(scene, camera, this.sceneTarget, {
+      programsOnly,
       foreground: this.foregroundPass, parked: this.parkedInteriorPass,
       temporal: this.fsrEnabled, lighting: Boolean(this.indirectLight?.enabled),
     });

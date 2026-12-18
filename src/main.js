@@ -6559,6 +6559,48 @@ function newUniverse(seed) {
 
 // ---- spawn --------------------------------------------------------------------
 const homePortWarmKeys = new WeakMap();
+const exteriorWarmups = new WeakMap();
+// Keep the first interactive frames clear of background compilation.
+let exteriorGraceFrames = 12;
+
+// Only speculate after a playable frame. Process at most one exterior
+// layer at a time, yielding to terrain, water and plant uploads.
+function stagePortExterior(ports, world) {
+  const budget = Math.min(1024 * 1024, 4 * 1024 * 1024 - world.uploadBytes);
+  if (budget < 4) return;
+  for (const port of ports) {
+    const root = port.structure?.root;
+    if (!root?.visible || !port.group.visible || port.disposed) continue;
+    const warm = exteriorWarmups.get(root);
+    if (warm?.done || warm?.pending) continue;
+    // Avoid allocating an off-world shell when flying over the opposite
+    // hemisphere. This is a prefetch hint only, never a visibility test.
+    const p = port.planet;
+    const horizon = Math.sqrt(Math.max(0, nav.pos.distanceToSquared(p.posUniv) - p.R ** 2));
+    const reach = 2 * (port.reach || 54000);
+    const orbital = Math.sqrt(Math.max(0, (p.R + port.site.altitude + reach) ** 2 - p.R ** 2));
+    if (nav.pos.distanceTo(port.posUniv) > horizon + orbital + reach) continue;
+    if (!warm) {
+      const state = { pending: true, done: false };
+      exteriorWarmups.set(root, state);
+      nodePipeline.prepare(() => nodePipeline.prewarm(root, camera, { programsOnly: true }))
+        .catch(error => {
+          state.done = true;
+          console.warn('Exterior prewarm failed', error);
+        })
+        .finally(() => { state.pending = false; });
+    } else {
+      try {
+        warm.done = world.stageStaticGeometry(root, budget);
+      } catch (error) {
+        warm.done = true;
+        console.warn('Exterior staging failed', error);
+      }
+    }
+    return;
+  }
+}
+
 function prewarmHomePort(port) {
   if (!port?.group || !nodePipeline.prewarm) return;
   const key = [
@@ -7449,6 +7491,7 @@ function frame(rafTs) {
 
 function updateFrame(rafTs) {
   const frameCpuStart = performance.now();
+  if (nodePipeline.world) nodePipeline.world.uploadBytes = 0;
   cloudResourceManager.tickFrame();
   const realDt = clock.getDelta();
   // Paused: the full-page pause surface floats over a LIVE world. Simulation
@@ -9054,7 +9097,14 @@ function updateFrame(rafTs) {
       worldRendered = frameGpuTimer.measure(() => renderWorldFrame(), {
         skip: Boolean(nodePipeline.profiler || VOLUME_ENABLED),
       });
-      if (worldRendered) nodePipeline.framePacer?.submittedFrame?.();
+      if (worldRendered) {
+        if (loadingCleared && !arrival && !paused && (state === 'space' || state === 'walk')
+            && livePorts.length && nodePipeline.world?.stageStaticGeometry) {
+          if (exteriorGraceFrames > 0) exteriorGraceFrames--;
+          else stagePortExterior(livePorts, nodePipeline.world);
+        }
+        nodePipeline.framePacer?.submittedFrame?.();
+      }
     }
     if(worldRendered) {
       if (arrival && !document.hidden) {
