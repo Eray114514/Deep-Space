@@ -26,7 +26,7 @@ const inverse = new THREE.Quaternion();
 const clip = new THREE.Matrix4(), localView = new THREE.Matrix4();
 export const TIANQUE = Object.freeze({
   id: 'RHEA-TQ', name: '天阙港', type: 'home-port', bodyId: 'planet-0',
-  altitude: 420000, anchor: 'orbit', systemId: '0,0,0',
+  altitude: 420000, anchor: 'orbit', systemId: '0,0,0', callsign: 'TIANQUE',
 });
 
 // Blender exports orbiting and fixed assemblies separately, in metres relative
@@ -102,15 +102,20 @@ export async function decodeStation(files, material) {
   });
 }
 
+// Implements the Port contract in port.js. `site` and `bay` may be replaced
+// to stand the same structure up over another body: the berth keeps A01's
+// geometry and takes the label of the record it is given.
 export class HomePort {
-  constructor(planet, hours) {
-    this.site = TIANQUE;
+  constructor(planet, hours, { site = TIANQUE, bay = A01 } = {}) {
+    this.site = site;
+    this.bay = bay;
     this.planet = planet;
     this.posUniv = new THREE.Vector3();
     this.group = new THREE.Group();
-    this.group.name = 'Tianque / Rhea orbital';
+    this.group.name = site === TIANQUE ? 'Tianque / Rhea orbital' : 'Tianque / '+site.id;
     this.group.userData.site = this.site;
     this.blockers = [{position: planet.posUniv, radius: planet.R}];
+    this.reach = 54000;
     this.spinRate = .0185;
     this.railRate = .0074;
     this.aperture = 0;
@@ -132,7 +137,7 @@ export class HomePort {
   }
 
   gatePose(id) {
-    const bay = id==='A01' ? A01 : id==='B01' ? B01 : null;
+    const bay = id===this.bay.id || id==='A01' ? A01 : id==='B01' ? B01 : null;
     if (!bay) return null;
     const quaternion = new THREE.Quaternion().setFromAxisAngle(Y,bay.yaw);
     const position = new THREE.Vector3(bay.x,bay.y,bay.z).applyQuaternion(quaternion);

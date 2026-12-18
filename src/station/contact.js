@@ -130,6 +130,9 @@ const hit = { distance: 0, fraction: 1, fold: false };
 const fold = { fraction: 1, fold: true };
 const relative = new THREE.Vector3();
 const endpoint = new THREE.Vector3();
+// Radius that encloses a port's solid parts when it does not state its own
+// `reach`: Tianque's rim and piers, with a guard band.
+const REACH = 54000;
 
 // The bounding sphere only rejects distant queries. Sweep the entire
 // forward corridor against both meshes and the physical district catalogue,
@@ -143,13 +146,14 @@ export function portPulseRange(port,nav,direction,distance,cockpit,mode = 'plan'
   const closing = Math.max(0, nav.vel.dot(direction));
   const reserve = planning ? 115 + closing + stoppingDistance(closing) : 12;
   const probe=distance+reserve;
+  const reach=port.reach ?? REACH;
   relative.subVectors(port.posUniv,nav.pos);
   const along=relative.dot(direction);
-  if (relative.addScaledVector(direction,-THREE.MathUtils.clamp(along,0,probe)).lengthSq()>54000**2) return distance;
+  if (relative.addScaledVector(direction,-THREE.MathUtils.clamp(along,0,probe)).lengthSq()>reach**2) return distance;
   if (!port.structure || !port.services) {
     // A cold interplanetary arrival can outrun the asset fetch.
     const lateral=relative.subVectors(port.posUniv,nav.pos).addScaledVector(direction,-along).lengthSq();
-    return THREE.MathUtils.clamp(along-Math.sqrt(Math.max(0,54000**2-lateral)),0,distance);
+    return THREE.MathUtils.clamp(along-Math.sqrt(Math.max(0,reach**2-lateral)),0,distance);
   }
   port.localPoint(nav.pos,oldEye);
   port.localPoint(endpoint.copy(nav.pos).addScaledVector(direction,probe),newEye);
@@ -163,13 +167,18 @@ export function portPulseRange(port,nav,direction,distance,cockpit,mode = 'plan'
   };
   for (const layer of [port.structure,port.services]) {
     for (const obj of layer.root.children) {
-      inspect(obj,obj===layer.rotor ? port.spinRate : obj===layer.shuttle ? port.railRate : 0);
+      inspect(obj,turnRate(port,layer,obj));
     }
   }
   port.districts?.along(oldEye,newEye,port.seconds*port.spinRate,
     (obj,rotor)=>inspect(obj,rotor ? port.spinRate : 0,obj.scale));
   if (fold.fraction===1) return distance;
   return Math.max(0,probe*fold.fraction-reserve);
+}
+
+// A port without a rotating ring or a shuttle simply omits those members.
+function turnRate(port,layer,obj) {
+  return obj===layer.rotor ? port.spinRate || 0 : obj===layer.shuttle ? port.railRate || 0 : 0;
 }
 
 function offsetMount(port,nav,cockpit) {
@@ -181,15 +190,17 @@ function offsetMount(port,nav,cockpit) {
 
 export function guardExterior(port, previous, nav, cockpit) {
   if (!port.structure || !port.services || !port.group.visible) return false;
-  if (port.posUniv.distanceToSquared(nav.pos)>53000**2
-    && port.posUniv.distanceToSquared(previous)>53000**2) return false;
+  // Contact itself needs no guard band.
+  const reach=(port.reach ?? REACH)-1000;
+  if (port.posUniv.distanceToSquared(nav.pos)>reach**2
+    && port.posUniv.distanceToSquared(previous)>reach**2) return false;
   port.localPoint(previous,oldEye);
   port.localPoint(nav.pos,newEye);
   offsetMount(port,nav,cockpit);
   hit.distance = 0;
   for (const layer of [port.structure,port.services]) {
     for (const obj of layer.root.children) {
-      const rate = obj===layer.rotor ? port.spinRate : obj===layer.shuttle ? port.railRate : 0;
+      const rate = turnRate(port,layer,obj);
       const angle = rate ? port.seconds*rate : null;
       const step = rate*port.elapsed;
       // The chase ship banks and slides relative to its neutral mount.

@@ -189,7 +189,7 @@ const markup = `
 <header>
   <div class="fleet-id">
     ${icon('M2 19V8L12 3 22 8V19H17V11L12 8.5 7 11V19ZM2 22H22')}
-    飞船档案 <small>TIANQUE &nbsp; / &nbsp; A01</small>
+    飞船档案 <small data-berth>TIANQUE &nbsp; / &nbsp; A01</small>
   </div>
   <button data-close aria-label="关闭飞船档案"><span>退出</span> <kbd>ESC</kbd> ${icon('M5 5L19 19M5 19L19 5')}</button>
 </header>
@@ -296,8 +296,13 @@ export class FleetViewer {
 
   get isOpen() { return this.dialog.open; }
 
-  open() {
+  // `port` is the station whose desk was opened. It signs the dossier.
+  open(port = null) {
     if (this.isOpen) return;
+    if (port) {
+      this.find('[data-berth]').textContent =
+        `${port.site.callsign || port.site.id}   /   ${port.bay.id}`;
+    }
     clearTimeout(this.release);
     this.dialog.showModal();
     this.canvas.focus({ preventScroll: true });

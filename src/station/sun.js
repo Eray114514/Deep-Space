@@ -384,8 +384,10 @@ export class PortSun {
     u.nearSun.value=this.maps[1];
     u.midSun.value=this.maps[2];
     this.tiles=[u.farTile.value,u.nearTile.value,u.midTile.value];
-    this.tiles[0].set(0,0,47000,mapSize[0]);
-    const meshes=[...port.structure.root.children,...port.services.root.children,...port.districts.batches,...port.districts.decks];
+    // The outer map spans the whole silhouette: 47 km for Tianque.
+    this.tiles[0].set(0,0,port.shadowExtent ?? 47000,mapSize[0]);
+    const meshes=[...port.structure.root.children,...port.services.root.children,
+      ...(port.districts?.batches ?? []),...(port.districts?.decks ?? [])];
     const Backend=renderer.isWebGPURenderer ? NativeDepth : GlDepth;
     // Depth only needs position and topology. Keep one stable stream for
     // both backends, following the original moving leaf's live matrix.

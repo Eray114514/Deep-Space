@@ -14,7 +14,7 @@ import { BodyFrame, generateStellarSpec, generateSystemSpec, orbitalPosition, or
 import { buildGalaxyBackdrop, CELL, GalaxyCatalog, HOME_SYSTEM_ID } from './galaxy-layout.js';
 import { buildCivilizationSites, civilizationSitesForSystem } from './civilization.js';
 import { ArtificialHabitat, createCivilizationVisual, disposeCivilizationVisual } from './artificial-sites.js';
-import { HomePort, TIANQUE } from './station/tianque.js';
+import { portEntriesFor } from './station/registry.js';
 import { applySystemBodyTuning } from './world-config.js';
 import { adaptedStellarRgb, buildStellarLightField, referenceStellarTemperature } from './stellar-radiometry.js';
 import { SpaceRadiance } from './space-radiance.js';
@@ -427,8 +427,9 @@ export class Universe {
     }
   }
 
-  // camera-relative placement: camera sits at scene origin, the universe moves
-  relativizeSystem(sys, camPos, deferredPort) {
+  // camera-relative placement: camera sits at scene origin, the universe moves.
+  // With deferPorts the caller places every port itself, once its lens is final.
+  relativizeSystem(sys, camPos, deferPorts = false) {
     const d = camPos.distanceTo(sys.star.pos);
     const tg = clamp((6.5e9 - d) / 2.5e9, 0, 1);
     const fade = tg * tg * (3 - 2 * tg);
@@ -451,14 +452,14 @@ export class Universe {
       p.updateVisual?.(nowSec);
     }
     for (const site of sys.artificialSites || []) {
-      if (site === deferredPort) continue;
-      if (site === sys.homePort) site.place(camPos, sys.starViews);
-      else if (!site.parentBody) site.group.position.copy(site.posUniv).sub(camPos);
+      if (typeof site.place === 'function') {
+        if (!deferPorts) site.place(camPos, sys.starViews);
+      } else if (!site.parentBody) site.group.position.copy(site.posUniv).sub(camPos);
     }
   }
 
-  updateRelative(camPos, deferredPort=null) {
-    this.relativizeSystem(this.system, camPos, deferredPort);
+  updateRelative(camPos, deferPorts = false) {
+    this.relativizeSystem(this.system, camPos, deferPorts);
     if (this.fadingSystem) this.relativizeSystem(this.fadingSystem, camPos);
     if (this.nearStarsMesh) this.nearStarsMesh.position.copy(camPos).negate();
     if (this.backdropMesh) this.backdropMesh.position.copy(camPos).negate();
@@ -557,6 +558,10 @@ export class StarSystem {
     this.frames = new Map(this._specs.map((body) => [body.bodyId, new BodyFrame(body)]));
     this.bodyById = new Map();
     this.artificialSites = [];
+    // Authored orbital ports, in the order their bodies were built. homePort
+    // is the one the campaign opens in.
+    this.ports = [];
+    this.homePort = null;
     this._civilizationBuilt = false;
     this._buildIdx = 0;
     this._specOrder = new Map(this._specs.map((body, idx) => [body.bodyId, idx]));
@@ -651,12 +656,15 @@ export class StarSystem {
     this.bodyById.set(s.bodyId, planet);
     this._advanceBuildIndex();
     this.universe.group.add(planet.group);
-    // Authored home port, independent of the 64 distributed frontier sites.
-    // Publish with Rhea so it is present even during a deferred system build.
-    if (this.isHome && s.bodyId === TIANQUE.bodyId) {
-      this.homePort = new HomePort(planet, this.universe.timeHours);
-      this.artificialSites.push(this.homePort);
-      this.universe.group.add(this.homePort.group);
+    // Authored ports, independent of the 64 distributed frontier sites.
+    // Publish each with its body so it is present even during a deferred
+    // system build.
+    for (const entry of portEntriesFor(this.star.id, s.bodyId)) {
+      const port = entry.create(planet, this.universe.timeHours);
+      this.ports.push(port);
+      if (entry.opening) this.homePort = port;
+      this.artificialSites.push(port);
+      this.universe.group.add(port.group);
     }
     if (this.built) this.buildCivilization();
     return planet;
@@ -744,7 +752,7 @@ export class StarSystem {
     for (const habitat of this.planets.filter((body) => body instanceof ArtificialHabitat)) {
       habitat.followParent();
     }
-    this.homePort?.update(timeHours);
+    for (const port of this.ports) port.update(timeHours);
   }
 
   setSunExtinction(x) {
@@ -796,7 +804,7 @@ export class StarSystem {
   }
 
   dispose() {
-    if (this.homePort) this.homePort.disposed = true;
+    for (const port of this.ports) port.disposed = true;
     for (const site of this.artificialSites) {
       if (!site.parentBody) {
         this.universe.group.remove(site.group);
