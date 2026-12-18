@@ -34,7 +34,6 @@ export function previousValues(owner, camera, frame, values) {
 
 const BASE_LABELS = ['motion', 'reactive', 'composition', 'surface depth'];
 const LIGHTING_LABELS = ['material', 'probe specular'];
-const TARGET_USAGE = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
 
 export class TemporalInputs {
   constructor(device) {
@@ -48,19 +47,20 @@ export class TemporalInputs {
 
   begin(width, height, valid, jitter, lighting = false, deferClear = false) {
     const resized = this.width !== width || this.height !== height;
+    const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
     if (resized) {
       this.dispose();
       this.width = width;
       this.height = height;
       this.baseImages = temporalFormats.map((format, i) => this.device.createTexture({
-        label: 'FSR ' + BASE_LABELS[i], size: [width, height], format, usage: TARGET_USAGE,
+        label: 'FSR ' + BASE_LABELS[i], size: [width, height], format, usage,
       }));
       this.baseViews = this.baseImages.map(t => t.createView());
     }
     if (resized || this.lighting !== lighting) {
       if (lighting && !this.lightingImages.length) {
         this.lightingImages = lightingFormats.map((format, i) => this.device.createTexture({
-          label: 'FSR ' + LIGHTING_LABELS[i], size: [width, height], format, usage: TARGET_USAGE,
+          label: 'FSR ' + LIGHTING_LABELS[i], size: [width, height], format, usage,
         }));
         this.lightingViews = this.lightingImages.map(t => t.createView());
       }

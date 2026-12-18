@@ -189,7 +189,7 @@ const browser = await launchWebGPUHardwareBrowser();
 try {
   const page = await browser.newPage();
   await page.route('**/async.html', route => route.fulfill({ contentType: 'text/html',
-    body: '<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/webgpu":"/vendor/three.webgpu.js"}}</script>' }));
+    body: '<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/webgpu":"/vendor/three.webgpu.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>' }));
   await page.goto(`http://127.0.0.1:${port}/async.html`);
   const errors = [];
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
