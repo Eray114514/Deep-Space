@@ -358,6 +358,14 @@ export function flushChunkQueue(budgetMs = 7) {
       activeBuildJob.prepared = !!prefetch.jobs.get(node)?.values?.vertices;
     }
 
+    // If the original worker won the race, abandon only the private
+    // partial generator. The replacement consumes the validated payload
+    // through take(), so cancellation and parent ownership still apply.
+    if (!activeBuildJob.prepared && prefetch.jobs.get(activeBuildJob.node)?.values?.vertices) {
+      const node = activeBuildJob.node;
+      activeBuildJob = node.lod.createBuildJob(node);
+      activeBuildJob.prepared = true;
+    }
     const job = activeBuildJob;
     // Amortize the GPU upload burst too. The ready meshes can otherwise
     // exhaust an entire frame of staging buffers in a single CPU slice.
