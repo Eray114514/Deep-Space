@@ -5,7 +5,7 @@ import { TerrainHeightField } from '../src/terrain-height-field.js';
 import { cubeFaces, sampleGrid, rimOffset } from '../src/terrain-grid.js';
 import { vertexRequest, prepareVertices } from '../src/terrain-vertices.js';
 import { SurfaceMotion, streamDistance } from '../src/surface-motion.js';
-import { TerrainPrefetch } from '../src/terrain-prefetch.js';
+import { gridEdges, TerrainPrefetch } from '../src/terrain-prefetch.js';
 import { TerrainHeightOracle } from './terrain-height-oracle.js';
 import { frequencyBlend, clamp } from '../src/noise.js';
 import { makeRng } from '../src/rng.js';
@@ -257,6 +257,34 @@ for (const type of Object.keys(TYPES)) {
 }
 assert.throws(()=>TerrainHeightField.fromSnapshot({version:2}),/Unsupported/);
 
+// Same-LOD row transfer avoids five height queries per shared edge
+// vertex and must reproduce the complete grid including both corners.
+{
+  const { spec, tuning } = canonicalHomeBody();
+  const p = new Planet({ ...spec, tuning, posUniv: new THREE.Vector3(), deferRoots: true });
+  const field = TerrainHeightField.fromSnapshot(p.createGridSnapshot());
+  const n = 16, span = 1/32, frequency = p.freqAtLevel(6);
+  const lod = { focused: true, planet: { gridCellsAtLevel: () => n, freqAtLevel: () => frequency } };
+  const cell = (u0,v0) => ({ lod, face: 0, level: 6, frequency, cells:n, u0,v0,u1:u0+span,v1:v0+span });
+  const target = cell(-.96875,-.3125);
+  const expected = sampleGrid(field,target);
+  const pool = new TerrainPrefetch();
+  const x = target.u0, y = target.v0;
+  let count = 0;
+  const height = field.height.bind(field);
+  field.height = (...args) => { count++; return height(...args); };
+  for (const [u,v] of [[x,y-span],[x,y+span],[x+span,y],[x-span,y]]) {
+    const next = cell(u,v);
+    pool.remember(next,sampleGrid(field,next));
+    const edges = gridEdges(target,n);
+    count = 0;
+    assert.deepEqual(sampleGrid(field,{ ...target, edges }),expected);
+  }
+  assert.equal(count,(n-1)**2);
+  assert.equal(gridEdges({ ...target, face:1 },n), null);
+  assert.equal(gridEdges({ ...target, level:7 },n), null);
+}
+
 // Flight prediction is in metres along the surface. Neither a radial
 // dive nor a teleport is a reason to run ahead of the landing point.
 {
@@ -313,6 +341,32 @@ assert.equal(pool.jobs.size, 0);
 assert.ok(workers.every(worker => worker.closed));
 pool.pump(first);
 assert.equal(pool.slots.length, 0);
+
+// Only one successor per hot lane. Cancelling its predecessor must
+// not assign a retired tile's payload to the next request.
+{
+  const flight = new TerrainPrefetch({ threads: 24, spawn: () => ({ postMessage() {}, terminate() {} }) });
+  const land = makeTree('flyover');
+  land.motion = { speed: 500, lead: new THREE.Vector3() };
+  land.viewForward = new THREE.Vector3(0,0,1);
+  land.camLocal = new THREE.Vector3();
+  const tiles = [...nodes(land), ...nodes(land), ...nodes(land)];
+  for (const tile of tiles) tile.centerPos = new THREE.Vector3();
+  flight.pump(tiles);
+  assert.equal(flight.jobs.size, 2*flight.limit-1);
+  assert.ok(!flight.slots[0].next);
+  const slot = flight.slots[1], { busy, next } = slot;
+  flight.cancel(busy.node);
+  land.motion.speed = 0;
+  flight.pump(tiles.slice(0, 4));
+  slot.worker.onmessage({ data });
+  assert.equal(slot.busy, next);
+  assert.equal(flight.take(busy.node), undefined);
+  assert.equal(next.values, undefined);
+  slot.worker.onmessage({ data });
+  assert.equal(flight.take(next.node), data);
+  flight.stop();
+}
 
 // A full horizon cache must not lock out the next split during a descent.
 const sampler = { postMessage() {}, terminate() {} };

@@ -48,7 +48,7 @@ export function rimOffset(i, j, n) {
   return 3 * (j === 0 ? i : j === n ? n + 1 + i : (i === 0 ? 2*n + 1 : 3*n) + j);
 }
 
-export function sampleGrid(field, { face, u0, v0, u1, v1, cells, frequency, depth, level, vertices }) {
+export function sampleGrid(field, { face, u0, v0, u1, v1, cells, frequency, depth, level, vertices, edges }) {
   const project = cubeFaces[face];
   const dir = { x: 0, y: 0, z: 0, set(x, y, z) {
     const inv = 1 / Math.sqrt(x * x + y * y + z * z);
@@ -75,6 +75,20 @@ export function sampleGrid(field, { face, u0, v0, u1, v1, cells, frequency, dept
       if (parent && !((i | j) & 1)) {
         heights[index++] = parent.packed[((j >> 1) * parent.width + (i >> 1)) * parent.stride + 6];
         continue;
+      }
+      if (edges && (!i || !j || i === cells || j === cells)) {
+        const row = j === 0 ? edges[0] : j === cells ? edges[1] : null;
+        const edge = row || (i === 0 ? edges[2] : i === cells ? edges[3] : null);
+        if (edge) {
+          const base = (row ? i : j)*9;
+          heights[index] = edge[base];
+          if (lowland) lowland[index] = edge[base+1];
+          if (extra) for (let c = 0; c < 4; c++) extra[index*4+c] = edge[base+2+c];
+          const r = rimOffset(i,j,cells);
+          for (let c = 0; c < 3; c++) rim[r+c] = edge[base+6+c];
+          index++;
+          continue;
+        }
       }
       project(u0 + (u1 - u0) * (i / cells), v, dir);
       const height = field.height(dir, frequency, material);

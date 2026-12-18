@@ -4,6 +4,7 @@ import { sampleGrid } from './terrain-grid.js';
 
 let field;
 self.onmessage = ({ data }) => {
+  const start = data.measure ? performance.now() : 0;
   if (data.snapshot) field = TerrainHeightField.fromSnapshot(data.snapshot);
   const values = data.samples ?? sampleGrid(field, data);
   const transfer = [values.heights.buffer];
@@ -16,5 +17,6 @@ self.onmessage = ({ data }) => {
     if (mesh.diagonals) transfer.push(mesh.diagonals.buffer);
     transfer.push(mesh.packed.buffer, mesh.relativePositions.buffer, mesh.normals.buffer);
   }
+  if (data.measure) values.computeMs = performance.now() - start;
   self.postMessage(values, transfer);
 };
