@@ -154,6 +154,26 @@ export function bakeRelief() {
       + clamp(uplift,-165,398)*(.015+.985*high) + crossFold - scour
       + hard*(.68*spine + scarp + 74*(.32-spur));
   }
+  // Bind neighbouring spurs into larger buttresses. Small one-cell
+  // channels scratched into a steep plane used to grow at every pass,
+  // producing a comb of equally deep, equally long grooves. A resistant
+  // divide or the bank of a major tributary can keep its own headwall.
+  const mantle = blur(blur(bed, 1), 2);
+  const benches = blur(mantle, 3);
+  const shelter = grid();
+  for (let i = 0; i < count; i++) {
+    const z = local[i] - datum;
+    const x = step*(i%size), y = step*Math.floor(i/size);
+    const fault = p.nC.noise((x-.27*y)/1870,(y+.48*x)/2110,3.54);
+    const upper = smoothstep(1460,2250,z + 0.54*(local[i]-regional[i]) + 355*fault);
+    const bank = smoothstep(.055,.41,mouth[i]);
+    const fill = smoothstep(380,890,z) * (1-upper) * (1-.56*bank) * (1-.48*strength[i]);
+    shelter[i] = fill;
+    const spur = mantle[i] - benches[i];
+    const breakLine = p.nB.noise((x+420*fault)/1720,(y-.35*x)/1430,6.42);
+    const block = smoothstep(-.19,.25,breakLine) - .5;
+    bed[i] += fill * (.89*(mantle[i]-bed[i]) - .38*spur + 151*fault + 115*block*smoothstep(710,1090,z));
+  }
   const { discharge:flow, fans } = erode(bed,datum,strength);
   const valley = blur(blur(bed,1),2);
   for (let i=0;i<count;i++) {
@@ -162,7 +182,11 @@ export function bakeRelief() {
     const channel = convergence*smoothstep(-12,96,valley[i]-bed[i]);
     const cliff = clamp((bed[i]-valley[i])*.34,-41,84);
     const mass = relief[i];
-    bed[i] += high*(cliff*(.07+.17*mass+strength[i])-channel*(12+61*mass));
+    // Confine the final incision to convergent streams. Distribute
+    // colluvium over weak gullies and leave the main outlets exposed.
+    const filled = shelter[i] * (1 - .75*smoothstep(5.1,8.4,Math.log2(flow[i])));
+    bed[i] += .88*filled*(valley[i]-bed[i])
+      + high*(1-.89*filled)*(cliff*(.07+.17*mass+strength[i])-channel*(12+61*mass));
   }
   const diff = bed.map((h,i) => h-raw[i]);
   const broad = [1,2].reduce(blur,diff);

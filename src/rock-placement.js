@@ -182,7 +182,14 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
       const rise = p.height(_v.copy(up).addScaledVector(down, -sz * scale * .65 / p.R).normalize(), full) - h;
       if (rise < sy * tall * .26) continue;
       const quaternion = new Quaternion().setFromUnitVectors(Y, up);
-      origin.copy(down).applyQuaternion(quaternion.clone().invert());
+      // Follow the local bend in the contour, not just the slope
+      // measured at the cell centre. Keep the exposed face downhill.
+      const half = sx * scale * .40;
+      const east = p.height(_v.copy(up).addScaledVector(strike, half / p.R).normalize(), full);
+      const west = p.height(_v.copy(up).addScaledVector(strike, -half / p.R).normalize(), full);
+      const twist = (west-east) / (2 * half * slope);
+      origin.copy(down).addScaledVector(strike, Math.max(-.55, Math.min(.55, twist)))
+        .applyQuaternion(quaternion.clone().invert());
       quaternion.multiply(_yaw.setFromAxisAngle(Y, Math.atan2(origin.x, origin.z) + (end ? 1.24 : core ? .38 : .87) * (unit(seed, lane + 3) - .5) + .08*t));
       // Check the toe and both returns AFTER yaw. A centre-only probe
       // leaves a horizontal lip in the air where the slope falls away.
@@ -198,10 +205,19 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
         ground: p.R + h, lift: null, turn: seed & 7, footprint, reach, shade: .91 + .1 * unit(seed, lane + 4) });
       // Break up the foot across the strike and down the runout. Place
       // each fragment on its own ground, even across a cell boundary.
-      if (end) continue;
       const face = new Vector3(0,0,1).applyQuaternion(quaternion);
       const side = new Vector3(1,0,0).applyQuaternion(quaternion);
       const skew = ((seed & 7) - 3.5)*.057;
+      // Step the returns back into the hill with independent lanes
+      // so the debris fan keeps the same positions and size distribution.
+      for (let j = 0; j < 2; j++) {
+        const sideSign = end ? Math.sign(t) : (j ? -1 : 1);
+        const along = sideSign*(end ? .29 + j*.24 : .43);
+        const at = _v.copy(up).addScaledVector(side, along*sx*scale/p.R)
+          .addScaledVector(face, (end ? .17 - j*.24 : -.08)*sz*scale/p.R).normalize();
+        place('outcrop', 0, 0, 1310+4*k+j, end ? .58 : .82, at);
+      }
+      if (end) continue;
       for (let j = 0; j < 11; j++) {
         const id = 710 + 32*k + j;
         // A broken return on each side connects the exposed bed to
