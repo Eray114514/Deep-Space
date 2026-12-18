@@ -319,7 +319,7 @@ fn canopyCrowns(p: vec3f, sun: vec3f) -> vec3f {
   for (var i = 0; i < 8; i++) {
     let cell = corner + vec3f(f32(i & 1), f32((i >> 1) & 1), f32((i >> 2) & 1));
     let a = terrainHash(cell);
-    let offset = p - cell - 0.25 - 0.5 * vec3f(a,
+    let offset = p - cell - 0.17 - 0.66 * vec3f(a,
       terrainHash(cell + vec3f(17.3, 5.1, 9.7)), terrainHash(cell + vec3f(3.9, 41.7, 23.3)));
     let d = dot(offset, offset);
     if (d < best) { best = d; toward = dot(offset, sun); own = fract(a * 57.31); }
@@ -577,9 +577,10 @@ struct VOut {
       let dryBelt = exp(-pow((sinLat - 0.42) / 0.13, 2.0));
       moisture += 0.1 * exp(-pow(sinLat / 0.16, 2.0)) - 0.2 * dryBelt;
       var standField = 0.0;
+      var patchField = 0.0;
       if (U.uEarthLike != 0.0) {
-        standField = terrainField(vLocalPos.zxy * 0.00052) * 0.6
-          + terrainField(vLocalPos * 0.0031 + 3.7) * 0.4;
+        patchField = terrainField(vLocalPos * 0.0031 + 3.7);
+        standField = terrainField(vLocalPos.zxy * 0.00052) * 0.6 + patchField * 0.4;
       }
       let chill = smoothstep(0.55, 0.92, abs(nd.y) + t * 0.5);
       var forestW = clamp(vExtra.x / 0.85, 0.0, 1.0);
@@ -641,7 +642,10 @@ struct VOut {
       if (canopyReach * vExtra.w > 0.004) {
         let sunTangent = U.uCanopySun - nd * dot(nd, U.uCanopySun);
         let groveFrame = mat3x3f(0.36, 0.48, -0.8, -0.8, 0.60, 0.0, 0.48, 0.64, 0.60);
-        let groveP = groveFrame * vLocalPos * 0.012 + standField * vec3f(2.3, -3.1, 1.7);
+        // Keep the domain from folding along a single direction. Bend
+        // different axes with the coarse stand and finer patch fields.
+        let groveP = groveFrame * vLocalPos * 0.012 + standField * vec3f(1.7, -1.6, 0.9)
+          + (patchField-0.5) * vec3f(-0.74,0.12,0.78);
         // Retain some horizontal detail on a grazing slope, but filter
         // needles that are subpixel along the long axis of the footprint.
         let crownPixel = max(sqrt(max(footprintArea,0.0)), pixelMetres * 0.34);
@@ -681,9 +685,10 @@ struct VOut {
         if (crowns > 0.001) {
           // crowns stand where they fell, not in rows: bend the lattice they are counted on
           let crownP = groveFrame * groveP.yzx * 6.0;
-          let c = canopyCrowns(crownP + (terrainField(crownP * 0.23 + 3.1) - 0.5) * vec3f(0.9, -0.8, 0.7)
-            + (grove - 0.5) * vec3f(-0.8, 1.0, 1.2), groveFrame * (groveFrame * sunTangent).yzx);
-          let member = smoothstep(-0.04, 0.04, vExtra.w - 0.22 - 0.36 * c.z);
+          let c = canopyCrowns(crownP + (terrainField(crownP * 0.23 + 3.1) - 0.5) * vec3f(0.61, -0.47, 0.36)
+            + (grove - 0.5) * vec3f(-0.52, 0.63, 0.69), groveFrame * (groveFrame * sunTangent).yzx);
+          let feather = mix(0.04,0.13,smoothstep(2.0,9.0,crownPixel));
+          let member = smoothstep(-feather, feather, vExtra.w - 0.22 - 0.36 * c.z);
           canopyCover = mix(canopyCover, member, crowns);
           standing = mix(standing, member, crowns);
           relief -= crowns * 0.30 * (1.0 - canopyFar);
@@ -700,7 +705,7 @@ struct VOut {
         // beyond the local planting chart. No circular edge around the eye.
         let clumpK = (1.0-smoothstep(21.0,55.0,crownPixel))*canopyFar;
         if (clumpK > 0.001) {
-          let warped = groveFrame * groveP.zxy * 2.85 + vec3f(2.1,-1.7,1.3)*(grove-0.5);
+          let warped = groveFrame * groveP.zxy * 2.85 + vec3f(0.59,-0.43,0.61)*(grove-0.5);
           let ahead = (groveFrame * (groveFrame * sunTangent).zxy) * 0.82;
           let top = terrainField(warped);
           let light = top-terrainField(warped+ahead);
@@ -749,7 +754,8 @@ struct VOut {
           rainMix = mix(rainMix,mean.z,atlas);
           crownShade += atlas*canopyFar*(sunlight*clamp(edge,-0.34,0.29) - 0.28*pocket
             + 0.26*(mean.x-0.32) - 0.035*top.r);
-          let gapShadow = max(0.0,shadeHeight)*sunlight*canopyFar*atlas*(1.0-area);
+          let projected = max(0.0,shadeHeight + 0.18*(neighbour.r-top.r));
+          let gapShadow = min(0.62,1.42*projected)*sunlight*canopyFar*atlas*(1.0-area);
           base *= vec3f(1.0) - vec3f(0.72,0.62,0.46)*gapShadow;
         }
         canopyCover *= canopyReach;
@@ -768,7 +774,14 @@ struct VOut {
         // in sheltered ravines. Use the same stand map at all heights.
         let aspect = dot(normalize(vLocalNrm)-nd,sunTangent);
         let exposure = clamp((standField-0.5) + aspect*0.76, -0.5, 0.5);
-        let standTint = vec3f(1.0) + vec3f(0.33,0.097,-0.16)*exposure*canopyFar*sunlight;
+        // Tree groups below the up-sun shoulder receive mostly cool sky
+        // light. Resolve this at stand scale even when individual crowns
+        // have filtered away. Reuse the two existing grove samples.
+        let hollow = smoothstep(0.04,0.35,-shoulders + (0.50-grove)*0.28);
+        let rimLight = smoothstep(0.02,0.30,shoulders) * (0.52+0.48*grove);
+        let groupK = coarse*canopyFar*sunlight;
+        let bankLight = (vec3f(0.23,0.19,0.10)*rimLight - vec3f(0.36,0.30,0.21)*hollow)*groupK;
+        let standTint = vec3f(1.0) + vec3f(0.33,0.097,-0.16)*exposure*canopyFar*sunlight + bankLight;
         let canopyC = mix(U.uCanopyC, U.uCanopyRainC, rainMix) * tint * standTint;
         let leaves = mix(canopyC * understorey * max(0.22, 0.76 + (standField - 0.5) * 0.5
           + coarse * ((grove - 0.5) * 0.23 + shoulders * 0.39 * sunlight) + relief + crownShade),
@@ -1930,6 +1943,7 @@ export function portTerrainMaterial(material, planet) {
       }
     },
     terrainCaster: true,
+    gridShadowViewOnly: true,
     cascadeInvariant: true,
     code: terrainWGSL,
     layout: TERRAIN_LAYOUT,
