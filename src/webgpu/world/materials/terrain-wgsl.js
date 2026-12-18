@@ -713,7 +713,7 @@ struct VOut {
           canopyCover = saturate(canopyCover + clumpK*(rim*ragged*2.7 - 0.095*canopyCover));
           standing = saturate(standing + clumpK*rim*ragged*2.3);
           let shadow = max(0.0,-light) * (1.0-top);
-          crownShade += clumpK*((0.46*light-0.22*shadow)*sunlight + 0.21*(top-0.5) + 0.29*pores);
+          crownShade += clumpK*((0.59*light-0.36*shadow)*sunlight + 0.25*(top-0.5) + 0.22*pores);
         }
         var tint = 1.0;
         var rainMix = smoothstep(0.3,0.7,vExtra.y);
@@ -721,12 +721,25 @@ struct VOut {
           let ray = normalize(terrainDetailPosition());
           let parallax = vec2f(dot(ray,U.uStandU.xyz),dot(ray,U.uStandV.xyz));
           let stepSun = vec2f(dot(sunTangent,U.uStandU.xyz),dot(sunTangent,U.uStandV.xyz));
-          let uv = standUV - parallax * (13.0 / max(abs(dot(ray,nd)),0.34));
+          // The vertex envelope already lifts the stand. Offset only
+          // the remaining crown height, otherwise the forest slips twice
+          // across open ground at shallow angles.
+          let column = textureSampleLevel(uStand,uStandSampler,standUV,0.0);
+          let canopyHeight = clamp(column.g*64.0/max(column.r,0.08), 0.0, 48.0);
+          let envelope = smoothstep(0.60*U.uStandRange.y,1.04*U.uStandRange.y,viewDist)
+            * (1.0-smoothstep(12000.0,26000.0,viewDist));
+          let residual = canopyHeight * (1.0-column.r*envelope*atlas);
+          let uv = standUV - parallax * (residual / max(abs(dot(ray,nd)),0.34));
           let top = textureSampleLevel(uStand,uStandSampler,uv,0.0);
           let neighbour = textureSampleLevel(uStand,uStandSampler,uv + stepSun*U.uStandRange.w*1.35,0.0);
           let mean = top.gba / max(top.r,0.004);
           let shadeHeight = neighbour.g - top.g;
-          let edge = (top.r-neighbour.r)*0.36 - shadeHeight*0.92;
+          // Sunward and lee samples measure a crown bank, keeping a
+          // flat closed stand quieter than a scalloped edge or a clearing.
+          let lee = textureSampleLevel(uStand,uStandSampler,uv-stepSun*U.uStandRange.w,0.0);
+          let bank = (lee.g-neighbour.g)*0.68 + (lee.r-neighbour.r)*0.15;
+          let edge = (top.r-neighbour.r)*0.28 - shadeHeight*0.76 + bank;
+          let pocket = max(0.0, neighbour.g + lee.g - 2.0*top.g);
           let rooted = (1.0-smoothstep(0.5*U.uSlopeLo,0.7*U.uSlopeHi,slope))
             * mix(1.0,smoothstep(1.5,6.0,hgt-U.uT0),U.uHasSea);
           let area = saturate(top.r * (1.34 + 0.19*(grove-0.5))) * rooted;
@@ -734,7 +747,7 @@ struct VOut {
           canopyCover = mix(canopyCover,area,atlas);
           tint += (mean.y-0.5)*0.46*atlas;
           rainMix = mix(rainMix,mean.z,atlas);
-          crownShade += atlas*canopyFar*(sunlight*clamp(edge,-0.29,0.25)
+          crownShade += atlas*canopyFar*(sunlight*clamp(edge,-0.34,0.29) - 0.28*pocket
             + 0.26*(mean.x-0.32) - 0.035*top.r);
           let gapShadow = max(0.0,shadeHeight)*sunlight*canopyFar*atlas*(1.0-area);
           base *= vec3f(1.0) - vec3f(0.72,0.62,0.46)*gapShadow;
@@ -1917,6 +1930,7 @@ export function portTerrainMaterial(material, planet) {
       }
     },
     terrainCaster: true,
+    cascadeInvariant: true,
     code: terrainWGSL,
     layout: TERRAIN_LAYOUT,
     // Chunk morph is a vertex attribute. Group 2 depends on the planet,
