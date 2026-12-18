@@ -1434,7 +1434,9 @@ export class ChunkedLOD {
       geo.index.gridTopology = topology;
     }
     geo.isStreamedGrid = true;
-    geo.computeBoundingSphere();
+    if (payload.bounds) {
+      geo.boundingSphere = new THREE.Sphere(new THREE.Vector3().fromArray(payload.bounds), payload.bounds[3]);
+    } else geo.computeBoundingSphere();
     // Bound morph displacement by the chunk's actual parent-delta envelope
     // rather than full-planet hAmp (~8.6 km), which bloated every local ground
     // chunk's sphere across the camera and defeated camera + shadow culling.
