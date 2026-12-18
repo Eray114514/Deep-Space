@@ -5,6 +5,9 @@
 // game drives it through setState(), and setActive() pauses the planet pass
 // whenever the player is back in the cockpit.
 
+const contours = [];
+for (let level = -1.30; level <= 1.35; level += 0.17) contours.push(level);
+
 const NS = 'http://www.w3.org/2000/svg';
 const VIEW = 932;
 const CX = 466;
@@ -353,7 +356,14 @@ class SpaceExplorationDial extends HTMLElement {
     const rotation = Number(this.state.planet.rotation || 0);
     const tilt = Number(this.state.planet.lightTilt || 0);
 
-    const image = ctx.createImageData(W, H);
+    // The survey dial has its own animation clock. Keep it independent
+    // of the render loop, but redraw only for a changed pose or canvas.
+    const prev = this._planetPose;
+    if (!force && prev?.canvas === canvas && prev.phase === phase && prev.rotation === rotation
+        && prev.tilt === tilt && prev.W === W && prev.H === H) return;
+    this._planetPose = { canvas, phase, rotation, tilt, W, H };
+    if (this._image?.width !== W || this._image?.height !== H) this._image = ctx.createImageData(W, H);
+    const image = this._image;
     const data = image.data;
     const r = W * 0.495;
     const c = W * 0.5;
@@ -380,7 +390,7 @@ class SpaceExplorationDial extends HTMLElement {
 
     // procedural topographic flow lines via marching squares
     const N = 72;
-    const field = new Float32Array((N + 1) * (N + 1));
+    const field = this._field ??= new Float32Array((N + 1) * (N + 1));
     const cs = Math.cos(rotation), sn = Math.sin(rotation);
     for (let gy = 0; gy <= N; gy++) {
       const yy = (gy / N) * 2 - 1;
@@ -421,10 +431,24 @@ class SpaceExplorationDial extends HTMLElement {
       1: [[3, 0]], 2: [[0, 1]], 3: [[3, 1]], 4: [[1, 2]], 5: [[3, 2], [0, 1]], 6: [[0, 2]], 7: [[3, 2]],
       8: [[2, 3]], 9: [[0, 2]], 10: [[0, 3], [1, 2]], 11: [[1, 2]], 12: [[1, 3]], 13: [[0, 1]], 14: [[3, 0]],
     };
-    for (let level = -1.30; level <= 1.35; level += 0.17) {
-      for (let gy = 0; gy < N; gy++) for (let gx = 0; gx < N; gx++) {
-        const v00 = field[gy * (N + 1) + gx], v10 = field[gy * (N + 1) + gx + 1];
-        const v11 = field[(gy + 1) * (N + 1) + gx + 1], v01 = field[(gy + 1) * (N + 1) + gx];
+    // Visit each cell once. Bucket by the levels it actually crosses,
+    // preserving the original contour, stroke order and antialiasing.
+    const bins = this._bins ??= contours.map(() => []);
+    for (const bin of bins) bin.length = 0;
+    for (let gy = 0; gy < N; gy++) for (let gx = 0; gx < N; gx++) {
+      const i = gy * (N + 1) + gx;
+      const lo = Math.min(field[i], field[i + 1], field[i + N + 1], field[i + N + 2]);
+      const hi = Math.max(field[i], field[i + 1], field[i + N + 1], field[i + N + 2]);
+      for (let k = Math.max(0, Math.floor((lo - contours[0]) / 0.17)); k < contours.length && contours[k] < hi; k++) {
+        if (contours[k] >= lo) bins[k].push(i);
+      }
+    }
+    for (let k = 0; k < contours.length; k++) {
+      const level = contours[k];
+      for (const i of bins[k]) {
+        const gy = Math.floor(i / (N + 1)), gx = i % (N + 1);
+        const v00 = field[i], v10 = field[i + 1];
+        const v11 = field[i + N + 2], v01 = field[i + N + 1];
         const code = (v00 > level ? 1 : 0) | (v10 > level ? 2 : 0) | (v11 > level ? 4 : 0) | (v01 > level ? 8 : 0);
         const pairs = table[code];
         if (!pairs) continue;
