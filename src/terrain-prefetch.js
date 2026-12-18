@@ -111,8 +111,10 @@ export class TerrainPrefetch {
   take(node) {
     const job = this.jobs.get(node);
     const values = job?.values;
-    this.cancel(node);
+    // A timed-out worker may still beat the sliced foreground fallback.
+    // Keep ownership until we actually take a result or release the node.
     if (values) {
+      this.cancel(node);
       node.lod.sampleHits++;
       if (job.reused) node.lod.sampleReuses++;
       this.remember(node, values);
