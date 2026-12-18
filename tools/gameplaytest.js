@@ -331,7 +331,7 @@ try {
     'resumed Pointer Lock immediately owns camera look input');
 
   // Deep ocean hover (< 420 m above sea surface even when seabed is > 600 m below)
-  // must show the DIVE [L] prompt and allow diving via KeyL.
+  // must show the water-landing [L] prompt and set the hull down afloat via KeyL.
   const deepOceanDir = await page.evaluate(() => {
     const p = NMS._planet(0);
     const THREE = NMS._THREE;
@@ -354,7 +354,7 @@ try {
     }, deepOceanDir);
     await page.waitForFunction(frame => NMS.frame() > frame + 1, highHoverFrame);
     check(await page.evaluate(() => document.getElementById('land-btn').classList.contains('hidden')),
-      'deep ocean hover above 420 m sea clearance hides the dive prompt');
+      'deep ocean hover above 420 m sea clearance hides the landing prompt');
 
     await page.evaluate((dir) => {
       const p = NMS._planet(0);
@@ -364,21 +364,24 @@ try {
     // admitted frame can take longer than a fixed wall-clock delay.
     await page.waitForFunction(() => {
       const prompt = document.getElementById('land-btn');
-      return !prompt.classList.contains('hidden') && prompt.textContent.trim() === '潜入海底着陆  [L]';
+      return !prompt.classList.contains('hidden') && prompt.textContent.includes('水面降落');
     }, null, { timeout: 10000 });
     const divePrompt = await page.evaluate(() => ({
       seabedAlt: NMS.alt(),
       visible: !document.getElementById('land-btn').classList.contains('hidden'),
       text: document.getElementById('land-btn').textContent.trim(),
     }));
-    check(divePrompt.seabedAlt > 700 && divePrompt.visible && divePrompt.text === '潜入海底着陆  [L]',
-      `deep ocean hover at 150 m sea clearance shows DIVE [L] prompt (${Math.round(divePrompt.seabedAlt)} m above seabed)`);
+    check(divePrompt.visible && divePrompt.text.includes('水面降落'),
+      `deep ocean hover at 150 m sea clearance shows the water-landing [L] prompt (${Math.round(divePrompt.seabedAlt)} m above seabed)`);
     await page.keyboard.press('KeyL');
     check(['landing', 'landed'].includes(await page.evaluate(() => window.NMS.state)),
-      'KeyL over deep ocean begins seabed landing sequence');
+      'KeyL over deep ocean begins the water landing sequence');
     await page.waitForFunction(() => window.NMS.state === 'landed', null, { timeout: 120000 });
     check(await page.evaluate(() => window.NMS.state === 'landed' && window.NMS.shipViewState().viewMode === 'cockpit'),
-      'KeyL over deep ocean completes seamless landing into pilot seat on seabed');
+      'KeyL over deep ocean completes seamless landing into pilot seat');
+    const floatLanding = await page.evaluate(() => window.NMS.shipLandingState());
+    check(floatLanding.afloat && Math.abs(floatLanding.aboveSea - 0.65) < 0.9,
+      `the hull rests afloat on the surface, not the seabed ${JSON.stringify(floatLanding)}`);
   }
 
   // Local `npm run dev` sessions (`startDevServer`) enable infinite pulse

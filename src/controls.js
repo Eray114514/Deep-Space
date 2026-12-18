@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from './noise.js';
 import { DRIVE, brakeStep, stoppingDistance, stoppingTime } from './flight-drive.js';
-import { movementIntent, stepDistance, PACE } from './locomotion.js';
+import { movementIntent, stepDistance, PACE, SWIM, breaststrokeSurge } from './locomotion.js';
 import {
   TERRAIN_FOLLOW_CONFIG, speedCeilingDrag,
 } from './flight-terrain-follow.js';
@@ -23,6 +23,7 @@ const _r = new THREE.Vector3();
 const _u = new THREE.Vector3();
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
+const _w = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 const _e = new THREE.Euler();
@@ -677,6 +678,8 @@ export class WalkControls {
     onJump = null,
     onLand = null,
     onSlide = null,
+    onSplash = null,
+    onStroke = null,
   } = {}) {
     this.dom = dom;
     this.lookScale = lookScale;
@@ -686,6 +689,19 @@ export class WalkControls {
     this.onJump = onJump;
     this.onLand = onLand;
     this.onSlide = onSlide;
+    this.onSplash = onSplash;
+    this.onStroke = onStroke;
+    // Swimming (locomotion.js SWIM). `swimming` is this frame's support,
+    // `swimBlend` its eased weight for the camera, the pace and the body.
+    this.swimming = false;
+    this.swimBlend = 0;
+    this.swimPhase = 0;      // 0..1 through one stroke
+    this.swimMove = 0;       // 0 treading water .. 1 stroking
+    this.swimSprint = 0;     // 0 breaststroke .. 1 front crawl
+    this.waterDepth = 0;     // live surface above the ground under the feet
+    // False only for the underwater dev fixture (NMS.dive): the sea then
+    // carries nobody and the walker stands on the seabed, as before.
+    this.buoyant = true;
     this.active = false;
     this.planet = null;
     this.posLocal = new THREE.Vector3();   // eye position, planet-local
@@ -774,6 +790,7 @@ export class WalkControls {
     this._nod = 0;
     this._nodVel = 0;
     this.runOut = 0;
+    this.resetSwim();
     _u.copy(posLocal).normalize();
     this.frame(_u, _r, _f);                       // east in _r, north in _f
     _v.copy(viewDir).projectOnPlane(_u).normalize();
@@ -799,6 +816,33 @@ export class WalkControls {
     this.runOut = 0;
     this.eyeHeight = this.standEyeHeight;
     this.headroomLimit = Infinity;
+    this.resetSwim();
+  }
+
+  resetSwim() {
+    this.buoyant = true;
+    this.swimming = false;
+    this._swimSurfaceR = NaN;
+    this.swimBlend = 0;
+    this.swimPhase = 0;
+    this.swimMove = 0;
+    this.swimSprint = 0;
+    this.waterDepth = 0;
+  }
+
+  // Live surface of a sea the walker can be in (water, toxic), or null.
+  sampleWater(planet, localPosition) {
+    if (!planet?.hasLiquid || (planet.liquid !== 'water' && planet.liquid !== 'toxic')) return null;
+    const sample = planet.sampleWaterSurface?.(localPosition, planet.weatherHours, { normal: false });
+    return sample?.wet && Number.isFinite(sample.surfaceRadius) ? sample : null;
+  }
+
+  // Eye radius for a person put down at `dir`: standing on the ground, or
+  // afloat where the water is deeper than they are tall.
+  eyeRadiusAt(planet, dir) {
+    const stand = planet.surfaceRadius(dir) + this.standEyeHeight;
+    const water = this.sampleWater(planet, dir);
+    return water ? Math.max(stand, water.surfaceRadius + SWIM.eye) : stand;
   }
 
   // A parachute or long-fall touchdown: knees take the load, the head nods
@@ -845,7 +889,9 @@ export class WalkControls {
     const fwd = _v.copy(_f).multiplyScalar(Math.cos(this.yaw)).addScaledVector(_r, Math.sin(this.yaw));
     const right = _v2.crossVectors(fwd, _u).normalize();
 
-    const crouchHeld = Boolean(keys.KeyC || keys.ControlLeft);
+    const swimK = this.swimBlend;
+    // Nobody ducks under: afloat, the crouch key does nothing.
+    const crouchHeld = Boolean(keys.KeyC || keys.ControlLeft) && swimK < 0.5;
     const { forward: fIn, side: rIn, scale, run } = movementIntent(keys, this.touchMove, crouchHeld);
     const crouchPressed = crouchHeld && !this._wasCrouchKey;
     this._wasCrouchKey = crouchHeld;
@@ -873,7 +919,10 @@ export class WalkControls {
     const forcedCrouch = wasLow && this.headroomLimit < this.standEyeHeight - 0.05;
     this.crouching = this.sliding || crouchHeld || forcedCrouch;
     this.stance = this.sliding ? 'slide' : this.crouching ? 'crouch' : 'stand';
-    const rawTargetEye = (this.sliding ? 0.86 : this.crouching ? 1.08 : this.standEyeHeight) - this.landDip;
+    // Wading, a crouch or a landing dip stops with the chin at the water.
+    const rawTargetEye = Math.max(
+      (this.sliding ? 0.86 : this.crouching ? 1.08 : this.standEyeHeight) - this.landDip,
+      Math.min(this.standEyeHeight, this.waterDepth + SWIM.minEye + 0.05));
     const targetEye = Math.max(0.8, wasLow ? Math.min(rawTargetEye, this.headroomLimit) : rawTargetEye);
     const prevEye = this.eyeHeight;
     this.eyeHeight += (targetEye - this.eyeHeight) * (1 - Math.exp(-dt * 14));
@@ -887,7 +936,26 @@ export class WalkControls {
       if (Math.abs(this._nod) < 1e-4 && Math.abs(this._nodVel) < 1e-3) this._nod = this._nodVel = 0;
     }
     if (this.runOut > 0) this.runOut = Math.max(0, this.runOut - dt);
-    const targetRoll = this.sliding ? -0.055 : 0;
+    // Stroke clock. Treading water keeps it turning slowly; a front crawl
+    // rolls the shoulders, and the head with them.
+    const inputMag = Math.min(1, Math.hypot(fIn, rIn));
+    const stroking = inputMag > 0.05;
+    this.swimMove += ((stroking ? 1 : 0) - this.swimMove) * (1 - Math.exp(-dt * 5));
+    this.swimSprint += ((run && stroking && fIn > 0 ? 1 : 0) - this.swimSprint) * (1 - Math.exp(-dt * 3.5));
+    if (swimK > 0.01) {
+      const rate = lerp(SWIM.treadRate, lerp(SWIM.strokeRate, SWIM.sprintRate, this.swimSprint), this.swimMove);
+      const before = this.swimPhase;
+      this.swimPhase = (before + dt * rate) % 1;
+      // The hands catch the water twice in a crawl cycle, once in a breaststroke.
+      const beats = this.swimSprint > 0.5 ? 2 : 1;
+      if (this.swimMove > 0.5 && Math.floor(before * beats + 0.7) !== Math.floor(this.swimPhase * beats + 0.7)) {
+        this.onStroke?.({ sprint: this.swimSprint, speed: this.hSpeed.length(), posLocal: this.posLocal });
+      }
+    } else {
+      this.swimPhase = 0;
+    }
+    const crawlRoll = swimK * this.swimMove * this.swimSprint * 0.045 * Math.sin(this.swimPhase * Math.PI * 2);
+    const targetRoll = this.sliding ? -0.055 : crawlRoll;
     this._rollTilt += (targetRoll - this._rollTilt) * (1 - Math.exp(-dt * 12));
 
     this.running = run && !this.sliding && (fIn !== 0 || rIn !== 0);
@@ -901,8 +969,22 @@ export class WalkControls {
     } else {
       _f.set(0, 0, 0).addScaledVector(fwd, fIn).addScaledVector(right, rIn);
       _f.multiplyScalar(scale);
+      // Water drags at the legs from the knee up; chest deep, a run is a wade.
+      const wade = smoothstep(0.35, 1.3, this.waterDepth) * (1 - swimK);
+      if (wade > 0) _f.multiplyScalar(1 - 0.56 * wade);
+      if (swimK > 0) {
+        // Afloat the pace is the stroke's, in surges, and slower any way but ahead.
+        const ahead = inputMag > 0.05 ? Math.max(0, fIn) / Math.hypot(fIn, rIn) : 0;
+        const surge = lerp(breaststrokeSurge(this.swimPhase), 1, this.swimSprint);
+        const pace = lerp(SWIM.speed, SWIM.sprint, this.swimSprint) * surge * (0.66 + 0.34 * ahead);
+        _w.set(0, 0, 0).addScaledVector(fwd, fIn).addScaledVector(right, rIn);
+        if (_w.lengthSq() > 1) _w.normalize();
+        _f.lerp(_w.multiplyScalar(pace), swimK);
+      }
       // smooth accelerate / decelerate; a touchdown run-out keeps momentum
-      this.hSpeed.lerp(_f, 1 - Math.exp(-dt * lerp(PACE.response, 1.6, clamp(this.runOut / 0.8, 0, 1))));
+      const response = lerp(lerp(PACE.response, 1.6, clamp(this.runOut / 0.8, 0, 1)),
+        SWIM.response, Math.max(swimK, wade * 0.6));
+      this.hSpeed.lerp(_f, 1 - Math.exp(-dt * response));
     }
     this.posLocal.addScaledVector(this.hSpeed, dt);
 
@@ -911,22 +993,59 @@ export class WalkControls {
     _u.copy(this.posLocal).multiplyScalar(1 / r);
     r += this.eyeHeight - prevEye;
     const preLandingVr = this.vR;
-    this.vR -= p.gravity * dt;
-    if (this.grounded && (keys.Space || this.touchJump)) {
+    const groundR = p.R + p.height(_u, p.fullMaxFreq) + this.eyeHeight;
+    // Water deeper than the walker is tall carries them: the eye line rides
+    // the live surface, bobbing with the stroke, and gravity is the water's
+    // to answer. Shallower than that they stand on the bottom and wade.
+    const water = this.buoyant ? this.sampleWater(p, this.posLocal) : null;
+    const surfaceR = water ? water.surfaceRadius : -Infinity;
+    this.waterDepth = water ? Math.max(0, surfaceR - (groundR - this.eyeHeight)) : 0;
+    const cycle = this.swimPhase * Math.PI * 2;
+    const strokeBob = lerp(0.024 * Math.sin(cycle),
+      lerp(0.05 * Math.sin(cycle - 1.2), 0.016 * Math.sin(cycle * 2), this.swimSprint), this.swimMove);
+    const floatR = surfaceR + SWIM.eye + strokeBob * swimK;
+    const wasSwimming = this.swimming;
+    // Judged standing, so ducking in the shallows is never a way to float.
+    const standR = groundR - this.eyeHeight + this.standEyeHeight;
+    if (water && floatR > standR + 0.02 && r - floatR < SWIM.capture) {
+      const step = Math.min(dt, 0.05);
+      if (!wasSwimming && this.vR < -2.2) this.onSplash?.(Math.min(1, -this.vR / 9));
+      // A floating body goes up and down with the swell under it; the spring
+      // only settles the head to its line after a drop or a stroke.
+      if (wasSwimming && Number.isFinite(this._swimSurfaceR)) {
+        r += clamp(surfaceR - this._swimSurfaceR, -0.5, 0.5);
+      }
+      this._swimSurfaceR = surfaceR;
+      this.vR += (-SWIM.spring * (r - floatR) - SWIM.damping * this.vR) * step;
+      r += this.vR * step;
+      const floor = Math.max(surfaceR + SWIM.minEye, groundR);
+      if (r < floor) { r = floor; this.vR = Math.max(0, this.vR); }
       if (this.sliding) {
         this.sliding = false;
         this.onSlide?.('stop');
       }
-      this.vR = Math.sqrt(2 * p.gravity * 1.4);
+      this.swimming = true;
       this.grounded = false;
-      this.touchJump = false;   // latched: a quick tap survives slow frames
-      this.onJump?.();
+      this.touchJump = false;
+    } else {
+      this.swimming = false;
+      this._swimSurfaceR = NaN;
+      this.vR -= p.gravity * dt;
+      if (this.grounded && (keys.Space || this.touchJump)) {
+        if (this.sliding) {
+          this.sliding = false;
+          this.onSlide?.('stop');
+        }
+        this.vR = Math.sqrt(2 * p.gravity * 1.4);
+        this.grounded = false;
+        this.touchJump = false;   // latched: a quick tap survives slow frames
+        this.onJump?.();
+      }
+      r += this.vR * dt;
+      const snapTol = wasGrounded && this.vR <= 0 ? 0.24 : 0;
+      if (r <= groundR + snapTol) { r = groundR; this.vR = 0; this.grounded = true; }
+      else if (r > groundR + 0.01) this.grounded = false;
     }
-    r += this.vR * dt;
-    const groundR = p.R + p.height(_u, p.fullMaxFreq) + this.eyeHeight;
-    const snapTol = wasGrounded && this.vR <= 0 ? 0.24 : 0;
-    if (r <= groundR + snapTol) { r = groundR; this.vR = 0; this.grounded = true; }
-    else if (r > groundR + 0.01) this.grounded = false;
     this.posLocal.copy(_u).multiplyScalar(r);
 
     // Optional authored props share the same planet-local frame as terrain.
@@ -934,6 +1053,25 @@ export class WalkControls {
     // overhang, or replace the terrain floor with a walkable top face.
     this.headroomLimit = Infinity;
     this.resolveCollision?.(this, this.previousPosLocal);
+    // A deck or a rock under the feet ends the swim (the slipway of a
+    // floating ship, a boulder in the shallows).
+    if (this.grounded) this.swimming = false;
+    if (water) {
+      const resolvedR = this.posLocal.length();
+      if (this.grounded) {
+        // On a deck or a slipway the depth that matters is over the feet.
+        this.waterDepth = Math.max(0, surfaceR - (resolvedR - this.eyeHeight));
+      } else if (resolvedR < surfaceR + SWIM.minEye - 1e-3) {
+        // A hull overhead would press the swimmer under. The surface is as low
+        // as they go, so the hull is a wall: back to where the head was clear.
+        const clearR = Math.max(this.previousPosLocal.length(), surfaceR + SWIM.minEye);
+        this.posLocal.copy(this.previousPosLocal).setLength(clearR);
+        this.hSpeed.multiplyScalar(0.15);
+        this.vR = Math.max(0, this.vR);
+      }
+    }
+    this.swimBlend += ((this.swimming ? 1 : 0) - this.swimBlend) * (1 - Math.exp(-dt * 6));
+    if (this.swimBlend < 1e-3 && !this.swimming) this.swimBlend = 0;
 
     if (!wasGrounded && this.grounded && preLandingVr < -1.8) {
       this.onLand?.(Math.min(1, -preLandingVr / 14));

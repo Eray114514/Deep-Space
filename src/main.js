@@ -58,6 +58,7 @@ import {
   createAutoDepartSequence,
   createTakeoffSequence,
 } from './ship-landing.js';
+import { ShipFloat, evaluateFloatPad, hasFloatableSea, hullSeaLift, seaLiftAt } from './ship-float.js';
 import { SkydiveController } from './skydive.js';
 import { WEAPON_FOREGROUND_LAYER, SKYDIVE_RIG_LAYER } from './render-layers.js';
 import {
@@ -1891,6 +1892,53 @@ const flightProbeLocal = new THREE.Vector3();
 // Low-level terrain following (cushion, pitch assist, speed ceiling) and how
 // often the swept clamp below still had to catch the camera.
 const terrainFollow = new TerrainFollow();
+// A hull parked on open water rides the swell (ship-float.js).
+const shipFloat = new ShipFloat();
+// Lowest the flight camera may ride above open water (metres).
+const FLIGHT_EYE_OVER_WATER = 1.6;
+// Live sea surface above the mean sea radius under the flying hull, sampled
+// once a frame by updateWaterInteraction.
+let flightSeaLift = 0;
+
+// Radius of the liquid surface a flying hull may not pass, or null over a dry
+// world. Water carries the hull; lava and ice only stop it.
+function flightLiquidRadius(planet) {
+  if (!planet?.hasLiquid || !Number.isFinite(planet.seaRadius) || !(planet.seaRadius > 0)) return null;
+  return planet.seaRadius + (hasFloatableSea(planet) ? flightSeaLift : 0);
+}
+
+function setShipAfloat(planet, landing) {
+  ship.afloat = Boolean(landing?.afloat);
+  if (ship.afloat) shipFloat.begin(planet, landing.padLocal, landing.parkedLocalQuat);
+  else shipFloat.end();
+}
+
+function clearShipAfloat() {
+  ship.afloat = false;
+  shipFloat.end();
+}
+
+// The parked pose of a floating hull is rewritten in place each frame. A
+// scripted landing or recall aims at that same pose, so while one runs only
+// its height follows the sea; a liftoff owns the hull outright.
+function updateShipFloat(dt) {
+  if (!ship.afloat) return;
+  if (!ship.parkedLocal || !ship.parkedLocalQuat || ship.parkedPlanet !== shipFloat.planet
+    || ship.hoverMode || ship.orbitalStandby) {
+    clearShipAfloat();
+    return;
+  }
+  if (state === 'takeoff') return;
+  shipFloat.update(dt, ship, { heaveOnly: state === 'landing' || recallInFlight });
+}
+
+function shipWaterSplash(planet, shipLocal, strength = 1) {
+  if (!hasFloatableSea(planet) || !shipLocal) return;
+  waterInteraction.setPlanet(planet.seed);
+  waterInteraction.inject(
+    new THREE.Vector3().copy(shipLocal).normalize().multiplyScalar(planet.seaRadius),
+    { strength: 1.7 * strength, speed: 8.8, foam: 1.25 * strength, kind: 'impact' });
+}
 let flightTerrainContacts = 0;
 let terrainFollowEnabled = true;   // dev A/B switch: NMS.setTerrainFollow(false)
 const _m = new THREE.Matrix4();
@@ -2053,6 +2101,23 @@ const walkCtl = new WalkControls(renderer.domElement, {
   onJump: () => surfaceGameplay.onWalkJump(),
   onLand: (impact01) => surfaceGameplay.onWalkLand(impact01),
   onSlide: (phase) => surfaceGameplay.onWalkSlide(phase),
+  // Dropping into the sea from a ramp, a rock or a jump.
+  onSplash: (impact01) => {
+    const planet = walkCtl.planet;
+    if (!planet) return;
+    audio.cue('water-splash');
+    waterInteraction.setPlanet(planet.seed);
+    waterInteraction.inject(_v4.copy(walkCtl.posLocal).normalize().multiplyScalar(planet.seaRadius),
+      { strength: 0.7 + 0.6 * impact01, speed: 6.2, foam: 0.6 + 0.4 * impact01, kind: 'impact' });
+  },
+  onStroke: (info) => {
+    surfaceGameplay.onSwimStroke(info);
+    const planet = walkCtl.planet;
+    if (!planet) return;
+    waterInteraction.setPlanet(planet.seed);
+    waterInteraction.inject(_v4.copy(walkCtl.posLocal).normalize().multiplyScalar(planet.seaRadius),
+      { strength: 0.34 + 0.2 * info.sprint, speed: 4.6 + info.speed, foam: 0.3 + 0.3 * info.sprint });
+  },
 });
 
 // Abort any pulse: finish its remaining displacement visuals as an echo, but
@@ -3796,6 +3861,22 @@ function parkShipNear(planet, landDir) {
     if (bestEval && bestScore < 1.3) break;
   }
   const dryFound = Boolean(bestEval);
+  if (!bestEval && hasFloatableSea(planet)) {
+    // Nowhere dry within reach: the ship waits on the water instead.
+    for (const rad of [22, 30, 40]) {
+      for (let k = 0; k < 12 && !bestEval; k++) {
+        const a = (k / 12) * Math.PI * 2;
+        cand.copy(up)
+          .addScaledVector(e1, (Math.cos(a) * rad) / planet.R)
+          .addScaledVector(e2, (Math.sin(a) * rad) / planet.R)
+          .normalize();
+        const candidateForward = cand.clone().sub(up).projectOnPlane(cand).normalize();
+        if (candidateForward.lengthSq() < 1e-4) candidateForward.copy(e1);
+        bestEval = evaluateFloatPad(planet, cand, candidateForward, { horizonQuat });
+      }
+      if (bestEval) break;
+    }
+  }
   if (!bestEval) {
     cand.copy(up).addScaledVector(e1, 22 / planet.R).normalize();
     const candidateForward = cand.clone().sub(up).projectOnPlane(cand).normalize();
@@ -3815,14 +3896,17 @@ function parkShipNear(planet, landDir) {
   ship.parkedLocalQuat = bestEval.parkedLocalQuat;
   ship.setParked(bestEval.padUniv, bestEval.parkedWorldQuat);
   ship.parkAmt = 1;
-  const parkFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(bestEval.parkedLocalQuat);
-  vegetationDisturbance.setPlanet(planet.bodyId || planet.seed, planet);
-  const padGround = groundPointUnder(planet, bestEval.padLocal, new THREE.Vector3());
-  vegetationDisturbance.addScar(padGround, LANDING_SCAR_RADIUS, {
-    fwd: parkFwd,
-    planet,
-    instant: true,
-  });
+  setShipAfloat(planet, bestEval);
+  if (!bestEval.afloat) {
+    const parkFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(bestEval.parkedLocalQuat);
+    vegetationDisturbance.setPlanet(planet.bodyId || planet.seed, planet);
+    const padGround = groundPointUnder(planet, bestEval.padLocal, new THREE.Vector3());
+    vegetationDisturbance.addScar(padGround, LANDING_SCAR_RADIUS, {
+      fwd: parkFwd,
+      planet,
+      instant: true,
+    });
+  }
   return { ...bestEval, dryFound };
 }
 
@@ -3853,9 +3937,10 @@ let scriptedFlightSpd = 0;
 let _landingProbeAt = -1;
 let _landingProbeBody = null;
 let _landingProbeLandable = true;
+let _landingProbeAfloat = false;
 const _landingProbePos = new THREE.Vector3(Infinity, Infinity, Infinity);
 
-function evaluateFlightLanding(planet, allowSubmerged = false) {
+function evaluateFlightLanding(planet) {
   const chaseLead = (1 - (shipView.viewBlend ?? 1)) * 30;
   const refWorld = _v4.copy(nav.pos);
   if (chaseLead > 0.1) {
@@ -3867,7 +3952,8 @@ function evaluateFlightLanding(planet, allowSubmerged = false) {
     .multiply(nav.quat).normalize();
   return findLandingSite(planet, shipLocal, shipLocalQuat, {
     horizonQuat,
-    allowSubmerged,
+    floatPad: hasFloatableSea(planet)
+      ? (dir, fwd) => evaluateFloatPad(planet, dir, fwd, { horizonQuat }) : null,
     clearPad: local => rockField.clearPad(planet, local),
   });
 }
@@ -3882,8 +3968,9 @@ function probeCanTripodLand(planet) {
   _landingProbeAt = now;
   _landingProbeBody = planet;
   _landingProbePos.copy(nav.pos);
-  const res = evaluateFlightLanding(planet, false);
+  const res = evaluateFlightLanding(planet);
   _landingProbeLandable = Boolean(res?.landable);
+  _landingProbeAfloat = Boolean(res?.landable && res.afloat);
   return _landingProbeLandable;
 }
 
@@ -3895,6 +3982,7 @@ function enterHighHover(planet, minClearance = 92) {
   ship.orbitalStandby = false;
   ship.hoverMode = 'high';
   ship.gearOffsets = [0, 0, 0];
+  clearShipAfloat();
   recallInFlight = false;
 
   const seq = createHoverEntrySequence({
@@ -3946,6 +4034,8 @@ function enterHighHover(planet, minClearance = 92) {
 
 // Seamless landing or atmospheric hover entry (zero camera cuts):
 // - Below 420 m over landable terrain: 3-pad tripod landing into `landed`.
+// - Below 420 m over open water: the hull settles onto the surface and floats,
+//   gear stowed, riding the swell (ship-float.js).
 // - Below 420 m over steep/rugged terrain (> 15.5° or rocky): enters stationary
 //   level hover (`hoverMode = 'high'`) so the pilot can open the rear ramp and skydive!
 // - Above the landing band L arrests flight at the pilot's chosen altitude.
@@ -3980,11 +4070,7 @@ function tryLand({ hover = false } = {}) {
     return;
   }
 
-  const overOpenWater = Boolean(hasDiveableOcean(planet)
-    && (waterSurfaceHeight < 2
-      || (nav.pos.distanceTo(planet.posUniv) - planet.seaRadius) < nearestAlt - 1.5));
-
-  const landing = evaluateFlightLanding(planet, overOpenWater);
+  const landing = evaluateFlightLanding(planet);
 
   if (!landing.landable) {
     enterHighHover(planet, 92);
@@ -3999,15 +4085,17 @@ function tryLand({ hover = false } = {}) {
   ship.parkedLocal = landing.padLocal;
   ship.parkedLocalQuat = landing.parkedLocalQuat;
   ship.setParked(landing.padUniv, landing.parkedWorldQuat);
+  const afloat = Boolean(landing.afloat);
+  setShipAfloat(planet, landing);
 
   const landingFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(landing.parkedLocalQuat);
   vegetationDisturbance.setPlanet(planet.bodyId || planet.seed, planet);
   const padGround = groundPointUnder(planet, landing.padLocal, new THREE.Vector3());
-  const landingScar = vegetationDisturbance.addScar(padGround, LANDING_SCAR_RADIUS, {
+  const landingScar = afloat ? null : vegetationDisturbance.addScar(padGround, LANDING_SCAR_RADIUS, {
     fwd: landingFwd,
     planet,
   });
-  const woodCover = woodlandCoverAt(planet, padGround);
+  const woodCover = afloat ? 0 : woodlandCoverAt(planet, padGround);
   if (woodCover > 0.18) audio.cue('treefall', { density: clamp(woodCover, 0.25, 1), delay: 0.15 });
 
   const seq = createLandingSequence({
@@ -4017,8 +4105,11 @@ function tryLand({ hover = false } = {}) {
     nav,
     camera,
     landing,
-    allowSubmerged: overOpenWater,
-    onTouchdown: () => audio.cue('touchdown'),
+    onTouchdown: () => {
+      if (!afloat) { audio.cue('touchdown'); return; }
+      audio.cue('water-splash');
+      shipWaterSplash(planet, landing.padLocal, 1);
+    },
     onCockpitReached: () => {
       ui.setCockpitView(true);
       ui.setHudMode('space');
@@ -4034,11 +4125,12 @@ function tryLand({ hover = false } = {}) {
   addTween(seq.duration, (k) => {
     const { descent } = seq.step(k);
     scriptedFlightSpd = entrySpd * (1 - descent);
+    if (!landingScar) return;
     vegetationDisturbance.setFell(landingScar, (descent - 0.05) / 0.80);
     vegetationDisturbance.setScarBlast(landingScar, smoothstep(0.02, 0.38, descent) * (1 - smoothstep(0.84, 1.0, k)));
     vegetationDisturbance.setDownwash(padGround, DOWNWASH_RADIUS, (0.35 + 0.65 * descent) * (1 - smoothstep(0.88, 1.0, k) * 0.75));
   }, () => {
-    vegetationDisturbance.setFell(landingScar, 1);
+    if (landingScar) vegetationDisturbance.setFell(landingScar, 1);
     scriptedFlightSpd = 0;
     ship.finishLanding();
     nodePipeline.cloudPass?.resetHistory();
@@ -4095,7 +4187,8 @@ function exteriorRampPrompt() {
   if (p.z > shipView.rampTipLocal().z - 0.35) {
     return ship.hoverMode === 'extract'
       ? '悬停接应就绪 · 沿尾舱门跑入飞船 · [F] 关闭尾舱门'
-      : '沿坡道走入飞船 · [F] 关闭尾舱门';
+      : ship.afloat ? '沿坡道游上飞船 · [F] 关闭尾舱门'
+        : '沿坡道走入飞船 · [F] 关闭尾舱门';
   }
   return '';
 }
@@ -4238,6 +4331,8 @@ function recallShip() {
   const target = findRecallSite(planet, walkCtl.posLocal, lookFwd, {
     horizonQuat,
     rampTipAt: (t) => shipView.rampTipAt(t),
+    floatPad: walkCtl.swimming && hasFloatableSea(planet)
+      ? (dir, fwd) => evaluateFloatPad(planet, dir, fwd, { horizonQuat }) : null,
   });
   if (!target) return false;
 
@@ -4250,6 +4345,7 @@ function recallShip() {
   ship.parkedLocal = target.padLocal;
   ship.parkedLocalQuat = target.parkedLocalQuat;
   ship.setParked(target.padUniv, target.parkedWorldQuat);
+  setShipAfloat(planet, target);
 
   const flyIn = createRecallFlyInSequence({
     planet,
@@ -4262,7 +4358,7 @@ function recallShip() {
   const recallFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(target.parkedLocalQuat);
   const padGround = groundPointUnder(planet, target.padLocal, new THREE.Vector3());
   vegetationDisturbance.setPlanet(planet.bodyId || planet.seed, planet);
-  const recallScar = target.mode === 'landed'
+  const recallScar = target.mode === 'landed' && !target.afloat
     ? vegetationDisturbance.addScar(padGround, LANDING_SCAR_RADIUS, { fwd: recallFwd, planet })
     : null;
   if (recallScar) {
@@ -4271,9 +4367,11 @@ function recallShip() {
   }
 
   audio.cue('recall-flyin');
-  ui.setHint(target.mode === 'hover-extract'
-    ? '附近地形陡峭 · 飞船正飞来执行超低空悬停接应，尾舱门将自动打开'
-    : '飞船正在进场着陆，尾舱门将朝着你自动打开', true);
+  ui.setHint(target.afloat
+    ? '飞船正飞来降落在水面上，尾舱坡道将朝着你放入水中'
+    : target.mode === 'hover-extract'
+      ? '附近地形陡峭 · 飞船正飞来执行超低空悬停接应，尾舱门将自动打开'
+      : '飞船正在进场着陆，尾舱门将朝着你自动打开', true);
 
   flyIn.step(0);
   addTween(flyIn.duration, (k) => {
@@ -4295,7 +4393,10 @@ function recallShip() {
     shipView.openRamp();
     shipView.rampMax = shipView.groundClampedRampMax();
     shipView.rampT = shipView.rampMax;
-    if (target.mode === 'landed') audio.cue('touchdown');
+    if (target.afloat) {
+      audio.cue('water-splash');
+      shipWaterSplash(planet, target.padLocal, 1);
+    } else if (target.mode === 'landed') audio.cue('touchdown');
   });
   return true;
 }
@@ -4356,8 +4457,7 @@ function exitShip() {
   const exitLocal = ship.parkedLocal.clone()
     .add(exitShipLocal.applyQuaternion(ship.parkedLocalQuat));
   const exitDir = exitLocal.clone().normalize();
-  const groundRadius = planet.surfaceRadius(exitDir);
-  exitLocal.copy(exitDir).multiplyScalar(groundRadius + walkCtl.eyeHeight);
+  exitLocal.copy(exitDir).multiplyScalar(walkCtl.eyeRadiusAt(planet, exitDir));
   const toShip = _v.copy(ship.parkedLocal).sub(exitLocal)
     .projectOnPlane(exitDir).normalize();
   const exitLocalQuat = horizonQuat(exitDir, toShip, new THREE.Quaternion());
@@ -4418,7 +4518,13 @@ function launchParkedShip() {
     setState('space');
     return true;
   }
-  const launchGround = highHover ? null : groundPointUnder(planet, ship.parkedLocal, new THREE.Vector3());
+  const launchGround = highHover || ship.afloat
+    ? null : groundPointUnder(planet, ship.parkedLocal, new THREE.Vector3());
+  if (ship.afloat) {
+    audio.cue('water-splash');
+    shipWaterSplash(planet, ship.parkedLocal, 0.8);
+  }
+  const fromWater = ship.afloat;
   const seq = createTakeoffSequence({ planet, ship, shipView, nav });
   seq.step(0);
   takeoffEngineBoost = highHover ? 0 : 0.25;
@@ -4426,15 +4532,16 @@ function launchParkedShip() {
   setState('takeoff');
   addTween(seq.duration, (k) => {
     seq.step(k);
-    if (launchGround) {
+    if (launchGround || fromWater) {
       takeoffEngineBoost = 0.35 + 0.65 * smoothstep(0, 0.6, k);
       scriptedFlightSpd = lerp(4, 195, smoothstep(0.04, 1.0, k));
-      vegetationDisturbance.setDownwash(launchGround, DOWNWASH_RADIUS, (1 - k) * 0.95);
     }
+    if (launchGround) vegetationDisturbance.setDownwash(launchGround, DOWNWASH_RADIUS, (1 - k) * 0.95);
   }, () => {
     takeoffEngineBoost = 0;
     scriptedFlightSpd = 0;
     seq.finish();
+    clearShipAfloat();
     ship.landingPose = null;
     ship.hoverMode = null;
     ship.orbitalStandby = false;
@@ -7044,6 +7151,7 @@ function updateWaterInteraction(dt) {
   waterTangentSpeed = 0;
   const p = nearest;
   if (!p?.hasLiquid || (p.liquid !== 'water' && p.liquid !== 'toxic')) {
+    flightSeaLift = 0;
     waterInteraction.setPlanet(null);
     return;
   }
@@ -7056,6 +7164,16 @@ function updateWaterInteraction(dt) {
   waterShipWorld.copy(nav.pos).add(ship.group.position);
   p.worldPositionToLocal(waterShipWorld, waterShipCenter);
   const hullSurface = p.sampleWaterSurface(waterShipCenter, p.weatherHours, { normal: false });
+  if (hullSurface?.wet && (state === 'space' || state === 'flyto') && hullSurface.clearance < 80) {
+    // The flying hull answers to the swell averaged along its length, eased
+    // as a heavy hull would take it.
+    _v4.set(0, 0, -1).applyQuaternion(nav.quat);
+    p.worldOffsetToLocal(_v4, _v4);
+    const lift = hullSeaLift(p, waterShipCenter, _v4);
+    flightSeaLift += (lift - flightSeaLift) * (1 - Math.exp(-Math.max(dt, 0) * 3.5));
+  } else {
+    flightSeaLift = hullSurface?.wet && Number.isFinite(hullSurface.height) ? hullSurface.height : 0;
+  }
   const hullHeight = hullSurface?.wet ? hullSurface.clearance - 2.4 : Infinity;
   const waterHeight = (state === 'space' || state === 'flyto')
     ? hullHeight : (p.sampleWaterSurface(waterLocal, p.weatherHours, { normal: false })?.clearance ?? Infinity);
@@ -7092,8 +7210,12 @@ function updateWaterInteraction(dt) {
     const immersion = smoothstep(0.02, 0.3, waterDepth)
       * (1 - smoothstep(2.6, 5.2, waterDepth));
     const treading = smoothstep(0.35, 1.15, waterDepth) * (1 - smoothstep(2.4, 4.5, waterDepth)) * 0.24;
-    const movingContact = Math.max(immersion * smoothstep(0.02, 0.65, speed), treading);
-    waterContact = Math.max(immersion, treading);
+    // Afloat, each stroke leaves its own ring (walkCtl.onStroke); only the
+    // slow pedalling of treading water is left to this timer.
+    const movingContact = walkCtl.swimming
+      ? (walkCtl.swimMove < 0.5 ? 0.2 : 0)
+      : Math.max(immersion * smoothstep(0.02, 0.65, speed), treading);
+    waterContact = walkCtl.swimming ? 1 : Math.max(immersion, treading);
     footRippleTimer -= dt;
     if (movingContact > 0.03 && footRippleTimer <= 0) {
       footRippleTimer = clamp(0.46 / Math.max(0.55, speed), 0.15, 0.68);
@@ -7398,6 +7520,7 @@ function updateFrame(rafTs) {
       }
     }
   }
+  updateShipFloat(paused ? 0 : dt);
   if (ship.parkedPlanet && universe.planets().includes(ship.parkedPlanet)
       && ship.parkedLocal && ship.parkedPosUniv && !ship.orbitalStandby) {
     ship.parkedPlanet.localPositionToWorld(ship.parkedLocal, ship.parkedPosUniv);
@@ -7537,6 +7660,10 @@ function updateFrame(rafTs) {
         cockpit: shipView.isCockpit(),
         playerPitchRate: spaceCtl.angularVelocity.x,
         thrustPose: ship.thrustPose,
+        liquidRadius: flightLiquidRadius(nearest),
+        floatable: hasFloatableSea(nearest),
+        liftCommand: spaceCtl.liftCommand,
+        thrusting: Math.abs(spaceCtl.throttleInput) > 0.05 || spaceCtl.boostLevel > 0,
       });
     } else {
       terrainFollow.reset();
@@ -7547,12 +7674,16 @@ function updateFrame(rafTs) {
     if (nearest && !nearest.isGasGiant) {
       const travel = flightStepStart.distanceTo(nav.pos);
       const steps = Math.min(12, Math.max(1, Math.ceil(travel / 3)));
+      // The sea is a floor as well. The eye sits well above the keel, so it
+      // may come closer to the water than to rock: the hull floats below it.
+      const liquidRadius = flightLiquidRadius(nearest);
+      const liquidFloor = liquidRadius === null ? -Infinity : liquidRadius - 3 + FLIGHT_EYE_OVER_WATER;
       for (let i = 1; i <= steps; i++) {
         flightProbeWorld.lerpVectors(flightStepStart, nav.pos, i / steps);
         nearest.worldPositionToLocal(flightProbeWorld, flightProbeLocal);
         const radius = flightProbeLocal.length();
         _up.copy(flightProbeLocal).multiplyScalar(1 / Math.max(radius, 1));
-        const groundRadius = Math.max(nearest.surfaceRadius(_up),
+        const groundRadius = Math.max(nearest.surfaceRadius(_up), liquidFloor,
           radius + rockField.cliffHeight(nearest, flightProbeLocal));
         const clearance = radius - groundRadius;
         if (i === steps) nearestAlt = clearance;
@@ -8012,14 +8143,10 @@ function updateFrame(rafTs) {
     && spaceCtl.speed < 4000
     ? landingClearanceMeters(nearest, nav.pos, nearestAlt)
     : Infinity;
-  const overWaterColumn = Boolean(nearest && hasDiveableOcean(nearest)
-    && (waterSurfaceHeight < 2
-      || (nav.pos.distanceTo(nearest.posUniv) - nearest.seaRadius) < nearestAlt - 1.5));
   const inLowLandBand = clearanceForLand < LANDING_CLEARANCE_METERS && nav.vel.length() < 90;
-  const overOpenWater = Boolean(inLowLandBand && overWaterColumn);
   let landPromptCode = 'LAND — walk the surface (L)';
-  if (overOpenWater) landPromptCode = 'DIVE — walk the seabed (L)';
-  else if (inLowLandBand && !probeCanTripodLand(nearest)) landPromptCode = 'HOVER_RUGGED';
+  if (inLowLandBand && !probeCanTripodLand(nearest)) landPromptCode = 'HOVER_RUGGED';
+  else if (inLowLandBand && _landingProbeAfloat) landPromptCode = 'FLOAT — set down on the water (L)';
   const berth = !paused && state==='space' && !pulseBurst && !riftRoute && !starMap?.isOpen && !ship.debugHidden
     ? dockGuidance(universe.system?.homePort,nav,shipView) : null;
   ui.showLand(!paused && (inLowLandBand || (berth==='' && touchHints)), berth==='' ? 'A01  ·  进港着陆' : landPromptCode);
@@ -8034,8 +8161,11 @@ function updateFrame(rafTs) {
     } else {
       const shipDist = parkedShipDistance();
       if (shipDist <= BOARD_DISTANCE) {
-        const modeNote = ship.hoverMode === 'extract' ? '跑上悬停尾舱门登舰' : '走至飞船尾舱按 <b>F</b> 开启舱门登舰';
+        const modeNote = ship.afloat ? '游到飞船尾舱坡道上登舰 · <b>F</b> 开关舱门'
+          : ship.hoverMode === 'extract' ? '跑上悬停尾舱门登舰' : '走至飞船尾舱按 <b>F</b> 开启舱门登舰';
         ui.setHint(`${modeNote} · 距离 ${Math.max(0, Math.round(shipDist))} m`, true);
+      } else if (walkCtl.swimming) {
+        ui.setHint(`<b>WASD</b> 游泳 · <b>Shift</b> 自由泳加速 · 飞船距离 ${Number.isFinite(shipDist) ? Math.round(shipDist) + ' m' : '未知'} · 按 <b>T</b> 呼叫飞船降落到水面`, true);
       } else {
         ui.setHint(`飞船距离 ${Number.isFinite(shipDist) ? Math.round(shipDist) + ' m' : '未知'} · 面朝空地按 <b>T</b> 呼叫飞船`, true);
       }
@@ -8079,12 +8209,12 @@ function updateFrame(rafTs) {
   // or aboard, when actually landed on the ground); taking off or hovering recalls them.
   const onGroundAroundShip = state === 'walk' || state === 'shipwalk' || state === 'landed' || state === 'boarding';
   if (surveyUnits.materials && ship.parkedPlanet && ship.parkedLocal
-    && !ship.hoverMode && !ship.orbitalStandby && !recallInFlight
+    && !ship.hoverMode && !ship.afloat && !ship.orbitalStandby && !recallInFlight
     && onGroundAroundShip
     && (state !== 'walk' || walkCtl.planet === ship.parkedPlanet)) {
     surveyUnits.deploy(ship.parkedPlanet, ship.parkedLocal);
   } else if (surveyUnits.deployed
-    && (!ship.parkedPlanet || ship.hoverMode || ship.orbitalStandby || recallInFlight
+    && (!ship.parkedPlanet || ship.hoverMode || ship.afloat || ship.orbitalStandby || recallInFlight
       || !onGroundAroundShip)) {
     surveyUnits.recall();
   }
@@ -8097,7 +8227,7 @@ function updateFrame(rafTs) {
     });
   }
   // Walking draws the rifle and leaving walk holsters it; pausing only freezes.
-  surfaceWeapons.update(dt, state === 'walk', surfaceShotDistance, {
+  surfaceWeapons.update(dt, state === 'walk' && walkCtl.swimBlend < 0.25, surfaceShotDistance, {
     paused,
     speed: walkCtl.hSpeed.length(),
     grounded: walkCtl.grounded,
@@ -9996,6 +10126,7 @@ window.NMS = {
     _v3.crossVectors(sunDir, best).normalize();
     if (_v3.lengthSq() < 0.1) _v3.set(1, 0, 0);
     walkCtl.enter(p, _v2, _v3);
+    walkCtl.buoyant = false;                  // the one way under: this fixture
     walkCtl.pitch = 0.3;                      // tilt up toward the surface glow
     walkCtl.update(0.001);
     p.localPositionToWorld(walkCtl.posLocal, nav.pos);
@@ -10003,6 +10134,60 @@ window.NMS = {
     focusPlanet = p; spaceCtl.focus = p;
     setState('walk');
     return true;
+  },
+  // afloat in open water on planet i, `aft` metres behind the stern of the
+  // ship riding the swell, facing it (or the open sea with `away`)
+  swim(i, { depth = 30, dir = null, aft = 30, side = 0, away = false } = {}) {
+    const p = universe.system.planets[i];
+    if (!p || !hasFloatableSea(p)) return false;
+    devWaterWakeFixture = null;
+    window.NMS_NOLOCK = true;
+    tweens.length = 0;
+    const sunDir = p.sunDirLocal.clone();
+    let best = dir ? new THREE.Vector3().fromArray(dir).normalize() : null, bestScore = -Infinity;
+    for (let k = 0; k < 900 && !dir; k++) {
+      const y = 1 - (2 * (k + 0.5)) / 900;
+      const r = Math.sqrt(1 - y * y), ga = k * 2.399963229728653;
+      _v.set(Math.cos(ga) * r, y, Math.sin(ga) * r);
+      const d = p.seaLevel - p.height(_v, p.fullMaxFreq);
+      if (d < 8) continue;
+      const score = -Math.abs(d - depth) * 0.2 + _v.dot(sunDir) * 25;
+      if (score > bestScore) { bestScore = score; best = _v.clone(); }
+    }
+    if (!best) return false;
+    parkShipNear(p, best);
+    if (ship.afloat) {
+      best.set(side, 0, ship.def.dims.rampHingeZ + aft).applyQuaternion(ship.parkedLocalQuat)
+        .add(ship.parkedLocal).normalize();
+    }
+    _v2.copy(best).multiplyScalar(walkCtl.eyeRadiusAt(p, best));
+    _v3.copy(ship.parkedLocal).sub(_v2).projectOnPlane(best).normalize();
+    if (_v3.lengthSq() < 0.1) _v3.set(1, 0, 0).projectOnPlane(best).normalize();
+    if (away) _v3.negate();
+    walkCtl.enter(p, _v2, _v3);
+    walkCtl.update(0.001);
+    p.localPositionToWorld(walkCtl.posLocal, nav.pos);
+    nav.quat.copy(p.frameOrientation).multiply(walkCtl.quat);
+    focusPlanet = p; spaceCtl.focus = p;
+    setState('walk');
+    return true;
+  },
+  swimState() {
+    const p = walkCtl.planet;
+    const water = p ? walkCtl.sampleWater(p, walkCtl.posLocal) : null;
+    return {
+      swimming: walkCtl.swimming,
+      blend: +walkCtl.swimBlend.toFixed(3),
+      phase: +walkCtl.swimPhase.toFixed(3),
+      move: +walkCtl.swimMove.toFixed(3),
+      sprint: +walkCtl.swimSprint.toFixed(3),
+      grounded: walkCtl.grounded,
+      depth: +walkCtl.waterDepth.toFixed(3),
+      eyeAboveWater: water ? +(walkCtl.posLocal.length() - water.surfaceRadius).toFixed(3) : null,
+      speed: +walkCtl.hSpeed.length().toFixed(3),
+      underwater: envUnderwater,
+      weaponShown: surfaceWeapons.rig.visible,
+    };
   },
   // aim the walker at the parked ship (testing the landing pad)
   faceShip() {
@@ -10084,6 +10269,13 @@ window.NMS = {
       padGaps,
       gearT: +(ship.gearT ?? 0).toFixed(3),
       parkAmt: +ship.parkAmt.toFixed(3),
+      afloat: Boolean(ship.afloat),
+      // Parked hull origin above the live sea under it (afloat: the waterline
+      // sits 0.65 m under the deck) and how far it has heeled.
+      aboveSea: ship.parkedPlanet && ship.parkedLocal && hasFloatableSea(ship.parkedPlanet)
+        ? +(ship.parkedLocal.length() - ship.parkedPlanet.seaRadius
+          - seaLiftAt(ship.parkedPlanet, ship.parkedLocal)).toFixed(3) : null,
+      heel: ship.afloat ? +Math.hypot(shipFloat.pitch, shipFloat.roll).toFixed(4) : 0,
     };
   },
   // HALCYON first-person layer: exposed for the playtest harness.

@@ -4462,6 +4462,24 @@ function zeroFpRig(r) {
   }
 }
 
+// dst = dst * (1 - w) + src * w
+function mixFpRig(dst, src, w) {
+  const keep = 1 - w;
+  dst.P.multiplyScalar(keep);
+  dst.N.multiplyScalar(keep);
+  dst.sh.multiplyScalar(keep);
+  dst.hip.multiplyScalar(keep);
+  dst.pole.multiplyScalar(keep);
+  for (let i = 0; i < 2; i++) {
+    dst.A[i].multiplyScalar(keep);
+    dst.Kp[i].multiplyScalar(keep);
+    dst.fF[i].multiplyScalar(keep);
+    dst.fU[i].multiplyScalar(keep);
+    dst.toe[i] *= keep;
+  }
+  addScaledFpRig(dst, src, w);
+}
+
 function addScaledFpRig(dst, src, w) {
   dst.P.addScaledVector(src.P, w);
   dst.N.addScaledVector(src.N, w);
@@ -4566,6 +4584,7 @@ export class FirstPersonBody {
     this.rU = makeFpRigRig();
     this.rS = makeFpRigRig();
     this.rSeat = makeFpRigRig();
+    this.rSwim = makeFpRigRig();
     this.rO = makeFpRigRig();
     this._layer = 0;
     this._frameMode = 'tangent';
@@ -4589,6 +4608,7 @@ export class FirstPersonBody {
     this.wCrouch = 0;
     this.wSlide = 0;
     this.wSeat = 0;
+    this.wSwim = 0;
     this.wSprint = 0;
     this.wAir = 0;
     this.wMove = 0;
@@ -5262,6 +5282,69 @@ export class FirstPersonBody {
     a.toe[1] = 0;
   }
 
+  // Afloat. The eye rides the surface, so the body hangs from it: nearly
+  // upright treading water, laid out behind the head for a stroke. One clock
+  // (swim.phase, owned by the walk controller) drives the legs here and the
+  // arms in ExplorerArms, so the kick lands where the controller surges.
+  //   breaststroke: glide 0-.22, pull .22-.5, hands in .5-.66, kick .68-.84
+  //   front crawl: six-beat flutter, the trunk rolling with the reaching arm
+  _solveSwim(fwd, right, eyeLocal, swim) {
+    const a = this.rSwim;
+    const move = Zt(Number(swim.move) || 0, 0, 1);
+    const sprint = Zt(Number(swim.sprint) || 0, 0, 1);
+    const ph = (((Number(swim.phase) || 0) % 1) + 1) % 1;
+    const c = ph * Math.PI * 2;
+    const tread = 1 - move;
+    const breast = move * (1 - sprint);
+    const crawl = move * sprint;
+
+    // Lean of the trunk from upright; the chest lifts on the pull.
+    const tilt = 0.40 * tread + (1.10 - 0.10 * Math.sin(c - 1.2)) * breast + 1.26 * crawl;
+    a.N.copy(eyeLocal).addScaledVector(fwd, -0.10);
+    a.N.y -= FP_GEOM.neckDrop;
+    a.P.copy(a.N).addScaledVector(WORLD_UP, -0.53 * Math.cos(tilt)).addScaledVector(fwd, -0.53 * Math.sin(tilt));
+    a.pole.copy(fwd).multiplyScalar(-1).addScaledVector(WORLD_UP, 0.35);
+    const roll = 0.42 * Math.sin(c) * crawl;
+    a.sh.copy(right).multiplyScalar(Math.cos(roll)).addScaledVector(WORLD_UP, Math.sin(roll));
+    a.hip.copy(right).multiplyScalar(Math.cos(roll * 0.4)).addScaledVector(WORLD_UP, -Math.sin(roll * 0.4));
+
+    const legTilt = tilt + 0.06 * move;
+    const axis = new THREE.Vector3().copy(fwd).multiplyScalar(-Math.sin(legTilt))
+      .addScaledVector(WORLD_UP, -Math.cos(legTilt));
+    // Frog kick: heels drawn up, whipped out and round, then closed to glide.
+    const draw = Fo(0.42, 0.66, ph) * (1 - Fo(0.68, 0.84, ph));
+    const whip = Fo(0.56, 0.72, ph) * (1 - Fo(0.74, 0.92, ph));
+    const tmp = new THREE.Vector3();
+    for (let i = 0; i < 2; i++) {
+      const side = i ? 1 : -1;
+      const pedal = c * 2 + i * Math.PI;
+      const flutter = Math.sin(c * 3 + i * Math.PI);
+      const ankle = a.A[i].set(0, 0, 0);
+      // treading water: the legs pedal under the hips
+      tmp.copy(a.P).addScaledVector(WORLD_UP, -(0.68 + 0.07 * Math.sin(pedal)))
+        .addScaledVector(fwd, 0.08 + 0.13 * Math.cos(pedal))
+        .addScaledVector(right, side * (0.17 + 0.07 * Math.sin(pedal)));
+      ankle.addScaledVector(tmp, tread);
+      tmp.copy(a.P).addScaledVector(axis, 0.78 - 0.38 * draw)
+        .addScaledVector(WORLD_UP, 0.10 * draw)
+        .addScaledVector(right, side * (0.12 + 0.30 * whip));
+      ankle.addScaledVector(tmp, breast);
+      tmp.copy(a.P).addScaledVector(axis, 0.78)
+        .addScaledVector(WORLD_UP, 0.13 * flutter)
+        .addScaledVector(right, side * 0.11);
+      ankle.addScaledVector(tmp, crawl);
+
+      a.Kp[i].set(0, 0, 0)
+        .addScaledVector(fwd, tread + 0.5 * breast + 0.4 * crawl)
+        .addScaledVector(WORLD_UP, -0.2 * tread - 0.6 * breast - crawl)
+        .addScaledVector(right, side * (0.4 * tread + (0.3 + 1.1 * draw) * breast + 0.1 * crawl));
+      a.fF[i].copy(axis).multiplyScalar(move)
+        .addScaledVector(WORLD_UP, -0.8 * tread).addScaledVector(fwd, 0.5 * tread).normalize();
+      a.fU[i].crossVectors(right, a.fF[i]).normalize();
+      a.toe[i] = 0;
+    }
+  }
+
   _solveSeated(seatPose) {
     const a = this.rSeat;
     const pivot = readVec3(seatPose.pivot, new THREE.Vector3());
@@ -5433,6 +5516,7 @@ export class FirstPersonBody {
     frameOrigin = null,
     localPos = null,
     seatPose = null,
+    swim = null,
     eyeHeight = null,
     yaw = 0,
     pitch = 0,
@@ -5496,7 +5580,9 @@ export class FirstPersonBody {
 
     this.root.visible = true;
     this.external = external;
-    this.motion = { held, seat: seatPose, pitch, lookYaw, dive, reach, release };
+    this.wSwim = swim && !dive && !hasSeatPose ? Zt(Number(swim.blend) || 0, 0, 1) : 0;
+    this.motion = { held, seat: seatPose, pitch, lookYaw, dive, reach, release,
+      swim: this.wSwim > 1e-3 ? swim : null };
     this.upper.visible = external;
     this.arms.visible = external || (!held && !foregroundArms);
     this.arms.castShadow = this.upper.castShadow = this.mesh.castShadow;
@@ -5733,6 +5819,10 @@ export class FirstPersonBody {
     if (wSlideEff > 1e-3) {
       this._solveSlide(fwd, right, clampedPitch, speed, eyeLocal, resolvedSlideDir);
       addScaledFpRig(this.rO, this.rS, wSlideEff);
+    }
+    if (this.wSwim > 1e-3) {
+      this._solveSwim(fwd, right, eyeLocal, swim);
+      mixFpRig(this.rO, this.rSwim, this.wSwim);
     }
 
     this._commitSkeleton(fwd, right);

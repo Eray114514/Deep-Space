@@ -221,6 +221,7 @@ export class Ship {
     this.parkAmt = 0;
     this.landingPose = null;
     this.hoverMode = null; // null | 'high' | 'extract'
+    this.afloat = false;   // parked on open water: gear stays stowed (ship-float.js)
     this.orbitalStandby = false;
     this.gearOffsets = [0, 0, 0];
     this.suppressHoverSway = false;
@@ -836,7 +837,7 @@ export class Ship {
    *  flight, extended for the last half of the descent. */
   updateGear(dt) {
     if (!this.ext?.gear) return;
-    const want = this.hoverMode ? 0 : THREE.MathUtils.smoothstep(this.parkAmt, 0.35, 0.85);
+    const want = this.hoverMode || this.afloat ? 0 : THREE.MathUtils.smoothstep(this.parkAmt, 0.35, 0.85);
     const goingDown = want > 0.5;
     if (this.gearGoingDown !== undefined && goingDown !== this.gearGoingDown) {
       this.emit(goingDown ? 'gear-down' : 'gear-up', [0, -0.8, -2.5]);

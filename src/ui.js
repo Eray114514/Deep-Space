@@ -377,7 +377,7 @@ export class UI {
       return;
     }
     this._landText = text;
-    this.els.land.innerHTML = formatPrompt(text.startsWith('DIVE') ? '[L] 潜入海底着陆'
+    this.els.land.innerHTML = formatPrompt(text.startsWith('FLOAT') ? '[L] 水面降落'
       : text.startsWith('HOVER_RUGGED') ? '[L] 地形崎岖 · 悬停跳伞'
       : text.startsWith('LAND') ? '[L] 自动驾驶着陆'
       : text);

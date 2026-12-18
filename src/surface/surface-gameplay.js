@@ -949,6 +949,11 @@ export class SurfaceGameplay {
     this._playSfx(`step_${surface}`, { gain, pitch: running ? 1.05 : crouching ? 0.93 : 1.0 });
   }
 
+  // One hand (or both, in a breaststroke) catching the water.
+  onSwimStroke({ sprint = 0 } = {}) {
+    this._playSfx('step_water', { gain: 0.15 + 0.09 * sprint, pitch: 0.8 + Math.random() * 0.1 });
+  }
+
   onWalkJump() {
     this._playSfx('jump', { gain: 0.34, pitch: 0.96 + Math.random() * 0.08 });
   }
@@ -1012,10 +1017,10 @@ export class SurfaceGameplay {
     // (never spawn a surface camp underneath an airborne hover-skydive or extraction ship).
     const onGroundAroundShip = state === 'walk' || state === 'shipwalk' || state === 'landed' || state === 'boarding';
     if (CAMP_ENABLED && ship?.parkedPlanet && ship.parkedLocal && !ship.orbitalStandby
-      && !ship.hoverMode && !recallInFlight && (ship.parkAmt ?? 1) > 0.95
+      && !ship.hoverMode && !ship.afloat && !recallInFlight && (ship.parkAmt ?? 1) > 0.95
       && onGroundAroundShip) {
       this.deployForwardCamp(ship.parkedPlanet, ship.parkedLocal);
-    } else if (this.campPlanet && (ship?.hoverMode || recallInFlight || !onGroundAroundShip)) {
+    } else if (this.campPlanet && (ship?.hoverMode || ship?.afloat || recallInFlight || !onGroundAroundShip)) {
       this.recallForwardCamp();
     }
 
@@ -1255,6 +1260,12 @@ export class SurfaceGameplay {
         held: surfaceWeapons?.rig.visible ? curVm?.root : null,
         release: this.grenadeCooldown / .65,
         reach: shipView?.reach && { age: shipView.t - shipView.reach.start },
+        swim: walkCtl.swimBlend > 1e-3 ? {
+          blend: walkCtl.swimBlend,
+          phase: walkCtl.swimPhase,
+          move: walkCtl.swimMove,
+          sprint: walkCtl.swimSprint,
+        } : null,
         groundHeight: surfaceAt,
         renderPos: footWorld,
         up: upWorld,

@@ -19,6 +19,9 @@ import { keys } from './controls.js';
 import { gamePrefs } from './game-prefs.js';
 import { movementIntent, stepDistance, PACE } from './locomotion.js';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from './halcyon/ship/ships/halcyon.js';
+
+// Ship-local height the ramp of a floating hull lowers to (the gear plane).
+const FLOAT_RAMP_FLOOR_Y = -2.26;
 export { CHASE_MOUNT_Y, CHASE_MOUNT_Z };
 
 const clamp = THREE.MathUtils.clamp;
@@ -1584,12 +1587,14 @@ export class ShipView {
     if (this._rampClampAt !== undefined && now - this._rampClampAt < cacheWindow
       && this._rampClampVal !== undefined
       && this._rampClampMode === this.ship.hoverMode
+      && this._rampClampAfloat === this.ship.afloat
       && this._rampClampPlanet === planet
       && this._rampClampPad === this.ship.parkedLocal
       && this._rampClampDeficit === deficit
       && this._rampEnvelopePivot === pivot) return this._rampClampVal;
     this._rampClampAt = now;
     this._rampClampMode = this.ship.hoverMode;
+    this._rampClampAfloat = this.ship.afloat;
     this._rampClampPlanet = planet;
     this._rampClampPad = this.ship.parkedLocal;
     this._rampClampDeficit = deficit;
@@ -1617,6 +1622,9 @@ export class ShipView {
     const lod = planet.lod;
     const hasRenderedRadius = typeof lod?.renderedRadiusAt === 'function';
     const envelope = this._rampEnvelope;
+    // Afloat there is no ground to stop on: the ramp lowers to where the
+    // gear would stand, a slipway reaching about a swimmer's depth of water.
+    const afloat = Boolean(this.ship.afloat);
 
     const swingClear = (t) => {
       const theta = clamp(t, 0, 1) * RAMP_MAX_SWING;
@@ -1626,6 +1634,10 @@ export class ShipView {
         const pt = envelope[i];
         const sy = hingeY + pt.dy * c - pt.dz * s;
         const sz = hingeZ + pt.dy * s + pt.dz * c;
+        if (afloat) {
+          if (sy < FLOAT_RAMP_FLOOR_Y) return false;
+          continue;
+        }
         _v.set(hingeX + pt.x, sy, sz).applyQuaternion(q).add(pad);
         const dist = _v.length();
         _v2.copy(_v).multiplyScalar(1 / Math.max(dist, 1));

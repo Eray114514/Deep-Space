@@ -109,7 +109,8 @@ export class ExplorerArms {
 
   solve(body, shoulders, fwd, right, chest, ik, write, joints) {
     const { external, wSeat, wAir, wSprint, wMove, wSlide, wCrouch, phase, time, motion } = body;
-    const { seat, held, dive, pitch } = motion;
+    const { seat, held, dive, pitch, swim } = motion;
+    const wSwim = swim && !dive ? body.wSwim || 0 : 0;
     const origin = body._localPos;
     const action = motion.reach;
     const extend = action ? smoothstep(action.age, 0, .24) * (1 - smoothstep(action.age, .30, .58)) : 0;
@@ -218,6 +219,37 @@ export class ExplorerArms {
         pole.set(sign, -.28, .42);
         curl = handle.morphTargetInfluences[0];
       }
+      // Swimming: cupped hands, the palm turned to the water it is moving.
+      let palmOut = 0, palmBack = 0;
+      if (wSwim > 0 && !socket) {
+        const move = Math.min(1, Math.max(0, swim.move || 0));
+        const sprint = Math.min(1, Math.max(0, swim.sprint || 0));
+        const phase = (((swim.phase || 0) % 1) + 1) % 1;
+        const tread = 1 - move, breast = move * (1 - sprint), crawl = move * sprint;
+        const scull = phase * 4 * Math.PI + i * .6;
+        let ahead = (.27 + .04 * Math.cos(scull)) * tread;
+        let out = (.20 + .15 * Math.sin(scull)) * tread;
+        let rise = (-.24 + .02 * Math.cos(scull * .5)) * tread;
+        const b = alongPath(BREAST_PATH, phase);
+        ahead += b[0] * breast; out += b[1] * breast; rise += b[2] * breast;
+        const armPhase = (phase + (i ? .5 : 0)) % 1;
+        const cr = alongPath(CRAWL_PATH, armPhase);
+        ahead += cr[0] * crawl; out += cr[1] * crawl; rise += cr[2] * crawl;
+        // Seen from the swimmer's own eyes the strokes ride a little higher
+        // and further out, so the reach and the catch show above the water.
+        if (!external) { ahead += .10 * move; rise += .13 * move; }
+        const pull = smoothstep(phase, .22, .36) * (1 - smoothstep(phase, .48, .62));
+        const recovery = smoothstep(armPhase, .5, .62) * (1 - smoothstep(armPhase, .88, 1));
+        palmOut = (.9 * pull * breast + .5 * Math.sin(scull) * tread) * wSwim;
+        palmBack = smoothstep(armPhase, .08, .24) * (1 - smoothstep(armPhase, .44, .56)) * crawl * wSwim;
+        swimGoal.copy(shoulder).addScaledVector(fwd, ahead)
+          .addScaledVector(right, sign * out).addScaledVector(up, rise);
+        swimPole.copy(right).multiplyScalar(sign * .9)
+          .addScaledVector(up, .2 + .8 * recovery * crawl).addScaledVector(fwd, -.3);
+        target.lerp(swimGoal, wSwim);
+        pole.lerp(swimPole, wSwim);
+        curl = lerp(curl, .1, wSwim);
+      }
       ik(shoulder, target, .30, .278, pole, elbow, wrist, .996, .20);
       write(i ? joints.rElbow : joints.lElbow, elbow);
       write(i ? joints.rHand : joints.lHand, wrist);
@@ -225,6 +257,13 @@ export class ExplorerArms {
       across.copy(right).multiplyScalar(sign).projectOnPlane(downArm);
       if (across.lengthSq() < 1e-5) across.copy(up).projectOnPlane(downArm);
       across.normalize();
+      if (wSwim > 0 && !socket) {
+        // The palm faces away from `across`: down to glide, out on the
+        // breaststroke pull, back along the body through the crawl pull.
+        palm.copy(up).addScaledVector(right, -sign * palmOut).addScaledVector(fwd, palmBack * 1.6)
+          .projectOnPlane(downArm);
+        if (palm.lengthSq() > 1e-5) across.lerp(palm.normalize(), wSwim).normalize();
+      }
       back.crossVectors(across, downArm);
       grip.setFromRotationMatrix(basis.makeBasis(back, across, downArm));
       if (press > 0 || release > 0) {
@@ -252,3 +291,25 @@ export class ExplorerArms {
 
 const goalPivot = new V();
 const stickPivot = new V(.335, .735, -.2);
+
+// Hand paths of the strokes, per arm, from its shoulder: [phase, ahead, out,
+// up] in metres, `out` away from the body's midline. See _solveSwim for the
+// clock they share with the legs.
+const BREAST_PATH = [
+  [0, .54, -.13, -.03], [.22, .54, -.13, -.03], [.50, .20, .36, -.20],
+  [.66, .14, -.10, -.22], [.92, .54, -.13, -.03], [1, .54, -.13, -.03],
+];
+const CRAWL_PATH = [
+  [0, .52, .02, -.02], [.09, .56, 0, -.05], [.27, .10, -.04, -.40], [.50, -.42, .10, -.20],
+  [.75, -.05, .22, .16], [1, .52, .02, -.02],
+];
+const pathPoint = [0, 0, 0];
+function alongPath(path, phase) {
+  let k = 1;
+  while (k < path.length - 1 && path[k][0] < phase) k++;
+  const a = path[k - 1], b = path[k];
+  const t = smoothstep((phase - a[0]) / Math.max(1e-6, b[0] - a[0]), 0, 1);
+  for (let j = 0; j < 3; j++) pathPoint[j] = lerp(a[j + 1], b[j + 1], t);
+  return pathPoint;
+}
+const swimGoal = new V(), swimPole = new V(), palm = new V();
