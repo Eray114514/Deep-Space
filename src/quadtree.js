@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { cubeFaces as FACE_FN } from './terrain-grid.js';
 import { buildVertices } from './terrain-vertices.js';
 export { skirtDropForMorph } from './terrain-vertices.js';
-import { streamDistance } from './surface-motion.js';
+import { rapidApproach, streamDistance } from './surface-motion.js';
 import { blocksGround, TerrainPrefetch } from './terrain-prefetch.js';
 
 export let GRID_CELLS = 24;            // quads per chunk edge
@@ -291,6 +291,9 @@ export function flushChunkQueue(budgetMs = 7) {
     }
   }
   let prepared = 0;
+  let preparedBytes = 0;
+  const draining = buildQueue.length >= 48 && budgetMs <= 8 && prefetch.jobs.size >= 16
+    && buildQueue.some(n => n.lod.focused && !n.lod.startupPriority && rapidApproach(n.lod.motion));
   let built = 0;
   while (buildQueue.length) {
     // A full sort of 1–2k moving priorities every frame cost more than the
@@ -328,7 +331,12 @@ export function flushChunkQueue(budgetMs = 7) {
       let node = buildQueue[bestIndex];
       const task = prefetch.jobs.get(node);
       if (!task?.values && node.lod.focused && !node.lod.startupPriority) {
-        if (ready?.lod === node.lod && (!blocksGround(node) || blocksGround(ready))) node = ready;
+        // Land and water have separate LOD objects but share the same
+        // motion on the focused body. Publish a ready sibling surface
+        // while waiting for the preferred one, never ahead of a blocker.
+        const paired = draining && node.lod.motion && ready?.lod.focused
+          && ready.lod.motion === node.lod.motion && !ready.lod.startupPriority;
+        if ((ready?.lod === node.lod || paired) && (!blocksGround(node) || blocksGround(ready))) node = ready;
         else if (Number.isFinite(budgetMs) && task && performance.now() - task.started
           < (blocksGround(node) ? 120 : 650)) break;
         // If workers are actively supplying this LOD, avoid starting
@@ -336,6 +344,14 @@ export function flushChunkQueue(budgetMs = 7) {
         // A ground blocker or a stalled pool always gets a fallback.
         else if (!task && Number.isFinite(budgetMs) && node.lod.parallelSampling && !blocksGround(node)
           && (built || prefetch.delivering(node.lod, t0))) break;
+      }
+      // Bound the publication burst by vertex footprint as well as tile
+      // count. A fine land grid is much larger than an orbital water grid.
+      const vertices = prefetch.jobs.get(node)?.values?.vertices;
+      if (draining && vertices) {
+        const bytes = vertices.packed.byteLength + (vertices.shadow?.packed.byteLength || 0);
+        if (prepared && preparedBytes + bytes > 4 * 1024 * 1024) break;
+        preparedBytes += bytes;
       }
       activeBuildJob = node.lod.createBuildJob(node);
       node.building = true;
@@ -350,7 +366,7 @@ export function flushChunkQueue(budgetMs = 7) {
     // monopolise a series of frames even as workers supply useful tiles.
     // Yield the foreground generator sooner only while the pool is live.
     const lod = job.node.lod;
-    const racing = !job.prepared && budgetMs <= 8 && lod.motion?.speed > 80
+    const racing = !job.prepared && budgetMs <= 8 && rapidApproach(lod.motion)
       && lod.parallelSampling && prefetch.delivering(lod, t0);
     const slice = racing ? Math.min(deadline, t0 + (blocksGround(job.node) ? 2.4 : 1.2)) : deadline;
     if (job.node.lod.stepBuildJob(job, slice)) {
@@ -362,7 +378,7 @@ export function flushChunkQueue(budgetMs = 7) {
     // A partial chunk consumed this frame's budget. Keeping it active avoids
     // throwing away sampled vertices, while the next frame resumes exactly
     // where this one stopped.
-    if (activeBuildJob || performance.now() >= deadline || (budgetMs <= 8 && prepared >= 6)) break;
+    if (activeBuildJob || performance.now() >= deadline || (budgetMs <= 8 && prepared >= (draining ? 10 : 6))) break;
   }
   return built;
 }

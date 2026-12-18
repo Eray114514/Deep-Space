@@ -6,10 +6,13 @@ export class FrameWorkBudget {
     this.totalMs=Math.max(0,totalMs);this.spentMs=0;this.records=[];
     this.reservations={...reservations};return this;
   }
-  run(name,preferredMs,work) {
+  // Minimum progress is explicit in the ledger. An atomic operation
+  // (e.g. publishing a coastal patch) may already have overrun its slice.
+  // Keep the minimum then, but charge its actual cost to later work.
+  run(name,preferredMs,work,minimumMs=0) {
     delete this.reservations[name];
     const reserved=Object.values(this.reservations).reduce((a,b)=>a+Math.max(0,b),0);
-    const grantMs=Math.max(0,Math.min(preferredMs,this.totalMs-this.spentMs-reserved));
+    const grantMs=Math.max(minimumMs,0,Math.min(preferredMs,this.totalMs-this.spentMs-reserved));
     const started=this.now();
     try {return work(grantMs);} finally {
       const elapsedMs=Math.max(0,this.now()-started);this.spentMs+=elapsedMs;
