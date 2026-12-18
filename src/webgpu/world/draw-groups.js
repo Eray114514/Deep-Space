@@ -75,3 +75,33 @@ export function orderTerrain(items, camera, run) {
     run.length = 0;
   }
 }
+
+// Close blades and crowns cover much of the expensive scanned ground.
+// Move only the nearest opaque terrain behind that depth. The visibility
+// pyramid still has the hills, buildings and rocks. Missing depth can
+// only keep extra instances alive, never hide one that should be visible.
+export function takeCoveredGround(items, plants, camera) {
+  if (!plants.some(p => (p.mesh || p).userData.vegetationKind === 'grassNear')) return null;
+  // Preserve order-dependent draws (including decals) and special views.
+  if (items.some(orderDependent) || plants.some(orderDependent)) return null;
+  const eye = camera.matrixWorld.elements;
+  let kept = 0, near = null;
+  for (const tile of items) {
+    if (tile.geometry?.isStreamedGrid && tile.material.userData.wgslWorld.terrainCaster && !tile.renderOrder) {
+      const m = tile.matrixWorld.elements;
+      const x = m[12] - eye[12], y = m[13] - eye[13], z = m[14] - eye[14];
+      if (x*x + y*y + z*z < 350*350) {
+        (near ??= []).push(tile);
+        continue;
+      }
+    }
+    items[kept++] = tile;
+  }
+  items.length = kept;
+  return near;
+}
+
+function orderDependent(item) {
+  const state = item.material.userData.wgslWorld.state;
+  return state?.depthWrite === false || state?.depthTest === false || (state?.blend && state.blend !== 'none');
+}
