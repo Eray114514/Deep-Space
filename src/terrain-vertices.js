@@ -626,5 +626,15 @@ export function prepareVertices(field, request, grid) {
   const task = buildVertices(body, node, cells, { ...parent, attributes }, grid);
   let step;
   do step = task.next(); while (!step.done);
-  return step.value;
+  // Match BufferGeometry.computeBoundingSphere on the final Float32
+  // positions. Avoid two full vertex walks during main-thread publication.
+  const mesh = step.value;
+  const points = mesh.relativePositions;
+  const center = new THREE.Box3().setFromArray(points).getCenter(_p0);
+  let radius2 = 0;
+  for (let i = 0; i < points.length; i += 3) {
+    radius2 = Math.max(radius2, center.distanceToSquared(_p1.fromArray(points, i)));
+  }
+  mesh.bounds = [center.x, center.y, center.z, Math.sqrt(radius2)];
+  return mesh;
 }

@@ -112,6 +112,11 @@ import { canonicalHomeBody } from './canonical-planet-fixture.js';
       frequency: p.freqAtLevel(level), vertices: vertexRequest(child) });
     const samples = sampleGrid(field, job);
     const data = prepareVertices(field, job, samples);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(data.relativePositions, 3));
+    geometry.computeBoundingSphere();
+    const { center, radius } = geometry.boundingSphere;
+    assert.deepEqual(data.bounds, [...center.toArray(), radius]);
     if (level === 4) {
       // A reversal must transfer grid ownership once, prepare the new
       // parent-relative mesh off-thread and ignore yielded foreground jobs.
@@ -355,6 +360,12 @@ assert.equal(pool.slots.length, 0);
   flight.pump(tiles);
   assert.equal(flight.jobs.size, 2*flight.limit-1);
   assert.ok(!flight.slots[0].next);
+  assert.equal(flight.slots.length, flight.limit);
+  const backlog = [...tiles, ...nodes(land), ...nodes(land)];
+  for (const tile of backlog) tile.centerPos ??= new THREE.Vector3();
+  flight.pump(backlog);
+  assert.equal(flight.slots.length, 10, 'extra samplers only on a fast pass with a backlog');
+  assert.equal(flight.jobs.size, 2*flight.flightLimit-1);
   const slot = flight.slots[1], { busy, next } = slot;
   flight.cancel(busy.node);
   land.motion.speed = 0;

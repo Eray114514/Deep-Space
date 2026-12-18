@@ -55,6 +55,9 @@ export class TerrainPrefetch {
     this.spawn = spawn ?? (typeof Worker === 'undefined' ? null : url => new Worker(url, { type: 'module' }));
     const cores = threads ?? globalThis.navigator?.hardwareConcurrency ?? 2;
     this.limit = Math.min(cores < 16 ? 3 : 8, Math.floor(cores / 3));
+    // Reserve capacity for rendering and the independent surface workers.
+    // Only borrow additional lanes while flight is outrunning the pool.
+    this.flightLimit = cores >= 24 ? 10 : this.limit;
     this.snapshots = new WeakMap();
     this.recent = new Set();
     this.bytes = 0;
@@ -130,7 +133,11 @@ export class TerrainPrefetch {
     this.queue = queue;
     this.current = current;
     if (queue.length < 4 && !this.slots.length) return;
-    const lanes = queue.length >= 12 ? this.limit : Math.min(this.limit, 3);
+    let lanes = queue.length >= 12 ? this.limit : Math.min(this.limit, 3);
+    if (this.flightLimit > lanes && queue.length >= 48 && this.jobs.size < capacity - this.flightLimit
+      && queue.some(({ lod }) => lod.focused && !lod.startupPriority && !lod.planet.depthField && lod.motion?.speed > 80)) {
+      lanes = this.flightLimit;
+    }
     if (this.timeout) {
       clearTimeout(this.timeout);
       this.timeout = null;
@@ -172,7 +179,7 @@ export class TerrainPrefetch {
           // building land synchronously while all the workers sit idle.
           // Keep two waves of land work free, even on a water-only pass
           // just before a new set of terrain children enters the queue.
-          const limit = p.depthField ? capacity - 2 * this.limit : capacity;
+          const limit = p.depthField ? capacity - 2 * Math.max(this.limit, lanes) : capacity;
           if (!cached && !urgent && this.jobs.size >= limit) continue;
           const sibling = current?.parent && node.parent === current.parent;
           const distance = Math.min(100, streamDistance(node));
