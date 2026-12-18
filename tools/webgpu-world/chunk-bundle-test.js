@@ -47,12 +47,13 @@ try {
       executions += bundles.length;
       return submit.call(this, bundles);
     };
-    async function draw(tile) {
+    async function draw(tile, budget) {
       for (const mesh of [a, b]) mesh.material.userData.wgslWorld.chunkBundles = tile;
       scene.updateMatrixWorld(true);
       renderer.setRenderTarget(target);
       renderer.clear();
       world.beginFrame(scene, camera);
+      if (budget !== undefined) world.recordingsLeft = budget;
       world.draw(scene, camera, target, 'transparent');
       const data = await renderer.readRenderTargetPixelsAsync(target, 0, 0, 64, 64);
       return new Uint16Array(data.buffer, data.byteOffset, 64 * 64 * 4).slice();
@@ -84,6 +85,12 @@ try {
         edit();
         const reference = await draw(false);
         const first = await draw(true);
+        if (name === 'initial') {
+          const direct = await draw(true, 0);
+          if (executions || direct.some((v,i) => v !== reference[i])) throw Error('deferred recording changed output');
+          const partial = await draw(true, 1);
+          if (executions !== 1 || partial.some((v,i) => v !== reference[i])) throw Error('mixed bundle/direct draw');
+        }
         const before = executions;
         const replay = await draw(true);
         let different = 0, changed = 0;

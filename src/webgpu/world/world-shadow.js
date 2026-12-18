@@ -256,9 +256,14 @@ export class WorldShadow extends ShadowSlice {
       slice.outer = i > 0;
       slice.treeReach = context.treeReach || 0;
       const period = slice.terrainOnly ? 32 : i ? 2 << i : 1;
-      const refresh = fresh || !slice.weight || this.frame % period === i % period;
+      // A movement refresh also renews the periodic deadline. On fast
+      // approaches the old fixed phase often redrew the 12 km map again
+      // one frame later. Stagger initial deadlines; never extend a period.
+      const refresh = fresh || !slice.weight || this.frame >= slice.due;
       slice.weight = slice.terrainOnly ? context.terrainWeight : 1;
       if (slice.prepare(context, light, slice.terrainOnly ? context.terrainRange : splits[i], resolution, refresh)) {
+        const phase = (i - this.frame % period + period) % period;
+        slice.due = this.frame + (fresh && phase ? phase : period);
         render(slice, this.targets[i], candidates);
       }
       this.stats.cascades[i] = slice.stats;
