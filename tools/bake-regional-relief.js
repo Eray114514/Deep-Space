@@ -176,9 +176,13 @@ export function bakeRelief() {
   }
   const { discharge:flow, fans } = erode(bed,datum,strength);
   const valley = blur(blur(bed,1),2);
+  // A steep sheet also accumulates water downhill. Deepen only
+  // streams that gather more flow than the neighbouring slope.
+  const sheet = blur(blur(flow, 1), 2);
   for (let i=0;i<count;i++) {
     const high = smoothstep(260,860,raw[i]-datum);
-    const convergence = smoothstep(1.3,5.8,Math.log2(flow[i]));
+    const convergence = smoothstep(2.4,6.6,Math.log2(flow[i]))
+      * smoothstep(.95,2.4,flow[i]/sheet[i]);
     const channel = convergence*smoothstep(-12,96,valley[i]-bed[i]);
     const cliff = clamp((bed[i]-valley[i])*.34,-41,84);
     const mass = relief[i];
@@ -207,17 +211,24 @@ export function bakeRelief() {
     if (run < 1) continue;
     const z = slopeField[i]-datum;
     const wall = smoothstep(770,1430,z)*smoothstep(.085,.42,run/(2*step));
-    const drainage = smoothstep(4,8,Math.log2(flow[i]));
+    const drainage = smoothstep(4,8,Math.log2(flow[i])) * smoothstep(.9,2,flow[i]/sheet[i]);
     const mass = wall*(1-.91*drainage)*(1-.82*smoothstep(80,270,rock[i]-slopeField[i]));
     const tx = -dy/run, ty = dx/run;
     const across = (r) => .5*(heightAt(x+tx*r,y+ty*r)+heightAt(x-tx*r,y-ty*r));
-    const apron = .55*across(1.25)+.45*across(2.8);
+    const apron = .36*across(1.25)+.39*across(2.8)+.25*across(4.5);
     const fault = p.nC.noise(x*.065,y*.079,7.23);
     const layer = (z + step*(.16*(x-centre)-.13*(y-centre)) + 148*fault)/415;
-    const sheet = p.nB.noise(x*.039+2.7,y*.046,layer);
-    const shelf = smoothstep(-.19,.25,sheet)-.5;
-    bed[i] += mass * (.78*clamp(apron-rock[i],-180,210)
-      + 131*shelf + 89*fault);
+    const layerNoise = p.nB.noise(x*.039+2.7,y*.046,layer);
+    const shelf = smoothstep(-.19,.25,layerNoise)-.5;
+    // Wide, connected outcrops displace the flank as one unit. On
+    // either side their broken toes merge into the mobile apron.
+    const strike = p.nD.noise(x*.034 + fault*.11,y*.031,8.64);
+    const resistant = smoothstep(-.26,.15,strike + .19*layerNoise);
+    const face = smoothstep(-.31,-.07,strike + .12*fault) - .52;
+    const support = mass * smoothstep(460,1050,z);
+    bed[i] += mass * (.94*clamp(apron-rock[i],-215,245)
+      + 84*shelf + 67*fault)
+      + support * (283*face + 136*shelf*resistant);
   }
   const diff = bed.map((h,i) => h-raw[i]);
   const broad = [1,2].reduce(blur,diff);
@@ -229,7 +240,6 @@ export function bakeRelief() {
   }
   // RG encodes elevation in metres, B blocked sky, A relative contributing area.
   const light = new Uint8ClampedArray(count*4);
-  const sheet = blur(blur(flow, 1), 2);
   for (let i = 0; i < count; i++) {
     const x = i%size, y = Math.floor(i/size);
     let blocked = 0;
