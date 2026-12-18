@@ -425,7 +425,9 @@ export class RockField {
     if (!this.planet || !this.ready) return;
     const start = performance.now();
     _up.copy(camLocal).normalize();
-    this.trackMotion(_up, start);
+    const motion = planet.lod?.motion;
+    if (motion?.last != null) this.drift.copy(motion.velocity);
+    else this.trackMotion(_up, start);
     for (const tier of this.tiers) {
       if (tier.cell < 100 && alt > 1800) continue;
       this.schedule(tier, _up);

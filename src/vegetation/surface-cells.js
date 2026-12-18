@@ -179,7 +179,9 @@ export class SurfaceCells {
       this.velocity.set(0,0,0);
       this.revision++;
     }
-    if (this.lastGround) {
+    const travel = planet.lod?.motion;
+    if (travel?.last != null) this.velocity.copy(travel.velocity);
+    else if (this.lastGround) {
       motion.copy(ground).sub(this.lastGround).multiplyScalar(1000/Math.max(4,now-this.lastTime));
       // faster than any ship flies this low is a teleport, and says nothing
       // about where the camera will be next

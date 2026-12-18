@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { cubeFaces as FACE_FN } from './terrain-grid.js';
 import { buildVertices } from './terrain-vertices.js';
 export { skirtDropForMorph } from './terrain-vertices.js';
+import { streamDistance } from './surface-motion.js';
 import { blocksGround, TerrainPrefetch } from './terrain-prefetch.js';
 
 export let GRID_CELLS = 24;            // quads per chunk edge
@@ -205,7 +206,23 @@ function setInterleavedAttributes(geometry, { packed, stride, layout: active }) 
 const buildQueue = [];
 const prefetch = new TerrainPrefetch();
 let activeBuildJob = null;
+let pausedBuildJob = null;
 let preferredBuildParent = null;
+let priorityEpoch = 0;
+
+function buildPriority(node) {
+  const { lod, level } = node;
+  const r = lod.focused ? lod.camLocal.length() : 0;
+  // At ground level several coarse patches have overlapping bounds.
+  // Break ties using angular distance to the column under the camera.
+  const angle = r > 1 ? 100 * Math.acos(THREE.MathUtils.clamp(
+    lod.camLocal.dot(node.centerDir) / r, -1, 1)) : 0;
+  if (node.urgent) return -1e6 + level * 1000 + angle;
+  const focus = lod.focused && !lod.startupPriority ? -2000 : 0;
+  const explicit = Number.isFinite(lod.buildPriority) ? lod.buildPriority : 0;
+  return focus + explicit + (lod.startupPriority ? level * 1000 : 0)
+    + angle + streamDistance(node) * (lod.focused ? 0.18 : 1);
+}
 
 export function pendingChunks(lod = null) {
   // Gas giants and artificial sites expose a count-only LOD.
@@ -227,6 +244,8 @@ function releaseBuild(node) {
   prefetch.cancel(node);
   if (preferredBuildParent === node) preferredBuildParent = null;
   if (activeBuildJob?.node === node) activeBuildJob = null;
+  if (pausedBuildJob?.node === node) pausedBuildJob = null;
+  node.building = false;
   const i = node.queueIndex;
   if (!(i >= 0)) return;
   const tail = buildQueue.pop();
@@ -249,58 +268,54 @@ export function flushChunkQueue(budgetMs = 7) {
   // Start workers before the foreground builder claims a grid. If the
   // winner is in flight, commit ready siblings first, then other ready work
   // on the same body. Never spin or recompute a whole grid during a frame.
-  prefetch.pump(buildQueue, activeBuildJob?.node);
+  priorityEpoch++;
+  prefetch.pump(buildQueue, activeBuildJob?.node ?? pausedBuildJob?.node);
+  // A slow synchronous tile can span many frames. Let at most one
+  // worker mesh pass it per flush, then resume the exact generator.
+  // Never interrupt the ground column for a distant result.
+  if (activeBuildJob && !pausedBuildJob && !activeBuildJob.prepared && budgetMs <= 8) {
+    const current = activeBuildJob.node;
+    let first, priority = Infinity;
+    for (const [node, task] of prefetch.jobs) {
+      if (!task.values?.vertices || node.building || !node.lod.focused) continue;
+      node.urgent = blocksGround(node);
+      if (!node.urgent && (node.lod !== current.lod || blocksGround(current))) continue;
+      const score = buildPriority(node) - (node.parent === preferredBuildParent ? (node.urgent ? 400 : 1e5) : 0);
+      if (score < priority) { first = node; priority = score; }
+    }
+    if (first) {
+      pausedBuildJob = activeBuildJob;
+      activeBuildJob = first.lod.createBuildJob(first);
+      first.building = true;
+      activeBuildJob.prepared = true;
+    }
+  }
   let prepared = 0;
   let built = 0;
   while (buildQueue.length) {
     // A full sort of 1–2k moving priorities every frame cost more than the
     // one or two chunks we normally build. Select only the best entry needed
     // this frame; focused terrain wins over background worlds.
+    if (!activeBuildJob && pausedBuildJob) {
+      activeBuildJob = pausedBuildJob;
+      pausedBuildJob = null;
+    }
     if (!activeBuildJob) {
       let bestIndex = -1;
       let bestPriority = Infinity;
       let ready = null, readyPriority = Infinity;
       for (let i = 0; i < buildQueue.length; i++) {
         const e = buildQueue[i];
-        const focusK = e.lod.focused ? 0.18 : 1.0;
-        const focusBonus = e.lod.focused && !e.lod.startupPriority ? -2000 : 0;
-        // During the covered startup pass complete the whole coarse shell
-        // before drilling into a few central patches. The old depth-first-ish
-        // ordering left half the globe coarse while isolated areas sharpened.
-        const startupLevel = e.lod.startupPriority ? e.level * 1000 : 0;
-        const explicitPriority = Number.isFinite(e.lod.buildPriority)
-          ? e.lod.buildPriority : 0;
-        // At ground level several coarse cube-sphere nodes have overlapping
-        // bounding circles, so distance/size alone clamps all of them to the
-        // same priority. Bias the focused body's queue toward the camera ray:
-        // the complete four-child activation barrier still preserves seamless
-        // ownership, while the useful centre ladder no longer waits for an
-        // unrelated breadth-first sweep around the entire horizon.
-        const camLength = e.lod.camLocal.length();
-        const focusAngle = e.lod.focused && camLength > 1
-          ? Math.acos(THREE.MathUtils.clamp(
-            e.lod.camLocal.dot(e.centerDir) / camLength, -1, 1,
-          )) * 100
-          : 0;
-        // Children only become displayable as a complete set of four. Once
-        // one wins the spatial priority race, finish its three siblings before
-        // sampling another activation set; otherwise the queue can contain
-        // dozens of isolated, unusable children while the centre stays coarse.
-        let prio;
-        if (blocksGround(e)) {
-          // Chunks on the active critical path blocking the camera's ground
-          // column preempt distant horizon chunks and water shells. Build
-          // coarser blockers first so 2:1 balance and cross-face barriers
-          // unlock cleanly instead of starving behind deeper unrelated nodes.
-          const siblingBoost = e.parent === preferredBuildParent ? -400 : 0;
-          prio = -1e6 + e.level * 1000 + siblingBoost + focusAngle;
-        } else {
-          const activationSetPriority = e.parent === preferredBuildParent
-            ? -1e5 : 0;
-          prio = activationSetPriority + focusBonus + explicitPriority + startupLevel
-            + focusAngle + (e.lod.nodeDistance(e) / e.size) * focusK;
+        // Only the sibling boost can change during this synchronous flush.
+        // Entries move by swap/pop, so cache on the node, not its index.
+        if (e.priorityEpoch !== priorityEpoch) {
+          e.priorityEpoch = priorityEpoch;
+          e.urgent = blocksGround(e);
+          e.priority = buildPriority(e);
+          e.ready = !!prefetch.jobs.get(e)?.values;
         }
-        if (prio < readyPriority && prefetch.jobs.get(e)?.values) {
+        const prio = e.priority - (e.parent === preferredBuildParent ? (e.urgent ? 400 : 1e5) : 0);
+        if (prio < readyPriority && e.ready) {
           readyPriority = prio;
           ready = e;
         }
@@ -314,16 +329,23 @@ export function flushChunkQueue(budgetMs = 7) {
       const task = prefetch.jobs.get(node);
       if (!task?.values && node.lod.focused && !node.lod.startupPriority) {
         if (ready?.lod === node.lod && (!blocksGround(node) || blocksGround(ready))) node = ready;
-        else if (Number.isFinite(budgetMs) && task && performance.now() - task.started < 120) break;
-        else if (!task && built && node.lod.parallelSampling && !blocksGround(node)) break;
+        else if (Number.isFinite(budgetMs) && task && performance.now() - task.started
+          < (blocksGround(node) ? 120 : 650)) break;
+        // If workers are actively supplying this LOD, avoid starting
+        // another many-frame noise job just before their next delivery.
+        // A ground blocker or a stalled pool always gets a fallback.
+        else if (!task && Number.isFinite(budgetMs) && node.lod.parallelSampling && !blocksGround(node)
+          && (built || prefetch.delivering(node.lod, t0))) break;
       }
       activeBuildJob = node.lod.createBuildJob(node);
+      node.building = true;
+      activeBuildJob.prepared = !!prefetch.jobs.get(node)?.values?.vertices;
     }
 
     const job = activeBuildJob;
     // Amortize the GPU upload burst too. The ready meshes can otherwise
     // exhaust an entire frame of staging buffers in a single CPU slice.
-    if (prefetch.jobs.get(job.node)?.values?.vertices) prepared++;
+    if (job.prepared) prepared++;
     if (job.node.lod.stepBuildJob(job, deadline)) {
       preferredBuildParent = job.node.parent;
       job.node.lod.finishBuildJob(job);
@@ -343,6 +365,7 @@ function makeNode(lod, face, level, ix, iy) {
   const u0 = -1 + ix * span, v0 = -1 + iy * span;
   const node = {
     lod, face, level, ix, iy,
+    priorityEpoch: -1, priority: 0, ready: false, urgent: false, building: false,
     u0, v0, u1: u0 + span, v1: v0 + span,
     size: (Math.PI / 2) * lod.planet.R / (1 << level),
     centerDir: new THREE.Vector3(),

@@ -1,3 +1,4 @@
+import { SurfaceMotion } from './surface-motion.js';
 import { bindStellarOcclusion } from './stellar-occlusion.js';
 import { buildPlanetaryRing, bindRingShadow } from './rings.js';
 // Planet: a fully procedural world defined by ONE seeded height function and
@@ -1652,11 +1653,17 @@ export class Planet extends TerrainHeightField {
     }
     camLocal = this.worldOffsetToLocal(camLocal, _msp);
     const camR = camLocal.length();
-    this.terrainMaterial.userData.wgslWorld?.pages?.update(focused ? camLocal : null);
+    if (focused) {
+      this.lod.motion ??= new SurfaceMotion();
+      this.lod.motion.update(camLocal, this.R, performance.now());
+    } else this.lod.motion?.reset();
+    this.terrainMaterial.userData.wgslWorld?.pages?.update(focused ? camLocal : null, this.lod.motion);
     this.lod.focused = focused;
     this.lod.update(camLocal, dt);
     if (this.waterLod) {
       this.waterLod.focused = focused;
+      this.waterLod.motion = this.lod.motion;
+      this.waterLod.viewForward.copy(this.lod.viewForward);
       this.waterLod.update(camLocal, dt);
       if(this.nearWaterPatch) {
         const patch=this.nearWaterPatch;
