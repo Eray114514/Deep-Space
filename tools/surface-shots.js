@@ -396,7 +396,9 @@ for (const scene of SCENES) {
         if (!stages.has(key)) stages.set(key, []);
         stages.get(key).push(ms);
       };
-      const undo = [], workers = [];
+      const undo = [], workers = [], frames = [];
+      // The completed fence average lags this frame. It includes queue wait.
+      let counters = {}, received = 0, lastDeferred = pacer?.deferred;
       const tree = NMS._planet(0).lod;
       if (cpu) {
         const pipeline = NMS._internals.nodePipeline;
@@ -411,17 +413,51 @@ for (const scene of SCENES) {
           owner[key] = function (...args) {
             const start = performance.now();
             try { return original.apply(this, args); }
-            finally { record(key, performance.now() - start); }
+            finally {
+              const ms = performance.now() - start;
+              counters[key] = (counters[key] || 0) + ms;
+              counters[key+'Count'] = (counters[key+'Count'] || 0) + 1;
+              record(key, ms);
+            }
           };
           undo.push(() => { owner[key] = original; });
         };
+        // Time from handing control to the pacer to the next simulation.
+        // Includes RAF alignment, other browser tasks and any GPU wait.
+        const schedule = pacer?.schedule;
+        if (schedule) {
+          pacer.schedule = function (callback, idleWork) {
+            const start = performance.now();
+            const full = this.pending >= 2;
+            return schedule.call(this, ts => {
+              const key = full ? 'fullQueueWait' : 'refreshWait';
+              counters[key] = (counters[key] || 0) + performance.now() - start;
+              callback(ts);
+            }, idleWork);
+          };
+          undo.push(() => { pacer.schedule = schedule; });
+        }
         watch(pipeline, 'submitFrame');
         watch(pipeline.world?.shadow, 'drawCascades');
+        const device = pipeline.renderer?.backend?.device;
+        watch(device?.queue, 'submit');
+        watch(device, 'createBuffer');
+        watch(device, 'createRenderBundleEncoder');
       }
       if (submit) pacer.submittedFrame = function () {
         draws.push(performance.now());
         if (profile || cpu) {
           const build = NMS.sceneBuildState();
+          if (cpu) {
+            const now = draws.at(-1);
+            frames.push({ ...counters, time: now-t0, gap: now-(draws.at(-2) ?? t0),
+              pending: tree.pendingBuilds, received: workers.length-received,
+              deferred: pacer.deferred-lastDeferred, meanFenceMs: pacer.completionMs,
+              streaming: build.spentMs, ...Object.fromEntries(build.records.map(r => [r.name,r.elapsedMs])) });
+            lastDeferred = pacer.deferred;
+            received = workers.length;
+            counters = {};
+          }
           record('streaming', build.spentMs);
           for (const { name, elapsedMs } of build.records) record(name, elapsedMs);
         }
@@ -483,7 +519,7 @@ for (const scene of SCENES) {
       const intervals = samples.map((row,i) => row[0] - (samples[i-1]?.[0] ?? 0)).sort((a,b) => a-b);
       const fullRouteRafHz = samples.length * 1000 / (last-t0);
       const fullRouteP95Ms = intervals[Math.ceil(intervals.length*.95)-1];
-      return { startPending, cpuMs, gridProfile, averageFps,p95FrameMs,maximumFrameMs,longFrames,peak,fullRouteRafHz,fullRouteP95Ms,
+      return { startPending, frames: cpu ? frames : undefined, cpuMs, gridProfile, averageFps,p95FrameMs,maximumFrameMs,longFrames,peak,fullRouteRafHz,fullRouteP95Ms,
         fullRouteSubmitted,fullRouteCompleted,fullRouteGpuFps,submissionGaps,maxRaf,rafOver50,prefetched,reused,synchronous,
         drainMs: stable===6 ? Math.round(performance.now()-last) : null, lod:NMS.lod(), samples };
     }, { s: site, profile, cpu });
