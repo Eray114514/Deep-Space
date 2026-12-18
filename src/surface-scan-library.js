@@ -30,3 +30,22 @@ export function scanManifest(section, directory, request = globalThis.fetch) {
     return pending;
   };
 }
+
+// Rock and plant GLBs embed several images each. Leave HTTP transfers
+// parallel but don't let an entire catalogue start decoding in one task.
+// Both catalogues share these slots, including during a direct landing.
+const waiting = [];
+let decoding = 0;
+export async function loadSurfaceScan(loader, url, request = globalThis.fetch) {
+  const response = await request(url);
+  if (!response.ok) throw Error('Surface scan HTTP ' + response.status);
+  const bytes = await response.arrayBuffer();
+  if (decoding < 2) decoding++;
+  else await new Promise(resolve => waiting.push(resolve));
+  try {
+    return await loader.parseAsync(bytes, url.slice(0, url.lastIndexOf('/') + 1));
+  } finally {
+    if (waiting.length) waiting.shift()();
+    else decoding--;
+  }
+}

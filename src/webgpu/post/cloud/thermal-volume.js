@@ -423,6 +423,13 @@ function dispatch(device, encoder, pass, buffer, bindings, output, label, n = th
   run.end();
 }
 
+const gridTargets = [
+  ['thermal.horizon'], ['thermal.field.0'], ['thermal.probes.0'],
+  ['thermal.field.1', 224], ['thermal.probes.1', 224],
+  ['thermal.field.2'], ['thermal.probes.2'], ['thermal.sun', solarSide, 128],
+  ['thermal.scattering', fillSize, fillSize * 3], ['thermal.incident', fillSize, fillSize],
+];
+
 export class ThermalVolume {
   constructor(renderer, uniforms) {
     this.uniforms = uniforms;
@@ -523,22 +530,46 @@ export class ThermalVolume {
     device.queue.submit([encoder.finish()]);
   }
 
+  // D3D can defer allocating and clearing 3D textures until their first
+  // use. Touch a single texel on the GPU, without mapping it or waiting
+  // for the queue. Never expose a partial set to a cloud draw.
+  stageGrid() {
+    if (this.grids.length) return false;
+    const device = this.renderer.backend.device;
+    const pending = this.pendingGrids ??= new Map();
+    const spec = gridTargets[pending.size];
+    if (!spec) return false;
+    const texture = voxelTexture(device, ...spec);
+    pending.set(spec[0], texture);
+    this.touchBuffer ??= device.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_DST });
+    const encoder = device.createCommandEncoder({ label: 'Cloud volume residency' });
+    encoder.copyTextureToBuffer({ texture }, { buffer: this.touchBuffer }, [1, 1, 1]);
+    device.queue.submit([encoder.finish()]);
+    return true;
+  }
+
+  takeGrid(label) {
+    const texture = this.pendingGrids?.get(label);
+    if (!texture) return voxelTexture(this.renderer.backend.device, ...gridTargets.find(spec => spec[0] === label));
+    this.pendingGrids.delete(label);
+    return texture;
+  }
+
   createGrids() {
     const device = this.renderer.backend.device;
     const buffer = () => device.createBuffer({ size: packed.byteSize, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.fill = voxelTexture(device, 'thermal.scattering', fillSize, fillSize * 3);
+    this.fill = this.takeGrid('thermal.scattering');
     this.fillView = this.fill.createView();
-    this.incident = voxelTexture(device, 'thermal.incident', fillSize, fillSize);
+    this.incident = this.takeGrid('thermal.incident');
     this.incidentView = this.incident.createView();
-    const outer = voxelTexture(device, 'thermal.horizon');
+    const outer = this.takeGrid('thermal.horizon');
     this.horizon = {
       field: outer, fieldView: outer.createView(), densityBuffer: buffer(),
       previous: new THREE.Vector4(), center: new THREE.Vector3(), pitch: horizonPitch,
     };
     for (const [i, pitch] of [288, 100, 20].entries()) {
-      const size = i === 1 ? 224 : thermalSize;
-      const field = voxelTexture(device, 'thermal.field.' + i, size);
-      const light = voxelTexture(device, 'thermal.probes.' + i, size);
+      const field = this.takeGrid('thermal.field.' + i);
+      const light = this.takeGrid('thermal.probes.' + i);
       this.grids.push({
         pitch, layer: i, field, light, densityBuffer: buffer(), lightBuffer: buffer(),
         fieldView: field.createView(), lightView: light.createView(),
@@ -551,7 +582,7 @@ export class ThermalVolume {
     const u = this.uniforms;
     const device = this.renderer.backend.device;
     if (!this.solar) {
-      this.solar = voxelTexture(device, 'thermal.sun', solarSide, 128);
+      this.solar = this.takeGrid('thermal.sun');
       u.tSolarBeam.value = this.solar;
       this.solarView = this.solar.createView();
       this.solarBuffer = device.createBuffer({ size: packed.byteSize, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -649,6 +680,10 @@ export class ThermalVolume {
   }
 
   releaseTargets() {
+    for (const texture of this.pendingGrids?.values() || []) texture.destroy();
+    this.pendingGrids?.clear();
+    this.touchBuffer?.destroy();
+    this.touchBuffer = null;
     const u = this.uniforms;
     u.tCloudLight.value = null;
     u.tCloudField.value = null;

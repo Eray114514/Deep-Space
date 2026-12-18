@@ -29,6 +29,23 @@ async function run() {
   const { portStandardMaterial } = await import('/src/webgpu/world/standard-wgsl.js');
   const renderer = new T.WebGPURenderer({ reversedDepthBuffer: true });
   await renderer.init();
+  const { ThermalVolume } = await import('/src/webgpu/post/cloud/thermal-volume.js');
+  const volume = Object.create(ThermalVolume.prototype);
+  const uniforms = Object.fromEntries(['tCloudLight', 'tCloudField', 'tThermalFar', 'tThermalFill',
+    'tSolarBeam', 'uSolarOrigin', 'tForecast', 'tThermalBounds'].map(k => [k, { value: {} }]));
+  Object.assign(volume, { renderer, uniforms, grids: [] });
+  volume.stageGrid();
+  volume.releaseTargets();
+  if (volume.pendingGrids.size || volume.touchBuffer) throw Error('Partial grid leak');
+  for (let i = 0; i < 4; i++) {
+    if (!volume.stageGrid() || volume.grids.length || volume.pendingGrids.size !== i + 1) {
+      throw Error('Unexpected cloud grid budget or early publication');
+    }
+  }
+  const mid = volume.pendingGrids.get('thermal.field.1');
+  volume.createGrids();
+  if (volume.grids[1].field !== mid || mid.width !== 224 || volume.stageGrid()) throw Error('Grid duplicated');
+  volume.releaseTargets();
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera(60, 1, 0.1, 30);
   const target = new T.RenderTarget(32, 32, { type: T.HalfFloatType,
@@ -159,6 +176,28 @@ async function run() {
     world.gpuBuffer(shell.geometry.attributes.position, GPUBufferUsage.VERTEX);
     if (!world.stageStaticGeometry(shell, 4096) || total !== world.uploadBytes) throw Error('Duplicate upload');
     shell.geometry.dispose();
+  }
+  // A converted vertex stream (e.g. skin indices) must be packed
+  // before its first slice. A version change must invalidate the prefix.
+  {
+    const geo = new T.BufferGeometry();
+    const pos = new T.BufferAttribute(new Uint16Array([1, 2, 3, 4, 5, 6]), 3);
+    geo.setAttribute('position', pos);
+    const mesh = new T.Mesh(geo, scene.children[0].material);
+    const layout = world.vertexLayout(world.meshState(mesh.material, mesh), geo);
+    const source = layout.sources[0];
+    if (!layout.updates.length || world.stageStaticGeometry(mesh, 32) || source.array[1] !== 2) {
+      throw Error('Conversion must precede staged upload');
+    }
+    world.stageStaticGeometry(mesh, 4);
+    pos.setX(0, 7);
+    pos.needsUpdate = true;
+    for (const update of layout.updates) update();
+    world.gpuBuffer(source, GPUBufferUsage.VERTEX);
+    if (source.array[0] !== 7 || world.buffers.get(source).version !== source.version) {
+      throw Error('Stale converted vertex data');
+    }
+    geo.dispose();
   }
   // Non-word-sized typed subview, overlapping writes and a skipped version.
   const attr = new T.BufferAttribute(new Uint8Array(64).subarray(3, 32), 1);

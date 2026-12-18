@@ -515,6 +515,7 @@ export class ChunkedLOD {
     else if (this._orbitCapped && radiusRatio < 1.018) this._orbitCapped = false;
     else if (!this._orbitCapped && radiusRatio > 1.026) this._orbitCapped = true;
     this.approachLevel = -1;
+    this.descentLevel = Infinity;
     if (this._orbitCapped && Number.isFinite(this.planet.orbitLevelCap)) {
       // "Orbit" spans a full-disk view and a planet-filling 120 km approach;
       // one fixed cap cannot serve both. The old level-4 cap left ~2.7 km
@@ -542,6 +543,23 @@ export class ChunkedLOD {
           this.approachLevel = this._levelCap;
           this._levelCap++;
           this.approachProgress = 1 - (radiusRatio - threshold) / lead;
+        }
+      }
+      // The final orbital rung used to expose several hundred requests
+      // at once. Open concentric patches on the next two rungs before
+      // that handoff. Normal projected error, balance and morphs still
+      // decide which of these candidates actually split.
+      if (this.focused && !this.startupPriority && (this.planet.pal || this.planet.depthField)) {
+        const last = thresholds[thresholds.length - 1];
+        const start = Math.min(thresholds[thresholds.length - 2] || last, last + .032);
+        if (last > 1.018 && radiusRatio < start) {
+          this.descentLevel = this.planet.orbitLevelCap + thresholds.length;
+          if (radiusRatio >= last && this.approachLevel < 0) {
+            this.approachLevel = this.descentLevel - 1;
+            this.approachProgress = 0;
+          }
+          this.descentProgress = (start - radiusRatio) / (start - 1.018);
+          this._levelCap = Math.min(this.planet.maxLevel, this.descentLevel + 2);
         }
       }
     } else {
@@ -900,8 +918,16 @@ export class ChunkedLOD {
     // for turns. Cross-face and balance dependencies bypass this gate.
     const approach = node.level === this.approachLevel;
     const lead = approach ? this.approachProgress * (node.landmark ? 1 : 0.56) : 0;
-    const outsideLead = approach && node.centerDir.distanceToSquared(this.horizonEye)
-      > ((lead + (node.splitActive ? 0.065 : 0)) * node.size * 3.2 / this.planet.R) ** 2;
+    let outsideLead = false;
+    if (approach || node.level >= this.descentLevel) {
+      let radius = lead * 3.2;
+      if (this.descentLevel !== Infinity) {
+        const rung = node.level - this.descentLevel;
+        radius = Math.max(radius, (this.descentProgress - .35 * rung) * 5.2);
+      }
+      outsideLead = node.centerDir.distanceToSquared(this.horizonEye)
+        > ((radius + (node.splitActive ? .21 : 0)) * node.size / this.planet.R) ** 2;
+    }
     const naturalWantSplit = !outsideLead && node.level < this._levelCap
       && (d < node.size * splitDistance || screenWantSplit
         || node.level < this._forceLevel || groundWantSplit)

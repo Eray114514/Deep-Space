@@ -29,7 +29,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PLANTS_LOCAL, PLANTS_PUBLISHED } from './plant-catalog.js';
-import { scanManifest } from './surface-scan-library.js';
+import { loadSurfaceScan, scanManifest } from './surface-scan-library.js';
 import { webgpuPort } from './webgpu/registry.js';
 import { applyWindSway } from './shaders.js';
 import { VegetationFrame } from './vegetation-frame.js';
@@ -96,10 +96,14 @@ function directory() {
 const manifest = scanManifest('plants', directory);
 
 // One plant of the catalogue: its variants, each a list of geometries from near to far.
+function drawnPlants(set) {
+  return DRAWN.filter(spec => set.some(rule => rule.plant === spec.id));
+}
+
 function loadPlant(lib, id) {
   if (!lib.plants[id]) return Promise.resolve(null);
   if (!lib.loaded.has(id)) {
-    lib.loaded.set(id, loader.loadAsync(lib.base + lib.plants[id].file).then((gltf) => {
+    lib.loaded.set(id, loadSurfaceScan(loader, lib.base + lib.plants[id].file).then((gltf) => {
       const variants = [];
       let leaf = null, far = null;
       gltf.scene.traverse((node) => {
@@ -164,13 +168,25 @@ export class PlantField {
     return frame;
   }
 
+  // Start the optional downloads on approach. Publication, instances
+  // and collision remain owned by setPlanet, including on a reversal.
+  prepareApproach(planet) {
+    const set = SETS[planet.type];
+    if (!set || this.preparing === set) return;
+    this.preparing = set;
+    manifest().then(lib => {
+      if (!lib || this.preparing !== set) return;
+      for (const spec of drawnPlants(set)) loadPlant(lib, spec.id);
+    });
+  }
+
   setPlanet(planet) {
     this.clear();
     this.planet = planet;
     const set = planet && SETS[planet.type];
     if (!set) return;
     const token = ++this.token;
-    const drawn = DRAWN.filter((spec) => set.some((rule) => rule.plant === spec.id));
+    const drawn = drawnPlants(set);
     manifest().then((lib) => lib && Promise.all(drawn.map((spec) => loadPlant(lib, spec.id)))).then((assets) => {
       if (!assets || token !== this.token || this.planet !== planet) return;
       this.radius = 0;

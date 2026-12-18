@@ -11,7 +11,7 @@
 // ordinary instanced meshes with the standard material, one mesh for each
 // rock at each level of detail. That works on both renderers.
 import * as THREE from 'three';
-import { scanManifest } from './surface-scan-library.js';
+import { loadSurfaceScan, scanManifest } from './surface-scan-library.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROCKS_LOCAL, ROCKS_PUBLISHED } from './rock-catalog.js';
 import { webgpuPort } from './webgpu/registry.js';
@@ -99,10 +99,14 @@ function directory() {
 
 const manifest = scanManifest('rocks', directory);
 
+function rockIds(set) {
+  return [...new Set(ROLES.flatMap(role => set[role] || []))];
+}
+
 function loadRock(lib, id) {
   if (!lib.rocks[id]) return Promise.resolve(null);
   if (!lib.loaded.has(id)) {
-    lib.loaded.set(id, loader.loadAsync(lib.base + lib.rocks[id].file).then((gltf) => {
+    lib.loaded.set(id, loadSurfaceScan(loader, lib.base + lib.rocks[id].file).then((gltf) => {
       const levels = [];
       gltf.scene.traverse((node) => { if (node.isMesh) levels.push(node); });
       const material = levels[0].material;
@@ -161,6 +165,18 @@ export class RockField {
     this.clearing = null;
   }
 
+  // Start the optional downloads on approach. Publication, instances
+  // and collision remain owned by setPlanet, including on a reversal.
+  prepareApproach(planet) {
+    const set = SETS[planet.type];
+    if (!set || this.preparing === set) return;
+    this.preparing = set;
+    manifest().then(lib => {
+      if (!lib || this.preparing !== set) return;
+      for (const id of rockIds(set)) loadRock(lib, id);
+    });
+  }
+
   setPlanet(planet) {
     this.clear();
     this.planet = planet;
@@ -168,7 +184,7 @@ export class RockField {
     if (!set) return;
     this.set = set;
     const token = ++this.token;
-    const ids = [...new Set(ROLES.flatMap((role) => set[role] || []))];
+    const ids = rockIds(set);
     manifest().then((lib) => lib && Promise.all(ids.map((id) => loadRock(lib, id)))).then((assets) => {
       if (!assets || token !== this.token || this.planet !== planet) return;
       const byId = new Map(assets.filter(Boolean).map((asset) => [asset.id, asset]));

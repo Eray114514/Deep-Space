@@ -446,7 +446,7 @@ export class WgslWorldRenderer {
     }
   }
 
-  // Only for immutable, non-instanced exterior layers. A partially filled
+  // Only immutable vertex streams, never bones or instance transforms. A partially filled
   // buffer stays at version -1 and can never be mistaken for a drawable one.
   stageStaticGeometry(root, budget) {
     let work = this.staticGroups.get(root);
@@ -454,7 +454,7 @@ export class WgslWorldRenderer {
       work = [];
       const textures = new Set();
       root.traverse(mesh => {
-        if (!mesh.isMesh || mesh.isInstancedMesh || !mesh.material?.userData?.wgslWorld) return;
+        if (!mesh.isMesh || mesh.isInstancedMesh || Array.isArray(mesh.material) || !resolveWorldMaterial(mesh.material)) return;
         const state = this.meshState(mesh.material, mesh);
         for (const slot of state.textures) {
           const texture = state.descriptor.uniforms[slot.uniform]?.value;
@@ -462,8 +462,16 @@ export class WgslWorldRenderer {
               && !texture.isFramebufferTexture) textures.add(texture);
         }
         const layout = this.vertexLayout(state, mesh.geometry);
-        if (layout.updates.length) return;
-        for (const source of layout.sources) if (source) work.push([source, GPUBufferUsage.VERTEX]);
+        const queueLayout = stream => {
+          for (const source of stream.sources) if (source) work.push([source, GPUBufferUsage.VERTEX]);
+          // Skin indices can require a format conversion. Do it before
+          // consuming the versioned stream, never for a whole rig at once.
+          if (stream.updates.length) work.push([stream.updates, 0]);
+        };
+        queueLayout(layout);
+        if (mesh.isSkinnedMesh && mesh.castShadow && state.descriptor.shadowLocations) {
+          queueLayout(this.vertexLayout(state, mesh.geometry, false, false, false, true));
+        }
         if (mesh.geometry.index) work.push([mesh.geometry.index, GPUBufferUsage.INDEX]);
       });
       // Three owns image copies and mip generation. Give each new texture
@@ -475,6 +483,10 @@ export class WgslWorldRenderer {
       const [source, usage] = work[work.length - 1];
       if (!usage) {
         work.pop();
+        if (Array.isArray(source)) {
+          for (const update of source) update();
+          return false;
+        }
         if (this.renderer.backend.get(source).texture) continue;
         this.gpuTexture(source);
         return work.length === 0;
