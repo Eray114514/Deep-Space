@@ -622,13 +622,17 @@ export function resolveParkedShipCollision(ship, shipView, controller, previousP
     const prevDeckY = shipView.rampFloorY(_prev.z, _prev.x);
     const feet = _curr.y - eyeHeight;
     const prevFeet = _prev.y - eyeHeight;
-    const stepUpTolerance = ship.hoverMode === 'extract' ? 0.98 : 0.78;
+    // A swimmer hauls out onto the slipway from wherever the swell has them.
+    const stepUpTolerance = controller.swimming ? 1.6 : ship.hoverMode === 'extract' ? 0.98 : 0.78;
     if (feet <= deckY + 0.85
         && prevFeet >= Math.min(prevDeckY, rampTip.y) - stepUpTolerance
         && controller.vR <= 0.85) {
       onOpenRamp = true;
       onShipSurface = true;
-      if (feet <= deckY + 0.22 || Math.abs(prevFeet - prevDeckY) < 0.09) {
+      // The deck holds a walker to it, a step down included. A swimmer it only
+      // ever lifts: over the sunk end of a slipway they stay afloat.
+      if (controller.swimming ? feet <= deckY
+        : feet <= deckY + 0.22 || Math.abs(prevFeet - prevDeckY) < 0.09) {
         _curr.y = deckY + eyeHeight;
         controller.vR = 0;
         controller.grounded = true;
@@ -649,7 +653,9 @@ export function resolveParkedShipCollision(ship, shipView, controller, previousP
       const u = clamp((_curr.z - hingeZ) / Math.max(0.25, rampTip.z - hingeZ), 0, 1);
       const hingeY = ship.def?.dims?.rampHingeY ?? -0.06;
       const rampY = hingeY + (rampTip.y - hingeY) * u - (ship.def?.dims?.rampBulge ?? 0.32) * Math.sin(Math.PI * u) - 0.12;
-      if (_curr.y + HEAD_CLEARANCE > rampY) {
+      // A swimmer is low enough to slip under the door as it starts down, and
+      // it is on its way into the water: keep them clear of it all the way.
+      if (_curr.y + HEAD_CLEARANCE > rampY || controller.swimming) {
         _curr.z = Math.max(_curr.z, rampTip.z + PLAYER_RADIUS + 0.04);
         resolved = true;
       }

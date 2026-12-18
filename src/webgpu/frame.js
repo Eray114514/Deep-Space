@@ -509,7 +509,7 @@ export class WebGPUFramePipeline {
     const desc = planet?.terrainMaterial?.userData.wgslWorld;
     if (this.landingSurface) this.landingSurface.landingPad.w = 0;
     this.landingSurface = desc?.landingPad ? desc : null;
-    if (!this.landingSurface || !pad || ship.hoverMode || ship.orbitalStandby) return;
+    if (!this.landingSurface || !pad || ship.hoverMode || ship.afloat || ship.orbitalStandby) return;
     const sample = this.landingSample ??= { direction: new THREE.Vector3(), cellSize: 0 };
     if (sample.pad !== pad || sample.planet !== planet || !pad.equals(sample.position)) {
       sample.pad = pad;

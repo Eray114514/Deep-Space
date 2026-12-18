@@ -83,6 +83,24 @@ export const TERRAIN_FOLLOW_CONFIG = {
   // harder than capMaxDecel, so diving into the band is not a brake slam.
   capDecay: 1.4,
   capMaxDecel: 42,
+
+  // --- open water ------------------------------------------------------
+  // A liquid surface is a floor like the ground: at speed the keel rides the
+  // same cushion over it. Over water the hull can float, so below
+  // floatSpeedLow the held clearance sinks to the waterline (the keel points
+  // sit floatKeelDraft under the surface) and by floatSpeedHigh it is back on
+  // the cushion: the hull rises out of the water as it gathers way.
+  floatKeelDraft: 1.61,
+  floatSpeedLow: 4,
+  floatSpeedHigh: 16,
+  // A ship that has come to rest this close above its waterline settles onto
+  // it (and then follows the swell) at up to floatSettleSpeed.
+  floatSettleRange: 9,
+  floatSettleSpeed: 2.4,
+  floatRiseSpeed: 7,
+  floatResponse: 4,
+  // Afloat and untouched, the nose eases level.
+  floatLevelRate: 0.9,
 };
 
 const C = TERRAIN_FOLLOW_CONFIG;
@@ -126,6 +144,15 @@ const _qLocal = new THREE.Quaternion();
 const _keelH = [0, 0, 0];
 const _keelZ = [0, 0, 0];
 
+// Height of the lowest keel point relative to the camera, along `_up`.
+function lowestKeel(qLocal, hull, hullZ) {
+  let low = Infinity;
+  for (let k = 0; k < HULL_KEEL_Z.length; k++) {
+    low = Math.min(low, _pt.set(hull.x, hull.y + KEEL_Y, hullZ + HULL_KEEL_Z[k]).applyQuaternion(qLocal).dot(_up));
+  }
+  return low;
+}
+
 export class TerrainFollow {
   constructor() {
     this.liftW = 0;
@@ -135,9 +162,12 @@ export class TerrainFollow {
     this.lastNose = null;
     this.noseRate = 0;
     this.speedCeiling = Infinity;
+    this.floatW = 0;
+    this.floatLiquid = null;
     this.stats = {
       active: false, engage: 0, keelClearance: Infinity, floorDeficit: 0,
       wCmd: 0, liftW: 0, pitchDebt: 0, ceiling: Infinity, braking: 0,
+      groundClearance: Infinity, afloat: 0,
     };
   }
 
@@ -149,9 +179,13 @@ export class TerrainFollow {
     this.lastNose = null;
     this.noseRate = 0;
     this.speedCeiling = Infinity;
+    this.floatW = 0;
+    this.floatLiquid = null;
     this.stats.active = false;
     this.stats.engage = 0;
     this.stats.keelClearance = Infinity;
+    this.stats.groundClearance = Infinity;
+    this.stats.afloat = 0;
     this.stats.ceiling = Infinity;
   }
 
@@ -164,8 +198,14 @@ export class TerrainFollow {
    * nav: { pos, quat, vel } in universe space
    * cockpit: first-person hull placement instead of the chase formation
    * playerPitchRate: the controller's current pitch rate (rad/s)
+   * liquidRadius: radius of the liquid surface under the hull, or null
+   * floatable: that liquid carries the hull (water), rather than only stopping it
+   * liftCommand: the pilot's vertical thruster command (+ up)
    */
-  update(planet, nav, dt, { cockpit = false, playerPitchRate = 0, thrustPose = 0 } = {}) {
+  update(planet, nav, dt, {
+    cockpit = false, playerPitchRate = 0, thrustPose = 0,
+    liquidRadius = null, floatable = false, liftCommand = 0, thrusting = false,
+  } = {}) {
     if (!planet || dt <= 0) { this.reset(); return this.stats; }
     planet.worldPositionToLocal(nav.pos, _pos);
     const r = _pos.length();
@@ -200,7 +240,15 @@ export class TerrainFollow {
     // Account for the full bow in a vertical dive, including that offset.
     const hullZ = hull.z - (cockpit ? 0 : 4.2 * thrustPose);
     const clearance = C.keelClearanceBase + C.keelClearancePerSpeed * s;
+    const liquid = Number.isFinite(liquidRadius) ? liquidRadius : -Infinity;
+    // 1 at rest on the water, 0 once the hull is up on the cushion.
+    const floatK = floatable && liquid > 0
+      ? 1 - smoothstep(C.floatSpeedLow, C.floatSpeedHigh, s) : 0;
+    const liquidClearance = clearance + (-C.floatKeelDraft - clearance) * floatK;
+    const liquidFloor = liquid + liquidClearance;
     let keelClearance = Infinity;
+    let groundClearance = Infinity;
+    let onLiquid = false;
     let frontH = -Infinity;
     let lowZ = 0;
     let nowCmd = -Infinity;
@@ -217,8 +265,11 @@ export class TerrainFollow {
       _dir.copy(_pt).normalize();
       const ground = planet.surfaceRadius(_dir);
       const keelR = r + z;
-      keelClearance = Math.min(keelClearance, keelR - ground);
-      const deficit = ground + clearance - keelR;
+      keelClearance = Math.min(keelClearance, keelR - Math.max(ground, liquid));
+      groundClearance = Math.min(groundClearance, keelR - ground);
+      const floor = Math.max(ground + clearance, liquidFloor);
+      const deficit = floor - keelR;
+      if (deficit > floorDeficit) onLiquid = liquidFloor >= ground + clearance;
       floorDeficit = Math.max(floorDeficit, deficit);
       // settling curve when above the floor, recovery when below; the keel
       // point moves vertically at w + noseRate·h, so ask nav for the rest
@@ -231,7 +282,7 @@ export class TerrainFollow {
     // A steep boosted dive can outrun the lift servo. Reserve time to
     // flare before the keel enters the cushion. Do not slow level passes
     // or pull-ups. Only remove the inward component of velocity.
-    const room = Math.max(0, keelClearance - clearance);
+    const room = Math.max(0, -floorDeficit);
     // Begin braking early enough for a heavy hull. Ease off the
     // deceleration for the last few seconds instead of snapping to zero.
     const sinkLimit = Math.min(Math.sqrt(2 * 235 * room), room * .75);
@@ -242,7 +293,10 @@ export class TerrainFollow {
     }
     const activeBelow = Math.max(C.activeBelow, s * C.activeTime);
     this.stats.keelClearance = keelClearance;
-    this.speedCeiling = lowAltitudeSpeedCeiling(keelClearance);
+    this.stats.groundClearance = groundClearance;
+    // The ceiling exists for what grows on land: it follows the solid ground,
+    // so open water is fast and the shallows slow the ship before the shore.
+    this.speedCeiling = lowAltitudeSpeedCeiling(groundClearance);
     this.stats.ceiling = this.speedCeiling;
     if (keelClearance > activeBelow) {
       // Clear air: forget any assist without moving the nose.
@@ -250,10 +304,82 @@ export class TerrainFollow {
       this.lifting = false;
       this.pitchDebt = 0;
       this.pitchRate = 0;
+      this.floatW = 0;
+      this.floatLiquid = null;
       this.stats.active = false;
       this.stats.engage = 0;
+      this.stats.afloat = 0;
       return this.stats;
     }
+
+    // At rest on open water the hull is carried by it: it settles onto its
+    // waterline and rides the swell. This is buoyancy, not thrust, so it moves
+    // the ship directly and the lift servo below is left out of it.
+    let floatGap = -floorDeficit;
+    const floating = floatK > 0.35 && onLiquid && liftCommand <= 0.05
+      && floatGap < C.floatSettleRange;
+    let afloat = 0;
+    if (floating) {
+      const weight = smoothstep(0.35, 0.75, floatK);
+      // Down on its waterline the hull goes up and down with the swell under
+      // it; the settling below only closes what is left of the gap.
+      if (this.floatLiquid !== null && Math.abs(floatGap) < 1.5) {
+        const heave = clamp(liquid - this.floatLiquid, -0.4, 0.4) * weight;
+        _pos.addScaledVector(_up, heave);
+        floatGap += heave;
+      }
+      this.floatLiquid = liquid;
+      const wanted = floatGap < 0
+        ? Math.min(-floatGap * 3.2, C.floatRiseSpeed)
+        : Math.max(-floatGap * 1.7, -C.floatSettleSpeed);
+      this.floatW += (wanted - this.floatW) * (1 - Math.exp(-dt * C.floatResponse));
+      // Settling never carries the keel through its own waterline, and a
+      // rising swell is never more than a forearm ahead of the hull.
+      const move = Math.max(this.floatW * dt * weight, floatGap > 0 ? -floatGap : -floatGap - 0.3);
+      _pos.addScaledVector(_up, move);
+      planet.localPositionToWorld(_pos, nav.pos);
+      // Vertical way dies in the water; the pilot's lift key still answers.
+      const damp = Math.exp(-dt * 6 * weight);
+      _vel.addScaledVector(_up, w * damp - w);
+      w *= damp;
+      planet.localOffsetToWorld(_vel, nav.vel);
+      afloat = weight * (1 - smoothstep(0.15, 1.2, Math.abs(floatGap)));
+      const levelK = weight * (1 - smoothstep(1.5, 4, Math.abs(floatGap)));
+      if (levelK > 0.2 && !thrusting && Math.abs(playerPitchRate) < 0.02 && Math.abs(noseAngle) > 1e-3) {
+        const ease = -noseAngle * (1 - Math.exp(-dt * C.floatLevelRate * levelK));
+        _axis.crossVectors(_fwd, _up);
+        if (_axis.lengthSq() > 1e-6) {
+          _axis.normalize();
+          planet.localOffsetToWorld(_axis, _axis).normalize();
+          // The hull turns about the camera, well away from the keel: as the
+          // nose comes level, carry the hull so its lowest point keeps the
+          // depth it had. Levelling then never lifts the bow off the water.
+          const lowBefore = lowestKeel(_qLocal, hull, hullZ);
+          nav.quat.premultiply(_q.setFromAxisAngle(_axis, ease)).normalize();
+          _qLocal.copy(planet._invFrame).multiply(nav.quat);
+          _pos.addScaledVector(_up, lowBefore - lowestKeel(_qLocal, hull, hullZ));
+          planet.localPositionToWorld(_pos, nav.pos);
+          this.lastNose = noseAngle + ease;
+        }
+      }
+      this.liftW = w;
+      this.lifting = false;
+      this.pitchDebt = 0;
+      this.pitchRate = 0;
+      const st = this.stats;
+      st.active = true;
+      st.engage = 0;
+      st.floorDeficit = floorDeficit;
+      st.wCmd = 0;
+      st.liftW = w;
+      st.pitchDebt = 0;
+      st.braking = 0;
+      st.afloat = afloat;
+      return st;
+    }
+    this.floatW = 0;
+    this.floatLiquid = null;
+    this.stats.afloat = 0;
 
     // Look-ahead along the ground track, ahead of the bow.
     let wCmd = nowCmd;
@@ -266,7 +392,7 @@ export class TerrainFollow {
         const along = frontH + x;
         _dir.copy(_up).addScaledVector(_hdir, along / r).normalize();
         const ground = planet.surfaceRadius(_dir);
-        const deficit = ground + clearance - lowZ - r;
+        const deficit = Math.max(ground + clearance, liquidFloor) - lowZ - r;
         const t = x / Math.max(s, 1);
         wCmd = Math.max(wCmd, deficit / Math.max(t, C.minLeadTime));
         if (deficit > 0) needSlope = Math.max(needSlope, deficit / Math.max(x, 1));

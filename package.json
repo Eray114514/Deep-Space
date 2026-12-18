@@ -1,6 +1,6 @@
 {
   "name": "deep-space",
-  "version": "0.56.5",
+  "version": "0.57.0",
   "description": "A fully procedural explorable universe in the browser. Stars, planets with consistent terrain from orbit to on-foot, all generated from a seed.",
   "type": "module",
   "scripts": {
@@ -48,6 +48,7 @@
     "test:stage-a:continuous": "node tools/stageacontinuoustest.js",
     "test:stage-b": "node tools/stagebatmospheretest.js && node tools/atmospherequadraturetest.js && node tools/weathertest.js",
     "test:gameplay": "node tools/gameplaytest.js",
+    "test:water": "node tools/watertest.js",
     "test:performance": "node tools/perftest.js",
     "test:hero-handoff": "node tools/hero-playtest.js",
     "test:engine-plume": "node tools/exhausttest.js",

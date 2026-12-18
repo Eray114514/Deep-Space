@@ -222,6 +222,9 @@ export function findLandingSite(planet, shipStartLocal, shipStartLocalQuat, {
   allowSubmerged = false,
   forceFallback = false,
   clearPad,
+  // (dir, fwd) => a float pad on open water (ship-float.js) or null. Tried
+  // wherever the tripod finds no ground, so one search covers shore and sea.
+  floatPad = null,
 }) {
   const startR = shipStartLocal.length();
   const startDir = shipStartLocal.clone().multiplyScalar(1 / Math.max(startR, 1));
@@ -266,7 +269,7 @@ export function findLandingSite(planet, shipStartLocal, shipStartLocalQuat, {
           horizonQuat,
           allowSubmerged,
           maxSlopeRad,
-        });
+        }) || (yawOffset === 0 && floatPad ? floatPad(cand, candFwd) : null);
         if (!evalRes || (clearPad && !clearPad(evalRes.padLocal))) continue;
         const score = evalRes.slopeDeg * 0.14
           + rad * 0.055
@@ -759,6 +762,9 @@ export function createHoverEntrySequence({
 export function findRecallSite(planet, playerPosLocal, playerLookFwd, {
   horizonQuat,
   rampTipAt,
+  // (dir, fwd) => a float pad on open water or null: given for a swimmer, who
+  // cannot climb to a hovering ramp but can swim onto one lying in the water.
+  floatPad = null,
 }) {
   const playerR = playerPosLocal.length();
   const playerDir = playerPosLocal.clone().multiplyScalar(1 / Math.max(playerR, 1));
@@ -811,6 +817,24 @@ export function findRecallSite(planet, playerPosLocal, playerLookFwd, {
       rampOpenSwing: 1.0,
       ...bestLand,
     };
+  }
+
+  if (floatPad) {
+    // Stern toward the swimmer, the ramp tip a few strokes away.
+    for (const rad of [27, 32, 38]) {
+      for (let k = 0; k < 16; k++) {
+        const relAngle = ((k % 2 === 0 ? k / 2 : -((k + 1) / 2)) / 8) * Math.PI;
+        cand.copy(playerDir)
+          .addScaledVector(lookH, (Math.cos(relAngle) * rad) / planet.R)
+          .addScaledVector(lookRight, (Math.sin(relAngle) * rad) / planet.R)
+          .normalize();
+        shipFwd.copy(cand).sub(playerDir).projectOnPlane(cand);
+        if (shipFwd.lengthSq() < 1e-5) shipFwd.copy(lookH);
+        else shipFwd.normalize();
+        const pad = floatPad(cand, shipFwd);
+        if (pad) return { mode: 'landed', rampOpenSwing: 1.0, ...pad };
+      }
+    }
   }
 
   // Pass 2: Steep / rugged terrain — Hot Extraction Hover!
@@ -893,7 +917,9 @@ export function createRecallFlyInSequence({
   playerLookFwd,
   target,
 }) {
-  const endLocal = target.padLocal.clone();
+  // A float pad keeps moving with the sea while the ship flies in: aim at it
+  // live so the hull arrives where the water is.
+  const endLocal = target.afloat ? target.padLocal : target.padLocal.clone();
   const endQuat = target.parkedLocalQuat.clone();
   const upLocal = endLocal.clone().normalize();
 
@@ -932,7 +958,7 @@ export function createRecallFlyInSequence({
   const shipLocalQuat = new THREE.Quaternion();
   const shipWorldQuat = new THREE.Quaternion();
   const duration = 3.65;
-  const deployGear = target.mode === 'landed';
+  const deployGear = target.mode === 'landed' && !target.afloat;
 
   ship.orbitalStandby = false;
   ship.group.visible = true;
