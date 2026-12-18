@@ -15,6 +15,7 @@
 // Add --only B4 --descent to time two continuous diagonal descents at the normal streaming budget.
 // Add --return for a low pass out of the survey and back across the cube seam.
 // Add --profile to --return for queue and per-stage CPU timing and sampled GPU markers.
+// --profile-cpu instead samples submission, shadow CPU time and worker delivery without GPU markers.
 // The clear-sky weather fixture is the default: this tool judges the ground.
 // (vclouds=0 is not a substitute, it brings back the opaque legacy cloud shell.)
 
@@ -365,11 +366,12 @@ for (const scene of SCENES) {
   if (flag('return') && scene.name === 'B4-flight-3km') {
     if (Math.abs(stats.alt - 3000) > 100) throw Error('Basin return must start at 3 km clearance');
     const profile = flag('profile');
+    const cpu = flag('profile-cpu') && !profile;
     // These optional markers include queue idle and nested phases. Keep
     // them out of the default cadence benchmark and report separately.
     const timings = profile ? page.evaluate(measurePasses, 26000)
       .catch(error => ({ unavailable: String(error) })) : null;
-    const pass = await page.evaluate(async ({ s, profile }) => {
+    const pass = await page.evaluate(async ({ s, profile, cpu }) => {
       const { Vector3 } = NMS._THREE;
       const start = new Vector3(...s.dir);
       const side = new Vector3(...s.forward).cross(start).normalize();
@@ -394,9 +396,31 @@ for (const scene of SCENES) {
         if (!stages.has(key)) stages.set(key, []);
         stages.get(key).push(ms);
       };
+      const undo = [], workers = [];
+      const tree = NMS._planet(0).lod;
+      if (cpu) {
+        const pipeline = NMS._internals.nodePipeline;
+        const old = tree.gridProfile;
+        tree.gridProfile = workers;
+        undo.push(() => { tree.gridProfile = old; });
+        // CPU wall times nest. They include driver waits and must not
+        // be added to GPU marker values or to their parent measurement.
+        const watch = (owner, key) => {
+          const original = owner?.[key];
+          if (!original) return;
+          owner[key] = function (...args) {
+            const start = performance.now();
+            try { return original.apply(this, args); }
+            finally { record(key, performance.now() - start); }
+          };
+          undo.push(() => { owner[key] = original; });
+        };
+        watch(pipeline, 'submitFrame');
+        watch(pipeline.world?.shadow, 'drawCascades');
+      }
       if (submit) pacer.submittedFrame = function () {
         draws.push(performance.now());
-        if (profile) {
+        if (profile || cpu) {
           const build = NMS.sceneBuildState();
           record('streaming', build.spentMs);
           for (const { name, elapsedMs } of build.records) record(name, elapsedMs);
@@ -424,7 +448,15 @@ for (const scene of SCENES) {
         } while (last-t0<26000);
       } finally {
         if (submit) pacer.submittedFrame = submit;
+        for (const restore of undo) restore();
       }
+      for (const job of workers) {
+        record('gridDelivery', job.elapsed);
+        record('gridCompute', job.compute);
+        record('gridOutsideWorker', Math.max(0, job.elapsed-job.compute));
+      }
+      const gridProfile = cpu ? { returned: workers.length, stale: workers.filter(job => !job.accepted).length,
+        reused: workers.filter(job => job.reused).length, sharedEdges: workers.reduce((n,job) => n+job.edges,0) } : undefined;
       const cpuMs = Object.fromEntries([...stages].map(([name, values]) => {
         values.sort((a,b) => a-b);
         return [name, { samples: values.length, median: values[values.length >> 1],
@@ -451,10 +483,10 @@ for (const scene of SCENES) {
       const intervals = samples.map((row,i) => row[0] - (samples[i-1]?.[0] ?? 0)).sort((a,b) => a-b);
       const fullRouteRafHz = samples.length * 1000 / (last-t0);
       const fullRouteP95Ms = intervals[Math.ceil(intervals.length*.95)-1];
-      return { startPending, cpuMs, averageFps,p95FrameMs,maximumFrameMs,longFrames,peak,fullRouteRafHz,fullRouteP95Ms,
+      return { startPending, cpuMs, gridProfile, averageFps,p95FrameMs,maximumFrameMs,longFrames,peak,fullRouteRafHz,fullRouteP95Ms,
         fullRouteSubmitted,fullRouteCompleted,fullRouteGpuFps,submissionGaps,maxRaf,rafOver50,prefetched,reused,synchronous,
         drainMs: stable===6 ? Math.round(performance.now()-last) : null, lod:NMS.lod(), samples };
-    }, { s: site, profile });
+    }, { s: site, profile, cpu });
     pass.startSettled = settled;
     if (timings) pass.gpuMarkersMs = await timings;
     await writeFile(`${OUT}/return.json`,JSON.stringify(pass));
