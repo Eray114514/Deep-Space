@@ -4,6 +4,7 @@ import { Planet, TYPES } from '../src/planet.js';
 import { TerrainHeightField } from '../src/terrain-height-field.js';
 import { cubeFaces, sampleGrid, rimOffset } from '../src/terrain-grid.js';
 import { vertexRequest, prepareVertices } from '../src/terrain-vertices.js';
+import { SurfaceMotion, streamDistance } from '../src/surface-motion.js';
 import { TerrainPrefetch } from '../src/terrain-prefetch.js';
 import { TerrainHeightOracle } from './terrain-height-oracle.js';
 import { frequencyBlend, clamp } from '../src/noise.js';
@@ -109,7 +110,38 @@ import { canonicalHomeBody } from './canonical-planet-fixture.js';
     const { level, face, u0, v0, u1, v1 } = child;
     const job = structuredClone({ level, face, u0, v0, u1, v1, cells: p.gridCellsAtLevel(level),
       frequency: p.freqAtLevel(level), vertices: vertexRequest(child) });
-    const data = prepareVertices(field, job, sampleGrid(field, job));
+    const samples = sampleGrid(field, job);
+    const data = prepareVertices(field, job, samples);
+    if (level === 4) {
+      // A reversal must transfer grid ownership once, prepare the new
+      // parent-relative mesh off-thread and ignore yielded foreground jobs.
+      const sampler = {
+        postMessage(input, transfer) { this.request = structuredClone(input, { transfer }); },
+        terminate() {},
+      };
+      const pool = new TerrainPrefetch({ threads: 3, spawn: () => sampler });
+      lod.focused = true;
+      pool.remember(child, { ...samples, vertices: data });
+      pool.restore(child);
+      child.building = true;
+      pool.pump(parent.children);
+      assert.notEqual(pool.slots[0].busy.node, child);
+      pool.stop();
+      child.building = false;
+      pool.remember(child, samples);
+      pool.restore(child);
+      pool.pump(parent.children);
+      const request = sampler.request;
+      assert.equal(samples.heights.byteLength, 0);
+      assert.ok(request.samples && !request.samples.vertices);
+      request.samples.vertices = prepareVertices(field, request, request.samples);
+      sampler.onmessage({ data: request.samples });
+      const restored = pool.take(child);
+      assert.deepEqual(restored.vertices.packed, data.packed);
+      assert.deepEqual(restored.vertices.shadow.packed, data.shadow.packed);
+      pool.stop();
+      lod.focused = false;
+    }
     const { attributes } = lod.buildNodeMesh(child).geometry;
     assert.deepEqual(data.relativePositions, attributes.position.array);
     assert.deepEqual(data.normals, attributes.normal.array);
@@ -225,6 +257,28 @@ for (const type of Object.keys(TYPES)) {
 }
 assert.throws(()=>TerrainHeightField.fromSnapshot({version:2}),/Unsupported/);
 
+// Flight prediction is in metres along the surface. Neither a radial
+// dive nor a teleport is a reason to run ahead of the landing point.
+{
+  const motion = new SurfaceMotion();
+  const camera = new THREE.Vector3(10000, 0, 0);
+  motion.update(camera, 9000, 1);
+  motion.update(camera.setX(9500), 9000, 51);
+  assert.equal(motion.speed, 0);
+  motion.update(camera.setZ(80), 9000, 101);
+  assert.ok(motion.speed > 500 && motion.lead.z > camera.z);
+  const lod = { motion, camLocal: camera, viewForward: new THREE.Vector3(), nodeDistance: () => 600 };
+  const front = { lod, size: 120, centerPos: camera.clone().setZ(770) };
+  const rear = { lod, size: 120, centerPos: camera.clone().setZ(-610) };
+  assert.ok(streamDistance(front) < streamDistance(rear));
+  motion.update(camera.setZ(35), 9000, 151);
+  assert.ok(motion.velocity.z < 0 && streamDistance(rear) < streamDistance(front));
+  motion.update(camera.setZ(5000), 9000, 201);
+  assert.equal(motion.speed, 0);
+  motion.update(camera.setZ(5050), 9000, 1010);
+  assert.equal(motion.speed, 0);
+}
+
 // A retired node may be requested again before an old worker result arrives.
 // Neither a cancelled result nor a failed worker can publish stale heights.
 const workers = [];
@@ -246,6 +300,9 @@ const data = { heights: new Float64Array(81), lowland: null };
 pool.cancel(first[1]);
 workers.forEach(worker => worker.onmessage({ data }));
 assert.equal(pool.take(first[1]), undefined);
+const arrival = first[0].lod.lastGridDelivery;
+assert.ok(Number.isFinite(arrival));
+assert.equal(pool.delivering(first[0].lod, arrival), false, 'no busy slots');
 assert.equal(pool.take(first[2]), data);
 assert.equal(first[0].lod.sampleHits, 1);
 pool.pump(second);
@@ -344,6 +401,9 @@ const continuous = new TerrainPrefetch({ threads: 3, spawn: () => sampler });
 continuous.pump(horizon, horizon[0]);
 sampler.onmessage({ data });
 assert.equal(continuous.slots[0].busy.node, horizon[2]);
+assert.ok(continuous.delivering(land, land.lastGridDelivery + 16));
+assert.equal(continuous.delivering(land, land.lastGridDelivery + 150), false);
+assert.equal(continuous.delivering(tree, land.lastGridDelivery + 16), false);
 continuous.idle();
 sampler.onmessage({ data });
 assert.equal(continuous.slots[0].busy, null);

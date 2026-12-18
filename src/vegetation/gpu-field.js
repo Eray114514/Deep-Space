@@ -130,6 +130,7 @@ export class GpuScatter extends Scatter {
   update(planet,camera,alt,budget=this.streamBudgetMs) {
     if (planet!==this.planet) this.setPlanet(alt<8000 ? planet : null);
     if (!this.planet) return;
+    const deadline=performance.now()+budget;
     const ascending=alt>this.previousAltitude;
     this.previousAltitude=alt;
     this.suspended=alt>700;
@@ -143,7 +144,7 @@ export class GpuScatter extends Scatter {
         if (approaching) {
           this.warmCrest=alt>960 || !this.warmCrest;
           const field=this.warmCrest ? this.crestField : this.wideField;
-          field.update(planet,camera,budget*0.5,true);
+          field.update(planet,camera,Math.max(budget*0.12,deadline-performance.now()),true);
         }
       }
       this.hideAll();
@@ -163,7 +164,11 @@ export class GpuScatter extends Scatter {
     // descent well before placement could submit the first blade.
     const overhead=f.planet===planet && f.cells.length && alt>2*f.radius+90
       && f.abovePlantRange(f.cells.length,camera,2*f.radius+90);
-    f.update(planet,camera,overhead ? Math.min(budget,0.22) : budget);
+    // Four producers share one grant. Preserve progress in each even
+    // when an indivisible contact cell crosses its slice. Unused time
+    // goes to the next visible field, without shrinking any footprint.
+    const slice=(weight,floor)=>Math.max(budget*floor,(deadline-performance.now())*weight);
+    f.update(planet,camera,overhead ? Math.min(budget*0.15,0.22) : budget*0.45);
     f.alignGrass(camera,alt);
     fieldFootprints(f);
     if (!this.frame.origin.equals(f.origin)) this.frame.setOrigin(f.origin);
@@ -173,7 +178,7 @@ export class GpuScatter extends Scatter {
     GROW.value=1;
     const s=this.shrubField;
     s.lodScale=f.lodScale; s.focalScale=f.focalScale;
-    s.update(planet,camera,budget*0.5);
+    s.update(planet,camera,slice(0.40,0.12));
     fieldFootprints(s);
     if (!this.shrubFrame.origin.equals(s.origin)) this.shrubFrame.setOrigin(s.origin);
     this.shrubFrame.syncInteractions(planet.bodyId||planet.seed);
@@ -181,7 +186,7 @@ export class GpuScatter extends Scatter {
     this.shrubFrame.uniforms.uScatterFade.value.set(0,0);
     const w=this.wideField;
     w.lodScale=f.lodScale; w.focalScale=f.focalScale;
-    w.update(planet,camera,budget*0.5);
+    w.update(planet,camera,slice(0.67,0.12));
     w.alignGrass(camera,alt);
     fieldFootprints(w);
     if (!this.wideFrame.origin.equals(w.origin)) this.wideFrame.setOrigin(w.origin);
@@ -189,7 +194,7 @@ export class GpuScatter extends Scatter {
     this.wideFrame.uniforms.uScatterCam.value.copy(camera).sub(w.origin);
     this.wideFrame.uniforms.uScatterFade.value.set(0,0);
     const c=this.crestField;
-    c.update(planet,camera,budget*0.25);
+    c.update(planet,camera,slice(1,0.08));
     fieldFootprints(c);
     if (!this.crestFrame.origin.equals(c.origin)) this.crestFrame.setOrigin(c.origin);
     this.crestFrame.uniforms.uScatterCam.value.copy(camera).sub(c.origin);

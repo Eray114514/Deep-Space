@@ -22,7 +22,7 @@ const project = [
   (x,y,z) => [z,x,y], (x,y,z) => [-z,-x,y],
 ];
 
-export function requestedPages(eye, count, fine) {
+export function requestedPages(eye, count, fine, lead) {
   const pages = [];
   for (let mip = 1; mip >= (fine ? 0 : 1); mip--) {
     const n = mip ? count / RATIO : count;
@@ -32,16 +32,33 @@ export function requestedPages(eye, count, fine) {
       if (d <= 0) continue;
       const u = (0.5 + Math.atan(a/d) * 2/Math.PI) * n;
       const v = (0.5 + Math.atan(b/d) * 2/Math.PI) * n;
+      // Keep exactly the current footprint. Within each mip, heat pages
+      // along the projected track first, including across cube seams.
+      let du = 0, dv = 0;
+      if (lead) {
+        const [l, s, t] = project[face](lead.x, lead.y, lead.z);
+        if (l > 0) {
+          du = (0.5 + Math.atan(s/l) * 2/Math.PI) * n - u;
+          dv = (0.5 + Math.atan(t/l) * 2/Math.PI) * n - v;
+          const weight = Math.min(1, 2 / Math.max(1, Math.hypot(du, dv)));
+          du *= weight;
+          dv *= weight;
+        }
+      }
       for (let y = Math.max(0, Math.floor(v)-5); y < Math.min(n, v+5); y++) {
         for (let x = Math.max(0, Math.floor(u)-5); x < Math.min(n, u+5); x++) {
           const dist = (x+.5-u)**2 + (y+.5-v)**2;
           if (dist > 23) continue;
-          ring.push({ face, mip, x, y, n, key: keyOf(face,mip,x,y), dist });
+          const ahead = (x+.5-u-du)**2 + (y+.5-v-dv)**2;
+          ring.push({ face, mip, x, y, n, key: keyOf(face,mip,x,y), dist,
+            priority: dist < 2 ? dist : Math.max(2, 0.3*dist + 0.7*Math.min(dist, ahead)) });
         }
       }
     }
     ring.sort((a,b) => a.dist - b.dist);
-    pages.push(...ring.slice(0, 68));
+    const visible = ring.slice(0, 68);
+    if (lead) visible.sort((a,b) => a.priority - b.priority);
+    pages.push(...visible);
   }
   return pages;
 }
@@ -97,7 +114,7 @@ export class TerrainPageCache {
     this.params.set(0,0,0,0);
   }
 
-  update(eye) {
+  update(eye, motion) {
     if (this.failed || typeof Worker === 'undefined') return;
     const alt = eye ? eye.length() - this.planet.R : Infinity;
     if (alt > this.planet.hAmp + 14800) {
@@ -111,7 +128,7 @@ export class TerrainPageCache {
     if (!this.anchor || fine !== this.fine || eye.distanceToSquared(this.anchor) > (this.params.y * 0.21)**2) {
       this.anchor = eye.clone();
       this.fine = fine;
-      const pages = requestedPages(eye, this.count, fine);
+      const pages = requestedPages(eye, this.count, fine, motion?.speed > 12 ? motion.lead : null);
       this.wanted = new Set(pages.map(page => page.key));
       this.queue = pages.filter(p => !this.entries.has(p.key) && this.busy?.key !== p.key
         && !this.ready.some(entry => entry.page.key === p.key));

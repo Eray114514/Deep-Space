@@ -1,3 +1,4 @@
+import { streamDistance } from './surface-motion.js';
 import { vertexRequest } from './terrain-vertices.js';
 
 // Speculation only. The scheduler still selects and commits every node on
@@ -87,6 +88,12 @@ export class TerrainPrefetch {
     return values;
   }
 
+  delivering(lod, now) {
+    // Defer only while this exact body is receiving work. A silent
+    // worker or a pool occupied by water must not starve the CPU path.
+    return now - lod.lastGridDelivery < 110 && this.slots.some(slot => slot.busy?.node.lod === lod);
+  }
+
   pump(queue, current) {
     // A worker can finish several grids during a long presentation interval.
     // Always use the current live queue, never a copy from a previous body.
@@ -107,7 +114,15 @@ export class TerrainPrefetch {
         // ahead on signed water depth even while the land ladder refines.
         let next, score = Infinity;
         for (const node of queue) {
-          if (node === current || !node.lod.focused || this.jobs.has(node)) continue;
+          // A yielded foreground job still owns its node, including
+          // when a worker callback pumps between two animation frames.
+          if (node === current || node.building || !node.lod.focused) continue;
+          const cached = this.jobs.get(node);
+          // On reversal the samples are already here. Let a worker build
+          // only the new parent's morph deltas and mesh, without sampling
+          // noise again or retaining any geometry from a prior traversal.
+          if (cached && (cached.started != null || !cached.reused || !cached.values || cached.values.vertices
+            || !node.parent?.mesh || !node.parent.gridCells)) continue;
           const p = node.lod.planet;
           const field = p.depthField || p;
           if (!field.createTerrainSnapshot || !p.gridCellsAtLevel || (p.depthField && !p.bakeDepth)) continue;
@@ -118,20 +133,21 @@ export class TerrainPrefetch {
           // Keep two waves of land work free, even on a water-only pass
           // just before a new set of terrain children enters the queue.
           const limit = p.depthField ? capacity - 2 * this.limit : capacity;
-          if (!urgent && this.jobs.size >= limit) continue;
+          if (!cached && !urgent && this.jobs.size >= limit) continue;
           const sibling = current?.parent && node.parent === current.parent;
-          const distance = Math.min(100, node.lod.nodeDistance(node) / node.size);
+          const distance = Math.min(100, streamDistance(node));
           const cost = urgent
             ? -1e6 + node.level * 1000 - (sibling ? 400 : 0) + distance
             : Number(!!p.depthField !== (this.limit > 1 && i === 0)) * 1000
-              + node.level + distance - (sibling ? 200 : 0);
+              + node.level + distance - (sibling ? 200 : 0) - (cached ? 8 : 0);
           if (cost < score) { next = node; score = cost; }
         }
         if (!next) return;
         // A descent can fill the cache with broad horizon samples before
         // the next set of children even exists. Reclaim only a completed,
         // non-blocking result, never a busy worker or a live dependency.
-        if (this.jobs.size >= capacity) {
+        const samples = this.jobs.get(next)?.values;
+        if (!samples && this.jobs.size >= capacity) {
           for (const [node, job] of this.jobs) {
             if (job.values && !blocksGround(node)) {
               this.jobs.delete(node);
@@ -162,6 +178,7 @@ export class TerrainPrefetch {
               return this.stop(true);
             }
             job.values = data;
+            job.node.lod.lastGridDelivery = performance.now();
             if (this.queue?.length >= 24 && this.jobs.size < capacity) {
               this.pump(this.queue, this.current);
             }
@@ -183,13 +200,15 @@ export class TerrainPrefetch {
           }
         }
         slot.field = new WeakRef(field);
-        slot.busy = { node: next, started: performance.now(),
+        slot.busy = { node: next, started: performance.now(), reused: !!samples,
           rim: !depth && (field.pal || field.hAmp > 2) ? cells * 12 : 0, length: (cells + 1) ** 2, lowland: !!field.lowlandAmp && !depth,
           extra: !!field.pal && !!field.createGridSnapshot && !depth };
         this.jobs.set(next, slot.busy);
         const vertices = vertexRequest(next);
-        slot.worker.postMessage({ snapshot, level, vertices, cells, face, u0, v0, u1, v1, depth,
-          frequency: depth ? field.fullMaxFreq : p.freqAtLevel(level) }, vertices ? [vertices.parent.packed.buffer] : []);
+        const transfer = vertices ? [vertices.parent.packed.buffer] : [];
+        if (samples) for (const array of Object.values(samples)) if (array) transfer.push(array.buffer);
+        slot.worker.postMessage({ snapshot, level, samples, vertices, cells, face, u0, v0, u1, v1, depth,
+          frequency: depth ? field.fullMaxFreq : p.freqAtLevel(level) }, transfer);
       }
     } catch { this.stop(true); }
   }
