@@ -89,8 +89,8 @@ function skipThreeMaterial(material, object) {
   return true;
 }
 
-function hideUnmigrated(roots, hidden) {
-  for (const root of roots) root?.traverseVisible?.((object) => {
+function hideUnmigrated(roots, hidden, candidates = null) {
+  function check(object) {
     const original = object.material;
     if (Array.isArray(original)) {
       if (!original.some((m) => isWorld(m) || isUnmigrated(m))) return;
@@ -99,16 +99,21 @@ function hideUnmigrated(roots, hidden) {
       object.material = original.map((m) => skipThreeMaterial(m, object) ? undefined : m);
       hidden.push({ object, original });
     } else if (skipThreeMaterial(original, object)) {
-      hidden.push({ object });
+      hidden.push(object);
     }
-  });
-  for (const { object, original } of hidden) if (!original) object.visible = false;
+  }
+  if (candidates) {
+    for (const object of candidates) if (object.visible) check(object);
+  } else {
+    for (const root of roots) root?.traverseVisible?.(check);
+  }
+  for (const entry of hidden) if (entry.isObject3D) entry.visible = false;
 }
 
 function restoreHidden(hidden) {
-  for (const { object, original } of hidden) {
-    if (original) object.material = original;
-    else object.visible = true;
+  for (const entry of hidden) {
+    if (entry.isObject3D) entry.visible = true;
+    else entry.object.material = entry.original;
   }
 }
 
@@ -162,7 +167,13 @@ export function installUnmigratedMaterialGuard(renderer) {
   const renderThree = (scene, camera) => {
     pinShadowPassAlphaTest(scene.overrideMaterial);
     const hidden = [];
-    hideUnmigrated([scene], hidden);
+    // The native opaque draw immediately precedes this one. Reuse its
+    // visible hierarchy, including objects outside the main camera mask
+    // (three may render shadow layers). Compiles and other views traverse.
+    const lists = framePipelines.get(renderer)?.world?.colorLists;
+    const matched = lists?.scene === scene && lists.camera === camera
+      && lists.mask === camera.layers.mask && lists.next === 'transparent';
+    hideUnmigrated([scene], hidden, matched ? lists.materialObjects : null);
     try {
       return render(scene, camera);
     } finally {

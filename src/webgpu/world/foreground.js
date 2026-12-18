@@ -133,7 +133,6 @@ export class WorldForegroundPass {
         const view = this.layerCameras.get(layer) || camera;
         const sharedDepth = view === camera && !(firstLayer && this.clearDepth);
         firstLayer = false;
-        if (inputs && (surface || lighting)) inputs.clear(true);
         if (view !== camera) renderer.clearDepth();
         const mask = view.layers.mask;
         const jitterLayer = temporal && view !== camera;
@@ -145,8 +144,10 @@ export class WorldForegroundPass {
         try {
           view.layers.set(layer);
           if (temporal && view === camera) temporal.restoreCameraProjection(camera);
-          world.beginLayer(scene, view);
+          const visible = world.beginLayer(scene, view);
           if (temporal && view === camera) temporal.applyCameraJitter(camera);
+          if (visible === false) continue;
+          if (inputs && (surface || lighting)) inputs.clear(true);
           if (jitterLayer) {
             view.projectionMatrix.elements[8] += temporal.current.jitterNdc.x;
             view.projectionMatrix.elements[9] += temporal.current.jitterNdc.y;
