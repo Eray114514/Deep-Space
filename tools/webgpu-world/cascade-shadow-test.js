@@ -134,6 +134,19 @@ async function sample() {
     .add(body.posUniv).sub(context.origin).applyMatrix4(slice.sampleMatrix);
   const phase = [refreshed.x - saved.x, refreshed.y - saved.y]
     .map(d => d * context.resolution).map(d => Math.abs(d - Math.round(d)));
+  // Cross the movement threshold one frame before the old fixed
+  // deadline. The 64 m slice should hold for its full eight frames
+  // afterwards. Do not mask incomplete maps or move the near split.
+  slice.incomplete = false;
+  maps.frame = 8;
+  context.origin.x += 8;
+  const refreshes = [];
+  for (let i = 0; i < 9; i++) {
+    maps.drawCascades(sun, context, [], layer => {
+      layer.incomplete = false;
+      if (layer === slice) refreshes.push(maps.frame);
+    });
+  }
   // A low sun sees the same slope as a steep cliff in afternoon light.
   // Check a whole row across many coarse shadow texels, with both a bare
   // receiver and a separate ridge casting a real shadow at x=430 m.
@@ -160,6 +173,7 @@ async function sample() {
   // Repeat the same depth pass via cached terrain commands. A moved
   // caster must still update its object uniform without rebuilding them.
   ridgeMaterial.userData.wgslWorld.cascadeInvariant = true;
+  ridgeMaterial.userData.wgslWorld.gridShadowViewOnly = true;
   ridge.geometry.isStreamedGrid = true;
   let bundles = 0;
   const execute = GPURenderPassEncoder.prototype.executeBundles;
@@ -177,7 +191,7 @@ async function sample() {
   const shifted = await refresh();
   GPURenderPassEncoder.prototype.executeBundles = execute;
   const slopeMin = Math.min(...slopeLit), slopeMax = Math.max(...slopeLit);
-  return { bundles, cachedMatch: cached.every((v,i) => v === slopeShade[i]), shifted: shifted[350],
+  return { refreshes, bundles, cachedMatch: cached.every((v,i) => v === slopeShade[i]), shifted: shifted[350],
     slopeMin, slopeMax, ridgeShade:slopeShade[350],
     matches: lit.every((v, i) => v === repeated[i] && v === restored[i]),
     motion: moved[0] - lit[0], removed: empty[0] - lit[0],
@@ -196,6 +210,7 @@ try {
   const result = await page.evaluate(sample);
   console.log(result, errors);
   assert.deepEqual(errors, []);
+  assert.deepEqual(result.refreshes, [9, 17], 'motion resets the next cascade refresh deadline');
   assert.ok(result.matches, 'position-only and full shadow draws match across all cascades');
   assert.ok(result.motion > 0.1 && result.removed > 0.1, 'shadow follows matrix and draw range changes');
   assert.ok(result.attenuation.slice(0,5).every(v=>v>0.1), 'each split and blend band receives its caster');

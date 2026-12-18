@@ -46,6 +46,10 @@ export function chunkBundle(world, entry, geometry, layout, objects, first, seco
     const commands = shadow.chunkCommands ??= new WeakMap();
     cache = commands.get(entry);
     if (!cache) commands.set(entry, cache = { vertices: [] });
+  } else if (formats) {
+    // The main temporal pass and auxiliary views use different pipelines
+    // and object buffers. A reflection must not evict the main recording.
+    cache = entry.temporalChunkCommands ??= { vertices: [] };
   } else cache = entry.chunkCommands ??= { vertices: [] };
   let changed = cache.layout !== layout || cache.slot !== slot || cache.first !== first || cache.second !== second
     || cache.frame !== frame || cache.objects !== objectGroup || cache.material !== entry.materialGroup
@@ -66,6 +70,10 @@ export function chunkBundle(world, entry, geometry, layout, objects, first, seco
     return null;
   }
   if (!cache.bundle) {
+    // On a cache miss the ordinary indexed draw renders the same tile.
+    // Spread recording bursts across frames, never defer visible work.
+    if (world.recordingsLeft === 0) return null;
+    if (world.recordingsLeft > 0) world.recordingsLeft--;
     const encoder = world.device.createRenderBundleEncoder({ label: 'wgsl-world.chunk',
       colorFormats: shadow ? [] : formats ? [color.format, ...formats] : [color.format], depthStencilFormat: depth.format, sampleCount: depth.sampleCount });
     encoder.setBindGroup(0, frame);

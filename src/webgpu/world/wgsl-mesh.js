@@ -99,6 +99,8 @@
 //               geometry. The source material still controls sidedness.
 //   cascadeInvariant  the shadow pipeline, vertex layout and material binding
 //               of one mesh are identical across all slices of one sun.
+//   gridShadowViewOnly  the streamed grid depth vertex entry reads only
+//               modelViewMatrix from the object record (requires cascadeInvariant).
 //   onCompile   optional (material, renderer) => void, called once before the
 //               first pipeline is built: the moment WebGL would compile and run
 //               onBeforeCompile. Ports of patched materials create their
@@ -1049,6 +1051,16 @@ export class WgslWorldRenderer {
     if (pass) pass.setBindGroup(1, batch.group, batch.offsets, slot, 1);
   }
 
+  // The terrain shadow variant reads only modelViewMatrix. Leave the
+  // other fields untouched in this depth-only lease. Colour and general
+  // shadow draws still populate the entire object record.
+  #bindGridShadow(pass, batch, mesh, view, slot) {
+    _mv.multiplyMatrices(view, mesh.matrixWorld);
+    batch.data.set(_mv.elements, batch.offsets[slot] / 4 + 16);
+    batch.count = Math.max(batch.count, slot + 1);
+    if (pass) pass.setBindGroup(1, batch.group, batch.offsets, slot, 1);
+  }
+
   #submitObjects(encoder, pass, batch) {
     pass.end();
     if (batch.count) this.device.queue.writeBuffer(batch.buffer, 0, batch.data.buffer, 0,
@@ -1162,6 +1174,7 @@ export class WgslWorldRenderer {
     // give it WebGPU's (z in [0, 1], reversed) exactly as three's render does.
     this.renderer._updateCamera?.(camera);
     this.stats.shadowCasters = 0;
+    this.recordingsLeft = 48;
     this.#updateLights(scene, camera, this.shadow);
   }
 
@@ -1284,7 +1297,10 @@ export class WgslWorldRenderer {
       const desc = depth.userData.wgslWorld;
       const reusable = cascadeDraws && desc.cascadeInvariant && !group
         && (!this.hooks || mesh.onBeforeShadow === THREE.Object3D.prototype.onBeforeShadow);
+      // The terrain-only slice is last. Never retain one-shot draws for
+      // the entire landscape in the inter-cascade cache.
       const draw = reusable && cascadeDraws.get(mesh);
+      const grid = reusable && desc.gridShadowViewOnly && mesh.geometry.isStreamedGrid && !instanced;
       let state, layout, pipeline, entry;
       if (draw) {
         ({ state, layout, pipeline, entry } = draw);
@@ -1298,14 +1314,15 @@ export class WgslWorldRenderer {
           continue;
         }
         entry = this.drawState(mesh, state, desc, group);
-        if (reusable) cascadeDraws.set(mesh, { state, layout, pipeline, entry });
+        if (reusable && !shadow.terrainOnly) cascadeDraws.set(mesh, { state, layout, pipeline, entry });
       }
       const slot = slots ? slots[i] : objects.count;
       if (slots && reusable && desc.terrainCaster && mesh.geometry.isStreamedGrid && !instanced && !state.deformationLayout) {
         const bundle = chunkBundle(this, entry, mesh.geometry, layout, objects, pipeline, null,
           null, shadowDepth, null, objects.group, slot, shadow);
         if (bundle) {
-          this.#bindObject(null, objects, mesh, camera.matrixWorldInverse, null, null, slot);
+          if (grid) this.#bindGridShadow(null, objects, mesh, camera.matrixWorldInverse, slot);
+          else this.#bindObject(null, objects, mesh, camera.matrixWorldInverse, null, null, slot);
           bundles.push(bundle);
           continue;
         }
@@ -1317,7 +1334,8 @@ export class WgslWorldRenderer {
       }
       if (!activeFrame) pass.setBindGroup(0, activeFrame = this.shadowPassFrameGroup);
       if (pipeline !== activePipeline) pass.setPipeline(activePipeline = pipeline);
-      this.#bindObject(pass, objects, mesh, camera.matrixWorldInverse, null, null, slot);
+      if (grid) this.#bindGridShadow(pass, objects, mesh, camera.matrixWorldInverse, slot);
+      else this.#bindObject(pass, objects, mesh, camera.matrixWorldInverse, null, null, slot);
       if (entry.materialGroup !== activeMaterial) pass.setBindGroup(2, activeMaterial = entry.materialGroup);
       if (state.deformationLayout) this.deformation.bind(pass, state, mesh, entry, this.passId);
       this.#bindGeometry(pass, layout, mesh, instanced, group, entry);
@@ -1554,7 +1572,8 @@ export class WgslWorldRenderer {
     const bundles = [];
     const crowns = plants ? [] : null;
     const temporalKinds = temporal?.kinds[phase];
-    const slots = phase === 'opaque' && !plants && chunkSlots(this, objects, items);
+    const slots = phase === 'opaque' && !plants
+      && chunkSlots(temporal ? (this.temporalSlots ??= {}) : this, objects, items);
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       const slot = slots ? slots[i] : objects.count;
