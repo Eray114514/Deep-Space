@@ -642,19 +642,22 @@ struct VOut {
         let sunTangent = U.uCanopySun - nd * dot(nd, U.uCanopySun);
         let groveFrame = mat3x3f(0.36, 0.48, -0.8, -0.8, 0.60, 0.0, 0.48, 0.64, 0.60);
         let groveP = groveFrame * vLocalPos * 0.012 + standField * vec3f(2.3, -3.1, 1.7);
-        let grove = terrainField(groveP);
-        // Use the area of a pixel on the slope. A grazing view can still
-        // resolve individual crowns horizontally when the far side of the
-        // footprint is already tens of metres away.
-        let crownPixel = sqrt(max(footprintArea,0.0));
+        // Retain some horizontal detail on a grazing slope, but filter
+        // needles that are subpixel along the long axis of the footprint.
+        let crownPixel = max(sqrt(max(footprintArea,0.0)), pixelMetres * 0.34);
         let coarse = 1.0 - smoothstep(19.0, 86.0, crownPixel);
         let sunlight = smoothstep(-0.01, 0.30, dot(nd, U.uCanopySun)) * vMat.z;
-        let shoulders = grove - terrainField(groveP + groveFrame * sunTangent * 0.264);
+        var grove = 0.5;
+        var shoulders = 0.0;
+        if (coarse > 0.001) {
+          grove = terrainField(groveP);
+          shoulders = grove - terrainField(groveP + groveFrame * sunTangent * 0.264);
+        }
         // The edge of a wood is made of crowns. Where they can be told apart
         // each crown is in the wood or out of it whole, so a grove ends in a
         // ragged line like the trees standing on it. Further off only its
         // share of the ground is left.
-        let crowns = 1.0 - smoothstep(4.0, 14.0, crownPixel);
+        let crowns = 1.0 - smoothstep(3.2, 11.0, crownPixel);
         // Out to most of a kilometre the trees themselves are the canopy, and
         // what shows between them is the floor of the wood in their shade.
         // Painting crowns there put discs on the ground under real trees. Past
@@ -669,7 +672,10 @@ struct VOut {
         let spread = clamp(vExtra.w * 1.3, 0.0, 1.0);
         var canopyCover = mix(smoothstep(0.16, 0.74, spread + (standField - 0.5) * 0.2),
           smoothstep(0.30, 0.66, spread + (grove - 0.5) * 0.55 + (standField - 0.5) * 0.25), coarse);
-        var relief = 0.0;
+        // Carry the mean self-shadow of unresolved crowns into the
+        // clustered representation. A continuous wood should not light
+        // up when the last individual crown falls below a pixel.
+        var relief = -0.085 * canopyFar * (1.0 - crowns) * canopyCover;
         var crownShade = 0.0;         // the grain of a canopy seen from far off: crown by crown
         var standing = canopyCover;   // inside a wood, crown or the gap beside it
         if (crowns > 0.001) {
@@ -680,7 +686,7 @@ struct VOut {
           let member = smoothstep(-0.04, 0.04, vExtra.w - 0.22 - 0.36 * c.z);
           canopyCover = mix(canopyCover, member, crowns);
           standing = mix(standing, member, crowns);
-          relief = crowns * -0.30 * (1.0 - canopyFar);
+          relief -= crowns * 0.30 * (1.0 - canopyFar);
           // Every crown has a lit side and a side in its neighbour's shade, a
           // dark seam where it meets the next, and a tone of its own.
           crownShade = crowns * canopyFar * (0.8 * c.y * sunlight - 0.42 * smoothstep(0.26, 0.5, c.x)
@@ -698,13 +704,16 @@ struct VOut {
           let ahead = (groveFrame * (groveFrame * sunTangent).zxy) * 0.82;
           let top = terrainField(warped);
           let light = top-terrainField(warped+ahead);
-          let tuft = terrainField(warped.yzx*1.81+grove*1.43) - 0.5;
-          let pores = (1.0-smoothstep(11.0,26.0,crownPixel)) * tuft;
+          var pores = 0.0;
+          if (crownPixel < 24.0) {
+            pores = (1.0-smoothstep(9.0,24.0,crownPixel)) * (terrainField(warped.yzx*1.81+grove*1.43) - 0.5);
+          }
           let ragged = 0.82*(top-0.5)+pores;
           let rim = canopyCover*(1.0-canopyCover);
           canopyCover = saturate(canopyCover + clumpK*(rim*ragged*2.7 - 0.095*canopyCover));
           standing = saturate(standing + clumpK*rim*ragged*2.3);
-          crownShade += clumpK*(0.39*light*sunlight + 0.17*(top-0.5) + 0.34*pores);
+          let shadow = max(0.0,-light) * (1.0-top);
+          crownShade += clumpK*((0.46*light-0.22*shadow)*sunlight + 0.21*(top-0.5) + 0.29*pores);
         }
         var tint = 1.0;
         var rainMix = smoothstep(0.3,0.7,vExtra.y);
@@ -742,7 +751,12 @@ struct VOut {
         // A rainforest's canopy is its own trees' colour, deeper and more
         // saturated than a temperate wood's; the two change over as the trees
         // themselves do (rainShare in surface-cells.js).
-        let canopyC = mix(U.uCanopyC, U.uCanopyRainC, rainMix) * tint;
+        // Warm crowns on exposed slopes and a cooler, closed canopy
+        // in sheltered ravines. Use the same stand map at all heights.
+        let aspect = dot(normalize(vLocalNrm)-nd,sunTangent);
+        let exposure = clamp((standField-0.5) + aspect*0.76, -0.5, 0.5);
+        let standTint = vec3f(1.0) + vec3f(0.33,0.097,-0.16)*exposure*canopyFar*sunlight;
+        let canopyC = mix(U.uCanopyC, U.uCanopyRainC, rainMix) * tint * standTint;
         let leaves = mix(canopyC * understorey * max(0.22, 0.76 + (standField - 0.5) * 0.5
           + coarse * ((grove - 0.5) * 0.23 + shoulders * 0.39 * sunlight) + relief + crownShade),
           mix(vec3f(0.074, 0.052, 0.033), U.uForestC, 0.18) * (0.84 + 0.4 * standField + 0.3 * (grove - 0.5)), woodFloor);
@@ -1082,6 +1096,25 @@ struct VOut {
     let mw = clamp(macro_ * 1.5 + 0.5, 0.0, 1.0) * U.uMacroK;
     diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0), vec3f(1.04, 0.99, 0.90), mw), diffuseColor.a);
     diffuseColor = vec4f(diffuseColor.rgb * (1.0 + macro_ * 0.48 * U.uMacroK), diffuseColor.a);
+
+    // At altitude the micro material has averaged away. Carry moisture
+    // and exposure across the tree line using the actual terrain normal
+    // and signed drainage. No new texture taps or camera-space noise.
+    let upland = U.uEarthLike * smoothstep(980.0,7200.0,viewDist)
+      * (1.0-smoothstep(75000.0,185000.0,viewDist)) * smoothstep(4.0,70.0,hgt-U.uT0);
+    if (upland > 0.001) {
+      let tangent = U.uCanopySun - nd*dot(nd,U.uCanopySun);
+      let facing = dot(normalize(vLocalNrm)-nd,tangent);
+      let shelter = clamp(vMat.y + 0.29*macro_,-1.0,1.0);
+      let dry = smoothstep(0.06,0.65,shelter+0.65*facing);
+      let damp = smoothstep(0.04,0.56,-shelter-0.44*facing);
+      let warmth = mix(vec3f(0.26,0.110,-0.064),vec3f(0.39,0.17,-0.10),gCanopyFar);
+      let bank = vec3f(1.0) + warmth*dry - vec3f(.22,.15,.058)*damp;
+      let daylight = smoothstep(-0.02,0.21,dot(nd,U.uCanopySun));
+      let aspect = clamp(facing*1.42,-.22,.19)*daylight;
+      let gain = bank*(1.0+aspect*(1.0-smoothstep(.04,.31,slope)));
+      diffuseColor = vec4f(diffuseColor.rgb * mix(vec3f(1.0),gain,upland),diffuseColor.a);
+    }
 
     // ---- mid-scale patchiness (~100-500 m)
     let patchNear = 1.0 - smoothstep(1800.0, 10000.0, viewDist);
@@ -1690,7 +1723,8 @@ struct VOut {
         blockedSky = max(blockedSky,weight * min(0.56,1.22*basin.b));
         let transport = (basin.a - 128.0/255.0)*2.0;
         let openBed = weight * (1.0-gSnowW) * (1.0-canopyPaint);
-        let runoff = max(0.0,transport) * openBed * (0.6 + 0.4 * patchGrain);
+        let runoff = max(0.0,transport) * openBed * (0.48 + 0.52 * patchGrain)
+          * (1.0-0.55*smoothstep(.03,.24,slope));
         let fan = max(0.0,-transport) * openBed * (1.0-smoothstep(0.05,0.20,slope));
         // Inclined beds break into ledges where folds expose the formation.
         // All coordinates are fixed to the survey, including on cube seams.
@@ -1706,8 +1740,15 @@ struct VOut {
         let rib = abs(terrainField(vec3f(shear*.037,metres.y*.012,layers*.008)+breakage)-.47);
         let fine = (1.0-smoothstep(3.0,12.0,pixelMetres))*(.21-rib);
         gAlpineRelief += cliff*(strata*12.0 + (fold-.5)*24.0 + fine*8.0);
+        // At flight altitude group the exposed beds by ridge, keeping
+        // their cooler, soil-filled hollows visible beyond the fine pages.
+        let aerialK = smoothstep(2400.0,10500.0,viewDist)*openBed;
+        let hollow = smoothstep(0.035,0.32,basin.b);
+        let shoulder = smoothstep(.015,.16,slope)*(1.0-hollow);
+        let distanceTint = aerialK*(shoulder*vec3f(.17,.115,.071) - hollow*vec3f(.24,.18,.11)
+          + (fold-.5)*vec3f(.25,.135,.056));
         let pigment = vec3f(1.0) + cliff*(strata + vec3f(.11,.035,-.054)*(fold-.5))
-          + cliff*fine*.62 + fan*vec3f(.23,.075,-.09) - runoff*vec3f(.39,.25,.18);
+          + cliff*fine*.62 + fan*vec3f(.23,.075,-.09) - runoff*vec3f(.39,.25,.18) + distanceTint;
         diffuseColor = vec4f(diffuseColor.rgb*pigment,diffuseColor.a);
         // Diffuse rock bounce opens the skylit side of the ravine, but
         // keeps the deepest crevices and night side dark.
