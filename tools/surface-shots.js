@@ -14,10 +14,12 @@
 // at any fixed site.dir and site.forward, with local sunlight and fresh heights.
 // Add --only B4 --descent to time two continuous diagonal descents at the normal streaming budget.
 // Add --return for a low pass out of the survey and back across the cube seam.
+// Add --profile to --return for queue and per-stage CPU timing and sampled GPU markers.
 // The clear-sky weather fixture is the default: this tool judges the ground.
 // (vclouds=0 is not a substitute, it brings back the opaque legacy cloud shell.)
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { measurePasses } from './webgpu-world/pass-timings.js';
 import { chromium } from 'playwright';
 import { startServer } from './server.js';
 import { resolveSystemChromePath } from './browser.js';
@@ -85,6 +87,9 @@ const booted = await page.evaluate(() => NMS.stats().rendererBackend);
 if (backend && booted !== (backend === 'webgl' ? 'webgl2' : backend)) throw new Error(`Requested ${backend}, booted ${booted}`);
 if (backend) await page.evaluate(() => { NMS.setAdaptiveQualityLocked(true); NMS.resetAdaptiveQuality(); });
 console.log('renderer', booted);
+// The first frame can precede the final system placement by several
+// ticks. A shot taken during that handoff can end up back in orbit.
+await page.waitForFunction(() => NMS.startupGates().systemBuilt && NMS.frame() > 10, null, { timeout: 60000 });
 if (!flag('hud')) {
   await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
 }
@@ -264,6 +269,15 @@ for (const scene of SCENES) {
   if (ONLY.length && !ONLY.some((part) => scene.name.includes(part))) continue;
   const ok = await page.evaluate(scene.js(PLANET, site));
   if (ok === false) { console.warn(`${scene.name}: scene unavailable`); continue; }
+  if (scene.name === 'B4-flight-3km' && (flag('return') || flag('descent'))) {
+    // At cold boot the orbit update can land just after the teleport.
+    // Retry once before settling, never during the measured route.
+    const first = await page.evaluate(() => NMS.frame());
+    await page.waitForFunction(f => NMS.frame() > f + 2, first, { timeout: 30000 });
+    if (Math.abs(await page.evaluate(() => NMS.stats().alt) - 3000) > 100) {
+      await page.evaluate(scene.js(PLANET, site));
+    }
+  }
   const settleStart = Date.now();
   let settled = true;
   try {
@@ -349,7 +363,13 @@ for (const scene of SCENES) {
     await writeFile(`${OUT}/descent.json`, JSON.stringify(descent, null, 2));
   }
   if (flag('return') && scene.name === 'B4-flight-3km') {
-    const pass = await page.evaluate(async s => {
+    if (Math.abs(stats.alt - 3000) > 100) throw Error('Basin return must start at 3 km clearance');
+    const profile = flag('profile');
+    // These optional markers include queue idle and nested phases. Keep
+    // them out of the default cadence benchmark and report separately.
+    const timings = profile ? page.evaluate(measurePasses, 26000)
+      .catch(error => ({ unavailable: String(error) })) : null;
+    const pass = await page.evaluate(async ({ s, profile }) => {
       const { Vector3 } = NMS._THREE;
       const start = new Vector3(...s.dir);
       const side = new Vector3(...s.forward).cross(start).normalize();
@@ -368,30 +388,48 @@ for (const scene of SCENES) {
       // Measure scene cadence too. A RAF may advance the scripted flight
       // while the renderer waits on two outstanding GPU submissions.
       const submit = pacer?.submittedFrame;
-      const draws = [];
+      const draws = [], stages = new Map();
+      const startPending = NMS._planet(0).lod.pendingBuilds;
+      const record = (key, ms) => {
+        if (!stages.has(key)) stages.set(key, []);
+        stages.get(key).push(ms);
+      };
       if (submit) pacer.submittedFrame = function () {
         draws.push(performance.now());
+        if (profile) {
+          const build = NMS.sceneBuildState();
+          record('streaming', build.spentMs);
+          for (const { name, elapsedMs } of build.records) record(name, elapsedMs);
+        }
         return submit.call(this);
       };
       const samples = [];
       let peak = 0, last = t0, maxRaf = 0, rafOver50 = 0;
-      do {
-        const now = await frame();
-        maxRaf = Math.max(maxRaf, now-last);
-        if (now-last > 50) rafOver50++;
-        const t = Math.min(1,(now-t0)/26000);
-        const lateral = 18000*Math.sin(Math.PI*t)**2;
-        const dir = start.clone().addScaledVector(side,lateral/s.R).normalize();
-        const clearance = 480+2520*Math.abs(2*t-1)**6;
-        const pose = NMS.setContinuousAtmosphereAltitude(0,0,{dir:dir.toArray(),
-          forward:s.forward,clearance,pitch:-.08-.31*(clearance-480)/2520});
-        if (!pose) throw new Error('Basin return unavailable');
-        const lod = NMS._planet(0).lod;
-        peak = Math.max(peak,lod.pendingBuilds);
-        samples.push([now-t0,lateral,pose.altitude,lod.pendingBuilds,lod.reliefSplits]);
-        last = now;
-      } while (last-t0<26000);
-      if (submit) pacer.submittedFrame = submit;
+      try {
+        do {
+          const now = await frame();
+          maxRaf = Math.max(maxRaf, now-last);
+          if (now-last > 50) rafOver50++;
+          const t = Math.min(1,(now-t0)/26000);
+          const lateral = 18000*Math.sin(Math.PI*t)**2;
+          const dir = start.clone().addScaledVector(side,lateral/s.R).normalize();
+          const clearance = 480+2520*Math.abs(2*t-1)**6;
+          const pose = NMS.setContinuousAtmosphereAltitude(0,0,{dir:dir.toArray(),
+            forward:s.forward,clearance,pitch:-.08-.31*(clearance-480)/2520});
+          if (!pose) throw new Error('Basin return unavailable');
+          const lod = NMS._planet(0).lod;
+          peak = Math.max(peak,lod.pendingBuilds);
+          samples.push([now-t0,lateral,pose.altitude,lod.pendingBuilds,lod.reliefSplits]);
+          last = now;
+        } while (last-t0<26000);
+      } finally {
+        if (submit) pacer.submittedFrame = submit;
+      }
+      const cpuMs = Object.fromEntries([...stages].map(([name, values]) => {
+        values.sort((a,b) => a-b);
+        return [name, { samples: values.length, median: values[values.length >> 1],
+          p95: values[Math.ceil(values.length*.95)-1], max: values.at(-1) }];
+      }));
       const gaps = draws.slice(1).map((t,i) => t - draws[i]).sort((a,b) => a-b);
       const submissionGaps = gaps.length ? {
         p95Ms: gaps[Math.ceil(gaps.length*0.95)-1],
@@ -413,10 +451,12 @@ for (const scene of SCENES) {
       const intervals = samples.map((row,i) => row[0] - (samples[i-1]?.[0] ?? 0)).sort((a,b) => a-b);
       const fullRouteRafHz = samples.length * 1000 / (last-t0);
       const fullRouteP95Ms = intervals[Math.ceil(intervals.length*.95)-1];
-      return { averageFps,p95FrameMs,maximumFrameMs,longFrames,peak,fullRouteRafHz,fullRouteP95Ms,
+      return { startPending, cpuMs, averageFps,p95FrameMs,maximumFrameMs,longFrames,peak,fullRouteRafHz,fullRouteP95Ms,
         fullRouteSubmitted,fullRouteCompleted,fullRouteGpuFps,submissionGaps,maxRaf,rafOver50,prefetched,reused,synchronous,
         drainMs: stable===6 ? Math.round(performance.now()-last) : null, lod:NMS.lod(), samples };
-    },site);
+    }, { s: site, profile });
+    pass.startSettled = settled;
+    if (timings) pass.gpuMarkersMs = await timings;
     await writeFile(`${OUT}/return.json`,JSON.stringify(pass));
     console.log('basin return', { ...pass, samples:pass.samples.length });
   }
