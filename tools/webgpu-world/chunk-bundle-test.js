@@ -7,7 +7,7 @@ const browser = await launchWebGPUHardwareBrowser();
 try {
   const page = await browser.newPage();
   await page.route('**/chunks.html', route => route.fulfill({ contentType: 'text/html',
-    body: '<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/webgpu":"/vendor/three.webgpu.js"}}</script>' }));
+    body: '<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/webgpu":"/vendor/three.webgpu.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>' }));
   await page.goto(`http://127.0.0.1:${port}/chunks.html`);
   const result = await page.evaluate(async () => {
     const T = await import('three/webgpu');
