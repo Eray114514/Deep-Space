@@ -7,7 +7,7 @@ import { Planet } from '../src/planet.js';
 import { canonicalHomeBody } from './canonical-planet-fixture.js';
 import { buildPlantCell, CELL, plantRules, plantSnapshot, SETS, createPlantProducer } from '../src/plant-placement.js';
 import { PlantField, plantAxes } from '../src/plant-field.js';
-import { scanManifest } from '../src/surface-scan-library.js';
+import { loadSurfaceScan, scanManifest } from '../src/surface-scan-library.js';
 import { publishScanBatch } from '../src/vegetation/scan-batch.js';
 
 {
@@ -157,6 +157,22 @@ for (const indexed of [true, false]) {
   assert.equal(library.plants.fern.file, 'fern.glb');
   assert.equal(library, await open());
   assert.equal(calls, 4);
+  let active = 0, peak = 0;
+  const loader = {
+    async parseAsync(bytes, path) {
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      if (bytes === 1) throw Error('Invalid GLB');
+      return path + bytes;
+    },
+  };
+  const fetchScan = async url => ({ ok: true, arrayBuffer: async () => Number(url.at(-1)) });
+  const scans = await Promise.allSettled([0, 1, 2, 3, 4].map(i =>
+    loadSurfaceScan(loader, '/rocks/' + i, fetchScan)));
+  assert.equal(peak, 2);
+  assert.equal(scans[1].status, 'rejected');
+  assert.equal(scans[4].value, '/rocks/4');
   const disabled = scanManifest('rocks', () => null, () => { calls++; });
   assert.equal(await disabled(), null);
   assert.equal(calls, 4);

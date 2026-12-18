@@ -6563,11 +6563,26 @@ const exteriorWarmups = new WeakMap();
 // Keep the first interactive frames clear of background compilation.
 let exteriorGraceFrames = 12;
 
-// Only speculate after a playable frame. Process at most one exterior
+const landingMeshes = new WeakSet();
+function stageLandingMesh(world, root, budget) {
+  if (!root || landingMeshes.has(root)) return true;
+  try {
+    if (world.stageStaticGeometry(root, budget)) landingMeshes.add(root);
+  } catch (error) {
+    landingMeshes.add(root);
+    console.warn('Landing resource staging failed', error);
+  }
+  return false;
+}
+
+// Only speculate after a playable frame. Process at most one resource
 // layer at a time, yielding to terrain, water and plant uploads.
-function stagePortExterior(ports, world) {
+function stageApproachResources(ports, world, planet, alt) {
   const budget = Math.min(1024 * 1024, 4 * 1024 * 1024 - world.uploadBytes);
   if (budget < 4) return;
+  const cloud = nodePipeline.post?.cloud;
+  if (state === 'space' && alt < 160000 && cloud?.enabled && cloud.activePlanet === planet
+      && cloud.volume?.stageGrid()) return;
   for (const port of ports) {
     const root = port.structure?.root;
     if (!root?.visible || !port.group.visible || port.disposed) continue;
@@ -6598,6 +6613,13 @@ function stagePortExterior(ports, world) {
       }
     }
     return;
+  }
+  if (planet && !planet.isGasGiant && planet.landable !== false && alt < 320000 && state === 'space') {
+    // The survey suit and the active weapon have immutable bind-pose
+    // geometry. Prepare only the sections used on first exit.
+    if (!stageLandingMesh(world, surfaceGameplay.fpBody?.mesh, budget)
+        || !stageLandingMesh(world, surfaceWeapons.models[surfaceWeapons.index]?.group, budget)
+        || !stageLandingMesh(world, surveyUnits.fleet && surveyUnits.root, budget)) return;
   }
 }
 
@@ -8084,6 +8106,10 @@ function updateFrame(rafTs) {
     _v.copy(nav.pos).sub(nearest.posUniv);
     nearest.worldOffsetToLocal(_v, _v);
     nearest.terrainMaterial?.userData?.wgslWorld?.syncScars?.(_v, nearest.bodyId || nearest.seed);
+    if (loadingCleared && !arrival && state === 'space' && !paused) {
+      if (nearestAlt < 52000) rockField.prepareApproach(nearest);
+      if (nearestAlt < 16000) plantField.prepareApproach(nearest);
+    }
     // Plant streams always get a small floor. A water-patch overrun on a
     // coastal frame used to leave them a zero grant frame after frame, so the
     // grass ring or the forest stopped filling in until the player stopped.
@@ -9099,9 +9125,9 @@ function updateFrame(rafTs) {
       });
       if (worldRendered) {
         if (loadingCleared && !arrival && !paused && (state === 'space' || state === 'walk')
-            && livePorts.length && nodePipeline.world?.stageStaticGeometry) {
+            && nodePipeline.world?.stageStaticGeometry) {
           if (exteriorGraceFrames > 0) exteriorGraceFrames--;
-          else stagePortExterior(livePorts, nodePipeline.world);
+          else stageApproachResources(livePorts, nodePipeline.world, nearest, nearestAlt);
         }
         nodePipeline.framePacer?.submittedFrame?.();
       }

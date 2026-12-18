@@ -77,5 +77,25 @@ terrain.pal = {};
 orbit.update(camera.setLength(terrain.R * 1.8));
 assert.equal(orbit._levelCap, 3);
 assert.equal(orbit.approachLevel, -1);
+terrain.maxLevel = 12;
+terrain.orbitApproachLevelThresholds = [1.35, 1.16, 1.06, 1.025];
+for (const sea of [false, true]) {
+  terrain.pal = sea ? null : {};
+  terrain.depthField = sea;
+  orbit.startupPriority = true;
+  orbit.update(camera.setLength(terrain.R * 1.04));
+  assert.equal(orbit._levelCap, 6);
+  assert.equal(orbit.descentLevel, Infinity);
+  orbit.startupPriority = false;
+  orbit.update(camera);
+  assert.equal(orbit.descentLevel, 7);
+  assert.equal(orbit._levelCap, 9);
+  const first = orbit.descentProgress;
+  orbit.update(camera.setLength(terrain.R * 1.02));
+  assert.ok(first > 0 && orbit.descentProgress > first && orbit.descentProgress < 1);
+  orbit.update(camera.setLength(terrain.R * 1.017));
+  assert.equal(orbit._levelCap, terrain.maxLevel);
+  assert.equal(orbit.descentLevel, Infinity);
+}
 orbit.dispose(); terrain.terrainMaterial.dispose();
 console.log('PASS: cross-face ancestor ownership, expiry reclamation, and level cap');
