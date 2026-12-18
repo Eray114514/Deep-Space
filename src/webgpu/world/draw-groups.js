@@ -45,3 +45,33 @@ export function collectColorDraws(lists, object, frustum, stats) {
     }
   }
 }
+
+const nearFirst = (a, b) => a.terrainDepth - b.terrainDepth;
+
+// Opaque terrain writes depth without discards. Let the nearest slopes
+// reject hidden pixels before the expensive terrain fragment shader.
+// Sort only uninterrupted runs of one surface. Keep other draws, decals,
+// groups and explicit render orders in their existing slots.
+export function orderTerrain(items, camera, run) {
+  const view = camera.matrixWorldInverse.elements;
+  for (let i = 0; i < items.length;) {
+    const start = i;
+    const first = items[i++];
+    const material = first.material;
+    if (!material?.userData?.wgslWorld?.terrainCaster || first.group) continue;
+    while (i < items.length && items[i].material === material && !items[i].group
+      && items[i].renderOrder === first.renderOrder) i++;
+    if (i - start < 2) continue;
+    for (let j = start; j < i; j++) {
+      const tile = items[j];
+      // Tile origins are already rebased. Translation of the view
+      // matrix is common to the run and doesn't affect the ordering.
+      const m = tile.matrixWorld.elements;
+      tile.terrainDepth = -(m[12]*view[2] + m[13]*view[6] + m[14]*view[10]);
+      run.push(tile);
+    }
+    run.sort(nearFirst);
+    for (let j = start; j < i; j++) items[j] = run[j-start];
+    run.length = 0;
+  }
+}

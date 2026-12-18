@@ -1,10 +1,25 @@
 import assert from 'node:assert/strict';
-import { Vector3 } from 'three';
+import { Matrix4, Vector3 } from 'three';
+import { orderTerrain } from '../src/webgpu/world/draw-groups.js';
 import { Planet } from '../src/planet.js';
 import { TerrainHeightField } from '../src/terrain-height-field.js';
 import { MaterialBaker, PAGE, SIDE, ROW, RATIO, LIGHT_SIDE, bakeHorizon, pageCount } from '../src/terrain-material-pages.js';
 import { TerrainPageCache, requestedPages, writePageTag } from '../src/webgpu/world/terrain-page-cache.js';
 import { canonicalHomeBody } from './canonical-planet-fixture.js';
+
+// Only terrain in a contiguous pass may reorder. Transparent or
+// grouped draws and separate explicit layers are barriers.
+{
+  const material = { userData: { wgslWorld: { terrainCaster: true } } };
+  const tile = (z, renderOrder = 0) => ({ material, renderOrder,
+    matrixWorld: new Matrix4().makeTranslation(0, 0, z) });
+  const a = tile(-100), b = tile(-20), c = tile(-8), d = tile(-3, 1);
+  const marker = { material: {} };
+  const items = [a,b,marker,c,d], scratch = [];
+  orderTerrain(items, { matrixWorldInverse: new Matrix4() }, scratch);
+  assert.deepEqual(items,[b,a,marker,c,d]);
+  assert.equal(scratch.length,0);
+}
 
 const { spec, tuning } = canonicalHomeBody();
 const planet = new Planet({ ...spec, tuning, posUniv: new Vector3(), deferRoots: true });
@@ -16,6 +31,14 @@ const count = pageCount(field.R);
 const request = requestedPages(eye, count, true);
 const coarse = request[0];
 assert.equal(coarse.mip, 1);
+// A leading point can reorder the fringe, never evict a page that would
+// otherwise cover the eye or prefer finer pages over their parent mip.
+const lead = eye.clone().add(new Vector3(700, 500, -700));
+const moving = requestedPages(eye, count, true, lead);
+assert.deepEqual(new Set(moving.map(p => p.key)), new Set(request.map(p => p.key)));
+assert.equal(moving[0].key, coarse.key);
+assert.notDeepEqual(moving.map(p => p.key), request.map(p => p.key));
+assert.deepEqual(moving.map(p => p.mip), request.map(p => p.mip));
 const base = { face: coarse.face, x: coarse.x*RATIO, y: coarse.y*RATIO, mip: 0 };
 const a = baker.bake(base);
 const east = baker.bake({ ...base, x: base.x + 1 });

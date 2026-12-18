@@ -125,7 +125,7 @@ import { vertexField, shaderInput } from './vertex-formats.js';
 import { packVertexSlots } from './pack-vertex-slots.js';
 import { WorldDeformation } from './deformation.js';
 import { resolveWorldMaterial } from '../registry.js';
-import { collectColorDraws } from './draw-groups.js';
+import { collectColorDraws, orderTerrain } from './draw-groups.js';
 import { chunkBundle } from './chunk-bundle.js';
 import { TemporalGeometry, temporalStreams } from './temporal-geometry.js';
 import { StreamBuffers } from './stream-buffers.js';
@@ -1500,7 +1500,10 @@ export class WgslWorldRenderer {
     if (phase === 'transparent') {
       if (!presorted) this.#sortTransparent(items, camera);
     } else if (plants) items.sort(plantOrder);
-    else items.sort((a, b) => a.renderOrder - b.renderOrder);
+    else {
+      items.sort((a, b) => a.renderOrder - b.renderOrder);
+      if (phase === 'opaque') orderTerrain(items, camera, this.terrainRun ??= []);
+    }
 
     const colorTexture = this.gpuTexture(target.texture);
     const msaa = this.renderer.backend.get(target.texture).msaaTexture;
