@@ -1257,17 +1257,29 @@ export class WgslWorldRenderer {
   // planet sun. Keep each target allocated across frames and render only
   // the casters visible to this foreground layer.
   beginLayer(scene, camera) {
-    this.#updateLights(scene, camera, this.layerShadow ??= new WorldShadow(this.device));
+    // A parked ship can leave its flight layer empty. Avoid allocating
+    // and resolving full-screen motion/depth for a view with no draws.
+    // Keep three's own materials, backgrounds and mixed groups conservative.
+    const lists = this.#collectScene(scene, camera);
+    if (!scene.background && !scene.overrideMaterial && !lists.threeDraw
+        && !lists.background.length && !lists.opaque.length && !lists.transparent.length) {
+      this.colorLists = null;
+      return false;
+    }
+    this.#updateLights(scene, camera, this.layerShadow ??= new WorldShadow(this.device), lists);
+    return true;
   }
 
   #collectScene(scene, camera) {
     _projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_projView, THREE.WebGPUCoordinateSystem, camera.reversedDepth);
     const lists = { scene, camera, mask: camera.layers.mask, next: 'background',
-      background: [], opaque: [], transparent: [], lights: [], shadowCandidates: [] };
+      background: [], opaque: [], transparent: [], lights: [], shadowCandidates: [], materialObjects: [] };
     scene.traverseVisible(object => {
+      if (object.material) lists.materialObjects.push(object);
       if (!object.layers.test(camera.layers)) return;
       if (object.isLight) lists.lights.push(object);
+      if (object.material && !object.material.userData?.wgslWorld) lists.threeDraw = true;
       if (!(object.isMesh || object.isPoints || object.isSprite)) return;
       if (this.rigid && !lists.rigid && clusterSources.has(object.geometry)) lists.rigid = true;
       if (this.vegetation && object.userData.vegetationKind) {
@@ -1281,8 +1293,8 @@ export class WgslWorldRenderer {
     return lists;
   }
 
-  #updateLights(scene, camera, shadow) {
-    const lists = this.colorLists = this.#collectScene(scene, camera);
+  #updateLights(scene, camera, shadow, lists = this.#collectScene(scene, camera)) {
+    this.colorLists = lists;
     const worldSun = this.shadow.light;
     const borrowed = shadow !== this.shadow && this.shadow.count && worldSun?.shadow.cascades?.active
       ? lists.lights.find(l => l.shadow?.useWorldCascades) : null;
@@ -1647,6 +1659,9 @@ export class WgslWorldRenderer {
     const bundles = [];
     const crowns = plants ? [] : null;
     const temporalKinds = temporal?.kinds[phase];
+    // Terrain chunks share the material group, pipeline and temporal
+    // variant for this pass. Keep per-chunk vertex bindings and history.
+    let gridDraw = null;
     const slots = phase === 'opaque' && !plants
       && chunkSlots(temporal ? (this.temporalSlots ??= {}) : this, objects, items);
     for (let i = 0; i < items.length; i++) {
@@ -1661,16 +1676,25 @@ export class WgslWorldRenderer {
         material.onBeforeRender?.(this.renderer, scene, camera, geometry, mesh, group, passToken);
       }
       const instanced = Boolean(mesh.isInstancedMesh);
-      const state = this.meshState(material, mesh, true);
-      const colorInstances = Boolean(instanced && desc.instanceColorVertex && mesh.instanceColor);
-      const layout = this.vertexLayout(state, geometry, instanced, colorInstances, !!mesh.isPoints);
-      const entry = this.drawState(mesh, state, desc, group, temporal, camera);
       const streamMask = temporal ? temporalStreams(mesh) : 0;
       const kind = temporal ? temporalKinds[streamMask] : 'color';
       const split = !mesh.isPoints && material.transparent === true && material.side === THREE.DoubleSide && material.forceSinglePass === false;
+      const grid = geometry.isStreamedGrid && desc.gridShadowViewOnly && phase === 'opaque'
+        && !instanced && !group && !split && desc.bindingScope === 'pass'
+        && mesh.onBeforeRender === THREE.Object3D.prototype.onBeforeRender
+        && mesh.onBeforeShadow === THREE.Object3D.prototype.onBeforeShadow;
+      const shared = grid && gridDraw?.material === material && gridDraw.kind === kind
+        && gridDraw.state.descriptor === desc && gridDraw.state.version === (desc.version || 0)
+        && gridDraw.state.bindingPass === this.passId && gridDraw.state.varyingPass !== this.passId;
+      const state = shared ? gridDraw.state : this.meshState(material, mesh, true);
+      const colorInstances = Boolean(instanced && desc.instanceColorVertex && mesh.instanceColor);
+      const layout = this.vertexLayout(state, geometry, instanced, colorInstances, !!mesh.isPoints);
+      const entry = this.drawState(mesh, state, desc, group, temporal, camera);
       const frontFace = phase === 'transparent' && mesh.matrixWorld.determinant() < 0 ? 'cw' : 'ccw';
-      const first = this.pipeline(material, state, kind, colorTexture.format, depthTexture.format,
-        instanced, layout, depthTexture.sampleCount, clipDepth, split ? DOUBLE_DRAW[0] : undefined, frontFace);
+      const first = shared && gridDraw.key === layout.key ? gridDraw.pipeline
+        : this.pipeline(material, state, kind, colorTexture.format, depthTexture.format,
+          instanced, layout, depthTexture.sampleCount, clipDepth, split ? DOUBLE_DRAW[0] : undefined, frontFace);
+      if (grid && !shared && first) gridDraw = { material, state, kind, key: layout.key, pipeline: first };
       const second = split ? this.pipeline(material, state, kind, colorTexture.format, depthTexture.format,
         instanced, layout, depthTexture.sampleCount, clipDepth, DOUBLE_DRAW[1], frontFace) : null;
       const objectGroup = streamMask
