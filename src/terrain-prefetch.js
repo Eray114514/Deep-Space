@@ -1,5 +1,5 @@
 import { rimOffset } from './terrain-grid.js';
-import { streamDistance } from './surface-motion.js';
+import { rapidApproach, streamDistance } from './surface-motion.js';
 import { vertexRequest } from './terrain-vertices.js';
 
 // Speculation only. The scheduler still selects and commits every node on
@@ -135,9 +135,15 @@ export class TerrainPrefetch {
     if (queue.length < 4 && !this.slots.length) return;
     let lanes = queue.length >= 12 ? this.limit : Math.min(this.limit, 3);
     if (this.flightLimit > lanes && queue.length >= 48 && this.jobs.size < capacity - this.flightLimit
-      && queue.some(({ lod }) => lod.focused && !lod.startupPriority && !lod.planet.depthField && lod.motion?.speed > 80)) {
+      && queue.some(({ lod }) => lod.focused && !lod.startupPriority && !lod.planet.depthField && rapidApproach(lod.motion))) {
       lanes = this.flightLimit;
     }
+    // A departing camera reveals both horizons at once. Let the water
+    // shell borrow a minority of lanes while both queues are long.
+    // Ground blockers still win every lane and retain the result reserve.
+    const waterLanes = lanes >= 6 && queue.length >= 96 && queue.some(({ lod }) =>
+      lod.focused && !lod.startupPriority && lod.planet.depthField && lod.pendingBuilds >= 80
+        && rapidApproach(lod.motion)) ? Math.floor(lanes / 3) : Number(lanes > 1);
     if (this.timeout) {
       clearTimeout(this.timeout);
       this.timeout = null;
@@ -154,9 +160,9 @@ export class TerrainPrefetch {
         if (second) {
           const lod = slot?.busy?.node.lod;
           if (!lod || slot.next || lod.startupPriority || lod.planet.depthField
-            || !(lod.motion?.speed > 80) || this.jobs.size >= capacity-lanes) continue;
+            || !rapidApproach(lod.motion) || this.jobs.size >= capacity-lanes) continue;
         } else if (slot?.busy) continue;
-        // The foreground builder prioritizes land. Let one sampler work
+        // The foreground builder prioritizes land. Let reserved lanes work
         // ahead on signed water depth even while the land ladder refines.
         let next, score = Infinity;
         for (const node of queue) {
@@ -185,7 +191,7 @@ export class TerrainPrefetch {
           const distance = Math.min(100, streamDistance(node));
           const cost = urgent
             ? -1e6 + node.level * 1000 - (sibling ? 400 : 0) + distance
-            : Number(!!p.depthField !== (this.limit > 1 && i === 0)) * 1000
+            : Number(!!p.depthField !== (i < waterLanes)) * 1000
               + node.level + distance - (sibling ? 200 : 0) - (cached ? 8 : 0);
           if (cost < score) { next = node; score = cost; }
         }

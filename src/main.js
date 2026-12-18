@@ -8049,10 +8049,14 @@ function updateFrame(rafTs) {
     : groundLodCatchup ? (QUALITY_LOW ? 8 : 14)
     : shorelineBacklog ? 9 : heavySurfaceBacklog ? 4.2 : state === 'walk' ? 2.6 : nearTerrain ? 3.4 : 1.6);
   const waterBuildMs=nearest?.nearWaterPatch?.preferredBudget(nav.pos.distanceTo(nearest.posUniv)-nearest.seaRadius,dt)||0;
-  sceneBuildBudget.begin(terrainBuildMs+waterBuildMs+scatter.streamBudgetMs+(FARFLORA?farFlora.streamBudgetMs:0),
-    // plants are reserved like terrain: unreserved, a busy terrain frame left
-    // them a zero grant and the forest stopped streaming in flight
-    {terrain:terrainBuildMs,near:scatter.streamBudgetMs,far:FARFLORA?farFlora.streamBudgetMs:0});
+  // Share the existing surface allowance with the two scan producers.
+  // Reserve only active rings. Spare time flows forward to live work.
+  const floor = PLANT_STREAM_FLOOR_MS;
+  const farMs = FARFLORA ? farFlora.streamBudgetMs : 0;
+  sceneBuildBudget.begin(terrainBuildMs + waterBuildMs + scatter.streamBudgetMs + farMs, {
+    terrain: terrainBuildMs, near: floor, far: FARFLORA ? floor : 0,
+    rocks: rockField.planet ? floor : 0, plants: plantField.planet ? floor : 0,
+  });
   // Render adapters consume the already-updated simulation frames.
   for (const p of universe.planets()) {
     // While the tunnel owns the frame, only the selected reveal body may
@@ -8119,7 +8123,7 @@ function updateFrame(rafTs) {
     }
     sceneBuildBudget.run('near',scatter.streamBudgetMs,
       budget=>scatter.update(nearest?.type === 'artificialHabitat' ? null : nearest, _v, nearestAlt,
-        Math.max(budget, PLANT_STREAM_FLOOR_MS)));
+        budget), floor);
     if (scatter.planet) {
       prewarmSurfacePipelines(scatter.planet);
       if (!surfacePipelinesReady) {
@@ -8128,17 +8132,17 @@ function updateFrame(rafTs) {
     }
     if (FARFLORA) sceneBuildBudget.run('far', farFlora.streamBudgetMs, budget => {
       farFlora.update(nearest?.type === 'artificialHabitat' ? null : nearest, _v, nearestAlt,
-        Math.max(budget, PLANT_STREAM_FLOOR_MS));
+        budget);
       if (budget > 0) farFlora.stageApproach?.(nodePipeline.world, nearestAlt);
-    });
+    }, floor);
     rockField.clearing = ship.parkedPlanet && ship.parkedLocal && !ship.orbitalStandby
       ? { planet: ship.parkedPlanet, at: ship.parkedLocal, radius: 15, amount: ship.parkAmt } : null;
     sceneBuildBudget.run('rocks',rockField.streamBudgetMs,
       budget=>rockField.update(nearest?.type === 'artificialHabitat' ? null : nearest, _v, nearestAlt,
-        Math.max(budget, PLANT_STREAM_FLOOR_MS)));
+        budget), floor);
     sceneBuildBudget.run('plants',plantField.streamBudgetMs,
       budget=>plantField.update(nearest?.type === 'artificialHabitat' ? null : nearest, _v, nearestAlt,
-        Math.max(budget, PLANT_STREAM_FLOOR_MS)));
+        budget), floor);
     scatter.floor?.update(scatter, rockField, plantField, _v, nearestAlt);
     scatter.scrub?.update(scatter, rockField, _v, nearestAlt);
   } else {
