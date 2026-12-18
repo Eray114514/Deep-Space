@@ -128,6 +128,38 @@ async function run() {
   world.draw(scene, camera, target, 'opaque');
   const layerTraversals = traversals - worldTraversals;
   camera.layers.set(0);
+  // A new shell can enter the view midway through staging. The first
+  // draw must see every byte, including edits made to an uploaded prefix.
+  for (const edit of [false, true]) {
+    const shell = new T.Mesh(new T.BoxGeometry(), scene.children[0].material);
+    const index = shell.geometry.index;
+    const before = world.uploadBytes;
+    if (world.stageStaticGeometry(shell, 19) || world.uploadBytes - before !== 16
+        || world.buffers.get(index)?.version !== -1) throw Error('Partial index published or over budget');
+    const staged = world.buffers.get(index).buffer;
+    if (edit) {
+      index.array[0] = 17;
+      index.needsUpdate = true;
+    }
+    const current = world.gpuBuffer(index, GPUBufferUsage.INDEX);
+    if (current !== staged || world.uploadBytes - before !== index.array.byteLength + (edit ? 16 : 0)) {
+      throw Error('Incorrect first-draw upload after staging');
+    }
+    const copy = device.createBuffer({ size: current.size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const check = device.createCommandEncoder();
+    check.copyBufferToBuffer(current, 0, copy, 0, current.size);
+    device.queue.submit([check.finish()]);
+    await copy.mapAsync(GPUMapMode.READ);
+    const result = new Uint16Array(copy.getMappedRange());
+    if (!index.array.every((v, i) => result[i] === v)) throw Error('Incomplete staged geometry');
+    copy.unmap();
+    copy.destroy();
+    if (!world.stageStaticGeometry(shell, 4096)) throw Error('Staging did not drain');
+    const total = world.uploadBytes;
+    world.gpuBuffer(shell.geometry.attributes.position, GPUBufferUsage.VERTEX);
+    if (!world.stageStaticGeometry(shell, 4096) || total !== world.uploadBytes) throw Error('Duplicate upload');
+    shell.geometry.dispose();
+  }
   // Non-word-sized typed subview, overlapping writes and a skipped version.
   const attr = new T.BufferAttribute(new Uint8Array(64).subarray(3, 32), 1);
   const usage = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC;
@@ -174,6 +206,30 @@ async function run() {
   attr.needsUpdate = true;
   world.gpuBuffer(attr, usage);
   await device.queue.onSubmittedWorkDone();
+  // Compiling a cold material must not upload all its maps. Each stage
+  // initializes one image, then the remaining grants go to vertex data.
+  device.createShaderModule = shader;
+  device.createRenderPipelineAsync = compile;
+  const maps = [1, 2].map(value => {
+    const map = new T.DataTexture(new Uint8Array(16).fill(value), 2, 2);
+    map.needsUpdate = true;
+    return map;
+  });
+  const shell = new T.Mesh(new T.BoxGeometry(), portStandardMaterial(
+    new T.MeshStandardMaterial({ map: maps[0], roughnessMap: maps[1] })));
+  await world.prewarm(shell, camera, target, { programsOnly: true });
+  const resident = () => maps.filter(map => renderer.backend.get(map).texture).length;
+  if (resident()) throw Error('Pipeline warmup eagerly uploaded textures');
+  const startBytes = world.uploadBytes;
+  for (let i = 1; i <= 2; i++) {
+    if (world.stageStaticGeometry(shell, 4096) || resident() !== i || world.uploadBytes !== startBytes) {
+      throw Error('Image copies not isolated from vertex staging');
+    }
+  }
+  if (!world.stageStaticGeometry(shell, 4096) || world.uploadBytes === startBytes) throw Error('Missing shell');
+  for (const map of maps) map.dispose();
+  shell.material.dispose();
+  shell.geometry.dispose();
   if (!world.streamBuffers.geometries.sources.size) throw Error('Missing stream ownership');
   geometry.dispose();
   if (!world.streamBuffers.bytes) throw Error('Released geometry did not return any vertex buffers');
