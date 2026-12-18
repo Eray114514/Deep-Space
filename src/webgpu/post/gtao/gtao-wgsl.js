@@ -283,19 +283,7 @@ export const gtaoCompositeTextures = {
   4: { uniform: 'tAo', kind: '2d', sampler: true },
 };
 
-export const gtaoCompositeWGSL = /* wgsl */`
-${wgslStructFromLayout('GtaoCompositeUniforms', gtaoCompositeUniformLayout)}
-
-@group(0) @binding(0) var<uniform> U: GtaoCompositeUniforms;
-@group(0) @binding(1) var tBase: texture_2d<f32>;
-@group(0) @binding(2) var sBase: sampler;
-@group(0) @binding(3) var tSceneDepth: texture_depth_2d;
-@group(0) @binding(4) var tAo: texture_2d<f32>;
-@group(0) @binding(5) var sAo: sampler;
-
-${fullscreenVsWGSL}
-${depthHelpersWGSL}
-
+export const gtaoApplyWGSL = /* wgsl */`
 // Jimenez et al. (2016) Multi-Bounce Ambient Occlusion
 fn gtaoMultiBounce(visibility: f32, albedo: vec3f) -> vec3f {
   let a = 2.0404 * albedo - 0.3324;
@@ -304,11 +292,7 @@ fn gtaoMultiBounce(visibility: f32, albedo: vec3f) -> vec3f {
   return max(vec3f(visibility), ((visibility * a + b) * visibility + c) * visibility);
 }
 
-@fragment fn fs(in: VsOut) -> @location(0) vec4f {
-  let vUv = in.vUv;
-  let base = textureSampleLevel(tBase, sBase, vUv, 0.0);
-  let d = sampleDepthNearest(tSceneDepth, vUv);
-
+fn applyGtao(base: vec4f, vUv: vec2f, d: f32) -> vec4f {
   if (isSkyDepth(d) || U.uAoStrength <= 0.001) {
     return base;
   }
@@ -342,5 +326,28 @@ fn gtaoMultiBounce(visibility: f32, albedo: vec3f) -> vec3f {
   let contactFactor = mix(0.58, 1.0, effContact);
 
   return vec4f(rgb * coloredOcc * contactFactor, base.a);
+}
+`;
+
+export const gtaoCompositeWGSL = /* wgsl */`
+${wgslStructFromLayout('GtaoCompositeUniforms', gtaoCompositeUniformLayout)}
+
+@group(0) @binding(0) var<uniform> U: GtaoCompositeUniforms;
+@group(0) @binding(1) var tBase: texture_2d<f32>;
+@group(0) @binding(2) var sBase: sampler;
+@group(0) @binding(3) var tSceneDepth: texture_depth_2d;
+@group(0) @binding(4) var tAo: texture_2d<f32>;
+@group(0) @binding(5) var sAo: sampler;
+
+${fullscreenVsWGSL}
+${depthHelpersWGSL}
+
+${gtaoApplyWGSL}
+
+@fragment fn fs(in: VsOut) -> @location(0) vec4f {
+  let vUv = in.vUv;
+  let base = textureSampleLevel(tBase, sBase, vUv, 0.0);
+  let d = sampleDepthNearest(tSceneDepth, vUv);
+  return applyGtao(base, vUv, d);
 }
 `;

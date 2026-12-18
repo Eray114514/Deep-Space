@@ -79,6 +79,9 @@ export class AtmospherePassWebGPU {
 
     this.uniforms = {
       ...atmosphereUniforms(camera || undefined),
+      tAo: { value: null },
+      uShadowTint: { value: new THREE.Color() },
+      uAoStrength: { value: 0 },
       uBoundaryLayer: { value: 0 },
       tBase: { value: null },
       tSceneDepth: { value: null },
@@ -247,7 +250,7 @@ export class AtmospherePassWebGPU {
 
   // Accepts either render(readBuffer, writeBuffer) or EffectComposer-style
   // render(renderer, writeBuffer, readBuffer).
-  render(arg0, arg1 = null, arg2 = null, encoder = null, surface = null) {
+  render(arg0, arg1 = null, arg2 = null, encoder = null, surface = null, ao = null) {
     let readBuffer;
     let writeBuffer;
     if (arg0 === this.renderer) {
@@ -270,6 +273,9 @@ export class AtmospherePassWebGPU {
       u.uInvProjection.value.copy(this.camera.projectionMatrixInverse);
       u.uCameraWorld.value.copy(this.camera.matrixWorld);
     }
+    u.tAo.value = ao?.tAo.value ?? u.tBase.value;
+    u.uAoStrength.value = ao?.uAoStrength.value ?? 0;
+    if (ao) u.uShadowTint.value.copy(ao.uShadowTint.value);
     for (const key of surfaceInputs) this.pass.uniforms[key] = surface?.[key];
     this.pass.render(writeBuffer, { encoder });
   }

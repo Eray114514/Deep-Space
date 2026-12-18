@@ -160,7 +160,7 @@ export class GTAOPassWebGPU {
     this.blurTargetV.dispose();
   }
 
-  render(arg0, arg1 = null, arg2 = null) {
+  render(arg0, arg1 = null, arg2 = null, skyEncoder = null) {
     let readBuffer;
     let writeBuffer;
     if (arg0 === this.renderer) {
@@ -212,13 +212,16 @@ export class GTAOPassWebGPU {
 
     this.blurUniforms.tInput.value = this.blurTargetH.texture;
     this.blurUniforms.uStep.value.set(0, 1 / this._height);
-    const vertical = device.createCommandEncoder({ label: 'GTAO vertical' });
+    const vertical = skyEncoder ?? device.createCommandEncoder({ label: 'GTAO vertical' });
     this.blurPass.render(this.blurTargetV, { encoder: vertical });
 
     this.compositeUniforms.tBase.value = readBuffer.texture;
     this.compositeUniforms.tSceneDepth.value = depthTex;
     this.compositeUniforms.tAo.value = this.blurTargetV.texture;
     this.compositeUniforms.uAoStrength.value = this.strength;
+    // The atmosphere pass can consume the filtered result directly
+    // before cloud shadows and transport. Standalone callers still composite.
+    if (skyEncoder) return this.compositeUniforms;
     this.compositePass.render(writeBuffer, { encoder: vertical });
     device.queue.submit([vertical.finish()]);
   }
