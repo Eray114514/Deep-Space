@@ -1,11 +1,27 @@
 import assert from 'node:assert/strict';
 import { Matrix4, Vector3 } from 'three';
+import { chunkSlots } from '../src/webgpu/world/chunk-bundle.js';
 import { orderTerrain } from '../src/webgpu/world/draw-groups.js';
 import { Planet } from '../src/planet.js';
 import { TerrainHeightField } from '../src/terrain-height-field.js';
 import { MaterialBaker, PAGE, SIDE, ROW, RATIO, LIGHT_SIDE, bakeHorizon, pageCount } from '../src/terrain-material-pages.js';
 import { TerrainPageCache, requestedPages, writePageTag } from '../src/webgpu/world/terrain-page-cache.js';
 import { canonicalHomeBody } from './canonical-planet-fixture.js';
+
+// Slot reuse may change offsets only. Visibility changes, nested passes
+// and multiple draws of a mesh must never alias object uniforms.
+{
+  const owner = {}, batch = { capacity: 6 };
+  const [a,b,c,d] = Array.from({length:4},()=>({geometry:{isStreamedGrid:true}}));
+  const read = items => Array.from(chunkSlots(owner,batch,items).subarray(0,items.length));
+  assert.deepEqual(read([a,b,c]),[0,1,2]);
+  assert.deepEqual(read([c,{},b,a]),[2,3,1,0]);
+  assert.deepEqual(read([c,a]),[1,0]);
+  assert.deepEqual(read([d,b,c,a,a]).sort(),[0,1,2,3,4]);
+  const prior = batch.slots.slice();
+  chunkSlots(owner,{capacity:2},[b,a]);
+  assert.deepEqual(batch.slots,prior);
+}
 
 // Only terrain in a contiguous pass may reorder. Transparent or
 // grouped draws and separate explicit layers are barriers.
