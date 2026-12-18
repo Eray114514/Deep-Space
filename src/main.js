@@ -8,10 +8,10 @@ import { selectStellarOccluders } from './stellar-occlusion.js';
 import * as THREE from 'three';
 import { geometryPages } from './geometry-pages.js';
 import { StarSystem, Universe } from './galaxy.js';
-import { Departure, dockGuidance } from './station/departure.js';
+import { Departure, dockGuidance, berthToWorld, worldToBerth } from './station/departure.js';
 import { portPulseRange } from './station/contact.js';
 import { StationArrival, TITLE_HOURS } from './station/arrival.js';
-import { A01, DISPATCH } from './station/port.js';
+import { OPENING_SITE, findPort, nearestPort } from './station/registry.js';
 import { FleetViewer } from './station/fleet.js';
 import { computeBlackHoleBasis } from './black-hole.js';
 import { flushChunkQueue, pendingChunks, setGridCells, lodStats, lodStatsReset, setPxPerRad,
@@ -1598,16 +1598,26 @@ const dispatchMarker = document.getElementById('dispatch-marker');
 const dispatchPoint = new THREE.Vector3();
 const berthMarker = document.getElementById('berth-marker');
 let berthPromptUntil = 0;
+// The port the player is in or closest to. A berth sequence keeps its own
+// port until release, so nothing on the deck can hand over to another one.
+function currentPort() {
+  return departure?.port || arrival?.port || nearestPort(universe.system?.ports, nav.pos);
+}
+// Radius beyond which no query needs to look at a port's structure.
+const portReach = (port) => port.reach ?? 54000;
+// Range over which the chase camera lets go of its station composition.
+const STATION_FRAMING = [85000, 175000];
 function updateBerthMarker(port) {
   berthMarker.hidden = true;
   if (arrival || state !== 'space' || !port || paused || starMap?.isOpen || pulseBurst || riftRoute || ship.debugHidden) return;
-  dispatchPoint.copy(A01).applyQuaternion(port.group.quaternion).add(port.posUniv).sub(nav.pos);
+  berthToWorld(port, dispatchPoint.set(0, 0, 0), dispatchPoint).sub(nav.pos);
   const distance = dispatchPoint.length();
   if (distance > 140000 || distance < 45) return;
   // Keep sightseeing clear. On return distinguish the far side of the
   // station from a direct approach to the pressure lock.
-  if (distance > 2300 && shipView.chaseLookActive()) return;
-  const behind = port.localPoint(nav.pos,_v).z < A01.z-100;
+  const lane = port.bay.approach.range;
+  if (distance > lane && shipView.chaseLookActive()) return;
+  const behind = worldToBerth(port,nav.pos,_v).z < -100;
   dispatchPoint.sub(camera.position).applyQuaternion(_q.copy(camera.quaternion).invert());
   const facing = -dispatchPoint.z;
   const projection = camera.projectionMatrix.elements;
@@ -1617,7 +1627,7 @@ function updateBerthMarker(port) {
   if (outside) {
     // A stopped pilot needs a bearing most when the gate is behind
     // them. Suppress it on departure, resume once they brake or call L.
-    if (nav.vel.lengthSq()>300**2 || (distance<2300 && nav.vel.lengthSq()>25**2
+    if (nav.vel.lengthSq()>300**2 || (distance<lane && nav.vel.lengthSq()>25**2
       && performance.now()>=berthPromptUntil)) return;
     const aft = edge < .035 * distance;
     dispatchPoint.set(aft ? .81 : x/edge, aft ? 0 : y/edge,0);
@@ -1626,7 +1636,7 @@ function updateBerthMarker(port) {
   berthMarker.classList.toggle('offscreen',outside);
   berthMarker.style.left = (dispatchPoint.x + 1) * 50 + '%';
   berthMarker.style.top = (1 - dispatchPoint.y) * 50 + '%';
-  const label = (behind ? 'A01 背侧  ·  ' : 'A01  ·  ') +
+  const label = port.bay.id + (behind ? ' 背侧  ·  ' : '  ·  ') +
     (distance < 1000 ? Math.round(distance)+' m' : (distance/1000).toFixed(1)+' km');
   if (berthMarker.textContent!==label) berthMarker.textContent=label;
   berthMarker.hidden = false;
@@ -1660,18 +1670,15 @@ function openDispatch() {
   shipView.touchMove.set(0, 0);
   departure.velocity.setScalar(0);
   dispatchMarker.hidden = true;
-  fleet.open();
+  fleet.open(departure.port);
   if (document.pointerLockElement) document.exitPointerLock();
 }
 
 function updateDispatchMarker() {
   dispatchMarker.hidden = true;
-  if (state !== 'hangar' || arrival || paused || departure.eye.z > -188 || departure.atDispatch()) return;
-  // Keep the marker just above the physical bezel, in the station frame.
-  dispatchPoint.copy(DISPATCH).sub(departure.eye);
-  dispatchPoint.y += .55;
-  dispatchPoint.applyQuaternion(departure.port.group.quaternion)
-    .applyQuaternion(_q.copy(camera.quaternion).invert());
+  // Keep the marker just above the physical bezel, in the berth's frame.
+  if (state !== 'hangar' || arrival || paused || !departure.dispatchBearing(dispatchPoint)) return;
+  dispatchPoint.applyQuaternion(_q.copy(camera.quaternion).invert());
   if (dispatchPoint.z >= 0) return;
   dispatchPoint.applyMatrix4(camera.projectionMatrix);
   if (Math.abs(dispatchPoint.x) > .91 || Math.abs(dispatchPoint.y) > .85) return;
@@ -2066,11 +2073,11 @@ shipView.canResetZoom = canUseViewZoom;
 // Only G looks ahead for a clear acceleration corridor. The mechanical
 // engines never read the distance to the station.
 spaceCtl.clearCorridor = (ctl) => {
-  const port = universe.system?.homePort;
+  const port = currentPort();
   if (!port) return true;
   const speed = ctl.speed;
   const range = Math.max(8500, ctl.stopDistance + speed * 2.5);
-  if (nav.pos.distanceToSquared(port.posUniv) > (range + 54000) ** 2) return true;
+  if (nav.pos.distanceToSquared(port.posUniv) > (range + portReach(port)) ** 2) return true;
   flightPath.set(0, 0, -1).applyQuaternion(nav.quat);
   if (ctl.fieldSpeed > 0) flightPath.copy(ctl.travelVelocity).normalize();
   if (portPulseRange(port, nav, flightPath, range, shipView.isCockpit(), 'forecast') >= range) return true;
@@ -2179,10 +2186,10 @@ function releasePulseCharge() {
   burst.power = scaling.power;
   // The fold goes where the nose points at release, as far as the charge reaches.
   burst.direction.set(0, 0, -1).applyQuaternion(nav.quat).normalize();
-  const port = universe.system?.homePort;
+  const port = currentPort();
   // The transit scale includes empty gaps between structures.
   // A fold can use that space, subject to the actual forward sweep below.
-  const foldScale = port && nav.pos.distanceToSquared(port.posUniv)<60000**2
+  const foldScale = port && nav.pos.distanceToSquared(port.posUniv)<(portReach(port)+6000)**2
     ? Math.max(260,spaceCtl.speedScale) : spaceCtl.speedScale;
   const baseDistance = pulseBurstDistance(foldScale, nearestAlt, !!nearest);
   burst.distance = baseDistance * scaling.distance;
@@ -3055,7 +3062,7 @@ function openStarMap() {
   starMap.open();
   // Turning onto a route can bring an unseen departure port into view.
   // Prime its already-loaded shell while the map covers the flight camera.
-  prewarmHomePort(universe.system?.homePort);
+  prewarmHomePort(currentPort());
   if (document.pointerLockElement) document.exitPointerLock();
 }
 
@@ -3456,7 +3463,8 @@ function describePause() {
   document.getElementById('pause-state-label').textContent = status;
   document.getElementById('pause-state-code').textContent = code;
   const body = departure ? null : currentBody();
-  pauseStatus.textContent = [universe.system?.name, departure ? '母港' : body?.name].filter(Boolean).join('  ·  ');
+  const berthed = departure && (departure.port === universe.system?.homePort ? '母港' : departure.port.site.name);
+  pauseStatus.textContent = [universe.system?.name, departure ? berthed : body?.name].filter(Boolean).join('  ·  ');
   // Ephemeris skips need a world under the ship, not a station berth.
   const timeSection = document.querySelector('.pause-time');
   timeSection.hidden = Boolean(departure);
@@ -3471,7 +3479,7 @@ function armQuit(armed) {
   quitButton.classList.toggle('is-armed', armed);
   quitButton.querySelector('.menu-item-label').textContent = armed ? '确认返回主菜单' : '返回主菜单';
   const saving = gamePrefs.get().game.autosave && Boolean(captureProgress());
-  const note = !SAVES_ENABLED ? '下次从天阙港出发' : saving ? '当前位置将自动存档' : '当前位置不会存档';
+  const note = !SAVES_ENABLED ? `下次从${OPENING_SITE.name}出发` : saving ? '当前位置将自动存档' : '当前位置不会存档';
   quitButton.querySelector('small').textContent = armed ? note : '';
 }
 quitButton.addEventListener('click', () => {
@@ -4043,7 +4051,7 @@ function enterHighHover(planet, minClearance = 92) {
 function tryLand({ hover = false } = {}) {
   if (state !== 'space' || paused || pendingRoute || starMap?.isOpen || pulseBurst || riftRoute) return;
   if (spaceCtl.fieldSpeed > 0) return;
-  const port = universe.system?.homePort;
+  const port = currentPort();
   const guidance = dockGuidance(port,nav,shipView);
   if (guidance !== null) {
     if (guidance) {
@@ -6627,9 +6635,10 @@ function frameArrival() {
     arrival = null;
     heroTransitionActive = false;
     ui.revealChrome();
+    const { site, bay, planet } = departure.port;
     ui.showLocation({
-      title: '天阙港',
-      sub: `A01 泊位 · ${universe.system?.planets?.[0]?.name || ''} 轨道 · ${universe.system?.name || ''}`,
+      title: site.name,
+      sub: `${bay.id} 泊位 · ${planet?.name || ''} 轨道 · ${universe.system?.name || ''}`,
     });
   } else {
     arrival.pose(nav, camera.aspect);
@@ -7597,7 +7606,8 @@ function updateFrame(rafTs) {
       const starScale = clamp(1400 + starClearance * 0.02, 1400, 220000);
       spaceCtl.speedScale = Math.min(spaceCtl.speedScale, starScale);
     }
-    const portRange = universe.system?.homePort?.clearance(nav.pos) ?? Infinity;
+    const port = currentPort();
+    const portRange = port?.clearance(nav.pos) ?? Infinity;
     if (portRange < 90000) {
       spaceCtl.speedScale = Math.min(spaceCtl.speedScale, 28 + portRange * 0.095);
     }
@@ -7613,20 +7623,19 @@ function updateFrame(rafTs) {
     flightStepStart.copy(nav.pos);
     spaceCtl.update(dt);
     if (!ship.debugHidden && portRange < 90000) {
-      universe.system.homePort.guardFlight(flightStepStart, nav, shipView.isCockpit());
+      port.guardFlight(flightStepStart, nav, shipView.isCockpit());
     }
     // Sweep along the velocity vector, even in reverse or free-look. Only
     // warn, never brake because of an empty bounding volume or the camera.
     const speed = spaceCtl.speed;
     const warningRange = spaceCtl.stopDistance + speed * 2;
-    const port = universe.system?.homePort;
-    if (!port || nav.pos.distanceToSquared(port.posUniv) > (warningRange + 54000) ** 2 || speed < 3 || pulseBurst) {
+    if (!port || nav.pos.distanceToSquared(port.posUniv) > (warningRange + portReach(port)) ** 2 || speed < 3 || pulseBurst) {
       structureAhead = false;
       hazardCheck = 0;
     } else if ((hazardCheck -= dt) <= 0) {
       hazardCheck = .16;
       flightPath.copy(spaceCtl.travelVelocity).normalize();
-      structureAhead = portPulseRange(universe.system.homePort, nav, flightPath,
+      structureAhead = portPulseRange(port, nav, flightPath,
         warningRange, shipView.isCockpit(), 'forecast') < warningRange;
     }
     if (pulseBurst?.charging && !keys.Space) {
@@ -7645,7 +7654,7 @@ function updateFrame(rafTs) {
       pulseBurst.charge = Math.max(0, pulseBurst.charge - dt * 4.5);
       const progress = pulseDisplacement(pulseBurst.elapsed);
       const step = pulseBurst.distance * Math.max(0, progress - pulseBurst.progress);
-      const safeStep = portPulseRange(universe.system?.homePort,nav,pulseBurst.direction,step,shipView.isCockpit(),'step');
+      const safeStep = portPulseRange(port,nav,pulseBurst.direction,step,shipView.isCockpit(),'step');
       nav.pos.addScaledVector(pulseBurst.direction,safeStep);
       if (safeStep < step) {
         cancelPulseBurst();
@@ -8147,9 +8156,11 @@ function updateFrame(rafTs) {
   let landPromptCode = 'LAND — walk the surface (L)';
   if (inLowLandBand && !probeCanTripodLand(nearest)) landPromptCode = 'HOVER_RUGGED';
   else if (inLowLandBand && _landingProbeAfloat) landPromptCode = 'FLOAT — set down on the water (L)';
+  const framePort = currentPort();
   const berth = !paused && state==='space' && !pulseBurst && !riftRoute && !starMap?.isOpen && !ship.debugHidden
-    ? dockGuidance(universe.system?.homePort,nav,shipView) : null;
-  ui.showLand(!paused && (inLowLandBand || (berth==='' && touchHints)), berth==='' ? 'A01  ·  进港着陆' : landPromptCode);
+    ? dockGuidance(framePort,nav,shipView) : null;
+  ui.showLand(!paused && (inLowLandBand || (berth==='' && touchHints)),
+    berth==='' ? framePort.bay.id+'  ·  进港着陆' : landPromptCode);
 
   if (state === 'walk') {
     if (exteriorRampPrompt()) {
@@ -8186,14 +8197,15 @@ function updateFrame(rafTs) {
   if (built > 0) lastBuildFrame = frameNo;
 
   ship.updateInterior(paused ? 0 : dt, shipView, ship.telemetry);
-  const retiringPort=universe.system?.homePort;
-  if (!paused && retiringPort?.departed) {
+  const livePorts=universe.system?.ports || [];
+  if (!paused) for (const retiringPort of livePorts) {
+    if (!retiringPort.departed) continue;
     retiringPort.closeTime=Math.min(6,retiringPort.closeTime+dt);
     retiringPort.aperture=1-THREE.MathUtils.smootherstep(retiringPort.closeTime,0,6);
     if (!retiringPort.aperture) retiringPort.departed=false;
   }
-  // Place the active port once the cockpit / photo lens is final.
-  universe.updateRelative(nav.pos, retiringPort);
+  // Place the ports once the cockpit / photo lens is final.
+  universe.updateRelative(nav.pos, true);
   camera.position.set(0, 0, 0);
   camera.quaternion.copy(nav.quat);
   // cockpit dressing (free look + throttle shake + rotational sway)
@@ -8501,8 +8513,9 @@ function updateFrame(rafTs) {
   // Third-person chase camera: elastic spring lag, acceleration surge, and
   // free-look orbit (decoupled from nav.quat while ship physics follow nav.quat).
   updateWaterInteraction(dt);
-  const stationFraming = state === 'space' && retiringPort
-    ? 1 - THREE.MathUtils.smootherstep(nav.pos.distanceTo(retiringPort.posUniv), 85000, 175000) : 0;
+  const [framingNear, framingFar] = framePort?.framing || STATION_FRAMING;
+  const stationFraming = state === 'space' && framePort
+    ? 1 - THREE.MathUtils.smootherstep(nav.pos.distanceTo(framePort.posUniv), framingNear, framingFar) : 0;
   document.body.classList.toggle('station-orbit', stationFraming > .5 && Math.abs(shipView.freeYaw) > .72);
   shipView.applyChaseCamera(camera, nav, {
     stationFraming,
@@ -8584,21 +8597,24 @@ function updateFrame(rafTs) {
   const outputHeight = window.innerHeight * computeCeilingDpr();
   ship.chooseHull(camera, outputHeight);
   if (geometryPages.pages.size) geometryPages.update(camera, outputHeight);
-  if (retiringPort) {
+  if (livePorts.length) {
     // The chase and cockpit lenses have different native fields of view.
     // A seat change alone must not request the zoom detail tier.
     const nativeFov = state === 'space' && !photoMode.active ? BASE_FOV + shipView.fovOffset() : BASE_FOV;
     const magnification = camera.projectionMatrix.elements[5] * Math.tan(nativeFov*Math.PI/360);
-    retiringPort.place(nav.pos, universe.system.starViews, magnification, camera);
-    retiringPort.drawShadows(renderer, camera);
+    // A port out of sight returns from both calls at once.
+    for (const port of livePorts) {
+      port.place(nav.pos, universe.system.starViews, magnification, camera);
+      port.drawShadows(renderer, camera);
+    }
   }
   // contextual F/E prompt inside the hull, in the pilot's seat, skydiving, or at the exterior ramp
   updateDispatchMarker();
-  updateBerthMarker(retiringPort);
+  updateBerthMarker(framePort);
   const interactText = paused ? ''
     : state === 'hangar' ? departure.prompt(touchHints)
     : departure && state==='takeoff' ? departure.flightPrompt(touchHints)
-    : berth==='' ? (touchHints ? '' : '[L] A01  ·  进港着陆')
+    : berth==='' ? (touchHints ? '' : '[L] '+framePort.bay.id+'  ·  进港着陆')
     : berth && (!berthMarker.hidden || performance.now() < berthPromptUntil) ? berth
     : departure && state==='landed' ? '[Space / W] 开门离港  ·  [V] 切换视角  ·  [F] 起身'
     : state === 'skydive' ? skydiveCtl.interactPrompt(touchHints)
@@ -11118,11 +11134,13 @@ window.NMS = {
   isTouch: IS_TOUCH,
   walkSpeed: () => walkCtl.hSpeed.length(),
   ...(DEV_SERVER ? {
-    stationView(eye = [-47400, 49100, 63500], aim = [0, -5700, 0], roll = -1.10, bay = null) {
-      const port = universe.system?.homePort;
-      if (!port || !this.teleport(0, 0.35)) return false;
+    // Poses are in the station frame, or in a berth's frame when `bay` names
+    // one. `portId` is a site id or alias; the opening port by default.
+    stationView(eye = [-47400, 49100, 63500], aim = [0, -5700, 0], roll = -1.10, bay = null, portId = null) {
+      const port = portId ? findPort(universe.system?.ports, portId) : universe.system?.homePort;
+      if (!port || !this.teleport(Math.max(0, universe.system.planets.indexOf(port.planet)), 0.35)) return false;
       const q = port.group.quaternion;
-      const gate = port.gatePose(bay);
+      const gate = bay ? port.gatePose(bay) : null;
       const target = new THREE.Vector3(...aim);
       nav.pos.set(...eye);
       if (gate) {
@@ -11353,6 +11371,17 @@ window.NMS = {
   webgpuInert() {
     return { passes: Object.fromEntries([...inertPassLog].sort((a, b) => b[1] - a[1])), materials: unmigratedReport() };
   },
+  // Authored ports of the current system. `current` is the one the player is in or nearest to.
+  ports() {
+    const current = currentPort();
+    return (universe.system?.ports || []).map(port => ({
+      ...port.site, bay: port.bay.id, body: port.planet?.name || null,
+      opening: port === universe.system.homePort, current: port === current,
+      range: port.posUniv.distanceTo(nav.pos), loaded: Boolean(port.structure), hangar: Boolean(port.hall),
+    }));
+  },
+  // The live port object for a site id or alias, or the current one.
+  port: (id = null) => (id ? findPort(universe.system?.ports, id) : currentPort()),
   get _internals() {
     return {
       arrival,
@@ -11392,18 +11421,22 @@ if (qs.get('scene') === 'walk') {
   if (qs.get('face') === 'ship') window.NMS.faceShip();
 }
 
+// &port=<site id or alias> selects the port for both station scenes.
 if (DEV_SERVER && qs.get('scene') === 'hangar') {
-  const port=universe.system.homePort;
+  const port=(qs.has('port') && findPort(universe.system.ports,qs.get('port'))) || universe.system.homePort;
   await port.prepare();
   if (port.hall && port.structure) startDeparture(port);
 }
 if (DEV_SERVER && qs.get('scene') === 'station') {
-  if (qs.get('view') === 'A01') window.NMS.stationView([-34, 24, 197], [-8, 3, 0], 0, 'A01');
-  else if (qs.get('view') === 'B01') window.NMS.stationView([-216, 85, 694], [0, 0, 0], 0, 'B01');
-  else if (qs.get('view') === 'bridge') window.NMS.stationView([2250,1080,15250],[900,100,16850],-.14);
-  else if (qs.get('view') === 'arc') window.NMS.stationView([17670,5510,37440],[10560,370,33290],-.18);
-  else if (qs.get('view') === 'orbit') window.NMS.stationView([62500,52100,-48700],[0,-4100,0],-.6);
-  else window.NMS.stationView();
+  const id=qs.get('port');
+  const view=(eye,aim,roll,bay=null)=>window.NMS.stationView(eye,aim,roll,bay,id);
+  if (qs.get('view') === 'A01') view([-34, 24, 197], [-8, 3, 0], 0, 'A01');
+  else if (qs.get('view') === 'B01') view([-216, 85, 694], [0, 0, 0], 0, 'B01');
+  else if (qs.get('view') === 'bay') view([-34, 24, 197], [-8, 3, 0], 0, window.NMS.port(id)?.bay.id);
+  else if (qs.get('view') === 'bridge') view([2250,1080,15250],[900,100,16850],-.14);
+  else if (qs.get('view') === 'arc') view([17670,5510,37440],[10560,370,33290],-.18);
+  else if (qs.get('view') === 'orbit') view([62500,52100,-48700],[0,-4100,0],-.6);
+  else view();
 }
 
 if (DEV_SERVER && qs.get('scene') === 'bay-approach') {

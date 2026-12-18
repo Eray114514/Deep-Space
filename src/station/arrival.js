@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { A01 } from './port.js';
 
 const { lerp, smootherstep } = THREE.MathUtils;
 const vertical = new THREE.Vector3(0, 1, 0);
@@ -29,6 +28,12 @@ export class StationArrival {
     this.target = new THREE.Vector3();
     this.frame = new THREE.Matrix4();
     this.turn = new THREE.Quaternion();
+    // The shot is composed in axes aligned with the berth: its portal lies
+    // at `gate`, looking out along +Z, whatever its bearing on the station.
+    const { position: gate, quaternion } = port.gatePose(port.bay.id);
+    this.gate = gate.clone().applyQuaternion(quaternion.clone().invert());
+    this.bearing = quaternion.clone();
+    this.axes = new THREE.Quaternion();
   }
 
   // Hold-to-skip: close the cover quickly, then cut to the airlock.
@@ -54,8 +59,9 @@ export class StationArrival {
   // Match the projected centre of the station to the space between the
   // menu and the dossier. Portrait puts the station above the menu.
   pose(nav, aspect) {
-    const { port, position, target, turn } = this;
+    const { port, position, target, turn, gate } = this;
     let roll = 0, yaw = 0, tilt = 0;
+    const axes = this.axes.copy(port.group.quaternion).multiply(this.bearing);
     const portrait = 1 - smootherstep(aspect, .92, 1.24);
     // One continuous track around the east rim. Orbit the *gate* while
     // pulling the look target from the hub to the portal. A logarithmic
@@ -64,18 +70,18 @@ export class StationArrival {
       : this.reduced ? 0 : this.travelTime;
     const sway = this.reduced ? 0 : Math.sin(this.idle * .094);
     const fit = 1 + portrait * .72 + .10 * (1 - smootherstep(aspect, 1.33, 1.6));
-    const x = (58600 + sway * 2400) * fit;
-    const y = 54300 * fit - A01.y;
-    const z = -58300 * fit - A01.z;
+    const x = (58600 + sway * 2400) * fit - gate.x;
+    const y = 54300 * fit - gate.y;
+    const z = -58300 * fit - gate.z;
     const u = Math.min(1, t / approachTime);
     const ease = u**4 * (5 - 4*u);
     const distance = Math.exp(lerp(Math.log(Math.hypot(x,y,z)),Math.log(112*(1+portrait*.65)),ease));
     const bearing = lerp(Math.atan2(x,z),.086,smootherstep(t,0,4.95));
     const elevation = lerp(Math.atan2(y,Math.hypot(x,z)),.063,smootherstep(t,.44,5.25));
     const planar = distance * Math.cos(elevation);
-    position.set(planar*Math.sin(bearing),A01.y+distance*Math.sin(elevation),A01.z+planar*Math.cos(bearing));
+    position.set(gate.x+planar*Math.sin(bearing),gate.y+distance*Math.sin(elevation),gate.z+planar*Math.cos(bearing));
     const track = smootherstep(t,1.14,3.67);
-    target.set(0,lerp(-1800,A01.y+3,track),lerp(0,A01.z+24,track));
+    target.set(lerp(0,gate.x,track),lerp(-1800,gate.y+3,track),lerp(0,gate.z+24,track));
     roll = (-.735 - sway*.024) * (1-smootherstep(t,0,3.86));
     const centre = 1-smootherstep(t,0,2.38);
     yaw = Math.atan(.109*Math.min(aspect,2.5))*(1-portrait)*centre;
@@ -83,8 +89,8 @@ export class StationArrival {
     nav.quat.setFromRotationMatrix(this.frame.lookAt(position, target, vertical));
     nav.quat.multiply(turn.setFromAxisAngle(forward, roll))
       .multiply(turn.setFromAxisAngle(vertical, yaw))
-      .multiply(turn.setFromAxisAngle(pitch, tilt)).premultiply(port.group.quaternion);
-    nav.pos.copy(position).applyQuaternion(port.group.quaternion).add(port.posUniv);
+      .multiply(turn.setFromAxisAngle(pitch, tilt)).premultiply(axes);
+    nav.pos.copy(position).applyQuaternion(axes).add(port.posUniv);
     nav.vel.setScalar(0);
   }
 

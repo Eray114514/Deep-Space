@@ -1,5 +1,8 @@
 // Real campaign scene, hardware renderer and post. Poses are relative to the
 // moving port, in metres. Only HUD and (on survey views) the ship are hidden.
+// PORT=<site id or alias> frames another port with the same poses; give its
+// own with POSE='[eye,aim,roll,time,ship,bay,open,arrival,zoom]' and any view
+// name. TWINPORT=1 adds the ?twinport=1 stand-in at Zhenhai's site.
 import { mkdir } from 'node:fs/promises';
 import { clusterQuery, sampleClusters } from './cluster-sample.js';
 import { startServer } from './server.js';
@@ -166,7 +169,9 @@ const views = {
   transport: [[-3400,-2780,34600],[400,-2170,33930],-.25,.35],
   midnight: [[-57000,40500,72400],[0,-3800,0],-.91,6.37],
 };
-const out = process.env.SHOT_OUT || 'screenshots/tianque';
+const portId = process.env.PORT || '';
+const portQuery = (portId ? '&port='+encodeURIComponent(portId) : '')+(process.env.TWINPORT ? '&twinport=1' : '');
+const out = process.env.SHOT_OUT || (portId ? 'screenshots/port-'+portId.toLowerCase() : 'screenshots/tianque');
 await mkdir(out,{recursive:true});
 const width=Number(process.env.WIDTH || 1920);
 const {server,port} = await startServer(0);
@@ -193,7 +198,7 @@ try {
   });
   const navViews=['bearingAft','bearingRear','finalApproach'];
   const selected = process.argv[2]?.split(',') || Object.keys(views).filter(id=>!navViews.includes(id));
-  await openTestGame(page,`http://127.0.0.1:${port}/?nolock=1&nohero=1&scene=station&time=0&freeze=1&quality=ultra&buildms=25${clusterQuery}`);
+  await openTestGame(page,`http://127.0.0.1:${port}/?nolock=1&nohero=1&scene=station&time=0&freeze=1&quality=ultra&buildms=25${clusterQuery}${portQuery}`);
   if (frames) await page.evaluate(()=>{ NMS.setAdaptiveQualityLocked(true); NMS.resetAdaptiveQuality(); });
   const mask = await page.addStyleTag({content:'body > *:not(#app) { visibility: hidden !important; }'});
   const settle = async () => {
@@ -207,21 +212,24 @@ try {
     });
     await page.waitForTimeout(Number(process.env.HOLD || 950));
   };
-  await page.evaluate(() => NMS._internals.universe.system.homePort.ready);
+  if (!await page.evaluate(id => Boolean(NMS.port(id)),portId)) throw new Error('No port '+(portId || 'in this system'));
+  // The first frame at the port starts its exterior. Wait for the hangar too.
+  await page.evaluate(id => NMS.port(id).prepare(),portId);
   await settle();
   for (const id of selected) {
     const pose = views[id] || JSON.parse(process.env.POSE);
     const navigation=navViews.includes(id);
     await mask.evaluate((el,show)=>{el.sheet.disabled=show;},navigation);
-    const info = await page.evaluate(async ([eye,aim,roll,time=0,ship=false,bay,open=0,arrival,zoom=1]) => {
+    const info = await page.evaluate(async ([[eye,aim,roll,time=0,ship=false,bay,open=0,arrival,zoom=1],portId]) => {
       const track=arrival==null ? null : await import('/src/station/arrival.js');
       NMS.setTime(time);
-      if (!NMS.stationView(eye,aim,roll,bay)) throw new Error('Station not built');
+      const p = NMS.port(portId);
+      // Berth views are written for A01. Another port shows its own berth.
+      if (!NMS.stationView(eye,aim,roll,bay==='A01' ? p.bay.id : bay,p.site.id)) throw new Error('Station not built');
       NMS.shipVisible(ship);
       const { camera }=NMS._internals;
       camera.zoom=zoom;
       camera.updateProjectionMatrix();
-      const p = NMS._internals.universe.system.homePort;
       if (track) {
         const { universe, nav, ship: hull }=NMS._internals;
         const shot=new track.StationArrival(p,null,false);
@@ -234,32 +242,32 @@ try {
       p.aperture=open;
       const u = p.material.uniforms;
       return [u.sun.value.clone().applyQuaternion(p.group.quaternion.clone().invert()).toArray(),u.flux.value.toArray()];
-    },pose);
+    },[pose,portId]);
     await settle();
     await sampleClusters(page, id);
     if (frames) {
       // Restore the gameplay terrain grant before timing the camera.
       await page.evaluate(()=>{ NMS.setBuildBudget(0); NMS.resetPerformanceStats(); });
       await page.waitForFunction(count=>NMS.stats().performanceFrames>=count,frames,{timeout:120000});
-      const stats = await page.evaluate(()=>{
+      const stats = await page.evaluate(id=>{
         const {performanceFrames,averageFps,medianFrameMs,p95FrameMs,dpr,adaptiveStage}=NMS.stats();
-        const gate = NMS._internals.universe.system.homePort.services.gates[0];
+        const gate = NMS.port(id).services.gates[0];
         return {performanceFrames,averageFps,medianFrameMs,p95FrameMs,dpr,adaptiveStage,triangles:gate.geometry.index.count/3};
-      });
+      },portId);
       console.log('BENCH',reference || 'current',id,JSON.stringify(stats));
       if (stats.adaptiveStage!==0) throw new Error('Adaptive quality changed');
       if (!process.env.SHOT_OUT) continue;
     }
     await page.screenshot({path:`${out}/${id}.png`,timeout:20000});
     if (navigation) {
-      const marker=await page.evaluate(()=>{
+      const marker=await page.evaluate(id=>{
         const label=document.getElementById('berth-marker');
-        const {nav,ship,shipView,universe}=NMS._internals;
+        const {nav,ship,shipView}=NMS._internals;
         return {hidden:label.hidden,edge:label.classList.contains('offscreen'),
           paused:NMS.stats().paused,state:NMS.state,speed:nav.vel.length(),ship:ship.debugHidden,
-          look:shipView.chaseLookActive(),location:universe.system.homePort.localPoint(nav.pos,nav.pos.clone()).toArray(),
+          look:shipView.chaseLookActive(),location:NMS.port(id).localPoint(nav.pos,nav.pos.clone()).toArray(),
           width:parseFloat(getComputedStyle(label,'::after').borderTopWidth)};
-      });
+      },portId);
       if (marker.hidden || marker.edge!==(id==='bearingAft') || !marker.width) throw new Error(id+' '+JSON.stringify(marker));
     }
     console.log(id,info.map(v=>v.map(t=>t.toFixed(2)).join(' ')).join(' / '));
