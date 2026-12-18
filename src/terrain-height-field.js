@@ -584,18 +584,16 @@ export class TerrainHeightField {
   // scales follow the primary crest. Each finer divide inherits the
   // shoulders of its parent. Centre the signal to limit LOD height drift.
   alpineSpurs(x, y, z, maxFreq, divide, crag) {
-    let f = this.ridgeFreq * 2.45, amp = 0.30, sum = 0, parent = 1;
+    let f = this.ridgeFreq * 2.45, amp = 0.30, sum = 0, parent = 1, block = 0;
     let dx = 0, dy = 0, dz = 0;
     for (let o = 0; o < 7; o++) {
       const tributary = o % 2 === 1;
       const blend = frequencyBlend(f * (tributary ? 2.5 : 1.65), maxFreq);
       if (blend <= 0) break;
-      // Stretch the middle pair down the main mountain flank. Leave the
-      // broad divides independent and preserve the fine surface frequency.
-      // Pull the first subsidiary rib towards its parent. The next
-      // tributary cuts diagonally across it rather than tracing the
-      // very same downhill line for a second octave.
-      const offset = o === 2 ? f * (.22 + .57*crag) : o === 3 ? f*.26 : 0;
+      // Project resistant rock towards the divide. In adjacent weaker
+      // beds the same noise forms a stepped scarp crossing the slope.
+      const offset = o === 2 ? f * (.14 + (.16 + .24*block)*crag)
+        : o === 3 ? f * (.07 + .13*block) : 0;
       const u = x * f + 17.7 - divide.dx * offset;
       const v = y * f + o * 23.1 - divide.dy * offset;
       const w = z * f - 19.5 - divide.dz * offset;
@@ -620,7 +618,12 @@ export class TerrainHeightField {
       // strongest on the shoulders rather than corrugating the valley.
       const shoulder = smoothstep(0.0, 0.58, 0.78 - distance);
       const rib = 0.385 - distance;
-      const profile = o < 4 ? rib + (shoulder - 0.64) * (tributary ? 0.23 : 0.15) : rib;
+      if (o === 0) block = smoothstep(-.50, .50, n);
+      let profile = o < 4 ? rib + (shoulder - 0.64) * (tributary ? 0.23 : 0.15) : rib;
+      if (o === 2 || o === 3) {
+        const scarp = .78 * (smoothstep(-.28, .34, n) - .5);
+        profile += (scarp - profile) * (.78 - .58*block);
+      }
       // Projected tributaries have a shared head with the primary
       // divide. At their intersections leave a resistant rock horn,
       // with a saddle either side. Keep the low foothill tail subdued.
@@ -634,7 +637,8 @@ export class TerrainHeightField {
       }
       // Only bare headwalls sustain long projected ribs. Below them
       // retain the two independent divides and the fine broken ground.
-      const weight = o === 2 ? .24 + 1.34*crag : o === 3 ? .18 + 1.04*crag : 1;
+      const weight = o === 2 ? .24 + (.56 + .68*block)*crag
+        : o === 3 ? .18 + (.37 + .53*block)*crag : 1;
       sum += profile * parent * amp * blend * weight;
       parent = 0.35 + 0.82 * shoulder;
       f *= 2.09;

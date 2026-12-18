@@ -188,6 +188,37 @@ export function bakeRelief() {
     bed[i] += .88*filled*(valley[i]-bed[i])
       + high*(1-.89*filled)*(cliff*(.07+.17*mass+strength[i])-channel*(12+61*mass));
   }
+  // Talus migrates across the fall line between adjacent cuts. Follow
+  // the local contour instead of blurring the ridge and valley together.
+  // Broad tilted strata step out where the weak mantle is stripped away.
+  const rock = bed.slice();
+  const slopeField = blur(rock, 2);
+  const heightAt = (x,y) => {
+    const ix = Math.floor(x), iy = Math.floor(y);
+    const u = x-ix, v = y-iy;
+    return (1-v)*((1-u)*rock[id(ix,iy)]+u*rock[id(ix+1,iy)])
+      + v*((1-u)*rock[id(ix,iy+1)]+u*rock[id(ix+1,iy+1)]);
+  };
+  for (let i=0; i<count; i++) {
+    const x = i%size, y = Math.floor(i/size);
+    const dx = slopeField[id(x+1,y)]-slopeField[id(x-1,y)];
+    const dy = slopeField[id(x,y+1)]-slopeField[id(x,y-1)];
+    const run = Math.hypot(dx,dy);
+    if (run < 1) continue;
+    const z = slopeField[i]-datum;
+    const wall = smoothstep(770,1430,z)*smoothstep(.085,.42,run/(2*step));
+    const drainage = smoothstep(4,8,Math.log2(flow[i]));
+    const mass = wall*(1-.91*drainage)*(1-.82*smoothstep(80,270,rock[i]-slopeField[i]));
+    const tx = -dy/run, ty = dx/run;
+    const across = (r) => .5*(heightAt(x+tx*r,y+ty*r)+heightAt(x-tx*r,y-ty*r));
+    const apron = .55*across(1.25)+.45*across(2.8);
+    const fault = p.nC.noise(x*.065,y*.079,7.23);
+    const layer = (z + step*(.16*(x-centre)-.13*(y-centre)) + 148*fault)/415;
+    const sheet = p.nB.noise(x*.039+2.7,y*.046,layer);
+    const shelf = smoothstep(-.19,.25,sheet)-.5;
+    bed[i] += mass * (.78*clamp(apron-rock[i],-180,210)
+      + 131*shelf + 89*fault);
+  }
   const diff = bed.map((h,i) => h-raw[i]);
   const broad = [1,2].reduce(blur,diff);
   const delta = chart.delta = new Int8Array(count*2);
