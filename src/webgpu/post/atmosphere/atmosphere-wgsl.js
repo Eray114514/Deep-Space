@@ -1,11 +1,12 @@
 // Full-resolution aerial perspective and sky.
+import { gtaoApplyWGSL } from '../gtao/gtao-wgsl.js';
 import { ATMOSPHERE_VIEW_STEPS } from '../../../atmosphere-quadrature.js';
 import { wgslStructFromLayout, fullscreenVsWGSL, depthHelpersWGSL } from '../common/depth-wgsl.js';
 import { atmosphereTransportUniformLayout, makeAtmosphereTransportWGSL } from './atmosphere-transport-wgsl.js';
 import { cloudLiftWGSL, surfaceLightingLayout, surfaceShadowWGSL, weatherAtlasWGSL } from '../cloud/cloud-field-wgsl.js';
 
 export const atmospherePassUniformLayout = [...atmosphereTransportUniformLayout, ...surfaceLightingLayout,
-  ['uBoundaryLayer', 'f32']];
+  ['uBoundaryLayer', 'f32'], ['uShadowTint', 'vec3f'], ['uAoStrength', 'f32']];
 
 export const atmospherePassTextures = {
   1: { uniform: 'tBase', kind: '2d', sampler: true },
@@ -14,6 +15,7 @@ export const atmospherePassTextures = {
   6: { uniform: 'tMultipleScattering', kind: '2d', sampler: true },
   8: { uniform: 'tShadow', kind: '2d', sampler: true },
   10: { uniform: 'uSurfaceTex', kind: '2d' },
+  11: { uniform: 'tAo', kind: '2d', sampler: true },
 };
 
 export const atmospherePassWGSL = /* wgsl */`
@@ -30,6 +32,8 @@ ${wgslStructFromLayout('AtmosphereUniforms', atmospherePassUniformLayout)}
 @group(0) @binding(8) var tShadow: texture_2d<f32>;
 @group(0) @binding(9) var sShadow: sampler;
 @group(0) @binding(10) var uSurfaceTex: texture_2d<f32>;
+@group(0) @binding(11) var tAo: texture_2d<f32>;
+@group(0) @binding(12) var sAo: sampler;
 
 ${weatherAtlasWGSL}
 ${cloudLiftWGSL}
@@ -44,12 +48,15 @@ fn isNonFinite3(v: vec3f) -> bool {
   return any((bits & vec3u(0x7f800000u)) == vec3u(0x7f800000u));
 }
 
+${gtaoApplyWGSL}
+
 @fragment fn fs(in: VsOut) -> @location(0) vec4f {
   let vUv = in.vUv;
   var base = textureSampleLevel(tBase, sBase, vUv, 0.0);
   if (isNonFinite3(base.rgb)) { base = vec4f(0.0, 0.0, 0.0, base.a); }
   base = vec4f(max(base.rgb, vec3f(0.0)), base.a);
   let sceneDepth = sampleDepthNearest(tSceneDepth, vUv);
+  if (U.uAoStrength > 0.001) { base = applyGtao(base, vUv, sceneDepth); }
   if (U.uEnabled < 0.5) {
     return base;
   }
