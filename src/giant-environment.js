@@ -34,11 +34,14 @@ export class GiantEnvironment {
     frame.sunVisibility *= air.sunlight;
     frame.moonIntensity *= air.sunlight;
     frame.planetShine.multiplyScalar(air.sunlight);
+    const skylight = frame.day * smoothstep(-.018, -.002, air.height / this.radius);
     frame.day *= air.sunlight;
     const heat = smoothstep(0.18, 0.95, -air.height / this.radius);
     const fill = this.fill ??= new THREE.Color();
     if (this.ice) fill.setRGB(0.025 + 0.15 * heat, 0.08 + 0.2 * heat, 0.15 + 0.24 * heat);
     else fill.setRGB(0.03 + 0.53 * heat, 0.05 + 0.15 * heat, 0.12 - 0.035 * heat);
+    // A shadowed cloud still scatters daylight around the windows.
+    if (skylight > 0) fill.lerp(frame.skyHorizon, .66 * skylight);
     frame.shadowTint.lerp(fill, k);
     frame.groundBounce.lerp(fill, k);
     frame.skyZenith.lerp(fill, k);

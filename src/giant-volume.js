@@ -44,8 +44,8 @@ ${weatherFunctions(false)}
 ${giantFunctions(false)}
 void main() {
   #include <logdepthbuf_fragment>
-  vec4 light = giantMedium((uEye + vOffset) / uRadius, normalize(vRay));
-  gl_FragColor = vec4(light.rgb, light.a * uBlend);
+  float jitter = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) - 0.5;
+  gl_FragColor = giantMedium((uEye + vOffset) / uRadius, normalize(vRay), jitter);
 }
 `;
 
@@ -57,6 +57,8 @@ export function prepareGiantVolume(giant) {
     ...giant.terrainMaterial.uniforms,
     uCloud: { value: volumeNoise() }, uBlend: { value: 0 },
   };
+  const image = uniforms.uCloud.value.image;
+  giant.cloudField = { data: image.data, size: image.width, channels: 4 };
   const material = new THREE.ShaderMaterial({
     uniforms, vertexShader, fragmentShader, transparent: true, depthWrite: false, side: THREE.BackSide,
   });

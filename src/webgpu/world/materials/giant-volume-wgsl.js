@@ -31,8 +31,22 @@ struct VOut {
   return out;
 }
 @fragment fn fs(in: VOut) -> @location(0) vec4f {
-  let light = giantMedium((U.uEye + in.offset) / U.uRadius, normalize(in.ray));
-  return vec4f(light.rgb, light.a * U.uBlend);
+  // Stagger the three rays used below within each step. Scramble
+  // quad origins to avoid a diagonal lattice across the upper veil.
+  let quad = floor(in.position.xy * 0.5);
+  let split = fract(floor(in.position.xy) * 0.5);
+  let seed = fract(vec3f(quad.xyx) * vec3f(0.1031, 0.1030, 0.0973));
+  let h = seed + vec3f(dot(seed, seed.yzx + vec3f(33.33)));
+  let jitter = fract((h.x + h.y) * h.z + dot(split, vec2f(0.61, 0.94))) - 0.5;
+  let light = giantMedium((U.uEye + in.offset) / U.uRadius, normalize(in.ray), jitter);
+  // Reuse two neighbouring integrations in the pixel quad. Resolve in
+  // premultiplied space so faint wisps never inherit a black fringe.
+  let pixel = vec4f(light.rgb * light.a, light.a);
+  let side = vec2f(1.0) - 4.0 * split;
+  let dx = dpdxFine(pixel) * side.x;
+  let dy = dpdyFine(pixel) * side.y;
+  let soft = pixel + dx * 0.24 + dy * 0.21;
+  return vec4f(soft.rgb / max(0.0001, soft.a), soft.a);
 }
 `;
 

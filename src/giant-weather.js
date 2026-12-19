@@ -75,7 +75,7 @@ export class GiantWeather {
     wind.set(-z * zonal, 0, x * zonal);
     const wave = Math.sin((x * this.drift.x + z * this.drift.y) * 13 + y * 18 + p.y);
     let offset = curl * .0017 - .002 * polar + .0007 * wave;
-    let peak = 0, total = 0, eyes = 0;
+    let peak = 0, total = 0, eyes = 0, walls = 0, shear = .83 * Math.cos(jets);
     out.storm = null;
     out.eye = 0;
     for (const v of this.storms) {
@@ -92,6 +92,8 @@ export class GiantWeather {
       wind.addScaledVector(e, -w * spin).addScaledVector(n, u * spin * v.aspect);
       total += edge;
       eyes += eye * edge;
+      walls += edge * smoothstep(.33, .53, r) * (1 - smoothstep(.60, .91, r));
+      shear += .5 * v.spin * edge;
       // A neighbouring collar must not steal a vortex's name at its centre.
       const proximity = edge / (.02 + r);
       if (proximity > peak) {
@@ -102,6 +104,8 @@ export class GiantWeather {
     const radial = wind.x * x + wind.y * y + wind.z * z;
     wind.set(wind.x - x * radial, wind.y - y * radial, wind.z - z * radial);
     out.eye = Math.min(1, eyes);
+    out.wall = Math.min(1, walls);
+    out.shear = shear;
     out.vorticity = Math.min(1, total);
     out.coverage = Math.min(1, .74 + .14 * curl + .21 * out.vorticity - .53 * out.eye);
     // Mean column before the renderer adds high plumes and small eddies.
