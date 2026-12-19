@@ -125,6 +125,26 @@ export function driveClearance(body, altitude) {
   return body?.isGasGiant ? Infinity : altitude;
 }
 
+// At the accelerated ephemeris rate the storm can rotate well off the
+// bow before the usual low-orbit frame takes over. A moon off the beam
+// must not tow the ship away. Match the same local frame only on a G
+// course through the visible disk, never select or steer toward a vortex.
+export function giantCruiseFrame(bodies, nearest, eye, heading) {
+  const giant = nearest?.isGasGiant ? nearest : nearest?.parentPlanet;
+  if (!giant?.isGasGiant || giant.group?.visible === false) return null;
+  if (nearest !== giant && eye.distanceTo(nearest.posUniv)
+      < nearest.R + Math.max(nearest.R * 1.05, 1.5 * (nearest.atmoHeight || 0))) return null;
+  const r = giant.R;
+  const delta = toBody.subVectors(giant.posUniv, eye);
+  const d2 = delta.lengthSq();
+  const along = delta.dot(heading);
+  if (d2 > 25 * r * r || d2 <= r * r || along <= 0) return null;
+  const chord2 = r * r - delta.addScaledVector(heading, -along).lengthSq();
+  if (chord2 <= 0) return null;
+  const distance = along - Math.sqrt(chord2);
+  return solidInCorridor(bodies, null, eye, heading, distance) ? null : giant;
+}
+
 const toBody = new THREE.Vector3();
 export function solidInCorridor(bodies, reference, eye, axis, distance) {
   for (const body of bodies) {
