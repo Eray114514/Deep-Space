@@ -186,6 +186,29 @@ rocks.resolveWalk(fall);
 assert.ok(fall.grounded && Math.abs(fall.posLocal.clone().sub(root).dot(up) - 17.7) < 1e-6);
 
 rocks.close = [rock(rocks.roles.boulder[0])];
+// A raindrop and a boot must meet the same top, including a partially
+// retracted rock near a landing pad. The unoccupied cells retain terrain.
+const heights = new Float32Array(64 * 64);
+const forward = up.clone().cross(east);
+const eye = root.clone().addScaledVector(up, 1.7);
+const stone = rocks.close[0];
+stone.renderScale = 1;
+stone.renderLift = 0;
+assert.ok(rocks.rainHeights(planet, eye, east, forward, 6, heights));
+assert.ok(Math.abs(heights[32 * 64 + 32] + 0.7) < 1e-5);
+assert.equal(heights[32 * 64 + 47], -128);
+stone.renderScale = 0.75;
+stone.renderLift = 0.1;
+rocks.rainHeights(planet, eye, east, forward, 6, heights);
+assert.ok(Math.abs(heights[32 * 64 + 32] + 0.85) < 1e-5);
+assert.equal(rocks.rainHeights({}, eye, east, forward, 6, heights), false);
+const material = new THREE.MeshStandardMaterial({ roughness: 0.8 });
+const dryColor = material.color.clone();
+rocks.assets = [{ material, dryColor, dryRoughness: 0.8 }];
+rocks.setWetness(1);
+assert.ok(material.color.r < dryColor.r && material.roughness < 0.8);
+rocks.setWetness(0);
+assert.ok(material.color.equals(dryColor) && material.roughness === 0.8);
 let walk = walker(0.4, 0);
 rocks.resolveWalk(walk);
 const out = walk.posLocal.clone().sub(root);

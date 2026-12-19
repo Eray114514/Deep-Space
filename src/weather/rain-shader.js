@@ -7,7 +7,7 @@ export const rainLayout = [
   ['uSunDir', 'vec3f'], ['uSunCol', 'vec3f'], ['uAmb', 'vec3f'],
   ['uGround', 'array<vec4f, 13>'], ['uGroundSpan', 'f32'], ['uGroundValid', 'f32'],
   ['uPix', 'f32'], ['uVel', 'vec3f'], ['uDrift', 'vec3f'], ['uEyeVel', 'vec3f'],
-  ['uToHull', 'mat4x4f'], ['uHull', 'f32'], ['uResidue', 'f32'], ['uLeaf', 'f32'],
+  ['uToHull', 'mat4x4f'], ['uHull', 'f32'], ['uResidue', 'f32'], ['uLeaf', 'f32'], ['uHasRocks', 'f32'],
 ];
 
 const motion = /* wgsl */`
@@ -17,7 +17,11 @@ fn floorAt(x: vec2f) -> f32 {
   let g: vec2f = clamp(x * (3.0 / U.uGroundSpan) + vec2f(3.0), vec2f(0.0), vec2f(5.999));
   let f: vec2f = fract(g);
   let i: i32 = i32(g.x) + 7 * i32(g.y);
-  return mix(mix(cell(i),cell(i+1),f.x),mix(cell(i+7),cell(i+8),f.x),f.y);
+  let base: f32 = mix(mix(cell(i),cell(i+1),f.x),mix(cell(i+7),cell(i+8),f.x),f.y);
+  if (U.uHasRocks < 0.5) { return base; }
+  let uv: vec2f = g * (64.0 / 6.0);
+  let col: i32 = i32(uv.x);
+  return max(base,textureLoad(uRocks,vec2i(col/4,i32(uv.y)),0)[col - (col/4)*4]);
 }
 fn roof(p: vec3f) -> f32 {
   if (max(abs(p.x),abs(p.z)) >= 24.0) { return -128.0; }
@@ -118,14 +122,20 @@ fn rainColor(p: vec3f, splash: bool) -> vec3f {
 `;
 
 const profile = /* wgsl */`
-fn rainProfile(uv: vec2f, splash: bool) -> f32 {
+fn rainProfile(uv: vec4f, splash: bool) -> f32 {
   let x: f32 = uv.x * 2.0;
   let y: f32 = uv.y;
   if (splash) {
-    let arc: f32 = min(length(vec2f(x + 0.45, y - 0.44)),length(vec2f(x - 0.31, y - 0.23)));
-    let fleck: f32 = 0.58 + 0.42 * cos(x * 13.0 + y * 8.0);
-    return (1.0 - smoothstep(0.005,0.25,arc)) * fleck * (1.0 - smoothstep(0.48,1.0,y))
-      + 0.44 * (1.0 - smoothstep(0.0,0.46,length(vec2f(x,2.1*y))));
+    // Break the crown into independently sized jets and detached beads.
+    // Use drop seeds so the highlights travel with the impact.
+    let rim: f32 = abs(x + y * (uv.z - 0.5) * 0.5);
+    let tip: f32 = 0.34 + 0.45 * mix(uv.z,uv.w,step(0.0,x));
+    let edge: f32 = 0.1 + (0.53 + 0.32 * uv.w) * y;
+    let jet: f32 = (1.0 - smoothstep(0.0,0.18,abs(rim - edge)))
+      * (1.0 - smoothstep(0.06,tip * 0.82,y));
+    let bead: f32 = length(vec2f(rim - edge,0.76 * (y - tip)));
+    let base: f32 = 1.0 - smoothstep(0.0,0.61,length(vec2f(x,3.8*y)));
+    return jet * 0.60 + base * 0.45 + 1.0 - smoothstep(0.008,0.115 + 0.044 * uv.z,bead);
   }
   let core: f32 = 1.0 - smoothstep(0.0,1.0,abs(x));
   return core * smoothstep(0.0,0.64,y) * (1.0 - smoothstep(0.8,1.0,y));
@@ -138,10 +148,11 @@ ${rainLayout.map(([k,t]) => '  ' + k + ': ' + t + ',').join('\n')}
 }
 @group(2) @binding(0) var<uniform> U: RainUniforms;
 @group(2) @binding(1) var uRoof: texture_2d<f32>;
+@group(2) @binding(2) var uRocks: texture_2d<f32>;
 struct RainVertex {
   @builtin(position) position: vec4f,
   @location(0) color: vec4f,
-  @location(1) uv: vec2f,
+  @location(1) uv: vec4f,
 }
 ${motion}
 ${profile}
@@ -150,7 +161,7 @@ ${profile}
   let pt = rainPoint(seed,position.xy,${splash});
   out.position = select(frame.projectionMatrix * object.modelViewMatrix * vec4f(pt.xyz,1.0),
     vec4f(2.0,2.0,2.0,1.0),pt.w <= 0.0);
-  out.uv = position.xy;
+  out.uv = vec4f(position.xy,seed.xy);
   out.color = vec4f(rainColor(pt.xyz,${splash}),pt.w);
   return out;
 }
@@ -160,7 +171,7 @@ ${profile}
 }
 
 export function rainGLSL(splash) {
-  const varying = 'varying vec4 vRain; varying vec2 vRainUV;';
+  const varying = 'varying vec4 vRain; varying vec4 vRainUV;';
   return {
     vertexShader: `
 #include <common>
@@ -168,14 +179,15 @@ export function rainGLSL(splash) {
 uniform vec4 uGround[13];
 uniform vec3 uOffset, uSunDir, uSunCol, uAmb, uVel, uDrift, uEyeVel;
 uniform float uTime, uRain, uGroundSpan, uGroundValid, uPix, uHull, uResidue, uLeaf;
-uniform highp sampler2D uRoof;
+uniform float uHasRocks;
+uniform highp sampler2D uRoof, uRocks;
 uniform mat4 uToHull;
 attribute vec4 aSeed;
 ${varying}
-${toGLSL(motion).replace('textureLoad(', 'texelFetch(').replace('vec2i(', 'ivec2(')}
+${toGLSL(motion).replaceAll('textureLoad(', 'texelFetch(').replaceAll('vec2i(', 'ivec2(')}
 void main(){
   vec4 pt = rainPoint(aSeed,position.xy,${splash});
-  vRainUV = position.xy;
+  vRainUV = vec4(position.xy,aSeed.xy);
   vRain = vec4(rainColor(pt.xyz,${splash}),pt.w);
   gl_Position = pt.w <= 0.0 ? vec4(2.0,2.0,2.0,1.0) : projectionMatrix * modelViewMatrix * vec4(pt.xyz,1.0);
   #include <logdepthbuf_vertex>

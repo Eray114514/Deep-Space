@@ -17,14 +17,48 @@ let planet, film = 0, moisture = 0, flow = 0, haze = 0;
 const incident = new THREE.Vector3(), inverse = new THREE.Quaternion();
 const follow = (x, y, dt, rise, decay) => THREE.MathUtils.lerp(x, y, -Math.expm1(-dt / (y > x ? rise : decay)));
 
+// Water on the hull travels with the pilot. On the ground remember the
+// recently visited patches in rotating planet coordinates. They keep drying
+// while out of sight, without wetting the next valley on a fast crossing.
+const patches = [];
+const groundPoint = new THREE.Vector3();
+function groundFilm(dt, body, up, rain) {
+  if (!body) return 0;
+  if (!patches.length && !rain && !film) return 0;
+  body.worldOffsetToLocal(up,groundPoint).multiplyScalar(body.R);
+  const dry = Math.exp(-dt / 46);
+  let local = patches.length ? 0 : film;
+  let nearest = null, radius = 240;
+  for (let i = patches.length - 1; i >= 0; i--) {
+    const p = patches[i];
+    p.amount *= dry;
+    if (p.amount < 0.001 && !rain) { patches.splice(i,1); continue; }
+    const d = p.at.distanceTo(groundPoint);
+    if (d < radius) { nearest = p; radius = d; }
+    local = Math.max(local,p.amount * (1 - THREE.MathUtils.smoothstep(d,300,1200)));
+  }
+  if (rain > 0) local = Math.max(local,follow(local,Math.sqrt(rain),dt,3.2,46));
+  if (rain > 0 || (!patches.length && local > 0)) {
+    if (!nearest) {
+      nearest = patches.length >= 24 ? patches.shift() : { at: new THREE.Vector3() };
+      nearest.at.copy(groundPoint);
+      patches.push(nearest);
+    }
+    nearest.amount = local;
+  }
+  return local;
+}
+
 export function restoreFilm(body, snapshot) {
   planet = body;
+  patches.length = 0;
   [film, moisture, haze, flow] = snapshot;
 }
 
 export function updateWeatherFilm(dt, body, ship, velocity, up, wind, weather, rain, cloud, flash, sky) {
   if (planet !== body) {
     planet = body;
+    patches.length = 0;
     film = moisture = flow = haze = 0;
   }
   const cold = (weather?.temperatureK ?? 290) < 273.15;
@@ -32,7 +66,7 @@ export function updateWeatherFilm(dt, body, ship, velocity, up, wind, weather, r
   const mist = Math.min(1, (cloud || 0) * 1.8);
   const frost = cold && weather?.precipitationKind === 'snow' ? weather.precipitation * 0.52 : 0;
   const impinge = Math.min(1, Math.max(rain, frost, mist * 0.41) * (1 + Math.min(1, speed / 90)));
-  film = follow(film, Math.sqrt(rain), dt, 3.2, 46);
+  film = groundFilm(dt,body,up,rain);
   moisture = follow(moisture, impinge, dt, 0.83, 4.8 / (1 + Math.min(3, speed / 120)));
   haze = follow(haze, mist, dt, 0.10, 0.17);
   if (!body) film = moisture = haze = 0;

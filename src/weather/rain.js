@@ -41,7 +41,10 @@ export class RainSystem {
     this.offset = new THREE.Vector3();
     this.ground = Array.from({ length: 13 }, () => new THREE.Vector4());
     this.roof = new RainRoof();
+    this.rocks = new THREE.DataTexture(new Float32Array(64*64),16,64,THREE.RGBAFormat,THREE.FloatType);
+    this.rocks.needsUpdate = true;
     const shared = {
+      uRocks: { value: this.rocks }, uHasRocks: { value: 0 },
       uRoof: { value: this.roof.texture }, uHull: { value: 0 }, uResidue: { value: 0 }, uLeaf: { value: 0 },
       uToHull: { value: new THREE.Matrix4() },
       uVel: { value: new THREE.Vector3() }, uDrift: { value: new THREE.Vector3() },
@@ -104,6 +107,8 @@ export class RainSystem {
     this.group.updateMatrixWorld(true);
 
     const u = this.uniforms;
+    u.uHasRocks.value = frame.rockSampler?.(side,forward,GROUND_SPAN,this.rocks.image.data) ? 1 : 0;
+    if (u.uHasRocks.value) this.rocks.needsUpdate = true;
     u.uTime.value += frame.dt || 0;
     u.uLeaf.value = frame.leaf || 0;
     u.uRain.value = this.level;
@@ -158,6 +163,7 @@ export class RainSystem {
 
   dispose() {
     this.roof.texture.dispose();
+    this.rocks.dispose();
     this.group.parent?.remove(this.group);
     this.drops.geometry.dispose();
     for (const mesh of [this.drops, this.splashes]) mesh.material.dispose();

@@ -2,7 +2,8 @@ import { rainLayout, rainWGSL } from '../../../weather/rain-shader.js';
 
 export const rainDropsWGSL = rainWGSL(false);
 export const rainSplashesWGSL = rainWGSL(true);
-const textures = [{ binding: 1, uniform: 'uRoof', kind: '2d', sampleType: 'unfilterable-float', texelData: true }];
+const textures = ['uRoof','uRocks'].map((uniform,i) =>
+  ({ binding: i+1, uniform, kind: '2d', sampleType: 'unfilterable-float', texelData: true }));
 
 const ADDITIVE = {
   color: { srcFactor: 'src-alpha', dstFactor: 'one', operation: 'add' },

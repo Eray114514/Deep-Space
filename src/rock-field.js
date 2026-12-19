@@ -116,7 +116,8 @@ function loadRock(lib, id) {
       webgpuPort('standard-material')?.(material, true);
       const about = gltf.scene.userData;
       const [sx, sy, sz] = about.size;
-      return { id, role: lib.rocks[id].role, about, material, geometries: levels.map((mesh) => mesh.geometry),
+      return { id, role: lib.rocks[id].role, about, material, dryColor: material.color.clone(),
+        dryRoughness: material.roughness, geometries: levels.map((mesh) => mesh.geometry),
         reach: Math.hypot(sx, sy, sz) / 2, footprint: Math.max(sx, sz) / 2, longest: Math.max(sx, sy, sz),
         flat: lib.rocks[id].role === 'scatter' || lib.rocks[id].role === 'stick', wood: WOOD.has(lib.rocks[id].role),
         mean: new THREE.Color(...about.mean) };
@@ -267,6 +268,7 @@ export class RockField {
   }
 
   clear() {
+    this.setWetness(0);
     this.token++;
     this.stopWorker();
     for (const mesh of this.meshes) {
@@ -546,7 +548,11 @@ export class RockField {
             this.groundContacts[contacts++] = rock;
           }
           count++;
-          if (distance < rock.reach + 40 && !rock.asset.flat && rock.reach > 0.35 && grown > 0.6) this.close.push(rock);
+          if (distance < rock.reach + 40 && !rock.asset.flat && rock.reach > 0.35 && grown > 0.6) {
+            rock.renderScale = grown;
+            rock.renderLift = lift;
+            this.close.push(rock);
+          }
         }
       }
     }
@@ -557,6 +563,47 @@ export class RockField {
       publishScanBatch(mesh, 'stone');
       mesh.boundingSphere = null;
     }
+  }
+
+  setWetness(amount) {
+    if (this.wetness === amount && this.wetAssets === this.assets) return;
+    this.wetness = amount;
+    this.wetAssets = this.assets;
+    for (const asset of this.assets) {
+      const { material, dryColor, dryRoughness } = asset;
+      material.color.copy(dryColor).multiplyScalar(1 - amount * (asset.wood ? 0.33 : 0.24));
+      material.roughness = dryRoughness * (1 - amount * (asset.wood ? 0.23 : 0.47));
+    }
+  }
+
+  // Rasterise only nearby rock footprints into the tangent rain cell.
+  // The coarse terrain grid cannot represent a sharp boulder silhouette.
+  rainHeights(planet, origin, side, forward, span, heights) {
+    if (planet !== this.planet || !this.close.length) return false;
+    const n = Math.sqrt(heights.length), cell = span * 2 / n;
+    let active = false;
+    for (const rock of this.close) {
+      const r = rock.reach;
+      _centre.copy(rock.root).addScaledVector(rock.up,rock.renderLift).sub(origin);
+      const x = _centre.dot(side), z = _centre.dot(forward);
+      if (Math.max(Math.abs(x),Math.abs(z)) > span + r) continue;
+      if (!active) heights.fill(-128);
+      active = true;
+      const x0 = Math.max(0, Math.floor((x - r + span) / cell));
+      const z0 = Math.max(0, Math.floor((z - r + span) / cell));
+      const x1 = Math.min(n, Math.ceil((x + r + span) / cell));
+      const z1 = Math.min(n, Math.ceil((z + r + span) / cell));
+      const scale = rock.scale * rock.renderScale, tall = rock.tall * rock.renderScale;
+      for (let j = z0; j < z1; j++) {
+        _w.copy(forward).multiplyScalar((j + 0.5) * cell - span).sub(_centre);
+        for (let i = x0; i < x1; i++) {
+          _v.copy(_w).addScaledVector(side,(i + 0.5) * cell - span).applyQuaternion(rock.inverse);
+          const h = topAt(rock.asset.about.grid,_v.x / scale,_v.z / scale) * tall - _v.y;
+          heights[j*n+i] = Math.max(heights[j*n+i],h);
+        }
+      }
+    }
+    return active;
   }
 
   // The scanned top grid is in asset metres. Large cliff blocks are
