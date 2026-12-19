@@ -59,12 +59,14 @@ try {
   const mapT1 = (await page.evaluate('NMS.time()')).hours;
   check(Math.abs(mapT1 - mapT0) < 1e-7, 'star map freezes the celestial clock');
   await page.evaluate('NMS.closeStarMap()');
-  await page.keyboard.press('KeyH');
+  await page.keyboard.press('KeyP');
+  await page.waitForFunction(() => NMS.photo.state().active);
   const photoT0 = (await page.evaluate('NMS.time()')).hours;
   await page.waitForTimeout(500);
   const photoT1 = (await page.evaluate('NMS.time()')).hours;
   check(Math.abs(photoT1 - photoT0) < 1e-7, 'photo mode freezes celestial and environment animation');
-  await page.keyboard.press('KeyH');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !NMS.photo.state().active);
 
   await page.evaluate('NMS.land(0)');
   const first = (await page.evaluate('NMS.planets()'))[0];

@@ -62,7 +62,19 @@ try {
   p.weatherHours=.5;stream.update(p.weatherHours,true);assert.equal(windBinds,4);
   assert.equal(p.cloudWeatherPublication.first,replacement.second);
   assert.equal(p.cloudSpeciesTex.image.data[3],frame(.5,2).bands[3]);
-  stream.dispose();assert.equal(stream.worker.terminated,true);
+  // Jump while the worker is prefetching. Its successor must blend from
+  // the last published wind just as it does for both cloud layers.
+  assert.ok(stream.pending.size);
+  const oldWind=stream.windData.slice();
+  p.weatherHours=12;
+  stream.update(p.weatherHours,true);
+  const next=p.weatherStream;
+  assert.notEqual(next,stream);
+  for(const hours of [12,12.5])next.worker.deliver({...frame(hours),token:next.token});
+  assert.equal(next.ready,true);
+  assert.deepEqual(next.windData,oldWind,'First post-jump blend lost the wind field');
+  next.dispose();
+  assert.equal(stream.worker.terminated,true);
   assert.equal(stream.committedFirst,null);assert.equal(stream.committedSecond,null);
   const w=64,h=32,stride=CANDIDATE_WIDTH*CANDIDATE_HEIGHT;
   const p2={...p,weatherHours:.25,cloudAtlasWidth:w,

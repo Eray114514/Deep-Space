@@ -108,6 +108,9 @@ export class PlanetWeatherStream {
       if(distant && this.pending.size) {
         this.dispose();
         const next=this.planet.weatherStream=new PlanetWeatherStream(this.planet);
+        // Cloud atlases live on the planet, but the committed wind buffer
+        // belongs to the stream. Carry it across before snapshotting.
+        next.windData=this.windData;
         next.published=this.published;next.target=this.target;
         next.update(hours,true); return;
       }
