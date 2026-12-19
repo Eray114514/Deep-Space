@@ -1,3 +1,5 @@
+import { RING_NOISE_GLSL } from './ring-optics.js';
+import { giantBelts } from './giant-cloud-belts.js';
 import * as THREE from 'three';
 import { makeRng } from './rng.js';
 import { webgpuPort } from './webgpu/registry.js';
@@ -41,7 +43,13 @@ function makeBands(seed, type) {
     g.addColorStop(0, ice ? 'rgba(220,245,255,.85)' : 'rgba(177,65,43,.85)');
     g.addColorStop(0.65, ice ? 'rgba(56,133,177,.45)' : 'rgba(227,172,116,.45)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, rx, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    ctx.fillStyle = g;
+    for (const shift of [-canvas.width, 0, canvas.width]) {
+      ctx.translate(shift, 0);
+      ctx.beginPath(); ctx.arc(0, 0, rx, 0, Math.PI * 2); ctx.fill();
+      ctx.translate(-shift, 0);
+    }
+    ctx.restore();
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -96,7 +104,9 @@ function installGasGiantRingShadow(material, gasGiant) {
       .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>
         uniform mat3 uGasViewToLocal;
         varying vec3 vGasLocalPos;
-        ${RING_SHADOW_GLSL}`)
+        ${RING_SHADOW_GLSL}
+        ${RING_NOISE_GLSL}`)
+      .replace('#include <map_fragment>', giantBelts(false))
       .replace('#include <lights_fragment_begin>', lights);
   };
   material.customProgramCacheKey = () => 'gas-giant-ring-shadow-v1';
@@ -132,14 +142,14 @@ export class GasGiant {
     this.terrainMaterial.userData.shader = null;
     installGasGiantRingShadow(this.terrainMaterial, this);
     webgpuPort('gas-giant')?.(this.terrainMaterial);
-    this.mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 96, 64), this.terrainMaterial);
+    this.mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 192, 128), this.terrainMaterial);
     this.mesh.receiveShadow = true; this.group.add(this.mesh);
 
     const opticalR = atmoModel.profile.topRadiusMeters;
     this.hazeTopR = opticalR;
     this.hazeMaterial = makeAtmosphereMaterialWebGL(this.atmoColor, this.atmoDensity, radius, opticalR, atmoModel);
     this.hazeMaterial.fog = false;
-    this.haze = new THREE.Mesh(new THREE.SphereGeometry(opticalR, 96, 64), this.hazeMaterial);
+    this.haze = new THREE.Mesh(new THREE.SphereGeometry(opticalR, 192, 128), this.hazeMaterial);
     this.haze.renderOrder = 1;
     this.haze.frustumCulled = false;
     this.group.add(this.haze);
