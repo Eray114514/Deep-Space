@@ -2414,7 +2414,10 @@ function applyTransitVisuals(dt = 1 / 60) {
   const active = ch.blur > 0.002 || ch.fold > 0.002 || ch.shockAmp > 0.002
     || ch.flash > 0.002 || ch.tunnel > 0.002;
   warpDrivePass.enabled = active;
-  if (!active) return;
+  if (!active) {
+    if (state === 'space' && spaceCtl.cruise && spaceCtl.charge > 0) warpDrivePass.prepareDrive?.();
+    return;
+  }
   const u = warpDrivePass.uniforms;
   const time = clock.elapsedTime;
   const tanHalf = Math.tan(camera.fov * Math.PI / 360);

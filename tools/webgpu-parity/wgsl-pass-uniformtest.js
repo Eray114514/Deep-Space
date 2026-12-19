@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
+  WgslPass,
   computeUniformLayout,
   packUniforms,
   generateBoxMipmaps2D,
@@ -215,6 +216,44 @@ import {
   assert.equal(mips3d.length, 4);
   assert.deepEqual(mips3d.map((m) => [m.width, m.height, m.depth]), [[8, 8, 8], [4, 4, 4], [2, 2, 2], [1, 1, 1]]);
   assert.deepEqual([...mips3d[3].data], [80, 120, 100, 255]);
+}
+
+// The drive can be interrupted by a pulse or by a change of scene.
+// A late async compilation must not replace a live pipeline or resurrect one.
+{
+  const variants = [];
+  let finish;
+  const device = {
+    createShaderModule: () => ({ getCompilationInfo: async () => ({ messages: [] }) }),
+    createRenderPipeline(descriptor) { return { descriptor }; },
+    createRenderPipelineAsync(descriptor) {
+      variants.push(descriptor);
+      return new Promise(resolve => { finish = resolve; });
+    },
+  };
+  const make = () => new WgslPass({ backend: { device } }, { code: '', label: 'transit' });
+  const format = 'rgba16float';
+  const warm = make();
+  const ready = warm.prewarmAsync(format);
+  const compiled = {};
+  finish(compiled);
+  await ready;
+  assert.equal(warm._getPipeline([format]), compiled);
+  await warm.prewarmAsync(format);
+  assert.equal(variants.length, 1);
+  const pulse = make();
+  const pending = pulse.prewarmAsync(format);
+  const drawn = pulse._getPipeline([format]);
+  assert.deepEqual(variants.at(-1), drawn.descriptor);
+  finish({});
+  await pending;
+  assert.equal(pulse._getPipeline([format]), drawn);
+  const gone = make();
+  const late = gone.prewarmAsync(format);
+  gone.dispose();
+  finish({});
+  await late;
+  assert.equal(gone._pipelines.size, 0);
 }
 
 console.log('wgsl-pass-uniformtest: ALL PASSED');

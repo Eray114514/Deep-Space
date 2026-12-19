@@ -31,6 +31,13 @@ export class TransitPassWebGPU {
     });
   }
 
+  prepareDrive() {
+    // Match the half-float post chain. No temporary draw or render target.
+    this.preparing ??= this.pass.prewarmAsync('rgba16float').catch(error => {
+      console.warn('Transit prewarm failed, using on-demand pipeline', error);
+    });
+  }
+
   async checkCompilation() {
     return this.pass.checkCompilation();
   }
