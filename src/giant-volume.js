@@ -94,3 +94,37 @@ export function updateGiantVolume(giant, eye) {
   u.uFlow.value = giant.environment.interior.flow;
   u.uBlend.value = blend * giant.appear;
 }
+
+// giantMedium returns alpha one below 0.965 R, in every direction.
+// Leave a margin for the cockpit/chase camera and a lead on ascent.
+// Auxiliary cameras, physical lights, simulation and LOD keep running.
+export class GiantOcclusion {
+  hidden = [];
+
+  hide(object) {
+    if (!object?.visible) return;
+    this.hidden.push(object);
+    object.visible = false;
+  }
+
+  begin(universe, giant) {
+    const volume = giant?.volume;
+    if (!giant?.isGasGiant || !giant.group.visible || !volume?.visible
+        || !volume.material.visible || volume.material.uniforms.uBlend.value < 1
+        || volume.position.lengthSq() >= (.945 * giant.R) ** 2) return;
+    this.hide(universe.backdropMesh);
+    this.hide(universe.nearStarsMesh);
+    this.hide(universe.nebulas);
+    this.hide(universe.spaceRadiance?.mesh);
+    this.hide(giant.ring?.mesh);
+    this.hide(giant.ring?.debris?.mesh);
+    for (const star of universe.system.starViews) this.hide(star.group);
+    for (const body of universe.system.planets) {
+      if (body !== giant && body.posUniv.distanceToSquared(giant.posUniv) > giant.R ** 2) this.hide(body.group);
+    }
+  }
+
+  restore() {
+    while (this.hidden.length) this.hidden.pop().visible = true;
+  }
+}

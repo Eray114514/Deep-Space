@@ -3,6 +3,7 @@ import { Vector3 } from 'three';
 import { ShipHUD } from '../src/ship-hud.js';
 import { FlightAudio } from '../src/audio.js';
 import { GiantEnvironment } from '../src/giant-environment.js';
+import { GiantOcclusion } from '../src/giant-volume.js';
 import { SAVES_ENABLED } from '../src/game-save.js';
 
 const env = new GiantEnvironment('descent', 'gasGiant', 1e6, 170);
@@ -66,6 +67,30 @@ audio.weather(event);
 audio.weather({ body: null, dt: 1 });
 assert.equal(audio.echoes.length, 0);
 assert.equal(gain.target, 0);
+
+// Obscure background draws only for the opaque part of the main view.
+// Never re-enable a hidden object, disable a light or hide the volume itself.
+const occlusion = new GiantOcclusion();
+const blend = { value: 1 };
+const giant = {
+  isGasGiant: true, R: 1e6, group: { visible: true }, posUniv: new Vector3(),
+  volume: { visible: true, position: new Vector3(940000, 0, 0),
+    material: { visible: true, uniforms: { uBlend: blend } } },
+};
+const star = { group: { visible: true }, light: { visible: true } };
+const other = { group: { visible: true }, posUniv: new Vector3(3e6, 0, 0) };
+const universe = { system: { planets: [giant, other], starViews: [star] }, backdropMesh: { visible: false } };
+occlusion.begin(universe, giant);
+assert.ok(!star.group.visible && !other.group.visible && giant.group.visible && star.light.visible);
+occlusion.restore();
+assert.ok(star.group.visible && other.group.visible && !universe.backdropMesh.visible);
+for (const [radius, weight] of [[950000, 1], [940000, .99]]) {
+  giant.volume.position.x = radius;
+  blend.value = weight;
+  occlusion.begin(universe, giant);
+  assert.ok(star.group.visible && other.group.visible);
+  occlusion.restore();
+}
 
 assert.equal(SAVES_ENABLED, false);
 globalThis.location = { search: '?save=1' };

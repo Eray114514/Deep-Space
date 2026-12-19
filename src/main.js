@@ -17,7 +17,7 @@ import { computeBlackHoleBasis } from './black-hole.js';
 import { flushChunkQueue, pendingChunks, setGridCells, lodStats, lodStatsReset, setPxPerRad,
   setTerrainScreenError } from './quadtree.js';
 import { DRIVE } from './flight-drive.js';
-import { prepareGiantVolume } from './giant-volume.js';
+import { GiantOcclusion, prepareGiantVolume } from './giant-volume.js';
 import { driveClearance, solidInCorridor } from './giant-environment.js';
 import { SpaceControls, WalkControls, keys,
   pulseBurstDistance } from './controls.js';
@@ -7753,6 +7753,7 @@ function stageWaterAttribute(attribute, index = false) {
 // ordinary auxiliary draw shares the main graph's admission and final fence.
 // Startup may submit only its private warm draw, before the world graph is ready.
 const rigidWorldObjects = new Map();
+const giantOcclusion = new GiantOcclusion();
 function renderWorldFrame() {
   let rendered = false;
   nodePipeline.submitFrame((draw) => {
@@ -7780,9 +7781,16 @@ function renderWorldFrame() {
     }
     warpConduit.renderLowFog(renderer, camera);
     rigidWorldObjects.set(ship.group, ship.foregroundOnly ? foregroundPass : nodePipeline.renderPass);
-    rendered = draw({ origin: nav.pos, context: universe.system, timeEpoch: celestialClock.epoch,
-      cameraMode: state + '/' + shipView.viewMode, rigidObjects: rigidWorldObjects, underwater: envUnderwater,
-      parkedShip: state === 'walk' && !envUnderwater ? ship : null });
+    try {
+      if (nearest?.isGasGiant && state === 'space' && !photoActive && !arrival && !riftRoute) {
+        giantOcclusion.begin(universe, nearest);
+      }
+      rendered = draw({ origin: nav.pos, context: universe.system, timeEpoch: celestialClock.epoch,
+        cameraMode: state + '/' + shipView.viewMode, rigidObjects: rigidWorldObjects, underwater: envUnderwater,
+        parkedShip: state === 'walk' && !envUnderwater ? ship : null });
+    } finally {
+      giantOcclusion.restore();
+    }
     if (rendered && photoActive) photoMode.afterDraw(renderer.domElement);
   });
   return rendered;
