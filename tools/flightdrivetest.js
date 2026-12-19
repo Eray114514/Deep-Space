@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { DRIVE, brakeStep, stoppingDistance } from '../src/flight-drive.js';
 import { Vector3, Quaternion } from 'three';
+import { GiantEnvironment, driveClearance, solidInCorridor, distanceToExit } from '../src/giant-environment.js';
 import { SpaceControls, keys } from '../src/controls.js';
 
 const surface = { addEventListener() {}, removeEventListener() {} };
@@ -23,6 +24,32 @@ function fly(seconds, hz, ...held) {
 
 function near(value, expected, tolerance = 1e-6) {
   assert.ok(Math.abs(value - expected) < tolerance, value + ' vs ' + expected);
+}
+
+const giant = { R: 1694408, isGasGiant: true, posUniv: new Vector3() };
+const direction = new Vector3(0, 0, -1);
+const centre = new Vector3();
+for (const type of ['gasGiant', 'iceGiant']) {
+  const env = new GiantEnvironment('descent', type, giant.R);
+  const a = env.sample(centre, direction);
+  near(a.exit, giant.R);
+  near(a.height, -giant.R);
+  assert.equal(a.layer, 'core');
+  assert.equal(a.wind.length() + a.sunlight + a.upWeight, 0);
+  assert.ok(a.extinction > 0);
+  const pole = new Vector3(0, giant.R, 0);
+  near(distanceToExit(pole, direction, giant.R), 0);
+  near(distanceToExit(pole, pole.clone().negate(), giant.R), 2 * giant.R);
+  near(distanceToExit(new Vector3(giant.R * .6, 0, 0), direction, giant.R), .8 * giant.R);
+  assert.equal(distanceToExit(centre, centre, giant.R), null);
+  const tower = new Vector3(-giant.R, 0, 0);
+  const before = env.sample(tower, direction);
+  env.setTime(30);
+  assert.notEqual(env.sample(tower, direction).cloudHeight, before.cloudHeight);
+  env.setTime(0);
+  assert.deepEqual(env.sample(tower, direction), before);
+  const across = env.sample(tower.clone().setZ(-1e-6), direction);
+  near(across.cloudHeight, before.cloudHeight, 1e-5);
 }
 
 for (const hz of [30, 60, 120]) {
@@ -240,5 +267,41 @@ for (const hz of [30, 60, 120]) {
   assert.equal(ctl.cruise, true);
   assert.equal(ctl.reentry, false);
   assert.equal(ctl.approach, false);
+
+  // An uninterrupted diameter, then a smaller solid in the path with
+  // the gas giant still selected. Use the actual G controller and X brake.
+  ctl.clearTransientInput();
+  ctl.atmosphereFactor = ctl.atmoHeight = ctl.density = 0;
+  ctl.surfaceUp.set(0, 0, 1);
+  nav.quat.identity();
+  nav.vel.setScalar(0);
+  nav.pos.set(0, 0, giant.R * 1.1);
+  ctl.altitude = driveClearance(giant, nav.pos.z - giant.R);
+  ctl.toggleCruise();
+  const habitat = { R: 1250, deckTop: 11, posUniv: new Vector3(0, 0, -giant.R * 1.2) };
+  const bodies = [giant, habitat];
+  const moon = { R: 46000, posUniv: new Vector3(0, 0, -95000) };
+  assert.equal(solidInCorridor([moon], giant, centre, direction, 50000), moon);
+  assert.equal(solidInCorridor([moon], giant, centre, direction, 48000), null);
+  assert.equal(solidInCorridor([moon], giant, centre, new Vector3(1, 0, 0), 120000), null);
+  ctl.clearCorridor = () => {
+    if (!solidInCorridor(bodies, giant, nav.pos, direction, ctl.stopDistance + ctl.speed * 2.5)) return true;
+    ctl.toggleBrake();
+    return false;
+  };
+  for (let i = 0; i < 160 * hz; i++) {
+    ctl.altitude = driveClearance(giant, nav.pos.length() - giant.R);
+    const z = nav.pos.z;
+    ctl.update(1 / hz);
+    if (Math.abs(nav.pos.z) < giant.R) assert.ok(ctl.cruise);
+    assert.ok(z - nav.pos.z >= 0 && z - nav.pos.z <= DRIVE.cruiseLimit / hz + 1e-6);
+    if (!ctl.cruise && !ctl.speed) break;
+  }
+  assert.ok(nav.pos.z < -giant.R && nav.pos.z > habitat.posUniv.z + habitat.R);
+  near(ctl.speed, 0);
+  ctl.clearCorridor = () => true;
+  ctl.altitude = driveClearance(habitat, 5000);
+  ctl.toggleCruise();
+  assert.equal(ctl.cruise, false);
 }
-console.log('HALCYON inertial drive: 30/60/120 Hz coast, thrust, steering, braking and cruise OK');
+console.log('HALCYON inertial drive: 30/60/120 Hz coast, thrust, steering, giant transit, braking and cruise OK');

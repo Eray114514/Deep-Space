@@ -617,7 +617,7 @@ export class ShipHUD {
 
   // The reticle is the nose. The green pip is the velocity direction in
   // camera space, independent of attitude, free-look and optical zoom.
-  setFlightPath(active, v, camera, ctl, hazard) {
+  setFlightPath(active, v, camera, ctl, hazard, exitDistance = null) {
     const speed = active ? v.length() : 0;
     const visible = active && (speed > .1 || ctl.cruise);
     this.drive.hidden = !visible;
@@ -633,7 +633,11 @@ export class ShipHUD {
       : ctl.boostLevel > .01 ? '加力' : ctl.throttleInput < -.01 ? '反推'
       : ctl.throttleInput > .01 ? '推进' : Math.abs(ctl.strafeInput) > .01 ? '侧推'
       : Math.abs(ctl.liftInput) > .01 ? '升降' : ctl.atmosphereFactor > .01 ? '滑翔' : '滑行';
-    const info = ctl.atmosphereFactor > .01 || speed < 3 ? ''
+    // Estimate to the reference cloud radius along the current chord.
+    // Avoid a wildly changing ETA under acceleration or braking.
+    const info = exitDistance !== null && ctl.cruise && speed > 30000
+      ? '  ·  预计出云 ' + Math.ceil(exitDistance / speed) + ' s'
+      : ctl.atmosphereFactor > .01 || speed < 3 ? ''
       : '  ·  ' + (ctl.braking ? ctl.stopTime.toFixed(1) + ' s' : 'X 制动') + '  ' + distance;
     const label = (hazard ? '航迹受阻  ·  ' : '') + mode
       + (ctl.cruise && ctl.approach && !ctl.reentry && ctl.atmoHeight ? '  ·  接近大气层' : '') + info;
