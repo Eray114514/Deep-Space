@@ -303,7 +303,7 @@ export function sampleOceanClimate(climate, direction, {
     * (0.35 + coastal * 0.65) * climate.biologicalActivity, 0, 1);
   const sheltered = coastal * smoothstep(0.28, 0.72, basin);
   const synoptic = field.noise(x * 6 + seconds / 72000, y * 6, z * 6) * 0.5 + 0.5;
-  const measuredWind = weather?.wind?.speed;
+  const measuredWind = weather?.sustained ?? weather?.wind?.speed;
   const wind = (Number.isFinite(measuredWind) ? measuredWind : lerp(3, 23, synoptic))
     * climate.windScale;
   const openFetch = lerp(0.16, 1, basin);
@@ -335,6 +335,7 @@ export function sampleOceanClimate(climate, direction, {
     period,
     wavelength: climate.gravity * period * period / (2 * Math.PI),
     windSpeed: wind,
+    surfaceWindSpeed: weather?.wind?.speed ?? wind,
     fetch,
     sheltered,
     breaking,

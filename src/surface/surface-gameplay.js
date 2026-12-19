@@ -983,7 +983,6 @@ export class SurfaceGameplay {
     recallInFlight = false,
     surfaceWeapons = null,
     weaponsList = null,
-    weather = null,
     rainWetness = 0,
     sunDirWorld = null,
     sunColor = null,
@@ -1152,21 +1151,17 @@ export class SurfaceGameplay {
       this.fx.update(dt, camWorld);
     }
 
-    // Surface wind & ocean surf loops via ProceduralSfx
+    // Ocean surf. FlightAudio handles wind through the cabin transition.
     const audio = this.getAudio();
     if (audio?.ready && audio.sfx) {
-      let windGain = 0;
       let seaGain = 0;
       if (walking && !paused && planet) {
-        const windSpd = weather?.wind?.speed || 4;
-        windGain = Math.min(0.42, 0.05 + (windSpd / 28) * 0.3 + (weather?.gust || 0) * 0.12);
         if (planet.hasLiquid && planet.liquid !== 'lava') {
           const h = planet.height(_v1.copy(walkCtl.posLocal).normalize(), planet.fullMaxFreq);
           const shoreAlt = Math.max(0, h - planet.seaLevel);
           if (shoreAlt < 26) seaGain = (1 - shoreAlt / 26) * 0.36;
         }
       }
-      audio.sfx.loop('wind', windGain, 0.9);
       audio.sfx.loop('sea', seaGain, 1.1);
     }
 

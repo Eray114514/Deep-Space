@@ -56,6 +56,7 @@ const SCATTER_LAYOUT = [
   ['uSway', 'f32'],
   ['uWindFlutterPhase', 'f32'],
   ['uWind', 'vec4f'],
+  ['uWindAxis', 'vec3f'],
   ['uWindPhase', 'vec4f'],
   ['uScatterCam', 'vec3f'],
   ['uScatterFade', 'vec2f'],
@@ -75,7 +76,7 @@ const SCATTER_LAYOUT = [
 ];
 
 const PATCH_UNIFORM_KEYS = [
-  'uTime', 'uGrow', 'uSway', 'uWindFlutterPhase', 'uWind', 'uWindPhase',
+  'uTime', 'uGrow', 'uSway', 'uWindFlutterPhase', 'uWind', 'uWindAxis', 'uWindPhase',
   'uScatterCam', 'uScatterFade', 'uScatterBlend', 'uFoliageSunDir', 'uFoliageSunRadiance', 'uFoliageSkyFill',
   'uBendPos', 'uBendData', 'uDistPos', 'uDistData', 'uDistFwd', 'uDistRight', 'uDistTerrain',
 ];
@@ -362,6 +363,12 @@ fn fernPose(p: vec3f, n: vec3f, m: mat4x4f) -> Frond {
 // The applyWindSway begin_vertex block (USE_INSTANCING), shared by the colour
 // program and the customDepthMaterial program.
 ${patchWind ? '' : GUST_WGSL}
+// Convert planet-local flow to each randomly yawed plant before bending it.
+// The normal, colour and shadow passes must use this same shear.
+fn plantWind(m: mat4x4f, gust: vec2f) -> vec2f {
+  let axis = vec2f(dot(U.uWindAxis, normalize(m[0].xyz)), dot(U.uWindAxis, normalize(m[2].xyz)));
+  return axis * gust.x + vec2f(-axis.y,axis.x) * gust.y;
+}
 fn windSway(position: vec3f, instanceMatrix: mat4x4f${patchWind ? ', gust: vec2f' : ''}) -> vec3f {
   var transformed = position;
   {
@@ -377,8 +384,9 @@ fn windSway(position: vec3f, instanceMatrix: mat4x4f${patchWind ? ', gust: vec2f
     ${card ? 'let flex = k;' : `// Anchor the stem and let the tip lag a gust. All three meadow
     // levels evaluate the same field on the already morphed positions.
     let flex = k * (0.27 + 1.14 * smoothstep(0.0, 0.37, h));`}
-    transformed.x += (U.uWind.x * along - U.uWind.y * across) * flex;
-    transformed.z += (U.uWind.y * along + U.uWind.x * across) * flex;
+    let lean = plantWind(instanceMatrix, vec2f(along, across)) * flex;
+    transformed.x += lean.x;
+    transformed.z += lean.y;
     var pressure = 0.0;
     for (var i = 0; i < ${SURFACE_INTERACTION_CAP}; i++) {
       let strength = U.uPressure[i / 4][i % 4];
@@ -452,7 +460,7 @@ ${fern ? `  let frond = fernPose(position, normal, instanceMatrix);
 ${patchWind ? `  // Inverse transpose of the local wind shear. Keep the root
   // still while the lit face rolls over with the tip.
   let gust = vec2f(placed[2].w, placed[3].w);
-  let lean = (U.uWind.xy * gust.x + vec2f(-U.uWind.y,U.uWind.x) * gust.y)
+  let lean = plantWind(instanceMatrix, gust)
     * U.uSway * U.uWind.z * (1.41 * smoothstep(0.0,0.37,position.y));
   transformedNormal.y -= dot(lean,objectNormal.xz);` : ''}
   let im = mat3x3f(instanceMatrix[0].xyz, instanceMatrix[1].xyz, instanceMatrix[2].xyz);

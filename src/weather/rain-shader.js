@@ -1,6 +1,7 @@
 // Both backends run the same particle trajectory twice: first as a falling
 // drop, then as the impact of that drop. All distances are tangent metres.
 import { toGLSL } from '../halcyon/ship/exhaust-shader.js';
+import { DROP_FALL_SPEED } from './wind.js';
 
 export const rainLayout = [
   ['uTime', 'f32'], ['uRain', 'f32'], ['uOffset', 'vec3f'],
@@ -50,14 +51,17 @@ fn rainPoint(seed: vec4f, corner: vec2f, splash: bool) -> vec4f {
     let axis: vec3f = normalize(vec3f(o.z,0.0,-o.x) + vec3f(0.0001));
     let r: f32 = min(0.32,0.1 + length(o) * 0.004);
     let plume: vec3f = axis * corner.x + vec3f(0.0,corner.y * 0.75,0.0);
-    return vec4f(o + r * plume,(1.0 - age) * 0.76);
+    // Thin spray blows off the hull before the heavier runoff at its lip.
+    var flight: f32 = 0.018 * corner.y;
+    if (lip) { flight = 0.15 * age; }
+    return vec4f(o + r * plume + U.uVel * (age * flight),(1.0 - age) * 0.76);
   }
   if (U.uRain < 0.005) { return vec4f(0.0); }
   let size: f32 = seed.w * seed.w;
   var span: f32 = 12.0;
   if (fract(seed.z * 47.1) > 0.56) { span = 36.0; }
   let box: vec3f = vec3f(span,18.0,span);
-  let speed: f32 = 5.3 + 4.6 * seed.w;
+  let speed: f32 = ${DROP_FALL_SPEED} + 4.6 * (seed.w - 0.5);
   let vel: vec3f = vec3f(U.uVel.x,-speed,U.uVel.z);
   let t: f32 = U.uTime + seed.y * 11.0;
   let raw: vec3f = vec3f(seed.x,seed.z,fract(seed.y * 13.41)) * box
@@ -95,7 +99,8 @@ fn rainPoint(seed: vec4f, corner: vec2f, splash: bool) -> vec4f {
     let side: vec3f = normalize(vec3f(origin.z,0.0,-origin.x) + vec3f(0.0001));
     let radius: f32 = (0.031 + 0.070 * size) * (0.44 + 1.20 * life);
     let height: f32 = (0.016 + 0.066 * size) * (0.38 + sin(life * 3.14159));
-    let wp: vec3f = origin + side * (corner.x * radius * 2.0)
+    let spray: vec3f = vec3f(vel.x,0.0,vel.z) * (0.012 * life * corner.y);
+    let wp: vec3f = origin + spray + side * (corner.x * radius * 2.0)
       + vec3f(0.0,0.008 + height * corner.y,0.0);
     return vec4f(wp,farFade * (1.0 - life) * (0.72 + onHull * 0.24));
   }

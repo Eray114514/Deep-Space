@@ -30,9 +30,11 @@ import { createOceanTidalEvent, oceanTidalEventUniforms, oceanTidalEventGLSL } f
 export const TIME = { value: 0 };
 export function tickShaders(dt) { TIME.value += dt; }
 export const WIND = new THREE.Vector4(1, 0, 0.25, 0);
+export const WIND_AXIS = new THREE.Vector3(1, 0, 0);
 export function setWeatherWind(direction = null, strength = 0, gust = 0) {
   const x = Number(direction?.x) || 0;
   const z = Number(direction?.z) || 0;
+  WIND_AXIS.set(x, Number(direction?.y) || 0, z).normalize();
   const inverse = 1 / Math.max(1e-6, Math.hypot(x, z));
   WIND.x = x * inverse;
   WIND.y = z * inverse;
@@ -1230,6 +1232,9 @@ export function applyWaterWaves(material, planet, waveScale = 1 / 14) {
       const state = planet.oceanAt?.(region.copy(center).normalize());
       if (state) {
         drawUniforms.uOceanHeight.value = state.offshoreSignificantHeight;
+        // Short wind ripples respond immediately. Long swells persist through lulls.
+        drawUniforms.uWaterOpticsParams.value.z = seaState.capillaryAmp
+          * (0.62 + 0.84 * THREE.MathUtils.smoothstep(state.surfaceWindSpeed, 0, 15));
         if (drawUniforms.uBiologicalActivity) {
           drawUniforms.uBiologicalActivity.value = state.bioluminescence;
         }
@@ -2155,6 +2160,7 @@ export function applyWindSway(material, amount, foliageLighting = false, frame =
     shader.uniforms.uFoliageSkyFill = FOLIAGE_SKY_FILL;
     shader.uniforms.uSway = { value: amount };
     shader.uniforms.uWind = { value: WIND };
+    shader.uniforms.uWindAxis = { value: WIND_AXIS };
     shader.uniforms.uBendPos = { value: surfaceInteraction.positions };
     shader.uniforms.uBendData = { value: surfaceInteraction.data };
     shader.uniforms.uWindPhase = { value: new THREE.Vector4() };
@@ -2170,6 +2176,7 @@ export function applyWindSway(material, amount, foliageLighting = false, frame =
         uniform float uGrow;
         uniform float uSway;
         uniform vec4 uWind;
+        uniform vec3 uWindAxis;
         uniform vec4 uWindPhase;
         uniform float uWindFlutterPhase;
         uniform vec3 uScatterCam;
@@ -2209,8 +2216,9 @@ export function applyWindSway(material, amount, foliageLighting = false, frame =
               ${foliageLighting ? '+ 0.08 * sin(uTime * 7.6 + ph * 2.31 + uWindFlutterPhase)' : ''}) * gustEnvelope
               + 0.34 * uWind.z;
             float across = 0.13 * sin(uTime * 3.4 + ph * 0.73 + uWindPhase.z) * gustEnvelope;
-            transformed.x += (uWind.x * along - uWind.y * across) * k;
-            transformed.z += (uWind.y * along + uWind.x * across) * k;
+            vec2 flow = vec2(dot(uWindAxis, normalize(instanceMatrix[0].xyz)),
+                             dot(uWindAxis, normalize(instanceMatrix[2].xyz)));
+            transformed.xz += (flow * along + vec2(-flow.y, flow.x) * across) * k;
             float pressure = 0.0;
             for (int i = 0; i < ${SURFACE_INTERACTION_CAP}; i++) {
               float d = distance(ip, uBendPos[i].xyz);

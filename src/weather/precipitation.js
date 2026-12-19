@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DROP_FALL_SPEED } from './wind.js';
 
 // Camera-independent reservoirs. Retain the surface history when going in/out
 // of the flight deck, but never carry a downpour onto the next planet.
@@ -10,6 +11,7 @@ export const weatherFilm = {
   uStrikeDir: { value: new THREE.Vector3(0,1,0) },
   uRainBody: { value: new THREE.Vector4(0, -1, 0, 0) }, // incident direction, cloud
   uMist: { value: new THREE.Vector4(0, 0, 0, 0) }, // scattered radiance, density
+  uSquall: { value: 0 },
 };
 export const wetBackdrop = { value: null, enabled: false };
 const { uFilm, uGlassWet, uRainBody, uMist } = weatherFilm;
@@ -64,22 +66,25 @@ export function updateWeatherFilm(dt, body, ship, velocity, up, wind, weather, r
   const cold = (weather?.temperatureK ?? 290) < 273.15;
   const speed = velocity.length();
   const mist = Math.min(1, (cloud || 0) * 1.8);
+  const squall = body && weather?.storm ? weather.storm * (0.65 + 0.35 * weather.gust) : 0;
+  weatherFilm.uSquall.value = squall;
   const frost = cold && weather?.precipitationKind === 'snow' ? weather.precipitation * 0.52 : 0;
-  const impinge = Math.min(1, Math.max(rain, frost, mist * 0.41) * (1 + Math.min(1, speed / 90)));
+  const airspeed = incident.copy(wind).sub(velocity).length();
+  const impinge = Math.min(1, Math.max(rain, frost, mist * 0.41) * (1 + Math.min(1, airspeed / 90)));
   film = groundFilm(dt,body,up,rain);
   moisture = follow(moisture, impinge, dt, 0.83, 4.8 / (1 + Math.min(3, speed / 120)));
   haze = follow(haze, mist, dt, 0.10, 0.17);
   if (!body) film = moisture = haze = 0;
   if (film < 0.002 && !rain) film = 0;
   if (moisture < 0.003 && !impinge) moisture = 0;
-  flow += dt * (0.25 + 0.41 * impinge + Math.min(1.7, speed * 0.009));
+  flow += dt * (0.25 + 0.41 * impinge + Math.min(1.7, airspeed * 0.009));
   uFilm.value.set(film, rain, uFilm.value.z + dt, flash);
   const dust = body?.type === 'desert' && !rain && weather ? (weather.gust ?? 0) * 0.35 : 0;
   uGlassWet.value.set(moisture, impinge, flow, cold ? moisture : -dust);
-  incident.copy(wind).multiplyScalar(0.42).addScaledVector(up, -8.6).sub(velocity)
+  incident.addScaledVector(up, -DROP_FALL_SPEED)
     .applyQuaternion(inverse.copy(ship.group.quaternion).invert()).normalize();
   uRainBody.value.set(incident.x, incident.y, incident.z, haze);
-  uMist.value.set(sky.r, sky.g, sky.b, Math.max(haze, rain * 0.046));
+  uMist.value.set(sky.r, sky.g, sky.b, Math.max(haze, rain * (0.028 + 0.092 * squall)));
 }
 
 // The roof map shares HALCYON's mesh-derived contact cells with the walking

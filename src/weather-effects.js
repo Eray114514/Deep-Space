@@ -67,11 +67,9 @@ export class WeatherEffects {
       (weather?.precipitation || 0) * atmosphere, 0, 1);
     const kind = weather?.precipitationKind || 'none';
     basisFromUp(up || _axis.set(0, 1, 0));
-    _wind.copy(windWorld || _side).projectOnPlane(_axis);
-    if (_wind.lengthSq() < 1e-6) _wind.copy(_side);
-    _wind.normalize();
+    if (windWorld) _wind.copy(windWorld).projectOnPlane(_axis);
+    else _wind.set(0, 0, 0);
     const gust = weather?.gust || 0;
-    const windLean = 3 + gust * 12;
 
     const rainVisible = kind === 'rain' && precipitation > 0.045;
     const groundOk = rainVisible && frame.groundSampler
@@ -83,7 +81,7 @@ export class WeatherEffects {
       origin: frame.origin,
       side: _side, up: _axis, forward: _forward,
       displacement: frame.displacement,
-      wind: windWorld ? _point.copy(windWorld).multiplyScalar(0.35 + gust * 0.4) : null,
+      wind: _wind,
       sunDir: frame.sunDir, sunColor: frame.sunColor, ambient: frame.ambient,
       camera: frame.camera, renderer: frame.renderer,
       leaf: frame.leaf, drips: frame.drips,
@@ -106,7 +104,7 @@ export class WeatherEffects {
         const point = _point.copy(_side).multiplyScalar(Math.cos(angle) * radius + flutter)
           .addScaledVector(_forward, Math.sin(angle) * radius)
           .addScaledVector(_axis, height)
-          .addScaledVector(_wind, height * windLean * 0.026);
+          .addScaledVector(_wind, -height * 0.04);
         const offset = i * 3;
         this.snowPositions[offset] = point.x;
         this.snowPositions[offset + 1] = point.y;

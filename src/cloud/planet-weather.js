@@ -4,6 +4,7 @@ import { sampleCloudColumn } from './cloud-environment.js';
 import { sampleWeatherAtlas, decodeSynopticCoverage } from './weather-atlas.js';
 import { calibrateProductionCoverage } from './production-coverage.js';
 import { TIME_SCALE } from '../astronomy.js';
+import { stormStrength, surfaceWind } from '../weather/wind.js';
 
 // Real-time cloud drift relative to the physical wind speed (16 m/s -> ~40 m/s).
 const CLOUD_DRIFT_GAIN = 2.5;
@@ -155,7 +156,7 @@ export function createPlanetWeatherField(body, options = {}) {
       const spin = hours * angularSpeed;
       let raw = null, morphology = null;
       const structure = () => (raw ||= sampleWeather(system, d, hours));
-      let coverage, cloudType, stratusMask, humidity, highMask, cloudBaseMeters;
+      let coverage, cloudType, stratusMask, humidity, highMask, cloudBaseMeters, rainband;
       const atlasCurrent=lowAtlas && (!Number.isFinite(lowAtlas.hours)
         || Math.abs(lowAtlas.hours-hours)<=1/300+1e-9);
       if (atlasCurrent) {
@@ -163,46 +164,52 @@ export function createPlanetWeatherField(body, options = {}) {
         const high = sampleWeatherAtlas(highAtlas, d, spin);
         [coverage, cloudType, stratusMask, humidity] = low;
         coverage = decodeSynopticCoverage(coverage);
+        rainband = high[2];
         highMask = decodeSynopticCoverage(high[0], 0.14); cloudBaseMeters = 350 + high[3] * 3850;
       } else {
         raw = structure();
         coverage = raw.lowMask; cloudType = raw.convective;
         stratusMask = raw.stability * (1 - raw.convective);
         humidity = raw.humidity; highMask = raw.highMask;
+        rainband = raw.rainband;
         cloudBaseMeters = raw.lclMeters;
       }
       const convective = cloudType;
+      const ground = terrain.sample(d);
       const temperatureK = atlasCurrent ? profile.temperatureK - d.y*d.y*profile.polarCoolingK
-        - field.surfaceAt(d)*.0065 : structure().temperatureK;
+        - ground.elevationMeters * .0065 : structure().temperatureK;
       const windCurrent=windAtlas && Math.abs(windAtlas.hours-hours)<=1/300+1e-9;
       const nativeWind=windCurrent ? sampleWeatherAtlas(windAtlas,d,spin) : null;
-      const native=atlasCurrent?null:structure();
       const precipitation = nativeWind ? nativeWind[3]
-        : (native ? samplePrecipitation(native)
-          : (coverage > 0.55 && humidity > 0.64 ? samplePrecipitation(structure()) : 0));
+        : !atlasCurrent || (coverage > 0.55 && humidity > 0.64) ? samplePrecipitation(structure()) : 0;
       const precipitationKind = precipitation > 0.02 ? (temperatureK < 273.15 ? 'snow' : 'rain') : 'none';
-      const gust = (0.1 + convective * 0.7) * (0.75 + 0.25 * Math.sin(hours * 0.83 + d.x * 5.7));
       const fog = smooth(0.65, 0.97, humidity) * profile.fogginess * coverage;
-      const visibility = clamp(1 - precipitation * 0.5 - fog * 0.66, 0.04, 1);
-      const speed = profile.windSpeed * (0.8 + convective * 0.8 + gust * 0.3);
-      const tangentLength = Math.hypot(d.x, d.z);
-      let wind = tangentLength > 1e-9
-        ? { x: d.z / tangentLength * speed, y: 0, z: -d.x / tangentLength * speed, speed }
-        : { x: 0, y: 0, z: 0, speed: 0 };
-      if(nativeWind) {
-        const normalPart=nativeWind[0]*d.x+nativeWind[1]*d.y+nativeWind[2]*d.z;
-        const vector=nativeWind.slice(0,3).map((v,i)=>v-normalPart*[d.x,d.y,d.z][i]);
-        wind={x:vector[0],y:vector[1],z:vector[2],speed:Math.hypot(...vector)};
-      } else if(native) wind={x:native.windVector.x*native.windSpeedMs,
-        y:native.windVector.y*native.windSpeedMs,z:native.windVector.z*native.windSpeedMs,speed:native.windSpeedMs};
-      const kind = precipitation > 0.6 && convective > 0.5 ? 'storm'
+      let aloft;
+      if (nativeWind) {
+        const n = nativeWind[0] * d.x + nativeWind[1] * d.y + nativeWind[2] * d.z;
+        const x = nativeWind[0] - n * d.x, y = nativeWind[1] - n * d.y, z = nativeWind[2] - n * d.z;
+        aloft = { x, y, z, speed: Math.hypot(x, y, z) };
+      } else {
+        const { windVector: v, windSpeedMs: speed } = structure();
+        aloft = { x: v.x * speed, y: v.y * speed, z: v.z * speed, speed };
+      }
+      const storm = stormStrength(convective, precipitation, rainband, aloft.speed);
+      // One upstream sample on the same relief atlas catches the lee side
+      // without querying camera-dependent terrain tiles or the raw model.
+      const step = 2 * Math.PI / (terrain.atlas.width * Math.max(aloft.speed, 1));
+      const upwind = terrain.sample({ x: d.x - aloft.x * step, y: d.y - aloft.y * step, z: d.z - aloft.z * step });
+      const shelter = smooth(0.02, 0.32, upwind.elevation01 - ground.elevation01);
+      const exposure = system.windNoise.noise(d.x * 41, d.y * 41, d.z * 41);
+      const flow = surfaceWind(aloft, d, hours, body.R, storm, exposure, shelter, system.wavePhase);
+      const visibility = clamp(1 - precipitation * (0.5 + 0.29 * storm) - fog * 0.66, 0.04, 1);
+      const kind = precipitationKind === 'rain' && storm >= 0.5 ? 'storm'
         : precipitationKind === 'snow' ? 'snow' : precipitation > 0.1 ? 'rain'
           : coverage < 0.08 ? 'clear' : stratusMask > 0.5 ? 'stratus' : 'cumulus';
       const flash = field.stormLightAt(d, hours);
       const lightning = flash ? flash.power * (1 - smooth(4000, 22000, flash.distance)) : 0;
       return { hours, direction: d, coverage, cloudType, stratusMask, humidity, lightning, flash,
         highMask, highType: 0.7, multipleScatter: 0, convective, cloudBaseMeters,
-        temperatureK, precipitation, precipitationKind, gust, fog, visibility, wind, kind,
+        temperatureK, precipitation, precipitationKind, ...flow, fog, visibility, kind,
         fixture: null, lo: [coverage, cloudType, stratusMask, 0], hi: [highMask, 0.7, 0, 0],
         get native() { return structure(); },
         get potentials() { const w = structure(); return { low: w.lowPotential, mid: w.midPotential, high: w.highPotential }; },

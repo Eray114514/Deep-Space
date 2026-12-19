@@ -509,7 +509,7 @@ export class FlightAudio {
   // Delays run on simulation time. Never schedule a distant thunderclap
   // directly on the audio clock: the pilot may pause or leave the planet.
   weather({ dt = 0, body, rain = 0, cabin = 0, covered = 0, seated = false,
-    lightning = 0, distance = 0, pan = 0, turbulence = 0 } = {}) {
+    lightning = 0, distance = 0, pan = 0, turbulence = 0, wind = 0, squall = 0 } = {}) {
     if (this.disposed || !this.ready || !this.sfx) return;
     if (this.stormBody !== body || !this.echoes) {
       this.stormBody = body;
@@ -519,7 +519,9 @@ export class FlightAudio {
       this.rolls = [];
     }
     const audible = body && !this.paused;
-    const shower = audible ? Math.min(1, rain) : 0;
+    const shower = audible ? Math.min(1, rain) * (0.85 + 0.25 * squall) : 0;
+    const windGain = audible ? Math.min(0.5, wind * 0.027) * (1 - 0.78 * cabin) * (1 - 0.31 * covered) : 0;
+    this.sfx.loop('wind', windGain, 0.48);
     this.sfx.loop('rain', shower * (1 - 0.94 * cabin) * (0.85 - 0.44 * covered), 0.27);
     this.sfx.loop('rain_interior', shower * cabin * (seated ? 0.65 : 0.46), 0.38);
     if (!audible || dt <= 0) {

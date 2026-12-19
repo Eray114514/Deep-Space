@@ -41,7 +41,7 @@ function standingBounds(mesh, uniforms, out) {
   const flutter = 0.006 + 0.022 * strength;
   out[48] = center;
   out[49] = half + sway * sway / Math.max(1, 2 * t * height) + 0.45 * limb + flutter;
-  out[50] = radius + Math.hypot(wind.x, wind.y) * (sway + limb * gust) + Math.SQRT2 * flutter;
+  out[50] = radius + sway + limb * gust + Math.SQRT2 * flutter;
   out[51] = 1;
 }
 

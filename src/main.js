@@ -111,6 +111,7 @@ import { configureSurfaceMaterials, surfaceMaterialStatus } from './surface-mate
 import { configureTerrainScans, terrainScans } from './terrain-scan-layers.js';
 import { restoreFilm, updateWeatherFilm, weatherFilm, wetBackdrop } from './weather/precipitation.js';
 import { WeatherEffects } from './weather-effects.js';
+import { rainDrift, weatherClearance } from './weather/wind.js';
 import { orientSkyLight, shapeDaylightFill, outdoorExposureGain } from './webgpu/world/daylight-fill.js';
 import { UnderwaterSystem, computeUnderwaterEnvironment } from './underwater.js';
 import {
@@ -1898,6 +1899,7 @@ let warpIntensity = 0;
 let envInAtmo = 0;       // exported by the ambience pass for audio/effects
 let envDay = 1;
 let activeWeather = null;
+let weatherHeight = Infinity;
 let envUnderwater = false;
 let envSubDepth = 0;
 let underwaterPlanetKey = null;
@@ -6988,6 +6990,7 @@ function ambience(dt = 1 / 60) {
   envUnderwater = false;
   envSubDepth = 0;
   activeWeather = null;
+  weatherHeight = Infinity;
   scene.fog.density = 0;
   if (nearest) {
     const p = nearest;
@@ -7091,6 +7094,7 @@ function ambience(dt = 1 / 60) {
       });
     }
     const cameraHeight = nav.pos.distanceTo(p.posUniv) - p.R;
+    weatherHeight = weatherClearance(p, nearestAlt, cameraHeight);
     const proximity = clamp(p.R / Math.max(p.R, nav.pos.distanceTo(p.posUniv)), 0, 1);
     planetMeanAlbedo(p, _albedoTmp);
     let surfaceAlbedo = clamp(
@@ -7151,14 +7155,15 @@ function ambience(dt = 1 / 60) {
     // integrates extinction only along rays that actually cross vapour and
     // clips those rays against opaque scene depth. The old FogExp2 shortcut
     // was the abrupt blue/white pseudo-loading screen during descent.
-    if (activeWeather && nearestAlt < p.atmoHeight * 0.24) {
+    if (activeWeather && weatherHeight < p.atmoHeight * 0.24) {
       const surfaceAir = 1 - smoothstep(p.atmoHeight * 0.04, p.atmoHeight * 0.24,
-        Math.max(0, nearestAlt));
+        Math.max(0, weatherHeight));
+      const spray = (activeWeather.storm || 0) * (0.65 + 0.35 * activeWeather.gust);
       const weatherFog = (activeWeather.fog * 0.00022
-        + weatherEffects.rainFx.level ** 1.6 * 0.0016) * surfaceAir;
+        + weatherEffects.rainFx.level ** 1.6 * (0.0011 + 0.0026 * spray)) * surfaceAir;
       fogDensity = Math.max(fogDensity, weatherFog);
       const overcast = clamp(activeWeather.coverage * 0.42
-        + activeWeather.precipitation * 0.36, 0, 0.72);
+        + activeWeather.precipitation * 0.36 + 0.26 * (activeWeather.storm || 0) * weatherEffects.rainFx.level, 0, 0.95);
       skyOvercast = overcast;
       _sky.lerp(_cloudCol.setRGB(0.42, 0.48, 0.58)
         .multiplyScalar(0.16 + day * 0.52), overcast);
@@ -8379,16 +8384,10 @@ function updateFrame(rafTs) {
   }
 
   ambience(dt);
-  if (nearest && activeWeather && nearestAlt < nearest.atmoHeight * 0.22) {
+  if (nearest && activeWeather && weatherHeight < nearest.atmoHeight * 0.22) {
     setWeatherWind(activeWeather.wind,
-      clamp((activeWeather.wind?.speed || 0) / 18, 0.18, 1.8),
+      clamp((activeWeather.wind?.speed || 0) / 11, 0, 1.8),
       activeWeather.gust || 0);
-    const windLocal = _v2.set(
-      activeWeather.wind?.x || 0,
-      activeWeather.wind?.y || 0,
-      activeWeather.wind?.z || 0,
-    );
-    nearest.localOffsetToWorld(windLocal, rainWind);
     rainUp.copy(nav.pos).sub(nearest.posUniv).normalize();
     const cloudPass = nodePipeline.cloudPass;
     const liteSample = cloudPass?.enabled && cloudPass.activePlanet === nearest
@@ -8406,6 +8405,8 @@ function updateFrame(rafTs) {
       : hasClouds
         ? Math.max(250, surfaceAlt + (activeWeather.cloudBaseMeters || 1200) + 200)
         : Math.min(nearest.atmoHeight * 0.08, 3000);
+    rainDrift(_v2, activeWeather, weatherHeight, cloudBaseAlt - camDatumAlt + weatherHeight);
+    nearest.localOffsetToWorld(_v2, rainWind);
     const underCloud = envUnderwater
       ? 0
       : 1 - smoothstep(cloudBaseAlt - 100, cloudBaseAlt + 200, camDatumAlt);
@@ -8429,7 +8430,7 @@ function updateFrame(rafTs) {
     rainPrevBody = null;
     rainWind.set(0,0,0);
     rainUp.set(0,1,0);
-    setWeatherWind(null, 0.18, 0);
+    setWeatherWind(null, 0, 0);
     weatherEffects.update(null, _up.set(0, 1, 0), _v3.set(1, 0, 0),
       clock.elapsedTime, 0, { dt, origin: camera.getWorldPosition(_v4) });
   }
@@ -8565,7 +8566,6 @@ function updateFrame(rafTs) {
     recallInFlight,
     surfaceWeapons,
     weaponsList: SURFACE_WEAPONS,
-    weather: activeWeather,
     rainWetness: surfaceWeapons.wetness,
     sunDirWorld: RENDER_LOOK_NEXT ? lightingFrame.keyDirectionWorld : sunDirCam,
     sunColor: RENDER_LOOK_NEXT ? lightingFrame.keyColor : sunShadow.color,
@@ -8986,7 +8986,7 @@ function updateFrame(rafTs) {
   const jumpCloudPass = nodePipeline.cloudPass;
   const exteriorShot = tracking || (photoMode.active && photoMode.shot.mode !== 'free');
   const aboardWeather = !exteriorShot && (shipView.isCockpit() || shipView.shipwalk);
-  const localWeather = nearest && activeWeather && nearestAlt < nearest.atmoHeight * 0.22 && !envUnderwater;
+  const localWeather = nearest && activeWeather && weatherHeight < nearest.atmoHeight * 0.22 && !envUnderwater;
   if (jumpCloudPass) jumpCloudPass.sampleListener = skydiveCtl.active || !!(localWeather && state !== 'walk');
   const volumeMist = jumpCloudPass?.enabled && jumpCloudPass.activePlanet === nearest
     ? jumpCloudPass.listenerDensity : environmentState.cloudDensity;
@@ -9008,13 +9008,15 @@ function updateFrame(rafTs) {
   wetBackdrop.enabled = !!(aboardWeather && ship.foregroundOnly && weatherFilm.uGlassWet.value.x > 0);
   const storm = localWeather && activeWeather.flash;
   const cabin = state === 'shipwalk' ? 1 - 0.73 * ship.rampT : state !== 'walk' && aboardWeather ? 0.85 : 0;
+  const squall = weatherFilm.uSquall.value;
   const buffet = localWeather && state === 'space' && !ship.hoverMode
-    ? smoothstep(36, 185, rainMotion.length()) * (0.32 + 0.68 * (activeWeather.gust || 0))
-      * clamp(volumeMist * 2.7 + rain.level * 0.56, 0, 1) : 0;
+    ? smoothstep(36, 185, rainMotion.length())
+      * clamp(volumeMist * (0.82 + 1.88 * activeWeather.gust) + rain.level * (0.09 + 0.85 * squall), 0, 1) : 0;
   shipView.buffet = THREE.MathUtils.damp(shipView.buffet || 0, buffet, 5, dt);
   audio.weather({
     dt, body: localWeather ? nearest : null, cabin, covered: Math.max(shelter,rainFrame.leaf || 0), seated: shipView.isCockpit(),
-    rain: localWeather ? rain.level : 0, turbulence: shipView.buffet,
+    rain: localWeather ? rain.level : 0, turbulence: shipView.buffet, squall,
+    wind: localWeather ? activeWeather.wind.speed * (1 - smoothstep(0.04, 0.2, weatherHeight / nearest.atmoHeight)) : 0,
     lightning: storm ? activeWeather.lightning : 0, distance: storm?.distance,
     pan: storm ? rainFrame.flashDir.dot(_rainA.set(1,0,0).applyQuaternion(camera.quaternion)) : 0,
   });
