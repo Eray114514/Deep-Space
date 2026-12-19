@@ -1,5 +1,6 @@
 // Exact cell producer, shared by the module worker and synchronous fallback.
 import { Vector3, Quaternion } from '../vendor/three.core.js';
+import { blowdown } from './vegetation/woodland-pattern.js';
 import { direction, mixBits } from './vegetation/cell-grid.js';
 
 const _v = new Vector3(), _east = new Vector3(), _north = new Vector3();
@@ -58,6 +59,43 @@ const sole = [[0, .5], [-.36, .41], [.36, .41], [-.5, 0], [.5, 0]];
 // how far a rock leans into the slope it lies on
 const SETTLE = { stone: 0.85, woodStone: 0.85, shoreStone: 0.85, boulder: 0.6, shore: 0.6, ledge: 0.9, outcrop: 0.3, snow: 0.9, cobble: 0.85, pebbles: 1, rubble: 1,
   log: 1, stump: 0.35, snag: 0.12, stick: 1 };
+// A rigid bole settles on a pair of supports straddling its centre of
+// mass. Among all such chords, the highest one at the centre clears every
+// other sample. Include the centre on either side for a balanced teeter.
+export function logSupport(heights, step, water = -Infinity) {
+  const end = heights.length - 1, m = end/2;
+  let height = -Infinity, grade = 0, left = 0, right = 0;
+  for (let i = 0; i <= m; i++) for (let j = m; j <= end; j++) {
+    if (i === j) continue;
+    const rise = (heights[j]-heights[i]) / (j-i);
+    const h = heights[i] + (m-i)*rise;
+    if (h > height || (h === height && j-i > right-left)) {
+      height = h;
+      grade = rise/step;
+      left = i;
+      right = j;
+    }
+  }
+  if (left === m || right === m) {
+    // One high midpoint. Clamp the natural slope to the supporting cone.
+    let lo = -Infinity, hi = Infinity;
+    for (let j = 1; j <= m; j++) {
+      lo = Math.max(lo, (heights[m+j]-height)/(step*j));
+      hi = Math.min(hi, (height-heights[m-j])/(step*j));
+    }
+    grade = (lo+hi)*.5;
+  }
+  if (Math.abs(grade) > .58) return null;
+  const bridge = Math.min(...heights) < water && left <= 2 && right >= end-2 &&
+    heights[left] > water && heights[right] > water;
+  if (height < water && !bridge) return null;
+  for (let i = 0; i <= end; i++) {
+    const gap = height + grade*(i-m)*step - heights[i];
+    if (gap > (bridge && i > 0 && i < end ? 2 : .19 + step*.54)) return null;
+  }
+  return { height, grade, bridge };
+}
+
 // Every rock of one cell. Heights come from the same field the walker stands on.
 export function buildRockCell(p, roles, tier, cell, exclusions) {
   const full = p.fullMaxFreq, rocks = [];
@@ -93,7 +131,7 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
     if (at) _up.copy(at);
     else direction(cell.face, cell.x + s, cell.y + t, cell.n, _up);
     const h = p.height(_up, full);
-    if (p.hasLiquid && h < p.seaLevel - 0.4) return null;
+    if (p.hasLiquid && h < p.seaLevel - (role === 'log' ? 1.4 : 0.4)) return null;
     const asset = list[Math.floor(unit(laneSeed, 3) * list.length) % list.length];
     const u = unit(laneSeed, 4);
     const [sizeLo, sizeHi] = SIZE[role];
@@ -116,6 +154,33 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
     root.addScaledVector(axis, -sink);
     const quaternion = new Quaternion().setFromUnitVectors(Y, axis)
       .multiply(_yaw.setFromAxisAngle(Y, unit(laneSeed, 5) * Math.PI * 2));
+    if (role === 'log') {
+      const alongX = asset.about.size[0] >= asset.about.size[2];
+      const storm = blowdown(_up.x*p.R,_up.y*p.R,_up.z*p.R,p.intSeed);
+      const yaw = 1.42*Math.sin(_up.x*p.R*.012 - _up.z*p.R*.008 + p.intSeed%77)
+        + (unit(laneSeed,5)-.5)*(3.14 - storm*2.52) + Math.PI*(laneSeed&1);
+      const run = _east.clone().multiplyScalar(Math.cos(yaw)).addScaledVector(_north, Math.sin(yaw));
+      const step = asset.longest * scale * .11;
+      const heights = [];
+      for (let j = -4; j <= 4; j++) heights.push(j === 0 ? h :
+        p.height(_v.copy(_up).addScaledVector(run,j*step/p.R).normalize(), full));
+      const seat = logSupport(heights,step,p.hasLiquid ? p.seaLevel : -Infinity);
+      if (!seat) return null;
+      const across = new Vector3().crossVectors(_up,run).normalize();
+      const long = run.clone().addScaledVector(_up,seat.grade).normalize();
+      const top = new Vector3().crossVectors(long,across);
+      root.copy(_up).multiplyScalar(p.R + seat.height - sink);
+      quaternion.setFromUnitVectors(Y,top);
+      const ref = new Vector3(alongX ? 1 : 0,0,alongX ? 0 : 1).applyQuaternion(quaternion);
+      quaternion.premultiply(_yaw.setFromAxisAngle(top,
+        Math.atan2(_v.crossVectors(ref,long).dot(top),ref.dot(long))));
+      for (const other of rocks) {
+        if (other.asset.flat) continue;
+        _v.copy(other.root).sub(root);
+        _v.addScaledVector(run, -Math.max(-4*step,Math.min(4*step,_v.dot(run))));
+        if (_v.length() < other.footprint + .23) return null;
+      }
+    }
     const tall = scale * (asset.flat ? 1 : 0.88 + 0.26 * unit(laneSeed, 6));
     const rock = { asset, root, quaternion, inverse: quaternion.clone().invert(), scale, tall,
       up: _up.clone(), ground: p.R + h, lift: null, turn: laneSeed & 7, footprint,
@@ -131,8 +196,18 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
     if (!rock || rock.asset.flat || rock.asset.wood) return;
     const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x7feb352d)) >>> 0);
     const count = Math.floor(unit(laneSeed, 0) * (most + 1));
+    const fall = _normal.clone().addScaledVector(rock.up,-_normal.dot(rock.up));
+    const rake = smooth(.04,.31,fall.length());
+    fall.normalize();
+    const side = new Vector3().crossVectors(fall,rock.up);
     for (let k = 0; k < count; k++) {
       const angle = unit(laneSeed, 1 + k) * Math.PI * 2, out = rock.footprint * (0.75 + 0.4 * unit(laneSeed, 9 + k)) / tier.cell;
+      if (unit(laneSeed,20+k) < rake) {
+        const at = _v.copy(rock.up).addScaledVector(fall,out*tier.cell*(1.1 + unit(laneSeed,27+k)*1.3)/p.R)
+          .addScaledVector(side,Math.cos(angle)*rock.footprint*.92/p.R).normalize();
+        place(loose(laneSeed+k),0,0,1000+lane*8+k,1,at);
+        continue;
+      }
       place(loose(laneSeed + k), s + Math.cos(angle) * out, t + Math.sin(angle) * out, 1000 + lane * 8 + k);
     }
   };
@@ -240,10 +315,20 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
   const deadwood = !far && !litter && roles.log?.length ? DEADWOOD[biome] ?? 0 : 0;
   for (let lane = 0; lane < n * n; lane++) {
     const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x165667b1)) >>> 0);
-    if (unit(laneSeed, 13) < deadwood) {
-      const kind = unit(laneSeed, 14);
-      place(kind < 0.44 ? 'stick' : kind < 0.76 ? 'log' : kind < 0.92 ? 'stump' : 'snag',
-        (lane % n + unit(laneSeed, 15)) / n, (Math.floor(lane / n) + unit(laneSeed, 16)) / n, 500 + lane);
+    if (deadwood && unit(laneSeed,13) < deadwood*4.8) {
+      const a = (lane % n + unit(laneSeed,15))/n, b = (Math.floor(lane/n) + unit(laneSeed,16))/n;
+      direction(cell.face,cell.x+a,cell.y+b,cell.n,_v);
+      const storm = blowdown(_v.x*p.R,_v.y*p.R,_v.z*p.R,p.intSeed);
+      if (unit(laneSeed,13) < deadwood*(1+3.8*storm)) {
+        const kind = unit(laneSeed,14);
+        const fallen = place(kind < .44-.31*storm ? 'stick' : kind < .76 ? 'log' : kind < .92 ? 'stump' : 'snag',
+          a,b,500+lane);
+        if (fallen && storm > .43) {
+          const dist = (fallen.footprint+1.6)/tier.cell;
+          place('stick',a+dist,b-dist*.5,2500+lane);
+          if (unit(laneSeed,17) < .44) place('snag',a-dist,b+dist,3100+lane);
+        }
+      }
     }
     if (unit(laneSeed, 0) >= chance) continue;
     const s = (lane % n + unit(laneSeed, 1)) / n, t = (Math.floor(lane / n) + unit(laneSeed, 2)) / n;

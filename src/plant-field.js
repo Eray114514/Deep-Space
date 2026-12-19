@@ -26,6 +26,7 @@
 //
 // The field is made ahead of where the eye is going: a ship low over a meadow
 // is fed the cells in front of it first.
+import { groveAt, undergrowth } from './vegetation/grove.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PLANTS_LOCAL, PLANTS_PUBLISHED } from './plant-catalog.js';
@@ -508,6 +509,8 @@ export class PlantField {
     }
     const moved = this.assigned.distanceTo(camLocal);
     const align = THREE.MathUtils.smoothstep(alt, 6, 24);
+    const bed = groveAt(p);
+    if ((bed?.version ?? 0) !== this.groveVersion) this.dirty = true;
     // Let the final morph settle, then stop resubmitting a stationary field.
     if (moved > STEP || p.lod?.groundLodDeficit || p.lod?.pendingBuilds) this.settleUntil = start + 500;
     // new cells are handed out a few times a second while a place fills, and roots still to be set are set at that pace
@@ -545,6 +548,8 @@ export class PlantField {
 
   // Hand every plant in reach to the meshes of the levels it is seen at.
   assign(camLocal, align = 0) {
+    const grove = groveAt(this.planet);
+    this.groveVersion = grove?.version ?? 0;
     const p = this.planet, now = performance.now();
     this.dirty = false;
     this.assignedAt = now;
@@ -638,6 +643,12 @@ export class PlantField {
             x *= want / r; y *= want / r; z *= want / r;
             root[i * 3] = x; root[i * 3 + 1] = y; root[i * 3 + 2] = z;
           }
+          let vigour = 1;
+          if (grove && d2 < 36*36) {
+            const gain = undergrowth(grove, _v.set(x,y,z), kind.id);
+            vigour += (gain - 1) * (1 - THREE.MathUtils.smoothstep(d2, 14*14, 36*36));
+            if (vigour < 0.075) continue;
+          }
           const levels = kind.variants[plants.variant[i]];
           // Under WebGL a cell that arrives late still grows up out of the ground: there is no grain to bring it in by.
           const red = plants.shade[i * 3], green = plants.shade[i * 3 + 1], blue = plants.shade[i * 3 + 2];
@@ -658,7 +669,7 @@ export class PlantField {
             const mesh = levels[level], n = mesh.count;
             if (n >= mesh.instanceMatrix.count) continue;
             const m = mesh.instanceMatrix.array, at = n * 16;
-            writeAxes(m, at, axes, i, grain ? 1 : grown);
+            writeAxes(m, at, axes, i, vigour * (grain ? 1 : grown));
             if (grain) { m[at + 3] = band ? band[0] : 0; m[at + 7] = band ? band[1] : 0; m[at + 11] = 1 - grown; } else { m[at + 3] = 0; m[at + 7] = 0; m[at + 11] = 0; }
             m[at + 12] = x - ox + lx; m[at + 13] = y - oy + ly; m[at + 14] = z - oz + lz; m[at + 15] = 1;
             const colour = mesh.instanceColor.array;

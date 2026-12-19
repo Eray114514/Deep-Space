@@ -311,8 +311,11 @@ function varyHabit(h, rng) {
   const vary = (v, amount) => v * (1 + (rng() - 0.5) * amount);
   h.height = vary(h.height, 0.24);
   h.width = vary(h.width, 0.22);
-  h.trunk.radius = vary(h.trunk.radius, 0.2);
-  h.bole = Math.max(0, h.bole + (rng() - 0.5) * 0.06 * Math.min(1, h.bole * 5));
+  h.trunk.radius = vary(h.trunk.radius, 0.34);
+  const exposure = rng() - 0.5;
+  h.bole = Math.max(0, h.bole + exposure * 0.18 * Math.min(1, h.bole * 5));
+  if (h.trunk.lean) h.trunk.lean *= 1.28 - 1.72*exposure;
+  if (h.trunkTop < .89) h.trunkTop = Math.max(h.bole, h.trunkTop + exposure*.11);
   h.limbs.angle = h.limbs.angle.map((a) => vary(a, 0.14));
   h.limbs.gnarl = Math.max(0, h.limbs.gnarl + (rng() - 0.5) * 0.08);
   h.limbs.upturn = Math.max(0, vary(h.limbs.upturn, 0.4));
@@ -495,6 +498,7 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
   };
   const subset = (keep) => order.slice(0, Math.max(8, Math.round(nearCount * keep))).sort((a, b) => depthIn(b) - depthIn(a) || a - b);
 
+  let collar;
   const build = (lod, keepSubset) => {
     const b = new MeshBuilder();
     meshWood(b, plant, habit, {
@@ -503,6 +507,7 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
       ...(bush ? { barkRect: barkRect(), tileAround: BARK_TILE_AROUND, tileAlong: BARK_TILE_ALONG }
         : { bark: BARKS[layer] }),
     }, seed);
+    if (lod === LOD.near) collar = b.collar;
     meshCards(b, cards, {
       rect, folded: lod.folded, grow: lod.grow * nearGrow, normals: habit.leaves.normals, color: cardColor,
       upright: lod.upright || 0, wings,
@@ -532,7 +537,7 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
 
   const entry = {
     name, stage, cell, height, width, geometries, card: kind, bark: habit.bark, barkLayer: layer, leafColor, cards: nearCount,
-    trunkRadius: habit.trunk.radius,
+    trunkRadius: habit.trunk.radius, collar,
     crown: measureCrown(cards, nearSubset, nearGrow, cardTone, lo[1], height),
   };
   if (impostor < 0) return entry;

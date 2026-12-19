@@ -5,7 +5,7 @@ export { direction, mixBits };
 import * as THREE from 'three';
 import { excludedRoot } from './plant-footprints.js';
 import { TreePrefetch } from './tree-prefetch.js';
-import { entryFor, GROVE_GROWTH, GROVE_SPREAD, RAIN_KIND, RAIN_TREES, treeKind, treeStage } from './tree-lanes.js';
+import { entryFor, familyRoll, GROVE_GROWTH, GROVE_SPREAD, RAIN_KIND, RAIN_TREES, treeKind, treeStage } from './tree-lanes.js';
 export { GROVE_GROWTH, GROVE_SPREAD, treeStage };
 import {
   CELL_FLOATS, GRASS_GRID, RAIN_STEPS, TREE_LANES, cellPoint, contactSamples,
@@ -422,7 +422,8 @@ export class SurfaceCells {
           const grove = groveBit(words,base,lane);
           if (randomLane(seed,0) >= Math.fround(d[base + (grove ? 15 : 20)] * rate)) continue;
           const kind = treeKind(d,base,id,lane,stride,grove,randomLane(seed,4));
-          const age = randomLane(seed,8), crowd = grove ? d[base+19] : 0;
+          const age = kind >= RAIN_KIND ? randomLane(seed,8) : familyRoll(id,lane,stride,randomLane(seed,8),true);
+          const crowd = grove ? d[base+19] : 0;
           // Lower bound from the fixed field origin. Allow the full terrain
           // correction even where it tapers away, plus a metre for rounding.
           const s = (lane % stride + randomLane(seed,1)) / stride;
@@ -583,7 +584,8 @@ export class SurfaceCells {
         const width=kind===0 ? scale*sward.width : scale;
         if (excludedRoot(this.boxData,this.boxCount,root,kind===1 ? scale : width*(kind===2 ? 1.1 : 0.75))) continue;
         const id=this.cells[c].seed.toString(16)+'/'+kind+'/'+lane;
-        const species=kind===1 ? entryFor(this.planet.flora?.trees,sort,treeStage(sample(8),grove ? d[base+19] : 0),sample(11)) : 0;
+        const age = kind===1 && !jungle ? familyRoll(this.cells[c].seed,lane,stride,sample(8),true) : sample(8);
+        const species=kind===1 ? entryFor(this.planet.flora?.trees,sort,treeStage(age,grove ? d[base+19] : 0),sample(11)) : 0;
         const height=kind===1 ? scale*(0.92+0.2*sample(5)) : kind===2 ? width : scale*(0.97+0.16*sample(5))*sward.height;
         result.push({id,species,root:root.add(this.origin),up,
           width,height,yaw:sample(6)*2*Math.PI,variation});

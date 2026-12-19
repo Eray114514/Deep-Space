@@ -14,6 +14,7 @@ import { TREE_LOD } from './tree-lod.js';
 import { GRASS_LOD, grassReach } from './grass-lod.js';
 import { CanopyAtlas } from './canopy-atlas.js';
 import { WoodlandFloor } from './woodland-floor.js';
+import { forestFields } from './grove.js';
 import { ScrubContact } from './scrub-contact.js';
 
 const delta=new THREE.Vector3();
@@ -231,6 +232,7 @@ export class GpuFarFlora extends FarFlora {
   }
 
   clear() {
+    if (this.planet) forestFields.delete(this.planet);
     this.stands?.clear();
     this.field?.prefetch?.stop();
     if (this.field) this.field.prefetch=null;
@@ -249,6 +251,7 @@ export class GpuFarFlora extends FarFlora {
     const f=this.field;
     f.update(planet,camera,budget);
     fieldFootprints(f);
+    forestFields.set(planet, this);
     this.stands.update(f,this.density);
     this.origin.copy(f.origin); this.cameraLocal.copy(camera);
     this.uCamL.value.copy(camera).sub(f.origin); this.uAltK.value=1;
@@ -389,6 +392,8 @@ export class GpuFarFlora extends FarFlora {
         foot.addScaledVector(delta,(r-distance)/distance);
       }
     }
+    const banks = walk.planet.terrainMaterial?.userData?.wgslWorld?.scrub?.roots;
+    if (banks && walk.vR <= .5) lift = Math.max(lift,banks.lift(foot));
     if (lift>0) {
       walk.posLocal.addScaledVector(up,lift);
       walk.vR=Math.max(0,walk.vR);

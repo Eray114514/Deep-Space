@@ -1,6 +1,6 @@
 import { Vector3 } from '../../vendor/three.core.js';
 import { CELL_FLOATS, TREE_LANES, groveBit, plantSeed, randomLane } from './cell-sampling.js';
-import { GROVE_GROWTH, GROVE_SPREAD, RAIN_KIND, RAIN_TREES, entryFor, treeKind, treeStage } from './tree-lanes.js';
+import { GROVE_GROWTH, GROVE_SPREAD, RAIN_KIND, RAIN_TREES, entryFor, familyRoll, treeKind, treeStage } from './tree-lanes.js';
 import { excludedRoot } from './plant-footprints.js';
 
 // Project the published planting lanes into a fixed tangent grid. Work in
@@ -35,7 +35,7 @@ export function aggregateCanopy({ cells, entries, density, u, v, size, pitch, bo
       const [lo,hi] = RAIN_TREES.scale;
       const scale = (rain ? lo+(hi-lo)*variation : 0.74+0.46*variation) * (1+GROVE_GROWTH*crowd);
       if (count && excludedRoot(boxes,count,root,scale)) continue;
-      const stage = treeStage(randomLane(seed,8),crowd);
+      const stage = treeStage(rain ? randomLane(seed,8) : familyRoll(id,lane,TREE_LANES,randomLane(seed,8),true),crowd);
       const e = entries[entryFor(trees,kind,stage,randomLane(seed,11))];
       const height = e.height * scale * (0.92+0.2*randomLane(seed,5));
       // The billboard bounds include the tips of the longest branches.

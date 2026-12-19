@@ -53,7 +53,7 @@ export class VegetationVisibility {
     this.pipeline = device.createComputePipeline({ label:'plant visibility', layout:'auto',
       compute:{module:device.createShaderModule({code:vegetationCull}),entryPoint:'main'} });
     this.empty = device.createBuffer({size:64,usage:GPUBufferUsage.STORAGE});
-    this.shelter = device.createBuffer({label:'grass shelter', size:32 + SHELTER_SIZE ** 2,
+    this.shelter = device.createBuffer({label:'grass shelter', size:32 + 2 * SHELTER_SIZE ** 2,
       usage:GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
     this.axes = new Float32Array(8);
     this.axisU = new THREE.Vector4();
@@ -83,6 +83,10 @@ export class VegetationVisibility {
     this.device.queue.writeBuffer(this.shelter,0,this.axes);
     if (this.shelterMap !== map || this.shelterVersion !== map.version) {
       this.device.queue.writeBuffer(this.shelter,32,map.image.data,0,SHELTER_SIZE ** 2);
+      const bytes = SHELTER_SIZE ** 2;
+      if (chart.grove) this.device.queue.writeBuffer(this.shelter,32 + bytes,map.image.data,2 * bytes,bytes);
+      else if (this.hadGrove) this.device.queue.writeBuffer(this.shelter,32 + bytes,new Uint8Array(bytes));
+      this.hadGrove = !!chart.grove;
       this.shelterMap = map;
       this.shelterVersion = map.version;
     }

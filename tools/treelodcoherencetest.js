@@ -188,6 +188,18 @@ for (const type of ['lush', 'ocean', 'exotic']) {
       assert.ok(sp.geometries.near.boundingBox.min.y < -0.35,
         `${sp.name}: trunk root collar must extend below y=0`);
 
+      // The ground contact contour must be the rendered bole, including
+      // the buried ring. Each row has one duplicated UV seam vertex.
+      if (sp.collar) {
+        const pos = sp.geometries.near.attributes.position;
+        assert.ok(sp.collar[0].every(p => p[1] < -.35));
+        assert.ok(sp.collar.at(-1).some(p => p[1] > 0));
+        for (const [k,ring] of sp.collar.entries()) for (const [i,q] of ring.entries()) {
+          const idx = k*(ring.length+1)+i;
+          assert.ok(Math.hypot(pos.getX(idx)-q[0],pos.getY(idx)-q[1],pos.getZ(idx)-q[2]) < 1e-5);
+        }
+      }
+
       // Mid leaf vertex colours must be drawn from the exact same deterministic
       // per-skeleton-leaf palette (no independent random tint shifts).
       const nearColors = leafColorSet(sp.geometries.near);

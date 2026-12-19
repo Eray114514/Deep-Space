@@ -24,6 +24,20 @@ struct Shelter { axisU:vec4f, axisV:vec4f, pixels:array<u32> }
 fn shelterValue(i:u32)->f32 {
   return f32((shelter.pixels[i>>2u] >> ((i&3u)*8u)) & 255u) / 255.0;
 }
+fn patchValue(i:u32,f:vec2f)->f32 {
+  return mix(mix(shelterValue(i),shelterValue(i+1u),f.x),
+    mix(shelterValue(i+512u),shelterValue(i+513u),f.x),f.y);
+}
+fn forestBed(delta:vec3f)->vec4f {
+  let uv=vec2f(dot(shelter.axisU,vec4f(delta,1)),dot(shelter.axisV,vec4f(delta,1)));
+  let p=(uv-0.5)*2048.0+127.5;
+  if (any(p<vec2f(0)) || any(p>=vec2f(255))) { return vec4f(0); }
+  let i=262144u+u32(p.y)*512u+u32(p.x);
+  let f=fract(p);
+  let edge=abs(p-127.5);
+  return vec4f(patchValue(i,f),patchValue(i+256u,f),patchValue(i+131072u,f),patchValue(i+131328u,f)) *
+    (1.0-smoothstep(100.5,127.5,max(edge.x,edge.y)));
+}
 fn grassShelter(delta:vec3f)->f32 {
   let uv=vec2f(dot(shelter.axisU,vec4f(delta,1)),dot(shelter.axisV,vec4f(delta,1)));
   if (any(uv<vec2f(0.002)) || any(uv>vec2f(0.998))) { return 0.0; }
@@ -85,7 +99,11 @@ export const generatePlant = /* wgsl */`
   if (randomLane(seed,0u)>=density*u.range.z) { return; }
   if (tree) {
     let pick=u.config.w;
-    let sort=randomLane(seed,4u);
+    let family=((lane%stride)>>1u)+((lane/stride)>>1u)*4u;
+    let kin=mixBits(bitcast<u32>(cell.corner.w)^((family+1u)*0x7f4a7c15u));
+    let related=(kin&7u)<=2u;
+    let own=randomLane(seed,4u);
+    let sort=select(own,f32(kin>>8u)/16777216.0,related);
     let rainSteps=floor(cell.tint.y*0.5);
     var species=u32(sort>=cell.tint.y-2.0*rainSteps)+u32(sort>=cell.tint.z)+u32(sort>=cell.tint.w);
     if (rainSteps>0.0) {
@@ -96,12 +114,15 @@ export const generatePlant = /* wgsl */`
         jungle=true;
         // emergent, canopy or palm: palms keep to the gaps and the edges
         let shares=select(vec2f(${RAIN_TREES.sort[1].join(',')}),vec2f(${RAIN_TREES.sort[0].join(',')}),grove);
-        species=${RAIN_KIND}u+u32(sort>=shares.x)+u32(sort>=shares.y);
+        species=${RAIN_KIND}u+u32(own>=shares.x)+u32(own>=shares.y);
       }
     }
     if (species!=(pick&15u)) { return; }
     // more young trees come up under a closed wood than in open country (treeStage)
-    let age=randomLane(seed,8u);
+    var age=randomLane(seed,8u);
+    if (!jungle && related && (((lane%stride)|(lane/stride))&1u)!=0u) {
+      age=select(0.62*age,0.65+0.35*age,(kin&8u)!=0u);
+    }
     let tall=mix(${STAGE_SHARE.open[0]},${STAGE_SHARE.wood[0]},crowd);
     let half=tall+mix(${STAGE_SHARE.open[1]},${STAGE_SHARE.wood[1]},crowd);
     stage=u32(age>=tall)+u32(age>=half);
@@ -178,6 +199,15 @@ export const plantTransform = /* wgsl */`
   var attr=vec3f(0.94+0.12*variation);
   var meadowUV=vec4f(0.0);
   var wave=0.0;
+  if (shrub && distanceToEye < 78.0) {
+    let bed = forestBed(root-u.eye.xyz)*(1.0-smoothstep(42.0,78.0,distanceToEye));
+    let bank = bed.y*(1.0-bed.w)*0.43;
+    let bush = max(0.0,1.0+bank-0.64*bed.x-0.84*bed.z);
+    if (bush < 0.09) { return; }
+    width *= bush;
+    height *= bush;
+    attr *= mix(vec3f(1.0),vec3f(0.68,0.83,0.57),bed.w);
+  }
   if (!tree && !shrub) {
     let wide=u.stage.y>0.0;
     meadowUV=meadowCoords(root,u.coverPhase,u.lod.w);
@@ -197,6 +227,21 @@ export const plantTransform = /* wgsl */`
     if (distanceToEye<480.0) {
       let shade=grassShelter(root-u.eye.xyz)*(1.0-smoothstep(360.0,480.0,distanceToEye));
       attr*=1.0-vec3f(0.59,0.40,0.26)*shade;
+      if (distanceToEye < 82.0) {
+        let bed = forestBed(root-u.eye.xyz) * (1.0-smoothstep(44.0,78.0,distanceToEye));
+        let retreat = smoothstep(0.27,0.99,bed.x);
+        let verge = smoothstep(0.11,0.39,bed.z)*(1.0-smoothstep(0.4,0.77,bed.z));
+        let ear = smoothstep(0.73,0.97,randomLane(seed,23u))*(1.0-bed.w);
+        height *= 1.0+0.31*verge+ear*0.49;
+        attr *= mix(vec3f(1.0),vec3f(1.24,1.095,0.86),ear);
+        let thin = smoothstep(randomLane(seed,15u)*0.72,0.35+randomLane(seed,15u)*0.72,retreat);
+        let vitality = (1.0-thin)*(1.0-0.68*retreat);
+        if (vitality < 0.015) { return; }
+        height *= vitality;
+        width *= sqrt(vitality);
+        attr *= mix(vec3f(1.0),vec3f(1.24,0.94,0.63),max(retreat*0.68,bed.z));
+        attr *= 1.0-vec3f(0.35,0.29,0.22)*bed.w;
+      }
     }
     if (wide) {
       // The broad crown spans metres. Follow its cell's tangent plane

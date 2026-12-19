@@ -2,6 +2,8 @@
 // occlusion, not sunlight. They stay underneath roots when the sun moves.
 // Repaint only entering squares. Their gutter includes crowns
 // planted by a neighbour, so neither the chart seam nor a rebase cuts a tuft.
+import { Drift, Motes } from './forest-details.js';
+import { groveAt, undergrowth } from './grove.js';
 import * as THREE from 'three';
 import { plantSeed, randomLane, swardScale } from './surface-cells.js';
 import { excludedRoot } from './plant-footprints.js';
@@ -105,6 +107,9 @@ export class WoodlandFloor {
 
   clear() {
     if (this.desc?.floor === this) this.desc.floor = null;
+    this.motes?.clear();
+    this.drift?.clear();
+    this.drift = null;
     this.desc = null;
     this.map?.dispose();
     this.map = null;
@@ -113,7 +118,7 @@ export class WoodlandFloor {
       mesh.dispose();
     }
     this.batches.clear();
-    this.assets = this.projected = null;
+    this.assets = this.projected = this.rootBins = this.grove = null;
     this.planted = false;
     this.camp = this.site = null;
     this.tiles.length = 0;
@@ -165,6 +170,7 @@ export class WoodlandFloor {
     this.v.crossVectors(this.u, up);
     this.centre = new THREE.Vector3();
     this.projected = new WeakMap();
+    this.rootBins = null;
     this.tiles.length = 0;
     this.map.image.data.fill(0);
     for (const { mesh } of this.batches.values()) mesh.position.copy(this.origin);
@@ -175,9 +181,10 @@ export class WoodlandFloor {
     // wood are much more common beneath trees. Keep a little of each.
     const pick = randomLane(seed, 14);
     if (pick > 0.36) return;
-    const bare = smooth(wear(point), 0.30, 0.82);
-    const stick = (wood ? 0.12 : 0.024) * (0.55 + bare);
-    const stone = (wood ? 0.03 : 0.06) + 0.13 * bare;
+    const bare = Math.max(smooth(wear(point), 0.30, 0.82), this.bed[2]);
+    const stick = (wood ? .12 : .024) * (.55 + bare) * (1-smooth(this.bed[2],.17,.82));
+    const verge = smooth(this.bed[2],.09,.34)*(1-smooth(this.bed[2],.38,.67));
+    const stone = (wood ? 0.03 : 0.06) + 0.13 * bare + .16 * verge;
     if (pick >= stick + stone) return;
     const twig = pick < stick;
     const batch = this.batches.get(natural[twig ? 0 : randomLane(seed, 15) < 0.38 ? 2 : 1]);
@@ -217,10 +224,35 @@ export class WoodlandFloor {
     }
   }
 
+  // Grass and trees publish independently. Repaint only tiles where a
+  // trunk actually appeared, moved on the slope, or was knocked down.
+  indexRoots(grove) {
+    this.grove = grove;
+    this.treeRevision = grove?.version;
+    this.rootBins = new Map();
+    for (const tree of grove?.trees || []) for (const contact of tree.contacts || []) {
+      if (contact.height) continue;
+      delta.copy(contact.p).sub(this.origin);
+      const x = delta.dot(this.u), y = delta.dot(this.v);
+      const tag = Math.floor(tree.variation*65536) ^ Math.imul(Math.round(x*PX),7919) ^ Math.imul(Math.round(y*PX),104729);
+      for (let j=Math.floor((y-.5)/TILE); j<=Math.floor((y+.5)/TILE); j++) {
+        for (let i=Math.floor((x-.5)/TILE); i<=Math.floor((x+.5)/TILE); i++) {
+          const key = bin(i,j);
+          let group = this.rootBins.get(key);
+          if (!group) this.rootBins.set(key,group = { hash:0, edge:[] });
+          group.hash = (group.hash+Math.imul(tag ^ contact.column,16777619))|0;
+          group.edge.push({ tree,contact });
+        }
+      }
+    }
+  }
+
   paint(tx, ty, field, crowns, plants) {
     const data = this.map.image.data;
     const offset = (index(tx) + index(ty) * SIZE) * RES;
-    const tile = { tx, ty, offset, data, pieces:[], sampledAt:-Infinity };
+    const grove = groveAt(field.planet);
+    this.bed ??= new Float32Array(4);
+    const tile = { tx, ty, offset, data, leaves:[], pieces:[], sampledAt:-Infinity };
     for (let row = offset; row < offset + SIZE * RES; row += SIZE) data.fill(0, row, row + RES);
     const x0 = tx * TILE, y0 = ty * TILE;
     const key = bin(tx, ty);
@@ -242,15 +274,53 @@ export class WoodlandFloor {
         const dx = patches[j] - x0, dy = patches[j + 1] - y0;
         const x = dx * PX - 0.5, y = dy * PX - 0.5;
         const a = patches[j + 2] * PX, b = patches[j + 3] * PX;
-        for (let k = 0; k < crowns.length; k += 2) {
+        point.fromArray(patches, j + 5);
+        if (grove) grove.sample(point,this.bed);
+        else this.bed.fill(0);
+        const turf = 1-smooth(this.bed[0],.23,.98);
+        for (let k = 0; k < crowns.length && turf > .02; k += 2) {
           const s = crowns[k], t = crowns[k + 1];
           const r = 2.2 + 1.25 * (0.5 + s - t);
-          stamp(tile, x + a * s - b * t, y + b * s + a * t, r, 0.85);
+          stamp(tile, x + a * s - b * t, y + b * s + a * t, r, .85*turf);
+        }
+        if (grove) {
+          if (x >= -.5 && x < RES-.5 && y >= -.5 && y < RES-.5 &&
+              (cell.woodland || this.bed[0] + this.bed[3] > .25)) {
+            tile.leaves.push({ point:point.clone(), seed:patches[j+4] });
+          }
         }
         if (this.batches.size) {
-          point.fromArray(patches, j + 5);
           this.litter(tile, x, y, patches[j + 4], cell.woodland);
         }
+      }
+    }
+    // Narrow ambient occlusion follows the actual edge of the buried bole.
+    const roots = this.rootBins?.get(key);
+    tile.rootHash = roots?.hash;
+    for (const {tree,contact} of roots?.edge || []) {
+      const {p,span,column} = contact;
+      delta.copy(p).sub(this.origin);
+      const x = delta.dot(this.u)-x0, y = delta.dot(this.v)-y0;
+      if (x < -.5 || x > TILE+.5 || y < -.5 || y > TILE+.5) continue;
+      stamp(tile,x*PX-.5,y*PX-.5,PX*(.09+span),.61);
+      const seed = (tree.variation*2147483647 + column*7919) >>> 0;
+      if (randomLane(seed,68) > .68) continue;
+      axis.copy(p).sub(tree.root);
+      axis.addScaledVector(tree.up,-axis.dot(tree.up)).normalize();
+      const mark = point.copy(p).addScaledVector(axis,.026+.18*randomLane(seed,69));
+      delta.copy(mark).sub(this.origin);
+      const a = delta.dot(this.u)-x0, b = delta.dot(this.v)-y0;
+      if (a >= 0 && a < TILE && b >= 0 && b < TILE) {
+        tile.leaves.push({ point:mark.clone(),seed,bank:true });
+      }
+    }
+    // The heel and ball of a worn print are separate contact shadows.
+    for (const {p,axis,strength} of grove?.prints || []) {
+      delta.copy(p).sub(this.origin);
+      const x = delta.dot(this.u)-x0, y = delta.dot(this.v)-y0;
+      for (const s of [-.089,-.025,.006,.052,.086]) {
+        stamp(tile,(x+s*axis.dot(this.u))*PX-.5,(y+s*axis.dot(this.v))*PX-.5,
+          s < -.06 ? 2.19 : 2.63,.65*strength);
       }
     }
     // A broad ambient shadow under the canopy of each scanned fern.
@@ -261,8 +331,10 @@ export class WoodlandFloor {
         delta.fromArray(cell.root, p).sub(this.origin);
         const x = (delta.dot(this.u) - x0) * PX - 0.5, y = (delta.dot(this.v) - y0) * PX - 0.5;
         if (x < -32 || x > RES + 32 || y < -32 || y > RES + 32) continue;
-        const fern = plants.kinds[cell.kind[i]].id.endsWith('_fern');
-        stamp(tile, x, y, PX * Math.min(1, (fern ? 0.39 : 0.13) * cell.scale[i]), fern ? 0.67 : 0.48);
+        const id = plants.kinds[cell.kind[i]].id;
+        const fern = id.endsWith('_fern');
+        const growth = undergrowth(grove, point.fromArray(cell.root,p), id);
+        stamp(tile, x, y, PX * Math.min(1, (fern ? 0.39 : 0.13) * cell.scale[i] * growth), fern ? 0.67 : 0.48);
       }
     }
     return tile;
@@ -333,16 +405,23 @@ export class WoodlandFloor {
     }
     const density = Math.fround(source.plantField.density);
     const ready = plants.ready && plants.planet === planet && plants.queue.length === 0 && !plants.pending?.size;
-    if (!this.projected || this.density !== density || this.camp !== field.camp || this.site !== field.site ||
+    const grove = groveAt(planet);
+    const places = !!grove;
+    if (places && planet.group) (this.motes ??= new Motes()).update(grove,camera);
+    else this.motes?.clear();
+    if (!this.projected || places !== this.places || this.density !== density || this.camp !== field.camp || this.site !== field.site ||
         this.origin.distanceToSquared(camera) > 512 ** 2 || (ready && !this.planted)) {
       this.reset(camera, field, density);
+      this.places = places;
       this.planted = ready;
     }
     this.centre.copy(camera).sub(this.origin);
     const x = this.centre.dot(this.u), y = this.centre.dot(this.v);
     const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
     let changed = false;
-    if (!this.tiles.length || this.tx !== tx || this.ty !== ty || this.pending) {
+    const rootsChanged = !this.rootBins || this.grove !== grove || this.treeRevision !== grove?.version;
+    if (rootsChanged) this.indexRoots(grove);
+    if (rootsChanged || !this.tiles.length || this.tx !== tx || this.ty !== ty || this.pending) {
       this.limit = field.prefix(32, camera);
       const cold = !this.tiles.length;
       const rects = [];
@@ -353,7 +432,7 @@ export class WoodlandFloor {
       for (let j = ty - 2; j <= ty + 2; j++) for (let i = tx - 2; i <= tx + 2; i++) {
         const n = index(i) + ROW * index(j);
         const tile = this.tiles[n];
-        if (tile?.tx === i && tile.ty === j) continue;
+        if (tile?.tx === i && tile.ty === j && tile.rootHash === this.rootBins.get(bin(i,j))?.hash) continue;
         // A diagonal step can expose nine chart squares at once. Paint
         // everything in sight immediately, spread only the invisible corners.
         const dx = Math.max(0, Math.abs(x - (i + 0.5) * TILE) - TILE / 2);
@@ -375,6 +454,17 @@ export class WoodlandFloor {
     const now = performance.now(), refresh = changed || now - this.lastSample > 300;
     if (refresh || this.placed.distanceToSquared(camera) > 0.1 ** 2) {
       this.draw(this.centre, planet.lod, now);
+      if (places && planet.group) {
+        this.drift ??= new Drift(planet,this.origin);
+        if (changed || !this.leafEye || this.leafEye.distanceToSquared(camera) > .42**2 || now - this.swept > 900) {
+          this.drift.draw(this,grove,planet.lod);
+          (this.leafEye ??= new THREE.Vector3()).copy(camera);
+          this.swept = now;
+        }
+      } else if (this.drift) {
+        this.drift.clear();
+        this.drift = null;
+      }
       this.placed.copy(camera);
       if (refresh) this.lastSample = now;
     }

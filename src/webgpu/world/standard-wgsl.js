@@ -1,3 +1,4 @@
+import { lightIsolation } from '../../vegetation/woodland-view.js';
 // Line-for-line WGSL translation of three r185's MeshStandardMaterial program
 // (meshphysical vert/frag with STANDARD and optional CubeUV environment) for the
 // WGSL world renderer. Variants add alpha test (with its shadow cut-out),
@@ -248,6 +249,7 @@ fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec4f, vert
   let clearcoatRadiance = vec3f(0.0);
   ${re.indirectDiffuse}
   ${re.indirectSpecular}
+  ${lightIsolation}
   let totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
   let totalSpecular = reflectedLight.directSpecular + reflectedLight.indirectSpecular;
   var outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
