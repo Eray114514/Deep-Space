@@ -198,10 +198,21 @@ export function giantFunctions(gpu) {
   float a = shadeBank(p, sun, air, shift, 1.2);
   float b = shadeBank(p, sun, air, shift, 4.2);
   float c = shadeBank(p, sun, air, shift, 10.5);
-  vec4 tuft = field((p + sun * 0.00062) * 64.0 + shift + vec3(0.075));
-  float ridge = (tuft.r - 0.5) * 2.8 + (tuft.g - 0.52) * 1.28;
   float tau = 1.05 * a + 1.62 * b + 1.34 * c;
-  return exp(-max(0.0, tau + (ridge * 0.96 - grain * 0.49) * (1.04 - 0.65 * farView)));
+  if (farView < 1.0) {
+    // Let each crest shadow the next wrinkle. Evaluate the same folded
+    // surface toward the star, including the column's varying noise offset.
+    vec3 q = p + sun * 0.00053;
+    float h = (length(q) - 1.0) * 1000.0;
+    vec4 bank = column(q, h, air, shift);
+    vec4 tuft = field(q * 64.0 + shift + vec3(bank.w * 0.15));
+    float lobe = smoothstep(0.21, 0.77, tuft.a + 0.44 * (tuft.r - 0.5));
+    float ridge = (tuft.r - 0.5) * 2.8 + (tuft.g - 0.52) * 1.28;
+    float margin = max(bank.x, bank.y) + ridge * 0.82 + (lobe - 0.54) * 0.86;
+    float shadowing = smoothstep(-0.74, 0.74, margin);
+    tau += (1.0 - farView) * (0.92 * shadowing - 0.42 * a + 0.62 * (ridge - grain));
+  }
+  return exp(-max(0.0, tau));
 `)
     + fn('vec4', 'giantMedium', 'vec3 eye, vec3 ray, float jitter', `
   float radius = length(eye);
@@ -219,42 +230,63 @@ export function giantFunctions(gpu) {
   float entry = max(0.0, -b - halfChord);
   float leave = -b + halfChord;
   if (disc <= 0.0 || leave <= entry) { return vec4(0.0); }
+  // Follow the full tangent through the cloud tops. On a descending
+  // chord stop in the opaque gas, never behind the far side of the disk.
   float slope = abs(b + entry);
-  float span = min(leave - entry, 0.046 / sqrt(0.056 + slope * slope));
+  float outer = smoothstep(0.945, 1.0, impact2) * smoothstep(0.0, 0.32, entry);
+  float span = min(leave - entry, mix(0.047 / sqrt(0.064 + slope * slope), 0.48, outer));
   // Integrate the actual path in a slowly varying pressure field. Four
   // knots cost less than evaluating every vortex at every ray step.
   vec3 start = eye + ray * entry;
   vec3 chord = ray * span;
   vec4 a0 = pressure(normalize(start));
-  vec4 a1 = pressure(normalize(start + 0.20 * chord));
-  vec4 a2 = pressure(normalize(start + 0.53 * chord));
+  vec4 a1 = pressure(normalize(start + 0.10 * chord));
+  vec4 a2 = pressure(normalize(start + 0.39 * chord));
   vec4 a3 = pressure(normalize(start + chord));
   float grazing = 1.0 - impact2;
   float root = sqrt(0.5 * (grazing + sqrt(grazing * grazing + 0.000025)));
   float focusT = clamp(-b - root, entry, leave);
-  float wideView = smoothstep(1.008, 1.065, radius);
-  // A local cloud must not borrow a distant tangent point's pigment as
-  // the camera pitches through the horizon.
-  vec3 pole = normalize(eye + ray * (focusT * wideView));
-  Deck deck = weatherDeck(pole, mix(0.002, focusT * 0.00145, wideView));
-  vec3 key = giantLight(pole, ray, uSunA, uFluxA, uStarSize.x);
-  vec3 fill = giantLight(pole, ray, uSunB, uFluxB, uStarSize.y);
+  // The same ray through the storm always addresses the same pigment.
+  // Never slide the projected weather map toward the pilot's nadir.
+  vec3 pole = normalize(eye + ray * focusT);
+  // A spherical chart is well-conditioned for a nadir view. Along the
+  // horizon its derivative diverges. Use local clouds there, with the
+  // coarse circulation still present in their pressure and shear.
+  float nadir = smoothstep(0.26, 0.72, -b / radius) * smoothstep(1.002, 1.030, radius);
+  float chart = mix(nadir, 1.0, smoothstep(0.0, 0.17, entry));
+  vec3 pigmentMap = vec3(0.0);
+  if (chart > 0.0) {
+    Deck deck = weatherDeck(pole, max(0.00008, focusT * 0.00145));
+    pigmentMap = deck.color;
+  }
+  // At grazing angles a point on the mean sphere can be hundreds of km
+  // behind the cloud in front of the windshield. Follow the first bank
+  // instead, so neither its pigment nor an orbital ring shadow floats.
+  vec3 litPole = normalize(start + ray * min(0.026, focusT - entry));
+  vec3 key = giantLight(litPole, ray, uSunA, uFluxA, uStarSize.x);
+  vec3 fill = giantLight(litPole, ray, uSunB, uFluxB, uStarSize.y);
   vec3 flux = key + fill;
   float forward = max(0.0, dot(ray, uSunA));
   float phase = 1.04 + 0.6 * pow(forward, 4.0) + 1.95 * pow(forward, 20.0);
   vec3 hazeColor = mix(vec3(0.49, 0.59, 0.78), vec3(0.19, 0.44, 0.74), uIce);
   vec3 scattering = hazeColor * (vec3(0.011) + flux * (0.59 + 0.26 * forward));
-  float distant = smoothstep(1.02, 1.14, radius);
-  float steps = mix(88.0, 28.0, distant);
-  // Increase optical thickness from the top down over the distant deck.
-  float pathWeight = uBlend / (1.0 + (1.0 - uBlend) * 13.0);
+  float distant = smoothstep(0.03, 0.48, entry);
+  float steps = mix(88.0, 35.0, distant);
+  float nearEye = 1.0 - smoothstep(0.0, 0.022, entry);
+  float curve = nearEye * (1.0 - smoothstep(1.005, 1.026, radius));
+  float slant = smoothstep(0.05, 0.18, span);
+  // Resolve the lighting of a whole cloud field as its footprint shrinks.
+  // The regional colour is reflected by the same banks, not a second disk
+  // added behind them. Broad indirect light keeps the storm lanes visible.
+  vec3 reflected = (flux + vec3(0.008)) * pigmentMap;
+  vec3 base = mix(vec3(0.57, 0.28, 0.147), vec3(0.062, 0.235, 0.47), uIce);
   float arcPower = arc.y;
   vec3 accum = vec3(0.0);
   float trans = 1.0;
   float previous = 0.0;
   for (int i = 0; i < 88; i++) {
     float s = min(1.0, float(i + 1) / steps);
-    float endT = s * mix(0.11 + 0.54 * s + 0.35 * s * s, 0.67 + 0.33 * s, distant);
+    float endT = s * mix(1.0, 0.10 + 0.55 * s + 0.35 * s * s, max(curve, slant * nearEye));
     float segment = endT - previous;
     // Keep successive strata equidistant in sample space, including
     // at grazing incidence where a partial jitter leaves visible slices.
@@ -263,13 +295,13 @@ export function giantFunctions(gpu) {
     float t = entry + span * u;
     vec3 p = start + chord * u;
     float h = (length(p) - 1.0) * 1000.0;
-    vec4 air = mix(a0, a1, min(1.0, u * 5.0));
-    air = mix(air, a2, clamp((u - 0.20) / 0.33, 0.0, 1.0));
-    air = mix(air, a3, clamp((u - 0.53) / 0.47, 0.0, 1.0));
-    float haze = (1.0 - smoothstep(4.0, 26.0, h)) * mix(0.0058, 0.003, distant);
+    vec4 air = mix(a0, a1, min(1.0, u * 10.0));
+    air = mix(air, a2, clamp((u - 0.10) / 0.29, 0.0, 1.0));
+    air = mix(air, a3, clamp((u - 0.39) / 0.61, 0.0, 1.0));
+    float haze = (1.0 - smoothstep(4.0, 26.0, h)) * 0.0044;
     // Dense gas still absorbs starlight in holes between the lower
     // banks. Integrate this only below the deck, including on ascent.
-    float lowerHaze = 0.29 * (1.0 - smoothstep(-12.0, -3.2, h)) * (1.0 - wideView);
+    float lowerHaze = 0.29 * (1.0 - smoothstep(-12.0, -3.2, h));
     // Broken tendrils in the shear layer separate the returning column
     // from the base of the towers. Keep the opaque floor intact.
     if (lowerHaze > 0.0 && h > -14.0 && t < 0.015) {
@@ -280,6 +312,8 @@ export function giantFunctions(gpu) {
       float ribbon = smoothstep(-0.15, 0.26, streamer.a + 0.78 * streamer.r + 0.34 * streamer.g - 1.06);
       lowerHaze *= mix(1.0, 0.12 + 3.2 * ribbon * ribbon, shear);
     }
+    float confidence = chart * (1.0 - smoothstep(0.017 + 0.18 * t, 0.048 + 0.46 * t, abs(t - focusT)));
+    float unresolved = confidence * t / (t + 0.105);
     float vapor = 0.0;
     float ice = 0.0;
     vec3 local = scattering;
@@ -302,9 +336,13 @@ export function giantFunctions(gpu) {
         float grain = (lobes.r - 0.5) * 2.8 + (lobes.g - 0.52) * 1.28
           + ((erosion.r - 0.52) * 1.55 + (erosion.g - 0.48) * 0.88) * (0.43 + 0.57 * detail)
           + micro * (0.13 + 0.35 * detail);
-        float signedEdge = body + grain;
-        float feather = 0.38 + 0.49 * (1.0 - closeUp) + 0.43 * (1.0 - detail);
-        vapor = smoothstep(-feather, feather, signedEdge) * (0.92 + 1.13 * lobes.b);
+        // Fold back the margin into rounded heads instead of stamping a
+        // bright flat outline on every noisy sample. Preserve the dense core.
+        float scallop = smoothstep(0.21, 0.77, lobes.a + 0.44 * (lobes.r - 0.5));
+        float signedEdge = body + grain * 0.82 + (scallop - 0.54) * 0.86;
+        float feather = 0.64 + 0.43 * (1.0 - detail);
+        float condensate = smoothstep(-feather, feather, signedEdge);
+        vapor = condensate * (0.36 + 0.64 * condensate) * (0.80 + 1.28 * lobes.b);
         if (vapor > 0.002) {
           float lower = smoothstep(-1.0, 1.0, bank.y - bank.x);
           float relative = mix(h - bank.z, signedEdge * -1.0, lower);
@@ -317,23 +355,28 @@ export function giantFunctions(gpu) {
             direct += fill * directBeam(p, uSunB, air, shift, grain, distant);
           }
           vec3 head = mix(vec3(1.0, 0.90, 0.78), vec3(0.84, 0.94, 1.0), uIce);
-          vec3 base = mix(vec3(0.57, 0.28, 0.147), vec3(0.062, 0.235, 0.47), uIce);
-          vec3 pigment = mix(base, deck.color, mix(0.35 + 0.28 * bank.w, 1.0, wideView));
-          vec3 dye = mix(pigment, head, (0.24 + 0.59 * brim) * (1.0 - 0.87 * distant));
-          dye *= 1.0 - lower * (0.25 + 0.21 * air.y) * (1.0 - 0.86 * wideView);
-          vec3 ambient = mix(vec3(0.041, 0.055, 0.098), vec3(0.149, 0.17, 0.26), openness);
+          float regional = confidence * t / (t + 0.028);
+          vec3 eyeTint = mix(vec3(0.51, 0.135, 0.058), vec3(0.029, 0.08, 0.20), uIce);
+          vec3 pigment = mix(mix(base, eyeTint, air.y), pigmentMap,
+            mix(0.40 + 0.29 * bank.w, 1.0, regional) * confidence);
+          vec3 dye = mix(pigment, head, (0.16 + 0.59 * brim) * (1.0 - lower) * (1.0 - 0.57 * regional));
+          dye *= 1.0 - lower * (0.13 + 0.12 * air.y);
+          vec3 ambient = mix(vec3(0.048, 0.068, 0.133), vec3(0.152, 0.19, 0.295), openness);
           float exposed = 1.0 - smoothstep(-0.2, 1.7, signedEdge);
-          vec3 silver = (0.15 + 0.24 * forward) * exposed * head;
+          float powder = 1.0 - (0.46 - 0.26 * forward) * exp(-2.2 * vapor);
+          vec3 silver = (0.045 + 0.46 * forward * forward) * exposed * head;
           local = 0.009 * hazeColor + (1.0 - inner) * (flux * ambient * (vec3(0.45) + 0.63 * dye)
-            + direct * phase * (dye + silver) * (0.91 + 0.22 * grain));
+            + direct * phase * (dye + silver) * (0.98 + 0.19 * grain) * powder);
           // Retain the warm/cold circulation signature in light bounced
           // off the deep deck. Deposit this only where there is vapour.
-          vec3 diffuse = (flux + vec3(0.008)) * deck.color * (0.78 + 0.21 * openness);
-          local = mix(local, diffuse, wideView * (0.38 + 0.47 * lower));
+          float illumination = 0.86 + 0.12 * openness + 0.11 * beam + 0.05 * brim;
+          vec3 diffuse = reflected * illumination;
+          float indirect = mix(0.08 * confidence + 0.70 * unresolved, 0.25 * confidence + 0.68 * unresolved, lower);
+          local = mix(local, diffuse, indirect);
           // Cold scattered light on the nightward ascent. No direct
           // sunlight through the planet and no rim outside the volume.
-          float bounce = (1.0 - wideView) * (0.35 + exposed + 0.43 * grain);
-          local += hazeColor * (0.018 + 0.026 * bounce) * (1.0 - wideView) + discharge(p, grain);
+          float bounce = 0.35 + exposed + 0.43 * grain;
+          local += hazeColor * (0.014 + 0.024 * bounce) * (1.0 - regional) + discharge(p, grain);
           // Nearby condensate changes the visible free path as we enter
           // a tower. Remain in the body frame even when flying backwards.
           if (t < 0.009 && signedEdge > -0.32) {
@@ -377,20 +420,28 @@ export function giantFunctions(gpu) {
         vec4 stream = field(d * 10.1 + shift);
         float sheet = abs(h - 13.4 - 0.36 * air.x - 2.8 * (stream.b - 0.5));
         if (sheet < 3.0) {
-          vec3 q = p + 0.006 * stream.arg - vec3(-d.z, 0.0, d.x) * (h * (0.0016 + air.w * 0.00064));
-          vec4 wisp = field(q * vec3(23.0, 93.0, 23.0) + shift + 0.28 * stream.rgb);
-          vec4 threads = field(q * vec3(57.0, 312.0, 57.0) + 0.36 * wisp.gbr + shift);
-          float strands = wisp.b + 0.76 * (wisp.a - 0.5) + 0.78 * (threads.r - 0.5);
-          float thin = smoothstep(0.57, 0.91, strands + 0.08 * air.z) * smoothstep(0.22, 0.72, stream.r);
-          ice = 0.073 * thin * (1.0 - smoothstep(0.0, 3.0, sheet));
+          // Anchor the streaks to the local jet. Sweeping their entire
+          // height through one zonal offset smears a bright comb over the
+          // eye, most visible in projection against a dark methane deck.
+          vec3 east = vec3(-d.z, 0.0, d.x);
+          vec3 bend = stream.arg - vec3(0.5);
+          float shear = air.w * (0.0026 + (h - 13.4) * 0.00032);
+          vec3 q = p + 0.011 * bend - east * shear;
+          vec4 wisp = field(q * vec3(19.0, 54.0, 19.0) + shift + 0.32 * stream.rgb);
+          vec3 fold = 0.42 * wisp.bra + 0.25 * bend;
+          vec4 threads = field(q.zxy * vec3(72.0, 72.0, 246.0) + fold + shift);
+          float strands = 0.65 * (wisp.b - 0.5) + wisp.a + 0.54 * (threads.r - 0.5);
+          float thin = smoothstep(0.55, 0.94, strands + 0.08 * air.z) * smoothstep(0.26, 0.72, stream.r);
+          ice = 0.043 * thin * (1.0 - smoothstep(0.0, 3.0, sheet)) * (1.0 - 0.78 * air.y);
         }
       }
     }
     float density = vapor + haze + lowerHaze + ice;
-    vec3 source = (scattering * haze + 0.022 * hazeColor * lowerHaze
+    vec3 underLight = mix(0.022 * hazeColor, reflected, unresolved);
+    vec3 source = (scattering * haze + underLight * lowerHaze
       + local * vapor + (vec3(0.02) + flux * 1.20) * ice) / max(0.000001, density);
     float tau = density * (1000.0 * span * segment);
-    float absorb = 1.0 - exp(-tau * pathWeight);
+    float absorb = 1.0 - exp(-tau);
     accum += trans * absorb * source;
     if (arcPower > 0.0 && arc.x <= entry + endT * span) {
       accum += vec3(0.49, 0.74, 1.0) * trans * arcPower;
@@ -400,10 +451,14 @@ export function giantFunctions(gpu) {
     if (trans < 0.002) { trans = 0.0; break; }
     if (s >= 1.0) { break; }
   }
-  float alpha = 1.0 - trans;
+  // Close the deep end of a descending path. Behind broken banks the
+  // sightline ends in gas, independently of any backing mesh or the stars.
+  float remainingGas = trans * (1.0 - smoothstep(0.98, 1.0, length(start + chord)));
+  accum += remainingGas * (0.022 * hazeColor);
+  float alpha = 1.0 - trans + remainingGas;
   vec3 color = accum / max(0.0001, alpha);
   float deep = 1.0 - smoothstep(0.965, 0.987, radius);
-  return vec4(mix(color, deepColor, deep), mix(alpha, 1.0, deep));
+  return vec4(mix(color, deepColor, deep), mix(alpha, 1.0, deep) * uBlend);
 `);
   if (!gpu) return code;
   return code.replace(/\b(float|vec[34]|Deck) (\w+) =/g, 'var $2 =')
