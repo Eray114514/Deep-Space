@@ -6789,6 +6789,7 @@ const exteriorWarmups = new WeakMap();
 let exteriorGraceFrames = 12;
 
 const stagedMeshes = new WeakSet();
+const preparedGiantSystems = new WeakSet();
 function stageStaticMesh(world, root, budget) {
   if (!root || stagedMeshes.has(root)) return true;
   try {
@@ -6819,9 +6820,16 @@ function prepareExterior(root) {
 function stageApproachResources(ports, world, planet, alt) {
   const budget = Math.min(1024 * 1024, 4 * 1024 * 1024 - world.uploadBytes);
   if (budget < 4) return;
-  if (state === 'space' && planet?.isGasGiant && alt < planet.R * 0.46 && !planet.volume?.visible) {
+  // Compile the shared disk before it fills the view, even if the player
+  // is facing away. Allow the fastest approach time to prepare the volume
+  // without holding up a visible ring while its pipeline is compiling.
+  if (state === 'space' && planet?.isGasGiant && !exteriorWarmups.has(planet.mesh)) {
+    prepareExterior(planet.mesh);
+    return;
+  }
+  if (state === 'space' && planet?.isGasGiant && alt < planet.R * 0.82 && !planet.volume?.visible) {
     const volume = prepareGiantVolume(planet);
-    if (!prepareExterior(volume) || !stageStaticMesh(world, volume, budget)) return;
+    if (prepareExterior(volume) && !stageStaticMesh(world, volume, budget)) return;
   }
   if (state === 'space' && planet?.ring?.debris?.stageApproach(prepareExterior,
       part => stageStaticMesh(world, part, budget))) return;
@@ -6857,6 +6865,14 @@ function stageApproachResources(ports, world, planet, alt) {
     if (!stageStaticMesh(world, surfaceGameplay.fpBody?.mesh, budget)
         || !stageStaticMesh(world, surfaceWeapons.models[surfaceWeapons.index]?.group, budget)
         || !stageStaticMesh(world, surveyUnits.fleet && surveyUnits.root, budget)) return;
+  }
+  // With the immediate approach clear, compile one representative of
+  // the system's shared weather program. No texture or mesh uploads here.
+  const system = universe.system;
+  if (state === 'space' && system?.built && !preparedGiantSystems.has(system)) {
+    preparedGiantSystems.add(system);
+    const giant = system.planets.find(body => body.isGasGiant);
+    if (giant) prepareExterior(giant.mesh);
   }
 }
 

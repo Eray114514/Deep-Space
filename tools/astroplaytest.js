@@ -132,6 +132,14 @@ try {
   const gasIndex = (await page.evaluate('NMS.planets()')).find((body) => body.isGasGiant).i;
   check(await page.evaluate((index) => NMS.land(index), gasIndex) === false, 'gas giants never accept landing');
   await page.evaluate((index) => NMS.teleport(index, 1.35), gasIndex);
+  // A cold WebGPU draw can still be compiling beneath a visible atmosphere.
+  await page.waitForFunction(index => {
+    const { universe, nodePipeline } = NMS._internals;
+    if (!nodePipeline.framePacer) return true;
+    const material = universe.system.planets[index].terrainMaterial;
+    const variants = nodePipeline.world?.materials?.get(material)?.pipelines;
+    return variants && [...variants.values()].some(entry => entry.pipeline);
+  }, gasIndex);
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(proofDir, 'gas-giant-orbit.png') });
   await page.evaluate((index) => NMS.teleport(index, -0.2), gasIndex);

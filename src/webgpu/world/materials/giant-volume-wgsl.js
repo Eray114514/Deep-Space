@@ -1,20 +1,20 @@
+import { weatherFunctions, weatherLayout, weatherMembersWGSL } from '../../../giant-cloud-belts.js';
 import { giantFunctions } from '../../../giant-volume-shaders.js';
 import { ringShadowWGSL, ringShadowUniformLayout } from '../../post/common/ring-shadow-wgsl.js';
 
-const layout = [
-  ['uEye', 'vec3f'], ['uRadius', 'f32'], ['uSunA', 'vec3f'], ['uIce', 'f32'],
-  ['uSunB', 'vec3f'], ['uSeed', 'f32'], ['uFluxA', 'vec3f'], ['uPhase', 'f32'],
-  ['uFluxB', 'vec3f'], ['uBlend', 'f32'], ...ringShadowUniformLayout,
-];
+const layout = [...weatherLayout, ['uBlend', 'f32'], ...ringShadowUniformLayout];
 
 const code = /* wgsl */`
 struct GiantVolume {
-${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}
+${weatherMembersWGSL(layout)}
 }
 @group(2) @binding(0) var<uniform> U: GiantVolume;
 @group(2) @binding(1) var uCloud: texture_3d<f32>;
 @group(2) @binding(2) var uCloudSampler: sampler;
+@group(2) @binding(3) var uPattern: texture_3d<f32>;
+@group(2) @binding(4) var uPatternSampler: sampler;
 ${ringShadowWGSL}
+${weatherFunctions(true)}
 ${giantFunctions(true)}
 struct VOut {
   @builtin(position) position: vec4f,
@@ -39,7 +39,10 @@ struct VOut {
 export function portGiantVolume(material) {
   material.userData.wgslWorld = {
     code, layout, uniforms: material.uniforms, attributes: [['position']],
-    textures: [{ binding: 1, uniform: 'uCloud', kind: '3d', sampler: { binding: 2 } }],
+    textures: [
+      { binding: 1, uniform: 'uCloud', kind: '3d', sampler: { binding: 2 } },
+      { binding: 3, uniform: 'uPattern', kind: '3d', sampler: { binding: 4 } },
+    ],
     phase: 'transparent', castShadow: false,
     state: { depthTest: true, depthWrite: false, cullMode: 'front', blend: 'alpha' },
   };

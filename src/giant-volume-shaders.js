@@ -8,20 +8,6 @@ export function giantFunctions(gpu) {
   }
   const sample = gpu ? 'textureSampleLevel(uCloud, uCloudSampler, q, 0.0)' : 'textureLod(uCloud, q, 0.0)';
   const code = fn('vec4', 'field', 'vec3 q', ' return ' + sample + '; ')
-    + fn('float', 'giantTop', 'vec3 d', `
-  float jets = sin(d.y * 39.0 + 1.8 * sin(d.x * 9.0 + d.z * 5.0 + uPhase) + uSeed);
-  float ridge = sin(d.z * 21.0 - d.x * 7.0 + d.y * 16.0 - uPhase);
-  return jets * 0.0021 + ridge * 0.0013;
-`)
-    + fn('vec3', 'giantLight', 'vec3 p, vec3 ray, vec3 sun, vec3 flux', `
-  float mu = dot(p, sun);
-  float horizon = smoothstep(-0.15, 0.32, mu);
-  float dusk = 1.0 - smoothstep(-0.12, 0.24, mu);
-  float forwardGlow = pow(max(dot(ray, sun), 0.0), 8.0);
-  vec3 tint = mix(vec3(1.0), vec3(1.28, 0.55, 0.25), dusk);
-  return flux * tint * horizon * ringShadowTransmission(p * uRadius, sun)
-    * (0.32 + 0.87 * max(mu, 0.0) + 0.38 * forwardGlow);
-`)
     + fn('vec3', 'interior', 'vec3 eye, vec3 ray, vec3 shift', `
   // In the opaque interior a ray samples only its local mean free path.
   // Cartesian flow remains continuous across the centre and the poles.
@@ -76,12 +62,17 @@ export function giantFunctions(gpu) {
   float exterior = smoothstep(0.996, 1.026, radius);
   float limit = mix(0.05, 0.062 / sqrt(0.014 + slope * slope), exterior);
   float span = min(leave - entry, limit);
-  float focusT = clamp(-b - sqrt(max(0.0, 1.0 - impact2)), entry, leave);
-  vec3 pole = normalize(eye + ray * focusT);
-  vec3 incident = giantLight(pole, ray, uSunA, uFluxA) + giantLight(pole, ray, uSunB, uFluxB);
+  // Evaluate the pressure column once, at the entry into the visible
+  // bank. Soften the tangent and keep a finite look-ahead inside it.
+  float grazing = 1.0 - impact2;
+  float root = sqrt(0.5 * (grazing + sqrt(grazing * grazing + 0.000025)));
+  float focusT = clamp(-b - root, entry, leave);
+  float nearT = min(leave, 0.006);
+  float probeT = mix(nearT, max(nearT, focusT), smoothstep(0.996, 1.012, radius));
+  vec3 pole = normalize(eye + ray * probeT);
+  Deck deck = weatherDeck(pole, probeT * 0.0014);
+  vec3 incident = giantSun(pole, ray);
   vec3 hazeColor = mix(vec3(0.51, 0.59, 0.71), vec3(0.26, 0.5, 0.76), uIce);
-  vec3 ochre = mix(vec3(0.46, 0.24, 0.118), vec3(0.041, 0.143, 0.34), uIce);
-  vec3 chalk = mix(vec3(0.97, 0.85, 0.67), vec3(0.44, 0.76, 0.94), uIce);
   vec3 accum = vec3(0.0);
   float trans = 1.0;
   float previous = entry;
@@ -93,9 +84,8 @@ export function giantFunctions(gpu) {
     previous = endT;
     vec3 p = eye + ray * t;
     float r = length(p);
-    vec3 d = p / max(0.1, r);
-    float h = r - 1.0 - giantTop(d);
-    float mist = (1.0 - smoothstep(-0.001, 0.023, h)) * 12.0;
+    float h = r - 1.0 - deck.height;
+    float mist = (1.0 - smoothstep(-0.001, 0.023, h)) * 4.6;
     float column = 0.0;
     vec3 source = hazeColor * (vec3(0.011) + incident * 0.68);
     if (h < 0.014) {
@@ -110,15 +100,17 @@ export function giantFunctions(gpu) {
         + (fine.r - 0.5) * 0.003 + (fine.g - 0.5) * 0.0015 + detail * 0.003;
       float delta = h - relief;
       float cover = 1.0 - smoothstep(-0.005, 0.005, delta);
-      float belt = smoothstep(0.2, 0.8, banks.a * 0.63 + 0.37 * rolls.r);
-      vec3 pigment = mix(ochre, chalk, belt);
+      vec3 pigment = deck.color;
       float crest = smoothstep(-0.002, 0.005, h) * smoothstep(0.27, 0.74, fine.r);
-      vec3 cloud = mix(pigment, vec3(1.0, 0.96, 0.90), crest * 0.88);
-      float illumination = smoothstep(-0.026, 0.002, h) * (0.15 + 0.85 * smoothstep(-0.005, 0.003, delta));
+      // Lower pressure in the eye reveals a warmer or darker deck.
+      // Keep local billows at full contrast where the jet opens up.
+      float window = smoothstep(0.42, 1.0, deck.density);
+      vec3 cloud = mix(pigment, vec3(1.0, 0.96, 0.90), crest * (0.09 + 0.24 * window));
+      float illumination = smoothstep(-0.026, 0.002, h) * (0.56 + 0.44 * smoothstep(-0.005, 0.003, delta));
       float shape = 0.28 + 0.37 * rolls.g + 0.56 * fine.a + 0.33 * fine.r + detail * 0.62;
-      column = cover * (140.0 + 280.0 * rolls.g) + 190.0 * (1.0 - smoothstep(-0.021, -0.009, h));
+      column = deck.density * cover * (140.0 + 280.0 * rolls.g) + 190.0 * (1.0 - smoothstep(-0.021, -0.009, h));
       vec3 diffuse = vec3(0.009, 0.014, 0.027) * (0.68 + rolls.g)
-        + cloud * incident * (illumination * shape);
+        + cloud * incident * (illumination * (0.36 + 0.83 * shape));
       source = mix(source, diffuse, column / max(0.001, mist + column));
     }
     float absorb = 1.0 - exp(-stepSize * (mist + column));
@@ -132,7 +124,7 @@ export function giantFunctions(gpu) {
   return vec4(mix(color, deepColor, deep), mix(alpha, 1.0, deep));
 `);
   if (!gpu) return code;
-  return code.replace(/\b(float|vec[34]) (\w+) =/g, 'var $2 =')
+  return code.replace(/\b(float|vec[34]|Deck) (\w+) =/g, 'var $2 =')
     .replace(/\bfloat\b/g, 'f32').replace(/\bvec([34])\b/g, 'vec$1f')
     .replace(/int (\w+) = 0/g, 'var $1 = 0')
     .replace(/\bu[A-Z]\w*/g, name => name === 'uCloud' || name === 'uCloudSampler' ? name : 'U.' + name);
