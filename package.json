@@ -23,6 +23,8 @@
     "test:terrain": "node tools/sanity.js",
     "test:smoke": "node tools/browsertest.js",
     "test:photo": "node tools/photomodetest.js",
+    "test:flight-photo": "node tools/flightshottest.js",
+    "test:flight-weather": "node tools/weatheraudiotest.js && node tools/weather-flight-test.js",
     "test:radio": "node tools/radiotest.js && node tools/radioplaytest.js",
     "test:fsr": "node tools/fsr/fsr-test.js",
     "test:webgpu": "node tools/webgpu-parity/m1-hosttest.js && node tools/webgpu-parity/wgsl-pass-uniformtest.js && node tools/webgpu-parity/reversed-depthtest.js && node tools/webgpu-parity/atmosphere-paritytest.js && node tools/webgpu-parity/lite-cloud-paritytest.js && node tools/webgpu-parity/gtao-paritytest.js && node tools/webgpu-parity/black-hole-paritytest.js && node tools/webgpu-parity/portal-composite-paritytest.js && node tools/webgpu-parity/transit-paritytest.js && node tools/webgpu-parity/grade-paritytest.js && node tools/webgpu-post/bloom-paritytest.js && node tools/webgpu-post/smaa-paritytest.js && node tools/webgpu-world/standard-paritytest.js",
@@ -114,7 +116,7 @@
     "test:cloud-fading-resources:gpu": "node tools/cloudfadingresourcegputest.js",
     "test:ship": "node tools/halcyon-playtest.js && node tools/shipdynamicstest.js",
     "test:pac9": "node tools/pac9viewmodeltest.js",
-    "test:rain": "node tools/rainvisualtest.js"
+    "test:rain": "node tools/weatherfilmtest.js && node tools/rainvisualtest.js"
   },
   "devDependencies": {
     "@gltf-transform/cli": "^4.3.0",

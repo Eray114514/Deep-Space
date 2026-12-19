@@ -3116,7 +3116,9 @@ async function closeStarMap(restoreInput = true) {
 window.addEventListener('ui-sound', (event) => audio.playUi?.(event.detail));
 
 function photoAnchorBodyForState() {
-  if (state === 'space') return null;
+  // An armed shutter advances the weather clock. At atmospheric altitudes
+  // the paused aircraft and the free lens must share the same rotating frame.
+  if (state === 'space' && !(nearest && nearestAlt < nearest.atmoHeight * 0.24)) return null;
   const candidate = state === 'walk' ? walkCtl.planet
     : state === 'skydive' ? skydiveCtl.planet
       : (state === 'landed' || state === 'shipwalk') ? (ship.parkedPlanet || nearest)
@@ -3291,7 +3293,8 @@ function canEnterPhotoMode() {
 const photoMode = new PhotoMode({
   host: {
     share: shareScenery,
-    canArm: () => !scenicVisit && !!nearest?.weatherField?.synoptic,
+    canArm: () => !scenicVisit && !!photoEntry?.body?.weatherField?.synoptic
+      && nearestAlt < photoEntry.body.atmoHeight * 0.22,
     validateView: validateScenery,
     cut: () => { cutFrame = frameNo; nodePipeline.invalidateTemporalHistory('shot-cut'); },
     ready: photoReady,
@@ -3390,12 +3393,14 @@ function enterPhotoMode() {
     skydiveRigVisible: Boolean(skydiveCtl.rig?.root.visible),
     fov: camera.fov,
     hours: celestialClock.hours,
+    clockPersist: celestialClock.persist,
     body,
     seaBodyId: seaBody && hasDiveableOcean(seaBody) ? seaBody.bodyId : null,
     underwater,
     state,
   };
 
+  celestialClock.persist = false;
   const posAnchor = new THREE.Vector3();
   const quatAnchor = new THREE.Quaternion();
   const upAnchor = new THREE.Vector3();
@@ -3460,6 +3465,7 @@ function exitPhotoMode() {
       universe.update(nav.pos, false, entry.hours);
       universe.updateRelative(nav.pos);
     }
+    celestialClock.persist = entry.clockPersist;
     camera.fov = entry.fov;
     camera.updateProjectionMatrix();
     document.body.classList.toggle('hide-hud', entry.hideHud);

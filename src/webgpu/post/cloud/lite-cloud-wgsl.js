@@ -462,24 +462,31 @@ fn strikeLight(ro: vec3f, rd: vec3f, limit: f32) -> f32 {
   let y = cross(up,x);
   let seed = dot(round(up * 1600.0),vec3f(0.33,1.71,0.82));
   let plane = up - rd * dot(up,rd);
-  let s = clamp(dot(point,plane) / max(0.01,dot(plane,plane)) / lengthM,0.0,1.0);
+  let s = dot(point,plane) / max(0.01,dot(plane,plane)) / lengthM;
+  if (s < -0.02 || s > 1.02) { return 0.0; }
+  let across = normalize(cross(up,rd) + vec3f(1e-7));
   var energy = 0.0;
-  let size = max(1.7,t * 0.0016);
+  let size = max(1.7,t * 0.00125);
   for (var k = 0; k < 4; k++) {
     let root = 0.16 * f32(k);
     let v = clamp((s - root) / 0.41,0.0,1.0);
     var bend = leaderPoint(s,seed);
     if (k > 0) {
       if (s <= root || s >= root + 0.41) { continue; }
-      bend = leaderPoint(root,seed) + 0.54 * leaderPoint(v,seed + f32(k))
-        + vec2f(select(-0.2,0.23,k == 2),0.17 * cos(f32(k) * 3.0)) * v;
+      let spread = f32(k) * 2.0944 + seed;
+      bend = leaderPoint(root,seed) + 0.66 * leaderPoint(v,seed + f32(k))
+        + vec2f(cos(spread),sin(spread)) * 0.32 * v;
     }
     let tip = point + (x * bend.x + y * bend.y - up * s) * lengthM;
     let dist = dot(rd,tip);
     if (dist <= 0.0 || dist > limit) { continue; }
-    let delta = length(tip - rd * dist) / size;
+    // At a given projected height, only the transverse miss distance
+    // controls brightness. Counting depth changes as misses dotted the arc.
+    let vertical = max(-s,s-1.0) * lengthM;
+    let projected = length(vec2f(dot(tip,across),max(vertical,0.0)));
+    let delta = mix(length(tip-rd*dist),projected,smoothstep(0.01,0.12,dot(plane,plane))) / size;
     let glow = 3.4 * exp(-0.76 * delta * delta) + 0.27 * exp(-0.2 * delta);
-    energy += glow * select(0.4 * (1.0 - v),1.0,k == 0);
+    energy += glow * select(0.68 * (1.0 - v*v),1.0,k == 0);
   }
   return energy * exp(-max(0.0,t) / 28500.0) * U.uFlash.w;
 }
