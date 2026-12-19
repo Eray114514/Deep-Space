@@ -1,3 +1,4 @@
+import { weatherFilm } from './weather/precipitation.js';
 // Warp-flight visuals. The old world-space LineSegments and a separate DOM
 // pulse overlay never formed one image: lines crossed depth layers while the
 // screen tint sat above the ship. This shader is inserted before the foreground
@@ -822,6 +823,13 @@ export class Ship {
     const blink = (t % 1.3) < 0.09 ? 3.2 : 0.05;
     for (const s of this.ext.strobes) s.material.emissiveIntensity = blink;
     for (const glow of this.ext.strobeGlows || []) glow.material.opacity = blink > 1 ? 0.95 : 0;
+
+    const fog = Math.max(weatherFilm.uMist.value.w, weatherFilm.uFilm.value.y * 0.27);
+    for (const { sprite, source, gain } of this.ext.mistLights || []) {
+      const energy = source ? (source.visible ? source.material.opacity : 0) : (parked ? 0 : power);
+      sprite.material.opacity = fog * energy * gain;
+      sprite.visible = sprite.material.opacity > 0.002 && !this.onFlightDeck;
+    }
 
     /* cargo-ramp containment field seals vacuum when open in space, and powers
        down once landed in atmosphere so the ramp doorway is unobstructed */

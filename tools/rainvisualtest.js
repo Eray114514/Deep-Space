@@ -4,7 +4,7 @@
 //
 //   node tools/rainvisualtest.js [--gpu] [--out dir] [--rain 0.8] [--time 15]
 import { mkdirSync } from 'node:fs';
-import { launchBrowser } from './browser.js';
+import { launchTestBrowser, openTestGame } from './test-renderer.js';
 import { startServer } from './server.js';
 
 const argv = process.argv.slice(2);
@@ -19,7 +19,7 @@ let failures = 0;
 const check = (ok, message) => { console.log(`${ok ? 'PASS' : 'FAIL'}: ${message}`); if (!ok) failures++; };
 
 const { server, port } = await startServer(0);
-const browser = await launchBrowser(gpu ? { args: ['--use-angle=d3d11', '--enable-gpu'] } : {});
+const browser = await launchTestBrowser();
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
@@ -40,8 +40,8 @@ const rainState = () => page.evaluate(() => {
 
 try {
   const timeParam = time !== null ? `&time=${time}` : '';
-  await page.goto(`http://127.0.0.1:${port}/?renderer=webgl&nolock=1&nohero=1&farflora=0&buildms=25&rain=${rain}${timeParam}`);
-  await page.waitForFunction('window.NMS?.booted', null, { timeout: 120000 });
+  await openTestGame(page, `http://127.0.0.1:${port}/?nolock=1&nohero=1&farflora=0&buildms=25&rain=${rain}${timeParam}`);
+  if (!process.env.TEST_RENDERER) check((await page.evaluate(() => NMS.stats().rendererBackend)) === 'webgpu', 'default WebGPU path');
   await page.evaluate('NMS.land(0)');
   await page.waitForFunction(() => NMS.surfaceWeaponState().rendered, null, { timeout: 60000 });
   await page.waitForTimeout(gpu ? 5000 : 9000);
@@ -56,7 +56,7 @@ try {
   await page.waitForTimeout(1500);
   await page.keyboard.up('KeyW');
   const s1 = await rainState();
-  const wrap = (d) => ((d % 1040) + 1560) % 1040 - 520; // offsets wrap at 1040 m
+  const wrap = (d) => ((d % 1008) + 1512) % 1008 - 504; // offsets wrap at 1040 m
   const moved = s0.offset && s1.offset ? Math.hypot(wrap(s1.offset[0] - s0.offset[0]), wrap(s1.offset[2] - s0.offset[2])) : 0;
   check(moved > 1, `walking shifts the rain field (world-fixed, moved ${moved.toFixed(2)} m)`);
   await shot('rain-02-walked');

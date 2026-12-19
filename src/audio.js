@@ -85,7 +85,7 @@ export class FlightAudio {
     this.sfx.prewarm(['step_deck', 'step_hangar', 'step_metal', 'step_concrete',
       'step_grass', 'step_sand', 'step_snow', 'step_water',
       'rifle_shot', 'rifle_tail_out', 'rifle_dry', 'reload_magout', 'reload_magin',
-      'reload_bolt', 'shell_bounce', 'rain', 'thunder', 'wind', 'sea']);
+      'reload_bolt', 'shell_bounce', 'rain', 'rain_interior', 'thunder', 'wind', 'sea']);
 
     // Menu foley bypasses the master so it still plays while the game (and
     // therefore the master gain) is paused.
@@ -506,15 +506,57 @@ export class FlightAudio {
     this.playFootstep({ surface: 'deck', ...info });
   }
 
-  // Surface weather beds: rain intensity 0..1, and a thunder clap when the
-  // storm flashes (delayed by distance like real thunder).
-  weather({ rain = 0, lightning = 0 } = {}) {
+  // Delays run on simulation time. Never schedule a distant thunderclap
+  // directly on the audio clock: the pilot may pause or leave the planet.
+  weather({ dt = 0, body, rain = 0, cabin = 0, covered = 0, seated = false,
+    lightning = 0, distance = 0, pan = 0, turbulence = 0 } = {}) {
     if (this.disposed || !this.ready || !this.sfx) return;
-    this.sfx.loop('rain', this.paused ? 0 : Math.min(1, rain) * 0.85, 0.8);
-    if (lightning > 0.5 && !this.lightningLatched) {
+    if (this.stormBody !== body || !this.echoes) {
+      this.stormBody = body;
+      this.echoes = [];
+      this.lightningLatched = false;
+      for (const voice of this.rolls || []) voice?.stop();
+      this.rolls = [];
+    }
+    const audible = body && !this.paused;
+    const shower = audible ? Math.min(1, rain) : 0;
+    this.sfx.loop('rain', shower * (1 - 0.94 * cabin) * (covered ? 0.41 : 0.85), 0.27);
+    this.sfx.loop('rain_interior', shower * cabin * (seated ? 0.65 : 0.46), 0.38);
+    if (!audible || dt <= 0) {
+      this.rumble?.amp.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+      return;
+    }
+    if (lightning > 0.05 && !this.lightningLatched) {
       this.lightningLatched = true;
-      this.sfx.play('thunder', { delay: 0.6 + Math.random() * 2.4, gain: 0.5 + lightning * 0.4 });
-    } else if (lightning < 0.1) this.lightningLatched = false;
+      if (this.echoes.length >= 12) this.echoes.shift();
+      this.echoes.push({ delay: Math.hypot(distance, 360) / 343, pan, distance });
+    } else if (lightning < 0.015) this.lightningLatched = false;
+    for (let i = this.echoes.length - 1; i >= 0; --i) {
+      const e = this.echoes[i];
+      if ((e.delay -= dt) > 0) continue;
+      this.echoes.splice(i, 1);
+      const near = 1 / (1 + e.distance / 3100);
+      const gain = (0.19 + near * 0.94) * (1 - cabin * 0.43);
+      this.rolls = this.rolls.slice(-4);
+      this.rolls.push(this.sfx.play('thunder', { pan: e.pan * 0.83, gain, pitch: 0.75 + near * 0.5,
+        lowpass: (530 + near * 6000) * (1 - 0.7 * cabin) }));
+      this.rolls.push(this.sfx.play('thunder', { delay: 0.26 + 0.7 * (1 - near),
+        pan: e.pan * 0.31, gain: gain * 0.7, pitch: 0.67, lowpass: 390 }));
+    }
+    const ctx = this.ctx;
+    if (turbulence > 0.002 && !this.rumble) {
+      const osc = ctx.createOscillator(), amp = ctx.createGain();
+      amp.gain.value = 0;
+      osc.type = 'sine';
+      osc.connect(amp).connect(this.master);
+      osc.start();
+      this.rumble = { osc, amp };
+    }
+    if (this.rumble) {
+      const t = ctx.currentTime;
+      this.rumble.osc.frequency.setTargetAtTime(47 + 6 * Math.sin(t * 3.8), t, 0.08);
+      this.rumble.amp.gain.setTargetAtTime(0.13 * turbulence * (1 + 0.34 * Math.sin(t * 12.1)), t, 0.12);
+    }
   }
 
   update({ state, speed, atmosphere, boosting, warp, rift = 0, water = 0, underwater = false,
@@ -601,6 +643,7 @@ export class FlightAudio {
       if (!node) return;
       try { node.stop(); } catch { /* already stopped or never started */ }
     };
+    stop(this.rumble?.osc);
     stop(this.drivePressure);
     stop(this.sub);
     stop(this.warpTone);

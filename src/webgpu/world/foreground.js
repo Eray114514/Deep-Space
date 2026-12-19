@@ -1,3 +1,4 @@
+import { wetBackdrop } from '../../weather/precipitation.js';
 // ForegroundPass's layer/depth ordering, using the HDR attachments shared by
 // three and the native world renderer. A separate projection starts new depth.
 import * as THREE from 'three';
@@ -78,6 +79,16 @@ export class WorldForegroundPass {
 
   draw(renderer, scene, camera, world, target, sceneTarget, reuseColor = false, temporal = null, inputs = null, surface = null, lighting = null) {
     if (!this.enabled) return target;
+    // Sample only the weather behind the canopy. Never refract instruments
+    // or feed the glass back into itself on the next frame.
+    wetBackdrop.value = null;
+    if (wetBackdrop.enabled && this.clearDepth) {
+      this.rainView ??= new THREE.RenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+      this.rainView.setSize(target.width, target.height);
+      renderer.initRenderTarget(this.rainView);
+      renderer.copyTextureToTexture(target.texture, this.rainView.texture);
+      wetBackdrop.value = this.rainView.texture;
+    }
     const saved = renderer.getRenderTarget();
     const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
     const autoClear = renderer.autoClear;
@@ -184,6 +195,9 @@ export class WorldForegroundPass {
   }
 
   releaseTargets() {
+    if (wetBackdrop.value === this.rainView?.texture) wetBackdrop.value = null;
+    this.rainView?.dispose();
+    this.rainView = null;
     this.singleTarget?.dispose();
     this.singleTarget = null;
     this.msaaTarget?.dispose();

@@ -1,3 +1,5 @@
+import { weatherFilm } from '../../../weather/precipitation.js';
+import { paneWater } from '../../../weather/glazing.js';
 // HALCYON GLB material library. The authored finish chunks are evaluated at
 // the same stages as their ShaderLib.physical counterparts in ship/surfaces.js.
 import * as THREE from 'three/webgpu';
@@ -10,6 +12,7 @@ import { ENVMAP_CUBE_UV_LAYOUT, ENVMAP_CUBE_UV_WGSL, envMapCubeUVUniforms } from
 import { GLASS_COAT, LAMP_GAIN, SHIP_FUNCTIONS, shipFinish } from './ship-finish-chunks.js';
 
 const layout = [
+  ['uGlassWet','vec4f'], ['uMist','vec4f'], ['uRainBody','vec4f'], ['uFilm','vec4f'],
   ['diffuse', 'vec3f'], ['opacity', 'f32'], ['emissive', 'vec3f'], ['roughness', 'f32'],
   ['metalness', 'f32'], ['clearcoat', 'f32'], ['clearcoatRoughness', 'f32'], ['fog', 'f32'],
   ['useEnv', 'f32'], ['hasMap', 'f32'], ['hasEmissiveMap', 'f32'], ['doubleSide', 'f32'],
@@ -128,6 +131,7 @@ fn clearcoatDirect(light: IncidentLight, view: vec3f, n: vec3f, rough: f32) -> v
   coat.specularF90 = 1.0;
   return (saturate(dot(n, light.direction)) * light.color) * BRDF_GGX(light.direction, view, n, coat);
 }
+${paneWater}
 @fragment fn fs(i: Out, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   upperRow = (u32(i.clip.y) & 1u) == 0u;
   let vShipPaint = i.paint.rgb;
@@ -166,6 +170,15 @@ fn clearcoatDirect(light: IncidentLight, view: vec3f, n: vec3f, rough: f32) -> v
   ${chunks.emissivemap_fragment || ''}
   ${lamp ? `let vShipLampPos = i.pos;
   var emissiveGain = 1.0; ${LAMP_GAIN[lamp] || ''} totalEmissiveRadiance *= emissiveGain;` : ''}
+  ${spec && !spec.interior ? `
+  if (U.uGlassWet.x > 0.001) {
+    let facing = max(0.0,-dot(normalize(vShipNrm),U.uRainBody.xyz));
+    let wet = U.uGlassWet.x * smoothstep(-0.15,0.55,facing);
+    let stream = sin(dot(vShipPos,vec3f(67.0,0.0,39.0)) + 1.8 * sin(7.5 * vShipPos.y - U.uGlassWet.z));
+    let water = wet * (0.84 + 0.16 * stream);
+    roughnessFactor *= 1.0 - 0.59 * water;
+    diffuseColor = vec4f(diffuseColor.rgb * (1.0 - 0.23 * water), diffuseColor.a);
+  }` : ''}
   var material: PhysicalMaterial;
   material.diffuseColor = diffuseColor.rgb;
   material.diffuseContribution = diffuseColor.rgb * (1.0 - metalnessFactor);
@@ -225,6 +238,20 @@ fn clearcoatDirect(light: IncidentLight, view: vec3f, n: vec3f, rough: f32) -> v
     let Fcc = F_Schlick(vec3f(0.04), 1.0, saturate(dot(geometryClearcoatNormal, geometryViewDir)));
     outgoing = outgoing * (1.0 - U.clearcoat * Fcc) + (clearcoatSpecularDirect + clearcoatSpecularIndirect) * U.clearcoat;
   }
+  ${glass ? `
+  if (U.uGlassWet.x > 0.001) {
+    let drop = paneFilm(vShipPos,normalize(vShipNrm),length(fwidth(vShipPos)),U.uGlassWet,U.uRainBody.xyz);
+    glassOut += vec4f((min(U.uShipWinSky,vec3f(1.0)) + vec3f(0.04)) *
+      (drop.z * max(0.0,0.25 - drop.y) + 0.06 * drop.w) * U.opacity,0.0);
+  }` : ''}
+  ${!spec?.interior ? `
+  if (U.uMist.a > 0.001 || U.uFilm.w > 0.001) {
+    let wisps = 0.92 + 0.14 * sin(0.67 * vShipPos.z - U.uFilm.z * 1.8 + sin(vShipPos.x * 0.74));
+    let mist = 1.0 - exp(-max(0.0,length(vViewPosition) - 2.0) * U.uMist.w * wisps * 0.033);
+    let air = max(vec3f(0.015),U.uMist.rgb * 0.61) + vec3f(0.6,0.8,1.0) * U.uFilm.w;
+    outgoing = mix(outgoing + vec3f(0.15,0.21,0.39) * U.uFilm.w,air,mist);
+    glassOut = vec4f(mix(glassOut.rgb,air * glassOut.a,mist),glassOut.a);
+  }` : ''}
   if (U.fog > 0.5) { outgoing = applyFog(outgoing, vViewPosition.z); }
   return ${glass ? 'glassOut' : 'vec4f(outgoing, 1.0)'};
 }`;
@@ -264,7 +291,7 @@ export function portShipSurface(material, spec = null, lamp = null, glass = fals
     uniforms: {
       normalScale: { get value() { return material.normalScale; } },
       normalMap: { get value() { return material.normalMap; } },
-      ...shipAmbient, ...shipEngine, ...probeFrame, ...envUniforms,
+      ...weatherFilm, ...shipAmbient, ...shipEngine, ...probeFrame, ...envUniforms,
       ...(spec?.contact ? { finishGrain: { value: finishTexture() } } : {}),
       envMapRotation: { get value() { return (box() ? probeUniforms : envUniforms).envMapRotation.value; } },
       diffuse: { get value() { return material.color; } },

@@ -1,3 +1,5 @@
+import { weatherFilm } from '../../../weather/precipitation.js';
+import { rainFilmWGSL } from './rain-film-wgsl.js';
 // Line-for-line WGSL translation of the terrain surface program for the WGSL
 // world renderer (migration C2, docs/engine-webgpu.md): planet.terrainMaterial,
 // a MeshStandardMaterial patched by applyTerrainDetail (src/shaders-webgl.js)
@@ -47,6 +49,7 @@ const NEAR_LAYERS = NEAR_SCANS.length;
 
 // Material uniform block U, in declaration order (only what the program reads).
 export const TERRAIN_LAYOUT = [
+  ['uFilm', 'vec4f'],
   ['diffuse', 'vec3f'], ['opacity', 'f32'], ['emissive', 'vec3f'], ['roughness', 'f32'],
   ['metalness', 'f32'], ['fog', 'f32'],
   ['uLandingPad', 'vec4f'], ['uLandingRadius', 'f32'],
@@ -299,6 +302,7 @@ fn terrainHash(pIn: vec3f) -> f32 {
   p += dot(p, p.yzx + 33.33);
   return fract((p.x + p.y) * p.z);
 }
+${rainFilmWGSL}
 fn terrainField(p: vec3f) -> f32 {
   let cell = floor(p);
   let f = fract(p);
@@ -1669,20 +1673,42 @@ struct VOut {
         + (terrainField(vLocalPos.zxy * 0.00027 + 1.9) - 0.5) * 0.9;
       diffuseColor = vec4f(diffuseColor.rgb * (vec3f(1.0) + roam * vec3f(0.62, 0.42, 0.06) * roamK), diffuseColor.a);
     }
+    // Continue the regional colour through the last survey page. Use
+    // slanted, warped bedding in planet coordinates, never a face tangent
+    // or a patch UV. Exposed ridges shed snow into blue compacted channels.
+    let aerial = smoothstep(410.0,2250.0,viewDist) * (1.0-smoothstep(54000.0,145000.0,viewDist));
+    if (aerial > 0.001 && (U.uHasSea < 0.5 || hgt > U.uT0)) {
+      let crown = smoothstep(0.055,0.235,slope);
+      let q = vLocalPos;
+      let drift = terrainField(q.yzx * 0.00052 + 6.32);
+      let tilt = hgt + dot(q,vec3f(0.095,-0.068,0.051)) + 165.0 * drift;
+      let folds = terrainField(vec3f((q.x-q.z)*0.0019,tilt*0.0061,(q.y+q.z)*0.0024));
+      let stream = terrainField(q.zxy * 0.00087 + 1.8 * folds);
+      let closeShore = U.uHasSea * (1.0-smoothstep(2.0,95.0,hgt-U.uT0)) * (1.0-crown);
+      let tail = smoothstep(0.40,0.72,stream + (drift-0.5)*0.42) * (1.0-crown);
+      let oak = canopyPaint * (0.45 * (drift-0.5) + 0.38 * (stream-0.5));
+      let plane = crown * (1.0-canopyPaint) * (folds - 0.44) * (1.0-gSnowW);
+      let split = 1.0 - smoothstep(0.012,0.091,abs(folds + (stream-0.5)*0.31 - 0.48));
+      let ice = max(gSnowW,U.uIceSurface) * (0.29*tail + 0.58*split*smoothstep(0.012,0.12,slope));
+      let delta = plane * vec3f(0.57,0.43,0.31) + oak * vec3f(0.71,0.62,0.38)
+        - ice * vec3f(0.49,0.28,0.11) + closeShore * (1.0-gSnowW)
+          * mix(vec3f(0.14,0.075,0.015),vec3f(-0.19,-0.12,-0.075),tail);
+      diffuseColor = vec4f(diffuseColor.rgb * (vec3f(1.0) + delta * aerial),diffuseColor.a);
+    }
     // Same planet-fixed material in ordinary country and the survey. Carry
     // the beds underneath the scans, and let snow, canopy and water own
     // their surfaces. Only the unresolved rock and soil change the BRDF.
-    if (U.uBed.x > 0.0 && viewDist < 13500.0 && (U.uHasSea < 0.5 || hgt > U.uT0)) {
+    if (U.uBed.x > 0.0 && viewDist < 26500.0 && (U.uHasSea < 0.5 || hgt > U.uT0)) {
       let bed = terrainBed(nd,viewDist,pixelMetres);
       let coast = mix(1.0,smoothstep(0.0,24.0,hgt-U.uT0),U.uHasSea);
-      let fade = (1.0-smoothstep(6400.0,13500.0,viewDist))*(1.0-smoothstep(60.0,180.0,pixelMetres));
+      let fade = (1.0-smoothstep(7800.0,24500.0,viewDist))*(1.0-smoothstep(60.0,180.0,pixelMetres));
       let strength = bed.weight*coast*fade*(1.0-gSnowW)*(1.0-canopyPaint)*(1.0-gNearK*0.68);
       let stone = bed.pigment.a;
       let silt = bed.cover.g;
       let meadow = bed.cover.b;
       // Sky visibility is the projected solid angle above the local
       // skyline. Unlike surface pigment it remains on snow and canopy.
-      let lightK = bed.weight * coast * (1.0-smoothstep(8600.0,13500.0,viewDist));
+      let lightK = bed.weight * coast * (1.0-smoothstep(10400.0,26500.0,viewDist));
       let mu = dot(nd,U.uCanopySun);
       let horizon = bed.light.x;
       let sun = 1.0 - 0.88 * smoothstep(0.012,0.115,horizon - max(0.0,mu));
@@ -1850,6 +1876,25 @@ struct VOut {
     let scanPerturb = U.uScanFrame[0] * gScanSlope.x + U.uScanFrame[1] * gScanSlope.y;
     normal = normalize(normal + (scanPerturb + bedSlope) * U.uTerrainViewToLocal);
   }
+  var pool = 0.0;
+  let wet = U.uFilm.x * (1.0 - smoothstep(140.0,720.0,length(vViewPosition))) * (1.0 - gSnowW);
+  if (wet > 0.001) {
+    // Surface chart in metres. Only low, flat parts of the material collect a film.
+    let st = U.uScanPhase[0];
+    let uv = scanChart.xy + (st.xy + U.uScanTile[0].xy) / st.w;
+    let flat = smoothstep(0.955,0.999,dot(normalize(vLocalNrm), normalize(vLocalPos)));
+    let basin = terrainField(vec3f(uv * 0.64,4.71)) * 0.69 + terrainField(vec3f(uv * 2.71,1.3)) * 0.31;
+    let depression = basin - 0.086 * min(length(gScanSlope),1.0);
+    pool = smoothstep(0.73,0.83,depression + 0.31 * wet) * flat * wet
+      * (1.0 - 0.83 * gGrassCanopy) * (1.0 - smoothstep(14.0,50.0,length(vViewPosition)));
+    diffuseColor = vec4f(diffuseColor.rgb * (1.0 - vec3f(0.37,0.34,0.31) * wet - 0.15 * pool),1.0);
+    roughnessFactor = mix(roughnessFactor * (1.0 - 0.35 * wet),0.105,pool);
+    if (pool > 0.005) {
+      let wave = rainWave(uv,U.uFilm.z,U.uFilm.y);
+      let radial = normalize(vLocalPos) + U.uScanFrame[0] * wave.x + U.uScanFrame[1] * wave.y;
+      normal = normalize(mix(normal,normalize(radial * U.uTerrainViewToLocal),pool));
+    }
+  }
   var material: PhysicalMaterial;
   material.diffuseColor = diffuseColor.rgb;
   material.diffuseContribution = diffuseColor.rgb * (1.0 - metalnessFactor);
@@ -1874,7 +1919,7 @@ ${SURFACE_LIGHTING_WGSL}
   // Seen from the air its floor is the dark between the crowns: nearly all of
   // the sun is kept off it, and what light it has left is off trunks and
   // litter, warm, not the blue of open sky.
-  var fragColor = vec4f(outgoingLight + reflectedLight.indirectDiffuse
+  var fragColor = vec4f(outgoingLight + U.uFilm.w * diffuseColor.rgb * vec3f(0.74,0.91,1.31) + reflectedLight.indirectDiffuse
     * (vec3f(-0.50, -0.38, -0.62) * gWoodShade + vec3f(0.10, -0.06, -0.17) * gWoodSun)
     - (reflectedLight.directDiffuse + reflectedLight.directSpecular) * (0.80 * gWoodSun)
     // A canopy is not flat ground. Its crowns stand in one another's way: the
@@ -1885,6 +1930,11 @@ ${SURFACE_LIGHTING_WGSL}
     diffuseColor.a);
   fragColor = vec4f(fragColor.rgb - blockedSky * min(fragColor.rgb,reflectedLight.indirectDiffuse)
     + basinBounce * U.air_uSunColor0 * U.air_uSunEnergy0 * gStarVis0,fragColor.a);
+  if (pool > 0.001) {
+    let grazing = pow(1.0 - saturate(dot(normal,normalize(vViewPosition))),4.0);
+    let fill = reflectedLight.indirectDiffuse * vec3f(1.5,1.77,2.1) + vec3f(0.025,0.031,0.038);
+    fragColor = vec4f(fragColor.rgb + fill * pool * (0.32 + 3.2 * grazing),1.0);
+  }
   // linearToOutputTexel: identity into the linear HDR frame target.
   if (U.fog > 0.5) {
     fragColor = vec4f(applyFog(fragColor.rgb, vFogDepth), fragColor.a);
@@ -1968,7 +2018,7 @@ export function portTerrainMaterial(material, planet) {
     shadowLocations: [0, 2, 6, 10],
     onCompile(mat, renderer) {
       const shader = runOnBeforeCompile(mat, renderer);
-      const uniforms = { ...shader.uniforms };
+      const uniforms = { ...shader.uniforms, uFilm: weatherFilm.uFilm };
       uniforms.uLandingPad = { value: landingPad };
       uniforms.uLandingRadius = landingRadius;
       uniforms.uMeadowReach = { get value() { return desc.meadowReach ?? 0; } };

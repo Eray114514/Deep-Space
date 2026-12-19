@@ -200,7 +200,7 @@ export function createPlanetWeatherField(body, options = {}) {
           : coverage < 0.08 ? 'clear' : stratusMask > 0.5 ? 'stratus' : 'cumulus';
       const flash = field.stormLightAt(d, hours);
       const lightning = flash ? flash.power * (1 - smooth(4000, 22000, flash.distance)) : 0;
-      return { hours, direction: d, coverage, cloudType, stratusMask, humidity, lightning,
+      return { hours, direction: d, coverage, cloudType, stratusMask, humidity, lightning, flash,
         highMask, highType: 0.7, multipleScatter: 0, convective, cloudBaseMeters,
         temperatureK, precipitation, precipitationKind, gust, fog, visibility, wind, kind,
         fixture: null, lo: [coverage, cloudType, stratusMask, 0], hi: [highMask, 0.7, 0, 0],

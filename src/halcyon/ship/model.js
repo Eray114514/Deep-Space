@@ -463,6 +463,24 @@ export function assembleShip(gltf, def, probes = null) {
   })();
   const GLOW = { green: [0x30ff70, 1.5, 0.9], red: [0xff2a18, 1.5, 0.9], white: [0xfff2dc, 0.7, 0.6],
     strobe: [0xffffff, 3.2, 0], landing: [0xfff4e0, 1.1, 0.55] };
+  // Depth-tested scattering around each actual source. Keep all sprites on
+  // the hull layer. Their materials are invisible in clear air.
+  const mistLights = [];
+  function scatter(pos, color, size, source, gain, z = 0, y = 0) {
+    const mat = new THREE.SpriteMaterial({ map: glowTexture, color, transparent: true,
+      opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+    webgpuPort('sprite-material')?.(mat);
+    const sprite = new THREE.Sprite(mat);
+    sprite.name = 'air-scatter';
+    sprite.position.copy(pos);
+    sprite.position.z += z;
+    sprite.position.y += y;
+    sprite.scale.setScalar(size);
+    sprite.visible = false;
+    sprite.renderOrder = 8;
+    extGroup.add(sprite);
+    mistLights.push({ sprite, source, gain });
+  }
   const strobeGlows = [];
   const approachLamps = [];
   for (const child of [...root.children]) {
@@ -479,6 +497,7 @@ export function assembleShip(gltf, def, probes = null) {
     sprite.scale.setScalar(size);
     sprite.renderOrder = 9;
     extGroup.add(sprite);
+    scatter(sprite.position, color, 5 + size * 3.6, sprite, 0.83);
     if (match[1] === 'strobe') strobeGlows.push(sprite);
     if (match[1] === 'landing') {
       const pool = new THREE.PointLight(0xffefd7, 0, 15, 2);
@@ -487,12 +506,17 @@ export function assembleShip(gltf, def, probes = null) {
       pool.position.z -= 0.7;
       extGroup.add(pool);
       approachLamps.push({ pool, sprite });
+      for (let i = 0; i < 10; i++) {
+        const d = 0.7 * Math.pow(1.43, i);
+        scatter(sprite.position, color, 0.7 + d * 1.03, sprite, 0.58 / (1 + d * 0.16), -d, -0.46 * d);
+      }
     }
   }
   /* Drive exhaust: plume volumes and hull lights on both nacelle exits (exhaust.js).
      ext.plumes keeps its old meaning, the meshes that show while the drive runs. */
   const exhaust = createExhaust(engines, extGroup);
   const jets = createReactionJets(root, extGroup);
+  for (const mesh of exhaust.meshes) scatter(mesh.position, 0x84baff, 12, null, 0.56, 2.6);
   const plumes = jets ? [...exhaust.meshes, jets.mesh] : exhaust.meshes;
   const glowRings = [];
 
@@ -632,7 +656,7 @@ export function assembleShip(gltf, def, probes = null) {
   intGroup.add(barrier);
 
   return {
-    ext: { group: extGroup, hull, farHull, rampPivot, rampLiner, rampStruts, wings, louvers, lifts, plumes, glowRings, exhaust, jets, strobes, strobeGlows, approachLamps, boardingLights, gear, engines },
+    ext: { group: extGroup, hull, farHull, rampPivot, rampLiner, rampStruts, wings, louvers, lifts, plumes, glowRings, exhaust, jets, strobes, strobeGlows, mistLights, approachLamps, boardingLights, gear, engines },
     bakedLight,
     int: {
       group: intGroup, barrier, lights, doors: cabinDoors, fans, hook, lightSwitch, lockers, bunkLamps,

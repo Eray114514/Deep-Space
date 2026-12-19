@@ -86,6 +86,7 @@ export class WeatherEffects {
       wind: windWorld ? _point.copy(windWorld).multiplyScalar(0.35 + gust * 0.4) : null,
       sunDir: frame.sunDir, sunColor: frame.sunColor, ambient: frame.ambient,
       camera: frame.camera, renderer: frame.renderer,
+      leaf: frame.leaf,
       groundHeights: groundOk ? this.groundHeights : null,
     });
 
@@ -118,12 +119,14 @@ export class WeatherEffects {
     const localPulse = storm > 0.72
       ? Math.pow(Math.max(0, 1 - Math.abs(flashWave - 0.035) / 0.035), 9) * storm
       : 0;
-    const flash = (weather?.lightning ?? localPulse) * atmosphere;
+    const flash = (weather?.lightning ?? localPulse) * (frame.flashScale ?? 1);
+    const strike = weather?.flash;
     this.lightning.intensity = flash * 85;
     this.lightning.position.copy(_axis).multiplyScalar(30)
       .addScaledVector(_side, Math.sin(seconds * 0.19) * 42)
       .addScaledVector(_forward, -28);
 
+    if (strike && frame.flashDir) this.lightning.position.copy(frame.flashDir).multiplyScalar(36);
     this.state = {
       kind: weather?.kind || 'clear',
       precipitation,

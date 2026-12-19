@@ -1,3 +1,6 @@
+import { weatherFilm } from '../../../weather/precipitation.js';
+import { paneWater } from '../../../weather/glazing.js';
+import { toGLSL } from '../exhaust-shader.js';
 import * as THREE from 'three';
 import { shipAmbient } from '../surfaces.js';
 import { webgpuPort } from '../../../webgpu/registry.js';
@@ -18,6 +21,7 @@ export function makeCanopyGlass(probes) {
     depthWrite: false,
     side: THREE.BackSide,
     uniforms: {
+      uGlassWet: weatherFilm.uGlassWet, uRainBody: weatherFilm.uRainBody,
       uEye: { value: new THREE.Vector3() },
       uSun: { value: new THREE.Vector3(0.4, 0.7, 0.5) },
       uSunCol: { value: new THREE.Color(0) },
@@ -49,6 +53,8 @@ export function makeCanopyGlass(probes) {
       #include <common>
       #include <logdepthbuf_pars_fragment>
       uniform vec3 uEye, uSun, uSunCol, uCorner, uAcross, uDown, uSky;
+      uniform vec4 uGlassWet, uRainBody;
+      ${toGLSL(paneWater)}
       uniform float uCabinLight, uRoomGain, uSparkle;
       uniform sampler2D uCockpitProbe, uCabinProbe, uScreen;
       varying vec3 vPosition;
@@ -175,6 +181,12 @@ export function makeCanopyGlass(probes) {
           reflected += uSunCol * (lobe * uSparkle) * (scratches * 0.72 + dust * 0.19 + 0.006);
         }
 
+        if (uGlassWet.x > 0.001) {
+          vec4 bead = paneFilm(vPosition,normal,length(fwidth(vPosition)),uGlassWet,uRainBody.xyz);
+          float masking = min(0.7,bead.z * 0.57 + bead.w * 0.13);
+          reflected += masking * (0.32 * uSky + vec3(0.08)) * max(0.0,1.0 - bead.y * 1.8);
+          reflectance = mix(reflectance,1.0,masking);
+        }
         gl_FragColor = vec4(reflected, reflectance);
       }`,
   });

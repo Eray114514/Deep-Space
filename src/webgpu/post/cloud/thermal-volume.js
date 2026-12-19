@@ -487,6 +487,10 @@ export class ThermalVolume {
   // Advect them with the same deck frame as the 3D hierarchy between those
   // updates. Re-entering the planet must not pick a different wind phase.
   prepare(planet) {
+    if (this.water !== planet.liquidMat) {
+      this.detachWater();
+      this.water = planet.liquidMat;
+    }
     const device = this.renderer.backend.device;
     const u = this.uniforms;
     const low = u.uCloudTex.value;
@@ -620,6 +624,7 @@ export class ThermalVolume {
     });
     u.tThermalBounds.value = this.bounds;
     u.uLightOrigin.value.setScalar(0);
+    if (this.water) this.water.userData.reflectionGrid = null;
     if (r > u.uShellTop.value + 15900 * range) return;
     if (!this.grids.length) this.createGrids();
     const [far, mid, near] = this.grids;
@@ -628,6 +633,17 @@ export class ThermalVolume {
     u.tCloudField.value = near.light;
     u.tCloudLight.value = mid.light;
     u.tThermalFar.value = far.light;
+    // The sea renders before the sky. Lend it the last complete scrolling
+    // volume, with the origin used to fill it, for its next draw.
+    if (this.water) {
+      const probe = far.water ??= { isCloudVolume: true, texture: far.light,
+        wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, wrapR: THREE.RepeatWrapping,
+        minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, anisotropy: 1,
+        origin: new THREE.Vector4(), shell: new THREE.Vector2() };
+      probe.origin.copy(u.uLightOrigin.value);
+      probe.shell.set(u.uShellBase.value,u.uShellDepth.value);
+      this.water.userData.reflectionGrid = probe;
+    }
     u.tThermalFill.value = this.fill;
     const inputs = this.inputs;
     if (u.uReference.value === 0) {
@@ -679,7 +695,15 @@ export class ThermalVolume {
     }
   }
 
+  detachWater() {
+    if (this.water && this.water.userData.reflectionGrid === this.grids[0]?.water) {
+      this.water.userData.reflectionGrid = null;
+    }
+    this.water = null;
+  }
+
   releaseTargets() {
+    this.detachWater();
     for (const texture of this.pendingGrids?.values() || []) texture.destroy();
     this.pendingGrids?.clear();
     this.touchBuffer?.destroy();
