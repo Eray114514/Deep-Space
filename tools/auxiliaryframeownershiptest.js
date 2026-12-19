@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { SurfaceWeapons, SURFACE_WEAPONS } from '../src/surface-weapons.js';
 import { WeaponLighting } from '../src/weapon-lighting.js';
 import { WeaponSkyProbe } from '../src/weapon-sky-probe.js';
+import { GiantOcclusion } from '../src/giant-volume.js';
 
 const main = await readFile('src/main.js', 'utf8');
 let passed = 0;
@@ -37,6 +38,7 @@ function worldFixture({ busy = false, ready = true, shipPending = false, bootstr
     bloomPass: { enabled: false }, gradePass_: { enabled: false, uniforms: { uTime: { value: -1 } } },
     usePost: true, QUALITY_LOW: false, QUALITY_PROFILE: { bloom: true }, DEV_SERVER: true, FREEZE: false, devWaterWakeFixture: null, clock: { elapsedTime: 12 },
     nav: { pos: {} }, universe: { system: {} }, celestialClock: { epoch: 5 },
+    giantOcclusion: new GiantOcclusion(), nearest: null, arrival: null, riftRoute: null,
     state: 'space', shipView: { viewMode: 'chase' }, envUnderwater: false,
     ship: { group: {}, foregroundOnly: true }, foregroundPass: {}, rigidWorldObjects: new Map(),
   };
@@ -51,6 +53,10 @@ function worldFixture({ busy = false, ready = true, shipPending = false, bootstr
       assert.equal(options.parkedShip, context.state === 'walk' && !context.envUnderwater ? context.ship : null);
       assert.equal(options.rigidObjects.get(context.ship.group), context.ship.foregroundOnly
         ? context.foregroundPass : context.nodePipeline.renderPass);
+      if (fault === 'graph') {
+        assert.equal(context.universe.backdropMesh.visible, false);
+        throw null;
+      }
       return true;
     });
     events.push('fence');return true;
@@ -80,6 +86,18 @@ for (const options of [{ ready: false }, { shipPending: true }]) test(() => {
 });
 for (const fault of ['lighting', 'portal', 'scope', 'fog']) test(() => {
   const f = worldFixture({ fault });assert.equal(captured(f.run), null);assert.equal(f.events.includes('graph'), false);
+});
+test(() => {
+  const f = worldFixture({ fault: 'graph' });
+  const sky = { visible: true };
+  f.context.universe = { backdropMesh: sky, system: { planets: [], starViews: [] } };
+  f.context.nearest = {
+    isGasGiant: true, R: 1e6, group: { visible: true },
+    volume: { visible: true, position: new THREE.Vector3(),
+      material: { visible: true, uniforms: { uBlend: { value: 1 } } } },
+  };
+  assert.equal(captured(f.run), null);
+  assert.equal(sky.visible, true, 'An aborted giant draw must restore the sky for subsequent views');
 });
 
 function scopeFixture(fault, error, lensVisible = true) {
