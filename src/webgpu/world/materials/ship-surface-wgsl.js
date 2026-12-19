@@ -12,7 +12,7 @@ import { ENVMAP_CUBE_UV_LAYOUT, ENVMAP_CUBE_UV_WGSL, envMapCubeUVUniforms } from
 import { GLASS_COAT, LAMP_GAIN, SHIP_FUNCTIONS, shipFinish } from './ship-finish-chunks.js';
 
 const layout = [
-  ['uGlassWet','vec4f'], ['uMist','vec4f'], ['uRainBody','vec4f'], ['uFilm','vec4f'],
+  ['uGlassWet','vec4f'], ['uMist','vec4f'], ['uStrikeDir','vec3f'], ['uRainBody','vec4f'], ['uFilm','vec4f'],
   ['diffuse', 'vec3f'], ['opacity', 'f32'], ['emissive', 'vec3f'], ['roughness', 'f32'],
   ['metalness', 'f32'], ['clearcoat', 'f32'], ['clearcoatRoughness', 'f32'], ['fog', 'f32'],
   ['useEnv', 'f32'], ['hasMap', 'f32'], ['hasEmissiveMap', 'f32'], ['doubleSide', 'f32'],
@@ -248,8 +248,16 @@ ${paneWater}
   if (U.uMist.a > 0.001 || U.uFilm.w > 0.001) {
     let wisps = 0.92 + 0.14 * sin(0.67 * vShipPos.z - U.uFilm.z * 1.8 + sin(vShipPos.x * 0.74));
     let mist = 1.0 - exp(-max(0.0,length(vViewPosition) - 2.0) * U.uMist.w * wisps * 0.033);
-    let air = max(vec3f(0.015),U.uMist.rgb * 0.61) + vec3f(0.6,0.8,1.0) * U.uFilm.w;
-    outgoing = mix(outgoing + vec3f(0.15,0.21,0.39) * U.uFilm.w,air,mist);
+    let air = max(vec3f(0.007),U.uMist.rgb * 0.61) + vec3f(0.12,0.17,0.26) * U.uFilm.w;
+    if (U.uFilm.w > 0.0) {
+      let towardStrike = (frame.viewMatrix * vec4f(U.uStrikeDir,0.0)).xyz;
+      let energy = vec3f(0.91,1.12,1.55) * U.uFilm.w;
+      let halfRay = normalize(geometryViewDir + towardStrike + vec3f(0.0001));
+      let shine = pow(saturate(dot(normal,halfRay)),mix(86.0,12.0,material.roughness));
+      let facing = saturate(dot(normal,towardStrike));
+      outgoing += energy * ((0.15 + 1.54 * facing) * diffuseColor.rgb + 0.46 * shine * facing);
+    }
+    outgoing = mix(outgoing,air,mist);
     glassOut = vec4f(mix(glassOut.rgb,air * glassOut.a,mist),glassOut.a);
   }` : ''}
   if (U.fog > 0.5) { outgoing = applyFog(outgoing, vViewPosition.z); }

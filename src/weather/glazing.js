@@ -14,7 +14,7 @@ fn lensField(p: vec2f, count: f32, time: f32, wet: f32, slide: f32, px: f32) -> 
   let age: f32 = fract(time * (0.36 + size * 0.49) + seed * 12.57);
   let amount: f32 = smoothstep(seed - 0.06,seed + 0.06,wet * 1.14)
     * smoothstep(0.0,0.08,age) * (1.0 - smoothstep(0.72,1.0,age));
-  let rad: f32 = (0.043 + 0.142 * size * size) * (0.74 + age * 0.4) * sqrt(amount);
+  let rad: f32 = (0.049 + 0.131 * size * size) * (0.74 + age * 0.4) * sqrt(amount);
   let center: vec2f = vec2f(0.24 + 0.52 * fract(seed * 17.0),
     mix(0.22 + 0.56 * fract(seed * 27.1),0.18 + 0.66 * age * age,slide));
   let v: vec2f = fract(q) - center;
@@ -27,17 +27,22 @@ fn lensField(p: vec2f, count: f32, time: f32, wet: f32, slide: f32, px: f32) -> 
 }
 fn paneFilm(pos: vec3f, n: vec3f, px: f32, wet: vec4f, direction: vec3f) -> vec4f {
   let normal: vec3f = abs(n);
-  let side: f32 = smoothstep(0.45,0.92,normal.x);
-  let x: f32 = mix(pos.x,pos.z,side);
-  let y: f32 = mix(-pos.y,pos.z,smoothstep(0.52,0.95,normal.y));
-  let p: vec2f = vec2f(x,y);
+  // A fixed chart per pane keeps a curved normal from shearing a bead
+  // into a long stripe. The front pane rises aft, the sides are upright.
+  var p: vec2f = vec2f(pos.x,-0.69 * pos.y - 0.724 * pos.z);
+  var side: f32 = 0.0;
+  if (normal.x > 0.66) {
+    side = 1.0;
+    p = vec2f(pos.z,-pos.y);
+  }
   let impact: f32 = wet.x * (0.56 + 0.44 * abs(dot(n,direction)));
   let runoff: f32 = smoothstep(0.14,0.8,impact);
   let flow: vec2f = normalize(vec2f(mix(direction.x,direction.z,side),-direction.y + 0.32 - 1.5 * direction.z) + vec2f(0.001));
   let uv: vec2f = vec2f(dot(p,vec2f(flow.y,-flow.x)),dot(p,flow));
+  // Inside a streak, smaller beads merge into the moving front.
   let fixedDrops: vec4f = lensField(p,14.0,wet.z * 0.66,impact,0.0,px);
   let fine: vec4f = lensField(p + vec2f(5.7),39.0,wet.z,impact,0.0,px);
-  let runs: vec4f = lensField(uv * vec2f(1.0,0.31),10.5,wet.z,runoff,1.0,px);
-  return fixedDrops + fine * 0.73 + runs;
+  let runs: vec4f = lensField(uv * vec2f(1.0,0.49),11.5,wet.z,runoff,1.0,px);
+  return (fixedDrops + fine * 0.73) * (1.0 - min(1.0,runs.w + runs.z)) + runs;
 }
 `;

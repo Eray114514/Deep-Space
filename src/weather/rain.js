@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { webgpuPort } from '../webgpu/registry.js';
 import { rainGLSL } from './rain-shader.js';
-import { RainRoof } from './precipitation.js';
+import { RainRoof, weatherFilm } from './precipitation.js';
 
 function quadGeometry(count, rand) {
   const geometry = new THREE.InstancedBufferGeometry();
@@ -42,7 +42,7 @@ export class RainSystem {
     this.ground = Array.from({ length: 13 }, () => new THREE.Vector4());
     this.roof = new RainRoof();
     const shared = {
-      uRoof: { value: this.roof.texture }, uHull: { value: 0 }, uLeaf: { value: 0 },
+      uRoof: { value: this.roof.texture }, uHull: { value: 0 }, uResidue: { value: 0 }, uLeaf: { value: 0 },
       uToHull: { value: new THREE.Matrix4() },
       uVel: { value: new THREE.Vector3() }, uDrift: { value: new THREE.Vector3() },
       uPix: { value: 2e-3 }, uEyeVel: { value: new THREE.Vector3() },
@@ -89,11 +89,14 @@ export class RainSystem {
     this.level += (target - this.level) * Math.min(1, (frame.dt || 0) * rate);
     if (target > 0 && this.level < 0.02) this.level = Math.min(target, 0.02);
     const visible = this.level > 0.01;
-    this.group.visible = visible;
-    if (!visible) {
-      this.level = 0;
-      return false;
-    }
+    // Edge drips outlive the last falling particles. Let the falling mesh
+    // retire immediately, keeping only the small spray draw alive.
+    const residue = frame.drips ? weatherFilm.uGlassWet.value.x : 0;
+    this.drops.visible = visible;
+    this.group.visible = visible || residue > 0.045;
+    this.uniforms.uResidue.value = residue;
+    if (!visible) this.level = 0;
+    if (!this.group.visible) return false;
     const { side, up, forward } = frame;
     this._basis.makeBasis(side, up, forward).setPosition(frame.origin || this._v.set(0, 0, 0));
     this.group.matrix.copy(this._basis);
@@ -125,7 +128,7 @@ export class RainSystem {
     u.uDrift.value.z %= 36;
     u.uEyeVel.value.set(0,0,0);
     if (d && dt > 0) u.uEyeVel.value.set(d.dot(side), d.dot(up), d.dot(forward)).divideScalar(dt);
-    this.splashes.visible = !!frame.groundHeights;
+    this.splashes.visible = visible && !!frame.groundHeights;
     if (frame.sunDir) u.uSunDir.value.set(frame.sunDir.dot(side), frame.sunDir.dot(up), frame.sunDir.dot(forward)).normalize();
     if (frame.sunColor) u.uSunCol.value.copy(frame.sunColor);
     if (frame.ambient) u.uAmb.value.copy(frame.ambient);
@@ -143,12 +146,12 @@ export class RainSystem {
   bindShip(ship, shape, inside) {
     const u = this.uniforms;
     u.uHull.value = 0;
-    if (!this.group.visible || !shape?.hullGrid || !ship.group.visible || ship.group.position.lengthSq() > 68 * 68) return 0;
+    if (!this.group.visible || !shape?.hullGrid || !ship.group.visible || ship.group.position.lengthSq() > 96 * 96) return 0;
     this.roof.update(shape);
     ship.group.updateWorldMatrix(true, false);
     const local = u.uToHull.value.copy(ship.group.matrixWorld).invert().multiply(this._basis);
     u.uHull.value = inside ? 2 : 1;
-    this.splashes.visible = true;
+    this.splashes.visible = this.level > 0 || !inside;
     const eye = this._v.setFromMatrixPosition(local);
     return inside || this.roof.covers(eye) ? 1 : 0;
   }

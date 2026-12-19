@@ -1,3 +1,4 @@
+import { weatherFilm } from '../../../weather/precipitation.js';
 // Line-for-line WGSL translation of the near-ground scatter materials in
 // src/scatter.js: MeshLambertMaterial + applyWindSway(amount > 0,
 // foliageLighting = true) for the shrub (`wind-sway-v9-physical-sss-sway-card`:
@@ -43,6 +44,7 @@ const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
 
 const SCATTER_LAYOUT = [
+  ['uFilm', 'vec4f'],
   ['diffuse', 'vec3f'],
   ['opacity', 'f32'],
   ['emissive', 'vec3f'],
@@ -551,7 +553,8 @@ ${fern ? `  // Local contrast follows the actual pinnae and ribs in the scan.
   // frond turning edge-on must not switch which side sees the sky.
   let normal = normalize(in.vNormal);
   var material: LambertMaterial;
-  material.diffuseColor = diffuseColor.rgb;
+  let moisture = U.uFilm.x * (1.0 - smoothstep(22.0,180.0,in.vFogDepth));
+  material.diffuseColor = diffuseColor.rgb * (1.0 - 0.28 * moisture);
   material.specularStrength = specularStrength;
 
   let geometryPosition = -in.vViewPosition;
@@ -605,7 +608,7 @@ ${card ? `    // Retain the scan's small dark markings. Transmitted sunlight fol
     let localSun = (frame.viewMatrix * vec4f(U.uFoliageSunDir, 0.0)).xyz;
     let h = normalize(geometryViewDir + localSun + vec3f(0.00001));
     let sheen = pow(saturate(dot(normal, h)), 22.0) * saturate(dot(normal, localSun));
-    let film = sheen * tipW * (0.018 + 0.029 * (1.0 - abs(dot(geometryViewDir, normal))));
+    let film = sheen * tipW * (0.018 + 0.104 * moisture + 0.029 * (1.0 - abs(dot(geometryViewDir, normal))));
     reflectedLight.directDiffuse += (sssTint * through + vec3f(film)) * U.uFoliageSunRadiance * sunShadow;` :
     `    let sssTint = diffuseColor.rgb * vec3f(1.55, 1.32, 0.44);
     reflectedLight.directDiffuse += sssTint * U.uFoliageSunRadiance
@@ -619,7 +622,7 @@ ${morph ? `    // Broad glints across the curved shoulders, with a quiet sky
     let glint = q * q * q * q * saturate(dot(normal, sun));
     let edge = 1.0 - abs(dot(geometryViewDir, normal));
     let surface = in.vFoliageTip * (1.0 - smoothstep(6.0, 16.0, length(in.vViewPosition)));
-    reflectedLight.directDiffuse += U.uFoliageSunRadiance * (0.009 * surface * glint * sunShadow);
+    reflectedLight.directDiffuse += U.uFoliageSunRadiance * ((0.009 + 0.084 * moisture) * surface * glint * sunShadow);
     reflectedLight.indirectDiffuse += U.uFoliageSkyFill * (0.007 * surface * edge * edge);` : ''}
   }
   let outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;
@@ -651,6 +654,7 @@ export function portScatter(material, beforeBind = null) {
   const emissive = new THREE.Color();
   const pressure = new Float32Array(4 * Math.ceil(SURFACE_INTERACTION_CAP / 4));
   const uniforms = {
+    uFilm: weatherFilm.uFilm,
     uScarCount: { get value() { return scarSpan(uniforms.uDistData?.value); } },
     // Footfall recovery is uniform across all plants, including the previous
     // view used for motion vectors. Only its spatial falloff varies.

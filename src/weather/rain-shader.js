@@ -7,7 +7,7 @@ export const rainLayout = [
   ['uSunDir', 'vec3f'], ['uSunCol', 'vec3f'], ['uAmb', 'vec3f'],
   ['uGround', 'array<vec4f, 13>'], ['uGroundSpan', 'f32'], ['uGroundValid', 'f32'],
   ['uPix', 'f32'], ['uVel', 'vec3f'], ['uDrift', 'vec3f'], ['uEyeVel', 'vec3f'],
-  ['uToHull', 'mat4x4f'], ['uHull', 'f32'], ['uLeaf', 'f32'],
+  ['uToHull', 'mat4x4f'], ['uHull', 'f32'], ['uResidue', 'f32'], ['uLeaf', 'f32'],
 ];
 
 const motion = /* wgsl */`
@@ -30,8 +30,9 @@ fn rainPoint(seed: vec4f, corner: vec2f, splash: bool) -> vec4f {
   if (splash && U.uHull > 0.5 && seed.z < 0.27) {
     let a: vec3f = vec3f((seed.x - 0.5) * 45.0,0.0,(seed.y - 0.5) * 36.0);
     let h: f32 = roof(a);
-    if (h < -100.0 || seed.w > U.uRain || U.uHull > 1.5) { return vec4f(0.0); }
+    if (h < -100.0 || U.uHull > 1.5) { return vec4f(0.0); }
     let lip: bool = roof(a + vec3f(sign(a.x) * 0.29,0.0,0.16)) < h - 1.3;
+    if (seed.w > U.uRain && (!lip || seed.w > U.uResidue * 0.63)) { return vec4f(0.0); }
     let age: f32 = fract(seed.z * 326.7 + U.uTime * (1.7 + seed.w));
     let s: f32 = age * 3.14159;
     var pt: vec3f = vec3f(a.x,h + 0.015,a.z);
@@ -47,6 +48,7 @@ fn rainPoint(seed: vec4f, corner: vec2f, splash: bool) -> vec4f {
     let plume: vec3f = axis * corner.x + vec3f(0.0,corner.y * 0.75,0.0);
     return vec4f(o + r * plume,(1.0 - age) * 0.76);
   }
+  if (U.uRain < 0.005) { return vec4f(0.0); }
   let size: f32 = seed.w * seed.w;
   var span: f32 = 12.0;
   if (fract(seed.z * 47.1) > 0.56) { span = 36.0; }
@@ -120,9 +122,9 @@ fn rainProfile(uv: vec2f, splash: bool) -> f32 {
   let x: f32 = uv.x * 2.0;
   let y: f32 = uv.y;
   if (splash) {
-    let arc: f32 = abs(abs(x) - (0.24 + 0.38 * y * y));
+    let arc: f32 = min(length(vec2f(x + 0.45, y - 0.44)),length(vec2f(x - 0.31, y - 0.23)));
     let fleck: f32 = 0.58 + 0.42 * cos(x * 13.0 + y * 8.0);
-    return (1.0 - smoothstep(0.01,0.22,arc)) * fleck * (1.0 - smoothstep(0.48,1.0,y))
+    return (1.0 - smoothstep(0.005,0.25,arc)) * fleck * (1.0 - smoothstep(0.48,1.0,y))
       + 0.44 * (1.0 - smoothstep(0.0,0.46,length(vec2f(x,2.1*y))));
   }
   let core: f32 = 1.0 - smoothstep(0.0,1.0,abs(x));
@@ -165,7 +167,7 @@ export function rainGLSL(splash) {
 #include <logdepthbuf_pars_vertex>
 uniform vec4 uGround[13];
 uniform vec3 uOffset, uSunDir, uSunCol, uAmb, uVel, uDrift, uEyeVel;
-uniform float uTime, uRain, uGroundSpan, uGroundValid, uPix, uHull, uLeaf;
+uniform float uTime, uRain, uGroundSpan, uGroundValid, uPix, uHull, uResidue, uLeaf;
 uniform highp sampler2D uRoof;
 uniform mat4 uToHull;
 attribute vec4 aSeed;

@@ -1,3 +1,4 @@
+import { weatherFilm } from '../../../weather/precipitation.js';
 // WGSL for the tree field (src/farflora.js): one material per tree and level
 // of detail (horizon, far, mid, near), and its shadow pass.
 //
@@ -48,6 +49,7 @@ const SUN_GAP = 0.62;
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
 
 const FARFLORA_LAYOUT = [
+  ['uFilm', 'vec4f'],
   ['diffuse', 'vec3f'],
   ['opacity', 'f32'],
   ['emissive', 'vec3f'],
@@ -665,12 +667,14 @@ struct TreeSurface {
 fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, shadowCoord: vec4f, fragCoord: vec2f) -> vec3f {
   let isLeaf = s.leaf > 0.5;
   let leafK = s.leaf;
-  let roughness = s.roughness;
+  let water = U.uFilm.x * (1.0 - smoothstep(45.0,480.0,length(geometryPosition)))
+    * mix(0.54,1.0,saturate(s.upK));
+  let roughness = max(0.15,s.roughness * (1.0 - water * 0.59));
   let occlusion = s.occlusion;
   let diffuseColor = vec4f(s.albedo, 1.0);
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   var material: LambertMaterial;
-  material.diffuseColor = s.albedo;
+  material.diffuseColor = s.albedo * (1.0 - water * mix(0.38,0.22,leafK));
   material.specularStrength = roughness;
 
   // Where the tree stands. Inside a wood the canopy is a roof: the foot of a
@@ -733,7 +737,7 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
       if (roughness < 0.95) {
         let halfDir = normalize(directLight.direction + geometryViewDir);
         sunSpecular += lit * saturate(nl) * pow(saturate(dot(geometryNormal, halfDir)), 21.0)
-          * (0.95 - roughness) * 0.13;
+          * (0.95 - roughness) * (0.13 + water * 0.18);
       }
     } else {
       // sunlight does not reach the bottom of a crack as it reaches the ridge beside it
@@ -1510,6 +1514,7 @@ export function portFarFlora(material, tier, fieldUniforms) {
   if (!material?.isMeshLambertMaterial || !tier) return material;
   const emissive = new THREE.Color();
   const uniforms = {
+    uFilm: weatherFilm.uFilm,
     diffuse: { get value() { return material.color; } },
     opacity: { get value() { return material.opacity; } },
     emissive: { get value() { return emissive.copy(material.emissive).multiplyScalar(material.emissiveIntensity); } },

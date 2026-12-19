@@ -1578,10 +1578,23 @@ function prepareRainFrame(dt, body) {
   rainPrevLocal.copy(rainLocal);
   rainPrevBody = rainBody = body;
   rainFrame.groundSampler = sampleRainGround;
+  rainFrame.drips = !envUnderwater && body === nearest && ship.group.position.lengthSq() < 96 * 96;
   rainFrame.leaf = 0;
   if (state === 'walk' && activeWeather?.precipitation > 0.01) {
     _rainC.copy(rainLocal).normalize();
-    if (body.biomeAt?.(_rainC, rainLocal.length() - body.R) === 'forest') rainFrame.leaf = 0.6;
+    // The walking collision query already contains the nearby tree roots.
+    // Use individual crowns so moving out into a gap opens up the shower.
+    if (farFlora.planet === body && farFlora.trunks) {
+      for (const tree of farFlora.trunks) {
+        const height = (farFlora.trunkSpecies?.[tree.species]?.height || 16) * tree.height;
+        _rainA.copy(rainLocal).sub(tree.root);
+        const rise = _rainA.dot(tree.up);
+        if (rise < 0 || rise > height) continue;
+        const radius = clamp(0.24 * height, 0.7, 5.3);
+        const distance = _rainA.addScaledVector(tree.up,-rise).length();
+        rainFrame.leaf = Math.max(rainFrame.leaf,1 - smoothstep(radius * 0.58,radius,distance));
+      }
+    } else if (body.biomeAt?.(_rainC,rainLocal.length()-body.R) === 'forest') rainFrame.leaf = 0.42;
   }
   rainFrame.sunDir.copy(body?.sunDirWorld || _up);
   // Open daylight planetary scenes are bright, so raindrops take their ambient
@@ -8207,7 +8220,7 @@ function updateFrame(rafTs) {
       : !forcedRain && activeWeather.precipitationKind === 'rain'
         ? Object.assign(Object.create(activeWeather), { precipitation: Math.max(supply * 0.82, shaft) }) : activeWeather;
     weatherEffects.update(fxWeather, rainUp, rainWind, clock.elapsedTime, surfaceWeather,
-      prepareRainFrame(dt, nearest));
+      prepareRainFrame(paused ? 0 : dt, nearest));
   } else {
     rainPrevBody = null;
     rainWind.set(0,0,0);
@@ -8757,11 +8770,19 @@ function updateFrame(rafTs) {
   const volumeMist = jumpCloudPass?.enabled && jumpCloudPass.activePlanet === nearest
     ? jumpCloudPass.listenerDensity : environmentState.cloudDensity;
   const rain = weatherEffects.rainFx;
-  const shelter = rain.bindShip(ship, rain.group.visible && ship.group.position.lengthSq() < 4624
+  const shelter = rain.bindShip(ship, rain.group.visible && ship.group.position.lengthSq() < 96 * 96
     ? getShipCollisionShape(ship) : null, aboardWeather && state !== 'walk');
+  weatherFilm.uStrikeDir.value.copy(activeWeather?.flash && rainFrame.flashDir ? rainFrame.flashDir : rainUp);
   rainMotion.copy(state === 'space' ? nav.vel : _rainA.set(0,0,0));
-  updateWeatherFilm(dt, localWeather ? nearest : null, ship, rainMotion, rainUp, rainWind,
-    activeWeather, localWeather ? rain.level : 0, localWeather ? volumeMist : 0, weatherEffects.state.lightning, rainFrame.ambient);
+  updateWeatherFilm(paused ? 0 : dt, localWeather ? nearest : null, ship, rainMotion, rainUp, rainWind,
+    activeWeather, localWeather ? rain.level : 0, localWeather ? volumeMist : 0,
+    localWeather ? weatherEffects.state.lightning : 0, rainFrame.ambient);
+  weatherFilm.uAwning.value = localWeather && ship.parkAmt > 0.97 && !ship.hoverMode &&
+    ship.group.position.lengthSq() < 4900 ? 1 : 0;
+  if (weatherFilm.uAwning.value > 0) {
+    ship.group.updateWorldMatrix(true,false);
+    weatherFilm.uViewToHull.value.copy(ship.group.matrixWorld).invert().multiply(camera.matrixWorld);
+  }
   wetBackdrop.enabled = !!(aboardWeather && ship.foregroundOnly && weatherFilm.uGlassWet.value.x > 0);
   const storm = localWeather && activeWeather.flash;
   const cabin = state === 'shipwalk' ? 1 - 0.73 * ship.rampT : state !== 'walk' && aboardWeather ? 0.85 : 0;
@@ -8770,7 +8791,7 @@ function updateFrame(rafTs) {
       * clamp(volumeMist * 2.7 + rain.level * 0.56, 0, 1) : 0;
   shipView.buffet = THREE.MathUtils.damp(shipView.buffet || 0, buffet, 5, dt);
   audio.weather({
-    dt, body: localWeather ? nearest : null, cabin, covered: shelter, seated: shipView.isCockpit(),
+    dt, body: localWeather ? nearest : null, cabin, covered: Math.max(shelter,rainFrame.leaf || 0), seated: shipView.isCockpit(),
     rain: localWeather ? rain.level : 0, turbulence: shipView.buffet,
     lightning: storm ? activeWeather.lightning : 0, distance: storm?.distance,
     pan: storm ? rainFrame.flashDir.dot(_rainA.set(1,0,0).applyQuaternion(camera.quaternion)) : 0,
