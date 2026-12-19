@@ -1,3 +1,5 @@
+import { wetBackdrop } from '../../../weather/precipitation.js';
+import { paneWater } from '../../../weather/glazing.js';
 // Line-for-line WGSL translation of makeCanopyGlass in
 // src/halcyon/ship/cockpit/glass.js.
 // Source: the program WebGL compiled, preprocessed
@@ -20,6 +22,7 @@
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
 const GLASS_LAYOUT = [
+  ['uGlassWet', 'vec4f'], ['uRainBody', 'vec4f'], ['uRefractPane', 'f32'],
   ['uEye', 'vec3f'],
   ['uCabinLight', 'f32'],
   ['uSun', 'vec3f'],
@@ -71,6 +74,8 @@ fn equirectUv(dir: vec3f) -> vec2f {
   return vec2f(u, v);
 }
 
+@group(2) @binding(7) var uOutside: texture_2d<f32>;
+${paneWater}
 fn glassHash(p_in: vec2f) -> f32 {
   var p = fract(p_in * vec2f(443.897, 441.423));
   p += vec2f(dot(p, p.yx + vec2f(19.19)));
@@ -186,6 +191,25 @@ fn fs(in: VOut) -> @location(0) vec4f {
 
   // @lighting exportMaterial(normalize(object.normalMatrix * normal), 0.065, 0.0, vec3f(0));
   // @lighting lightingEnvironment = packRadiance(room * reflectance);
+  let film = U.uGlassWet;
+  if (film.x > 0.001 || film.w < -0.001) {
+    let bead = paneFilm(in.vPosition,normal,length(fwidth(in.vPosition)),film,U.uRainBody.xyz);
+    let rimFilm = smoothstep(0.0,0.28,0.28 - in.vSeal);
+    let frost = max(film.w,0.0) * (0.25 + 0.75 * rimFilm);
+    let grit = max(-film.w,0.0) * paneHash(floor(in.vPosition.xy * 270.0));
+    let wet = min(0.88,0.71 * bead.z + 0.13 * bead.w + frost * 0.35 + grit);
+    var refracted = U.uSky * 0.28;
+    if (U.uRefractPane > 0.5 && wet > 0.001) {
+      let size = vec2i(textureDimensions(uOutside));
+      let q = vec2i(in.position.xy + bead.xy * vec2f(11.0, -13.0));
+      refracted = textureLoad(uOutside,clamp(q,vec2i(0),size - vec2i(1)),0).rgb;
+    }
+    let spec = pow(clamp(0.46 - 0.75 * bead.y + 0.27 * bead.x,0.0,1.0),5.0);
+    let glint = min(U.uSky + U.uSunCol * 0.11,vec3f(2.5)) + vec3f(0.13);
+    let lens = refracted * clamp(0.59 + bead.y * 1.12,0.13,1.42) + glint * spec * 1.45;
+    reflected += (1.0 - reflectance) * wet * (lens + frost * vec3f(0.52,0.62,0.74) + grit * vec3f(0.54,0.32,0.17));
+    reflectance = mix(reflectance,1.0,wet);
+  }
   return vec4f(reflected, reflectance);
 }
 `;
@@ -195,9 +219,14 @@ export function portShipGlass(material) {
   material.userData.wgslWorld = {
     code: shipGlassWGSL,
     layout: GLASS_LAYOUT,
-    uniforms: material.uniforms,
+    uniforms: {
+      ...material.uniforms,
+      uRefractPane: { get value() { return wetBackdrop.enabled && wetBackdrop.value ? 1 : 0; } },
+      uOutside: { get value() { return wetBackdrop.value ?? material.uniforms.uCockpitProbe.value; } },
+    },
     attributes: [['position', 'vec3f'], ['normal', 'vec3f'], ['uv', 'vec2f']],
     textures: [
+      { binding: 7, uniform: 'uOutside' },
       { binding: 1, uniform: 'uCockpitProbe', sampler: { binding: 2 } },
       { binding: 3, uniform: 'uCabinProbe', sampler: { binding: 4 } },
       { binding: 5, uniform: 'uScreen', sampler: { binding: 6 } },

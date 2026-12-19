@@ -1,3 +1,5 @@
+import { gamePrefs } from '../../../game-prefs.js';
+import { weatherFilm } from '../../../weather/precipitation.js';
 // The WebGPU presets share temporal ownership, atmospheric transport and
 // composition. Ultra uses the world-space volume for the field and light.
 import * as THREE from 'three';
@@ -307,7 +309,9 @@ export class LiteCloudPassWebGPU {
       tThermalFill: { value: null },
       uShaftStrength: { value: 0.9 },
       uPrecipitation: { value: null },
+      uFilm: weatherFilm.uFilm,
       uRainClimate: { value: new THREE.Vector3() },
+      uStrikeR: { value: 0 },
       uFlash: { value: new THREE.Vector4(0, 0, 0, 0) },
       uCloudTint: { value: new THREE.Color(1, 1, 1) },
       uSubpixel: subpixel,
@@ -524,6 +528,7 @@ export class LiteCloudPassWebGPU {
   setActivePlanet(planet) {
     const next = LiteCloudPassWebGPU.supports(planet) ? planet : null;
     if (next !== this.activePlanet) {
+      this.volume?.detachWater();
       if (this.activePlanet) this.activePlanet.liteCloudActive = false;
       this.activePlanet = next;
       this.listenerDensity = 0;
@@ -600,7 +605,10 @@ export class LiteCloudPassWebGPU {
     const flash = field.stormLightAt(_stormUp.copy(eye).normalize(), planet.weatherHours);
     if (flash) {
       const r = u.uShellBase.value + 0.19 * u.uShellDepth.value;
-      u.uFlash.value.set(flash.x * r, flash.y * r, flash.z * r, flash.power);
+      const dim = gamePrefs.get().game.dimLightning;
+      u.uFlash.value.set(flash.x * r, flash.y * r, flash.z * r, flash.power * (dim ? 0.13 : 1));
+      _stormUp.set(flash.x, flash.y, flash.z);
+      u.uStrikeR.value = Math.max(planet.seaRadius || 0, planet.surfaceRadius?.(_stormUp) || planet.R);
     }
     if (eye.length() > u.uShellTop.value || !rainInRange(atlas, eye, planet.weatherHours * field.windRadiansPerHour)) return;
     if (this.rainTexture?.image.data !== atlas.data) {

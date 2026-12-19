@@ -173,7 +173,7 @@ export const cloudMarchUniformLayout = [
   ['uScatterGain', 'f32'],
   ['uShaftStrength', 'f32'],
   ['uRainClimate', 'vec3f'],
-  ['uFlash', 'vec4f'],
+  ['uFlash', 'vec4f'], ['uStrikeR', 'f32'], ['uFilm', 'vec4f'],
   ['uPixelAngle', 'f32'],
   ['uCloudCast', 'f32'],
   ['uLightOrigin', 'vec4f'],
@@ -420,7 +420,7 @@ fn rainCurtain(rd: vec3f, limit: f32, cloudDepth: f32, opacity: f32) -> vec4f {
     let reach = 0.21 + 1.06 * smoothstep(0.035, 0.39, wind.a) + 0.49 * (sheet - 0.5);
     let evaporate = 1.0 - smoothstep(reach - 0.32, reach + 0.24, fall);
     let drop = rain * (0.032 + (0.38 + 1.92 * filament) * sheet * sheet) * smoothstep(-0.22, 0.06, fall) * evaporate
-      * smoothstep(150.0, 1800.0, t) * (1.0 - smoothstep(19500.0, 34000.0, t)) * visible;
+      * smoothstep(60.0, 890.0, t) * (1.0 - smoothstep(19500.0, 34000.0, t)) * visible;
     mass += drop;
     height += drop * sat(1.0 - fall);
   }
@@ -436,9 +436,52 @@ fn rainCurtain(rd: vec3f, limit: f32, cloudDepth: f32, opacity: f32) -> vec4f {
   if (U.uSunEnergy1 > 0.001) {
     tint += U.uSunColor1 * U.uSunEnergy1 * U.uRadianceScale * 0.12 * sunAt(mid, sun1);
   }
-  let alpha = 1.0 - exp(-dt * (mass + 0.88 * height) * 0.000235);
+  let alpha = 1.0 - exp(-dt * (mass + 0.88 * height) * 0.00031);
   let lit = tint * (0.70 - 0.48 * height / mass) + vec3f(0.004, 0.008, 0.016);
   return vec4f(lit * alpha, alpha);
+}
+
+// Project a broken leader onto the view ray. All forks start exactly
+// on the parent. Anchor the whole discharge to this storm, outside history.
+fn leaderNoise(x: f32, seed: f32) -> vec2f {
+  let a = sin(vec2f(37.19,91.51) * floor(x) + seed) * 753.83;
+  let b = sin(vec2f(37.19,91.51) * (floor(x) + 1.0) + seed) * 753.83;
+  return mix(fract(a),fract(b),fract(x)) - 0.5;
+}
+fn leaderPoint(s: f32, seed: f32) -> vec2f {
+  return sin(s * 3.14159) * (leaderNoise(s * 5.0,seed) * 0.23
+    + leaderNoise(s * 19.0,seed) * 0.072 + leaderNoise(s * 69.0,seed) * 0.03);
+}
+fn strikeLight(ro: vec3f, rd: vec3f, limit: f32) -> f32 {
+  let point = U.uFlash.xyz - ro;
+  let up = normalize(U.uFlash.xyz);
+  let lengthM = max(50.0,length(U.uFlash.xyz) - U.uStrikeR);
+  let t = dot(point,rd);
+  if (t < -lengthM || t > limit + lengthM || length(point - rd * t) > 1.3 * lengthM) { return 0.0; }
+  let x = normalize(cross(up,select(vec3f(0,1,0),vec3f(1,0,0),abs(up.y) > 0.9)));
+  let y = cross(up,x);
+  let seed = dot(round(up * 1600.0),vec3f(0.33,1.71,0.82));
+  let plane = up - rd * dot(up,rd);
+  let s = clamp(dot(point,plane) / max(0.01,dot(plane,plane)) / lengthM,0.0,1.0);
+  var energy = 0.0;
+  let size = max(1.7,t * 0.0016);
+  for (var k = 0; k < 4; k++) {
+    let root = 0.16 * f32(k);
+    let v = clamp((s - root) / 0.41,0.0,1.0);
+    var bend = leaderPoint(s,seed);
+    if (k > 0) {
+      if (s <= root || s >= root + 0.41) { continue; }
+      bend = leaderPoint(root,seed) + 0.54 * leaderPoint(v,seed + f32(k))
+        + vec2f(select(-0.2,0.23,k == 2),0.17 * cos(f32(k) * 3.0)) * v;
+    }
+    let tip = point + (x * bend.x + y * bend.y - up * s) * lengthM;
+    let dist = dot(rd,tip);
+    if (dist <= 0.0 || dist > limit) { continue; }
+    let delta = length(tip - rd * dist) / size;
+    let glow = 3.4 * exp(-0.76 * delta * delta) + 0.27 * exp(-0.2 * delta);
+    energy += glow * select(0.4 * (1.0 - v),1.0,k == 0);
+  }
+  return energy * exp(-max(0.0,t) / 28500.0) * U.uFlash.w;
 }
 
 // Signed change to the clear-air integration. A shadow removes direct
@@ -1266,7 +1309,7 @@ ${thermal ? thermalMarchWGSL(trace) : /* wgsl */`
       out.gShaft = vec4f(-delta / (1.0 + 0.52 * max(delta, vec3f(0.0))), 0.0);
     }
   }
-  if (U.uRainClimate.z > 0.5 && shaftFade > 0.0) {
+  if ((U.uRainClimate.z > 0.5 || U.uFilm.y > 0.01) && shaftFade > 0.0) {
     let surface = sampleDepthNearest(tSceneDepth, rayUv + U.uSceneJitterUv);
     var limit = 34000.0;
     if (!isSkyDepth(surface)) {
@@ -1274,9 +1317,17 @@ ${thermal ? thermalMarchWGSL(trace) : /* wgsl */`
     } else if (ground) { limit = min(limit, groundHit.x); }
     let depth = weighted / max(weight, 0.0001);
     limit = min(limit, mix(limit, 1.4 * depth, smoothstep(0.89, 1.0, weight)));
-    if (limit > 150.0) {
+    if (limit > 150.0 && U.uRainClimate.z > 0.5) {
       let rain = rainCurtain(rd, limit, depth, weight) * shaftFade;
       out.gShaft = vec4f(out.gShaft.rgb * (1.0 - rain.a) - rain.rgb, rain.a);
+    }
+    if (U.uFilm.y > 0.01) {
+      // Short range spray, including rays too short for the atlas integral.
+      let mass = U.uFilm.y * U.uFilm.y * min(limit, 1650.0) * 0.0023;
+      let fog = 1.0 - exp(-mass);
+      let tint = vec3f(0.003,0.005,0.008) + irradiance * vec3f(0.068,0.086,0.11) *
+        smoothstep(-0.15,0.45,dot(ro / r0,sunDirection));
+      out.gShaft = mix(out.gShaft, vec4f(-tint,1.0),fog);
     }
   }
   ${thermal ? /* wgsl */`
@@ -1299,6 +1350,12 @@ ${thermal ? thermalMarchWGSL(trace) : /* wgsl */`
     return out;
   }` : ''}
   ${thermal ? thermalIceMarchWGSL + thermalIceBackWGSL : ''}
+  if (flashLimit > 0.0 && U.uStrikeR > 0.0) {
+    let strike = strikeLight(ro,rd,flashLimit);
+    let visibility = 1.0 - weight * smoothstep(tFront,tFront + 850.0,length(U.uFlash.xyz - ro));
+    out.gShaft = vec4f(out.gShaft.rgb - vec3f(0.79,0.87,1.0) * strike
+      * visibility * (1.0 - 0.72 * out.gShaft.a),out.gShaft.a);
+  }
   if (weight < 1e-4 && cirrusA < 0.0001) { return out; }
 
   // Merge the cirrus sheet in ray order.

@@ -45,7 +45,7 @@ import { loadShipModel, loadShipProbes } from './halcyon/ship/model.js';
 import { loadCabinProp } from './halcyon/ship/cabin-props.js';
 import { ShipAudio } from './halcyon/ship/ship-audio.js';
 import { ShipView, SHIP_WALK_EYE_HEIGHT, applyOpticalZoomFov } from './ship-view.js';
-import { resolveParkedShipCollision as resolveShipCollision } from './ship-collision.js';
+import { getShipCollisionShape, resolveParkedShipCollision as resolveShipCollision } from './ship-collision.js';
 import {
   GEAR_GROUND_Y,
   GEAR_PADS,
@@ -109,6 +109,7 @@ import { surfaceInteraction } from './surface-interaction.js';
 import { vegetationDisturbance } from './vegetation/disturbance.js';
 import { configureSurfaceMaterials, surfaceMaterialStatus } from './surface-materials.js';
 import { configureTerrainScans, terrainScans } from './terrain-scan-layers.js';
+import { updateWeatherFilm, weatherFilm, wetBackdrop } from './weather/precipitation.js';
 import { WeatherEffects } from './weather-effects.js';
 import { orientSkyLight, shapeDaylightFill, outdoorExposureGain } from './webgpu/world/daylight-fill.js';
 import { UnderwaterSystem, computeUnderwaterEnvironment } from './underwater.js';
@@ -1532,7 +1533,8 @@ const rainFrame = {
 };
 const RAIN_GAIN = qs.has('rainGain') ? Number(qs.get('rainGain')) || 1 : 1;
 const _rainAmbFallback = new THREE.Color(0.4, 0.45, 0.5);
-const rainPrevLocal = new THREE.Vector3();
+const rainPrevLocal = new THREE.Vector3(), rainLocal = new THREE.Vector3();
+const rainUp = new THREE.Vector3(), rainWind = new THREE.Vector3(), rainMotion = new THREE.Vector3();
 const _rainA = new THREE.Vector3(), _rainB = new THREE.Vector3(), _rainC = new THREE.Vector3();
 let rainPrevBody = null;
 let rainBody = null;
@@ -1542,42 +1544,49 @@ let rainBody = null;
 function sampleRainGround(side, up, forward, out, span, grid) {
   const p = rainBody;
   if (!p?.height || !p.worldOffsetToLocal) return false;
-  const pos = walkCtl.posLocal, r0 = pos.length();
+  const pos = rainLocal, r0 = pos.length();
+  const floor = Math.max(p.surfaceRadius(_rainC.copy(pos).normalize()), p.seaRadius || 0);
+  if (Math.abs(floor - r0) > 12) return false;
   p.worldOffsetToLocal(side, _rainA);
   p.worldOffsetToLocal(forward, _rainB);
   for (let j = 0; j < grid; j++) {
     for (let i = 0; i < grid; i++) {
       const x = (i / (grid - 1) * 2 - 1) * span, z = (j / (grid - 1) * 2 - 1) * span;
       _rainC.copy(pos).addScaledVector(_rainA, x).addScaledVector(_rainB, z).normalize();
-      out[j * grid + i] = p.R + p.height(_rainC, p.fullMaxFreq) - r0;
+      out[j * grid + i] = Math.max(p.seaRadius || 0, p.R + p.height(_rainC, p.fullMaxFreq)) - r0;
     }
   }
   return true;
 }
 function prepareRainFrame(dt, body) {
   rainFrame.dt = dt;
+  rainFrame.flashScale = gamePrefs.get().game.dimLightning ? 0.13 : 1;
+  rainFrame.flashDir ??= new THREE.Vector3();
+  if (activeWeather?.flash) {
+    const f = activeWeather.flash;
+    body.localOffsetToWorld(_rainA.set(f.x,f.y,f.z).multiplyScalar(body.R + (activeWeather.cloudBaseMeters || 1800)),
+      rainFrame.flashDir).add(body.posUniv).sub(nav.pos).normalize();
+  }
   camera.getWorldPosition(rainFrame.origin);
   rainFrame.displacement.set(0, 0, 0);
-  const walking = state === 'walk' && walkCtl.planet === body;
-  if (walking) {
-    // Walking moves the world past the camera; feed that displacement to the
-    // rain so its field stays fixed in the world.
-    if (rainPrevBody === body) {
-      _rainA.copy(walkCtl.posLocal).sub(rainPrevLocal);
-      if (_rainA.lengthSq() < 400) body.localOffsetToWorld(_rainA, rainFrame.displacement);
-    }
-    rainPrevLocal.copy(walkCtl.posLocal);
-    rainPrevBody = body;
-    rainBody = body;
-    rainFrame.groundSampler = sampleRainGround;
-  } else {
-    rainPrevBody = null;
-    rainFrame.groundSampler = null;
+  body.worldPositionToLocal(nav.pos, rainLocal);
+  rainLocal.add(body.worldOffsetToLocal(rainFrame.origin, _rainA));
+  if (rainPrevBody === body && dt > 0) {
+    _rainA.copy(rainLocal).sub(rainPrevLocal);
+    if (_rainA.length() < 3 + dt * 2000) body.localOffsetToWorld(_rainA, rainFrame.displacement);
+  }
+  rainPrevLocal.copy(rainLocal);
+  rainPrevBody = rainBody = body;
+  rainFrame.groundSampler = sampleRainGround;
+  rainFrame.leaf = 0;
+  if (state === 'walk' && activeWeather?.precipitation > 0.01) {
+    _rainC.copy(rainLocal).normalize();
+    if (body.biomeAt?.(_rainC, rainLocal.length() - body.R) === 'forest') rainFrame.leaf = 0.6;
   }
   rainFrame.sunDir.copy(body?.sunDirWorld || _up);
   // Open daylight planetary scenes are bright, so raindrops take their ambient
   // from the live fog/sky colour at a higher gain to stay legible.
-  const sunUp = THREE.MathUtils.clamp(rainFrame.sunDir.dot(_up) * 4 + 0.3, 0, 1);
+  const sunUp = THREE.MathUtils.clamp(rainFrame.sunDir.dot(rainUp) * 4 + 0.3, 0, 1);
   rainFrame.sunColor.setRGB(1, 0.93, 0.82).multiplyScalar(RAIN_GAIN * 5 * envDay * sunUp);
   rainFrame.ambient.copy(scene.fog?.color || _rainAmbFallback).multiplyScalar(RAIN_GAIN * 1.4)
     .addScalar(RAIN_GAIN * 0.03);
@@ -6941,7 +6950,7 @@ function ambience(dt = 1 / 60) {
       const surfaceAir = 1 - smoothstep(p.atmoHeight * 0.04, p.atmoHeight * 0.24,
         Math.max(0, nearestAlt));
       const weatherFog = (activeWeather.fog * 0.00022
-        + activeWeather.precipitation * 0.00008) * surfaceAir;
+        + weatherEffects.rainFx.level ** 1.6 * 0.0016) * surfaceAir;
       fogDensity = Math.max(fogDensity, weatherFog);
       const overcast = clamp(activeWeather.coverage * 0.42
         + activeWeather.precipitation * 0.36, 0, 0.72);
@@ -8162,7 +8171,8 @@ function updateFrame(rafTs) {
       activeWeather.wind?.y || 0,
       activeWeather.wind?.z || 0,
     );
-    nearest.localOffsetToWorld(windLocal, _v3);
+    nearest.localOffsetToWorld(windLocal, rainWind);
+    rainUp.copy(nav.pos).sub(nearest.posUniv).normalize();
     const cloudPass = nodePipeline.cloudPass;
     const liteSample = cloudPass?.enabled && cloudPass.activePlanet === nearest
       ? cloudPass.weatherSampleAt(nearest.worldPositionToLocal(nav.pos, _v4))
@@ -8170,7 +8180,7 @@ function updateFrame(rafTs) {
     const camDatumAlt = nav.pos.distanceTo(nearest.posUniv) - nearest.R;
     const hasClouds = Boolean(nearest.cloudBands?.length);
     const surfaceAlt = nearest.weatherField?.surfaceAt?.(
-      nearest.worldOffsetToLocal(_up, _v4).normalize(),
+      nearest.worldOffsetToLocal(rainUp, _v4).normalize(),
     ) ?? 0;
     // Rain and snow only fall from the local cloud base downward: never above
     // the cloud layer, never underwater, and never out of cloudless sky.
@@ -8181,27 +8191,32 @@ function updateFrame(rafTs) {
         : Math.min(nearest.atmoHeight * 0.08, 3000);
     const underCloud = envUnderwater
       ? 0
-      : 1 - smoothstep(cloudBaseAlt - 320, cloudBaseAlt, camDatumAlt);
+      : 1 - smoothstep(cloudBaseAlt - 100, cloudBaseAlt + 200, camDatumAlt);
     const forcedRain = RAIN_OVERRIDE !== null || Boolean(activeWeather.fixture);
     const cloudCoverGate = forcedRain || !liteSample
       ? (hasClouds || forcedRain ? 1 : 0)
       : smoothstep(0.55, 0.80, liteSample.cover);
+    // The global atlas stores liquid supply. Match the remote curtain's response.
+    const supply = activeWeather.precipitation || 0;
+    const fall = clamp((cloudBaseAlt - camDatumAlt) / Math.max(500, cloudBaseAlt - surfaceAlt), 0, 1);
+    const reach = 0.52 + 0.76 * smoothstep(0.018, 0.25, supply);
+    const shaft = smoothstep(0.018, 0.42, supply) * (1 - smoothstep(reach - 0.38, reach + 0.38, fall));
     const surfaceWeather = envInAtmo * underCloud * cloudCoverGate;
     const fxWeather = RAIN_OVERRIDE !== null && activeWeather
-      ? { ...activeWeather, precipitationKind: 'rain', precipitation: RAIN_OVERRIDE } : activeWeather;
-    weatherEffects.update(fxWeather, _up, _v3, clock.elapsedTime, surfaceWeather,
+      ? Object.assign(Object.create(activeWeather), { precipitationKind: 'rain', precipitation: RAIN_OVERRIDE })
+      : !forcedRain && activeWeather.precipitationKind === 'rain'
+        ? Object.assign(Object.create(activeWeather), { precipitation: Math.max(supply * 0.82, shaft) }) : activeWeather;
+    weatherEffects.update(fxWeather, rainUp, rainWind, clock.elapsedTime, surfaceWeather,
       prepareRainFrame(dt, nearest));
   } else {
+    rainPrevBody = null;
+    rainWind.set(0,0,0);
+    rainUp.set(0,1,0);
     setWeatherWind(null, 0.18, 0);
     weatherEffects.update(null, _up.set(0, 1, 0), _v3.set(1, 0, 0),
       clock.elapsedTime, 0, { dt, origin: camera.getWorldPosition(_v4) });
   }
   surfaceWeapons.setWetness(weatherEffects.state.rainVisible ? weatherEffects.state.precipitation : 0, dt);
-  // Rain is heard on foot; aboard the ship the hull shuts it out.
-  audio.weather({
-    rain: state === 'walk' && weatherEffects.state.rainVisible ? weatherEffects.state.precipitation : 0,
-    lightning: state === 'walk' ? weatherEffects.state.lightning : 0,
-  });
   updateSurfaceInteraction(dt);
   if (nearest?.isGasGiant && nearestAlt < nearest.atmoHeight) {
     const depth = clamp(-nearestAlt / (nearest.R * 0.1), 0, 1);
@@ -8736,7 +8751,33 @@ function updateFrame(rafTs) {
   nearest?.liquidMat?.userData?.syncOceanField?.();
   prewarmLoadedShipPipelines();
   const jumpCloudPass = nodePipeline.cloudPass;
-  if (jumpCloudPass) jumpCloudPass.sampleListener = skydiveCtl.active;
+  const aboardWeather = shipView.isCockpit() || shipView.shipwalk;
+  const localWeather = nearest && activeWeather && nearestAlt < nearest.atmoHeight * 0.22 && !envUnderwater;
+  if (jumpCloudPass) jumpCloudPass.sampleListener = skydiveCtl.active || !!(localWeather && state !== 'walk');
+  const volumeMist = jumpCloudPass?.enabled && jumpCloudPass.activePlanet === nearest
+    ? jumpCloudPass.listenerDensity : environmentState.cloudDensity;
+  const rain = weatherEffects.rainFx;
+  const shelter = rain.bindShip(ship, rain.group.visible && ship.group.position.lengthSq() < 4624
+    ? getShipCollisionShape(ship) : null, aboardWeather && state !== 'walk');
+  rainMotion.copy(state === 'space' ? nav.vel : _rainA.set(0,0,0));
+  updateWeatherFilm(dt, localWeather ? nearest : null, ship, rainMotion, rainUp, rainWind,
+    activeWeather, localWeather ? rain.level : 0, localWeather ? volumeMist : 0, weatherEffects.state.lightning, rainFrame.ambient);
+  wetBackdrop.enabled = !!(aboardWeather && ship.foregroundOnly && weatherFilm.uGlassWet.value.x > 0);
+  const storm = localWeather && activeWeather.flash;
+  const cabin = state === 'shipwalk' ? 1 - 0.73 * ship.rampT : state !== 'walk' && aboardWeather ? 0.85 : 0;
+  const buffet = localWeather && state === 'space' && !ship.hoverMode
+    ? smoothstep(36, 185, rainMotion.length()) * (0.32 + 0.68 * (activeWeather.gust || 0))
+      * clamp(volumeMist * 2.7 + rain.level * 0.56, 0, 1) : 0;
+  shipView.buffet = THREE.MathUtils.damp(shipView.buffet || 0, buffet, 5, dt);
+  audio.weather({
+    dt, body: localWeather ? nearest : null, cabin, covered: shelter, seated: shipView.isCockpit(),
+    rain: localWeather ? rain.level : 0, turbulence: shipView.buffet,
+    lightning: storm ? activeWeather.lightning : 0, distance: storm?.distance,
+    pan: storm ? rainFrame.flashDir.dot(_rainA.set(1,0,0).applyQuaternion(camera.quaternion)) : 0,
+  });
+  weatherEffects.state.shelter = shelter;
+  weatherEffects.state.wetness = weatherFilm.uFilm.value.x;
+  weatherEffects.state.glassWet = weatherFilm.uGlassWet.value.x;
   skydiveCtl.cloud = skydiveCtl.active
     ? (jumpCloudPass?.enabled ? jumpCloudPass.listenerDensity : environmentState.cloudDensity) : 0;
   audio.update({

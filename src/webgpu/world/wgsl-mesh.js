@@ -522,6 +522,7 @@ export class WgslWorldRenderer {
 
   gpuTexture(texture, texelData = false) {
     if (!texture) return null;
+    if (texture.isCloudVolume) return texture.texture;
     if (texelData) return this.texelData.resolve(texture);
     // initTexture uses three's own version check, including mip generation and
     // external image copies. Render attachments are allocated by the target.

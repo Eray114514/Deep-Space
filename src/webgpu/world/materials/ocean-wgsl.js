@@ -1,3 +1,6 @@
+import { Vector2, Vector4 } from 'three';
+import { weatherFilm } from '../../../weather/precipitation.js';
+import { rainFilmWGSL } from './rain-film-wgsl.js';
 // applyWaterWaves, MeshPhysicalMaterial. Translation sources: water-regional-
 // wave-field ordinary and tidal .active.vert/.active.frag.
 // Capture with tools/webgpu-world/capture-programs.js water-regional ocean-<view>.
@@ -10,6 +13,7 @@ import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { SURFACE_LAYOUT, SURFACE_ATMOSPHERE_WGSL, SURFACE_LIGHTING_WGSL, surfaceLutUniforms } from './surface-atmosphere-wgsl.js';
 
 const OCEAN_LAYOUT = [
+  ['uFilm', 'vec4f'], ['uDeckEye', 'vec4f'], ['uDeckShell', 'vec2f'],
   ['diffuse', 'vec3f'], ['opacity', 'f32'], ['emissive', 'vec3f'], ['roughness', 'f32'],
   ['metalness', 'f32'], ['ior', 'f32'], ['specularIntensity', 'f32'], ['specularColor', 'vec3f'], ['fog', 'f32'],
   ['uTime', 'f32'], ['uSunDir', 'vec3f'],
@@ -51,12 +55,13 @@ const textures = [
   { binding: 6, uniform: 'air_tOpticalDepth', sampler: { binding: 7 } },
   { binding: 8, uniform: 'air_tMultipleScattering', sampler: { binding: 9 } },
   { binding: 10, uniform: 'uWindSea', sampler: { binding: 11 } },
+  { binding: 14, uniform: 'uDeck', kind: '3d', sampler: { binding: 15 } },
   { binding: 12, uniform: 'uShoreHeight', sampler: { binding: 13 } },
 ];
 const bindings = 'struct OceanUniforms {\n'
   + OCEAN_LAYOUT.map(([name, type]) => `  ${name}: ${type},`).join('\n')
   + '\n}\n@group(2) @binding(0) var<uniform> U: OceanUniforms;\n'
-  + textures.map(({ binding, uniform, sampler }) => `@group(2) @binding(${binding}) var ${uniform}: texture_2d<f32>;`
+  + textures.map(({ binding, uniform, sampler, kind }) => `@group(2) @binding(${binding}) var ${uniform}: texture_${kind || '2d'}<f32>;`
     + (sampler ? `\n@group(2) @binding(${sampler.binding}) var ${uniform}Sampler: sampler;` : '')).join('\n');
 
 const tidalEvent = /* wgsl */`
@@ -405,6 +410,7 @@ fn shoreHorizon(ray: vec3f, elevation: f32, distanceToEye: f32) -> f32 {
   return hit * (1.0 - smoothstep(0.25, 0.49, elevation))
     * (1.0 - smoothstep(1600.0, 3400.0, distanceToEye));
 }
+${rainFilmWGSL}
 fn waterCloud(localDirection: vec3f) -> f32 {
   let cd = U.uCloudMat * normalize(localDirection);
   var cloudCover: f32 = weatherAtlasSample(uCloudTex, cd).r;
@@ -456,13 +462,36 @@ fn surfaceWaterReflectedSky(localPos: vec3f, localReflectDir: vec3f, roughness: 
   }
 
   // Ray-shell parallax cloud reflection using shared weather atlas
-  let reflCloud = fallbackCloud;
+  var reflCloud = fallbackCloud;
+  var gleam = 0.42;
   let offset = max(0.0, U.uWaterCloudR * U.uWaterCloudR - dot(localPos, localPos));
   let b = dot(localPos, rDir);
   let tCloud = sqrt(b * b + offset) - b;
+  if (U.uDeckEye.w > 0.0 && tCloud < 52000.0 && length(vViewPosition) < 73000.0) {
+    let pitch = 288.0 * U.uDeckEye.w;
+    let extent = pitch * f32(textureDimensions(uDeck).x);
+    var trans = 1.0;
+    var light = 0.0;
+    var trust = 0.0;
+    for (var k = 0; k < 3; k++) {
+      let height = U.uDeckShell.x + U.uDeckShell.y * (0.092 + 0.188 * f32(k));
+      let t = sqrt(b * b + max(0.0,height * height - dot(localPos,localPos))) - b;
+      let q = U.uCloudMat * (localPos + rDir * t);
+      let dist = max(abs(q - U.uDeckEye.xyz),vec3f(0.0));
+      let fade = 1.0 - smoothstep(0.32,0.46,max(dist.x,max(dist.y,dist.z)) / extent);
+      let parcel = textureSampleLevel(uDeck,uDeckSampler,q / extent,0.0);
+      let w = trans * fade * smoothstep(0.29,0.63,parcel.r) * 0.86;
+      light += w * (0.135 + 0.41 * parcel.b + 0.18 * parcel.a);
+      trans -= w;
+      trust += fade / 3.0;
+    }
+    let confidence = trust * (1.0 - smoothstep(0.3,0.92,roughness));
+    reflCloud = mix(fallbackCloud,1.0 - trans,confidence);
+    gleam = mix(gleam,light / max(0.01,1.0 - trans),confidence);
+  }
   if (reflCloud > 0.005) {
     let airToCloudT = exp(-min(ext * min(tCloud, 32000.0), vec3f(12.0)));
-    let cloudRad = cloudBaseLit * 0.42;
+    let cloudRad = cloudBaseLit * gleam;
     skyRadiance = mix(skyRadiance, skyRadiance * (1.0 - airToCloudT) + cloudRad * airToCloudT, reflCloud * (1.0 - roughness * 0.35));
   }
 
@@ -788,6 +817,12 @@ ${tidal ? /* wgsl */`
     let bitL = cross(upL, tanL);
     var finalSlope = gWaterMacroSlope * (0.72 + U.uWaterOpticsParams.w * 0.22)
       + gWaterWind + gWaterWash;
+    if (U.uFilm.y > 0.005 && length(vViewPosition) < 70.0) {
+      let uv = vec2f(dot(vOceanRelative,tanL),dot(vOceanRelative,bitL));
+      let flux = U.uFilm.y * (1.0 - smoothstep(15.0,70.0,length(vViewPosition)));
+      finalSlope += rainWave(uv,U.uFilm.z,flux);
+      roughnessFactor += 0.08 * flux;
+    }
     let slopeMag = length(finalSlope);
     if (slopeMag > 0.68) { finalSlope *= 0.68 / slopeMag; }
     // Project in the fragment. Interpolated polar tangent bases can
@@ -967,8 +1002,12 @@ export const portOceanMaterial = worldMaterialPort(function (material) {
     temporalWater: true,
     onCompile(mat, renderer) {
       const { uniforms } = runOnBeforeCompile(mat, renderer);
+      const emptyEye = new Vector4(0,0,0,0), emptyShell = new Vector2();
       mat.userData.wgslWorld.uniforms = {
-        ...uniforms,
+        uDeck: { get value() { return mat.userData.reflectionGrid ?? null; } },
+        uDeckEye: { get value() { return mat.userData.reflectionGrid?.origin ?? emptyEye; } },
+        uDeckShell: { get value() { return mat.userData.reflectionGrid?.shell ?? emptyShell; } },
+        ...uniforms, uFilm: weatherFilm.uFilm,
         ...surfaceLutUniforms(uniforms),
         diffuse: { get value() { return mat.color; } },
         opacity: { get value() { return mat.opacity; } },

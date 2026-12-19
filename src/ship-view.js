@@ -1252,6 +1252,8 @@ export class ShipView {
   applyCockpitLook(camera, drive, atmosphere = 0) {
     if (!this.isCockpit() || this.suppressCockpitSway) return;
     const blendWeight = this.parkedCamBlend < 1 ? smootherstep01(this.parkedCamBlend) : 1;
+    const gust = gamePrefs.get().game.cameraShake
+      ? (this.buffet || 0) * 0.0025 * blendWeight / Math.max(1, this._fpZoom) : 0;
     const shake = gamePrefs.get().game.cameraShake
       ? cockpitShakeAmplitude(drive, atmosphere) * blendWeight / Math.sqrt(Math.max(1, this._fpZoom)) : 0;
     const inEnvelope = Math.abs(this.freeYaw) <= FREE_LOOK_CONFIG.cockpitYawMax + 1e-4
@@ -1264,9 +1266,9 @@ export class ShipView {
       lookX = clamp(lookX, cockpitPitchMin(lookY), FREE_LOOK_CONFIG.cockpitPitchMax);
     }
     _e.set(
-      lookX + Math.sin(this.t * 21) * shake * .39,
+      lookX + gust * (Math.sin(this.t * 6.7) + 0.3 * Math.sin(this.t * 39)) + Math.sin(this.t * 21) * shake * .39,
       lookY + Math.sin(this.t * 28) * shake * .29,
-      -this.angVel.z * .028 * blendWeight,
+      -this.angVel.z * .028 * blendWeight + gust * Math.sin(this.t * 4.3),
       'YXZ',
     );
     _q.setFromEuler(_e);
