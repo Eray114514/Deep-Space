@@ -1,0 +1,100 @@
+import * as THREE from 'three';
+import { smoothstep } from './noise.js';
+import { makeRng } from './rng.js';
+
+// Signed height is measured from the reference radius. The visible bank
+// can deviate from it by kilometres. Neither one is a collision surface.
+// Use directions, not longitude, so both poles and the date line are regular.
+export class GiantEnvironment {
+  constructor(seed, type, radius) {
+    this.radius = radius;
+    this.ice = type === 'iceGiant';
+    this.seed = makeRng(seed + ':giant-weather')() * 6.28318530718;
+    this.setTime(0);
+  }
+
+  upWeight(height) {
+    return smoothstep(0.47, 0.92, 1 + height / this.radius);
+  }
+
+  setTime(hours) {
+    this.phase = this.seed + (hours * 0.27) % (2 * Math.PI);
+  }
+
+  // Ship windows, hull, and exposure use the same local light as
+  // the medium. Deep scattering is isotropic, even across the centre.
+  lightInterior(frame, air) {
+    const k = 1 - air.sunlight;
+    if (k <= 0) return;
+    frame.keyIntensity *= air.sunlight;
+    frame.sunIntensity *= air.sunlight;
+    frame.sunVisibility *= air.sunlight;
+    frame.moonIntensity *= air.sunlight;
+    frame.planetShine.multiplyScalar(air.sunlight);
+    frame.day *= air.sunlight;
+    const heat = smoothstep(0.18, 0.95, -air.height / this.radius);
+    const fill = this.fill ??= new THREE.Color();
+    if (this.ice) fill.setRGB(0.025 + 0.15 * heat, 0.08 + 0.2 * heat, 0.15 + 0.24 * heat);
+    else fill.setRGB(0.03 + 0.53 * heat, 0.05 + 0.15 * heat, 0.12 - 0.035 * heat);
+    frame.shadowTint.lerp(fill, k);
+    frame.groundBounce.lerp(fill, k);
+    frame.skyZenith.lerp(fill, k);
+    frame.skyHorizon.lerp(fill, k);
+  }
+
+  sample(local, direction, out = {}) {
+    const R = this.radius;
+    const r = local.length();
+    const f = r / R;
+    const inv = 1 / Math.max(r, 1);
+    const x = local.x * inv, y = local.y * inv, z = local.z * inv;
+    // Keep in sync with giantTop in giant-volume-shaders.js. Taper away the
+    // weather coordinate long before the reference frame degenerates.
+    const jets = Math.sin(y * 39 + 1.8 * Math.sin(x * 9 + z * 5 + this.phase) + this.seed);
+    const ridge = Math.sin(z * 21 - x * 7 + y * 16 - this.phase);
+    const cloudOffset = (jets * 0.0021 + ridge * 0.0013) * smoothstep(0.86, 0.98, f);
+    out.height = r - R;
+    out.cloudHeight = out.height - R * cloudOffset;
+    const h = out.cloudHeight / R;
+    out.layer = h > 0.06 ? 'orbit' : h > 0.008 ? 'haze' : h > -0.015 ? 'cloud'
+      : f > 0.82 ? 'storm' : f > 0.23 ? 'deep' : 'core';
+    out.upWeight = this.upWeight(out.height);
+    out.immersion = 1 - smoothstep(-0.006, 0.018, h);
+    out.extinction = (out.immersion * 175 + (1 - smoothstep(0.6, 0.99, f)) * 120) / R;
+    out.sunlight = smoothstep(-0.022, 0.005, h);
+    const wind = (this.ice ? 330 : 185) * (jets + 0.28 * ridge)
+      * smoothstep(0.64, 0.99, f) * (1 - smoothstep(0, 0.055, h));
+    (out.wind ??= new THREE.Vector3()).set(z * wind, 0, -x * wind);
+    out.exit = direction ? distanceToExit(local, direction, R) : null;
+    return out;
+  }
+}
+
+// Normalise a velocity as well as a direction. The positive root measures
+// the remaining path inside a sphere, including at the exact centre.
+export function distanceToExit(local, direction, radius) {
+  const d = direction.length();
+  const inside = radius * radius - local.lengthSq();
+  if (d < 1e-8 || inside < 0) return null;
+  const b = local.dot(direction) / d;
+  return Math.sqrt(b * b + inside) - b;
+}
+
+// G ignores the gaseous datum. Retain the normal terrain handover for a
+// solid reference body and protect smaller obstacles along the actual ray.
+export function driveClearance(body, altitude) {
+  return body?.isGasGiant ? Infinity : altitude;
+}
+
+const toBody = new THREE.Vector3();
+export function solidInCorridor(bodies, reference, eye, axis, distance) {
+  for (const body of bodies) {
+    if (body === reference || body.isGasGiant || body.group?.visible === false) continue;
+    const bound = body.R + Math.max(body.hAmp ?? 0, body.deckTop ?? 0, 0) + 60;
+    toBody.subVectors(body.posUniv, eye);
+    const along = toBody.dot(axis);
+    if (along <= 0 || along > distance + bound) continue;
+    if (toBody.addScaledVector(axis, -Math.min(distance, along)).lengthSq() <= bound * bound) return body;
+  }
+  return null;
+}

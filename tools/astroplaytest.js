@@ -137,7 +137,8 @@ try {
   await page.evaluate((index) => NMS.teleport(index, -0.2), gasIndex);
   await page.waitForTimeout(500);
   const gas = (await page.evaluate('NMS.planets()'))[gasIndex];
-  check(await page.evaluate('NMS.alt()') > -gas.R * 0.101, 'pressure autopilot pulls the ship above the critical layer');
+  check(Math.abs(await page.evaluate('NMS.alt()') + gas.R * 0.2) < 1,
+    'stationary ship remains inside the giant below the old pressure limit');
   await page.screenshot({ path: join(proofDir, 'gas-giant-clouds.png') });
 
   await page.evaluate((index) => NMS.teleport(index, 1.35), gasIndex);

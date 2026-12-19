@@ -17,6 +17,8 @@ import { computeBlackHoleBasis } from './black-hole.js';
 import { flushChunkQueue, pendingChunks, setGridCells, lodStats, lodStatsReset, setPxPerRad,
   setTerrainScreenError } from './quadtree.js';
 import { DRIVE } from './flight-drive.js';
+import { prepareGiantVolume } from './giant-volume.js';
+import { driveClearance, solidInCorridor } from './giant-environment.js';
 import { SpaceControls, WalkControls, keys,
   pulseBurstDistance } from './controls.js';
 import { TerrainFollow } from './flight-terrain-follow.js';
@@ -1362,6 +1364,8 @@ let departure = null;
 let focusPlanet = null;
 let nearest = null;
 let nearestAlt = Infinity;
+const giantTelemetry = {};
+const giantWind = new THREE.Vector3();
 let referenceBody = null;
 const referenceBodyPos = new THREE.Vector3();
 // 上一帧 referenceBody 的本体系朝向，用于低空悬停时把飞船挂靠到行星
@@ -2108,15 +2112,20 @@ shipView.canResetZoom = canUseViewZoom;
 // Only G looks ahead for a clear acceleration corridor. The mechanical
 // engines never read the distance to the station.
 spaceCtl.clearCorridor = (ctl) => {
-  const port = currentPort();
-  if (!port) return true;
-  const speed = ctl.speed;
-  const range = Math.max(8500, ctl.stopDistance + speed * 2.5);
-  if (nav.pos.distanceToSquared(port.posUniv) > (range + portReach(port)) ** 2) return true;
+  const range = Math.max(8500, ctl.stopDistance + ctl.speed * 2.5);
   flightPath.set(0, 0, -1).applyQuaternion(nav.quat);
   if (ctl.fieldSpeed > 0) flightPath.copy(ctl.travelVelocity).normalize();
-  if (portPulseRange(port, nav, flightPath, range, shipView.isCockpit(), 'forecast') >= range) return true;
-  ui.setHint('高速航迹受阻 · 请驶离建筑区域', true);
+  // A floating habitat or moon can enter the braking corridor while
+  // a gas envelope is still the nearest body. Preserve the normal
+  // controller handover for the current solid body's terrain.
+  const obstacle = solidInCorridor(universe.planets(), nearest, nav.pos, flightPath, range);
+  if (!obstacle) {
+    const blocked = universe.system?.ports?.some(port =>
+      nav.pos.distanceToSquared(port.posUniv) <= (range + portReach(port)) ** 2
+      && portPulseRange(port, nav, flightPath, range, shipView.isCockpit(), 'forecast') < range);
+    if (!blocked) return true;
+  }
+  ui.setHint(obstacle ? '高速航迹受阻 · 前方有天体或栖居地' : '高速航迹受阻 · 请驶离建筑区域', true);
   if (ctl.fieldSpeed > 0) ctl.toggleBrake();
   return false;
 };
@@ -2574,7 +2583,7 @@ window.addEventListener('keydown', (e) => {
   if (!e.repeat && e.code === 'KeyX') requestBrake();
   if (!e.repeat && e.code === 'KeyG' && state === 'space' && !paused
       && spaceCtl.enabled && !pulseBurst && !riftRoute && !pendingRoute) {
-    if (!spaceCtl.cruise && nearestAlt < DRIVE.takeover) ui.setHint('高速航行需要至少 12 km 净空', false);
+    if (!spaceCtl.cruise && driveClearance(nearest, nearestAlt) < DRIVE.takeover) ui.setHint('高速航行需要至少 12 km 净空', false);
     else spaceCtl.toggleCruise();
   }
   if (!e.repeat && e.code === 'KeyE' && !paused) {
@@ -6810,6 +6819,10 @@ function prepareExterior(root) {
 function stageApproachResources(ports, world, planet, alt) {
   const budget = Math.min(1024 * 1024, 4 * 1024 * 1024 - world.uploadBytes);
   if (budget < 4) return;
+  if (state === 'space' && planet?.isGasGiant && alt < planet.R * 0.46 && !planet.volume?.visible) {
+    const volume = prepareGiantVolume(planet);
+    if (!prepareExterior(volume) || !stageStaticMesh(world, volume, budget)) return;
+  }
   if (state === 'space' && planet?.ring?.debris?.stageApproach(prepareExterior,
       part => stageStaticMesh(world, part, budget))) return;
   const cloud = nodePipeline.post?.cloud;
@@ -7190,6 +7203,7 @@ function ambience(dt = 1 / 60) {
       cameraAltitude: Math.max(0, cameraHeight),
     });
 
+    if (p.isGasGiant) p.environment.lightInterior(lightingFrame, p.air);
     orientSkyLight(hemi, lightingFrame);
     let underwaterEnv = null;
     if (envUnderwater) {
@@ -7331,7 +7345,7 @@ function ambience(dt = 1 / 60) {
   const shadowSurfaceAlt = nearest?.hasLiquid
     ? Math.min(nearestAlt, Math.max(0, nav.pos.distanceTo(nearest.posUniv) - nearest.seaRadius))
     : nearestAlt;
-  shadowBlend = nearest ? 1 - smoothstep(3200, 7200, shadowSurfaceAlt) : 0;
+  shadowBlend = nearest && !nearest.isGasGiant ? 1 - smoothstep(3200, 7200, shadowSurfaceAlt) : 0;
   if (nearest && shadowBlend > 0) {
     sunDirCam.copy(RENDER_LOOK_NEXT ? lightingFrame.keyDirectionWorld : nearest.sunDirWorld);
   }
@@ -7889,10 +7903,11 @@ function updateFrame(rafTs) {
       // Altitude sets fold reach. Manual thrust is independent of this scale.
       const h = Math.max(nearest.atmoHeight, 1);
       const alt = Math.max(0, nearestAlt);
-      spaceCtl.surfaceUp.copy(nav.pos).sub(nearest.posUniv).normalize();
+      const upWeight = nearest.isGasGiant ? nearest.environment.upWeight(nearestAlt) : 1;
+      if (upWeight > 0) spaceCtl.surfaceUp.copy(nav.pos).sub(nearest.posUniv).normalize();
       // Blend in across the atmosphere and become firm near terrain. This is
       // a roll-only correction; pitch and heading remain player-controlled.
-      spaceCtl.horizonAssist = 1 - smoothstep(0.16, 0.95, alt / h);
+      spaceCtl.horizonAssist = upWeight * (1 - smoothstep(0.16, 0.95, alt / h));
       const surfaceScale = clamp(38 + Math.pow(alt, 0.58) * 0.32, 38, 620);
       const orbitalScale = clamp(650 + alt * 0.018, 650, 220000);
       const orbitalBlend = smoothstep(0.72, 3.5, alt / h);
@@ -7918,12 +7933,21 @@ function updateFrame(rafTs) {
     pulseActive = !!pulseBurst;
     spaceCtl.atmoHeight = nearest?.atmoMesh ? nearest.atmoHeight : 0;
     spaceCtl.density = nearest?.atmoMesh ? clamp(nearest.atmoDensity, 0, 1.4) : 0;
-    spaceCtl.altitude = nearestAlt;
+    spaceCtl.altitude = driveClearance(nearest, nearestAlt);
     // Terrain following applies low over solid ground, even without air,
     // and never while the controller is holding position.
     const terrainFollowing = terrainFollowEnabled && !!nearest && !nearest.isGasGiant
       && nearestAlt < 5500 && !spaceCtl.holdingPosition?.();
     spaceCtl.speedCeiling = terrainFollowing ? terrainFollow.speedCeiling : Infinity;
+    // Only flying under conventional power picks up shear. Let the
+    // dampers hold a stationary ship and give X and G full authority.
+    if (nearest?.isGasGiant && nearestAlt < .06 * nearest.R && !spaceCtl.holdingPosition()
+        && !spaceCtl.cruise && !spaceCtl.fieldSpeed && !spaceCtl.braking && !pulseBurst) {
+      const flow = nearest.environment.sample(nearest.worldPositionToLocal(nav.pos, _v), null, giantTelemetry);
+      nearest.localOffsetToWorld(flow.wind, giantWind);
+      const coupling = smoothstep(5, 65, nav.vel.length()) * (1 - Math.exp(-dt * .025));
+      nav.vel.lerp(giantWind, coupling);
+    }
     flightStepStart.copy(nav.pos);
     spaceCtl.update(dt);
     if (!ship.debugHidden && portRange < 90000) {
@@ -8010,15 +8034,6 @@ function updateFrame(rafTs) {
         flightTerrainContacts++;
         break;
       }
-    }
-    if (nearest?.isGasGiant && nearestAlt < -nearest.R * 0.1) {
-      // Pressure-protection autopilot: no death loop, but the cloud dive has a
-      // strong physical consequence and temporarily takes the controls.
-      _v.copy(nav.pos).sub(nearest.posUniv).normalize();
-      nav.pos.copy(nearest.posUniv).addScaledVector(_v, nearest.R * 0.92);
-      nav.vel.addScaledVector(_v, Math.max(900, -nav.vel.dot(_v) + 900));
-      ui.setHint('压力临界 · 自动驾驶强制拉升', true);
-      cancelPulseBurst();
     }
     const nearBh = nearbyBlackHole();
     if (nearBh) {
@@ -8444,23 +8459,6 @@ function updateFrame(rafTs) {
   }
   surfaceWeapons.setWetness(weatherEffects.state.rainVisible ? weatherEffects.state.precipitation : 0, dt);
   updateSurfaceInteraction(dt);
-  if (nearest?.isGasGiant && nearestAlt < nearest.atmoHeight) {
-    const depth = clamp(-nearestAlt / (nearest.R * 0.1), 0, 1);
-    const pressure = 1 + depth * depth * 340;
-    const temperature = nearest.type === 'iceGiant' ? 95 + depth * 520 : 145 + depth * 1250;
-    const wind = 90 + (1 - clamp(nearestAlt / nearest.atmoHeight, 0, 1)) * 520;
-    if (state === 'space') {
-      _up.copy(nav.pos).sub(nearest.posUniv).normalize();
-      _v3.set(Math.sin(celestialClock.hours * 8.1), 0.37, Math.cos(celestialClock.hours * 6.7))
-        .projectOnPlane(_up).normalize();
-      nav.vel.addScaledVector(_v3, wind * (0.08 + depth * 0.32) * dt);
-    }
-    document.body.classList.toggle('gas-danger', depth > 0.35);
-    ui.setHint(`巨行星云层 · 风切 ${wind.toFixed(0)} m/s · ${temperature.toFixed(0)} K · 压力 ${pressure.toFixed(1)} bar · ${depth > 0.35 ? '立即拉升' : '无固体表面'}`, true);
-  } else {
-    document.body.classList.remove('gas-danger');
-  }
-
   // land / hover / HALO skydive prompt
   const clearanceForLand = state === 'space' && nearest && !nearest.isGasGiant && nearest.landable !== false
     && spaceCtl.speed < 4000
@@ -8676,6 +8674,21 @@ function updateFrame(rafTs) {
     sunShadow.intensity = 0;
     sunShadow.shadow.autoUpdate = false;
     if (sunCascades) sunCascades.active = false;
+  }
+  if (nearest?.isGasGiant && nearestAlt < 0.06 * nearest.R) {
+    // The exterior and cockpit cannot receive an unattenuated star
+    // through the far side of the giant. Keep a little diffuse fill.
+    const air = nearest.air;
+    const up = _v.copy(nav.pos).sub(nearest.posUniv).normalize();
+    for (const view of universe.system.starViews) {
+      const mu = up.dot(_v2.copy(view.positionUniv).sub(nav.pos).normalize());
+      const visibility = smoothstep(-0.15, 0.04, mu);
+      view.light.intensity *= air.sunlight * lerp(visibility, 1, smoothstep(0, 0.06, nearestAlt / nearest.R));
+    }
+    const fill = 1 - air.sunlight;
+    hemi.intensity = lerp(hemi.intensity, 0.22, fill);
+    hemi.color.lerp(_warmA.setRGB(0.42, 0.55, 0.76), fill);
+    hemi.groundColor.lerp(_warmB.setRGB(0.42, 0.25, 0.22), fill);
   }
   if (nearest && !nearest.isGasGiant) {
     const sunElevDot = _v.copy(nav.pos).sub(nearest.posUniv).normalize().dot(nearest.sunDirWorld);
@@ -9182,11 +9195,18 @@ function updateFrame(rafTs) {
     : (state === 'landing' || state === 'takeoff') ? scriptedFlightSpd
     : state === 'space' ? Math.max(spaceCtl.speed, pulseDisplaySpeed)
     : _velActual.length();
-  const telemetryBody = state === 'space' && focusPlanet ? focusPlanet : nearest;
+  const diving = nearest?.isGasGiant && nearestAlt < nearest.atmoHeight;
+  const telemetryBody = state === 'space' && focusPlanet && !diving ? focusPlanet : nearest;
   let telemetryAltitude = telemetryBody
     ? telemetryBody.altitudeAt(_v.copy(nav.pos).sub(telemetryBody.posUniv)) : Infinity;
   let altitudeReference = '地表高度';
-  if (telemetryBody?.oceanSurface && telemetryAltitude < 100000) {
+  if (telemetryBody?.isGasGiant) {
+    const axis = telemetryBody.worldOffsetToLocal(spaceCtl.travelVelocity, _v2);
+    const height = telemetryBody.environment.sample(telemetryBody.worldPositionToLocal(nav.pos, _v),
+      axis, giantTelemetry).cloudHeight;
+    altitudeReference = height < 0 ? '云下深度' : '云顶高度';
+    telemetryAltitude = Math.abs(height);
+  } else if (telemetryBody?.oceanSurface && telemetryAltitude < 100000) {
     const surface = telemetryBody.sampleWaterSurface(
       telemetryBody.worldPositionToLocal(nav.pos, _v), telemetryBody.weatherHours, { normal: false });
     if (surface?.wet) {
@@ -9197,7 +9217,8 @@ function updateFrame(rafTs) {
   ui.setAltitude(telemetryAltitude < 2e7 ? Math.max(0, telemetryAltitude) : null, spd, altitudeReference);
   const showDrive = state === 'space' && !pulseBurst && !arrival && !riftRoute && !pendingRoute;
   if (showDrive) flightPath.copy(spaceCtl.travelVelocity).applyQuaternion(_q.copy(camera.quaternion).invert());
-  ui.shipHud.setFlightPath(showDrive, flightPath, camera, spaceCtl, structureAhead);
+  ui.shipHud.setFlightPath(showDrive, flightPath, camera, spaceCtl, structureAhead,
+    diving ? giantTelemetry.exit : null);
   ui.setFlightTelemetry({
     speed: spd,
     speedLimit: boostSpeedLimit,

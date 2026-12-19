@@ -1,4 +1,6 @@
 import { RING_NOISE_GLSL } from './ring-optics.js';
+import { GiantEnvironment } from './giant-environment.js';
+import { updateGiantVolume } from './giant-volume.js';
 import { giantBelts } from './giant-cloud-belts.js';
 import * as THREE from 'three';
 import { makeRng } from './rng.js';
@@ -119,6 +121,8 @@ export class GasGiant {
   }) {
     this.seed = seed; this.name = name; this.catalogName = catalogName;
     this.type = type; this.isGasGiant = true; this.isMoon = false; this.landable = false;
+    this.environment = new GiantEnvironment(seed, type, radius);
+    this.air = {};
     this.atmosphere = atmosphere;
     this.equilibriumK = Number.isFinite(equilibriumK) ? equilibriumK : null;
     this.ringSystem = ringSystem;
@@ -247,10 +251,11 @@ export class GasGiant {
   localPositionToWorld(v, out = new THREE.Vector3()) { return out.copy(v).applyQuaternion(this.frameOrientation).add(this.posUniv); }
   worldPositionToLocal(v, out = new THREE.Vector3()) { return out.copy(v).sub(this.posUniv).applyQuaternion(this._invFrame); }
   altitudeAt(worldOffset) { return worldOffset.length() - this.R; }
+  setWeatherTime(hours) {
+    this.environment.setTime(hours);
+  }
   cloudTransit(worldOffset) {
-    const alt = worldOffset.length() - this.R;
-    if (alt > this.atmoHeight || alt < -this.R * 0.32) return 0;
-    return Math.max(0, Math.min(1, 1 - alt / this.atmoHeight));
+    return this.environment.sample(this.worldOffsetToLocal(worldOffset, _camLocal), null, this.air).immersion;
   }
   applyAppear() {
     this.terrainMaterial.opacity = this.appear;
@@ -258,7 +263,7 @@ export class GasGiant {
     this.ring?.setOpacity(this.appear);
   }
   update(camWorld, dt, _focused, animDt = dt) {
-    this.mesh.rotation.y += animDt * (this.type === 'iceGiant' ? 0.012 : 0.021);
+    // The ephemeris already rotates the group in its body frame.
     if (camWorld) {
       this.worldOffsetToLocal(camWorld, _camLocal);
       this.hazeMaterial.uniforms.uCameraLocal.value.copy(_camLocal);
@@ -269,10 +274,13 @@ export class GasGiant {
       this.ring?.update(null, animDt);
     }
     if (this.appear < 1) { this.appear = Math.min(1, this.appear + dt / 1.2); this.applyAppear(); }
+    updateGiantVolume(this, camWorld ? _camLocal : null);
   }
   dispose() {
     this.mesh.geometry.dispose(); this.terrainMaterial.map?.dispose(); this.terrainMaterial.dispose();
     this.haze.geometry.dispose(); this.hazeMaterial.dispose();
+    this.volume?.geometry.dispose();
+    this.volume?.material.dispose();
     if (this.ring) { this.ring.dispose(); this.ring = null; this.ringMesh = null; }
   }
 }

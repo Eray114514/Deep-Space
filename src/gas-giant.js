@@ -1,4 +1,3 @@
-// The classic GLSL banded giant is the only deck. WebGPU runs its line-by-line
-// WGSL translation (src/webgpu/world/materials/gas-giant-wgsl.js); the earlier
-// TSL port (gas-giant-node.js) was shelved on 2026-08-15 (git history).
+// Both renderers use the same body frame. The distant bands give way to
+// a camera-relative volume before the ship reaches the cloud tops.
 export { GasGiant } from './gas-giant-webgl.js';
