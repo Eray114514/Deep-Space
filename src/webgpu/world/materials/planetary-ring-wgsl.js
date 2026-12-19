@@ -286,7 +286,7 @@ struct VOut {
   return out;
 }
 
-fn illuminate(p: vec3f, n: vec3f, view: vec3f, frost: f32, sun: vec3f, flux: vec3f) -> vec3f {
+fn illuminate(p: vec3f, n: vec3f, view: vec3f, frost: f32, crystal: f32, sun: vec3f, flux: vec3f) -> vec3f {
   ${particleLight(true)}
 }
 
