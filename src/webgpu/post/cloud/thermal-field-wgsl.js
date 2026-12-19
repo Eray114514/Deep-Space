@@ -106,10 +106,14 @@ fn forecastAt(column: vec3f) -> Column {
     + 0.22 * front + 0.55 * (surge.g - 0.43) + 0.44 * (region.g - 0.48));
   let stable = max(inversion, 0.76 * lid) * (1.0 - 0.68 * front);
   let lift = (lane - 0.60) * (525.0 + 1220.0 * stable);
-  let bank = 0.91 * lift + cells + 1090.0 * synoptic + 435.0 * inversion + 515.0 * front + moisture - 196.0
+  // Dry downdrafts between organised cells. Advect with the column,
+  // never with the eye. Saturated fronts retain their full water supply.
+  let dry = smoothstep(0.52,0.73,0.55 * air.g + 0.45 * weatherBend.a + 0.19 * (1.0 - lane))
+    * (1.0 - smoothstep(0.16,0.68,front + ascent * 0.45)) * (1.0 - 0.78 * stable);
+  let bank = 0.91 * lift - 465.0 * dry + cells + 1090.0 * synoptic + 435.0 * inversion + 515.0 * front + moisture - 196.0
     + 905.0 * (swell.g - 0.55) + 345.0 * (0.50 - pressure) + 465.0 * lid
     - U.uClimate.y * 445.0;
-  let source = moisture + 0.19 * cells + 103.0 * synoptic + 0.29 * stable * lift - 190.0 * U.uClimate.y
+  let source = moisture - 300.0 * dry + 0.19 * cells + 103.0 * synoptic + 0.29 * stable * lift - 190.0 * U.uClimate.y
     + 175.0 * outbreak * (plume - 0.57) * (1.0 - smoothstep(0.2, 0.62, ascent));
   let cluster = smoothstep(0.35, 0.65, (region.r * 0.32 + stream.a * 0.28 + surge.g * 0.4));
   let mid = 0.46 * w.highCov - 0.077 + 0.22 * inversion + 0.15 * lid + 0.26 * front
