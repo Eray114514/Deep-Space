@@ -145,11 +145,16 @@
 .level span { display: grid; place-items: center; width: 34px; height: 24px; background: var(--select); color: var(--select-ink); font: 700 15px/1 var(--font-hud); text-shadow: none; }
 
 #sm-systemGlyph { position: relative; height: 98px; border-bottom: 1px solid var(--line); overflow: hidden; background: rgba(0, 0, 0, .18); }
-#sm-systemGlyph::before { content: ""; position: absolute; left: 0; right: 0; top: 55px; height: 1px; background: rgba(255, 255, 255, .28); }
+#sm-systemGlyph::before { content: ""; position: absolute; left: 0; right: 0; top: 40px; height: 1px; background: rgba(255, 255, 255, .28); }
 #sm-systemGlyph .gMain, #sm-systemGlyph .gNode { position: absolute; border-radius: 50%; }
-#sm-systemGlyph .gMain { width: 56px; height: 56px; left: 40%; top: 55px; transform: translate(-50%, -50%); }
+#sm-systemGlyph .gMain { width: 40px; height: 40px; left: 11%; top: 40px; transform: translate(-50%, -50%); }
+#sm-systemGlyph .gMain.gBinary { width: 30px; height: 30px; left: 8%; }
+#sm-systemGlyph .gBinary::after {
+  content: ""; position: absolute; width: 23px; height: 23px; left: 25px; top: 9px;
+  background: var(--companion); border-radius: 50%; outline: 2px solid var(--plate);
+}
 #sm-systemGlyph .gMain.gMainBh {
-  width: 48px; height: 48px; pointer-events: auto;
+  left: 40%; width: 44px; height: 44px; pointer-events: auto;
   background: radial-gradient(circle at 48% 50%, #020305 0 49%, #fff6e0 52%, #e9a356 58%, rgba(168, 76, 28, .28) 72%, rgba(5, 8, 11, 0) 100%);
   box-shadow: 0 0 18px rgba(242, 178, 104, .34);
   transition: transform .14s ease;
@@ -163,10 +168,35 @@
 #sm-systemGlyph .gMain.gMainBh:hover { transform: translate(-50%, -50%) scale(1.12); }
 #sm-systemGlyph .gNode.gCapturedStar { pointer-events: none; }
 #sm-systemGlyph .gNode {
-  top: 55px; border: 1.5px solid #9ea7aa; transform: translate(-50%, -50%);
+  top: 40px; border: 1.5px solid #9ea7aa; transform: translate(-50%, -50%);
   pointer-events: auto; transition: transform .14s var(--ease-out), box-shadow .14s ease;
 }
-#sm-systemGlyph .gNode:hover { transform: translate(-50%, -50%) scale(1.32); box-shadow: 0 0 0 2px rgba(255, 255, 255, .25); }
+#sm-systemGlyph .gPlanet {
+  position: absolute; top: 40px; transform: translate(-50%, -50%);
+  display: grid; place-items: center; width: 31px; height: 56px;
+  pointer-events: auto; background: none; padding: 0; border: 0;
+}
+#sm-systemGlyph .gPlanet::before {
+  content: ""; width: var(--disc); height: var(--disc); border-radius: 50%;
+  border: 1px solid var(--type); background: var(--plate);
+  box-shadow: inset 4px 0 0 color-mix(in srgb, var(--type) 28%, transparent);
+}
+#sm-systemGlyph .gPlanet i {
+  position: absolute; bottom: calc(50% + var(--disc) / 2 + 5px);
+  display: flex; gap: 2px;
+}
+#sm-systemGlyph .gPlanet b { width: 4px; height: 4px; background: var(--muted); border-radius: 100%; }
+#sm-systemGlyph .gPlanet:is(:hover, :focus-visible, [aria-pressed=true])::before {
+  background: var(--type); outline: 1px solid var(--ink); outline-offset: 3px;
+}
+#sm-systemGlyph .glyphCaption {
+  position: absolute; bottom: 10px; left: 0; right: 0; text-align: center;
+  font: 500 13px/1.2 var(--font-latin); letter-spacing: .07em; color: var(--ink);
+}
+#sm-sysview canvas.over-body { cursor: pointer; }
+#sm-controls button.hint { color: inherit; border: 0; background: none; padding: 6px 0; pointer-events: auto; }
+#sm-controls button.hint:hover .key { background: var(--ink); color: var(--plate); }
+.mode-system #sm-ui .panel { pointer-events: auto; }
 
 #sm-survey { height: 66px; padding: 9px 14px 7px; }
 #sm-survey .label { font-size: 12px; line-height: 15px; font-weight: 500; color: var(--muted); letter-spacing: .1em; }
@@ -283,6 +313,7 @@
 }
 .detailRow span:first-child { flex-shrink: 0; letter-spacing: .06em; }
 .detailRow span:last-child { color: var(--ink); text-align: right; margin-left: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 0; }
+#sm-detailAtmosphere, #sm-detailMagnetosphere { white-space: normal; line-height: 1.15; font-size: 12px; }
 
 .routeActionWrap { flex: 0 0 58px; padding: 8px 14px 10px; border-top: 1px solid var(--line); }
 #sm-routeAction {
@@ -368,7 +399,10 @@
 .worldLabel .wlText b { color: rgba(234, 240, 240, .86); font: 600 13px/1 var(--font-hud); letter-spacing: .1em; }
 .worldLabel .wlText small { display: none; color: var(--ship-cream, #ece8d4); font: 600 11px/1 var(--font-hud); letter-spacing: .12em; opacity: .82; }
 .worldLabel.target .wlText { border-left-color: var(--ship-cream, #ece8d4); }
-.worldLabel.target .wlText b { color: #fff; }
+.worldLabel.target .wlText b, .worldLabel.hover .wlText b { color: #fff; }
+.worldLabel.hover .diamond { background: var(--ink); }
+.worldLabel.hover .diamond::after { border-color: var(--plate); }
+.mode-system #sm-crosshair { display: none; }
 .worldLabel.target .wlText small { display: block; }
 .worldLabel.blackHole .wlText b { color: #f2e6d5; }
 
@@ -480,6 +514,34 @@
   #sm-controls .key { min-width: 24px; height: 22px; }
   #sm-controls .hint:nth-child(-n+2) { display: none; }
   .sysName { font-size: 19px; }
+}
+
+@media (max-width: 600px) and (orientation: portrait) {
+  .mode-system #sm-rightHud #sm-faction {
+    width: min(360px, calc(161vw - 460px)); padding: 10px;
+  }
+  .mode-system #sm-faction .big { white-space: normal; font-size: 15px; }
+  .mode-system #sm-faction .small, .mode-system #sm-faction .panelRule { display: none; }
+  .mode-system #sm-faction .factionSub { font-size: 12px; white-space: normal; }
+  .mode-system #sm-leftHud #sm-planetLeft,
+  .mode-system #sm-rightHud #sm-planetRight { width: calc(161.29vw - 68px); min-height: 0; }
+  .mode-system #sm-planetLeft .detailTitle { flex-basis: 50px; height: 50px; padding: 11px 14px; }
+  .mode-system .detailTitle .system, .mode-system .detailSurvey { display: none; }
+  .mode-system .detailRows { grid-template: repeat(4, 1fr) / repeat(2, minmax(0, 1fr)); }
+  .mode-system #sm-planetRight { padding: 7px 14px; }
+  .mode-system .resourceTiles { margin-top: 4px; }
+  .mode-system .traitSection { padding: 4px 0 0; }
+  .mode-system .traitHead { display: none; }
+  .mode-system #sm-controls .hint:nth-child(-n+4) { display: none; }
+  .mode-system #sm-controls button.hint { padding: 14px 5px; font-size: 17px; }
+}
+
+@media (max-height: 490px) and (orientation: landscape) {
+  .mode-system #sm-leftHud #sm-planetLeft { min-height: 0; }
+  .mode-system #sm-planetLeft .detailTitle, .mode-system .detailSurvey { display: none; }
+  .mode-system #sm-planetLeft .detailRows { overflow-y: auto; grid-auto-rows: 30px; grid-template-rows: none; }
+  .mode-system #sm-leftHud #sm-sysPanel { min-height: 0; }
+  .mode-system #sm-survey { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

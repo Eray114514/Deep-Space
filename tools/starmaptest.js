@@ -173,6 +173,79 @@ try {
   });
   await page.screenshot({ path: 'test-results/starmap/galaxy-overview.png' });
   console.log(`PASS: canonical star-map projection and picking stay aligned across ${audit.samples.length} zoom levels`);
+
+  // Eight planets, one with rings. Exercise real canvas, panel and keyboard input.
+  await page.evaluate(async () => {
+    const map = document.querySelector('#starmap-overlay').__starMapController;
+    map.getTime = () => 1200;
+    map.selectStar(map.globalStars[84], false);
+    await map.enterSystem();
+  });
+  const settle = () => page.waitForFunction(() => {
+    const map = document.querySelector('#starmap-overlay').__starMapController;
+    return map.mode === 'system' && !map._viewTransition && !map.sysview._cameraTween;
+  });
+  await settle();
+  const opening = await page.evaluate(() => {
+    const map = document.querySelector('#starmap-overlay').__starMapController;
+    const view = map.sysview;
+    const target = view.markers.find(m => m.record.body.ringSystem?.present);
+    const label = target.el.querySelector('b').getBoundingClientRect();
+    const panels = view.getPanels(true);
+    return {
+      count: view.bodies.length,
+      glyphs: map.els.glyph.querySelectorAll('.gPlanet').length,
+      clear: view.markers.every(({ x, y, r, visible }) =>
+        visible && x > r && y > r && x + r < innerWidth && y + r < innerHeight &&
+        panels.every(p => x+r < p.left || x-r > p.right || y+r < p.top || y-r > p.bottom)),
+      x: label.x + label.width / 2, y: label.y + label.height / 2,
+      planet: view.bodies.indexOf(target.record),
+      distance: view.cameraDistance,
+    };
+  });
+  assert(opening.count > 7 && opening.count === opening.glyphs, 'system strip dropped an outer planet');
+  assert(opening.clear, 'overview clips a planet or hides it under the HUD');
+  const focus = async () => {
+    await settle();
+    return page.evaluate(() => {
+      const map = document.querySelector('#starmap-overlay').__starMapController;
+      const view = map.sysview;
+      return {
+        planet: view.bodies.findIndex(r => r.body === map.selectedPlanet),
+        offset: view.selected ? view.cameraTarget.distanceTo(view.selected.group.position) : view.cameraTarget.length(),
+        distance: view.cameraDistance, labels: view.labelsVisible, disabled: map.els.routeAction.disabled,
+      };
+    });
+  };
+  await page.mouse.click(opening.x, opening.y);
+  const selected = await focus();
+  assert.equal(selected.planet, opening.planet, 'click on name missed the ringed planet');
+  assert(selected.distance < opening.distance && selected.offset < 1e-5, 'camera missed the selected planet');
+  // The new detail panel can cover the original pick. Don't require the
+  // player to move back to the middle of the canvas before zooming.
+  await page.locator('#sm-detailGravity').hover();
+  await page.mouse.wheel(0, -500);
+  await page.waitForFunction(d => document.querySelector('#starmap-overlay').__starMapController
+    .sysview.cameraDistance < d * 0.9, selected.distance);
+  await settle();
+  await page.mouse.move(768, 480);
+  await page.mouse.down();
+  await page.mouse.move(860, 514, { steps: 4 });
+  await page.mouse.up();
+  const rotated = await focus();
+  assert(rotated.planet === opening.planet && rotated.offset < 1e-5, 'drag or zoom lost focus');
+  await page.keyboard.press('ArrowRight');
+  assert.equal((await focus()).planet, (opening.planet + 1) % opening.count);
+  await page.keyboard.press('KeyV');
+  assert.equal((await focus()).labels, false);
+  await page.locator('#sm-systemGlyph .gPlanet').last().click();
+  assert.equal((await focus()).planet, opening.count - 1);
+  await page.keyboard.press('KeyQ');
+  const reset = await focus();
+  assert(reset.planet === -1 && reset.disabled && reset.offset < 1e-5);
+  assert(Math.abs(reset.distance - opening.distance) < 1e-5, 'overview did not restore framing');
+  assert.deepEqual(errors, []);
+  console.log('PASS: system framing, label picking, focus, wheel, drag, keyboard and outermost planet');
 } finally {
   await browser.close();
   await new Promise((resolve) => server.close(resolve));

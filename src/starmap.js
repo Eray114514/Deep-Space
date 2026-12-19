@@ -749,6 +749,9 @@ export class StarMap {
         nameTag: this.els.nameTag,
         onSelect: (body) => this.onBodySelect(body),
         describeBody: (body) => TYPE_LABELS[body.type] || '',
+        getPanels: overview => [...this.root.querySelectorAll('.panel:not([hidden]), #sm-modeBar')]
+          .filter(panel => panel.getClientRects().length && (!panel.classList.contains('planetInfo') || (!overview && panel.classList.contains('active'))))
+          .map(panel => panel.getBoundingClientRect()),
         pixelRatioCap: 1.25,
       });
       return this.sysview;
@@ -857,6 +860,15 @@ export class StarMap {
         this.els.search.blur();
       }
     });
+    // A detail panel may appear under the pointer after a pick. Keep the
+    // next wheel gesture on the target unless the readings need scrolling.
+    for (const panel of [this.els.planetLeft, this.els.planetRight]) {
+      panel.addEventListener('wheel', event => {
+        const rows = event.target.closest('.detailRows');
+        if (rows && rows.scrollHeight > rows.clientHeight) return;
+        if (this.mode === 'system') this.sysview?.handleWheel(event);
+      }, { passive: false });
+    }
     this.els.routeAction.addEventListener('pointerenter', () => {
       if (!this.els.routeAction.disabled) playMapSound('ui_hover');
     });
@@ -912,8 +924,18 @@ export class StarMap {
     if (event.code === 'Escape') { this.goBack(); return; }
     if (this.mode === 'system') {
       if (event.code === 'KeyX') { this.warpToSelection(); return; }
-      if (event.code === 'KeyV' && this.sysview) this.sysview.setLabelsVisible(!this.sysview.labelsVisible);
-      if (event.code === 'KeyQ') this.sysview?.resetView();
+      if (event.code === 'KeyV' && this.sysview && !event.repeat) {
+        this.sysview.setLabelsVisible(!this.sysview.labelsVisible);
+        this.updateHints();
+      }
+      if (event.code === 'KeyQ') this.onBodySelect(null);
+      if (event.code === 'ArrowLeft' || event.code === 'ArrowRight') {
+        const bodies = this.sysview?.bodies;
+        if (!bodies?.length || (this._viewTransition && !this._viewTransition.systemBuilt)) return;
+        const step = event.code === 'ArrowLeft' ? -1 : 1;
+        const index = this.selectedPlanet ? bodies.findIndex(r => r.body === this.selectedPlanet) : (step > 0 ? -1 : 0);
+        this.onBodySelect(bodies[(index + bodies.length + step) % bodies.length].body);
+      }
     } else {
       if (event.code === 'KeyQ') this.resetGalaxyView();
     }
@@ -951,9 +973,9 @@ export class StarMap {
     this.root.classList.add('mode-galaxy');
     this.root.classList.remove('mode-system');
     this.selectedStar = this.getUniverse().system.star;
-    this.selectedPlanet = null;
     this.sysview?.suspend();
     this.sysview?.setLabelsVisible(true);
+    this.onBodySelect(null);
     this.updateRail();
     this.updateHints();
     this.els.loading.classList.add('done');
@@ -962,6 +984,11 @@ export class StarMap {
     this.selectStar(this.selectedStar, false);
     this.clock.start();
     this.animate();
+    // Start compilation after the galaxy has painted. Keep the 3D preview
+    // out of the game's startup path, including the home dossier.
+    requestAnimationFrame(() => {
+      if (this.isOpen && this.mode === 'galaxy') this.ensureSysview()?.prewarm();
+    });
   }
 
   close() {
@@ -987,7 +1014,7 @@ export class StarMap {
     cancelAnimationFrame(this.raf);
     if (this._resize) window.removeEventListener('resize', this._resize);
     // Tear down the embedded system viewer first — it owns its own WebGL
-    // renderer, composer, and a large texture cache.
+    // renderer, composer, and precompiled planet materials.
     this.sysview?.dispose();
     this.sysview = null;
     // Free the galaxy-level renderer + its textures + controls. OrbitControls
@@ -1030,8 +1057,7 @@ export class StarMap {
     this.root.classList.remove('mode-system');
     this.els.loading.classList.add('done');
     this.selectedStar = focusStar;
-    this.sysview?.selectBody(null);
-    this.selectedPlanet = null;
+    this.onBodySelect(null);
     playMapSound('ui_click');
     this.updateRail();
     this.updateHints();
@@ -1118,6 +1144,7 @@ export class StarMap {
       return;
     }
     const preview = this.systemPreview(selectedStar);
+    sysview.prewarm();
     sysview.buildSystem(preview, this.getTime());
     this.updateSystemPanel(preview);
     this.onBodySelect(null);
@@ -1151,11 +1178,19 @@ export class StarMap {
 
   updateHints() {
     const hints = this.mode === 'system'
-      ? [[this.selectedStar?.id === this.getUniverse().system.star.id ? '自动导航' : '恒星跃迁', 'X'], ['显示位置', 'V'], ['重置视角', 'Q'], ['返回银河', 'Esc']]
+      ? [['拖动旋转', 'LMB'], ['缩放', '↕'], ['切换行星', '← →'],
+        [this.selectedStar?.id === this.getUniverse().system.star.id ? '自动导航' : '恒星跃迁', 'X'],
+        [this.sysview?.labelsVisible === false ? '显示名称' : '隐藏名称', 'V'], ['总览', 'Q'], ['返回银河', 'Esc']]
       : [['点击恒星', 'LMB'], ['拖动星图', 'LMB'], ['滚轮缩放', '↕'], ['重置视野', 'Q'], ['返回', 'Esc']];
-    this.els.controls.innerHTML = hints
-      .map(([label, key]) => `<span class="hint">${label} <b class="key">${key}</b></span>`)
-      .join('');
+    this.els.controls.replaceChildren();
+    for (const [label, key] of hints) {
+      const action = this.mode === 'system' && ['Q', 'V', 'Esc'].includes(key);
+      const el = document.createElement(action ? 'button' : 'span');
+      el.className = 'hint';
+      el.innerHTML = `${label} <b class="key">${key}</b>`;
+      if (action) el.addEventListener('click', () => this.handleKey({ code: key === 'Esc' ? 'Escape' : 'Key' + key }));
+      this.els.controls.appendChild(el);
+    }
   }
 
   // ---- data -------------------------------------------------------------------
@@ -1811,7 +1846,8 @@ export class StarMap {
     const survey = this.surveyPercent(preview, status);
 
     this.els.targetCode.textContent = `${preview.catalogId} // ${cls.code}-CLASS`;
-    this.els.catalog.textContent = `代号 · ${preview.catalogId}`;
+    this.els.catalog.textContent = preview.isBlackHoleSystem ? '引力观测区'
+      : preview.stars.length > 1 ? '双星系统' : '单星系统';
     const siteLabel = civilizationLabel(star.civilizationTag);
     this.els.targetName.textContent = siteLabel ? `${preview.properName} · ${siteLabel}` : preview.properName;
     this.els.classBox.textContent = cls.code;
@@ -1844,12 +1880,10 @@ export class StarMap {
   buildGlyph(preview) {
     const allPrimaries = preview.bodies.filter((body) => !body.isMoon);
     const compact = allPrimaries.find((body) => body.type === 'blackHole');
-    const primaries = allPrimaries.filter((body) => body.type !== 'blackHole').slice(0, 7);
+    const primaries = allPrimaries.filter((body) => body.type !== 'blackHole');
     const starColor = new THREE.Color(preview.stars[0]?.color ?? 0xffffff);
     const binary = !preview.isBlackHoleSystem && preview.stars.length > 1;
-    const starBackground = binary
-      ? `linear-gradient(100deg, #${starColor.getHexString()} 0 48%, #${new THREE.Color(preview.stars[1].color).getHexString()} 52% 100%)`
-      : `#${starColor.getHexString()}`;
+    const companion = binary ? `--companion:#${new THREE.Color(preview.stars[1].color).getHexString()}` : '';
     const slots = [57, 31.5, 68, 22, 78, 12, 86];
     const parts = [];
     if (preview.isBlackHoleSystem) {
@@ -1863,24 +1897,43 @@ export class StarMap {
         parts.push(`<i class="gNode gCapturedStar" aria-label="${capturedStar.displayName || '伴星'}" style="left:${slots[i] ?? 86}%;width:${size.toFixed(0)}px;height:${size.toFixed(0)}px;background:#${cHex};border-color:#fff6e5;box-shadow:0 0 8px #${cHex}88"></i>`);
       });
     } else {
-      parts.push(`<i class="gMain" style="background:${starBackground};box-shadow:0 0 18px #${starColor.getHexString()}88"></i>`);
+      parts.push(`<i class="gMain${binary ? ' gBinary' : ''}" style="background:#${starColor.getHexString()};${companion}"></i>`);
       primaries.forEach((body, i) => {
-        const size = 10 + Math.min(16, (body.radius / 310_000) * 16) * (body.type === 'gasGiant' || body.type === 'iceGiant' ? 1.35 : 1);
-        const color = TYPE_COLORS[body.type] || 0x9ea7aa;
-        parts.push(`<i class="gNode" role="button" data-glyph-index="${body.index}" aria-label="${body.name}" style="left:${slots[i] ?? 90}%;width:${size.toFixed(0)}px;height:${size.toFixed(0)}px;background:rgba(13,19,27,.82);border-color:#${new THREE.Color(color).getHexString()}"></i>`);
+        const moons = preview.bodies.filter(b => b.parentSpec === body.index).length;
+        const size = Math.min(22, 7 + Math.sqrt(body.radius / 300000) * 7);
+        const color = new THREE.Color(TYPE_COLORS[body.type] || 0x9ea7aa);
+        const left = 20 + (i + 0.5) * 78 / primaries.length;
+        parts.push(`<button class="gPlanet" data-glyph-index="${body.index}" aria-label="${body.name}"
+          style="left:${left}%;--disc:${size.toFixed(1)}px;--type:#${color.getHexString()}">
+          <i>${'<b></b>'.repeat(moons)}</i></button>`);
       });
     }
-    this.els.glyph.innerHTML = parts.join('');
+    const summary = preview.isBlackHoleSystem ? `黑洞  ·  ${preview.stars.length} 颗伴星`
+      : `${primaries.length} 颗行星  ·  ${preview.bodies.length - primaries.length} 颗卫星`;
+    this.els.glyph.innerHTML = parts.join('') + '<div class="glyphCaption"></div>';
+    this.glyphSummary = summary;
+    this.updateGlyphCaption(null);
     for (const node of this.els.glyph.querySelectorAll('[data-glyph-index]')) {
-      node.addEventListener('pointerenter', () => playMapSound('ui_hover'));
-      node.addEventListener('click', () => {
-        const body = preview.bodies[Number(node.dataset.glyphIndex)];
-        if (!body) return;
-        playMapSound('ui_click');
-        if (this.mode !== 'system') this.enterSystem().then(() => this.onBodySelect(body));
-        else this.onBodySelect(body);
+      const body = preview.bodies[Number(node.dataset.glyphIndex)];
+      node.addEventListener('pointerenter', () => {
+        playMapSound('ui_hover');
+        this.updateGlyphCaption(body);
+        if (this.mode === 'system') this.sysview?.setHover(body);
+      });
+      node.addEventListener('pointerleave', () => {
+        this.updateGlyphCaption(this.selectedPlanet);
+        this.sysview?.setHover(null);
+      });
+      node.addEventListener('click', async () => {
+        if (this.mode !== 'system') await this.enterSystem();
+        if (this.isOpen && this.mode === 'system' && this.sysview?.preview === preview) this.onBodySelect(body);
       });
     }
+  }
+
+  updateGlyphCaption(body) {
+    const caption = this.els.glyph.querySelector('.glyphCaption');
+    if (caption) caption.textContent = body ? `${body.name}  ·  ${TYPE_LABELS[body.type]}` : this.glyphSummary;
   }
 
   updateSystemPanel(preview) {
@@ -1891,13 +1944,18 @@ export class StarMap {
   onBodySelect(body) {
     const changed = body && body !== this.selectedPlanet;
     this.selectedPlanet = body;
-    this.sysview?.selectBody(body);
+    this.updateGlyphCaption(body);
+    for (const node of this.els.glyph.querySelectorAll('[data-glyph-index]')) {
+      node.setAttribute('aria-pressed', String(Number(node.dataset.glyphIndex) === body?.index));
+    }
     if (changed) playMapSound('ui_click');
     const has = !!body;
     for (const panel of [this.els.planetLeft, this.els.planetRight]) {
       panel.classList.toggle('active', has);
       panel.setAttribute('aria-hidden', has ? 'false' : 'true');
     }
+    this.sysview?.selectBody(body);
+    this.updateRouteAction();
     if (!has) return;
     const systemSurvey = this.surveyPercent(this.systemPreview(this.selectedStar));
     const signalBonus = body.isMoon ? -10 : (body.type === 'gasGiant' || body.type === 'iceGiant') ? 14 : 4;
@@ -1910,10 +1968,7 @@ export class StarMap {
     this.els.detailGravity.textContent = profile.gravity;
     this.els.detailTemperature.textContent = profile.temperature;
     this.els.detailAtmosphere.textContent = profile.atmosphere;
-    // long readings ellipsize in the row; the full line stays one hover away
-    this.els.detailAtmosphere.title = profile.atmosphere;
     this.els.detailMagnetosphere.textContent = profile.magnetosphere;
-    this.els.detailMagnetosphere.title = profile.magnetosphere;
     this.els.detailFauna.textContent = profile.fauna;
     this.els.detailFlora.textContent = profile.flora;
     this.els.detailWater.textContent = profile.water;
@@ -1925,7 +1980,6 @@ export class StarMap {
         return `<div class="resourceTile${known ? '' : ' unknown'}"${cat}>${known ? value : '未识别'}</div>`;
       }).join('');
     this.els.traitText.textContent = profile.traits;
-    this.updateRouteAction();
   }
 
   updateRouteAction() {
@@ -1987,8 +2041,8 @@ export class StarMap {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    if (this.mode === 'system' || this._viewTransition) this.sysview?.resize();
     this.updateResponsiveLayout(w, h);
+    if (this.mode === 'system' || this._viewTransition) this.sysview?.resize();
   }
 
   updateResponsiveLayout(w = innerWidth, h = innerHeight) {
@@ -2013,11 +2067,13 @@ export class StarMap {
     this.root.classList.toggle('hudNarrow', w < 1080);
 
     // detail panels pin their bottom edge to the safety line above the hints
-    const detailsBottom = Math.max(top + 540 * hudScale, h - Math.max(66, 74 * hudScale));
+    const portrait = w <= 600 && h >= w;
+    const short = h <= 490 && w > h;
+    const detailsBottom = short ? h - 48 : Math.max(top + 540 * hudScale, h - Math.max(66, 74 * hudScale));
     const localBottom = (detailsBottom - top) / hudScale;
-    const leftDetailTop = 278;
-    const leftDetailHeight = THREE.MathUtils.clamp(localBottom - leftDetailTop, 338, 560);
-    const rightDetailHeight = h < 760 ? 196 : 208;
+    const leftDetailTop = portrait ? localBottom - 362 : short ? 210 : 278;
+    const leftDetailHeight = portrait ? 236 : THREE.MathUtils.clamp(localBottom - leftDetailTop, short ? 110 : 338, 560);
+    const rightDetailHeight = portrait ? 122 : h < 760 ? 196 : 208;
     const rightDetailTop = Math.max(112, localBottom - rightDetailHeight);
     this.els.planetLeft.style.top = `${leftDetailTop}px`;
     this.els.planetLeft.style.height = `${leftDetailHeight}px`;

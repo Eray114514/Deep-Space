@@ -1,8 +1,4 @@
-// System preview scene (星系预览): a data-driven twin of the hand-tuned
-// reference UI. Every mesh, texture and orbit is generated from the real
-// deterministic system spec — the preview is the same sky the player flies
-// through, only framed like a survey chart.
-
+// The interactive survey chart uses the same systems and ephemerides as flight.
 import * as THREE from 'three';
 import { EffectComposer } from '../vendor/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '../vendor/jsm/postprocessing/RenderPass.js';
@@ -10,38 +6,16 @@ import { UnrealBloomPass } from '../vendor/jsm/postprocessing/UnrealBloomPass.js
 import { OutputPass } from '../vendor/jsm/postprocessing/OutputPass.js';
 import { makeRng, strHash32 } from './rng.js';
 import { orbitalPosition } from './astronomy.js';
-import { atmosphereAppearance } from './atmosphere-chemistry.js';
+import { chartMaterial, photosphere, corona, previewPrograms } from './sysview-materials.js';
+import { weatherTexture } from './giant-deck.js';
 import { computeBlackHoleBasis, makeBlackHoleVolumeMaterial } from './black-hole.js';
 import { resolveRingSpec, RING_PROFILE_GLSL } from './rings.js';
-import { createOceanClimate, oceanVisualPalette } from './ocean-climate.js';
+import { CHART_FOV, openingView, chartOrbits, planetRadius } from './sysview-layout.js';
 
 const ORBIT_PLANE_Y = 0.18;
 const STAR_CENTER_Y = 1.12;
 
 // ---------------------------------------------------------------------------
-// deterministic JS-side value noise (texture generation)
-// ---------------------------------------------------------------------------
-function noise2(x, y, seed = 1) {
-  const s = Math.sin(x * 127.1 + y * 311.7 + seed * 74.7) * 43758.5453123;
-  return s - Math.floor(s);
-}
-function smoothNoise(x, y, seed = 1) {
-  const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
-  const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
-  const a = noise2(ix, iy, seed), b = noise2(ix + 1, iy, seed);
-  const c = noise2(ix, iy + 1, seed), d = noise2(ix + 1, iy + 1, seed);
-  return THREE.MathUtils.lerp(THREE.MathUtils.lerp(a, b, u), THREE.MathUtils.lerp(c, d, u), v);
-}
-function fbm2(x, y, seed = 1) {
-  let n = 0, a = 0.55, f = 1;
-  for (let i = 0; i < 5; i++) { n += smoothNoise(x * f, y * f, seed + i * 13) * a; f *= 2.03; a *= 0.5; }
-  return n;
-}
-function ridged2(x, y, seed = 1) {
-  const n = fbm2(x, y, seed);
-  return 1 - Math.abs(2 * n - 1);
-}
-
 function makeRadialTexture(size = 512, inner = '#fff', mid = 'rgba(255,170,60,.55)', outer = 'rgba(255,120,20,0)') {
   const c = document.createElement('canvas');
   c.width = c.height = size;
@@ -58,262 +32,27 @@ function makeRadialTexture(size = 512, inner = '#fff', mid = 'rgba(255,170,60,.5
 }
 
 // ---------------------------------------------------------------------------
-// procedural body textures — one painter per world type, all seeded
-// ---------------------------------------------------------------------------
-const textureCache = new Map();
-const TEXTURE_CACHE_LIMIT = 72;
-
-function cachedTexture(key, builder) {
-  if (textureCache.has(key)) return textureCache.get(key);
-  const texture = builder();
-  if (textureCache.size >= TEXTURE_CACHE_LIMIT) {
-    const oldest = textureCache.keys().next().value;
-    textureCache.get(oldest)?.dispose?.();
-    textureCache.delete(oldest);
-  }
-  textureCache.set(key, texture);
-  return texture;
-}
-
-function paintBodyTexture(body, w, h) {
-  const rand = makeRng(body.seed + ':tex');
-  const seedNum = 1 + (strHash32(body.seed) % 977);
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d');
-  const img = ctx.createImageData(w, h);
-  const d = img.data;
-  const emissiveC = document.createElement('canvas');
-  emissiveC.width = w;
-  emissiveC.height = h;
-  const ectx = emissiveC.getContext('2d');
-  const eimg = ctx.createImageData(w, h);
-  const ed = eimg.data;
-  let hasEmissive = false;
-
-  const type = body.type;
-  // gas giants pick a band palette per seed so systems don't repeat themselves
-  const gasPalettes = [
-    [[152, 102, 76], [218, 168, 121], [232, 205, 168]],
-    [[170, 148, 112], [226, 208, 172], [240, 228, 198]],
-    [[86, 128, 142], [158, 196, 205], [214, 230, 228]],
-    [[126, 96, 88], [196, 152, 128], [224, 188, 158]],
-  ];
-  const gasPalette = gasPalettes[Math.floor(rand() * gasPalettes.length)];
-  const stormU = 0.55 + rand() * 0.3, stormV = 0.55 + rand() * 0.18;
-  const hasStorm = rand() < 0.72;
-  const oceanClimate = (type === 'lush' || type === 'ocean')
-    ? createOceanClimate(body.seed, {
-      type,
-      equilibriumK: body.equilibriumK,
-      oceanClass: body.tuning?.oceanClass || body.tuning?.oceanProfile || body.oceanProfile || null,
-    })
-    : null;
-  const oceanPal = oceanClimate ? oceanVisualPalette(oceanClimate) : null;
-
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const u = x / w, v = y / h, lat = Math.abs(v - 0.5) * 2;
-      const n = fbm2(u * 8, v * 8, seedNum);
-      const n2 = fbm2(u * 22, v * 12, seedNum + 33);
-      const n3 = fbm2(u * 40, v * 24, seedNum + 91);
-      const ridge = ridged2(u * 13, v * 9, seedNum + 57);
-      let r, g, b, er = 0, eg = 0, eb = 0;
-
-      if (type === 'gasGiant' || type === 'iceGiant') {
-        const soft = type === 'iceGiant' ? 0.45 : 1;
-        const bands = 0.5 + 0.5 * Math.sin(v * (type === 'iceGiant' ? 46 : 82) + fbm2(u * 3, v * 8, seedNum + 7) * 7);
-        const [dark, mid, light] = gasPalette;
-        const mixK = THREE.MathUtils.smoothstep(bands, 0.15, 0.85);
-        r = THREE.MathUtils.lerp(dark[0], mid[0], mixK);
-        g = THREE.MathUtils.lerp(dark[1], mid[1], mixK);
-        b = THREE.MathUtils.lerp(dark[2], mid[2], mixK);
-        const lightK = Math.pow(Math.max(0, bands - 0.62) / 0.38, 1.6) * soft;
-        r = THREE.MathUtils.lerp(r, light[0], lightK);
-        g = THREE.MathUtils.lerp(g, light[1], lightK);
-        b = THREE.MathUtils.lerp(b, light[2], lightK);
-        if (hasStorm) {
-          const storm = Math.exp(-(((u - stormU) ** 2) / 0.007 + ((v - stormV) ** 2) / 0.014));
-          r += (type === 'iceGiant' ? 40 : 55) * storm;
-          g += (type === 'iceGiant' ? 44 : 22) * storm;
-          b += (type === 'iceGiant' ? 46 : 12) * storm;
-        }
-        r += (n3 - 0.5) * 26 * soft; g += (n3 - 0.5) * 24 * soft; b += (n3 - 0.5) * 22 * soft;
-      } else if (type === 'lush' || type === 'ocean') {
-        // "Ocean" is a distinct pelagic world, not the lush painter with a
-        // slightly shifted slider. Keep only rare volcanic archipelagos so it
-        // reads as an almost entirely blue planet at system-view scale.
-        const threshold = type === 'ocean' ? 1.02 : 0.56;
-        const land = n + 0.16 * n2 - threshold;
-        const ice = THREE.MathUtils.smoothstep(lat,
-          type === 'ocean' ? 0.88 : 0.74, type === 'ocean' ? 0.985 : 0.95);
-        if (land > 0) {
-          const dry = THREE.MathUtils.clamp(0.5 + 0.5 * Math.sin(lat * 5.1 + n2 * 3.0), 0, 1);
-          r = 52 + 52 * n + 44 * dry;
-          g = 83 + 88 * n - 8 * dry;
-          b = 50 + 43 * n - 18 * dry;
-          if (land < 0.045) { r += 42; g += 34; b += 8; }       // sunlit shallows ring
-        } else {
-          const depth = THREE.MathUtils.clamp(-land * 4, 0, 1);
-          const deepC = oceanPal?.sysDeep || [14, 38, 76];
-          const midC = oceanPal?.sysMid || [26, 68, 118];
-          const shallowC = oceanPal?.sysShallow || [58, 134, 152];
-          const shelfMix = THREE.MathUtils.clamp(1 - depth, 0, 1);
-          const baseR = shelfMix > 0.5
-            ? THREE.MathUtils.lerp(midC[0], shallowC[0], (shelfMix - 0.5) * 2)
-            : THREE.MathUtils.lerp(deepC[0], midC[0], shelfMix * 2);
-          const baseG = shelfMix > 0.5
-            ? THREE.MathUtils.lerp(midC[1], shallowC[1], (shelfMix - 0.5) * 2)
-            : THREE.MathUtils.lerp(deepC[1], midC[1], shelfMix * 2);
-          const baseB = shelfMix > 0.5
-            ? THREE.MathUtils.lerp(midC[2], shallowC[2], (shelfMix - 0.5) * 2)
-            : THREE.MathUtils.lerp(deepC[2], midC[2], shelfMix * 2);
-          const varK = 0.84 + n * 0.32 + (n2 - 0.5) * 0.12;
-          r = baseR * varK;
-          g = baseG * varK;
-          b = baseB * varK;
-          if (oceanPal?.biolumGlow && shelfMix > 0.35 && n2 > 0.66) {
-            const bioK = THREE.MathUtils.smoothstep(n2, 0.66, 0.92) * shelfMix * 0.55;
-            er = oceanPal.biolumGlow[0] * bioK;
-            eg = oceanPal.biolumGlow[1] * bioK;
-            eb = oceanPal.biolumGlow[2] * bioK;
-            hasEmissive = true;
-          }
-        }
-        r = THREE.MathUtils.lerp(r, 214, ice);
-        g = THREE.MathUtils.lerp(g, 223, ice);
-        b = THREE.MathUtils.lerp(b, 220, ice);
-      } else if (type === 'desert') {
-        r = 168 + 48 * n; g = 128 + 42 * n; b = 88 + 30 * n;
-        if (n2 < 0.44) { r *= 0.66; g *= 0.64; b *= 0.66; }      // maria
-        const canyon = Math.pow(Math.max(0, 0.05 - Math.abs(ridge - 0.62)), 0.5) * 90;
-        r -= canyon * 0.7; g -= canyon * 0.62; b -= canyon * 0.5;
-        const polar = THREE.MathUtils.smoothstep(lat, 0.82, 0.98);
-        r = THREE.MathUtils.lerp(r, 226, polar);
-        g = THREE.MathUtils.lerp(g, 214, polar);
-        b = THREE.MathUtils.lerp(b, 196, polar);
-      } else if (type === 'ice') {
-        r = 136 + 84 * n; g = 146 + 86 * n; b = 150 + 84 * n;
-        const crack = Math.pow(Math.max(0, 0.08 - Math.abs(n2 - 0.48)), 0.55) * 118;
-        r -= crack * 0.72; g -= crack * 0.4; b -= crack * 0.12;  // blue-shadowed cracks
-        if (n3 > 0.62) { r -= 22; g -= 6; b += 10; }             // frozen mineral bloom
-      } else if (type === 'lava') {
-        r = 26 + 22 * n; g = 20 + 16 * n; b = 22 + 15 * n;
-        const crack = Math.pow(Math.max(0, 0.085 - Math.abs(ridge - 0.5)) / 0.085, 1.7);
-        const glow = THREE.MathUtils.clamp(crack * (0.55 + 0.45 * n2), 0, 1);
-        r += glow * 70; g += glow * 14; b += glow * 4;
-        er = 255 * glow; eg = 96 * glow; eb = 22 * glow;
-        hasEmissive = true;
-      } else if (type === 'toxic') {
-        r = 106 + 42 * n; g = 118 + 46 * n; b = 52 + 26 * n;
-        if (n2 > 0.6) { r *= 0.62; g *= 0.74; b *= 0.7; }
-        const vein = Math.pow(Math.max(0, ridge - 0.88) / 0.12, 2);
-        r += vein * 70; g += vein * 80; b += vein * 18;
-      } else if (type === 'exotic') {
-        const swirl = fbm2(u * 3 + n * 1.6, v * 6 - n2 * 1.2, seedNum + 11);
-        r = 66 + 60 * swirl; g = 38 + 34 * swirl; b = 92 + 78 * swirl;
-        const vein = Math.pow(Math.max(0, ridge - 0.86) / 0.14, 1.6);
-        r += vein * 130; g += vein * 40; b += vein * 150;
-        er = 120 * vein; eg = 30 * vein; eb = 150 * vein;
-        hasEmissive = true;
-      } else { // barren & fallback rock
-        r = 76 + 96 * n; g = 68 + 82 * n; b = 63 + 68 * n;
-        const crater = Math.pow(Math.max(0, 0.12 - Math.abs(n3 - 0.38)), 0.72) * 86;
-        r -= crater; g -= crater; b -= crater;
-      }
-
-      const i = (y * w + x) * 4;
-      d[i] = Math.max(0, Math.min(255, r));
-      d[i + 1] = Math.max(0, Math.min(255, g));
-      d[i + 2] = Math.max(0, Math.min(255, b));
-      d[i + 3] = 255;
-      ed[i] = er; ed[i + 1] = eg; ed[i + 2] = eb; ed[i + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  const map = new THREE.CanvasTexture(c);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.wrapS = THREE.RepeatWrapping;
-  let emissiveMap = null;
-  if (hasEmissive) {
-    ectx.putImageData(eimg, 0, 0);
-    emissiveMap = new THREE.CanvasTexture(emissiveC);
-    emissiveMap.colorSpace = THREE.SRGBColorSpace;
-    emissiveMap.wrapS = THREE.RepeatWrapping;
-  }
-  return { map, emissiveMap };
-}
-
-function bodyTextures(body, anisotropy) {
-  const small = body.isMoon;
-  // Preview worlds never occupy enough screen pixels to justify the old
-  // 448px maps. Keeping the same seeded painter at a display-matched size
-  // roughly halves the synchronous work performed when a system opens.
-  const w = small ? 224 : 352, h = small ? 112 : 176;
-  const key = `${body.seed}:${body.type}:${w}`;
-  const tex = cachedTexture(key, () => paintBodyTexture(body, w, h));
-  tex.map.anisotropy = anisotropy;
-  return tex;
-}
-
-function makeCloudTexture(body) {
-  const seedNum = 71 + (strHash32(body.seed) % 331);
-  const key = `${body.seed}:cloud`;
-  return cachedTexture(key, () => {
-    const w = 352, h = 176;
-    const c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const ctx = c.getContext('2d');
-    const img = ctx.createImageData(w, h), d = img.data;
-    const threshold = { lush: 0.55, ocean: 0.5, toxic: 0.46, desert: 0.62, ice: 0.58 }[body.type] ?? 0.56;
-    const tint = body.type === 'toxic' ? [204, 214, 148] : body.type === 'desert' ? [224, 204, 164] : [232, 239, 241];
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const n = fbm2(x / w * 13, y / h * 9, seedNum);
-        const a = Math.max(0, Math.min(1, (n - threshold) * 3.1));
-        const i = (y * w + x) * 4;
-        d[i] = tint[0]; d[i + 1] = tint[1]; d[i + 2] = tint[2]; d[i + 3] = a * 172;
-      }
-    }
-    ctx.putImageData(img, 0, 0);
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    return t;
-  });
-}
-
-const CLOUD_TYPES = new Set(['lush', 'ocean', 'toxic', 'desert', 'ice']);
-
-function atmosphereMaterial(color, opacity = 0.45) {
-  return new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, side: THREE.FrontSide, blending: THREE.AdditiveBlending,
-    uniforms: { uColor: { value: new THREE.Color(color) }, uOpacity: { value: opacity } },
-    vertexShader: `varying vec3 vN;varying vec3 vW;void main(){vN=normalize(mat3(modelMatrix)*normal);vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`,
-    fragmentShader: `uniform vec3 uColor;uniform float uOpacity;varying vec3 vN;varying vec3 vW;void main(){vec3 N=normalize(vN);vec3 V=normalize(cameraPosition-vW);vec3 L=normalize(vec3(0.0,1.12,0.0)-vW);float rim=pow(1.0-clamp(dot(V,N),0.0,1.0),3.0);float day=smoothstep(-0.32,0.45,dot(N,L));float a=rim*(0.12+0.88*day)*uOpacity;gl_FragColor=vec4(uColor*a,a);}`,
-  });
-}
-
-function ringMaterial(body, innerR, outerR) {
-  const spec = resolveRingSpec(body);
+function ringMaterial(spec, innerR, outerR, radius, lights) {
   return new THREE.ShaderMaterial({
     transparent: true, side: THREE.DoubleSide, depthWrite: false,
     uniforms: {
-      uInnerR: { value: innerR },
+      uInnerR: { value: innerR }, uPlanet: { value: radius }, uLight: lights,
       uOuterR: { value: outerR },
       uOpticalDepth: { value: spec.opticalDepth },
       uIceFraction: { value: spec.iceFraction },
       uSeed: { value: spec.seed },
       uGaps: { value: new THREE.Vector2(spec.gaps[0], spec.gaps[1]) },
     },
-    vertexShader: `varying vec2 vRingXY;void main(){vRingXY=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    vertexShader: `varying vec3 vRing;void main(){vRing=mat3(modelMatrix)*position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
     fragmentShader: `
       uniform float uInnerR, uOuterR, uOpticalDepth, uIceFraction, uSeed;
       uniform vec2 uGaps;
-      varying vec2 vRingXY;
+      uniform vec3 uLight[2];
+      uniform float uPlanet;
+      varying vec3 vRing;
       ${RING_PROFILE_GLSL}
       void main() {
-        float r = length(vRingXY);
+        float r = length(vRing);
         float u = (r - uInnerR) / max(uOuterR - uInnerR, 1e-4);
         if (u <= 0.001 || u >= 0.999) discard;
         float tau = ringOpticalDensityAt(u, uSeed, uGaps, uOpticalDepth);
@@ -328,55 +67,16 @@ function ringMaterial(body, innerR, outerR) {
         vec3 hiCol = uIceFraction < 0.5 ? mix(rockB, midB, uIceFraction * 2.0) : mix(midB, iceB, (uIceFraction - 0.5) * 2.0);
         float bandMix = clamp(r1 * 0.45 + r2 * 0.35 + (u > uGaps.x ? 0.15 : 0.0) - (u < 0.21 ? 0.22 : 0.0), 0.0, 1.0);
         vec3 col = mix(loCol, hiCol, bandMix) * (1.0 - 0.32 * (1.0 - smoothstep(0.16, 0.25, u)));
-        float alpha = clamp((1.0 - exp(-tau * 1.15)) * 0.78, 0.0, 0.82);
-        gl_FragColor = vec4(col, alpha);
+        float alpha = clamp((1.0 - exp(-tau * 1.15)) * 0.52, 0.0, 0.82);
+        float along = min(0.0, dot(vRing, uLight[0]));
+        float miss = length(vRing - along * uLight[0]) / uPlanet;
+        float visibility = smoothstep(0.83,1.17,miss);
+        gl_FragColor = vec4(col * (0.012 + 0.19*visibility), alpha);
       }`,
   });
 }
 
 // ---------------------------------------------------------------------------
-// star surface shader (animated granulation, parameterized by spectral color)
-// ---------------------------------------------------------------------------
-const starNoiseGLSL = `
-float hash31(vec3 p){p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
-float n3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);float n000=hash31(i+vec3(0,0,0));float n100=hash31(i+vec3(1,0,0));float n010=hash31(i+vec3(0,1,0));float n110=hash31(i+vec3(1,1,0));float n001=hash31(i+vec3(0,0,1));float n101=hash31(i+vec3(1,0,1));float n011=hash31(i+vec3(0,1,1));float n111=hash31(i+vec3(1,1,1));return mix(mix(mix(n000,n100,f.x),mix(n010,n110,f.x),f.y),mix(mix(n001,n101,f.x),mix(n011,n111,f.x),f.y),f.z);}
-float fbm(vec3 p){float v=0.0,a=.5;for(int i=0;i<5;i++){v+=n3(p)*a;p=p*2.03+17.1;a*=.5;}return v;}`;
-
-function starSurfaceMaterial(color) {
-  const base = color.clone();
-  const white = new THREE.Color(1, 1, 1);
-  // Photosphere: near-white core, spectral colour towards the limb, darker
-  // and redder right at the edge (limb darkening). Values above 1 feed bloom.
-  const uniforms = {
-    uTime: { value: 0 },
-    uCore: { value: base.clone().lerp(white, 0.42).multiplyScalar(0.98) },
-    uMid: { value: base.clone().multiplyScalar(0.86) },
-    uLimb: { value: base.clone().multiplyScalar(0.5).lerp(new THREE.Color(0.5, 0.12, 0.03), 0.3) },
-  };
-  const material = new THREE.ShaderMaterial({
-    uniforms,
-    vertexShader: `varying vec3 vP;varying vec3 vWN;varying vec3 vWP;void main(){vP=normalize(position);vWN=normalize(mat3(modelMatrix)*normal);vec4 w=modelMatrix*vec4(position,1.0);vWP=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`,
-    fragmentShader: `precision highp float;varying vec3 vP;varying vec3 vWN;varying vec3 vWP;uniform float uTime;uniform vec3 uCore;uniform vec3 uMid;uniform vec3 uLimb;${starNoiseGLSL}
-void main(){
-  vec3 N=normalize(vWN);vec3 V=normalize(cameraPosition-vWP);
-  float mu=clamp(dot(N,V),0.0,1.0);
-  vec3 col=mix(uLimb,uMid,smoothstep(0.0,0.55,pow(mu,0.65)));
-  col=mix(col,uCore,smoothstep(0.35,1.0,mu));
-  // fine, low-contrast granulation that slowly boils; no blotches
-  // convection cells: a coarse boiling mottle over fine granulation
-  float cells=fbm(vP*9.0+vec3(uTime*.03,-uTime*.02,uTime*.025));
-  float g=n3(vP*38.0+vec3(uTime*.05,-uTime*.04,uTime*.03))*0.6+n3(vP*80.0-vec3(uTime*.07))*0.4;
-  col*=0.78+0.34*smoothstep(.28,.78,cells)+0.1*g;
-  // faint supergranule brightening near the limb, keeps the disc alive
-  float fac=smoothstep(.62,.9,fbm(vP*6.0+uTime*.015));
-  col+=uMid*fac*0.08*(1.0-mu);
-  gl_FragColor=vec4(col,1.0);
-}`,
-    toneMapped: false,
-  });
-  return { material, uniforms };
-}
-
 // Corona falloff baked into a sprite: flat inside the limb (hidden behind the
 // photosphere by depth test), steep exponential skirt outside it.
 function makeCoronaTexture(color, limbFraction, falloff, peak, size = 512) {
@@ -399,67 +99,6 @@ function makeCoronaTexture(color, limbFraction, falloff, peak, size = 512) {
   return t;
 }
 
-// Limb flames: a camera-facing card around the photosphere that draws ragged,
-// slowly boiling filaments just outside the limb. The disc itself hides the
-// card's inner part, so only the fringe and its loops show.
-function buildCoronaFlames(radius, color, seed = 0) {
-  const extent = 1.75;
-  const uniforms = {
-    uTime: { value: 0 },
-    uSeed: { value: (seed % 997) * 0.173 },
-    uHot: { value: color.clone().lerp(new THREE.Color(1, 1, 1), 0.55) },
-    uCool: { value: color.clone().multiplyScalar(0.9).lerp(new THREE.Color(1.0, 0.42, 0.12), 0.35) },
-  };
-  const material = new THREE.ShaderMaterial({
-    uniforms,
-    transparent: true,
-    depthWrite: false,
-    depthTest: true,
-    // add light without touching canvas alpha: the chart's backdrop is CSS
-    // behind a transparent canvas, and an opaque card would black it out
-    blending: THREE.CustomBlending,
-    blendEquation: THREE.AddEquation,
-    blendSrc: THREE.OneFactor,
-    blendDst: THREE.OneFactor,
-    blendSrcAlpha: THREE.ZeroFactor,
-    blendDstAlpha: THREE.OneFactor,
-    toneMapped: false,
-    vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
-    fragmentShader: `precision highp float;
-varying vec2 vUv;
-uniform float uTime;
-uniform float uSeed;
-uniform vec3 uHot;
-uniform vec3 uCool;
-float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
-float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
-  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
-float fbm(vec2 p){float v=0.0,a=0.5;for(int i=0;i<5;i++){v+=vn(p)*a;p=p*2.07+vec2(5.3,1.9);a*=0.5;}return v;}
-void main(){
-  vec2 c=(vUv-0.5)*2.0*${extent.toFixed(2)};
-  float rr=length(c);
-  if(rr<0.96) discard;
-  vec2 dir=c/rr;
-  float h=rr-1.0;
-  // flame height varies around the limb; tongues lean and drift outward
-  float body=fbm(dir*2.3+uSeed+vec2(uTime*0.02,-uTime*0.015));
-  float reach=0.05+0.34*pow(body,2.4);
-  float streak=fbm(dir*11.0+vec2(h*3.2-uTime*0.09,h*2.1+uSeed));
-  float tongue=exp(-max(h,0.0)/max(reach*(0.55+streak),0.015));
-  float fringe=smoothstep(0.96,1.0,rr);
-  float wisps=pow(streak,2.0)*tongue;
-  float intensity=(tongue*0.55+wisps*1.4)*fringe;
-  vec3 col=mix(uCool,uHot,exp(-max(h,0.0)*9.0));
-  gl_FragColor=vec4(col*intensity*0.9,0.0);
-}`,
-  });
-  const size = radius * extent * 2;
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), material);
-  mesh.renderOrder = 4;
-  return { mesh, uniforms };
-}
-
-// ---------------------------------------------------------------------------
 // gravity-well survey sheet: the chart's signature layer. One displaced polar
 // mesh sagging under the star (and dimpled by every planet); its contour lines
 // are drawn analytically per pixel so they never moire, and thin out where
@@ -507,7 +146,7 @@ function buildGravitySheet(radius, masses, starColor, seed = 0) {
   // Contours follow rho^k: spacing widens away from the star, the classic read
   // of a well. Pick the step so rim lines sit ~radius/60 apart.
   const exponent = 0.7;
-  const rimGap = Math.max(0.8, radius / 60);
+  const rimGap = Math.max(1.05, radius / 36);
   const spacing = exponent * Math.pow(radius * 0.75, exponent - 1) * rimGap;
   const uniforms = {
     uMass: { value: massData },
@@ -515,7 +154,7 @@ function buildGravitySheet(radius, masses, starColor, seed = 0) {
     uStarCount: { value: 1 },
     uRadius: { value: radius },
     uBaseY: { value: ORBIT_PLANE_Y - 0.7 },
-    uDepth: { value: 2.6 },
+    uDepth: { value: 1.65 },
     uSpacing: { value: spacing },
     uExponent: { value: exponent },
     uWell: { value: new THREE.Vector2(3.0, 6.5) },
@@ -607,8 +246,8 @@ void main(){
   float q=A/max(fs+fp,1e-3);
   float rho=s*sqrt(max(q*q-1.0,0.0));
   float v=pow(rho+0.6,uExponent)/uSpacing;
-  float minor=contour(v,0.6);
-  float major=contour(v/5.0,0.8);
+  float minor=contour(v,0.43);
+  float major=contour(v/5.0,0.52);
   // light: the wall that faces the star catches it; grazing sheet falls dark
   vec3 N=normalize(cross(dFdx(vW),dFdy(vW)));
   if(N.y<0.0) N=-N;
@@ -619,9 +258,9 @@ void main(){
   float shade=0.28+1.25*lambert*(0.45+0.55*exp(-dist/(uRadius*0.55)))+glow*1.6;
   vec3 col=mix(uLine,uWarm,clamp(glow*1.2+lambert*0.25,0.0,1.0));
   float rim=1.0-smoothstep(0.6,0.97,t);
-  float a=(minor*0.045+major*0.03)*shade*rim;
+  float a=(minor*0.010+major*0.004)*shade*rim;
   // faint warm pool where the star lights the sheet
-  float pool=(0.03*glow+0.012*lambert*exp(-dist/(s*3.0)))*rim;
+  float pool=(0.019*glow+0.007*lambert*exp(-dist/(s*3.0)))*rim;
   vec3 outCol=col*a+uWarm*pool;
   float outA=max(a,pool);
   gl_FragColor=vec4(outCol/max(outA,1e-4),outA);
@@ -631,6 +270,55 @@ void main(){
   mesh.renderOrder = -2;
   mesh.frustumCulled = false;
   return { mesh, uniforms };
+}
+
+// Expand sampled ellipses across the screen normal. Native WebGL lines
+// on the HDR target have no coverage AA and flicker as the camera moves.
+function orbitTrack(points, viewport, alpha) {
+  const count = points.length;
+  const vertices = [], tangents = [], sides = [], indices = [];
+  for (let i = 0; i < count; ++i) {
+    const p = points[i];
+    const tangent = points[(i+1) % count].clone().sub(points[(i+count-1) % count]);
+    for (const side of [-1, 1]) {
+      vertices.push(p.x, p.y, p.z);
+      tangents.push(tangent.x, tangent.y, tangent.z);
+      sides.push(side);
+    }
+    const a = i * 2, b = (a + 2) % (count * 2);
+    indices.push(a, b, a+1, a+1, b, b+1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geo.setAttribute('direction', new THREE.Float32BufferAttribute(tangents, 3));
+  geo.setAttribute('side', new THREE.Float32BufferAttribute(sides, 1));
+  geo.setIndex(indices);
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
+    uniforms: { uSize: { value: viewport }, uAlpha: { value: alpha } },
+    vertexShader: `
+      attribute float side;
+      attribute vec3 direction;
+      uniform vec2 uSize;
+      varying float vSide;
+      void main() {
+        vec4 p = projectionMatrix * modelViewMatrix * vec4(position,1.0);
+        vec4 q = projectionMatrix * modelViewMatrix * vec4(direction,0.0);
+        vec2 t = normalize((q.xy * p.w - p.xy * q.w) * uSize);
+        p.xy += vec2(-t.y,t.x) * side * 2.3 * p.w / uSize;
+        vSide = side;
+        // All tracks sit behind opaque globes, even on the near arc.
+        p.z = p.w;
+        gl_Position = p;
+      }`,
+    fragmentShader: `
+      uniform float uAlpha;
+      varying float vSide;
+      void main() {
+        gl_FragColor = vec4(0.82,0.84,0.81,uAlpha*(1.0-smoothstep(0.0,1.0,abs(vSide))));
+      }`,
+  });
+  return new THREE.Mesh(geo, material);
 }
 
 function createSelectionReticle(scene) {
@@ -660,8 +348,10 @@ function createSelectionReticle(scene) {
 // SystemView
 // ---------------------------------------------------------------------------
 export class SystemView {
-  constructor({ host, labelHost, navArrow, nameTag, onSelect, describeBody, pixelRatioCap = 1.75 }) {
+  constructor({ host, labelHost, navArrow, nameTag, onSelect, describeBody, getPanels = () => [], pixelRatioCap = 1.75 }) {
     this.host = host;
+    this.getPanels = getPanels;
+    this.clock = { value: 0 };
     this.labelHost = labelHost;
     this.navArrow = navArrow;
     this.nameTag = nameTag;
@@ -679,6 +369,7 @@ export class SystemView {
     };
     this._onContextRestored = () => {
       this.contextLost = false;
+      this.programs = null;
     };
     this.renderer.domElement.addEventListener('webglcontextlost', this._onContextLost, false);
     this.renderer.domElement.addEventListener('webglcontextrestored', this._onContextRestored, false);
@@ -689,18 +380,19 @@ export class SystemView {
     host.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x111717, 0.0045);
-    this.camera = new THREE.PerspectiveCamera(37, 1, 0.1, 260);
-    this.cameraTarget = new THREE.Vector3(0, 1.1, 0);
-    this.defaultView = { azimuth: 0, elevation: 0.557, distance: 40 };
+    this.scene.background = new THREE.Color(0x343b3e);
+    this.camera = new THREE.PerspectiveCamera(CHART_FOV, 1, 0.1, 1200);
+    this.cameraTarget = new THREE.Vector3();
+    this.defaultView = { azimuth: 0, elevation: 0.55, distance: 100 };
     this.cameraAzimuth = this.defaultView.azimuth;
     this.cameraElevation = this.defaultView.elevation;
     this.cameraDistance = this.defaultView.distance;
-    this.responsiveFraming = 1;
+    this.viewport = new THREE.Vector2();
+    this.atOverview = true;
 
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.3, 0.26, 0.82);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.135, 0.19, 1.52);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
 
@@ -709,13 +401,7 @@ export class SystemView {
     this.rendererReady = true;
     this.readyPromise = Promise.resolve();
 
-    this.scene.add(new THREE.HemisphereLight(0xa8b8bc, 0x0e1517, 0.62));
-    this.fillLight = new THREE.DirectionalLight(0xe6edf2, 0.45);
-    this.fillLight.position.set(-12, 8, 10);
-    this.scene.add(this.fillLight);
-    this.starLight = new THREE.PointLight(0xffe1b4, 860, 86, 1.6);
-    this.starLight.position.set(0, STAR_CENTER_Y, 0);
-    this.scene.add(this.starLight);
+    this.lightCenter = new THREE.Vector3();
 
     this.world = new THREE.Group();
     this.scene.add(this.world);
@@ -725,7 +411,7 @@ export class SystemView {
     this.moons = [];
     this.markers = [];
     this.pickMeshes = [];
-    this.starUniformsList = [];
+    this.starRecords = [];
     this.selected = null;
     this.labelsVisible = true;
     this.preview = null;
@@ -738,72 +424,138 @@ export class SystemView {
     this._cameraTween = null;
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
-    this._drag = null;
+    this._pointers = new Map();
+    this._hover = null;
     this._bindInput();
     this.resize();
   }
 
-  _bindInput() {
-    const el = this.renderer.domElement;
-    el.addEventListener('pointerdown', (e) => {
-      this._drag = { x: e.clientX, y: e.clientY, moved: 0 };
-      el.setPointerCapture(e.pointerId);
-    });
-    el.addEventListener('pointermove', (e) => {
-      if (!this._drag) return;
-      const dx = e.clientX - this._drag.x, dy = e.clientY - this._drag.y;
-      this._drag.moved += Math.hypot(dx, dy);
-      if (this._drag.moved > 2) this._cameraTween = null;
-      this._drag.x = e.clientX;
-      this._drag.y = e.clientY;
-      this.cameraAzimuth -= dx * 0.0052;
-      this.cameraElevation = THREE.MathUtils.clamp(this.cameraElevation + dy * 0.0038, 0.16, 1.22);
-      this.updateCamera();
-    });
-    el.addEventListener('pointerup', (e) => {
-      const drag = this._drag;
-      this._drag = null;
-      if (!drag || drag.moved > 5) return;
-      this._pick(e);
-    });
-    el.addEventListener('pointercancel', () => { this._drag = null; });
-    el.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      this._cameraTween = null;
-      this.cameraDistance *= Math.exp(e.deltaY * 0.00072);
-      this.cameraDistance = THREE.MathUtils.clamp(this.cameraDistance, this.defaultView.distance * 0.55, this.defaultView.distance * 1.65);
-      this.updateCamera();
-    }, { passive: false });
+  prewarm() {
+    if (this.programs || this.contextLost) return;
+    this.programs = previewPrograms();
+    const previous = this.renderer.getRenderTarget();
+    try {
+      // Match the composer's linear offscreen target. compile() submits
+      // programs without the synchronous status/readback of a first draw.
+      this.renderer.setRenderTarget(this.composer.readBuffer);
+      this.renderer.compile(this.programs, this.camera, this.scene);
+    } finally {
+      this.renderer.setRenderTarget(previous);
+    }
   }
 
-  _pick(event) {
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    if (!rect.width) return;
-    this.pointer.set(
-      ((event.clientX - rect.left) / rect.width) * 2 - 1,
-      -((event.clientY - rect.top) / rect.height) * 2 + 1,
-    );
-    this.raycaster.setFromCamera(this.pointer, this.camera);
-    const hits = this.raycaster.intersectObjects(this.pickMeshes, false);
-    if (hits.length) {
-      const record = hits[0].object.userData.record;
-      if (record?.kind === 'planet') {
-        this.onSelect(record.body);
+  _bindInput() {
+    const el = this.renderer.domElement;
+    const pointers = this._pointers;
+    const span = () => {
+      const [a, b] = pointers.values();
+      return Math.max(8, Math.hypot(a.x - b.x, a.y - b.y));
+    };
+    el.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || pointers.size >= 2) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: false });
+      if (pointers.size === 2) for (const p of pointers.values()) p.moved = true;
+      el.setPointerCapture(e.pointerId);
+    });
+    el.addEventListener('pointermove', e => {
+      const p = pointers.get(e.pointerId);
+      if (!p) {
+        this.setHover(this._hit(e));
         return;
       }
+      const dx = e.clientX - p.x, dy = e.clientY - p.y;
+      if (!p.moved && Math.hypot(dx, dy) < 5) return;
+      p.moved = true;
+      this.setHover(null);
+      const oldSpan = pointers.size === 2 ? span() : 0;
+      p.x = e.clientX;
+      p.y = e.clientY;
+      if (oldSpan) {
+        this._zoom(oldSpan / span());
+        return;
+      }
+      this.atOverview = false;
+      if (this.selected && this._cameraTween) this.cameraTarget.copy(this.selected.group.position);
+      this._cameraTween = null;
+      this.cameraAzimuth -= dx * 0.0052;
+      this.cameraElevation = THREE.MathUtils.clamp(this.cameraElevation + dy * 0.0038, 0.11, 1.42);
+      this.updateCamera();
+    });
+    el.addEventListener('pointerup', e => {
+      const p = pointers.get(e.pointerId);
+      pointers.delete(e.pointerId);
+      if (!p || p.moved) return;
+      this.setHover(null);
+      this.onSelect(this._hit(e));
+    });
+    el.addEventListener('lostpointercapture', e => pointers.delete(e.pointerId));
+    el.addEventListener('pointercancel', e => pointers.delete(e.pointerId));
+    el.addEventListener('pointerleave', () => this.setHover(null));
+    el.addEventListener('wheel', e => this.handleWheel(e), { passive: false });
+  }
+
+  handleWheel(e) {
+    e.preventDefault();
+    const delta = e.deltaY * (e.deltaMode === 1 ? 18 : e.deltaMode === 2 ? 540 : 1);
+    this._zoom(Math.exp(THREE.MathUtils.clamp(delta * 0.00155, -1.6, 1.6)));
+  }
+
+  _zoom(factor) {
+    this.atOverview = false;
+    this.setHover(null);
+    const tw = this._cameraTween;
+    const base = this.defaultView.distance;
+    const min = this.selected ? this._focusDistance(this.selected) * 0.49 : base * 0.4;
+    const distance = THREE.MathUtils.clamp((tw?.toDistance ?? this.cameraDistance) * factor, min, base * 1.48);
+    if (tw && (!tw.fromTarget.equals(tw.toTarget) || tw.fromAzimuth !== tw.toAzimuth)) {
+      tw.toDistance = distance;
+    } else {
+      this.tweenCamera({ toDistance: distance, duration: 0.12 });
     }
-    this.onSelect(null);
+  }
+
+  setHover(body) {
+    if (this._hover === body) return;
+    this._hover = body;
+    this.renderer.domElement.classList.toggle('over-body', !!body);
+    for (const marker of this.markers) marker.el.classList.toggle('hover', marker.record.body === body);
+    this._refreshOrbits();
+  }
+
+  _hit(event) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const x = event.clientX - rect.left, y = event.clientY - rect.top;
+    for (const { box, record } of this.markers) {
+      if (this.labelsVisible && box && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) return record.body;
+    }
+    this.pointer.set(x * 2 / rect.width - 1, 1 - y * 2 / rect.height);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hit = this.raycaster.intersectObjects(this.pickMeshes, false)
+      .find(({ object }) => object.userData.record.group.visible);
+    if (hit) return hit.object.userData.record.body || null;
+    // Small distant discs and fingertips get a little tolerance. Never
+    // expand a hit through a nearer, directly intersected sphere.
+    let nearest = null, best = Infinity;
+    for (const m of this.markers) {
+      if (!m.visible) continue;
+      const d = Math.hypot(m.x - x, m.y - y);
+      if (d < Math.max(event.pointerType === 'touch' ? 23 : 15, m.r + 4) && d < best) {
+        nearest = m.record.body;
+        best = d;
+      }
+    }
+    return nearest;
   }
 
   updateCamera() {
-    const effectiveDistance = this.cameraDistance * this.responsiveFraming;
-    const horizontal = Math.cos(this.cameraElevation) * effectiveDistance;
+    const horizontal = Math.cos(this.cameraElevation) * this.cameraDistance;
     this.camera.position.set(
       this.cameraTarget.x + Math.sin(this.cameraAzimuth) * horizontal,
-      this.cameraTarget.y + Math.sin(this.cameraElevation) * effectiveDistance,
+      this.cameraTarget.y + Math.sin(this.cameraElevation) * this.cameraDistance,
       this.cameraTarget.z + Math.cos(this.cameraAzimuth) * horizontal,
     );
     this.camera.lookAt(this.cameraTarget);
+    this.camera.updateMatrixWorld();
   }
 
   tweenCamera({
@@ -850,8 +602,8 @@ export class SystemView {
       toElevation: this.defaultView.elevation,
       fromDistance: this.defaultView.distance * 1.72,
       toDistance: this.defaultView.distance,
-      fromTarget: new THREE.Vector3(0, 1.1, 0),
-      toTarget: new THREE.Vector3(0, 1.1, 0),
+      fromTarget: new THREE.Vector3(),
+      toTarget: new THREE.Vector3(),
       duration: 0.56,
     });
   }
@@ -861,26 +613,28 @@ export class SystemView {
       toAzimuth: this.cameraAzimuth + 0.08,
       toElevation: Math.min(1.22, this.cameraElevation + 0.12),
       toDistance: this.cameraDistance * 1.48,
-      toTarget: new THREE.Vector3(0, 1.1, 0),
+      toTarget: new THREE.Vector3(),
       duration: 0.42,
     });
   }
 
   resetView({ immediate = false } = {}) {
+    this.atOverview = true;
     if (immediate) {
       this._cameraTween = null;
       this.cameraAzimuth = this.defaultView.azimuth;
       this.cameraElevation = this.defaultView.elevation;
       this.cameraDistance = this.defaultView.distance;
-      this.cameraTarget.set(0, 1.1, 0);
+      this.cameraTarget.set(0, 0, 0);
       this.updateCamera();
       return;
     }
     this.tweenCamera({
-      toAzimuth: this.defaultView.azimuth,
+      toAzimuth: this.cameraAzimuth + Math.atan2(Math.sin(this.defaultView.azimuth - this.cameraAzimuth),
+        Math.cos(this.defaultView.azimuth - this.cameraAzimuth)),
       toElevation: this.defaultView.elevation,
       toDistance: this.defaultView.distance,
-      toTarget: new THREE.Vector3(0, 1.1, 0),
+      toTarget: new THREE.Vector3(),
       duration: 0.38,
     });
   }
@@ -893,15 +647,35 @@ export class SystemView {
   resize() {
     const w = Math.max(1, this.host.clientWidth || innerWidth);
     const h = Math.max(1, this.host.clientHeight || innerHeight);
+    const dpr = Math.min(devicePixelRatio, this.pixelRatioCap);
+    const changed = w !== this.viewport.x || h !== this.viewport.y;
+    if (!changed && this.renderer.getPixelRatio() === dpr) return;
+    this.viewport.set(w, h);
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
+    this.composer.setPixelRatio(dpr);
     this.composer.setSize(w, h);
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.pixelRatioCap));
-    const aspect = w / h;
-    this.responsiveFraming = 1 + Math.max(0, 1.55 - aspect) * 0.16;
-    this.camera.fov = THREE.MathUtils.clamp(37 + Math.max(0, 1.55 - aspect) * 8, 37, 43);
-    this.camera.aspect = aspect;
+    const oldAspect = this.camera.aspect;
+    this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    if (this.bodies.length) {
+      this._fitOverview();
+      if (this.atOverview) this.resetView({ immediate: true });
+      else if (this.selected) {
+        const scale = Math.min(1, oldAspect) / Math.min(1, this.camera.aspect);
+        this.cameraDistance *= scale;
+        if (this._cameraTween) {
+          this._cameraTween.fromDistance *= scale;
+          this._cameraTween.toDistance *= scale;
+        }
+      }
+    }
     this.updateCamera();
+  }
+
+  _fitOverview() {
+    this.defaultView = openingView([...this.starRecords, ...this.bodies],
+      this.viewport.x, this.viewport.y, this.getPanels(true), this.preview.isBlackHoleSystem);
   }
 
   // -- system construction ---------------------------------------------------
@@ -914,7 +688,8 @@ export class SystemView {
         const materials = Array.isArray(object.material) ? object.material : [object.material];
         for (const material of materials) {
           for (const value of Object.values(material.uniforms || {})) {
-            if (value?.value?.isTexture) value.value.dispose();
+            // The weather lattice belongs to the entire application.
+            if (value?.value?.isTexture && value.value !== weatherTexture()) value.value.dispose();
           }
           if (material.map && !material.map.userData?.cached) material.map.dispose();
           material.dispose();
@@ -929,6 +704,10 @@ export class SystemView {
   }
 
   clearSystem({ immediate = false } = {}) {
+    this._pointers.clear();
+    this.setHover(null);
+    this._cameraTween = null;
+    this.sky = null;
     const retiredObjects = [...this.world.children];
     this.world.clear();
     if (immediate) this._disposeSystemObjects(retiredObjects);
@@ -938,7 +717,7 @@ export class SystemView {
     this.bodies = [];
     this.moons = [];
     this.pickMeshes = [];
-    this.starUniformsList = [];
+    this.starRecords = [];
     this.selected = null;
     this.blackHoleRecord = null;
     this.sheet = null;
@@ -968,17 +747,15 @@ export class SystemView {
     this.preview = preview;
     this.timeHours = timeHours;
     const rand = makeRng(preview.star.id + ':sysview');
-    const anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    this._elapsed = 0;
 
     this._buildBackdrop(rand);
     const primaryRecords = this._buildStars(preview, timeHours);
-    this._buildOrbits(preview, timeHours, anisotropy, rand);
+    this._buildOrbits(preview, timeHours, rand);
     const outermost = Math.max(14, this.starOrbitRadiusMax || 0, ...this.bodies.map((b) => b.orbitRadius));
     this._buildGravitySheet(preview, outermost);
 
-    // frame the whole system: outermost orbit decides the default distance
-    this.defaultView.elevation = preview.isBlackHoleSystem ? 0.21 : 0.557;
-    this.defaultView.distance = THREE.MathUtils.clamp(outermost * 1.42, 34, 72);
+    this._fitOverview();
     this.resetView({ immediate: true });
     return primaryRecords;
   }
@@ -1012,13 +789,13 @@ export class SystemView {
   _buildGravitySheet(preview, outermost) {
     const color = new THREE.Color(preview.stars[0]?.color || 0xffffff);
     const masses = this._sheetMasses(preview);
-    const sheet = buildGravitySheet(outermost * 1.34, masses, color, strHash32(preview.star.id));
+    const sheet = buildGravitySheet(outermost * 1.76, masses, color, strHash32(preview.star.id));
     // The inversion reference sits above any summed peak (binaries, a planet
     // beside the star) so no region clips flat and creases the contours.
     const well = preview.isBlackHoleSystem ? new THREE.Vector2(3.4 * 1.5, 5.2) : new THREE.Vector2(3.0 * 1.5, 6.5);
     sheet.uniforms.uWell.value.copy(well);
     sheet.uniforms.uStarCount.value = masses.starCount || 1;
-    sheet.uniforms.uStarPos.value.copy(this.starLight.position);
+    sheet.uniforms.uStarPos.value.copy(this.lightCenter);
     this.sheetMasses = masses;
     this.sheet = sheet;
     this._syncSheetMasses();
@@ -1037,32 +814,34 @@ export class SystemView {
 
   _buildBackdrop(rand) {
     // starfield
-    const count = 4800;
+    const count = 46000;
     const pos = new Float32Array(count * 3), col = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
-      const r = 58 + Math.pow(rand(), 0.28) * 98, a = rand() * Math.PI * 2, y = (rand() - 0.5) * 76;
-      pos[i * 3] = Math.cos(a) * r;
-      pos[i * 3 + 1] = y;
-      pos[i * 3 + 2] = Math.sin(a) * r;
-      const v = 0.40 + rand() * 0.48;
-      col[i * 3] = v * 0.76;
-      col[i * 3 + 1] = v * 0.84;
-      col[i * 3 + 2] = v * 0.84;
+      const a = rand() * Math.PI * 2, y = 2 * rand() - 1;
+      const r = Math.sqrt(1 - y*y);
+      pos[i * 3] = Math.cos(a) * r * 240;
+      pos[i * 3 + 1] = y * 240;
+      pos[i * 3 + 2] = Math.sin(a) * r * 240;
+      const v = 0.072 + rand() ** 4 * 0.94;
+      col[i * 3] = v * 0.82;
+      col[i * 3 + 1] = v * 0.91;
+      col[i * 3 + 2] = v;
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     const m = new THREE.PointsMaterial({
-      size: 0.075, sizeAttenuation: true, vertexColors: true,
+      size: 1.12, sizeAttenuation: false, vertexColors: true,
       transparent: true, opacity: 0.88, depthWrite: false,
     });
-    this.world.add(new THREE.Points(g, m));
+    this.sky = new THREE.Points(g, m);
+    this.world.add(this.sky);
 
     // warm dust sheet under the orbital plane
     const dustTex = makeRadialTexture(768, 'rgba(255,232,198,.18)', 'rgba(174,139,103,.07)', 'rgba(70,55,40,0)');
     const dust = new THREE.Mesh(
-      new THREE.PlaneGeometry(66, 55),
-      new THREE.MeshBasicMaterial({ map: dustTex, transparent: true, opacity: 0.06, depthWrite: false, blending: THREE.AdditiveBlending }),
+      new THREE.PlaneGeometry(86, 82),
+      new THREE.MeshBasicMaterial({ map: dustTex, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending }),
     );
     dust.rotation.x = -Math.PI / 2;
     dust.position.y = -2.55;
@@ -1079,7 +858,7 @@ export class SystemView {
       separation = orbitalPosition(preview.binaryOrbit, timeHours, new THREE.Vector3());
     }
     const sepScale = stars.length > 1 && preview.binaryOrbit
-      ? 7.4 / Math.max(preview.binaryOrbit.renderRadius, 1)
+      ? 8.25 / Math.max(separation?.length() || preview.binaryOrbit.renderRadius, 1)
       : 0;
     const maxCapturedOrbit = preview.isBlackHoleSystem
       ? Math.max(...stars.map((star) => star.orbit?.renderRadius || 1))
@@ -1091,8 +870,8 @@ export class SystemView {
       const radius = preview.isBlackHoleSystem
         ? 1.1 + Math.min(0.65, starSpec.radiusRender / 2.8e7)
         : stars.length > 1
-        ? 2.35 + Math.min(1.05, starSpec.radiusRender / 2.2e7)
-        : 4.15;
+        ? 2.13 + Math.min(0.85, starSpec.radiusRender / 2.8e7)
+        : 4.28;
       const group = new THREE.Group();
       group.position.set(0, STAR_CENTER_Y, 0);
       let capturedScale = 0;
@@ -1108,131 +887,77 @@ export class SystemView {
           const p = orbitalPosition(starSpec.orbit, t, new THREE.Vector3());
           points.push(new THREE.Vector3(p.x * capturedScale, p.y * capturedScale + STAR_CENTER_Y, p.z * capturedScale));
         }
-        this.world.add(new THREE.LineLoop(
-          new THREE.BufferGeometry().setFromPoints(points),
-          new THREE.LineBasicMaterial({ color: 0xe1e6e5, transparent: true, opacity: 0.14 + (index % 3) * 0.02, depthWrite: false }),
-        ));
+        this.world.add(orbitTrack(points, this.viewport, 0.075));
       } else if (separation) {
         const share = (index === 0 ? -stars[1].massSolar : stars[0].massSolar) / totalMass;
         group.position.addScaledVector(separation, share * sepScale);
       }
       this.world.add(group);
 
-      const { material, uniforms } = starSurfaceMaterial(color);
-      this.starUniformsList.push(uniforms);
-      const core = new THREE.Mesh(new THREE.IcosahedronGeometry(radius, 6), material);
-      core.userData.record = { kind: 'star' };
+      const seed = (strHash32(preview.star.id + ':flame:' + index) % 49157) / 1024;
+      const core = new THREE.Mesh(new THREE.SphereGeometry(radius, 96, 64), photosphere(color, seed, this.clock));
+      core.userData.record = { kind: 'star', group };
       group.add(core);
       this.pickMeshes.push(core);
 
       // inner corona hugs the limb; the outer glow is a wide, faint bloom.
       const halo1 = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: makeCoronaTexture(color, 1 / 2.6, 4.6, 0.8), transparent: true, depthWrite: false,
+        map: makeCoronaTexture(color, 1 / 2.6, 4.6, 0.47), transparent: true, depthWrite: false,
         blending: THREE.AdditiveBlending, opacity: 0.6, toneMapped: false,
       }));
       halo1.scale.set(radius * 5.2, radius * 5.2, 1);
       group.add(halo1);
       const halo2 = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: makeCoronaTexture(color, 1 / 7, 3.6, 0.3, 256), transparent: true, depthWrite: false,
+        map: makeCoronaTexture(color, 1 / 7, 3.6, 0.23, 256), transparent: true, depthWrite: false,
         blending: THREE.AdditiveBlending, opacity: 0.32, toneMapped: false,
       }));
       halo2.scale.set(radius * 14, radius * 14, 1);
       group.add(halo2);
-      const prominences = new THREE.Group();
-      group.add(prominences);
-      const flames = buildCoronaFlames(radius, color, strHash32(preview.star.id + ':flame:' + index));
-      group.add(flames.mesh);
-
-      records.push({ group, core, halo1, halo2, prominences, flames, radius, uniforms, orbit: starSpec.orbit, orbitScale: capturedScale });
+      const flames = corona(radius, color, seed, this.clock);
+      group.add(flames);
+      records.push({ group, core, color, flames, radius, orbit: starSpec.orbit, orbitScale: capturedScale });
     });
 
-    // light follows the primary, tinted by its spectral class
-    const primaryColor = new THREE.Color(stars[0].color);
-    this.starLight.color.copy(primaryColor).lerp(new THREE.Color(0xffffff), 0.42);
+    // Light the gravity sheet from the centre of the stars.
     if (preview.isBlackHoleSystem) {
-      this.starLight.position.copy(records[0].group.position);
+      this.lightCenter.copy(records[0].group.position);
     } else if (stars.length > 1 && records[1]) {
-      this.starLight.position.copy(records[0].group.position).lerp(records[1].group.position, 0.5);
+      this.lightCenter.copy(records[0].group.position).lerp(records[1].group.position, 0.5);
     } else {
-      this.starLight.position.set(0, STAR_CENTER_Y, 0);
+      this.lightCenter.set(0, STAR_CENTER_Y, 0);
     }
     this.starRecords = records;
     return records;
   }
 
-  _visualPlanetRadius(body) {
-    if (body.type === 'blackHole') return 2.7;
-    const isGiant = body.type === 'gasGiant' || body.type === 'iceGiant';
-    const maxVis = isGiant ? 2.35 : 1.98;
-    return THREE.MathUtils.clamp(0.42 + Math.sqrt(body.radius / 250_000) * 0.85, 0.82, maxVis);
-  }
-
-  _moonOrbitExtent(moon, parentRadius, parentBodyRadius) {
-    const scaleRef = Math.max((parentBodyRadius || 0) * 3.6, 1.3e6);
-    return parentRadius + 0.65 + Math.min(1.4, (moon.orbit / scaleRef) * 1.15);
-  }
-
-  _buildOrbits(preview, timeHours, anisotropy, rand) {
-    const primaries = preview.bodies.filter((body) => !body.isMoon);
-    const moons = preview.bodies.filter((body) => body.isMoon);
-    const maxOrbit = Math.max(...primaries.map((body) => body.orbit), 1);
+  _buildOrbits(preview, timeHours, rand) {
+    const primaries = preview.bodies.filter(body => !body.isMoon);
+    const lanes = chartOrbits(primaries, preview.stars.length > 1, timeHours);
     const bodyMeshes = new Map();
-
-    // Compute non-overlapping visual orbit radii so enlarged rocky worlds
-    // (such as the 1,200 km homeworld + its 3.6R moon) never intersect an
-    // adjacent neighbour's sphere or moon track in the compressed chart.
-    const starClearance = (this.starRecords || []).reduce(
-      (maxR, s) => Math.max(maxR, (s.orbit?.renderRadius || 0) * (s.orbitScale || 0) + (s.radius || 2.5) * 1.45), 4.5);
-    let minNextInner = starClearance + 1.2;
-    const plannedOrbitRadii = primaries.map((body) => {
-      if (body.type === 'blackHole') return 0;
-      const baseOrbit = 9 + Math.log1p(body.orbit / 4e7) / Math.log1p(maxOrbit / 4e7) * 36;
-      const visR = this._visualPlanetRadius(body);
-      const childMoons = moons.filter((m) => m.parentSpec === body.index);
-      const envelope = childMoons.reduce(
-        (ext, m) => Math.max(ext, this._moonOrbitExtent(m, visR, body.radius) + 0.25),
-        body.ringSystem?.present ? visR * 2.15 : visR,
-      );
-      const orbitR = Math.max(baseOrbit, minNextInner + envelope);
-      minNextInner = orbitR + envelope + 1.15;
-      return orbitR;
+    primaries.forEach((body, i) => {
+      this._buildPrimaryBody(body, lanes[i], timeHours, rand, bodyMeshes);
     });
-
-    primaries.forEach((body, i) => this._buildPrimaryBody(body, i, {
-      maxOrbit, plannedOrbitRadius: plannedOrbitRadii[i], timeHours, anisotropy, rand, bodyMeshes,
-    }));
-    // moons ride their parent's group so the whole system stays coherent
-    for (const moon of moons) {
+    for (const moon of preview.bodies) {
+      if (!moon.isMoon) continue;
       const parent = bodyMeshes.get(moon.parentSpec);
-      if (!parent) continue;
-      this._buildMoon(moon, parent, { timeHours, anisotropy });
+      if (parent) this._buildMoon(moon, parent, timeHours);
     }
   }
 
-  // One primary body (star, planet, or black hole) with its orbit track,
-  // mesh, clouds, atmosphere shell, ring and accretion structure. Black-hole
-  // bodies short-circuit with `return` after assembling the compact-object
-  // visual — the planet branch below only runs for non-black-hole primaries.
-  _buildPrimaryBody(body, i, ctx) {
-    const { maxOrbit, plannedOrbitRadius, timeHours, anisotropy, rand, bodyMeshes } = ctx;
+  _buildPrimaryBody(body, orbitRadius, timeHours, rand, bodyMeshes) {
     const isBlackHole = body.type === 'blackHole';
-    const orbitRadius = isBlackHole ? 0
-      : (plannedOrbitRadius ?? (9 + Math.log1p(body.orbit / 4e7) / Math.log1p(maxOrbit / 4e7) * 36));
     const k = isBlackHole ? 0 : orbitRadius / body.orbitSpec.renderRadius;
     let orbitLine = null;
     // true elliptical track, sampled from the same ephemeris the game uses
     if (!isBlackHole) {
       const pts = [];
-      const samples = 200;
+      const samples = 328;
       for (let sIdx = 0; sIdx < samples; sIdx++) {
         const t = timeHours + body.orbitSpec.periodHours * sIdx / samples;
         const p = orbitalPosition(body.orbitSpec, t, new THREE.Vector3());
         pts.push(new THREE.Vector3(p.x * k, p.y * k + ORBIT_PLANE_Y, p.z * k));
       }
-      const line = new THREE.LineLoop(
-        new THREE.BufferGeometry().setFromPoints(pts),
-        new THREE.LineBasicMaterial({ color: 0xe1e6e5, transparent: true, opacity: 0.26, depthWrite: false, depthTest: true }),
-      );
+      const line = orbitTrack(pts, this.viewport, 0.084);
       line.renderOrder = 1;
       this.world.add(line);
       orbitLine = line;
@@ -1240,7 +965,7 @@ export class SystemView {
 
     // Preserve the authored size hierarchy in the compressed system chart
     // while keeping terrestrial super-Earths distinct from gas giants.
-    const visualRadius = this._visualPlanetRadius(body);
+    const visualRadius = planetRadius(body);
     const group = new THREE.Group();
     const pos = orbitalPosition(body.orbitSpec, timeHours, new THREE.Vector3());
     group.position.set(pos.x * k, pos.y * k + ORBIT_PLANE_Y, pos.z * k);
@@ -1252,7 +977,7 @@ export class SystemView {
         new THREE.SphereGeometry(visualRadius * 2.1, 24, 16),
         new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false }),
       );
-      mesh.userData.record = { kind: 'planet', body };
+      mesh.userData.record = { kind: 'planet', body, group };
       group.add(mesh);
       this.pickMeshes.push(mesh);
 
@@ -1288,65 +1013,37 @@ export class SystemView {
       return;
     }
 
-    const { map, emissiveMap } = bodyTextures(body, anisotropy);
-    map.userData.cached = true;
-    const material = new THREE.MeshStandardMaterial({
-      map,
-      roughness: body.type === 'ice' ? 0.72 : 0.9,
-      metalness: 0,
-    });
-    if (emissiveMap) {
-      emissiveMap.userData.cached = true;
-      material.emissiveMap = emissiveMap;
-      material.emissive = new THREE.Color(
-        body.type === 'lava' ? 0xff7a26
-          : (body.type === 'ocean' || body.type === 'lush') ? 0xffffff
-          : 0xa04fd8,
-      );
-      material.emissiveIntensity = body.type === 'lava' ? 1.9
-        : (body.type === 'ocean' || body.type === 'lush') ? 0.9
-        : 0.6;
-    }
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(visualRadius, 64, 44), material);
+    const material = chartMaterial(body, group.position, this.starRecords, timeHours, this.clock);
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(visualRadius, 88, 56), material);
+    const axis = new THREE.Group();
+    axis.rotation.z = -(body.axialTilt || 0);
+    group.add(axis);
     mesh.rotation.y = rand() * Math.PI * 2;
-    mesh.rotation.z = (body.axialTilt || 0) * 0.5;
-    mesh.userData.record = { kind: 'planet', body };
-    group.add(mesh);
+    mesh.userData.record = { kind: 'planet', body, group };
+    axis.add(mesh);
     this.pickMeshes.push(mesh);
 
-    let cloud = null;
-    if (CLOUD_TYPES.has(body.type)) {
-      const cloudTex = makeCloudTexture(body);
-      cloudTex.userData.cached = true;
-      cloud = new THREE.Mesh(
-        new THREE.SphereGeometry(visualRadius * 1.018, 56, 38),
-        new THREE.MeshStandardMaterial({ map: cloudTex, transparent: true, opacity: 0.62, depthWrite: false, roughness: 1 }),
-      );
-      group.add(cloud);
-    }
-    const atmoLook = atmosphereAppearance(body);
-    if (atmoLook.visible && atmoLook.opacity > 0.02) {
-      const shell = new THREE.Mesh(
-        new THREE.SphereGeometry(visualRadius * 1.075, 48, 32),
-        atmosphereMaterial(atmoLook.atmoHex, atmoLook.opacity),
-      );
-      group.add(shell);
-    }
     const ringSpec = resolveRingSpec(body);
+    let extent = visualRadius;
     if (ringSpec.present) {
-      const innerR = visualRadius * Math.min(1.65, Math.max(1.28, ringSpec.innerRadiusRatio));
-      const outerR = visualRadius * Math.min(2.85, Math.max(innerR / visualRadius + 0.55, ringSpec.outerRadiusRatio * 0.92));
+      const innerR = visualRadius * THREE.MathUtils.clamp(ringSpec.innerRadiusRatio, 1.22, 1.56);
+      const outerR = visualRadius * THREE.MathUtils.clamp(ringSpec.outerRadiusRatio, innerR / visualRadius + 0.62, 2.42);
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(innerR, outerR, 160, 2),
-        ringMaterial(body, innerR, outerR),
+        new THREE.RingGeometry(innerR, outerR, 192, 2),
+        ringMaterial(ringSpec, innerR, outerR, visualRadius, material.uniforms.uLight),
       );
-      ring.rotation.x = Math.PI / 2 + (Number.isFinite(body.axialTilt) ? Math.min(0.45, Math.max(-0.45, body.axialTilt * 0.7)) : 0.28);
-      ring.rotation.z = (rand() - 0.5) * 0.35;
-      group.add(ring);
+      ring.rotation.x = Math.PI / 2;
+      axis.add(ring);
+      const u = material.uniforms;
+      u.uRingShadowEnabled.value = 1;
+      u.uRingNormal.value.applyQuaternion(axis.quaternion);
+      u.uRingParams.value.set(innerR / visualRadius, outerR / visualRadius, ringSpec.opticalDepth, ringSpec.seed);
+      u.uRingGaps.value.set(...ringSpec.gaps, ringSpec.iceFraction);
+      extent = outerR;
     }
 
     const record = {
-      kind: 'planet', body, group, mesh, cloud, radius: visualRadius,
+      kind: 'planet', body, group, mesh, extent, radius: visualRadius,
       orbitRadius, orbitLine,
       spin: 0.00055 + (strHash32(body.seed) % 1000) / 1000 * 0.00025,
       moonPivots: [],
@@ -1358,35 +1055,30 @@ export class SystemView {
 
   // One moon: pivot + mesh + faint orbit track. Rides the parent's group so
   // the whole system stays coherent as the primary moves along its ephemeris.
-  _buildMoon(moon, parent, ctx) {
-    const { timeHours, anisotropy } = ctx;
-    const moonOrbit = this._moonOrbitExtent(moon, parent.radius, parent.body?.radius);
+  _buildMoon(moon, parent, timeHours) {
+    const moonOrbit = parent.extent + 0.74 + 0.28 * (moon.orbit / parent.body.radius);
     const km = moonOrbit / moon.orbitSpec.renderRadius;
-    const moonSize = 0.1 + Math.min(0.2, moon.radius / 300_000 * 0.2);
+    const moonSize = 0.115 + Math.min(0.19, moon.radius / 750000);
     const pivot = new THREE.Group();
     parent.group.add(pivot);
-    const { map } = bodyTextures(moon, anisotropy);
-    map.userData.cached = true;
     const mesh = new THREE.Mesh(
       new THREE.SphereGeometry(moonSize, 32, 22),
-      new THREE.MeshStandardMaterial({ map, roughness: 1, metalness: 0 }),
+      chartMaterial(moon, parent.group.position, this.starRecords, timeHours, this.clock),
     );
     const pos = orbitalPosition(moon.orbitSpec, timeHours, new THREE.Vector3());
     mesh.position.set(pos.x * km, pos.y * km * 0.6, pos.z * km);
     pivot.add(mesh);
     // faint moon track
     const ringPts = [];
-    for (let sIdx = 0; sIdx <= 72; sIdx++) {
+    for (let sIdx = 0; sIdx < 72; sIdx++) {
       const t = timeHours + moon.orbitSpec.periodHours * sIdx / 72;
       const p = orbitalPosition(moon.orbitSpec, t, new THREE.Vector3());
       ringPts.push(new THREE.Vector3(p.x * km, p.y * km * 0.6, p.z * km));
     }
-    const ring = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints(ringPts),
-      new THREE.LineBasicMaterial({ color: 0xc4d2d4, transparent: true, opacity: 0.14, depthWrite: false }),
-    );
+    const ring = orbitTrack(ringPts, this.viewport, 0.055);
+    ring.visible = false;
     pivot.add(ring);
-    parent.moonPivots.push({ pivot, speed: 0.05 + (strHash32(moon.seed) % 100) * 0.001 });
+    parent.moonPivots.push({ pivot, track: ring, speed: 0.05 + (strHash32(moon.seed) % 100) * 0.001 });
     this.moons.push({ body: moon, mesh, parent });
   }
 
@@ -1397,44 +1089,56 @@ export class SystemView {
     el.querySelector('b').textContent = record.body?.name || '';
     el.querySelector('small').textContent = this.describeBody(record.body) || '';
     this.labelHost.appendChild(el);
-    const yOffset = record.body?.type === 'blackHole' ? record.radius * 1.62 + 1.05 : record.radius + 0.78;
-    this.markers.push({ record, el, offset: new THREE.Vector3(0, yOffset, 0) });
+    this.markers.push({ record, el });
     el.style.display = this.labelsVisible ? 'block' : 'none';
   }
 
-  selectBody(body) {
-    this.selected = this.bodies.find((record) => record.body === body) || null;
-    for (const marker of this.markers) {
-      marker.el.classList.toggle('target', marker.record === this.selected);
-    }
+  _focusDistance(record) {
+    const radius = record.body.type === 'blackHole' ? 5.9 : record.radius;
+    const diameter = record.extent > record.radius ? 0.185 : 0.248;
+    return radius / (diameter * Math.tan(CHART_FOV * Math.PI / 360)) / Math.min(1, this.camera.aspect);
+  }
+
+  _refreshOrbits() {
     for (const record of this.bodies) {
-      if (!record.orbitLine) continue;
       const active = record === this.selected;
-      record.orbitLine.material.opacity = active ? 0.62 : this.selected ? 0.16 : 0.26;
-      record.orbitLine.material.color.set(active ? 0xf0ecdc : 0xe1e6e5);
+      const hover = record.body === this._hover;
+      for (const moon of record.moonPivots) moon.track.visible = active || hover;
+      if (!record.orbitLine) continue;
+      const u = record.orbitLine.material.uniforms;
+      u.uAlpha.value = active ? 0.36 : hover ? 0.25 : this.selected ? 0.03 : 0.084;
     }
+  }
+
+  selectBody(body) {
+    const previous = this.selected;
+    this.setHover(null);
+    this.selected = this.bodies.find(record => record.body === body) || null;
+    for (const marker of this.markers) marker.el.classList.toggle('target', marker.record === this.selected);
+    this._refreshOrbits();
+    this.reticle.visible = !!this.selected;
+    if (this.navArrow) this.navArrow.style.display = this.selected ? 'block' : 'none';
     if (!this.selected) {
-      this.reticle.visible = false;
-      if (this.navArrow) this.navArrow.style.display = 'none';
-      if (this.nameTag) this.nameTag.style.display = 'none';
-      if (this._cameraTween) this._cameraTween.toTarget.set(0, 1.1, 0);
-      else if (this.cameraTarget.distanceToSquared(new THREE.Vector3(0, 1.1, 0)) > 0.01) {
-        this.tweenCamera({ toTarget: new THREE.Vector3(0, 1.1, 0), duration: 0.34 });
-      }
+      if (previous || !this.atOverview) this.resetView();
       return;
     }
-    this.reticle.visible = true;
-    if (this.navArrow) this.navArrow.style.display = 'block';
-    // The marker itself now carries the name and type; the plated tag would
-    // only repeat it.
-    if (this.nameTag) this.nameTag.style.display = 'none';
-    const pos = this.selected.group.position;
-    const focusTarget = new THREE.Vector3(pos.x * 0.22, 1.1, pos.z * 0.22);
-    if (this._cameraTween) {
-      this._cameraTween.toTarget.copy(focusTarget);
-    } else {
-      this.tweenCamera({ toTarget: focusTarget, duration: 0.36 });
+    this.atOverview = false;
+    const target = this.selected.group.position;
+    let azimuth = this.cameraAzimuth;
+    let elevation = this.cameraElevation;
+    if (this.selected.body.type !== 'blackHole') {
+      // A three-quarter phase reveals both surface and relief. Choose the
+      // closer of the two views, retaining the current side of the light.
+      const sun = this.lightCenter.clone().sub(target);
+      const angle = Math.atan2(sun.x, sun.z) - azimuth;
+      const delta = Math.atan2(Math.sin(angle), Math.cos(angle));
+      azimuth += delta - Math.sign(delta || 1) * 1.04;
+      elevation = THREE.MathUtils.clamp(elevation, 0.29, 0.55);
     }
+    this.tweenCamera({
+      toTarget: target, toAzimuth: azimuth, toElevation: elevation,
+      toDistance: this._focusDistance(this.selected), duration: 0.55,
+    });
   }
 
   frame(dt) {
@@ -1452,17 +1156,12 @@ export class SystemView {
       this.updateCamera();
       if (p >= 1) this._cameraTween = null;
     }
-    for (const uniforms of this.starUniformsList) uniforms.uTime.value = t;
+    this.clock.value = t;
+    this.sky?.position.copy(this.camera.position);
     for (const star of this.starRecords || []) {
       star.core.rotation.y = t * 0.032;
       star.core.rotation.z = t * 0.012;
-      star.prominences.rotation.y = t * 0.05;
-      star.halo1.material.rotation = t * 0.018;
-      star.halo2.material.rotation = -t * 0.012;
-      if (star.flames) {
-        star.flames.mesh.quaternion.copy(this.camera.quaternion);
-        star.flames.uniforms.uTime.value = t;
-      }
+      star.flames.quaternion.copy(this.camera.quaternion);
       if (star.orbit && star.orbitScale) {
         const position = orbitalPosition(star.orbit, this.timeHours + t * 18, new THREE.Vector3());
         star.group.position.set(position.x * star.orbitScale, position.y * star.orbitScale + STAR_CENTER_Y, position.z * star.orbitScale);
@@ -1471,10 +1170,10 @@ export class SystemView {
     if (this.sheet) {
       this.sheet.uniforms.uTime.value = t;
       if (this.preview?.isBlackHoleSystem) this._syncSheetMasses();
-      this.sheet.uniforms.uStarPos.value.copy(this.starLight.position);
+      this.sheet.uniforms.uStarPos.value.copy(this.lightCenter);
     }
     if (this.preview?.isBlackHoleSystem && this.starRecords?.[0]) {
-      this.starLight.position.copy(this.starRecords[0].group.position);
+      this.lightCenter.copy(this.starRecords[0].group.position);
     }
     for (const record of this.bodies) {
       record.mesh.rotation.y += record.spin * 60 * dt;
@@ -1482,60 +1181,110 @@ export class SystemView {
         record.volumeMaterial.uniforms.uTime.value = t;
         record.group.getWorldPosition(record.volumeMaterial.uniforms.uCenterWorld.value);
       }
-      if (record.cloud) record.cloud.rotation.y += record.spin * 80 * dt;
       for (const moon of record.moonPivots) moon.pivot.rotation.y += moon.speed * dt;
     }
+    this._focusVisibility();
     this._updateMarkers(t);
     if (!this.contextLost) this.composer.render();
   }
 
-  _updateMarkers(t) {
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    const w = rect.width, h = rect.height;
-    if (!w || !h) return;
-    const temp = new THREE.Vector3();
-    const center = new THREE.Vector3();
-    const view = new THREE.Vector3();
-    for (const marker of this.markers) {
-      center.copy(marker.record.group.position);
-      view.copy(center).applyMatrix4(this.camera.matrixWorldInverse);
-      center.project(this.camera);
-      temp.copy(marker.record.group.position).add(marker.offset).project(this.camera);
-      const x = (temp.x * 0.5 + 0.5) * w;
-      const y = (-temp.y * 0.5 + 0.5) * h;
-      const centerX = (center.x * 0.5 + 0.5) * w;
-      const centerY = (-center.y * 0.5 + 0.5) * h;
-      const visible = view.z < -this.camera.near && center.z > -1 && center.z < 1
-        && centerX > 0 && centerX < w && centerY > 0 && centerY < h;
-      marker.el.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%)`;
-      marker.el.style.opacity = visible ? '1' : '0';
+  _focusVisibility() {
+    // At inspection distance, another planet's satellite can cross right
+    // through the subject. Only keep its own satellites, and omit chart
+    // objects that would occult it while orbiting the focused camera.
+    const subject = this.selected;
+    const close = subject && !subject.volumeMaterial && this.cameraDistance < this.defaultView.distance * 0.6;
+    const look = this.camera.getWorldDirection(new THREE.Vector3());
+    const axis = new THREE.Vector3();
+    const clear = record => {
+      if (!close || record === subject) return true;
+      axis.subVectors(record.group.position, subject.group.position);
+      const depth = axis.dot(look);
+      const radius = record.extent || record.radius;
+      if (depth > radius) return true;
+      const miss = axis.addScaledVector(look, -depth).length();
+      return miss > radius + subject.radius * 1.15;
+    };
+    for (const star of this.starRecords) star.group.visible = clear(star);
+    for (const record of this.bodies) {
+      record.group.visible = clear(record);
+      for (const moon of record.moonPivots) moon.pivot.visible = !close || record === subject;
     }
-    if (this.selected) {
-      const selR = this.selected.body?.type === 'blackHole'
-        ? this.selected.radius * 1.48
-        : this.selected.radius;
-      this.reticle.position.copy(this.selected.group.position);
-      this.reticle.quaternion.copy(this.camera.quaternion);
-      this.reticle.scale.setScalar(selR * 1.30 * (1 + Math.sin(t * 1.35) * 0.006));
+  }
 
-      temp.copy(this.selected.group.position)
-        .add(new THREE.Vector3(0, -selR - 0.72, 0)).project(this.camera);
-      if (this.navArrow) {
-        this.navArrow.style.left = ((temp.x * 0.5 + 0.5) * w - 4) + 'px';
-        this.navArrow.style.top = ((-temp.y * 0.5 + 0.5) * h - 4) + 'px';
+  _updateMarkers(t) {
+    const { x: w, y: h } = this.viewport;
+    const px = h * 0.5 * this.camera.projectionMatrix.elements[5];
+    const occupied = this.getPanels();
+    const center = new THREE.Vector3();
+    const project = (record, point) => {
+      center.copy(record.group.position).applyMatrix4(this.camera.matrixWorldInverse);
+      const scale = -px / center.z;
+      point.x = w / 2 + center.x * scale;
+      point.y = h / 2 - center.y * scale;
+      point.r = record.radius * scale;
+      point.visible = record.group.visible && center.z < -this.camera.near && point.x > 0 && point.x < w && point.y > 0 && point.y < h;
+      if (point.visible) {
+        const { x, y, r } = point;
+        occupied.push({ left: x-r, right: x+r, top: y-r, bottom: y+r });
       }
-      temp.copy(this.selected.group.position)
-        .add(new THREE.Vector3(selR * 0.72, -selR * 0.48, 0)).project(this.camera);
-      if (this.nameTag) {
-        this.nameTag.style.left = ((temp.x * 0.5 + 0.5) * w) + 'px';
-        this.nameTag.style.top = ((-temp.y * 0.5 + 0.5) * h) + 'px';
+    };
+    for (const star of this.starRecords) project(star, {});
+    for (const m of this.markers) project(m.record, m);
+
+    // Keep an entire name on one side of the disc. Reserve placements for
+    // the selected and hovered targets before the rest of the system.
+    const priority = m => m.record === this.selected ? 2 : m.record.body === this._hover ? 1 : 0;
+    for (const m of [...this.markers].sort((a,b) => priority(b) - priority(a))) {
+      const { record, el, x, y, r } = m;
+      m.box = null;
+      if (record === this.selected) {
+        const radius = record.body.type === 'blackHole' ? record.radius * 1.65 : record.radius;
+        this.reticle.position.copy(record.group.position);
+        this.reticle.quaternion.copy(this.camera.quaternion);
+        this.reticle.scale.setScalar(radius * 1.11 * (1 + Math.sin(t * 1.35) * 0.006));
+        if (this.navArrow) {
+          this.navArrow.style.left = (x - 4) + 'px';
+          this.navArrow.style.top = (y + r * 1.17) + 'px';
+        }
       }
+      if (!this.labelsVisible) continue;
+      if (m.visible) {
+        const half = record === this.selected ? 19 : 12;
+        const width = 32 + Math.max(record.body.name.length * 15, record === this.selected ? 62 : 0);
+        const offset = (record.body.type === 'blackHole' ? r * 2.45 : r) + half + 7;
+        const left = THREE.MathUtils.clamp(x - 9, 8, w - width - 8);
+        const candidates = [[left, y-offset], [x-width+9, y-offset], [x+r+10, y],
+          [x-r-width-10, y], [left, y+offset], [x-width+9, y+offset]];
+        let best = Infinity;
+        for (const [l, cy] of candidates) {
+          const box = { left: l, right: l+width, top: cy-half, bottom: cy+half };
+          if (l < 6 || box.right > w-6 || box.top < 6 || box.bottom > h-6) continue;
+          let cost = 0;
+          for (const b of occupied) {
+            cost += Math.max(0, Math.min(box.right,b.right)-Math.max(l,b.left))
+              * Math.max(0, Math.min(box.bottom,b.bottom)-Math.max(box.top,b.top));
+          }
+          if (cost < best && (cost === 0 || priority(m))) {
+            m.box = box;
+            best = cost;
+          }
+          if (!cost) break;
+        }
+        if (m.box) {
+          occupied.push(m.box);
+          el.style.transform = `translate(${Math.round(m.box.left+9)}px,${Math.round(m.box.top+half)}px) translate(-50%,-50%)`;
+        }
+      }
+      el.style.opacity = m.box ? '1' : '0';
     }
   }
 
   dispose() {
     this.clearSystem();
-    this.composer.dispose?.();
+    if (this.programs) this._disposeSystemObjects([this.programs]);
+    for (const pass of this.composer.passes) pass.dispose?.();
+    this.composer.dispose();
     for (const retired of this.retiredSystems) this._disposeSystemObjects(retired.objects);
     this.retiredSystems.clear();
     this.renderer.domElement.removeEventListener('webglcontextlost', this._onContextLost, false);
