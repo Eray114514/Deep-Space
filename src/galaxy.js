@@ -16,7 +16,7 @@ import { buildCivilizationSites, civilizationSitesForSystem } from './civilizati
 import { ArtificialHabitat, createCivilizationVisual, disposeCivilizationVisual } from './artificial-sites.js';
 import { portEntriesFor } from './station/registry.js';
 import { applySystemBodyTuning } from './world-config.js';
-import { adaptedStellarRgb, buildStellarLightField, referenceStellarTemperature } from './stellar-radiometry.js';
+import { adaptedStellarRgb, buildStellarLightField, moveStellarLightField, referenceStellarTemperature } from './stellar-radiometry.js';
 import { SpaceRadiance } from './space-radiance.js';
 import { buildStarflowGeometry, makeStarflowBackdropMaterial, makeStarflowStarMaterial } from './starflow.js';
 import { webgpuPort } from './webgpu/registry.js';
@@ -647,6 +647,7 @@ export class StarSystem {
     if (s.parentId) planet.parentPlanet = this.bodyById.get(s.parentId) || null;
     planet.setFrame(frame.orientation);
     planet.setStellarLights?.(this.stellarLightFieldFrom(frame.position));
+    planet.orbitLights = planet.stellarLightField;
     const order = this._specOrder.get(s.bodyId) ?? Infinity;
     let insertAt = this.planets.length;
     while (insertAt > 0 && (this._specOrder.get(this.planets[insertAt - 1].bodyId) ?? -1) > order) {
@@ -745,8 +746,16 @@ export class StarSystem {
       const body = this.bodyById.get(spec.bodyId);
       if (!body) continue;
       body.posUniv.copy(frame.position); body.frameVelocity.copy(frame.velocity);
-      body.setFrame(frame.orientation);
-      body.setStellarLights?.(this.stellarLightFieldFrom(body.posUniv));
+      // Only mutate the ephemeris-owned field. A manual light override
+      // or a new observer must never inherit another body's live buffers.
+      if (body.orbitLights && body.stellarLightField === body.orbitLights) {
+        moveStellarLightField(body.orbitLights, this.starViews, body.posUniv);
+        body.setFrame(frame.orientation);
+      } else {
+        body.setFrame(frame.orientation);
+        body.setStellarLights?.(this.stellarLightFieldFrom(body.posUniv));
+        body.orbitLights = body.stellarLightField;
+      }
       body.setWeatherTime?.(timeHours);
     }
     for (const habitat of this.planets.filter((body) => body instanceof ArtificialHabitat)) {

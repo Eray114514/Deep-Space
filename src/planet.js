@@ -1138,6 +1138,10 @@ export class Planet extends TerrainHeightField {
       })),
       dominantIndex: 0,
     };
+    return this.syncLocalLights();
+  }
+
+  syncLocalLights() {
     const primary = this.stellarLightField.sources[0];
     const secondary = this.stellarLightField.sources[1] || null;
     this.sunDirWorld.copy(primary.worldDirection);
@@ -1184,7 +1188,7 @@ export class Planet extends TerrainHeightField {
       if (clouds.uSunEnergy) {
         clouds.uSunEnergy.value = primary.irradianceFraction ?? 1;
       }
-      if (clouds.uStellarRadianceScale) clouds.uStellarRadianceScale.value = field.radianceScale ?? 3.2;
+      if (clouds.uStellarRadianceScale) clouds.uStellarRadianceScale.value = this.stellarLightField.radianceScale ?? 3.2;
       clouds.uSecondarySunDir?.value.copy(secondary?.localDirection || primary.localDirection);
       clouds.uSecondarySunC?.value.copy(secondary?.colorValue || primary.colorValue);
       if (clouds.uSecondarySunEnergy) {
@@ -1478,7 +1482,7 @@ export class Planet extends TerrainHeightField {
       for (const source of this.stellarLightField.sources) {
         source.localDirection.copy(source.worldDirection).applyQuaternion(this._invFrame);
       }
-      this.setStellarLights(this.stellarLightField);
+      this.syncLocalLights();
     } else {
       if (this.atmoMesh) {
         const uniforms = this.atmoUniforms || this.atmoMesh.material.uniforms;

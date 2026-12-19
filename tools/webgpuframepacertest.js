@@ -92,4 +92,52 @@ fences[8].resolve();
 await Promise.resolve();
 assert.deepEqual(ticks, [16, late, 64, 80, 96, 128]);
 assert.equal(calls.length, 0);
+
+// Two waits can share one watchdog. A deadline from the first wait must
+// not dispatch the second tick while both slots are occupied.
+const timers = [];
+const queued = [];
+const now = globalThis.performance;
+const timer = globalThis.setTimeout;
+let time = 0;
+try {
+  globalThis.performance = { now: () => time };
+  globalThis.setTimeout = (fn, delay) => { timers.push({ fn, delay }); return timers.length; };
+  const q = new WebGPUFramePacer({
+    onSubmittedWorkDone: () => new Promise(resolve => queued.push(resolve)),
+  });
+  q.submittedFrame();
+  q.submittedFrame();
+  q.schedule(tick);
+  calls.shift()(8);
+  time = 15;
+  queued[1]();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(ticks.at(-1), 15);
+  assert.equal(q.freeFences.length, 1);
+  q.submittedFrame();
+  assert.equal(q.freeFences.length, 0);
+  q.schedule(tick);
+  calls.shift()(24);
+  assert.equal(timers.length, 1);
+  time = 48;
+  timers.shift().fn();
+  assert.equal(calls.length, 0);
+  assert.equal(timers[0].delay, 15);
+  time = 63;
+  timers.shift().fn();
+  assert.deepEqual(calls, [tick]);
+  assert.equal(q.canSubmit(), false);
+  queued[0]();
+  queued[2]();
+  await Promise.resolve();
+  calls.shift()(72);
+  assert.equal(q.pending, 0);
+  assert.equal(q.freeFences.length, 2);
+  assert.equal(calls.length, 0);
+} finally {
+  globalThis.performance = now;
+  globalThis.setTimeout = timer;
+}
 console.log('WebGPU presentation queue bounded and released after device loss');

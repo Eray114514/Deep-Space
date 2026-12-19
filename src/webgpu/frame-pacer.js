@@ -9,6 +9,15 @@ export class WebGPUFramePacer {
     this.completed = 0;
     this.failures = 0;
     this.completionMs = 0;
+    this.freeFences = [];
+    this.watchdog = null;
+    this.checkTimeout = () => {
+      this.watchdog = null;
+      if (!this.waiting) return;
+      const left = this.deadline - performance.now();
+      if (left > 0) this.watchdog = setTimeout(this.checkTimeout, Math.ceil(left));
+      else this.wake();
+    };
     this.waiting = null;
     this.idleHandle = null;
     this.idleMs = 0;
@@ -41,7 +50,6 @@ export class WebGPUFramePacer {
       if (!this.waiting) return;
       const callback = this.waiting;
       this.waiting = null;
-      clearTimeout(this.timer);
       if (this.idleHandle !== null) cancelIdleCallback(this.idleHandle);
       this.idleHandle = this.idleWork = null;
       if (this.reserved) this.ready = callback;
@@ -67,7 +75,10 @@ export class WebGPUFramePacer {
     this.waiting = callback;
     this.reserved = true;
     requestAnimationFrame(this.onRefresh);
-    this.timer = setTimeout(this.wake, 48);
+    // A busy display may fill both slots on nearly every frame. Share a
+    // watchdog across adjacent waits, but always check the latest deadline.
+    this.deadline = performance.now() + 48;
+    if (this.watchdog === null) this.watchdog = setTimeout(this.checkTimeout, 48);
     if (idleWork && this.completionMs > 24 && typeof requestIdleCallback === 'function') {
       this.allowance = Math.min(12, (this.completionMs - 20) * 0.12);
       this.idleWork = idleWork;
@@ -81,25 +92,34 @@ export class WebGPUFramePacer {
     return false;
   }
 
-  submittedFrame() {
-    const start = performance.now();
-    this.pending++;
-    this.submitted++;
-    const failed = () => {
+  // Bind once per outstanding draw. Fences can settle out of order after a
+  // device error, so a fixed slot selected by frame parity isn't safe.
+  createFence() {
+    const fence = { start: 0 };
+    const settle = success => {
       this.pending--;
-      this.failures++;
+      this.freeFences.push(fence);
+      if (success) {
+        this.completed++;
+        const dt = performance.now() - fence.start;
+        this.completionMs += (dt - this.completionMs) / Math.min(20, this.completed);
+      } else this.failures++;
       this.wake();
     };
+    fence.done = () => settle(true);
+    fence.failed = () => settle(false);
+    return fence;
+  }
+
+  submittedFrame() {
+    const fence = this.freeFences.pop() ?? this.createFence();
+    fence.start = performance.now();
+    this.pending++;
+    this.submitted++;
     try {
-      this.queue.onSubmittedWorkDone().then(() => {
-        this.pending--;
-        this.completed++;
-        const dt = performance.now() - start;
-        this.completionMs += (dt - this.completionMs) / Math.min(20, this.completed);
-        this.wake();
-      }, failed);
+      this.queue.onSubmittedWorkDone().then(fence.done, fence.failed);
     } catch {
-      failed();
+      fence.failed();
     }
   }
 

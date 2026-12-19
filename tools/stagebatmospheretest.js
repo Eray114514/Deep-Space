@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   blackbodyLinearRgb,
   buildStellarLightField,
+  moveStellarLightField,
   stellarIrradiance,
 } from '../src/stellar-radiometry.js';
 import {
@@ -52,6 +53,30 @@ assert.ok(Math.abs(lightField.sources.reduce((sum, source) =>
   'normalized stellar RGB radiance conserves total luminance');
 assert.ok(lightField.sources.every((source) =>
   Math.abs(Math.hypot(...source.direction) - 1) < 1e-12));
+// In-place orbital updates must exactly match a fresh observation, even
+// while the two stars exchange dominance. The static field is never shared.
+const binary = [0, 1].map(i => ({
+  starId: 'binary-' + i, temperatureK: 4800 + i * 3200,
+  luminositySolar: 1, positionUniv: { x: 10 * i, y: 1, z: 0 },
+}));
+const views = binary.map(spec => ({ spec, positionUniv: spec.positionUniv }));
+const live = buildStellarLightField(binary);
+const buffers = live.sources.map(source => source.direction);
+for (const source of live.sources) {
+  source.worldDirection = { fromArray(values) { this.values = values; return this; }, normalize() { return this; } };
+}
+for (const x of [0, 9.9, 5, 6, 3]) {
+  const pos = { x, y: -3, z: 4 };
+  const expected = buildStellarLightField(binary, pos);
+  moveStellarLightField(live, views, pos);
+  assert.equal(live.sources[0].index, expected.dominantIndex);
+  assert.equal(live.totalFlux, expected.totalFlux);
+  for (const { worldDirection, ...source } of live.sources) {
+    assert.equal(source.direction, buffers[source.index]);
+    assert.deepEqual(source, expected.sources[source.index]);
+    assert.deepEqual(worldDirection.values, source.direction);
+  }
+}
 const eclipsedField = buildStellarLightField([
   {
     starId: 'eclipsed',

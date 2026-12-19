@@ -39,11 +39,6 @@ function luminance(rgb) {
   return rgb[0] * LUMA[0] + rgb[1] * LUMA[1] + rgb[2] * LUMA[2];
 }
 
-function unitLuminance(rgb) {
-  const y = Math.max(1e-12, luminance(rgb));
-  return rgb.map((channel) => Math.max(0, channel) / y);
-}
-
 /**
  * Convert black-body temperature to linear-sRGB chromaticity.
  *
@@ -197,11 +192,46 @@ export function buildStellarLightField(stars, observerPosition = [0, 0, 0]) {
     };
   });
 
-  const totalFlux = sources.reduce((sum, source) => sum + source.flux, 0);
-  const totalClearFlux = sources.reduce((sum, source) => sum + source.clearFlux, 0);
+  return normalizeField({ count: sources.length, sources });
+}
+
+// The live, unobscured ephemeris changes distances and directions, not
+// spectra. Keep the two source records (and their GPU-facing vectors)
+// with their body. Snapshot and time-preview callers still get fresh data.
+export function moveStellarLightField(field, views, observer) {
+  const sources = field.sources;
+  for (let i = 0; i < sources.length; i++) {
+    const source = sources[i], view = views[source.index];
+    const x = view.positionUniv.x - observer.x;
+    const y = view.positionUniv.y - observer.y;
+    const z = view.positionUniv.z - observer.z;
+    const distance = Math.max(1e-9, Math.hypot(x, y, z));
+    source.direction[0] = x / distance;
+    source.direction[1] = y / distance;
+    source.direction[2] = z / distance;
+    source.worldDirection.fromArray(source.direction).normalize();
+    source.distance = distance;
+    source.clearFlux = source.flux = stellarIrradiance(view.spec.luminositySolar, distance);
+  }
+  // Resolve ties in component order even after yesterday's dominant
+  // component has moved to slot zero.
+  if (sources.length === 2 && (sources[1].flux > sources[0].flux ||
+      (sources[1].flux === sources[0].flux && sources[1].index < sources[0].index))) {
+    const first = sources[0];
+    sources[0] = sources[1];
+    sources[1] = first;
+  }
+  return normalizeField(field);
+}
+
+function normalizeField(field) {
+  const { sources } = field;
+  let totalFlux = 0, totalClearFlux = 0;
   let dominantIndex = -1;
   let dominantFlux = -1;
   for (let i = 0; i < sources.length; i++) {
+    totalFlux += sources[i].flux;
+    totalClearFlux += sources[i].clearFlux;
     if (sources[i].flux > dominantFlux) {
       dominantFlux = sources[i].flux;
       dominantIndex = i;
@@ -214,16 +244,13 @@ export function buildStellarLightField(stars, observerPosition = [0, 0, 0]) {
     // one and kept atmosphere/cloud/water fully sunlit during totality.
     source.irradianceFraction = totalClearFlux > 0
       ? source.flux / totalClearFlux : 0;
-    const chromaticity = unitLuminance(source.color);
-    source.radiance = chromaticity.map((channel) =>
-      channel * source.irradianceFraction);
+    const y = Math.max(1e-12, luminance(source.color));
+    const radiance = source.radiance ??= [0, 0, 0];
+    for (let c = 0; c < 3; c++) radiance[c] = (Math.max(0, source.color[c]) / y) * source.irradianceFraction;
   }
 
-  return {
-    count: sources.length,
-    sources,
-    totalFlux,
-    totalClearFlux,
-    dominantIndex: totalFlux > 0 ? dominantIndex : -1,
-  };
+  field.totalFlux = totalFlux;
+  field.totalClearFlux = totalClearFlux;
+  field.dominantIndex = totalFlux > 0 ? dominantIndex : -1;
+  return field;
 }
