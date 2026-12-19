@@ -1,4 +1,5 @@
 import { makeGiantDeck, updateGiantLighting } from './giant-deck.js';
+import { sampleGiantBank } from './giant-bank.js';
 import { GiantEnvironment } from './giant-environment.js';
 import { updateGiantVolume } from './giant-volume.js';
 import * as THREE from 'three';
@@ -152,7 +153,12 @@ export class GasGiant {
     this.terrainMaterial.uniforms.uPhase.value = this.environment.phase;
   }
   cloudTransit(worldOffset) {
-    return this.environment.sample(this.worldOffsetToLocal(worldOffset, _camLocal), null, this.air).immersion;
+    this.environment.sample(this.worldOffsetToLocal(worldOffset, _camLocal), null, this.air);
+    if (this.cloudField) {
+      sampleGiantBank(this.environment, this.air, _camLocal, this.cloudField,
+        this.sunDirLocal, this.stellarLightField?.sources[1]);
+    }
+    return this.air.immersion;
   }
   applyAppear() {
     this.terrainMaterial.uniforms.uAppear.value = this.appear;

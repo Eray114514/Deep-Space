@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { DRIVE, brakeStep, stoppingDistance } from '../src/flight-drive.js';
 import { Vector3, Quaternion } from 'three';
+import { liteCloudNoiseTexture } from '../src/cloud/lite-cloud-noise.js';
+import { sampleGiantBank } from '../src/giant-bank.js';
 import { GiantEnvironment, driveClearance, solidInCorridor, distanceToExit } from '../src/giant-environment.js';
 import { SpaceControls, keys } from '../src/controls.js';
 
@@ -47,6 +49,33 @@ for (const type of ['gasGiant', 'iceGiant']) {
   const initial = snapshot();
   const clone = new GiantEnvironment('descent', type, giant.R);
   const primary = weather.storms[0];
+  // Look straight into the light across an eye, its collar and the
+  // lower deck. The pressure datum must not follow the nearest tower.
+  const image = liteCloudNoiseTexture().image;
+  const field = { size: image.width, data: image.data, channels: 4 };
+  const bank = (angle, distance, height) => {
+    const local = primary.axis.clone().addScaledVector(primary.east, Math.cos(angle) * primary.center.w * distance)
+      .addScaledVector(primary.north, Math.sin(angle) * primary.center.w * primary.aspect * distance)
+      .normalize().multiplyScalar(giant.R * (1 + height));
+    const air = env.sample(local);
+    const datum = air.cloudHeight;
+    sampleGiantBank(env, air, local, field, primary.axis);
+    assert.equal(air.cloudHeight, datum);
+    assert.ok(air.sunlight >= 0 && air.sunlight <= 1 && air.immersion >= 0 && air.immersion <= 1);
+    return air;
+  };
+  assert.ok(bank(0, 0, 0).sunlight > .9);
+  assert.ok(bank(0, 0, -.015).immersion > .9);
+  let dark = 0, open = 0, gap = 0;
+  for (let i = 0; i < 80; i++) {
+    const angle = 2 * Math.PI * i / 80;
+    const plume = bank(angle, .56, .003);
+    assert.ok(plume.wall > .8);
+    if (plume.immersion > .8 && plume.sunlight < .2) dark++;
+    if (plume.immersion < .2 && plume.sunlight > .7) open++;
+    if (bank(angle, .56, -.006).immersion < .2) gap++;
+  }
+  assert.ok(dark > 10 && open > 3 && gap > 20, JSON.stringify({ type, dark, open, gap }));
   const checkEye = () => {
     const location = primary.axis.clone().multiplyScalar(giant.R);
     const sample = env.sample(location, direction);

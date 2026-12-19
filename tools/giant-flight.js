@@ -4,13 +4,18 @@ import { startServer } from './server.js';
 import { resolveSystemChromePath } from './browser.js';
 
 // node tools/giant-flight.js [--ice] [--renderer webgl] [--flight|--brake|--manual] [--impact 0.6]
+// --banks for the eye and layered sky, --voyage --hud for six manual legs.
+// --crossing for the full sun-shadow-sun passage on the gas giant.
 // --weather [--bare] for the fixed chart, --brake --landmark 0 --live for an actual round trip.
 const args = process.argv.slice(2);
 const opt = (key, fallback) => args.includes('--' + key) ? args[args.indexOf('--' + key) + 1] : fallback;
 const out = opt('out', 'test-results/giant-flight');
 const ice = args.includes('--ice');
 const bare = args.includes('--bare');
-const weather = args.includes('--weather');
+const crossing = args.includes('--crossing');
+const voyage = args.includes('--voyage');
+const banks = args.includes('--banks') || voyage || crossing;
+const weather = args.includes('--weather') || banks;
 const target = Number(opt('landmark', weather ? 0 : -1));
 const renderer = opt('renderer', 'webgpu');
 const impact = Number(opt('impact', 0));
@@ -54,7 +59,7 @@ try {
     null, { timeout: 180000 });
   const actual = await page.evaluate(() => NMS.stats().rendererBackend);
   if (actual !== (renderer === 'webgl' ? 'webgl2' : renderer)) throw Error('Unexpected renderer ' + actual);
-  const body = await page.evaluate(({ ice, impact, bare, target }) => {
+  const body = await page.evaluate(({ ice, impact, bare, target, banks }) => {
     NMS.setAdaptiveQualityLocked(true);
     NMS.resetAdaptiveQuality();
     const { universe, nav, spaceCtl, ship } = NMS._internals;
@@ -77,10 +82,27 @@ try {
         const hour = p.spec.rotationPeriodHours * k / 32;
         NMS.setTime(hour);
         const mu = storm.axis.dot(p.sunDirLocal);
-        if (mu > best) { best = mu; time = hour; }
+        const score = banks ? -Math.abs(mu - .52) : mu;
+        if (score > best) { best = score; time = hour; }
       }
       NMS.setTime(time);
       window.testStorm = storm;
+      // Elliptical storm radii, km above the reference sphere, degrees
+      // clockwise from local north and degrees above the horizontal.
+      window.bankPose = (x, y, km, yaw, pitch) => {
+        const T = NMS._THREE, angle = Math.PI / 180;
+        const up = storm.axis.clone().addScaledVector(storm.east, x * storm.center.w)
+          .addScaledVector(storm.north, y * storm.center.w * storm.aspect).normalize();
+        const east = storm.east.clone().projectOnPlane(up).normalize();
+        const north = east.clone().cross(up).normalize();
+        const forward = north.multiplyScalar(Math.cos(yaw * angle)).addScaledVector(east, Math.sin(yaw * angle))
+          .multiplyScalar(Math.cos(pitch * angle)).addScaledVector(up, Math.sin(pitch * angle));
+        NMS.teleport(sys.planets.indexOf(p), km * 1000 / p.R, { dir: up.toArray() });
+        nav.quat.setFromRotationMatrix(new T.Matrix4().lookAt(new T.Vector3(), p.localOffsetToWorld(forward),
+          p.localOffsetToWorld(up)));
+        ship.shipQuat?.copy(nav.quat);
+        spaceCtl.resetDrive();
+      };
       window.stormPose = (h, angle = 'eye') => {
         const T = NMS._THREE;
         const axis = storm.axis.clone();
@@ -120,7 +142,7 @@ try {
     };
     return { id, bodyId, radius: p.R, name: p.name, seed: p.seed, impact,
       stars: sys.starViews.length, storm: storm?.id, start: NMS.time().hours, light: storm?.axis.dot(p.sunDirLocal) };
-  }, { ice, impact, bare, target });
+  }, { ice, impact, bare, target, banks });
   console.log(actual, body);
   // A warp or debug relocation can beat the asynchronous WebGPU draw.
   // Time the first resident deck and wait for it before taking a sighting.
@@ -140,7 +162,88 @@ try {
   console.log('Orbit preparation (ms)', readyAt);
   await page.waitForTimeout(3000);
   if (!args.includes('--hud')) await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
-  if (manual) {
+  if (crossing) {
+    // At fixed local time the line from this break in the collar crosses
+    // the updraft and emerges on its inner side. No mid-flight relocation.
+    await page.evaluate(() => {
+      window.bankPose(-.24, .48, 12, 157, 0);
+      const { nav } = NMS._internals, p = window.testGiant;
+      const start = p.worldPositionToLocal(nav.pos);
+      window.bankDistance = () => p.worldPositionToLocal(nav.pos).distanceTo(start);
+    });
+    if (args.includes('--cockpit')) await page.keyboard.press('KeyV');
+    await page.waitForTimeout(2200);
+    await page.keyboard.down('ShiftLeft');
+    try {
+      for (const metres of [0, 3000, 5200, 8500, 11200, 14000, 16500]) {
+        await page.waitForFunction(t => window.bankDistance() >= t, metres, { timeout: 25000 });
+        const row = await page.evaluate(() => {
+          const { air } = window.testGiant;
+          return { metres: window.bankDistance(), immersion: air.immersion, sun: air.sunlight,
+            speed: NMS._internals.spaceCtl.speed, height: NMS.alt() };
+        });
+        console.log('through', JSON.stringify(row));
+        report.push(row);
+        await shot('wall-' + metres);
+      }
+    } finally { await page.keyboard.up('ShiftLeft'); }
+    if (report[0].sun < .65 || report.at(-1).sun < .65 ||
+        !report.some(s => s.immersion > .8 && s.sun < .3)) throw Error('Missed cloud wall');
+  } else if (voyage) {
+    // Relocate once per route. Fly both legs with normal controls and a
+    // continuous clock, including the camera switch, brake and reverse.
+    const save = async name => {
+      const row = await page.evaluate(() => {
+        const { nav, spaceCtl } = NMS._internals, p = window.testGiant;
+        const axis = new NMS._THREE.Vector3(0, 0, -1).applyQuaternion(nav.quat);
+        return { alt: NMS.alt(), speed: spaceCtl.speed, along: nav.vel.dot(axis),
+          position: p.worldPositionToLocal(nav.pos).toArray(), forward: p.worldOffsetToLocal(axis).toArray(),
+          eye: p.air.eye, immersion: p.air.immersion, sun: p.air.sunlight, time: NMS.time().hours };
+      });
+      if (!Number.isFinite(row.alt + row.speed + row.sun + row.immersion)) throw Error('Invalid flight ' + name);
+      report.push({ name, ...row });
+      await shot(name);
+      return row;
+    };
+    const stop = async () => {
+      await page.keyboard.press('KeyX');
+      await page.waitForFunction(() => NMS._internals.spaceCtl.speed < .001, null, { timeout: 12000 });
+    };
+    const delta = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+    for (const [route, ...pose] of [
+      ['open', 1.65, 1.24, 14, 30, -9], ['tower', .1, .41, 9, 0, -6], ['eye', 0, 0, 1, 0, -3],
+    ]) {
+      await page.evaluate(pose => window.bankPose(...pose), pose);
+      await page.waitForTimeout(1700);
+      for (const view of ['chase', 'cockpit']) {
+        const tag = route + '-' + view;
+        const start = await save(tag + '-start');
+        await page.keyboard.down('KeyW');
+        await page.waitForTimeout(4200);
+        await page.keyboard.up('KeyW');
+        const flying = await save(tag + '-forward');
+        await stop();
+        const hold = await save(tag + '-hold');
+        await page.waitForTimeout(550);
+        const drift = Math.abs(await page.evaluate(() => NMS.alt()) - hold.alt);
+        await page.evaluate(sign => NMS._internals.spaceCtl.captureSteering(sign * 175, 0, .0034),
+          view === 'chase' ? 1 : -1);
+        await page.waitForTimeout(1100);
+        await page.keyboard.down('KeyS');
+        await page.waitForTimeout(2150);
+        await page.keyboard.up('KeyS');
+        const back = await save(tag + '-reverse');
+        await stop();
+        const travel = delta(start.position, hold.position), turn = delta(hold.forward, back.forward);
+        console.log(tag, { travel, turn, drift, reverse: back.along });
+        if (!(travel > 100 && flying.along > 20 && back.along < -2 && turn > .03 && drift < .25)) {
+          throw Error('Flight controls or reference frame discontinuity at ' + tag);
+        }
+        await page.keyboard.press('KeyV');
+        await page.waitForTimeout(850);
+      }
+    }
+  } else if (manual) {
     // Start just above the local mean deck. Cross both it and the
     // reference radius under ordinary thrust, with no field drive.
     await page.evaluate(() => {
@@ -170,7 +273,14 @@ try {
     report.push({ start, depth, drift });
   } else if (!flight) {
     if (weather) await page.evaluate(() => NMS.shipVisible(false));
-    const shots = weather ? [
+    const shots = banks ? [
+      ['approach', .46], ['handoff', .21], ['vortex', .10], ['cloud', .028],
+      ['high', .12, .17, 36, 15, -28], ['ledge', .08, .31, 15, -30, -11],
+      ['shoulder', .1, .41, 9, 0, -6], ['side', .1, .41, 6, 73, -4],
+      ['eye', 0, 0, 1, 0, -3], ['trench', .07, .27, -2, 5, 2],
+      ['gap', .4, .94, -4, 125, 3], ['under', .32, .78, -8, 25, 16],
+      ['backlit', -.4, .55, 22, -85, -9], ['calm', 1.65, 1.24, 10, 30, -9],
+    ] : weather ? [
       ['disk', 1.65, 'disk'], ['polar', .95, 'polar'], ['rim', 1.1, 'rim'],
       ['eclipse', .95, 'eclipse'], ['orbit', 1.1], ['approach', .46], ['handoff', .21],
       ['vortex', .10], ['cloud', .028], ['inside', -.018],
@@ -181,8 +291,8 @@ try {
     ];
     for (const [name, ...pose] of shots) {
       if (args.includes('--before') && pose[0] < -0.05) continue;
-      await page.evaluate(({ pose, weather }) => weather ? window.stormPose(...pose) : window.giantPose(...pose),
-        { pose, weather });
+      await page.evaluate(({ pose, weather, banks }) => banks && pose.length === 5 ? window.bankPose(...pose)
+        : weather ? window.stormPose(...pose) : window.giantPose(...pose), { pose, weather, banks });
       await page.waitForTimeout(700);
       const sample = await page.evaluate(async () => {
         const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
@@ -201,7 +311,8 @@ try {
         gaps.sort((a, b) => a - b);
         const p = window.testGiant;
         const { camera, nav } = NMS._internals;
-        return { hours: NMS.time().hours, local: p.worldPositionToLocal(nav.pos).toArray(),
+        return { immersion: p.air.immersion, sunlight: p.air.sunlight,
+          hours: NMS.time().hours, local: p.worldPositionToLocal(nav.pos).toArray(),
           camera: camera.quaternion.toArray(), sun: p.sunDirLocal.toArray(), frames: count() - first, p95: gaps[Math.floor(gaps.length * .95)], worst: gaps.at(-1), alt: NMS.alt() };
       });
       console.log(name, JSON.stringify(sample));
