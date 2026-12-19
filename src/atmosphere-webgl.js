@@ -31,6 +31,7 @@ export function makeAtmosphereMaterialWebGL(color, density, groundR, atmoR, prof
       uEclipseRadius: { value: 1 },
       uEclipseStarAngle: { value: 0 },
       uCameraLocal: { value: new THREE.Vector3() },
+      uShellScale: { value: 1 },
       uGroundR: { value: profile.groundRadiusMeters },
       uAtmoR: { value: effectiveAtmoR },
       uTopR: { value: profile.topRadiusMeters },
@@ -54,10 +55,11 @@ export function makeAtmosphereMaterialWebGL(color, density, groundR, atmoR, prof
     },
     vertexShader: /* glsl */`
       uniform vec3 uCameraLocal;
+      uniform float uShellScale;
       varying vec3 vDirection;
       varying vec3 vViewDirection;
       void main() {
-        vDirection = position - uCameraLocal;
+        vDirection = position * uShellScale - uCameraLocal;
         vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
         vViewDirection = viewPosition.xyz;
         gl_Position = projectionMatrix * viewPosition;

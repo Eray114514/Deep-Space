@@ -4,6 +4,7 @@ import { startServer } from './server.js';
 import { resolveSystemChromePath } from './browser.js';
 
 // node tools/giant-flight.js [--ice] [--renderer webgl] [--flight|--brake|--manual] [--impact 0.6]
+// --bench [--fsr quality] takes stationary GPU timestamps separately from flight timings.
 // --depths captures a frozen descent and a deterministic discharge. --night starts on the dark side.
 // --hold stops and restarts a central flight. --diagnose uses both RAF stamps and elapsed time.
 // --gc and --allocations are intrusive profiling options, not normal frame-rate measurements.
@@ -25,6 +26,8 @@ const impact = Number(opt('impact', 0));
 const flight = args.includes('--flight') || args.includes('--brake');
 const manual = args.includes('--manual');
 const record = args.includes('--record');
+// Separate fixed-view submissions and GPU queries from clean G flights.
+const bench = args.includes('--bench') ? await import('./perf-webgpu-bench.js') : null;
 await mkdir(out, { recursive: true });
 const { server, port } = await startServer(0);
 const browser = await chromium.launch({
@@ -47,7 +50,7 @@ page.on('console', m => {
 const shot = name => page.screenshot({ path: out + '/' + name + '.jpg', type: 'jpeg', quality: 95 });
 try {
   const params = new URLSearchParams({ nohero: '1', shaderchecks: '1', quality: 'ultra',
-    fsr: 'native', renderer, time: '0', freeze: args.includes('--live') ? '0' : '1' });
+    fsr: opt('fsr', 'native'), renderer, time: '0', freeze: args.includes('--live') ? '0' : '1' });
   if (args.includes('--diagnose')) await page.addInitScript(() => {
     const schedule = window.requestIdleCallback.bind(window);
     window.slowIdle = [];
@@ -58,6 +61,7 @@ try {
       if (cost > 7) window.slowIdle.push([start, cost, deadline.didTimeout, String(fn).slice(0, 130)]);
     }, options);
   });
+  if (bench) await page.addInitScript(bench.pageInstrumentation);
   await page.goto('http://127.0.0.1:' + port + '/?' + params);
   await page.waitForFunction('window.NMS && NMS.booted && NMS.startupGates().systemBuilt && NMS.frame()>10',
     null, { timeout: 180000 });
@@ -166,7 +170,35 @@ try {
   console.log('Orbit preparation (ms)', readyAt);
   await page.waitForTimeout(3000);
   if (!args.includes('--hud')) await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
-  if (crossing) {
+  if (bench) {
+    await page.evaluate(bench.installSections);
+    for (const name of ['orbit', 'ring', 'skim', 'inside', 'deep']) {
+      if (bare && name === 'ring') continue;
+      const pose = await page.evaluate(name => {
+        const { nav, universe, ship } = NMS._internals, p = window.testGiant;
+        if (name === 'ring') {
+          const n = p.ringNormalLocal.clone(), s = p.sunDirLocal;
+          const x = s.clone().addScaledVector(n, -s.dot(n)).normalize().applyAxisAngle(n, .4);
+          const { innerR, outerR } = p.ringSpec;
+          NMS.teleport(universe.system.planets.indexOf(p), (innerR + .32 * (outerR - innerR)) / p.R - 1,
+            { dir: x.toArray() });
+          const fwd = n.clone().cross(x).addScaledVector(x, -.35).normalize();
+          nav.quat.setFromRotationMatrix(new NMS._THREE.Matrix4().lookAt(new NMS._THREE.Vector3(),
+            p.localOffsetToWorld(fwd), p.localOffsetToWorld(n)));
+          ship.shipQuat?.copy(nav.quat);
+        } else {
+          const poses = { orbit: [1.7], skim: [.023, -.29], inside: [-.006, 1.57], deep: [-.4] };
+          window.giantPose(...poses[name]);
+        }
+        return { local: p.worldPositionToLocal(nav.pos).toArray(), camera: nav.quat.toArray() };
+      }, name);
+      await page.waitForTimeout(1700);
+      const timing = await page.evaluate(bench.samplePage, 2200);
+      console.log(name, timing.presentedFps, timing.presented.p95, timing.cpu.mean, timing.gpu?.mean);
+      report.push({ name, pose, timing });
+      await shot(name);
+    }
+  } else if (crossing) {
     // At fixed local time the line from this break in the collar crosses
     // the updraft and emerges on its inner side. No mid-flight relocation.
     await page.evaluate(() => {
@@ -561,8 +593,8 @@ try {
         window.slowIdle = idle;
       }
       return { seconds: (last - t0) * 0.001, frames: count() - first, samples: gaps.length, maxGap, worstHeight, wall,
-        p95: gaps[Math.floor(gaps.length * .95)], p99: gaps[Math.floor(gaps.length * .99)],
-        over50: stalls.length, minR, maxStep, maxTurn, maxDrift, maxSpeed, crossing, outbound, peakUpload, spool, tasks, path, stalls, cadence, longFrames };
+        p50: gaps[Math.floor(gaps.length * .50)], p95: gaps[Math.floor(gaps.length * .95)], p99: gaps[Math.floor(gaps.length * .99)],
+        over50: stalls.length, over100: gaps.filter(g => g > 100).length, minR, maxStep, maxTurn, maxDrift, maxSpeed, crossing, outbound, peakUpload, spool, tasks, path, stalls, cadence, longFrames };
     }, { brake });
     if (target >= 0) {
       for (const [name, ratio] of [['inbound', .39], ['handoff', .2], ['close', .09], ['entry', -.02]]) {
@@ -669,9 +701,10 @@ try {
     }
     if (!brake && args.includes('--proof')) {
       // Opt in, since taking a screenshot can distort frame timings.
-      await page.waitForFunction(() => NMS.alt() < -window.testGiant.R * .07
+      // A grazing chord may never reach 7% depth.
+      await page.waitForFunction(depth => NMS.alt() < -window.testGiant.R * depth
         && document.getElementById('flight-drive').textContent.includes('预计出云'),
-      null, { timeout: 80000 });
+      Math.min(.07, (1 - impact) * .75), { timeout: 80000 });
       await shot('eta');
     }
     const result = await monitor;

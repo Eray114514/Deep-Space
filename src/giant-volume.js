@@ -7,7 +7,7 @@ import { giantFunctions } from './giant-volume-shaders.js';
 
 // The world renderer needs level zero only. Keep the cloud pass's mip
 // chain intact: Three's generic mip builder treats 3D images as 2D arrays.
-let noise;
+let noise, proxy;
 function volumeNoise() {
   if (!noise) {
     const { data, width, height, depth } = liteCloudNoiseTexture().image;
@@ -65,7 +65,8 @@ export function prepareGiantVolume(giant) {
     uniforms, vertexShader, fragmentShader, transparent: true, depthWrite: false, side: THREE.BackSide,
   });
   webgpuPort('giant-volume')?.(material);
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(4096, 4096, 4096), material);
+  proxy ??= new THREE.BoxGeometry(4096, 4096, 4096);
+  const mesh = new THREE.Mesh(proxy, material);
   mesh.name = 'Gas giant scattering';
   mesh.frustumCulled = false;
   mesh.renderOrder = 4;
@@ -75,6 +76,19 @@ export function prepareGiantVolume(giant) {
   return mesh;
 }
 
+// The volume noise and proxy are common. Only the current weather bindings
+// belong to this body. Retain them beyond the prefetch range for turnbacks.
+export function releaseGiantVolume(giant) {
+  if (!giant.volume) return;
+  giant.group.remove(giant.volume);
+  giant.volume.material.dispose();
+  giant.volume = giant.cloudField = null;
+}
+
+export function giantApproachRange(radius, closingSpeed) {
+  return Math.min(0.82 * radius, 0.285 * radius + Math.max(0.09 * radius, 5 * closingSpeed));
+}
+
 export function updateGiantVolume(giant, eye) {
   // Finish the handoff well inside the ring system and outside the
   // weather shell. Do not allocate a near field for remote planets.
@@ -82,7 +96,10 @@ export function updateGiantVolume(giant, eye) {
   giant.mesh.visible = giant.haze.visible = blend < 1;
   giant.hazeMaterial.uniforms.density.value = giant.appear * (1 - blend);
   if (!blend) {
-    if (giant.volume) giant.volume.visible = false;
+    if (giant.volume) {
+      giant.volume.visible = false;
+      if (!eye || eye.lengthSq() > (1.95 * giant.R) ** 2) releaseGiantVolume(giant);
+    }
     return;
   }
   const mesh = prepareGiantVolume(giant);

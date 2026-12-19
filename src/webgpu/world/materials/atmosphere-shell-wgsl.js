@@ -19,6 +19,7 @@ import { atmosphereQuadratureWGSL } from '../../post/atmosphere/atmosphere-trans
 
 export const ATMOSPHERE_SHELL_LAYOUT = [
   ['density', 'f32'],
+  ['uShellScale', 'f32'],
   ['uGroundR', 'f32'],
   ['uTopR', 'f32'],
   ['uTopAltitude', 'f32'],
@@ -80,7 +81,7 @@ fn webglShellDepth(viewZ: f32, clipW: f32, clipZ: f32) -> f32 {
 
 @vertex fn vs(@location(0) position: vec3f) -> VOut {
   var out: VOut;
-  out.vDirection = position - U.uCameraLocal;
+  out.vDirection = position * U.uShellScale - U.uCameraLocal;
   let viewPosition = object.modelViewMatrix * vec4f(position, 1.0);
   out.vViewDirection = viewPosition.xyz;
   out.position = frame.projectionMatrix * viewPosition;

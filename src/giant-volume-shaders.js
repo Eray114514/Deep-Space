@@ -97,7 +97,9 @@ export function giantFunctions(gpu) {
     float s = float(j + 1) / 32.0;
     float endT = s * (0.54 + 0.46 * s);
     float segment = endT - last;
-    float t = last + segment * (0.5 + jitter);
+    // Keep near plumes coherent. Only the denser, undersampled far part
+    // of the ray needs the full random displacement of a stratum.
+    float t = last + segment * (0.5 + jitter * (0.50 + 0.46 * s));
     last = endT;
     vec3 p = eye + ray * (t * span);
     // Broad folds carry the finer cells. The outer columns follow local
@@ -129,7 +131,7 @@ export function giantFunctions(gpu) {
     source += glow * (flame * (0.65 + 1.39 * core) + heat * (0.008 + 0.016 * core));
     source += discharge(p, grain) * (0.41 + 2.3 * rim);
     // Keep an open foreground path between the viewer and the next bank.
-    float optical = (0.31 + 8.5 * vapor + 2.5 * shell) * segment * smoothstep(0.0, 0.33, t);
+    float optical = (0.25 + 8.5 * vapor + 2.5 * shell) * segment * smoothstep(0.0, 0.33, t);
     float absorb = 1.0 - exp(-optical);
     scattered += remaining * absorb * source;
     if (arcPower > 0.0 && arc.x <= endT * span) {
@@ -267,7 +269,17 @@ export function giantFunctions(gpu) {
     float haze = (1.0 - smoothstep(4.0, 26.0, h)) * mix(0.0058, 0.003, distant);
     // Dense gas still absorbs starlight in holes between the lower
     // banks. Integrate this only below the deck, including on ascent.
-    float lowerHaze = 0.53 * (1.0 - smoothstep(-12.0, -3.2, h)) * (1.0 - wideView);
+    float lowerHaze = 0.29 * (1.0 - smoothstep(-12.0, -3.2, h)) * (1.0 - wideView);
+    // Broken tendrils in the shear layer separate the returning column
+    // from the base of the towers. Keep the opaque floor intact.
+    if (lowerHaze > 0.0 && h > -14.0 && t < 0.015) {
+      float shear = smoothstep(-14.0, -9.0, h) * (1.0 - smoothstep(0.006, 0.015, t));
+      vec3 drift = vec3(-p.z, 0.0, p.x) * (0.00029 * air.w * h);
+      vec4 streamer = field((p - drift).zxy * vec3(84.0, 141.0, 235.0) + shift.zxy
+        + vec3(0.0, 0.07 * sin(uFlow), 0.0));
+      float ribbon = smoothstep(-0.15, 0.26, streamer.a + 0.78 * streamer.r + 0.34 * streamer.g - 1.06);
+      lowerHaze *= mix(1.0, 0.12 + 3.2 * ribbon * ribbon, shear);
+    }
     float vapor = 0.0;
     float ice = 0.0;
     vec3 local = scattering;
@@ -283,10 +295,15 @@ export function giantFunctions(gpu) {
           vec4 fine = field(p.zxy * 747.0 + erosion.bgr * 0.23 + shift);
           micro = closeUp * (fine.g + fine.r - 1.0);
         }
+        // A cell smaller than the ray step changes too fast for a single
+        // sample. Integrate its mean and widen the edge by its lost variance.
+        float footprint = max(segment * span, 0.0011 * t);
+        float detail = 1.0 - smoothstep(0.00042, 0.0026, footprint);
         float grain = (lobes.r - 0.5) * 2.8 + (lobes.g - 0.52) * 1.28
-          + (erosion.r - 0.52) * 1.55 + (erosion.g - 0.48) * 0.88 + micro * 0.48;
+          + ((erosion.r - 0.52) * 1.55 + (erosion.g - 0.48) * 0.88) * (0.43 + 0.57 * detail)
+          + micro * (0.13 + 0.35 * detail);
         float signedEdge = body + grain;
-        float feather = 0.32 + 0.48 * (1.0 - closeUp);
+        float feather = 0.38 + 0.49 * (1.0 - closeUp) + 0.43 * (1.0 - detail);
         vapor = smoothstep(-feather, feather, signedEdge) * (0.92 + 1.13 * lobes.b);
         if (vapor > 0.002) {
           float lower = smoothstep(-1.0, 1.0, bank.y - bank.x);
@@ -319,11 +336,39 @@ export function giantFunctions(gpu) {
           local += hazeColor * (0.018 + 0.026 * bounce) * (1.0 - wideView) + discharge(p, grain);
           // Nearby condensate changes the visible free path as we enter
           // a tower. Remain in the body frame even when flying backwards.
-          if (t < 0.004) {
-            float mist = (1.0 - smoothstep(0.0005, 0.004, t)) * smoothstep(0.0, 1.35, signedEdge);
-            float fleck = smoothstep(-0.41, 0.47, 1.8 * micro + 0.62 * grain);
-            vapor *= 1.0 + mist * (1.24 * fleck - 0.64);
-            local *= 1.0 - mist * (0.08 + 0.43 * fleck);
+          if (t < 0.009 && signedEdge > -0.32) {
+            // Advected condensate strands open sight lines through a
+            // dense bank. Cooler cores occlude light from the billows
+            // behind them. Resolve broad forms before fine erosion.
+            float mist = (1.0 - smoothstep(0.001, 0.009, t)) * smoothstep(-0.32, 0.78, signedEdge);
+            vec3 wind = vec3(-p.z, 0.0, p.x) * (0.00037 * air.w * h);
+            vec3 scale = vec3(191.0, 296.0, 178.0);
+            vec3 coord = (p - wind) * scale + shift
+              + lobes.bra * 0.19 + vec3(0.0, 0.08 * sin(uFlow), 0.0);
+            vec4 fold = field(coord);
+            float mass = (fold.a - 0.5) * 1.64 + (fold.b - 0.5) * 1.82 + 0.19 * grain;
+            float fleck = smoothstep(-0.15, 0.31, mass + 0.27 * micro);
+            float opening = 1.0 - fleck;
+            float curl = 4.0 * opening * fleck;
+            float path = smoothstep(0.0, 0.0014, t);
+            vapor *= mix(1.0, (0.09 + 1.64 * fleck) * (0.16 + 0.84 * path), mist);
+            float folds = smoothstep(-0.33, 0.39, (lobes.a - 0.5) * 1.8 + (fold.r - 0.5) * 1.3);
+            // A short optical path within the same moving fold, below
+            // the resolution of the broad cloud shadow. Keep the diffuse
+            // night colour and the secondary star on binary worlds.
+            float lit = 0.18 + 0.68 * folds;
+            float day = smoothstep(0.001, 0.10, dot(key, key));
+            if (day > 0.0) {
+              vec4 shade = field(coord + uSunA * scale * 0.00047);
+              float over = (shade.a - 0.5) * 1.64 + (shade.b - 0.5) * 1.82;
+              float windowLight = smoothstep(-0.22, 0.31, mass - over - 0.21 * fleck);
+              lit = mix(lit, windowLight, day * 0.82);
+              vec3 shadeColor = mix(vec3(0.37, 0.49, 0.68), vec3(1.15, 1.08, 0.99), windowLight);
+              local *= mix(vec3(1.0), shadeColor, mist * day / (1.0 + dot(fill, fill)));
+            }
+            local *= 1.0 + mist * (0.39 * curl - 0.81 * fleck + 0.71 * lit);
+            local += mist * (0.16 + 0.88 * lit) * (0.64 * curl + 0.28 * opening)
+              * (flux * ambient + 0.074 * hazeColor);
           }
         }
       }

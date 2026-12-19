@@ -53,7 +53,7 @@ export function stormLight(cells, direction, radius, spin, hours) {
 
 // A compact regional terrain source. Weather gradients use this fixed content
 // resolution, never a camera LOD or the synthetic weather-test continents.
-function terrainSource(body) {
+export function* weatherTerrainRows(body) {
   const width = (body?.R || 6000000) < 400000 ? 64 : 128;
   const height = width >> 1, data = new Float32Array(width * height * 4);
   let minSurface = Infinity, maxSurface = -Infinity;
@@ -71,6 +71,7 @@ function terrainSource(body) {
       data[offset + 1] = clamp(Math.max(0, column.terrainAltitudeMeters) / Math.max(body.hAmp, 1));
       data[offset + 2] = column.surfaceIsLiquid ? 1 : 0;
     }
+    yield;
   }
   const atlas = { width, height, data, scale: 1 };
   const sample = (direction) => {
@@ -87,7 +88,13 @@ export function createPlanetWeatherField(body, options = {}) {
   const legacy = createWeatherField(body.seed, options);
   if (legacy.fixture) return legacy; // Explicit diagnostic presets remain available.
   const profile = legacy.profile;
-  const terrain = terrainSource(body);
+  let terrain = options.terrain;
+  if (!terrain) {
+    const rows = weatherTerrainRows(body);
+    let result;
+    do { result = rows.next(); } while (!result.done);
+    terrain = result.value;
+  }
   const system = createWeatherSystem(body.seed, {
     radiusMeters: body.R, terrain: terrain.sample, targetCoverage: profile.cloudiness,
     temperatureK: profile.temperatureK, polarCoolingK: profile.polarCoolingK,

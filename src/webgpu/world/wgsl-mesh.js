@@ -84,6 +84,8 @@
 //                 topology: 'triangle-list' | 'line-list' | 'point-list' }
 //   firstDrawRequired  synchronously finish a cold pipeline if the geometry
 //               must remain visible during streaming (terrain and water).
+//   pendingCode  cheap colour shader with the same bindings and vertex ABI
+//               while asynchronous compilation is still in flight.
 //   chunkBundles  cache colour draw commands for indexed quadtree chunks.
 //   temporalWater  use the reprojected surface for opaque water and raise
 //                  the composition mask over partially transparent shallows.
@@ -790,10 +792,24 @@ export class WgslWorldRenderer {
       depthWrite: st.depthWrite, bias: st.depthBias, slope: st.depthBiasSlopeScale,
       topology: st.topology, vertex: entryPoint, shadowEntry: desc.shadowEntry, kind };
     if (entry?.pipeline) return entry.pipeline;
-    if (entry.ready && !required) return warming ? entry.ready : null;
-    return this.#compilePipeline(material, state, layout, layout.recent[slot], {
-      desc, st, temporal, halfRes, instanced, streamMask, lighting, fragment, required, warming,
-    });
+    if (!entry.ready || required) {
+      const result = this.#compilePipeline(material, state, layout, layout.recent[slot], {
+        desc, st, temporal, halfRes, instanced, streamMask, lighting, fragment, required, warming,
+      });
+      if (result || warming) return result;
+    }
+    if (warming) return entry.ready;
+    if (!desc.pendingCode || shadow || halfRes) return null;
+    // Keep the real entry pending. All bodies with this program share
+    // the same temporary pipeline, including after a system change.
+    if (!entry.preview) {
+      const module = this.shaderModule(FRAME_WGSL + desc.pendingCode, material.name + '.preview');
+      entry.preview = this.#compilePipeline(material, { ...state, module, temporalModules: null }, layout,
+        { ...layout.recent[slot], entry: {} }, {
+          desc, st, temporal, halfRes, instanced, streamMask, lighting, fragment, required: true, warming: false,
+        });
+    }
+    return entry.preview;
   }
 
   // Keep the closures for asynchronous compilation out of the hot lookup.

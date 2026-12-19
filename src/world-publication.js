@@ -51,6 +51,19 @@ export class WorldPublication {
     this.system=null;this.visibility.clear();this.lastError=undefined;
   }
 
+  // Only wait on the new bodies owned by this batch. The ordinary terrain
+  // queue builds their six faces over several frames, even while hidden.
+  get waitingForSurface() {
+    if (this.state !== 'pending') return false;
+    for (const body of this.system.planets || []) {
+      if (!body.deferRoots || !this.visibility.has(body.group)) continue;
+      if (body.waitingForWeather?.()) return true;
+      if (body.lod?.roots?.some(root => !root.mesh) ||
+          body.waterLod?.roots?.some(root => !root.mesh)) return true;
+    }
+    return false;
+  }
+
   abandon() {
     if(this.state==='committed'||this.state==='obsolete')return false;
     this.state='obsolete';this.release();this.operation?.cancel();return true;
