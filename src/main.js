@@ -18,7 +18,7 @@ import { flushChunkQueue, pendingChunks, setGridCells, lodStats, lodStatsReset, 
   setTerrainScreenError } from './quadtree.js';
 import { DRIVE } from './flight-drive.js';
 import { GiantOcclusion, giantApproachRange, prepareGiantVolume } from './giant-volume.js';
-import { driveClearance, solidInCorridor } from './giant-environment.js';
+import { driveClearance, giantCruiseFrame, solidInCorridor } from './giant-environment.js';
 import { SpaceControls, WalkControls, keys,
   pulseBurstDistance } from './controls.js';
 import { TerrainFollow } from './flight-terrain-follow.js';
@@ -7913,6 +7913,17 @@ function updateFrame(rafTs) {
   }
   celestialClock.update(rawDt, !photoMode.active && !preview);
   updateTimeWarp();
+  // Sample both ends of this tick in the same frame. Even at G speed
+  // a lateral moon can be nearest for most of a giant approach. Keep
+  // actual proximity separate for the HUD, collision and braking.
+  const inbound = !arrival && !riftRoute && state === 'space' && spaceCtl.cruise
+    && giantCruiseFrame(universe.planets(), nearest, nav.pos, flightPath.set(0, 0, -1).applyQuaternion(nav.quat));
+  if (inbound) {
+    referenceBody = inbound;
+    referenceBodyPos.copy(inbound.posUniv);
+    referenceBodyFramePrev.copy(inbound.frameOrientation);
+    referenceBodyFrameValid = true;
+  }
   const followFrame = !arrival && state === 'space' && referenceBody
     && nav.pos.distanceTo(referenceBodyPos) < Math.max(referenceBody.R * 10, referenceBody.atmoHeight * 5);
   universe.update(nav.pos, !arrival && (state === 'space' || state === 'flyto'), preview ? TITLE_HOURS : celestialClock.hours);
@@ -7936,7 +7947,7 @@ function updateFrame(rafTs) {
     if (referenceBodyFrameValid) {
       const lowOrbit = nav.pos.distanceTo(referenceBody.posUniv) - referenceBody.R
         < Math.max(referenceBody.atmoHeight * 1.5, referenceBody.R * 1.05);
-      if (lowOrbit) {
+      if (lowOrbit || inbound) {
         const dq = _q.copy(referenceBody.frameOrientation).multiply(referenceBodyFramePrev.invert());
         nav.pos.sub(referenceBody.posUniv).applyQuaternion(dq).add(referenceBody.posUniv);
         nav.quat.premultiply(dq);

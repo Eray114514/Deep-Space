@@ -4,7 +4,7 @@ import { DRIVE, brakeStep, stoppingDistance } from '../src/flight-drive.js';
 import { Vector3, Quaternion } from 'three';
 import { liteCloudNoiseTexture } from '../src/cloud/lite-cloud-noise.js';
 import { sampleGiantBank } from '../src/giant-bank.js';
-import { GiantEnvironment, driveClearance, solidInCorridor, distanceToExit } from '../src/giant-environment.js';
+import { GiantEnvironment, driveClearance, giantCruiseFrame, solidInCorridor, distanceToExit } from '../src/giant-environment.js';
 import { SpaceControls, keys } from '../src/controls.js';
 
 const surface = { addEventListener() {}, removeEventListener() {} };
@@ -31,6 +31,28 @@ function near(value, expected, tolerance = 1e-6) {
 const giant = { R: 1694408, isGasGiant: true, posUniv: new Vector3() };
 const direction = new Vector3(0, 0, -1);
 const centre = new Vector3();
+{
+  // The G course goes past a nearer moon toward the parent storm. A
+  // deliberate turn or approach to the moon keeps the ordinary frame.
+  const eye = new Vector3(0, 0, 4.65 * giant.R);
+  const moon = { R: 130000, parentPlanet: giant, posUniv: new Vector3(1e6, 0, eye.z - 1.5e6) };
+  const bodies = [giant, moon];
+  const course = (pos, axis = direction) => giantCruiseFrame(bodies, moon, pos, axis);
+  assert.equal(course(eye), giant);
+  assert.equal(giantCruiseFrame(bodies, giant, eye, direction), giant);
+  assert.equal(course(eye, direction.clone().negate()), null);
+  assert.equal(course(eye, new Vector3(1, 0, 0)), null);
+  assert.equal(course(eye.clone().multiplyScalar(2)), null);
+  assert.equal(course(centre), null);
+  assert.equal(course(moon.posUniv.clone().add(new Vector3(0, 0, 170000))), null);
+  moon.posUniv.x = 0;
+  assert.equal(course(eye), null);
+  moon.posUniv.z = -2 * giant.R;
+  assert.equal(course(eye), giant);
+  giant.group = { visible: false };
+  assert.equal(course(eye), null);
+  delete giant.group;
+}
 for (const type of ['gasGiant', 'iceGiant']) {
   const env = new GiantEnvironment('descent', type, giant.R);
   const a = env.sample(centre, direction);
