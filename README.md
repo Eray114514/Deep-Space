@@ -13,9 +13,9 @@
 </p>
 
 <p align="center">
-  <a href="package.json"><img alt="版本" height="20" src="https://img.shields.io/github/package-json/v/Eray114514/Deep-Space?label=版本&color=536a7c"></a>
+  <a href="package.json"><img alt="版本" height="20" src="https://img.shields.io/github/package-json/v/Eray114514/Deep-Space?label=%E7%89%88%E6%9C%AC&color=536a7c"></a>
   <img alt="WebGPU · Three.js" height="20" src="https://img.shields.io/badge/WebGPU-Three.js-267494?logo=threedotjs">
-  <a href="LICENSE"><img alt="MIT" height="20" src="https://img.shields.io/github/license/Eray114514/Deep-Space?label=许可&color=536a7c"></a>
+  <a href="LICENSE"><img alt="MIT" height="20" src="https://img.shields.io/github/license/Eray114514/Deep-Space?label=%E8%AE%B8%E5%8F%AF&color=536a7c"></a>
   <a href="https://github.com/Eray114514/Deep-Space/stargazers"><img alt="Stars" height="20" src="https://img.shields.io/github/stars/Eray114514/Deep-Space?style=flat&label=Stars&logo=github&color=c08532"></a>
 </p>
 
