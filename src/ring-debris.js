@@ -147,7 +147,20 @@ export class RingDebrisField {
         this.prepareClose(i, this.layers[i]);
       }
       this.prepareNext();
-    });
+    }, { timeout: 80 }); // Continuous RAF can starve idle callbacks for the whole crossing.
+  }
+
+  // Only immutable belt streams are eligible. The close caches rewrite
+  // instance data during flight, so prime their shader but never their buffers.
+  stageApproach(prepare, stage) {
+    if (!this.mesh.visible || !this.scans) return false;
+    if (!this.close.size || !prepare(this.mesh)) return false;
+    if (this.scans.rockColor.value.isDataTexture || this.scans.rockNormal.value.isDataTexture) return false;
+    for (const [i] of this.close) {
+      const part = this.layers[i];
+      if (!part.visible && !stage(part)) return true;
+    }
+    return false;
   }
 
   addDust(uniforms) {
@@ -197,7 +210,7 @@ export class RingDebrisField {
       near.mesh.visible = near.mesh.geometry.instanceCount > 0;
       near.mesh.material.uniforms.uCell.value.copy(cell);
     }
-    if (range < 18000) this.prepareNext();
+    if (range < 40000) this.prepareNext();
     this.dust ??= this.addDust(this.layers[0].material.uniforms);
     this.dust.visible = range < 54000;
   }

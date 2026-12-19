@@ -58,7 +58,13 @@ export function particleLight(gpu) {
   float diffuse = max(dot(n, light), 0.0);
   float rim = pow(1.0 - abs(clamp(dot(n, view), -1.0, 1.0)), 3.0);
   float gleam = pow(max(0.0, dot(reflect(-light, n), view)), 18.0);
-  return flux * lit * (diffuse * 1.33 + frost * (0.69 * gleam + rim * 0.31));
+  // An opaque depth-writing hull with a short optical path at the edges.
+  // Scatter backlight through clean ice, including the planet's penumbra.
+  float forwardScatter = pow(max(dot(-light, view), 0.0), 4.0);
+  float through = max(-dot(n, light), 0.0) * (0.08 + 0.36 * forwardScatter)
+    + rim * (0.12 + 0.79 * forwardScatter);
+  vec3 scatter = vec3(0.33, 0.92, 1.29) * (through * crystal);
+  return flux * lit * (vec3(diffuse * 1.33 + frost * (0.69 * gleam + rim * 0.22)) + scatter);
   `, gpu);
 }
 
@@ -102,17 +108,21 @@ export function particleSurface(gpu, distant) {
   float frost = smoothstep(0.24, 1.06, uIceFraction * 0.66 + chip.w * 0.91 - 0.19
     + (mineral - 0.44) * 0.71);
   vec3 ice = mix(vec3(0.17, 0.30, 0.43), vec3(0.67, 0.77, 0.86), crevice);
-  vec3 base = mix(vec3(0.17, 0.128, 0.102), ice, frost);
+  // Independent of the cell's ice content, and stable across hull refinement.
+  float clarity = smoothstep(0.23, 0.93, fract(chip.w * 37.61));
+  float crystal = frost * clarity * (0.35 + 0.65 * crevice);
+  vec3 silicate = mix(vec3(0.093, 0.092, 0.099), vec3(0.25, 0.154, 0.093), fract(chip.w * 17.91));
+  vec3 base = mix(silicate, ice, frost) * mix(vec3(1.0), vec3(0.47, 0.8, 0.93), crystal);
   vec3 t = vec3(normalLocal.x * axes.x - normalLocal.y * axes.y,
     normalLocal.x * axes.y + normalLocal.y * axes.x, normalLocal.z);
   vec3 n = normalize(vec3(t.x * axes.z - t.z * axes.w, t.y, t.x * axes.w + t.z * axes.z));
   float value = clamp((mineral - 0.445) * 3.45 + 0.82, 0.23, 1.37);
   vec3 albedo = base * value * (0.57 + 0.43 * crevice);
   vec3 bounce = vec3(0.024, 0.034, 0.061) + uPlanetTint * (0.13 * max(dot(n, -normalize(p)), 0.0));
-  float glint = frost * (1.52 - rough);
+  float glint = frost * (1.46 - rough + 0.42 * crystal);
   vec3 col = albedo * (bounce
-    + illuminate(p, n, view, glint, uStarDir0, uStarColor0 * uStarEnergy0)
-    + illuminate(p, n, view, glint, uStarDir1, uStarColor1 * uStarEnergy1));
+    + illuminate(p, n, view, glint, crystal, uStarDir0, uStarColor0 * uStarEnergy0)
+    + illuminate(p, n, view, glint, crystal, uStarDir1, uStarColor1 * uStarEnergy1));
   `, gpu);
 }
 
@@ -154,7 +164,7 @@ uniform vec3 uRingRight, uRingNormal, uRingForward, uPlanetTint;
 uniform vec3 uStarDir0, uStarDir1, uStarColor0, uStarColor1;
 uniform float uStarEnergy0, uStarEnergy1, uPlanetR, uStarAngularRadius, uIceFraction;
 ${varyings}
-vec3 illuminate(vec3 p, vec3 n, vec3 view, float frost, vec3 sun, vec3 flux) {
+vec3 illuminate(vec3 p, vec3 n, vec3 view, float frost, float crystal, vec3 sun, vec3 flux) {
   ${particleLight(false)}
 }
 void main() {

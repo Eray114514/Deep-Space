@@ -106,6 +106,38 @@ ring.update(local(midRingR, 16000, 0));
 assert.equal(field.scans, null, 'Outer belts should not require any scans');
 assert.ok(field.layers.every(m => !m.material.fragmentShader.includes('texture2D(')));
 assert.ok(field.layers.length > 0 && !field.layers.some(m => m.name === 'Ring gravel'));
+// At full refresh the browser may never grant idle time. Drive only the
+// timeout path and check that each grant builds at most one hidden mesh.
+const idle = globalThis.requestIdleCallback;
+const queued = [];
+try {
+  globalThis.requestIdleCallback = (fn, { timeout }) => {
+    assert.ok(timeout > 0 && timeout < 200);
+    return queued.push(fn);
+  };
+  ring.update(local(midRingR, 32000, 0));
+  for (let i = 0; i < 8; i++) {
+    assert.equal(queued.length, 1);
+    const count = field.mesh.children.length;
+    queued.shift()({ didTimeout: true });
+    assert.equal(field.mesh.children.length, count + 1);
+    assert.equal(field.mesh.children.at(-1).visible, false);
+  }
+  assert.equal(queued.length, 0);
+  assert.equal(field.stageApproach(() => true, () => assert.fail('Neutral scans')), false);
+  const scans = field.scans;
+  field.scans = { rockColor: { value: {} }, rockNormal: { value: {} } };
+  const staged = [];
+  assert.ok(field.stageApproach(() => true, part => { staged.push(part); return false; }));
+  assert.deepEqual(staged, [field.layers[2]]);
+  staged.length = 0;
+  field.stageApproach(() => true, part => { staged.push(part); return true; });
+  assert.deepEqual(staged, field.layers.slice(2));
+  field.scans = scans;
+} finally {
+  if (idle) globalThis.requestIdleCallback = idle;
+  else delete globalThis.requestIdleCallback;
+}
 ring.update(local(midRingR, 0, -231));
 twin.update(local(midRingR, 0, -231));
 assert.ok(field.layers.reduce((n, m) => n + m.geometry.instanceCount, 0) > 100000);

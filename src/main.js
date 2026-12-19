@@ -6779,15 +6779,29 @@ const exteriorWarmups = new WeakMap();
 // Keep the first interactive frames clear of background compilation.
 let exteriorGraceFrames = 12;
 
-const landingMeshes = new WeakSet();
-function stageLandingMesh(world, root, budget) {
-  if (!root || landingMeshes.has(root)) return true;
+const stagedMeshes = new WeakSet();
+function stageStaticMesh(world, root, budget) {
+  if (!root || stagedMeshes.has(root)) return true;
   try {
-    if (world.stageStaticGeometry(root, budget)) landingMeshes.add(root);
+    if (world.stageStaticGeometry(root, budget)) stagedMeshes.add(root);
   } catch (error) {
-    landingMeshes.add(root);
-    console.warn('Landing resource staging failed', error);
+    stagedMeshes.add(root);
+    console.warn('Static resource staging failed', error);
   }
+  return false;
+}
+
+function prepareExterior(root) {
+  const warm = exteriorWarmups.get(root);
+  if (warm) return !warm.pending;
+  const state = { pending: true, done: false };
+  exteriorWarmups.set(root, state);
+  nodePipeline.prepare(() => nodePipeline.prewarm(root, camera, { programsOnly: true }))
+    .catch(error => {
+      state.done = true;
+      console.warn('Exterior prewarm failed', error);
+    })
+    .finally(() => { state.pending = false; });
   return false;
 }
 
@@ -6796,6 +6810,8 @@ function stageLandingMesh(world, root, budget) {
 function stageApproachResources(ports, world, planet, alt) {
   const budget = Math.min(1024 * 1024, 4 * 1024 * 1024 - world.uploadBytes);
   if (budget < 4) return;
+  if (state === 'space' && planet?.ring?.debris?.stageApproach(prepareExterior,
+      part => stageStaticMesh(world, part, budget))) return;
   const cloud = nodePipeline.post?.cloud;
   if (state === 'space' && alt < 160000 && cloud?.enabled && cloud.activePlanet === planet
       && cloud.volume?.stageGrid()) return;
@@ -6811,16 +6827,8 @@ function stageApproachResources(ports, world, planet, alt) {
     const reach = 2 * (port.reach || 54000);
     const orbital = Math.sqrt(Math.max(0, (p.R + port.site.altitude + reach) ** 2 - p.R ** 2));
     if (nav.pos.distanceTo(port.posUniv) > horizon + orbital + reach) continue;
-    if (!warm) {
-      const state = { pending: true, done: false };
-      exteriorWarmups.set(root, state);
-      nodePipeline.prepare(() => nodePipeline.prewarm(root, camera, { programsOnly: true }))
-        .catch(error => {
-          state.done = true;
-          console.warn('Exterior prewarm failed', error);
-        })
-        .finally(() => { state.pending = false; });
-    } else {
+    if (!warm) prepareExterior(root);
+    else {
       try {
         warm.done = world.stageStaticGeometry(root, budget);
       } catch (error) {
@@ -6833,9 +6841,9 @@ function stageApproachResources(ports, world, planet, alt) {
   if (planet && !planet.isGasGiant && planet.landable !== false && alt < 320000 && state === 'space') {
     // The survey suit and the active weapon have immutable bind-pose
     // geometry. Prepare only the sections used on first exit.
-    if (!stageLandingMesh(world, surfaceGameplay.fpBody?.mesh, budget)
-        || !stageLandingMesh(world, surfaceWeapons.models[surfaceWeapons.index]?.group, budget)
-        || !stageLandingMesh(world, surveyUnits.fleet && surveyUnits.root, budget)) return;
+    if (!stageStaticMesh(world, surfaceGameplay.fpBody?.mesh, budget)
+        || !stageStaticMesh(world, surfaceWeapons.models[surfaceWeapons.index]?.group, budget)
+        || !stageStaticMesh(world, surveyUnits.fleet && surveyUnits.root, budget)) return;
   }
 }
 
