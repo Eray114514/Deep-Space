@@ -194,7 +194,29 @@ export function packUniforms(compiledLayout, uniforms = {}, targetViews = null) 
     if (value == null) continue;
 
     if (!field.isArray) {
-      writeElement(views, field, field.offset, value);
+      // Keep the common Three float writes monomorphic. The general
+      // writer also accepts integer arrays, padded matrices and POJOs.
+      const offset = field.offset >> 2;
+      if (field.view === 'f32' && field.components === 1 && typeof value === 'number') {
+        views.f32[offset] = value;
+      } else if (field.matrix === '4x4' && value.isMatrix4 && value.elements?.length === 16) {
+        views.f32.set(value.elements, offset);
+      } else if (field.view === 'f32' && field.components === 3 && value.isVector3) {
+        views.f32[offset] = value.x;
+        views.f32[offset + 1] = value.y;
+        views.f32[offset + 2] = value.z;
+      } else if (field.view === 'f32' && field.components === 3 && value.isColor) {
+        views.f32[offset] = value.r;
+        views.f32[offset + 1] = value.g;
+        views.f32[offset + 2] = value.b;
+      } else if (field.view === 'f32' && !field.matrix && field.components === 4 && value.isVector4) {
+        views.f32[offset] = value.x;
+        views.f32[offset + 1] = value.y;
+        views.f32[offset + 2] = value.z;
+        views.f32[offset + 3] = value.w;
+      } else {
+        writeElement(views, field, field.offset, value);
+      }
       continue;
     }
 

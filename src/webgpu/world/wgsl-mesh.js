@@ -225,6 +225,14 @@ function wrap(mode) {
   return mode === THREE.RepeatWrapping ? 'repeat' : mode === THREE.MirroredRepeatWrapping ? 'mirror-repeat' : 'clamp-to-edge';
 }
 
+function validRanges(ranges, length) {
+  for (const { start, count } of ranges) {
+    if (!Number.isInteger(start) || start < 0 || !Number.isInteger(count)
+        || count < 0 || start + count > length) return false;
+  }
+  return true;
+}
+
 // Renderers for the main camera, scope and portal share one GPUDevice.
 // Cache only immutable GPU programs. Uniform snapshots stay with each view.
 const devicePrograms = new WeakMap();
@@ -238,6 +246,7 @@ export class WgslWorldRenderer {
     this.texelData = new TexelData(device);
     this.deferPipelines = deferPipelines;
     this.attachmentViews = new WeakMap();
+    this.materialLists = new WeakMap();
     let programs = devicePrograms.get(device);
     if (!programs) devicePrograms.set(device, programs = { modules: new Map(), variants: new WeakMap() });
     this.programs = programs.modules;
@@ -402,8 +411,7 @@ export class WgslWorldRenderer {
         const end = Math.ceil(attribute.liveComponents * array.BYTES_PER_ELEMENT / 4) * 4;
         this.#uploadRange(entry.buffer, array, 0, end);
       } else if (entry.version >= 0 && attribute.version === entry.version + 1 && ranges?.length
-          && ranges.every(r => Number.isInteger(r.start) && r.start >= 0 && Number.isInteger(r.count)
-            && r.count >= 0 && r.start + r.count <= array.length)) {
+          && validRanges(ranges, array.length)) {
         // Queue writes cover whole four-byte words. Read their neighbours
         // from the same CPU mirror, including the last partial word.
         const unit = array.BYTES_PER_ELEMENT;
@@ -783,6 +791,18 @@ export class WgslWorldRenderer {
       topology: st.topology, vertex: entryPoint, shadowEntry: desc.shadowEntry, kind };
     if (entry?.pipeline) return entry.pipeline;
     if (entry.ready && !required) return warming ? entry.ready : null;
+    return this.#compilePipeline(material, state, layout, layout.recent[slot], {
+      desc, st, temporal, halfRes, instanced, streamMask, lighting, fragment, required, warming,
+    });
+  }
+
+  // Keep the closures for asynchronous compilation out of the hot lookup.
+  // The slot already captures the resolved (possibly dynamic) state.
+  #compilePipeline(material, state, layout, variantState, {
+    desc, st, temporal, halfRes, instanced, streamMask, lighting, fragment, required, warming,
+  }) {
+    const { entry, kind, colorFormat, depthFormat, samples, clipDepth, frontFace,
+      cullMode, coverage: alphaToCoverageEnabled, vertex: entryPoint } = variantState;
     const buffers = layout.buffers.slice();
     if (instanced) {
       buffers.push({
@@ -1060,11 +1080,12 @@ export class WgslWorldRenderer {
       const entries = [];
       if (binding.uniformBuffer) entries.push({ binding: 0, resource: { buffer: binding.uniformBuffer } });
       let index = 0;
-      state.textures.forEach((slot, i) => {
+      for (let i = 0; i < state.textures.length; i++) {
+        const slot = state.textures[i];
         const aspect = state.sampleTypes[i] === 'depth' ? 'depth-only' : 'all';
         entries.push({ binding: slot.binding, resource: resources[index++].createView({ dimension: viewDimension(slot), aspect }) });
         if (slot.sampler) entries.push({ binding: slot.sampler.binding, resource: resources[index++] });
-      });
+      }
       binding.materialGroup = this.device.createBindGroup({ layout: state.materialLayout, entries });
     }
     entry.materialGroup = binding.materialGroup;
@@ -1274,10 +1295,16 @@ export class WgslWorldRenderer {
   #collectScene(scene, camera) {
     _projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_projView, THREE.WebGPUCoordinateSystem, camera.reversedDepth);
+    // The visibility mask consumes this list synchronously before Three
+    // starts any nested render. Reuse its capacity across views of a scene.
+    // The actual draw lists remain per pass (hooks can nest submissions).
+    let materialObjects = this.materialLists.get(scene);
+    if (!materialObjects) this.materialLists.set(scene, materialObjects = []);
+    let materialCount = 0;
     const lists = { scene, camera, mask: camera.layers.mask, next: 'background',
-      background: [], opaque: [], transparent: [], lights: [], shadowCandidates: [], materialObjects: [] };
+      background: [], opaque: [], transparent: [], lights: [], shadowCandidates: [], materialObjects };
     scene.traverseVisible(object => {
-      if (object.material) lists.materialObjects.push(object);
+      if (object.material) materialObjects[materialCount++] = object;
       if (!object.layers.test(camera.layers)) return;
       if (object.isLight) lists.lights.push(object);
       if (object.material && !object.material.userData?.wgslWorld) lists.threeDraw = true;
@@ -1291,6 +1318,7 @@ export class WgslWorldRenderer {
       if (object.isPoints && object.material?.userData?.wgslWorld?.pointSprites) this.maxPointSize ??= maxPointSize();
       collectColorDraws(lists, object, _frustum, this.stats);
     });
+    materialObjects.length = materialCount;
     return lists;
   }
 
