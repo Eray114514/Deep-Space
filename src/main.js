@@ -1535,6 +1535,11 @@ const rainFrame = {
   dt: 0, camera, renderer, origin: new THREE.Vector3(), displacement: new THREE.Vector3(),
   sunDir: new THREE.Vector3(0, 1, 0), sunColor: new THREE.Color(), ambient: new THREE.Color(),
   groundSampler: null,
+  rockSampler(side, forward, span, heights) {
+    rainBody.worldOffsetToLocal(side, _rainA);
+    rainBody.worldOffsetToLocal(forward, _rainB);
+    return rockField.rainHeights(rainBody,rainLocal,_rainA,_rainB,span,heights);
+  },
 };
 const RAIN_GAIN = qs.has('rainGain') ? Number(qs.get('rainGain')) || 1 : 1;
 const _rainAmbFallback = new THREE.Color(0.4, 0.45, 0.5);
@@ -1575,6 +1580,7 @@ function prepareRainFrame(dt, body) {
   camera.getWorldPosition(rainFrame.origin);
   rainFrame.displacement.set(0, 0, 0);
   body.worldPositionToLocal(nav.pos, rainLocal);
+  if (rainPrevBody !== body) weatherEffects.rainFx.level = 0;
   rainLocal.add(body.worldOffsetToLocal(rainFrame.origin, _rainA));
   if (rainPrevBody === body && dt > 0) {
     _rainA.copy(rainLocal).sub(rainPrevLocal);
@@ -8986,6 +8992,7 @@ function updateFrame(rafTs) {
   updateWeatherFilm(paused ? 0 : dt, localWeather ? nearest : null, ship, rainMotion, rainUp, rainWind,
     activeWeather, localWeather ? rain.level : 0, localWeather ? volumeMist : 0,
     localWeather ? weatherEffects.state.lightning : 0, rainFrame.ambient);
+  rockField.setWetness(weatherFilm.uFilm.value.x);
   weatherFilm.uAwning.value = localWeather && ship.parkAmt > 0.97 && !ship.hoverMode &&
     ship.group.position.lengthSq() < 4900 ? 1 : 0;
   if (weatherFilm.uAwning.value > 0) {

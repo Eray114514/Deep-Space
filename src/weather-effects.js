@@ -87,6 +87,7 @@ export class WeatherEffects {
       sunDir: frame.sunDir, sunColor: frame.sunColor, ambient: frame.ambient,
       camera: frame.camera, renderer: frame.renderer,
       leaf: frame.leaf, drips: frame.drips,
+      rockSampler: groundOk ? frame.rockSampler : null,
       groundHeights: groundOk ? this.groundHeights : null,
     });
 
