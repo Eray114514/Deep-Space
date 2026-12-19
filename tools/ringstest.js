@@ -4,6 +4,7 @@ import {
   resolveRingSpec, sampleRingProfileCPU, RING_PROFILE_GLSL, RING_SHADOW_GLSL,
   ringShadowUniforms, bindRingShadow, createRingMaterial, buildPlanetaryRing,
 } from '../src/rings.js';
+import { CLOSE_RATIO } from '../src/ring-chip-hull.js';
 import { Planet } from '../src/planet.js';
 import { GasGiant } from '../src/gas-giant-webgl.js';
 import { GalaxyCatalog } from '../src/galaxy-layout.js';
@@ -102,11 +103,56 @@ const field = ring.debris;
 ring.update(local(midRingR, 1e6, 0));
 assert.equal(field.mesh.children.length, 0, 'No debris allocation from orbit');
 ring.update(local(midRingR, 16000, 0));
+assert.equal(field.scans, null, 'Outer belts should not require any scans');
+assert.ok(field.layers.every(m => !m.material.fragmentShader.includes('texture2D(')));
 assert.ok(field.layers.length > 0 && !field.layers.some(m => m.name === 'Ring gravel'));
 ring.update(local(midRingR, 0, -231));
 twin.update(local(midRingR, 0, -231));
 assert.ok(field.layers.reduce((n, m) => n + m.geometry.instanceCount, 0) > 100000);
 assert.equal(field.dust.material.depthWrite, false);
+// Close draws select a subset of the original cells. A negative coordinate
+// and a period crossing exercise the same wrapping rule as the shader.
+assert.equal(field.close.size, 4);
+for (const [i, { mesh, cache }] of field.close) {
+  const fine = mesh.geometry;
+  const coarse = field.layers[i].geometry;
+  assert.ok(fine.index.count >= coarse.index.count * 16);
+  for (const [attr, parent] of [['position', 'parentA'], ['alternate', 'parentB']]) {
+    const data = coarse.attributes[attr].array;
+    assert.deepEqual(fine.attributes[parent].array.subarray(0, data.length), data);
+  }
+  for (const name of ['normal', 'normalB']) {
+    const normals = fine.attributes[name];
+    const v = new THREE.Vector3();
+    for (let j = 0; j < normals.count; j++) {
+      assert.ok(Math.abs(v.fromBufferAttribute(normals, j).length() - 1) < 1e-5);
+    }
+  }
+  const extent = mesh.material.uniforms.uCell.value.z;
+  const period = extent * 2;
+  const eye = new THREE.Vector3(-period - 0.1, 0, period - 0.1);
+  cache.update(eye, extent);
+  const version = fine.attributes.cell.version;
+  eye.x += cache.margin * 0.6;
+  cache.update(eye, extent);
+  assert.equal(fine.attributes.cell.version, version);
+  const cells = coarse.attributes.cell.array;
+  const present = new Set(cache.indices);
+  for (let j = 0; j < cells.length; j += 4) {
+    const x = cells[j] * period - eye.x, z = cells[j + 2] * period - eye.z;
+    const d = Math.hypot(x - period * Math.round(x / period), cells[j + 1], z - period * Math.round(z / period));
+    if (d < CLOSE_RATIO * cells[j + 3]) assert.ok(present.has(j), 'Missing close cell');
+  }
+  assert.equal(mesh.material.uniforms.rockNormal, field.scans.rockNormal);
+  assert.equal(mesh.material.uniforms.rockColor, field.scans.rockColor);
+  for (const map of ['rockColor', 'rockNormal']) {
+    assert.match(mesh.material.fragmentShader, new RegExp('uniform sampler2D [^;]*' + map + '\\b'));
+  }
+}
+let retired = 0;
+for (const scan of Object.values(field.scans)) {
+  scan.value.addEventListener('dispose', () => retired++);
+}
 let disposed = 0;
 for (const part of field.mesh.children) {
   part.geometry.addEventListener('dispose', () => disposed++);
@@ -139,6 +185,7 @@ assert.equal(field.mesh.visible, false);
 ring.dispose();
 twin.dispose();
 assert.equal(disposed, 2 * childCount);
+assert.equal(retired, 2);
 assert.equal(field.mesh.children.length, 0);
 
 // Binary star sync updates both star directions
