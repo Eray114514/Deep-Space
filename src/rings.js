@@ -1,6 +1,10 @@
+import { RING_PROFILE_GLSL, RING_NOISE_GLSL, ringStructure, ringTransmission } from './ring-optics.js';
 import * as THREE from 'three';
 import { makeRng, strHash32 } from './rng.js';
+import { RingDebrisField } from './ring-debris.js';
 import { webgpuPort } from './webgpu/registry.js';
+
+export { RingDebrisField };
 
 const _yAxis = new THREE.Vector3(0, 1, 0);
 const _xAxis = new THREE.Vector3(1, 0, 0);
@@ -8,12 +12,6 @@ const _zAxis = new THREE.Vector3(0, 0, 1);
 const _right = new THREE.Vector3();
 const _forward = new THREE.Vector3();
 const _normal = new THREE.Vector3();
-const _localCam = new THREE.Vector3();
-const _tmpPos = new THREE.Vector3();
-const _tmpQuat = new THREE.Quaternion();
-const _tmpEuler = new THREE.Euler();
-const _tmpScale = new THREE.Vector3();
-const _tmpMatrix = new THREE.Matrix4();
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -165,40 +163,7 @@ export function sampleRingProfileCPU(u, spec) {
 // Shared GLSL radial optical depth + ring shadow ray-plane test.
 // Used by ring rendering, planet terrain/ocean (surface-atmosphere.js),
 // gas giant bands (gas-giant-webgl.js), and clouds (clouds-webgl.js / lite-cloud-pass.js).
-export const RING_PROFILE_GLSL = /* glsl */`
-float ringOpticalDensityAt(float u, float seed, vec2 gaps, float opticalDepth) {
-  if (u <= 0.001 || u >= 0.999) return 0.0;
-  float innerEdge = smoothstep(0.0, 0.045, u);
-  float mainOuterEdge = 1.0 - smoothstep(0.905, 0.942, u);
-  float crepe = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.19, 0.24, u)) * 0.28;
-  float bRing = smoothstep(0.17, 0.24, u) * (1.0 - smoothstep(gaps.x - 0.028, gaps.x - 0.004, u)) * 0.96;
-  float aRing = smoothstep(gaps.x + 0.018, gaps.x + 0.048, u) * mainOuterEdge * 0.72;
-  float df = (u - 0.968) / 0.0075;
-  float fRing = exp(-df * df) * 0.58;
-
-  float s1 = seed * 62.8318;
-  float r1 = 0.5 + 0.5 * sin(u * 34.0 + s1);
-  float r2 = 0.5 + 0.5 * sin(u * 89.0 - s1 * 1.73 + r1 * 1.4);
-  float r3 = 0.5 + 0.5 * sin(u * 211.0 + s1 * 3.11);
-  float r4 = 0.5 + 0.5 * sin(u * 467.0 - s1 * 2.07);
-  float ringlets = 0.66 + 0.22 * r1 + 0.16 * r2 + 0.11 * r3 + 0.06 * r4;
-
-  float d1 = (u - gaps.x) / 0.028;
-  float cassiniGap = 1.0 - 0.95 * exp(-d1 * d1);
-  float dh = (u - (gaps.x - 0.009)) / 0.0032;
-  float huygensThread = exp(-dh * dh) * 0.42;
-
-  float d2 = (u - gaps.y) / 0.0105;
-  float enckeGap = 1.0 - 0.94 * exp(-d2 * d2);
-  float dk = (u - 0.885) / 0.0042;
-  float keelerGap = 1.0 - 0.82 * exp(-dk * dk);
-
-  float density = (crepe + bRing + aRing) * ringlets * cassiniGap * enckeGap * keelerGap;
-  density = max(density, huygensThread) + fRing;
-  density *= innerEdge;
-  return clamp(density * (0.48 + opticalDepth * 0.92), 0.0, 1.35);
-}
-`;
+export { RING_PROFILE_GLSL };
 
 export const RING_SHADOW_GLSL = /* glsl */`
 uniform float uRingShadowEnabled;
@@ -379,22 +344,7 @@ export function createRingMaterial(spec, {
 
       ${RING_PROFILE_GLSL}
 
-      float ringHash(vec2 p) {
-        vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-        p3 += dot(p3, p3.yzx + 33.33);
-        return fract((p3.x + p3.y) * p3.z);
-      }
-
-      float ringNoise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(ringHash(i), ringHash(i + vec2(1.0, 0.0)), f.x),
-          mix(ringHash(i + vec2(0.0, 1.0)), ringHash(i + vec2(1.0, 1.0)), f.x),
-          f.y
-        );
-      }
+      ${RING_NOISE_GLSL}
 
       float ringHG(float cosTheta, float g) {
         float g2 = g * g;
@@ -419,7 +369,7 @@ export function createRingMaterial(spec, {
       }
 
       vec3 shadeRingStar(vec3 p, vec3 viewDir, vec3 N, vec3 albedo, float tau,
-        float nearGlint, vec3 lightDir, vec3 starColor, float starEnergy) {
+        vec3 lightDir, vec3 starColor, float starEnergy) {
         if (starEnergy <= 0.0005) return vec3(0.0);
         float shadowVis;
         float limbGlow;
@@ -451,8 +401,7 @@ export function createRingMaterial(spec, {
           : (backlitTransmit * (0.38 + forwardPhase * 1.25) + litReflect * 0.14);
 
         vec3 direct = albedo * starColor * starEnergy * scatterMix * shadowVis;
-        // Close-approach sparkling ice crystals catching sunlight
-        direct += starColor * starEnergy * nearGlint * (0.45 + 0.75 * uIceFraction) * shadowVis;
+
         // Warm atmospheric refraction tint kissing the edge of the planet's shadow
         direct += albedo * uAtmoRimColor * starEnergy * limbGlow * (0.4 + 0.6 * tau) * 0.55;
         // Subtle planetary daylight bounce (planetshine) so shadowed ring bands keep faint presence
@@ -468,33 +417,8 @@ export function createRingMaterial(spec, {
         float r = length(vRingXY);
         float span = max(uOuterR - uInnerR, 1.0);
         float u = (r - uInnerR) / span;
-        if (u <= 0.001 || u >= 0.999) discard;
-
         float phi = atan(vRingXY.y, vRingXY.x);
-        // Subtle spiral resonance wave perturbation (authentic Cassini density wave texture)
-        float spiralWave = sin(u * 180.0 + phi * 2.0 + uSeed * 25.0) * 0.0018
-          + sin(u * 420.0 - phi * 3.0) * 0.0007;
-        float uPerturbed = clamp(u + spiralWave * smoothstep(0.18, 0.32, u), 0.001, 0.999);
-        float tau = ringOpticalDensityAt(uPerturbed, uSeed, uGaps, uOpticalDepth);
-        if (tau < 0.003) discard;
-
-        // Close-approach micro-structure: crisp fine concentric ringlets + dusty clumps + icy crystal glitter
-        float camDist = length(vPlanetPos - uCameraLocal);
-        float nearFade = 1.0 - smoothstep(span * 0.03, span * 0.55, camDist);
-        float microClump = 1.0;
-        float nearGlint = 0.0;
-        if (nearFade > 0.002) {
-          float arcCoord = phi * (r / max(span * 0.035, 100.0));
-          float fineGrooves = 0.5 + 0.5 * sin(u * 920.0 + uSeed * 41.0);
-          float finerGrooves = 0.5 + 0.5 * sin(u * 2340.0 - uSeed * 19.0 + fineGrooves * 1.5);
-          float clumpA = ringNoise(vec2(u * 680.0, arcCoord * 0.55 + uTime * 0.02));
-          float clumpB = ringNoise(vec2(u * 1750.0, arcCoord * 2.1 - uTime * 0.03));
-          float sparkle = ringHash(floor(vec2(u * 4200.0, arcCoord * 11.0)));
-          float grooveContrast = 0.58 + 0.44 * fineGrooves + 0.24 * finerGrooves;
-          microClump = mix(1.0, grooveContrast * (0.68 + 0.58 * (clumpA * 0.6 + clumpB * 0.4)), nearFade * 0.82);
-          nearGlint = pow(smoothstep(0.88, 0.992, sparkle), 2.0) * nearFade * clamp(tau * 1.5, 0.0, 1.0);
-        }
-        float tauDetail = tau * microClump;
+        ${ringStructure(false)}
 
         // Composition-driven multi-band ring color with crisp alternating mineral contrast
         float s1 = uSeed * 62.8318;
@@ -518,28 +442,18 @@ export function createRingMaterial(spec, {
         vec3 albedo = mix(loCol, hiCol, bandMix);
         albedo = mix(albedo, albedo * normalize(max(uPlanetTint, vec3(0.18))) * 1.32, 0.14);
         float crepeDark = 1.0 - 0.42 * (1.0 - smoothstep(0.16, 0.25, u));
-        albedo *= crepeDark;
+        albedo *= crepeDark * clamp(0.82 + 0.42 * relief + 0.34 * wakes, 0.34, 1.26);
 
         vec3 viewDir = normalize(uCameraLocal - vPlanetPos);
         vec3 N = normalize(uRingNormal);
-        vec3 color = shadeRingStar(vPlanetPos, viewDir, N, albedo, tauDetail, nearGlint,
+        vec3 color = shadeRingStar(vPlanetPos, viewDir, N, albedo, tauDetail,
           normalize(uStarDir0), uStarColor0, uStarEnergy0);
-        color += shadeRingStar(vPlanetPos, viewDir, N, albedo, tauDetail, nearGlint,
+        color += shadeRingStar(vPlanetPos, viewDir, N, albedo, tauDetail,
           normalize(uStarDir1), uStarColor1, uStarEnergy1);
         // Subtle galactic starlight floor so night-side rings are still gently legible
         color += albedo * vec3(0.016, 0.020, 0.028);
 
-        // View-angle path optical depth: grazing views thicken gently without edge-on aliasing
-        float absNdv = abs(dot(N, viewDir));
-        float grazingBoost = clamp(1.0 / max(absNdv, 0.18), 1.0, 2.6);
-        float alpha = clamp(1.0 - exp(-tauDetail * 1.28 * grazingBoost), 0.0, 0.95);
-        // Softly dissolve exact 0-degree edge-on razor line as camera crosses ring plane
-        float edgeFade = smoothstep(0.004, 0.026, absNdv);
-        // Gentle close-up dissolve so the flat sheet blends into the 3D ice debris field
-        float insideFade = smoothstep(140.0, 950.0, camDist);
-        alpha *= mix(0.26, 1.0, insideFade) * mix(0.55, 1.0, edgeFade) * uOpacity;
-        if (alpha < 0.004) discard;
-
+        ${ringTransmission(false)}
         gl_FragColor = vec4(color, alpha);
         #include <logdepthbuf_fragment>
       }
@@ -551,175 +465,6 @@ export function createRingMaterial(spec, {
   return material;
 }
 
-// Camera-local 3D instanced ice/silicate ring debris field that wakes up ONLY
-// when flying close to or inside a planetary ring plane. Gives true volumetric
-// parallax & asteroid/ice-crystal presence right inside the ring bands (and
-// physically empties out inside Cassini / Encke divisions!).
-export class RingDebrisField {
-  constructor(spec, {
-    planetRadius = 1e6,
-    axisQuat = null,
-    count = 220,
-    cellRadius = 720,
-    bandThickness = 110,
-  } = {}) {
-    this.spec = spec;
-    this.planetRadius = planetRadius;
-    this.basis = ringBasisFromQuat(axisQuat);
-    this.count = count;
-    this.cellRadius = cellRadius;
-    this.bandThickness = bandThickness;
-    this.disposed = false;
-
-    const rand = makeRng(`${spec.seed}:ring-debris:v1`);
-    // Sculpted irregular asteroid / ice-chunk boulder geometry (smooth low-frequency
-    // faceting so rocks read like real tumbling ice/silicate fragments, never spiky stars)
-    const geo = new THREE.IcosahedronGeometry(1, 2);
-    const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
-      const lobe = 0.86
-        + 0.11 * Math.sin(vx * 2.4 + vy * 1.9 + 0.5)
-        + 0.08 * Math.cos(vy * 2.9 - vz * 2.2)
-        + 0.06 * Math.sin(vz * 3.5 + vx * 2.7);
-      // Slight natural flattening + subtle chipped rock planes
-      const planeCut = Math.max(0.76, 1.0 - Math.max(0, vx * 0.55 + vy * 0.65 - 0.58) * 0.35);
-      const rScale = lobe * planeCut;
-      pos.setXYZ(i, vx * rScale * 1.12, vy * rScale * 0.78, vz * rScale * 0.96);
-    }
-    geo.computeVertexNormals();
-
-    const ice = spec.iceFraction ?? 0.55;
-    const baseColor = new THREE.Color().setRGB(
-      0.55 + ice * 0.36,
-      0.50 + ice * 0.40,
-      0.44 + ice * 0.49,
-    );
-    this.material = new THREE.MeshStandardMaterial({
-      color: baseColor,
-      roughness: clamp(0.86 - ice * 0.44, 0.28, 0.92),
-      metalness: clamp(0.05 + (1 - ice) * 0.12, 0.02, 0.22),
-      flatShading: true,
-      transparent: true,
-      opacity: 0,
-      depthWrite: true,
-    });
-    this.mesh = new THREE.InstancedMesh(geo, this.material, count);
-    this.mesh.frustumCulled = false;
-    this.mesh.visible = false;
-    this.mesh.renderOrder = 1;
-
-    this.seeds = Array.from({ length: count }, () => ({
-      ox: (rand() - 0.5) * cellRadius * 2,
-      oz: (rand() - 0.5) * cellRadius * 2,
-      oy: (rand() - 0.5) * bandThickness * 2,
-      scale: Math.pow(rand(), 2.2) * 14.5 + 0.85,
-      rx: rand() * Math.PI * 2,
-      ry: rand() * Math.PI * 2,
-      rz: rand() * Math.PI * 2,
-      spinX: (rand() - 0.5) * 0.35,
-      spinY: (rand() - 0.5) * 0.35,
-      stretchY: 0.58 + rand() * 0.62,
-      threshold: rand() * 0.85,
-    }));
-    const instanceColor = new THREE.Color();
-    for (let i = 0; i < count; i++) {
-      const shade = 0.62 + rand() * 0.52;
-      instanceColor.copy(baseColor).multiplyScalar(shade);
-      this.mesh.setColorAt(i, instanceColor);
-    }
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
-    this._elapsed = 0;
-  }
-
-  update(camLocal, dt = 0) {
-    if (this.disposed || !camLocal || !this.spec?.present) {
-      if (this.mesh) this.mesh.visible = false;
-      return;
-    }
-    const { normal, right, forward } = this.basis;
-    const planeHeight = camLocal.dot(normal);
-    const span = Math.max(this.spec.outerR - this.spec.innerR, 1);
-    const maxPlaneDist = Math.min(Math.max(span * 0.08, 4500), 38000);
-    if (Math.abs(planeHeight) > maxPlaneDist) {
-      this.mesh.visible = false;
-      return;
-    }
-    const px = camLocal.dot(right);
-    const pz = camLocal.dot(forward);
-    const radialDist = Math.hypot(px, pz);
-    const margin = this.cellRadius * 1.5;
-    if (radialDist < this.spec.innerR - margin || radialDist > this.spec.outerR + margin) {
-      this.mesh.visible = false;
-      return;
-    }
-
-    const uCam = (radialDist - this.spec.innerR) / span;
-    const localProfile = sampleRingProfileCPU(clamp(uCam, 0.001, 0.999), this.spec);
-    const proximity = (1 - smoothstep(this.bandThickness * 1.2, maxPlaneDist, Math.abs(planeHeight)))
-      * smoothstep(-0.02, 0.02, uCam) * (1 - smoothstep(0.98, 1.02, uCam));
-    if (proximity <= 0.01 || localProfile.density <= 0.02) {
-      this.mesh.visible = false;
-      return;
-    }
-
-    this._elapsed += dt;
-    this.mesh.visible = true;
-    this.material.opacity = clamp(proximity * 1.15, 0, 1);
-    const wrap = this.cellRadius * 2;
-    const half = this.cellRadius;
-    const baseCellX = Math.floor(px / wrap) * wrap;
-    const baseCellZ = Math.floor(pz / wrap) * wrap;
-
-    for (let i = 0; i < this.count; i++) {
-      const s = this.seeds[i];
-      // Toroidal wrap around camera in ring-plane coordinates
-      let wx = baseCellX + s.ox;
-      if (wx - px > half) wx -= wrap;
-      else if (wx - px < -half) wx += wrap;
-      let wz = baseCellZ + s.oz;
-      if (wz - pz > half) wz -= wrap;
-      else if (wz - pz < -half) wz += wrap;
-
-      const r = Math.hypot(wx, wz);
-      const u = (r - this.spec.innerR) / span;
-      const band = sampleRingProfileCPU(u, this.spec);
-      // Physically thin out inside Cassini / Encke divisions!
-      const visibleRock = band.density > s.threshold * 0.92;
-      const distFade = 1 - smoothstep(half * 0.62, half * 0.98, Math.hypot(wx - px, wz - pz));
-      const scale = visibleRock ? s.scale * distFade * clamp(band.density * 1.2, 0.35, 1.15) : 0;
-
-      if (scale <= 0.05) {
-        _tmpScale.set(0, 0, 0);
-        _tmpPos.set(0, 0, 0);
-        _tmpQuat.identity();
-      } else {
-        _tmpPos.set(0, 0, 0)
-          .addScaledVector(right, wx)
-          .addScaledVector(forward, wz)
-          .addScaledVector(normal, s.oy);
-        _tmpEuler.set(
-          s.rx + this._elapsed * s.spinX,
-          s.ry + this._elapsed * s.spinY,
-          s.rz,
-        );
-        _tmpQuat.setFromEuler(_tmpEuler);
-        _tmpScale.set(scale, scale * s.stretchY, scale);
-      }
-      _tmpMatrix.compose(_tmpPos, _tmpQuat, _tmpScale);
-      this.mesh.setMatrixAt(i, _tmpMatrix);
-    }
-    this.mesh.instanceMatrix.needsUpdate = true;
-  }
-
-  dispose() {
-    if (this.disposed) return;
-    this.disposed = true;
-    this.mesh?.geometry?.dispose();
-    this.material?.dispose();
-  }
-}
-
 // High-level factory attaching both the procedural shader ring disc and the
 // close-approach 3D ice debris field to any Planet or GasGiant.
 export function buildPlanetaryRing(body, {
@@ -727,7 +472,7 @@ export function buildPlanetaryRing(body, {
   planetTint = null,
   atmoColor = null,
   hasAtmosphere = true,
-  segments = 256,
+  segments = 640,
 } = {}) {
   const spec = resolveRingSpec(body);
   if (!spec.present) return null;
@@ -751,7 +496,7 @@ export function buildPlanetaryRing(body, {
   mesh.frustumCulled = false;
 
   const basis = ringBasisFromQuat(axisQuat);
-  const debris = new RingDebrisField(spec, { planetRadius: R, axisQuat });
+  const debris = new RingDebrisField(spec, { axisQuat, uniforms: material.uniforms });
   return {
     spec,
     mesh,
@@ -787,8 +532,8 @@ export function buildPlanetaryRing(body, {
       material.uniforms.uTime.value += dt;
       if (camLocal) {
         material.uniforms.uCameraLocal.value.copy(camLocal);
-        debris.update(camLocal, dt);
-      }
+        debris.update(camLocal);
+      } else debris.mesh.visible = false;
     },
     dispose() {
       geo.dispose();

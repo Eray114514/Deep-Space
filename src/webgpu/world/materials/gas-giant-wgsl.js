@@ -1,3 +1,5 @@
+import { noiseWGSL } from './planetary-ring-wgsl.js';
+import { giantBelts } from '../../../giant-cloud-belts.js';
 // Line-for-line WGSL translation of GasGiant's patched MeshStandardMaterial
 // (src/gas-giant-webgl.js, cache key gas-giant-ring-shadow-v1).
 // Source: the program WebGL compiled, preprocessed
@@ -34,6 +36,7 @@ ${struct('GasGiantUniforms', GAS_GIANT_LAYOUT)}
 @group(2) @binding(2) var mapSampler: sampler;
 
 ${ringShadowWGSL}
+${noiseWGSL}
 
 struct VOut {
   @builtin(position) position: vec4f,
@@ -77,8 +80,7 @@ struct VOut {
   var diffuseColor = vec4f(U.diffuse, U.opacity);
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   let totalEmissiveRadiance = U.emissive;
-  let sampledDiffuseColor = textureSample(mapTex, mapSampler, in.vMapUv);
-  diffuseColor *= sampledDiffuseColor;
+  ${giantBelts(true)}
   let roughnessFactor = U.roughness;
   let metalnessFactor = U.metalness;
   let faceDirection = select(-1.0, 1.0, frontFacing);

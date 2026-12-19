@@ -8304,7 +8304,7 @@ function updateFrame(rafTs) {
       _v.copy(nav.pos).sub(p.posUniv);
     }
     p.lod.descentLead = p === nearest ? descentLead : 0;
-    if (p === nearest && !p.noMorph) {
+    if (p === nearest && p.lod.viewForward && !p.noMorph) {
       // Last presented lens is intentional: it includes cockpit sway and
       // the free photo camera. The outer guard band leads quick turns.
       const m=camera.projectionMatrix.elements;

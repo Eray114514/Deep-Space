@@ -91,6 +91,56 @@ assert.equal(giant.ring.debris.mesh.visible, false, 'Debris stays culled in dist
 const midRingR = (giant.ringSpec.innerR + giant.ringSpec.outerR) * 0.42;
 giant.ring.update(new THREE.Vector3(midRingR, 25, 0), 0.016);
 assert.equal(giant.ring.debris.mesh.visible, true, 'Debris activates when flying inside a ring band');
+// A tilted belt must not depend on world up. Moving the eye changes the
+// small camera remainder, never the seed data or the instance buffers.
+const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.73);
+const ringBody = { seed: 'tilted', radius: 2.2e7, ringSystem: giant.ringSystem };
+const ring = buildPlanetaryRing(ringBody, { axisQuat: tilt });
+const twin = buildPlanetaryRing(ringBody, { axisQuat: tilt });
+const local = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(tilt);
+const field = ring.debris;
+ring.update(local(midRingR, 1e6, 0));
+assert.equal(field.mesh.children.length, 0, 'No debris allocation from orbit');
+ring.update(local(midRingR, 16000, 0));
+assert.ok(field.layers.length > 0 && !field.layers.some(m => m.name === 'Ring gravel'));
+ring.update(local(midRingR, 0, -231));
+twin.update(local(midRingR, 0, -231));
+assert.ok(field.layers.reduce((n, m) => n + m.geometry.instanceCount, 0) > 100000);
+assert.equal(field.dust.material.depthWrite, false);
+let disposed = 0;
+for (const part of field.mesh.children) {
+  part.geometry.addEventListener('dispose', () => disposed++);
+  part.material.addEventListener('dispose', () => disposed++);
+}
+const original = field.layers.map((m, i) => {
+  const { geometry, material } = m;
+  assert.ok(geometry.isInstancedBufferGeometry && geometry.index);
+  assert.equal(geometry.attributes.cell.count, geometry.instanceCount);
+  assert.equal(geometry.attributes.spin.count, geometry.instanceCount);
+  assert.deepEqual(geometry.attributes.cell.array, twin.debris.layers[i].geometry.attributes.cell.array);
+  assert.equal(material.uniforms.uStarDir0, ring.material.uniforms.uStarDir0);
+  assert.equal(material.uniforms.uTime, ring.material.uniforms.uTime);
+  return geometry;
+});
+const childCount = field.mesh.children.length;
+ring.update(local(-midRingR, 23, 1759), 1);
+assert.ok(field.camera.distanceTo(new THREE.Vector3(-midRingR, 23, 1759)) < 1e-5);
+field.layers.forEach(({ geometry, material }, i) => {
+  assert.equal(geometry, original[i]);
+  assert.equal(geometry.attributes.cell.version, 0);
+  assert.equal(geometry.attributes.spin.version, 0);
+  const c = material.uniforms.uCell.value;
+  const turns = c.x + midRingR / (2 * c.z);
+  assert.ok(Math.abs(turns - Math.round(turns)) < 1e-6);
+  assert.ok(Math.abs(c.y - (1759 % (2 * c.z)) / (2 * c.z)) < 1e-6);
+});
+ring.update(null);
+assert.equal(field.mesh.visible, false);
+ring.dispose();
+twin.dispose();
+assert.equal(disposed, 2 * childCount);
+assert.equal(field.mesh.children.length, 0);
+
 // Binary star sync updates both star directions
 giant.setStellarLights({
   sources: [

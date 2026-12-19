@@ -1,4 +1,6 @@
-// Line-for-line WGSL translation of the planetary ring ShaderMaterial
+import { dustVolume, dustIllumination, particleLight, particleMotion, particleSurface } from '../../../ring-debris-shaders.js';
+import { ringStructure, ringTransmission } from '../../../ring-optics.js';
+// WGSL counterpart of the planetary ring ShaderMaterial
 // (createRingMaterial in src/rings.js; ringed planets and gas giants).
 // Source: the program WebGL compiled (tools/webgpu-world capture). The
 // <common> chunk contributes nothing the shader uses; the
@@ -69,6 +71,25 @@ fn ringOpticalDensityAt(u: f32, seed: f32, gaps: vec2f, opticalDepth: f32) -> f3
 }
 `;
 
+export const noiseWGSL = /* wgsl */`
+fn ringHash(p: vec2f) -> f32 {
+  var p3 = fract(vec3f(p.xyx) * vec3f(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+fn ringNoise(p: vec2f) -> f32 {
+  let i = floor(p);
+  var f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(ringHash(i), ringHash(i + vec2f(1.0, 0.0)), f.x),
+    mix(ringHash(i + vec2f(0.0, 1.0)), ringHash(i + vec2f(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+`;
+
 export const planetaryRingWGSL = /* wgsl */`
 ${uniformStruct}
 @group(2) @binding(0) var<uniform> U: PlanetaryRingUniforms;
@@ -91,22 +112,7 @@ struct VOut {
 
 ${ringProfileWGSL}
 
-fn ringHash(p: vec2f) -> f32 {
-  var p3 = fract(vec3f(p.xyx) * vec3f(0.1031, 0.1030, 0.0973));
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
-
-fn ringNoise(p: vec2f) -> f32 {
-  let i = floor(p);
-  var f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(ringHash(i), ringHash(i + vec2f(1.0, 0.0)), f.x),
-    mix(ringHash(i + vec2f(0.0, 1.0)), ringHash(i + vec2f(1.0, 1.0)), f.x),
-    f.y
-  );
-}
+${noiseWGSL}
 
 fn ringHG(cosTheta: f32, g: f32) -> f32 {
   let g2 = g * g;
@@ -135,7 +141,7 @@ fn planetShadowOnRing(p: vec3f, lightDir: vec3f) -> PlanetShadow {
 }
 
 fn shadeRingStar(p: vec3f, viewDir: vec3f, N: vec3f, albedo: vec3f, tau: f32,
-  nearGlint: f32, lightDir: vec3f, starColor: vec3f, starEnergy: f32) -> vec3f {
+  lightDir: vec3f, starColor: vec3f, starEnergy: f32) -> vec3f {
   if (starEnergy <= 0.0005) { return vec3f(0.0); }
   let shadow = planetShadowOnRing(p, lightDir);
   let shadowVis = shadow.vis;
@@ -168,8 +174,7 @@ fn shadeRingStar(p: vec3f, viewDir: vec3f, N: vec3f, albedo: vec3f, tau: f32,
     sameSide);
 
   var direct = albedo * starColor * starEnergy * scatterMix * shadowVis;
-  // Close-approach sparkling ice crystals catching sunlight
-  direct += starColor * starEnergy * nearGlint * (0.45 + 0.75 * U.uIceFraction) * shadowVis;
+
   // Warm atmospheric refraction tint kissing the edge of the planet's shadow
   direct += albedo * U.uAtmoRimColor * starEnergy * limbGlow * (0.4 + 0.6 * tau) * 0.55;
   // Subtle planetary daylight bounce (planetshine) so shadowed ring bands keep faint presence
@@ -185,33 +190,8 @@ fn shadeRingStar(p: vec3f, viewDir: vec3f, N: vec3f, albedo: vec3f, tau: f32,
   let r = length(in.vRingXY);
   let span = max(U.uOuterR - U.uInnerR, 1.0);
   let u = (r - U.uInnerR) / span;
-  if (u <= 0.001 || u >= 0.999) { discard; }
-
   let phi = atan2(in.vRingXY.y, in.vRingXY.x);
-  // Subtle spiral resonance wave perturbation (authentic Cassini density wave texture)
-  let spiralWave = sin(u * 180.0 + phi * 2.0 + U.uSeed * 25.0) * 0.0018
-    + sin(u * 420.0 - phi * 3.0) * 0.0007;
-  let uPerturbed = clamp(u + spiralWave * smoothstep(0.18, 0.32, u), 0.001, 0.999);
-  let tau = ringOpticalDensityAt(uPerturbed, U.uSeed, U.uGaps, U.uOpticalDepth);
-  if (tau < 0.003) { discard; }
-
-  // Close-approach micro-structure: crisp fine concentric ringlets + dusty clumps + icy crystal glitter
-  let camDist = length(in.vPlanetPos - U.uCameraLocal);
-  let nearFade = 1.0 - smoothstep(span * 0.03, span * 0.55, camDist);
-  var microClump = 1.0;
-  var nearGlint = 0.0;
-  if (nearFade > 0.002) {
-    let arcCoord = phi * (r / max(span * 0.035, 100.0));
-    let fineGrooves = 0.5 + 0.5 * sin(u * 920.0 + U.uSeed * 41.0);
-    let finerGrooves = 0.5 + 0.5 * sin(u * 2340.0 - U.uSeed * 19.0 + fineGrooves * 1.5);
-    let clumpA = ringNoise(vec2f(u * 680.0, arcCoord * 0.55 + U.uTime * 0.02));
-    let clumpB = ringNoise(vec2f(u * 1750.0, arcCoord * 2.1 - U.uTime * 0.03));
-    let sparkle = ringHash(floor(vec2f(u * 4200.0, arcCoord * 11.0)));
-    let grooveContrast = 0.58 + 0.44 * fineGrooves + 0.24 * finerGrooves;
-    microClump = mix(1.0, grooveContrast * (0.68 + 0.58 * (clumpA * 0.6 + clumpB * 0.4)), nearFade * 0.82);
-    nearGlint = pow(smoothstep(0.88, 0.992, sparkle), 2.0) * nearFade * clamp(tau * 1.5, 0.0, 1.0);
-  }
-  let tauDetail = tau * microClump;
+  ${ringStructure(true)}
 
   // Composition-driven multi-band ring color with crisp alternating mineral contrast
   let s1 = U.uSeed * 62.8318;
@@ -237,28 +217,18 @@ fn shadeRingStar(p: vec3f, viewDir: vec3f, N: vec3f, albedo: vec3f, tau: f32,
   var albedo = mix(loCol, hiCol, vec3f(bandMix));
   albedo = mix(albedo, albedo * normalize(max(U.uPlanetTint, vec3f(0.18))) * 1.32, vec3f(0.14));
   let crepeDark = 1.0 - 0.42 * (1.0 - smoothstep(0.16, 0.25, u));
-  albedo *= crepeDark;
+  albedo *= crepeDark * clamp(0.82 + 0.42 * relief + 0.34 * wakes, 0.34, 1.26);
 
   let viewDir = normalize(U.uCameraLocal - in.vPlanetPos);
   let N = normalize(U.uRingNormal);
-  var color = shadeRingStar(in.vPlanetPos, viewDir, N, albedo, tauDetail, nearGlint,
+  var color = shadeRingStar(in.vPlanetPos, viewDir, N, albedo, tauDetail,
     normalize(U.uStarDir0), U.uStarColor0, U.uStarEnergy0);
-  color += shadeRingStar(in.vPlanetPos, viewDir, N, albedo, tauDetail, nearGlint,
+  color += shadeRingStar(in.vPlanetPos, viewDir, N, albedo, tauDetail,
     normalize(U.uStarDir1), U.uStarColor1, U.uStarEnergy1);
   // Subtle galactic starlight floor so night-side rings are still gently legible
   color += albedo * vec3f(0.016, 0.020, 0.028);
 
-  // View-angle path optical depth: grazing views thicken gently without edge-on aliasing
-  let absNdv = abs(dot(N, viewDir));
-  let grazingBoost = clamp(1.0 / max(absNdv, 0.18), 1.0, 2.6);
-  var alpha = clamp(1.0 - exp(-tauDetail * 1.28 * grazingBoost), 0.0, 0.95);
-  // Softly dissolve exact 0-degree edge-on razor line as camera crosses ring plane
-  let edgeFade = smoothstep(0.004, 0.026, absNdv);
-  // Gentle close-up dissolve so the flat sheet blends into the 3D ice debris field
-  let insideFade = smoothstep(140.0, 950.0, camDist);
-  alpha *= mix(0.26, 1.0, insideFade) * mix(0.55, 1.0, edgeFade) * U.uOpacity;
-  if (alpha < 0.004) { discard; }
-
+  ${ringTransmission(true)}
   return vec4f(color, alpha);
 }
 `;
@@ -280,6 +250,99 @@ export function portPlanetaryRing(material) {
     phase: 'transparent',
     castShadow: false,
     state: { depthTest: true, depthWrite: false, cullMode: 'none', blend: 'alpha' },
+  };
+  return material;
+}
+
+const debrisLayout = [...PLANETARY_RING_LAYOUT, ['uCell', 'vec3f'], ['uBeltEye', 'vec3f']];
+const debrisWGSL = /* wgsl */`
+struct DebrisUniforms {
+${debrisLayout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}
+}
+@group(2) @binding(0) var<uniform> U: DebrisUniforms;
+${ringProfileWGSL}
+
+struct VOut {
+  @builtin(position) position: vec4f,
+  @location(0) delta: vec3f,
+  @location(1) chip: vec4f,
+  @location(2) grain: vec3f,
+}
+@vertex fn vs(@location(0) position: vec3f, @location(1) cell: vec4f, @location(2) spin: vec4f) -> VOut {
+  var out: VOut;
+  ${particleMotion(true)}
+  out.delta = delta;
+  out.chip = vec4f(hull, spin.w);
+  out.grain = position;
+  out.position = frame.projectionMatrix * object.modelViewMatrix * vec4f(delta, 1.0);
+  return out;
+}
+
+${noiseWGSL}
+fn illuminate(p: vec3f, n: vec3f, view: vec3f, frost: f32, sun: vec3f, flux: vec3f) -> vec3f {
+  ${particleLight(true)}
+}
+
+@fragment fn fs(in: VOut) -> @location(0) vec4f {
+  let delta = in.delta;
+  let chip = in.chip;
+  let grain = in.grain;
+  ${particleSurface(true)}
+  return vec4f(col, 1.0);
+}
+`;
+
+export function portRingDebris(material) {
+  material.userData.wgslWorld = {
+    code: debrisWGSL,
+    layout: debrisLayout,
+    uniforms: material.uniforms,
+    attributes: [['position'], ['cell'], ['spin']],
+    phase: 'opaque',
+    castShadow: false,
+    state: { depthTest: true, depthWrite: true, cullMode: 'back', blend: 'none' },
+  };
+  return material;
+}
+
+const dustWGSL = /* wgsl */`
+struct DebrisUniforms {
+${debrisLayout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}
+}
+@group(2) @binding(0) var<uniform> U: DebrisUniforms;
+${ringProfileWGSL}
+${noiseWGSL}
+struct VOut {
+  @builtin(position) position: vec4f,
+  @location(0) direction: vec3f,
+}
+@vertex fn vs(@location(0) position: vec3f) -> VOut {
+  var out: VOut;
+  out.direction = position;
+  out.position = frame.projectionMatrix * object.modelViewMatrix * vec4f(position, 1.0);
+  return out;
+}
+
+fn dustLight(p: vec3f, ray: vec3f, sun: vec3f, flux: vec3f) -> vec3f {
+  ${dustIllumination(true)}
+}
+
+@fragment fn fs(in: VOut) -> @location(0) vec4f {
+  let direction = in.direction;
+  ${dustVolume(true)}
+  return vec4f(color, alpha);
+}
+`;
+
+export function portRingDust(material) {
+  material.userData.wgslWorld = {
+    code: dustWGSL,
+    layout: debrisLayout,
+    uniforms: material.uniforms,
+    attributes: [['position']],
+    phase: 'transparent',
+    castShadow: false,
+    state: { depthTest: true, depthWrite: false, cullMode: 'front', blend: 'alpha' },
   };
   return material;
 }
