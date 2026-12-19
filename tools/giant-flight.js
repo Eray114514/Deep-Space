@@ -330,13 +330,44 @@ try {
       else window.giantPose(brake ? 0.035 : 0.32, -Math.PI / 2, impact);
     }, { impact, brake });
     await page.waitForTimeout(1000);
-    if (args.includes('--cockpit')) await page.keyboard.press('KeyV');
+    if (args.includes('--cockpit')) {
+      await page.keyboard.press('KeyV');
+      // Keep first-use cockpit assets out of the drive startup sample.
+      await page.waitForTimeout(3000);
+    }
     if (target >= 0) await shot('orbit');
     if (brake) {
       await page.keyboard.down('KeyW');
       await page.waitForTimeout(1600);
       await page.keyboard.up('KeyW');
     }
+    if (args.includes('--queue')) await page.evaluate(cold => {
+      // Separate JS encoding from elapsed time until submitted work
+      // drains. The latter includes preceding renders and callback delay.
+      const warp = NMS._internals.nodePipeline?.warp;
+      if (!warp?.pass?.device) throw Error('Queue probe requires WebGPU');
+      // Test-only control with identical rendering and camera timing.
+      if (cold) warp.prepareDrive = null;
+      const start = performance.now(), meter = window.gQueue = { draws: [], cold };
+      const pass = warp.pass, render = warp.render.bind(warp);
+      if (pass.prewarmAsync) {
+        const prepare = pass.prewarmAsync.bind(pass);
+        pass.prewarmAsync = async format => {
+          meter.begin = performance.now() - start;
+          await prepare(format);
+          meter.ready = performance.now() - start;
+        };
+      }
+      warp.render = (...params) => {
+        if (meter.draws.length >= 4) return render(...params);
+        const t = performance.now();
+        const result = render(...params);
+        const row = { ms: t - start, js: performance.now() - t };
+        meter.draws.push(row);
+        pass.device.queue.onSubmittedWorkDone().then(() => { row.drain = performance.now() - t; });
+        return result;
+      };
+    }, args.includes('--cold-transit'));
     await page.keyboard.press('KeyG');
     await page.waitForFunction('NMS._internals.spaceCtl.cruise', null, { timeout: 5000 });
     console.log('G engaged', Math.round(await page.evaluate(() => performance.now())));
@@ -373,11 +404,33 @@ try {
         for (const e of list.getEntries()) tasks.push([(e.startTime - t0) * .001, e.duration]);
       });
       observer.observe({ type: 'longtask' });
+      const longFrames = [];
+      let attribution = null;
+      if (window.slowIdle && PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')) {
+        attribution = new PerformanceObserver(list => {
+          for (const e of list.getEntries()) longFrames.push({
+            dt: (e.startTime - t0) * .001, duration: e.duration, blocking: e.blockingDuration,
+            scripts: e.scripts.filter(s => s.duration >= 8).map(s => ({
+              ms: s.duration, caller: s.invoker, source: s.sourceURL, name: s.sourceFunctionName,
+              offset: s.sourceCharPosition, layout: s.forcedStyleAndLayoutDuration, pause: s.pauseDuration,
+            })),
+          });
+        });
+        attribution.observe({ type: 'long-animation-frame' });
+      }
       let peakUpload = 0;
       const warp = nodePipeline?.warp;
       const spool = window.slowIdle && warp ? { firstUse: null, maxGap: 0, at: null } : null;
+      const pacer = nodePipeline?.framePacer;
+      const cadence = spool && pacer ? [] : null;
+      let maxRefresh = 0, lastTick = t0, maxPending = 0, issued = pacer?.submitted;
       for (;;) {
         const t = await tick(), dt = (t - t0) * 0.001;
+        if (cadence) {
+          maxRefresh = Math.max(maxRefresh, t - lastTick);
+          maxPending = Math.max(maxPending, pacer.pending);
+          lastTick = t;
+        }
         p.worldPositionToLocal(nav.pos, cur);
         const ratio = cur.length() / p.R;
         peakUpload = Math.max(peakUpload, nodePipeline?.world?.uploadBytes || 0);
@@ -404,6 +457,12 @@ try {
         prev.copy(cur);
         cam.copy(camera.quaternion);
         if (prevCount !== count()) {
+          if (cadence) {
+            if (t - last >= 25) cadence.push({ dt, gap: t - last, maxRefresh, maxPending,
+              submitted: pacer.submitted - issued, completed: count() - prevCount, alt: NMS.alt() });
+            maxRefresh = maxPending = 0;
+            issued = pacer.submitted;
+          }
           if (t - last > 50) stalls.push([dt, t - last, NMS.alt(), along, nodePipeline?.world?.uploadBytes || 0]);
           if (t - last > maxGap) { maxGap = t - last; worstHeight = Math.round(NMS.alt()); }
           gaps.push(t - last);
@@ -428,6 +487,7 @@ try {
         if (t - last > 4000 || dt > 320) throw Error('Stalled ' + JSON.stringify(path.slice(-2)));
       }
       observer.disconnect();
+      attribution?.disconnect();
       gaps.sort((a, b) => a - b);
       if (window.slowIdle) {
         const idle = window.slowIdle.filter(e => e[0] > t0);
@@ -436,7 +496,7 @@ try {
       }
       return { seconds: (last - t0) * 0.001, frames: count() - first, samples: gaps.length, maxGap, worstHeight,
         p95: gaps[Math.floor(gaps.length * .95)], p99: gaps[Math.floor(gaps.length * .99)],
-        over50: stalls.length, minR, maxStep, maxTurn, maxDrift, maxSpeed, crossing, outbound, peakUpload, spool, tasks, path, stalls };
+        over50: stalls.length, minR, maxStep, maxTurn, maxDrift, maxSpeed, crossing, outbound, peakUpload, spool, tasks, path, stalls, cadence, longFrames };
     }, { brake });
     if (target >= 0) {
       for (const [name, ratio] of [['inbound', .39], ['handoff', .2], ['close', .09], ['entry', -.02]]) {
@@ -504,7 +564,8 @@ try {
     if (args.includes('--diagnose')) {
       await writeFile(out + '/idle.json', JSON.stringify(await page.evaluate(() => window.slowIdle), null, 2));
     }
-    const { path, stalls, ...metrics } = result;
+    if (args.includes('--queue')) result.queue = await page.evaluate(() => window.gQueue);
+    const { path, stalls, cadence, longFrames, ...metrics } = result;
     console.log(JSON.stringify(metrics));
     report.push(result);
     await shot('emerged');

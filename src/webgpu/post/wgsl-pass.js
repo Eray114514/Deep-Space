@@ -942,32 +942,49 @@ export class WgslPass {
     this._getPipeline([this.format || format]);
   }
 
+  _pipelineDescriptor(formats, key, constants) {
+    const targets = formats.map((fmt, idx) => {
+      const extra = this.targetsConfig?.[idx];
+      return extra ? { ...extra, format: extra.format || fmt } : { format: fmt };
+    });
+    return {
+      label: `${this.label}[${key}]`,
+      layout: 'auto',
+      vertex: {
+        module: this._shaderModule,
+        entryPoint: this.vertexEntry,
+        ...(this.vertexConstants ? { constants: this.vertexConstants } : {}),
+      },
+      fragment: {
+        module: this._shaderModule,
+        entryPoint: this.fragmentEntry,
+        targets,
+        ...(constants ? { constants } : {}),
+      },
+      primitive: { topology: 'triangle-list' },
+    };
+  }
+
+  // Optional ahead-of-use compile. A draw can beat this promise (pulse
+  // during charge), and disposal can happen before the device responds.
+  async prewarmAsync(format) {
+    const formats = [this.format || format];
+    const dynamic = typeof this.constants === 'function';
+    const constants = dynamic ? this.constants() : this.constants;
+    const key = formats[0] + (dynamic ? JSON.stringify(constants) : '');
+    if (this._disposed || this._pipelines.has(key)) return;
+    const descriptor = this._pipelineDescriptor(formats, key, constants);
+    const pipeline = await this.device.createRenderPipelineAsync(descriptor);
+    if (!this._disposed && !this._pipelines.has(key)) this._pipelines.set(key, pipeline);
+  }
+
   _getPipeline(formats) {
     const dynamic = typeof this.constants === 'function';
     const constants = dynamic ? this.constants() : this.constants;
     const key = formats.join(',') + (dynamic ? JSON.stringify(constants) : '');
     let pipeline = this._pipelines.get(key);
     if (!pipeline) {
-      const targets = formats.map((fmt, idx) => {
-        const extra = this.targetsConfig?.[idx];
-        return extra ? { ...extra, format: extra.format || fmt } : { format: fmt };
-      });
-      pipeline = this.device.createRenderPipeline({
-        label: `${this.label}[${key}]`,
-        layout: 'auto',
-        vertex: {
-          module: this._shaderModule,
-          entryPoint: this.vertexEntry,
-          ...(this.vertexConstants ? { constants: this.vertexConstants } : {}),
-        },
-        fragment: {
-          module: this._shaderModule,
-          entryPoint: this.fragmentEntry,
-          targets,
-          ...(constants ? { constants } : {}),
-        },
-        primitive: { topology: 'triangle-list' },
-      });
+      pipeline = this.device.createRenderPipeline(this._pipelineDescriptor(formats, key, constants));
       this._pipelines.set(key, pipeline);
     }
     return pipeline;
