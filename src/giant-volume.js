@@ -1,3 +1,4 @@
+import { weatherFunctions, weatherUniformsGLSL } from './giant-cloud-belts.js';
 import * as THREE from 'three';
 import { liteCloudNoiseTexture } from './cloud/lite-cloud-noise.js';
 import { RING_SHADOW_GLSL } from './rings.js';
@@ -34,12 +35,12 @@ void main() {
 const fragmentShader = /* glsl */`
 #include <common>
 #include <logdepthbuf_pars_fragment>
-precision highp sampler3D;
+${weatherUniformsGLSL}
 uniform sampler3D uCloud;
-uniform vec3 uEye, uSunA, uSunB, uFluxA, uFluxB;
-uniform float uRadius, uIce, uSeed, uPhase, uBlend;
+uniform float uBlend;
 varying vec3 vRay, vOffset;
 ${RING_SHADOW_GLSL}
+${weatherFunctions(false)}
 ${giantFunctions(false)}
 void main() {
   #include <logdepthbuf_fragment>
@@ -52,15 +53,9 @@ void main() {
 // background. It never writes depth. The actual intervals are analytic.
 export function prepareGiantVolume(giant) {
   if (giant.volume) return giant.volume;
-  const env = giant.environment;
   const uniforms = {
-    ...giant.terrainMaterial.userData.ringShadowUniforms,
-    uCloud: { value: volumeNoise() },
-    uRadius: { value: giant.R }, uIce: { value: env.ice ? 1 : 0 },
-    uSeed: { value: env.seed }, uPhase: { value: env.phase }, uBlend: { value: 0 },
-    uEye: { value: new THREE.Vector3() },
-    uSunA: { value: giant.sunDirLocal }, uSunB: { value: new THREE.Vector3() },
-    uFluxA: { value: new THREE.Color() }, uFluxB: { value: new THREE.Color() },
+    ...giant.terrainMaterial.uniforms,
+    uCloud: { value: volumeNoise() }, uBlend: { value: 0 },
   };
   const material = new THREE.ShaderMaterial({
     uniforms, vertexShader, fragmentShader, transparent: true, depthWrite: false, side: THREE.BackSide,
@@ -93,11 +88,4 @@ export function updateGiantVolume(giant, eye) {
   u.uEye.value.copy(eye);
   u.uPhase.value = giant.environment.phase;
   u.uBlend.value = blend * giant.appear;
-  const [a, b] = giant.stellarLightField?.sources ?? [];
-  if (a) u.uFluxA.value.copy(a.colorValue).multiplyScalar(a.irradianceFraction ?? 1);
-  else u.uFluxA.value.setRGB(1, 1, 1);
-  if (b) {
-    u.uSunB.value.copy(b.localDirection);
-    u.uFluxB.value.copy(b.colorValue).multiplyScalar(b.irradianceFraction ?? 0);
-  } else u.uFluxB.value.setRGB(0, 0, 0);
 }

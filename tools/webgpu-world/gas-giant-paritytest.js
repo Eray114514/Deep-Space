@@ -1,50 +1,34 @@
-// World-material parity self-test: GasGiant's patched MeshStandardMaterial
-// (src/gas-giant-webgl.js, ported in gas-giant-wgsl.js) through the
-// capture-replay framework (world-parity.js).
-//
-// Tests both a ringed gas giant (MW-0002 拉里萨星) and a ringed ice giant
-// (MW-0001 德尔斐星).
-//
-// Note on anisotropy: makeBands() sets map.anisotropy = 4, while
-// WgslWorldRenderer.sampler() (src/webgpu/world/wgsl-mesh.js) does not yet
-// forward texture.anisotropy to GPUDevice.createSampler({ maxAnisotropy }).
-// The `*-aniso1` cases align both backends to anisotropy = 1 to verify pure
-// shader/lighting/ring-shadow parity; the `*-ringed` cases keep the unmodified
-// anisotropy = 4 and will pass once wgsl-mesh.js forwards maxAnisotropy.
-//   node tools/webgpu-world/gas-giant-paritytest.js [case-substring]
+// Compare the shared gas and ice giant weather field on both backends.
+// node tools/webgpu-world/gas-giant-paritytest.js [case-substring]
 import { runWorldParity, report } from './world-parity.js';
 
 const giantView = (starId, altFactor = 2.2) => `(() => {
-  const { universe } = NMS._internals;
+  const { universe, nav } = NMS._internals;
   const star = universe.starById(${JSON.stringify(starId)});
   if (!star) throw new Error('Star not found: ' + ${JSON.stringify(starId)});
+  nav.pos.copy(star.pos).add(new NMS._THREE.Vector3(0, 0, 3e11));
   universe.setSystem(star, false, { fadeInPlanets: false });
+  universe.system.buildBody(star.id === 'MW-0002' ? 'planet-7' : 'planet-3');
   const idx = universe.system.planets.findIndex((p) => p.isGasGiant && p.ring);
   if (idx < 0) throw new Error('No ringed GasGiant in ' + ${JSON.stringify(starId)});
-  NMS.teleport(idx, ${altFactor});
+  NMS.setTime(0);
+  NMS.teleport(idx, ${altFactor}, { dir: universe.system.planets[idx].sunDirLocal.toArray() });
 })()`;
 
-const select = (forceAniso1) => `(scene) => {
+const select = `(scene) => {
   const gg = NMS._internals.universe.system.planets.find((p) => p.isGasGiant && p.ring);
-  if (!gg?.mesh) return [];
-  if (${forceAniso1}) {
-    gg.terrainMaterial.map.anisotropy = 1;
-    gg.terrainMaterial.map.needsUpdate = true;
-  }
-  return [gg.mesh];
+  return gg?.mesh ? [gg.mesh] : [];
 }`;
 
 const CASES = [
-  { name: 'gas-giant-aniso1', view: giantView('MW-0002', 2.2), settle: 3000, select: select(true) },
-  { name: 'ice-giant-aniso1', view: giantView('MW-0001', 2.2), settle: 3000, select: select(true) },
-  { name: 'gas-giant-ringed', view: giantView('MW-0002', 2.2), settle: 3000, select: select(false) },
-  { name: 'ice-giant-ringed', view: giantView('MW-0001', 2.2), settle: 3000, select: select(false) },
+  { name: 'gas-giant-ringed', view: giantView('MW-0002'), settle: 3000, select },
+  { name: 'ice-giant-ringed', view: giantView('MW-0001'), settle: 3000, select },
 ];
 
 const only = process.argv[2];
 let pass = true;
 for (const c of CASES) {
   if (only && !c.name.includes(only)) continue;
-  pass = report(await runWorldParity(c)) && pass;
+  pass = report(await runWorldParity({ ...c, query: '&time=0&freeze=1' })) && pass;
 }
 console.log(pass ? 'gas-giant parity: PASS' : 'gas-giant parity: FAIL');

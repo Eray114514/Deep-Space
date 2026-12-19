@@ -1,118 +1,12 @@
-import { RING_NOISE_GLSL } from './ring-optics.js';
+import { makeGiantDeck, updateGiantLighting } from './giant-deck.js';
 import { GiantEnvironment } from './giant-environment.js';
 import { updateGiantVolume } from './giant-volume.js';
-import { giantBelts } from './giant-cloud-belts.js';
 import * as THREE from 'three';
-import { makeRng } from './rng.js';
-import { webgpuPort } from './webgpu/registry.js';
 import { resolveAtmosphereModel } from './atmosphere-chemistry.js';
 import { makeAtmosphereMaterialWebGL } from './atmosphere-webgl.js';
-import {
-  buildPlanetaryRing, RING_SHADOW_GLSL, ringShadowUniforms, bindRingShadow,
-} from './rings.js';
+import { buildPlanetaryRing, bindRingShadow } from './rings.js';
 
 const _camLocal = new THREE.Vector3();
-const _rotM4 = new THREE.Matrix4();
-const _meshM4 = new THREE.Matrix4();
-const _yAxis = new THREE.Vector3(0, 1, 0);
-
-function makeBands(seed, type) {
-  if (typeof document === 'undefined') return null;
-  const rand = makeRng(`${seed}:gas-bands`);
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024; canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-  const ice = type === 'iceGiant';
-  const palette = ice
-    ? [[30, 104, 150], [51, 151, 192], [117, 205, 222], [25, 80, 133]]
-    : [[173, 118, 73], [224, 190, 133], [121, 83, 63], [235, 220, 181], [190, 145, 99]];
-  let y = 0;
-  while (y < canvas.height) {
-    const band = 7 + rand() * 34;
-    const c = palette[Math.floor(rand() * palette.length)];
-    const g = ctx.createLinearGradient(0, y, 0, y + band);
-    const shade = () => Math.round((rand() - 0.5) * 24);
-    const col = (k = 0) => `rgb(${Math.max(0, c[0] + k)},${Math.max(0, c[1] + k)},${Math.max(0, c[2] + k)})`;
-    g.addColorStop(0, col(shade())); g.addColorStop(0.5, col(shade())); g.addColorStop(1, col(shade()));
-    ctx.fillStyle = g; ctx.fillRect(0, y, canvas.width, band + 1); y += band;
-  }
-  // Long-lived anticyclonic storms provide scale and a recognisable landmark.
-  for (let i = 0; i < (ice ? 2 : 5); i++) {
-    const x = rand() * canvas.width, sy = canvas.height * (0.2 + rand() * 0.6);
-    const rx = 34 + rand() * 95, ry = rx * (0.22 + rand() * 0.18);
-    ctx.save(); ctx.translate(x, sy); ctx.scale(1, ry / rx);
-    const g = ctx.createRadialGradient(0, 0, 2, 0, 0, rx);
-    g.addColorStop(0, ice ? 'rgba(220,245,255,.85)' : 'rgba(177,65,43,.85)');
-    g.addColorStop(0.65, ice ? 'rgba(56,133,177,.45)' : 'rgba(227,172,116,.45)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    for (const shift of [-canvas.width, 0, canvas.width]) {
-      ctx.translate(shift, 0);
-      ctx.beginPath(); ctx.arc(0, 0, rx, 0, Math.PI * 2); ctx.fill();
-      ctx.translate(-shift, 0);
-    }
-    ctx.restore();
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.anisotropy = 4;
-  return texture;
-}
-
-function installGasGiantRingShadow(material, gasGiant) {
-  const shadowUniforms = {
-    ...ringShadowUniforms(),
-    uGasViewToLocal: { value: new THREE.Matrix3() },
-    uGasMeshToGroup: { value: new THREE.Matrix3() },
-  };
-  material.userData.ringShadowUniforms = shadowUniforms;
-  const previousRender = material.onBeforeRender;
-  material.onBeforeRender = function (renderer, scene, camera, ...args) {
-    previousRender?.call(this, renderer, scene, camera, ...args);
-    _rotM4.makeRotationFromQuaternion(gasGiant._invFrame).multiply(camera.matrixWorld);
-    shadowUniforms.uGasViewToLocal.value.setFromMatrix4(_rotM4);
-    _meshM4.makeRotationAxis(_yAxis, gasGiant.mesh?.rotation?.y || 0);
-    shadowUniforms.uGasMeshToGroup.value.setFromMatrix4(_meshM4);
-    bindRingShadow(shadowUniforms, gasGiant);
-  };
-  material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, shadowUniforms);
-    material.userData.shader = shader;
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>
-        uniform mat3 uGasMeshToGroup;
-        varying vec3 vGasLocalPos;`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vGasLocalPos = uGasMeshToGroup * position;`);
-    const lights = THREE.ShaderChunk.lights_fragment_begin
-      .replace(
-        'getDirectionalLightInfo( directionalLight, directLight );',
-        `getDirectionalLightInfo( directionalLight, directLight );
-        if (directLight.visible && uRingShadowEnabled > 0.5) {
-          vec3 localLightDir = normalize(uGasViewToLocal * directLight.direction);
-          directLight.color *= ringShadowTransmission(vGasLocalPos, localLightDir);
-        }`,
-      )
-      .replace(
-        'getPointLightInfo( pointLight, geometryPosition, directLight );',
-        `getPointLightInfo( pointLight, geometryPosition, directLight );
-        if (directLight.visible && uRingShadowEnabled > 0.5) {
-          vec3 localLightDir = normalize(uGasViewToLocal * directLight.direction);
-          directLight.color *= ringShadowTransmission(vGasLocalPos, localLightDir);
-        }`,
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>
-        uniform mat3 uGasViewToLocal;
-        varying vec3 vGasLocalPos;
-        ${RING_SHADOW_GLSL}
-        ${RING_NOISE_GLSL}`)
-      .replace('#include <map_fragment>', giantBelts(false))
-      .replace('#include <lights_fragment_begin>', lights);
-  };
-  material.customProgramCacheKey = () => 'gas-giant-ring-shadow-v1';
-}
 
 export class GasGiant {
   constructor({
@@ -121,7 +15,7 @@ export class GasGiant {
   }) {
     this.seed = seed; this.name = name; this.catalogName = catalogName;
     this.type = type; this.isGasGiant = true; this.isMoon = false; this.landable = false;
-    this.environment = new GiantEnvironment(seed, type, radius);
+    this.environment = new GiantEnvironment(seed, type, radius, equilibriumK);
     this.air = {};
     this.atmosphere = atmosphere;
     this.equilibriumK = Number.isFinite(equilibriumK) ? equilibriumK : null;
@@ -139,13 +33,8 @@ export class GasGiant {
     this.atmoColor = new THREE.Color(atmoModel.appearance.atmoHex);
     this.pal = { land: [{ c: this.skyColor.clone().multiplyScalar(0.35) }, { c: this.skyColor.clone() }, { c: this.skyColor.clone().multiplyScalar(0.55) }] };
     this.group = new THREE.Group(); this.group.name = `gas-giant:${name}`;
-    this.terrainMaterial = new THREE.MeshStandardMaterial({
-      map: makeBands(seed, type), roughness: 0.82, metalness: 0,
-      color: 0xffffff, transparent: fadeIn, opacity: this.appear,
-    });
-    this.terrainMaterial.userData.shader = null;
-    installGasGiantRingShadow(this.terrainMaterial, this);
-    webgpuPort('gas-giant')?.(this.terrainMaterial);
+    this.sunDirLocal = new THREE.Vector3(0, 1, 0); this.sunDirWorld = new THREE.Vector3(0, 1, 0);
+    this.terrainMaterial = makeGiantDeck(this, fadeIn);
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 192, 128), this.terrainMaterial);
     this.mesh.receiveShadow = true; this.group.add(this.mesh);
 
@@ -169,10 +58,9 @@ export class GasGiant {
       this.ringNormalLocal = this.ring.normalLocal;
       this.group.add(this.ring.mesh);
       this.group.add(this.ring.debris.mesh);
-      bindRingShadow(this.terrainMaterial.userData.ringShadowUniforms, this);
+      bindRingShadow(this.terrainMaterial.uniforms, this);
     }
 
-    this.sunDirLocal = new THREE.Vector3(0, 1, 0); this.sunDirWorld = new THREE.Vector3(0, 1, 0);
     this.frameOrientation = new THREE.Quaternion(); this._invFrame = new THREE.Quaternion();
     this.lod = { countChunks: () => 0 };
     if (this.appear < 1) this.applyAppear();
@@ -187,7 +75,7 @@ export class GasGiant {
       for (const source of this.stellarLightField.sources) {
         source.localDirection.copy(source.worldDirection).applyQuaternion(this._invFrame);
       }
-      this.setStellarLights(this.stellarLightField);
+      this.syncLocalLights();
     } else {
       const u = this.hazeMaterial.uniforms;
       u.sunDir.value.copy(this.sunDirLocal);
@@ -219,6 +107,9 @@ export class GasGiant {
       })),
       dominantIndex: 0,
     };
+    this.syncLocalLights();
+  }
+  syncLocalLights() {
     const primary = this.stellarLightField.sources[0];
     const secondary = this.stellarLightField.sources[1] || null;
     this.sunDirWorld.copy(primary.worldDirection);
@@ -240,6 +131,11 @@ export class GasGiant {
   }
   setEclipseOccluder(occluder = null) {
     const u = this.hazeMaterial.uniforms;
+    const block = this.terrainMaterial.uniforms.uOcculter.value;
+    if (occluder) {
+      const c = occluder.centerLocal;
+      block.set(c.x / this.R, c.y / this.R, c.z / this.R, occluder.radius / this.R);
+    } else block.w = 0;
     if (!occluder) { u.uEclipseEnabled.value = 0; return; }
     u.uEclipseCenter.value.copy(occluder.centerLocal);
     u.uEclipseRadius.value = Math.max(1, occluder.radius || 1);
@@ -253,16 +149,19 @@ export class GasGiant {
   altitudeAt(worldOffset) { return worldOffset.length() - this.R; }
   setWeatherTime(hours) {
     this.environment.setTime(hours);
+    this.terrainMaterial.uniforms.uPhase.value = this.environment.phase;
   }
   cloudTransit(worldOffset) {
     return this.environment.sample(this.worldOffsetToLocal(worldOffset, _camLocal), null, this.air).immersion;
   }
   applyAppear() {
-    this.terrainMaterial.opacity = this.appear;
+    this.terrainMaterial.uniforms.uAppear.value = this.appear;
     this.hazeMaterial.uniforms.density.value = this.appear;
     this.ring?.setOpacity(this.appear);
   }
-  update(camWorld, dt, _focused, animDt = dt) {
+  update(camWorld, dt, focused, animDt = dt) {
+    // Only the active body receives the current eclipse candidate.
+    if (!focused && this.terrainMaterial.uniforms.uOcculter.value.w) this.setEclipseOccluder();
     // The ephemeris already rotates the group in its body frame.
     if (camWorld) {
       this.worldOffsetToLocal(camWorld, _camLocal);
@@ -274,10 +173,11 @@ export class GasGiant {
       this.ring?.update(null, animDt);
     }
     if (this.appear < 1) { this.appear = Math.min(1, this.appear + dt / 1.2); this.applyAppear(); }
+    updateGiantLighting(this);
     updateGiantVolume(this, camWorld ? _camLocal : null);
   }
   dispose() {
-    this.mesh.geometry.dispose(); this.terrainMaterial.map?.dispose(); this.terrainMaterial.dispose();
+    this.mesh.geometry.dispose(); this.terrainMaterial.dispose();
     this.haze.geometry.dispose(); this.hazeMaterial.dispose();
     this.volume?.geometry.dispose();
     this.volume?.material.dispose();

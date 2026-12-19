@@ -42,6 +42,38 @@ for (const type of ['gasGiant', 'iceGiant']) {
   near(distanceToExit(pole, pole.clone().negate(), giant.R), 2 * giant.R);
   near(distanceToExit(new Vector3(giant.R * .6, 0, 0), direction, giant.R), .8 * giant.R);
   assert.equal(distanceToExit(centre, centre, giant.R), null);
+  const weather = env.weather;
+  const snapshot = () => weather.storms.flatMap(s => [...s.center.toArray(), ...s.shape.toArray()]);
+  const initial = snapshot();
+  const clone = new GiantEnvironment('descent', type, giant.R);
+  const primary = weather.storms[0];
+  const checkEye = () => {
+    const location = primary.axis.clone().multiplyScalar(giant.R);
+    const sample = env.sample(location, direction);
+    assert.equal(sample.storm, primary.id);
+    assert.ok(sample.eye > .8 && sample.cloudHeight > 0);
+    near(primary.axis.length(), 1);
+    near(primary.axis.dot(primary.north), 0);
+    near(sample.wind.dot(primary.axis), 0);
+    const flank = primary.axis.clone().addScaledVector(primary.north, primary.center.w * primary.aspect)
+      .normalize().multiplyScalar(giant.R);
+    const wall = env.sample(flank, direction);
+    assert.ok(wall.cloudHeight < sample.cloudHeight - 2000);
+    assert.ok(wall.coverage > sample.coverage && wall.condensate > sample.condensate);
+    assert.ok(wall.density > sample.density && wall.extinction > sample.extinction);
+  };
+  checkEye();
+  for (const t of [0, 2.45, 600, 1234567.89, -35]) {
+    env.setTime(t);
+    const at = snapshot();
+    env.setTime(t);
+    assert.deepEqual(snapshot(), at);
+    clone.setTime(t);
+    assert.deepEqual(clone.weather.storms[0].center, primary.center);
+    checkEye();
+  }
+  env.setTime(0);
+  assert.deepEqual(snapshot(), initial);
   const tower = new Vector3(-giant.R, 0, 0);
   const before = env.sample(tower, direction);
   env.setTime(30);
@@ -50,6 +82,24 @@ for (const type of ['gasGiant', 'iceGiant']) {
   assert.deepEqual(env.sample(tower, direction), before);
   const across = env.sample(tower.clone().setZ(-1e-6), direction);
   near(across.cloudHeight, before.cloudHeight, 1e-5);
+  near(across.wind.distanceTo(before.wind), 0);
+  // Opposed jets must survive interpolation, even at a seam. At a pole
+  // longitude is undefined but both the weather and tangent flow are finite.
+  const speeds = [];
+  for (let i = -90; i <= 90; i++) {
+    const lat = i * Math.PI / 180;
+    const pos = new Vector3(Math.cos(lat), Math.sin(lat), 0).multiplyScalar(giant.R);
+    const air = env.sample(pos, direction);
+    assert.ok(air.coverage >= 0 && air.coverage <= 1 && air.extinction >= 0);
+    near(air.wind.dot(pos.normalize()), 0);
+    speeds.push(air.wind.z);
+  }
+  assert.ok(Math.max(...speeds) > 100 && Math.min(...speeds) < -100);
+  const farPole = env.sample(pole, direction);
+  const adjacent = env.sample(pole.clone().setX(.001), direction);
+  near(adjacent.wind.distanceTo(farPole.wind), 0, 1e-4);
+  near(adjacent.cloudHeight, farPole.cloudHeight, .001);
+  assert.notDeepEqual(new GiantEnvironment('other', type, giant.R).weather.profile, weather.profile);
 }
 
 for (const hz of [30, 60, 120]) {

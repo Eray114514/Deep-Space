@@ -1,15 +1,17 @@
 import * as THREE from 'three';
 import { smoothstep } from './noise.js';
+import { GiantWeather } from './giant-weather.js';
 import { makeRng } from './rng.js';
 
 // Signed height is measured from the reference radius. The visible bank
 // can deviate from it by kilometres. Neither one is a collision surface.
 // Use directions, not longitude, so both poles and the date line are regular.
 export class GiantEnvironment {
-  constructor(seed, type, radius) {
+  constructor(seed, type, radius, temperature) {
     this.radius = radius;
     this.ice = type === 'iceGiant';
     this.seed = makeRng(seed + ':giant-weather')() * 6.28318530718;
+    this.weather = new GiantWeather(seed, this.ice, temperature);
     this.setTime(0);
   }
 
@@ -18,6 +20,7 @@ export class GiantEnvironment {
   }
 
   setTime(hours) {
+    this.weather.setTime(hours);
     this.phase = this.seed + (hours * 0.27) % (2 * Math.PI);
   }
 
@@ -48,11 +51,11 @@ export class GiantEnvironment {
     const f = r / R;
     const inv = 1 / Math.max(r, 1);
     const x = local.x * inv, y = local.y * inv, z = local.z * inv;
-    // Keep in sync with giantTop in giant-volume-shaders.js. Taper away the
-    // weather coordinate long before the reference frame degenerates.
-    const jets = Math.sin(y * 39 + 1.8 * Math.sin(x * 9 + z * 5 + this.phase) + this.seed);
-    const ridge = Math.sin(z * 21 - x * 7 + y * 16 - this.phase);
-    const cloudOffset = (jets * 0.0021 + ridge * 0.0013) * smoothstep(0.86, 0.98, f);
+    const influence = smoothstep(.65, .98, f);
+    const cloudOffset = this.weather.sample(x, y, z, out) * smoothstep(.86, .98, f);
+    out.eye *= influence;
+    out.vorticity *= influence;
+    if (!influence) out.storm = null;
     out.height = r - R;
     out.cloudHeight = out.height - R * cloudOffset;
     const h = out.cloudHeight / R;
@@ -60,11 +63,10 @@ export class GiantEnvironment {
       : f > 0.82 ? 'storm' : f > 0.23 ? 'deep' : 'core';
     out.upWeight = this.upWeight(out.height);
     out.immersion = 1 - smoothstep(-0.006, 0.018, h);
-    out.extinction = (out.immersion * 175 + (1 - smoothstep(0.6, 0.99, f)) * 120) / R;
+    out.density = 1 + (out.density - 1) * influence;
+    out.extinction = (out.immersion * 175 * out.density + (1 - smoothstep(0.6, 0.99, f)) * 120) / R;
     out.sunlight = smoothstep(-0.022, 0.005, h);
-    const wind = (this.ice ? 330 : 185) * (jets + 0.28 * ridge)
-      * smoothstep(0.64, 0.99, f) * (1 - smoothstep(0, 0.055, h));
-    (out.wind ??= new THREE.Vector3()).set(z * wind, 0, -x * wind);
+    out.wind.multiplyScalar((this.ice ? 330 : 185) * influence * (1 - smoothstep(0, .055, h)));
     out.exit = direction ? distanceToExit(local, direction, R) : null;
     return out;
   }

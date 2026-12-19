@@ -4,10 +4,14 @@ import { startServer } from './server.js';
 import { resolveSystemChromePath } from './browser.js';
 
 // node tools/giant-flight.js [--ice] [--renderer webgl] [--flight|--brake|--manual] [--impact 0.6]
+// --weather [--bare] for the fixed chart, --brake --landmark 0 --live for an actual round trip.
 const args = process.argv.slice(2);
 const opt = (key, fallback) => args.includes('--' + key) ? args[args.indexOf('--' + key) + 1] : fallback;
 const out = opt('out', 'test-results/giant-flight');
 const ice = args.includes('--ice');
+const bare = args.includes('--bare');
+const weather = args.includes('--weather');
+const target = Number(opt('landmark', weather ? 0 : -1));
 const renderer = opt('renderer', 'webgpu');
 const impact = Number(opt('impact', 0));
 const flight = args.includes('--flight') || args.includes('--brake');
@@ -22,34 +26,86 @@ const browser = await chromium.launch({
 const viewport = { width: 1600, height: 900 };
 const page = await browser.newPage({ viewport, recordVideo: record ? { dir: out, size: viewport } : undefined });
 const errors = [], report = [];
-page.on('pageerror', e => { if (errors.length < 6) errors.push(e.stack ?? e.message); });
+const onError = message => {
+  if (errors.length >= 6) return;
+  console.error(message.slice(0, 900));
+  errors.push(message);
+};
+page.on('pageerror', e => onError(e.stack ?? e.message));
 page.on('console', m => {
-  if (errors.length < 6 && /GPUValidationError|validation error|invalid shader|compilation failure|Error while parsing WGSL|WebGLProgram: Shader Error|shader compilation|INVALID_OPERATION: useProgram|program not valid/i.test(m.text())) errors.push(m.text());
+  if (errors.length < 6 && /GPUValidationError|validation error|invalid shader|compilation failure|Error while parsing WGSL|WebGLProgram: Shader Error|shader compilation|INVALID_OPERATION: useProgram|program not valid/i.test(m.text())) onError(m.text());
 });
 const shot = name => page.screenshot({ path: out + '/' + name + '.jpg', type: 'jpeg', quality: 95 });
 try {
   const params = new URLSearchParams({ nohero: '1', shaderchecks: '1', quality: 'ultra',
     fsr: 'native', renderer, time: '0', freeze: args.includes('--live') ? '0' : '1' });
+  if (args.includes('--diagnose')) await page.addInitScript(() => {
+    const schedule = window.requestIdleCallback.bind(window);
+    window.slowIdle = [];
+    window.requestIdleCallback = (fn, options) => schedule(deadline => {
+      const start = performance.now();
+      fn(deadline);
+      const cost = performance.now() - start;
+      if (cost > 7) window.slowIdle.push([start, cost, deadline.didTimeout, String(fn).slice(0, 130)]);
+    }, options);
+  });
   await page.goto('http://127.0.0.1:' + port + '/?' + params);
   await page.waitForFunction('window.NMS && NMS.booted && NMS.startupGates().systemBuilt && NMS.frame()>10',
     null, { timeout: 180000 });
   const actual = await page.evaluate(() => NMS.stats().rendererBackend);
   if (actual !== (renderer === 'webgl' ? 'webgl2' : renderer)) throw Error('Unexpected renderer ' + actual);
-  const body = await page.evaluate(({ ice, impact }) => {
+  const body = await page.evaluate(({ ice, impact, bare, target }) => {
     NMS.setAdaptiveQualityLocked(true);
     NMS.resetAdaptiveQuality();
     const { universe, nav, spaceCtl, ship } = NMS._internals;
     const id = ice ? 'MW-0001' : 'MW-0002';
-    const star = universe.nearStarsList.find(s => s.id === id);
+    const star = universe.starById(id);
     nav.pos.copy(star.pos).add(new NMS._THREE.Vector3(0, 0, 3e11));
     const sys = universe.setSystem(star, false, { fadeInPlanets: false });
-    const bodyId = ice ? 'planet-3' : 'planet-7';
+    const bodyId = ice ? (bare ? 'planet-4' : 'planet-3') : (bare ? 'planet-6' : 'planet-7');
     sys.buildBody(bodyId);
     const i = sys.planets.findIndex(p => p.bodyId === bodyId);
     const p = sys.planets[i];
     NMS.shipVisible(true);
     NMS.teleport(i, 2);
     window.testGiant = p;
+    const storm = p.environment.weather.storms[target];
+    if (target >= 0) {
+      if (!storm || Boolean(p.ring) === bare) throw Error('Weather fixture changed');
+      let best = -2, time = 0;
+      for (let k = 0; k < 32; k++) {
+        const hour = p.spec.rotationPeriodHours * k / 32;
+        NMS.setTime(hour);
+        const mu = storm.axis.dot(p.sunDirLocal);
+        if (mu > best) { best = mu; time = hour; }
+      }
+      NMS.setTime(time);
+      window.testStorm = storm;
+      window.stormPose = (h, angle = 'eye') => {
+        const T = NMS._THREE;
+        const axis = storm.axis.clone();
+        let up = new T.Vector3(0, 1, 0);
+        if (angle === 'polar') {
+          axis.set(0, Math.sign(p.sunDirLocal.y), 0).lerp(p.sunDirLocal, .22).normalize();
+          up = p.sunDirLocal.clone();
+        } else if (angle === 'rim') {
+          axis.crossVectors(p.sunDirLocal, up).normalize().lerp(p.sunDirLocal, .17);
+          axis.y += .35;
+          axis.normalize();
+        } else if (angle === 'eclipse' || angle === 'disk') {
+          axis.copy(p.sunDirLocal);
+          if (angle === 'disk') axis.y += .29;
+          axis.normalize();
+        }
+        const idx = sys.planets.indexOf(p);
+        NMS.setEclipseFixture(idx, angle === 'eclipse' ? { radius: .15 * p.R } : null);
+        NMS.teleport(idx, h, { dir: axis.toArray() });
+        nav.quat.setFromRotationMatrix(new T.Matrix4().lookAt(p.localOffsetToWorld(axis),
+          new T.Vector3(), p.localOffsetToWorld(up)));
+        ship.shipQuat?.copy(nav.quat);
+        spaceCtl.resetDrive();
+      };
+    }
     window.giantPose = (height, pitch = -Math.PI / 2, offset = 0, side = 1) => {
       const T = NMS._THREE;
       const rad = p.sunDirLocal.clone().add(new T.Vector3(0.31, 0.13, 0.19)).normalize();
@@ -62,9 +118,26 @@ try {
       ship.shipQuat?.copy(nav.quat);
       spaceCtl.resetDrive();
     };
-    return { id, bodyId, radius: p.R, name: p.name, seed: p.seed, impact };
-  }, { ice, impact });
+    return { id, bodyId, radius: p.R, name: p.name, seed: p.seed, impact,
+      stars: sys.starViews.length, storm: storm?.id, start: NMS.time().hours, light: storm?.axis.dot(p.sunDirLocal) };
+  }, { ice, impact, bare, target });
   console.log(actual, body);
+  // A warp or debug relocation can beat the asynchronous WebGPU draw.
+  // Time the first resident deck and wait for it before taking a sighting.
+  const readyAt = await page.evaluate(async () => {
+    const { nodePipeline } = NMS._internals;
+    const start = performance.now(), pacer = nodePipeline.framePacer;
+    if (!pacer) return null;
+    const first = pacer.completed;
+    for (;;) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const variants = nodePipeline.world?.materials?.get(window.testGiant.terrainMaterial)?.pipelines;
+      const elapsed = performance.now() - start;
+      if (pacer.completed > first + 2 && variants && [...variants.values()].some(e => e.pipeline)) return elapsed;
+      if (elapsed > 30000) throw Error('No orbit draw ' + JSON.stringify([NMS.startupGates(), pacer.snapshot()]));
+    }
+  });
+  console.log('Orbit preparation (ms)', readyAt);
   await page.waitForTimeout(3000);
   if (!args.includes('--hud')) await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
   if (manual) {
@@ -96,14 +169,20 @@ try {
     console.log('Conventional thrust and stop', { start, depth, drift });
     report.push({ start, depth, drift });
   } else if (!flight) {
-    const shots = [
+    if (weather) await page.evaluate(() => NMS.shipVisible(false));
+    const shots = weather ? [
+      ['disk', 1.65, 'disk'], ['polar', .95, 'polar'], ['rim', 1.1, 'rim'],
+      ['eclipse', .95, 'eclipse'], ['orbit', 1.1], ['approach', .46], ['handoff', .21],
+      ['vortex', .10], ['cloud', .028], ['inside', -.018],
+    ] : [
       ['orbit', 0.7], ['approach', 0.12], ['skim', 0.023, -0.29], ['tower', 0.004, -0.12],
       ['datum', 0, -0.08], ['inside', -0.04, -0.12], ['storm', -0.16], ['deep', -0.58],
       ['center', -1], ['rise', -0.01, -1.57, 0, -1], ['exit', 0.12, -1.57, 0, -1],
     ];
     for (const [name, ...pose] of shots) {
       if (args.includes('--before') && pose[0] < -0.05) continue;
-      await page.evaluate(p => window.giantPose(...p), pose);
+      await page.evaluate(({ pose, weather }) => weather ? window.stormPose(...pose) : window.giantPose(...pose),
+        { pose, weather });
       await page.waitForTimeout(700);
       const sample = await page.evaluate(async () => {
         const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
@@ -136,10 +215,12 @@ try {
     await page.evaluate(({ impact, brake }) => {
       // Only the starting pose is placed. From here on use the game's
       // normal flight update, key bindings and body-relative frame.
-      window.giantPose(brake ? 0.035 : 0.32, -Math.PI / 2, impact);
+      if (window.testStorm) window.stormPose(.88);
+      else window.giantPose(brake ? 0.035 : 0.32, -Math.PI / 2, impact);
     }, { impact, brake });
     await page.waitForTimeout(1000);
     if (args.includes('--cockpit')) await page.keyboard.press('KeyV');
+    if (target >= 0) await shot('orbit');
     if (brake) {
       await page.keyboard.down('KeyW');
       await page.waitForTimeout(1600);
@@ -148,6 +229,20 @@ try {
     await page.keyboard.press('KeyG');
     await page.waitForFunction('NMS._internals.spaceCtl.cruise', null, { timeout: 5000 });
     console.log('G engaged', Math.round(await page.evaluate(() => performance.now())));
+    // Optional main-thread trace. Keep the peaks and GC attribution only,
+    // never write a large Chrome trace or enable tracing in ordinary runs.
+    const cdp = args.includes('--trace') ? await page.context().newCDPSession(page) : null;
+    const peaks = [];
+    if (cdp) {
+      cdp.on('Tracing.dataCollected', ({ value }) => {
+        for (const e of value) {
+          if (e.name === 'giant-flight-start' || e.dur >= 12000) {
+            peaks.push([e.ts, e.dur, e.name, e.pid, e.tid, e.args?.usedHeapSizeBefore ?? e.args?.data?.url, e.args?.usedHeapSizeAfter ?? e.args?.data?.lineNumber]);
+          }
+        }
+      });
+      await cdp.send('Tracing.start', { categories: 'blink.user_timing,devtools.timeline,v8,toplevel' });
+    }
     const monitor = page.evaluate(async ({ brake }) => {
       const p = window.testGiant;
       const { nav, spaceCtl: ctl, camera, nodePipeline } = NMS._internals;
@@ -158,20 +253,30 @@ try {
       const dir = p.worldOffsetToLocal(new T.Vector3(0, 0, -1).applyQuaternion(nav.quat));
       const fwd = dir.clone(), cur = prev.clone(), cam = camera.quaternion.clone();
       const t0 = await tick(), first = count(), gaps = [], path = [], stalls = [];
+      performance.mark('giant-flight-start');
       let last = t0, prevCount = first, maxGap = 0, worstHeight = 0;
       let minR = Infinity, maxStep = 0, maxTurn = 0, maxSpeed = 0, maxDrift = 0;
-      let switched = false;
+      let switched = false, crossing = null, outbound = null;
       const tasks = [];
       const observer = new PerformanceObserver(list => {
         for (const e of list.getEntries()) tasks.push([(e.startTime - t0) * .001, e.duration]);
       });
       observer.observe({ type: 'longtask' });
       let peakUpload = 0;
+      const warp = nodePipeline?.warp;
+      const spool = window.slowIdle && warp ? { firstUse: null, maxGap: 0, at: null } : null;
       for (;;) {
         const t = await tick(), dt = (t - t0) * 0.001;
         p.worldPositionToLocal(nav.pos, cur);
         const ratio = cur.length() / p.R;
         peakUpload = Math.max(peakUpload, nodePipeline?.world?.uploadBytes || 0);
+        if (spool && dt < 4) {
+          if (warp.enabled && spool.firstUse === null) spool.firstUse = dt;
+          if (prevCount !== count() && t - last > spool.maxGap) {
+            spool.maxGap = t - last;
+            spool.at = dt;
+          }
+        }
         const along = cur.dot(dir) / p.R;
         const step = prev.distanceTo(cur);
         maxStep = Math.max(step, maxStep);
@@ -195,20 +300,39 @@ try {
           last = t;
         }
         if (path.length <= dt * 4) path.push([dt, ratio, along, ctl.speed, ctl.cruise, p.air.layer]);
+        const v = window.testStorm;
+        if (v && ((!crossing && p.air.cloudHeight < 0) || (brake && switched && !outbound && p.air.cloudHeight >= 0))) {
+          // Angular separation in units of the instantaneous semi-minor axis.
+          const error = cur.angleTo(v.axis) / (v.center.w * v.aspect);
+          const hit = { error, hour: NMS.time().hours, id: p.air.storm, eye: p.air.eye };
+          if (crossing) outbound = hit;
+          else crossing = hit;
+        }
         if (ratio < 0.95) switched = true;
-        if (switched && ratio > (brake ? 1.01 : 1.3)) {
+        if (switched && ratio > (brake ? (v ? 1.16 : 1.01) : 1.3)) {
           if (brake ? along > 0 : along < 0) throw Error('Wrong exit hemisphere');
           if (!ctl.cruise) throw Error('G dropped before exit');
           break;
         }
-        if (t - last > 4000 || dt > 240) throw Error('Stalled ' + JSON.stringify(path.slice(-2)));
+        if (t - last > 4000 || dt > 320) throw Error('Stalled ' + JSON.stringify(path.slice(-2)));
       }
       observer.disconnect();
       gaps.sort((a, b) => a - b);
+      if (window.slowIdle) {
+        const idle = window.slowIdle.filter(e => e[0] > t0);
+        for (const e of idle) e[0] = (e[0] - t0) * .001;
+        window.slowIdle = idle;
+      }
       return { seconds: (last - t0) * 0.001, frames: count() - first, samples: gaps.length, maxGap, worstHeight,
         p95: gaps[Math.floor(gaps.length * .95)], p99: gaps[Math.floor(gaps.length * .99)],
-        over50: stalls.length, minR, maxStep, maxTurn, maxDrift, maxSpeed, peakUpload, tasks, path, stalls };
+        over50: stalls.length, minR, maxStep, maxTurn, maxDrift, maxSpeed, crossing, outbound, peakUpload, spool, tasks, path, stalls };
     }, { brake });
+    if (target >= 0) {
+      for (const [name, ratio] of [['inbound', .39], ['handoff', .2], ['close', .09], ['entry', -.02]]) {
+        await page.waitForFunction(h => NMS.alt() < window.testGiant.R * h, ratio, { timeout: 95000 });
+        await shot(name);
+      }
+    }
     if (brake) {
       await page.waitForFunction('NMS.alt() < -window.testGiant.R * .07', null, { timeout: 60000 });
       await page.keyboard.press('KeyX');
@@ -226,6 +350,22 @@ try {
           if (performance.now() - t0 > 10000) throw Error('Steering blocked');
           await new Promise(resolve => requestAnimationFrame(resolve));
         }
+        // Track the moving eye from below with small pointer corrections.
+        const v = window.testStorm, p = window.testGiant;
+        if (!v) return;
+        const stick = spaceCtl.steerInput, rate = spaceCtl.angularVelocity;
+        const clamp = x => Math.max(-.68, Math.min(.68, x));
+        for (;;) {
+          const direction = p.localPositionToWorld(v.axis.clone().multiplyScalar(p.R))
+            .sub(nav.pos).normalize().applyQuaternion(nav.quat.clone().invert());
+          const yaw = Math.atan2(direction.x, -direction.z);
+          const pitch = Math.asin(direction.y);
+          const x = clamp(yaw * 5 + .32 * rate.y), y = clamp(-pitch * 5 + .32 * rate.x);
+          spaceCtl.captureSteering((x - stick.x) / .0034, (y - stick.y) / .0034, .0034);
+          if (Math.hypot(yaw, pitch) < .003 && rate.length() < .009) break;
+          if (performance.now() - t0 > 14000) throw Error('Could not reacquire storm');
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        }
       });
       await page.waitForTimeout(1300);
       await page.keyboard.press('KeyG');
@@ -240,10 +380,29 @@ try {
       await shot('eta');
     }
     const result = await monitor;
+    if (cdp) {
+      const done = new Promise(resolve => cdp.once('Tracing.tracingComplete', resolve));
+      await cdp.send('Tracing.end');
+      await done;
+      const mark = peaks.find(e => e[2] === 'giant-flight-start');
+      if (!mark) throw Error('Missing trace time origin');
+      const trace = peaks.filter(e => e[3] === mark[3] && e[4] === mark[4])
+        .map(([ts, dur, name, , , start, end]) => [(ts - mark[0]) / 1e6, dur / 1000, name, start, end]);
+      await writeFile(out + '/trace.json', JSON.stringify(trace, null, 2));
+    }
+    if (args.includes('--diagnose')) {
+      await writeFile(out + '/idle.json', JSON.stringify(await page.evaluate(() => window.slowIdle), null, 2));
+    }
     const { path, stalls, ...metrics } = result;
     console.log(JSON.stringify(metrics));
     report.push(result);
     await shot('emerged');
+    if (target >= 0) {
+      const hits = brake ? [result.crossing, result.outbound] : [result.crossing];
+      if (!hits.every(hit => hit && hit.id === body.storm && hit.error < .05 && hit.eye > .65)) {
+        throw Error('Storm registration failed ' + JSON.stringify(hits));
+      }
+    }
     if (result.maxStep > 4000 || result.maxTurn > 0.25 || result.maxSpeed < 20000
         || (!brake && (Math.abs(result.minR - impact) > .003 || result.maxDrift > .01))) {
       throw Error('Unexpected motion discontinuity');
@@ -252,7 +411,7 @@ try {
   if (errors.length) throw Error(errors.join('\n'));
   const version = await page.evaluate(() => NMS.version);
   await writeFile(out + '/report.json', JSON.stringify({ actual, version, viewport, parameters: Object.fromEntries(params),
-    args, body, report }, null, 2));
+    args, body, readyAt, report }, null, 2));
 } finally {
   if (errors.length) console.log(errors);
   await page.close();
