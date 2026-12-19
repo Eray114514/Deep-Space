@@ -14,6 +14,23 @@ try {
     const ctx = new OfflineAudioContext(2, 22050 * 9, 22050);
     const fx = new ProceduralSfx();
     fx.attach(ctx, ctx.destination, 0.9);
+    fx.prewarm(['wind', 'rain', 'thunder', 'rifle_shot']);
+    const first = fx.buffer('wind', 0);
+    const start = performance.now();
+    while (fx.worker) {
+      if (performance.now() - start > 10000) throw Error('Audio prewarm stalled');
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    if (fx.buffer('wind', 0) !== first) throw Error('Worker replaced a live buffer');
+    const { synthesizeSound } = await import('/src/audio/sfx.js');
+    for (const name of ['rain', 'thunder', 'rifle_shot']) {
+      const pcm = synthesizeSound(name, 0), buffer = fx.buffers.get(name + '#0');
+      if (!buffer || buffer.sampleRate !== pcm.sr || buffer.numberOfChannels !== pcm.ch.length
+          || pcm.ch.some((samples, i) => {
+            const cached = buffer.getChannelData(i);
+            return cached.length !== samples.length || cached.some((v, k) => Math.abs(v - samples[k]) > 1e-6);
+          })) throw Error('SFX worker mismatch for ' + name);
+    }
     const flight = Object.assign(Object.create(FlightAudio.prototype),
       { ready: true, ctx, master: ctx.destination, sfx: fx });
     const body = {};

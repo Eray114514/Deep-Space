@@ -1,7 +1,6 @@
 // Plays procedural synthesized sounds (sfx-generators.js + weapon-sfx.js) on the
 // game's AudioContext: renders lazily, caches one AudioBuffer per variant, rotates
-// variants, caps voices per sound, and pre-renders a warm list during idle
-// time so the first shot never stalls the frame.
+// variants, caps voices per sound, and pre-renders a warm list on a short-lived worker.
 import { renderSound, SOUND_TABLE } from './sfx-generators.js';
 import { renderWeaponSound, WEAPON_SOUND_TABLE } from '../weapons/weapon-sfx.js';
 import { makeRng } from '../rng.js';
@@ -10,17 +9,16 @@ function lookupSoundDef(name) {
   return SOUND_TABLE[name] || WEAPON_SOUND_TABLE[name] || null;
 }
 
-function synthesizeSound(name, variant) {
+export function synthesizeSound(name, variant) {
   if (SOUND_TABLE[name]) return renderSound(name, variant);
   if (WEAPON_SOUND_TABLE[name]) return renderWeaponSound(name, variant);
   return null;
 }
 
-const idle = (fn) => (typeof requestIdleCallback === 'function'
-  ? requestIdleCallback(fn, { timeout: 400 }) : setTimeout(fn, 16));
-
 export class ProceduralSfx {
   constructor() {
+    this.warmQueue = new Set();
+    this.worker = null;
     this.ctx = null;
     this.bus = null;
     this.buffers = new Map();   // `${name}#${variant}` -> AudioBuffer
@@ -39,29 +37,60 @@ export class ProceduralSfx {
     this.bus.connect(destination);
   }
 
-  // Render the listed sounds (all variants) one per idle slice.
+  // A timed-out idle callback has no budget. Synthesising a whole storm
+  // or rifle tail there can stall flight for tens of milliseconds.
   prewarm(names) {
-    const queue = [];
+    if (!this.ctx) return;
     for (const name of names) {
       const def = lookupSoundDef(name);
-      if (def) for (let v = 0; v < (def.n || 1); v++) queue.push([name, v]);
+      if (def) for (let v = 0; v < (def.n || 1); v++) {
+        const key = name + '#' + v;
+        if (!this.buffers.has(key)) this.warmQueue.add(key);
+      }
     }
-    const step = () => {
-      const job = queue.shift();
-      if (!job) return;
-      this.buffer(job[0], job[1]);
-      idle(step);
+    if (this.worker || !this.warmQueue.size) return;
+    let worker;
+    const fallback = () => {
+      worker?.terminate();
+      if (this.worker !== worker && worker) return;
+      this.worker = null;
+      // Preserve the original lazy path on a host that blocks workers.
+      this.warmQueue.clear();
     };
-    idle(step);
+    const next = () => {
+      const key = this.warmQueue.values().next().value;
+      if (!key || this.ctx.state === 'closed') {
+        worker.terminate();
+        this.worker = null;
+        this.warmQueue.clear();
+        return;
+      }
+      const [name, variant] = key.split('#');
+      worker.onmessage = ({ data }) => {
+        if (worker !== this.worker) return;
+        this.warmQueue.delete(key);
+        if (data && !this.buffers.has(key)) this.cache(key, data);
+        next();
+      };
+      worker.postMessage([name, Number(variant)]);
+    };
+    try {
+      worker = new Worker(new URL('./sfx-worker.js', import.meta.url), { type: 'module' });
+      this.worker = worker;
+      worker.onerror = worker.onmessageerror = fallback;
+      next();
+    } catch { fallback(); }
   }
 
   buffer(name, variant) {
-    const key = `${name}#${variant}`;
-    let buffer = this.buffers.get(key);
-    if (buffer || !this.ctx) return buffer || null;
+    const key = name + '#' + variant;
+    if (this.buffers.has(key) || !this.ctx) return this.buffers.get(key) || null;
     const rendered = synthesizeSound(name, variant);
-    if (!rendered) return null;
-    buffer = this.ctx.createBuffer(rendered.ch.length, rendered.ch[0].length, rendered.sr);
+    return rendered ? this.cache(key, rendered) : null;
+  }
+
+  cache(key, rendered) {
+    const buffer = this.ctx.createBuffer(rendered.ch.length, rendered.ch[0].length, rendered.sr);
     rendered.ch.forEach((data, i) => buffer.copyToChannel(data, i));
     this.buffers.set(key, buffer);
     return buffer;
@@ -205,6 +234,9 @@ export class ProceduralSfx {
   }
 
   dispose() {
+    this.worker?.terminate();
+    this.worker = null;
+    this.warmQueue.clear();
     for (const { src } of this.loops.values()) { try { src.stop(); } catch { /* stopped */ } }
     this.loops.clear();
     this.bus?.disconnect();
