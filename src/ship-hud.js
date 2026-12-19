@@ -1,4 +1,31 @@
+import { DRIVE } from './flight-drive.js';
 import { formatPrompt } from './key-glyphs.js';
+
+const GIANT_LAYERS = {
+  haze: '上层薄雾', cloud: '主云层', storm: '下部对流', deep: '致密流体', core: '核心热流',
+};
+
+function exitEstimate(distance, speed, ctl) {
+  const km = distance >= 10000 ? Math.round(distance / 1000) : (distance / 1000).toFixed(1);
+  let time = distance / speed;
+  // Project the known G acceleration ramp along the current chord. Keep
+  // manual, reversing and coasting estimates tied to actual velocity.
+  if (ctl.cruise && ctl.fieldSpeed > 0 && speed < DRIVE.cruiseLimit) {
+    const ramp = (DRIVE.cruiseLimit - speed) / DRIVE.fieldAccel;
+    const run = .5 * (speed + DRIVE.cruiseLimit) * ramp;
+    time = distance <= run
+      ? 2 * distance / (speed + Math.sqrt(speed * speed + 2 * DRIVE.fieldAccel * distance))
+      : ramp + (distance - run) / DRIVE.cruiseLimit;
+    // The first 2.8 s ease in with smoothstep. Integrate the remaining
+    // shortfall against full acceleration for a long crossing.
+    const u = Math.min(1, (ctl.fieldTime ?? 2.8) / 2.8);
+    if (time > 2.8) time += 2.8 * (.5 - u + u ** 3 - .5 * u ** 4);
+  }
+  const seconds = Math.ceil(time);
+  const eta = seconds >= 3600 ? (seconds / 3600).toFixed(1) + ' h'
+    : seconds > 120 ? Math.ceil(seconds / 60) + ' min' : seconds + ' s';
+  return '  ·  预计出云 ' + km + ' km  /  ' + eta;
+}
 
 const POWER_HELP = '[ALT] + 方向键';
 
@@ -87,6 +114,7 @@ export class ShipHUD {
     this.gun = 100;
     this.drive = document.getElementById('flight-drive');
     this.track = document.getElementById('flight-track');
+    this.course = document.getElementById('giant-course');
     this.scale = 1;
     this.lastWidth = 0;
     this.lastHeight = 0;
@@ -615,6 +643,32 @@ export class ShipHUD {
     document.getElementById('ship-hud-gun')?.classList.toggle('is-gun-low', this.gun < 25);
   }
 
+  // Project the shortest escape direction into the actual camera, including
+  // free look. At the centre every chord is equally short. Never steer.
+  setGiantCourse(air, radial, guide) {
+    const row = this.course;
+    if (!row) return;
+    row.hidden = !air || !GIANT_LAYERS[air.layer];
+    if (row.hidden) return;
+    const label = row.children[0], arrow = row.children[1], exit = row.children[2];
+    // Within half a kilometre the nearest and farthest exits differ by
+    // less than one displayed kilometre. Avoid a 180° flip at zero radius.
+    const centre = radial.lengthSq() < 500 * 500;
+    const trend = centre ? '中心' : air.radialSpeed < -1 ? '下潜' : air.radialSpeed > 1 ? '上浮' : '';
+    const medium = GIANT_LAYERS[air.layer] + (trend ? '  ·  ' + trend : '');
+    if (label.textContent !== medium) label.textContent = medium;
+    const z = radial.z / Math.max(1, radial.length());
+    const show = guide && air.cloudHeight < 0;
+    arrow.hidden = !show || centre || Math.abs(z) > .998;
+    if (!arrow.hidden) arrow.style.transform = 'rotate(' + Math.atan2(radial.x, radial.y).toFixed(3) + 'rad)';
+    const side = centre ? '任意方向' : z > .998 ? '正后方' : z < -.998 ? '正前方'
+      : z > .02 ? '后方' : '前方';
+    const depth = -air.cloudHeight;
+    const range = depth < 1000 ? Math.ceil(depth) + ' m' : Math.round(depth / 1000) + ' km';
+    const target = show ? '最近出口  ' + side + '  ' + range : '';
+    if (exit.textContent !== target) exit.textContent = target;
+  }
+
   // The reticle is the nose. The green pip is the velocity direction in
   // camera space, independent of attitude, free-look and optical zoom.
   setFlightPath(active, v, camera, ctl, hazard, exitDistance = null) {
@@ -633,10 +687,10 @@ export class ShipHUD {
       : ctl.boostLevel > .01 ? '加力' : ctl.throttleInput < -.01 ? '反推'
       : ctl.throttleInput > .01 ? '推进' : Math.abs(ctl.strafeInput) > .01 ? '侧推'
       : Math.abs(ctl.liftInput) > .01 ? '升降' : ctl.atmosphereFactor > .01 ? '滑翔' : '滑行';
-    // Estimate to the reference cloud radius along the current chord.
-    // Avoid a wildly changing ETA under acceleration or braking.
-    const info = exitDistance !== null && ctl.cruise && speed > 30000
-      ? '  ·  预计出云 ' + Math.ceil(exitDistance / speed) + ' s'
+    // Estimate to the receiving cloud deck along the current chord.
+    // A stationary ship has no ETA, even while charging the drive.
+    const info = exitDistance !== null && speed > .5 && !(ctl.braking && exitDistance > stop)
+      ? exitEstimate(exitDistance, speed, ctl)
       : ctl.atmosphereFactor > .01 || speed < 3 ? ''
       : '  ·  ' + (ctl.braking ? ctl.stopTime.toFixed(1) + ' s' : 'X 制动') + '  ' + distance;
     const label = (hazard ? '航迹受阻  ·  ' : '') + mode

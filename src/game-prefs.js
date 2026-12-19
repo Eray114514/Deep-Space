@@ -11,6 +11,7 @@ export const PREF_DEFAULTS = Object.freeze({
     hints: 'auto',          // auto: tutorial lines fade after a few sessions; always; off
     cameraShake: true,      // cockpit throttle and atmosphere shake
     dimLightning: false,
+    giantExit: true,
     autosave: true,
   }),
   display: Object.freeze({

@@ -34,7 +34,11 @@ const centre = new Vector3();
 for (const type of ['gasGiant', 'iceGiant']) {
   const env = new GiantEnvironment('descent', type, giant.R);
   const a = env.sample(centre, direction);
-  near(a.exit, giant.R);
+  near(distanceToExit(centre, direction, giant.R), giant.R);
+  near(env.sample(direction.clone().multiplyScalar(a.exit)).cloudHeight, 0);
+  const nearDeck = direction.clone().multiplyScalar(a.exit - 350);
+  near(env.sample(nearDeck, direction).exit, 350);
+  assert.equal(env.sample(direction.clone().multiplyScalar(a.exit + 350), direction).exit, null);
   near(a.height, -giant.R);
   assert.equal(a.layer, 'core');
   assert.equal(a.wind.length() + a.sunlight + a.upWeight, 0);
@@ -48,6 +52,28 @@ for (const type of ['gasGiant', 'iceGiant']) {
   const snapshot = () => weather.storms.flatMap(s => [...s.center.toArray(), ...s.shape.toArray()]);
   const initial = snapshot();
   const clone = new GiantEnvironment('descent', type, giant.R);
+  const plumeSite = new Vector3(.91 * giant.R, 0, 0);
+  const cell = env.interior, twin = clone.interior;
+  for (let i = 0; i < 80 && !cell.light; i++) {
+    cell.advance(.06, plumeSite);
+    twin.advance(.06, plumeSite, true);
+  }
+  assert.ok(cell.light > 0 && twin.light > 0 && twin.light < cell.light * .1);
+  assert.equal(twin.energy, cell.energy, 'dim lightning must retain thunder');
+  assert.deepEqual(twin.source, cell.source);
+  const anchor = cell.source.clone(), phase = cell.flow;
+  cell.advance(0, plumeSite.clone().addScalar(200));
+  assert.equal(cell.flow, phase);
+  assert.deepEqual(cell.source, anchor);
+  cell.advance(.1, centre);
+  assert.equal(cell.flash.w + cell.energy + cell.light, 0, 'no flash at core');
+  const depths = [.04, .16, .42, .65, .82, 1].map(d =>
+    env.sample(new Vector3(giant.R * (1 - d), 0, 0), direction));
+  assert.deepEqual(depths.map(a => a.layer), ['storm', 'storm', 'deep', 'deep', 'core', 'core']);
+  assert.ok(depths.every((a, i) => a.sunlight === 0 && a.immersion === 1 && a.shearLoad > 0
+    && (!i || a.pressure >= depths[i - 1].pressure)));
+  assert.ok(depths[0].heat === 0 && depths.at(-1).heat > .5);
+  assert.ok(depths[1].wind.length() > 0 && depths.at(-1).wind.length() === 0);
   const primary = weather.storms[0];
   // Look straight into the light across an eye, its collar and the
   // lower deck. The pressure datum must not follow the nearest tower.

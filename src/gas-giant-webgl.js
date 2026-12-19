@@ -179,6 +179,9 @@ export class GasGiant {
       this.ring?.update(null, animDt);
     }
     if (this.appear < 1) { this.appear = Math.min(1, this.appear + dt / 1.2); this.applyAppear(); }
+    if (focused || this.environment.interior.age < 1.25) {
+      this.environment.interior.advance(animDt, focused && camWorld ? _camLocal : null, this.dimLightning);
+    }
     updateGiantLighting(this);
     updateGiantVolume(this, camWorld ? _camLocal : null);
   }

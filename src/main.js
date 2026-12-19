@@ -1366,6 +1366,8 @@ let nearest = null;
 let nearestAlt = Infinity;
 const giantTelemetry = {};
 const giantWind = new THREE.Vector3();
+const giantRadial = new THREE.Vector3();
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let referenceBody = null;
 const referenceBodyPos = new THREE.Vector3();
 // 上一帧 referenceBody 的本体系朝向，用于低空悬停时把飞船挂靠到行星
@@ -3740,6 +3742,10 @@ function captureProgress() {
   }
   const bodyIndex = body ? system.planets.indexOf(body) : -1;
   const base = { systemId: system.star.id, systemName: system.name };
+  // A direction + altitude loses both the centre and the sign of a dive.
+  if (bodyIndex >= 0 && body.isGasGiant && dir.length() < body.R * 1.018) {
+    return { ...base, bodyId: body.bodyId, bodyIndex, bodyName: body.name, mode: 'giant', local: dir.toArray() };
+  }
   if (bodyIndex < 0 || dir.lengthSq() < 1e-12) return { ...base, bodyIndex: 0, mode: 'orbit', dir: null, alt: 2.5 };
   dir.normalize();
   return {
@@ -3768,6 +3774,30 @@ setInterval(() => {
 }, 30000);
 window.addEventListener('pagehide', () => persistProgress('exit', { quiet: true }));
 
+function resumeGiant(save) {
+  const system = universe.system;
+  if (!SAVES_ENABLED || save?.mode !== 'giant' || system?.star.id !== save.systemId) return false;
+  const body = system.bodyById.get(save.bodyId) ?? system.buildBody(save.bodyId, { deferRoots: true });
+  if (!body?.isGasGiant) return false;
+  const local = new THREE.Vector3().fromArray(save.local);
+  if (local.length() > body.R * 1.02) return false;
+  const dir = local.lengthSq() < 1 ? new THREE.Vector3(0, 0, 1) : local.clone().normalize();
+  if (!window.NMS.teleport(system.planets.indexOf(body), 0, { dir: dir.toArray() })) return false;
+  body.localPositionToWorld(local, nav.pos);
+  // Start at rest, facing the nearest exit, including at the origin.
+  lookQuatAt(nav.pos, body.localOffsetToWorld(dir).multiplyScalar(1000).add(nav.pos), nav.quat);
+  ship.shipQuat?.copy(nav.quat);
+  spaceCtl.resetDrive();
+  // The ephemeris advances before controls on the next frame. Bind now
+  // so the first orbital step cannot carry the planet away from the save.
+  prevNavPos.copy(nav.pos);
+  referenceBody = body;
+  referenceBodyPos.copy(body.posUniv);
+  referenceBodyFramePrev.copy(body.frameOrientation);
+  referenceBodyFrameValid = true;
+  return true;
+}
+
 // Title-screen "继续航行": put the ship back where the save says. A save in
 // another system starts at home and jumps there, as the drive would.
 function continueVoyage() {
@@ -3777,8 +3807,10 @@ function continueVoyage() {
   ship.introOffset.set(0, 0, 0);
   universe.system.updateCelestial(celestialClock.hours);
   const sameSystem = save && save.systemId === universe.system.star?.id;
-  const index = sameSystem && universe.system.planets[save.bodyIndex] ? save.bodyIndex : 0;
-  window.NMS.teleport(index, sameSystem ? save.alt : 2.5,
+  const resumed = sameSystem && resumeGiant(save);
+  const index = resumed ? universe.system.planets.indexOf(focusPlanet)
+    : sameSystem && universe.system.planets[save.bodyIndex] ? save.bodyIndex : 0;
+  if (!resumed) window.NMS.teleport(index, sameSystem ? save.alt : 2.5,
     sameSystem && save.dir ? { dir: save.dir, horizon: save.mode === 'surface' } : {});
   const lockAttempt = requestGameplayPointerLock();
   enterFullscreen();
@@ -3791,10 +3823,12 @@ function continueVoyage() {
     ui.showLocation({
       eyebrow: '继续航行 · RESUME',
       title: body.name || universe.system.name,
-      sub: `${save?.mode === 'surface' ? '低空' : '轨道'} · ${universe.system.name}`,
+      sub: `${resumed ? '云内' : save?.mode === 'surface' ? '低空' : '轨道'} · ${universe.system.name}`,
     });
   }
-  if (star) setTimeout(() => { if (state === 'space') warpTo(star); }, 900);
+  if (star) setTimeout(() => {
+    if (state === 'space') warpTo(star, save.mode === 'giant' ? save.bodyId : null, null, null, save);
+  }, 900);
   return lockAttempt;
 }
 
@@ -6457,7 +6491,7 @@ function updateRiftRoute(dt) {
 // curving tunnel, the destination is swapped in out of sight, the tunnel's
 // end light opens from the centre, and the ship brakes onto its target along
 // a straight line it is already facing, so nothing snaps on arrival.
-function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArrival = null) {
+function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArrival = null, resumeSave = null) {
   if (state !== 'space') return;
   ui.beginWarpPower();
   cancelPulseBurst();
@@ -6680,6 +6714,8 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
     }
     ui.endWarpPower();
     ui.showArrival(arrivalDisplayName, universe.system.name, '跃迁抵达');
+    // Wait until the warp tween has released its camera and timeline.
+    if (resumeSave?.mode === 'giant') queueMicrotask(() => resumeGiant(resumeSave));
   }, {
     // Continue advecting fog and lighting at cruise until the first destination
     // frame is ready. Release from this same timeline instant on the next tick.
@@ -8371,7 +8407,8 @@ function updateFrame(rafTs) {
     // While the loading screen covers the canvas, settle finished LOD morphs
     // without waiting 0.7 s per level of invisible geomorph animation.
     const lodDt = !loadingCleared ? 2.0 : dt;
-    p.update(_v, lodDt, p === nearest, FREEZE || photoMode.active ? 0 : dt,sceneBuildBudget);
+    if (p.isGasGiant) p.dimLightning = gamePrefs.get().game.dimLightning || reduceMotion.matches;
+    p.update(_v, lodDt, p === nearest, (p.isGasGiant && paused) || FREEZE || photoMode.active ? 0 : dt,sceneBuildBudget);
     // The destination ocean's first WebGPU production draw can synchronously
     // specialize the full physical water pipeline for nearly a second. During
     // stellar warp the planet is still covered by starflow and atmospheric
@@ -8705,9 +8742,10 @@ function updateFrame(rafTs) {
       view.light.intensity *= air.sunlight * lerp(visibility, 1, smoothstep(0, 0.06, nearestAlt / nearest.R));
     }
     const fill = 1 - air.sunlight;
-    hemi.intensity = lerp(hemi.intensity, 0.22, fill);
-    hemi.color.lerp(_warmA.setRGB(0.42, 0.55, 0.76), fill);
-    hemi.groundColor.lerp(_warmB.setRGB(0.42, 0.25, 0.22), fill);
+    const deep = smoothstep(.008, .035, -nearestAlt / nearest.R);
+    hemi.intensity = lerp(hemi.intensity, .22 + .38 * deep + .42 * air.flash, fill);
+    hemi.color.lerp(_warmA.setRGB(.42, .55, .76).lerp(lightingFrame.skyZenith, deep), fill);
+    hemi.groundColor.lerp(_warmB.setRGB(.42, .25, .22).lerp(lightingFrame.groundBounce, deep), fill);
   }
   if (nearest && !nearest.isGasGiant) {
     const sunElevDot = _v.copy(nav.pos).sub(nearest.posUniv).normalize().dot(nearest.sunDirWorld);
@@ -9047,18 +9085,27 @@ function updateFrame(rafTs) {
   }
   wetBackdrop.enabled = !!(aboardWeather && ship.foregroundOnly && weatherFilm.uGlassWet.value.x > 0);
   const storm = localWeather && activeWeather.flash;
-  const cabin = state === 'shipwalk' ? 1 - 0.73 * ship.rampT : state !== 'walk' && aboardWeather ? 0.85 : 0;
+  const giantAir = nearest?.isGasGiant && nearestAlt < .023 * nearest.R && state === 'space' ? nearest.air : null;
+  const cell = giantAir ? nearest.environment.interior : null;
+  const load = giantAir ? smoothstep(25, 1200, flightSpd) : 0;
+  const cabin = giantAir ? (shipView.isCockpit() ? .84 : .37)
+    : state === 'shipwalk' ? 1 - .73 * ship.rampT : state !== 'walk' && aboardWeather ? .85 : 0;
   const squall = weatherFilm.uSquall.value;
-  const buffet = localWeather && state === 'space' && !ship.hoverMode
+  const buffet = giantAir ? giantAir.shearLoad * (.16 + .76 * load) + .21 * cell.energy
+    : localWeather && state === 'space' && !ship.hoverMode
     ? smoothstep(36, 185, rainMotion.length())
       * clamp(volumeMist * (0.82 + 1.88 * activeWeather.gust) + rain.level * (0.09 + 0.85 * squall), 0, 1) : 0;
   shipView.buffet = THREE.MathUtils.damp(shipView.buffet || 0, buffet, 5, dt);
   audio.weather({
-    dt, body: localWeather ? nearest : null, cabin, covered: Math.max(shelter,rainFrame.leaf || 0), seated: shipView.isCockpit(),
+    dt, body: localWeather || giantAir ? nearest : null, cabin, covered: Math.max(shelter,rainFrame.leaf || 0), seated: shipView.isCockpit(),
     rain: localWeather ? rain.level : 0, turbulence: shipView.buffet, squall,
-    wind: localWeather ? activeWeather.wind.speed * (1 - smoothstep(0.04, 0.2, weatherHeight / nearest.atmoHeight)) : 0,
-    lightning: storm ? activeWeather.lightning : 0, distance: storm?.distance,
-    pan: storm ? rainFrame.flashDir.dot(_rainA.set(1,0,0).applyQuaternion(camera.quaternion)) : 0,
+    pressure: giantAir?.pressure ?? 0,
+    wind: giantAir ? 11 * giantAir.shearLoad + 9 * load * giantAir.immersion
+      : localWeather ? activeWeather.wind.speed * (1 - smoothstep(0.04, 0.2, weatherHeight / nearest.atmoHeight)) : 0,
+    lightning: cell ? cell.energy : storm ? activeWeather.lightning : 0,
+    distance: cell ? cell.distance : storm?.distance,
+    pan: cell ? nearest.localOffsetToWorld(cell.direction, giantWind).dot(_rainA.set(1,0,0).applyQuaternion(camera.quaternion))
+      : storm ? rainFrame.flashDir.dot(_rainA.set(1,0,0).applyQuaternion(camera.quaternion)) : 0,
   });
   weatherEffects.state.shelter = shelter;
   weatherEffects.state.wetness = weatherFilm.uFilm.value.x;
@@ -9223,6 +9270,11 @@ function updateFrame(rafTs) {
     const axis = telemetryBody.worldOffsetToLocal(spaceCtl.travelVelocity, _v2);
     const height = telemetryBody.environment.sample(telemetryBody.worldPositionToLocal(nav.pos, _v),
       axis, giantTelemetry).cloudHeight;
+    if (diving) {
+      giantRadial.subVectors(nav.pos, nearest.posUniv);
+      giantTelemetry.radialSpeed = giantRadial.dot(spaceCtl.travelVelocity) / Math.max(1, giantRadial.length());
+      giantRadial.applyQuaternion(_q.copy(camera.quaternion).invert());
+    }
     altitudeReference = height < 0 ? '云下深度' : '云顶高度';
     telemetryAltitude = Math.abs(height);
   } else if (telemetryBody?.oceanSurface && telemetryAltitude < 100000) {
@@ -9236,6 +9288,7 @@ function updateFrame(rafTs) {
   ui.setAltitude(telemetryAltitude < 2e7 ? Math.max(0, telemetryAltitude) : null, spd, altitudeReference);
   const showDrive = state === 'space' && !pulseBurst && !arrival && !riftRoute && !pendingRoute;
   if (showDrive) flightPath.copy(spaceCtl.travelVelocity).applyQuaternion(_q.copy(camera.quaternion).invert());
+  ui.shipHud.setGiantCourse(showDrive && diving ? giantTelemetry : null, giantRadial, gamePrefs.get().game.giantExit);
   ui.shipHud.setFlightPath(showDrive, flightPath, camera, spaceCtl, structureAhead,
     diving ? giantTelemetry.exit : null);
   ui.setFlightTelemetry({
