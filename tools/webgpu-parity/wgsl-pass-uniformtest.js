@@ -256,4 +256,42 @@ import {
   assert.equal(gone._pipelines.size, 0);
 }
 
+// Pass descriptors are reused. The GPU binding must still change on a
+// resized render target, in-place sampler edits, buffer swaps and new layouts.
+{
+  const device = {
+    createShaderModule: () => ({ getCompilationInfo: async () => ({ messages: [] }) }),
+    createSampler: desc => desc,
+    createBindGroup: ({ entries }) => entries.map(e => e.resource.buffer ?? e.resource),
+  };
+  const page = { texture: { createView: () => ({ width: 10 }) } };
+  const backend = { device, has: () => true, get: () => page };
+  const tex = new THREE.Texture();
+  tex.isRenderTargetTexture = true;
+  const stream = { value: {} };
+  const pass = new WgslPass({ backend }, {
+    code: '', uniforms: { source: { value: tex }, stream },
+    textures: { 1: { uniform: 'source', sampler: true }, 3: { kind: 'buffer', uniform: 'stream' } },
+  });
+  const pipeline = { getBindGroupLayout: () => ({}) };
+  const first = pass._getBindGroup(pipeline);
+  assert.equal(first, pass._getBindGroup(pipeline));
+  tex.wrapS = THREE.RepeatWrapping;
+  const repeated = pass._getBindGroup(pipeline);
+  assert.equal(repeated[1].addressModeU, 'repeat');
+  assert.equal(first[0], repeated[0]);
+  assert.notEqual(first[1], repeated[1]);
+  page.texture = { createView: () => ({ width: 20 }) };
+  const resized = pass._getBindGroup(pipeline);
+  assert.equal(resized[0].width, 20);
+  assert.equal(resized[1], repeated[1]);
+  stream.value = {};
+  const rebound = pass._getBindGroup(pipeline);
+  assert.equal(rebound[2], stream.value);
+  assert.notEqual(rebound, resized);
+  assert.equal(rebound, pass._getBindGroup(pipeline));
+  assert.notEqual(rebound, pass._getBindGroup({ ...pipeline }));
+  pass.dispose();
+}
+
 console.log('wgsl-pass-uniformtest: ALL PASSED');

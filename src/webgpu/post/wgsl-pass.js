@@ -883,7 +883,13 @@ export class WgslPass {
 
     this._pipelines = new Map();
     this._cachedBindGroup = null;
-    this._cachedBindKey = null;
+    this._boundPipeline = null;
+    this._bindEntries = this._bindingSpecs.map(({ binding, role }) => ({
+      binding, resource: role === 'buffer' ? { buffer: null } : null,
+    }));
+    if (this._uniformBuffer) {
+      this._bindEntries.unshift({ binding: this.uniformBinding, resource: { buffer: this._uniformBuffer } });
+    }
     this._disposed = false;
   }
 
@@ -1042,52 +1048,49 @@ export class WgslPass {
   }
 
   _getBindGroup(pipeline) {
-    const keyParts = [pipeline];
-    const entries = [];
-    if (this._uniformBuffer) {
-      entries.push({ binding: this.uniformBinding, resource: { buffer: this._uniformBuffer } });
-      keyParts.push(this._uniformBuffer);
-    }
-
-    for (const spec of this._bindingSpecs) {
+    // Bind groups snapshot their resources on creation. Keep one mutable
+    // descriptor per pass, refreshed even if the input texture object
+    // survives a resize or its filtering changes in place.
+    const entries = this._bindEntries;
+    const offset = this._uniformBuffer ? 1 : 0;
+    for (let i = 0; i < this._bindingSpecs.length; i++) {
+      const spec = this._bindingSpecs[i], entry = entries[i + offset];
       const input = spec.uniform ? this.uniforms[spec.uniform]?.value : spec.texture;
       if (spec.role === 'buffer') {
-        entries.push({ binding: spec.binding, resource: { buffer: input } });
-        keyParts.push(input);
+        if (input === entry.resource.buffer) continue;
+        entry.resource.buffer = input;
       } else if (spec.role === 'texture') {
         const gpuTex = resolveGpuTexture(this.renderer, this.device, input, spec.kind);
-        keyParts.push(gpuTex);
-        if (gpuTex !== spec.boundTexture) {
-          spec.view = gpuTex.createView(spec.viewDescriptor || undefined);
-          spec.boundTexture = gpuTex;
-        }
-        entries.push({
-          binding: spec.binding,
-          resource: spec.view,
-        });
+        if (gpuTex === spec.boundTexture) continue;
+        entry.resource = gpuTex.createView(spec.viewDescriptor || undefined);
+        spec.boundTexture = gpuTex;
       } else {
-        const desc = buildSamplerDescriptor(input, spec.sampler);
-        const sampler = getCachedSampler(this.device, desc);
-        keyParts.push(sampler);
-        entries.push({ binding: spec.binding, resource: sampler });
+        // Explicit overrides may be mutable. Cache only the unmodified
+        // Three texture settings, independent of the texture view.
+        if (!spec.sampler && entry.resource && spec.hasInput === !!input
+            && spec.wrapS === input?.wrapS && spec.wrapT === input?.wrapT && spec.wrapR === input?.wrapR
+            && spec.mag === input?.magFilter && spec.min === input?.minFilter && spec.aniso === input?.anisotropy) continue;
+        const sampler = getCachedSampler(this.device, buildSamplerDescriptor(input, spec.sampler));
+        spec.hasInput = !!input;
+        spec.wrapS = input?.wrapS;
+        spec.wrapT = input?.wrapT;
+        spec.wrapR = input?.wrapR;
+        spec.mag = input?.magFilter;
+        spec.min = input?.minFilter;
+        spec.aniso = input?.anisotropy;
+        if (entry.resource === sampler) continue;
+        entry.resource = sampler;
       }
+      // Invalidate immediately, even if resolving a later input throws.
+      this._cachedBindGroup = null;
     }
-
-    if (
-      this._cachedBindGroup &&
-      this._cachedBindKey &&
-      this._cachedBindKey.length === keyParts.length &&
-      keyParts.every((v, idx) => v === this._cachedBindKey[idx])
-    ) {
-      return this._cachedBindGroup;
-    }
-
-    this._cachedBindKey = keyParts;
+    if (this._cachedBindGroup && pipeline === this._boundPipeline) return this._cachedBindGroup;
     this._cachedBindGroup = this.device.createBindGroup({
       label: `${this.label}.bindGroup`,
       layout: pipeline.getBindGroupLayout(0),
       entries,
     });
+    this._boundPipeline = pipeline;
     return this._cachedBindGroup;
   }
 
@@ -1170,6 +1173,7 @@ export class WgslPass {
     this._uniformBuffer = null;
     this._pipelines.clear();
     this._cachedBindGroup = null;
-    this._cachedBindKey = null;
+    this._boundPipeline = null;
+    this._bindEntries = null;
   }
 }

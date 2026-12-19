@@ -89,31 +89,56 @@ function skipThreeMaterial(material, object) {
   return true;
 }
 
-function hideUnmigrated(roots, hidden, candidates = null) {
-  function check(object) {
+// A world or foreground traversal can skip hundreds of native objects.
+// Retain capacity across frames, but never keep a previous scene alive.
+// Nested views need independent scopes until their render returns.
+class HiddenMaterials {
+  constructor() {
+    this.items = [];
+    this.count = 0;
+    this.check = this.check.bind(this);
+  }
+
+  check(object) {
     const original = object.material;
     if (Array.isArray(original)) {
-      if (!original.some((m) => isWorld(m) || isUnmigrated(m))) return;
-      // Preserve three-managed slots on mixed rigs. Missing group materials
-      // are skipped by the render list. Bone and child mesh traversal continues.
-      object.material = original.map((m) => skipThreeMaterial(m, object) ? undefined : m);
-      hidden.push({ object, original });
+      // Only mixed rigs require a slot mask. Avoid closing over the
+      // object on every visit, including the single-material fast path.
+      let masked = null;
+      for (let i = 0; i < original.length; i++) {
+        if (!skipThreeMaterial(original[i], object)) continue;
+        masked ??= original.slice();
+        masked[i] = undefined;
+      }
+      if (!masked) return;
+      object.material = masked;
+      this.items[this.count++] = { object, original };
     } else if (skipThreeMaterial(original, object)) {
-      hidden.push(object);
+      this.items[this.count++] = object;
     }
   }
-  if (candidates) {
-    for (const object of candidates) if (object.visible) check(object);
-  } else {
-    for (const root of roots) root?.traverseVisible?.(check);
-  }
-  for (const entry of hidden) if (entry.isObject3D) entry.visible = false;
-}
 
-function restoreHidden(hidden) {
-  for (const entry of hidden) {
-    if (entry.isObject3D) entry.visible = true;
-    else entry.object.material = entry.original;
+  hide(scene, candidates = null, targetScene = null) {
+    if (candidates) {
+      for (const object of candidates) if (object.visible) this.check(object);
+    } else {
+      scene?.traverseVisible?.(this.check);
+      targetScene?.traverseVisible?.(this.check);
+    }
+    for (let i = 0; i < this.count; i++) {
+      const entry = this.items[i];
+      if (entry.isObject3D) entry.visible = false;
+    }
+  }
+
+  restore() {
+    for (let i = 0; i < this.count; i++) {
+      const entry = this.items[i];
+      if (entry.isObject3D) entry.visible = true;
+      else entry.object.material = entry.original;
+      this.items[i] = null;
+    }
+    this.count = 0;
   }
 }
 
@@ -164,20 +189,22 @@ export function installUnmigratedMaterialGuard(renderer) {
   }
   const render = renderer.render.bind(renderer);
   const compileAsync = renderer.compileAsync.bind(renderer);
+  const masks = [];
   const renderThree = (scene, camera) => {
     pinShadowPassAlphaTest(scene.overrideMaterial);
-    const hidden = [];
+    const hidden = masks.pop() ?? new HiddenMaterials();
     // The native opaque draw immediately precedes this one. Reuse its
     // visible hierarchy, including objects outside the main camera mask
     // (three may render shadow layers). Compiles and other views traverse.
     const lists = framePipelines.get(renderer)?.world?.colorLists;
     const matched = lists?.scene === scene && lists.camera === camera
       && lists.mask === camera.layers.mask && lists.next === 'transparent';
-    hideUnmigrated([scene], hidden, matched ? lists.materialObjects : null);
     try {
+      hidden.hide(scene, matched ? lists.materialObjects : null);
       return render(scene, camera);
     } finally {
-      restoreHidden(hidden);
+      hidden.restore();
+      masks.push(hidden);
     }
   };
   renderer.render = (scene, camera) => {
@@ -215,12 +242,12 @@ export function installUnmigratedMaterialGuard(renderer) {
       ? renderer._getFrameBufferTarget() : renderer.getOutputRenderTarget());
     const scratch = target?.clone();
     const compileContexts = idleContexts.pop() || new contexts.constructor(renderer);
-    const hidden = [];
+    const hidden = masks.pop() ?? new HiddenMaterials();
     let native;
     try {
       const frame = framePipelines.get(renderer);
       native = frame?.prewarm(scene, camera);
-      hideUnmigrated([scene, targetScene], hidden);
+      hidden.hide(scene, null, targetScene);
       renderer._renderContexts = compileContexts;
       if (scratch) {
         scratch.setSize(1, 1, target.depth);
@@ -244,7 +271,8 @@ export function installUnmigratedMaterialGuard(renderer) {
       renderer.depth = depth;
       renderer.stencil = stencil;
       renderer.setRenderTarget(saved, face, mip);
-      restoreHidden(hidden);
+      hidden.restore();
+      masks.push(hidden);
     }
   };
   renderer.__unmigratedGuard = true;

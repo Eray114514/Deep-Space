@@ -65,6 +65,35 @@ async function render() {
       if (original[i]) originalCovered++;
     }
   }
+  // A nested camera or failed draw must leave the outer mask intact
+  // until its own return. Reuse the same scopes on the next pass.
+  const slots = [port.material, native.material];
+  const mixed = new T.Mesh(plane, slots);
+  const nested = new T.Scene(), child = new T.Mesh(plane, port.material);
+  nested.add(child);
+  scene.add(mixed);
+  const stop = new Error('test early return');
+  const stub = {
+    getRenderTarget: () => null,
+    compileAsync() {},
+    render(view) {
+      if (view === nested) {
+        if (child.visible || port.visible) throw Error('Nested native object drawn twice');
+        return;
+      }
+      this.render(nested, camera);
+      if (port.visible || !child.visible || mixed.material[0] || mixed.material[1] !== native.material) {
+        throw Error('Outer material mask leaked across views');
+      }
+      throw stop;
+    },
+  };
+  installUnmigratedMaterialGuard(stub);
+  for (let i = 0; i < 2; i++) {
+    try { stub.render(scene, camera); }
+    catch (e) { if (e !== stop) throw e; }
+    if (mixed.material !== slots || !port.visible || !child.visible) throw Error('Material restoration failed');
+  }
   foreground.dispose();
   target.dispose();
   return { covered, edges, mismatches, originalCovered, inPlaceCopies, handoffCopies: copies - inPlaceCopies };
@@ -77,7 +106,7 @@ try {
   const errors = [];
   p.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   await p.route('**/resolve.html', r => r.fulfill({ contentType: 'text/html',
-    body: '<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/webgpu":"/vendor/three.webgpu.js"}}</script>' }));
+    body: '<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/webgpu":"/vendor/three.webgpu.js","three/tsl":"/vendor/three.tsl.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>' }));
   await p.goto(`http://127.0.0.1:${port}/resolve.html`);
   const result = await p.evaluate(render);
   console.log(result);
