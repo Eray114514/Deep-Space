@@ -61,6 +61,7 @@ const FARFLORA_LAYOUT = [
   ['uTreeTime', 'f32'],
   ['uRevealTime', 'f32'],
   ['uTreeWind', 'vec4f'],
+  ['uTreeWindAxis', 'vec3f'],
   ['uTreeWindPhase', 'vec2f'],
   ['uTreeSunDir', 'vec3f'],
   ['uTreeSunColor', 'vec3f'],
@@ -93,7 +94,7 @@ const FARFLORA_LAYOUT = [
 
 const PATCH_UNIFORM_KEYS = [
   'uCamL', 'uAltK', 'uTreeTime', 'uRevealTime',
-  'uTreeWind', 'uTreeWindPhase', 'uTreeSunDir',
+  'uTreeWind', 'uTreeWindAxis', 'uTreeWindPhase', 'uTreeSunDir',
   'uTreeSunColor', 'uTreeSkyColor', 'uTreeGroundColor', 'uTreeEnvParams',
   'uBark', 'uBarkMean', 'uTreeSize', 'uTreeFloor', 'uTreeMoss', 'uTreeLod', 'uImpostor', 'uImpostorBall',
   'uCrownShade', 'uTreeOrigin',
@@ -607,7 +608,7 @@ fn deformTreeVertex(
 // shadow pass, where it would make the shade crawl) the leaves flutter.
 // `local` is the vertex in the tree's own metres, `leaf` 1 on foliage.
 const WIND_WGSL = /* wgsl */`
-fn treeWind(local: vec3f, treeBase: vec3f, aRand: f32, crush: f32, leaf: f32, flutter: f32) -> vec3f {
+fn treeWind(local: vec3f, treeBase: vec3f, aRand: f32, crush: f32, leaf: f32, flutter: f32, flow: vec2f) -> vec3f {
   let height = max(U.uTreeSize.x, 1.0);
   let lift = max(local.y, 0.0);
   let t = min(lift / height, 1.25);
@@ -617,22 +618,23 @@ fn treeWind(local: vec3f, treeBase: vec3f, aRand: f32, crush: f32, leaf: f32, fl
   let gust = 0.35 + U.uTreeWind.w;
   let sway = (0.62 * sin(U.uTreeTime * 0.85 + p1) + 0.26 * sin(U.uTreeTime * 1.95 + p2) * flutter) * gust + 0.36;
   let strength = U.uTreeWind.z * (1.0 - crush);
-  let reach = height * (0.006 + 0.021 * strength) * U.uTreeSize.y * sway * pow(t, 2.2);
+  let breeze = smoothstep(0.0, 0.28, strength);
+  let reach = height * (0.006 * breeze + 0.021 * strength) * U.uTreeSize.y * sway * pow(t, 2.2);
   var out = local;
-  out.x += U.uTreeWind.x * reach;
-  out.z += U.uTreeWind.y * reach;
+  out.x += flow.x * reach;
+  out.z += flow.y * reach;
   out.y -= reach * reach / max(2.0 * lift, 1.0);
   // limbs: the further from the stem, the more a limb swings on its own
   let arm = length(local.xz);
   let limb = smoothstep(0.4, 3.5, arm) * min(1.0, lift / 3.0);
   let q = dot(local, vec3f(0.31, 0.17, 0.23)) + aRand * 17.0;
   let swing = sin(U.uTreeTime * 1.3 + q) * gust;
-  let limbReach = (0.015 + 0.075 * strength) * limb;
-  out.x += U.uTreeWind.x * swing * limbReach;
-  out.z += U.uTreeWind.y * swing * limbReach;
+  let limbReach = (0.015 * breeze + 0.075 * strength) * limb;
+  out.x += flow.x * swing * limbReach;
+  out.z += flow.y * swing * limbReach;
   out.y += cos(U.uTreeTime * 1.1 + q * 1.3) * limbReach * 0.45;
   // leaves
-  let f = leaf * flutter * (0.006 + 0.022 * strength);
+  let f = leaf * flutter * (0.006 * breeze + 0.022 * strength);
   let s = U.uTreeTime * (3.1 + 2.0 * fract(aRand * 5.3)) + dot(local, vec3f(2.3, 3.1, 2.7));
   out += vec3f(sin(s), cos(s * 1.31), sin(s * 0.83 + 1.7)) * f;
   return out;
@@ -1123,7 +1125,8 @@ export function buildFarFloraWGSL(tier) {
   const isHorizon = tier.name === 'horizon';
   const isFar = tier.name === 'far';
   // the horizon level stands still; leaves only flutter where they can be seen to
-  const wind = (flutter) => (isHorizon ? '' : `transformed = treeWind(transformed, treeBase, aRand, tf.fallFrac * 0.88, step(0.0, uv.x), ${flutter});`);
+  const wind = (flutter) => (isHorizon ? '' : `transformed = treeWind(transformed, treeBase, aRand,
+    tf.fallFrac * 0.88, step(0.0, uv.x), ${flutter}, vec2f(dot(ax,U.uTreeWindAxis),dot(az,U.uTreeWindAxis)));`);
 
   const shadowCode = tier.shadow ? /* wgsl */`
 struct ShadowVOut {

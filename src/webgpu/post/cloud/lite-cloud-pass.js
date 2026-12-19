@@ -310,6 +310,7 @@ export class LiteCloudPassWebGPU {
       uShaftStrength: { value: 0.9 },
       uPrecipitation: { value: null },
       uFilm: weatherFilm.uFilm,
+      uSquall: weatherFilm.uSquall,
       uRainClimate: { value: new THREE.Vector3() },
       uStrikeR: { value: 0 },
       uFlash: { value: new THREE.Vector4(0, 0, 0, 0) },

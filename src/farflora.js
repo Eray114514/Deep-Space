@@ -24,7 +24,7 @@
 import * as THREE from 'three';
 import { hash3i, hashFloat } from './rng.js';
 import { buildFlora } from './flora.js';
-import { TIME, WIND } from './shaders.js';
+import { TIME, WIND, WIND_AXIS } from './shaders.js';
 import { DISTURBANCE_GLSL, disturbanceUniforms, vegetationDisturbance } from './vegetation/disturbance.js';
 import { BARKS } from './vegetation/bark-catalog.js';
 import { barkLibrary, configureBark } from './vegetation/bark-library.js';
@@ -117,6 +117,7 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
           uniform float uTreeTime;
           uniform float uRevealTime;
           uniform vec4 uTreeWind;
+          uniform vec3 uTreeWindAxis;
           uniform vec2 uTreeWindPhase;
           uniform vec3 uTreeSunDir;
           attribute float aRand;
@@ -216,8 +217,9 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
             float sway = (0.62 * sin(uTreeTime * 0.85 + p1) + 0.26 * sin(uTreeTime * 1.95 + p2))
               * (0.35 + uTreeWind.w) + 0.36;`}
             float bend = lift * lift * 0.00105 * uTreeWind.z * (1.0 - crush * 0.85) * ${tier.name === 'horizon' ? '0.0' : '1.0'};
-            transformed.x += uTreeWind.x * sway * bend;
-            transformed.z += uTreeWind.y * sway * bend;
+            vec2 flow = vec2(dot(uTreeWindAxis, normalize(instanceMatrix[0].xyz)),
+                             dot(uTreeWindAxis, normalize(instanceMatrix[2].xyz)));
+            transformed.xz += flow * sway * bend;
             ${depthOnly && tier.name === 'far' ? `
             // At 230..850 m a shadow-map texel is 1.2..2.5 m across; pad the
             // lower trunk slightly in the shadow pass so it never falls between
@@ -382,6 +384,7 @@ export class FarFlora {
       uTreeTime: TIME,
       uRevealTime: { value: 0 },
       uTreeWind: { value: WIND },
+      uTreeWindAxis: { value: WIND_AXIS },
       uTreeWindPhase: { value: new THREE.Vector2() },
       uTreeSunDir: { value: new THREE.Vector3(0, 1, 0) },
       uTreeSunColor: { value: new THREE.Color(1, 0.96, 0.9) },

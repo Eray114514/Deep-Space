@@ -24,15 +24,14 @@ ${placed ? GROUND_COVER_WGSL + GUST_WGSL + `
 // Grass reuses the twelve tree scar words for two phases, times and
 // flutter offsets. The last two stage lanes carry the gust amplitudes.
 fn withGust(m: mat4x4f, phase: vec4f, time: f32, flutter: f32, gust: f32,
-            rotation: vec2f, wave: f32) -> mat4x4f {
+            wave: f32) -> mat4x4f {
   let ip = m[3].xyz;
   let wind = gustAt(ip.x * 0.61 + ip.y * 0.53 + ip.z * 0.47, time, phase, flutter, gust);
   var result = m;
-  // Undo the patch's random yaw once, before the vertex shader applies
-  // weather direction. Otherwise neighbouring crowns blow opposite ways.
-  let flow = vec2f(0.62*wind.x + 0.56*wave + 0.29, wind.y);
-  result[2].w = dot(flow,rotation);
-  result[3].w = dot(flow,vec2f(-rotation.y,rotation.x));
+  // Store along/across components. plantWind projects the complete 3D wind
+  // through the actual instance axes, including yaw and terrain slope.
+  result[2].w = 0.62*wind.x + 0.56*wave + 0.29;
+  result[3].w = wind.y;
   return result;
 }` : ''}
 @group(0) @binding(0) var<uniform> u: View;
@@ -155,14 +154,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       // Only the added floor details vary. No grass lane is dropped.
       placedMatrix[1].w=clamp(groundWear(root,u.coverPhase)+(randomLane(seed,12u)-0.5)*0.34,0.0,1.0);
     }
-    placedMatrix=withGust(placedMatrix,u.scars[0],u.scars[2].x,u.scars[2].y,u.stage.z,rotation,wave);
+    placedMatrix=withGust(placedMatrix,u.scars[0],u.scars[2].x,u.scars[2].y,u.stage.z,wave);
   }` : ''}
   visible[slot] = placedMatrix;
   if (u.config.z != 0u) {
     var old = placedMatrix;
     old[3] = vec4f(root + u.previousOriginDelta.xyz,1);
     ${placed ? `if (u.config.y==0u) {
-      old=withGust(old,u.scars[1],u.scars[2].z,u.scars[2].w,u.stage.w,rotation,
+      old=withGust(old,u.scars[1],u.scars[2].z,u.scars[2].w,u.stage.w,
         meadowWave(meadowUV,u.scars[2].z));
     }` : ''}
     prior[slot] = old;

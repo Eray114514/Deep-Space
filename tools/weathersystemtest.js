@@ -30,6 +30,29 @@ const system = createWeatherSystem(SEED, { targetCoverage: 0.5 });
 const directions = fibonacci(3000);
 const samples = directions.map((d) => sampleWeather(system, d, 0));
 
+// Neither the jet change nor the former tangent-basis switch should reverse
+// the wind abruptly. Velocities (not unit headings) stay regular at the poles.
+const windAt = (system, d) => {
+  const { windVector: v, windSpeedMs: speed } = sampleWeather(system, d, 0);
+  return [v.x * speed, v.y * speed, v.z * speed];
+};
+for (const latitude of [-0.9, -0.3, 0.3, 0.9]) {
+  const at = y => windAt(system, { x: Math.sqrt(1 - y * y), y, z: 0 });
+  const left = at(latitude - 1e-7), right = at(latitude + 1e-7);
+  assert.ok(Math.hypot(...left.map((v, i) => v - right[i])) < 0.01);
+}
+for (const sign of [-1, 1]) {
+  const center = { x: 0.8, y: 0.6 * sign, z: 0 };
+  const low = { center, reach: 0.18, drift: 0, phase: 0, strength: 1, tropical: true };
+  const isolated = { ...system, cyclones: [low] };
+  const eye = windAt(isolated, center);
+  for (const z of [-0.04, 0.04]) {
+    const [x, y, w] = windAt(isolated, { ...center, z });
+    assert.ok((0.6 * sign * x - 0.8 * y) * z * sign > 0, 'cyclonic circulation');
+    assert.ok(Math.hypot(x, y, w) > Math.hypot(...eye) * 4);
+  }
+}
+
 // A front used to stop abruptly at the cyclone's distance rejection
 // boundary. Sweep a ring around an isolated low, including both tails.
 {

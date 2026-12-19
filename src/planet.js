@@ -43,6 +43,7 @@ import {
   advanceWeatherField, createWeatherField, sampleWeatherField,
   weatherFieldFingerprint,
 } from './weather-field.js';
+import { stormStrength, surfaceWind } from './weather/wind.js';
 import { webgpuPort } from './webgpu/registry.js';
 
 const rendererParams = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
@@ -1343,14 +1344,21 @@ export class Planet extends TerrainHeightField {
 
   weatherAt(localDirection, hours = this.weatherHours) {
     const weather = sampleWeatherField(this.weatherField, localDirection, hours);
+    if (this.weatherField.synoptic) return weather;
+    // Legacy decks and diagnostic presets specify the large-scale wind too.
+    const d = weather.direction;
+    const storm = stormStrength(weather.convective, weather.precipitation,
+      weather.morphology.front, weather.wind.speed);
+    const exposure = this.weatherField.macroNoise.noise(d.x * 41, d.y * 41, d.z * 41);
+    const flow = surfaceWind(weather.wind, d, hours, this.R, storm, exposure, 0, this.weatherField.gustPhase);
     const atlas = this.cloudShadowTex?.userData.weatherAtlas;
-    if (!atlas || this.weatherField.synoptic) return weather;
+    if (!atlas) return { ...weather, ...flow };
     const spin = hours * (this.weatherField.windRadiansPerHour ?? 0);
     const lo = sampleWeatherAtlas(atlas, localDirection, spin);
     // Coverage is now the same spatial input the volume/deck/shadows consume.
     // Local precipitation cannot survive inside the shared clear-sky mask.
     const precipitation = weather.precipitation * smoothstep(0.05, 0.3, lo[0]);
-    return { ...weather, coverage: lo[0], cloudType: lo[1], stratusMask: lo[2],
+    return { ...weather, ...flow, coverage: lo[0], cloudType: lo[1], stratusMask: lo[2],
       humidity: lo[3], precipitation,
       precipitationKind: precipitation > 0.02 ? weather.precipitationKind : 'none' };
   }

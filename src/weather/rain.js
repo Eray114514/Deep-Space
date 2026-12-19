@@ -124,9 +124,7 @@ export class RainSystem {
       );
     }
     const w = frame.wind;
-    const wx = w ? THREE.MathUtils.clamp(w.dot(side), -12, 12) : -2.6;
-    const wz = w ? THREE.MathUtils.clamp(w.dot(forward), -12, 12) : 1.1;
-    u.uVel.value.set(wx, 0, wz);
+    u.uVel.value.set(w ? w.dot(side) : 0, 0, w ? w.dot(forward) : 0);
     const dt = frame.dt || 0;
     u.uDrift.value.addScaledVector(u.uVel.value, dt);
     u.uDrift.value.x %= 36;

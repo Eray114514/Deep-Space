@@ -8,7 +8,7 @@
 // caller always gets a material back.
 import {
   TIME, GROW, FOLIAGE_DAY, FOLIAGE_SUN_DIR, FOLIAGE_SUN_RADIANCE, FOLIAGE_SKY_FILL,
-  WIND, setWeatherWind, tickShaders, sampleDetailCPU,
+  WIND, WIND_AXIS, setWeatherWind, tickShaders, sampleDetailCPU,
   detailTexture, disposeDetailTexture, cloudDensityCPU, cloudBaseDensityCPU,
   applyTerrainDetail as applyTerrainDetailImpl,
   applyWaterWaves as applyWaterWavesImpl,
@@ -19,7 +19,7 @@ import {
 
 export {
   TIME, GROW, FOLIAGE_DAY, FOLIAGE_SUN_DIR, FOLIAGE_SUN_RADIANCE, FOLIAGE_SKY_FILL,
-  WIND, setWeatherWind, tickShaders, sampleDetailCPU,
+  WIND, WIND_AXIS, setWeatherWind, tickShaders, sampleDetailCPU,
   detailTexture, disposeDetailTexture, cloudDensityCPU, cloudBaseDensityCPU,
   terrainDepthMaterial,
 };

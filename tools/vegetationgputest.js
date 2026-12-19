@@ -23,7 +23,7 @@ try {
   const report = await page.evaluate(async phaseControl => {
     const T = await import('three');
     const { Scatter } = await import('/src/scatter.js');
-    const { TIME, GROW, WIND } = await import('/src/shaders.js');
+    const { TIME, GROW, setWeatherWind } = await import('/src/shaders.js');
     const { surfaceInteraction } = await import('/src/surface-interaction.js');
     const { vegetationPrecisionFixture } = await import('/tools/vegetation-precision-fixture.js');
     const renderer = new T.WebGLRenderer({ logarithmicDepthBuffer: true });
@@ -106,7 +106,8 @@ try {
       } finally { renderer.shadowMap.enabled = false; caster.dispose(); scatter.frame.setOrigin(savedOrigin); }
     };
     // Independent double-precision wind/pressure reference in canonical space.
-    const deformed = (tip, root, centre, amount, leaf, grow, age) => {
+    const wind = new T.Vector3(0.6, -0.5, 0.8).normalize();
+    const deformed = (tip, root, centre, amount, leaf, grow, age, instance) => {
       const ph = root.x*.61 + root.y*.53 + root.z*.47, y = tip*grow;
       const envelope = 1+.4*(.52+.48*Math.sin(7.25*.23+ph*.11));
       const along = (.56*Math.sin(7.25*.82+ph)+.29*Math.sin(7.25*1.9+ph*1.67)
@@ -114,11 +115,13 @@ try {
       const across = .13*Math.sin(7.25*3.4+ph*.73)*envelope, k = amount*Math.max(y,0)*1.1;
       const pressure = (1-smooth(0,8.5,root.distanceTo(centre)))*.9*Math.exp(-age*1.25);
       const t = smooth(0,.65,Math.max(y,0));
-      return new T.Vector3((.6*along-.8*across)*k+Math.sin(ph)*pressure*t*.7,
-        y*(1-pressure*t*.68), (.8*along+.6*across)*k+Math.cos(ph)*pressure*t*.7);
+      const local = wind.clone().applyQuaternion(new T.Quaternion()
+        .setFromRotationMatrix(new T.Matrix4().extractRotation(instance)).invert());
+      return new T.Vector3((local.x*along-local.z*across)*k+Math.sin(ph)*pressure*t*.7,
+        y*(1-pressure*t*.68), (local.z*along+local.x*across)*k+Math.cos(ph)*pressure*t*.7);
     };
     try {
-      TIME.value = 7.25; WIND.set(.6,.8,1.1,.4);
+      TIME.value = 7.25; setWeatherWind(wind, 1.1, .4);
       const directions = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1],
         [1,1,1],[-1,-1,-1],[-2963,5053,134],[1,-2,-3]];
       for (const profile of ['flat','relief']) for (const radius of [286000,6000000,20000000]) {
@@ -175,7 +178,7 @@ try {
                       const error=gl.getError(); if(error) throw Error(`GL ${error}, ${kind}/${name}`);
                       for (let i=0;i<count;i++) {
                         const matrix = new T.Matrix4().fromArray(selected,i*16); matrix.setPosition(roots[i]);
-                        const expected=deformed(tip,roots[i],centre,amount,leaf,grow,age).applyMatrix4(matrix)
+                        const expected=deformed(tip,roots[i],centre,amount,leaf,grow,age,matrix).applyMatrix4(matrix)
                           .sub(cam).applyQuaternion(p.group.quaternion).applyQuaternion(inverseView);
                         const error=new T.Vector3().fromArray(pixels,i*4).distanceTo(expected);
                         const pressureError=Math.abs(pixels[i*4+3]-roots[i].distanceTo(centre));

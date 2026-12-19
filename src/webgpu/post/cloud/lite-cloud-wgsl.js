@@ -21,6 +21,7 @@ import {
 } from './cloud-field-wgsl.js';
 import { CLOUD_DIFFUSE_GAIN, CLOUD_AMBIENT_GAIN, shaderFloat } from '../../../cloud/cloud-light.js';
 import { thermalFieldWGSL, thermalLayout } from './thermal-field-wgsl.js';
+import { DROP_FALL_SPEED } from '../../../weather/wind.js';
 import { thermalIceWGSL, thermalIceMarchWGSL, thermalIceBackWGSL } from './thermal-ice-wgsl.js';
 import {
   solarLookupWGSL, thermalResolveWGSL, thermalTraceWGSL, thermalMarchWGSL, thermalStoreWGSL, thermalShadeWGSL,
@@ -173,6 +174,7 @@ export const cloudMarchUniformLayout = [
   ['uScatterGain', 'f32'],
   ['uShaftStrength', 'f32'],
   ['uRainClimate', 'vec3f'],
+  ['uSquall', 'f32'],
   ['uFlash', 'vec4f'], ['uStrikeR', 'f32'], ['uFilm', 'vec4f'],
   ['uPixelAngle', 'f32'],
   ['uCloudCast', 'f32'],
@@ -404,12 +406,24 @@ fn rainCurtain(rd: vec3f, limit: f32, cloudDepth: f32, opacity: f32) -> vec4f {
     let rain = cover * smoothstep(271.0, 275.0, kelvin) * smoothstep(0.018, 0.42, wind.a);
     if (rain < 0.001) { continue; }
     let lift = min(max(surface + 500.0 - U.uLiftBase, 0.0) * 0.85, U.uLiftMax);
-    let base = U.uShellBase + lift + weatherAtlasSampleUV(uSurfaceTex, uv).a * (1600.0 / 11000.0) * U.uShellDepth;
+    let high = weatherAtlasSampleUV(uSurfaceTex, uv);
+    let base = U.uShellBase + lift + high.a * (1600.0 / 11000.0) * U.uShellDepth;
     let fall = (base - r) / max(500.0, base - U.uGroundR - surface);
     if (fall < -0.22) { continue; }
-    // Project the wind onto the tangent plane. Longer falls drift farther
-    // downwind. Light showers evaporate before they reach the surface.
-    let drift = (wind.xyz - up * dot(wind.xyz, up)) * (max(base - r, 0.0) * 0.052);
+    // Integrate the smooth vertical wind profile over the drop's flight.
+    // At this scale use the organised rain band as a proxy for gusts. A
+    // curtain curves towards vertical in the sheltered layer below it.
+    let flow = wind.xyz - up * dot(wind.xyz, up);
+    let speed = length(flow);
+    let front = smoothstep(0.5, 0.82, high.b) * smoothstep(28.0, 38.0, speed)
+      * smoothstep(0.16, 0.37, wind.a);
+    let storm = max(max(front, smoothstep(39.0, 55.0, speed)),
+      smoothstep(0.24, 0.56, wind.a) * smoothstep(0.44, 0.84, high.b));
+    let surfaceRatio = mix(0.05, min(0.82, 0.32 + 7.0 / max(speed, 12.0)), storm);
+    let f = sat(fall);
+    let ratio = mix(1.0, surfaceRatio, f * f * (1.0 - 0.5 * f));
+    let drag = 0.8 * inverseSqrt(1.0 + dot(flow, flow) / 324.0);
+    let drift = flow * (max(base - r, 0.0) * ratio * drag / ${DROP_FALL_SPEED});
     let root = U.uCloudMat * (up * U.uShellBase - drift);
     let broad = textureSampleLevel(uNoise, sNoise, root / 54500.0, 0.0).rg;
     let streak = textureSampleLevel(uNoise, sNoise, cloudRotate1(root / 13400.0), 0.35).ba;
@@ -1330,9 +1344,10 @@ ${thermal ? thermalMarchWGSL(trace) : /* wgsl */`
     }
     if (U.uFilm.y > 0.01) {
       // Short range spray, including rays too short for the atlas integral.
-      let mass = U.uFilm.y * U.uFilm.y * min(limit, 1650.0) * 0.0023;
+      let mass = U.uFilm.y * U.uFilm.y * min(limit, 1650.0) * mix(0.00115, 0.0048, U.uSquall);
       let fog = 1.0 - exp(-mass);
-      let tint = vec3f(0.003,0.005,0.008) + irradiance * vec3f(0.068,0.086,0.11) *
+      let scatter = mix(vec3f(0.068,0.086,0.11), vec3f(0.017,0.029,0.049), U.uSquall);
+      let tint = vec3f(0.003,0.005,0.008) + irradiance * scatter *
         smoothstep(-0.15,0.45,dot(ro / r0,sunDirection));
       out.gShaft = mix(out.gShaft, vec4f(-tint,1.0),fog);
     }

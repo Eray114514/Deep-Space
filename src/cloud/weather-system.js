@@ -170,7 +170,10 @@ function createDefaultTerrain(namespace) {
 // is an angular offset, so the returned gradient is in metres per metre of
 // surface distance once divided by the arc length.
 function terrainDerivatives(system, direction) {
-  const { a, b } = tangentBasis(direction);
+  // Geographic east remains continuous across the high latitude wind belts.
+  const a = Math.hypot(direction.x, direction.z) > 1e-8
+    ? normalize({ x: direction.z, y: 0, z: -direction.x }) : { x: 1, y: 0, z: 0 };
+  const b = normalize(cross(direction, a));
   const step = 4e-4;                       // ~2.5 km on an Earth-sized body
   const arc = step * system.radiusMeters;
   const sampleAt = (ua, ub) => system.terrain(normalize({
@@ -312,6 +315,7 @@ function cycloneAt(cyclone, direction, hours, evolutionSpeed) {
     * smoothstep(reach * 4.4, reach * 2.4, angular) * 0.82;
 
   return {
+    center,
     angular,
     reach,
     shield,
@@ -383,6 +387,7 @@ function evaluateField(system, directionValue, hours, full) {
   let nearestFront = Math.PI;
   let insideCyclone = 0;
   let cycloneEyeDistance = Math.PI;
+  const circulation = { x: 0, y: 0, z: 0 };
   for (const cyclone of system.cyclones) {
     const c = cycloneAt(cyclone, direction, hours, system.evolutionSpeed);
     if (!c) continue;
@@ -400,23 +405,31 @@ function evaluateField(system, directionValue, hours, full) {
       nearestFront = Math.min(nearestFront, (1 - c.front) * c.reach * 0.5);
     }
     if (c.inner) insideCyclone = Math.max(insideCyclone, c.shield);
+    // Flow around the low, reversing handedness across the equator. Fade
+    // through the eye so the centre never has a singular compass bearing.
+    const swirl = (c.shield * 1.4 + c.eyewall * 1.8 + c.spiral * 0.55) * (1 - c.eye);
+    if (swirl > 0) {
+      const axis = cross(c.center, direction);
+      const scale = swirl * Math.sign(c.center.y) / Math.max(0.06 * c.reach, Math.sin(c.angular));
+      circulation.x += axis.x * scale;
+      circulation.y += axis.y * scale;
+      circulation.z += axis.z * scale;
+    }
     cycloneEyeDistance = Math.min(cycloneEyeDistance, c.angular);
   }
 
   // -- Orography ------------------------------------------------------------
-  // Zonal jets: westerlies at mid latitudes, easterlies in the tropics. The
-  // sign flip is what makes the windward side of a range change with latitude.
-  const zonal = Math.sin(absLatitude * Math.PI * 1.9) * (absLatitude < 0.3 ? -1 : 1);
+  // Broad convergence belt between tropical easterlies and westerlies.
+  const zonal = Math.sin(absLatitude * Math.PI * 1.9) * (2 * smoothstep(0.26, 0.34, absLatitude) - 1);
   const { a: eastAxis, b: northAxis } = terrain.basis;
-  const windLocal = normalize({
-    x: zonal + fbm(system.windNoise, advected, 2.1, 3) * 0.35,
-    y: 0,
-    z: fbm(system.windNoise, advected, 1.7, 2) * 0.42,
-  });
+  const east = zonal + fbm(system.windNoise, advected, 2.1, 3) * 0.35 + dot(circulation, eastAxis);
+  const north = fbm(system.windNoise, advected, 1.7, 2) * 0.42 + dot(circulation, northAxis);
+  const windLocal = normalize({ x: east, y: 0, z: north });
+  const flow = smoothstep(0, 0.17, Math.hypot(east, north)) * (1 - smoothstep(0.995, 1, absLatitude));
   // Express the wind in the local tangent basis to dot it against the gradient.
   const windA = windLocal.x;
   const windB = windLocal.z;
-  const upslope = windA * terrain.gradient.a + windB * terrain.gradient.b;
+  const upslope = (windA * terrain.gradient.a + windB * terrain.gradient.b) * flow;
   const orographicLift = clamp(upslope * 42);
   const leeDrying = clamp(-upslope * 42) * clamp(terrain.elevation01 * 2.4);
 
@@ -500,7 +513,7 @@ function evaluateField(system, directionValue, hours, full) {
 
   const dewpointK = temperatureK - dewpointDepression(humidity);
 
-  const windSpeedMs = clamp(
+  const windSpeedMs = flow * (1 - eye * 0.94) * clamp(
     system.baseWindSpeed * (0.42 + Math.abs(zonal) * 0.75)
     + eyewall * 48 + front * 16 + spiral * 9
     + orographicLift * 10, 0.4, 90);
