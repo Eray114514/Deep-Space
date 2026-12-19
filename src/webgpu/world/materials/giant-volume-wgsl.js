@@ -27,9 +27,10 @@ struct VOut {
   var out: VOut;
   let m = object.modelViewMatrix;
   let rotation = mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz);
-  out.ray = position;
   out.offset = -m[3].xyz * rotation;
-  out.position = frame.projectionMatrix * vec4f(rotation * position, 1.0);
+  let eye = U.uEye + out.offset;
+  out.ray = select(position * 2048.0, -position * (1.03 * U.uRadius) - eye, length(eye) > 1.055 * U.uRadius);
+  out.position = frame.projectionMatrix * vec4f(rotation * out.ray, 1.0);
   return out;
 }
 @fragment fn fs(in: VOut) -> @location(0) vec4f {

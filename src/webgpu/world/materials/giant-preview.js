@@ -17,8 +17,8 @@ struct Preview {
 }
 @vertex fn vs(@location(0) position: vec3f) -> Preview {
   var out: Preview;
-  out.direction = position;
-  let view = object.modelViewMatrix * vec4f(position, ${volume ? '0.0' : '1.0'});
+  out.direction = ${volume ? 'select(position * 2048.0, -position * (1.03 * U.uRadius) - U.uEye, length(U.uEye) > 1.055 * U.uRadius)' : 'position'};
+  let view = object.modelViewMatrix * vec4f(out.direction, ${volume ? '0.0' : '1.0'});
   out.position = frame.projectionMatrix * vec4f(view.xyz, 1.0);
   return out;
 }
@@ -27,6 +27,9 @@ struct Preview {
   ${volume ? `
   let eye = U.uEye / U.uRadius;
   let radius = length(eye);
+  // The actual weather disk is already resident outside the central
+  // opening. Never paint a low-detail preview over its storm systems.
+  if (radius > 1.10) { return vec4f(0.0); }
   if (radius < 1.0) {
     let q = eye * 1.7 + vec3f(U.uSeed);
     let a = textureSampleLevel(patternTex, patternSampler, q + d * 0.07, 0.0);

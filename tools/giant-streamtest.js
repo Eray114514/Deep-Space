@@ -66,6 +66,7 @@ try {
       }
     }
     let body, seen = false, missed = 0, hits = 0, ready = 0, start, buildMs, full = 0;
+    let cloudDraws = 0, cloudPreview = 0;
     const pipeline = w?.pipeline;
     if (w) w.pipeline = function(material, ...rest) {
       const result = pipeline.call(this, material, ...rest);
@@ -75,7 +76,13 @@ try {
           (material === body.terrainMaterial || material === body.volume?.material)) {
         if (result) {
           if (!seen) ready = performance.now() - start;
-          if (!full && [...state.pipelines.values()].some(e => e.pipeline === result)) full = performance.now() - start;
+          let production = false;
+          for (const variant of state.pipelines.values()) production ||= variant.pipeline === result;
+          if (!full && production) full = performance.now() - start;
+          if (material === body.volume?.material) {
+            if (production) cloudDraws++;
+            else cloudPreview++;
+          }
           seen = true;
           hits++;
         } else missed++;
@@ -96,7 +103,7 @@ try {
     async function sample(name, height, ms) {
       const index = u.system.planets.indexOf(body);
       if (index < 0 || !NMS.teleport(index, height)) throw Error('No target');
-      missed = hits = ready = full = 0;
+      missed = hits = ready = full = cloudDraws = cloudPreview = 0;
       seen = false;
       start = performance.now();
       const gaps = [];
@@ -133,7 +140,7 @@ try {
       }
       gaps.sort((a, b) => a - b);
       const q = f => +gaps[Math.floor(f * (gaps.length - 1))].toFixed(2);
-      rows.push({ name, height, id: u.system.star.id, body: body.bodyId, buildMs, ready, full, hits, missed, live, bytes,
+      rows.push({ name, height, id: u.system.star.id, body: body.bodyId, buildMs, ready, full, hits, missed, cloudDraws, cloudPreview, live, bytes,
         built: u.system.built, scale: NMS.stats().fsrScale, bodies: u.system.planets.length, pending: NMS.startupGates().pendingChunks,
         geometries: ids.size, textures: textures.size, peak, fps: (last - first) * 1000 / elapsed,
         p50: q(.5), p95: q(.95), p99: q(.99), max: q(1), over50: gaps.filter(g => g > 50).length });
@@ -148,16 +155,18 @@ try {
     }
     try {
       visit('MW-0002', 'planet-7');
-      await sample('orbit', 1.7, 2400);
+      await sample('orbit', 4.2, 2400);
       await sample('cold', -.14, 2500);
       for (let i = 0; i < 3; i++) {
         const home = i % 2 === 0;
         visit(home ? 'MW-0001' : 'MW-0002', home ? 'planet-3' : 'planet-7');
-        await sample('switch', .46, 1350);
+        await sample('switch', 2.4, 1350);
+        await sample('disk', 1.5, 1350);
+        await sample('near', .46, 1350);
         await sample('approach', .31, 1350);
         await sample('skim', .02, 1700);
         await sample('deep', -.4, 1500);
-        await sample('leave', 1.55, 1700);
+        await sample('leave', 4.2, 1700);
       }
     } finally {
       observer?.disconnect();
@@ -176,9 +185,11 @@ try {
       assert.equal(row.live, 0);
       assert.ok(row.built);
     }
-    if (row.name === 'cold' || row.name === 'deep') assert.equal(row.live, 1);
+    const inRange = row.name !== 'orbit' && row.name !== 'leave';
+    assert.equal(row.live, inRange ? 1 : 0);
     if (renderer === 'webgpu') {
       assert.equal(row.missed, 0, JSON.stringify(row));
+      if (inRange) assert.ok(row.cloudDraws > 0, JSON.stringify(row));
       assert.ok(row.hits > 0 && row.full > 0, JSON.stringify(row));
     }
   }

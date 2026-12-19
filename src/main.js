@@ -6892,14 +6892,25 @@ function stageApproachResources(ports, world, planet, alt) {
     prepareExterior(planet.mesh);
     return;
   }
-  if (state === 'space' && planet?.isGasGiant && !planet.volume?.visible) {
-    const radial = giantRadial.subVectors(nav.pos, planet.posUniv);
-    const closing = -radial.dot(spaceCtl.travelVelocity) / Math.max(1, radial.length());
-    if (alt < giantApproachRange(planet.R, closing)) {
-      const volume = prepareGiantVolume(planet);
-      if (!world) return prepareGiantWebGL(planet, volume);
-      if (prepareExterior(volume) && !stageStaticMesh(world, volume, budget)) return;
+  // A moon can stay nearest well into the giant's visible range. First
+  // sight only builds the current lighting variant. Warm both before
+  // proximity or a cockpit change can replace it mid-dive.
+  if (state === 'space' && universe.system) for (const body of universe.system.planets) {
+    if (!body.isGasGiant || !body.group.visible) continue;
+    if (body.volume?.visible) {
+      if (world && !exteriorWarmups.has(body.volume)) {
+        prepareExterior(body.volume);
+        return;
+      }
+      continue;
     }
+    const radial = giantRadial.subVectors(nav.pos, body.posUniv);
+    const distance = radial.length();
+    const closing = -radial.dot(spaceCtl.travelVelocity) / Math.max(1, distance);
+    if (distance - body.R >= giantApproachRange(body.R, closing)) continue;
+    const volume = prepareGiantVolume(body);
+    if (!world) return prepareGiantWebGL(body, volume);
+    if (prepareExterior(volume) && !stageStaticMesh(world, volume, budget)) return;
   }
   if (!world) return;
   if (state === 'space' && planet?.ring?.debris?.stageApproach(prepareExterior,
@@ -9556,7 +9567,7 @@ function updateFrame(rafTs) {
       });
       if (worldRendered) {
         if (loadingCleared && !arrival && !paused && (state === 'space' || state === 'walk')
-            && (nodePipeline.world?.stageStaticGeometry || (renderer.isWebGLRenderer && nearest?.isGasGiant))) {
+            && (nodePipeline.world?.stageStaticGeometry || (renderer.isWebGLRenderer && state === 'space'))) {
           if (exteriorGraceFrames > 0) exteriorGraceFrames--;
           else stageApproachResources(livePorts, nodePipeline.world, nearest, nearestAlt);
         }

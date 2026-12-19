@@ -7,7 +7,7 @@ import { giantFunctions } from './giant-volume-shaders.js';
 
 // The world renderer needs level zero only. Keep the cloud pass's mip
 // chain intact: Three's generic mip builder treats 3D images as 2D arrays.
-let noise, proxy;
+let noise;
 function volumeNoise() {
   if (!noise) {
     const { data, width, height, depth } = liteCloudNoiseTexture().image;
@@ -23,11 +23,16 @@ function volumeNoise() {
 const vertexShader = /* glsl */`
 #include <common>
 #include <logdepthbuf_pars_vertex>
+uniform vec3 uEye;
+uniform float uRadius;
 varying vec3 vRay, vOffset;
 void main() {
-  vRay = position;
   vOffset = -modelViewMatrix[3].xyz * mat3(modelViewMatrix);
-  gl_Position = projectionMatrix * vec4(mat3(modelViewMatrix) * position, 1.0);
+  vec3 eye = uEye + vOffset;
+  // Reverse the sphere outside the atmosphere to draw only its near face
+  // with the same pipeline used for the inward-facing sky during entry.
+  vRay = length(eye) > 1.055 * uRadius ? -position * (1.03 * uRadius) - eye : position * 2048.0;
+  gl_Position = projectionMatrix * vec4(mat3(modelViewMatrix) * vRay, 1.0);
   #include <logdepthbuf_vertex>
 }
 `;
@@ -50,8 +55,8 @@ void main() {
 }
 `;
 
-// One inward-facing proxy between the nearby ship and the astronomical
-// background. It never writes depth. The actual intervals are analytic.
+// Reuse the unit sphere. Outside, its projected depth keeps nearer moons
+// and debris in front. Inside, it encloses the flight camera and ship.
 export function prepareGiantVolume(giant) {
   if (giant.volume) return giant.volume;
   const uniforms = {
@@ -65,11 +70,9 @@ export function prepareGiantVolume(giant) {
     uniforms, vertexShader, fragmentShader, transparent: true, depthWrite: false, side: THREE.BackSide,
   });
   webgpuPort('giant-volume')?.(material);
-  proxy ??= new THREE.BoxGeometry(4096, 4096, 4096);
-  const mesh = new THREE.Mesh(proxy, material);
+  const mesh = new THREE.Mesh(giant.mesh.geometry, material);
   mesh.name = 'Gas giant scattering';
   mesh.frustumCulled = false;
-  mesh.renderOrder = 4;
   mesh.visible = false;
   giant.group.add(mesh);
   giant.volume = mesh;
@@ -85,24 +88,32 @@ export function releaseGiantVolume(giant) {
   giant.volume = giant.cloudField = null;
 }
 
+// At handoff the entire disk is still in view. From here to the core the
+// ray traces the same banks, even for an oblique approach across the limb.
+const startAltitude = 3.2;
+const fullAltitude = 1.5;
 export function giantApproachRange(radius, closingSpeed) {
-  return Math.min(0.82 * radius, 0.285 * radius + Math.max(0.09 * radius, 5 * closingSpeed));
+  return startAltitude * radius + THREE.MathUtils.clamp(5 * closingSpeed, .09 * radius, .54 * radius);
 }
 
 export function updateGiantVolume(giant, eye) {
-  // Finish the handoff well inside the ring system and outside the
-  // weather shell. Do not allocate a near field for remote planets.
-  const blend = eye ? 1 - THREE.MathUtils.smoothstep(eye.length() / giant.R, 1.075, 1.285) : 0;
-  giant.mesh.visible = giant.haze.visible = blend < 1;
+  const altitude = eye ? eye.length() / giant.R - 1 : Infinity;
+  const blend = 1 - THREE.MathUtils.smoothstep(altitude, fullAltitude, startAltitude);
+  // Until we are inside the ring's central opening keep an opaque depth
+  // backing for the far arc. The near arc must composite over the clouds.
+  const backing = altitude > .10;
+  giant.mesh.visible = backing;
+  giant.haze.visible = blend < 1;
   giant.hazeMaterial.uniforms.density.value = giant.appear * (1 - blend);
   if (!blend) {
     if (giant.volume) {
       giant.volume.visible = false;
-      if (!eye || eye.lengthSq() > (1.95 * giant.R) ** 2) releaseGiantVolume(giant);
+      if (altitude > startAltitude + .66) releaseGiantVolume(giant);
     }
     return;
   }
   const mesh = prepareGiantVolume(giant);
+  mesh.renderOrder = backing ? 1 : 4;
   mesh.visible = true;
   mesh.position.copy(eye);
   const u = mesh.material.uniforms;

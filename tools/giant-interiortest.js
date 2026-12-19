@@ -8,11 +8,11 @@ import { GasGiant } from '../src/gas-giant-webgl.js';
 import { captureWorldPublication } from '../src/world-publication.js';
 import { SAVES_ENABLED } from '../src/game-save.js';
 
-// Fast inbound routes must lead the 0.285 R handoff by several
-// seconds. Receding and stationary ships keep a small hysteresis zone.
-assert.equal(giantApproachRange(1e6, -32000), 375000);
-assert.equal(giantApproachRange(1e6, 32000), 445000);
-assert.equal(giantApproachRange(1e6, 1e8), 820000);
+// Material preparation must lead first light even on a fast approach.
+const firstLight = 3.2e6;
+assert.equal(giantApproachRange(1e6, -32000), firstLight + 90000);
+assert.equal(giantApproachRange(1e6, 32000), firstLight + 5 * 32000);
+assert.equal(giantApproachRange(1e6, 1e8), firstLight + 540000);
 
 const makeBody = (type, radius) => new GasGiant({ seed: type, type, name: type,
   radius, posUniv: new Vector3(), equilibriumK: 170 });
@@ -21,15 +21,29 @@ assert.equal(gas.mesh.geometry, ice.haze.geometry);
 assert.equal(ice.mesh.scale.x, ice.R);
 assert.equal(gas.hazeMaterial.uniforms.uShellScale.value, gas.haze.scale.x);
 const near = prepareGiantVolume(gas);
+assert.equal(near.geometry, gas.mesh.geometry);
 assert.equal(near.visible, false);
 updateGiantVolume(gas, new Vector3());
 assert.equal(near.visible, true);
 let disposed = 0;
 near.material.addEventListener('dispose', () => disposed++);
-updateGiantVolume(gas, new Vector3(1.6 * gas.R, 0, 0));
+// The volume has full weight across the old handoff. Only the order
+// relative to the ring changes as we enter its central opening.
+for (const h of [1.50, .65, .285, .18, .101, .099, .076, .074, .055, .026, 0, -.2]) {
+  updateGiantVolume(gas, new Vector3((1 + h) * gas.R, 0, 0));
+  assert.equal(near.visible, true);
+  assert.equal(near.material.uniforms.uBlend.value, 1);
+  assert.equal(gas.haze.visible, false);
+  assert.equal(gas.mesh.visible, h > .1);
+  assert.equal(near.renderOrder, h > .1 ? 1 : 4);
+}
+updateGiantVolume(gas, new Vector3(3.35 * gas.R, 0, 0));
+assert.ok(Math.abs(near.material.uniforms.uBlend.value - .5) < 1e-6);
+assert.equal(gas.mesh.visible, true);
+updateGiantVolume(gas, new Vector3(4.4 * gas.R, 0, 0));
 assert.equal(near.visible, false);
 assert.equal(gas.volume, near);
-updateGiantVolume(gas, new Vector3(2 * gas.R, 0, 0));
+updateGiantVolume(gas, new Vector3(5 * gas.R, 0, 0));
 assert.equal(near.parent, null);
 assert.equal(gas.cloudField, null);
 assert.equal(disposed, 1);

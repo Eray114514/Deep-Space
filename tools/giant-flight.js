@@ -18,7 +18,10 @@ const ice = args.includes('--ice');
 const bare = args.includes('--bare');
 const crossing = args.includes('--crossing');
 const voyage = args.includes('--voyage');
-const banks = args.includes('--banks') || voyage || crossing;
+// --descent [--collar] follows a fixed radial through the eye or its cloudy wall.
+// Add --flight --record --hud to fly it with G instead of placing fixed cameras.
+const descent = args.includes('--descent');
+const banks = descent || args.includes('--banks') || voyage || crossing;
 const weather = args.includes('--weather') || banks;
 const target = Number(opt('landmark', weather ? 0 : -1));
 const renderer = opt('renderer', 'webgpu');
@@ -26,6 +29,9 @@ const impact = Number(opt('impact', 0));
 const flight = args.includes('--flight') || args.includes('--brake');
 const manual = args.includes('--manual');
 const record = args.includes('--record');
+if (descent && (args.includes('--brake') || args.includes('--depths') || target < 0)) {
+  throw Error('--descent needs a storm and either fixed views or a one-way --flight');
+}
 // Separate fixed-view submissions and GPU queries from clean G flights.
 const bench = args.includes('--bench') ? await import('./perf-webgpu-bench.js') : null;
 await mkdir(out, { recursive: true });
@@ -67,7 +73,7 @@ try {
     null, { timeout: 180000 });
   const actual = await page.evaluate(() => NMS.stats().rendererBackend);
   if (actual !== (renderer === 'webgl' ? 'webgl2' : renderer)) throw Error('Unexpected renderer ' + actual);
-  const body = await page.evaluate(({ ice, impact, bare, target, banks }) => {
+  const body = await page.evaluate(({ ice, impact, bare, target, banks, collar }) => {
     NMS.setAdaptiveQualityLocked(true);
     NMS.resetAdaptiveQuality();
     const { universe, nav, spaceCtl, ship } = NMS._internals;
@@ -80,7 +86,7 @@ try {
     const i = sys.planets.findIndex(p => p.bodyId === bodyId);
     const p = sys.planets[i];
     NMS.shipVisible(true);
-    NMS.teleport(i, 2);
+    NMS.teleport(i, 4.2);
     window.testGiant = p;
     const storm = p.environment.weather.storms[target];
     if (target >= 0) {
@@ -114,6 +120,8 @@ try {
       window.stormPose = (h, angle = 'eye') => {
         const T = NMS._THREE;
         const axis = storm.axis.clone();
+        if (collar && angle === 'eye') axis.addScaledVector(storm.east, -.24 * storm.center.w)
+          .addScaledVector(storm.north, .48 * storm.center.w * storm.aspect).normalize();
         let up = new T.Vector3(0, 1, 0);
         if (angle === 'polar') {
           axis.set(0, Math.sign(p.sunDirLocal.y), 0).lerp(p.sunDirLocal, .22).normalize();
@@ -150,7 +158,7 @@ try {
     };
     return { id, bodyId, radius: p.R, name: p.name, seed: p.seed, impact,
       stars: sys.starViews.length, storm: storm?.id, start: NMS.time().hours, light: storm?.axis.dot(p.sunDirLocal) };
-  }, { ice, impact, bare, target, banks });
+  }, { ice, impact, bare, target, banks, collar: args.includes('--collar') });
   console.log(actual, body);
   // A warp or debug relocation can beat the asynchronous WebGPU draw.
   // Time the first resident deck and wait for it before taking a sighting.
@@ -170,6 +178,16 @@ try {
   console.log('Orbit preparation (ms)', readyAt);
   await page.waitForTimeout(3000);
   if (!args.includes('--hud')) await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
+  // Fixed-view comparisons start on the real shader. The cold start and
+  // missing-frame checks are separate in giant-streamtest.
+  const waitForDisk = async () => {
+    if (renderer !== 'webgpu') return;
+    await page.waitForFunction(() => {
+      const v = window.testGiant.volume;
+      const variants = v && NMS._internals.nodePipeline.world.materials.get(v.material)?.pipelines;
+      return variants && [...variants.values()].some(e => e.pipeline);
+    }, null, { timeout: 60000 });
+  };
   if (bench) {
     await page.evaluate(bench.installSections);
     for (const name of ['orbit', 'ring', 'skim', 'inside', 'deep']) {
@@ -313,7 +331,12 @@ try {
       await page.keyboard.press('KeyV');
       await page.waitForTimeout(1500);
     }
-    const shots = args.includes('--depths') ? [
+    const shots = descent ? [
+      ['disk', 1.65], ['far', .65], ['approach', .36], ['outer', .286], ['handoff', .24],
+      ['mid', .18], ['low', .13], ['vortex', .10], ['join', .076], ['joined', .074],
+      ['color', .055], ['lower', .038], ['cloud', .028], ['top', .02], ['tower', .012],
+      ['surface', .006], ['ledge', .08, .31, 15, -30, -11], ['side', .1, .41, 6, 73, -4],
+    ] : args.includes('--depths') ? [
       ['inside', -.04, -.12], ['storm', -.16], ['lightning', -.16], ['dark', -.27], ['deep', -.58],
       ['mantle', -.79], ['center', -1], ['outbound', -.58, -Math.PI / 2, 0, -1],
       ['rise', -.01, -1.57, 0, -1], ['night', .006, -.14, 0, -1],
@@ -352,8 +375,9 @@ try {
         throw Error('No visible lightning in fixture');
       });
       if (name === 'dark') await page.evaluate(() => { window.testGiant.environment.interior.age = 2; });
-      await page.waitForTimeout(700);
-      const sample = await page.evaluate(async () => {
+      if (descent && name === 'disk') await waitForDisk();
+      await page.waitForTimeout(descent ? 360 : 700);
+      const sample = await page.evaluate(async duration => {
         const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
         const count = () => NMS._internals.nodePipeline?.framePacer?.completed ?? NMS.frame();
         const t0 = await tick(), first = count(), gaps = [];
@@ -365,15 +389,24 @@ try {
             last = t;
             prev = count();
           }
-          if (t - t0 >= 1000) break;
+          if (t - t0 >= duration) break;
         }
         gaps.sort((a, b) => a - b);
         const p = window.testGiant;
         const { camera, nav } = NMS._internals;
+        const w = NMS._internals.nodePipeline?.world;
+        const v = p.volume;
+        const variants = w?.materials?.get(v?.material)?.pipelines;
         return { immersion: p.air.immersion, sunlight: p.air.sunlight,
+          volume: v && { visible: v.visible, weight: v.material.uniforms.uBlend.value,
+            backing: p.mesh.visible, order: v.renderOrder, pipelines: variants &&
+              Object.fromEntries([...variants].map(([key, e]) => [key.split('|')[0], !!e.pipeline])) },
           hours: NMS.time().hours, local: p.worldPositionToLocal(nav.pos).toArray(),
           camera: camera.quaternion.toArray(), sun: p.sunDirLocal.toArray(), frames: count() - first, p95: gaps[Math.floor(gaps.length * .95)], worst: gaps.at(-1), alt: NMS.alt() };
-      });
+      }, descent ? 320 : 1000);
+      if (descent && (!sample.volume?.visible || (name !== 'disk' && sample.volume.weight !== 1))) {
+        throw Error('Volume lost on approach at ' + name);
+      }
       console.log(name, JSON.stringify(sample));
       report.push({ name, pose, ...sample });
       await shot(name);
@@ -382,12 +415,12 @@ try {
   }
   if (flight) {
     const brake = args.includes('--brake');
-    await page.evaluate(({ impact, brake, night }) => {
+    await page.evaluate(({ impact, brake, night, entry }) => {
       // Only the starting pose is placed. From here on use the game's
       // normal flight update, key bindings and body-relative frame.
-      if (window.testStorm) window.stormPose(.88);
+      if (window.testStorm) window.stormPose(entry);
       else window.giantPose(brake ? 0.035 : 0.32, (night ? 1 : -1) * Math.PI / 2, impact, night ? -1 : 1);
-    }, { impact, brake, night: args.includes('--night') });
+    }, { impact, brake, night: args.includes('--night'), entry: descent ? 3.65 : .88 });
     await page.waitForTimeout(1000);
     if (args.includes('--cockpit') && !args.includes('--depths')) {
       await page.keyboard.press('KeyV');
@@ -427,6 +460,28 @@ try {
         return result;
       };
     }, args.includes('--cold-transit'));
+    // A valid command buffer can still contain only a placeholder shader.
+    // Count actual draws (not prewarm requests) throughout the fly-in.
+    if (descent) await page.evaluate(() => {
+      const w = NMS._internals.nodePipeline?.world;
+      if (!w) return;
+      const render = w.pipeline;
+      const volume = window.giantDraws = { full: 0, preview: 0, missed: 0, firstWeight: null };
+      w.pipeline = function (material, ...args) {
+        const result = render.call(this, material, ...args);
+        if (!args[10] && args[1] !== 'shadow' && material === window.testGiant.volume?.material) {
+          volume.firstWeight ??= material.uniforms.uBlend.value;
+          if (!result) volume.missed++;
+          else {
+            let full = false;
+            for (const variant of args[0].pipelines.values()) full ||= variant.pipeline === result;
+            if (full) volume.full++;
+            else volume.preview++;
+          }
+        }
+        return result;
+      };
+    });
     await page.keyboard.press('KeyG');
     await page.waitForFunction('NMS._internals.spaceCtl.cruise', null, { timeout: 5000 });
     console.log('G engaged', Math.round(await page.evaluate(() => performance.now())));
@@ -445,7 +500,7 @@ try {
       await cdp.send('Tracing.start', { categories: args.includes('--gc')
         ? 'blink.user_timing,v8,disabled-by-default-v8.gc' : 'blink.user_timing,devtools.timeline,v8,toplevel' });
     }
-    const monitor = page.evaluate(async ({ brake }) => {
+    const monitor = page.evaluate(async ({ brake, descent }) => {
       const p = window.testGiant;
       const { nav, spaceCtl: ctl, camera, nodePipeline } = NMS._internals;
       const T = NMS._THREE;
@@ -562,7 +617,8 @@ try {
           prevCount = count();
           last = t;
         }
-        if (path.length <= dt * 4) path.push([dt, ratio, along, ctl.speed, ctl.cruise, p.air.layer]);
+        if (path.length <= dt * 4) path.push([dt, ratio, along, ctl.speed, ctl.cruise, p.air.layer,
+          p.volume?.material.uniforms.uBlend.value ?? 0]);
         const v = window.testStorm;
         if (v && ((!crossing && p.air.cloudHeight < 0) || (brake && switched && !outbound && p.air.cloudHeight >= 0))) {
           // Angular separation in units of the instantaneous semi-minor axis.
@@ -570,6 +626,10 @@ try {
           const hit = { error, hour: NMS.time().hours, id: p.air.storm, eye: p.air.eye };
           if (crossing) outbound = hit;
           else crossing = hit;
+        }
+        if (descent && ratio < .938) {
+          if (!ctl.cruise || along > 0) throw Error('G stopped before reaching the deck');
+          break;
         }
         if (ratio < 0.95) switched = true;
         if (switched && ratio > (brake ? (v ? 1.16 : 1.01) : 1.3)) {
@@ -595,8 +655,8 @@ try {
       return { seconds: (last - t0) * 0.001, frames: count() - first, samples: gaps.length, maxGap, worstHeight, wall,
         p50: gaps[Math.floor(gaps.length * .50)], p95: gaps[Math.floor(gaps.length * .95)], p99: gaps[Math.floor(gaps.length * .99)],
         over50: stalls.length, over100: gaps.filter(g => g > 100).length, minR, maxStep, maxTurn, maxDrift, maxSpeed, crossing, outbound, peakUpload, spool, tasks, path, stalls, cadence, longFrames };
-    }, { brake });
-    if (target >= 0) {
+    }, { brake, descent });
+    if (target >= 0 && !descent) {
       for (const [name, ratio] of [['inbound', .39], ['handoff', .2], ['close', .09], ['entry', -.02]]) {
         await page.waitForFunction(h => NMS.alt() < window.testGiant.R * h, ratio, { timeout: 95000 });
         await shot(name);
@@ -708,6 +768,7 @@ try {
       await shot('eta');
     }
     const result = await monitor;
+    if (descent) result.draws = await page.evaluate(() => window.giantDraws);
     if (cdp) {
       const done = new Promise(resolve => cdp.once('Tracing.tracingComplete', resolve));
       await cdp.send('Tracing.end');
@@ -725,15 +786,23 @@ try {
     const { path, stalls, cadence, longFrames, ...metrics } = result;
     console.log(JSON.stringify(metrics));
     report.push(result);
-    await shot('emerged');
-    if (target >= 0) {
+    await shot(descent ? 'inside' : 'emerged');
+    if (descent) {
+      if (result.draws && (!result.draws.full || result.draws.firstWeight > .01
+          || result.draws.preview || result.draws.missed)) {
+        throw Error('Discontinuous volume ' + JSON.stringify(result.draws));
+      }
+      if (!result.crossing || result.crossing.id !== body.storm || result.minR >= .94 || result.maxDrift > .01) {
+        throw Error('Missed inbound storm ' + JSON.stringify(result.crossing));
+      }
+    } else if (target >= 0) {
       const hits = brake ? [result.crossing, result.outbound] : [result.crossing];
       if (!hits.every(hit => hit && hit.id === body.storm && hit.error < .05 && hit.eye > .65)) {
         throw Error('Storm registration failed ' + JSON.stringify(hits));
       }
     }
     if (result.maxStep > 4000 || result.maxTurn > 0.25 || result.maxSpeed < 20000
-        || (!brake && (Math.abs(result.minR - impact) > .003 || result.maxDrift > .01))) {
+        || (!brake && !descent && (Math.abs(result.minR - impact) > .003 || result.maxDrift > .01))) {
       throw Error('Unexpected motion discontinuity');
     }
   }
@@ -743,7 +812,7 @@ try {
     args, body, readyAt, report }, null, 2));
 } finally {
   if (errors.length) console.log(errors);
-  await page.close();
+  await page.context().close();
   await browser.close();
   server.close();
 }
