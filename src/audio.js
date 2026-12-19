@@ -520,7 +520,7 @@ export class FlightAudio {
     }
     const audible = body && !this.paused;
     const shower = audible ? Math.min(1, rain) : 0;
-    this.sfx.loop('rain', shower * (1 - 0.94 * cabin) * (covered ? 0.41 : 0.85), 0.27);
+    this.sfx.loop('rain', shower * (1 - 0.94 * cabin) * (0.85 - 0.44 * covered), 0.27);
     this.sfx.loop('rain_interior', shower * cabin * (seated ? 0.65 : 0.46), 0.38);
     if (!audible || dt <= 0) {
       this.rumble?.amp.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);

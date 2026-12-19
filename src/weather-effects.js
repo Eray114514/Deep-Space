@@ -86,7 +86,7 @@ export class WeatherEffects {
       wind: windWorld ? _point.copy(windWorld).multiplyScalar(0.35 + gust * 0.4) : null,
       sunDir: frame.sunDir, sunColor: frame.sunColor, ambient: frame.ambient,
       camera: frame.camera, renderer: frame.renderer,
-      leaf: frame.leaf,
+      leaf: frame.leaf, drips: frame.drips,
       groundHeights: groundOk ? this.groundHeights : null,
     });
 

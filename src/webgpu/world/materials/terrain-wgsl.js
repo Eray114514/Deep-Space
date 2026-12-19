@@ -49,7 +49,7 @@ const NEAR_LAYERS = NEAR_SCANS.length;
 
 // Material uniform block U, in declaration order (only what the program reads).
 export const TERRAIN_LAYOUT = [
-  ['uFilm', 'vec4f'],
+  ['uFilm', 'vec4f'], ['uAwning', 'f32'], ['uViewToHull','mat4x4f'],
   ['diffuse', 'vec3f'], ['opacity', 'f32'], ['emissive', 'vec3f'], ['roughness', 'f32'],
   ['metalness', 'f32'], ['fog', 'f32'],
   ['uLandingPad', 'vec4f'], ['uLandingRadius', 'f32'],
@@ -1877,8 +1877,17 @@ struct VOut {
     normal = normalize(normal + (scanPerturb + bedSlope) * U.uTerrainViewToLocal);
   }
   var pool = 0.0;
-  let wet = U.uFilm.x * (1.0 - smoothstep(140.0,720.0,length(vViewPosition))) * (1.0 - gSnowW);
+  var wet = U.uFilm.x * (1.0 - smoothstep(140.0,720.0,length(vViewPosition))) * (1.0 - gSnowW);
   if (wet > 0.001) {
+    // Umbra under the parked craft. Soften the edge to account for wind
+    // and capillary spread. The particle collision itself uses the hull grid.
+    if (U.uAwning > 0.5) {
+      let deck = (U.uViewToHull * vec4f(-vViewPosition,1.0)).xyz;
+      let body = length(deck.xz / vec2f(8.7,18.3));
+      let wing = length(vec2f(deck.x / 21.0,(deck.z - abs(deck.x) * 0.33) / 4.3));
+      let cover = (1.0 - smoothstep(0.75,1.08,min(body,wing))) * (1.0 - smoothstep(-1.1,0.0,deck.y));
+      wet *= 1.0 - cover * 0.81;
+    }
     // Surface chart in metres. Only low, flat parts of the material collect a film.
     let st = U.uScanPhase[0];
     let uv = scanChart.xy + (st.xy + U.uScanTile[0].xy) / st.w;
@@ -2018,7 +2027,8 @@ export function portTerrainMaterial(material, planet) {
     shadowLocations: [0, 2, 6, 10],
     onCompile(mat, renderer) {
       const shader = runOnBeforeCompile(mat, renderer);
-      const uniforms = { ...shader.uniforms, uFilm: weatherFilm.uFilm };
+      const uniforms = { ...shader.uniforms, uFilm: weatherFilm.uFilm,
+        uAwning: weatherFilm.uAwning, uViewToHull: weatherFilm.uViewToHull };
       uniforms.uLandingPad = { value: landingPad };
       uniforms.uLandingRadius = landingRadius;
       uniforms.uMeadowReach = { get value() { return desc.meadowReach ?? 0; } };

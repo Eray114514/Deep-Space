@@ -3,8 +3,11 @@ import * as THREE from 'three';
 // Camera-independent reservoirs. Retain the surface history when going in/out
 // of the flight deck, but never carry a downpour onto the next planet.
 export const weatherFilm = {
+  uViewToHull: { value: new THREE.Matrix4() },
+  uAwning: { value: 0 },
   uFilm: { value: new THREE.Vector4(0, 0, 0, 0) }, // ground, intensity, time, flash
   uGlassWet: { value: new THREE.Vector4(0, 0, 0, 0) }, // wetness, impingement, flow, frost/dust
+  uStrikeDir: { value: new THREE.Vector3(0,1,0) },
   uRainBody: { value: new THREE.Vector4(0, -1, 0, 0) }, // incident direction, cloud
   uMist: { value: new THREE.Vector4(0, 0, 0, 0) }, // scattered radiance, density
 };
@@ -14,6 +17,11 @@ let planet, film = 0, moisture = 0, flow = 0, haze = 0;
 const incident = new THREE.Vector3(), inverse = new THREE.Quaternion();
 const follow = (x, y, dt, rise, decay) => THREE.MathUtils.lerp(x, y, -Math.expm1(-dt / (y > x ? rise : decay)));
 
+export function restoreFilm(body, snapshot) {
+  planet = body;
+  [film, moisture, haze, flow] = snapshot;
+}
+
 export function updateWeatherFilm(dt, body, ship, velocity, up, wind, weather, rain, cloud, flash, sky) {
   if (planet !== body) {
     planet = body;
@@ -21,8 +29,9 @@ export function updateWeatherFilm(dt, body, ship, velocity, up, wind, weather, r
   }
   const cold = (weather?.temperatureK ?? 290) < 273.15;
   const speed = velocity.length();
-  const mist = Math.min(1, cloud * 1.8);
-  const impinge = Math.min(1, Math.max(rain, mist * 0.41) * (1 + Math.min(1, speed / 90)));
+  const mist = Math.min(1, (cloud || 0) * 1.8);
+  const frost = cold && weather?.precipitationKind === 'snow' ? weather.precipitation * 0.52 : 0;
+  const impinge = Math.min(1, Math.max(rain, frost, mist * 0.41) * (1 + Math.min(1, speed / 90)));
   film = follow(film, Math.sqrt(rain), dt, 3.2, 46);
   moisture = follow(moisture, impinge, dt, 0.83, 4.8 / (1 + Math.min(3, speed / 120)));
   haze = follow(haze, mist, dt, 0.10, 0.17);
