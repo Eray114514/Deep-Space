@@ -7,7 +7,7 @@ import { webgpuPort } from './webgpu/registry.js';
 // A single 128 KiB periodic lattice for every giant, including their near
 // volumes. Local billows still use the more expensive lite cloud noise.
 let lattice;
-function weatherTexture() {
+export function weatherTexture() {
   if (!lattice) {
     const rng = makeRng('giant:weather-lattice');
     const data = new Uint8Array(32 * 32 * 32 * 4);

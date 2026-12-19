@@ -26,7 +26,7 @@ export const weatherUniformsGLSL = 'precision highp sampler3D;\nuniform sampler3
   + weatherLayout.map(([name, type]) =>
     'uniform ' + (type === 'f32' ? 'float' : type.slice(0, -1)) + ' ' + name + ';').join('\n');
 
-export function weatherFunctions(gpu) {
+export function weatherFunctions(gpu, { compact = false } = {}) {
   const members = gpu
     ? 'struct Circulation { offset: vec3f, state: vec4f, }\nstruct Deck { color: vec3f, height: f32, density: f32, }'
     : 'struct Circulation { vec3 offset; vec4 state; };\nstruct Deck { vec3 color; float height; float density; };';
@@ -91,6 +91,10 @@ Deck weatherDeck(vec3 d, float pixel) {
   vec4 storm = vec4(0.0);
   ${gpu ? 'for (var index = 0u; index < ' + GIANT_VORTICES + `u; index++) {
     let cell = deflect(d, uCatalog[index * 2u], uCatalog[index * 2u + 1u]);
+    warp += cell.offset;
+    storm += cell.state;
+  }` : compact ? `for (int i = 0; i < uStormCount; ++i) {
+    Circulation cell = deflect(d, uCenters[i], uShapes[i]);
     warp += cell.offset;
     storm += cell.state;
   }` : indices.map(i => `Circulation v${i} = deflect(d, uCenter${i}, uShape${i});
