@@ -1,0 +1,26 @@
+name: 分享截图 · Share a screenshot
+description: 拍到了好看的画面？发出来给大家看看 · Caught something beautiful? Show everyone
+body:
+  - type: markdown
+    attributes:
+      value: |
+        按 <kbd>P</kbd> 进入拍照模式，可以自由取景和调色；按 <kbd>H</kbd> 隐藏界面。
+        Press <kbd>P</kbd> for photo mode to frame and grade your shot; <kbd>H</kbd> hides the interface.
+  - type: textarea
+    id: shot
+    attributes:
+      label: 截图 · Screenshot
+      description: 直接拖进来，一张或几张都行 · Drag in one or a few
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: 在哪里 · Where
+      description: 星系和星球的名字，星图里可以看到 · System and planet name, shown on the star map
+      placeholder: 法拉第 · 母星
+  - type: textarea
+    id: story
+    attributes:
+      label: 说两句 · A few words
+      description: 可选 · Optional

@@ -1,0 +1,21 @@
+name: 提建议 · Suggest an idea
+description: 想看到的玩法、画面或改进 · Something you'd like to see or change
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: 想法 · The idea
+      description: 想要什么，玩的时候会是什么感觉 · What you'd like, and how it would feel to play
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: 为什么 · Why
+      description: 现在哪里不够好，或者它会带来什么 · What's missing now, or what it would add
+  - type: textarea
+    id: references
+    attributes:
+      label: 参考 · References
+      description: 其他游戏、电影或照片里类似的东西 · Similar things in other games, films or photos
