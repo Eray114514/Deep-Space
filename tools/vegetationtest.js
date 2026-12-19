@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
-import { launchBrowser } from './browser.js';
+import { launchTestBrowser } from './test-renderer.js';
 
 const out = 'test-results/vegetation';
 await mkdir(out, { recursive: true });
 const { server, port } = await startServer(0);
-const browser = await launchBrowser();
+const browser = await launchTestBrowser();
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const errors = [];
 page.on('pageerror', (error) => errors.push(String(error)));
@@ -21,6 +21,7 @@ try {
   await page.waitForFunction('window.NMS?.booted', null, { timeout: 90000 });
   await page.waitForTimeout(8000);
   const diagnostic = await page.evaluate(() => NMS.stats());
+  assert.equal(diagnostic.rendererBackend, 'webgl2');
   console.log(JSON.stringify({ planetType: diagnostic.planetType, grass: diagnostic.grassField,
     terrainQueue: diagnostic.terrainQueue, adaptiveStage: diagnostic.adaptiveStage }));
   await page.waitForFunction(() => NMS.stats().grassField.total > 20, null, { timeout: 30000 });
@@ -64,13 +65,18 @@ try {
   assert.ok((await page.evaluate(() => NMS.stats().surfaceInteractions)) > 0,
     'walking injects a recovering grass-pressure field');
   assert.deepEqual(errors, [], errors.join('\n'));
+  // Release the first world's textures and workers before loading the
+  // other renderer, including on hosts with a single software adapter.
+  await page.close();
   const nodePage = await browser.newPage({ viewport: { width: 960, height: 540 } });
   const nodeErrors = [];
   nodePage.on('pageerror', (error) => nodeErrors.push(String(error)));
   await nodePage.goto(`http://127.0.0.1:${port}/?worldlab=1&seed=NAVEMI-382&nolock=1&nohero=1`
     + '&scene=walk&planet=0&bias=meadow&quality=performance&renderer=webgpu&farflora=0&post=0&buildms=45');
-  // two software-rendered pages share the CPU here; boot alone takes ~10 s
   await nodePage.waitForFunction('window.NMS?.booted', null, { timeout: 240000 });
+  const backend = await nodePage.evaluate(() => NMS.stats().rendererBackend);
+  console.log('Meadow backends', diagnostic.rendererBackend, backend);
+  assert.equal(backend, 'webgpu');
   await nodePage.waitForFunction(() => NMS.stats().grassField.total > 20, null, { timeout: 60000 });
   await nodePage.keyboard.down('KeyW');
   await nodePage.waitForTimeout(400);

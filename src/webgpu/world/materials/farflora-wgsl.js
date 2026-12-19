@@ -1,3 +1,4 @@
+import { woodlandView, localAir, lightIsolation, woodlandLight } from '../../../vegetation/woodland-view.js';
 import { weatherFilm } from '../../../weather/precipitation.js';
 // WGSL for the tree field (src/farflora.js): one material per tree and level
 // of detail (horizon, far, mid, near), and its shadow pass.
@@ -654,6 +655,7 @@ fn crownSpread(local: vec3f, cover: f32) -> vec3f {
 
 // How a tree is lit, whether it is drawn as a mesh or as a picture of one.
 const LIGHT_WGSL = /* wgsl */`
+${woodlandLight}
 struct TreeSurface {
   albedo: vec3f,
   normal: vec3f,      // in view space
@@ -687,7 +689,7 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
   // height: U.uTreeLod.w, for a rainforest's emergents and its palms)
   let ht = min(s.ht / select(1.0, U.uTreeLod.w, U.uTreeLod.w > 0.0), 1.0);
   let upK = s.upK;
-  let skyOpen = mix(1.0, mix(0.52, 1.0, smoothstep(0.3, 0.95, ht)), cover);
+  let skyOpen = mix(1.0, mix(0.45, 1.0, smoothstep(0.14, 0.93, ht)), cover * ${woodlandView === 'open' ? '0.0' : '1.0'});
   let underLeaves = cover * (1.0 - skyOpen);
   let leafFilter = mix(vec3f(1.0), vec3f(0.74, 1.0, 0.5), underLeaves);
 
@@ -696,6 +698,8 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
   var directLight: IncidentLight;
   var sunSpecular = vec3f(0.0);
   var sunSide = 0.0;
+  var shaft = 0.0;
+  var forwardSun = 0.0;
   for (var i = 0u; i < lights.numPointLights; i++) {
     let pointLight = lights.pointLights[i];
     directLight = getPointLightInfo(pointLight, geometryPosition);
@@ -725,7 +729,12 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
       shade *= mix(1.0, mix(0.22, 1.0, smoothstep(shadeFrom, min(shadeFrom + 0.5, 1.0), ht)), cover * past);
     }
     let nl = dot(geometryNormal, directLight.direction);
-    if (i == 0u) { sunSide = nl; }
+    if (i == 0u) {
+      sunSide = nl;
+      let toward = saturate(dot(-geometryViewDir,directLight.direction));
+      forwardSun = toward;
+      shaft = shade * toward*toward*toward*toward;
+    }
     if (isLeaf) {
       // A crown is not a solid: light wraps round it, and a leaf with the sun
       // behind it glows with what comes through, yellower than what it reflects.
@@ -779,7 +788,22 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
       * (U.uTreeSkyColor * (0.30 * U.uTreeEnvParams.y) + U.uTreeSunColor * (0.22 * U.uTreeEnvParams.x));
     reflectedLight.indirectDiffuse += canopyTrans * (0.30 + 0.70 * underCanopy) * leafK * mix(1.0, 0.7, underLeaves);
   }
-  return reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + sunSpecular;
+  // A low, warm reflection from exposed litter hits the shaded flanks.
+  let foot = (1.0-smoothstep(0.04,0.44,ht)) * cover * occlusion;
+  reflectedLight.indirectDiffuse += diffuseColor.rgb * U.uTreeGroundColor *
+    vec3f(0.52,0.28,0.11) * U.uTreeEnvParams.y * foot * (0.65-0.35*sunSide);
+  ${lightIsolation}
+  var light = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse${woodlandView === 'ambient' ? '' : ' + sunSpecular'};
+  ${localAir ? `
+  let range = length(geometryPosition);
+  let layer = smoothstep(6.0,77.0,range) * (1.0-smoothstep(130.0,360.0,range))
+    * cover * (1.0-smoothstep(0.25,1.05,ht));
+  let veil = U.uTreeSkyColor * U.uTreeEnvParams.y * vec3f(0.42,0.54,0.65)
+    + U.uTreeSunColor * U.uTreeEnvParams.x * (0.013 + 0.25*shaft);
+  light = mix(light,veil,layer*(0.077 + 0.17*U.uFilm.x))
+    + woodlandLight(shadowCoord.xyz,cover*(1.0-smoothstep(0.31,1.0,ht)),forwardSun);
+  ` : ''}
+  return light;
 }
 `;
 
@@ -1373,15 +1397,23 @@ fn treeCoverage(pixel: vec4f, fade: vec2f) {
 
 // Keep the same mip-dependent silhouette in both passes. Gently lower the
 // foliage cutoff at distance to preserve crown volume.
-fn leafCoverage(alpha: f32, dist: f32) {
+fn leafCoverage(alpha: f32, dist: f32, pixel: vec4f) {
   if (alpha < U.alphaTest * mix(1.0, 0.72, smoothstep(55.0, 260.0, dist))) { discard; }
+  // Passing through a crown can put a single leaf card over the entire
+  // lens. Thin just that near slice in colour and depth. Keep the trunk,
+  // the rest of the crown and all cast shadows in their original places.
+  // Fragment position.w is reciprocal clip w on the perspective camera.
+  if (pixel.w > 0.625 && frame.isOrthographic < 0.5) {
+    let coverage = smoothstep(0.42, 1.6, 1.0 / pixel.w);
+    if (treeDither(fragCoordGL(pixel)) > coverage) { discard; }
+  }
 }
 
 @diagnostic(off, derivative_uniformity)
 @fragment fn treeDepth(in: CrownCoverage) {
   treeCoverage(in.position, in.fade);
   if (in.leafX >= 0.0) {
-    leafCoverage(U.opacity * textureSample(mapTex, mapSampler, in.uv).a, in.distanceToEye);
+    leafCoverage(U.opacity * textureSample(mapTex, mapSampler, in.uv).a, in.distanceToEye, in.position);
   }
 }
 
@@ -1417,7 +1449,7 @@ ${tier.name === 'near' ? `    // Derivatives must be taken before the alpha test
     diffuseColor *= vec4f(in.vColor, 1.0);
     diffuseColor = vec4f(diffuseColor.rgb
       * vec3f(1.0 + rA * 0.14 + rB * 0.12, 1.0 + rB * 0.14, 1.0 - rA * 0.12 + rB * 0.10), diffuseColor.a);
-    leafCoverage(diffuseColor.a, in.vTreeDist);
+    leafCoverage(diffuseColor.a, in.vTreeDist, in.position);
 ${tier.name === 'near' ? `    // Resolve the fold in the sprig's own frame, including mirrored sides.
     if (focus > 0.0) {
       let leaf = textureSampleGrad(leafDetail, mapSampler, uv, dx, dy);
@@ -1465,13 +1497,28 @@ ${tier.name === 'near' ? `    // Resolve the fold in the sprig's own frame, incl
     // The foot of the trunk: soil and litter reach up it, further in the
     // cracks, and moss grows on the first metres where the wood is damp.
     let above = in.vTreeStand.x;
-    let patches = barkNoise(barkUv * vec2f(5.0, 9.0) + in.vTreeSeed * 37.0);
-    let soil = 1.0 - smoothstep(-0.05, 0.42, above + (colour.a - 0.55) * 0.3 + (patches - 0.5) * 0.3);
-    let broad = barkNoise(barkUv * vec2f(1.7, 2.3) + in.vTreeSeed * 91.0);
-    let moss = U.uTreeMoss.a * (1.0 - soil) * (1.0 - smoothstep(0.3, 2.6 + 2.0 * broad, above))
-      * smoothstep(0.42, 0.7, broad * 0.6 + patches * 0.25 + colour.a * 0.3);
-    albedo = mix(albedo, U.uTreeMoss.rgb * (0.55 + 0.9 * colour.a), moss * 0.85);
-    albedo = mix(albedo, U.uTreeFloor * (0.6 + 0.7 * colour.a), soil * 0.85);
+    // Cross the main grain with a finer sample of the same bark scan.
+    // Whole wraps on U keep the secondary sample continuous at the seam.
+    let weave = mat2x2f(vec2f(3.0,1.0), vec2f(-.83,2.1));
+    let grain = textureSampleGrad(barkColor,barkSampler,weave*uv+in.vTreeSeed*17.0,layer,weave*uvX,weave*uvY);
+    let flakes = saturate(.53*grain.a+.24*colour.a+.23*detail.a+.27*(detail.g-.5));
+    let warp = vec2f(grain.a,colour.a)*.087+detail.xy*.045;
+    let broad = barkNoise((barkUv+warp)*vec2f(1.7,2.3)+in.vTreeSeed*91.0);
+    let patches = barkNoise((barkUv+warp)*vec2f(5.0,9.0)+in.vTreeSeed*37.0);
+    let soil = 1.0-smoothstep(-.05,.38,above+(flakes-.55)*.51+(patches-.5)*.24);
+    let outward = transformNormalByInverseViewMatrix(normal,frame.viewMatrix);
+    let aspect = outward.y*sign(U.uTreeOrigin.y);
+    let damp = saturate(.47+.38*aspect+.21*U.uFilm.x+.22*(broad-.5));
+    let colonies = smoothstep(.66,.84,.21*patches+.63*flakes+.16*broad+.09*damp)
+      * (1.0-smoothstep(2.4,6.8,above)) * (1.0-soil) * close;
+    let fissure = smoothstep(.48,.83,1.0-colour.a) * (.44+.56*broad);
+    albedo *= (1.0-(.37+.23*U.uFilm.x)*fissure) * (1.0+close*.52*(grain.a-.5));
+    albedo = mix(albedo,albedo*vec3f(1.11,1.23,.84)+vec3f(.047,.054,.023)*grain.a,colonies*.74);
+    let moss = U.uTreeMoss.a*(.41+.67*damp)*(1.0-soil)*(1.0-smoothstep(.22,1.7+1.4*broad,above))
+      * smoothstep(.5,.8,broad*.39+patches*.21+flakes*.46);
+    albedo = mix(albedo,U.uTreeMoss.rgb*(.25+1.17*flakes),moss*.71);
+    albedo = mix(albedo,U.uTreeFloor*(.6+.81*flakes),soil*.66);
+    occlusion *= mix(.78,1.0,smoothstep(.0,.32,above));
     let rootMask = 1.0 - smoothstep(-0.32, 0.06, above);
     var rootBump = vec2f(0.0);
     if (rootMask > 0.01) {
@@ -1484,7 +1531,7 @@ ${tier.name === 'near' ? `    // Resolve the fold in the sprig's own frame, incl
       occlusion *= mix(1.0, 0.52 + 0.48 * clod, rootMask);
       rootBump = (vec2f(clod, fiber) - 0.5) * (0.72 * rootMask);
     }
-    roughness = mix(roughness, 0.97, max(soil, max(moss, rootMask)));
+    roughness = mix(roughness, 0.97, max(colonies,max(soil, max(moss, rootMask))));
     diffuseColor = vec4f(albedo * U.diffuse, 1.0);
     // the normal map; OpenGL green points up the image, against v
     let bump = mix(0.55, 1.0, 1.0 - smoothstep(30.0, 90.0, in.vTreeDist));

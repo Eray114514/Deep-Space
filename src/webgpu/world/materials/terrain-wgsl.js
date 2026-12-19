@@ -1,3 +1,4 @@
+import { woodlandView, lightIsolation, woodlandLight, localAir } from '../../../vegetation/woodland-view.js';
 import { weatherFilm } from '../../../weather/precipitation.js';
 import { rainFilmWGSL } from './rain-film-wgsl.js';
 // Line-for-line WGSL translation of the terrain surface program for the WGSL
@@ -139,6 +140,7 @@ var<private> gSnowW: f32 = 0.0;
 var<private> gAlpineRelief: f32 = 0.0;
 var<private> gRockRelief: f32 = 0.0;
 var<private> gRockWeight: f32 = 0.0;
+${woodlandLight}
 var<private> gWoodShade: f32 = 0.0;      // how far the canopy of a wood shuts the sky off from this ground
 var<private> gWoodSun: f32 = 0.0;        // how much of the sun that canopy keeps off it, where no shadow map can say
 var<private> gCanopyFar: f32 = 0.0;      // share of this pixel that is a wood's canopy painted on the ground, too far for trees
@@ -478,6 +480,8 @@ struct VOut {
   let vFogDepth = in.vFogDepth;
   var diffuseColor = vec4f(U.diffuse, U.opacity);
   var blockedSky = 0.0;
+  var bedCover = vec4f(0.0);
+  var localCover = 0.0;
   var basinBounce = vec3f(0.0);
   gRidgeDirection = U.uCanopySun;
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
@@ -1270,12 +1274,25 @@ struct VOut {
       let weight = (1.0 - smoothstep(0.44, 0.49, max(tileDist.x, tileDist.y)))
         * (1.0 - smoothstep(360.0, 480.0, viewDist));
       let size = textureDimensions(uScrubContact, 0);
-      let st = vec2f(uv.x, uv.y * select(1.0, 0.5, size.y > size.x));
+      let layer = f32(size.x) / f32(size.y);
+      let st = vec2f(uv.x, uv.y * layer);
       contactShade = textureSampleLevel(uScrubContact, uScrubContactSampler, st, 0.0).r
         * weight * smoothstep(3.0, 10.0, viewDist);
       if (size.y > size.x) {
-        let bed = textureSampleLevel(uScrubContact, uScrubContactSampler, st+vec2f(0.0,0.5), 0.0).r;
+        let bed = textureSampleLevel(uScrubContact, uScrubContactSampler, st+vec2f(0.0,layer), 0.0).r;
         talus = weight * smoothstep(0.09, 0.7, bed * (0.03 + 1.28*patchGrain + 0.59*fineGrain));
+      }
+      if (size.y == size.x * 3u && viewDist < 82.0) {
+        localCover = 1.0-smoothstep(28.0,51.0,viewDist);
+        let p = (uv - 0.5) * 4.0 + 0.25;
+        let s = vec2f(p.x, (2.0+p.y)*layer);
+        let edge = abs(p-0.25);
+        bedCover = vec4f(
+          textureSampleLevel(uScrubContact, uScrubContactSampler, s, 0.0).r,
+          textureSampleLevel(uScrubContact, uScrubContactSampler, s+vec2f(0.5,0.0), 0.0).r,
+          textureSampleLevel(uScrubContact, uScrubContactSampler, s+vec2f(0.0,0.5*layer), 0.0).r,
+          textureSampleLevel(uScrubContact, uScrubContactSampler, s+vec2f(0.5,0.5*layer), 0.0).r)
+          * (1.0-smoothstep(0.196,0.249,max(edge.x,edge.y))) * (1.0-smoothstep(44.0,78.0,viewDist));
       }
     }
     var sward = 0.0;
@@ -1309,12 +1326,15 @@ struct VOut {
         // in wet country and on the slope that faces away from the sun's path.
         // A rainforest drops leaves all year: its floor is litter nearly everywhere
         // trees stand, and in drifts across its clearings.
-        let litter = max(landForest, landRain * 0.8)
+        var litter = max(landForest, landRain * 0.8)
           * smoothstep(0.30 - 0.34 * landRain, 0.62 - 0.34 * landRain, patchField * 0.55 + landForest * 0.5);
         let poleward = (vec3f(0.0, 1.0, 0.0) - nd * nd.y) * sign(nd.y);
         let shaded = clamp(dot(faceN, poleward) * 4.0, -1.0, 1.0);
         let mossField = terrainField(vLocalPos.zxy * 0.071 + 4.3) * 0.65 + terrainField(vLocalPos * 0.31 + 8.1) * 0.35;
-        let moss = landForest * smoothstep(0.50, 0.66, mossField + landWet * 0.22 + shaded * 0.10 + landForest * 0.06);
+        var moss = landForest * smoothstep(0.50, 0.66, mossField + landWet * 0.22 + shaded * 0.10 + landForest * 0.06);
+        let wear = smoothstep(0.27,0.85,bedCover.z + (fineGrain-0.5)*0.21);
+        moss = max(moss * (1.0-0.7*bedCover.x), bedCover.y) * (1.0-wear);
+        litter = max(litter, bedCover.x) * (1.0-wear);
         // Above the meadows the ground is broken rock with thin grass in its hollows.
         let high = veg * smoothstep(0.35, 0.65, landHigh + (patchField - 0.5) * 0.5);
         let low = veg - high;
@@ -1336,8 +1356,8 @@ struct VOut {
         let thatchShare = clamp(0.2 + thatchBias * 2.4, 0.0, 0.62);
         let thatch = mix(smoothstep(0.585, 0.70, thatchField + thatchBias), thatchShare,
           smoothstep(450.0, 2000.0, viewDist)) * (1.0 - landRain);
-        let soil = clamp(smoothstep(0.76 - 0.2 * landRain, 0.90 - 0.14 * landRain, patchField) * 0.7
-          + (1.0 - gMeadow) * 0.3 * (1.0 - landHigh), 0.0, 1.0);
+        let soil = max(wear,clamp(smoothstep(0.76 - 0.2 * landRain, 0.90 - 0.14 * landRain, patchField) * 0.7
+          + (1.0 - gMeadow) * 0.3 * (1.0 - landHigh), 0.0, 1.0));
         let sand = beach * (1.0 - gShoreStony);
         lw[NEAR_SAND] = sand * (1.0 - dampSand);
         lw[NEAR_WET_SAND] = sand * dampSand;
@@ -1923,12 +1943,23 @@ struct VOut {
   material.specularF90 = 1.0;
 
 ${SURFACE_LIGHTING_WGSL}
+  ${woodlandView === 'open' ? 'gWoodShade = 0.0; blockedSky = 0.0;' : `
+  // Replace part of the distant woodland estimate with actual crown
+  // openings. Keep direct shadowing entirely in the sun cascades.
+  let local = bedCover.w;
+  let fringe = local*(1.0-local);
+  gWoodShade = mix(gWoodShade,local,0.68*localCover*U.uEarthLike);
+  let spill = mix(vec3f(.45,.24,.086),vec3f(.14,.34,.084),bedCover.y);
+  reflectedLight.indirectDiffuse += fringe * spill * reflectedLight.indirectDiffuse;
+  `}
+  ${lightIsolation}
   diffuseColor.a = 1.0;
   // Under a wood most of the sky is leaves: less light comes down, and greener.
   // Seen from the air its floor is the dark between the crowns: nearly all of
   // the sun is kept off it, and what light it has left is off trunks and
   // litter, warm, not the blue of open sky.
-  var fragColor = vec4f(outgoingLight + U.uFilm.w * diffuseColor.rgb * vec3f(0.74,0.91,1.31) + reflectedLight.indirectDiffuse
+  var fragColor = vec4f(reflectedLight.indirectDiffuse + reflectedLight.directDiffuse
+    + reflectedLight.indirectSpecular + reflectedLight.directSpecular + totalEmissiveRadiance + U.uFilm.w * diffuseColor.rgb * vec3f(0.74,0.91,1.31) + reflectedLight.indirectDiffuse
     * (vec3f(-0.50, -0.38, -0.62) * gWoodShade + vec3f(0.10, -0.06, -0.17) * gWoodSun)
     - (reflectedLight.directDiffuse + reflectedLight.directSpecular) * (0.80 * gWoodSun)
     // A canopy is not flat ground. Its crowns stand in one another's way: the
@@ -1939,6 +1970,12 @@ ${SURFACE_LIGHTING_WGSL}
     diffuseColor.a);
   fragColor = vec4f(fragColor.rgb - blockedSky * min(fragColor.rgb,reflectedLight.indirectDiffuse)
     + basinBounce * U.air_uSunColor0 * U.air_uSunEnergy0 * gStarVis0,fragColor.a);
+  ${localAir ? `
+  if (lights.numDirectionalLights > 0u) {
+    let toward = dot(-geometryViewDir,lights.directionalLights[0].direction);
+    fragColor = vec4f(fragColor.rgb + woodlandLight(in.vDirectionalShadowCoord0.xyz,gWoodShade,toward),fragColor.a);
+  }
+  ` : ''}
   if (pool > 0.001) {
     let grazing = pow(1.0 - saturate(dot(normal,normalize(vViewPosition))),4.0);
     let fill = reflectedLight.indirectDiffuse * vec3f(1.5,1.77,2.1) + vec3f(0.025,0.031,0.038);

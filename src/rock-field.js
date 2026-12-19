@@ -14,6 +14,8 @@ import * as THREE from 'three';
 import { loadSurfaceScan, scanManifest } from './surface-scan-library.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROCKS_LOCAL, ROCKS_PUBLISHED } from './rock-catalog.js';
+import { groveAt } from './vegetation/grove.js';
+import { topAt } from './rock-surface.js';
 import { webgpuPort } from './webgpu/registry.js';
 import { buildRockCell } from './rock-placement.js';
 import { rockSnapshot } from './rock-stream.js';
@@ -127,14 +129,6 @@ function loadRock(lib, id) {
     }));
   }
   return lib.loaded.get(id);
-}
-
-// The top of a rock over a point of its own floor, in its own metres.
-function topAt(grid, x, z) {
-  const i = Math.floor((x - grid.x0) / grid.cell), j = Math.floor((z - grid.z0) / grid.cell);
-  if (i < 0 || j < 0 || i >= grid.nx || j >= grid.nz) return -Infinity;
-  const top = grid.top[j * grid.nx + i];
-  return top === -32768 ? -Infinity : top / 100;
 }
 
 export class RockField {
@@ -493,6 +487,7 @@ export class RockField {
 
   // Hand every rock to the mesh of its level of detail.
   assign(camLocal, alt) {
+    const grove = groveAt(this.planet);
     this.dirty = false;
     this.assigned.copy(camLocal);
     if (this.origin.distanceToSquared(camLocal) > 1200 * 1200) {
@@ -515,6 +510,9 @@ export class RockField {
           // ground over the last stretch, far too small there to be seen doing it.
           let grown = rockGrowth(distance, rock.reach, rock.asset.flat, tier.radius, tier.padding);
           // A ship comes down on its pad whatever lay there: rocks under the hull go into the ground as it settles.
+          if (grove && rock.asset.role === 'log' && distance < 76 && grove.intersectsTrunk(rock)) {
+            grown *= smooth(52,76,distance);
+          }
           const cliff = rock.asset.role === 'cliff';
           if (clear && !cliff && !rock.asset.flat) {
             const from = rock.root.distanceTo(clear.at) - rock.footprint;

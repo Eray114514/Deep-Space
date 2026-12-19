@@ -300,6 +300,24 @@ update(0);
 assert.equal(publish(), original.length);
 assert.deepEqual(image.data, original);
 assert.equal(floor.batches.get(asset.id).mesh.count, count);
+// A tree can arrive after the grass without a camera step, then be felled.
+// Neither event should leave stale contact texels under the walker.
+const trunk = { root:new THREE.Vector3(1,R,1), up:new THREE.Vector3(0,1,0), variation:.44, contacts:[] };
+const grove = { planet, u:new THREE.Vector3(1,0,0), v:new THREE.Vector3(0,0,1), trees:[trunk],
+  version:1, sample:(_,out)=>out.fill(0), conifer:()=>0 };
+desc.scrub = { grove };
+update(0);
+const first = image.data.slice(), retained = floor.tiles.slice();
+trunk.contacts = [{ p:new THREE.Vector3(1.7,R,1), height:0, span:.2, column:1 }];
+grove.version++;
+update(0);
+assert.ok(image.data.some((value,i)=>value > first[i]));
+assert.ok(floor.tiles.filter((tile,i)=>tile===retained[i]).length >= 21);
+trunk.contacts = [];
+grove.version++;
+update(0);
+assert.deepEqual(image.data,first);
+delete desc.scrub;
 let disposed = 0;
 floor.map.addEventListener('dispose', () => disposed++);
 geometry.addEventListener('dispose', () => assert.fail('floor disposed a shared scan'));

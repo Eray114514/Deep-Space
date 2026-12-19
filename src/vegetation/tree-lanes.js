@@ -34,6 +34,16 @@ export const GROVE_GROWTH=0.24;
 // shader spreads the crown, not the trunk, by this much in a closed wood, so
 // that crowns a tree's width apart meet overhead.
 export const GROVE_SPREAD=0.28;
+// In small families the oldest stem retains its own roll. The neighbours
+// share one recruitment season. Mirror both rolls in the placement shader.
+export function familyRoll(id, lane, stride, own, age) {
+  const x = lane%stride, y = Math.floor(lane/stride);
+  const group = (x>>1) + (y>>1)*4;
+  const k = mixBits((id ^ Math.imul(group+1, 0x7f4a7c15))>>>0);
+  if ((k&7) > 2 || (x%2===0 && y%2===0 && age)) return own;
+  if (!age) return (k>>>8)/16777216;
+  return (k&8) ? .65+.35*own : .62*own;
+}
 function rainClump(seed,lane,stride) {
   const clump=(lane%stride>>1)+(Math.floor(lane/stride)>>1)*4;
   return (mixBits((seed^Math.imul(clump+1,0x27d4eb2f)^0x51ed270b)>>>0)>>>8)/16777216;
@@ -54,6 +64,7 @@ export function treeKind(d, base, cellSeed, lane, stride, grove, roll) {
     const [first, second] = RAIN_TREES.sort[grove ? 0 : 1];
     return RAIN_KIND + Number(roll >= Math.fround(first)) + Number(roll >= Math.fround(second));
   }
+  roll = familyRoll(cellSeed,lane,stride,roll,false);
   return Number(roll >= d[base+21] - 2*steps) + Number(roll >= d[base+22]) + Number(roll >= d[base+23]);
 }
 

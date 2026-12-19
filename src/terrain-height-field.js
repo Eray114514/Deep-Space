@@ -1,5 +1,6 @@
 // Exact, renderer-independent terrain authority. Snapshot copies own their
 // parameters and permutations; reconstruction consumes no RNG or renderer state.
+import { forestRelief } from './vegetation/woodland-pattern.js';
 import { clamp, frequencyBlend, lerp, smoothstep } from './noise.js';
 import { hash3i, hashFloat } from './rng.js';
 import { TerrainSimplex } from './terrain-noise.js';
@@ -493,6 +494,13 @@ export class TerrainHeightField {
         : 0.24;
       const depthScale = lerp(baseScale * 0.55, baseScale * 1.55, basinWeight);
       h = this.seaLevel - (this.seaLevel - h) * depthScale;
+    }
+
+    // Keep fine earth relief in the collision field as well as mesh vertices.
+    // Resolve only the last few centimetres, clear of the shoreline.
+    if ((this.type === 'lush' || this.type === 'ocean') && h > this.seaLevel+1 && maxFreq > this.fullMaxFreq*0.18) {
+      h += smoothstep(this.fullMaxFreq*.18, this.fullMaxFreq*.72, maxFreq)
+        * smoothstep(1, 4, h-this.seaLevel) * forestRelief(dir.x*this.R, dir.y*this.R, dir.z*this.R, this.intSeed);
     }
 
     // Apply uplift only after drainage, cratering and shore shaping. A

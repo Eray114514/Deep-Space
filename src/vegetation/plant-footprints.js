@@ -10,6 +10,7 @@ export function updatePlantFootprints(gameplay,planet) {
   const boxes=gameplay.campColliders.filter(c=>c.hw>0 && c.hd>0).map(c=>{
     const cs=Math.cos(c.yaw), sn=Math.sin(c.yaw);
     return {
+      entrance: c.walkableTop === true && c.hw >= 3 && c.hd >= 2,
       centre:gameplay.campOriginLocal.clone().addScaledVector(east,c.x).addScaledVector(north,c.z),
       x:east.clone().multiplyScalar(cs).addScaledVector(north,sn),
       z:north.clone().multiplyScalar(cs).addScaledVector(east,-sn), hw:c.hw, hd:c.hd,

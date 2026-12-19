@@ -416,11 +416,12 @@ export function meshWood(builder, plant, habit, lod, seed) {
     strength: 0.45 + 0.75 * rootHash(k * 3 + 2),
   }));
   const rootPower = (2 + rootCount * 0.9) * (rootShape.sharp ?? 1);
-  const ridge = (theta) => {
+  const ridge = (theta, spread) => {
     let best = 0;
     for (const root of roots) {
-      const c = Math.cos(theta - root.at);
-      if (c > 0) best = Math.max(best, root.strength * Math.pow(c, rootPower));
+      const bend = .17 * Math.sin(3 * root.at + spread * 2.4) * spread;
+      const c = Math.cos(theta - root.at - bend);
+      if (c > 0) best = Math.max(best, root.strength * Math.pow(c, rootPower * (1 + 4.1 * spread)));
     }
     return best;
   };
@@ -442,6 +443,8 @@ export function meshWood(builder, plant, habit, lod, seed) {
     if (keep.length < 2) continue;
     let sides = lod.sides(r0, index === 0);
     if (index === 0 && lod.lumps && rootShape.sides) sides = Math.max(sides, rootShape.sides);
+    const rooted = index === 0 && lod.bark && habit.trunk.flare > 0;
+    if (rooted && r0 > .13 && lod.lumps) sides = Math.max(sides, rootShape.height ? 52 : 36);
     const around = 2 * Math.PI * r0;
     const tile = lod.bark ? lod.bark.width : lod.tileAround;
     const wraps = Math.max(1, Math.min(sides, Math.round(around / tile)));
@@ -463,21 +466,29 @@ export function meshWood(builder, plant, habit, lod, seed) {
     // the surface first, ring by ring, then its normals from the rings and columns beside each point
     const rings = keep.map((pi, k) => {
       const p = stem.points[pi];
-      const tangent = pi + 1 < stem.points.length
+      let tangent = pi + 1 < stem.points.length
         ? norm(sub(stem.points[pi + 1], p)) : norm(sub(p, stem.points[pi - 1]));
+      // The centreline can lean, but the flare spreads in the ground plane.
+      // A slanted ring on a wide kapok otherwise raises one whole flange.
+      if (rooted && p[1] < 2) {
+        const k = smoothstep(.16, 2, p[1]);
+        tangent = norm(add(scale(tangent,k),scale(UP,1-k)));
+      }
       if (k > 0) distance += len(sub(p, stem.points[keep[k - 1]]));
       normal = norm(sub(normal, scale(tangent, dot(normal, tangent))), perpendicular(tangent, 0));
       const binormal = cross(tangent, normal);
       // a stem that ends in a terminal shoot hands its tip to it; the tube closes to a point
       const tip = k === keep.length - 1;
       const fl = flare * Math.pow(1 - smoothstep(-0.3, zone, p[1]), 2.2);
-      const foot = flare * 0.9 * Math.exp(-Math.max(p[1], -0.2) / (0.2 * zone));
+      const spread = rooted ? 1 - smoothstep(-.16, Math.min(1.48,.46+zone*.34), p[1]) : 0;
+      const foot = rooted ? Math.min(1.9,flare*2.85) * spread ** 2 :
+        flare * .9 * Math.exp(-Math.max(p[1], -.2) / (.2 * zone));
       const points = [], outs = [];
       for (let m = 0; m < sides; m++) {
         const theta = (m / sides) * Math.PI * 2;
         const c = Math.cos(theta), sn = Math.sin(theta);
-        const root = fl > 0.004 || foot > 0.004 ? ridge(theta) : 0;
-        const buttress = 1 + fl * (swell + 1.1 * root) + foot * root;
+        const root = fl > .004 || foot > .004 ? ridge(theta,spread) : 0;
+        const buttress = 1 + fl * (swell + (rooted ? .83 : 1.1) * root) + foot * root;
         let lump = 1;
         if (thick > 0) {
           lump = 1 + thick * (0.075 * fbm3(c * 1.3, distance * 0.9 + bulge0, sn * 1.3, 3, 97)
@@ -485,7 +496,11 @@ export function meshWood(builder, plant, habit, lod, seed) {
         }
         const outward = add(scale(normal, c), scale(binormal, sn));
         outs.push(outward);
-        points.push(madd(p, outward, tip ? stem.radii[pi] * 0.35 : stem.radii[pi] * buttress * lump));
+        const q = madd(p, outward, tip ? stem.radii[pi] * .35 : stem.radii[pi] * buttress * lump);
+        // The last rings are the roots themselves. Lift the ridge and
+        // bury the trough so the junction is not a level cut across wood.
+        if (rooted) q[1] += spread * Math.min(.25,r0*.6) * (root-.36+.19*Math.sin(theta*5+bulge1));
+        points.push(q);
       }
       return { p, points, outs, distance, color: lod.color(p, stem) };
     });
@@ -497,6 +512,17 @@ export function meshWood(builder, plant, habit, lod, seed) {
         p: first.p, outs: first.outs, distance: -ROOT_DEPTH, color: first.color,
         points: first.points.map((q, m) => madd(madd(q, first.outs[m], len(sub(q, first.p)) * 0.12), [0, 1, 0], -ROOT_DEPTH)),
       });
+    }
+    if (rooted) {
+      // Keep the grain running along the swelling instead of stretching
+      // a short vertical strip across the upper surface of the root.
+      const last = rings.findIndex(ring => ring.p[1] > zone);
+      for (let k = last-1; k >= 0; k--) {
+        const next = rings[k+1];
+        rings[k].grain = rings[k].points.map((q,m) =>
+          (next.grain?.[m] ?? next.distance) - len(sub(next.points[m],q)));
+      }
+      if (lod.lumps) builder.collar = rings.filter(ring => ring.p[1] < 1.65).map(ring => ring.points);
     }
     const shaped = flare > 0 || thick > 0;
     const base = builder.count;
@@ -515,7 +541,7 @@ export function meshWood(builder, plant, habit, lod, seed) {
           }
           const u = lod.bark ? -(1 + (seg * perSegment + j) / sides * wraps)
             : lod.barkRect.u0 + (j / perSegment) * (lod.barkRect.u1 - lod.barkRect.u0);
-          builder.vertex(ring.points[m], n, u, vOffset + ring.distance / along, ring.color);
+          builder.vertex(ring.points[m], n, u, vOffset + (ring.grain?.[m] ?? ring.distance) / along, ring.color);
         }
       }
     });

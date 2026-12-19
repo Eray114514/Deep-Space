@@ -2,6 +2,7 @@
 // Use three.core directly because module workers have no document import map.
 import * as THREE from '../../vendor/three.core.js';
 import { direction, mixBits } from './cell-grid.js';
+import { blowdown } from './woodland-pattern.js';
 
 const dir = new THREE.Vector3(), centre = new THREE.Vector3();
 const corners = Array.from({length:4},()=>new THREE.Vector3());
@@ -114,6 +115,27 @@ export function contactSamples(planet,cell,wood,stride,shrub,shrubDensity,treeDe
   return contact;
 }
 
+// Choose occasional overlooks from the terrain, without consulting the
+// camera. Look downhill first. Require water, a real drop, or a distant
+// ridge visible over the intervening shoulder. The entire opening tapers
+// away inside its 96 m cell, including where two cube faces meet.
+export function vistaAxis(p, up, h, seed) {
+  if ((seed & 7) !== 1) return null;
+  const east = new THREE.Vector3(-up.z,0,up.x);
+  if (east.lengthSq()<1e-8) east.set(1,0,0);
+  east.normalize();
+  const north = new THREE.Vector3().crossVectors(up,east);
+  const probe = new THREE.Vector3();
+  const sample = (axis,r) => p.height(probe.copy(up).addScaledVector(axis,r/p.R).normalize(),p.fullMaxFreq);
+  const dx = sample(east,-24)-sample(east,24), dy = sample(north,-24)-sample(north,24);
+  if (dx*dx+dy*dy < .09) return null;
+  const along = east.multiplyScalar(dx).addScaledVector(north,dy).normalize();
+  const fore = sample(along,64), middle = sample(along,320), target = sample(along,2100);
+  if (fore > h+2 || !(Math.min(fore,middle) < p.seaLevel+1 ||
+      middle < h-26 || target > h+155 && middle < h+(target-h)*.15)) return null;
+  return { along, across:north.crossVectors(up,along) };
+}
+
 // Neighbouring cells meet at their corners: each corner's height is asked of
 // the terrain once, however many cells stand on it.
 function cornerHeight(field,p,face,x,y,n,out) {
@@ -147,6 +169,11 @@ export function describe(p,cell,field) {
     // whole cells; the cell carries one density for each side of the edge.
     const land=p.landT(h), moisture=p.landMoisture(centre);
     jungle=rainShare(p,centre,h,moisture);
+    // Let the natural rise from water to high ground select viewpoints.
+    // Shoreline coves and ridgelines open more often than broad flats.
+    const bank = p.shelteredBank?.(centre,land,p.fullMaxFreq) ?? 0;
+    const prospect = Math.max(bank,1-ramp(14,86,h-p.seaLevel),ramp(.28,.42,land));
+    const vista = prospect > .06 && jungle < .55 ? vistaAxis(p,centre,h,seed) : null;
     let inside=0, groveCover=0, openCover=0;
     groveLow=0; groveHigh=0;
     const places=TREE_LANES*TREE_LANES;
@@ -154,7 +181,19 @@ export function describe(p,cell,field) {
       const laneSeed=plantSeed(seed,lane,1);
       direction(face,x+(lane%TREE_LANES+randomLane(laneSeed,1))/TREE_LANES,
         y+(Math.floor(lane/TREE_LANES)+randomLane(laneSeed,2))/TREE_LANES,n,dir);
-      const c=p.woodlandCover(dir,land,moisture,p.fullMaxFreq);
+      let c=p.woodlandCover(dir,land,moisture,p.fullMaxFreq);
+      if (c > 0.1) {
+        const x = dir.x*p.R, y = dir.y*p.R, z = dir.z*p.R;
+        const bay = Math.sin(.075*x+.11*y-.063*z) * Math.sin(.12*z-.094*y);
+        const hem = ramp(.06,.32,c)*(1-ramp(.46,.79,c));
+        c = Math.max(0, c + hem*bay*.23 - .91*blowdown(x,y,z,p.intSeed)*(1-jungle));
+        if (vista) {
+          const along = dir.dot(vista.along)*p.R, across = dir.dot(vista.across)*p.R;
+          const fan = ramp(-21,-6,along)*(1-ramp(24,43,along));
+          const slit = 1-ramp(5,14,Math.abs(across + 4*bay) - Math.max(0,along)*.19);
+          c *= 1-fan*slit;
+        }
+      }
       if (c<=GROVE_COVER+GROVE_EDGE*randomLane(laneSeed,9)) { openCover+=c; continue; }
       inside++; groveCover+=c;
       if (lane<32) groveLow=(groveLow|1<<lane)>>>0; else groveHigh|=1<<lane-32;
@@ -208,6 +247,10 @@ export function describe(p,cell,field) {
       data[11]*=1+1.6*bank*ramp(-0.55,-0.18,p.landMoisture(centre));
     }
     data[11]*=0.12+2.1*t*t*(3-2*t);
+    if (temperate) {
+      const cover = p.woodlandCover(centre,p.landT(h),p.landMoisture(centre),p.fullMaxFreq);
+      data[11] *= 1+1.7*ramp(.04,.29,cover)*(1-ramp(.45,.72,cover));
+    }
   }
   data[15]=treeDensity*area;
   centre.toArray(data,16); data[19]=cover;

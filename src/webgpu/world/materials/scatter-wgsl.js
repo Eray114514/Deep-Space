@@ -1,3 +1,4 @@
+import { lightIsolation } from '../../../vegetation/woodland-view.js';
 import { weatherFilm } from '../../../weather/precipitation.js';
 // Line-for-line WGSL translation of the near-ground scatter materials in
 // src/scatter.js: MeshLambertMaterial + applyWindSway(amount > 0,
@@ -633,6 +634,7 @@ ${morph ? `    // Broad glints across the curved shoulders, with a quiet sky
     reflectedLight.directDiffuse += U.uFoliageSunRadiance * ((0.009 + 0.084 * moisture) * surface * glint * sunShadow);
     reflectedLight.indirectDiffuse += U.uFoliageSkyFill * (0.007 * surface * edge * edge);` : ''}
   }
+  ${lightIsolation}
   let outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;
   diffuseColor.a = 1.0;
   var fragColor = vec4f(outgoingLight, diffuseColor.a);

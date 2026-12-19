@@ -3,6 +3,10 @@
 import * as THREE from 'three';
 import { plantSeed, randomLane } from './cell-sampling.js';
 import { excludedRoot } from './plant-footprints.js';
+import { woodlandView } from './woodland-view.js';
+import { RootBanks } from './forest-details.js';
+import { Grove, forestFields } from './grove.js';
+import { vegetationDisturbance } from './disturbance.js';
 
 export const SHELTER_SIZE = 512;
 const SIZE = SHELTER_SIZE, STEP = 2, SPAN = SIZE * STEP;
@@ -34,6 +38,7 @@ function roots(cell, field) {
 
 export class ScrubContact {
   constructor() {
+    this.localBed = woodlandView !== 'nobed';
     this.u = new THREE.Vector3();
     this.v = new THREE.Vector3();
     this.eye = new THREE.Vector3();
@@ -45,6 +50,8 @@ export class ScrubContact {
     this.desc = null;
     this.map?.dispose();
     this.map = null;
+    this.roots?.clear();
+    this.grove = null;
   }
 
   sync(eye, u, v) {
@@ -104,6 +111,11 @@ export class ScrubContact {
       return;
     }
     const stones = rocks.planet === planet ? rocks.groundContacts : null;
+    const forest = forestFields.get(planet);
+    const live = this.localBed && (planet.type === 'lush' || planet.type === 'ocean') && altitude < 85 && forest;
+    const scars = vegetationDisturbance.scars;
+    const damage = scars.reduce((s, scar) => scar.fell > .5 ? s*31 + scar.seed + 1 : s, 0);
+    const ready = !!forest?.field.cells.length;
     const now = performance.now();
     const reset = this.desc !== desc || this.anchor.distanceToSquared(camera) > 4096 ** 2;
     if (reset) {
@@ -119,23 +131,46 @@ export class ScrubContact {
       this.map = new THREE.DataTexture(new Uint8Array(SIZE * SIZE), SIZE, SIZE, THREE.RedFormat);
       this.map.magFilter = this.map.minFilter = THREE.LinearFilter;
       this.map.name = 'scrub and boulder shelter';
-    } else if (this.eye.distanceToSquared(camera) < 24 ** 2 &&
+    } else if (!!live === !!this.grove && this.ready === ready && this.damage === damage &&
+      this.eye.distanceToSquared(camera) < (live ? 10 : 24) ** 2 &&
       (now - this.updated < 250 || (this.revision === field.revision && this.rocks === rocks.contactRevision &&
-       this.camp === field.camp && this.site === field.site))) return;
+       (!live || this.treeVersion === forest.field.revision) && this.camp === field.camp && this.site === field.site))) {
+      if (live && altitude < 34) this.roots?.update(this.grove,camera,damage);
+      else this.roots?.clear();
+      return;
+    }
+    const pitch = live ? 128 : SIZE;
+    const x = Math.round(camera.dot(this.u)*pitch)/pitch;
+    const y = Math.round(camera.dot(this.v)*pitch)/pitch;
+    const same = this.grove && this.ready === ready && this.damage === damage &&
+      this.camp === field.camp && this.site === field.site && this.rocks === rocks.contactRevision &&
+      this.x === x && this.y === y && this.treeVersion === forest?.field.revision;
+    this.treeVersion = forest?.field.revision;
     this.updated = now;
+    this.ready = ready;
+    this.damage = damage;
     this.eye.copy(camera);
     this.revision = field.revision;
     this.rocks = rocks.contactRevision;
     this.camp = field.camp;
     this.site = field.site;
-    this.x = Math.round(camera.dot(this.u)*SIZE)/SIZE;
-    this.y = Math.round(camera.dot(this.v)*SIZE)/SIZE;
-    // The upper R8 square remains the grass input. Allocate a second
-    // square only on encountering a cliff, without changing its UVs.
-    if (this.map.image.height === SIZE && stones?.some(rock => rock.asset?.role === 'cliff')) {
-      this.map.image = { data: new Uint8Array(2*SIZE*SIZE), width: SIZE, height: SIZE*2 };
+    this.x = x;
+    this.y = y;
+    // The original grass and scree squares keep their UVs. Close woods
+    // use a third R8 square for the four local habitat channels.
+    const layers = live ? 3 : this.map.image.height >= 2*SIZE || stones?.some(rock => rock.asset?.role === 'cliff') ? 2 : 1;
+    if (this.map.image.height !== layers * SIZE) {
+      this.map.image = { data: new Uint8Array(layers*SIZE*SIZE), width: SIZE, height: SIZE*layers };
     }
-    this.map.image.data.fill(0);
+    this.map.image.data.fill(0, 0, 2*SIZE*SIZE);
+    if (live) {
+      if (!same) (this.grove ??= new Grove()).paint(this, field, forest, stones, camera);
+      if (altitude < 34) (this.roots ??= new RootBanks()).update(this.grove,camera,damage);
+      else this.roots?.clear();
+    } else {
+      this.roots?.clear();
+      this.grove = null;
+    }
     for (const cell of field.cells) {
       for (const {root, width, rank, angle} of roots(cell, field)) {
         const d = root.distanceTo(camera);
