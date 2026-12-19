@@ -1,7 +1,9 @@
 import { weatherFunctions, weatherLayout, weatherMembersWGSL } from '../../../giant-cloud-belts.js';
 import { ringShadowWGSL, ringShadowUniformLayout } from '../../post/common/ring-shadow-wgsl.js';
+import { giantPreview } from './giant-preview.js';
 
 const layout = [...weatherLayout, ...ringShadowUniformLayout];
+const pendingCode = giantPreview(layout, false);
 
 export const gasGiantWGSL = /* wgsl */`
 struct GasGiantUniforms {
@@ -40,7 +42,7 @@ struct Out {
 
 export function portGasGiantMaterial(material) {
   material.userData.wgslWorld = {
-    code: gasGiantWGSL, layout, uniforms: material.uniforms, attributes: [['position']],
+    code: gasGiantWGSL, pendingCode, layout, uniforms: material.uniforms, attributes: [['position']],
     textures: [{ binding: 1, uniform: 'uPattern', kind: '3d', sampler: { binding: 2 } }],
     phase: material.transparent ? 'transparent' : 'opaque',
     state: { depthTest: true, depthWrite: true, cullMode: 'back', blend: material.transparent ? 'alpha' : 'none' },

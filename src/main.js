@@ -17,7 +17,7 @@ import { computeBlackHoleBasis } from './black-hole.js';
 import { flushChunkQueue, pendingChunks, setGridCells, lodStats, lodStatsReset, setPxPerRad,
   setTerrainScreenError } from './quadtree.js';
 import { DRIVE } from './flight-drive.js';
-import { GiantOcclusion, prepareGiantVolume } from './giant-volume.js';
+import { GiantOcclusion, giantApproachRange, prepareGiantVolume } from './giant-volume.js';
 import { driveClearance, solidInCorridor } from './giant-environment.js';
 import { SpaceControls, WalkControls, keys,
   pulseBurstDistance } from './controls.js';
@@ -5103,6 +5103,7 @@ function finishDeferredSystemMaterialPreparation(publication, system) {
 
 async function runDeferredSystemPublication(system, body = null) {
   if (deferredSystemBuildActive) return false;
+  if (!body && !deferredWorldPublication && system.stageNextWeather?.() === false) return false;
   deferredSystemBuildActive = true;
   let publication;
   try {
@@ -5110,8 +5111,9 @@ async function runDeferredSystemPublication(system, body = null) {
       deferredWorldPublication.abandon();deferredWorldPublication = null;
     }
     publication = deferredWorldPublication || captureWorldPublication(system,
-      { body, build: body ? null : () => system.buildNext() });
+      { body, build: body ? null : () => system.buildNext({ deferRoots: true }) });
     deferredWorldPublication = publication;
+    if (publication.waitingForSurface) return false;
     const committed = await publication.publish(() => prepareWorldPublication(publication, system), {
       isCurrent: () => universe.system === system,
       canPublish: () => state !== 'warp' && !contextLost,
@@ -5620,6 +5622,7 @@ function prepareWarpDestination(route) {
     }
     if (!route.bodyId || prepared.bodyById.has(route.bodyId) || prepared.built) {
       const targetBody = route.bodyId ? prepared.bodyById.get(route.bodyId) : (prepared.planets[0] || null);
+      if (targetBody?.isGasGiant && nodePipeline.world) prepareExterior(targetBody.mesh);
       // Pre-bind destination stellar occluders BEFORE shader prewarm so arrival
       // never flips STELLAR_UNION_OCCLUSION and forces a synchronous recompile.
       if (targetBody?.setStellarOccluders) {
@@ -6854,22 +6857,51 @@ function prepareExterior(root) {
   return false;
 }
 
+function prepareGiantWebGL(planet, volume) {
+  // WebGL links the ray marcher on first draw otherwise. Compile the
+  // actual HDR variant on approach and cancel polling on disposal.
+  if (exteriorWarmups.has(volume)) return;
+  const warm = { pending: true };
+  exteriorWarmups.set(volume, warm);
+  const signal = nodePipeline.programPreparation.signal;
+  nodePipeline.prepare(() => {
+    const target = renderer.getRenderTarget();
+    const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+    try {
+      renderer.setRenderTarget(nodePipeline.composer.readBuffer);
+      return compilePrograms(renderer, volume, camera, scene, { signal });
+    } finally {
+      renderer.setRenderTarget(target, face, mip);
+    }
+  }, { signal, label: 'giant-volume', isCurrent: () => planet.volume === volume })
+    .catch(error => {
+      if (planet.volume === volume && !signal.aborted) console.warn('Giant preparation failed', error);
+    })
+    .finally(() => { warm.pending = false; });
+}
+
 // Only speculate after a playable frame. Process at most one resource
 // layer at a time, yielding to terrain, water and plant uploads.
 function stageApproachResources(ports, world, planet, alt) {
-  const budget = Math.min(1024 * 1024, 4 * 1024 * 1024 - world.uploadBytes);
-  if (budget < 4) return;
+  const budget = world ? Math.min(1024 * 1024, 4 * 1024 * 1024 - world.uploadBytes) : 0;
+  if (world && budget < 4) return;
   // Compile the shared disk before it fills the view, even if the player
   // is facing away. Allow the fastest approach time to prepare the volume
   // without holding up a visible ring while its pipeline is compiling.
-  if (state === 'space' && planet?.isGasGiant && !exteriorWarmups.has(planet.mesh)) {
+  if (world && state === 'space' && planet?.isGasGiant && !exteriorWarmups.has(planet.mesh)) {
     prepareExterior(planet.mesh);
     return;
   }
-  if (state === 'space' && planet?.isGasGiant && alt < planet.R * 0.82 && !planet.volume?.visible) {
-    const volume = prepareGiantVolume(planet);
-    if (prepareExterior(volume) && !stageStaticMesh(world, volume, budget)) return;
+  if (state === 'space' && planet?.isGasGiant && !planet.volume?.visible) {
+    const radial = giantRadial.subVectors(nav.pos, planet.posUniv);
+    const closing = -radial.dot(spaceCtl.travelVelocity) / Math.max(1, radial.length());
+    if (alt < giantApproachRange(planet.R, closing)) {
+      const volume = prepareGiantVolume(planet);
+      if (!world) return prepareGiantWebGL(planet, volume);
+      if (prepareExterior(volume) && !stageStaticMesh(world, volume, budget)) return;
+    }
   }
+  if (!world) return;
   if (state === 'space' && planet?.ring?.debris?.stageApproach(prepareExterior,
       part => stageStaticMesh(world, part, budget))) return;
   const cloud = nodePipeline.post?.cloud;
@@ -9524,7 +9556,7 @@ function updateFrame(rafTs) {
       });
       if (worldRendered) {
         if (loadingCleared && !arrival && !paused && (state === 'space' || state === 'walk')
-            && nodePipeline.world?.stageStaticGeometry) {
+            && (nodePipeline.world?.stageStaticGeometry || (renderer.isWebGLRenderer && nearest?.isGasGiant))) {
           if (exteriorGraceFrames > 0) exteriorGraceFrames--;
           else stageApproachResources(livePorts, nodePipeline.world, nearest, nearestAlt);
         }

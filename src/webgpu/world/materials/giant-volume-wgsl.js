@@ -1,9 +1,11 @@
 import { weatherFunctions, weatherLayout, weatherMembersWGSL } from '../../../giant-cloud-belts.js';
 import { giantFunctions } from '../../../giant-volume-shaders.js';
+import { giantPreview } from './giant-preview.js';
 import { ringShadowWGSL, ringShadowUniformLayout } from '../../post/common/ring-shadow-wgsl.js';
 
 const layout = [...weatherLayout, ['uBlend', 'f32'], ['uFlow', 'f32'], ['uFlash', 'vec4f'], ...ringShadowUniformLayout];
 
+const pendingCode = giantPreview(layout, true);
 const code = /* wgsl */`
 struct GiantVolume {
 ${weatherMembersWGSL(layout)}
@@ -52,7 +54,7 @@ struct VOut {
 
 export function portGiantVolume(material) {
   material.userData.wgslWorld = {
-    code, layout, uniforms: material.uniforms, attributes: [['position']],
+    code, pendingCode, layout, uniforms: material.uniforms, attributes: [['position']],
     textures: [
       { binding: 1, uniform: 'uCloud', kind: '3d', sampler: { binding: 2 } },
       { binding: 3, uniform: 'uPattern', kind: '3d', sampler: { binding: 4 } },

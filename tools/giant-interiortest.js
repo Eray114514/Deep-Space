@@ -3,8 +3,63 @@ import { Vector3 } from 'three';
 import { ShipHUD } from '../src/ship-hud.js';
 import { FlightAudio } from '../src/audio.js';
 import { GiantEnvironment } from '../src/giant-environment.js';
-import { GiantOcclusion } from '../src/giant-volume.js';
+import { GiantOcclusion, giantApproachRange, prepareGiantVolume, updateGiantVolume } from '../src/giant-volume.js';
+import { GasGiant } from '../src/gas-giant-webgl.js';
+import { captureWorldPublication } from '../src/world-publication.js';
 import { SAVES_ENABLED } from '../src/game-save.js';
+
+// Fast inbound routes must lead the 0.285 R handoff by several
+// seconds. Receding and stationary ships keep a small hysteresis zone.
+assert.equal(giantApproachRange(1e6, -32000), 375000);
+assert.equal(giantApproachRange(1e6, 32000), 445000);
+assert.equal(giantApproachRange(1e6, 1e8), 820000);
+
+const makeBody = (type, radius) => new GasGiant({ seed: type, type, name: type,
+  radius, posUniv: new Vector3(), equilibriumK: 170 });
+const gas = makeBody('gasGiant', 1700000), ice = makeBody('iceGiant', 990000);
+assert.equal(gas.mesh.geometry, ice.haze.geometry);
+assert.equal(ice.mesh.scale.x, ice.R);
+assert.equal(gas.hazeMaterial.uniforms.uShellScale.value, gas.haze.scale.x);
+const near = prepareGiantVolume(gas);
+assert.equal(near.visible, false);
+updateGiantVolume(gas, new Vector3());
+assert.equal(near.visible, true);
+let disposed = 0;
+near.material.addEventListener('dispose', () => disposed++);
+updateGiantVolume(gas, new Vector3(1.6 * gas.R, 0, 0));
+assert.equal(near.visible, false);
+assert.equal(gas.volume, near);
+updateGiantVolume(gas, new Vector3(2 * gas.R, 0, 0));
+assert.equal(near.parent, null);
+assert.equal(gas.cloudField, null);
+assert.equal(disposed, 1);
+const another = prepareGiantVolume(ice);
+assert.equal(near.geometry, another.geometry);
+for (const key of ['uPattern', 'uCloud']) {
+  assert.equal(near.material.uniforms[key].value, another.material.uniforms[key].value);
+}
+assert.notEqual(near.material.uniforms.uEye, another.material.uniforms.uEye);
+gas.dispose();
+ice.dispose();
+assert.equal(another.parent, null);
+assert.equal(disposed, 1);
+
+// Missing faces on other bodies must not block an unrelated publication.
+const deferred = () => ({ deferRoots: true, group: { visible: true },
+  lod: { roots: [{}] }, waterLod: { roots: [{}] }, waitingForWeather: () => true });
+const staging = { planets: [deferred()] }, next = deferred();
+const batch = captureWorldPublication(staging, { build: () => staging.planets.push(next) });
+assert.equal(next.group.visible, false);
+assert.ok(batch.waitingForSurface);
+next.lod.roots[0].mesh = {};
+next.waterLod.roots[0].mesh = {};
+assert.ok(batch.waitingForSurface);
+next.waitingForWeather = () => false;
+assert.ok(!batch.waitingForSurface);
+next.waterLod.roots[0].mesh = null;
+assert.ok(batch.waitingForSurface);
+batch.abandon();
+assert.ok(!batch.waitingForSurface);
 
 const env = new GiantEnvironment('descent', 'gasGiant', 1e6, 170);
 const pos = new Vector3(0, 0, 300000);

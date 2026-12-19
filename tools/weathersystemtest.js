@@ -289,6 +289,22 @@ assert.throws(() => sampleWeather({}, { x: 0, y: 1, z: 0 }),
   'sampleWeather must reject a non-system');
 assert.throws(() => speciesWeights(null),
   'speciesWeights must reject a missing sample');
+// Compare the staged coverage solver against an independent full field
+// evaluation at every trial, including a non-zero previous bias and time.
+for (const [target, hours] of [[.18, 19], [.5, 0], [.84, 37]]) {
+  const reference = { ...system };
+  let lo = -2.6, hi = 2.6, area;
+  for (let i = 0; i < 20; i++) {
+    reference.coverageBias = (lo + hi) / 2;
+    area = measureCoverage(reference, hours, 512);
+    if (Math.abs(area - target) <= COVERAGE_TOLERANCE * .4) break;
+    if (area < target) lo = reference.coverageBias;
+    else hi = reference.coverageBias;
+  }
+  const solved = calibrateCoverage(system, target, { samples: 512, hours });
+  assert.equal(solved.bias, reference.coverageBias);
+  assert.equal(solved.measured, area);
+}
 const recalibrated = calibrateCoverage(system, 0.5, { samples: 1024 });
 assert.ok(Number.isFinite(recalibrated.bias) && Number.isFinite(recalibrated.measured),
   'calibrateCoverage must report the solved bias and the measured area');

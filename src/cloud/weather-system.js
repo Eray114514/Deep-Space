@@ -338,8 +338,14 @@ function cycloneAt(cyclone, direction, hours, evolutionSpeed) {
 // Field evaluation
 // ---------------------------------------------------------------------------
 
-// `full` splits the cheap structural evaluation (used tens of thousands of
-// times by the coverage solver) from the complete thermodynamic sample.
+function cloudObstruction(lowMask, midMask, highMask) {
+  return 1
+    - (1 - lowMask * ORBITAL_OPACITY.low)
+    * (1 - midMask * ORBITAL_OPACITY.mid)
+    * (1 - highMask * ORBITAL_OPACITY.high);
+}
+
+// The coverage solver only needs structure, without thermodynamics.
 function evaluateField(system, directionValue, hours, full) {
   const direction = unitVector(directionValue);
   const advected = rotateY(direction, -hours * system.advectionRadiansPerHour);
@@ -468,12 +474,9 @@ function evaluateField(system, directionValue, hours, full) {
   const midMask = smoothstep(-0.12, 0.12, midPotential);
   const highMask = smoothstep(-0.14, 0.14, highPotential);
 
-  const obstruction = 1
-    - (1 - lowMask * ORBITAL_OPACITY.low)
-    * (1 - midMask * ORBITAL_OPACITY.mid)
-    * (1 - highMask * ORBITAL_OPACITY.high);
+  const obstruction = cloudObstruction(lowMask, midMask, highMask);
 
-  if (!full) return { obstruction };
+  if (!full) return { obstruction, lowPotential, midPotential, highPotential };
 
   // -- Thermodynamics -------------------------------------------------------
   let cosSun = 0;
@@ -851,11 +854,23 @@ export function calibrateCoverage(system, targetCoverage, options = {}) {
   let low = -2.6;
   let high = 2.6;
   let measured = NaN;
-  let bias = system.coverageBias;
+  // Only the three additive biases change during bisection. Sample the
+  // terrain, pressure systems, wind and noise once per direction. Keep this
+  // cache local to the solve so it never survives a time or planet change.
+  const neutral = { ...system, coverageBias: 0 };
+  const fields = fibonacciDirections(samples).map(dir => evaluateField(neutral, dir, hours, false));
+  let bias = 0;
   for (let step = 0; step < iterations; step++) {
     bias = (low + high) * 0.5;
-    system.coverageBias = bias;
-    measured = measureCoverage(system, hours, samples);
+    let occupied = 0;
+    for (const field of fields) {
+      const obstruction = step === 0 ? field.obstruction : cloudObstruction(
+        smoothstep(-0.12, 0.12, field.lowPotential + bias),
+        smoothstep(-0.12, 0.12, field.midPotential + bias * 0.85),
+        smoothstep(-0.14, 0.14, field.highPotential + bias * 0.8));
+      if (obstruction >= OCCUPANCY_THRESHOLD) occupied++;
+    }
+    measured = occupied / samples;
     if (Math.abs(measured - target) <= COVERAGE_TOLERANCE * 0.4) break;
     if (measured < target) low = bias; else high = bias;
   }

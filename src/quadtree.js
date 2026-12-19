@@ -123,24 +123,25 @@ const _visibilityProbe = {
   face: 0, level: 0, ix: 0, iy: 0, size: 0, centerDir: new THREE.Vector3(),
 };
 
-export function directionToCubeFaceUV(dir) {
+export function directionToCubeFaceUV(dir, out = {}) {
   const ax = Math.abs(dir.x), ay = Math.abs(dir.y), az = Math.abs(dir.z);
   if (ax >= ay && ax >= az) {
     const inv = 1 / Math.max(ax, 1e-12);
-    return dir.x >= 0
-      ? { face: 0, u: -dir.z * inv, v: dir.y * inv }
-      : { face: 1, u: dir.z * inv, v: dir.y * inv };
-  }
-  if (ay >= ax && ay >= az) {
+    out.face = dir.x >= 0 ? 0 : 1;
+    out.u = (dir.x >= 0 ? -dir.z : dir.z) * inv;
+    out.v = dir.y * inv;
+  } else if (ay >= ax && ay >= az) {
     const inv = 1 / Math.max(ay, 1e-12);
-    return dir.y >= 0
-      ? { face: 2, u: dir.x * inv, v: -dir.z * inv }
-      : { face: 3, u: dir.x * inv, v: dir.z * inv };
+    out.face = dir.y >= 0 ? 2 : 3;
+    out.u = dir.x * inv;
+    out.v = (dir.y >= 0 ? -dir.z : dir.z) * inv;
+  } else {
+    const inv = 1 / Math.max(az, 1e-12);
+    out.face = dir.z >= 0 ? 4 : 5;
+    out.u = (dir.z >= 0 ? dir.x : -dir.x) * inv;
+    out.v = dir.y * inv;
   }
-  const inv = 1 / Math.max(az, 1e-12);
-  return dir.z >= 0
-    ? { face: 4, u: dir.x * inv, v: dir.y * inv }
-    : { face: 5, u: -dir.x * inv, v: dir.y * inv };
+  return out;
 }
 
 // Topology only depends on grid resolution and the ordered skirt edges.
@@ -446,15 +447,19 @@ export class ChunkedLOD {
       ? Math.max(1.25, planet.maxCellPixels) : 3.25;
     this.visible = true;
     this.edgeChanges = new Set();
-    this.levelCells = [];
-    this.levelScales = [];
+    // Keep per-walk scratch storage across frames. Even deep inside a
+    // giant, every distant terrain and ocean tree still tracks the camera.
+    const levels = Math.max(32, (planet.maxLevel || 0) + 1);
+    this.levelCells = new Float64Array(levels);
+    this.levelScales = new Float64Array(levels);
     this.camLocal = new THREE.Vector3(1e9, 0, 0);
     this.viewForward = new THREE.Vector3();
     this.focalPx = 0;
     this.opticalZoom = 0;
     this.reliefSplits = 0;
     this.horizonEye = new THREE.Vector3();
-    this.horizonCos = [];
+    this.horizonCos = new Float64Array(levels);
+    this.cameraAddress = { face: 0, u: 0, v: 0 };
     this.roots = [];
     this._frame = 0;
     this._camCell = null;
@@ -484,7 +489,7 @@ export class ChunkedLOD {
     // can move camLocal without running update(). All addresses of a level
     // have exactly the same angular allowance, even across cube faces.
     const walking = this._deferMorphUpload;
-    if (walking && this.horizonCos[node.level] !== undefined) {
+    if (walking && this.horizonCos[node.level] <= 1) {
       return this.horizonEye.dot(node.centerDir) < this.horizonCos[node.level];
     }
     const p = this.planet;
@@ -523,7 +528,7 @@ export class ChunkedLOD {
     const clearance = Math.max(0, camR - localSurfaceR);
     this._cameraClearance = clearance;
     this._camCell = camR > 1
-      ? directionToCubeFaceUV(_camDir.copy(camLocal).multiplyScalar(1 / camR))
+      ? directionToCubeFaceUV(_camDir.copy(camLocal).multiplyScalar(1 / camR), this.cameraAddress)
       : null;
     const radiusRatio = 1 + clearance / Math.max(this.planet.R, 1);
     // A 64×64 terrain chunk already resolves sub-pixel geometry at orbit.
@@ -612,8 +617,9 @@ export class ChunkedLOD {
         Math.max(0, baseForceLevel - detailOffset));
     }
     this.horizonEye.copy(camLocal).normalize();
-    this.horizonCos.length = 0;
-    this.levelCells.length = this.levelScales.length = 0;
+    this.horizonCos.fill(Infinity); // -Infinity accepts the entire level.
+    this.levelCells.fill(0);
+    this.levelScales.fill(0);
     this._deferMorphUpload = true;
     try {
       for (const root of this.roots) this.process(root);
@@ -896,13 +902,13 @@ export class ChunkedLOD {
     node.processedFrame = this._frame;
     const d = this.nodeDistance(node);
     const px = (node.size / Math.max(d, 1)) * PX_PER_RAD;   // apparent size
-    const nodeGridCells = this.levelCells[node.level] ??= this.planet.gridCellsAtLevel
+    const nodeGridCells = this.levelCells[node.level] ||= this.planet.gridCellsAtLevel
       ? this.planet.gridCellsAtLevel(node.level)
       : this.planet.gridCells || GRID_CELLS;
     const cellPx = px / Math.max(1, nodeGridCells);
     node.pxBoost = Math.min(12, Math.max(1, 24 / Math.max(px, 0.01)));
     const beyond = this.beyondHorizon(node);
-    const distanceScale = this.levelScales[node.level] ??= this.planet.lodDistanceScaleAtLevel
+    const distanceScale = this.levelScales[node.level] ||= this.planet.lodDistanceScaleAtLevel
       ? this.planet.lodDistanceScaleAtLevel(node.level)
       : this.planet.lodDistanceScale || 1;
     const splitDistance = SPLIT * distanceScale;

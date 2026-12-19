@@ -300,7 +300,7 @@ export class Universe {
 
   // deferred=true: the sun appears now, planets materialize one per
   // buildNext() call — spreads the cost over warp/approach frames
-  setSystem(star, deferred = false, { fadeInPlanets = deferred } = {}) {
+  setSystem(star, deferred = false, { fadeInPlanets = deferred, deferRoots = false } = {}) {
     // returning to the system we were just leaving? promote it back
     if (this.fadingSystem && this.fadingSystem.star.id === star.id) {
       const f = this.fadingSystem;
@@ -318,7 +318,7 @@ export class Universe {
         this.system.dispose();
       }
     }
-    this.system = new StarSystem(this, star, { deferred, fadeInPlanets, timeHours: this.timeHours });
+    this.system = new StarSystem(this, star, { deferred, fadeInPlanets, deferRoots, timeHours: this.timeHours });
     this.rebuildNearStars(star.pos);
     if (this.onSystemChange) this.onSystemChange(this.system);
     return this.system;
@@ -600,6 +600,32 @@ export class StarSystem {
     return !this.built;
   }
 
+  // A single, unregistered height field per system. A route change can
+  // discard it without leaving a job or a GPU resource in a scene queue.
+  stageNextWeather() {
+    this._advanceBuildIndex();
+    const s = this._specs[this._buildIdx];
+    if (!s || s.type === 'gasGiant' || s.type === 'iceGiant' || s.type === 'blackHole'
+        || !(s.clouds?.coverage > .05)) return true;
+    if (this.draft?.spec !== s) {
+      this.draft = { spec: s, body: this.createPlanet(Planet, s, this.frames.get(s.bodyId), true, true) };
+      return false;
+    }
+    return this.draft.body.stageWeatherTerrain(performance.now() + 1.25);
+  }
+
+  createPlanet(Ctor, s, frame, deferRoots, streamWeather) {
+    return new Ctor({
+      seed: s.seed, name: s.name, catalogName: s.catalogName,
+      posUniv: frame.position, type: s.type, isMoon: s.isMoon, radius: s.radius,
+      atmosphere: s.atmosphere, clouds: s.clouds, equilibriumK: s.equilibriumK,
+      fadeIn: this._fadeInPlanets, deferRoots: Boolean(deferRoots), streamWeather,
+      sunDir: this.sunDirFrom(frame.position, _v).clone(),
+      tuning: this.universe.bodyTuning?.(this.star.id, s.bodyId) || null,
+      formation: s.formation, ringSystem: s.ringSystem,
+    });
+  }
+
   _constructBody(s, { deferRoots = this._deferRoots } = {}) {
     if (this.bodyById.has(s.bodyId)) return this.bodyById.get(s.bodyId);
     const frame = this.frames.get(s.bodyId);
@@ -618,15 +644,15 @@ export class StarSystem {
       return blackHole;
     }
     const Ctor = s.type === 'gasGiant' || s.type === 'iceGiant' ? GasGiant : Planet;
-    const planet = new Ctor({
-      seed: s.seed, name: s.name, catalogName: s.catalogName,
-      posUniv: frame.position, type: s.type, isMoon: s.isMoon, radius: s.radius,
-      atmosphere: s.atmosphere, clouds: s.clouds, equilibriumK: s.equilibriumK,
-      fadeIn: this._fadeInPlanets, deferRoots: Boolean(deferRoots),
-      sunDir: this.sunDirFrom(frame.position, _v).clone(),
-      tuning: this.universe.bodyTuning?.(this.star.id, s.bodyId) || null,
-      formation: s.formation, ringSystem: s.ringSystem,
-    });
+    const staged = this.draft?.spec === s ? this.draft.body : null;
+    const planet = staged || this.createPlanet(Ctor, s, frame, deferRoots, false);
+    if (staged) {
+      this.draft = null;
+      planet.posUniv.copy(frame.position);
+      planet.sunDirWorld.copy(this.sunDirFrom(frame.position, _v));
+      planet.stageWeatherTerrain(Infinity);
+      planet.finishScene();
+    }
     planet.bodyId = s.bodyId; planet.catalogName = s.catalogName; planet.properName = s.properName;
     planet.orbit = s.orbit; planet.rotationPeriodHours = s.rotationPeriodHours;
     planet.orbitPeriodHours = s.orbit.periodHours; planet.axialTilt = s.axialTilt;
@@ -758,9 +784,7 @@ export class StarSystem {
       }
       body.setWeatherTime?.(timeHours);
     }
-    for (const habitat of this.planets.filter((body) => body instanceof ArtificialHabitat)) {
-      habitat.followParent();
-    }
+    for (const body of this.planets) if (body instanceof ArtificialHabitat) body.followParent();
     for (const port of this.ports) port.update(timeHours);
   }
 
@@ -813,6 +837,7 @@ export class StarSystem {
   }
 
   dispose() {
+    this.draft = null;
     for (const port of this.ports) port.disposed = true;
     for (const site of this.artificialSites) {
       if (!site.parentBody) {

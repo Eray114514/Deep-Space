@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createPlanetWeatherField } from '../src/cloud/planet-weather.js';
+import { createPlanetWeatherField, weatherTerrainRows } from '../src/cloud/planet-weather.js';
 import { sampleWeatherAtlas, decodeSynopticCoverage } from '../src/cloud/weather-atlas.js';
 import { advanceWeatherField, sampleWeatherField, weatherFieldFingerprint } from '../src/weather-field.js';
 
@@ -8,7 +8,12 @@ const body = { seed: 'B4-production-synoptic', R: 6000000, hAmp: 9000,
   height(d, frequency) { assert.equal(frequency, 100000); return 7000 * d.x * d.z; } };
 const options = { profile: { cloudiness: 0.5, weatherSpeed: 1, windSpeed: 20 } };
 const field = createPlanetWeatherField(body, options);
-const clone = createPlanetWeatherField(body, options);
+const rows = weatherTerrainRows(body);
+for (let i = 0; i < 64; i++) assert.equal(rows.next().done, false);
+const slice = rows.next();
+assert.equal(slice.done, true);
+const clone = createPlanetWeatherField(body, { ...options, terrain: slice.value });
+assert.deepEqual(clone.streamDescriptor, field.streamDescriptor);
 // An absent liquid surface is metadata, never part of the height encoding.
 const dry = { ...body, hasLiquid: false, seaLevel: -1e9 };
 const dryField = createPlanetWeatherField(dry, options);

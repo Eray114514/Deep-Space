@@ -27,7 +27,7 @@ import {
 import { makeCloudVolumeMaterial } from './clouds.js';
 import { getCloudResourceManager } from './cloud/cloud-resource-manager.js';
 import { sampleWeatherAtlas, decodeSynopticCoverage } from './cloud/weather-atlas.js';
-import { createPlanetWeatherField } from './cloud/planet-weather.js';
+import { createPlanetWeatherField, weatherTerrainRows } from './cloud/planet-weather.js';
 import { PlanetWeatherStream } from './cloud/planet-weather-stream.js';
 import { buildProductionBands, CANDIDATE_WIDTH, CANDIDATE_HEIGHT, CANDIDATE_LAYERS } from './cloud/production-bands.js';
 import { sampleProductionMedium } from './cloud/production-shape.js';
@@ -121,11 +121,12 @@ function decodeChart(encoded) {
 }
 
 export class Planet extends TerrainHeightField {
-  constructor({ seed, name, posUniv, type, isMoon = false, radius = null, atmosphere = null, clouds = null, equilibriumK = null, fadeIn = false, deferRoots = false, sunDir = null, tuning = null, formation = null, ringSystem = null }) {
+  constructor({ seed, name, posUniv, type, isMoon = false, radius = null, atmosphere = null, clouds = null, equilibriumK = null, fadeIn = false, deferRoots = false, streamWeather = false, sunDir = null, tuning = null, formation = null, ringSystem = null }) {
     super();
     this.equilibriumK = Number.isFinite(equilibriumK) ? equilibriumK : null;
     this.appear = fadeIn ? 0 : 1;   // planets born mid-flight fade in, never pop
     this.deferRoots = Boolean(deferRoots);
+    this.streamWeather = streamWeather;
     // known at construction so even the root chunks bake sun shadows
     this.sunDirWorld = sunDir ? sunDir.clone() : new THREE.Vector3(0, 1, 0);
     this.sunDirLocal = this.sunDirWorld.clone();
@@ -421,6 +422,27 @@ export class Planet extends TerrainHeightField {
     this.axisQuat = new THREE.Quaternion().setFromEuler(
       new THREE.Euler((rand() - 0.5) * 0.9, rand() * Math.PI * 2, (rand() - 0.5) * 0.9));
 
+    // The ephemeris may reserve a planet without publishing any meshes or
+    // queueing LOD work. Its weather terrain must use this exact height field.
+    if (streamWeather) this.weatherRows = weatherTerrainRows(this);
+    else this.finishScene();
+  }
+
+  stageWeatherTerrain(deadline) {
+    if (!this.weatherRows) return true;
+    do {
+      const row = this.weatherRows.next();
+      if (row.done) {
+        this.weatherTerrain = row.value;
+        this.weatherRows = null;
+        return true;
+      }
+    } while (performance.now() < deadline);
+    return false;
+  }
+
+  finishScene() {
+    const { type, name, rand } = this;
     // ---- scene objects ----------------------------------------------------
     this.group = new THREE.Group();
     this.group.userData.worldLayerOnly = true;
@@ -438,6 +460,7 @@ export class Planet extends TerrainHeightField {
     this.terrainDepthMaterial = terrainDepthMaterial();
     this.lod = new ChunkedLOD(this);
     this.buildEffects(rand);
+    this.weatherTerrain = null;
     this.cloudSpin = rand() * Math.PI * 2;
     // The legacy phase draw remains consumed for universe compatibility, but
     // atlas orientation is already authored into WeatherField at hour zero.
@@ -916,6 +939,7 @@ export class Planet extends TerrainHeightField {
         temperatureK: this.type === 'ice' ? 258 : this.type === 'lava' ? 430 : 286,
       };
       this.weatherField = createPlanetWeatherField(this, {
+        terrain: this.weatherTerrain,
         profile: this.weatherProfile,
         fixture: DEV_WEATHER_FIXTURE || undefined,
       });
@@ -930,8 +954,14 @@ export class Planet extends TerrainHeightField {
         : clamp(2 ** Math.ceil(Math.log2(
           Math.max(1, (Math.PI * 2 * R) / 8000),
         )), 256, 512);
-      const weatherAtlases = makeCloudTextures(
+      // Deferred bodies stay hidden until publication. Their forecast worker
+      // can fill the original texture pair directly, avoiding a synchronous
+      // hour-zero bake which would be overwritten on the next weather tick.
+      const forecast = this.streamWeather && this.weatherField.synoptic && !volumetricCloudsEnabled
+        && typeof Worker !== 'undefined' && typeof document !== 'undefined';
+      const weatherAtlases = forecast ? forecastTextures(this.cloudAtlasWidth) : makeCloudTextures(
         this.nD, coverage, o1, this.weatherField, this.cloudAtlasWidth, volumetricCloudsEnabled);
+      if (forecast) this.weatherDeadline = performance.now() + 4000;
       this.cloudShadowTex = weatherAtlases.low;
       this.cloudWeatherHiTex = weatherAtlases.high;
       this.cloudSpeciesTex = weatherAtlases.bands;
@@ -1269,6 +1299,27 @@ export class Planet extends TerrainHeightField {
       direct.needsUpdate = true;
     }
     return direct;
+  }
+
+  waitingForWeather() {
+    if (!this.weatherDeadline) return false;
+    const stream = this.weatherStream;
+    if (!stream?.published) {
+      if (!stream?.workerFailed && !stream?.failedHours.size && performance.now() < this.weatherDeadline) return true;
+      // Worker unavailable or interrupted. Preserve the texture identities
+      // held by terrain, water and cloud materials, including row order.
+      const initial = makeCloudTextures(this.nD, this.cloudCoverage, this.cloudOffsets,
+        this.weatherField, this.cloudAtlasWidth, false);
+      for (const [texture, source] of [[this.cloudShadowTex, initial.low], [this.cloudWeatherHiTex, initial.high]]) {
+        texture.image.data.set(source.image.data);
+        texture.userData = source.userData;
+        texture.needsUpdate = true;
+        source.dispose();
+      }
+      this.cloudCoverageStats = initial.stats;
+    }
+    this.weatherDeadline = 0;
+    return false;
   }
 
   setWeatherTime(hours) {
@@ -1988,6 +2039,11 @@ function coverageCutoff(values, targetCoverage) {
     if (accumulated >= targetCount) return bin / (bins.length - 1);
   }
   return 1;
+}
+
+function forecastTextures(width) {
+  const create = () => cloudAtlasTexture(new Float32Array(width * width * 2), width, width / 2);
+  return { low: create(), high: create(), stats: null };
 }
 
 function cloudAtlasTexture(data, width, height) {

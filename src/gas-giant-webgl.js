@@ -1,12 +1,21 @@
 import { makeGiantDeck, updateGiantLighting } from './giant-deck.js';
 import { sampleGiantBank } from './giant-bank.js';
 import { GiantEnvironment } from './giant-environment.js';
-import { updateGiantVolume } from './giant-volume.js';
+import { releaseGiantVolume, updateGiantVolume } from './giant-volume.js';
 import * as THREE from 'three';
 import { resolveAtmosphereModel } from './atmosphere-chemistry.js';
 import { makeAtmosphereMaterialWebGL } from './atmosphere-webgl.js';
 import { buildPlanetaryRing, bindRingShadow } from './rings.js';
 
+// Immutable unit spheres use the same vertex and index buffers on both
+// backends. Radius belongs to the mesh, never to the shared geometry.
+let shell;
+function giantShell(radius, material) {
+  shell ??= new THREE.SphereGeometry(1, 192, 128);
+  const mesh = new THREE.Mesh(shell, material);
+  mesh.scale.setScalar(radius);
+  return mesh;
+}
 const _camLocal = new THREE.Vector3();
 
 export class GasGiant {
@@ -36,14 +45,15 @@ export class GasGiant {
     this.group = new THREE.Group(); this.group.name = `gas-giant:${name}`;
     this.sunDirLocal = new THREE.Vector3(0, 1, 0); this.sunDirWorld = new THREE.Vector3(0, 1, 0);
     this.terrainMaterial = makeGiantDeck(this, fadeIn);
-    this.mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 192, 128), this.terrainMaterial);
+    this.mesh = giantShell(radius, this.terrainMaterial);
     this.mesh.receiveShadow = true; this.group.add(this.mesh);
 
     const opticalR = atmoModel.profile.topRadiusMeters;
     this.hazeTopR = opticalR;
     this.hazeMaterial = makeAtmosphereMaterialWebGL(this.atmoColor, this.atmoDensity, radius, opticalR, atmoModel);
     this.hazeMaterial.fog = false;
-    this.haze = new THREE.Mesh(new THREE.SphereGeometry(opticalR, 192, 128), this.hazeMaterial);
+    this.hazeMaterial.uniforms.uShellScale.value = opticalR;
+    this.haze = giantShell(opticalR, this.hazeMaterial);
     this.haze.renderOrder = 1;
     this.haze.frustumCulled = false;
     this.group.add(this.haze);
@@ -186,10 +196,9 @@ export class GasGiant {
     updateGiantVolume(this, camWorld ? _camLocal : null);
   }
   dispose() {
-    this.mesh.geometry.dispose(); this.terrainMaterial.dispose();
-    this.haze.geometry.dispose(); this.hazeMaterial.dispose();
-    this.volume?.geometry.dispose();
-    this.volume?.material.dispose();
+    this.terrainMaterial.dispose();
+    this.hazeMaterial.dispose();
+    releaseGiantVolume(this);
     if (this.ring) { this.ring.dispose(); this.ring = null; this.ringMesh = null; }
   }
 }
