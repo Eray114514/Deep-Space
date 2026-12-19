@@ -1,3 +1,4 @@
+import { CLOSE_RATIO } from './ring-chip-hull.js';
 import { RING_PROFILE_GLSL, RING_NOISE_GLSL } from './ring-optics.js';
 
 // Keep both renderers on the same cell positions, radii, spin and lighting.
@@ -10,7 +11,8 @@ function shared(source, gpu) {
     .replaceAll('dFdx', 'dpdx').replaceAll('dFdy', 'dpdy');
 }
 
-export function particleMotion(gpu) {
+export function particleMotion(gpu, close = false) {
+  const cut = CLOSE_RATIO.toFixed(1);
   return shared(`
   vec2 xz = (fract(cell.xz - uCell.xy + vec2(0.5)) - vec2(0.5)) * (2.0 * uCell.z);
   vec3 center = vec3(xz.x, cell.y - uBeltEye.y, xz.y);
@@ -26,12 +28,24 @@ export function particleMotion(gpu) {
   float radius = cell.w * envelope * smoothstep(0.016, 0.19, tau - spin.z * 0.55) * uOpacity;
   float a = spin.x + uTime * (spin.w - 0.44) * 0.45;
   float b = spin.y + uTime * (spin.z - 0.56) * 0.39;
-  float fracture = sin(dot(position, vec3(3.1, 5.2, 1.7)) + spin.x);
-  vec3 q = position * vec3(0.9 + 0.76 * spin.z, 0.48 + 0.68 * fract(spin.x), 0.8)
-    * (0.94 + 0.21 * fracture + 0.09 * cos(position.x * 11.0 + position.z * 7.0 + spin.y));
-  vec3 rot = vec3(q.x * cos(a) - q.y * sin(a), q.x * sin(a) + q.y * cos(a), q.z);
-  vec3 hull = vec3(rot.x * cos(b) - rot.z * sin(b), rot.y, rot.x * sin(b) + rot.z * cos(b));
-  vec3 delta = center + hull * radius;
+  vec4 axes = vec4(cos(a), sin(a), cos(b), sin(b));
+  vec3 stretch = vec3(0.9 + 0.68 * spin.z, 0.54 + 0.62 * fract(spin.x), 0.86);
+  float shapeMix = fract(spin.y * 1.73);
+  vec3 shape = mix(position, alternate, shapeMix);
+
+  ${close ? `
+  float blend = 1.0 - smoothstep(13.0, ${cut}, d / cell.w);
+  vec3 local = mix(mix(parentA, parentB, shapeMix), shape, blend) * stretch;
+  float selected = 1.0 - step(cell.w * ${cut}, d);
+  ` : `
+  vec3 local = shape * stretch;
+  float selected = max(step(10000.0, uCell.z), step(cell.w * ${cut}, d));
+  `}
+  float soften = smoothstep(13.0, ${cut}, d / cell.w);
+  vec3 surface = normalize(mix(mix(normal, normalB, shapeMix), normalize(shape), soften * 0.76) / stretch);
+  vec3 rot = vec3(local.x * axes.x - local.y * axes.y, local.x * axes.y + local.y * axes.x, local.z);
+  vec3 hull = vec3(rot.x * axes.z - rot.z * axes.w, rot.y, rot.x * axes.w + rot.z * axes.z);
+  vec3 delta = center + hull * (radius * selected);
   `, gpu);
 }
 
@@ -44,69 +58,102 @@ export function particleLight(gpu) {
   float diffuse = max(dot(n, light), 0.0);
   float rim = pow(1.0 - abs(clamp(dot(n, view), -1.0, 1.0)), 3.0);
   float gleam = pow(max(0.0, dot(reflect(-light, n), view)), 18.0);
-  return flux * lit * (diffuse * 1.52 + frost * (0.24 * gleam + rim * 0.36));
+  return flux * lit * (diffuse * 1.33 + frost * (0.69 * gleam + rim * 0.31));
   `, gpu);
 }
 
-export function particleSurface(gpu) {
+export function particleSurface(gpu, distant) {
+  const samples = ['yz', 'zx', 'xy'].map((plane, i) => {
+    const read = name => gpu
+      ? `textureSample(${name}, ${name}Sampler, tex.${plane}).rgb`
+      : `texture2D(${name}, tex.${plane}).rgb`;
+    const key = 'xyz'[i];
+    return `
+  vec3 n${key} = ${read('rockNormal')} * vec3(2.0, 2.0, 1.0) - vec3(1.0, 1.0, 0.0);
+  vec3 c${key} = ${read('rockColor')};`;
+  }).join('') + '\n  vec3 rock = weights.x * cx + weights.y * cy + weights.z * cz;';
   return shared(`
   vec3 view = normalize(-delta);
-  vec3 face = normalize(cross(dFdx(delta), dFdy(delta)));
-  vec3 outward = face * sign(dot(face, view));
-
   vec3 p = delta + uBeltEye;
-  float frost = smoothstep(0.18, 1.18, uIceFraction * 0.73 + chip.w * 0.82 - 0.19);
-  vec3 base = mix(vec3(0.22, 0.16, 0.12), vec3(0.81, 0.88, 0.98), frost);
-  vec3 r = grain * 6.7 + vec3(chip.w * 4.1);
-  vec2 facet = vec2(r.x + 0.72 * r.z, r.y + r.z * 0.42);
-  float vein = ringNoise(facet * 1.73 + vec2(ringNoise(r.zy * 1.2))) - 0.5;
-  float grit = ringNoise(r.yz * 6.7 + r.xx * 4.3 + vec2(vein * 2.3)) - 0.5;
-  float flake = ringNoise(facet * 23.0 + vec2(grit)) - 0.5;
-  float detail = 1.0 - smoothstep(0.012, 0.12, length(fwidth(grain)));
-  float micro = 1.0 - smoothstep(0.002, 0.019, length(fwidth(grain)));
-  vec3 n = normalize(outward + chip.xyz * 0.65 + detail * vec3(vein, grit, vein * grit) * 0.72);
-  vec3 albedo = base * (0.67 + 0.29 * chip.w + detail * (vein * 0.55 + grit * 0.41) + micro * flake * 0.36);
-  vec3 bounce = vec3(0.024, 0.031, 0.052) + uPlanetTint * (0.14 * max(dot(n, -normalize(p)), 0.0));
+  ${distant ? `
+  // Both outer belts stay below the close-up threshold. Shade them
+  // with the average scan values without fetching the terrain textures.
+  vec3 normalLocal = normalize(chip.xyz);
+  float mineral = 0.435;
+  float rough = 0.82;
+  ` : `
+  // Project the actual stretched surface in a frame that rotates with
+  // the chunk. A near-tangent face gets zero weight on that projection.
+  vec3 face = normalize(cross(dFdx(grain), dFdy(grain)));
+  vec3 outward = face * sign(dot(face, chip.xyz));
+  vec3 smoothN = normalize(chip.xyz);
+  vec3 axis = normalize(mix(smoothN, outward, 0.38));
+  vec3 w = axis * axis;
+  vec3 weights = w * w / max(0.0001, dot(w, w));
+  vec3 tex = grain * (0.59 + fract(chip.w * 8.31) * 0.56) + vec3(chip.w * 2.71, chip.w, chip.w * 4.93);
+  ${samples}
+  float mineral = dot(rock, vec3(0.49, 0.39, 0.12));
+  float rough = dot(weights, vec3(nx.z, ny.z, nz.z));
+  vec3 bump = weights.x * vec3(0.0, nx.x, nx.y) + weights.y * vec3(ny.y, 0.0, ny.x)
+    + weights.z * vec3(nz.x, nz.y, 0.0);
+  vec3 normalLocal = normalize(smoothN + outward * 0.08 + (bump - axis * dot(bump, axis)) * 1.46);
+  `}
+  float crevice = smoothstep(0.25, 0.49, mineral);
+  float frost = smoothstep(0.24, 1.06, uIceFraction * 0.66 + chip.w * 0.91 - 0.19
+    + (mineral - 0.44) * 0.71);
+  vec3 ice = mix(vec3(0.17, 0.30, 0.43), vec3(0.67, 0.77, 0.86), crevice);
+  vec3 base = mix(vec3(0.17, 0.128, 0.102), ice, frost);
+  vec3 t = vec3(normalLocal.x * axes.x - normalLocal.y * axes.y,
+    normalLocal.x * axes.y + normalLocal.y * axes.x, normalLocal.z);
+  vec3 n = normalize(vec3(t.x * axes.z - t.z * axes.w, t.y, t.x * axes.w + t.z * axes.z));
+  float value = clamp((mineral - 0.445) * 3.45 + 0.82, 0.23, 1.37);
+  vec3 albedo = base * value * (0.57 + 0.43 * crevice);
+  vec3 bounce = vec3(0.024, 0.034, 0.061) + uPlanetTint * (0.13 * max(dot(n, -normalize(p)), 0.0));
+  float glint = frost * (1.52 - rough);
   vec3 col = albedo * (bounce
-    + illuminate(p, n, view, frost, uStarDir0, uStarColor0 * uStarEnergy0)
-    + illuminate(p, n, view, frost, uStarDir1, uStarColor1 * uStarEnergy1));
+    + illuminate(p, n, view, glint, uStarDir0, uStarColor0 * uStarEnergy0)
+    + illuminate(p, n, view, glint, uStarDir1, uStarColor1 * uStarEnergy1));
   `, gpu);
 }
 
 const varyings = `
+varying vec4 vAxes;
 varying vec3 vDelta;
 varying vec4 vChip;
 varying vec3 vGrain;
 uniform vec3 uBeltEye;
 `;
 
-export const debrisVertex = /* glsl */`
+export const debrisVertex = close => /* glsl */`
 #include <common>
 #include <logdepthbuf_pars_vertex>
 attribute vec4 cell, spin;
+attribute vec3 alternate, normalB;
+${close ? 'attribute vec3 parentA, parentB;' : ''}
 uniform vec3 uCell;
 uniform float uInnerR, uOuterR, uTime, uSeed, uOpticalDepth, uOpacity;
 uniform vec2 uGaps;
 ${varyings}
 ${RING_PROFILE_GLSL}
 void main() {
-  ${particleMotion(false)}
+  ${particleMotion(false, close)}
   vDelta = delta;
-  vChip = vec4(hull, spin.w);
-  vGrain = position;
+  vChip = vec4(surface, spin.w);
+  vGrain = local;
+  vAxes = axes;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(delta, 1.0);
   #include <logdepthbuf_vertex>
 }
 `;
 
-export const debrisFragment = /* glsl */`
+export const debrisFragment = distant => /* glsl */`
 #include <common>
 #include <logdepthbuf_pars_fragment>
+${distant ? '' : 'uniform sampler2D rockNormal, rockColor;'}
 uniform vec3 uRingRight, uRingNormal, uRingForward, uPlanetTint;
 uniform vec3 uStarDir0, uStarDir1, uStarColor0, uStarColor1;
 uniform float uStarEnergy0, uStarEnergy1, uPlanetR, uStarAngularRadius, uIceFraction;
 ${varyings}
-${RING_NOISE_GLSL}
 vec3 illuminate(vec3 p, vec3 n, vec3 view, float frost, vec3 sun, vec3 flux) {
   ${particleLight(false)}
 }
@@ -115,7 +162,8 @@ void main() {
   vec3 delta = vDelta;
   vec4 chip = vChip;
   vec3 grain = vGrain;
-  ${particleSurface(false)}
+  vec4 axes = vAxes;
+  ${particleSurface(false, distant)}
   gl_FragColor = vec4(col, 1.0);
 }
 `;

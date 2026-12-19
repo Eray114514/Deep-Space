@@ -255,11 +255,15 @@ export function portPlanetaryRing(material) {
 }
 
 const debrisLayout = [...PLANETARY_RING_LAYOUT, ['uCell', 'vec3f'], ['uBeltEye', 'vec3f']];
-const debrisWGSL = /* wgsl */`
+const debrisWGSL = (close, distant) => /* wgsl */`
 struct DebrisUniforms {
 ${debrisLayout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}
 }
 @group(2) @binding(0) var<uniform> U: DebrisUniforms;
+${distant ? '' : `@group(2) @binding(1) var rockColor: texture_2d<f32>;
+@group(2) @binding(2) var rockColorSampler: sampler;
+@group(2) @binding(3) var rockNormal: texture_2d<f32>;
+@group(2) @binding(4) var rockNormalSampler: sampler;`}
 ${ringProfileWGSL}
 
 struct VOut {
@@ -267,18 +271,21 @@ struct VOut {
   @location(0) delta: vec3f,
   @location(1) chip: vec4f,
   @location(2) grain: vec3f,
+  @location(3) axes: vec4f,
 }
-@vertex fn vs(@location(0) position: vec3f, @location(1) cell: vec4f, @location(2) spin: vec4f) -> VOut {
+@vertex fn vs(@location(0) position: vec3f, @location(1) cell: vec4f, @location(2) spin: vec4f,
+  @location(3) alternate: vec3f, @location(4) normal: vec3f, @location(5) normalB: vec3f,
+  ${close ? '@location(6) parentA: vec3f, @location(7) parentB: vec3f,' : ''}) -> VOut {
   var out: VOut;
-  ${particleMotion(true)}
+  ${particleMotion(true, close)}
   out.delta = delta;
-  out.chip = vec4f(hull, spin.w);
-  out.grain = position;
+  out.chip = vec4f(surface, spin.w);
+  out.grain = local;
+  out.axes = axes;
   out.position = frame.projectionMatrix * object.modelViewMatrix * vec4f(delta, 1.0);
   return out;
 }
 
-${noiseWGSL}
 fn illuminate(p: vec3f, n: vec3f, view: vec3f, frost: f32, sun: vec3f, flux: vec3f) -> vec3f {
   ${particleLight(true)}
 }
@@ -287,17 +294,23 @@ fn illuminate(p: vec3f, n: vec3f, view: vec3f, frost: f32, sun: vec3f, flux: vec
   let delta = in.delta;
   let chip = in.chip;
   let grain = in.grain;
-  ${particleSurface(true)}
+  let axes = in.axes;
+  ${particleSurface(true, distant)}
   return vec4f(col, 1.0);
 }
 `;
 
-export function portRingDebris(material) {
+export function portRingDebris(material, close = false, distant = false) {
   material.userData.wgslWorld = {
-    code: debrisWGSL,
+    code: debrisWGSL(close, distant),
     layout: debrisLayout,
     uniforms: material.uniforms,
-    attributes: [['position'], ['cell'], ['spin']],
+    attributes: [['position'], ['cell'], ['spin'], ['alternate'], ['normal'], ['normalB'],
+      ...(close ? [['parentA'], ['parentB']] : [])],
+    textures: distant ? [] : [
+      { binding: 1, uniform: 'rockColor', sampler: { binding: 2 } },
+      { binding: 3, uniform: 'rockNormal', sampler: { binding: 4 } },
+    ],
     phase: 'opaque',
     castShadow: false,
     state: { depthTest: true, depthWrite: true, cullMode: 'back', blend: 'none' },

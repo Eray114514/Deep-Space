@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CloseChips, refineHull, shapeHull } from './ring-chip-hull.js';
 import { makeRng } from './rng.js';
 import { webgpuPort } from './webgpu/registry.js';
 import { dustVertex, dustFragment, debrisVertex, debrisFragment } from './ring-debris-shaders.js';
@@ -15,34 +16,60 @@ const BELTS = [
   ['gravel',  14500,       346,      0.48,   96,     2],
 ];
 
+// The terrain library ships these CC0 scans as linear channel data.
+// Use neutral texels until the optional images are decoded.
+function scan(name, neutral) {
+  const tile = new THREE.DataTexture(new Uint8Array([...neutral, 255]), 1, 1);
+  tile.needsUpdate = true;
+  const uniform = { value: tile };
+  if (typeof document !== 'undefined') {
+    const path = '/assets/surfaces/scan/rock_face_03_' + name + '.webp';
+    new THREE.TextureLoader().load(path, texture => {
+      if (!uniform.value) return texture.dispose();
+      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+      texture.anisotropy = 4;
+      uniform.value = texture;
+      tile.dispose();
+    });
+  }
+  return uniform;
+}
+
 function debrisGeometry(spec, [name, count, extent, scale, depth, detail]) {
   const rand = makeRng(spec.seed + ':belt:' + name);
   const base = new THREE.IcosahedronGeometry(1, detail);
   const src = base.attributes.position;
-  // Weld corners before upload. Faces get their cut normals in the fragment
-  // shader. Each instance distorts this hull again, without opening seams.
+  // Weld shared corners before evaluating the two continuous profiles.
   const index = [], vertices = [], ids = new Map();
   for (let i = 0; i < src.count; i++) {
     const x = src.getX(i), y = src.getY(i), z = src.getZ(i);
     const key = [x, y, z].join(',');
     if (!ids.has(key)) {
       ids.set(key, ids.size);
-      const r = 0.88 + 0.12 * rand();
-      vertices.push(x * r, y * r, z * r);
+      rand(); // Keep the existing orbital sequence for this seed.
+      vertices.push(x, y, z);
     }
     index.push(ids.get(key));
   }
   base.dispose();
   const geometry = new THREE.InstancedBufferGeometry();
   geometry.setIndex(index);
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  shapeHull(geometry, vertices, spec.seed + ':' + name);
   const cell = new Float32Array(count * 4);
   const spin = new Float32Array(count * 4);
   for (let i = 0; i < count; i++) {
+    const offset = i * 4;
     // A dense core with sparse ejecta above and below the mid-plane.
     const y = (rand() + rand() + rand() - 1.5) * depth;
-    cell.set([rand(), y, rand(), scale * (0.32 + 2.35 * rand() ** 3)], i * 4);
-    spin.set([rand() * 6.283, rand() * 6.283, rand(), rand()], i * 4);
+    cell[offset] = rand();
+    cell[offset + 1] = y;
+    cell[offset + 2] = rand();
+    const size = rand();
+    cell[offset + 3] = scale * (0.32 + 2.35 * size * size * size);
+    spin[offset] = rand() * 6.283;
+    spin[offset + 1] = rand() * 6.283;
+    spin[offset + 2] = rand();
+    spin[offset + 3] = rand();
   }
   geometry.setAttribute('cell', new THREE.InstancedBufferAttribute(cell, 4));
   geometry.setAttribute('spin', new THREE.InstancedBufferAttribute(spin, 4));
@@ -55,6 +82,9 @@ export class RingDebrisField {
     this.spec = spec;
     this.uniforms = uniforms;
     this.layers = [];
+    this.close = new Map();
+    this.pending = null;
+    this.scans = null;
     this.dust = null;
     this.mesh = new THREE.Group();
     this.mesh.name = 'Orbital debris';
@@ -64,21 +94,60 @@ export class RingDebrisField {
     this.camera = new THREE.Vector3();
   }
 
-  addBelt(belt) {
+  addBelt(belt, base = null) {
+    const distant = belt[2] >= 10000;
+    if (!distant) {
+      this.scans ??= {
+        rockColor: scan('color', [114, 114, 114]),
+        rockNormal: scan('nrm', [128, 128, 220]),
+      };
+    }
     const uniforms = {
-      ...this.uniforms,
+      ...this.uniforms, ...(!distant && this.scans),
       uCell: { value: new THREE.Vector3(0, 0, belt[2]) },
       uBeltEye: { value: this.camera },
     };
     const material = new THREE.ShaderMaterial({
-      uniforms, vertexShader: debrisVertex, fragmentShader: debrisFragment,
+      uniforms, vertexShader: debrisVertex(!!base), fragmentShader: debrisFragment(distant),
     });
-    webgpuPort('ring-debris')?.(material);
-    const part = new THREE.Mesh(debrisGeometry(this.spec, belt), material);
-    part.name = 'Ring ' + belt[0];
+    webgpuPort('ring-debris')?.(material, !!base, distant);
+    const geometry = base
+      ? refineHull(base.geometry, belt[5] === 4 ? 2 : 3, this.spec.seed + ':' + belt[0])
+      : debrisGeometry(this.spec, belt);
+    const part = new THREE.Mesh(geometry, material);
+    part.name = 'Ring ' + belt[0] + (base ? ' close' : '');
     part.frustumCulled = false;
     this.mesh.add(part);
     return part;
+  }
+
+  prepareClose(i, part) {
+    const belt = BELTS[i];
+    const mesh = this.addBelt(belt, part);
+    mesh.visible = false;
+    const cache = new CloseChips(part.geometry, mesh.geometry, belt[2] * 0.007);
+    const near = { mesh, cache };
+    this.close.set(i, near);
+    return near;
+  }
+
+  // A fast approach can cross several distance thresholds in one frame.
+  // Build one future hull per idle slice before the inner populations come into view.
+  prepareNext() {
+    if (this.pending !== null || !globalThis.requestIdleCallback) return;
+    const i = BELTS.findIndex((belt, index) => belt[2] < 10000 && !this.close.has(index));
+    if (i < 0) return;
+    this.pending = requestIdleCallback(() => {
+      this.pending = null;
+      if (!this.mesh.visible) return;
+      if (!this.layers[i]) {
+        this.layers[i] = this.addBelt(BELTS[i]);
+        this.layers[i].visible = false;
+      } else if (!this.close.has(i)) {
+        this.prepareClose(i, this.layers[i]);
+      }
+      this.prepareNext();
+    });
   }
 
   addDust(uniforms) {
@@ -108,8 +177,10 @@ export class RingDebrisField {
     for (let i = 0; i < BELTS.length; i++) {
       const extent = BELTS[i][2];
       let part = this.layers[i];
+      let near = this.close.get(i);
       if (range >= extent) {
         if (part) part.visible = false;
+        if (near) near.mesh.visible = false;
         continue;
       }
       if (!part) {
@@ -118,17 +189,32 @@ export class RingDebrisField {
       }
       part.visible = true;
       const period = 2 * extent;
-      part.material.uniforms.uCell.value.set(c.x % period / period, c.z % period / period, extent);
+      const cell = part.material.uniforms.uCell.value;
+      cell.set(c.x % period / period, c.z % period / period, extent);
+      if (extent >= 10000) continue;
+      near ??= this.prepareClose(i, part);
+      near.cache.update(c, extent);
+      near.mesh.visible = near.mesh.geometry.instanceCount > 0;
+      near.mesh.material.uniforms.uCell.value.copy(cell);
     }
+    if (range < 18000) this.prepareNext();
     this.dust ??= this.addDust(this.layers[0].material.uniforms);
     this.dust.visible = range < 54000;
   }
 
   dispose() {
+    if (this.pending !== null) cancelIdleCallback(this.pending);
+    this.pending = null;
     for (const part of this.mesh.children) {
       part.geometry.dispose();
       part.material.dispose();
     }
+    for (const uniform of Object.values(this.scans ?? {})) {
+      uniform.value.dispose();
+      uniform.value = null;
+    }
+    this.scans = null;
+    this.close.clear();
     this.layers.length = 0;
     this.dust = null;
     this.mesh.clear();
