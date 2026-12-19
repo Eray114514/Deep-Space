@@ -1,0 +1,53 @@
+name: 报告 Bug · Report a bug
+description: 画面出错、卡顿、崩溃或操作不符合预期 · Something looks wrong, stutters, crashes or doesn't behave as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么 · What happened
+      description: 你看到了什么，原本以为会怎样 · What you saw, and what you expected instead
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎么复现 · How to reproduce
+      description: 在哪颗星球、做了什么操作；只出现过一次也请写上 · Where you were and what you did, even if it only happened once
+      placeholder: |
+        1. 从天阙港起飞 · Left Tianque Port
+        2. 降落到母星的草原 · Landed on the homeworld grassland
+        3. ...
+  - type: textarea
+    id: media
+    attributes:
+      label: 截图或录屏 · Screenshots or video
+      description: 直接拖进来；按 H 可以隐藏界面 · Drag them in; H hides the interface
+  - type: input
+    id: version
+    attributes:
+      label: 游戏版本 · Game version
+      description: 屏幕左下角的小字 · The small text in the bottom-left corner of the screen
+      placeholder: v0.57.0
+  - type: input
+    id: browser
+    attributes:
+      label: 浏览器和系统 · Browser and OS
+      placeholder: Chrome 143, Windows 11
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: 显卡 · GPU
+      placeholder: RTX 4060 Laptop / Intel Iris Xe / Apple M2
+  - type: dropdown
+    id: quality
+    attributes:
+      label: 画质 · Quality
+      options:
+        - 自动 · Auto
+        - 性能 · Performance
+        - 均衡 · Balanced
+        - 极致 · Ultra
+        - 不确定 · Not sure
