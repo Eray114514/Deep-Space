@@ -342,7 +342,13 @@ fn scatterAt(rd: vec3f, ts: f32, t0: f32, dt: f32, filtered: f32, d: f32, base: 
   // light picks out the crests along the terminator.
   let relief = orbital * (1.2 + 1.2 * (1.0 - smoothstep(0.0, 0.30, sunMu)));
   let directed = (0.55 + 0.078 * smoothstep(0.30, 0.91, -mu)) * (1.0 + relief);
-  var lit = direct * directed + indirect * (0.198 + 0.244 * exposed) * split * (1.0 - 0.35 * orbital);
+  let local = (1.0 - orbital) * (1.0 - night);
+  let lowSun = 1.0 - smoothstep(0.02,0.44,sunMu);
+  let rim = local * (0.25 + 0.75 * lowSun) * (0.54 + 0.46 * powder);
+  let sunFace = direct * directed * (vec3f(1.0) + vec3f(0.115,0.048,-0.032) * rim);
+  let lee = local * (1.0 - 0.6 * exposed) * (0.58 + 0.42 * lowSun);
+  let skylight = indirect * (vec3f(1.0) - lee * vec3f(0.27,0.16,0.028));
+  var lit = sunFace + skylight * (0.198 + 0.244 * exposed) * split * (1.0 - 0.35 * orbital);
   if (U.uInspect == 7) { lit = vec3f(bounce); }
   if (U.uInspect == 2) { lit = direct; }
   if (U.uInspect == 3) { lit = indirect; }
