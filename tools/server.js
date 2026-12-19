@@ -111,11 +111,13 @@ export function startServer(port = 0, { infinitePulse = false, archivedRoutes = 
           'cache-control': cacheAssets && p.startsWith('/assets/') ? 'private, max-age=600' : 'no-store',
         });
         res.end(data);
-      } catch {
-        // Local Megascans overrides are optional: a checkout without them has none.
-        if (req.url.split('?')[0] === '/assets/fab/scan/manifest.json') {
+      } catch (error) {
+        // A public checkout has no local Megascans. Only the optional
+        // catalogues can be absent; missing files they advertise are errors.
+        const manifest = /^\/assets\/fab\/(scan|bark|plant|rock)\/manifest\.json$/.exec(req.url.split('?')[0]);
+        if (error.code === 'ENOENT' && manifest) {
           res.writeHead(200, { 'content-type': MIME['.json'], 'cache-control': 'no-store' });
-          res.end('{"layers":{}}');
+          res.end(manifest[1] === 'scan' ? '{"layers":{}}' : '{}');
           return;
         }
         res.writeHead(404); res.end('not found');
