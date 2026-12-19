@@ -1,3 +1,4 @@
+import { buildDirector } from './flight-album.js';
 import {
   FOV_MAX,
   FOV_MIN,
@@ -12,6 +13,7 @@ const TABS = [
   { id: 'light', label: '光影', key: '2' },
   { id: 'color', label: '色彩', key: '3' },
   { id: 'frame', label: '构图', key: '4' },
+  { id: 'director', label: '观景', key: '5' },
 ];
 
 export const ASPECT_OPTIONS = [
@@ -512,7 +514,7 @@ export class PhotoMode {
     captureBtn.type = 'button';
     captureBtn.append(createEl('span', null, '拍摄'), createEl('kbd', null, 'ENTER'));
     captureBtn.addEventListener('pointerenter', () => playUi('ui_hover'));
-    captureBtn.addEventListener('click', () => void this.requestCapture({ download: true }));
+    captureBtn.addEventListener('click', () => void this.requestCapture({ download: true }).catch(() => {}));
 
     const footerActions = createEl('div', 'pm-footer-actions');
     const hideBtn = this._makeGhostButton('隐藏界面', 'H', () => this.toggleUiHidden());
@@ -562,6 +564,7 @@ export class PhotoMode {
       this._closeLightbox();
     });
     lbBar.append(lbName, lbDownload, lbClose);
+    this.director = buildDirector(this, this._tabPanes.get('director'), lbBar);
     lightbox.append(lbImg, lbBar);
     lightbox.addEventListener('click', (e) => {
       if (e.target === lightbox) this._closeLightbox();
@@ -814,6 +817,10 @@ export class PhotoMode {
     }
 
     const activeEl = document.activeElement;
+    if (activeEl?.matches('textarea,select') && this.root.contains(activeEl)) {
+      if (event.code === 'Escape') activeEl.blur();
+      return;
+    }
     const isRange = activeEl instanceof HTMLInputElement && activeEl.type === 'range' && this.root.contains(activeEl);
     const isButton = activeEl instanceof HTMLButtonElement && this.root.contains(activeEl);
 
@@ -846,10 +853,10 @@ export class PhotoMode {
     }
     if ((event.code === 'Enter' || event.code === 'KeyF') && !event.repeat) {
       event.preventDefault();
-      void this.requestCapture({ download: true });
+      void this.requestCapture({ download: true }).catch(() => {});
       return;
     }
-    if (!event.repeat && ['Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(event.code)) {
+    if (!event.repeat && ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].includes(event.code)) {
       event.preventDefault();
       const idx = Number(event.code.slice(5)) - 1;
       if (TABS[idx]) {
@@ -891,6 +898,8 @@ export class PhotoMode {
   }
 
   open(snapshot = {}) {
+    this.director.reset();
+    this.director.load();
     this._entryFov = clamp(Number(snapshot.fov) || 62, FOV_MIN, FOV_MAX);
     const grade = snapshot.grade || {};
     this._gradeBase = {
@@ -932,6 +941,7 @@ export class PhotoMode {
   }
 
   close() {
+    this.armed = false;
     this.active = false;
     for (const k in this._keys) delete this._keys[k];
     this._debugInput = { forward: 0, right: 0, up: 0, boost: false, fine: false, rollDir: 0 };
@@ -987,6 +997,8 @@ export class PhotoMode {
   }
 
   resetCamera() {
+    this.director.reset();
+    this.setSettings({ showShip: this.host.hasShip?.() ?? true });
     this.rig.reset();
     this.settings.fov = this.rig.fov;
     const rollDeg = (this.rig.roll * 180) / Math.PI;
@@ -1253,9 +1265,11 @@ export class PhotoMode {
     if (uniforms.uPhotoFade) uniforms.uPhotoFade.value = 0;
   }
 
-  requestCapture({ download = true } = {}) {
+  requestCapture({ download = true, clean = false } = {}) {
     if (!this.active) return Promise.reject(new Error('Photo mode is not active'));
-    if (this._pendingCapture) return this._pendingCapture.promise;
+    // The encoder can still be writing a PNG after the draw is consumed.
+    // Rapid repeat requests should all see the same finished frame.
+    if (this._captureBusy) return this._capturePromise;
 
     this._captureBusy = true;
     this._els.captureBtn.disabled = true;
@@ -1266,18 +1280,24 @@ export class PhotoMode {
       resolveFn = resolve;
       rejectFn = reject;
     });
+    this._capturePromise = promise;
+    const release = () => {
+      if (this._capturePromise !== promise) return;
+      this._capturePromise = null;
+      this._captureBusy = false;
+      this._els.captureBtn.disabled = false;
+    };
+    promise.then(release, release);
 
     const timer = setTimeout(() => {
-      if (!this._pendingCapture) return;
-      requestAnimationFrame(() => {
-        if (!this._pendingCapture) return;
-        const canvas = document.querySelector('#app canvas');
-        this._finishCapture(canvas);
-      });
-    }, 1500);
+      if (this._pendingCapture?.promise !== promise) return;
+      this._pendingCapture = null;
+      this._showToast('画面尚未就绪，请稍后重试');
+      rejectFn(new Error('Scene not ready'));
+    }, 14000);
 
     this._pendingCapture = {
-      download: Boolean(download),
+      download: Boolean(download), clean,
       resolve: resolveFn,
       reject: rejectFn,
       timer,
@@ -1287,7 +1307,7 @@ export class PhotoMode {
   }
 
   afterDraw(canvas) {
-    if (!this.active || !this._pendingCapture) return;
+    if (!this.active || !this._pendingCapture || this.host.ready?.() === false) return;
     this._finishCapture(canvas);
   }
 
@@ -1298,8 +1318,6 @@ export class PhotoMode {
     clearTimeout(pending.timer);
 
     const fail = (message) => {
-      this._captureBusy = false;
-      this._els.captureBtn.disabled = false;
       this._showToast('拍摄失败');
       pending.reject(new Error(message));
     };
@@ -1321,7 +1339,8 @@ export class PhotoMode {
     ctx.drawImage(canvas, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
 
     const meta = {
-      stamp: this.settings.stamp,
+      stamp: !pending.clean && this.settings.stamp,
+      view: this.host.share?.(true),
       context: this.host.context?.() || {},
       fov: this.rig.fov,
       ev: this.settings.exposure,
@@ -1339,12 +1358,11 @@ export class PhotoMode {
           fail('Failed to encode PNG');
           return;
         }
-        this._captureBusy = false;
-        this._els.captureBtn.disabled = false;
-
         this._triggerShutterFeedback();
         const thumbUrl = URL.createObjectURL(blob);
-        this._addCaptureEntry({ url: thumbUrl, fileName, width: rect.w, height: rect.h, blob });
+        const entry = { url: thumbUrl, fileName, width: rect.w, height: rect.h, blob, view: meta.view };
+        this._addCaptureEntry(entry);
+        this.director.save(entry);
         this._showToast(`已保存 · ${fileName}`);
 
         if (pending.download) {
@@ -1451,7 +1469,7 @@ export class PhotoMode {
   _renderStrip() {
     const { strip, stripLabel, stripList } = this._els;
     strip.classList.toggle('hidden', this.captures.length === 0);
-    stripLabel.textContent = `本次已拍 ${this.totalCaptured} 张`;
+    stripLabel.textContent = `本机相册 · ${this.captures.length} 张`;
     stripList.replaceChildren();
     for (const entry of this.captures) {
       const btn = createEl('button', 'pm-thumb');

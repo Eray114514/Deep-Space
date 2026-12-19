@@ -109,7 +109,7 @@ import { surfaceInteraction } from './surface-interaction.js';
 import { vegetationDisturbance } from './vegetation/disturbance.js';
 import { configureSurfaceMaterials, surfaceMaterialStatus } from './surface-materials.js';
 import { configureTerrainScans, terrainScans } from './terrain-scan-layers.js';
-import { updateWeatherFilm, weatherFilm, wetBackdrop } from './weather/precipitation.js';
+import { restoreFilm, updateWeatherFilm, weatherFilm, wetBackdrop } from './weather/precipitation.js';
 import { WeatherEffects } from './weather-effects.js';
 import { orientSkyLight, shapeDaylightFill, outdoorExposureGain } from './webgpu/world/daylight-fill.js';
 import { UnderwaterSystem, computeUnderwaterEnvironment } from './underwater.js';
@@ -117,8 +117,9 @@ import {
   configureCloudResourceManager, getCloudResourceManager,
 } from './cloud/cloud-resource-manager.js';
 import { atmosphereBody } from './cloud/atmosphere-body.js';
-import { PhotoMode } from './photo-mode.js';
-import { PHOTO_RADIUS, PHOTO_SPEED } from './photo-camera.js';
+import { ASPECT_OPTIONS, PhotoMode } from './photo-mode.js';
+import { composeFlightShot, encodeView, decodeView, viewLink, shotOptics } from './flight-shot.js';
+import { cropRect, PHOTO_RADIUS, PHOTO_SPEED } from './photo-camera.js';
 
 const qs = new URLSearchParams(location.search);
 // The unified look is the production baseline. `renderlook=legacy` remains a
@@ -1486,11 +1487,15 @@ function walkWeatherFor(planet, localUp, sunLocal) {
 }
 
 // ---- world ------------------------------------------------------------------
-const fixedTime = qs.has('time') ? Number(qs.get('time')) : null;
+let scenicVisit = null, visitError = '';
+if (location.hash.startsWith('#view=')) {
+  try { scenicVisit = decodeView(location.hash); } catch (e) { visitError = e.message; }
+}
+const fixedTime = scenicVisit?.hours ?? (qs.has('time') ? Number(qs.get('time')) : null);
 let celestialClock = new CelestialClock(SEED, {
   initialHours: Number.isFinite(fixedTime) ? fixedTime : null,
   persist: !Number.isFinite(fixedTime),
-  frozen: FREEZE,
+  frozen: FREEZE || !!scenicVisit,
 });
 let universe = createUniverse(SEED, { deferSecondaryHomeBodies: true });
 universe.timeHours = celestialClock.hours;
@@ -2571,6 +2576,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (!e.repeat && e.code === 'KeyT' && state === 'walk') recallShip();
   if (!e.repeat && e.code === 'KeyP') {
+    if (tracking) { e.preventDefault(); stopTracking(); return; }
     const gfxHidden = document.getElementById('graphics-settings-panel')?.classList.contains('hidden') !== false;
     if (!paused || (!pauseOverlay.classList.contains('hidden') && gfxHidden)) {
       e.preventDefault();
@@ -3120,6 +3126,153 @@ function formatSolarClock(hours) {
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
+// Scenic visits use a separate game instance with a non-persistent clock.
+// No player inventory, route, progress or credentials travel with the lens.
+let tracking = null, cutFrame = 0;
+const viewScratch = new THREE.Vector3();
+
+function validateScenery(v) {
+  const star = universe.starById(v.system);
+  if (!star) throw Error('星系不在本版星表中');
+  const spec = star.id === universe.system.star.id ? universe.system.spec : generateSystemSpec(SEED,star);
+  const target = spec.bodies.find(b => b.bodyId === v.body);
+  if (!target) throw Error('天体已失效');
+  if (Math.hypot(...v.eye) < target.radius * 0.65) throw Error('机位在天体内部');
+  return spec.name + ' · ' + (target.name || v.body);
+}
+
+function shareScenery(full) {
+  const body = photoEntry?.body || nearest;
+  if (!body?.bodyId || SEED !== CANONICAL_WORLD_SEED) return null;
+  const place = delta => body.worldPositionToLocal(viewScratch.copy(nav.pos).add(delta),new THREE.Vector3())
+    .toArray().map(x => Number(x.toFixed(3)));
+  const orient = q => body.frameOrientation.clone().invert().multiply(q).normalize()
+    .toArray().map(x => Number(x.toFixed(8)));
+  const include = full && ship.group.visible && ship.group.position.distanceTo(camera.position) < 8000;
+  const data = {
+    body: body.bodyId, system: universe.system.star.id, hours: celestialClock.hours,
+    eye: place(camera.position), q: orient(camera.quaternion), fov: full ? camera.fov : 62,
+    mode: full ? photoMode.shot.mode : 'free', target: full ? photoMode.shot.target : 'limb',
+    phase: full ? photoMode.shot.phase : 0,
+    weather: [weatherFilm.uFilm.value.x,weatherFilm.uGlassWet.value.x,weatherFilm.uRainBody.value.w,
+      weatherFilm.uGlassWet.value.z].map(x => Number(x.toFixed(5))),
+    optics: full ? shotOptics(photoMode.settings) : { showShip: false },
+    ...(include ? { hull: place(ship.group.position), hq: orient(ship.group.quaternion), gear: ship.gearT || 0, sweep: ship.sweepAngle || 0 } : {}),
+  };
+  return viewLink(encodeView(data));
+}
+
+function photoReady() {
+  const body = photoEntry?.body || nearest;
+  if (!loadingCleared || frameNo <= cutFrame + 2 || !universe.system.built) return false;
+  if (!body?.lod || body.isGasGiant) return true;
+  const terrain = body.lod.debugStats?.();
+  return !terrain || (terrain.visibleMaxLevel >= (body.lod._forceLevel || 0) &&
+    (terrain.pending < 5 || frameNo > cutFrame + 36));
+}
+
+function setShotCamera(shot, dt, live) {
+  if (shot.mode === 'free' || shot.still) return;
+  if (shot.mode === 'orbit') shot.phase = (shot.phase + dt) % 32;
+  const ratio = ASPECT_OPTIONS.find(o => o.key === photoMode.settings.aspect)?.ratio;
+  const crop = cropRect(camera.aspect * 1000,1000,ratio);
+  const frame = composeFlightShot({
+    ...shot, ship, system: universe.system, nav, body: photoEntry?.body || nearest,
+    aspect: live ? camera.aspect : crop.w / 1000, frameHeight: live ? 1 : crop.h / 1000,
+    fov: live ? shot.fov : photoMode.rig.fov, elapsed: shot.phase,
+  });
+  const a = shot.previous && !['wing','engine','gear','tripod'].includes(shot.mode)
+    ? 1 - Math.exp(-dt * 13) : 1;
+  if (a < 1 && shot.previous.eye.distanceTo(frame.eye) < 280) {
+    frame.eye.lerp(shot.previous.eye, 1-a);
+    frame.rotation.slerp(shot.previous.rotation,1-a);
+  }
+  shot.previous = frame;
+  camera.position.copy(frame.eye);
+  camera.quaternion.copy(frame.rotation);
+  camera.fov = frame.fov;
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld(true);
+}
+
+function stopTracking() {
+  if (!tracking) return;
+  document.body.classList.toggle('hide-hud',tracking.hideHud);
+  ship.debugHidden = tracking.hidden;
+  ship.group.visible = !ship.debugHidden && !ship.orbitalStandby;
+  camera.fov = tracking.restoreFov;
+  camera.updateProjectionMatrix();
+  tracking.notice?.remove();
+  tracking = null;
+  nodePipeline.invalidateTemporalHistory('leave-tracking');
+}
+
+function startTracking() {
+  if (photoMode.shot.mode === 'free' || !['space','landed'].includes(state) || scenicVisit) {
+    photoMode._showToast('请在驾驶飞船时选择固定或跟拍机位');
+    return;
+  }
+  const shot = { ...photoMode.shot, fov: photoMode.rig.fov, hidden: photoEntry.shipHidden,
+    restoreFov: photoEntry.fov, hideHud: photoEntry.hideHud };
+  exitPhotoMode();
+  tracking = shot;
+  document.body.classList.add('hide-hud');
+  ship.debugHidden = shot.mode === 'landmark';
+  const notice = document.createElement('button');
+  notice.className = 'pm-tracking-notice';
+  notice.textContent = '返回驾驶视角  [P]';
+  notice.addEventListener('click',stopTracking);
+  document.body.append(notice);
+  tracking.notice = notice;
+  if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => notice.remove(),2400);
+}
+
+function restoreScenery(v) {
+  validateScenery(v);
+  if (universe.system.star.id !== v.system) universe.setSystem(universe.starById(v.system),false,{ fadeInPlanets: false });
+  const sys = universe.system;
+  while (!sys.built) sys.buildNext();
+  sys.updateCelestial(v.hours);
+  const body = sys.bodyById.get(v.body);
+  if (!body || (['pair','landmark'].includes(v.mode) && v.target === 'port' && !sys.ports.length)) throw Error('观景目标已失效');
+  const eye = new THREE.Vector3().fromArray(v.eye);
+  if (!body.isGasGiant) {
+    const floor = Math.max(body.surfaceRadius(eye.clone().normalize()),body.seaRadius || 0);
+    if (eye.length() < floor - 16) throw Error('地貌已改变，原机位在地面以下');
+    if (eye.length() < floor + 0.35) eye.setLength(floor + 0.35);
+  }
+  body.localPositionToWorld(eye,nav.pos);
+  nav.quat.copy(body.frameOrientation).multiply(new THREE.Quaternion().fromArray(v.q)).normalize();
+  nav.vel.set(0,0,0);
+  universe.updateRelative(nav.pos);
+  focusPlanet = spaceCtl.focus = body;
+  spaceCtl.enabled = false;
+  ship.debugHidden = !v.hull;
+  v.anchor = body;
+  v.pose = nav.quat.clone();
+  v.position = nav.pos.clone();
+  if (v.hull) {
+    v.shipPos = body.localPositionToWorld(new THREE.Vector3().fromArray(v.hull),new THREE.Vector3()).sub(nav.pos);
+    v.shipQuat = body.frameOrientation.clone().multiply(new THREE.Quaternion().fromArray(v.hq)).normalize();
+  }
+}
+
+function openVisit() {
+  const v = scenicVisit;
+  if (!v || v.started || !loadingCleared || !v.anchor || !canEnterPhotoMode()) return;
+  v.started = true;
+  nav.pos.copy(v.position);
+  nav.quat.copy(v.pose);
+  camera.position.setScalar(0);
+  camera.quaternion.copy(v.pose);
+  camera.fov = v.fov;
+  if (v.weather) restoreFilm(v.anchor,v.weather);
+  enterPhotoMode();
+  photoMode.setSettings({ ...v.optics, fov: v.fov, showShip: !!v.hull });
+  photoMode.director.set({ mode: v.mode, target: v.target, phase: v.phase, still: true, tripod: {} });
+  photoMode._showToast((v.build !== VERSION ? '版本不同 · ' : '') + '已回到机位 · 退出可返回原页面');
+}
+
 function canEnterPhotoMode() {
   return loadingCleared
     && !document.body.classList.contains('hero-active')
@@ -3131,6 +3284,12 @@ function canEnterPhotoMode() {
 
 const photoMode = new PhotoMode({
   host: {
+    share: shareScenery,
+    canArm: () => !scenicVisit && !!nearest?.weatherField?.synoptic,
+    validateView: validateScenery,
+    cut: () => { cutFrame = frameNo; nodePipeline.invalidateTemporalHistory('shot-cut'); },
+    ready: photoReady,
+    track: startTracking,
     context: () => {
       const body = photoEntry?.body || nearest || null;
       let timeLabel = '轨道';
@@ -3190,6 +3349,8 @@ const photoMode = new PhotoMode({
 });
 
 function enterPhotoMode() {
+  stopTracking();
+  cutFrame = frameNo;
   if (photoMode.active) return true;
   if (!canEnterPhotoMode()) {
     if (loadingCleared && !document.body.classList.contains('hero-active')
@@ -3274,6 +3435,12 @@ function enterPhotoMode() {
 function exitPhotoMode() {
   if (!photoMode.active) return false;
   const entry = photoEntry;
+  if (scenicVisit?.started) {
+    // Opened from a view link. Never overwrite another session's save.
+    window.close();
+    if (!window.closed) location.replace(location.pathname);
+    return true;
+  }
   photoMode.close();
   photoMode.restoreGrade(gradePass_?.uniforms);
   if (entry) {
@@ -3360,7 +3527,18 @@ function applyPhotoCamera(rawDt) {
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld(true);
 
-  if (!photoMode.settings.showPlayer) {
+  try {
+    setShotCamera(photoMode.shot,step,false);
+  } catch (error) {
+    photoMode.director.reset();
+    photoMode._showToast(error.message);
+    photoMode.setSettings({ showShip: true });
+  }
+  if (photoMode.armed && activeWeather?.flash?.power > 0.09 && photoReady() && !photoMode._captureBusy) {
+    photoMode.director.disarm();
+    photoMode.requestCapture({ clean: true }).catch(e => photoMode._showToast(e.message));
+  }
+  if (!photoMode.settings.showPlayer || (state === 'space' && !photoMode.settings.showShip)) {
     surfaceGameplay.fpBody.root.visible = false;
     if (skydiveCtl.rig) skydiveCtl.rig.root.visible = false;
   } else if (skydiveCtl.rig && entry) {
@@ -3372,6 +3550,7 @@ function applyPhotoCamera(rawDt) {
 }
 
 function pauseGame({ overlay = true } = {}) {
+  stopTracking();
   if (paused) return;
   // The start page owns the screen; opening the pause surface while it is
   // fading out (or still up) creates the two overlays stacked on top of each
@@ -3517,6 +3696,7 @@ quitButton.addEventListener('click', () => {
 
 // A save is only where the ship is; everything else regenerates from seeds.
 function captureProgress() {
+  if (scenicVisit || visitError) return null;
   const system = universe.system;
   if (!system?.star || !loadingCleared || departure || arrival
     || document.body.classList.contains('hero-active')) return null;
@@ -7534,6 +7714,14 @@ function frame(rafTs) {
 }
 
 function updateFrame(rafTs) {
+  if (scenicVisit) {
+    if (!scenicVisit.started && scenicVisit.anchor) {
+      nav.pos.copy(scenicVisit.position);
+      nav.quat.copy(scenicVisit.pose);
+      nav.vel.setScalar(0);
+    }
+    openVisit();
+  }
   const frameCpuStart = performance.now();
   if (nodePipeline.world) nodePipeline.world.uploadBytes = 0;
   cloudResourceManager.tickFrame();
@@ -7574,6 +7762,10 @@ function updateFrame(rafTs) {
   const preview = arrival && (arrival.shot === 'orbit' || arrival.shot === 'gate');
   if (arrival && !document.hidden) arrival.tick(dt);
   updateSkipHold(dt);
+  if (photoMode.active && photoMode.armed && !scenicVisit) {
+    // Only the ephemeris advances while armed. The aircraft stays paused.
+    celestialClock.hours += Math.min(0.1,realDt) * celestialClock.scale / 3600;
+  }
   celestialClock.update(rawDt, !photoMode.active && !preview);
   updateTimeWarp();
   const followFrame = !arrival && state === 'space' && referenceBody
@@ -8525,6 +8717,7 @@ function updateFrame(rafTs) {
   }
   // the ship flies just ahead of the camera whenever we're in flight
   ship.onFlightDeck=!!departure;
+  if (scenicVisit?.shipPos) { ship.sweepAngle = scenicVisit.sweep; ship.gearT = scenicVisit.gear; }
   ship.update(
     dt,
     nav,
@@ -8662,6 +8855,13 @@ function updateFrame(rafTs) {
     camera.position.add(_v.set(0, 0, transitChannels.kick * kickScale).applyQuaternion(camera.quaternion));
   }
   applyTransitVisuals(dt);
+  if (scenicVisit?.shipPos) {
+    ship.group.position.copy(scenicVisit.shipPos);
+    ship.group.quaternion.copy(scenicVisit.shipQuat);
+    ship.gearT = scenicVisit.gear;
+    ship.sweepAngle = scenicVisit.sweep;
+    ship.group.updateMatrixWorld(true);
+  }
   // Sync the player after ship.update & shipView.applyShipPose so
   // ship-local seated/shipwalk poses match the final hull transform & layer.
   surfaceGameplay.updateFirstPersonBody(dt, {
@@ -8695,6 +8895,14 @@ function updateFrame(rafTs) {
     camera.rotateZ(.003 * weight * Math.sin(phase));
   }
   if (photoMode.active) applyPhotoCamera(realDt);
+  // Live framing uses the simulated ship pose and leaves piloting input intact.
+  else if (tracking) {
+    if (!['space','landing','takeoff','landed'].includes(state) || departure || arrival) stopTracking();
+    else {
+      try { setShotCamera(tracking,dt,true); }
+      catch (error) { stopTracking(); ui.setHint(error.message,true); }
+    }
+  }
   const outputHeight = window.innerHeight * computeCeilingDpr();
   ship.chooseHull(camera, outputHeight);
   if (geometryPages.pages.size) geometryPages.update(camera, outputHeight);
@@ -8764,7 +8972,8 @@ function updateFrame(rafTs) {
   nearest?.liquidMat?.userData?.syncOceanField?.();
   prewarmLoadedShipPipelines();
   const jumpCloudPass = nodePipeline.cloudPass;
-  const aboardWeather = shipView.isCockpit() || shipView.shipwalk;
+  const exteriorShot = tracking || (photoMode.active && photoMode.shot.mode !== 'free');
+  const aboardWeather = !exteriorShot && (shipView.isCockpit() || shipView.shipwalk);
   const localWeather = nearest && activeWeather && nearestAlt < nearest.atmoHeight * 0.22 && !envUnderwater;
   if (jumpCloudPass) jumpCloudPass.sampleListener = skydiveCtl.active || !!(localWeather && state !== 'walk');
   const volumeMist = jumpCloudPass?.enabled && jumpCloudPass.activePlanet === nearest
@@ -9337,8 +9546,27 @@ for (let i = 1; i < (universe.system?.planets?.length || 0); i++) {
   universe.system.planets[i].deferWeatherStream = true;
 }
 wireUniverse(universe);
-const SHOW_HERO = qs.get('nohero') !== '1' && !window.NMS_NOLOCK;
+const SHOW_HERO = !scenicVisit && qs.get('nohero') !== '1' && !window.NMS_NOLOCK;
 spawn(SHOW_HERO);
+if (scenicVisit) {
+  try { restoreScenery(scenicVisit); }
+  catch (e) {
+    visitError = e.message;
+    scenicVisit = null;
+    spawn(false);
+  }
+}
+if (visitError) {
+  const warning = document.createElement('dialog');
+  warning.textContent = '无法回访 · ' + visitError;
+  const back = document.createElement('button');
+  back.textContent = '返回主菜单';
+  back.onclick = () => location.replace(location.pathname);
+  warning.oncancel = () => location.replace(location.pathname);
+  warning.append(back);
+  document.body.append(warning);
+  warning.showModal();
+}
 ui.setLoading(true, '加载中');
 // Bootstrap shows the pre-hero splash (clean "Deep Space" title card) behind
 // the loading veil; a click dissolves into the full hero start page.
