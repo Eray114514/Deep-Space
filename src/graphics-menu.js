@@ -17,7 +17,7 @@ const tabs = ['game', 'display', 'world', 'flora', 'light', 'audio', 'controls']
 const GRAPHICS_TABS = new Set(['display', 'world', 'flora', 'light']);
 const sections = {
   game: [
-    ['游戏性', 'game.hints', 'game.cameraShake', 'game.dimLightning', ...(SAVES_ENABLED ? ['game.autosave'] : [])],
+    ['游戏性', 'game.hints', 'game.cameraShake', 'game.dimLightning', 'game.giantExit', ...(SAVES_ENABLED ? ['game.autosave'] : [])],
     ['画面', 'display.fullscreen', 'display.fov', 'display.brightness', 'display.hudOpacity'],
   ],
   display: [
@@ -82,6 +82,8 @@ const PREFS = {
     '加力推进和穿越大气时驾驶舱视角的抖动。关闭后画面保持平稳。'],
   'game.dimLightning': ['减弱闪电', 'cycle', onOff,
     '降低雷暴时云层、船身与地面的闪光亮度，保留雷声。'],
+  'game.giantExit': ['巨行星出口指引', 'cycle', onOff,
+    '在巨行星内部标出最近的出云方向。指引随视角转动，不改变飞船航向。'],
   'game.autosave': ['自动存档', 'cycle', onOff,
     '着陆、起飞、跃迁到达和返回主菜单时记录航行进度。主菜单的“继续航行”从最近的存档开始。'],
   'display.fullscreen': ['全屏', 'cycle', onOff,

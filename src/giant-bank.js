@@ -35,6 +35,16 @@ export function sampleGiantBank(env, air, local, field, sun, secondary) {
   if (h > .025) return;
   if (h < -.016) {
     air.sunlight = 0;
+    // Match the broad rising/cooling folds in interior(). Omit the fast
+    // erosion octaves so the cockpit doesn't flicker at cruise speed.
+    const phase = env.interior.flow, scale = 4.7 / env.radius;
+    const x = local.x * scale + env.seed + .087 * Math.cos(phase);
+    const y = local.y * scale + .025 * Math.sin(env.phase) + .087 * Math.sin(phase);
+    const z = local.z * scale + .025 * Math.cos(env.phase) + .087 * Math.cos(phase + 1.8);
+    const roll = sampleField3(field, x, y, z, 0) / 255 - .5;
+    const fold = sampleField3(field, x, y, z, 2) / 255 - .5;
+    const plume = smoothstep(-.31, .34, roll - .5 * fold);
+    air.heat = smoothstep(.19, .78, -h + .14 * roll) * (.42 + .58 * plume);
     return;
   }
   const scale = 1 / env.radius;

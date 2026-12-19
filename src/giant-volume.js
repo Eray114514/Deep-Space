@@ -37,7 +37,8 @@ const fragmentShader = /* glsl */`
 #include <logdepthbuf_pars_fragment>
 ${weatherUniformsGLSL}
 uniform sampler3D uCloud;
-uniform float uBlend;
+uniform float uBlend, uFlow;
+uniform vec4 uFlash;
 varying vec3 vRay, vOffset;
 ${RING_SHADOW_GLSL}
 ${weatherFunctions(false)}
@@ -55,6 +56,7 @@ export function prepareGiantVolume(giant) {
   if (giant.volume) return giant.volume;
   const uniforms = {
     ...giant.terrainMaterial.uniforms,
+    uFlash: { value: giant.environment.interior.flash }, uFlow: { value: 0 },
     uCloud: { value: volumeNoise() }, uBlend: { value: 0 },
   };
   const image = uniforms.uCloud.value.image;
@@ -89,5 +91,6 @@ export function updateGiantVolume(giant, eye) {
   const u = mesh.material.uniforms;
   u.uEye.value.copy(eye);
   u.uPhase.value = giant.environment.phase;
+  u.uFlow.value = giant.environment.interior.flow;
   u.uBlend.value = blend * giant.appear;
 }

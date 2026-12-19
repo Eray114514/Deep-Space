@@ -2,7 +2,7 @@ import { weatherFunctions, weatherLayout, weatherMembersWGSL } from '../../../gi
 import { giantFunctions } from '../../../giant-volume-shaders.js';
 import { ringShadowWGSL, ringShadowUniformLayout } from '../../post/common/ring-shadow-wgsl.js';
 
-const layout = [...weatherLayout, ['uBlend', 'f32'], ...ringShadowUniformLayout];
+const layout = [...weatherLayout, ['uBlend', 'f32'], ['uFlow', 'f32'], ['uFlash', 'vec4f'], ...ringShadowUniformLayout];
 
 const code = /* wgsl */`
 struct GiantVolume {

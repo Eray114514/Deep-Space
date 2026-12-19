@@ -4,6 +4,9 @@ import { startServer } from './server.js';
 import { resolveSystemChromePath } from './browser.js';
 
 // node tools/giant-flight.js [--ice] [--renderer webgl] [--flight|--brake|--manual] [--impact 0.6]
+// --depths captures a frozen descent and a deterministic discharge. --night starts on the dark side.
+// --hold stops and restarts a central flight. --diagnose uses both RAF stamps and elapsed time.
+// --gc and --allocations are intrusive profiling options, not normal frame-rate measurements.
 // --banks for the eye and layered sky, --voyage --hud for six manual legs.
 // --crossing for the full sun-shadow-sun passage on the gas giant.
 // --weather [--bare] for the fixed chart, --brake --landmark 0 --live for an actual round trip.
@@ -38,6 +41,7 @@ const onError = message => {
 };
 page.on('pageerror', e => onError(e.stack ?? e.message));
 page.on('console', m => {
+  if (args.includes('--diagnose') && m.type() === 'error') console.warn(m.text().slice(0, 340));
   if (errors.length < 6 && /GPUValidationError|validation error|invalid shader|compilation failure|Error while parsing WGSL|WebGLProgram: Shader Error|shader compilation|INVALID_OPERATION: useProgram|program not valid/i.test(m.text())) onError(m.text());
 });
 const shot = name => page.screenshot({ path: out + '/' + name + '.jpg', type: 'jpeg', quality: 95 });
@@ -271,9 +275,18 @@ try {
     await shot('manual');
     console.log('Conventional thrust and stop', { start, depth, drift });
     report.push({ start, depth, drift });
-  } else if (!flight) {
+  } else if (!flight || args.includes('--depths')) {
     if (weather) await page.evaluate(() => NMS.shipVisible(false));
-    const shots = banks ? [
+    if (args.includes('--cockpit')) {
+      await page.keyboard.press('KeyV');
+      await page.waitForTimeout(1500);
+    }
+    const shots = args.includes('--depths') ? [
+      ['inside', -.04, -.12], ['storm', -.16], ['lightning', -.16], ['dark', -.27], ['deep', -.58],
+      ['mantle', -.79], ['center', -1], ['outbound', -.58, -Math.PI / 2, 0, -1],
+      ['rise', -.01, -1.57, 0, -1], ['night', .006, -.14, 0, -1],
+      ['sunrise', -.006, 1.57], ['breakout', .005, .045], ['day', .016, .07],
+    ] : banks ? [
       ['approach', .46], ['handoff', .21], ['vortex', .10], ['cloud', .028],
       ['high', .12, .17, 36, 15, -28], ['ledge', .08, .31, 15, -30, -11],
       ['shoulder', .1, .41, 9, 0, -6], ['side', .1, .41, 6, 73, -4],
@@ -293,6 +306,20 @@ try {
       if (args.includes('--before') && pose[0] < -0.05) continue;
       await page.evaluate(({ pose, weather, banks }) => banks && pose.length === 5 ? window.bankPose(...pose)
         : weather ? window.stormPose(...pose) : window.giantPose(...pose), { pose, weather, banks });
+      if (name === 'lightning') await page.evaluate(() => {
+        // Freeze an event whose axis lies in the camera frustum.
+        const { nav } = NMS._internals, p = window.testGiant;
+        const eye = p.worldPositionToLocal(nav.pos);
+        const dir = p.worldOffsetToLocal(new NMS._THREE.Vector3(0, 0, -1).applyQuaternion(nav.quat));
+        const cell = p.environment.interior;
+        for (let i = 0; i < 80; i++) {
+          cell.delay = .001;
+          cell.advance(.15, eye);
+          if (cell.direction.dot(dir) > .91) return;
+        }
+        throw Error('No visible lightning in fixture');
+      });
+      if (name === 'dark') await page.evaluate(() => { window.testGiant.environment.interior.age = 2; });
       await page.waitForTimeout(700);
       const sample = await page.evaluate(async () => {
         const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
@@ -323,14 +350,14 @@ try {
   }
   if (flight) {
     const brake = args.includes('--brake');
-    await page.evaluate(({ impact, brake }) => {
+    await page.evaluate(({ impact, brake, night }) => {
       // Only the starting pose is placed. From here on use the game's
       // normal flight update, key bindings and body-relative frame.
       if (window.testStorm) window.stormPose(.88);
-      else window.giantPose(brake ? 0.035 : 0.32, -Math.PI / 2, impact);
-    }, { impact, brake });
+      else window.giantPose(brake ? 0.035 : 0.32, (night ? 1 : -1) * Math.PI / 2, impact, night ? -1 : 1);
+    }, { impact, brake, night: args.includes('--night') });
     await page.waitForTimeout(1000);
-    if (args.includes('--cockpit')) {
+    if (args.includes('--cockpit') && !args.includes('--depths')) {
       await page.keyboard.press('KeyV');
       // Keep first-use cockpit assets out of the drive startup sample.
       await page.waitForTimeout(3000);
@@ -373,7 +400,7 @@ try {
     console.log('G engaged', Math.round(await page.evaluate(() => performance.now())));
     // Optional main-thread trace. Keep the peaks and GC attribution only,
     // never write a large Chrome trace or enable tracing in ordinary runs.
-    const cdp = args.includes('--trace') ? await page.context().newCDPSession(page) : null;
+    const cdp = args.includes('--trace') || args.includes('--gc') ? await page.context().newCDPSession(page) : null;
     const peaks = [];
     if (cdp) {
       cdp.on('Tracing.dataCollected', ({ value }) => {
@@ -383,7 +410,8 @@ try {
           }
         }
       });
-      await cdp.send('Tracing.start', { categories: 'blink.user_timing,devtools.timeline,v8,toplevel' });
+      await cdp.send('Tracing.start', { categories: args.includes('--gc')
+        ? 'blink.user_timing,v8,disabled-by-default-v8.gc' : 'blink.user_timing,devtools.timeline,v8,toplevel' });
     }
     const monitor = page.evaluate(async ({ brake }) => {
       const p = window.testGiant;
@@ -424,9 +452,37 @@ try {
       const pacer = nodePipeline?.framePacer;
       const cadence = spool && pacer ? [] : null;
       let maxRefresh = 0, lastTick = t0, maxPending = 0, issued = pacer?.submitted;
+      let prevWall = performance.now(), lastCompletion = prevWall, maxCallbackGap = 0, maxCallbackAge = 0;
+      const wallGaps = [];
+      // Measure time spent inside the game's frame separately from time
+      // waiting for the browser to deliver the next refresh or queue fence.
+      let maxWork = 0, maxWait = 0, lastSchedule = 0, maxFenceWait = 0, maxFreeWait = 0;
+      if (cadence) {
+        const schedule = pacer.schedule;
+        let begin = 0, blocked = false, client;
+        const wrapped = ts => {
+          begin = performance.now();
+          const wait = begin - lastSchedule;
+          maxWait = Math.max(maxWait, wait);
+          if (blocked) maxFenceWait = Math.max(maxFenceWait, wait);
+          else maxFreeWait = Math.max(maxFreeWait, wait);
+          client(ts);
+        };
+        pacer.schedule = function (callback, idle) {
+          client = callback;
+          lastSchedule = performance.now();
+          if (begin) maxWork = Math.max(maxWork, lastSchedule - begin);
+          blocked = this.pending >= 2;
+          schedule.call(this, wrapped, idle);
+        };
+      }
       for (;;) {
         const t = await tick(), dt = (t - t0) * 0.001;
         if (cadence) {
+          const now = performance.now();
+          maxCallbackGap = Math.max(maxCallbackGap, now - prevWall);
+          maxCallbackAge = Math.max(maxCallbackAge, now - t);
+          prevWall = now;
           maxRefresh = Math.max(maxRefresh, t - lastTick);
           maxPending = Math.max(maxPending, pacer.pending);
           lastTick = t;
@@ -458,8 +514,13 @@ try {
         cam.copy(camera.quaternion);
         if (prevCount !== count()) {
           if (cadence) {
-            if (t - last >= 25) cadence.push({ dt, gap: t - last, maxRefresh, maxPending,
+            const wallGap = prevWall - lastCompletion;
+            wallGaps.push(wallGap);
+            lastCompletion = prevWall;
+            if (t - last >= 25 || wallGap >= 25) cadence.push({ dt, gap: t - last, wallGap, maxRefresh, maxPending,
+              maxCallbackGap, maxCallbackAge, maxWork, maxWait, maxFenceWait, maxFreeWait,
               submitted: pacer.submitted - issued, completed: count() - prevCount, alt: NMS.alt() });
+            maxCallbackGap = maxCallbackAge = maxWork = maxWait = maxFenceWait = maxFreeWait = 0;
             maxRefresh = maxPending = 0;
             issued = pacer.submitted;
           }
@@ -489,12 +550,17 @@ try {
       observer.disconnect();
       attribution?.disconnect();
       gaps.sort((a, b) => a - b);
+      wallGaps.sort((a, b) => a - b);
+      const wall = cadence ? {
+        p95: wallGaps[Math.floor(wallGaps.length * .95)], p99: wallGaps[Math.floor(wallGaps.length * .99)],
+        max: wallGaps.at(-1), over50: wallGaps.filter(ms => ms > 50).length,
+      } : null;
       if (window.slowIdle) {
         const idle = window.slowIdle.filter(e => e[0] > t0);
         for (const e of idle) e[0] = (e[0] - t0) * .001;
         window.slowIdle = idle;
       }
-      return { seconds: (last - t0) * 0.001, frames: count() - first, samples: gaps.length, maxGap, worstHeight,
+      return { seconds: (last - t0) * 0.001, frames: count() - first, samples: gaps.length, maxGap, worstHeight, wall,
         p95: gaps[Math.floor(gaps.length * .95)], p99: gaps[Math.floor(gaps.length * .99)],
         over50: stalls.length, minR, maxStep, maxTurn, maxDrift, maxSpeed, crossing, outbound, peakUpload, spool, tasks, path, stalls, cadence, longFrames };
     }, { brake });
@@ -542,6 +608,64 @@ try {
       await page.keyboard.press('KeyG');
       await page.waitForFunction('NMS._internals.spaceCtl.cruise', null, { timeout: 4000 });
       console.log('Held, turned and restarted G', stopped);
+    }
+    if (args.includes('--allocations')) {
+      // Sample after spool and the initial resource warm-up. Measure collected
+      // objects as well as survivors, normalized by completed draws, not RAFs.
+      await page.waitForTimeout(14000);
+      const heap = await page.context().newCDPSession(page);
+      await heap.send('HeapProfiler.enable');
+      await heap.send('HeapProfiler.startSampling', { samplingInterval: 65536,
+        includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
+      const counter = () => page.evaluate(() => ({
+        count: NMS._internals.nodePipeline.framePacer?.completed ?? NMS.frame(),
+        ms: performance.now(), speed: NMS._internals.spaceCtl.speed, height: NMS.alt(),
+      }));
+      const begin = await counter();
+      await page.waitForTimeout(12500);
+      const end = await counter();
+      const { profile } = await heap.send('HeapProfiler.stopSampling');
+      await heap.detach();
+      const sites = new Map(), frames = end.count - begin.count;
+      if (!frames) throw Error('No completed frames during allocation sample');
+      let bytes = 0;
+      function visit({ selfSize, callFrame: f, children }) {
+        if (selfSize) {
+          const key = f.functionName + ' ' + f.url.split('/').pop() + ':' + (f.lineNumber + 1);
+          sites.set(key, (sites.get(key) || 0) + selfSize);
+          bytes += selfSize;
+        }
+        for (const child of children || []) visit(child);
+      }
+      visit(profile.head);
+      const top = [...sites].sort((a, b) => b[1] - a[1]).slice(0, 60)
+        .map(([site, size]) => [site, Math.round(size / frames)]);
+      await writeFile(out + '/allocations.json', JSON.stringify({
+        begin, end, frames, bytesPerFrame: Math.round(bytes / frames), top,
+      }, null, 2));
+    }
+    if (args.includes('--hold')) {
+      // Brake on approach using the same projected stop distance shown to
+      // the pilot, hold in the central region, then leave under G again.
+      await page.waitForFunction(() => {
+        const { spaceCtl } = NMS._internals;
+        return spaceCtl.fieldSpeed > 30000 && NMS.alt() + window.testGiant.R <= spaceCtl.stopDistance;
+      }, null, { timeout: 125000 });
+      await page.keyboard.press('KeyX');
+      await page.waitForFunction('NMS._internals.spaceCtl.speed < 0.001', null, { timeout: 22000 });
+      const stop = await page.evaluate(() => NMS.alt());
+      await page.waitForTimeout(1400);
+      if (Math.abs(await page.evaluate(() => NMS.alt()) - stop) > .1
+          || Math.abs(stop + body.radius) > .003 * body.radius) throw Error('Failed to hold at centre');
+      await page.evaluate(() => {
+        if (document.getElementById('giant-course').hidden || !document.getElementById('flight-drive').hidden) {
+          throw Error('Missing centre guidance or false ETA');
+        }
+      });
+      console.log('Centre hold (m)', stop + body.radius);
+      await shot('hold');
+      await page.keyboard.press('KeyG');
+      await page.waitForFunction('NMS._internals.spaceCtl.cruise', null, { timeout: 4000 });
     }
     if (!brake && args.includes('--proof')) {
       // Opt in, since taking a screenshot can distort frame timings.

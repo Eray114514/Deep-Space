@@ -17,6 +17,12 @@ export function readSave() {
     const save = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (!save || save.v !== 1 || typeof save.systemId !== 'string') return null;
     if (!Array.isArray(save.dir) || save.dir.length !== 3 || !save.dir.every(Number.isFinite)) save.dir = null;
+    if (save.mode === 'giant' && (typeof save.bodyId !== 'string'
+      || !Array.isArray(save.local) || save.local.length !== 3 || !save.local.every(Number.isFinite))) {
+      save.mode = 'orbit';
+      save.dir = null;
+      save.alt = 2.5;
+    }
     if (!Number.isFinite(save.alt)) save.alt = 2.5;
     if (!Number.isInteger(save.bodyIndex) || save.bodyIndex < 0) save.bodyIndex = 0;
     return save;
@@ -47,6 +53,6 @@ function ago(ms) {
 // "NOVA-7 · 地表 · 3 分钟前"
 export function describeSave(save, now = Date.now()) {
   if (!save) return '暂无存档';
-  const where = save.bodyName ? save.bodyName + (save.mode === 'surface' ? ' · 地表' : ' · 轨道') : save.systemName;
+  const where = save.bodyName ? save.bodyName + (save.mode === 'surface' ? ' · 地表' : save.mode === 'giant' ? ' · 云内' : ' · 轨道') : save.systemName;
   return [where || '未知位置', ago(Math.max(0, now - (save.savedAt || now)))].join(' · ');
 }

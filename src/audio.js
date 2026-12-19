@@ -509,7 +509,7 @@ export class FlightAudio {
   // Delays run on simulation time. Never schedule a distant thunderclap
   // directly on the audio clock: the pilot may pause or leave the planet.
   weather({ dt = 0, body, rain = 0, cabin = 0, covered = 0, seated = false,
-    lightning = 0, distance = 0, pan = 0, turbulence = 0, wind = 0, squall = 0 } = {}) {
+    lightning = 0, distance = 0, pan = 0, turbulence = 0, wind = 0, squall = 0, pressure = 0 } = {}) {
     if (this.disposed || !this.ready || !this.sfx) return;
     if (this.stormBody !== body || !this.echoes) {
       this.stormBody = body;
@@ -531,7 +531,10 @@ export class FlightAudio {
     if (lightning > 0.05 && !this.lightningLatched) {
       this.lightningLatched = true;
       if (this.echoes.length >= 12) this.echoes.shift();
-      this.echoes.push({ delay: Math.hypot(distance, 360) / 343, pan, distance });
+      // Giant discharges travel through dense gas and couple to the hull.
+      // Keep the delayed roll distinct from the initial light even at G.
+      const delay = body.isGasGiant ? .24 + Math.min(2.4, distance / 9500) : Math.hypot(distance, 360) / 343;
+      this.echoes.push({ delay, pan, distance });
     } else if (lightning < 0.015) this.lightningLatched = false;
     for (let i = this.echoes.length - 1; i >= 0; --i) {
       const e = this.echoes[i];
@@ -546,7 +549,7 @@ export class FlightAudio {
         pan: e.pan * 0.31, gain: gain * 0.7, pitch: 0.67, lowpass: 390 }));
     }
     const ctx = this.ctx;
-    if (turbulence > 0.002 && !this.rumble) {
+    if (turbulence + pressure > 0.002 && !this.rumble) {
       const osc = ctx.createOscillator(), amp = ctx.createGain();
       amp.gain.value = 0;
       osc.type = 'sine';
@@ -556,8 +559,10 @@ export class FlightAudio {
     }
     if (this.rumble) {
       const t = ctx.currentTime;
-      this.rumble.osc.frequency.setTargetAtTime(47 + 6 * Math.sin(t * 3.8), t, 0.08);
-      this.rumble.amp.gain.setTargetAtTime(0.13 * turbulence * (1 + 0.34 * Math.sin(t * 12.1)), t, 0.12);
+      const pitch = 47 + 6 * Math.sin(t * 3.8) + pressure * (19 + 3 * Math.sin(t * 1.7));
+      const hum = .062 * pressure * (1 + .21 * Math.sin(t * 2.4));
+      this.rumble.osc.frequency.setTargetAtTime(pitch, t, 0.08);
+      this.rumble.amp.gain.setTargetAtTime(hum + .13 * turbulence * (1 + .34 * Math.sin(t * 12.1)), t, .12);
     }
   }
 

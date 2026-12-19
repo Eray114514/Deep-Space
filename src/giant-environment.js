@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { smoothstep } from './noise.js';
+import { GiantInterior } from './giant-interior.js';
 import { GiantWeather } from './giant-weather.js';
 import { makeRng } from './rng.js';
 
@@ -12,6 +13,9 @@ export class GiantEnvironment {
     this.ice = type === 'iceGiant';
     this.seed = makeRng(seed + ':giant-weather')() * 6.28318530718;
     this.weather = new GiantWeather(seed, this.ice, temperature);
+    this.interior = new GiantInterior(seed, radius);
+    this.exitPoint = new THREE.Vector3();
+    this.exitWeather = {};
     this.setTime(0);
   }
 
@@ -36,10 +40,14 @@ export class GiantEnvironment {
     frame.planetShine.multiplyScalar(air.sunlight);
     const skylight = frame.day * smoothstep(-.018, -.002, air.height / this.radius);
     frame.day *= air.sunlight;
-    const heat = smoothstep(0.18, 0.95, -air.height / this.radius);
+    const heat = air.heat;
     const fill = this.fill ??= new THREE.Color();
-    if (this.ice) fill.setRGB(0.025 + 0.15 * heat, 0.08 + 0.2 * heat, 0.15 + 0.24 * heat);
-    else fill.setRGB(0.03 + 0.53 * heat, 0.05 + 0.15 * heat, 0.12 - 0.035 * heat);
+    const core = smoothstep(.68, .99, -air.height / this.radius);
+    if (this.ice) fill.setRGB(.016 + (.08 + .23 * core) * heat, .06 + .44 * heat, .108 + .61 * heat);
+    else fill.setRGB(.022 + (.43 + .51 * core) * heat, .041 + (.09 + .24 * core) * heat, .094 + .03 * heat);
+    fill.r += .32 * air.flash;
+    fill.g += .54 * air.flash;
+    fill.b += .95 * air.flash;
     // A shadowed cloud still scatters daylight around the windows.
     if (skylight > 0) fill.lerp(frame.skyHorizon, .66 * skylight);
     frame.shadowTint.lerp(fill, k);
@@ -70,8 +78,34 @@ export class GiantEnvironment {
     out.extinction = (out.immersion * 175 * out.density + (1 - smoothstep(0.6, 0.99, f)) * 120) / R;
     out.sunlight = smoothstep(-0.022, 0.005, h);
     out.wind.multiplyScalar((this.ice ? 330 : 185) * influence * (1 - smoothstep(0, .055, h)));
-    out.exit = direction ? distanceToExit(local, direction, R) : null;
+    this.interior.sample(local, out);
+    out.exit = direction && out.cloudHeight < 0
+      ? this.cloudExit(local, direction, R * (1 + cloudOffset)) : null;
     return out;
+  }
+
+  // The receiving hemisphere can have a different deck height. Correct
+  // the chord at its far end without changing the ship's local telemetry.
+  cloudExit(local, direction, datum) {
+    let path = distanceToExit(local, direction, datum);
+    if (path === null) return null;
+    const speed = direction.length();
+    const b = local.dot(direction) / speed;
+    const axis = this.exitPoint;
+    for (let i = 0; i < 2; i++) {
+      axis.copy(local).addScaledVector(direction, path / speed).normalize();
+      const offset = this.weather.sample(axis.x, axis.y, axis.z, this.exitWeather);
+      const radius = this.radius * (1 + offset);
+      if (Math.abs(radius - datum) < 1) break;
+      // A lower distant deck need not enclose the starting point.
+      // Retain the local estimate for grazing paths with no far root.
+      const disc = b * b + radius * radius - local.lengthSq();
+      const chord = Math.sqrt(Math.max(0, disc));
+      if (disc <= 0 || chord <= b) break;
+      path = chord - b;
+      datum = radius;
+    }
+    return path;
   }
 }
 
