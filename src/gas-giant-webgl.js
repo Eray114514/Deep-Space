@@ -1,4 +1,5 @@
 import { makeGiantDeck, updateGiantLighting } from './giant-deck.js';
+import { GIANT_ATMOSPHERE_RATIO } from './universe-scale.js';
 import { giantRingLight } from './giant-light.js';
 import { sampleGiantBank } from './giant-bank.js';
 import { GiantEnvironment } from './giant-environment.js';
@@ -32,7 +33,8 @@ export class GasGiant {
     this.equilibriumK = Number.isFinite(equilibriumK) ? equilibriumK : null;
     this.ringSystem = ringSystem;
     this.posUniv = posUniv.clone(); this.R = radius;
-    this.atmoHeight = radius * 0.38; this.atmoDensity = type === 'iceGiant' ? 0.92 : 1.05;
+    this.atmoHeight = radius * GIANT_ATMOSPHERE_RATIO;
+    this.atmoDensity = type === 'iceGiant' ? 0.92 : 1.05;
     this.gravity = type === 'iceGiant' ? 12.5 : 21.5;
     this.hasLiquid = false; this.liquid = null; this.seaLevel = -1e9; this.seaRadius = 0;
     this.appear = fadeIn ? 0 : 1;

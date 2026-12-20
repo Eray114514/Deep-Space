@@ -16,6 +16,7 @@ import { buildCivilizationSites, civilizationSitesForSystem } from './civilizati
 import { ArtificialHabitat, createCivilizationVisual, disposeCivilizationVisual } from './artificial-sites.js';
 import { portEntriesFor } from './station/registry.js';
 import { applySystemBodyTuning } from './world-config.js';
+import { lightFadeEnd, DISK_FADE_WIDTH, LIGHT_FADE_WIDTH } from './universe-scale.js';
 import { adaptedStellarRgb, buildStellarLightField, moveStellarLightField, referenceStellarTemperature } from './stellar-radiometry.js';
 import { SpaceRadiance } from './space-radiance.js';
 import { buildStarflowGeometry, makeStarflowBackdropMaterial, makeStarflowStarMaterial } from './starflow.js';
@@ -27,7 +28,6 @@ export { CELL } from './galaxy-layout.js';
 // while its planets are still sub-pixel; the system you leave lingers until
 // it is genuinely out of sight
 const APPROACH_DIST = 7e9;
-const FADE_DIST = 9e9;
 
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -312,7 +312,7 @@ export class Universe {
     }
     if (this.system) {
       this.disposeFading();
-      if (this.camPos.distanceTo(this.system.star.pos) < FADE_DIST) {
+      if (this.camPos.distanceTo(this.system.star.pos) < this.system.fadeEnd) {
         this.fadingSystem = this.system;     // still visible behind us
       } else {
         this.system.dispose();
@@ -410,7 +410,7 @@ export class Universe {
       this.rebuildNearStars(camPos);
     }
     // the system behind us slips out of range
-    if (this.fadingSystem && camPos.distanceTo(this.fadingSystem.star.pos) > FADE_DIST) {
+    if (this.fadingSystem && camPos.distanceTo(this.fadingSystem.star.pos) > this.fadingSystem.fadeEnd) {
       this.disposeFading();
     }
     // flying up to a dot makes it a real place: nearest star wins the camera
@@ -431,14 +431,14 @@ export class Universe {
   // With deferPorts the caller places every port itself, once its lens is final.
   relativizeSystem(sys, camPos, deferPorts = false) {
     const d = camPos.distanceTo(sys.star.pos);
-    const tg = clamp((6.5e9 - d) / 2.5e9, 0, 1);
+    const tg = clamp((sys.fadeEnd - DISK_FADE_WIDTH - d) / DISK_FADE_WIDTH, 0, 1);
     const fade = tg * tg * (3 - 2 * tg);
     const nowSec = performance.now() * 0.001;
     const stellarField = sys.stellarLightFieldFrom(camPos);
     const totalLuminosity = sys.starViews.reduce(
       (sum, view) => sum + view.spec.luminositySolar, 0);
     const systemIntensity = 3.2 * clamp(Math.sqrt(totalLuminosity), 0.7, 2.2)
-      * clamp((FADE_DIST - d) / 3e9, 0, 1);
+      * clamp((sys.fadeEnd - d) / LIGHT_FADE_WIDTH, 0, 1);
     for (let index = 0; index < sys.starViews.length; index++) {
       const starView = sys.starViews[index];
       starView.group.position.copy(starView.positionUniv).sub(camPos);
@@ -533,6 +533,7 @@ export class StarSystem {
       (bodyId) => universe.bodyTuning?.(star.id, bodyId) || null,
     );
     this.name = this.spec.name;
+    this.fadeEnd = lightFadeEnd(this.spec);
     this.catalogId = this.spec.catalogId;
     this.isHome = this.spec.isHome;
     // Lights and discs share the observer's adaptation to the system's

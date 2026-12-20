@@ -2,6 +2,8 @@
 // A galaxy owns one generation seed; sparse body tuning keeps curated changes
 // explicit without forking the procedural algorithms.
 
+import { ACTIVE_SCALE, projectSystemScale } from './universe-scale.js';
+
 export const ACTIVE_GALAXY_ID = 'milky-way';
 
 const HOME_CLOUD_COVERAGE = 0.64;
@@ -138,7 +140,7 @@ export function resolveBodyTuning(options) {
 // bodies, ephemeris frames and the two-level star-map preview must all consume
 // the same tuned spec; applying radius/type only inside Planet construction
 // made the 900 km home world remain a 286 km body in the system preview.
-export function applySystemBodyTuning(spec, resolveTuning) {
+export function applySystemBodyTuning(spec, resolveTuning, scale = ACTIVE_SCALE) {
   if (!spec || typeof resolveTuning !== 'function') return spec;
   const tuneBody = (body) => {
     const tuning = resolveTuning(body.bodyId) || null;
@@ -159,9 +161,9 @@ export function applySystemBodyTuning(spec, resolveTuning) {
     }
     return tuned;
   };
-  return {
+  return projectSystemScale({
     ...spec,
     bodies: (spec.bodies || []).map(tuneBody),
     compactObjects: (spec.compactObjects || []).map(tuneBody),
-  };
+  }, scale);
 }
