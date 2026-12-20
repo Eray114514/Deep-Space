@@ -30,7 +30,10 @@ const page = await context.newPage();
 const errors = [];
 const shaderErrors = [];
 const shaderWarnings = [];
-page.on('pageerror', (error) => errors.push(String(error)));
+page.on('pageerror', (error) => {
+  if (!errors.length) console.error(error.stack || error.message);
+  errors.push(String(error));
+});
 page.on('console', (message) => {
   const text = message.text();
   const precisionWarningOnly = text.replaceAll('\0', '').split('\n')
@@ -346,17 +349,40 @@ try {
     const png = await page.evaluate(async distance => {
       if (!NMS.approachRift(distance)) throw new Error('Rift threshold unavailable');
       const deadline = performance.now() + 10000;
-      let frames = 0;
-      do {
-        await new Promise(requestAnimationFrame);
-        if (performance.now() > deadline) throw new Error('Rift crossing was not presented');
-        frames++;
-      } while (frames < 3 || (distance < 0 && !NMS.riftState().arrived));
       const source = NMS._renderer.domElement;
       const canvas = document.createElement('canvas');
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
-      canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+      const capture = () => canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+      const ready = () => distance >= 0 || NMS.riftState().arrived;
+      const pacer = NMS._pipeline.framePacer;
+      let frames = 0;
+      if (pacer?.submittedFrame) {
+        // A refresh without a WebGPU submission can read a cleared swap
+        // texture. Copy inside the draw callback, before presentation.
+        const submit = pacer.submittedFrame;
+        try {
+          await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('Rift crossing was not presented')), 10000);
+            pacer.submittedFrame = function (...args) {
+              const result = submit.apply(this, args);
+              if (++frames >= 3 && ready()) {
+                clearTimeout(timer);
+                try { capture(); resolve(); } catch (error) { reject(error); }
+              }
+              return result;
+            };
+          });
+        } finally {
+          pacer.submittedFrame = submit;
+        }
+      } else {
+        do {
+          await new Promise(requestAnimationFrame);
+          if (performance.now() > deadline) throw new Error('Rift crossing was not presented');
+        } while (++frames < 3 || !ready());
+        capture();
+      }
       return canvas.toDataURL('image/png').split(',')[1];
     }, distance);
     await writeFile(path, Buffer.from(png, 'base64'));

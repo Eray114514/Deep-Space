@@ -256,8 +256,13 @@ export class WgslWorldRenderer {
     this.attachmentViews = new WeakMap();
     this.materialLists = new WeakMap();
     let programs = devicePrograms.get(device);
-    if (!programs) devicePrograms.set(device, programs = { modules: new Map(), variants: new WeakMap() });
+    // A portal may compile a module before the main view needs its motion
+    // variant. Keep the reverse lookup with the shared device cache too.
+    if (!programs) devicePrograms.set(device, programs = {
+      modules: new Map(), sources: new WeakMap(), variants: new WeakMap(),
+    });
     this.programs = programs.modules;
+    this.sources = programs.sources;
     this.pipelineVariants = programs.variants;
     this.streams = new TemporalGeometry(device, PAIR_BYTES, attr => this.gpuBuffer(attr, GPUBufferUsage.VERTEX));
     this.deformation = new WorldDeformation(device, (code, label) => this.shaderModule(code, label));
@@ -606,7 +611,7 @@ export class WgslWorldRenderer {
     if (!module) {
       module = this.device.createShaderModule({ label: label || 'wgsl-world', code });
       this.programs.set(code, module);
-      (this.sources ??= new WeakMap()).set(module, code);
+      this.sources.set(module, code);
       module.getCompilationInfo().then(info => {
         for (const m of info.messages) if (m.type === 'error') console.error(`WGSL world material "${label}" ${m.lineNum}:${m.linePos} ${m.message}`);
       });
