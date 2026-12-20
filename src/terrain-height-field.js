@@ -3,7 +3,7 @@
 import { forestRelief } from './vegetation/woodland-pattern.js';
 import { clamp, frequencyBlend, lerp, smoothstep } from './noise.js';
 import { hash3i, hashFloat } from './rng.js';
-import { rockPatch } from './rock-geology.js';
+import { regolithCover } from './rock-geology.js';
 import { TerrainSimplex } from './terrain-noise.js';
 import { TerrainCraterField } from './terrain-crater-field.js';
 import { carveCoastalDrainage } from './coastal-drainage.js';
@@ -215,8 +215,7 @@ export class TerrainHeightField {
         material = _impact;
         this.impactRelief(dir.x, dir.y, dir.z, maxFreq, 0, material);
       }
-      out.y = .32 * rockPatch(this, dir, true, material.ejecta, maxFreq)
-        + .68 * rockPatch(this, dir, false, material.ejecta, maxFreq);
+      out.y = regolithCover(this, dir, material.ejecta, maxFreq);
       out.z = material.ejecta;
       out.w = material.floor;
       return out;

@@ -75,8 +75,9 @@ const EJECTA = { cell: 96, lanes: 4, radius: 1150, batch: 24, salt: 0x7f6a1539, 
 export function rockTiers(reach, barren) {
   return (barren ? [...TIERS, EJECTA] : TIERS).map(tier => {
     const radius = tier.radius * reach;
-    const regolith = barren && !tier.litter && tier.cell < 100;
-    const padding = tier.litter ? tier.cell : regolith ? Math.min(160, radius * .46) : 0;
+    const regolith = barren && !tier.litter;
+    const padding = tier.litter ? tier.cell : !regolith ? 0
+      : tier.cell > 100 ? Math.min(480, radius * .15) : Math.min(160, radius * .46);
     return { ...tier, radius, regolith, padding, cells: new Map(), queue: [], centre: null,
       pending: new Map(), local: [], wanted: new Set() };
   });
@@ -230,7 +231,7 @@ export class RockField {
           const want = luma(rock);
           // Dust on exposed regolith lifts dark basalt toward the local
           // rock, preserving the scan's own variation and shadow response.
-          const limit = planet.type === 'barren' ? 3.2 : 1.7;
+          const limit = planet.type === 'barren' ? 4.2 : 1.7;
           const level = 1 + (Math.min(limit, Math.max(0.45, want / have)) - 1) * 0.7;
           const hue = (k) => Math.min(1.7, Math.max(0.55, rock[k] / want / (asset.mean[k] / have)));
           tint.setRGB(hue('r'), hue('g'), hue('b'))
@@ -253,7 +254,7 @@ export class RockField {
           // A dense impact apron can fill the last LOD before all cells
           // arrive. Reserve extra slots only in those four distant batches.
           const apron = planet.type === 'barren' && level === 3;
-          const capacity = apron && asset.role === 'boulder' ? 4096
+          const capacity = apron && asset.role === 'outcrop' ? 640 : apron && asset.role === 'boulder' ? 4096
             : apron && asset.role === 'ledge' ? 2048 : CAPACITY[asset.role];
           const mesh = new THREE.InstancedMesh(geometry, asset.material, capacity);
           mesh.name = `rock:${asset.id}:${level}`;
@@ -553,7 +554,12 @@ export class RockField {
           _m.compose(_v.copy(rock.root).sub(this.origin).addScaledVector(rock.up, lift), rock.quaternion,
             _s.set(rock.scale * grown, rock.tall * grown, rock.scale * grown));
           _m.toArray(mesh.instanceMatrix.array, i * 16);
-          _colour.copy(this.tint.get(rock.asset)).multiplyScalar(rock.shade).toArray(mesh.instanceColor.array, i * 3);
+          // A few pixels of shadowed basalt otherwise read as black dots
+          // against sunlit dust. Match the unresolved mineral tint gradually
+          // across mesh levels, leaving close-up scan contrast untouched.
+          const dust = tier.regolith ? smooth(36, 235, distance / rock.reach) : 0;
+          _colour.copy(this.tint.get(rock.asset)).multiplyScalar(rock.shade * (1 + .68 * dust))
+            .toArray(mesh.instanceColor.array, i * 3);
           mesh.count = i + 1;
           if (cliff && distance < 800 && grown > .99) this.cliffs.push(rock);
           if (distance < 540 && !rock.asset.flat && rock.footprint * grown > 0.45) {

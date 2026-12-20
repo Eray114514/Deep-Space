@@ -1131,6 +1131,13 @@ ${GRID_MORPH}
         let unresolved = smoothstep(.045, .85, pixelMetres);
         let gravel = (smoothstep(-.26, .12, grain) - .59) * .46 - .19 * unresolved;
         d += gravel * vExtra.y;
+        // Carry the broken apron past the last resolvable boulders. Keep
+        // the modulation body-fixed and retire it before it can alias.
+        let belt = unresolved * (1.0 - smoothstep(4., 13., pixelMetres)) * grainNear;
+        let talus = terrainField(vLocalPos * .062 + patchDrift * .027);
+        let broken = smoothstep(.28, .67, talus + grain * .65);
+        let relief = (.11 + .29 * vExtra.y) * (1. - .46 * vExtra.w);
+        diffuseColor = vec4f(diffuseColor.rgb * (1. + (broken - .64) * relief * belt), diffuseColor.a);
       }
       let organic = min(1.0, vExtra.x * 1.4);
       if (organic > 0.002) {
