@@ -41,7 +41,11 @@ const publishedRocks = { rocks: {} };
 for (const [id, entry] of Object.entries(rocks.rocks)) {
   await cp(path.join(rockSource, entry.file), path.join(stage, 'rock', entry.file));
   bytes += (await stat(path.join(rockSource, entry.file))).size;
-  publishedRocks.rocks[id] = { file: entry.file, role: entry.role };
+  const { file, role, size, mean } = entry;
+  if (![size, mean].every(v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite))) {
+    throw new Error('Missing rock placement metadata for ' + id);
+  }
+  publishedRocks.rocks[id] = { file, role, size, mean };
 }
 await writeFile(path.join(stage, 'rock', 'manifest.json'), JSON.stringify(publishedRocks) + '\n');
 // Every other kind of asset: a directory whose manifest.json holds one table of

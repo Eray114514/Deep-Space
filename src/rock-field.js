@@ -121,7 +121,18 @@ function directory() {
 const manifest = scanManifest('rocks', directory);
 
 function rockIds(set) {
-  return [...new Set(ROLES.flatMap(role => set[role] || []))];
+  // During descent the large exposures are visible before the small stones.
+  return [...new Set(['outcrop', 'ledge', 'cliff', 'boulder', ...ROLES].flatMap(role => set[role] || []))];
+}
+
+// Private per landing. The cached scan owns its geometry and textures, never
+// the placement state or instance buffers of the planet currently using it.
+function rockInfo(id, entry) {
+  const { role, size, mean } = entry;
+  const [sx, sy, sz] = size;
+  return { id, role, about: { size }, meshes: null,
+    reach: Math.hypot(sx, sy, sz) / 2, footprint: Math.max(sx, sz) / 2, longest: Math.max(sx, sy, sz),
+    flat: role === 'scatter' || role === 'stick', wood: WOOD.has(role), mean: new THREE.Color(...mean) };
 }
 
 function loadRock(lib, id) {
@@ -136,12 +147,8 @@ function loadRock(lib, id) {
       material.metalness = 0;
       webgpuPort('standard-material')?.(material, true);
       const about = gltf.scene.userData;
-      const [sx, sy, sz] = about.size;
-      return { id, role: lib.rocks[id].role, about, material, dryColor: material.color.clone(),
-        dryRoughness: material.roughness, geometries: levels.map((mesh) => mesh.geometry),
-        reach: Math.hypot(sx, sy, sz) / 2, footprint: Math.max(sx, sz) / 2, longest: Math.max(sx, sy, sz),
-        flat: lib.rocks[id].role === 'scatter' || lib.rocks[id].role === 'stick', wood: WOOD.has(lib.rocks[id].role),
-        mean: new THREE.Color(...about.mean) };
+      return { about, material, dryColor: material.color.clone(),
+        dryRoughness: material.roughness, geometries: levels.map((mesh) => mesh.geometry) };
     }).catch(() => {
       lib.loaded.delete(id);
       return null;
@@ -156,6 +163,8 @@ export class RockField {
     this.streamBudgetMs = streamBudgetMs;
     this.planet = null;
     this.assets = [];            // loaded rocks of this planet's set
+    this.decoded = [];
+    this.pendingScans = 0;
     this.meshes = [];
     this.tiers = rockTiers(reach, false);
     this.origin = new THREE.Vector3();
@@ -191,93 +200,133 @@ export class RockField {
     this.set = set;
     this.tiers = rockTiers(this.reach, planet.type === 'barren');
     const token = ++this.token;
-    const ids = rockIds(set);
-    manifest().then((lib) => lib && Promise.all(ids.map((id) => loadRock(lib, id)))).then((assets) => {
-      if (!assets || token !== this.token || this.planet !== planet) return;
-      const byId = new Map(assets.filter(Boolean).map((asset) => [asset.id, asset]));
-      this.roles = {};
-      for (const role of ROLES) {
-        this.roles[role] = (set[role] || []).map((id) => byId.get(id)).filter(Boolean);
-      }
-      if (!this.roles.shore.length) this.roles.shore = this.roles.boulder;
-      if (!this.roles.woodStone.length) this.roles.woodStone = this.roles.stone;
-      if (!this.roles.shoreStone.length) this.roles.shoreStone = this.roles.stone;
-      // the smallest stones are the same stones, a hand or two across
-      this.roles.cobble = this.roles.stone.filter((asset) => asset.longest < 1.6);
-      this.tint = new Map();
-      const rock = planet.pal?.rock;
-      const luma = (c) => Math.max(1e-3, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b);
-      // the colour the set's rocks have between them, each counted alike, and how light they are
-      const kin = new THREE.Color(0, 0, 0);
-      const bare = [...byId.values()].filter((asset) => asset.role !== 'snow' && !asset.wood);
-      let light = 0;
-      for (const asset of bare) {
-        const l = luma(asset.mean);
-        kin.r += asset.mean.r / l; kin.g += asset.mean.g / l; kin.b += asset.mean.b / l;
-        light += Math.log(l);
-      }
-      kin.multiplyScalar(1 / Math.max(1, bare.length));
-      light = Math.exp(light / Math.max(1, bare.length));
-      for (const asset of byId.values()) {
-        const tint = new THREE.Color(1, 1, 1);
-        const have = luma(asset.mean);
-        if (asset.role === 'snow') {
-          // snow is snow on any world
-        } else if (asset.wood) {
-          // rotting wood is dark in a scan and darker in a wood's shade: a little of the way up
-          tint.multiplyScalar(1 + (Math.min(1.9, Math.max(1, 0.1 / have)) - 1) * 0.6);
-        } else if (set.tint > 0 && rock) {
-          // A world's own stone: its hue in full, its brightness part of the way.
-          const want = luma(rock);
-          // Dust on exposed regolith lifts dark basalt toward the local
-          // rock, preserving the scan's own variation and shadow response.
-          const limit = planet.type === 'barren' ? 4.2 : 1.7;
-          const level = 1 + (Math.min(limit, Math.max(0.45, want / have)) - 1) * 0.7;
-          const hue = (k) => Math.min(1.7, Math.max(0.55, rock[k] / want / (asset.mean[k] / have)));
-          tint.setRGB(hue('r'), hue('g'), hue('b'))
-            .multiplyScalar(level).lerp(_colour.setRGB(1, 1, 1), 1 - set.tint);
-        } else {
-          // Rocks of one country are of one stone: each is drawn toward the colour
-          // they share, and what they have shed, being the same stone, further.
-          const near = Math.min(1, (set.kin ?? 0) + (asset.flat ? 0.35 : 0));
-          const hue = (k) => Math.min(1.5, Math.max(0.66, kin[k] / (asset.mean[k] / have)));
-          const level = Math.min(2.5, Math.max(0.5, light / have)) ** (near * 0.8);
-          tint.setRGB(hue('r'), hue('g'), hue('b')).lerp(_colour.setRGB(1, 1, 1), 1 - near).multiplyScalar(level);
-          // Scans of wet northern rock are darker than stone lying in the sun: bring them part of the way up.
-          tint.multiplyScalar(1 + (Math.min(1.9, Math.max(1, 0.15 / (have * level))) - 1) * 0.7);
-        }
-        // no stone in daylight is as black as the darkest scans come out
-        const shown = have * luma(tint);
-        if (asset.role !== 'snow' && !asset.wood && shown < 0.085) tint.multiplyScalar(Math.min(2.2, 0.085 / shown));
-        this.tint.set(asset, tint);
-        asset.meshes = asset.geometries.map((geometry, level) => {
-          // A dense impact apron can fill the last LOD before all cells
-          // arrive. Reserve extra slots only in those four distant batches.
-          const apron = planet.type === 'barren' && level === 3;
-          const capacity = apron && asset.role === 'outcrop' ? 640 : apron && asset.role === 'boulder' ? 4096
-            : apron && asset.role === 'ledge' ? 2048 : CAPACITY[asset.role];
-          const mesh = new THREE.InstancedMesh(geometry, asset.material, capacity);
-          mesh.name = `rock:${asset.id}:${level}`;
-          mesh.count = 0;
-          mesh.visible = false;
-          mesh.frustumCulled = false;
-          // a far rock's shadow is smaller than the shadow map can hold
-          mesh.castShadow = !asset.flat && (level < 2 || (level === 2 && asset.role === 'outcrop'));
-          mesh.receiveShadow = true;
-          mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-          mesh.setColorAt(0, _colour.setRGB(1, 1, 1));
-          mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
-          mesh.position.copy(this.origin);
-          planet.group.add(mesh);
-          this.meshes.push(mesh);
-          return mesh;
-        });
-      }
-      this.assets = [...byId.values()];
-      this.ready = this.assets.length > 0;
-      if (this.ready) this.startWorker(byId);
-      this.dirty = true;
+    manifest().then(lib => {
+      if (!lib || token !== this.token || this.planet !== planet) return;
+      this.beginScans(lib, loadRock);
     });
+  }
+
+  async beginScans(lib, load) {
+    const { token, planet, set } = this;
+    const ids = rockIds(set);
+    // Older asset sites only published file and role. Keep those playable
+    // while the game and asset site update independently. Reuse the same
+    // cached promises, and don't mutate a shared manifest on a failed load.
+    const entries = { ...lib.rocks };
+    const legacy = ids.filter(id => entries[id] && (!entries[id].size || !entries[id].mean));
+    if (legacy.length) {
+      await Promise.all(legacy.map(async id => {
+        const scan = await load(lib, id);
+        if (scan) entries[id] = { ...entries[id], size: scan.about.size, mean: scan.about.mean };
+      }));
+      if (token !== this.token) return;
+    }
+    // The manifest and the GLB come from the same export. Fix the role
+    // arrays before decoding, so slow or unavailable assets cannot move
+    // other stones or change the ground beneath the player's feet.
+    const byId = new Map();
+    for (const id of ids) {
+      const entry = entries[id];
+      if (!entry?.size || !entry.mean) continue;
+      const asset = rockInfo(id, entry);
+      byId.set(id, asset);
+      this.pendingScans++;
+      load(lib, id).then(scan => {
+        if (token !== this.token) return;
+        if (scan) this.decoded.push(Object.assign(asset, scan));
+        else this.pendingScans--;
+      });
+    }
+    if (!byId.size) return;
+    this.roles = {};
+    for (const role of ROLES) {
+      this.roles[role] = (set[role] || []).map((id) => byId.get(id)).filter(Boolean);
+    }
+    if (!this.roles.shore.length) this.roles.shore = this.roles.boulder;
+    if (!this.roles.woodStone.length) this.roles.woodStone = this.roles.stone;
+    if (!this.roles.shoreStone.length) this.roles.shoreStone = this.roles.stone;
+    // the smallest stones are the same stones, a hand or two across
+    this.roles.cobble = this.roles.stone.filter((asset) => asset.longest < 1.6);
+    this.tint = new Map();
+    const rock = planet.pal?.rock;
+    const luma = (c) => Math.max(1e-3, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b);
+    // the colour the set's rocks have between them, each counted alike, and how light they are
+    const kin = new THREE.Color(0, 0, 0);
+    const bare = [...byId.values()].filter((asset) => asset.role !== 'snow' && !asset.wood);
+    let light = 0;
+    for (const asset of bare) {
+      const l = luma(asset.mean);
+      kin.r += asset.mean.r / l; kin.g += asset.mean.g / l; kin.b += asset.mean.b / l;
+      light += Math.log(l);
+    }
+    kin.multiplyScalar(1 / Math.max(1, bare.length));
+    light = Math.exp(light / Math.max(1, bare.length));
+    for (const asset of byId.values()) {
+      const tint = new THREE.Color(1, 1, 1);
+      const have = luma(asset.mean);
+      if (asset.role === 'snow') {
+        // snow is snow on any world
+      } else if (asset.wood) {
+        // rotting wood is dark in a scan and darker in a wood's shade: a little of the way up
+        tint.multiplyScalar(1 + (Math.min(1.9, Math.max(1, 0.1 / have)) - 1) * 0.6);
+      } else if (set.tint > 0 && rock) {
+        // A world's own stone: its hue in full, its brightness part of the way.
+        const want = luma(rock);
+        // Dust on exposed regolith lifts dark basalt toward the local
+        // rock, preserving the scan's own variation and shadow response.
+        const limit = planet.type === 'barren' ? 4.2 : 1.7;
+        const level = 1 + (Math.min(limit, Math.max(0.45, want / have)) - 1) * 0.7;
+        const hue = (k) => Math.min(1.7, Math.max(0.55, rock[k] / want / (asset.mean[k] / have)));
+        tint.setRGB(hue('r'), hue('g'), hue('b'))
+          .multiplyScalar(level).lerp(_colour.setRGB(1, 1, 1), 1 - set.tint);
+      } else {
+        // Rocks of one country are of one stone: each is drawn toward the colour
+        // they share, and what they have shed, being the same stone, further.
+        const near = Math.min(1, (set.kin ?? 0) + (asset.flat ? 0.35 : 0));
+        const hue = (k) => Math.min(1.5, Math.max(0.66, kin[k] / (asset.mean[k] / have)));
+        const level = Math.min(2.5, Math.max(0.5, light / have)) ** (near * 0.8);
+        tint.setRGB(hue('r'), hue('g'), hue('b')).lerp(_colour.setRGB(1, 1, 1), 1 - near).multiplyScalar(level);
+        // Scans of wet northern rock are darker than stone lying in the sun: bring them part of the way up.
+        tint.multiplyScalar(1 + (Math.min(1.9, Math.max(1, 0.15 / (have * level))) - 1) * 0.7);
+      }
+      // no stone in daylight is as black as the darkest scans come out
+      const shown = have * luma(tint);
+      if (asset.role !== 'snow' && !asset.wood && shown < 0.085) tint.multiplyScalar(Math.min(2.2, 0.085 / shown));
+      this.tint.set(asset, tint);
+    }
+    this.startWorker(byId);
+    this.ready = true;
+    this.dirty = true;
+  }
+
+  publishRock(asset) {
+    const planet = this.planet;
+    asset.meshes = asset.geometries.map((geometry, level) => {
+      // A dense impact apron can fill the last LOD before all cells
+      // arrive. Reserve extra slots only in those four distant batches.
+      const apron = planet.type === 'barren' && level === 3;
+      const capacity = apron && asset.role === 'outcrop' ? 640 : apron && asset.role === 'boulder' ? 4096
+        : apron && asset.role === 'ledge' ? 2048 : CAPACITY[asset.role];
+      const mesh = new THREE.InstancedMesh(geometry, asset.material, capacity);
+      mesh.name = `rock:${asset.id}:${level}`;
+      mesh.count = 0;
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      // a far rock's shadow is smaller than the shadow map can hold
+      mesh.castShadow = !asset.flat && (level < 2 || (level === 2 && asset.role === 'outcrop'));
+      mesh.receiveShadow = true;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.setColorAt(0, _colour.setRGB(1, 1, 1));
+      mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      mesh.position.copy(this.origin);
+      planet.group.add(mesh);
+      this.meshes.push(mesh);
+      return mesh;
+    });
+    this.assets.push(asset);
+    this.pendingScans--;
+    this.wetAssets = null;
+    this.dirty = true;
   }
 
   clear() {
@@ -290,6 +339,10 @@ export class RockField {
     }
     this.meshes = [];
     this.assets = [];
+    this.decoded.length = 0;
+    this.pendingScans = 0;
+    this.roles = null;
+    this.tint = null;
     this.ready = false;
     this.planet = null;
     this.close = [];
@@ -455,6 +508,9 @@ export class RockField {
     if (wanted !== this.planet) { if (wanted) this.setPlanet(wanted); else this.clear(); }
     if (!this.planet || !this.ready) return;
     const start = performance.now();
+    // Even a warm cache can deliver an entire catalogue in one microtask.
+    // Publish one model (all its LODs) per update while cells stream.
+    if (this.decoded.length) this.publishRock(this.decoded.shift());
     _up.copy(camLocal).normalize();
     const motion = planet.lod?.motion;
     if (motion?.last != null) this.drift.copy(motion.velocity);
@@ -525,6 +581,7 @@ export class RockField {
       if (tier.cell < 100 && alt > 1800) continue;
       for (const rocks of tier.cells.values()) {
         for (const rock of rocks) {
+          if (!rock.asset.meshes) continue;
           const distance = rock.root.distanceTo(camLocal);
           // A rock is drawn as far as it can be made out, and rises out of the
           // ground over the last stretch, far too small there to be seen doing it.

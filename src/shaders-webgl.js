@@ -3,6 +3,7 @@ import { installSurfaceAtmosphere, prepareSurfaceAtmosphere } from './surface-at
 import { weatherAtlasGLSL } from './cloud/weather-atlas.js';
 import { hasSurfaceCloudMedium } from './cloud/surface-clouds.js';
 import { webgpuPort } from './webgpu/registry.js';
+import { regolithShader } from './regolith-shader.js';
 // Shader-level beauty: a shared procedural detail texture, triplanar
 // micro-detail on terrain (so close-up ground has grain, not flat vertex
 // color), animated water normals, and wind sway for vegetation.
@@ -563,7 +564,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             float standField = terrainField(vLocalPos.zxy * 0.00052) * 0.6
               + terrainField(vLocalPos * 0.0031 + 3.7) * 0.4;
             float chill = smoothstep(0.55, 0.92, abs(nd.y) + t * 0.5);
-            float forestW = clamp(vExtra.x / 0.85, 0.0, 1.0);
+            float forestW = uExtraMode == 2.0 ? 0.0 : clamp(vExtra.x / 0.85, 0.0, 1.0);
             if (uEarthLike > 0.5) {
               // woodland mapped on the CPU (where trees are planted) keeps a
               // forest floor whatever the per-pixel moisture says
@@ -630,9 +631,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
               mix(uStripeA, uStripeB, vExtra.z), uStripeK * vertexFieldFade);
             if (uExtraMode > 2.5) base *= 1.0
               + (vExtra.w - 0.5) * 0.2 * vertexFieldFade;
-            else if (uExtraMode > 1.5) {
-              base *= vec3(1.) + vec3(.51,.53,.57) * vExtra.z - vec3(.34,.32,.28) * vExtra.w;
-            } else if (uExtraMode > 0.5) base = mix(base, uExtraC,
+            else if (uExtraMode == 1.0) base = mix(base, uExtraC,
               vExtra.w * vertexFieldFade);
             base = mix(base, uRockC, smoothstep(uSlopeLo, uSlopeHi, slope)
               * mix(0.18, 1.0, vertexFieldFade));
@@ -660,6 +659,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             patchDrift = vec3(mA - 0.5, mB - 0.5, mA - mB) * vec3(153.0, 68.0, 57.0);
             vec3 lean = mix(vec3(1.04, 1.0, 0.90), vec3(0.86, 1.0, 0.92), clamp(mottle + 0.5, 0.0, 1.0));
             base *= mix(vec3(1.0), lean, 0.42) * (1.0 + mottle * 0.30);
+            ${regolithShader(false)}
             // Grass blades disappear at tens of metres. Keep their living colour
             // and multi-scale structure in the turf across 20..2000 m, with
             // stony soil breaks on rolling slope faces.
@@ -832,7 +832,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
               diffuseColor.rgb *= 1. + (broken - .64) * relief * belt;
             }
             float organic = min(1.0, vExtra.x * 1.4);
-            if (organic > 0.002) {
+            if (organic > 0.002 && uExtraMode != 2.0) {
               d += (triDetail(terrainDetailPosition(), w, terrainOrganic, 0) - 0.5)
                 * organic * vertexFieldFade * 0.75;
             }
@@ -1008,7 +1008,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
           normal = normalize(normal);
           // Surface gradient of the sub-grid spurs, in view space. Evaluate the
           // derivatives outside the snow mask so boundary pixels see both sides.
-          if (uSnowK > 0.5 || uEarthLike > 0.5) {
+          if (uSnowK > 0.5 || uEarthLike > 0.5 || uExtraMode == 2.0) {
             vec3 dx = dFdx(-vViewPosition);
             vec3 dy = dFdy(-vViewPosition);
             vec3 rx = cross(dy, normal);

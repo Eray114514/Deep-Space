@@ -6,6 +6,7 @@ import { hash3i, hashFloat } from './rng.js';
 import { regolithCover } from './rock-geology.js';
 import { TerrainSimplex } from './terrain-noise.js';
 import { TerrainCraterField } from './terrain-crater-field.js';
+import { ImpactTerrain } from './impact-terrain.js';
 import { carveCoastalDrainage } from './coastal-drainage.js';
 import { erodedFlank, regionalHeight } from './regional-relief.js';
 import { carveDrainage, channelAt } from './terrain-drainage.js';
@@ -36,7 +37,7 @@ function shaderField(x, y, z) {
 
 const _g = { x: 0, y: 0, z: 0 };
 const _ridge = { crest: 0, missing: 0, dx: 0, dy: 0, dz: 0 };
-const _impact = { ejecta: 0, floor: 0 };
+const _impact = { ejecta: 0, floor: 0, fill: 0 };
 const ORIG_RIDGE_NORM = 0.5 * (1 - Math.pow(0.56, 11)) / 0.44;
 
 const PARAMETERS = [
@@ -220,6 +221,7 @@ export class TerrainHeightField {
         material = _impact;
         this.impactRelief(dir.x, dir.y, dir.z, maxFreq, 0, material);
       }
+      out.x = material.fill;
       out.y = regolithCover(this, dir, material.ejecta, maxFreq);
       out.z = material.ejecta;
       out.w = material.floor;
@@ -899,17 +901,21 @@ export class TerrainHeightField {
   // Evaluate the material at exactly the same band limits as the geometry.
   // Keep the addition to h in lane order, even when only collision is requested.
   impactRelief(x, y, z, maxFreq, h, material) {
-    if (material) material.ejecta = material.floor = 0;
+    if (material) material.fill = material.ejecta = material.floor = 0;
     if (!(this.craterAmp > 0)) return h;
+    if (this.type === 'barren') {
+      this.impacts ??= new ImpactTerrain();
+      return this.impacts.sample(this, x, y, z, maxFreq, h, material);
+    }
     const f = this.craterFreq, amp = this.craterAmp;
     const main = frequencyBlend(f * 6, maxFreq);
-    if (main > 0) h += this.craters(x, y, z, f, amp, 0, material, main) * main;
+    if (main > 0) h += this.craters(x, y, z, f, amp, 0) * main;
     const detail = frequencyBlend(f * 28, maxFreq);
-    if (detail > 0) h += this.craters(x, y, z, f * 4.7, amp * 0.22, 1, material, detail) * detail;
+    if (detail > 0) h += this.craters(x, y, z, f * 4.7, amp * 0.22, 1) * detail;
     return h;
   }
 
-  craters(x, y, z, freq, amp, lane, material = null, blend = 1) {
+  craters(x, y, z, freq, amp, lane) {
     x *= freq; y *= freq; z *= freq;
     const cx = Math.floor(x), cy = Math.floor(y), cz = Math.floor(z);
     const seed = this.intSeed + lane * 7919;
@@ -928,17 +934,6 @@ export class TerrainHeightField {
       sum += amp * weight * (t < 1
         ? -1 + 1.35 * smoothstep(0, 1, t)
         : 0.35 * (1 - smoothstep(1, 1.6, t)));
-      if (!material) continue;
-      const strength = blend * weight;
-      material.floor = Math.max(material.floor, strength * (1 - smoothstep(0.26, 0.94, t)));
-      if (t <= 0.65) continue;
-      // Rays vary with direction from the impact, with a different axis for
-      // each site. A broad broken apron avoids a concentric painted outline.
-      const inv = 1 / (t * radius);
-      const axis = (px * (sites[i+1] - .5) + py * (sites[i+3] - .5) + pz * (sites[i+5] - .5)) * inv;
-      const ray = Math.sin(axis * 27 + weight * 9) * Math.sin((py - pz) * inv * 11 + radius * 19);
-      const apron = smoothstep(.65, 1.03, t) * (1 - smoothstep(1, 1.6, t));
-      material.ejecta = Math.max(material.ejecta, strength * apron * (.72 + .28 * ray));
     }
     return sum;
   }

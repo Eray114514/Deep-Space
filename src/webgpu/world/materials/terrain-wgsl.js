@@ -1,6 +1,7 @@
 import { woodlandView, lightIsolation, woodlandLight, localAir } from '../../../vegetation/woodland-view.js';
 import { weatherFilm } from '../../../weather/precipitation.js';
 import { rainFilmWGSL } from './rain-film-wgsl.js';
+import { regolithShader } from '../../../regolith-shader.js';
 // Line-for-line WGSL translation of the terrain surface program for the WGSL
 // world renderer (migration C2, docs/engine-webgpu.md): planet.terrainMaterial,
 // a MeshStandardMaterial patched by applyTerrainDetail (src/shaders-webgl.js)
@@ -595,7 +596,7 @@ ${GRID_MORPH}
         standField = terrainField(vLocalPos.zxy * 0.00052) * 0.6 + patchField * 0.4;
       }
       let chill = smoothstep(0.55, 0.92, abs(nd.y) + t * 0.5);
-      var forestW = clamp(vExtra.x / 0.85, 0.0, 1.0);
+      var forestW = select(clamp(vExtra.x / 0.85, 0.0, 1.0), 0.0, U.uExtraMode == 2.0);
       if (U.uEarthLike > 0.5) {
         let wooded = smoothstep(0.12, 0.4, forestW);
         let dryW = (1.0 - smoothstep(0.24, 0.42, moisture)) * (1.0 - wooded);
@@ -846,9 +847,7 @@ ${GRID_MORPH}
       }
       if (U.uExtraMode > 2.5) {
         base *= 1.0 + (vExtra.w - 0.5) * 0.2 * vertexFieldFade;
-      } else if (U.uExtraMode > 1.5) {
-        base *= vec3f(1.) + vec3f(.51,.53,.57) * vExtra.z - vec3f(.34,.32,.28) * vExtra.w;
-      } else if (U.uExtraMode > 0.5) {
+      } else if (U.uExtraMode == 1.0) {
         base = mix(base, U.uExtraC, vExtra.w * vertexFieldFade);
       }
       base = mix(base, U.uRockC, smoothstep(U.uSlopeLo, U.uSlopeHi, slope)
@@ -892,6 +891,7 @@ ${GRID_MORPH}
       patchDrift = vec3f(mA - 0.5, mB - 0.5, mA - mB) * vec3f(153.0, 68.0, 57.0);
       let lean = mix(vec3f(1.04, 1.0, 0.90), vec3f(0.86, 1.0, 0.92), clamp(mottle + 0.5, 0.0, 1.0));
       base *= mix(vec3f(1.0), lean, 0.42) * (1.0 + mottle * 0.30);
+      ${regolithShader(true)}
       if (meadow > 0.001) {
         let groundN = normalize(vLocalNrm);
         let slopeAng = sqrt(max(0.0, slope * (2.0 - slope)));
@@ -946,7 +946,8 @@ ${GRID_MORPH}
       // Treating every non-temperate surface as bare stone magnified
       // individual grains to half-kilometre patches on glacier flats.
       let iceSheet = U.uIceSurface * (1.0 - smoothstep(0.035,0.18,slope));
-      let mineralScan = 1.0 - iceSheet * 0.94;
+      let lunar = U.uExtraMode == 2.0;
+      let mineralScan = select(1.0 - iceSheet * 0.94, .24 + .21*vExtra.y + .32*smoothstep(.015,.16,slope), lunar);
       let aerialK = U.uAerialReady * smoothstep(18.0, 110.0, viewDist) * mineralScan;
       if (aerialK > 0.001 && pixelMetres < 70.0) {
         // Move scan colour and its normal together. Preserve the actual
@@ -980,7 +981,8 @@ ${GRID_MORPH}
           // Two overhead projections stretch into aligned streaks down a
           // cliff. Incline the rock scans in different directions, carrying
           // the matching gradients into the mip selection.
-          let tilt = vec2f(0.68, 0.49) * U.uScanPhase[3].w * U.uEarthLike;
+          let tiltK = select(U.uEarthLike, 1.0, lunar);
+          let tilt = vec2f(0.68, 0.49) * U.uScanPhase[3].w * tiltK;
           let coarse = aerialUnrepeated(3, ub + tilt * vSurfaceHeight, tileB,
             bx + tilt * heightDx, by + tilt * heightDy, fineK > 0.0);
           let slab = coarse.color / max(U.uAerialMean[3], vec3f(0.02));
@@ -991,7 +993,7 @@ ${GRID_MORPH}
           // area scales with dot(N, (b,-a,1)). Suppress the singular
           // direction in both albedo and normal, leaving the side scan.
           let chartN = normalize(vLocalNrm) * U.uScanFrame;
-          let area = abs(dot(chartN, vec3f(vec2f(0.49,-0.68) * U.uEarthLike, 1.0)));
+          let area = abs(dot(chartN, vec3f(vec2f(0.49,-0.68) * tiltK, 1.0)));
           let coverage = smoothstep(0.09, 0.48, area);
           let contrast = (slab - vec3f(1.0)) * coverage;
           let weathered = contrast / (vec3f(1.0) + max(contrast, vec3f(0.0)) * 1.7);
@@ -1028,7 +1030,7 @@ ${GRID_MORPH}
           vista += aerialUnrepeated(2, uv, vec2f(0.0), vx, vy, false).color / max(U.uAerialMean[2], vec3f(0.02)) * (1.0 - steep);
         }
         if (steep > 0.005) {
-          let tilt = vec2f(-0.49, 0.68) * U.uScanPhase[3].w * 0.125 * U.uEarthLike;
+          let tilt = vec2f(-0.49, 0.68) * U.uScanPhase[3].w * 0.125 * select(U.uEarthLike, 1.0, lunar);
           let wall = aerialUnrepeated(3, uv + tilt * vSurfaceHeight, vec2f(0.0),
             vx + tilt * heightDx, vy + tilt * heightDy, false);
           vista += wall.color / max(U.uAerialMean[3], vec3f(0.02)) * steep;
@@ -1140,7 +1142,7 @@ ${GRID_MORPH}
         diffuseColor = vec4f(diffuseColor.rgb * (1. + (broken - .64) * relief * belt), diffuseColor.a);
       }
       let organic = min(1.0, vExtra.x * 1.4);
-      if (organic > 0.002) {
+      if (organic > 0.002 && U.uExtraMode != 2.0) {
         d += (triDetail(terrainDetailPosition(), w, U.uTerrainDomains[7], 0) - 0.5)
           * organic * vertexFieldFade * 0.75;
       }
@@ -1403,6 +1405,10 @@ ${GRID_MORPH}
         // Dry stems remain part of the meadow. Keep soil, scree, snow
         // and the forest floor out of the distant blade layer.
         pastureCover = (green * (1.0 - soil) + open * landDry * 0.36) * (1.0 - gSnowW);
+      } else if (U.uExtraMode == 2.0) {
+        let chips = smoothstep(.24,.86,patchField + .39*vExtra.y - .16*vExtra.w);
+        lw[NEAR_SCREE] += ground * chips * .64;
+        lw[NEAR_SAND] = ground * (1.0 - chips * .64);
       } else {
         let stony = smoothstep(0.35, 0.65, patchField) * 0.6;
         lw[NEAR_SCREE] += ground * stony;
@@ -1622,6 +1628,10 @@ ${GRID_MORPH}
       // shade; the scan's own occlusion map is too gentle to say so.
       let hollow = mix(1.0, mix(0.60, 1.10, smoothstep(0.12, 0.78, stand)), 1.0 - smoothstep(10.0, 40.0, viewDist));
       var scanned = mix(tinted, truth, trueK) * mix(1.0, detail.a, 0.7) * hollow;
+      if (U.uExtraMode == 2.0) {
+        let mineral = dot(scanned, SCAN_LUMA) / max(.002,dot(palette,SCAN_LUMA));
+        scanned = palette * clamp(.29 + .71*mineral, .37, 1.78);
+      }
       // Shade the matted layer underneath live turf. Use the actual scan
       // relief so that pale strands remain visible across the darker gaps.
       let underTurf = sward * (1.0 - smoothstep(5.0, 24.0, viewDist));
@@ -1872,7 +1882,7 @@ ${GRID_MORPH}
   {
     // Surface gradient of the sub-grid spurs, in view space. Evaluate the
     // derivatives outside the snow mask so boundary pixels see both sides.
-    if (U.uSnowK > 0.5 || U.uEarthLike > 0.5) {
+    if (U.uSnowK > 0.5 || U.uEarthLike > 0.5 || U.uExtraMode == 2.0) {
       let dx = dpdx(-vViewPosition);
       let dy = dpdy(-vViewPosition);
       let rx = cross(dy, normal);
@@ -1996,6 +2006,15 @@ ${SURFACE_LIGHTING_WGSL}
     + (reflectedLight.indirectDiffuse * vec3f(-0.66, -0.40, -0.86)
       + reflectedLight.directDiffuse * gCanopySun) * gCanopyFar,
     diffuseColor.a);
+  if (U.uExtraMode == 2.0) {
+    // Sunlight returned from the opposite wall, attenuated in old basalt
+    // plains. Apply the same stellar visibility as the other indirect light.
+    let up = dot(normalize(vLocalPos), U.uCanopySun);
+    let facing = dot(normalize(vLocalNrm), U.uCanopySun);
+    let wall = saturate(.18 + .59*vExtra.w + .35*vExtra.y + .44*(up-facing));
+    basinBounce += diffuseColor.rgb * vec3f(.082,.077,.071) * wall * smoothstep(-.018,.26,up)
+      * (1.0 - .46*vExtra.x);
+  }
   fragColor = vec4f(fragColor.rgb - blockedSky * min(fragColor.rgb,reflectedLight.indirectDiffuse)
     + basinBounce * U.air_uSunColor0 * U.air_uSunEnergy0 * gStarVis0,fragColor.a);
   ${localAir ? `
