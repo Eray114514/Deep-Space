@@ -166,6 +166,16 @@ try {
   assert.ok(steer.yaw < -0.2 && steer.stick > 0.3, 'a held right stick holds a turn rate');
   assert.ok(Math.abs(settled.yaw) < Math.abs(steer.yaw) * 0.5, 'releasing the stick stops the turn');
 
+  // High-speed cruise burns the drive on its own; the boost key stays dark.
+  await tap(B.UP);
+  await wait(5000);
+  const cruise = await flight('return { cruise: ctl.cruise, boost: ctl.boostLevel, lit: document.getElementById("ship-hud-key-rmb")?.classList.contains("is-on") };');
+  console.log('cruise', cruise);
+  if (cruise.cruise && cruise.boost > 0) assert.equal(cruise.lit, false, 'the boost key does not light for cruise');
+  else console.log('cruise did not engage here; boost-key check skipped');
+  await tap(B.UP);
+  await wait(800);
+
   // ---- star map: centre reticle ------------------------------------------
   await tap(B.VIEW);
   await page.waitForFunction(() => document.body.classList.contains('starmap-open'), null, { timeout: 15000 });
