@@ -1501,8 +1501,9 @@ body.walking #app, body.walking #app * { cursor: none !important; }
 /* The pilot reads the panel at arm's length. Keep the sightline open, and
    recall the power panel at full brightness while the pilot is routing power. */
 #flight-drive {
-  position: absolute; top: 549px; left: 50%; transform: translateX(-50%);
-  white-space: nowrap; font-size: 17px; font-weight: 600; letter-spacing: .05em;
+  position: absolute; top: 533px; left: 50%; transform: translateX(-50%);
+  white-space: pre; text-align: center; line-height: 1.45;
+  font-size: 17px; font-weight: 600; letter-spacing: .05em;
   font-variant-numeric: tabular-nums;
 }
 #giant-course {
@@ -1541,6 +1542,7 @@ body.walking #app, body.walking #app * { cursor: none !important; }
 .on-flight-deck #ship-hud-speed .ship-hud-readout { flex-direction: row-reverse; gap: 7px; }
 .on-flight-deck #speed-value { font-size: 21px; }
 .on-flight-deck #speed-value::after { content: ' m/s'; font-size: 14px; color: var(--ship-cyan); }
+#speed-value.is-kms::after { content: ' km/s'; font-size: 14px; color: var(--ship-cyan); }
 .on-flight-deck #ship-hud-altitude { left: 943px; }
 .on-flight-deck #altitude-unit { font-size: 14px; }
 /* The physical side displays already show the nominal systems state. Bring

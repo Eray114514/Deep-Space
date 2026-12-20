@@ -27,7 +27,8 @@ export const IDLE = Object.freeze({
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v || 0));
 const fmtAlt = (m) => (!Number.isFinite(m) ? '----' : m >= 1e6 ? `${Math.round(m / 1000)}` : m >= 1e5 ? (m / 1000).toFixed(0) : (m / 1000).toFixed(m >= 1e4 ? 1 : 2));
-const fmtSpd = (v) => (v >= 1e4 ? `${(v / 1000).toFixed(1)}K` : `${Math.round(v)}`);
+const fmtSpd = v => v >= 1e4 ? (v / 1000).toFixed(v < 1e5 ? 1 : 0) : String(Math.round(v));
+const speedUnit = v => v >= 1e4 ? 'KM/S' : 'M/S';
 const pad3 = (deg) => String(Math.round(((deg % 360) + 360) % 360) % 360).padStart(3, '0');
 
 /** deterministic RNG so the pages are identical every load */
@@ -350,8 +351,9 @@ function attitude(g, W, H, s = IDLE, hist = null) {
 
   // ---------------------------------------------------------- speed and altitude tapes
   const tw = 10.5 * u, gap = 1.6 * u, spd = Math.max(0, s.speed || 0);
-  const spdMajor = tapeStep(spd, [[260, 20], [2600, 200], [26000, 2000], [Infinity, 20000]]);
-  tape(g, cx - aw / 2 - gap - tw, top, tw, ah, u, spd, fmtSpd(spd), spdMajor, (v) => (v >= 1e4 ? `${Math.round(v / 1000)}K` : String(Math.round(v))), 1, hist ? rate(hist.speed) : 0);
+  const spdMajor = tapeStep(spd, [[260, 20], [2600, 200], [26000, 2000], [260000, 20000], [2600000, 200000], [Infinity, 2000000]]);
+  tape(g, cx - aw / 2 - gap - tw, top, tw, ah, u, spd, fmtSpd(spd), spdMajor,
+    v => String(Math.round(spd >= 1e4 ? v / 1000 : v)), 1, hist ? rate(hist.speed) : 0);
   const altKm = Number.isFinite(s.alt) ? Math.max(0, s.alt) / 1000 : NaN;
   const altMajor = tapeStep(altKm, [[8, 1], [80, 10], [800, 100], [8000, 1000], [Infinity, 10000]]);
   tape(g, cx + aw / 2 + gap, top, tw + 1.5 * u, ah, u, altKm, fmtAlt(s.alt), altMajor, (v) => (altMajor < 10 ? v.toFixed(0) : String(Math.round(v))), -1, hist ? rate(hist.alt) / 1000 : 0);
@@ -439,7 +441,7 @@ function attitude(g, W, H, s = IDLE, hist = null) {
   };
   cellAt(0, 'TRK', pad3(s.heading || 0), 'DEG');
   cellAt(1, 'V/S', `${vs >= 0 ? '+' : '−'}${Math.abs(vs) >= 1e4 ? `${(Math.abs(vs) / 1000).toFixed(1)}K` : Math.abs(vs).toFixed(Math.abs(vs) < 100 ? 1 : 0)}`, 'M/S', Math.abs(vsK) > 0.75 ? AMBER : WHITE);
-  cellAt(2, 'G/S', fmtSpd(spd), 'M/S');
+  cellAt(2, 'G/S', fmtSpd(spd), speedUnit(spd));
   cellAt(3, 'RAD ALT', fmtAlt(s.alt), 'KM');
   const chipY = keysY - 10.4 * u, chipW = (rw - 2 * u) / 3, gear = clamp01(s.gear), ramp = clamp01(s.ramp);
   chip(g, rx, chipY, chipW, 8.2 * u, u, 'GEAR', gear > 0.98 ? 'DOWN' : gear < 0.02 ? 'UP' : 'TRANS', gear > 0.98 ? 'safe' : gear < 0.02 ? 'on' : 'active');
@@ -560,7 +562,7 @@ function nav(g, W, H, s = IDLE, hist = null) {
   // ---------------------------------------------------------- numeric column
   const rx = px + pw + 3.2 * u, rw = W - rx - 2.8 * u, spd = Math.max(0, s.speed || 0), vs = hist ? rate(hist.alt) : 0;
   const rows = [
-    ['ALT', fmtAlt(s.alt), 'KM', WHITE], ['SPD', fmtSpd(spd), 'M/S', WHITE],
+    ['ALT', fmtAlt(s.alt), 'KM', WHITE], ['SPD', fmtSpd(spd), speedUnit(spd), WHITE],
     ['V/S', `${vs >= 0 ? '+' : '−'}${Math.abs(vs) >= 1e4 ? `${(Math.abs(vs) / 1000).toFixed(1)}K` : Math.abs(vs).toFixed(Math.abs(vs) < 100 ? 1 : 0)}`, 'M/S', WHITE],
   ];
   rows.forEach(([label, value, unit, col], i) => {
