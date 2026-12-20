@@ -4,7 +4,7 @@ import { Planet, TYPES } from '../src/planet.js';
 import { TerrainHeightField } from '../src/terrain-height-field.js';
 import { cubeFaces, sampleGrid, rimOffset } from '../src/terrain-grid.js';
 import { vertexRequest, prepareVertices } from '../src/terrain-vertices.js';
-import { SurfaceMotion, streamDistance } from '../src/surface-motion.js';
+import { SurfaceMotion, splitPriority, streamDistance } from '../src/surface-motion.js';
 import { gridEdges, TerrainPrefetch } from '../src/terrain-prefetch.js';
 import { TerrainHeightOracle } from './terrain-height-oracle.js';
 import { frequencyBlend, clamp } from '../src/noise.js';
@@ -299,6 +299,8 @@ assert.throws(()=>TerrainHeightField.fromSnapshot({version:2}),/Unsupported/);
   motion.update(camera.setX(9500), 9000, 51);
   assert.equal(motion.speed, 0);
   assert.ok(motion.descent > 80 && motion.lead.equals(camera));
+  assert.ok(motion.splitEye.x < camera.x && motion.splitEye.x >= camera.x - 280);
+  assert.equal(motion.splitEye.z, 0);
   motion.update(camera.setZ(80), 9000, 101);
   assert.equal(motion.descent, 0);
   assert.ok(motion.ascent > 0);
@@ -311,8 +313,29 @@ assert.throws(()=>TerrainHeightField.fromSnapshot({version:2}),/Unsupported/);
   assert.ok(motion.velocity.z < 0 && streamDistance(rear) < streamDistance(front));
   motion.update(camera.setZ(5000), 9000, 201);
   assert.equal(motion.speed, 0);
+  assert.ok(motion.splitEye.equals(camera), 'no prediction across a teleport');
   motion.update(camera.setZ(5050), 9000, 1010);
   assert.equal(motion.speed, 0);
+}
+
+// Workers and foreground publication score the whole visible family. A
+// stale view cannot keep the preference on siblings after a camera turn.
+{
+  const lod = { _frame: 7, focused: true, camLocal: new THREE.Vector3(), viewCone: .67,
+    viewForward: new THREE.Vector3(0, 0, 1), nodeDistance: () => 600 };
+  const parent = { lod, processedFrame: 7, size: 200, centerPos: new THREE.Vector3(0, 0, 700) };
+  const child = { lod, parent, size: 100 };
+  const warm = splitPriority(parent, false);
+  parent.splitPriority = splitPriority(parent, true);
+  assert.ok(parent.splitPriority > warm);
+  assert.ok(streamDistance(child) < 6);
+  assert.equal(streamDistance(child, true), 6, 'ground blockers ignore view bias');
+  lod._frame++;
+  lod.viewForward.negate();
+  assert.equal(streamDistance(child), 6);
+  assert.ok(splitPriority(parent, true) < parent.splitPriority);
+  lod.startupPriority = true;
+  assert.equal(splitPriority(parent, true), 0);
 }
 
 // A retired node may be requested again before an old worker result arrives.

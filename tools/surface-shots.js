@@ -16,11 +16,15 @@
 // Add --return for a low pass out of the survey and back across the cube seam.
 // Add --profile to --return for queue and per-stage CPU timing and sampled GPU markers.
 // --profile-cpu instead samples submission, shadow CPU time and worker delivery without GPU markers.
+// --view-waits with --return measures frustum-visible parents waiting on builds or neighbours.
+// --lod-pops with --return replays consecutive terrain states at one pose. Run separately from timing.
 // The clear-sky weather fixture is the default: this tool judges the ground.
 // (vclouds=0 is not a substitute, it brings back the opaque legacy cloud shell.)
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { measurePasses } from './webgpu-world/pass-timings.js';
+import { installSurfaceWaitProbe } from './surface-wait-probe.js';
+import { installSurfacePopProbe } from './surface-pop-probe.js';
 import { chromium } from 'playwright';
 import { startServer } from './server.js';
 import { resolveSystemChromePath } from './browser.js';
@@ -367,10 +371,15 @@ for (const scene of SCENES) {
     if (Math.abs(stats.alt - 3000) > 100) throw Error('Basin return must start at 3 km clearance');
     const profile = flag('profile');
     const cpu = flag('profile-cpu') && !profile;
+    const pops = flag('lod-pops');
+    if ((pops || flag('view-waits')) && !native) throw new Error('Flight probes require WebGPU submissions');
+    if (pops && (profile || cpu || flag('view-waits'))) throw new Error('Run --lod-pops separately from profiling');
     // These optional markers include queue idle and nested phases. Keep
     // them out of the default cadence benchmark and report separately.
     const timings = profile ? page.evaluate(measurePasses, 26000)
       .catch(error => ({ unavailable: String(error) })) : null;
+    if (flag('view-waits')) await page.evaluate(installSurfaceWaitProbe);
+    if (pops) await page.evaluate(installSurfacePopProbe);
     const pass = await page.evaluate(async ({ s, profile, cpu }) => {
       const { Vector3 } = NMS._THREE;
       const start = new Vector3(...s.dir);
@@ -446,6 +455,8 @@ for (const scene of SCENES) {
       }
       if (submit) pacer.submittedFrame = function () {
         draws.push(performance.now());
+        window.surfaceWaitProbe?.capture(draws.at(-1)-t0);
+        window.surfacePopProbe?.capture(draws.at(-1)-t0);
         if (profile || cpu) {
           const build = NMS.sceneBuildState();
           if (cpu) {
@@ -507,6 +518,7 @@ for (const scene of SCENES) {
       const fullRouteSubmitted = pacer ? pacer.submitted - submitted : null;
       const fullRouteCompleted = pacer ? pacer.completed - completed : null;
       const fullRouteGpuFps = pacer ? fullRouteCompleted * 1000 / (last-t0) : null;
+      const waits = window.surfaceWaitProbe?.finish(performance.now()-t0);
       const { averageFps, p95FrameMs, maximumFrameMs, longFrames } = NMS.stats();
       let stable = 0;
       while (stable<6 && performance.now()-last<15000) {
@@ -520,10 +532,22 @@ for (const scene of SCENES) {
       const fullRouteRafHz = samples.length * 1000 / (last-t0);
       const fullRouteP95Ms = intervals[Math.ceil(intervals.length*.95)-1];
       return { startPending, frames: cpu ? frames : undefined, cpuMs, gridProfile, averageFps,p95FrameMs,maximumFrameMs,longFrames,peak,fullRouteRafHz,fullRouteP95Ms,
-        fullRouteSubmitted,fullRouteCompleted,fullRouteGpuFps,submissionGaps,maxRaf,rafOver50,prefetched,reused,synchronous,
+        fullRouteSubmitted,fullRouteCompleted,fullRouteGpuFps,submissionGaps,maxRaf,rafOver50,prefetched,reused,synchronous,waits,
         drainMs: stable===6 ? Math.round(performance.now()-last) : null, lod:NMS.lod(), samples };
     }, { s: site, profile, cpu });
     pass.startSettled = settled;
+    if (pops) {
+      const { strip, ...diagnostic } = await page.evaluate(() => window.surfacePopProbe.finish());
+      await writeFile(`${OUT}/pop-worst.png`, Buffer.from(strip.split(',')[1], 'base64'));
+      await writeFile(`${OUT}/pops.json`, JSON.stringify(diagnostic, null, 2));
+      console.log('terrain-only pairs', diagnostic.totals, 'worst', diagnostic.worstPair);
+      continue; // readbacks perturb submission timing
+    }
+    if (pass.waits) {
+      if (!pass.waits.rows.length) throw new Error('--view-waits requires frame submissions');
+      await writeFile(`${OUT}/view-waits.json`, JSON.stringify(pass.waits.rows));
+      pass.waits = pass.waits.totals;
+    }
     if (timings) pass.gpuMarkersMs = await timings;
     await writeFile(`${OUT}/return.json`,JSON.stringify(pass));
     console.log('basin return', { ...pass, samples:pass.samples.length });

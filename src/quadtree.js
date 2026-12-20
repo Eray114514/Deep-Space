@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { cubeFaces as FACE_FN } from './terrain-grid.js';
 import { buildVertices } from './terrain-vertices.js';
 export { skirtDropForMorph } from './terrain-vertices.js';
-import { rapidApproach, streamDistance } from './surface-motion.js';
+import { rapidApproach, splitPriority, streamDistance } from './surface-motion.js';
 import { blocksGround, TerrainPrefetch } from './terrain-prefetch.js';
 
 export let GRID_CELLS = 24;            // quads per chunk edge
@@ -333,13 +333,19 @@ export function flushChunkQueue(budgetMs = 7) {
       const task = prefetch.jobs.get(node);
       if (!task?.values && node.lod.focused && !node.lod.startupPriority) {
         // Land and water have separate LOD objects but share the same
-        // motion on the focused body. Publish a ready sibling surface
-        // while waiting for the preferred one, never ahead of a blocker.
+        // motion on the focused body. Never let a paired surface jump
+        // ahead of a ground blocker.
         const paired = draining && node.lod.motion && ready?.lod.focused
           && ready.lod.motion === node.lod.motion && !ready.lod.startupPriority;
-        if ((ready?.lod === node.lod || paired) && (!blocksGround(node) || blocksGround(ready))) node = ready;
+        if ((ready?.lod === node.lod || paired) && (!node.urgent || ready.urgent)) node = ready;
         else if (Number.isFinite(budgetMs) && task && performance.now() - task.started
-          < (blocksGround(node) ? 120 : 650)) break;
+          < (node.urgent ? 120 : 650)) {
+          // The blocker is still running in a worker. Release completed
+          // vertex payloads from this tree instead of filling the pool.
+          // No synchronous sampling, cross-tree work or extended timeout.
+          if (!node.urgent || ready?.lod !== node.lod || !prefetch.jobs.get(ready)?.values?.vertices) break;
+          node = ready;
+        }
         // If workers are actively supplying this LOD, avoid starting
         // another many-frame noise job just before their next delivery.
         // A ground blocker or a stalled pool always gets a fallback.
@@ -397,7 +403,7 @@ function makeNode(lod, face, level, ix, iy) {
   const u0 = -1 + ix * span, v0 = -1 + iy * span;
   const node = {
     lod, face, level, ix, iy,
-    priorityEpoch: -1, priority: 0, ready: false, urgent: false, building: false,
+    priorityEpoch: -1, priority: 0, splitPriority: 0, ready: false, urgent: false, building: false,
     u0, v0, u1: u0 + span, v1: v0 + span,
     size: (Math.PI / 2) * lod.planet.R / (1 << level),
     centerDir: new THREE.Vector3(),
@@ -974,14 +980,16 @@ export class ChunkedLOD {
       return;
     }
     if (!node.children && !beyond && node.level < this._levelCap && (!outsideLead || forcedAcrossFace)) {
-      // prefetch exists to feed morphs; water (noMorph) swaps sub-pixel and
-      // creates at the display threshold like before
-      // Focused terrain gets a modest lead for fast descents. Going much
-      // farther than this refines the whole visible cap and destroys frame
-      // time before the extra geometry is actually resolvable.
-      const reach = (this.planet.noMorph ? SPLIT : (this.focused ? 5.8 : PREFETCH)) * distanceScale;
-      if (d < node.size * reach || screenWantSplit
-        || node.level < this._forceLevel || forcedAcrossFace || groundWantSplit) {
+      // A quality preset may request splits beyond the fixed warm-up ring
+      // (ultra: 5 / .72 > 5.8). Speculation must never gate a real split.
+      // Warm only the approaching part of the retention band. Keep the
+      // current eye authoritative for activation, balance and collision.
+      const warm = !this.planet.noMorph && d < node.size * (this.focused ? 5.8 * distanceScale : prefetchDistance);
+      const predicted = !wantSplit && !warm && !this.planet.noMorph && d < node.size * prefetchDistance
+        && this.focused && !this.startupPriority && this.motion?.splitEye
+        && (this.motion.speed > 12 || this.motion.descent > 12)
+        && node.centerPos.distanceToSquared(this.motion.splitEye) < (node.size * (splitDistance + .75)) ** 2;
+      if (wantSplit || warm || predicted) {
         this.createChildren(node);
       }
     }
@@ -997,9 +1005,11 @@ export class ChunkedLOD {
       this.synchronizeBalancePeers(node);
     }
 
+    if (this.onSplitWait && naturalWantSplit && !node.children) this.onSplitWait(node, false);
     if (node.children) {
       let ready = true;
       for (const c of node.children) if (!c.mesh) { ready = false; break; }
+      if (!ready) node.splitPriority = splitPriority(node, wantSplit);
 
       // The DISPLAYED level owns the hysteresis: once children are on screen
       // (splitActive) they stay on screen until a true merge — swapping
@@ -1008,6 +1018,11 @@ export class ChunkedLOD {
       // conditions for retaining children that are already displayed.
       const boundaryReady = node.splitActive || !wantSplit
         || (this.faceBoundaryPeersReady(node) && this.balancePeersReady(node));
+      // Optional flight diagnostics. Count the displayed parent only once,
+      // not four queued children, invisible prefetch or forced balance work.
+      if (this.onSplitWait && naturalWantSplit && !node.splitActive && (!ready || !boundaryReady)) {
+        this.onSplitWait(node, ready);
+      }
       if (ready && boundaryReady && keepSplit) {
         if (node.mergePending) {            // re-approached mid-merge: refine again
           node.mergePending = false;

@@ -190,7 +190,7 @@ export class TerrainPrefetch {
           const limit = p.depthField ? capacity - 2 * Math.max(this.limit, lanes) : capacity;
           if (!cached && !urgent && this.jobs.size >= limit) continue;
           const sibling = current?.parent && node.parent === current.parent;
-          const distance = Math.min(100, streamDistance(node));
+          const distance = Math.min(100, streamDistance(node, urgent));
           const cost = urgent
             ? -1e6 + node.level * 1000 - (sibling ? 400 : 0) + distance
             : Number(!!p.depthField !== (i < waterLanes)) * 1000
