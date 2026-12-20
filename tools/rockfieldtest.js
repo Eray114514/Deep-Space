@@ -35,6 +35,60 @@ function field() {
   return rocks;
 }
 
+// A delayed scan cannot hold up another model or change worker placement.
+// The same decoded geometry is also reused on the next visit. No instance
+// buffers, collision contacts or late promises may follow it across worlds.
+{
+  const stream = new RockField();
+  const geometry = new THREE.BoxGeometry();
+  const material = new THREE.MeshStandardMaterial();
+  const scan = { about: { size: [1, 1, 1] }, geometries: Array(4).fill(geometry),
+    material, dryColor: material.color.clone(), dryRoughness: material.roughness };
+  const entry = { size: scan.about.size, role: 'stone', mean: [.2,.18,.17] };
+  const lib = { rocks: { early: entry, late: entry, lost: entry } };
+  const init = () => {
+    stream.planet = planet;
+    stream.set = { stone: ['late', 'early', 'lost'], tint: .6 };
+  };
+  init();
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  stream.beginScans(lib, (_, id) => id === 'late' ? delayed : Promise.resolve(id === 'lost' ? null : scan));
+  assert.ok(stream.ready);
+  const expected = rockSnapshot(planet, stream.roles, stream.tiers);
+  assert.deepEqual(expected.roles.stone.map(s => s.id), ['late', 'early', 'lost']);
+  await Promise.resolve();
+  assert.equal(stream.decoded.length, 1);
+  stream.publishRock(stream.decoded.shift());
+  assert.equal(stream.pendingScans, 1);
+  assert.equal(stream.assets[0].id, 'early');
+  assert.equal(stream.meshes.length, 4);
+  assert.equal(stream.roles.stone[0].meshes, null);
+  assert.deepEqual(rockSnapshot(planet, stream.roles, stream.tiers), expected);
+  const first = stream.meshes.slice();
+  stream.clear();
+  assert.ok(first.every(m => !m.parent));
+  init();
+  stream.beginScans(lib, () => Promise.resolve(scan));
+  release(scan);
+  await Promise.resolve();
+  assert.equal(stream.decoded.length, 3);
+  assert.deepEqual(rockSnapshot(planet, stream.roles, stream.tiers), expected);
+  assert.ok(!scan.meshes);
+  stream.clear();
+  assert.equal(stream.pendingScans, 0);
+  assert.equal(stream.decoded.length, 0);
+  init();
+  const legacy = { rocks: { early: { role: 'stone', file: 'early.glb' } } };
+  await stream.beginScans(legacy, () => Promise.resolve({ ...scan, about: entry }));
+  assert.deepEqual(stream.roles.stone.map(s => s.id), ['early']);
+  assert.equal(stream.decoded.length, 1);
+  assert.equal(legacy.rocks.early.size, undefined);
+  stream.clear();
+  geometry.dispose();
+  material.dispose();
+}
+
 // A rocky moon uses the same impact field for primary stones and loose
 // debris, whether the grid arrived from a worker or was filled locally.
 {
