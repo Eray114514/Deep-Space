@@ -225,6 +225,11 @@ export class SceneRadianceState {
 
   prepareEnvironment() {
     if (!this.enabled || !this.outdoorProbe || !this._pendingOutdoorEnv) return this.spaceEnvironment;
+    const space = this.universe?.spaceRadiance?.prepareEnvironment(this.renderer);
+    if (space && space !== this.spaceEnvironment) {
+      setSharedPbrEnvironment(space, this.scene, this.spaceEnvironment);
+      this.spaceEnvironment = space;
+    }
     const { environment, lightingFrame } = this._pendingOutdoorEnv;
     const atmo = environment?.atmosphere ?? 0;
     const nearPlanet = (lightingFrame?.proximity ?? 0) > 0.35;
