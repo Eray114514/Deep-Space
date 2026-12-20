@@ -19,12 +19,27 @@ function gridKey(node, u0 = node.u0, v0 = node.v0) {
 // Same-face neighbours at the same frequency share all boundary
 // queries, including the four height probes per intrinsic normal.
 // Transfer only the facing rows. The cached arrays remain owned here.
-export function gridEdges(node, n) {
+export function gridEdges(node, n, jobs = null) {
   const cache = node.lod.recentGrids;
-  if (!cache?.size || node.lod.planet.depthField) return null;
+  if ((!cache?.size && !jobs?.size) || node.lod.planet.depthField) return null;
   const { u0, v0, u1, v1 } = node;
-  const sides = [cache.get(gridKey(node, u0, v0 - (v1-v0))), cache.get(gridKey(node, u0, v1)),
-    cache.get(gridKey(node, u0 - (u1-u0), v0)), cache.get(gridKey(node, u1, v0))];
+  const sides = cache?.size
+    ? [cache.get(gridKey(node, u0, v0 - (v1-v0))), cache.get(gridKey(node, u0, v1)),
+      cache.get(gridKey(node, u0 - (u1-u0), v0)), cache.get(gridKey(node, u1, v0))]
+    : [null, null, null, null];
+  // A worker can finish well before its sibling group is published. Borrow
+  // rows immediately, without transferring ownership or waiting for the
+  // main thread to move that tile to the reversal cache.
+  if (jobs) for (const [peer, job] of jobs) {
+    if (!job.values?.rim || peer.lod !== node.lod || peer.level !== node.level || peer.face !== node.face) continue;
+    if (peer.u0 === u0) {
+      if (peer.v1 === v0) sides[0] = job;
+      if (peer.v0 === v1) sides[1] = job;
+    } else if (peer.v0 === v0) {
+      if (peer.u1 === u0) sides[2] = job;
+      if (peer.u0 === u1) sides[3] = job;
+    }
+  }
   let edges = null;
   for (let side = 0; side < 4; side++) {
     const data = sides[side]?.values;
@@ -272,7 +287,7 @@ export class TerrainPrefetch {
         const vertices = vertexRequest(next);
         const transfer = vertices ? [vertices.parent.packed.buffer] : [];
         if (samples) for (const array of Object.values(samples)) if (array) transfer.push(array.buffer);
-        const edges = samples ? null : gridEdges(next, cells);
+        const edges = samples ? null : gridEdges(next, cells, this.jobs);
         if (edges) for (const edge of edges) if (edge) transfer.push(edge.buffer);
         const measure = !!lod.gridProfile;
         if (measure) job.edges = edges?.filter(Boolean).length ?? 0;

@@ -15,7 +15,7 @@ export function rockSnapshot(planet, roles, tiers) {
     roles: Object.fromEntries(Object.entries(roles).map(([role, assets]) => [role,
       assets.map(({ id, flat, wood, longest, footprint, reach, about }) =>
         ({ id, flat, wood, longest, footprint, reach, about: { size: about.size } }))])),
-    tiers: tiers.map(({ cell, lanes, salt, litter }) => ({ cell, lanes, salt, litter })),
+    tiers: tiers.map(({ cell, lanes, salt, litter, blocks }) => ({ cell, lanes, salt, litter, blocks })),
   };
 }
 

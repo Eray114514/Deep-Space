@@ -448,6 +448,26 @@ for (const scene of SCENES) {
         }
         watch(pipeline, 'submitFrame');
         watch(pipeline.world?.shadow, 'drawCascades');
+        // Compare first uploads at equal visible work. Count bytes handed to
+        // writeBuffer, separately from GPU timings and shadow-only geometry.
+        const world = pipeline.world;
+        if (world?.streamBuffers) {
+          const original = world.gpuBuffer;
+          world.gpuBuffer = function (source, usage) {
+            const before = this.uploadBytes;
+            const result = original.call(this, source, usage);
+            const bytes = this.uploadBytes - before;
+            if (bytes && this.streamBuffers.owners.has(source)) {
+              counters.gridBytes = (counters.gridBytes || 0) + bytes;
+              counters.gridWrites = (counters.gridWrites || 0) + 1;
+              if (source.stride === 19) {
+                counters.landVertices = (counters.landVertices || 0) + source.count;
+              }
+            }
+            return result;
+          };
+          undo.push(() => { world.gpuBuffer = original; });
+        }
         const device = pipeline.renderer?.backend?.device;
         watch(device?.queue, 'submit');
         watch(device, 'createBuffer');
@@ -504,6 +524,11 @@ for (const scene of SCENES) {
       }
       const gridProfile = cpu ? { returned: workers.length, stale: workers.filter(job => !job.accepted).length,
         reused: workers.filter(job => job.reused).length, sharedEdges: workers.reduce((n,job) => n+job.edges,0) } : undefined;
+      const uploadProfile = cpu ? Object.fromEntries(['gridBytes','gridWrites','landVertices'].map(name => {
+        const values = frames.map(row => row[name] || 0).sort((a,b) => a-b);
+        return [name, { total: values.reduce((a,b) => a+b, 0), p95: values[Math.ceil(values.length*.95)-1],
+          max: values.at(-1) }];
+      })) : undefined;
       const cpuMs = Object.fromEntries([...stages].map(([name, values]) => {
         values.sort((a,b) => a-b);
         return [name, { samples: values.length, median: values[values.length >> 1],
@@ -531,7 +556,7 @@ for (const scene of SCENES) {
       const intervals = samples.map((row,i) => row[0] - (samples[i-1]?.[0] ?? 0)).sort((a,b) => a-b);
       const fullRouteRafHz = samples.length * 1000 / (last-t0);
       const fullRouteP95Ms = intervals[Math.ceil(intervals.length*.95)-1];
-      return { startPending, frames: cpu ? frames : undefined, cpuMs, gridProfile, averageFps,p95FrameMs,maximumFrameMs,longFrames,peak,fullRouteRafHz,fullRouteP95Ms,
+      return { startPending, frames: cpu ? frames : undefined, cpuMs, gridProfile, uploadProfile, averageFps,p95FrameMs,maximumFrameMs,longFrames,peak,fullRouteRafHz,fullRouteP95Ms,
         fullRouteSubmitted,fullRouteCompleted,fullRouteGpuFps,submissionGaps,maxRaf,rafOver50,prefetched,reused,synchronous,waits,
         drainMs: stable===6 ? Math.round(performance.now()-last) : null, lod:NMS.lod(), samples };
     }, { s: site, profile, cpu });

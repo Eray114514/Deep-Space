@@ -729,7 +729,7 @@ export class Planet extends TerrainHeightField {
       stripeB: p.stripes ? p.stripes[p.stripes.length - 1].c : black,
       stripeK: p.stripes ? 0.55 : 0,
       extraC: this.liquid === 'lava' ? p.ember : (p.crevasse || black),
-      extraMode: this.liquid === 'lava' || p.crevasse ? 1 : (p.strata ? 3 : 0),
+      extraMode: this.type === 'barren' ? 2 : this.liquid === 'lava' || p.crevasse ? 1 : (p.strata ? 3 : 0),
     };
 
     // liquid & atmosphere colors

@@ -211,7 +211,8 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
   const batchMask = 15;
   const samples = grid?.heights;
   if (aExtra && grid?.extra) aExtra.set(grid.extra);
-  const material = p.lowlandAmp && aMat && !samples ? { lowland: 0 } : null;
+  const material = (p.lowlandAmp || p.type === 'barren') && aMat && !samples
+    ? { lowland: 0, ejecta: 0, floor: 0 } : null;
   const borders = boundaries && (p.pal || p.hAmp > 2)
     ? boundarySamples(boundaries, node, N, maxFreq) : null;
 
@@ -234,7 +235,7 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
       if (aMat) {
         // Organic detail lives in aExtra.x. Reuse aMat.y for the signed
         // landform. Only a cached border without a grid lacks the field.
-        aMat[idx * 3 + 1] = material
+        aMat[idx * 3 + 1] = material && p.lowlandAmp
           ? (shared ? p.lowlandTint(_dirV, maxFreq, h) : material.lowland)
           : grid?.lowland?.[idx] ?? 0;
       }
@@ -247,7 +248,7 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
       positions[idx * 3 + 2] = _dirV.z * r;
       if (aSurfaceHeight) aSurfaceHeight[idx * 2] = h;
       if (aExtra && !grid?.extra) {
-        p.extrasAt(_dirV, h, maxFreq, _ex);
+        p.extrasAt(_dirV, h, maxFreq, _ex, shared ? null : material);
         aExtra[idx * 4] = _ex.x; aExtra[idx * 4 + 1] = _ex.y;
         aExtra[idx * 4 + 2] = _ex.z; aExtra[idx * 4 + 3] = _ex.w;
       }

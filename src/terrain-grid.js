@@ -62,7 +62,8 @@ export function sampleGrid(field, { face, u0, v0, u1, v1, cells, frequency, dept
     && !(cells & (cells - 1)) ? vertices.parent : null;
   const heights = new Float64Array((cells + 1) ** 2);
   const lowland = field.lowlandAmp && !depth ? new Float32Array(heights.length) : null;
-  const material = lowland ? { lowland: 0 } : null;
+  const material = lowland || (!depth && field.type === 'barren')
+    ? { lowland: 0, ejecta: 0, floor: 0 } : null;
   const extra = field.pal && !depth ? new Float32Array(heights.length * 4) : null;
   const mask = { set(x, y, z, w) { this.x = x; this.y = y; this.z = z; this.w = w; } };
   const rim = !depth && (field.pal || field.hAmp > 2) && level != null ? new Float64Array(cells * 12) : null;
@@ -94,7 +95,7 @@ export function sampleGrid(field, { face, u0, v0, u1, v1, cells, frequency, dept
       const height = field.height(dir, frequency, material);
       if (lowland) lowland[index] = material.lowland;
       if (extra) {
-        field.extrasAt(dir, height, frequency, mask);
+        field.extrasAt(dir, height, frequency, mask, material);
         const offset = index * 4;
         extra[offset] = mask.x;
         extra[offset + 1] = mask.y;

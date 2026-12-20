@@ -1,5 +1,6 @@
 // Exact cell producer, shared by the module worker and synchronous fallback.
 import { Vector3, Quaternion } from '../vendor/three.core.js';
+import { rockPatch } from './rock-geology.js';
 import { blowdown } from './vegetation/woodland-pattern.js';
 import { direction, mixBits } from './vegetation/cell-grid.js';
 
@@ -9,20 +10,6 @@ const _yaw = new Quaternion();
 const Y = new Vector3(0, 1, 0);
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const unit = (seed, k) => (mixBits((seed + Math.imul(k, 0x9e3779b9)) >>> 0) >>> 8) / 16777216;
-
-// Smooth noise over metres, the same wherever it is asked.
-function lattice(x, y, z, salt) {
-  return (mixBits((Math.imul(x, 0x8da6b343) ^ Math.imul(y, 0xd8163841) ^ Math.imul(z, 0xcb1ab31f) ^ salt) >>> 0) >>> 8) / 16777216;
-}
-function noise(x, y, z, salt) {
-  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
-  const fx = x - ix, fy = y - iy, fz = z - iz;
-  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy), uz = fz * fz * (3 - 2 * fz);
-  const at = (a, b, c) => lattice(ix + a, iy + b, iz + c, salt);
-  const mix = (a, b, t) => a + (b - a) * t;
-  return mix(mix(mix(at(0, 0, 0), at(1, 0, 0), ux), mix(at(0, 1, 0), at(1, 1, 0), ux), uy),
-    mix(mix(at(0, 0, 1), at(1, 0, 1), ux), mix(at(0, 1, 1), at(1, 1, 1), ux), uy), uz);
-}
 
 function tangents(up, east, north) {
   east.set(-up.y, up.x, 0);
@@ -54,6 +41,7 @@ const LITTER = {
 const SIZE = { stone: [0.45, 1.7], woodStone: [0.45, 1.7], shoreStone: [0.4, 1.3], boulder: [1.4, 4.8], shore: [1.6, 4.4],
   ledge: [2.4, 7], outcrop: [7, 26], snow: [3, 9], cobble: [0.14, 0.42], pebbles: [0.7, 1.5], rubble: [1.3, 2.9],
   log: [1.5, 6.5], stump: [1.1, 2.2], snag: [1.8, 3.8], stick: [0.8, 2.4] };
+const BLOCK_SIZE = [2.4, 7.5];
 const STRETCH = [0.4, 3.2];   // no scan is laid smaller or larger than this many times its own size
 const sole = [[0, .5], [-.36, .41], [.36, .41], [-.5, 0], [.5, 0]];
 // how far a rock leans into the slope it lies on
@@ -101,7 +89,8 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
   const full = p.fullMaxFreq, rocks = [];
   const far = tier.cell > 100, litter = !!tier.litter;
   direction(cell.face, cell.x + 0.5, cell.y + 0.5, cell.n, _centre);
-  const h0 = p.height(_centre, full);
+  const impact = p.type === 'barren' ? { lowland: 0, ejecta: 0, floor: 0 } : null;
+  const h0 = p.height(_centre, full, impact);
   if (p.hasLiquid && h0 < p.seaLevel - 2) return rocks;
   const biome = p.biomeAt(_centre, h0);
   const base = (litter ? LITTER : far ? FAR : NEAR)[biome];
@@ -113,12 +102,9 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
   const slope = Math.hypot(hx - h0, hz - h0) / span;
   const steep = smooth((p.pal?.slopeLo ?? 0.08) * 0.8, (p.pal?.slopeHi ?? 0.24) * 1.6, slope);
   const seed = mixBits((Math.imul(cell.face + 1, 0x9e3779b1) ^ Math.imul(cell.x, 0x85ebca77) ^ Math.imul(cell.y, 0xc2b2ae3d) ^ p.intSeed ^ tier.salt) >>> 0);
-  const x = _centre.x * p.R, y = _centre.y * p.R, z = _centre.z * p.R;
-  // Rocks come in fields: where bedrock is near the surface there are many, of every size.
-  const field = far ? noise(x / 2400, y / 2400, z / 2400, p.intSeed ^ 0x77)
-    : 0.62 * noise(x / 410, y / 410, z / 410, p.intSeed ^ 0x33) + 0.38 * noise(x / 97, y / 97, z / 97, p.intSeed ^ 0x55);
-  const patch = far ? smooth(0.55, 0.78, field) : smooth(0.6, 0.76, field);
-  const chance = litter ? Math.min(0.6, base * (0.25 + 2.2 * patch + 1.5 * steep))
+  const patch = rockPatch(p, _centre, far, impact?.ejecta ?? 0);
+  const chance = tier.blocks ? .035 + .23 * patch + .11 * steep
+    : litter ? Math.min(0.6, base * (0.25 + 2.2 * patch + 1.5 * steep))
     : Math.min(far ? 0.3 : 0.42, base * (far ? 0.04 + 0.55 * patch + 2.2 * steep : 0.07 + 2.6 * patch + 1.7 * steep));
   // camps, pads and buildings keep their ground clear
   const blocked = exclusions?.(_centre, h0, tier.cell);
@@ -130,11 +116,11 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
     const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x27d4eb2f)) >>> 0);
     if (at) _up.copy(at);
     else direction(cell.face, cell.x + s, cell.y + t, cell.n, _up);
-    const h = p.height(_up, full);
+    const h = p.height(_up, full, impact);
     if (p.hasLiquid && h < p.seaLevel - (role === 'log' ? 1.4 : 0.4)) return null;
     const asset = list[Math.floor(unit(laneSeed, 3) * list.length) % list.length];
     const u = unit(laneSeed, 4);
-    const [sizeLo, sizeHi] = SIZE[role];
+    const [sizeLo, sizeHi] = tier.blocks ? BLOCK_SIZE : SIZE[role];
     const scale = Math.min(STRETCH[1], Math.max(role === 'cobble' ? 0.14 : STRETCH[0], sizeLo * (sizeHi / sizeLo) ** (u * u * within) / asset.longest));
     const footprint = asset.footprint * scale;
     const root = new Vector3().copy(_up).multiplyScalar(p.R + h);
@@ -185,6 +171,7 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
     const rock = { asset, root, quaternion, inverse: quaternion.clone().invert(), scale, tall,
       up: _up.clone(), ground: p.R + h, lift: null, turn: laneSeed & 7, footprint,
       reach: asset.reach * Math.max(scale, tall), shade: 0.84 + 0.24 * unit(laneSeed, 7) };
+    if (impact) rock.shade *= 1 + .52 * impact.ejecta - .32 * impact.floor;
     rocks.push(rock);
     return rock;
   };
@@ -334,7 +321,9 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
     const s = (lane % n + unit(laneSeed, 1)) / n, t = (Math.floor(lane / n) + unit(laneSeed, 2)) / n;
     const pick = unit(laneSeed, 8);
     const snowy = biome === 'snow' && roles.snow?.length > 0;
-    if (litter) {
+    if (tier.blocks) {
+      place(pick < .29 ? 'ledge' : 'boulder', s, t, lane);
+    } else if (litter) {
       place(loose(laneSeed), s, t, lane);
     } else if (far) {
       const crag = place('outcrop', s, t, lane);

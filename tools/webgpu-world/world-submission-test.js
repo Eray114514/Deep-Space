@@ -138,8 +138,8 @@ async function run() {
   world.beginFrame(scene, camera);
   for (const phase of ['background', 'opaque', 'transparent']) world.draw(scene, camera, target, phase);
   const objectUploads = uploads.length;
-  const objectStride = Math.ceil(192 / device.limits.minUniformBufferOffsetAlignment) * device.limits.minUniformBufferOffsetAlignment;
-  const packedBoth = uploads.every(size => size === objectStride + 192);
+  const objectStride = Math.ceil(224 / device.limits.minUniformBufferOffsetAlignment) * device.limits.minUniformBufferOffsetAlignment;
+  const packedBoth = uploads.every(size => size === objectStride + 224);
   const worldTraversals = traversals;
   camera.layers.set(3);
   world.draw(scene, camera, target, 'opaque');

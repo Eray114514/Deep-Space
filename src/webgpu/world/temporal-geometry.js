@@ -10,7 +10,7 @@ export function temporalStreams(mesh) {
   const hasPositions = mutableFloatAttribute(position) && position.itemSize === 3
     && !position.isInterleavedBufferAttribute && !(mesh.isPoints && mesh.geometry.index);
   const hasInstances = mutableFloatAttribute(mesh.instanceMatrix);
-  const hasMorph = mutableFloatAttribute(aLodMorph) && aLodMorph.itemSize === 1;
+  const hasMorph = !mesh.geometry.gridMorph && mutableFloatAttribute(aLodMorph) && aLodMorph.itemSize === 1;
   return Number(hasPositions) | (Number(hasInstances) << 1) | (Number(hasMorph) << 2);
 }
 
