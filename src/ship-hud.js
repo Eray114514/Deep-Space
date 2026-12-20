@@ -666,7 +666,7 @@ export class ShipHUD {
     if (this.pulseFuel.textContent !== fuelText) this.pulseFuel.textContent = fuelText;
     this.gunValue.textContent = Math.round(this.gun);
     document.getElementById('ship-hud-key-rmb')?.classList.toggle('is-on',
-      this.cockpitView ? this.rmbHeld : this.boost > .12);
+      this.cockpitView ? this.rmbHeld : this.boost > .12 && this.boostHeld !== false);
     document.getElementById('ship-hud-key-space')?.classList.toggle('is-on', this.pulse > .12);
     this.stage?.classList.toggle('is-boosting', !this.cockpitView && this.boost > .12);
     this.stage?.classList.toggle('is-pulsing', this.pulse > .12);
@@ -705,6 +705,9 @@ export class ShipHUD {
   // camera space, independent of attitude, free-look and optical zoom.
   setFlightPath(active, v, camera, ctl, hazard, exitDistance = null) {
     const speed = active ? v.length() : 0;
+    // The boost key lights for the player's own boost, not for the drive
+    // burning on its own in high-speed cruise.
+    this.boostHeld = !!(ctl.thrustMask?.() & 64);
     const visible = active && (speed > .1 || ctl.cruise);
     this.drive.hidden = !visible;
     this.track.style.display = speed > .5 ? 'block' : 'none';
