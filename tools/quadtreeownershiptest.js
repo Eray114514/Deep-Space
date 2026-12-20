@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { ChunkedLOD, setTerrainScreenError } from '../src/quadtree.js';
+import { ChunkedLOD, flushChunkQueue, setTerrainScreenError } from '../src/quadtree.js';
+import { SurfaceMotion } from '../src/surface-motion.js';
+import { TerrainPrefetch } from '../src/terrain-prefetch.js';
 
 setTerrainScreenError(0.72);
 const planet = { R: 6000000, hAmp: 1, gridCells: 4, maxLevel: 5, noSkirt: true,
@@ -98,4 +100,81 @@ for (const sea of [false, true]) {
   assert.equal(orbit.descentLevel, Infinity);
 }
 orbit.dispose(); terrain.terrainMaterial.dispose();
-console.log('PASS: cross-face ancestor ownership, expiry reclamation, and level cap');
+
+// Keep the distance threshold isolated from screen error, ground and seams.
+// On ultra a focused parent used to stay coarse indefinitely at 6.3 widths
+// even though the same patch on a background body got its four children.
+{
+  const body = { ...planet, R: 1000, group: new THREE.Group(), terrainMaterial: new THREE.MeshBasicMaterial() };
+  const tree = new ChunkedLOD(body);
+  tree.focused = true;
+  tree._levelCap = 4;
+  tree._forceLevel = 0;
+  tree._cameraClearance = 0;
+  tree._dt = .016;
+  tree._frame = 1;
+  tree.beyondHorizon = () => false;
+  const patch = tree.findNode(0, 3, 3, 3, true);
+  for (const tile of [patch.parent.parent, patch.parent, patch]) tree.buildNodeMesh(tile);
+  const eye = tree.camLocal.copy(patch.centerPos);
+  const motion = tree.motion = new SurfaceMotion();
+  const at = widths => eye.copy(patch.centerPos).addScaledVector(patch.centerDir, patch.size * (widths + .75));
+  motion.update(at(7.7), body.R, 10);
+  tree.process(patch);
+  assert.equal(patch.children, null, 'no speculative ring around a stationary camera');
+  motion.update(at(7.2), body.R, 110);
+  tree.process(patch);
+  assert.equal(patch.children?.length, 4, 'approaching parent warms before reaching its split threshold');
+  assert.equal(patch.splitActive, false, 'prediction cannot expose children');
+  tree.disposeChildren(patch);
+  motion.reset();
+  motion.update(at(6.3), body.R, 210);
+  let blocked = 0;
+  tree.onSplitWait = (node, ready) => {
+    assert.equal(node, patch);
+    assert.equal(ready, false);
+    blocked++;
+  };
+  tree.process(patch);
+  assert.equal(blocked, 1, 'one wait for four missing children');
+  assert.equal(patch.children?.length, 4, 'an actual split cannot be gated by the prefetch ring');
+  assert.ok(patch.children.every(child => child.queueIndex >= 0));
+  assert.ok(patch.mesh.visible);
+  tree.dispose();
+  body.terrainMaterial.dispose();
+}
+
+// Model a worker that owns a ground dependency. Returning from a flush
+// must not strand ready vertex payloads, or start a slow sample-only job.
+{
+  const body = { ...planet, group: new THREE.Group(), terrainMaterial: new THREE.MeshBasicMaterial() };
+  const tree = new ChunkedLOD(body);
+  tree.focused = true;
+  tree.createChildren(tree.roots[0]);
+  const [ground, sibling] = tree.roots[0].children;
+  ground.urgentFrame = tree._frame;
+  const commits = [];
+  tree.stepBuildJob = job => { commits.push(job.node); return true; };
+  const pump = TerrainPrefetch.prototype.pump;
+  let age = 0, vertices, candidate = sibling;
+  try {
+    TerrainPrefetch.prototype.pump = function () {
+      this.jobs.set(ground, { started: performance.now() - age });
+      this.jobs.set(candidate, { values: { vertices } });
+    };
+    assert.equal(flushChunkQueue(5), 0, 'sample-only results cannot bypass a ground dependency');
+    vertices = {};
+    assert.equal(flushChunkQueue(5), 1);
+    assert.equal(commits[0], sibling);
+    assert.ok(ground.queueIndex >= 0);
+    age = 200;
+    candidate = tree.roots[0].children[2];
+    flushChunkQueue(5);
+    assert.equal(commits[1], ground, 'timeout still starts the ground fallback first');
+  } finally {
+    TerrainPrefetch.prototype.pump = pump;
+    tree.dispose();
+    body.terrainMaterial.dispose();
+  }
+}
+console.log('PASS: cross-face ownership, level cap, predicted requests and ground priority');
