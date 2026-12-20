@@ -5,13 +5,14 @@
 // Placement is a pure function of the planet and a cell of its surface, so a
 // boulder is where it was when you come back. The meshes are the packages
 // tools/import-megascans-rock.mjs writes (src/rock-catalog.js says where they
-// come from); a game that cannot fetch them has no rocks and no errors.
+// come from). Missing rocks get an independent local mesh and contact map.
 //
 // Rocks are few next to grass, so they are placed on the CPU and drawn as
 // ordinary instanced meshes with the standard material, one mesh for each
 // rock at each level of detail. That works on both renderers.
 import * as THREE from 'three';
-import { loadSurfaceScan, prepareScans, scanManifest } from './surface-scan-library.js';
+import { loadSurfaceScan, prepareScans, scanManifest, withinLanding } from './surface-scan-library.js';
+import { localRock, buildPrototype } from './rock-prototype.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROCKS_LOCAL, ROCKS_PUBLISHED } from './rock-catalog.js';
 import { groveAt } from './vegetation/grove.js';
@@ -120,6 +121,12 @@ function directory() {
 
 const manifest = scanManifest('rocks', directory);
 
+function rockSet(planet) {
+  const g = planet.crust;
+  if (g && planet.type === 'barren' && g.sediment > .46 && g.resistant < .64) return SANDSTONE;
+  return SETS[planet.type];
+}
+
 function rockIds(set) {
   // During descent the large exposures are visible before the small stones.
   return [...new Set(['outcrop', 'ledge', 'cliff', 'boulder', ...ROLES].flatMap(role => set[role] || []))];
@@ -189,20 +196,21 @@ export class RockField {
   // Start the optional downloads on approach. Publication, instances
   // and collision remain owned by setPlanet, including on a reversal.
   prepareApproach(planet) {
-    prepareScans(this, SETS[planet.type], manifest, rockIds, loadRock);
+    prepareScans(this, rockSet(planet), manifest, rockIds, loadRock);
   }
 
   setPlanet(planet) {
     this.clear();
     this.planet = planet;
-    const set = planet && SETS[planet.type];
+    const set = planet && rockSet(planet);
     if (!set) return;
     this.set = set;
     this.tiers = rockTiers(this.reach, planet.type === 'barren');
     const token = ++this.token;
-    manifest().then(lib => {
-      if (!lib || token !== this.token || this.planet !== planet) return;
-      this.beginScans(lib, loadRock);
+    if (!directory()) return;
+    withinLanding(manifest(), 950).then(lib => {
+      if (token !== this.token || this.planet !== planet) return;
+      this.beginScans(lib ?? { rocks: {} }, (library, id) => withinLanding(loadRock(library, id), 2200));
     });
   }
 
@@ -226,16 +234,20 @@ export class RockField {
     // other stones or change the ground beneath the player's feet.
     const byId = new Map();
     for (const id of ids) {
-      const entry = entries[id];
+      const prototype = localRock(id);
+      const entry = entries[id]?.size && entries[id].mean ? entries[id] : prototype;
       if (!entry?.size || !entry.mean) continue;
       const asset = rockInfo(id, entry);
       byId.set(id, asset);
       this.pendingScans++;
-      load(lib, id).then(scan => {
+      const deliver = scan => {
         if (token !== this.token) return;
         if (scan) this.decoded.push(Object.assign(asset, scan));
+        else if (prototype) this.decoded.push(Object.assign(asset, { procedural: true }));
         else this.pendingScans--;
-      });
+      };
+      if (entry === prototype) deliver(null);
+      else load(lib, id).then(deliver, () => deliver(null));
     }
     if (!byId.size) return;
     this.roles = {};
@@ -301,6 +313,10 @@ export class RockField {
 
   publishRock(asset) {
     const planet = this.planet;
+    if (asset.procedural) {
+      Object.assign(asset, buildPrototype(asset, this.set === SANDSTONE));
+      webgpuPort('standard-material')?.(asset.material, true);
+    }
     asset.meshes = asset.geometries.map((geometry, level) => {
       // A dense impact apron can fill the last LOD before all cells
       // arrive. Reserve extra slots only in those four distant batches.
@@ -333,6 +349,11 @@ export class RockField {
     this.setWetness(0);
     this.token++;
     this.stopWorker();
+    for (const asset of this.assets) {
+      if (!asset.procedural) continue;
+      for (const geometry of asset.geometries) geometry.dispose();
+      asset.material.dispose();
+    }
     for (const mesh of this.meshes) {
       mesh.parent?.remove(mesh);
       mesh.dispose();

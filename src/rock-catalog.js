@@ -4,7 +4,7 @@
 // may not be redistributed on their own. tools/import-megascans-rock.mjs turns
 // each download (assets-src/megascans/rocks/) into the game's own package in
 // assets/fab/rock/, tools/publish-megascans.mjs uploads those to the asset
-// site, and a game that cannot fetch them simply has no rocks.
+// site. The independent procedural rock library also works offline.
 //
 // `role` is what kind of thing the scan is. Which rocks a world has, and how
 // large each is laid, is the rock field's business:
