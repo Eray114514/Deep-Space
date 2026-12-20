@@ -82,11 +82,16 @@ export class TerrainHeightField {
     const lat = Math.abs(dir.y) + this.nD.noise(dir.x * 2, dir.y * 2, dir.z * 2) * 0.06;
     const sl = this.pal.snowLine * (1 - 0.65 * smoothstep(0.45, 0.95, lat));
     const band = this.hAmp * 0.1, r = this.R + h;
+    // Both fields interpolate unit hashes, so snowH differs from h by at
+    // most (2.6 + 1.1) / 2 bands. Allow .55 for the ramp and .001 for
+    // roundoff. Below the ramp the polar cap still contributes.
+    const polar = smoothstep(this.pal.capLat, this.pal.capLat + 0.07, lat);
+    if (polar === 1 || h > sl + 2.401 * band) return 1;
+    if (h < sl - 1.851 * band) return polar;
     const x = dir.x * r, y = dir.y * r, z = dir.z * r;
     const snowH = h + (shaderField(x * 0.00075 + 2.9, y * 0.00075 + 2.9, z * 0.00075 + 2.9) - 0.5) * band * 2.6
       + (shaderField(z * 0.0052, x * 0.0052, y * 0.0052) - 0.5) * band * 1.1;
-    return Math.max(smoothstep(sl, sl + band * 0.55, snowH),
-      smoothstep(this.pal.capLat, this.pal.capLat + 0.07, lat));
+    return Math.max(smoothstep(sl, sl + band * 0.55, snowH), polar);
   }
 
   landMoisture(dir, maxFreq = 64) {
