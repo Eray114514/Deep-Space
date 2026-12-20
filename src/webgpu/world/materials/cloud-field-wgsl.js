@@ -133,12 +133,18 @@ struct VOut {
   @builtin(position) position: vec4f,
   @location(0) vCDir: vec3f,
   @location(1) vFogDepth: f32,
+  @location(2) vDeckSun: f32,
 }
 
 @vertex fn vs(@location(0) position: vec3f) -> VOut {
   var out: VOut;
   var transformed = vec3f(position);
   out.vCDir = normalize(position);
+  // Match applyCloudField's distant moon phase, independent of render resolution.
+  let remote = smoothstep(4.0, 15.0, length(object.modelViewMatrix[3].xyz) /
+    length((object.modelViewMatrix * vec4f(position, 0.0)).xyz));
+  let mu = dot(out.vCDir, U.uCSun);
+  out.vDeckSun = mix(1.0, 0.008 + 0.68 * sqrt(max(mu, 0.0)) * smoothstep(0.0, 0.16, mu), remote);
   let vertexCloud = cloudVertexAmount(out.vCDir);
   var altitudeShift = U.uCloudRelief * pow(vertexCloud, 1.15);
   if (U.uLocalLayer > 0.5) {
@@ -201,7 +207,7 @@ fn cloudAmount(d: vec3f) -> f32 {
     // means a sunlit edge. Thick cores also darken (their own bulk).
     let aSun = cloudAmount(normalize(nd + U.uCSun * 0.05));
     let self_ = clamp(1.0 - (aSun - a) * 1.9, 0.42, 1.18);
-    diffuseColor = vec4f(diffuseColor.rgb * (self_ * (1.0 - a * 0.3)), diffuseColor.a);
+    diffuseColor = vec4f(diffuseColor.rgb * (self_ * (1.0 - a * 0.3) * in.vDeckSun), diffuseColor.a);
   }
   var indirectDiffuse = vec3f(0.0);
   indirectDiffuse += vec3f(1.0);

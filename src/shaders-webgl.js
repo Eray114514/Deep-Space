@@ -2051,6 +2051,8 @@ export function applyCloudField(material, coverage, offX, offY, offZ, relief = 0
         uniform vec3 uCOff;
         uniform float uCloudRelief;
         varying vec3 vCDir;
+        varying float vDeckSun;
+        uniform vec3 uCSun;
         float cloudVertexFbm(vec3 d) {
           float f = texture2D(uCloudNoise, d.xy * 0.55 + uCOff.xy).g * 0.5;
           f += texture2D(uCloudNoise, d.yz * 1.15 + uCOff.yz).r * 0.25;
@@ -2075,6 +2077,12 @@ export function applyCloudField(material, coverage, offX, offY, offZ, relief = 0
         }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vCDir = normalize(position);
+        // A remote moon uses this unlit fallback even on its night side.
+        // Fade in spherical illumination by distance in radii, independent of FSR.
+        float remote = smoothstep(4.0, 15.0, length(modelViewMatrix[3].xyz) /
+          length(mat3(modelViewMatrix) * position));
+        float mu = dot(vCDir, uCSun);
+        vDeckSun = mix(1.0, 0.008 + 0.68 * sqrt(max(mu, 0.0)) * smoothstep(0.0, 0.16, mu), remote);
         float vertexCloud = cloudVertexAmount(vCDir);
         float altitudeShift = uCloudRelief * pow(vertexCloud, 1.15);
         if (uLocalLayer > 0.5) {
@@ -2100,6 +2108,7 @@ export function applyCloudField(material, coverage, offX, offY, offZ, relief = 0
         uniform float uSurfaceView;
         uniform vec3 uCSun;
         varying vec3 vCDir;
+        varying float vDeckSun;
         float cloudFbm(vec3 d) {
           float s = mix(1.0, 5.4, uSurfaceView);
           float f = texture2D(uCloudNoise, d.xy * (0.55 * s) + uCOff.xy).g * 0.5;
@@ -2140,7 +2149,7 @@ export function applyCloudField(material, coverage, offX, offY, offZ, relief = 0
           // means a sunlit edge. Thick cores also darken (their own bulk).
           float aSun = cloudAmount(normalize(nd + uCSun * 0.05));
           float self = clamp(1.0 - (aSun - a) * 1.9, 0.42, 1.18);
-          diffuseColor.rgb *= self * (1.0 - a * 0.3);
+          diffuseColor.rgb *= self * (1.0 - a * 0.3) * vDeckSun;
         }`);
   };
   material.customProgramCacheKey = () => `cloud-field-v6-local:${localLayer ? (localLayer.high ? 'high' : 'low') : 'legacy'}`;
