@@ -1,4 +1,5 @@
 import { SurfaceMotion } from './surface-motion.js';
+import { seedMoonRadius, seedPlanetRadius } from './universe-scale.js';
 import { bindStellarOcclusion } from './stellar-occlusion.js';
 import { buildPlanetaryRing, bindRingShadow } from './rings.js';
 // Planet: a fully procedural world defined by ONE seeded height function and
@@ -148,13 +149,11 @@ export class Planet extends TerrainHeightField {
     this.ringSystem = ringSystem;
     this.tuning = tuning ? { ...tuning } : {};
 
-    // ---- dimensions: compressed planetary worlds, not gameplay marbles ----
-    // Main planets are hundreds of kilometres in radius. This keeps low flight
-    // visually flat while altitude-scaled controls preserve a short approach.
-    const baseR = isMoon ? 28000 + rand() * 72000 : 160000 + rand() * 240000;
-    this.R = Number.isFinite(this.tuning.radiusMeters)
-      ? Math.max(1000, this.tuning.radiusMeters)
-      : (radius || baseR);
+    // Always consume the original draw for terrain determinism. The catalogue
+    // already includes authored radii and any subsequent scale projection.
+    const baseR = isMoon ? seedMoonRadius(false, rand()) : seedPlanetRadius(type, rand());
+    this.R = radius || (Number.isFinite(this.tuning.radiusMeters)
+      ? Math.max(1000, this.tuning.radiusMeters) : baseR);
     // Relief grows with the world and can form kilometre-scale mountain belts.
     this.hAmp = Math.min(this.R * this.cfg.relief * (0.85 + rand() * 0.5), 7000 + rand() * 6000);
     this.gravity = 9.81 * clamp(this.R / 250000, 0.55, 1.5);

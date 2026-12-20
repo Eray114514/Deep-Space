@@ -8,6 +8,22 @@ export const DRIVE = Object.freeze({
   fieldAccel: 2400, fieldBrake: 7200, takeover: 12000,
 });
 
+// Reference path for an explicitly requested fast crossing, in the giant's
+// frame. Reserve the cloud banks at cruise speed. Symmetric ramps integrate
+// to their mean speed, including on oblique chords too short for the cap.
+export function planGiantTransit(chord, { edge = 150000, limit = 400000, ramp = 8 } = {}) {
+  const entry = DRIVE.cruiseLimit;
+  if (!(chord >= 0 && edge >= 0 && ramp > 0 && limit > entry)
+      || !Number.isFinite(chord + edge + ramp + limit)) throw new RangeError('Invalid transit profile');
+  const edgeTime = Math.min(edge, chord / 2) / entry;
+  const interior = Math.max(0, chord - 2 * edge);
+  const acceleration = (limit - entry) / ramp;
+  const peak = Math.min(limit, Math.sqrt(entry * entry + acceleration * interior));
+  const rampTime = Math.min(ramp, interior / (entry + peak));
+  const coastTime = Math.max(0, interior - ramp * (entry + limit)) / limit;
+  return { peak, edgeTime, rampTime, coastTime, seconds: 2 * (edgeTime + rampTime) + coastTime };
+}
+
 // HUD, obstacle forecast and X share the integral.
 const brakeTau = 1.15;
 const brakeSwitch = DRIVE.brake * brakeTau;

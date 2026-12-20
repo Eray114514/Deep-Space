@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { makeRng, strHash32 } from './rng.js';
 import { generateCelestialNames, ROMAN } from './names.js';
+import { seedPlanetRadius, seedMoonRadius, SEED_ORBIT_CAP } from './universe-scale.js';
 
 export const GENERATION_VERSION = 3;
 export const TIME_SCALE = 60; // real seconds -> simulated seconds
@@ -426,9 +427,7 @@ export function generateSystemSpec(seed, starCell) {
     const giant = type === 'gasGiant' || type === 'iceGiant';
     const seedBody = `${seed}:p:${id}:${i}`;
     const bodyRand = makeRng(seedBody);
-    const radius = giant
-      ? (type === 'gasGiant' ? 850000 + bodyRand() * 850000 : 620000 + bodyRand() * 520000)
-      : 160000 + bodyRand() * 240000;
+    const radius = seedPlanetRadius(type, bodyRand());
     const periodHours = Math.sqrt(Math.pow(au, 3) / Math.max(totalMass, 0.08)) * 365.25 * 24;
     const tidallyLocked = isHome && i === 0
       ? false
@@ -437,7 +436,7 @@ export function generateSystemSpec(seed, starCell) {
     const bodyId = `planet-${i}`;
     const orbit = {
       semiMajorAU: au,
-      renderRadius: Math.min(innerOrbitFloor * Math.pow(1.52, i) * (0.92 + rand() * 0.16), 4.2e9),
+      renderRadius: Math.min(innerOrbitFloor * Math.pow(1.52, i) * (0.92 + rand() * 0.16), SEED_ORBIT_CAP),
       periodHours, eccentricity: rand() * (i === 0 ? 0.04 : 0.08),
       inclination: (rand() - 0.5) * 0.14, ascendingNode: rand() * TAU, phase: rand(),
     };
@@ -468,7 +467,7 @@ export function generateSystemSpec(seed, starCell) {
     for (let m = 0; m < moonMax; m++) {
       const moonSeed = `${seed}:m:${id}:${i}:${m}`;
       const moonRng = makeRng(moonSeed);
-      const moonRadius = giant ? 36000 + moonRng() * 110000 : 28000 + moonRng() * 72000;
+      const moonRadius = seedMoonRadius(giant, moonRng());
       const moonOrbitRadius = radius * (3.2 + m * 1.55 + rand() * 1.15);
       const moonPeriod = 34 + Math.pow(moonOrbitRadius / Math.max(radius, 1), 1.5) * 9;
       const mn = names.moons[moonNameIndex++ % names.moons.length];
