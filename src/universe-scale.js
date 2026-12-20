@@ -72,6 +72,8 @@ function primaryRadius(body, spec) {
 // Gameplay gravity in g. The original mass draw is independent of size
 // and is used by formation/climate, not a dynamical mass in SI units.
 export function surfaceGravity(radius, isMoon, type) {
+  if (type === 'gasGiant') return 21.5 / 9.81;
+  if (type === 'iceGiant') return 12.5 / 9.81;
   const r = radius / 2500000;
   if (isMoon) return Math.max(.16, Math.min(.75, r * 1.15));
   const density = type === 'ice' ? .77 : type === 'ocean' ? .91 : 1;
