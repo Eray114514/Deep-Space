@@ -28,9 +28,14 @@ export const PREF_DEFAULTS = Object.freeze({
     sensitivity: 100,       // percent of the native mouse look rate
     invertFlightY: false,
     invertWalkY: false,
-    gamepadLook: 100,       // percent
+    gamepadLook: 100,       // percent: on-foot and camera look with the right stick
+    padSteer: 100,          // percent: flight turn rate per stick deflection
+    padDeadzone: 10,        // percent of stick travel ignored around the centre
+    padAimScale: 60,        // percent of look speed while aiming on foot
+    padSprint: 'toggle',    // toggle: click the stick once; hold: keep it pressed
     vibration: true,
     bindings: Object.freeze({}), // default code -> player code (a permutation)
+    padBindings: Object.freeze({}), // 'context.action' -> button name, a diff from the defaults
   }),
 });
 
@@ -39,6 +44,7 @@ const RANGES = {
   'display.brightness': [-10, 10],
   'audio.master': [0, 100], 'audio.music': [0, 100], 'audio.sfx': [0, 100], 'audio.radio': [0, 100], 'audio.ui': [0, 100],
   'controls.sensitivity': [25, 300], 'controls.gamepadLook': [25, 300],
+  'controls.padSteer': [25, 300], 'controls.padDeadzone': [4, 30], 'controls.padAimScale': [25, 100],
 };
 
 function sanitize(raw) {
@@ -48,7 +54,7 @@ function sanitize(raw) {
     out[group] = {};
     for (const [key, fallback] of Object.entries(defaults)) {
       let value = src[key];
-      if (key === 'bindings') {
+      if (key === 'bindings' || key === 'padBindings') {
         value = value && typeof value === 'object' ? Object.fromEntries(Object.entries(value)
           .filter(([a, b]) => typeof a === 'string' && typeof b === 'string' && a !== b)) : {};
       } else if (typeof fallback === 'number') {
@@ -61,6 +67,8 @@ function sanitize(raw) {
         value = typeof value === 'boolean' ? value : fallback;
       } else if (key === 'hints') {
         value = ['auto', 'always', 'off'].includes(value) ? value : fallback;
+      } else if (key === 'padSprint') {
+        value = ['toggle', 'hold'].includes(value) ? value : fallback;
       } else value = fallback;
       out[group][key] = value;
     }

@@ -1,48 +1,126 @@
-// Gamepad (standard mapping). The game reads the keyboard and a locked mouse
-// everywhere, so a controller drives it through the input seam: buttons become
-// the default key codes, the right stick becomes mouse look, the triggers the
-// mouse buttons. A controller cannot take a real pointer lock (it is not a user
-// activation), so while it is the active device the lock is virtual: the game
-// sees its canvas as locked, and the first real click takes a native lock.
+// Controller support (Standard Gamepad mapping, any family).
+//
+// The controller is a device of its own, not a keyboard in disguise:
+//   - Sticks are analog. On foot the left stick sets walking pace and the
+//     right stick turns the view at a rate, with a response curve, edge
+//     acceleration and a slower aim. In the ship the left stick is analog
+//     thrust and strafe and the right stick commands a pitch / yaw rate
+//     (controls.js reads both from pad-state.js); triggers are analog.
+//   - Buttons drive actions laid out per context (flight, on foot), which the
+//     player rebinds in Settings > Controls (pad-bindings.js). An action is
+//     delivered as its default key code, which is what gameplay listens for.
+//   - Menus are navigated by position: the d-pad or left stick moves focus to
+//     the nearest control in that direction, A confirms, B goes back, the
+//     right stick scrolls, sliders step left and right. Menus with their own
+//     arrow handling (lists, settings rows) keep it. The cursor is hidden and
+//     hover is suppressed while a controller is in use.
+//   - The star map and photo mode register surfaces with stick handling of
+//     their own (a centre reticle, a free camera).
+//
+// A controller cannot take a real pointer lock (it is not a user activation),
+// so while it is the active device the lock is virtual: the game sees its
+// canvas as locked, and the first real click takes a native lock.
 
 import { gamePrefs } from './game-prefs.js';
 import { currentLookContext, injectButton, injectKey, injectLook } from './input-remap.js';
-import { inputDevice, setInputDevice } from './key-glyphs.js';
+import { inputDevice, setInputDevice, setPromptContext } from './key-glyphs.js';
+import { BUTTON_INDEX as I, PAD_ACTIONS, familyOf, padLayout } from './pad-bindings.js';
+import { pad } from './pad-state.js';
 
-const DEAD = 0.16;
-const STICK_ON = 0.42;
-const STICK_OFF = 0.3;
-const LOOK_PX_PER_S = 1150;
+const TRIGGER_ON = 0.3;
+const TRIGGER_OFF = 0.16;
+const STICK_KEY_ON = 0.5;      // a stick held as a key (flight W/A/S/D)
+const STICK_KEY_OFF = 0.32;
+const NAV_ON = 0.55;           // a stick stepping through a menu
+const NAV_OFF = 0.38;
+// Look rates at full deflection, rad/s, in the 0.0024 rad/px convention the
+// mouse-look consumers share.
+const LOOK_YAW = 3.3;
+const LOOK_PITCH = 2.3;
+const LOOK_EDGE_BOOST = 0.75;  // extra yaw after holding the stick at its edge
+const PX_PER_RAD = 1 / 0.0024;
+const POWER_HOLD_MS = 300;     // hold the view button: d-pad routes ship power
 
-// Button index -> default code in play.
-const PLAY = {
-  0: 'Space', 1: 'KeyC', 2: 'KeyF', 3: 'KeyV', 4: 'KeyQ', 5: 'KeyE',
-  8: 'KeyM', 9: 'Escape', 10: 'ShiftLeft', 11: 'KeyZ', 12: 'KeyR', 13: 'KeyX', 14: 'KeyG',
-};
-// Button index -> default code in menus (settings uses Q/E tabs, F save, R reset).
-const MENU = { 1: 'Escape', 2: 'KeyF', 3: 'KeyR', 4: 'KeyQ', 5: 'KeyE', 9: 'Escape', 12: 'ArrowUp', 13: 'ArrowDown', 14: 'ArrowLeft', 15: 'ArrowRight' };
+// Menus: fixed, conventional buttons (not rebindable).
+const MENU_KEYS = [
+  [I.B, 'Escape'], [I.MENU, 'Escape'], [I.X, 'KeyF'], [I.Y, 'KeyR'],
+  [I.LB, 'KeyQ'], [I.RB, 'KeyE'], [I.VIEW, 'KeyM'], [I.RS, 'KeyV'],
+];
 
 let virtualLock = null;
-let held = new Map();        // source id -> code or mouse button currently down
-let prevButtons = [];
-let stickKeys = { x: 0, y: 0 };
-let menuStick = { dir: '', next: 0 };
-let fireRumbleAt = 0;
-let last = 0;
 let gameCanvas = () => null;
+const held = new Map();        // source id -> code or mouse button currently down
+let prevPressed = [];
+let triggers = [false, false];
+let stickKeys = { x: 0, y: 0 };
+let nav = { dir: '', next: 0, count: 0 };
+let context = '';
+let last = 0;
+let activeIndex = -1;
+const lastStamp = new Map();
+let sprintLatch = false;
+let lookBoost = 0;
+let viewHold = { down: false, at: 0, power: false };
+let scrollCarry = { x: 0, y: 0 };
+let fireRumbleAt = 0;
+let capture = null;
+const suppressed = new Set();
 
-const visible = (el) => !!el && !el.classList.contains('hidden') && el.getClientRects().length > 0
+// Settings > Controls: the next button pressed is handed to fn(index).
+export function setPadCapture(fn) { capture = fn; }
+
+const visible = (el) => !!el && el.isConnected && !el.classList.contains('hidden') && el.getClientRects().length > 0
   && getComputedStyle(el).visibility !== 'hidden';
-function menuOpen() {
+
+// ---- where input goes -------------------------------------------------------
+function zIndexOf(el) {
+  for (let node = el; node && node !== document.body; node = node.parentElement) {
+    const z = parseInt(getComputedStyle(node).zIndex, 10);
+    if (Number.isFinite(z)) return z;
+  }
+  return 0;
+}
+
+// The topmost open menu or dialog, or null in play.
+function menuScope() {
   const body = document.body;
+  const modals = [...document.querySelectorAll('dialog[open], [aria-modal="true"], [role="alertdialog"]')]
+    .filter((el) => visible(el) && !el.closest('[inert]'));
+  if (modals.length) {
+    let best = modals[0];
+    let bestZ = zIndexOf(best);
+    for (const el of modals.slice(1)) {
+      const z = zIndexOf(el);
+      // A dialog inside another dialog is on top of it.
+      if (z > bestZ || (z === bestZ && (best.contains(el) || best.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING))) {
+        best = el; bestZ = z;
+      }
+    }
+    return best;
+  }
+  if (body.classList.contains('radio-open')) {
+    const radio = document.getElementById('ship-radio-panel');
+    if (visible(radio)) return radio;
+  }
+  if (body.classList.contains('starmap-open')) {
+    return document.getElementById('starmap-overlay') || body;
+  }
   const hero = document.getElementById('hero-overlay');
-  return (visible(hero) && !hero.classList.contains('hero-leaving'))
-    || body.classList.contains('starmap-open') || body.classList.contains('radio-open')
-    || [...document.querySelectorAll('dialog[open]')].some(visible)
-    || visible(document.getElementById('hero-splash'))
-    || visible(document.getElementById('pause-overlay'))
-    || visible(document.getElementById('graphics-settings-panel'))
-    || [...document.querySelectorAll('[aria-modal="true"]')].some(visible);
+  if (visible(hero) && !hero.classList.contains('hero-leaving')) return hero;
+  const splash = document.getElementById('hero-splash');
+  if (visible(splash)) return splash;
+  return null;
+}
+
+function resolveContext() {
+  if (document.body.classList.contains('starmap-open') && pad.surfaces.starmap?.isOpen && !anyModalOverMap()) return 'map';
+  if (menuScope()) return 'menu';
+  if (pad.surfaces.photo?.active) return 'photo';
+  if (document.body.classList.contains('cinematic-bars')) return 'cinematic';
+  return currentLookContext() === 'walk' ? 'foot' : 'flight';
+}
+function anyModalOverMap() {
+  return [...document.querySelectorAll('dialog[open], [aria-modal="true"]')].some(visible);
 }
 
 // ---- virtual pointer lock ---------------------------------------------------
@@ -77,9 +155,9 @@ function installVirtualLock() {
   };
   // A real click while the lock is virtual hands it over to a native lock.
   window.addEventListener('pointerdown', (e) => {
-    if (!e.isTrusted || e.pointerType === 'touch') return;
+    if (!e.isTrusted) return;
     setInputDevice('kbm');
-    if (!virtualLock) return;
+    if (!virtualLock || e.pointerType === 'touch') return;
     const target = virtualLock;
     virtualLock = null;
     document.body.classList.remove('pad-locked');
@@ -88,111 +166,544 @@ function installVirtualLock() {
 }
 
 // ---- output helpers ---------------------------------------------------------
+const shiftHeld = () => [...held.values()].includes('ShiftLeft');
 function press(id, code) {
   if (held.get(id) === code) return;
   release(id);
   held.set(id, code);
   if (typeof code === 'number') injectButton(code, true);
-  else injectKey(code, true);
+  else injectKey(code, true, { shift: shiftHeld() });
 }
 function release(id) {
   const code = held.get(id);
   if (code == null) return;
   held.delete(id);
   if (typeof code === 'number') injectButton(code, false);
-  else injectKey(code, false);
+  else injectKey(code, false, { shift: shiftHeld() });
 }
-function releaseAll() { for (const id of [...held.keys()]) release(id); stickKeys = { x: 0, y: 0 }; }
-
-export function rumble(strength = 0.5, ms = 80) {
-  if (!gamePrefs.get().controls.vibration || inputDevice() !== 'pad') return;
-  const pad = activePad();
-  pad?.vibrationActuator?.playEffect?.('dual-rumble', {
-    duration: ms, strongMagnitude: strength, weakMagnitude: Math.min(1, strength * 1.4),
-  }).catch?.(() => {});
+function hold(id, code, down) { if (down && code != null) press(id, code); else release(id); }
+function tap(code, options) {
+  const event = injectKey(code, true, options);
+  injectKey(code, false, options);
+  return event;
+}
+function releaseAll() {
+  for (const id of [...held.keys()]) release(id);
+  stickKeys = { x: 0, y: 0 };
+  pad.stickKeys.clear();
+  sprintLatch = false;
+  viewHold = { down: false, at: 0, power: false };
+  pad.move.x = pad.move.y = pad.look.x = pad.look.y = 0;
+  pad.steer.at = -1;
 }
 
+// ---- haptics ----------------------------------------------------------------
 function activePad() {
-  for (const pad of navigator.getGamepads?.() || []) if (pad?.connected) return pad;
+  const pads = navigator.getGamepads?.() || [];
+  if (activeIndex >= 0 && pads[activeIndex]?.connected) return pads[activeIndex];
+  for (const p of pads) if (p?.connected) return p;
   return null;
 }
 
-function confirmMenu() {
-  const active = document.activeElement;
-  const target = (active && active !== document.body && visible(active) && active.matches('button, [role="button"], a, summary, input[type="checkbox"]'))
-    ? active
-    : [document.getElementById('hero-splash'), ...document.querySelectorAll('.menu-list .menu-item.is-current')].find(visible);
-  if (target) target.click();
-  else injectKey('Enter', true), injectKey('Enter', false);
+export function rumble(strong = 0.5, ms = 80, weak = Math.min(1, strong * 1.4)) {
+  if (!gamePrefs.get().controls.vibration || inputDevice() !== 'pad') return;
+  activePad()?.vibrationActuator?.playEffect?.('dual-rumble', {
+    duration: ms, strongMagnitude: Math.min(1, strong), weakMagnitude: Math.min(1, weak),
+  }).catch?.(() => {});
 }
 
-const axis = (v) => (Math.abs(v) < DEAD ? 0 : Math.sign(v) * ((Math.abs(v) - DEAD) / (1 - DEAD)));
+// Game events (audio cues, weapon events) -> a feel for each.
+const HAPTICS = {
+  fire: [0.3, 70, 0.55], pulse: [0.7, 220, 0.4], boost: [0.35, 160, 0.5], touchdown: [0.8, 260, 0.5], board: [0.25, 90, 0.2],
+  'warp-enter': [0.9, 420, 0.6], 'warp-exit': [0.6, 320, 0.5], denied: [0, 70, 0.35], treefall: [0.5, 200, 0.2],
+  'weapon:fire': [0.38, 55, 0.6], 'weapon:reload': [0.08, 60, 0.18], 'weapon:empty': [0, 40, 0.25],
+  'weapon:hit': [0.15, 40, 0.3], land: [0.55, 140, 0.3], hurt: [0.7, 180, 0.4],
+};
+function hapticCue(kind, data) {
+  const spec = HAPTICS[kind];
+  if (!spec || inputDevice() !== 'pad') return;
+  if (kind === 'fire' || kind === 'weapon:fire') {
+    const now = performance.now();
+    if (now < fireRumbleAt) return;
+    fireRumbleAt = now + 70;
+  }
+  const scale = kind === 'land' && Number.isFinite(data) ? 0.4 + data : 1;
+  rumble(spec[0] * scale, spec[1], spec[2] * scale);
+}
 
-function stickAxisKey(id, value, neg, pos, state) {
-  const was = stickKeys[state];
+// ---- stick shaping ----------------------------------------------------------
+function deadzone() { return gamePrefs.get().controls.padDeadzone / 100; }
+
+// Radial dead zone with a small outer zone, so a worn stick still reaches 1.
+function shapeStick(x, y, inner) {
+  const m = Math.hypot(x, y);
+  if (m <= inner) return [0, 0];
+  const outer = 0.94;
+  const k = Math.min(1, (m - inner) / (outer - inner)) / m;
+  return [x * k, y * k];
+}
+
+const curve = (v, power) => Math.sign(v) * Math.abs(v) ** power;
+
+// ---- menus ------------------------------------------------------------------
+const FOCUSABLE = 'button, [href], input:not([type="hidden"]), select, textarea, summary, [tabindex]:not([tabindex="-1"]), [role="button"], [role="tab"], [role="option"]';
+function focusables(scope) {
+  if (!scope) return [];
+  const list = [...scope.querySelectorAll(FOCUSABLE)];
+  if (scope.matches?.(FOCUSABLE)) list.unshift(scope);
+  return list.filter((el) => !el.disabled && el.getAttribute('aria-hidden') !== 'true'
+    && !el.closest('[inert], [aria-hidden="true"], .hidden') && visible(el));
+}
+
+function inScope(el, scope) { return !!el && el !== document.body && !!scope && (scope === el || scope.contains(el)); }
+
+function initialFocus(scope) {
+  const pick = scope.querySelector('.menu-item.is-current, .gfx-row.selected, [aria-pressed="true"], [aria-selected="true"], .is-selected, [autofocus]');
+  const list = focusables(scope);
+  return (pick && list.includes(pick)) ? pick : list[0] || null;
+}
+
+function focusEl(el) {
+  if (!el) return;
+  el.focus({ preventScroll: true });
+  el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+}
+
+const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+
+// The nearest control in a direction, by edge distance with a penalty for
+// sideways offset, so a column walks down itself before jumping across.
+function spatialTarget(from, dir, scope) {
+  const [dx, dy] = DIRS[dir];
+  const a = from.getBoundingClientRect();
+  const ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+  let best = null, bestScore = Infinity;
+  for (const el of focusables(scope)) {
+    if (el === from || el.contains(from) || from.contains(el)) continue;
+    const b = el.getBoundingClientRect();
+    const bx = b.left + b.width / 2, by = b.top + b.height / 2;
+    let along, across;
+    if (dx) {
+      along = dx > 0 ? b.left - a.right : a.left - b.right;
+      if ((bx - ax) * dx <= 2) continue;
+      const overlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      across = overlap > 0 ? 0 : Math.abs(by - ay);
+    } else {
+      along = dy > 0 ? b.top - a.bottom : a.top - b.bottom;
+      if ((by - ay) * dy <= 2) continue;
+      const overlap = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      across = overlap > 0 ? Math.abs(bx - ax) * 0.15 : Math.abs(bx - ax);
+    }
+    const score = Math.max(0, along) + across * 2.2;
+    if (score < bestScore) { bestScore = score; best = el; }
+  }
+  return best;
+}
+
+function stepRange(input, step) {
+  const before = input.value;
+  if (step > 0) input.stepUp(); else input.stepDown();
+  if (input.value === before) return;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function uiSound(name) { window.dispatchEvent(new CustomEvent('ui-sound', { detail: name })); }
+
+function menuNavigate(dir, scope) {
+  const code = 'Arrow' + dir[0].toUpperCase() + dir.slice(1);
+  const active = document.activeElement;
+  const event = tap(code);
+  if (event.defaultPrevented) return;
+  if (!scope) return;
+  const focused = inScope(active, scope) && visible(active) ? active : null;
+  if (focused?.matches?.('input[type="range"]') && (dir === 'left' || dir === 'right') && !focused.disabled) {
+    stepRange(focused, dir === 'right' ? 1 : -1);
+    return;
+  }
+  if (focused?.tagName === 'SELECT' && (dir === 'left' || dir === 'right')) {
+    const n = focused.options.length;
+    if (n) {
+      focused.selectedIndex = (focused.selectedIndex + (dir === 'right' ? 1 : -1) + n) % n;
+      focused.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    return;
+  }
+  const next = focused ? spatialTarget(focused, dir, scope) : initialFocus(scope);
+  if (next && next !== focused) {
+    focusEl(next);
+    uiSound('ui_hover');
+  }
+}
+
+function menuConfirm(scope) {
+  const active = document.activeElement;
+  if (inScope(active, scope) && visible(active) && active.matches?.(FOCUSABLE)) {
+    if (active.matches('input[type="text"], input[type="search"], textarea')) { active.blur(); return; }
+    if (active.matches('input[type="range"]')) return;
+    active.click();
+    return;
+  }
+  const current = scope?.querySelector?.('.menu-item.is-current');
+  if (visible(current)) { current.click(); return; }
+  if (scope?.id === 'hero-splash') { scope.click(); return; }
+  const event = tap('Enter');
+  if (!event.defaultPrevented && scope) focusEl(initialFocus(scope));
+}
+
+let scrollCache = { scope: null, el: null, at: 0 };
+function scrollTarget(scope, now) {
+  const scrollable = (el) => {
+    const s = getComputedStyle(el);
+    return (el.scrollHeight > el.clientHeight + 2 && /auto|scroll/.test(s.overflowY))
+      || (el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(s.overflowX));
+  };
+  for (let el = document.activeElement; inScope(el, scope); el = el.parentElement) {
+    if (scrollable(el)) return el;
+  }
+  if (scrollCache.scope === scope && now - scrollCache.at < 1000) return scrollCache.el;
+  let best = null, area = 0;
+  for (const el of scope.querySelectorAll('*')) {
+    if (!scrollable(el) || !visible(el)) continue;
+    const a = el.clientWidth * el.clientHeight;
+    if (a > area) { area = a; best = el; }
+  }
+  scrollCache = { scope, el: best, at: now };
+  return best;
+}
+
+function menuScroll(scope, x, y, dt, now) {
+  if (!scope || (!x && !y)) { scrollCarry.x = scrollCarry.y = 0; return; }
+  const el = scrollTarget(scope, now);
+  if (!el) return;
+  scrollCarry.x += curve(x, 1.6) * 1100 * dt;
+  scrollCarry.y += curve(y, 1.6) * 1100 * dt;
+  const sx = Math.trunc(scrollCarry.x), sy = Math.trunc(scrollCarry.y);
+  scrollCarry.x -= sx; scrollCarry.y -= sy;
+  if (sx || sy) el.scrollBy(sx, sy);
+}
+
+// One directional step per press, then a repeat that speeds up.
+function navDirection(s) {
+  if (s.pressed[I.UP]) return 'up';
+  if (s.pressed[I.DOWN]) return 'down';
+  if (s.pressed[I.LEFT]) return 'left';
+  if (s.pressed[I.RIGHT]) return 'right';
+  const { lx, ly } = s;
+  const was = nav.dir;
+  const on = (v, d) => Math.abs(v) > (was === d ? NAV_OFF : NAV_ON);
+  if (Math.abs(ly) >= Math.abs(lx)) {
+    if (ly < 0 && on(ly, 'up')) return 'up';
+    if (ly > 0 && on(ly, 'down')) return 'down';
+  } else {
+    if (lx < 0 && on(lx, 'left')) return 'left';
+    if (lx > 0 && on(lx, 'right')) return 'right';
+  }
+  return '';
+}
+function navRepeat(s, now) {
+  const dir = navDirection(s);
+  let fire = false;
+  if (dir && dir !== nav.dir) { fire = true; nav.next = now + 340; nav.count = 0; }
+  else if (dir && now >= nav.next) { fire = true; nav.count++; nav.next = now + Math.max(55, 120 - nav.count * 10); }
+  nav.dir = dir;
+  return fire ? dir : '';
+}
+
+function menuFrame(s, dt, now, { scope = menuScope(), consumed = null, sticks = true } = {}) {
+  const used = (i) => consumed?.has(i);
+  if (s.edge(I.A) && !used(I.A)) menuConfirm(scope);
+  for (const [i, code] of MENU_KEYS) if (s.edge(i) && !used(i)) tap(code);
+  const dir = navRepeat(sticks ? s : { ...s, lx: 0, ly: 0 }, now);
+  if (dir) menuNavigate(dir, scope);
+  if (sticks) menuScroll(scope, s.rx, s.ry, dt, now);
+}
+
+// ---- play -------------------------------------------------------------------
+function ensureLock() {
+  const canvas = gameCanvas();
+  if (canvas && !document.pointerLockElement) canvas.requestPointerLock();
+}
+
+function stickKey(axisName, value, neg, pos) {
+  const was = stickKeys[axisName];
   let now = 0;
-  if (value > (was === 1 ? STICK_OFF : STICK_ON)) now = 1;
-  else if (value < -(was === -1 ? STICK_OFF : STICK_ON)) now = -1;
+  if (value > (was === 1 ? STICK_KEY_OFF : STICK_KEY_ON)) now = 1;
+  else if (value < -(was === -1 ? STICK_KEY_OFF : STICK_KEY_ON)) now = -1;
   if (now === was) return;
-  stickKeys[state] = now;
-  if (now === 0) release(id);
-  else press(id, now > 0 ? pos : neg);
+  stickKeys[axisName] = now;
+  pad.stickKeys.delete(neg);
+  pad.stickKeys.delete(pos);
+  if (now === 0) { release('stick-' + axisName); return; }
+  const code = now > 0 ? pos : neg;
+  pad.stickKeys.add(code);
+  press('stick-' + axisName, code);
+}
+
+function lookPixels(x, y, dt, scale, invert) {
+  const m = Math.hypot(x, y);
+  if (!m) { lookBoost = Math.max(0, lookBoost - dt * 5); return [0, 0]; }
+  // Exponential response on the magnitude keeps fine aim near the centre.
+  const shaped = m ** 1.9;
+  if (m > 0.93 && Math.abs(x) > 0.55) lookBoost = Math.min(1, lookBoost + dt / 0.45);
+  else lookBoost = Math.max(0, lookBoost - dt * 5);
+  const nx = (x / m) * shaped, ny = (y / m) * shaped;
+  const yaw = LOOK_YAW * (1 + LOOK_EDGE_BOOST * lookBoost * lookBoost);
+  return [nx * yaw * scale * dt * PX_PER_RAD, ny * LOOK_PITCH * scale * dt * PX_PER_RAD * (invert ? -1 : 1)];
+}
+
+function playFrame(s, dt, now, ctx) {
+  ensureLock();
+  const prefs = gamePrefs.get().controls;
+  const layout = padLayout(prefs.padBindings, ctx);
+  const isDpad = (i) => i >= I.UP && i <= I.RIGHT;
+
+  // Flight: tap the view button to change view, hold it to route the d-pad
+  // to ship power distribution.
+  if (ctx === 'flight') {
+    const vi = I[layout.view];
+    if (s.pressed[vi] && !viewHold.down) viewHold = { down: true, at: now, power: false };
+    if (viewHold.down && !viewHold.power && s.pressed[vi] && now - viewHold.at > POWER_HOLD_MS) {
+      viewHold.power = true;
+      document.body.classList.add('pad-power');
+      uiSound('ui_hover');
+    }
+    if (viewHold.down && !s.pressed[vi]) {
+      if (!viewHold.power) tap('KeyV');
+      viewHold = { down: false, at: 0, power: false };
+      document.body.classList.remove('pad-power');
+    }
+    if (viewHold.power) {
+      for (const [i, code] of [[I.UP, 'ArrowUp'], [I.DOWN, 'ArrowDown'], [I.LEFT, 'ArrowLeft'], [I.RIGHT, 'ArrowRight']]) {
+        if (s.edge(i)) tap(code);
+      }
+    }
+  } else if (viewHold.down) {
+    viewHold = { down: false, at: 0, power: false };
+    document.body.classList.remove('pad-power');
+  }
+
+  // The menu button always pauses; it is not an action a player can move.
+  if (s.edge(I.MENU)) tap('Escape');
+
+  let aiming = false;
+  for (const [action, code] of PAD_ACTIONS[ctx]) {
+    const i = I[layout[action]];
+    let down = s.pressed[i];
+    if (ctx === 'flight' && action === 'view') continue;
+    if (viewHold.power && isDpad(i)) down = false;
+    if (action === 'sprint' && prefs.padSprint === 'toggle') {
+      if (s.edge(i)) sprintLatch = !sprintLatch;
+      // Coming to a stop, or crouching into a slide, ends the sprint.
+      if (Math.hypot(s.lx, s.ly) < 0.25) sprintLatch = false;
+      down = sprintLatch;
+    }
+    if (action === 'aim' && down) aiming = true;
+    hold('a:' + action, code, down);
+  }
+
+  pad.move.x = s.lx;
+  pad.move.y = s.ly;
+  pad.look.x = s.rx;
+  pad.look.y = s.ry;
+  if (ctx === 'flight') {
+    stickKey('x', s.lx, 'KeyA', 'KeyD');
+    stickKey('y', s.ly, 'KeyW', 'KeyS');
+  } else if (stickKeys.x || stickKeys.y) {
+    release('stick-x'); release('stick-y');
+    stickKeys = { x: 0, y: 0 };
+    pad.stickKeys.clear();
+  }
+
+  const flight = pad.flight;
+  if (ctx === 'flight' && flight?.enabled && flight.canSteer?.()) {
+    // Rate command: the ship turns as fast as the stick is deflected.
+    const k = prefs.padSteer / 100;
+    const m = Math.hypot(s.rx, s.ry);
+    const shaped = m ? (m ** 1.35) / m : 0;
+    const invert = prefs.invertFlightY ? -1 : 1;
+    pad.steer.x = Math.max(-1, Math.min(1, s.rx * shaped * k));
+    pad.steer.y = Math.max(-1, Math.min(1, s.ry * shaped * k * invert));
+    pad.steer.at = now;
+    lookBoost = 0;
+  } else {
+    pad.steer.at = -1;
+    const walk = ctx === 'foot';
+    let scale = prefs.gamepadLook / 100;
+    if (aiming) scale *= prefs.padAimScale / 100;
+    const [dx, dy] = lookPixels(s.rx, s.ry, dt, scale, walk ? prefs.invertWalkY : prefs.invertFlightY);
+    if (dx || dy) injectLook(dx, dy);
+  }
+}
+
+function cinematicFrame(s) {
+  hold('cine-skip', 'Enter', s.pressed[I.A]);
+  if (s.edge(I.MENU)) tap('Escape');
+  if (s.pressed.some(Boolean)) window.dispatchEvent(new CustomEvent('pad-activity'));
+}
+
+// ---- photo ------------------------------------------------------------------
+function photoFrame(s, dt, now) {
+  const photo = pad.surfaces.photo;
+  const consumed = new Set([I.LB, I.RB, I.LS, I.RS, I.VIEW, I.Y, I.X]);
+  photo.padCamera?.({
+    forward: -s.ly, right: s.lx, up: s.rt - s.lt,
+    boost: s.pressed[I.LS], lookX: s.rx, lookY: s.ry,
+  }, dt);
+  if (s.edge(I.LB)) photo.padTab?.(-1);
+  if (s.edge(I.RB)) photo.padTab?.(1);
+  if (s.edge(I.X)) tap('KeyF');       // shutter
+  if (s.edge(I.Y)) tap('KeyH');       // hide the interface
+  if (s.edge(I.RS)) tap('KeyR');      // reset the camera
+  if (s.edge(I.VIEW)) tap('KeyG');    // composition grid
+  menuFrame(s, dt, now, { scope: photo.padScope?.() || null, consumed, sticks: false });
+}
+
+// ---- poll -------------------------------------------------------------------
+function choosePad(pads) {
+  // The pad that last changed is the one in the player's hands.
+  let best = null;
+  for (const p of pads) {
+    if (!p?.connected) continue;
+    const prev = lastStamp.get(p.index);
+    const moved = prev != null && prev !== p.timestamp
+      && (p.buttons.some((b) => b.pressed || b.value > 0.5) || p.axes.some((v) => Math.abs(v) > 0.45));
+    lastStamp.set(p.index, p.timestamp);
+    if (moved) activeIndex = p.index;
+    if (p.index === activeIndex) best = p;
+  }
+  if (!best) for (const p of pads) if (p?.connected) { best = p; activeIndex = p.index; break; }
+  return best;
+}
+
+function readState(raw) {
+  const value = (i) => {
+    const b = raw.buttons[i];
+    if (b == null) return 0;
+    return typeof b === 'object' ? (b.pressed && !b.value ? 1 : b.value) : b;
+  };
+  const values = Array.from({ length: 17 }, (_, i) => value(i));
+  const pressed = values.map((v, i) => (i === I.LT || i === I.RT ? false : v > 0.5 || !!raw.buttons[i]?.pressed));
+  for (const [slot, i] of [[0, I.LT], [1, I.RT]]) {
+    triggers[slot] = values[i] > (triggers[slot] ? TRIGGER_OFF : TRIGGER_ON);
+    pressed[i] = triggers[slot];
+  }
+  // A button held across a context change stays dead until it is let go.
+  for (const i of suppressed) {
+    if (pressed[i]) pressed[i] = false; else suppressed.delete(i);
+  }
+  const inner = deadzone();
+  const [lx, ly] = shapeStick(raw.axes[0] || 0, raw.axes[1] || 0, inner);
+  const [rx, ry] = shapeStick(raw.axes[2] || 0, raw.axes[3] || 0, inner);
+  const lt = Math.max(0, (values[I.LT] - 0.06) / 0.94);
+  const rt = Math.max(0, (values[I.RT] - 0.06) / 0.94);
+  const prev = prevPressed;
+  return { pressed, lx, ly, rx, ry, lt, rt, edge: (i) => pressed[i] && !prev[i] };
 }
 
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - (last || now)) / 1000);
   last = now;
-  const pad = activePad();
-  if (!pad) { if (held.size) releaseAll(); prevButtons = []; return; }
-  const buttons = pad.buttons.map((b) => b.pressed || b.value > 0.5);
-  const [lx = 0, ly = 0, rx = 0, ry = 0] = pad.axes;
-  const activity = buttons.some(Boolean) || Math.hypot(lx, ly) > 0.5 || Math.hypot(rx, ry) > 0.5;
-  if (activity && inputDevice() !== 'pad') setInputDevice('pad');
-  if (inputDevice() !== 'pad') { if (held.size) releaseAll(); prevButtons = buttons; return; }
-  const edge = (i) => buttons[i] && !prevButtons[i];
-
-  if (menuOpen()) {
+  const raw = choosePad([...(navigator.getGamepads?.() || [])]);
+  if (!raw) {
+    if (held.size || pad.stickKeys.size) releaseAll();
+    prevPressed = [];
+    return;
+  }
+  const s = readState(raw);
+  const activity = s.pressed.some(Boolean) || Math.hypot(s.lx, s.ly) > 0.3 || Math.hypot(s.rx, s.ry) > 0.3
+    || s.lt > 0.3 || s.rt > 0.3;
+  const waking = activity && inputDevice() !== 'pad';
+  if (activity && (waking || pad.family !== familyOf(raw.id))) setInputDevice('pad', familyOf(raw.id));
+  if (inputDevice() !== 'pad') {
     if (held.size) releaseAll();
-    if (edge(0)) confirmMenu();
-    for (const [i, code] of Object.entries(MENU)) {
-      if (edge(+i)) { injectKey(code, true); injectKey(code, false); }
-    }
-    // Left stick steps through lists with key repeat.
-    const dir = ly < -STICK_ON ? 'ArrowUp' : ly > STICK_ON ? 'ArrowDown' : lx < -STICK_ON ? 'ArrowLeft' : lx > STICK_ON ? 'ArrowRight' : '';
-    if (dir && (dir !== menuStick.dir || now >= menuStick.next)) {
-      injectKey(dir, true); injectKey(dir, false);
-      menuStick.next = now + (dir === menuStick.dir ? 110 : 380);
-    }
-    menuStick.dir = dir;
-    prevButtons = buttons;
+    prevPressed = s.pressed;
+    return;
+  }
+  // Capturing a new binding: the next button press belongs to the settings.
+  if (capture) {
+    if (held.size) releaseAll();
+    const i = s.pressed.findIndex((p, k) => p && !prevPressed[k]);
+    if (i >= 0) capture(i);
+    prevPressed = s.pressed;
     return;
   }
 
-  // Play owns the view: hold the (virtual) lock on the game canvas.
-  const canvas = gameCanvas();
-  if (canvas && !document.pointerLockElement) canvas.requestPointerLock();
-  const walk = currentLookContext() === 'walk';
-  for (const [i, code] of Object.entries(PLAY)) {
-    if (buttons[+i]) press('b' + i, code); else release('b' + i);
+  const ctx = resolveContext();
+  if (ctx !== context) {
+    releaseAll();
+    nav = { dir: '', next: 0, count: 0 };
+    // What closed a menu must not also act in the game behind it (B backs
+    // out of the pause menu; it must not crouch). The press that wakes the
+    // controller does act.
+    if (context && !waking) {
+      s.pressed.forEach((p, i) => { if (p) { suppressed.add(i); s.pressed[i] = false; } });
+    }
+    context = ctx;
+    pad.context = ctx;
+    if (ctx === 'flight' || ctx === 'foot') setPromptContext(ctx);
+    document.body.classList.toggle('pad-menu', ctx === 'menu' || ctx === 'map' || ctx === 'photo');
   }
-  // D-pad right: land in flight, recall the ship on foot.
-  if (buttons[15]) press('b15', walk ? 'KeyT' : 'KeyL'); else release('b15');
-  if (buttons[7]) press('rt', 0); else release('rt');
-  if (buttons[6]) press('lt', 2); else release('lt');
-  stickAxisKey('lx', lx, 'KeyA', 'KeyD', 'x');
-  stickAxisKey('ly', ly, 'KeyW', 'KeyS', 'y');
 
-  const c = gamePrefs.get().controls;
-  const k = LOOK_PX_PER_S * dt * (c.gamepadLook / 100);
-  const ax = axis(rx);
-  const ay = axis(ry) * ((walk ? c.invertWalkY : c.invertFlightY) ? -1 : 1);
-  const curve = (v) => Math.sign(v) * v * v;
-  if (ax || ay) injectLook(curve(ax) * k, curve(ay) * k * 0.8);
+  if (ctx === 'menu') menuFrame(s, dt, now);
+  else if (ctx === 'map') {
+    const map = pad.surfaces.starmap;
+    const consumed = map.padFrame?.(s, dt, now) || new Set();
+    menuFrame(s, dt, now, { scope: menuScope(), consumed, sticks: false });
+  } else if (ctx === 'photo') photoFrame(s, dt, now);
+  else if (ctx === 'cinematic') cinematicFrame(s);
+  else playFrame(s, dt, now, ctx);
+  prevPressed = s.pressed;
+}
 
-  if (buttons[7] && walk && now >= fireRumbleAt) { rumble(0.32, 45); fireRumbleAt = now + 120; }
-  if (edge(0) && !walk) rumble(0.55, 140);
-  prevButtons = buttons;
+// ---- device switching -------------------------------------------------------
+let mouseTravel = 0;
+let mouseTravelAt = 0;
+function installDeviceSwitching() {
+  window.addEventListener('keydown', (e) => { if (e.isTrusted) setInputDevice('kbm'); }, true);
+  window.addEventListener('mousemove', (e) => {
+    if (!e.isTrusted || inputDevice() !== 'pad') return;
+    const now = performance.now();
+    if (now - mouseTravelAt > 300) mouseTravel = 0;
+    mouseTravelAt = now;
+    mouseTravel += Math.abs(e.movementX) + Math.abs(e.movementY);
+    if (mouseTravel > 18) setInputDevice('kbm');
+  }, true);
+  window.addEventListener('wheel', (e) => { if (e.isTrusted) setInputDevice('kbm'); }, true);
+  // With the cursor hidden, the element it rests on must not light up when
+  // the layout moves under it.
+  for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter']) {
+    window.addEventListener(type, (e) => {
+      if (e.isTrusted && inputDevice() === 'pad') e.stopImmediatePropagation();
+    }, true);
+  }
+  // Focus moved by the controller is drawn; focus from a click is not.
+  document.addEventListener('focusin', (e) => {
+    if (inputDevice() === 'pad') e.target.classList?.add('pad-focus');
+  });
+  document.addEventListener('focusout', (e) => e.target.classList?.remove('pad-focus'));
+  window.addEventListener('gamepadconnected', (e) => {
+    lastStamp.set(e.gamepad.index, e.gamepad.timestamp);
+    window.dispatchEvent(new CustomEvent('pad-connection', { detail: { connected: true, family: familyOf(e.gamepad.id) } }));
+  });
+  window.addEventListener('gamepaddisconnected', (e) => {
+    lastStamp.delete(e.gamepad.index);
+    if (e.gamepad.index === activeIndex) activeIndex = -1;
+    releaseAll();
+    if (!activePad()) setInputDevice('kbm');
+    window.dispatchEvent(new CustomEvent('pad-connection', { detail: { connected: false } }));
+  });
+  window.addEventListener('blur', releaseAll);
+}
+
+function loadStyles() {
+  if (document.getElementById('gamepad-css')) return;
+  const link = document.createElement('link');
+  link.id = 'gamepad-css';
+  link.rel = 'stylesheet';
+  link.href = new URL('./gamepad.css', import.meta.url).href + (new URL(import.meta.url).search || '');
+  document.head.append(link);
 }
 
 let installed = false;
@@ -200,12 +711,9 @@ export function installGamepad({ canvas } = {}) {
   if (installed || typeof window === 'undefined' || !navigator.getGamepads) return;
   installed = true;
   if (canvas) gameCanvas = canvas;
+  loadStyles();
   installVirtualLock();
-  window.addEventListener('keydown', (e) => { if (e.isTrusted) setInputDevice('kbm'); }, true);
-  window.addEventListener('mousemove', (e) => {
-    if (e.isTrusted && Math.abs(e.movementX) + Math.abs(e.movementY) > 6) setInputDevice('kbm');
-  }, true);
-  window.addEventListener('gamepaddisconnected', () => { releaseAll(); if (!activePad()) setInputDevice('kbm'); });
-  window.addEventListener('blur', releaseAll);
+  installDeviceSwitching();
+  pad.haptic = hapticCue;
   requestAnimationFrame(frame);
 }

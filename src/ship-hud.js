@@ -1,6 +1,6 @@
 import { DRIVE } from './flight-drive.js';
 import { estimateCourse } from './flight-guidance.js';
-import { formatPrompt } from './key-glyphs.js';
+import { formatPrompt, keyText } from './key-glyphs.js';
 
 const GIANT_LAYERS = {
   haze: '上层薄雾', cloud: '主云层', storm: '下部对流', deep: '致密流体', core: '核心热流',
@@ -724,7 +724,7 @@ export class ShipHUD {
     const info = exitDistance !== null && speed > .5 && !(ctl.braking && exitDistance > stop)
       ? exitEstimate(exitDistance, speed, ctl)
       : ctl.atmosphereFactor > .01 || speed < 3 ? ''
-      : '  ·  ' + (ctl.braking ? ctl.stopTime.toFixed(1) + ' s' : 'X 制动') + '  ' + distance;
+      : '  ·  ' + (ctl.braking ? ctl.stopTime.toFixed(1) + ' s' : keyText('KeyX') + ' 制动') + '  ' + distance;
     const label = ctl.cruise && ctl.course && !hazard
       ? ctl.charge < 1 ? mode + '  ·  设定 ' + (ctl.setSpeed / 1000).toFixed(1) + ' km/s'
         : courseLabel(ctl, exitDistance, speed)

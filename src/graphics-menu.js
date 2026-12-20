@@ -6,6 +6,9 @@ import {
 import { gamePrefs } from './game-prefs.js';
 import { SAVES_ENABLED } from './game-save.js';
 import { ACTIONS, BINDABLE, keyLabel, rebind } from './input-remap.js';
+import { BUTTONS, CONTEXT_NAMES, FAMILY_NAMES, PAD_ACTIONS, actionLabel, buttonLabel, defaultPadLayout, padLayout, rebindPad } from './pad-bindings.js';
+import { inputDevice, onInputDevice, padFamily, padGlyph } from './key-glyphs.js';
+import { setPadCapture } from './gamepad.js';
 
 // The settings page. Graphics keep their own draft (a change there may need
 // a pipeline rebuild); player preferences preview live while the page is
@@ -40,12 +43,21 @@ const sections = {
     ['音量', 'audio.master', 'audio.music', 'audio.sfx', 'audio.radio', 'audio.ui'],
     ['行为', 'audio.muteUnfocused'],
   ],
-  controls: [
-    ['鼠标', 'controls.sensitivity', 'controls.invertFlightY', 'controls.invertWalkY'],
-    ['手柄', 'controls.gamepadLook', 'controls.vibration'],
-    ...ACTIONS.map(([title, rows]) => ['按键 · ' + title, ...rows.map(([code]) => 'bind.' + code)]),
-  ],
+  controls: [],
 };
+// Controls lead with the device in the player's hands.
+const MOUSE_SECTIONS = [
+  ['鼠标', 'controls.sensitivity', 'controls.invertFlightY', 'controls.invertWalkY'],
+  ...ACTIONS.map(([title, rows]) => ['按键 · ' + title, ...rows.map(([code]) => 'bind.' + code)]),
+];
+const PAD_SECTIONS = [
+  ['手柄', 'controls.gamepadLook', 'controls.padSteer', 'controls.padAimScale', 'controls.padDeadzone', 'controls.padSprint', 'controls.vibration'],
+  ...Object.keys(PAD_ACTIONS).map((context) => ['手柄 · ' + CONTEXT_NAMES[context],
+    ...PAD_ACTIONS[context].map(([action]) => 'padbind.' + context + '.' + action)]),
+];
+function controlSections() {
+  return inputDevice() === 'pad' ? [...PAD_SECTIONS, ...MOUSE_SECTIONS] : [...MOUSE_SECTIONS, ...PAD_SECTIONS];
+}
 
 const help = {
   quality: ['画质预设', 'canopy', 3, '自动推荐会根据图形设备选择起始画质。单独调整地形、植被或光照后，当前方案会标为自定义。'],
@@ -104,9 +116,17 @@ const PREFS = {
     '飞行转向、驾驶舱自由视角与步行视角共用此灵敏度。', '默认 100%'],
   'controls.invertFlightY': ['飞行反转 Y 轴', 'cycle', onOff, '开启后，鼠标前推时机头上仰，与飞行摇杆一致。'],
   'controls.invertWalkY': ['步行反转 Y 轴', 'cycle', onOff, '开启后，鼠标前推时视角向上。'],
-  'controls.gamepadLook': ['手柄视角灵敏度', 'slider', { min: 25, max: 300, step: 5, format: percent },
-    '右摇杆转动视角与飞行转向的速度。', '默认 100%'],
-  'controls.vibration': ['手柄震动', 'cycle', onOff, '开火、着陆冲击与脉冲冲刺时的震动反馈。'],
+  'controls.gamepadLook': ['视角灵敏度', 'slider', { min: 25, max: 300, step: 5, format: percent },
+    '右摇杆转动步行视角、驾驶舱自由视角与拍照镜头的速度。摇杆推到底并保持时，水平转向会逐渐加快。', '默认 100%'],
+  'controls.padSteer': ['飞行转向灵敏度', 'slider', { min: 25, max: 300, step: 5, format: percent },
+    '右摇杆偏转多少，飞船就以多快的角速度俯仰和偏航；松开即停止转动。调高后不必推到底也能全速转向。', '默认 100%'],
+  'controls.padAimScale': ['瞄准灵敏度', 'slider', { min: 25, max: 100, step: 5, format: percent },
+    '步行时按住瞄准，视角转动速度降为此比例，便于精确瞄准。', '默认 60%'],
+  'controls.padDeadzone': ['摇杆死区', 'slider', { min: 4, max: 30, step: 1, format: percent },
+    '忽略摇杆中心附近的微小偏移。旧手柄出现视角或飞船自行漂移时调高；调低能让轻推更灵敏。', '默认 10%'],
+  'controls.padSprint': ['奔跑方式', 'cycle', { values: ['toggle', 'hold'], labels: ['按一下', '按住'] },
+    '按一下：按下左摇杆开始奔跑，停下时自动结束。按住：只在按住时奔跑。'],
+  'controls.vibration': ['手柄震动', 'cycle', onOff, '开火、脉冲冲刺、着陆与跃迁时的震动反馈。'],
 };
 const ACTION_LABELS = Object.fromEntries(ACTIONS.flatMap(([, rows]) => rows));
 const getPath = (obj, path) => path.split('.').reduce((o, k) => o?.[k], obj);
@@ -116,6 +136,8 @@ const setPath = (obj, path, value) => {
 };
 const isPref = (key) => key in PREFS;
 const isBind = (key) => key.startsWith('bind.');
+const isPadBind = (key) => key.startsWith('padbind.');
+const padKey = (key) => key.split('.').slice(1);
 const PREF_GROUPS = { game: ['game', 'display'], audio: ['audio'], controls: ['controls'] };
 
 const wrap = (index, length) => (index + length) % length;
@@ -133,6 +155,7 @@ export class GraphicsMenu {
     this.submit = panel.querySelector('#graphics-settings-apply');
     this.guide = panel.querySelector('.gfx-guide');
     this.capturing = null;
+    this.padCapturing = null;
     panel.querySelector('#graphics-settings-close').onclick = () => this.cancel();
     panel.querySelector('#graphics-settings-default').onclick = () => this.reset();
     this.submit.onclick = () => this.save();
@@ -145,8 +168,17 @@ export class GraphicsMenu {
       if (row && this.current !== row) this.highlight(row);
     });
     panel.addEventListener('pointerdown', e => {
-      if (this.capturing && !e.target.closest('.gfx-row.capturing')) this.endCapture();
+      if ((this.capturing || this.padCapturing) && !e.target.closest('.gfx-row.capturing')) this.endCapture();
     });
+    // The controller in hand changes how the controls page is ordered and
+    // what its controller rows say.
+    const repaintControls = () => {
+      if (!this.isOpen || this.tab !== 'controls') return;
+      this.updatePadStatus();
+      this.refresh();
+    };
+    window.addEventListener('pad-connection', repaintControls);
+    onInputDevice(repaintControls);
     this.list.addEventListener('focusin', e => this.highlight(e.target.closest('[data-setting]')));
   }
 
@@ -248,7 +280,7 @@ export class GraphicsMenu {
 
   step(row, direction) {
     const key = row.dataset.setting;
-    if (isBind(key)) return;
+    if (isBind(key) || isPadBind(key)) return;
     if (row.dataset.kind === 'slider') {
       const { min, max, step } = this.sliderSpec(key);
       this.change(key, Math.max(min, Math.min(max, this.sliderValue(key) + direction * step)));
@@ -270,14 +302,22 @@ export class GraphicsMenu {
     this.panel.classList.toggle('gfx-graphics-tab', GRAPHICS_TABS.has(tab));
     this.list.replaceChildren();
     let index = 0;
-    for (const [title, ...keys] of sections[tab]) {
+    if (tab === 'controls') {
+      this.padStatus = document.createElement('p');
+      this.padStatus.className = 'gfx-pad-status';
+      this.padStatus.innerHTML = '<i></i><span></span>';
+      this.list.append(this.padStatus);
+      this.updatePadStatus();
+    }
+    for (const [title, ...keys] of tab === 'controls' ? controlSections() : sections[tab]) {
       const shown = keys.filter(key => this.webgpu || !['fsr', 'method', 'sharpness', 'lighting', 'reflections', 'lod', 'treeReach', 'shrubs'].includes(key));
       if (!shown.length) continue;
       const heading = document.createElement('h3');
       heading.textContent = title;
       this.list.append(heading);
       for (const key of shown) {
-        const kind = isBind(key) ? 'bind' : (key === 'sharpness' || PREFS[key]?.[1] === 'slider') ? 'slider' : 'cycle';
+        const kind = isBind(key) ? 'bind' : isPadBind(key) ? 'padbind'
+          : (key === 'sharpness' || PREFS[key]?.[1] === 'slider') ? 'slider' : 'cycle';
         const row = document.createElement(kind === 'slider' ? 'label' : 'button');
         row.dataset.setting = key;
         row.dataset.kind = kind;
@@ -286,6 +326,7 @@ export class GraphicsMenu {
         row.innerHTML = '<span></span>' + (kind === 'slider'
           ? '<input type="range"><output></output>'
           : kind === 'bind' ? '<b class="gfx-bind"><kbd></kbd></b>'
+            : kind === 'padbind' ? '<b class="gfx-bind"></b>'
             : '<i></i><strong></strong><i></i>');
         row.firstChild.textContent = this.label(key);
         if (kind === 'slider') {
@@ -298,6 +339,9 @@ export class GraphicsMenu {
         } else if (kind === 'bind') {
           row.type = 'button';
           row.onclick = () => this.beginCapture(row);
+        } else if (kind === 'padbind') {
+          row.type = 'button';
+          row.onclick = () => this.beginPadCapture(row);
         } else {
           row.type = 'button';
           row.onclick = e => this.step(row, e.target === row.children[1] ? -1 : 1);
@@ -313,6 +357,7 @@ export class GraphicsMenu {
 
   label(key) {
     if (isBind(key)) return ACTION_LABELS[key.slice(5)];
+    if (isPadBind(key)) return actionLabel(...padKey(key));
     if (isPref(key)) return PREFS[key][0];
     return this.copy[key][0];
   }
@@ -330,7 +375,53 @@ export class GraphicsMenu {
     this.sound('ui_click');
   }
 
+  updatePadStatus() {
+    const el = this.padStatus;
+    if (!el?.isConnected) return;
+    const pads = [...(navigator.getGamepads?.() || [])].filter(p => p?.connected);
+    el.classList.toggle('is-connected', pads.length > 0);
+    el.lastChild.textContent = pads.length
+      ? '手柄已连接 · ' + FAMILY_NAMES[padFamily()] + (inputDevice() === 'pad' ? ' · 正在使用' : ' · 按任意按键切换')
+      : '未检测到手柄 · 连接后按任意按键';
+  }
+
+  padBound(context, action) {
+    return padLayout(this.prefs.controls.padBindings, context)[action];
+  }
+
+  beginPadCapture(row) {
+    this.endCapture();
+    const [context, action] = padKey(row.dataset.setting);
+    this.padCapturing = { context, action };
+    row.classList.add('capturing');
+    row.querySelector('.gfx-bind').textContent = '按下手柄按键';
+    this.note.textContent = '菜单键或 Esc 取消';
+    this.sound('ui_click');
+    setPadCapture(index => this.padCapture(index));
+  }
+
+  padCapture(index) {
+    const button = BUTTONS[index];
+    if (!this.padCapturing || button === 'HOME') return;
+    if (button === 'MENU') { this.sound('ui_click'); this.endCapture(); return; }
+    const { context, action } = this.padCapturing;
+    const before = this.padBound(context, action);
+    const { bindings, swapped } = rebindPad(this.prefs.controls.padBindings, context, action, button);
+    this.prefs.controls.padBindings = bindings;
+    this.endCapture();
+    this.sound('ui_click');
+    if (swapped && before !== button) {
+      this.note.textContent = `已与「${actionLabel(context, swapped)}」互换为 ${buttonLabel(before, padFamily())}`;
+    }
+  }
+
   endCapture() {
+    if (this.padCapturing) {
+      this.padCapturing = null;
+      setPadCapture(null);
+      for (const row of this.list.querySelectorAll('.capturing')) row.classList.remove('capturing');
+      this.refresh();
+    }
     if (!this.capturing) return;
     this.capturing = null;
     for (const row of this.list.querySelectorAll('.capturing')) row.classList.remove('capturing');
@@ -377,9 +468,17 @@ export class GraphicsMenu {
     for (const row of this.list.querySelectorAll('.gfx-row')) row.classList.toggle('selected', row === this.current);
     const guide = this.guide;
     guide.scrollTop = 0;
-    if (isPref(key) || isBind(key)) {
+    if (isPref(key) || isBind(key) || isPadBind(key)) {
       let title, description, tip;
-      if (isBind(key)) {
+      if (isPadBind(key)) {
+        const [context, action] = padKey(key);
+        const family = padFamily();
+        const fallback = defaultPadLayout(context)[action];
+        const bound = this.padBound(context, action);
+        title = actionLabel(context, action);
+        description = `${CONTEXT_NAMES[context]}时生效。选中后按 ${buttonLabel('A', family)}，再按下新的手柄按键；若该按键已被${CONTEXT_NAMES[context]}的其他动作使用，两项会互换。菜单键保留给暂停。`;
+        tip = '默认按键   /   ' + buttonLabel(fallback, family) + (bound !== fallback ? '\n当前按键   /   ' + buttonLabel(bound, family) : '');
+      } else if (isBind(key)) {
         const code = key.slice(5);
         title = ACTION_LABELS[code];
         description = 'Enter 或点击后按下新按键。若新按键已被占用，两项会互换，不会留下空位。';
@@ -425,6 +524,13 @@ export class GraphicsMenu {
         const code = key.slice(5);
         if (this.capturing !== code) row.querySelector('kbd').textContent = keyLabel(this.boundCode(code));
         row.toggleAttribute('data-custom', this.boundCode(code) !== code);
+        continue;
+      }
+      if (isPadBind(key)) {
+        const [context, action] = padKey(key);
+        const bound = this.padBound(context, action);
+        if (!row.classList.contains('capturing')) row.querySelector('.gfx-bind').innerHTML = padGlyph(bound);
+        row.toggleAttribute('data-custom', bound !== defaultPadLayout(context)[action]);
         continue;
       }
       const disabled = (key === 'target' && (d.adaptive === 'off' || (!this.webgpu && d.adaptive === 'resolution')))
@@ -501,6 +607,11 @@ export class GraphicsMenu {
 
   key(e) {
     if (this.capturing) return this.capture(e);
+    if (this.padCapturing) {
+      e.preventDefault();
+      if (e.code === 'Escape' && !e.repeat) { this.sound('ui_click'); this.endCapture(); }
+      return;
+    }
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     if (this.comparison.dialog.open) return this.comparison.key(e);
     if (e.code === 'KeyV' && !e.repeat && GRAPHICS_TABS.has(this.tab)) {
