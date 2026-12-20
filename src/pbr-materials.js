@@ -24,7 +24,7 @@ const PROFILE_ALIASES = Object.freeze({
 
 let sharedPbrEnvironment = null;
 
-export function setSharedPbrEnvironment(environment, root = null) {
+export function setSharedPbrEnvironment(environment, root = null, previous = undefined) {
   sharedPbrEnvironment = environment || null;
   root?.traverse?.((object) => {
     if (!object.material) return;
@@ -32,6 +32,8 @@ export function setSharedPbrEnvironment(environment, root = null) {
     for (const material of materials) {
       if (!material?.userData?.sharedPbrEnvironment
         || material.envMap === sharedPbrEnvironment) continue;
+      // When swapping a sky, leave materials using a local probe alone.
+      if (previous !== undefined && material.envMap !== previous) continue;
       material.envMap = sharedPbrEnvironment;
       material.needsUpdate = true;
     }

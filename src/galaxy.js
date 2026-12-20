@@ -15,10 +15,11 @@ import { buildGalaxyBackdrop, CELL, flightCatalog, GalaxyCatalog, HOME_SYSTEM_ID
 import { buildCivilizationSites, civilizationSitesForSystem } from './civilization.js';
 import { ArtificialHabitat, createCivilizationVisual, disposeCivilizationVisual } from './artificial-sites.js';
 import { portEntriesFor } from './station/registry.js';
-import { applySystemBodyTuning } from './world-config.js';
+import { applySystemBodyTuning, getGalaxyConfig } from './world-config.js';
 import { lightFadeEnd, DISK_FADE_WIDTH, LIGHT_FADE_WIDTH, inBodyEncounter } from './universe-scale.js';
 import { adaptedStellarRgb, buildStellarLightField, moveStellarLightField, referenceStellarTemperature } from './stellar-radiometry.js';
 import { SpaceRadiance } from './space-radiance.js';
+import { GalacticSky } from './galactic-sky.js';
 import { buildStarflowGeometry, makeStarflowBackdropMaterial, makeStarflowStarMaterial } from './starflow.js';
 import { webgpuPort } from './webgpu/registry.js';
 
@@ -163,6 +164,12 @@ export class Universe {
     }] : [];
 
     this.homeStar = this.catalogStarById.get(HOME_SYSTEM_ID);
+    this.catalogBackdrop = this.backdropMesh.geometry;
+    const published = getGalaxyConfig();
+    if (this.spaceRadiance && galaxyId === published.id && seedStr === published.seed) {
+      const limit = spaceRadianceResolution <= 512 ? 4096 : 8192;
+      this.galacticSky = new GalacticSky(this.catalog, Math.min(renderer.capabilities.maxTextureSize, limit));
+    }
     this.system = null;
     this.fadingSystem = null;          // the system being left behind
     // Initial home-system bodies materialize behind the loading screen; keeping
@@ -473,6 +480,7 @@ export class Universe {
     // fade — an additive plane viewed edge-on concentrates into a hard
     // bright line slicing the sky
     const dim = 1 - (this._starDim || 0);
+    if (!this.nebulas.visible) return;
     for (const n of this.nebulas.children) {
       if (n.userData.baseOp === undefined) n.userData.baseOp = n.material.opacity;
       let k = 1;
@@ -503,6 +511,25 @@ export class Universe {
     this._starDim = f;
   }
 
+  // Resolve the panorama and the point field together, after the final
+  // camera pose (including a free photo camera), before the world draw.
+  updateSky(camera, origin, dt, transitSky) {
+    const sky = this.galacticSky;
+    if (!sky) return transitSky;
+    const view = sky.select(this.system.star);
+    if (view !== this.skyView) {
+      this.skyView = view;
+      this.backdropMesh.geometry = view?.stars || this.catalogBackdrop;
+      this.nebulas.visible = !view;
+      this.spaceRadiance.setSkyView(view);
+    }
+    if (!view) return transitSky;
+    const gain = sky.adapt(camera, origin, this.system, dt);
+    this.spaceRadiance.setDimming(1 - (1 - this._starDim) * gain * transitSky);
+    // Resolved stars stay visible a little longer than the diffuse band.
+    return transitSky * Math.pow(gain, .82);
+  }
+
   dispose() {
     if (this.fadingSystem) this.fadingSystem.dispose();
     this.fadingSystem = null;
@@ -513,7 +540,8 @@ export class Universe {
       this.nearStarsMesh.geometry.dispose();
     }
     if (this.starMaterial) this.starMaterial.dispose();
-    if (this.backdropMesh) this.backdropMesh.geometry.dispose();
+    this.catalogBackdrop.dispose();
+    this.galacticSky?.dispose();
     if (this.backdropMaterial) this.backdropMaterial.dispose();
     const seenTex = new Set();
     for (const n of this.nebulas.children) {

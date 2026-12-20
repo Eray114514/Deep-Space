@@ -192,6 +192,11 @@ export class SpaceRadiance {
       uniforms: {
         uMap: { value: this.texture },
         uDim: { value: 0 },
+        uSkyMode: { value: 0 },
+        uLight: { value: this.texture },
+        uCap: { value: this.texture },
+        uPhase: { value: 0 },
+        uHalo: { value: 0 },
       },
       vertexShader: /* glsl */`
         varying vec3 vDirection;
@@ -202,15 +207,54 @@ export class SpaceRadiance {
       fragmentShader: /* glsl */`
         uniform sampler2D uMap;
         uniform float uDim;
+        uniform float uSkyMode;
+        uniform sampler2D uLight;
+        uniform sampler2D uCap;
+        uniform float uPhase;
+        uniform float uHalo;
         varying vec3 vDirection;
         const float RECIP_PI = 0.31830988618;
         const float RECIP_PI2 = 0.15915494309;
+        vec3 plate(vec2 uv) {
+          // Choose the short derivative across the longitude seam.
+          vec2 dx = dFdx(uv), dy = dFdy(uv);
+          dx.x -= floor(dx.x + .5);
+          dy.x -= floor(dy.x + .5);
+          return textureGrad(uMap, uv, dx, dy).rgb;
+        }
         void main() {
           vec3 dir = normalize(vDirection);
           vec2 uv = vec2(atan(dir.z, dir.x) * RECIP_PI2 + 0.5,
             asin(clamp(dir.y, -1.0, 1.0)) * RECIP_PI + 0.5);
-          vec3 radiance = texture2D(uMap, uv).rgb * (1.0 - uDim);
-          gl_FragColor = vec4(radiance, 1.0);
+          vec3 radiance;
+          if (uSkyMode < .5) {
+            radiance = plate(uv);
+          } else if (uSkyMode < 1.5) {
+            vec3 c = plate(vec2(uv.x, (uv.y - .5) * (8.0 / 3.0) + .5));
+            radiance = c * c * .25;
+          } else {
+            vec4 light = textureLod(uLight, uv, 0.0);
+            float lat = (uv.y - .5) / RECIP_PI + light.a;
+            float warp = .07 * (dir.z * cos(13.0 * uPhase) + dir.x * sin(13.0 * uPhase));
+            float v = .5 + .85 * (lat + warp * .48);
+            float w = .5 - .92 * (lat - warp - .06);
+            vec3 a = plate(vec2(uv.x + uPhase, v));
+            vec3 b = plate(vec2(uv.x - uPhase * .71 + .24, w));
+            // Neutral plate exposure is 0.012, encoded as sqrt(4 * L).
+            // Two independently moving sheets soften edge-on extinction
+            // when the observer can look down on the spiral arms.
+            vec3 dust = mix(a, b, .24 + uHalo * .28) / vec3(.209, .225, .238);
+            // Stereographic caps preserve point shapes at both poles.
+            float spin = uPhase * 6.2831853;
+            vec2 p = dir.xz * (.497 / (1.0 + abs(dir.y)));
+            vec2 capUV = vec2(p.x * cos(spin) - p.y * sin(spin), p.x * sin(spin) + p.y * cos(spin));
+            vec3 cap = texture2D(uCap, .5 + capUV).rgb / vec3(.209, .225, .238);
+            float blend = max(.94 * uHalo, smoothstep(.19, .41, abs(lat)));
+            dust = mix(dust, cap, blend);
+            radiance = light.rgb * dust * dust;
+          }
+          if (uSkyMode > .5) radiance += vec3(.00016, .0002, .00032);
+          gl_FragColor = vec4(radiance * (1.0 - uDim), 1.0);
         }`,
       side: THREE.BackSide,
       depthWrite: false,
@@ -231,12 +275,76 @@ export class SpaceRadiance {
     this.material.uniforms.uDim.value = THREE.MathUtils.clamp(value, 0, 1);
   }
 
+  setSkyView(view) {
+    const u = this.material.uniforms;
+    this.view = view;
+    u.uSkyMode.value = view?.light ? 2 : view ? 1 : 0;
+    u.uMap.value = view?.map || this.texture;
+    if (view?.light) {
+      const { data, width, height, phase, halo } = view.light;
+      this.columns ||= toHalfTexture(view.light);
+      const image = this.columns.image;
+      for (let i = 0; i < width * height * 4; i++) image.data[i] = THREE.DataUtils.toHalfFloat(data[i]);
+      this.columns.needsUpdate = true;
+      u.uLight.value = this.columns;
+      u.uCap.value = view.cap;
+      u.uPhase.value = phase;
+      u.uHalo.value = halo;
+    }
+  }
+
+  // Generate at most one probe per arrival in the admitted preparation
+  // pass. WebGPU can refresh the target in place. WebGL only re-sizes its
+  // shared scratch surfaces on allocation, and the outdoor probe may have
+  // used another size since the last jump. Keep one old target for late draws.
+  prepareEnvironment(renderer) {
+    if (!this.view) return this.environmentMap;
+    if (this.view.light) {
+      if (this.probeId !== this.view.id) {
+        const source = toHalfTexture(this.view.light, 1.85, .0022);
+        const reusable = renderer.isWebGPURenderer ? this.discTarget : null;
+        let next;
+        try { next = getSharedPmremGenerator(renderer).fromEquirectangular(source, reusable); }
+        finally { source.dispose(); }
+        if (!reusable) {
+          this.retiredDiscTarget?.dispose();
+          this.retiredDiscTarget = this.discTarget;
+        }
+        this.discTarget = next;
+        this.discTarget.texture.name = 'galactic-disc-pmrem';
+        this.probeId = this.view.id;
+      }
+      return this.discTarget.texture;
+    }
+    if (!this.homeTarget) {
+      const { width, height } = this.texture.image;
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      const h = height * 3 / 8;
+      ctx.drawImage(this.material.uniforms.uMap.value.image, 0, (height - h) / 2, width, h);
+      const pixels = ctx.getImageData(0, 0, width, height).data;
+      const data = new Float32Array(pixels.length);
+      for (let i = 0; i < pixels.length; i++) data[i] = .25 * (pixels[i] / 255) ** 2;
+      const source = toHalfTexture({ data, width, height }, 2.4, .0022);
+      try { this.homeTarget = getSharedPmremGenerator(renderer).fromEquirectangular(source); }
+      finally { source.dispose(); }
+      this.homeTarget.texture.name = 'home-spur-pmrem';
+    }
+    return this.homeTarget.texture;
+  }
+
   setVisible(value) { this.mesh.visible = Boolean(value); }
 
   dispose() {
     this.mesh.geometry.dispose();
     this.material.dispose();
     this.texture.dispose();
+    this.homeTarget?.dispose();
+    this.discTarget?.dispose();
+    this.retiredDiscTarget?.dispose();
+    this.columns?.dispose();
     this.environmentTarget.dispose();
   }
 }

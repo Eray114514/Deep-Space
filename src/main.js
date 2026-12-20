@@ -2377,7 +2377,6 @@ function applyTransitVisuals(dt = 1 / 60) {
     streak: speed * .012,
     bend: conduitBend,
   });
-  starflowUniforms.uSky.value = ch.sky ?? 1;
   transitInverseView.copy(camera.quaternion).invert();
   transitAxisView.copy(transitAxisWorld).applyQuaternion(transitInverseView).normalize();
   starflowUniforms.uFlowAxis.value.copy(transitAxisView);
@@ -5729,6 +5728,7 @@ function prepareWarpDestination(route) {
   disposePreparedWarpSystem();
   if (!route?.star || route.star.id === universe.system?.star?.id) return;
   const token = warpPreparationToken;
+  universe.galacticSky?.prepare(route.star);
   const prepared = new StarSystem(universe, route.star, {
     deferred: true,
     fadeInPlanets: false,
@@ -6660,6 +6660,7 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
   ui.beginWarpPower();
   cancelPulseBurst();
   setState('warp');
+  universe.galacticSky?.prepare(star);
   warpRevealBody = null;
   warpRevealCameraOffset = null;
   warpRevealActive = false;
@@ -9278,6 +9279,7 @@ function updateFrame(rafTs) {
       catch (error) { stopTracking(); ui.setHint(error.message,true); }
     }
   }
+  starflowUniforms.uSky.value = universe.updateSky(camera, nav.pos, realDt, transitChannels.sky ?? 1);
   const outputHeight = window.innerHeight * computeCeilingDpr();
   ship.chooseHull(camera, outputHeight);
   if (geometryPages.pages.size) geometryPages.update(camera, outputHeight);
