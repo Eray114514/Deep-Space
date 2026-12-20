@@ -1,0 +1,86 @@
+/* Controller-only overlays (pad-ui.js): quick wheel, hold ring, notice.
+   HUD language: cold white strokes over the world, a dark halo for
+   legibility, a local radial shade instead of a plate. */
+
+.pad-wheel {
+  --wheel-ink: #e9eef0;
+  --wheel-dim: rgba(220, 232, 236, .55);
+  --wheel-halo: 0 0 2px rgba(0, 8, 12, .92), 0 0 6px rgba(0, 8, 12, .62), 0 1px 14px rgba(0, 8, 12, .42);
+  position: fixed; inset: 0; z-index: 60; pointer-events: none;
+  display: grid; place-items: center; align-content: center; gap: 14px;
+  font-family: var(--font-hud, 'Barlow Semi Condensed', sans-serif);
+  color: var(--wheel-ink); text-shadow: var(--wheel-halo);
+  opacity: 0; visibility: hidden;
+  transition: opacity .12s ease, visibility 0s .12s;
+}
+.pad-wheel.is-open { opacity: 1; visibility: visible; transition: opacity .1s ease, visibility 0s; }
+.pad-wheel::before {
+  content: ''; position: absolute; left: 50%; top: 50%; width: 760px; height: 760px;
+  translate: -50% -50%; border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(0, 6, 10, .62), rgba(0, 6, 10, .38) 62%, transparent);
+}
+.pad-wheel > * { position: relative; }
+.pad-wheel-ring { width: 368px; height: 368px; position: relative; transform: scale(.94); transition: transform .14s var(--ease-out, ease-out); }
+.pad-wheel.is-open .pad-wheel-ring { transform: none; }
+.pad-wheel-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.pad-wheel-slot {
+  fill: rgba(233, 238, 240, .035); stroke: rgba(233, 238, 240, .34); stroke-width: 1.2;
+  transition: fill .08s, stroke .08s;
+}
+.pad-wheel-slot.is-active { stroke: rgba(236, 232, 212, .7); }
+.pad-wheel-slot.is-selected { fill: rgba(233, 238, 240, .9); stroke: #fff; }
+.pad-wheel-slot.is-disabled { fill: transparent; stroke-dasharray: 3 4; stroke: rgba(233, 238, 240, .2); }
+.pad-wheel-label {
+  position: absolute; translate: -50% -50%; width: 104px; text-align: center;
+  display: grid; gap: 1px; line-height: 1.15;
+}
+.pad-wheel-label b { font-weight: 600; font-size: 15px; letter-spacing: .04em; white-space: nowrap; }
+.pad-wheel-label span { font-size: 12px; letter-spacing: .08em; color: var(--wheel-dim); font-variant-numeric: tabular-nums; }
+.pad-wheel-label.is-active b::after { content: ''; display: block; width: 18px; height: 1.5px; margin: 3px auto 0; background: #ece8d4; }
+.pad-wheel-label.is-selected { color: #0f1113; text-shadow: none; }
+.pad-wheel-label.is-selected span { color: rgba(15, 17, 19, .62); }
+.pad-wheel-label.is-selected.is-active b::after { background: #0f1113; }
+.pad-wheel-label.is-disabled { opacity: .38; }
+.pad-wheel-centre {
+  position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: 160px;
+  display: grid; gap: 4px; text-align: center;
+}
+.pad-wheel-centre b { font-size: 19px; font-weight: 600; letter-spacing: .05em; }
+.pad-wheel-centre span { font-size: 12px; letter-spacing: .1em; color: var(--wheel-dim); }
+.pad-wheel-tabs { display: flex; gap: 18px; font-size: 13px; letter-spacing: .22em; color: var(--wheel-dim); }
+.pad-wheel-tabs:empty, .pad-wheel-foot:empty { display: none; }
+.pad-wheel-tabs .is-current { color: var(--wheel-ink); box-shadow: 0 1.5px 0 currentColor; padding-bottom: 3px; }
+.pad-wheel-foot { font-size: 12px; letter-spacing: .14em; color: var(--wheel-dim); display: flex; align-items: center; gap: 6px; }
+
+/* Hold-to-confirm ring, just under the crosshair. */
+.pad-hold {
+  position: fixed; left: 50%; top: calc(50% + 58px); translate: -50% 0; z-index: 59; pointer-events: none;
+  display: flex; align-items: center; gap: 10px;
+  font: 600 13px/1 var(--font-hud, 'Barlow Semi Condensed', sans-serif); letter-spacing: .14em;
+  color: #e9eef0; text-shadow: 0 0 2px rgba(0, 8, 12, .92), 0 0 6px rgba(0, 8, 12, .62);
+  opacity: 0; transition: opacity .1s;
+}
+.pad-hold.is-open { opacity: 1; }
+.pad-hold i {
+  width: 22px; height: 22px; border-radius: 50%;
+  background: conic-gradient(#e9eef0 var(--p, 0%), rgba(233, 238, 240, .18) 0);
+  -webkit-mask: radial-gradient(closest-side, transparent 68%, #000 70%);
+  mask: radial-gradient(closest-side, transparent 68%, #000 70%);
+  filter: drop-shadow(0 0 2px rgba(0, 8, 12, .9));
+}
+
+/* One-line notice (controller lost and similar), menu language. */
+.pad-toast {
+  position: fixed; left: 50%; top: 18vh; translate: -50% 0; z-index: 400; pointer-events: none;
+  padding: 10px 18px; background: var(--menu-plate, rgba(17, 19, 21, .94));
+  border-top: 1px solid var(--menu-line-strong, rgba(255, 255, 255, .22));
+  color: var(--menu-ink, #e8eaeb); font: 500 14px/1.4 var(--font-ui, sans-serif); letter-spacing: .06em;
+  opacity: 0; transition: opacity .18s;
+}
+.pad-toast.is-open { opacity: 1; }
+
+/* Settings descriptions may carry line breaks (button presets). */
+.gfx-guide > p { white-space: pre-line; }
+
+/* The star map search field is typed; with a controller it is hidden. */
+body.input-gamepad .searchField:has(#sm-search) { display: none !important; }

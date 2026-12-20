@@ -47,42 +47,75 @@ export function buttonShape(button) {
 export const LMB = 0;
 export const RMB = 2;
 
-// [action, default code, default button, label]
+// [action, default code, default button, label]. Every assignable button
+// does exactly one thing per context. Codes that are not keys: WHEEL opens
+// the quick wheel, SWAP returns to the previous weapon. The flight throttle
+// and reverse are analog on a trigger and full on any other button.
+export const WHEEL = 'PadWheel';
+export const SWAP = 'PadSwap';
+export const ANALOG_ACTIONS = new Set(['flight.throttle', 'flight.reverse']);
+// Default codes the quick wheel also offers (pad-wheel-items.js): a prompt
+// for one with no button of its own names the wheel button.
+export const WHEEL_CODES = new Set(['KeyT', 'KeyE', 'KeyM', 'KeyN', 'KeyK', 'KeyP', 'KeyH', 'KeyG', 'KeyX', 'KeyV',
+  'KeyL', 'BracketLeft', 'BracketRight', 'Backspace']);
 export const PAD_ACTIONS = {
   flight: [
-    ['ascend', 'KeyR', 'A', '上升'],
-    ['descend', 'KeyC', 'B', '下降'],
-    ['interact', 'KeyF', 'X', '交互 / 起身'],
-    ['view', 'KeyV', 'Y', '切换视角'],
-    ['rollLeft', 'KeyQ', 'LB', '左滚转'],
-    ['rollRight', 'KeyE', 'RB', '右滚转'],
-    ['boost', 'ShiftLeft', 'LT', '加力（按住再按着陆 = 定高悬停）'],
-    ['fire', LMB, 'RT', '开火'],
-    ['pulse', 'Space', 'LS', '脉冲冲刺 / 点火起飞'],
-    ['freeLook', 'KeyZ', 'RS', '按住自由视角'],
+    ['throttle', 'KeyW', 'RT', '油门（扳机按多深推多大）'],
+    ['reverse', 'KeyS', 'LT', '刹车 / 反推'],
+    ['fire', LMB, 'RB', '开火'],
+    ['boost', 'ShiftLeft', 'LS', '助推'],
+    ['freeLook', 'KeyZ', 'RS', '按住自由视角（双击锁定）'],
+    ['interact', 'KeyF', 'A', '交互 / 起身'],
+    ['pulse', 'Space', 'Y', '脉冲冲刺 / 点火起飞'],
+    ['land', 'KeyL', 'X', '自动着陆 / 停靠（按住 = 悬停跳伞）'],
+    ['view', 'KeyV', 'B', '切换视角'],
     ['cruise', 'KeyG', 'UP', '高速航行'],
-    ['brake', 'KeyX', 'DOWN', '制动至停'],
-    ['land', 'KeyL', 'RIGHT', '自动着陆'],
+    ['brake', 'KeyX', 'DOWN', '紧急制动'],
     ['radio', 'KeyN', 'LEFT', '舰载电台'],
-    ['map', 'KeyM', 'VIEW', '银河星图'],
+    ['radioNext', 'BracketRight', 'RIGHT', '电台下一首'],
+    ['map', 'KeyM', 'VIEW', '银河星图（按住：能量分配、镜头缩放）'],
+    ['wheel', WHEEL, 'LB', '快捷轮盘（按住）'],
   ],
   foot: [
-    ['jump', 'Space', 'A', '跳跃 / 开伞'],
+    ['interact', 'KeyF', 'A', '交互 / 入座'],
+    ['jump', 'Space', 'Y', '跳跃 / 开伞'],
     ['crouch', 'KeyC', 'B', '蹲伏 / 滑铲'],
-    ['interact', 'KeyF', 'X', '交互 / 入座'],
-    ['weapon', 'KeyQ', 'Y', '切换武器'],
-    ['holster', 'KeyG', 'LB', '收起武器'],
-    ['reload', 'KeyR', 'RB', '换弹'],
+    ['reload', 'KeyR', 'X', '换弹'],
+    ['grenade', 'KeyQ', 'RB', '投掷手雷'],
     ['aim', RMB, 'LT', '瞄准'],
     ['fire', LMB, 'RT', '开火'],
     ['sprint', 'ShiftLeft', 'LS', '奔跑'],
-    ['radio', 'KeyN', 'UP', '舰载电台'],
-    ['recall', 'KeyT', 'DOWN', '召回飞船'],
-    ['door', 'KeyE', 'RIGHT', '开关尾舱门'],
-    ['hud', 'KeyH', 'LEFT', '隐藏界面'],
-    ['map', 'KeyM', 'VIEW', '银河星图'],
+    ['swap', SWAP, 'RS', '切回上一把武器'],
+    ['recall', 'KeyT', 'UP', '召回飞船'],
+    ['holster', 'KeyG', 'DOWN', '收起武器'],
+    ['door', 'KeyE', 'LEFT', '开关尾舱门'],
+    ['hud', 'KeyH', 'RIGHT', '隐藏界面'],
+    ['map', 'KeyM', 'VIEW', '银河星图（按住：镜头缩放）'],
+    ['wheel', WHEEL, 'LB', '快捷轮盘（按住）'],
   ],
 };
+
+// Whole-layout presets. "standard": A is confirm and interact everywhere,
+// Y (the top button) jumps. "classic": A jumps, X interacts and, with
+// nothing to interact with, reloads.
+export const PAD_PRESETS = {
+  standard: { label: 'A 交互 · Y 跳跃', bindings: {}, interactReload: false },
+  classic: {
+    label: 'A 跳跃 · X 交互',
+    bindings: {
+      'foot.jump': 'A', 'foot.interact': 'X', 'foot.swap': 'Y', 'foot.reload': 'RS',
+      'flight.pulse': 'A', 'flight.interact': 'Y',
+    },
+    interactReload: true,
+  },
+};
+export function presetOf(bindings) {
+  const want = JSON.stringify(Object.entries(bindings || {}).sort());
+  for (const [id, preset] of Object.entries(PAD_PRESETS)) {
+    if (JSON.stringify(Object.entries(preset.bindings).sort()) === want) return id;
+  }
+  return 'custom';
+}
 export const CONTEXT_NAMES = { flight: '驾驶', foot: '步行' };
 
 export function defaultPadLayout(context) {
@@ -90,11 +123,16 @@ export function defaultPadLayout(context) {
 }
 
 // The saved layout is a diff from the defaults: { 'flight.pulse': 'RS', ... }.
+// Each entry is applied as a swap, so a stale or partial diff (an older
+// layout's actions) can never put two actions on one button.
 export function padLayout(bindings, context) {
   const layout = defaultPadLayout(context);
   for (const [key, button] of Object.entries(bindings || {})) {
     const [ctx, action] = key.split('.');
-    if (ctx === context && action in layout && ASSIGNABLE.includes(button)) layout[action] = button;
+    if (ctx !== context || !(action in layout) || !ASSIGNABLE.includes(button)) continue;
+    const holder = Object.keys(layout).find((a) => a !== action && layout[a] === button);
+    if (holder) layout[holder] = layout[action];
+    layout[action] = button;
   }
   return layout;
 }
@@ -121,8 +159,8 @@ export function actionLabel(context, action) {
 // Default code (or mouse button) -> the button that sends it in a context.
 // Prompts written for the keyboard name codes; this finds their button.
 const ALIASES = {
-  flight: { [RMB]: 'ShiftLeft', ShiftRight: 'ShiftLeft' },
-  foot: { ShiftRight: 'ShiftLeft' },
+  flight: { [RMB]: 'ShiftLeft', ShiftRight: 'ShiftLeft', Tab: 'KeyM' },
+  foot: { ShiftRight: 'ShiftLeft', ControlLeft: 'KeyC', Tab: 'KeyM' },
 };
 export function buttonForCode(code, context, bindings) {
   const table = PAD_ACTIONS[context];

@@ -5,6 +5,29 @@
 //   repeat-one modes, volume/mute, hi-fi/cabin EQ, live spectrum, playlist & lyrics.
 
 import { formatRadioTime } from './radio.js';
+import { inputDevice, onInputDevice, padGlyph } from './key-glyphs.js';
+import { BUTTON_INDEX as I, buttonLabel } from './pad-bindings.js';
+import { pad as padState, registerPadSurface } from './pad-state.js';
+
+// Controller buttons the drawer answers itself (src/gamepad.js hands it the
+// pad while it is the topmost menu). MENU stays with the generic layer, which
+// sends Escape and so closes the drawer like the keyboard does.
+const PAD_OWNED = [I.A, I.B, I.X, I.Y, I.LB, I.RB, I.LT, I.RT, I.VIEW, I.LS, I.RS, I.UP, I.DOWN, I.LEFT, I.RIGHT];
+const STICK_ON = 0.55;
+const STICK_OFF = 0.38;
+
+// One step on press, then a repeat that speeds up while held.
+function padRepeater() {
+  let dir = 0, next = 0, count = 0;
+  return (d, now) => {
+    if (!d) { dir = 0; return 0; }
+    if (d !== dir) { dir = d; next = now + 340; count = 0; return d; }
+    if (now < next) return 0;
+    count++;
+    next = now + Math.max(55, 120 - count * 10);
+    return d;
+  };
+}
 
 const MODE_META = {
   shuffle: { label: '随机', hint: '随机不重复轮播' },
@@ -63,10 +86,25 @@ export class ShipRadioUI {
     this._lastRenderedLyricsKey = null;
     this._disposed = false;
 
+    this._padV = padRepeater();
+    this._padH = padRepeater();
+    this._padStickY = 0;
+    this._padScroll = 0;
+    this._padVolume = null;
+
     this._mountDom();
     document.body.classList.add('radio-unavailable');
     this._bindEvents();
     this._unsubscribe = this.radio.subscribe((state, kind, detail) => this._onRadioUpdate(state, kind, detail));
+    this._renderPadLegend();
+    this._unsubscribeDevice = onInputDevice(() => {
+      this._renderPadLegend();
+      this.render(this.radio.getState());
+    });
+    registerPadSurface('radio', {
+      panelElement: () => (this.isOpen ? this.els.panel : null),
+      padFrame: (s, dt, now) => this.padFrame(s, dt, now),
+    });
     this.render(this.radio.getState());
   }
 
@@ -226,8 +264,9 @@ export class ShipRadioUI {
       </div>
 
       <footer class="radio-footer">
-        <span><kbd>↑</kbd><kbd>↓</kbd> 选曲 <kbd>ENTER</kbd> 播放 <kbd>SPACE</kbd> 暂停</span>
-        <span><kbd>[</kbd><kbd>]</kbd> 切歌 <kbd>R</kbd> 模式 <kbd>N</kbd>/<kbd>ESC</kbd> 返回</span>
+        <span class="radio-kbm-legend"><kbd>↑</kbd><kbd>↓</kbd> 选曲 <kbd>ENTER</kbd> 播放 <kbd>SPACE</kbd> 暂停</span>
+        <span class="radio-kbm-legend"><kbd>[</kbd><kbd>]</kbd> 切歌 <kbd>R</kbd> 模式 <kbd>N</kbd>/<kbd>ESC</kbd> 返回</span>
+        <span class="radio-pad-legend" data-radio-pad></span>
       </footer>
     `;
     document.body.appendChild(panel);
@@ -278,6 +317,7 @@ export class ShipRadioUI {
       bodyHint: q('[data-body-hint]'),
       tracklist: q('[data-tracklist]'),
       lyrics: q('[data-lyrics]'),
+      padLegend: q('[data-radio-pad]'),
       rows: [...panel.querySelectorAll('.radio-track-row')],
       rowCovers: new Map([...panel.querySelectorAll('[data-row-cover]')].map((img) => [img.dataset.rowCover, img])),
     };
@@ -570,6 +610,124 @@ export class ShipRadioUI {
     return true;
   }
 
+  // Controller, every frame the drawer is the topmost menu. Each control has
+  // a button of its own, so nothing waits on a focus walk:
+  //   ↑↓ / left stick  track cursor (lyrics: scroll)   A  play the cursor track
+  //   ←→  seek ∓5 s     X  play / pause     LB RB  previous / next track
+  //   LT RT  volume (analog)   Y  play mode   RS  lyrics   LS  hi-fi / cabin
+  //   VIEW  power      right stick  scroll the list     B  close
+  padFrame(s, dt, now) {
+    const used = new Set(PAD_OWNED);
+    if (!this.isOpen) return used;
+    const act = (el, fn) => {
+      this.onUserGesture?.();
+      playUiSound('ui_click');
+      fn();
+      if (el) this._padFlash(el);
+    };
+
+    if (s.edge(I.B)) {
+      playUiSound('ui_click');
+      this.close();
+      return used;
+    }
+
+    // Track cursor (or lyric scroll), d-pad or left stick, with repeat.
+    const was = this._padStickY;
+    this._padStickY = Math.abs(s.ly) > (was && Math.sign(s.ly) === was ? STICK_OFF : STICK_ON) ? Math.sign(s.ly) : 0;
+    const vertical = s.pressed[I.UP] ? -1 : s.pressed[I.DOWN] ? 1 : this._padStickY;
+    const step = this._padV(vertical, now);
+    if (step) {
+      if (this.showLyrics) this.els.lyrics.scrollBy({ top: 48 * step, behavior: 'smooth' });
+      else this._moveCursor(step);
+    }
+
+    const seek = this._padH(s.pressed[I.LEFT] ? -1 : s.pressed[I.RIGHT] ? 1 : 0, now);
+    if (seek) {
+      this.radio.seek(this.radio.getCurrentTime() + 5 * seek);
+      this._padFlash(this.els.scrubber);
+    }
+
+    if (s.edge(I.A)) {
+      if (this.showLyrics) act(this.els.playBtn, () => this.radio.togglePlay());
+      else {
+        const track = this.radio.tracks[this.cursorIndex];
+        const row = this.els.rows[this.cursorIndex];
+        if (track) act(row, () => this.radio.playTrack(track.id, { autoPower: true }));
+      }
+    }
+    if (s.edge(I.X)) act(this.els.playBtn, () => this.radio.togglePlay());
+    if (s.edge(I.LB)) act(this.els.prevBtn, () => this.radio.prev());
+    if (s.edge(I.RB)) act(this.els.nextBtn, () => this.radio.next());
+    if (s.edge(I.Y)) act(this.els.modeBtn, () => this.radio.cycleMode());
+    if (s.edge(I.RS)) act(this.els.lyricsBtn, () => this.setLyricsVisible(!this.showLyrics));
+    if (s.edge(I.LS)) act(this.els.acousticBtn, () => this.radio.toggleAcousticMode());
+    if (s.edge(I.VIEW)) act(this.els.powerBtn, () => this.radio.togglePower());
+
+    // Volume: the triggers ride it like a fader, about two seconds end to end.
+    const fade = s.rt - s.lt;
+    if (Math.abs(fade) > 0.02 && !(fade < 0 && this.radio.muted)) {
+      this._padVolume ??= this.radio.volume;
+      this._padVolume = Math.max(0, Math.min(1, this._padVolume + fade * 0.55 * dt));
+      const level = Math.round(this._padVolume * 100) / 100;
+      if (level !== Math.round(this.radio.volume * 100) / 100) {
+        this.onUserGesture?.();
+        this.radio.setVolume(level);
+      }
+    } else {
+      this._padVolume = null;
+    }
+
+    // Right stick: free scroll through whichever list is showing.
+    if (s.ry) {
+      const list = this.showLyrics ? this.els.lyrics : this.els.tracklist;
+      this._padScroll += Math.sign(s.ry) * Math.abs(s.ry) ** 1.6 * 900 * dt;
+      const px = Math.trunc(this._padScroll);
+      this._padScroll -= px;
+      if (px) list.scrollBy(0, px);
+    } else {
+      this._padScroll = 0;
+    }
+    return used;
+  }
+
+  _moveCursor(step) {
+    const n = this.radio.tracks.length;
+    if (!n) return;
+    this.cursorIndex = (this.cursorIndex + step + n) % n;
+    playUiSound('ui_hover');
+    this._syncTrackCursor(true);
+  }
+
+  _padFlash(el) {
+    el.classList.remove('is-pad-press');
+    void el.offsetWidth;
+    el.classList.add('is-pad-press');
+    clearTimeout(el._padFlashTimer);
+    el._padFlashTimer = setTimeout(() => el.classList.remove('is-pad-press'), 170);
+  }
+
+  // Footer legend while a controller is in hand (CSS shows one of the two).
+  _renderPadLegend() {
+    const el = this.els.padLegend;
+    if (!el) return;
+    if (inputDevice() !== 'pad') { el.innerHTML = ''; return; }
+    const item = (glyphs, label) => `<span>${glyphs.join('')}${label}</span>`;
+    el.innerHTML = [
+      item([padGlyph(null, { stick: 'L' }), padGlyph('UP'), padGlyph('DOWN')], '选曲'),
+      item([padGlyph('A')], '播放'),
+      item([padGlyph('X')], '暂停'),
+      item([padGlyph('LB'), padGlyph('RB')], '切歌'),
+      item([padGlyph('LEFT'), padGlyph('RIGHT')], '快退 / 快进'),
+      item([padGlyph('LT'), padGlyph('RT')], '音量'),
+      item([padGlyph('Y')], '模式'),
+      item([padGlyph('RS')], '歌词'),
+      item([padGlyph('LS')], '声场'),
+      item([padGlyph('VIEW')], '电源'),
+      item([padGlyph('B')], '返回'),
+    ].join('');
+  }
+
   _onRadioUpdate(state, kind, detail) {
     if (this._disposed) return;
     if (kind === 'time') {
@@ -723,7 +881,8 @@ export class ShipRadioUI {
       this.els.bgmHint.textContent = '电台接管中 · 关闭恢复配乐';
     } else {
       this.els.status.textContent = '已暂停 · 静音保持';
-      this.els.bgmHint.textContent = '按 SPACE 恢复 · 关闭电台恢复 BGM';
+      const resume = inputDevice() === 'pad' ? buttonLabel('X', padState.family) : 'SPACE';
+      this.els.bgmHint.textContent = `按 ${resume} 恢复 · 关闭电台恢复 BGM`;
     }
 
     // Now-playing info
@@ -836,6 +995,8 @@ export class ShipRadioUI {
     this._stopVisualizerLoop();
     clearTimeout(this._miniToastTimer);
     this._unsubscribe?.();
+    this._unsubscribeDevice?.();
+    registerPadSurface('radio', null);
     document.body.classList.remove('radio-open', 'radio-unavailable');
     this.els.btn.remove();
     this.els.mini.remove();

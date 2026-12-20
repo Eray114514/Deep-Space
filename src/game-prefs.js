@@ -33,7 +33,10 @@ export const PREF_DEFAULTS = Object.freeze({
     padDeadzone: 10,        // percent of stick travel ignored around the centre
     padAimScale: 60,        // percent of look speed while aiming on foot
     padSprint: 'toggle',    // toggle: click the stick once; hold: keep it pressed
-    vibration: true,
+    padFlightStickX: 'roll', // left stick sideways in the ship: roll | strafe
+    padInteractReload: false, // interact reloads when there is nothing to use
+    padAimAssist: 60,       // percent: on-foot aim slowdown and pull near enemies
+    vibration: 80,          // percent rumble strength (0 = off)
     bindings: Object.freeze({}), // default code -> player code (a permutation)
     padBindings: Object.freeze({}), // 'context.action' -> button name, a diff from the defaults
   }),
@@ -45,6 +48,7 @@ const RANGES = {
   'audio.master': [0, 100], 'audio.music': [0, 100], 'audio.sfx': [0, 100], 'audio.radio': [0, 100], 'audio.ui': [0, 100],
   'controls.sensitivity': [25, 300], 'controls.gamepadLook': [25, 300],
   'controls.padSteer': [25, 300], 'controls.padDeadzone': [4, 30], 'controls.padAimScale': [25, 100],
+  'controls.padAimAssist': [0, 100], 'controls.vibration': [0, 100],
 };
 
 function sanitize(raw) {
@@ -54,6 +58,7 @@ function sanitize(raw) {
     out[group] = {};
     for (const [key, fallback] of Object.entries(defaults)) {
       let value = src[key];
+      if (key === 'vibration' && typeof value === 'boolean') value = value ? fallback : 0; // was on / off
       if (key === 'bindings' || key === 'padBindings') {
         value = value && typeof value === 'object' ? Object.fromEntries(Object.entries(value)
           .filter(([a, b]) => typeof a === 'string' && typeof b === 'string' && a !== b)) : {};
@@ -69,6 +74,8 @@ function sanitize(raw) {
         value = ['auto', 'always', 'off'].includes(value) ? value : fallback;
       } else if (key === 'padSprint') {
         value = ['toggle', 'hold'].includes(value) ? value : fallback;
+      } else if (key === 'padFlightStickX') {
+        value = ['roll', 'strafe'].includes(value) ? value : fallback;
       } else value = fallback;
       out[group][key] = value;
     }

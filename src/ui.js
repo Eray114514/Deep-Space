@@ -6,7 +6,7 @@ import { bindMenuList } from './menu-nav.js';
 import { QUALITY_PROFILES } from './graphics-settings.js';
 import { GraphicsMenu } from './graphics-menu.js';
 import { setRemapSuspended } from './input-remap.js';
-import { decorateStaticKeys, formatPrompt, onInputDevice } from './key-glyphs.js';
+import { decorateStaticKeys, formatPrompt, inputDevice, onInputDevice, padGlyph } from './key-glyphs.js';
 import { gamePrefs } from './game-prefs.js';
 import { SAVES_ENABLED } from './game-save.js';
 
@@ -398,9 +398,14 @@ export class UI {
   setZoomIndicator(html) {
     const el = this.els.zoomIndicator;
     if (!el) return;
-    if (this._zoomIndicator === html) return;
+    const pad = inputDevice() === 'pad';
+    if (this._zoomIndicator === html && this._zoomPad === pad) return;
     this._zoomIndicator = html;
-    el.innerHTML = html;
+    this._zoomPad = pad;
+    // A controller resets the zoom with the map button held and R3.
+    el.innerHTML = pad && html
+      ? html.replace('中键重置', `按住 <span class="kg">${padGlyph('VIEW')}</span>+ <span class="kg">${padGlyph('RS')}</span> 重置`)
+      : html;
     el.classList.toggle('hidden', !html);
   }
 

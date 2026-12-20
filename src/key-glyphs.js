@@ -6,7 +6,7 @@
 
 import { boundCode, keyLabel } from './input-remap.js';
 import { gamePrefs } from './game-prefs.js';
-import { buttonForCode, buttonLabel, buttonShape, LMB, RMB } from './pad-bindings.js';
+import { buttonForCode, buttonLabel, buttonShape, LMB, RMB, WHEEL, WHEEL_CODES } from './pad-bindings.js';
 import { pad } from './pad-state.js';
 
 let device = 'kbm';
@@ -123,11 +123,15 @@ function padFor(code) {
   if (code === 'Escape') return padGlyph('MENU');
   if (code === 'Enter') return padGlyph('A');
   const bindings = gamePrefs.get().controls.padBindings;
-  if (['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(code)) return padGlyph(null, { stick: 'L' });
-  // Ship trim on the keyboard (R/C) is a held button on the controller;
-  // on foot R reloads. Both are looked up like any other action.
-  const button = buttonForCode(code, context, bindings)
-    ?? (context === 'foot' ? buttonForCode(code, 'flight', bindings) : buttonForCode(code, 'foot', bindings));
+  // In the ship the triggers are the throttle (W / S, looked up below) and
+  // the left stick lifts, rolls and strafes; on foot it walks.
+  if (context === 'flight' && ['KeyA', 'KeyD', 'KeyR', 'KeyC', 'KeyQ', 'KeyE'].includes(code)) return padGlyph(null, { stick: 'L' });
+  if (context !== 'flight' && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(code)) return padGlyph(null, { stick: 'L' });
+  // A code with no button of its own in this context is reached through
+  // the quick wheel, when the wheel offers it.
+  const play = context === 'foot' ? 'foot' : 'flight';
+  const button = buttonForCode(code, play, bindings)
+    ?? (WHEEL_CODES.has(code) ? buttonForCode(WHEEL, play, bindings) : null);
   return button ? padGlyph(button) : null;
 }
 
@@ -173,10 +177,10 @@ function keyGroup(inner) {
 
 // Whole prompts that read differently on a controller.
 const PAD_PROMPTS = {
-  // Ship power: hold the view button and use the d-pad (gamepad.js).
+  // Ship power: hold the map button and use the d-pad (gamepad.js).
   '[ALT] + 方向键': () => {
-    const view = buttonForCode('KeyV', 'flight', gamePrefs.get().controls.padBindings) || 'Y';
-    return `按住 <span class="kg">${padGlyph(view)}</span>+ <span class="kg">${padGlyph('UP')}</span>`;
+    const map = buttonForCode('KeyM', 'flight', gamePrefs.get().controls.padBindings) || 'VIEW';
+    return `按住 <span class="kg">${padGlyph(map)}</span>+ <span class="kg">${padGlyph('UP')}</span>`;
   },
 };
 

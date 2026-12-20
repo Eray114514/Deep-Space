@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { inputDevice, onInputDevice, padGlyph } from '../key-glyphs.js';
+import { BUTTON_INDEX as I } from '../pad-bindings.js';
+import { registerPadSurface } from '../pad-state.js';
 
 const { clamp, degToRad } = THREE.MathUtils;
 const presets = [
@@ -6,6 +9,10 @@ const presets = [
 ];
 const pad = n => String(n).padStart(2, '0');
 const sound = name => window.dispatchEvent(new CustomEvent('ui-sound', { detail: name }));
+// Every controller button but MENU belongs to the viewer while it is open
+// (src/gamepad.js); MENU sends Escape, which closes it like the keyboard.
+const PAD_OWNED = [I.A, I.B, I.X, I.Y, I.LB, I.RB, I.LT, I.RT, I.VIEW, I.LS, I.RS, I.UP, I.DOWN, I.LEFT, I.RIGHT];
+const curve = (v, power) => Math.sign(v) * Math.abs(v) ** power;
 
 // A studio softbox rig reflected in the canopy and bare metal. Kept in
 // this renderer only, independent of the planet probe and cockpit lights.
@@ -191,7 +198,7 @@ const markup = `
     ${icon('M2 19V8L12 3 22 8V19H17V11L12 8.5 7 11V19ZM2 22H22')}
     飞船档案 <small data-berth>TIANQUE &nbsp; / &nbsp; A01</small>
   </div>
-  <button data-close aria-label="关闭飞船档案"><span>退出</span> <kbd>ESC</kbd> ${icon('M5 5L19 19M5 19L19 5')}</button>
+  <button data-close aria-label="关闭飞船档案"><span>退出</span> <kbd class="fleet-kbm">ESC</kbd><span class="fleet-pad" data-glyph="B"></span> ${icon('M5 5L19 19M5 19L19 5')}</button>
 </header>
 <section class="fleet-stage">
   <canvas tabindex="0" aria-label="飞船三维模型。方向键旋转，加减键缩放，Q 复位"></canvas>
@@ -201,24 +208,29 @@ const markup = `
     <span data-reg></span>
   </div>
   <div class="fleet-index">
+    <span class="fleet-pad" data-glyph="LB"></span>
     <button data-prev aria-label="上一艘">${icon('M15 4L7 12L15 20')}</button>
     <span data-count></span>
     <button data-next aria-label="下一艘">${icon('M9 4L17 12L9 20')}</button>
+    <span class="fleet-pad" data-glyph="RB"></span>
   </div>
   <dl>${['全长','翼展','高度'].map(label => `<div><dt>${label}</dt><dd></dd></div>`).join('')}</dl>
   <div class="fleet-zoom">
+    <span class="fleet-pad" data-glyph="LT"></span>
     <button data-minus aria-label="缩小">${icon('M5 12H19')}</button>
     <output>100%</output>
     <button data-plus aria-label="放大">${icon('M5 12H19M12 5V19')}</button>
+    <span class="fleet-pad" data-glyph="RT"></span>
   </div>
   <div data-status role="status">正在载入模型</div>
 </section>
 <footer>
-  <nav aria-label="查看角度">${presets.map(([label],i) =>
-    `<button data-view="${i}"><kbd>${i+1}</kbd>${label}</button>`).join('')}
+  <nav aria-label="查看角度"><span class="fleet-pad" data-glyph="LEFT"></span>${presets.map(([label],i) =>
+    `<button data-view="${i}"><kbd class="fleet-kbm">${i+1}</kbd>${label}</button>`).join('')}<span class="fleet-pad" data-glyph="RIGHT"></span>
   </nav>
-  <span class="fleet-input">拖动旋转　右键平移　滚轮缩放</span>
-  <button data-reset>${icon('M3 11A9 9 0 1 1 6 19M3 4V11H10')}复位 <kbd>Q</kbd></button>
+  <span class="fleet-input fleet-kbm">拖动旋转　右键平移　滚轮缩放</span>
+  <span class="fleet-input fleet-pad" data-pad-input></span>
+  <button data-reset>${icon('M3 11A9 9 0 1 1 6 19M3 4V11H10')}复位 <kbd class="fleet-kbm">Q</kbd><span class="fleet-pad" data-glyph="Y"></span></button>
 </footer>`;
 
 export class FleetViewer {
@@ -292,6 +304,84 @@ export class FleetViewer {
       }
     });
     this.reduce = matchMedia('(prefers-reduced-motion: reduce)');
+    this.padTurn = { dir: 0, next: 0 };
+    this.legend();
+    onInputDevice(() => this.legend());
+    registerPadSurface('fleet', {
+      viewer: this,
+      panelElement: () => (this.isOpen ? this.dialog : null),
+      padFrame: (s, dt, now) => this.padFrame(s, dt, now),
+    });
+  }
+
+  // Controller legends: the button of the pad in hand beside each control.
+  legend() {
+    const pad = inputDevice() === 'pad';
+    for (const el of this.dialog.querySelectorAll('[data-glyph]')) {
+      el.innerHTML = pad ? padGlyph(el.dataset.glyph) : '';
+    }
+    this.find('[data-pad-input]').innerHTML = pad
+      ? `<span>${padGlyph(null, { stick: 'L' })}旋转</span><span>${padGlyph(null, { stick: 'R' })}平移</span>`
+      : '';
+  }
+
+  // Controller, every frame the viewer is the topmost menu. The sticks hold
+  // the ship like a turntable, so nothing needs the mouse:
+  //   left stick  turn (analog)   right stick  pan   LT RT  zoom out / in
+  //   LB RB  previous / next ship   ←→  view presets   ↑↓  zoom a step
+  //   Y / RS  reset to the overview   B  close
+  padFrame(s, dt, now) {
+    const used = new Set(PAD_OWNED);
+    if (!this.isOpen) return used;
+    if (s.edge(I.B)) {
+      sound('ui_click');
+      this.close();
+      return used;
+    }
+    if (!this.stage) return used;
+    const press = (selector, fn) => {
+      const button = this.find(selector);
+      if (button?.disabled) return;
+      sound('ui_click');
+      fn();
+      if (button) {
+        button.classList.remove('is-pad-press');
+        void button.offsetWidth;
+        button.classList.add('is-pad-press');
+        clearTimeout(button.padFlash);
+        button.padFlash = setTimeout(() => button.classList.remove('is-pad-press'), 170);
+      }
+    };
+    if (s.edge(I.LB) && this.ships.length > 1) press('[data-prev]', () => this.select(-1));
+    if (s.edge(I.RB) && this.ships.length > 1) press('[data-next]', () => this.select(1));
+    if (s.edge(I.Y) || s.edge(I.RS)) press('[data-reset]', () => this.preset(0));
+    if (s.edge(I.UP)) press('[data-plus]', () => this.magnify(1.18));
+    if (s.edge(I.DOWN)) press('[data-minus]', () => this.magnify(1 / 1.18));
+
+    // View presets: one step per press, repeating slowly while held.
+    const dir = s.pressed[I.LEFT] ? -1 : s.pressed[I.RIGHT] ? 1 : 0;
+    const turn = this.padTurn;
+    let step = 0;
+    if (dir && dir !== turn.dir) { step = dir; turn.next = now + 420; }
+    else if (dir && now >= turn.next) { step = dir; turn.next = now + 260; }
+    turn.dir = dir;
+    if (step) {
+      const n = presets.length;
+      const next = this.active >= 0 ? (this.active + step + n) % n : (step > 0 ? 0 : n - 1);
+      press(`[data-view="${next}"]`, () => this.preset(next));
+    }
+
+    // Left stick turns the ship the way a drag does; full deflection is
+    // about a half turn a second, gentle near the centre for fine framing.
+    if (s.lx || s.ly) this.rotate(curve(s.lx, 1.6) * 170 * dt, curve(s.ly, 1.6) * 120 * dt);
+    if (s.rx || s.ry) {
+      this.panX += curve(s.rx, 1.5) * .55 * dt;
+      this.panY += curve(s.ry, 1.5) * .55 * dt;
+      this.scheduleDraw();
+    }
+    const zoom = s.rt - s.lt;
+    if (Math.abs(zoom) > .02) this.magnify(Math.exp(zoom * 1.2 * dt));
+    return used;
   }
 
   get isOpen() { return this.dialog.open; }

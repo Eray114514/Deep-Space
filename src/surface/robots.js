@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import { createRobotFleet, ROBOT_TUNE } from './robots-engine.js';
 import { SOUND_TABLE } from '../audio/sfx-generators.js';
+import { registerPadSurface } from '../pad-state.js';
 
 const NOOP = () => {};
 const MAX_SLOPE_RISE = 0.65;
@@ -102,6 +103,25 @@ export class SurveyUnits {
     };
     this.lastEye = new THREE.Vector3();
     this.units = [];
+    // Controller aim assist: hostile units as directions from the eye.
+    registerPadSurface('aimTargets', { directions: (out) => this.aimDirections(out) });
+  }
+
+  // Fill out with camera-space offsets (x right, y up, -z ahead, metres) to
+  // each hostile unit's centre; returns the count.
+  aimDirections(out) {
+    if (!this.deployed || !this.fleet || !this.root.visible || this.friendly) return 0;
+    const [E, N, F] = this.worldAxes;
+    _q.copy(this.cameraQuat).invert();
+    let n = 0;
+    for (const u of this.units) {
+      if (!u.alive || n >= out.length) continue;
+      _v.copy(u.pos).sub(this.camera.position);
+      if (u.type === 'hound') _v.y += 0.55;
+      _w.set(0, 0, 0).addScaledVector(E, _v.x).addScaledVector(N, _v.y).addScaledVector(F, _v.z).applyQuaternion(_q);
+      out[n++].copy(_w);
+    }
+    return n;
   }
 
   get deployed() { return !!this.planet; }
