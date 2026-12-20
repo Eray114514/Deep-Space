@@ -15,6 +15,12 @@ export class StreamBuffers {
     this.free = new Map();
     this.tiles = new WeakMap();
     this.geometries = new ResourceOwners(geometry => this.retire(geometry));
+    this.onCold = event => {
+      this.coldTiles++;
+      this.geometries.remove(event.target);
+    };
+    this.coldTiles = 0;
+    this.retiredBytes = 0;
     this.owners = new WeakMap();
     this.bytes = 0;
     this.reused = 0;
@@ -36,6 +42,7 @@ export class StreamBuffers {
     }
     this.tiles.set(geometry, tile);
     this.geometries.watch(geometry);
+    geometry.addEventListener('grid-cold', this.onCold);
   }
 
   allocate(source, descriptor, snapshot = false) {
@@ -59,6 +66,7 @@ export class StreamBuffers {
   }
 
   recycle(buffer) {
+    this.retiredBytes += buffer.size;
     if (this.bytes + buffer.size > this.budget) {
       buffer.destroy();
       return;
@@ -73,6 +81,7 @@ export class StreamBuffers {
   retire(geometry) {
     const tile = this.tiles.get(geometry);
     if (!tile) return;
+    geometry.removeEventListener('grid-cold', this.onCold);
     this.tiles.delete(geometry);
     this.layouts.delete(geometry);
     for (const attr of tile.attributes) {

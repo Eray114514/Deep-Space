@@ -97,7 +97,7 @@ export function arrivalRadius(type, radius, factor) {
 // Keep the arrival outside the debris sheet, even if the sun is on
 // the equator. The spin axis is local Y tilted about world Z.
 export function frameGiantArrival(direction, body) {
-  if (giantFactor(body.type) === 1) return direction;
+  if (giantFactor(body.type) === 1 && !body.ringSystem?.present) return direction;
   const tilt = body.axialTilt || 0;
   const pole = direction.clone().set(-Math.sin(tilt), Math.cos(tilt), 0);
   const latitude = direction.dot(pole);

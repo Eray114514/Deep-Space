@@ -12,6 +12,16 @@ export function approachLimit(distance) {
     : Math.sqrt(transitLimit ** 2 + 2 * DRIVE.deepAccel * (distance - end));
 }
 
+// Keep fine trim below 30 km of remaining glide. Reach 32 km/s at
+// 360 km instead of stretching the final crawl over 600 km. Blend in
+// distance so the entry to the flare has no speed step.
+export function surfaceApproachLimit(room) {
+  if (room >= 360000) return approachLimit(room - 360000);
+  const u = Math.max(0, Math.min(1, (room - 30000) / 150000));
+  const slope = .051 + ((cruiseLimit - DRIVE.boostLimit) / 360000 - .051) * u * u * (3 - 2 * u);
+  return DRIVE.boostLimit + Math.max(0, room) * slope;
+}
+
 function intersection(offset, axis, radius) {
   const along = offset.dot(axis);
   if (along <= 0) return Infinity;
@@ -135,8 +145,9 @@ export class FlightCourse {
       reason = '破云';
     }
     const room = this.solid - travel - (this.port ? 8500 : DRIVE.takeover);
-    const approach = room > 600000 ? approachLimit(room - 600000)
-      : Math.min(cruiseLimit, DRIVE.boostLimit + Math.max(0, room) * .051);
+    const approach = !this.port ? surfaceApproachLimit(room)
+      : room > 600000 ? approachLimit(room - 600000)
+        : Math.min(cruiseLimit, DRIVE.boostLimit + Math.max(0, room) * .051);
     if (approach < limit) {
       limit = approach;
       reason = this.port ? '站区' : '实体进近';

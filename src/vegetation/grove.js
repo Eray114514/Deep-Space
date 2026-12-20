@@ -196,6 +196,95 @@ export class Grove {
     }
   }
 
+  // Only the planet-fixed terms can be prepared ahead. Trees, rocks,
+  // trails and damage still come from the live scene at publication.
+  prefetch(chart, planet, camera, deadline) {
+    const left = Math.round(camera.dot(chart.u)*128)*16 - 127.5;
+    const top = Math.round(camera.dot(chart.v)*128)*16 - 127.5;
+    if (left === this.left && top === this.top && this.prepared) return;
+    this.u.copy(chart.u).multiplyScalar(2048);
+    this.v.copy(chart.v).multiplyScalar(2048);
+    this.left = left;
+    this.top = top;
+    // Bound unfinished work even when flying sideways across many windows.
+    if (this.samples.size > 2*17*17) this.samples.clear();
+    if (this.tiles.size > 2*16*16) this.tiles.clear();
+    this.prepared = this.prepareTiles(planet, camera, deadline);
+  }
+
+  prepareTiles(planet, camera, deadline = Infinity) {
+    // Sample terrain on a 4 m grid. Interpolate wet hollows and ridges,
+    // don't ask the full height field for every blade. The finer waves live
+    // in planet space so returning from orbit recovers the same patches.
+    // Cache the climate and five noise bands in 4 m tiles. The chart
+    // moves in integer tiles, so a walk usually computes just one new strip.
+    const grid = 17, climate = new Float32Array(grid*grid*3);
+    const samples = new Map();
+    const n = radial.crossVectors(this.v, this.u).normalize();
+    if (n.dot(camera) < 0) n.negate();
+    const u = this.u, v = this.v, x0 = this.left * 0.25, y0 = this.top * 0.25;
+    const origin = temp.copy(n).multiplyScalar(planet.R).addScaledVector(u,x0).addScaledVector(v,y0);
+    for (let j = 0; j < grid; j++) for (let i = 0; i < grid; i++) {
+      const key = (this.top+j*16)*65536+this.left+i*16;
+      let sample = this.samples.get(key);
+      if (!sample) {
+        const q = point.copy(origin).addScaledVector(u,i*4).addScaledVector(v,j*4).normalize();
+        const h = planet.height(q, planet.fullMaxFreq), m = planet.landMoisture(q);
+        sample = [
+          planet.woodlandCover(q,planet.landT(h),m,planet.fullMaxFreq),
+          Math.max(smooth(0.1,0.64,m),1-smooth(1,6,h-planet.seaLevel)),
+          h,
+        ];
+        if (deadline !== Infinity) {
+          this.samples.set(key, sample);
+          if (performance.now() >= deadline) return false;
+        }
+      }
+      samples.set(key,sample);
+      climate.set(sample,3*(j*grid+i));
+    }
+    this.samples = samples;
+    const salt = planet.intSeed & 255;
+    const kept = new Map();
+    for (let y = 0; y < SIDE; y += 16) for (let x = 0; x < SIDE; x += 16) {
+      const key = (this.top+y)*65536+this.left+x;
+      let tile = this.tiles.get(key);
+      if (!tile) {
+        tile = new Float32Array(16*16*9);
+        for (let j=y; j<y+16; j++) for (let i=x; i<x+16; i++) {
+          const a = i%16/16, b = j%16/16, z = 3*((j>>4)*grid+(i>>4)), next = z+3*grid;
+          const wood = (climate[z]*(1-a)+climate[z+3]*a)*(1-b)+(climate[next]*(1-a)+climate[next+3]*a)*b;
+          const dx = (climate[z+5]-climate[z+2])*(1-b)+(climate[next+5]-climate[next+2])*b;
+          const dy = (climate[next+2]-climate[z+2])*(1-a)+(climate[next+5]-climate[z+5])*a;
+          const wet = clamp((climate[z+1]*(1-a)+climate[z+4]*a)*(1-b)+(climate[next+1]*(1-a)+climate[next+4]*a)*b - dy*0.08);
+          const X = origin.x+(u.x*i+v.x*j)*0.25, Y = origin.y+(u.y*i+v.y*j)*0.25, Z = origin.z+(u.z*i+v.z*j)*0.25;
+          const broad = Math.sin(X*.19 - Y*.34 + Z*.27 + salt);
+          const narrow = Math.sin(X*.69 + Y*.37 - Z*.4 + 0.84*broad);
+          const fine = Math.sin(Z*1.52 - X*.72 + Y*1.41);
+          const breaks = Math.sin(Y*.092 + Z*.082 - X*.12);
+          const patch = clamp(0.50 + broad*.24 + narrow*.21 + fine*.09 + breaks*.19);
+          const base = 9*((j-y)*16+(i-x));
+          tile[base] = wood;
+          tile[base+1] = wet;
+          tile[base+2] = patch;
+          tile[base+3] = broad;
+          tile[base+4] = fine;
+          tile[base+5] = breaks;
+          tile[base+6] = hollow(X,Y,Z,salt);
+          tile[base+7] = Math.abs(dx)+Math.abs(dy);
+          tile[base+8] = grassStand(X,Y,Z,salt);
+        }
+        if (deadline !== Infinity) {
+          this.tiles.set(key, tile);
+          if (performance.now() >= deadline) return false;
+        }
+      }
+      kept.set(key,tile);
+    }
+    this.tiles = kept;
+    return true;
+  }
+
   paint(chart, field, forest, stones, camera) {
     const start = performance.now();
     const planet = field.planet;
@@ -291,66 +380,10 @@ export class Grove {
           axis:b.z.clone().addScaledVector(b.x,side*.117).normalize(),strength:1-i*.11});
       }
     }
-    // Sample terrain on an 8 m grid. Interpolate wet hollows and ridges,
-    // don't ask the full height field for every blade. The finer waves live
-    // in planet space so returning from orbit recovers the same patches.
-    // Cache the climate and five noise bands in 8 m tiles. The chart
-    // moves in integer tiles, so a walk usually computes just one new strip.
-    const grid = 17, climate = new Float32Array(grid*grid*3);
-    const samples = new Map();
-    const n = radial.crossVectors(this.v, this.u).normalize();
-    if (n.dot(camera) < 0) n.negate();
-    const u = this.u, v = this.v, x0 = this.left * 0.25, y0 = this.top * 0.25;
-    const origin = temp.copy(n).multiplyScalar(planet.R).addScaledVector(u,x0).addScaledVector(v,y0);
-    for (let j = 0; j < grid; j++) for (let i = 0; i < grid; i++) {
-      const key = (this.top+j*16)*65536+this.left+i*16;
-      let sample = this.samples.get(key);
-      if (!sample) {
-        const q = point.copy(origin).addScaledVector(u,i*4).addScaledVector(v,j*4).normalize();
-        const h = planet.height(q, planet.fullMaxFreq), m = planet.landMoisture(q);
-        sample = [
-          planet.woodlandCover(q,planet.landT(h),m,planet.fullMaxFreq),
-          Math.max(smooth(0.1,0.64,m),1-smooth(1,6,h-planet.seaLevel)),
-          h,
-        ];
-      }
-      samples.set(key,sample);
-      climate.set(sample,3*(j*grid+i));
-    }
-    this.samples = samples;
+    this.prepareTiles(planet, camera);
     const data = chart.map.image.data;
-    const salt = planet.intSeed & 255;
-    const kept = new Map();
     for (let y = 0; y < SIDE; y += 16) for (let x = 0; x < SIDE; x += 16) {
-      const key = (this.top+y)*65536+this.left+x;
-      let tile = this.tiles.get(key);
-      if (!tile) {
-        tile = new Float32Array(16*16*9);
-        for (let j=y; j<y+16; j++) for (let i=x; i<x+16; i++) {
-          const a = i%16/16, b = j%16/16, z = 3*((j>>4)*grid+(i>>4)), next = z+3*grid;
-          const wood = (climate[z]*(1-a)+climate[z+3]*a)*(1-b)+(climate[next]*(1-a)+climate[next+3]*a)*b;
-          const dx = (climate[z+5]-climate[z+2])*(1-b)+(climate[next+5]-climate[next+2])*b;
-          const dy = (climate[next+2]-climate[z+2])*(1-a)+(climate[next+5]-climate[z+5])*a;
-          const wet = clamp((climate[z+1]*(1-a)+climate[z+4]*a)*(1-b)+(climate[next+1]*(1-a)+climate[next+4]*a)*b - dy*0.08);
-          const X = origin.x+(u.x*i+v.x*j)*0.25, Y = origin.y+(u.y*i+v.y*j)*0.25, Z = origin.z+(u.z*i+v.z*j)*0.25;
-          const broad = Math.sin(X*.19 - Y*.34 + Z*.27 + salt);
-          const narrow = Math.sin(X*.69 + Y*.37 - Z*.4 + 0.84*broad);
-          const fine = Math.sin(Z*1.52 - X*.72 + Y*1.41);
-          const breaks = Math.sin(Y*.092 + Z*.082 - X*.12);
-          const patch = clamp(0.50 + broad*.24 + narrow*.21 + fine*.09 + breaks*.19);
-          const base = 9*((j-y)*16+(i-x));
-          tile[base] = wood;
-          tile[base+1] = wet;
-          tile[base+2] = patch;
-          tile[base+3] = broad;
-          tile[base+4] = fine;
-          tile[base+5] = breaks;
-          tile[base+6] = hollow(X,Y,Z,salt);
-          tile[base+7] = Math.abs(dx)+Math.abs(dy);
-          tile[base+8] = grassStand(X,Y,Z,salt);
-        }
-      }
-      kept.set(key,tile);
+      const tile = this.tiles.get((this.top+y)*65536+this.left+x);
       for (let j=y; j<y+16; j++) for (let i=x; i<x+16; i++) {
         const k = j*SIDE+i, row = j*WIDTH+i+START;
         const base = 9*((j-y)*16+(i-x));
@@ -380,7 +413,6 @@ export class Grove {
         data[row+WIDTH*SIDE+SIDE] = Math.round(shade*255);
       }
     }
-    this.tiles = kept;
     this.version++;
     this.elapsed = performance.now() - start;
   }

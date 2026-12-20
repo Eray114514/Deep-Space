@@ -787,10 +787,11 @@ export class LiteCloudPassWebGPU {
 
   #sampleListener(planet, u) {
     const r = u.uCameraLocal.value.length();
-    if (!this.sampleListener || r < u.uShellBase.value || r > u.uShellTop.value) {
-      this.listenerDensity = 0;
-      return;
-    }
+    const listening = this.sampleListener && r >= u.uShellBase.value && r <= u.uShellTop.value;
+    if (!listening) this.listenerDensity = 0;
+    // The first density sample is only for audio. Compile on the way in
+    // and let it miss a sample rather than block the cloud entry frame.
+    if (!listening && (r < u.uShellBase.value || r > u.uShellTop.value + 60000)) return;
     if (!this.listenerProbe) {
       const target = new THREE.RenderTarget(1, 1, { depthBuffer: false });
       const layout = this.volume ? [...cloudListenerUniformLayout, ...thermalLayout] : cloudListenerUniformLayout;
@@ -806,11 +807,15 @@ export class LiteCloudPassWebGPU {
         size: 256,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
       });
-      this.listenerProbe = { target, pass, readBuffer, at: -Infinity, busy: false };
+      const probe = { target, pass, readBuffer, at: -Infinity, busy: false, compiling: true };
+      this.listenerProbe = probe;
+      pass.prewarmAsync('rgba8unorm').catch(() => {
+        // The normal render path can still build a pipeline synchronously.
+      }).finally(() => { probe.compiling = false; });
     }
     const probe = this.listenerProbe;
     const now = performance.now();
-    if (probe.busy || now - probe.at < 160) return;
+    if (!listening || probe.compiling || probe.busy || now - probe.at < 160) return;
     probe.at = now;
     probe.busy = true;
     probe.pass.render(probe.target);
@@ -845,7 +850,7 @@ export class LiteCloudPassWebGPU {
 
     u.uEvolve.value = ((planet.weatherHours || 0) / EVOLVE_HOURS) % 1024;
     this.volume?.prepare(planet);
-    if (this.sampleListener || this.listenerDensity) this.#sampleListener(planet, u);
+    if (!this.listenerProbe || this.sampleListener || this.listenerDensity) this.#sampleListener(planet, u);
     u.uShadowOn.value = this.shadowsEnabled ? 1 : 0;
   }
 

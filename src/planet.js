@@ -1732,6 +1732,7 @@ export class Planet extends TerrainHeightField {
       this.waterLod.focused = focused;
       this.waterLod.motion = this.lod.motion;
       this.waterLod.viewForward.copy(this.lod.viewForward);
+      this.waterLod.viewCone = this.lod.viewCone;
       this.waterLod.update(camLocal, dt);
       if(this.nearWaterPatch) {
         const patch=this.nearWaterPatch;

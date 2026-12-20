@@ -30,7 +30,7 @@ import { groveAt, undergrowth } from './vegetation/grove.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PLANTS_LOCAL, PLANTS_PUBLISHED } from './plant-catalog.js';
-import { loadSurfaceScan, scanManifest } from './surface-scan-library.js';
+import { loadSurfaceScan, prepareScans, scanManifest } from './surface-scan-library.js';
 import { webgpuPort } from './webgpu/registry.js';
 import { applyWindSway } from './shaders.js';
 import { VegetationFrame } from './vegetation-frame.js';
@@ -97,6 +97,7 @@ function directory() {
 const manifest = scanManifest('plants', directory);
 
 // One plant of the catalogue: its variants, each a list of geometries from near to far.
+const plantIds = set => drawnPlants(set).map(spec => spec.id);
 function drawnPlants(set) {
   return DRAWN.filter(spec => set.some(rule => rule.plant === spec.id));
 }
@@ -172,13 +173,7 @@ export class PlantField {
   // Start the optional downloads on approach. Publication, instances
   // and collision remain owned by setPlanet, including on a reversal.
   prepareApproach(planet) {
-    const set = SETS[planet.type];
-    if (!set || this.preparing === set) return;
-    this.preparing = set;
-    manifest().then(lib => {
-      if (!lib || this.preparing !== set) return;
-      for (const spec of drawnPlants(set)) loadPlant(lib, spec.id);
-    });
+    prepareScans(this, SETS[planet.type], manifest, plantIds, loadPlant);
   }
 
   setPlanet(planet) {

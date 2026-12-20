@@ -36,6 +36,25 @@ export function scanManifest(section, directory, request = globalThis.fetch) {
 // Both catalogues share these slots, including during a direct landing.
 const waiting = [];
 let decoding = 0;
+
+// Space out speculative GLB requests. If the player arrives first, the
+// normal setPlanet path immediately claims everything still outstanding
+// through the same cache. No timers survive a change of destination.
+export function prepareScans(owner, set, manifest, ids, load) {
+  if (!set) return;
+  if (owner.preparing !== set) {
+    owner.preparing = set;
+    owner.scanQueue = null;
+    manifest().then(lib => {
+      if (lib && owner.preparing === set) owner.scanQueue = { lib, ids: ids(set), next: 0 };
+    });
+  }
+  const queue = owner.scanQueue;
+  if (!queue?.ids.length || performance.now() < queue.next) return;
+  queue.next = performance.now() + 38;
+  load(queue.lib, queue.ids.shift());
+}
+
 export async function loadSurfaceScan(loader, url, request = globalThis.fetch) {
   const response = await request(url);
   if (!response.ok) throw Error('Surface scan HTTP ' + response.status);

@@ -1,4 +1,4 @@
-// node tools/rhea-scale-study.js [1200 2500] [--clear] [--paired] [--stills] [--views=disk,ground]
+// node tools/rhea-scale-study.js [1200 2500] [--clear] [--paired] [--stills] [--views=disk,ground] [--continuous]
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { startServer } from './server.js';
@@ -11,7 +11,8 @@ const km = args.filter(x => !x.startsWith('--')).map(Number);
 const clear = args.includes('--clear');
 const paired = args.includes('--paired');
 const only = args.find(arg => arg.startsWith('--views='))?.slice(8).split(',');
-const root = 'test-results/universe-scale/rhea' + (paired ? '-paired' : '') + (clear ? '-clear' : '') + (only ? '-' + only.join('-') : '');
+const continuous = args.includes('--continuous');
+const root = 'test-results/universe-scale/rhea' + (continuous ? '-continuous' : '') + (paired ? '-paired' : '') + (clear ? '-clear' : '') + (only ? '-' + only.join('-') : '');
 const { server, port } = await startServer(0);
 const browser = await launchWebGPUHardwareBrowser();
 const views = [
@@ -66,6 +67,39 @@ async function study(radius) {
     // Wait for actual GPU completions before requesting the first view.
     await page.waitForFunction(count => NMS._internals.nodePipeline.framePacer.completed > count + 12,
       await page.evaluate(() => NMS._internals.nodePipeline.framePacer.completed));
+    if (continuous) {
+      const session = args.includes('--profile') && await page.context().newCDPSession(page);
+      if (session) {
+        await session.send('Profiler.enable');
+        await session.send('Profiler.setSamplingInterval', { interval: 500 });
+        await session.send('Profiler.start');
+      }
+      report.flight = await page.evaluate(continuousFlight, { ...site, trace: !!session });
+      if (session) {
+        const { profile } = await session.send('Profiler.stop');
+        await writeFile(out + '/descent.cpuprofile', JSON.stringify(profile));
+        // CDP monotonic time and performance.now have different origins.
+        // Anchor to the last sample, immediately before Profiler.stop.
+        const end = report.flight.end;
+        const nodes = new Map(profile.nodes.map(n => [n.id, n.callFrame]));
+        let time = profile.startTime;
+        for (const [i, id] of profile.samples.entries()) {
+          time += profile.timeDeltas[i];
+          const ms = end + (time - profile.endTime) / 1000;
+          const spike = report.flight.spikes.find(s => ms >= s.start && ms <= s.start + s.gap);
+          if (!spike) continue;
+          const frame = nodes.get(id);
+          const key = frame.functionName + '@' + frame.url.split('/').at(-1);
+          const hits = spike.samples ??= {};
+          hits[key] = (hits[key] ?? 0) + 1;
+        }
+      }
+      console.table(report.flight.bands);
+      await writeFile(out + '/report.json', JSON.stringify(report, null, 2));
+      await page.screenshot({ path: out + '/surface.jpg', type: 'jpeg', quality: 95 });
+      assert.deepEqual(errors, []);
+      return;
+    }
     for (const [name, h, pitch, ground] of views) {
       if (only && !only.includes(name)) continue;
       const elapsed = Date.now();
@@ -120,6 +154,73 @@ async function study(radius) {
     if (errors.length) console.log(errors.slice(0, 3));
     await page.close();
   }
+}
+
+async function continuousFlight(site) {
+  const { framePacer } = NMS._internals.nodePipeline;
+  const p = NMS._planet(0), tick = () => new Promise(requestAnimationFrame);
+  const samples = [], spikes = [], bands = [];
+  const resources = [];
+  let altitude = 400000;
+  if (site.trace) {
+    // Test page only. Correlate first-use pipelines and large texture
+    // transfers with the completed-frame gaps, without blocking the GPU.
+    for (const [proto, key] of [[GPUDevice.prototype, 'createRenderPipeline'],
+      [GPUDevice.prototype, 'createComputePipeline'], [GPUQueue.prototype, 'writeTexture']]) {
+      const original = proto[key];
+      proto[key] = function(...args) {
+        const [desc, data, , extent] = args;
+        if (!data || data.byteLength >= 512 * 1024) resources.push({ altitude, frame: NMS.frame(),
+          key, label: desc.texture?.label || desc.label || desc.vertex?.module?.label,
+          sourceBytes: data?.byteLength, extent, format: desc.texture?.format });
+        return original.apply(this, args);
+      };
+    }
+  }
+  // One uninterrupted approach. Log per-tree residency outside the hot path
+  // instead of polling NMS.stats() (which walks every planet) every frame.
+  const anchors = [[0, 400000, -.8], [10, 100000, -.34], [18, 15500, -.18],
+    [25, 3000, -.32], [38, 480, -.07], [48, 12, .02], [56, 12, .02]];
+  const pose = (h, pitch) => NMS.setContinuousAtmosphereAltitude(0, 0,
+    { dir: site.dir, forward: site.forward, pitch, clearance: h });
+  if (!pose(400000, -.8)) throw Error('Continuous flight unavailable');
+  await new Promise(resolve => setTimeout(resolve, 5000));
+  NMS.resetPerformanceStats();
+  let now = await tick(), last = now, next = now, count = framePacer.completed;
+  for (let i = 1; i < anchors.length; i++) {
+    const [a, high, from] = anchors[i - 1], [b, low, to] = anchors[i];
+    const start = now, first = count, gaps = [];
+    let t;
+    do {
+      now = await tick();
+      t = Math.min(1, (now - start) / ((b - a) * 1000));
+      const h = high * (low / high) ** t;
+      altitude = h;
+      pose(h, from + (to - from) * t);
+      if (count !== framePacer.completed) {
+        const gap = now - last;
+        if (gap > 50) spikes.push({ h, gap, start: last, frame: NMS.frame(), heap: performance.memory?.usedJSHeapSize,
+          pacing: framePacer.snapshot() });
+        gaps.push(gap);
+        last = now;
+        count = framePacer.completed;
+      }
+      if (now >= next || t === 1) {
+        const terrain = p.lod.debugStats(), water = p.waterLod?.debugStats();
+        const buffers = NMS._internals.nodePipeline.world.streamBuffers;
+        const gpu = { grids: buffers.geometries.sources.size, reused: buffers.reused, free: buffers.bytes,
+          cold: buffers.coldTiles, retiredBytes: buffers.retiredBytes };
+        samples.push({ h, frame: NMS.frame(), heap: performance.memory?.usedJSHeapSize, terrain, water, gpu });
+        next = now + 500;
+      }
+    } while (t < 1);
+    gaps.sort((a, b) => a - b);
+    const { terrain, water } = samples.at(-1);
+    bands.push({ high, low, fps: Math.round(1000 * (count - first) / (now - start)),
+      p95: gaps[Math.floor(gaps.length * .95)], max: gaps.at(-1), over50: gaps.filter(g => g > 50).length,
+      terrain: terrain.chunks, water: water?.chunks, visible: terrain.visible, pending: terrain.pending });
+  }
+  return { bands, samples, spikes, resources, end: performance.now() };
 }
 
 async function descend(site) {

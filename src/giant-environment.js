@@ -159,7 +159,9 @@ export function giantCruiseFrame(bodies, nearest, eye, heading) {
   const delta = toBody.subVectors(giant.posUniv, eye);
   const d2 = delta.lengthSq();
   const along = delta.dot(heading);
-  if (d2 > 25 * r * r || d2 <= r * r || along <= 0) return null;
+  // The full-ring arrival can be beyond the old five-radius handoff.
+  const reach = giant.ringSpec?.present ? Math.max(5 * r, 2.5 * giant.ringSpec.outerR) : 5 * r;
+  if (d2 > reach * reach || d2 <= r * r || along <= 0) return null;
   const chord2 = r * r - delta.addScaledVector(heading, -along).lengthSq();
   if (chord2 <= 0) return null;
   const distance = along - Math.sqrt(chord2);

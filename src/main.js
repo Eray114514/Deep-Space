@@ -73,6 +73,7 @@ import { setLookContext } from './input-remap.js';
 import { installGamepad } from './gamepad.js';
 import { readSave, writeSave, describeSave, restoredGiantPosition, restoredAltitude, SAVES_ENABLED } from './game-save.js';
 import { arrivalRadius, frameGiantArrival } from './universe-scale.js';
+import { approachObstacles, approachPath, revealOffset } from './planet-approach.js';
 import { gamePrefs, tutorialHintsEnabled } from './game-prefs.js';
 import { clamp, lerp, smoothstep } from './noise.js';
 import { makeWord } from './names.js';
@@ -1451,7 +1452,7 @@ let riftRoute = null;
 let riftPreviewSystem = null;
 let retiredRiftSystem = null;
 let riftPreviewReady = false;
-const PLANET_ARRIVAL_FACTOR = 1.68;
+const PLANET_ARRIVAL_FACTOR = 2.65;
 const INITIAL_ORBIT_FACTOR = 1.72;
 // Full-page hero framing. The old 1.3R/0.72rad limb close-up yaws the planet
 // almost entirely out of frame (angular radius 50° vs 41° yaw), leaving a
@@ -4091,22 +4092,24 @@ function setState(s) {
 // ---- actions ------------------------------------------------------------------
 function flyToPlanet(planet) {
   if (state !== 'space') return;
-  const startPos = nav.pos.clone();
+  const start = nav.pos.clone().sub(planet.posUniv);
   const startQuat = nav.quat.clone();
-  const sunDir = planet.sunDirWorld.clone();
-  const fromDir = _v2.copy(startPos).sub(planet.posUniv).normalize();
-  // arrive on the sunlit side, offset from straight-in for a nicer reveal
-  const targetDir = fromDir.add(sunDir.multiplyScalar(1.1)).normalize();
-  if (planet.isGasGiant) frameGiantArrival(targetDir, planet.spec);
-  const endPos = planet.posUniv.clone().addScaledVector(targetDir, arrivalRadius(planet.type, planet.R, 3.1));
-  const lastCenter = planet.posUniv.clone();
-  const dur = clamp(startPos.distanceTo(endPos) / 65000 + 1.4, 1.8, 7);
+  const distance = blackHoleArrivalDistance(planet.spec);
+  const dur = clamp(2.4 + Math.log1p(start.length() / distance), 2.4, 9);
+  const obstacles = approachObstacles(universe.system, planet.spec, dur * celestialClock.scale / 3600);
+  const light = planet.sunDirWorld;
+  const preferred = start.clone().normalize().addScaledVector(light, 1.1).normalize();
+  const end = revealOffset(planet, preferred, light, distance, obstacles, BASE_FOV + shipView.fovOffset(), camera.aspect);
+  obstacles.push({ center: new THREE.Vector3(), radius: planet.R + Math.max(30000, planet.atmoHeight || 0) });
+  const path = approachPath(start, end, obstacles);
+  if (!path) {
+    ui.setHint('当前航路受阻，请调整位置后重试', false);
+    return;
+  }
   setState('flyto');
   nav.vel.set(0, 0, 0);
   addTween(dur, (k) => {
-    const shift = planet.posUniv.clone().sub(lastCenter);
-    startPos.add(shift); endPos.add(shift); lastCenter.copy(planet.posUniv);
-    nav.pos.lerpVectors(startPos, endPos, easeInOut(k));
+    path(easeInOut(k), nav.pos).add(planet.posUniv);
     lookQuatAt(nav.pos, planet.posUniv, _q);
     nav.quat.copy(startQuat).slerp(_q, Math.min(1, k * 2.4));
   }, () => setState('space'));
@@ -4904,8 +4907,7 @@ function takeoff(planet = walkCtl.planet ?? skydiveCtl.planet ?? ship.parkedPlan
 function selectRouteBody(systemSpec, bodyId = null) {
   const systemBodies = [...systemSpec.bodies, ...(systemSpec.compactObjects || [])];
   const bodies = new Map(systemBodies.map((body) => [body.bodyId, body]));
-  let body = bodyId ? bodies.get(bodyId) : null;
-  if (body?.isMoon) body = bodies.get(body.parentId) || body;
+  const body = bodyId ? bodies.get(bodyId) : null;
   if (body) return body;
 
   const typePriority = { lush: 7, ocean: 6, desert: 4, ice: 3, barren: 2, exotic: 2, toxic: 1, lava: 0 };
@@ -6590,11 +6592,7 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
         view.light.visible = true;
       }
       for (const group of standaloneSiteGroups(preparedSystem)) group.visible = true;
-      let revealBodyId = preferBodyId;
-      const selectedSpec = revealBodyId
-        ? preparedSystem._specs.find((spec) => spec.bodyId === revealBodyId)
-        : null;
-      if (selectedSpec?.isMoon) revealBodyId = selectedSpec.parentId;
+      const revealBodyId = preferBodyId;
       const preparedRevealBody = revealBodyId
         ? preparedSystem.bodyById.get(revealBodyId) || null
         : null;
@@ -6636,12 +6634,7 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
         destination.buildNext();
       }
     }
-    let hero = null;
-    if (preferBodyId) {
-      let picked = destination._specs.find((spec) => spec.bodyId === preferBodyId);
-      if (picked?.isMoon) picked = destination._specs.find((spec) => spec.bodyId === picked.parentId);
-      if (picked && !picked.isMoon) hero = picked;
-    }
+    const hero = preferBodyId ? destination._specs.find(spec => spec.bodyId === preferBodyId) : null;
     if (hero) {
       const heroPos = destination.frames.get(hero.bodyId).position;
       warpRevealBody = destination.bodyById.get(hero.bodyId) || null;
@@ -6653,10 +6646,17 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
       approachDir.copy(preparedArrival?.bodyId === hero.bodyId
         ? preparedArrival.entry.clone().sub(preparedArrival.center).normalize()
         : startPos.clone().sub(heroPos).normalize());
-      frameGiantArrival(approachDir, hero);
       arrivalSystem = destination;
       arrivalSpec = hero;
-      const arrivalDistance = blackHoleArrivalDistance(hero);
+      let arrivalDistance = blackHoleArrivalDistance(hero);
+      if (hero.type !== 'blackHole') {
+        const light = destination.sunDirFrom(heroPos, new THREE.Vector3());
+        const lead = (plan.total - plan.swapAt) * celestialClock.scale / 3600;
+        const offset = revealOffset(warpRevealBody, approachDir, light, arrivalDistance,
+          approachObstacles(destination, hero, lead), BASE_FOV + shipView.fovOffset(), camera.aspect);
+        arrivalDistance = offset.length();
+        approachDir.copy(offset).normalize();
+      }
       warpRevealCameraOffset = approachDir.clone().multiplyScalar(arrivalDistance);
       // The silhouette should already be legible through the first opening.
       // A shorter run-in also spreads its apparent growth across the exit.
@@ -6738,7 +6738,7 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
         arrivalDisplayName = blackHole.name;
       }
     } else if (arrivalPlanetName) {
-      const arrivalPlanet = universe.system.planets.find((planet) => planet.name === arrivalPlanetName);
+      const arrivalPlanet = universe.system.bodyById.get(arrivalSpec.bodyId);
       if (arrivalPlanet) {
         // Already facing it: the approach ran along this exact line.
         focusPlanet = arrivalPlanet;
@@ -8538,8 +8538,8 @@ function updateFrame(rafTs) {
     nearest.worldOffsetToLocal(_v, _v);
     nearest.terrainMaterial?.userData?.wgslWorld?.syncScars?.(_v, nearest.bodyId || nearest.seed);
     if (loadingCleared && !arrival && state === 'space' && !paused) {
-      if (nearestAlt < 52000) rockField.prepareApproach(nearest);
-      if (nearestAlt < 16000) plantField.prepareApproach(nearest);
+      if (nearestAlt < 98000) rockField.prepareApproach(nearest);
+      if (nearestAlt < 38000) plantField.prepareApproach(nearest);
     }
     // Plant streams always get a small floor. A water-patch overrun on a
     // coastal frame used to leave them a zero grant frame after frame, so the
