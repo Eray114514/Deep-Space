@@ -628,6 +628,12 @@ body.surface-ads #crosshair::after { opacity: 1; }
 }
 #hint b { color: #ece8d4; font-weight: 600; }
 #hint.hint-faded { opacity: 0; }
+#hint .abort-port {
+  pointer-events: auto; min-height: 44px; padding: 0 12px;
+  background: transparent; border: 0; color: var(--ship-cream);
+  font: 600 14px/1 var(--font-hud); text-shadow: var(--hud-halo);
+}
+#hint .abort-port:is(:active, :focus-visible) { text-decoration: underline; }
 #land-btn {
   pointer-events: auto; padding: 9px 12px;
   color: rgba(231, 239, 239, .78); background: transparent; border: 0;

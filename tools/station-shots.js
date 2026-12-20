@@ -1,7 +1,8 @@
 // Real campaign scene, hardware renderer and post. Poses are relative to the
 // moving port, in metres. Only HUD and (on survey views) the ship are hidden.
-// PORT=<site id or alias> frames another port with the same poses; give its
-// own with POSE='[eye,aim,roll,time,ship,bay,open,arrival,zoom]' and any view
+// PORT=zhenhai selects the yard cameras. TIME=hours overrides the clock.
+// SEAMS=0 removes the fine service-cover relief; the structural joints stay.
+// Set POSE='[eye,aim,roll,time,ship,bay,open,arrival,zoom]' and any new view
 // name. TWINPORT=1 adds the ?twinport=1 stand-in at Zhenhai's site.
 import { mkdir } from 'node:fs/promises';
 import { clusterQuery, sampleClusters } from './cluster-sample.js';
@@ -9,7 +10,7 @@ import { startServer } from './server.js';
 import { launchTestBrowser, openTestGame } from './test-renderer.js';
 import { TITLE_HOURS } from '../src/station/arrival.js';
 
-const views = {
+const tianque = {
   hero: [undefined,undefined,undefined,TITLE_HOURS,false,null,0,0],
   flyin: [undefined,undefined,undefined,TITLE_HOURS,false,null,0,2.15],
   // Bracket the former 320 km transition and inspect the same structure
@@ -35,6 +36,7 @@ const views = {
   clevis: [[148,83,56],[139,83,32],0,.47,false,'A01'],
   spineClamp: [[207,115,38],[230,109,-10],.09,.4,false,'A01'],
   plinth: [[344,172,-58],[392,158,-120],.03,.82,false,'A01'],
+  seamStudy: [[504,44,-106],[484,41,-138],0,.82,false,'A01'],
   ventral: [[-155,-268,52],[-173,-219,-158],.14,1.53,false,'A01'],
   chaseWall: [[-215,-251,-83],[-173,-229,-161],.02,1.53,false,'A01'],
   bayFront: [[0,10,581],[0,-40,-25],.04,1.55,false,'A01',1],
@@ -169,6 +171,40 @@ const views = {
   transport: [[-3400,-2780,34600],[400,-2170,33930],-.25,.35],
   midnight: [[-57000,40500,72400],[0,-3800,0],-.91,6.37],
 };
+// Curie's limb eclipses the yard at 24 h. Keep a lit grazing pass for
+// the door and metal studies; TIME=24 captures the same poses in darkness.
+const yardSun = 21;
+const zhenhai = {
+  inbound: [[210,-8500,24300],[150,-2000,1100],0,1.51],
+  root: [[210,-8500,24300],[150,-2000,1100],0,yardSun],
+  race: [[2000,-6100,9100],[0,0,1800],-.15,yardSun],
+  hero: [[52000,30000,-22000],[0,0,26000],0,0],
+  orbit: [[81000,31000,-15400],[0,0,24600],-.31,0],
+  side: [[120000,6000,26000],[0,0,26000],0,0],
+  below: [[20000,-14000,118000],[0,0,24000],0,0],
+  crown: [[-30000,17000,-30000],[0,0,-3000],0,0],
+  claw: [[26000,-22000,20000],[0,2000,30000],0,yardSun],
+  arm: [[24000,9000,22000],[15000,2000,30000],0,0],
+  hull: [[-2000,5000,16000],[-8000,-5000,24000],0,yardSun],
+  keep: [[2600,-5000,6200],[300,-5700,2000],0,yardSun],
+  throat: [[400,-5700,2600],[0,-1500,70000],0,0],
+  far: [[150000,60000,-90000],[0,0,26000],0,0],
+  gate: [[70,30,340],[0,18,0],0,yardSun,false,'D04'],
+  door: [[-38,3,100],[4,0,0],0,yardSun,false,'D04'],
+  panel: [[5,7,19],[0,9,0],0,yardSun,false,'D04'],
+  siding: [[87,29,69],[124,41,0],-.06,yardSun,false,'D04'],
+  seamStudy: [[148,-2,21],[172,1,0],-.05,yardSun,false,'D04'],
+  berth: [[175,62,195],[-15,12,8],0,yardSun,false,'D04'],
+  apron: [[48,-7,147],[91,-5,75],.03,yardSun,false,'D04'],
+  approach: [[0,4,620],[0,0,0],0,yardSun,true,'D04',1],
+  open: [[-30,6,150],[0,0,-60],0,yardSun,false,'D04',1],
+  inside: [[-14,-6,-150],[0,2,10],0,yardSun,false,'D04',1],
+  hall: [[40,8,-30],[-20,-8,-150],0,yardSun,false,'D04'],
+  floor: [[2.3,-14.3,-142],[2.5,-15.86,-139.8],0,yardSun,false,'D04'],
+  bearingAft: [[0,0,5700],[0,0,6800],0,yardSun,true,'D04'],
+  bearingRear: [[12000,180,-62400],[210,-5700,1910],0,yardSun,true],
+  finalApproach: [[0,4,620],[0,4,0],0,yardSun,true,'D04'],
+};
 const portId = process.env.PORT || '';
 const portQuery = (portId ? '&port='+encodeURIComponent(portId) : '')+(process.env.TWINPORT ? '&twinport=1' : '');
 const out = process.env.SHOT_OUT || (portId ? 'screenshots/port-'+portId.toLowerCase() : 'screenshots/tianque');
@@ -194,10 +230,11 @@ try {
   }
   page.on('pageerror', e => report(e.stack || String(e)));
   page.on('console', m => {
-    if (m.type()==='error' || /validation error|invalid shader|compilation failure/i.test(m.text())) report(m.text());
+    if (m.type()==='error' || /validation error|invalid shader|compilation failure/i.test(m.text())) {
+      report(`${m.text()} ${m.location().url}`);
+    }
   });
   const navViews=['bearingAft','bearingRear','finalApproach'];
-  const selected = process.argv[2]?.split(',') || Object.keys(views).filter(id=>!navViews.includes(id));
   await openTestGame(page,`http://127.0.0.1:${port}/?nolock=1&nohero=1&scene=station&time=0&freeze=1&quality=ultra&buildms=25${clusterQuery}${portQuery}`);
   if (frames) await page.evaluate(()=>{ NMS.setAdaptiveQualityLocked(true); NMS.resetAdaptiveQuality(); });
   const mask = await page.addStyleTag({content:'body > *:not(#app) { visibility: hidden !important; }'});
@@ -212,15 +249,22 @@ try {
     });
     await page.waitForTimeout(Number(process.env.HOLD || 950));
   };
-  if (!await page.evaluate(id => Boolean(NMS.port(id)),portId)) throw new Error('No port '+(portId || 'in this system'));
+  const bay = await page.evaluate(id => NMS.port(id)?.bay.id,portId);
+  if (!bay) throw new Error('No port '+(portId || 'in this system'));
+  const views = bay==='D04' && !process.env.TWINPORT ? zhenhai : tianque;
+  const selected = process.argv[2]?.split(',') || Object.keys(views).filter(id=>!navViews.includes(id));
   // The first frame at the port starts its exterior. Wait for the hangar too.
   await page.evaluate(id => NMS.port(id).prepare(),portId);
+  if (process.env.SEAMS === '0') {
+    await page.evaluate(id => { NMS.port(id).material.uniforms.seamDetail.value = 0; },portId);
+  }
   await settle();
   for (const id of selected) {
     const pose = views[id] || JSON.parse(process.env.POSE);
+    if (process.env.TIME) pose[3]=Number(process.env.TIME);
     const navigation=navViews.includes(id);
     await mask.evaluate((el,show)=>{el.sheet.disabled=show;},navigation);
-    const info = await page.evaluate(async ([[eye,aim,roll,time=0,ship=false,bay,open=0,arrival,zoom=1],portId]) => {
+    await page.evaluate(async ([[eye,aim,roll,time=0,ship=false,bay,open=0,arrival,zoom=1],portId]) => {
       const track=arrival==null ? null : await import('/src/station/arrival.js');
       NMS.setTime(time);
       const p = NMS.port(portId);
@@ -240,10 +284,12 @@ try {
         universe.updateRelative(nav.pos);
       }
       p.aperture=open;
-      const u = p.material.uniforms;
-      return [u.sun.value.clone().applyQuaternion(p.group.quaternion.clone().invert()).toArray(),u.flux.value.toArray()];
     },[pose,portId]);
     await settle();
+    const lighting = await page.evaluate(id=>{
+      const p=NMS.port(id), u=p.material.uniforms;
+      return [u.sun.value.clone().applyQuaternion(p.group.quaternion.clone().invert()).toArray(),u.flux.value.toArray()];
+    },portId);
     await sampleClusters(page, id);
     if (frames) {
       // Restore the gameplay terrain grant before timing the camera.
@@ -270,7 +316,7 @@ try {
       },portId);
       if (marker.hidden || marker.edge!==(id==='bearingAft') || !marker.width) throw new Error(id+' '+JSON.stringify(marker));
     }
-    console.log(id,info.map(v=>v.map(t=>t.toFixed(2)).join(' ')).join(' / '));
+    console.log(id,lighting.map(v=>v.map(t=>t.toFixed(2)).join(' ')).join(' / '));
   }
   if (errors.length) throw new Error(`${errors.length} errors`);
 } finally {

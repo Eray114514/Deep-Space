@@ -541,7 +541,7 @@ function makeBlackHoleMarkerTexture(size = 128) {
 }
 
 export class StarMap {
-  constructor({ getUniverse, getNav, getSeed, getState, getTime, onRequestClose, onWarpTarget }) {
+  constructor({ getUniverse, getNav, getSeed, getState, getTime, onRequestClose, onWarpTarget, onPortTarget }) {
     this.getUniverse = getUniverse;
     this.getNav = getNav;
     this.getSeed = getSeed;
@@ -549,6 +549,7 @@ export class StarMap {
     this.getTime = getTime || (() => 0);
     this.onRequestClose = onRequestClose;
     this.onWarpTarget = onWarpTarget;
+    this.onPortTarget = onPortTarget;
     this.isOpen = false;
     this.mode = 'galaxy';
     this.filter = 'all';
@@ -687,6 +688,10 @@ export class StarMap {
             <div class="big" id="sm-factionName">—</div>
             <div class="factionSub"><i aria-hidden="true"></i><span id="sm-factionSub">标准星系入口</span></div>
           </section>
+          <section id="sm-ports" class="panel" aria-label="本星系空间站" hidden>
+            <div class="portHead"><span>本星系空间站</span><span id="sm-portAction"></span></div>
+            <div id="sm-portList"></div>
+          </section>
           <section id="sm-planetRight" class="panel planetInfo" aria-hidden="true">
             <div class="resourceHead"><span>地表与轨道资源</span><span id="sm-resourceCount">(0/5)</span></div>
             <div class="resourceTiles" id="sm-resourceTiles"></div>
@@ -735,6 +740,7 @@ export class StarMap {
       resourceCount: $('#sm-resourceCount'), resourceTiles: $('#sm-resourceTiles'),
       traitText: $('#sm-traitText'),
       factionName: $('#sm-factionName'), factionSub: $('#sm-factionSub'), faction: $('#sm-faction'),
+      ports: $('#sm-ports'), portList: $('#sm-portList'), portAction: $('#sm-portAction'),
       controls: $('#sm-controls'),
       leftHud: $('#sm-leftHud'), rightHud: $('#sm-rightHud'), bottomHud: $('#sm-bottomHud'),
       navArrow: $('#sm-navArrow'), nameTag: $('#sm-nameTag'),
@@ -953,6 +959,20 @@ export class StarMap {
 
   handleKey(event) {
     if (event.code === 'Escape') { this.goBack(); return; }
+    if (!this.els.ports.hidden && this.getState() === 'space') {
+      const buttons = [...this.els.portList.children];
+      const index = buttons.indexOf(document.activeElement);
+      if (event.code === 'ArrowDown' || event.code === 'ArrowUp') {
+        const next = event.code === 'ArrowDown' ? index + 1 : (index < 0 ? buttons.length : index) - 1;
+        buttons[(next + buttons.length) % buttons.length].focus({ preventScroll: true });
+        playMapSound('ui_hover');
+        return;
+      }
+      if (index >= 0 && event.code === 'Enter' && !event.repeat) {
+        buttons[index].click();
+        return;
+      }
+    }
     if (this.mode === 'system') {
       if (event.code === 'KeyX') { this.warpToSelection(); return; }
       if (event.code === 'KeyV' && this.sysview && !event.repeat) {
@@ -1874,6 +1894,7 @@ export class StarMap {
     const moonCount = preview.bodies.length - primaryCount;
     const compactCount = preview.bodies.filter((body) => body.type === 'blackHole').length;
     const isCurrent = star.id === this.getUniverse().system.star.id;
+    this.updatePorts(isCurrent);
     const status = navigationStatus(preview);
     const survey = this.surveyPercent(preview, status);
 
@@ -1907,6 +1928,39 @@ export class StarMap {
       if (index >= 0) this.controls.target.lerp(this.mapPositions[index], 0.75);
     }
     if (this.mode === 'system') this.updateSystemPanel(preview);
+  }
+
+  updatePorts(isCurrent) {
+    const { ports, portList, portAction } = this.els;
+    const local = isCurrent && this.onPortTarget ? this.getUniverse().system.ports : null;
+    portList.replaceChildren();
+    ports.hidden = !local?.length;
+    if (ports.hidden) return;
+    const flying = this.getState() === 'space';
+    portAction.textContent = flying ? '自动导航' : '起飞后可导航';
+    for (const { site, planet, bay } of local) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.port = site.id;
+      button.disabled = !flying;
+      button.setAttribute('aria-label', `导航至${site.name} ${bay.id}`);
+      const icon = site.type === 'orbital-yard'
+        ? '<path d="M4 10 11 5h10l7 5-2 10-5 7 2-14H9l2 14-5-7zM16 1v4m0 8v17m-3-10h6"/>'
+        : '<ellipse cx="16" cy="16" rx="14" ry="6"/><path d="M2 16v3c0 8 28 8 28 0v-3M16 2v28m-3-16V7h6v7M6 17l10 2 10-2"/>';
+      button.innerHTML = `<svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">${icon}</svg>
+        <span><strong></strong><small></small></span><b></b>
+        <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 15 15 3H5m10 0v10"/></svg>`;
+      button.querySelector('strong').textContent = site.name;
+      button.querySelector('small').textContent = `${planet.name}轨道  ·  ${site.altitude / 1000} km`;
+      button.querySelector('b').textContent = bay.id;
+      button.addEventListener('pointerenter', () => { if (!button.disabled) playMapSound('ui_hover'); });
+      button.addEventListener('click', () => {
+        if (this.getState() !== 'space') return;
+        playMapSound('ui_click');
+        this.onPortTarget(site.id);
+      });
+      portList.appendChild(button);
+    }
   }
 
   buildGlyph(preview) {

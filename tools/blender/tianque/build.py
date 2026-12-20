@@ -9,6 +9,7 @@ blender -b --python-exit-code 1 -P tools/blender/tianque/freight.py
 See hangar/build.py for the two interior packages.
 Use -- --preview for fast framing iterations without baking.
 Pass -- --a01 to rebuild just the fixed A01 assembly, retaining other bakes.
+Pass -- --bands for the three orbital bands and their shared shell/trim bakes.
 """
 import bpy
 import sys
@@ -242,7 +243,7 @@ def output(name,mesh,tree):
     print(name,len(pos),len(indices),'triangles',round(time.monotonic()-started,1),'s',flush=True)
 
 def station():
- partial='--a01' in sys.argv
+ partial={'A01'} if '--a01' in sys.argv else {'Equator','Residence','Works'} if '--bands' in sys.argv else None
  if partial:
     if preview:
         raise ValueError('Do not mix preview output with the production cache')
@@ -251,7 +252,7 @@ def station():
                   ('Passenger',lambda f:terminal(f,0)),('Capital',lambda f:terminal(f,1)),
                   ('Freight',lambda f:terminal(f,2)),('Spindle',None),
                   ('A01',None),('LeafL',None),('LeafR',None),('LeafLockL',None),('LeafLockR',None),('B01',None),('Train',train)]:
-    if partial and name!='A01': continue
+    if partial and name not in partial: continue
     group=bpy.data.collections.new(name)
     scene.collection.children.link(group)
     objects=[assemble(name+suffix,draw,group) for suffix in (['_Trim'] if name.startswith(('Leaf','Train')) else ['_Shell','_Trim'])]

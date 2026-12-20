@@ -22,12 +22,16 @@
  * @property {number} stand       Z of the pad centre. The pad lies on the portal
  *   axis at floor height. A parked ship faces +Z.
  * @property {number} collar      Depth of the exterior reveal past the portal
- *   plane. A departing ship is released at max(2 collar, chase arm + collar + 4).
+ *   plane. Release clears both the collar and any projecting apron.
+ * @property {number} [apron]     Z of the outer edge of the landing shelf.
  * @property {{range:number, near:number, far:number, radius:number, cone:number, speed:number, turn:[number,number]}} approach
  *   Capture volume outside the portal, see `funnel`.
- * @property {{x:number, z:number, yaw:number, pitch:number}} spawn  Where a
- *   walker starts on a fresh arrival. Yaw 0 looks along +Z.
- * @property {{zones:WalkZone[], blocks:{min:[number,number], max:[number,number]}[], guide:number}} walk
+ * @property {{pos:number[], aim?:number[], up?:number[], seconds?:number}[]} fairway
+ *   Waypoints in berth metres, from outside the station's reach to the
+ *   handoff in the capture cone. Aim defaults to the centre of the gate.
+ * @property {{x:number, z:number, yaw:number, pitch:number}} [spawn]  Available
+ *   with the hall. Where a walker starts on arrival. Yaw 0 looks along +Z.
+ * @property {{zones:WalkZone[], blocks:{min:[number,number], max:[number,number]}[], guide:number}} [walk]
  *   `zones` is the walkable deck, `blocks` are solid footprints inside it and
  *   the boarding prompt is shown while the walker is inboard of z = `guide`.
  *   The parked ship is handled by Departure and needs no block.
@@ -78,6 +82,7 @@
  * Loaded content
  * @property {?object} hall       Truthy once the hangar interior can be shown.
  *   Docking is refused ("正在准备泊位") until then.
+ * @property {boolean} [retryBerth] The last request failed. The pilot can retry.
  * @property {?{root:THREE.Object3D, rotor?:THREE.Object3D, shuttle?:THREE.Object3D}} structure
  *   Exterior shell. Every child of `root` is a collision mesh.
  * @property {?{root:THREE.Object3D, rotor?:THREE.Object3D, shuttle?:THREE.Object3D, gates:THREE.Object3D[]}} services
@@ -109,6 +114,40 @@
  * @property {()=>void} primeApproach
  */
 
+// Both ports stream in three stages. place() may ask for the next stage on
+// every frame; keep even failed requests latched until the pilot tries again.
+export class OrbitalPort {
+  prepareStructure() {
+    this.foundation ??= this.load(false).catch(error => console.error(this.site.name, error));
+    return this.foundation;
+  }
+
+  prepareExterior() {
+    this.exterior ??= Promise.all([
+      this.prepareStructure(),
+      this.services || this.load(true).catch(error => console.error(this.site.name, 'exterior', error)),
+    ]).then(() => undefined);
+    return this.exterior;
+  }
+
+  prepare() {
+    if (this.retryBerth) {
+      this.retryBerth = false;
+      this.ready = null;
+      if (!this.structure) this.foundation = null;
+      if (!this.structure || !this.services) this.exterior = null;
+      if (!this.structure && !this.services) this.surfaceImage = null;
+    }
+    this.ready ??= this.loadHall().catch(error => {
+      console.error(this.site.name, 'berth', error);
+      // Tianque fetches its interior concurrently. If that fails first,
+      // wait for both exterior layers before deciding what needs a retry.
+      return this.exterior;
+    }).then(() => { this.retryBerth = !this.hall && !this.disposed; });
+    return this.ready;
+  }
+}
+
 // Where a returning ship may ask for the berth. A cone of `cone` m per m of
 // range, capped at `radius`, between `near` and `far` in front of the portal.
 // The carriage takes over between turn[0] and turn[1] m out.
@@ -122,6 +161,7 @@ export const A01 = Object.freeze({
   stand: -94,
   collar: 29,
   approach: funnel,
+  fairway: [{ pos: [0, 0, 78000] }, { pos: [0, 0, 8400], seconds: 3.2 }, { pos: [0, 0, 620] }],
   spawn: { x: 0, z: -205, yaw: 0, pitch: .025 },
   walk: {
     guide: -178,
@@ -150,8 +190,8 @@ export const B01 = Object.freeze({
 });
 
 // Zhenhai yard. Upper and lower leaves part by 16.3 m each. The port places
-// this frame itself (gatePose). Walk data is provisional until the hangar
-// interior is final.
+// this frame itself (gatePose). The built deck plan supplies spawn and walk
+// together with the interior, before the berth can accept a ship.
 export const D04 = Object.freeze({
   id: 'D04', aperture: [100, 32], sill: -16,
   hangar: { min: [-62,-16,-214], max: [62,30,-1.2] },
@@ -159,12 +199,22 @@ export const D04 = Object.freeze({
   reserve: { min: [-110,-40,-300], max: [110,52,-1.2] },
   stand: -104,
   collar: 29,
-  approach: funnel,
-  spawn: { x: 0, z: -168, yaw: 0, pitch: .025 },
-  walk: {
-    guide: -140,
-    zones: [{ min: [-58,-210], max: [58,-6], surface: 'hangar' }],
-    blocks: [],
+  apron: 210,
+  // Keep the entire turn, including the initial coast, clear of the shelf.
+  approach: { ...funnel, near: 300, turn: [310, 420] },
+  // Enter from below the harbour, between the two side arms. Turn in
+  // well before the tie beam at station z=44000; keep clear of the rail.
+  fairway: [
+    { pos: [77000, -88000, -20000], aim: [-9000, 0, 26400], up: [1, .6, .18] },
+    { pos: [12000, -55000, 28500], aim: [-5800, 4000, 16400], up: [1, .6, .74], seconds: 4.1 },
+    { pos: [0, -10800, 17500], aim: [0, 0, 2200], seconds: 3.4 },
+    { pos: [0, 0, 8600], seconds: 2.5 },
+    { pos: [0, 0, 620] },
+  ],
+  wash: {
+    key: [-21, 38, -14, 3.25, .78, .91, 1],
+    fill: [35, 18, -33, 1.48, 1, .72, .46],
+    ambient: [.62, .78, 1, .76],
   },
   dispatch: null,
 });

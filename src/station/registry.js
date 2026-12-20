@@ -2,6 +2,14 @@
 // port together with its body, so a deferred body brings its port with it.
 // The classes implement the Port contract in port.js.
 import { HomePort, TIANQUE } from './tianque.js';
+import { A01, D04 } from './port.js';
+import { ZhenhaiYard, ZHENHAI } from './zhenhai.js';
+
+// ?twinport=1 stands a second copy of Tianque up at Zhenhai's site in place
+// of the yard. It keeps A01's geometry under Zhenhai's berth label, which
+// separates a fault in the multi-port flow from a fault in the yard itself.
+const query = new URLSearchParams(globalThis.location?.search ?? '');
+const twin = query.get('twinport') === '1';
 
 /**
  * @typedef {object} PortEntry
@@ -14,6 +22,9 @@ import { HomePort, TIANQUE } from './tianque.js';
 /** @type {PortEntry[]} */
 export const PORTS = [
   { site: TIANQUE, alias: ['tianque', 'tq'], opening: true, create: (planet, hours) => new HomePort(planet, hours) },
+  { site: ZHENHAI, alias: ['zhenhai', 'zh'], create: twin
+    ? (planet, hours) => new HomePort(planet, hours, { site: ZHENHAI, bay: Object.freeze({ ...A01, id: D04.id }) })
+    : (planet, hours) => new ZhenhaiYard(planet, hours) },
 ];
 
 // The campaign always opens here, wherever the player last docked.

@@ -1,25 +1,11 @@
 import * as THREE from 'three';
-import { districtTexture, hullTexture, signs } from './surfaces.js';
+import { windowTexture, signs } from './surfaces.js';
+import { envelope, envelopeTextures, panelVertex } from './envelope.js';
 import { worldMaterialPort } from '../webgpu/registry.js';
 
 // The two backends share the same arithmetic. Only local declarations,
 // texture sampling and built-in vector type names differ here.
 const shading = /* glsl */`
-  // Stagger the cladding runs. Cut each lot from a different part of
-  // the mill sheet. Take mip gradients before the discontinuous offsets
-  // so a boundary never turns into a bright stripe at grazing incidence.
-  vec2 route = uv/vec2(463.0,257.0);
-  vec2 lot = floor(route+vec2(fract(floor(route.y)*.38197),0.0));
-  vec2 mixID = fract(lot*vec2(.1031,.11369)+lot.yx*vec2(.13787,.21971));
-  mixID += vec2(dot(mixID,mixID.yx+vec2(19.19)));
-  vec2 stock = fract((mixID+mixID.yx)*mixID);
-  vec2 chartA = uv*vec2(.00113,.00177);
-  vec2 chartB = uv.yx*vec2(.00811,-.00436);
-  vec2 pitchA = vec2(.75,.82)+stock*.54;
-  vec2 pitchB = vec2(.69,.76)+stock.yx*.68;
-  vec4 a = mill(chartA,pitchA,stock);
-  vec4 b = mill(chartB,pitchB,stock.yx+vec2(.22,.37));
-  vec4 block = districtSheet(uv/vec2(12288.0,6144.0));
   vec3 scuff = grain(uv*vec2(0.141,0.079)+vec2(uv.y,-uv.x)*0.024);
   vec3 oxide = grain(uv.yx*vec2(0.0061,-0.014)+uv*.0015);
   vec3 patina = grain(uv*vec2(0.00068,0.00133)+vec2(uv.y,-uv.x)*0.00037);
@@ -46,6 +32,13 @@ const shading = /* glsl */`
   vec3 legend = lettering(labelUV).rgb;
   vec3 n = normalize(norm);
   vec3 v = normalize(eye);
+  vec3 gm = oxide;
+  vec3 gs = streaks;
+  vec3 gf = polish;
+  // Work-light spill occupies the material channel on A01/B01.
+  float pierSkin = step(21.5,-coat.w);
+  float shellPaint = step(-.01,coat.w)*(1.0-step(.125,coat.w))+pierSkin;
+  ${envelope}
   float incidence = max(0.0,dot(n,sun));
   float facing = clamp(dot(n,v),0.0,1.0);
   // The illuminated rooms sit behind the glazed facade. Keep the two
@@ -54,34 +47,24 @@ const shading = /* glsl */`
   vec2 pane = uv/vec2(4.2,4.8);
   vec2 footprintGlass = max(fwidth(pane),vec2(.001));
   vec2 offsetGlass = vec2(dot(v,tangentU),dot(v,cross(n,tangentU)))*(.056/max(.31,facing));
-  float glazing = plate((pane-offsetGlass)/64.0).a;
+  float glazing = floorPlan((pane-offsetGlass)/64.0).a;
+  vec2 officePlan = floorPlan(uv/vec2(12288.0,6144.0)).rg;
   float fresnel = pow(1.0-facing,4.0);
   vec3 h = normalize(v+sun);
   vec3 albedo = coat.rgb;
   vec3 glow = vec3(0.0);
   float buildup = clamp((patina.r-.5)*.24+(oxide.r-.5)*.31+(scuff.r-.5)*.33, -0.29,0.23);
-  // Sheet joints belong to large exterior skins only. The deck already
-  // has its own joints, so give it just abrasion and micro-roughness.
-  float skin = step(-.01,coat.w)*(1.0-step(.125,coat.w));
-  float broad = skin*smoothstep(2200.0,16000.0,length(eye));
+  float skin = shellPaint;
   float orbital = smoothstep(1.0,12.0,max(footprintGlass.x,footprintGlass.y));
   // Estimate the footprint in metres along the face. The narrow returns
   // of the trusses catch the full sun even when nearly edge-on.
   vec3 span = fwidth(localPos);
   float unresolved = smoothstep(35.0,185.0,max(span.x,max(span.y,span.z)));
   float glancing = unresolved*(1.0-smoothstep(.08,.52,facing));
-  float gauge = smoothstep(.68,.94,a.r+.41*(patina.r-.5)+.28*(stock.x-.5));
-  float wear = clamp(.93+skin*(.86*a.r*mix(.827,b.r,.29+.71*gauge)-.59)+buildup*.69,0.13,1.18);
-  vec2 slope = skin*((a.gb-vec2(.502))*.44+(b.bg-vec2(.502))*vec2(-.66,.66)*(.19+.81*gauge));
-  slope += (scuff.rb-vec2(.5))*.088+(oxide.br-vec2(.5))*.051+(polish.rb-vec2(.5))*.074;
-  // Fine scratches no longer steer a whole pixel's reflection once it
-  // spans several floors. Keep the much larger panel returns directional.
-  slope *= 1.0-.72*orbital;
-  slope += broad*(block.gb-vec2(.502))*vec2(.85,.74);
-  float closeMetal = (1.0-smoothstep(46.0,320.0,length(eye))) *
-                     step(-.01,coat.w)*(1.0-step(.5,coat.w));
-  float turned = step(.125,coat.w)*(1.0-step(.375,coat.w));
-  slope = mix(slope,(polish.rb-vec2(.5))*.086+(scuff.br-vec2(.5))*.052,turned);
+  float wear = clamp(.93+buildup*.69,0.13,1.18);
+  vec2 slope = (scuff.rb-vec2(.5))*.088+(oxide.br-vec2(.5))*.051+(polish.rb-vec2(.5))*.074;
+  float turned = machined;
+  slope = mix(slope*(1.0-.72*orbital),enamelSlope,skin+turned);
   vec2 collectorUV = uv*vec2(.03125,.0625);
   float stripe = (uv.x+uv.y)*.46;
   float stripeFilter = smoothstep(.08,.65,fwidth(stripe));
@@ -95,11 +78,12 @@ const shading = /* glsl */`
   float emitter = max(0.0,-coat.w);
   float apron = max(0.0,-coat.w-22.0);
   if(coat.w < -21.5) {
-    glow = albedo * vec3(1.0,0.83,0.65) * apron;
+    glow = enamelRGB * vec3(1.0,0.83,0.65) * apron;
     float toolMarks = 1.0-smoothstep(28.0,215.0,length(eye));
     float abrasion = toolMarks*(.31*(polish.r-.5)+.28*(scuff.r-.5)+.17*(streaks.r-.5));
-    albedo = mix(albedo,vec3(.31,.33,.32),burnish*.34)*wear*(1.0+abrasion);
-    gloss *= 1.0+toolMarks*(.57*polish.r-.37*scuff.g);
+    albedo = enamelRGB*wear*(1.0+abrasion);
+    gloss = (.067+.38*(1.0-topcoat)*(1.0-topcoat)+.24*scoured)*(1.0-.82*seam);
+    burnish = 1.0-topcoat;
     glow *= 1.0+abrasion;
     // Reflected strip lighting on the recessed service gallery. Fall
     // off across the jamb depth rather than washing the outside wall.
@@ -115,34 +99,17 @@ const shading = /* glsl */`
     glow = albedo*emitter*0.39;
     albedo *= 0.12;
   } else if (coat.w<0.5) {
-    float efflorescence = clamp(1.0-patina.b*1.36-.67*oxide.g,.0,.55);
-    vec3 surface = mix(vec3(.87,.94,1.07),vec3(1.065,1.016,.93),smoothstep(.761,.896,a.r));
-    float seam = clamp(1.23-.8*a.r-.64*mix(.827,b.r,gauge),.0,.85);
-    float grime = clamp(.985+.21*(streaks.r-.5)-seam*.54,.36,1.24);
-    // Broad, weathered batches of cladding span many smaller service
-    // panels. Let scratches catch light where the topcoat has thinned.
-    float exposed = smoothstep(.47,.73,patina.r+.3*(oxide.b-.5));
-    float rubbed = max(scuff.g,polish.g)*smoothstep(.15,.73,seam+.21);
-    vec3 primer = mix(vec3(.913,.934,.96),vec3(1.08,1.055,1.025),exposed);
-    float recoat = skin*(1.0-smoothstep(18000.0,68000.0,length(eye)));
-    primer *= mix(vec3(1.0),mix(vec3(.80,.86,.91),vec3(1.15,1.11,1.04),stock.y),recoat);
-    albedo = mix(albedo*surface*primer,vec3(.184,.143,.12),efflorescence*.22)*wear*grime;
-    albedo *= 1.0+broad*(block.r-.61)*1.42;
-    gloss *= 1.0-broad*(1.0-smoothstep(.22,.63,block.r))*.68;
-    albedo += vec3(.069,.073,.075)*rubbed;
-    gloss *= (1.0-.70*seam)*(.72+exposed*.58)+.85*rubbed;
-    float clean = closeMetal*smoothstep(.24,.69,polish.r+.27*oxide.b);
-    gloss *= 1.0+clean*.72;
-    albedo *= 1.0+closeMetal*(.19*(polish.r-.5)+.22*(streaks.r-.5));
-    albedo = mix(albedo,coat.rgb*(.54+.19*polish.r+.23*scuff.r+.18*oxide.r),turned);
-    gloss = mix(gloss,.16+.52*polish.r*(1.0-.6*scuff.g),turned);
+    albedo = enamelRGB*(.92-.28*turned);
+    float polishCoat = 1.0-topcoat;
+    gloss = (.05+.44*polishCoat*polishCoat+.33*turned+.21*scoured)*(1.0-.75*seam);
+    burnish = polishCoat;
   } else if (coat.w<1.5) {
     vec2 insetGlass = abs(fract(pane)-vec2(.5));
     vec2 revealGlass = vec2(1.0)-smoothstep(vec2(.417,.364)-footprintGlass*.5,vec2(.455,.4)+footprintGlass*.5,insetGlass);
     float transom = (1.0-revealGlass.x*revealGlass.y)*(1.0-smoothstep(.047,.45,max(footprintGlass.x,footprintGlass.y)));
-    float warm = clamp(.07+.86*step(.08,albedo.r)+3.6*(a.r-.83),0.0,1.0);
+    float warm = clamp(.07+.86*step(.08,albedo.r)+3.6*(officePlan.r-.83),0.0,1.0);
     vec3 light = mix(vec3(.66,1.08,1.41),vec3(1.94,1.19,.57),warm);
-    float office = smoothstep(.715,.88,a.r+.48*(patina.r-.5));
+    float office = smoothstep(.715,.88,officePlan.r+.48*(patina.r-.5));
     float distant = smoothstep(3500.0,48000.0,length(eye));
     // Glazing groups share a recessed header and the occasional deeper
     // service floor. Integrate their edges over the pixel footprint.
@@ -155,7 +122,7 @@ const shading = /* glsl */`
     // the glazing mip chain. Preserve it in eclipse when a window is
     // subpixel. Vary district occupancy at a much coarser scale, without
     // drawing the grid of individual mullions a second time at distance.
-    float rooms = smoothstep(.49,.85,a.r+.17*(patina.r-.5));
+    float rooms = smoothstep(.49,.85,officePlan.r+.17*(patina.r-.5));
     float exposure = mix(1.0-.76*distant,1.16+distant*(.95+rooms*.77),eclipse);
     glow = light*glazing*(.29+1.38*office)*(1.0-transom)*exposure*(1.0-.96*header);
     // At orbit the glazing mip already integrates the lit fraction of
@@ -163,7 +130,7 @@ const shading = /* glsl */`
     float windows = smoothstep(.45,3.8,min(footprintGlass.x,footprintGlass.y));
     vec3 interior = mix(vec3(.87,.95,1.0),vec3(1.0,.95,.85),warm);
     float transmission = (.19+.81*facing)*(.4+.6*eclipse);
-    glow = mix(glow,interior*glazing*(.55+1.85*block.a)*transmission,windows);
+    glow = mix(glow,interior*glazing*(.55+1.85*officePlan.g)*transmission,windows);
     albedo = mix(vec3(.007,.017,.024),vec3(.047,.06,.073)*wear,transom);
     albedo = mix(albedo,vec3(.065,.081,.099)*wear,header);
     gloss = (.29+.24*fresnel-.23*transom)*(1.0-.79*header);
@@ -410,7 +377,8 @@ const shading = /* glsl */`
 
 const layout = [['sun','vec3f'],['flux','vec3f'],['up','vec3f'],['phase','f32'],['bounce','f32'],
   ['lightView','mat4x4f'],['farTile','vec4f'],['nearTile','vec4f'],['flightDeck','vec3f'],['gateLight','vec3f'],
-  ['warning','f32'],['layerCoverage','f32'],['shadowWeight','f32'],['toHall','mat4x4f'],['midTile','vec4f']];
+  ['warning','f32'],['layerCoverage','f32'],['shadowWeight','f32'],['toHall','mat4x4f'],['midTile','vec4f'],
+  ['seamDetail','f32']];
 
 // Separable biweight PCF. Smoothly admit an outer ring of taps only
 // on oblique receivers. Reuse the central comparisons in both kernels.
@@ -504,8 +472,8 @@ struct Finish {
 @group(2) @binding(9) var shadeTex: texture_2d<f32>;
 @group(2) @binding(10) var shadeSampler: sampler;
 @group(2) @binding(11) var freightShade: texture_2d<f32>;
-@group(2) @binding(13) var districts: texture_2d<f32>;
-fn districtSheet(st:vec2f) -> vec4f { return textureSample(districts,hullSampler,st); }
+@group(2) @binding(13) var enamelTex: texture_2d<f32>;
+fn rolled(st:vec2f) -> vec3f { return textureSample(enamelTex,hullSampler,st).rgb; }
 fn cargoShadow(st:vec2f) -> f32 { return textureSampleLevel(freightShade,shadeSampler,st,0.0).r; }
 fn pad(st:vec2f,lod:f32) -> vec3f { return textureSampleLevel(shadeTex,shadeSampler,st,lod).rgb; }
 fn grain(st:vec2f) -> vec3f { return textureSample(finishTex,finishSampler,st).rgb; }
@@ -522,10 +490,7 @@ fn filterSun(lightPos: vec3f,lightNorm: vec3f,level: f32,softness: f32) -> f32 {
   let farTile = U.farTile;
   ${mathWGSL(sampleTile)}
 }
-fn plate(uv: vec2f) -> vec4f { return textureSample(hull,hullSampler,uv); }
-fn mill(p:vec2f,s:vec2f,o:vec2f) -> vec4f {
-  return textureSampleGrad(hull,hullSampler,p*s+o,dpdx(p)*s,dpdy(p)*s);
-}
+fn floorPlan(uv: vec2f) -> vec4f { return textureSample(hull,hullSampler,uv); }
 fn lettering(uv: vec2f) -> vec4f { return textureSample(signs,signsSampler,uv); }
 struct Out {
   @builtin(position) position: vec4f,
@@ -538,8 +503,9 @@ struct Out {
   @location(6) tangentU: vec3f,
   @location(7) localPos: vec3f,
   @location(8) @interpolate(flat) coverage: f32,
+  @location(9) panel: vec3f,
 }
-fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec3f) -> Out {
+fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec4f) -> Out {
   var out: Out;
   out.position = frame.projectionMatrix * (object.modelViewMatrix*vec4f(pos,1.0));
   out.eye = frame.cameraPosition - (object.modelMatrix*vec4f(pos,1.0)).xyz;
@@ -550,20 +516,23 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec3f) -> Out {
   out.coat = coat;
   out.lightPos = (U.lightView * object.modelMatrix * vec4f(pos,1.0)).xyz;
   out.lightNorm = (U.lightView * vec4f(out.norm,0.0)).xyz;
-  out.tangentU = (object.modelMatrix*vec4f(tangent,0.0)).xyz;
+  out.tangentU = (object.modelMatrix*vec4f(tangent.xyz,0.0)).xyz;
+  let axisW = tangent.w;
+  ${mathWGSL(panelVertex)}
+  out.panel = chart;
   return out;
 }
 @vertex fn vs(@location(0) pos: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f,
-              @location(3) coat: vec4f, @location(4) tangent: vec3f) -> Out {
+              @location(3) coat: vec4f, @location(4) tangent: vec4f) -> Out {
   return placed(pos,n,uv,coat,tangent);
 }
 @vertex fn district(@location(0) pos: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f,
-                    @location(3) coat: vec4f, @location(4) tangent: vec3f,
+                    @location(3) coat: vec4f, @location(4) tangent: vec4f,
                     @location(5) mx:vec4f,@location(6) my:vec4f,@location(7) mz:vec4f,@location(8) mt:vec4f) -> Out {
   let m=mat3x3f(mx.xyz,my.xyz,mz.xyz);
   let factors=vec3f(dot(mx,mx),dot(my,my),dot(mz,mz));
-  let st=select(uv*vec2f(length(m*tangent),length(m*cross(n,tangent)))+mt.xz,uv,coat.w>3.5);
-  var out = placed(m*pos+mt.xyz,normalize(m*(n/factors)),st,coat,normalize(m*tangent));
+  let st=select(uv*vec2f(length(m*tangent.xyz),length(m*cross(n,tangent.xyz)))+mt.xz,uv,coat.w>3.5);
+  var out = placed(m*pos+mt.xyz,normalize(m*(n/factors)),st,coat,vec4f(normalize(m*tangent.xyz),tangent.w));
   out.coverage *= mt.w;
   return out;
 }
@@ -589,16 +558,18 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec3f) -> Out {
   let localPos = i.localPos;
   let flightDeck = U.flightDeck;
   let gateLight = U.gateLight;
+  let seamDetail = U.seamDetail;
+  let panel = i.panel;
   ${mathWGSL(shadowFilter)}
   ${mathWGSL(shading)}
   return vec4f(radiance,i.coverage);
 }`;
 
-const vary = 'varying vec3 eye, norm, lightPos, lightNorm, tangentU, localPos; varying vec2 st; varying vec4 coat;';
+const vary = 'varying vec3 eye, norm, lightPos, lightNorm, tangentU, localPos, panel; varying vec2 st; varying vec4 coat;';
 const port = worldMaterialPort((material) => {
   material.userData.wgslWorld = {
     code: wgsl, layout, uniforms: material.uniforms, instanceVertex:'district',
-    attributes: [['position'],['normal'],['uv'],['aCoat'],['aAxis']],
+    attributes: [['position'],['normal'],['uv'],['aCoat'],['aAxis','vec4f']],
     textures: [{binding: 1, uniform: 'hull', sampler: {binding: 2}},
       {binding: 3, uniform: 'signs', sampler: {binding: 4}},
       {binding: 5, uniform: 'farSun', sampleType: 'depth'},
@@ -607,7 +578,7 @@ const port = worldMaterialPort((material) => {
       {binding: 9, uniform: 'shadeTex', sampler: {binding: 10}},
       {binding: 11, uniform: 'freightShade'},
       {binding: 12, uniform: 'midSun', sampleType: 'depth'},
-      {binding: 13, uniform: 'districts'}],
+      {binding: 13, uniform: 'enamelTex'}],
     // At spawn this mesh surrounds the eye. A deferred first draw would
     // show the parked ship suspended in front of the planet for one frame.
     phase: 'opaque', castShadow: false, firstDrawRequired:true,
@@ -633,24 +604,19 @@ export function trimFinish(shell) {
   return trim;
 }
 
-export function stationFinish(plan) {
-  const hull = hullTexture(), markings = signs(plan), districts = districtTexture();
+export function stationFinish(plan,images) {
+  const hull = windowTexture(), markings = signs(plan);
+  const { enamel, grain } = envelopeTextures(images);
   const shadow = new THREE.TextureLoader().load('/assets/station/pad-shadow.png');
   shadow.flipY = false;
   const freight=new THREE.DataTexture(new Uint8Array(512*1024),512,1024,THREE.RedFormat);
   freight.minFilter=freight.magFilter=THREE.LinearFilter;
   freight.needsUpdate=true;
-  // Shared Poly Haven Blue Metal Plate scan, packed with fine abrasion by
-  // tools/blender/pack-ship-finish.mjs. See assets/halcyon/surfacing/SOURCES.md.
-  const grain = new THREE.TextureLoader().load('/assets/halcyon/surfacing/finish-grain.jpg');
-  // The channels of the scanned finish don't meet at either edge.
-  grain.wrapS = grain.wrapT = THREE.MirroredRepeatWrapping;
-  grain.anisotropy = 8;
   const mat = new THREE.ShaderMaterial({
     name: 'Tianque / orbital cladding',
     uniforms: {
       hull: { value: hull }, signs: { value: markings }, finishTex: { value: grain }, sun: { value: new THREE.Vector3() },
-      districts: { value: districts },
+      enamelTex: { value: enamel }, seamDetail: { value: 1 },
       up: { value: new THREE.Vector3() }, flux: { value: new THREE.Vector3() },
       flightDeck: { value: new THREE.Vector3() }, gateLight:{ value:new THREE.Vector3() }, shadeTex:{value:shadow},
       freightShade:{ value:freight },
@@ -666,13 +632,16 @@ export function stationFinish(plan) {
       #include <common>
       #include <logdepthbuf_pars_vertex>
       attribute vec4 aCoat;
-      attribute vec3 aAxis;
+      attribute vec4 aAxis;
       uniform mat4 lightView;
       uniform float layerCoverage;
       varying float coverage;
       ${vary}
       void main() {
-        vec3 p=position, n=normal, t=aAxis;
+        vec3 p=position, n=normal, t=aAxis.xyz;
+        float axisW = aAxis.w;
+        ${panelVertex}
+        panel = chart;
         st=uv;
         localPos=position;
         coverage=layerCoverage;
@@ -682,8 +651,8 @@ export function stationFinish(plan) {
           p=m*position+instanceMatrix[3].xyz;
           localPos=p;
           n=normalize(m*(normal/vec3(dot(m[0],m[0]),dot(m[1],m[1]),dot(m[2],m[2]))));
-          t=normalize(m*aAxis);
-          if (aCoat.w<3.5) st=uv*vec2(length(m*aAxis),length(m*cross(normal,aAxis)))+instanceMatrix[3].xz;
+          t=normalize(m*aAxis.xyz);
+          if (aCoat.w<3.5) st=uv*vec2(length(m*aAxis.xyz),length(m*cross(normal,aAxis.xyz)))+instanceMatrix[3].xz;
         #endif
         eye = cameraPosition - (modelMatrix*vec4(p,1.0)).xyz;
         norm = mat3(modelMatrix)*n;
@@ -697,8 +666,8 @@ export function stationFinish(plan) {
     fragmentShader: /* glsl */`
       #include <common>
       #include <logdepthbuf_pars_fragment>
-      uniform sampler2D hull, signs, finishTex, shadeTex, freightShade, districts;
-      vec4 districtSheet(vec2 st) { return texture2D(districts,st); }
+      uniform sampler2D hull, signs, finishTex, shadeTex, freightShade, enamelTex;
+      vec3 rolled(vec2 st) { return texture2D(enamelTex,st).rgb; }
       float cargoShadow(vec2 st) { return textureLod(freightShade,st,0.0).r; }
       vec3 pad(vec2 st,float lod) { return textureLod(shadeTex,st,lod).rgb; }
       vec3 grain(vec2 st) { return texture2D(finishTex,st).rgb; }
@@ -706,12 +675,11 @@ export function stationFinish(plan) {
       uniform highp sampler2D farSun, nearSun, midSun;
       uniform vec4 farTile, nearTile, midTile;
       uniform vec3 sun, flux, up, flightDeck, gateLight;
-      uniform float phase, bounce, warning, shadowWeight;
+      uniform float phase, bounce, warning, shadowWeight, seamDetail;
       uniform mat4 toHall;
       varying float coverage;
       ${vary}
-      vec4 plate(vec2 p) { return texture2D(hull,p); }
-      vec4 mill(vec2 p,vec2 s,vec2 o) { return textureGrad(hull,p*s+o,dFdx(p)*s,dFdy(p)*s); }
+      vec4 floorPlan(vec2 p) { return texture2D(hull,p); }
       vec4 lettering(vec2 p) { return texture2D(signs,p); }
       float sunlight(vec2 p,float edge,float res,float z) {
         return step(z,edge<0.5 ? texture2D(nearSun,p).r : edge<1.5 ? texture2D(midSun,p).r : texture2D(farSun,p).r);
@@ -730,7 +698,7 @@ export function stationFinish(plan) {
       }`,
   });
   mat.addEventListener('dispose', () => {
-    hull.dispose(); markings.dispose(); grain.dispose(); shadow.dispose(); freight.dispose(); districts.dispose();
+    hull.dispose(); markings.dispose(); grain.dispose(); shadow.dispose(); freight.dispose(); enamel.dispose();
   });
   return port(mat);
 }

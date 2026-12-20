@@ -65,6 +65,7 @@ export function dockGuidance(port,nav,view) {
   worldToBerth(port,approach.copy(nav.pos).sub(pose.applyQuaternion(nav.quat)),approach);
   const {x,y,z}=approach;
   if (approach.lengthSq()>lane.range**2) return null;
+  if (port.retryBerth) return '[L] '+id+'  ·  重新加载泊位';
   if (z<lane.near || z>lane.far)
     return '飞至 '+id+' 舱门正前方  ·  '+lane.near+'–'+lane.far+' m';
   berthQuaternion(port,frame);
@@ -439,7 +440,11 @@ export class Departure {
     const recenter=1-smootherstep(t,0,2.4);
     view.parkedOrbitPitch=this.orbitPitch*recenter;
     view.parkedOrbitYaw=this.orbitYaw*recenter;
-    this.exitStick.multiplyScalar(Math.exp(-1.55*dt));
+    // At a long berth a powered ship still has nearly a second of guided
+    // travel beyond the sill. Keep a recent gesture through that crossing;
+    // braking or waiting on the apron should cancel it at the usual rate.
+    const crossing=this.bay.apron && port.padZ>=0 && this.speed>90 && keys.KeyW && !keys.KeyS;
+    this.exitStick.multiplyScalar(Math.exp(-(crossing ? .58 : 1.55)*dt));
     if (t>=hoverTime) {
       const step=Math.min(dt,t-hoverTime);
       const input=keys.KeyS ? -1 : clamp(Number(!!keys.KeyW)+view.touchMove.y,-1,1);
@@ -460,8 +465,10 @@ export class Departure {
     // zoom. The flight rig reapplies zoom itself.
     const chase=!view.isCockpit();
     const arm=chase ? CHASE_MOUNT_Z*view.chaseZoom : 0;
-    const {collar}=this.bay;
-    if (port.padZ<Math.max(2*collar,arm+(collar+4))) return false;
+    const {collar,apron=0}=this.bay;
+    // At D04 the shelf sits only 16 m below the lane. The free-flight
+    // contact sphere and the chase camera must both clear its outer edge.
+    if (port.padZ<Math.max(2*collar,arm+collar+4,apron+Math.max(30,arm+4))) return false;
     if (chase) nav.pos.copy(ship.parkedPosUniv).add(
       pose.set(0,CHASE_MOUNT_Y,CHASE_MOUNT_Z).applyQuaternion(ship.parkedQuat));
     nav.vel.set(0,0,-this.speed).applyQuaternion(ship.parkedQuat);

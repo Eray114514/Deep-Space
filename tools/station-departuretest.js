@@ -41,7 +41,7 @@ async function run() {
   });
   function report(msg) {
     if (errors.length<6) console.error(msg.slice(0,1000));
-    errors.push(msg);
+    if (errors.length<6) errors.push(msg.slice(0,1000));
   }
   page.on('pageerror',e=>report(e.stack||String(e)));
   page.on('requestfailed',r=>console.warn('Load failed',r.failure()?.errorText,r.url().slice(0,164)));
@@ -61,7 +61,18 @@ async function run() {
     console.log(name,JSON.stringify(await state()));
     await page.screenshot({path:out+'/'+name+'.png'});
   };
-  const wait=async predicate=>page.waitForFunction(predicate,null,{timeout:85000});
+  const wait=async predicate=>{
+    try {
+      await page.waitForFunction(predicate,null,{timeout:85000});
+    } catch (error) {
+      console.error(String(predicate),await state(),await page.evaluate(()=>({
+        frame:NMS.frame(),paused:NMS.stats().paused,hidden:document.hidden,
+        position:NMS._internals.shipView.walkPos,prompt:document.querySelector('#interact-prompt')?.textContent,
+      })));
+      await photo('timeout');
+      throw error;
+    }
+  };
   const mode=hero?'':'&scene=hangar&nohero=1&nolock=1';
   await openTestGame(page,`http://127.0.0.1:${port}/?quality=${survey?'ultra':'performance'}&buildms=22&time=1.5${mode}${portQuery}`);
   if (hero) {
@@ -90,12 +101,19 @@ async function run() {
   if (survey) await page.addStyleTag({content:'body > *:not(#app){visibility:hidden !important;}'});
   await page.waitForTimeout(1200);
   const berth=await page.evaluate(id=>{
-    const port=NMS.port(id), {id:bay,stand,spawn,approach}=port.bay;
-    return {site:port.site.id,bay,stand,spawn,lane:[approach.near,approach.far],
+    const port=NMS.port(id), {id:bay,stand,spawn,approach,apron=0}=port.bay;
+    return {site:port.site.id,bay,stand,spawn,apron,lane:[approach.near,approach.far],
       docked:NMS._internals.departure.port===port};
   },portId);
   console.log('Berth',JSON.stringify(berth));
   assert.ok(berth.docked,'the deck belongs to the selected port');
+  if (berth.apron) {
+    assert.equal((await state()).eye[2],berth.spawn.z);
+    assert.ok(await page.evaluate(()=>{
+      const {port,bay}=NMS._internals.departure;
+      return bay.spawn===port.interior.walk.spawn && bay.walk.blocks.length>0 && bay.walk.zones.length>1;
+    }),'berth uses the interior deck plan');
+  }
   const stand=berth.stand;
   if (hero) {
     const shots=await page.evaluate(()=>window.shotTimes);
@@ -144,7 +162,9 @@ async function run() {
     await photo('sight-glass');
     await page.keyboard.down('w');
   }
-  await wait(()=>NMS._internals.shipView.walkPos.z<-5.68);
+  // Use the player's interaction cue. Collision leaves a frame-dependent
+  // fraction of a stride between the walker and the back of the seat.
+  await wait(()=>NMS._internals.shipView.interactPrompt(true).includes('坐入驾驶座'));
   await page.keyboard.up('w');
   await page.keyboard.press('f');
   await wait(()=>NMS.state==='landed');
@@ -197,7 +217,7 @@ async function run() {
       const {departure:d,nav,ship,spaceCtl}=NMS._internals;
       const nose=nav.pos.clone(), q=nav.quat.clone();
       window.exitFrames=[];
-      let last=-1, sent=false;
+      let last=-1, sent=false, releasedAt;
       function frame(){
         if (NMS.frame()!==last) {
           last=NMS.frame();
@@ -209,20 +229,24 @@ async function run() {
             document.dispatchEvent(new MouseEvent('mousemove',{movementY:180}));
             sent=true;
           }
-          if (speed>5) exitFrames.push({free,z,speed,y:nose.y,power:ship.enginePower,
+          if (free) releasedAt??=performance.now();
+          if (speed>5) exitFrames.push({free,z,speed,y:nose.y,ms:free?performance.now()-releasedAt:0,power:ship.enginePower,
             boost:free?spaceCtl.boostLevel:d.boost});
         }
-        if (!exitFrames.at(-1)?.free || exitFrames.at(-1).speed<162) requestAnimationFrame(frame);
+        // The helm ramps in with time. At D04 the longer apron lets the
+        // ship clear 162 m/s well before release, even at high frame rates.
+        if (!exitFrames.at(-4)?.free || exitFrames.at(-1).ms<160 || exitFrames.at(-1).speed<162) requestAnimationFrame(frame);
       }
       frame();
     });
     await wait(()=>NMS._internals.departure?.port.padZ>-31);
     await photo('boosting');
-    await wait(()=>window.exitFrames.at(-1)?.speed>=162);
+    await wait(()=>window.exitFrames.at(-4)?.free && window.exitFrames.at(-1).ms>=160 && window.exitFrames.at(-1).speed>=162);
     const frames=await page.evaluate(()=>window.exitFrames);
     const index=frames.findIndex(f=>f.free);
     console.log('Powered exit',frames[index-1],frames[index],frames.at(-1));
-    assert.ok(index>1 && frames[index-1].z<90);
+    assert.ok(index>1 && frames[index-1].z<berth.apron+90);
+    if (berth.apron) assert.ok(frames[index-1].z>berth.apron,'hull clears the landing shelf before release');
     assert.ok(frames[index-1].speed>105 && frames[index-1].power>.8);
     assert.ok(frames.slice(0,index).every(f=>Math.abs(f.y)<.001));
     assert.ok(frames.slice(1).every((f,i)=>f.speed>frames[i].speed && f.boost>.9));
@@ -266,6 +290,13 @@ async function run() {
       assert.ok(await page.evaluate(()=>window.launchDelta<.25),'launch camera must stay in berth frame');
       assert.equal(s.pad,stand);
       if (s.door<1) assert.equal(s.pad,stand);
+      if (berth.apron && s.door>0) {
+        assert.ok(await page.evaluate(()=>{
+          const port=NMS._internals.departure.port;
+          return port.inBay && port.hall.visible && port.structure.root.visible && port.services.root.visible
+            && port.structure.root.children.every(mesh=>mesh.visible) && port.lights.visible;
+        }),'the yard is visible through the opening from inside the hall');
+      }
       if (s.ramp>.01) assert.ok(s.engine<.01);
       if (t>6.85) {
         assert.equal(s.warning,0);
@@ -301,7 +332,7 @@ async function run() {
   await page.keyboard.up('w');
   await photo('free');
   const end=await state();
-  assert.ok(end.local[2]>29 && end.local[2]<190,'release once clear of the collar');
+  assert.ok(end.local[2]>Math.max(29,berth.apron) && end.local[2]<berth.apron+190,'release once clear of the berth');
   assert.equal(end.park,0);
   if (!process.env.COCKPIT) {
     // Orbit the chase camera without steering. Stay on the departing
@@ -485,20 +516,36 @@ async function run() {
     await wait(()=>NMS._internals.nav.vel.length()===0);
     assert.ok((await state()).local[2]>160, 'flight-path warning left insufficient braking room');
   }
+  // The warning drill can already have braked inside the pulse reserve,
+  // especially on a slow frame. Back away under thrust so the next drill
+  // always exercises a shortened jump, then try again at the actual limit.
+  if ((await state()).local[2] < berth.apron+360) {
+    await page.keyboard.down('s');
+    await wait(()=>{
+      const port=NMS.port(), {nav}=NMS._internals;
+      const gate=port.gatePose(port.bay.id);
+      const delta=port.localPoint(nav.pos,nav.pos.clone()).sub(gate.position);
+      return delta.applyQuaternion(gate.quaternion.invert()).z >= (port.bay.apron || 0)+420;
+    });
+    await page.keyboard.up('s');
+    await page.keyboard.press('x');
+    await wait(()=>NMS._internals.nav.vel.length()===0);
+  }
   await photo('approach');
   const inbound=await state();
   const fuel=await page.evaluate(()=>NMS.stats().pulseFuel);
   await fold(process.env.LAP?2400:420);
   const stopped=await state();
   await photo('safe-stop');
-  // A01's collar ends the fold about 210 m out. Another port's own approach
-  // furniture decides where, and may already refuse a fold from the braking
-  // point: it only has to leave the ship in the lane, never closer in.
-  const [stopNear,stopFar]=portId ? berth.lane : [100,300];
-  assert.ok(stopped.local[2]<inbound.local[2]-(portId ? -.5 : 30),'fold from '+inbound.local[2]+' to '+stopped.local[2]+' m');
+  const [stopNear,stopFar]=berth.apron ? berth.lane : [100,300];
+  assert.ok(stopped.local[2]<inbound.local[2]-30,'fold from '+inbound.local[2]+' to '+stopped.local[2]+' m');
   assert.ok(stopped.local[2]>stopNear && stopped.local[2]<stopFar,'fold ended at '+stopped.local[2]+' m');
-  if (portId) console.log('Fold',inbound.local[2],'->',stopped.local[2]);
-  assert.ok(fuel-await page.evaluate(()=>NMS.stats().pulseFuel)<24,'only usable charge consumed');
+  console.log('Fold',inbound.local[2],'->',stopped.local[2]);
+  const remaining=await page.evaluate(()=>NMS.stats().pulseFuel);
+  assert.ok(fuel-remaining<24,'only usable charge consumed');
+  await fold(420);
+  assert.ok(Math.abs((await state()).local[2]-stopped.local[2])<.5,'refuse another jump against the gate');
+  assert.ok(await page.evaluate(()=>NMS.stats().pulseFuel)>=remaining,'no charge for a refused pulse');
   await page.keyboard.press('l');
   await wait(()=>NMS._internals.departure?.returning && NMS._internals.departure.elapsed>2);
   await photo('turn');

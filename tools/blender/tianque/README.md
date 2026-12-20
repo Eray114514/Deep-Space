@@ -6,6 +6,10 @@
 
 先留出航道、库房、门叶收纳槽和侧墙体积，再画外壳截面。把飞船、人员门和约一米高的栏杆放入同一镜头。百米宽的结构只有一圈螺栓时，远看很难判断它有多大。优先做受力点、管线起止和维护通道，再决定哪些面需要接缝。
 
+环面、承重肋与伸缩槽在 [layout.py](layout.py) 的 `thermal_shield()` 中随截面放样，设备安装面保持在原基准高度。两站共用 [envelope.js](../../../src/station/envelope.js) 的漆面、金属粗糙度和近景接缝。扫描数据见[来源说明](../../../assets/station/SOURCES.md)。用 `SEAMS=0` 复拍同机位可单独检查涂层和实体结构。
+
+新站沿用米制表面坐标和切线方向，结构分区随建筑走向建模。硬边、涂层和投影方向改变时拆开顶点。在分区量化前运行 [station-panels.mjs](../station-panels.mjs)，把连续板面的分类与角点写入 `_AXIS.w`：0 只保留实体接缝，±1～4 标明矩形板面的四角，正值还允许长伸缩缝；5 表示非矩形大板，仅允许长伸缩缝。检修盖整体须落在板内。门叶自带加强肋和压紧机构，使用 0。
+
 ## 可直接调用的部件
 
 从 [fabrication.js](fabrication.js) 取 Fabricator 和调色板 P，从 [exterior-kit.js](exterior-kit.js) 取部件。下面的 drawBay 可直接在新站的 Trim 生成函数里调用。以下坐标相对于安装平面，+Z 朝外。零件会写进传入的网格批次，无需创建独立的运行时对象。
@@ -44,7 +48,15 @@ function drawBay(f) {
 
 在仓库根目录执行，使用 Blender 5.3 和项目 npm 依赖。首次构建按 [build.py](build.py) 文件头的顺序生成全部包。机库和仓库分别运行 [hangar/build.py](hangar/build.py) 及其 `-- --store` 模式。生成目录在 assets-src/station，游戏只读 assets/station。
 
-已有完整生产缓存，且只改 A01 固定细节时可增量执行以下命令。改了外壳还要打包 orbital，改了门叶、全局涂层或共用截面就重新完整烘焙。增量模式不会更新全站的 Blender 场景文件。
+已有完整生产缓存，只改赤道、居住和工业三环的表面截面且保留设备锚点时，可增量重建三环：
+
+```sh
+blender -b -t 10 --python-exit-code 1 -P tools/blender/tianque/build.py -- --bands
+node tools/blender/tianque/pack.mjs crown orbital residential industrial commercial
+node tools/station-shots.js arc,skin,quay,darkQuay
+```
+
+只改 A01 固定细节时可增量执行以下命令。改了 A01 外壳还要打包 orbital，改了门叶、全局涂层或共用截面就重新完整烘焙。增量模式不会更新全站的 Blender 场景文件。
 
 ```sh
 node tools/blender/tianque/profiles.mjs

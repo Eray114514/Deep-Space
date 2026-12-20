@@ -3,10 +3,11 @@ import { eclipseFraction, TIME_SCALE } from '../astronomy.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { stationFinish, trimFinish } from './finish.js';
+import { loadEnvelope } from './envelope.js';
 import { geometryAsset, geometryPages } from '../geometry-pages.js';
 import { registerRigidMesh } from '../geometry-clusters.js';
 import { binaryAsset } from '../binary-asset.js';
-import { A01, B01 } from './port.js';
+import { A01, B01, OrbitalPort } from './port.js';
 import { PortSun } from './sun.js';
 import { guardExterior } from './contact.js';
 import { Districts } from './districts.js';
@@ -34,17 +35,19 @@ export const TIANQUE = Object.freeze({
 export const stationShell = ['crown','orbital'];
 export const stationTrim = ['interchange','commercial','residential','industrial','terminals','a01','b01','districts'];
 function prepareStationGeometry(g, door) {
-  for (const [source,target,size] of [['_axis','aAxis',3],['_coat','aCoat',4]]) {
-    const packed = g.getAttribute(source);
-    const data = new Float32Array(packed.count*size);
-    for (let i=0;i<packed.count;i++) {
-      for (let j=0;j<size;j++) {
-        data[i*size+j] = packed.array[i*4+j]/(size===3 ? 127 : j===3 ? 1024 : 32767);
-      }
-    }
-    g.setAttribute(target,new THREE.BufferAttribute(data,size));
-    g.deleteAttribute(source);
+  // Keep the four signed bytes. xyz is the chart tangent; w describes
+  // the usable face width, decided before the mesh was split into pages.
+  const axis = g.getAttribute('_axis');
+  axis.normalized = true;
+  g.setAttribute('aAxis',axis);
+  g.deleteAttribute('_axis');
+  const packed = g.getAttribute('_coat');
+  const data = new Float32Array(packed.count*4);
+  for (let i=0;i<data.length;i++) {
+    data[i] = packed.array[i]/(i%4===3 ? 1024 : 32767);
   }
+  g.setAttribute('aCoat',new THREE.BufferAttribute(data,4));
+  g.deleteAttribute('_coat');
   if (door) {
     // Interior pressure plates travel with the door. Their service lights
     // are independent of the lights on the outside of the lock.
@@ -105,8 +108,9 @@ export async function decodeStation(files, material) {
 // Implements the Port contract in port.js. `site` and `bay` may be replaced
 // to stand the same structure up over another body: the berth keeps A01's
 // geometry and takes the label of the record it is given.
-export class HomePort {
+export class HomePort extends OrbitalPort {
   constructor(planet, hours, { site = TIANQUE, bay = A01 } = {}) {
+    super();
     this.site = site;
     this.bay = bay;
     this.planet = planet;
@@ -146,12 +150,13 @@ export class HomePort {
 
   async load(trim) {
     const packages = trim ? stationTrim : stationShell;
-    this.plan ??= new THREE.ImageLoader().loadAsync('/assets/station/halcyon-plan.png');
+    const images = new THREE.ImageLoader();
+    this.surfaceImage ??= Promise.all([images.loadAsync('/assets/station/halcyon-plan.png'), loadEnvelope(images)]);
     const names=trim ? [...packages,'districts.bin'] : packages;
-    const [plan,...files] = await Promise.all([this.plan,...names.map(name =>
+    const [[plan,finishImages],...files] = await Promise.all([this.surfaceImage,...names.map(name =>
       name.endsWith('.bin') ? binaryAsset('/assets/station/'+name) : geometryAsset('/assets/station/'+name+'.glb'))]);
     if (this.disposed) return;
-    const finish = this.finish ??= stationFinish(plan);
+    const finish = this.finish ??= stationFinish(plan,finishImages);
     const mounts=trim && files.pop();
     const surface = trim ? trimFinish(finish) : finish;
     const [structure,services] = await decodeStation(files,surface);
@@ -221,18 +226,6 @@ export class HomePort {
     geometryPages.prime(this.services?.root, performance.now()+9000);
   }
 
-  prepareExterior() {
-    this.foundation ??= this.load(false).catch(error=>console.error('Tianque',error));
-    this.exterior ??= Promise.all([this.foundation,this.load(true)])
-      .then(()=>undefined).catch(error=>console.error('Tianque detail',error));
-    return this.exterior;
-  }
-
-  prepare() {
-    this.ready ??= this.loadHall().catch(error=>console.error('Tianque hangar',error));
-    return this.ready;
-  }
-
   drawShadows(renderer, camera) {
     if (!this.material) return;
     const u = this.material.uniforms;
@@ -274,7 +267,7 @@ export class HomePort {
       if (this.services) this.services.root.visible = false;
       return;
     }
-    if (!this.structure) this.foundation ??= this.load(false).catch(error => console.error('Tianque',error));
+    if (!this.structure) this.prepareStructure();
     // Leave time for the trim download and meshopt decode on a fast return.
     // The title path already primes both sets before handing over control.
     // Keep flight, contact and interior streaming in metres. Only the

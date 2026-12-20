@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { geometryPages } from './geometry-pages.js';
 import { StarSystem, Universe } from './galaxy.js';
 import { Departure, dockGuidance, berthToWorld, worldToBerth } from './station/departure.js';
+import { planPortApproach } from './station/approach.js';
 import { portPulseRange } from './station/contact.js';
 import { StationArrival, TITLE_HOURS } from './station/arrival.js';
 import { OPENING_SITE, findPort, nearestPort } from './station/registry.js';
@@ -2027,7 +2028,7 @@ function horizonQuat(up, fwdHint, out) {
 // ---- tweens -----------------------------------------------------------------
 const tweens = [];
 function addTween(dur, fn, onDone, { realTime = false, timeLimit = null } = {}) {
-  tweens.push({
+  const tween = {
     t: 0,
     dur,
     fn,
@@ -2035,7 +2036,14 @@ function addTween(dur, fn, onDone, { realTime = false, timeLimit = null } = {}) 
     realTime,
     timeLimit,
     startedAt: realTime ? performance.now() : 0,
-  });
+  };
+  tweens.push(tween);
+  return () => {
+    const index = tweens.indexOf(tween);
+    if (index < 0) return false;
+    tweens.splice(index, 1);
+    return true;
+  };
 }
 function stepTweens(dt) {
   const now = performance.now();
@@ -2627,6 +2635,7 @@ window.addEventListener('keydown', (e) => {
     if (pendingRoute && state === 'space') {
       clearPendingRoute();
     } else if (state === 'flyto') {
+      if (portApproach) return setState('space');
       tweens.length = 0;
       setState('space');
     } else if (paused) {
@@ -2769,6 +2778,12 @@ starMap = new StarMap({
   getState: () => state,
   getTime: () => celestialClock.hours,
   onRequestClose: () => closeStarMap(),
+  onPortTarget: id => {
+    const port = findPort(universe.system.ports, id);
+    if (!port || state !== 'space') return;
+    closeStarMap();
+    flyToPort(port);
+  },
   onWarpTarget: (star, bodyId = null, destination = null) => {
     closeStarMap(false);
     if (star.id === universe.system.star.id) {
@@ -3942,6 +3957,11 @@ document.addEventListener('pointerlockchange', () => {
     spaceCtl.enabled = state === 'space' && !arrival;
     return;
   }
+  // Browsers can consume Escape to release the mouse without sending a key.
+  if (portApproach && !document.pointerLockElement && !paused && !document.hidden) {
+    setState('space');
+    return;
+  }
   if (!window.NMS_NOLOCK && pointerLockInput && !document.pointerLockElement
       && !paused && !starMap?.isOpen && !pendingRoute && !riftRoute
       && (departure || state === 'space' || state === 'walk' || state === 'skydive' || state === 'shipwalk' || state === 'landed')) {
@@ -4000,8 +4020,17 @@ function spaceControlHint() {
 let landedRequireKeyRelease = false;
 let takeoffEngineBoost = 0;
 let recallInFlight = false;
+let portApproach = null;
+// UI redraws the hint's children when bindings or input devices change.
+ui.els.hint.addEventListener('click', event => {
+  if (portApproach && event.target.closest('.abort-port')) setState('space');
+});
 
 function setState(s, keepView = false) {
+  if (s !== 'flyto' && portApproach) {
+    portApproach.cancel();
+    portApproach = null;
+  }
   if (s === 'space') {
     spaceCtl.clearTransientInput();
     berthPromptUntil = 0;
@@ -4099,6 +4128,41 @@ function setState(s, keepView = false) {
 }
 
 // ---- actions ------------------------------------------------------------------
+function flyToPort(port) {
+  // flyto forces the chase mount, including when started from the cockpit.
+  const route = planPortApproach(universe.system, port, nav, false);
+  if (!route) {
+    ui.setHint('航路受阻 · 请先驶离附近构件，再打开星图导航', true);
+    return;
+  }
+  focusPlanet = spaceCtl.focus = port.planet;
+  nav.vel.setScalar(0);
+  setState('flyto');
+  // The approach is hands-off until the berth marker takes over. Keep the
+  // destination and abort key visible without the manual flight reticle.
+  ui.setHudMode('cinematic-landing');
+  const label = `${port.site.name} · ${port.bay.id}`;
+  let waiting = false;
+  const show = () => {
+    const action = touchHints ? '<button type="button" class="abort-port">中止导航</button>' : '<b>Esc</b> 中止';
+    ui.setHint(`${waiting ? '正在准备泊位' : '自动导航'} · ${label}　${action}`, true);
+  };
+  const cancel = addTween(route.duration, k => {
+    const hold = !port.hall && k * route.duration >= route.hold - .001;
+    if (hold !== waiting) { waiting = hold; show(); }
+    const speed = route.fly(hold ? route.hold : k * route.duration);
+    portApproach.speed = hold ? 0 : speed;
+  }, () => setState('space'), { timeLimit: () => port.hall ? route.duration : route.hold });
+  portApproach = { port, speed: 0, cancel };
+  show();
+  port.prepare().then(() => {
+    // Escape may already have handed control back, even to another route.
+    if (port.hall || portApproach?.cancel !== cancel) return;
+    setState('space');
+    ui.setHint(`${label} · 泊位加载失败，请在星图重新选择`, false);
+  });
+}
+
 function flyToPlanet(planet, destination = null) {
   if (state !== 'space') return;
   // After a moon reveal, even its parent may still be hidden. Respect
@@ -4412,6 +4476,7 @@ function tryLand({ hover = false } = {}) {
   const guidance = dockGuidance(port,nav,shipView);
   if (guidance !== null) {
     if (guidance) {
+      if (port.retryBerth) port.prepare();
       // Keep using live alignment and speed instead of pinning a stale
       // second instruction while the pilot turns onto the approach.
       berthPromptUntil = performance.now() + 8000;
@@ -7001,6 +7066,22 @@ function prepareGiantWebGL(planet, volume) {
 function stageApproachResources(ports, world, planet, alt) {
   const budget = world ? Math.min(1024 * 1024, 4 * 1024 * 1024 - world.uploadBytes) : 0;
   if (world && budget < 4) return;
+  // An explicit course gives us several seconds before the yard comes into
+  // view. Use that time for its static buffers, including the sealed hall.
+  // Waiting for visible meshes would upload the whole deck as the door opens.
+  if (portApproach) {
+    const { port } = portApproach;
+    if (!world || port.disposed) return;
+    // Taking the carriage from chase view also reveals the cabin and pilot
+    // for the first time on a cold approach. Stage their bind poses too.
+    for (const root of [port.structure?.root, port.services?.root, port.lights, port.hall,
+      ship.group, surfaceGameplay.fpBody?.root]) {
+      if (!root || stagedMeshes.has(root)) continue;
+      if (prepareExterior(root)) stageStaticMesh(world, root, budget);
+      return;
+    }
+    return;
+  }
   // Compile the shared disk before it fills the view, even if the player
   // is facing away. Allow the fastest approach time to prepare the volume
   // without holding up a visible ring while its pipeline is compiling.
@@ -8711,8 +8792,10 @@ function updateFrame(rafTs) {
   const framePort = currentPort();
   const berth = !paused && state==='space' && !pulseBurst && !riftRoute && !starMap?.isOpen && !ship.debugHidden
     ? dockGuidance(framePort,nav,shipView) : null;
-  ui.showLand(!paused && (inLowLandBand || (berth==='' && touchHints)),
-    berth==='' ? framePort.bay.id+'  ·  进港着陆' : landPromptCode);
+  const retryBerth = berth !== null && framePort.retryBerth;
+  const berthAction = retryBerth ? '重新加载泊位' : berth === '' ? '进港着陆' : '';
+  ui.showLand(!paused && (inLowLandBand || (berthAction && touchHints)),
+    berthAction ? framePort.bay.id+'  ·  '+berthAction : landPromptCode);
 
   if (state === 'walk') {
     if (exteriorRampPrompt()) {
@@ -8994,7 +9077,7 @@ function updateFrame(rafTs) {
     : state === 'skydive' ? skydiveCtl.airspeed
     : (state === 'landed' || state === 'shipwalk' || state === 'walk' || state==='hangar') ? 0
     : (state === 'landing' || state === 'takeoff') ? scriptedFlightSpd
-    : trueSpd;
+    : portApproach?.speed ?? trueSpd;
 
 
   const wasShipForeground = ship.foregroundOnly;
@@ -9206,7 +9289,9 @@ function updateFrame(rafTs) {
     // A port out of sight returns from both calls at once.
     for (const port of livePorts) {
       port.place(nav.pos, universe.system.starViews, magnification, camera);
-      port.drawShadows(renderer, camera);
+      // The native depth pass bypasses Three's lost-device guard. Never
+      // allocate its buffers on a dead device when the hangar opens.
+      if (!renderer._isDeviceLost) port.drawShadows(renderer, camera);
     }
   }
   // contextual F/E prompt inside the hull, in the pilot's seat, skydiving, or at the exterior ramp
@@ -9215,7 +9300,7 @@ function updateFrame(rafTs) {
   const interactText = paused ? ''
     : state === 'hangar' ? departure.prompt(touchHints)
     : departure && state==='takeoff' ? departure.flightPrompt(touchHints)
-    : berth==='' ? (touchHints ? '' : '[L] '+framePort.bay.id+'  ·  进港着陆')
+    : berthAction ? (touchHints ? '' : '[L] '+framePort.bay.id+'  ·  '+berthAction)
     : berth && (!berthMarker.hidden || performance.now() < berthPromptUntil) ? berth
     : departure && state==='landed' ? '[Space / W] 开门离港  ·  [V] 切换视角  ·  [F] 起身'
     : state === 'skydive' ? skydiveCtl.interactPrompt(touchHints)
@@ -9463,7 +9548,7 @@ function updateFrame(rafTs) {
     : state === 'landed' ? 0
     : (state === 'landing' || state === 'takeoff') ? scriptedFlightSpd
     : state === 'space' ? Math.max(spaceCtl.speed, pulseDisplaySpeed)
-    : _velActual.length();
+    : portApproach?.speed ?? _velActual.length();
   const diving = nearest?.isGasGiant && nearestAlt < nearest.atmoHeight;
   const telemetryBody = state === 'space' && focusPlanet && !diving ? focusPlanet : nearest;
   let telemetryAltitude = telemetryBody
@@ -9718,7 +9803,7 @@ function updateFrame(rafTs) {
         skip: Boolean(nodePipeline.profiler || VOLUME_ENABLED),
       });
       if (worldRendered) {
-        if (loadingCleared && !arrival && !paused && (state === 'space' || state === 'walk')
+        if (loadingCleared && !arrival && !paused && (state === 'space' || state === 'walk' || portApproach)
             && (nodePipeline.world?.stageStaticGeometry || (renderer.isWebGLRenderer && state === 'space'))) {
           if (exteriorGraceFrames > 0) exteriorGraceFrames--;
           else stageApproachResources(livePorts, nodePipeline.world, nearest, nearestAlt);

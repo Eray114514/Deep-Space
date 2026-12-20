@@ -150,6 +150,43 @@ def thermal_field(f,r,y,w,h,d,m,q,index):
         layer(-.094,.268,-.006,.064,a-.018,a+.018,'pearl')
         layer(-.056,.207,.062,.072,a-.01,a+.01,'copper')
 
+def thermal_shield(f, r, y, w, height, d, a, b, colour, index):
+    """Swept roof. The longitudinal expansion bed follows the rim and
+    terminates at the edge beams. All section depths are in metres."""
+    outer = Vector((r+w*.293, y+height*.353))
+    inner = Vector((r-w*.111, y+height*.531*d))
+    along = inner-outer
+    normal = Vector((along.y, -along.x)).normalized()
+    def at(t, depth):
+        return tuple(outer + t*along + depth*normal)
+    split = (.23, .62, .62, .39, .23)[index%5]
+    scale = min(1.,height/1750)
+    lip = 5.*scale/along.length
+    groove = 21.*scale/along.length
+    # Keep both bearing surfaces at the mounting datum. Existing piping
+    # crosses the expansion bed and sits on the far side of the return.
+    def recess(t, depth):
+        return at(t, -depth*scale)
+    # Turn down both edges, rounding into a steel lip above a dark liner.
+    profile = [(r-w*.112, y+height*.442*d), (r+w*.293, y+height*.307),
+               recess(0,16), at(3*lip,0), at(.091,0), recess(.091+lip,4),
+               recess(.091+1.6*lip,4), at(.091+2*lip,0),
+               at(split-2*lip,0), recess(split,7), recess(split+lip,25),
+               recess(split+groove,25), recess(split+groove+lip,7),
+               at(split+groove+2*lip,0), at(.88,0), recess(.88+lip,6),
+               recess(.88+2*lip,6), at(.88+3*lip,0), at(1-2*lip,0), recess(1,15)]
+    f.arc(profile,a,b,'steel',['basalt','steel','alloy','pearl','steel','slate',
+          'alloy',colour,'alloy','steel','seam','steel','alloy',colour,'alloy',
+          'slate','alloy','pearl','steel','slate'],steps=4)
+    # Reinforce only the ends that bear on a bulkhead. Interrupting the lip
+    # here gives a sideways view down the joint when flying along the rim.
+    for angle, sign in ((a, 1), (b, -1)):
+        start, end = sorted([angle+sign*x/r for x in (4., 42. if sign>0 else 24.)])
+        f.arc([at(.114,-18), at(.114,1), at(.126,3), at(.823,3),
+               at(.872,1), at(.872,-18)],start,end,'slate',
+              ['steel','alloy','pearl' if index%3 else 'alloy','steel','slate','basalt'],steps=1)
+
+
 def orbital_band(f, r, y, w, height, count, colour, phase, split=0):
     t=tau/count
     f.angle=phase
@@ -204,8 +241,7 @@ def orbital_band(f, r, y, w, height, count, colour, phase, split=0):
                 if (k==1+j%(n-2) and j%4!=3) or (k==n-2 and j%4==0):
                     thermal_field(f,r,y,w,height,d,m,q,j*7+k*5+count)
                     continue
-                f.arc([(r+u*w,y+v*height) for u,v in [(-.112,.442*d),(.293,.307),
-                     (.293,.353),(-.111,.531*d)]],m,q,'pearl' if (j+2*k)%13==0 else colour,steps=4)
+                thermal_shield(f,r,y,w,height,d,m,q,'pearl' if (j+2*k)%13==0 else colour,j*7+k)
                 if k==0 or k==n-1:
                     f.ring(r+w*.506,y+.057*height,w*.019,height*.016,
                            'ice' if k else 'gold',m+.001,m+.0035)

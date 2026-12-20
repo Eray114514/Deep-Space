@@ -1,0 +1,26 @@
+{
+ "files": [
+  "hangar.glb"
+ ],
+ "triangles": 1140023,
+ "range": 16,
+ "beaconRange": 4,
+ "fillRange": 0.25,
+ "finishes": {
+  "steel": 0,
+  "floor": 1,
+  "tread": 2,
+  "metal": 3,
+  "rubber": 4,
+  "tarp": 5,
+  "paint": 6,
+  "panel": 7,
+  "hazard": 8,
+  "lamp": 9,
+  "beacon": 10,
+  "screen": 11,
+  "glass": 12,
+  "grate": 13,
+  "void": 14
+ }
+}
