@@ -1,5 +1,6 @@
 import { BOLT_RUNS, BOLT_STEPS } from './giant-lightning.js';
 import { GIANT_VORTICES } from './giant-weather.js';
+import { WEATHER_LENGTH } from './universe-scale.js';
 
 // Distances in body radii. Both renderers integrate exactly the same
 // intervals and sample the same periodic 3D cloud field.
@@ -11,11 +12,12 @@ export function giantFunctions(gpu) {
   }
   const sample = gpu ? 'textureSampleLevel(uCloud, uCloudSampler, q, 0.0)' : 'textureLod(uCloud, q, 0.0)';
   const code = fn('vec4', 'field', 'vec3 q', ' return ' + sample + '; ')
+    + fn('float', 'localScale', '', ` return max(1.0, uRadius / ${WEATHER_LENGTH}.0); `)
     + fn('vec3', 'discharge', 'vec3 p, float grain', `
   // Irradiance falls away from a wandering channel inside the cloud.
   // Integrate with the vapour, so an opaque eddy can hide a whole flash.
   if (uFlash.w <= 0.0) { return vec3(0.0); }
-  vec3 delta = (p - uFlash.xyz) * 100.0;
+  vec3 delta = (p - uFlash.xyz) * (100.0 * localScale());
   vec3 axis = normalize(uFlash.xyz + vec3(0.44, 0.62, -0.32));
   float h = dot(delta, axis);
   float at = clamp((h / 1.24 + 0.5) * ${3 * BOLT_STEPS}.0, 0.0, ${3 * BOLT_STEPS}.0);
@@ -31,7 +33,7 @@ export function giantFunctions(gpu) {
   // The channels are much thinner than a march step. Integrate the bright
   // filament analytically, then attenuate it through the foreground gas.
   if (uFlash.w <= 0.0) { return vec3(0.0); }
-  vec3 origin = (uFlash.xyz - eye) * 100.0;
+  vec3 origin = (uFlash.xyz - eye) * (100.0 * localScale());
   float glow = 0.0;
   float weightedDepth = 0.0;
   float weight = 0.0;
@@ -76,7 +78,7 @@ export function giantFunctions(gpu) {
       previous = node;
     }
   }
-  return vec3(0.01 * weightedDepth / max(0.00001, weight), glow * uFlash.w * uFlash.w, 0.0);
+  return vec3(0.01 * weightedDepth / (max(0.00001, weight) * localScale()), glow * uFlash.w * uFlash.w, 0.0);
 `)
     + fn('vec3', 'interior', 'vec3 eye, vec3 ray, vec3 shift, float jitter, vec3 arc', `
   // Integrate the local visible path. Compress it as pressure rises,
@@ -85,7 +87,8 @@ export function giantFunctions(gpu) {
   float depth = 1.0 - length(eye);
   float dense = smoothstep(0.08, 0.68, depth);
   float core = smoothstep(0.68, 0.99, depth);
-  float span = mix(0.089, 0.064, dense);
+  float metric = localScale();
+  float span = mix(0.089, 0.064, dense) / metric;
   vec3 drift = vec3(cos(uFlow), sin(uFlow), cos(uFlow + 1.8));
   vec3 cold = mix(vec3(0.027, 0.053, 0.112), vec3(0.024, 0.103, 0.146), uIce);
   vec3 ember = mix(vec3(1.15, 0.106, 0.009), vec3(0.023, 0.43, 0.76), uIce);
@@ -111,20 +114,20 @@ export function giantFunctions(gpu) {
     vec3 p = eye + ray * (t * span);
     // Broad folds carry the finer cells. The outer columns follow local
     // gravity while the hot inner plumes shear along the rotation axis.
-    vec3 flow = field(p * 4.7 + shift + 0.087 * drift).bar - vec3(0.5);
+    vec3 flow = field(p * (4.7 * metric) + shift + 0.087 * drift).bar - vec3(0.5);
     // Axisymmetric waves and returning plumes distort the layer
     // normal on a larger scale than the billows inside the boundary.
     float shellRadius = mix(length(p), p.y + 0.24 * p.x, smoothstep(0.08, 0.68, 1.0 - length(p)));
     float lane = sin(137.0 * shellRadius + 2.45 * flow.x - 0.43 * drift.y);
-    vec3 q = p + 0.007 * flow;
-    vec3 curl = vec3(-q.z, 0.0, q.x);
+    vec3 q = p * metric + 0.007 * flow;
+    vec3 curl = vec3(-p.z, 0.0, p.x);
     q += curl * (flow.y * 0.012) + p * (0.004 * flow.x);
     vec3 coord = q * vec3(6.7, 11.6, 8.2) + shift - drift * 0.14;
     vec4 cell = field(coord);
     vec3 shear = vec3(cell.r - 0.5, cell.b - 0.5, cell.a - 0.5);
     vec3 parcel = q.zxy * 19.8 + 0.18 * shear + shift.yzx + drift.zxy * 0.16;
     vec4 lobe = field(parcel);
-    vec4 fine = field(p.yzx * 123.0 + 0.44 * lobe.rab + shift.zxy + 0.19 * drift);
+    vec4 fine = field(p.yzx * (123.0 * metric) + 0.44 * lobe.rab + shift.zxy + 0.19 * drift);
     float grain = (fine.r - 0.51) * 0.64 + (fine.g - 0.51) * 0.32;
     float folds = 0.49 * flow.x + 0.70 * shear.y + 0.65 * shear.x + 0.33 * shear.z + 0.21 * lane;
     float pocket = (lobe.a - 0.5) * 0.37 + (lobe.r - 0.5) * 0.84 + (lobe.b - 0.5) * 0.70;
@@ -133,7 +136,7 @@ export function giantFunctions(gpu) {
     float close = 1.0 - smoothstep(0.07, 0.35, t);
     if (close > 0.0) {
       // Near the eye lighter patches interrupt even a dense return flow.
-      vec4 crust = field(p.zxy * 211.0 + fine.rab * 0.16 + shift + 0.13 * drift);
+      vec4 crust = field(p.zxy * (211.0 * metric) + fine.rab * 0.16 + shift + 0.13 * drift);
       bank = mix(bank, 0.25 * folds + 0.49 * pocket + 0.81 * mottle
         + 0.26 * (crust.a + crust.r - 1.0), close);
     }
@@ -180,9 +183,9 @@ export function giantFunctions(gpu) {
   for (int k = 0; k < 13; k++) {
     if (remaining < 0.006) { break; }
     float i = float(k);
-    float pitch = 0.0031 + 0.00106 * i;
+    float pitch = (0.0031 + 0.00106 * i) / metric;
     float t = distanceOut + pitch * (0.53 + 0.88 * (fract(jitter + i * 0.618034) - 0.5));
-    vec3 p = eye + ray * t;
+    vec3 p = (eye + ray * t) * metric;
     vec3 flow = field(p * 4.7 + shift + 0.087 * drift).bar - vec3(0.5);
     vec3 coord = (p + 0.008 * flow) * vec3(6.7, 11.6, 8.2) + shift - drift * 0.14;
     vec4 cell = field(coord);
@@ -192,7 +195,7 @@ export function giantFunctions(gpu) {
     float ledge = smoothstep(-0.30, 0.43, 1.12 * flow.z + 0.81 * tuft.b - 0.44 + 0.33 * (tuft.r - 0.5));
     vec3 light = cold * (0.26 + 2.1 * ledge) + wideHeat * mix(ember, incandescent, ledge)
       * (0.14 + 0.75 * core + 0.31 * ledge);
-    float opacity = 1.0 - exp(-pitch * (13.0 + 212.0 * high + 1.74 * i * i));
+    float opacity = 1.0 - exp(-pitch * metric * (13.0 + 212.0 * high + 1.74 * i * i));
     scattered += remaining * opacity * light * (0.26 + 0.92 * ledge) * (1.0 - 0.66 * high);
     ${gpu ? 'cloudDistance += remaining * opacity * t;' : ''}
     remaining *= 1.0 - opacity;
@@ -239,7 +242,8 @@ export function giantFunctions(gpu) {
   // Tall cells rise, tip downwind and spread under the inversion.
   // Lower cells keep their own condensation level and lateral extent.
   float rise = smoothstep(-1.0, 9.0, altitude);
-  vec3 plume = advect + d * (0.00055 * altitude)
+  float cellsPerBank = sqrt(localScale());
+  vec3 plume = advect * cellsPerBank + d * (0.00055 * altitude)
     + rise * (0.0065 * (bank.arb - vec3(0.5)) + east * (0.011 * (bank.r - 0.5)));
   vec4 cells = field(plume.zxy * 26.0 + 0.21 * bank.bra + shift.yzx);
   float swell = (bank.b - 0.49) * 1.6 + (bank.a - 0.47) * 0.8;
@@ -247,7 +251,7 @@ export function giantFunctions(gpu) {
   float cap = 4.3 + 3.8 * bank.r + 2.4 * (cells.b - 0.5) + 1.65 * swell;
   float anvil = smoothstep(0.0, 0.88, rise) * (1.0 - smoothstep(cap, cap + 4.6, altitude));
   float core = mass + 0.34 * air.z - 1.1 * air.y + anvil * (0.042 + 0.31 * (bank.r - 0.40));
-  float top = air.x + 0.58 + 2.5 * swell + cap * smoothstep(0.085, 0.86, core) + 1.29 * air.z;
+  float top = air.x + 0.58 + 2.5 * swell + cap / cellsPerBank * smoothstep(0.085, 0.86, core) + 1.29 * air.z;
   float floorH = -1.7 + 2.9 * (cells.b - 0.5) - 2.6 * air.z + 0.21 * air.x - 3.4 * swell;
   float tower = min(min(top - h, h - floorH), 9.4 * (core - 0.058));
   // Inside the eye the upper convection subsides. Expose isolated
@@ -276,12 +280,12 @@ export function giantFunctions(gpu) {
   if (farView < 1.0) {
     // Let each crest shadow the next wrinkle. Evaluate the same folded
     // surface toward the star, including the column's varying noise offset.
-    vec4 tuft = field(q * 64.0 + shift + vec3(bank.w * 0.15));
+    vec4 tuft = field(q * (64.0 * sqrt(localScale())) + shift + vec3(bank.w * 0.15));
     float lobe = smoothstep(0.21, 0.77, tuft.a + 0.44 * (tuft.r - 0.5));
     float ridge = (tuft.r - 0.5) * 2.8 + (tuft.g - 0.52) * 1.28;
     // Include the same fine erosion on the sunward face. Otherwise a
     // bright rim can be buried under the smooth shadow of its parent.
-    vec4 chip = field(q.yzx * 218.0 + tuft.rab * 0.22 + shift.zxy);
+    vec4 chip = field(q.yzx * (218.0 * sqrt(localScale())) + tuft.rab * 0.22 + shift.zxy);
     ridge += (chip.r - 0.52) * 1.55 + (chip.g - 0.48) * 0.88;
     float margin = max(bank.x, bank.y) + ridge * 0.82 + (lobe - 0.54) * 0.86;
     float shadowing = smoothstep(-0.52, 0.68, margin);
@@ -396,7 +400,9 @@ export function giantFunctions(gpu) {
   float distant = smoothstep(0.03, 0.48, entry);
   float nearWeight = 1.0 - smoothstep(1.005, 1.041, radius);
   float steps = mix(98.0, 46.0, distant);
-  float nearStride = mix(0.00018, 0.00037, 1.0 - nearWeight) + 0.00086 * distant;
+  float metric = localScale();
+  float cellScale = sqrt(metric);
+  float nearStride = mix(0.00018 / cellScale, 0.00037, 1.0 - nearWeight) + 0.00086 * distant;
   // Resolve the lighting of a whole cloud field as its footprint shrinks.
   // The regional colour is reflected by the same banks, not a second disk
   // added behind them. Broad indirect light keeps the storm lanes visible.
@@ -505,16 +511,16 @@ export function giantFunctions(gpu) {
       clearance = smoothstep(0.65, 5.85, -body);
       float closeUp = 1.0 - smoothstep(0.015, 0.10, t);
       if (body > -2.1) {
-        vec4 lobes = field(p * 64.0 + shift + vec3(bank.w * 0.15));
-        vec4 erosion = field(p.yzx * 218.0 + lobes.rab * 0.22 + shift.zxy);
+        vec4 lobes = field(p * (64.0 * cellScale) + shift + vec3(bank.w * 0.15));
+        vec4 erosion = field(p.yzx * (218.0 * cellScale) + lobes.rab * 0.22 + shift.zxy);
         float micro = 0.0;
         if (closeUp > 0.0) {
-          vec4 fine = field(p.zxy * 747.0 + erosion.bgr * 0.23 + shift);
+          vec4 fine = field(p.zxy * (747.0 * metric) + erosion.bgr * 0.23 + shift);
           micro = closeUp * (fine.g + fine.r - 1.0);
         }
         // A cell smaller than the ray step changes too fast for a single
         // sample. Integrate its mean and widen the edge by its lost variance.
-        float footprint = max(segment, 0.0011 * t);
+        float footprint = max(segment, 0.0011 * t) * cellScale;
         float detail = 1.0 - smoothstep(0.00036, 0.0026, footprint);
         float envelope = 1.0 - smoothstep(0.00135, 0.0065, footprint);
         float grain = (lobes.r - 0.5) * 2.8 + (lobes.g - 0.52) * 1.28
@@ -580,7 +586,7 @@ export function giantFunctions(gpu) {
             float mist = (1.0 - smoothstep(0.0012, 0.009, t)) * smoothstep(-0.32, 0.35, signedEdge);
             vec3 wind = vec3(-p.z, 0.0, p.x) * (0.00037 * air.w * h);
             vec3 scale = vec3(191.0, 296.0, 178.0);
-            vec3 coord = (p - wind) * scale + shift
+            vec3 coord = (p - wind) * metric * scale + shift
               + lobes.bra * 0.19 + vec3(0.0, 0.08 * sin(uFlow), 0.0);
             vec4 fold = field(coord);
             float mass = (fold.a - 0.5) * 1.64 + (fold.b - 0.5) * 1.82 + 0.19 * grain;
@@ -627,6 +633,7 @@ export function giantFunctions(gpu) {
       local = (local * vapor * (1.0 - basal) + emissive * (cold + discharge(p, thin.r - 0.5))) / max(0.00001, total);
       vapor = total;
     }
+    vapor *= mix(1.0, metric, 1.0 - smoothstep(0.001, 0.009, t * cellScale));
     float density = vapor + haze + lowerHaze + ice;
     vec3 underLight = mix(0.022 * hazeColor, reflected, unresolved);
     vec3 source = (scattering * haze + underLight * lowerHaze

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { smoothstep } from './noise.js';
 import { GiantInterior } from './giant-interior.js';
 import { GiantWeather } from './giant-weather.js';
+import { WEATHER_LENGTH } from './universe-scale.js';
 import { makeRng } from './rng.js';
 
 // Signed height is measured from the reference radius. The visible bank
@@ -10,6 +11,8 @@ import { makeRng } from './rng.js';
 export class GiantEnvironment {
   constructor(seed, type, radius, temperature) {
     this.radius = radius;
+    this.localLength = Math.min(WEATHER_LENGTH, radius);
+    this.cellScale = Math.sqrt(radius / this.localLength);
     this.ice = type === 'iceGiant';
     this.seed = makeRng(seed + ':giant-weather')() * 6.28318530718;
     this.weather = new GiantWeather(seed, this.ice, temperature);
@@ -75,7 +78,7 @@ export class GiantEnvironment {
     out.upWeight = this.upWeight(out.height);
     out.immersion = 1 - smoothstep(-0.006, 0.018, h);
     out.density = 1 + (out.density - 1) * influence;
-    out.extinction = (out.immersion * 175 * out.density + (1 - smoothstep(0.6, 0.99, f)) * 120) / R;
+    out.extinction = (out.immersion * 175 * out.density + (1 - smoothstep(0.6, 0.99, f)) * 120) / this.localLength;
     out.sunlight = smoothstep(-0.022, 0.005, h);
     out.wind.multiplyScalar((this.ice ? 330 : 185) * influence * (1 - smoothstep(0, .055, h)));
     this.interior.sample(local, out);
@@ -123,6 +126,23 @@ export function distanceToExit(local, direction, radius) {
 // solid reference body and protect smaller obstacles along the actual ray.
 export function driveClearance(body, altitude) {
   return body?.isGasGiant ? Infinity : altitude;
+}
+
+// The outer ring can lie beyond the usual synchronous flight frame, or
+// closer to a moon. A stationary pilot must not sweep through local debris
+// at the giant's equatorial rotation speed. Use the actual belt plane.
+export function giantRingFrame(bodies, eye, margin = 80000) {
+  for (const body of bodies) {
+    const ring = body.ringSpec;
+    if (!body.isGasGiant || !ring?.present || body.group?.visible === false) continue;
+    if (eye.distanceToSquared(body.posUniv) > (ring.outerR + 2 * margin) ** 2) continue;
+    body.worldPositionToLocal(eye, toBody);
+    const height = toBody.dot(body.ringNormalLocal);
+    if (Math.abs(height) > margin) continue;
+    const r2 = toBody.lengthSq() - height * height;
+    if (r2 >= (ring.innerR - margin) ** 2 && r2 <= (ring.outerR + margin) ** 2) return body;
+  }
+  return null;
 }
 
 // At the accelerated ephemeris rate the storm can rotate well off the

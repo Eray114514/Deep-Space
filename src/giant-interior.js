@@ -1,4 +1,5 @@
 import { Vector3, Vector4 } from 'three';
+import { WEATHER_LENGTH } from './universe-scale.js';
 import { smoothstep } from './noise.js';
 import { makeRng } from './rng.js';
 import { BOLT_ROWS, strike } from './giant-lightning.js';
@@ -10,6 +11,7 @@ export class GiantInterior {
   constructor(seed, radius) {
     this.random = makeRng(seed + ':giant-convection');
     this.radius = radius;
+    this.localLength = Math.min(WEATHER_LENGTH, radius);
     this.channel = new Float32Array(4 * BOLT_ROWS);
     this.branchRandom = makeRng(seed + ':giant-lightning');
     this.flow = this.random() * Math.PI * 2;
@@ -38,8 +40,8 @@ export class GiantInterior {
       const longitude = this.random() * 2 * Math.PI;
       const y = 2 * this.random() - 1, r = Math.sqrt(1 - y * y);
       this.source.set(r * Math.cos(longitude), y, r * Math.sin(longitude))
-        .multiplyScalar(this.radius * (.008 + .009 * this.random())).add(eye)
-        .clampLength(0, .993 * this.radius);
+        .multiplyScalar(this.localLength * (.008 + .009 * this.random())).add(eye)
+        .clampLength(0, this.radius - .007 * this.localLength);
       this.flash.set(this.source.x / this.radius, this.source.y / this.radius, this.source.z / this.radius, 0);
       strike(this.channel, this.flash, this.branchRandom);
     }
@@ -50,9 +52,9 @@ export class GiantInterior {
     const roll = .41 * smoothstep(.3, .46, t) * (1 - smoothstep(.47, 1.25, t));
     this.distance = this.direction.subVectors(this.source, eye).length();
     this.direction.normalize();
-    this.energy = strength * (onset * decay + roll) * (1 - smoothstep(.02, .055, this.distance / this.radius));
+    this.energy = strength * (onset * decay + roll) * (1 - smoothstep(.02, .055, this.distance / this.localLength));
     this.flash.w = this.energy * (dim ? .095 : 1);
-    this.light = this.flash.w / (1 + (this.distance / (.012 * this.radius)) ** 2);
+    this.light = this.flash.w / (1 + (this.distance / (.012 * this.localLength)) ** 2);
   }
 
   // Large overturning cells, sampled in body coordinates even at zero
