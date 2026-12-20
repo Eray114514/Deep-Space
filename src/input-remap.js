@@ -175,9 +175,9 @@ function onMove(e) {
 }
 
 // Virtual devices: dispatch logical input as if it came from the keyboard.
-export function injectKey(code, down, { repeat = false } = {}) {
+export function injectKey(code, down, { repeat = false, shift = false } = {}) {
   const event = new KeyboardEvent(down ? 'keydown' : 'keyup', {
-    code, key: keyValue(code, false), repeat, bubbles: true, cancelable: true, composed: true,
+    code, key: keyValue(code, shift), repeat, shiftKey: shift, bubbles: true, cancelable: true, composed: true,
   });
   ours.add(event);
   (document.activeElement && document.activeElement !== document.body ? document.activeElement : window).dispatchEvent(event);

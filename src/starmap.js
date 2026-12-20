@@ -11,6 +11,12 @@ import { generateCelestialNames } from './names.js';
 import { SystemView } from './sysview.js';
 import { buildGalaxyBackdrop, CELL, GALAXY_LAYOUT_VERSION, GALAXY_RADIUS_CELLS } from './galaxy-layout.js';
 import { applySystemBodyTuning } from './world-config.js';
+import { registerPadSurface } from './pad-state.js';
+import { inputDevice, onInputDevice, padGlyph } from './key-glyphs.js';
+
+const _padRight = new THREE.Vector3();
+const _padUp = new THREE.Vector3();
+const _padMove = new THREE.Vector3();
 
 const AU = 149_597_870_700;
 const STAR_LIMIT = 320;
@@ -694,6 +700,8 @@ export class StarMap {
     // Browser QA hook. Kept on the owned overlay rather than window so a
     // disposed/rebuilt universe cannot leave a stale global controller.
     Object.defineProperty(root, '__starMapController', { value: this, configurable: true });
+    registerPadSurface('starmap', this);
+    onInputDevice(() => { if (this.isOpen) this.updateHints(); });
     const $ = (selector) => root.querySelector(selector);
     this.els = {
       canvas: $('#sm-canvas'), sysviewHost: $('#sm-sysview'), labelLayer: $('#sm-label-layer'),
@@ -1177,6 +1185,7 @@ export class StarMap {
   }
 
   updateHints() {
+    if (inputDevice() === 'pad') return this.updatePadHints();
     const hints = this.mode === 'system'
       ? [['拖动旋转', 'LMB'], ['缩放', '↕'], ['切换行星', '← →'],
         [this.selectedStar?.id === this.getUniverse().system.star.id ? '自动导航' : '恒星跃迁', 'X'],
@@ -2003,7 +2012,7 @@ export class StarMap {
     this.onWarpTarget?.(this.selectedStar, this.selectedPlanet?.bodyId || null);
   }
 
-  pickStarAt(event) {
+  pickStarAt(event, maxPixelDist = 28) {
     if (!this.visibleStars?.length || !this.mapPositions?.length) return null;
     const rect = this.renderer.domElement.getBoundingClientRect();
     const px = event.clientX - rect.left;
@@ -2011,7 +2020,6 @@ export class StarMap {
     const projected = new THREE.Vector3();
     let best = null;
     let bestDist = Infinity;
-    const maxPixelDist = 28;
     for (let i = 0; i < this.visibleStars.length; i++) {
       projected.copy(this.mapPositions[i]).project(this.camera);
       if (projected.z < -1 || projected.z > 1) continue;
@@ -2031,6 +2039,110 @@ export class StarMap {
     if (!hit) return;
     this.selectStar(hit.star, false);
     this.enterSystem();
+  }
+
+  // ---- controller ---------------------------------------------------------------
+  // Galaxy: the left stick slides the map under a fixed centre reticle, the
+  // triggers (or right stick) zoom, and A opens the system under the reticle.
+  // System: either stick orbits, the triggers zoom, the d-pad steps through
+  // bodies and A sets course. Returns the buttons it used (gamepad.js).
+  padFrame(s, dt) {
+    const used = new Set();
+    if (!this.isOpen || this._viewTransition || !this.renderer) return used;
+    const A = 0, Y = 3;
+    if (this.mode === 'galaxy') {
+      const camera = this.camera;
+      const target = this.controls.target;
+      const reach = camera.position.distanceTo(target);
+      if (s.lx || s.ly) {
+        const m = Math.hypot(s.lx, s.ly);
+        const k = (m ** 1.5 / m) * reach * 0.9 * dt;
+        const right = _padRight.setFromMatrixColumn(camera.matrixWorld, 0);
+        const up = _padUp.setFromMatrixColumn(camera.matrixWorld, 1);
+        _padMove.copy(right).multiplyScalar(s.lx * k).addScaledVector(up, -s.ly * k);
+        target.add(_padMove);
+        camera.position.add(_padMove);
+      }
+      const zoom = s.rt - s.lt - s.ry;
+      if (Math.abs(zoom) > 0.02) {
+        _padMove.subVectors(camera.position, target);
+        const next = THREE.MathUtils.clamp(reach * Math.exp(-zoom * dt * 1.9),
+          this.controls.minDistance, this.controls.maxDistance);
+        camera.position.copy(target).add(_padMove.setLength(next));
+      }
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      const box = this.root.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+      if (!this._padReticle) {
+        this._padReticle = document.createElement('div');
+        this._padReticle.id = 'sm-pad-reticle';
+        this._padReticle.setAttribute('aria-hidden', 'true');
+        this.root.appendChild(this._padReticle);
+      }
+      this._padReticle.style.left = `${cx - box.left}px`;
+      this._padReticle.style.top = `${cy - box.top}px`;
+      // A generous radius: the reticle is the cursor, and a stick is coarse.
+      const hit = this.pickStarAt({ clientX: cx, clientY: cy }, 40);
+      this._padReticle.classList.toggle('is-locked', !!hit);
+      if (hit) {
+        if (hit.star !== this._lastHoverStar) {
+          this._lastHoverStar = hit.star;
+          playMapSound('ui_hover');
+          this.systemPreview(hit.star);
+        }
+        this.els.hoverMark.hidden = false;
+        this.els.hoverName.textContent = this.systemLabelIdentity(hit.star).properName;
+        this.els.hoverMark.style.transform = `translate3d(${hit.sx.toFixed(1)}px,${hit.sy.toFixed(1)}px,0)`;
+      } else if (this._lastHoverStar) {
+        this._lastHoverStar = null;
+        this.els.hoverMark.hidden = true;
+      }
+      if (s.edge(A)) {
+        used.add(A);
+        if (hit) {
+          playMapSound('ui_click');
+          this.selectStar(hit.star, false);
+          this.enterSystem();
+        }
+      }
+      return used;
+    }
+    if (this.mode === 'system' && this.sysview) {
+      const ox = s.rx + s.lx, oy = s.ry + s.ly;
+      const m = Math.hypot(ox, oy);
+      if (m) {
+        const k = (Math.min(1.4, m) ** 1.6 / m) * dt;
+        this.sysview.padOrbit(ox * k * 2.1, oy * k * 1.4);
+      }
+      const zoom = s.rt - s.lt;
+      if (Math.abs(zoom) > 0.02) this.sysview.padZoom(Math.exp(-zoom * dt * 1.7));
+      const portFocused = this.els.portList?.contains(document.activeElement);
+      if (s.edge(A) && !portFocused) {
+        used.add(A);
+        if (!this.els.routeAction.disabled && !this.els.routeAction.hidden) this.els.routeAction.click();
+      }
+      if (s.edge(Y)) { used.add(Y); this.handleKey({ code: 'KeyX' }); }
+    }
+    return used;
+  }
+
+  updatePadHints() {
+    const g = (button) => padGlyph(button);
+    const stick = (side) => padGlyph(null, { stick: side });
+    const here = this.selectedStar?.id === this.getUniverse().system.star.id;
+    const hints = this.mode === 'system'
+      ? [['旋转', stick('R')], ['缩放', g('LT') + g('RT')], ['切换行星', g('LEFT') + g('RIGHT')],
+        [here ? '自动导航' : '恒星跃迁', g('A')],
+        [this.sysview?.labelsVisible === false ? '显示名称' : '隐藏名称', g('RS')], ['总览', g('LB')], ['返回银河', g('B')]]
+      : [['选择准星下的恒星', g('A')], ['移动星图', stick('L')], ['缩放', g('LT') + g('RT')],
+        ['重置视野', g('LB')], ['返回', g('B')]];
+    this.els.controls.replaceChildren();
+    for (const [label, glyphs] of hints) {
+      const el = document.createElement('span');
+      el.className = 'hint';
+      el.innerHTML = `${label} <span class="kg">${glyphs}</span>`;
+      this.els.controls.appendChild(el);
+    }
   }
 
   // ---- frame / layout -----------------------------------------------------------

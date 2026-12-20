@@ -494,6 +494,27 @@ export class SystemView {
     el.addEventListener('wheel', e => this.handleWheel(e), { passive: false });
   }
 
+  // Controller orbit (radians this frame) and zoom, same limits as a drag.
+  padOrbit(dAzimuth, dElevation) {
+    if (!dAzimuth && !dElevation) return;
+    this.atOverview = false;
+    this.setHover(null);
+    const tw = this._cameraTween;
+    // A zoom in flight keeps running: the orbit rides on its angles.
+    if (tw && tw.fromAzimuth === tw.toAzimuth && tw.fromElevation === tw.toElevation && tw.fromTarget.equals(tw.toTarget)) {
+      tw.fromAzimuth = tw.toAzimuth = tw.toAzimuth - dAzimuth;
+      tw.fromElevation = tw.toElevation = THREE.MathUtils.clamp(tw.toElevation + dElevation, 0.11, 1.42);
+      return;
+    }
+    if (this.selected && tw) this.cameraTarget.copy(this.selected.group.position);
+    this._cameraTween = null;
+    this.cameraAzimuth -= dAzimuth;
+    this.cameraElevation = THREE.MathUtils.clamp(this.cameraElevation + dElevation, 0.11, 1.42);
+    this.updateCamera();
+  }
+
+  padZoom(factor) { this._zoom(factor); }
+
   handleWheel(e) {
     e.preventDefault();
     const delta = e.deltaY * (e.deltaMode === 1 ? 18 : e.deltaMode === 2 ? 540 : 1);

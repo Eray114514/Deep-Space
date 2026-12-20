@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { keys } from './controls.js';
+import { padWalkStick } from './pad-state.js';
 import { createSkydiveRig } from './skydive-rig.js';
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
@@ -300,8 +301,9 @@ export class SkydiveController {
     const p = this.planet;
     const g = clamp(p.gravity || 9.8, 6.8, 14.2);
 
-    const fIn = clamp((keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + this.touchMove.y, -1, 1);
-    const rIn = clamp((keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + this.touchMove.x, -1, 1);
+    const padStick = padWalkStick();
+    const fIn = clamp((keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + this.touchMove.y + (padStick?.y || 0), -1, 1);
+    const rIn = clamp((keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + this.touchMove.x + (padStick?.x || 0), -1, 1);
 
     let r = this.posLocal.length();
     _u.copy(this.posLocal).multiplyScalar(1 / Math.max(r, 1));

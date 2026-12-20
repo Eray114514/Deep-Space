@@ -6,6 +6,7 @@ import { mixBus } from './audio-mix.js';
 import { makeRng } from './rng.js';
 import { ProceduralSfx } from './audio/sfx.js';
 import { SkydiveAudio } from './skydive-audio.js';
+import { pad } from './pad-state.js';
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const flightGain = (atmosphere = 0) => 0.52 + 0.20 * clamp01(atmosphere);
@@ -311,6 +312,7 @@ export class FlightAudio {
 
   cue(kind, options = {}) {
     if (this.disposed) return;
+    pad.haptic?.(kind, options);
     this.lastCue = kind;
     if (!this.ready || !this.ctx) {
       if (kind !== 'start' && this.pendingCues.length < 4) this.pendingCues.push(kind);
@@ -428,6 +430,7 @@ export class FlightAudio {
 
   // First-person weapon events from SurfaceWeapons (see surface-weapons.js).
   weaponEvent(type, data = {}, weaponDef = null) {
+    if (!this.paused) pad.haptic?.(type, data);
     if (this.disposed || !this.ready || !this.sfx || this.paused) return;
     const jitter = () => 0.97 + Math.random() * 0.06;
     const id = weaponDef?.id || data?.weaponId || 'PAC9';

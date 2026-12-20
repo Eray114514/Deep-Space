@@ -1,4 +1,6 @@
 import { buildDirector } from './flight-album.js';
+import { registerPadSurface } from './pad-state.js';
+import { inputDevice, onInputDevice, padGlyph } from './key-glyphs.js';
 import {
   FOV_MAX,
   FOV_MIN,
@@ -379,6 +381,37 @@ export class PhotoMode {
 
     this._buildDom();
     this._bindEvents();
+
+    // Controller: sticks fly and turn the camera, triggers lower and raise it,
+    // the d-pad works the panel (gamepad.js photoFrame).
+    this._pad = { forward: 0, right: 0, up: 0, boost: false, at: -1 };
+    registerPadSurface('photo', this);
+    onInputDevice(() => this._updateInputHints());
+  }
+
+  padCamera(input, dt) {
+    if (!this.active || this._lightboxOpen) return;
+    Object.assign(this._pad, input, { at: performance.now() });
+    const m = Math.hypot(input.lookX, input.lookY);
+    if (m > 0) {
+      // Same response as on-foot look: fine near the centre, quick at the edge.
+      const k = (m ** 1.8 / m) * 620 * dt;
+      this.rig.look(input.lookX * k, input.lookY * k, window.innerHeight);
+    }
+  }
+
+  padTab(step) {
+    if (!this.active || this._lightboxOpen) return;
+    const ids = [...this._tabButtons.keys()];
+    const next = ids[(ids.indexOf(this.activeTab) + step + ids.length) % ids.length];
+    this.selectTab(next, { sound: true });
+  }
+
+  // The part of the interface the d-pad moves through.
+  padScope() {
+    if (!this.active || this.uiHidden) return null;
+    if (this._lightboxOpen) return this.root.querySelector('.pm-lightbox') || this.root;
+    return this.root.querySelector('.pm-panel') || this.root;
   }
 
   _defaultFor(key) {
@@ -609,6 +642,17 @@ export class PhotoMode {
 
   _updateInputHints() {
     if (!this._els) return;
+    if (inputDevice() === 'pad') {
+      const g = (button) => padGlyph(button);
+      this._els.hints.innerHTML = [
+        [padGlyph(null, { stick: 'L' }), '移动'], [padGlyph(null, { stick: 'R' }), '环视'],
+        [g('LT') + g('RT'), '降 / 升'], [g('LS'), '加速'], [g('LB') + g('RB'), '切换页'],
+        [g('UP') + g('DOWN'), '选择'], [g('LEFT') + g('RIGHT'), '调整'], [g('X'), '拍摄'],
+        [g('RS'), '复位'], [g('VIEW'), '构图线'], [g('Y'), '隐藏界面'], [g('B'), '退出'],
+      ].map(([keys, label]) => `<span class="kg">${keys}</span>${label}`).join(' · ');
+      this._els.peek.innerHTML = `按 <span class="kg">${g('Y')}</span>显示界面`;
+      return;
+    }
     this._els.hints.innerHTML = this._isTouch
       ? '<b>单指</b> 环视 · <b>双指</b> 平移/缩放 · <b>轻点</b> 显示/隐藏界面'
       : '<kbd>拖动</kbd> 环视 · <kbd>WASD</kbd> 移动 · <kbd>Q/E</kbd> 降/升 · <kbd>SHIFT</kbd> 加速 · <kbd>ALT</kbd> 精细 · <kbd>滚轮</kbd> 焦距 · <kbd>Z/C</kbd> 滚转 · <kbd>R</kbd> 复位 · <kbd>G</kbd> 构图线 · <kbd>H</kbd> 隐藏界面 · <kbd>ENTER</kbd> 拍摄 · <kbd>ESC</kbd> 退出';
@@ -1219,11 +1263,12 @@ export class PhotoMode {
       this._syncControl('roll');
     }
 
+    const pad = performance.now() - this._pad.at < 200 ? this._pad : null;
     const res = this.rig.update(step, {
-      forward: clamp(forward, -1, 1),
-      right: clamp(right, -1, 1),
-      up: clamp(up, -1, 1),
-      boost,
+      forward: clamp(forward + (pad?.forward || 0), -1, 1),
+      right: clamp(right + (pad?.right || 0), -1, 1),
+      up: clamp(up + (pad?.up || 0), -1, 1),
+      boost: boost || Boolean(pad?.boost),
       fine,
       speedMul: this.settings.speed,
     });

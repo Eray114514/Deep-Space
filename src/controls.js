@@ -11,6 +11,7 @@ import { movementIntent, stepDistance, PACE, SWIM, breaststrokeSurge } from './l
 import {
   TERRAIN_FOLLOW_CONFIG, speedCeilingDrag,
 } from './flight-terrain-follow.js';
+import { pad, padSteerFresh } from './pad-state.js';
 
 export const keys = {};
 if (typeof window !== 'undefined') {
@@ -64,6 +65,9 @@ export function stabilizeHorizon(quat, surfaceUp, amount = 1, maxStep = Math.PI)
   }
   return Math.abs(error);
 }
+
+const PAD_IDLE = Object.freeze({ throttle: 0, strafe: 0 });
+const _padAxes = { throttle: 0, strafe: 0 };
 
 const initialVelocity = new THREE.Vector3();
 const localDrive = new THREE.Vector3();
@@ -214,6 +218,8 @@ export class SpaceControls {
     this.steerScale = () => 1;
     this.onWheel = null;
     this.focus = null;               // planet (for RMB orbit / two-finger orbit)
+    this.padBlocked = false;         // a held stick waits for centre after a brake
+    pad.flight = this;
 
     // active pointers (multi-touch aware: 1 finger = look, 2 = pinch-fly + orbit)
     this.pointers = new Map();       // pointerId -> {x, y}
@@ -344,13 +350,21 @@ export class SpaceControls {
     this.rollInput = roll;
     const stick = this.steerInput;
     if (!steering) stick.x = stick.y = 0;
+    // A controller's right stick is a rate command: its deflection is held
+    // as the stick, not accumulated and returned to centre like mouse travel.
+    const held = steering && padSteerFresh();
+    if (held) {
+      const power = this.navigationPower * (this.steerScale ? this.steerScale() : 1);
+      stick.x = clamp(pad.steer.x * power, -1, 1);
+      stick.y = clamp(pad.steer.y * power, -1, 1);
+    }
     const c = FLIGHT_FEEL_CONFIG;
     // Integrate a decaying stick at the midpoint of short intervals.
     // A six-pixel correction must not get an extra full frame at 30 Hz.
     const steps = Math.max(1, Math.ceil(dt * 120));
     const h = dt / steps;
-    const decay = Math.exp(-c.stickReturn * h);
-    const helm = (1 - .72 * this.fieldLoad) * Math.sqrt(decay);
+    const decay = held ? 1 : Math.exp(-c.stickReturn * h);
+    const helm = (1 - .72 * this.fieldLoad) * (held ? 1 : Math.sqrt(decay));
     const { quat } = this.nav;
     for (let i = 0; i < steps; i++) {
       this.levelDelay = roll ? .55 : Math.max(0, this.levelDelay - h);
@@ -412,9 +426,25 @@ export class SpaceControls {
   }
 
   thrustMask() {
-    return (keys.KeyW ? 1 : 0) | (keys.KeyS ? 2 : 0) | (keys.KeyD ? 4 : 0)
-      | (keys.KeyA ? 8 : 0) | (keys.KeyR ? 16 : 0) | (keys.KeyC ? 32 : 0)
+    // Keys a controller stick holds for the state machine are not thrust:
+    // the stick's analog value is (padAxes).
+    const key = (code) => keys[code] && !pad.stickKeys.has(code);
+    return (key('KeyW') ? 1 : 0) | (key('KeyS') ? 2 : 0) | (key('KeyD') ? 4 : 0)
+      | (key('KeyA') ? 8 : 0) | (keys.KeyR ? 16 : 0) | (keys.KeyC ? 32 : 0)
       | (keys.ShiftLeft || keys.ShiftRight || (this.boosting && this.canMouseBoost()) ? 64 : 0);
+  }
+
+  // Controller left stick: analog thrust (pushed = ahead) and strafe.
+  padAxes() {
+    if (!this.enabled || !pad.active || pad.context !== 'flight') return PAD_IDLE;
+    const throttle = -pad.move.y, strafe = pad.move.x;
+    if (this.padBlocked) {
+      if (Math.hypot(throttle, strafe) < .2) this.padBlocked = false;
+      return PAD_IDLE;
+    }
+    _padAxes.throttle = throttle;
+    _padAxes.strafe = strafe;
+    return _padAxes;
   }
 
   // X takes priority even when pressed one frame before releasing Shift.
@@ -424,6 +454,7 @@ export class SpaceControls {
     this.exitBrake = emergencyRate(this.fieldSpeed);
     this.trimAxes = 0;
     this.blockedInputs = this.thrustMask();
+    this.padBlocked = pad.active && Math.hypot(pad.move.x, pad.move.y) > .2;
     this.cruise = false;
     this.charge = 0;
   }
@@ -506,7 +537,7 @@ export class SpaceControls {
       // Hand over the remaining glide once air drag cannot strand a
       // coasting ship above the landing zone.
       if (this.altitude < DRIVE.takeover && (this.altitude < 5500 || closing < .2
-          || (this.thrustMask() & 3))) {
+          || (this.thrustMask() & 3) || Math.abs(this.padAxes().throttle) > .3)) {
         this.cruise = false;
         this.charge = 0;
       }
@@ -615,13 +646,16 @@ export class SpaceControls {
     const input = held & ~this.blockedInputs;
     const pinch = this.enabled ? clamp(this.wheelImpulse / Math.max(dt * 240, 1), -1, 1) : 0;
     this.wheelImpulse = 0;
-    if (input || pinch) this.braking = false;
+    const { throttle: padThrottle, strafe: padStrafe } = this.padAxes();
+    if (input || pinch || Math.abs(padThrottle) > .15 || Math.abs(padStrafe) > .15) this.braking = false;
     if (!this.enabled) this.cruise = false;
-    if (this.cruise || (this.forecast && this.fieldSpeed)) this.prepareCourse(dt, input, pinch);
+    if (this.cruise || (this.forecast && this.fieldSpeed)) {
+      this.prepareCourse(dt, input, clamp(pinch + padThrottle, -1, 1));
+    }
     if ((this.cruise || this.fieldSpeed > 0) && !this.braking && !this.clearCorridor(this)) this.cruise = false;
     this.charge = this.cruise ? Math.min(1, this.charge + dt / DRIVE.spoolTime) : 0;
-    const throttle = this.cruise ? 0 : input & 2 ? -1 : clamp((input & 1) + pinch, -1, 1);
-    const right = ((input >> 2) & 1) - ((input >> 3) & 1);
+    const throttle = this.cruise ? 0 : input & 2 ? -1 : clamp((input & 1) + pinch + padThrottle, -1, 1);
+    const right = clamp(((input >> 2) & 1) - ((input >> 3) & 1) + padStrafe, -1, 1);
     const up = ((input >> 4) & 1) - ((input >> 5) & 1);
     this.strafeCommand = right;
     this.liftCommand = up;
@@ -640,7 +674,11 @@ export class SpaceControls {
 
     const powered = boosting || throttle > 0;
     this.burnTime = powered ? Math.min(1, this.burnTime + dt) : 0;
-    const limit = boosting ? DRIVE.boostLimit : DRIVE.normalLimit;
+    // A partly deflected stick holds a partial speed. Easing off never
+    // takes speed away in vacuum: the cap only stops further gain.
+    const padShare = !boosting && !(input & 1) && padThrottle > 0
+      ? lerp(.22, 1, smoothstep(.12, .92, padThrottle)) : 1;
+    const limit = boosting ? DRIVE.boostLimit : DRIVE.normalLimit * padShare;
     initialVelocity.copy(nav.vel);
     const speed = nav.vel.length();
     // Aerodynamic forces scale continuously from zero at the air boundary.
@@ -1124,6 +1162,7 @@ export class WalkControls {
 
     if (!wasGrounded && this.grounded && preLandingVr < -1.8) {
       this.onLand?.(Math.min(1, -preLandingVr / 14));
+      pad.haptic?.('land', Math.min(1, -preLandingVr / 14));
       this._stepPhase = 0.25;
     } else if (this.grounded && !this.sliding) {
       const horizSpeed = this.hSpeed.length();
