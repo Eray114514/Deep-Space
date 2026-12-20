@@ -1,7 +1,7 @@
 // World-material parity: the planet analytic cloud deck (applyCloudField in
 // src/shaders-webgl.js, port src/webgpu/world/materials/cloud-field-wgsl.js)
 // through the capture-replay framework (world-parity.js).
-//   node tools/webgpu-world/cloud-field-paritytest.js [orbit|near|legacy]
+//   node tools/webgpu-world/cloud-field-paritytest.js [orbit|remote|near|legacy]
 // All cases use 居里星 (home system planet index 2: ocean world, two decks).
 // The game hides the active planet's decks behind the lite cloud pass, so the
 // view pins both decks visible; `near` also pins the opacities planet.js
@@ -42,6 +42,7 @@ function deckView({ altitude, pitch = null, fixture = null, opacity = null, sunM
 
 const CASES = {
   orbit: deckView({ altitude: 1.4 }),
+  remote: deckView({ altitude: 16, sunMix: 0.9 }),
   near: deckView({ altitude: 7500 / 560000, pitch: 0.04, opacity: [0.44, 0.14] }),
   legacy: deckView({ altitude: 0.6, fixture: 'cumulus', sunMix: 0.3 }),
 };
