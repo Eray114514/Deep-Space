@@ -47,6 +47,7 @@ class ShadowSlice {
     this.glMatrix = new THREE.Matrix4();     // directionalShadowMatrix
     this.frustum = new THREE.Frustum();
     this.casters = [];
+    this.terrainVersions = [];
     this.stats = { casters: 0, culled: 0 };
   }
 
@@ -110,7 +111,28 @@ class ShadowSlice {
       collectWorldDraws(casters, object, this.frustum, 'shadow', this.stats);
     }
     this.stats.casters = casters.length;
+    if (this.terrainOnly) {
+      const versions = this.terrainVersions;
+      versions.length = casters.length;
+      for (let i = 0; i < casters.length; i++) {
+        const mesh = casters[i].mesh || casters[i];
+        versions[i] = mesh.geometry.attributes.aLodMorph?.version;
+      }
+    }
     return casters;
+  }
+
+  // Streaming can replace an old ridge by a lower bed while the sun and
+  // camera remain fixed. Retaining its depth for another 32 frames projects
+  // an opaque island straight onto the new surface. Check only objects
+  // that actually contributed to this cached terrain layer.
+  terrainChanged() {
+    for (let i = 0; i < this.casters.length; i++) {
+      const mesh = this.casters[i].mesh || this.casters[i];
+      if (!mesh.visible || !mesh.parent ||
+          mesh.geometry.attributes.aLodMorph?.version !== this.terrainVersions[i]) return true;
+    }
+    return false;
   }
 
 }
@@ -269,7 +291,8 @@ export class WorldShadow extends ShadowSlice {
       // A movement refresh also renews the periodic deadline. On fast
       // approaches the old fixed phase often redrew the 12 km map again
       // one frame later. Stagger initial deadlines; never extend a period.
-      const refresh = fresh || !slice.weight || this.frame >= slice.due;
+      const refresh = fresh || !slice.weight || this.frame >= slice.due ||
+        (slice.terrainOnly && slice.terrainChanged());
       slice.weight = slice.terrainOnly ? context.terrainWeight : 1;
       if (slice.prepare(context, light, slice.terrainOnly ? context.terrainRange : splits[i], resolution, refresh)) {
         const phase = (i - this.frame % period + period) % period;
