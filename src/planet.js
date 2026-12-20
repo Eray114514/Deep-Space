@@ -1,5 +1,5 @@
 import { SurfaceMotion } from './surface-motion.js';
-import { seedMoonRadius, seedPlanetRadius } from './universe-scale.js';
+import { seedMoonRadius, seedPlanetRadius, surfaceGravity } from './universe-scale.js';
 import { bindStellarOcclusion } from './stellar-occlusion.js';
 import { buildPlanetaryRing, bindRingShadow } from './rings.js';
 // Planet: a fully procedural world defined by ONE seeded height function and
@@ -156,7 +156,7 @@ export class Planet extends TerrainHeightField {
       ? Math.max(1000, this.tuning.radiusMeters) : baseR);
     // Relief grows with the world and can form kilometre-scale mountain belts.
     this.hAmp = Math.min(this.R * this.cfg.relief * (0.85 + rand() * 0.5), 7000 + rand() * 6000);
-    this.gravity = 9.81 * clamp(this.R / 250000, 0.55, 1.5);
+    this.gravity = 9.81 * surfaceGravity(this.R, isMoon, type);
     const pressureScale = atmosphere?.pressureBar == null ? 1 : clamp(Math.pow(atmosphere.pressureBar, 0.22), 0.08, 1.55);
     this.atmoDensity = this.cfg.atmoDensity * (0.7 + rand() * 0.6) * pressureScale;
     this.atmoFraction = (isMoon ? 0.055 : 0.09) + rand() * (isMoon ? 0.025 : 0.045);
@@ -311,14 +311,11 @@ export class Planet extends TerrainHeightField {
     this.canonicalGridCells = canonicalGridCells;
     const rootCell = (Math.PI / 2) * this.R / canonicalGridCells;
     // Keep metre-scale collision and the renderer's 3.6 m target even on
-    // the largest rocky trial. This is a depth limit, not a preallocation.
+    // the largest rocky world. This is a depth limit, not a preallocation.
     this.canonicalMaxLevel = clamp(Math.ceil(Math.log2(rootCell / 1.5)), 4, 18);
     this.canonicalFreqAtLevel = (lvl) => 0.4 * canonicalGridCells * Math.pow(2, lvl) / (Math.PI / 2);
     this.fullMaxFreq = this.canonicalFreqAtLevel(this.canonicalMaxLevel);
     if (this.canyonAmp) this.drainage = buildDrainage(this);
-    if (this.tidalCoast && this.tuning.estuarySite) {
-      this.coastalDrainage = buildCoastalDrainage(this, this.tuning.estuarySite);
-    }
     if (this.tuning.alpineSurvey && this.seed === region.seed && this.R >= 1200000) {
       this.reliefChart = { ...region, delta: new Int8Array(decodeChart(displacement).buffer) };
       if (this.R > 1200000) this.attachSurveyFrame(1200000);
@@ -326,6 +323,12 @@ export class Planet extends TerrainHeightField {
       this.reliefLight.name = 'alpine elevation, sky obstruction and runoff';
       this.reliefLight.minFilter = this.reliefLight.magFilter = THREE.LinearFilter;
       this.reliefLight.needsUpdate = true;
+    }
+    if (this.tidalCoast && this.tuning.estuarySite) {
+      // Route the forks on the same metre-scale bed as the original survey.
+      const source = this.surveyFrame?.field ?? this;
+      this.coastalDrainage = buildCoastalDrainage(source, this.tuning.estuarySite);
+      if (this.surveyFrame) this.attachCoastalFrame();
     }
     // Terrain noise, formation and sea-level inputs are complete before the
     // optional event reads them; placement never consumes the terrain RNG.
@@ -357,7 +360,10 @@ export class Planet extends TerrainHeightField {
     // roots. Parent interpolation already supports different grid widths.
     const baseGroupFactor = lowTierGrouping ? 4 : (4 / 3);
     this.gridCells = Math.round(canonicalGridCells * baseGroupFactor);
-    this.gridCellsAtLevel = (level) => (!lowTierGrouping && level >= 4
+    // At full disk level 3 is the last mesh on mid-sized planets. Give
+    // it the wide grid when a narrow cell would exceed the 9.5 km budget.
+    const wideFrom = Math.PI * .5 * this.R / (8 * this.gridCells) > 9500 ? 3 : 4;
+    this.gridCellsAtLevel = (level) => (!lowTierGrouping && level >= wideFrom
       ? this.gridCells * 2
       : this.gridCells);
     // Terrain chunk boundaries stay on the continuous planet surface. Forcing
@@ -875,7 +881,7 @@ export class Planet extends TerrainHeightField {
     const authoredAtmoHeight = Number(this.tuning.atmosphereHeightMeters);
     const gameplayAtmoHeight = Number.isFinite(authoredAtmoHeight)
       ? clamp(authoredAtmoHeight, 30000, 1000000)
-      : Math.max(this.hAmp * 3.2, R * this.atmoFraction);
+      : Math.max(this.hAmp * 3.2, Math.min(150000, R * this.atmoFraction));
     const atmoModel = resolveAtmosphereModel(this);
     if (this.atmoDensity > 0.05 && atmoModel.hasSignificantAtmosphere) {
       // Authored atmosphere height remains the gameplay/weather envelope. The
@@ -898,7 +904,7 @@ export class Planet extends TerrainHeightField {
       this.group.add(this.atmoMesh);
       this.atmoHeight = gameplayAtmoHeight;
     } else {
-      this.atmoHeight = Math.max(this.hAmp * 3.2, R * this.atmoFraction * 0.72);
+      this.atmoHeight = Math.max(this.hAmp * 3.2, Math.min(108000, R * this.atmoFraction * 0.72));
     }
 
     // Cloud coverage is part of the astronomy dossier. It is derived from

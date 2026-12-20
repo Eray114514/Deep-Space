@@ -7,13 +7,13 @@ import { generateSystemSpec } from '../src/astronomy.js';
 
 const home=canonicalHomeBody(),ocean=canonicalHomeBody({bodyId:'planet-1'});
 assert.equal(home.seed,'MILKY-038');assert.equal(home.star.id,HOME_SYSTEM_ID);
-assert.equal(home.spec.bodyId,'planet-0');assert.equal(home.spec.radius,1200000);
+assert.equal(home.spec.bodyId,'planet-0');assert.equal(home.spec.radius,2500000);
 assert.equal(home.tuning.radiusMeters,1200000);assert.equal(home.spec.type,'lush');
 assert.equal(home.provenance.mode,'authored');assert.equal(home.provenance.authoredTuningApplied,true);
 assert.equal(home.provenance.stellarSource,'standalone-fallback');
 assert.equal(home.provenance.radiusMeters,home.spec.radius);assert.equal(home.provenance.bodySeed,home.spec.seed);
 assert.equal(home.tuning.atmosphereHeightMeters,126000);assert.equal(home.tuning.cloudCoverage,.64);
-assert.equal(ocean.spec.bodyId,'planet-1');assert.equal(ocean.spec.radius,560000);assert.equal(ocean.spec.type,'ocean');
+assert.equal(ocean.spec.bodyId,'planet-1');assert.equal(ocean.spec.radius,2800000);assert.equal(ocean.spec.type,'ocean');
 assert.equal(ocean.tuning.radiusMeters,560000);assert.equal(ocean.tuning.oceanProfile,'pelagic-storm');
 assert.equal(ocean.tuning.seaLevelOffset,210);assert.equal(ocean.provenance.mode,'authored');
 assert.deepEqual(ocean.spec.atmosphere,ocean.tuning.atmosphere);assert.deepEqual(ocean.spec.clouds,ocean.tuning.clouds);

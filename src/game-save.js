@@ -23,7 +23,8 @@ export function restoredAltitude(save, body, dir) {
   // Surface heights can change with the seed's sampling radius. Recheck
   // the actual terrain and sea at the saved direction before resuming.
   const ground = Math.max(body.surfaceRadius(dir), body.seaRadius || 0);
-  const oldRadius = save.radiusMeters ?? (giantFactor(body.parentPlanet?.type) > 1 ? radius / 9 : radius);
+  const oldRadius = save.radiusMeters ?? body.spec?.seedRadius ??
+    (giantFactor(body.parentPlanet?.type) > 1 ? radius / 9 : radius);
   const clearance = save.mode === 'surface' ? 6000 : Number.isFinite(save.clearanceMeters)
     ? save.clearanceMeters : save.alt * oldRadius;
   return (ground + Math.max(100, clearance) - radius) / radius;

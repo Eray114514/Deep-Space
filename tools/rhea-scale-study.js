@@ -1,15 +1,17 @@
-// node tools/rhea-scale-study.js [1200 2400 3000 4500] [--clear] [--stills] [--views=disk,ground]
+// node tools/rhea-scale-study.js [1200 2500] [--clear] [--paired] [--stills] [--views=disk,ground]
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { startServer } from './server.js';
 import { launchWebGPUHardwareBrowser } from './browser.js';
 import { region } from '../src/rhea-relief-data.js';
+import { measurePasses } from './webgpu-world/pass-timings.js';
 
 const args = process.argv.slice(2);
 const km = args.filter(x => !x.startsWith('--')).map(Number);
 const clear = args.includes('--clear');
+const paired = args.includes('--paired');
 const only = args.find(arg => arg.startsWith('--views='))?.slice(8).split(',');
-const root = 'test-results/universe-scale/rhea' + (clear ? '-clear' : '') + (only ? '-' + only.join('-') : '');
+const root = 'test-results/universe-scale/rhea' + (paired ? '-paired' : '') + (clear ? '-clear' : '') + (only ? '-' + only.join('-') : '');
 const { server, port } = await startServer(0);
 const browser = await launchWebGPUHardwareBrowser();
 const views = [
@@ -88,7 +90,27 @@ async function study(radius) {
       report.views.push({ name, ...data, settleMs: Date.now() - elapsed });
       await page.screenshot({ path: out + '/' + name + '.jpg', type: 'jpeg', quality: 95 });
       if (name === 'valley' && !args.includes('--stills')) {
-        report.descents = await page.evaluate(descend, site);
+        if (paired) {
+          report.pairs = [];
+          for (const fixture of clear ? ['clear', null] : [null, 'clear']) {
+            if (report.pairs.length) {
+              await page.evaluate(({ fixture, site }) => {
+                NMS.teleport(0, (3000 + site.altitude) / site.R, {
+                  dir: site.dir, horizon: true, forward: site.forward, pitch: -.32,
+                });
+                NMS.setWeatherFixture(0, fixture);
+              }, { fixture, site });
+              await page.waitForTimeout(6000);
+            }
+            const passes = await page.evaluate(measurePasses, 3500)
+              .catch(e => ({ unavailable: e.message }));
+            const descents = await page.evaluate(descend, site);
+            report.pairs.push({ fixture, passes, descents });
+            console.log(radius, fixture, passes, descents);
+            await writeFile(out + '/report.json', JSON.stringify(report, null, 2));
+          }
+          report.descents = report.pairs[0].descents;
+        } else report.descents = await page.evaluate(descend, site);
         console.log(radius, 'descents', report.descents);
       }
       await writeFile(out + '/report.json', JSON.stringify(report, null, 2));
@@ -148,7 +170,7 @@ async function descend(site) {
 }
 
 try {
-  for (const value of km.length ? km : [1200, 2400, 3000, 4500]) await study(value);
+  for (const value of km.length ? km : [1200, 2500, 3000, 4500]) await study(value);
 } finally {
   await browser.close();
   server.close();

@@ -13,7 +13,8 @@ import { bakeRelief, survey } from './bake-regional-relief.js';
 const file = new URL('../src/rhea-relief-data.js', import.meta.url);
 assert.ok(bakeRelief() === readFileSync(file, 'utf8').replaceAll('\r\n', '\n'), 'Rebake the regional survey');
 const { spec, tuning } = canonicalHomeBody();
-const home = new Planet({ ...spec, tuning, posUniv: new Vector3(), deferRoots: true });
+// Test the authored erosion grid here. rheascaletest checks its projection.
+const home = new Planet({ ...spec, radius: spec.seedRadius, tuning, posUniv: new Vector3(), deferRoots: true });
 const chart = home.reliefChart;
 const centre = (chart.size - 1) / 2;
 const worker = TerrainHeightField.fromSnapshot(home.createGridSnapshot());

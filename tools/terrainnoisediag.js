@@ -8,9 +8,8 @@ import { Planet } from '../src/planet.js';
 import { OCEAN_SECONDS_PER_WORLD_HOUR } from '../src/ocean-clock.js';
 import { Simplex } from '../src/noise.js';
 import { makeRng } from '../src/rng.js';
-import { generateSystemSpec } from '../src/astronomy.js';
-import { GalaxyCatalog, HOME_SYSTEM_ID } from '../src/galaxy-layout.js';
-import { getGalaxyConfig, resolveBodyTuning } from '../src/world-config.js';
+import { HOME_SYSTEM_ID } from '../src/galaxy-layout.js';
+import { canonicalHomeBody } from './canonical-planet-fixture.js';
 
 const F3 = 1 / 3;
 const G3 = 1 / 6;
@@ -172,28 +171,10 @@ function heading(text) {
 // ---------------------------------------------------------------------------
 // canonical home planet
 // ---------------------------------------------------------------------------
-const galaxy = getGalaxyConfig();
-const catalog = new GalaxyCatalog(galaxy.seed);
-const homeSystem = generateSystemSpec(galaxy.seed, catalog.getSystem(HOME_SYSTEM_ID));
-const homeBody = homeSystem.bodies.find((b) => b.bodyId === 'planet-0');
-const home = new Planet({
-  seed: homeBody.seed,
-  name: homeBody.name,
-  posUniv: new THREE.Vector3(),
-  type: homeBody.type,
-  isMoon: homeBody.isMoon,
-  radius: homeBody.radius,
-  atmosphere: homeBody.atmosphere,
-  clouds: homeBody.clouds,
-  formation: homeBody.formation,
-  ringSystem: homeBody.ringSystem,
-  tuning: resolveBodyTuning({
-    galaxyId: galaxy.id, seed: galaxy.seed,
-    systemId: homeSystem.systemId, bodyId: homeBody.bodyId,
-  }),
-});
+const { seed, spec: homeBody, tuning } = canonicalHomeBody();
+const home = new Planet({ ...homeBody, tuning, posUniv: new THREE.Vector3() });
 
-heading(`HOME PLANET  seed=${galaxy.seed} system=${homeSystem.systemId} body=${homeBody.bodyId}`);
+heading(`HOME PLANET  seed=${seed} system=${HOME_SYSTEM_ID} body=${homeBody.bodyId}`);
 console.log(`type=${home.type}  R=${home.R.toFixed(0)} m  hAmp=${home.hAmp.toFixed(0)} m  `
   + `sea=${home.seaLevel.toFixed(0)} m  contAmp=${home.contAmp.toFixed(0)} m  mountAmp=${home.mountAmp.toFixed(0)} m`);
 console.log(`gridCells=${home.gridCells}  canonicalGridCells=${home.canonicalGridCells}  `

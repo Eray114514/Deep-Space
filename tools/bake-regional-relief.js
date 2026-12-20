@@ -88,7 +88,8 @@ export function survey(chart, x, y, out = new Vector3()) {
 
 export function bakeRelief() {
   const { spec, tuning } = canonicalHomeBody();
-  const p = new Planet({ ...spec, tuning: { ...tuning, alpineSurvey: false }, posUniv: new Vector3(), deferRoots: true });
+  // Erosion was surveyed in the source sphere, before runtime projection.
+  const p = new Planet({ ...spec, radius: spec.seedRadius, tuning: { ...tuning, alpineSurvey: false }, posUniv: new Vector3(), deferRoots: true });
   const up = new Vector3(0.69824,-0.20584,0.68562).normalize();
   const u = new Vector3(-up.z, 0, up.x).normalize(), v = up.clone().cross(u);
   const scale = p.R / step, datum = Math.max(p.landDatum, p.seaLevel);

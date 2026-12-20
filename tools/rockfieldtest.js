@@ -112,7 +112,7 @@ assert.ok(loose > 0, 'and small loose stones among them');
 
 // An alpine flank outside the authored chart. Trimming the source mesh
 // or losing its base below the hillside must never shift the worker copy.
-const slope = new THREE.Vector3(.67687, -.26813, .68555).normalize();
+const slope = new THREE.Vector3(.64797653, -.27922520, .70863227).normalize();
 const tier = a.tiers[1];
 const cliffCells = discover(slope, planet, tier.cell, 2300);
 const remote = produce([[], cliffCells, []])[1];

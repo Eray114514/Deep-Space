@@ -37,14 +37,54 @@ export function giantFactor(type) {
 const trialRadius = globalThis.__NMS_DEV_SERVER__ &&
   Number(new URLSearchParams(globalThis.location?.search).get('rheaKm'));
 
+// Kilometres at the 0/15/50/70/93/99/100th percentiles. Reuse the
+// catalogue's original uniform draw so orbital identities and the order
+// of sizes within a biome survive the projection. No new RNG calls.
+const percentiles = [0, .15, .5, .7, .93, .99, 1];
+const rockyRadii = {
+  lush:   [1400, 2000, 2500, 3000, 3800, 4500, 5500],
+  ocean:  [1600, 2100, 2800, 3300, 4100, 4700, 5500],
+  desert: [1000, 1500, 2100, 2500, 3150, 3600, 3800],
+  toxic:  [1200, 1900, 2700, 3100, 3800, 4400, 4800],
+  lava:   [800, 1300, 2000, 2400, 3100, 3500, 3800],
+  ice:    [600, 1000, 1600, 2000, 2700, 3200, 3500],
+  barren: [500, 850, 1400, 1800, 2300, 2600, 2800],
+};
+
+function primaryRadius(body, spec) {
+  if (spec.systemId === '0,0,0') {
+    if (body.bodyId === 'planet-0') {
+      return [1200, 2400, 2500, 3000, 4500].includes(trialRadius) ? trialRadius * 1000 : 2500000;
+    }
+    if (body.bodyId === 'planet-1') return 2800000;
+  }
+  const knots = rockyRadii[body.type];
+  if (!knots) return body.radius * giantFactor(body.type);
+  const lo = seedPlanetRadius(body.type, 0), hi = seedPlanetRadius(body.type, 1);
+  if (body.radius < lo || body.radius > hi) return body.radius;
+  const t = (body.radius - lo) / (hi - lo);
+  let i = 1;
+  while (t > percentiles[i]) i++;
+  const weight = (t - percentiles[i - 1]) / (percentiles[i] - percentiles[i - 1]);
+  return 1000 * (knots[i - 1] + weight * (knots[i] - knots[i - 1]));
+}
+
+// Gameplay gravity in g. The original mass draw is independent of size
+// and is used by formation/climate, not a dynamical mass in SI units.
+export function surfaceGravity(radius, isMoon, type) {
+  const r = radius / 2500000;
+  if (isMoon) return Math.max(.16, Math.min(.75, r * 1.15));
+  const density = type === 'ice' ? .77 : type === 'ocean' ? .91 : 1;
+  return Math.max(.32, Math.min(1.8, density * r ** .8));
+}
+
 export const ACTIVE_SCALE = Object.freeze({
   stellarFactor: 1, orbitFactor: 1, clearance: 100000, preserveSpeed: true,
   radiusFor(body, spec) {
-    if (trialRadius && spec.systemId === '0,0,0' && body.bodyId === 'planet-0'
-        && [1200, 2400, 3000, 4500].includes(trialRadius)) return trialRadius * 1000;
-    if (!body.isMoon) return body.radius * giantFactor(body.type);
+    if (!body.isMoon) return primaryRadius(body, spec);
     const parent = spec.bodies.find(p => p.bodyId === body.parentId);
-    return body.radius * (giantFactor(parent?.type) > 1 ? 9 : 1);
+    if (!parent || giantFactor(parent.type) > 1) return body.radius * 9;
+    return Math.min(body.radius * 9, primaryRadius(parent, spec) * .42);
   },
 });
 
@@ -74,7 +114,8 @@ export function inBodyEncounter(system, position) {
   for (const frame of system.frames.values()) {
     const body = frame.spec;
     const reach = Math.max((body.satelliteExtent ?? outerRadius(body)) + 150000,
-      (giantFactor(body.type) > 1 ? 5 : 2.1) * body.radius);
+      // Keep the full disk and 3.1 R approach inside the local encounter.
+      (giantFactor(body.type) > 1 ? 5 : 3.5) * body.radius);
     if (frame.position.distanceToSquared(position) < reach * reach) return true;
   }
   return false;
@@ -118,7 +159,7 @@ export function projectSystemScale(spec, profile) {
     if (!(radius > 0 && Number.isFinite(radius))) throw new RangeError('Invalid radius for ' + body.bodyId);
     const ringSystem = body.ringSystem && { ...body.ringSystem,
       rocheRadius: body.ringSystem.rocheRadius * (radius / body.radius) };
-    return { ...body, radius, ringSystem, orbit: { ...body.orbit } };
+    return { ...body, seedRadius: body.radius, radius, ringSystem, orbit: { ...body.orbit } };
   });
   const result = { ...spec, stars, binaryOrbit, bodies };
   if (orbitFactor == null) return result; // radius-only comparison
