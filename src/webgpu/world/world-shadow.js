@@ -240,6 +240,16 @@ export class WorldShadow extends ShadowSlice {
     return true;
   }
 
+  // The preview has no render target or draw list. Keep the active
+  // cascade's reprojection state intact across a short climb and return.
+  approachingTerrain(light) {
+    const context = light.shadow.cascades;
+    const slice = this.preview ??= new Cascade();
+    slice.prepare(context, light, context.terrainRange, context.resolution, true);
+    slice.body = null;
+    return slice.frustum;
+  }
+
   drawCascades(light, context, candidates, render) {
     const { splits, resolution } = context;
     const hasTerrain = context.terrainRange > 0;

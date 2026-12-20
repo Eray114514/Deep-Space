@@ -8825,6 +8825,21 @@ function updateFrame(rafTs) {
   // never flips between orbit and surface; disable shadow.autoUpdate and zero
   // intensity outside surface range so orbit pays zero shadow draw/sample cost.
   sunShadow.visible = true;
+  // Only stage the imminent terrain caster set. Neither the light nor
+  // its maps become active before the normal handover.
+  if (sunCascades) {
+    sunCascades.approaching = false;
+    if (nearest && !nearest.isGasGiant && shadowBlend <= .02 && nearestAlt < 10500
+        && sunCascades.terrainRange > 0) {
+      sunDirCam.copy(RENDER_LOOK_NEXT ? lightingFrame.keyDirectionWorld : nearest.sunDirWorld);
+      if (_v.copy(nav.pos).sub(nearest.posUniv).normalize().dot(sunDirCam) > -.02) {
+        sunCascades.approaching = true;
+        sunCascades.origin = nav.pos;
+        sunCascades.body = nearest;
+        sunShadow.position.copy(sunDirCam).multiplyScalar(4000);
+      }
+    }
+  }
   if (shadowBlend > 0.02) {
     if (sunShadow.shadow.mapSize.x !== QUALITY_PROFILE.shadowMap) {
       sunShadow.shadow.map?.dispose();
@@ -8913,7 +8928,10 @@ function updateFrame(rafTs) {
   } else {
     sunShadow.intensity = 0;
     sunShadow.shadow.autoUpdate = false;
-    if (sunCascades) sunCascades.active = false;
+    if (sunCascades) {
+      sunCascades.active = false;
+      if (!sunCascades.approaching) sunCascades.body = null;
+    }
   }
   if (nearest?.isGasGiant && nearestAlt < 0.06 * nearest.R) {
     // The exterior and cockpit cannot receive an unattenuated star
