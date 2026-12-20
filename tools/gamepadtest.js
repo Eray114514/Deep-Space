@@ -194,13 +194,12 @@ try {
   await page.evaluate(() => window.__padValue(7, 0.45));
   await wait(4000);
   const half = await flight('return { speed: ctl.nav.vel.length(), throttle: ctl.throttleInput, context: pad.context, boost: ctl.boostLevel };');
-  await page.evaluate(() => window.__padValue(7, 1));
+  await page.evaluate(() => window.__padValue(7, 0.9));    // short of the detent
   await wait(4000);
   const full = await flight('return { speed: ctl.nav.vel.length(), boost: ctl.boostLevel };');
-  await page.evaluate(() => window.__padSet(10, true));     // L3 boost
+  await page.evaluate(() => window.__padValue(7, 1));      // through it: boost
   await wait(1200);
-  const boosted = await flight('return { boost: ctl.boostLevel };');
-  await page.evaluate(() => window.__padSet(10, false));
+  const boosted = await flight('return { boost: ctl.boostLevel, lit: document.getElementById("ship-hud-key-rmb")?.classList.contains("is-on") };');
   await page.evaluate(() => window.__padValue(7, 0));
   await wait(800);
   const released = await flight('return { boost: ctl.boostLevel, speed: ctl.nav.vel.length() };');
@@ -210,11 +209,11 @@ try {
   await page.evaluate(() => window.__padValue(6, 0));
   console.log('throttle', { half, full, boosted, released, braked });
   assert.equal(half.context, 'flight');
-  assert.equal(full.boost, 0, 'a full throttle with a half-reading released LT does not boost or brake');
+  assert.equal(full.boost, 0, 'nine tenths of the trigger, with a half-reading released LT, neither boosts nor brakes');
   assert.ok(half.speed > 5, 'the right trigger is the throttle');
   assert.ok(full.speed > half.speed * 1.3, 'a full pull goes faster than half a pull');
-  assert.ok(full.speed < 520, 'full throttle stays within the unboosted limit');
-  assert.ok(boosted.boost > 0, 'clicking the left stick boosts');
+  assert.ok(full.speed < 520, 'short of the detent stays within the unboosted limit');
+  assert.ok(boosted.boost > 0, 'pulling the trigger all the way boosts');
   assert.equal(released.boost, 0, 'letting go ends the boost');
   assert.ok(braked.throttle < -0.9 && braked.speed < released.speed * 0.8, 'the left trigger brakes');
   await flight('ctl.nav.vel.set(0, 0, 0); ctl.angularVelocity.set(0, 0, 0);');
@@ -242,13 +241,13 @@ try {
   assert.ok(Math.abs(settled.yaw) < Math.abs(steer.yaw) * 0.5, 'releasing the stick stops the turn');
 
   // High-speed cruise burns the drive on its own; the boost key stays dark.
-  await tap(B.UP);
+  await tap(B.LS);                                  // L3: high-speed cruise
   await wait(5000);
   const cruise = await flight('return { cruise: ctl.cruise, boost: ctl.boostLevel, lit: document.getElementById("ship-hud-key-rmb")?.classList.contains("is-on") };');
   console.log('cruise', cruise);
   if (cruise.cruise && cruise.boost > 0) assert.equal(cruise.lit, false, 'the boost key does not light for cruise');
   else console.log('cruise did not engage here; boost-key check skipped');
-  await tap(B.UP);
+  await tap(B.LS);
   await wait(800);
 
   // ---- star map: centre reticle ------------------------------------------

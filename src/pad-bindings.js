@@ -60,16 +60,16 @@ export const WHEEL_CODES = new Set(['KeyT', 'KeyE', 'KeyM', 'KeyN', 'KeyK', 'Key
   'KeyL', 'BracketLeft', 'BracketRight', 'Backspace']);
 export const PAD_ACTIONS = {
   flight: [
-    ['throttle', 'KeyW', 'RT', '油门（扳机按多深推多大）'],
+    ['throttle', 'KeyW', 'RT', '油门（按多深推多大，按到底助推）'],
     ['reverse', 'KeyS', 'LT', '刹车 / 反推'],
     ['fire', LMB, 'RB', '开火'],
-    ['boost', 'ShiftLeft', 'LS', '助推'],
     ['freeLook', 'KeyZ', 'RS', '按住自由视角（双击锁定）'],
     ['interact', 'KeyF', 'A', '交互 / 起身'],
     ['pulse', 'Space', 'Y', '脉冲冲刺 / 点火起飞'],
     ['land', 'KeyL', 'X', '自动着陆 / 停靠（按住 = 悬停跳伞）'],
     ['view', 'KeyV', 'B', '切换视角'],
-    ['cruise', 'KeyG', 'UP', '高速航行'],
+    ['cruise', 'KeyG', 'LS', '高速航行'],
+    ['photo', 'KeyP', 'UP', '拍照模式'],
     ['brake', 'KeyX', 'DOWN', '紧急制动'],
     ['radio', 'KeyN', 'LEFT', '舰载电台'],
     ['radioNext', 'BracketRight', 'RIGHT', '电台下一首'],
@@ -159,7 +159,7 @@ export function actionLabel(context, action) {
 // Default code (or mouse button) -> the button that sends it in a context.
 // Prompts written for the keyboard name codes; this finds their button.
 const ALIASES = {
-  flight: { [RMB]: 'ShiftLeft', ShiftRight: 'ShiftLeft', Tab: 'KeyM' },
+  flight: { [RMB]: 'KeyW', ShiftLeft: 'KeyW', ShiftRight: 'KeyW', Tab: 'KeyM' },
   foot: { ShiftRight: 'ShiftLeft', ControlLeft: 'KeyC', Tab: 'KeyM' },
 };
 export function buttonForCode(code, context, bindings) {
