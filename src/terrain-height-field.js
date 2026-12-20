@@ -7,6 +7,7 @@ import { regolithCover } from './rock-geology.js';
 import { TerrainSimplex } from './terrain-noise.js';
 import { TerrainCraterField } from './terrain-crater-field.js';
 import { ImpactTerrain } from './impact-terrain.js';
+import { deform } from './crust.js';
 import { carveCoastalDrainage } from './coastal-drainage.js';
 import { erodedFlank, regionalHeight } from './regional-relief.js';
 import { carveDrainage, channelAt } from './terrain-drainage.js';
@@ -41,7 +42,7 @@ const _impact = { ejecta: 0, floor: 0, fill: 0 };
 const ORIG_RIDGE_NORM = 0.5 * (1 - Math.pow(0.56, 11)) / 0.44;
 
 const PARAMETERS = [
-  'iceFraction', 'fracturing',
+  'iceFraction', 'fracturing', 'crust',
   'R', 'seaRadius', 'seaLevel', 'fullMaxFreq', 'intSeed', 'hasLiquid', 'hAmp',
   'regFreq', 'beltBias', 'warpFreq', 'warpAmp', 'contFreq', 'contAmp',
   'mountMaskLo', 'mountMaskHi', 'mountFreq', 'mountAmp', 'detailFreq',
@@ -58,6 +59,7 @@ export class TerrainHeightField {
   constructor() {
     this._craterField = new TerrainCraterField();
     this._channel = {};
+    this._deformation = {};
   }
 
   // Where a land elevation falls on the palette, 0..1. Land is compressed
@@ -97,7 +99,18 @@ export class TerrainHeightField {
   }
 
   landMoisture(dir, maxFreq = 64) {
-    const climate = this.nC.fbm(dir.x + 11.3, dir.y - 4.1, dir.z + 7.7, 2.4, 3, 0.5, 2.15, maxFreq);
+    let climate = this.nC.fbm(dir.x + 11.3, dir.y - 4.1, dir.z + 7.7, 2.4, 3, 0.5, 2.15, maxFreq);
+    const g = this.crust;
+    if (g?.living) {
+      // Sample upwind across the province. Trade winds reverse poleward
+      // of the dry subtropical belt. This must not call height() recursively.
+      const lat = Math.abs(dir.y), f = g.domain;
+      const w = (.17 + .085*g.wind) * (2*smoothstep(.35, .57, lat) - 1);
+      const front = this.nC.noise(dir.x*f - 5.3, dir.y*f + 10, dir.z*f + 29);
+      const lee = this.nC.noise(dir.x*f - 5.3 - dir.z*w, dir.y*f + 10, dir.z*f + 29 + dir.x*w);
+      climate += .23*(g.rain - .45) + .21*(front - lee)
+        + .09*(1 - smoothstep(.04, .28, lat)) - .098*(1 - smoothstep(.04, .22, Math.abs(lat - .46)));
+    }
     if (!this.drainage || !this.hasLiquid) return climate;
     const flow = channelAt(this, dir);
     return climate + (0.28*flow.valley + 0.09*flow.fan) * (1-climate);
@@ -345,6 +358,8 @@ export class TerrainHeightField {
     for (const key of NOISE_FIELDS) field[key] = this[key];
     field.tuning = this.tuning;
     field.R = radius;
+    // Keep the measured alpine and tidal beds in their original frame.
+    field.crust = null;
     field.seaRadius = radius + this.seaLevel;
     field.fullMaxFreq /= ratio;
     // At the survey radius the three short wavelength limits in Planet
@@ -499,6 +514,11 @@ export class TerrainHeightField {
     // mountain belts: ranges are long ridged bands inside the rugged
     // provinces, not a mask that covers every interior
     const foothills = smoothstep(this.mountMaskLo - 0.1, this.mountMaskHi, c);
+    const shapeField = this._deformation;
+    if (this.crust) {
+      deform(this, x, y, z, above, maxFreq, shapeField);
+      h += shapeField.rise;
+    }
     // Both consumers of the provincial ridge are exactly zero in basins.
     let mMask = 0, apron = 0;
     if (foothills > 0) {
@@ -508,6 +528,13 @@ export class TerrainHeightField {
       apron = foothills * smoothstep(this.rangeBias-0.18, this.rangeBias+0.15, province);
     }
 
+    if (this.crust) {
+      // The old gate multiplied three masks. It left most interiors without
+      // any range and concentrated spires in a few extremely steep pockets.
+      const joint = (.67 * shapeField.fold + .34 * shapeField.scarp) * this.crust.compress;
+      mMask = Math.min(.86, .65 * mMask + joint * (1 - .52 * mMask));
+      apron = Math.max(apron, shapeField.fold, shapeField.scarp);
+    }
     let ridge = 0, missing = 0;
     if (mMask > 0.002) {
       ridge = this.ridgedEroded(x, y, z, maxFreq, _ridge);
@@ -662,9 +689,13 @@ export class TerrainHeightField {
     const x = dir.x * f, y = dir.y * f, z = dir.z * f;
     const shear = this.nC.noise(x * .64, y * .64 + 14, z * .64);
     const fracture = this.nD.noise(x + .18 * shear, y, z - .12 * shear);
-    const split = this.nB.noise(x * 3, y * 3, z * 3) * .04 * frequencyBlend(f * 9, maxFreq);
-    return (1 - smoothstep(.001, .085 + .07 * this.fracturing, Math.abs(fracture + split)))
-      * smoothstep(-.64, .17, shear) * frequencyBlend(f * 5, maxFreq);
+    const joints = this.nB.noise(x * 3, y * 3, z * 3);
+    const split = joints * .074 * frequencyBlend(f * 9, maxFreq);
+    const gap = Math.abs(fracture + split), width = .022 + .08 * this.fracturing;
+    const zone = smoothstep(-.23, .42, shear + .45 * joints);
+    const splinter = (1 - smoothstep(.05, .26, gap)) * (1 - smoothstep(.01, .12, Math.abs(joints)));
+    return zone * Math.max(.8 * splinter * frequencyBlend(f * 17, maxFreq),
+      (1 - smoothstep(.001, width, gap)) * frequencyBlend(f * 6, maxFreq));
   }
 
   lowlandTint(dir, maxFreq, height, shape) {

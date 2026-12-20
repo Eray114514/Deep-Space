@@ -27,7 +27,7 @@ for(const bodyId of ['planet-0','planet-1']) {
   assert.equal(stress.provenance.radiusMeters,expected.radius);assert.notEqual(stress.spec.radius,bodyId==='planet-0'?1200000:560000);
 }
 assert.equal(canonicalHomeBody({untunedStress:true}).spec.radius,286012.9330866039);
-assert.equal(canonicalHomeBody({bodyId:'planet-1',untunedStress:true}).spec.type,'barren');
+assert.equal(canonicalHomeBody({bodyId:'planet-1',untunedStress:true}).spec.type,'lush');
 for(const bodyId of ['',null,1,{},'planet-404','PLANET-0'])assert.throws(()=>canonicalHomeBody({bodyId}));
 for(const invalid of [null,'planet-0',[],3])assert.throws(()=>canonicalHomeBody(invalid));
 for(const untunedStress of ['true',1,null])assert.throws(()=>canonicalHomeBody({untunedStress}));

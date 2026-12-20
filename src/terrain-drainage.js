@@ -241,7 +241,15 @@ export function carveDrainage(field, dir, h, cap) {
   const apron = frequencyBlend(2/step, cap);
   const incision = frequencyBlend(6/step, cap);
   const dry = !field.hasLiquid;
-  const cut = depth * (apron * (0.47*sample.valley - 0.16*sample.fan) + incision * 0.65*sample.bed);
+  let cut = depth * (apron * (0.47*sample.valley - 0.16*sample.fan) + incision * 0.65*sample.bed);
+  if (field.crust?.living) {
+    const upland = smoothstep(40, 1000, delta);
+    const runoff = .65 + .85 * field.crust.rain;
+    const floodplain = smoothstep(.03, .4, sample.valley) * (1 - smoothstep(.42, .92, sample.valley));
+    const terrace = smoothstep(.05, .38, sample.bed) + smoothstep(.55, .82, sample.bed);
+    cut += runoff * (upland * (depth*.6 + 190) * sample.valley * apron
+      + (23 + 75*upland) * terrace * incision + floodplain * 24*apron);
+  }
   if (dry) return h - cut * 1.9;
   // The planet has one liquid equipotential. High valleys remain land.
   // Only low reaches connected to an outlet can breach the shore.

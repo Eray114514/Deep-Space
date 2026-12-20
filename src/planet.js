@@ -37,6 +37,7 @@ import { CLOUD_TROPOSPHERE_TOP_METERS } from './cloud/cloud-species.js';
 import { VOLUME_LAYER } from './volumetric-pass.js';
 import { WORLD_LAYER } from './render-layers.js';
 import { floraPalette } from './flora.js';
+import { crustFor } from './crust.js';
 import { makeAtmosphereMaterialWebGL } from './atmosphere-webgl.js';
 import { atmosphereAppearance, resolveAtmosphereModel } from './atmosphere-chemistry.js';
 import {
@@ -229,6 +230,11 @@ export class Planet extends TerrainHeightField {
     this.naturalSeaLevel = this.hasLiquid
       ? this.cfg.seaQ * this.contAmp + (rand() - 0.5) * 0.1 * this.contAmp
       : -1e9;
+    // Authored estuary elevation and pelagic shelf are existing physical
+    // surveys. Ordinary worlds get the flooded datum from the catalogue.
+    if (this.liquid === 'water' && formation?.climate?.sea && !this.tuning.estuarySite && !this.tuning.oceanProfile) {
+      this.naturalSeaLevel = formation.climate.sea.datum * this.contAmp;
+    }
     this.seaLevel = this.hasLiquid ? this.naturalSeaLevel + seaLevelOffset : -1e9;
     this.seaRadius = this.hasLiquid ? this.R + this.seaLevel : 0;
     // mountains grow from terrain above the waterline
@@ -251,7 +257,7 @@ export class Planet extends TerrainHeightField {
     }
     // Preserve all subsequent seeded draws after retiring the two contour parameters.
     if (this.canyonAmp) { rand(); rand(); }
-    if (type === 'ice') this.canyonAmp = this.hAmp * 0.4;
+    // Frozen basins are cut by shear and impacts, not liquid runoff.
     if (type === 'toxic') { this.blobAmp = this.hAmp * 0.3; this.blobFreq = 14 + rand() * 10; }
     if (type === 'exotic') {
       this.blobAmp = this.hAmp * 0.35; this.blobFreq = 9 + rand() * 7;
@@ -325,6 +331,7 @@ export class Planet extends TerrainHeightField {
     this.canonicalMaxLevel = clamp(Math.ceil(Math.log2(rootCell / 1.5)), 4, 18);
     this.canonicalFreqAtLevel = (lvl) => 0.4 * canonicalGridCells * Math.pow(2, lvl) / (Math.PI / 2);
     this.fullMaxFreq = this.canonicalFreqAtLevel(this.canonicalMaxLevel);
+    if (formation?.orbit) this.crust = crustFor(this, formation);
     if (this.canyonAmp) this.drainage = buildDrainage(this);
     if (this.tuning.alpineSurvey && this.seed === region.seed && this.R >= 1200000) {
       this.reliefChart = { ...region, delta: new Int8Array(decodeChart(displacement).buffer) };
@@ -678,6 +685,11 @@ export class Planet extends TerrainHeightField {
         p.rock = c1.clone().multiplyScalar(0.35);
         break;
       }
+    }
+    if (p.snow && this.crust) {
+      const { meanK, pole } = this.formation.climate;
+      p.snowLine = clamp(p.snowLine + (meanK - 295) * 62, .18 * this.hAmp, .72 * this.hAmp);
+      p.capLat = clamp(.83 + .006 * (pole.summer - 274), .62, .97);
     }
     // [2026-11-15] Vegetated land was authored as display colours and shaded
     // as albedo: the home world's land averaged (0.18, 0.23, 0.07), the
