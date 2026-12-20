@@ -18,7 +18,7 @@ import { flushChunkQueue, pendingChunks, setGridCells, lodStats, lodStatsReset, 
   setTerrainScreenError } from './quadtree.js';
 import { DRIVE } from './flight-drive.js';
 import { GiantOcclusion, giantApproachRange, prepareGiantVolume } from './giant-volume.js';
-import { driveClearance, giantCruiseFrame, solidInCorridor } from './giant-environment.js';
+import { driveClearance, giantCruiseFrame } from './giant-environment.js';
 import { SpaceControls, WalkControls, keys,
   pulseBurstDistance } from './controls.js';
 import { TerrainFollow } from './flight-terrain-follow.js';
@@ -2113,23 +2113,29 @@ shipView.canFreeLook = () => !arrival && !paused && !starMap?.isOpen && !radioUI
 shipView.canResetZoom = canUseViewZoom;
 // Only G looks ahead for a clear acceleration corridor. The mechanical
 // engines never read the distance to the station.
-spaceCtl.clearCorridor = (ctl) => {
-  const range = Math.max(8500, ctl.stopDistance + ctl.speed * 2.5);
-  flightPath.set(0, 0, -1).applyQuaternion(nav.quat);
-  if (ctl.fieldSpeed > 0) flightPath.copy(ctl.travelVelocity).normalize();
-  // A floating habitat or moon can enter the braking corridor while
-  // a gas envelope is still the nearest body. Preserve the normal
-  // controller handover for the current solid body's terrain.
-  const obstacle = solidInCorridor(universe.planets(), nearest, nav.pos, flightPath, range);
-  if (!obstacle) {
-    const blocked = universe.system?.ports?.some(port =>
-      nav.pos.distanceToSquared(port.posUniv) <= (range + portReach(port)) ** 2
-      && portPulseRange(port, nav, flightPath, range, shipView.isCockpit(), 'forecast') < range);
-    if (!blocked) return true;
+let cruiseFrame = null;
+spaceCtl.forecast = (ctl) => {
+  const { course } = ctl;
+  course.scan(nav, course.axis, ctl.speed, universe.planets(), cruiseFrame, celestialClock.scale);
+  const sys = universe.system;
+  // The ephemeris is ready before the terrain workers or station meshes.
+  if (!sys.built) course.pendingBodies(nav, sys.frames, sys.bodyById);
+  for (const star of sys.starViews) {
+    course.sphere(nav, star.positionUniv, star.spec.radiusRender * 1.52, star.spec.displayName || '恒星');
   }
-  ui.setHint(obstacle ? '高速航迹受阻 · 前方有天体或栖居地' : '高速航迹受阻 · 请驶离建筑区域', true);
-  if (ctl.fieldSpeed > 0) ctl.toggleBrake();
-  return false;
+  for (const bh of sys.compactObjects) course.sphere(nav, bh.posUniv, bh.R * 2.85, bh.name);
+  for (const port of sys.ports) {
+    const distance = nav.pos.distanceTo(port.posUniv);
+    const reach = portReach(port);
+    const name = port.site?.name || '空间站';
+    // Reserve room to slow down before querying individual moving structures.
+    if (distance > reach + 100000) course.sphere(nav, port.posUniv, reach, name, true);
+    else {
+      const range = distance + reach;
+      const hit = portPulseRange(port, nav, course.axis, range, shipView.isCockpit(), 'forecast');
+      if (hit < range) course.obstacle(hit, name, true);
+    }
+  }
 };
 spaceCtl.canSteer = () => !shipView.freeLookActive();
 spaceCtl.canMouseBoost = () => !shipView.rmbLookActive();
@@ -2589,7 +2595,10 @@ window.addEventListener('keydown', (e) => {
   if (!e.repeat && e.code === 'KeyG' && state === 'space' && !paused
       && spaceCtl.enabled && !pulseBurst && !riftRoute && !pendingRoute) {
     if (!spaceCtl.cruise && driveClearance(nearest, nearestAlt) < DRIVE.takeover) ui.setHint('高速航行需要至少 12 km 净空', false);
-    else spaceCtl.toggleCruise();
+    else {
+      spaceCtl.toggleCruise();
+      ui.setHint(spaceControlHint(), false);
+    }
   }
   if (!e.repeat && e.code === 'KeyE' && !paused) {
     if (state==='hangar' && departure.nearRamp()) shipView.toggleRamp();
@@ -2779,7 +2788,11 @@ const walkDial = document.getElementById('walk-dial');
 function requestBrake() {
   if (state !== 'space' || paused || starMap?.isOpen || pendingRoute) return;
   if (riftRoute && !riftRoute.arrived) cancelRiftRoute();
-  else if (spaceCtl.enabled) spaceCtl.toggleBrake();
+  else if (spaceCtl.enabled) {
+    const cruise = spaceCtl.cruise;
+    spaceCtl.toggleBrake();
+    if (cruise) ui.setHint(spaceControlHint(), false);
+  }
 }
 document.getElementById('touch-brake').addEventListener('click', requestBrake);
 const pauseOverlay = document.getElementById('pause-overlay');
@@ -3947,6 +3960,10 @@ function wireUniverse(u) {
 function spaceControlHint() {
   if (!tutorialHintsEnabled()) return '';
   if (touchHints) return '<b>单指</b> 转向 · <b>双指缩放</b> 推进 · 松手滑行 · 点按<b>制动</b>停船';
+  if (spaceCtl.cruise) {
+    const fast = shipView.isCockpit() ? 'SHIFT' : 'RMB/SHIFT';
+    return `<b>W/S</b> 调速 · 松手保持 · <b>${fast}</b> 按住快航 · <b>X</b> 紧急制动 · <b>G</b> 退出高速 · <b>V</b> 视角`;
+  }
   const rmb = shipView.isCockpit()
     ? '<b>RMB/Z/中键</b> 自由环视 · <b>SHIFT</b> 加力'
     : '<b>RMB/SHIFT</b> 加力 · <b>Z/中键</b> 自由视角';
@@ -7946,7 +7963,9 @@ function updateFrame(rafTs) {
     departure.attach();
     if (state==='hangar' && paused) departure.walk(0,keys);
   }
+  cruiseFrame = null;
   if (followFrame && universe.planets().includes(referenceBody)) {
+    cruiseFrame = referenceBody;
     _v.copy(referenceBody.posUniv).sub(referenceBodyPos);
     nav.pos.add(_v);
     if (riftRoute && !riftRoute.arrived) {
@@ -8079,7 +8098,9 @@ function updateFrame(rafTs) {
       nav.vel.lerp(giantWind, coupling);
     }
     flightStepStart.copy(nav.pos);
+    const wasCruising = spaceCtl.cruise;
     spaceCtl.update(dt);
+    if (wasCruising && !spaceCtl.cruise) ui.setHint(spaceControlHint(), false);
     if (!ship.debugHidden && portRange < 90000) {
       port.guardFlight(flightStepStart, nav, shipView.isCockpit());
     }
@@ -9324,7 +9345,8 @@ function updateFrame(rafTs) {
   }
 
   // HUD
-  const boostSpeedLimit = spaceCtl.boostLimit + (DRIVE.cruiseLimit - DRIVE.boostLimit) * spaceCtl.fieldLoad;
+  const boostSpeedLimit = spaceCtl.boostLimit + (Math.max(DRIVE.cruiseLimit, spaceCtl.targetSpeed)
+    - DRIVE.boostLimit) * spaceCtl.fieldLoad;
   // A pulse moves the ship without adding persistent velocity.
   const pulseDisplaySpeed = state === 'space' && pulseBurst
     ? lerp(nav.vel.length(), Math.max(_velActual.length(), boostSpeedLimit * (1 + pulseVisual * 1.8)),

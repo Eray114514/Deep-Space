@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import { Vector3, Quaternion } from 'three';
+import { SpaceControls, keys } from '../src/controls.js';
+import { DRIVE, planGiantTransit } from '../src/flight-drive.js';
+import { FlightCourse, estimateCourse } from '../src/flight-guidance.js';
+
+const surface = { addEventListener() {}, removeEventListener() {} };
+const nav = { pos: new Vector3(), vel: new Vector3(), quat: new Quaternion() };
+globalThis.window = globalThis.document = surface;
+const ctl = new SpaceControls(surface, nav);
+ctl.dispose();
+delete globalThis.window;
+delete globalThis.document;
+const forward = new Vector3(0, 0, -1);
+const giant = { name: 'giant', R: 16944080, isGasGiant: true, posUniv: new Vector3() };
+const bodies = [];
+ctl.forecast = c => c.course.scan(nav, c.course.axis, c.speed, bodies, null, 60);
+
+function launch(z, ...planets) {
+  bodies.splice(0, bodies.length, ...planets);
+  for (const k in keys) delete keys[k];
+  ctl.clearTransientInput();
+  nav.pos.set(0, 0, z);
+  nav.vel.set(0, 0, -DRIVE.boostLimit);
+  nav.quat.identity();
+  ctl.altitude = Infinity;
+  ctl.toggleCruise();
+  ctl.charge = 1;
+  ctl.fieldTime = 3;
+  ctl.fieldSpeed = DRIVE.cruiseLimit - DRIVE.boostLimit;
+}
+
+for (const hz of [10, 30, 60, 120]) {
+  const dt = 1 / hz;
+  for (const radius of [918525, 1694408, 9185250, 16944080]) {
+    giant.R = radius;
+    for (const impact of [0, .6, .998]) {
+      const half = radius * Math.sqrt(1 - impact * impact);
+      launch(half, giant);
+      nav.pos.x = impact * radius;
+      keys.ShiftLeft = true;
+      const compact = radius < 1700000;
+      const expected = compact ? 2 * half / DRIVE.cruiseLimit : planGiantTransit(2 * half).seconds;
+      let frames = 0, eta;
+      while (nav.pos.z > -half && frames < 180 * hz) {
+        ctl.update(dt);
+        if (!frames) eta = estimateCourse(ctl.course, 2 * half, 30500, 1500, DRIVE.deepLimit, 3);
+        if (Math.abs(nav.pos.z) > half - DRIVE.bank - 1 && nav.pos.z > -half) {
+          assert.ok(ctl.speed <= DRIVE.cruiseLimit + 5000, 'bank speed');
+        }
+        assert.ok(ctl.cruise && ctl.speed <= DRIVE.transitLimit);
+        frames++;
+      }
+      const elapsed = frames / hz;
+      assert.ok(Math.abs(elapsed - expected) < .4, JSON.stringify({ hz, radius, impact, expected, elapsed }));
+      assert.ok(Math.abs(eta - elapsed) < 1, JSON.stringify({ eta, elapsed }));
+    }
+  }
+
+  launch(0);
+  keys.KeyS = true;
+  for (let i = 0; i < hz; i++) ctl.update(dt);
+  assert.ok(ctl.cruise && ctl.setSpeed < 11000);
+  const selected = ctl.setSpeed;
+  keys.KeyS = false;
+  for (let i = 0; i < hz * 4; i++) ctl.update(dt);
+  assert.equal(ctl.setSpeed, selected);
+  assert.ok(Math.abs(ctl.speed - selected) < .1);
+  keys.KeyW = true;
+  for (let i = 0; i < hz; i++) ctl.update(dt);
+  keys.KeyW = false;
+  assert.ok(Math.abs(ctl.setSpeed - DRIVE.cruiseLimit) < .1);
+  keys.ShiftLeft = true;
+  for (let i = 0; i < hz * 30; i++) ctl.update(dt);
+  assert.equal(ctl.speed, DRIVE.deepLimit);
+  const start = nav.pos.clone(), braking = ctl.stopDistance;
+  ctl.toggleBrake();
+  for (let i = 0; i < hz * 8; i++) ctl.update(dt);
+  assert.equal(ctl.speed, 0);
+  assert.ok(Math.abs(start.distanceTo(nav.pos) - braking) < .001);
+  launch(0);
+  ctl.fieldSpeed = DRIVE.deepLimit - DRIVE.boostLimit;
+  ctl.toggleCruise();
+  for (let i = 0; i < hz * 3; i++) ctl.update(dt);
+  assert.equal(ctl.speed, DRIVE.boostLimit);
+
+  // A new intersection during release can be much closer than X's nominal
+  // stopping distance. It must not be possible to skip the whole moon.
+  launch(500000);
+  ctl.fieldSpeed = DRIVE.deepLimit - DRIVE.boostLimit;
+  ctl.toggleCruise();
+  bodies.push({ R: 50000, posUniv: new Vector3() });
+  for (let i = 0; i < hz * 8; i++) ctl.update(dt);
+  assert.ok(nav.pos.z > 50000 && ctl.speed === 0);
+
+  launch(0);
+  ctl.fieldSpeed = DRIVE.deepLimit - DRIVE.boostLimit;
+  nav.quat.setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2);
+  keys.ShiftLeft = true;
+  ctl.update(dt);
+  assert.ok(ctl.fieldAxis.angleTo(forward) < .1 * dt);
+
+  // The actual heading, not a body's presence off the beam, sets the cap.
+  const rock = { name: 'rock', R: 600000, hAmp: 10000, posUniv: new Vector3(800000, 0, 0) };
+  launch(500000000, rock);
+  keys.ShiftLeft = true;
+  for (let i = 0; i < hz * 24; i++) ctl.update(dt);
+  assert.equal(ctl.speed, DRIVE.deepLimit);
+  rock.posUniv.x = 0;
+  let min = Infinity;
+  for (let i = 0; i < hz * 120 && ctl.cruise; i++) {
+    ctl.altitude = nav.pos.z - rock.R - rock.hAmp;
+    ctl.update(dt);
+    min = Math.min(min, nav.pos.z - rock.R - rock.hAmp);
+  }
+  assert.ok(min > 10000 && min < 12500, JSON.stringify({ hz, min, z: nav.pos.z, speed: ctl.speed }));
+  assert.ok(ctl.fieldSpeed < 10);
+}
+
+const c = new FlightCourse();
+nav.pos.setScalar(0);
+const moon = { R: 3000, posUniv: new Vector3(10000, 0, -60000), frameVelocity: new Vector3(-5000, 0, 0) };
+c.scan(nav, forward, 30000, [moon], null, 1);
+assert.ok(c.solid < 60000);
+c.scan(nav, forward, 30000, [moon], moon, 1);
+assert.equal(c.solid, Infinity);
+c.sphere(nav, new Vector3(0, 0, -90000), 10000, 'station', true);
+assert.equal(c.solid, 80000);
+assert.ok(c.limitAt(0, DRIVE.deepLimit) < DRIVE.cruiseLimit);
+const cold = new Map([['moon', { position: new Vector3(0, 0, -45000), spec: { radius: 9000, name: 'cold' } }]]);
+c.pendingBodies(nav, cold, new Map());
+assert.equal(c.solid, 23000);
+const ringed = { ...giant, ringNormalLocal: new Vector3(0, 0, 1),
+  ringSpec: { present: true, innerR: giant.R * 1.5, outerR: giant.R * 2.5 } };
+nav.pos.set(giant.R * 2, 0, 44000);
+c.scan(nav, forward, 32000, [ringed], null, 1);
+assert.equal(c.ring, 44000);
+assert.equal(c.solid, Infinity);
+assert.equal(c.limitAt(0, DRIVE.cruiseLimit), DRIVE.cruiseLimit);
+console.log('PASS: G speed trim, fast and grazing transits, ETA, emergency stop, handover, moving hazards and ports.');

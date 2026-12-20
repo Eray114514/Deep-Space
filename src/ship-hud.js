@@ -1,9 +1,41 @@
 import { DRIVE } from './flight-drive.js';
+import { estimateCourse } from './flight-guidance.js';
 import { formatPrompt } from './key-glyphs.js';
 
 const GIANT_LAYERS = {
   haze: '上层薄雾', cloud: '主云层', storm: '下部对流', deep: '致密流体', core: '核心热流',
 };
+
+function rangeText(metres) {
+  return metres < 1000 ? Math.ceil(metres) + ' m'
+    : (metres / 1000).toFixed(metres < 10000 ? 1 : 0) + ' km';
+}
+
+function courseLabel(ctl, exitDistance, speed) {
+  const c = ctl.course;
+  const target = (ctl.targetSpeed / 1000).toFixed(ctl.targetSpeed < 100000 ? 1 : 0);
+  const speedText = (speed / 1000).toFixed(speed < 100000 ? 1 : 0);
+  const status = ctl.reentry ? '大气再入' : c.reason || (ctl.fast ? '快速航行' : '高速航行');
+  const first = status + '  ·  ' + speedText + ' / ' + target + ' km/s  ·  制动 ' + rangeText(ctl.stopDistance);
+  let event = c.solidName, distance = c.solid;
+  if (c.entry > 0 && c.entry < distance) {
+    event = c.giantName + '  ·  云顶';
+    distance = c.entry;
+  } else if (exitDistance != null && exitDistance < distance) {
+    event = '预计出云';
+    distance = exitDistance;
+  }
+  if (c.ring < distance) {
+    event = '穿越星环';
+    distance = c.ring;
+  }
+  if (!Number.isFinite(distance)) return first;
+  const seconds = Math.ceil(estimateCourse(c, distance, ctl.fieldSpeed, ctl.nav.vel.length(),
+    ctl.requestedSpeed, ctl.fieldTime));
+  const eta = seconds > 3600 ? (seconds / 3600).toFixed(1) + ' h'
+    : seconds > 120 ? Math.ceil(seconds / 60) + ' min' : seconds + ' s';
+  return first + '\n' + event + '  ·  ' + rangeText(distance) + '  /  ' + eta;
+}
 
 function exitEstimate(distance, speed, ctl) {
   const km = distance >= 10000 ? Math.round(distance / 1000) : (distance / 1000).toFixed(1);
@@ -624,9 +656,9 @@ export class ShipHUD {
     }
     this.hull = nextHull;
     this.gun = clamp(Number(gun) || 0, 0, 150);
-    const speedText = this.speed >= 1e6
-      ? `${(this.speed / 1e6).toFixed(1)}M`
-      : this.speed >= 10000 ? `${(this.speed / 1000).toFixed(1)}k` : this.speed.toFixed(0);
+    const km = this.speed >= 10000;
+    const speedText = km ? (this.speed / 1000).toFixed(this.speed < 100000 ? 1 : 0) : this.speed.toFixed(0);
+    this.speedValue.classList.toggle('is-kms', km);
     if (this.speedValue.textContent !== speedText) this.speedValue.textContent = speedText;
     const fuelText = this.pulseInfinite
       ? '∞'
@@ -693,7 +725,10 @@ export class ShipHUD {
       ? exitEstimate(exitDistance, speed, ctl)
       : ctl.atmosphereFactor > .01 || speed < 3 ? ''
       : '  ·  ' + (ctl.braking ? ctl.stopTime.toFixed(1) + ' s' : 'X 制动') + '  ' + distance;
-    const label = (hazard ? '航迹受阻  ·  ' : '') + mode
+    const label = ctl.cruise && ctl.course && !hazard
+      ? ctl.charge < 1 ? mode + '  ·  设定 ' + (ctl.setSpeed / 1000).toFixed(1) + ' km/s'
+        : courseLabel(ctl, exitDistance, speed)
+      : (hazard ? '航迹受阻  ·  ' : '') + mode
       + (ctl.cruise && ctl.approach && !ctl.reentry && ctl.atmoHeight ? '  ·  接近大气层' : '') + info;
     if (this.drive.textContent !== label) this.drive.textContent = label;
     this.drive.classList.toggle('is-braking', ctl.braking);

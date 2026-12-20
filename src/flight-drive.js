@@ -6,12 +6,22 @@ export const DRIVE = Object.freeze({
   counterBurn: 65, boostCounterBurn: 230, spoolTime: 2.6,
   normalLimit: 500, boostLimit: 1500, cruiseLimit: 32000,
   fieldAccel: 2400, fieldBrake: 7200, takeover: 12000,
+  transitLimit: 400000, deepLimit: 20000000, deepAccel: 1750000,
+  bank: 150000, transitRamp: 8, releaseTime: 2.8, emergencyTime: 1.4,
 });
+
+export const transitAccel = (DRIVE.transitLimit - DRIVE.cruiseLimit) / DRIVE.transitRamp;
+
+// Hold this rate from the instant X is pressed. Recomputing it every tick
+// would give an exponential tail and invalidate the displayed stopping point.
+export function emergencyRate(speed) {
+  return Math.max(DRIVE.fieldBrake, speed / DRIVE.emergencyTime);
+}
 
 // Reference path for an explicitly requested fast crossing, in the giant's
 // frame. Reserve the cloud banks at cruise speed. Symmetric ramps integrate
 // to their mean speed, including on oblique chords too short for the cap.
-export function planGiantTransit(chord, { edge = 150000, limit = 400000, ramp = 8 } = {}) {
+export function planGiantTransit(chord, { edge = DRIVE.bank, limit = DRIVE.transitLimit, ramp = DRIVE.transitRamp } = {}) {
   const entry = DRIVE.cruiseLimit;
   if (!(chord >= 0 && edge >= 0 && ramp > 0 && limit > entry)
       || !Number.isFinite(chord + edge + ramp + limit)) throw new RangeError('Invalid transit profile');
