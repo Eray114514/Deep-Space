@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { generateSystemSpec, TIME_SCALE } from '../src/astronomy.js';
 import { CELL, GalaxyCatalog, HOME_SYSTEM_ID } from '../src/galaxy-layout.js';
 import { ACTIVE_GALAXY_ID as galaxyId, applySystemBodyTuning, getGalaxyConfig, resolveBodyTuning } from '../src/world-config.js';
-import { ACTIVE_SCALE, DEFAULT_FADE_END, LIGHT_FADE_WIDTH, lightFadeEnd, outerRadius, SEED_ORBIT_CAP, stellarExtent } from '../src/universe-scale.js';
+import { ACTIVE_SCALE, giantFactor, DEFAULT_FADE_END, LIGHT_FADE_WIDTH, lightFadeEnd, outerRadius, SEED_ORBIT_CAP, stellarExtent } from '../src/universe-scale.js';
 import { PORTS } from '../src/station/registry.js';
 import { DRIVE, planGiantTransit } from '../src/flight-drive.js';
 
@@ -15,9 +15,13 @@ const near = b => b.orbit.renderRadius * (1 - b.orbit.eccentricity);
 const far = b => b.orbit.renderRadius * (1 + b.orbit.eccentricity);
 const sitesFor = systemId => PORTS.map(p => p.site).filter(s => s.systemId === systemId);
 
-// The giant-only profile now ships. The other profiles are stress tests.
+// Keep the raw and giant-only layouts for comparison with the live profile.
 export function candidate(systemId, { layout = true, giantsOnly = false } = {}) {
-  if (giantsOnly) return ACTIVE_SCALE;
+  if (giantsOnly) return { ...ACTIVE_SCALE, radiusFor(body, spec) {
+    if (!body.isMoon) return body.radius * giantFactor(body.type);
+    const parent = spec.bodies.find(p => p.bodyId === body.parentId);
+    return body.radius * (giantFactor(parent.type) > 1 ? 9 : 1);
+  } };
   const portAltitudes = new Map();
   for (const site of sitesFor(systemId)) {
     portAltitudes.set(site.bodyId, Math.max(site.altitude, portAltitudes.get(site.bodyId) ?? 0));
@@ -108,7 +112,7 @@ export function auditScale() {
   const catalog = new GalaxyCatalog(seed);
   // Keep the original report keys for comparison to phase one.
   const variants = { current: () => null, radiiOnly: id => candidate(id, { layout: false }),
-    giantsFirst: id => candidate(id, { giantsOnly: true }), repacked: candidate };
+    giantsFirst: id => candidate(id, { giantsOnly: true }), live: () => ACTIVE_SCALE, repacked: candidate };
   const reports = {};
   const core = getGalaxyConfig(galaxyId).blackHoleSystem;
   const records = [...catalog.records, { ...core, kind: 'blackHole' }];
@@ -163,6 +167,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       'beyond full light (legacy / projected):', report.beyondLegacyLight.length, report.beyondLight.length,
       'system envelopes:', report.interSystem);
   }
-  console.table(data.giantsFirst.transits);
+  console.table(data.live.transits);
   console.log(dir + '/audit.json');
 }

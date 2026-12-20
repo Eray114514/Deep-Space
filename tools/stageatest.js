@@ -61,9 +61,9 @@ const home = new Planet({
 });
 
 try {
-  assert.equal(home.R, 1200000, 'authored home radius must own the rendered scale');
-  assert.equal(homeBody.radius, 1200000,
-    'the tuned astronomy dossier must expose the 1,200 km radius to system preview consumers');
+  assert.equal(home.R, 2500000, 'authored home radius must own the rendered scale');
+  assert.equal(homeBody.radius, 2500000,
+    'the tuned astronomy dossier must expose the 2,500 km radius to system preview consumers');
   assert.equal(resolveBodyTuning({
     galaxyId: galaxy.id,
     seed: galaxy.seed,
@@ -224,7 +224,7 @@ try {
   });
   try {
     assert.equal(ocean.type, 'ocean', 'home-system planet-1 is the curated ocean category');
-    assert.equal(ocean.R, 560000);
+    assert.equal(ocean.R, 2800000);
     const oceanGlobalWaterCell = (Math.PI / 2) * ocean.R
       / (ocean.waterLod.planet.gridCellsAtLevel(ocean.waterLod.planet.maxLevel)
         * (2 ** ocean.waterLod.planet.maxLevel));

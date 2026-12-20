@@ -4,7 +4,7 @@ import { BodyFrame, generateSystemSpec } from '../src/astronomy.js';
 import { Universe } from '../src/galaxy.js';
 import { CELL, GalaxyCatalog, HOME_SYSTEM_ID } from '../src/galaxy-layout.js';
 import { applySystemBodyTuning, getGalaxyConfig, resolveBodyTuning } from '../src/world-config.js';
-import { projectSystemScale, lightFadeEnd, DISK_FADE_WIDTH, arrivalRadius, frameGiantArrival, inBodyEncounter } from '../src/universe-scale.js';
+import { ACTIVE_SCALE, surfaceGravity, projectSystemScale, lightFadeEnd, DISK_FADE_WIDTH, arrivalRadius, frameGiantArrival, inBodyEncounter } from '../src/universe-scale.js';
 import { DRIVE, planGiantTransit } from '../src/flight-drive.js';
 import { PORTS } from '../src/station/registry.js';
 import { auditScale, candidate } from './universe-scale-audit.js';
@@ -17,7 +17,7 @@ for (const systemId of [HOME_SYSTEM_ID, 'MW-0002', 'MW-0516']) {
   const resolve = bodyId => resolveBodyTuning({ galaxyId: galaxy.id, seed: galaxy.seed, systemId, bodyId });
   const base = applySystemBodyTuning(raw, resolve, null);
   const snapshot = structuredClone(base);
-  const profile = candidate(systemId, { giantsOnly: true });
+  const profile = ACTIVE_SCALE;
   const scaled = projectSystemScale(base, profile);
   assert.deepEqual(base, snapshot);
   assert.deepEqual(applySystemBodyTuning(raw, resolve), scaled);
@@ -37,7 +37,7 @@ for (const systemId of [HOME_SYSTEM_ID, 'MW-0002', 'MW-0516']) {
     if (body.ringSystem.present) close(body.ringSystem.rocheRadius / body.radius, orig.ringSystem.rocheRadius / orig.radius);
   }
   if (systemId === HOME_SYSTEM_ID) {
-    assert.equal(scaled.bodies[0].radius, 1200000);
+    assert.equal(scaled.bodies[0].radius, 2500000);
     assert.equal(applySystemBodyTuning(raw, resolve, candidate(systemId)).bodies[0].radius, 2400000);
   }
 }
@@ -52,6 +52,14 @@ const frame = { spec: { radius: giant.R, type: giant.type }, position: origin };
 const system = { frames: new Map([['planet-7', frame]]) };
 assert.ok(inBodyEncounter(system, origin.clone().addScalar(2 * giant.R)));
 assert.ok(!inBodyEncounter(system, origin.clone().addScalar(5 * giant.R)));
+// MW-0619: the nearest star changed while framing Banks at 2.6 R.
+const rock = { radius: 5457827, type: 'lush' };
+const encounter = { frames: new Map([['planet-4', { spec: rock, position: origin }]]) };
+for (const factor of [1.68, 2.6, 3.1, 4]) {
+  const eye = origin.clone();
+  eye.x += rock.radius * factor;
+  assert.equal(inBodyEncounter(encounter, eye), factor < 4);
+}
 for (const type of ['gasGiant', 'iceGiant']) {
   const distance = arrivalRadius(type, giant.R, 3.1);
   close(distance, arrivalRadius(type, giant.R, 1.68));
@@ -68,6 +76,35 @@ for (const type of ['gasGiant', 'iceGiant']) {
   }
 }
 close(arrivalRadius('lush', 1200000, 3.1), 3720000);
+
+// Size is projected after generation. Audit the full live catalogue, including
+// the upper tail where the largest terrestrial worlds approach ice giants.
+const living = [0, 0, 0, 0, 0];
+for (const star of catalog.records) {
+  const raw = generateSystemSpec(galaxy.seed, star);
+  const scaled = applySystemBodyTuning(raw, bodyId =>
+    resolveBodyTuning({ galaxyId: galaxy.id, seed: galaxy.seed, systemId: star.id, bodyId }));
+  for (const [i, body] of scaled.bodies.entries()) {
+    const seed = raw.bodies[i];
+    assert.equal(body.seed, seed.seed);
+    assert.equal(body.bodyId, seed.bodyId);
+    assert.ok(body.seedRadius > 0);
+    if (body.isMoon) {
+      const parent = scaled.bodies.find(p => p.bodyId === body.parentId);
+      assert.ok(body.radius <= .42 * parent.radius);
+    } else if (body.type === 'lush') {
+      assert.ok(body.radius >= 1400000 && body.radius <= 5500000);
+      living[[2, 3, 3.8, 4.5, 5.51].findIndex(x => body.radius < x * 1e6)]++;
+    }
+  }
+}
+assert.ok(living.every(n => n > 0) && living[1] > living.reduce((a,b) => a+b) / 2);
+assert.ok(living[4] < living[3]);
+close(surfaceGravity(2500000, false, 'lush'), 1);
+assert.ok(surfaceGravity(1400000, false, 'lush') < 1);
+assert.ok(surfaceGravity(4500000, false, 'lush') > 1.5);
+assert.ok(surfaceGravity(5500000, false, 'lush') <= 1.8);
+console.log('Living worlds by radius', living);
 
 // At this phase the neighbouring star wins even at the ice giant's
 // centre. Follow the actual swap branch out through the satellite system.
@@ -115,6 +152,10 @@ assert.ok(restoredGiantPosition({ local: [0, 0, 0] }, giant, local));
 assert.equal(local.length(), 0);
 assert.equal(restoredGiantPosition({ local: [0, 0, 16e6] }, giant, local), false);
 close(restoredAltitude({ alt: 1.4 }, giant), 1.4);
+const home = { R: 2500000, spec: { seedRadius: 1200000 }, surfaceRadius: () => 2500400 };
+close(restoredAltitude({ alt: .1 }, home) * home.R, 120400);
+close(restoredAltitude({ radiusMeters: home.R, alt: .1 }, home) * home.R, 250400);
+close(restoredAltitude({ mode: 'surface' }, home) * home.R, 6400);
 const moon = { R: 900000, parentPlanet: giant, surfaceRadius: () => 904000 };
 close(restoredAltitude({ mode: 'orbit', alt: .1 }, moon) * moon.R, 14000);
 close(restoredAltitude({ mode: 'surface' }, moon) * moon.R, 10000);
@@ -133,11 +174,11 @@ for (const distance of [0, 100, 300000, 300001, 900000, 3755999, 3756000, 375600
 }
 assert.throws(() => planGiantTransit(-1), RangeError);
 
-const { current, radiiOnly, giantsFirst, repacked } = auditScale();
+const { current, radiiOnly, giantsFirst, live, repacked } = auditScale();
 assert.equal(current.systems, 1024);
 assert.ok(current.sharedCapSystems.length > 0 && current.risks.moonRing.length > 0);
 assert.ok(radiiOnly.risks.moonParent.length > 5000 && radiiOnly.risks.binary.length > 0);
-for (const report of [giantsFirst, repacked]) {
+for (const report of [giantsFirst, live, repacked]) {
   assert.deepEqual(report.risks, {});
   assert.deepEqual(report.sharedCapSystems, []);
   assert.deepEqual(report.beyondLight, []);
@@ -147,9 +188,9 @@ for (const report of [giantsFirst, repacked]) {
 }
 assert.ok(repacked.beyondLegacyLight.length > 0);
 assert.ok(repacked.interSystem.pairs > giantsFirst.interSystem.pairs);
-for (const k of Object.keys(current.maxSpeed)) close(giantsFirst.maxSpeed[k].mps, current.maxSpeed[k].mps);
-assert.equal(giantsFirst.transits.length, 2);
-for (const trip of giantsFirst.transits) {
+for (const k of Object.keys(current.maxSpeed)) close(live.maxSpeed[k].mps, current.maxSpeed[k].mps);
+assert.equal(live.transits.length, 2);
+for (const trip of live.transits) {
   const original = current.transits.find(t => t.id === trip.id);
   assert.ok(Math.abs(trip.fastSeconds / original.currentDriveSeconds - 1) < 0.15);
 }

@@ -348,7 +348,17 @@ export class TerrainHeightField {
     const cornerKm = chart.size * this.R / (Math.SQRT2 * chart.scale * 1000);
     const apron = Math.ceil(cornerKm) * 1000 / this.R;
     this.surveyFrame = { field, ratio, inner: 1 / Math.hypot(1, apron), outer: 1 / Math.hypot(1, 2 * apron),
-      dir: { x: 0, y: 0, z: 0 }, material: {} };
+      dir: { x: 0, y: 0, z: 0 }, material: {}, localBed: {}, globalBed: {} };
+    if (this.coastalDrainage) this.attachCoastalFrame();
+  }
+
+  attachCoastalFrame() {
+    const source = this.surveyFrame.field;
+    const basin = this.coastalDrainage;
+    const span = 42000;
+    source.coastalDrainage = { ...basin, minDot: 1 / Math.hypot(1, span / source.R) };
+    basin.minDot = 1 / Math.hypot(1, span / this.R);
+    this.coastalFrame = { ...this.surveyFrame, inner: basin.minDot, outer: 1 / Math.hypot(1, 2 * span / this.R) };
   }
 
   static fromSnapshot(snapshot) {
@@ -393,10 +403,15 @@ export class TerrainHeightField {
   // Every octave fades in through frequencyBlend, so a coarse LOD is the same
   // world with the short wavelengths missing.
   height(dir, maxFreq = 1e9, material = null) {
-    const frame = this.surveyFrame;
+    let frame = this.surveyFrame;
     if (frame) {
-      const up = this.reliefChart.up;
-      const pole = dir.x * up[0] + dir.y * up[1] + dir.z * up[2];
+      let up = this.reliefChart.up;
+      let pole = dir.x * up[0] + dir.y * up[1] + dir.z * up[2];
+      if (pole <= frame.outer && this.coastalFrame) {
+        frame = this.coastalFrame;
+        up = this.coastalDrainage.up;
+        pole = dir.x * up[0] + dir.y * up[1] + dir.z * up[2];
+      }
       if (pole > frame.outer) {
         const q = frame.dir, ratio = frame.ratio, shift = pole * (1 - ratio);
         q.x = dir.x * ratio + shift * up[0];
@@ -404,18 +419,23 @@ export class TerrainHeightField {
         q.z = dir.z * ratio + shift * up[2];
         const inv = 1 / Math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z);
         q.x *= inv; q.y *= inv; q.z *= inv;
-        const local = frame.field.baseHeight(q, maxFreq / ratio, material);
-        if (pole >= frame.inner) return local;
+        if (pole >= frame.inner) return frame.field.baseHeight(q, maxFreq / ratio, material);
+        const local = frame.field.baseHeight(q, maxFreq / ratio, material, frame.localBed);
         const blend = smoothstep(frame.outer, frame.inner, pole);
-        const global = this.baseHeight(dir, maxFreq, material && frame.material);
-        if (material) material.lowland = lerp(frame.material.lowland, material.lowland, blend);
-        return lerp(global, local, blend);
+        const global = this.baseHeight(dir, maxFreq, material && frame.material, frame.globalBed);
+        // A dry hill on one side of the blend can be underwater in the
+        // combined field. Respect the final shore before adding land detail.
+        const bed = lerp(frame.globalBed.height, frame.localBed.height, blend);
+        const bank = bed - Math.max(this.landDatum, this.seaLevel);
+        const dry = smoothstep(100, 100.001 + 400 * blend * (1 - blend), bank);
+        if (material) material.lowland = dry * lerp(frame.material.lowland, material.lowland, blend);
+        return lerp(bed, lerp(global, local, blend), dry);
       }
     }
     return this.baseHeight(dir, maxFreq, material);
   }
 
-  baseHeight(dir, maxFreq, material) {
+  baseHeight(dir, maxFreq, material, bed = null) {
     const x = dir.x, y = dir.y, z = dir.z;
 
     // provinces: a very low-frequency field that decides the character of
@@ -582,6 +602,7 @@ export class TerrainHeightField {
     // river carved through the belt must keep its original bed, as must
     // the entire tidal shelf. Use the same height for collision and render.
     // Flooded worlds can put their actual coast above the natural datum.
+    if (bed) bed.height = h;
     const lowlandBase = Math.max(this.landDatum, this.seaLevel);
     const bank = h - lowlandBase;
     let shape;
@@ -601,7 +622,11 @@ export class TerrainHeightField {
       const spurs = this.alpineSpurs(x, y, z, maxFreq, _ridge, crag);
       // Limit incision in lower saddles, including on smaller planets.
       // Missing mass belongs to both the original ridge and its uplift.
-      const rise = relief * (0.50 * ridge + _ridge.crest + (0.42 + ridge) * spurs + (0.86 + 0.50) * missing);
+      // Below the second harmonic's sampling footprint, the smooth
+      // shoulder also carries the unresolved alpine spur silhouette.
+      const shoulder = 1 - smoothstep(3, 11, maxFreq / this.ridgeFreq);
+      const rise = relief * (0.50 * ridge + _ridge.crest + (0.42 + ridge) * spurs
+        + (1.36 + .68 * shoulder) * missing);
       h += rise >= 0 ? rise : rise / (1 - 2 * rise / elevation);
       // Cross-cut exposed divides with a second joint set. Use the same
       // geological coordinates at all resolutions. The wider shoulders
