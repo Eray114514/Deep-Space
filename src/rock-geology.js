@@ -53,3 +53,17 @@ export function rockPatch(p, dir, far, ejecta, cutoff = Infinity) {
   }
   return scattered + (1 - scattered) * ejecta;
 }
+
+// Area occupied by exposed blocks and their broken apron. Use both
+// wavelengths in the surface and in the cell producer. A 96 m cell
+// straddles the two scales, while fine stones favour the local apron.
+export function regolithCover(p, dir, ejecta, cutoff = Infinity, tier = null) {
+  const broad = rockPatch(p, dir, true, ejecta, cutoff);
+  const local = rockPatch(p, dir, false, ejecta, cutoff);
+  const cover = .32 * broad + .68 * local;
+  if (!tier) return cover;
+  const core = tier.cell > 100 ? broad : local;
+  // Preserve all existing seeds. Add a sparse fringe of intermediate
+  // blocks around broad exposures even outside the ejecta maximum.
+  return core + Math.max(0, cover - core) * (tier.blocks ? 1 : .42);
+}

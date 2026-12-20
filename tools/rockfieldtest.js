@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { canonicalHomeBody } from './canonical-planet-fixture.js';
 import { Planet } from '../src/planet.js';
 import { RockField, rockGrowth, rockTiers } from '../src/rock-field.js';
+import { regolithCover, rockPatch } from '../src/rock-geology.js';
 import { createRockProducer, rockSnapshot } from '../src/rock-stream.js';
 import { discover } from '../src/vegetation/surface-cells.js';
 import { updatePlantFootprints } from '../src/vegetation/plant-footprints.js';
@@ -47,6 +48,13 @@ function field() {
   for (let i = 0; i < 384; i++) {
     const test = new THREE.Vector3(Math.cos(i), Math.sin(i*9.7), Math.sin(i)).normalize();
     moon.height(test, moon.fullMaxFreq, material);
+    const cover = regolithCover(moon, test, material.ejecta);
+    for (const tier of local.tiers) {
+      const core = rockPatch(moon, test, tier.cell > 100, material.ejecta);
+      const density = regolithCover(moon, test, material.ejecta, Infinity, tier);
+      assert.ok(density >= core && density <= 1);
+      if (tier.blocks) assert.ok(Math.abs(density - Math.max(core, cover)) < 1e-12);
+    }
     if (material.ejecta > strongest) {
       strongest = material.ejecta;
       dir.copy(test);

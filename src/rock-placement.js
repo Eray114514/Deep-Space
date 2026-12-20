@@ -1,6 +1,6 @@
 // Exact cell producer, shared by the module worker and synchronous fallback.
 import { Vector3, Quaternion } from '../vendor/three.core.js';
-import { rockPatch } from './rock-geology.js';
+import { regolithCover, rockPatch } from './rock-geology.js';
 import { blowdown } from './vegetation/woodland-pattern.js';
 import { direction, mixBits } from './vegetation/cell-grid.js';
 
@@ -102,7 +102,7 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
   const slope = Math.hypot(hx - h0, hz - h0) / span;
   const steep = smooth((p.pal?.slopeLo ?? 0.08) * 0.8, (p.pal?.slopeHi ?? 0.24) * 1.6, slope);
   const seed = mixBits((Math.imul(cell.face + 1, 0x9e3779b1) ^ Math.imul(cell.x, 0x85ebca77) ^ Math.imul(cell.y, 0xc2b2ae3d) ^ p.intSeed ^ tier.salt) >>> 0);
-  const patch = rockPatch(p, _centre, far, impact?.ejecta ?? 0);
+  const patch = impact ? regolithCover(p, _centre, impact.ejecta, Infinity, tier) : rockPatch(p, _centre, far, 0);
   const chance = tier.blocks ? .035 + .23 * patch + .11 * steep
     : litter ? Math.min(0.6, base * (0.25 + 2.2 * patch + 1.5 * steep))
     : Math.min(far ? 0.3 : 0.42, base * (far ? 0.04 + 0.55 * patch + 2.2 * steep : 0.07 + 2.6 * patch + 1.7 * steep));

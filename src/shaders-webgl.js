@@ -825,6 +825,11 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
               float unresolved = smoothstep(.045, .85, pixelMetres);
               float gravel = (smoothstep(-.26, .12, grain) - .59) * .46 - .19 * unresolved;
               d += gravel * vExtra.y;
+              float belt = unresolved * (1.0 - smoothstep(4., 13., pixelMetres)) * grainNear;
+              float talus = terrainField(vLocalPos * .062 + patchDrift * .027);
+              float broken = smoothstep(.28, .67, talus + grain * .65);
+              float relief = (.11 + .29 * vExtra.y) * (1. - .46 * vExtra.w);
+              diffuseColor.rgb *= 1. + (broken - .64) * relief * belt;
             }
             float organic = min(1.0, vExtra.x * 1.4);
             if (organic > 0.002) {
