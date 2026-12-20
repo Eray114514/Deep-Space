@@ -198,6 +198,7 @@ export class TerrainHeightField {
   }
 
   biomeAt(dir, h, sampledMoisture) {
+    if (this.liquid === 'lava') return this.meltAt(dir, h) > .27 ? 'ember' : 'ash';
     if ((this.type === 'lush' || this.type === 'ocean') && this.snowWeightAt(dir, h) > 0.28) return 'snow';
     if (this.hasLiquid && h < this.seaLevel + 1.5) return 'shore';
     switch (this.type) {
@@ -215,12 +216,63 @@ export class TerrainHeightField {
         return tl > this.hAmp * 1.1 ? 'rock' : 'sand';
       }
       case 'ice': return this.iceFraction < .58 && h > -.025 * this.hAmp ? 'rock' : 'ice';
-      case 'lava': return h < this.seaLevel + this.hAmp * 0.2 ? 'ember' : 'ash';
+      case 'lava': return 'ash';
       case 'barren': return 'regolith';
       case 'toxic': return 'slime';
       case 'exotic': return 'weird';
     }
     return 'rock';
+  }
+
+  meltAt(dir, h) {
+    const coast = 1 - smoothstep(this.seaLevel + 2, this.seaLevel + this.hAmp*.19, h);
+    if (!this.crust) return coast*coast;
+    const { x, y, z } = dir;
+    let active = 0;
+    for (const vent of this.crust.vents) {
+      const q = 1 - (x*vent.x+y*vent.y+z*vent.z);
+      if (q >= vent.extent) continue;
+      const r = Math.sqrt(Math.max(0, q)/vent.extent);
+      const f = 1/Math.sqrt(vent.extent);
+      // Sample primarily along the azimuth. Branches spread downslope
+      // from the active rim instead of drawing loops across the apron.
+      const a = f * 2.45 / (.145 + r);
+      const warp = this.nB.noise(x*f*8, y*f*8, z*f*8);
+      const joint = this.nA.noise((x-vent.x)*a, (y-vent.y)*a, (z-vent.z)*a) + .17*warp;
+      const fissure = 1 - smoothstep(.012, .123, Math.abs(joint));
+      const rim = 1 - smoothstep(.012, .056, Math.abs(r - .109 + .018*warp));
+      const pool = .48*(1-smoothstep(.06, .14, r));
+      active = Math.max(active, (1-vent.age)**2 * Math.max(pool, rim,
+        fissure*smoothstep(.05, .13, r)*(1-smoothstep(.18, .93, r))));
+    }
+    return Math.max(coast*coast, active);
+  }
+
+  mineralBeds(dir, h, moist, maxFreq) {
+    const f = this.R/16000;
+    const dip = this.nC.noise(dir.x*f, dir.y*f + 18, dir.z*f) * frequencyBlend(f, maxFreq);
+    const slope = h - .019*this.R*(.2*dir.x - .41*dir.y + .32*dir.z) + 52*dip;
+    const angle = slope*.038 + 2*moist;
+    const small = frequencyBlend(this.R/360, maxFreq);
+    return .5 + .32*Math.sin(angle) + .18*small*Math.sin(3.21*angle + .84*dip);
+  }
+
+  sandSupply(dir, h) {
+    const f = this.R/48000;
+    const drift = this.nA.noise(dir.x*f + 9.1, dir.y*f, dir.z*f);
+    const source = this.nC.noise(dir.x * 9, dir.y * 9, dir.z * 9);
+    const sheltered = 1 - smoothstep(.19, .56, h/this.hAmp);
+    return sheltered*smoothstep(-.64, .29, drift - .58*source - .66*this.crust.rain);
+  }
+
+  mineralBloom(dir, h, maxFreq) {
+    const { x, y, z } = dir;
+    const b = this.nD.billow(x - 17, y + 5, z, 5.5, 3, 0.5, 2.1, maxFreq);
+    const growth = smoothstep(.18, .5, b)*.7;
+    if (!this.crust || !this.hasLiquid) return growth;
+    const fringe = 1 - smoothstep(25, .043*this.hAmp, Math.abs(h - this.seaLevel));
+    const brine = this.drainage ? channelAt(this, dir).valley : 0;
+    return Math.min(.9, .74*growth + .45*fringe + .47*brine);
   }
 
   // Low-frequency tint masks baked per-vertex (they're smooth, so vertex
@@ -256,8 +308,7 @@ export class TerrainHeightField {
       out.w = this.treeCoverAt(dir, h, tl, moist, snow, maxFreq);
     }
     if (p.blotch) {
-      const b = this.nD.billow(x - 17, y + 5, z, 5.5, 3, 0.5, 2.1, maxFreq);
-      out.y = smoothstep(0.18, 0.5, b) * 0.7;
+      out.y = this.mineralBloom(dir, h, maxFreq);
     } else if (this.type === 'lush' || this.type === 'ocean') {
       // a temperate world has no blotches: the slot says how far the ground
       // is rainforest floor, for the ground shader
@@ -273,14 +324,14 @@ export class TerrainHeightField {
       out.z = this.rainSward(this.swardDepth(dir, maxFreq), out.y);
     }
     if (this.liquid === 'lava') {
-      const f = 1 - smoothstep(this.seaLevel + 2, this.seaLevel + this.hAmp * 0.22, h);
-      out.w = f * f;
+      out.w = this.meltAt(dir, h);
     } else if (p.crevasse) {
-      out.w = this.iceFraction ? this.iceSeam(dir, maxFreq) * .9 :
+      out.w = this.iceFraction ? this.iceSeam(dir, maxFreq) * (.33 + .33*this.fracturing) :
         smoothstep(0.52, 0.8, this.nB.ridged(x, y, z, 11, 3, 0.55, 2.1, maxFreq)) * 0.6;
     } else if (p.strata) {
       moist ??= this.landMoisture(dir, maxFreq);
-      out.w = Math.sin(h * 0.55 + moist * 2.0) * 0.5 + 0.5;
+      out.z = this.crust ? this.sandSupply(dir, h) : .5;
+      out.w = this.mineralBeds(dir, h, moist, maxFreq);
     }
     return out;
   }
@@ -328,7 +379,7 @@ export class TerrainHeightField {
       drainage: this.drainage ? structuredClone(this.drainage) : null,
       coastalDrainage: this.coastalDrainage ? structuredClone(this.coastalDrainage) : null,
       reliefChart: this.reliefChart ? structuredClone(this.reliefChart) : null,
-      parameters: Object.fromEntries(PARAMETERS.map(key => [key, this[key]])),
+      parameters: Object.fromEntries(PARAMETERS.map(key => [key, key === 'crust' ? structuredClone(this[key]) : this[key]])),
       duneAxis: this.duneAxis ? { x: this.duneAxis.x, y: this.duneAxis.y, z: this.duneAxis.z } : null,
       tuning: { bathymetryScale: this.tuning?.bathymetryScale },
       noise: Object.fromEntries(NOISE_FIELDS.map(key => [key, this[key] ? {
@@ -360,6 +411,7 @@ export class TerrainHeightField {
     field.R = radius;
     // Keep the measured alpine and tidal beds in their original frame.
     field.crust = null;
+    if (this.crust?.living) field.lowlandAmp /= 1.36;
     field.seaRadius = radius + this.seaLevel;
     field.fullMaxFreq /= ratio;
     // At the survey radius the three short wavelength limits in Planet
@@ -392,6 +444,7 @@ export class TerrainHeightField {
     if (snapshot.coastalDrainage) field.coastalDrainage = structuredClone(snapshot.coastalDrainage);
     if (snapshot.reliefChart) field.reliefChart = structuredClone(snapshot.reliefChart);
     for (const key of PARAMETERS) field[key] = snapshot.parameters[key];
+    if (field.crust) field.crust = structuredClone(field.crust);
     field.duneAxis = snapshot.duneAxis ? { ...snapshot.duneAxis } : null;
     field.tuning = { ...snapshot.tuning };
     for (const key of NOISE_FIELDS) {
@@ -571,7 +624,8 @@ export class TerrainHeightField {
     if (mMask > 0.002) h = erodedFlank(this, dir, h, maxFreq, mMask-0.002, _ridge);
 
     if (this.craterAmp > 0 || (material && this.type === 'barren')) {
-      h = this.impactRelief(x, y, z, maxFreq, h, this.type === 'barren' ? material : null);
+      h = this.impactRelief(x, y, z, maxFreq, h, this.type === 'barren' ? material : null,
+        this.crust ? shapeField.flow : 0);
     }
     if (this.iceFraction) {
       const pack = this.nA.noise(x * 3.2 + 23, y * 3.2, z * 3.2);
@@ -588,17 +642,44 @@ export class TerrainHeightField {
       h += Math.max(0, b) * this.blobAmp * blobBlend;
     }
 
-    const duneBlend = this.duneAmp > 0 ? frequencyBlend(this.duneFreq / 1.5, maxFreq) : 0;
+    const duneBlend = this.duneAmp > 0 ? frequencyBlend(this.duneFreq / (this.crust ? 5 : 1.5), maxFreq) : 0;
     if (duneBlend > 0) {
       const wob = this.nC.noise(x * 9, y * 9, z * 9) * 2.5;
       const tdt = (x * this.duneAxis.x + y * this.duneAxis.y + z * this.duneAxis.z) * this.duneFreq + wob;
       const flat = 1 - smoothstep(this.hAmp * 0.25, this.hAmp * 0.6, Math.abs(h));
-      h += (1 - Math.abs(Math.sin(tdt))) * this.duneAmp * flat * duneBlend;
+      if (this.crust) {
+        const f = this.duneFreq * .037;
+        const drift = this.nA.noise(x*f + 9.1, y*f, z*f);
+        const fetch = this.sandSupply(dir, h);
+        // A broad windward ramp and steep lee, split where crosswind
+        // bends the crest. Larger fossil dunes carry younger ripples.
+        const phase = tdt + 5.7*drift;
+        const wave = Math.sin(phase - .68*Math.cos(phase));
+        const train = Math.sin(.18*tdt + 2.4*drift);
+        const aeolian = .5*wave*(1+.45*train) + .84*train;
+        h += aeolian * this.duneAmp * duneBlend * fetch;
+      } else h += (1 - Math.abs(Math.sin(tdt))) * this.duneAmp * flat * duneBlend;
     }
 
     const spikeBlend = this.spikeAmp > 0 ? frequencyBlend(this.spikeFreq * 6, maxFreq) : 0;
     if (spikeBlend > 0) {
-      h += this.spikes(x, y, z, this.spikeFreq, this.spikeAmp) * spikeBlend;
+      const tower = this.spikes(x, y, z, this.spikeFreq, this.spikeAmp);
+      if (this.crust) {
+        const f = this.spikeFreq * .4;
+        const reef = smoothstep(-.49, .43, this.nB.noise(x*f + 18, y*f, z*f));
+        h += spikeBlend * (.8*tower + .13*this.spikeAmp*smoothstep(0, .11, tower/this.spikeAmp))
+          * (.23 + .95*reef);
+        // Resistant crystal fins follow the strike through the foot of
+        // the spires. Break at cross joints rather than identical cones.
+        const j = this.R / 4200;
+        const ribs = frequencyBlend(j*3, maxFreq);
+        if (ribs && reef) {
+          const wall = Math.abs(this.nA.noise(x*j, y*j + 4, z*j));
+          const cut = this.nC.noise(x*j*.39, y*j*.39, z*j*.39);
+          const spine = 1 - smoothstep(.036, .38, wall);
+          h += Math.min(570, this.spikeAmp*.061)*reef*ribs*spine*smoothstep(-.2,.62,cut);
+        }
+      } else h += tower * spikeBlend;
     }
 
     // Runoff routes over the cratered surface, including low impact rims.
@@ -690,11 +771,11 @@ export class TerrainHeightField {
     const shear = this.nC.noise(x * .64, y * .64 + 14, z * .64);
     const fracture = this.nD.noise(x + .18 * shear, y, z - .12 * shear);
     const joints = this.nB.noise(x * 3, y * 3, z * 3);
-    const split = joints * .074 * frequencyBlend(f * 9, maxFreq);
-    const gap = Math.abs(fracture + split), width = .022 + .08 * this.fracturing;
-    const zone = smoothstep(-.23, .42, shear + .45 * joints);
+    const split = joints * .097 * frequencyBlend(f * 9, maxFreq);
+    const gap = Math.abs(fracture + split), width = .052 + .094 * this.fracturing;
+    const zone = smoothstep(.015, .57, shear + .63 * joints);
     const splinter = (1 - smoothstep(.05, .26, gap)) * (1 - smoothstep(.01, .12, Math.abs(joints)));
-    return zone * Math.max(.8 * splinter * frequencyBlend(f * 17, maxFreq),
+    return zone * Math.max(.75 * splinter * frequencyBlend(f * 17, maxFreq),
       (1 - smoothstep(.001, width, gap)) * frequencyBlend(f * 6, maxFreq));
   }
 
@@ -719,6 +800,18 @@ export class TerrainHeightField {
     const bank = fold + 0.32*cut;
     const gully = smoothstep(0.13, 0.72, -bank) * smoothstep(-0.2, 0.58, cut + bend*0.25);
     let shape = 0.79*bank + 0.085*bend - 0.41*gully;
+    if (this.crust?.living) {
+      // Dissect the margins of broad alluvial plains. The shallow old bed
+      // and the raised levee beside it follow the same meanders as the
+      // riparian cover, even after individual trees become subpixel.
+      const distal = this.nC.noise(x*.29 + 7, y*.29, z*.29);
+      const neck = bank + .13*bend + .28*distal;
+      const sand = smoothstep(-.35, .29, distal + .32*cut);
+      const hollow = 1 - smoothstep(.04, .34, Math.abs(neck));
+      const lip = smoothstep(.08, .28, neck) * (1 - smoothstep(.28, .54, neck));
+      const shelf = smoothstep(-.039, .138, neck + .18);
+      shape += sand * (.42*lip - .6*hollow + .74*(shelf-.5));
+    }
     if (this.drainage) {
       const flow = channelAt(this, dir);
       shape = shape * (1 - 0.78*flow.valley) - 0.65*flow.valley - 0.38*flow.bed + 0.32*flow.fan;
@@ -951,12 +1044,12 @@ export class TerrainHeightField {
 
   // Evaluate the material at exactly the same band limits as the geometry.
   // Keep the addition to h in lane order, even when only collision is requested.
-  impactRelief(x, y, z, maxFreq, h, material) {
+  impactRelief(x, y, z, maxFreq, h, material, flow = 0) {
     if (material) material.fill = material.ejecta = material.floor = 0;
     if (!(this.craterAmp > 0)) return h;
-    if (this.type === 'barren' || this.iceFraction) {
+    if (this.type === 'barren' || this.iceFraction || this.crust && !this.crust.living) {
       this.impacts ??= new ImpactTerrain();
-      return this.impacts.sample(this, x, y, z, maxFreq, h, material);
+      return this.impacts.sample(this, x, y, z, maxFreq, h, material, flow);
     }
     const f = this.craterFreq, amp = this.craterAmp;
     const main = frequencyBlend(f * 6, maxFreq);

@@ -490,7 +490,7 @@ ${GRID_MORPH}
   var basinBounce = vec3f(0.0);
   gRidgeDirection = U.uCanopySun;
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
-  let totalEmissiveRadiance = U.emissive;
+  var totalEmissiveRadiance = U.emissive;
   if (U.uSurfaceDepthOnly > 0.5) { return vec4f(0.0); }
   if (lights.cascadeCount > 0u && lights.cascadeDebug > 0u) {
     return vec4f(cascadeDebugColor(in.vDirectionalShadowCoord0), 1.0);
@@ -846,7 +846,16 @@ ${GRID_MORPH}
           mix(U.uStripeA, U.uStripeB, vExtra.z), U.uStripeK * vertexFieldFade);
       }
       if (U.uExtraMode > 2.5) {
-        base *= 1.0 + (vExtra.w - 0.5) * 0.2 * vertexFieldFade;
+        let sand = smoothstep(.05,.94,vExtra.z) * (1.0-smoothstep(.04,.18,slope));
+        let varnish = mix(vec3f(.43,.34,.31), vec3f(1.13,1.14,1.07), sand);
+        base *= varnish * (1.0 + (vExtra.w - 0.5) * mix(.36,.09,sand));
+      } else if (U.uExtraMode < -0.5) {
+        let hot = clamp(vExtra.w,0.0,1.0);
+        let cracks = abs(terrainField(vLocalPos*.014+moistMid*1.35) - .5);
+        let vein = mix(1.0-smoothstep(.013,.083,cracks),.18,smoothstep(8.0,48.0,pixelMetres));
+        base *= 1.0-.45*hot;
+        let cooling = smoothstep(.34,.68,terrainField(vLocalPos*.0018));
+        totalEmissiveRadiance += U.uExtraC * hot * (.025+1.54*vein+hot*hot*.44) * (.35+1.05*cooling);
       } else if (U.uExtraMode == 1.0) {
         base = mix(base, U.uExtraC, vExtra.w * vertexFieldFade);
       }
@@ -1253,7 +1262,7 @@ ${GRID_MORPH}
           scarp += aerial * (0.052 * alpineK + cuts * 0.29);
         }
         let height = elevation + relief - cuts * 0.78;
-        let cover = smoothstep(-0.15, 0.65, height);
+        let cover = smoothstep(-0.23, 0.78, height + 0.27*branch + 0.38*fine);
         sw = mix(sw, max(cap, cover), aerial);
         // Let the snow thin over exposed rock before the green foothills.
         let alpine = aerial * (1.0 - cap) * smoothstep(-1.45, -0.28, height);
@@ -1745,10 +1754,18 @@ ${GRID_MORPH}
       let closeShore = U.uHasSea * (1.0-smoothstep(2.0,95.0,hgt-U.uT0)) * (1.0-crown);
       let tail = smoothstep(0.40,0.72,stream + (drift-0.5)*0.42) * (1.0-crown);
       let oak = canopyPaint * (0.45 * (drift-0.5) + 0.38 * (stream-0.5));
+      // Relief survives above the final tree LOD. Retain the directional
+      // and moisture contrast of floodplain forest in the canopy shading.
+      let bank = vMat.y + (stream-0.5)*.24;
+      let oldBed = smoothstep(.16,.88,-bank);
+      let levee = smoothstep(.08,.72,bank);
+      let forest = U.uEarthLike * canopyPaint * (1.0-crown) * (1.0-gSnowW)
+        * (1.0-smoothstep(780.0,1550.0,hgt-U.uT0));
+      let grove = forest * (levee*vec3f(.29,.15,-.019) - oldBed*vec3f(.24,.105,.069));
       let plane = crown * (1.0-canopyPaint) * (folds - 0.44) * (1.0-gSnowW);
       let split = 1.0 - smoothstep(0.012,0.091,abs(folds + (stream-0.5)*0.31 - 0.48));
       let ice = max(gSnowW,U.uIceSurface) * (0.29*tail + 0.58*split*smoothstep(0.012,0.12,slope));
-      let delta = plane * vec3f(0.57,0.43,0.31) + oak * vec3f(0.71,0.62,0.38)
+      let delta = plane * vec3f(0.57,0.43,0.31) + oak * vec3f(0.71,0.62,0.38) + grove
         - ice * vec3f(0.49,0.28,0.11) + closeShore * (1.0-gSnowW)
           * mix(vec3f(0.14,0.075,0.015),vec3f(-0.19,-0.12,-0.075),tail);
       diffuseColor = vec4f(diffuseColor.rgb * (vec3f(1.0) + delta * aerial),diffuseColor.a);

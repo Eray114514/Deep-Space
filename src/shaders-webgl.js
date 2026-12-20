@@ -629,8 +629,11 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             if (uExtraMode != 2.0) base = mix(base, uBlotchC, vExtra.y * vertexFieldFade * (1.0 - uEarthLike));
             if (uStripeK > 0.001) base = mix(base,
               mix(uStripeA, uStripeB, vExtra.z), uStripeK * vertexFieldFade);
-            if (uExtraMode > 2.5) base *= 1.0
-              + (vExtra.w - 0.5) * 0.2 * vertexFieldFade;
+            if (uExtraMode > 2.5) {
+              float sand = smoothstep(.05,.94,vExtra.z) * (1.0-smoothstep(.04,.18,slope));
+              base *= mix(vec3(.43,.34,.31),vec3(1.13,1.14,1.07),sand)
+                * (1.0 + (vExtra.w - 0.5) * mix(.36,.09,sand));
+            }
             else if (uExtraMode == 1.0) base = mix(base, uExtraC,
               vExtra.w * vertexFieldFade);
             base = mix(base, uRockC, smoothstep(uSlopeLo, uSlopeHi, slope)
@@ -983,6 +986,14 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             diffuseColor.rgb = mix(diffuseColor.rgb, uSnowColor, sw);
             gSnowW = sw;
           }
+        }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        if (uExtraMode < -0.5) {
+          float hot = clamp(vExtra.w, 0.0, 1.0);
+          float cracks = abs(terrainField(vLocalPos * 0.014) - 0.5);
+          float vein = mix(1.0-smoothstep(.013,.083,cracks), .18, smoothstep(8.0,48.0,length(fwidth(vLocalPos))));
+          float cooling = smoothstep(.34,.68,terrainField(vLocalPos*.0018));
+          totalEmissiveRadiance += uExtraC * hot * (.025+1.54*vein+hot*hot*.44) * (.35+1.05*cooling);
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         // snow glints, damp hollows go faintly glossy, dry rises stay matte —

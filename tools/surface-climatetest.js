@@ -22,7 +22,7 @@ for (const pressure of [0, .17, 1, 10]) {
   if (!pressure) assert.deepEqual(steady, climateAt(267, 0, 1, 0, pressure));
 }
 const { rows } = census();
-let checked = 0, refined = 0, worst = 0;
+let checked = 0, refined = 0, worst = 0, resurfaced = 0;
 const seen = new Set();
 for (const { body, key, tuning } of rows) {
   if (!body.landable) continue;
@@ -50,8 +50,20 @@ for (const { body, key, tuning } of rows) {
       checked++;
     }
   }
+  if (body.type === 'ice' && p.crust) {
+    const original = p.crust.retention;
+    for (let i = 0; i < 80; i++) {
+      const d = new Vector3().setFromSphericalCoords(1, Math.acos((i-39.5)/40), i*2.4);
+      worker.crust.retention = 1;
+      const old = worker.height(d, p.fullMaxFreq);
+      worker.crust.retention = 0;
+      if (Math.abs(old - worker.height(d, p.fullMaxFreq)) > 2) resurfaced++;
+    }
+    assert.equal(p.crust.retention, original, 'worker must own its crust');
+  }
   seen.add(body.type);
 }
+assert.ok(resurfaced > 0, 'old scars must disappear on resurfaced ice');
 assert.equal(seen.size, 8);
 assert.ok(worst < .01, String(worst));
-console.log(JSON.stringify({ families: [...seen], checked, worst, refined }));
+console.log(JSON.stringify({ families: [...seen], checked, worst, refined, resurfaced }));
