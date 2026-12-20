@@ -38,6 +38,7 @@ import { VOLUME_LAYER } from './volumetric-pass.js';
 import { WORLD_LAYER } from './render-layers.js';
 import { floraPalette } from './flora.js';
 import { crustFor } from './crust.js';
+import { surfaceTemperatureK } from './surface-climate.js';
 import { makeAtmosphereMaterialWebGL } from './atmosphere-webgl.js';
 import { atmosphereAppearance, resolveAtmosphereModel } from './atmosphere-chemistry.js';
 import {
@@ -282,6 +283,11 @@ export class Planet extends TerrainHeightField {
     if (formation?.orbit) {
       this.iceFraction = type === 'ice' ? clamp(.16 + .84 * formation.frost, .16, 1) : 0;
       this.fracturing = clamp(.09 + .65 * formation.recycling + .4 * formation.extension, 0, 1);
+      if (this.duneAmp) {
+        const wavelength = 640 + 830 * formation.ridges;
+        this.duneFreq = this.R * (Math.PI * 2 / wavelength);
+        this.duneAmp = Math.min(.044*this.hAmp, wavelength*(.036 + .041*formation.extension));
+      }
       if (type === 'barren' || type === 'ice') {
         this.craterAmp = this.hAmp * (.09 + .79 * formation.impactRetention);
         this.craterFreq ||= 5;
@@ -312,7 +318,7 @@ export class Planet extends TerrainHeightField {
       this.hillFreq = frequencyOf(hillLength);
       this.hillAmp = Math.min(this.hAmp * 0.04, hillLength * 0.075);
       this.lowlandAmp = type === 'lush' || type === 'ocean'
-        ? Math.min(hillLength * 0.015, this.hAmp * 0.014) : 0;
+        ? Math.min(hillLength * 0.015, this.hAmp * 0.014) * (formation?.orbit ? 1.36 : 1) : 0;
       const roughLength = clamp(this.R * 0.0004, 120, 420);
       this.roughFreq = frequencyOf(roughLength);
       this.roughAmp = roughLength * 0.065 * roughK;
@@ -499,7 +505,7 @@ export class Planet extends TerrainHeightField {
       fogginess: this.hasLiquid ? 0.34 : 0.16,
       windSpeed: 8 + (this.waterStyle?.swell || 0.6) * 13,
       weatherSpeed: 6,
-      temperatureK: this.equilibriumK || 286,
+      temperatureK: this.crust ? surfaceTemperatureK(this) : this.equilibriumK || 286,
     };
     this.weatherField ||= createWeatherField(this.seed, {
       profile: this.weatherProfile,
@@ -573,17 +579,16 @@ export class Planet extends TerrainHeightField {
         out.lerp(p.forest, f * 0.85 * treed);
       }
       if (p.blotch) {
-        const b = this.nD.billow(x - 17, y + 5, z, 5.5, 3, 0.5, 2.1, maxFreq);
-        out.lerp(p.blotch, smoothstep(0.18, 0.5, b) * 0.7);
+        out.lerp(p.blotch, this.mineralBloom(dir, h, maxFreq));
       }
       if (p.strata) {
-        const s = Math.sin(h * 0.55 + moist * 2.0);
-        const m = 1 + s * 0.09;
+        const m = 1 + (this.mineralBeds(dir, h, moist, maxFreq) - .5) * .2;
         out.r *= m; out.g *= m; out.b *= m;
       }
       if (p.crevasse) {
         const r = this.nB.ridged(x, y, z, 11, 3, 0.55, 2.1, maxFreq);
-        out.lerp(p.crevasse, smoothstep(0.52, 0.8, r) * 0.6);
+        out.lerp(p.crevasse, this.iceFraction ? this.iceSeam(dir, maxFreq) * (.33 + .33*this.fracturing)
+          : smoothstep(0.52, 0.8, r) * 0.6);
       }
       if (p.stripes) {
         const d = x * this.stripeAxis.x + y * this.stripeAxis.y + z * this.stripeAxis.z;
@@ -592,8 +597,7 @@ export class Planet extends TerrainHeightField {
         out.lerp(_c, 0.55);
       }
       if (this.liquid === 'lava') {
-        const f = 1 - smoothstep(this.seaLevel + 2, this.seaLevel + this.hAmp * 0.22, h);
-        if (f > 0) out.lerp(p.ember, f * f);
+        out.lerp(p.ember, this.meltAt(dir, h));
       }
 
       // steep ground turns to bare rock
@@ -687,7 +691,8 @@ export class Planet extends TerrainHeightField {
       }
     }
     if (p.snow && this.crust) {
-      const { meanK, pole } = this.formation.climate;
+      const { pole } = this.formation.climate;
+      const meanK = surfaceTemperatureK(this);
       p.snowLine = clamp(p.snowLine + (meanK - 295) * 62, .18 * this.hAmp, .72 * this.hAmp);
       p.capLat = clamp(.83 + .006 * (pole.summer - 274), .62, .97);
     }
@@ -767,7 +772,7 @@ export class Planet extends TerrainHeightField {
       stripeB: p.stripes ? p.stripes[p.stripes.length - 1].c : black,
       stripeK: p.stripes ? 0.55 : 0,
       extraC: this.liquid === 'lava' ? p.ember : (p.crevasse || black),
-      extraMode: this.type === 'barren' ? 2 : this.liquid === 'lava' || p.crevasse ? 1 : (p.strata ? 3 : 0),
+      extraMode: this.type === 'barren' ? 2 : this.liquid === 'lava' ? -1 : p.crevasse ? 1 : (p.strata ? 3 : 0),
     };
 
     // liquid & atmosphere colors
@@ -963,7 +968,9 @@ export class Planet extends TerrainHeightField {
       this.cloudOffsets = o1;
       this.weatherProfile = {
         cloudiness: clamp(coverage, 0.04, 0.96),
-        humidity: this.hasLiquid ? 0.72 : this.type === 'ice' ? 0.62 : 0.28,
+        humidity: this.crust && !this.tuning.weatherStyle
+          ? clamp(.16 + .67*this.crust.rain + (this.hasLiquid && this.liquid !== 'lava' ? .22 : 0), .1, .95)
+          : this.hasLiquid ? 0.72 : this.type === 'ice' ? 0.62 : 0.28,
         storminess: this.tuning.weatherStyle === 'pelagic-storm'
           || this.tuning.oceanClass === 'pelagic-storm' ? 0.9
           : this.tuning.weatherStyle === 'temperate-synoptic' ? 0.58
@@ -974,7 +981,8 @@ export class Planet extends TerrainHeightField {
           ? 0.22 : this.hasLiquid ? 0.34 : 0.16,
         windSpeed: 8 + (this.waterStyle?.swell || 0.6) * 13,
         weatherSpeed: 6,
-        temperatureK: this.type === 'ice' ? 258 : this.type === 'lava' ? 430 : 286,
+        temperatureK: this.crust ? surfaceTemperatureK(this)
+          : this.type === 'ice' ? 258 : this.type === 'lava' ? 430 : 286,
       };
       this.weatherField = createPlanetWeatherField(this, {
         terrain: this.weatherTerrain,

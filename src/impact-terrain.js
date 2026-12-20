@@ -67,7 +67,7 @@ export class ImpactTerrain {
     this.layers = SCALES.map(layer);
   }
 
-  sample(p, x, y, z, cutoff, height, material) {
+  sample(p, x, y, z, cutoff, height, material, flow = 0) {
     let fill = 0, floor = 0, ejecta = 0;
     for (let lane = 0; lane < SCALES.length; lane++) {
       const basin = lane === 0;
@@ -87,7 +87,15 @@ export class ImpactTerrain {
         if (d2 >= sites[i+3]) continue;
         const invR = sites[i+4], t = Math.sqrt(d2) * invR;
         if (!material && t > 1.76) continue;
-        const age = sites[i+5], key = sites[i+6], strength = sites[i+7];
+        const age = sites[i+5], key = sites[i+6];
+        // Only scars older than the local resurfacing are buried. The
+        // same attenuation applies to excavated material and ejecta rays.
+        const buried = flow * smoothstep(.08, .42, age);
+        // A young, mobile shell has erased old scars, not merely made all
+        // their floors shallower. Keep the youngest impacts on every crust.
+        const preserved = smoothstep(age - .09, age + .09, .09 + (p.crust?.retention ?? 1));
+        const strength = sites[i+7] * (1 - buried) * preserved;
+        if (strength <= 0) continue;
         const radius = p.R / (invR * f);
         const detail = frequencyBlend(13 * f, cutoff);
         // Body-fixed azimuth about this centre, including across cube edges.
@@ -105,7 +113,7 @@ export class ImpactTerrain {
           // have survived on only part of the outer circumference.
           const sea = (1 - smoothstep(.57, 1.02, r)) * blend;
           const scarp = smoothstep(.72, 1, r) * (1 - smoothstep(1, 1.29, r));
-          fill = Math.max(fill, sea * (.33 + .67 * strength));
+          fill = Math.max(fill, sea * (.33 * preserved * (1 - buried) + .67 * strength));
           height += p.craterAmp * strength * (scarp * (.18 + .12*lobe) * blend - .37 * sea);
           continue;
         }

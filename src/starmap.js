@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { makeRng } from './rng.js';
 import { generateSystemSpec } from './astronomy.js';
+import { surfaceTemperatureK } from './surface-climate.js';
 import { generateCelestialNames } from './names.js';
 import { SystemView } from './sysview.js';
 import { arrivalOptions } from './arrival-target.js';
@@ -131,7 +132,7 @@ function bodyProfile(body, survey) {
   const giant = body.type === 'gasGiant' || body.type === 'iceGiant';
   const gravity = surfaceGravity(body.radius, body.isMoon, body.type).toFixed(2);
   if (!giant) rand(); // Preserve the seeded survey fields after the old gravity draw.
-  const k = body.equilibriumK ?? 250;
+  const k = surfaceTemperatureK(body);
   const tempLabel = k > 620 ? '极端高温' : k > 350 ? '炎热' : k >= 235 && k <= 330 ? '温和' : k > 190 ? '寒冷' : '严寒';
   const atmosphere = body.atmosphere?.composition
     ? `${body.atmosphere.composition.join(' / ')}${body.atmosphere.pressureBar == null ? '' : ` · ${body.atmosphere.pressureBar.toFixed(3)} bar`}${body.atmosphere.state ? ` · ${body.atmosphere.state}` : ''}${body.clouds ? ` · ${body.clouds.regime}${body.clouds.coverage > 0.05 ? ` (${body.clouds.condensates.join(' / ')})` : ''}` : ''}`

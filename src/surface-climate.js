@@ -13,6 +13,14 @@ export function climateAt(meanK, tilt, latitude, height, pressureBar) {
   return { local, winter: local - season, summer: local + season };
 }
 
+// Authored seas use the greenhouse of their measured atmosphere.
+export function surfaceTemperatureK(body) {
+  const c = body.formation?.climate;
+  if (c && c.dominant === body.type) return c.meanK;
+  if (c && Number.isFinite(body.equilibriumK)) return body.equilibriumK + (body.atmosphere?.greenhouseK ?? 0);
+  return body.equilibriumK ?? 250;
+}
+
 // Water-equivalent volume divided by planetary area and continental amplitude.
 // Fill basins from the bottom. This also covers a dry surface and a global sea.
 export function fillBasins(beds, volume) {

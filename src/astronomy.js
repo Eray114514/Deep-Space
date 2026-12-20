@@ -270,11 +270,17 @@ export function derivePlanetaryEnvironment(body) {
           : temperature < 125 ? 0.08 + smoothstep(90, 125, temperature) * 0.72
             : 1
       : 1;
+    const climate = body.formation?.climate;
+    // The evolved envelope already accounts for escape and condensation.
+    // Exposed rock and ice retain the separate trace gas and frost models.
+    const evolved = climate && body.type !== 'ice' && body.type !== 'barren';
     atmosphere.pressureBar = clamp(
-      atmosphere.pressureBar * gravityRetention * thermalRetention * magneticRetention * lockRetention * volatilePhaseRetention,
+      evolved ? climate.pressureBar
+        : atmosphere.pressureBar * gravityRetention * thermalRetention * magneticRetention * lockRetention * volatilePhaseRetention,
       0.00005,
       12,
     );
+    if (evolved) atmosphere.greenhouseK = climate.meanK - body.formation.effectiveK;
     atmosphere.state = volatilePhaseRetention < 0.1
       ? '挥发物大部冻结沉降'
       : volatilePhaseRetention < 0.8 ? '季节性挥发物循环' : '稳定气态层';
@@ -485,11 +491,6 @@ export function generateSystemSpec(seed, starCell) {
     if (body.landable) {
       body.type = classifySurface(body, isHome && body.bodyId === 'planet-0');
       body.atmosphere = atmosphereFor(body.type, makeRng(body.seed + ':gas:1'));
-      if (body.type === 'lush' || body.type === 'ocean') {
-        const c = body.formation.climate;
-        body.atmosphere.pressureBar = c.pressureBar;
-        body.atmosphere.greenhouseK = c.meanK - body.formation.effectiveK;
-      }
     }
     attachPlanetaryEnvironment(body);
   }
