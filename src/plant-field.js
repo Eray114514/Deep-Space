@@ -131,6 +131,7 @@ export class PlantField {
     this.streamBudgetMs = streamBudgetMs;
     this.planet = null;
     this.kinds = [];             // what is drawn here, with its meshes
+    this.incoming = [];
     this.rules = [];             // what grows here, and where
     this.meshes = [];
     this.frames = new Map();     // fade range -> VegetationFrame
@@ -183,103 +184,123 @@ export class PlantField {
     if (!set) return;
     const token = ++this.token;
     const drawn = drawnPlants(set);
-    manifest().then((lib) => lib && Promise.all(drawn.map((spec) => loadPlant(lib, spec.id)))).then((assets) => {
-      if (!assets || token !== this.token || this.planet !== planet) return;
-      this.radius = 0;
-      // Only the WGSL scatter material exchanges two levels pixel by pixel; under
-      // WebGL one gives way to the next at a line.
-      this.grain = Boolean(webgpuPort('scatter'));
-      drawn.forEach((spec, index) => {
-        const asset = assets[index];
-        if (!asset?.variants.length) return;
-        const far = spec.far * this.reach;
-        // how thick it can stand by all its rules together: that many pictures of it may be wanted
-        const thick = set.reduce((sum, rule) => sum + (rule.plant === spec.id ? rule.peak : 0), 0);
-        // The bands its levels are exchanged over: the near mesh for the next, the middle mesh for the pictures.
-        // Each plant's own band is ragged by a quarter of its width either way.
-        // Even on the short performance field, finish each exchange before
-        // the next can start, including the per-plant offset on both edges.
-        const mid = spec.mid && Math.min(spec.mid + 4, far * 0.59);
-        const near = Math.min(spec.near + Math.min(6, spec.near * 0.6), mid ? mid * 0.65 : far * 0.58);
-        const nearBand = [near * 0.69, near], midBand = mid ? [mid * 0.76, mid] : null;
-        const before = (band) => band[0] - margin(band);
-        const after = (band) => band[1] + margin(band);
-        // close: within this a plant wants more than its picture.
-        // inner, outer: the level after the near mesh, and the pictures after a middle mesh, are handed out from here,
-        // a step before the first pixel of them can show.
-        // exact: nearer than this its root is set on the ground under it, a few steps before its mesh is wanted
-        const kind = { ...spec, near, mid, far, asset, materials: [], close: after(midBand ?? nearBand),
-          nearEnd: after(nearBand), inner: before(nearBand), exact: Math.min(EXACT_WITHIN, after(nearBand) + 5),
-          outer: midBand ? before(midBand) : 0, nearBand, midBand,
-          index: this.kinds.length };
-        // From the near mesh outward: the band a level gives way over. The last gives way to nothing: at the
-        // far rim a plant thins out of sight through the same grain, where under WebGL it shrinks to nothing.
-        const rim = this.grain ? { out: [far * 0.7, far] } : { rim: [far * 0.7, far] };
-        const levels = midBand ? [{ out: nearBand }, { out: midBand }, rim] : [{ out: nearBand }, rim];
-        const materials = levels.map(({ rim, out }, level) => {
-          const frame = this.frame(rim, out);
-          const last = level === levels.length - 1;
-          let material = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide,
-            map: last ? asset.far : asset.leaf, alphaTest: last ? 0.3 : 0.38 });
-          material = applyWindSway(material, spec.sway, true, frame);
-          // Both meshes share a pose. Return to the scan before any part
-          // of the flat photograph can appear, including band jitter.
-          if (!last && spec.id.endsWith('_fern')) material.userData.fernEnd = before(midBand ?? nearBand);
-          const mean = (last ? asset.about.farMean : asset.about.mean) || asset.about.mean;
-          // The finest scanned stems contain almost black texels. Pull them
-          // toward the opaque texels' own mean, preserving the patch's mean
-          // lightness from mesh to billboard, even at the edge of a dry area.
-          if (spec.fill && mean) material.userData.tuftFill = new THREE.Vector4(...mean, spec.fill);
-          // All variants at this level share the same interaction frame.
-          // Synchronise after the last footstep but only once per material
-          // and pass. A per-mesh hook disables shared bindings in WebGPU.
-          const sync = () => frame.syncInteractions(planet.bodyId || planet.seed);
-          webgpuPort('scatter')?.(material, sync);
-          kind.materials.push({ material, mean });
-          return { material, frame, sync };
-        });
-        kind.variants = asset.variants.map((geometries, variant) => geometries.map((geometry, level) => {
-          // a small variant may have no mid mesh where its kind has one: its last level is its pictures all the same
-          const pictures = level === geometries.length - 1;
-          const slot = pictures ? 2 : level;      // near, mid, pictures
-          const { material, frame, sync } = materials[pictures ? materials.length - 1 : level];
-          // A dense colony can fill the enlarged transition band. Reserve
-          // enough instances per variant for the whole disc, including
-          // plants submitted just outside the visible band.
-          const radius = slot === 0 ? kind.nearEnd : kind.close;
-          const capacity = pictures ? CAPACITY[slot] * Math.min(1.5, Math.max(0.35, thick))
-            : Math.max(CAPACITY[slot], 1.3 * Math.PI * radius * radius * thick / asset.variants.length);
-          const mesh = new THREE.InstancedMesh(geometry, material, Math.ceil(capacity));
-          mesh.name = `plant:${spec.id}:${variant}:${level}`;
-          mesh.count = 0;
-          mesh.visible = false;
-          mesh.frustumCulled = false;
-          mesh.castShadow = !pictures && level < spec.shade;
-          mesh.receiveShadow = true;
-          mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-          mesh.setColorAt(0, _colour.setRGB(1, 1, 1));
-          mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
-          // the shadow of a plant sways and lies down as the plant does
-          mesh.customDepthMaterial = applyWindSway(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking,
-            map: material.map, alphaTest: material.alphaTest, side: THREE.DoubleSide }), spec.sway, true, frame);
-          if (!material.userData.wgslWorld?.beforeBind) {
-            mesh.onBeforeRender = sync;
-            mesh.onBeforeShadow = sync;
-          }
-          mesh.position.copy(this.origin);
-          planet.group.add(mesh);
-          this.meshes.push(mesh);
-          return mesh;
-        }));
-        this.kinds.push(kind);
-        this.radius = Math.max(this.radius, far);
-      });
-      this.rules = plantRules(planet, this.kinds);
-      this.ready = this.kinds.length > 0;
-      if (this.ready) this.startWorker();
-      this.dirty = true;
-      this.toned = null;
+    manifest().then(lib => {
+      if (lib && token === this.token) this.beginPlants(lib, loadPlant, drawn, set);
     });
+  }
+
+  beginPlants(lib, load, drawn = drawnPlants(SETS[this.planet.type]), set = SETS[this.planet.type]) {
+    const { token, planet } = this;
+    this.radius = 0;
+    // Only the WGSL scatter material exchanges two levels pixel by pixel; under
+    // WebGL one gives way to the next at a line.
+    this.grain = Boolean(webgpuPort('scatter'));
+    drawn.forEach(spec => {
+      const row = lib.plants[spec.id];
+      if (!row) return;
+      // Draw order and placement are independent of GLB arrival. Older
+      // manifests have no count and safely reuse their first variant.
+      const count = Number.isSafeInteger(row.variants) && row.variants > 0 && row.variants <= 256 ? row.variants : 1;
+      const far = spec.far * this.reach;
+      // how thick it can stand by all its rules together: that many pictures of it may be wanted
+      const thick = set.reduce((sum, rule) => sum + (rule.plant === spec.id ? rule.peak : 0), 0);
+      // The bands its levels are exchanged over: the near mesh for the next, the middle mesh for the pictures.
+      // Each plant's own band is ragged by a quarter of its width either way.
+      // Even on the short performance field, finish each exchange before
+      // the next can start, including the per-plant offset on both edges.
+      const mid = spec.mid && Math.min(spec.mid + 4, far * 0.59);
+      const near = Math.min(spec.near + Math.min(6, spec.near * 0.6), mid ? mid * 0.65 : far * 0.58);
+      const nearBand = [near * 0.69, near], midBand = mid ? [mid * 0.76, mid] : null;
+      const before = (band) => band[0] - margin(band);
+      const after = (band) => band[1] + margin(band);
+      // close: within this a plant wants more than its picture.
+      // inner, outer: the level after the near mesh, and the pictures after a middle mesh, are handed out from here,
+      // a step before the first pixel of them can show.
+      // exact: nearer than this its root is set on the ground under it, a few steps before its mesh is wanted
+      const kind = { ...spec, near, mid, far, variants: new Array(count), materials: [], close: after(midBand ?? nearBand),
+        nearEnd: after(nearBand), inner: before(nearBand), exact: Math.min(EXACT_WITHIN, after(nearBand) + 5),
+        outer: midBand ? before(midBand) : 0, nearBand, midBand,
+        index: this.kinds.length };
+      this.kinds.push(kind);
+      this.radius = Math.max(this.radius, far);
+      load(lib, spec.id).then(asset => {
+        if (token === this.token && asset?.variants.length) this.incoming.push({ kind, asset, thick });
+      }, () => {});
+    });
+    this.rules = plantRules(planet, this.kinds);
+    this.ready = this.kinds.length > 0;
+    if (this.ready) this.startWorker();
+    this.dirty = true;
+    this.toned = null;
+  }
+
+  publishPlant({ kind, asset, thick }) {
+    const planet = this.planet, spec = kind;
+    const { far, midBand, nearBand } = kind;
+    const count = kind.variants.length;
+    kind.asset = asset;
+    // From the near mesh outward: the band a level gives way over. The last gives way to nothing: at the
+    // far rim a plant thins out of sight through the same grain, where under WebGL it shrinks to nothing.
+    const rim = this.grain ? { out: [far * 0.7, far] } : { rim: [far * 0.7, far] };
+    const levels = midBand ? [{ out: nearBand }, { out: midBand }, rim] : [{ out: nearBand }, rim];
+    const materials = levels.map(({ rim, out }, level) => {
+      const frame = this.frame(rim, out);
+      const last = level === levels.length - 1;
+      let material = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide,
+        map: last ? asset.far : asset.leaf, alphaTest: last ? 0.3 : 0.38 });
+      material = applyWindSway(material, spec.sway, true, frame);
+      // Both meshes share a pose. Return to the scan before any part
+      // of the flat photograph can appear, including band jitter.
+      if (!last && spec.id.endsWith('_fern')) material.userData.fernEnd = midBand ? kind.outer : kind.inner;
+      const mean = (last ? asset.about.farMean : asset.about.mean) || asset.about.mean;
+      // The finest scanned stems contain almost black texels. Pull them
+      // toward the opaque texels' own mean, preserving the patch's mean
+      // lightness from mesh to billboard, even at the edge of a dry area.
+      if (spec.fill && mean) material.userData.tuftFill = new THREE.Vector4(...mean, spec.fill);
+      // All variants at this level share the same interaction frame.
+      // Synchronise after the last footstep but only once per material
+      // and pass. A per-mesh hook disables shared bindings in WebGPU.
+      const sync = () => frame.syncInteractions(planet.bodyId || planet.seed);
+      webgpuPort('scatter')?.(material, sync);
+      kind.materials.push({ material, mean });
+      return { material, frame, sync };
+    });
+    kind.variants = asset.variants.map((geometries, variant) => geometries.map((geometry, level) => {
+      // a small variant may have no mid mesh where its kind has one: its last level is its pictures all the same
+      const pictures = level === geometries.length - 1;
+      const slot = pictures ? 2 : level;      // near, mid, pictures
+      const { material, frame, sync } = materials[pictures ? materials.length - 1 : level];
+      // A dense colony can fill the enlarged transition band. Reserve
+      // enough instances per variant for the whole disc, including
+      // plants submitted just outside the visible band.
+      const radius = slot === 0 ? kind.nearEnd : kind.close;
+      const capacity = pictures ? CAPACITY[slot] * Math.min(1.5, Math.max(0.35, thick))
+        : Math.max(CAPACITY[slot], 1.3 * Math.PI * radius * radius * thick / asset.variants.length);
+      const mesh = new THREE.InstancedMesh(geometry, material, Math.ceil(capacity));
+      mesh.name = `plant:${spec.id}:${variant}:${level}`;
+      mesh.count = 0;
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.castShadow = !pictures && level < spec.shade;
+      mesh.receiveShadow = true;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.setColorAt(0, _colour.setRGB(1, 1, 1));
+      mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      // the shadow of a plant sways and lies down as the plant does
+      mesh.customDepthMaterial = applyWindSway(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking,
+        map: material.map, alphaTest: material.alphaTest, side: THREE.DoubleSide }), spec.sway, true, frame);
+      if (!material.userData.wgslWorld?.beforeBind) {
+        mesh.onBeforeRender = sync;
+        mesh.onBeforeShadow = sync;
+      }
+      mesh.position.copy(this.origin);
+      planet.group.add(mesh);
+      this.meshes.push(mesh);
+      return mesh;
+    }));
+    for (let i = kind.variants.length; i < count; i++) kind.variants.push(kind.variants[i % asset.variants.length]);
+    this.dirty = true;
+    this.toned = null;
   }
 
   // Light the plants to the green of this world's grass.
@@ -298,6 +319,7 @@ export class PlantField {
   }
 
   clear() {
+    this.incoming.length = 0;
     this.stopWorker();
     this.wanted.clear();
     this.seenAt = 0;
@@ -402,6 +424,7 @@ export class PlantField {
     if (wanted !== this.planet) { if (wanted) this.setPlanet(wanted); else this.clear(); }
     if (!this.planet || !this.ready) return;
     const p = this.planet, start = performance.now();
+    if (this.incoming.length) this.publishPlant(this.incoming.shift());
     // the grass has its colour once the world's flora is made
     if (this.toned !== (p.flora?.grassTint ?? false)) this.tone(p.flora?.grassTint ?? false);
     const visible = alt <= SHOW_BELOW;
@@ -599,6 +622,7 @@ export class PlantField {
       // wants nothing but its pictures from a few steps off, however far the
       // tall plants over it are still drawn as meshes.
       for (const span of plants.spans) {
+        if (!span.kind.variants[0]) continue;
         const kind = span.kind, seen = kind.far * 1.08 + 1;
         if (away > seen + plants.reach) continue;
         if (away > span.zone && grown === 1) {
@@ -700,7 +724,7 @@ export class PlantField {
     }
     let plants = 0;
     for (const cell of this.cells.values()) plants += cell.count;
-    const lit = Object.fromEntries(this.kinds.map((kind) => [kind.id, kind.materials[0].material.color.toArray().map((v) => +v.toFixed(2))]));
+    const lit = Object.fromEntries(this.kinds.filter(kind => kind.materials.length).map((kind) => [kind.id, kind.materials[0].material.color.toArray().map((v) => +v.toFixed(2))]));
     return { drawn: this.count, plants, cells: this.cells.size, queue: this.queue.length + this.pending.size,
       late: this.late, speed: +this.velocity.length().toFixed(1), kinds, lit };
   }

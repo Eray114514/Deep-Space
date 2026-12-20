@@ -50,7 +50,7 @@ export const terrainScans = {
 };
 
 async function pixels(url, size) {
-  const response = await fetch(url);
+  const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
   if (!response.ok) throw new Error(`${url}: ${response.status}`);
   return decoded(await response.blob(), size);
 }
@@ -128,9 +128,24 @@ async function loadSet(scans, size, withHeight, colorSlot, detailSlot, meanSlot,
   const color = new Uint8Array(layerBytes * scans.length);
   const detail = new Uint8Array(layerBytes * scans.length);
   await Promise.all(scans.map(async (scan, layer) => {
-    const maps = await scanMaps(scan, size, withHeight);
-    if (scan.tone) graded(maps.color, scan.tone);
     const base = layer * layerBytes;
+    let maps;
+    try {
+      maps = await scanMaps(scan, size, withHeight);
+    } catch (error) {
+      // Even if both the override and the local layer are corrupt, do not
+      // discard the rest of the array or shift any material indices.
+      terrainScans.status.errors.push(scan.id + ': ' + error.message);
+      color.fill(128, base, base + layerBytes);
+      for (let i = base; i < base + layerBytes; i += 4) {
+        detail[i] = detail[i + 1] = 128;
+        detail[i + 2] = 210;
+        detail[i + 3] = 255;
+      }
+      meanSlot.value[layer].setScalar(toLinear(128/255));
+      return;
+    }
+    if (scan.tone) graded(maps.color, scan.tone);
     let r = 0, g = 0, b = 0, n = 0;
     for (let i = 0; i < layerBytes; i += 4) {
       color[base + i] = maps.color[i];
@@ -185,7 +200,7 @@ export function configureTerrainScans(renderer) {
     : globalThis.__NMS_DEV_SERVER__ && choice !== 'published' ? SCAN_OVERRIDES_LOCAL : SCAN_OVERRIDES_PUBLISHED;
   status.source = overrideDirectory;
   const probe = !overrideDirectory ? Promise.resolve(null)
-    : fetch(`${overrideDirectory}manifest.json`, { cache: 'no-cache', signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    : fetch(`${overrideDirectory}manifest.json`, { cache: 'no-cache', signal: AbortSignal.timeout(2500) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   probe.then((manifest) => {
     terrainScans.overrideLayers = manifest?.layers || {};
     loadSet(NEAR_SCANS, NEAR_SIZE, true, terrainScans.nearColor, terrainScans.nearDetail, terrainScans.nearMean, anisotropy)

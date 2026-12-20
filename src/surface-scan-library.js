@@ -55,8 +55,18 @@ export function prepareScans(owner, set, manifest, ids, load) {
   load(queue.lib, queue.ids.shift());
 }
 
+// The cache can still accept a late download. The current landing commits
+// to one representation and is never repopulated by the timed-out promise.
+export function withinLanding(promise, ms) {
+  return new Promise(resolve => {
+    const timer = setTimeout(() => resolve(null), ms);
+    const done = value => { clearTimeout(timer); resolve(value); };
+    promise.then(done, () => done(null));
+  });
+}
+
 export async function loadSurfaceScan(loader, url, request = globalThis.fetch) {
-  const response = await request(url);
+  const response = await request(url, { signal: AbortSignal.timeout(30000) });
   if (!response.ok) throw Error('Surface scan HTTP ' + response.status);
   const bytes = await response.arrayBuffer();
   if (decoding < 2) decoding++;
