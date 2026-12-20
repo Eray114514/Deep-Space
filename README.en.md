@@ -55,6 +55,7 @@ Leave Tianque Port in the HALCYON VII, drop through the clouds, skim the forest 
 - **One sky.** Clouds, rain and wet ground come from one weather field; sunrise, sunset, haze and distant air come from one atmosphere.
 - **Leave the ship.** Walk, swim, skydive from the cloud tops, or take a rifle for a stroll.
 - **Chart a course.** A two-level star map, then warp or fly through a rift to the next system.
+- **Visit two orbital ports.** Leave Tianque Port above Rhea, fly between the construction arms of Zhenhai Dockyard above Curie and step out onto the deck at D04.
 - **Take photos.** Press <kbd>P</kbd> to freeze the moment, frame it freely and grade the colour.
 
 ## Play
@@ -77,6 +78,8 @@ The interface is in Chinese for now.
 | Pause menu | <kbd>Esc</kbd> |
 
 You can rebind keys in the pause menu. Gamepads and touch screens work too. The full list of controls is in the game.
+
+**To reach Zhenhai Dockyard**, clear Tianque Port, press <kbd>M</kbd> and select **镇海船坞 D04** at the top right. You can also use the up and down arrows and press Enter. The autopilot stops 620 metres from the doors. Press <kbd>L</kbd> to dock. Select **天阙港 A01** for the return trip.
 
 ## Run it locally
 

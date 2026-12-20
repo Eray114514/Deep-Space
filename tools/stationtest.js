@@ -1,7 +1,10 @@
 // Standalone geometry and motion contracts. Checks final triangle positions
 // rather than trusting that the authored envelope describes an empty hangar.
 import assert from 'node:assert/strict';
+import sharp from 'sharp';
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { HALCYON, CHASE_MOUNT_Y, CHASE_MOUNT_Z } from '../src/halcyon/ship/ships/halcyon.js';
 import { A01, B01 } from '../src/station/port.js';
 import { portPulseRange } from '../src/station/contact.js';
@@ -15,6 +18,7 @@ import { PortSun, casterOrder, casterMask, deckRanges, deckMask } from '../src/s
 import { fitCargo } from '../src/station/hangar.js';
 import { StationArrival } from '../src/station/arrival.js';
 import { createOutpostProps } from '../src/surface/props.js';
+import { stationPanels } from './blender/station-panels.mjs';
 
 const v = (...a) => new THREE.Vector3(...a);
 // Exercise the real departure integrator across frame rates, camera
@@ -69,6 +73,52 @@ const files = await Promise.all([...stationShell,...stationTrim].map(async name 
 const frames = await decodeStation(files,material);
 const {leaves,locks} = frames[1];
 assert.equal(locks.length,2);
+// The same chart classification feeds both ports. Splitting a rectangular
+// panel diagonally must not put different seams on the two triangles.
+{
+  const classify = (name,w,h,shift=0) => stationPanels(name,
+    Float32Array.from([[0,0],[w,0],[w-shift,h],[0,h]].flatMap(([x,y])=>[x,y,0,0,0,1,x+800,y-900])),
+    8,Uint32Array.of(0,1,2, 0,2,3));
+  for (const [name,w,h,flag] of [['Roof',2000,2,0],['Gate',30,14,-1],['Arm',160,70,1],
+    ['DoorLower',160,70,0],['LeafL_Trim',160,70,0]]) {
+    assert.deepEqual(classify(name,w,h),Int8Array.from([1,2,4,3],corner=>corner*flag));
+  }
+  assert.deepEqual(classify('Arm',160,70,40),new Int8Array(4).fill(5));
+  assert.deepEqual(classify('Gate',30,14,6),new Int8Array(4));
+  const checkAxis = (mesh, axis) => {
+    assert.equal(axis.itemSize,4);
+    assert.equal(axis.normalized,true);
+    assert.equal(axis.array.some((value,i)=>i%4===3 && value!==0),!/^(Leaf|Door)/.test(mesh.name),mesh.name);
+    assert.ok(axis.array.every((value,i)=>i%4!==3 || (value>=-4 && value<=5)),mesh.name);
+  };
+  for (const mesh of [...leaves,...locks,frames[0].root.getObjectByName('Equator_Shell')]) {
+    checkAxis(mesh,mesh.geometry.attributes.aAxis);
+  }
+  const gate = await readFile(new URL('../assets/zhenhai/zhenhai-gate.glb',import.meta.url));
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  const { scene } = await loader.parseAsync(gate.buffer.slice(gate.byteOffset,gate.byteOffset+gate.length),'');
+  for (const name of ['Gate','DoorUpper','DoorLower']) {
+    const mesh = scene.getObjectByName(name);
+    checkAxis(mesh,mesh.geometry.attributes._axis);
+  }
+}
+// A broad highlight should reveal local scuffs without repeating the
+// light and dark bands of the source plate across the whole wall.
+{
+  const image = await readFile(new URL('../assets/station/enamel.jpg',import.meta.url));
+  const {data,info:{width,height}} = await sharp(image).extractChannel(2).raw().toBuffer({resolveWithObject:true});
+  const rows = new Float64Array(height), columns = new Float64Array(width);
+  let energy = 0;
+  for (let y=0;y<height;y++) for (let x=0;x<width;x++) {
+    const r = data[y*width+x];
+    rows[y] += r/width;
+    columns[x] += r/height;
+    energy += r*r;
+  }
+  const mean = rows.reduce((a,b)=>a+b)/height;
+  assert.ok(energy/data.length-mean*mean>20**2,'retain scanned roughness');
+  for (const means of [rows,columns]) assert.ok(means.every(n=>Math.abs(n-mean)<4),'directional tiling');
+}
 const meshes = frames.flatMap(({root}) => root.children);
 const catalogue=await readFile(new URL('../assets/station/districts.bin',import.meta.url));
 const districts=new Districts(frames[1].templates,catalogue.buffer.slice(catalogue.byteOffset,catalogue.byteOffset+catalogue.length));

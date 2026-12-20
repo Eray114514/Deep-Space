@@ -1,6 +1,7 @@
 // The planet's cascades stop several hundred kilometres below this site.
 // Three orthographic footprints cover the silhouette, station blocks and
-// nearby fittings. All use a 100 km depth interval (including the spire).
+// nearby fittings. Depth covers at least 100 km, or the full diameter of
+// the far cascade for a longer port such as Zhenhai's launch rail.
 import * as THREE from 'three';
 import { contactGeometry } from '../geometry-pages.js';
 
@@ -124,12 +125,13 @@ export function deckMask(ranges,lightModel,tiles) {
   return mask;
 }
 
-function clip(light, tile, gpu) {
+function clip(light, tile, gpu, extent) {
   const scale = 1/tile.z;
+  const depth = 1/Math.max(50000,extent);
   return projection.set(
     scale,0,0,-tile.x*scale,
     0,gpu ? -scale : scale,0,(gpu ? 1 : -1)*tile.y*scale,
-    0,0,gpu ? -1e-5 : -2e-5,gpu ? .5 : 0,
+    0,0,gpu ? -.5*depth : -depth,gpu ? .5 : 0,
     0,0,0,1,
   ).multiply(light);
 }
@@ -255,7 +257,7 @@ class NativeDepth {
       if (empty && this.maps[k].empty) continue;
       this.maps[k].empty=empty;
       const tile=tiles[k];
-      const m=clip(light,tile,true);
+      const m=clip(light,tile,true,tiles[0].z);
       const {buffer,bind,attachment}=this.maps[k];
       const pass=cmd.beginRenderPass({
         colorAttachments:[], depthStencilAttachment:{view:attachment,depthLoadOp:'clear',depthClearValue:1,depthStoreOp:'store'},
@@ -355,7 +357,7 @@ class GlDepth {
         mesh.matrixWorldNeedsUpdate=true;
       }
       for (let i=0;i<tiles.length;i++) {
-        this.camera.projectionMatrix.copy(clip(light,tiles[i],false));
+        this.camera.projectionMatrix.copy(clip(light,tiles[i],false,tiles[0].z));
         for (let j=0;j<this.objects.length;j++) {
           const obj=this.objects[j], mesh=this.scene.children[j];
           mesh.visible=obj.visible && obj.parent.visible && !!(this.mask[j] & (1<<i));

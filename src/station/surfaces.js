@@ -1,124 +1,22 @@
 import * as THREE from 'three';
 import { makeRng } from '../rng.js';
 
-// A secondary metric chart for assemblies spanning many hull sheets.
-// Each texel covers 12 m. Store reflectance, two signed edge slopes and
-// the occupied fraction of a whole gallery. Filter in linear space.
-export function districtTexture() {
-  const width = 1024, height = 512;
-  const data = new Uint8ClampedArray(width*height*4);
-  const rand = makeRng('tianque:service-decks');
-  for (let y = 0; y < height;) {
-    const h = Math.min(height-y, 14+Math.floor(rand()*30));
-    const pitch = 23+Math.floor(rand()*38);
-    for (let x = 0; x < width;) {
-      const w = Math.min(width-x, Math.round(pitch*(.64+rand()*.78)));
-      const tone = 137+rand()*65;
-      const inset = rand() < .29;
-      const deep = inset && rand()<.42;
-      const edge = rand() < .5 ? 2 : h-6;
-      const occupied = rand() < .32 ? .06 : .42+rand()*.58;
-      const step = 5+Math.floor(rand()*8);
-      for (let j = 0; j < h; j++) {
-        const row = ((y+j)*width+x)*4;
-        const office = occupied*(rand()<.22 ? .40 : .68+.32*rand());
-        for (let i = 0; i < w; i++) {
-          const k = row+i*4;
-          const duct = inset && j>=edge && j<edge+4 && i>2 && i<w-3;
-          const rib = (i-3)%step===0;
-          const base = duct ? (rib ? 136 : deep ? 37 : 68) : tone;
-          data[k] = !i || !j ? 60 : (i===1 || j===1 ? 1.16 : 1)*base;
-          data[k+1] = i===1 ? 42 : i===w-1 ? 207 : 128;
-          data[k+2] = j===1 ? 60 : j===h-1 ? 193 :
-            duct && !rib ? (j===edge ? 208 : j===edge+3 ? 48 : 128) : 128;
-          data[k+3] = i && j && !rib ? office*(172+rand()*52) : 0;
-        }
-      }
-      x += w;
-    }
-    y += h;
-  }
-  const tex = new THREE.DataTexture(new Uint8Array(data.buffer),width,height);
-  tex.name = 'Tianque / district relief';
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.generateMipmaps = true;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-// Linear tile. R = coating value including cavity occlusion, GB = joint
-// slopes. Alpha is an independent, mip-filtered array of inhabited decks.
-// Generate on typed arrays, so this also runs in the geometry tests.
-export function hullTexture() {
-  const size = 1024, mask = size - 1;
-  const rand = makeRng('tianque:cladding');
+// Glazing only. RG hold department temperature and occupancy, A integrates
+// the actual lit area of each room. Nothing from this chart affects paint.
+export function windowTexture() {
+  const size = 1024;
+  const rand = makeRng('tianque:windows');
   const data = new Uint8Array(size*size*4);
-  const height = new Float32Array(size*size);
-  function rect(x,y,w,h,tone,z) {
-    for (let j=y;j<y+h;j++) {
-      const row = (j & mask)*size;
-      for (let i=x;i<x+w;i++) {
-        const key = row+(i & mask);
-        data[key*4] = tone;
-        height[key] = z;
-      }
-    }
-  }
-  rect(0,0,size,size,98,0);
-  // Long formed sheets with a folded return on the short edge. Keep these
-  // scale-neutral. Vents and access covers belong to the mesh.
-  function sheets(x,y,w,h,depth) {
-    const vertical = w*(.45+rand())>h;
-    const span = vertical ? w : h;
-    if (depth && span>80 && (depth>4 || rand()<.78)) {
-      const split=Math.round(span*(.23+rand()*.54));
-      if (vertical) {
-        sheets(x,y,split,h,depth-1);
-        sheets(x+split,y,w-split,h,depth-1);
-      } else {
-        sheets(x,y,w,split,depth-1);
-        sheets(x,y+split,w,h-split,depth-1);
-      }
-      return;
-    }
-    const tone=203+rand()*19, level=.73+rand()*.12;
-    rect(x+1,y+1,w-1,h-1,tone,level);
-    if (w>h) {
-      rect(x+1,y+1,1,h-1,tone*.83,level*.7);
-      rect(x+w-2,y+1,2,h-1,tone*1.03,level*1.09);
-    } else {
-      rect(x+1,y+1,w-1,1,tone*.83,level*.7);
-      rect(x+1,y+h-2,w-1,2,tone*1.03,level*1.09);
-    }
-    if (h>53 && w>53 && rand()<.32) {
-      const gap=8+Math.floor(rand()*12);
-      rect(x+1,y+gap,w-1,1,tone*.82,level*.72);
-      rect(x+1,y+gap+1,w-1,1,tone*1.02,level*1.05);
-    }
-  }
-  sheets(0,0,size,size,9);
-  // Fine, low-contrast streaks in the rolled coating.
-  for (let i=0;i<970;i++) {
-    const x=Math.floor(rand()*size), y=Math.floor(rand()*size);
-    const length=3+Math.floor(rand()**4*109), w=1+Math.floor(rand()**5*17);
-    const strength=rand()**3*.14;
-    for (let a=0;a<length;a++) for (let b=0;b<w;b++) {
-      const k=((x+b)&mask)+((y+a)&mask)*size;
-      data[k*4] *= 1-strength*(.65+.35*rand())*Math.sin(Math.PI*(b+.5)/w)*(1-a/length);
-    }
-  }
   // A floor has shared illumination. Group adjacent rooms into suites
   // with common blinds, dark service bays and sometimes a lit ceiling.
   for (let y=0;y<size;y+=16) {
-    let light=0, sill=0, bulkhead=0;
+    let light=0, sill=0, bulkhead=0, warmth=0;
     const corridor = rand()<.17;
     const luminance = corridor ? .61+rand()*.28 : .09+rand()**2*.55;
     for (let x=0;x<size;x+=16) {
       const start = x===0 || rand()<.21;
       if (start) {
+        warmth = 184+rand()*46;
         light = rand()<(corridor ? .14 : .41) ? .017 : .56+rand()*.44;
         sill = corridor ? 5 : 2+Math.floor(rand()*6);
         bulkhead = rand()<.19 ? 4 : 0;
@@ -127,11 +25,8 @@ export function hullTexture() {
       const screen = rand()<.23 ? 1+Math.floor(rand()*5) : 0;
       for (let j=0;j<16;j++) for (let i=0;i<16;i++) {
         const key = (y+j)*size+x+i;
-        const gx = height[(y+j)*size+((x+i-1)&mask)] - height[(y+j)*size+((x+i+1)&mask)];
-        const gy = height[((y+j-1)&mask)*size+x+i] - height[((y+j+1)&mask)*size+x+i];
-        data[key*4] += Math.floor(7*rand()-3);
-        data[key*4+1] = 128+gx*65;
-        data[key*4+2] = 128+gy*65;
+        data[key*4] = warmth;
+        data[key*4+1] = light*137;
         const bay = i>=(start ? 3 : 1) && i<15-bulkhead && j>=sill && j<13;
         const ceiling = j===11 && i>2 && i<13;
         const shade = j<sill+screen || (i===7 && !corridor) ? .23 : 1;
@@ -141,7 +36,7 @@ export function hullTexture() {
     }
   }
   const tex = new THREE.DataTexture(data,size,size);
-  tex.name = 'Tianque / etched aluminium';
+  tex.name = 'Tianque / glazing';
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.generateMipmaps = true;
   tex.magFilter = THREE.LinearFilter;
@@ -222,13 +117,9 @@ export function signs(plan) {
       text('RHEA',799,191,34);
     }
     g.restore();
-    // Abrasion at sheet seams removes ink, including parts of the lettering.
+    // Occasional missing ink, independent of the dimensions of the sign.
     g.save();
     g.translate(0,i*256);
-    for (let j=0;j<4;j++) {
-      line(0,j*64,1024,1,'rgba(8,12,16,0.22)');
-      line(j*256,0,1.8,256,'rgba(8,12,16,0.25)');
-    }
     for (let j=0;j<1300;j++) {
       const px=rand()*1024, py=rand()*256;
       line(px,py,rand()**3*16+1,.4+rand()**3,'rgba(24,18,14,'+rand()*.21+')');

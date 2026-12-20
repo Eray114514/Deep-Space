@@ -1,0 +1,155 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Zhenhai D04 hangar preview</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+<script type="importmap">
+  {
+    "imports": {
+      "three": "/vendor/three.module.js",
+      "three/webgpu": "/vendor/three.webgpu.js",
+      "three/tsl": "/vendor/three.tsl.js",
+      "three/addons/": "/node_modules/three/examples/jsm/"
+    }
+  }
+</script>
+<script type="module">
+// Stand-alone look at src/station/zhenhai-hall.js on the WebGL 2 backend, with
+// the game's tone mapping. preview.mjs drives it for the review stills and
+// runs the WGSL path against it.
+//
+//   /tools/blender/zhenhai/hangar/preview.html?view=pad&aperture=1&sun=0.3,0.25,0.92&warning=0
+//
+// Drag to look, WASD to move, Q/E down and up, Shift to run.
+import * as THREE from 'three';
+import { loadZhenhaiHall } from '/src/station/zhenhai-hall.js';
+
+const VIEWS = {
+  // name: [eye, target, vertical fov, door aperture]
+  gate: [[8, -7, 26], [0, -5, -104], 62, 1],
+  pad: [[-21, -14.3, -58], [4, -8, -112], 56, 0],
+  outlook: [[3, -14.3, -196], [0, -6, 0], 62, 1],
+  closed: [[-6, -14.3, -150], [0, -2, 0], 56, 0],
+  store: [[47, -14.3, -92], [78, -12, -112], 56, 0],
+  fuel: [[-45, -14.3, -118], [-78, -12.5, -100], 56, 0],
+  control: [[14, -14.3, -172], [-2, 2, -214], 52, 0],
+  threshold: [[-33, -14.3, -17], [-52, -8, -2], 60, 0],
+  gallery: [[60.2, -8.9, -46], [20, -12, -150], 60, 0],
+  roof: [[-30, 12, -190], [20, 24, -60], 56, 0],
+  'walk-pad': [[9, -14.3, -76], [-6, -15.6, -96], 48, 0],
+  'walk-wall': [[55, -14.3, -30], [61.5, -13.5, -52], 48, 0],
+  'walk-stair': [[52, -14.3, -24], [59.5, -11, -36], 48, 0],
+  'walk-cargo': [[-9, -14.3, -196], [4, -11, -214], 52, 0],
+  'walk-arm': [[-33, -14.3, -88], [-40.5, -11.5, -96.5], 52, 0],
+  'walk-deck': [[2, -14.3, -30], [0.5, -15.9, -36], 48, 0],
+  crane: [[20, -6, -120], [-30, 16, -160], 52, 0],
+  high: [[54, 14, -12], [-20, -14, -140], 66, 0],
+  sunset: [[-12, -14.3, -150], [6, -8, 0], 58, 1],
+  alarm: [[20, -14.3, -60], [-20, -4, 0], 62, 0.12],
+};
+
+const query = new URLSearchParams(location.search);
+const number = (key, fallback) => (query.has(key) ? Number(query.get(key)) : fallback);
+const vector = (key, fallback) => new THREE.Vector3(...(query.has(key) ? query.get(key).split(',').map(Number) : fallback));
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: query.has('logdepth') });
+renderer.setPixelRatio(1);
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(56, innerWidth / innerHeight, 0.1, 20000);
+
+// What the open door looks out on: the ocean world's limb under black sky.
+const backdrop = new THREE.Mesh(new THREE.SphereGeometry(9000, 48, 24), new THREE.ShaderMaterial({
+  side: THREE.BackSide,
+  depthWrite: false,
+  uniforms: { sun: { value: new THREE.Vector3(0, 0, 1) }, level: { value: 1 } },
+  vertexShader: 'varying vec3 dir; void main(){ dir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform vec3 sun; uniform float level; varying vec3 dir;
+    void main(){
+      vec3 d = normalize(dir);
+      float below = smoothstep(-0.10, -0.125, d.y);
+      float limb = exp(-abs(d.y + 0.1) * 60.0);
+      vec3 ocean = vec3(0.05, 0.16, 0.34) * (0.55 + 0.45 * max(dot(d, sun), 0.0));
+      vec3 c = (ocean * below + vec3(0.35, 0.6, 1.0) * limb * 0.6) * level;
+      c += vec3(60.0) * smoothstep(0.99995, 0.99999, dot(d, sun)) * level;
+      gl_FragColor = vec4(c, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+}));
+scene.add(backdrop);
+
+const hall = await loadZhenhaiHall();
+scene.add(hall.group);
+
+const state = {
+  aperture: 0, warning: number('warning', 0), seconds: number('t', 0),
+  sunLocal: vector('sun', [0.25, 0.3, 0.92]).normalize(),
+  flux: vector('flux', [0.5, 0.48, 0.44]),
+  exposure: query.has('exposure') ? number('exposure') : undefined,
+};
+
+function setView(name) {
+  const view = VIEWS[name] || VIEWS.pad;
+  const eye = vector('eye', view[0]);
+  const at = vector('at', view[1]);
+  camera.position.copy(eye);
+  camera.lookAt(at);
+  camera.fov = number('fov', view[2]);
+  camera.updateProjectionMatrix();
+  state.aperture = number('aperture', view[3]);
+}
+setView(query.get('view') || 'pad');
+
+// free look for checking by hand
+const keys = new Set();
+addEventListener('keydown', event => keys.add(event.code));
+addEventListener('keyup', event => keys.delete(event.code));
+const euler = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
+renderer.domElement.addEventListener('pointermove', (event) => {
+  if (!event.buttons) return;
+  euler.y -= event.movementX * 0.003;
+  euler.x = THREE.MathUtils.clamp(euler.x - event.movementY * 0.003, -1.5, 1.5);
+  camera.quaternion.setFromEuler(euler);
+});
+addEventListener('resize', () => {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+});
+
+const clock = new THREE.Clock();
+const step = new THREE.Vector3();
+function frame() {
+  const dt = clock.getDelta();
+  const speed = (keys.has('ShiftLeft') ? 30 : 6) * dt;
+  step.set((keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0), 0, (keys.has('KeyS') ? 1 : 0) - (keys.has('KeyW') ? 1 : 0));
+  camera.position.addScaledVector(step.applyQuaternion(camera.quaternion), speed);
+  camera.position.y += ((keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0)) * speed;
+  if (!query.has('t')) state.seconds += dt;
+  // The port places the leaves in the game: unseat, then run 16.3 m.
+  const travel = Math.max(0, (state.aperture - 0.045) / 0.955);
+  const slide = travel * THREE.MathUtils.smoothstep(travel, 0, 0.09) * 16.3;
+  const seat = 0.22 * THREE.MathUtils.smoothstep(state.aperture, 0, 0.045);
+  hall.doors.upper?.position.set(0, slide, -seat);
+  hall.doors.lower?.position.set(0, -slide, -seat);
+  hall.update(state);
+  backdrop.material.uniforms.sun.value.copy(state.sunLocal);
+  backdrop.material.uniforms.level.value = state.flux.length() > 0 ? 1 : 0;
+  backdrop.position.copy(camera.position);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+frame();
+
+window.preview = { THREE, hall, state, scene, camera, renderer, setView, VIEWS, backdrop };
+window.ready = true;
+</script>
