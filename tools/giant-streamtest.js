@@ -114,7 +114,11 @@ try {
         || NMS.stats().worldPublication?.state === 'pending';
       while (performance.now() - start < ms || gaps.length < 6 || (name === 'leave' && building())) {
         const t = await tick(), now = count();
-        if (performance.now() - start > 30000) throw Error('Stalled ' + name);
+        if (performance.now() - start > 30000) throw Error('Stalled ' + name + ' ' + JSON.stringify({
+          system: u.system.star.id, built: u.system.built, frames: gaps.length,
+          unpublished: u.system.planets.filter(p => p.weatherDeadline || !p.group.visible).map(p => p.bodyId),
+          publication: NMS.stats().worldPublication, pending: NMS.startupGates().pendingChunks,
+        }));
         if (last !== now) {
           if (last !== first) gaps.push(t - prev);
           last = now;

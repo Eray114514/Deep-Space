@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { generateSystemSpec } from '../src/astronomy.js';
-import { GalaxyCatalog, HOME_SYSTEM_ID } from '../src/galaxy-layout.js';
+import { Vector3 } from 'three';
+import { BodyFrame, generateSystemSpec } from '../src/astronomy.js';
+import { Universe } from '../src/galaxy.js';
+import { CELL, GalaxyCatalog, HOME_SYSTEM_ID } from '../src/galaxy-layout.js';
 import { applySystemBodyTuning, getGalaxyConfig, resolveBodyTuning } from '../src/world-config.js';
-import { projectSystemScale, lightFadeEnd, DISK_FADE_WIDTH } from '../src/universe-scale.js';
+import { projectSystemScale, lightFadeEnd, DISK_FADE_WIDTH, arrivalRadius, inBodyEncounter } from '../src/universe-scale.js';
 import { DRIVE, planGiantTransit } from '../src/flight-drive.js';
 import { PORTS } from '../src/station/registry.js';
 import { auditScale, candidate } from './universe-scale-audit.js';
@@ -18,7 +20,7 @@ for (const systemId of [HOME_SYSTEM_ID, 'MW-0002', 'MW-0516']) {
   const profile = candidate(systemId, { giantsOnly: true });
   const scaled = projectSystemScale(base, profile);
   assert.deepEqual(base, snapshot);
-  assert.deepEqual(applySystemBodyTuning(raw, resolve), base);
+  assert.deepEqual(applySystemBodyTuning(raw, resolve), scaled);
   assert.deepEqual(scaled, applySystemBodyTuning(raw, resolve, profile));
   assert.equal(lightFadeEnd(base), 9e9);
   assert.ok(lightFadeEnd(scaled) - 2 * DISK_FADE_WIDTH >= scaled.orbitalExtent - 1e-4);
@@ -41,6 +43,71 @@ for (const systemId of [HOME_SYSTEM_ID, 'MW-0002', 'MW-0516']) {
 }
 const core = generateSystemSpec(galaxy.seed, { ...galaxy.blackHoleSystem, kind: 'blackHole' });
 assert.equal(projectSystemScale(core, candidate(core.systemId)), core);
+
+// A nearby star must not unload an outer encounter, nor should an empty
+// part of the orbital sweep trap the ship in its old system.
+const origin = new Vector3(1e11, -5e9, 6e10);
+const giant = { isGasGiant: true, R: 16e6, type: 'gasGiant' };
+const frame = { spec: { radius: giant.R, type: giant.type }, position: origin };
+const system = { frames: new Map([['planet-7', frame]]) };
+assert.ok(inBodyEncounter(system, origin.clone().addScalar(2 * giant.R)));
+assert.ok(!inBodyEncounter(system, origin.clone().addScalar(5 * giant.R)));
+close(arrivalRadius(giant.type, giant.R, 3.1), giant.R + 850000);
+close(arrivalRadius('lush', 1200000, 3.1), 3720000);
+
+// At this phase the neighbouring star wins even at the ice giant's
+// centre. Follow the actual swap branch out through the satellite system.
+{
+  const star = id => ({ id, pos: new Vector3().fromArray(catalog.getSystem(id).positionCells).multiplyScalar(CELL) });
+  const host = star('MW-0608'), other = star('MW-0500');
+  const raw = generateSystemSpec(galaxy.seed, catalog.getSystem(host.id));
+  const bodies = applySystemBodyTuning(raw, () => null).bodies;
+  const ice = bodies.find(p => p.bodyId === 'planet-2');
+  const frame = new BodyFrame(ice);
+  const hour = 5892.9;
+  const position = frame.update(hour, host.pos).position;
+  assert.ok(position.distanceTo(other.pos) < .75 * position.distanceTo(host.pos));
+  let swapped;
+  const scene = { candidates: [host, other], camPos: new Vector3(), lastStarRebuild: position.clone(),
+    system: { star: host, frames: new Map([[ice.bodyId, frame]]), updateCelestial: t => frame.update(t, host.pos) },
+    setSystem: star => { swapped = star; } };
+  const axis = other.pos.clone().sub(position).normalize();
+  for (const distance of [0, ice.radius, 6 * ice.radius, ice.satelliteExtent]) {
+    Universe.prototype.update.call(scene, position.clone().addScaledVector(axis, distance), true, hour);
+    assert.equal(swapped, undefined);
+  }
+  Universe.prototype.update.call(scene, other.pos, true, hour);
+  assert.equal(swapped, other);
+}
+
+// Exercise the real opt-in save path with a pre-scale slot and a second
+// restore. Raw metre coordinates must only be converted once.
+const key = 'deepspace.save.v1';
+const legacy = JSON.stringify({ v: 1, systemId: 'MW-0002', mode: 'giant', bodyId: 'planet-7', local: [0, 0, 1440000] });
+const slots = new Map([[key, legacy]]);
+globalThis.location = { search: '?save=1' };
+globalThis.localStorage = { getItem: k => slots.get(k), setItem: (k, v) => slots.set(k, v) };
+const { writeSave, readSave, restoredGiantPosition, restoredAltitude } = await import('../src/game-save.js?scale-test');
+const local = new Vector3();
+assert.ok(restoredGiantPosition(readSave(), giant, local));
+close(local.z, giant.R * .9);
+assert.ok(writeSave({ ...readSave(), radiusMeters: giant.R, local: local.toArray() }));
+assert.equal(slots.get(key + '.before-giants'), legacy);
+assert.ok(restoredGiantPosition(readSave(), giant, local));
+close(local.z, giant.R * .9);
+slots.set(key, '{');
+assert.deepEqual(readSave().local, [0, 0, 1440000]);
+assert.ok(restoredGiantPosition({ local: [0, 0, 0] }, giant, local));
+assert.equal(local.length(), 0);
+assert.equal(restoredGiantPosition({ local: [0, 0, 16e6] }, giant, local), false);
+close(restoredAltitude({ alt: 1.4 }, giant), 1.4);
+const moon = { R: 900000, parentPlanet: giant, surfaceRadius: () => 904000 };
+close(restoredAltitude({ mode: 'orbit', alt: .1 }, moon) * moon.R, 14000);
+close(restoredAltitude({ mode: 'surface' }, moon) * moon.R, 10000);
+moon.seaRadius = 907000;
+close(restoredAltitude({ mode: 'orbit', clearanceMeters: -3 }, moon) * moon.R, 7100);
+delete globalThis.location;
+delete globalThis.localStorage;
 
 // Grazing, triangular, just reaching the requested speed, and long chords.
 for (const distance of [0, 100, 300000, 300001, 900000, 3755999, 3756000, 3756001, 34e6]) {

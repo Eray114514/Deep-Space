@@ -18,7 +18,7 @@ import { flushChunkQueue, pendingChunks, setGridCells, lodStats, lodStatsReset, 
   setTerrainScreenError } from './quadtree.js';
 import { DRIVE } from './flight-drive.js';
 import { GiantOcclusion, giantApproachRange, prepareGiantVolume } from './giant-volume.js';
-import { driveClearance, giantCruiseFrame } from './giant-environment.js';
+import { driveClearance, giantCruiseFrame, giantRingFrame } from './giant-environment.js';
 import { SpaceControls, WalkControls, keys,
   pulseBurstDistance } from './controls.js';
 import { TerrainFollow } from './flight-terrain-follow.js';
@@ -71,7 +71,8 @@ import { UI } from './ui.js';
 import { installGameShell, enterFullscreen } from './game-shell.js';
 import { setLookContext } from './input-remap.js';
 import { installGamepad } from './gamepad.js';
-import { readSave, writeSave, describeSave, SAVES_ENABLED } from './game-save.js';
+import { readSave, writeSave, describeSave, restoredGiantPosition, restoredAltitude, SAVES_ENABLED } from './game-save.js';
+import { arrivalRadius } from './universe-scale.js';
 import { gamePrefs, tutorialHintsEnabled } from './game-prefs.js';
 import { clamp, lerp, smoothstep } from './noise.js';
 import { makeWord } from './names.js';
@@ -3749,23 +3750,29 @@ function captureProgress() {
   } else if (ship.parkedPlanet && ship.parkedLocal) {
     body = ship.parkedPlanet; dir.copy(ship.parkedLocal); mode = 'surface';
   } else if (nearest) {
-    body = nearest;
+    // At the outer edge a shepherd moon can be closer than the giant.
+    // Keep an in-ring save attached to the belt, not to the passing moon.
+    body = giantRingFrame(system.planets, nav.pos, 1000) || nearest;
     body.worldPositionToLocal(nav.pos, dir);
     alt = clamp(nearestAlt / body.R, 0.02, 8);
   }
   const bodyIndex = body ? system.planets.indexOf(body) : -1;
-  const base = { systemId: system.star.id, systemName: system.name };
+  const base = { systemId: system.star.id, systemName: system.name,
+    bodyId: body?.bodyId, radiusMeters: body?.R };
   // A direction + altitude loses both the centre and the sign of a dive.
   if (bodyIndex >= 0 && body.isGasGiant && dir.length() < body.R * 1.018) {
-    return { ...base, bodyId: body.bodyId, bodyIndex, bodyName: body.name, mode: 'giant', local: dir.toArray() };
+    return { ...base, bodyIndex, bodyName: body.name, mode: 'giant', local: dir.toArray() };
   }
   if (bodyIndex < 0 || dir.lengthSq() < 1e-12) return { ...base, bodyIndex: 0, mode: 'orbit', dir: null, alt: 2.5 };
+  const clearanceMeters = mode === 'orbit' && !body.isGasGiant
+    ? Math.min(nearestAlt, dir.length() - (body.seaRadius || 0)) : undefined;
+  if (body.isGasGiant) alt = dir.length() / body.R - 1;
   dir.normalize();
   return {
-    ...base, bodyIndex, bodyName: body.name, mode,
-    dir: dir.toArray().map((v) => Number(v.toFixed(5))),
+    ...base, bodyIndex, bodyName: body.name, mode, clearanceMeters,
+    dir: dir.toArray(),
     // A surface save resumes in low flight over the spot, ~6 km up.
-    alt: Number((mode === 'surface' ? clamp(6000 / body.R, 0.001, 0.02) : alt).toFixed(5)),
+    alt: mode === 'surface' ? 6000 / body.R : alt,
   };
 }
 let lastSaveAt = 0;
@@ -3787,19 +3794,29 @@ setInterval(() => {
 }, 30000);
 window.addEventListener('pagehide', () => persistProgress('exit', { quiet: true }));
 
-function resumeGiant(save) {
+function resumeBody(save) {
   const system = universe.system;
-  if (!SAVES_ENABLED || save?.mode !== 'giant' || system?.star.id !== save.systemId) return false;
-  const body = system.bodyById.get(save.bodyId) ?? system.buildBody(save.bodyId, { deferRoots: true });
-  if (!body?.isGasGiant) return false;
-  const local = new THREE.Vector3().fromArray(save.local);
-  if (local.length() > body.R * 1.02) return false;
-  const dir = local.lengthSq() < 1 ? new THREE.Vector3(0, 0, 1) : local.clone().normalize();
-  if (!window.NMS.teleport(system.planets.indexOf(body), 0, { dir: dir.toArray() })) return false;
-  body.localPositionToWorld(local, nav.pos);
-  // Start at rest, facing the nearest exit, including at the origin.
-  lookQuatAt(nav.pos, body.localOffsetToWorld(dir).multiplyScalar(1000).add(nav.pos), nav.quat);
-  ship.shipQuat?.copy(nav.quat);
+  if (!SAVES_ENABLED || !save || system?.star.id !== save.systemId) return false;
+  const id = save.bodyId ?? system.spec.bodies[save.bodyIndex]?.bodyId;
+  const body = system.bodyById.get(id) ?? system.buildBody(id, { deferRoots: true });
+  if (!body || !system.planets.includes(body)) return false;
+  if (save.mode !== 'giant') {
+    if (!save.dir || !body.surfaceRadius && !body.isGasGiant) return false;
+    const axis = new THREE.Vector3().fromArray(save.dir);
+    if (!axis.lengthSq()) return false;
+    const altitude = restoredAltitude(save, body, axis.normalize());
+    if (!window.NMS.teleport(system.planets.indexOf(body), altitude,
+      { dir: save.dir, horizon: save.mode === 'surface' })) return false;
+  } else {
+    const local = new THREE.Vector3();
+    if (!body.isGasGiant || !restoredGiantPosition(save, body, local)) return false;
+    const dir = local.lengthSq() < 1 ? new THREE.Vector3(0, 0, 1) : local.clone().normalize();
+    if (!window.NMS.teleport(system.planets.indexOf(body), 0, { dir: dir.toArray() })) return false;
+    body.localPositionToWorld(local, nav.pos);
+    // Start at rest, facing the nearest exit, including at the origin.
+    lookQuatAt(nav.pos, body.localOffsetToWorld(dir).multiplyScalar(1000).add(nav.pos), nav.quat);
+    ship.shipQuat?.copy(nav.quat);
+  }
   spaceCtl.resetDrive();
   // The ephemeris advances before controls on the next frame. Bind now
   // so the first orbital step cannot carry the planet away from the save.
@@ -3820,7 +3837,7 @@ function continueVoyage() {
   ship.introOffset.set(0, 0, 0);
   universe.system.updateCelestial(celestialClock.hours);
   const sameSystem = save && save.systemId === universe.system.star?.id;
-  const resumed = sameSystem && resumeGiant(save);
+  const resumed = sameSystem && resumeBody(save);
   const index = resumed ? universe.system.planets.indexOf(focusPlanet)
     : sameSystem && universe.system.planets[save.bodyIndex] ? save.bodyIndex : 0;
   if (!resumed) window.NMS.teleport(index, sameSystem ? save.alt : 2.5,
@@ -3836,11 +3853,11 @@ function continueVoyage() {
     ui.showLocation({
       eyebrow: '继续航行 · RESUME',
       title: body.name || universe.system.name,
-      sub: `${resumed ? '云内' : save?.mode === 'surface' ? '低空' : '轨道'} · ${universe.system.name}`,
+      sub: `${resumed && save.mode === 'giant' ? '云内' : save?.mode === 'surface' ? '低空' : '轨道'} · ${universe.system.name}`,
     });
   }
   if (star) setTimeout(() => {
-    if (state === 'space') warpTo(star, save.mode === 'giant' ? save.bodyId : null, null, null, save);
+    if (state === 'space') warpTo(star, save.bodyId ?? null, null, null, save);
   }, 900);
   return lockAttempt;
 }
@@ -4080,7 +4097,7 @@ function flyToPlanet(planet) {
   const fromDir = _v2.copy(startPos).sub(planet.posUniv).normalize();
   // arrive on the sunlit side, offset from straight-in for a nicer reveal
   const targetDir = fromDir.add(sunDir.multiplyScalar(1.1)).normalize();
-  const endPos = planet.posUniv.clone().addScaledVector(targetDir, planet.R * 3.1);
+  const endPos = planet.posUniv.clone().addScaledVector(targetDir, arrivalRadius(planet.type, planet.R, 3.1));
   const lastCenter = planet.posUniv.clone();
   const dur = clamp(startPos.distanceTo(endPos) / 65000 + 1.4, 1.8, 7);
   setState('flyto');
@@ -4905,7 +4922,7 @@ function selectRouteBody(systemSpec, bodyId = null) {
 function blackHoleArrivalDistance(body) {
   return body.type === 'blackHole'
     ? body.accretionRadius * 2.15
-    : body.radius * PLANET_ARRIVAL_FACTOR;
+    : arrivalRadius(body.type, body.radius, PLANET_ARRIVAL_FACTOR);
 }
 
 function shapeBlackHoleApproachDirection(direction, spec) {
@@ -6748,7 +6765,7 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
     ui.endWarpPower();
     ui.showArrival(arrivalDisplayName, universe.system.name, '跃迁抵达');
     // Wait until the warp tween has released its camera and timeline.
-    if (resumeSave?.mode === 'giant') queueMicrotask(() => resumeGiant(resumeSave));
+    if (resumeSave) queueMicrotask(() => resumeBody(resumeSave));
   }, {
     // Continue advecting fog and lighting at cruise until the first destination
     // frame is ready. Release from this same timeline instant on the next tick.
@@ -7946,12 +7963,13 @@ function updateFrame(rafTs) {
   // Sample both ends of this tick in the same frame. Even at G speed
   // a lateral moon can be nearest for most of a giant approach. Keep
   // actual proximity separate for the HUD, collision and braking.
-  const inbound = !arrival && !riftRoute && state === 'space' && spaceCtl.cruise
-    && giantCruiseFrame(universe.planets(), nearest, nav.pos, flightPath.set(0, 0, -1).applyQuaternion(nav.quat));
-  if (inbound) {
-    referenceBody = inbound;
-    referenceBodyPos.copy(inbound.posUniv);
-    referenceBodyFramePrev.copy(inbound.frameOrientation);
+  const encounter = !arrival && !riftRoute && state === 'space'
+    && (giantRingFrame(universe.planets(), nav.pos) || (spaceCtl.cruise &&
+      giantCruiseFrame(universe.planets(), nearest, nav.pos, flightPath.set(0, 0, -1).applyQuaternion(nav.quat))));
+  if (encounter) {
+    referenceBody = encounter;
+    referenceBodyPos.copy(encounter.posUniv);
+    referenceBodyFramePrev.copy(encounter.frameOrientation);
     referenceBodyFrameValid = true;
   }
   const followFrame = !arrival && state === 'space' && referenceBody
@@ -7979,7 +7997,7 @@ function updateFrame(rafTs) {
     if (referenceBodyFrameValid) {
       const lowOrbit = nav.pos.distanceTo(referenceBody.posUniv) - referenceBody.R
         < Math.max(referenceBody.atmoHeight * 1.5, referenceBody.R * 1.05);
-      if (lowOrbit || inbound) {
+      if (lowOrbit || encounter) {
         const dq = _q.copy(referenceBody.frameOrientation).multiply(referenceBodyFramePrev.invert());
         nav.pos.sub(referenceBody.posUniv).applyQuaternion(dq).add(referenceBody.posUniv);
         nav.quat.premultiply(dq);

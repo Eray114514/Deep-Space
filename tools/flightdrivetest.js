@@ -4,7 +4,7 @@ import { DRIVE, brakeStep, stoppingDistance } from '../src/flight-drive.js';
 import { Vector3, Quaternion } from 'three';
 import { liteCloudNoiseTexture } from '../src/cloud/lite-cloud-noise.js';
 import { sampleGiantBank } from '../src/giant-bank.js';
-import { GiantEnvironment, driveClearance, giantCruiseFrame, solidInCorridor, distanceToExit } from '../src/giant-environment.js';
+import { GiantEnvironment, driveClearance, giantCruiseFrame, giantRingFrame, solidInCorridor, distanceToExit } from '../src/giant-environment.js';
 import { SpaceControls, keys } from '../src/controls.js';
 
 const surface = { addEventListener() {}, removeEventListener() {} };
@@ -31,6 +31,16 @@ function near(value, expected, tolerance = 1e-6) {
 const giant = { R: 1694408, isGasGiant: true, posUniv: new Vector3() };
 const direction = new Vector3(0, 0, -1);
 const centre = new Vector3();
+{
+  const ringed = { ...giant, R: 16e6, ringNormalLocal: new Vector3(0, 1, 0),
+    ringSpec: { present: true, innerR: 21e6, outerR: 48e6 },
+    worldPositionToLocal: (p, out) => out.copy(p) };
+  const bodies = [{ R: 8e5 }, ringed];
+  assert.equal(giantRingFrame(bodies, new Vector3(44e6, 250, 0)), ringed);
+  assert.equal(giantRingFrame(bodies, new Vector3(44e6, 81000, 0)), null);
+  assert.equal(giantRingFrame(bodies, new Vector3(20e6, 0, 0)), null);
+  assert.equal(giantRingFrame(bodies, new Vector3(49e6, 0, 0)), null);
+}
 {
   // The G course goes past a nearer moon toward the parent storm. A
   // deliberate turn or approach to the moon keeps the ordinary frame.

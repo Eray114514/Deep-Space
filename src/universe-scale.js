@@ -14,6 +14,9 @@ export const SEED_ORBIT_CAP = 4.2e9;
 
 // This envelope is used for flight / rendering, not the visible cloud top.
 export const GIANT_ATMOSPHERE_RATIO = 0.38;
+// Global pressure and storm positions are angular. Noise, scattering and
+// lightning near the observer use a fixed physical reference length.
+export const WEATHER_LENGTH = 1600000;
 export const LIGHT_FADE_WIDTH = 3e9;
 export const DISK_FADE_WIDTH = 2.5e9;
 export const DEFAULT_FADE_END = 9e9;
@@ -24,9 +27,37 @@ export function lightFadeEnd(spec) {
   return Math.max(DEFAULT_FADE_END, (spec.orbitalExtent ?? 0) + 2 * DISK_FADE_WIDTH);
 }
 
-// No reprojection by default. Change only after drive, arrival and save
-// migration are ready. A profile is applied once, AFTER authored tuning.
-export const ACTIVE_SCALE = null;
+// Applied after authored tuning, before the ephemeris and star map diverge.
+export function giantFactor(type) {
+  return type === 'gasGiant' ? 10 : type === 'iceGiant' ? 8.5 : 1;
+}
+
+export const ACTIVE_SCALE = Object.freeze({
+  stellarFactor: 1, orbitFactor: 1, clearance: 100000, preserveSpeed: true,
+  radiusFor(body, spec) {
+    if (!body.isMoon) return body.radius * giantFactor(body.type);
+    const parent = spec.bodies.find(p => p.bodyId === body.parentId);
+    return body.radius * (giantFactor(parent?.type) > 1 ? 9 : 1);
+  },
+});
+
+// Arrive above the highest bank and inside the innermost ring. Leave
+// enough room for a manual descent at 32 km/s even on a small ice giant.
+export function arrivalRadius(type, radius, factor) {
+  return giantFactor(type) > 1 ? radius + Math.min(.24 * radius, 850000) : factor * radius;
+}
+
+// A nearby star can be closer than the host at the outermost orbit.
+// Only retain a local encounter, never the entire orbital envelope.
+export function inBodyEncounter(system, position) {
+  for (const frame of system.frames.values()) {
+    const body = frame.spec;
+    const reach = Math.max((body.satelliteExtent ?? outerRadius(body)) + 150000,
+      (giantFactor(body.type) > 1 ? 5 : 2.1) * body.radius);
+    if (frame.position.distanceToSquared(position) < reach * reach) return true;
+  }
+  return false;
+}
 
 export function outerRadius(body) {
   return body.ringSystem?.present ? body.radius * body.ringSystem.outerRadiusRatio : body.radius;
@@ -52,7 +83,8 @@ function moveOrbit(body, radius, preserveSpeed) {
 }
 
 export function projectSystemScale(spec, profile) {
-  if (!profile || spec.isBlackHoleSystem) return spec;
+  // Isolated material previews can supply a body without an ephemeris.
+  if (!profile || spec.isBlackHoleSystem || !spec.stars?.length) return spec;
   const { radiusFor, stellarFactor, orbitFactor, clearance, portAltitudes } = profile;
   const stars = spec.stars.map(star => ({ ...star,
     radiusRender: star.radiusRender * (star.spectral === 'D' ? 1 : stellarFactor) }));
@@ -85,6 +117,9 @@ export function projectSystemScale(spec, profile) {
         (extent + clearance + moon.radius) / (1 - orbit.eccentricity)), profile.preserveSpeed);
       extent = Math.max(extent, orbit.renderRadius * (1 + orbit.eccentricity) + moon.radius);
     }
+    // Keep ownership throughout a trip from the outer moons to the
+    // parent, including empty space between individual encounters.
+    planet.satelliteExtent = extent;
     const orbit = planet.orbit;
     moveOrbit(planet, Math.max(orbit.renderRadius * orbitFactor,
       (edge + clearance + extent) / (1 - orbit.eccentricity)), profile.preserveSpeed);

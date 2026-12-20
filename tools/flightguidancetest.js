@@ -54,6 +54,12 @@ for (const hz of [10, 30, 60, 120]) {
       const elapsed = frames / hz;
       assert.ok(Math.abs(elapsed - expected) < .4, JSON.stringify({ hz, radius, impact, expected, elapsed }));
       assert.ok(Math.abs(eta - elapsed) < 1, JSON.stringify({ eta, elapsed }));
+      while (nav.pos.z > -half - DRIVE.bank + DRIVE.cruiseLimit * dt) {
+        ctl.update(dt);
+        assert.ok(ctl.speed <= DRIVE.cruiseLimit + 1, 'accelerated into outbound clouds');
+      }
+      for (let i = 0; i < hz; i++) ctl.update(dt);
+      assert.ok(ctl.speed > DRIVE.cruiseLimit, 'failed to release after outbound clouds');
     }
   }
 

@@ -16,7 +16,7 @@ import { buildCivilizationSites, civilizationSitesForSystem } from './civilizati
 import { ArtificialHabitat, createCivilizationVisual, disposeCivilizationVisual } from './artificial-sites.js';
 import { portEntriesFor } from './station/registry.js';
 import { applySystemBodyTuning } from './world-config.js';
-import { lightFadeEnd, DISK_FADE_WIDTH, LIGHT_FADE_WIDTH } from './universe-scale.js';
+import { lightFadeEnd, DISK_FADE_WIDTH, LIGHT_FADE_WIDTH, inBodyEncounter } from './universe-scale.js';
 import { adaptedStellarRgb, buildStellarLightField, moveStellarLightField, referenceStellarTemperature } from './stellar-radiometry.js';
 import { SpaceRadiance } from './space-radiance.js';
 import { buildStarflowGeometry, makeStarflowBackdropMaterial, makeStarflowStarMaterial } from './starflow.js';
@@ -421,7 +421,8 @@ export class Universe {
         if (d < bestD) { bestD = d; best = s; }
       }
       const curD = camPos.distanceTo(this.system.star.pos);
-      if (best && best.id !== this.system.star.id && bestD < APPROACH_DIST && bestD < curD * 0.75) {
+      if (best && best.id !== this.system.star.id && bestD < APPROACH_DIST && bestD < curD * 0.75
+          && !inBodyEncounter(this.system, camPos)) {
         this.setSystem(best, true);
       }
     }

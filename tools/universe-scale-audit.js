@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { generateSystemSpec, TIME_SCALE } from '../src/astronomy.js';
 import { CELL, GalaxyCatalog, HOME_SYSTEM_ID } from '../src/galaxy-layout.js';
 import { ACTIVE_GALAXY_ID as galaxyId, applySystemBodyTuning, getGalaxyConfig, resolveBodyTuning } from '../src/world-config.js';
-import { DEFAULT_FADE_END, LIGHT_FADE_WIDTH, lightFadeEnd, outerRadius, SEED_ORBIT_CAP, stellarExtent } from '../src/universe-scale.js';
+import { ACTIVE_SCALE, DEFAULT_FADE_END, LIGHT_FADE_WIDTH, lightFadeEnd, outerRadius, SEED_ORBIT_CAP, stellarExtent } from '../src/universe-scale.js';
 import { PORTS } from '../src/station/registry.js';
 import { DRIVE, planGiantTransit } from '../src/flight-drive.js';
 
@@ -15,20 +15,17 @@ const near = b => b.orbit.renderRadius * (1 - b.orbit.eccentricity);
 const far = b => b.orbit.renderRadius * (1 + b.orbit.eccentricity);
 const sitesFor = systemId => PORTS.map(p => p.site).filter(s => s.systemId === systemId);
 
-// Comparison points, not defaults. Keep authored worlds distinct from random
-// rocky planets, and scale the nearest orbit separately from the stellar disk.
+// The giant-only profile now ships. The other profiles are stress tests.
 export function candidate(systemId, { layout = true, giantsOnly = false } = {}) {
+  if (giantsOnly) return ACTIVE_SCALE;
   const portAltitudes = new Map();
   for (const site of sitesFor(systemId)) {
     portAltitudes.set(site.bodyId, Math.max(site.altitude, portAltitudes.get(site.bodyId) ?? 0));
   }
   return {
-    stellarFactor: giantsOnly ? 1 : 7, orbitFactor: giantsOnly ? 1 : layout ? 7 : null,
-    clearance: 100000, portAltitudes, preserveSpeed: giantsOnly,
-    radiusFor(body, spec) {
-      if (giantsOnly && !giant(body.isMoon ? spec.bodies.find(p => p.bodyId === body.parentId) : body)) {
-        return body.radius;
-      }
+    stellarFactor: 7, orbitFactor: layout ? 7 : null,
+    clearance: 100000, portAltitudes, preserveSpeed: false,
+    radiusFor(body) {
       if (body.isMoon) return body.radius * 9;
       if (body.type === 'gasGiant') return body.radius * 10;
       if (body.type === 'iceGiant') return body.radius * 8.5;
@@ -109,6 +106,7 @@ function measure(spec, report) {
 
 export function auditScale() {
   const catalog = new GalaxyCatalog(seed);
+  // Keep the original report keys for comparison to phase one.
   const variants = { current: () => null, radiiOnly: id => candidate(id, { layout: false }),
     giantsFirst: id => candidate(id, { giantsOnly: true }), repacked: candidate };
   const reports = {};
@@ -165,6 +163,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       'beyond full light (legacy / projected):', report.beyondLegacyLight.length, report.beyondLight.length,
       'system envelopes:', report.interSystem);
   }
-  console.table(data.repacked.transits);
+  console.table(data.giantsFirst.transits);
   console.log(dir + '/audit.json');
 }

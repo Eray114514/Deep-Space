@@ -6,7 +6,8 @@ import { resolveSystemChromePath } from './browser.js';
 // node tools/giant-flight.js [--ice] [--renderer webgl] [--flight|--brake|--manual] [--impact 0.6]
 // --bench [--fsr quality] [--rounds 3] takes stationary GPU timestamps separately from flight timings.
 // --depths captures a frozen descent and a deterministic discharge. --night starts on the dark side.
-// --hold stops and restarts a central flight. --diagnose uses both RAF stamps and elapsed time.
+// --flight uses G + Shift across the expanded system. --hold stops and restarts a central flight.
+// --diagnose uses both RAF stamps and elapsed time.
 // --gc and --allocations are intrusive profiling options, not normal frame-rate measurements.
 // --banks for the eye and layered sky, --voyage --hud for six manual legs.
 // --crossing for the full sun-shadow-sun passage on the gas giant.
@@ -700,6 +701,7 @@ try {
     });
     await page.keyboard.press('KeyG');
     await page.waitForFunction('NMS._internals.spaceCtl.cruise', null, { timeout: 5000 });
+    await page.keyboard.down('ShiftLeft');
     console.log('G engaged', Math.round(await page.evaluate(() => performance.now())));
     // Optional main-thread trace. Keep the peaks and GC attribution only,
     // never write a large Chrome trace or enable tracing in ordinary runs.
@@ -730,6 +732,7 @@ try {
       let last = t0, prevCount = first, maxGap = 0, worstHeight = 0;
       let minR = Infinity, maxStep = 0, maxTurn = 0, maxSpeed = 0, maxDrift = 0;
       let switched = false, crossing = null, outbound = null;
+      let entered = null, transitSeconds = null, previousSpeed = ctl.speed;
       const tasks = [];
       const observer = new PerformanceObserver(list => {
         for (const e of list.getEntries()) tasks.push([(e.startTime - t0) * .001, e.duration]);
@@ -805,6 +808,14 @@ try {
         }
         const along = cur.dot(dir) / p.R;
         const step = prev.distanceTo(cur);
+        // One simulation tick advances at most 100 ms. Use the actual
+        // velocity band, including the deep-space run in and out.
+        if (step > Math.max(4000, .101 * Math.max(previousSpeed, ctl.speed))) {
+          throw Error('Unexpected displacement ' + JSON.stringify({ step, previousSpeed, speed: ctl.speed, dt }));
+        }
+        previousSpeed = ctl.speed;
+        if (ratio <= 1 && entered === null) entered = dt;
+        if (ratio > 1 && entered !== null && transitSeconds === null) transitSeconds = dt - entered;
         maxStep = Math.max(step, maxStep);
         maxTurn = Math.max(cam.angleTo(camera.quaternion), maxTurn);
         maxSpeed = Math.max(ctl.speed, maxSpeed);
@@ -871,7 +882,7 @@ try {
         for (const e of idle) e[0] = (e[0] - t0) * .001;
         window.slowIdle = idle;
       }
-      return { seconds: (last - t0) * 0.001, frames: count() - first, samples: gaps.length, maxGap, worstHeight, wall,
+      return { seconds: (last - t0) * 0.001, transitSeconds, frames: count() - first, samples: gaps.length, maxGap, worstHeight, wall,
         p50: gaps[Math.floor(gaps.length * .50)], p95: gaps[Math.floor(gaps.length * .95)], p99: gaps[Math.floor(gaps.length * .99)],
         over50: stalls.length, over100: gaps.filter(g => g > 100).length, minR, maxStep, maxTurn, maxDrift, maxSpeed, crossing, outbound, peakUpload, spool, tasks, path, stalls, cadence, longFrames };
     }, { brake, descent });
@@ -987,6 +998,7 @@ try {
       await shot('eta');
     }
     const result = await monitor;
+    await page.keyboard.up('ShiftLeft');
     if (descent) result.draws = await page.evaluate(() => window.giantDraws);
     if (cdp) {
       const done = new Promise(resolve => cdp.once('Tracing.tracingComplete', resolve));
@@ -1020,7 +1032,7 @@ try {
         throw Error('Storm registration failed ' + JSON.stringify(hits));
       }
     }
-    if (result.maxStep > 4000 || result.maxTurn > 0.25 || result.maxSpeed < 20000
+    if (result.maxTurn > 0.25 || result.maxSpeed < 20000 || (!descent && !result.transitSeconds)
         || (!brake && !descent && (Math.abs(result.minR - impact) > .003 || result.maxDrift > .01))) {
       throw Error('Unexpected motion discontinuity');
     }

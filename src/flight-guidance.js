@@ -43,6 +43,7 @@ export class FlightCourse {
     this.solid = this.entry = this.exit = this.ring = Infinity;
     this.solidName = this.giantName = this.reason = '';
     this.giantRadius = 0;
+    this.departure = 0;
     this.port = false;
   }
 
@@ -75,7 +76,13 @@ export class FlightCourse {
     const h2 = radius ** 2 - (offset.lengthSq() - along ** 2);
     if (h2 < 0) return;
     const half = Math.sqrt(h2);
-    if (along + half <= 0 || along - half >= this.entry) return;
+    if (along + half <= 0) {
+      // An outward chord can still be in the upper banks. Keep the final
+      // seconds of the reveal at cloud speed on both sides of the datum.
+      this.departure = Math.max(this.departure, along + half + bank);
+      return;
+    }
+    if (along - half >= this.entry) return;
     this.entry = along - half;
     this.exit = along + half;
     this.giantRadius = radius;
@@ -121,6 +128,11 @@ export class FlightCourse {
         limit = cap;
         reason = remaining > 0 ? '云顶进近' : cap > cruiseLimit ? '深层穿越' : '云层';
       }
+    }
+    if (limit > cruiseLimit && (travel < this.departure ||
+        (travel > this.exit && travel < this.exit + bank))) {
+      limit = cruiseLimit;
+      reason = '破云';
     }
     const room = this.solid - travel - (this.port ? 8500 : DRIVE.takeover);
     const approach = room > 600000 ? approachLimit(room - 600000)
