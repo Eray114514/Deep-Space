@@ -32,9 +32,16 @@ export function giantFactor(type) {
   return type === 'gasGiant' ? 10 : type === 'iceGiant' ? 8.5 : 1;
 }
 
+// Restrict the comparison fixture to the local game server. Projecting
+// here also moves the moon, its ephemeris and the system map together.
+const trialRadius = globalThis.__NMS_DEV_SERVER__ &&
+  Number(new URLSearchParams(globalThis.location?.search).get('rheaKm'));
+
 export const ACTIVE_SCALE = Object.freeze({
   stellarFactor: 1, orbitFactor: 1, clearance: 100000, preserveSpeed: true,
   radiusFor(body, spec) {
+    if (trialRadius && spec.systemId === '0,0,0' && body.bodyId === 'planet-0'
+        && [1200, 2400, 3000, 4500].includes(trialRadius)) return trialRadius * 1000;
     if (!body.isMoon) return body.radius * giantFactor(body.type);
     const parent = spec.bodies.find(p => p.bodyId === body.parentId);
     return body.radius * (giantFactor(parent?.type) > 1 ? 9 : 1);
