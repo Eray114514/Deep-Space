@@ -1,4 +1,5 @@
-// node tools/rhea-scale-study.js [1200 2500] [--clear] [--paired] [--stills] [--views=disk,ground] [--continuous]
+// node tools/rhea-scale-study.js [1200 2500] [--clear] [--paired] [--stills] [--views=disk,ground]
+//   [--continuous] [--qhd] [--timings] [--profile]
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { startServer } from './server.js';
@@ -12,7 +13,8 @@ const clear = args.includes('--clear');
 const paired = args.includes('--paired');
 const only = args.find(arg => arg.startsWith('--views='))?.slice(8).split(',');
 const continuous = args.includes('--continuous');
-const root = 'test-results/universe-scale/rhea' + (continuous ? '-continuous' : '') + (paired ? '-paired' : '') + (clear ? '-clear' : '') + (only ? '-' + only.join('-') : '');
+const qhd = args.includes('--qhd');
+const root = 'test-results/universe-scale/rhea' + (continuous ? '-continuous' : '') + (qhd ? '-qhd' : '') + (paired ? '-paired' : '') + (clear ? '-clear' : '') + (only ? '-' + only.join('-') : '');
 const { server, port } = await startServer(0);
 const browser = await launchWebGPUHardwareBrowser();
 const views = [
@@ -27,7 +29,7 @@ const views = [
 async function study(radius) {
   const out = root + '/' + radius;
   await mkdir(out, { recursive: true });
-  const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+  const page = await browser.newPage({ viewport: qhd ? { width: 2560, height: 1440 } : { width: 1600, height: 900 } });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => {
@@ -95,6 +97,10 @@ async function study(radius) {
         }
       }
       console.table(report.flight.bands);
+      if (args.includes('--timings')) {
+        report.cpu = await page.evaluate(() => NMS.stats());
+        report.gpu = await page.evaluate(measurePasses, 3500);
+      }
       await writeFile(out + '/report.json', JSON.stringify(report, null, 2));
       await page.screenshot({ path: out + '/surface.jpg', type: 'jpeg', quality: 95 });
       assert.deepEqual(errors, []);
@@ -160,9 +166,27 @@ async function continuousFlight(site) {
   const { framePacer } = NMS._internals.nodePipeline;
   const p = NMS._planet(0), tick = () => new Promise(requestAnimationFrame);
   const samples = [], spikes = [], bands = [];
+  const pipeline = NMS._internals.nodePipeline;
+  const submit = pipeline.submitFrame;
+  let submissions = [], uploadPeak = 0;
+  pipeline.submitFrame = function(...args) {
+    const start = performance.now();
+    try { return submit.apply(this, args); }
+    finally {
+      submissions.push(performance.now() - start);
+      uploadPeak = Math.max(uploadPeak, this.world.uploadBytes || 0);
+    }
+  };
   const resources = [];
   let altitude = 400000;
   if (site.trace) {
+    const queue = GPUQueue.prototype;
+    const copy = queue.copyExternalImageToTexture;
+    queue.copyExternalImageToTexture = function(source, dst, size) {
+      resources.push({ altitude, frame: NMS.frame(), key: 'image', label: dst.texture.label,
+        width: dst.texture.width, height: dst.texture.height, url: source.source.src?.slice(0, 110) });
+      return copy.call(this, source, dst, size);
+    };
     // Test page only. Correlate first-use pipelines and large texture
     // transfers with the completed-frame gaps, without blocking the GPU.
     for (const [proto, key] of [[GPUDevice.prototype, 'createRenderPipeline'],
@@ -190,6 +214,8 @@ async function continuousFlight(site) {
   for (let i = 1; i < anchors.length; i++) {
     const [a, high, from] = anchors[i - 1], [b, low, to] = anchors[i];
     const start = now, first = count, gaps = [];
+    submissions = [];
+    uploadPeak = 0;
     let t;
     do {
       now = await tick();
@@ -215,11 +241,16 @@ async function continuousFlight(site) {
       }
     } while (t < 1);
     gaps.sort((a, b) => a - b);
+    submissions.sort((a, b) => a - b);
     const { terrain, water } = samples.at(-1);
     bands.push({ high, low, fps: Math.round(1000 * (count - first) / (now - start)),
-      p95: gaps[Math.floor(gaps.length * .95)], max: gaps.at(-1), over50: gaps.filter(g => g > 50).length,
+      p95: gaps[Math.floor(gaps.length * .95)], p99: gaps[Math.floor(gaps.length * .99)],
+      submitMedian: submissions[Math.floor(submissions.length * .5)],
+      submitP95: submissions[Math.floor(submissions.length * .95)], uploadPeak,
+      max: gaps.at(-1), over50: gaps.filter(g => g > 50).length,
       terrain: terrain.chunks, water: water?.chunks, visible: terrain.visible, pending: terrain.pending });
   }
+  pipeline.submitFrame = submit;
   return { bands, samples, spikes, resources, end: performance.now() };
 }
 

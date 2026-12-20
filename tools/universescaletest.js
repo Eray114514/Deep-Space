@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
-import { Vector3 } from 'three';
-import { BodyFrame, generateSystemSpec } from '../src/astronomy.js';
+import { Quaternion, Vector3 } from 'three';
+import { BodyFrame, generateSystemSpec, orientationAt } from '../src/astronomy.js';
+import { arrivalOffset, arrivalOptions, coordinateAxis, resolveStorm } from '../src/arrival-target.js';
+import { buildCivilizationSites } from '../src/civilization.js';
+import { GiantWeather } from '../src/giant-weather.js';
 import { Universe } from '../src/galaxy.js';
 import { CELL, flightCatalog, GalaxyCatalog, HOME_SYSTEM_ID, SYSTEM_ENTRY, SYSTEM_SPACING } from '../src/galaxy-layout.js';
 import { applySystemBodyTuning, getGalaxyConfig, resolveBodyTuning } from '../src/world-config.js';
@@ -12,6 +15,42 @@ import { auditScale, candidate } from './universe-scale-audit.js';
 const galaxy = getGalaxyConfig();
 const catalog = new GalaxyCatalog(galaxy.seed);
 const close = (a, b) => assert.ok(Math.abs(a - b) <= 1e-8 * Math.max(1, b), a + ' vs ' + b);
+
+// Check every populated landing anchor at a different epoch. Streaming
+// can leave the destination visual unbuilt at the time of route selection.
+{
+  const sites = buildCivilizationSites(galaxy.seed, catalog);
+  let count = 0;
+  for (const site of sites.filter(s => s.landingZone.enabled)) {
+    const system = generateSystemSpec(galaxy.seed, catalog.getSystem(site.systemId));
+    const spec = system.bodies.find(b => b.bodyId === site.bodyId);
+    const options = arrivalOptions(spec, site.systemId, sites, []);
+    const preset = options.find(o => o.kind === 'site');
+    const p = { R: spec.radius, isGasGiant: site.anchor === 'upper-atmosphere',
+      atmoHeight: 125000, orientationAt: t => orientationAt(spec, t, new Quaternion()) };
+    const time = ++count * 1234.125;
+    const delta = arrivalOffset(p, preset, null, [], time);
+    assert.ok(delta.length() > p.R + 10000);
+    const local = delta.normalize().applyQuaternion(p.orientationAt(time).invert());
+    close(local.dot(new Vector3(...site.landingZone.normal).normalize()), 1);
+  }
+  assert.ok(count > 1);
+  assert.ok(coordinateAxis(0, -180).distanceTo(coordinateAxis(0, 180)) < 1e-12);
+  assert.equal(coordinateAxis(91, 0), null);
+  assert.equal(coordinateAxis(0, NaN), null);
+  assert.equal(coordinateAxis(0, 181), null);
+  const weather = new GiantWeather('navigation', false, 150);
+  const planet = { R: 2e7, isGasGiant: true, environment: { weather },
+    orientationAt: t => new Quaternion().setFromAxisAngle(new Vector3(0,1,0), t*.15),
+    sunDirWorld: new Vector3(1,0,0) };
+  for (const t of [0, .1, 200, 1e6]) {
+    const index = resolveStorm(planet, t);
+    const end = arrivalOffset(planet, { kind: 'dayStorm', index }, null, [], t);
+    weather.setTime(t);
+    close(end.normalize().dot(weather.storms[index].axis.clone().applyQuaternion(planet.orientationAt(t))), 1);
+  }
+  console.log('Navigation anchors:', count, 'sites, coordinate limits and moving storms');
+}
 for (const systemId of [HOME_SYSTEM_ID, 'MW-0002', 'MW-0516']) {
   const raw = generateSystemSpec(galaxy.seed, catalog.getSystem(systemId));
   const resolve = bodyId => resolveBodyTuning({ galaxyId: galaxy.id, seed: galaxy.seed, systemId, bodyId });
@@ -101,6 +140,8 @@ for (const star of catalog.records) {
 assert.ok(living.every(n => n > 0) && living[1] > living.reduce((a,b) => a+b) / 2);
 assert.ok(living[4] < living[3]);
 close(surfaceGravity(2500000, false, 'lush'), 1);
+close(surfaceGravity(16944000, false, 'gasGiant') * 9.81, 21.5);
+close(surfaceGravity(7000000, false, 'iceGiant') * 9.81, 12.5);
 assert.ok(surfaceGravity(1400000, false, 'lush') < 1);
 assert.ok(surfaceGravity(4500000, false, 'lush') > 1.5);
 assert.ok(surfaceGravity(5500000, false, 'lush') <= 1.8);

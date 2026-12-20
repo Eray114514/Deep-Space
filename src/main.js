@@ -75,6 +75,7 @@ import { pad as padState } from './pad-state.js';
 import { readSave, writeSave, describeSave, restoredGiantPosition, restoredAltitude, SAVES_ENABLED } from './game-save.js';
 import { arrivalRadius, frameGiantArrival } from './universe-scale.js';
 import { approachObstacles, approachPath, revealOffset } from './planet-approach.js';
+import { arrivalOffset, resolveStorm } from './arrival-target.js';
 import { gamePrefs, tutorialHintsEnabled } from './game-prefs.js';
 import { clamp, lerp, smoothstep } from './noise.js';
 import { makeWord } from './names.js';
@@ -2768,10 +2769,18 @@ starMap = new StarMap({
   getState: () => state,
   getTime: () => celestialClock.hours,
   onRequestClose: () => closeStarMap(),
-  onWarpTarget: (star, bodyId = null) => {
+  onWarpTarget: (star, bodyId = null, destination = null) => {
     closeStarMap(false);
     if (star.id === universe.system.star.id) {
-      const target = universe.system.bodyById.get(bodyId);
+      const system = universe.system;
+      let target = system.bodyById.get(bodyId);
+      if (!target && bodyId) {
+        target = system.buildBody(bodyId, { deferRoots: true });
+        if (target && !target.isBlackHole) {
+          target.group.visible = false;
+          deferredSystemWarmQueue.push({ system, body: target });
+        }
+      }
       if (target) {
         if (target.isBlackHole) {
           approachBlackHole(target);
@@ -2779,12 +2788,11 @@ starMap = new StarMap({
         }
         focusPlanet = target;
         spaceCtl.focus = target;
-        flyToPlanet(target);
-        ui.setHint(`自动导航 · ${target.name}`, true);
+        flyToPlanet(target, destination);
       }
       return;
     }
-    setPendingRoute(star, bodyId);
+    setPendingRoute(star, bodyId, destination);
   },
 });
 const walkDial = document.getElementById('walk-dial');
@@ -3993,7 +4001,7 @@ let landedRequireKeyRelease = false;
 let takeoffEngineBoost = 0;
 let recallInFlight = false;
 
-function setState(s) {
+function setState(s, keepView = false) {
   if (s === 'space') {
     spaceCtl.clearTransientInput();
     berthPromptUntil = 0;
@@ -4032,8 +4040,8 @@ function setState(s) {
   walkDial?.setActive(s === 'walk');
   if (s === 'walk') dialAcc = 1;
   // Landing, parked cockpit/chase, cabin walk, warp and takeoff all preserve
-  // whichever camera mode the pilot chose; only star-map fly-to forces chase.
-  if (s === 'flyto') shipView.forceChase();
+  // whichever camera mode the pilot chose. A scripted berth may still need chase.
+  if (s === 'flyto' && !keepView) shipView.forceChase();
   ui.setCockpitView(shipView.isCockpit());
   if (s === 'walk') ui.setHudMode('walk');
   else if (s === 'skydive') ui.setHudMode('skydive');
@@ -4091,27 +4099,75 @@ function setState(s) {
 }
 
 // ---- actions ------------------------------------------------------------------
-function flyToPlanet(planet) {
+function flyToPlanet(planet, destination = null) {
   if (state !== 'space') return;
+  // After a moon reveal, even its parent may still be hidden. Respect
+  // atomic material publication, but do not fly to an invisible group.
+  if (!planet.group.visible) {
+    const system = universe.system;
+    const i = deferredSystemWarmQueue.findIndex(e => e.system === system && e.body === planet);
+    if (i > 0) deferredSystemWarmQueue.unshift(deferredSystemWarmQueue.splice(i, 1)[0]);
+    systemBuildResumeAt = 0;
+    const deadline = performance.now() + 20000;
+    const ready = () => planet.group.visible || system !== universe.system ||
+      deferredWorldPublication?.state === 'build-failed' || performance.now() >= deadline;
+    nav.vel.set(0, 0, 0);
+    setState('flyto', true);
+    ui.setHint(`正在准备 · ${planet.name}　<b>Esc</b> 中止`, true);
+    addTween(.001, () => {}, () => {
+      setState('space');
+      if (system !== universe.system) return;
+      if (planet.group.visible) flyToPlanet(planet, destination);
+      else ui.setHint('目的地尚未就绪，请稍后重新导航', false);
+    }, { timeLimit: () => ready() ? Infinity : 0 });
+    return;
+  }
   const start = nav.pos.clone().sub(planet.posUniv);
   const startQuat = nav.quat.clone();
   const distance = blackHoleArrivalDistance(planet.spec);
   const dur = clamp(2.4 + Math.log1p(start.length() / distance), 2.4, 9);
-  const obstacles = approachObstacles(universe.system, planet.spec, dur * celestialClock.scale / 3600);
+  const lead = dur * celestialClock.scale / 3600;
+  const obstacles = approachObstacles(universe.system, planet.spec, lead);
   const light = planet.sunDirWorld;
   const preferred = start.clone().normalize().addScaledVector(light, 1.1).normalize();
-  const end = revealOffset(planet, preferred, light, distance, obstacles, BASE_FOV + shipView.fovOffset(), camera.aspect);
-  obstacles.push({ center: new THREE.Vector3(), radius: planet.R + Math.max(30000, planet.atmoHeight || 0) });
+  if (destination?.kind === 'dayStorm') {
+    destination = { ...destination, index: resolveStorm(planet, celestialClock.hours + lead) };
+  }
+  const resolve = hours => arrivalOffset(planet, destination, preferred, universe.system.ports, hours);
+  const end = destination ? resolve(celestialClock.hours + lead)
+    : revealOffset(planet, preferred, light, distance, obstacles, BASE_FOV + shipView.fovOffset(), camera.aspect);
+  if (!end || !Number.isFinite(end.length()) || end.length() <= planet.R) {
+    ui.setHint('目的地暂不可用，请在星图重新选择', false);
+    return;
+  }
+  const shell = planet.R + Math.max(30000, planet.atmoHeight || 0);
+  obstacles.push({ center: new THREE.Vector3(), radius: Math.min(shell, end.length() - 1000) });
   const path = approachPath(start, end, obstacles);
   if (!path) {
     ui.setHint('当前航路受阻，请调整位置后重试', false);
     return;
   }
-  setState('flyto');
+  setState('flyto', true);
+  ui.setHint(`自动导航 · ${planet.name}${destination ? ' · ' + destination.label : ''}　<b>Esc</b> 中止`, true);
   nav.vel.set(0, 0, 0);
   addTween(dur, (k) => {
-    path(easeInOut(k), nav.pos).add(planet.posUniv);
-    lookQuatAt(nav.pos, planet.posUniv, _q);
+    path(easeInOut(k), nav.pos);
+    if (destination && k > .7) {
+      const update = resolve(celestialClock.hours + lead * (1 - k));
+      if (update) nav.pos.addScaledVector(update.sub(end), smoothstep(.7, 1, k));
+    }
+    nav.pos.add(planet.posUniv);
+    if (destination?.kind === 'low' && k > .45) {
+      // Bring the limb into frame without pitching below the tangent
+      // until the pilot has a clear sense of the horizon.
+      const up = nav.pos.clone().sub(planet.posUniv).normalize();
+      const tangent = light.clone().negate().projectOnPlane(up);
+      if (tangent.lengthSq() < 1e-6) tangent.set(0, 0, 1).projectOnPlane(up);
+      const pitch = Math.acos(planet.R / end.length()) + .095;
+      const aim = tangent.normalize().multiplyScalar(Math.cos(pitch)).addScaledVector(up, -Math.sin(pitch));
+      const horizon = lookQuatAt(nav.pos, aim.add(nav.pos), new THREE.Quaternion(), up);
+      lookQuatAt(nav.pos, planet.posUniv, _q).slerp(horizon, smoothstep(.45, 1, k));
+    } else lookQuatAt(nav.pos, planet.posUniv, _q);
     nav.quat.copy(startQuat).slerp(_q, Math.min(1, k * 2.4));
   }, () => setState('space'));
 }
@@ -5015,9 +5071,10 @@ function formatRouteDistance(distance) {
   return `${Math.round(distance)} m`;
 }
 
-function setPendingRoute(star, bodyId = null) {
+function setPendingRoute(star, bodyId = null, destination = null) {
   clearPendingRoute(false);
   const target = routeArrival(star, bodyId);
+  if (destination) target.destination = destination;
   pendingRoute = { star, bodyId: target.bodyId };
   pendingRoute.target = target;
   const label = target.bodyName ? `${target.bodyName} · ${generateSystemSpec(SEED, star).name}`
@@ -6770,6 +6827,14 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
     ui.showArrival(arrivalDisplayName, universe.system.name, '跃迁抵达');
     // Wait until the warp tween has released its camera and timeline.
     if (resumeSave) queueMicrotask(() => resumeBody(resumeSave));
+    else if (preparedArrival?.destination && arrivalSpec) {
+      const planet = arrivedSys.bodyById.get(arrivalSpec.bodyId);
+      queueMicrotask(() => {
+        if (planet && arrivedSys === universe.system && state === 'space') {
+          flyToPlanet(planet, preparedArrival.destination);
+        }
+      });
+    }
   }, {
     // Continue advecting fog and lighting at cruise until the first destination
     // frame is ready. Release from this same timeline instant on the next tick.

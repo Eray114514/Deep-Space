@@ -9,6 +9,14 @@ export const GIANT_VORTICES = 8;
 export const POLAR_SPIN = .93;
 const TAU = Math.PI * 2;
 
+export function stormAxisAt(v, hours, out = new Vector3(), east = null) {
+  const lon = v.longitude + (hours * v.drift) % TAU;
+  const lat = v.latitude + .007 * Math.sin(v.phase + hours * .008);
+  const c = Math.cos(lon), s = Math.sin(lon), r = Math.cos(lat);
+  east?.set(-s, 0, c);
+  return out.set(c * r, Math.sin(lat), s * r);
+}
+
 function vortex(rng, index, hemisphere, ice, origin) {
   const polar = index >= 6;
   const sign = index % 2 ? -hemisphere : hemisphere;
@@ -68,11 +76,7 @@ export class GiantWeather {
     const b = (hours * .019) % TAU;
     this.drift.set(Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b));
     for (const v of this.storms) {
-      const lon = v.longitude + (hours * v.drift) % TAU;
-      const lat = v.latitude + .007 * Math.sin(v.phase + hours * .008);
-      const c = Math.cos(lon), s = Math.sin(lon), r = Math.cos(lat);
-      v.axis.set(c * r, Math.sin(lat), s * r);
-      v.east.set(-s, 0, c);
+      stormAxisAt(v, hours, v.axis, v.east);
       v.north.crossVectors(v.east, v.axis);
       // The large anticyclones persist. Smaller eddies wax and wane.
       const k = .5 + .5 * Math.cos(v.phase + hours * TAU / v.period);

@@ -9,6 +9,9 @@ import { makeRng } from './rng.js';
 import { generateSystemSpec } from './astronomy.js';
 import { generateCelestialNames } from './names.js';
 import { SystemView } from './sysview.js';
+import { arrivalOptions } from './arrival-target.js';
+import { surfaceGravity } from './universe-scale.js';
+import { portEntriesFor } from './station/registry.js';
 import { buildGalaxyBackdrop, CELL, GALAXY_LAYOUT_VERSION, GALAXY_RADIUS_CELLS } from './galaxy-layout.js';
 import { applySystemBodyTuning } from './world-config.js';
 import { registerPadSurface } from './pad-state.js';
@@ -126,9 +129,8 @@ function bodyProfile(body, survey) {
   }
   const rand = makeRng(body.seed + ':ui-profile');
   const giant = body.type === 'gasGiant' || body.type === 'iceGiant';
-  const gravity = giant
-    ? (0.9 + (body.radius / 850000) * 1.35).toFixed(2)
-    : (0.48 + Math.min(1.12, body.radius / 310_000) + rand() * 0.18).toFixed(2);
+  const gravity = surfaceGravity(body.radius, body.isMoon, body.type).toFixed(2);
+  if (!giant) rand(); // Preserve the seeded survey fields after the old gravity draw.
   const k = body.equilibriumK ?? 250;
   const tempLabel = k > 620 ? '极端高温' : k > 350 ? '炎热' : k >= 235 && k <= 330 ? '温和' : k > 190 ? '寒冷' : '严寒';
   const atmosphere = body.atmosphere?.composition
@@ -654,6 +656,14 @@ export class StarMap {
               <div class="detailRow"><span>植物</span><span id="sm-detailFlora">—</span></div>
               <div class="detailRow"><span>水</span><span id="sm-detailWater">—</span></div>
             </div>
+            <div class="arrivalPicker" hidden>
+              <label>抵达位置<select id="sm-arrival" aria-label="抵达位置"></select></label>
+              <div class="arrivalCoords" hidden>
+                <label>北纬<input type="number" step="any" min="-90" max="90" value="0" required aria-label="纬度，南纬为负"></label>
+                <label>东经<input type="number" step="any" min="-180" max="180" value="0" required aria-label="经度，西经为负"></label>
+                <small>南纬、西经输入负数</small>
+              </div>
+            </div>
             <div class="routeActionWrap">
               <button id="sm-routeAction" type="button" aria-label="导航至当前星球">
                 <span class="routeIcon" aria-hidden="true">
@@ -721,6 +731,7 @@ export class StarMap {
       detailMagnetosphere: $('#sm-detailMagnetosphere'), detailFauna: $('#sm-detailFauna'),
       detailFlora: $('#sm-detailFlora'), detailWater: $('#sm-detailWater'),
       routeAction: $('#sm-routeAction'),
+      arrival: $('#sm-arrival'),
       resourceCount: $('#sm-resourceCount'), resourceTiles: $('#sm-resourceTiles'),
       traitText: $('#sm-traitText'),
       factionName: $('#sm-factionName'), factionSub: $('#sm-factionSub'), faction: $('#sm-faction'),
@@ -877,6 +888,18 @@ export class StarMap {
         if (this.mode === 'system') this.sysview?.handleWheel(event);
       }, { passive: false });
     }
+    const picker = this.els.arrival.closest('.arrivalPicker');
+    picker.addEventListener('keydown', event => {
+      if (event.code === 'Escape') { event.target.blur(); event.stopPropagation(); return; }
+      if (event.code === 'KeyX') return;
+      event.stopPropagation();
+      if (event.code === 'Enter' && event.target.tagName === 'INPUT') this.warpToSelection();
+    });
+    this.els.arrival.addEventListener('change', () => {
+      const manual = this.arrivals[this.els.arrival.selectedIndex]?.kind === 'coordinates';
+      picker.querySelector('.arrivalCoords').hidden = !manual;
+      this.els.planetLeft.classList.toggle('editingCoords', manual);
+    });
     this.els.routeAction.addEventListener('pointerenter', () => {
       if (!this.els.routeAction.disabled) playMapSound('ui_hover');
     });
@@ -1964,6 +1987,15 @@ export class StarMap {
       panel.setAttribute('aria-hidden', has ? 'false' : 'true');
     }
     this.sysview?.selectBody(body);
+    if (changed || !body) {
+      const { arrival } = this.els;
+      const id = this.selectedStar?.id;
+      this.arrivals = arrivalOptions(body, id, this.getUniverse().civilizationSites,
+        body ? portEntriesFor(id, body.bodyId) : []);
+      arrival.replaceChildren(...this.arrivals.map(item => new Option(item.label, item.kind)));
+      arrival.closest('.arrivalPicker').hidden = !this.arrivals.length;
+      arrival.dispatchEvent(new Event('change'));
+    }
     this.updateRouteAction();
     if (!has) return;
     const systemSurvey = this.surveyPercent(this.systemPreview(this.selectedStar));
@@ -2009,7 +2041,16 @@ export class StarMap {
     if (!this.selectedStar) return;
     if (this.selectedStar.id === this.getUniverse().system.star.id && !this.selectedPlanet) return;
     if (this.getState() !== 'space') return;
-    this.onWarpTarget?.(this.selectedStar, this.selectedPlanet?.bodyId || null);
+    const { arrival } = this.els;
+    const selected = this.selectedPlanet && this.arrivals?.[arrival.selectedIndex];
+    const destination = selected && selected.kind !== 'disk' ? { ...selected } : null;
+    if (destination?.kind === 'coordinates') {
+      const [lat, lon] = this.els.planetLeft.querySelectorAll('.arrivalCoords input');
+      if (!lat.reportValidity() || !lon.reportValidity()) return;
+      destination.latitude = lat.valueAsNumber;
+      destination.longitude = lon.valueAsNumber;
+    }
+    this.onWarpTarget?.(this.selectedStar, this.selectedPlanet?.bodyId || null, destination);
   }
 
   pickStarAt(event, maxPixelDist = 28) {

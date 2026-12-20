@@ -305,6 +305,21 @@
 .detailSurveyTop { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 12px; font-weight: 500; letter-spacing: .08em; }
 .detailSurveyTop span:last-child { color: var(--ink); font: 600 13px/1 var(--font-hud); font-variant-numeric: tabular-nums; }
 .detailSurvey .bar { margin-top: 7px; }
+.arrivalPicker { padding: 5px 14px; border-top: 1px solid var(--line); }
+.arrivalPicker label { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 13px; }
+.arrivalPicker select, .arrivalPicker input {
+  font: 600 14px var(--font-latin); color: var(--ink); background: rgba(255,255,255,.065);
+  border: 1px solid var(--line); height: 32px; border-radius: 0; padding: 0 8px; color-scheme: dark;
+}
+.arrivalPicker select { width: 70%; cursor: pointer; }
+.arrivalPicker option { background: var(--menu-plate, #202224); }
+.arrivalPicker select:hover, .arrivalPicker :focus-visible { border-color: var(--ink); }
+.arrivalPicker input { width: 112px; font-variant-numeric: tabular-nums; }
+.arrivalPicker input:invalid { border-color: var(--menu-warn); }
+.arrivalCoords:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 12px; margin-top: 5px; }
+.arrivalCoords small { grid-column: 1 / -1; text-align: right; color: var(--muted); font-size: 11px; }
+.editingCoords .detailSurvey { display: none; }
+#sm-planetLeft .detailRows { overflow-y: auto; grid-template-rows: repeat(8, minmax(22px, 1fr)); }
 .detailRows { flex: 1; min-height: 0; padding: 8px 14px; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(8, minmax(0, 1fr)); gap: 2px; }
 .detailRow {
   min-height: 0; min-width: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 9px;
