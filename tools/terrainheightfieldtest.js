@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Planet, TYPES } from '../src/planet.js';
+import { rockPatch } from '../src/rock-geology.js';
 import { TerrainHeightField } from '../src/terrain-height-field.js';
 import { cubeFaces, sampleGrid, rimOffset } from '../src/terrain-grid.js';
 import { vertexRequest, prepareVertices } from '../src/terrain-vertices.js';
@@ -253,6 +254,23 @@ for (const type of Object.keys(TYPES)) {
     const expected = TerrainHeightField.prototype.height.call(oracle,dir,cap);
     assert.equal(planet.height(dir,cap),expected,`${type} live height`);
     assert.equal(field.height(dir,cap),expected,`${type} snapshot height`);
+    if (type === 'barren') {
+      const material = {};
+      assert.equal(field.height(dir, cap, material), expected);
+      gridField.extrasAt(dir, expected, cap, mask, material);
+      const { floor, ejecta } = material;
+      assert.equal(mask.z, ejecta);
+      assert.equal(mask.w, floor);
+      assert.ok(mask.toArray().every(v => v >= 0 && v <= 1));
+      if (!cap) assert.deepEqual(mask.toArray(), [0,0,0,0]);
+      const near = rockPatch(planet, dir, false, ejecta, cap);
+      const far = rockPatch(planet, dir, true, ejecta, cap);
+      assert.equal(mask.y, .32 * far + .68 * near);
+      for (const large of [true,false]) {
+        assert.ok(rockPatch(planet, dir, large, ejecta) >= rockPatch(planet, dir, large, 0));
+      }
+      assert.deepEqual(gridField.extrasAt(dir,expected,cap,new THREE.Vector4()),mask);
+    }
     heights++;
   }
   const probe = new THREE.Vector3(1,2,-3).normalize(), before=field.height(probe);
@@ -261,6 +279,18 @@ for (const type of Object.keys(TYPES)) {
   assert.equal(field._craterField.slots.length,2);
 }
 assert.throws(()=>TerrainHeightField.fromSnapshot({version:2}),/Unsupported/);
+
+// Two worlds with the same radius can reuse a worker. Sampling the
+// very same lattice cell must still select the new seed at each scale.
+{
+  const dir = new THREE.Vector3(-3, 5, 1).normalize();
+  for (const far of [false, true]) {
+    const sample = intSeed => rockPatch({ R: 66000, intSeed }, dir, far, 0);
+    const first = Array.from({ length: 64 }, (_, seed) => sample(seed));
+    assert.ok(new Set(first).size > 1);
+    for (let i = first.length - 1; i >= 0; i--) assert.equal(sample(i), first[i]);
+  }
+}
 
 // Same-LOD row transfer avoids five height queries per shared edge
 // vertex and must reproduce the complete grid including both corners.
@@ -286,8 +316,22 @@ assert.throws(()=>TerrainHeightField.fromSnapshot({version:2}),/Unsupported/);
     assert.deepEqual(sampleGrid(field,{ ...target, edges }),expected);
   }
   assert.equal(count,(n-1)**2);
+  // Ready but unpublished sibling jobs can supply rows without taking the
+  // grid, detaching its buffers, or accessing the cache of another planet.
+  const other = { ...lod, recentGrids: new Map() };
+  const sibling = cell(x+span,y);
+  const jobs = new Map([[sibling, { values: sampleGrid(field,sibling) }]]);
+  assert.equal(gridEdges({ ...target, lod: other },n,jobs), null);
+  const edges = gridEdges(target,n,jobs);
+  assert.deepEqual(sampleGrid(field,{ ...target, edges }),expected);
   assert.equal(gridEdges({ ...target, face:1 },n), null);
   assert.equal(gridEdges({ ...target, level:7 },n), null);
+  pool.forget(lod);
+  const ready = gridEdges(target,n,jobs);
+  count = 0;
+  assert.deepEqual(sampleGrid(field,{ ...target, edges: ready }),expected);
+  assert.equal(count,(n+1)**2 + n*16 - (n+1)*5);
+  assert.equal(jobs.get(sibling).values.rim.length,n*12);
 }
 
 // Flight prediction is in metres along the surface. Neither a radial

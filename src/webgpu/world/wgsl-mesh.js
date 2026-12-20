@@ -102,7 +102,7 @@
 //   cascadeInvariant  the shadow pipeline, vertex layout and material binding
 //               of one mesh are identical across all slices of one sun.
 //   gridShadowViewOnly  the streamed grid depth vertex entry reads only
-//               modelViewMatrix from the object record (requires cascadeInvariant).
+//               modelViewMatrix and morph controls (requires cascadeInvariant).
 //   onCompile   optional (material, renderer) => void, called once before the
 //               first pipeline is built: the moment WebGL would compile and run
 //               onBeforeCompile. Ports of patched materials create their
@@ -125,6 +125,7 @@ import * as THREE from 'three/webgpu';
 import { computeUniformLayout, packUniforms, sameWords } from '../post/wgsl-pass.js';
 import { POINT_SPRITE_WGSL, maxPointSize, pointField } from './point-sprites.js';
 import { constantVertexFields } from './default-attributes.js';
+import { gridBands, writeGridMorph } from './grid-morph.js';
 import { vertexField, shaderInput } from './vertex-formats.js';
 import { packVertexSlots } from './pack-vertex-slots.js';
 import { WorldDeformation } from './deformation.js';
@@ -163,6 +164,10 @@ struct Object {
   modelViewMatrix: mat4x4f,
   normalMatrix: mat3x3f,
   receiveShadow: f32,
+  hasBands: f32,
+  morphCenter: f32,
+  morphEdges: vec4f,
+  morphCorners: vec4f,
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(1) @binding(0) var<uniform> object: Object;
@@ -195,7 +200,7 @@ const TREE_ORDER = { near: 0, mid: 1, far: 3, horizon: 4 };
 const plantRank = item => TREE_ORDER[(item.mesh || item).userData.vegetationKind] ?? 2;
 const plantOrder = (a, b) => a.renderOrder - b.renderOrder || plantRank(a) - plantRank(b);
 const FRAME_BYTES = 176;
-const OBJECT_BYTES = 192;
+const OBJECT_BYTES = 224; // still one 256-byte dynamic uniform slot
 const PAIR_BYTES = OBJECT_BYTES * 2;
 const BLEND = {
   alpha: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } },
@@ -729,6 +734,9 @@ export class WgslWorldRenderer {
       // A scalar zero supplies (0,0,0,1) under all three numeric types.
       let field = attribute ? vertexField(attribute, input, this.device.limits.maxVertexBufferArrayStride)
         : { source: null, arrayStride: 0, offset: 0, format: input.type + '32', stepMode: 'vertex' };
+      if (geometry.gridMorph && name === 'aLodMorph' && state.descriptor.terrainCaster) {
+        field.source = gridBands(geometry.gridMorph);
+      }
       if (!attribute && state.material.defaultAttributeValues) {
         constants ??= constantVertexFields(state.material, state.attributes);
         field = constants.field(name, location, input);
@@ -1158,21 +1166,23 @@ export class WgslWorldRenderer {
     o[base + 36] = n[3]; o[base + 37] = n[4]; o[base + 38] = n[5];
     o[base + 40] = n[6]; o[base + 41] = n[7]; o[base + 42] = n[8];
     o[base + 44] = mesh.receiveShadow ? 1 : 0;
+    writeGridMorph(o, base, mesh.geometry);
     if (temporal) {
       this.objectHistory ??= new WeakMap();
       let record = this.objectHistory.get(mesh);
       if (!record) this.objectHistory.set(mesh, record = {});
-      o.set(previousValues(record, camera, temporal.frame, batch.current[slot]), base + 48);
+      o.set(previousValues(record, camera, temporal.frame, batch.current[slot]), base + OBJECT_BYTES / 4);
     }
     if (pass) pass.setBindGroup(1, batch.group, batch.offsets, slot, 1);
   }
 
-  // The terrain shadow variant reads only modelViewMatrix. Leave the
+  // Terrain shadows need the same grid weights as colour. Leave the
   // other fields untouched in this depth-only lease. Colour and general
   // shadow draws still populate the entire object record.
   #bindGridShadow(pass, batch, mesh, view, slot) {
     _mv.multiplyMatrices(view, mesh.matrixWorld);
     batch.data.set(_mv.elements, batch.offsets[slot] / 4 + 16);
+    writeGridMorph(batch.data, batch.offsets[slot] / 4, mesh.geometry);
     batch.count = Math.max(batch.count, slot + 1);
     if (pass) pass.setBindGroup(1, batch.group, batch.offsets, slot, 1);
   }

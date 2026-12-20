@@ -68,10 +68,24 @@ const TIERS = [
   { cell: 256, lanes: 2, radius: 3200, batch: 16, salt: 0x2f6b1d93 },
   { cell: 16, lanes: 3, radius: 110, batch: 40, salt: 0x6d2b79f5, litter: true },
 ];
+// Stable detached blocks between individual stones and the sparse crags.
+// The last tier owns separate seeds and is appended after the near tiers.
+const EJECTA = { cell: 96, lanes: 4, radius: 1150, batch: 24, salt: 0x7f6a1539, blocks: true };
+
+export function rockTiers(reach, barren) {
+  return (barren ? [...TIERS, EJECTA] : TIERS).map(tier => {
+    const radius = tier.radius * reach;
+    const regolith = barren && !tier.litter && tier.cell < 100;
+    const padding = tier.litter ? tier.cell : regolith ? Math.min(160, radius * .46) : 0;
+    return { ...tier, radius, regolith, padding, cells: new Map(), queue: [], centre: null,
+      pending: new Map(), local: [], wanted: new Set() };
+  });
+}
 const CAPACITY = { cliff: 384, stone: 2600, boulder: 1400, ledge: 500, outcrop: 360, snow: 500, scatter: 2400,
   log: 500, stump: 300, snag: 200, stick: 900 };
 const SHOW_BELOW = 9000;
 const BUILD_ORDER = [0, 1, 0, 2, 0, 2];
+const BARREN_ORDER = [0, 1, 0, 3, 2, 0, 2, 3];
 const SEEN = 300;       // a rock is drawn out to this many times its own size
 const SEEN_FLAT = 110;  // and what lies flat on the ground less far
 const STEP = 0.5;      // a walker steps up this much without jumping
@@ -86,10 +100,14 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 // During a steep approach the camera can cross a small stone's entire
 // fade band in one frame. Extend only the outer edge so the full-size
 // distance and walk collision stay fixed. Limit extra subpixel debris.
-export function rockGrowth(distance, reach, flat, radius, padding = 0) {
+export function rockGrowth(distance, reach, flat, radius, padding = 0, regolith = false) {
   const rim = Math.min(radius, reach * (flat ? SEEN_FLAT : SEEN));
   const full = rim * 0.78;
-  const outer = Math.min(radius + padding, Math.max(rim, full + Math.min(42, rim * 0.78)));
+  // On open regolith there is no canopy to hide a common draw radius.
+  // Stagger the outer shoulder by physical size while keeping every
+  // full-size distance and the original minimum coverage.
+  const tail = regolith && !flat ? Math.min(padding, reach * 110) : 0;
+  const outer = Math.min(radius + padding, Math.max(rim + tail, full + Math.min(42, rim * 0.78)));
   return 1 - smooth(full, outer, distance);
 }
 
@@ -138,9 +156,7 @@ export class RockField {
     this.planet = null;
     this.assets = [];            // loaded rocks of this planet's set
     this.meshes = [];
-    this.tiers = TIERS.map((tier) => ({ ...tier, radius: tier.radius * reach,
-      padding: tier.litter ? tier.cell : 0,
-      cells: new Map(), queue: [], centre: null, pending: new Map(), local: [], wanted: new Set() }));
+    this.tiers = rockTiers(reach, false);
     this.origin = new THREE.Vector3();
     this.assigned = new THREE.Vector3(Infinity, 0, 0);
     this.close = [];
@@ -178,6 +194,7 @@ export class RockField {
     const set = planet && SETS[planet.type];
     if (!set) return;
     this.set = set;
+    this.tiers = rockTiers(this.reach, planet.type === 'barren');
     const token = ++this.token;
     const ids = rockIds(set);
     manifest().then((lib) => lib && Promise.all(ids.map((id) => loadRock(lib, id)))).then((assets) => {
@@ -217,7 +234,10 @@ export class RockField {
         } else if (set.tint > 0 && rock) {
           // A world's own stone: its hue in full, its brightness part of the way.
           const want = luma(rock);
-          const level = 1 + (Math.min(1.7, Math.max(0.45, want / have)) - 1) * 0.7;
+          // Dust on exposed regolith lifts dark basalt toward the local
+          // rock, preserving the scan's own variation and shadow response.
+          const limit = planet.type === 'barren' ? 3.2 : 1.7;
+          const level = 1 + (Math.min(limit, Math.max(0.45, want / have)) - 1) * 0.7;
           const hue = (k) => Math.min(1.7, Math.max(0.55, rock[k] / want / (asset.mean[k] / have)));
           tint.setRGB(hue('r'), hue('g'), hue('b'))
             .multiplyScalar(level).lerp(_colour.setRGB(1, 1, 1), 1 - set.tint);
@@ -235,8 +255,12 @@ export class RockField {
         const shown = have * luma(tint);
         if (asset.role !== 'snow' && !asset.wood && shown < 0.085) tint.multiplyScalar(Math.min(2.2, 0.085 / shown));
         this.tint.set(asset, tint);
-        const capacity = CAPACITY[asset.role];
         asset.meshes = asset.geometries.map((geometry, level) => {
+          // A dense impact apron can fill the last LOD before all cells
+          // arrive. Reserve extra slots only in those four distant batches.
+          const apron = planet.type === 'barren' && level === 3;
+          const capacity = apron && asset.role === 'boulder' ? 4096
+            : apron && asset.role === 'ledge' ? 2048 : CAPACITY[asset.role];
           const mesh = new THREE.InstancedMesh(geometry, asset.material, capacity);
           mesh.name = `rock:${asset.id}:${level}`;
           mesh.count = 0;
@@ -451,9 +475,10 @@ export class RockField {
     this.dispatch(alt);
     // A long near queue must not starve crags and ground litter.
     let built = 0, empty = 0;
-    while (empty < BUILD_ORDER.length && (!built || performance.now() - start < budgetMs)) {
-      const tier = this.tiers[BUILD_ORDER[this.buildTurn]];
-      this.buildTurn = (this.buildTurn + 1) % BUILD_ORDER.length;
+    const order = planet.type === 'barren' ? BARREN_ORDER : BUILD_ORDER;
+    while (empty < order.length && (!built || performance.now() - start < budgetMs)) {
+      const tier = this.tiers[order[this.buildTurn]];
+      this.buildTurn = (this.buildTurn + 1) % order.length;
       if ((!tier.queue.length && !tier.local.length) || (tier.cell < 100 && alt > 1800)) { empty++; continue; }
       // On a fast flyover the near strip will move on before most of
       // its stones can be drawn. Keep generating it in the worker, but
@@ -508,7 +533,7 @@ export class RockField {
           const distance = rock.root.distanceTo(camLocal);
           // A rock is drawn as far as it can be made out, and rises out of the
           // ground over the last stretch, far too small there to be seen doing it.
-          let grown = rockGrowth(distance, rock.reach, rock.asset.flat, tier.radius, tier.padding);
+          let grown = rockGrowth(distance, rock.reach, rock.asset.flat, tier.radius, tier.padding, tier.regolith);
           // A ship comes down on its pad whatever lay there: rocks under the hull go into the ground as it settles.
           if (grove && rock.asset.role === 'log' && distance < 76 && grove.intersectsTrunk(rock)) {
             grown *= smooth(52,76,distance);

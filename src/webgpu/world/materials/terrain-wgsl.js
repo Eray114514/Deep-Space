@@ -36,6 +36,7 @@ import { rainFilmWGSL } from './rain-film-wgsl.js';
 //   entry points carry @diagnostic(off, derivative_uniformity).
 // - vs_shadow is the terrain's customDepthMaterial (terrainDepthMaterial):
 //   MeshDepthMaterial with `transformed += aPositionDelta * aLodMorph`.
+import { GRID_MORPH } from '../grid-morph.js';
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { SURFACE_LAYOUT, SURFACE_ATMOSPHERE_WGSL, SURFACE_LIGHTING_WGSL, surfaceLutUniforms } from './surface-atmosphere-wgsl.js';
@@ -401,12 +402,14 @@ struct VOut {
   @location(8) vExtra: vec4f,
 }
 
+${GRID_MORPH}
 @vertex fn vs(
   @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) aLocal: vec3f,
   @location(3) aMat: vec3f, @location(4) aSurfaceHeight: vec2f, @location(5) aExtra: vec4f,
   @location(6) aPositionDelta: vec3f, @location(7) aNormalDelta: vec3f, @location(8) aMatDelta: vec3f,
-  @location(9) aExtraDelta: vec4f, @location(10) aLodMorph: f32,
+  @location(9) aExtraDelta: vec4f, @location(10) gridBand: f32,
 ) -> VOut {
+  let aLodMorph = gridMorphValue(gridBand);
   var out: VOut;
   var objectNormal = vec3f(normal);
   objectNormal = normalize(objectNormal + aNormalDelta * aLodMorph);
@@ -460,7 +463,8 @@ struct VOut {
 }
 
 // customDepthMaterial (terrainDepthMaterial): MeshDepthMaterial + LOD morph.
-@vertex fn vs_shadow(@location(0) position: vec3f, @location(2) aLocal: vec3f, @location(6) aPositionDelta: vec3f, @location(10) aLodMorph: f32) -> @builtin(position) vec4f {
+@vertex fn vs_shadow(@location(0) position: vec3f, @location(2) aLocal: vec3f, @location(6) aPositionDelta: vec3f, @location(10) gridBand: f32) -> @builtin(position) vec4f {
+  let aLodMorph = gridMorphValue(gridBand);
   var transformed = vec3f(position);
   transformed += aPositionDelta * aLodMorph;
   transformed += landingOffset(aLocal + aPositionDelta * aLodMorph);
@@ -833,13 +837,17 @@ struct VOut {
       // to, the shadows themselves say where the sun comes through.
       gWoodSun = gWoodShade * smoothstep(110.0, 380.0, viewDist);
       // (on a temperate world the slot is the rainforest, not a blotch)
-      base = mix(base, U.uBlotchC, vExtra.y * vertexFieldFade * (1.0 - U.uEarthLike));
+      if (U.uExtraMode != 2.0) {
+        base = mix(base, U.uBlotchC, vExtra.y * vertexFieldFade * (1.0 - U.uEarthLike));
+      }
       if (U.uStripeK > 0.001) {
         base = mix(base,
           mix(U.uStripeA, U.uStripeB, vExtra.z), U.uStripeK * vertexFieldFade);
       }
       if (U.uExtraMode > 2.5) {
         base *= 1.0 + (vExtra.w - 0.5) * 0.2 * vertexFieldFade;
+      } else if (U.uExtraMode > 1.5) {
+        base *= vec3f(1.) + vec3f(.51,.53,.57) * vExtra.z - vec3f(.34,.32,.28) * vExtra.w;
       } else if (U.uExtraMode > 0.5) {
         base = mix(base, U.uExtraC, vExtra.w * vertexFieldFade);
       }
@@ -1117,6 +1125,13 @@ struct VOut {
         vec2f((vSurfaceHeight + patchDrift.z) * 0.055, 0.31 + patchDrift.y * 0.018)).r - 0.5;
       var d = mix(grain, grain * 0.5 + strat * 1.15,
         vMat.x * vertexFieldFade);
+      if (U.uExtraMode == 2.0) {
+        // Unresolved stones contribute broken neutral shadows. The actual
+        // meshes take over progressively as their footprints become visible.
+        let unresolved = smoothstep(.045, .85, pixelMetres);
+        let gravel = (smoothstep(-.26, .12, grain) - .59) * .46 - .19 * unresolved;
+        d += gravel * vExtra.y;
+      }
       let organic = min(1.0, vExtra.x * 1.4);
       if (organic > 0.002) {
         d += (triDetail(terrainDetailPosition(), w, U.uTerrainDomains[7], 0) - 0.5)
@@ -1302,7 +1317,8 @@ struct VOut {
       let rockW = mix(smoothstep(U.uSlopeLo, U.uSlopeHi, slope), 0.24 + patchGrain*0.49, .56*talus);
       let screeW = clamp(gSlopeBreak * 0.9 + smoothstep(0.10, 0.26, slope) * 0.7 + .6*talus, 0.0, 1.0) * (1.0 - rockW);
       let ground = (1.0 - rockW) * (1.0 - screeW);
-      let patchField = patchGrain * 0.6 + terrainField(vLocalPos * 0.034 + 1.7) * 0.4;
+      let patchNoise = terrainField(vLocalPos * 0.034 + 1.7);
+      let patchField = patchGrain * 0.6 + patchNoise * 0.4;
       var lw: array<f32, NEAR_LAYERS>;
       // The palette knows the meadow, not the straw and bare earth this lays
       // in it: of those two layers, the share that is such a patch.
@@ -1328,10 +1344,13 @@ struct VOut {
         // trees stand, and in drifts across its clearings.
         var litter = max(landForest, landRain * 0.8)
           * smoothstep(0.30 - 0.34 * landRain, 0.62 - 0.34 * landRain, patchField * 0.55 + landForest * 0.5);
-        let poleward = (vec3f(0.0, 1.0, 0.0) - nd * nd.y) * sign(nd.y);
-        let shaded = clamp(dot(faceN, poleward) * 4.0, -1.0, 1.0);
-        let mossField = terrainField(vLocalPos.zxy * 0.071 + 4.3) * 0.65 + terrainField(vLocalPos * 0.31 + 8.1) * 0.35;
-        var moss = landForest * smoothstep(0.50, 0.66, mossField + landWet * 0.22 + shaded * 0.10 + landForest * 0.06);
+        var moss = 0.0;
+        if (landForest > 0.0) {
+          let poleward = (vec3f(0.0, 1.0, 0.0) - nd * nd.y) * sign(nd.y);
+          let shaded = clamp(dot(faceN, poleward) * 4.0, -1.0, 1.0);
+          let mossField = terrainField(vLocalPos.zxy * 0.071 + 4.3) * 0.65 + terrainField(vLocalPos * 0.31 + 8.1) * 0.35;
+          moss = landForest * smoothstep(0.50, 0.66, mossField + landWet * 0.22 + shaded * 0.10 + landForest * 0.06);
+        }
         let wear = smoothstep(0.27,0.85,bedCover.z + (fineGrain-0.5)*0.21);
         moss = max(moss * (1.0-0.7*bedCover.x), bedCover.y) * (1.0-wear);
         litter = max(litter, bedCover.x) * (1.0-wear);
@@ -1345,8 +1364,6 @@ struct VOut {
         // the widest gaps and where little grows at all.
         // The straw lies in patches some paces across with frayed edges, not
         // in the fine grain the bare earth follows.
-        let thatchField = terrainField(vLocalPos * 0.034 + 1.7) * 0.50 + terrainField(vLocalPos.yzx * 0.12 + 3.9) * 0.22
-          + patchField * 0.28;
         // Such patches keep to their own country: a rise that dries out has
         // many and they run together, the damp ground beside it has none. Laid
         // evenly they read as a pattern from the air. Past the distance at
@@ -1354,8 +1371,12 @@ struct VOut {
         let thatchBias = (terrainField(vLocalPos.zxy * 0.0019 + 6.3) - 0.5) * 0.46
           + (terrainField(vLocalPos.yzx * 0.0083 + 2.2) - 0.5) * 0.26 - 0.035;
         let thatchShare = clamp(0.2 + thatchBias * 2.4, 0.0, 0.62);
-        let thatch = mix(smoothstep(0.585, 0.70, thatchField + thatchBias), thatchShare,
-          smoothstep(450.0, 2000.0, viewDist)) * (1.0 - landRain);
+        var thatch = thatchShare;
+        if (viewDist < 2000.0) {
+          let thatchField = patchNoise * 0.50 + terrainField(vLocalPos.yzx * 0.12 + 3.9) * 0.22 + patchField * 0.28;
+          thatch = mix(smoothstep(0.585, 0.70, thatchField + thatchBias), thatchShare, smoothstep(450.0, 2000.0, viewDist));
+        }
+        thatch *= 1.0 - landRain;
         let soil = max(wear,clamp(smoothstep(0.76 - 0.2 * landRain, 0.90 - 0.14 * landRain, patchField) * 0.7
           + (1.0 - gMeadow) * 0.3 * (1.0 - landHigh), 0.0, 1.0));
         let sand = beach * (1.0 - gShoreStony);

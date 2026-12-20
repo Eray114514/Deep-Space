@@ -625,12 +625,14 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
               base = mix(base, leaves * mix(vec3(1.0), vec3(0.44, 0.57, 0.73), sheltered), canopyPaint);
             }
             // (on a temperate world the slot is the rainforest, not a blotch)
-            base = mix(base, uBlotchC, vExtra.y * vertexFieldFade * (1.0 - uEarthLike));
+            if (uExtraMode != 2.0) base = mix(base, uBlotchC, vExtra.y * vertexFieldFade * (1.0 - uEarthLike));
             if (uStripeK > 0.001) base = mix(base,
               mix(uStripeA, uStripeB, vExtra.z), uStripeK * vertexFieldFade);
             if (uExtraMode > 2.5) base *= 1.0
               + (vExtra.w - 0.5) * 0.2 * vertexFieldFade;
-            else if (uExtraMode > 0.5) base = mix(base, uExtraC,
+            else if (uExtraMode > 1.5) {
+              base *= vec3(1.) + vec3(.51,.53,.57) * vExtra.z - vec3(.34,.32,.28) * vExtra.w;
+            } else if (uExtraMode > 0.5) base = mix(base, uExtraC,
               vExtra.w * vertexFieldFade);
             base = mix(base, uRockC, smoothstep(uSlopeLo, uSlopeHi, slope)
               * mix(0.18, 1.0, vertexFieldFade));
@@ -819,6 +821,11 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
               0.31 + patchDrift.y * 0.018)).r - 0.5;
             float d = mix(grain, grain * 0.5 + strat * 1.15,
               vMat.x * vertexFieldFade);
+            if (uExtraMode == 2.0) {
+              float unresolved = smoothstep(.045, .85, pixelMetres);
+              float gravel = (smoothstep(-.26, .12, grain) - .59) * .46 - .19 * unresolved;
+              d += gravel * vExtra.y;
+            }
             float organic = min(1.0, vExtra.x * 1.4);
             if (organic > 0.002) {
               d += (triDetail(terrainDetailPosition(), w, terrainOrganic, 0) - 0.5)

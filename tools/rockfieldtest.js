@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { canonicalHomeBody } from './canonical-planet-fixture.js';
 import { Planet } from '../src/planet.js';
-import { RockField, rockGrowth } from '../src/rock-field.js';
+import { RockField, rockGrowth, rockTiers } from '../src/rock-field.js';
 import { createRockProducer, rockSnapshot } from '../src/rock-stream.js';
 import { discover } from '../src/vegetation/surface-cells.js';
 import { updatePlantFootprints } from '../src/vegetation/plant-footprints.js';
@@ -32,6 +32,44 @@ function field() {
   rocks.roles = { cliff: [cliff], stone: [slab], woodStone: [slab], shoreStone: [slab], boulder: [block], shore: [block], ledge: [], outcrop: [block],
     snow: [block], cobble: [slab], pebbles: [pebbles], rubble: [pebbles] };
   return rocks;
+}
+
+// A rocky moon uses the same impact field for primary stones and loose
+// debris, whether the grid arrived from a worker or was filled locally.
+{
+  const moon = new Planet({ seed: 'impact:rock-worker', name: 'basin', type: 'barren',
+    radius: 66000, deferRoots: true, posUniv: new THREE.Vector3() });
+  const local = field();
+  local.planet = moon;
+  local.tiers = rockTiers(1, true);
+  const dir = new THREE.Vector3(), material = {};
+  let strongest = -1;
+  for (let i = 0; i < 384; i++) {
+    const test = new THREE.Vector3(Math.cos(i), Math.sin(i*9.7), Math.sin(i)).normalize();
+    moon.height(test, moon.fullMaxFreq, material);
+    if (material.ejecta > strongest) {
+      strongest = material.ejecta;
+      dir.copy(test);
+    }
+  }
+  assert.ok(strongest > .4);
+  const jobs = local.tiers.map(tier => discover(dir, moon, tier.cell, Math.min(tier.radius, 750)).slice(0, 96));
+  const produced = createRockProducer(structuredClone(rockSnapshot(moon, local.roles, local.tiers)))(jobs);
+  assert.ok(produced[3].some(cell => cell.rocks.some(rock => rock.reach * 300 > 500)));
+  let onRim = 0;
+  local.tiers.forEach((tier, i) => jobs[i].forEach((cell,j) => {
+    const here = local.build(tier, cell);
+    const worker = produced[i][j].rocks;
+    assert.equal(here.length, worker.length);
+    here.forEach((rock,k) => {
+      assert.deepEqual(rock.root.toArray(), worker[k].root);
+      assert.equal(rock.shade, worker[k].shade);
+      assert.equal(rock.ground, moon.R + moon.height(rock.up,moon.fullMaxFreq,material));
+      if (material.ejecta > .4) onRim++;
+    });
+  }));
+  assert.ok(onRim > 0);
+  moon.dispose();
 }
 
 // placement
@@ -150,6 +188,13 @@ for (const tier of flight.tiers) {
 // A 26 m descent step used to skip the whole fade of an 80 m stone.
 assert.ok(rockGrowth(111, 1, true, 110, 16) > 0.02, 'litter must begin fading before the old cutoff');
 assert.equal(rockGrowth(85, 1, true, 110, 16), 1);
+assert.ok(rockGrowth(380, 2.5, false, 340, 156, true) > 0);
+assert.equal(rockGrowth(496, 2.5, false, 340, 156, true), 0);
+for (let d = 0; d < 500; d += 2) {
+  for (const size of [.15, .55, 1, 2.5]) {
+    assert.ok(rockGrowth(d,size,false,340,156,true) >= rockGrowth(d,size,false,340));
+  }
+}
 for (const flat of [true, false]) {
   const reach = 80 / (flat ? 110 : 300);
   const growth = d => rockGrowth(d, reach, flat, 110);

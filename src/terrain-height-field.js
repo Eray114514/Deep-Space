@@ -3,6 +3,7 @@
 import { forestRelief } from './vegetation/woodland-pattern.js';
 import { clamp, frequencyBlend, lerp, smoothstep } from './noise.js';
 import { hash3i, hashFloat } from './rng.js';
+import { rockPatch } from './rock-geology.js';
 import { TerrainSimplex } from './terrain-noise.js';
 import { TerrainCraterField } from './terrain-crater-field.js';
 import { carveCoastalDrainage } from './coastal-drainage.js';
@@ -35,6 +36,7 @@ function shaderField(x, y, z) {
 
 const _g = { x: 0, y: 0, z: 0 };
 const _ridge = { crest: 0, missing: 0, dx: 0, dy: 0, dz: 0 };
+const _impact = { ejecta: 0, floor: 0 };
 const ORIG_RIDGE_NORM = 0.5 * (1 - Math.pow(0.56, 11)) / 0.44;
 
 const PARAMETERS = [
@@ -167,7 +169,7 @@ export class TerrainHeightField {
   rainforestAt(dir, h, sampledMoisture) {
     if (this.type !== 'lush' && this.type !== 'ocean') return 0;
     // the belt's wandering edge never reaches this far: spare the noise
-    if (Math.abs(dir.y) > 0.38) return 0;
+    if (Math.abs(dir.y) > 0.38 || this.landT(h) >= 0.34) return 0;
     const lat = Math.abs(dir.y) + this.nD.noise(dir.x * 3.1 + 40, dir.y * 3.1 - 8, dir.z * 3.1 + 17) * 0.07;
     const warm = 1 - smoothstep(0.2, 0.3, lat);
     if (warm <= 0) return 0;
@@ -205,15 +207,28 @@ export class TerrainHeightField {
   // resolution is fine): x=forest tint, y=blotch, z=stripe phase (sward depth
   // on temperate worlds), w=woodland
   // occupancy on living worlds or ember/crevasse/strata on other worlds.
-  extrasAt(dir, h, maxFreq, out) {
+  extrasAt(dir, h, maxFreq, out, material = null) {
     out.set(0, 0, 0, 0);
+    if (this.type === 'barren') {
+      // Only borders recovered from a height-only cache need a second visit.
+      if (!material) {
+        material = _impact;
+        this.impactRelief(dir.x, dir.y, dir.z, maxFreq, 0, material);
+      }
+      out.y = .32 * rockPatch(this, dir, true, material.ejecta, maxFreq)
+        + .68 * rockPatch(this, dir, false, material.ejecta, maxFreq);
+      out.z = material.ejecta;
+      out.w = material.floor;
+      return out;
+    }
     const p = this.pal;
     if (this.hasLiquid && h < this.seaLevel && this.liquid !== 'lava') return out;
     const x = dir.x, y = dir.y, z = dir.z;
     const tl = this.landT(h);
 
+    let moist;
     if (p.forest && tl < 0.6) {
-      const moist = this.landMoisture(dir, maxFreq);
+      moist = this.landMoisture(dir, maxFreq);
       out.x = smoothstep(0.05, 0.3, moist) * smoothstep(0.04, 0.1, tl)
         * (1 - smoothstep(0.4, 0.55, tl)) * 0.85;
       const snow = this.snowWeightAt(dir, h);
@@ -226,7 +241,9 @@ export class TerrainHeightField {
     } else if (this.type === 'lush' || this.type === 'ocean') {
       // a temperate world has no blotches: the slot says how far the ground
       // is rainforest floor, for the ground shader
-      out.y = this.rainforestAt(dir, h);
+      // The three climate octaves are fully admitted above 2 * 2.4 * 2.15².
+      // Keep rainforestAt's fixed cutoff when sampling a coarser orbital mesh.
+      out.y = this.rainforestAt(dir, h, maxFreq >= 23 ? moist : undefined);
     }
     if (p.stripes) {
       const d = x * this.stripeAxis.x + y * this.stripeAxis.y + z * this.stripeAxis.z;
@@ -241,7 +258,7 @@ export class TerrainHeightField {
     } else if (p.crevasse) {
       out.w = smoothstep(0.52, 0.8, this.nB.ridged(x, y, z, 11, 3, 0.55, 2.1, maxFreq)) * 0.6;
     } else if (p.strata) {
-      const moist = this.landMoisture(dir, maxFreq);
+      moist ??= this.landMoisture(dir, maxFreq);
       out.w = Math.sin(h * 0.55 + moist * 2.0) * 0.5 + 0.5;
     }
     return out;
@@ -253,9 +270,12 @@ export class TerrainHeightField {
   // tens of metres. The grass field plants by it and the ground is toned by it.
   swardDepth(dir, maxFreq = this.fullMaxFreq) {
     const region = this.R / 2600, patch = this.R / 170, fine = this.R / 41;
-    const d = this.nD.noise(dir.x * region + 71, dir.y * region - 19, dir.z * region + 5) * 0.42 * frequencyBlend(region, maxFreq)
-      + this.nC.noise(dir.z * patch - 33, dir.x * patch + 8, dir.y * patch + 61) * 0.3 * frequencyBlend(patch, maxFreq)
-      + this.nD.noise(dir.y * fine + 3, dir.z * fine + 90, dir.x * fine - 47) * 0.13 * frequencyBlend(fine, maxFreq);
+    // Skip detail outside the vertex Nyquist band. Octaves are ordered,
+    // so the remaining terms have zero weight as soon as one drops out.
+    if (maxFreq <= region) return 0.5;
+    let d = this.nD.noise(dir.x * region + 71, dir.y * region - 19, dir.z * region + 5) * 0.42 * frequencyBlend(region, maxFreq);
+    if (maxFreq > patch) d += this.nC.noise(dir.z * patch - 33, dir.x * patch + 8, dir.y * patch + 61) * 0.3 * frequencyBlend(patch, maxFreq);
+    if (maxFreq > fine) d += this.nD.noise(dir.y * fine + 3, dir.z * fine + 90, dir.x * fine - 47) * 0.13 * frequencyBlend(fine, maxFreq);
     return clamp(0.5 + d, 0, 1);
   }
 
@@ -392,9 +412,14 @@ export class TerrainHeightField {
     // mountain belts: ranges are long ridged bands inside the rugged
     // provinces, not a mask that covers every interior
     const foothills = smoothstep(this.mountMaskLo - 0.1, this.mountMaskHi, c);
-    const range = this.nD.ridged(x - 23.7, y + 8.1, z + 41.9, this.rangeFreq, 3, 0.5, 2.1, maxFreq, 0.1);
-    const province = range * 0.62 + belt * 0.38;
-    const mMask = foothills * smoothstep(this.rangeBias, this.rangeBias + 0.34, province);
+    // Both consumers of the provincial ridge are exactly zero in basins.
+    let mMask = 0, apron = 0;
+    if (foothills > 0) {
+      const range = this.nD.ridged(x - 23.7, y + 8.1, z + 41.9, this.rangeFreq, 3, 0.5, 2.1, maxFreq, 0.1);
+      const province = range * 0.62 + belt * 0.38;
+      mMask = foothills * smoothstep(this.rangeBias, this.rangeBias + 0.34, province);
+      apron = foothills * smoothstep(this.rangeBias-0.18, this.rangeBias+0.15, province);
+    }
 
     let ridge = 0, missing = 0;
     if (mMask > 0.002) {
@@ -405,7 +430,6 @@ export class TerrainHeightField {
 
     // hills: slope-damped fBm. Strong in the foothills and rugged provinces,
     // a low swell on the calm plains
-    const apron = foothills * smoothstep(this.rangeBias-0.18, this.rangeBias+0.15, province);
     const hilliness = (0.36 + 0.64 * Math.max(mMask, belt * 0.55, apron * 0.85))
       * (1 - this.plainsCalm * 0.5 * (1 - belt)) * (0.25 + 0.75 * dry);
     h += this.hillsEroded(x, y, z, maxFreq) * this.hillAmp * hilliness;
@@ -432,16 +456,8 @@ export class TerrainHeightField {
 
     if (mMask > 0.002) h = erodedFlank(this, dir, h, maxFreq, mMask-0.002, _ridge);
 
-    if (this.craterAmp > 0) {
-      const craterBlend = frequencyBlend(this.craterFreq * 6, maxFreq);
-      if (craterBlend > 0) {
-        h += this.craters(x, y, z, this.craterFreq, this.craterAmp, 0) * craterBlend;
-      }
-      const craterDetailBlend = frequencyBlend(this.craterFreq * 28, maxFreq);
-      if (craterDetailBlend > 0) {
-        h += this.craters(x, y, z, this.craterFreq * 4.7, this.craterAmp * 0.22, 1)
-          * craterDetailBlend;
-      }
+    if (this.craterAmp > 0 || (material && this.type === 'barren')) {
+      h = this.impactRelief(x, y, z, maxFreq, h, this.type === 'barren' ? material : null);
     }
 
     const blobBlend = this.blobAmp > 0 ? frequencyBlend(this.blobFreq, maxFreq) : 0;
@@ -537,7 +553,7 @@ export class TerrainHeightField {
     if (this.reliefChart) h = regionalHeight(this.reliefChart, dir, h, maxFreq, this.nC);
     // Builders also need the signed field for shading. Reuse both noise
     // samples, including when a worker computes this vertex ahead of time.
-    if (material) material.lowland = this.lowlandTint(dir, maxFreq, h, shape);
+    if (material && this.lowlandAmp) material.lowland = this.lowlandTint(dir, maxFreq, h, shape);
     return h;
   }
 
@@ -774,57 +790,67 @@ export class TerrainHeightField {
 
   // Slope-damped fBm for hill country, roughly [-1, 1].
   hillsEroded(x, y, z, maxFreq) {
-    let sum = 0, amp = 1, norm = 0, f = this.hillFreq;
+    let sum = 0, amp = 1, f = this.hillFreq;
     let gx = 0, gy = 0, gz = 0;
     for (let o = 0; o < 7; o++) {
       const blend = frequencyBlend(f, maxFreq);
-      if (blend <= 0) {
-        norm += amp * 2 * (1 - Math.pow(0.5, 7 - o));
-        break;
-      }
+      if (blend <= 0) break;
       const n = this.nC.noiseD(x * f, y * f + o * 19.19, z * f, _g);
       const radial = _g.x * x + _g.y * y + _g.z * z;
       gx += (_g.x - radial * x) * blend;
       gy += (_g.y - radial * y) * blend;
       gz += (_g.z - radial * z) * blend;
       sum += amp * blend * n / (1 + 0.55 * (gx * gx + gy * gy + gz * gz));
-      norm += amp;
       amp *= 0.5;
       f *= 2.13;
     }
-    return sum / norm;
+    // Keep the full seven-octave normalisation even on filtered grids.
+    return sum / (127 / 64);
   }
 
-  craters(x, y, z, freq, amp, lane) {
+  // Evaluate the material at exactly the same band limits as the geometry.
+  // Keep the addition to h in lane order, even when only collision is requested.
+  impactRelief(x, y, z, maxFreq, h, material) {
+    if (material) material.ejecta = material.floor = 0;
+    if (!(this.craterAmp > 0)) return h;
+    const f = this.craterFreq, amp = this.craterAmp;
+    const main = frequencyBlend(f * 6, maxFreq);
+    if (main > 0) h += this.craters(x, y, z, f, amp, 0, material, main) * main;
+    const detail = frequencyBlend(f * 28, maxFreq);
+    if (detail > 0) h += this.craters(x, y, z, f * 4.7, amp * 0.22, 1, material, detail) * detail;
+    return h;
+  }
+
+  craters(x, y, z, freq, amp, lane, material = null, blend = 1) {
     x *= freq; y *= freq; z *= freq;
     const cx = Math.floor(x), cy = Math.floor(y), cz = Math.floor(z);
     const seed = this.intSeed + lane * 7919;
-    const sites = this._craterField.neighbourhood(cx, cy, cz, seed, lane);
-    let site = 0;
+    const { sites, end } = this._craterField.neighbourhood(cx, cy, cz, seed, lane);
     let sum = 0;
-    // Sum compact features instead of selecting the nearest center. Switching
-    // nearest owners also switched radius/amplitude and cut cliffs across the
-    // Voronoi bisectors. The largest support is < 0.67, so 27 cells suffice.
-    for (let dz = -1; dz <= 1; dz++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          const ix = cx + dx, iy = cy + dy, iz = cz + dz;
-          const px = x - ix - sites[site++];
-          const py = y - iy - sites[site++];
-          const pz = z - iz - sites[site++];
-          const radius = sites[site++];
-          const weight = sites[site++];
-          const distanceSquared = px * px + py * py + pz * pz;
-          if (distanceSquared >= radius * radius * 2.56) continue;
-          const t = Math.sqrt(distanceSquared) / radius;
-          const amplitude = amp * weight;
-          // Zero slope at the bowl center, raised rim, and outer support keeps
-          // lighting normals continuous as well as the sampled height.
-          sum += amplitude * (t < 1
-            ? -1 + 1.35 * smoothstep(0, 1, t)
-            : 0.35 * (1 - smoothstep(1, 1.6, t)));
-        }
-      }
+    // Add all intersecting supports. Nearest-site selection cuts cliffs at
+    // bisectors. The largest support is < 0.67, so one neighbour per axis suffices.
+    for (let i = 0; i < end; i += 8) {
+      const px = x - sites[i] - sites[i+1];
+      const py = y - sites[i+2] - sites[i+3];
+      const pz = z - sites[i+4] - sites[i+5];
+      const radius = sites[i+6], weight = sites[i+7];
+      const distanceSquared = px * px + py * py + pz * pz;
+      if (distanceSquared >= radius * radius * 2.56) continue;
+      const t = Math.sqrt(distanceSquared) / radius;
+      sum += amp * weight * (t < 1
+        ? -1 + 1.35 * smoothstep(0, 1, t)
+        : 0.35 * (1 - smoothstep(1, 1.6, t)));
+      if (!material) continue;
+      const strength = blend * weight;
+      material.floor = Math.max(material.floor, strength * (1 - smoothstep(0.26, 0.94, t)));
+      if (t <= 0.65) continue;
+      // Rays vary with direction from the impact, with a different axis for
+      // each site. A broad broken apron avoids a concentric painted outline.
+      const inv = 1 / (t * radius);
+      const axis = (px * (sites[i+1] - .5) + py * (sites[i+3] - .5) + pz * (sites[i+5] - .5)) * inv;
+      const ray = Math.sin(axis * 27 + weight * 9) * Math.sin((py - pz) * inv * 11 + radius * 19);
+      const apron = smoothstep(.65, 1.03, t) * (1 - smoothstep(1, 1.6, t));
+      material.ejecta = Math.max(material.ejecta, strength * apron * (.72 + .28 * ray));
     }
     return sum;
   }

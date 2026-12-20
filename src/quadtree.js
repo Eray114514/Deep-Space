@@ -1505,6 +1505,9 @@ export class ChunkedLOD {
       geo.index.gridTopology = topology;
     }
     geo.isStreamedGrid = true;
+    // Keep the full CPU mirror for picking, WebGL and seam probes. WebGPU
+    // can reconstruct the four-cell feather from nine scalar samples.
+    if (payload.shadow && N >= 16) geo.gridMorph = { topology, cells: N, skirt: edges };
     if (payload.bounds) {
       geo.boundingSphere = new THREE.Sphere(new THREE.Vector3().fromArray(payload.bounds), payload.bounds[3]);
     } else geo.computeBoundingSphere();
