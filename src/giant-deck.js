@@ -47,9 +47,9 @@ void main() {
   vec3 ray = normalize(vSight);
   float footprint = max(length(dFdx(d)), length(dFdy(d)));
   Deck deck = weatherDeck(d, footprint);
-  float limb = smoothstep(0.0, 0.63, -dot(ray, d));
-  vec3 color = deck.color * (0.52 + 0.48 * limb);
-  gl_FragColor = vec4(color * (giantSun(d, ray) + vec3(0.008)), uAppear);
+  vec3 color = remoteCloud(d, ray, deck.color);
+  gl_FragColor = vec4(color * (giantSun(d * (1.0 + deck.height), ray, footprint) + vec3(0.008))
+    + deckOval(d, ray, footprint), uAppear);
 }
 `;
 

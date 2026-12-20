@@ -1,6 +1,7 @@
 import { Vector3, Vector4 } from 'three';
 import { smoothstep } from './noise.js';
 import { makeRng } from './rng.js';
+import { BOLT_ROWS, strike } from './giant-lightning.js';
 
 // A discharge illuminates a finite region of the medium. Choose a nearby
 // cell once at ignition. Neither the camera nor G carries the light along.
@@ -9,6 +10,8 @@ export class GiantInterior {
   constructor(seed, radius) {
     this.random = makeRng(seed + ':giant-convection');
     this.radius = radius;
+    this.channel = new Float32Array(4 * BOLT_ROWS);
+    this.branchRandom = makeRng(seed + ':giant-lightning');
     this.flow = this.random() * Math.PI * 2;
     this.delay = 1.4 + this.random() * 2;
     this.age = 2;
@@ -38,6 +41,7 @@ export class GiantInterior {
         .multiplyScalar(this.radius * (.008 + .009 * this.random())).add(eye)
         .clampLength(0, .993 * this.radius);
       this.flash.set(this.source.x / this.radius, this.source.y / this.radius, this.source.z / this.radius, 0);
+      strike(this.channel, this.flash, this.branchRandom);
     }
     if (this.age >= 1.25) return;
     const t = this.age;

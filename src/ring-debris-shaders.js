@@ -1,5 +1,5 @@
 import { CLOSE_RATIO } from './ring-chip-hull.js';
-import { RING_PROFILE_GLSL, RING_NOISE_GLSL } from './ring-optics.js';
+import { RING_PROFILE_GLSL, RING_NOISE_GLSL, planetUmbra } from './ring-optics.js';
 
 // Keep both renderers on the same cell positions, radii, spin and lighting.
 // The snippets only use immutable locals, scalar swizzles and common builtins.
@@ -52,9 +52,8 @@ export function particleMotion(gpu, close = false) {
 export function particleLight(gpu) {
   return shared(`
   vec3 light = vec3(dot(sun, uRingRight), dot(sun, uRingNormal), dot(sun, uRingForward));
-  float behind = min(dot(p, light), 0.0);
-  float softness = max(1.0, abs(behind) * uStarAngularRadius);
-  float lit = smoothstep(-softness, softness, length(p - light * behind) - uPlanetR);
+  vec2 falloff = planetShadowOnRing(p, light, starSize);
+  float lit = falloff.x + 0.085 * falloff.y;
   float diffuse = max(dot(n, light), 0.0);
   float rim = pow(1.0 - abs(clamp(dot(n, view), -1.0, 1.0)), 3.0);
   float gleam = pow(max(0.0, dot(reflect(-light, n), view)), 18.0);
@@ -121,8 +120,8 @@ export function particleSurface(gpu, distant) {
   vec3 bounce = vec3(0.024, 0.034, 0.061) + uPlanetTint * (0.13 * max(dot(n, -normalize(p)), 0.0));
   float glint = frost * (1.46 - rough + 0.42 * crystal);
   vec3 col = albedo * (bounce
-    + illuminate(p, n, view, glint, crystal, uStarDir0, uStarColor0 * uStarEnergy0)
-    + illuminate(p, n, view, glint, crystal, uStarDir1, uStarColor1 * uStarEnergy1));
+    + illuminate(p, n, view, glint, crystal, uStarDir0, uStarColor0 * uStarEnergy0, uStarAngularRadius.x)
+    + illuminate(p, n, view, glint, crystal, uStarDir1, uStarColor1 * uStarEnergy1, uStarAngularRadius.y));
   `, gpu);
 }
 
@@ -162,9 +161,11 @@ export const debrisFragment = distant => /* glsl */`
 ${distant ? '' : 'uniform sampler2D rockNormal, rockColor;'}
 uniform vec3 uRingRight, uRingNormal, uRingForward, uPlanetTint;
 uniform vec3 uStarDir0, uStarDir1, uStarColor0, uStarColor1;
-uniform float uStarEnergy0, uStarEnergy1, uPlanetR, uStarAngularRadius, uIceFraction;
+uniform float uStarEnergy0, uStarEnergy1, uPlanetR, uAtmoRimStrength, uIceFraction;
+uniform vec2 uStarAngularRadius;
+${planetUmbra(false)}
 ${varyings}
-vec3 illuminate(vec3 p, vec3 n, vec3 view, float frost, float crystal, vec3 sun, vec3 flux) {
+vec3 illuminate(vec3 p, vec3 n, vec3 view, float frost, float crystal, vec3 sun, vec3 flux, float starSize) {
   ${particleLight(false)}
 }
 void main() {
@@ -210,17 +211,16 @@ export function dustVolume(gpu) {
   float alpha = (1.0 - exp(-depth)) * (0.49 + 0.51 * smoothstep(0.0, 600.0, abs(uBeltEye.y)))
     * uOpacity * (1.0 - smoothstep(9800.0, 51200.0, lower));
   vec3 color = mix(vec3(0.42, 0.30, 0.23), vec3(0.73, 0.79, 0.91), uIceFraction)
-    * (vec3(0.032, 0.048, 0.071) + dustLight(p, ray, uStarDir0, uStarColor0 * uStarEnergy0)
-    + dustLight(p, ray, uStarDir1, uStarColor1 * uStarEnergy1));
+    * (vec3(0.032, 0.048, 0.071) + dustLight(p, ray, uStarDir0, uStarColor0 * uStarEnergy0, uStarAngularRadius.x)
+    + dustLight(p, ray, uStarDir1, uStarColor1 * uStarEnergy1, uStarAngularRadius.y));
   `, gpu);
 }
 
 export function dustIllumination(gpu) {
   return shared(`
   vec3 light = vec3(dot(sun, uRingRight), dot(sun, uRingNormal), dot(sun, uRingForward));
-  float behind = min(dot(p, light), 0.0);
-  float penumbra = max(1.0, abs(behind) * uStarAngularRadius);
-  float lit = smoothstep(-penumbra, penumbra, length(p - light * behind) - uPlanetR);
+  vec2 falloff = planetShadowOnRing(p, light, starSize);
+  float lit = falloff.x + 0.085 * falloff.y;
   float cosine = dot(light, ray);
   return flux * lit * (0.14 + 0.19 * cosine * cosine + 1.37 * pow(max(0.0, cosine), 12.0));
   `, gpu);
@@ -243,12 +243,14 @@ export const dustFragment = /* glsl */`
 varying vec3 direction;
 uniform vec3 uBeltEye, uRingRight, uRingNormal, uRingForward;
 uniform vec3 uStarDir0, uStarDir1, uStarColor0, uStarColor1;
-uniform float uStarEnergy0, uStarEnergy1, uPlanetR, uStarAngularRadius, uIceFraction;
+uniform float uStarEnergy0, uStarEnergy1, uPlanetR, uAtmoRimStrength, uIceFraction;
+uniform vec2 uStarAngularRadius;
+${planetUmbra(false)}
 uniform float uInnerR, uOuterR, uSeed, uOpticalDepth, uOpacity;
 uniform vec2 uGaps;
 ${RING_PROFILE_GLSL}
 ${RING_NOISE_GLSL}
-vec3 dustLight(vec3 p, vec3 ray, vec3 sun, vec3 flux) {
+vec3 dustLight(vec3 p, vec3 ray, vec3 sun, vec3 flux, float starSize) {
   ${dustIllumination(false)}
 }
 void main() {

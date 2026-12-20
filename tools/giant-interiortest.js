@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import { Vector3 } from 'three';
 import { ShipHUD } from '../src/ship-hud.js';
 import { FlightAudio } from '../src/audio.js';
+import { portGiantVolume } from '../src/webgpu/world/materials/giant-volume-wgsl.js';
+import { temporalShader } from '../src/webgpu/world/temporal-material.js';
+import { BOLT_ROWS, BOLT_STEPS, BOLT_RUNS } from '../src/giant-lightning.js';
+import { GiantInterior } from '../src/giant-interior.js';
+import { POLAR_SPIN } from '../src/giant-weather.js';
 import { GiantEnvironment } from '../src/giant-environment.js';
 import { GiantOcclusion, giantApproachRange, prepareGiantVolume, updateGiantVolume } from '../src/giant-volume.js';
 import { GasGiant } from '../src/gas-giant-webgl.js';
@@ -20,8 +25,90 @@ const gas = makeBody('gasGiant', 1700000), ice = makeBody('iceGiant', 990000);
 assert.equal(gas.mesh.geometry, ice.haze.geometry);
 assert.equal(ice.mesh.scale.x, ice.R);
 assert.equal(gas.hazeMaterial.uniforms.uShellScale.value, gas.haze.scale.x);
+// The pole has no preferred longitude. A polar wall must lift above the
+// eye, and the supporting wind must be tangent and continuous even where
+// the nearest circumpolar cyclone changes.
+for (const body of [gas, ice]) {
+  const { weather } = body.environment;
+  for (const pole of [-1, 1]) {
+    const cap = {}, rim = {};
+    const low = weather.sample(0, pole, 0, cap);
+    const high = weather.sample(.042, pole * Math.sqrt(1 - .042 ** 2), 0, rim);
+    assert.ok(cap.eye > .98 && rim.wall > .94 && high - low > .006);
+    assert.ok(cap.wind.length() < 1e-8);
+    const { profile, drift } = weather;
+    const jet = pole * profile.x + 1.18 * Math.sin(9 * pole + profile.y) + profile.y;
+    assert.ok(Math.abs(cap.shear - (.83 * Math.cos(jet) + .5 * POLAR_SPIN * pole)) < 1e-8);
+    const count = 6 + pole + (Math.sin(profile.y + pole) >= 0 ? 1 : 0);
+    const turn = 2 * Math.PI / count;
+    const phase = profile.y + .26 * drift.w;
+    const at = (theta, out) => {
+      const v = new Vector3(.166 * Math.cos(theta), pole * Math.sqrt(1 - .166 ** 2), .166 * Math.sin(theta));
+      const level = weather.sample(v.x, v.y, v.z, out);
+      assert.ok(Math.abs(out.wind.dot(v)) < 1e-8);
+      return level;
+    };
+    for (let i = 0; i < count; i++) {
+      const boundary = phase + (i + .5) * turn;
+      assert.ok(Math.abs(at(boundary - 1e-7, rim) - at(boundary + 1e-7, cap)) < 1e-6);
+      assert.ok(cap.wind.distanceTo(rim.wind) < 1e-5);
+    }
+    assert.ok(Math.abs(at(-Math.PI, rim) - at(Math.PI, cap)) < 1e-9);
+  }
+}
+
+// The return stroke reuses the same connected discharge on both
+// backends. Its bounds must include the scattering halo as well.
+const storm = new GiantInterior('squall', 1e6);
+const replay = new GiantInterior('squall', 1e6);
+const observer = new Vector3(0, 0, 870000);
+for (let event = 0; event < 12; event++) {
+  for (const cell of [storm, replay]) cell.advance(cell.delay + .145, observer);
+  assert.ok(storm.flash.w > 0);
+  const channel = storm.channel.slice();
+  assert.equal(channel.length, BOLT_ROWS * 4);
+  assert.deepEqual(channel, replay.channel);
+  const trunk = new Set();
+  for (let j = 0; j < BOLT_RUNS; j++) {
+    const b = j * (BOLT_STEPS + 2) * 4;
+    const center = new Vector3().fromArray(channel, b);
+    for (let i = 0; i <= BOLT_STEPS; i++) {
+      const row = b + 4 * (i + 1);
+      const point = new Vector3().fromArray(channel, row);
+      assert.ok(point.distanceTo(center) + .149 < channel[b + 3]);
+      if (j < 3) trunk.add(point.toArray().join(','));
+      else if (i === 0) assert.ok(trunk.has(point.toArray().join(',')));
+      if (j && j < 3 && i === 0) assert.deepEqual(channel.slice(row, row + 4), channel.slice(b - 4, b));
+      if ((j >= 2 && i === BOLT_STEPS) || (j === 0 && !i)) assert.equal(channel[row + 3], 0);
+    }
+  }
+  storm.advance(.3, observer);
+  assert.deepEqual(storm.channel, channel);
+}
+
 const near = prepareGiantVolume(gas);
+assert.equal(near.material.uniforms.uBolt.value, gas.environment.interior.channel);
 assert.equal(near.geometry, gas.mesh.geometry);
+
+// Transparent cloud motion follows the integrated bank, never the proxy
+// sphere. Only the temporal variant may reference previous-frame uniforms.
+const material = { userData: {}, uniforms: near.material.uniforms };
+portGiantVolume(material);
+const desc = material.userData.wgslWorld;
+const headers = 'var<uniform> frame: Frame; var<uniform> object: ObjectData;\n';
+for (const lighting of [false, true]) {
+  const full = temporalShader(headers + desc.code, 'vs', true, 0, desc.attributes, false, false, lighting);
+  assert.match(full, /MaterialPairData\.current\.uEye - MaterialPairData\.previous\.uEye/);
+  assert.match(full, /motionClip\.xy/);
+  assert.match(full, /motionSurface\.x/);
+  assert.match(full, /@location\(2\) reactive: vec4f/);
+  assert.match(full, /vec4f\(motionSurface\.z,0\.0,0\.0,c\.a\)/);
+  assert.match(full, /cloudDistance \* MaterialPairData\.current\.uRadius/);
+  const preview = temporalShader(headers + desc.pendingCode, 'vs', true, 0, desc.attributes, false, false, lighting);
+  assert.doesNotMatch(preview, /motionSurface|motionClip/);
+  assert.match(preview, /prior\.xy/);
+  assert.match(preview, /@location\(2\) reactive: f32/);
+}
 assert.equal(near.visible, false);
 updateGiantVolume(gas, new Vector3());
 assert.equal(near.visible, true);
@@ -34,9 +121,15 @@ for (const h of [1.50, .65, .285, .18, .101, .099, .076, .074, .055, .026, 0, -.
   assert.equal(near.visible, true);
   assert.equal(near.material.uniforms.uBlend.value, 1);
   assert.equal(gas.haze.visible, false);
-  assert.equal(gas.mesh.visible, h > .1);
+  assert.equal(gas.mesh.visible, false);
   assert.equal(near.renderOrder, h > .1 ? 1 : 4);
 }
+// The volume needs a backing again when the body itself is fading in.
+gas.appear = .83;
+updateGiantVolume(gas, new Vector3(1.7 * gas.R, 0, 0));
+assert.equal(gas.mesh.visible, true);
+assert.equal(near.material.uniforms.uBlend.value, .83);
+gas.appear = 1;
 updateGiantVolume(gas, new Vector3(3.35 * gas.R, 0, 0));
 assert.ok(Math.abs(near.material.uniforms.uBlend.value - .5) < 1e-6);
 assert.equal(gas.mesh.visible, true);

@@ -32,3 +32,4 @@ for (const c of CASES) {
   pass = report(await runWorldParity({ ...c, query: '&time=0&freeze=1' })) && pass;
 }
 console.log(pass ? 'gas-giant parity: PASS' : 'gas-giant parity: FAIL');
+if (!pass) process.exitCode = 1;

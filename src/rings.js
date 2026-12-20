@@ -1,4 +1,4 @@
-import { RING_PROFILE_GLSL, RING_NOISE_GLSL, ringStructure, ringTransmission } from './ring-optics.js';
+import { RING_PROFILE_GLSL, RING_NOISE_GLSL, ringStructure, ringTransmission, planetUmbra, ringLighting } from './ring-optics.js';
 import * as THREE from 'three';
 import { makeRng, strHash32 } from './rng.js';
 import { RingDebrisField } from './ring-debris.js';
@@ -279,6 +279,7 @@ export function createRingMaterial(spec, {
     uAtmoRimColor: { value: rimCol },
     uAtmoRimStrength: { value: hasAtmosphere ? 0.55 : 0.0 },
     uOpacity: { value: 1.0 },
+    uArc: { value: 0 },
     uTime: { value: 0.0 },
     uCameraLocal: { value: new THREE.Vector3(0, planetRadius * 3, planetRadius * 3) },
     uRingNormal: { value: basis.normal },
@@ -290,7 +291,7 @@ export function createRingMaterial(spec, {
     uStarDir1: { value: new THREE.Vector3(0, 1, 0) },
     uStarColor1: { value: new THREE.Color(1, 1, 1) },
     uStarEnergy1: { value: 0.0 },
-    uStarAngularRadius: { value: 0.0095 },
+    uStarAngularRadius: { value: new THREE.Vector2(.005, .005) },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -338,7 +339,8 @@ export function createRingMaterial(spec, {
       uniform vec3 uStarDir1;
       uniform vec3 uStarColor1;
       uniform float uStarEnergy1;
-      uniform float uStarAngularRadius;
+      uniform vec2 uStarAngularRadius;
+      uniform float uArc;
       varying vec3 vPlanetPos;
       varying vec2 vRingXY;
 
@@ -346,72 +348,8 @@ export function createRingMaterial(spec, {
 
       ${RING_NOISE_GLSL}
 
-      float ringHG(float cosTheta, float g) {
-        float g2 = g * g;
-        return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(0.04, 1.0 + g2 - 2.0 * g * cosTheta), 1.5));
-      }
-
-      // Soft-penumbra planet shadow cast onto the ring plane, plus subtle
-      // atmospheric sunset-refraction rim along the shadow boundary.
-      void planetShadowOnRing(vec3 p, vec3 lightDir, out float vis, out float limbGlow) {
-        float tProj = -dot(p, lightDir);
-        if (tProj <= 0.0) {
-          vis = 1.0;
-          limbGlow = 0.0;
-          return;
-        }
-        vec3 closest = p + lightDir * tProj;
-        float dPerp = length(closest);
-        float pen = max(uPlanetR * 0.016, tProj * uStarAngularRadius);
-        vis = smoothstep(uPlanetR - pen * 0.55, uPlanetR + pen * 1.25, dPerp);
-        float rimBand = (dPerp - uPlanetR * 1.004) / max(pen * 1.4, uPlanetR * 0.025);
-        limbGlow = exp(-rimBand * rimBand * 2.4) * uAtmoRimStrength;
-      }
-
-      vec3 shadeRingStar(vec3 p, vec3 viewDir, vec3 N, vec3 albedo, float tau,
-        vec3 lightDir, vec3 starColor, float starEnergy) {
-        if (starEnergy <= 0.0005) return vec3(0.0);
-        float shadowVis;
-        float limbGlow;
-        planetShadowOnRing(p, lightDir, shadowVis, limbGlow);
-
-        float ndl = dot(N, lightDir);
-        float ndv = dot(N, viewDir);
-        bool sameSide = (ndl * ndv) >= 0.0;
-        float cosL = max(abs(ndl), 0.08);
-        float cosV = max(abs(ndv), 0.08);
-        // cosTheta = +1 when camera looks toward the star through the ring (forward scatter)
-        float cosTheta = dot(-viewDir, lightDir);
-
-        // Henyey-Greenstein forward scattering (g=+0.58) & Seeliger opposition backscatter (g=-0.38)
-        float forwardPhase = ringHG(cosTheta, 0.58) * 1.95;
-        float backPhase = ringHG(cosTheta, -0.38) * 1.45;
-        float oppositionSurge = pow(max(0.0, -cosTheta), 18.0) * (0.28 + 0.35 * uIceFraction);
-
-        // Optical slab scattering:
-        // - Sunlit face reflects proportionally to (1 - exp(-tau * (1/cosL + 1/cosV)))
-        // - Transmitted/unlit face glows via single-scatter slab transmittance tau * exp(-tau / cosL)
-        float litReflect = (1.0 - exp(-tau * min(4.5, 0.9 / cosL + 0.6 / cosV)))
-          * (0.58 + 0.42 * clamp(abs(ndl) * 2.2, 0.0, 1.0));
-        float backlitTransmit = clamp(tau * 1.25, 0.0, 1.6)
-          * exp(-tau * min(2.4, 0.48 / max(cosL, 0.24)));
-
-        float scatterMix = sameSide
-          ? (litReflect * (0.72 + backPhase * 0.46 + oppositionSurge) + backlitTransmit * forwardPhase * 0.42)
-          : (backlitTransmit * (0.38 + forwardPhase * 1.25) + litReflect * 0.14);
-
-        vec3 direct = albedo * starColor * starEnergy * scatterMix * shadowVis;
-
-        // Warm atmospheric refraction tint kissing the edge of the planet's shadow
-        direct += albedo * uAtmoRimColor * starEnergy * limbGlow * (0.4 + 0.6 * tau) * 0.55;
-        // Subtle planetary daylight bounce (planetshine) so shadowed ring bands keep faint presence
-        vec3 radial = normalize(p);
-        float planetDay = max(0.0, dot(radial, lightDir));
-        float distFalloff = pow(uPlanetR / max(length(p), uPlanetR), 1.8);
-        vec3 planetShine = albedo * mix(vec3(0.42, 0.52, 0.68), uPlanetTint, 0.55)
-          * starColor * starEnergy * (0.045 + 0.11 * planetDay) * distFalloff;
-        return direct + planetShine;
-      }
+      ${planetUmbra(false)}
+      ${ringLighting(false)}
 
       void main() {
         float r = length(vRingXY);
@@ -447,9 +385,9 @@ export function createRingMaterial(spec, {
         vec3 viewDir = normalize(uCameraLocal - vPlanetPos);
         vec3 N = normalize(uRingNormal);
         vec3 color = shadeRingStar(vPlanetPos, viewDir, N, albedo, tauDetail,
-          normalize(uStarDir0), uStarColor0, uStarEnergy0);
+          normalize(uStarDir0), uStarColor0, uStarEnergy0, uStarAngularRadius.x);
         color += shadeRingStar(vPlanetPos, viewDir, N, albedo, tauDetail,
-          normalize(uStarDir1), uStarColor1, uStarEnergy1);
+          normalize(uStarDir1), uStarColor1, uStarEnergy1, uStarAngularRadius.y);
         // Subtle galactic starlight floor so night-side rings are still gently legible
         color += albedo * vec3(0.016, 0.020, 0.028);
 
@@ -459,6 +397,7 @@ export function createRingMaterial(spec, {
       }
     `,
   });
+  material.forceSinglePass = true;
   material.userData.ringSpec = spec;
   material.userData.baseOpacity = 1.0;
   webgpuPort('planetary-ring')?.(material);
@@ -492,8 +431,25 @@ export function buildPlanetaryRing(body, {
   } else {
     mesh.rotation.x = Math.PI / 2;
   }
-  mesh.renderOrder = 2;
+  // A glassy limb has no single depth. Draw the rear arc before the
+  // atmosphere and the front arc after it. The two passes share the
+  // buffers, program and all uniforms except the clipping sign.
+  mesh.renderOrder = body.isGasGiant ? .5 : 2;
   mesh.frustumCulled = false;
+  let front = null;
+  if (body.isGasGiant) {
+    const near = new THREE.ShaderMaterial({
+      uniforms: { ...material.uniforms, uArc: { value: 1 } },
+      vertexShader: material.vertexShader, fragmentShader: material.fragmentShader,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    });
+    near.forceSinglePass = true;
+    webgpuPort('planetary-ring')?.(near);
+    front = new THREE.Mesh(geo, near);
+    front.renderOrder = 2;
+    front.frustumCulled = front.visible = false;
+    mesh.add(front);
+  }
 
   const basis = ringBasisFromQuat(axisQuat);
   const debris = new RingDebrisField(spec, { axisQuat, uniforms: material.uniforms });
@@ -509,6 +465,8 @@ export function buildPlanetaryRing(body, {
       if (sources?.length) {
         const primary = sources[0];
         const secondary = sources[1] || null;
+        u.uStarAngularRadius.value.set(
+          (primary.radius || 0) / (primary.distance || 1), (secondary?.radius || 0) / (secondary?.distance || 1));
         if (primary.localDirection) u.uStarDir0.value.copy(primary.localDirection);
         if (primary.colorValue) u.uStarColor0.value.copy(primary.colorValue);
         u.uStarEnergy0.value = primary.irradianceFraction ?? 1.0;
@@ -520,6 +478,7 @@ export function buildPlanetaryRing(body, {
           u.uStarEnergy1.value = 0.0;
         }
       } else if (fallbackSunDirLocal) {
+        u.uStarAngularRadius.value.set(.005, .005);
         u.uStarDir0.value.copy(fallbackSunDirLocal).normalize();
         u.uStarEnergy0.value = 1.0;
         u.uStarEnergy1.value = 0.0;
@@ -532,11 +491,18 @@ export function buildPlanetaryRing(body, {
       material.uniforms.uTime.value += dt;
       if (camLocal) {
         material.uniforms.uCameraLocal.value.copy(camLocal);
+        if (front) {
+          // Inside the opening every fragment is behind the atmosphere.
+          const height = camLocal.dot(basis.normal);
+          front.visible = camLocal.lengthSq() - height * height > spec.innerR * spec.innerR;
+          material.uniforms.uArc.value = front.visible ? -1 : 0;
+        }
         debris.update(camLocal);
       } else debris.mesh.visible = false;
     },
     dispose() {
       geo.dispose();
+      front?.material.dispose();
       material.dispose();
       debris.dispose();
     },

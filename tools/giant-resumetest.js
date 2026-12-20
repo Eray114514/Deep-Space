@@ -21,6 +21,26 @@ try {
   await page.goto('http://127.0.0.1:' + port + '/?save=1&renderer=webgpu&quality=ultra');
   await page.waitForFunction('window.NMS && NMS.booted', null, { timeout: 145000 });
   assert.equal(await page.evaluate(() => NMS.stats().rendererBackend), 'webgpu');
+  // Only actual colour submissions count. The first view under the warp
+  // reveal matters even before the saved location is restored.
+  await page.evaluate(() => {
+    const world = NMS._internals.nodePipeline.world;
+    const pipeline = world.pipeline;
+    const tally = window.giantDraws = { requested: null, first: null, full: 0, preview: 0, missed: 0 };
+    world.pipeline = function(material, ...args) {
+      const result = pipeline.call(this, material, ...args);
+      const [state, kind] = args;
+      if (kind === 'shadow' || !material.uniforms?.uBolt) return result;
+      if (args[10]) tally.requested ??= performance.now();
+      else {
+        tally.first ??= performance.now();
+        if (!result) tally.missed++;
+        else if ([...state.pipelines.values()].some(e => e.pipeline === result)) tally.full++;
+        else tally.preview++;
+      }
+      return result;
+    };
+  });
   await page.locator('#hero-splash').click({ timeout: 40000 });
   await page.locator('#hero-continue-btn').click({ timeout: 40000 });
   await page.waitForFunction(() => NMS._internals.universe.system.star.id === 'MW-0002'
@@ -35,6 +55,10 @@ try {
   });
   if (process.argv[2]) await page.screenshot({ path: process.argv[2], type: 'jpeg', quality: 94 });
   assert.deepEqual(errors, []);
+  const draws = await page.evaluate(() => window.giantDraws);
+  console.log('Arrival cloud draws', draws);
+  assert.ok(draws.requested !== null && draws.requested < draws.first, 'No volume preparation before arrival');
+  assert.ok(draws.full > 0 && draws.missed === 0, 'Missing volume during warp or resume');
   assert.ok(state.radius < 1 && state.speed < .1, JSON.stringify(state));
   assert.match(state.guide, /任意方向/);
   assert.ok(state.pressureGain > .01, 'The pressure oscillator should be audible at the centre');

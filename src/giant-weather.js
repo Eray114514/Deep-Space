@@ -6,6 +6,7 @@ import { smoothstep } from './noise.js';
 // XYZW of centre = unit direction, semi-major axis / radius.
 // XYZW of shape = aspect, signed swirl, angular phase, relative strength.
 export const GIANT_VORTICES = 8;
+export const POLAR_SPIN = .93;
 const TAU = Math.PI * 2;
 
 function vortex(rng, index, hemisphere, ice, origin) {
@@ -28,6 +29,23 @@ function vortex(rng, index, hemisphere, ice, origin) {
   };
 }
 
+// Same sectors as polarCell() in the two weather shaders. Work on
+// the polar disk, so the very centre needs neither longitude nor an
+// arbitrary east vector. The support dies before a sector boundary.
+function polarCell(x, y, z, profile, drift, out) {
+  const pole = Math.sign(y);
+  if (x * x + z * z < .079 ** 2) return out.set(x, z, .078, pole);
+  const count = 6 + pole + (Math.sin(profile.y + pole) >= 0 ? 1 : 0);
+  const sector = TAU / count;
+  const phase = profile.y + .26 * drift.w;
+  const center = Math.floor((Math.atan2(z, x) - phase) / sector + .5) * sector + phase;
+  const eddy = Math.sin(3 * center + profile.x) * Math.cos(center - profile.y);
+  const orbit = .166 + .014 * eddy;
+  const width = orbit * Math.min(.45, .95 * Math.sin(.5 * sector)) * (.90 + .10 * Math.sin(center + profile.x));
+  const speed = pole * (.78 + .18 * eddy) * (1 - .88 * profile.w * Math.max(pole, 0));
+  return out.set(x - orbit * Math.cos(center), z - orbit * Math.sin(center), width, speed);
+}
+
 export class GiantWeather {
   constructor(seed, ice, temperature) {
     const rng = makeRng(seed + ':giant-circulation');
@@ -39,6 +57,7 @@ export class GiantWeather {
     this.profile = new Vector4((ice ? 22 : 25) + rng() * 15, rng() * TAU,
       .57 * rng() + .43 * temp, rng() < .32 ? 1 : 0);
     this.drift = new Vector4();
+    this.polarCell = new Vector4();
     this.setTime(0);
   }
 
@@ -100,6 +119,21 @@ export class GiantWeather {
         peak = proximity;
         out.storm = v.id;
       }
+    }
+    if (Math.abs(y) > .96) {
+      const cell = polarCell(x, y, z, p, this.drift, this.polarCell);
+      const r = Math.hypot(cell.x, cell.y) / cell.z;
+      const gust = cell.w * (1 - smoothstep(.57, 1, r));
+      const edge = Math.abs(gust);
+      const eye = 1 - smoothstep(.11, .44, r);
+      const wall = smoothstep(.21, .56, r) * (1 - smoothstep(.57, .91, r));
+      wind.x -= 2 * cell.y * gust / cell.z;
+      wind.z += 2 * cell.x * gust / cell.z;
+      shear += .5 * POLAR_SPIN * gust;
+      total += edge;
+      eyes += edge * eye;
+      walls += edge * wall;
+      offset += edge * (.0032 * wall - .0047 * eye);
     }
     const radial = wind.x * x + wind.y * y + wind.z * z;
     wind.set(wind.x - x * radial, wind.y - y * radial, wind.z - z * radial);

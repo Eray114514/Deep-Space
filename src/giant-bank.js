@@ -7,7 +7,7 @@ import { smoothstep } from './noise.js';
 function occupancy(field, air, x, y, z, offset, sx, sy, sz) {
   const r = Math.hypot(x, y, z);
   const h = (r - 1) * 1000;
-  if (h > 17) return 0;
+  if (h > 19) return 0;
   const altitude = h - offset;
   const lean = .00035 * air.shear * altitude;
   const u = (x + z * lean) / r, v = y / r, w = (z - x * lean) / r;
@@ -15,18 +15,26 @@ function occupancy(field, air, x, y, z, offset, sx, sy, sz) {
   const red = sampleField3(field, a, b, c, 0) / 255;
   const blue = sampleField3(field, a, b, c, 2) / 255;
   const alpha = sampleField3(field, a, b, c, 3) / 255;
-  const i = w * 26 + .21 * blue + sy, j = u * 26 + .21 * red + sz, k = v * 26 + .21 * alpha + sx;
+  const rise = smoothstep(-1, 9, altitude);
+  const height = .00055 * altitude;
+  const shear = rise * .011 * (red - .5);
+  const px = u + (x * height - z * shear) / r + rise * .0065 * (alpha - .5);
+  const py = v + y * height / r + rise * .0065 * (red - .5);
+  const pz = w + (z * height + x * shear) / r + rise * .0065 * (blue - .5);
+  const i = pz * 26 + .21 * blue + sy, j = px * 26 + .21 * red + sz, k = py * 26 + .21 * alpha + sx;
   const cells = sampleField3(field, i, j, k, 0) / 255;
   const base = sampleField3(field, i, j, k, 2) / 255;
   const heads = sampleField3(field, i, j, k, 3) / 255;
   const swell = (blue - .49) * 1.6 + (alpha - .47) * .8;
   const mass = swell * .72 + (heads - .48) * 1.13 + (cells - .5) * .76;
-  const anvil = smoothstep(1.8, 6.5, altitude) * (1 - smoothstep(6.5, 12, altitude));
-  const core = mass + .34 * air.wall - 1.1 * air.eye + anvil * .061;
-  const top = offset + .66 + 2.3 * swell + 6.2 * smoothstep(.11, .73, core) + 1.45 * air.wall;
-  const floor = -1.6 + 2.1 * (base - .5) - 2.3 * air.wall + .21 * offset;
-  const tower = Math.min(top - h, h - floor, 9.4 * (core - .042));
-  const sea = -8.8 + .42 * offset + 4.5 * swell + 2.8 * (cells - .5) - h;
+  const cap = 4.3 + 3.8 * red + 2.4 * (base - .5) + 1.65 * swell;
+  const anvil = smoothstep(0, .88, rise) * (1 - smoothstep(cap, cap + 4.6, altitude));
+  const core = mass + .34 * air.wall - 1.1 * air.eye + anvil * (.042 + .31 * (red - .40));
+  const top = offset + .58 + 2.5 * swell + cap * smoothstep(.085, .86, core) + 1.29 * air.wall;
+  const floor = -1.7 + 2.9 * (base - .5) - 2.6 * air.wall + .21 * offset - 3.4 * swell;
+  const tower = Math.min(top - h, h - floor, 9.4 * (core - .058));
+  const updraft = air.eye * smoothstep(.055, .51, mass);
+  const sea = -7.5 + .42 * offset + 5.2 * swell + 3.1 * (cells - .5) + 5.2 * updraft - h;
   return smoothstep(-1.25, 1.65, Math.max(tower, sea));
 }
 

@@ -40,8 +40,16 @@ export function ringStructure(wgsl) {
   const f = wgsl ? 'let' : 'float';
   const v = wgsl ? 'vec2f' : 'vec2';
   const u = wgsl ? 'U.' : '';
+  const xy = wgsl ? 'in.vRingXY' : 'vRingXY';
   return `
   ${f} pixel = max(fwidth(u), 0.0000001);
+  // A nearly edge-on footprint can be very long in the tangential
+  // direction even when a narrow radial lane is still resolved.
+  ${f} footprint = max(pixel * span, length(fwidth(${xy})));
+  // The fragment is in front if the closest point of this sightline
+  // to the planet lies beyond it. Include equality in just one pass.
+  ${f} facing = dot(${wgsl ? 'in.' : ''}vPlanetPos, ${u}uCameraLocal - ${wgsl ? 'in.' : ''}vPlanetPos);
+  if ((${u}uArc < 0.0 && facing > 0.0) || (${u}uArc > 0.0 && facing <= 0.0)) { discard; }
   ${f} phaseSeed = ${u}uSeed * 37.7;
   ${f} radius = u * 127.0 + phaseSeed;
   ${f} lanes = ringNoise(${v}(radius, phaseSeed));
@@ -51,19 +59,20 @@ export function ringStructure(wgsl) {
     + (filaments - 0.5) * 0.95 / (1.0 + pixel * 712.0)
     + (braids - 0.5) * 0.8 / (1.0 + pixel * 3900.0);
   ${f} camDist = length(${wgsl ? 'in.' : ''}vPlanetPos - ${u}uCameraLocal);
-  // Project onto the instantaneous radial and tangential axes without an
-  // angular seam. The shear is small compared with the width of the gaps.
+  // A small wave crosses the lanes without a seam at the meridian.
   ${f} wave = sin(phi * 4.0 + radius * 2.0) * 0.00035;
   ${f} uPerturbed = u + wave;
   ${f} tau = ringOpticalDensityAt(uPerturbed, ${u}uSeed, ${u}uGaps, ${u}uOpticalDepth);
-  ${f} clump = ringNoise(${wgsl ? 'in.' : ''}vRingXY / 1640.0 + ${v}(radius * 9.0, -radius * 6.0));
-  ${f} coarse = ringNoise(${wgsl ? 'in.' : ''}vRingXY / 276.0 + ${v}(clump * 2.4));
-  ${f} grains = ringNoise(${wgsl ? 'in.' : ''}vRingXY / 41.0 + ${v}(coarse * 1.8));
-  ${f} footprint = max(pixel * span, camDist * 0.00085);
-  ${f} wakes = (clump - 0.5) * 0.71 / (1.0 + footprint / 900.0)
-    + (coarse - 0.5) * 1.02 / (1.0 + footprint / 240.0)
-    + (grains - 0.5) * 1.18 / (1.0 + footprint / 46.0);
-  ${f} tauDetail = tau * clamp(0.84 + relief + wakes, 0.015, 1.65);
+  // Fine, non-radial structure is local to the observer. Across a
+  // distant arc its foreshortened footprint would resolve as spokes.
+  ${f} localDetail = 1.0 - smoothstep(35000.0, 135000.0, camDist);
+  ${f} clump = ringNoise(${xy} / 1640.0 + ${v}(radius * 9.0, -radius * 6.0));
+  ${f} coarse = ringNoise(${xy} / 276.0 + ${v}(clump * 2.4));
+  ${f} grains = ringNoise(${xy} / 41.0 + ${v}(coarse * 1.8));
+  ${f} wakes = (clump - 0.5) * 0.72 * (1.0 - smoothstep(310.0, 1740.0, footprint))
+    + (coarse - 0.5) * 0.94 * (1.0 - smoothstep(58.0, 330.0, footprint))
+    + (grains - 0.5) * 1.14 * (1.0 - smoothstep(9.0, 51.0, footprint));
+  ${f} tauDetail = tau * clamp(0.84 + relief + localDetail * wakes, 0.015, 1.65);
   if (tauDetail < 0.002) { discard; }
   `;
 }
@@ -101,3 +110,74 @@ float ringNoise(vec2 p) {
   );
 }
 `;
+
+// Shared by the unresolved belt, its resolved fragments and the dust.
+// The cloud tops start occulting the stellar disk before the reference
+// radius. Atmospheric extinction has a longer tail above the limb.
+export function planetUmbra(gpu) {
+  const declaration = gpu ? 'fn planetShadowOnRing(p: vec3f, sun: vec3f, starSize: f32) -> vec2f'
+    : 'vec2 planetShadowOnRing(vec3 p, vec3 sun, float starSize)';
+  const body = `{
+  float distanceToLimb = max(0.0, -dot(p, sun));
+  float radius = length(p + distanceToLimb * sun) / uPlanetR;
+  float source = distanceToLimb * starSize / uPlanetR;
+  float air = uAtmoRimStrength;
+  float penumbra = sqrt(source * source + 0.0007 * air * air + 0.000001);
+  float nearEdge = 1.0 + 0.008 * air;
+  float disk = smoothstep(nearEdge - penumbra, nearEdge + penumbra, radius);
+  float haze = exp(-max(0.0, radius - nearEdge) * 47.0);
+  float direct = disk * (1.0 - 0.73 * air * haze);
+  float scatter = air * haze * smoothstep(nearEdge - 2.8 * penumbra - 0.024, nearEdge, radius);
+  return vec2(direct, scatter);
+}`;
+  if (!gpu) return declaration + ' ' + body;
+  return declaration + ' ' + body.replaceAll('float ', 'let ').replaceAll('vec2(', 'vec2f(')
+    .replace(/\bu[A-Z]\w*/g, 'U.$&');
+}
+
+// Integrate scattered starlight from the lit and unlit sides of the
+// slab. A finite source straddles both sides as it crosses the equator.
+export function ringLighting(gpu) {
+  const code = /* glsl */`
+float ringHG(float cosine, float g) {
+  float g2 = g * g;
+  return (1.0 - g2) / (12.56637061 * pow(max(0.04, 1.0 + g2 - 2.0 * g * cosine), 1.5));
+}
+vec3 shadeRingStar(vec3 p, vec3 viewDir, vec3 N, vec3 albedo, float tau, vec3 sun, vec3 starColor, float starEnergy, float starSize) {
+  if (starEnergy <= 0.0005) { return vec3(0.0); }
+  vec2 shadow = planetShadowOnRing(p, sun, starSize);
+  float ndl = dot(N, sun);
+  float ndv = dot(N, viewDir);
+  float elevation = abs(ndl);
+  float openSide = smoothstep(-0.027 - starSize, 0.027 + starSize, ndl * sign(ndv));
+  float cosL = max(elevation, 0.08);
+  float cosV = max(abs(ndv), 0.08);
+  float cosine = clamp(dot(-viewDir, sun), -1.0, 1.0);
+  float forward = ringHG(cosine, 0.62);
+  float reflected = ringHG(cosine, -0.38);
+  float opposition = pow(max(0.0, -cosine), 19.0) * (0.28 + 0.35 * uIceFraction);
+  float thick = 1.0 - exp(-tau * min(4.5, 0.9 / cosL + 0.6 / cosV));
+  float lit = thick * (0.43 + 0.57 * sqrt(elevation));
+  float transmitted = min(tau * 1.39, 1.6) * exp(-tau * min(3.1, 0.54 / max(cosL, 0.15)));
+  float sheen = transmitted * (0.57 + forward * 2.26) + lit * 0.21;
+  float frost = lit * (0.78 + reflected * 0.71 + opposition) + transmitted * forward * 0.84;
+  float radiance = mix(sheen, frost, openSide);
+  vec3 rim = mix(vec3(1.0, 0.48, 0.20), uAtmoRimColor, 0.20);
+  vec3 direct = vec3(radiance * shadow.x) + 0.27 * rim * (radiance + 0.28 * thick) * shadow.y;
+  // Planetshine depends on both the phase of the globe seen by the
+  // particles and its solid angle. Never outline a black shadow.
+  float mu = dot(normalize(p), sun);
+  float phase = 0.5 + 0.5 * mu;
+  float solidAngle = uPlanetR * uPlanetR / max(dot(p, p), uPlanetR * uPlanetR);
+  vec3 bounce = mix(vec3(0.71, 0.77, 0.89), uPlanetTint, 0.38);
+  float indirect = (0.020 + 0.18 * phase * phase) * solidAngle * (0.61 + 0.39 * thick);
+  return albedo * starColor * starEnergy * (direct + bounce * indirect);
+}
+`;
+  if (!gpu) return code;
+  return code.replace(/^(\w+) (\w+)\((.*)\) \{/gm, (_, type, name, args) =>
+    'fn ' + name + '(' + args.replace(/(\w+) (\w+)/g, '$2: $1') + ') -> ' + type + ' {')
+    .replace(/\b(float|vec[23]) (\w+) =/g, 'let $2 =')
+    .replace(/\bfloat\b/g, 'f32').replace(/\bvec([23])\b/g, 'vec$1f')
+    .replace(/\bu[A-Z]\w*/g, 'U.$&');
+}

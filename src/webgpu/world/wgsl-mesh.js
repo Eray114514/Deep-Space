@@ -133,7 +133,7 @@ import { collectColorDraws, orderTerrain, takeCoveredGround } from './draw-group
 import { chunkBundle, chunkSlots } from './chunk-bundle.js';
 import { TemporalGeometry, temporalStreams } from './temporal-geometry.js';
 import { StreamBuffers } from './stream-buffers.js';
-import { temporalFormats, temporalShader } from './temporal-material.js';
+import { hasVolumeMotion, temporalFormats, temporalShader } from './temporal-material.js';
 import { lightingFormats } from './lighting-surface.js';
 import { previousValues } from './temporal-inputs.js';
 import { TexelData } from './texel-data.js';
@@ -832,6 +832,9 @@ export class WgslWorldRenderer {
         attributes: [{ shaderLocation: state.attributes.length + 4, offset: 0, format: desc.patchWind ? 'float32x4' : 'float32x3' }] });
     }
     let module = state.module;
+    // Do not let a fully hidden ring or background keep rejecting cloud
+    // history. A participating medium supplies alpha for both mask targets.
+    const volumeMotion = temporal && hasVolumeMotion(this.sources.get(module));
     if (temporal) {
       state.temporalModules ??= new Map();
       const variant = entryPoint + kind;
@@ -878,7 +881,7 @@ export class WgslWorldRenderer {
           } },
         ] : [{ format: colorFormat, blend },
           ...(temporal ? temporalFormats.map((format, i) => ({ format, writeMask: i === 3 ? receiverWrites : GPUColorWrite.ALL,
-            blend: !kind.startsWith('temporal-blend') || i === 3 ? undefined : i === 0 ? BLEND.alpha : {
+            blend: !kind.startsWith('temporal-blend') || i === 3 ? undefined : i === 0 || volumeMotion ? BLEND.alpha : {
               color: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
               alpha: { operation: 'max', srcFactor: 'one', dstFactor: 'one' },
             } })) : []), ...(lighting ? lightingFormats.map(format => ({ format, writeMask: receiverWrites })) : [])] },

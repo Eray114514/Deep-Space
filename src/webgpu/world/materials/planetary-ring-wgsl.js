@@ -1,11 +1,10 @@
 import { dustVolume, dustIllumination, particleLight, particleMotion, particleSurface } from '../../../ring-debris-shaders.js';
-import { ringStructure, ringTransmission } from '../../../ring-optics.js';
+import { ringStructure, ringTransmission, planetUmbra, ringLighting } from '../../../ring-optics.js';
 // WGSL counterpart of the planetary ring ShaderMaterial
 // (createRingMaterial in src/rings.js; ringed planets and gas giants).
 // Source: the program WebGL compiled (tools/webgpu-world capture). The
 // <common> chunk contributes nothing the shader uses; the
 // <logdepthbuf_*> lines are dropped (reversed depth).
-// GLSL `out` parameters (planetShadowOnRing) become a returned struct.
 
 export const PLANETARY_RING_LAYOUT = [
   ['uRingRight', 'vec3f'],
@@ -30,7 +29,8 @@ export const PLANETARY_RING_LAYOUT = [
   ['uStarEnergy0', 'f32'],
   ['uGaps', 'vec2f'],
   ['uStarEnergy1', 'f32'],
-  ['uStarAngularRadius', 'f32'],
+  ['uArc', 'f32'],
+  ['uStarAngularRadius', 'vec2f'],
 ];
 
 const uniformStruct = `struct PlanetaryRingUniforms {\n${PLANETARY_RING_LAYOUT.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
@@ -114,77 +114,8 @@ ${ringProfileWGSL}
 
 ${noiseWGSL}
 
-fn ringHG(cosTheta: f32, g: f32) -> f32 {
-  let g2 = g * g;
-  return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(0.04, 1.0 + g2 - 2.0 * g * cosTheta), 1.5));
-}
-
-struct PlanetShadow { vis: f32, limbGlow: f32 }
-
-// Soft-penumbra planet shadow cast onto the ring plane, plus subtle
-// atmospheric sunset-refraction rim along the shadow boundary.
-fn planetShadowOnRing(p: vec3f, lightDir: vec3f) -> PlanetShadow {
-  var o: PlanetShadow;
-  let tProj = -dot(p, lightDir);
-  if (tProj <= 0.0) {
-    o.vis = 1.0;
-    o.limbGlow = 0.0;
-    return o;
-  }
-  let closest = p + lightDir * tProj;
-  let dPerp = length(closest);
-  let pen = max(U.uPlanetR * 0.016, tProj * U.uStarAngularRadius);
-  o.vis = smoothstep(U.uPlanetR - pen * 0.55, U.uPlanetR + pen * 1.25, dPerp);
-  let rimBand = (dPerp - U.uPlanetR * 1.004) / max(pen * 1.4, U.uPlanetR * 0.025);
-  o.limbGlow = exp(-rimBand * rimBand * 2.4) * U.uAtmoRimStrength;
-  return o;
-}
-
-fn shadeRingStar(p: vec3f, viewDir: vec3f, N: vec3f, albedo: vec3f, tau: f32,
-  lightDir: vec3f, starColor: vec3f, starEnergy: f32) -> vec3f {
-  if (starEnergy <= 0.0005) { return vec3f(0.0); }
-  let shadow = planetShadowOnRing(p, lightDir);
-  let shadowVis = shadow.vis;
-  let limbGlow = shadow.limbGlow;
-
-  let ndl = dot(N, lightDir);
-  let ndv = dot(N, viewDir);
-  let sameSide = (ndl * ndv) >= 0.0;
-  let cosL = max(abs(ndl), 0.08);
-  let cosV = max(abs(ndv), 0.08);
-  // cosTheta = +1 when camera looks toward the star through the ring (forward scatter)
-  let cosTheta = dot(-viewDir, lightDir);
-
-  // Henyey-Greenstein forward scattering (g=+0.58) & Seeliger opposition backscatter (g=-0.38)
-  let forwardPhase = ringHG(cosTheta, 0.58) * 1.95;
-  let backPhase = ringHG(cosTheta, -0.38) * 1.45;
-  let oppositionSurge = pow(max(0.0, -cosTheta), 18.0) * (0.28 + 0.35 * U.uIceFraction);
-
-  // Optical slab scattering:
-  // - Sunlit face reflects proportionally to (1 - exp(-tau * (1/cosL + 1/cosV)))
-  // - Transmitted/unlit face glows via single-scatter slab transmittance tau * exp(-tau / cosL)
-  let litReflect = (1.0 - exp(-tau * min(4.5, 0.9 / cosL + 0.6 / cosV)))
-    * (0.58 + 0.42 * clamp(abs(ndl) * 2.2, 0.0, 1.0));
-  let backlitTransmit = clamp(tau * 1.25, 0.0, 1.6)
-    * exp(-tau * min(2.4, 0.48 / max(cosL, 0.24)));
-
-  let scatterMix = select(
-    (backlitTransmit * (0.38 + forwardPhase * 1.25) + litReflect * 0.14),
-    (litReflect * (0.72 + backPhase * 0.46 + oppositionSurge) + backlitTransmit * forwardPhase * 0.42),
-    sameSide);
-
-  var direct = albedo * starColor * starEnergy * scatterMix * shadowVis;
-
-  // Warm atmospheric refraction tint kissing the edge of the planet's shadow
-  direct += albedo * U.uAtmoRimColor * starEnergy * limbGlow * (0.4 + 0.6 * tau) * 0.55;
-  // Subtle planetary daylight bounce (planetshine) so shadowed ring bands keep faint presence
-  let radial = normalize(p);
-  let planetDay = max(0.0, dot(radial, lightDir));
-  let distFalloff = pow(U.uPlanetR / max(length(p), U.uPlanetR), 1.8);
-  let planetShine = albedo * mix(vec3f(0.42, 0.52, 0.68), U.uPlanetTint, vec3f(0.55))
-    * starColor * starEnergy * (0.045 + 0.11 * planetDay) * distFalloff;
-  return direct + planetShine;
-}
+${planetUmbra(true)}
+${ringLighting(true)}
 
 @fragment fn fs(in: VOut) -> @location(0) vec4f {
   let r = length(in.vRingXY);
@@ -222,9 +153,9 @@ fn shadeRingStar(p: vec3f, viewDir: vec3f, N: vec3f, albedo: vec3f, tau: f32,
   let viewDir = normalize(U.uCameraLocal - in.vPlanetPos);
   let N = normalize(U.uRingNormal);
   var color = shadeRingStar(in.vPlanetPos, viewDir, N, albedo, tauDetail,
-    normalize(U.uStarDir0), U.uStarColor0, U.uStarEnergy0);
+    normalize(U.uStarDir0), U.uStarColor0, U.uStarEnergy0, U.uStarAngularRadius.x);
   color += shadeRingStar(in.vPlanetPos, viewDir, N, albedo, tauDetail,
-    normalize(U.uStarDir1), U.uStarColor1, U.uStarEnergy1);
+    normalize(U.uStarDir1), U.uStarColor1, U.uStarEnergy1, U.uStarAngularRadius.y);
   // Subtle galactic starlight floor so night-side rings are still gently legible
   color += albedo * vec3f(0.016, 0.020, 0.028);
 
@@ -286,7 +217,8 @@ struct VOut {
   return out;
 }
 
-fn illuminate(p: vec3f, n: vec3f, view: vec3f, frost: f32, crystal: f32, sun: vec3f, flux: vec3f) -> vec3f {
+${planetUmbra(true)}
+fn illuminate(p: vec3f, n: vec3f, view: vec3f, frost: f32, crystal: f32, sun: vec3f, flux: vec3f, starSize: f32) -> vec3f {
   ${particleLight(true)}
 }
 
@@ -336,7 +268,8 @@ struct VOut {
   return out;
 }
 
-fn dustLight(p: vec3f, ray: vec3f, sun: vec3f, flux: vec3f) -> vec3f {
+${planetUmbra(true)}
+fn dustLight(p: vec3f, ray: vec3f, sun: vec3f, flux: vec3f, starSize: f32) -> vec3f {
   ${dustIllumination(true)}
 }
 

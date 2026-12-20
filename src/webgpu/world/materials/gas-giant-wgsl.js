@@ -34,9 +34,9 @@ struct Out {
   let ray = normalize(in.sight);
   let footprint = max(length(dpdx(d)), length(dpdy(d)));
   let deck = weatherDeck(d, footprint);
-  let limb = smoothstep(0.0, 0.63, -dot(ray, d));
-  let color = deck.color * (0.52 + 0.48 * limb);
-  return vec4f(color * (giantSun(d, ray) + vec3f(0.008)), U.uAppear);
+  let color = remoteCloud(d, ray, deck.color);
+  return vec4f(color * (giantSun(d * (1.0 + deck.height), ray, footprint) + vec3f(0.008))
+    + deckOval(d, ray, footprint), U.uAppear);
 }
 `;
 

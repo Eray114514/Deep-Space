@@ -7,6 +7,7 @@ import {
 import { CLOSE_RATIO } from '../src/ring-chip-hull.js';
 import { Planet } from '../src/planet.js';
 import { GasGiant } from '../src/gas-giant-webgl.js';
+import { giantRingCover, giantRingLight } from '../src/giant-light.js';
 import { GalaxyCatalog } from '../src/galaxy-layout.js';
 import { generateSystemSpec } from '../src/astronomy.js';
 
@@ -40,6 +41,45 @@ assert.ok(encke.density < aRing.density * 0.22, `Encke gap must carve cleanly ($
 assert.ok(fRing.density > 0.3, `Outer F-ring shepherd thread must resolve (${fRing.density})`);
 assert.equal(sampleRingProfileCPU(-0.1, saturnSpec).density, 0);
 assert.equal(sampleRingProfileCPU(1.1, saturnSpec).density, 0);
+
+// Place an observer so the ray to the star centre lands at a known band.
+// Both hemispheres must see the same shadow, including at a grazing angle.
+function coverAt(u, elevation = .31, angle = .001) {
+  const y = -(.47 + u * 1.04) * elevation / Math.sqrt(1 - elevation ** 2);
+  return giantRingCover(saturnSpec, y, .91, 0, elevation, angle);
+}
+assert.equal(coverAt(-.3), 0);
+assert.equal(coverAt(1.2), 0);
+assert.ok(coverAt(.32) > .9 && coverAt(.32) > coverAt(.1));
+assert.ok(coverAt(.62) > .8 && coverAt(.76) < .5);
+assert.ok(coverAt(.44) < .1 && coverAt(.44, .31, .03) > .4);
+assert.ok(coverAt(.32, -.018, .005) > .5);
+assert.ok(coverAt(.32, -.018, .005) < coverAt(.32, -.018, .001));
+for (const elevation of [0, .00001, .018, .2, .75]) {
+  for (let i = 0; i <= 100; i++) {
+    const shadow = coverAt(i / 100, elevation, .005);
+    assert.ok(shadow >= 0 && shadow <= 1);
+    assert.ok(Math.abs(shadow - coverAt(i / 100, -elevation, .005)) < 1e-10);
+  }
+}
+
+// Occlusion of just one of two equal suns should not darken the other.
+const sun = new THREE.Vector3(Math.sqrt(1 - .31 ** 2), .31, 0);
+const place = new THREE.Vector3(1.38 + .32 * 1.04, 0, 0);
+const down = place.dot(sun);
+place.addScaledVector(sun, Math.sqrt(1 + down * down - place.lengthSq()) - down).multiplyScalar(100);
+const one = { localDirection: sun, radius: 1, distance: 1000, irradianceFraction: .5 };
+const two = { ...one, localDirection: new THREE.Vector3(sun.x, -sun.y, 0) };
+const sky = {
+  R: 100, stellarLightField: { sources: [one, two] },
+  ringSpec: saturnSpec, ringNormalLocal: new THREE.Vector3(0, 1, 0),
+  terrainMaterial: { uniforms: { uRingShadowEnabled: { value: 1 } } },
+};
+const light = giantRingLight(sky, place);
+assert.ok(light > .65 && light < .72);
+assert.equal(giantRingLight(sky, place.clone().multiplyScalar(1.1)), 1);
+sky.terrainMaterial.uniforms.uRingShadowEnabled.value = 0;
+assert.equal(giantRingLight(sky, place), 1);
 
 // Ice vs silicate composition color differentiation
 const rockySpec = resolveRingSpec({
@@ -89,9 +129,20 @@ assert.equal(shadowU.uRingParams.value.x, giant.ringSpec.innerR);
 // Debris field stays hidden far away and activates inside ring band
 giant.ring.update(new THREE.Vector3(0, 2.2e7 * 5, 0), 0.016);
 assert.equal(giant.ring.debris.mesh.visible, false, 'Debris stays culled in distant orbit');
+const frontArc = giant.ringMesh.children[0];
+assert.equal(frontArc.geometry, giant.ringMesh.geometry);
+assert.equal(frontArc.visible, false, 'Every particle is behind the atmosphere when seen from the pole');
+assert.equal(giant.ring.material.uniforms.uArc.value, 0);
+assert.equal(frontArc.material.uniforms.uStarAngularRadius, giant.ring.material.uniforms.uStarAngularRadius);
+assert.equal(frontArc.material.uniforms.uOpacity, giant.ring.material.uniforms.uOpacity);
+let retiredArc = 0;
+frontArc.material.addEventListener('dispose', () => retiredArc++);
 const midRingR = (giant.ringSpec.innerR + giant.ringSpec.outerR) * 0.42;
 giant.ring.update(new THREE.Vector3(midRingR, 25, 0), 0.016);
 assert.equal(giant.ring.debris.mesh.visible, true, 'Debris activates when flying inside a ring band');
+assert.ok(frontArc.visible && frontArc.renderOrder > 1 && giant.ringMesh.renderOrder < 1);
+assert.equal(giant.ring.material.uniforms.uArc.value, -1);
+assert.equal(frontArc.material.uniforms.uArc.value, 1);
 // A tilted belt must not depend on world up. Moving the eye changes the
 // small camera remainder, never the seed data or the instance buffers.
 const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.73);
@@ -223,13 +274,15 @@ assert.equal(field.mesh.children.length, 0);
 // Binary star sync updates both star directions
 giant.setStellarLights({
   sources: [
-    { direction: [1, 0.2, 0], color: [1, 0.95, 0.85], irradianceFraction: 0.85 },
-    { direction: [-0.8, 0.4, 0.3], color: [0.7, 0.85, 1], irradianceFraction: 0.15 },
+    { direction: [1, 0.2, 0], color: [1, 0.95, 0.85], irradianceFraction: 0.85, radius: 5, distance: 1000 },
+    { direction: [-0.8, 0.4, 0.3], color: [0.7, 0.85, 1], irradianceFraction: 0.15, radius: 2, distance: 2000 },
   ],
   dominantIndex: 0,
 });
 assert.ok(giant.ring.material.uniforms.uStarEnergy1.value > 0.1);
+assert.deepEqual(frontArc.material.uniforms.uStarAngularRadius.value.toArray(), [.005, .001]);
 giant.dispose();
+assert.equal(retiredArc, 1);
 assert.equal(giant.ring, null);
 
 // Unringed GasGiant respects astronomy.js ringSystem.present === false
