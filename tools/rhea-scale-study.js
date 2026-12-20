@@ -1,0 +1,155 @@
+// node tools/rhea-scale-study.js [1200 2400 3000 4500] [--clear] [--stills] [--views=disk,ground]
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { startServer } from './server.js';
+import { launchWebGPUHardwareBrowser } from './browser.js';
+import { region } from '../src/rhea-relief-data.js';
+
+const args = process.argv.slice(2);
+const km = args.filter(x => !x.startsWith('--')).map(Number);
+const clear = args.includes('--clear');
+const only = args.find(arg => arg.startsWith('--views='))?.slice(8).split(',');
+const root = 'test-results/universe-scale/rhea' + (clear ? '-clear' : '') + (only ? '-' + only.join('-') : '');
+const { server, port } = await startServer(0);
+const browser = await launchWebGPUHardwareBrowser();
+const views = [
+  // Height above the datum and pitch below the local horizontal in radians.
+  ['port-altitude', 420000, -.71],
+  ['limb', 100000, -.34], ['region', 100000, -1.32],
+  ['clouds', 15500, -.18], ['valley', 3000, -.32, true],
+  ['foothills', 500, -.07, true], ['ground', 28, .055, true],
+  ['disk', null, -Math.PI / 2],
+];
+
+async function study(radius) {
+  const out = root + '/' + radius;
+  await mkdir(out, { recursive: true });
+  const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => {
+    if (/invalid shader|validation error|compilation failure|error while parsing WGSL/i.test(m.text())) {
+      errors.push(m.text().slice(0, 400));
+    }
+  });
+  const query = new URLSearchParams({ nohero: 1, renderer: 'webgpu', quality: 'ultra', fsr: 'quality',
+    freeze: 1, time: 0, rheaKm: radius });
+  if (clear) query.set('weather', 'clear');
+  try {
+    await page.goto('http://127.0.0.1:' + port + '/?' + query);
+    await page.waitForFunction(() => window.NMS?.booted && NMS.startupGates().systemBuilt && NMS.frame() > 10,
+      null, { timeout: 180000 });
+    await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
+    const site = await page.evaluate(({ up, v }) => {
+      const p = NMS._planet(0), { Vector3 } = NMS._THREE;
+      NMS.setAdaptiveQualityLocked(true);
+      NMS.resetAdaptiveQuality();
+      NMS.setTimeFrozen(true);
+      NMS.shipVisible(false);
+      NMS.teleport(0, 1.6, { dir: up });
+      const light = NMS.setLocalSunAltitude(0, 28, { azimuthHint: p.reliefChart.u });
+      // Fixed metre offsets in the surveyed valley, not fixed degrees.
+      const dir = new Vector3(...up).addScaledVector(new Vector3(...v), -7000 / p.R).normalize();
+      const altitude = p.height(dir, p.fullMaxFreq);
+      const stats = NMS.stats();
+      return { dir: dir.toArray(), up, forward: v, R: p.R, altitude, light, sun: p.sunDirLocal.toArray(),
+        backend: stats.rendererBackend, gpu: stats.gpu, fsr: stats.fsrScale, levels: [p.canonicalMaxLevel, p.maxLevel],
+        atmosphere: p.atmoHeight, sea: p.seaLevel, gravity: p.gravity };
+    }, { up: region.up, v: region.v });
+    assert.equal(site.R, radius * 1000);
+    assert.equal(site.backend, 'webgpu');
+    console.log(radius, site);
+    const report = { site, views: [], errors };
+    // At startup a queued frame can still show the departure camera.
+    // Wait for actual GPU completions before requesting the first view.
+    await page.waitForFunction(count => NMS._internals.nodePipeline.framePacer.completed > count + 12,
+      await page.evaluate(() => NMS._internals.nodePipeline.framePacer.completed));
+    for (const [name, h, pitch, ground] of views) {
+      if (only && !only.includes(name)) continue;
+      const elapsed = Date.now();
+      const start = await page.evaluate(({ site, h, pitch, ground }) => {
+        const height = h === null ? site.R * 1.6 : h + (ground ? site.altitude : 0);
+        NMS.teleport(0, height / site.R, { dir: ground ? site.dir : site.up,
+          horizon: h !== null, forward: site.forward, pitch });
+        NMS.shipVisible(false);
+        return NMS._internals.nodePipeline.framePacer.completed;
+      }, { site, h, pitch, ground });
+      await page.waitForFunction(f => NMS._internals.nodePipeline.framePacer.completed > f + 24 && NMS.idle(),
+        start, { timeout: 45000 })
+        .catch(e => { if (e.name !== 'TimeoutError') throw e; });
+      await page.waitForTimeout(1400);
+      const data = await page.evaluate(() => {
+        const p = NMS._planet(0), { nav, camera } = NMS._internals;
+        const stats = NMS.stats();
+        return { settled: NMS.idle(), altitude: stats.alt, datum: nav.pos.distanceTo(p.posUniv) - p.R,
+          fov: camera.fov, chunks: stats.chunks, terrain: stats.terrainPending, water: stats.waterPending };
+      });
+      console.log(radius, name, data);
+      report.views.push({ name, ...data, settleMs: Date.now() - elapsed });
+      await page.screenshot({ path: out + '/' + name + '.jpg', type: 'jpeg', quality: 95 });
+      if (name === 'valley' && !args.includes('--stills')) {
+        report.descents = await page.evaluate(descend, site);
+        console.log(radius, 'descents', report.descents);
+      }
+      await writeFile(out + '/report.json', JSON.stringify(report, null, 2));
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    if (errors.length) console.log(errors.slice(0, 3));
+    await page.close();
+  }
+}
+
+async function descend(site) {
+  const { Vector3 } = NMS._THREE, { framePacer } = NMS._internals.nodePipeline;
+  const start = new Vector3(...site.dir), right = new Vector3(...site.forward).cross(start).normalize();
+  const pose = t => NMS.setContinuousAtmosphereAltitude(0, 0, {
+    dir: start.clone().addScaledVector(right, 2000 * t / site.R).normalize().toArray(),
+    forward: site.forward, clearance: 3000 - 2520 * t, pitch: -.32 + .25 * t,
+  });
+  const tick = () => new Promise(requestAnimationFrame);
+  const runs = [];
+  for (let pass = 0; pass < 2; pass++) {
+    if (!pose(0)) throw Error('Continuous flight unavailable');
+    await new Promise(resolve => setTimeout(resolve, pass ? 5000 : 1500));
+    NMS.resetPerformanceStats();
+    const t0 = await tick(), first = framePacer.completed, gaps = [];
+    let last = t0, prev = t0, completed = first, peak = 0, waterPeak = 0, next = 0;
+    do {
+      last = await tick();
+      pose(Math.min(1, (last - t0) / 13000));
+      if (completed !== framePacer.completed) {
+        gaps.push(last - prev);
+        prev = last;
+        completed = framePacer.completed;
+      }
+      if (last >= next) {
+        const stats = NMS.stats();
+        peak = Math.max(peak, stats.terrainPending);
+        waterPeak = Math.max(waterPeak, stats.waterPending);
+        next = last + 150;
+      }
+    } while (last - t0 < 13000);
+    if (!gaps.length) throw Error('No completed GPU frames');
+    gaps.sort((a,b) => a - b);
+    const stats = NMS.stats();
+    let stable = 0;
+    while (stable < 6 && performance.now() - last < 20000) {
+      await tick();
+      const s = NMS.stats();
+      stable = s.terrainPending || s.waterPending ? 0 : stable + 1;
+    }
+    runs.push({ fps: (completed - first) * 1000 / (last - t0), p95: gaps[Math.floor(gaps.length * .95)],
+      p99: gaps[Math.floor(gaps.length * .99)], max: gaps.at(-1), over50: gaps.filter(g => g > 50).length,
+      peak, waterPeak, remaining: stats.terrainPending, water: stats.waterPending,
+      drainMs: stable === 6 ? Math.round(performance.now() - last) : null });
+  }
+  return runs;
+}
+
+try {
+  for (const value of km.length ? km : [1200, 2400, 3000, 4500]) await study(value);
+} finally {
+  await browser.close();
+  server.close();
+}

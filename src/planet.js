@@ -310,18 +310,18 @@ export class Planet extends TerrainHeightField {
     const canonicalGridCells = GRID_CELLS;
     this.canonicalGridCells = canonicalGridCells;
     const rootCell = (Math.PI / 2) * this.R / canonicalGridCells;
-    // Aim at the authored metre-scale canonical ground spacing, with a level
-    // 16 safety ceiling on large worlds (1.2 m on the 1,200 km homeworld,
-    // 6 m on an Earth-scale 6,000 km body).
-    this.canonicalMaxLevel = clamp(Math.ceil(Math.log2(rootCell / 1.5)), 4, 16);
+    // Keep metre-scale collision and the renderer's 3.6 m target even on
+    // the largest rocky trial. This is a depth limit, not a preallocation.
+    this.canonicalMaxLevel = clamp(Math.ceil(Math.log2(rootCell / 1.5)), 4, 18);
     this.canonicalFreqAtLevel = (lvl) => 0.4 * canonicalGridCells * Math.pow(2, lvl) / (Math.PI / 2);
     this.fullMaxFreq = this.canonicalFreqAtLevel(this.canonicalMaxLevel);
     if (this.canyonAmp) this.drainage = buildDrainage(this);
     if (this.tidalCoast && this.tuning.estuarySite) {
       this.coastalDrainage = buildCoastalDrainage(this, this.tuning.estuarySite);
     }
-    if (this.tuning.alpineSurvey && this.seed === region.seed && this.R === 1200000) {
+    if (this.tuning.alpineSurvey && this.seed === region.seed && this.R >= 1200000) {
       this.reliefChart = { ...region, delta: new Int8Array(decodeChart(displacement).buffer) };
+      if (this.R > 1200000) this.attachSurveyFrame(1200000);
       this.reliefLight = new THREE.DataTexture(decodeChart(illumination), region.size, region.size);
       this.reliefLight.name = 'alpine elevation, sky obstruction and runoff';
       this.reliefLight.minFilter = this.reliefLight.magFilter = THREE.LinearFilter;

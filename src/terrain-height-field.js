@@ -316,6 +316,41 @@ export class TerrainHeightField {
     };
   }
 
+  // The erosion solve belongs to a physical patch, including the ridge it
+  // was cut into. Express the source field in its original tangent plane.
+  // Only the blending apron outside the chart evaluates both terrains.
+  attachSurveyFrame(radius) {
+    const ratio = this.R / radius;
+    const chart = this.reliefChart;
+    chart.sourceRadius = radius;
+    chart.scale *= ratio;
+    chart.minDot = 1 - (1 - chart.minDot) / (ratio * ratio);
+    this.restoreSurveyFrame();
+  }
+
+  restoreSurveyFrame() {
+    const chart = this.reliefChart;
+    const radius = chart.sourceRadius;
+    const ratio = this.R / radius;
+    const field = new TerrainHeightField();
+    for (const key of PARAMETERS) field[key] = this[key];
+    for (const key of NOISE_FIELDS) field[key] = this[key];
+    field.tuning = this.tuning;
+    field.R = radius;
+    field.seaRadius = radius + this.seaLevel;
+    field.fullMaxFreq /= ratio;
+    // At the survey radius the three short wavelength limits in Planet
+    // have already saturated. The mountain range limit saturates later.
+    for (const key of ['ridgeFreq', 'hillFreq', 'roughFreq', 'microFreq']) field[key] /= ratio;
+    field.rangeFreq *= Math.min(this.R * .2, 260000) / (Math.min(radius * .2, 260000) * ratio);
+    field.reliefChart = { ...chart, scale: chart.scale / ratio,
+      minDot: 1 - (1 - chart.minDot) * ratio * ratio };
+    const cornerKm = chart.size * this.R / (Math.SQRT2 * chart.scale * 1000);
+    const apron = Math.ceil(cornerKm) * 1000 / this.R;
+    this.surveyFrame = { field, ratio, inner: 1 / Math.hypot(1, apron), outer: 1 / Math.hypot(1, 2 * apron),
+      dir: { x: 0, y: 0, z: 0 }, material: {} };
+  }
+
   static fromSnapshot(snapshot) {
     if (snapshot.version !== 1) throw new Error('Unsupported terrain snapshot');
     const field = new TerrainHeightField();
@@ -336,6 +371,7 @@ export class TerrainHeightField {
         perm: noise.perm.slice(), permMod12: noise.permMod12.slice(),
       });
     }
+    if (field.reliefChart?.sourceRadius) field.restoreSurveyFrame();
     return field;
   }
 
@@ -357,6 +393,29 @@ export class TerrainHeightField {
   // Every octave fades in through frequencyBlend, so a coarse LOD is the same
   // world with the short wavelengths missing.
   height(dir, maxFreq = 1e9, material = null) {
+    const frame = this.surveyFrame;
+    if (frame) {
+      const up = this.reliefChart.up;
+      const pole = dir.x * up[0] + dir.y * up[1] + dir.z * up[2];
+      if (pole > frame.outer) {
+        const q = frame.dir, ratio = frame.ratio, shift = pole * (1 - ratio);
+        q.x = dir.x * ratio + shift * up[0];
+        q.y = dir.y * ratio + shift * up[1];
+        q.z = dir.z * ratio + shift * up[2];
+        const inv = 1 / Math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z);
+        q.x *= inv; q.y *= inv; q.z *= inv;
+        const local = frame.field.baseHeight(q, maxFreq / ratio, material);
+        if (pole >= frame.inner) return local;
+        const blend = smoothstep(frame.outer, frame.inner, pole);
+        const global = this.baseHeight(dir, maxFreq, material && frame.material);
+        if (material) material.lowland = lerp(frame.material.lowland, material.lowland, blend);
+        return lerp(global, local, blend);
+      }
+    }
+    return this.baseHeight(dir, maxFreq, material);
+  }
+
+  baseHeight(dir, maxFreq, material) {
     const x = dir.x, y = dir.y, z = dir.z;
 
     // provinces: a very low-frequency field that decides the character of
