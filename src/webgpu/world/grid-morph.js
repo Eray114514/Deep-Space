@@ -29,6 +29,9 @@ export function writeGridMorph(out, base, geometry) {
   const a = geometry.attributes.aLodMorph.array;
   const n = grid.cells, stride = n + 1, last = n * stride, mid = n >> 1;
   out[base+46] = a[mid * stride + mid];
+  // The quadtree ocean has a single spacing per tile. Near-water
+  // patches have no grid bands and retain their per-vertex spacings.
+  out[base+47] = geometry.attributes.aWaterCell?.array[0] ?? 0;
   out[base+48] = a[mid];
   out[base+49] = a[last + mid];
   out[base+50] = a[mid * stride];

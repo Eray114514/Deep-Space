@@ -81,6 +81,10 @@ export function sampleGrid(field, { face, u0, v0, u1, v1, cells, frequency, dept
         const row = j === 0 ? edges[0] : j === cells ? edges[1] : null;
         const edge = row || (i === 0 ? edges[2] : i === cells ? edges[3] : null);
         if (edge) {
+          // Bathymetry uses a fixed full-frequency field. The odd
+          // shoreline samples are absent from the parent, but a sibling
+          // has already evaluated them at precisely these directions.
+          if (depth) { heights[index++] = edge[row ? i : j]; continue; }
           const base = (row ? i : j)*9;
           heights[index] = edge[base];
           if (lowland) lowland[index] = edge[base+1];

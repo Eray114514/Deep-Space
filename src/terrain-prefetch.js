@@ -21,7 +21,8 @@ function gridKey(node, u0 = node.u0, v0 = node.v0) {
 // Transfer only the facing rows. The cached arrays remain owned here.
 export function gridEdges(node, n, jobs = null) {
   const cache = node.lod.recentGrids;
-  if ((!cache?.size && !jobs?.size) || node.lod.planet.depthField) return null;
+  if (!cache?.size && !jobs?.size) return null;
+  const water = !!node.lod.planet.depthField;
   const { u0, v0, u1, v1 } = node;
   const sides = cache?.size
     ? [cache.get(gridKey(node, u0, v0 - (v1-v0))), cache.get(gridKey(node, u0, v1)),
@@ -31,7 +32,7 @@ export function gridEdges(node, n, jobs = null) {
   // rows immediately, without transferring ownership or waiting for the
   // main thread to move that tile to the reversal cache.
   if (jobs) for (const [peer, job] of jobs) {
-    if (!job.values?.rim || peer.lod !== node.lod || peer.level !== node.level || peer.face !== node.face) continue;
+    if (!job.values || peer.lod !== node.lod || peer.level !== node.level || peer.face !== node.face) continue;
     if (peer.u0 === u0) {
       if (peer.v1 === v0) sides[0] = job;
       if (peer.v0 === v1) sides[1] = job;
@@ -43,13 +44,15 @@ export function gridEdges(node, n, jobs = null) {
   let edges = null;
   for (let side = 0; side < 4; side++) {
     const data = sides[side]?.values;
-    if (!data?.rim || data.rim.length !== n*12) continue;
+    if (data?.heights?.length !== (n+1)**2 || (!water && data.rim?.length !== n*12)) continue;
     edges ??= [];
-    const row = edges[side] = new Float64Array(9*(n+1));
+    const row = edges[side] = new Float64Array((water ? 1 : 9)*(n+1));
     for (let k = 0; k <= n; k++) {
       const i = side < 2 ? k : side === 2 ? n : 0;
       const j = side >= 2 ? k : side === 0 ? n : 0;
-      const at = j*(n+1)+i, r = rimOffset(i,j,n), base = k*9;
+      const at = j*(n+1)+i;
+      if (water) { row[k] = data.heights[at]; continue; }
+      const r = rimOffset(i,j,n), base = k*9;
       row[base] = data.heights[at];
       row[base+1] = data.lowland?.[at] ?? 0;
       if (data.extra) for (let c = 0; c < 4; c++) row[base+2+c] = data.extra[4*at+c];
@@ -205,7 +208,16 @@ export class TerrainPrefetch {
           const limit = p.depthField ? capacity - 2 * Math.max(this.limit, lanes) : capacity;
           if (!cached && !urgent && this.jobs.size >= limit) continue;
           const sibling = current?.parent && node.parent === current.parent;
-          const distance = Math.min(100, streamDistance(node, urgent));
+          // All lanes (including completion callbacks) share the same
+          // camera and split priorities until the next traversal. Only
+          // cache that part: sibling, capacity and job state change live.
+          const frame = node.lod._frame;
+          if (frame == null || node.rankFrame !== frame || node.rankUrgent !== urgent) {
+            node.rankFrame = frame;
+            node.rankUrgent = urgent;
+            node.rankDistance = Math.min(100, streamDistance(node, urgent));
+          }
+          const distance = node.rankDistance;
           const cost = urgent
             ? -1e6 + node.level * 1000 - (sibling ? 400 : 0) + distance
             : Number(!!p.depthField !== (i < waterLanes)) * 1000

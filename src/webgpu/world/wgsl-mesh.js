@@ -166,6 +166,7 @@ struct Object {
   receiveShadow: f32,
   hasBands: f32,
   morphCenter: f32,
+  waterCell: f32,
   morphEdges: vec4f,
   morphCorners: vec4f,
 }
@@ -734,8 +735,16 @@ export class WgslWorldRenderer {
       // A scalar zero supplies (0,0,0,1) under all three numeric types.
       let field = attribute ? vertexField(attribute, input, this.device.limits.maxVertexBufferArrayStride)
         : { source: null, arrayStride: 0, offset: 0, format: input.type + '32', stepMode: 'vertex' };
-      if (geometry.gridMorph && name === 'aLodMorph' && state.descriptor.terrainCaster) {
-        field.source = gridBands(geometry.gridMorph);
+      if (geometry.gridMorph && (state.descriptor.terrainCaster || state.descriptor.oceanGrid)) {
+        if (name === 'aLodMorph') field.source = gridBands(geometry.gridMorph);
+        // The ocean shell never participates in the near patch pass.
+        // Both inputs can use the shared zero buffer. The shader reads
+        // shell spacing from the object record (including motion history).
+        if (name === 'aNearPatchPass' || name === 'aWaterCell') {
+          field.source = this.oceanZeros ??= { array: new Float32Array(2), version: 0 };
+          field.arrayStride = 0;
+          field.offset = name === 'aNearPatchPass' ? 0 : 4;
+        }
       }
       if (!attribute && state.material.defaultAttributeValues) {
         constants ??= constantVertexFields(state.material, state.attributes);
@@ -1351,8 +1360,31 @@ export class WgslWorldRenderer {
     return lists;
   }
 
+  #stageTerrainShadow(light, candidates) {
+    const frustum = this.shadow.approachingTerrain(light);
+    // At 64 cells one pair is 149 KiB. Only use otherwise idle
+    // bandwidth. A real draw always wins, even after a teleport.
+    const limit = 1536 * 1024;
+    for (const mesh of candidates) {
+      if (this.uploadBytes >= limit) break;
+      const g = mesh.geometry;
+      if (!g.gridMorph || !mesh.material?.userData?.wgslWorld?.terrainCaster) continue;
+      const { position, aLocal } = g.attributes;
+      if (!aLocal?.data || this.buffers.has(position) || !frustum.intersectsObject(mesh)) continue;
+      if (this.uploadBytes + position.array.byteLength + aLocal.data.array.byteLength > limit) continue;
+      this.streamBuffers.watch(g);
+      this.gpuBuffer(position, GPUBufferUsage.VERTEX);
+      this.gpuBuffer(aLocal.data, GPUBufferUsage.VERTEX);
+    }
+  }
+
   #updateLights(scene, camera, shadow, lists = this.#collectScene(scene, camera)) {
     this.colorLists = lists;
+    if (shadow === this.shadow) {
+      for (const light of lists.lights) {
+        if (light.shadow?.cascades?.approaching) this.#stageTerrainShadow(light, lists.shadowCandidates);
+      }
+    }
     const worldSun = this.shadow.light;
     const borrowed = shadow !== this.shadow && this.shadow.count && worldSun?.shadow.cascades?.active
       ? lists.lights.find(l => l.shadow?.useWorldCascades) : null;

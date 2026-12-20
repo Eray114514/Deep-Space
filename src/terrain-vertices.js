@@ -202,7 +202,7 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
 
   const faceFn = FACE_FN[node.face];
   let maxMorphHeightDelta = 0;
-  let maxMorphDelta = 0;
+  let maxMorphDeltaSq = 0;
   let maxBakedDepth = -Infinity;
   let minHeight = Infinity, maxHeight = -Infinity;
   // Pass-1 evaluates a single height sample per vertex (~0.08 ms per 16
@@ -409,8 +409,10 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
         dNrm[idx * 3 + 2] = _cN.z - _n.z;
         maxMorphHeightDelta = Math.max(maxMorphHeightDelta,
           Math.abs(_cP.length() - _p0.length()));
-        maxMorphDelta = Math.max(maxMorphDelta,
-          Math.hypot(dPos[idx * 3], dPos[idx * 3 + 1], dPos[idx * 3 + 2]));
+        // These are finite f32 offsets in metres. Rank in f64 and take
+        // a single square root per mesh rather than a hypot per vertex.
+        const dx = dPos[idx * 3], dy = dPos[idx * 3 + 1], dz = dPos[idx * 3 + 2];
+        maxMorphDeltaSq = Math.max(maxMorphDeltaSq, dx * dx + dy * dy + dz * dz);
       }
     }
   };
@@ -551,7 +553,7 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
 
   const diagonals = yield* ridgeDiagonals(p, node, N, parent, aSurfaceHeight, maxFreq, maxHeight - minHeight);
   return { ...attributes, shadow, relativePositions, normals, edges, skirtEdgeIds, diagonals,
-    maxMorphHeightDelta, maxMorphDelta, minHeight, maxHeight, maxBakedDepth };
+    maxMorphHeightDelta, maxMorphDelta: Math.sqrt(maxMorphDeltaSq), minHeight, maxHeight, maxBakedDepth };
 }
 
 // Transfer only the immutable parent triangle samples a child can touch.

@@ -28,7 +28,9 @@ for (let frame = 0; frame < 24; frame++) {
   });
   ChunkedLOD.prototype.syncVisibleEdgeMorphs.call(lod);
   const object = new Float32Array(56);
+  if (frame === 12) geometry.setAttribute('aWaterCell', new THREE.BufferAttribute(new Float32Array(count).fill(35.5), 1));
   writeGridMorph(object, 0, geometry);
+  assert.equal(object[47], frame < 12 ? 0 : 35.5);
   parameters.push(...object);
   expected.push(...attr.array);
 }

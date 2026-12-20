@@ -1,5 +1,5 @@
 // node tools/rhea-scale-study.js [1200 2500] [--clear] [--paired] [--stills] [--views=disk,ground]
-//   [--continuous] [--qhd] [--timings] [--profile]
+//   [--continuous] [--smooth] [--qhd] [--timings] [--profile] [--uploads]
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { startServer } from './server.js';
@@ -76,7 +76,8 @@ async function study(radius) {
         await session.send('Profiler.setSamplingInterval', { interval: 500 });
         await session.send('Profiler.start');
       }
-      report.flight = await page.evaluate(continuousFlight, { ...site, trace: !!session });
+      report.flight = await page.evaluate(continuousFlight, { ...site, trace: !!session,
+        smooth: args.includes('--smooth'), uploads: args.includes('--uploads') });
       if (session) {
         const { profile } = await session.send('Profiler.stop');
         await writeFile(out + '/descent.cpuprofile', JSON.stringify(profile));
@@ -168,13 +169,53 @@ async function continuousFlight(site) {
   const samples = [], spikes = [], bands = [];
   const pipeline = NMS._internals.nodePipeline;
   const submit = pipeline.submitFrame;
+  const writes = [], world = pipeline.world, gpuBuffer = world.gpuBuffer;
+  const streams = world.streamBuffers, watch = streams.watch;
+  const fences = [], queue = framePacer.queue;
+  const waterSources = new WeakSet();
+  function tag(geometry) {
+    if (!geometry?.attributes.aDepth) return;
+    for (const attr of Object.values(geometry.attributes)) waterSources.add(attr.data || attr);
+  }
+  if (site.uploads) {
+    for (const ref of streams.geometries.sources) tag(ref.deref());
+    streams.watch = function(geometry) {
+      if (!this.tiles.has(geometry)) tag(geometry);
+      return watch.call(this, geometry);
+    };
+    // Observe the game's own completion promise. Sampling the counter
+    // once per animation frame conflates delivery with JS scheduling.
+    framePacer.queue = { onSubmittedWorkDone() {
+      const promise = queue.onSubmittedWorkDone();
+      const fence = { frame: NMS.frame(), start: performance.now(), h: altitude };
+      fences.push(fence);
+      promise.then(() => { fence.end = performance.now(); }, () => { fence.failed = true; });
+      return promise;
+    } };
+  }
+  let grid = 0, water = 0, other = 0, calls = 0;
+  if (site.uploads) world.gpuBuffer = function(attribute, usage) {
+    const before = this.uploadBytes;
+    const result = gpuBuffer.call(this, attribute, usage);
+    const bytes = this.uploadBytes - before;
+    if (bytes) {
+      calls++;
+      if (!this.streamBuffers.owners.has(attribute)) other += bytes;
+      else if (waterSources.has(attribute)) water += bytes;
+      else grid += bytes;
+    }
+    return result;
+  };
   let submissions = [], uploadPeak = 0;
   pipeline.submitFrame = function(...args) {
     const start = performance.now();
+    grid = water = other = calls = 0;
     try { return submit.apply(this, args); }
     finally {
       submissions.push(performance.now() - start);
       uploadPeak = Math.max(uploadPeak, this.world.uploadBytes || 0);
+      if (site.uploads) writes.push({ start, h: altitude, frame: NMS.frame(), ms: submissions.at(-1),
+        grid, water, other, calls, bytes: this.world.uploadBytes, completed: framePacer.completed });
     }
   };
   const resources = [];
@@ -205,6 +246,21 @@ async function continuousFlight(site) {
   // instead of polling NMS.stats() (which walks every planet) every frame.
   const anchors = [[0, 400000, -.8], [10, 100000, -.34], [18, 15500, -.18],
     [25, 3000, -.32], [38, 480, -.07], [48, 12, .02], [56, 12, .02]];
+  // Monotone cubic on log height and pitch. Keep the same waypoints
+  // and durations without a velocity kink at the measurement boundaries.
+  const curve = anchors.map(([s, h, pitch]) => [s, Math.log(h), pitch]);
+  function slope(i, axis) {
+    if (!i || i === curve.length - 1) return 0;
+    const a = curve[i-1], b = curve[i], c = curve[i+1];
+    const left = (b[axis] - a[axis]) / (b[0] - a[0]);
+    const right = (c[axis] - b[axis]) / (c[0] - b[0]);
+    return left * right > 0 ? 2 * left * right / (left + right) : 0;
+  }
+  function arc(i, axis, t) {
+    const a = curve[i-1], b = curve[i];
+    return a[axis] + (b[axis] - a[axis]) * t*t*(3-2*t)
+      + (b[0]-a[0])*t*(1-t)*((1-t)*slope(i-1, axis) - t*slope(i, axis));
+  }
   const pose = (h, pitch) => NMS.setContinuousAtmosphereAltitude(0, 0,
     { dir: site.dir, forward: site.forward, pitch, clearance: h });
   if (!pose(400000, -.8)) throw Error('Continuous flight unavailable');
@@ -220,9 +276,9 @@ async function continuousFlight(site) {
     do {
       now = await tick();
       t = Math.min(1, (now - start) / ((b - a) * 1000));
-      const h = high * (low / high) ** t;
+      const h = site.smooth ? Math.exp(arc(i, 1, t)) : high * (low / high) ** t;
       altitude = h;
-      pose(h, from + (to - from) * t);
+      pose(h, site.smooth ? arc(i, 2, t) : from + (to - from) * t);
       if (count !== framePacer.completed) {
         const gap = now - last;
         if (gap > 50) spikes.push({ h, gap, start: last, frame: NMS.frame(), heap: performance.memory?.usedJSHeapSize,
@@ -251,7 +307,12 @@ async function continuousFlight(site) {
       terrain: terrain.chunks, water: water?.chunks, visible: terrain.visible, pending: terrain.pending });
   }
   pipeline.submitFrame = submit;
-  return { bands, samples, spikes, resources, end: performance.now() };
+  if (site.uploads) {
+    world.gpuBuffer = gpuBuffer;
+    streams.watch = watch;
+    framePacer.queue = queue;
+  }
+  return { bands, samples, spikes, resources, writes, fences, smooth: site.smooth, end: performance.now() };
 }
 
 async function descend(site) {

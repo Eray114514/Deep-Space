@@ -332,6 +332,20 @@ assert.throws(()=>TerrainHeightField.fromSnapshot({version:2}),/Unsupported/);
   assert.deepEqual(sampleGrid(field,{ ...target, edges: ready }),expected);
   assert.equal(count,(n+1)**2 + n*16 - (n+1)*5);
   assert.equal(jobs.get(sibling).values.rim.length,n*12);
+
+  const ocean = { focused: true, planet: { gridCellsAtLevel: () => n, depthField: field } };
+  const depth = (u, v) => ({ ...cell(u,v), depth: true, lod: ocean, frequency: field.fullMaxFreq });
+  const sea = depth(x,y);
+  const depths = sampleGrid(field,sea);
+  for (const [u,v] of [[x,y-span],[x,y+span],[x+span,y],[x-span,y]]) {
+    const neighbor = depth(u,v);
+    pool.remember(neighbor,sampleGrid(field,neighbor));
+  }
+  const shoreline = gridEdges(sea,n);
+  count = 0;
+  assert.deepEqual(sampleGrid(field,{ ...sea, edges: shoreline }),depths);
+  assert.equal(count,(n-1)**2);
+  pool.forget(ocean);
 }
 
 // Flight prediction is in metres along the surface. Neither a radial

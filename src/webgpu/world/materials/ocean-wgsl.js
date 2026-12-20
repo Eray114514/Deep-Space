@@ -1,4 +1,5 @@
 import { Vector2, Vector4 } from 'three';
+import { GRID_MORPH } from '../grid-morph.js';
 import { weatherFilm } from '../../../weather/precipitation.js';
 import { rainFilmWGSL } from './rain-film-wgsl.js';
 // applyWaterWaves, MeshPhysicalMaterial. Translation sources: water-regional-
@@ -538,10 +539,12 @@ struct VOut {
   @location(4) aPositionDelta: vec3f,
   @location(5) aNormalDelta: vec3f,
   @location(6) aDepthDelta: f32,
-  @location(7) aLodMorph: f32,
+  @location(7) gridBand: f32,
   @location(8) aNearPatchPass: f32,
-  @location(9) aWaterCell: f32,
+  @location(9) localSpacing: f32,
 ) -> VOut {
+  let aLodMorph = gridMorphValue(gridBand);
+  let aWaterCell = select(localSpacing, object.waterCell, object.hasBands > 0.5);
   var out: VOut;
   var objectNormal: vec3f = vec3f(normal);
   objectNormal = normalize(objectNormal + aNormalDelta * aLodMorph);
@@ -986,7 +989,8 @@ export const portOceanMaterial = worldMaterialPort(function (material) {
   const emissive = material.emissive.clone();
   const tidal = Boolean(material.userData.oceanTidalField);
   material.userData.wgslWorld = {
-    code: THREE_LIGHTING_WGSL + bindings + SURFACE_ATMOSPHERE_WGSL
+    oceanGrid: true,
+    code: THREE_LIGHTING_WGSL + GRID_MORPH + bindings + SURFACE_ATMOSPHERE_WGSL
       + (tidal ? tidalEvent : ordinaryEvent) + oceanWGSL(tidal),
     attributes: [['position'], ['normal'], ['aLocal'], ['aDepth'], ['aPositionDelta'],
       ['aNormalDelta'], ['aDepthDelta'], ['aLodMorph'], ['aNearPatchPass'], ['aWaterCell']],
