@@ -24,7 +24,10 @@ try {
       mapping: 'standard', timestamp: 0,
       axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })),
     };
+    // A driver that reports the released left trigger as half pulled.
+    pad.buttons[6] = { pressed: true, touched: false, value: 0.5 };
     window.__pad = pad;
+    window.__padValue = (i, v) => { pad.buttons[i] = { pressed: v > 0.1, touched: v > 0, value: v }; pad.timestamp++; };
     window.__padSet = (i, on) => { pad.buttons[i] = { pressed: on, touched: on, value: on ? 1 : 0 }; pad.timestamp++; };
     window.__padAxes = (a) => { a.forEach((v, i) => { if (v != null) pad.axes[i] = v; }); pad.timestamp++; };
     navigator.getGamepads = () => [pad, null, null, null];
@@ -99,6 +102,10 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-setting="padbind.flight.ascend"]'), null, { timeout: 5000 });
   const firstRow = await page.evaluate(() => document.querySelector('.gfx-row')?.dataset.setting);
   assert.equal(firstRow, 'controls.gamepadLook', 'controls lead with the controller in hand');
+  await wait(300);
+  const live = await page.evaluate(() => document.querySelector('.gfx-pad-live')?.textContent || '');
+  await page.screenshot({ path: `${out}/settings-status.png` });
+  assert.ok(/LT 0%（原始 50%/.test(live), 'the status line shows the calibrated trigger: ' + live);
   // Walk down to the first flight binding (six preference rows above it).
   for (let i = 0; i < 6; i++) await tap(B.DOWN);
   assert.equal(await page.evaluate(() => document.querySelector('.gfx-row.selected')?.dataset.setting), 'padbind.flight.ascend');
@@ -131,7 +138,18 @@ try {
   const half = await flight('return { speed: ctl.nav.vel.length(), throttle: ctl.throttleInput, context: pad.context };');
   await axes([0, -1, 0, 0]);
   await wait(4000);
-  const full = await flight('return { speed: ctl.nav.vel.length() };');
+  const full = await flight('return { speed: ctl.nav.vel.length(), boost: ctl.boostLevel };');
+  await page.evaluate(() => window.__padValue(6, 1));
+  await wait(1200);
+  const pulled = await flight('return { boost: ctl.boostLevel };');
+  await page.evaluate(() => window.__padValue(6, 0.5));
+  await wait(800);
+  const released = await flight('return { boost: ctl.boostLevel };');
+  console.log('trigger', { full, pulled, released });
+  assert.equal(full.boost, 0, 'a half-reading released trigger does not boost');
+  assert.ok(full.speed < 520, 'a full stick stays within the unboosted limit');
+  assert.ok(pulled.boost > 0, 'pulling the trigger boosts');
+  assert.equal(released.boost, 0, 'letting the trigger back to its rest reading ends the boost');
   await axes([0, 0, 0.7, 0]);
   await wait(600);
   const steer = await flight('return { yaw: ctl.angularVelocity.y, stick: ctl.steerInput.x };');
@@ -159,6 +177,50 @@ try {
   await page.screenshot({ path: `${out}/starmap.png` });
   const hints = await page.evaluate(() => document.querySelector('#starmap-overlay').textContent.includes('选择准星下的恒星'));
   assert.equal(hints, true, 'map hints speak controller');
+  const map = (src) => page.evaluate(async (code) => {
+    const { pad } = await import('/src/pad-state.js');
+    return new Function('map', code)(pad.surfaces.starmap);
+  }, src);
+  const reach = 'return map.camera.position.distanceTo(map.controls.target);';
+  const farReach = await map(reach);
+  await page.evaluate(() => window.__padValue(7, 1));
+  await wait(500);
+  await page.evaluate(() => window.__padValue(7, 0));
+  const nearReach = await map(reach);
+  console.log('galaxy zoom', { farReach, nearReach });
+  assert.ok(nearReach < farReach * 0.8, 'RT zooms the galaxy in, with the left trigger at its odd rest reading');
+
+  // ---- system view: point at a planet, select it, zoom ---------------------
+  await map('map.selectStar(map.getUniverse().system.star, false); return map.enterSystem();');
+  await page.waitForFunction(() => document.querySelector('#starmap-overlay')?.textContent.includes('指向天体'), null, { timeout: 20000 });
+  await wait(2500);
+  await axes([0.95, 0.1, 0, 0]);
+  await wait(160);
+  await axes([0, 0, 0, 0]);
+  await wait(400);
+  const hovered = await map('return { name: map.sysview.padHover?.name || null, body: !!map.sysview.padHover, reticle: map._padReticle?.classList.contains("is-body") };');
+  await page.screenshot({ path: `${out}/system-hover.png` });
+  await axes([-0.95, -0.1, 0, 0]);
+  await wait(160);
+  await axes([0, 0, 0, 0]);
+  await wait(400);
+  const second = await map('return map.sysview.padHover?.name || null;');
+  await tap(B.A);
+  await wait(1100);
+  const chosen = await map('return { selected: map.selectedPlanet?.name || null, distance: map.sysview.cameraDistance };');
+  await page.evaluate(() => window.__padValue(7, 1));
+  await wait(500);
+  await page.evaluate(() => window.__padValue(7, 0));
+  await wait(400);
+  const zoomed = await map('return map.sysview.cameraDistance;');
+  await page.screenshot({ path: `${out}/system.png` });
+  console.log('system', { hovered, second, chosen, zoomed });
+  assert.ok(hovered.body && hovered.reticle, 'the left stick highlights a body and frames it');
+  assert.notEqual(second, hovered.name, 'pushing again moves the highlight on');
+  assert.equal(chosen.selected, second, 'A selects the highlighted body');
+  assert.ok(zoomed < chosen.distance * 0.9, 'RT zooms the system view');
+  await tap(B.B);
+  await wait(1500);
   await tap(B.B);
   await page.waitForFunction(() => !document.body.classList.contains('starmap-open'), null, { timeout: 15000 });
 

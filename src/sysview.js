@@ -498,7 +498,6 @@ export class SystemView {
   padOrbit(dAzimuth, dElevation) {
     if (!dAzimuth && !dElevation) return;
     this.atOverview = false;
-    this.setHover(null);
     const tw = this._cameraTween;
     // A zoom in flight keeps running: the orbit rides on its angles.
     if (tw && tw.fromAzimuth === tw.toAzimuth && tw.fromElevation === tw.toElevation && tw.fromTarget.equals(tw.toTarget)) {
@@ -513,7 +512,44 @@ export class SystemView {
     this.updateCamera();
   }
 
-  padZoom(factor) { this._zoom(factor); }
+  padZoom(factor) {
+    const hover = this._hover;
+    this._zoom(factor);
+    if (hover) this.setHover(hover);
+  }
+
+  // Controller highlight: step from the highlighted (or selected) body to
+  // the nearest body on screen in the stick's direction (y down).
+  get padHover() { return this._hover || null; }
+  padStep(dx, dy) {
+    const shown = this.markers.filter((m) => m.visible && m.record.body);
+    if (!shown.length) return null;
+    const anchor = shown.find((m) => m.record.body === this._hover)
+      || (this.selected && shown.find((m) => m.record === this.selected));
+    const ax = anchor ? anchor.x : this.viewport.x / 2, ay = anchor ? anchor.y : this.viewport.y / 2;
+    const len = Math.hypot(dx, dy) || 1;
+    let best = null, bestCost = Infinity;
+    for (const m of shown) {
+      if (m === anchor) continue;
+      const vx = m.x - ax, vy = m.y - ay, d = Math.hypot(vx, vy);
+      if (d < 2) continue;
+      const cos = (vx * dx + vy * dy) / (d * len);
+      if (cos < 0.34) continue;
+      const cost = d * (1 + 2.4 * (1 - cos));
+      if (cost < bestCost) { bestCost = cost; best = m; }
+    }
+    if (!best && !anchor) best = shown[0];
+    if (best) this.setHover(best.record.body);
+    return best ? best.record.body : null;
+  }
+  padHoverSelected() {
+    const m = this.markers.find((k) => k.record === this.selected);
+    if (m) this.setHover(m.record.body);
+  }
+  padMarker(body) {
+    const m = body && this.markers.find((k) => k.record.body === body);
+    return m?.visible ? { x: m.x, y: m.y, r: m.r } : null;
+  }
 
   handleWheel(e) {
     e.preventDefault();

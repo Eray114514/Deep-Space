@@ -198,7 +198,9 @@ const STATIC_PAD = {
 };
 // Legends shown during flight, not in a menu.
 const STATIC_FLIGHT = { '#fold-abort kbd': 'KeyX', '#star-map-btn kbd': 'KeyM' };
-const STATIC_SCOPE = '.menu-item kbd, .hero-card-foot kbd, #pause-overlay footer kbd, .gfx-tabs > kbd, #graphics-settings-panel footer kbd, #fold-abort kbd, #star-map-btn kbd, #sm-back kbd, .gfx-compare kbd, [data-pad-legend] kbd';
+// Legends whose controller button is fixed by the screen they sit on.
+const STATIC_BUTTON = { '#sm-routeAction kbd': 'Y' };
+const STATIC_SCOPE = '.menu-item kbd, .hero-card-foot kbd, #pause-overlay footer kbd, .gfx-tabs > kbd, #graphics-settings-panel footer kbd, #fold-abort kbd, #star-map-btn kbd, #sm-back kbd, #sm-routeAction kbd, .gfx-compare kbd, [data-pad-legend] kbd';
 
 function relabelStaticKeys(root = document) {
   for (const kbd of root.querySelectorAll?.('kbd.kc-static[data-pad]') || []) {
@@ -212,12 +214,16 @@ export function decorateStaticKeys(root = document) {
   for (const [selector, code] of Object.entries(STATIC_FLIGHT)) {
     for (const kbd of root.querySelectorAll(selector)) flight.set(kbd, code);
   }
+  const fixed = new Map();
+  for (const [selector, button] of Object.entries(STATIC_BUTTON)) {
+    for (const kbd of root.querySelectorAll(selector)) fixed.set(kbd, button);
+  }
   for (const kbd of root.querySelectorAll(STATIC_SCOPE)) {
     if (kbd.classList.contains('kc')) continue;
     kbd.classList.add('kc-static');
-    const pad = flight.has(kbd)
+    const pad = fixed.get(kbd) || (flight.has(kbd)
       ? buttonForCode(flight.get(kbd), 'flight', bindings)
-      : STATIC_PAD[kbd.textContent.trim().toUpperCase()];
+      : STATIC_PAD[kbd.textContent.trim().toUpperCase()]);
     if (pad) kbd.dataset.pad = pad; else delete kbd.dataset.pad;
   }
   relabelStaticKeys(root);

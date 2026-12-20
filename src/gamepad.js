@@ -65,9 +65,28 @@ let scrollCarry = { x: 0, y: 0 };
 let fireRumbleAt = 0;
 let capture = null;
 const suppressed = new Set();
+// Trigger rest calibration, per pad. Some drivers report a released trigger
+// as half pulled (an axis resting at its centre) until it is first moved;
+// a trigger only counts once it has been seen at rest or seen to move, and
+// is measured from the lowest value it has shown.
+const triggerCal = new Map();
+const readout = { id: '', mapping: '', lt: 0, rt: 0, rawLt: 0, rawRt: 0 };
 
 // Settings > Controls: the next button pressed is handed to fn(index).
 export function setPadCapture(fn) { capture = fn; }
+// Live trigger values for the settings page.
+export function padReadout() { return readout; }
+
+function calibrated(key, slot, v) {
+  let cal = triggerCal.get(key);
+  if (!cal) triggerCal.set(key, cal = [null, null]);
+  const c = cal[slot] || (cal[slot] = { first: v, min: v, armed: v < 0.08 });
+  if (!c.armed && Math.abs(v - c.first) > 0.12) c.armed = true;
+  if (!c.armed) return 0;
+  c.min = Math.min(c.min, v);
+  const rest = Math.min(c.min, 0.9);
+  return Math.max(0, (v - rest) / (1 - rest));
+}
 
 const visible = (el) => !!el && el.isConnected && !el.classList.contains('hidden') && el.getClientRects().length > 0
   && getComputedStyle(el).visibility !== 'hidden';
@@ -477,6 +496,10 @@ function playFrame(s, dt, now, ctx) {
       for (const [i, code] of [[I.UP, 'ArrowUp'], [I.DOWN, 'ArrowDown'], [I.LEFT, 'ArrowLeft'], [I.RIGHT, 'ArrowRight']]) {
         if (s.edge(i)) tap(code);
       }
+      // Held view button + right stick up/down: camera zoom (the wheel).
+      if (Math.abs(s.ry) > 0.05) {
+        gameCanvas()?.dispatchEvent(new WheelEvent('wheel', { deltaY: s.ry * Math.abs(s.ry) * dt * 1400, bubbles: true, cancelable: true }));
+      }
     }
   } else if (viewHold.down) {
     viewHold = { down: false, at: 0, power: false };
@@ -518,12 +541,14 @@ function playFrame(s, dt, now, ctx) {
   const flight = pad.flight;
   if (ctx === 'flight' && flight?.enabled && flight.canSteer?.()) {
     // Rate command: the ship turns as fast as the stick is deflected.
+    // While the view button is held the right stick zooms instead.
+    const rx = viewHold.power ? 0 : s.rx, ry = viewHold.power ? 0 : s.ry;
     const k = prefs.padSteer / 100;
-    const m = Math.hypot(s.rx, s.ry);
+    const m = Math.hypot(rx, ry);
     const shaped = m ? (m ** 1.35) / m : 0;
     const invert = prefs.invertFlightY ? -1 : 1;
-    pad.steer.x = Math.max(-1, Math.min(1, s.rx * shaped * k));
-    pad.steer.y = Math.max(-1, Math.min(1, s.ry * shaped * k * invert));
+    pad.steer.x = Math.max(-1, Math.min(1, rx * shaped * k));
+    pad.steer.y = Math.max(-1, Math.min(1, ry * shaped * k * invert));
     pad.steer.at = now;
     lookBoost = 0;
   } else {
@@ -567,7 +592,7 @@ function choosePad(pads) {
     if (!p?.connected) continue;
     const prev = lastStamp.get(p.index);
     const moved = prev != null && prev !== p.timestamp
-      && (p.buttons.some((b) => b.pressed || b.value > 0.5) || p.axes.some((v) => Math.abs(v) > 0.45));
+      && (p.buttons.some((b, i) => i !== I.LT && i !== I.RT && (b.pressed || b.value > 0.5)) || p.axes.some((v) => Math.abs(v) > 0.45));
     lastStamp.set(p.index, p.timestamp);
     if (moved) activeIndex = p.index;
     if (p.index === activeIndex) best = p;
@@ -583,6 +608,15 @@ function readState(raw) {
     return typeof b === 'object' ? (b.pressed && !b.value ? 1 : b.value) : b;
   };
   const values = Array.from({ length: 17 }, (_, i) => value(i));
+  const key = raw.index + '|' + raw.id;
+  readout.id = raw.id;
+  readout.mapping = raw.mapping;
+  readout.rawLt = values[I.LT];
+  readout.rawRt = values[I.RT];
+  values[I.LT] = calibrated(key, 0, values[I.LT]);
+  values[I.RT] = calibrated(key, 1, values[I.RT]);
+  readout.lt = values[I.LT];
+  readout.rt = values[I.RT];
   const pressed = values.map((v, i) => (i === I.LT || i === I.RT ? false : v > 0.5 || !!raw.buttons[i]?.pressed));
   for (const [slot, i] of [[0, I.LT], [1, I.RT]]) {
     triggers[slot] = values[i] > (triggers[slot] ? TRIGGER_OFF : TRIGGER_ON);
@@ -689,6 +723,7 @@ function installDeviceSwitching() {
   });
   window.addEventListener('gamepaddisconnected', (e) => {
     lastStamp.delete(e.gamepad.index);
+    triggerCal.delete(e.gamepad.index + '|' + e.gamepad.id);
     if (e.gamepad.index === activeIndex) activeIndex = -1;
     releaseAll();
     if (!activePad()) setInputDevice('kbm');
