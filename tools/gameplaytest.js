@@ -2,6 +2,7 @@
 import { launchTestBrowser, openTestGame, testRenderer } from './test-renderer.js';
 import { startDevServer, startServer } from './server.js';
 import { SURFACE_WEAPONS } from '../src/surface-weapons.js';
+import { DRIVE } from '../src/flight-drive.js';
 
 const SURFACE_WEAPON_COUNT = SURFACE_WEAPONS.length;
 
@@ -127,8 +128,7 @@ try {
     `takeoff retains a valid flight camera owner (${seatedView.viewMode})`);
   await page.evaluate(() => NMS.shipViewDebug.setViewMode('chase'));
 
-  // At sea level 45 m/s² of thrust balances drag around 300 m/s.
-  // Check acceleration in air, then exercise the 620 m/s governor in vacuum.
+  // Check acceleration in air, then exercise the rated boost limit in vacuum.
   await page.mouse.move(cx, cy);
   const liftSpeed = await page.evaluate(() => NMS._internals.nav.vel.length());
   await page.mouse.down({ button: 'right' });
@@ -165,13 +165,13 @@ try {
     })));
     throw error;
   }
-  const stableGauge = await page.evaluate(async () => {
+  const stableGauge = await page.evaluate(async boostLimit => {
     for (let i=0;i<12;i++) {
       await new Promise(resolve=>requestAnimationFrame(resolve));
-      if (shipHUD.getTelemetry().speedLimit !== 620) return false;
+      if (shipHUD.getTelemetry().speedLimit !== boostLimit) return false;
     }
     return true;
-  });
+  }, DRIVE.boostLimit);
   check(stableGauge, 'full boost keeps the same gauge range over successive frames');
   const speedBoost = await page.evaluate('NMS._internals.nav.vel.length()');
   const boostGauge = await page.evaluate('shipHUD.getTelemetry()');
@@ -244,7 +244,7 @@ try {
         ? new THREE.Vector3(0, 1, 0)
         : new THREE.Vector3(1, 0, 0);
       const tangent = new THREE.Vector3().crossVectors(radial, reference).normalize();
-      // A reachable off-axis approach within the 620 m/s boost envelope.
+      // A reachable off-axis approach within the boost envelope.
       nav.vel.copy(radial).multiplyScalar(-220).addScaledVector(tangent, 310);
       return position.distanceTo(center) - p.R;
     }, axis);
