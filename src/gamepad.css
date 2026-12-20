@@ -95,3 +95,41 @@ body.input-gamepad #starmap-overlay:not(.mode-galaxy):not(.sm-transitioning-in):
 @media (prefers-reduced-motion: reduce) {
   #sm-pad-reticle { transition: none; }
 }
+
+/* ---- ship radio drawer and fleet viewer (own controller handling) ---------- */
+body:not(.input-gamepad) :is(.radio-pad-legend, .fleet-pad) { display: none !important; }
+body.input-gamepad :is(.radio-kbm-legend, .fleet-kbm) { display: none !important; }
+body.input-gamepad .radio-footer { padding-block: 9px 11px; }
+.radio-pad-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 13px; }
+.radio-pad-legend > span { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; color: var(--menu-dim); }
+.radio-pad-legend > span > .kc:last-of-type { margin-right: 3px; }
+#ship-radio-panel .radio-pad-legend kbd.kc { margin: 0; padding: 0 .4em; font-size: 10px; color: var(--menu-ink); }
+#ship-radio-panel .radio-pad-legend kbd:is(.kc-face, .kc-stick, .kc-dpad) { padding: 0; }
+/* The track cursor is the controller's selection: a cold white frame. */
+body.input-gamepad #ship-radio-panel .radio-track-row.is-cursor {
+  border-color: rgba(244, 241, 230, .96);
+  box-shadow: inset 0 0 0 1px rgba(244, 241, 230, .96);
+}
+body.input-gamepad #ship-radio-panel .radio-track-row.is-active.is-cursor { box-shadow: inset 0 0 0 2px #14171a; }
+/* A control worked from the controller blinks inverse. */
+#ship-radio-panel .is-pad-press:not(.radio-scrubber):not(.radio-track-row),
+.fleet button.is-pad-press { background: var(--menu-select) !important; color: var(--menu-select-ink) !important; }
+#ship-radio-panel .radio-scrubber.is-pad-press .radio-scrubber-thumb { opacity: 1; }
+#ship-radio-panel .radio-track-row.is-pad-press { background: rgba(244, 241, 230, .22); }
+
+.fleet .fleet-pad:empty { display: none !important; }
+.fleet .fleet-pad { display: inline-flex; align-items: center; }
+.fleet-index .fleet-pad, .fleet-zoom .fleet-pad { margin-inline: 4px; }
+.fleet-index:has(button:disabled) .fleet-pad { opacity: .31; }
+.fleet nav .fleet-pad { margin-inline: 6px; }
+.fleet [data-close] .fleet-pad, .fleet [data-reset] .fleet-pad { margin-left: 2px; }
+.fleet .fleet-input.fleet-pad { gap: 16px; }
+.fleet .fleet-input.fleet-pad > span { display: inline-flex; align-items: center; gap: 6px; }
+.fleet kbd.kc {
+  opacity: 1; padding: 0 .4em; border: 1px solid rgba(236, 232, 212, .86); border-bottom-width: 1px;
+  font: 700 11px/1 var(--font-hud); color: #f4f1e6;
+}
+.fleet kbd:is(.kc-face, .kc-stick, .kc-dpad) { padding: 0; }
+.fleet kbd.kc-stick { border-style: double; border-width: 3px; }
+.fleet button[aria-pressed=true] kbd.kc, .fleet button.is-pad-press kbd.kc { color: var(--menu-select-ink); border-color: currentColor; background: none; box-shadow: none; }
+body.input-gamepad .fleet canvas.pad-focus { outline: none !important; box-shadow: none !important; }

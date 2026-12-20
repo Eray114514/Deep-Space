@@ -11,7 +11,7 @@ import { movementIntent, stepDistance, PACE, SWIM, breaststrokeSurge } from './l
 import {
   TERRAIN_FOLLOW_CONFIG, speedCeilingDrag,
 } from './flight-terrain-follow.js';
-import { pad, padSteerFresh } from './pad-state.js';
+import { pad, padAxesFresh, padSteerFresh } from './pad-state.js';
 
 export const keys = {};
 if (typeof window !== 'undefined') {
@@ -66,8 +66,8 @@ export function stabilizeHorizon(quat, surfaceUp, amount = 1, maxStep = Math.PI)
   return Math.abs(error);
 }
 
-const PAD_IDLE = Object.freeze({ throttle: 0, strafe: 0 });
-const _padAxes = { throttle: 0, strafe: 0 };
+const PAD_IDLE = Object.freeze({ throttle: 0, strafe: 0, lift: 0 });
+const _padAxes = { throttle: 0, strafe: 0, lift: 0 };
 
 const initialVelocity = new THREE.Vector3();
 const localDrive = new THREE.Vector3();
@@ -346,7 +346,9 @@ export class SpaceControls {
 
   updateAttitude(dt) {
     const steering = this.enabled && this.canSteer();
-    const roll = steering ? Number(!!keys.KeyQ) - Number(!!keys.KeyE) : 0;
+    // A controller rolls with the left stick (analog, + = left).
+    const padRoll = steering && padAxesFresh() ? pad.axes.roll : 0;
+    const roll = steering ? clamp(Number(!!keys.KeyQ) - Number(!!keys.KeyE) + padRoll, -1, 1) : 0;
     this.rollInput = roll;
     const stick = this.steerInput;
     if (!steering) stick.x = stick.y = 0;
@@ -434,16 +436,18 @@ export class SpaceControls {
       | (keys.ShiftLeft || keys.ShiftRight || (this.boosting && this.canMouseBoost()) ? 64 : 0);
   }
 
-  // Controller left stick: analog thrust (pushed = ahead) and strafe.
+  // Controller translation: trigger throttle (RT ahead, LT brake and
+  // reverse), left stick lift and, when chosen, strafe.
   padAxes() {
-    if (!this.enabled || !pad.active || pad.context !== 'flight') return PAD_IDLE;
-    const throttle = -pad.move.y, strafe = pad.move.x;
+    if (!this.enabled || !padAxesFresh()) return PAD_IDLE;
+    const { throttle, strafe, lift } = pad.axes;
     if (this.padBlocked) {
-      if (Math.hypot(throttle, strafe) < .2) this.padBlocked = false;
+      if (Math.max(Math.abs(throttle), Math.abs(strafe), Math.abs(lift)) < .2) this.padBlocked = false;
       return PAD_IDLE;
     }
     _padAxes.throttle = throttle;
     _padAxes.strafe = strafe;
+    _padAxes.lift = lift;
     return _padAxes;
   }
 
@@ -646,8 +650,8 @@ export class SpaceControls {
     const input = held & ~this.blockedInputs;
     const pinch = this.enabled ? clamp(this.wheelImpulse / Math.max(dt * 240, 1), -1, 1) : 0;
     this.wheelImpulse = 0;
-    const { throttle: padThrottle, strafe: padStrafe } = this.padAxes();
-    if (input || pinch || Math.abs(padThrottle) > .15 || Math.abs(padStrafe) > .15) this.braking = false;
+    const { throttle: padThrottle, strafe: padStrafe, lift: padLift } = this.padAxes();
+    if (input || pinch || Math.abs(padThrottle) > .15 || Math.abs(padStrafe) > .15 || Math.abs(padLift) > .15) this.braking = false;
     if (!this.enabled) this.cruise = false;
     if (this.cruise || (this.forecast && this.fieldSpeed)) {
       this.prepareCourse(dt, input, clamp(pinch + padThrottle, -1, 1));
@@ -656,7 +660,7 @@ export class SpaceControls {
     this.charge = this.cruise ? Math.min(1, this.charge + dt / DRIVE.spoolTime) : 0;
     const throttle = this.cruise ? 0 : input & 2 ? -1 : clamp((input & 1) + pinch + padThrottle, -1, 1);
     const right = clamp(((input >> 2) & 1) - ((input >> 3) & 1) + padStrafe, -1, 1);
-    const up = ((input >> 4) & 1) - ((input >> 5) & 1);
+    const up = clamp(((input >> 4) & 1) - ((input >> 5) & 1) + padLift, -1, 1);
     this.strafeCommand = right;
     this.liftCommand = up;
     const boosting = !this.braking && ((Boolean(input & 64) && throttle >= 0) || this.charge >= 1);

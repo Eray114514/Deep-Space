@@ -71,6 +71,7 @@ import { UI } from './ui.js';
 import { installGameShell, enterFullscreen } from './game-shell.js';
 import { setLookContext } from './input-remap.js';
 import { installGamepad } from './gamepad.js';
+import { pad as padState } from './pad-state.js';
 import { readSave, writeSave, describeSave, restoredGiantPosition, restoredAltitude, SAVES_ENABLED } from './game-save.js';
 import { arrivalRadius, frameGiantArrival } from './universe-scale.js';
 import { approachObstacles, approachPath, revealOffset } from './planet-approach.js';
@@ -7925,7 +7926,8 @@ function updateFrame(rafTs) {
   // time freezes (dt=0) but the render pipeline runs exactly as in play, so
   // clouds/bloom/engine glow stay alive behind the blur and nothing diverges
   // (the hand-rolled paused branch drifted lighting state = the black flicker).
-  const rawDt = paused ? 0 : realDt;
+  // The controller's quick wheel slows the world while it is open.
+  const rawDt = paused ? 0 : realDt * padState.timeScale;
   // Keep slow-frame input responsive without allowing a tab-resume spike to
   // tunnel through terrain. A 100 ms ceiling still gives stable collision at
   // the browser game's supported low-quality floor.

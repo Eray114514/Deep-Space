@@ -1,11 +1,14 @@
 // Controller support (Standard Gamepad mapping, any family).
 //
 // The controller is a device of its own, not a keyboard in disguise:
-//   - Sticks are analog. On foot the left stick sets walking pace and the
-//     right stick turns the view at a rate, with a response curve, edge
-//     acceleration and a slower aim. In the ship the left stick is analog
-//     thrust and strafe and the right stick commands a pitch / yaw rate
-//     (controls.js reads both from pad-state.js); triggers are analog.
+//   - Sticks and triggers are analog. On foot the left stick sets walking
+//     pace and the right stick turns the view at a rate, with a response
+//     curve, edge acceleration, a slower aim and aim assist. In the ship the
+//     right trigger is the throttle and the left one brakes and reverses,
+//     the left stick lifts and rolls (or strafes) and the right stick
+//     commands a pitch / yaw rate (controls.js reads pad-state.js).
+//   - A held button opens the quick wheel (pad-ui.js): weapons, ship power
+//     and every d-pad function, picked with the right stick.
 //   - Buttons drive actions laid out per context (flight, on foot), which the
 //     player rebinds in Settings > Controls (pad-bindings.js). An action is
 //     delivered as its default key code, which is what gameplay listens for.
@@ -24,13 +27,14 @@
 import { gamePrefs } from './game-prefs.js';
 import { currentLookContext, injectButton, injectKey, injectLook } from './input-remap.js';
 import { inputDevice, setInputDevice, setPromptContext } from './key-glyphs.js';
-import { BUTTON_INDEX as I, PAD_ACTIONS, familyOf, padLayout } from './pad-bindings.js';
+import { ANALOG_ACTIONS, BUTTON_INDEX as I, PAD_ACTIONS, SWAP, WHEEL, familyOf, padLayout } from './pad-bindings.js';
 import { pad } from './pad-state.js';
+import { closeWheel, holdRing, openWheel, padToast, wheelIsOpen, wheelPoint, wheelTurnPage } from './pad-ui.js';
+import { aimAssistPull, aimAssistScale } from './aim-assist.js';
+import { wheelPages } from './pad-wheel-items.js';
 
 const TRIGGER_ON = 0.3;
 const TRIGGER_OFF = 0.16;
-const STICK_KEY_ON = 0.5;      // a stick held as a key (flight W/A/S/D)
-const STICK_KEY_OFF = 0.32;
 const NAV_ON = 0.55;           // a stick stepping through a menu
 const NAV_OFF = 0.38;
 // Look rates at full deflection, rad/s, in the 0.0024 rad/px convention the
@@ -39,7 +43,8 @@ const LOOK_YAW = 3.3;
 const LOOK_PITCH = 2.3;
 const LOOK_EDGE_BOOST = 0.75;  // extra yaw after holding the stick at its edge
 const PX_PER_RAD = 1 / 0.0024;
-const POWER_HOLD_MS = 300;     // hold the view button: d-pad routes ship power
+const HOLD_MS = 300;           // the map button held becomes a modifier
+const HOVER_HOLD_MS = 450;     // the land button held: hover and drop out
 
 // Menus: fixed, conventional buttons (not rebindable).
 const MENU_KEYS = [
@@ -52,7 +57,6 @@ let gameCanvas = () => null;
 const held = new Map();        // source id -> code or mouse button currently down
 let prevPressed = [];
 let triggers = [false, false];
-let stickKeys = { x: 0, y: 0 };
 let nav = { dir: '', next: 0, count: 0 };
 let context = '';
 let last = 0;
@@ -60,7 +64,10 @@ let activeIndex = -1;
 const lastStamp = new Map();
 let sprintLatch = false;
 let lookBoost = 0;
-let viewHold = { down: false, at: 0, power: false };
+let mapHold = { down: false, at: 0, mode: false };
+let landHold = { down: false, at: 0, fired: false };
+let interactCode = null;
+let lostPad = false;
 let scrollCarry = { x: 0, y: 0 };
 let fireRumbleAt = 0;
 let capture = null;
@@ -131,9 +138,20 @@ function menuScope() {
   return null;
 }
 
+// A panel with its own controller handling (radio, fleet viewer): the
+// surface whose panelElement() is the topmost open menu.
+function panelSurface(scope) {
+  if (!scope) return null;
+  for (const surface of Object.values(pad.surfaces)) {
+    if (surface?.padFrame && surface.panelElement?.() === scope) return surface;
+  }
+  return null;
+}
+
 function resolveContext() {
   if (document.body.classList.contains('starmap-open') && pad.surfaces.starmap?.isOpen && !anyModalOverMap()) return 'map';
-  if (menuScope()) return 'menu';
+  const scope = menuScope();
+  if (scope) return panelSurface(scope) ? 'panel' : 'menu';
   if (pad.surfaces.photo?.active) return 'photo';
   if (document.body.classList.contains('cinematic-bars')) return 'cinematic';
   return currentLookContext() === 'walk' ? 'foot' : 'flight';
@@ -208,12 +226,15 @@ function tap(code, options) {
 }
 function releaseAll() {
   for (const id of [...held.keys()]) release(id);
-  stickKeys = { x: 0, y: 0 };
   pad.stickKeys.clear();
   sprintLatch = false;
-  viewHold = { down: false, at: 0, power: false };
+  endMapHold();
+  landHold = { down: false, at: 0, fired: false };
+  holdRing(null);
+  if (wheelIsOpen()) closeWheel();
   pad.move.x = pad.move.y = pad.look.x = pad.look.y = 0;
   pad.steer.at = -1;
+  pad.axes.at = -1;
 }
 
 // ---- haptics ----------------------------------------------------------------
@@ -225,9 +246,10 @@ function activePad() {
 }
 
 export function rumble(strong = 0.5, ms = 80, weak = Math.min(1, strong * 1.4)) {
-  if (!gamePrefs.get().controls.vibration || inputDevice() !== 'pad') return;
+  const gain = gamePrefs.get().controls.vibration / 100;
+  if (!gain || inputDevice() !== 'pad') return;
   activePad()?.vibrationActuator?.playEffect?.('dual-rumble', {
-    duration: ms, strongMagnitude: Math.min(1, strong), weakMagnitude: Math.min(1, weak),
+    duration: ms, strongMagnitude: Math.min(1, strong * gain), weakMagnitude: Math.min(1, weak * gain),
   }).catch?.(() => {});
 }
 
@@ -433,7 +455,10 @@ function menuFrame(s, dt, now, { scope = menuScope(), consumed = null, sticks = 
   const used = (i) => consumed?.has(i);
   if (s.edge(I.A) && !used(I.A)) menuConfirm(scope);
   for (const [i, code] of MENU_KEYS) if (s.edge(i) && !used(i)) tap(code);
-  const dir = navRepeat(sticks ? s : { ...s, lx: 0, ly: 0 }, now);
+  // A surface that handles the d-pad itself keeps it out of focus moves.
+  const dpad = [I.UP, I.DOWN, I.LEFT, I.RIGHT];
+  const pressed = consumed && dpad.some(used) ? s.pressed.map((p, i) => (dpad.includes(i) && used(i) ? false : p)) : s.pressed;
+  const dir = navRepeat({ ...s, pressed, ...(sticks ? {} : { lx: 0, ly: 0 }) }, now);
   if (dir) menuNavigate(dir, scope);
   if (sticks) menuScroll(scope, s.rx, s.ry, dt, now);
 }
@@ -444,19 +469,14 @@ function ensureLock() {
   if (canvas && !document.pointerLockElement) canvas.requestPointerLock();
 }
 
-function stickKey(axisName, value, neg, pos) {
-  const was = stickKeys[axisName];
-  let now = 0;
-  if (value > (was === 1 ? STICK_KEY_OFF : STICK_KEY_ON)) now = 1;
-  else if (value < -(was === -1 ? STICK_KEY_OFF : STICK_KEY_ON)) now = -1;
-  if (now === was) return;
-  stickKeys[axisName] = now;
-  pad.stickKeys.delete(neg);
-  pad.stickKeys.delete(pos);
-  if (now === 0) { release('stick-' + axisName); return; }
-  const code = now > 0 ? pos : neg;
-  pad.stickKeys.add(code);
-  press('stick-' + axisName, code);
+// A key held on behalf of an analog axis past a threshold (flight W and S,
+// for takeoff and the hangar push), marked so thrust reads the axis.
+function axisKey(id, value, code) {
+  const was = pad.stickKeys.has(code);
+  const on = value > (was ? 0.3 : 0.5);
+  if (on === was) return;
+  if (on) { pad.stickKeys.add(code); press('axis-' + id, code); }
+  else { pad.stickKeys.delete(code); release('axis-' + id); }
 }
 
 function lookPixels(x, y, dt, scale, invert) {
@@ -471,52 +491,118 @@ function lookPixels(x, y, dt, scale, invert) {
   return [nx * yaw * scale * dt * PX_PER_RAD, ny * LOOK_PITCH * scale * dt * PX_PER_RAD * (invert ? -1 : 1)];
 }
 
+function endMapHold() {
+  mapHold = { down: false, at: 0, mode: false };
+  document.body.classList.remove('pad-power', 'pad-view-hold');
+}
+
+function interactAvailable() {
+  const el = document.getElementById('interact-prompt');
+  return !!el && !el.classList.contains('hidden') && !!el.textContent.trim();
+}
+
+// Every button down now stays dead until it is let go (a closing wheel
+// must not fire what its button or page flip shares).
+function suppressHeld(s) {
+  s.pressed.forEach((p, i) => { if (p) { suppressed.add(i); s.pressed[i] = false; } });
+}
+
 function playFrame(s, dt, now, ctx) {
   ensureLock();
   const prefs = gamePrefs.get().controls;
   const layout = padLayout(prefs.padBindings, ctx);
+  const btn = (action) => I[layout[action]];
   const isDpad = (i) => i >= I.UP && i <= I.RIGHT;
 
-  // Flight: tap the view button to change view, hold it to route the d-pad
-  // to ship power distribution.
-  if (ctx === 'flight') {
-    const vi = I[layout.view];
-    if (s.pressed[vi] && !viewHold.down) viewHold = { down: true, at: now, power: false };
-    if (viewHold.down && !viewHold.power && s.pressed[vi] && now - viewHold.at > POWER_HOLD_MS) {
-      viewHold.power = true;
-      document.body.classList.add('pad-power');
-      uiSound('ui_hover');
+  // The menu button always pauses; it is not an action a player can move.
+  if (s.edge(I.MENU)) {
+    if (wheelIsOpen()) closeWheel();
+    tap('Escape');
+    return;
+  }
+
+  // Quick wheel: while its button is held the right stick points at a slot,
+  // RB turns the page and play buttons rest; letting go picks the slot.
+  const wi = btn('wheel');
+  if (s.edge(wi) && !wheelIsOpen()) openWheel(ctx, wheelPages(ctx));
+  let wheeling = wheelIsOpen();
+  if (wheeling) {
+    if (!s.pressed[wi]) {
+      const item = closeWheel();
+      suppressHeld(s);
+      wheeling = false;
+      item?.run?.();
+    } else {
+      wheelPoint(s.rx, s.ry);
+      if (s.edge(I.RB) && wi !== I.RB) wheelTurnPage(1);
+      if (s.edge(I.LB) && wi !== I.LB) wheelTurnPage(-1);
     }
-    if (viewHold.down && !s.pressed[vi]) {
-      if (!viewHold.power) tap('KeyV');
-      viewHold = { down: false, at: 0, power: false };
-      document.body.classList.remove('pad-power');
-    }
-    if (viewHold.power) {
+  }
+
+  // The map button: a tap opens the map; held, it is a modifier. Right
+  // stick up/down zooms the view, a right-stick click resets the zoom and,
+  // in flight, the d-pad distributes ship power.
+  const mi = btn('map');
+  if (s.edge(mi) && !wheeling) mapHold = { down: true, at: now, mode: false };
+  if (mapHold.down && s.pressed[mi] && !mapHold.mode && now - mapHold.at > HOLD_MS) {
+    mapHold.mode = true;
+    document.body.classList.add('pad-view-hold');
+    if (ctx === 'flight') document.body.classList.add('pad-power');
+    uiSound('ui_hover');
+  }
+  if (mapHold.down && !s.pressed[mi]) {
+    if (!mapHold.mode) tap('KeyM');
+    endMapHold();
+  }
+  if (mapHold.mode) {
+    if (ctx === 'flight') {
       for (const [i, code] of [[I.UP, 'ArrowUp'], [I.DOWN, 'ArrowDown'], [I.LEFT, 'ArrowLeft'], [I.RIGHT, 'ArrowRight']]) {
         if (s.edge(i)) tap(code);
       }
-      // Held view button + right stick up/down: camera zoom (the wheel).
-      if (Math.abs(s.ry) > 0.05) {
-        gameCanvas()?.dispatchEvent(new WheelEvent('wheel', { deltaY: s.ry * Math.abs(s.ry) * dt * 1400, bubbles: true, cancelable: true }));
-      }
     }
-  } else if (viewHold.down) {
-    viewHold = { down: false, at: 0, power: false };
-    document.body.classList.remove('pad-power');
+    if (Math.abs(s.ry) > 0.05) {
+      gameCanvas()?.dispatchEvent(new WheelEvent('wheel', { deltaY: s.ry * Math.abs(s.ry) * dt * 1400, bubbles: true, cancelable: true }));
+    }
+    if (s.edge(I.RS)) tap('Backspace');
   }
-
-  // The menu button always pauses; it is not an action a player can move.
-  if (s.edge(I.MENU)) tap('Escape');
 
   let aiming = false;
   for (const [action, code] of PAD_ACTIONS[ctx]) {
-    const i = I[layout[action]];
-    let down = s.pressed[i];
-    if (ctx === 'flight' && action === 'view') continue;
-    if (viewHold.power && isDpad(i)) down = false;
+    if (action === 'map' || code === WHEEL || ANALOG_ACTIONS.has(ctx + '.' + action)) continue;
+    const i = btn(action);
+    let down = s.pressed[i] && !wheeling;
+    if (mapHold.mode && (i === I.RS || (ctx === 'flight' && isDpad(i)))) down = false;
+    if (code === SWAP) {
+      if (down && s.edge(i)) pad.surfaces.weapons?.swap?.();
+      continue;
+    }
+    // Land: a tap lands or docks; held, the ship hovers and you drop out.
+    if (ctx === 'flight' && action === 'land') {
+      if (down && s.edge(i)) landHold = { down: true, at: now, fired: false };
+      if (landHold.down && down && !landHold.fired) {
+        const progress = (now - landHold.at) / HOVER_HOLD_MS;
+        if (progress > 0.25) holdRing('悬停跳伞', Math.min(1, progress));
+        if (progress >= 1) {
+          landHold.fired = true;
+          holdRing(null);
+          tap('KeyL', { shift: true });
+        }
+      }
+      if (landHold.down && !down) {
+        if (!landHold.fired) tap('KeyL');
+        landHold = { down: false, at: 0, fired: false };
+        holdRing(null);
+      }
+      continue;
+    }
+    // Classic preset: with nothing to interact with, interact reloads.
+    if (action === 'interact' && ctx === 'foot' && prefs.padInteractReload) {
+      if (down && s.edge(i)) interactCode = interactAvailable() ? 'KeyF' : 'KeyR';
+      hold('a:interact', interactCode || 'KeyF', down);
+      continue;
+    }
     if (action === 'sprint' && prefs.padSprint === 'toggle') {
-      if (s.edge(i)) sprintLatch = !sprintLatch;
+      if (down && s.edge(i)) sprintLatch = !sprintLatch;
       // Coming to a stop, or crouching into a slide, ends the sprint.
       if (Math.hypot(s.lx, s.ly) < 0.25) sprintLatch = false;
       down = sprintLatch;
@@ -525,24 +611,34 @@ function playFrame(s, dt, now, ctx) {
     hold('a:' + action, code, down);
   }
 
+  const rx = wheeling || mapHold.mode ? 0 : s.rx, ry = wheeling || mapHold.mode ? 0 : s.ry;
   pad.move.x = s.lx;
   pad.move.y = s.ly;
-  pad.look.x = s.rx;
-  pad.look.y = s.ry;
+  pad.look.x = rx;
+  pad.look.y = ry;
   if (ctx === 'flight') {
-    stickKey('x', s.lx, 'KeyA', 'KeyD');
-    stickKey('y', s.ly, 'KeyW', 'KeyS');
-  } else if (stickKeys.x || stickKeys.y) {
-    release('stick-x'); release('stick-y');
-    stickKeys = { x: 0, y: 0 };
-    pad.stickKeys.clear();
+    // Trigger throttle: analog on a trigger, full on any other button.
+    const analog = (action) => {
+      const i = btn(action);
+      return i === I.LT ? s.lt : i === I.RT ? s.rt : s.pressed[i] ? 1 : 0;
+    };
+    const throttle = analog('throttle'), reverse = analog('reverse');
+    axisKey('throttle', throttle, 'KeyW');
+    axisKey('reverse', reverse, 'KeyS');
+    const strafe = prefs.padFlightStickX === 'strafe';
+    pad.axes.throttle = throttle - reverse;
+    pad.axes.lift = -s.ly;
+    pad.axes.roll = strafe ? 0 : -s.lx;
+    pad.axes.strafe = strafe ? s.lx : 0;
+    pad.axes.at = now;
+  } else {
+    if (pad.stickKeys.size) { axisKey('throttle', 0, 'KeyW'); axisKey('reverse', 0, 'KeyS'); }
+    pad.axes.at = -1;
   }
 
   const flight = pad.flight;
   if (ctx === 'flight' && flight?.enabled && flight.canSteer?.()) {
     // Rate command: the ship turns as fast as the stick is deflected.
-    // While the view button is held the right stick zooms instead.
-    const rx = viewHold.power ? 0 : s.rx, ry = viewHold.power ? 0 : s.ry;
     const k = prefs.padSteer / 100;
     const m = Math.hypot(rx, ry);
     const shaped = m ? (m ** 1.35) / m : 0;
@@ -556,8 +652,10 @@ function playFrame(s, dt, now, ctx) {
     const walk = ctx === 'foot';
     let scale = prefs.gamepadLook / 100;
     if (aiming) scale *= prefs.padAimScale / 100;
-    const [dx, dy] = lookPixels(s.rx, s.ry, dt, scale, walk ? prefs.invertWalkY : prefs.invertFlightY);
-    if (dx || dy) injectLook(dx, dy);
+    scale *= aimAssistScale(walk, aiming);
+    const [dx, dy] = lookPixels(rx, ry, dt, scale, walk ? prefs.invertWalkY : prefs.invertFlightY);
+    const [ax, ay] = walk ? aimAssistPull(s, dt, aiming) : [0, 0];
+    if (dx || dy || ax || ay) injectLook(dx + ax, dy + ay);
   }
 }
 
@@ -641,10 +739,11 @@ function frame(now) {
   last = now;
   const raw = choosePad([...(navigator.getGamepads?.() || [])]);
   if (!raw) {
-    if (held.size || pad.stickKeys.size) releaseAll();
+    if (held.size || pad.stickKeys.size || wheelIsOpen()) releaseAll();
     prevPressed = [];
     return;
   }
+  if (lostPad) { lostPad = false; padToast(null); }
   const s = readState(raw);
   const activity = s.pressed.some(Boolean) || Math.hypot(s.lx, s.ly) > 0.3 || Math.hypot(s.rx, s.ry) > 0.3
     || s.lt > 0.3 || s.rt > 0.3;
@@ -677,11 +776,16 @@ function frame(now) {
     context = ctx;
     pad.context = ctx;
     if (ctx === 'flight' || ctx === 'foot') setPromptContext(ctx);
-    document.body.classList.toggle('pad-menu', ctx === 'menu' || ctx === 'map' || ctx === 'photo');
+    document.body.classList.toggle('pad-menu', ctx === 'menu' || ctx === 'map' || ctx === 'photo' || ctx === 'panel');
   }
 
   if (ctx === 'menu') menuFrame(s, dt, now);
-  else if (ctx === 'map') {
+  else if (ctx === 'panel') {
+    const scope = menuScope();
+    const surface = panelSurface(scope);
+    const consumed = surface?.padFrame(s, dt, now) || new Set();
+    menuFrame(s, dt, now, { scope, consumed, sticks: false });
+  } else if (ctx === 'map') {
     const map = pad.surfaces.starmap;
     const consumed = map.padFrame?.(s, dt, now) || new Set();
     menuFrame(s, dt, now, { scope: menuScope(), consumed, sticks: false });
@@ -726,6 +830,13 @@ function installDeviceSwitching() {
     triggerCal.delete(e.gamepad.index + '|' + e.gamepad.id);
     if (e.gamepad.index === activeIndex) activeIndex = -1;
     releaseAll();
+    // Unplugged mid-play: pause, so the ship does not fly on unattended.
+    if (!activePad() && inputDevice() === 'pad' && (context === 'flight' || context === 'foot')) {
+      tap('Escape');
+      padToast('手柄已断开 · 重新连接后按任意键继续', 9000);
+      context = '';
+      lostPad = true;
+    }
     if (!activePad()) setInputDevice('kbm');
     window.dispatchEvent(new CustomEvent('pad-connection', { detail: { connected: false } }));
   });
@@ -734,11 +845,13 @@ function installDeviceSwitching() {
 
 function loadStyles() {
   if (document.getElementById('gamepad-css')) return;
-  const link = document.createElement('link');
-  link.id = 'gamepad-css';
-  link.rel = 'stylesheet';
-  link.href = new URL('./gamepad.css', import.meta.url).href + (new URL(import.meta.url).search || '');
-  document.head.append(link);
+  for (const [id, file] of [['gamepad-css', './gamepad.css'], ['pad-ui-css', './pad-ui.css']]) {
+    const link = document.createElement('link');
+    link.id = id;
+    link.rel = 'stylesheet';
+    link.href = new URL(file, import.meta.url).href + (new URL(import.meta.url).search || '');
+    document.head.append(link);
+  }
 }
 
 let installed = false;

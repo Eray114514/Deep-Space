@@ -15,6 +15,13 @@ export const pad = {
   // Flight attitude as a rate command (stick position = turn rate). The
   // poller writes it only while the ship can steer; `at` is its timestamp.
   steer: { x: 0, y: 0, at: -1 },
+  // Flight translation and roll, -1..1: throttle (trigger minus trigger),
+  // lift (left stick up), roll (+ = left) and strafe (+ = right). Written
+  // with steer.at, so it goes stale with it.
+  axes: { throttle: 0, lift: 0, roll: 0, strafe: 0, at: -1 },
+  // Simulation rate while the quick wheel is open (1 = normal).
+  timeScale: 1,
+  wheelOpen: false,
   // Default key codes the poller holds on behalf of a stick (flight W/A/S/D
   // for the state machine). Thrust reads the analog stick instead.
   stickKeys: new Set(),
@@ -27,6 +34,9 @@ export const pad = {
 const FRESH_MS = 160;
 export function padSteerFresh(now = performance.now()) {
   return pad.active && now - pad.steer.at < FRESH_MS;
+}
+export function padAxesFresh(now = performance.now()) {
+  return pad.active && pad.context === 'flight' && now - pad.axes.at < FRESH_MS;
 }
 
 // Analog walk input in the convention of the touch stick: x strafe, y ahead.

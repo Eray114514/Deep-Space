@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WeaponLighting } from './weapon-lighting.js';
+import { registerPadSurface } from './pad-state.js';
 import { WEAPON_FOREGROUND_LAYER, SKY_BACKDROP_LAYER } from './render-layers.js';
 import { createPac9Viewmodel, PAC9_ADS_FOV, PAC9_VIEW_FOV, PAC9_SPEC } from './weapons/pac9-viewmodel.js';
 import { setLensEnvironment } from './weapons/viewmodel-kit.js';
@@ -190,6 +191,34 @@ export class SurfaceWeapons {
     this.onContextMenu = (event) => { if (this.canUse()) event.preventDefault(); };
     window.addEventListener('contextmenu', this.onContextMenu);
     this.syncHud();
+    // The controller's quick wheel and weapon swap.
+    this.lastIndex = 1;
+    registerPadSurface('weapons', {
+      usable: () => this.canUse(),
+      current: () => (this.pendingIndex >= 0 ? this.pendingIndex : this.index),
+      holstered: () => {
+        const vm = this.models[this.index]?.viewmodel;
+        return Boolean(vm && (vm.isHolstered() || vm.isHolstering()));
+      },
+      list: () => SURFACE_WEAPONS.map((def, i) => ({
+        name: def.short || def.name, full: def.name,
+        ammo: this.models[i]?.ammo ?? def.magSize ?? null, mag: def.magSize ?? null,
+      })),
+      choose: (index) => this.padChoose(index),
+      swap: () => this.padChoose(this.lastIndex),
+      holster: () => { if (this.canUse()) this.toggleHolster(); },
+    });
+  }
+
+  // Pick a weapon from the controller: draws it if holstered.
+  padChoose(index) {
+    if (!this.canUse() || index < 0 || index >= SURFACE_WEAPONS.length) return;
+    const vm = this.models[this.index]?.viewmodel;
+    if (vm && (vm.isHolstered() || vm.isHolstering())) {
+      if (index === this.index) { this.toggleHolster(); return; }
+      this.toggleHolster();
+    }
+    this.select(index);
   }
 
   ensureModel(index) {
@@ -271,6 +300,7 @@ export class SurfaceWeapons {
   select(index) {
     if (index < 0 || index >= SURFACE_WEAPONS.length) return;
     if (index === this.index || index === this.pendingIndex) return;
+    this.lastIndex = this.pendingIndex >= 0 ? this.pendingIndex : this.index;
     this.ensureModel(index);
     this.cancelReload();
     this.pendingIndex = index;

@@ -73,6 +73,13 @@ export const DEFAULT_POWER = Object.freeze({
   shield: 3,
   warp: 0,
 });
+// Whole-ship allocations a controller picks from the quick wheel.
+export const POWER_PRESETS = Object.freeze({
+  balanced: { label: '均衡', power: DEFAULT_POWER },
+  weapons: { label: '火力优先', power: { weapon: 8, nav: 3, thermal: 4, gravity: 3, shield: 3, warp: 0 } },
+  shields: { label: '护盾优先', power: { weapon: 3, nav: 3, thermal: 3, gravity: 3, shield: 8, warp: 0 } },
+  engines: { label: '航行优先', power: { weapon: 2, nav: 5, thermal: 3, gravity: 8, shield: 3, warp: 0 } },
+});
 const POWER_SYSTEMS = [
   { id: 'weapon', short: '武', name: '脉冲炮阵列', description: '飞船武器供能' },
   { id: 'nav', short: '航', name: '航姿控制', description: '推进与姿态控制' },
@@ -164,6 +171,7 @@ export class ShipHUD {
       getPowerEffects: () => this.getPowerEffects(),
       selectPower: (system) => this.selectPowerSystem(system),
       adjustPower: (system, delta) => this.adjustPower(system, delta),
+      applyPowerPreset: (id) => this.applyPowerPreset(id),
       beginWarpPower: () => this.beginWarpPower(),
       endWarpPower: (immediate = false) => this.endWarpPower(immediate),
       getControlLayout: () => ({ ...this.controlLayout }),
@@ -584,6 +592,15 @@ export class ShipHUD {
     this.powerCounter.textContent = `${reserve}/${POWER_CAPACITY}`;
     [...this.powerCells.children].forEach((cell, index) => cell.classList.toggle('is-on', index < reserve));
     this.powerCursor.setAttribute('d', `M${20 + this.selectedPower * 49} 6 V16`);
+  }
+
+  applyPowerPreset(id) {
+    const preset = POWER_PRESETS[id];
+    if (!preset || this.warpRouting) return false;
+    this.lastPowerInput = performance.now();
+    this.transitionPower(preset.power, .35);
+    this.flashDpad();
+    return true;
   }
 
   transitionPower(target, duration = .82, onDone = null) {

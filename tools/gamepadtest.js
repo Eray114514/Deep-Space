@@ -1,8 +1,9 @@
 // Drive the game with a simulated standard-mapping controller: start from the
 // splash, walk the hangar with analog sticks, work the pause menu and the
-// settings page (rebind a button), fly with analog thrust and a rate-command
-// stick, pick a star on the map with the centre reticle, and hand back to
-// the keyboard. Screenshots go to test-results/gamepad.
+// settings page (preset and rebinding), use the quick wheel, fly with the
+// trigger throttle, stick lift / roll and a rate-command stick, pick a
+// star on the map with the centre reticle, and hand back to the keyboard.
+// Screenshots go to test-results/gamepad.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
@@ -17,7 +18,7 @@ const B = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, MENU: 9
 try {
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
   const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('pageerror', (e) => { errors.push(e.message); console.log('pageerror', e.message); });
   await page.addInitScript(() => {
     const pad = {
       id: 'Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)', index: 0, connected: true,
@@ -32,7 +33,7 @@ try {
     window.__padAxes = (a) => { a.forEach((v, i) => { if (v != null) pad.axes[i] = v; }); pad.timestamp++; };
     navigator.getGamepads = () => [pad, null, null, null];
   });
-  const tap = async (i, hold = 90) => {
+  const tap = async (i, hold = 140) => {
     await page.evaluate((b) => window.__padSet(b, true), i);
     await wait(hold);
     await page.evaluate((b) => window.__padSet(b, false), i);
@@ -86,7 +87,53 @@ try {
   assert.equal(seen.w, 0, 'the left stick is analog on foot, not a W key');
   assert.ok(seen.look > 100, 'the right stick turns the view');
 
-  // ---- pause menu, settings, rebinding -----------------------------------
+  // ---- quick wheel on foot: hold LB, RB turns the page, right stick picks ---
+  await page.evaluate(() => {
+    window.__seen.h = 0;
+    window.addEventListener('keydown', (e) => { if (e.code === 'KeyH') window.__seen.h++; }, true);
+  });
+  const wheel = async (shot) => {
+    await page.evaluate(() => window.__padSet(4, true));
+    await wait(250);
+    const open = await padState2();
+    // RB turns the page (weapons, functions); a slow frame can miss a tap.
+    for (let i = 0; i < 4; i++) {
+      const tab = await page.evaluate(() => document.querySelector('.pad-wheel-tabs .is-current')?.textContent || '');
+      if (tab === '功能') break;
+      await tap(B.RB, 160);
+    }
+    await axes([0, 0, -1, 0]);                      // left: slot 6 of 8, hide the interface
+    await wait(250);
+    const centre = await page.evaluate(() => document.querySelector('.pad-wheel-centre b')?.textContent);
+    if (shot) await page.screenshot({ path: `${out}/wheel.png` });
+    await page.evaluate(() => window.__padSet(4, false));
+    await axes([0, 0, 0, 0]);
+    await wait(300);
+    return { ...open, centre };
+  };
+  const padState2 = () => page.evaluate(async () => {
+    const { pad } = await import('/src/pad-state.js');
+    return { open: document.getElementById('pad-wheel')?.classList.contains('is-open'), scale: pad.timeScale };
+  });
+  const wheelUse = await wheel(true);
+  const afterWheel = await padState2();
+  const hidden = await page.evaluate(() => window.__seen.h);
+  console.log('wheel', wheelUse, afterWheel, hidden);
+  assert.equal(wheelUse.open, true, 'holding LB opens the wheel');
+  assert.equal(wheelUse.scale, 0.25, 'the world slows while the wheel is open');
+  assert.equal(wheelUse.centre, '隐藏界面', 'the right stick picks a slot');
+  assert.equal(afterWheel.open, false, 'letting go closes the wheel');
+  assert.equal(afterWheel.scale, 1, 'and time runs at full speed again');
+  assert.equal(hidden, 1, 'letting go on a slot runs it');
+  await wheel(false);                               // show the interface again
+  // Cancel: release with the stick at the centre.
+  await page.evaluate(() => window.__padSet(4, true));
+  await wait(400);
+  await page.evaluate(() => window.__padSet(4, false));
+  await wait(300);
+  assert.equal(await page.evaluate(() => window.__seen.h), 2, 'letting go at the centre picks nothing');
+
+  // ---- pause menu, settings, presets, rebinding ---------------------------
   await tap(B.MENU);
   await page.waitForSelector('#pause-overlay:not(.hidden)', { timeout: 10000 });
   await tap(B.DOWN);
@@ -98,33 +145,44 @@ try {
   for (let i = current; i < settingsBtn; i++) await tap(B.DOWN);
   await tap(B.A);
   await page.waitForSelector('#graphics-settings-panel:not(.hidden)', { timeout: 10000 });
-  await tap(B.LB);                                  // game -> controls (wraps)
-  await page.waitForFunction(() => document.querySelector('[data-setting="padbind.flight.ascend"]'), null, { timeout: 5000 });
+  for (let i = 0; i < 4 && !(await page.evaluate(() => document.querySelector('[data-setting="padbind.flight.throttle"]'))); i++) {
+    await tap(B.LB, 160);                           // game -> controls (wraps)
+    await wait(300);
+  }
+  await page.waitForFunction(() => document.querySelector('[data-setting="padbind.flight.throttle"]'), null, { timeout: 5000 });
   const firstRow = await page.evaluate(() => document.querySelector('.gfx-row')?.dataset.setting);
-  assert.equal(firstRow, 'controls.gamepadLook', 'controls lead with the controller in hand');
+  assert.equal(firstRow, 'controls.padPreset', 'controls lead with the controller preset');
   await wait(300);
   const live = await page.evaluate(() => document.querySelector('.gfx-pad-live')?.textContent || '');
-  await page.screenshot({ path: `${out}/settings-status.png` });
   assert.ok(/LT 0%（原始 50%/.test(live), 'the status line shows the calibrated trigger: ' + live);
-  // Walk down to the first flight binding (six preference rows above it).
-  for (let i = 0; i < 6; i++) await tap(B.DOWN);
-  assert.equal(await page.evaluate(() => document.querySelector('.gfx-row.selected')?.dataset.setting), 'padbind.flight.ascend');
+  const preset = () => page.evaluate(() => document.querySelector('[data-setting="controls.padPreset"] strong')?.textContent);
+  assert.equal(await preset(), 'A 交互 · Y 跳跃', 'the default preset: A interacts, Y jumps');
+  await tap(B.RIGHT);                               // -> A jumps
+  assert.equal(await preset(), 'A 跳跃 · X 交互');
   await page.screenshot({ path: `${out}/settings-controls.png` });
+  // Walk down to the flight bindings (ten preference rows) and on to fire.
+  for (let i = 0; i < 12; i++) await tap(B.DOWN);
+  assert.equal(await page.evaluate(() => document.querySelector('.gfx-row.selected')?.dataset.setting), 'padbind.flight.fire');
   await tap(B.A);                                   // start capture
   assert.equal(await page.evaluate(() => !!document.querySelector('.gfx-row.capturing')), true, 'capture armed');
-  await tap(B.RS);                                  // ascend -> RS
+  await tap(B.LB);                                  // fire -> LB
   await page.screenshot({ path: `${out}/settings-rebound.png` });
+  assert.equal(await preset(), '自定义', 'a moved button makes the layout custom');
   await tap(B.X);                                   // apply
-  const bindings = await page.evaluate(() => JSON.parse(localStorage.getItem('deepspace.prefs.v1')).controls.padBindings);
-  console.log('padBindings', bindings);
-  assert.deepEqual(bindings, { 'flight.ascend': 'RS', 'flight.freeLook': 'A' }, 'rebinding swaps the two actions');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('deepspace.prefs.v1')).controls);
+  console.log('padBindings', saved.padBindings, saved.padInteractReload);
+  assert.deepEqual(saved.padBindings, {
+    'foot.jump': 'A', 'foot.interact': 'X', 'foot.swap': 'Y', 'foot.reload': 'RS',
+    'flight.pulse': 'A', 'flight.interact': 'Y', 'flight.fire': 'LB', 'flight.wheel': 'RB',
+  }, 'the preset, then a swap of fire and the wheel');
+  assert.equal(saved.padInteractReload, true, 'the A-jump preset lets interact reload');
   await page.waitForSelector('#graphics-settings-panel.hidden', { state: 'attached', timeout: 5000 }).catch(() => {});
   if (await page.evaluate(() => !document.getElementById('graphics-settings-panel').classList.contains('hidden'))) await tap(B.B);
   await tap(B.B);                                   // resume
   await page.waitForSelector('#pause-overlay.hidden', { state: 'attached', timeout: 10000 });
   assert.equal(await page.evaluate(() => document.pointerLockElement === document.querySelector('canvas')), true, 'resume takes the virtual lock again');
 
-  // ---- flight: analog thrust, rate-command steering ----------------------
+  // ---- flight: trigger throttle, stick lift and roll, rate steering --------
   await page.evaluate(() => window.NMS.teleport(0, 2.5));
   await page.waitForFunction(() => window.NMS.state === 'space', null, { timeout: 30000 });
   await wait(1500);
@@ -133,23 +191,43 @@ try {
     return new Function('pad', 'ctl', src)(pad, pad.flight);
   }, fn);
   await flight('ctl.nav.vel.set(0, 0, 0); ctl.angularVelocity.set(0, 0, 0);');
-  await axes([0, -0.45, 0, 0]);
+  await page.evaluate(() => window.__padValue(7, 0.45));
   await wait(4000);
-  const half = await flight('return { speed: ctl.nav.vel.length(), throttle: ctl.throttleInput, context: pad.context };');
-  await axes([0, -1, 0, 0]);
+  const half = await flight('return { speed: ctl.nav.vel.length(), throttle: ctl.throttleInput, context: pad.context, boost: ctl.boostLevel };');
+  await page.evaluate(() => window.__padValue(7, 1));
   await wait(4000);
   const full = await flight('return { speed: ctl.nav.vel.length(), boost: ctl.boostLevel };');
-  await page.evaluate(() => window.__padValue(6, 1));
+  await page.evaluate(() => window.__padSet(10, true));     // L3 boost
   await wait(1200);
-  const pulled = await flight('return { boost: ctl.boostLevel };');
-  await page.evaluate(() => window.__padValue(6, 0.5));
+  const boosted = await flight('return { boost: ctl.boostLevel };');
+  await page.evaluate(() => window.__padSet(10, false));
+  await page.evaluate(() => window.__padValue(7, 0));
   await wait(800);
-  const released = await flight('return { boost: ctl.boostLevel };');
-  console.log('trigger', { full, pulled, released });
-  assert.equal(full.boost, 0, 'a half-reading released trigger does not boost');
-  assert.ok(full.speed < 520, 'a full stick stays within the unboosted limit');
-  assert.ok(pulled.boost > 0, 'pulling the trigger boosts');
-  assert.equal(released.boost, 0, 'letting the trigger back to its rest reading ends the boost');
+  const released = await flight('return { boost: ctl.boostLevel, speed: ctl.nav.vel.length() };');
+  await page.evaluate(() => window.__padValue(6, 1));        // LT brakes
+  await wait(1500);
+  const braked = await flight('return { speed: ctl.nav.vel.length(), throttle: pad.axes.throttle };');
+  await page.evaluate(() => window.__padValue(6, 0));
+  console.log('throttle', { half, full, boosted, released, braked });
+  assert.equal(half.context, 'flight');
+  assert.equal(full.boost, 0, 'a full throttle with a half-reading released LT does not boost or brake');
+  assert.ok(half.speed > 5, 'the right trigger is the throttle');
+  assert.ok(full.speed > half.speed * 1.3, 'a full pull goes faster than half a pull');
+  assert.ok(full.speed < 520, 'full throttle stays within the unboosted limit');
+  assert.ok(boosted.boost > 0, 'clicking the left stick boosts');
+  assert.equal(released.boost, 0, 'letting go ends the boost');
+  assert.ok(braked.throttle < -0.9 && braked.speed < released.speed * 0.8, 'the left trigger brakes');
+  await flight('ctl.nav.vel.set(0, 0, 0); ctl.angularVelocity.set(0, 0, 0);');
+  await page.evaluate(() => { window.__seen.w = 0; });
+  await axes([-0.9, -0.9, 0, 0]);
+  await wait(700);
+  const stick = await flight('return { lift: pad.axes.lift, roll: ctl.rollInput };');
+  await axes([0, 0, 0, 0]);
+  const stickW = await page.evaluate(() => window.__seen.w);
+  console.log('left stick', stick, stickW);
+  assert.ok(stick.lift > 0.6, 'the left stick pushed up lifts');
+  assert.ok(stick.roll > 0.5, 'the left stick sideways rolls');
+  assert.equal(stickW, 0, 'the left stick is not a W key in the ship');
   await axes([0, 0, 0.7, 0]);
   await wait(600);
   const steer = await flight('return { yaw: ctl.angularVelocity.y, stick: ctl.steerInput.x };');
@@ -157,12 +235,9 @@ try {
   await axes([0, 0, 0, 0]);
   await wait(500);
   const settled = await flight('return { yaw: ctl.angularVelocity.y };');
-  console.log('flight', { half, full, steer, settled });
-  assert.equal(half.context, 'flight');
+  console.log('flight', { steer, settled });
   const hud = await page.evaluate(() => [...document.querySelectorAll('#ship-hud-key-lmb .kc, #ship-hud-key-space .kc')].map((k) => k.dataset.pad));
-  assert.deepEqual(hud, ['RT', 'LS'], 'flight HUD names the controller buttons');
-  assert.ok(half.speed > 5, 'a pushed stick thrusts');
-  assert.ok(full.speed > half.speed * 1.3, 'a full push goes faster than half a push');
+  assert.deepEqual(hud, ['LB', 'A'], 'flight HUD names the buttons of the chosen layout');
   assert.ok(steer.yaw < -0.2 && steer.stick > 0.3, 'a held right stick holds a turn rate');
   assert.ok(Math.abs(settled.yaw) < Math.abs(steer.yaw) * 0.5, 'releasing the stick stops the turn');
 

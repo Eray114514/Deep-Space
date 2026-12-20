@@ -6,7 +6,7 @@ import {
 import { gamePrefs } from './game-prefs.js';
 import { SAVES_ENABLED } from './game-save.js';
 import { ACTIONS, BINDABLE, keyLabel, rebind } from './input-remap.js';
-import { BUTTONS, CONTEXT_NAMES, FAMILY_NAMES, PAD_ACTIONS, actionLabel, buttonLabel, defaultPadLayout, padLayout, rebindPad } from './pad-bindings.js';
+import { BUTTONS, CONTEXT_NAMES, FAMILY_NAMES, PAD_ACTIONS, PAD_PRESETS, actionLabel, buttonLabel, defaultPadLayout, padLayout, presetOf, rebindPad } from './pad-bindings.js';
 import { inputDevice, onInputDevice, padFamily, padGlyph } from './key-glyphs.js';
 import { padReadout, setPadCapture } from './gamepad.js';
 
@@ -51,7 +51,8 @@ const MOUSE_SECTIONS = [
   ...ACTIONS.map(([title, rows]) => ['按键 · ' + title, ...rows.map(([code]) => 'bind.' + code)]),
 ];
 const PAD_SECTIONS = [
-  ['手柄', 'controls.gamepadLook', 'controls.padSteer', 'controls.padAimScale', 'controls.padDeadzone', 'controls.padSprint', 'controls.vibration'],
+  ['手柄', 'controls.padPreset', 'controls.gamepadLook', 'controls.padSteer', 'controls.padFlightStickX', 'controls.padAimScale', 'controls.padAimAssist',
+    'controls.padDeadzone', 'controls.padSprint', 'controls.padInteractReload', 'controls.vibration'],
   ...Object.keys(PAD_ACTIONS).map((context) => ['手柄 · ' + CONTEXT_NAMES[context],
     ...PAD_ACTIONS[context].map(([action]) => 'padbind.' + context + '.' + action)]),
 ];
@@ -126,7 +127,16 @@ const PREFS = {
     '忽略摇杆中心附近的微小偏移。旧手柄出现视角或飞船自行漂移时调高；调低能让轻推更灵敏。', '默认 10%'],
   'controls.padSprint': ['奔跑方式', 'cycle', { values: ['toggle', 'hold'], labels: ['按一下', '按住'] },
     '按一下：按下左摇杆开始奔跑，停下时自动结束。按住：只在按住时奔跑。'],
-  'controls.vibration': ['手柄震动', 'cycle', onOff, '开火、脉冲冲刺、着陆与跃迁时的震动反馈。'],
+  'controls.vibration': ['手柄震动', 'slider', { min: 0, max: 100, step: 10, format: v => (v ? v + '%' : '关闭') },
+    '开火、脉冲冲刺、着陆与跃迁时的震动强度。', '默认 80%'],
+  'controls.padPreset': ['按键预设', 'cycle', { values: Object.keys(PAD_PRESETS), labels: Object.values(PAD_PRESETS).map(p => p.label) },
+    'A 交互 · Y 跳跃：A 永远是确认，也是“按 F 交互”的那个键；Y 跳跃，驾驶时 Y 脉冲冲刺。\nA 跳跃 · X 交互：习惯 A 跳跃的布局，X 交互，没有可交互对象时 X 换弹；驾驶时 A 脉冲冲刺、Y 交互。\n切换预设会替换下方全部自定义手柄按键。'],
+  'controls.padFlightStickX': ['驾驶左摇杆左右', 'cycle', { values: ['roll', 'strafe'], labels: ['滚转', '平移'] },
+    '驾驶时左摇杆上下控制升降，左右可选滚转或横向平移。油门在右扳机，左扳机刹车和倒车。'],
+  'controls.padAimAssist': ['瞄准辅助', 'slider', { min: 0, max: 100, step: 10, format: v => (v ? v + '%' : '关闭') },
+    '步行时准星靠近敌方机器人会放慢转动，举枪瞄准的瞬间会向最近的目标靠拢。只对手柄生效。', '默认 60%'],
+  'controls.padInteractReload': ['交互键兼换弹', 'cycle', onOff,
+    '步行时附近没有可交互对象，按交互键就换弹。选择“A 跳跃 · X 交互”预设时自动开启。'],
 };
 const ACTION_LABELS = Object.fromEntries(ACTIONS.flatMap(([, rows]) => rows));
 const getPath = (obj, path) => path.split('.').reduce((o, k) => o?.[k], obj);
@@ -209,6 +219,11 @@ export class GraphicsMenu {
   }
 
   choices(key) {
+    if (key === 'controls.padPreset') {
+      const current = presetOf(this.prefs.controls.padBindings);
+      const values = Object.keys(PAD_PRESETS);
+      return current === 'custom' ? [values, PREFS[key][2].labels, values[0], '自定义'] : [values, PREFS[key][2].labels, current];
+    }
     if (isPref(key)) {
       const { values, labels } = PREFS[key][2];
       return [values, labels, getPath(this.prefs, key)];
@@ -246,6 +261,14 @@ export class GraphicsMenu {
   }
 
   change(key, value) {
+    if (key === 'controls.padPreset') {
+      const preset = PAD_PRESETS[value];
+      this.prefs.controls.padBindings = { ...preset.bindings };
+      this.prefs.controls.padInteractReload = preset.interactReload;
+      this.prefs = structuredClone(gamePrefs.set(this.prefs, { persist: false }));
+      this.refresh();
+      return;
+    }
     if (isPref(key)) return this.changePref(key, value);
     const d = this.draft;
     if (key === 'quality') {
