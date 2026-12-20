@@ -122,7 +122,7 @@ for (const h of [1.50, .65, .285, .18, .101, .099, .076, .074, .055, .026, 0, -.
   assert.equal(near.material.uniforms.uBlend.value, 1);
   assert.equal(gas.haze.visible, false);
   assert.equal(gas.mesh.visible, false);
-  assert.equal(near.renderOrder, h > .1 ? 1 : 4);
+  assert.equal(near.renderOrder, h > .1 ? 2.5 : 4);
 }
 // The volume needs a backing again when the body itself is fading in.
 gas.appear = .83;

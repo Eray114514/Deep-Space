@@ -48,10 +48,24 @@ export const ACTIVE_SCALE = Object.freeze({
   },
 });
 
-// Arrive above the highest bank and inside the innermost ring. Leave
-// enough room for a manual descent at 32 km/s even on a small ice giant.
+// At 52 degrees vertical FOV, a sphere at 2.65 R fills 84% of the
+// frame. Keep the reveal independent of the G drive's braking profile.
 export function arrivalRadius(type, radius, factor) {
-  return giantFactor(type) > 1 ? radius + Math.min(.24 * radius, 850000) : factor * radius;
+  return giantFactor(type) > 1 ? 2.65 * radius : factor * radius;
+}
+
+// Keep the arrival outside the debris sheet, even if the sun is on
+// the equator. The spin axis is local Y tilted about world Z.
+export function frameGiantArrival(direction, body) {
+  if (giantFactor(body.type) === 1) return direction;
+  const tilt = body.axialTilt || 0;
+  const pole = direction.clone().set(-Math.sin(tilt), Math.cos(tilt), 0);
+  const latitude = direction.dot(pole);
+  if (Math.abs(latitude) < .36) {
+    direction.addScaledVector(pole, -latitude).normalize()
+      .multiplyScalar(Math.sqrt(1 - .36 ** 2)).addScaledVector(pole, latitude < 0 ? -.36 : .36);
+  }
+  return direction;
 }
 
 // A nearby star can be closer than the host at the outermost orbit.

@@ -3,6 +3,7 @@ import { Vector3, Quaternion } from 'three';
 import { SpaceControls, keys } from '../src/controls.js';
 import { DRIVE, planGiantTransit } from '../src/flight-drive.js';
 import { FlightCourse, estimateCourse } from '../src/flight-guidance.js';
+import { arrivalRadius } from '../src/universe-scale.js';
 
 const surface = { addEventListener() {}, removeEventListener() {} };
 const nav = { pos: new Vector3(), vel: new Vector3(), quat: new Quaternion() };
@@ -32,6 +33,17 @@ function launch(z, ...planets) {
 
 for (const hz of [10, 30, 60, 120]) {
   const dt = 1 / hz;
+  // From the full-disk reveal the fast approach should still take less
+  // than a minute, including spool-up and braking at the cloud bank.
+  for (const [type, radius] of [['iceGiant', 5277000], ['gasGiant', 16968250]]) {
+    giant.R = radius;
+    launch(arrivalRadius(type, radius, 1.68), giant);
+    nav.vel.setScalar(0);
+    ctl.charge = ctl.fieldTime = ctl.fieldSpeed = 0;
+    keys.ShiftLeft = true;
+    for (let i = 0; i < 60 * hz && nav.pos.z > radius; i++) ctl.update(dt);
+    assert.ok(nav.pos.z <= radius && ctl.speed <= DRIVE.cruiseLimit + 1);
+  }
   for (const radius of [918525, 1694408, 9185250, 16944080]) {
     giant.R = radius;
     for (const impact of [0, .6, .998]) {

@@ -12,7 +12,7 @@ export class GiantEnvironment {
   constructor(seed, type, radius, temperature) {
     this.radius = radius;
     this.localLength = Math.min(WEATHER_LENGTH, radius);
-    this.cellScale = Math.sqrt(radius / this.localLength);
+    this.bankLength = Math.sqrt(radius * this.localLength);
     this.ice = type === 'iceGiant';
     this.seed = makeRng(seed + ':giant-weather')() * 6.28318530718;
     this.weather = new GiantWeather(seed, this.ice, temperature);
@@ -78,7 +78,8 @@ export class GiantEnvironment {
     out.upWeight = this.upWeight(out.height);
     out.immersion = 1 - smoothstep(-0.006, 0.018, h);
     out.density = 1 + (out.density - 1) * influence;
-    out.extinction = (out.immersion * 175 * out.density + (1 - smoothstep(0.6, 0.99, f)) * 120) / this.localLength;
+    out.extinction = out.immersion * 175 * out.density / this.bankLength
+      + (1 - smoothstep(0.6, 0.99, f)) * 120 / this.localLength;
     out.sunlight = smoothstep(-0.022, 0.005, h);
     out.wind.multiplyScalar((this.ice ? 330 : 185) * influence * (1 - smoothstep(0, .055, h)));
     this.interior.sample(local, out);

@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import * as THREE from 'three';
 import * as transit from '../src/transit.js';
+import { frameGiantArrival } from '../src/universe-scale.js';
 import { SpacePortal, lanePortalProfile } from '../src/portal/space-portal.js';
 
 const mainPath = process.argv.find(value => value.startsWith('--main-source='))?.slice('--main-source='.length) || 'src/main.js';
@@ -116,7 +117,7 @@ function adoptionFixture() {
     smoothstep: (low, high, value) => Math.max(0, Math.min(1, (value - low) / (high - low))), ...transit,
     TRANSIT_COOL: new THREE.Color(0.55, 0.7, 1), transitColorA: new THREE.Color(), transitColorB: new THREE.Color(),
     shipView: { fovOffset: () => 0, prevQuat: new THREE.Quaternion(), viewBlend: 1, shipwalk: false }, nodePipeline: {},
-    lookQuatAt: (_from, _to, out) => out.identity(), blackHoleArrivalDistance: () => 10,
+    lookQuatAt: (_from, _to, out) => out.identity(), blackHoleArrivalDistance: () => 10, frameGiantArrival,
     universe: { system: source, fadingSystem: null, relativizeSystem() {}, planets: () => [], adoptSystem(prepared) { this.fadingSystem = this.system;this.system = prepared;return prepared; } },
     deferredSystemWarmQueue: [], transferredPreparedDestination: {}, retiredRiftSystem: null, cancelPulseBurst() {},
     riftEntranceUniv: new THREE.Vector3(), riftTargetUniv: new THREE.Vector3(), riftPreviewOriginUniv: new THREE.Vector3(),
