@@ -1,3 +1,4 @@
+import { evolveSystem } from './planet-evolution.js';
 import * as THREE from 'three';
 import { makeRng, strHash32 } from './rng.js';
 import { generateCelestialNames, ROMAN } from './names.js';
@@ -147,41 +148,18 @@ export function generateStellarSpec(seed, starCell, systemName = '') {
   return { stars, binaryOrbit, totalMass, totalLuminosity, binarySemiMajorAU, binaryEccentricity, formation };
 }
 
-function deriveFormationProfile({ type, equilibriumK, massEarth, tidallyLocked, isMoon, systemFormation, rand }) {
+// Preserve catalogue draws for ring/atmosphere identity. Surface inventories
+// and histories use independent streams once the family is assembled.
+function deriveFormationProfile({ type, systemFormation, rand }) {
   const ageGyr = systemFormation?.ageGyr ?? range(rand, [1.2, 11.8]);
   const metallicity = systemFormation?.metallicity ?? range(rand, [-0.5, 0.25]);
   const giant = type === 'gasGiant' || type === 'iceGiant';
-  const heat = clamp((equilibriumK - 120) / 600, 0, 1);
-  const youth = 1 - smoothstep(2, 10.5, ageGyr);
-  const tectonicActivity = giant ? 0 : clamp(0.12 + youth * 0.58 + Math.pow(massEarth, 0.25) * 0.18 + rand() * 0.22, 0, 1);
-  const impactRate = clamp(0.08 + (1 - smoothstep(1, 8, ageGyr)) * 0.55 + rand() * 0.28, 0, 1);
-  const volcanicActivity = giant ? 0 : clamp(tectonicActivity * 0.72 + heat * 0.24 + rand() * 0.12, 0, 1);
-  const waterInventory = ['lush', 'ocean', 'ice'].includes(type)
-    ? clamp(0.35 + rand() * 0.65, 0, 1)
-    : type === 'desert' || type === 'toxic' ? rand() * 0.28 : rand() * 0.12;
-  const erosion = giant ? 0 : clamp(waterInventory * 0.58 + (type === 'desert' ? 0.28 : 0.08) + rand() * 0.2, 0, 1);
-  const climateBands = tidallyLocked ? 'day-night' : equilibriumK < 220 ? 'polar' : equilibriumK > 430 ? 'hot' : 'temperate';
-  const landmarkWeights = giant ? {} : {
-    impactBasin: Number(impactRate.toFixed(4)),
-    shieldVolcano: Number(volcanicActivity.toFixed(4)),
-    riftValley: Number(tectonicActivity.toFixed(4)),
-    canyon: Number(erosion.toFixed(4)),
-    polarCap: Number((climateBands === 'polar' ? 0.85 : 0.18 + waterInventory * 0.28).toFixed(4)),
-    dryBasin: Number(((1 - waterInventory) * erosion).toFixed(4)),
-    archipelago: Number((waterInventory * tectonicActivity).toFixed(4)),
-  };
-  return {
-    ageGyr: Number(ageGyr.toFixed(3)),
-    metallicity: Number(metallicity.toFixed(4)),
-    tectonicActivity: Number(tectonicActivity.toFixed(4)),
-    impactRate: Number(impactRate.toFixed(4)),
-    volcanicActivity: Number(volcanicActivity.toFixed(4)),
-    waterInventory: Number(waterInventory.toFixed(4)),
-    erosion: Number(erosion.toFixed(4)),
-    climateBands,
-    satelliteFormation: isMoon ? 'captured-or-coaccreted' : 'primary',
-    landmarkWeights,
-  };
+  if (!giant) rand();
+  const impactRate = clamp(.08 + (1 - smoothstep(1, 8, ageGyr)) * .55 + rand() * .28, 0, 1);
+  if (!giant) rand();
+  rand();
+  if (!giant) rand();
+  return { ageGyr: +ageGyr.toFixed(3), metallicity: +metallicity.toFixed(4), impactRate: +impactRate.toFixed(4) };
 }
 
 function deriveRingSystem({ type, radius, moonCount, formation, rand }) {
@@ -461,7 +439,6 @@ export function generateSystemSpec(seed, starCell) {
       formation,
     };
     spec.ringSystem = deriveRingSystem({ type, radius, moonCount: moonMax, formation, rand: bodyRand });
-    attachPlanetaryEnvironment(spec);
     bodies.push(spec);
 
     for (let m = 0; m < moonMax; m++) {
@@ -492,11 +469,25 @@ export function generateSystemSpec(seed, starCell) {
         ringSystem: { present: false, source: 'none', innerRadiusRatio: 0, outerRadiusRatio: 0,
           opticalDepth: 0, iceFraction: 0, rocheRadius: 0, gaps: [] },
       };
-      attachPlanetaryEnvironment(moonSpec);
       bodies.push(moonSpec);
     }
   }
+  const inventory = evolveSystem(bodies, stellar, diskMass, snowLine);
+  for (const body of bodies) {
+    const f = body.formation;
+    if (body.isMoon) {
+      // A low stellar temperature alone cannot make a rock an ice world.
+      const surface = (f.heat.tides > 8 && f.frost < .2) || f.effectiveK > 620 ? 'lava'
+        : f.frost > .37 ? 'ice'
+        : f.effectiveK > 185 && f.effectiveK < 330 && f.retention > .42 && f.metal > .29
+          ? 'exotic' : 'barren';
+      if (surface !== body.type) body.atmosphere = atmosphereFor(surface, makeRng(body.seed + ':gas:1'));
+      body.type = surface;
+    }
+    attachPlanetaryEnvironment(body);
+  }
   return {
+    inventory,
     generationVersion: GENERATION_VERSION, systemId: id,
     name: names.system.displayName, properName: baseName, latinName: names.system.latin,
     nameSourceCategory: names.system.sourceCategory,
