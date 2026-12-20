@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { Vector3 } from 'three';
 import { Planet } from '../src/planet.js';
 import { TerrainHeightField } from '../src/terrain-height-field.js';
-import { climateAt, fillBasins } from '../src/surface-climate.js';
+import { classifySurface, climateAt, fillBasins } from '../src/surface-climate.js';
 import { census, fixtures } from './planet-census.js';
 
 for (const beds of [[1], [1, 1, 2, 4], [-1, -.5, .1, .6, .69]]) {
@@ -22,6 +22,7 @@ for (const pressure of [0, .17, 1, 10]) {
   if (!pressure) assert.deepEqual(steady, climateAt(267, 0, 1, 0, pressure));
 }
 const { rows } = census();
+const shared = [new Set(), new Set()];
 let checked = 0, refined = 0, worst = 0, resurfaced = 0;
 const seen = new Set();
 for (const { body, key, tuning } of rows) {
@@ -29,6 +30,11 @@ for (const { body, key, tuning } of rows) {
   const { climate } = body.formation;
   assert.ok(climate.reason && Number.isFinite(climate.meanK), key);
   assert.equal(tuning.type ?? climate.dominant, body.type, key);
+  if (key !== '0,0,0/planet-0') {
+    shared[+body.isMoon].add(climate.dominant);
+    const twin = { ...body, formation: { ...body.formation }, isMoon: !body.isMoon };
+    assert.equal(classifySurface(twin, false), climate.dominant, key);
+  }
   if (climate.sea) {
     const { residual, coverage, samples, areaError } = climate.sea;
     assert.ok(Math.abs(residual) < 1e-12 && areaError >= 0);
@@ -65,5 +71,6 @@ for (const { body, key, tuning } of rows) {
 }
 assert.ok(resurfaced > 0, 'old scars must disappear on resurfaced ice');
 assert.equal(seen.size, 8);
+assert.deepEqual(shared[0], shared[1], 'both populations must span the same surface families');
 assert.ok(worst < .01, String(worst));
 console.log(JSON.stringify({ families: [...seen], checked, worst, refined, resurfaced }));

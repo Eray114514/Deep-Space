@@ -83,18 +83,18 @@ export function classifySurface(body, home) {
     return name;
   }
   if (f.effectiveK > 620 || (f.heat.tides > 8 && f.frost < .2)) return label('lava', 'thermal-resurfacing');
-  if (body.isMoon) {
-    if (f.frost > .37) return label('ice', 'retained-ice');
-    if (f.effectiveK > 185 && f.effectiveK < 330 && f.retention > .42 && (f.metal > .29 || f.extension > .8)) {
-      return label('exotic', 'reactive-crust');
-    }
-    return label('barren', 'exposed-satellite');
-  }
-  if (!home && f.effectiveK < 216) {
-    return f.frost > .27 ? label('ice', 'cold-trap') : label('barren', 'dry-cold');
+  // The host's contribution is already in tides, eclipse and insolation.
+  // The same exposed mineral belts or temperate basins can occur on either
+  // side of the planet/satellite boundary. A smaller reservoir is more
+  // easily exhausted by frost trapping and loss of mobile fines.
+  const reservoir = smoothstep(1500000, 5000000, f.radiusM);
+  if (!home && f.frost > .37 - .10*reservoir) return label('ice', 'retained-ice');
+  if (!home && f.effectiveK < 216) return label('barren', 'dry-cold');
+  if (!home && f.effectiveK < 330 && rain < .18 && f.retention > .42 && (f.metal > .36 || f.extension > .8)) {
+    return label('exotic', 'reactive-crust');
   }
   if (!home && (habitable < .2 || f.effectiveK > 316)) {
-    return chemistry < .55 && pressureBar > .24 ? label('desert', 'aeolian') : label('barren', 'desiccated');
+    return chemistry < .55 * reservoir && pressureBar > .24 ? label('desert', 'aeolian') : label('barren', 'desiccated');
   }
   if (!home && chemistry > .78 && f.retention > .45) return label('toxic', 'retained-solutes');
   if (!home && (rain < .13 || pressureBar < .24)) return label('desert', 'rain-deficit');
