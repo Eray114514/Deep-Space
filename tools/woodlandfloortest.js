@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WoodlandFloor } from '../src/vegetation/woodland-floor.js';
+import { Grove } from '../src/vegetation/grove.js';
 import { discover, SurfaceCells } from '../src/vegetation/surface-cells.js';
 import { TexelData } from '../src/webgpu/world/texel-data.js';
 import { Planet } from '../src/planet.js';
@@ -9,6 +10,33 @@ import { buildPlantCell, CELL, plantRules, plantSnapshot, SETS, createPlantProdu
 import { PlantField, plantAxes } from '../src/plant-field.js';
 import { loadSurfaceScan, scanManifest } from '../src/surface-scan-library.js';
 import { publishScanBatch } from '../src/vegetation/scan-batch.js';
+
+// A budget cut or a chart shift before arrival must never expose an
+// unfinished bed. Compare all four channels with the cold landing path.
+{
+  const world = { R: 2.5e6, intSeed: 137, seaLevel: 0, height: q => q.x*2e5 + 2,
+    landT: h => h, landMoisture: q => .55 + q.z*3000, woodlandCover: () => .71 };
+  const chart = { u: new THREE.Vector3(1/2048,0,0), v: new THREE.Vector3(0,0,1/2048),
+    x: 0, y: 0, map: { image: { data: new Uint8Array(512*512*3) } } };
+  const eye = new THREE.Vector3(0,world.R + 120,0);
+  const fresh = new Grove();
+  fresh.paint(chart, { planet: world }, null, [], eye);
+  const expected = chart.map.image.data.slice();
+  for (const mode of ['interrupted', 'ready', 'shift']) {
+    const warm = new Grove();
+    warm.prefetch(chart, world, eye, -Infinity);
+    assert.equal(warm.samples.size, 1);
+    assert.equal(warm.tiles.size, 0);
+    if (mode !== 'interrupted') {
+      const start = mode === 'shift' ? eye.clone().setX(4) : eye;
+      warm.prefetch(chart, world, start, Infinity);
+      assert.equal(warm.tiles.size, 256);
+    }
+    chart.map.image.data.fill(0);
+    warm.paint(chart, { planet: world }, null, [], eye);
+    assert.deepEqual(chart.map.image.data, expected);
+  }
+}
 
 {
   const { spec, tuning } = canonicalHomeBody();

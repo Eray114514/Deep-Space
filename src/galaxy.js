@@ -11,7 +11,7 @@ import { GasGiant } from './gas-giant.js';
 import { BlackHole } from './black-hole.js';
 import { createStarVisual } from './star.js';
 import { BodyFrame, generateStellarSpec, generateSystemSpec, orbitalPosition, orbitalVelocity, orientationAt as bodyOrientationAt } from './astronomy.js';
-import { buildGalaxyBackdrop, CELL, GalaxyCatalog, HOME_SYSTEM_ID } from './galaxy-layout.js';
+import { buildGalaxyBackdrop, CELL, flightCatalog, GalaxyCatalog, HOME_SYSTEM_ID, SYSTEM_ENTRY } from './galaxy-layout.js';
 import { buildCivilizationSites, civilizationSitesForSystem } from './civilization.js';
 import { ArtificialHabitat, createCivilizationVisual, disposeCivilizationVisual } from './artificial-sites.js';
 import { portEntriesFor } from './station/registry.js';
@@ -27,7 +27,7 @@ export { CELL } from './galaxy-layout.js';
 // seamless interstellar flight: approaching a star instantiates its system
 // while its planets are still sub-pixel; the system you leave lingers until
 // it is genuinely out of sight
-const APPROACH_DIST = 7e9;
+const CANDIDATE_STEP = 2e9;
 
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -139,8 +139,9 @@ export class Universe {
     this.lastStarRebuild = new THREE.Vector3(Infinity, 0, 0);
     this.camPos = new THREE.Vector3();
     this.timeHours = 0;
-    this.catalog = new GalaxyCatalog(seedStr);
-    this.civilizationSites = buildCivilizationSites(seedStr, this.catalog);
+    const seedCatalog = new GalaxyCatalog(seedStr);
+    this.civilizationSites = buildCivilizationSites(seedStr, seedCatalog);
+    this.catalog = flightCatalog(seedCatalog);
     const civilizationBySystem = new Map(this.civilizationSites.map((site) => [site.systemId, site]));
     for (const record of this.catalog.allSystems()) {
       record.civilizationTag = civilizationBySystem.get(record.id)?.type || null;
@@ -350,8 +351,14 @@ export class Universe {
 
   // Gather the finite catalogue. At 1,024 points it is cheaper and more stable
   // to keep the whole barred spiral visible than to rebuild a moving lattice.
-  rebuildNearStars(camPos) {
+  refreshCandidates(camPos) {
     this.lastStarRebuild.copy(camPos);
+    // Include the entire next step, even on an oblique approach.
+    this.candidates = this.nearStarsList.filter(s =>
+      s.pos.distanceToSquared(camPos) <= (SYSTEM_ENTRY + CANDIDATE_STEP) ** 2);
+  }
+
+  rebuildNearStars(camPos) {
     const list = this.catalogStars.filter((star) => star.id !== this.system.star.id);
     for (const destination of this.specialDestinations) {
       if (destination.id !== this.system.star.id && !list.some((star) => star.id === destination.id)) {
@@ -359,8 +366,7 @@ export class Universe {
       }
     }
     this.nearStarsList = list;
-    // stars worth proximity-checking every frame for manual approach
-    this.candidates = list.filter((s) => s.pos.distanceTo(camPos) < 1.2e10);
+    this.refreshCandidates(camPos);
 
     if (this.nearStarsMesh) {
       this.scene.remove(this.nearStarsMesh);
@@ -406,8 +412,8 @@ export class Universe {
     this.camPos.copy(camPos);
     this.system?.updateCelestial(timeHours);
     this.fadingSystem?.updateCelestial(timeHours);
-    if (camPos.distanceTo(this.lastStarRebuild) > CELL * 0.5) {
-      this.rebuildNearStars(camPos);
+    if (camPos.distanceToSquared(this.lastStarRebuild) > CANDIDATE_STEP ** 2) {
+      this.refreshCandidates(camPos);
     }
     // the system behind us slips out of range
     if (this.fadingSystem && camPos.distanceTo(this.fadingSystem.star.pos) > this.fadingSystem.fadeEnd) {
@@ -420,8 +426,7 @@ export class Universe {
         const d = camPos.distanceTo(s.pos);
         if (d < bestD) { bestD = d; best = s; }
       }
-      const curD = camPos.distanceTo(this.system.star.pos);
-      if (best && best.id !== this.system.star.id && bestD < APPROACH_DIST && bestD < curD * 0.75
+      if (best && best.id !== this.system.star.id && bestD < SYSTEM_ENTRY
           && !inBodyEncounter(this.system, camPos)) {
         this.setSystem(best, true);
       }

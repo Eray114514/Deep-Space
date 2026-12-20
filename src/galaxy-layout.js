@@ -6,7 +6,11 @@ import { makeRng } from './rng.js';
 
 export const GALAXY_LAYOUT_VERSION = 2;
 export const GALAXY_SYSTEM_COUNT = 1024;
-export const CELL = 4e9;
+// Travel coordinates only. The catalogue, discoveries, climate and
+// civilization selection stay in their original seed space.
+export const CELL = 12e9;
+export const SYSTEM_ENTRY = 8.5e9;
+export const SYSTEM_SPACING = 18e9;
 export const GALAXY_RADIUS_CELLS = 52;
 export const HOME_SYSTEM_ID = '0,0,0';
 
@@ -206,6 +210,45 @@ function distanceSq(a, b) {
   const aa = xyz(a), bb = xyz(b);
   const dx = aa[0] - bb[0], dy = aa[1] - bb[1], dz = aa[2] - bb[2];
   return dx * dx + dy * dy + dz * dz;
+}
+
+// Keep the spiral and its landmarks. Only crowded anchors move, using a
+// separate deterministic stream and a local search. Reserve the central
+// black hole first. No construction of 1,024 ephemerides on the main thread.
+export function flightCatalog(catalog) {
+  const step = SYSTEM_SPACING / CELL;
+  const buckets = new Map();
+  const key = (x, y, z) => (x * 1024 + y) * 1024 + z;
+  function reserve(pos) {
+    const x = Math.floor(pos[0] / step), y = Math.floor(pos[1] / step), z = Math.floor(pos[2] / step);
+    for (let i = x - 1; i <= x + 1; i++) {
+      for (let j = y - 1; j <= y + 1; j++) {
+        for (let k = z - 1; k <= z + 1; k++) {
+          const bucket = buckets.get(key(i, j, k));
+          if (bucket && bucket.some(other => distanceSq(pos, other) < step * step)) return false;
+        }
+      }
+    }
+    const id = key(x, y, z);
+    if (!buckets.has(id)) buckets.set(id, []);
+    buckets.get(id).push(pos);
+    return true;
+  }
+  reserve([0, 0, 0]);
+  return new GalaxyCatalog(catalog.seed, catalog.records.map(record => {
+    const base = record.positionCells;
+    if (reserve(base)) return { ...record };
+    const rand = makeRng(catalog.seed + ':flight-spacing:' + record.id);
+    for (let i = 1; i <= 4096; i++) {
+      const dy = signed(rand), angle = rand() * 2 * Math.PI;
+      const radius = step * Math.cbrt(i / 12);
+      const planar = radius * Math.sqrt(1 - dy * dy);
+      const pos = [base[0] + planar * Math.cos(angle), base[1] + radius * dy,
+        base[2] + planar * Math.sin(angle)].map(v => rounded(v, 6));
+      if (reserve(pos)) return { ...record, positionCells: pos };
+    }
+    throw new Error('No safe orbit envelope for ' + record.id);
+  }));
 }
 
 export class GalaxyCatalog {

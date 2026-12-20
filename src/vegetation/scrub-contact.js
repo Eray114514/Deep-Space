@@ -52,6 +52,7 @@ export class ScrubContact {
     this.map = null;
     this.roots?.clear();
     this.grove = null;
+    this.incoming = null;
   }
 
   sync(eye, u, v) {
@@ -112,12 +113,17 @@ export class ScrubContact {
     }
     const stones = rocks.planet === planet ? rocks.groundContacts : null;
     const forest = forestFields.get(planet);
-    const live = this.localBed && (planet.type === 'lush' || planet.type === 'ocean') && altitude < 85 && forest;
+    const woodland = this.localBed && (planet.type === 'lush' || planet.type === 'ocean') && forest;
+    const live = woodland && altitude < 85;
     const scars = vegetationDisturbance.scars;
     const damage = scars.reduce((s, scar) => scar.fell > .5 ? s*31 + scar.seed + 1 : s, 0);
     const ready = !!forest?.field.cells.length;
     const now = performance.now();
     const reset = this.desc !== desc || this.anchor.distanceToSquared(camera) > 4096 ** 2;
+    if (!woodland || altitude > 260) this.incoming = null;
+    else if (!reset && !live && altitude < 220) {
+      (this.incoming ??= new Grove()).prefetch(this, planet, camera, now + .65);
+    }
     if (reset) {
       this.clear();
       this.desc = desc;
@@ -164,7 +170,8 @@ export class ScrubContact {
     }
     this.map.image.data.fill(0, 0, 2*SIZE*SIZE);
     if (live) {
-      if (!same) (this.grove ??= new Grove()).paint(this, field, forest, stones, camera);
+      if (!same) (this.grove ??= this.incoming ?? new Grove()).paint(this, field, forest, stones, camera);
+      this.incoming = null;
       if (altitude < 34) (this.roots ??= new RootBanks()).update(this.grove,camera,damage);
       else this.roots?.clear();
     } else {

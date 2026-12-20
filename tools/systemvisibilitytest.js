@@ -6,6 +6,7 @@ import vm from 'node:vm';
 import * as THREE from 'three';
 import * as transit from '../src/transit.js';
 import { frameGiantArrival } from '../src/universe-scale.js';
+import { approachObstacles, revealOffset } from '../src/planet-approach.js';
 import { SpacePortal, lanePortalProfile } from '../src/portal/space-portal.js';
 
 const mainPath = process.argv.find(value => value.startsWith('--main-source='))?.slice('--main-source='.length) || 'src/main.js';
@@ -36,8 +37,12 @@ function system(id, visible = true) {
   const orphan = group(visible), child = new THREE.PointLight(0xffffff, 1);orphan.add(child);
   const attached = group(true);body.group.add(attached);
   const spec = { bodyId: body.bodyId, name: id, radius: 10, isMoon: false };
+  body.spec = spec;
   return { star: { id, pos: new THREE.Vector3(0, 0, 100), radius: 1 }, name: id,
-    starViews: [{ group: group(visible), light: Object.assign(new THREE.PointLight(), { visible }) }],
+    starViews: [{ group: group(visible), light: Object.assign(new THREE.PointLight(), { visible }),
+      positionUniv: new THREE.Vector3(1000, 0, 0), spec: { radiusRender: 1 } }],
+    ports: [], universe: { timeHours: 0 }, positionAt: () => body.posUniv.clone(),
+    sunDirFrom: () => new THREE.Vector3(1, 0, 0),
     planets: [body, other], compactObjects: [], bodyById: new Map([[body.bodyId, body], [other.bodyId, other]]),
     artificialSites: [{ parentBody: null, group: orphan }, { parentBody: body, group: attached }],
     _specs: [spec], frames: new Map([[body.bodyId, { position: body.posUniv }]]), built: true,
@@ -110,7 +115,7 @@ await test('far view lease hides the near worlds, shows only the far target, mov
 
 function adoptionFixture() {
   const source = system('source'), destination = system('destination', false), context = helpers({ THREE,
-    state: 'space', paused: false, riftFarBodyId: null, BASE_FOV: 63,
+    state: 'space', paused: false, riftFarBodyId: null, BASE_FOV: 63, approachObstacles, revealOffset,
     nav: { pos: new THREE.Vector3(0, 0, 500), quat: new THREE.Quaternion(), vel: new THREE.Vector3() }, camera: new THREE.PerspectiveCamera(),
     ui: { beginWarpPower() {}, beginTravel() {}, endTravel() {}, showArrival() {}, setHint() {}, setCrosshair() {} }, spaceCtl: { enabled: true }, clock: { elapsedTime: 0 }, celestialClock: { hours: 0 },
     performance: { now: () => 1000 }, clamp: (value, low, high) => Math.max(low, Math.min(high, value)),
@@ -127,6 +132,7 @@ function adoptionFixture() {
     spatialRift: { open: 0, animating: false, depth: 108, group: group(true), update() {}, setTransform() {}, crossed: () => true, markTraversed() {} },
   });
   context.setState = state => { context.state = state; };
+  context.celestialClock.scale = 1;
   return { context, source, destination, verify() {
     assert.equal(context.universe.system, destination);assert.equal(context.retiredRiftSystem, source);assert.equal(context.universe.fadingSystem, null);
     assert.equal(source.orphan.visible, false);assert.equal(destination.orphan.visible, true);assert.equal(source.body.group.visible, false);

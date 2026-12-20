@@ -2,7 +2,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { generateSystemSpec, TIME_SCALE } from '../src/astronomy.js';
-import { CELL, GalaxyCatalog, HOME_SYSTEM_ID } from '../src/galaxy-layout.js';
+import { CELL, flightCatalog, GalaxyCatalog, HOME_SYSTEM_ID } from '../src/galaxy-layout.js';
 import { ACTIVE_GALAXY_ID as galaxyId, applySystemBodyTuning, getGalaxyConfig, resolveBodyTuning } from '../src/world-config.js';
 import { ACTIVE_SCALE, giantFactor, DEFAULT_FADE_END, LIGHT_FADE_WIDTH, lightFadeEnd, outerRadius, SEED_ORBIT_CAP, stellarExtent } from '../src/universe-scale.js';
 import { PORTS } from '../src/station/registry.js';
@@ -109,7 +109,7 @@ function measure(spec, report) {
 }
 
 export function auditScale() {
-  const catalog = new GalaxyCatalog(seed);
+  const catalog = flightCatalog(new GalaxyCatalog(seed));
   // Keep the original report keys for comparison to phase one.
   const variants = { current: () => null, radiiOnly: id => candidate(id, { layout: false }),
     giantsFirst: id => candidate(id, { giantsOnly: true }), live: () => ACTIVE_SCALE, repacked: candidate };

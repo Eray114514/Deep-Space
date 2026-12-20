@@ -76,7 +76,9 @@ for (let cycle = 0; cycle < 100; cycle++) {
   pool.discardSnapshot(source, old);
   pool.allocate(source, { size: 64, usage: 2 }, true);
   pool.allocate(source, { size: 512, usage: 2 }, true);
-  geometry.dispose();
+  if (cycle % 2) geometry.dispatchEvent({ type: 'grid-cold' });
+  else geometry.dispose();
+  assert.ok(!geometry.hasEventListener('grid-cold', pool.onCold));
   geometry.dispose();
   assert.ok(!pool.tiles.has(geometry));
   assert.equal(pool.geometries.sources.size, 0);
@@ -85,6 +87,7 @@ for (let cycle = 0; cycle < 100; cycle++) {
   assert.ok(!vertices.has(source) && !histories.has(source) && !layouts.has(geometry));
 }
 assert.equal(pool.reused, 198);
+assert.equal(pool.coldTiles, 50);
 const ridge = new THREE.BufferGeometry().setIndex([0,1,3,0,3,2]);
 ridge.ridgeDiagonals = new Uint8Array([1]);
 pool.watch(ridge);

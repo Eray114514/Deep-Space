@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from './noise.js';
 import { DRIVE, brakeStep, stoppingDistance, stoppingTime, emergencyRate } from './flight-drive.js';
-import { FlightCourse, nextFieldSpeed } from './flight-guidance.js';
+import { FlightCourse, nextFieldSpeed, surfaceApproachLimit } from './flight-guidance.js';
 import { movementIntent, stepDistance, PACE, SWIM, breaststrokeSurge } from './locomotion.js';
 import {
   TERRAIN_FOLLOW_CONFIG, speedCeilingDrag,
@@ -521,7 +521,7 @@ export class SpaceControls {
       // boundary changes the signature, never the displacement in one step.
       const room = Math.max(0, this.altitude - DRIVE.takeover);
       const localLimit = !this.forecast || this.altitude < 60000 || this.approach
-        ? DRIVE.boostLimit + room * .051 / Math.max(.65, closing) : Infinity;
+        ? surfaceApproachLimit(room / Math.max(.65, closing)) : Infinity;
       const steps = Math.max(1, Math.ceil(dt * 60));
       const step = dt / steps;
       let travel = 0;

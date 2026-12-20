@@ -11,7 +11,7 @@
 // ordinary instanced meshes with the standard material, one mesh for each
 // rock at each level of detail. That works on both renderers.
 import * as THREE from 'three';
-import { loadSurfaceScan, scanManifest } from './surface-scan-library.js';
+import { loadSurfaceScan, prepareScans, scanManifest } from './surface-scan-library.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROCKS_LOCAL, ROCKS_PUBLISHED } from './rock-catalog.js';
 import { groveAt } from './vegetation/grove.js';
@@ -179,13 +179,7 @@ export class RockField {
   // Start the optional downloads on approach. Publication, instances
   // and collision remain owned by setPlanet, including on a reversal.
   prepareApproach(planet) {
-    const set = SETS[planet.type];
-    if (!set || this.preparing === set) return;
-    this.preparing = set;
-    manifest().then(lib => {
-      if (!lib || this.preparing !== set) return;
-      for (const id of rockIds(set)) loadRock(lib, id);
-    });
+    prepareScans(this, SETS[planet.type], manifest, rockIds, loadRock);
   }
 
   setPlanet(planet) {

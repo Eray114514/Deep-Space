@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { Vector3, Quaternion } from 'three';
 import { SpaceControls, keys } from '../src/controls.js';
 import { DRIVE, planGiantTransit } from '../src/flight-drive.js';
-import { FlightCourse, estimateCourse } from '../src/flight-guidance.js';
+import { FlightCourse, estimateCourse, surfaceApproachLimit } from '../src/flight-guidance.js';
+import { approachPath, revealOffset, ringDistance } from '../src/planet-approach.js';
 import { arrivalRadius } from '../src/universe-scale.js';
 
 const surface = { addEventListener() {}, removeEventListener() {} };
@@ -13,6 +14,45 @@ ctl.dispose();
 delete globalThis.window;
 delete globalThis.document;
 const forward = new Vector3(0, 0, -1);
+// The final hand-off and close trim are unchanged. The high-altitude
+// section should spend less time decelerating on a clear radial course.
+const rockCourse = new FlightCourse();
+rockCourse.obstacle(2600000, 'rock');
+let old = 0, current = 0;
+for (let room = 0; room < 600000; room += 100) {
+  const before = Math.min(DRIVE.cruiseLimit, DRIVE.boostLimit + room * .051);
+  const after = surfaceApproachLimit(room);
+  if (room <= 30000) assert.equal(after, before);
+  assert.ok(after >= before && after < surfaceApproachLimit(room + 100));
+  assert.equal(rockCourse.limitAt(2600000 - DRIVE.takeover - room, DRIVE.deepLimit), after);
+  old += 100 / before;
+  current += 100 / Math.min(after, DRIVE.cruiseLimit);
+}
+assert.ok(old - current > 5);
+console.log('Final 600 km at cruise command, ideal seconds', { old, current });
+
+const start = new Vector3(0, 0, -3e6), end = new Vector3(0, 0, 2.65e6);
+const blockers = [{ center: new Vector3(), radius: 1.16e6 }];
+const arc = approachPath(start, end, blockers);
+const point = new Vector3();
+for (let i = 0; i <= 1000; i++) assert.ok(arc(i / 1000, point).length() >= blockers[0].radius);
+assert.ok(point.equals(end));
+assert.ok(approachPath(start, new Vector3(), blockers) === null);
+const ring = { spec: { type: 'gasGiant' }, ringSpec: { present: true, outerR: 3e6 },
+  ringNormalLocal: new Vector3(0, 1, 0), frameOrientation: new Quaternion() };
+const normal = ring.ringNormalLocal;
+for (const aspect of [1, 16 / 9, 21 / 9]) {
+  const offset = revealOffset(ring, forward, forward, 2.65e6, [], 52, aspect);
+  const dir = offset.clone().normalize(), right = normal.clone().cross(dir).normalize();
+  const up = dir.clone().cross(right);
+  assert.ok(dir.dot(forward) > .5 && Math.abs(dir.dot(normal)) > .35);
+  assert.ok(offset.length() >= ringDistance(dir, normal, 3e6, 52, aspect) - 1e-6);
+  for (let i = 0; i < 360; i++) {
+    point.set(Math.sin(i), 0, Math.cos(i)).multiplyScalar(3e6).sub(offset);
+    const height = -point.dot(dir) * Math.tan(26 * Math.PI / 180);
+    assert.ok(Math.abs(point.dot(right)) <= height * aspect && Math.abs(point.dot(up)) <= height);
+  }
+}
 const giant = { name: 'giant', R: 16944080, isGasGiant: true, posUniv: new Vector3() };
 const bodies = [];
 ctl.forecast = c => c.course.scan(nav, c.course.axis, c.speed, bodies, null, 60);

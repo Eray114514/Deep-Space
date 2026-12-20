@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { Vector3 } from 'three';
 import { BodyFrame, generateSystemSpec } from '../src/astronomy.js';
 import { Universe } from '../src/galaxy.js';
-import { CELL, GalaxyCatalog, HOME_SYSTEM_ID } from '../src/galaxy-layout.js';
+import { CELL, flightCatalog, GalaxyCatalog, HOME_SYSTEM_ID, SYSTEM_ENTRY, SYSTEM_SPACING } from '../src/galaxy-layout.js';
 import { applySystemBodyTuning, getGalaxyConfig, resolveBodyTuning } from '../src/world-config.js';
 import { ACTIVE_SCALE, surfaceGravity, projectSystemScale, lightFadeEnd, DISK_FADE_WIDTH, arrivalRadius, frameGiantArrival, inBodyEncounter } from '../src/universe-scale.js';
 import { DRIVE, planGiantTransit } from '../src/flight-drive.js';
@@ -106,10 +106,20 @@ assert.ok(surfaceGravity(4500000, false, 'lush') > 1.5);
 assert.ok(surfaceGravity(5500000, false, 'lush') <= 1.8);
 console.log('Living worlds by radius', living);
 
-// At this phase the neighbouring star wins even at the ice giant's
-// centre. Follow the actual swap branch out through the satellite system.
+// The old closest pair overlapped even at the ice giant's centre.
+// Fly out through its satellites, across the gap and back. No star
+// geometry should be rebuilt just for a candidate query.
 {
-  const star = id => ({ id, pos: new Vector3().fromArray(catalog.getSystem(id).positionCells).multiplyScalar(CELL) });
+  const live = flightCatalog(catalog);
+  assert.deepEqual(live.records, flightCatalog(new GalaxyCatalog(galaxy.seed)).records);
+  const centres = [new Vector3()];
+  for (const record of live.records) {
+    const pos = new Vector3().fromArray(record.positionCells).multiplyScalar(CELL);
+    for (const other of centres) assert.ok(pos.distanceTo(other) >= SYSTEM_SPACING);
+    centres.push(pos);
+  }
+  assert.ok(SYSTEM_SPACING > 2 * SYSTEM_ENTRY);
+  const star = id => ({ id, pos: new Vector3().fromArray(live.getSystem(id).positionCells).multiplyScalar(CELL) });
   const host = star('MW-0608'), other = star('MW-0500');
   const raw = generateSystemSpec(galaxy.seed, catalog.getSystem(host.id));
   const bodies = applySystemBodyTuning(raw, () => null).bodies;
@@ -117,18 +127,28 @@ console.log('Living worlds by radius', living);
   const frame = new BodyFrame(ice);
   const hour = 5892.9;
   const position = frame.update(hour, host.pos).position;
-  assert.ok(position.distanceTo(other.pos) < .75 * position.distanceTo(host.pos));
-  let swapped;
-  const scene = { candidates: [host, other], camPos: new Vector3(), lastStarRebuild: position.clone(),
+  assert.ok(position.distanceTo(other.pos) > SYSTEM_ENTRY);
+  const swaps = [];
+  const scene = { nearStarsList: [other], candidates: [], camPos: new Vector3(), lastStarRebuild: position.clone(),
+    refreshCandidates: Universe.prototype.refreshCandidates,
     system: { star: host, frames: new Map([[ice.bodyId, frame]]), updateCelestial: t => frame.update(t, host.pos) },
-    setSystem: star => { swapped = star; } };
+    setSystem(star) {
+      swaps.push(star.id);
+      this.nearStarsList = [this.system.star];
+      this.system = { star, frames: new Map(), updateCelestial() {} };
+      this.refreshCandidates(this.camPos);
+    } };
   const axis = other.pos.clone().sub(position).normalize();
   for (const distance of [0, ice.radius, 6 * ice.radius, ice.satelliteExtent]) {
     Universe.prototype.update.call(scene, position.clone().addScaledVector(axis, distance), true, hour);
-    assert.equal(swapped, undefined);
+    assert.equal(swaps.length, 0);
   }
-  Universe.prototype.update.call(scene, other.pos, true, hour);
-  assert.equal(swapped, other);
+  for (const [from, to] of [[position, other.pos], [other.pos, position]]) {
+    for (let i = 1; i <= 500; i++) {
+      Universe.prototype.update.call(scene, new Vector3().lerpVectors(from, to, i / 500), true, hour);
+    }
+  }
+  assert.deepEqual(swaps, [other.id, host.id]);
 }
 
 // Exercise the real opt-in save path with a pre-scale slot and a second
@@ -176,6 +196,8 @@ assert.throws(() => planGiantTransit(-1), RangeError);
 
 const { current, radiiOnly, giantsFirst, live, repacked } = auditScale();
 assert.equal(current.systems, 1024);
+assert.equal(live.interSystem.pairs, 0);
+assert.ok(live.largestOrbitKm * 1000 + 1e9 < SYSTEM_ENTRY);
 assert.ok(current.sharedCapSystems.length > 0 && current.risks.moonRing.length > 0);
 assert.ok(radiiOnly.risks.moonParent.length > 5000 && radiiOnly.risks.binary.length > 0);
 for (const report of [giantsFirst, live, repacked]) {

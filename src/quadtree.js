@@ -409,7 +409,7 @@ function makeNode(lod, face, level, ix, iy) {
     centerDir: new THREE.Vector3(),
     centerPos: new THREE.Vector3(),
     parent: null, childX: 0, childY: 0, parentPeak: 0, childPeak: null,
-    children: null, mesh: null, queueIndex: -1, dead: false,
+    children: null, mesh: null, queueIndex: -1, dead: false, hiddenTime: 0,
     // geomorph state: 1 = parent's shape, 0 = own full detail
     // born settled at the parent's shape; the split path explicitly starts
     // the 1→0 relax when (and only when) the node is actually displayed —
@@ -518,6 +518,7 @@ export class ChunkedLOD {
 
   update(camLocal, dt = 0.016) {
     this.reliefSplits = 0;
+    this.coldBudget = 2;
     this.camLocal.copy(camLocal);
     this._dt = dt;
     this._frame++;
@@ -932,7 +933,19 @@ export class ChunkedLOD {
     // full-horizon pixel rule there would refine thousands of behind-camera
     // cells that cannot appear in a 62-degree chase view.
     const screenInfluence = THREE.MathUtils.smoothstep(cameraAltitude, 5000, 15000);
-    const screenCellPx = cellPx * screenInfluence;
+    let screenCellPx = cellPx * screenInfluence;
+    // The projected-error refinement is additional to the omnidirectional
+    // flight ladder. It used to build the entire *rear* hemisphere at the
+    // lens resolution on descent and retain it through the merge band.
+    // Pad the diagonal cone by the tile bounds and a turn/retention margin.
+    // Keep parent coverage, distance, ground, balance and seam rules intact.
+    if (screenCellPx > this.maxCellPixels * .75 && this.focused && this.viewCone > 0
+        && !this.startupPriority && node.level >= 4 && d > node.size * splitDistance) {
+      const z = this.viewForward.dot(node.centerPos) - this.viewForward.dot(this.camLocal);
+      if (z + node.size < (d + .75 * node.size) * (this.viewCone - (node.splitActive ? .55 : .36))) {
+        screenCellPx = 0;
+      }
+    }
     // Only a resolved wall in the view cone may reach beyond the normal
     // retention band. Keep the foothills and sea on their usual ladder.
     const wall = node.crest && node.level <= 10;
@@ -1038,6 +1051,17 @@ export class ChunkedLOD {
           }
         }
         this.setMeshVisible(node, false);
+        // A grandparent's CPU geometry is still the exact morph source.
+        // Release only its native streams after a sustained split. Keep
+        // the immediate fallback warm for reversals, with bounded work.
+        if (node.hiddenTime >= 0 && node.level >= 2 && !this.startupPriority) {
+          node.hiddenTime += Math.min(this._dt, .1);
+          if (node.hiddenTime > 2 && this.coldBudget && node.children.every(c => c.splitActive)) {
+            node.hiddenTime = -1;
+            this.coldBudget--;
+            node.mesh.geometry.dispatchEvent({ type: 'grid-cold' });
+          }
+        }
         for (const c of node.children) this.process(c);
         return;
       }
@@ -1082,7 +1106,8 @@ export class ChunkedLOD {
           }
         }
       } else if (!node.splitActive && node.children && !wantSplit
-        && d > node.size * (prefetchDistance + 0.4 * distanceScale)) {
+        && (beyond || node.level >= this._levelCap
+          || d > node.size * (prefetchDistance + 0.4 * distanceScale))) {
         // children were built for a split that never displayed (fast flyby)
         // and we're beyond the prefetch band: dropping them changes nothing
         // on screen (inside the band they stay warm, ready for the approach)
@@ -1112,7 +1137,10 @@ export class ChunkedLOD {
   setMeshVisible(node, visible) {
     if (!node.mesh || node.mesh.visible === visible) return;
     node.mesh.visible = visible;
-    if (visible) node._appliedMorph = null;
+    if (visible) {
+      node._appliedMorph = null;
+      node.hiddenTime = 0;
+    }
     if (!this.planet.noMorph) this.edgeChanges.add(node);
   }
 
