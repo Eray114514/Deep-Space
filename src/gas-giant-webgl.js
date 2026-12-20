@@ -1,4 +1,5 @@
 import { makeGiantDeck, updateGiantLighting } from './giant-deck.js';
+import { giantRingLight } from './giant-light.js';
 import { sampleGiantBank } from './giant-bank.js';
 import { GiantEnvironment } from './giant-environment.js';
 import { releaseGiantVolume, updateGiantVolume } from './giant-volume.js';
@@ -52,7 +53,15 @@ export class GasGiant {
     this.hazeTopR = opticalR;
     this.hazeMaterial = makeAtmosphereMaterialWebGL(this.atmoColor, this.atmoDensity, radius, opticalR, atmoModel);
     this.hazeMaterial.fog = false;
-    this.hazeMaterial.uniforms.uShellScale.value = opticalR;
+    const haze = this.hazeMaterial.uniforms;
+    haze.uShellScale.value = opticalR;
+    // The deck already scatters through the unresolved weather below
+    // the tropopause. Only the tenuous, Rayleigh-dominated cap belongs
+    // on the outer shell. Integrating a second dense column here made
+    // a white outline that disappeared on entering the volume.
+    haze.uDensityScale.value *= .05;
+    haze.uRayleighScaleHeight.value *= 1.55;
+    haze.uMieScaleHeight.value *= .63;
     this.haze = giantShell(opticalR, this.hazeMaterial);
     this.haze.renderOrder = 1;
     this.haze.frustumCulled = false;
@@ -168,6 +177,7 @@ export class GasGiant {
       sampleGiantBank(this.environment, this.air, _camLocal, this.cloudField,
         this.sunDirLocal, this.stellarLightField?.sources[1]);
     }
+    if (this.air.sunlight > 0 && this.air.height < .06 * this.R) this.air.sunlight *= giantRingLight(this, _camLocal);
     return this.air.immersion;
   }
   applyAppear() {

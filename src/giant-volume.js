@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { liteCloudNoiseTexture } from './cloud/lite-cloud-noise.js';
 import { RING_SHADOW_GLSL } from './rings.js';
 import { webgpuPort } from './webgpu/registry.js';
+import { BOLT_ROWS } from './giant-lightning.js';
 import { giantFunctions } from './giant-volume-shaders.js';
 
 // The world renderer needs level zero only. Keep the cloud pass's mip
@@ -44,14 +45,34 @@ ${weatherUniformsGLSL}
 uniform sampler3D uCloud;
 uniform float uBlend, uFlow;
 uniform vec4 uFlash;
+uniform vec4 uBolt[${BOLT_ROWS}];
 varying vec3 vRay, vOffset;
 ${RING_SHADOW_GLSL}
 ${weatherFunctions(false)}
 ${giantFunctions(false)}
 void main() {
   #include <logdepthbuf_fragment>
-  float jitter = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) - 0.5;
-  gl_FragColor = giantMedium((uEye + vOffset) / uRadius, normalize(vRay), jitter);
+  // Stratify the four lanes across each step. WebGL has no temporal
+  // history here. Share the two neighbouring rays to suppress the
+  // fixed stipple along sunlit silhouettes without an extra pass.
+  vec2 quad = floor(gl_FragCoord.xy * 0.5);
+  vec2 split = fract(floor(gl_FragCoord.xy) * 0.5);
+  vec3 hash = fract(quad.xyx * vec3(0.1031, 0.1030, 0.0973));
+  vec3 seed = hash + vec3(dot(hash, hash.yzx + vec3(33.33)));
+  float phase = fract((seed.x + seed.y) * seed.z);
+  vec2 parity = fract(seed.y) > 0.5 ? split.yx : split;
+  float jitter = fract(phase + dot(parity, vec2(0.5, 1.0))) - 0.5;
+  vec4 light = giantMedium((uEye + vOffset) / uRadius, normalize(vRay), jitter);
+  vec4 pixel = vec4(light.rgb * light.a, light.a);
+  // ES permits a coarse derivative shared by a whole quad. Using
+  // a signed pixel pair gives a non-negative mean in either case,
+  // even when an odd target height reverses the hardware Y lanes.
+  vec2 signPair = 0.5 - 2.0 * split;
+  vec4 row = abs(dFdx(pixel * signPair.x));
+  vec4 col = abs(dFdy(pixel * signPair.y));
+  vec4 soft = 0.12 * pixel + 0.44 * (row + col);
+  if (soft.a < 0.00001) discard;
+  gl_FragColor = vec4(soft.rgb / max(0.0001, soft.a), soft.a);
 }
 `;
 
@@ -62,6 +83,7 @@ export function prepareGiantVolume(giant) {
   const uniforms = {
     ...giant.terrainMaterial.uniforms,
     uFlash: { value: giant.environment.interior.flash }, uFlow: { value: 0 },
+    uBolt: { value: giant.environment.interior.channel },
     uCloud: { value: volumeNoise() }, uBlend: { value: 0 },
   };
   const image = uniforms.uCloud.value.image;
@@ -99,10 +121,11 @@ export function giantApproachRange(radius, closingSpeed) {
 export function updateGiantVolume(giant, eye) {
   const altitude = eye ? eye.length() / giant.R - 1 : Infinity;
   const blend = 1 - THREE.MathUtils.smoothstep(altitude, fullAltitude, startAltitude);
-  // Until we are inside the ring's central opening keep an opaque depth
-  // backing for the far arc. The near arc must composite over the clouds.
-  const backing = altitude > .10;
-  giant.mesh.visible = backing;
+  // Once the forward chord is opaque, the volume owns occlusion
+  // (including the rear arc of the ring). Don't run a second, hidden
+  // full-screen weather shader behind it. Keep the disk during fades.
+  const inside = altitude <= .10;
+  giant.mesh.visible = !inside && blend * giant.appear < 1;
   giant.haze.visible = blend < 1;
   giant.hazeMaterial.uniforms.density.value = giant.appear * (1 - blend);
   if (!blend) {
@@ -113,7 +136,7 @@ export function updateGiantVolume(giant, eye) {
     return;
   }
   const mesh = prepareGiantVolume(giant);
-  mesh.renderOrder = backing ? 1 : 4;
+  mesh.renderOrder = inside ? 4 : 1;
   mesh.visible = true;
   mesh.position.copy(eye);
   const u = mesh.material.uniforms;
@@ -123,7 +146,7 @@ export function updateGiantVolume(giant, eye) {
   u.uBlend.value = blend * giant.appear;
 }
 
-// giantMedium returns alpha one below 0.965 R, in every direction.
+// giantMedium returns alpha one below 0.979 R, in every direction.
 // Leave a margin for the cockpit/chase camera and a lead on ascent.
 // Auxiliary cameras, physical lights, simulation and LOD keep running.
 export class GiantOcclusion {

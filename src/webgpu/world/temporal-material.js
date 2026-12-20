@@ -22,9 +22,21 @@ function functions(source) {
 
 export const temporalFormats = ['rg16float', 'r8unorm', 'r8unorm', 'r32float'];
 
+// A volume can cover an entire pixel despite being in the transparent
+// pass. Its motion and history masks follow the same coverage as colour.
+export function hasVolumeMotion(source) {
+  return source.includes('/* @motion');
+}
+
 export function temporalShader(source, vertex, transparent, streams = 0, attributesList = [], points = false, water = false, lighting = false) {
   // Comments sometimes contain example signatures or unmatched braces.
   if (lighting) source = lightingShader(source, water);
+  // A ray-integrated material can supply the previous clip position,
+  // current device depth and rejection masks of the visible medium.
+  // Only the temporal variant has access to the previous transforms.
+  const ray = hasVolumeMotion(source);
+  if (ray) source = 'var<private> motionClip: vec4f; var<private> motionSurface: vec3f;\n'
+    + source.replace(/\/\* @motion\b([\s\S]*?)\*\//g, '$1');
   let code = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
   const funcs = functions(code), vs = funcs.get(vertex), fs = funcs.get('fs');
   const replacements = new Map();
@@ -110,21 +122,26 @@ export function temporalShader(source, vertex, transparent, streams = 0, attribu
   const shade = fs.body.replace(/\b(frame|object|U)\./g, (s, v) => replacements.get(v)?.replace('previous', 'current') + '.');
   extra.push('@diagnostic(off, derivative_uniformity) fn fsrShade(' + fs.params.replace(attributes, '')
     + ') -> ' + fs.type.replace(attributes, '') + ' ' + shade);
-  extra.push('struct TemporalPixel { @location(0) color: vec4f, @location(1) motion: vec4f, @location(2) reactive: f32, @location(3) composition: f32, @location(4) surfaceDepth: f32,'
+  const maskType = ray ? 'vec4f' : 'f32';
+  extra.push('struct TemporalPixel { @location(0) color: vec4f, @location(1) motion: vec4f,'
+    + ' @location(2) reactive: ' + maskType + ', @location(3) composition: ' + maskType + ', @location(4) surfaceDepth: f32,'
     + (lighting ? lightingOutput : '')
     + (customDepth ? '@builtin(frag_depth) depth: f32,' : '') + '}');
   // Waves already supply velocity and depth. Keep history over opaque ocean
   // while increasing rejection where the bottom and surface mix.
   let masks = transparent ? 'clamp(c.a*0.85, 0.0, 0.95), clamp(c.a, 0.0, 1.0)' : '0.0, 0.0';
   if (water) masks = 'clamp(c.a*(0.2+1.6*(1.0-c.a)),0.0,1.0), clamp(c.a*(0.12+2.0*(1.0-c.a)),0.0,1.0)';
+  if (ray) masks = 'vec4f(motionSurface.y,0.0,0.0,c.a), vec4f(motionSurface.z,0.0,0.0,c.a)';
+  const previous = ray ? 'motionClip' : 'prior';
+  const sampleDepth = ray ? 'motionSurface.x' : customDepth ? 'shaded.depth' : fragPos + '.z';
   extra.push('@diagnostic(off, derivative_uniformity) @fragment fn ' + (lighting ? 'lightingFragment' : 'temporalFragment') + '(' + (params ? params.replace(/,\s*$/, '') + ', ' : '')
     + (scalar ? '@builtin(position) pixel: vec4f, ' : '') + '@location(' + location + ') prior: vec4f) -> TemporalPixel {'
     + 'let shaded = fsrShade(' + argNames.join(',') + '); let c = ' + color + ';'
     + 'let uv = (' + fragPos + '.xy - CameraPairData.jitter.xy) / CameraPairData.current.viewport.zw;'
-    + 'let motion = select(vec2f(0), prior.xy / max(prior.w, 1e-8) * vec2f(0.5,-0.5) + 0.5 - uv, prior.w > 0.0);'
+    + 'let motion = select(vec2f(0), ' + previous + '.xy / max(' + previous + '.w, 1e-8) * vec2f(0.5,-0.5) + 0.5 - uv, ' + previous + '.w > 0.0);'
     + 'return TemporalPixel(c, vec4f(clamp(motion,vec2f(-2),vec2f(2)),0.0,clamp(c.a,0.0,1.0)), '
     + masks
-    + ', ' + (customDepth ? 'shaded.depth' : fragPos + '.z')
+    + ', ' + sampleDepth
     + (lighting ? ', coveredMaterial(' + (water ? '0.0' : 'c.a') + '), lightingEnvironment' : '')
     + (customDepth ? ', shaded.depth' : '') + '); }');
   return code + '\n' + extra.join('\n');

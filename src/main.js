@@ -6609,6 +6609,11 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
     if (hero) {
       const heroPos = destination.frames.get(hero.bodyId).position;
       warpRevealBody = destination.bodyById.get(hero.bodyId) || null;
+      // Also cover an unprepared target, e.g. a moon with a giant parent
+      // or departure from a system with no giant to compile against.
+      if (warpRevealBody?.isGasGiant && nodePipeline.world) {
+        prepareExterior(prepareGiantVolume(warpRevealBody));
+      }
       approachDir.copy(preparedArrival?.bodyId === hero.bodyId
         ? preparedArrival.entry.clone().sub(preparedArrival.center).normalize()
         : startPos.clone().sub(heroPos).normalize());
@@ -6650,6 +6655,14 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
     if (!enterCued && t >= plan.entryStart + 0.6) {
       enterCued = true;
       audio.cue('warp-enter');
+      // A cross-system save has no prepared destination. WebGPU shares
+      // both weather pipelines across giants, so a local one can supply
+      // their layout under the tunnel without loading the other system.
+      if (nodePipeline.world && preferBodyId) {
+        const giant = preparedSystem?.bodyById.get(preferBodyId)
+          ?? (resumeSave?.mode === 'giant' && universe.planets().find(p => p.isGasGiant));
+        if (giant?.isGasGiant) prepareExterior(prepareGiantVolume(giant));
+      }
     }
     if (t < plan.swapAt) {
       nav.quat.copy(startQuat).slerp(departQuat, smoothstep(0.05, 1.5, t));

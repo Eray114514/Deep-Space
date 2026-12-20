@@ -47,7 +47,9 @@ const CASES = {
 const select = `() => {
   const giant = NMS._internals.universe.system.planets.find((p) => p.isGasGiant && p.ring);
   if (!giant) throw new Error('no ringed giant in ' + NMS._internals.universe.system.star?.id);
-  return [giant.ring.mesh];
+  // The atmosphere sorts between the rear and front halves of the ring.
+  const rear = giant.ring.mesh;
+  return [rear, ...rear.children.filter(o => o.isMesh && o.visible)];
 }`;
 
 const only = process.argv[2];
