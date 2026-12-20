@@ -41,6 +41,7 @@ const _impact = { ejecta: 0, floor: 0, fill: 0 };
 const ORIG_RIDGE_NORM = 0.5 * (1 - Math.pow(0.56, 11)) / 0.44;
 
 const PARAMETERS = [
+  'iceFraction', 'fracturing',
   'R', 'seaRadius', 'seaLevel', 'fullMaxFreq', 'intSeed', 'hasLiquid', 'hAmp',
   'regFreq', 'beltBias', 'warpFreq', 'warpAmp', 'contFreq', 'contAmp',
   'mountMaskLo', 'mountMaskHi', 'mountFreq', 'mountAmp', 'detailFreq',
@@ -200,7 +201,7 @@ export class TerrainHeightField {
         const tl = h + this.contAmp * 0.85;
         return tl > this.hAmp * 1.1 ? 'rock' : 'sand';
       }
-      case 'ice': return 'ice';
+      case 'ice': return this.iceFraction < .58 && h > -.025 * this.hAmp ? 'rock' : 'ice';
       case 'lava': return h < this.seaLevel + this.hAmp * 0.2 ? 'ember' : 'ash';
       case 'barren': return 'regolith';
       case 'toxic': return 'slime';
@@ -262,7 +263,8 @@ export class TerrainHeightField {
       const f = 1 - smoothstep(this.seaLevel + 2, this.seaLevel + this.hAmp * 0.22, h);
       out.w = f * f;
     } else if (p.crevasse) {
-      out.w = smoothstep(0.52, 0.8, this.nB.ridged(x, y, z, 11, 3, 0.55, 2.1, maxFreq)) * 0.6;
+      out.w = this.iceFraction ? this.iceSeam(dir, maxFreq) * .9 :
+        smoothstep(0.52, 0.8, this.nB.ridged(x, y, z, 11, 3, 0.55, 2.1, maxFreq)) * 0.6;
     } else if (p.strata) {
       moist ??= this.landMoisture(dir, maxFreq);
       out.w = Math.sin(h * 0.55 + moist * 2.0) * 0.5 + 0.5;
@@ -544,6 +546,14 @@ export class TerrainHeightField {
     if (this.craterAmp > 0 || (material && this.type === 'barren')) {
       h = this.impactRelief(x, y, z, maxFreq, h, this.type === 'barren' ? material : null);
     }
+    if (this.iceFraction) {
+      const pack = this.nA.noise(x * 3.2 + 23, y * 3.2, z * 3.2);
+      const burial = this.iceFraction * smoothstep(-.64, .48, pack);
+      const floor = this.landDatum + this.hAmp * (.045 * pack - .028);
+      h += burial * .79 * (floor - h) * (1 - smoothstep(floor, floor + this.hAmp * .24, h));
+      const seam = this.iceSeam(dir, maxFreq);
+      h += this.hAmp * (.028 + this.fracturing * .13) * seam * (1.3 - 1.96 * seam);
+    }
 
     const blobBlend = this.blobAmp > 0 ? frequencyBlend(this.blobFreq, maxFreq) : 0;
     if (blobBlend > 0) {
@@ -645,6 +655,16 @@ export class TerrainHeightField {
     // samples, including when a worker computes this vertex ahead of time.
     if (material && this.lowlandAmp) material.lowland = this.lowlandTint(dir, maxFreq, h, shape);
     return h;
+  }
+
+  iceSeam(dir, maxFreq) {
+    const f = clamp(this.R / 177000, 3, 12);
+    const x = dir.x * f, y = dir.y * f, z = dir.z * f;
+    const shear = this.nC.noise(x * .64, y * .64 + 14, z * .64);
+    const fracture = this.nD.noise(x + .18 * shear, y, z - .12 * shear);
+    const split = this.nB.noise(x * 3, y * 3, z * 3) * .04 * frequencyBlend(f * 9, maxFreq);
+    return (1 - smoothstep(.001, .085 + .07 * this.fracturing, Math.abs(fracture + split)))
+      * smoothstep(-.64, .17, shear) * frequencyBlend(f * 5, maxFreq);
   }
 
   lowlandTint(dir, maxFreq, height, shape) {
@@ -903,7 +923,7 @@ export class TerrainHeightField {
   impactRelief(x, y, z, maxFreq, h, material) {
     if (material) material.fill = material.ejecta = material.floor = 0;
     if (!(this.craterAmp > 0)) return h;
-    if (this.type === 'barren') {
+    if (this.type === 'barren' || this.iceFraction) {
       this.impacts ??= new ImpactTerrain();
       return this.impacts.sample(this, x, y, z, maxFreq, h, material);
     }

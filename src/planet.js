@@ -194,7 +194,9 @@ export class Planet extends TerrainHeightField {
     this.plateauH = this.hAmp * (0.22 + rand() * 0.2);
 
     // liquids
-    this.liquid = this.cfg.liquid;
+    // Frozen crust has its own bed, flexure and fracture relief. Treating it
+    // as an ocean clipped half the topography and gave it one specular normal.
+    this.liquid = this.cfg.liquid === 'ice' ? null : this.cfg.liquid;
     this.hasLiquid = this.liquid !== null;
     this.tidalCoast = this.liquid === 'water';
     this.oceanClimate = ['water', 'toxic'].includes(this.liquid)
@@ -270,6 +272,14 @@ export class Planet extends TerrainHeightField {
       }
       if (this.canyonAmp > 0) this.canyonAmp *= 0.58 + formation.erosion * 0.88;
       if (this.duneAmp > 0) this.duneAmp *= 0.72 + (1 - formation.waterInventory) * 0.58;
+    }
+    if (formation?.orbit) {
+      this.iceFraction = type === 'ice' ? clamp(.16 + .84 * formation.frost, .16, 1) : 0;
+      this.fracturing = clamp(.09 + .65 * formation.recycling + .4 * formation.extension, 0, 1);
+      if (type === 'barren' || type === 'ice') {
+        this.craterAmp = this.hAmp * (.09 + .79 * formation.impactRetention);
+        this.craterFreq ||= 5;
+      }
     }
 
     // ---- generator v2: relief in physical wavelengths ---------------------
@@ -633,6 +643,17 @@ export class Planet extends TerrainHeightField {
         p.land = stops([[0, J('#7ea0bc')], [0.35, J('#a8c2d6')], [0.65, J('#789bb8')], [1, J('#c6d8e6')]]);
         p.rock = J('#394452'); p.crevasse = J('#33608f');
         p.slopeLo = 0.12; p.slopeHi = 0.34;
+        if (this.iceFraction) {
+          const clean = this.iceFraction;
+          p.land = stops([[0, col('#3d515c')], [.27, col('#5a7584')], [.38, col('#8aa8b2')],
+            [.48, col('#d7e5ea')], [.64, col('#93aab6')], [1, col('#dbe3eb')]]);
+          const dust = col('#524c46');
+          for (const [i, stop] of p.land.entries()) {
+            stop.c.lerp(dust, (1 - clean) * (i === 3 ? .32 : .94));
+          }
+          p.rock.lerp(dust, 1 - clean);
+          p.crevasse.lerp(col('#344147'), 1 - clean);
+        }
         break;
       case 'lava':
         p.land = stops([[0, J('#221b1d')], [0.3, J('#392c2e')], [0.6, J('#4a3a36')], [1, J('#5d4a40')]]);
