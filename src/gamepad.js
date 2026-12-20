@@ -45,6 +45,8 @@ const LOOK_EDGE_BOOST = 0.75;  // extra yaw after holding the stick at its edge
 const PX_PER_RAD = 1 / 0.0024;
 const HOLD_MS = 300;           // the map button held becomes a modifier
 const HOVER_HOLD_MS = 450;     // the land button held: hover and drop out
+const BOOST_ON = 0.95;         // throttle travel that engages the boost
+const BOOST_OFF = 0.86;
 
 // Menus: fixed, conventional buttons (not rebindable).
 const MENU_KEYS = [
@@ -68,6 +70,7 @@ let mapHold = { down: false, at: 0, mode: false };
 let landHold = { down: false, at: 0, fired: false };
 let interactCode = null;
 let lostPad = false;
+let boostDetent = false;
 let scrollCarry = { x: 0, y: 0 };
 let fireRumbleAt = 0;
 let capture = null;
@@ -228,6 +231,7 @@ function releaseAll() {
   for (const id of [...held.keys()]) release(id);
   pad.stickKeys.clear();
   sprintLatch = false;
+  boostDetent = false;
   endMapHold();
   landHold = { down: false, at: 0, fired: false };
   holdRing(null);
@@ -625,6 +629,13 @@ function playFrame(s, dt, now, ctx) {
     const throttle = analog('throttle'), reverse = analog('reverse');
     axisKey('throttle', throttle, 'KeyW');
     axisKey('reverse', reverse, 'KeyS');
+    // The end of the throttle's travel is the boost, entered through a
+    // detent felt as a short rumble (boost costs nothing in this ship, so
+    // it needs no button of its own).
+    const zone = reverse < 0.2 && throttle > (boostDetent ? BOOST_OFF : BOOST_ON);
+    if (zone && !boostDetent) rumble(0.12, 45, 0.45);
+    boostDetent = zone;
+    hold('trigger-boost', 'ShiftLeft', zone);
     const strafe = prefs.padFlightStickX === 'strafe';
     pad.axes.throttle = throttle - reverse;
     pad.axes.lift = -s.ly;
@@ -633,6 +644,7 @@ function playFrame(s, dt, now, ctx) {
     pad.axes.at = now;
   } else {
     if (pad.stickKeys.size) { axisKey('throttle', 0, 'KeyW'); axisKey('reverse', 0, 'KeyS'); }
+    if (boostDetent) { boostDetent = false; hold('trigger-boost', 'ShiftLeft', false); }
     pad.axes.at = -1;
   }
 
