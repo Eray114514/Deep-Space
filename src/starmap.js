@@ -2049,8 +2049,12 @@ export class StarMap {
   padFrame(s, dt) {
     const used = new Set();
     if (!this.isOpen || this._viewTransition || !this.renderer) return used;
-    const A = 0, Y = 3;
+    const A = 0, Y = 3, LB = 4;
     if (this.mode === 'galaxy') {
+      if (this._padReticle) {
+        this._padReticle.classList.remove('is-body');
+        for (const k of ['width', 'height', 'margin']) this._padReticle.style[k] = '';
+      }
       const camera = this.camera;
       const target = this.controls.target;
       const reach = camera.position.distanceTo(target);
@@ -2073,12 +2077,7 @@ export class StarMap {
       const rect = this.renderer.domElement.getBoundingClientRect();
       const box = this.root.getBoundingClientRect();
       const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
-      if (!this._padReticle) {
-        this._padReticle = document.createElement('div');
-        this._padReticle.id = 'sm-pad-reticle';
-        this._padReticle.setAttribute('aria-hidden', 'true');
-        this.root.appendChild(this._padReticle);
-      }
+      this.padReticle();
       this._padReticle.style.left = `${cx - box.left}px`;
       this._padReticle.style.top = `${cy - box.top}px`;
       // A generous radius: the reticle is the cursor, and a stick is coarse.
@@ -2108,22 +2107,76 @@ export class StarMap {
       return used;
     }
     if (this.mode === 'system' && this.sysview) {
-      const ox = s.rx + s.lx, oy = s.ry + s.ly;
-      const m = Math.hypot(ox, oy);
+      const sv = this.sysview;
+      // Right stick turns the view; triggers zoom.
+      const m = Math.hypot(s.rx, s.ry);
       if (m) {
-        const k = (Math.min(1.4, m) ** 1.6 / m) * dt;
-        this.sysview.padOrbit(ox * k * 2.1, oy * k * 1.4);
+        const k = (m ** 1.6 / m) * dt;
+        sv.padOrbit(s.rx * k * 2.1, s.ry * k * 1.4);
       }
       const zoom = s.rt - s.lt;
-      if (Math.abs(zoom) > 0.02) this.sysview.padZoom(Math.exp(-zoom * dt * 1.7));
+      if (Math.abs(zoom) > 0.02) sv.padZoom(Math.exp(-zoom * dt * 1.7));
+      // Left stick points at a body: the highlight jumps to the nearest one
+      // on screen in that direction, and repeats while held.
+      const lm = Math.hypot(s.lx, s.ly);
+      const pick = this._padPick || (this._padPick = { dir: null, next: 0 });
+      const now = performance.now();
+      if (lm > 0.55) {
+        const angle = Math.atan2(s.ly, s.lx);
+        const same = pick.dir !== null && Math.abs(Math.atan2(Math.sin(angle - pick.dir), Math.cos(angle - pick.dir))) < 0.6;
+        if (!same || now >= pick.next) {
+          const body = sv.padStep(s.lx, s.ly);
+          if (body) {
+            playMapSound('ui_hover');
+            this.updateGlyphCaption(body);
+          }
+          pick.next = now + (same ? 300 : 460);
+          pick.dir = angle;
+        }
+      } else if (lm < 0.35) pick.dir = null;
+      const hover = sv.padHover;
+      const selected = this.selectedPlanet;
+      // The reticle frames the highlighted body until it is selected.
+      const reticle = this._padReticle || this.padReticle();
+      const spot = hover && hover !== selected ? sv.padMarker(hover) : null;
+      reticle.classList.toggle('is-body', !!spot);
+      if (spot) {
+        const host = this.els.sysviewHost.getBoundingClientRect();
+        const box = this.root.getBoundingClientRect();
+        const size = Math.round(Math.max(30, Math.min(220, spot.r * 2.6 + 18)));
+        Object.assign(reticle.style, {
+          left: `${host.left - box.left + spot.x}px`, top: `${host.top - box.top + spot.y}px`,
+          width: `${size}px`, height: `${size}px`, margin: `${-size / 2}px 0 0 ${-size / 2}px`,
+        });
+      }
       const portFocused = this.els.portList?.contains(document.activeElement);
       if (s.edge(A) && !portFocused) {
         used.add(A);
+        if (hover && hover !== selected) this.onBodySelect(hover);
+      }
+      // Y sets off for the selected body (autopilot here, warp elsewhere).
+      if (s.edge(Y)) {
+        used.add(Y);
         if (!this.els.routeAction.disabled && !this.els.routeAction.hidden) this.els.routeAction.click();
       }
-      if (s.edge(Y)) { used.add(Y); this.handleKey({ code: 'KeyX' }); }
+      if (s.edge(LB)) {
+        used.add(LB);
+        this.onBodySelect(null);
+        sv.setHover(null);
+        this.updateGlyphCaption(null);
+      }
     }
     return used;
+  }
+
+  padReticle() {
+    if (!this._padReticle) {
+      this._padReticle = document.createElement('div');
+      this._padReticle.id = 'sm-pad-reticle';
+      this._padReticle.setAttribute('aria-hidden', 'true');
+      this.root.appendChild(this._padReticle);
+    }
+    return this._padReticle;
   }
 
   updatePadHints() {
@@ -2131,8 +2184,8 @@ export class StarMap {
     const stick = (side) => padGlyph(null, { stick: side });
     const here = this.selectedStar?.id === this.getUniverse().system.star.id;
     const hints = this.mode === 'system'
-      ? [['旋转', stick('R')], ['缩放', g('LT') + g('RT')], ['切换行星', g('LEFT') + g('RIGHT')],
-        [here ? '自动导航' : '恒星跃迁', g('A')],
+      ? [['指向天体', stick('L')], ['选中', g('A')], [here ? '自动导航' : '恒星跃迁', g('Y')],
+        ['旋转', stick('R')], ['缩放', g('LT') + g('RT')],
         [this.sysview?.labelsVisible === false ? '显示名称' : '隐藏名称', g('RS')], ['总览', g('LB')], ['返回银河', g('B')]]
       : [['选择准星下的恒星', g('A')], ['移动星图', stick('L')], ['缩放', g('LT') + g('RT')],
         ['重置视野', g('LB')], ['返回', g('B')]];

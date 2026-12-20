@@ -50,7 +50,7 @@ body.input-gamepad kbd.kc-static[data-pad^="RIGHT"]::after { font-size: 11px; }
 /* ---- flight: power routed to the d-pad (hold the view button) -------------- */
 body.pad-power #ship-hud-power { opacity: 1 !important; }
 body.pad-power #ship-hud-power .ship-hud-panel-title b::after {
-  content: ' · 十字键分配'; color: var(--ship-cream, #ece8d4); letter-spacing: .08em;
+  content: ' · 十字键分配 · 右摇杆缩放镜头'; color: var(--ship-cream, #ece8d4); letter-spacing: .08em;
 }
 
 /* ---- settings: controller rebinding ---------------------------------------- */
@@ -61,6 +61,7 @@ body.pad-power #ship-hud-power .ship-hud-panel-title b::after {
   display: flex; align-items: center; gap: .7em; margin: .2em 0 .9em; padding: .62em .8em;
   border: 1px solid rgba(244, 241, 230, .16); font: 600 .78em/1.3 var(--font-hud); letter-spacing: .08em; color: rgba(244, 241, 230, .7);
 }
+.gfx-pad-status .gfx-pad-live { margin-left: auto; font-weight: 500; letter-spacing: .06em; color: rgba(244, 241, 230, .62); white-space: nowrap; }
 .gfx-pad-status i { width: .55em; height: .55em; border-radius: 50%; background: rgba(244, 241, 230, .25); flex: none; }
 .gfx-pad-status.is-connected { color: #f4f1e6; }
 .gfx-pad-status.is-connected i { background: #f4f1e6; box-shadow: 0 0 6px rgba(244, 241, 230, .6); }
@@ -89,6 +90,7 @@ body.input-gamepad #starmap-overlay.mode-galaxy:not(.sm-transitioning-in):not(.s
   content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px;
   border-radius: 50%; background: rgba(244, 241, 230, .85);
 }
+body.input-gamepad #starmap-overlay:not(.mode-galaxy):not(.sm-transitioning-in):not(.sm-transitioning-out) #sm-pad-reticle.is-body { opacity: 1; --c: #f4f1e6; }
 #sm-pad-reticle.is-locked { --c: #f4f1e6; transform: scale(.72); }
 @media (prefers-reduced-motion: reduce) {
   #sm-pad-reticle { transition: none; }

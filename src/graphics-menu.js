@@ -8,7 +8,7 @@ import { SAVES_ENABLED } from './game-save.js';
 import { ACTIONS, BINDABLE, keyLabel, rebind } from './input-remap.js';
 import { BUTTONS, CONTEXT_NAMES, FAMILY_NAMES, PAD_ACTIONS, actionLabel, buttonLabel, defaultPadLayout, padLayout, rebindPad } from './pad-bindings.js';
 import { inputDevice, onInputDevice, padFamily, padGlyph } from './key-glyphs.js';
-import { setPadCapture } from './gamepad.js';
+import { padReadout, setPadCapture } from './gamepad.js';
 
 // The settings page. Graphics keep their own draft (a change there may need
 // a pipeline rebuild); player preferences preview live while the page is
@@ -305,7 +305,7 @@ export class GraphicsMenu {
     if (tab === 'controls') {
       this.padStatus = document.createElement('p');
       this.padStatus.className = 'gfx-pad-status';
-      this.padStatus.innerHTML = '<i></i><span></span>';
+      this.padStatus.innerHTML = '<i></i><span></span><b class="gfx-pad-live"></b>';
       this.list.append(this.padStatus);
       this.updatePadStatus();
     }
@@ -380,9 +380,25 @@ export class GraphicsMenu {
     if (!el?.isConnected) return;
     const pads = [...(navigator.getGamepads?.() || [])].filter(p => p?.connected);
     el.classList.toggle('is-connected', pads.length > 0);
-    el.lastChild.textContent = pads.length
+    const standard = pads.every((p) => p.mapping === 'standard');
+    el.querySelector('span').textContent = pads.length
       ? '手柄已连接 · ' + FAMILY_NAMES[padFamily()] + (inputDevice() === 'pad' ? ' · 正在使用' : ' · 按任意按键切换')
+        + (standard ? '' : ' · 浏览器未识别为标准布局，按键可能错位')
       : '未检测到手柄 · 连接后按任意按键';
+    // Live trigger readout: what the game counts as pulled, and the raw
+    // value when the driver reports a released trigger as pulled.
+    if (!this._padTick) {
+      this._padTick = setInterval(() => {
+        const live = this.padStatus?.isConnected && this.padStatus.querySelector('.gfx-pad-live');
+        if (!live) { clearInterval(this._padTick); this._padTick = 0; return; }
+        const r = padReadout();
+        const pct = (v) => Math.round(v * 100) + '%';
+        const one = (name, v, raw) => name + ' ' + pct(v) + (raw - v > 0.05 && v < 0.02 ? '（原始 ' + pct(raw) + '，已校准为松开）' : '');
+        const connected = [...(navigator.getGamepads?.() || [])].some((p) => p?.connected);
+        const text = r.id && connected ? one('LT', r.lt, r.rawLt) + '  ·  ' + one('RT', r.rt, r.rawRt) : '';
+        if (live.textContent !== text) live.textContent = text;
+      }, 100);
+    }
   }
 
   padBound(context, action) {
