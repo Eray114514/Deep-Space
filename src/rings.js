@@ -446,7 +446,7 @@ export function buildPlanetaryRing(body, {
     near.forceSinglePass = true;
     webgpuPort('planetary-ring')?.(near);
     front = new THREE.Mesh(geo, near);
-    front.renderOrder = 2;
+    front.renderOrder = 3;
     front.frustumCulled = front.visible = false;
     mesh.add(front);
   }

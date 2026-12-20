@@ -72,7 +72,7 @@ import { installGameShell, enterFullscreen } from './game-shell.js';
 import { setLookContext } from './input-remap.js';
 import { installGamepad } from './gamepad.js';
 import { readSave, writeSave, describeSave, restoredGiantPosition, restoredAltitude, SAVES_ENABLED } from './game-save.js';
-import { arrivalRadius } from './universe-scale.js';
+import { arrivalRadius, frameGiantArrival } from './universe-scale.js';
 import { gamePrefs, tutorialHintsEnabled } from './game-prefs.js';
 import { clamp, lerp, smoothstep } from './noise.js';
 import { makeWord } from './names.js';
@@ -4097,6 +4097,7 @@ function flyToPlanet(planet) {
   const fromDir = _v2.copy(startPos).sub(planet.posUniv).normalize();
   // arrive on the sunlit side, offset from straight-in for a nicer reveal
   const targetDir = fromDir.add(sunDir.multiplyScalar(1.1)).normalize();
+  if (planet.isGasGiant) frameGiantArrival(targetDir, planet.spec);
   const endPos = planet.posUniv.clone().addScaledVector(targetDir, arrivalRadius(planet.type, planet.R, 3.1));
   const lastCenter = planet.posUniv.clone();
   const dur = clamp(startPos.distanceTo(endPos) / 65000 + 1.4, 1.8, 7);
@@ -4984,6 +4985,7 @@ function routeArrival(star, bodyId = null, forwardHint = null) {
     const polarBias = new THREE.Vector3(0, 1, 0).projectOnPlane(approach);
     if (polarBias.lengthSq() < 0.01) polarBias.set(1, 0, 0).projectOnPlane(approach);
     approach.addScaledVector(polarBias.normalize(), 0.16).normalize();
+    frameGiantArrival(approach, body);
     if (body.type === 'blackHole') {
       approach.copy(shapeBlackHoleApproachDirection(approach, body));
     }
@@ -6651,6 +6653,7 @@ function warpTo(star, preferBodyId = null, preparedSystem = null, preparedArriva
       approachDir.copy(preparedArrival?.bodyId === hero.bodyId
         ? preparedArrival.entry.clone().sub(preparedArrival.center).normalize()
         : startPos.clone().sub(heroPos).normalize());
+      frameGiantArrival(approachDir, hero);
       arrivalSystem = destination;
       arrivalSpec = hero;
       const arrivalDistance = blackHoleArrivalDistance(hero);

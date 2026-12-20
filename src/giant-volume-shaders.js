@@ -242,8 +242,7 @@ export function giantFunctions(gpu) {
   // Tall cells rise, tip downwind and spread under the inversion.
   // Lower cells keep their own condensation level and lateral extent.
   float rise = smoothstep(-1.0, 9.0, altitude);
-  float cellsPerBank = sqrt(localScale());
-  vec3 plume = advect * cellsPerBank + d * (0.00055 * altitude)
+  vec3 plume = advect + d * (0.00055 * altitude)
     + rise * (0.0065 * (bank.arb - vec3(0.5)) + east * (0.011 * (bank.r - 0.5)));
   vec4 cells = field(plume.zxy * 26.0 + 0.21 * bank.bra + shift.yzx);
   float swell = (bank.b - 0.49) * 1.6 + (bank.a - 0.47) * 0.8;
@@ -251,7 +250,7 @@ export function giantFunctions(gpu) {
   float cap = 4.3 + 3.8 * bank.r + 2.4 * (cells.b - 0.5) + 1.65 * swell;
   float anvil = smoothstep(0.0, 0.88, rise) * (1.0 - smoothstep(cap, cap + 4.6, altitude));
   float core = mass + 0.34 * air.z - 1.1 * air.y + anvil * (0.042 + 0.31 * (bank.r - 0.40));
-  float top = air.x + 0.58 + 2.5 * swell + cap / cellsPerBank * smoothstep(0.085, 0.86, core) + 1.29 * air.z;
+  float top = air.x + 0.58 + 2.5 * swell + cap * smoothstep(0.085, 0.86, core) + 1.29 * air.z;
   float floorH = -1.7 + 2.9 * (cells.b - 0.5) - 2.6 * air.z + 0.21 * air.x - 3.4 * swell;
   float tower = min(min(top - h, h - floorH), 9.4 * (core - 0.058));
   // Inside the eye the upper convection subsides. Expose isolated
@@ -280,12 +279,12 @@ export function giantFunctions(gpu) {
   if (farView < 1.0) {
     // Let each crest shadow the next wrinkle. Evaluate the same folded
     // surface toward the star, including the column's varying noise offset.
-    vec4 tuft = field(q * (64.0 * sqrt(localScale())) + shift + vec3(bank.w * 0.15));
+    vec4 tuft = field(q * 64.0 + shift + vec3(bank.w * 0.15));
     float lobe = smoothstep(0.21, 0.77, tuft.a + 0.44 * (tuft.r - 0.5));
     float ridge = (tuft.r - 0.5) * 2.8 + (tuft.g - 0.52) * 1.28;
     // Include the same fine erosion on the sunward face. Otherwise a
     // bright rim can be buried under the smooth shadow of its parent.
-    vec4 chip = field(q.yzx * (218.0 * sqrt(localScale())) + tuft.rab * 0.22 + shift.zxy);
+    vec4 chip = field(q.yzx * 218.0 + tuft.rab * 0.22 + shift.zxy);
     ridge += (chip.r - 0.52) * 1.55 + (chip.g - 0.48) * 0.88;
     float margin = max(bank.x, bank.y) + ridge * 0.82 + (lobe - 0.54) * 0.86;
     float shadowing = smoothstep(-0.52, 0.68, margin);
@@ -399,10 +398,13 @@ export function giantFunctions(gpu) {
   scattering += fill * (0.023 + 0.136 * pow(conjugate, 6.0) + 0.51 * pow(conjugate, 30.0) + 3.9 * pow(conjugate, 248.0));
   float distant = smoothstep(0.03, 0.48, entry);
   float nearWeight = 1.0 - smoothstep(1.005, 1.041, radius);
-  float steps = mix(98.0, 46.0, distant);
+  // A low, grazing view crosses many more columns than a vertical dive.
+  // Spend the extra intervals on silhouettes, never on a distant disk.
+  float skim = nearWeight * (1.0 - smoothstep(0.12, 0.55, abs(b)));
+  float steps = mix(98.0, 46.0, distant) + 18.0 * skim;
   float metric = localScale();
-  float cellScale = sqrt(metric);
-  float nearStride = mix(0.00018 / cellScale, 0.00037, 1.0 - nearWeight) + 0.00086 * distant;
+  float mistScale = sqrt(metric);
+  float nearStride = mix(0.00016 / mistScale, 0.00037, 1.0 - nearWeight) + 0.00086 * distant;
   // Resolve the lighting of a whole cloud field as its footprint shrinks.
   // The regional colour is reflected by the same banks, not a second disk
   // added behind them. Broad indirect light keeps the storm lanes visible.
@@ -438,11 +440,11 @@ export function giantFunctions(gpu) {
   // stride doesn't lock neighbouring rays into the same depth slices.
   float shiftGrid = fract(jitter * 2.0) - 0.5;
   float advance = nearStride * (1.0 + 1.04 * shiftGrid);
-  for (int i = 0; i < 101; i++) {
+  for (int i = 0; i < 118; i++) {
     float indexF = float(i);
     float segment = min(span - previous, advance);
     float endT = previous + segment;
-    float stagger = mix(0.61, 0.94, smoothstep(0.00018, 0.00064, segment));
+    float stagger = mix(0.54, 0.85, smoothstep(0.00018, 0.00064, segment));
     float phaseJitter = fract(jitter + indexF * 0.618034) - 0.5;
     float u = previous + segment * (0.5 + stagger * phaseJitter);
     float t = entry + u;
@@ -511,21 +513,29 @@ export function giantFunctions(gpu) {
       clearance = smoothstep(0.65, 5.85, -body);
       float closeUp = 1.0 - smoothstep(0.015, 0.10, t);
       if (body > -2.1) {
-        vec4 lobes = field(p * (64.0 * cellScale) + shift + vec3(bank.w * 0.15));
-        vec4 erosion = field(p.yzx * (218.0 * cellScale) + lobes.rab * 0.22 + shift.zxy);
+        vec4 lobes = field(p * 64.0 + shift + vec3(bank.w * 0.15));
+        vec4 erosion = field(p.yzx * 218.0 + lobes.rab * 0.22 + shift.zxy);
+        // A footprint can span several wisps on a grazing ray. Fade the
+        // highest octave before its phase becomes screen-space noise.
+        float footprint = max(segment, 0.0011 * t);
+        float fineWeight = closeUp * (1.0 - smoothstep(0.00027, 0.00115, footprint));
         float micro = 0.0;
-        if (closeUp > 0.0) {
-          vec4 fine = field(p.zxy * (747.0 * metric) + erosion.bgr * 0.23 + shift);
-          micro = closeUp * (fine.g + fine.r - 1.0);
+        if (fineWeight > 0.0) {
+          vec4 fine = field(p.zxy * 747.0 + erosion.bgr * 0.23 + shift);
+          micro = fineWeight * (fine.g + fine.r - 1.0);
+          float resolved = 1.0 - smoothstep(0.00014, 0.00055, footprint * mistScale);
+          if (resolved > 0.0) {
+            vec4 flecks = field(p.yzx * (891.0 * mistScale) + fine.grb * 0.19 + shift.yzx);
+            micro += 0.46 * resolved * (flecks.r + flecks.g - 1.0);
+          }
         }
         // A cell smaller than the ray step changes too fast for a single
         // sample. Integrate its mean and widen the edge by its lost variance.
-        float footprint = max(segment, 0.0011 * t) * cellScale;
         float detail = 1.0 - smoothstep(0.00036, 0.0026, footprint);
         float envelope = 1.0 - smoothstep(0.00135, 0.0065, footprint);
         float grain = (lobes.r - 0.5) * 2.8 + (lobes.g - 0.52) * 1.28
           + ((erosion.r - 0.52) * 1.55 + (erosion.g - 0.48) * 0.88) * (0.39 + 0.61 * detail)
-          + micro * (0.21 + 0.59 * detail);
+          + micro * (0.21 + 0.76 * detail);
         // Fold back the margin into rounded heads instead of stamping a
         // bright flat outline on every noisy sample. Preserve the dense core.
         float scallop = smoothstep(0.21, 0.77, lobes.a + 0.44 * (lobes.r - 0.5));
@@ -559,6 +569,11 @@ export function giantFunctions(gpu) {
           dye = mix(dye, head, 0.64 * crest);
           vec3 ambient = mix(vec3(0.018, 0.032, 0.071), vec3(0.083, 0.135, 0.254), openness);
           float exposed = 1.0 - smoothstep(-0.2, 1.7, signedEdge);
+          // Diffuse skylight reaches the protruding heads even when a
+          // neighbouring tower occludes the star. Keep recesses cool.
+          float face = closeUp * exposed * clamp(0.75 * grain + micro, -0.75, 0.85);
+          ambient *= 1.0 + 0.54 * face;
+          direct *= 1.0 + 0.31 * face;
           float powder = 1.0 - (0.46 - 0.26 * forward) * exp(-2.2 * vapor);
           vec3 silver = (0.058 + 0.49 * forward * forward) * exposed * head;
           local = 0.007 * hazeColor + (1.0 - inner) * (flux * ambient * (vec3(0.45) + 0.63 * dye)
@@ -579,11 +594,12 @@ export function giantFunctions(gpu) {
           local += hazeColor * (0.008 + 0.013 * bounce) * (1.0 - regional) + discharge(p, grain);
           // Nearby condensate changes the visible free path as we enter
           // a tower. Remain in the body frame even when flying backwards.
-          if (t < 0.009 && signedEdge > -0.32) {
+          float mistRange = t * mistScale;
+          if (mistRange < 0.009 && signedEdge > -0.32) {
             // Advected condensate strands open sight lines through a
             // dense bank. Cooler cores occlude light from the billows
             // behind them. Resolve broad forms before fine erosion.
-            float mist = (1.0 - smoothstep(0.0012, 0.009, t)) * smoothstep(-0.32, 0.35, signedEdge);
+            float mist = (1.0 - smoothstep(0.0012, 0.009, mistRange)) * smoothstep(-0.32, 0.35, signedEdge);
             vec3 wind = vec3(-p.z, 0.0, p.x) * (0.00037 * air.w * h);
             vec3 scale = vec3(191.0, 296.0, 178.0);
             vec3 coord = (p - wind) * metric * scale + shift
@@ -593,7 +609,7 @@ export function giantFunctions(gpu) {
             float fleck = smoothstep(-0.15, 0.31, mass + 0.27 * micro);
             float opening = 1.0 - fleck;
             float curl = 4.0 * opening * fleck;
-            float path = smoothstep(0.0, 0.0027, t);
+            float path = smoothstep(0.0, 0.0027, mistRange);
             vapor *= mix(1.0, (0.035 + 1.28 * fleck) * (0.07 + 0.93 * path), mist);
             float folds = smoothstep(-0.33, 0.39, (lobes.a - 0.5) * 1.8 + (fold.r - 0.5) * 1.3);
             // A short optical path within the same moving fold, below
@@ -633,7 +649,7 @@ export function giantFunctions(gpu) {
       local = (local * vapor * (1.0 - basal) + emissive * (cold + discharge(p, thin.r - 0.5))) / max(0.00001, total);
       vapor = total;
     }
-    vapor *= mix(1.0, metric, 1.0 - smoothstep(0.001, 0.009, t * cellScale));
+    vapor *= mix(1.0, mistScale, 1.0 - smoothstep(0.001, 0.009, t * mistScale));
     float density = vapor + haze + lowerHaze + ice;
     vec3 underLight = mix(0.022 * hazeColor, reflected, unresolved);
     vec3 source = (scattering * haze + underLight * lowerHaze
@@ -655,8 +671,9 @@ export function giantFunctions(gpu) {
     // growth in gaps where the next column could be just out of reach.
     float empty = max(smoothstep(8.0, 17.0, h - air.x), air.y * smoothstep(-8.0, -0.5, h - air.x));
     float flight = smoothstep(0.0015, 0.009, t);
-    float budget = min(0.00165, endT * 0.014);
+    float budget = min(0.00165, endT * 0.014) + nearWeight * 0.00010 * flight;
     float stride = nearStride + budget + flight * ((0.00073 + 0.0014 * distant) * clearance + 0.00150 * empty);
+    stride *= 1.0 - 0.32 * skim * (1.0 - clearance) * flight;
     stride = mix(stride, 0.00041 + 0.00063 * flight, basal);
     // Reserve the tail of the budget for the long path above the
     // horizon. The steep final ramp always traverses the whole chord.

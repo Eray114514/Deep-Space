@@ -136,7 +136,10 @@ export function updateGiantVolume(giant, eye) {
     return;
   }
   const mesh = prepareGiantVolume(giant);
-  mesh.renderOrder = inside ? 4 : 1;
+  // The proxy tests depth but cannot write one depth for the whole column.
+  // Composite after satellite atmospheres (1) and clouds (2), before the
+  // near ring arc (3). A foreground moon still owns its opaque depth.
+  mesh.renderOrder = inside ? 4 : 2.5;
   mesh.visible = true;
   mesh.position.copy(eye);
   const u = mesh.material.uniforms;

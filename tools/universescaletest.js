@@ -4,7 +4,7 @@ import { BodyFrame, generateSystemSpec } from '../src/astronomy.js';
 import { Universe } from '../src/galaxy.js';
 import { CELL, GalaxyCatalog, HOME_SYSTEM_ID } from '../src/galaxy-layout.js';
 import { applySystemBodyTuning, getGalaxyConfig, resolveBodyTuning } from '../src/world-config.js';
-import { projectSystemScale, lightFadeEnd, DISK_FADE_WIDTH, arrivalRadius, inBodyEncounter } from '../src/universe-scale.js';
+import { projectSystemScale, lightFadeEnd, DISK_FADE_WIDTH, arrivalRadius, frameGiantArrival, inBodyEncounter } from '../src/universe-scale.js';
 import { DRIVE, planGiantTransit } from '../src/flight-drive.js';
 import { PORTS } from '../src/station/registry.js';
 import { auditScale, candidate } from './universe-scale-audit.js';
@@ -52,7 +52,21 @@ const frame = { spec: { radius: giant.R, type: giant.type }, position: origin };
 const system = { frames: new Map([['planet-7', frame]]) };
 assert.ok(inBodyEncounter(system, origin.clone().addScalar(2 * giant.R)));
 assert.ok(!inBodyEncounter(system, origin.clone().addScalar(5 * giant.R)));
-close(arrivalRadius(giant.type, giant.R, 3.1), giant.R + 850000);
+for (const type of ['gasGiant', 'iceGiant']) {
+  const distance = arrivalRadius(type, giant.R, 3.1);
+  close(distance, arrivalRadius(type, giant.R, 1.68));
+  const fraction = Math.tan(Math.asin(giant.R / distance)) / Math.tan(26 * Math.PI / 180);
+  assert.ok(fraction > .8 && fraction < .89);
+  for (const axialTilt of [-.84, 0, .35, 1.1]) {
+    const pole = new Vector3(-Math.sin(axialTilt), Math.cos(axialTilt), 0);
+    for (const dot of [-1, -.2, 0, .1, .9]) {
+      const eye = new Vector3(0, 0, Math.sqrt(1 - dot * dot)).addScaledVector(pole, dot);
+      frameGiantArrival(eye, { type, axialTilt });
+      close(eye.length(), 1);
+      assert.ok(Math.abs(eye.dot(pole)) > .35);
+    }
+  }
+}
 close(arrivalRadius('lush', 1200000, 3.1), 3720000);
 
 // At this phase the neighbouring star wins even at the ice giant's
