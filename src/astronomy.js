@@ -1,3 +1,4 @@
+import { classifySurface } from './surface-climate.js';
 import { evolveSystem } from './planet-evolution.js';
 import * as THREE from 'three';
 import { makeRng, strHash32 } from './rng.js';
@@ -107,15 +108,16 @@ export function orientationAt(body, timeHours, out = new THREE.Quaternion()) {
   return out.copy(tilt).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle));
 }
 
-function bodyClimate(equilibriumK, rand, isHome, au, snowLine) {
-  if (isHome) return 'lush';
-  if (equilibriumK > 620) return 'lava';
-  if (equilibriumK > 350) return rand() < 0.55 ? 'desert' : 'barren';
-  if (equilibriumK > 235 && equilibriumK < 330) {
-    const r = rand(); return r < 0.32 ? 'lush' : r < 0.55 ? 'ocean' : r < 0.78 ? 'desert' : 'toxic';
+// Keep the original catalogue's draw count and giant lanes. The solid
+// bodies receive an accretion draw, not a pre-assigned surface biome.
+function accretionSlot(k, rand, home, au, snowLine) {
+  if (home) return { volatileDraw: .16 };
+  if (k > 620) return { volatileDraw: 0 };
+  if (k > 350 || (k > 235 && k < 330)) return { volatileDraw: rand() };
+  if (au > snowLine * .82 && rand() < .36) {
+    return { envelope: rand() < .66 ? 'gasGiant' : 'iceGiant', volatileDraw: 1 };
   }
-  if (au > snowLine * 0.82 && rand() < 0.36) return rand() < 0.66 ? 'gasGiant' : 'iceGiant';
-  return equilibriumK < 190 ? 'ice' : (rand() < 0.55 ? 'barren' : 'ice');
+  return { volatileDraw: k < 190 ? 1 : rand() };
 }
 
 export function generateStellarSpec(seed, starCell, systemName = '') {
@@ -282,7 +284,10 @@ export function derivePlanetaryEnvironment(body) {
   const pressureSupport = giant
     ? 1
     : smoothstep(-2.7, -0.15, Math.log10(Math.max(pressureBar || 0, 0.00001)));
-  const cloudChance = clamp((CLOUD_CHANCE[body.type] ?? 0.08) * pressureSupport, 0, 1);
+  const wet = body.formation?.climate;
+  const moisture = wet && (body.type === 'lush' || body.type === 'ocean')
+    ? clamp(.68 + .62 * wet.rain + .12 * (wet.sea?.coverage ?? 0), .72, 1.15) : 1;
+  const cloudChance = clamp((CLOUD_CHANCE[body.type] ?? 0.08) * pressureSupport * moisture, 0, 1);
   const hasClouds = giant || rand() < cloudChance;
   const coverage = hasClouds
     ? clamp((giant ? 0.66 : 0.18) + rand() * (giant ? 0.18 : 0.55) * (0.55 + pressureSupport * 0.45), 0, 0.85)
@@ -400,9 +405,9 @@ export function generateSystemSpec(seed, starCell) {
   for (let i = 0; i < bodyCount; i++) {
     au *= i === 0 ? 1 : 1.42 + rand() * 0.34;
     const equilibriumK = 278 * Math.pow(totalLuminosity, 0.25) / Math.sqrt(au);
-    let type = bodyClimate(equilibriumK, rand, isHome && i === 0, au, snowLine);
-    if (isHome && i === 0) type = 'lush';
-    const giant = type === 'gasGiant' || type === 'iceGiant';
+    const slot = accretionSlot(equilibriumK, rand, isHome && i === 0, au, snowLine);
+    const type = slot.envelope ?? 'solid';
+    const giant = !!slot.envelope;
     const seedBody = `${seed}:p:${id}:${i}`;
     const bodyRand = makeRng(seedBody);
     const radius = seedPlanetRadius(type, bodyRand());
@@ -426,6 +431,7 @@ export function generateSystemSpec(seed, starCell) {
       tidallyLocked, isMoon: false, systemFormation, rand: bodyRand,
     });
     formation.equilibriumK = equilibriumK;
+    formation.volatileDraw = slot.volatileDraw;
     const spec = {
       bodyId, parentId: null, host: starCount === 2 ? 'AB' : 'A', seed: seedBody,
       name: n.displayName, properName: n.zh, latinName: n.latin, nameSourceCategory: n.sourceCategory,
@@ -448,13 +454,15 @@ export function generateSystemSpec(seed, starCell) {
       const moonOrbitRadius = radius * (3.2 + m * 1.55 + rand() * 1.15);
       const moonPeriod = 34 + Math.pow(moonOrbitRadius / Math.max(radius, 1), 1.5) * 9;
       const mn = names.moons[moonNameIndex++ % names.moons.length];
-      const moonType = equilibriumK < 215 ? 'ice' : (rand() < 0.58 ? 'barren' : 'exotic');
+      const volatileDraw = equilibriumK < 215 ? 1 : rand();
+      const moonType = 'solid';
       const moonMassEarth = 0.01 + rand() * 0.12;
       const moonFormation = deriveFormationProfile({
         type: moonType, equilibriumK, massEarth: moonMassEarth,
         tidallyLocked: true, isMoon: true, systemFormation, rand: moonRng,
       });
       moonFormation.equilibriumK = equilibriumK;
+      moonFormation.volatileDraw = volatileDraw;
       const moonSpec = {
         bodyId: `${bodyId}-moon-${m}`, parentId: bodyId, host: bodyId, seed: moonSeed,
         name: mn.displayName, properName: mn.zh, latinName: mn.latin, nameSourceCategory: mn.sourceCategory,
@@ -474,15 +482,14 @@ export function generateSystemSpec(seed, starCell) {
   }
   const inventory = evolveSystem(bodies, stellar, diskMass, snowLine);
   for (const body of bodies) {
-    const f = body.formation;
-    if (body.isMoon) {
-      // A low stellar temperature alone cannot make a rock an ice world.
-      const surface = (f.heat.tides > 8 && f.frost < .2) || f.effectiveK > 620 ? 'lava'
-        : f.frost > .37 ? 'ice'
-        : f.effectiveK > 185 && f.effectiveK < 330 && f.retention > .42 && f.metal > .29
-          ? 'exotic' : 'barren';
-      if (surface !== body.type) body.atmosphere = atmosphereFor(surface, makeRng(body.seed + ':gas:1'));
-      body.type = surface;
+    if (body.landable) {
+      body.type = classifySurface(body, isHome && body.bodyId === 'planet-0');
+      body.atmosphere = atmosphereFor(body.type, makeRng(body.seed + ':gas:1'));
+      if (body.type === 'lush' || body.type === 'ocean') {
+        const c = body.formation.climate;
+        body.atmosphere.pressureBar = c.pressureBar;
+        body.atmosphere.greenhouseK = c.meanK - body.formation.effectiveK;
+      }
     }
     attachPlanetaryEnvironment(body);
   }

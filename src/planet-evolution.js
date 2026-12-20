@@ -103,7 +103,10 @@ function evolve(body, parent, disk) {
     climateBands: !parent && body.tidallyLocked ? 'day-night' : effectiveK < 220 ? 'polar'
       : effectiveK > 430 ? 'hot' : 'temperate',
   });
-  const retained = unit(f.delivery * f.retention + f.ice * 1.6);
+  // Rock delivery and retained volatiles have separate histories. Near
+  // the snow line, retention can vary between otherwise similar orbits.
+  const delivered = blend(.32 + .95*f.volatileDraw, .038, smoothstep(.49, .65, f.volatileDraw));
+  const retained = unit((delivered + .18*f.delivery) * f.retention + .7*f.ice);
   f.waterInventory = retained * (1 - smoothstep(290, 475, effectiveK));
   f.erosion = unit(.12 + f.waterInventory * (.72 - .58 * freeze) + f.ageGyr * .011);
   f.impactRetention = unit((.37 + f.impactRate) * (1 - .78 * recycling) * (1 - .42 * f.erosion));
