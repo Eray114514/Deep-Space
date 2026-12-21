@@ -19,13 +19,23 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   textureStore(result, id.xy, vec4f(d));
 }`;
 
+// Clouds, rigid meshes and vegetation reduce different depth images but
+// run the same two shaders. Share only immutable pipelines on one device.
+const pipelines = new WeakMap();
+
 export class OcclusionDepth {
   constructor(device, label, levels = 4) {
     this.device = device;
     this.label = label;
     this.levelCount = levels;
-    this.pipelines = (levels > 1 ? [true, false] : [true]).map(first => device.createComputePipeline({ label: label + ' occlusion reduction',
-      layout: 'auto', compute: { module: device.createShaderModule({ code: reduction(first) }), entryPoint: 'main' } }));
+    let shared = pipelines.get(device);
+    if (!shared) pipelines.set(device, shared = []);
+    const count = levels > 1 ? 2 : 1;
+    for (let i = shared.length; i < count; i++) {
+      shared.push(device.createComputePipeline({ label: i ? 'occlusion reduction' : 'occlusion depth input',
+        layout: 'auto', compute: { module: device.createShaderModule({ code: reduction(i === 0) }), entryPoint: 'main' } }));
+    }
+    this.pipelines = shared;
   }
 
   build(encoder, depth) {

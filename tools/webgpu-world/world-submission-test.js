@@ -29,6 +29,40 @@ async function run() {
   const { portStandardMaterial } = await import('/src/webgpu/world/standard-wgsl.js');
   const renderer = new T.WebGPURenderer({ reversedDepthBuffer: true });
   await renderer.init();
+  // The small cloud volume should compile one pipeline per approach
+  // frame. A camera cut during compilation still renders all three stages.
+  {
+    const { CloudLightVolume } = await import('/src/webgpu/post/cloud/cloud-light-volume.js');
+    const eye = new T.Vector3(0, 0, 1400000);
+    const grid = Object.create(CloudLightVolume.prototype);
+    const prepared = [], drawn = [];
+    Object.assign(grid, { size: 48, nextPipeline: 0, center: new T.Vector3(), targets: [0, 1, 2],
+      uniforms: {
+        uCameraLocal: { value: eye }, uSunDirection0: { value: new T.Vector3(0, 0, 1) },
+        uShellDepth: { value: 10000 }, uShellTop: { value: 1010000 }, uShellBase: { value: 1000000 },
+        uCloudMat: { value: new T.Matrix3() }, uLightOrigin: { value: new T.Vector4() },
+        tCloudLight: {}, tCloudField: {},
+      },
+      passes: [0, 1, 2].map(i => ({
+        prewarmAsync(format) {
+          if (format !== 'rgba8unorm') throw Error('Wrong cloud grid format');
+          prepared.push(i);
+          return i === 1 ? Promise.reject(Error('Simulated compiler failure')) : new Promise(() => {});
+        },
+        render(target) { drawn.push(target); },
+      })),
+    });
+    grid.render();
+    if (prepared.length || drawn.length) throw Error('Cloud compilation at startup distance');
+    eye.z = 1050000;
+    for (let i = 0; i < 4; i++) {
+      grid.render();
+      if (prepared.length !== Math.min(i + 1, 3) || drawn.length) throw Error('Cloud pipeline burst');
+    }
+    eye.z = 1005000;
+    grid.render();
+    if (drawn.join() !== '0,1,2') throw Error('Skipped cloud lighting on first visible frame');
+  }
   const { ThermalVolume } = await import('/src/webgpu/post/cloud/thermal-volume.js');
   const volume = Object.create(ThermalVolume.prototype);
   const uniforms = Object.fromEntries(['tCloudLight', 'tCloudField', 'tThermalFar', 'tThermalFill',
