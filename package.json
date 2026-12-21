@@ -26,6 +26,7 @@
     "test:terrain": "node tools/sanity.js",
     "test:engine:imports": "node tools/three-importtest.js",
     "test:engine:arrival": "node tools/engine-arrivaltest.js",
+    "test:engine:cadence": "node tools/flight-cadencetest.js",
     "test:smoke": "node tools/browsertest.js",
     "test:photo": "node tools/photomodetest.js",
     "test:flight-photo": "node tools/flightshottest.js",
