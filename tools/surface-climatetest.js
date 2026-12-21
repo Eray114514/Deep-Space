@@ -4,6 +4,24 @@ import { Planet } from '../src/planet.js';
 import { TerrainHeightField } from '../src/terrain-height-field.js';
 import { classifySurface, climateAt, fillBasins } from '../src/surface-climate.js';
 import { census, fixtures } from './planet-census.js';
+import { deform } from '../src/crust.js';
+
+// A depth tile in a deep ocean needs the surviving seamount, but no
+// continental noise. Only the vent's own roughness may be sampled.
+{
+  const vent = { x: 1, y: 0, z: 0, age: 0, extent: .01, peak: 1000 };
+  let samples = 0;
+  const field = { hasLiquid: true, contAmp: 1000, crust: { domain: 4, strike: 17, vents: [vent] },
+    nD: { noise() { samples++; return 0; } } };
+  const result = {};
+  deform(field, 1, 0, 0, -1000, Infinity, result);
+  assert.equal(samples, 1);
+  assert.equal(result.rise, 620);
+  assert.equal(result.flow, 1);
+  deform(field, 0, 0, 1, -1000, Infinity, result);
+  assert.equal(samples, 1);
+  assert.deepEqual(result, { rise: 0, fold: 0, scarp: 0, flow: 0 });
+}
 
 for (const beds of [[1], [1, 1, 2, 4], [-1, -.5, .1, .6, .69]]) {
   for (const volume of [0, .04, .5, 1, 8]) {
