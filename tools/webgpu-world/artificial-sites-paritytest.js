@@ -15,14 +15,14 @@
 //   noenv  as dry with envMap removed: the WebGL program without USE_ENVMAP
 //   puddle-noenv  puddle without envMap (separates the translation from the
 //          two backends' PMREM generators, which differ slightly)
-//   synthenv  puddle with a synthetic CubeUV env map (same half-float texels
-//          on both backends, 1024 high like the game's PMREM): checks the
-//          cubeUV addressing and mip blend independently of the generators
+//   synthenv  puddle with the same half-float PMREM on both backends. Checks
+//          cube addressing and mip blending independently of the generators
 // The rain uniforms are the patch's shared RAIN_WET_UNIFORMS; the game writes
 // them every frame, so the selector (run right before each render) sets them.
 // `capture` saves the compiled WebGL program instead (translation source).
 import { mkdir, writeFile } from 'node:fs/promises';
 import { runWorldParity, report } from './world-parity.js';
+import { makeSynthEnv } from './synthetic-pmrem.js';
 import { startServer } from '../server.js';
 import { launchHardwareBrowser, resolveSystemChromePath } from '../browser.js';
 import { preprocessGLSL } from './glsl-preprocess.js';
@@ -57,19 +57,7 @@ const view = (distance, { noEnv = false, synthEnv = false } = {}) => `(async () 
   place(side);
   ${noEnv ? `g.traverse((o) => { if (o.isMesh && String(o.material.customProgramCacheKey?.()).endsWith(':rainwet-v1')) { o.material.envMap = null; o.material.needsUpdate = true; } });` : ''}
   ${synthEnv ? `{
-    const W = 768, H = 1024, half = new Uint16Array(W * H * 4);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const k = (y * W + x) * 4;
-      half[k] = T.DataUtils.toHalfFloat(0.5 + 0.5 * Math.sin(x * 0.37 + y * 0.11));
-      half[k + 1] = T.DataUtils.toHalfFloat(0.5 + 0.5 * Math.sin(x * 0.13 - y * 0.29));
-      half[k + 2] = T.DataUtils.toHalfFloat(((x * 7 + y * 13) % 97) / 97);
-      half[k + 3] = T.DataUtils.toHalfFloat(1);
-    }
-    const env = new T.DataTexture(half, W, H, T.RGBAFormat, T.HalfFloatType);
-    env.name = 'artificial-synth-cubeuv';
-    env.mapping = T.CubeUVReflectionMapping;
-    env.minFilter = T.LinearFilter; env.magFilter = T.LinearFilter; env.generateMipmaps = false;
-    env.needsUpdate = true;
+    const env = (${makeSynthEnv})(T);
     g.traverse((o) => { if (o.isMesh && String(o.material.customProgramCacheKey?.()).endsWith(':rainwet-v1')) { o.material.envMap = env; o.material.needsUpdate = true; } });
   }` : ''}
   await sleep(3000);

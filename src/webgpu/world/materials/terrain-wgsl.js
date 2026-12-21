@@ -1989,7 +1989,7 @@ ${GRID_MORPH}
   material.metalness = metalnessFactor;
   let dxy = max(abs(dpdx(nonPerturbedNormal)), abs(dpdy(nonPerturbedNormal)));
   let geometryRoughness = max(max(dxy.x, dxy.y), dxy.z);
-  material.roughness = max(roughnessFactor, 0.0525); material.roughness += geometryRoughness;
+  material.roughness = max(roughnessFactor, 0.045); material.roughness += geometryRoughness;
   // Filter the GGX alpha squared, including unresolved slope variation
   // inside the material footprint and resolved scan-normal changes.
   let dnX = dpdx(normal - nonPerturbedNormal);

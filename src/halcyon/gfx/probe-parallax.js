@@ -29,9 +29,19 @@ export const PROBE_ZONES = {
 const vec = (v) => `vec3(${v.map((x) => Number(x).toFixed(3)).join(', ')})`;
 
 function chunk(zone) {
+  // Keep three's lobe directions and anisotropy helpers. In r188 the
+  // latter are also used by lights_fragment_begin outside USE_ENVMAP.
+  const physical = THREE.ShaderChunk.envmap_physical_pars_fragment
+    .replace('envMapRotation * worldNormal', 'probeCubeDir(probeLocalDir(worldNormal))')
+    .replace(/vec4 envMapColor = textureLod\( envMap, envMapRotation \* (reflectVec|retroVec), roughnessToMip\( roughness \) \);\s*return envMapColor.rgb \* envMapIntensity;/g,
+      'return probeRadiance($1, roughness);');
+  if (!physical.includes('probeRadiance(reflectVec') || physical.includes('envMapRotation')) {
+    throw new Error('HALCYON probe lookup no longer matches the physical environment shader');
+  }
   return /* glsl */`
-#ifdef USE_ENVMAP
+#if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
   uniform mat4 uWorldToShip;
+  uniform float uProbeCubeX;
   uniform vec3 uProbeSky;
   uniform vec3 uProbePlanet;
   uniform vec3 uProbePlanetDir;
@@ -39,6 +49,9 @@ function chunk(zone) {
   varying vec3 vProbeWorld;
 
   vec3 probeLocalDir(vec3 worldDir) { return normalize(mat3(uWorldToShip) * worldDir); }
+  // Keep the ray and wall hit in ship space. Only the texture address
+  // depends on whether this cube came from files or a WebGL render target.
+  vec3 probeCubeDir(vec3 dir) { return vec3(dir.x * uProbeCubeX, dir.yz); }
 
   // Ship-space direction from the probe centre to where the ray leaves the box.
   vec3 probeBoxed(vec3 dirShip, out vec3 hit) {
@@ -67,47 +80,18 @@ function chunk(zone) {
     return mix(uProbeSky, uProbePlanet, smoothstep(uProbePlanetCos - soft, uProbePlanetCos + soft, toPlanet));
   }
 
-  vec3 getIBLIrradiance(const in vec3 normal) {
-    #ifdef ENVMAP_TYPE_CUBE_UV
-      vec3 worldNormal = transformNormalByInverseViewMatrix(normal, viewMatrix);
-      vec4 envMapColor = textureCubeUV(envMap, probeLocalDir(worldNormal), 1.0);
-      return PI * envMapColor.rgb * envMapIntensity;
-    #else
-      return vec3(0.0);
-    #endif
+  vec3 probeRadiance(vec3 worldDir, float roughness) {
+    vec3 shipDir = probeLocalDir(worldDir);
+    vec3 hit;
+    vec3 boxed = probeBoxed(shipDir, hit);
+    // Blurry lobes integrate over most of the room; parallax matters less.
+    vec3 sampleDir = normalize(mix(boxed, shipDir, roughness * roughness));
+    vec3 room = textureLod(envMap, probeCubeDir(sampleDir), roughnessToMip(roughness)).rgb * envMapIntensity;
+    float outside = probeOutside(sampleDir) * (1.0 - roughness * 0.6);
+    return room * (1.0 - 0.85 * outside) + probeExterior(worldDir, roughness) * outside;
   }
-
-  vec3 getIBLRadiance(const in vec3 viewDir, const in vec3 normal, const in float roughness) {
-    #ifdef ENVMAP_TYPE_CUBE_UV
-      vec3 reflectVec = reflect(-viewDir, normal);
-      reflectVec = normalize(mix(reflectVec, normal, pow4(roughness)));
-      vec3 worldDir = transformDirectionByInverseViewMatrix(reflectVec, viewMatrix);
-      vec3 shipDir = probeLocalDir(worldDir);
-      vec3 hit;
-      vec3 boxed = probeBoxed(shipDir, hit);
-      // Blurry lobes integrate over most of the room; parallax matters less.
-      vec3 sampleDir = normalize(mix(boxed, shipDir, roughness * roughness));
-      vec3 room = textureCubeUV(envMap, sampleDir, roughness).rgb * envMapIntensity;
-      float outside = probeOutside(sampleDir) * (1.0 - roughness * 0.6);
-      return room * (1.0 - 0.85 * outside) + probeExterior(worldDir, roughness) * outside;
-    #else
-      return vec3(0.0);
-    #endif
-  }
-
-  #ifdef USE_ANISOTROPY
-    vec3 getIBLAnisotropyRadiance(const in vec3 viewDir, const in vec3 normal, const in float roughness, const in vec3 bitangent, const in float anisotropy) {
-      #ifdef ENVMAP_TYPE_CUBE_UV
-        vec3 bentNormal = cross(bitangent, viewDir);
-        bentNormal = normalize(cross(bentNormal, bitangent));
-        bentNormal = normalize(mix(bentNormal, normal, pow2(pow2(1.0 - anisotropy * (1.0 - roughness)))));
-        return getIBLRadiance(viewDir, bentNormal, roughness);
-      #else
-        return vec3(0.0);
-      #endif
-    }
-  #endif
 #endif
+${physical}
 `;
 }
 
@@ -121,6 +105,11 @@ export function applyProbeParallax(material, zoneName) {
   material.onBeforeCompile = (shader, renderer) => {
     beforeCompile?.(shader, renderer);
     shader.uniforms.uWorldToShip = probeFrame.uWorldToShip;
+    const env = shader.uniforms.envMap;
+    shader.uniforms.uProbeCubeX = { get value() {
+      const map = env?.value ?? material.envMap;
+      return map?.isCubeTexture && !map.isRenderTargetTexture ? -1 : 1;
+    } };
     shader.uniforms.uProbeSky = shipAmbient.uShipWinSky;
     shader.uniforms.uProbePlanet = shipAmbient.uShipPlanetColor;
     shader.uniforms.uProbePlanetDir = shipAmbient.uShipPlanetDirWorld;
@@ -138,7 +127,7 @@ export function applyProbeParallax(material, zoneName) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <envmap_physical_pars_fragment>', chunk(zone));
   };
-  material.customProgramCacheKey = () => `${cacheKey?.() || material.type}|probe-parallax-2-${zoneName}`;
+  material.customProgramCacheKey = () => `${cacheKey?.() || material.type}|probe-parallax-3-${zoneName}`;
   material.userData.probeParallax = zoneName;
   material.needsUpdate = true;
   return material;

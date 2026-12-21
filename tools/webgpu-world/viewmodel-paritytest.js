@@ -17,32 +17,10 @@
 //   kit-scope-display    viewmodel-kit.js buildMagnifiedScopeDisplay (ADS live tScope + hip dark tube)
 //   tactical-laser       viewmodels.js buildTacticalLaser (crossed additive beam)
 import { runWorldParity, report } from './world-parity.js';
+import { makeSynthEnv } from './synthetic-pmrem.js';
 
 const DETERMINISTIC_ENV_SRC = `
-function makeDeterministicCubeUV(T) {
-  const W = 768, H = 1024, half = new Uint16Array(W * H * 4);
-  for (let y = 0; y < H; y++) {
-    const v = y / H;
-    for (let x = 0; x < W; x++) {
-      const u = x / W;
-      const k = (y * W + x) * 4;
-      const sky = 0.5 + 0.5 * Math.sin(u * 6.283185 + v * 3.141593);
-      const sun = Math.pow(Math.max(0, 0.5 + 0.5 * Math.cos(u * 12.56637 - v * 6.283185)), 4);
-      half[k] = T.DataUtils.toHalfFloat(0.24 + 0.42 * sky + 0.55 * sun);
-      half[k + 1] = T.DataUtils.toHalfFloat(0.28 + 0.40 * (0.5 + 0.5 * Math.cos(u * 9.42478 + v * 6.283185)) + 0.35 * sun);
-      half[k + 2] = T.DataUtils.toHalfFloat(0.32 + 0.46 * (1 - v) + 0.18 * sun);
-      half[k + 3] = T.DataUtils.toHalfFloat(1);
-    }
-  }
-  const env = new T.DataTexture(half, W, H, T.RGBAFormat, T.HalfFloatType);
-  env.name = 'vm-synth-cubeuv';
-  env.mapping = T.CubeUVReflectionMapping;
-  env.minFilter = T.LinearFilter;
-  env.magFilter = T.LinearFilter;
-  env.generateMipmaps = false;
-  env.needsUpdate = true;
-  return env;
-}
+${makeSynthEnv}
 
 function makeDeterministicMaps(T) {
   const S = 128;
@@ -142,7 +120,7 @@ function pac9BodyView(wet) {
   await outpostView(true);
   ${DETERMINISTIC_ENV_SRC}
   const { scene, surfaceWeapons } = NMS._internals;
-  const env = makeDeterministicCubeUV(T);
+  const env = makeSynthEnv(T);
   const pac9 = surfaceWeapons.ensureModel(0);
   pac9.group.visible = true;
   surfaceWeapons.rig.visible = true;
@@ -304,7 +282,7 @@ function kitDetailView(wet) {
   if (old) camera.remove(old);
   const group = new T.Group();
   group.name = '__g13_kit_detail';
-  const env = makeDeterministicCubeUV(T);
+  const env = makeSynthEnv(T);
   const maps = makeDeterministicMaps(T);
   const wetU = { value: ${wet} };
   // Outpost local-up (deterministic) so overhead rain beads form on top surfaces

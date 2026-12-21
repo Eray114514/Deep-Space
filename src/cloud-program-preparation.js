@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { compilePrograms } from './program-preparation.js';
 import { createCompileCamera } from './render-prewarm.js';
+import { pendingWorldMatrix as worldMatrix } from './pending-world-matrix.js';
 import { VOLUME_LAYER } from './render-layers.js';
 
 const cacheDefine = 'CLOUD_FAR_CACHE';
@@ -13,16 +14,6 @@ const diagnostic = error => ({ code: typeof error?.code === 'string' ? error.cod
   message: String(error?.message ?? error) });
 const attribute = value => [value.itemSize, value.normalized, value.gpuType, value.array?.constructor.name,
   Boolean(value.isInstancedBufferAttribute), value.meshPerAttribute];
-
-// Read the live transform chain without updating camera rigs or scene flags.
-function worldMatrix(object) {
-  const chain = [];
-  while (object && object.matrixWorldAutoUpdate !== false) { chain.push(object);object = object.parent; }
-  const matrix = object ? object.matrixWorld.clone() : new THREE.Matrix4();
-  for (const node of chain.reverse()) matrix.multiply(node.matrixAutoUpdate
-    ? new THREE.Matrix4().compose(node.position, node.quaternion, node.scale) : node.matrix);
-  return matrix;
-}
 
 // This manager submits the current closure and at most one optional future
 // program. The optional program never participates in the draw gate. It never

@@ -1,7 +1,7 @@
 // Line-for-line WGSL translation of the shared procedural surface material
 // patch (applySurfaceMaterialPatch in src/surface/materials.js, cache key
-// `sl2|*`): three r185's MeshStandardMaterial with PMREM environment map
-// (ENVMAP_TYPE_CUBE_UV), ORM packed AO/roughness/metalness, normal mapping
+// `sl2|*`): three r188's MeshStandardMaterial with PMREM environment map
+// (prefiltered cubemap), ORM packed AO/roughness/metalness, normal mapping
 // (tangent-space or triplanar), macro variation, grime, rain wetness/beads,
 // four tint modes (SL_TINT 0..3), distance-preserving wire alpha-cutout
 // (SL_ACUT), vertex colors, double-sided normals, and transparent glass.
@@ -33,7 +33,7 @@ import { worldMaterialPort } from '../../registry.js';
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
-import { ENVMAP_CUBE_UV_LAYOUT, ENVMAP_CUBE_UV_WGSL, envMapCubeUVUniforms } from './three-extra-chunks-wgsl.js';
+import { PMREM_LAYOUT, PMREM_WGSL, pmremUniforms } from './three-extra-chunks-wgsl.js';
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
@@ -55,7 +55,7 @@ const SURFACE_LAYOUT = [
   ['uSlMacro', 'vec4f'],
   ['uSlUv', 'vec3f'],
   ['uSlX', 'vec2f'],
-  ...ENVMAP_CUBE_UV_LAYOUT,
+  ...PMREM_LAYOUT,
 ];
 
 const variantCodeCache = new Map();
@@ -336,10 +336,10 @@ ${struct('SurfaceMaterialUniforms', SURFACE_LAYOUT)}
 @group(2) @binding(4) var ormMapSampler: sampler;
 @group(2) @binding(5) var normalMapTex: texture_2d<f32>;
 @group(2) @binding(6) var normalMapSampler: sampler;
-@group(2) @binding(7) var envMap: texture_2d<f32>;
+@group(2) @binding(7) var envMap: texture_cube<f32>;
 @group(2) @binding(8) var envMapSampler: sampler;
 
-${ENVMAP_CUBE_UV_WGSL}
+${PMREM_WGSL}
 ${slHelpers}
 ${triHelper}
 
@@ -407,7 +407,7 @@ ${fsNormalBlock}
   let dxy = max(abs(dpdx(nonPerturbedNormal)), abs(dpdy(nonPerturbedNormal)));
   let geometryRoughness = max(max(dxy.x, dxy.y), dxy.z);
   ${alphaTest ? 'if (alphaDiscard) { discard; }' : ''}
-  material.roughness = max(roughnessFactor, 0.0525);
+  material.roughness = max(roughnessFactor, 0.045);
   material.roughness += geometryRoughness;
   material.roughness = min(material.roughness, 1.0);
   material.specularColor = vec3f(0.04);
@@ -418,6 +418,7 @@ ${fsNormalBlock}
   let geometryNormal = normal;
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
   let geometryClearcoatNormal = vec3f(0.0);
+  material.dfg = dfgSample(vec2f(material.roughness, saturate(dot(geometryNormal, geometryViewDir))));
   var directLight: IncidentLight;
   for (var i = 0u; i < lights.numPointLights; i++) {
     let pointLight = lights.pointLights[i];
@@ -442,13 +443,11 @@ ${fsNormalBlock}
     irradiance += getHemisphereLightIrradiance(lights.hemisphereLights[i], geometryNormal);
   }
   var radiance = vec3f(0.0);
-  let clearcoatRadiance = vec3f(0.0);
   if (U.useEnvMap > 0.5) {
     iblIrradiance += getIBLIrradiance(geometryNormal);
     radiance += getIBLRadiance(geometryViewDir, geometryNormal, material.roughness);
   }
-  RE_IndirectDiffuse(irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
-  RE_IndirectSpecular(radiance, iblIrradiance, clearcoatRadiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
+  RE_Indirect(irradiance, iblIrradiance, radiance, geometryPosition, geometryNormal, geometryViewDir, geometryNormal, material, 1.0, &reflectedLight);
   let ambientOcclusion = (slORM.r - 1.0) * U.aoMapIntensity + 1.0;
   reflectedLight.indirectDiffuse *= ambientOcclusion;
   let dotNV = saturate(dot(geometryNormal, geometryViewDir));
@@ -500,7 +499,7 @@ export const portSurfaceMaterial = worldMaterialPort(function (material) {
   const emissive = new THREE.Color();
   const normalScale = new THREE.Vector2();
   const identityMat3 = new THREE.Matrix3();
-  const cubeUVEnvMap = () => (material.envMap?.mapping === THREE.CubeUVReflectionMapping ? material.envMap : null);
+  const pmrem = () => (material.envMap?.isPMREMTexture ? material.envMap : null);
   const sl = material.userData.sl;
 
   const uniforms = {
@@ -519,7 +518,7 @@ export const portSurfaceMaterial = worldMaterialPort(function (material) {
     },
     alphaTest: { get value() { return material.alphaTest; } },
     fog: { get value() { return material.fog ? 1 : 0; } },
-    useEnvMap: { get value() { return cubeUVEnvMap() ? 1 : 0; } },
+    useEnvMap: { get value() { return pmrem() ? 1 : 0; } },
     mapTransform: {
       get value() {
         const m = material.map;
@@ -544,8 +543,8 @@ export const portSurfaceMaterial = worldMaterialPort(function (material) {
     map: { get value() { return material.map; } },
     roughnessMap: { get value() { return material.roughnessMap; } },
     normalMap: { get value() { return material.normalMap; } },
-    envMap: { get value() { return cubeUVEnvMap(); } },
-    ...envMapCubeUVUniforms(material, cubeUVEnvMap),
+    envMap: { get value() { return pmrem(); } },
+    ...pmremUniforms(material, pmrem),
   };
 
   const attributes = [
@@ -567,7 +566,7 @@ export const portSurfaceMaterial = worldMaterialPort(function (material) {
       { binding: 1, uniform: 'map', kind: '2d', sampler: { binding: 2 } },
       { binding: 3, uniform: 'roughnessMap', kind: '2d', sampler: { binding: 4 } },
       { binding: 5, uniform: 'normalMap', kind: '2d', sampler: { binding: 6 } },
-      { binding: 7, uniform: 'envMap', kind: '2d', sampler: { binding: 8 } },
+      { binding: 7, uniform: 'envMap', kind: 'cube', sampler: { binding: 8 } },
     ],
     phase: variant.transparent ? 'transparent' : 'opaque',
     ...(variant.alphaTest ? { shadowEntry: 'fs_shadow' } : {}),

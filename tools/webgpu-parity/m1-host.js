@@ -1,13 +1,17 @@
 // M1 host self-test:
-//  1) Run cloudFieldWGSL through WgslPass on THREE.WebGPURenderer and compare
-//     against production cloudFieldGLSL on WebGL 2 (must match spike parity).
+//  1) Check WgslPass bindings and readback using shared weather inputs.
+//     The two renderers now model cloud density differently. Check actual
+//     cloud passes in lite-cloud-paritytest.js, not against the original spike.
 //  2) Verify 3D box-filter mipmap parity (GL gl.generateMipmap vs WgslPass).
 //  3) Verify MRT (count: 3), 2D RenderTarget mipmap generation, depth DataTexture
 //     upload (kind: 'depth'), and rendering to canvas (target = null).
 import * as THREE from 'three/webgpu';
 import { cloudFieldGLSL } from '../../src/cloud/lite-cloud-pass.js';
 import { buildLiteCloudNoise, LITE_CLOUD_NOISE_SIZE } from '../../src/cloud/lite-cloud-noise.js';
-import { cloudFieldWGSL, harnessGLSL } from '../webgpu-spike/cloud-field-wgsl.js';
+import {
+  cloudFieldBindingsWGSL, cloudFieldTextures, cloudFieldUniformLayout, cloudLiftWGSL, weatherAtlasWGSL,
+} from '../../src/webgpu/post/cloud/cloud-field-wgsl.js';
+import { fullscreenVsWGSL, wgslStructFromLayout } from '../../src/webgpu/post/common/depth-wgsl.js';
 import { WgslPass } from '../../src/webgpu/post/wgsl-pass.js';
 
 const W = 512, H = 256;
@@ -16,10 +20,8 @@ const log = (...a) => { document.getElementById('log').textContent += a.join(' '
 
 const R = 6371000;
 const P = {
-  synoptic: 1, shellBase: R + 1500, shellDepth: 9900, surfaceRange: 3200, liftBase: 1500,
-  liftOn: 1, liftMax: 2600, sharp: 5, haze: 0.05, billow: 0.4, lightLod: 0, evolve: 7.37, warp: 11000,
+  shellBase: R + 1500, surfaceRange: 3200, liftBase: 1500, liftOn: 1, liftMax: 2600,
 };
-P.shellTop = P.shellBase + P.shellDepth + P.liftMax;
 
 function rotationMatrix3(axis, angle) {
   const l = Math.hypot(...axis);
@@ -87,7 +89,16 @@ function runWebGLCloudField() {
   const fs = `#version 300 es
     precision highp float; precision highp int;
     ${cloudFieldGLSL}
-    ${harnessGLSL}`;
+    uniform vec2 uSize;
+    out vec4 outColor;
+    void main() {
+      vec2 uv = gl_FragCoord.xy / uSize;
+      vec3 p = normalize(vec3(uv * 2.0 - 1.0, 0.5)) * uShellBase;
+      vec3 q = uCloudMat * p;
+      vec3 weather = weatherAt(p);
+      float cover = synopticCoverage(weatherAtlasSample(uCloudTex, q).r, 0.42);
+      outColor = vec4(cover, weather.y / uLiftMax, weather.z, textureLod(uNoise, q / uShellBase, 0.0).b);
+    }`;
   const prog = compileGL(gl, vs, fs);
   gl.useProgram(prog);
 
@@ -219,78 +230,49 @@ async function runTests() {
   const cloudTex = makeAtlasTex(cloudAtlasData);
   const surfaceTex = makeAtlasTex(surfaceAtlasData);
 
-  // ---- Test 1: Cloud field via WgslPass
+  // ---- Test 1: Shared weather inputs via WgslPass. Sample the unwarped
+  // atlas before the two renderers apply different advection and breakup.
   const cloudHarnessWGSL = /* wgsl */`
-    @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-      let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-      return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
-    }
-    @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-      let size = vec2f(${W}.0, ${H}.0);
-      let uv = vec2f(pos.x, size.y - pos.y) / size;
-      let lon = (uv.x - 0.5) * 0.7 + 0.3;
-      let lat = (uv.y - 0.5) * 0.35 + 0.2;
-      let dir = vec3f(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
-      gFootprint = 0.0; gStepFilter = 0.0;
-      gSheet = uv.x * 6000.0; gFarSmall = uv.y * 0.6; gFarWide = uv.y * uv.y * 0.5;
-      let p0 = dir * U.shellBase;
-      let w = weatherAt(p0);
-      var sum = 0.0;
-      for (var i = 0; i < 24; i++) {
-        let h = (f32(i) + 0.5) / 24.0;
-        let p = dir * (U.shellBase + w.y + h * U.shellDepth);
-        sum += cloudDensity(p, w.x, i - (i / 3) * 3, 0.8, w.y);
-      }
-      let hit = shellHits(p0 * 0.999, dir, U.shellTop);
-      return vec4f(sum / 24.0 + hit.y * 1e-9, w.x, gCrown, (cloudCeiling(p0, w.y) - U.shellBase) / U.shellDepth);
+    ${wgslStructFromLayout('WeatherUniforms', cloudFieldUniformLayout)}
+    @group(0) @binding(0) var<uniform> U: WeatherUniforms;
+    ${cloudFieldBindingsWGSL}
+    ${weatherAtlasWGSL}
+    ${cloudLiftWGSL}
+    ${fullscreenVsWGSL}
+    @fragment fn fs(input: VsOut) -> @location(0) vec4f {
+      let uv = vec2f(input.vUv.x, 1.0 - input.vUv.y);
+      let p = normalize(vec3f(uv * 2.0 - 1.0, 0.5)) * U.uShellBase;
+      let q = U.uCloudMat * p;
+      let atlas = weatherAtlasSample(uCloudTex, q);
+      let cover = synopticCoverage(atlas.r, 0.42);
+      return vec4f(cover, liftAt(p) / U.uLiftMax, atlas.b, textureSampleLevel(uNoise, sNoise, q / U.uShellBase, 0.0).b);
     }
   `;
 
   const cloudUniforms = {
     uCloudMat: { value: CLOUD_MAT3 },
-    uSynoptic: { value: P.synoptic },
     uShellBase: { value: P.shellBase },
-    uShellTop: { value: P.shellTop },
-    uShellDepth: { value: P.shellDepth },
     uSurfaceRange: { value: P.surfaceRange },
     uLiftBase: { value: P.liftBase },
     uLiftOn: { value: P.liftOn },
     uLiftMax: { value: P.liftMax },
-    uSharp: { value: P.sharp },
-    uHaze: { value: P.haze },
-    uBillow: { value: P.billow },
-    uLightLod: { value: P.lightLod },
-    uEvolve: { value: P.evolve },
-    uWarp: { value: P.warp },
     uNoise: { value: noiseTex },
     uCloudTex: { value: cloudTex },
     uSurfaceTex: { value: surfaceTex },
   };
-  const cloudLayout = [
-    ['uCloudMat', 'mat3x3f'],
-    ['uSynoptic', 'f32'], ['uShellBase', 'f32'], ['uShellTop', 'f32'], ['uShellDepth', 'f32'],
-    ['uSurfaceRange', 'f32'], ['uLiftBase', 'f32'], ['uLiftOn', 'f32'], ['uLiftMax', 'f32'],
-    ['uSharp', 'f32'], ['uHaze', 'f32'], ['uBillow', 'f32'], ['uLightLod', 'f32'],
-    ['uEvolve', 'f32'], ['uWarp', 'f32'], ['_pad0', 'f32'], ['_pad1', 'f32'],
-  ];
-
   const cloudPass = new WgslPass(renderer, {
-    label: 'm1-cloud-field',
-    code: cloudFieldWGSL + cloudHarnessWGSL,
+    label: 'm1-weather-inputs',
+    code: cloudHarnessWGSL,
     uniforms: cloudUniforms,
-    layout: cloudLayout,
-    textures: {
-      1: { uniform: 'uNoise', kind: '3d', sampler: true },
-      3: { uniform: 'uCloudTex', kind: '2d' },
-      4: { uniform: 'uSurfaceTex', kind: '2d' },
-    },
+    layout: cloudFieldUniformLayout,
+    textures: { 1: cloudFieldTextures[1], 3: cloudFieldTextures[3], 4: cloudFieldTextures[4] },
   });
   await cloudPass.checkCompilation();
 
   const outRT = new THREE.RenderTarget(W, H, { type: THREE.FloatType, depthBuffer: false });
   cloudPass.render(outRT);
   const cloudGpuOut = await readGpuTextureFloat(device, renderer.backend.get(outRT.texture).texture, W, H, true);
-  const cloudStats = compareFloatRGBA(glRes.cloudOut, cloudGpuOut, ['density', 'coverage', 'crown', 'ceiling']);
+  const cloudStats = compareFloatRGBA(glRes.cloudOut, cloudGpuOut, ['coverage', 'lift', 'stratiform', 'noise']);
 
   // ---- Test 2: 3D mipmap parity
   const mipPass = new WgslPass(renderer, {

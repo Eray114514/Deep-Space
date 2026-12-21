@@ -1,6 +1,6 @@
 import { lightIsolation } from '../../vegetation/woodland-view.js';
-// Line-for-line WGSL translation of three r185's MeshStandardMaterial program
-// (meshphysical vert/frag with STANDARD and optional CubeUV environment) for the
+// WGSL port of Three.js r188's MeshStandardMaterial program
+// (meshphysical vert/frag with STANDARD and optional cubemap environment) for the
 // WGSL world renderer. Variants add alpha test (with its shadow cut-out),
 // RGBA vertex colours (USE_COLOR_ALPHA) and the plain MeshPhysicalMaterial
 // (IOR / specular factors, optional sheen). It is the gate for the shared lighting library
@@ -11,7 +11,7 @@ import { worldMaterialPort } from '../registry.js';
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from './three-chunks-wgsl.js';
 import { SHEEN_WGSL } from './sheen-wgsl.js';
-import { ENVMAP_CUBE_UV_LAYOUT, ENVMAP_CUBE_UV_WGSL, envMapCubeUVUniforms } from './materials/three-extra-chunks-wgsl.js';
+import { PMREM_LAYOUT, PMREM_WGSL, pmremUniforms } from './materials/three-extra-chunks-wgsl.js';
 
 export const TANGENT_FRAME_WGSL = /* wgsl */`fn getTangentFrame(eye_pos: vec3f, surf_norm: vec3f, uv: vec2f) -> mat3x3f {
   let q0 = dpdx(eye_pos);
@@ -73,7 +73,7 @@ const BASE_LAYOUT = [
 function variantLayout({ textured, environment, physical, sheen, alphaTest }) {
   return [...BASE_LAYOUT, ...(alphaTest ? [['alphaTest', 'f32']] : []),
     ...(physical ? PHYSICAL_LAYOUT : []), ...(sheen ? SHEEN_LAYOUT : []),
-    ...(textured ? TEXTURED_LAYOUT : []), ...(environment ? ENVMAP_CUBE_UV_LAYOUT : [])];
+    ...(textured ? TEXTURED_LAYOUT : []), ...(environment ? PMREM_LAYOUT : [])];
 }
 
 function standardShader(vertexColors, environment = false, textured = false,
@@ -90,12 +90,10 @@ function standardShader(vertexColors, environment = false, textured = false,
   const layout = variantLayout({ textured, environment, physical, sheen, alphaTest });
   const re = sheen ? {
     direct: 'RE_Direct_Sheen(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, matSheenColor, matSheenRoughness, &reflectedLight, &sheenSpecularDirect);',
-    indirectDiffuse: 'RE_IndirectDiffuse_Sheen(irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, matSheenColor, matSheenRoughness, &reflectedLight);',
-    indirectSpecular: 'RE_IndirectSpecular_Sheen(radiance, iblIrradiance, clearcoatRadiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, matSheenColor, matSheenRoughness, &reflectedLight, &sheenSpecularIndirect);',
+    indirect: 'RE_Indirect_Sheen(irradiance, iblIrradiance, radiance, geometryPosition, geometryNormal, geometryViewDir, material, matSheenColor, matSheenRoughness, &reflectedLight, &sheenSpecularIndirect);',
   } : {
     direct: 'RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);',
-    indirectDiffuse: 'RE_IndirectDiffuse(irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);',
-    indirectSpecular: 'RE_IndirectSpecular(radiance, iblIrradiance, clearcoatRadiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);',
+    indirect: 'RE_Indirect(irradiance, iblIrradiance, radiance, geometryPosition, geometryNormal, geometryViewDir, geometryNormal, material, 1.0, &reflectedLight);',
   };
   return THREE_LIGHTING_WGSL + (sheen ? SHEEN_WGSL : '') + /* wgsl */`
 struct StandardUniforms {
@@ -104,9 +102,9 @@ struct StandardUniforms {
 @group(2) @binding(0) var<uniform> U: StandardUniforms;
 ${textured ? MAPS.map(({ name, binding }) => `@group(2) @binding(${binding}) var ${name}: texture_2d<f32>;
 @group(2) @binding(${binding + 1}) var ${name}Sampler: sampler;`).join('\n') : ''}
-${environment ? `@group(2) @binding(${envBinding}) var envMap: texture_2d<f32>;
+${environment ? `@group(2) @binding(${envBinding}) var envMap: texture_cube<f32>;
 @group(2) @binding(${envBinding + 1}) var envMapSampler: sampler;
-${ENVMAP_CUBE_UV_WGSL}` : ''}
+${PMREM_WGSL}` : ''}
 ${textured ? `// getTangentFrame (normal_fragment_begin without USE_TANGENT); dFdy is -dpdy.
 ${TANGENT_FRAME_WGSL}` : ''}
 
@@ -200,7 +198,7 @@ fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec4f, vert
   material.metalness = metalnessFactor;
   let dxy = max(abs(dpdx(nonPerturbedNormal)), abs(dpdy(nonPerturbedNormal)));
   let geometryRoughness = max(max(dxy.x, dxy.y), dxy.z);
-  material.roughness = max(roughnessFactor, 0.0525); material.roughness += geometryRoughness;
+  material.roughness = max(roughnessFactor, 0.045); material.roughness += geometryRoughness;
   material.roughness = min(material.roughness, 1.0);
   ${physical ? `// IOR: lights_physical_fragment with the specular factors (no maps).
   let specularIntensityFactor = U.specularIntensity;
@@ -219,6 +217,7 @@ fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec4f, vert
   let geometryNormal = normal;
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
   let geometryClearcoatNormal = vec3f(0.0);
+  material.dfg = dfgSample(vec2f(material.roughness, saturate(dot(geometryNormal, geometryViewDir))));
   var directLight: IncidentLight;
   for (var i = 0u; i < lights.numPointLights; i++) {
     let pointLight = lights.pointLights[i];
@@ -242,13 +241,11 @@ fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec4f, vert
     irradiance += getHemisphereLightIrradiance(lights.hemisphereLights[i], geometryNormal);
   }
   var radiance = vec3f(0.0);
-  ${environment ? `if (U.CUBEUV_TEXEL_HEIGHT > 0.0) {
+  ${environment ? `if (U.envMaxLod >= 0.0) {
     iblIrradiance = getIBLIrradiance(geometryNormal);
     radiance = getIBLRadiance(geometryViewDir, geometryNormal, material.roughness);
   }` : ''}
-  let clearcoatRadiance = vec3f(0.0);
-  ${re.indirectDiffuse}
-  ${re.indirectSpecular}
+  ${re.indirect}
   ${lightIsolation}
   let totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
   let totalSpecular = reflectedLight.directSpecular + reflectedLight.indirectSpecular;
@@ -321,7 +318,7 @@ export function standardPortable(material) {
  * colour, emissive, roughness, metalness, vertex colours, transparency and
  * polygon offset, double-sided normals, the map / emissiveMap / normalMap
  * (tangent space) / roughnessMap / metalnessMap set (the textured variant is
- * chosen when the material has any of them at port time), and the CubeUV
+ * chosen when the material has any of them at port time), and the cubemap
  * PMREM when `environment` is true. Alpha test, MeshPhysicalMaterial's IOR,
  * specular factors and sheen, and (with `{ colorAlpha: true }`) RGBA vertex
  * colours are covered. aoMap, lightMap, alphaMap, bumpMap and
@@ -344,7 +341,7 @@ export const portStandardMaterial = worldMaterialPort(function (material, enviro
   // USE_SHEEN and ALPHATEST follow the material like WebGL's program key.
   const options = () => ({ colorAlpha: Boolean(colorAlpha && material.vertexColors), alphaTest: material.alphaTest > 0,
     physical, sheen: physical && material.sheen > 0 });
-  const cubeUV = () => material.envMap?.mapping === THREE.CubeUVReflectionMapping ? material.envMap : null;
+  const pmrem = () => material.envMap?.isPMREMTexture ? material.envMap : null;
   const sheenColor = new THREE.Color();
   const layouts = new Map();
   const variantOf = () => {
@@ -357,7 +354,7 @@ export const portStandardMaterial = worldMaterialPort(function (material, enviro
     const envBinding = textured ? 1 + 2 * MAPS.length : 1;
     return [
       ...(textured ? MAPS.map(({ name, binding }) => ({ binding, uniform: name, sampler: { binding: binding + 1 } })) : []),
-      ...(environment ? [{ binding: envBinding, uniform: 'envMap', sampler: { binding: envBinding + 1 } }] : []),
+      ...(environment ? [{ binding: envBinding, uniform: 'envMap', kind: 'cube', sampler: { binding: envBinding + 1 } }] : []),
     ];
   });
   const mapUniforms = {};
@@ -387,7 +384,7 @@ export const portStandardMaterial = worldMaterialPort(function (material, enviro
     instanceColorVertex: 'vsInstancedColor',
     get layout() { return variantOf(); },
     uniforms: {
-      ...(environment ? { envMap: { get value() { return cubeUV(); } }, ...envMapCubeUVUniforms(material, cubeUV) } : {}),
+      ...(environment ? { envMap: { get value() { return pmrem(); } }, ...pmremUniforms(material, pmrem) } : {}),
       ...mapUniforms,
       diffuse: { get value() { return material.color; } },
       opacity: { get value() { return material.opacity; } },

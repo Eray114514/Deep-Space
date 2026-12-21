@@ -201,7 +201,7 @@ async function installRuntimeHelpers(page) {
       const { ship: s } = NMS._internals;
       return {
         exteriorProbe: [...s.exteriorMaterials].filter(m => m.name === 'basalt-lacquer').map(m => ({
-          cubeUV: m.envMap?.mapping === THREE.CubeUVReflectionMapping,
+          pmrem: m.envMap?.isPMREMTexture === true && m.envMap.isCubeTexture === true,
           intensity: m.envMapIntensity, coat: m.clearcoat, roughness: m.roughness,
         })),
         ssrEnabled: !!NMS._internals.nodePipeline?.indirectLight?.reflections,

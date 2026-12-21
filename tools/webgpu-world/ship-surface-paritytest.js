@@ -1,49 +1,35 @@
 import assert from 'node:assert/strict';
 import { report, runWorldParity } from './world-parity.js';
+import { makeSynthEnv } from './synthetic-pmrem.js';
 
 // Use the assembled ship's own geometry, finishes, paint and baked lighting.
-// Pose the fixtures in ship coordinates. A deterministic CubeUV atlas drives
+// Pose the fixtures in ship coordinates. A deterministic PMREM cube drives
 // the box-projected and exterior lookups independent of the live game clock.
-async function buildShipView(kind) {
+async function buildShipView(kind, createProbe) {
   const T = NMS._THREE;
   const { ship, scene } = NMS._internals;
   const { shipAmbient, shipEngine } = await import('/src/halcyon/ship/surfaces.js');
-  const { probeFrame } = await import('/src/halcyon/gfx/probe-parallax.js');
+  const { probeFrame, PROBE_ZONES } = await import('/src/halcyon/gfx/probe-parallax.js');
   const root = kind === 'cockpit' ? ship.int.cockpit.group : kind === 'cabin' ? ship.int.group : ship.ext.group;
   ship.group.updateWorldMatrix(true, true);
   const inverse = ship.group.matrixWorld.clone().invert();
   const layer = 29;
   const meshes = [];
-  const data = new Uint8Array(336 * 64 * 4);
-  // The seven roughness levels occupy adjacent 3x2 blocks of sixteen-texel
-  // faces. Sample the same directional sky on either side of every cube seam.
-  for (let mip = 0; mip < 7; mip++) {
-    for (let face = 0; face < 6; face++) {
-      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-        const u = (x - 0.5) / 7 - 1, v = (y - 0.5) / 7 - 1;
-        const direction = [[1, v, u], [-u, 1, -v], [-u, v, 1], [-1, v, -u], [-u, -1, v], [u, v, -1]][face];
-        const amplitude = (1 - 0.1 * mip) / Math.hypot(...direction);
-        const rgb = direction.map((axis, channel) => 105 + channel * 12 + 80 * amplitude * axis);
-        const column = 48 * mip + 16 * (face % 3) + x;
-        const row = 16 * Math.floor(face / 3) + y;
-        data.set([...rgb, 255], 4 * (row * 336 + column));
-      }
-    }
-  }
-  const env = new T.DataTexture(data, 336, 64);
-  env.mapping = T.CubeUVReflectionMapping;
-  env.magFilter = env.minFilter = T.LinearFilter;
-  env.needsUpdate = true;
+  const env = createProbe(T);
   root.traverse((o) => {
     if (!o.isMesh || Array.isArray(o.material)) return;
-    if (kind === 'cabin') {
-      for (let ancestor = o.parent; ancestor; ancestor = ancestor.parent) {
-        if (ancestor === ship.int.cockpit.group) return;
-      }
+    // Both hull LODs are attached at boot. Never superimpose the distant
+    // proxy over the production mesh, even when the real ship is hidden.
+    for (let ancestor = o; ancestor; ancestor = ancestor.parent) {
+      if (ancestor === ship.ext.farHull) return;
+      if (kind === 'cabin' && ancestor === ship.int.cockpit.group) return;
     }
     const m = o.material;
     const key = m.customProgramCacheKey?.() || '';
-    const match = kind === 'coat' ? m.name === 'glass-coat' : key.includes('halcyon-surface-15') || key.includes('halcyon-lamp-1');
+    // Surface revisions and probe suffixes change independently of the
+    // material family. Require a real finish, even if a lamp also matches.
+    const match = kind === 'coat' ? m === ship.mats.glassCoat :
+      key.includes('halcyon-surface-') || key.includes('halcyon-lamp-');
     if (!match) return;
     const mesh = new T.Mesh(o.geometry, m);
     mesh.name = o.name;
@@ -55,6 +41,9 @@ async function buildShipView(kind) {
     mesh.updateMatrixWorld(true);
     meshes.push(mesh);
   });
+  if (kind !== 'coat' && !meshes.some(mesh => mesh.material.userData.cockpitWindowUniform)) {
+    throw new Error('No HALCYON surface finishes in ' + kind);
+  }
   const lamp = new T.DirectionalLight(0xffe6cc, 1.8);
   lamp.position.set(-6, 10, -8);
   lamp.layers.set(layer);
@@ -68,12 +57,13 @@ async function buildShipView(kind) {
     if (scene.fog?.isFogExp2) scene.fog.density = 0;
     const { camera } = NMS._internals;
     camera.layers.set(layer);
+    camera.up.set(0, 1, 0);
     if (kind === 'cockpit') {
-      camera.position.set(0, 2.54, -7.42);
+      camera.position.fromArray(PROBE_ZONES.cockpit.center);
       camera.lookAt(0, 1.94, -10.65);
       camera.fov = 65;
     } else if (kind === 'cabin') {
-      camera.position.set(0.5, 1.52, 0.25);
+      camera.position.fromArray(PROBE_ZONES.cabin.center);
       camera.lookAt(0.55, 1.25, 4.0);
       camera.fov = 70;
     } else {
@@ -91,6 +81,8 @@ async function buildShipView(kind) {
     shipAmbient.uShipHemiGround.value.setRGB(0.10, 0.085, 0.06);
     shipAmbient.uShipWinSky.value.setRGB(0.21, 0.30, 0.36);
     shipAmbient.uShipPlanetColor.value.setRGB(0.12, 0.16, 0.24);
+    shipAmbient.uShipPlanetFill.value.setRGB(0.016, 0.022, 0.031);
+    shipAmbient.uHullAir.value = 0;
     shipAmbient.uShipSunColor.value.setRGB(0.85, 0.75, 0.60);
     shipAmbient.uShipPlanetDirWorld.value.set(0, -0.6, -0.8);
     shipAmbient.uShipSunDirWorld.value.set(-0.4, 0.8, -0.447).normalize();
@@ -114,7 +106,8 @@ for (const kind of ['exterior', 'cockpit', 'cabin', 'coat']) {
   if (process.argv[2] && process.argv[2] !== kind) continue;
   const result = await runWorldParity({
     name: 'ship-surface-' + kind,
-    view: `(${buildShipView})(${JSON.stringify(kind)})`,
+    query: '&vgpages=0', // Same source geometry regardless of asynchronous page arrival.
+    view: `(${buildShipView})(${JSON.stringify(kind)}, ${makeSynthEnv})`,
     select: '() => window.shipGate()',
     width: 480, height: 320, settle: 0,
   });

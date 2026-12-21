@@ -2,20 +2,18 @@
 // a smooth metal sphere. Flipping the wrong axis swaps its bright poles.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { envMapCubeUVUniforms } from '../../src/webgpu/world/materials/three-extra-chunks-wgsl.js';
+import { pmremUniforms } from '../../src/webgpu/world/materials/three-extra-chunks-wgsl.js';
 import { report, runWorldParity } from './world-parity.js';
 
-// Order matters when the axes are tilted. WebGL rotates the lookup into the
-// unflipped PMREM; the GPU-baked target stores Y inverted, so the flip comes
-// after the inverse material rotation (PMREMNode flips first, which differs).
+// All WebGPU cubes flip X after inverse material rotation, including baked targets.
 const tilted = new THREE.MeshStandardMaterial();
 tilted.envMapRotation.set(0.35, -0.75, 0.21);
 const inverse = new THREE.Quaternion().setFromEuler(tilted.envMapRotation).invert();
 for (const isRenderTargetTexture of [true, false]) {
   const direction = new THREE.Vector3(0.2, 0.7, -0.4);
   const expected = direction.clone().applyQuaternion(inverse);
-  if (isRenderTargetTexture) expected.y *= -1;
-  const uniforms = envMapCubeUVUniforms(tilted, () => ({ isRenderTargetTexture }));
+  expected.x *= -1;
+  const uniforms = pmremUniforms(tilted, () => ({ isRenderTargetTexture }));
   assert.ok(direction.applyMatrix3(uniforms.envMapRotation.value).distanceTo(expected) < 1e-12);
 }
 

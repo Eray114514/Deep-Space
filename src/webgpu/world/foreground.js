@@ -3,7 +3,7 @@ import { wetBackdrop } from '../../weather/precipitation.js';
 // three and the native world renderer. A separate projection starts new depth.
 import * as THREE from 'three';
 
-// Three computes its frustum immediately before the root _projectObject call.
+// StandardDrawingPipeline.begin computes its frustum before the root project call.
 // Feed it the stable projection for traversal and the subpixel projection for
 // uniform upload. Shadow cameras and nested renders keep their own projection.
 const cullingStates = new WeakMap();
@@ -12,16 +12,17 @@ const nodeWithoutDepth = item => !item.material.depthWrite && nodeBlend(item);
 export function renderWithStableCulling(renderer, scene, camera, stable, inputs, color, sharedDepth = false) {
   inputs?.flushClear();
   if (!stable) return renderer.render(scene, camera);
-  let state = cullingStates.get(renderer);
+  const pipeline = renderer.drawingPipeline;
+  let state = cullingStates.get(pipeline);
   if (!state) {
     state = { projection:new THREE.Matrix4(), inverse:new THREE.Matrix4() };
-    cullingStates.set(renderer,state);
-    state.project = renderer._projectObject;
+    cullingStates.set(pipeline,state);
+    state.project = pipeline.project;
     state.restoreProjection = function(object, view, order, list, clipping) {
       if (state.scene === object && state.view === view) {
         view.projectionMatrix.copy(state.projection);
         view.projectionMatrixInverse.copy(state.inverse);
-        this._projectObject = state.project;
+        this.project = state.project;
       }
       const result = state.project.call(this, object, view, order, list, clipping);
       if (state.inputs && object === state.scene && view === state.view
@@ -34,7 +35,7 @@ export function renderWithStableCulling(renderer, scene, camera, stable, inputs,
   }
   state.projection.copy(camera.projectionMatrix);
   state.inverse.copy(camera.projectionMatrixInverse);
-  renderer._projectObject = state.restoreProjection;
+  pipeline.project = state.restoreProjection;
   state.scene = scene;
   state.view = camera;
   state.inputs = inputs;
@@ -48,7 +49,7 @@ export function renderWithStableCulling(renderer, scene, camera, stable, inputs,
     if (state.captured) inputs.markNodeColor(color);
     return result;
   } finally {
-    renderer._projectObject = state.project;
+    pipeline.project = state.project;
     state.scene = null;
     state.inputs = state.color = null;
     camera.projectionMatrix.copy(state.projection);

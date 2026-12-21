@@ -8,7 +8,7 @@ try {
   const page = await browser.newPage(), errors = [];
   page.on('console',m=>{if(m.type()==='error') errors.push(m.text())});
   await page.route('**/motion-fixture',route=>route.fulfill({contentType:'text/html',body:
-    '<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/webgpu":"/vendor/three.webgpu.js","three/tsl":"/vendor/three.tsl.js"}}</script>'}));
+    '<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/webgpu":"/vendor/three.webgpu.js","three/tsl":"/vendor/three.tsl.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>'}));
   await page.goto('http://127.0.0.1:'+port+'/motion-fixture');
   const results = await page.evaluate(async () => {
     const T = await import('three'), {WebGPURenderer} = await import('three/webgpu');

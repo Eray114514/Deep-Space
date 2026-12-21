@@ -40,7 +40,8 @@ function fixture() {
     clean() { assert.equal(timers.size, 0);assert.equal(material.count + canvas.count + signal.count, 0); } };
 }
 
-// Negative controls use the actual vendor polling method, not a recreation.
+// r188 still follows a later program, but drops a disposed material when
+// currentProgram is missing. Our queue instead reports the cancellation.
 {
   const f = fixture(), old = f.state(f.old.call(f.renderer, 'old', {}));
   f.props.currentProgram = { program: {}, isReady: () => true };
@@ -49,8 +50,7 @@ function fixture() {
 {
   const f = fixture(), old = f.state(f.old.call(f.renderer, 'old', {}));
   f.reset();f.material.emit('dispose');
-  await f.tick(1000000);assert.equal(old.status, 'pending');assert.equal(f.timers.size, 1);
-  f.timers.clear();
+  await f.tick();assert.equal(old.status, 'resolved');f.clean();
 }
 {
   const f = fixture(), retained = { program: {}, ready: false, isReady() { return this.ready; } };
@@ -99,4 +99,4 @@ for (const mode of ['throw', 'null']) {
   assert.throws(() => f.compile(f.renderer, {}, {}, null, { signal: f.signal }), /sync failure/);f.clean();
   for (const timeoutMs of [0, -1, Infinity, NaN]) assert.throws(() => f.compile(f.renderer, {}, {}, null, { timeoutMs }), /timeout/);
 }
-console.log('PASS: real vendor wrong-variant and disposed infinite-poll controls; captured retained variants; abort/context/material/registry/program guards; sync throws; slow submission/query deadlines; cleanup.');
+console.log('PASS: real vendor wrong-variant and disposed polling controls; captured retained variants; abort/context/material/registry/program guards; sync throws; slow submission/query deadlines; cleanup.');

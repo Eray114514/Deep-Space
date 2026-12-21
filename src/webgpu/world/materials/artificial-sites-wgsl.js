@@ -1,7 +1,7 @@
 // Line-for-line WGSL translation of the civilization sites' lit material
 // (src/artificial-sites.js: createPbrMaterial profiles patched by
-// withRainWetness, cache key `...:rainwet-v1`): three r185's
-// MeshStandardMaterial with the PMREM environment map (ENVMAP_TYPE_CUBE_UV)
+// withRainWetness, cache key `...:rainwet-v1`): three r188's
+// MeshStandardMaterial with the PMREM environment map (prefiltered cubemap)
 // plus the rain-wetness patch of src/weather/wet-ground.js in its flat,
 // world-space form (no vLocalPos / uRainUp / uRainOffset).
 // Source: the program WebGL compiled at an outpost (MW-0019, mining outpost),
@@ -15,7 +15,7 @@
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
-import { ENVMAP_CUBE_UV_LAYOUT, ENVMAP_CUBE_UV_WGSL, envMapCubeUVUniforms } from './three-extra-chunks-wgsl.js';
+import { PMREM_LAYOUT, PMREM_WGSL, pmremUniforms } from './three-extra-chunks-wgsl.js';
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
@@ -29,16 +29,16 @@ const SITE_LAYOUT = [
   ['useEnvMap', 'f32'],
   ['uRainWet', 'f32'],
   ['uRainTime', 'f32'],
-  ...ENVMAP_CUBE_UV_LAYOUT,
+  ...PMREM_LAYOUT,
 ];
 
 export const artificialSiteWGSL = THREE_LIGHTING_WGSL + /* wgsl */`
 ${struct('ArtificialSiteUniforms', SITE_LAYOUT)}
 @group(2) @binding(0) var<uniform> U: ArtificialSiteUniforms;
-@group(2) @binding(1) var envMap: texture_2d<f32>;
+@group(2) @binding(1) var envMap: texture_cube<f32>;
 @group(2) @binding(2) var envMapSampler: sampler;
 
-${ENVMAP_CUBE_UV_WGSL}
+${PMREM_WGSL}
 
 var<private> slRainWet: f32 = 0.0;
 var<private> slRainPuddle: f32 = 0.0;
@@ -212,7 +212,7 @@ struct VOut {
   material.metalness = metalnessFactor;
   let dxy = max(abs(dpdx(nonPerturbedNormal)), abs(dpdy(nonPerturbedNormal)));
   let geometryRoughness = max(max(dxy.x, dxy.y), dxy.z);
-  material.roughness = max(roughnessFactor, 0.0525);
+  material.roughness = max(roughnessFactor, 0.045);
   material.roughness += geometryRoughness;
   material.roughness = min(material.roughness, 1.0);
   material.specularColor = vec3f(0.04);
@@ -223,6 +223,7 @@ struct VOut {
   let geometryNormal = normal;
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
   let geometryClearcoatNormal = vec3f(0.0);
+  material.dfg = dfgSample(vec2f(material.roughness, saturate(dot(geometryNormal, geometryViewDir))));
   var directLight: IncidentLight;
   for (var i = 0u; i < lights.numPointLights; i++) {
     let pointLight = lights.pointLights[i];
@@ -246,13 +247,11 @@ struct VOut {
     irradiance += getHemisphereLightIrradiance(lights.hemisphereLights[i], geometryNormal);
   }
   var radiance = vec3f(0.0);
-  let clearcoatRadiance = vec3f(0.0);
   if (U.useEnvMap > 0.5) {
     iblIrradiance += getIBLIrradiance(geometryNormal);
     radiance += getIBLRadiance(geometryViewDir, geometryNormal, material.roughness);
   }
-  RE_IndirectDiffuse(irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
-  RE_IndirectSpecular(radiance, iblIrradiance, clearcoatRadiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
+  RE_Indirect(irradiance, iblIrradiance, radiance, geometryPosition, geometryNormal, geometryViewDir, geometryNormal, material, 1.0, &reflectedLight);
   let totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
   let totalSpecular = reflectedLight.directSpecular + reflectedLight.indirectSpecular;
   let outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
@@ -288,8 +287,8 @@ function fallbackEnvMap() {
 export function portArtificialSiteMaterial(material) {
   if (!material?.isMeshStandardMaterial || material.isMeshPhysicalMaterial || material.transparent) return material;
   const emissive = new THREE.Color();
-  // The texture WebGL would bind: a PMREM (CubeUVReflectionMapping) env map.
-  const cubeUVEnvMap = () => (material.envMap?.mapping === THREE.CubeUVReflectionMapping ? material.envMap : null);
+  // The texture WebGL would bind: a PMREM (isPMREMTexture) env map.
+  const pmrem = () => (material.envMap?.isPMREMTexture ? material.envMap : null);
   const uniforms = {
     diffuse: { get value() { return material.color; } },
     opacity: { get value() { return material.opacity; } },
@@ -297,9 +296,9 @@ export function portArtificialSiteMaterial(material) {
     roughness: { get value() { return material.roughness; } },
     metalness: { get value() { return material.metalness; } },
     fog: { get value() { return material.fog ? 1 : 0; } },
-    useEnvMap: { get value() { return cubeUVEnvMap() ? 1 : 0; } },
-    envMap: { get value() { return cubeUVEnvMap() || fallbackEnvMap(); } },
-    ...envMapCubeUVUniforms(material, cubeUVEnvMap),
+    useEnvMap: { get value() { return pmrem() ? 1 : 0; } },
+    envMap: { get value() { return pmrem() || fallbackEnvMap(); } },
+    ...pmremUniforms(material, pmrem),
     // Replaced by the patch's uniform objects in onCompile.
     uRainWet: { value: 0 },
     uRainTime: { value: 0 },
@@ -309,7 +308,7 @@ export function portArtificialSiteMaterial(material) {
     layout: SITE_LAYOUT,
     uniforms,
     attributes: [['position'], ['normal']],
-    textures: [{ binding: 1, uniform: 'envMap', kind: '2d', sampler: { binding: 2 } }],
+    textures: [{ binding: 1, uniform: 'envMap', kind: 'cube', sampler: { binding: 2 } }],
     phase: 'opaque',
     get state() {
       return {

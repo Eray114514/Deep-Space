@@ -1,4 +1,4 @@
-// Line-for-line WGSL translation of the three r185 shader chunks every lit
+// WGSL port of the Three.js shader chunks (indirect lighting per r188) every lit
 // world material shares (common, lights_pars_begin, lights_physical_pars,
 // shadowmap_pars, the physical light loop): the shared lighting library of
 // migration milestone C2 (docs/engine-webgpu.md). Source: the programs WebGL
@@ -126,6 +126,7 @@ struct PhysicalMaterial {
   metalness: f32,
   specularF90: f32,
   dispersion: f32,
+  dfg: vec2f,
 }
 fn dfgSample(uv: vec2f) -> vec2f {
   return textureSampleLevel(dfgLUT, dfgSampler, uv, 0.0).rg;
@@ -176,71 +177,65 @@ fn EnvironmentBRDF(normal: vec3f, viewDir: vec3f, specularColor: vec3f, specular
   let fab = dfgSample(vec2f(roughness, dotNV));
   return specularColor * fab.x + specularF90 * fab.y;
 }
-fn computeMultiscattering(normal: vec3f, viewDir: vec3f, specularColor: vec3f, specularF90: f32, roughness: f32,
-    singleScatter: ptr<function, vec3f>, multiScatter: ptr<function, vec3f>) {
-  let dotNV = saturate(dot(normal, viewDir));
-  let fab = dfgSample(vec2f(roughness, dotNV));
-  let Fr = specularColor;
-  let FssEss = Fr * fab.x + specularF90 * fab.y;
-  let Ess = fab.x + fab.y;
-  let Ems = 1.0 - Ess;
-  let Favg = Fr + (1.0 - Fr) * 0.047619;
-  let Fms = FssEss * Favg / (1.0 - Ems * Favg);
-  *singleScatter += FssEss;
-  *multiScatter += Fms * Ems;
+// All lobes use the same split-sum lookup. Return their combined energy.
+fn scatterEnergy(fab: vec2f, f0: vec3f, f90: f32) -> vec3f {
+  let single = f0 * fab.x + f90 * fab.y;
+  let missing = 1.0 - (fab.x + fab.y);
+  let average = f0 + (1.0 - f0) * 0.047619;
+  return single / (1.0 - missing * average);
 }
-fn BRDF_GGX_Multiscatter(lightDir: vec3f, viewDir: vec3f, normal: vec3f, material: PhysicalMaterial) -> vec3f {
-  let singleScatter = BRDF_GGX(lightDir, viewDir, normal, material);
-  let dotNL = saturate(dot(normal, lightDir));
-  let dotNV = saturate(dot(normal, viewDir));
-  let dfgV = dfgSample(vec2f(material.roughness, dotNV));
-  let dfgL = dfgSample(vec2f(material.roughness, dotNL));
-  let FssEss_V = material.specularColorBlended * dfgV.x + material.specularF90 * dfgV.y;
-  let FssEss_L = material.specularColorBlended * dfgL.x + material.specularF90 * dfgL.y;
-  let Ess_V = dfgV.x + dfgV.y;
-  let Ess_L = dfgL.x + dfgL.y;
-  let Ems_V = 1.0 - Ess_V;
-  let Ems_L = 1.0 - Ess_L;
-  let Favg = material.specularColorBlended + (1.0 - material.specularColorBlended) * 0.047619;
-  let Fms = FssEss_V * FssEss_L * Favg / (1.0 - Ems_V * Ems_L * Favg + EPSILON);
-  let compensationFactor = Ems_V * Ems_L;
-  let multiScatter = Fms * compensationFactor;
-  return singleScatter + multiScatter;
+// Three r188 computes this view-dependent term from one DFG sample per
+// surface, shared by every punctual light and the indirect lobes.
+fn multiScatteringCompensation(material: PhysicalMaterial) -> vec3f {
+  let ess = material.dfg.x + material.dfg.y;
+  return 1.0 + material.specularColorBlended * (1.0 / ess - 1.0);
+}
+fn diffuseBRDF(lightDir: vec3f, viewDir: vec3f, material: PhysicalMaterial) -> vec3f {
+  let halfDir = normalize(lightDir + viewDir);
+  let fresnel = F_Schlick(material.specularColor, material.specularF90, saturate(dot(viewDir, halfDir)));
+  return BRDF_Lambert(material.diffuseContribution) * (1.0 - fresnel);
 }
 fn RE_Direct(directLight: IncidentLight, geometryPosition: vec3f, geometryNormal: vec3f, geometryViewDir: vec3f,
     geometryClearcoatNormal: vec3f, material: PhysicalMaterial, reflectedLight: ptr<function, ReflectedLight>) {
   let dotNL = saturate(dot(geometryNormal, directLight.direction));
   let irradiance = dotNL * directLight.color;
-  (*reflectedLight).directSpecular += irradiance * BRDF_GGX_Multiscatter(directLight.direction, geometryViewDir, geometryNormal, material);
-  (*reflectedLight).directDiffuse += irradiance * BRDF_Lambert(material.diffuseContribution);
+  (*reflectedLight).directSpecular += irradiance * BRDF_GGX(directLight.direction, geometryViewDir, geometryNormal, material) * multiScatteringCompensation(material);
+  (*reflectedLight).directDiffuse += irradiance * diffuseBRDF(directLight.direction, geometryViewDir, material);
 }
-fn RE_IndirectDiffuse(irradiance: vec3f, geometryPosition: vec3f, geometryNormal: vec3f, geometryViewDir: vec3f,
-    geometryClearcoatNormal: vec3f, material: PhysicalMaterial, reflectedLight: ptr<function, ReflectedLight>) {
+// r188 lights_pars_begin: filter the sky/ground transition over both the
+// GGX lobe and the pixel footprint. Reflection and light axes are view-space.
+fn getIndirectLightRadiance(viewDir: vec3f, normal: vec3f, roughness: f32) -> vec3f {
+  var light = getAmbientLightIrradiance(lights.ambientLightColor);
+  let alpha = roughness * roughness;
+  let t = 2.0 * alpha / (1.0 + alpha);
+  let direction = normalize(mix(reflect(-viewDir, normal), normal, alpha * alpha));
+  for (var i = 0u; i < lights.numHemisphereLights; i++) {
+    let hemi = lights.hemisphereLights[i];
+    let h = dot(direction, hemi.direction);
+    let halfPixel = 0.5 * length(vec2f(dpdx(h), dpdy(h)));
+    let width2 = t * t * max(0.0, 1.0 - h * h);
+    let span = sqrt(pow2(h + halfPixel) + width2) + sqrt(pow2(h - halfPixel) + width2);
+    light += mix(hemi.groundColor, hemi.skyColor, saturate(h / max(span, 2e-4) + 0.5));
+  }
+  return light * RECIPROCAL_PI;
+}
+// Keep the two sources separate until composition. Local GI can replace
+// diffuse fill and SSR can replace probe reflections without removing sky.
+fn RE_Indirect(irradiance: vec3f, probeIrradiance: vec3f, probeRadiance: vec3f,
+    geometryPosition: vec3f, geometryNormal: vec3f, geometryViewDir: vec3f, lookupNormal: vec3f,
+    material: PhysicalMaterial, baseEnergy: f32, reflectedLight: ptr<function, ReflectedLight>) {
   // @lighting exportMaterial(geometryNormal, material.roughness, material.metalness, material.diffuseColor);
-  var diffuse = irradiance * BRDF_Lambert(material.diffuseContribution);
-  // @lighting diffuse *= 1.0-localFillShare(geometryPosition);
-  (*reflectedLight).indirectDiffuse += diffuse;
-}
-fn RE_IndirectSpecular(radiance: vec3f, irradiance: vec3f, clearcoatRadiance: vec3f, geometryPosition: vec3f,
-    geometryNormal: vec3f, geometryViewDir: vec3f, geometryClearcoatNormal: vec3f, material: PhysicalMaterial,
-    reflectedLight: ptr<function, ReflectedLight>) {
-  var singleScatteringDielectric = vec3f(0.0);
-  var multiScatteringDielectric = vec3f(0.0);
-  var singleScatteringMetallic = vec3f(0.0);
-  var multiScatteringMetallic = vec3f(0.0);
-  computeMultiscattering(geometryNormal, geometryViewDir, material.specularColor, material.specularF90, material.roughness, &singleScatteringDielectric, &multiScatteringDielectric);
-  computeMultiscattering(geometryNormal, geometryViewDir, material.diffuseColor, material.specularF90, material.roughness, &singleScatteringMetallic, &multiScatteringMetallic);
-  let singleScattering = mix(singleScatteringDielectric, singleScatteringMetallic, material.metalness);
-  let multiScattering = mix(multiScatteringDielectric, multiScatteringMetallic, material.metalness);
-  let totalScatteringDielectric = singleScatteringDielectric + multiScatteringDielectric;
-  let diffuse = material.diffuseContribution * (1.0 - totalScatteringDielectric);
-  let cosineWeightedIrradiance = irradiance * RECIPROCAL_PI;
-  // @lighting lightingEnvironment = packRadiance(radiance * singleScattering);
-  var indirectSpecular = radiance * singleScattering;
-  indirectSpecular += multiScattering * cosineWeightedIrradiance;
-  let indirectDiffuse = diffuse * cosineWeightedIrradiance;
-  (*reflectedLight).indirectSpecular += indirectSpecular;
-  (*reflectedLight).indirectDiffuse += indirectDiffuse;
+  let fab = material.dfg;
+  let dielectric = scatterEnergy(fab, material.specularColor, material.specularF90);
+  let metal = scatterEnergy(fab, material.diffuseColor, material.specularF90);
+  let specular = mix(dielectric, metal, material.metalness) * baseEnergy;
+  var fill = irradiance;
+  // @lighting fill *= 1.0-localFillShare(geometryPosition);
+  let diffuse = BRDF_Lambert(material.diffuseContribution) * (1.0 - dielectric) * baseEnergy;
+  let sky = getIndirectLightRadiance(geometryViewDir, lookupNormal, material.roughness);
+  // @lighting lightingEnvironment = packRadiance(probeRadiance * specular);
+  (*reflectedLight).indirectDiffuse += (fill + probeIrradiance) * diffuse;
+  (*reflectedLight).indirectSpecular += (probeRadiance + sky) * specular;
 }
 fn computeSpecularOcclusion(dotNV: f32, ambientOcclusion: f32, roughness: f32) -> f32 {
   return saturate(pow(dotNV + ambientOcclusion, exp2(-16.0 * roughness - 1.0)) - 1.0 + ambientOcclusion);

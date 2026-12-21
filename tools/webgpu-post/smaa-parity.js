@@ -128,10 +128,11 @@ function readGL(renderer, target, width, height) {
 
 async function readGPU(renderer, target) {
   const { width, height } = target;
-  const padded = await renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height);
-  const stride = Math.ceil(width * 8 / 256) * 128;
-  const pixels = new Uint16Array(width * height * 4);
-  for (let y = 0; y < height; y++) pixels.set(padded.subarray(y * stride, y * stride + width * 4), y * width * 4);
+  // r188 strips the WebGPU copy padding before returning the typed array.
+  const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height);
+  if (!(pixels instanceof Uint16Array) || pixels.length !== width * height * 4) {
+    throw Error(`Expected packed RGBA16F readback at ${width}x${height}`);
+  }
   return pixels;
 }
 
@@ -242,6 +243,11 @@ export async function run() {
     gpu.initRenderTarget(gpuInput);
     gpu.initRenderTarget(gpuOutput);
     device.queue.writeTexture({ texture: gpu.backend.get(gpuInput.texture).texture }, pixels, { bytesPerRow: w * 8 }, [w, h]);
+    const refInput = readGL(gl, glInput, w, h);
+    const actInput = await readGPU(gpu, gpuInput);
+    if (pixels.some((v, i) => v !== refInput[i] || v !== actInput[i])) {
+      throw Error(`${name}: uploaded SMAA inputs differ from the fixture`);
+    }
     smaa.setSize(sizeW, sizeH);
     if (!smaa.render(gpuInput, gpuOutput)) throw Error('SMAA did not run');
 
@@ -254,7 +260,7 @@ export async function run() {
     const stages = Object.entries(raw).map(([stage, [ref, act]]) => compare(stage, ref, act, w, h));
     stages.at(-1).details = explain(raw, w, h);
     // The pass must change the image (guards against a pass-through).
-    const changed = (await readGPU(gpu, gpuOutput)).some((v, i) => i % 4 < 3 && v !== pixels[i]);
+    const changed = raw.final[1].some((v, i) => i % 4 < 3 && v !== pixels[i]);
     cases.push({ name, size: `${w}x${h}`, resolution: [1 / sizeW, 1 / sizeH], changed, input: png(w, h, (out) => {
       for (let i = 0; i < w * h; i++) {
         for (let c = 0; c < 3; c++) out[i * 4 + c] = rgb[i * 3 + c] * 255;

@@ -30,7 +30,7 @@ try {
     throw new Error(result.error);
   }
 
-  console.log('--- Cloud Field Parity (via WgslPass) ---');
+  console.log('--- Weather input bindings and readback (via WgslPass) ---');
   console.table(result.cloudStats);
   console.log('--- 3D Mipmap Parity (GL generateMipmap vs WgslPass box mip) ---');
   console.table(result.mipStats);
@@ -45,8 +45,10 @@ try {
   assert.equal(pageErrors.length, 0, `page errors: ${pageErrors.join('; ')}`);
   assert.equal(result.gpuErrors.length, 0, `WebGPU uncaptured errors: ${result.gpuErrors.join('; ')}`);
 
-  // Cloud field parity must match spike (~7.8e-6 meanAbs, 0% > 1e-2, 0 nonFinite)
+  // Reject empty channels even when both backends produced zero.
+  assert.deepEqual(result.cloudStats.map(s => s.name), ['coverage', 'lift', 'stratiform', 'noise']);
   for (const s of result.cloudStats) {
+    assert.ok(s.refMax > 0.1, `${s.name}: empty reference`);
     assert.equal(s.nonFinite, 0, `${s.name}: nonFinite`);
     assert.ok(s.meanAbs < 1e-4 * Math.max(s.refMax, 1e-3), `${s.name}: meanAbs ${s.meanAbs}`);
     assert.ok(s.pctOver1e2 < 0.1, `${s.name}: pctOver1e2 ${s.pctOver1e2}`);
