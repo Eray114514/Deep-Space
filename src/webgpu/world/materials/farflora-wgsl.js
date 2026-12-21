@@ -40,6 +40,7 @@ import { DISTURBANCE_CAP, SCAR_CAP, SCAR_PATCH_RES, SCAR_PATCH_HALF, scarSpan } 
 import { GROVE_SPREAD } from '../../../vegetation/surface-cells.js';
 import { TREE_LOD } from '../../../vegetation/tree-lod.js';
 import { IMPOSTOR_GRID } from '../../../vegetation/tree-impostor.js';
+import { CROWN_DEPTH, CROWN_FAR, CROWN_NEAR, STAND_TONE_WGSL } from '../../../vegetation/stand-tone.js';
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
@@ -86,6 +87,8 @@ const FARFLORA_LAYOUT = [
   ['uImpostorBall', 'vec4f'],
   ['uCrownShade', 'f32'],
   ['uCrownOffset', 'f32'],
+  // how much of the stand colours this world takes, and the heights between which its woods turn grey
+  ['uStandTone', 'vec3f'],
   ['uScarCount', 'i32'],
   ['uTreeOrigin', 'vec4f'],
   ['uDistPos', `array<vec4f, ${DISTURBANCE_CAP}>`],
@@ -99,7 +102,7 @@ const PATCH_UNIFORM_KEYS = [
   'uTreeWind', 'uTreeWindAxis', 'uTreeWindPhase', 'uTreeSunDir',
   'uTreeSunColor', 'uTreeSkyColor', 'uTreeGroundColor', 'uTreeEnvParams',
   'uBark', 'uBarkMean', 'uTreeSize', 'uTreeFloor', 'uTreeMoss', 'uTreeLod', 'uImpostor', 'uImpostorBall',
-  'uCrownShade', 'uCrownOffset', 'uTreeOrigin',
+  'uCrownShade', 'uCrownOffset', 'uStandTone', 'uTreeOrigin',
   'uDistPos', 'uDistData', 'uDistFwd', 'uDistRight', 'uDistTerrain',
 ];
 
@@ -657,6 +660,12 @@ fn crownSpread(local: vec3f, cover: f32) -> vec3f {
 // How a tree is lit, whether it is drawn as a mesh or as a picture of one.
 const LIGHT_WGSL = /* wgsl */`
 ${woodlandLight}
+${STAND_TONE_WGSL}
+// the leaves of the tree rooted there (planet frame), beside the colour of its species
+fn leafTone(root: vec3f, rand: f32) -> vec3f {
+  let high = smoothstep(U.uStandTone.y, U.uStandTone.z, length(root) - U.uTreeOrigin.w);
+  return standTone(root, high, U.uStandTone.x) * treeTone(rand, U.uStandTone.x);
+}
 struct TreeSurface {
   albedo: vec3f,
   normal: vec3f,      // in view space
@@ -676,10 +685,12 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
     * mix(0.54,1.0,saturate(s.upK));
   let roughness = max(0.15,s.roughness * (1.0 - water * 0.59));
   let occlusion = s.occlusion;
-  let diffuseColor = vec4f(s.albedo, 1.0);
+  // how far leaves have run together into a crown
+  let deep = smoothstep(${CROWN_NEAR}.0, ${CROWN_FAR}.0, length(geometryPosition)) * leafK;
+  let diffuseColor = vec4f(s.albedo * mix(1.0, ${CROWN_DEPTH}, deep), 1.0);
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
   var material: LambertMaterial;
-  material.diffuseColor = s.albedo * (1.0 - water * mix(0.38,0.22,leafK));
+  material.diffuseColor = diffuseColor.rgb * (1.0 - water * mix(0.38,0.22,leafK));
   material.specularStrength = roughness;
 
   // Where the tree stands. Inside a wood the canopy is a roof: the foot of a
@@ -739,12 +750,15 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
     if (isLeaf) {
       // A crown is not a solid: light wraps round it, and a leaf with the sun
       // behind it glows with what comes through, yellower than what it reflects.
-      let wrapped = saturate((nl + 0.32) / 1.32);
+      let wrapped = saturate((nl + 0.25) / 1.25);
       let lit = directLight.color * shade;
       reflectedLight.directDiffuse += lit * wrapped * BRDF_Lambert(material.diffuseColor);
       let against = pow(saturate(dot(-geometryViewDir, directLight.direction)), 3.0);
-      let through = (0.3 * saturate(0.5 - nl) + 1.5 * against) * mix(0.55, 1.0, upK);
-      reflectedLight.directDiffuse += directLight.color * mix(shade, 1.0, 0.19) * through * s.transmission
+      // A sprig at arm's length glows whole. A crown across a valley is many
+      // leaves deep: what comes through the first is lost in the next, and
+      // only its rim lights up.
+      let through = (0.18 * saturate(0.5 - nl) + mix(1.5, 0.85, deep) * against) * mix(0.55, 1.0, upK);
+      reflectedLight.directDiffuse += directLight.color * mix(shade, 1.0, mix(0.16, 0.06, deep)) * through * s.transmission
         * BRDF_Lambert(material.diffuseColor * vec3f(1.34, 1.26, 0.42));
       if (roughness < 0.95) {
         let halfDir = normalize(directLight.direction + geometryViewDir);
@@ -774,20 +788,20 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
   RE_IndirectDiffuse_Lambert(irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   {
     // the inside and underside of a crown are in its own shade
-    let crownAo = mix(0.70, 1.12, upK);
+    let crownAo = mix(mix(0.70, 0.44, deep), mix(1.12, 0.98, deep), upK);
     reflectedLight.indirectDiffuse *= crownAo;
     // light from the ground below and the sky above
     let envFillCol = mix(U.uTreeGroundColor * mix(1.0, 0.6, cover), U.uTreeSkyColor * skyOpen, mix(0.35, 0.88, upK));
     // Broad ground bounce on the vertical bole. Keep bark crevices dark
     // while revealing the ridges on the side facing away from the sun.
     let barkFill = cover * (1.0 - smoothstep(0.15, 0.72, ht)) * (1.0 - leafK);
-    let bounceGain = (mix(0.32, 0.44, leafK) + 0.53 * barkFill) * U.uTreeEnvParams.y * crownAo * occlusion;
+    let bounceGain = (mix(0.32, 0.44, leafK) + 0.36 * barkFill) * U.uTreeEnvParams.y * crownAo * occlusion;
     reflectedLight.indirectDiffuse += diffuseColor.rgb * envFillCol * leafFilter * bounceGain;
     // the underside of a crown is lit through the leaves over it
     let underCanopy = (1.0 - upK) * leafK;
     let canopyTrans = diffuseColor.rgb * vec3f(1.18, 1.34, 0.68)
       * (U.uTreeSkyColor * (0.30 * U.uTreeEnvParams.y) + U.uTreeSunColor * (0.22 * U.uTreeEnvParams.x));
-    reflectedLight.indirectDiffuse += canopyTrans * (0.30 + 0.70 * underCanopy) * leafK * mix(1.0, 0.7, underLeaves);
+    reflectedLight.indirectDiffuse += canopyTrans * (mix(0.24, 0.0, deep) + 0.7 * underCanopy) * leafK * mix(1.0, 0.7, underLeaves);
   }
   // A low, warm reflection from exposed litter hits the shaded flanks.
   let foot = (1.0-smoothstep(0.04,0.44,ht)) * cover * occlusion;
@@ -799,9 +813,12 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
   let range = length(geometryPosition);
   let layer = smoothstep(6.0,77.0,range) * (1.0-smoothstep(130.0,360.0,range))
     * cover * (1.0-smoothstep(0.25,1.05,ht));
-  let veil = U.uTreeSkyColor * U.uTreeEnvParams.y * vec3f(0.42,0.54,0.65)
+  let veil = U.uTreeSkyColor * U.uTreeEnvParams.y * vec3f(0.36,0.42,0.34)
     + U.uTreeSunColor * U.uTreeEnvParams.x * (0.013 + 0.25*shaft);
-  light = mix(light,veil,layer*(0.077 + 0.17*U.uFilm.x))
+  // The air of a wood is lit through its leaves, dim and green. Open sky in
+  // it outshone the bark behind: every trunk past thirty metres was the
+  // same pale blue. The mist belongs to wet weather.
+  light = mix(light,veil,layer*(0.05 + 0.197*U.uFilm.x))
     + woodlandLight(shadowCoord.xyz,cover*(1.0-smoothstep(0.31,1.0,ht)),forwardSun);
   ` : ''}
   return light;
@@ -1037,6 +1054,7 @@ struct VOut {
   @location(6) vWeights: vec4f,
   @location(7) vAxisX: vec4f,
   @location(8) vAxisY: vec4f,
+  @location(9) @interpolate(flat) vLeafTone: vec3f,
 }
 
 @vertex fn vs(
@@ -1065,7 +1083,8 @@ struct VOut {
   let sunlit = smoothstep(10.0,31.0,height + district*9.0);
   let edge = smoothstep(400.0,990.0,length(mvPosition.xyz))*card.cover;
   out.vFogDepth = vec3f(-mvPosition.z, length(root) - U.uTreeOrigin.w
-    + U.uImpostorBall.x * card.axisY.w, edge*(0.42*sunlit - 0.27 + district*0.25));
+    + U.uImpostorBall.x * card.axisY.w, edge*(0.32*sunlit - 0.22 + district*0.14));
+  out.vLeafTone = leafTone(root, aRand);
   out.vLocal = card.local;
   out.vViews = card.views;
   out.vThird = vec4f(card.third, aRand, card.cover);
@@ -1109,10 +1128,15 @@ struct VOut {
   let detailC = textureSampleGrad(pictureDetail, pictureDetailSampler, cAt.xy, pictureStep(viewC, qx), pictureStep(viewC, qy));
   let rA = in.vThird.z - 0.5;
   let rB = fract(in.vThird.z * 13.73) - 0.5;
-  let albedo = (a.rgb * share.x + b.rgb * share.y + c.rgb * share.z) * U.diffuse
-    * (vec3f(1.0) + in.vFogDepth.z*vec3f(1.26,0.96,0.53))
-    * vec3f(1.0 + rA * 0.14 + rB * 0.12, 1.0 + rB * 0.14, 1.0 - rA * 0.12 + rB * 0.10);
   let detail = detailA * share.x + detailB * share.y + detailC * share.z;
+  // The pictures hold wood as the mesh's vertex colours do, a near neutral
+  // reflectance: the hue of the bark, and what its cracks take from the
+  // light, come from the scan (fs of the meshes has the same in full).
+  let bark = U.uBarkMean / max(dot(U.uBarkMean, vec3f(0.2126, 0.7152, 0.0722)), 1e-3) * 0.8;
+  let albedo = (a.rgb * share.x + b.rgb * share.y + c.rgb * share.z) * U.diffuse
+    * mix(bark, in.vLeafTone, detail.a)
+    * (vec3f(1.0) + in.vFogDepth.z*vec3f(1.12,1.0,0.76))
+    * vec3f(1.0 + rA * 0.14 + rB * 0.12, 1.0 + rB * 0.14, 1.0 - rA * 0.12 + rB * 0.10);
   // Octahedral decoding leaves a direction with L1 length one. Normalize
   // before blending so diagonal leaf normals get the same vote as axial ones.
   let own = normalize(pictureNormal(detailA.xy)) * share.x + normalize(pictureNormal(detailB.xy)) * share.y
@@ -1302,8 +1326,8 @@ fn treeVertex(
 ) -> VOut {
   var out: VOut;
   out.vMapUv = (U.mapTransform * vec3f(uv, 1.0)).xy;
-  out.vColor = color;
   let treeBase = im3.xyz;
+  out.vColor = color * select(vec3f(1.0), leafTone(U.uTreeOrigin.xyz + treeBase, aRand), uv.x >= 0.0);
   let scaleX = max(length(im0.xyz), 1e-4);
   let scaleY = max(length(im1.xyz), 1e-4);
   let scaleZ = max(length(im2.xyz), 1e-4);

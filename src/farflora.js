@@ -30,6 +30,7 @@ import { BARKS } from './vegetation/bark-catalog.js';
 import { barkLibrary, configureBark } from './vegetation/bark-library.js';
 import { treeImpostors } from './vegetation/tree-impostor.js';
 import { TREE_LOD } from './vegetation/tree-lod.js';
+import { CROWN_DEPTH, CROWN_FAR, CROWN_NEAR, standHeights, standStrength } from './vegetation/stand-tone.js';
 import { webgpuPort } from './webgpu/registry.js';
 
 export const FAR_FLORA_ENABLED = true;
@@ -307,6 +308,8 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
                 isLeafC
               );
               diffuseColor.rgb *= treeVar;
+              // leaves in each other's shade, once they run together (stand-tone.js)
+              diffuseColor.rgb *= mix(1.0, ${CROWN_DEPTH}, smoothstep(${CROWN_NEAR}.0, ${CROWN_FAR}.0, vTreeDist) * isLeafC);
             #endif`)
         // Foliage normals describe the crown as one rounded volume. Flipping
         // them on back faces would shade the far side of every card as if it
@@ -347,7 +350,7 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
             #endif`);
     }
   };
-  material.customProgramCacheKey = () => 'tree-field-v6-bark-' + tier.name + (depthOnly ? '-depth' : '');
+  material.customProgramCacheKey = () => 'tree-field-v7-bark-' + tier.name + (depthOnly ? '-depth' : '');
   return material;
 }
 
@@ -398,6 +401,7 @@ export class FarFlora {
       uBarkDetail: barkLibrary.detail,
       // Low sun lifts the shade line on each crown.
       uCrownShade: { value: 0 },
+      uStandTone: { value: new THREE.Vector3(0, 1e6, 2e6) },
       uTreeOrigin: { value: new THREE.Vector4(0, 0, 0, 0) },
       ...disturbanceUniforms(),
     };
@@ -441,6 +445,7 @@ export class FarFlora {
     // a field the GPU plants draws its furthest trees from their pictures
     const pictures = this.field ? treeImpostors(trees) : null;
     configureBark();
+    this.uniforms.uStandTone.value.set(standStrength(planet), ...standHeights(planet));
     const temperate = planet.type === 'lush' || planet.type === 'ocean';
     const floor = this.uniforms.uTreeFloor.value.setRGB(0.075, 0.058, 0.04);
     if (planet.pal?.forest) floor.lerp(planet.pal.forest, 0.3);
