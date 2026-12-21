@@ -135,7 +135,7 @@ try {
     null, { timeout: 180000 });
   await page.addStyleTag({ content: 'body > *:not(#app){visibility:hidden!important}' });
   const info = await page.evaluate(async () => {
-    const { rockGrowth } = await import('/src/rock-field.js');
+    const { rockPresence } = await import('/src/rock-field.js');
     const { universe, nav, camera } = NMS._internals, { Vector3: V, Matrix4 } = NMS._THREE;
     NMS.shipVisible(false);
     NMS.setAdaptiveQualityLocked(true);
@@ -171,6 +171,7 @@ try {
           view.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld);
           for (let i = 0; i < mesh.count; i++) {
             mesh.getMatrixAt(i, instance);
+            instance.elements[3] = 0;   // the share of it that has not come in yet
             const m = modelView.multiplyMatrices(view, instance).elements;
             const depth = -(m[14] + centreY * m[6]);
             if (depth <= camera.near || depth >= camera.far) continue;
@@ -211,7 +212,7 @@ try {
             if (rock.up.distanceToSquared(position) * p.R ** 2 < 96 ** 2) nearby.push(key(rock));
             if (!rock.asset.meshes) continue;
             const distance = rock.root.distanceTo(rocks.assigned);
-            if (rockGrowth(distance, rock.reach, rock.asset.flat, tier.radius, tier.padding, tier.regolith) >= .02) {
+            if (rockPresence(distance, rock.reach, rock.asset.flat, tier.radius, tier.padding, tier.regolith) >= .02) {
               instances.push(key(rock));
             }
           }
