@@ -72,22 +72,29 @@ const TIERS = [
 // Stable detached blocks between individual stones and the sparse crags.
 // The last tier owns separate seeds and is appended after the near tiers.
 const EJECTA = { cell: 96, lanes: 4, radius: 1150, batch: 24, salt: 0x7f6a1539, blocks: true };
+// The boulders of the first tier's own cells. A stone is lost to the eye at
+// the edge of that tier; a boulder is still a dozen pixels tall there, and has
+// to have been standing long before. It keeps to its cell, seed and place.
+const BOULDERS = { ...TIERS[0], radius: 700, batch: 224, least: true };
 
 export function rockTiers(reach, barren) {
-  return (barren ? [...TIERS, EJECTA] : TIERS).map(tier => {
+  // the largest rock that is still as small as any should be when it appears
+  const split = TIERS[0].radius * reach / SEEN;
+  return [...TIERS, ...(barren ? [EJECTA] : []), BOULDERS].map((tier, i) => {
     const radius = tier.radius * reach;
     const regolith = barren && !tier.litter;
     const padding = tier.litter ? tier.cell : !regolith ? 0
       : tier.cell > 100 ? Math.min(480, radius * .15) : Math.min(160, radius * .46);
-    return { ...tier, radius, regolith, padding, cells: new Map(), queue: [], centre: null,
+    return { ...tier, least: tier.least ? split : 0, most: i ? 0 : split, radius, regolith, padding, cells: new Map(), queue: [], centre: null,
       pending: new Map(), local: [], wanted: new Set() };
   });
 }
 const CAPACITY = { cliff: 384, stone: 2600, boulder: 1400, ledge: 500, outcrop: 360, snow: 500, scatter: 2400,
   log: 500, stump: 300, snag: 200, stick: 900 };
+const CAPACITY_FAR = { outcrop: 640, boulder: 4096, ledge: 2048, snow: 1536 };
 const SHOW_BELOW = 9000;
-const BUILD_ORDER = [0, 1, 0, 2, 0, 2];
-const BARREN_ORDER = [0, 1, 0, 3, 2, 0, 2, 3];
+const BUILD_ORDER = [0, 1, 0, 3, 2, 0, 2, 3];
+const BARREN_ORDER = [0, 1, 0, 3, 2, 4, 0, 2, 3, 4];
 const SEEN = 300;       // a rock is drawn out to this many times its own size
 const SEEN_FLAT = 110;  // and what lies flat on the ground less far
 const STEP = 0.5;      // a walker steps up this much without jumping
@@ -134,15 +141,19 @@ function rockLift(rock, lod, distance, cliff, turn) {
   return (rock.lift ?? 0) * smooth(start, cliff ? 310 : 110, distance);
 }
 
+// How much of a rock is there: the share of its pixels drawn, by a screen
+// dither, over the last stretch of the distance it is drawn to. It stands at
+// its full size from the first of them. (It used to grow out of the ground
+// instead, which anyone flying low could watch it do.)
 // During a steep approach the camera can cross a small stone's entire
-// fade band in one frame. Extend only the outer edge so the full-size
+// fade band in one frame. Extend only the outer edge so the full
 // distance and walk collision stay fixed. Limit extra subpixel debris.
-export function rockGrowth(distance, reach, flat, radius, padding = 0, regolith = false) {
+export function rockPresence(distance, reach, flat, radius, padding = 0, regolith = false) {
   const rim = Math.min(radius, reach * (flat ? SEEN_FLAT : SEEN));
   const full = rim * 0.78;
   // On open regolith there is no canopy to hide a common draw radius.
   // Stagger the outer shoulder by physical size while keeping every
-  // full-size distance and the original minimum coverage.
+  // rock's full distance and the original minimum coverage.
   const tail = regolith && !flat ? Math.min(padding, reach * 110) : 0;
   const outer = Math.min(radius + padding, Math.max(rim + tail, full + Math.min(42, rim * 0.78)));
   return 1 - smooth(full, outer, distance);
@@ -187,7 +198,7 @@ function loadRock(lib, id) {
       for (const map of [material.map, material.normalMap, material.roughnessMap]) if (map) map.anisotropy = 8;
       material.metalnessMap = null;
       material.metalness = 0;
-      webgpuPort('standard-material')?.(material, true);
+      webgpuPort('standard-material')?.(material, true, { fade: true });
       const about = gltf.scene.userData;
       return { about, material, dryColor: material.color.clone(),
         dryRoughness: material.roughness, geometries: levels.map((mesh) => mesh.geometry) };
@@ -371,14 +382,13 @@ export class RockField {
     const planet = this.planet;
     if (asset.procedural) {
       Object.assign(asset, buildPrototype(asset));
-      webgpuPort('standard-material')?.(asset.material, true);
+      webgpuPort('standard-material')?.(asset.material, true, { fade: true });
     }
+    asset.fades = Boolean(asset.material.userData?.wgslWorld);
     asset.meshes = asset.geometries.map((geometry, level) => {
-      // A dense impact apron can fill the last LOD before all cells
-      // arrive. Reserve extra slots only in those four distant batches.
-      const apron = planet.type === 'barren' && level === 3;
-      const capacity = apron && asset.role === 'outcrop' ? 640 : apron && asset.role === 'boulder' ? 4096
-        : apron && asset.role === 'ledge' ? 2048 : CAPACITY[asset.role];
+      // A dense impact apron or boulder field can fill the last LOD before
+      // all cells arrive. Reserve extra slots only in those distant batches.
+      const capacity = (level === 3 && CAPACITY_FAR[asset.role]) || CAPACITY[asset.role];
       const mesh = new THREE.InstancedMesh(geometry, asset.material, capacity);
       mesh.name = `rock:${asset.id}:${level}`;
       mesh.count = 0;
@@ -662,19 +672,24 @@ export class RockField {
         for (const rock of rocks) {
           if (!rock.asset.meshes) continue;
           const distance = rock.root.distanceTo(camLocal);
-          // A rock is drawn as far as it can be made out, and rises out of the
-          // ground over the last stretch, far too small there to be seen doing it.
-          let grown = rockGrowth(distance, rock.reach, rock.asset.flat, tier.radius, tier.padding, tier.regolith);
-          // A ship comes down on its pad whatever lay there: rocks under the hull go into the ground as it settles.
+          // A rock is drawn as far as it can be made out, and comes in over the last stretch.
+          let shown = rockPresence(distance, rock.reach, rock.asset.flat, tier.radius, tier.padding, tier.regolith);
           if (grove && rock.asset.role === 'log' && distance < 76 && grove.intersectsTrunk(rock)) {
-            grown *= smooth(52,76,distance);
+            shown *= smooth(52,76,distance);
           }
+          // A ship comes down on its pad whatever lay there: rocks under the hull go into the ground as it settles.
+          let raised = 1;
           const cliff = rock.asset.role === 'cliff';
           if (clear && !cliff && !rock.asset.flat) {
             const from = rock.root.distanceTo(clear.at) - rock.footprint;
-            if (from < clear.radius) grown *= 1 - clear.amount * (1 - smooth(clear.radius * 0.7, clear.radius, from));
+            if (from < clear.radius) raised = 1 - clear.amount * (1 - smooth(clear.radius * 0.7, clear.radius, from));
           }
-          if (grown < 0.02) continue;
+          if (shown < 0.02 || raised < 0.02) continue;
+          // Without the dither (WebGL) they come in whole, each at its own distance.
+          if (shown < 1 && !rock.asset.fades) {
+            if (shown < (rock.turn + 0.5) / 8) continue;
+            shown = 1;
+          }
           // Far ground is drawn coarser than it is walked on. A distant rock
           // stands on the ground as drawn, or it would hang over it or sink.
           const lift = rockLift(rock, lod, distance, cliff, turn);
@@ -685,7 +700,8 @@ export class RockField {
           if (i >= mesh.instanceMatrix.count) continue;
           rock.level = level;
           _m.compose(_v.copy(rock.root).sub(this.origin).addScaledVector(rock.up, lift), rock.quaternion,
-            _s.set(rock.scale * grown, rock.tall * grown, rock.scale * grown));
+            _s.set(rock.scale * raised, rock.tall * raised, rock.scale * raised));
+          _m.elements[3] = 1 - shown;   // (standard-wgsl.js `fade`)
           _m.toArray(mesh.instanceMatrix.array, i * 16);
           // A few pixels of shadowed basalt otherwise read as black dots
           // against sunlit dust. Match the unresolved mineral tint gradually
@@ -694,9 +710,9 @@ export class RockField {
           _colour.copy(this.tint.get(rock.asset)).multiplyScalar(rock.shade * (1 + .68 * dust))
             .toArray(mesh.instanceColor.array, i * 3);
           mesh.count = i + 1;
-          if (cliff && distance < 800 && grown > .99) this.cliffs.push(rock);
-          if (distance < 540 && !rock.asset.flat && rock.footprint * grown > 0.45) {
-            const r = rock.footprint * grown;
+          if (cliff && distance < 800 && shown > .99) this.cliffs.push(rock);
+          if (distance < 540 && !rock.asset.flat && rock.footprint * raised * shown > 0.45) {
+            const r = rock.footprint * raised * shown;
             if (this.groundContacts[contacts] !== rock || Math.abs(rock.contactRadius - r) > 0.1) {
               changed = true;
               rock.contactRadius = r;
@@ -704,8 +720,8 @@ export class RockField {
             this.groundContacts[contacts++] = rock;
           }
           count++;
-          if (distance < rock.reach + 40 && !rock.asset.flat && rock.reach > 0.35 && grown > 0.6) {
-            rock.renderScale = grown;
+          if (distance < rock.reach + 40 && !rock.asset.flat && rock.reach > 0.35 && raised * shown > 0.6) {
+            rock.renderScale = raised;
             rock.renderLift = lift;
             this.close.push(rock);
           }

@@ -82,6 +82,7 @@ const SIZE = { stone: [0.45, 1.7], woodStone: [0.45, 1.7], shoreStone: [0.4, 1.3
   log: [1.5, 6.5], stump: [1.1, 2.2], snag: [1.8, 3.8], stick: [0.8, 2.4] };
 const BLOCK_SIZE = [2.4, 7.5];
 const STRETCH = [0.4, 3.2];   // no scan is laid smaller or larger than this many times its own size
+const TALLEST = 0.88 + 0.26;   // the most a rock is stretched upwards
 const sole = [[0, .5], [-.36, .41], [.36, .41], [-.5, 0], [.5, 0]];
 // how far a rock leans into the slope it lies on
 const SETTLE = { stone: 0.85, woodStone: 0.85, shoreStone: 0.85, boulder: 0.6, shore: 0.6, ledge: 0.9, outcrop: 0.3, snow: 0.9, cobble: 0.85, pebbles: 1, rubble: 1,
@@ -159,12 +160,14 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
     const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x27d4eb2f)) >>> 0);
     if (at) _up.copy(at);
     else direction(cell.face, cell.x + s, cell.y + t, cell.n, _up);
-    const h = p.height(_up, full, impact);
-    if (p.hasLiquid && h < p.seaLevel - (role === 'log' ? 1.4 : 0.4)) return null;
     const asset = list[Math.floor(unit(laneSeed, 3) * list.length) % list.length];
     const u = unit(laneSeed, 4);
     const [sizeLo, sizeHi] = tier.blocks ? BLOCK_SIZE : SIZE[role];
     const scale = Math.min(STRETCH[1], Math.max(role === 'cobble' ? 0.14 : STRETCH[0], sizeLo * (sizeHi / sizeLo) ** (u * u * within) / asset.longest));
+    // The wide ring keeps only boulders. Drop the rest before their ground is measured.
+    if (tier.least && (asset.flat || asset.wood || asset.reach * scale * TALLEST <= tier.least)) return null;
+    const h = p.height(_up, full, impact);
+    if (p.hasLiquid && h < p.seaLevel - (role === 'log' ? 1.4 : 0.4)) return null;
     const footprint = asset.footprint * scale;
     const root = new Vector3().copy(_up).multiplyScalar(p.R + h);
     if (blocked?.(root, footprint + 1.5)) return null;
@@ -226,7 +229,7 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
   const loose = (laneSeed) => biome === 'shore' && roles.pebbles?.length && unit(laneSeed, 30) < 0.6 ? 'pebbles'
     : BARE.has(biome) && roles.rubble?.length && unit(laneSeed, 30) < 0.4 ? 'rubble' : 'cobble';
   const shed = (rock, s, t, lane, most) => {
-    if (!rock || rock.asset.flat || rock.asset.wood) return;
+    if (tier.least || !rock || rock.asset.flat || rock.asset.wood) return;
     const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x7feb352d)) >>> 0);
     const count = Math.floor(unit(laneSeed, 0) * (most + 1));
     const fall = _normal.clone().addScaledVector(rock.up,-_normal.dot(rock.up));
@@ -345,7 +348,7 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
   }
 
   const n = tier.lanes;
-  const deadwood = !far && !litter && roles.log?.length ? DEADWOOD[biome] ?? 0 : 0;
+  const deadwood = !far && !litter && !tier.least && roles.log?.length ? DEADWOOD[biome] ?? 0 : 0;
   for (let lane = 0; lane < n * n; lane++) {
     const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x165667b1)) >>> 0);
     if (deadwood && unit(laneSeed,13) < deadwood*4.8) {
@@ -392,5 +395,9 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
       else shed(place(biome === 'forest' ? 'woodStone' : 'stone', s, t, lane), s, t, lane, snowy ? 0 : 0.8);
     }
   }
+  // The same cell serves two tiers: its stones near by, its boulders, which
+  // can be made out much further, over a wider ring (rock-field.js rockTiers).
+  if (tier.least) return rocks.filter(({ asset, reach }) => reach > tier.least && !asset.flat && !asset.wood);
+  if (tier.most) return rocks.filter(({ asset, reach }) => reach <= tier.most || asset.flat || asset.wood);
   return rocks;
 }

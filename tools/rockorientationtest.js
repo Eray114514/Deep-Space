@@ -190,7 +190,7 @@ async function compareFlights(parent) {
   // packages or persist dimensions. This is separate evidence from a browser.
   const { GalaxyCatalog, flightCatalog } = await import('../src/galaxy-layout.js');
   const { seed, system } = await import('./planet-census.js');
-  const { RockField, rockTiers, rockGrowth } = await import('../src/rock-field.js');
+  const { RockField, rockTiers, rockPresence } = await import('../src/rock-field.js');
   const star = flightCatalog(new GalaxyCatalog(seed)).getSystem('MW-0001');
   const { body, tuning } = system(star).rows.find(r => r.body.bodyId === 'planet-0-moon-0');
   const planet = new Planet({ ...body, tuning, posUniv: new Vector3(), deferRoots: true });
@@ -219,7 +219,7 @@ async function compareFlights(parent) {
         const key = [rock.asset.id, ...rock.root.toArray()].join('/');
         if (rock.up.distanceToSquared(up) * planet.R ** 2 < 96 ** 2) nearby.push(key);
         const distance = rock.root.distanceTo(camera);
-        const grown = rockGrowth(distance, rock.reach, rock.asset.flat, tier.radius, tier.padding, tier.regolith);
+        const grown = rockPresence(distance, rock.reach, rock.asset.flat, tier.radius, tier.padding, tier.regolith);
         if (grown < .02) continue;
         assigned.push(key);
         drawn[rock.asset.id]++;

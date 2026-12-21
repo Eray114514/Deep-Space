@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { canonicalHomeBody } from './canonical-planet-fixture.js';
 import { Planet } from '../src/planet.js';
-import { RockField, rockGrowth, rockTiers } from '../src/rock-field.js';
+import { RockField, rockPresence, rockTiers } from '../src/rock-field.js';
 import { regolithCover, rockPatch } from '../src/rock-geology.js';
 import { createRockProducer, rockSnapshot } from '../src/rock-stream.js';
 import { discover } from '../src/vegetation/surface-cells.js';
@@ -172,6 +172,23 @@ for (const [index, tier] of a.tiers.entries()) {
 assert.ok(count > 0, 'the home world has rocks near its landing place');
 assert.ok(loose > 0, 'and small loose stones among them');
 
+// The wide ring holds the boulders of the near tier's cells and the near tier
+// everything else in them: together, each rock of the cell exactly once.
+{
+  const stones = a.tiers[0], boulders = a.tiers.at(-1);
+  assert.equal(stones.salt, boulders.salt);
+  assert.ok(boulders.radius > stones.radius * 2);
+  let large = 0;
+  for (const cell of discover(up, planet, stones.cell, 900).slice(0, 700)) {
+    const all = a.build({ ...stones, most: 0 }, cell).map(r => r.root.toArray().join());
+    const near = a.build(stones, cell), wide = a.build(boulders, cell);
+    assert.deepEqual([...near, ...wide].map(r => r.root.toArray().join()).sort(), all.sort());
+    for (const rock of wide) assert.ok(rock.reach > boulders.least && !rock.asset.flat);
+    large += wide.length;
+  }
+  assert.ok(large > 0, 'some rocks near home are boulders');
+}
+
 // An alpine flank outside the authored chart. Trimming the source mesh
 // or losing its base below the hillside must never shift the worker copy.
 const slope = new THREE.Vector3(.64797653, -.27922520, .70863227).normalize();
@@ -248,18 +265,18 @@ for (const tier of flight.tiers) {
 }
 
 // A 26 m descent step used to skip the whole fade of an 80 m stone.
-assert.ok(rockGrowth(111, 1, true, 110, 16) > 0.02, 'litter must begin fading before the old cutoff');
-assert.equal(rockGrowth(85, 1, true, 110, 16), 1);
-assert.ok(rockGrowth(380, 2.5, false, 340, 156, true) > 0);
-assert.equal(rockGrowth(496, 2.5, false, 340, 156, true), 0);
+assert.ok(rockPresence(111, 1, true, 110, 16) > 0.02, 'litter must begin fading before the old cutoff');
+assert.equal(rockPresence(85, 1, true, 110, 16), 1);
+assert.ok(rockPresence(380, 2.5, false, 340, 156, true) > 0);
+assert.equal(rockPresence(496, 2.5, false, 340, 156, true), 0);
 for (let d = 0; d < 500; d += 2) {
   for (const size of [.15, .55, 1, 2.5]) {
-    assert.ok(rockGrowth(d,size,false,340,156,true) >= rockGrowth(d,size,false,340));
+    assert.ok(rockPresence(d,size,false,340,156,true) >= rockPresence(d,size,false,340));
   }
 }
 for (const flat of [true, false]) {
   const reach = 80 / (flat ? 110 : 300);
-  const growth = d => rockGrowth(d, reach, flat, 110);
+  const growth = d => rockPresence(d, reach, flat, 110);
   assert.equal(growth(110), 0);
   assert.ok(growth(86) > 0.02 && growth(86) < 1);
   assert.equal(growth(60), 1);
@@ -316,6 +333,27 @@ for (const flat of [true, false]) {
     draw(cut * 1.1, level + 1);
   }
   assert.deepEqual(boulder.root.toArray(), [0, 100, 0]);
+  // Approached from out of sight, a rock is its full size from the first
+  // frame that draws it. Only the share of its pixels changes.
+  let shares = 0;
+  for (const fades of [true, false]) {
+    asset.fades = fades;
+    let before = 0;
+    for (let distance = 420; distance > 200; distance -= 5) {
+      stream.assign(new THREE.Vector3(distance, 100, 0), 0);
+      const mesh = stream.meshes.find(m => m.count);
+      if (!mesh) { assert.equal(before, 0, 'a rock that has come in stays'); continue; }
+      const m = mesh.instanceMatrix.array;
+      assert.deepEqual([m[0], m[5], m[10]], [1, 1, 1]);
+      const share = 1 - m[3];
+      assert.ok(share >= before && share <= 1);
+      if (!fades) assert.equal(share, 1);
+      else if (share < 1) shares++;
+      before = share;
+    }
+    assert.equal(before, 1);
+  }
+  assert.ok(shares > 5, 'the dither covers a stretch of the approach');
   stream.clear();
   geometry.dispose();
   material.dispose();

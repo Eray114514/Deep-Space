@@ -29,6 +29,7 @@ export const TANGENT_FRAME_WGSL = /* wgsl */`fn getTangentFrame(eye_pos: vec3f, 
 }`;
 
 const vertexBody = /* wgsl */`var out: VOut;
+  /* fade_vertex */
   out.vColor = vertexTint;
   /* uv_vertex */
   let transformedNormal = object.normalMatrix * objectNormal;
@@ -64,6 +65,8 @@ const TEXTURED_LAYOUT = [
 // anisotropy or dispersion (IOR and specular factors), sheen: USE_SHEEN.
 // colorAlpha: a four-component colour attribute (USE_COLOR_ALPHA).
 // alphaTest: ALPHATEST discard, plus fs_shadow for the depth material's cut-out.
+// fade: instances that come and go by a screen dither instead of by size. The
+// share still missing rides in the matrix lane an affine transform leaves at 0.
 const PHYSICAL_LAYOUT = [['ior', 'f32'], ['specularIntensity', 'f32'], ['specularColor', 'vec3f']];
 const SHEEN_LAYOUT = [['sheenColor', 'vec3f'], ['sheenRoughness', 'f32']];
 const BASE_LAYOUT = [
@@ -77,7 +80,7 @@ function variantLayout({ textured, environment, physical, sheen, alphaTest }) {
 }
 
 function standardShader(vertexColors, environment = false, textured = false,
-  { colorAlpha = false, alphaTest = false, physical = false, sheen = false } = {}) {
+  { colorAlpha = false, alphaTest = false, physical = false, sheen = false, fade = false } = {}) {
   const first = 2 + Number(vertexColors) + Number(textured);
   const colorInput = vertexColors ? `, @location(2) tint: ${colorAlpha ? 'vec4f' : 'vec3f'}` : '';
   const uvInput = textured ? `, @location(${2 + Number(vertexColors)}) uv: vec2f` : '';
@@ -85,7 +88,8 @@ function standardShader(vertexColors, environment = false, textured = false,
   const uvArg = textured ? 'uv' : 'vec2f(0.0)';
   const envBinding = textured ? 1 + 2 * MAPS.length : 1;
   const matrixInputs = [0, 1, 2, 3].map(i => `@location(${first + i}) c${i}: vec4f`).join(', ');
-  const body = vertexBody.replace('/* uv_vertex */', textured ? 'out.vUv = vertexUv;' : '');
+  const body = vertexBody.replace('/* uv_vertex */', textured ? 'out.vUv = vertexUv;' : '')
+    .replace('/* fade_vertex */', fade ? 'out.vFade = missing;' : '');
   const mapUvs = MAPS.map(({ name, uv }) => `let ${uv} = (U.${name}Transform * vec3f(in.vUv, 1.0)).xy;`).join('\n  ');
   const layout = variantLayout({ textured, environment, physical, sheen, alphaTest });
   const re = sheen ? {
@@ -115,12 +119,12 @@ struct VOut {
   @location(2) vFogDepth: f32,
   @location(3) vDirectionalShadowCoord0: vec4f,
   @location(4) vColor: vec4f,
-  @location(5) vUv: vec2f,
+  @location(5) vUv: vec2f,${fade ? '\n  @location(6) @interpolate(flat) vFade: f32,' : ''}
 }
 
 @vertex fn vs(@location(0) position: vec3f, @location(1) normal: vec3f${colorInput}${uvInput}) -> VOut {
   let vertexTint = ${tint};
-  let vertexUv = ${uvArg};
+  let vertexUv = ${uvArg};${fade ? '\n  let missing = 0.0;' : ''}
   var objectNormal = normal;
   var transformed = position;
   /* world_deform_vertex */
@@ -132,7 +136,7 @@ fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec4f, vert
   let scale2 = vec3f(dot(im[0], im[0]), dot(im[1], im[1]), dot(im[2], im[2]));
   let transformed = (m * vec4f(position, 1.0)).xyz;
   let objectNormal = im * (normal / scale2);
-  let vertexTint = color;
+  let vertexTint = color;${fade ? '\n  let missing = m[0].w;' : ''}
   ${body}
 }
 
@@ -147,6 +151,11 @@ fn instanceVertex(position: vec3f, normal: vec3f, m: mat4x4f, color: vec4f, vert
 }
 
 @fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
+  ${fade ? `if (in.vFade > 0.0) {
+    // the stationary grain the trees use (farflora-wgsl.js treeDither)
+    let grain = fract(52.9829189 * fract(dot(floor(fragCoordGL(in.position)), vec2f(0.06711056, 0.00583715))));
+    if (grain < in.vFade) { discard; }
+  }` : ''}
   ${textured ? mapUvs : ''}
   var diffuseColor = vec4f(U.diffuse, U.opacity);
   var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
@@ -280,7 +289,7 @@ ${alphaTest ? `
 export const standardWGSL = standardShader(false);
 const shaderCache = new Map();
 function standardVariant(vertexColors, environment, textured, options) {
-  const key = [vertexColors, environment, textured, options.colorAlpha, options.alphaTest, options.physical, options.sheen]
+  const key = [vertexColors, environment, textured, options.colorAlpha, options.alphaTest, options.physical, options.sheen, options.fade]
     .map(Number).join('');
   if (!shaderCache.has(key)) shaderCache.set(key, standardShader(vertexColors, environment, textured, options));
   return shaderCache.get(key);
@@ -326,7 +335,7 @@ export function standardPortable(material) {
  * The uniforms read the material's properties each draw, as WebGL's
  * refreshUniformsStandard / refreshUniformsPhysical.
  */
-export const portStandardMaterial = worldMaterialPort(function (material, environment = false, { colorAlpha = false } = {}) {
+export const portStandardMaterial = worldMaterialPort(function (material, environment = false, { colorAlpha = false, fade = false } = {}) {
   if (!material.isMeshStandardMaterial) throw new TypeError('portStandardMaterial expects a MeshStandardMaterial');
   // Creation sites may hand any library material here: leave what this
   // translation does not cover (physical, GLSL patches, other maps) to
@@ -340,7 +349,7 @@ export const portStandardMaterial = worldMaterialPort(function (material, enviro
   const physical = Boolean(material.isMeshPhysicalMaterial);
   // USE_SHEEN and ALPHATEST follow the material like WebGL's program key.
   const options = () => ({ colorAlpha: Boolean(colorAlpha && material.vertexColors), alphaTest: material.alphaTest > 0,
-    physical, sheen: physical && material.sheen > 0 });
+    physical, sheen: physical && material.sheen > 0, fade });
   const pmrem = () => material.envMap?.isPMREMTexture ? material.envMap : null;
   const sheenColor = new THREE.Color();
   const layouts = new Map();
