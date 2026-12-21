@@ -266,6 +266,61 @@ for (const flat of [true, false]) {
   for (let d = 0; d < 110; d++) assert.ok(growth(d) >= growth(d + 1));
 }
 
+// Keep a single submitted mesh, even while braking just inside/outside
+// each LOD cut. A changing terrain tile must invalidate its height now,
+// not on this rock's next staggered probe eight assignments later.
+{
+  const stream = new RockField();
+  const geometry = new THREE.BoxGeometry(), material = new THREE.MeshStandardMaterial();
+  const asset = { ...standIn('test', 'boulder', 2), geometries: Array(4).fill(geometry), material,
+    dryColor: material.color.clone(), dryRoughness: material.roughness };
+  const node = { mesh: { visible: true, geometry: { id: 1, attributes: { aLodMorph: { version: 0 } } } } };
+  let queries = 0, offset = 1;
+  const lod = { renderedRadiusAt(_, hit) {
+    queries++;
+    if (offset == null) return null;
+    Object.assign(hit, { node, geometryId: node.mesh.geometry.id, version: node.mesh.geometry.attributes.aLodMorph.version });
+    return 100 + offset;
+  } };
+  stream.planet = { group: new THREE.Group(), lod };
+  stream.tint = new Map([[asset, new THREE.Color()]]);
+  stream.pendingScans = 1;
+  stream.publishRock(asset);
+  const boulder = { asset, root: new THREE.Vector3(0, 100, 0), up: new THREE.Vector3(0, 1, 0),
+    quaternion: new THREE.Quaternion(), turn: 7, lift: null, reach: 2, footprint: 1, ground: 100,
+    scale: 1, tall: 1, shade: 1 };
+  stream.tiers[0].cells.set(1, [boulder]);
+  function draw(distance, level) {
+    stream.assign(new THREE.Vector3(distance, 100, 0), 0);
+    assert.equal(stream.count, 1);
+    assert.equal(stream.meshes.filter(m => m.visible).length, 1);
+    assert.equal(stream.meshes[level].count, 1);
+    return stream.meshes[level].instanceMatrix.array[13];
+  }
+  assert.equal(draw(200, 2), 101);
+  assert.equal(draw(200, 2), 101);
+  assert.equal(queries, 1);
+  node.mesh.geometry.attributes.aLodMorph.version++;
+  offset = .625;
+  assert.equal(draw(200, 2), 100.625);
+  node.mesh.geometry.id++;
+  offset = null;
+  assert.equal(draw(200, 2), 100.625);
+  offset = -.125;
+  assert.equal(draw(200, 2), 99.875);
+  assert.equal(queries, 4);
+  for (const [level, cut] of [24, 80, 220].entries()) {
+    draw(cut * 1.1, level + 1);
+    draw(cut * .999, level);
+    draw(cut * 1.03, level);
+    draw(cut * 1.1, level + 1);
+  }
+  assert.deepEqual(boulder.root.toArray(), [0, 100, 0]);
+  stream.clear();
+  geometry.dispose();
+  material.dispose();
+}
+
 // walking
 const rocks = field();
 const root = up.clone().multiplyScalar(planet.R + 100);
