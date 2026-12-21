@@ -709,22 +709,33 @@ ${GRID_MORPH}
         // Replace subpixel crowns with the sunlit shoulders of groups of
         // trees. Both regimes share the same world-space relief, including
         // beyond the local planting chart. No circular edge around the eye.
-        let clumpK = (1.0-smoothstep(21.0,55.0,crownPixel))*canopyFar;
+        // A grazing ray can span several 29 m clumps along the slope
+        // while the horizontal footprint still resolves single crowns.
+        // Band-limit each field before using it as a lighting contrast.
+        let clumpPixel = max(crownPixel, pixelMetres * .72);
+        let clumpK = (1.0-smoothstep(10.0,34.0,clumpPixel))*canopyFar;
+        var crownPocket = 0.0;
         if (clumpK > 0.001) {
           let warped = groveFrame * groveP.zxy * 2.85 + vec3f(0.59,-0.43,0.61)*(grove-0.5);
           let ahead = (groveFrame * (groveFrame * sunTangent).zxy) * 0.82;
           let top = terrainField(warped);
           let light = top-terrainField(warped+ahead);
           var pores = 0.0;
-          if (crownPixel < 24.0) {
-            pores = (1.0-smoothstep(9.0,24.0,crownPixel)) * (terrainField(warped.yzx*1.81+grove*1.43) - 0.5);
+          if (clumpPixel < 17.0) {
+            pores = (1.0-smoothstep(5.0,17.0,clumpPixel)) * (terrainField(warped.yzx*1.81+grove*1.43) - 0.5);
           }
           let ragged = 0.82*(top-0.5)+pores;
           let rim = canopyCover*(1.0-canopyCover);
           canopyCover = saturate(canopyCover + clumpK*(rim*ragged*2.7 - 0.095*canopyCover));
           standing = saturate(standing + clumpK*rim*ragged*2.3);
           let shadow = max(0.0,-light) * (1.0-top);
-          crownShade += clumpK*((0.59*light-0.36*shadow)*sunlight + 0.25*(top-0.5) + 0.22*pores);
+          // A low group behind a taller one loses direct sunlight before
+          // the exposed crest does. Use the same height fields as the
+          // outline so the shadows stay attached across the chart edge.
+          let depression = .52 - top - .38*pores;
+          let occluder = .66 * (-light) - .34*shoulders;
+          crownPocket = clumpK * smoothstep(-.16, .40, depression + occluder);
+          crownShade += clumpK*((0.35*light-0.24*shadow)*sunlight + 0.18*(top-0.5) + 0.16*pores);
         }
         var tint = 1.0;
         var rainMix = smoothstep(0.3,0.7,vExtra.y);
@@ -786,8 +797,10 @@ ${GRID_MORPH}
         let hollow = smoothstep(0.04,0.35,-shoulders + (0.50-grove)*0.28);
         let rimLight = smoothstep(0.02,0.30,shoulders) * (0.52+0.48*grove);
         let groupK = coarse*canopyFar*sunlight;
+        crownPocket += (canopyFar-clumpK)*coarse*smoothstep(-.14,.42,.49-grove-.55*shoulders);
         let bankLight = (vec3f(0.23,0.19,0.10)*rimLight - vec3f(0.36,0.30,0.21)*hollow)*groupK;
-        let standTint = vec3f(1.0) + vec3f(0.33,0.097,-0.16)*exposure*canopyFar*sunlight + bankLight;
+        let standTint = vec3f(1.0) + vec3f(0.33,0.097,-0.16)*exposure*canopyFar*sunlight + bankLight
+          - vec3f(.21,.12,.025) * crownPocket;
         let canopyC = mix(U.uCanopyC, U.uCanopyRainC, rainMix) * tint * standTint;
         let leaves = mix(canopyC * understorey * max(0.22, 0.76 + (standField - 0.5) * 0.5
           + coarse * ((grove - 0.5) * 0.23 + shoulders * 0.39 * sunlight) + relief + crownShade),
@@ -820,10 +833,11 @@ ${GRID_MORPH}
         let against = pow(saturate(dot(normalize(terrainDetailPosition()), U.uCanopySun)), 3.0);
         // ...and the lower it stands, the more of every crown is in the shade
         // of the next: only the tops are lit.
+        let crownVisibility = 1.0 - crownPocket * sunlight * mix(.64,.36,smoothstep(.15,.80,sunUp));
         gCanopySun = (vec3f(1.46, 1.32, 1.08)
           + vec3f(1.0, 0.95, 0.5) * clamp((sunUp + 0.32) / (1.32 * sunUp) - 1.0, 0.0, 3.0)
           + vec3f(1.34, 1.26, 0.42) * min(1.1 * against / sunUp, 5.0))
-          * mix(0.5, 1.0, smoothstep(0.15, 0.8, sunUp)) - 1.0;
+          * mix(0.5, 1.0, smoothstep(0.15, 0.8, sunUp)) * crownVisibility - 1.0;
       }
       gWoodShade = U.uEarthLike * smoothstep(0.2, 0.62, vExtra.w) * vertexFieldFade * (1.0 - smoothstep(700.0, 1600.0, viewDist)) * (1.0 - scarClear * 0.85);
       // From the air the floor of a wood is in the shade of its crowns: a

@@ -475,6 +475,7 @@ export class FarFlora {
           uTreeLod: { value: new THREE.Vector4(tier.lo, Number.isFinite(tier.hi) ? tier.hi : 1e9, 1 / TREE_LOD.ref, 0) },
           uImpostor: { value: new THREE.Vector4(...(picture ? picture.rect : [0, 0, 1, 1])) },
           uImpostorBall: { value: new THREE.Vector4(...(picture ? picture.ball : [0, 1, 1, 1])) },
+          uCrownOffset: { value: picture?.crownOffset ?? 0 },
           uImpostorColor: { value: pictures ? pictures.color : null },
           uImpostorDetail: { value: pictures ? pictures.detail : null },
         };

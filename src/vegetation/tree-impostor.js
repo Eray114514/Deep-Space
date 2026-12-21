@@ -93,6 +93,26 @@ function smallAtlas(atlas) {
   return (atlas.userData.small = { version: atlas.version, data: small, n });
 }
 
+// Use the nearest visible sprigs to recover the broad shape of a clump
+// before the atlas is filtered. Tilt the leaf normals away from protruding
+// neighbours in tree space. Leave wood, isolated tips and alpha untouched.
+function bendCrown(depth, detail, start, width, scale, right, up) {
+  const n = IMPOSTOR_FRAME, normal = [0, 0, 0];
+  const slope = z => Number.isFinite(z) ? Math.min(1, Math.max(-1, z * scale / GUARD)) : 0;
+  for (let y = GUARD; y < n - GUARD; y++) for (let x = GUARD; x < n - GUARD; x++) {
+    const k = y * n + x, z = depth[k];
+    const at = (start + y * width + x) * 4;
+    if (!detail[at + 3]) continue;
+    const dx = slope(depth[k - GUARD] - z) - slope(depth[k + GUARD] - z);
+    const dy = slope(depth[k - n*GUARD] - z) - slope(depth[k + n*GUARD] - z);
+    octDecode(detail, at, normal);
+    const strength = .24 * Math.sqrt(normal[0]**2 + normal[1]**2 + normal[2]**2);
+    octEncode(normal[0] + strength * (dx*right[0] + dy*up[0]),
+      normal[1] + strength * (dx*right[1] + dy*up[1]),
+      normal[2] + strength * (dx*right[2] + dy*up[2]), detail, at);
+  }
+}
+
 // Draw one tree's views into the two textures at (x0, y0).
 function bakeSet(geometry, atlas, color, detail, width, x0, y0) {
   const position = geometry.attributes.position.array, normal = geometry.attributes.normal.array;
@@ -101,8 +121,9 @@ function bakeSet(geometry, atlas, color, detail, width, x0, y0) {
   let top = 0, low = 0;
   for (let i = 0; i < vertices; i++) { top = Math.max(top, position[i * 3 + 1]); low = Math.min(low, position[i * 3 + 1]); }
   const centre = (top + low) * 0.5;
-  let radius = 0, wide = 0;
+  let radius = 0, wide = 0, leafY = 0, leaves = 0;
   for (let i = 0; i < vertices; i++) {
+    if (uv[i * 2] >= 0) { leafY += position[i * 3 + 1]; leaves++; }
     radius = Math.max(radius, Math.hypot(position[i * 3], position[i * 3 + 1] - centre, position[i * 3 + 2]));
     wide = Math.max(wide, Math.hypot(position[i * 3], position[i * 3 + 2]));
   }
@@ -162,8 +183,9 @@ function bakeSet(geometry, atlas, color, detail, width, x0, y0) {
         detail[at + 3] = leaf ? 255 : 0;
       }
     }
+    bendCrown(depth, detail, fy * width + fx, width, scale, right, up);
   }
-  return { centre, radius, wide, scale: scale / F };
+  return { centre, radius, wide, scale: scale / F, crownOffset: leaves ? leafY / leaves - centre : 0 };
 }
 
 // The next level down: every texel the mean of four, weighted by their cover.
@@ -191,24 +213,40 @@ function halve(color, detail, width, height) {
   return [c, d];
 }
 
-// Scale a level's cover so the tree fills as much of its views as it does at full size.
+// Fit each view separately. The alpha test sees bilinear samples, not
+// texel centres. At the last mip a crown may span only three texels and
+// one shared histogram for all views can erase a narrow overhead crown.
 function keepCover(levels, width, x0, y0) {
-  const share = (data, w, x, y, size, cut) => {
-    let n = 0;
-    for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) if (data[((y + j) * w + x + i) * 4 + 3] >= cut) n++;
-    return n / (size * size);
-  };
-  const target = share(levels[0][0], width, x0, y0, SET, 128);
-  for (let level = 1; level < levels.length; level++) {
-    const data = levels[level][0], w = width >> level, x = x0 >> level, y = y0 >> level, size = SET >> level;
-    const histogram = new Uint32Array(256);
-    for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) histogram[data[((y + j) * w + x + i) * 4 + 3]]++;
-    let cut = 255, above = 0;
-    while (cut > 1 && (above + histogram[cut]) / (size * size) <= target) above += histogram[cut--];
-    const gain = 128 / Math.max(1, cut);
-    for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
-      const at = ((y + j) * w + x + i) * 4 + 3;
-      data[at] = Math.min(255, Math.round(data[at] * gain));
+  const histogram = new Uint16Array(256);
+  for (let y = y0; y < y0 + SET; y += IMPOSTOR_FRAME) for (let x = x0; x < x0 + SET; x += IMPOSTOR_FRAME) {
+    let pixels = 0;
+    for (let j = y; j < y + IMPOSTOR_FRAME; j++) for (let i = x; i < x + IMPOSTOR_FRAME; i++) {
+      if (levels[0][0][(j * width + i) * 4 + 3]) pixels++;
+    }
+    for (let level = 1; level < levels.length; level++) {
+      const data = levels[level][0], w = width >> level, n = IMPOSTOR_FRAME >> level;
+      const start = ((y >> level) * w + (x >> level)) * 4 + 3;
+      histogram.fill(0);
+      for (let j = -1; j < n; j++) for (let i = -1; i < n; i++) {
+        const k = start + (j * w + i) * 4;
+        const a = i >= 0 && j >= 0 ? data[k] : 0;
+        const b = i+1 < n && j >= 0 ? data[k+4] : 0;
+        const c = i >= 0 && j+1 < n ? data[k+w*4] : 0;
+        const d = i+1 < n && j+1 < n ? data[k+w*4+4] : 0;
+        if (!(a | b | c | d)) continue;
+        histogram[(9*a + 3*b + 3*c + d + 8) >> 4]++;
+        histogram[(3*a + 9*b + c + 3*d + 8) >> 4]++;
+        histogram[(3*a + b + 9*c + 3*d + 8) >> 4]++;
+        histogram[(a + 3*b + 3*c + 9*d + 8) >> 4]++;
+      }
+      const target = pixels * 4 / (1 << (level * 2));
+      let cut = 255, above = 0;
+      while (cut > 76 && above + histogram[cut] < target) above += histogram[cut--];
+      const gain = 128 / Math.min(156, cut);
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+        const at = start + (j * w + i) * 4;
+        data[at] = Math.min(255, Math.round(data[at] * gain));
+      }
     }
   }
 }
@@ -266,7 +304,7 @@ export function bakeTreeImpostors(entries, atlas) {
     const x0 = (k % columns) * SET, y0 = Math.floor(k / columns) * SET;
     const made = bakeSet(entry.geometries.far, atlas, color, detail, width, x0, y0);
     return {
-      x0, y0,
+      x0, y0, crownOffset: made.crownOffset,
       rect: [x0 / width, y0 / height, SET / width, SET / height],
       ball: [made.centre, made.radius, made.scale, made.wide / made.radius],
     };
