@@ -38,6 +38,7 @@ import { VOLUME_LAYER } from './volumetric-pass.js';
 import { WORLD_LAYER } from './render-layers.js';
 import { floraPalette } from './flora.js';
 import { crustFor } from './crust.js';
+import { VolcanicPlumes } from './volcanic-plumes.js';
 import { surfaceTemperatureK } from './surface-climate.js';
 import { makeAtmosphereMaterialWebGL } from './atmosphere-webgl.js';
 import { atmosphereAppearance, resolveAtmosphereModel } from './atmosphere-chemistry.js';
@@ -677,13 +678,13 @@ export class Planet extends TerrainHeightField {
       case 'toxic':
         p.sea = stops([[0, J('#274d11')], [0.6, J('#4d7a1c')], [1, J('#7fb52e')]]);
         p.land = stops([[0, J('#5d7c30')], [0.28, J('#6f9437')], [0.52, J('#4e6f2a')], [0.78, J('#665a85')], [1, J('#7a6a9a')]]);
-        p.blotch = J('#8a4aa0'); p.rock = J('#46552f');
+        p.blotch = J('#825967'); p.rock = J('#46552f');
         break;
       case 'exotic': {
         const h1 = rand(), h2 = (h1 + 0.33 + rand() * 0.2) % 1;
-        const c1 = new THREE.Color().setHSL(h1, 0.75, 0.55);
-        const c2 = new THREE.Color().setHSL(h2, 0.7, 0.45);
-        const c3 = new THREE.Color().setHSL((h1 + 0.5) % 1, 0.5, 0.7);
+        const c1 = new THREE.Color().setHSL(h1, .32, .19);
+        const c2 = new THREE.Color().setHSL(h2, .28, .23);
+        const c3 = new THREE.Color().setHSL((h1 + 0.5) % 1, .22, .45);
         p.land = stops([[0, c1.clone().multiplyScalar(0.5)], [0.4, c1], [0.75, c2], [1, c3]]);
         p.stripes = stops([[0, c2.clone().multiplyScalar(0.7)], [1, c3]]);
         p.rock = c1.clone().multiplyScalar(0.35);
@@ -796,6 +797,7 @@ export class Planet extends TerrainHeightField {
   // ---- visual extras ------------------------------------------------------
   buildEffects(rand) {
     const R = this.R;
+    if (this.crust?.molten) this.plumes = new VolcanicPlumes(this);
 
     if (this.hasLiquid) {
       let mat;
@@ -1796,6 +1798,7 @@ export class Planet extends TerrainHeightField {
       }
     }
     if (this.ring) this.ring.update(camLocal, animDt);
+    this.plumes?.update(camLocal, animDt);
     // shells vanish near their own altitude so you fly through, not pop through;
     // each deck also gets the sun direction in its own rotating frame
     if (this.cloudBands.length) {
@@ -2009,6 +2012,7 @@ export class Planet extends TerrainHeightField {
   }
 
   dispose() {
+    this.plumes?.dispose();
     this.cloudResourceUnsubscribe?.();
     this.cloudResourceLease?.release?.();
     this.cloudResourceUnsubscribe = null;

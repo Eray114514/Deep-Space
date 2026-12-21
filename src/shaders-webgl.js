@@ -990,10 +990,17 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         if (uExtraMode < -0.5) {
           float hot = clamp(vExtra.w, 0.0, 1.0);
-          float cracks = abs(terrainField(vLocalPos * 0.014) - 0.5);
-          float vein = mix(1.0-smoothstep(.013,.083,cracks), .18, smoothstep(8.0,48.0,length(fwidth(vLocalPos))));
-          float cooling = smoothstep(.34,.68,terrainField(vLocalPos*.0018));
-          totalEmissiveRadiance += uExtraC * hot * (.025+1.54*vein+hot*hot*.44) * (.35+1.05*cooling);
+          float footprint = length(fwidth(vLocalPos));
+          if (hot > 0.) {
+            vec3 q = vLocalPos*.0016;
+            float eddy = terrainField(q.yzx*1.38+q*.53);
+            float crust = terrainField(q.zxy*.63-q*.31+1.53*eddy);
+            float lace = terrainField((q.yzx*2.7-q.zxy*1.9)+crust*2.41);
+            float cracks = abs(terrainField(q*7.9+lace*1.67)-.5);
+            float vein = mix(1.-smoothstep(.012,.087,cracks),.17,smoothstep(5.,38.,footprint));
+            float molten = smoothstep(.23,.77,.48*crust+.30*eddy+.22*lace);
+            totalEmissiveRadiance += uExtraC * hot * (.029+1.25*vein+hot*hot*.42) * (.12+1.44*molten);
+          }
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         // snow glints, damp hollows go faintly glossy, dry rises stay matte —

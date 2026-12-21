@@ -42,7 +42,7 @@ const _impact = { ejecta: 0, floor: 0, fill: 0 };
 const ORIG_RIDGE_NORM = 0.5 * (1 - Math.pow(0.56, 11)) / 0.44;
 
 const PARAMETERS = [
-  'iceFraction', 'fracturing', 'crust',
+  'iceFraction', 'fracturing', 'crust', 'liquid',
   'R', 'seaRadius', 'seaLevel', 'fullMaxFreq', 'intSeed', 'hasLiquid', 'hAmp',
   'regFreq', 'beltBias', 'warpFreq', 'warpAmp', 'contFreq', 'contAmp',
   'mountMaskLo', 'mountMaskHi', 'mountFreq', 'mountAmp', 'detailFreq',
@@ -198,7 +198,7 @@ export class TerrainHeightField {
   }
 
   biomeAt(dir, h, sampledMoisture) {
-    if (this.liquid === 'lava') return this.meltAt(dir, h) > .27 ? 'ember' : 'ash';
+    if (this.liquid === 'lava') return this.activeMelt(dir, h) ? 'ember' : 'ash';
     if ((this.type === 'lush' || this.type === 'ocean') && this.snowWeightAt(dir, h) > 0.28) return 'snow';
     if (this.hasLiquid && h < this.seaLevel + 1.5) return 'shore';
     switch (this.type) {
@@ -216,12 +216,15 @@ export class TerrainHeightField {
         return tl > this.hAmp * 1.1 ? 'rock' : 'sand';
       }
       case 'ice': return this.iceFraction < .58 && h > -.025 * this.hAmp ? 'rock' : 'ice';
-      case 'lava': return 'ash';
       case 'barren': return 'regolith';
       case 'toxic': return 'slime';
       case 'exotic': return 'weird';
     }
     return 'rock';
+  }
+
+  activeMelt(dir, h) {
+    return this.liquid === 'lava' && this.meltAt(dir, h) > .27;
   }
 
   meltAt(dir, h) {
@@ -443,7 +446,9 @@ export class TerrainHeightField {
     if (snapshot.drainage) field.drainage = structuredClone(snapshot.drainage);
     if (snapshot.coastalDrainage) field.coastalDrainage = structuredClone(snapshot.coastalDrainage);
     if (snapshot.reliefChart) field.reliefChart = structuredClone(snapshot.reliefChart);
-    for (const key of PARAMETERS) field[key] = snapshot.parameters[key];
+    for (const key of PARAMETERS) {
+      if (key in snapshot.parameters) field[key] = snapshot.parameters[key];
+    }
     if (field.crust) field.crust = structuredClone(field.crust);
     field.duneAxis = snapshot.duneAxis ? { ...snapshot.duneAxis } : null;
     field.tuning = { ...snapshot.tuning };
@@ -623,9 +628,14 @@ export class TerrainHeightField {
 
     if (mMask > 0.002) h = erodedFlank(this, dir, h, maxFreq, mMask-0.002, _ridge);
 
+    const sand = this.duneAmp > 0 && this.crust ? this.sandSupply(dir, h) : 0;
     if (this.craterAmp > 0 || (material && this.type === 'barren')) {
-      h = this.impactRelief(x, y, z, maxFreq, h, this.type === 'barren' ? material : null,
+      const scar = this.impactRelief(x, y, z, maxFreq, h, this.type === 'barren' ? material : null,
         this.crust ? shapeField.flow : 0);
+      // Small craters are buried by a migrating sand sheet. Preserve
+      // escarpments and deep basins that still stand above its thickness.
+      const depth = this.duneAmp * sand * 3.2;
+      h = sand > 0 ? scar - (scar - h) * sand * depth / (depth + Math.abs(scar - h)) : scar;
     }
     if (this.iceFraction) {
       const pack = this.nA.noise(x * 3.2 + 23, y * 3.2, z * 3.2);
@@ -650,14 +660,13 @@ export class TerrainHeightField {
       if (this.crust) {
         const f = this.duneFreq * .037;
         const drift = this.nA.noise(x*f + 9.1, y*f, z*f);
-        const fetch = this.sandSupply(dir, h);
         // A broad windward ramp and steep lee, split where crosswind
         // bends the crest. Larger fossil dunes carry younger ripples.
         const phase = tdt + 5.7*drift;
         const wave = Math.sin(phase - .68*Math.cos(phase));
         const train = Math.sin(.18*tdt + 2.4*drift);
         const aeolian = .5*wave*(1+.45*train) + .84*train;
-        h += aeolian * this.duneAmp * duneBlend * fetch;
+        h += aeolian * this.duneAmp * duneBlend * sand;
       } else h += (1 - Math.abs(Math.sin(tdt))) * this.duneAmp * flat * duneBlend;
     }
 
