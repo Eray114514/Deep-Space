@@ -1,5 +1,5 @@
 // node tools/rhea-scale-study.js [1200 2500] [--clear] [--paired] [--stills] [--views=disk,ground]
-//   [--continuous] [--smooth] [--qhd] [--timings] [--profile] [--uploads]
+//   [--continuous] [--smooth] [--qhd] [--timings] [--profile] [--uploads] [--layers] [--grids]
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { startServer } from './server.js';
@@ -25,6 +25,53 @@ const views = [
   ['foothills', 500, -.07, true], ['ground', 28, .055, true],
   ['disk', null, -Math.PI / 2],
 ];
+
+// Controlled exclusions after the measured route and screenshot. Omit only
+// colour draws. Shadow work, placement, streaming, and all other passes stay
+// active. Depth and overdraw change together, so deltas are not additive.
+async function measureGroundLayers(page) {
+  const results = [];
+  for (const skip of ['none', 'rock', 'vegetation', 'none']) {
+    await page.evaluate(skip => {
+      const world = NMS._internals.nodePipeline.world;
+      const draw = world.draw;
+      const probe = window.groundLayers = { draw, counts: {}, removed: 0 };
+      world.draw = function(scene, camera, target, phase, options) {
+        const lists = this.colorLists;
+        if (phase === 'opaque' && lists?.scene === scene && lists.camera === camera &&
+            lists.next === phase && !options?.clipDepth) {
+          const counts = {}, items = lists.opaque;
+          let n = 0;
+          for (const item of items) {
+            const mesh = item.mesh || item;
+            const kind = mesh.userData.vegetationKind || (mesh.name.startsWith('rock:') ? 'rock'
+              : mesh.geometry?.attributes.aLodMorph ? 'terrain' : 'other');
+            counts[kind] = (counts[kind] ?? 0) + 1;
+            if (skip === 'vegetation' ? !mesh.userData.vegetationKind : skip !== kind) items[n++] = item;
+          }
+          probe.removed = items.length - n;
+          items.length = n;
+          probe.counts = counts;
+        }
+        return draw.apply(this, arguments);
+      };
+    }, skip);
+    let elapsed, data;
+    try {
+      await page.waitForTimeout(600);
+      elapsed = await page.evaluate(measurePasses, 3000);
+    } finally {
+      data = await page.evaluate(() => {
+        const { draw, counts, removed } = window.groundLayers;
+        NMS._internals.nodePipeline.world.draw = draw;
+        delete window.groundLayers;
+        return { counts, removed };
+      });
+    }
+    results.push({ skip, ...data, opaque: elapsed['world opaque'], frame: elapsed.frame });
+  }
+  return results;
+}
 
 async function study(radius) {
   const out = root + '/' + radius;
@@ -76,7 +123,7 @@ async function study(radius) {
         await session.send('Profiler.setSamplingInterval', { interval: 500 });
         await session.send('Profiler.start');
       }
-      report.flight = await page.evaluate(continuousFlight, { ...site, trace: !!session,
+      report.flight = await page.evaluate(continuousFlight, { ...site, trace: !!session, grids: args.includes('--grids'),
         smooth: args.includes('--smooth'), uploads: args.includes('--uploads') });
       if (session) {
         const { profile } = await session.send('Profiler.stop');
@@ -104,6 +151,11 @@ async function study(radius) {
       }
       await writeFile(out + '/report.json', JSON.stringify(report, null, 2));
       await page.screenshot({ path: out + '/surface.jpg', type: 'jpeg', quality: 95 });
+      if (args.includes('--layers')) {
+        const layers = await measureGroundLayers(page);
+        await writeFile(out + '/layers.json', JSON.stringify(layers, null, 2));
+        console.log(layers);
+      }
       assert.deepEqual(errors, []);
       return;
     }
@@ -167,6 +219,24 @@ async function continuousFlight(site) {
   const { framePacer } = NMS._internals.nodePipeline;
   const p = NMS._planet(0), tick = () => new Promise(requestAnimationFrame);
   const samples = [], spikes = [], bands = [];
+  const trees = [p.lod, p.waterLod].filter(Boolean);
+  const originalProfiles = trees.map(t => t.gridProfile);
+  if (site.grids) for (const tree of trees) tree.gridProfile = [];
+  // Count worker service separately from browser delivery. A second queued
+  // tile on one worker includes its predecessor's service in elapsed time.
+  function gridSample(tree) {
+    const jobs = tree.gridProfile;
+    let compute = 0, elapsed = 0, stale = 0, reused = 0;
+    for (const job of jobs) {
+      compute += job.compute;
+      elapsed += job.elapsed;
+      if (!job.accepted) stale++;
+      if (job.reused) reused++;
+    }
+    const count = jobs.length;
+    jobs.length = 0;
+    return { count, stale, reused, compute, elapsed };
+  }
   const pipeline = NMS._internals.nodePipeline;
   const submit = pipeline.submitFrame;
   const writes = [], world = pipeline.world, gpuBuffer = world.gpuBuffer;
@@ -292,7 +362,8 @@ async function continuousFlight(site) {
         const buffers = NMS._internals.nodePipeline.world.streamBuffers;
         const gpu = { grids: buffers.geometries.sources.size, reused: buffers.reused, free: buffers.bytes,
           cold: buffers.coldTiles, retiredBytes: buffers.retiredBytes };
-        samples.push({ h, frame: NMS.frame(), heap: performance.memory?.usedJSHeapSize, terrain, water, gpu });
+        const grids = site.grids ? trees.map(gridSample) : undefined;
+        samples.push({ h, frame: NMS.frame(), heap: performance.memory?.usedJSHeapSize, terrain, water, gpu, grids });
         next = now + 500;
       }
     } while (t < 1);
@@ -307,6 +378,7 @@ async function continuousFlight(site) {
       terrain: terrain.chunks, water: water?.chunks, visible: terrain.visible, pending: terrain.pending });
   }
   pipeline.submitFrame = submit;
+  if (site.grids) trees.forEach((tree, i) => { tree.gridProfile = originalProfiles[i]; });
   if (site.uploads) {
     world.gpuBuffer = gpuBuffer;
     streams.watch = watch;
