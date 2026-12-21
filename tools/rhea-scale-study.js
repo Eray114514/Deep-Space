@@ -1,9 +1,11 @@
 // node tools/rhea-scale-study.js [1200 2500] [--clear] [--paired] [--stills] [--views=disk,ground]
-//   [--continuous] [--smooth] [--qhd] [--timings] [--profile] [--uploads] [--layers] [--grids]
+//   [--continuous] [--smooth] [--qhd] [--timings] [--profile] [--uploads] [--layers] [--grids] [--pass-times]
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { startServer } from './server.js';
 import { launchWebGPUHardwareBrowser } from './browser.js';
+import { flightCadence } from './flight-cadence.js';
+import { installFlightTimestamps } from './webgpu-world/flight-timestamps.js';
 import { region } from '../src/rhea-relief-data.js';
 import { measurePasses } from './webgpu-world/pass-timings.js';
 
@@ -123,8 +125,11 @@ async function study(radius) {
         await session.send('Profiler.setSamplingInterval', { interval: 500 });
         await session.send('Profiler.start');
       }
+      const passTimes = args.includes('--pass-times');
+      if (passTimes) await page.evaluate(installFlightTimestamps);
       report.flight = await page.evaluate(continuousFlight, { ...site, trace: !!session, grids: args.includes('--grids'),
-        smooth: args.includes('--smooth'), uploads: args.includes('--uploads') });
+        smooth: args.includes('--smooth'), uploads: passTimes || args.includes('--uploads') });
+      if (passTimes) report.flight.gpuPasses = await page.evaluate(() => window.stopFlightTimestamps());
       if (session) {
         const { profile } = await session.send('Profiler.stop');
         await writeFile(out + '/descent.cpuprofile', JSON.stringify(profile));
@@ -145,6 +150,11 @@ async function study(radius) {
         }
       }
       console.table(report.flight.bands);
+      if (passTimes || args.includes('--uploads')) {
+        const stats = report.flight.cadence = flightCadence(report.flight);
+        console.table({ submit: stats.submit, enqueueGap: stats.enqueueGap, callbackGap: stats.callbackGap,
+          ...(passTimes ? { passSum: stats.passSum } : {}) });
+      }
       if (args.includes('--timings')) {
         report.cpu = await page.evaluate(() => NMS.stats());
         report.gpu = await page.evaluate(measurePasses, 3500);
