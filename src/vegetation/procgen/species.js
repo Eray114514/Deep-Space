@@ -157,6 +157,42 @@ export const SPECIES = {
     clump: { scale: 1.6, cut: 0.2 },
     leaves: { card: 'frond', size: 1.0, width: 0.55, fold: 0.3, normals: 0.4, roll: 1.3, variants: [0.3, 0.35, 0.27, 0.08] },
   },
+  // Brine flats. A buttressed trunk above the flood fringe carries a high
+  // spreading filter crown. Narrow hanging filaments fringe its outer edge.
+  veil: {
+    height: 15.8, width: 14.2, bark: 'smooth', cards: 1520,
+    trunk: { radius: .54, flare: 1.8, gnarl: .105, lean: .13, taper: .28,
+      roots: { height: 3.8, swell: .19, sharp: 2.4 } },
+    bole: .66, trunkTop: .81,
+    profile: [.54, .93, 1, .84, .34],
+    limbs: { count: [8, 11], angle: [86, 38], bare: .42, fork: { at: [.48,.65], angle: 34 },
+      upturn: .31, droop: .12, gnarl: .18 },
+    shoots: [
+      { every: .51, rest: .5, min: 1, max: 2.8, angle: [74, 56], plane: .75, flat: .7, upturn: .18, gnarl: .31 },
+      { every: .34, rest: 6, min: 1.5, max: 5.3, angle: [87, 47], plane: .28, flat: .25,
+        bare: .06, upturn: .05, droop: 2.35, gnarl: .1, reach: .52 },
+    ],
+    clump: { scale: 2.4, cut: .23 },
+    leaves: { card: 'frond', size: 1.32, width: .42, fold: .54, normals: .42, roll: .8, variants: [.42,.33,.2,.05] },
+  },
+  // Mineral uplands. A squat, many-armed candelabrum; stiff sprays face
+  // upwards at the very ends of the branch forks, exposing the pale wood.
+  chalice: {
+    height: 9.2, width: 8.7, bark: 'ringed', cards: 760,
+    trunk: { radius: .41, flare: .63, gnarl: .14, lean: .15, taper: .37 },
+    bole: .15, trunkTop: .41,
+    profile: [.43, .69, .94, 1, .86],
+    limbs: { count: [6, 9], angle: [73, 24], bare: .67, fork: { at: [.35,.58], angle: 48 },
+      upturn: .84, droop: .025, gnarl: .18 },
+    shoots: [
+      { every: .46, rest: .32, min: .84, max: 2.32, angle: [64, 39], plane: .39, flat: .1,
+        bare: .52, upturn: .73, droop: .012, gnarl: .17 },
+      { every: .24, rest: .3, min: .42, max: 1.25, angle: [48, 23], plane: .5, flat: .05,
+        bare: .11, upturn: .42, droop: .02, gnarl: .14 },
+    ],
+    clump: { scale: 1.3, cut: .14 },
+    leaves: { card: 'palmate', size: .95, width: .68, fold: .83, roll: .36, variants: [.3,.46,.17,.07] },
+  },
   // An alien palm: a slim ringed stem, a crown of long arching fronds, the
   // oldest hanging.
   frond: {

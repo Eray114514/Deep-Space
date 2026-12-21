@@ -12,22 +12,26 @@ import { buildMeadowPatch, estimateMeadowTint, meadowBreed, meadowFlower } from 
 // twice from a mutated base would drift the species colours
 export function floraPalette(planet, rng) {
   const base = (planet.pal.forest || planet.pal.land[Math.min(2, planet.pal.land.length - 1)].c).clone();
-  // alien hue drift: exotic/toxic worlds shift hard, lush worlds sometimes
+  // Alien pigments track the minerals of the site. Lush worlds sometimes
   // drift only inside a natural green range.  Keep the two historical RNG
   // draws on ordinary worlds so later authored species remain deterministic.
   let shift;
-  if (planet.type === 'exotic') shift = 0.15 + rng() * 0.5;
-  else if (planet.type === 'toxic') shift = 0.1 + rng() * 0.3;
+  if (planet.type === 'exotic') shift = .065 + rng() * .15;
+  else if (planet.type === 'toxic') shift = -.075 + rng() * .15;
   else {
     const variant = rng();
     const hue = rng();
     shift = (hue - 0.5) * (variant < 0.12 ? 0.1 : 0.035);
   }
   const alien = planet.type === 'exotic' || planet.type === 'toxic';
-  const canopy = base.clone().offsetHSL(shift, alien ? 0.18 : 0.08, alien ? 0.06 : 0.025);
+  const canopy = base.clone().offsetHSL(shift, alien ? .045 : .08, alien ? .045 : .025);
   const secondHue = rng();
-  const canopy2 = canopy.clone().offsetHSL(alien ? 0.3 + secondHue * 0.35 : (secondHue - 0.5) * 0.055,
-    alien ? 0.05 : -0.025, (rng() - 0.5) * (alien ? 0.1 : 0.025));
+  const canopy2 = canopy.clone().offsetHSL(alien ? .055 + secondHue * .12 : (secondHue - 0.5) * 0.055,
+    alien ? -.065 : -0.025, (rng() - 0.5) * (alien ? 0.1 : 0.025));
+  if (alien) {
+    canopy.lerp(planet.pal.rock, .38);
+    canopy2.lerp(planet.pal.rock, .27);
+  }
   const trunk = (planet.pal.rock || base).clone()
     .lerp(new THREE.Color(0.24, 0.15, 0.1), 0.45 + rng() * 0.3);
   const accent = new THREE.Color().setHSL(rng(), 0.85, 0.58);
