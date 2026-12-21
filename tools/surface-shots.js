@@ -10,6 +10,8 @@
 // Reuse a captured forest location with --site forest --site-report path/to/report.json.
 // --site vista stands on open ground facing the nearest mountain: the long view.
 // --site basin replays the same surveyed valley on Rhea, independent of changes in peak height.
+// --ridge compares the displayed triangles with full-frequency height on the same rays.
+// --canopy-dive --site forest --only 12-forest runs a continuous descent and climb.
 // --site survey --site-report path/to/report.json reuses the basin camera ladder
 // at any fixed site.dir and site.forward, with local sunlight and fresh heights.
 // Add --only B4 --descent to time two continuous diagonal descents at the normal streaming budget.
@@ -41,6 +43,47 @@ const PLANET = Number(option('planet', 0));
 const ONLY = option('only', '').split(',').filter(Boolean);
 const WIDTH = Number(option('width', 1600));
 const HEIGHT = Number(option('height', 900));
+
+// For each azimuth sample both surfaces at identical angular stations.
+// Compare the highest projected point, not just height at the reference
+// summit: a different, nearer ridge can take over the skyline.
+function ridgeProfile(index) {
+  const p = NMS._planet(index), lod = p.lod, eye = lod.camLocal;
+  const up = eye.clone().normalize(), forward = lod.viewForward.clone().normalize();
+  const right = forward.clone().cross(up).normalize();
+  if (!right.lengthSq()) throw Error('A ridge profile needs a horizontal heading');
+  const horizontal = up.clone().cross(right), dir = up.clone(), sample = { track: true };
+  const pitch = Math.asin(forward.dot(up));
+  const focal = NMS._internals.camera.projectionMatrix.elements[5] * innerHeight / 2;
+  const radius = eye.length(), results = [];
+  for (let i = -40; i <= 40; i++) {
+    const az = Math.atan(i / 40 * .45 * innerWidth / focal);
+    const tangent = horizontal.clone().multiplyScalar(Math.cos(az)).addScaledVector(right, Math.sin(az));
+    let ref = -Infinity, shown = -Infinity, distance, level, cell, crest;
+    for (let m = 250; m < 65000; m *= 1.012) {
+      const sin = Math.sin(m / p.R), cos = Math.cos(m / p.R);
+      dir.copy(up).multiplyScalar(cos).addScaledVector(tangent, sin);
+      const mesh = lod.renderedRadiusAt(dir, sample);
+      if (mesh == null) continue;
+      const actual = p.R + p.height(dir, p.fullMaxFreq);
+      const angle = Math.atan2(actual * cos - radius, actual * sin * Math.cos(az));
+      if (angle > ref) {
+        ref = angle;
+        distance = Math.round(m);
+        level = sample.node.level;
+        cell = Math.round(sample.cellSize);
+        crest = sample.node.crest;
+      }
+      shown = Math.max(shown, Math.atan2(mesh * cos - radius, mesh * sin * Math.cos(az)));
+    }
+    if (Number.isFinite(ref) && Math.abs(ref - pitch) < Math.atan(innerHeight / (2 * focal))) {
+      const px = focal * (Math.tan(ref - pitch) - Math.tan(shown - pitch));
+      results.push({ i, px, distance, level, cell, crest });
+    }
+  }
+  const sorted = results.map(r => Math.abs(r.px)).sort((a,b) => a - b);
+  return { median: sorted[sorted.length >> 1], p95: sorted[Math.floor(sorted.length * .95)], rays: results };
+}
 
 // metres are above the terrain under the camera; pitch is radians (negative
 // looks down from the horizon)
@@ -151,7 +194,16 @@ if (option('site', 'meadow') === 'forest') {
   }, { i: PLANET, dir: site.dir });
   SCENES.push({ name: '11-forest-down-8km', js: flight(8000, -1.44) },
     { name: '12-forest-down-2km', js: flight(2000, -1.44) },
-    { name: '13-forest-down-400m', js: flight(400, -1.44) });
+    { name: '13-forest-down-400m', js: flight(400, -1.44) },
+    { name: '14-canopy-backlight', js: (i, s) => `(() => {
+      NMS.shipVisible(false);
+      ${flight(180, -.12)(i, s)};
+      NMS.setLocalSunAltitude(${i}, 11);
+      const p = NMS._planet(${i});
+      return NMS.setContinuousAtmosphereAltitude(${i}, 0, {
+        dir: ${JSON.stringify(s.dir)}, clearance: 180, pitch: -.12, forward: p.sunDirLocal.toArray()
+      });
+    })()` });
   SCENES.splice(SCENES.findIndex((scene) => scene.name === '08-walk'), 2,
     { name: '08-canopy-60m', js: flight(60, -0.3) },
     { name: '09-eye-level', js: (i, s) => 'NMS.shipVisible(false); ' + flight(2.2, 0)(i, s) },
@@ -274,12 +326,14 @@ for (const scene of SCENES) {
   if (ONLY.length && !ONLY.some((part) => scene.name.includes(part))) continue;
   const ok = await page.evaluate(scene.js(PLANET, site));
   if (ok === false) { console.warn(`${scene.name}: scene unavailable`); continue; }
-  if (scene.name === 'B4-flight-3km' && (flag('return') || flag('descent'))) {
+  const expected = scene.name.match(/(?:flight|forest-down|high)-(\d+)(km|m)$/);
+  const target = expected ? Number(expected[1]) * (expected[2] === 'km' ? 1000 : 1) : null;
+  if (target !== null && (!report.length || (scene.name === 'B4-flight-3km' && (flag('return') || flag('descent'))))) {
     // At cold boot the orbit update can land just after the teleport.
     // Retry once before settling, never during the measured route.
     const first = await page.evaluate(() => NMS.frame());
     await page.waitForFunction(f => NMS.frame() > f + 2, first, { timeout: 30000 });
-    if (Math.abs(await page.evaluate(() => NMS.stats().alt) - 3000) > 100) {
+    if (Math.abs(await page.evaluate(() => NMS.stats().alt) - target) > 100) {
       await page.evaluate(scene.js(PLANET, site));
     }
   }
@@ -319,15 +373,49 @@ for (const scene of SCENES) {
       residualSplits: NMS._planet(index).lod.reliefSplits };
   }, PLANET);
   const fps = stats.averageFps;
+  if (target !== null && Math.abs(stats.alt - target) > 100) {
+    throw Error(`Camera missed ${scene.name} at ${Math.round(stats.alt)} m`);
+  }
   // Three's WebGPU render.calls is cumulative. Its triangle counter also
   // excludes native render bundles and indirect draws.
   const native = booted === 'webgpu';
   const draws = native ? Math.round((after - before) / Math.max(1, stats.performanceFrames)) : stats.calls;
   const tris = native ? null : stats.tris;
-  report.push({ scene: scene.name, settled, settleMs, prefetched, pages, residualSplits, fps, p95Ms: stats.p95FrameMs, draws, tris,
+  const ridge = flag('ridge') ? await page.evaluate(ridgeProfile, PLANET) : undefined;
+  report.push({ scene: scene.name, settled, settleMs, prefetched, pages, residualSplits, ridge, fps, p95Ms: stats.p95FrameMs, draws, tris,
     chunks: stats.chunks, alt: Math.round(stats.alt) });
   const geometry = native ? `worldDraws=${draws}` : `draws=${draws} tris=${(tris / 1e6).toFixed(2)}M`;
   console.log(`ok ${scene.name}  fps=${fps} ${geometry} chunks=${stats.chunks} alt=${Math.round(stats.alt)}`);
+  if (flag('canopy-dive') && scene.name === '12-forest-down-2km') {
+    await page.evaluate(() => { NMS.shipVisible(false); NMS.lodReset(); });
+    const motion = [];
+    for (let start = 0; start < 240; start += 30) {
+      motion.push(...await page.evaluate(async ({ start, dir, index }) => {
+        const rows = [], pacer = NMS._internals.nodePipeline.framePacer;
+        const stamp = () => pacer?.submitted ?? NMS.frame();
+        for (let i = start + 1; i <= start + 30; i++) {
+          const t = Math.sin(i * Math.PI / 240) ** 2;
+          const clearance = 2000 - 1880 * t;
+          const before = stamp();
+          if (!NMS.setContinuousAtmosphereAltitude(index, 0, { dir, clearance, pitch: -1.44 + .98 * t })) {
+            throw Error('Canopy dive unavailable');
+          }
+          const first = performance.now();
+          do {
+            await new Promise(requestAnimationFrame);
+            if (performance.now() - first > 30000) throw Error('Stalled canopy dive');
+          } while (stamp() === before);
+          rows.push({ i, clearance, submitted: stamp(), pending: NMS._planet(index).lod.pendingBuilds });
+        }
+        await new Promise(requestAnimationFrame);
+        return rows;
+      }, { start, dir: site.dir, index: PLANET }));
+      await page.screenshot({ path: `${OUT}/canopy-${start + 30}.png` });
+    }
+    const lod = await page.evaluate(() => NMS.lod());
+    await writeFile(`${OUT}/canopy.json`, JSON.stringify({ motion, lod }, null, 2));
+    console.log('canopy dive', motion.length, lod);
+  }
   if (flag('descent') && scene.name === 'B4-flight-3km') {
     const descent = await page.evaluate(async (s) => {
       const { Vector3 } = NMS._THREE;
