@@ -1,3 +1,5 @@
+import { portAltitude } from './station/sites.js';
+
 // Metres throughout. These draws are part of the seeded catalogue: the
 // unscaled planet radius also affects moon count and subsequent RNG draws.
 export function seedPlanetRadius(type, sample) {
@@ -172,7 +174,7 @@ export function projectSystemScale(spec, profile) {
   for (const [index, planet] of bodies.entries()) {
     if (planet.isMoon) continue;
     const radialScale = planet.radius / spec.bodies[index].radius;
-    const port = portAltitudes?.get(planet.bodyId) ?? 0;
+    const port = Math.max(portAltitude(spec.systemId, planet.bodyId), portAltitudes?.get(planet.bodyId) ?? 0);
     let extent = Math.max(outerRadius(planet), planet.radius + port);
     for (const moon of bodies) {
       if (moon.parentId !== planet.bodyId) continue;
