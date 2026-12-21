@@ -387,7 +387,7 @@ export class WgslWorldRenderer {
     this.colorLists = null;
   }
 
-  #bufferEntry(attribute, usage) {
+  #bufferEntry(attribute, usage, mappedAtCreation = false) {
     const array = attribute.array;
     let entry = this.buffers.get(attribute);
     if (!entry || entry.byteLength !== array.byteLength || (entry.usage & usage) !== usage) {
@@ -402,11 +402,25 @@ export class WgslWorldRenderer {
       const size = Math.max(4, Math.ceil(array.byteLength / 4) * 4);
       if (this.vegetation?.sources.has(attribute) || clusterInputs.has(attribute)) usage |= GPUBufferUsage.STORAGE;
       usage |= GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
-      entry = { buffer: this.streamBuffers.allocate(attribute, { size, usage }), usage, version: -1,
+      entry = { buffer: this.streamBuffers.allocate(attribute, { size, usage, mappedAtCreation }), usage, version: -1,
         byteLength: array.byteLength, staged: 0, stagingVersion: -1 };
       this.buffers.set(attribute, entry);
     }
     return entry;
+  }
+
+  // Large immutable port streams can be requested by shadows before
+  // their first colour draw. Keep the existing mapped first upload, but
+  // publish it to the same cache as the colour pass and GPU cluster bounds.
+  staticBuffer(attribute, usage) {
+    if (this.buffers.has(attribute) || this.streamBuffers.owners.has(attribute)) return this.gpuBuffer(attribute, usage);
+    const entry = this.#bufferEntry(attribute, usage, true);
+    const data = attribute.array;
+    new data.constructor(entry.buffer.getMappedRange(), 0, data.length).set(data);
+    entry.buffer.unmap();
+    entry.version = attribute.version;
+    this.uploadBytes += data.byteLength;
+    return entry.buffer;
   }
 
   // A grid layout owns fixed source slots until grid-cold or disposal.

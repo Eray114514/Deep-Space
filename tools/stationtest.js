@@ -137,10 +137,15 @@ const districts=new Districts(frames[1].templates,catalogue.buffer.slice(catalog
   const tiles=[new THREE.Vector4(0,0,47000,4096),new THREE.Vector4(),new THREE.Vector4()];
   const group=new THREE.Group(), gate=new THREE.Group();
   group.add(gate);
-  const uniforms={lightView:{value:new THREE.Matrix4()},sun:{value:v(0,0,1)},up:{value:v(0,1,0)}};
-  const fit=camera=>PortSun.prototype.draw.call({tiles,depth:{draw(){}}},{
-    group,material:{uniforms},services:{gates:[gate]},districts,
-  },camera);
+  const uniforms={lightView:{value:new THREE.Matrix4()},sun:{value:v(0,0,1)},up:{value:v(0,1,0)},midSun:{value:null}};
+  const maps=[{},{},{}];
+  const fit=camera=>{
+    uniforms.midSun.value={};
+    PortSun.prototype.draw.call({tiles,maps,depth:{draw(){}}},{
+      group,material:{uniforms},services:{gates:[gate]},districts,
+    },camera);
+    assert.equal(uniforms.midSun.value,maps[2],'approach restores the district map');
+  };
   gate.visible=false;
   fit();
   assert.ok(tiles[1].z<tiles[2].z && tiles[2].z<tiles[0].z);
@@ -511,9 +516,18 @@ port.districts=districts;
   assert.equal(at(250000,1,null,1560),1);
   delete port.trimReadyAt;
   assert.equal(at(725000,2),.5);
+  assert.equal(port.orbitalShade,1,'ring occlusion persists as trim fades');
   assert.equal(at(725000,3),1);
   assert.equal(at(725000,1),0);
+  assert.ok(port.orbitalShade>0 && port.orbitalShade<1);
+  at(1200000);
+  assert.equal(port.orbitalShade,0);
+  at(72000);
+  assert.equal(port.orbitalShade,0,'never replace the docking shadow map');
   const camera=new THREE.PerspectiveCamera(18,16/9,.1,1e6);
+  camera.lookAt(v(1,0,0));
+  at(410000,1,camera);
+  assert.equal(port.orbitalShade,0,'a station behind the camera needs no orbital pass');
   const count=()=>districts.batches.reduce((n,b)=>n+b.count,0);
   const zoomEye=v(58600,54300,-58300).applyQuaternion(port.group.quaternion);
   const pos=zoomEye.clone().add(port.posUniv);

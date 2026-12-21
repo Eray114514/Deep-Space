@@ -103,7 +103,7 @@
  * @property {(hours:number)=>void} update  Follow the planet. Called for every port on every celestial tick.
  * @property {(camPos:THREE.Vector3, stars:object[], magnification?:number, camera?:THREE.Camera, now?:number)=>void} place
  *   Called for every port on every frame. Must return early and cheaply when far away.
- * @property {(renderer:object, camera:THREE.Camera)=>void} drawShadows  Same cadence as place().
+ * @property {(renderer:object, camera:THREE.Camera, world?:object)=>void} drawShadows  Same cadence as place().
  * @property {(position:THREE.Vector3)=>number} clearance  Flight proximity estimate, Infinity when far.
  * @property {(previous:THREE.Vector3, nav:object, cockpit:boolean)=>boolean} guardFlight  Resolve hull contact.
  * @property {(id:string)=>?{position:THREE.Vector3, quaternion:THREE.Quaternion}} gatePose

@@ -9297,7 +9297,7 @@ function updateFrame(rafTs) {
       port.place(nav.pos, universe.system.starViews, magnification, camera);
       // The native depth pass bypasses Three's lost-device guard. Never
       // allocate its buffers on a dead device when the hangar opens.
-      if (!renderer._isDeviceLost) port.drawShadows(renderer, camera);
+      if (!renderer._isDeviceLost) port.drawShadows(renderer, camera, nodePipeline.world);
     }
   }
   // contextual F/E prompt inside the hull, in the pilot's seat, skydiving, or at the exterior ramp

@@ -8,7 +8,7 @@ import { geometryAsset, geometryPages } from '../geometry-pages.js';
 import { registerRigidMesh } from '../geometry-clusters.js';
 import { binaryAsset } from '../binary-asset.js';
 import { A01, B01, OrbitalPort } from './port.js';
-import { PortSun } from './sun.js';
+import { PortSun, ShellSun } from './sun.js';
 import { guardExterior } from './contact.js';
 import { Districts } from './districts.js';
 import { fitHangar, fitCargo } from './hangar.js';
@@ -166,7 +166,10 @@ export class HomePort extends OrbitalPort {
     }
     if (!trim) {
       this.material = finish;
-      finish.addEventListener('dispose', () => this.shadows?.dispose());
+      finish.addEventListener('dispose', () => {
+        this.shadows?.dispose();
+        this.shellSun?.dispose();
+      });
       structure.root.visible = false;
       this.structure = structure;
       this.group.add(structure.root);
@@ -224,14 +227,21 @@ export class HomePort extends OrbitalPort {
     geometryPages.prime(this.services?.root, performance.now()+9000);
   }
 
-  drawShadows(renderer, camera) {
+  drawShadows(renderer, camera, world) {
     if (!this.material) return;
     const u = this.material.uniforms;
     u.farTile.value.w = 0;
-    if (this.inBay || !this.services?.root.visible || !this.structure.root.visible || !this.group.visible
+    u.shellWeight.value = 0;
+    if (this.inBay || !this.structure.root.visible || !this.group.visible
       || u.flux.value.lengthSq() < 0.0001) return;
-    this.shadows ??= new PortSun(renderer,this);
-    this.shadows.draw(this, camera);
+    if (this.services?.root.visible) {
+      this.shadows ??= new PortSun(renderer,this,world);
+      this.shadows.draw(this, camera);
+    }
+    if (this.orbitalShade > 0 && u.shadowWeight.value < 1) {
+      this.shellSun ??= new ShellSun(renderer,this,world);
+      this.shellSun.draw(this,this.orbitalShade);
+    }
   }
 
   // This is a flight proximity estimate, not the docking collision shape.
@@ -271,16 +281,22 @@ export class HomePort extends OrbitalPort {
     // Keep flight, contact and interior streaming in metres. Only the
     // projected exterior should change when looking through a long lens.
     let zoom=magnification>1.001 ? Math.min(magnification,4) : 1;
-    if (zoom>1 && camera && range>320000) {
+    let inView=true;
+    if (camera && range>100000) {
       // Avoid drawing the entire district layer when looking elsewhere,
       // e.g. aiming at the ground beneath the station. The 80 km sphere
       // encloses the rotating exterior with room for a guard band.
       tmp.copy(centre).sub(camera.position).applyQuaternion(inverse.copy(camera.quaternion).invert());
       const m=camera.projectionMatrix.elements;
-      if (Math.abs(tmp.x*m[0]+tmp.z*m[8]) + tmp.z > 80000*Math.hypot(m[0],1) ||
-          Math.abs(tmp.y*m[5]+tmp.z*m[9]) + tmp.z > 80000*Math.hypot(m[5],1)) zoom=1;
+      inView=tmp.z<80000 && Math.abs(tmp.x*m[0]+tmp.z*m[8])+tmp.z<=80000*Math.hypot(m[0],1)
+        && Math.abs(tmp.y*m[5]+tmp.z*m[9])+tmp.z<=80000*Math.hypot(m[5],1);
+      if (!inView && range>320000) zoom=1;
     }
     const apparent=range/zoom;
+    // Orbital self-shadow belongs to the primary rings, independent of
+    // trim residency. Never borrow the district map on a close approach.
+    this.orbitalShade=inView ? THREE.MathUtils.smoothstep(range,100000,160000)*
+      (1-THREE.MathUtils.smoothstep(apparent,505000,1100000)) : 0;
     if (!this.services && apparent<580000 &&
         (range<355000 || camPos.distanceToSquared(this.planet.posUniv)>(this.planet.R+60000)**2)) this.prepareExterior();
     // On a cold approach this still leaves over 110 km before A01's
@@ -288,6 +304,7 @@ export class HomePort extends OrbitalPort {
     if (this.exterior && !this.ready && range<160000) this.prepare();
     if (!this.structure) return;
     this.structure.root.visible = true;
+    this.material.uniforms.shadowWeight.value=0;
     if (this.services) {
       // A late network response may arrive well past the projected-size
       // threshold. Ease in its lighting and geometry together. Never fade

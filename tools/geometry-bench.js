@@ -5,6 +5,7 @@
 // normal and screenshot terrain budgets. PROFILE=gate adds CPU sampling.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { startServer } from './server.js';
+import { requireGeometryBake } from './geometry-bake-check.js';
 import { launchWebGPUHardwareBrowser } from './browser.js';
 import { pageInstrumentation, installSections, samplePage, countPage, profileCpu } from './perf-webgpu-bench.js';
 import { TITLE_HOURS } from '../src/station/arrival.js';
@@ -22,6 +23,8 @@ const trials = {
 };
 const cameras = {
   hero: [undefined,undefined,undefined, TITLE_HOURS],
+  shell: [[300000,277500,-298750],[0,-1800,0],-.735,TITLE_HOURS],
+  blend: [[214800,198690,-213905],[0,-1800,0],-.735,TITLE_HOURS],
   zoom: [[190006,176064,-189033],[0,-1800,0],-.735,TITLE_HOURS, null, 3],
   gate: [[0,10,581],[0,-40,-25],.04,1.55,'A01'],
   truss: [[209,147,69],[138,103,7],-.07,1.51,'A01'],
@@ -191,6 +194,7 @@ const browser = await launchWebGPUHardwareBrowser({headless:true, args: ['--enab
 try {
   for (const key of (process.env.VG_RUN || '0,base,pages,1,slow,auto').split(',')) {
     if (!Object.hasOwn(trials,key)) throw new Error('Invalid run ' + key);
+    if (!trials[key].includes('vgpages=0')) await requireGeometryBake(port);
     const page = await browser.newPage({viewport:{width:1440,height:810}});
     const errors = [];
     await run('http://127.0.0.1:' + port, key, page, false, errors);
