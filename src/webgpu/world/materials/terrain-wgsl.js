@@ -1,7 +1,7 @@
 import { woodlandView, lightIsolation, woodlandLight, localAir } from '../../../vegetation/woodland-view.js';
 import { weatherFilm } from '../../../weather/precipitation.js';
 import { rainFilmWGSL } from './rain-film-wgsl.js';
-import { regolithShader } from '../../../regolith-shader.js';
+import { regolithShader, terrainFieldShader } from '../../../regolith-shader.js';
 // Line-for-line WGSL translation of the terrain surface program for the WGSL
 // world renderer (migration C2, docs/engine-webgpu.md): planet.terrainMaterial,
 // a MeshStandardMaterial patched by applyTerrainDetail (src/shaders-webgl.js)
@@ -141,6 +141,7 @@ fn basinSun(uv: vec2f, h: f32, up: vec3f, mu: f32) -> f32 {
 var<private> gSnowW: f32 = 0.0;
 var<private> gAlpineRelief: f32 = 0.0;
 var<private> gRockRelief: f32 = 0.0;
+var<private> gRockSlope: vec3f = vec3f(0.0);
 var<private> gRockWeight: f32 = 0.0;
 ${woodlandLight}
 var<private> gWoodShade: f32 = 0.0;      // how far the canopy of a wood shuts the sky off from this ground
@@ -307,15 +308,7 @@ fn terrainHash(pIn: vec3f) -> f32 {
   return fract((p.x + p.y) * p.z);
 }
 ${rainFilmWGSL}
-fn terrainField(p: vec3f) -> f32 {
-  let cell = floor(p);
-  let f = fract(p);
-  let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-  return mix(mix(mix(terrainHash(cell), terrainHash(cell + vec3f(1.0, 0.0, 0.0)), w.x),
-                 mix(terrainHash(cell + vec3f(0.0, 1.0, 0.0)), terrainHash(cell + vec3f(1.0, 1.0, 0.0)), w.x), w.y),
-             mix(mix(terrainHash(cell + vec3f(0.0, 0.0, 1.0)), terrainHash(cell + vec3f(1.0, 0.0, 1.0)), w.x),
-                 mix(terrainHash(cell + vec3f(0.0, 1.0, 1.0)), terrainHash(cell + vec3f(1.0, 1.0, 1.0)), w.x), w.y), w.z);
-}
+${terrainFieldShader(true)}
 // The crowns of a wood seen from above. x: distance from the middle of the
 // nearest crown, in crown spacings; y: how far toward the sun this point lies
 // on that crown; z: a number that crown keeps to itself.
@@ -536,8 +529,8 @@ ${GRID_MORPH}
         + (terrainField(cq.zxy * 541.0 + 8.7) - 0.5) * 0.36;
       hgt += cn * U.uTSpan * 0.011 * coastFar * shoreBand;
     }
-    let pixelMetres = max(length(dpdx(vLocalPos)), length(dpdy(vLocalPos)));
-    let footprintArea = length(cross(dpdx(vLocalPos),dpdy(vLocalPos)));
+    let pixelMetres = max(length(dpdx(vViewPosition)), length(dpdy(vViewPosition)));
+    let footprintArea = length(cross(dpdx(vViewPosition),dpdy(vViewPosition)));
     var base: vec3f;
     var landForest = 0.0;
     var canopyPaint = 0.0;       // share of this pixel painted as tree crowns seen from afar
@@ -870,7 +863,8 @@ ${GRID_MORPH}
     }
     if (!(U.uHasSea > 0.5 && hgt < U.uT0)) {
       // ---- ground mottle from 30 m to 3 km
-      let mA = terrainField(vLocalPos.zxy * 0.00041 + 5.3);
+      let fieldA = terrainFieldGradient(vLocalPos.zxy * 0.00041 + 5.3);
+      let mA = fieldA.w;
       // Cover is a probability at a wood's edge. Once individual crowns
       // resolve, keep the meadow in the gaps and off the crowns themselves.
       let meadow = gMeadow * (1.0 - smoothstep(0.22, 0.82, vExtra.w))
@@ -882,16 +876,19 @@ ${GRID_MORPH}
       let fadeD = 1.0 - smoothstep(3000.0, 9000.0, viewDist);
       // Finer bands vanish at orbital distances. Keep their evaluations
       // wherever the resolved grass or exposed rock still samples them.
-      var mB = 0.5;
-      var mC = 0.5;
-      var mD = 0.5;
+      var fieldB = vec4f(0.0, 0.0, 0.0, 0.5);
+      var fieldC = fieldB;
+      var fieldD = fieldB;
       if (fadeB > 0.0 || meadow > 0.001 || exposed > 0.001) {
-        mB = terrainField(vLocalPos * 0.0019 + mA * 2.0);
+        fieldB = terrainFieldGradient(vLocalPos * 0.0019 + mA * 2.0);
         if (fadeC > 0.0 || meadow > 0.001 || exposed > 0.001) {
-          mC = terrainField(vLocalPos.yzx * 0.0083 + mB * 1.5);
+          fieldC = terrainFieldGradient(vLocalPos.yzx * 0.0083 + fieldB.w * 1.5);
         }
       }
-      if (fadeD > 0.0 || meadow > 0.001) { mD = terrainField(vLocalPos * 0.034 + 1.7); }
+      if (fadeD > 0.0 || meadow > 0.001) { fieldD = terrainFieldGradient(vLocalPos * 0.034 + 1.7); }
+      let mB = fieldB.w;
+      let mC = fieldC.w;
+      let mD = fieldD.w;
       let mottle = (mA - 0.5) * 0.9 + (mB - 0.5) * 0.7 * fadeB
         + (mC - 0.5) * 0.5 * fadeC + (mD - 0.5) * 0.35 * fadeD;
       bankBreakup = (mA - 0.5) * 0.72 - mottle * 0.94;
@@ -1913,11 +1910,12 @@ ${GRID_MORPH}
       let det = dot(dx, rx);
       let grad = rx * dpdx(gAlpineRelief) + ry * dpdy(gAlpineRelief)
         + (rx * dpdx(ledgeRelief) + ry * dpdy(ledgeRelief)) * ledgeWeight
-        + (rx * dpdx(gRockRelief) + ry * dpdy(gRockRelief)) * gRockWeight * (1.0 - gSnowW);
+        + (rx * (dpdx(gRockRelief) + dot(dx, gRockSlope))
+         + ry * (dpdy(gRockRelief) + dot(dy, gRockSlope))) * gRockWeight * (1.0 - gSnowW);
       normal = normalize(normal - grad * sign(det) / max(max(abs(det), length(grad)), 1e-6));
     }
     let viewDistNrm = length(vViewPosition);
-    let pixelMetresNrm = max(length(dpdx(vLocalPos)), length(dpdy(vLocalPos)));
+    let pixelMetresNrm = max(length(dpdx(vViewPosition)), length(dpdy(vViewPosition)));
     let normalVertexFieldFade = 1.0 - smoothstep(4500.0, 24000.0, viewDistNrm);
     if (normalVertexFieldFade > 0.001) {
       let locN = normalize(vLocalNrm);

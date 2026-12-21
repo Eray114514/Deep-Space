@@ -3,7 +3,7 @@ import { installSurfaceAtmosphere, prepareSurfaceAtmosphere } from './surface-at
 import { weatherAtlasGLSL } from './cloud/weather-atlas.js';
 import { hasSurfaceCloudMedium } from './cloud/surface-clouds.js';
 import { webgpuPort } from './webgpu/registry.js';
-import { regolithShader } from './regolith-shader.js';
+import { regolithShader, terrainFieldShader } from './regolith-shader.js';
 // Shader-level beauty: a shared procedural detail texture, triplanar
 // micro-detail on terrain (so close-up ground has grain, not flat vertex
 // color), animated water normals, and wind sway for vegetation.
@@ -407,6 +407,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
         float gSnowW = 0.0;
         float gAlpineRelief = 0.0;
         float gRockRelief = 0.0;
+        vec3 gRockSlope = vec3(0.0);
         float gRockWeight = 0.0;
         float gMeadow = 0.0;
         float gSlopeBreak = 0.0;
@@ -462,15 +463,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
           p += dot(p, p.yzx + 33.33);
           return fract((p.x + p.y) * p.z);
         }
-        float terrainField(vec3 p) {
-          vec3 cell = floor(p);
-          vec3 f = fract(p);
-          vec3 w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-          return mix(mix(mix(terrainHash(cell), terrainHash(cell + vec3(1,0,0)), w.x),
-                         mix(terrainHash(cell + vec3(0,1,0)), terrainHash(cell + vec3(1,1,0)), w.x), w.y),
-                     mix(mix(terrainHash(cell + vec3(0,0,1)), terrainHash(cell + vec3(1,0,1)), w.x),
-                         mix(terrainHash(cell + vec3(0,1,1)), terrainHash(cell + vec3(1,1,1)), w.x), w.y), w.z);
-        }
+        ${terrainFieldShader(false)}
         float terrainRegionalField(vec3 p) {
           // Rotate the second octave and warp its coordinates. Unlike a
           // repeating triplanar tile this field has no kilometre-sized stamp
@@ -514,7 +507,7 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             float band = 1.0 - smoothstep(0.0, uTSpan * 0.03, abs(hgt - uT0));
             hgt += cn * uTSpan * 0.011 * coastFar * band;
           }
-          float pixelMetres = max(length(dFdx(vLocalPos)), length(dFdy(vLocalPos)));
+          float pixelMetres = max(length(dFdx(vViewPosition)), length(dFdy(vViewPosition)));
           vec3 base;
           if (uHasSea > 0.5 && hgt < uT0) {
             float t = clamp(1.0 - (uT0 - hgt) / uSeaDepthSpan, 0.0, 1.0);
@@ -643,10 +636,14 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             // ---- ground mottle from 30 m to 3 km: soil showing through
             // thin cover, greener hollows, paler rises. Each octave fades
             // out before it would alias, so nothing sparkles at altitude.
-            float mA = terrainField(vLocalPos.zxy * 0.00041 + 5.3);
-            float mB = terrainField(vLocalPos * 0.0019 + mA * 2.0);
-            float mC = terrainField(vLocalPos.yzx * 0.0083 + mB * 1.5);
-            float mD = terrainField(vLocalPos * 0.034 + 1.7);
+            vec4 fieldA = terrainFieldGradient(vLocalPos.zxy * 0.00041 + 5.3);
+            vec4 fieldB = terrainFieldGradient(vLocalPos * 0.0019 + fieldA.w * 2.0);
+            vec4 fieldC = terrainFieldGradient(vLocalPos.yzx * 0.0083 + fieldB.w * 1.5);
+            vec4 fieldD = terrainFieldGradient(vLocalPos * 0.034 + 1.7);
+            float mA = fieldA.w;
+            float mB = fieldB.w;
+            float mC = fieldC.w;
+            float mD = fieldD.w;
             float fadeB = 1.0 - smoothstep(60000.0, 160000.0, viewDist);
             float fadeC = 1.0 - smoothstep(14000.0, 40000.0, viewDist);
             float fadeD = 1.0 - smoothstep(3000.0, 9000.0, viewDist);
@@ -1033,11 +1030,12 @@ export function applyTerrainDetail(material, planet, strength = 0.2, macroK = 0.
             vec3 ry = cross(normal, dx);
             float det = dot(dx, rx);
             vec3 grad = rx * dFdx(gAlpineRelief) + ry * dFdy(gAlpineRelief)
-              + (rx * dFdx(gRockRelief) + ry * dFdy(gRockRelief)) * gRockWeight * (1.0 - gSnowW);
+              + (rx * (dFdx(gRockRelief) + dot(dx, gRockSlope))
+               + ry * (dFdy(gRockRelief) + dot(dy, gRockSlope))) * gRockWeight * (1.0 - gSnowW);
             normal = normalize(normal - grad * sign(det) / max(max(abs(det), length(grad)), 1e-6));
           }
           float viewDistNrm = length(vViewPosition);
-          float pixelMetresNrm = max(length(dFdx(vLocalPos)), length(dFdy(vLocalPos)));
+          float pixelMetresNrm = max(length(dFdx(vViewPosition)), length(dFdy(vViewPosition)));
           float normalVertexFieldFade = 1.0 - smoothstep(4500.0, 24000.0, viewDistNrm);
           if (normalVertexFieldFade > 0.001) {
             vec3 locN = normalize(vLocalNrm);
