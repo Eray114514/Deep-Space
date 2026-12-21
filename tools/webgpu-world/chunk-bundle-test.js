@@ -40,6 +40,7 @@ try {
       return mesh;
     };
     const a = make(-0.75, 0.05, true), middle = make(0, -0.5, false), b = make(0.75, 0.05, true);
+    b.geometry.isStreamedGrid = true;
     a.renderOrder = 0; middle.renderOrder = 1; b.renderOrder = 2;
     const submit = GPURenderPassEncoder.prototype.executeBundles;
     let executions = 0;
@@ -63,6 +64,14 @@ try {
     const edits = [
       ['initial', () => {}],
       ['moving chunk', () => { a.position.y += 0.4; }],
+      ['reclaimed grid', () => {
+        b.geometry.dispatchEvent({ type: 'grid-cold' });
+        b.position.y += 0.2;
+      }],
+      ['promoted buffer', () => {
+        world.gpuBuffer(b.geometry.attributes.position, GPUBufferUsage.STORAGE);
+        b.position.y -= 0.2;
+      }],
       ['mutable vertex buffer', () => {
         const pos = b.geometry.attributes.position;
         for (let i = 0; i < pos.count; i++) pos.setY(i, pos.getY(i) * 0.6);
@@ -83,8 +92,8 @@ try {
     try {
       for (const [name, edit] of edits) {
         edit();
-        const reference = await draw(false);
         const first = await draw(true);
+        const reference = await draw(false);
         if (name === 'initial') {
           const direct = await draw(true, 0);
           if (executions || direct.some((v,i) => v !== reference[i])) throw Error('deferred recording changed output');

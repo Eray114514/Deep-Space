@@ -2,6 +2,40 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { ChunkedLOD, gridTopology } from '../src/quadtree.js';
 import { StreamBuffers } from '../src/webgpu/world/stream-buffers.js';
+import { TerrainMorphAttribute, expandMorph } from '../src/terrain-morph.js';
+import { writeGridMorph } from '../src/webgpu/world/grid-morph.js';
+
+// The compact representation must give exactly the same 32-bit endpoints
+// as a full grid, before and after a CPU reader holds on to its array.
+for (const n of [16, 17, 24, 64]) {
+  const skirt = [0, n, n * (n + 1), (n + 1) ** 2 - 1, n >> 1];
+  const count = (n + 1) ** 2 + skirt.length;
+  const mirrored = new TerrainMorphAttribute(count, n, skirt, 1);
+  const retained = mirrored.array;
+  const full = new THREE.BufferAttribute(new Float32Array(count), 1);
+  const record = attr => {
+    const out = new Float32Array(56);
+    writeGridMorph(out, 0, { gridMorph: { cells: n }, attributes: { aLodMorph: attr } });
+    return out;
+  };
+  for (let frame = 0; frame < 32; frame++) {
+    const weights = Array.from({ length: 9 }, (_, i) => ((frame + 3) * i + frame) % 13 / 12);
+    if (frame < 2) weights.fill(.5);
+    weights[1] = weights[0] + 5e-7;
+    weights[6] = weights[0] - 5e-7;
+    if (frame === 1) weights[5] = 1;
+    const compact = new TerrainMorphAttribute(count, n, skirt, 1);
+    compact.setShape(weights);
+    mirrored.setShape(weights);
+    expandMorph(full.array, n, skirt, weights);
+    assert.deepEqual(record(compact), record(full));
+    assert.equal(compact.mirror, undefined);
+    assert.equal(mirrored.array, retained);
+    assert.deepEqual(retained, full.array);
+    assert.deepEqual(compact.array, full.array);
+    assert.deepEqual(compact.clone().array, full.array);
+  }
+}
 
 function finish(iterator) {
   let step;

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { ChunkedLOD } from '../../src/quadtree.js';
+import { TerrainMorphAttribute } from '../../src/terrain-morph.js';
 import { gridBands, writeGridMorph, GRID_MORPH } from '../../src/webgpu/world/grid-morph.js';
 import { launchWebGPUHardwareBrowser } from '../browser.js';
 import { startServer } from '../server.js';
@@ -17,6 +18,7 @@ assert.equal(bands.gridTopology, gridBands(gridMorph).gridTopology);
 const attr = new THREE.BufferAttribute(new Float32Array(count), 1);
 const geometry = new THREE.BufferGeometry().setAttribute('aLodMorph', attr);
 geometry.gridMorph = gridMorph;
+const compact = new TerrainMorphAttribute(count, cells, skirt, 1);
 const node = { level: 2, gridCells: cells, skirtSrc: skirt, mesh: { visible: true, geometry } };
 const lod = { edgeChanges: new Set([node]) };
 const parameters = [], expected = [];
@@ -31,7 +33,12 @@ for (let frame = 0; frame < 24; frame++) {
   if (frame === 12) geometry.setAttribute('aWaterCell', new THREE.BufferAttribute(new Float32Array(count).fill(35.5), 1));
   writeGridMorph(object, 0, geometry);
   assert.equal(object[47], frame < 12 ? 0 : 35.5);
-  parameters.push(...object);
+  compact.setShape(node._appliedMorph);
+  const native = new Float32Array(56);
+  writeGridMorph(native, 0, { gridMorph, attributes: { ...geometry.attributes, aLodMorph: compact } });
+  assert.equal(compact.mirror, undefined);
+  assert.deepEqual(native, object);
+  parameters.push(...native);
   expected.push(...attr.array);
 }
 const { server, port } = await startServer(0);

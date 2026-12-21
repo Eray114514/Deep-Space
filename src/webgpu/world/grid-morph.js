@@ -17,7 +17,7 @@ export function gridBands({ topology, cells, skirt }) {
     shared = { array, version: 0 };
     bands.set(topology, shared);
   }
-  return { array: shared.array, gridTopology: shared, version: 0 };
+  return { array: shared.array, gridTopology: shared, version: 0, itemSize: 1, count: shared.array.length };
 }
 
 // Read the authoritative f32 endpoints after edge locking. The same
@@ -26,7 +26,15 @@ export function writeGridMorph(out, base, geometry) {
   const grid = geometry.gridMorph;
   out[base+45] = grid ? 1 : 0;
   if (!grid) return;
-  const a = geometry.attributes.aLodMorph.array;
+  const attribute = geometry.attributes.aLodMorph;
+  const weights = attribute.pending;
+  if (weights) {
+    out[base+46] = weights[0];
+    out[base+47] = geometry.attributes.aWaterCell?.array[0] ?? 0;
+    for (let i = 1; i < 9; i++) out[base+47+i] = weights[i];
+    return;
+  }
+  const a = attribute.array;
   const n = grid.cells, stride = n + 1, last = n * stride, mid = n >> 1;
   out[base+46] = a[mid * stride + mid];
   // The quadtree ocean has a single spacing per tile. Near-water

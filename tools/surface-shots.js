@@ -453,9 +453,9 @@ for (const scene of SCENES) {
         const world = pipeline.world;
         if (world?.streamBuffers) {
           const original = world.gpuBuffer;
-          world.gpuBuffer = function (source, usage) {
+          world.gpuBuffer = function (source, usage, bindings, slot) {
             const before = this.uploadBytes;
-            const result = original.call(this, source, usage);
+            const result = original.call(this, source, usage, bindings, slot);
             const bytes = this.uploadBytes - before;
             if (bytes && this.streamBuffers.owners.has(source)) {
               counters.gridBytes = (counters.gridBytes || 0) + bytes;

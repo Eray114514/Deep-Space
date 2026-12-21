@@ -40,7 +40,10 @@ export function chunkBundle(world, entry, geometry, layout, objects, first, seco
   if (end <= start) return null;
 
   const frame = shadow ? world.shadowPassFrameGroup : world.frameGroup;
-  const indexBuffer = world.gpuBuffer(index, GPUBufferUsage.INDEX);
+  const grid = geometry.isStreamedGrid;
+  const indexBuffer = grid && index === layout.index
+    ? world.gridBuffer(layout, layout.sources.length, index, GPUBufferUsage.INDEX)
+    : world.gpuBuffer(index, GPUBufferUsage.INDEX);
   let cache;
   if (shadow) {
     const commands = shadow.chunkCommands ??= new WeakMap();
@@ -55,7 +58,8 @@ export function chunkBundle(world, entry, geometry, layout, objects, first, seco
     || cache.frame !== frame || cache.objects !== objectGroup || cache.material !== entry.materialGroup
     || cache.index !== indexBuffer || cache.format !== format || cache.start !== start || cache.end !== end;
   for (let i = 0; i < layout.sources.length; i++) {
-    const vertex = world.gpuBuffer(layout.sources[i], GPUBufferUsage.VERTEX);
+    const vertex = grid ? world.gridBuffer(layout, i, layout.sources[i], GPUBufferUsage.VERTEX)
+      : world.gpuBuffer(layout.sources[i], GPUBufferUsage.VERTEX);
     if (cache.vertices[i] !== vertex) {
       cache.vertices[i] = vertex;
       changed = true;
