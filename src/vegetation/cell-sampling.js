@@ -14,7 +14,7 @@ export const GRASS_GRID=6;
 // stand in it, the same spread the ground shader gives its painted crowns.
 const GROVE_COVER=0.22, GROVE_EDGE=0.36;
 const grass = { grass:360, forest:250, dryland:150, slime:135, weird:90 };
-const shrubs = { grass:0.06, forest:0.22, dryland:0.06 };
+const shrubs = { grass:0.06, forest:0.22, dryland:0.06, slime:.145, weird:.094 };
 // Chance that one of a tree cell's 49 places holds a tree. A wood stands a
 // tree to every 14 m or so, close enough for crowns grown to their true
 // width to meet; open country keeps its scattered few.
@@ -160,6 +160,7 @@ export function describe(p,cell,field) {
   if (shrub && !shrubs[biome]) return null;
   let cover=biome === 'forest' ? 1 : 0;
   const temperate=p.type==='lush' || p.type==='ocean';
+  const mineral=wood && (biome==='slime' || biome==='weird') ? p.mineralBloom(centre,h,p.fullMaxFreq) : null;
   const seed=mixBits(p.intSeed ^ Math.imul(face+1,0x4ded731) ^ Math.imul(x,0x13c6ef37) ^ Math.imul(y,0x7c15d93b));
   let treeDensity=trees[biome]||0, openDensity=0, groveLow=0xffffffff, groveHigh=0xffffffff, jungle=0;
   if (wood && !treeDensity) return null;
@@ -203,6 +204,15 @@ export function describe(p,cell,field) {
     // overhead, and thins out through its edge, not all through.
     treeDensity=WOOD*Math.min(1,0.45+cover);
     openDensity=inside<places ? 0.35*openCover/(places-inside) : 0;
+  } else if (mineral!==null) {
+    // Narrow colonies at mineral outcrops, a sparse halo on either side.
+    // A wide, irregular field breaks the grid of isolated individuals.
+    const f=p.R/(biome==='slime' ? 209 : 127);
+    const band=p.nC.noise(centre.x*f+4,centre.y*f-17,centre.z*f);
+    const branches=p.nD.noise(centre.x*f*3.1,centre.y*f*3.1,centre.z*f*3.1);
+    const colony=1-ramp(.025,.31,Math.abs(band+.25*branches+.32*(mineral-.46)));
+    openDensity=treeDensity*(.14+3.46*colony);
+    cover=colony;
   } else if (wood) openDensity=treeDensity;
   // Open country carries isolated trees. Sample their occurrence before
   // requesting four terrain heights, preserving expected coverage.
@@ -262,7 +272,9 @@ export function describe(p,cell,field) {
   }
   data[23]=biome==='forest' ? 0.7 : biome==='slime' || biome==='weird' ? 0 : 0.9;
   if (wood) {
-    speciesThresholds(p,centre,cover,p.landT(h),data);
+    // Keep tree count and placement stable. The relative abundance of
+    // each growth habit follows the same exposed salts as the ground.
+    speciesThresholds(p,centre,mineral ?? cover,p.landT(h),data);
     data[21]+=2*Math.round(RAIN_STEPS*jungle);
   }
   // A grass cell has no shrubs, trees or species split: those four slots

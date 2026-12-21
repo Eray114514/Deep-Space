@@ -56,12 +56,12 @@ const TYPE_TREES = {
     { pick: ['pine'], share: [0.12, 0.14, 0.5] },
   ],
   toxic: [
-    { pick: ['frond'], share: [0.6, 0.5, 0.4] },
-    { pick: ['aspen', 'ash'], share: [0.4, 0.5, 0.6] },
+    { pick: ['veil'], share: [.92, .37, .16] },
+    { pick: ['frond'], share: [.08, .63, .84] },
   ],
   exotic: [
-    { pick: ['frond'], share: [0.6, 0.6, 0.3] },
-    { pick: ['pine', 'aspen'], share: [0.4, 0.4, 0.7] },
+    { pick: ['chalice'], share: [.94, .46, .88] },
+    { pick: ['veil'], share: [.06, .54, .12] },
   ],
 };
 const DEFAULT_TREES = [
@@ -515,6 +515,13 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
     return toGeometry(b);
   };
 
+  // The terminal sprays on exposed forks are thin compared to a single
+  // sprig. Keep more of them instead of growing each one past the rim.
+  // keep * grow² stays close to the ordinary leaf coverage at both tiers.
+  const mid = name === 'chalice' ? { ...LOD.mid, keep: .47, grow: 1.36 }
+    : name === 'veil' ? { ...LOD.mid, keep: .4, grow: 1.48 } : LOD.mid;
+  const distant = name === 'chalice' ? { ...LOD.far, keep: .248, grow: 1.73 }
+    : name === 'veil' ? { ...LOD.far, keep: .17, grow: 2.1 } : LOD.far;
   const geometries = {};
   let midSubset;
   const nearSubset = subset(1);
@@ -525,9 +532,9 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
     geometries.far = build(LOD.bushFar, midSubset);
   } else {
     geometries.near = build(LOD.near, nearSubset);
-    midSubset = subset(LOD.mid.keep);
-    geometries.mid = build(LOD.mid, midSubset);
-    geometries.far = build(LOD.far, subset(LOD.far.keep));
+    midSubset = subset(mid.keep);
+    geometries.mid = build(mid, midSubset);
+    geometries.far = build(distant, subset(distant.keep));
   }
 
   geometries.near.computeBoundingBox();
@@ -544,9 +551,9 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
 
   // Project a spread of the cards into both side views and overhead so the
   // horizon impostors match far crowns.
-  const far = bush ? LOD.bushFar : LOD.far;
-  const impostorGrow = (bush ? LOD.bushFar.grow : LOD.mid.grow) * nearGrow * 1.5;
-  const clumps = subset(Math.max(far.keep, LOD.mid.keep * 0.42)).map((ci) => {
+  const far = bush ? LOD.bushFar : distant;
+  const impostorGrow = (bush ? LOD.bushFar.grow : mid.grow) * nearGrow * 1.5;
+  const clumps = subset(Math.max(far.keep, mid.keep * 0.42)).map((ci) => {
     const c = cards[ci];
     const [x, y, z] = c.centre;
     return {

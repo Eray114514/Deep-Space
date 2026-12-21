@@ -148,7 +148,7 @@ const palette = {
   trunk: new THREE.Color(0.24, 0.16, 0.11),
 };
 
-for (const type of ['lush', 'ocean', 'exotic']) {
+for (const type of ['lush', 'ocean', 'exotic', 'toxic']) {
   const planet = { seed: `LOD-CHECK-${type}`, intSeed: 42421, type };
   const trees = buildTreeSpecies(planet, palette);
   try {
