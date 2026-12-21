@@ -179,7 +179,7 @@ export class TerrainPrefetch {
         let slot = this.slots[i];
         if (second) {
           const lod = slot?.busy?.node.lod;
-          if (!lod || slot.next || lod.startupPriority || lod.planet.depthField
+          if (!lod || slot.next || slot.slow || lod.startupPriority || lod.planet.depthField
             || !rapidApproach(lod.motion) || this.jobs.size >= capacity-lanes) continue;
         } else if (slot?.busy) continue;
         // The foreground builder prioritizes land. Let reserved lanes work
@@ -248,12 +248,22 @@ export class TerrainPrefetch {
           worker.onmessageerror = () => this.stop(true);
           worker.onmessage = ({ data }) => {
             const job = slot.busy;
+            // A second queued tile can't be overtaken by an urgent ground
+            // split. Keep all workers busy, but stop speculating one job
+            // ahead on lanes slower than the foreground fallback window.
+            // Exclude the predecessor's service and never cancel a sent job.
+            const now = performance.now();
+            const service = now - slot.headSince;
+            if (service >= 120) slot.slow = true;
+            else if (service < 60) slot.slow = false;
+            slot.headSince = now;
             slot.busy = slot.next ?? null;
             slot.next = null;
             // Keep measurement metadata out of the reusable typed arrays.
             if (job && data?.computeMs != null) {
-              const elapsed = performance.now() - job.started;
+              const elapsed = now - job.started;
               job.node.lod.gridProfile?.push({ elapsed, compute: data.computeMs,
+                previousMs: Math.max(0, elapsed - service), slow: !!slot.slow,
                 edges: job.edges, reused: job.reused, accepted: this.jobs.get(job.node) === job });
               delete data.computeMs;
             }
@@ -294,7 +304,10 @@ export class TerrainPrefetch {
           rim: !depth && (field.pal || field.hAmp > 2) ? cells * 12 : 0, length: (cells + 1) ** 2, lowland: !!field.lowlandAmp && !depth,
           extra: !!field.pal && !!field.createGridSnapshot && !depth };
         if (second) slot.next = job;
-        else slot.busy = job;
+        else {
+          slot.busy = job;
+          slot.headSince = job.started;
+        }
         this.jobs.set(next, job);
         const vertices = vertexRequest(next);
         const transfer = vertices ? [vertices.parent.packed.buffer] : [];
