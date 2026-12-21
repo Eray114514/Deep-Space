@@ -107,6 +107,7 @@ function checkIntersections(triangles, label) {
   }
 }
 
+const farErrors = [];
 for (const bedded of [true, false]) {
   const creases = new Vector3();
   for (const [id, role, size] of [
@@ -126,6 +127,7 @@ for (const bedded of [true, false]) {
       if (previous) {
         assert.ok(mesh.index.count < levels[level - 1].index.count);
         const error = outline.map((v, i) => Math.abs(v - previous[i]) / Math.max(...size));
+        if (level === 3 && role !== 'scatter') farErrors.push(...error);
         assert.ok(Math.max(...error) < .17 && error.reduce((a, b) => a + b) / error.length < .06,
           id + ' LOD silhouette jump at ' + level);
       }
@@ -143,4 +145,11 @@ for (const bedded of [true, false]) {
   }
   assert.ok(bedded ? creases.x > 1.5 * creases.y : creases.y > 1.5 * creases.x, 'fracture direction');
 }
+// Compare the adjacent hulls from independent directions. The original
+// fixed ring scored .0195 mean / .0555 p95 on these same blocks.
+farErrors.sort((a, b) => a - b);
+const mean = farErrors.reduce((a, b) => a + b) / farErrors.length;
+const p95 = farErrors[Math.floor(farErrors.length * .95)];
+assert.ok(mean < .016 && p95 < .046, `L2/L3 support error ${mean} / ${p95}`);
+console.log('L2/L3 relative support error', { mean, p95 });
 console.log('PASS closed rock surfaces, fracture direction, UV density and four deterministic LODs');

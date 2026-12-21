@@ -7,6 +7,18 @@ import { TerrainSimplex } from './terrain-noise.js';
 const mix = (a, b, t) => a + t * (b - a);
 const signed = rand => 2 * rand() - 1;
 
+// Sample the outer envelope on the sphere, independent of flight direction.
+// Only prototypes pay this cost, never individual placements or frames.
+const views = Array.from({ length: 32 }, (_, i) => {
+  const y = (i + .5) / 16 - 1, r = Math.sqrt(1 - y * y);
+  return new Vector3(r * Math.cos(i * 2.4), y, r * Math.sin(i * 2.4));
+});
+function support(vertices, dir) {
+  let far = -Infinity;
+  for (const v of vertices) far = Math.max(far, v.position.dot(dir));
+  return far;
+}
+
 function block(rand, bedded, role) {
   const chip = role === 'scatter';
   const ledge = role === 'ledge';
@@ -135,16 +147,17 @@ function block(rand, bedded, role) {
     return { position, color, groups: [] };
   }
 
-  let reference;
-  return (level, vertices, faces, centre, size) => {
+  let reference, outline;
+  function build(level, vertices, faces, centre, size, middle = 0, offset = 0) {
     const rows = sections(level);
+    if (level === 3 && !chip) rows[1] = middle;
     const divisions = (chip ? [5, 3, 2, 1] : crag ? [14, 7, 4, 2] : [12, ledge ? 8 : 6, 3, 2])[level];
     const box = new Box3(), first = vertices.length;
     loft(rows, divisions, bedded, faces, (t, u, v, r) => {
       const sample = point(t, u, v, r, level);
       box.expandByPoint(sample.position);
       return vertices.push(sample) - 1;
-    });
+    }, offset);
     // Missing a peak at a coarse level must not shift the whole block.
     // Keep the L0 frame inside and taper the correction to each extremum.
     if (!level) reference = box;
@@ -160,14 +173,42 @@ function block(rand, bedded, role) {
       }
       pos.multiply(size).add(origin);
     }
+  }
+  return (level, vertices, faces, centre, size) => {
+    if (chip || level !== 3) {
+      build(level, vertices, faces, centre, size);
+      if (!chip && level === 2) outline = views.map(dir => support(vertices, dir));
+      return;
+    }
+    // At 48 triangles only one intermediate section remains. A fixed
+    // equator often passes straight through a recess. Fit the section
+    // and angular sample phase to the preceding silhouette instead.
+    let best = Infinity;
+    for (const middle of [0, -.32, .32]) for (const offset of [0, .27, -.27]) {
+      const points = [], indices = [];
+      build(level, points, indices, centre, size, middle, offset);
+      let error = 0;
+      for (let i = 0; i < views.length; i++) {
+        const delta = support(points, views[i]) - outline[i];
+        error += delta * delta;
+      }
+      if (error < best) {
+        best = error;
+        vertices.length = faces.length = 0;
+        vertices.push(...points);
+        faces.push(...indices);
+      }
+    }
   };
 }
 
 // All rings share the same ordered rays. A deep notch can shrink a ring
 // without tangling its neighbours. End caps use the actual outer ring.
-function loft(rows, n, bedded, faces, add) {
+function loft(rows, n, bedded, faces, add, offset) {
   const count = 4 * n, axis = bedded ? 1 : 0;
   const rays = Array.from({ length: count }, (_, i) => {
+    i += offset;
+    if (i < 0) i += count;
     const w = 2 * (i % n) / n - 1;
     return i < n ? [1, w] : i < 2 * n ? [-w, 1] : i < 3 * n ? [-1, -w] : [w, -1];
   });

@@ -257,6 +257,7 @@ try {
           attached: rocks.planet === p, placing: rocks.ready, unrequested: rocks.scanQueue?.ids.length,
           models: rocks.assets.length, procedural: rocks.assets.filter(a => a.procedural).length,
           pendingScans: rocks.pendingScans, rocks: rocks.count,
+          worker: !!rocks.worker, busy: !!rocks.busy, jobs: rocks.tiers.map(tier => tier.pending.size),
           queues: rocks.tiers.map(tier => tier.queue.length + tier.pending.size), ...coverage() });
         if (t === 1) {
           arrival ??= samples.at(-1);

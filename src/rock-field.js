@@ -99,6 +99,41 @@ const _m = new THREE.Matrix4(), _s = new THREE.Vector3();
 const _colour = new THREE.Color();
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
+// Do not shorten any inward threshold. Hold the finer batch on small
+// reversals, staggering its release with the existing placement lane.
+const rockSteps = [12, 40, 110];
+function rockLevel(rock, ratio) {
+  const wanted = ratio < rockSteps[0] ? 0 : ratio < rockSteps[1] ? 1 : ratio < rockSteps[2] ? 2 : 3;
+  const previous = rock.level;
+  if (previous < wanted && ratio < rockSteps[previous] * (1.04 + .005 * rock.turn)) {
+    const mesh = rock.asset.meshes[previous];
+    if (mesh.count < mesh.instanceMatrix.count) return previous;
+  }
+  return wanted;
+}
+
+// Keep large silhouettes on the displayed terrain through a split,
+// merge or morph. Static tiles cost only a stamp check. Smaller gravel
+// keeps its staggered probes to bound work on a fast descent.
+function rockLift(rock, lod, distance, cliff, turn) {
+  const start = cliff ? 120 : 24;
+  if (distance <= start) return 0;
+  if (rock.reach >= 1 && !rock.asset.flat) {
+    const hit = rock.hit ??= { track: true };
+    const mesh = hit.node?.mesh;
+    if (!mesh?.visible || hit.node.splitActive || mesh.geometry.id !== hit.geometryId ||
+        mesh.geometry.attributes.aLodMorph?.version !== hit.version) {
+      hit.node = null;
+      const shown = lod?.renderedRadiusAt?.(rock.up, hit);
+      if (shown != null) rock.lift = shown - rock.ground;
+    }
+  } else if (rock.turn === turn || rock.lift === null) {
+    const shown = lod?.renderedRadiusAt?.(rock.up);
+    rock.lift = shown != null ? shown - rock.ground : rock.lift ?? 0;
+  }
+  return (rock.lift ?? 0) * smooth(start, cliff ? 310 : 110, distance);
+}
+
 // During a steep approach the camera can cross a small stone's entire
 // fade band in one frame. Extend only the outer edge so the full-size
 // distance and walk collision stay fixed. Limit extra subpixel debris.
@@ -642,16 +677,13 @@ export class RockField {
           if (grown < 0.02) continue;
           // Far ground is drawn coarser than it is walked on. A distant rock
           // stands on the ground as drawn, or it would hang over it or sink.
-          if (rock.turn === turn || rock.lift === null) {
-            const shown = distance > 24 ? lod?.renderedRadiusAt?.(rock.up) : null;
-            rock.lift = shown ? shown - rock.ground : 0;
-          }
-          const lift = rock.lift * (cliff ? smooth(120, 310, distance) : smooth(24, 110, distance));
+          const lift = rockLift(rock, lod, distance, cliff, turn);
           const span = cliff ? rock.footprint : rock.reach;
-          const level = distance < span * 12 ? 0 : distance < span * 40 ? 1 : distance < span * 110 ? 2 : 3;
+          const level = rockLevel(rock, distance / span);
           const mesh = rock.asset.meshes[level];
           const i = mesh.count;
           if (i >= mesh.instanceMatrix.count) continue;
+          rock.level = level;
           _m.compose(_v.copy(rock.root).sub(this.origin).addScaledVector(rock.up, lift), rock.quaternion,
             _s.set(rock.scale * grown, rock.tall * grown, rock.scale * grown));
           _m.toArray(mesh.instanceMatrix.array, i * 16);
