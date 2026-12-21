@@ -12,10 +12,30 @@ function distribution(rows, key) {
   };
 }
 
+// Each sample is a frame that actually used the scope. A synchronous
+// driver call may block inside an enclosing draw. Totals are not additive.
+function commandStats(rows, byFrame) {
+  const groups = new Map();
+  for (const { frame } of rows) {
+    const commands = byFrame.get(frame).commands;
+    if (!commands) continue;
+    for (const [name, sample] of Object.entries(commands)) {
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push({ frame, ...sample });
+    }
+  }
+  if (!groups.size) return;
+  return Object.fromEntries([...groups].map(([name, frames]) => [name, {
+    ...distribution(frames, 'ms'),
+    calls: frames.reduce((sum, f) => sum + f.count, 0),
+    longestCallMs: frames.reduce((max, f) => Math.max(max, f.max), 0),
+  }]));
+}
+
 // RAF timestamps are generated before callbacks run. A poll can see multiple
 // completions together or observe them one tick late. Use the actual timestamps
 // on each side of the existing queue promise, not the timestamp of that poll.
-export function flightCadence({ writes, fences, samples, gpuPasses }) {
+export function flightCadence({ writes, fences, samples, gpuPasses, gc }) {
   if (!fences?.length || !writes?.length || !samples?.length) throw Error('Need --continuous --uploads');
   const byFrame = new Map(writes.map(write => [write.frame, write]));
   const gpu = new Map(gpuPasses?.rows.map(row => [row.frame, row]));
@@ -35,6 +55,9 @@ export function flightCadence({ writes, fences, samples, gpuPasses }) {
       enqueueGapMs: prev ? fence.start - prev.start : null,
       callbackGapMs: delivered && Number.isFinite(prev?.end) ? fence.end - prev.end : null,
       callbackDelayMs: delivered ? fence.end - fence.start : null,
+      gcInGapMs: gc && delivered && Number.isFinite(prev?.end)
+        ? gc.reduce((sum, p) => sum + Math.max(0, Math.min(p.end, fence.end) - Math.max(p.start, prev.end)), 0)
+        : undefined,
       passSumMs: complete ? times.totalMs : null,
     });
   }
@@ -45,6 +68,7 @@ export function flightCadence({ writes, fences, samples, gpuPasses }) {
     enqueueGap: distribution(rows, 'enqueueGapMs'),
     callbackGap: distribution(rows, 'callbackGapMs'),
     passSum: distribution(rows, 'passSumMs'),
+    commands: commandStats(rows, byFrame),
     pending: rows.filter(row => row.callbackDelayMs === null).length,
     stalls: rows.filter(row => row.callbackGapMs > 50 || row.enqueueGapMs > 50 || row.submitMs > 50 || row.passSumMs > 50),
   };
