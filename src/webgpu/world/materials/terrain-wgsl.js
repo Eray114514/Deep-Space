@@ -1,4 +1,5 @@
 import { woodlandView, lightIsolation, woodlandLight, localAir } from '../../../vegetation/woodland-view.js';
+import { STAND_HIGH, STAND_TONE_WGSL } from '../../../vegetation/stand-tone.js';
 import { weatherFilm } from '../../../weather/precipitation.js';
 import { rainFilmWGSL } from './rain-film-wgsl.js';
 import { regolithShader, terrainFieldShader } from '../../../regolith-shader.js';
@@ -144,6 +145,7 @@ var<private> gRockRelief: f32 = 0.0;
 var<private> gRockSlope: vec3f = vec3f(0.0);
 var<private> gRockWeight: f32 = 0.0;
 ${woodlandLight}
+${STAND_TONE_WGSL}
 var<private> gWoodShade: f32 = 0.0;      // how far the canopy of a wood shuts the sky off from this ground
 var<private> gWoodSun: f32 = 0.0;        // how much of the sun that canopy keeps off it, where no shadow map can say
 var<private> gCanopyFar: f32 = 0.0;      // share of this pixel that is a wood's canopy painted on the ground, too far for trees
@@ -801,7 +803,8 @@ ${GRID_MORPH}
         let bankLight = (vec3f(0.23,0.19,0.10)*rimLight - vec3f(0.36,0.30,0.21)*hollow)*groupK;
         let standTint = vec3f(1.0) + vec3f(0.33,0.097,-0.16)*exposure*canopyFar*sunlight + bankLight
           - vec3f(.21,.12,.025) * crownPocket;
-        let canopyC = mix(U.uCanopyC, U.uCanopyRainC, rainMix) * tint * standTint;
+        let canopyC = mix(U.uCanopyC, U.uCanopyRainC, rainMix) * tint * standTint
+          * standTone(vLocalPos, smoothstep(${STAND_HIGH[0]}, ${STAND_HIGH[1]}, t), U.uEarthLike);
         let leaves = mix(canopyC * understorey * max(0.22, 0.76 + (standField - 0.5) * 0.5
           + coarse * ((grove - 0.5) * 0.23 + shoulders * 0.39 * sunlight) + relief + crownShade),
           mix(vec3f(0.074, 0.052, 0.033), U.uForestC, 0.18) * (0.84 + 0.4 * standField + 0.3 * (grove - 0.5)), woodFloor);

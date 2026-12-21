@@ -35,6 +35,7 @@ import {
 } from './tree-atlas.js';
 import { BARKS, barkLayer } from './bark-catalog.js';
 import { disposeTreeImpostors } from './tree-impostor.js';
+import { CROWN_DEPTH } from './stand-tone.js';
 import { speciesByName } from './procgen/species.js';
 import { crownExposure } from './procgen/crown-light.js';
 import { growPlant, layoutCards, MeshBuilder, meshCards, meshWood } from './procgen/tree-grower.js';
@@ -125,7 +126,7 @@ const ROSTER = {
 // Mean reflectance of each bark style, and how far it takes the planet's own
 // trunk colour (a birch stays pale whatever the rock it grows on).
 const BARK_TONE = {
-  oak: [0.105, 1], ash: [0.11, 1], willow: [0.12, 1], pine: [0.095, 1], birch: [0.26, 0.35], beech: [0.165, 0.7],
+  oak: [0.088, 1], ash: [0.092, 1], willow: [0.1, 1], pine: [0.08, 1], birch: [0.24, 0.35], beech: [0.122, 0.8],
   fir: [0.105, 0.8], ringed: [0.15, 1],
   // a kapok's bole is pale grey whatever it stands on
   smooth: [0.2, 0.4],
@@ -137,14 +138,19 @@ const SHRUB_TONE = 0.13;
 // The leaves of each species beside the planet's two canopy colours: how far
 // toward the second, a turn of hue (toward yellow is negative on a green
 // world), a change of saturation, and the reflectance of a lit leaf.
+//
+// The planet's canopy colour is also the anchor of its grass, which it suits:
+// the saturation taken off here is the leaves' own. A crown is a darker and a
+// greyer thing than the meadow beside it (about half as bright on the screen;
+// the rest of that is CROWN_DEPTH in stand-tone.js).
 const LEAF_TONE = {
-  oak: [0, 0, 0, 0.16], ash: [1, 0, 0, 0.165], beech: [0.35, -0.014, 0.05, 0.185],
-  birch: [0.8, -0.034, 0.02, 0.2], aspen: [1, -0.02, 0, 0.19], pine: [0.2, 0.03, -0.08, 0.125],
-  willow: [0.7, -0.024, -0.02, 0.18], frond: [0, 0, 0, 0.17],
+  oak: [0, -0.012, -0.26, 0.126], ash: [1, -0.006, -0.26, 0.132], beech: [0.35, -0.02, -0.23, 0.142],
+  birch: [0.8, -0.04, -0.22, 0.162], aspen: [1, -0.028, -0.22, 0.154], pine: [0.2, 0.016, -0.3, 0.088],
+  willow: [0.7, -0.032, -0.26, 0.146], frond: [0, 0, 0, 0.17], veil: [0, 0, 0, 0.16], chalice: [0, 0, 0, 0.16],
   // A rainforest is a deeper, more saturated green than a temperate wood, and
   // darker: its canopy most of all, the emergents over it a little lighter,
   // its palms a yellower green.
-  kapok: [0.5, -0.012, 0.08, 0.172], fig: [0.15, 0.016, 0.14, 0.128], palm: [0.5, -0.02, 0.12, 0.165],
+  kapok: [0.5, -0.016, -0.14, 0.138], fig: [0.15, 0.008, -0.1, 0.104], palm: [0.5, -0.026, -0.12, 0.136],
 };
 
 // Solstice's leaf colour variants (linear albedo), deep green to the first
@@ -164,8 +170,8 @@ function variantMultipliers(kind, weights) {
   const set = VARIANTS[kind] || VARIANTS.broadleaf;
   const total = weights.reduce((a, b) => a + b, 0);
   const mean = [0, 1, 2].map((c) => set.reduce((s, v, i) => s + v[c] * weights[i], 0) / total);
-  // keep 80% of the spread: an alien palette should vary, not turn to autumn
-  return set.map((v) => v.map((x, c) => 1 + (x / mean[c] - 1) * 0.8));
+  // keep two thirds of the spread: a palette should vary, not turn to autumn
+  return set.map((v) => v.map((x, c) => 1 + (x / mean[c] - 1) * 0.66));
 }
 
 // Wood is budgeted against the cards a level draws: `wood` is its share of
@@ -597,11 +603,11 @@ const lift = (color, target) => {
   const lum = Math.max(1e-3, 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b);
   return color.clone().multiplyScalar(target / lum);
 };
-const LEAF_LIFT = [0.17, 0.15];
+const LEAF_LIFT = [0.13, 0.13];
 // What is left of a leaf's colour in a crown seen from overhead, after the
 // sprig's own picture and the shade inside the crown (measureCrown over the
 // species of a dozen worlds; they agree to a tenth).
-const CROWN_OF_LEAF = [0.45, 0.46, 0.24];
+const CROWN_OF_LEAF = [0.45, 0.46, 0.24].map((v) => v * CROWN_DEPTH);
 
 // The colour of a wood from above before its trees are grown, for the ground
 // that is painted as canopy where trees are too far to draw. buildFlora
@@ -616,7 +622,7 @@ export function estimateCanopyColor(palette) {
 // the whole: its share of the trees times the ground its crown covers (the
 // palms stand under the others).
 const RAIN_CANOPY_WEIGHT = { kapok: 0.055 * 2.1, fig: 0.785, palm: 0.16 * 0.05 };
-const RAIN_CROWN_OF_LEAF = [0.45, 0.46, 0.24];
+const RAIN_CROWN_OF_LEAF = CROWN_OF_LEAF;
 
 // The same for a rainforest, which is its canopy tree and a few emergents.
 // treeEntries replaces it with the measured colour when it grows them.
@@ -649,7 +655,7 @@ function entryOf(trees, kind, group, stage, variant) {
     const entry = growSpecies(kind.name, stage, rng, colors, kind.index, impostor);
     Object.assign(entry, { kind: kind.index, variant, atlas: trees.atlas });
     const mean = trees.atlas.userData.cellMean[entry.cell];
-    entry.crown.color = entry.crown.tint.map((v, k) => +(v * mean[k]).toFixed(4));
+    entry.crown.color = entry.crown.tint.map((v, k) => +(v * mean[k] * CROWN_DEPTH).toFixed(4));
     if (entry.impostor && entry.impostor.index < IMPOSTORS) paintImpostors(trees.atlas, entry.impostor.index, entry);
     trees.grown.set(key, entry);
   }
