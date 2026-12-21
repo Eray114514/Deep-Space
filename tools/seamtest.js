@@ -100,12 +100,30 @@ const PHASE1_ONLY = process.env.PHASE1_ONLY === '1';
 let failed = 0;
 console.log(`phase 1 — static shimmer at ${FACTORS.length} altitudes (seed=${SEED})`);
 for (const f of FACTORS) {
-  await page.evaluate(`NMS.teleport(0, ${f})`);
+  // The chosen mountain can be kilometres above the datum. Teleporting
+  // inside it activates the flight cushion, so even a frozen world moves.
+  await page.evaluate(factor => {
+    const body = NMS._planet(0);
+    const sun = body.sunDirLocal.clone();
+    const dir = body.scenicDir(sun).lerp(sun, .55).normalize();
+    const surface = Math.max(body.height(dir, body.fullMaxFreq), body.hasLiquid ? body.seaLevel : -Infinity);
+    NMS.teleport(0, factor + surface / body.R, { dir: dir.toArray() });
+  }, f);
   await settle();
   await settleStaticExposure();
+  const pose = () => page.evaluate(() => {
+    const { nav } = NMS._internals;
+    return NMS._planet(0).worldPositionToLocal(nav.pos, nav.pos.clone()).toArray();
+  });
+  const start = await pose();
   const a = await page.screenshot();
   await page.waitForTimeout(500);
   const b = await page.screenshot();
+  const drift = Math.hypot(...(await pose()).map((x, i) => x - start[i]));
+  if (drift > .05) {
+    failed++;
+    console.error(`✗ parked camera moved ${drift.toFixed(3)} m at factor ${f}`);
+  }
   const { n, max, out } = diffPNG(a, b);
   const alt = await page.evaluate('Math.round(window.NMS.alt())');
   const tag = `alt ${String(alt).padStart(9)} m  (factor ${f})`;
