@@ -17,7 +17,7 @@ self.onmessage = ({ data: { asset, bedded } }) => {
     return { indices, attributes };
   });
   const tile = sentTile ? null : bakeRockTile(bedded);
-  if (tile) transfers.push(tile.tone.buffer, tile.normals.buffer, tile.rough.buffer);
+  if (tile) transfers.push(tile.tone.buffer, tile.normals.buffer, tile.rough.buffer, tile.roughMips[1].data.buffer);
   self.postMessage({ id: asset.id, about, levels, tile }, [...new Set(transfers)]);
   sentTile = true;
 };

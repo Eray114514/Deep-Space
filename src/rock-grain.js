@@ -1,7 +1,7 @@
 // Materials own their wetness and tint. Geometry variants of one rock
 // family share all three detail textures until the last material retires.
 import * as THREE from 'three';
-import { bakeRockTile } from './rock-tile.js';
+import { bakeRockTile, roughnessLevels } from './rock-tile.js';
 
 const families = new Map();
 const owners = new WeakMap();
@@ -27,10 +27,15 @@ function createFamily(bedded, tile) {
   }
   const { size, tone, normals, rough } = tile;
   const name = bedded ? 'sandstone' : 'basalt';
+  const roughnessMap = texture(name + ' weathering', size, rough, THREE.RGFormat);
+  if (THREE.MathUtils.isPowerOfTwo(size)) {
+    roughnessMap.mipmaps = tile.roughMips ?? roughnessLevels(rough, size);
+    roughnessMap.generateMipmaps = false;
+  }
   return { bedded, users: 0,
     map: texture(name + ' grain', size, tone),
     normalMap: texture(name + ' relief', size, normals),
-    roughnessMap: texture(name + ' weathering', size, rough, THREE.RGFormat) };
+    roughnessMap };
 }
 
 function release({ target }) {
