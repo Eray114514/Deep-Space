@@ -9,27 +9,7 @@
 //   - gh-operator-5 (`WN`): transparent fade clone over ground backdrop
 //   node tools/webgpu-world/k9-body-paritytest.js [case-substring]
 import { runWorldParity, report } from './world-parity.js';
-
-const SYNTH_ENV_SRC = `
-function makeSynthEnv(THREE) {
-  const W = 768, H = 1024, half = new Uint16Array(W * H * 4);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const k = (y * W + x) * 4;
-    half[k] = THREE.DataUtils.toHalfFloat(0.42 + 0.40 * Math.sin(x * 0.37 + y * 0.11));
-    half[k + 1] = THREE.DataUtils.toHalfFloat(0.45 + 0.38 * Math.sin(x * 0.13 - y * 0.29));
-    half[k + 2] = THREE.DataUtils.toHalfFloat(0.24 + 0.55 * (((x * 7 + y * 13) % 97) / 97));
-    half[k + 3] = THREE.DataUtils.toHalfFloat(1);
-  }
-  const env = new THREE.DataTexture(half, W, H, THREE.RGBAFormat, THREE.HalfFloatType);
-  env.name = 'g17-synth-cubeuv';
-  env.mapping = THREE.CubeUVReflectionMapping;
-  env.minFilter = THREE.LinearFilter;
-  env.magFilter = THREE.LinearFilter;
-  env.generateMipmaps = false;
-  env.needsUpdate = true;
-  return env;
-}
-`;
+import { makeSynthEnv } from './synthetic-pmrem.js';
 
 // Land on planet 0 meadow, ensure camp assets exist, and preload deterministic
 // ColonistRig / FirstPersonBody constructors plus portStandardMaterial for the
@@ -119,7 +99,7 @@ function makeGroundCatcher(scene, THREE, y = 0) {
 
 function selectK9({ mode = 'posed', withGround = false, withFx = false, fxOnly = false }) {
   return `(scene, THREE) => {
-  ${SYNTH_ENV_SRC}
+  ${makeSynthEnv}
   ${LIGHT_SETUP_SRC}
   ${GROUND_HELPER_SRC}
   const { camera, surfaceGameplay } = NMS._internals;
@@ -239,7 +219,7 @@ function selectK9({ mode = 'posed', withGround = false, withFx = false, fxOnly =
 
 function selectOperator({ mode = 'colonist', withGround = false }) {
   return `(scene, THREE) => {
-  ${SYNTH_ENV_SRC}
+  ${makeSynthEnv}
   ${LIGHT_SETUP_SRC}
   ${GROUND_HELPER_SRC}
   const { camera } = NMS._internals;

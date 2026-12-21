@@ -13,6 +13,7 @@ import { GradePassWebGPU } from '../../src/webgpu/post/grade/grade-pass.js';
 import { AtmospherePassWebGPU } from '../../src/webgpu/post/atmosphere/atmosphere-pass.js';
 import { createMultipleScatteringLutWebGPU } from '../../src/webgpu/post/atmosphere/atmosphere-multiple-scattering.js';
 import { LiteCloudPassWebGPU } from '../../src/webgpu/post/cloud/lite-cloud-pass.js';
+import { liteCloudDetailNoiseTexture, liteCloudCellTexture } from '../../src/cloud/lite-cloud-noise.js';
 import { BlackHolePassWebGPU } from '../../src/webgpu/post/black-hole/black-hole-pass.js';
 import { PortalCompositePassWebGPU } from '../../src/webgpu/post/portal/portal-composite-pass.js';
 import { TransitPassWebGPU } from '../../src/webgpu/post/transit/transit-pass.js';
@@ -215,6 +216,10 @@ const REPLAY_HANDLERS = {
       steps: manifest.marchSteps || 96,
       useLogDepth: true,
     });
+    // The isolated pass has no planet to bind these deterministic 3D fields.
+    pass.marchUniforms.uDetailNoise.value = liteCloudDetailNoiseTexture();
+    pass.marchUniforms.uCells.value = liteCloudCellTexture();
+    pass.marchUniforms.uPrecipitation.value = textures.uCloudTex;
     await pass.checkCompilation();
 
     const applySerialized = (dstUniforms, serializedObj) => {
@@ -282,6 +287,7 @@ const REPLAY_HANDLERS = {
       pass.compositeUniforms.tBase.value = textures.tBase;
       pass.compositeUniforms.tSceneDepth.value = textures.tSceneDepth;
       pass.compositeUniforms.tCloud.value = textures.tCloud;
+      pass.compositeUniforms.tCloudAux.value = textures.tCurrentAux;
       pass.compositeUniforms.tShaft.value = textures.tShaft;
       pass.compositeUniforms.tShadow.value = textures.tShadow;
       pass.compositeUniforms.uSurfaceTex.value = textures.uSurfaceTex;

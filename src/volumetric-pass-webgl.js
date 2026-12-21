@@ -5,6 +5,7 @@
 // separate full-resolution depth-aware pass; this pass must not bind or render
 // the legacy atmosphere shell.
 
+import { pendingWorldMatrix } from './pending-world-matrix.js';
 import * as THREE from 'three';
 import { CloudColumnBank, setCloudFarCacheEnabled } from './cloud/cloud-column-bank.js';
 import {minimumCloudRayCone} from './cloud/cloud-footprint.js';
@@ -539,12 +540,7 @@ export class VolumetricPass extends Pass {
     if (activeVisible) {
       // Match updateWorldMatrix(true, false), including manually owned world
       // matrices, without updating live camera/rig caches on a blocked frame.
-      const chain = [];let node = this.camera;
-      while (node && node.matrixWorldAutoUpdate === true
-          && (node.matrixAutoUpdate || node.matrixWorldNeedsUpdate)) { chain.push(node);node = node.parent; }
-      const world = node ? node.matrixWorld.clone() : new THREE.Matrix4();
-      for (const object of chain.reverse()) world.multiply(object.matrixAutoUpdate
-        ? new THREE.Matrix4().compose(object.position, object.quaternion, object.scale) : object.matrix);
+      const world = pendingWorldMatrix(this.camera);
       const eye = new THREE.Vector3().setFromMatrixPosition(world);
       const local = new THREE.Vector3().copy(origin).sub(active.posUniv).add(eye);
       if (active.frameOrientation) local.applyQuaternion(active.frameOrientation.clone().invert());

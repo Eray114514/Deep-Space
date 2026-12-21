@@ -8,7 +8,7 @@ import { PROBE_ZONES, probeFrame } from '../../../halcyon/gfx/probe-parallax.js'
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { TANGENT_FRAME_WGSL } from '../standard-wgsl.js';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
-import { ENVMAP_CUBE_UV_LAYOUT, ENVMAP_CUBE_UV_WGSL, envMapCubeUVUniforms } from './three-extra-chunks-wgsl.js';
+import { PMREM_LAYOUT, PMREM_WGSL, pmremUniforms } from './three-extra-chunks-wgsl.js';
 import { GLASS_COAT, LAMP_GAIN, SHIP_FUNCTIONS, shipFinish } from './ship-finish-chunks.js';
 
 const layout = [
@@ -20,7 +20,7 @@ const layout = [
   ['uWorldToShip', 'mat4x4f'], ['uCabinIndirect', 'f32'], ['uShipCockpitWindow', 'f32'],
   ['normalScale', 'vec2f'], ['mapTransform', 'mat3x3f'], ['emissiveTransform', 'mat3x3f'], ['normalTransform', 'mat3x3f'],
   ...Object.entries(shipAmbient).map(([k, u]) => [k, typeof u.value === 'number' ? 'f32' : 'vec3f']),
-  ['uShipTime', 'f32'], ['uShipEnginePower', 'f32'], ['uGlassInterior', 'f32'], ['uGlassBack', 'f32'], ...ENVMAP_CUBE_UV_LAYOUT,
+  ['uShipTime', 'f32'], ['uShipEnginePower', 'f32'], ['uGlassInterior', 'f32'], ['uGlassBack', 'f32'], ...PMREM_LAYOUT,
 ];
 
 const probe = /* wgsl */`
@@ -36,7 +36,7 @@ fn probeLocalDir(world: vec3f) -> vec3f {
 fn shipIrradiance(n: vec3f) -> vec3f {
   if (U.zone == 0) { return getIBLIrradiance(n); }
   let dir = probeLocalDir(transformNormalByInverseViewMatrix(n, frame.viewMatrix));
-  return PI * textureCubeUV(envMap, envMapSampler, U.envMapRotation * dir, 1.0).rgb * U.envMapIntensity;
+  return PI * samplePMREM(envMap, envMapSampler, U.envMapRotation * dir, 1.0).rgb * U.envMapIntensity;
 }
 fn shipRadiance(view: vec3f, n: vec3f, rough: f32, worldPos: vec3f) -> vec3f {
   if (U.zone == 0) { return getIBLRadiance(view, n, rough); }
@@ -50,7 +50,7 @@ fn shipRadiance(view: vec3f, n: vec3f, rough: f32, worldPos: vec3f) -> vec3f {
   let hit = p + shipDir * min(t.x, min(t.y, t.z));
   let boxed = normalize(hit - U.boxCenter);
   let sampleDir = normalize(mix(boxed, shipDir, rough * rough));
-  let room = textureCubeUV(envMap, envMapSampler, U.envMapRotation * sampleDir, rough).rgb * U.envMapIntensity;
+  let room = samplePMREM(envMap, envMapSampler, U.envMapRotation * sampleDir, rough).rgb * U.envMapIntensity;
   let escape = select(0.0, smoothstep(-0.34, -0.20, sampleDir.y) * (1.0 - smoothstep(0.10, 0.40, sampleDir.z)), U.zone == 2);
   let outside = escape*(1.0 - rough * 0.6);
   let soft = 0.006 + rough * rough * 0.5;
@@ -75,7 +75,7 @@ fn shipHeightDx(v: f32) -> f32 {
 }
 struct ShipUniforms { ${layout.map(([n,t]) => n+': '+t+', ').join('\n')} }
 @group(2) @binding(0) var<uniform> U: ShipUniforms;
-@group(2) @binding(1) var envMap: texture_2d<f32>;
+@group(2) @binding(1) var envMap: texture_cube<f32>;
 @group(2) @binding(2) var envMapSampler: sampler;
 @group(2) @binding(3) var mapTex: texture_2d<f32>;
 @group(2) @binding(4) var mapSampler: sampler;
@@ -88,7 +88,7 @@ ${glass ? `@group(2) @binding(9) var cockpitPano: texture_2d<f32>;
 @group(2) @binding(10) var cockpitPanoSampler: sampler;` : ''}
 ${spec?.contact ? `@group(2) @binding(11) var finishTex: texture_2d<f32>;
 @group(2) @binding(12) var finishSampler: sampler;` : ''}
-${ENVMAP_CUBE_UV_WGSL}
+${PMREM_WGSL}
 ${probe}
 ${spec ? SHIP_FUNCTIONS : ''}
 struct Out {
@@ -185,15 +185,16 @@ ${paneWater}
   material.metalness = metalnessFactor;
   let dxy = max(abs(shipDx(nonPerturbedNormal)), abs(dpdyCoarse(nonPerturbedNormal)));
   let geometryRoughness = max(max(dxy.x, dxy.y), dxy.z);
-  material.roughness = min(max(roughnessFactor, 0.0525) + geometryRoughness, 1.0);
+  material.roughness = min(max(roughnessFactor, 0.045) + geometryRoughness, 1.0);
   material.specularColor = vec3f(0.04);
   material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
   material.specularF90 = 1.0;
-  var clearcoatRoughness = min(max(U.clearcoatRoughness, 0.0525) + geometryRoughness, 1.0);
+  var clearcoatRoughness = min(max(U.clearcoatRoughness, 0.045) + geometryRoughness, 1.0);
   ${chunks.lights_physical_fragment || ''}
   let geometryPosition = -vViewPosition;
   let geometryViewDir = select(normalize(vViewPosition), vec3f(0, 0, 1), frame.isOrthographic > 0.5);
   let geometryClearcoatNormal = nonPerturbedNormal;
+  material.dfg = dfgSample(vec2f(material.roughness, saturate(dot(normal, geometryViewDir))));
   var reflectedLight: ReflectedLight;
   var clearcoatSpecularDirect = vec3f(0);
   var clearcoatSpecularIndirect = vec3f(0);
@@ -216,14 +217,13 @@ ${paneWater}
   for (var j = 0u; j < lights.numHemisphereLights; j++) { irradiance += getHemisphereLightIrradiance(lights.hemisphereLights[j], normal); }
   var ibl = vec3f(0);
   var radiance = vec3f(0);
-  var coatRadiance = vec3f(0);
+  var coatRadiance = getIndirectLightRadiance(geometryViewDir, geometryClearcoatNormal, clearcoatRoughness);
   if (U.useEnv > 0.5) {
     ibl = shipIrradiance(normal)${spec?.coated ? ` * ${(spec.diffuseEnvironment / spec.environment).toFixed(4)}` : ''};
     radiance = shipRadiance(geometryViewDir, normal, material.roughness, i.world);
-    if (U.clearcoat > 0) { coatRadiance = shipRadiance(geometryViewDir, geometryClearcoatNormal, clearcoatRoughness, i.world); }
+    if (U.clearcoat > 0) { coatRadiance += shipRadiance(geometryViewDir, geometryClearcoatNormal, clearcoatRoughness, i.world); }
   }
-  RE_IndirectDiffuse(irradiance, geometryPosition, normal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
-  RE_IndirectSpecular(radiance, ibl, coatRadiance, geometryPosition, normal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
+  RE_Indirect(irradiance, ibl, radiance, geometryPosition, normal, geometryViewDir, normal, material, 1.0, &reflectedLight);
   clearcoatSpecularIndirect += coatRadiance*EnvironmentBRDF(geometryClearcoatNormal, geometryViewDir, vec3f(0.04), 1.0, clearcoatRoughness);
   reflectedLight.indirectDiffuse += material.diffuseContribution * i.baked * U.uCabinIndirect;
   var glassOut = vec4f(0);
@@ -282,11 +282,11 @@ export function portShipSurface(material, spec = null, lamp = null, glass = fals
   // JSON metadata survives even when the GLSL patch itself did not.
   let zone, cabinIndirect;
   const box = () => boxes[zone];
-  const env = () => material.envMap?.mapping === THREE.CubeUVReflectionMapping ? material.envMap : null;
-  const envUniforms = envMapCubeUVUniforms(material, env);
+  const env = () => material.envMap?.isPMREMTexture ? material.envMap : null;
+  const envUniforms = pmremUniforms(material, env);
   // Probe directions are already in ship space. Only the PMREM convention
   // applies there, regardless of the exterior material rotation.
-  const probeUniforms = envMapCubeUVUniforms({ envMapRotation: new THREE.Euler() }, env);
+  const probeUniforms = pmremUniforms({ envMapRotation: new THREE.Euler() }, env);
   const emissive = new THREE.Color();
   material.userData.wgslWorld = {
     code: build(spec, lamp, glass, !!material.normalMap), layout, bindingScope: 'pass',
@@ -333,7 +333,7 @@ export function portShipSurface(material, spec = null, lamp = null, glass = fals
     attributes: [['position', 'vec3f'], ['normal', 'vec3f'], ['uv', 'vec2f'],
       ['aPaint', 'vec4f'], ['aCabinIrradiance', 'vec3f']],
     textures: [
-      { binding: 1, uniform: 'envMap', sampler: { binding: 2 } },
+      { binding: 1, uniform: 'envMap', kind: 'cube', sampler: { binding: 2 } },
       { binding: 3, uniform: 'map', sampler: { binding: 4 } },
       { binding: 5, uniform: 'emissiveMap', sampler: { binding: 6 } },
       ...(material.normalMap ? [{ binding: 7, uniform: 'normalMap', sampler: { binding: 8 } }] : []),

@@ -1,8 +1,8 @@
 // Line-for-line WGSL translation of the destructible architectural glass
 // material (createDestructibleGlassMaterial in src/surface/destructibles.js,
-// cache key `ds-gh-destructible-glass-v1`): three r185's MeshStandardMaterial
+// cache key `ds-gh-destructible-glass-v1`): three r188's MeshStandardMaterial
 // (transparent, DoubleSide, depthWrite: false, envMapIntensity: 2.2) with the
-// PMREM environment map (ENVMAP_TYPE_CUBE_UV) plus per-vertex `crack`
+// PMREM environment map (prefiltered cubemap) plus per-vertex `crack`
 // attribute, procedural Voronoi fracture lines (`ghGlassHash2`, `ghGlassEdge`),
 // and Fresnel-weighted glass alpha/specular composition.
 // Source: the programs WebGL compiled at the Forward Camp (ground view),
@@ -26,7 +26,7 @@
 //   `1.0 - smoothstep(0.25, 1.2, aw)`, which matches ANGLE/D3D11's evaluation.
 import * as THREE from 'three/webgpu';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
-import { ENVMAP_CUBE_UV_LAYOUT, ENVMAP_CUBE_UV_WGSL, envMapCubeUVUniforms } from './three-extra-chunks-wgsl.js';
+import { PMREM_LAYOUT, PMREM_WGSL, pmremUniforms } from './three-extra-chunks-wgsl.js';
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
@@ -38,16 +38,16 @@ const GLASS_LAYOUT = [
   ['metalness', 'f32'],
   ['fog', 'f32'],
   ['useEnvMap', 'f32'],
-  ...ENVMAP_CUBE_UV_LAYOUT,
+  ...PMREM_LAYOUT,
 ];
 
 export const destructibleGlassWGSL = THREE_LIGHTING_WGSL + /* wgsl */`
 ${struct('DestructibleGlassUniforms', GLASS_LAYOUT)}
 @group(2) @binding(0) var<uniform> U: DestructibleGlassUniforms;
-@group(2) @binding(1) var envMap: texture_2d<f32>;
+@group(2) @binding(1) var envMap: texture_cube<f32>;
 @group(2) @binding(2) var envMapSampler: sampler;
 
-${ENVMAP_CUBE_UV_WGSL}
+${PMREM_WGSL}
 
 fn ghGlassHash2(p_in: vec2f) -> vec2f {
   let p = vec2f(dot(p_in, vec2f(127.1, 311.7)), dot(p_in, vec2f(269.5, 183.3)));
@@ -154,7 +154,7 @@ struct VOut {
   material.metalness = metalnessFactor;
   let dxy = max(abs(dpdx(nonPerturbedNormal)), abs(dpdy(nonPerturbedNormal)));
   let geometryRoughness = max(max(dxy.x, dxy.y), dxy.z);
-  material.roughness = max(roughnessFactor, 0.0525);
+  material.roughness = max(roughnessFactor, 0.045);
   material.roughness += geometryRoughness;
   material.roughness = min(material.roughness, 1.0);
   material.specularColor = vec3f(0.04);
@@ -165,6 +165,7 @@ struct VOut {
   let geometryNormal = normal;
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
   let geometryClearcoatNormal = vec3f(0.0);
+  material.dfg = dfgSample(vec2f(material.roughness, saturate(dot(geometryNormal, geometryViewDir))));
   var directLight: IncidentLight;
   for (var i = 0u; i < lights.numPointLights; i++) {
     let pointLight = lights.pointLights[i];
@@ -189,13 +190,11 @@ struct VOut {
     irradiance += getHemisphereLightIrradiance(lights.hemisphereLights[i], geometryNormal);
   }
   var radiance = vec3f(0.0);
-  let clearcoatRadiance = vec3f(0.0);
   if (U.useEnvMap > 0.5) {
     iblIrradiance += getIBLIrradiance(geometryNormal);
     radiance += getIBLRadiance(geometryViewDir, geometryNormal, material.roughness);
   }
-  RE_IndirectDiffuse(irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
-  RE_IndirectSpecular(radiance, iblIrradiance, clearcoatRadiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
+  RE_Indirect(irradiance, iblIrradiance, radiance, geometryPosition, geometryNormal, geometryViewDir, geometryNormal, material, 1.0, &reflectedLight);
 
   let totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
   let totalSpecular = reflectedLight.directSpecular + reflectedLight.indirectSpecular;
@@ -223,7 +222,7 @@ const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.Doub
 export function portDestructibleGlass(material) {
   if (!material?.isMeshStandardMaterial) return material;
   const emissive = new THREE.Color();
-  const cubeUVEnvMap = () => (material.envMap?.mapping === THREE.CubeUVReflectionMapping ? material.envMap : null);
+  const pmrem = () => (material.envMap?.isPMREMTexture ? material.envMap : null);
   const uniforms = {
     diffuse: { get value() { return material.color; } },
     opacity: { get value() { return material.opacity; } },
@@ -231,16 +230,16 @@ export function portDestructibleGlass(material) {
     roughness: { get value() { return material.roughness; } },
     metalness: { get value() { return material.metalness; } },
     fog: { get value() { return material.fog ? 1 : 0; } },
-    useEnvMap: { get value() { return cubeUVEnvMap() ? 1 : 0; } },
-    envMap: { get value() { return cubeUVEnvMap(); } },
-    ...envMapCubeUVUniforms(material, cubeUVEnvMap),
+    useEnvMap: { get value() { return pmrem() ? 1 : 0; } },
+    envMap: { get value() { return pmrem(); } },
+    ...pmremUniforms(material, pmrem),
   };
   material.userData.wgslWorld = {
     code: destructibleGlassWGSL,
     layout: GLASS_LAYOUT,
     uniforms,
     attributes: [['position'], ['normal'], ['uv'], ['crack']],
-    textures: [{ binding: 1, uniform: 'envMap', kind: '2d', sampler: { binding: 2 } }],
+    textures: [{ binding: 1, uniform: 'envMap', kind: 'cube', sampler: { binding: 2 } }],
     phase: 'transparent',
     castShadow: false,
     get state() {

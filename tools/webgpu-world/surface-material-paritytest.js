@@ -27,9 +27,10 @@
 // DataTextures on both backends so the comparison isolates the WGSL patch
 // translation itself.
 import { runWorldParity, report } from './world-parity.js';
+import { makeSynthEnv } from './synthetic-pmrem.js';
 
 // Deterministic procedural textures (sRGB albedo, linear ORM, linear tangent
-// normal, CubeUV half-float envMap) injected identically on WebGL and WebGPU.
+// normal, half-float PMREM) injected identically on WebGL and WebGPU.
 const TEXTURE_FACTORY_SRC = `
 function makeDeterministicTextures(T) {
   const S = 128;
@@ -72,21 +73,7 @@ function makeDeterministicTextures(T) {
     tex.needsUpdate = true;
     return tex;
   };
-  const W = 768, H = 1024, half = new Uint16Array(W * H * 4);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const k = (y * W + x) * 4;
-    half[k] = T.DataUtils.toHalfFloat(0.45 + 0.45 * Math.sin(x * 0.37 + y * 0.11));
-    half[k + 1] = T.DataUtils.toHalfFloat(0.45 + 0.45 * Math.sin(x * 0.13 - y * 0.29));
-    half[k + 2] = T.DataUtils.toHalfFloat(0.2 + 0.6 * (((x * 7 + y * 13) % 97) / 97));
-    half[k + 3] = T.DataUtils.toHalfFloat(1);
-  }
-  const env = new T.DataTexture(half, W, H, T.RGBAFormat, T.HalfFloatType);
-  env.name = 'sl-synth-cubeuv';
-  env.mapping = T.CubeUVReflectionMapping;
-  env.minFilter = T.LinearFilter;
-  env.magFilter = T.LinearFilter;
-  env.generateMipmaps = false;
-  env.needsUpdate = true;
+  const env = (${makeSynthEnv})(T);
   return {
     albedo: makeTex(albedoData, 'sl-synth-albedo', true),
     orm: makeTex(ormData, 'sl-synth-orm', false),

@@ -42,10 +42,11 @@ function readGL(renderer, target) {
 
 async function readGPU(renderer, target) {
   const { width, height } = target;
-  const padded = await renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height);
-  const stride = Math.ceil(width * 8 / 256) * 128;
-  const pixels = new Uint16Array(width * height * 4);
-  for (let y = 0; y < height; y++) pixels.set(padded.subarray(y * stride, y * stride + width * 4), y * width * 4);
+  // r188 strips the WebGPU copy padding before returning the typed array.
+  const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height);
+  if (!(pixels instanceof Uint16Array) || pixels.length !== width * height * 4) {
+    throw Error(`Expected packed RGBA16F readback at ${width}x${height}`);
+  }
   return pixels;
 }
 

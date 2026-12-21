@@ -5,6 +5,7 @@ const STORAGE = new Map([
   [Uint8ClampedArray, 'uint'], [Int16Array, 'sint'], [Uint16Array, 'uint'],
   [Int32Array, 'sint'], [Uint32Array, 'uint'],
 ]);
+if (typeof Float16Array !== 'undefined') STORAGE.set(Float16Array, 'float');
 
 export function shaderInput(declaration = '') {
   // Accept the legacy GPUVertexFormat spellings as well as WGSL numeric types.
@@ -18,7 +19,7 @@ export function vertexField(attribute, input, maxStride) {
   const interleaved = attribute.isInterleavedBufferAttribute;
   const source = interleaved ? attribute.data : attribute;
   const array = source.array;
-  const storage = attribute.isFloat16BufferAttribute ? 'float' : STORAGE.get(array.constructor);
+  const storage = STORAGE.get(array.constructor);
   const bytes = array.BYTES_PER_ELEMENT;
   const bits = bytes * 8;
   const size = attribute.itemSize;
@@ -51,7 +52,8 @@ export function vertexField(attribute, input, maxStride) {
   const outStride = arrayStride / ArrayType.BYTES_PER_ELEMENT;
   const target = { array: new ArrayType(count * outStride), count, version: 0 };
   const max = storage === 'sint' ? 2 ** (bits - 1) - 1 : 2 ** bits - 1;
-  const one = normalized ? max : attribute.isFloat16BufferAttribute ? 0x3c00 : 1;
+  // r188 exposes numeric Float16Array (or Float32Array fallback), not raw bits.
+  const one = normalized ? max : 1;
   let version = -1;
   const update = () => {
     if (version === source.version) return;

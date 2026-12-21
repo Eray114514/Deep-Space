@@ -161,32 +161,7 @@ function pinShadowPassAlphaTest(material) {
 
 export function installUnmigratedMaterialGuard(renderer) {
   if (renderer.__unmigratedGuard) return;
-  // r185 reverses the depth comparison but passes polygon offset through
-  // unchanged. The PAC-9's coplanar receiver markings then bias into the
-  // receiver. Convert authored GL offsets at pipeline creation (including
-  // prewarm), and distinguish the fixed-function states in three's cache.
-  if (renderer.reversedDepthBuffer) {
-    const backend = renderer.backend;
-    const key = backend.getRenderCacheKey.bind(backend);
-    backend.getRenderCacheKey = (object) => {
-      const m = object.material;
-      return m.polygonOffset ? key(object) + '|offset=' + m.polygonOffsetFactor + ',' + m.polygonOffsetUnits : key(object);
-    };
-    const create = backend.createRenderPipeline.bind(backend);
-    backend.createRenderPipeline = (object, promises) => {
-      const m = object.material;
-      if (!m.polygonOffset) return create(object, promises);
-      const factor = m.polygonOffsetFactor, units = m.polygonOffsetUnits;
-      try {
-        m.polygonOffsetFactor = -factor;
-        m.polygonOffsetUnits = -units;
-        return create(object, promises);
-      } finally {
-        m.polygonOffsetFactor = factor;
-        m.polygonOffsetUnits = units;
-      }
-    };
-  }
+  // r188 includes polygon offsets in the cache key and inverts them for reversed depth.
   const render = renderer.render.bind(renderer);
   const compileAsync = renderer.compileAsync.bind(renderer);
   const masks = [];

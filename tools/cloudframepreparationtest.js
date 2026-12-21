@@ -307,16 +307,20 @@ try {
       sameRequests(f.plan(), [[f.body.volCloudMesh, f.body.volCloudFarMat, [0]]]);
       assert.deepEqual([capture(parent), capture(f.camera)], before, 'A pending plan must not update live ancestor/camera caches');
     });
-    test('manual non-dirty camera uses the cached world eye that actual begin would read', () => {
+    for (const moving of [true, false]) test('manual clean camera with ' + (moving ? 'updating' : 'cached') + ' parent', () => {
       const f = planFixture({ distance: 195000 }), parent = new THREE.Group();parent.position.x = 20000;parent.add(f.camera);
       f.camera.matrixAutoUpdate = false;f.camera.matrix.makeTranslation(-50000, 0, 0);
+      parent.matrixAutoUpdate = moving;
+      parent.matrixWorldNeedsUpdate = false;
       f.camera.matrixWorld.makeTranslation(10000, 0, 0);f.camera.matrixWorldNeedsUpdate = false;
       // Verify the expectation through the actual frame transaction on an
       // independent camera chain, including Three's manual dirty semantics.
       const oracleParent = new THREE.Group().copy(parent, false), oracleCamera = new THREE.PerspectiveCamera().copy(f.camera, false);
       oracleParent.add(oracleCamera);const oracle = new RenderFrameState();oracle.begin(oracleCamera, f.pass.nav, { body: f.body });
-      const eye = oracle.localEye(f.body, new THREE.Vector3());assert.equal(eye.length() - f.body.volCloudBand.rOut, 205000);
-      sameRequests(f.plan(), [[f.body.volCloudMesh, f.body.volCloudFarMat, [0]]]);
+      const eye = oracle.localEye(f.body, new THREE.Vector3());
+      assert.equal(eye.length() - f.body.volCloudBand.rOut, moving ? 165000 : 205000);
+      sameRequests(f.plan(), [[f.body.volCloudMesh, moving ? f.body.volCloudMat : f.body.volCloudFarMat, [0]]]);
+      assert.equal(f.camera.matrixWorld.elements[12], 10000);
     });
     test('an explicit origin overrides nav and camera world offset remains additive', () => {
       const f = planFixture(), origin = f.body.posUniv.clone().add(new THREE.Vector3(f.body.volCloudBand.rOut + 195000, 0, 0));

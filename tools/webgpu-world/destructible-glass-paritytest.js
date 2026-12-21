@@ -12,10 +12,11 @@
 //   intact            intact glass panes with live PMREM envMap
 //   cracked           same panes after deterministic raycast + damageAt hits
 //                     (Voronoi fracture lines + punched holes + live shards)
-//   intact-synthenv   intact panes with identical synthetic CubeUV envMap
-//   cracked-synthenv  cracked panes + shards with identical synthetic CubeUV envMap
+//   intact-synthenv   intact panes with identical synthetic PMREM envMap
+//   cracked-synthenv  cracked panes + shards with identical synthetic PMREM envMap
 //   cracked-noenv     cracked panes with envMap = null (no USE_ENVMAP branch)
 import { runWorldParity, report } from './world-parity.js';
+import { makeSynthEnv } from './synthetic-pmrem.js';
 
 const campView = ({ noEnv = false, synthEnv = false } = {}) => `(async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -41,21 +42,7 @@ const campView = ({ noEnv = false, synthEnv = false } = {}) => `(async () => {
   ` : ''}
   ${synthEnv ? `{
     surfaceGameplay.envMaterials.delete(mat);
-    const W = 768, H = 1024, half = new Uint16Array(W * H * 4);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const k = (y * W + x) * 4;
-      half[k] = T.DataUtils.toHalfFloat(0.45 + 0.45 * Math.sin(x * 0.37 + y * 0.11));
-      half[k + 1] = T.DataUtils.toHalfFloat(0.48 + 0.42 * Math.sin(x * 0.13 - y * 0.29));
-      half[k + 2] = T.DataUtils.toHalfFloat(0.3 + 0.7 * (((x * 7 + y * 13) % 97) / 97));
-      half[k + 3] = T.DataUtils.toHalfFloat(1);
-    }
-    const env = new T.DataTexture(half, W, H, T.RGBAFormat, T.HalfFloatType);
-    env.name = 'destructible-glass-synth-cubeuv';
-    env.mapping = T.CubeUVReflectionMapping;
-    env.minFilter = T.LinearFilter;
-    env.magFilter = T.LinearFilter;
-    env.generateMipmaps = false;
-    env.needsUpdate = true;
+    const env = (${makeSynthEnv})(T);
     mat.envMap = env;
     mat.envMapIntensity = 2.2;
     mat.needsUpdate = true;
@@ -125,14 +112,14 @@ const CASES = [
   },
   {
     name: 'destructible-glass-intact-synthenv',
-    label: 'planet-0 meadow Forward Camp, intact panes (synthetic CubeUV)',
+    label: 'planet-0 meadow Forward Camp, intact panes (synthetic PMREM)',
     view: campView({ synthEnv: true }),
     settle: 2500,
     select: selectGlass({ cracked: false }),
   },
   {
     name: 'destructible-glass-cracked-synthenv',
-    label: 'planet-0 meadow Forward Camp, cracked panes + shards (synthetic CubeUV)',
+    label: 'planet-0 meadow Forward Camp, cracked panes + shards (synthetic PMREM)',
     view: campView({ synthEnv: true }),
     settle: 2500,
     select: selectGlass({ cracked: true, includeShards: true }),

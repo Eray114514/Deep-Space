@@ -1,5 +1,5 @@
-// three r185's precomputed DFG LUT (vendor/three.module.js getDFGLUT: 16x16,
-// RG half floats, linear, clamp), which WebGL materials sample as `dfgLUT`.
+// Three's precomputed DFG LUT shared by WebGL and TSL (16x16 RG half floats,
+// linear, clamp). Sample at (roughness, dotNV) for the scale and bias.
 // three does not export it; tools/webgpu-world/dfg-lut-gen.js regenerates this
 // file from the vendored source after a three upgrade.
 export const DFG_LUT_SIZE = 16;

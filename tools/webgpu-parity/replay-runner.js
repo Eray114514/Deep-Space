@@ -45,7 +45,10 @@ export async function replayPass({
       if (m.type() === 'error') console.error('[replay console.error]', m.text());
     });
 
-    await page.goto(`http://127.0.0.1:${staticPort}/tools/webgpu-parity/replay.html`);
+    // The WebGL captures only contain the classic marcher's 2D weather
+    // textures. ThermalVolume has a separate field and array bindings.
+    const query = passName === 'lite-cloud' ? '?cloudModel=classic' : '';
+    await page.goto(`http://127.0.0.1:${staticPort}/tools/webgpu-parity/replay.html${query}`);
     await page.waitForFunction('window.__PARITY_REPLAY_READY__ === true', null, { timeout: 30000 });
     if (extraHandlerScript) {
       await page.addScriptTag({ type: 'module', url: `http://127.0.0.1:${staticPort}/${extraHandlerScript}` });

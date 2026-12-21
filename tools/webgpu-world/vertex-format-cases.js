@@ -53,7 +53,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) color: vec3f }
       g.setAttribute('norm', new T.InterleavedBufferAttribute(new T.InterleavedBuffer(padded, 4), 3, 0, true));
       set('uv', Uint16Array, [65535, 0], 2, true);
       set('color', Uint8Array, [0, 0, 0], 3, true);
-      g.setAttribute('halfValue', new T.Float16BufferAttribute([0x3800, 0x3800, 0x3800], 1));
+      g.setAttribute('halfValue', new T.Float16BufferAttribute([0.5, 0.5, 0.5], 1));
       set('s8', Int8Array, [-3, 9], 2);
       set('u16', Uint16Array, [7, 0, 5], 3);
       set('raw', Int16Array, [-2], 1);
@@ -124,6 +124,11 @@ struct Out { @builtin(position) pos: vec4f, @location(0) color: vec3f }
   referenceNorm.needsUpdate = true;
   results.push(compare(await render(), changed));
   check(changed.some((v, i) => v !== previous[i]), 'Retargeted interleaved stream stayed stale');
+
+  // Repack three half floats into four lanes. WGSL must see W = 1.
+  quantized.setAttribute('color', new T.Float16BufferAttribute([1, 0, 0, 1, 0, 0, 1, 0, 0], 3));
+  mesh.geometry = quantized;
+  compare(changed, await render());
 
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const gltf = await loader.loadAsync('/assets/halcyon/halcyon.glb');

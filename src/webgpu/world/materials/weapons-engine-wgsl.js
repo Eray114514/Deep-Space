@@ -34,7 +34,7 @@
 //
 // three's shared WGSL lighting (../three-chunks-wgsl.js) has no clearcoat,
 // anisotropy or IOR. The carbon camo needs them, so this file carries local
-// line-for-line translations of the r185 GLSL (BRDF_GGX_Clearcoat,
+// line-for-line translations of the r188 GLSL (BRDF_GGX_Clearcoat,
 // V_GGX_SmithCorrelated_Anisotropic, D_GGX_Anisotropic, the anisotropic
 // BRDF_GGX, RE_Direct_Physical / RE_IndirectSpecular_Physical clearcoat
 // lines, getIBLAnisotropyRadiance and the physical lights_fragment setup).
@@ -53,7 +53,7 @@ import * as THREE from 'three/webgpu';
 import { worldMaterialPort } from '../../registry.js';
 import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
-import { ENVMAP_CUBE_UV_LAYOUT, ENVMAP_CUBE_UV_WGSL, envMapCubeUVUniforms } from './three-extra-chunks-wgsl.js';
+import { PMREM_LAYOUT, PMREM_WGSL, pmremUniforms } from './three-extra-chunks-wgsl.js';
 import { VM_DETAIL_COMMON_WGSL, VM_DETAIL_ROUGHNESS_WGSL, VM_DETAIL_NORMAL_WGSL } from './viewmodel-wgsl.js';
 
 const struct = (name, layout) => `struct ${name} {\n${layout.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
@@ -314,24 +314,6 @@ ${anisotropy ? `
   let D = D_GGX(alpha, dotNH);`}
   return F * (V * D);
 }
-fn BRDF_GGX_Multiscatter_Ext(lightDir: vec3f, viewDir: vec3f, normal: vec3f, material: PhysicalMaterial, ext: PhysicalExt) -> vec3f {
-  let singleScatter = BRDF_GGX_Ext(lightDir, viewDir, normal, material, ext);
-  let dotNL = saturate(dot(normal, lightDir));
-  let dotNV = saturate(dot(normal, viewDir));
-  let dfgV = dfgSample(vec2f(material.roughness, dotNV));
-  let dfgL = dfgSample(vec2f(material.roughness, dotNL));
-  let FssEss_V = material.specularColorBlended * dfgV.x + material.specularF90 * dfgV.y;
-  let FssEss_L = material.specularColorBlended * dfgL.x + material.specularF90 * dfgL.y;
-  let Ess_V = dfgV.x + dfgV.y;
-  let Ess_L = dfgL.x + dfgL.y;
-  let Ems_V = 1.0 - Ess_V;
-  let Ems_L = 1.0 - Ess_L;
-  let Favg = material.specularColorBlended + (1.0 - material.specularColorBlended) * 0.047619;
-  let Fms = FssEss_V * FssEss_L * Favg / (1.0 - Ems_V * Ems_L * Favg + EPSILON);
-  let compensationFactor = Ems_V * Ems_L;
-  let multiScatter = Fms * compensationFactor;
-  return singleScatter + multiScatter;
-}
 fn RE_Direct_PhysicalExt(directLight: IncidentLight, geometryPosition: vec3f, geometryNormal: vec3f, geometryViewDir: vec3f,
     geometryClearcoatNormal: vec3f, material: PhysicalMaterial, ext: PhysicalExt,
     reflectedLight: ptr<function, ReflectedLight>, clearcoatSpecularDirect: ptr<function, vec3f>) {
@@ -341,15 +323,15 @@ ${clearcoat ? `
   let dotNLcc = saturate(dot(geometryClearcoatNormal, directLight.direction));
   let ccIrradiance = dotNLcc * directLight.color;
   *clearcoatSpecularDirect += ccIrradiance * BRDF_GGX_Clearcoat(directLight.direction, geometryViewDir, geometryClearcoatNormal, ext);` : ''}
-  (*reflectedLight).directSpecular += irradiance * BRDF_GGX_Multiscatter_Ext(directLight.direction, geometryViewDir, geometryNormal, material, ext);
-  (*reflectedLight).directDiffuse += irradiance * BRDF_Lambert(material.diffuseContribution);
+  (*reflectedLight).directSpecular += irradiance * BRDF_GGX_Ext(directLight.direction, geometryViewDir, geometryNormal, material, ext) * multiScatteringCompensation(material);
+  (*reflectedLight).directDiffuse += irradiance * diffuseBRDF(directLight.direction, geometryViewDir, material);
 }
 ${anisotropy ? `
-fn getIBLAnisotropyRadiance(viewDir: vec3f, normal: vec3f, roughness: f32, bitangent: vec3f, anisotropy: f32) -> vec3f {
+fn getAnisotropyBentNormal(viewDir: vec3f, normal: vec3f, roughness: f32, bitangent: vec3f, anisotropy: f32) -> vec3f {
   var bentNormal = cross(bitangent, viewDir);
   bentNormal = normalize(cross(bentNormal, bitangent));
   bentNormal = normalize(mix(bentNormal, normal, pow2(pow2(1.0 - anisotropy * (1.0 - roughness)))));
-  return getIBLRadiance(viewDir, bentNormal, roughness);
+  return bentNormal;
 }` : ''}
 `;
 }
@@ -383,19 +365,19 @@ function buildFinishVariant(v) {
     ...(hasMetalnessMap ? [['metalnessMapTransform', 'mat3x3f']] : []),
     ...(ember ? [['emissiveMapTransform', 'mat3x3f']] : []),
     ...P.layout,
-    ...ENVMAP_CUBE_UV_LAYOUT,
+    ...PMREM_LAYOUT,
   ];
 
   const textures = [];
   const texDecls = [];
   let nextBinding = 1;
-  const addTexture = (uniform, name) => {
+  const addTexture = (uniform, name, kind = '2d') => {
     const bTex = nextBinding++, bSamp = nextBinding++;
-    textures.push({ binding: bTex, uniform, kind: '2d', sampler: { binding: bSamp } });
-    texDecls.push(`@group(2) @binding(${bTex}) var ${name}: texture_2d<f32>;`);
+    textures.push({ binding: bTex, uniform, kind, sampler: { binding: bSamp } });
+    texDecls.push(`@group(2) @binding(${bTex}) var ${name}: texture_${kind}<f32>;`);
     texDecls.push(`@group(2) @binding(${bSamp}) var ${name === 'envMap' ? 'envMapSampler' : name.replace(/Tex$/, '') + 'Sampler'}: sampler;`);
   };
-  addTexture('envMap', 'envMap');
+  addTexture('envMap', 'envMap', 'cube');
   if (hasMap) addTexture('map', 'mapTex');
   addTexture('normalMap', 'normalMapTex');
   addTexture('roughnessMap', 'roughnessMapTex');
@@ -428,7 +410,7 @@ ${struct('WeaponFinishUniforms', layout)}
 @group(2) @binding(0) var<uniform> U: WeaponFinishUniforms;
 ${texDecls.join('\n')}
 
-${ENVMAP_CUBE_UV_WGSL}
+${PMREM_WGSL}
 ${GET_TANGENT_FRAME_WGSL}
 ${detail ? VM_DETAIL_COMMON_WGSL : ''}
 ${P.functions || ''}
@@ -511,7 +493,7 @@ ${P.emissive || ''}
   material.metalness = metalnessFactor;
   let dxy = max(abs(dpdx(nonPerturbedNormal)), abs(dpdy(nonPerturbedNormal)));
   let geometryRoughness = max(max(dxy.x, dxy.y), dxy.z);
-  material.roughness = max(roughnessFactor, 0.0525);
+  material.roughness = max(roughnessFactor, 0.045);
   material.roughness += geometryRoughness;
   material.roughness = min(material.roughness, 1.0);
 ${physical ? `
@@ -531,7 +513,7 @@ ${clearcoat ? `
   ext.clearcoatF0 = vec3f(0.04);
   ext.clearcoatF90 = 1.0;
   ext.clearcoat = saturate(ext.clearcoat);
-  ext.clearcoatRoughness = max(ext.clearcoatRoughness, 0.0525);
+  ext.clearcoatRoughness = max(ext.clearcoatRoughness, 0.045);
   ext.clearcoatRoughness += geometryRoughness;
   ext.clearcoatRoughness = min(ext.clearcoatRoughness, 1.0);` : ''}
 ${anisotropy ? `
@@ -553,6 +535,7 @@ ${anisotropy ? `
   let geometryNormal = normal;
   let geometryViewDir = select(normalize(in.vViewPosition), vec3f(0.0, 0.0, 1.0), frame.isOrthographic > 0.5);
   var geometryClearcoatNormal = vec3f(0.0);
+  material.dfg = dfgSample(vec2f(material.roughness, saturate(dot(geometryNormal, geometryViewDir))));
   ${clearcoat ? 'geometryClearcoatNormal = clearcoatNormal;' : ''}
   var clearcoatSpecularDirect = vec3f(0.0);
   var clearcoatSpecularIndirect = vec3f(0.0);
@@ -581,16 +564,15 @@ ${anisotropy ? `
     irradiance += getHemisphereLightIrradiance(lights.hemisphereLights[i], geometryNormal);
   }
   var radiance = vec3f(0.0);
-  var clearcoatRadiance = vec3f(0.0);
+  let lookupNormal = ${anisotropy ? 'getAnisotropyBentNormal(geometryViewDir, geometryNormal, material.roughness, ext.anisotropyB, ext.anisotropy)' : 'geometryNormal'};
+  ${clearcoat ? 'var clearcoatRadiance = getIndirectLightRadiance(geometryViewDir, geometryClearcoatNormal, ext.clearcoatRoughness);' : ''}
   if (U.useEnvMap > 0.5) {
     iblIrradiance += getIBLIrradiance(geometryNormal);
-    ${anisotropy ? 'radiance += getIBLAnisotropyRadiance(geometryViewDir, geometryNormal, material.roughness, ext.anisotropyB, ext.anisotropy);'
-    : 'radiance += getIBLRadiance(geometryViewDir, geometryNormal, material.roughness);'}
+    radiance += getIBLRadiance(geometryViewDir, lookupNormal, material.roughness);
     ${clearcoat ? 'clearcoatRadiance += getIBLRadiance(geometryViewDir, geometryClearcoatNormal, ext.clearcoatRoughness);' : ''}
   }
-  RE_IndirectDiffuse(irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
   ${clearcoat ? 'clearcoatSpecularIndirect += clearcoatRadiance * EnvironmentBRDF(geometryClearcoatNormal, geometryViewDir, ext.clearcoatF0, ext.clearcoatF90, ext.clearcoatRoughness);' : ''}
-  RE_IndirectSpecular(radiance, iblIrradiance, clearcoatRadiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, &reflectedLight);
+  RE_Indirect(irradiance, iblIrradiance, radiance, geometryPosition, geometryNormal, geometryViewDir, lookupNormal, material, 1.0, &reflectedLight);
   let totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
   let totalSpecular = reflectedLight.directSpecular + reflectedLight.indirectSpecular;
   var outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
@@ -625,7 +607,7 @@ export const portWeaponFinish = worldMaterialPort(function (material, patch) {
   const normalScale = new THREE.Vector2();
   const anisotropyVector = new THREE.Vector2();
   const identityMat3 = new THREE.Matrix3();
-  const cubeUVEnvMap = () => (material.envMap?.mapping === THREE.CubeUVReflectionMapping ? material.envMap : null);
+  const pmrem = () => (material.envMap?.isPMREMTexture ? material.envMap : null);
   const uvTransformOf = (getter) => ({
     get value() {
       const m = getter();
@@ -642,7 +624,7 @@ export const portWeaponFinish = worldMaterialPort(function (material, patch) {
     roughness: { get value() { return material.roughness; } },
     metalness: { get value() { return material.metalness; } },
     fog: { get value() { return material.fog ? 1 : 0; } },
-    useEnvMap: { get value() { return cubeUVEnvMap() ? 1 : 0; } },
+    useEnvMap: { get value() { return pmrem() ? 1 : 0; } },
     normalScale: {
       get value() {
         normalScale.copy(material.normalScale);
@@ -679,8 +661,8 @@ export const portWeaponFinish = worldMaterialPort(function (material, patch) {
     metalnessMap: { get value() { return material.metalnessMap; } },
     emissiveMap: { get value() { return material.emissiveMap; } },
     anisotropyMap: { get value() { return material.anisotropyMap; } },
-    envMap: { get value() { return cubeUVEnvMap(); } },
-    ...envMapCubeUVUniforms(material, cubeUVEnvMap),
+    envMap: { get value() { return pmrem(); } },
+    ...pmremUniforms(material, pmrem),
   };
 
   const desc = {

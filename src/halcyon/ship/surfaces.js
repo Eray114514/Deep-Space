@@ -317,6 +317,15 @@ vec3 shipSpecGGX(vec3 N, vec3 V, vec3 L, float rough, vec3 F0) {
 }
 `;
 
+// r188 accumulates the environment into the same irradiance as hemisphere,
+// ambient and light maps. Attenuate only the coated hull's diffuse PMREM.
+function coatedLightMaps(spec) {
+  const maps = THREE.ShaderChunk.lights_fragment_maps;
+  const sample = 'getIBLIrradiance( geometryNormal )';
+  if (!maps.includes(sample)) throw new Error('HALCYON diffuse PMREM hook missing');
+  return maps.replace(sample, `${glsl(spec.diffuseEnvironment / spec.environment)} * ${sample}`);
+}
+
 function install(material, spec, name) {
   const contact = contactZones[name.replace(/-foil$/, '')];
   if (contact) spec = { ...spec, contact };
@@ -545,10 +554,7 @@ ${RELIEF_LIB}`)
       material.clearcoatRoughness = sqrt(clamp(material.clearcoatRoughness * material.clearcoatRoughness + specAA2 * 0.85, 0.002, 1.0));
     #endif
   }`)
-      .replace('#include <lights_fragment_maps>', spec.coated ? `#include <lights_fragment_maps>
-  #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
-    iblIrradiance *= ${glsl(spec.diffuseEnvironment / spec.environment)};
-  #endif` : '#include <lights_fragment_maps>')
+      .replace('#include <lights_fragment_maps>', spec.coated ? coatedLightMaps(spec) : '#include <lights_fragment_maps>')
       .replace('#include <lights_fragment_end>', spec.interior ? `#include <lights_fragment_end>
   if (uShipCockpitWindow > 0.5) {
     /* Live exterior radiance streaming through the wrap-around canopy glass:
@@ -644,7 +650,7 @@ ${RELIEF_LIB}`)
   #include <aomap_fragment>`);
     }
   };
-  material.customProgramCacheKey = () => `halcyon-surface-18|${name}|${JSON.stringify(spec)}`;
+  material.customProgramCacheKey = () => `halcyon-surface-19|${name}|${JSON.stringify(spec)}`;
   /* three's Material.clone() does not carry onBeforeCompile, and the ship's
      radiance zones clone every interior material — keep the finish on the copy */
   const baseClone = Object.getPrototypeOf(material).clone;

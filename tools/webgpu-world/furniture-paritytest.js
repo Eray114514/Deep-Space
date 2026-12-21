@@ -24,27 +24,7 @@
 // Note: `gh-leaf-atlas` (`l.alphaToCoverage = true` in furniture.js TD) is
 // omitted because WgslWorldRenderer lacks multisample alphaToCoverage support.
 import { runWorldParity, report } from './world-parity.js';
-
-const SYNTH_ENV_SRC = `
-function makeSynthEnv(T) {
-  const W = 768, H = 1024, half = new Uint16Array(W * H * 4);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const k = (y * W + x) * 4;
-    half[k] = T.DataUtils.toHalfFloat(0.45 + 0.45 * Math.sin(x * 0.37 + y * 0.11));
-    half[k + 1] = T.DataUtils.toHalfFloat(0.45 + 0.45 * Math.sin(x * 0.13 - y * 0.29));
-    half[k + 2] = T.DataUtils.toHalfFloat(0.2 + 0.6 * (((x * 7 + y * 13) % 97) / 97));
-    half[k + 3] = T.DataUtils.toHalfFloat(1);
-  }
-  const env = new T.DataTexture(half, W, H, T.RGBAFormat, T.HalfFloatType);
-  env.name = 'g12-synth-cubeuv';
-  env.mapping = T.CubeUVReflectionMapping;
-  env.minFilter = T.LinearFilter;
-  env.magFilter = T.LinearFilter;
-  env.generateMipmaps = false;
-  env.needsUpdate = true;
-  return env;
-}
-`;
+import { makeSynthEnv } from './synthetic-pmrem.js';
 
 function outpostFurnitureView(mode) {
   return `(async () => {
@@ -61,7 +41,7 @@ function outpostFurnitureView(mode) {
   const group = new T.Group();
   group.name = '__g12_parity_group';
 
-  ${SYNTH_ENV_SRC}
+  ${makeSynthEnv}
   const env = makeSynthEnv(T);
 
   const aim = new T.Vector3(42, 10, -31);
@@ -170,7 +150,7 @@ const campRainWetView = `(async () => {
   NMS.setSunAltitude(0, 32);
   await sleep(1000);
 
-  ${SYNTH_ENV_SRC}
+  ${makeSynthEnv}
   const env = makeSynthEnv(T);
   window.__g12Env = env;
 
