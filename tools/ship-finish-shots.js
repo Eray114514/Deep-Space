@@ -18,11 +18,14 @@ page.on('console', m => {
   if (m.type() === 'error') { errors.push(m.text()); console.error(m.text().slice(0, 900)); }
 });
 const wait = fn => page.waitForFunction(fn, null, { timeout: 150000 });
+async function settle() {
+  // GPU pacing can skip the world draw for many consecutive RAF callbacks.
+  const seq = await page.evaluate(() => NMS._pipeline.frameState.sequence);
+  await page.waitForFunction(f => NMS._pipeline.frameState.sequence >= f + 16, seq, { timeout: 120000 });
+}
 async function shot(name) {
   if (!want(name)) return;
-  await page.evaluate(async () => {
-    for (let i = 0; i < 16; i++) await new Promise(resolve => requestAnimationFrame(resolve));
-  });
+  await settle();
   await page.screenshot({ path: out + '/' + name + '.png' });
   console.log(name);
 }
@@ -39,7 +42,7 @@ async function look(name, yaw, pitch, zoom = 1) {
 }
 try {
   const url = new URL(`http://127.0.0.1:${port}/?nohero=1&nolock=1&farflora=0&buildms=25&quality=ultra`);
-  if (process.env.SHIP_ASSETS) url.searchParams.set('shipassets', '/' + process.env.SHIP_ASSETS);
+  if (process.env.SHIP_ASSETS) url.searchParams.set('shipassets', '/' + process.env.SHIP_ASSETS.replace(/\/?$/, '/'));
   try {
     await openTestGame(page, url.href);
   } catch (e) {
@@ -83,6 +86,14 @@ try {
     NMS.teleport(0, .13, { horizon: true, pitch: -.64 });
   });
   await wait(() => NMS._internals.ship.radiatorOpen > .99);
+  if (want('survey')) {
+    const sheet = await page.addStyleTag({ content: 'body > *:not(#app) { visibility: hidden !important; }' });
+    await look('survey', .93, .93, 1.12);
+    await sheet.evaluate(style => style.remove());
+  }
+  await look('ventral', -2.54, 1.10, .82);
+  await look('underwing', .69, .76, .74);
+  await look('belly', .04, 1.48, .85);
   await look('hull', -.42, -.42, .78);
   await look('dorsal', .11, -.23, .79);
   await look('stern', -.19, -.04, .56);
@@ -125,7 +136,8 @@ try {
   }
   await page.keyboard.press('KeyV');
   await wait(() => NMS.shipViewState().viewMode === 'cockpit' && NMS.shipViewState().viewBlend >= .999);
-  await shot('orbit');
+  if (want('orbit')) await shot('orbit');
+  else await settle();
   const state = await page.evaluate(() => {
     const { ship } = NMS._internals;
     const pane = ship.int.cockpit.glass;

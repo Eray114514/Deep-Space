@@ -213,7 +213,8 @@ async function run() {
   if (powered) {
     // One uninterrupted W+Shift run, including a downward gesture at
     // the opening. Record the actual frames either side of handover.
-    await page.evaluate(()=>{
+    await page.evaluate(async ()=>{
+      const {berthUniforms}=await import('/src/halcyon/ship/exterior-light.js');
       const {departure:d,nav,ship,spaceCtl}=NMS._internals;
       const nose=nav.pos.clone(), q=nav.quat.clone();
       window.exitFrames=[];
@@ -231,6 +232,7 @@ async function run() {
           }
           if (free) releasedAt??=performance.now();
           if (speed>5) exitFrames.push({free,z,speed,y:nose.y,ms:free?performance.now()-releasedAt:0,power:ship.enginePower,
+            cover:berthUniforms.uBerthLight.value.x,
             boost:free?spaceCtl.boostLevel:d.boost});
         }
         // The helm ramps in with time. At D04 the longer apron lets the
@@ -245,6 +247,10 @@ async function run() {
     const frames=await page.evaluate(()=>window.exitFrames);
     const index=frames.findIndex(f=>f.free);
     console.log('Powered exit',frames[index-1],frames[index],frames.at(-1));
+    assert.equal(frames[0].cover,1,'hangar reflections at launch');
+    assert.ok(frames.some(f=>f.cover>0 && f.cover<1),'blend reflections through the gate');
+    assert.ok(frames.slice(1).every((f,i)=>f.cover<=frames[i].cover),'no return to hangar lighting');
+    assert.equal(frames.at(-1).cover,0,'no hangar reflections in free flight');
     assert.ok(index>1 && frames[index-1].z<berth.apron+90);
     if (berth.apron) assert.ok(frames[index-1].z>berth.apron,'hull clears the landing shelf before release');
     assert.ok(frames[index-1].speed>105 && frames[index-1].power>.8);

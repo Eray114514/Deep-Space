@@ -166,6 +166,17 @@ def build(name,x,y):
             flap('Inside door gasket',.586,length,.053,.054,.03,h.carbon,dy)
             flap('Embossed door rib',.482,length-.097,.068,.059,.022,h.ablator,dy)
         h.box('Door cap rail',(cx+side*.214,cy-.409,cz-.061),(.07,1.67,.031),h.graph,.012)
+        # A recessed quick release on the short leaf, and an inspection
+        # strip on the long leaf. Both stay within the cap rail's sweep.
+        flap('Release housing',.433,.344,.064,-.064,.017,h.carbon,.965)
+        flap('Door release',.349,.239,.038,-.071,.013,h.gunmetal,.965)
+        for dx in (-.123,.123):
+            cylinder('Door release bolt',(cx+dx,cy+.965,cz-.070),(cx+dx,cy+.965,cz-.075),.027,h.ti,8)
+        for dy in (-1.179,.386):
+            for dx in (-.223,.116):
+                cylinder('Door keeper',(cx+dx*side,cy+dy,cz-.055),(cx+dx*side,cy+dy,cz-.066),.025,h.gunmetal,10)
+        for i in range(3):
+            h.box('Trip indicator',(cx-side*.169,cy-.995+.061*i,cz-.058),(.176,.03,.008),h.ochre,.003)
         for dy in (-1.02,.067,1.026):
             a=(pivot[0],cy+dy-.104,cz)
             cylinder('Door hinge',a,(a[0],a[1]+.208,cz),.063,h.graph)

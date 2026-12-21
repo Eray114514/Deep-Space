@@ -5,6 +5,11 @@ import { startServer } from './server.js';
 import { launchTestBrowser, openTestGame } from './test-renderer.js';
 
 const poses = {
+  apron: [[-18,-.56,31],[-1,.35,6.6],1.22,true],
+  approach: [[-8.6,-.62,21.8],[-4,.36,13.4],1.15,true],
+  keel: [[-2.42,-1.98,14.4],[-3.14,-1.15,9],1.02],
+  nadir: [[1.82,-2.14,-4.91],[.36,-1.43,-1.78],1.04],
+  underside: [[10.31,-1.34,-5.7],[4.12,-.84,-3.3],1.12],
   stern: [[0,-.565,29.3],[0,.61,17.4],1.53],
   bearing: [[-1.42,-.75,19.28],[.15,-.43,14.95],1.73],
   cheek: [[1.87,-.57,20.54],[3.77,.67,16.79],1.88],
@@ -26,8 +31,12 @@ try {
   const width = Number(process.env.WIDTH || 1920);
   const page = await browser.newPage({ viewport: { width, height: Math.round(width * 9/16) } });
   const errors = [];
-  page.on('pageerror', e => errors.push(e.message));
-  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  const report = text => {
+    if (!errors.length) console.error(text.slice(0, 2000));
+    errors.push(text);
+  };
+  page.on('pageerror', e => report(e.message));
+  page.on('console', m => { if (m.type() === 'error') report(m.text()); });
   const url = new URL('http://127.0.0.1:'+port+'/?quality=ultra&scene=hangar&nohero=1&time=1.5&buildms=22');
   if (process.env.SHIP_ASSETS) url.searchParams.set('shipassets','/'+process.env.SHIP_ASSETS+'/');
   await openTestGame(page,url.href);

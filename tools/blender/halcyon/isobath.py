@@ -216,11 +216,12 @@ def cover(center, right, up, outward, scale=1):
         uv.data[loop.index].uv = (x / 1.28 + 0.5, y / 0.64 + 0.5)
 
 
-def stencil(body, pos, right, up, outward, size, pigment=None):
+def stencil(body, pos, right, up, outward, size, pigment=None, weight=0):
     right, up, n = plate_basis(right, up, outward)
     font = bpy.data.curves.new('Transfer', 'FONT')
     font.body = body
     font.size = size
+    font.offset = size * weight
     font.resolution_u = 3
     font.space_character = 1.08
     ob = bpy.data.objects.new('Service transfer', font)
@@ -234,6 +235,7 @@ def stencil(body, pos, right, up, outward, size, pigment=None):
     sc.collection.objects.link(ob)
     ob['isobath'] = section
     data.materials.append(pigment or marking)
+    return ob
 
 
 # Station / canopy shoulder / inner chine / outer chine / roof / sail / outer lip / keel.
@@ -1623,8 +1625,19 @@ for side in (-1, 1):
             box('Lift throat', (x, y + (k - 2) * 0.28, z - 0.14), (0.95, 0.12, 0.038), hot, 0.024)
         for sign, label in [(-1, 'left'), (1, 'right')]:
             moving('cover-' + name + '-' + label, (x + sign * 0.37, y, z - 0.19))
-            box('Lift well door', (x + sign * 0.37, y, z - 0.19), (0.735, 1.84, 0.065), graph, 0.03)
-            box('Shutter stiffener', (x + sign * .52, y, z - .226), (.13, 1.49, .043), graph, .019)
+            # The entire leaf, including its wear strips, slides into the
+            # .251 m deep pocket in ventral.lift_bay.
+            box('Lift well door', (x + sign * .37, y, z - .19), (.729, 1.84, .065), carbon, .021)
+            for offset, length in [(-.354, 1.034), (.538, .683)]:
+                outline = landing_train.clipped(.58, length, .093)
+                skin('Shutter tile', [(x+sign*(.39+u),y+offset+v,z-.237) for u,v in outline],
+                     tile, (0,0,-1), .031, .009)
+            box('Shutter runner', (x+sign*.055,y,z-.229), (.044,1.58,.032), gunmetal, .009)
+            for end in (-1,1):
+                box('Runner latch', (x+sign*.187,y+end*.738,z-.239), (.085,.12,.016), ti, .007)
+                for u in (.29,.54):
+                    landing_train.cylinder('Keeper', (x+sign*u,y+end*.778,z-.236),
+                                           (x+sign*u,y+end*.778,z-.244), .028, gunmetal, 10)
         section = 'exterior'
 
 landing_lights = []

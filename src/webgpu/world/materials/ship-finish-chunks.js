@@ -1,12 +1,13 @@
 // Procedural patches from HALCYON surfaces.js in WebGL shader-chunk order.
 import { finishDetail } from '../../../halcyon/ship/finish-detail.js';
+import { skinColor, skinNormal } from '../../../halcyon/ship/skin.js';
 const num = (x) => Number(x).toFixed(4);
 const reliefs = {
   peel:     { span: 0.018, height: '(shipNoise(P * 145.0) * 0.65 + shipNoise(P * 320.0) * 0.35) * 0.00024' },
-  airframe: { span: 0.72, height: 'shipNoise(P * vec3f(2.5, 2.5, 1.3)) * 0.0031', roughGrain: '(shipNoise(P * vec3f(56.0, 56.0, 6.0)) - 0.5) * 0.16' },
+  airframe: { span: 0.72, height: 'shipNoise(P * vec3f(2.5, 2.5, 1.3)) * 0.0021', roughGrain: '(shipNoise(P * vec3f(56.0, 56.0, 6.0)) - 0.5) * 0.16' },
   sheet:    { span: 0.55,  height: 'shipNoise(P * 2.15 + vec3f(vShipPaint.r * 9.3, vShipPaint.r * 4.7, 1.9)) * 0.00175 + shipNoise(P * 140.0) * 0.00014 * (1.0 - smoothstep(0.003, 0.014, shipFootprint))' },
   anodized: { span: 0.022, height: '(shipNoise(P * 115.0) * 0.58 + shipNoise(P * 285.0) * 0.42) * 0.00040', roughGrain: '(shipNoise(P * 78.0) - 0.5) * 0.11 + (shipNoise(P * 19.0) - 0.5) * 0.06' },
-  brushed:  { span: 0.028, height: '(shipNoise(vec3f(p.x * 16.0, p.y * 230.0, 1.7)) * 0.62 + shipNoise(vec3f(p.x * 42.0, p.y * 510.0, 4.1)) * 0.38) * 0.00036', roughGrain: '(shipNoise(vec3f(p.x * 12.0, p.y * 140.0, 2.3)) - 0.5) * 0.13' },
+  brushed:  { span: 0.028, height: '(shipNoise(vec3f(p.x * 16.0, p.y * 230.0, 1.7)) * 0.62 + shipNoise(vec3f(p.x * 42.0, p.y * 510.0, 4.1)) * 0.38) * 0.000115', roughGrain: '(shipNoise(vec3f(p.x * 12.0, p.y * 140.0, 2.3)) - 0.5) * 0.075' },
   weave:    { span: 0.004, height: 'sin(p.x * 2094.0) * sin(p.y * 2094.0) * 0.00026' },
   leather:  { span: 0.010, height: '(shipNoise(P * 210.0) + 0.5 * shipNoise(P * 540.0)) * 0.00050' },
   ribs:     { span: 0.014, height: '(0.5 + 0.5 * sin(p.x * 523.6)) * 0.00075' },
@@ -127,6 +128,7 @@ export function shipFinish(spec) {
     shipPanelSeam = 0.0;
     shipPanelTone = 0.0;
     shipPanelBump = 0.0;
+    shipSlope = vec3f(0.0);
     // The cut between plates is 10 mm wide. Limit the contrast of a hit
     // to its pixel coverage once several centimetres project onto a pixel.
     shipGroove = vShipPaint.g${spec.coat && !spec.interior ? ' * min(1.0, 0.010 / max(footprint, 0.001))' : ''};
@@ -192,6 +194,7 @@ export function shipFinish(spec) {
       c *= mix(0.45, 1.0, seam) * (0.78 + 0.44 * tone);
       shipBreakup = mix(shipBreakup, tone, 0.6);
     }` : ''}
+    ${skinColor(spec, true)}
     ${finishDetail(spec, true)}
     /* burnished chamfer wear: proud edges expose bright machined alloy */
     var chipNoise = 0.50 * shipNoise(vShipPos * 62.0)
@@ -228,10 +231,11 @@ export function shipFinish(spec) {
     metalnessmap_fragment: `
   metalnessFactor = mix(metalnessFactor, 1.0, shipChip * ${num(spec.bareMetal || 0)});`,
     normal_fragment_begin: spec.coat && !spec.interior ? `
-
+  ${skinNormal(spec)}
   var facet = cross(shipDx(vViewPosition), -dpdyCoarse(vViewPosition));
   normal = normalize(mix(normal, facet * inverseSqrt(max(dot(facet, facet), 1e-20)), shipGroove));
-  nonPerturbedNormal = normal;` : '',
+  nonPerturbedNormal = normal;` : `
+  ${skinNormal(spec)}`,
     normal_fragment_maps: (relief || panels || spec.contact) ? `
   {
     var an = abs(vShipNrm);
@@ -266,7 +270,10 @@ export function shipFinish(spec) {
     material.specularF90 = 0.08;
     material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
     clearcoatRoughness += 0.09 * (vShipPaint.r - 0.5) + 0.045 * shipPanelTone
-      + 0.28 * shipChip + 0.55 * finishRough + ${reliefKey === 'airframe' ? '0.16' : '0.08'} * (shipBreakup - 0.5);` : ''}
+      + 0.28 * shipChip + 0.55 * finishRough + ${reliefKey === 'airframe' ? '0.16' : '0.08'} * (shipBreakup - 0.5);` : spec.tiles ? `
+    material.specularColor = vec3f(0.020);
+    material.specularF90 = 0.62;
+    material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);` : ''}
     if (U.clearcoat > 0.0) {
       clearcoatRoughness = sqrt(clamp(clearcoatRoughness * clearcoatRoughness + specAA2 * 0.85, 0.002, 1.0));
     }
@@ -417,8 +424,12 @@ export const GLASS_COAT = /* wgsl */ `
         let glassH = normalize(U.uShipSunDirWorld + transformDirectionByInverseViewMatrix(glassV, frame.viewMatrix));
         let glassNdotH = saturate(dot(glassNWorld, glassH));
         let glassLobe = vec2f(0.0036, 0.09) / (3.14159265 * pow(vec2f(glassNdotH * glassNdotH) * (vec2f(0.0036, 0.09) - vec2f(1.0)) + vec2f(1.0), vec2f(2.0)));
-        let glassSun = U.uShipSunColor * step(1e-4, glassNdotL)
+        let glassSun = U.uShipSunColor * (1.0 - U.uBerthLight.x) * step(1e-4, glassNdotL)
           * (min(glassLobe.x, 60.0) * glassF * 0.25 + glassLobe.y * 0.012 + glassNdotL * 0.006);
+        if (U.uBerthLight.x > 0.0) {
+          let p = U.uBerthOrigin + berthLocal(i.world);
+          glassEnv = mix(glassEnv, berthRadiance(p, glassRWorld, 0.075) * U.uBerthLight.z, U.uBerthLight.x);
+        }
         let glassMirror = (glassEnv * glassF + glassSun) * glassFilm;
         // Smoked body: about half the light gets through head-on, less on the
         // long slanted path at grazing angles.

@@ -14,6 +14,7 @@ import math
 
 from mathutils import Matrix, Vector
 
+from . import stairwell
 from .common import apply_modifiers, sharp_by_angle
 from .habitation import (AFT, BAND, BERTH, CEIL_Y, COVE_Y, DADO, FWD, KICK, RAIL_Y, SOFT, SOFT_WHITE, UP, WALL, WARM,
                          bar, box_uv, cushion, fastener, grille, lamp_spot, lamp_strip, panel, placard, plate, relief,
@@ -779,27 +780,6 @@ def aft_bulkhead(k):
     placard(k, 'MANUAL  EQUALISE', (1.22, 1.44, z - 0.0005), NZ, UP, 0.011)
 
 
-def stair_cheeks(k):
-    """The two walls flanking the stair to the flight deck: panelled below the
-    handrail line, a padded panel at shoulder height, and a lit deck sign."""
-    for s in (-1, 1):
-        N = Vector((-s, 0, 0))
-        x = s * 1.087
-        cushion(k, 'habFabric', (x, 2.02, -3.92), N, UP, 1.36, 0.86, loft=0.028, channels=3, piping='habFabric', name='stair-pad')
-        bar(k, 'habCabinet', (0.014, 0.90, 1.40), (s * 1.0945, 2.02, -3.92), 0.004, 'stair-pad-tray')
-        # Deck sign: an edge-lit legend plate at the foot of the stair.
-        bar(k, 'metalDark', (0.020, 0.115, 0.46), (s * 1.094, 2.66, -3.42), 0.006, 'deck-sign')
-        bar(k, 'rubber', (0.004, 0.085, 0.42), (s * 1.083, 2.66, -3.42), 0.003, 'deck-sign-face')
-        k.label('FLIGHT  DECK', 0.034, (s * 1.0805, 2.648, -3.42), (0, 0, s), (0, 1, 0), 'lampGuide')
-        bar(k, 'lampGuide', (0.003, 0.004, 0.36), (s * 1.081, 2.612, -3.42), 0.0, 'deck-sign-rule')
-        # Low step lights let into the cheek along the flight.
-        for i in range(3):
-            zz = -3.55 - i * 0.50
-            yy = 0.42 + i * 0.32
-            bar(k, 'metalDark', (0.008, 0.050, 0.16), (s * 1.096, yy, zz), 0.004, 'step-light')
-            bar(k, 'lampWarm', (0.004, 0.018, 0.12), (s * 1.091, yy - 0.004, zz), 0.001, 'step-light-lens')
-
-
 def build(k):
     desk(k)
     berth(k)
@@ -807,4 +787,4 @@ def build(k):
     lounge_wall(k)
     forward_bulkhead(k)
     aft_bulkhead(k)
-    stair_cheeks(k)
+    stairwell.build(k)

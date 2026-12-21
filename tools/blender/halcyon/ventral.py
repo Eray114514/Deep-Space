@@ -3,8 +3,9 @@ from functools import lru_cache
 from math import ceil, cos, sin, radians
 from mathutils import Vector
 
+from .landing_train import clipped, cylinder, spindle
 from .isobath import (P, blend, mesh, box, rod, line, skin, stencil, cover,
-                      ablator, carbon, graph, gunmetal, ti, bronze,
+                      ablator, carbon, graph, gunmetal, ti, bronze, main, tile,
                       seal, optic, lamp, ochre, ink, warm)
 
 
@@ -52,61 +53,135 @@ def plate(name, x, y, width, length, z, material, cut=.15, thick=.065):
     skin(name, [(x+i,y+j,z) for i,j in pts], material, (0,0,-1), thick, min(.024,thick*.32))
 
 
+def socket(x, y, z, r=.041):
+    """Countersunk keeper and a dark hex socket, facing the deck."""
+    spindle('Quarter turn', (x,y,z), (x,y,z-1),
+            [(-.006,r,seal), (.004,r,seal), (.005,.76*r,ti), (.009,.62*r,ti)], 12)
+    cylinder('Socket', (x,y,z-.008), (x,y,z-.011), .29*r, carbon, 6)
+
+
+def marking(text, x, y, depth, size, along=False, pigment=ink):
+    """Paint text on the camber, `depth` below the hull. It reads across to
+    +x, or aft along the ship and centred on x. Design space is mirrored, so
+    the lettering is laid out facing the hull and turned over."""
+    ob = stencil(text,(0,0,0),(1,0,0),(0,1,0),(0,0,-1),size,pigment,.024)
+    for vertex in ob.data.vertices:
+        a, b, _ = vertex.co
+        u, v = (x+size*.35-b, y+a) if along else (x+a, y+b)
+        vertex.co = (u,v,height(abs(u),v)-depth-.004)
+
+
+def skirt(x, y, w, length, cut, z, flare, m):
+    """Blend a flat mounting flange into the two sloping hull sheets.
+    Three sections give it a change of rake, then a short bevel at the lip.
+    Subdivide the long edges for the contact shadow under the joint.
+    """
+    rings = []
+    for t, rise in ((1, 1), (.84, .63), (.10, .09), (0, 0)):
+        a = t * flare
+        points = clipped(w+2*a, length+2*a, cut+.56*a)
+        ring = []
+        for p,q in zip(points, points[1:]+points[:1]):
+            for i in range(6):
+                u, v = x + blend(p[0], q[0], i/6), y + blend(p[1], q[1], i/6)
+                ring.append((u, v, blend(z, max(height(abs(u),v)+.068, z+.12), rise)))
+        rings.append(ring)
+    n = len(rings[0])
+    faces = [(a+j, a+n+j, a+n+(j+1)%n, a+(j+1)%n)
+             for a in range(0, 3*n, n) for j in range(n)]
+    mesh('Socket fairing', sum(rings, []), faces, m)
+
+
 def survey_head():
-    # The downward mapper is sunk between the two load rails. Keep its guard
-    # above the tip of the radome, with the windows behind the metal lip.
+    # The mapper sits in a bolted bearing below a conformal, octagonal
+    # pressure flange. Lens hoods, not glass, are the lowest point.
     cy = -1.42
-    plate('Survey pallet',0,cy,3.54,4.52,-1.43,graph,.65,.25)
-    plate('Recess blacking',0,cy,3.26,4.23,-1.45,carbon,.69)
-    def disk(x, dy, z, r, m, taper=0):
-        rod('Nadir optics',(x,cy+dy,z+.048),(x,cy+dy,z),r,m,64,r-taper)
-    def arc(radius, width, z, a, b, m):
-        count = ceil((b-a)/5)
-        vs = [(r*cos(theta), cy+r*sin(theta), z)
-              for i in range(count+1) for theta in [radians(blend(a,b,i/count))]
-              for r in (radius-width,radius)]
-        mesh('Gimbal ring',vs,[(i,i+2,i+3,i+1) for i in range(0,len(vs)-2,2)],m)
-    disk(0,0,-1.49,1.52,gunmetal,.055)
-    disk(0,0,-1.51,1.28,seal)
-    disk(0,0,-1.535,1.10,bronze,.05)
-    disk(0,0,-1.553,.985,graph)
-    for start, span in [(8,48),(61,75),(142,74),(222,76),(304,49)]:
-        arc(1.43,.107,-1.498,start,start+span,ti)
-        arc(1.237,.048,-1.526,start+3,start+span-4,gunmetal)
-    for a in (0,90,180,270):
-        arc(1.49,.18,-1.51,a-4,a+4,ochre)
-    for x,dy,r in [(-.29,.04,.57),(.49,-.29,.28),(.49,.34,.21)]:
-        disk(x,dy,-1.573,r,ti,.03)
-        disk(x,dy,-1.59,r*.82,seal)
-        disk(x,dy,-1.6,r*.67,optic)
-        disk(x,dy,-1.606,r*.39,carbon)
+    skirt(0,cy,3.55,4.46,.79,-1.439,.40,main)
+    plate('Survey pallet',0,cy,3.63,4.53,-1.455,gunmetal,.81,.079)
+    plate('Seal bed',0,cy,3.51,4.41,-1.471,seal,.76)
+    plate('Instrument mounting',0,cy,3.36,4.27,-1.498,graph,.73)
+    def ring(x, dy, profile, m, n=72, start=0, span=360):
+        # Open annuli leave the optical paths clear, including the bore
+        # inside each sunshade. Profile runs from outside to inside.
+        vs = [(x+r*cos(a), cy+dy+r*sin(a), z)
+              for i in range(n+1) for a in [radians(start+span*i/n)] for r,z in profile]
+        w = len(profile)
+        mesh('Gimbal', vs, [(i,i+1,i+w+1,i+w) for i in range(n*w) if i%w != w-1], m)
+    ring(0,0, [(1.57,-1.48),(1.54,-1.54),(1.49,-1.588),(1.25,-1.588),(1.22,-1.498)], carbon)
+    for i in range(8):
+        a = 45*i
+        ring(0,0, [(1.556,-1.524),(1.488,-1.602),(1.35,-1.609),(1.331,-1.577)],
+             gunmetal if i%2 else graph, 12, a+1, 43)
+        ring(0,0, [(1.345,-1.603),(1.31,-1.61),(1.295,-1.578)], ti, 12, a+2, 41)
+        for t in (a+6,a+39):
+            socket(1.42*cos(radians(t)), cy+1.42*sin(radians(t)), -1.605)
+    ring(0,0, [(1.254,-1.495),(1.24,-1.565),(1.195,-1.602),(1.153,-1.60),(1.104,-1.50)], bronze)
+    ring(0,0, [(1.18,-1.605),(1.147,-1.618),(1.02,-1.550),(1.01,-1.49)], gunmetal)
+    cylinder('Lens carrier',(0,cy,-1.486),(0,cy,-1.537),1.08,seal,72)
+    for x,dy,r in [(-.307,.06,.616),(.492,-.324,.335),(.54,.363,.238)]:
+        def barrel(path, mat):
+            ring(x,dy,[(r*u,-1.535-r*v) for u,v in path],mat,48)
+        barrel([(1,0),(.977,.086),(.87,.147),(.81,.148)],ti)
+        barrel([(.89,.128),(.856,.21),(.79,.247),(.713,.247),(.64,.082),(.63,.0)],carbon)
+        barrel([(.846,.221),(.827,.239),(.801,.239)],bronze)
+        barrel([(.713,.24),(.696,.23),(.696,.185)],gunmetal)
+        # Convex objective, recessed behind the retaining ring.
+        barrel([(.68,.038),(.59,.072),(.43,.099),(.21,.114),(.0001,.12)],optic)
     for s in (-1,1):
-        for y in (cy-1.80,cy+1.80):
-            box('Optical latch',(s*.68,y,-1.481),(.61,.20,.071),gunmetal,.028)
-            box('Sensor marker',(s*.68,y,-1.525),(.24,.062,.025),lamp,.011)
-    stencil('07    /    NADIR',(-.34,cy+1.91,-1.464),(1,0,0),(0,-1,0),(0,0,-1),.093,ink)
+        for end in (-1,1):
+            y = cy + end*1.831
+            plate('Clamp',s*.655,y,.65,.267,-1.543,gunmetal,.073,.064)
+            plate('Shielded lamp',s*.655,y,.416,.171,-1.56,carbon,.041,.039)
+            box('Sensor marker',(s*.655,y,-1.564),(.246,.031,.013),lamp,.005)
+            socket(s*.916,y,-1.544,.029)
+            for i in range(3):
+                box('Clamp witness',(s*(.164+i*.05),y,-1.501),(.021,.12,.012),ochre,.004)
+        for j in range(3):
+            y = cy + (j-1)*.86
+            plate('Latch seat',s*1.596,y,.113,.36,-1.522,carbon,.026,.037)
+            socket(s*1.596,y,-1.522,.036)
+    stencil('07    /    NADIR',(-.34,cy+2.003,-1.503),(1,0,0),(0,1,0),(0,0,-1),.093,ink)
 
 
 def lift_bay(x, y, z):
-    # The doors translate sideways under these fixed outboard cheeks.
-    # A continuous dark seat keeps the lower skin behind the cassette hidden.
-    plate('Lift saddle',x,y,3.38,2.52,z-.044,carbon,.38,.35)
-    plate('Throat seat',x,y,1.69,2.03,z-.081,seal,.12)
+    # Covers run laterally .74 m. The outer bolsters are hollow rails:
+    # allow the .2475 m-deep stiffeners to travel behind their faces.
+    skirt(x,y,3.35,2.50,.39,z-.089,.43,graph)
+    plate('Lift saddle',x,y,3.38,2.52,z-.094,carbon,.38,.35)
+    plate('Throat seat',x,y,1.69,2.03,z-.104,seal,.12)
     for sign in (-1,1):
         bx = x+sign*1.17
-        plate('Shutter track',bx,y,.79,2.14,z-.289,gunmetal,.12,.038)
-        plate('Slide shield',bx,y,.63,1.94,z-.312,graph,.10,.03)
-        box('Track bevel',(bx+sign*.16,y,z-.338),(.059,1.46,.034),ti,.012)
+        plate('Shutter track',bx,y,.79,2.14,z-.289,seal,.12,.038)
+        # Bevelled return along the outboard edge, behind the track bed.
+        skin('Rolled slide edge',[(x+sign*u,y+v,z-h) for u,v,h in [
+            (1.51,-.89,.284),(1.51,.89,.284),(1.68,.78,.08),(1.68,-.78,.08)]],
+             gunmetal,(sign,0,-1),.024,.008)
+        plate('Slide shield',bx,y,.64,1.94,z-.315,gunmetal,.14,.037)
+        plate('Slide race',bx,y,.428,1.67,z-.326,carbon,.103,.025)
+        plate('Wear block',bx,y+.045,.33,1.38,z-.34,graph,.097,.022)
+        for side in (-1,1):
+            box('Guide rail',(bx+sign*side*.241,y,z-.331),(.036,1.302,.041),ti,.008)
+        for i in range(5):
+            u = y+.145+i*.088
+            plate('Pressure relief',bx,u,.222,.046,z-.349,seal,.019,.016)
+            box('Bleed vane',(bx,u+.014,z-.352),(.203,.018,.012),gunmetal,.004)
         for end in (-1,1):
-            box('Slide end stop',(x+sign*.44,y+end*1.087,z-.161),(.83,.19,.25),gunmetal,.038)
-        box('Release index',(bx,y-.74,z-.341),(.35,.152,.025),ochre,.01)
-    box('Well light',(x,y+1.09,z-.30),(.34,.056,.034),warm,.014)
+            socket(bx,y+end*.882,z-.317)
+            ex,ey = x+sign*.44,y+end*1.087
+            box('Slide end stop',(ex,ey,z-.161),(.83,.19,.25),graph,.038)
+            plate('End bearing',ex,ey,.59,.131,z-.298,gunmetal,.043,.039)
+            for dx in (-.211,.211):
+                socket(ex+dx,ey,z-.298,.03)
+        for j in range(3):
+            box('Release index',(bx+.067*(j-1),y-.513,z-.343),(.041,.122,.009),ochre,.004)
+    box('Well light',(x,y+1.09,z-.30),(.239,.033,.016),warm,.007)
 
 
 def landing_bay(x, y, z):
     # Hinges sit outside the pad. The narrow fixed rails leave the entire
     # span between the leaves free as the drag braces come down.
-    plate('Gear recess',x,y,2.19,3.49,z+.074,seal,.27,.39)
+    skirt(x,y,2.25,3.48,.29,z+.053,.26,graph)
+    plate('Gear recess',x,y,2.26,3.49,z+.048,seal,.27,.39)
     for s in (-1,1):
         bx = x+s*1.015
         plate('Trunnion fairing',bx,y,.295,3.17,z-.053,gunmetal,.11,.21)
@@ -126,6 +201,11 @@ def build():
         lift_bay(s*5.95,5.83,-1.01)
         forebody(s)
         aftbody(s)
+        marking('HX-2291',s*3.18,-9.86,.052,.46,True)
+        marking('LIFT DUCT',3.84 if s>0 else -4.96,2.17,.071,.190)
+        marking('KEEP CLEAR',3.84 if s>0 else -4.96,1.99,.071,.120)
+        marking('JACK 12 T',s*1.88,7.72,.168,.150,True,seal)
+        marking('HOT VENT',s*7.42,10.2,.127,.13,True,seal)
 
 def forebody(s):
     # The broken line of the skid continues past the nose wheel, opens around
@@ -150,17 +230,39 @@ def forebody(s):
     band('Forward landing shield',s,[(-5.84,.025,1.46),(-4.61,.025,1.60),(-3.85,.025,1.11)],
          ablator,.097,.045,.67)
     band('Lift trunk',s,[(-3.45,2.53,5.28),(-2.01,2.78,5.59),(.72,3.03,5.93),
-                         (3.25,4.31,6.26),(4.34,4.81,6.68)],graph,.071,.032,.41)
+                         (3.25,4.31,6.26),(4.34,4.81,6.68)],main,.071,.032,.41)
+    # Break the long pressure fairing at the trunk service openings,
+    # keeping a broad, quiet face between the spar and the optic rail.
+    for y,x,w,d in [(-2.93,2.90,1.56,1.22),(-1.64,3.07,1.49,2.18),(.61,3.34,1.44,.80)]:
+        band('Splitter',s,[(y,x,x+w-.21),(y+.21,x+.032,x+w),
+             (y+d-.19,x+.15*d,x+w+.14*d),(y+d,x+.19+.15*d,x+w+.14*d)],tile,.105,.018)
+        for u in (x+.13,x+w-.34):
+            socket(s*u,y+.165,height(u,y+.165)-.109,.035)
+    for j in range(7):
+        y = -2.74+j*.116
+        x = 3.28+j*.019
+        band('Purge slot',s,[(y,x,x+.77),(y+.085,x+.03,x+.8)],seal,.12,.01)
+        band('Purge lip',s,[(y+.061,x+.018,x+.78),(y+.091,x+.03,x+.80)],gunmetal,.139,.009)
     band('Spar flange',s,[(-3.29,4.70,5.02),(.58,5.21,5.73),(4.23,5.81,6.35)],gunmetal,.122)
     band('Erosion guard',s,[(-3.01,4.79,4.92),(.49,5.29,5.52),(4.03,5.91,6.13)],ablator,.154,.019,.79)
     band('Spar index',s,[(2.92,5.69,6.14),(3.36,5.76,6.21)],ochre,.162,.014)
-    # Bottom of the wing glove. The interrupted race is tangent to the pivot.
+    # Bottom of the wing glove. Flush segmented guards over the bearing.
     band('Sweep shield',s,[(-5.94,5.54,5.78),(-2.53,5.79,7.23),(1.72,6.44,8.26),
                            (4.38,6.96,8.49),(6.72,7.81,8.12)],ablator,.058,.031,.69)
-    for r, m, radius in [(1.43,seal,.091),(1.41,ti,.029),(1.12,carbon,.053)]:
-        pts = [(s*x,y,height(x,y)-.094) for a in range(120,246,4)
-               for x,y in [(8.15+r*cos(radians(a)),3.1+r*sin(radians(a)))]]
-        line('Bearing arc',pts,radius,m)
+    def race(a,r,d):
+        x,y = 8.15+r*cos(radians(a)),3.1+r*sin(radians(a))
+        return (s*x,y,height(x,y)-d)
+    for i in range(5):
+        a = 119+i*25
+        path = [race(a+j*4,1.53,.129) for j in range(7)]
+        path += [race(a+j*4,1.11,.129) for j in reversed(range(7))]
+        # Individual quads follow the slope of the glove without bridging it.
+        for j in range(6):
+            skin('Race guard',[path[j],path[j+1],path[-2-j],path[-1-j]],
+                 graph if i%2 else gunmetal,(0,0,-1),.098,.009)
+        line('Arc seal',[race(a+j*4,1.18,.136) for j in range(7)],.022,carbon)
+        for angle in (a+3,a+21):
+            socket(*race(angle,1.39,.133),.046)
     band('Optical longeron',s,[(-3.55,1.95,2.36),(-.32,1.96,2.77),(1.26,1.73,2.88),
                                (3.86,1.94,3.05),(4.47,2.58,3.09)],carbon,.116)
     band('Longeron cap',s,[(-3.23,2.02,2.19),(-.55,2.07,2.37),(2.05,1.9,2.28),
@@ -178,8 +280,17 @@ def aftbody(s):
                           (13.26,.068,.17)],carbon,.147)
     for a,b in [(1.82,3.78),(4.84,9.48),(10.23,12.37)]:
         band('Closure strip',s,[(a,.112,.171),(b,.112,.171)],gunmetal,.168,.012)
-    for y,z,size in [(1.94,-1.43,.94),(6.65,-1.419,.80)]:
-        cover(Vector((s*.92,y,z)),(0,1,0),(1,0,0),(0,0,-1),size)
+    for y,size in [(1.94,.94),(6.65,.80),(10.82,.64)]:
+        z = height(.89,y)-.121
+        cover(Vector((s*.89,y,z)),(0,1,0),(1,0,0),(0,0,-1),size)
+    # Keel access leaves. Offset the mating line from the cooler clamps.
+    for y,x,w in [(3.67,1.31,.57),(5.10,1.43,.82),(8.64,1.27,1.31),(9.46,1.23,.23)]:
+        band('Keel rebate',s,[(y-w*.5,.436,x-.12),(y-w*.5+.09,.356,x),
+             (y+w*.5-.09,.356,x),(y+w*.5,.436,x-.12)],carbon,.12,.016)
+        band('Keel insert',s,[(y-w*.5+.035,.466,x-.134),(y-w*.5+.11,.39,x-.036),
+             (y+w*.5-.11,.39,x-.036),(y+w*.5-.035,.466,x-.134)],main,.143,.019)
+        for u in (.488,x-.171):
+            socket(s*u,y,height(u,y)-.145)
     band('Coolant trough',s,[(3.26,3.27,3.94),(4.84,2.02,4.13),(9.46,1.75,4.98),
                              (12.36,1.42,4.68),(14.38,1.18,3.38)],seal,.072)
     band('Load runner',s,[(4.72,1.83,2.76),(7.13,1.69,2.79),(10.88,1.55,2.51),
@@ -191,6 +302,14 @@ def aftbody(s):
                [(3.40,4.06),(3.03,4.98),(3.05,7.54),(3.43,8.24),
                 (3.43,10.64),(3.12,11.44),(2.33,13.78)]]
         line('Thermal return',pts,r,m)
+        for i,j in [(1,2),(3,4),(5,6)]:
+            p,q = Vector(pts[i]),Vector(pts[j])
+            # Seat each expansion joint on the actual run, including the
+            # out-of-plane bend past the trailing leg.
+            a = p.lerp(q,.36 if i != 5 else .50)
+            spindle('Line union',a,q,[(0,r,carbon),(.015,r+.023,carbon),
+                    (.043,r+.023,ti),(.051,r+.014,gunmetal),(.168,r+.014,graph),
+                    (.176,r+.023,ti),(.202,r+.023,ti),(.218,r,carbon)],16)
     # Terminate all three lines inside a bolted manifold at each bulkhead.
     for y,x in [(4.08,3.63),(13.77,2.56)]:
         band('Return manifold',s,[(y-.34,x-.38,x+.38),(y-.19,x-.53,x+.53),
@@ -199,10 +318,17 @@ def aftbody(s):
         for u in (x-.404,x+.404):
             z = height(u,y)
             rod('Manifold stud',(s*u,y,z-.30),(s*u,y,z-.356),.059,ti,6)
-    for y,x,w in [(4.97,3.25,.51),(7.15,3.25,.29),(8.64,3.65,1.63),(11.45,3.33,.36),
-                  (11.98,3.15,.22),(13.28,2.72,.73)]:
-        band('Line fairing',s,[(y-w*.5,x-.55,x+.58),(y+w*.5,x-.57,x+.54)],
-             ablator if w>.50 else gunmetal,.282,.043,.66)
+    for y,x,w in [(4.97,3.25,.51),(7.15,3.25,.24),(8.32,3.65,.72),
+                  (9.13,3.65,.65),(11.45,3.33,.36),(13.28,2.72,.55)]:
+        a,b = y-w*.5,y+w*.5
+        band('Line bridge',s,[(a,x-.428,x+.435),(a+.09,x-.584,x+.592),
+             (b-.09,x-.584,x+.592),(b,x-.428,x+.435)],graph,.297,.056,.66)
+        band('Keeper',s,[(a+.058,x-.371,x+.362),(b-.058,x-.37,x+.362)],gunmetal,.317,.018)
+        for u in (x-.475,x+.475):
+            socket(s*u,y,height(u,y)-.30,.052)
+        if w>.5:
+            for h in (-.072,.072):
+                band('Forged stiffener',s,[(y+h-.029,x-.29,x+.29),(y+h+.029,x-.29,x+.29)],ti,.333,.012)
     band('Gear rib',s,[(7.49,4.46,5.25),(8.72,4.34,4.95),(11.27,4.02,4.87),
                        (14.54,2.93,4.19)],graph,.136,.054)
     band('Drive skid',s,[(7.43,7.38,7.77),(10.29,7.47,7.81),(12.48,6.86,7.59),
@@ -214,7 +340,8 @@ def aftbody(s):
         x = 5.26-.109*i
         pts = [(s*a,b,height(a,b)-d) for a,b,d in [(x,y,.156),(x+1.14,y+.23,.156),
                (x+1.08,y+.44,.236),(x-.04,y+.21,.236)]]
-        skin('Angled exchanger vane',pts,gunmetal,(0,0,-1),.064,.017)
+        skin('Angled exchanger vane',pts,graph,(0,0,-1),.064,.017)
+        line('Exchanger lip',[pts[2],pts[3]],.018,gunmetal)
     for x,y in [(1.83,-7.42),(6.91,12.8),(2.01,12.39)]:
         z = height(x,y)-.191
         plate('Position light hood',s*x,y,.29,.94,z,carbon,.095,.21)

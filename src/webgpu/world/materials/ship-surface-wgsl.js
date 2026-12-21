@@ -4,6 +4,8 @@ import { paneWater } from '../../../weather/glazing.js';
 // the same stages as their ShaderLib.physical counterparts in ship/surfaces.js.
 import * as THREE from 'three/webgpu';
 import { finishTexture, shipAmbient, shipEngine } from '../../../halcyon/ship/surfaces.js';
+import { exteriorFinish, berthFunctions } from '../../../halcyon/ship/exterior-light.js';
+import { skinFunctions } from '../../../halcyon/ship/skin.js';
 import { PROBE_ZONES, probeFrame } from '../../../halcyon/gfx/probe-parallax.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
 import { TANGENT_FRAME_WGSL } from '../standard-wgsl.js';
@@ -90,7 +92,9 @@ ${spec?.contact ? `@group(2) @binding(11) var finishTex: texture_2d<f32>;
 @group(2) @binding(12) var finishSampler: sampler;` : ''}
 ${PMREM_WGSL}
 ${probe}
+${glass || (spec && !spec.interior) ? berthFunctions(true) : ''}
 ${spec ? SHIP_FUNCTIONS : ''}
+${spec && !spec.interior ? skinFunctions(true) : ''}
 struct Out {
   @builtin(position) clip: vec4f,
   @location(0) viewPos: vec3f,
@@ -146,6 +150,7 @@ ${paneWater}
   var shipPanelSeam: f32;
   var shipPanelTone: f32;
   var shipPanelBump: f32;
+  var shipSlope: vec3f;
   var shipGroove: f32;
   var shipBreakup: f32;
   var shipChip: f32;
@@ -231,7 +236,8 @@ ${paneWater}
   ${spec && !spec.interior ? `
   reflectedLight.indirectDiffuse = hullBounce(reflectedLight.indirectDiffuse, 0.78, 0.57);
   reflectedLight.indirectSpecular = hullBounce(reflectedLight.indirectSpecular, 0.56, 0.62);
-  clearcoatSpecularIndirect = hullBounce(clearcoatSpecularIndirect, 0.72, 0.43);` : ''}
+  clearcoatSpecularIndirect = hullBounce(clearcoatSpecularIndirect, 0.72, 0.43);
+  ${exteriorFinish(true, !!spec.coat)}` : ''}
   var outgoing = (reflectedLight.directDiffuse+reflectedLight.indirectDiffuse)
     +(reflectedLight.directSpecular + reflectedLight.indirectSpecular) + totalEmissiveRadiance;
   if (U.clearcoat > 0) {

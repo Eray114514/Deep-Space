@@ -26,6 +26,7 @@ import { barrierMaterial } from './fx.js';
 import { createExhaust } from './exhaust.js';
 import { createReactionJets } from './reaction-jets.js';
 import { createSurfaceLibrary, shipAmbient } from './surfaces.js';
+import { berthGLSL, berthFunctions } from './exterior-light.js';
 
 /* `?shipassets=/some/dir/` on the dev server loads halcyon.glb and the probe
    panoramas from another folder, so a build in progress can be judged in the
@@ -72,6 +73,11 @@ const GLASS_COAT_GLSL = /* glsl */ `
   vec2 glassLobe = vec2(0.0036, 0.09) / (PI * pow(vec2(glassNdotH * glassNdotH) * (vec2(0.0036, 0.09) - 1.0) + 1.0, vec2(2.0)));
   vec3 glassSun = uShipSunColor * step(1e-4, glassNdotL)
     * (min(glassLobe.x, 60.0) * glassF * 0.25 + glassLobe.y * 0.012 + glassNdotL * 0.006);
+  if (uBerthLight.x > 0.0) {
+    vec3 p = uBerthOrigin + berthLocal(cameraPosition - vViewPosition * mat3(viewMatrix));
+    glassEnv = mix(glassEnv, berthRadiance(p, glassRWorld, 0.075) * uBerthLight.z, uBerthLight.x);
+    glassSun *= 1.0 - uBerthLight.x;
+  }
   vec3 glassMirror = (glassEnv * glassF + glassSun) * glassFilm;
   vec3 glassT = pow(vec3(0.42, 0.45, 0.46), vec3(1.0 / max(glassNdotV, 0.30)));
   vec3 glassRoom = vec3(0.0);
@@ -158,8 +164,8 @@ export async function loadShipProbes(renderer, base = SHIP_ASSET_BASE) {
 const CABIN_LIGHTS = [
   [0, 3.12, -7.6, 0xffd9b0, 2.6, 4.2],
   [0, 2.52, -8.85, 0x8fd0ff, 1.5, 3.0],
-  [0, 2.02, -4.1, 0xffdcb4, 5.2, 6.0],
-  [0, 2.02, -2.3, 0xffdcb4, 5.2, 6.0],
+  [0, 3.08, -4.1, 0xffe6ca, 4.7, 5.0],
+  [0, 2.68, -2.3, 0xffe2bf, 4.2, 5.0],
   [0, 2.7, 8.7, 0xdfeaff, 6.0, 7.0],
   [0, 2.7, 13.3, 0xdfeaff, 6.0, 7.0],
   [0, 1.3, 6.7, 0x66aaff, 6.0, 5.0],
@@ -341,6 +347,8 @@ export function assembleShip(gltf, def, probes = null) {
         .replace('#include <common>', `#include <common>
           varying vec3 vGlassPos;
           varying vec3 vGlassEye;
+          ${berthGLSL}
+          ${berthFunctions(false)}
           uniform vec3 uShipHemiUp;
           uniform vec3 uShipHemiGround;
           uniform vec3 uShipWinSky;

@@ -90,20 +90,16 @@ deck('Habitation deck', -3.35, 5.4, 6.72, 1.68, grey)
 deck('Flight deck', -10.4, -4.85, 4.08, 2.72, dark)
 for i in range(6):
     z = 1.68 + (i + 1) * 1.04 / 6
-    box('Stair tread', (0, -3.36 - (i + 0.5) * 0.27, z - 0.075), (1.54, 0.29, 0.15), grey)
-    box('Stair nosing', (0, -3.34 - i * 0.27, z), (1.46, 0.045, 0.036), dark, 0.01)
+    y = -3.34 - i * 0.27
+    box('Stair riser', (0, y - .155, z - .109), (1.58, .26, .17), dark, .012)
+    box('Stair tread', (0, y - .155, z - .026), (1.60, .275, .052), grey, .008)
+    box('Stair nosing', (0, y - .017, z - .022), (1.59, .050, .049), black, .008)
     for s in (-1, 1):
-        box('Step lamp', (s * 0.60, -3.32 - i * 0.27, z - 0.016), (0.22, 0.025, 0.027), warm, 0.007)
-    for d in (0.064, 0.105, 0.146):
-        box('Tread groove', (0, -3.34 - i * 0.27 - d, z + 0.004), (1.40, 0.008, 0.008), black, 0.002)
+        box('Step lamp', (s * .656, y + .009, z - .021), (.162, .007, .012), warm, .003)
+    for d in (.052, .083, .114):
+        box('Tread groove', (0, y - d, z + .001), (1.46, .013, .005), black, .002)
 for x in [-0.84, 0.84]:
-    bar('Stair handrail', (x, -3.33, 2.58), (x, -4.98, 3.63), 0.062, 0.062, grey)
-    bar('Stair midrail', (x, -3.36, 2.18), (x, -4.96, 3.18), 0.032, 0.032, dark)
     bar('Stair stringer', (x, -3.31, 1.61), (x, -5.05, 2.66), 0.14, 0.20, dark)
-    for y, z in [(-3.38, 1.76), (-4.16, 2.25), (-4.93, 2.72)]:
-        bar('Stanchion', (x, y, z), (x, y, z + 0.87), 0.052, 0.052, grey)
-        box('Stanchion foot', (x, y, z + 0.02), (0.12, 0.12, 0.04), dark, 0.008)
-    box('Handrail wall flange', (x, -4.98, 3.63), (0.12, 0.06, 0.12), dark, 0.010)
 for y in [5.75, 9.4, 13.23]:        # the habitation deck's own frames are in habitation.py
     for s in [-1, 1]:
         group = 'Port liner' if s < 0 else 'Cabin'

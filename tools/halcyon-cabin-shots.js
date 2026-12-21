@@ -1,5 +1,6 @@
 // Revisit the same cabin surfaces with the live shipwalk camera and ship lighting.
 // SHOTS=port,stbd,aft selects views. SHOT_OUT changes the destination.
+// SEAT_SHOTS=1 adds the view back down the steps during the pilot's turn.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { startServer } from './server.js';
@@ -15,6 +16,9 @@ const views = {
   rail: [-1.52,13.43,1.99,-.21],
   return: [1.32,14.79,-.85,.01],
   stairs: [0,.76,0,-.06],
+  ascent: [-.13,-2.19,0,.14],
+  landing: [.1,-5.46,Math.PI,-.52],
+  jamb: [.11,-5.90,2.38,-.20],
   hab: [0,3.8,.51,-.14],
   bulk: [-.40,-.2,2.38,-.1],
   locker: [.36,5.86,-2.62,-.13],
@@ -35,9 +39,11 @@ try {
   const errors = [];
   const report = e => { errors.push(String(e)); console.error(String(e).slice(0, 400)); };
   page.on('pageerror', report);
-  page.on('console', m => { if (m.type() === 'error') report(m.text()); });
+  page.on('console', m => { if (m.type() === 'error') report(m.text() + ' ' + m.location().url); });
   const wait = predicate => page.waitForFunction(predicate, null, { timeout: 30000 });
-  await openTestGame(page, 'http://127.0.0.1:' + port + '/?quality=ultra&scene=hangar&nohero=1&time=1.5&buildms=22');
+  const url = new URL('http://127.0.0.1:' + port + '/?quality=ultra&scene=hangar&nohero=1&time=1.5&buildms=22');
+  if (process.env.SHIP_ASSETS) url.searchParams.set('shipassets', '/' + process.env.SHIP_ASSETS + '/');
+  await openTestGame(page, url.href);
   await wait(() => NMS.state === 'hangar' && NMS._internals.ship.heroLoaded);
   await page.mouse.click(960, 540);
   await wait(() => document.pointerLockElement);
@@ -51,6 +57,7 @@ try {
   await page.keyboard.down('w');
   await wait(() => NMS.state === 'shipwalk');
   await page.keyboard.up('w');
+  await page.evaluate(() => { NMS.setAdaptiveQualityLocked(); NMS.resetAdaptiveQuality(); });
 
   for (const name of process.env.SHOTS?.split(',') ?? Object.keys(views)) {
     assert.ok(Object.hasOwn(views, name), 'Unknown cabin shot ' + name);
@@ -100,6 +107,42 @@ try {
       await wait(() => !NMS._internals.ship.lockerOpen.port);
     }
     console.log(name);
+  }
+  // Sample the actual turn, dip and backwards view on the way into the seat.
+  if (process.env.SEAT_SHOTS) {
+    const start = await page.evaluate(() => {
+      const v = NMS._internals.shipView;
+      v.walkPos.set(0, 0, -5.84);
+      v.walkVelocity.setScalar(0);
+      v.walkYaw = 0;
+      v.walkPitch = -.24;
+      v.fpZoom = v.fpZoomTarget = 1;
+      const move = v.evalSeatMove;
+      v.evalSeatMove = function (...args) {
+        this.seatT = this.seatSample;
+        return move.apply(this, args);
+      };
+      v.seatSample = .23;
+      return NMS._pipeline.frameState.sequence;
+    });
+    await page.waitForFunction(f => NMS._pipeline.frameState.sequence > f + 2, start);
+    await page.keyboard.press('f');
+    await wait(() => NMS._internals.shipView.seatT < 1);
+    for (const t of [.23, .32, .44, .54]) {
+      const frame = await page.evaluate(t => {
+        NMS._internals.shipView.seatSample = t;
+        return NMS._pipeline.frameState.sequence;
+      }, t);
+      await page.waitForFunction(f => NMS._pipeline.frameState.sequence > f + 14, frame);
+      await page.screenshot({path: out + '/' + prefix + 'sit-' + t * 100 + '.png'});
+      console.log('sit', t);
+    }
+    await page.evaluate(() => {
+      const v = NMS._internals.shipView;
+      delete v.evalSeatMove;
+      delete v.seatSample;
+    });
+    await wait(() => NMS.state === 'landed' && NMS._internals.shipView.seatT === 1);
   }
   assert.deepEqual(errors, []);
 } finally {
