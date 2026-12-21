@@ -8,6 +8,8 @@ const _v = new Vector3(), _east = new Vector3(), _north = new Vector3();
 const _normal = new Vector3(), _up = new Vector3(), _centre = new Vector3();
 const _yaw = new Quaternion();
 const Y = new Vector3(0, 1, 0);
+const _strike = new Vector3(), _contour = new Vector3(), _parent = new Vector3();
+const bedDip = new Vector3(.2, -.41, .32);
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const unit = (seed, k) => (mixBits((seed + Math.imul(k, 0x9e3779b9)) >>> 0) >>> 8) / 16777216;
 
@@ -16,6 +18,43 @@ function tangents(up, east, north) {
   if (east.lengthSq() < 1e-6) east.set(1, 0, 0);
   east.addScaledVector(up, -east.dot(up)).normalize();
   north.crossVectors(up, east);
+}
+
+// Rotate only in the existing support plane. The anchor, burial, upright
+// axis and footprint stay fixed. All inputs are in the rotating body frame.
+function rockYaw(p, bedded, role, size, support, parent, seed) {
+  const { x, y, z } = _up, g = p.crust;
+  if (bedded) {
+    // Trace where the dipping bed in TerrainHeightField.mineralBeds cuts
+    // this slope. Projecting -normal / dot(up, normal) gives the height gradient.
+    const f = p.R / 16000;
+    p.nC.noiseD(x*f, y*f + 18, z*f, _strike);
+    _strike.multiplyScalar(52 / 16000).addScaledVector(bedDip, -.019)
+      .addScaledVector(_normal, -1 / _up.dot(_normal)).cross(_up);
+  } else {
+    // Follow the lateral fault field of crust.deform. On a scarp, favour
+    // fractures running along the contour without flipping at a right angle.
+    const f = g.strike;
+    p.nD.noiseD(x*f, y*f - 15.8, z*f + 8.3, _strike);
+    _strike.cross(_up);
+    _contour.crossVectors(_normal, _up);
+    _strike.addScaledVector(_contour, (2 - g.extension) * _strike.dot(_contour) / (.04 + _contour.lengthSq()));
+  }
+  if (parent) {
+    // A block shed by a known bed keeps some of its parent's orientation
+    // even when a smaller bump at the foot points in another direction.
+    _strike.normalize();
+    if (_strike.dot(parent) < 0) _strike.negate();
+    _strike.addScaledVector(parent, role === 'boulder' ? 1.4 : 2);
+  }
+  if (_strike.lengthSq() < 1e-12) return unit(seed, 5) * Math.PI * 2;
+  _strike.applyQuaternion(_yaw.copy(support).invert());
+  const azimuth = size[0] >= size[2] ? Math.atan2(-_strike.z, _strike.x) : Math.atan2(_strike.x, _strike.z);
+  const spread = (role === 'boulder' ? 1.1 : .35) + .32 * (1 - (bedded ? g.sediment : g.resistant));
+  const crossJoint = !bedded && unit(seed, 12) < .17 + .2*g.extension;
+  return azimuth + (unit(seed, 13) < .5 ? 0 : Math.PI)
+    + (crossJoint ? (unit(seed, 14) < .5 ? -1 : 1) * Math.PI / 3 : 0)
+    + (unit(seed, 5) + unit(seed, 11) - 1) * spread;
 }
 
 // Chance that one place of a near cell holds dead wood.
@@ -108,9 +147,13 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
     : Math.min(far ? 0.3 : 0.42, base * (far ? 0.04 + 0.55 * patch + 2.2 * steep : 0.07 + 2.6 * patch + 1.7 * steep));
   // camps, pads and buildings keep their ground clear
   const blocked = exclusions?.(_centre, h0, tier.cell);
+  // The local prototypes also identify the source of the scans mixed into
+  // their set. This selection is already frozen in the worker snapshot.
+  const bedded = p.crust && !litter && roles.outcrop?.some(a => a.id.startsWith('strata-'));
+  const orient = bedded || (p.crust && !litter && roles.outcrop?.some(a => a.id.startsWith('joint-')));
 
   // `within` narrows the part's range of sizes to a share of it, from the small end
-  const place = (role, s, t, lane, within = 1, at = null) => {
+  const place = (role, s, t, lane, within = 1, at = null, parent = null) => {
     const list = roles[role];
     if (!list?.length) return null;
     const laneSeed = mixBits((seed ^ Math.imul(lane + 1, 0x27d4eb2f)) >>> 0);
@@ -138,8 +181,11 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
     // on level ground only the head of a crag stands out of the turf, a tor
     if (role === 'outcrop') sink += (0.18 + 0.3 * unit(laneSeed, 10)) * (1 - smooth(0.1, 0.4, tilt)) * asset.about.size[1] * scale;
     root.addScaledVector(axis, -sink);
-    const quaternion = new Quaternion().setFromUnitVectors(Y, axis)
-      .multiply(_yaw.setFromAxisAngle(Y, unit(laneSeed, 5) * Math.PI * 2));
+    const quaternion = new Quaternion().setFromUnitVectors(Y, axis);
+    const angle = orient && (role === 'outcrop' || role === 'ledge' || role === 'boulder')
+      ? rockYaw(p, bedded, role, asset.about.size, quaternion, parent, laneSeed)
+      : unit(laneSeed, 5) * Math.PI * 2;
+    quaternion.multiply(_yaw.setFromAxisAngle(Y, angle));
     if (role === 'log') {
       const alongX = asset.about.size[0] >= asset.about.size[2];
       const storm = blowdown(_up.x*p.R,_up.y*p.R,_up.z*p.R,p.intSeed);
@@ -277,7 +323,7 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
         const along = sideSign*(end ? .29 + j*.24 : .43);
         const at = _v.copy(up).addScaledVector(side, along*sx*scale/p.R)
           .addScaledVector(face, (end ? .17 - j*.24 : -.08)*sz*scale/p.R).normalize();
-        place('outcrop', 0, 0, 1310+4*k+j, end ? .58 : .82, at);
+        place('outcrop', 0, 0, 1310+4*k+j, end ? .58 : .82, at, side);
       }
       if (end) continue;
       for (let j = 0; j < 11; j++) {
@@ -293,7 +339,7 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
         // Keep the large detached blocks close to the scarp. Small
         // pieces extend the footprint downhill instead of forming a ring.
         const block = !apron || (j === 3 && length < .87);
-        place(block ? 'outcrop' : 'boulder', 0, 0, id, block ? 1 : .94, at);
+        place(block ? 'outcrop' : 'boulder', 0, 0, id, block ? 1 : .94, at, side);
       }
     }
   }
@@ -330,8 +376,11 @@ export function buildRockCell(p, roles, tier, cell, exclusions) {
       // a crag sheds: boulders lie about its foot
       const fallen = 2 + Math.floor(unit(laneSeed, 9) * 5);
       const around = ((crag?.footprint ?? 6) + 8) * 2 / tier.cell;
+      const alongX = crag && crag.asset.about.size[0] >= crag.asset.about.size[2];
+      const parent = crag && orient ? _parent.set(alongX ? 1 : 0, 0, alongX ? 0 : 1).applyQuaternion(crag.quaternion) : null;
       for (let k = 0; k < fallen; k++) {
-        place(snowy ? 'snow' : 'boulder', s + (unit(laneSeed, 20 + k) - 0.5) * around, t + (unit(laneSeed, 40 + k) - 0.5) * around, 100 + lane * 8 + k, 0.8);
+        place(snowy ? 'snow' : 'boulder', s + (unit(laneSeed, 20 + k) - 0.5) * around,
+          t + (unit(laneSeed, 40 + k) - 0.5) * around, 100 + lane * 8 + k, 0.8, null, parent);
       }
     } else if (biome === 'shore') {
       if (pick < 0.4) shed(place('shore', s, t, lane), s, t, lane, 2);

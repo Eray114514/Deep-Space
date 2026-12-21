@@ -12,7 +12,7 @@
 // rock at each level of detail. That works on both renderers.
 import * as THREE from 'three';
 import { loadSurfaceScan, prepareScans, scanManifest, withinLanding } from './surface-scan-library.js';
-import { localRock, buildPrototype } from './rock-prototype.js';
+import { localRock, exposures, buildPrototype, BlockStream, disposeRockMaterial } from './rock-prototype.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ROCKS_LOCAL, ROCKS_PUBLISHED } from './rock-catalog.js';
 import { groveAt } from './vegetation/grove.js';
@@ -171,6 +171,7 @@ export class RockField {
     this.planet = null;
     this.assets = [];            // loaded rocks of this planet's set
     this.decoded = [];
+    this.blocks = new BlockStream(this.decoded);
     this.pendingScans = 0;
     this.meshes = [];
     this.tiers = rockTiers(reach, false);
@@ -208,15 +209,32 @@ export class RockField {
     this.tiers = rockTiers(this.reach, planet.type === 'barren');
     const token = ++this.token;
     if (!directory()) return;
+    const natural = this.startBlocks();
     withinLanding(manifest(), 950).then(lib => {
       if (token !== this.token || this.planet !== planet) return;
-      this.beginScans(lib ?? { rocks: {} }, (library, id) => withinLanding(loadRock(library, id), 2200));
+      this.beginScans(lib ?? { rocks: {} }, (library, id) => withinLanding(loadRock(library, id), 2200), natural);
     });
   }
 
-  async beginScans(lib, load) {
+  // Generate the local stone in parallel with manifest I/O. Never make
+  // placement depend on which source wins the race.
+  startBlocks() {
+    const { crust } = this.planet;
+    const bedded = this.set === SANDSTONE || (this.set !== VOLCANIC && !crust?.molten
+      && crust?.sediment > .42 && crust?.resistant < .7);
+    return exposures(this.planet, bedded).map(entry => {
+      const block = rockInfo(entry.id, entry);
+      this.pendingScans++;
+      this.blocks.enqueue(block, bedded);
+      return block;
+    });
+  }
+
+  async beginScans(lib, load, natural = []) {
     const { token, planet, set } = this;
     const ids = rockIds(set);
+    const bedded = natural[0]?.bedded ?? set === SANDSTONE;
+    const byId = new Map(natural.map(block => [block.id, block]));
     // Older asset sites only published file and role. Keep those playable
     // while the game and asset site update independently. Reuse the same
     // cached promises, and don't mutate a shared manifest on a failed load.
@@ -232,7 +250,6 @@ export class RockField {
     // The manifest and the GLB come from the same export. Fix the role
     // arrays before decoding, so slow or unavailable assets cannot move
     // other stones or change the ground beneath the player's feet.
-    const byId = new Map();
     for (const id of ids) {
       const prototype = localRock(id);
       const entry = entries[id]?.size && entries[id].mean ? entries[id] : prototype;
@@ -243,8 +260,11 @@ export class RockField {
       const deliver = scan => {
         if (token !== this.token) return;
         if (scan) this.decoded.push(Object.assign(asset, scan));
-        else if (prototype) this.decoded.push(Object.assign(asset, { procedural: true }));
-        else this.pendingScans--;
+        else if (prototype) this.blocks.enqueue(asset, bedded);
+        else {
+          this.pendingScans--;
+          if (!this.pendingScans) this.blocks.close();
+        }
       };
       if (entry === prototype) deliver(null);
       else load(lib, id).then(deliver, () => deliver(null));
@@ -254,6 +274,7 @@ export class RockField {
     for (const role of ROLES) {
       this.roles[role] = (set[role] || []).map((id) => byId.get(id)).filter(Boolean);
     }
+    for (const asset of natural) this.roles[asset.role].push(asset);
     if (!this.roles.shore.length) this.roles.shore = this.roles.boulder;
     if (!this.roles.woodStone.length) this.roles.woodStone = this.roles.stone;
     if (!this.roles.shoreStone.length) this.roles.shoreStone = this.roles.stone;
@@ -314,7 +335,7 @@ export class RockField {
   publishRock(asset) {
     const planet = this.planet;
     if (asset.procedural) {
-      Object.assign(asset, buildPrototype(asset, this.set === SANDSTONE));
+      Object.assign(asset, buildPrototype(asset));
       webgpuPort('standard-material')?.(asset.material, true);
     }
     asset.meshes = asset.geometries.map((geometry, level) => {
@@ -341,6 +362,7 @@ export class RockField {
     });
     this.assets.push(asset);
     this.pendingScans--;
+    if (!this.pendingScans) this.blocks.close();
     this.wetAssets = null;
     this.dirty = true;
   }
@@ -349,10 +371,11 @@ export class RockField {
     this.setWetness(0);
     this.token++;
     this.stopWorker();
+    this.blocks.close();
     for (const asset of this.assets) {
       if (!asset.procedural) continue;
       for (const geometry of asset.geometries) geometry.dispose();
-      asset.material.dispose();
+      disposeRockMaterial(asset.material);
     }
     for (const mesh of this.meshes) {
       mesh.parent?.remove(mesh);
