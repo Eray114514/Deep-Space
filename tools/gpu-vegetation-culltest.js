@@ -9,7 +9,7 @@ const browser = await launchWebGPUHardwareBrowser();
 try {
   const page = await browser.newPage();
   await page.route('**/cull-fixture', route => route.fulfill({ contentType: 'text/html',
-    body: '<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/webgpu":"/vendor/three.webgpu.js"}}</script>' }));
+    body: '<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/webgpu":"/vendor/three.webgpu.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>' }));
   await page.goto(`http://127.0.0.1:${port}/cull-fixture`);
   const result = await page.evaluate(async () => {
     const { vegetationCull } = await import('/src/webgpu/world/vegetation-cull-wgsl.js');
@@ -53,7 +53,9 @@ try {
       make(new Float32Array(3),storage),args,make(data,output)];
     const depth=device.createTexture({size:[64,64],format:'depth32float',
       usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
+    const cloud = new OcclusionDepth(device, 'cloud', 1);
     const hzb=new OcclusionDepth(device,'vegetation');
+    if (cloud.pipelines[0] !== hzb.pipelines[0]) throw Error('Repeated depth reduction pipeline');
     const counts=[];
     let scan;
     for (const [clear,shift,occlude,understory] of [[0.6,0,1],[0,0,1],[0.6,-3,0],[0.6,0,1,true]]) {
@@ -74,7 +76,9 @@ try {
       enc.beginRenderPass({colorAttachments:[],depthStencilAttachment:{view:depth.createView(),
         depthClearValue:clear,depthLoadOp:'clear',depthStoreOp:'store'}}).end();
       const entries=buffers.map((buffer,binding)=>({binding,resource:{buffer}}));
+      cloud.build(enc, depth);
       entries.push({binding:9,resource:hzb.build(enc,depth)});
+      if (cloud.texture === hzb.texture || cloud.texture.mipLevelCount !== 1) throw Error('Shared depth images');
       const pass=enc.beginComputePass();
       pass.setPipeline(pipeline);
       pass.setBindGroup(0,device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries}));
@@ -87,6 +91,7 @@ try {
         enc.copyBufferToBuffer(buffers[8],0,read,80,64);
       }
       device.queue.submit([enc.finish()]);
+      cloud.dispose();
       await read.mapAsync(GPUMapMode.READ);
       const mapped = read.getMappedRange();
       counts.push(new Uint32Array(mapped)[0]);

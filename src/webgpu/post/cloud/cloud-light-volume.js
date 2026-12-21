@@ -194,6 +194,7 @@ export class CloudLightVolume {
     this.center = new THREE.Vector3();
     this.targets = [];
     this.passes = [];
+    this.nextPipeline = 0;
     const stage = (label, code, layout, textures) => {
       const target = new THREE.RenderTarget(width, height, { depthBuffer: false });
       target.texture.name = label;
@@ -217,11 +218,19 @@ export class CloudLightVolume {
     // Refresh from this frame's weather and sun. Snapping to a cell
     // preserves all overlapping probes as the camera moves.
     if (dark || r > u.uShellTop.value + range || r < u.uShellBase.value - range) {
+      // Start one immutable pipeline per approach frame. Don't allocate
+      // grid textures in orbit or wait for compilation on a camera cut.
+      // WgslPass keeps the synchronous first draw as a fallback.
+      if (!dark && r > u.uShellTop.value + range && r < u.uShellTop.value + range + 80000
+          && this.nextPipeline < this.passes.length) {
+        this.passes[this.nextPipeline++].prewarmAsync('rgba8unorm').catch(() => {});
+      }
       u.uLightOrigin.value.setScalar(0);
       u.tCloudLight.value = null;
       u.tCloudField.value = null;
       return;
     }
+    this.nextPipeline = this.passes.length;
     const center = this.center.copy(eye).applyMatrix3(u.uCloudMat.value).divideScalar(step).round().multiplyScalar(step);
     u.uLightOrigin.value.set(center.x, center.y, center.z, step);
     for (let i = 0; i < this.passes.length; i++) this.passes[i].render(this.targets[i], { encoder });
