@@ -1,11 +1,13 @@
-// Body-local impact survey. Usage: node tools/impact-shots.js [dir] [webgpu|webgl] [native|quality] [filter]
+// Body-local impact survey. Usage: node tools/impact-shots.js [dir] [webgpu|webgl] [native|quality] [filter] [--cycles [--residency]]
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { startServer } from './server.js';
 import { launchHardwareBrowser, launchWebGPUHardwareBrowser } from './browser.js';
 
-const [out = 'test-results/impact', renderer = 'webgpu', fsr = 'native', filter = ''] = process.argv.slice(2);
+const [out = 'test-results/impact', renderer = 'webgpu', fsr = 'native', filter = ''] = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const cycles = process.argv.includes('--cycles');
+const residency = process.argv.includes('--residency');
+if (residency) assert.ok(cycles, '--residency requires --cycles');
 const survey = cycles || process.argv.includes('--survey');
 if (survey) assert.equal(renderer, 'webgpu', 'The walk probe requires the WebGPU frame pacer');
 const selection = process.argv.find(arg => arg.startsWith('--selection='))?.slice(12);
@@ -29,31 +31,154 @@ if (selection) {
     sites.push([id, ...key.split('/'), [.289237702, .533059081, .795103495]]);
   }
 }
+const lastVisit = new Map();
+async function measureResidency(page, cdp, key, info) {
+  const settled = await page.evaluate(() => window.readResidency());
+  await page.waitForTimeout(10000);
+  const cooled = await page.evaluate(async () => {
+    await NMS._pipeline.world.device.queue.onSubmittedWorkDone();
+    return window.readResidency();
+  });
+  // Collect only after the normal cooldown read. GC is diagnostic and
+  // can perturb a subsequent frame, so keep it outside the timing probes.
+  await cdp.send('HeapProfiler.collectGarbage');
+  const afterGC = await page.evaluate(() => window.readResidency(true));
+  const id = info.starId + '/' + info.bodyId;
+  const prior = lastVisit.get(id);
+  lastVisit.set(id, { key, afterGC });
+  const metrics = ['net', 'live', 'collected', 'free', 'tile', 'history', 'sharedIndex', 'scene', 'other'];
+  const delta = prior && Object.fromEntries(metrics.map(k => [k, afterGC[k] - prior.afterGC[k]]));
+  const mib = value => +(value / 1048576).toFixed(2);
+  console.log(key, 'MiB after GC', Object.fromEntries(metrics.map(k => [k, mib(afterGC[k])])),
+    'live before/after cooldown', mib(settled.live), mib(cooled.live));
+  let changes;
+  if (prior) {
+    const groups = new Map(prior.afterGC.groups.map(g => [g.key, g]));
+    changes = afterGC.groups.map(g => {
+      const old = groups.get(g.key);
+      const diff = k => (g[k] - (old?.[k] ?? 0)) * g.size;
+      return { key: g.key, net: diff('created') - diff('destroyed'), live: diff('live'),
+        collected: diff('collected'), free: diff('free'), active: diff('tile') + diff('history'),
+        scene: diff('scene'), other: diff('other'), example: g.example };
+    }).filter(g => g.net || g.live || g.free || g.active || g.other || g.scene)
+      .sort((a, b) => Math.max(Math.abs(b.net), Math.abs(b.live)) - Math.max(Math.abs(a.net), Math.abs(a.live)));
+    console.log('change in bytes from', prior.key);
+    console.table(changes.slice(0, 8));
+  }
+  return { settled, cooled, afterGC, from: prior?.key, delta, changes };
+}
 await mkdir(out, { recursive: true });
 const { server, port } = await startServer(0);
 let browser;
 try {
   browser = await (renderer === 'webgpu' ? launchWebGPUHardwareBrowser() : launchHardwareBrowser());
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
-  if (survey) await page.addInitScript(() => {
+  const cdp = residency && await page.context().newCDPSession(page);
+  if (survey) await page.addInitScript(track => {
     // Count requested buffer storage minus explicit destroys. Excludes texture
     // storage and driver/GC reclamation. This is not a VRAM usage counter.
     const bytes = new WeakMap();
     const memory = window.surveyMemory = { buffers: 0, peak: 0 };
+    const groups = new Map(), pending = new Set(), records = new WeakMap();
     const create = GPUDevice.prototype.createBuffer, destroy = GPUBuffer.prototype.destroy;
     GPUDevice.prototype.createBuffer = function(desc) {
       const buffer = create.call(this, desc);
       bytes.set(buffer, buffer.size);
       memory.buffers += buffer.size;
       memory.peak = Math.max(memory.peak, memory.buffers);
+      if (track) {
+        const { label, size, usage } = buffer;
+        const key = usage + '/' + size + '/' + label;
+        let group = groups.get(key);
+        if (!group) {
+          // One stack per distinct descriptor. Repeated terrain uploads and
+          // per-material allocations do not pay for a fresh trace.
+          const site = new Error().stack.split('\n').slice(2, 6).map(line =>
+            line.trim().replace(/https?:\/\/[^/]+\//g, '')).join(' <- ');
+          group = { key, label, size, usage, site, created: 0, destroyed: 0, collected: 0 };
+          groups.set(key, group);
+        }
+        group.created++;
+        const entry = { group, ref: new WeakRef(buffer) };
+        records.set(buffer, entry);
+        pending.add(entry);
+      }
       return buffer;
     };
     GPUBuffer.prototype.destroy = function() {
       memory.buffers -= bytes.get(this) ?? 0;
       bytes.delete(this);
+      const entry = track && records.get(this);
+      if (entry && pending.delete(entry)) entry.group.destroyed++;
       return destroy.call(this);
     };
-  });
+    if (!track) return;
+    // Keep no strong references to GPU handles between measurements. The
+    // difference between net and live is JS wrappers lost without destroy.
+    window.readResidency = (details = false) => {
+      const { world, framePacer } = NMS._pipeline;
+      const streams = world.streamBuffers;
+      const owners = new Map();
+      for (const bucket of streams.free.values()) for (const b of bucket) owners.set(b, 'free');
+      let tiles = 0;
+      for (const ref of streams.geometries.sources) {
+        const tile = streams.tiles.get(ref.deref());
+        if (!tile) continue;
+        tiles++;
+        for (const source of tile.attributes) {
+          const b = streams.vertices.get(source)?.buffer;
+          if (b) owners.set(b, 'tile');
+        }
+        for (const b of tile.snapshots) owners.set(b, 'history');
+      }
+      for (const index of world.gridIndices) {
+        const b = world.buffers.get(index)?.buffer;
+        if (b) owners.set(b, 'sharedIndex');
+      }
+      // Resolve unlabelled non-grid attributes to an example mesh while it
+      // still belongs to this scene. Store only strings in the report.
+      NMS._internals.scene.traverse(mesh => {
+        const geometry = mesh.geometry;
+        if (!geometry || geometry.isStreamedGrid) return;
+        for (const a of [...Object.values(geometry.attributes), geometry.index, mesh.instanceMatrix, mesh.instanceColor]) {
+          if (!a) continue;
+          const b = world.buffers.get(a.data || a)?.buffer;
+          if (!b || owners.has(b)) continue;
+          owners.set(b, 'scene');
+          const g = records.get(b)?.group;
+          if (g) g.example ??= mesh.name || mesh.parent?.name || mesh.material?.name || geometry.type;
+        }
+      });
+      const amounts = { created: 0, destroyed: 0, collected: 0, live: 0, free: 0, tile: 0, history: 0,
+        sharedIndex: 0, scene: 0, other: 0 };
+      for (const g of groups.values()) {
+        g.free = g.tile = g.history = g.sharedIndex = g.scene = g.other = 0;
+      }
+      for (const entry of pending) {
+        const b = entry.ref.deref();
+        if (b) entry.group[owners.get(b) ?? 'other']++;
+        else {
+          entry.group.collected++;
+          pending.delete(entry);
+        }
+      }
+      for (const g of groups.values()) {
+        g.live = g.created - g.destroyed - g.collected;
+        for (const k in amounts) amounts[k] += g[k] * g.size;
+      }
+      const { pages, ...geometry } = NMS.geometryPageStats();
+      const stats = NMS.stats();
+      return {
+        ms: performance.now(), frame: stats.frame, completed: framePacer.completed,
+        idle: NMS.idle(), pending: stats.terrainPending, alt: stats.alt, chunks: stats.chunks,
+        net: memory.buffers, ...amounts,
+        pool: { bytes: streams.bytes, budget: streams.budget, tiles, coldTiles: streams.coldTiles,
+          retiredBytes: streams.retiredBytes, reused: streams.reused, gridIndices: world.gridIndices.size },
+        programs: world.programs.size, objects: world.objectBatches.length, pairs: world.pairBatches.length,
+        geometry: { ...geometry, pages: pages.length }, groups: details ? [...groups.values()] : undefined,
+      };
+    };
+  }, residency);
   const errors = [], report = [];
   page.on('pageerror', e => { console.error(e.message); errors.push(e.message); });
   page.on('console', m => {
@@ -69,6 +194,7 @@ try {
   const boot = await page.evaluate(() => ({
     msToGate: performance.now(), gpu: NMS.stats().gpu, memory: window.surveyMemory,
     viewport: [innerWidth, innerHeight], browser: navigator.userAgent,
+    residency: window.readResidency?.(),
   }));
   let previous;
   for (const site of sites) {
@@ -150,6 +276,7 @@ try {
       stats.probeMs = { settle: waited - aimed, retireAndRead: capture - waited, screenshot: performance.now() - capture };
       assert.ok(!previous?.equals(current), 'Renderer did not present a new view');
       previous = current;
+      if (residency) stats.residency = await measureResidency(page, cdp, key, info);
       if (survey && name === 'ground') {
         await page.keyboard.down('KeyW');
         stats.walk = await page.evaluate(async () => {
@@ -171,6 +298,16 @@ try {
         assert.ok(stats.walk.metres > 1, 'Walk fixture did not move');
       }
       await writeFile(out + '/report.json', JSON.stringify({ renderer, fsr, boot, report, errors }, null, 2));
+      if (residency) {
+        const { settled, cooled, afterGC } = stats.residency;
+        assert.ok(cooled.completed > settled.completed, 'No frame retired during cooldown');
+        assert.ok(Math.abs(cooled.alt - settled.alt) < 1, 'Camera drifted during cooldown');
+        for (const r of [settled, cooled, afterGC]) {
+          assert.equal(r.net, r.live + r.collected);
+          assert.equal(r.free, r.pool.bytes);
+          assert.ok(r.free <= r.pool.budget);
+        }
+      }
       assert.deepEqual(errors, []);
     }
   }
