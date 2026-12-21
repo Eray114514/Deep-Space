@@ -19,7 +19,7 @@ import { applySystemBodyTuning, getGalaxyConfig } from './world-config.js';
 import { lightFadeEnd, DISK_FADE_WIDTH, LIGHT_FADE_WIDTH, inBodyEncounter } from './universe-scale.js';
 import { adaptedStellarRgb, buildStellarLightField, moveStellarLightField, referenceStellarTemperature } from './stellar-radiometry.js';
 import { SpaceRadiance } from './space-radiance.js';
-import { GalacticSky } from './galactic-sky.js';
+import { GalacticSky, skyTransmission } from './galactic-sky.js';
 import { buildStarflowGeometry, makeStarflowBackdropMaterial, makeStarflowStarMaterial } from './starflow.js';
 import { webgpuPort } from './webgpu/registry.js';
 
@@ -509,6 +509,26 @@ export class Universe {
     if (this.backdropMaterial) this.backdropMaterial.uniforms.uDim.value = f;
     this.spaceRadiance?.setDimming(f);
     this._starDim = f;
+  }
+
+  borrowArrivalSky(camera, origin, system) {
+    const view = this.galacticSky?.preview(system.star);
+    if (!view) return null;
+    const radiance = this.spaceRadiance;
+    const dim = radiance.material.uniforms.uDim.value;
+    const stars = this.backdropMesh.geometry;
+    const visible = this.nebulas.visible;
+    const gain = skyTransmission(camera, origin, system);
+    radiance.bindSkyView(view);
+    radiance.setDimming(1 - gain);
+    this.backdropMesh.geometry = view.stars;
+    this.nebulas.visible = false;
+    return () => {
+      radiance.bindSkyView(this.skyView);
+      radiance.setDimming(dim);
+      this.backdropMesh.geometry = stars;
+      this.nebulas.visible = visible;
+    };
   }
 
   // Resolve the panorama and the point field together, after the final

@@ -187,7 +187,9 @@ for (const failSetup of [false, true]) test(() => {
   const far = { starViews: [star], planets: [planet], compactObjects: [{ group: extra }], artificialSites: [{ parentBody: null, group: targetOrphan }] };
   target.visible = false;extra.visible = true;star.light.visible = false;targetOrphan.visible = false;
   const fog = {}, stars = group(), error = new Error('far medium bind');stars.position.set(1, 2, 3);
-  const context = { THREE, scene: { fog }, universe: { nearStarsMesh: stars, backdropMesh: null,
+  let skyBorrowed = false;
+  const context = { THREE, scene: { fog }, portalView: { camera: {} }, universe: { nearStarsMesh: stars, backdropMesh: null,
+    borrowArrivalSky() { skyBorrowed = true; return () => { skyBorrowed = false; }; },
     system: { starViews: [], planets: [{ group: source }], compactObjects: [], artificialSites: [{ parentBody: null, group: sourceOrphan }] }, fadingSystem: null },
     ship: { group: group() }, weapons: {}, sunShadow: group(), headlamp: group(), skyDome: { mesh: group() }, hemi: group(), ambient: group(), scatter: { meshes: {} },
     riftPortalAmbient: group(), riftRoute: { arrived: false }, riftFarBodyId: 'far-body', atmospherePass: { activePlanet: null } };
@@ -196,11 +198,12 @@ for (const failSetup of [false, true]) test(() => {
   const before = [source, target, extra, sourceOrphan, targetOrphan, star.group, star.light, context.riftPortalAmbient, context.ship.group]
     .map(object => ({ object, visible: object.visible }));
   const setup = load('setupRiftFarScene', context);
-  const pipeline = { setActiveAtmosphere() { assert.equal(sourceOrphan.visible, false);assert.equal(target.visible, true);
+  const pipeline = { setActiveAtmosphere() { assert.ok(skyBorrowed);assert.equal(sourceOrphan.visible, false);assert.equal(target.visible, true);
     assert.equal(extra.visible, false);assert.equal(context.scene.fog, null);if (failSetup) throw error; } };
   if (failSetup) assert.equal(captured(() => setup(pipeline, far, new THREE.Vector3(9, 9, 9), planet)), error);
   else setup(pipeline, far, new THREE.Vector3(9, 9, 9), planet)();
   for (const row of before) assert.equal(row.object.visible, row.visible);
   assert.equal(context.scene.fog, fog);assert.deepEqual(stars.position.toArray(), [1, 2, 3]);
+  assert.equal(skyBorrowed, false);
 });
 console.log(JSON.stringify({ passed: true, cases: passed, scope: 'Actual main/auxiliary CPU contracts; no native GPU, image or performance claim' }));

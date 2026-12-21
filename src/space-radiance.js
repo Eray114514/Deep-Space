@@ -149,13 +149,13 @@ export function generateSpaceRadianceData(seed, width = 512, height = Math.round
   };
 }
 
-function toHalfTexture(generated, scale = 1, floorAdd = 0) {
+function toHalfTexture(generated, scale = 1, floorAdd = 0, keepAlpha = false) {
   const half = new Uint16Array(generated.data.length);
   for (let i = 0; i < half.length; i += 4) {
     half[i] = THREE.DataUtils.toHalfFloat(generated.data[i] * scale + floorAdd * 0.8);
     half[i + 1] = THREE.DataUtils.toHalfFloat(generated.data[i + 1] * scale + floorAdd * 0.95);
     half[i + 2] = THREE.DataUtils.toHalfFloat(generated.data[i + 2] * scale + floorAdd * 1.25);
-    half[i + 3] = THREE.DataUtils.toHalfFloat(1);
+    half[i + 3] = THREE.DataUtils.toHalfFloat(keepAlpha ? generated.data[i + 3] : 1);
   }
   const texture = new THREE.DataTexture(
     half, generated.width, generated.height, THREE.RGBAFormat, THREE.HalfFloatType,
@@ -276,21 +276,21 @@ export class SpaceRadiance {
   }
 
   setSkyView(view) {
-    const u = this.material.uniforms;
     this.view = view;
+    this.bindSkyView(view);
+  }
+
+  bindSkyView(view) {
+    const u = this.material.uniforms;
     u.uSkyMode.value = view?.light ? 2 : view ? 1 : 0;
     u.uMap.value = view?.map || this.texture;
-    if (view?.light) {
-      const { data, width, height, phase, halo } = view.light;
-      this.columns ||= toHalfTexture(view.light);
-      const image = this.columns.image;
-      for (let i = 0; i < width * height * 4; i++) image.data[i] = THREE.DataUtils.toHalfFloat(data[i]);
-      this.columns.needsUpdate = true;
-      u.uLight.value = this.columns;
-      u.uCap.value = view.cap;
-      u.uPhase.value = phase;
-      u.uHalo.value = halo;
-    }
+    // Both skies can be encoded in one frame. Each owns a distinct light
+    // field until its stars retire. Alpha carries the latitude correction.
+    if (view?.light) view.columns ||= toHalfTexture(view.light, 1, 0, true);
+    u.uLight.value = view?.columns || this.texture;
+    u.uCap.value = view?.cap || this.texture;
+    u.uPhase.value = view?.light?.phase ?? 0;
+    u.uHalo.value = view?.light?.halo ?? 0;
   }
 
   // Generate at most one probe per arrival in the admitted preparation
@@ -344,7 +344,6 @@ export class SpaceRadiance {
     this.homeTarget?.dispose();
     this.discTarget?.dispose();
     this.retiredDiscTarget?.dispose();
-    this.columns?.dispose();
     this.environmentTarget.dispose();
   }
 }
