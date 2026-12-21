@@ -8994,8 +8994,9 @@ function updateFrame(rafTs) {
       sunCascades.blend = shadowBlend;
       const elevation = _v.copy(nav.pos).sub(nearest.posUniv).normalize().dot(sunDirCam);
       sunCascades.treeReach = 45 / Math.max(0.025, elevation);
-      sunCascades.terrainWeight = Math.max(1 - smoothstep(0.30, 0.52, elevation),
-        smoothstep(750, 1800, shadowClearance)) * smoothstep(-0.02, 0.075, elevation);
+      // Mountains cast all day. A cliff steeper than the sun is high has a
+      // dark side at noon too, seen from the valley as much as from the air.
+      sunCascades.terrainWeight = smoothstep(-0.02, 0.075, elevation);
     }
     if (FARFLORA && farFlora.planet === nearest) farFlora.setShadowRadius(activeShadowRadius);
     sysLight.intensity *= 1 - shadowBlend;
