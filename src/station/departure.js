@@ -3,6 +3,7 @@ import { DRIVE } from '../flight-drive.js';
 import { PACE, movementIntent, stepDistance } from '../locomotion.js';
 import { GEAR_GROUND_Y } from '../ship-landing.js';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from '../halcyon/ship/ships/halcyon.js';
+import { berthUniforms } from '../halcyon/ship/exterior-light.js';
 
 const { clamp, smootherstep, damp } = THREE.MathUtils;
 const ahead = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI);
@@ -340,6 +341,14 @@ export class Departure {
     const inside=1-smootherstep(port.padZ,-36,38);
     if (!inside) return;
     berthQuaternion(port,frame);
+    // Keep reflections fixed in the station while the eye walks, the ship
+    // lifts and the flight camera orbits. Render positions are relative to nav.
+    const b=berthUniforms, components=ship.radiance?.components;
+    b.uBerthLight.value.set(inside,Number(components?.indirect!==false),Number(components?.reflections!==false));
+    b.uBerthUp.value.set(0,1,0).applyQuaternion(frame);
+    b.uBerthOut.value.set(0,0,1).applyQuaternion(frame);
+    worldToBerth(port,this.nav.pos,b.uBerthOrigin.value).y-=this.bay.sill;
+    b.uBerthPad.value.set(port.padZ,port.lift,port.aperture);
     // Replace sunlight on the hull under cover. Keep the existing light
     // slots and the same ship shadow pass throughout the hand-off.
     const spot=(light,[x,y,z,power,r,g,b])=>{

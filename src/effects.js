@@ -26,7 +26,7 @@ const SKY_SUNSET_TINT = new THREE.Color(1.35, 0.22, 0.035);
 // Orbital planetshine on the hull's paint: gain over the frame's planetShine
 // term, and the ceiling a snowball world's glare levels off at.
 const PLANET_FILL_GAIN = 36;
-const PLANET_FILL_CAP = 4.5;
+const PLANET_FILL_CAP = 3.3;
 const COCKPIT_FILL = 2.4;
 // How far the lowered ramp's baked light rises under a full daytime sky.
 const RAMP_DAYLIGHT = 7;
@@ -495,6 +495,8 @@ export class Ship {
    * midnight, desert, ice, and orbital space all match the world layer.
    */
   updateAmbient(environment, up, proximity = 0, lightingFrame = null) {
+    // Departure.illuminate opts back in only while a berth covers the hull.
+    shipAmbient.uBerthLight.value.x = 0;
     const sky = shipAmbient.uShipHemiSky.value, ground = shipAmbient.uShipHemiGround.value;
     const winSky = shipAmbient.uShipWinSky.value;
     const planetCol = shipAmbient.uShipPlanetColor.value;
@@ -549,9 +551,9 @@ export class Ship {
       const lift = shineLuma > 1e-5
         ? parkedScale * PLANET_FILL_CAP * (1 - Math.exp(-shineLuma * PLANET_FILL_GAIN / PLANET_FILL_CAP)) / shineLuma : 0;
       planetFill.setRGB(
-        planetCol.r + (shine.r + shineLuma) * 0.5 * lift,
-        planetCol.g + (shine.g + shineLuma) * 0.5 * lift,
-        planetCol.b + (shine.b + shineLuma) * 0.5 * lift,
+        planetCol.r + (shine.r * 0.3 + shineLuma * 0.7) * lift,
+        planetCol.g + (shine.g * 0.3 + shineLuma * 0.7) * lift,
+        planetCol.b + (shine.b * 0.3 + shineLuma * 0.7) * lift,
       );
       // Direct solar/star radiance entering the canopy glass
       const sunGain = Math.min(2.4, lightingFrame.keyIntensity * (air > 0.05 ? 0.52 : 0.42));

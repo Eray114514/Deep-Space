@@ -10,7 +10,7 @@ from .expedition_fitout import pitch
 
 
 from .surfacing import metric_uv
-from . import flight_sidewall
+from . import flight_sidewall, stairwell
 
 
 def print_plate(k, center, right, up, width, height, vmin, vmax, artwork='survey-plates.png', key='survey-print'):
@@ -311,25 +311,21 @@ def stair_landing(k):
     from .cockpit_shell import bulkhead_outline
     outline=bulkhead_outline(z)
     bulkhead(k,'cockpit-pressure-bulkhead',z,.16,outline,
-             portal_poly(1.055,.96,3.51,.18),'panelGrey','panelWhite','trim')
-    portal_frame(k,z,1.055,1.035,3.51,.19,'metalDark',chamfer=.18,t=.080)
+             portal_poly(1.055,.96,3.51,.18),'panelGrey','panelWhite','habFrame')
+    portal_frame(k,z,1.055,1.035,3.51,.19,'habFrame',chamfer=.18,t=.080)
     # Seal the forward habitation bulkhead at z=-3.08 all the way into the outer hull skin (|x| up to 4.18)
     # so looking forward from the desk or berth never exposes any black gap beside the window frame.
     for s in (-1,1):
         k.box('panelDark',(2.42,3.04,.16),(s*2.29,1.52,-3.08),bevel=.014)      # lined on the habitation side (habitation.py)
         k.box('metalDark',(3.12,.12,.18),(s*2.64,.06,-3.08),bevel=.008)
     for s in (-1,1):
-        k.box('panelDark',(.92,1.35,.10),(s*1.76,2.19,z-.128),bevel=.026)
-        k.box('panelGrey',(.81,1.22,.055),(s*1.76,2.19,z-.207),bevel=.018)
-        for i in range(7):
-            k.box('metalDark',(.47,.026,.020),(s*1.76,2.38+i*.054,z-.244),bevel=.006)
+        stairwell.flight_bulkhead(k, s)
         # Stairwell cheeks carry full-height structural ribs terminating cleanly in the sloped headliner.
         cheek=k.quads('habPanel',[[(s*1.10,-.03,-4.80),(s*1.10,3.53,-4.80),
                                    (s*1.10,2.98,-3.01),(s*1.10,-.03,-3.01)]],
                       toward=(0,2,-3.85),name='stairwell-cheek')
         refine(cheek,max_edge=.11,passes=6)
         box_uv(cheek)
-        k.tube('habFrame',[(s*1.07,3.48,-4.82),(s*1.07,2.92,-3.02)],.040,12)
     liner=k.quads('habHeadliner',[[(-1.11,3.53,-4.81),(1.11,3.53,-4.81),
                                    (1.11,2.98,-2.98),(-1.11,2.98,-2.98)]],
                   toward=(0,2,-3.89),name='stair-headliner')
