@@ -342,7 +342,9 @@ export class Planet extends TerrainHeightField {
     if (this.canyonAmp) this.drainage = buildDrainage(this);
     if (this.tuning.alpineSurvey && this.seed === region.seed && this.R >= 1200000) {
       this.reliefChart = { ...region, delta: new Int8Array(decodeChart(displacement).buffer) };
-      if (this.R > 1200000) this.attachSurveyFrame(1200000);
+      // Even at 1:1 the surveyed catchment excludes the global crust
+      // deformation. The same source bed drives the estuary and workers.
+      this.attachSurveyFrame(1200000);
       this.reliefLight = new THREE.DataTexture(decodeChart(illumination), region.size, region.size);
       this.reliefLight.name = 'alpine elevation, sky obstruction and runoff';
       this.reliefLight.minFilter = this.reliefLight.magFilter = THREE.LinearFilter;

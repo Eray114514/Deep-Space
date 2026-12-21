@@ -6,7 +6,6 @@ import { writeFileSync } from 'node:fs';
 import { Planet } from '../src/planet.js';
 import { smoothstep, clamp } from '../src/noise.js';
 import { canonicalHomeBody } from './canonical-planet-fixture.js';
-import { regionalHeight } from '../src/regional-relief.js';
 
 const size = 224, step = 144, count = size * size;
 const centre = (size - 1) / 2;
@@ -88,8 +87,13 @@ export function survey(chart, x, y, out = new Vector3()) {
 
 export function bakeRelief() {
   const { spec, tuning } = canonicalHomeBody();
-  // Erosion was surveyed in the source sphere, before runtime projection.
-  const p = new Planet({ ...spec, radius: spec.seedRadius, tuning: { ...tuning, alpineSurvey: false }, posUniv: new Vector3(), deferRoots: true });
+  // The displacement and transport field were authored on the pre-crust
+  // source sphere (fa00358a). Keep its formation inputs independent of
+  // later climate revisions so rebaking light cannot move the valley.
+  const formation = { tectonicActivity: .9834, impactRate: .5901, volcanicActivity: .8875,
+    waterInventory: .395, erosion: .4955 };
+  const p = new Planet({ ...spec, formation, radius: spec.seedRadius,
+    tuning: { ...tuning, alpineSurvey: false }, posUniv: new Vector3(), deferRoots: true });
   const up = new Vector3(0.69824,-0.20584,0.68562).normalize();
   const u = new Vector3(-up.z, 0, up.x).normalize(), v = up.clone().cross(u);
   const scale = p.R / step, datum = Math.max(p.landDatum, p.seaLevel);
@@ -237,8 +241,17 @@ export function bakeRelief() {
   for (let i = 0; i < count; i++) {
     delta[i*2] = clamp(Math.round(mask[i]*broad[i]/4),-127,127);
     delta[i*2+1] = clamp(Math.round((mask[i]*diff[i]-delta[i*2]*4)/2),-127,127);
-    bed[i] = regionalHeight(chart,survey(chart,i%size,Math.floor(i/size),dir),raw[i],p.fullMaxFreq);
   }
+  // The shadow horizon must follow the actual terrain under the survey.
+  // Evaluate the newly solved displacements, never last bake's bytes.
+  const live = new Planet({ ...spec, tuning, posUniv: new Vector3(), deferRoots: true });
+  const source = live.surveyFrame.field;
+  source.reliefChart = chart;
+  for (let i = 0; i < count; i++) {
+    bed[i] = source.baseHeight(survey(chart,i%size,Math.floor(i/size),dir), scale * .65);
+  }
+  live.dispose();
+  p.dispose();
   // RG encodes elevation in metres, B blocked sky, A relative contributing area.
   const light = new Uint8ClampedArray(count*4);
   for (let i = 0; i < count; i++) {

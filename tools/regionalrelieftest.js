@@ -19,7 +19,7 @@ const chart = home.reliefChart;
 const centre = (chart.size - 1) / 2;
 const worker = TerrainHeightField.fromSnapshot(home.createGridSnapshot());
 const base = TerrainHeightField.fromSnapshot(home.createTerrainSnapshot());
-base.reliefChart = null;
+base.surveyFrame.field.reliefChart = null;
 assert.notEqual(worker.reliefChart.delta.buffer, chart.delta.buffer);
 const light = home.reliefLight.image.data;
 assert.equal(light.length, chart.size**2 * 4);
