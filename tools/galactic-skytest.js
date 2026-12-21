@@ -135,6 +135,7 @@ assert.equal(universe.backdropMesh.geometry, universe.catalogBackdrop);
 maps.get('dust').userData.ready = true;
 draw();
 assert.equal(universe.backdropMesh.geometry, universe.catalogBackdrop);
+assert.equal(sky.preview(catalog.records[312]), null);
 maps.get('cap').userData.ready = true;
 for (const star of [catalog.records[312], catalog.records[1012], blackHoleSystem, home]) {
   universe.system.star = star;
@@ -146,7 +147,40 @@ for (const star of [catalog.records[312], catalog.records[1012], blackHoleSystem
   assert.equal(!!sky.active.light, star !== home);
   assert.equal(universe.spaceRadiance.dim, .875);
 }
+// A portal borrows the destination's geometry and light field for its draw
+// without consuming the route, changing the main probe or uploading it twice.
+const uniforms = Object.fromEntries(['uMap', 'uDim', 'uSkyMode', 'uLight', 'uCap', 'uPhase', 'uHalo']
+  .map(name => [name, { value: null }]));
+const radiance = universe.spaceRadiance = Object.assign(Object.create(SpaceRadiance.prototype),
+  { texture: new THREE.Texture(), material: { uniforms } });
+const source = sky.active;
+radiance.setSkyView(source);
+radiance.setDimming(.75);
+const target = { star: catalog.records[312], planets: [], starViews: [] };
+sky.prepare(target.star);
+const incoming = sky.incoming;
+const restore = universe.borrowArrivalSky(camera, origin, target);
+assert.equal(universe.backdropMesh.geometry, incoming.stars);
+assert.equal(uniforms.uLight.value, incoming.columns);
+assert.equal(uniforms.uDim.value, 0);
+assert.equal(radiance.view, source);
+assert.equal(sky.active, source);
+assert.equal(sky.incoming, incoming);
+restore();
+assert.equal(universe.backdropMesh.geometry, source.stars);
+assert.equal(uniforms.uMap.value, source.map);
+assert.equal(uniforms.uLight.value, radiance.texture);
+assert.equal(uniforms.uDim.value, .75);
+const columns = incoming.columns, version = columns.version;
+let retirements = 0;
+columns.addEventListener('dispose', () => retirements++);
+universe.borrowArrivalSky(camera, origin, target)();
+assert.equal(incoming.columns, columns);
+assert.equal(columns.version, version);
+assert.equal(sky.select(target.star), incoming);
+assert.equal(retirements, 0);
 sky.dispose();
+assert.equal(retirements, 1);
 const shared = new THREE.Texture(), local = new THREE.Texture(), next = new THREE.Texture();
 setSharedPbrEnvironment(shared);
 const hull = createPbrMaterial('alloy'), cabin = createPbrMaterial('alloy', { envMap: local });

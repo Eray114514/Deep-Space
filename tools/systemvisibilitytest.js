@@ -88,7 +88,16 @@ function farViewFixture() {
   const stars = Object.assign(new THREE.Object3D(), { name: 'stars' });stars.position.set(-1, -2, -3);
   const backdrop = Object.assign(new THREE.Object3D(), { name: 'backdrop' });backdrop.position.set(-4, -5, -6);
   const live = { synced: 0, syncAtmoMaterial() { this.synced++; }, syncVolCloudMaterial() {} };
-  const context = helpers({ THREE, scene, universe: { system: source, fadingSystem: fading, nearStarsMesh: stars, backdropMesh: backdrop, nebulas: new THREE.Group() },
+  const portalView = { camera: new THREE.PerspectiveCamera() };
+  const context = helpers({ THREE, scene, portalView, universe: {
+    system: source, fadingSystem: fading, nearStarsMesh: stars, backdropMesh: backdrop, nebulas: new THREE.Group(),
+    borrowArrivalSky(camera, origin, system) {
+      assert.equal(camera, portalView.camera);
+      assert.equal(system, destination);
+      this.borrowedOrigin = origin;
+      return () => { this.borrowedOrigin = null; };
+    },
+  },
     riftRoute: { arrived: false }, riftFarBodyId: destination.body.bodyId, atmospherePass: { activePlanet: live },
     ship: { group: group(true) }, weapons: { glowMesh: group(true), coreMesh: group(false) }, sunShadow: group(true), headlamp: group(false),
     skyDome: { mesh: group(true) }, hemi: group(true), ambient: group(false), riftPortalAmbient: group(false),
@@ -105,7 +114,9 @@ await test('far view lease hides the near worlds, shows only the far target, mov
   assert.equal(f.context.riftPortalAmbient.visible, true);assert.equal(f.scene.fog, null);
   assert.deepEqual(f.stars.position.toArray(), [-100, -200, -300]);assert.deepEqual(f.backdrop.position.toArray(), [-100, -200, -300]);
   assert.equal(bound[0], f.destination.body);assert.deepEqual(bound[1].toArray(), [100, 200, 300]);
+  assert.equal(f.context.universe.borrowedOrigin, farCamera);
   restore();
+  assert.equal(f.context.universe.borrowedOrigin, null);
   assert.equal(f.source.orphan.visible, true);assert.equal(f.fading.orphan.visible, true);assert.equal(f.source.body.group.visible, true);
   assert.equal(f.destination.orphan.visible, false);assert.equal(f.destination.body.group.visible, false);assert.equal(f.destination.starViews[0].light.visible, false);
   assert.equal(f.context.ship.group.visible, true);assert.equal(f.context.sunShadow.visible, true);assert.equal(f.context.riftPortalAmbient.visible, false);

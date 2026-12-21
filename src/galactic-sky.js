@@ -138,6 +138,11 @@ export function skyTransmission(camera, origin, system) {
   return 1 / (1 + glare);
 }
 
+function releaseView(view) {
+  view?.stars.dispose();
+  view?.columns?.dispose();
+}
+
 // Keep only the active sky and the next arrival. Load the common dust
 // plate on departure, so a player who stays home never pays for it.
 export class GalacticSky {
@@ -176,7 +181,7 @@ export class GalacticSky {
     const map = this.load(home ? 'home' : 'dust');
     const cap = home ? null : this.load('cap');
     if (!home) this.disc ||= stellarDisc(this.catalog);
-    this.incoming?.stars.dispose();
+    releaseView(this.incoming);
     this.incoming = {
       id: star.id, map, cap,
       stars: galacticStars(this.catalog.seed, star),
@@ -184,12 +189,19 @@ export class GalacticSky {
     };
   }
 
+  // Portal views can borrow a prepared sky without consuming it, retiring
+  // the source stars or resetting the main camera's exposure history.
+  preview(star) {
+    const view = this.incoming;
+    if (star.id !== view?.id || !view.map.userData.ready || (view.cap && !view.cap.userData.ready)) return null;
+    return view;
+  }
+
   select(star) {
     if (star.id === this.active?.id) return this.active;
     if (star.id !== this.incoming?.id) this.prepare(star);
-    const { map, cap } = this.incoming;
-    if (!map.userData.ready || (cap && !cap.userData.ready)) return null;
-    this.active?.stars.dispose();
+    if (!this.preview(star)) return null;
+    releaseView(this.active);
     this.active = this.incoming;
     this.incoming = null;
     this.gain = null;
@@ -206,8 +218,8 @@ export class GalacticSky {
 
   dispose() {
     this.disposed = true;
-    this.active?.stars.dispose();
-    this.incoming?.stars.dispose();
+    releaseView(this.active);
+    releaseView(this.incoming);
     for (const map of this.maps.values()) map.dispose();
   }
 }

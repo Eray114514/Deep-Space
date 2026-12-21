@@ -5914,6 +5914,7 @@ function nearestBodyOf(system, position, includeHidden = false) {
 function setupRiftFarScene(pipeline, far, farCamera, focusBody) {
   const visibility = [];
   const starPositions = [];
+  let restoreSky;
   let fog = scene.fog;
   let fogTaken = false;
   const hide = (object, visible = false) => {
@@ -5922,6 +5923,7 @@ function setupRiftFarScene(pipeline, far, farCamera, focusBody) {
     object.visible = visible;
   };
   const restore = () => {
+    restoreSky?.();
     for (let i = visibility.length - 2; i >= 0; i -= 2) visibility[i].visible = visibility[i + 1];
     visibility.length = 0;
     if (fogTaken) scene.fog = fog;
@@ -5957,6 +5959,7 @@ function setupRiftFarScene(pipeline, far, farCamera, focusBody) {
       starPositions.push([mesh, mesh.position.clone()]);
       mesh.position.copy(farCamera).negate();
     }
+    restoreSky = universe.borrowArrivalSky(portalView.camera, farCamera, far);
     pipeline.setActiveAtmosphere(focusBody?.isGasGiant || focusBody?.type === 'artificialHabitat'
       ? null : focusBody, farCamera);
     focusBody?.syncAtmoMaterial?.();
@@ -6183,6 +6186,7 @@ function beginSelectedRift() {
   riftPortal.setFrames(riftEntranceUniv, riftOrientation, riftTargetUniv, arrival.quat);
   cancelPulseBurst();
   spaceCtl.boosting = false;
+  universe.galacticSky?.prepare(route.star);
   riftPreviewSystem = prepared || new StarSystem(universe, route.star, {
     deferred: true,
     fadeInPlanets: false,
