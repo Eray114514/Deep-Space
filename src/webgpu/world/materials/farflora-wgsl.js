@@ -85,6 +85,7 @@ const FARFLORA_LAYOUT = [
   ['uImpostor', 'vec4f'],
   ['uImpostorBall', 'vec4f'],
   ['uCrownShade', 'f32'],
+  ['uCrownOffset', 'f32'],
   ['uScarCount', 'i32'],
   ['uTreeOrigin', 'vec4f'],
   ['uDistPos', `array<vec4f, ${DISTURBANCE_CAP}>`],
@@ -98,7 +99,7 @@ const PATCH_UNIFORM_KEYS = [
   'uTreeWind', 'uTreeWindAxis', 'uTreeWindPhase', 'uTreeSunDir',
   'uTreeSunColor', 'uTreeSkyColor', 'uTreeGroundColor', 'uTreeEnvParams',
   'uBark', 'uBarkMean', 'uTreeSize', 'uTreeFloor', 'uTreeMoss', 'uTreeLod', 'uImpostor', 'uImpostorBall',
-  'uCrownShade', 'uTreeOrigin',
+  'uCrownShade', 'uCrownOffset', 'uTreeOrigin',
   'uDistPos', 'uDistData', 'uDistFwd', 'uDistRight', 'uDistTerrain',
 ];
 
@@ -919,6 +920,11 @@ fn treeCard(corner: vec2f, instanceMatrix: mat4x4f, aRand: f32, aBorn: f32) -> C
     place -= ayOrig * (dv * 0.28 * fallenK);
   }
   card.place = place;
+  // The atlas looks through the centre of the bounding sphere. For a
+  // downward ray the leafy mass is closer than that plane. Reproject all
+  // three views at the crown centroid along the same ray. Leave raster
+  // depth and the trunk at grazing angles alone. Shared by sun and eye.
+  card.local += dir * (dir.y * U.uCrownOffset);
   return card;
 }
 
@@ -1107,7 +1113,10 @@ struct VOut {
     * (vec3f(1.0) + in.vFogDepth.z*vec3f(1.26,0.96,0.53))
     * vec3f(1.0 + rA * 0.14 + rB * 0.12, 1.0 + rB * 0.14, 1.0 - rA * 0.12 + rB * 0.10);
   let detail = detailA * share.x + detailB * share.y + detailC * share.z;
-  let own = pictureNormal(detailA.xy) * share.x + pictureNormal(detailB.xy) * share.y + pictureNormal(detailC.xy) * share.z;
+  // Octahedral decoding leaves a direction with L1 length one. Normalize
+  // before blending so diagonal leaf normals get the same vote as axial ones.
+  let own = normalize(pictureNormal(detailA.xy)) * share.x + normalize(pictureNormal(detailB.xy)) * share.y
+    + normalize(pictureNormal(detailC.xy)) * share.z;
   // the normal out of the tree's own frame into the mesh's, across its stretch
   let ax = in.vAxisX.xyz;
   let ay = in.vAxisY.xyz;
