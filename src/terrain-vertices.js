@@ -33,8 +33,9 @@ function sampleSurface(p, dir, maxFreq, eps, outPos, outNrm) {
 }
 
 // Adjacent tiles on a cube face have bit-identical boundary directions at
-// the same subdivision. Share their height and four tangent samples, never
-// interpolate between levels. Doubles preserve the slope before GPU packing.
+// the same subdivision. Share height, normal and signed landform, never
+// interpolate between levels. Doubles preserve slope before GPU packing.
+const EDGE_STRIDE = 5; // radius offset, normal xyz, signed landform
 function boundarySamples(cache, node, n, frequency) {
   const prefix = [node.face, node.level, n, frequency].join('/') + '/';
   const edge = (axis, x, y, end) => {
@@ -44,7 +45,7 @@ function boundarySamples(cache, node, n, frequency) {
       // The next sibling normally arrives within three builds. Keep this
       // small even when many distant planets are resident.
       if (cache.size >= 64) cache.delete(cache.keys().next().value);
-      data = new Float64Array((n + 1) * 4).fill(NaN);
+      data = new Float64Array((n + 1) * EDGE_STRIDE).fill(NaN);
       cache.set(key, data);
     }
     return data;
@@ -228,16 +229,17 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
       const row = j === 0 || j === N;
       const border = borders && (row ? borders[Number(j === N)]
         : i === 0 ? borders[2] : i === N ? borders[3] : null);
-      const slot = (row ? i : j) * 4;
+      const slot = (row ? i : j) * EDGE_STRIDE;
       const shared = border && !Number.isNaN(border[slot]);
       const h = samples && !aDepth ? samples[idx]
         : shared ? border[slot] : p.height(_dirV, maxFreq, material);
       if (aMat) {
-        // Organic detail lives in aExtra.x. Reuse aMat.y for the signed
-        // landform. Only a cached border without a grid lacks the field.
+        // The global lowlandTint cannot reconstruct a projected survey
+        // or its blend apron. Reuse the exact sample that gave this height.
         aMat[idx * 3 + 1] = material && p.lowlandAmp
-          ? (shared ? p.lowlandTint(_dirV, maxFreq, h) : material.lowland)
+          ? (shared ? border[slot + 4] : material.lowland)
           : grid?.lowland?.[idx] ?? 0;
+        if (border) border[slot + 4] = aMat[idx * 3 + 1];
       }
       if (border) border[slot] = h;
       minHeight = Math.min(minHeight, h);
@@ -298,7 +300,7 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
       } else {
         const row = j === 0 || j === N;
         const border = borders && borders[row ? Number(j === N) : 2 + Number(i === N)];
-        const slot = (row ? i : j) * 4 + 1;
+        const slot = (row ? i : j) * EDGE_STRIDE + 1;
         if (border && !Number.isNaN(border[slot])) _n.fromArray(border, slot);
         else {
           if (grid?.rim) _n.fromArray(grid.rim, rimOffset(i, j, N));
