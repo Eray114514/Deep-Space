@@ -5,6 +5,33 @@ import { makeRng } from './rng.js';
 
 const size = 256, mask = size - 1;
 
+// Only weathering uses RG8. Build its linear 2x2 mip chain alongside the
+// tile, instead of compiling a new render pipeline on the first rock draw.
+// All smaller levels share one transferable buffer (43,690 bytes at 256²).
+export function roughnessLevels(rough, width) {
+  const levels = [{ data: rough, width, height: width }];
+  const tail = new Uint8Array(2 * (width * width - 1) / 3);
+  let offset = 0;
+  for (let n = width / 2; n >= 1; n /= 2) {
+    const data = tail.subarray(offset, offset + 2 * n * n);
+    const row = 4 * n;
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const i = y * 2 * row + x * 4;
+        const j = (y * n + x) * 2;
+        for (let c = 0; c < 2; c++) {
+          const a = i + c, b = a + row;
+          data[j + c] = Math.round((rough[a] + rough[a + 2] + rough[b] + rough[b + 2]) * .25);
+        }
+      }
+    }
+    offset += data.length;
+    levels.push({ data, width: n, height: n });
+    rough = data;
+  }
+  return levels;
+}
+
 // Scatter compact overlapping patches on a torus. Short lenses follow the
 // sediment dip, whereas basalt chips have no preferred orientation.
 function scatter(field, rand, bedded, count, radius, depth, cavities = false) {
@@ -82,5 +109,5 @@ export function bakeRockTile(bedded) {
       normals[i+3] = 255;
     }
   }
-  return { bedded, size, tone, normals, rough };
+  return { bedded, size, tone, normals, rough, roughMips: roughnessLevels(rough, size) };
 }

@@ -7,8 +7,24 @@ import { portStandardMaterial, standardPortable } from '../src/webgpu/world/stan
 
 function transferredTile(bedded) {
   const tile = bakeRockTile(bedded);
-  const copy = structuredClone(tile, { transfer: [tile.tone.buffer, tile.normals.buffer, tile.rough.buffer] });
+  const copy = structuredClone(tile, { transfer: [tile.tone.buffer, tile.normals.buffer, tile.rough.buffer,
+    tile.roughMips[1].data.buffer] });
   assert.equal(tile.tone.byteLength, 0);
+  assert.equal(tile.roughMips.at(-1).data.byteLength, 0);
+  assert.equal(copy.roughMips[0].data, copy.rough);
+  assert.equal(copy.roughMips.at(-1).data.length, 2);
+  for (let i = 1; i < copy.roughMips.length; i++) {
+    const { width, height, data } = copy.roughMips[i], prev = copy.roughMips[i - 1];
+    assert.equal(width, height);
+    assert.equal(width * 2, prev.width);
+    assert.equal(data.length, width * height * 2);
+    for (let j = 0; j < data.length; j++) {
+      const x = Math.floor(j / 2) % width, y = Math.floor(j / (2 * width));
+      const start = 4 * (y * prev.width + x) + j % 2;
+      const sum = [0, 2, 2 * prev.width, 2 * prev.width + 2].reduce((s, d) => s + prev.data[start + d], 0);
+      assert.equal(data[j], Math.round(sum / 4));
+    }
+  }
   return copy;
 }
 
@@ -83,7 +99,9 @@ for (const [slot, field] of Object.entries(slots)) {
   assert.equal(map.wrapS, THREE.RepeatWrapping);
   assert.equal(map.wrapT, THREE.RepeatWrapping);
   assert.equal(map.colorSpace, THREE.NoColorSpace);
-  assert.ok(map.generateMipmaps && map.minFilter === THREE.LinearMipmapLinearFilter);
+  assert.equal(map.minFilter, THREE.LinearMipmapLinearFilter);
+  assert.equal(map.generateMipmaps, slot !== 'roughnessMap');
+  if (slot === 'roughnessMap') assert.equal(map.mipmaps, sand.roughMips);
   map.addEventListener('dispose', () => releases++);
 }
 first.color.multiplyScalar(.76);
