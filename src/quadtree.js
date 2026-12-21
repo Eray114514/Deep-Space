@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { cubeFaces as FACE_FN } from './terrain-grid.js';
 import { buildVertices } from './terrain-vertices.js';
+import { TerrainMorphAttribute, expandMorph } from './terrain-morph.js';
 export { skirtDropForMorph } from './terrain-vertices.js';
 import { rapidApproach, splitPriority, streamDistance } from './surface-motion.js';
 import { blocksGround, TerrainPrefetch } from './terrain-prefetch.js';
@@ -1370,62 +1371,8 @@ export class ChunkedLOD {
             }
             const N = node.gridCells || (this.planet.gridCellsAtLevel
               ? this.planet.gridCellsAtLevel(node.level) : this.planet.gridCells || GRID_CELLS);
-            const stride = N + 1;
-            const arr = attribute.array;
-            arr.fill(base);
-            const needEdges = Math.abs(e0 - base) > 1e-6 || Math.abs(e1 - base) > 1e-6
-              || Math.abs(e2 - base) > 1e-6 || Math.abs(e3 - base) > 1e-6
-              || Math.abs(c00 - base) > 1e-6 || Math.abs(c10 - base) > 1e-6
-              || Math.abs(c01 - base) > 1e-6 || Math.abs(c11 - base) > 1e-6;
-            if (needEdges) {
-              const feather = Math.min(4, Math.floor(N / 4));
-              const blendInterior = (i, j, edgeVal) => {
-                const idx = j * stride + i;
-                if (edgeVal > base) {
-                  if (edgeVal > arr[idx]) arr[idx] = edgeVal;
-                } else if (edgeVal < arr[idx]) {
-                  arr[idx] = edgeVal;
-                }
-              };
-              if (Math.abs(e0 - base) > 1e-6) {
-                for (let i = 1; i < N; i++) arr[i] = e0;
-                for (let k = 1; k < feather && k < N; k++) {
-                  const w = base + (e0 - base) * (1 - k / feather);
-                  for (let i = 1; i < N; i++) blendInterior(i, k, w);
-                }
-              }
-              if (Math.abs(e1 - base) > 1e-6) {
-                for (let i = 1; i < N; i++) arr[N * stride + i] = e1;
-                for (let k = 1; k < feather && k < N; k++) {
-                  const w = base + (e1 - base) * (1 - k / feather);
-                  for (let i = 1; i < N; i++) blendInterior(i, N - k, w);
-                }
-              }
-              if (Math.abs(e2 - base) > 1e-6) {
-                for (let j = 1; j < N; j++) arr[j * stride] = e2;
-                for (let k = 1; k < feather && k < N; k++) {
-                  const w = base + (e2 - base) * (1 - k / feather);
-                  for (let j = 1; j < N; j++) blendInterior(k, j, w);
-                }
-              }
-              if (Math.abs(e3 - base) > 1e-6) {
-                for (let j = 1; j < N; j++) arr[j * stride + N] = e3;
-                for (let k = 1; k < feather && k < N; k++) {
-                  const w = base + (e3 - base) * (1 - k / feather);
-                  for (let j = 1; j < N; j++) blendInterior(N - k, j, w);
-                }
-              }
-              arr[0] = c00;
-              arr[N] = c10;
-              arr[N * stride] = c01;
-              arr[N * stride + N] = c11;
-              if (node.skirtSrc?.length) {
-                const gridVerts = stride * stride;
-                for (let s = 0; s < node.skirtSrc.length; s++) {
-                  arr[gridVerts + s] = arr[node.skirtSrc[s]];
-                }
-              }
-            }
+            if (attribute.isTerrainMorph) attribute.setShape(node._appliedMorph);
+            else expandMorph(attribute.array, N, node.skirtSrc, node._appliedMorph);
             attribute.needsUpdate = true;
           }
         }
@@ -1508,7 +1455,9 @@ export class ChunkedLOD {
     setInterleavedAttributes(geo, payload);
     geo.setAttribute('position', new THREE.BufferAttribute(relativePositions, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-    const lodMorphAttribute = new THREE.BufferAttribute(new Float32Array(total).fill(node.morph), 1);
+    const bands = (payload.shadow || p.bakeDepth) && N >= 16;
+    const lodMorphAttribute = bands ? new TerrainMorphAttribute(total, N, edges, node.morph)
+      : new THREE.BufferAttribute(new Float32Array(total).fill(node.morph), 1);
     lodMorphAttribute.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('aLodMorph', lodMorphAttribute);
     if (p.bakeDepth) {
@@ -1533,9 +1482,7 @@ export class ChunkedLOD {
       geo.index.gridTopology = topology;
     }
     geo.isStreamedGrid = true;
-    // Keep the full CPU mirror for picking, WebGL and seam probes. WebGPU
-    // can reconstruct the four-cell feather from nine scalar samples.
-    if ((payload.shadow || p.bakeDepth) && N >= 16) geo.gridMorph = { topology, cells: N, skirt: edges };
+    if (bands) geo.gridMorph = { topology, cells: N, skirt: edges };
     if (payload.bounds) {
       geo.boundingSphere = new THREE.Sphere(new THREE.Vector3().fromArray(payload.bounds), payload.bounds[3]);
     } else geo.computeBoundingSphere();

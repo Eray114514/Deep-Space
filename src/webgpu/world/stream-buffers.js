@@ -86,7 +86,10 @@ export class StreamBuffers {
     this.layouts.delete(geometry);
     for (const attr of tile.attributes) {
       const entry = this.vertices.get(attr);
-      if (entry) this.recycle(entry.buffer);
+      if (entry) {
+        this.recycle(entry.buffer);
+        entry.buffer = null;
+      }
       this.vertices.delete(attr);
       this.histories.delete(attr);
       this.owners.delete(attr);

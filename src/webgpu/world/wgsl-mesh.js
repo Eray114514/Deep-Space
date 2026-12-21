@@ -397,6 +397,7 @@ export class WgslWorldRenderer {
       if (entry) {
         usage |= entry.usage;
         entry.buffer.destroy();
+        entry.buffer = null; // invalidate any grid layouts that retained this binding
       }
       const size = Math.max(4, Math.ceil(array.byteLength / 4) * 4);
       if (this.vegetation?.sources.has(attribute) || clusterInputs.has(attribute)) usage |= GPUBufferUsage.STORAGE;
@@ -408,7 +409,18 @@ export class WgslWorldRenderer {
     return entry;
   }
 
-  gpuBuffer(attribute, usage) {
+  // A grid layout owns fixed source slots until grid-cold or disposal.
+  // Keep the resident entry, never just the GPUBuffer (it may be promoted).
+  gridBuffer(layout, slot, source, usage) {
+    const bindings = layout.gridBindings ??= [];
+    const entry = bindings[slot];
+    if (entry?.buffer && entry.version === source.version && entry.array === source.array) {
+      return entry.buffer;
+    }
+    return this.gpuBuffer(source, usage, bindings, slot);
+  }
+
+  gpuBuffer(attribute, usage, bindings, slot) {
     if (attribute.gridTopology && !attribute.version && attribute.array === attribute.gridTopology.array) {
       attribute = attribute.gridTopology;
       this.gridIndices.add(attribute);
@@ -451,6 +463,10 @@ export class WgslWorldRenderer {
       // consumer that missed a version cannot use only the last dirty range.
       attribute.clearUpdateRanges?.();
       entry.version = attribute.version;
+    }
+    if (bindings) {
+      entry.array = array;
+      bindings[slot] = entry;
     }
     return entry.buffer;
   }
@@ -738,10 +754,13 @@ export class WgslWorldRenderer {
       const attribute = geometry.getAttribute(name);
       const input = state.inputs[location];
       // A scalar zero supplies (0,0,0,1) under all three numeric types.
-      let field = attribute ? vertexField(attribute, input, this.device.limits.maxVertexBufferArrayStride)
+      const bands = geometry.gridMorph && (state.descriptor.terrainCaster || state.descriptor.oceanGrid);
+      // Resolve the static band input before vertexField inspects .array.
+      // Reading the dynamic attribute would materialize the CPU grid.
+      const source = bands && name === 'aLodMorph' ? gridBands(geometry.gridMorph) : attribute;
+      let field = source ? vertexField(source, input, this.device.limits.maxVertexBufferArrayStride)
         : { source: null, arrayStride: 0, offset: 0, format: input.type + '32', stepMode: 'vertex' };
-      if (geometry.gridMorph && (state.descriptor.terrainCaster || state.descriptor.oceanGrid)) {
-        if (name === 'aLodMorph') field.source = gridBands(geometry.gridMorph);
+      if (bands) {
         // The ocean shell never participates in the near patch pass.
         // Both inputs can use the shared zero buffer. The shader reads
         // shell spacing from the object record (including motion history).
