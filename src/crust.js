@@ -72,6 +72,11 @@ export function deform(p, x, y, z, above, cap, o) {
     o.rise = Math.max(o.rise, lift * vent.peak * blend);
     o.flow = Math.max(o.flow, apron * (1-vent.age) * blend);
   }
+  // The abyss still gets seamounts. Continental deformation is exactly
+  // zero here, so water depth grids can skip all four province samples.
+  const ocean = p.hasLiquid && !g.molten;
+  const land = ocean ? smoothstep(-.075, .26, above / p.contAmp) : 1;
+  if (!land) return;
   const province = p.nC.noise(x*u - 5.3, y*u + 10, z*u + 29);
   const lateral = p.nD.noise(x*v, y*v - 15.8, z*v + 8.3);
   const small = frequencyBlend(v * 3, cap);
@@ -79,9 +84,6 @@ export function deform(p, x, y, z, above, cap, o) {
   const k = x*u + .205*lateral + .069*branch;
   const seam = p.nA.noise(k + 36, y*u - .11*lateral, z*u + .09*province + .044*branch);
   const shift = seam + .17*province;
-  const ocean = p.hasLiquid && !g.molten;
-  const land = ocean ? smoothstep(-.075, .26, above / p.contAmp) : 1;
-  if (!land) return;
   const compression = smoothstep(-.47, .47, province + .19 - .54*g.extension);
   const convergence = 1 - smoothstep(.025, .48, Math.abs(shift));
   const axis = 1 - smoothstep(.008, .22, Math.abs(shift + .075*branch));
