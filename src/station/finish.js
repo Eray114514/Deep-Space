@@ -377,7 +377,7 @@ const shading = /* glsl */`
 
 const layout = [['sun','vec3f'],['flux','vec3f'],['up','vec3f'],['phase','f32'],['bounce','f32'],
   ['lightView','mat4x4f'],['farTile','vec4f'],['nearTile','vec4f'],['flightDeck','vec3f'],['gateLight','vec3f'],
-  ['warning','f32'],['layerCoverage','f32'],['shadowWeight','f32'],['toHall','mat4x4f'],['midTile','vec4f'],
+  ['warning','f32'],['layerCoverage','f32'],['shadowWeight','f32'],['shellWeight','f32'],['toHall','mat4x4f'],['midTile','vec4f'],
   ['seamDetail','f32']];
 
 // Separable biweight PCF. Smoothly admit an outer ring of taps only
@@ -435,7 +435,12 @@ const sampleTile = /* glsl */`
 `;
 const shadowFilter = /* glsl */`
   float visibility = 1.0;
-  if (farTile.w > 0.0 && lightNorm.z > 0.0) {
+  if (shellWeight > 0.0 && lightNorm.z > 0.0) {
+    visibility = mix(1.0,filterSun(lightPos,lightNorm,1.0,0.0),shellWeight);
+    if (farTile.w > 0.0) {
+      visibility = mix(visibility,filterSun(lightPos,lightNorm,2.0,0.0),shadowWeight);
+    }
+  } else if (farTile.w > 0.0 && lightNorm.z > 0.0) {
     float face = abs(dot(normalize(norm),normalize(eye)));
     float oblique = min(face,lightNorm.z);
     float soften = 1.0-smoothstep(.21,.67,oblique);
@@ -546,6 +551,7 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec4f) -> Out {
   let phase = U.phase;
   let warning = U.warning;
   let shadowWeight = U.shadowWeight;
+  let shellWeight = U.shellWeight;
   let toHall = U.toHall;
   let up = U.up;
   let bounce = U.bounce;
@@ -621,7 +627,7 @@ export function stationFinish(plan,images) {
       flightDeck: { value: new THREE.Vector3() }, gateLight:{ value:new THREE.Vector3() }, shadeTex:{value:shadow},
       freightShade:{ value:freight },
       bounce: { value: 1 }, phase: { value: 0 },
-      layerCoverage: { value: 1 }, shadowWeight: { value: 1 },
+      layerCoverage: { value: 1 }, shadowWeight: { value: 1 }, shellWeight: { value: 0 },
       warning: { value: 0 }, toHall: { value: new THREE.Matrix4() },
       lightView: { value: new THREE.Matrix4() },
       farTile: { value: new THREE.Vector4(0,0,0,0) }, nearTile: { value: new THREE.Vector4() },
@@ -675,7 +681,7 @@ export function stationFinish(plan,images) {
       uniform highp sampler2D farSun, nearSun, midSun;
       uniform vec4 farTile, nearTile, midTile;
       uniform vec3 sun, flux, up, flightDeck, gateLight;
-      uniform float phase, bounce, warning, shadowWeight, seamDetail;
+      uniform float phase, bounce, warning, shadowWeight, shellWeight, seamDetail;
       uniform mat4 toHall;
       varying float coverage;
       ${vary}

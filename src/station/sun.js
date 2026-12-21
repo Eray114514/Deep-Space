@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { contactGeometry } from '../geometry-pages.js';
 
 const mapSize = [4096, 3072, 3072];
+const passLabels = ['port:silhouette', 'port:near', 'port:district'];
 const view = new THREE.Matrix4();
 const axis = new THREE.Vector3();
 const focus = new THREE.Vector3();
@@ -137,7 +138,7 @@ function clip(light, tile, gpu, extent) {
 }
 
 class NativeDepth {
-  constructor(renderer, objects, textures) {
+  constructor(renderer, objects, textures, world) {
     this.objects=objects;
     this.mask=new Uint8Array(objects.length);
     this.device=renderer.backend.device;
@@ -149,13 +150,11 @@ class NativeDepth {
       buf.unmap();
       return buf;
     };
-    for (const {geometry:g} of objects) if (!this.geometry.has(g)) {
-      this.geometry.set(g, {
-        position: upload(g.attributes.position.array,GPUBufferUsage.VERTEX),
-        index: upload(g.index.array,GPUBufferUsage.INDEX),
-        format: g.index.array instanceof Uint32Array ? 'uint32' : 'uint16',
-      });
-    }
+    // The main view and this pass use the same immutable contact streams.
+    // Only the private fallback owns buffers. Resolve shared attributes at
+    // draw time so a staged upload or usage promotion can never go stale.
+    this.world = world?.device === d ? world : null;
+    this.upload = upload;
     const module=d.createShaderModule({label:'Tianque / sunlight',code:`
       @group(0) @binding(0) var<storage, read> transforms: array<mat4x4f>;
       @vertex fn solid(@location(0) position: vec3f, @location(1) index: u32) -> @builtin(position) vec4f {
@@ -194,10 +193,10 @@ class NativeDepth {
     ]};
     // Permanent decks have no per-instance fade. Their orbital shadows
     // can use the depth-only path even during the global light blend.
-    this.deckPipeline=d.createRenderPipeline({
+    this.deckPipeline=objects.some(o=>o.isInstancedMesh && o.userData.detailLevel==null) && d.createRenderPipeline({
       label:'Tianque / deck depth',layout,depthStencil,vertex:instances,
     });
-    this.pipeline=d.createRenderPipeline({
+    this.pipeline=objects.some(o=>o.isInstancedMesh && o.userData.detailLevel!=null) && d.createRenderPipeline({
       label:'Tianque / district depth',layout,depthStencil,vertex:instances,
       fragment:{module,entryPoint:'fs',targets:[]},
     });
@@ -239,7 +238,8 @@ class NativeDepth {
       const obj=this.objects[i], counts=this.counts[i];
       if (!obj.visible || !obj.parent.visible) continue;
       this.matrix.multiplyMatrices(light,obj.matrixWorld);
-      this.mask[i]=this.decks[i] ? deckMask(this.decks[i],this.matrix,tiles) : casterMask(obj,this.matrix,tiles);
+      this.mask[i]=tiles.length===1 ? 1 :
+        this.decks[i] ? deckMask(this.decks[i],this.matrix,tiles) : casterMask(obj,this.matrix,tiles);
       if (!counts) {
         activeTiles|=this.mask[i];
         continue;
@@ -260,6 +260,7 @@ class NativeDepth {
       const m=clip(light,tile,true,tiles[0].z);
       const {buffer,bind,attachment}=this.maps[k];
       const pass=cmd.beginRenderPass({
+        label: tiles.length===1 ? 'port:shell' : passLabels[k],
         colorAttachments:[], depthStencilAttachment:{view:attachment,depthLoadOp:'clear',depthClearValue:1,depthStoreOp:'store'},
       });
       let activePipeline;
@@ -278,9 +279,22 @@ class NativeDepth {
         }
         this.matrix.multiplyMatrices(m,obj.matrixWorld);
         this.matrix.toArray(this.transforms,i*16);
-        const g=this.geometry.get(obj.geometry);
-        pass.setVertexBuffer(0,g.position);
-        pass.setIndexBuffer(g.index,g.format);
+        const { attributes: { position }, index } = obj.geometry;
+        if (this.world) {
+          pass.setVertexBuffer(0,this.world.staticBuffer(position,GPUBufferUsage.VERTEX));
+          pass.setIndexBuffer(this.world.staticBuffer(index,GPUBufferUsage.INDEX),
+            index.array instanceof Uint32Array ? 'uint32' : 'uint16');
+        } else {
+          let g=this.geometry.get(obj.geometry);
+          if (!g) {
+            g={ position:this.upload(position.array,GPUBufferUsage.VERTEX),
+              index:this.upload(index.array,GPUBufferUsage.INDEX),
+              format:index.array instanceof Uint32Array ? 'uint32' : 'uint16' };
+            this.geometry.set(obj.geometry,g);
+          }
+          pass.setVertexBuffer(0,g.position);
+          pass.setIndexBuffer(g.index,g.format);
+        }
         const ranges=k>0 && this.decks[i];
         if (ranges) {
           // Merge contiguous visible blocks without repacking any matrices.
@@ -342,7 +356,8 @@ class GlDepth {
       mesh.frustumCulled=false;
       this.scene.add(mesh);
     }
-    this.maps=textures.map((depthTexture,i)=>new THREE.WebGLRenderTarget(mapSize[i],mapSize[i],{depthTexture}));
+    this.maps=textures.map(depthTexture=>new THREE.WebGLRenderTarget(
+      depthTexture.image.width,depthTexture.image.height,{depthTexture}));
   }
 
   draw(light,tiles) {
@@ -351,7 +366,8 @@ class GlDepth {
     try {
       for (let i=0;i<this.objects.length;i++) {
         const mesh=this.scene.children[i];
-        this.mask[i]=casterMask(this.objects[i],this.matrix.multiplyMatrices(light,this.objects[i].matrixWorld),tiles);
+        this.mask[i]=tiles.length===1 ? 1 :
+          casterMask(this.objects[i],this.matrix.multiplyMatrices(light,this.objects[i].matrixWorld),tiles);
         if (mesh.isInstancedMesh) mesh.count=this.objects[i].count;
         mesh.matrix.copy(this.objects[i].matrixWorld);
         mesh.matrixWorldNeedsUpdate=true;
@@ -378,8 +394,42 @@ class GlDepth {
   }
 }
 
+function lightFrame(port) {
+  const u=port.material.uniforms;
+  port.group.updateWorldMatrix(true,true);
+  const origin=port.group.position;
+  axis.copy(origin).add(u.sun.value);
+  return u.lightView.value.copy(view.lookAt(axis,origin,u.up.value)).setPosition(origin).invert();
+}
+
+// The orbital shell is ready long before the docking assemblies. Its one
+// map uses the district sampler only when no district can be in view.
+export class ShellSun {
+  constructor(renderer,port,world) {
+    const size = 1536;
+    this.texture = new THREE.DepthTexture(size,size,THREE.FloatType);
+    this.tiles = [new THREE.Vector4(0,0,port.shadowExtent ?? 47000,size)];
+    const Backend = renderer.isWebGPURenderer ? NativeDepth : GlDepth;
+    this.depth = new Backend(renderer,port.structure.root.children,[this.texture],world);
+  }
+
+  draw(port,weight) {
+    const u = port.material.uniforms;
+    const light = u.farTile.value.w ? u.lightView.value : lightFrame(port);
+    this.depth.draw(light,this.tiles);
+    u.midSun.value = this.texture;
+    u.midTile.value.copy(this.tiles[0]);
+    u.shellWeight.value = weight;
+  }
+
+  dispose() {
+    this.depth.dispose();
+    this.texture.dispose();
+  }
+}
+
 export class PortSun {
-  constructor(renderer,port) {
+  constructor(renderer,port,world) {
     const u=port.material.uniforms;
     this.maps=mapSize.map(n => new THREE.DepthTexture(n,n,THREE.FloatType));
     u.farSun.value=this.maps[0];
@@ -397,17 +447,13 @@ export class PortSun {
       const geometry = contactGeometry(mesh);
       if (geometry === mesh.geometry) return mesh;
       return Object.create(mesh, { geometry: { value: geometry } });
-    }),this.maps);
+    }),this.maps,world);
   }
 
   draw(port, camera) {
     this.tiles[0].w=mapSize[0];
-    const u=port.material.uniforms;
-    port.group.updateWorldMatrix(true,true);
-    const origin=port.group.position;
-    axis.copy(origin).add(u.sun.value);
-    const light=u.lightView.value;
-    light.copy(view.lookAt(axis,origin,u.up.value)).setPosition(origin).invert();
+    port.material.uniforms.midSun.value=this.maps[2];
+    const light=lightFrame(port);
     let range=Infinity;
     for (const gate of port.services.gates) {
       if (!gate.visible) continue;

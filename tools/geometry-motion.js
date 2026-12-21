@@ -1,14 +1,16 @@
-// node tools/geometry-motion.js (VG_PAGES=default for production settings).
+// npm run bake:geometry, then node tools/geometry-motion.js
+// VG_PAGES=default for production settings, 0 to test the GLB fallback.
 // Move the real camera continuously. Only the first pose of each scene
 // uses teleport (which resets history). Do not use PNG frames for timing.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { startServer } from './server.js';
+import { requireGeometryBake } from './geometry-bake-check.js';
 import { launchWebGPUHardwareBrowser } from './browser.js';
 import { profileCpu } from './perf-webgpu-bench.js';
 import { TITLE_HOURS } from '../src/station/arrival.js';
 
 const out = process.env.SHOT_OUT || 'test-results/geometry-motion';
-const keys = (process.env.POSES || 'lens,arrival,shutters,bridge,hull').split(',');
+const keys = (process.env.POSES || 'orbit,lens,arrival,shutters,bridge,hull').split(',');
 const pages = process.env.VG_PAGES ?? '1';
 const mode = process.env.VG === '1' ? '&vg=1' : process.env.VG === '0' ? '&vg=0' : '';
 const frames = 120;
@@ -127,9 +129,10 @@ async function install(hours) {
     if (id === 'gate') {
       from(new Vector3(0,10,581),new Vector3(0,-40,-25),.04,true);
       port.aperture = 1;
-    } else if (id === 'lens') {
-      zoom = Math.exp(Math.log(4)*loop);
-      from(new Vector3(240000,222000,-239000),new Vector3(0,-1800,0),-.735);
+    } else if (id === 'lens' || id === 'orbit') {
+      if (id === 'lens') zoom = Math.exp(Math.log(4)*loop);
+      const range = id === 'orbit' ? 1.65 - loop : 1;
+      from(new Vector3(240000,222000,-239000).multiplyScalar(range),new Vector3(0,-1800,0),-.735);
     } else if (id === 'arrival') {
       arrival.time = t*5.65;
       arrival.pose(nav,innerWidth/innerHeight);
@@ -150,19 +153,29 @@ async function install(hours) {
 
 async function sweep([id,start,end,total]) {
   const rows = [];
+  const { nodePipeline, camera } = NMS._internals;
+  const pacer = nodePipeline.framePacer;
   for (let frame = start; frame <= end; frame++) {
     const serial = window.placed;
+    const submitted = pacer.submitted;
     window.pose(id, frame/total);
     let tries = 0;
     do {
       await new Promise(resolve => requestAnimationFrame(resolve));
       if (++tries > 180) throw Error('Stalled frame ' + id);
-    } while (window.placed === serial && id !== 'hull');
+    } while (pacer.submitted === submitted || (window.placed === serial && id !== 'hull'));
     const s = NMS.geometryPageStats();
     const port = NMS._internals.universe.system.homePort;
-    rows.push({ frame, time: performance.now(), coverage: port.trimMaterial.uniforms.layerCoverage.value,
+    rows.push({ frame, time: performance.now(), zoom: camera.zoom, submitted: pacer.submitted,
+      coverage: port.trimMaterial.uniforms.layerCoverage.value,
+      shell: port.material.uniforms.shellWeight.value,
       missing: s.missing, loaded: s.loaded, peak: s.peak, waitMs: s.waitMs, errors: s.errors });
   }
+  // A pose update can precede both GPU completion and browser compositing.
+  // Fence only the screenshot poses. Do not serialize the moving frames.
+  await pacer.queue.onSubmittedWorkDone();
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  rows.at(-1).clusters = (await window.__rigidClusterStats?.())?.draws;
   return rows;
 }
 
@@ -171,6 +184,7 @@ const { server, port } = await startServer(0);
 const browser = await launchWebGPUHardwareBrowser({headless:true});
 const result = {}, errors = [];
 try {
+  if (pages !== '0') await requireGeometryBake(port);
   const page = await browser.newPage({viewport:{width:1440,height:810}});
   page.on('pageerror', e => errors.push(String(e)));
   page.on('console', m => {
@@ -183,6 +197,9 @@ try {
   await page.waitForFunction(() => window.NMS?.booted,null,{timeout:240000});
   await page.addStyleTag({content:'body > *:not(#app) { visibility: hidden !important; }'});
   await page.evaluate(install,TITLE_HOURS);
+  // Wait out the startup frame held during shader and station preparation.
+  await page.evaluate(() => NMS.resetPerformanceStats());
+  await page.waitForFunction(() => NMS.stats().performanceFrames >= 12, null, {timeout: 60000});
   for (const id of keys) {
     await page.evaluate(id => { window.sweepStart(id); window.pose(id,0); },id);
     await page.waitForTimeout(2600);
@@ -221,6 +238,9 @@ try {
     }
     if (id === 'lens' && (rows[0].coverage>.001 || rows[60].coverage<.999 || rows[120].coverage>.001)) {
       errors.push('Lens coverage mismatch ' + [rows[0].coverage,rows[60].coverage,rows[120].coverage]);
+    }
+    if (id === 'orbit' && rows.some(r => r.coverage < 1 && !(r.shell > 0))) {
+      errors.push('Missing orbital shadow during exterior transition');
     }
     const stats = await page.evaluate(async () => ({
       clusters: await window.__rigidClusterStats?.(), pages: NMS.geometryPageStats(),

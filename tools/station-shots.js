@@ -16,6 +16,8 @@ const tianque = {
   // Bracket the former 320 km transition and inspect the same structure
   // through a longer lens without translating the camera.
   orbitalOuter: [[190006,176064,-189033],[0,-1800,0],-.735,TITLE_HOURS],
+  orbitalShell: [[300000,277500,-298750],[0,-1800,0],-.735,TITLE_HOURS],
+  orbitalBlend: [[214800,198690,-213905],[0,-1800,0],-.735,TITLE_HOURS],
   orbitalInner: [[188822,174967,-187856],[0,-1800,0],-.735,TITLE_HOURS],
   orbitalZoom: [[190006,176064,-189033],[0,-1800,0],-.735,TITLE_HOURS,false,null,0,null,3],
   buttress: [[209,147,69],[138,103,7],-.07,1.51,false,'A01'],

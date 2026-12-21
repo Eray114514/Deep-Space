@@ -258,13 +258,13 @@ export class ZhenhaiYard extends OrbitalPort {
     this.prepareExterior();
   }
 
-  drawShadows(renderer, camera) {
+  drawShadows(renderer, camera, world) {
     if (!this.material) return;
     const u = this.material.uniforms;
     u.farTile.value.w = 0;
     if (!u.shadowWeight.value || !this.services?.root.visible || !this.structure?.root.visible || !this.group.visible
       || !this.services.gates.length || u.flux.value.lengthSq() < 0.0001) return;
-    this.shadows ??= new PortSun(renderer, this);
+    this.shadows ??= new PortSun(renderer, this, world);
     this.shadows.draw(this, camera);
   }
 

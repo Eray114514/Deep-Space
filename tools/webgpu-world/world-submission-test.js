@@ -192,7 +192,7 @@ async function run() {
       index.array[0] = 17;
       index.needsUpdate = true;
     }
-    const current = world.gpuBuffer(index, GPUBufferUsage.INDEX);
+    const current = world.staticBuffer(index, GPUBufferUsage.INDEX);
     if (current !== staged || world.uploadBytes - before !== index.array.byteLength + (edit ? 16 : 0)) {
       throw Error('Incorrect first-draw upload after staging');
     }
@@ -210,6 +210,19 @@ async function run() {
     world.gpuBuffer(shell.geometry.attributes.position, GPUBufferUsage.VERTEX);
     if (!world.stageStaticGeometry(shell, 4096) || total !== world.uploadBytes) throw Error('Duplicate upload');
     shell.geometry.dispose();
+  }
+  // A shadow-first buffer is also a valid colour and compute input.
+  for (const array of [new Uint16Array([0,2,1]), new Float32Array([1,2,3])]) {
+    const attr = new T.BufferAttribute(array, array instanceof Uint16Array ? 1 : 3);
+    const usage = attr.itemSize === 1 ? GPUBufferUsage.INDEX : GPUBufferUsage.VERTEX;
+    const start = world.uploadBytes;
+    const first = world.staticBuffer(attr, usage);
+    if (world.gpuBuffer(attr,usage) !== first || world.uploadBytes - start !== array.byteLength) {
+      throw Error('Station depth uploaded a duplicate stream');
+    }
+    const promoted = world.gpuBuffer(attr,usage | GPUBufferUsage.STORAGE);
+    if (first === promoted || world.staticBuffer(attr,usage) !== promoted) throw Error('Stale depth buffer');
+    promoted.destroy();
   }
   // A converted vertex stream (e.g. skin indices) must be packed
   // before its first slice. A version change must invalidate the prefix.
