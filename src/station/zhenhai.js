@@ -14,10 +14,8 @@ import { yardFinish } from './zhenhai-finish.js';
 import { loadEnvelope } from './envelope.js';
 import { yardLights } from './zhenhai-lights.js';
 
-export const ZHENHAI = Object.freeze({
-  id: 'CURIE-ZH', name: '镇海船坞', type: 'orbital-yard', bodyId: 'planet-1',
-  altitude: 340000, anchor: 'orbit', systemId: '0,0,0', callsign: 'ZHENHAI',
-});
+import { ZHENHAI } from './sites.js';
+export { ZHENHAI };
 
 // D04 opens on the nadir face of the harbour keep opposite arm 0.
 // Keep in step with GATE in tools/blender/zhenhai/yard.py.

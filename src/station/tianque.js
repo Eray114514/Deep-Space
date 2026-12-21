@@ -13,6 +13,8 @@ import { guardExterior } from './contact.js';
 import { Districts } from './districts.js';
 import { fitHangar, fitCargo } from './hangar.js';
 import { createOutpostProps } from '../surface/props.js';
+import { TIANQUE } from './sites.js';
+export { TIANQUE };
 
 const X = new THREE.Vector3(1,0,0);
 const Y = new THREE.Vector3(0,1,0);
@@ -25,10 +27,6 @@ const tmp = new THREE.Vector3();
 const bayPoint = new THREE.Vector3();
 const inverse = new THREE.Quaternion();
 const clip = new THREE.Matrix4(), localView = new THREE.Matrix4();
-export const TIANQUE = Object.freeze({
-  id: 'RHEA-TQ', name: '天阙港', type: 'home-port', bodyId: 'planet-0',
-  altitude: 420000, anchor: 'orbit', systemId: '0,0,0', callsign: 'TIANQUE',
-});
 
 // Blender exports orbiting and fixed assemblies separately, in metres relative
 // to their pivots. The two entrances retain small coordinates for close flight.

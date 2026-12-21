@@ -247,7 +247,7 @@ for (const report of [giantsFirst, live, repacked]) {
   assert.deepEqual(report.beyondLight, []);
   assert.equal(report.radiusKm.gasGiant.smallerThanHome + report.radiusKm.iceGiant.smallerThanHome, 0);
   assert.equal(report.ports.length, PORTS.length);
-  assert.ok(report.minGapKm.moonRing >= 100 && report.minGapKm.moons >= 100);
+  assert.ok(report.minGapKm.moonRing >= 100 && report.minGapKm.moons >= 100 && report.minGapKm.portMoon >= 100);
 }
 assert.ok(repacked.beyondLegacyLight.length > 0);
 assert.ok(repacked.interSystem.pairs > giantsFirst.interSystem.pairs);
