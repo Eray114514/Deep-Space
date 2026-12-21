@@ -851,11 +851,17 @@ ${GRID_MORPH}
         base *= varnish * (1.0 + (vExtra.w - 0.5) * mix(.36,.09,sand));
       } else if (U.uExtraMode < -0.5) {
         let hot = clamp(vExtra.w,0.0,1.0);
-        let cracks = abs(terrainField(vLocalPos*.014+moistMid*1.35) - .5);
-        let vein = mix(1.0-smoothstep(.013,.083,cracks),.18,smoothstep(8.0,48.0,pixelMetres));
-        base *= 1.0-.45*hot;
-        let cooling = smoothstep(.34,.68,terrainField(vLocalPos*.0018));
-        totalEmissiveRadiance += U.uExtraC * hot * (.025+1.54*vein+hot*hot*.44) * (.35+1.05*cooling);
+        if (hot > 0.0) {
+          let q = vLocalPos*.0016;
+          let eddy = terrainField(q.yzx*1.38+q*.53);
+          let crust = terrainField(q.zxy*.63-q*.31+1.53*eddy);
+          let lace = terrainField((q.yzx*2.7-q.zxy*1.9)+crust*2.41);
+          let cracks = abs(terrainField(q*7.9+lace*1.67)-.5);
+          let vein = mix(1.0-smoothstep(.012,.087,cracks),.17,smoothstep(5.0,38.0,pixelMetres));
+          let molten = smoothstep(.23,.77,.48*crust+.30*eddy+.22*lace);
+          base *= 1.0-.62*hot;
+          totalEmissiveRadiance += U.uExtraC * hot * (.029+1.25*vein+hot*hot*.42) * (.12+1.44*molten);
+        }
       } else if (U.uExtraMode == 1.0) {
         base = mix(base, U.uExtraC, vExtra.w * vertexFieldFade);
       }

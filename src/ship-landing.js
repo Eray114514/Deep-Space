@@ -103,6 +103,10 @@ export function evaluateTripodPad(planet, candDir, fwdHint, {
   rampExitZ = 19.6,
 }) {
   const centerH = planet.height(candDir, planet.fullMaxFreq);
+  // An active spill can cross a plateau far above the magma sea. Check
+  // the same field used for emission, including all three feet and exit.
+  const volcanic = !allowSubmerged && planet.liquid === 'lava';
+  if (volcanic && planet.activeMelt(candDir, centerH)) return null;
   if (!allowSubmerged && planet.hasLiquid && centerH < planet.seaLevel + 0.8) {
     return null;
   }
@@ -177,6 +181,7 @@ export function evaluateTripodPad(planet, candDir, fwdHint, {
   const rampRefR = _v1.length();
   _v2.copy(_v1).multiplyScalar(1 / Math.max(rampRefR, 1));
   const rampGroundR = planet.surfaceRadius(_v2);
+  if (volcanic && planet.activeMelt(_v2, rampGroundR - planet.R)) return null;
   if (!allowSubmerged && planet.hasLiquid && rampGroundR < planet.seaRadius + 0.4) {
     return null;
   }
@@ -192,6 +197,7 @@ export function evaluateTripodPad(planet, candDir, fwdHint, {
     const nominalR = _v1.length();
     _v2.copy(_v1).multiplyScalar(1 / Math.max(nominalR, 1));
     const actualGroundR = planet.surfaceRadius(_v2);
+    if (volcanic && planet.activeMelt(_v2, actualGroundR - planet.R)) return null;
     gearOffsets[i] = clamp(actualGroundR - nominalR, -0.36, 0.24);
   }
 

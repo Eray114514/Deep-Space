@@ -44,6 +44,8 @@ for (const { body, key, tuning } of rows) {
   if (!fixtures.includes(key) && seen.has(body.type)) continue;
   const p = new Planet({ ...body, tuning, posUniv: new Vector3(), streamWeather: true, deferRoots: true });
   const worker = TerrainHeightField.fromSnapshot(structuredClone(p.createGridSnapshot()));
+  const placement = TerrainHeightField.fromSnapshot(structuredClone(p.createTerrainSnapshot()));
+  assert.equal(placement.liquid, p.liquid, key);
   for (const cutoff of [48, 350, p.fullMaxFreq]) {
     for (let i = 0; i < 80; i++) {
       const t = (i - 40) / 40;
@@ -51,6 +53,7 @@ for (const { body, key, tuning } of rows) {
       const h = p.height(d, cutoff);
       assert.ok(Number.isFinite(h));
       assert.equal(worker.height(d, cutoff), h, key);
+      if (p.liquid === 'lava') assert.equal(placement.biomeAt(d, h), p.biomeAt(d, h), key);
       assert.equal(worker.landMoisture(d, cutoff), p.landMoisture(d, cutoff), key);
       worst = Math.max(worst, Math.abs(p.height(d.setX(d.x + 1e-11).normalize(), cutoff) - h));
       checked++;
