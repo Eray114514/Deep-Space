@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { WEAPON_FOREGROUND_LAYER } from './render-layers.js';
 import { WeaponSkyProbe } from './weapon-sky-probe.js';
+import { skyUnder } from './vegetation/understorey-light.js';
 
 // Outdoor first-person equipment shares the unified LightingFrame (atmospherically
 // transmitted sun, moonlight at night, true sky/ground hemisphere, and the live
@@ -16,6 +17,8 @@ export class WeaponLighting {
     this.up = new THREE.Vector3(0, 1, 0);
     this.skyProbe = new WeaponSkyProbe();
     this.environmentFrame = null;
+    this.roof = 0;
+    this.roofAt = 0;
     this.root = new THREE.Group();
     this.root.name = 'weapon-lighting';
     this.root.visible = false;
@@ -53,8 +56,14 @@ export class WeaponLighting {
     });
   }
 
-  update(radiance, environment = {}, active = false, worldUp = null, { deferEnvironment = false, keepProbeWarm = false } = {}) {
+  // `roof`: how closed the trees stand over the walker, 0..1. Hands under them
+  // have no more of the sky than the ground and the trunks beside them.
+  update(radiance, environment = {}, active = false, worldUp = null, { deferEnvironment = false, keepProbeWarm = false, roof = 0 } = {}) {
     this.root.visible = active;
+    const now = performance.now();
+    this.roof += (roof - this.roof) * (1 - Math.exp(-Math.min(0.25, (now - this.roofAt) / 1000) * 2));
+    this.roofAt = now;
+    const under = skyUnder(this.roof);
     const lf = radiance?.lightingFrame || null;
     const day = THREE.MathUtils.clamp(lf?.day ?? environment.day ?? 1, 0, 1);
     const night = THREE.MathUtils.clamp(lf?.night ?? (1 - day), 0, 1);
@@ -89,10 +98,21 @@ export class WeaponLighting {
         this.hemi.intensity = 0;
         this.ambient.intensity = 0;
       }
+      if (this.roof > 0.001) {
+        for (const c of [this.hemi.color, this.hemi.groundColor, this.ambient.color]) c.setRGB(c.r * under[0], c.g * under[1], c.b * under[2]);
+        const sky = this.hemi.skyMoments;
+        if (sky) this.hemi.skyMoments = { ...sky, horizon: sky.horizon.clone().multiplyScalar(under[1]), solar: sky.solar.clone().multiplyScalar(under[1]) };
+      }
 
-      // Primary directional key: atmospherically transmitted sun OR moonlight at night
+      // Primary directional key: atmospherically transmitted sun OR moonlight at night.
+      // What comes through a closed crown comes through gaps narrower than the
+      // sun looks, so a fleck of it on the hands is a good part dimmer than the
+      // open sun; the eye is opened wide in there, and that much more was a glare.
+      // The lower the sun, the longer its way through the stand.
       const primary = this.suns[0];
-      primary.intensity = directOn ? lf.keyIntensity : 0;
+      const sunUp = Math.max(0.12, worldUp ? lf.keyDirectionWorld.dot(worldUp) : 1);
+      const stopped = 1 - (1 - Math.min(0.999, this.roof)) ** (1 / sunUp);
+      primary.intensity = directOn ? lf.keyIntensity * (lf.keyIsMoon ? 1 : 1 - 0.95 * stopped) : 0;
       primary.color.copy(lf.keyColor);
       primary.position.copy(this.origin).addScaledVector(lf.keyDirectionWorld, 80);
       primary.target.position.copy(this.origin);
@@ -116,7 +136,7 @@ export class WeaponLighting {
       const air = THREE.MathUtils.clamp((lf.atmosphere ?? 0) * 1.6, 0, 1);
       const skyShare = THREE.MathUtils.lerp(1, 0.105 + night * 0.22, air);
       for (const material of this.materials) {
-        material.envMapIntensity = material.userData.weaponEnvironmentIntensity * reflectionScale * skyShare;
+        material.envMapIntensity = material.userData.weaponEnvironmentIntensity * reflectionScale * skyShare * under[1];
       }
     } else {
       // Standalone/unit-test path without LightingFrame

@@ -386,9 +386,11 @@ const PAC9_REDDOT_LAYOUT = [
   ['uBright', 'f32'],
   ['uSun', 'vec3f'],
   ['uSunCol', 'vec3f'],
+  ['uUp', 'vec3f'],
   ['uZen', 'vec3f'],
   ['uHor', 'vec3f'],
   ['uTilt', 'f32'],
+  ['uHeld', 'f32'],
 ];
 
 export const pac9RedDotWGSL = /* wgsl */`
@@ -446,7 +448,7 @@ fn fragmentColor(in: VOut) -> vec4f {
   if (dot(n, wv) > 0.0) { n = -n; }
   let rf = reflect(wv, n);
   let fres = pow(max(1.0 - abs(dot(wv, n)), 0.0), 3.0);
-  var sky = mix(U.uHor, U.uZen, clamp(rf.y * 1.4 + 0.2, 0.0, 1.0));
+  var sky = mix(U.uHor, U.uZen, clamp(dot(rf, U.uUp) * 1.4 + 0.2, 0.0, 1.0));
   let sd = max(dot(rf, U.uSun), 0.0);
   sky += U.uSunCol * (pow(sd, 6.0) * 0.6 + pow(sd, 90.0) * 6.0);
 
@@ -461,7 +463,7 @@ fn fragmentColor(in: VOut) -> vec4f {
   let eg = (in.vUv - vec2f(0.5, 0.16)) * vec2f(1.0, 1.6);
   retCol += vec3f(1.0, 0.10, 0.04) * 0.20 * exp(-dot(eg, eg) * 60.0)
     * (1.0 - smoothstep(0.985, 0.9995, k));
-  let col = (sky * 1.5 + vec3f(0.03, 0.035, 0.045)) * coat * refl * (1.0 - edge) + retCol;
+  let col = (sky * 1.5 + vec3f(0.03, 0.035, 0.045) * U.uHeld) * coat * refl * (1.0 - edge) + retCol * U.uHeld;
   let alpha = clamp(0.20 + 0.32 * fres + 0.05 * band + 0.6 * edge, 0.0, 0.94);
   return vec4f(col, alpha);
 }
@@ -1027,6 +1029,7 @@ const OPTIC_LENS_LAYOUT = [
   ['uZen', 'vec3f'],
   ['uHor', 'vec3f'],
   ['uHorAway', 'vec3f'],
+  ['uHeld', 'f32'],
 ];
 
 export const opticLensWGSL = /* wgsl */`
@@ -1123,7 +1126,7 @@ struct VOut {
   let eg = (in.vUv - vec2f(0.5, 0.14)) * vec2f(1.0, 1.6);
   retCol += U.uRetCol * 0.20 * exp(-dot(eg, eg) * 60.0)
     * (1.0 - smoothstep(0.985, 0.9995, k));
-  let col = (sky * 1.45 + vec3f(0.025, 0.03, 0.04)) * coat * refl * (1.0 - edge) + retCol;
+  let col = (sky * 1.45 + vec3f(0.025, 0.03, 0.04) * U.uHeld) * coat * refl * (1.0 - edge) + retCol * U.uHeld;
   let alpha = clamp(0.18 + 0.32 * fres + 0.05 * band + 0.62 * edge, 0.0, 0.94);
   return vec4f(col, alpha);
 }
