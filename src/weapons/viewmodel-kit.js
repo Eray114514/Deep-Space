@@ -69,6 +69,10 @@ export const SHARED_LENS_SUN = {
   up: new THREE.Vector3(0, 1, 0),
 };
 
+// What is left of the brightness of anything that does not follow the light of the
+// world, once the exposure has opened for the dark: lit reticles, stray light in glass.
+export const SHARED_LENS_HELD = { value: 1 };
+
 export const SHARED_LENS_SKY = {
   zenith: new THREE.Color(0.055, 0.085, 0.13),
   horizon: new THREE.Color(0.95, 0.55, 0.28),
@@ -97,7 +101,9 @@ export function setLensEnvironment({
   skyHorizon,
   skyHorizonAway,
   worldUp,
+  held,
 } = {}) {
+  if (Number.isFinite(held)) SHARED_LENS_HELD.value = held;
   assignVec3(SHARED_LENS_SUN.dir, sunDir, true);
   assignColor(SHARED_LENS_SUN.color, sunColor);
   assignVec3(SHARED_LENS_SUN.up, worldUp, true);
@@ -1212,6 +1218,7 @@ export function buildOpticLens(
       uZen: { value: SHARED_LENS_SKY.zenith },
       uHor: { value: SHARED_LENS_SKY.horizon },
       uHorAway: { value: SHARED_LENS_SKY.horizonAway },
+      uHeld: SHARED_LENS_HELD,
     },
     vertexShader: `
       #include <common>
@@ -1236,7 +1243,7 @@ export function buildOpticLens(
       #include <logdepthbuf_pars_fragment>
       varying vec3 vView, vFwd, vRight, vUp, vWPos, vWN;
       varying vec2 vUv;
-      uniform float uBright, uReticleMode;
+      uniform float uBright, uReticleMode, uHeld;
       uniform vec3 uRetCol, uSun, uSunCol, uUp, uZen, uHor, uHorAway;
       void main(){
         #include <logdepthbuf_fragment>
@@ -1303,7 +1310,7 @@ export function buildOpticLens(
 
         vec2 eg = (vUv - vec2(0.5, 0.14)) * vec2(1.0, 1.6);
         retCol += uRetCol * 0.20 * exp(-dot(eg, eg) * 60.0) * (1.0 - smoothstep(0.985, 0.9995, k));
-        vec3 col = (sky * 1.45 + vec3(0.025, 0.03, 0.04)) * coat * refl * (1.0 - edge) + retCol;
+        vec3 col = (sky * 1.45 + vec3(0.025, 0.03, 0.04) * uHeld) * coat * refl * (1.0 - edge) + retCol * uHeld;
         float alpha = clamp(0.18 + 0.32 * fres + 0.05 * band + 0.62 * edge, 0.0, 0.94);
         gl_FragColor = vec4(col, alpha);
         #include <tonemapping_fragment>

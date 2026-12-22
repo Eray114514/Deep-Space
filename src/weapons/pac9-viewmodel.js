@@ -1,7 +1,7 @@
 // PAC-9 Longshore first-person viewmodel and animation controller.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { buildHand, SHARED_LENS_SUN, SHARED_LENS_SKY } from './viewmodel-kit.js';
+import { buildHand, SHARED_LENS_HELD, SHARED_LENS_SUN, SHARED_LENS_SKY } from './viewmodel-kit.js';
 import { webgpuPort } from '../webgpu/registry.js';
 
 // Scene light the red-dot glass reflects: bound to the shared live-updated
@@ -368,7 +368,7 @@ function buildRedDotLens(i, e) {
     let u = n.attributes.position, h = n.attributes.uv;
     for (let f = 0; f < u.count; f++) h.setXY(f, (u.getX(f) - r) / (a - r), (u.getY(f) - l) / (c - l));
   }
-  let s = new THREE.ShaderMaterial({ transparent: true, premultipliedAlpha: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uBright: { value: 7 }, uSun: { value: LENS_SUN.dir.clone() }, uSunCol: { value: LENS_SUN.color.clone() }, uZen: { value: LENS_SKY.zenith.clone() }, uHor: { value: LENS_SKY.horizonAway.clone() }, uTilt: { value: 0.1 } }, vertexShader: `
+  let s = new THREE.ShaderMaterial({ transparent: true, premultipliedAlpha: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uBright: { value: 7 }, uSun: { value: LENS_SUN.dir }, uSunCol: { value: LENS_SUN.color }, uUp: { value: LENS_SUN.up }, uZen: { value: LENS_SKY.zenith }, uHor: { value: LENS_SKY.horizonAway }, uHeld: SHARED_LENS_HELD, uTilt: { value: 0.1 } }, vertexShader: `
       varying vec3 vView, vFwd, vRight, vUp, vWPos, vWN; varying vec2 vUv;
       uniform float uTilt;
       void main(){
@@ -380,7 +380,7 @@ function buildRedDotLens(i, e) {
         gl_Position = projectionMatrix * mv;
       }`, fragmentShader: `
       varying vec3 vView, vFwd, vRight, vUp, vWPos, vWN; varying vec2 vUv;
-      uniform float uBright; uniform vec3 uSun, uSunCol, uZen, uHor;
+      uniform float uBright, uHeld; uniform vec3 uSun, uSunCol, uUp, uZen, uHor;
       void main(){
         vec3 d = normalize(vView), fw = normalize(vFwd);
         float k = max(dot(d, fw), 1e-3);
@@ -399,7 +399,7 @@ function buildRedDotLens(i, e) {
         vec3 wv = normalize(vWPos - cameraPosition); vec3 n = normalize(vWN); if (dot(n, wv) > 0.0) n = -n;
         vec3 rf = reflect(wv, n);
         float fres = pow(1.0 - abs(dot(wv, n)), 3.0);
-        vec3 sky = mix(uHor, uZen, clamp(rf.y * 1.4 + 0.2, 0.0, 1.0));
+        vec3 sky = mix(uHor, uZen, clamp(dot(rf, uUp) * 1.4 + 0.2, 0.0, 1.0));
         float sd = max(dot(rf, uSun), 0.0);
         sky += uSunCol * (pow(sd, 6.0) * 0.6 + pow(sd, 90.0) * 6.0);
         // blue -> amber dichroic coating across the glass, a soft diagonal sheen band, and a thin dark edge
@@ -409,7 +409,7 @@ function buildRedDotLens(i, e) {
         float refl = 0.12 + 0.60 * fres + 0.07 * band;
         // faint emitter glow that stays visible off-axis (what you see of a powered sight from the hip)
         vec2 eg = (vUv - vec2(0.5, 0.16)) * vec2(1.0, 1.6); retCol += vec3(1.0, 0.10, 0.04) * 0.20 * exp(-dot(eg, eg) * 60.0) * (1.0 - smoothstep(0.985, 0.9995, k));
-        vec3 col = (sky * 1.5 + vec3(0.03, 0.035, 0.045)) * coat * refl * (1.0 - edge) + retCol;
+        vec3 col = (sky * 1.5 + vec3(0.03, 0.035, 0.045) * uHeld) * coat * refl * (1.0 - edge) + retCol * uHeld;
         float alpha = clamp(0.20 + 0.32 * fres + 0.05 * band + 0.6 * edge, 0.0, 0.94);
         gl_FragColor = vec4(col, alpha);
         #include <tonemapping_fragment>

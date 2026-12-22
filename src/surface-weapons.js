@@ -417,15 +417,18 @@ export class SurfaceWeapons {
     if (this.materials) this.materials.uniforms.wet.value = this.wetness;
   }
 
-  updateLighting(radiance, environment = {}, worldUp = null, { keepProbeWarm = false } = {}) {
-    this.lighting.update(radiance, environment, this.rig.visible, worldUp, { deferEnvironment: true, keepProbeWarm });
+  // `opened`: how far the exposure has opened for the dark, which these colours of
+  // a lit sky must not be multiplied by
+  updateLighting(radiance, environment = {}, worldUp = null, { keepProbeWarm = false, opened = 1, roof = 0 } = {}) {
+    this.lighting.update(radiance, environment, this.rig.visible, worldUp, { deferEnvironment: true, keepProbeWarm, roof });
     // L-7: keep optic lens reflections synced with real-time unified LightingFrame
     const lf = radiance?.lightingFrame || null;
     if (lf) {
-      _tmpZenith.copy(lf.skyZenith).multiplyScalar(1.25);
-      _tmpHorizon.copy(lf.skyHorizonSun).multiplyScalar(1.35);
-      _tmpHorizonAway.copy(lf.skyHorizon).multiplyScalar(1.15);
-      _tmpSunCol.copy(lf.keyColor).multiplyScalar(Math.min(1.6, Math.max(0.15, lf.keyIntensity * 0.45)));
+      const held = 1 / Math.max(1, opened);
+      _tmpZenith.copy(lf.skyZenith).multiplyScalar(1.25 * held);
+      _tmpHorizon.copy(lf.skyHorizonSun).multiplyScalar(1.35 * held);
+      _tmpHorizonAway.copy(lf.skyHorizon).multiplyScalar(1.15 * held);
+      _tmpSunCol.copy(lf.keyColor).multiplyScalar(Math.min(1.6, Math.max(0.15, lf.keyIntensity * 0.45)) * held);
       setLensEnvironment({
         sunDir: lf.keyDirectionWorld,
         sunColor: _tmpSunCol,
@@ -433,6 +436,7 @@ export class SurfaceWeapons {
         skyHorizon: _tmpHorizon,
         skyHorizonAway: _tmpHorizonAway,
         worldUp: lf.worldUp,
+        held,
       });
       return;
     }
