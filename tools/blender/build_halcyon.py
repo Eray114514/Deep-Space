@@ -9,7 +9,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from halcyon import bake, cockpit, cockpit_shell, export, habitation, mats, probe, ramp_bay, surfacing
+from halcyon import bake, binnacle, cockpit, cockpit_shell, export, habitation, mats, probe, ramp_bay, surfacing
 from halcyon import cockpit_avionics, command_seat
 from halcyon.expedition_trim import cockpit_liner, fitted_cabin, galley_and_stowage, seat_back, stair_landing
 from halcyon.expedition_assemblies import (
@@ -38,10 +38,11 @@ out = (args.export or args.preview).resolve()
 out.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 from halcyon import expedition_decks as hull
-from halcyon import dorsal, isobath, reaction, ventral
+from halcyon import dorsal, isobath, reaction, stern, ventral
 
 ventral.build()
 dorsal.build()
+stern.build()
 jet_anchors = reaction.build()
 
 scene = bpy.context.scene
@@ -137,7 +138,7 @@ def collect(kit,zone):
 
 if not args.hull_only:
     kit=Kit(palette,scene.collection)
-    for fn in (cockpit_avionics.gauge_mount, glare_shield, cockpit_avionics.flight_deck, cockpit_liner, stair_landing, cockpit_shell.build):
+    for fn in (cockpit_avionics.gauge_mount, glare_shield, cockpit_avionics.flight_deck, binnacle.build, cockpit_liner, stair_landing, cockpit_shell.build):
         fn(kit)
         collect(kit,'cockpit')
     seat=Kit(palette,scene.collection)
@@ -163,7 +164,7 @@ if not args.hull_only:
     collect(bay,'interior')
 
     for x,y,z,energy,color in [
-            (0,3.21,-7.2,105,(.89,.94,1)),(0,2.8,-4.5,66,(1,.83,.60)),(0,3.88,-5.57,91,(.91,.90,.83)),
+            (0,3.21,-7.2,46,(.89,.94,1)),(0,2.8,-4.5,66,(1,.83,.60)),(0,3.88,-5.57,40,(.91,.90,.83)),
             (0,2.68,8.7,135,(.76,.87,1))]:
         bpy.ops.object.light_add(type='AREA',location=G(x,y,z))
         ob=bpy.context.object
@@ -233,6 +234,8 @@ if args.export and not args.nobake:
         interior=[ob for ob in interior if ob.name not in flight]
     if interior:
         bake.bake_irradiance(scene,interior,args.samples)
+    if 'cockpit' not in skip and not args.hull_only:
+        bake.bake_daylight(scene,[nodes[n] for n in flight],args.samples)
     if 'occlusion' not in skip:
         bake.bake_occlusion(scene,[nodes[n] for n in ('exterior','ramp','wing-port','wing-stbd')],min(48,args.samples),distance=2.2)
         bake.bake_soot(nodes['exterior'],ventral.exhaust_stains(),.42)

@@ -82,6 +82,10 @@ fn glassHash(p_in: vec2f) -> f32 {
   return fract((p.x + p.y) * p.x);
 }
 
+fn quiet(c: vec3f) -> vec3f {
+  return mix(c, vec3f(dot(c, vec3f(0.24, 0.68, 0.08))), 0.58) / (1.0 + 3.8 * max(c.r, max(c.g, c.b)));
+}
+
 @diagnostic(off, derivative_uniformity)
 fn screenAlong(origin: vec3f, rayDir: vec3f) -> vec3f {
   let n = cross(U.uAcross, U.uDown);
@@ -145,19 +149,20 @@ fn fs(in: VOut) -> @location(0) vec4f {
   var room: vec3f;
   var reflected: vec3f;
   if (cockpit) {
-    room = textureSampleLevel(uCockpitProbe, uCockpitProbeSampler, uv, 3.6).rgb;
+    room = textureSampleLevel(uCockpitProbe, uCockpitProbeSampler, uv, 5.6).rgb;
     let border = 1.0 - smoothstep(0.0, 0.21, in.vSeal);
     let edge = 1.0 - smoothstep(0.002, 0.064, in.vSeal);
     let rake = 1.0 - NdotV;
-    let energy = max(room.r, max(room.g, room.b));
-    room = mix(room, vec3f(dot(room, vec3f(0.24, 0.68, 0.08))), 0.58);
-    room *= U.uCabinLight * U.uRoomGain / (1.0 + 3.8 * energy);
+    // an even veil, clear shapes only along the border (glass.js)
+    let veil = quiet(textureSampleLevel(uCockpitProbe, uCockpitProbeSampler, vec2f(0.5, 0.42), 9.0).rgb);
+    room = quiet(room);
     let fresnel = min(reflectance, 0.18);
-    reflected = room * vec3f(0.82, 0.96, 1.0) * (0.032 + fresnel * 0.68 + border * 0.045);
+    reflected = (veil * 0.030 + mix(veil, room, 0.2) * (fresnel - 0.0237) * 0.16 + room * border * 0.045)
+              * vec3f(0.82, 0.96, 1.0) * U.uCabinLight * U.uRoomGain;
     let fill = vec3f(0.053, 0.076, 0.09) * U.uCabinLight + min(U.uSky, vec3f(0.38)) * 0.24;
     let line = 1.0 - smoothstep(0.0, 0.016 + fwidth(in.vSeal), abs(in.vSeal - 0.032));
     reflected += fill * (0.009 + 0.021 * rake * rake + 0.026 * border + 0.057 * edge + 0.056 * line);
-    reflectance = fresnel + 0.016 + 0.085 * border + 0.25 * edge;
+    reflectance = 0.012 + (fresnel - 0.0237) * 0.22 + 0.055 * border + 0.22 * edge;
     let shift = -normal * 0.028 + (view - normal * NdotV) * 0.012;
     reflected += (screenAlong(in.vPosition, ray) + screenAlong(in.vPosition + shift, ray) * 0.24)
                * min(f, 0.033) * 0.72;

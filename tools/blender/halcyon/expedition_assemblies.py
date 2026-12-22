@@ -73,20 +73,29 @@ def gauge_mount(k):
                          (x,2.01,-9.12),(x,2.04,-9.07)],.018,16)
 
 
+# Deck pans of the bow, inboard edge outward: beam, height and station at the aft edge, then forward.
+PANS = [(1.35,1.56,-9.46,.98,-12.65),(1.75,1.37,-9.24,.76,-12.65),(2.60,.78,-9.35,.56,-12.65)]
+
+
+def pan_point(u, t):
+    """Top of the outer pan: u from its inboard to its outboard edge, t forward."""
+    x, front, zf, back, zb = (a+(b-a)*u for a,b in zip(PANS[1],PANS[2]))
+    return Vector((x, front+(back-.022-front)*t, zf-.045+(zb+.13-zf)*t))
+
+
 def glare_shield(k):
-    """A continuous dashboard skin connects both sills to the windshield foot."""
-    # Fall away toward the glazing toe and the two landing sight lines.
-    stations = [(-2.60,.78,-9.35,.56,-12.65),(-1.75,1.37,-9.24,.76,-12.65),
-                (-.91,1.66,-9.57,1.14,-12.65),(0,1.92,-9.66,1.36,-12.65),
-                (.91,1.66,-9.57,1.14,-12.65),(1.75,1.37,-9.24,.76,-12.65),
-                (2.60,.78,-9.35,.56,-12.65)]
-    for idx, (left,right) in enumerate(zip(stations,stations[1:])):
-        def section(st, inset=0):
+    """Deck pans either side of the bow bay, falling to the lower edge of the quarter lights."""
+    stations = PANS
+    port = [(-x,*rest) for x,*rest in stations[::-1]]
+    for left,right in [*zip(port,port[1:]),*zip(stations,stations[1:])]:
+        def section(st):
             x, front, zf, back, zb = st
             return [(x,front-.24,zf-.032),(x,front-.075,zf+.014),(x,front-.015,zf+.006),
-                    (x,front,zf-.045),(x,back-.022,zb+.085),(x,back-.046,zb),
+                    *[(x,front+(back-.022-front)*i/8,zf-.045+(zb+.13-zf)*i/8) for i in range(9)],(x,back-.046,zb),
                     (x,back-.19,zb),(x,front-.25,zf-.18)]
-        casting(k,'coaming-structural-pan','panelDark',[section(left),section(right)],.009)
+        # The pan twists along its length, so it is cut fine enough to stay a fair surface.
+        casting(k,'coaming-structural-pan','panelDark',
+                [section([a+(b-a)*i/4 for a,b in zip(left,right)]) for i in range(5)],.009)
         rows=[]
         for this, other in ((left,right),(right,left)):
             t=.006 / abs(other[0]-this[0])
@@ -94,24 +103,6 @@ def glare_shield(k):
             rows.append([(x,h-.073,z+.020),(x,h-.024,z+.024),(x,h+.009,z-.037),
                          (x,b-.012,zb+.091),(x,b-.019,zb+.112),(x,h-.007,z-.053)])
         casting(k,'padded-crash-roll','panelDark',rows,.008)
-    # The exterior's glazing longerons form both sides of the actual canopy.
-    for side in (-1,1):
-        # The demister is a duct with an actual air slot between its two lips.
-        x=side*.72
-        z=-11.03
-        h=1.72+(1.19-1.72)*((z+9.57)/(-12.65+9.57))
-        r=pitch(-10)
-        center=Vector((x,h+.006,z))
-        local=lambda dx,dy,dz:center+r@Vector((dx,dy,dz))
-        k.box('rubber',(1.10,.020,.162),local(0,.004,0),rot=r,bevel=.011)
-        for dz in (-.084,.084):
-            k.box('metalDark',(1.13,.035,.021),local(0,.021,dz),rot=r,bevel=.005)
-        for i in range(12):
-            k.box('panelGrey',(.017,.045,.147),local(-.515+i*.093,.026,0),rot=r,bevel=.004)
-        for dx in (-.56,.56):
-            k.box('metalDark',(.045,.034,.188),local(dx,.019,0),rot=r,bevel=.004)
-        k.label('LH   /   DEMIST' if side<0 else 'DEMIST   /   RH',.027,
-                local(0,.006,.142),(1,0,0),(0,.19,-.982),'decalLight')
     # Overhead flight-systems bridge, tucked inside the canopy glazing width.
     from . import overhead_bridge
     overhead_bridge.build(k)

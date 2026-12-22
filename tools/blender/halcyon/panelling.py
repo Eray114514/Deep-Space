@@ -442,6 +442,9 @@ class Skin:
             if kind != 'seam':
                 continue
             a, b = (self.co[i] for i in edge)
+            m = (a+b)/2
+            if not inside(self.ring, *m) or any(inside(o, *m) for o in self.wells):
+                continue                                  # the joint was drawn past the edge
             d = (b-a).normalized()
             side = Vector((-d.y, d.x))*half
             near, far = a+d*.01, b-d*.01

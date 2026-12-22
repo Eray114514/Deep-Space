@@ -164,7 +164,7 @@ export function shipFinish(spec) {
       c = mix(c, c * (0.42 + 1.45 * oxide), ${num(spec.temper)});
     }` : ''}
     /* baked contact occlusion and exhaust staining (paint B) */
-    c *= 1.0 - vShipPaint.b * 0.42;
+    ${spec.interior ? 'if (U.uShipCockpitWindow < 0.5) ' : ''}{ c *= 1.0 - vShipPaint.b * 0.42; }
     diffuseColor = vec4f(c, diffuseColor.a);
   }`,
     roughnessmap_fragment: `
@@ -178,7 +178,7 @@ export function shipFinish(spec) {
     ${relief?.smudge ? `{ var P = vShipPos; microRough += ${relief.smudge}; }` : ''}
     roughnessFactor = clamp(roughnessFactor + finishRough + (vShipPaint.r - 0.5) * ${num(spec.rough)}
       + (shipBreakup - 0.5) * ${num(spec.noise * 2)} + microRough + shipGroove * 0.30
-      + vShipPaint.b * 0.22, 0.055, 0.96);
+      + vShipPaint.b * 0.22${spec.interior ? ' * (1.0 - U.uShipCockpitWindow)' : ''}, 0.055, 0.96);
     roughnessFactor = mix(roughnessFactor, 0.24, shipChip * ${num(spec.bareMetal || 0)});
   }`,
     metalnessmap_fragment: `
@@ -245,15 +245,15 @@ export function shipFinish(spec) {
     var planetV = normalize((frame.viewMatrix * vec4f(U.uShipPlanetDirWorld, 0.0)).xyz);
     var NdotV = saturate(dot(N, V));
     var R = reflect(-V, N);
-    var occ = 1.0 - vShipPaint.b * 0.55;
-    /* Upper/forward exposure to the glass canopy (deep under-console recesses stay shaded) */
-    var skyOpen = smoothstep(-0.28, 0.65, dot(N, shipUpV) * 0.72 + dot(N, shipFwdV) * 0.48);
+    /* Baked view of the outside through the glazing: the coaming's top sees
+       the sky, the panels under it a little, the footwell none. */
+    var occ = 1.0 - vShipPaint.b;
     var F = material.specularColorBlended + (1.0 - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
     var roughAtten = mix(1.0, 0.34, material.roughness);
     /* 1) Ambient sky / planet-glow wrap from the canopy dome. Specular from
        the windows comes from the box-projected probe (gfx/probe-parallax.js),
        which knows where the glazing is, instead of a uniform sheen. */
-    reflectedLight.indirectDiffuse += material.diffuseContribution * U.uShipWinSky * (0.14 + 0.34 * skyOpen) * occ;
+    reflectedLight.indirectDiffuse += material.diffuseContribution * U.uShipWinSky * 1.8 * occ;
     /* 2) Directional planetshine / bright horizon reflection through the windshield */
     var planetThruGlass = smoothstep(-0.35, 0.25, max(dot(U.uShipPlanetDirWorld, U.uShipFwdWorld), dot(U.uShipPlanetDirWorld, U.uShipUpWorld) * 0.85));
     if (planetThruGlass > 0.001) {

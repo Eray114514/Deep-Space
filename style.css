@@ -1546,6 +1546,7 @@ body.walking #app, body.walking #app * { cursor: none !important; }
   text-shadow: 0 1px 3px #001017, 0 0 5px #03161b;
 }
 .on-flight-deck #ship-hud-speed { right: 943px; }
+.on-flight-deck #ship-hud-speed::before { display: none; }   /* a dark smudge on the horizon at this size */
 .on-flight-deck #ship-hud-speed .ship-hud-readout { flex-direction: row-reverse; gap: 7px; }
 .on-flight-deck #speed-value { font-size: 21px; }
 .on-flight-deck #speed-value::after { content: ' m/s'; font-size: 14px; color: var(--ship-cyan); }

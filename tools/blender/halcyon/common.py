@@ -60,10 +60,29 @@ def set_active(obj):
     bpy.context.view_layer.objects.active = obj
 
 
+def evaluate(obj):
+    """Mesh of one object with its modifiers applied. It is evaluated alone in a
+    scene of its own: an operator would update everything built so far, which
+    makes a fit-out of several thousand parts quadratic."""
+    bench = bpy.data.scenes.get('bench') or bpy.data.scenes.new('bench')
+    layer = bench.view_layers[0]
+    bench.collection.objects.link(obj)
+    layer.update()
+    deps = layer.depsgraph
+    me = bpy.data.meshes.new_from_object(obj.evaluated_get(deps), preserve_all_data_layers=True, depsgraph=deps)
+    bench.collection.objects.unlink(obj)
+    return me
+
+
 def apply_modifiers(obj):
-    set_active(obj)
-    for m in list(obj.modifiers):
-        bpy.ops.object.modifier_apply(modifier=m.name)
+    if not obj.modifiers:
+        return
+    old, me = obj.data, evaluate(obj)
+    obj.modifiers.clear()
+    obj.data = me
+    me.name = old.name
+    if not old.users:
+        bpy.data.meshes.remove(old)
 
 
 def add_bevel(obj, width=0.01, segments=2, angle_deg=35, harden=True):

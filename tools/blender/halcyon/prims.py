@@ -4,7 +4,7 @@ import bmesh
 import bpy
 from mathutils import Vector, Matrix
 
-from .common import G, Gv, new_object, add_bevel, add_weighted_normal, apply_modifiers, sharp_by_angle
+from .common import G, Gv, new_object, add_bevel, add_weighted_normal, apply_modifiers, evaluate, sharp_by_angle
 
 
 def _finish(name, bm, col, mat=None, smooth=True, tint=None):
@@ -173,14 +173,11 @@ def text(name, col, body, height, place, mat=None, tint=0.5, align='CENTER', out
     if bold:
         cu.offset = bold
     tmp = bpy.data.objects.new(name + '-tmp', cu)
-    col.objects.link(tmp)
-    bpy.context.view_layer.update()
-    deps = bpy.context.evaluated_depsgraph_get()
-    src = tmp.evaluated_get(deps).to_mesh()
+    src = evaluate(tmp)
     bm = bmesh.new()
     bm.from_mesh(src)
-    tmp.to_mesh_clear()
     bpy.data.objects.remove(tmp)
+    bpy.data.meshes.remove(src)
     # Subdivide long glyph edges before mapping onto curved surfaces so straight
     # strokes follow the hull crown instead of dipping underneath it.
     for _ in range(2):

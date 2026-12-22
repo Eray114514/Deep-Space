@@ -154,6 +154,13 @@ const INTERIOR_PALETTE = {
   habHeadliner: ['4a4947', 0.95, 0], habDeck: ['34363a', 0.6, 0.15], habCarpet: ['2b2927', 0.98, 0],
   habSteel: ['7c7f84', 0.46, 1], habWood: ['5c3d28', 0.42, 0], habLeather: ['5f3a26', 0.55, 0], habLinen: ['b9b3a6', 0.9, 0], habBlanket: ['3a3b3f', 0.95, 0], habThrow: ['6b3628', 0.95, 0],
 };
+/* The flight deck is lit by a few small strips and by the sky, not by the cabin's
+   ceiling lamps, so its paints are plain dark greys with something left to give
+   back. The frames are coated: bare metal there mirrors the sea and sky as teal. */
+const FLIGHT_DECK_PALETTE = {
+  panelDark: ['3b3e42', 0.6, 0], panelGrey: ['62666b', 0.5, 0], trim: ['4d5055', 0.48, 0.2],
+  cushion: ['38393c', 0.9, 0], rubber: ['212326', 0.7, 0], deckMat: ['313337', 0.9, 0],
+};
 /* Scanned surface detail (assets/halcyon/surfacing, CC0): [set, metres per repeat,
    normal strength]. The detail map is grey with a mean of 0.8, so the colour is
    lifted to compensate. Needs the 'Metric' UVs the surfacing builder writes. */
@@ -344,17 +351,20 @@ uniform vec3 uShipPlanetFill;
 uniform float uShipPlanetCos;
 uniform float uHullAir;
 ${spec.interior ? '' : berthGLSL + '\n' + berthFunctions(false)}
-// The dome, ground probe and planet disc overlap in air. Limit their
-// combined cool cast on opaque finishes, leaving warm radiance intact.
+// The dome, ground probe and planet disc overlap: a sea or sky filling half the
+// probe turns black finishes teal. Take most of the cool cast out of the bounce,
+// leaving warm radiance intact, and in air limit its level as well.
 vec3 hullBounce(vec3 c, float gain, float tint) {
   float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
   float cool = smoothstep(0.0, 0.24 * y + 0.0001, max(c.b, c.g) - c.r);
-  return mix(c, mix(c, vec3(y), tint * cool) * gain, uHullAir);
+  return mix(c, vec3(y), tint * cool) * mix(1.0, gain, uHullAir);
 }
 uniform vec3 uShipWinSky;
 uniform vec3 uShipUpWorld;
 uniform vec3 uShipFwdWorld;
 uniform float uShipCockpitWindow;
+// Under the coaming nothing mirrors the sky (probe-parallax.js).
+#define SHIP_WINDOW_VIEW mix(1.0, smoothstep(0.0, 0.30, 1.0 - vShipPaint.b), uShipCockpitWindow)
 float shipBreakup;
 float shipChip;
 float shipFootprint;
@@ -452,7 +462,7 @@ ${spec.interior ? '' : skinFunctions(false)}`)
       c = mix(c, c * (0.42 + 1.45 * oxide), ${glsl(spec.temper)});
     }` : ''}
     /* baked contact occlusion and exhaust staining (paint B) */
-    c *= 1.0 - vShipPaint.b * 0.42;
+    ${spec.interior ? 'if (uShipCockpitWindow < 0.5) ' : ''}c *= 1.0 - vShipPaint.b * 0.42;
     diffuseColor.rgb = c;
   }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
@@ -466,7 +476,7 @@ ${spec.interior ? '' : skinFunctions(false)}`)
     ${relief?.smudge ? `{ vec3 P = vShipPos; microRough += ${relief.smudge}; }` : ''}
     roughnessFactor = clamp(roughnessFactor + finishRough + (vShipPaint.r - 0.5) * ${glsl(spec.rough)}
       + (shipBreakup - 0.5) * ${glsl(spec.noise * 2)} + microRough + shipGroove * 0.30
-      + vShipPaint.b * 0.22, 0.055, 0.96);
+      + vShipPaint.b * 0.22${spec.interior ? ' * (1.0 - uShipCockpitWindow)' : ''}, 0.055, 0.96);
     roughnessFactor = mix(roughnessFactor, 0.24, shipChip * ${glsl(spec.bareMetal || 0)});
   }`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
@@ -538,15 +548,15 @@ ${spec.interior ? '' : skinFunctions(false)}`)
     vec3 planetV = normalize((viewMatrix * vec4(uShipPlanetDirWorld, 0.0)).xyz);
     float NdotV = saturate(dot(N, V));
     vec3 R = reflect(-V, N);
-    float occ = 1.0 - vShipPaint.b * 0.55;
-    /* Upper/forward exposure to the glass canopy (deep under-console recesses stay shaded) */
-    float skyOpen = smoothstep(-0.28, 0.65, dot(N, shipUpV) * 0.72 + dot(N, shipFwdV) * 0.48);
+    /* Baked view of the outside through the glazing: the coaming's top sees
+       the sky, the panels under it a little, the footwell none. */
+    float occ = 1.0 - vShipPaint.b;
     vec3 F = material.specularColorBlended + (1.0 - material.specularColorBlended) * pow(1.0 - NdotV, 5.0);
     float roughAtten = mix(1.0, 0.34, material.roughness);
     /* 1) Ambient sky / planet-glow wrap from the canopy dome. Specular from
        the windows comes from the box-projected probe (gfx/probe-parallax.js),
        which knows where the glazing is, instead of a uniform sheen. */
-    reflectedLight.indirectDiffuse += material.diffuseContribution * uShipWinSky * (0.14 + 0.34 * skyOpen) * occ;
+    reflectedLight.indirectDiffuse += material.diffuseContribution * uShipWinSky * 1.8 * occ;
     /* 2) Directional planetshine / bright horizon reflection through the windshield */
     float planetThruGlass = smoothstep(-0.35, 0.25, max(dot(uShipPlanetDirWorld, uShipFwdWorld), dot(uShipPlanetDirWorld, uShipUpWorld) * 0.85));
     if (planetThruGlass > 0.001) {
@@ -611,20 +621,29 @@ ${spec.interior ? '' : skinFunctions(false)}`)
   }`);
     if (!spec.interior) {
       shader.fragmentShader = shader.fragmentShader.replace('#include <aomap_fragment>', `
-  reflectedLight.indirectDiffuse = hullBounce(reflectedLight.indirectDiffuse, 0.78, 0.57);
-  reflectedLight.indirectSpecular = hullBounce(reflectedLight.indirectSpecular, 0.56, 0.62);
+  reflectedLight.indirectDiffuse = hullBounce(reflectedLight.indirectDiffuse, 0.78, 0.82);
+  reflectedLight.indirectSpecular = hullBounce(reflectedLight.indirectSpecular, 0.56, 0.80);
   #ifdef USE_CLEARCOAT
-    clearcoatSpecularIndirect = hullBounce(clearcoatSpecularIndirect, 0.72, 0.43);
+    clearcoatSpecularIndirect = hullBounce(clearcoatSpecularIndirect, 0.72, 0.62);
   #endif
   ${exteriorFinish(false, !!spec.coat)}
   #include <aomap_fragment>`);
+    } else {
+      // Cyan displays and the sky light the deck between them, and dark paint
+      // turns both to teal. It keeps their level and lets most of the hue go.
+      shader.fragmentShader = shader.fragmentShader.replace('#include <aomap_fragment>', `
+  if (uShipCockpitWindow > 0.5) {
+    reflectedLight.indirectDiffuse = hullBounce(reflectedLight.indirectDiffuse, 1.0, 0.74);
+    reflectedLight.indirectSpecular = hullBounce(reflectedLight.indirectSpecular, 1.0, 0.66);
+  }
+  #include <aomap_fragment>`);
     }
   };
-  material.customProgramCacheKey = () => `halcyon-surface-29|${name}|${JSON.stringify(spec)}`;
+  material.customProgramCacheKey = () => `halcyon-surface-33|${name}|${JSON.stringify(spec)}`;
   /* three's Material.clone() does not carry onBeforeCompile, and the ship's
      radiance zones clone every interior material — keep the finish on the copy */
   const baseClone = Object.getPrototypeOf(material).clone;
-  material.clone = function cloneSurface() {
+  material.clone = function cloneSurface(zone) {
     const copy = baseClone.call(this);
     /* the only clones are the cabin and flight-deck zones, and a sealed
        cabin has no sky: its light is the baked irradiance instead */
@@ -638,7 +657,7 @@ ${spec.interior ? '' : skinFunctions(false)}`)
         copy.clearcoatRoughness = inside.clearcoatRoughness ?? 0.2;
       }
     }
-    const palette = INTERIOR_PALETTE[name];
+    const palette = (zone === 'cockpit' && FLIGHT_DECK_PALETTE[name]) || INTERIOR_PALETTE[name];
     if (palette) {
       copy.color.set('#' + palette[0]);
       copy.roughness = palette[1];

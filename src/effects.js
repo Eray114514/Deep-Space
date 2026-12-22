@@ -27,7 +27,7 @@ const SKY_SUNSET_TINT = new THREE.Color(1.35, 0.22, 0.035);
 // term, and the ceiling a snowball world's glare levels off at.
 const PLANET_FILL_GAIN = 36;
 const PLANET_FILL_CAP = 3.3;
-const COCKPIT_FILL = 2.4;
+const COCKPIT_FILL = 2.9;
 // How far the lowered ramp's baked light rises under a full daytime sky.
 const RAMP_DAYLIGHT = 7;
 const _fallbackSunColor = new THREE.Color(1.0, 0.93, 0.84);
@@ -339,13 +339,20 @@ export class Ship {
   configureMaterialZones(radiance) {
     const cloneZone = (root, environment, target, isCockpit = false) => {
       const clones = new WeakMap();
-      root.traverse((object) => {
+      const visit = (object) => {
+        // The flight deck hangs inside the cabin group but is a zone of its own.
+        // A copy of a copy loses its shader patches, and with them the baked light.
+        if (!isCockpit && object === this.int.cockpit.group) return;
+        dress(object);
+        object.children.forEach(visit);
+      };
+      const dress = (object) => {
         if (!object.isMesh || !object.material) return;
         const clone = (source) => {
           if (!source?.isMeshStandardMaterial && !source?.isMeshPhysicalMaterial) return source;
           if (this.rampMaterials.has(source)) return source;
           if (!clones.has(source)) {
-            const material = source.clone();
+            const material = source.clone(isCockpit ? 'cockpit' : 'cabin');
             material.envMap = environment;
             material.userData.baseEnvMapIntensity = material.envMapIntensity ?? 1;
             if (material.userData.cockpitWindowUniform) {
@@ -353,9 +360,6 @@ export class Ship {
             }
             applyInteriorIrradiance(material);
             if (this.probes) applyProbeParallax(material, isCockpit ? 'cockpit' : 'cabin');
-            // The cockpit sits inside the cabin group, so its materials are cloned
-            // twice; the second clone keeps the JSON flags but not the patches and
-            // WebGL draws it as a plain MeshStandardMaterial. Match that on WebGPU.
             if (!material.userData.wgslWorld) webgpuPort('standard-material')?.(material, true);
             clones.set(source, material);
             this.zoneMaterials.add(material);
@@ -365,7 +369,8 @@ export class Ship {
         };
         object.material = Array.isArray(object.material)
           ? object.material.map(clone) : clone(object.material);
-      });
+      };
+      visit(root);
     };
 
     this.ext.group.traverse((object) => {
