@@ -1,7 +1,7 @@
 // The canopy a planet's far woods wear (./canopy-tile.js), as a texture: baked
 // from its own trees once they are grown, in a worker. Until then, and on a
 // world without trees, the ground gets the mean of such a canopy.
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.core.js';
 import { CANOPY, WOODS, bakeCanopy } from './canopy-tile.js';
 import { bake, plainMesh } from './tree-impostor.js';
 
