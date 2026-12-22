@@ -53,7 +53,7 @@ const ALIEN = new Set(['toxic', 'exotic']);
 const ordinary = { river: 1e4, sea: 1e4 };
 const ORDINARY = [{ ...ordinary, cold: 0.27, wet: 0.6, inside: 1 }, { ...ordinary, cold: 0.27, wet: 0.5, inside: 0 }, { ...ordinary, cold: 0.8, wet: 0.55, inside: 1 }];
 // (what cannot be grown yet, and what is written down under another name)
-const HABITS = { spruce: 'pine' }, grown = (name) => Boolean(SPECIES[HABITS[name] ?? name]);
+const HABITS = {}, grown = (name) => Boolean(SPECIES[HABITS[name] ?? name]);
 function temperateShares() {
   const names = KINDS.slice(0, SNAG_KIND).filter(grown), all = ORDINARY.map((place) => names.map((name) => countryOf(KINDS.indexOf(name), place)));
   const sums = all.map((shares) => shares.reduce((a, b) => a + b, 0));
@@ -67,7 +67,7 @@ function rainShares() {
 }
 
 import { STAGE_SHARE, entryFor } from './tree-lanes.js';
-import { KINDS, RAIN_KIND, SNAG_KIND, STOREY, STOREYS, countryOf } from './tree-country.js';
+import { SNAG, SNAGS, KINDS, RAIN_KIND, SNAG_KIND, STOREY, STOREYS, countryOf } from './tree-country.js';
 export { RAIN_KIND, STAGE_SHARE, entryFor };
 // The individuals of a rainforest species differ a little in the green of
 // their leaves (hue, saturation, lightness for each after the first): its
@@ -100,7 +100,16 @@ export const STAGES = ['tall', 'mid', 'young'];
 const ROSTER = {
   full: {
     common: [['tall', 1, 2], ['mid', 2, 1], ['young', 4, 1]],
-    oak: [['tall', 1, 3], ['mid', 2, 2], ['young', 4, 1]],
+    // (a list in place of a number: the lives, by their numbers in procgen/fate.js, that are grown of a kind;
+    // 3 is the one that stood in the open. It begins with 0, and a world grows some eighty trees in all)
+    oak: [['tall', 1, [0, 1, 3]], ['mid', 2, 1], ['young', 4, 1]], beech: [['tall', 1, [0, 3]], ['mid', 6, 1]], ash: [['tall', 1, [0, 3]], ['mid', 6, 1]],
+    birch: [['tall', 1, 2], ['mid', 6, 1]], aspen: [['tall', 1, 2], ['mid', 6, 1]], willow: [['tall', 1, [0, 3]], ['mid', 6, 1]],
+    lime: [['tall', 1, 1], ['mid', 6, 1]], poplar: [['tall', 1, 1], ['mid', 6, 1]], cypress: [['tall', 1, 1], ['mid', 6, 1]],
+    spruce: [['tall', 1, [0, 2, 3]], ['mid', 2, 1], ['young', 4, 1]], scots: [['tall', 1, [0, 4]], ['mid', 6, 1]], larch: [['tall', 1, [0, 2]], ['mid', 6, 1]],
+    acacia: [['tall', 1, [0, 3]], ['mid', 6, 1]], holm: [['tall', 1, [0, 3]], ['mid', 6, 1]], stonepine: [['tall', 1, [0, 2]], ['mid', 6, 1]],
+    snag: [['tall', 7, [0, 1, 3, 4]]],
+    // (a strange world has two kinds and no more, and can have all their lives)
+    veil: [['tall', 1, 5], ['mid', 2, 1], ['young', 4, 1]], chalice: [['tall', 1, 5], ['mid', 2, 1], ['young', 4, 1]],
     // (what stands over a rainforest is seen from all round, one by one; and its canopy is most of what is seen from the air)
     kapok: [['tall', 1, 3], ['mid', 6, 1]], hopea: [['tall', 1, 3], ['mid', 6, 1]],
     fig: [['tall', 1, 3], ['mid', 2, 1], ['young', 4, 1]], lobed: [['tall', 1, 3], ['mid', 2, 1], ['young', 4, 1]], tier: [['tall', 1, 3], ['mid', 2, 1], ['young', 4, 1]],
@@ -137,6 +146,10 @@ const SHRUB_TONE = 0.13;
 const LEAF_TONE = {
   oak: [0, -0.012, -0.26, 0.126], ash: [1, -0.006, -0.26, 0.132], beech: [0.35, -0.02, -0.23, 0.142],
   birch: [0.8, -0.04, -0.22, 0.162], aspen: [1, -0.028, -0.22, 0.154], spruce: [0.2, 0.016, -0.3, 0.076],
+  // (needles from near black to the light green of a larch, the greys and olives of
+  // dry country, the yellow greens of limes and poplars; what hangs on a snag is lichen)
+  larch: [0.8, -0.036, -0.20, 0.150], scots: [0.4, 0.034, -0.36, 0.098], cypress: [0.2, 0.020, -0.28, 0.062], stonepine: [0.6, -0.010, -0.28, 0.104],
+  acacia: [0.6, -0.036, -0.34, 0.128], holm: [0.2, 0.016, -0.46, 0.088], lime: [0.5, -0.022, -0.18, 0.136], poplar: [0.9, -0.034, -0.20, 0.150], snag: [0, -0.150, -0.56, 0.070],
   willow: [0.7, -0.032, -0.26, 0.146], frond: [0, 0, 0, 0.144], veil: [0, 0, 0, 0.16], chalice: [0, 0, 0, 0.16],
   // A rainforest is a deeper, more saturated green than a temperate wood, and
   // no two of its kinds are the same: figs near black, dipterocarps toward blue,
@@ -206,11 +219,21 @@ const THINNING = {
   crown: { near: { wood: 0.45 }, mid: { keep: 0.232, grow: 2.05 }, far: { keep: 0.077, grow: 3.1 } },
   small: { near: { wood: 0.265 }, mid: { keep: 0.19, grow: 2.2 }, far: { keep: 0.063, grow: 3.6 } },
   withes: { near: { wood: 0.5 }, mid: { keep: 0.32, grow: 1.7 }, far: { keep: 0.11, grow: 2.6 } },
-  filaments: { near: { wood: 0.52 }, mid: { keep: 0.4, grow: 1.5 }, far: { keep: 0.17, grow: 2.15 } },
+  filaments: { near: { wood: 0.52 }, mid: { keep: 0.46, grow: 1.6 }, far: { keep: 0.165, grow: 2.75, upright: 0.3 } },
+  // (sprays on one leader hang every way already: turned outwards they were a comb at its edges)
+  spire: { near: { wood: 0.45 }, mid: { keep: 0.32, grow: 1.72, upright: 0, wood: 0.32 }, far: { keep: 0.115, grow: 2.6, upright: 0, wood: 0.16 } },
   // heads with sky between them, and storeys: drawn much larger their leaves would close over it
   heads: { near: { wood: 0.45 }, mid: { keep: 0.3, grow: 1.8 }, far: { keep: 0.1, grow: 2.6 } },
   // a few whole fronds or canes: there is nothing to save on them
   fronds: { near: { wood: 0.5 }, mid: { keep: 1, grow: 1.05 }, far: { keep: 0.75, grow: 1.2 } },
+  // branches swept up close beside the bole: larger ones would stand out of it
+  column: { near: { wood: 0.4 }, mid: { keep: 0.34, grow: 1.7, upright: 0, wood: 0.26 }, far: { keep: 0.13, grow: 2.45, upright: 0, wood: 0.12 } },
+  // one level sheet, mostly seen from over it: it has to stay closed
+  sheet: { near: { wood: 0.45 }, mid: { keep: 0.33, grow: 1.95, upright: 0.42 }, far: { keep: 0.115, grow: 2.78, upright: 0.5, wood: 0.2 } },
+  // stiff tufts on bare wood: the wood is half of what there is to see
+  tufts: { near: { wood: 0.5 }, mid: { keep: 0.39, grow: 1.52, upright: 0, wood: 0.42 }, far: { keep: 0.136, grow: 2.3, upright: 0, wood: 0.32 } },
+  // dead: all of it is wood
+  bare: { near: { wood: 0.97 }, mid: { keep: 1, grow: 1, wood: 0.94, minRadius: 0.008 }, far: { keep: 0.7, grow: 1.2, wood: 0.85, minRadius: 0.03 } },
   forks: { near: { wood: 0.46 }, mid: { keep: 0.36, grow: 1.58, wood: 0.48 }, far: { keep: 0.2, grow: 1.95, wood: 0.32 } },
 };
 const woodBudget = (lod, cards) => Math.round(cards * (lod.folded ? 4 : 2) * lod.wood / (1 - lod.wood));
@@ -408,7 +431,7 @@ const OVERHEAD_LIGHT = 1.575;
 // horizon level of another.
 function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = undefined) {
   const bush = name === 'bush';
-  const habit = varyHabit(speciesByName(HABITS[name] ?? name, stage), rng);
+  const habit = varyHabit(speciesByName(HABITS[name] ?? name, stage, variant), rng);
   const seed = Math.floor(rng() * 1e9);
   // Grown twice from the same seed: once at the habit's written spacing to
   // count the cards that makes, then with the spacing that meets its budget.
@@ -466,7 +489,9 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
     // (the clouds of a flat crown are flat themselves: the way out of one is that of
     // an ellipsoid, or the top of an umbrella would be lit as the side of a ball)
     const wide = own ? Math.min(2.6, Math.max(1, Math.sqrt((cloud.r2 - cloud.y2) / 2 / Math.max(1e-6, cloud.y2)))) : 1;
-    const d = [c.centre[0] - centre[0], (c.centre[1] - centre[1]) * wide, c.centre[2] - centre[2]], far = Math.hypot(d[0], d[1], d[2]);
+    // (and one that bears leaves on its upper side alone has its middle below them all)
+    const sunk = own ? (habit.leaves.dome ?? 0) * Math.sqrt(cloud.y2 / cloud.n) : 0;
+    const d = [c.centre[0] - centre[0], (c.centre[1] - centre[1] + sunk) * wide, c.centre[2] - centre[2]], far = Math.hypot(d[0], d[1], d[2]);
     const outer = Math.min(1, far / radius);
     const top = Math.min(1, Math.max(0, 0.5 + 0.5 * d[1] / radius));
     const turn = far / Math.max(1e-6, Math.hypot(d[0], d[1] * wide, d[2]));
@@ -491,8 +516,11 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
     // to the first leaves it looked sawn off there.
     const reach = Math.max(1, (hi[0] - lo[0]) * 0.5), above = THREE.MathUtils.smoothstep(p[1], lo[1] - 0.6 * reach, lo[1] + 0.18 * (hi[1] - lo[1]));
     const out = Math.min(1, Math.hypot(p[0] - crownCenter.x, p[2] - crownCenter.z) / reach);
-    const k = ground * (1 - above * (0.62 - 0.36 * out)) * (stem.order >= 2 ? 0.9 : 1);
-    return [barkColor.r * k, barkColor.g * k, barkColor.b * k];
+    const k = ground * (habit.bare ? 1 : 1 - above * (0.62 - 0.36 * out)) * (stem.order >= 2 ? 0.9 : 1);
+    // a pine is orange above where its old bark ends; dead wood has no bark at all
+    const { upper } = habit.trunk, high = upper ? THREE.MathUtils.smoothstep(p[1] / habit.height, upper.from, upper.to) : 0;
+    const [r, g, b] = stem.tone ?? (high ? upper.tone.map((v) => 1 + (v - 1) * high) : [1, 1, 1]);
+    return [barkColor.r * k * r, barkColor.g * k * g, barkColor.b * k * b];
   };
 
   // card subsets per level, nested; a habit that grew past its budget keeps an
@@ -531,7 +559,8 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = un
     // New growth reads in coherent sprays, even on the reduced silhouettes.
     const hue = (leafHash(seed, ci, 37) - 0.5) * 0.09 * own + (leafHash(seed, cloudOf(card), 59) - 0.5) * 0.24
       + (exposure[ci] - 0.5) * 0.18;
-    return [leafColor.r * m[0] * k * (1 + hue), leafColor.g * m[1] * k, leafColor.b * m[2] * k * (1 - hue)];
+    const [r, g, b] = card.dry ? [leafColor.r, leafColor.g, leafColor.b].map((v, i) => v + (DRY_LEAF[i] - v) * card.dry) : [leafColor.r, leafColor.g, leafColor.b];
+    return [r * m[0] * k * (1 + hue), g * m[1] * k, b * m[2] * k * (1 - hue)];
   };
   crown.tint = [0, 1, 2].map((k) => overheadMean(seen, (ci) => cardTone(cards[ci], ci)[k]));
   const cardColor = (light, grow) => (card, ci, along) => {
@@ -643,6 +672,8 @@ const lift = (color, target) => {
   return color.clone().multiplyScalar(target / lum);
 };
 const LEAF_LIFT = [0.13, 0.13];
+// A dead leaf that still hangs: straw, whatever colour the live ones of a world are.
+const DRY_LEAF = [0.132, 0.092, 0.05];
 // What is left of a leaf's colour in a crown seen from overhead, after the
 // sprig's own picture and the shade inside the crown (measureCrown over the
 // species of a dozen worlds; they agree to a tenth).
@@ -674,7 +705,7 @@ export function planTrees(planet, palette, { names: wanted = null, detail = null
   // the rainforest's own only where the world has one (a tool that chooses the species gets none)
   const rain = Boolean(!wanted && palette.crownRain && hasRainforest(planet));
   const shares = wanted ? Object.fromEntries(wanted.map((name) => [name, [1, 1, 1].map((v) => v / wanted.length)]))
-    : temperate ? { ...temperateShares(), ...(rain ? rainShares() : {}) } : TYPE_TREES[planet.type] || DEFAULT_TREES;
+    : temperate ? { ...temperateShares(), [SNAG]: [SNAGS, SNAGS, SNAGS], ...(rain ? rainShares() : {}) } : TYPE_TREES[planet.type] || DEFAULT_TREES;
   const kinds = [], styles = [], weights = [];
   Object.entries(shares).forEach(([name, share], nth) => {
     const index = KINDS.indexOf(name), jungle = index >= RAIN_KIND, card = speciesByName(HABITS[name] ?? name).leaves.card;
@@ -694,14 +725,17 @@ export function planTrees(planet, palette, { names: wanted = null, detail = null
   const shrub = { key: 'bush', name: 'bush', stage: 'tall', seed: planet.seed + ':tree-v3:bush', slot: SLOT_SHRUB, impostor: -1, bark: palette.trunk.toArray(), barkTint: 1,
     leaf: lift(palette.canopy.clone().lerp(palette.canopy2, 0.45).offsetHSL(-0.01, -0.05, 0), 0.125).toArray() };
   const orders = [shrub, ...first.map((kind) => orderOf(plan, kind, 0, 'tall', 0))];
-  if (detail === 'full' || detail === 'lean') for (const kind of kinds) if (kind) for (const { group, stage, variant } of rosterOf(kind, detail)) orders.push(orderOf(plan, kind, group, stage, variant));
+  if (detail === 'full' || detail === 'lean') for (const kind of kinds) if (kind) for (const { group, stage, life } of rosterOf(kind, detail)) orders.push(orderOf(plan, kind, group, stage, life));
   plan.orders = [...new Map(orders.map((order) => [order.key, order])).values()];
   return plan;
 }
 
-function rosterOf(kind, detail) {
+export function rosterOf(kind, detail) {
   const plan = ROSTER[detail] || ROSTER.full, trees = [];
-  (plan[kind.name] || plan.common).forEach(([stage, stages, count], group) => { for (let variant = 0; variant < count; variant++) trees.push({ group, stage, stages, count, variant }); });
+  (plan[kind.name] || plan.common).forEach(([stage, stages, which], group) => {
+    const lives = Array.isArray(which) ? which : Array.from({ length: which }, (_, k) => k);
+    lives.forEach((life, variant) => trees.push({ group, stage, stages, count: lives.length, variant, life }));
+  });
   return trees;
 }
 
@@ -804,12 +838,12 @@ export function treeEntries(trees, detail = 'full') {
     trees.entries = [];
     for (const kind of trees.kinds) {
       if (!kind) continue;
-      for (const { group, stage, stages, count, variant } of rosterOf(kind, detail)) {
-        const life = STAGES.reduce((sum, _, bit) => sum + (stages >> bit & 1 ? Math.max(STAGE_SHARE.open[bit], STAGE_SHARE.wood[bit]) : 0), 0);
-        const entry = entryOf(trees, kind, group, stage, variant);
+      for (const { group, stage, stages, count, variant, life } of rosterOf(kind, detail)) {
+        const span = STAGES.reduce((sum, _, bit) => sum + (stages >> bit & 1 ? Math.max(STAGE_SHARE.open[bit], STAGE_SHARE.wood[bit]) : 0), 0);
+        const entry = entryOf(trees, kind, group, stage, life);
         Object.assign(entry, {
-          group, stages, variants: count, kindShare: Math.min(1, Math.max(...kind.share) * 1.6),
-          share: Math.min(1, Math.max(...kind.share) * 1.6) * Math.min(1, life),
+          group, stages, variant, variants: count, kindShare: Math.min(1, Math.max(...kind.share) * 1.6),
+          share: Math.min(1, Math.max(...kind.share) * 1.6) * Math.min(1, span),
           lodWidth: entryOf(trees, kind, group, stage, 0).width,
         });
         trees.entries.push(entry);

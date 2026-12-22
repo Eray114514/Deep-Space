@@ -29,6 +29,11 @@ const GLOW = [0.95, 1.0, 0.50], GLOW_HIGH = 0.034, GLOW_LOW = 0.062;
 // a gap smaller than its disc throws a soft dim patch, not a bright one. Far
 // off nothing draws them, and this is all the sun there is.
 const FLECKS_NEAR = 0.72, FLECKS = 0.16, FLECKS_RUN = [110, 380];
+// The trunks of a wood are seen along it, through roof after roof, and stand up
+// against its darkest part. What the maps still let through there, a crown being
+// a few hundred cards to them, lit the hundredth trunk like the first: a fence of
+// pale posts. So among trunks the maps are believed no further than this.
+const STEMS_RUN = [45, 180];
 // A tree hides the sky from its own foot even where it stands alone: so much of
 // the roof is the crown right above, the rest is the stand.
 const OWN_CROWN = 0.42;
@@ -65,6 +70,7 @@ fn woodLight(over: f32, glow: f32) -> WoodLight {
 // what is left of the sun itself, by how far the shadow maps have stopped telling the gaps from the crowns
 fn woodSun(over: f32, run: f32) -> f32 { return 1.0 - over * mix(${f(1 - FLECKS_NEAR)}, ${f(1 - FLECKS)}, run); }
 fn flecksRun(away: f32) -> f32 { return smoothstep(${FLECKS_RUN.map(f).join(', ')}, away); }
+fn stemsRun(away: f32) -> f32 { return smoothstep(${STEMS_RUN.map(f).join(', ')}, away); }
 fn standRoof(stand: f32) -> f32 { return smoothstep(${f(STAND_OPEN)}, ${f(STAND_CLOSED)}, stand)${felled}; }
 // crown: the leaves right above the place, near: how far that is known
 fn woodRoof(stand: f32, crown: f32, near: f32) -> f32 { return mix(stand, crown, ${f(OWN_CROWN)} * near)${felled}; }

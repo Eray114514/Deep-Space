@@ -109,4 +109,214 @@ export const HABITS = {
     crown: { form: 'canes', canes: { count: [30, 38], lean: [1, 8], arch: [30, 92], bare: 0.33, hang: 0.5 }, ...NO_CLUMPS },
     leaves: { card: 'willow', wants: 'bamboo', size: 1.25, width: 0.95, fold: 0.3, normals: 0.45, roll: 0.5, deep: 0.34, variants: [0.2, 0.34, 0.32, 0.14] },
   },
+
+  // ---- the cold country ----
+  // A spruce: one leader, and on it branches that sink under their own weight and
+  // turn up at the end, their side shoots hanging from them like washing. No two of
+  // a year are of a length; under the crown the dead ones stay on for decades.
+  spruce: {
+    height: 30, width: 10.4, bark: 'pine', cards: 3500, thin: 'spire',
+    trunk: { radius: 0.36, flare: 0.8, gnarl: 0.012, lean: 0.02, sway: 0.03, taper: 0.2 },
+    bole: 0.17, trunkTop: 0.98,
+    profile: [0.78, 0.98, 1, 0.9, 0.76, 0.6, 0.43, 0.26, 0.1],
+    limbs: { count: [90, 110], angle: [100, 42], upturn: 0 },
+    crown: {
+      form: 'spire', crook: 0.2, fill: 1.3, ...NO_CLUMPS,
+      spire: { every: 0.86, per: [4, 6], sag: 18, tip: [84, 40], uneven: 0.5, bare: 0.09, side: { every: 0.42, wide: 0.52, angle: 54 }, flat: 1, hang: 0.8, dead: [10, 22] },
+    },
+    leaves: { card: 'spruce', size: 0.8, width: 0.82, fold: 0.34, normals: 0.5, roll: 0.5, deep: 0.16, variants: [0.32, 0.42, 0.22, 0.04] },
+  },
+  // A larch: the same build in a lighter hand. Its branches come out level and lift at
+  // the ends, its twigs hang from them in threads, and one sees through it.
+  larch: {
+    height: 28, width: 10, bark: 'pine', cards: 2700, thin: 'spire',
+    trunk: { radius: 0.32, flare: 0.6, gnarl: 0.016, lean: 0.03, sway: 0.08, taper: 0.2 },
+    bole: 0.2, trunkTop: 0.98,
+    profile: [0.8, 1, 0.98, 0.88, 0.74, 0.58, 0.4, 0.24, 0.1],
+    limbs: { count: [70, 90], angle: [94, 52], upturn: 0 },
+    crown: {
+      form: 'spire', crook: 0.34, fill: 0, ...NO_CLUMPS,
+      spire: { every: 0.92, per: [3, 5], sag: 10, tip: [66, 36], uneven: 0.6, bare: 0.2, side: { every: 0.55, wide: 0.42, angle: 60 }, flat: 0.7, hang: 1.1, dead: [6, 14] },
+    },
+    leaves: { card: 'spruce', wants: 'larch', size: 0.66, width: 0.62, fold: 0.3, normals: 0.5, roll: 0.5, deep: 0.3, variants: [0.24, 0.4, 0.28, 0.08] },
+  },
+  // A Scots pine: a bare bole that turns orange half way up, crooked limbs from the top
+  // of it, and on them a few flat clouds of needles with sky between.
+  scots: {
+    height: 24, width: 11.5, bark: 'pine', cards: 3300, dead: 7, thin: 'heads',
+    trunk: { radius: 0.32, flare: 0.5, gnarl: 0.03, lean: 0.07, sway: 0.24, taper: 0.2, upper: { from: 0.24, to: 0.5, tone: [1.9, 1.12, 0.68] } },
+    bole: 0.5, trunkTop: 0.85,
+    profile: [1],
+    limbs: { count: [6, 9], angle: [88, 34], upturn: 0.12 },
+    crown: {
+      heads: { count: [10, 14], size: [0.22, 0.46], rare: 1.1, flat: 0.5, gap: 0.2, nest: 1.35, drop: 6.6, stagger: 2.9, roof: 0.3, under: 0.16, loose: 0.02 },
+      clumps: 100, size: [0.4, 1.2], flat: 0.7, tufts: 5, crook: 0.7, rise: 0.1, acute: 0.6, lift: 0, along: 3, fill: 0.9,
+    },
+    leaves: { card: 'spruce', wants: 'pine', size: 0.64, width: 0.96, fold: -0.3, normals: 0.74, roll: 0.6, deep: 0.26, dome: 2.6, variants: [0.34, 0.4, 0.2, 0.06] },
+  },
+
+  // ---- dry country, and warm coasts ----
+  // An umbrella thorn: arms fanning out from low down, and on them one thin level sheet
+  // of leaves, broken here and there, twice as wide as the tree is high.
+  acacia: {
+    height: 9, width: 14.5, bark: 'oak', cards: 3300, dead: 1, thin: 'sheet',
+    trunk: { radius: 0.3, flare: 0.5, gnarl: 0.08, lean: 0.16, sway: 0.4, taper: 0.2 },
+    bole: 0.2, trunkTop: 0.36,
+    profile: [1],
+    limbs: { count: [4, 5], angle: [58, 24], upturn: 0.05 },
+    crown: {
+      heads: { count: [10, 13], size: [0.22, 0.4], rare: 1.1, flat: 0.2, gap: 0, nest: 1.1, aside: 0.3, drop: 0.9, stagger: 0.55, under: 0, loose: 0.05, arms: [3, 5] },
+      clumps: 118, size: [0.35, 0.95], flat: 0.5, tufts: 6, crook: 0.6, rise: 0.02, acute: 0.6, lift: 0, along: 99, fill: 0.5,
+    },
+    leaves: { card: 'ash', wants: 'acacia', size: 0.5, width: 0.95, fold: 0.2, normals: 0.5, roll: 0.5, deep: 0.3, dome: 3.4, variants: [0.3, 0.38, 0.24, 0.08] },
+  },
+  // A holm oak: several short boles in the dark under a dense round crown that comes
+  // down to the grass, wider than it is high.
+  holm: {
+    height: 7.6, width: 9.8, bark: 'oak', cards: 3900, dead: 1,
+    trunk: { radius: 0.3, flare: 0.6, gnarl: 0.07, lean: 0.1, sway: 0.4, taper: 0.2 },
+    bole: 0.06, trunkTop: 0.34,
+    profile: [0.9, 1, 1, 0.97, 0.9, 0.78, 0.6],
+    limbs: { count: [5, 7], angle: [62, 22], upturn: 0.25 },
+    crown: { clumps: 150, size: [0.4, 1.05], rare: 1.3, inner: 0.16, flat: 0.86, tufts: 5, crook: 0.5, rise: 0.14, acute: 0.8, lift: -0.02 },
+    leaves: { card: 'oak', wants: 'holm', size: 0.46, width: 0.94, fold: -0.32, normals: 0.72, roll: 0.6, deep: 0.2, variants: [0.42, 0.36, 0.18, 0.04] },
+  },
+  // A cypress: every branch swept up against the bole, a flame of near black green.
+  cypress: {
+    height: 16, width: 2.9, bark: 'fir', cards: 2500, thin: 'column',
+    trunk: { radius: 0.2, flare: 0.5, gnarl: 0.01, lean: 0.02, sway: 0.03, taper: 0.2 },
+    bole: 0.03, trunkTop: 0.98,
+    profile: [0.8, 0.96, 1, 0.97, 0.9, 0.78, 0.6, 0.36, 0.06],
+    limbs: { count: [90, 110], angle: [34, 14], upturn: 0 },
+    crown: {
+      form: 'spire', crook: 0.12, fill: 0.2, ...NO_CLUMPS,
+      spire: { every: 0.46, per: [4, 6], sag: -10, tip: [5, 3], uneven: 0.34, bare: 0.04, side: { every: 0.36, wide: 0.2, angle: 26 }, flat: 0, hang: -0.5, dead: [0, 0] },
+    },
+    leaves: { card: 'spruce', wants: 'cypress', size: 0.52, width: 0.74, fold: 0.3, normals: 0.72, roll: 0.5, deep: 0.3, variants: [0.42, 0.4, 0.16, 0.02] },
+  },
+  // A stone pine: a tall bare bole, limbs fanning up from its top like the ribs of an
+  // umbrella, and one thick closed roof on them.
+  stonepine: {
+    height: 17, width: 14.5, bark: 'pine', cards: 3450, dead: 2, thin: 'sheet',
+    trunk: { radius: 0.36, flare: 0.5, gnarl: 0.03, lean: 0.1, sway: 0.26, taper: 0.16, upper: { from: 0.2, to: 0.55, tone: [1.7, 1.12, 0.84] } },
+    bole: 0.52, trunkTop: 0.64,
+    profile: [1],
+    limbs: { count: [5, 7], angle: [58, 26], upturn: 0.2 },
+    crown: {
+      heads: { count: [14, 17], size: [0.26, 0.38], rare: 1.2, flat: 0.6, gap: -0.9, nest: 0.2, drop: 2.6, stagger: 0.35, under: 0, loose: 0.03, arms: [5, 7] },
+      clumps: 128, size: [0.45, 1.2], flat: 0.74, tufts: 5, crook: 0.36, rise: 0.1, acute: 0.8, lift: 0, along: 99, fill: 0.8,
+    },
+    leaves: { card: 'spruce', wants: 'pine', size: 0.7, width: 0.98, fold: -0.3, normals: 0.76, roll: 0.5, deep: 0.2, dome: 3.2, variants: [0.3, 0.42, 0.24, 0.04] },
+  },
+
+  // ---- more of the temperate woods ----
+  // A lime: a great close egg of a crown, pointed at the top and full to low down.
+  lime: {
+    height: 26, width: 15, bark: 'ash', cards: 4800,
+    trunk: { radius: 0.44, flare: 0.7, gnarl: 0.02, lean: 0.04, sway: 0.14, taper: 0.2 },
+    bole: 0.13, trunkTop: 0.93,
+    profile: [0.82, 0.98, 1, 0.98, 0.92, 0.81, 0.65, 0.45, 0.2],
+    limbs: { count: [18, 23], angle: [72, 20], upturn: 0.25 },
+    crown: { clumps: 150, size: [0.8, 2.1], rare: 1.3, inner: 0.24, flat: 0.95, tufts: 6, crook: 0.24, rise: 0.2, acute: 0.95, lift: -0.02 },
+    leaves: { card: 'aspen', wants: 'lime', size: 0.74, width: 0.95, fold: -0.3, normals: 0.7, roll: 0.5, deep: 0.22, variants: [0.32, 0.38, 0.22, 0.08] },
+  },
+  // A Lombardy poplar: a column twice the height of a house, all its branches climbing
+  // beside the bole, ragged where some have died back.
+  poplar: {
+    height: 30, width: 5, bark: 'ash', cards: 3500, thin: 'column',
+    trunk: { radius: 0.38, flare: 0.9, gnarl: 0.02, lean: 0.03, sway: 0.08, taper: 0.24 },
+    bole: 0.035, trunkTop: 0.98,
+    profile: [0.6, 0.86, 1, 1, 0.98, 0.92, 0.8, 0.56, 0.16],
+    limbs: { count: [90, 110], angle: [30, 16], upturn: 0 },
+    crown: {
+      form: 'spire', crook: 0.16, fill: 0.3, ...NO_CLUMPS,
+      spire: { every: 0.86, per: [3, 5], sag: -10, tip: [7, 4], uneven: 0.5, bare: 0.1, side: { every: 0.5, wide: 0.24, angle: 34 }, flat: 0, hang: -0.25, dead: [1, 4] },
+    },
+    leaves: { card: 'aspen', wants: 'poplar', size: 0.6, width: 0.92, fold: -0.28, normals: 0.62, roll: 0.7, deep: 0.26, variants: [0.32, 0.38, 0.22, 0.08] },
+  },
+
+  // ---- stranger worlds ----
+  // Brine flats. It stands in the flood on a fluted foot; its limbs are crooked and
+  // bare, and long rags of it hang down under each cloud of leaves, a third of them
+  // dry, here to the ground and there not at all.
+  veil: {
+    height: 17, width: 14.5, bark: 'oak', cards: 2300, dead: 5, thin: 'filaments',
+    trunk: { radius: 0.5, flare: 1.7, gnarl: 0.1, lean: 0.16, sway: 0.42, taper: 0.4, roots: { height: 3.4, swell: 0.2, sharp: 2.3 } },
+    bole: 0.36, trunkTop: 0.7,
+    profile: [1],
+    limbs: { count: [6, 8], angle: [82, 34], upturn: 0.14 },
+    crown: {
+      heads: { count: [8, 11], size: [0.18, 0.4], rare: 1, flat: 0.55, gap: 0.5, nest: 1.3, drop: 5.4, stagger: 2.6, under: 0.2, loose: 0.1, arms: [4, 6] },
+      clumps: 74, size: [0.5, 1.2], flat: 0.6, tufts: 5, crook: 0.9, rise: 0.06, acute: 0.6, lift: 0.1, hang: 0.8, along: 3, fill: 0.15,
+      weep: { reach: 1.6, max: 6.2, uneven: 0.86, dry: 0.3 },
+    },
+    leaves: { card: 'willow', size: 1.04, width: 0.5, fold: 0.5, normals: 0.6, roll: 1.1, deep: 0.2, variants: [0.36, 0.34, 0.24, 0.06] },
+  },
+  // Mineral uplands. It divides every few years and never drops an arm: thick bare
+  // wood fanning up to a broken dome of stiff tufts, the dead leaves hanging under each.
+  chalice: {
+    height: 9.5, width: 11, bark: 'pine', cards: 2500, thin: 'tufts',
+    trunk: { radius: 0.42, flare: 0.8, gnarl: 0.07, lean: 0.12, sway: 0.2, taper: 0.34 },
+    bole: 0.3, trunkTop: 0.4,
+    profile: [1],
+    limbs: { count: [3, 5], angle: [44, 30], upturn: 0.3 },
+    crown: {
+      form: 'tufts', ...NO_CLUMPS,
+      tuft: { stems: [1, 1], first: [3, 5], forks: [4, 4], angle: [52, 36], run: [2.3, 0.74], rise: 0.3, taper: 0.77, leaves: [14, 34], lean: [6, 104], depth: 0.34, arch: 0, skirt: 0.32, hang: 0.9 },
+    },
+    leaves: { card: 'palm', wants: 'dracaena', size: 0.74, width: 0.5, fold: 0.5, normals: 0.62, roll: 0.35, deep: 0.24, dome: 0.6, variants: [0.34, 0.36, 0.22, 0.08] },
+  },
+  // Screw pines on the shore: three to six crooked stems from one foot, each of its own
+  // height, with a head of arching fronds over a thick brown skirt.
+  frond: {
+    height: 10.5, width: 9, bark: 'palm', cards: 500, thin: 'fronds',
+    trunk: { radius: 0.2, flare: 0.8, gnarl: 0.12, lean: 0.24, sway: 0.4, taper: 0.4 },
+    bole: 0.82, trunkTop: 1,
+    profile: [1],
+    limbs: { count: [3, 5], angle: [44, 30], upturn: 0.3 },
+    crown: {
+      form: 'tufts', ...NO_CLUMPS,
+      tuft: { stems: [3, 6], splay: 24, forks: [0, 0], angle: [40, 30], run: [2, 0.8], rise: 0.4, taper: 0.8, leaves: [18, 28], lean: [16, 112], depth: 0.7, arch: 0.6, joints: 3, skirt: 0.5, hang: 1.8 },
+    },
+    leaves: { card: 'palm', size: 2.9, width: 1.05, fold: -0.62, normals: 0.4, roll: 0.42, deep: 0.3, variants: [0.35, 0.3, 0.25, 0.1] },
+  },
+
+  // ---- dead, and still standing ----
+  snag: {
+    height: 14, width: 6, bark: 'oak', cards: 60, bare: true, thin: 'bare',
+    trunk: { radius: 0.3, flare: 0.5, gnarl: 0.03, lean: 0.05, sway: 0.16, taper: 0.24, upper: { from: 0.08, to: 0.4, tone: [1.36, 1.42, 1.52] } },
+    bole: 0.5, trunkTop: 1,
+    profile: [1],
+    limbs: { count: [4, 6], angle: [60, 30] },
+    crown: { form: 'snag', ...NO_CLUMPS },
+    leaves: { card: 'willow', wants: 'lichen', size: 0.44, width: 0.8, fold: 0.2, normals: 0.4, variants: [0.4, 0.4, 0.2, 0] },
+  },
 };
+
+// The same kinds grown with room on every side, as they stand alone in a meadow: a
+// short thick bole, limbs from low down as heavy as trees, and a crown wider than it
+// is high. A tree of the wood that has lived so (`spread` in ./fate.js) has these
+// numbers in place of its own.
+export const OPEN_GROWN = {
+  oak: {
+    height: 16.5, width: 19.5, bole: 0.12, trunkTop: 0.3, cards: 4900, thin: 'crown', profile: [1],
+    trunk: { radius: 0.84, flare: 0.9, taper: 0.26 }, limbs: { count: [7, 9], angle: [84, 26], upturn: 0.12 },
+    crown: { heads: { count: [12, 15], size: [0.24, 0.42], rare: 1.1, flat: 0.84, gap: 0, nest: 1.3, drop: 7.6, stagger: 2.2, under: 0.62, loose: 0.05, arms: [7, 9] }, clumps: 146, size: [0.7, 1.9], crook: 0.75, along: 2.6 },
+  },
+  beech: {
+    height: 24, width: 23, bole: 0.1, trunkTop: 0.36, cards: 4900, profile: [0.56, 0.93, 1, 0.95, 0.83, 0.62, 0.36],
+    trunk: { radius: 0.8, flare: 0.8, taper: 0.22 }, limbs: { count: [11, 14], angle: [86, 24], upturn: 0.12 },
+    crown: { clumps: 160, size: [0.9, 2.1], rare: 1.4, lift: 0.02, crook: 0.34 },
+  },
+  ash: {
+    height: 20, width: 20.5, bole: 0.16, trunkTop: 0.32, cards: 3800, thin: 'heads', profile: [1],
+    trunk: { radius: 0.64, flare: 0.6 }, limbs: { count: [6, 8], angle: [70, 24], upturn: 0.3 },
+    crown: { heads: { count: [13, 17], size: [0.18, 0.36], rare: 1.1, flat: 1, gap: 0.3, nest: 1.3, drop: 8.6, stagger: 3, under: 0.7, loose: 0.03, arms: [6, 8] }, clumps: 138, size: [0.6, 1.5], crook: 0.4, along: 3 },
+  },
+};
+
+/** The habit `h`, or what it is in the open if that is how number `variant` of its kind has lived. */
+export function openGrown(name, h, spread) {
+  const open = spread && OPEN_GROWN[name];
+  return open ? { ...h, ...open, trunk: { ...h.trunk, ...open.trunk }, limbs: { ...h.limbs, ...open.limbs }, crown: { ...h.crown, ...open.crown } } : h;
+}

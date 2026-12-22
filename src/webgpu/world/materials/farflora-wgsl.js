@@ -397,6 +397,7 @@ fn lightTree(s: TreeSurface, geometryPosition: vec3f, geometryViewDir: vec3f, sh
         past = smoothstep(reach * 0.7, reach, length(shadowCoord.xyz));
       }
       past = max(past, smoothstep(${TREE_LOD.shadowReach - TREE_LOD.shadowFade}.0, ${TREE_LOD.shadowReach}.0, length(geometryPosition)));
+      if (!isLeaf) { past = max(past, stemsRun(length(geometryPosition))); }
       let shadeFrom = mix(0.4, 0.8, smoothstep(0.2, 0.85, U.uCrownShade));
       let below = 1.0 - smoothstep(shadeFrom, min(shadeFrom + 0.5, 1.0), ht);
       shade *= woodSun(s.roof * below, past);

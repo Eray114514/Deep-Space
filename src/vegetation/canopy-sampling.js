@@ -1,6 +1,6 @@
 import { Vector3 } from '../../vendor/three.core.js';
 import { CELL_FLOATS, TREE_LANES, groveBit, plantSeed, randomLane } from './cell-sampling.js';
-import { GROVE_SPREAD, RAIN_KIND, entryFor, treeAge, treeKind, treeStage } from './tree-lanes.js';
+import { GROVE_SPREAD, RAIN_KIND, entryFor, individualRoll, treeAge, treeKind, treeStage } from './tree-lanes.js';
 import { treeForm } from './tree-form.js';
 import { excludedRoot } from './plant-footprints.js';
 
@@ -35,7 +35,7 @@ export function aggregateCanopy({ cells, entries, density, u, v, size, pitch, bo
       const rain = kind >= RAIN_KIND, form = treeForm(kind,crowd,(k) => randomLane(seed,k));
       if (count && excludedRoot(boxes,count,root,form.width)) continue;
       const stage = treeStage(treeAge(kind,id,lane,TREE_LANES,seed),crowd);
-      const e = entries[entryFor(trees,kind,stage,randomLane(seed,11))];
+      const e = entries[entryFor(trees,kind,stage,individualRoll(kind,randomLane(seed,11),crowd))];
       const height = e.height * form.height;
       // The billboard bounds include the tips of the longest branches.
       // Count the occupied ellipse inside them, not the whole square.

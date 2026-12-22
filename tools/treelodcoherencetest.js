@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { buildTreeSpecies, disposeTreeSpecies, entryFor, growOrder, packTree, treeEntries } from '../src/vegetation/tree-species.js';
+import { buildTreeSpecies, disposeTreeSpecies, entryFor, growOrder, packTree, rosterOf, treeEntries } from '../src/vegetation/tree-species.js';
 import { nursery, raiseTrees, treesGrown } from '../src/vegetation/tree-nursery.js';
 import { FarFlora } from '../src/farflora.js';
 import { SurfaceCells, CELL_FLOATS } from '../src/vegetation/surface-cells.js';
@@ -14,6 +14,13 @@ import { LEAF_SLOTS, boughCells, createTreeAtlas, sprigCells } from '../src/vege
 import { LEAVES, LEAF_BLOCK, LEAF_CELL, LEAF_INSET, LEAF_SPRIGS } from '../src/vegetation/leaf-catalog.js';
 import { treeCylinder } from '../src/vegetation/tree-lod.js';
 import { KINDS } from '../src/vegetation/tree-country.js';
+import { STANDS } from '../src/vegetation/tree-impostor.js';
+
+// a tree that serves more than one age has a place in the list of each
+for (const name of KINDS) for (const detail of ['full', 'lean']) {
+  const places = rosterOf({ name }, detail).reduce((sum, { stages }) => sum + [0, 1, 2].filter((bit) => (stages ?? 7) >> bit & 1).length, 0);
+  assert.ok(places > 0 && places <= STANDS, `${name}, ${detail}: ${places} places, and a species has ${STANDS}`);
+}
 
 // Changing the shoot density during fitting must not change the path of
 // the leader or move the branch collars.

@@ -10,7 +10,8 @@
 // it lies in patches, and it follows the rivers, the edge of a wood and the first
 // firm sand behind a beach. Nowhere is it strewn evenly: a shrub catches soil and
 // shade for the next, so in poor country they stand by the handful, bare ground
-// round each.
+// round each. A rainforest alone has it under the trees as well, as high as it
+// gets, and is walled up with it where a river lets the light in.
 
 // Metres to a cell of the lattice, places to its side, and the metres across of
 // a district of scrub, of a thicket and of the handful of shrubs it is made of
@@ -82,15 +83,23 @@ export function scrubChance(p, dir, ground, moist, cover, steep) {
   // behind a beach: none that the sea still reaches, then a belt of its own
   const dune = 1 - ramp(7, 15, sea);
   chance = Math.max(chance, dune * (0.03 + 0.62 * ramp(-0.18, 0.32, lie) * (0.25 + 0.75 * knot))) * ramp(1.8, 3.4, sea + 1.5 * few);
-  scrubChance.deep = ramp(0.10, 0.56, chance) * holds;
+  const jungle = cover > 0.08 ? p.rainforestAt(dir, ground.h, moist) * ramp(0.08, 0.40, cover) : 0;
+  chance = Math.max(chance, jungle * (0.20 + 0.30 * ramp(-0.30, 0.30, lie) + 0.30 * (1 - ramp(8, 34, ground.river))));
+  scrubChance.deep = Math.max(ramp(0.10, 0.56, chance), jungle) * holds;
   return Math.min(SCRUB_MOST, chance) * holds;
 }
 scrubChance.deep = 0;
 
 export const SCRUB_WGSL = /* wgsl */`
+// rainforestAt in terrain-height-field.js; land: how high it is, 0 to 1 (landT)
+fn rainforest(d: vec3f, land: f32, moist: f32) -> f32 {
+  if (abs(d.y) > 0.38 || land >= 0.34) { return 0.0; }
+  let lat = abs(d.y) + noise(2u, d * 3.1 + vec3f(40.0, -8.0, 17.0)) * 0.07;
+  return (1.0 - smoothstep(0.2, 0.3, lat)) * smoothstep(0.2, 0.3, moist) * (1.0 - smoothstep(0.24, 0.34, land));
+}
 // ground: the height over the sea, the metres from a river, how rocky and how hollow it is
 // (x: the chance; y: how deep in a thicket the place lies)
-fn scrubChance(d: vec3f, ground: vec4f, moist: f32, cover: f32, steep: f32, high: f32) -> vec2f {
+fn scrubChance(d: vec3f, ground: vec4f, moist: f32, cover: f32, steep: f32, high: f32, land: f32) -> vec2f {
   let sea = ground.x;
   let holds = (1.0 - ramp(0.17, 0.34, steep)) * (1.0 - ramp(0.45, 0.85, ground.z)) * ramp(0.9, 2.4, ground.y) * (1.0 - ramp(0.80, 0.94, high));
   if (holds <= 0.0 || sea < 1.0) { return vec2f(0.0); }
@@ -110,6 +119,8 @@ fn scrubChance(d: vec3f, ground: vec4f, moist: f32, cover: f32, steep: f32, high
   chance = max(chance, bank * (0.05 + 0.60 * ramp(-0.20, 0.34, lie) * (0.3 + 0.7 * knot)));
   let dune = 1.0 - ramp(7.0, 15.0, sea);
   chance = max(chance, dune * (0.03 + 0.62 * ramp(-0.18, 0.32, lie) * (0.25 + 0.75 * knot))) * ramp(1.8, 3.4, sea + 1.5 * few);
-  return vec2f(min(${SCRUB_MOST}, chance), ramp(0.10, 0.56, chance)) * holds;
+  var jungle = 0.0; if (cover > 0.08) { jungle = rainforest(d, land, moist) * ramp(0.08, 0.40, cover); }
+  chance = max(chance, jungle * (0.20 + 0.30 * ramp(-0.30, 0.30, lie) + 0.30 * (1.0 - ramp(8.0, 34.0, ground.y))));
+  return vec2f(min(${SCRUB_MOST}, chance), max(ramp(0.10, 0.56, chance), jungle)) * holds;
 }
 `;

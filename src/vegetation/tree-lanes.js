@@ -60,13 +60,26 @@ export function treeKind(d, base, cellSeed, lane, stride, grove, seed) {
   const nth = Number(sort >= (ends & 255)) + Number(sort >= (ends >>> 8 & 255)) + Number(sort >= (ends >>> 16));
   return d[base+22] >>> 6*nth & 63;
 }
+// Which of its kind's individuals a tree is goes by this, 0 to 1. The last one of a
+// kind of the woods has stood in the open all its life (ROSTER in tree-species.js): it is
+// most of what stands there, and none of what stands in a closed wood.
+export function individualRoll(kind, roll, crowd) {
+  if (kind >= SNAG_KIND) return roll;
+  const rest = Math.fround(1 - roll);
+  return crowd > 0 ? Math.fround(roll * Math.fround(1 - Math.fround(0.5 * crowd))) : Math.fround(1 - Math.fround(rest * rest));
+}
+export const INDIVIDUAL_WGSL = /* wgsl */`
+fn individualRoll(kind: u32, crowd: f32, seed: u32) -> f32 {
+  let roll = randomLane(seed, 11u); if (kind >= ${SNAG_KIND}u) { return roll; }
+  return select(1.0 - (1.0 - roll) * (1.0 - roll), roll * (1.0 - 0.5 * crowd), crowd > 0.0);
+}`;
 // ...and how old
 export const treeAge = (kind, cellSeed, lane, stride, seed) => (kind >= RAIN_KIND ? randomLane(seed,8) : familyRoll(cellSeed,lane,stride,randomLane(seed,8),true));
 
 const vec2 = (values) => `vec2f(${values.map((v) => v.toFixed(4)).join(',')})`;
 // The same for the graphics card. (wants mixBits and randomLane; `cell` the three
 // numbers, `own` the seed of the cell)
-export const TREE_LANES_WGSL = /* wgsl */`
+export const TREE_LANES_WGSL = /* wgsl */`${INDIVIDUAL_WGSL}
 fn familyOf(lane: u32, stride: u32) -> u32 { return ((lane % stride) >> 1u) + ((lane / stride) >> 1u) * 4u; }
 fn treeKind(cell: vec3u, own: u32, lane: u32, stride: u32, grove: bool, seed: u32) -> u32 {
   if ((cell.z & 64u) != 0u && randomLane(seed, 14u) < ${SNAGS.toFixed(4)}) { return ${SNAG_KIND}u; }
@@ -86,10 +99,10 @@ fn treeStage(kind: u32, own: u32, lane: u32, stride: u32, crowd: f32, seed: u32)
   let tall = mix(${STAGE_SHARE.open[0]}, ${STAGE_SHARE.wood[0]}, crowd); let half = tall + mix(${STAGE_SHARE.open[1]}, ${STAGE_SHARE.wood[1]}, crowd);
   return u32(age >= tall) + u32(age >= half);
 }
-fn treePicked(pick: u32, stage: u32, seed: u32) -> bool {
+fn treePicked(pick: u32, stage: u32, crowd: f32, seed: u32) -> bool {
   if ((((pick >> 6u) >> stage) & 1u) == 0u) { return false; }
   let individuals = (pick >> 13u) & 15u;
-  return individuals == 0u || min(u32(randomLane(seed, 11u) * f32(individuals)), individuals - 1u) == ((pick >> 9u) & 15u);
+  return individuals == 0u || min(u32(individualRoll(pick & 63u, crowd, seed) * f32(individuals)), individuals - 1u) == ((pick >> 9u) & 15u);
 }`;
 
 // Kind and age of the tree in each place of a cell, two bits of age above the kind.

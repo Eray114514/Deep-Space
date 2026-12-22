@@ -14,11 +14,12 @@ export const SCRUB = { full: 460, end: 2200, power: 1.9, fade: 0.62, widest: 2.2
 
 export const SOW_PASSES = sowPasses(KINDS * PARTS, /* wgsl */`
 struct Sow {${SOW_HEAD}
-  land: vec4f,                    // the sea
+  land: vec4f,                    // the sea; the datum, the span and the bend of the height that kinds of country go by
 }
 const LANES: i32 = ${SCRUB_LANES};
 const PLACES: i32 = ${SCRUB_LANES ** 2};
 ${SCRUB_WGSL}${SCRUB_DRY_WGSL}
+fn landOf(h: f32) -> f32 { return pow(saturate((h - sow.land.y) / sow.land.z), sow.land.w); }
 fn highOf(d: vec3f, h: f32) -> f32 { return h / (world.cover.x * (1.0 - 0.65 * smoothstep(0.45, 0.95, abs(d.y)) - 0.33 * smoothstep(0.88, 0.99, abs(d.y)))); }
 @compute @workgroup_size(16) fn plant(@builtin(global_invocation_id) id: vec3u) {
   let k = i32(id.x); if (k >= sow.cells.x * sow.cells.y) { return; }
@@ -34,7 +35,7 @@ fn highOf(d: vec3f, h: f32) -> f32 { return h / (world.cover.x * (1.0 - 0.65 * s
     let roll = randomLane(seed, 0u); if (roll >= sow.density * ${f(SCRUB_MOST)}) { continue; }
     let t = texelOf(corner + vec2f(f32(lane % LANES) + randomLane(seed, 1u), f32(lane / LANES) + randomLane(seed, 2u)) / f32(LANES));
     let soil = soilAt(t); let d = normalize(page.centre.xyz + placeOf(t));
-    let found = scrubChance(d, vec4f(soil.h - sow.land.x, soil.river, soil.rock, soil.crease), soil.moist, soil.cover, steep, highOf(d, soil.h)); if (roll >= sow.density * found.x) { continue; }
+    let found = scrubChance(d, vec4f(soil.h - sow.land.x, soil.river, soil.rock, soil.crease), soil.moist, soil.cover, steep, highOf(d, soil.h), landOf(soil.h)); if (roll >= sow.density * found.x) { continue; }
     putDown(seed, min(u32(rank / sow.most * ${f(PARTS)}), ${PARTS - 1}u), t, soil.h, 0.0,
       (u32(round(saturate(found.y) * 255.0)) << 24u) | (u32(round(saturate(soil.cover) * 255.0)) << 16u) | (u32(round(saturate(dry) * 255.0)) << 8u));
   }
@@ -44,6 +45,6 @@ fn highOf(d: vec3f, h: f32) -> f32 { return h / (world.cover.x * (1.0 - 0.65 * s
 export const SHOW_PASS = showPass(SCRUB, /* wgsl */`
 ${SCRUB_SIZE_WGSL}fn sizeOf(what: u32, seed: u32, wider: f32) -> Size {
   let own = scrubSize(randomLane(seed, 3u), f32(what >> 24u) / 255.0);
-  return Size(own * wider, own * mix(1.0, ${f(SCRUB.tall)}, saturate(wider - 1.0)), 1.0, 1.1 * own, 0.0,
+  return Size(own * wider, own * mix(1.0, ${f(SCRUB.tall)}, saturate(wider - 1.0)), 1.0, 1.1 * own, min(randomLane(seed, 11u), 0.99999),
     min(f32((what >> 8u) & 255u) / 255.0, 0.996), woodRoof(f32((what >> 16u) & 255u) / 255.0, 1.0, 1.0));   // (how dry it is there, in place of how crowded)
 }`, false);

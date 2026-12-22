@@ -48,7 +48,8 @@
 // The shoots follow the beech of akella's codevember 2026 #24
 // (https://akella.github.io/codevember-2026/24/notes.html).
 
-import { HABITS } from './habits.js';
+import { grownOpen } from './fate.js';
+import { HABITS, openGrown } from './habits.js';
 
 const BEND = { upturn: 0, droop: 0, gnarl: 0.25 };
 const DEFAULT_LEAVES = {
@@ -217,9 +218,10 @@ function complete(habit) {
   return h;
 }
 
-// The habit of a species at a stage of its life.
-export function speciesByName(name, stage = 'tall') {
-  const h = complete(SPECIES[name]);
+// The habit of a species at a stage of its life; `variant` is which of the individuals
+// a world grows of it (./fate.js): some have stood in the open.
+export function speciesByName(name, stage = 'tall', variant = undefined) {
+  const h = complete(openGrown(name, SPECIES[name], stage === 'tall' && grownOpen(variant)));
   const s = STAGES[stage] || STAGES.tall;
   h.name = name; h.stage = stage;
   if (s === STAGES.tall || name === 'bush') return h;
@@ -256,6 +258,11 @@ export function speciesByName(name, stage = 'tall') {
     h.crown.top = (h.crown.top ?? 0) + s.clumps.top;
     h.crown.size = h.crown.size.map((r) => r * s.leaf * (0.7 + 0.3 * s.leaf));
     if (h.crown.weep) h.crown.weep = { reach: h.crown.weep.reach * (0.4 + 0.6 * s.height), max: h.crown.weep.max * (0.3 + 0.7 * s.height) };
+    if (h.crown.tuft?.first) {
+      // its arms are as long as it is tall; and a young one is one tuft on one stem, with nothing to save on it
+      h.crown.tuft.run[0] *= s.height;
+      if (stage === 'young') h.thin = 'fronds';
+    }
     return h;
   }
   if (h.limbs.fork) h.limbs.fork.chance = (h.limbs.fork.chance ?? 1) * (1 - 0.6 * s.leader);
