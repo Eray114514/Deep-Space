@@ -3,6 +3,8 @@
 // humidity; high: highPotential, stationary terrain lift, rainband, LCL)
 // and multi-scale 3D base + detail/wisp noise volumes.
 
+import { COVERAGE_RAMP } from '../../../cloud/weather-atlas.js';
+
 export const cloudFieldTextures = {
   1: { uniform: 'uNoise', kind: '3d', sampler: true },
   3: { uniform: 'uCloudTex', kind: '2d' },
@@ -36,6 +38,8 @@ export const cloudFieldUniformLayout = [
   ['uEvolve', 'f32'],
   ['uWarp', 'f32'],
   ['uHasHiAtlas', 'f32'],
+  ['uLowsA', 'mat4x4f'],
+  ['uLowsB', 'mat4x4f'],
 ];
 
 export const shadowLookupUniformLayout = [
@@ -46,7 +50,21 @@ export const shadowLookupUniformLayout = [
   ['uShadowCenter', 'vec2f'],
 ];
 
+// Share of each noise channel in the mesoscale. The CPU copy of weatherSampleAt
+// in lite-cloud-pass.js reads the same.
+export const BREAKUP = { eddies: [0.95, 0.35], wide: [0.62, 0.12, 0.10], close: [0.30, 0.06, 0.06] };
+// foldedAir() below: tiles of the two sets of eddies, metres, and how far they carry the air.
+export const FOLDS = { stir: 2900000, eddies: 1870000, bend: 900000, carry: [700000, 260000], drawn: 60000 };
+
+// packLows() for the uniforms uLowsA and uLowsB.
+const calm = new Float32Array(32);
+export function setLows(a, b, lows = calm) {
+  a.fromArray(lows, 0);
+  b.fromArray(lows, 16);
+}
+
 export const weatherAtlasWGSL = /* wgsl */`
+const COVERAGE_RAMP: f32 = ${COVERAGE_RAMP};
 fn synopticCoverage(encoded: f32, transitionWidth: f32) -> f32 {
   return smoothstep(-transitionWidth, transitionWidth, (encoded - 0.5) * 4.0);
 }
@@ -140,6 +158,7 @@ struct WeatherSample {
   highCov: f32,
   rainband: f32,
   humidity: f32,
+  rich: f32, // how far past a closed sky the air is: the depth of the cloud
 }
 
 // Orthonormal non-axial rotations eliminate 3D cube-grid alignments across the globe.
@@ -175,41 +194,84 @@ fn safeZonal(up: vec3f) -> vec3f {
   return vec3f(-up.z, 0.0, up.x);
 }
 
+// Where the air at q lay before the lows wound it up. Texture read there runs
+// along the bands of a low, as the banks and streets of real cloud do.
+// unwindFlow() in weather-system.js is the original.
+fn flowAt(q: vec3f) -> vec3f {
+  var flow = q;
+  for (var i = 0; i < 8; i++) {
+    var low = U.uLowsA[i & 3];
+    if (i > 3) { low = U.uLowsB[i & 3]; }
+    let reach = length(low.xyz);
+    if (reach <= 0.0) { continue; }
+    let axis = low.xyz / reach;
+    let along = dot(flow, axis) / length(flow);
+    // Chord instead of arc: the acos of a number near one is noise.
+    let r = sqrt(max(0.0, 2.0 - 2.0 * along)) / reach;
+    if (r >= 3.6) { continue; }
+    // Half way: small cloud keeps forming anew while it is being drawn out.
+    let turn = -0.5 * low.w * log(3.72 / (r + 0.12)) * (1.0 - smoothstep(1.98, 3.6, r));
+    flow = flow * cos(turn) + cross(axis, flow) * sin(turn) + axis * (dot(axis, flow) * (1.0 - cos(turn)));
+  }
+  return flow;
+}
+
+const BREAKUP_EDDIES = vec2f(${BREAKUP.eddies.join(', ')});
+const BREAKUP_WIDE = vec3f(${BREAKUP.wide.join(', ')});
+const BREAKUP_CLOSE = vec3f(${BREAKUP.close.join(', ')});
+
+// Large eddies fold the smaller ones into bands and hooks. Without that every
+// bank is a round lump, as far from the next one as that is from the one after.
+// They are read coarse: their own detail would tear the air to hair.
+struct Folds { at: vec3f, eddies: vec4f }
+fn foldedAir(flow: vec3f) -> Folds {
+  let place = cloudRotate1(flow);
+  let stir = textureSampleLevel(uDetailNoise, sDetailNoise, cloudRotate2(flow) / ${FOLDS.stir}.0 + 0.61, 2.0).rgb - 0.496;
+  let eddies = textureSampleLevel(uDetailNoise, sDetailNoise, (place + ${FOLDS.bend}.0 * stir) / ${FOLDS.eddies}.0 + 0.37, 2.0) - 0.496;
+  return Folds(place + ${FOLDS.carry[0]}.0 * stir + ${FOLDS.carry[1]}.0 * eddies.gbr, eddies);
+}
+
 fn weatherSampleAt(p: vec3f) -> WeatherSample {
   let q = U.uCloudMat * p;
   let qDir = normalize(q);
   // Subtle ~1-texel tangential domain warp on 256x128 weather atlas eliminates square grid edges in space.
-  let atlasWarpRaw = textureSampleLevel(uNoise, sNoise, cloudRotate2(q) / 145000.0 + 0.17, 0.0).rgb - 0.5;
+  let atlasWarpRaw = textureSampleLevel(uDetailNoise, sDetailNoise, cloudRotate2(q) / 371000.0 + 0.17, 0.0).rgb - 0.5;
   let atlasWarpTan = atlasWarpRaw - qDir * dot(atlasWarpRaw, qDir);
-  let qWarped = q + atlasWarpTan * (U.uShellBase * 0.026);
+  let qWarped = q + atlasWarpTan * (U.uShellBase * 0.014);
   let uv = weatherAtlasUV(qWarped);
   let low = weatherAtlasSampleUV(uCloudTex, uv);
-  var c = low.r;
-  if (U.uSynoptic > 0.5) { c = synopticCoverage(c, 0.35); }
-  let qRot = cloudRotate1(q);
-  let qRot2 = cloudRotate2(q);
+  let flow = flowAt(q);
+  let qRot2 = cloudRotate2(flow);
+  let folds = foldedAir(flow);
+  // The noise has five and more cells to a tile. Fewer would line up in rows
+  // across a whole planet.
   let ev = evolvePhase(U.uEvolve);
-  let b1 = evolveBlend(
-    textureSampleLevel(uNoise, sNoise, qRot / 135000.0 + ev.offsetA, 0.0).b,
-    textureSampleLevel(uNoise, sNoise, qRot / 135000.0 + ev.offsetB, 0.0).b,
-    ev.w
-  );
-  let b2 = textureSampleLevel(uNoise, sNoise, qRot2 / 47000.0 + 0.27, 0.0).a;
-  let b3 = textureSampleLevel(uNoise, sNoise, qRot / 22000.0 + 0.53, 0.0).r;
-  let breakup = b1 * 0.50 + b2 * 0.32 + b3 * 0.18;
-  // Gate positive breakup so clear subtropical highs remain genuinely clear,
-  // while weather margins fracture into scattered cumulus and streets, and dense fronts retain mesoscale breaks.
-  let marginGate = smoothstep(0.01, 0.32, c);
-  let interiorCarve = (breakup - 0.52) * 0.42 * smoothstep(0.55, 0.95, c);
-  c = sat(c * 1.04 + (breakup - 0.48) * 0.78 * (1.0 - 0.52 * c) * marginGate + interiorCarve - 0.035 * marginGate);
+  let wide = folds.at / 617000.0;
+  let banks = mix(textureSampleLevel(uDetailNoise, sDetailNoise, wide + ev.offsetB, 0.0),
+    textureSampleLevel(uDetailNoise, sDetailNoise, wide + ev.offsetA, 0.0), ev.w) - 0.496;
+  let streets = textureSampleLevel(uDetailNoise, sDetailNoise, (qRot2 + ${FOLDS.drawn}.0 * banks.gbr) / 143000.0 + 0.27, 0.0).rgb - 0.496;
+  let breakup = dot(folds.eddies.rg, BREAKUP_EDDIES)
+    + dot(banks.rgb, BREAKUP_WIDE) / sqrt(ev.w * ev.w + (1.0 - ev.w) * (1.0 - ev.w)) + dot(streets, BREAKUP_CLOSE);
   let conv = select(0.35, low.g, U.uSynoptic > 0.5);
   let strat = low.b;
   var lclShift: f32 = 0.0;
   var highCov: f32 = 0.0;
   var rainband: f32 = 0.0;
+  var hi = vec4f(0.0);
+  if (U.uHasHiAtlas > 0.5) { hi = weatherAtlasSampleUV(uSurfaceTex, uv); }
+  // Fray the potential, not the cover: a deep front stays closed, a dry high
+  // stays clear, and what lies between breaks up into banks and streets. Sheets
+  // under an inversion hold together, scattered cumulus does not.
+  let hold = max(smoothstep(0.12, 0.62, hi.b), 0.55 * smoothstep(0.42, 0.85, strat));
+  var c = low.r;
+  var rich: f32 = 0.0;
+  if (U.uSynoptic > 0.5) {
+    let moist = c + breakup * mix(0.62, 0.26, hold);
+    c = synopticCoverage(moist, COVERAGE_RAMP);
+    rich = clamp((moist - 0.5) * 4.0 / COVERAGE_RAMP - 1.0, 0.0, 6.0);
+  }
   if (U.uHasHiAtlas > 0.5) {
-    let hi = weatherAtlasSampleUV(uSurfaceTex, uv);
-    highCov = select(hi.r, synopticCoverage(hi.r, 0.32), U.uSynoptic > 0.5);
+    highCov = select(hi.r, synopticCoverage(hi.r + 0.14 * breakup, COVERAGE_RAMP), U.uSynoptic > 0.5);
     rainband = select(0.0, smoothstep(0.10, 0.82, hi.b), U.uSynoptic > 0.5);
     // LCL range [350..4200 m] encoded in hi.a raises cloud base in dry air while staying >= uShellBase.
     lclShift = sat(hi.a) * 1600.0 * (U.uShellDepth / 11000.0);
@@ -217,7 +279,7 @@ fn weatherSampleAt(p: vec3f) -> WeatherSample {
   // Deep convective towers feed high anvil cirrus outflow.
   highCov = sat(max(highCov, smoothstep(0.54, 0.90, conv) * 0.62 * c));
   let lift = liftAt(p);
-  return WeatherSample(c, lift, strat, conv, lclShift, highCov, rainband, low.a);
+  return WeatherSample(c, lift, strat, conv, lclShift, highCov, rainband, low.a, rich);
 }
 
 `;
@@ -234,7 +296,8 @@ fn mixWeather(a: WeatherSample, b: WeatherSample, t: f32) -> WeatherSample {
     mix(a.lclShift, b.lclShift, t),
     mix(a.highCov, b.highCov, t),
     mix(a.rainband, b.rainband, t),
-    mix(a.humidity, b.humidity, t)
+    mix(a.humidity, b.humidity, t),
+    mix(a.rich, b.rich, t)
   );
 }
 
@@ -832,7 +895,6 @@ fn cloudDensity(p: vec3f, cover: f32, lod: i32, near: f32, lift: f32) -> f32 {
 
 export const surfaceLightingLayout = [
   ...shadowLookupUniformLayout,
-  ['uShadowFloor', 'f32'],
   ['uShellBase', 'f32'],
   ['uLiftOn', 'f32'],
   ['uLiftBase', 'f32'],
@@ -865,6 +927,8 @@ fn cloudSurfaceShadowAt(p: vec3f, up: vec3f, rd: vec3f, distance: f32, pixelAngl
   return mix(1.0, s, edge.x * edge.y);
 }
 
+// Share of the light on the ground that the clouds let through. Every star
+// throws its own shadow of them; the sky between them goes on shining.
 fn cloudSurfaceLight(p: vec3f, rd: vec3f, distance: f32, border: f32) -> f32 {
   let r = length(p);
   let up = p / r;
@@ -876,10 +940,21 @@ fn cloudSurfaceLight(p: vec3f, rd: vec3f, distance: f32, border: f32) -> f32 {
     let localBase = U.uShellBase + liftAt(p);
     under = 1.0 - smoothstep(localBase, localBase + 2600.0, r);
   }
-  let day = smoothstep(0.0, 0.14, dot(up, normalize(U.uSunDirection0)));
-  if (under * day <= 0.0) { return 1.0; }
-  let through = cloudSurfaceShadowAt(p, up, rd, distance, U.uFullPixelAngle, border);
-  return mix(1.0, mix(U.uShadowFloor, 1.0, through), day * under);
+  let companion = normalize(U.uSunDirection1);
+  let energy = vec2f(U.uSunEnergy0, U.uSunEnergy1);
+  let high = max(vec2f(dot(up, normalize(U.uSunDirection0)), dot(up, companion)), vec2f(0.0));
+  let beam = energy * high * exp(-0.1 / (high + 0.06));
+  if (under * max(beam.x, beam.y) <= 0.0) { return 1.0; }
+  var through = vec2f(1.0);
+  if (beam.x > 0.0) { through.x = cloudSurfaceShadowAt(p, up, rd, distance, U.uFullPixelAngle, border); }
+  if (beam.y > 0.0) {
+    // The map holds the clouds as the first star sees them. Read it where the
+    // light of the second one passes the deck.
+    let rise = max(0.0, U.uShellBase + 1200.0 - r) / max(high.y, 0.08);
+    through.y = cloudSurfaceShadowAt(p + companion * rise, up, rd, distance, U.uFullPixelAngle, border);
+  }
+  let sky = (energy.x + energy.y) * (0.08 + 0.12 * max(high.x, high.y));
+  return mix(1.0, (sky + dot(beam, through)) / (sky + beam.x + beam.y), under);
 }
 `;
 

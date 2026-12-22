@@ -6,7 +6,7 @@
 // Every world pass reads the one scene depth (reversed) next to the colour it
 // is given; colour ping-pongs between two HDR targets.
 import * as THREE from 'three/webgpu';
-import { texture, renderOutput } from 'three/tsl';
+import { luminance, mix, renderOutput, saturation, smoothstep, texture, uniform } from 'three/tsl';
 import { AtmospherePassWebGPU } from '../post/atmosphere/atmosphere-pass.js';
 import { LiteCloudPassWebGPU } from '../post/cloud/lite-cloud-pass.js';
 import { GTAOPassWebGPU } from '../post/gtao/gtao-pass.js';
@@ -17,7 +17,9 @@ import { BloomPassWebGPU } from '../post/bloom-pass.js';
 import { GradePassWebGPU } from '../post/grade/grade-pass.js';
 import { SMAAPassWebGPU } from '../post/smaa/smaa-pass.js';
 import { GlarePassWebGPU, GLARE_THRESHOLD } from '../post/glare/glare-pass.js';
+import { WindowExposure } from '../post/glare/window-exposure.js';
 import { STAR_GLARE_ENABLED } from '../../star-look.js';
+import { outdoorChroma } from './daylight-fill.js';
 
 const hdr = (name, depth) => {
   const target = new THREE.RenderTarget(1, 1, {
@@ -45,6 +47,7 @@ export class WebGPUPostChain {
     // spread by one PSF, so a large white disc does not also grow the scene
     // bloom's wide veil.
     this.glare = options.starGlare && STAR_GLARE_ENABLED ? new GlarePassWebGPU(renderer) : null;
+    this.window = this.glare ? new WindowExposure(renderer) : null;
     this.bloom = new BloomPassWebGPU(renderer, this.glare ? { ...options, bloomHandoff: GLARE_THRESHOLD } : options);
     // The WebGPU Off (SMAA) option resolves the tone-mapped frame before grade.
     this.smaa = new SMAAPassWebGPU(renderer);
@@ -60,7 +63,10 @@ export class WebGPUPostChain {
     const toneMapped = new THREE.MeshBasicNodeMaterial();
     this.toneSource = texture(this.a.texture);
     this.toneOutput = renderOutput(this.toneSource, renderer.toneMapping, renderer.outputColorSpace);
-    toneMapped.colorNode = this.toneOutput;
+    // The curve bleaches what is bright. The dark parts keep the chroma they have.
+    this.chroma = uniform(1);
+    const bright = smoothstep(0.08, 0.36, luminance(this.toneOutput.rgb));
+    toneMapped.colorNode = saturation(this.toneOutput.rgb, mix(1, this.chroma, bright));
     this.toneMaterial = toneMapped;
     toneMapped.toneMapped = false;
     toneMapped.depthTest = false;
@@ -140,6 +146,10 @@ export class WebGPUPostChain {
     }
     // A pass chain that drew nothing leaves the world in sceneTarget: its
     // depth is the scene's, which the foreground clears anyway.
+    if (present && this.window?.render(read, write)) {
+      read = write;
+      write = read === this.a ? this.b : this.a;
+    }
     read = drawForeground(read, true) ?? read;
     // WebGL's TAA resolve goes here when enabled. UnrealBloomPass adds
     // directly into the current HDR readBuffer and never swaps the pair.
@@ -151,6 +161,7 @@ export class WebGPUPostChain {
     else this.bloom.render(read);
     if (!present) return read;
     this.toneSource.value = read.texture;
+    this.chroma.value = outdoorChroma(this.atmosphere.lightingFrame);
     const renderer = this.renderer;
     if (this.toneOutput.getToneMapping() !== renderer.toneMapping || this.toneOutput.outputColorSpace !== renderer.outputColorSpace) {
       this.toneOutput.setToneMapping(renderer.toneMapping);
@@ -184,7 +195,7 @@ export class WebGPUPostChain {
   }
 
   dispose() {
-    for (const pass of [this.atmosphere, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.bloom, this.glare, this.smaa, this.grade]) pass?.dispose?.();
+    for (const pass of [this.atmosphere, this.cloud, this.gtao, this.blackHole, this.portal, this.warp, this.bloom, this.glare, this.window, this.smaa, this.grade]) pass?.dispose?.();
     this.a.dispose();
     this.b.dispose();
     this.reconstructed.dispose();

@@ -29,7 +29,7 @@ export function sampleCloudColumn(body, localDirection) {
   }
   const { direction } = directionOf(localDirection);
   const terrainAltitudeMeters = finite(
-    body.height(direction, body.fullMaxFreq), 'terrain altitude');
+    body.height(direction, body.columnFrequency ?? body.fullMaxFreq), 'terrain altitude');
   const seaAltitudeMeters = body.hasLiquid
     ? finite(body.seaLevel, 'mean liquid altitude') : null;
   const surfaceIsLiquid = seaAltitudeMeters !== null

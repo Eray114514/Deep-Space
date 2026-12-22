@@ -1,44 +1,42 @@
-// Line-for-line WGSL translation of the planet analytic cloud deck: the
-// MeshBasicMaterial patched by applyCloudField (src/shaders-webgl.js), used by
-// planet.js for cloudMesh (lower deck) and cloudMesh2 (upper deck).
-// Source: the program WebGL compiled, preprocessed
-// (`node tools/webgpu-world/capture-programs.js cloud-field orbit`,
-// test-results/webgpu-world/programs/cloud-field-orbit-*.active.*). Every
-// variant compiles the same GLSL text: localLayer (synoptic weather), the
-// upper deck and an external weatherMap only change uniform values
-// (uLocalLayer, uLayerHigh, uWeatherReady); the cache keys low / high /
-// legacy differ but the programs do not. Defines in effect: USE_FOG FOG_EXP2,
-// DOUBLE_SIDED (no normal use), USE_LOGARITHMIC_DEPTH_BUFFER (dropped:
-// reversed depth). linearToOutputTexel is the identity (linear-sRGB target).
+// WGSL version of the planet's cloud deck: the MeshBasicMaterial patched by
+// applyCloudField (src/shaders-webgl.js), used by planet.js for cloudMesh
+// (lower deck) and cloudMesh2 (upper deck). The parts both languages share
+// (light, cells, relief) come from src/cloud-deck-light.js. The lower deck
+// differs from WebGL: it evaluates the forecast of the volume clouds, so a
+// world has the same clouds whether the pass draws them or not. Every variant
+// runs this one program: localLayer (synoptic weather), the upper deck and an
+// external weatherMap only change uniform values (uLocalLayer, uLayerHigh,
+// uWeatherReady). A deck is lit by its own planet's stars, so the scene's fog
+// never applies to it.
 // Gate: tools/webgpu-world/cloud-field-paritytest.js.
 //
 // Translation notes:
 // - The vertex and fragment programs each declare a weatherSystem(); WGSL
 //   has one module, so the vertex copy is weatherSystem_vs. GLSL vertex
 //   texture() has an implicit LOD of 0: textureSampleLevel(..., 0.0).
-// - weatherAtlasSample (texelFetch) reads uWeatherSystem / uSurfaceAtlas
+// - weatherAtlasSample (texelFetch) reads uCloudTex / uSurfaceTex
 //   with textureLoad. When the deck receives the planet's weather atlas
 //   (every in-game deck: planet.js always passes cloudShadowTex /
 //   cloudWeatherHiTex), the renderer's texelData table refreshes the GPU bytes
 //   when a new forecast is published. The binding also carries the sampler for
 //   weatherSystem(), which only runs when uWeatherReady < 0.5.
-// - three's chunks: fog from the shared library (FOG_WGSL); the unlit basic
-//   lighting (indirectDiffuse = 1 * diffuseColor.rgb) is kept as written.
-// - Functions the program declares but never calls are not carried: pow2,
-//   pow3, pow4, max3, average, rand, precisionSafeLength, transformDirection,
-//   transformNormalByInverseViewMatrix, transformDirectionByInverseViewMatrix,
-//   isPerspectiveMatrix (log depth only), equirectUv, BRDF_Lambert,
-//   F_Schlick, luminance and the colour-space helpers.
 import * as THREE from 'three/webgpu';
+import { SEA_LIFT } from '../../post/common/depth-wgsl.js';
 import { worldMaterialPort } from '../../registry.js';
-import { FOG_WGSL } from '../three-chunks-wgsl.js';
 import { runOnBeforeCompile } from '../patch-uniforms.js';
+import { cloudDeckLightShader, deckCloudShader } from '../../../cloud-deck-light.js';
+import { COVERAGE_RAMP } from '../../../cloud/weather-atlas.js';
+import { liteCloudNoiseTexture } from '../../../cloud/lite-cloud-noise.js';
+import { thermalForecastWGSL } from '../../post/cloud/thermal-field-wgsl.js';
+import { makeFarDeckWGSL } from '../../post/cloud/far-deck-wgsl.js';
+import { setLows } from '../../post/cloud/cloud-field-wgsl.js';
+import { thermalNoise } from '../../post/cloud/thermal-noise.js';
+import { resolveGpuTexture } from '../../post/wgsl-pass.js';
 
 export const CLOUD_FIELD_LAYOUT = [
   ['diffuse', 'vec3f'],
   ['opacity', 'f32'],
   ['uCOff', 'vec3f'],
-  ['fog', 'f32'],
   ['uCSun', 'vec3f'],
   ['uWeatherReady', 'f32'],
   ['uSurfaceSpin', 'mat3x3f'],
@@ -51,57 +49,78 @@ export const CLOUD_FIELD_LAYOUT = [
   ['uCloudRelief', 'f32'],
   ['uCamProx', 'f32'],
   ['uSurfaceView', 'f32'],
+  ['uDeckStar1', 'vec3f'],
+  ['uDeckNight', 'f32'],
+  ['uDeckFlux0', 'vec3f'],
+  ['uAirForward', 'f32'],
+  ['uDeckFlux1', 'vec3f'],
+  ['uDeckVeiled', 'f32'],
+  ['uDeckEye', 'vec3f'],
+  ['uDeckShade', 'vec4f'],
+  ['uAirGas', 'vec3f'],
+  ['uDeckShadeStar', 'f32'],
+  ['uAirLevel', 'f32'],
+  ['uAirDust', 'vec3f'],
+  ['uAirDustLoss', 'vec3f'],
+  ['uAirOzone', 'vec3f'],
+  ['uAirGround', 'vec3f'],
+  ['uAirShape', 'vec4f'],
+  // Read by the shared forecast.
+  ['uCloudMat', 'mat3x3f'],
+  ['uClimate', 'vec3f'],
+  ['uSynoptic', 'f32'],
+  ['uShellBase', 'f32'],
+  ['uShellDepth', 'f32'],
+  ['uLiftBase', 'f32'],
+  ['uLiftOn', 'f32'],
+  ['uLiftMax', 'f32'],
+  ['uEvolve', 'f32'],
+  ['uHasHiAtlas', 'f32'],
+  ['uLowsA', 'mat4x4f'],
+  ['uLowsB', 'mat4x4f'],
 ];
+
+// The deck lies in the frame the forecast is made in, at one height.
+const FORECAST_CONSTANTS = {
+  uCloudMat: { value: new THREE.Matrix3() }, uSynoptic: { value: 1 }, uShellDepth: { value: 11000 },
+  uLiftBase: { value: 0 }, uLiftOn: { value: 0 }, uLiftMax: { value: 0 }, uHasHiAtlas: { value: 1 },
+};
 
 const struct = `struct CloudFieldUniforms {\n${CLOUD_FIELD_LAYOUT.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
 
-export const cloudFieldWGSL = FOG_WGSL + /* wgsl */`
+export const cloudFieldWGSL = /* wgsl */`
 ${struct}
 @group(2) @binding(0) var<uniform> U: CloudFieldUniforms;
 @group(2) @binding(1) var uCloudNoise: texture_2d<f32>;
 @group(2) @binding(2) var uCloudNoiseSampler: sampler;
-@group(2) @binding(3) var uWeatherSystem: texture_2d<f32>;
-@group(2) @binding(4) var uWeatherSystemSampler: sampler;
-@group(2) @binding(5) var uSurfaceAtlas: texture_2d<f32>;
+@group(2) @binding(3) var uCloudTex: texture_2d<f32>;
+@group(2) @binding(4) var sCloudTex: sampler;
+@group(2) @binding(5) var uSurfaceTex: texture_2d<f32>;
+@group(2) @binding(6) var uNoise: texture_3d<f32>;
+@group(2) @binding(7) var sNoise: sampler;
+@group(2) @binding(8) var uDetailNoise: texture_3d<f32>;
+@group(2) @binding(9) var sDetailNoise: sampler;
+${thermalForecastWGSL}
+${cloudDeckLightShader(true)}
+${deckCloudShader(true)}
 
-// ---- weatherAtlasGLSL (src/cloud/weather-atlas.js)
-fn synopticCoverage(encoded: f32, transitionWidth: f32) -> f32 {
-  return smoothstep(-transitionWidth, transitionWidth, (encoded - 0.5) * 4.0);
+${makeFarDeckWGSL([16000, 60000])}
+fn deckWeather(q: vec3f) -> Column { return forecastAt(q); }
+
+// Starlight at a cloud top, reddened by the air it came through.
+fn deckStar(point: vec3f, star: vec3f, flux: vec3f) -> vec3f {
+  let air = Air(U.uAirGas, U.uAirDust, U.uAirDustLoss, U.uAirOzone, U.uAirGround, U.uAirShape, U.uAirForward, U.uAirLevel);
+  let altitude = max(length(point) - air.shape.x, 0.0);
+  let sunMu = dot(normalize(point), star);
+  let dip = sqrt(2.0 * altitude / (air.shape.x + altitude));
+  return flux * (deckEclipse(point, star) * smoothstep(-dip - 0.01, 0.03 - dip, sunMu) / 3.14159265)
+    * exp(-airDepth(air, altitude, sunMu));
 }
-// Driver atan/acos approximations can shift steep regional terrain by metres.
-// Reduce atan to |x| <= tan(pi/8), then use the convergent odd series. This
-// preserves the authored atlas mapping at Float32 precision on ANGLE/D3D11.
-fn weatherAtan2(y: f32, x: f32) -> f32 {
-  let a = abs(vec2f(x, y));
-  let ratio = min(a.x, a.y) / max(max(a.x, a.y), 1e-30);
-  let reduce = ratio > 0.414213562373095;
-  let t = select(ratio, (ratio - 1.0) / (ratio + 1.0), reduce);
-  let z = t * t;
-  var angle = t * (1.0 + z * (-1.0 / 3.0 + z * (1.0 / 5.0 + z * (-1.0 / 7.0 + z * (1.0 / 9.0
-    + z * (-1.0 / 11.0 + z * (1.0 / 13.0 + z * (-1.0 / 15.0 + z * (1.0 / 17.0 + z * (-1.0 / 19.0))))))))));
-  if (reduce) { angle += 0.7853981633974483; }
-  if (a.y > a.x) { angle = 1.5707963267948966 - angle; }
-  if (x < 0.0) { angle = 3.141592653589793 - angle; }
-  return select(angle, -angle, y < 0.0);
-}
-fn weatherAtlasUV(direction: vec3f) -> vec2f {
-  let d = normalize(direction);
-  // Longitude is undefined at the poles; use the same meridian on CPU/GPU.
-  let u = select(0.5 + weatherAtan2(-d.z, -d.x) * 0.15915494309189535, 0.5, dot(d.xz, d.xz) < 1e-12);
-  return vec2f(u,
-    weatherAtan2(length(d.xz), d.y) * 0.3183098861837907);
-}
-fn weatherAtlasSample(atlas: texture_2d<f32>, direction: vec3f) -> vec4f {
-  let size = vec2i(textureDimensions(atlas, 0));
-  let p = weatherAtlasUV(direction) * vec2f(size) - 0.5;
-  let cell = vec2i(floor(p));
-  let f = fract(p);
-  let x0 = (cell.x % size.x + size.x) % size.x;
-  let x1 = (x0 + 1) % size.x;
-  let y0 = clamp(cell.y, 0, size.y - 1);
-  let y1 = clamp(cell.y + 1, 0, size.y - 1);
-  return mix(mix(textureLoad(atlas, vec2i(x0, y0), 0), textureLoad(atlas, vec2i(x1, y0), 0), f.x),
-    mix(textureLoad(atlas, vec2i(x0, y1), 0), textureLoad(atlas, vec2i(x1, y1), 0), f.x), f.y);
+fn deckSky(point: vec3f) -> vec3f {
+  let up = normalize(point);
+  let gas = U.uAirGas / max(max(U.uAirGas.x, U.uAirGas.y), max(U.uAirGas.z, 1e-12)) + vec3f(0.35);
+  return gas * (0.0141 * (U.uDeckFlux0 * smoothstep(-0.2, 0.0, dot(up, U.uCSun))
+    + U.uDeckFlux1 * smoothstep(-0.2, 0.0, dot(up, U.uDeckStar1)))) + vec3f(0.2387 * U.uDeckNight);
 }
 
 // ---- vertex patch
@@ -116,12 +135,12 @@ fn weatherSystem_vs(d_in: vec3f) -> f32 {
   d /= abs(d.x) + abs(d.y) + abs(d.z);
   var oct = d.xz;
   if (d.y < 0.0) { oct = (1.0 - abs(oct.yx)) * sign(oct.xy); }
-  return textureSampleLevel(uWeatherSystem, uWeatherSystemSampler, oct * 0.5 + 0.5, 0.0).r;
+  return textureSampleLevel(uCloudTex, sCloudTex, oct * 0.5 + 0.5, 0.0).r;
 }
 fn cloudVertexAmount(d: vec3f) -> f32 {
   if (U.uWeatherReady > 0.5) {
-    let amount = weatherAtlasSample(uWeatherSystem, d).r;
-    return select(amount, synopticCoverage(amount, select(0.12, 0.14, U.uLayerHigh > 0.5)), U.uLocalLayer > 0.5);
+    let amount = weatherAtlasSample(uCloudTex, d).r;
+    return select(amount, synopticCoverage(amount, ${COVERAGE_RAMP}), U.uLocalLayer > 0.5);
   }
   let fine = cloudVertexFbm(d);
   let base = smoothstep(U.uCov0, U.uCov1, fine);
@@ -132,34 +151,48 @@ fn cloudVertexAmount(d: vec3f) -> f32 {
 struct VOut {
   @builtin(position) position: vec4f,
   @location(0) vCDir: vec3f,
-  @location(1) vFogDepth: f32,
-  @location(2) vDeckSun: f32,
+  @location(1) vDeckSun: f32,
+  @location(2) vDeckLight: vec3f,
+  @location(3) vDeckSeen: vec3f,
+  @location(4) vDeckVeil: vec3f,
+  @location(5) vDeckStar0: vec3f,
+  @location(6) vDeckStar1: vec3f,
 }
 
 @vertex fn vs(@location(0) position: vec3f) -> VOut {
   var out: VOut;
   var transformed = vec3f(position);
   out.vCDir = normalize(position);
-  // Match applyCloudField's distant moon phase, independent of render resolution.
-  let remote = smoothstep(4.0, 15.0, length(object.modelViewMatrix[3].xyz) /
-    length((object.modelViewMatrix * vec4f(position, 0.0)).xyz));
-  let mu = dot(out.vCDir, U.uCSun);
-  out.vDeckSun = mix(1.0, 0.008 + 0.68 * sqrt(max(mu, 0.0)) * smoothstep(0.0, 0.16, mu), remote);
   let vertexCloud = cloudVertexAmount(out.vCDir);
   var altitudeShift = U.uCloudRelief * pow(vertexCloud, 1.15);
   if (U.uLocalLayer > 0.5) {
-    let layer = weatherAtlasSample(uSurfaceAtlas, out.vCDir);
-    let surface = (weatherAtlasSample(uSurfaceAtlas,
+    let layer = weatherAtlasSample(uSurfaceTex, out.vCDir);
+    let surface = (weatherAtlasSample(uSurfaceTex,
       U.uSurfaceSpin * out.vCDir).g * 2.0 - 1.0) * U.uSurfaceRange;
     let targetAltitude = select(max(250.0, surface + 350.0 + layer.a * 3850.0 + 1100.0),
       11200.0, U.uLayerHigh > 0.5);
     altitudeShift += targetAltitude - U.uDeckBaseAltitude;
   }
   transformed += out.vCDir * altitudeShift;
-  var mvPosition = vec4f(transformed, 1.0);
-  mvPosition = object.modelViewMatrix * mvPosition;
-  out.position = frame.projectionMatrix * mvPosition;
-  out.vFogDepth = -mvPosition.z;
+  let lit = deckLight(transformed);
+  out.vDeckSun = dot(out.vCDir, U.uCSun);
+  out.vDeckLight = lit.light;
+  if (U.uLocalLayer > 0.5) {
+    out.vDeckLight = deckSky(transformed);
+    out.vDeckStar0 = deckStar(transformed, U.uCSun, U.uDeckFlux0);
+    out.vDeckStar1 = deckStar(transformed, U.uDeckStar1, U.uDeckFlux1);
+  }
+  out.vDeckSeen = lit.seen;
+  out.vDeckVeil = lit.veil;
+  let seen = object.modelViewMatrix * vec4f(transformed, 1.0);
+  out.position = frame.projectionMatrix * seen;
+  // Far off the sea passes before whatever stands less than SEA_LIFT of its
+  // distance over it (ocean-wgsl.js). From a moon that is higher than any cloud.
+  let lift = ${2 * SEA_LIFT} * (length(seen.xyz) - 700.0);
+  if (U.uLocalLayer > 0.5 && lift > 0.0) {
+    let raised = frame.projectionMatrix * object.modelViewMatrix * vec4f(transformed + out.vCDir * lift, 1.0);
+    if (raised.w > 1.0) { out.position.z = raised.z / raised.w * out.position.w; }
+  }
   return out;
 }
 
@@ -177,13 +210,10 @@ fn weatherSystem(d_in: vec3f) -> f32 {
   d /= abs(d.x) + abs(d.y) + abs(d.z);
   var oct = d.xz;
   if (d.y < 0.0) { oct = (1.0 - abs(oct.yx)) * sign(oct.xy); }
-  return textureSample(uWeatherSystem, uWeatherSystemSampler, oct * 0.5 + 0.5).r;
+  return textureSample(uCloudTex, sCloudTex, oct * 0.5 + 0.5).r;
 }
 fn cloudAmount(d: vec3f) -> f32 {
-  if (U.uWeatherReady > 0.5) {
-    let amount = weatherAtlasSample(uWeatherSystem, d).r;
-    return select(amount, synopticCoverage(amount, select(0.12, 0.14, U.uLayerHigh > 0.5)), U.uLocalLayer > 0.5);
-  }
+  if (U.uWeatherReady > 0.5) { return weatherAtlasSample(uCloudTex, d).r; }
   let fine = cloudFbm(d);
   let base = smoothstep(
     U.uCov0 - 0.02 * U.uSurfaceView,
@@ -194,32 +224,78 @@ fn cloudAmount(d: vec3f) -> f32 {
 }
 
 @fragment fn fs(in: VOut) -> @location(0) vec4f {
-  var diffuseColor = vec4f(U.diffuse, U.opacity);
-  {
-    let nd = normalize(in.vCDir);
-    let a = cloudAmount(nd);
-    // Dense orbital cores must read as kilometres of suspended water,
-    // not translucent paint on the planet. A sub-linear response keeps
-    // broad opaque bodies while retaining soft procedural edges.
-    diffuseColor.a *= pow(a, mix(0.95, 0.72, U.uSurfaceView)) * U.uCamProx;
-    // volumetric look from one extra tap: density INCREASING toward
-    // the sun means we're in a cloud's shadowed core; decreasing
-    // means a sunlit edge. Thick cores also darken (their own bulk).
-    let aSun = cloudAmount(normalize(nd + U.uCSun * 0.05));
-    let self_ = clamp(1.0 - (aSun - a) * 1.9, 0.42, 1.18);
-    diffuseColor = vec4f(diffuseColor.rgb * (self_ * (1.0 - a * 0.3) * in.vDeckSun), diffuseColor.a);
+  let nd = normalize(in.vCDir);
+  let across = dpdx(nd);
+  let along = dpdy(nd);
+  let width = sqrt(length(across) * length(along)) * U.uShellBase;
+  if (U.uLocalLayer > 0.5) {
+    // The lower deck draws whole columns, the ice above them included.
+    if (U.uLayerHigh > 0.5) { discard; }
+    // The smaller a world looks, the more of its clouds share a pixel, and
+    // the fewer pixels there are to work out.
+    let count = i32(clamp(ceil(width * width / 9.0e6), 1.0, 8.0));
+    // As soft as the cloud pass, which shows several frames of a coarser grid.
+    let spread = 1.0 + 1.6 * f32(count - 1) / 7.0;
+    let second = dot(in.vDeckStar1, vec3f(1.0)) > dot(in.vDeckStar0, vec3f(1.0));
+    let star = select(U.uCSun, U.uDeckStar1, second);
+    let slant = max(dot(nd, normalize(U.uDeckEye - nd * U.uShellBase)), 0.1);
+    var light = vec3f(0.0);
+    var cover = 0.0;
+    var mu = 0.0;
+    for (var i = 0; i < count; i++) {
+      let spot = spread * (fract(0.5 + f32(i) * vec2f(0.7549, 0.5698)) - 0.5);
+      let at = normalize(nd + across * spot.x + along * spot.y) * U.uShellBase;
+      let weather = forecastAt(at);
+      let deck = deckAt(at, weather, 0.55 * width);
+      let share = deckHides(deck, slant);
+      // How a cloud lies to the light changes less from spot to spot, and costs
+      // more to find out.
+      if (i % 4 == 0) { mu = deckFacing(at, star, weather, deck, width); }
+      let relief = mu / max(0.1, deckOpen(dot(nd, star)));
+      let mu0 = select(mu, relief * deckOpen(dot(nd, U.uCSun)), second);
+      let mu1 = select(relief * deckOpen(dot(nd, U.uDeckStar1)), mu, second);
+      light += share * (in.vDeckStar0 * (mu0 * deckAlbedo(deck.tau, mu0)) + in.vDeckStar1 * (mu1 * deckAlbedo(deck.tau, mu1))
+        + in.vDeckLight * deckAlbedo(deck.tau, 0.6));
+      cover += share;
+    }
+    light /= max(cover, 0.0001);
+    cover /= f32(count);
+    return vec4f(U.diffuse * light * in.vDeckSeen + in.vDeckVeil, cover * min(1.0, U.opacity / 0.88) * U.uCamProx);
   }
-  var indirectDiffuse = vec3f(0.0);
-  indirectDiffuse += vec3f(1.0);
-  indirectDiffuse *= diffuseColor.rgb;
-  let outgoingLight = indirectDiffuse;
-  var fragColor = vec4f(outgoingLight, diffuseColor.a);
-  if (U.fog > 0.5) {
-    fragColor = vec4f(applyFog(fragColor.rgb, in.vFogDepth), fragColor.a);
+  let fine = deckResolved(nd);
+  var a = cloudAmount(nd);
+  var rise = 0.0;
+  if (U.uWeatherReady > 0.5) {
+    let sunward = normalize(nd + U.uCSun * (3.0e4 / U.uAirShape.x));
+    let here = deckGrain(nd);
+    let ahead = deckGrain(sunward);
+    let cover = cloudAmount(normalize(nd + here.xyz * fine));
+    let body = here.w + cover - 1.0;
+    a = mix(cover, deckCover(body, cover), fine);
+    rise = (ahead.w + cloudAmount(normalize(sunward + ahead.xyz * fine)) - 1.0 - body) * fine;
+  } else {
+    rise = (cloudAmount(normalize(nd + U.uCSun * 0.05)) - a) * 2.0;
   }
-  return fragColor;
+  // Dense orbital cores must read as kilometres of suspended water,
+  // not translucent paint on the planet. A sub-linear response keeps
+  // broad opaque bodies while retaining soft procedural edges.
+  let alpha = U.opacity * pow(a, mix(0.95, 0.72, U.uSurfaceView)) * U.uCamProx;
+  let lit = in.vDeckLight * deckRelief(rise, in.vDeckSun);
+  return vec4f(U.diffuse * lit * in.vDeckSeen + in.vDeckVeil, alpha);
 }
 `;
+
+// One GPU copy with the cloud pass, its mip chain included: three would build
+// the smaller levels of a 3D image as if it were a stack of 2D layers.
+const volumes = new WeakMap();
+function volumeNoise(renderer, texture) {
+  if (!volumes.has(texture)) {
+    const { wrapS, wrapT, wrapR, minFilter, magFilter, anisotropy } = texture;
+    volumes.set(texture, { isCloudVolume: true, texture: resolveGpuTexture(renderer, renderer.backend.device, texture, '3d'),
+      wrapS, wrapT, wrapR, minFilter, magFilter, anisotropy });
+  }
+  return { value: volumes.get(texture) };
+}
 
 const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
 
@@ -244,6 +320,8 @@ export const portCloudField = worldMaterialPort(function (material) {
       { binding: 1, uniform: 'uCloudNoise', sampler: { binding: 2 } },
       { binding: 3, uniform: 'uWeatherSystem', texelData: atlas, sampler: { binding: 4 } },
       { binding: 5, uniform: 'uSurfaceAtlas', texelData: atlas },
+      { binding: 6, uniform: 'uNoise', kind: '3d', sampler: { binding: 7 } },
+      { binding: 8, uniform: 'uDetailNoise', kind: '3d', sampler: { binding: 9 } },
     ],
     phase: 'transparent',
     castShadow: false,
@@ -262,11 +340,19 @@ export const portCloudField = worldMaterialPort(function (material) {
     onCompile(mat, renderer) {
       // dfgLUT is in three's basic uniform set but the program never reads it.
       const { dfgLUT, ...uniforms } = runOnBeforeCompile(mat, renderer).uniforms;
+      const lowsA = new THREE.Matrix4(), lowsB = new THREE.Matrix4();
       mat.userData.wgslWorld.uniforms = {
         ...uniforms,
+        ...FORECAST_CONSTANTS,
+        uLowsA: { get value() {
+          setLows(lowsA, lowsB, uniforms.uSurfaceAtlas.value?.userData.weatherAtlas?.lows);
+          return lowsA;
+        } },
+        uLowsB: { value: lowsB },
+        uNoise: volumeNoise(renderer, liteCloudNoiseTexture()),
+        uDetailNoise: volumeNoise(renderer, thermalNoise()),
         diffuse: { get value() { return mat.color; } },
         opacity: { get value() { return mat.opacity; } },
-        fog: { get value() { return mat.fog ? 1 : 0; } },
       };
     },
   };
