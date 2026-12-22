@@ -27,12 +27,35 @@ const plate = (x, y, key) => {
   }
   return Math.sqrt(second) - Math.sqrt(first);
 };
-// Light from the seams: thin, some of them closed, blurred where they are too fine to see.
-const seams = (x, y, key, f, see) => {
-  const lod = admit(f * 4, see); if (!lod) return 0.05;
-  const bx = x + 0.35 * grain(x * 1.7, y * 1.7, key + 3), by = y + 0.35 * grain(x * 1.7, y * 1.7, key + 4), heat = smooth(-0.35, 0.5, grain(x * 0.6, y * 0.6, key + 5)),
-    g = plate(bx, by, key), small = plate(bx * 3.1, by * 3.1, key + 1);
-  return mix(0.05, clamp(heat * (1 - smooth(0.02, 0.10, g)) + 0.55 * heat * heat * (1 - smooth(0.02, 0.09, small)) + 0.03), lod);
+// The same between bodies in space, which the ground cuts to plates; and in
+// _plate the number of the one that p lies on.
+let _plate = 0;
+const plates = (x, y, z, key) => {
+  const i0 = Math.floor(x), j0 = Math.floor(y), k0 = Math.floor(z), u = x - i0, v = y - j0, w = z - k0; let first = 9, second = 9;
+  for (let k = -1; k <= 1; k++) {
+    const dz = k < 0 ? w + 0.1 : k > 0 ? 1.1 - w : 0; if (dz * dz > second) continue; const i1 = i0 + 1619 * (k0 + k), j1 = j0 - 971 * (k0 + k);
+    for (let j = -1; j <= 1; j++) {
+      const dy = j < 0 ? v + 0.1 : j > 0 ? 1.1 - v : 0, dd = dz * dz + dy * dy; if (dd > second) continue;
+      for (let i = -1; i <= 1; i++) {
+        const dx = i < 0 ? u + 0.1 : i > 0 ? 1.1 - u : 0; if (dd + dx * dx > second) continue;
+        const n = hash3(i1 + i, j1 + j, key), a = i + 0.15 + 0.7 * unit(n) - u, b = j + 0.15 + 0.7 * unit(n, 10) - v, c = k + 0.15 + 0.7 * unit(n, 20) - w, d = a * a + b * b + c * c;
+        if (d < first) { second = first; first = d; _plate = n; } else if (d < second) second = d;
+      }
+    }
+  }
+  return Math.sqrt(second) - Math.sqrt(first);
+};
+// Light from the seams of a crust on moving lava: plates in plates, down to
+// those of a few metres; blurred where they are too fine to see.
+const seams = (u, v, key, f, finest, see) => {
+  const heat = smooth(-0.35, 0.5, grain(u * f * 0.6, v * f * 0.6, key + 5)), wide = mix(0.014, 0.06, heat); let bright = 0.03 + 0.09 * heat * heat, open = 0;
+  for (let k = 0; f < finest; f *= 5.3, k++) {
+    const seen = admit(f * 5, see); if (!seen) break;
+    const x = u * f, y = v * f, torn = Math.max(k ? smooth(-0.05, 0.4, grain(x * 0.23, y * 0.23, key + 20 + k) + 0.5 * heat - 0.25) : 1, open); if (torn <= 0) continue;
+    const c = plate(x + 0.3 * grain(x * 1.7, y * 1.7, key + 30 + k), y + 0.3 * grain(x * 1.7, y * 1.7, key + 40 + k), key + k), gone = 1 - smooth(0.35 * wide, 2 * wide, c);
+    open = Math.max(0.94 * open, torn * gone); bright = Math.max(bright * (1 - 0.86 * seen * torn * smooth(1.2 * wide, 3 * wide, c)), seen * torn * gone * mix(0.5, 1, heat) * (1 - 0.07 * k));
+  }
+  return bright;
 };
 
 // Height of a shield against distance from its middle, both from 0 to 1.
@@ -51,25 +74,26 @@ export class Lava {
       cones: 0.5, cracks: 0.35,                   // how common they are near the vents
       blocky: 0.5,                                // share of tongues with a rubble crust, the rest is ropy
       swell: 1,                                   // long undulation of the plains
+      melt: 0.3 * activity,                       // share of the globe under seas of melt
       craters: 0.04, finest: 300,                 // impacts since the last resurfacing, and the least that air lets through, metres
       ...options,
     };
     this.R = R; this.activity = activity; const rng = makeRng(seed + ':lava:1'), salt = Math.floor(rng() * 0x7fffffff);
     this.nA = new TerrainSimplex(makeRng(seed + ':lava:A')); this.nB = new TerrainSimplex(makeRng(seed + ':lava:B'));
-    this.swellHeight = 1100 * Math.sqrt(R / 1e6) * o.swell; this.shields = this.layShields(rng, salt);
+    this.swellHeight = 1100 * Math.sqrt(R / 1e6) * o.swell; this.shields = this.layShields(rng, salt); this.level = this.levelFor(o.melt);
     this.scars = o.craters > 0 ?
-      createCraters({ seed: seed + ':lava', R, gravity, density: o.craters, finest: o.finest, basins: 0, mare: 0, swell: 0, hills: 0, heroes: 0, rayed: 0.1 }) : null;
+      createCraters({ seed: seed + ':lava', R, gravity, keen: o.keen ?? 1, density: o.craters, finest: o.finest, basins: 0, mare: 0, swell: 0, hills: 0, heroes: 0, rayed: 0.1 }) : null;
     this.pile = new Pile(this.scars ? this.scars.sum.length : 18, PILE); if (this.scars) this.scars.under = this.pile.top;
     this.glow = new Float64Array(PILE); this.crust = new Float64Array(PILE); this.rubble = new Float64Array(PILE); this.over = new Float64Array(PILE);
     this.sealed = new Float64Array(this.pile.top.length);
     this.near = new Nearby({ n: 16, count: this.shields.length / SHIELD,
       touches: (i, c, far) => { const a = this.shields, w = i * SHIELD; return Math.hypot(a[w] - c.x, a[w + 1] - c.y, a[w + 2] - c.z) < 1.35 * a[w + WIDE] + far; } });
-    const bed = (n, per, k, make) => new Bed({ n, per, stride: STRIDE, most: 30, salt: salt + 7919 * k,
+    const bed = (n, per, k, make) => new Bed({ n, per, stride: STRIDE, most: 54, salt: salt + 7919 * k,
       make: (a, w, p, h, h2, h3) => make.call(this, a, w, p, h, h2, h3, Math.PI / 2 / n), touches: (a, w, c, far) => passes(a, w, c.x, c.y, c.z, far) }),
       across = (size) => Math.max(5, Math.round(Math.PI / 2 * R / size));
     // each with the coarsest view in which its largest members show
     this.beds = []; const add = (size, per, k, make, widest) => { const b = bed(across(size), per, k, make); b.least = 1 / (widest ? widest / R : 0.27 * b.cell); this.beds.push(b); };
-    if (o.flows > 0) for (let k = 0, size = 230000; size > 200; k++, size /= 3) add(size, 3, k, this.tongue);
+    if (o.flows > 0) for (let k = 0, size = 230000; size > 200; k++, size /= 3) add(size, size > 6000 ? 6 : 3, k, this.tongue);
     if (o.cracks > 0) for (const size of [60000, 17000]) add(size, 2, size, this.crack, 56);
     if (o.cones > 0) for (const size of [16000, 5000]) add(size, 2, size, this.cone, 790);
     this.at = {}; this.mark = {}; this.slope = new Float64Array(3);
@@ -95,6 +119,53 @@ export class Lava {
   }
 
   swellAt(x, y, z) { return this.swellHeight * (0.8 * this.nA.noise(x * 1.6, y * 1.6, z * 1.6) + 0.3 * this.nA.noise(x * 4.3, y * 4.3 + 7, z * 4.3)); }
+
+  // Country with ragged borders: `least` and `most` bound the noise it lies between.
+  countryAt(x, y, z, see, shift, least, most) {
+    let n = this.nA.noise(x * 2.7 + shift, y * 2.7, z * 2.7);
+    for (let f = 9, k = 0.42; k > 0.05; f *= 2.9, k *= 0.68) { const seen = admit(f, see); if (!seen) break; n += k * seen * this.nB.noise(x * f, y * f + 2 * shift, z * f); }
+    return smooth(least, most, n);
+  }
+
+  // Hills and hollows of the plains, which make the shores ragged.
+  hillsAt(x, y, z, see) {
+    let h = 0;
+    for (let f = 11, k = 0.15; k > 0.01; f *= 2.7, k *= 0.52) { const seen = admit(f, see); if (!seen) break; h += k * seen * this.nB.noise(x * f, y * f - 3, z * f); }
+    return h * this.swellHeight;
+  }
+
+  // The level that puts a given share of the globe under melt.
+  levelFor(share) {
+    if (!(share > 0)) return -1e9; const all = new Float64Array(2400), a = this.shields;
+    for (let i = 0; i < all.length; i++) {
+      const y = 1 - 2 * (i + 0.5) / all.length, r = Math.sqrt(1 - y * y), t = i * 2.399963, x = Math.cos(t) * r, z = Math.sin(t) * r; let h = this.swellAt(x, y, z);
+      for (let w = 0; w < a.length; w += SHIELD) h += a[w + TALL] * flank(Math.hypot(a[w] - x, a[w + 1] - y, a[w + 2] - z) / a[w + WIDE]);
+      all[i] = h;
+    }
+    return all.sort()[Math.floor(share * all.length)];
+  }
+
+  // The crust of a sea of melt: plates, and some of them broken into smaller
+  // ones, with light in the gaps between. The gaps are wide where melt wells
+  // up; along the shore the crust is thick and dark. No two are of an age.
+  crustAt(x, y, z, see, depth) {
+    const well = smooth(0.05, 0.75, this.nB.noise(x * 4.1 + 2, y * 4.1, z * 4.1) + 0.35 * this.nA.noise(x * 13, y * 13 + 5, z * 13)) * smooth(10, 220, depth); let bright = 0.02 + 0.10 * well * well, gap = 0, open = 0, aged = 0.16, heap = 0;
+    for (let size = 52000, k = 0; size > 6; size /= 5.7, k++) {
+      const f = this.R / size, seen = admit(f * 5, see); if (!seen) break;
+      const stir = this.nB.noise(x * f * 0.23 + 3 * k, y * f * 0.23, z * f * 0.23); aged += 0.28 * seen * stir;
+      const torn = Math.max(k ? smooth(0.05, 0.6, stir + 0.45 * well) : 1, smooth(0.03, 0.35, open)), stands = size < 2000 && size > 40; if (torn <= 0 && !stands) continue;
+      const slow = this.nA.noise(x * f * 1.9, y * f * 1.9, z * f * 1.9 + k), fast = this.nB.noise(x * f * 5.3, y * f * 5.3, z * f * 5.3 - k), bend = 0.20 * slow + 0.10 * fast, c = plates(x * f + bend, y * f - bend, z * f + 0.7 * bend, 31 + k),
+        // pinched and gaping by turns along its way, and frozen over here and there
+        pinch = 0.8 * slow + fast, wide = mix(0.012, 0.055, well) * (0.4 + 1.15 * smooth(-0.5, 0.75, pinch)), gone = 1 - smooth(0.35 * wide, 2 * wide, c), line = seen * torn * gone * mix(0.55, 1, well) * mix(0.2, 1, smooth(-0.85, -0.45, pinch)) * (1 - 0.07 * k);
+      // plates pushed together over a shut seam stand up in a ridge
+      if (stands) heap += admit(f * 16, see) * 0.13 * Math.sqrt(size) * (1 - smooth(0, size > 1000 ? 0.03 : 0.08, c)) * (1 - smooth(-0.35, 0.30, pinch)) * (1 - torn * gone);
+      if (torn <= 0) continue;
+      // what shone as one gap from afar is full of rafts of new crust
+      open = Math.max(0.94 * open, torn * gone); bright = Math.max(bright * (1 - 0.86 * seen * torn * smooth(1.2 * wide, 3 * wide, c)), line); gap = Math.max(gap, line * Math.min(1, size / 40000 + 0.15));
+      aged = mix(aged, unit(_plate, 4) ** 1.7, 0.62 * seen * torn);
+    }
+    this.gap = gap; this.raised = heap; this.aged = aged * (1 - smooth(0.08, 0.3, bright)); return bright;
+  }
 
   // The slope of the country at p, rise over run, as a tangent vector.
   slopeAt(p) {
@@ -137,19 +208,22 @@ export class Lava {
   }
 
   tongue(a, w, p, h, h2, h3, cell) {
-    const o = this.options, small = 1 - smooth(1500, 9000, cell * this.R), field = small > 0 ? this.nB.noise(p.x * 0.09 / cell, p.y * 0.09 / cell, p.z * 0.09 / cell) : 0;
-    if (unit(h, 18) >= o.flows * mix(1, clamp(0.55 + 1.3 * field, 0.12, 1.25), small)) return 0;
-    // broad lobes on level ground, narrow streams on steep slopes
-    const m = hash3(h2, h3, 71), steep = this.downhill(a, w, p, (unit(h2, 10) - 0.5) * 1.1),
-      slim = Math.min(0.42, mix(0.34, 0.08, smooth(0.002, 0.04, steep)) * (0.6 + 0.8 * unit(m)) * (1 + 1.4 * small)), bend = (unit(m, 10) - 0.5) * 0.7;
+    const o = this.options, small = 1 - smooth(1500, 9000, cell * this.R), size = mix(0.2, 0.09, small) / cell, field = this.nB.noise(p.x * size, p.y * size, p.z * size);
+    // one vent feeds many: they lie together in fields, of much the same age
+    if (unit(h, 18) >= o.flows * clamp(0.55 + 1.3 * field, 0.12, 1.25)) return 0;
+    // broad lobes on level ground, narrow streams on steep slopes; the great ones need a volcano behind them
+    const m = hash3(h2, h3, 71), steep = this.downhill(a, w, p, (unit(h2, 10) - 0.5) * 1.1); if (cell * this.R > 40000 && steep < 0.006) return 0; const
+      slim = Math.min(0.42, mix(0.19, 0.055, smooth(0.002, 0.04, steep)) * (0.6 + 0.9 * unit(m)) * (1 + 1.1 * small)), bend = (unit(m, 10) - 0.5) * 1.1;
     // how far its farthest point lies from its middle, in lengths
     const b = Math.abs(bend), front = 1 - 1.6 * slim, span = Math.max(Math.hypot(front, b * front * front) + 1.95 * slim, Math.hypot(1, b + 1.3 * slim));
     const long = Math.min(cell * (0.42 + 0.24 * unit(h2)), REACH * cell / span, Math.max(0.08 * cell, 0.92 * this.summitAt(p))), half = long * slim, born = unit(h3),
       lively = this.livelyAt(p.x, p.y, p.z), hot = o.hot * lively * mix(1, 2.5 * smooth(0.4, 0.8, field), small);
     a[w] = p.x; a[w + 1] = p.y; a[w + 2] = p.z; a[w + LONG] = long; a[w + HALF] = half; a[w + BEND] = bend / long; a[w + KEY] = m >>> 1;
-    a[w + AGE] = mix(0.4 + 0.6 * born, 0.004 + 0.99 * born * born * born, smooth(0, 2.2, lively)); a[w + RANK] = this.pile.rankOf(half) + 1; a[w + EDGE] = half * 2.1;
+    a[w + AGE] = mix(mix(0.5 + 0.5 * born, 0.004 + 0.99 * born * born * born, smooth(0, 2.2, lively)), 0.02 + 0.34 * born, 0.85 * smooth(0.1, 0.4, field));
+    // a single great flow is lost among its neighbours, away from the volcanoes
+    a[w + AGE] = mix(0.6 + 0.4 * born, a[w + AGE], Math.max(1 - smooth(4000, 14000, cell * this.R), smooth(0.004, 0.012, steep))); a[w + RANK] = this.pile.rankOf(half) + 1; a[w + EDGE] = half * 2.1;
     a[w + KIND] = TONGUE; a[w + THICK] = 1.15 * Math.pow(half * this.R, 0.41) * (0.7 + 0.6 * unit(m, 20)); a[w + ROUGH] = unit(h2, 20) < o.blocky ? 1 : 0;
-    a[w + HEAT] = born < hot ? smooth(1, 0.2, born / hot) : 0;
+    a[w + HEAT] = born < hot && a[w + AGE] < 0.25 ? smooth(1, 0.2, born / hot) : 0;
     return Math.min(REACH * cell, long * span);
   }
 
@@ -212,9 +286,9 @@ export class Lava {
     }
     let glow = 0;
     if (hot) {
-      const f = Math.max(0.22 / fold, R / 240), bright = seams(u * f, v * f, key + 7, f, see), lip = 1 - smooth(0, 1.2, x), crusted = smooth(40, 500, Math.min(660, half * R * 0.3));
+      const bright = seams(u, v, key + 7, Math.max(0.22 / fold, R / 520), R / 5, see), lip = 1 - smooth(0, 1.2, x), crusted = smooth(40, 500, Math.min(660, half * R * 0.3));
       const river = from * (1 - smooth(0.12, 0.26, open)) * smooth(-0.12, 0.12, 0.25 - 0.8 * s + 0.55 * grain(run * 2.3, q * 1.7, key + 10));
-      glow = a[w + HEAT] * clamp(0.5 * bright + river * mix(0.35 + 0.5 * bright, 0.08 + 1.1 * bright, crusted) + 0.5 * lip * bright);
+      glow = a[w + HEAT] * clamp(0.5 * bright + river * mix(0.35 + 0.5 * bright, 0.02 + 1.2 * bright, crusted) + 0.5 * lip * bright);
     }
     this.put(a, w, rise * seen, thick * h * seen, smooth(0, 0.25, x) * from * seen, glow * from * seen, a[w + ROUGH]);
     if (rise * seen >= 1) for (let k = a[w + RANK]; k < this.sealed.length && this.sealed[k] > a[w + AGE]; k++) this.sealed[k] = a[w + AGE];
@@ -295,14 +369,22 @@ export class Lava {
       top[top.length - 1] += stones * mix(0.3, 1.1, rough * r) *
         (this.nA.noise(x * f, y * f, z * f) + 0.5 * admit(f * 2.7, see) * this.nB.noise(x * f * 2.7, y * f * 2.7, z * f * 2.7));
     }
-    let h = base, fresh = 0;
+    // the youngest plains are the darkest, and there are plains of every age
+    if (out) age = Math.min(age, 1 - 0.85 * this.countryAt(x, y, z, see, 9, 0.02, 0.62));
+    base += this.hillsAt(x, y, z, see); let h = base, fresh = 0;
     if (this.scars) {
       h += this.scars.sample(x, y, z, see, this.mark, 0.9 + 0.03 * this.livelyAt(x, y, z)); fresh = this.mark.fresh;
     } else for (let k = 0; k < top.length; k++) h += top[k];
+    let sea = 0, bright = 0, lit = 0, aged = 0;
+    if (h < this.level && floor < 0.5) {
+      const depth = this.level - h; sea = smooth(0, 9, depth); lit = smooth(4, 16, depth); bright = this.crustAt(x, y, z, see, depth); aged = this.aged;
+      h = this.level + sea * (3 * this.nA.noise(x * R / 900, y * R / 900, z * R / 900) * admit(R / 900, see) + this.raised - 5 * this.gap);
+    }
     if (out) {
-      if (floor > 0) { if (lake > 0 && floor > 0.02) glow = mix(glow, lake * seams(pu / 190, pv / 190, 5, R / 190, see), floor); else glow *= 1 - floor; rough = mix(rough, 0, floor); }
-      // what the vents breathed out settles on cold ground
-      out.glow = clamp(glow * (1 - fresh)); out.age = clamp(mix(age, 1, fresh)); out.rough = rough; out.sulfur = clamp(fume * (1 - 0.6 * floor)) * mix(0.35, 1, age);
+      if (floor > 0) { if (lake > 0 && floor > 0.02) glow = mix(glow, lake * seams(pu / R, pv / R, 5, R / 700, R / 5, see), floor); else glow *= 1 - floor; rough = mix(rough, 0, floor); }
+      // what the vents breathed out settles on cold ground, and frost of it here and there on old plains
+      if (age > 0.5) fume = Math.max(fume, 0.36 * this.countryAt(x, y, z, see, 3, 0.12, 0.88));
+      out.glow = clamp(mix(glow * (1 - fresh) * (1 - sea), bright, lit)); out.age = clamp(mix(mix(age, 1, fresh), aged, sea)); out.rough = mix(rough, 0.2, sea); out.sulfur = clamp(fume * (1 - 0.6 * floor)) * mix(0.35, 1, age) * (1 - sea);
     }
     return h;
   }

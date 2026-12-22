@@ -53,6 +53,7 @@ const COMPOSITIONS = {
   'mineral-violet': { absorption: [0.042, 0.19, 0.026], scatter: [0.046, 0.013, 0.082], life: 0.1 },
   'copper-brine': { absorption: [0.025, 0.070, 0.22], scatter: [0.078, 0.034, 0.009], life: 0.04 },
   'bioluminescent': { absorption: [0.18, 0.034, 0.021], scatter: [0.005, 0.042, 0.074], life: 1 },
+  'sulphur-brine': { absorption: [0.052, 0.036, 0.13], scatter: [0.050, 0.048, 0.021], life: 0.04 },
 };
 
 // Sea-state archetypes give ocean worlds genuinely distinct surface dynamics,
@@ -241,7 +242,7 @@ export function createOceanClimate(seed, {
   const choice = rng();
   const composition = type === 'lush'
     ? (choice < 0.18 ? 'jade-shelf' : 'temperate-blue')
-    : type === 'toxic' ? (choice < 0.5 ? 'copper-brine' : 'mineral-violet')
+    : type === 'toxic' ? (choice < 0.5 ? 'copper-brine' : 'sulphur-brine')
     : Object.keys(COMPOSITIONS)[Math.min(4, Math.floor(choice * 5))];
   const optics = COMPOSITIONS[composition];
   const giant = oceanClass === 'tidal-giant' || (type === 'ocean' && rng() < 0.09);
@@ -364,6 +365,14 @@ const OCEAN_VISUAL_PALETTES = {
     sysDeep: [86, 54, 22],
     sysMid: [138, 94, 38],
     sysShallow: [192, 148, 72],
+    biolumGlow: null,
+  },
+  'sulphur-brine': {
+    seaHex: ['#1f1f12', '#3d3c22', '#6b6740', '#a69d6c'],
+    liquidHex: '#5e5a35',
+    sysDeep: [58, 57, 34],
+    sysMid: [106, 102, 64],
+    sysShallow: [170, 161, 110],
     biolumGlow: null,
   },
   'mineral-violet': {
