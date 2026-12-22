@@ -1,7 +1,10 @@
-import { createRockProducer } from './rock-stream.js';
+import { createRockProducer, createWallProducer, rockPlanet } from './rock-stream.js';
 
-let produce;
+let stones, walls;
 self.onmessage = ({ data }) => {
-  if (data.terrain) produce = createRockProducer(data);
-  else self.postMessage(produce(data));
+  if (data.terrain) {
+    const planet = rockPlanet(data);
+    stones = createRockProducer(data, planet);
+    walls = createWallProducer(data, planet);
+  } else self.postMessage({ stones: stones(data.stones), walls: walls(data.walls) });
 };

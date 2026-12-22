@@ -155,7 +155,7 @@ try {
     // even when close. Terrain occlusion and exact silhouettes require images.
     const width = innerWidth, height = innerHeight, mask = new Uint8Array(width * height);
     const view = new Matrix4(), instance = new Matrix4(), modelView = new Matrix4();
-    const largeRoles = new Set(['outcrop', 'cliff', 'ledge', 'boulder']);
+    const largeRoles = new Set(['outcrop', 'ledge', 'boulder']);
     const coverage = () => {
       if (rocks.planet !== p || !rocks.count || !p.group.visible) return { largePixels: 0, largeInView: 0 };
       mask.fill(0);

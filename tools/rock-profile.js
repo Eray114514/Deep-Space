@@ -16,9 +16,9 @@ const root = new URL('../assets/fab/rock/', import.meta.url);
 // the scanned specimens. Use each scan once under its actual export role.
 const groups = {
   sandstone: ['canyon_sandstone_boulder', 'sandstone_boulder_a', 'sandstone_boulder_b',
-    'sandstone_boulder_c', 'desert_ledge', 'quarry_shelf', 'sandstone_butte', 'quarry_wall', 'sandstone_cliff'],
+    'sandstone_boulder_c', 'desert_ledge', 'quarry_shelf', 'sandstone_butte', 'quarry_wall'],
   basalt: ['dolerite_rock_a', 'dolerite_rock_b', 'porous_lava_rock', 'icelandic_boulder',
-    'tundra_boulder', 'volcanic_rock_ledge', 'volcanic_slab', 'coastal_crag', 'coastal_cliff'],
+    'tundra_boulder', 'volcanic_rock_ledge', 'volcanic_slab', 'coastal_crag'],
 };
 const resolution = 192, views = 6;
 const mean = values => values.reduce((a, b) => a + b, 0) / values.length;

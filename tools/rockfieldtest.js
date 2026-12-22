@@ -26,11 +26,7 @@ function field() {
   const rocks = new RockField();
   rocks.planet = planet;
   const block = standIn('block', 'boulder', 1), slab = standIn('slab', 'stone', 0.25), pebbles = standIn('pebbles', 'scatter', 0.1);
-  const cliff = standIn('cliff', 'cliff', 33);
-  cliff.about.size = [23, 33, 37];
-  cliff.footprint = 18.5;
-  cliff.longest = 37;
-  rocks.roles = { cliff: [cliff], stone: [slab], woodStone: [slab], shoreStone: [slab], boulder: [block], shore: [block], ledge: [], outcrop: [block],
+  rocks.roles = { stone: [slab], woodStone: [slab], shoreStone: [slab], boulder: [block], shore: [block], ledge: [], outcrop: [block],
     snow: [block], cobble: [slab], pebbles: [pebbles], rubble: [pebbles] };
   return rocks;
 }
@@ -154,10 +150,11 @@ for (const [index, tier] of a.tiers.entries()) {
     const first = a.build(tier, cell), again = remote.cells.get(cell.key);
     assert.equal(first.length, again.length, 'a cell holds the same rocks every time it is built');
     first.forEach((rock, i) => {
-      assert.ok(rock.root.distanceTo(again[i].root) < 1e-6 && rock.scale === again[i].scale, 'the same rock in the same place');
+      assert.ok(rock.root.distanceTo(again[i].root) < 1e-4 && rock.scale === again[i].scale, 'the same rock in the same place'); // to a tenth of a millimetre
       assert.equal(byId.get(rock.asset.id), again[i].asset);
-      assert.deepEqual(rock.quaternion.toArray(), again[i].quaternion.toArray());
-      assert.deepEqual(rock.inverse.toArray(), again[i].inverse.toArray());
+      // it came through the worker in single precision
+      const same = (x, y) => x.every((v, q) => Math.abs(v - y[q]) <= 1e-6 * Math.max(1, Math.abs(v)));
+      assert.ok(same(rock.quaternion.toArray(), again[i].quaternion.toArray()) && same(rock.inverse.toArray(), again[i].inverse.toArray()), 'turned the same way');
       assert.equal(rock.shade, again[i].shade);
       assert.ok(Number.isFinite(rock.root.x + rock.root.y + rock.root.z) && rock.scale > 0);
       assert.ok(rock.scale >= 0.14 && rock.scale <= 3.2, 'no scan is stretched out of recognition');
@@ -180,38 +177,15 @@ assert.ok(loose > 0, 'and small loose stones among them');
   assert.ok(boulders.radius > stones.radius * 2);
   let large = 0;
   for (const cell of discover(up, planet, stones.cell, 900).slice(0, 700)) {
-    const all = a.build({ ...stones, most: 0 }, cell).map(r => r.root.toArray().join());
+    const spot = r => r.root.toArray().map(v => v.toFixed(3)).join(); // to the millimetre
+    const all = a.build({ ...stones, most: 0 }, cell).map(spot);
     const near = a.build(stones, cell), wide = a.build(boulders, cell);
-    assert.deepEqual([...near, ...wide].map(r => r.root.toArray().join()).sort(), all.sort());
+    assert.deepEqual([...near, ...wide].map(spot).sort(), all.sort());
     for (const rock of wide) assert.ok(rock.reach > boulders.least && !rock.asset.flat);
     large += wide.length;
   }
   assert.ok(large > 0, 'some rocks near home are boulders');
 }
-
-// An alpine flank outside the authored chart. Trimming the source mesh
-// or losing its base below the hillside must never shift the worker copy.
-const slope = new THREE.Vector3(.64797653, -.27922520, .70863227).normalize();
-const tier = a.tiers[1];
-const cliffCells = discover(slope, planet, tier.cell, 2300);
-const remote = produce([[], cliffCells, []])[1];
-let cliffs = 0;
-for (let i = 0; i < cliffCells.length; i++) {
-  const local = a.build(tier, cliffCells[i]);
-  assert.equal(local.length, remote[i].rocks.length);
-  for (const [j, rock] of local.entries()) {
-    if (rock.asset.role !== 'cliff') continue;
-    const copy = remote[i].rocks[j];
-    assert.equal(copy.id, rock.asset.id);
-    assert.deepEqual(copy.root, rock.root.toArray());
-    assert.deepEqual(copy.quaternion, rock.quaternion.toArray());
-    const burial = rock.ground - rock.root.length();
-    assert.ok(burial > 0 && burial < rock.asset.about.size[1] * rock.tall);
-    assert.ok(rock.up.dot(new THREE.Vector3(0, 1, 0).applyQuaternion(rock.quaternion)) > .99999);
-    cliffs++;
-  }
-}
-assert.ok(cliffs > 0, 'exercise the cliff mesh on a real slope');
 
 // A pad added after dispatch must still clear its footprint, even when
 // the worker had already generated a parent boulder and its debris.
@@ -250,7 +224,7 @@ for (const tier of flight.tiers) {
   assert.ok(tier.wanted.size > normal.length);
 }
 let batch;
-flight.worker = { postMessage(jobs) { batch = jobs; }, terminate() {} };
+flight.worker = { postMessage(jobs) { batch = jobs.stones; }, terminate() {} };
 flight.dispatch(106);
 flight.trackMotion(up, 1120);
 assert.equal(flight.drift.length(), 0, 'a teleport is not motion');
@@ -300,12 +274,11 @@ for (const flat of [true, false]) {
     return 100 + offset;
   } };
   stream.planet = { group: new THREE.Group(), lod };
-  stream.tint = new Map([[asset, new THREE.Color()]]);
   stream.pendingScans = 1;
   stream.publishRock(asset);
   const boulder = { asset, root: new THREE.Vector3(0, 100, 0), up: new THREE.Vector3(0, 1, 0),
     quaternion: new THREE.Quaternion(), turn: 7, lift: null, reach: 2, footprint: 1, ground: 100,
-    scale: 1, tall: 1, shade: 1 };
+    scale: 1, tall: 1, shade: 1, tint: new THREE.Color(), soil: 0, cover: 0, bed: 1 };
   stream.tiers[0].cells.set(1, [boulder]);
   function draw(distance, level) {
     stream.assign(new THREE.Vector3(distance, 100, 0), 0);
@@ -336,6 +309,8 @@ for (const flat of [true, false]) {
   // Approached from out of sight, a rock is its full size from the first
   // frame that draws it. Only the share of its pixels changes.
   let shares = 0;
+  const cell = stream.tiers[0].cells.get(1);
+  cell.since = asset.since = -1e6;
   for (const fades of [true, false]) {
     asset.fades = fades;
     let before = 0;
@@ -354,6 +329,12 @@ for (const flat of [true, false]) {
     assert.equal(before, 1);
   }
   assert.ok(shares > 5, 'the dither covers a stretch of the approach');
+  // One whose scan only arrives when it is already in sight does the same, by the clock.
+  asset.fades = true;
+  asset.since = performance.now() - 350;
+  stream.assign(new THREE.Vector3(60, 100, 0), 0);
+  const late = stream.meshes.find(m => m.count).instanceMatrix.array;
+  assert.ok(late[0] === 1 && late[3] > .3 && late[3] < .7 && stream.dirty);
   stream.clear();
   geometry.dispose();
   material.dispose();
@@ -368,22 +349,6 @@ const east = new THREE.Vector3(-up.y, up.x, 0).addScaledVector(up, 0).normalize(
 east.addScaledVector(up, -east.dot(up)).normalize();
 const walker = (along, above) => ({ planet, eyeHeight: 1.7, vR: 0, grounded: false,
   posLocal: root.clone().addScaledVector(east, along).addScaledVector(up, above + 1.7) });
-
-const crag = rock(standIn('crag', 'cliff', 8));
-crag.tall = 2;
-crag.reach = 18;
-rocks.cliffs.push(crag);
-assert.ok(Math.abs(rocks.cliffHeight(planet, root.clone().addScaledVector(up, 12)) - 4) < 1e-6);
-assert.equal(rocks.cliffHeight(planet, root.clone().addScaledVector(east, 4)), -Infinity);
-assert.equal(rocks.cliffHeight({}, root), -Infinity);
-assert.equal(rocks.clearPad(planet, root), false);
-assert.equal(rocks.clearPad(planet, root.clone().addScaledVector(east, 30)), true);
-rocks.close = [crag];
-const fall = walker(0, 15);
-fall.vR = -20;
-fall.previousPosLocal = fall.posLocal.clone().addScaledVector(up, 1.5);
-rocks.resolveWalk(fall);
-assert.ok(fall.grounded && Math.abs(fall.posLocal.clone().sub(root).dot(up) - 17.7) < 1e-6);
 
 rocks.close = [rock(rocks.roles.boulder[0])];
 // A raindrop and a boot must meet the same top, including a partially
