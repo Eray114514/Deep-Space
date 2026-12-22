@@ -46,6 +46,7 @@ export const ATMOSPHERE_SHELL_LAYOUT = [
   ['uStellarRadiance1', 'vec3f'],
   ['uEclipseStarAngle', 'f32'],
   ['uEclipseCenter', 'vec3f'],
+  ['uLevelPath', 'f32'],
 ];
 
 const uniformStruct = `struct AtmosphereShellUniforms {\n${ATMOSPHERE_SHELL_LAYOUT.map(([n, t]) => `  ${n}: ${t},`).join('\n')}\n}`;
@@ -100,6 +101,11 @@ fn sphereHits(origin: vec3f, r: f32, dir: vec3f) -> vec2f {
   if (disc < 0.0) { return vec2f(-1.0); }
   let s = sqrt(disc);
   return vec2f(-b - s, -b + s);
+}
+
+// levelAir() of src/atmosphere-physics.js.
+fn levelAir(radialCosine: f32) -> f32 {
+  return 1.0 + (U.uLevelPath - 1.0) / (1.0 + 25.0 * radialCosine * radialCosine);
 }
 
 fn ozoneDensity(altitude: f32) -> f32 {
@@ -158,15 +164,15 @@ fn stellarScatter(position: vec3f, viewDirection: vec3f, radial: vec3f,
   let visibility = smoothstep(horizonMu - 0.018, horizonMu + 0.022, sunMu);
 
   var direct = vec3f(0.0);
+  let eclipse = eclipseVisibility(position, lightDir);
   if (visibility > 0.0) {
-    let eclipse = eclipseVisibility(position, lightDir);
     if (eclipse > 0.0) {
       let colR = exponentialSunColumn(clampedR, altitude, sunMu, U.uRayleighScaleHeight) * effDensity;
       let colM = exponentialSunColumn(clampedR, altitude, sunMu, U.uMieScaleHeight) * effDensity;
       let ozoneWeight = ozoneDensity(altitude);
       let colO = U.uOzoneHalfWidth * chapmanPositive(clampedR / max(U.uRayleighScaleHeight, 1.0), max(sunMu, 0.02))
         * mix(0.45, 1.0, ozoneWeight) * effDensity;
-      let sunTau = U.uBetaRayleigh * colR + U.uBetaMieExtinction * colM + U.uBetaOzone * colO;
+      let sunTau = (U.uBetaRayleigh * colR + U.uBetaMieExtinction * colM + U.uBetaOzone * colO) * levelAir(max(sunMu, 0.0));
       let sunTrans = exp(-min(sunTau, vec3f(45.0)));
 
       let mu = dot(viewDirection, lightDir);
@@ -187,7 +193,7 @@ fn stellarScatter(position: vec3f, viewDirection: vec3f, radial: vec3f,
   let indirect = (U.uBetaRayleigh * rhoR + U.uBetaMieScatter * rhoM)
     * (0.045 * wrap * msTint);
 
-  return (direct + indirect) * lightColor * (energy * U.uRadianceScale);
+  return (direct + indirect * eclipse) * lightColor * (energy * U.uRadianceScale);
 }
 
 // See the file header: the depth-limited branch (tSceneDepth, uVolumeSize,
@@ -223,12 +229,13 @@ fn sceneRayLimit() -> f32 {
     let p = U.uCameraLocal + dir * ((previous + next) * 0.5);
     let r = length(p);
     let altitude = clamp(r - U.uGroundR, 0.0, U.uTopAltitude);
-    let rhoR = exp(-altitude / max(U.uRayleighScaleHeight, 1.0)) * effDensity;
-    let rhoM = exp(-altitude / max(U.uMieScaleHeight, 1.0)) * effDensity;
+    let radial = p / max(r, 1.0);
+    let density = effDensity * levelAir(dot(radial, dir));
+    let rhoR = exp(-altitude / max(U.uRayleighScaleHeight, 1.0)) * density;
+    let rhoM = exp(-altitude / max(U.uMieScaleHeight, 1.0)) * density;
     let extinction = U.uBetaRayleigh * rhoR
       + U.uBetaMieExtinction * rhoM
-      + U.uBetaOzone * ozoneDensity(altitude) * effDensity;
-    let radial = p / max(r, 1.0);
+      + U.uBetaOzone * ozoneDensity(altitude) * density;
     var source = stellarScatter(p, dir, radial, r, altitude, rhoR, rhoM, effDensity,
       U.uStellarDirections0, U.uStellarRadiance0, U.uStarIrradiance0);
     source += stellarScatter(p, dir, radial, r, altitude, rhoR, rhoM, effDensity,

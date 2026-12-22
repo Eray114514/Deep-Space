@@ -2,13 +2,30 @@
 // deterministic, has no RNG/Three.js dependency, and can be shared by TSL,
 // WebGL fallback parameterization and numerical acceptance tests.
 
-const DEFAULT_WAVELENGTHS_NM = Object.freeze([680, 550, 440]);
+// Where three channels must sit to reproduce an 18-band sky folded to sRGB,
+// from noon to deep twilight. The usual 680/550/440 leaves red outside the
+// ozone band and turns dusk mauve.
+const DEFAULT_WAVELENGTHS_NM = Object.freeze([646, 541, 439]);
+// Per metre at the heart of Earth's ozone layer, fitted with them.
+export const OZONE_ABSORPTION = Object.freeze([2.26e-6, 1.71e-6, 0]);
 const DEFAULT_NIGHT_RGB = Object.freeze([1.2e-4, 1.7e-4, 3.1e-4]);
 const PI = Math.PI;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
+
+/**
+ * How much more air a ray meets at a point than its height above the ground
+ * accounts for. The horizon of a small world is near, so a low sun would cross
+ * little of its air. Level rays, of light and of sight alike, get the longer
+ * path of a bigger world: `levelPath` times the air at the horizon, next to
+ * none of it straight up or down. Dusk stays deep and a look down stays clear.
+ */
+export function levelAir(levelPath, radialCosine) {
+  return 1 + (levelPath - 1) / (1 + 25 * radialCosine * radialCosine);
+}
+
 function rgbMul(a, b) {
   return [a[0] * b[0], a[1] * b[1], a[2] * b[2]];
 }
@@ -44,8 +61,7 @@ function addScaled(a, b, scale) {
 
 /**
  * Molecular Rayleigh scattering coefficients in inverse metres.
- * The default channels are 680/550/440 nm and reproduce the common Earth
- * reference coefficients near [5.8, 13.6, 33.1] × 10⁻⁶ m⁻¹.
+ * For Earth's air the default channels give [7.1, 14.5, 33.4] × 10⁻⁶ m⁻¹.
  */
 export function rayleighCoefficients(wavelengthsNm = DEFAULT_WAVELENGTHS_NM,
   coefficientAt550 = 13.558e-6) {
@@ -86,9 +102,10 @@ export function createAtmosphereProfile({
   wavelengthsNm = DEFAULT_WAVELENGTHS_NM,
   rayleigh = null,
   mie = null,
-  ozoneAbsorption = [0.650e-6, 1.881e-6, 0.085e-6],
+  ozoneAbsorption = OZONE_ABSORPTION,
   groundAlbedo = [0.1, 0.1, 0.1],
   multipleScatteringFactor = 0.08,
+  levelPath = 1,
 } = {}) {
   const safeGroundRadius = Math.max(1000, Number(groundRadiusMeters) || 0);
   const safeTop = Math.max(1000, Number(topAltitudeMeters) || 0);
@@ -106,6 +123,7 @@ export function createAtmosphereProfile({
     ozoneAbsorption: Object.freeze([...ozoneAbsorption]),
     groundAlbedo: Object.freeze([...groundAlbedo]),
     multipleScatteringFactor: clamp(multipleScatteringFactor, 0, 1),
+    levelPath: Math.max(1, levelPath),
   });
 }
 
@@ -168,8 +186,9 @@ export function atmosphereTransmittance(profile, altitudeMeters,
       + 2 * radius * sampleDistance * cosine);
     const extinction = extinctionAt(profile,
       Math.max(0, sampleRadius - profile.groundRadiusMeters));
+    const level = levelAir(profile.levelPath, (radius * cosine + sampleDistance) / sampleRadius);
     for (let channel = 0; channel < 3; channel++) {
-      opticalDepth[channel] += extinction[channel] * stepLength;
+      opticalDepth[channel] += extinction[channel] * level * stepLength;
     }
   }
   return rgbExpNeg(opticalDepth);
@@ -241,16 +260,17 @@ export function approximateSkyRadiance(profile, {
     const sampleUp = normalize(sample);
     const sampleAltitude = Math.max(0, sampleRadius - profile.groundRadiusMeters);
     const density = atmosphereDensityAt(profile, sampleAltitude);
-    const extinction = extinctionAt(profile, sampleAltitude);
+    const level = levelAir(profile.levelPath, dot(sampleUp, view));
+    const extinction = rgbScale(extinctionAt(profile, sampleAltitude), level);
     for (let channel = 0; channel < 3; channel++) {
       viewOpticalDepth[channel] += extinction[channel] * stepLength;
     }
     const viewTransmission = rgbExpNeg(viewOpticalDepth);
     const sunTransmission = atmosphereTransmittance(profile, sampleAltitude,
       dot(sampleUp, sun), 16);
-    const scatter = profile.rayleigh.map((coefficient, channel) =>
+    const scatter = profile.rayleigh.map((coefficient, channel) => level * (
       coefficient * density.rayleigh * rayleighPhase
-      + profile.mie.scattering[channel] * density.mie * miePhase);
+      + profile.mie.scattering[channel] * density.mie * miePhase));
     const direct = rgbMul(rgbMul(viewTransmission, sunTransmission), sunColor);
     radiance = rgbAdd(radiance, rgbScale(rgbMul(direct, scatter),
       stepLength * Math.max(0, sunIrradiance)));

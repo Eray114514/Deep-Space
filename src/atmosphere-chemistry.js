@@ -1,16 +1,17 @@
-// Renderer-neutral planetary atmospheric chemistry and scale model.
-// Derives physically coherent Rayleigh, Mie (scattering + absorption + phase
-// asymmetry), stratospheric absorption, and radius-proportional scale heights
-// for every planet and moon class across the galaxy.
+// What the air of each planet and moon is made of, and what it does to light.
 //
-// Deliberately has zero Three.js or RNG-stream side effects so terrain/world
-// generation determinism is never disturbed.
+// A world carries a pressure, a temperature and a gravity; its kind says which
+// gases, which grains and which absorbing gas it holds. Scale height, column
+// and colour follow from those. Free of Three.js and of the world RNG, so it
+// can change without moving any terrain.
 
-import { createAtmosphereProfile, mieCoefficients, rayleighCoefficients } from './atmosphere-physics.js';
+import {
+  createAtmosphereProfile, mieCoefficients, OZONE_ABSORPTION, rayleighCoefficients,
+} from './atmosphere-physics.js';
+import { surfaceGravity } from './universe-scale.js';
 
-const EARTH_RADIUS_M = 6000000;
-const EARTH_RAYLEIGH_H = 8000;
-const EARTH_MIE_H = 1200;
+// Earth's air: 8 km scale height at 286 K, 28.97 g/mol and 1 g.
+const AIR = { scaleHeight: 8000, temperatureK: 286, molarMass: 28.97, radius: 6371000 };
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -21,31 +22,10 @@ function smoothstep(edge0, edge1, x) {
   return t * t * (3 - 2 * t);
 }
 
-function lerp(a, b, t) {
-  return a + (b - a) * t;
-}
-
-function lerpRgb(a, b, t) {
-  return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
-}
-
-function scaleRgb(rgb, k) {
-  return [rgb[0] * k, rgb[1] * k, rgb[2] * k];
-}
-
-// Independent deterministic FNV-1a hash of the body seed (never touches world RNG).
-function hashSeed(seed) {
-  const text = String(seed || '');
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  return h >>> 0;
-}
-
 function seedFloat(seed, salt = 0) {
-  let h = hashSeed(`${seed}:${salt}`);
+  // FNV-1a and a finaliser: never touches the world RNG.
+  let h = 2166136261 >>> 0;
+  for (const c of `${seed}:${salt}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
   h ^= h >>> 16;
   h = Math.imul(h, 0x85ebca6b) >>> 0;
   h ^= h >>> 13;
@@ -54,607 +34,256 @@ function seedFloat(seed, salt = 0) {
   return (h >>> 0) / 4294967296;
 }
 
-// All scattering / absorption coefficients below are expressed in 1e-6 m^-1
-// at 1 bar, 286 K Earth-column reference before radius-column compensation.
-// Physical invariant: mieExt[c] >= mieScatter[c] >= 0 for every channel.
-const U = 1e-6;
-
-const LUSH_VARIANTS = [
-  // Classic Earth sapphire-azure with rich golden-crimson sunsets
-  {
-    name: 'terran-azure',
-    rayleigh: [5.8, 13.558, 33.1],
-    mieScatter: [5.0, 5.2, 5.5],
-    mieExt: [5.4, 5.7, 6.1],
-    ozone: [0.76, 2.12, 0.095],
-    asymmetry: 0.80,
-    mieHeightRatio: 0.16,
-    skyHex: 0x72beff,
-    atmoHex: 0x56abff,
-  },
-  // Warm maritime turquoise-cerulean
-  {
-    name: 'cerulean-warm',
-    rayleigh: [5.2, 16.2, 30.8],
-    mieScatter: [5.6, 5.8, 5.4],
-    mieExt: [6.0, 6.3, 6.2],
-    ozone: [1.05, 1.85, 0.12],
-    asymmetry: 0.80,
-    mieHeightRatio: 0.17,
-    skyHex: 0x6fd0f5,
-    atmoHex: 0x4cc4ee,
-  },
-  // High-clarity alpine indigo
-  {
-    name: 'alpine-indigo',
-    rayleigh: [6.2, 12.6, 36.2],
-    mieScatter: [4.2, 4.4, 4.8],
-    mieExt: [4.6, 4.9, 5.3],
-    ozone: [0.68, 2.35, 0.08],
-    asymmetry: 0.80,
-    mieHeightRatio: 0.145,
-    skyHex: 0x68abff,
-    atmoHex: 0x4d92ff,
-  },
-];
-
-const OCEAN_VARIANTS = [
-  // Deep pelagic cobalt with luminous humid horizon mist
-  {
-    name: 'pelagic-cobalt',
-    rayleigh: [4.9, 14.4, 36.5],
-    mieScatter: [6.2, 6.9, 7.6],
-    mieExt: [6.7, 7.5, 8.4],
-    ozone: [0.92, 2.30, 0.11],
-    asymmetry: 0.80,
-    mieHeightRatio: 0.17,
-    skyHex: 0x5bb2ff,
-    atmoHex: 0x3f98ff,
-  },
-  // Tropical oceanic aquamarine-azure
-  {
-    name: 'marine-aquamarine',
-    rayleigh: [4.4, 17.6, 33.4],
-    mieScatter: [5.8, 6.8, 7.2],
-    mieExt: [6.3, 7.3, 7.9],
-    ozone: [1.35, 1.90, 0.12],
-    asymmetry: 0.79,
-    mieHeightRatio: 0.18,
-    skyHex: 0x5ccbe8,
-    atmoHex: 0x3eb9db,
-  },
-];
-
-const DESERT_VARIANTS = [
-  // Martian butterscotch / iron-oxide dust (absorbs blue, scatters warm ochre)
-  {
-    name: 'martian-ochre',
-    rayleigh: [8.8, 10.6, 13.4],
-    mieScatter: [18.5, 11.0, 5.0],
-    mieExt: [20.2, 14.4, 11.8],
-    ozone: [0.22, 1.25, 3.60],
-    asymmetry: 0.70,
-    mieHeightRatio: 0.28,
-    skyHex: 0xdca06b,
-    atmoHex: 0xe89b5a,
-  },
-  // Arrakis golden honey-amber dust
-  {
-    name: 'arrakis-gold',
-    rayleigh: [9.4, 11.8, 12.6],
-    mieScatter: [20.0, 14.6, 6.2],
-    mieExt: [21.6, 17.2, 12.8],
-    ozone: [0.20, 1.05, 3.30],
-    asymmetry: 0.72,
-    mieHeightRatio: 0.30,
-    skyHex: 0xe5b978,
-    atmoHex: 0xf0be6e,
-  },
-  // Terracotta / burnt-sienna canyon haze
-  {
-    name: 'sienna-dusk',
-    rayleigh: [10.4, 9.2, 10.8],
-    mieScatter: [19.2, 9.8, 4.6],
-    mieExt: [21.4, 13.8, 12.4],
-    ozone: [0.26, 1.55, 4.00],
-    asymmetry: 0.68,
-    mieHeightRatio: 0.26,
-    skyHex: 0xd48562,
-    atmoHex: 0xe07a52,
-  },
-];
-
-const ICE_VARIANTS = [
-  // Glacial methane-cyan (crisp cold polar air, low aerosol haze so glacial relief stays razor sharp)
-  {
-    name: 'glacial-cyan',
-    rayleigh: [3.6, 13.8, 26.2],
-    mieScatter: [2.2, 3.0, 3.6],
-    mieExt: [2.6, 3.5, 4.1],
-    ozone: [2.60, 0.75, 0.08],
-    asymmetry: 0.72,
-    mieHeightRatio: 0.16,
-    skyHex: 0x7cc8e8,
-    atmoHex: 0x60bce2,
-  },
-  // Frost-silver / crystalline arctic sky
-  {
-    name: 'frost-silver',
-    rayleigh: [5.4, 11.4, 21.8],
-    mieScatter: [2.8, 3.4, 4.0],
-    mieExt: [3.3, 3.9, 4.6],
-    ozone: [1.45, 0.85, 0.10],
-    asymmetry: 0.74,
-    mieHeightRatio: 0.15,
-    skyHex: 0x9ac6e4,
-    atmoHex: 0x82b8de,
-  },
-  // Cryo Pluto-indigo nitrogen haze
-  {
-    name: 'cryo-indigo',
-    rayleigh: [3.4, 10.6, 27.4],
-    mieScatter: [2.0, 2.8, 4.0],
-    mieExt: [2.4, 3.3, 4.6],
-    ozone: [2.20, 1.05, 0.08],
-    asymmetry: 0.74,
-    mieHeightRatio: 0.15,
-    skyHex: 0x72a8e4,
-    atmoHex: 0x5c96de,
-  },
-];
-
-const LAVA_VARIANTS = [
-  // Volcanic SO2 + silicate ash + sodium ember haze
-  {
-    name: 'volcanic-ember',
-    rayleigh: [12.0, 8.2, 5.8],
-    mieScatter: [22.0, 10.2, 3.4],
-    mieExt: [25.5, 16.0, 13.5],
-    ozone: [0.30, 1.80, 4.60],
-    asymmetry: 0.68,
-    mieHeightRatio: 0.30,
-    skyHex: 0xc96c40,
-    atmoHex: 0xe86b35,
-  },
-  // Basalt smoky bronze-copper smog
-  {
-    name: 'smoky-bronze',
-    rayleigh: [10.8, 8.8, 6.4],
-    mieScatter: [19.5, 11.6, 4.4],
-    mieExt: [23.0, 16.2, 13.0],
-    ozone: [0.35, 1.55, 4.20],
-    asymmetry: 0.66,
-    mieHeightRatio: 0.32,
-    skyHex: 0xb97a4a,
-    atmoHex: 0xd68042,
-  },
-];
-
-const TOXIC_VARIANTS = [
-  // Chlorine + SO2 acid chartreuse-olive haze (Cl2/SO2 absorb blue-violet strongly)
-  {
-    name: 'chlorine-chartreuse',
-    rayleigh: [8.6, 15.2, 8.2],
-    mieScatter: [14.5, 17.5, 4.8],
-    mieExt: [16.5, 18.8, 24.5],
-    ozone: [0.85, 0.22, 4.80],
-    asymmetry: 0.72,
-    mieHeightRatio: 0.28,
-    skyHex: 0xa6cc52,
-    atmoHex: 0x9ed645,
-  },
-  // Venusian sulfuric gold-amber cloud shroud
-  {
-    name: 'venusian-sulfur',
-    rayleigh: [11.5, 14.5, 6.8],
-    mieScatter: [19.5, 16.8, 5.4],
-    mieExt: [20.8, 19.6, 25.8],
-    ozone: [0.45, 0.55, 4.50],
-    asymmetry: 0.74,
-    mieHeightRatio: 0.30,
-    skyHex: 0xd9c264,
-    atmoHex: 0xe6c858,
-  },
-];
-
-const BARREN_VARIANTS = [
-  // Tenuous mineral-dust taupe / warm stone exosphere (never blue)
-  {
-    name: 'regolith-taupe',
-    rayleigh: [8.4, 9.2, 10.6],
-    mieScatter: [11.5, 9.2, 6.8],
-    mieExt: [12.8, 10.8, 9.2],
-    ozone: [0.35, 0.90, 2.20],
-    asymmetry: 0.72,
-    mieHeightRatio: 0.22,
-    skyHex: 0x9b9286,
-    atmoHex: 0xb4a490,
-  },
-  // Pale iron-slate dust rim
-  {
-    name: 'dusty-amber-slate',
-    rayleigh: [9.0, 9.6, 10.0],
-    mieScatter: [12.8, 9.6, 6.2],
-    mieExt: [14.2, 11.4, 9.4],
-    ozone: [0.30, 1.00, 2.50],
-    asymmetry: 0.70,
-    mieHeightRatio: 0.24,
-    skyHex: 0xa59482,
-    atmoHex: 0xc2a88c,
-  },
-];
-
-const EXOTIC_VARIANTS = [
-  // 0: Titan organic tholin amber-gold (Cassini golden-honey crescent)
-  {
-    name: 'titan-amber',
-    rayleigh: [13.2, 10.4, 5.6],
-    mieScatter: [19.0, 13.0, 4.2],
-    mieExt: [21.0, 16.0, 12.6],
-    ozone: [0.24, 1.30, 3.85],
-    asymmetry: 0.69,
-    mieHeightRatio: 0.27,
-    skyHex: 0xdfa662,
-    atmoHex: 0xeb9e4c,
-  },
-  // 1: Methane emerald-jade / turquoise (CH4 absorbs red strongly)
-  {
-    name: 'methane-jade',
-    rayleigh: [3.8, 21.8, 19.8],
-    mieScatter: [4.6, 12.8, 11.4],
-    mieExt: [18.5, 14.0, 13.4],
-    ozone: [3.90, 0.35, 0.55],
-    asymmetry: 0.75,
-    mieHeightRatio: 0.22,
-    skyHex: 0x58d4b8,
-    atmoHex: 0x42d6b4,
-  },
-  // 2: Amethyst-rose twilight (green-band alkali/iodine absorption)
-  {
-    name: 'amethyst-twilight',
-    rayleigh: [17.0, 6.8, 25.0],
-    mieScatter: [13.5, 6.8, 15.0],
-    mieExt: [15.2, 11.6, 16.8],
-    ozone: [0.38, 3.30, 0.28],
-    asymmetry: 0.73,
-    mieHeightRatio: 0.22,
-    skyHex: 0xb47ce0,
-    atmoHex: 0xbd72f0,
-  },
-  // 3: Rose-copper champagne dusk
-  {
-    name: 'rose-copper',
-    rayleigh: [16.4, 10.2, 11.6],
-    mieScatter: [16.8, 10.8, 8.6],
-    mieExt: [18.4, 13.4, 12.6],
-    ozone: [0.22, 1.50, 2.10],
-    asymmetry: 0.71,
-    mieHeightRatio: 0.24,
-    skyHex: 0xd89aa0,
-    atmoHex: 0xe6949c,
-  },
-  // 4: Two-tone seafoam zenith + warm gold horizon
-  {
-    name: 'seafoam-gold',
-    rayleigh: [5.4, 19.4, 23.4],
-    mieScatter: [14.8, 12.2, 6.0],
-    mieExt: [16.2, 13.6, 9.2],
-    ozone: [2.45, 0.58, 0.24],
-    asymmetry: 0.76,
-    mieHeightRatio: 0.21,
-    skyHex: 0x76cfc4,
-    atmoHex: 0x62d4c2,
-  },
-];
-
-const GAS_GIANT_VARIANTS = [
-  // Jovian/Saturnian warm golden-ivory haze with subtle upper pale-azure whisper
-  {
-    name: 'jovian-amber',
-    rayleigh: [9.5, 11.8, 14.5],
-    mieScatter: [17.5, 13.8, 8.2],
-    mieExt: [19.0, 15.6, 11.8],
-    ozone: [0.28, 0.95, 2.50],
-    asymmetry: 0.74,
-    mieHeightRatio: 0.24,
-    skyHex: 0xd9a876,
-    atmoHex: 0xe6b47e,
-  },
-  // Warm champagne-ochre Saturnian limb
-  {
-    name: 'saturnian-champagne',
-    rayleigh: [10.4, 12.4, 13.6],
-    mieScatter: [18.8, 15.8, 9.8],
-    mieExt: [20.2, 17.4, 13.0],
-    ozone: [0.24, 0.85, 2.20],
-    asymmetry: 0.75,
-    mieHeightRatio: 0.25,
-    skyHex: 0xe2c48c,
-    atmoHex: 0xedd096,
-  },
-];
-
-const ICE_GIANT_VARIANTS = [
-  // Neptunian deep sapphire-cerulean methane limb
-  {
-    name: 'neptunian-cerulean',
-    rayleigh: [3.6, 15.8, 33.8],
-    mieScatter: [4.2, 9.8, 13.6],
-    mieExt: [6.4, 10.6, 14.4],
-    ozone: [3.80, 0.85, 0.06],
-    asymmetry: 0.78,
-    mieHeightRatio: 0.22,
-    skyHex: 0x4db4e6,
-    atmoHex: 0x3ea8e8,
-  },
-  // Uranian pale glacial cyan-aquamarine
-  {
-    name: 'uranian-aquamarine',
-    rayleigh: [4.2, 19.2, 28.4],
-    mieScatter: [5.4, 11.8, 13.2],
-    mieExt: [7.6, 12.6, 14.2],
-    ozone: [3.50, 0.52, 0.08],
-    asymmetry: 0.77,
-    mieHeightRatio: 0.23,
-    skyHex: 0x72d4e2,
-    atmoHex: 0x5ecde0,
-  },
-];
-
-const VARIANT_TABLE = {
-  lush: LUSH_VARIANTS,
-  ocean: OCEAN_VARIANTS,
-  desert: DESERT_VARIANTS,
-  ice: ICE_VARIANTS,
-  lava: LAVA_VARIANTS,
-  toxic: TOXIC_VARIANTS,
-  barren: BARREN_VARIANTS,
-  exotic: EXOTIC_VARIANTS,
-  gasGiant: GAS_GIANT_VARIANTS,
-  iceGiant: ICE_GIANT_VARIANTS,
+// Molar mass in g/mol, and Rayleigh scattering of a molecule against air's.
+const GAS = {
+  lush: { mass: 28.97, scatter: 1 }, // N2, O2
+  ocean: { mass: 28, scatter: 1 }, // N2, O2, water vapour
+  desert: { mass: 33, scatter: 1.1 }, // N2, CO2, Ar
+  ice: { mass: 27, scatter: 1.05 }, // N2, CH4
+  lava: { mass: 44, scatter: 0.45 }, // N2, CO2, SO2, which keeps some of the blue it turns aside
+  toxic: { mass: 42, scatter: 0.15 }, // N2, CO2, Cl2, SO2: they keep most of the blue they turn aside
+  barren: { mass: 41, scatter: 1.4 }, // Ar, CO2
+  exotic: { mass: 30, scatter: 1.1 }, // N2, CH4, Xe
 };
 
-const TYPE_THICKNESS_SCALE = {
-  lush: 1.00,
-  ocean: 1.04,
-  desert: 1.02,
-  ice: 0.94,
-  lava: 1.05,
-  toxic: 1.12,
-  barren: 0.74,
-  exotic: 0.94,
-  gasGiant: 0.76,
-  iceGiant: 0.80,
+// Each kind of world has a few airs; its seed picks one.
+//   haze   depth: optical depth at 550 nm straight up. slope: Angstrom
+//          exponent, 0 for coarse dust, 1.3 for smoke. albedo: share of the
+//          light a grain passes on, per channel. forward: phase asymmetry.
+//          height: scale height as a share of the gas's.
+//   ozone  in Earth layers, high up.
+//   stain  optical depth of what only absorbs, all through the air: vapours,
+//          and grains too fine to scatter.
+// skyHex and atmoHex colour the star map and the planet palettes.
+const AIRS = {
+  lush: [
+    { name: 'terran-azure', ozone: 1.4, skyHex: 0x72beff, atmoHex: 0x56abff,
+      haze: { depth: 0.02, slope: 1.3, albedo: [0.95, 0.94, 0.93], forward: 0.8, height: 0.15 } },
+    { name: 'cerulean-warm', ozone: 1.1, skyHex: 0x6fd0f5, atmoHex: 0x4cc4ee,
+      haze: { depth: 0.032, slope: 0.8, albedo: [0.97, 0.97, 0.96], forward: 0.78, height: 0.17 } },
+    { name: 'alpine-indigo', ozone: 1.8, skyHex: 0x68abff, atmoHex: 0x4d92ff,
+      haze: { depth: 0.013, slope: 1.5, albedo: [0.95, 0.94, 0.93], forward: 0.8, height: 0.15 } },
+  ],
+  // Sea salt: coarse, white, low.
+  ocean: [
+    { name: 'pelagic-cobalt', ozone: 1.5, skyHex: 0x5bb2ff, atmoHex: 0x3f98ff,
+      haze: { depth: 0.045, slope: 0.4, albedo: [0.99, 0.99, 0.98], forward: 0.78, height: 0.15 } },
+    { name: 'marine-aquamarine', ozone: 1.0, skyHex: 0x5ccbe8, atmoHex: 0x3eb9db,
+      haze: { depth: 0.055, slope: 0.3, albedo: [0.99, 0.99, 0.98], forward: 0.78, height: 0.17 } },
+  ],
+  // Iron oxide: coarse dust stirred through most of the air, and rust fine as
+  // smoke. From a few kilometres up the ground still has to show through it.
+  desert: [
+    { name: 'martian-ochre', stain: [0, 0.07, 0.36], skyHex: 0xdca06b, atmoHex: 0xe89b5a,
+      haze: { depth: 0.1, slope: -0.2, albedo: [0.97, 0.88, 0.66], forward: 0.7, height: 0.9 } },
+    { name: 'arrakis-gold', stain: [0, 0.036, 0.31], skyHex: 0xe5b978, atmoHex: 0xf0be6e,
+      haze: { depth: 0.095, slope: -0.1, albedo: [0.98, 0.92, 0.72], forward: 0.72, height: 0.9 } },
+    { name: 'sienna-dusk', stain: [0, 0.12, 0.38], skyHex: 0xd48562, atmoHex: 0xe07a52,
+      haze: { depth: 0.1, slope: -0.2, albedo: [0.96, 0.82, 0.6], forward: 0.68, height: 0.85 } },
+  ],
+  // Ice needles and little else. Radiation makes some ozone from the ice.
+  ice: [
+    { name: 'glacial-cyan', ozone: 1.0, skyHex: 0x7cc8e8, atmoHex: 0x60bce2,
+      haze: { depth: 0.012, slope: 0.2, albedo: [0.99, 0.99, 0.99], forward: 0.8, height: 0.2 } },
+    { name: 'frost-silver', ozone: 0.7, skyHex: 0x9ac6e4, atmoHex: 0x82b8de,
+      haze: { depth: 0.03, slope: 0.1, albedo: [0.99, 0.99, 0.99], forward: 0.78, height: 0.2 } },
+    { name: 'cryo-indigo', ozone: 1.6, skyHex: 0x72a8e4, atmoHex: 0x5c96de,
+      haze: { depth: 0.012, slope: 1, albedo: [0.99, 0.99, 0.99], forward: 0.78, height: 0.2 } },
+  ],
+  // Ash, and sulphur vapour that takes the blue. Black ground shows every
+  // veil laid over it, so there is little of either.
+  lava: [
+    { name: 'volcanic-ember', stain: [0, 0.06, 0.28], skyHex: 0xc96c40, atmoHex: 0xe86b35,
+      haze: { depth: 0.08, slope: 0, albedo: [0.94, 0.80, 0.62], forward: 0.68, height: 0.9 } },
+    { name: 'smoky-bronze', stain: [0.01, 0.055, 0.25], skyHex: 0xb97a4a, atmoHex: 0xd68042,
+      haze: { depth: 0.09, slope: 0.2, albedo: [0.92, 0.80, 0.66], forward: 0.66, height: 0.9 } },
+  ],
+  // Sulphuric droplets and salt dust, held aloft: a bright pale sky like a day
+  // of blown sand, over clear enough ground. The chlorine or the sulphur in it
+  // takes a little of the blue, enough to tell by, and not so much that iron,
+  // clay and salt look the same through it.
+  toxic: [
+    { name: 'chlorine-chartreuse', stain: [0, 0.03, 0.12], skyHex: 0xc9c7a8, atmoHex: 0xcfcda6,
+      haze: { depth: 0.19, slope: 0.1, albedo: [0.99, 0.98, 0.86], forward: 0.62, height: 2.2 } },
+    { name: 'venusian-sulfur', stain: [0, 0.045, 0.16], skyHex: 0xd6caa0, atmoHex: 0xe0d09b,
+      haze: { depth: 0.20, slope: 0.1, albedo: [0.99, 0.96, 0.8], forward: 0.64, height: 2.2 } },
+  ],
+  barren: [
+    { name: 'regolith-taupe', skyHex: 0x9b9286, atmoHex: 0xb4a490,
+      haze: { depth: 0.24, slope: 0.1, albedo: [0.95, 0.9, 0.82], forward: 0.72, height: 0.35 } },
+    { name: 'dusty-amber-slate', skyHex: 0xa59482, atmoHex: 0xc2a88c,
+      haze: { depth: 0.27, slope: 0.1, albedo: [0.96, 0.89, 0.78], forward: 0.7, height: 0.35 } },
+  ],
+  exotic: [
+    // Tholins, the orange smog of Titan.
+    { name: 'titan-amber', stain: [0, 0.07, 0.42], skyHex: 0xdfa662, atmoHex: 0xeb9e4c,
+      haze: { depth: 0.11, slope: 0.6, albedo: [0.98, 0.9, 0.62], forward: 0.66, height: 1.1 } },
+    // Methane takes the red.
+    { name: 'methane-jade', stain: [0.25, 0.015, 0.07], skyHex: 0x58d4b8, atmoHex: 0x42d6b4,
+      haze: { depth: 0.055, slope: 0.6, albedo: [0.99, 0.99, 0.98], forward: 0.76, height: 0.6 } },
+    // Iodine vapour takes the green.
+    { name: 'amethyst-twilight', stain: [0.02, 0.22, 0.02], skyHex: 0xb47ce0, atmoHex: 0xbd72f0,
+      haze: { depth: 0.07, slope: 0.4, albedo: [0.99, 0.97, 0.99], forward: 0.73, height: 0.8 } },
+    { name: 'rose-copper', stain: [0, 0.11, 0.095], skyHex: 0xd89aa0, atmoHex: 0xe6949c,
+      haze: { depth: 0.06, slope: 0.1, albedo: [0.98, 0.88, 0.84], forward: 0.71, height: 0.9 } },
+    // Methane over a low sulphur haze.
+    { name: 'seafoam-gold', stain: [0.14, 0.015, 0.09], skyHex: 0x76cfc4, atmoHex: 0x62d4c2,
+      haze: { depth: 0.08, slope: 0.1, albedo: [0.99, 0.96, 0.78], forward: 0.76, height: 0.6 } },
+  ],
 };
 
-function selectChemistryVariant(planet) {
+// The rim of a giant is the top of its cloud deck, not air over a ground.
+// Coefficients in 1e-6 per metre at one bar.
+const GIANTS = {
+  gasGiant: [
+    { name: 'jovian-amber', gas: [9.5, 11.8, 14.5], scatter: [17.5, 13.8, 8.2], extinction: [19.0, 15.6, 11.8],
+      absorber: [0.28, 0.95, 2.50], forward: 0.74, height: 0.24, skyHex: 0xd9a876, atmoHex: 0xe6b47e },
+    { name: 'saturnian-champagne', gas: [10.4, 12.4, 13.6], scatter: [18.8, 15.8, 9.8], extinction: [20.2, 17.4, 13.0],
+      absorber: [0.24, 0.85, 2.20], forward: 0.75, height: 0.25, skyHex: 0xe2c48c, atmoHex: 0xedd096 },
+  ],
+  iceGiant: [
+    { name: 'neptunian-cerulean', gas: [3.6, 15.8, 33.8], scatter: [4.2, 9.8, 13.6], extinction: [6.4, 10.6, 14.4],
+      absorber: [3.80, 0.85, 0.06], forward: 0.78, height: 0.22, skyHex: 0x4db4e6, atmoHex: 0x3ea8e8 },
+    { name: 'uranian-aquamarine', gas: [4.2, 19.2, 28.4], scatter: [5.4, 11.8, 13.2], extinction: [7.6, 12.6, 14.2],
+      absorber: [3.50, 0.52, 0.08], forward: 0.77, height: 0.23, skyHex: 0x72d4e2, atmoHex: 0x5ecde0 },
+  ],
+};
+
+function isGiant(planet) {
+  return planet?.type === 'gasGiant' || planet?.type === 'iceGiant' || Boolean(planet?.isGasGiant);
+}
+
+function pickAir(planet) {
   const type = planet?.type || 'lush';
-  const variants = VARIANT_TABLE[type] || LUSH_VARIANTS;
+  const airs = AIRS[type] || GIANTS[type] || AIRS.lush;
   const seed = planet?.seed;
+  // The home world and bodies without a seed stand for Earth.
+  const home = planet?.bodyId === 'planet-0' && String(seed || '').includes(':0,0,0:0');
+  if (!seed || (type === 'lush' && home)) return airs[0];
+  return airs[Math.floor(seedFloat(seed, 11) * airs.length) % airs.length];
+}
 
-  // Keep the home world (planet-0 in 0,0,0) and unseeded unit-test fixtures
-  // on the canonical Terran-Azure Earth benchmark.
-  const isHomeWorld = planet?.bodyId === 'planet-0' && String(seed || '').includes(':0,0,0:0');
-  if (!seed || (type === 'lush' && isHomeWorld)) {
-    return { ...variants[0], isReferenceLush: !seed && type === 'lush' };
-  }
+// How much a pressure shows. Half a bar still reads as a sky, ten bars must
+// not turn a world into milk, and thin air stays thin.
+function visiblePressure(bar) {
+  return bar * (1 + 2 * bar) / (1 + bar + bar * bar) * smoothstep(0.0005, 0.008, bar);
+}
 
-  // Pick a deterministic primary variant and subtly blend toward a neighbour
-  // so no two planets across 1,024 star systems look copy-pasted, while each
-  // stays strongly anchored in its chemical identity.
-  const pick = seedFloat(seed, 11);
-  const index = Math.floor(pick * variants.length) % variants.length;
-  const base = variants[index];
-  const subtle = (seedFloat(seed, 29) - 0.5) * 0.16;
-
-  // Subtle per-world spectral character drift within the same chemical family.
-  const drift = [1 + subtle * 0.65, 1 + subtle * 0.2, 1 - subtle * 0.55];
-  const rayleigh = base.rayleigh.map((v, i) => Math.max(0.5, v * drift[i]));
-  const mieScatter = base.mieScatter.map((v, i) => Math.max(0.5, v * (1 + subtle * (i === 0 ? 0.5 : i === 2 ? -0.4 : 0.1))));
-  const mieExt = base.mieExt.map((v, i) => Math.max(mieScatter[i] * 1.05, v * (1 + subtle * (i === 0 ? 0.4 : 0.15))));
-  const ozone = base.ozone.map((v) => Math.max(0.02, v * (0.9 + seedFloat(seed, 47) * 0.22)));
-
+function giantAir(planet, air, radius) {
+  const warmth = clamp((clamp(Number(planet.equilibriumK) || AIR.temperatureK, 120, 750) / AIR.temperatureK) ** 0.52, 0.72, 1.36);
+  const topAltitudeMeters = clamp(radius / 60, 26000, 120000);
+  const micro = (rgb) => rgb.map((v) => v * 1e-6);
+  const scattering = micro(air.scatter), extinction = micro(air.extinction);
+  const density = Math.max(0.02, Number(planet.atmoDensity) || 1);
   return {
-    ...base,
-    rayleigh,
-    mieScatter,
-    mieExt,
-    ozone,
-    asymmetry: clamp(base.asymmetry + (seedFloat(seed, 61) - 0.5) * 0.04, 0.58, 0.80),
-    isReferenceLush: false,
+    densityScale: (density <= 1 ? density : 1 + Math.log1p((density - 1) * 0.85) * 0.72) * clamp(1 / warmth, 0.76, 1.12),
+    profile: createAtmosphereProfile({
+      groundRadiusMeters: radius,
+      topAltitudeMeters,
+      rayleighScaleHeightMeters: AIR.scaleHeight * warmth,
+      mieScaleHeightMeters: 1200 * Math.sqrt(warmth),
+      rayleigh: micro(air.gas),
+      mie: { scattering, extinction, absorption: extinction.map((v, i) => v - scattering[i]), asymmetry: air.forward },
+      ozoneAbsorption: micro(air.absorber),
+    }),
   };
 }
 
 /**
- * Derive complete physical atmosphere profile + density scale + UI/material
- * appearance for any planet or moon in the universe.
+ * Optical profile, density scale and interface colours of the air of any
+ * planet or moon.
  */
 export function resolveAtmosphereModel(planet) {
   const type = planet?.type || 'lush';
-  const isMoon = Boolean(planet?.isMoon);
-  const isGiant = type === 'gasGiant' || type === 'iceGiant' || Boolean(planet?.isGasGiant);
-  const groundRadiusMeters = Math.max(1000, Number(planet?.R ?? planet?.radius) || 6371000);
-  const maxTerrainMeters = isGiant ? 0 : Math.max(0, Number(planet?.hAmp) || 0);
-
-  const rawPressure = Number(planet?.atmosphere?.pressureBar);
-  const hasPressure = Number.isFinite(rawPressure) && rawPressure > 0;
-  const fallbackDensity = Math.max(0.02, Number(planet?.atmoDensity) || 1);
-  const pressure = isGiant ? fallbackDensity : (hasPressure ? rawPressure : fallbackDensity);
-
-  const rawTemp = Number(planet?.weatherProfile?.temperatureK)
-    || Number(planet?.equilibriumK)
-    || 286;
-  const temperatureK = clamp(rawTemp, 120, 750);
-  const isUnseededReference = !planet?.seed && groundRadiusMeters >= EARTH_RADIUS_M;
-  const temperatureScale = isUnseededReference
-    ? clamp(temperatureK / 286, 0.68, 1.45)
-    : clamp(Math.pow(temperatureK / 286, 0.52), 0.72, 1.36);
-
-  const variant = selectChemistryVariant(planet);
-
-  // ---- Scale heights & optical top ----------------------------------------
-  // Preserve exact Earth reference at R >= 6,000 km for numerical contracts.
-  // Below 6,000 km, scale smoothly with planet radius so small moons wear a
-  // tight, realistic ~2-3.5% visible crescent rim instead of a 70% bubble,
-  // while keeping topAltitude >= 10 * H_R so the outer edge fades cleanly to
-  // pure zero with no visible sphere cutoff.
-  let rayleighScaleHeightMeters;
-  let mieScaleHeightMeters;
-  let topAltitudeMeters;
-  let ozoneCenterMeters;
-  let ozoneHalfWidthMeters;
-
-  if (groundRadiusMeters >= EARTH_RADIUS_M) {
-    rayleighScaleHeightMeters = EARTH_RAYLEIGH_H * temperatureScale;
-    const baseMieH = (type === 'desert' || type === 'toxic' || type === 'lava') ? 1800 : EARTH_MIE_H;
-    mieScaleHeightMeters = baseMieH * Math.sqrt(temperatureScale);
-    topAltitudeMeters = clamp(Math.max(
-      groundRadiusMeters * (100000 / EARTH_RADIUS_M),
-      maxTerrainMeters * 2.4 + 6000,
-    ), 26000, 120000);
-    ozoneCenterMeters = Math.min(25000, topAltitudeMeters * 0.42);
-    ozoneHalfWidthMeters = Math.min(15000, topAltitudeMeters * 0.28);
-  } else {
-    const rRatio = clamp(groundRadiusMeters / EARTH_RADIUS_M, 0.001, 1);
-    const typeThickness = TYPE_THICKNESS_SCALE[type] ?? 1.0;
-    const moonTightness = isMoon ? 0.90 : 1.0;
-    // Target H_R / R: ~0.0155 on 38 km moons (visible rim ~3.3% of R),
-    // ~0.0105 on 230 km worlds, ~0.0080 on 1,200 km homeworld, converging
-    // smoothly to 8000 / 6000000 (0.001333) at 6,000 km.
-    const compactFraction = 0.0094 * Math.pow(clamp(groundRadiusMeters / 300000, 0.10, 4.2), -0.18);
-    const earthFraction = EARTH_RAYLEIGH_H / EARTH_RADIUS_M;
-    const blendToEarth = smoothstep(0.28, 1.0, rRatio);
-    const baseFraction = lerp(compactFraction * typeThickness * moonTightness, earthFraction, blendToEarth);
-    const terrainScaleFloor = maxTerrainMeters * 0.28;
-    rayleighScaleHeightMeters = Math.max(
-      120,
-      Math.max(groundRadiusMeters * baseFraction, terrainScaleFloor) * lerp(temperatureScale, 1, 0.35),
-    );
-    mieScaleHeightMeters = Math.max(
-      50,
-      rayleighScaleHeightMeters * clamp(variant.mieHeightRatio, 0.12, 0.34),
-    );
-    // >= 10.5 scale heights guarantees exp(-top/H_R) < 3e-5: zero visible shell ring!
-    const clearanceTop = maxTerrainMeters * 2.2 + Math.min(4500, groundRadiusMeters * 0.03);
-    topAltitudeMeters = Math.max(
-      rayleighScaleHeightMeters * 10.5,
-      mieScaleHeightMeters * 14.0,
-      clearanceTop,
-    );
-    // Never allow extreme edge cases to exceed 22% of the body radius.
-    topAltitudeMeters = Math.min(topAltitudeMeters, Math.max(groundRadiusMeters * 0.22, clearanceTop));
-    ozoneCenterMeters = Math.min(rayleighScaleHeightMeters * 3.125, topAltitudeMeters * 0.42);
-    ozoneHalfWidthMeters = Math.min(rayleighScaleHeightMeters * 1.875, topAltitudeMeters * 0.28);
+  const air = pickAir(planet);
+  const radius = Math.max(1000, Number(planet?.R ?? planet?.radius) || AIR.radius);
+  const barometer = Number(planet?.atmosphere?.pressureBar);
+  const pressure = barometer > 0 ? barometer : Math.max(0.02, Number(planet?.atmoDensity) || 1);
+  const appearance = {
+    skyHex: air.skyHex, atmoHex: air.atmoHex, chemistry: air.name,
+    limbStrength: isGiant(planet) ? (type === 'iceGiant' ? 0.52 : 0.46)
+      : clamp(smoothstep(0.004, 0.85, pressure) * (type === 'barren' ? 0.35 : 0.62), 0, 0.68),
+  };
+  if (isGiant(planet)) {
+    return { ...giantAir(planet, air, radius), chemistry: air.name, hasSignificantAtmosphere: true, appearance };
   }
 
-  // ---- Column-preserving optical compensation -----------------------------
-  // Keeps both orbital limb glow and ground zenith/sunset optical depth
-  // cinema-grade across 28 km moons to 6,000 km planets while preventing tiny
-  // moons from turning into opaque ground fog.
-  let columnCompensation = 1.0;
-  if (groundRadiusMeters < EARTH_RADIUS_M) {
-    const verticalRatio = EARTH_RAYLEIGH_H / rayleighScaleHeightMeters;
-    const limbRatio = Math.sqrt((EARTH_RADIUS_M * EARTH_RAYLEIGH_H)
-      / (groundRadiusMeters * rayleighScaleHeightMeters));
-    columnCompensation = clamp(
-      Math.pow(Math.max(0.25, verticalRatio), 0.55) * Math.pow(Math.max(0.25, limbRatio), 0.30),
-      0.75,
-      12.5,
-    );
-  }
+  const gas = GAS[type] || GAS.lush;
+  const { haze } = air;
+  const seed = planet?.seed;
+  const relief = Math.max(0, Number(planet?.hAmp) || 0);
 
-  // ---- Effective atmospheric density scale --------------------------------
-  // Linear below 1 bar (preserves atmoDensity = 0.5 -> 0.5 contract),
-  // smoothly compressed above 1 bar so thick 2.7-7 bar atmospheres read as
-  // rich, dramatic shrouds without clipping to featureless milk.
-  const effectivePressure = pressure <= 1
-    ? pressure
-    : 1 + Math.log1p((pressure - 1) * 0.85) * 0.72;
-  const vacuumFade = !isGiant && hasPressure && pressure < 0.008
-    ? smoothstep(0.0005, 0.008, pressure)
-    : 1;
-  // Cap cold-world thermal density boost so icy worlds keep crisp alpine air
-  // instead of turning into optically opaque whiteout fog.
-  const thermalDensityFactor = isUnseededReference
-    ? (1 / temperatureScale)
-    : clamp(1 / temperatureScale, 0.76, type === 'ice' ? 0.92 : 1.12);
-  const densityScale = effectivePressure * vacuumFade * thermalDensityFactor;
+  // ---- Scale height: kT / (m g) -------------------------------------------
+  // Half the greenhouse warmth sits in the air column above the ground.
+  const sunlit = Number(planet?.equilibriumK);
+  const temperature = clamp(sunlit > 0 ? sunlit + 0.4 * (Number(planet.atmosphere?.greenhouseK) || 0)
+    : Number(planet?.weatherProfile?.temperatureK) || AIR.temperatureK, 60, 1200);
+  const gravity = Number(planet?.gravity) / 9.81
+    || (seed ? surfaceGravity(radius, Boolean(planet.isMoon), type) : 1);
+  const physical = AIR.scaleHeight * (temperature / AIR.temperatureK) * (AIR.molarMass / gas.mass) / gravity;
+  // Light worlds would wear their air as a balloon. Hold the rim to a few
+  // percent of the disc, and never below the relief.
+  const rim = radius * Math.min(0.0225, 0.0094 * (radius / 300000) ** -0.45);
+  const scaleHeight = Math.max(120, relief * 0.28, Math.min(physical, rim));
+  const hazeHeight = Math.max(50, scaleHeight * haze.height);
+  const clearance = relief * 2.2 + Math.min(4500, radius * 0.03);
+  const topAltitudeMeters = Math.min(Math.max(scaleHeight * 12.5, clearance), Math.max(radius * 0.218, clearance));
 
-  // ---- Assemble physical scattering & absorption vectors ------------------
-  let rayleigh;
-  let mie;
-  let ozoneAbsorption;
+  // ---- Columns ------------------------------------------------------------
+  // A ray along the horizon of a small world leaves its air soon. Give part of
+  // that path back, by how much rounder than Earth the world is: dusk needs it.
+  const roundness = (AIR.radius / AIR.scaleHeight) / (radius / scaleHeight);
+  const levelPath = clamp(roundness ** 0.75, 1, 2.4);
+  // No two worlds of a kind carry quite the same haze.
+  const grain = seed && air !== AIRS.lush[0] ? 0.7 + 0.6 * seedFloat(seed, 29) : 1;
+  const stained = seed ? 0.85 + 0.3 * seedFloat(seed, 47) : 1;
+  const rayleigh = rayleighCoefficients().map((v) => v * gas.scatter * AIR.scaleHeight / scaleHeight);
+  const extinctionAt550 = haze.depth * grain / hazeHeight;
+  const { extinction } = mieCoefficients({ extinctionAt550, angstromExponent: haze.slope });
+  const scattering = extinction.map((v, i) => v * haze.albedo[i]);
+  // One slot for what only absorbs, a triangle over altitude: the ozone layer,
+  // or vapour and smog, which sunlight makes high up and which sinks to the
+  // ground. The part of the triangle above it holds 2.8 scale heights.
+  const layer = air.stain
+    ? { center: 1.6 * scaleHeight, half: 3.2 * scaleHeight,
+      absorption: air.stain.map((v) => v * stained / (2.8 * scaleHeight)) }
+    : { center: Math.min(25000, scaleHeight * 3.125), half: Math.min(15000, scaleHeight * 1.875) };
+  layer.absorption ??= OZONE_ABSORPTION.map((v) => v * (air.ozone || 0) * 15000 / layer.half);
 
-  if (variant.isReferenceLush && groundRadiusMeters >= EARTH_RADIUS_M) {
-    // Exact Earth physical constants for reference contracts.
-    rayleigh = rayleighCoefficients();
-    mie = mieCoefficients();
-    ozoneAbsorption = [0.650e-6, 1.881e-6, 0.085e-6];
-  } else {
-    const k = U * columnCompensation;
-    rayleigh = scaleRgb(variant.rayleigh, k);
-    const mieScatter = scaleRgb(variant.mieScatter, k);
-    const mieExt = scaleRgb(variant.mieExt, k).map((ext, i) => Math.max(ext, mieScatter[i]));
-    mie = {
-      scattering: mieScatter,
-      extinction: mieExt,
-      absorption: mieExt.map((ext, i) => Math.max(0, ext - mieScatter[i])),
-      asymmetry: variant.asymmetry,
-    };
-    ozoneAbsorption = scaleRgb(variant.ozone, k);
-  }
-
-  const profile = createAtmosphereProfile({
-    groundRadiusMeters,
-    topAltitudeMeters,
-    rayleighScaleHeightMeters,
-    mieScaleHeightMeters,
-    ozoneCenterMeters,
-    ozoneHalfWidthMeters,
-    rayleigh,
-    mie,
-    ozoneAbsorption,
-    multipleScatteringFactor: 0.1,
-  });
-
-  // Preview/UI appearance synced with the physical chemistry.
-  const limbStrength = isGiant
-    ? (type === 'iceGiant' ? 0.52 : 0.46)
-    : clamp(smoothstep(0.004, 0.85, pressure) * (type === 'barren' ? 0.35 : 0.62), 0, 0.68);
-
+  const densityScale = visiblePressure(pressure);
   return {
-    profile,
+    profile: createAtmosphereProfile({
+      groundRadiusMeters: radius,
+      topAltitudeMeters,
+      rayleighScaleHeightMeters: scaleHeight,
+      mieScaleHeightMeters: hazeHeight,
+      ozoneCenterMeters: layer.center,
+      ozoneHalfWidthMeters: layer.half,
+      rayleigh,
+      mie: { scattering, extinction, absorption: extinction.map((v, i) => v - scattering[i]), asymmetry: haze.forward },
+      ozoneAbsorption: layer.absorption,
+      levelPath,
+    }),
     densityScale,
-    chemistry: variant.name,
-    hasSignificantAtmosphere: isGiant || densityScale > 0.004,
-    appearance: {
-      skyHex: variant.skyHex,
-      atmoHex: variant.atmoHex,
-      limbStrength,
-      chemistry: variant.name,
-    },
+    chemistry: air.name,
+    hasSignificantAtmosphere: densityScale > 0.004,
+    appearance,
   };
 }
 
 /**
- * Lightweight appearance lookup for star-map/system preview and planet palette
- * setup without building full physics profiles.
+ * Colours for the star map, the system preview and the planet palettes,
+ * without building the optical profile.
  */
 export function atmosphereAppearance(body) {
-  const variant = selectChemistryVariant(body);
+  const air = pickAir(body);
   const type = body?.type || 'lush';
-  const isGiant = type === 'gasGiant' || type === 'iceGiant' || Boolean(body?.isGasGiant);
+  const giant = isGiant(body);
   const pressure = Number(body?.atmosphere?.pressureBar);
   const hasPressure = Number.isFinite(pressure);
-  const visible = isGiant || (!hasPressure ? type !== 'barren' : pressure >= 0.006);
+  const visible = giant || (!hasPressure ? type !== 'barren' : pressure >= 0.006);
   const opacity = !visible ? 0
-    : isGiant ? (type === 'iceGiant' ? 0.46 : 0.42)
+    : giant ? (type === 'iceGiant' ? 0.46 : 0.42)
       : clamp(0.14 + smoothstep(0.006, 1.4, hasPressure ? pressure : 0.8) * 0.44, 0.14, 0.58);
-  return {
-    skyHex: variant.skyHex,
-    atmoHex: variant.atmoHex,
-    opacity,
-    visible,
-    chemistry: variant.name,
-  };
+  return { skyHex: air.skyHex, atmoHex: air.atmoHex, opacity, visible, chemistry: air.name };
 }

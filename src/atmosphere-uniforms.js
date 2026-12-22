@@ -26,6 +26,7 @@ export function atmosphereUniforms(camera = { far: 1e7 }) {
     uBetaOzone: { value: new THREE.Vector3() },
     uMieAsymmetry: { value: 0.8 },
     uDensityScale: { value: 1 },
+    uLevelPath: { value: 1 },
     uGroundAlbedo: { value: new THREE.Color(0.18, 0.2, 0.16) },
     uSunDirection0: { value: new THREE.Vector3(0, 1, 0) },
     uSunColor0: { value: new THREE.Color(1, 1, 1) },

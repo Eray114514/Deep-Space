@@ -26,20 +26,27 @@ export function measureRadiance(data, width, height, stride) {
   return { stellar: stellar / Math.max(1, width * height), scene: weights ? 2 ** (logSum / weights) : 0 };
 }
 
+// What the meter does about a frame that is not middle grey, in stops: how far
+// off it lets a frame be, the share of the rest it makes up for, and the most it
+// goes. Photographs of land by day lie close to middle grey, woods and dark
+// ground a little under it. For snow it closes a little.
+export const METER = {
+  slack: 0.25, open: 0.72, openMost: 2.0,
+  duskSlack: 1.4, duskOpen: 0.42, duskMost: 1.3,
+  closeSlack: 0.15, close: 0.22, closeMost: 0.42,
+};
+
 // Keep the environmental exposure as the reference for time of day, weather
 // and albedo. A partial response, in stops, preserves the distinction between
-// a bright snowfield and a dark wood. Never compensate for darkness in space.
+// a bright snowfield and a dark wood. Never compensate for darkness in space,
+// nor for the night, which has its own exposure (world/daylight-fill.js).
 export function exposureBias(luminance, reference, daylight) {
   if (!(luminance > 0 && reference > 0 && daylight > 0)) return 0;
-  const stops = Math.log2(0.18 / (reference * luminance));
-  const magnitude = Math.max(0, Math.abs(stops) - 0.15);
-  if (!magnitude) return 0;
-  // In full daylight, preserve the drop in light under a canopy. Let
-  // the eye open further at dusk, before the night response takes over.
-  const dusk = Math.min(1, Math.max(0, (1 - daylight) * 3));
-  return Math.min(1, daylight) * (stops > 0
-    ? Math.min(0.38 + 0.34 * dusk, magnitude * (0.21 + 0.15 * dusk))
-    : -Math.min(0.42, magnitude * 0.22));
+  const stops = Math.log2(0.18 / (reference * luminance)), some = Math.min(1, daylight * 5);
+  if (stops < 0) return -some * Math.min(METER.closeMost, Math.max(0, -stops - METER.closeSlack) * METER.close) || 0;
+  // In full daylight, preserve the drop in light under a canopy.
+  const dusk = Math.min(1, Math.max(0, (1 - daylight) * 2)), mix = (day, low) => day + (low - day) * dusk;
+  return some * Math.min(mix(METER.openMost, METER.duskMost), Math.max(0, stops - mix(METER.slack, METER.duskSlack)) * mix(METER.open, METER.duskOpen));
 }
 
 export function approachExposure(current, target, dt) {

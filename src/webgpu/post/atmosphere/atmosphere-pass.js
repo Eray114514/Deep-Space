@@ -5,9 +5,10 @@ import * as THREE from 'three';
 import { atmosphereUniforms } from '../../../atmosphere-uniforms.js';
 import { bindStellarOcclusion } from '../../../stellar-occlusion.js';
 import {
-  atmosphereRenderProfile,
+  aerosolLoad, atmosphereRenderProfile, clearAir, floorAlbedo, groundAlbedo,
   makeLutTexture, opticalDepthCacheKey, prewarmOpticalDepth,
 } from '../../../atmosphere-pass-webgl.js';
+import { openSky } from '../../../atmosphere-sky-light.js';
 import { WgslPass } from '../wgsl-pass.js';
 import { surfaceLightingLayout } from '../cloud/cloud-field-wgsl.js';
 import {
@@ -19,48 +20,21 @@ import {
   createMultipleScatteringLutWebGPU,
   disposeMultipleScatteringBakeCache,
 } from './atmosphere-multiple-scattering.js';
+import { SKY_LIGHT_GRID } from './atmosphere-transport-wgsl.js';
 
 const surfaceInputs = [...surfaceLightingLayout.map(([name]) => name), 'tShadow', 'uSurfaceTex'];
 
 const LUT_CACHE_LIMIT = 4;
+const { smoothstep } = THREE.MathUtils;
 
 const _cameraOffset = new THREE.Vector3();
 const _eyeOffset = new THREE.Vector3();
 const _localCamera = new THREE.Vector3();
 const _rotation = new THREE.Matrix4();
+const _gaze = new THREE.Vector3();
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
-}
-
-// Local weather cannot describe a whole visible hemisphere from orbit.
-// Limit it to the full-resolution depth pass. The reduced cloud history
-// uses its own representative depth, which diverges at ridgelines.
-export function boundaryAerosol(planet, altitude) {
-  if (planet.liquid !== 'water' && planet.liquid !== 'toxic') return 0;
-  const layer = 1 - THREE.MathUtils.smoothstep(altitude, 6500, 24000);
-  return layer * (1.35 + (planet.surfaceAerosol ?? 0.9));
-}
-
-function groundAlbedo(planet) {
-  const palette = planet?.palU;
-  if (!palette) return new THREE.Color(0.18, 0.2, 0.16);
-  const average = (colors, count) => {
-    const result = new THREE.Color(0, 0, 0);
-    const total = Math.max(1, Math.min(colors?.length || 0, Math.round(count || 0)));
-    for (let index = 0; index < total; index++) {
-      result.add(colors?.[index] || new THREE.Color(0.18, 0.2, 0.16));
-    }
-    return result.multiplyScalar(1 / total);
-  };
-  const land = average(palette.landC, palette.landN);
-  const combined = !palette.hasSea
-    ? land
-    : land.multiplyScalar(0.42).add(average(palette.seaC, palette.seaN).multiplyScalar(0.58));
-  combined.r = clamp(combined.r, 0.04, 0.42);
-  combined.g = clamp(combined.g, 0.04, 0.44);
-  combined.b = clamp(combined.b, 0.04, 0.46);
-  return combined;
 }
 
 export class AtmospherePassWebGPU {
@@ -76,12 +50,23 @@ export class AtmospherePassWebGPU {
     this.visualEnabled = true;
     this.enabled = true;
     this.sceneDepthTexture = null;
+    this.lightingFrame = null;
+    this.openSky = undefined;
+    this.sunMaps = null;   // the world's shadow maps (world-shadow.js)
 
     this.uniforms = {
       ...atmosphereUniforms(camera || undefined),
+      tSkyLight: { value: null },
       tAo: { value: null },
       uShadowTint: { value: new THREE.Color() },
       uAoStrength: { value: 0 },
+      tLand: { value: null },
+      uLandMatrix: { value: new THREE.Matrix4() },
+      uLandLayer: { value: 0 },
+      uLandBias: { value: 0 },
+      uLandShade: { value: 0 },
+      uLandPhase: { value: 0 },
+      // Haze the sea adds to these coefficients. The weather is in them now.
       uBoundaryLayer: { value: 0 },
       tBase: { value: null },
       tSceneDepth: { value: null },
@@ -123,11 +108,11 @@ export class AtmospherePassWebGPU {
     this.uniforms.uEnabled.value = this.activePlanet && this.visualEnabled ? 1 : 0;
     if (!this.activePlanet) {
       this.activeCache = null;
-      this.uniforms.uBoundaryLayer.value = 0;
       this.lutTexture = null;
       this.profileState = null;
       this.uniforms.tOpticalDepth.value = null;
       this.uniforms.tMultipleScattering.value = null;
+      this.uniforms.tSkyLight.value = null;
       this.uniforms.uMultipleEnabled.value = 0;
       return;
     }
@@ -141,7 +126,7 @@ export class AtmospherePassWebGPU {
       this.profileState.profile.mie.asymmetry,
       this.profileState.profile.ozoneAbsorption,
       this.profileState.densityScale,
-      groundAlbedo(this.activePlanet).toArray(),
+      floorAlbedo(this.activePlanet).toArray(),
     ]);
     let cached = this.profileCache.get(cacheKey);
     if (!cached) {
@@ -163,6 +148,7 @@ export class AtmospherePassWebGPU {
     this.lutTexture = cached.texture;
     this.activeCache = cached;
     this.uniforms.tMultipleScattering.value = cached.multiple?.texture || null;
+    this.uniforms.tSkyLight.value = cached.multiple?.skyLight || null;
     this.uniforms.uMultipleEnabled.value = cached.multiple ? 1 : 0;
     this.uniforms.tOpticalDepth.value = this.lutTexture;
     const { profile, densityScale } = this.profileState;
@@ -175,11 +161,10 @@ export class AtmospherePassWebGPU {
     u.uOzoneCenter.value = profile.ozoneCenterMeters;
     u.uOzoneHalfWidth.value = profile.ozoneHalfWidthMeters;
     u.uBetaRayleigh.value.fromArray(profile.rayleigh);
-    u.uBetaMieScatter.value.fromArray(profile.mie.scattering);
-    u.uBetaMieExtinction.value.fromArray(profile.mie.extinction);
     u.uBetaOzone.value.fromArray(profile.ozoneAbsorption);
     u.uMieAsymmetry.value = profile.mie.asymmetry ?? 0.8;
     u.uDensityScale.value = densityScale;
+    u.uLevelPath.value = profile.levelPath;
     u.uGroundAlbedo.value.copy(groundAlbedo(this.activePlanet));
     this.updatePlanetUniforms(this.activePlanet, nav);
   }
@@ -198,7 +183,12 @@ export class AtmospherePassWebGPU {
     _cameraOffset.add(_eyeOffset.setFromMatrixPosition(this.camera.matrixWorld));
     planet.worldOffsetToLocal?.(_cameraOffset, _localCamera);
     u.uCameraLocal.value.copy(_localCamera);
-    u.uBoundaryLayer.value = boundaryAerosol(planet, _localCamera.length() - planet.R);
+    _gaze.set(0, 0, -1).transformDirection(this.camera.matrixWorld).applyQuaternion(planet._invFrame);
+    this.openSky = openSky(planet, _localCamera, this.openSky, _gaze);
+    const { mie } = this.profileState.profile;
+    const load = aerosolLoad(planet, _localCamera.length() - planet.R);
+    u.uBetaMieScatter.value.fromArray(mie.scattering).multiplyScalar(load);
+    u.uBetaMieExtinction.value.fromArray(mie.extinction).multiplyScalar(load);
     _rotation.makeRotationFromQuaternion(planet._invFrame);
     u.uWorldToLocal.value.copy(_rotation);
     u.uRadianceScale.value = planet.stellarLightField?.radianceScale ?? 3.2;
@@ -223,6 +213,10 @@ export class AtmospherePassWebGPU {
 
   setLightingFrame(lightingFrame, { sunShadowPreTransmitted = false } = {}) {
     const u = this.uniforms;
+    // Lamps and exposure of the next frame follow the sky this pass draws.
+    if (this.lightingFrame) this.lightingFrame.openSky = null;
+    this.lightingFrame = lightingFrame;
+    if (lightingFrame) lightingFrame.openSky = this.openSky;
     if (!lightingFrame) {
       u.uMoonEnergy.value = 0;
       u.uNightSkyEnergy.value = 0;
@@ -241,11 +235,43 @@ export class AtmospherePassWebGPU {
     if (!this.activePlanet || !this.activeCache) return;
     const u = this.uniforms;
     if (!this.activeCache.multiple) {
-      const bake = () => createMultipleScatteringLutWebGPU(renderer, u);
+      const bake = () => {
+        const air = clearAir(u, this);
+        const ground = createMultipleScatteringLutWebGPU(renderer, air, { steps: 24 });
+        const sky = createMultipleScatteringLutWebGPU(renderer, air, { steps: 24, grid: SKY_LIGHT_GRID });
+        return {
+          texture: ground.texture, skyLight: sky.texture,
+          dispose() { ground.dispose(); sky.dispose(); },
+        };
+      };
       this.activeCache.multiple = profiler ? profiler.run('air-transport', bake) : bake();
     }
     u.tMultipleScattering.value = this.activeCache.multiple.texture;
+    u.tSkyLight.value = this.activeCache.multiple.skyLight;
     u.uMultipleEnabled.value = 1;
+  }
+
+  // How far the hills shade the air: all of it from sunrise on, and no more once
+  // the sun is so high that hardly any air lies behind them.
+  shadeAir() {
+    const u = this.uniforms, maps = this.sunMaps;
+    const slice = maps?.count ? maps.cascades[maps.count - 1] : null;
+    u.uLandShade.value = 0;
+    u.tLand.value = null;
+    if (!slice?.terrainOnly || !(slice.weight > 0) || slice.body !== this.activePlanet || !this.camera) return;
+    const sun = u.uSunDirection0.value, eye = u.uCameraLocal.value;
+    // (after dark the maps are a moon's)
+    if (slice.lightLocal.dot(sun) < 0.999 * sun.length()) return;
+    const height = eye.dot(sun) / (eye.length() * sun.length());
+    const shade = (maps.light?.shadow.cascades?.blend ?? 1)
+      * smoothstep(height, -0.02, 0) * (1 - smoothstep(height, 0.35, 0.5));
+    if (!(shade > 0)) return;
+    u.uLandShade.value = shade;
+    u.tLand.value = maps.texture;
+    u.uLandLayer.value = maps.count - 1;
+    u.uLandBias.value = 2 * slice.texel / (slice.camera.far - slice.camera.near);
+    u.uLandMatrix.value.multiplyMatrices(slice.sampleMatrix, this.camera.matrixWorld);
+    u.uLandPhase.value = (u.uLandPhase.value + 0.61803398875) % 1;
   }
 
   // Accepts either render(readBuffer, writeBuffer) or EffectComposer-style
@@ -273,6 +299,7 @@ export class AtmospherePassWebGPU {
       u.uInvProjection.value.copy(this.camera.projectionMatrixInverse);
       u.uCameraWorld.value.copy(this.camera.matrixWorld);
     }
+    this.shadeAir();
     u.tAo.value = ao?.tAo.value ?? u.tBase.value;
     u.uAoStrength.value = ao?.uAoStrength.value ?? 0;
     if (ao) u.uShadowTint.value.copy(ao.uShadowTint.value);
@@ -295,6 +322,7 @@ export class AtmospherePassWebGPU {
     this.activeCache = null;
     this.uniforms.tOpticalDepth.value = null;
     this.uniforms.tMultipleScattering.value = null;
+    this.uniforms.tSkyLight.value = null;
     this.uniforms.uMultipleEnabled.value = 0;
     this.uniforms.uEnabled.value = 0;
     this.sceneDepthTexture = null;

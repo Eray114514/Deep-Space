@@ -12,7 +12,7 @@ export const atmosphereUniformGLSL = `        uniform sampler2D tOpticalDepth, t
         uniform float uOzoneCenter, uOzoneHalfWidth;
         uniform vec3 uBetaRayleigh, uBetaMieScatter, uBetaMieExtinction, uBetaOzone;
         uniform float uMieAsymmetry;
-        uniform float uDensityScale;
+        uniform float uDensityScale, uLevelPath;
         uniform vec3 uGroundAlbedo;
         uniform vec3 uSunDirection0, uSunColor0;
         uniform float uSunEnergy0;
@@ -35,6 +35,11 @@ export const atmosphereTransportGLSL = `
           if (discriminant < 0.0) return vec2(-1.0);
           float root = sqrt(discriminant);
           return vec2(-b - root, -b + root);
+        }
+
+        // levelAir() of src/atmosphere-physics.js.
+        float levelAir(float radialCosine) {
+          return 1.0 + (uLevelPath - 1.0) / (1.0 + 25.0 * radialCosine * radialCosine);
         }
 
         float ozoneDensity(float altitude) {
@@ -155,6 +160,12 @@ export const atmosphereTransportGLSL = `
           L += T * source * mediumIntegral(extinction, distance);
           T *= exp(-extinction * distance);
         }
+        // Moon and stars come up only in nautical dusk. Any earlier and they grey
+        // the colours that are left of the sunset.
+        float nightShare(float sunMu) {
+          float dark = 1.0 - smoothstep(-0.26, -0.07, sunMu);
+          return dark * dark;
+        }
         bool gAirPhasesReady = false;
         bool gAirHasSun0 = false, gAirHasSun1 = false, gAirHasNight = false;
         vec3 gAirSunDir0 = vec3(0.0, 1.0, 0.0), gAirSunDir1 = vec3(0.0, 1.0, 0.0);
@@ -169,10 +180,11 @@ export const atmosphereTransportGLSL = `
           float radius = length(position);
           float altitude = radius - uGroundR;
           if (uEnabled < 0.5 || altitude < 0.0 || altitude > uTopAltitude) return;
-          float rayleighDensity = exp(-altitude / uRayleighScaleHeight) * uDensityScale;
-          float mieDensity = exp(-altitude / uMieScaleHeight) * uDensityScale;
+          float density = uDensityScale * levelAir(dot(position, direction) / max(radius, 1.0));
+          float rayleighDensity = exp(-altitude / uRayleighScaleHeight) * density;
+          float mieDensity = exp(-altitude / uMieScaleHeight) * density;
           extinction = uBetaRayleigh * rayleighDensity + uBetaMieExtinction * mieDensity
-            + uBetaOzone * ozoneDensity(altitude) * uDensityScale;
+            + uBetaOzone * ozoneDensity(altitude) * density;
           if (gAirPhasesReady) {
             vec3 radial = position / max(radius, 1.0);
             if (gAirHasSun0) {
@@ -185,7 +197,7 @@ export const atmosphereTransportGLSL = `
             }
             if (gAirHasNight) {
               float sunMuN = dot(radial, gAirSunDir0);
-              float nightMask = 1.0 - smoothstep(-0.16, 0.05, sunMuN);
+              float nightMask = nightShare(sunMuN);
               if (nightMask > 0.001) {
                 // Moonlit Rayleigh + Mie atmospheric scatter (creates readable midnight sapphire
                 // sky dome, silver-blue moon halo, and misty aerial depth over nocturnal ridges)

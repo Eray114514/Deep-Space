@@ -1,15 +1,12 @@
-// Outdoor sky fill and ground bounce for the WebGPU look (docs/issues.md E7).
+// Outdoor sky fill, ground bounce, exposure and film colour for the WebGPU
+// look (docs/issues.md E7).
 //
-// main.js drives the world HemisphereLight from the LightingFrame: the sky
-// colour is the normalised shadow tint (zenith-weighted, almost pure cyan)
-// and the ground colour is groundBounce. On WebGPU that left shaded surfaces
-// blue-grey and too dark against the rendered sky, and the bounce from sunlit
-// grass a quarter of albedo x (sun + sky). This reshapes the same light by
-// day weight only: night and the WebGL path keep the authored values.
+// main.js drives the world HemisphereLight from the LightingFrame. Those
+// authored colours still hold by night and on the WebGL path. While any sun
+// lights the air, the sky's share comes from the sky that is drawn:
 //
-//   sky:    the dome is not its zenith. Horizon haze and cumulus whiten the
-//           integrated irradiance, so part of the chroma goes, and its level
-//           follows the rendered sky's brightness more closely.
+//   sky:    the irradiance of the clear sky on level ground and on walls
+//           (src/atmosphere-sky-light.js), whitened a little by its clouds.
 //   ground: sunlit ground lights everything that faces it. The screen-space
 //           transport adds near-field bounce on top within 125 m.
 //
@@ -21,25 +18,37 @@ export const OUTDOOR_LOOK = typeof location === 'undefined'
   || new URLSearchParams(location.search).get('outdoorlook') !== '0';
 
 export const DAYLIGHT_FILL = {
-  skyGain: 1.35, // irradiance multiplier at full day
-  sunsetSkyGain: 1.25, // extra multiplier at golden hour (the dome outshines the sun on horizontal ground)
-  // The authored fill is zenith plus anti-solar horizon. At golden hour the
-  // brightest sky is the glow around the sun: add a share of it, warm.
-  sunsetGlow: 0.45,
-  skyDesaturate: 0.42, // share of the sky colour moved to its own luminance
+  // Leaves, trunks and rocks stand in each other's way: they do not see the
+  // whole sky.
+  skyGain: 0.85,
+  duskGain: 3.6, // and an eye used to the dusk makes more of what is left
+  skyDesaturate: 0.3, // share of the sky colour moved to its own luminance
   groundGain: 1.9, // ground bounce multiplier at full day
-  // Eye adaptation on the ground. Flat ground at golden hour receives a tenth
-  // of the noon sun, while the authored exposure only opened 0.12 stop.
-  dayExposure: 1.08,
-  sunsetExposure: 1.7,
-  twilightExposure: 1.25,
+  dayExposure: 1.16,
+  // The eye lets a dusk sky fall to this share of its brightness at noon and
+  // then opens with it, until moon and stars give more than the sky does. It
+  // opens further for the darker sky opposite a low sun.
+  duskSky: 0.48,
+  afterglow: 1.45, // it gets used to the dark in the minutes after sunset
+  underCloud: 0.5, // share of the sky a closed deck keeps from it
+  cloudyDay: 0.22, // how much further it opens below one by day
+  turning: 0.75,
+  moonlight: 0.145, // what a unit of moonlight counts for beside the sky
+  starlight: 0.0009,
+  // AgX bleaches strongly coloured light. This gives the glow of a low sun
+  // most of its chroma back.
+  duskChroma: 1.45,
 };
 
 const _sky = new THREE.Color();
 const _ground = new THREE.Color();
-const _grey = new THREE.Color();
-const _glow = new THREE.Color();
+const _lit = new THREE.Color();
 const luma = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+const smooth = (a, b, x) => {
+  const t = clamp01((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
 
 // The world light is a root child. Its direction is the planet normal at
 // the observer, independent of camera roll and floating origin. Clear the
@@ -51,29 +60,25 @@ export function orientSkyLight(hemi, frame) {
   if (hemi.skyMoments) hemi.skyMoments.active = false;
 }
 
-function projectSky(hemi, frame, weight) {
-  if (!frame.skyHorizon || !frame.skyZenith || !frame.skyHorizonSun || !frame.sunDirectionWorld || !weight) return;
+const whiten = (color, share) => {
+  const y = luma(color);
+  return color.setRGB(color.r + (y - color.r) * share, color.g + (y - color.g) * share, color.b + (y - color.b) * share);
+};
+
+// The shader gives a wall the mean of sky and ground, plus `horizon`, plus
+// `solar` towards the sun. A wall sees half a sky, and more of its bright rim.
+function projectSky(hemi, frame, { level, facing, away }, settings) {
   const sky = hemi.skyMoments ??= {
     horizon: new THREE.Color(), solar: new THREE.Color(), axis: new THREE.Vector3(),
   };
-  // For radiance linear in elevation cosine the cosine-weighted mean
-  // elevation is 2/3 looking up and 4/(3*pi) on a vertical wall. A wall
-  // sees half a sky. The remainder vanishes at both poles.
-  const horizon = (1 / 3 - 2 / (3 * Math.PI)) * weight;
-  sky.horizon.setRGB(
-    (frame.skyHorizon.r - frame.skyZenith.r) * horizon,
-    (frame.skyHorizon.g - frame.skyZenith.g) * horizon,
-    (frame.skyHorizon.b - frame.skyZenith.b) * horizon,
-  );
-  // The first azimuthal moment of a half-cosine solar lobe on the upper
-  // hemisphere is 1/6. Do not normalize its projection: azimuth disappears
-  // smoothly when the light reaches the zenith.
+  // Do not normalize the projection of the sun: azimuth disappears smoothly
+  // when the light reaches the zenith.
   sky.axis.copy(frame.sunDirectionWorld).projectOnPlane(hemi.position);
-  sky.solar.setRGB(
-    frame.skyHorizonSun.r - frame.skyHorizon.r,
-    frame.skyHorizonSun.g - frame.skyHorizon.g,
-    frame.skyHorizonSun.b - frame.skyHorizon.b,
-  ).multiplyScalar(weight / 6);
+  const wall = settings.skyGain / 2, turn = wall / Math.max(0.2, sky.axis.length());
+  const rim = level.map((v, k) => (facing[k] + away[k] - v) * wall);
+  const lobe = level.map((v, k) => (facing[k] - away[k]) * turn);
+  whiten(sky.horizon.setRGB(...rim), settings.skyDesaturate);
+  whiten(sky.solar.setRGB(...lobe), settings.skyDesaturate);
   sky.active = true;
 }
 
@@ -82,44 +87,48 @@ function projectSky(hemi, frame, weight) {
  * Call after main.js has written the authored values for this frame.
  */
 export function shapeDaylightFill(hemi, frame, settings = DAYLIGHT_FILL) {
-  if (!frame || !OUTDOOR_LOOK) return;
-  const day = Math.min(1, Math.max(0, frame.day * (1 - frame.night)));
-  if (day <= 0.001) return;
-  const air = Math.min(1, Math.max(0, (frame.atmosphere ?? 0) * 1.6));
-  const w = day * air;
-  projectSky(hemi, frame, w);
-  const sunset = Math.min(1, Math.max(0, frame.sunset || 0));
+  const open = frame?.openSky;
+  if (!open || !OUTDOOR_LOOK) return;
+  const night = clamp01(frame.night);
+  const day = clamp01(frame.day * (1 - night)) * clamp01((frame.atmosphere ?? 0) * 1.6);
   // Irradiance = colour x intensity. Work in irradiance, then renormalise.
-  _sky.copy(hemi.color).multiplyScalar(hemi.intensity);
-  _ground.copy(hemi.groundColor).multiplyScalar(hemi.intensity);
-  const y = luma(_sky);
-  _sky.lerp(_grey.setRGB(y, y, y), settings.skyDesaturate * w);
-  const skyGain = 1 + (settings.skyGain - 1) * w + (settings.sunsetSkyGain - 1) * sunset * w;
-  _sky.multiplyScalar(skyGain);
-  if (frame.skyHorizonSun) _sky.add(_glow.copy(frame.skyHorizonSun).multiplyScalar(settings.sunsetGlow * sunset * air));
-  _ground.multiplyScalar(1 + (settings.groundGain - 1) * w);
+  _ground.copy(hemi.groundColor).multiplyScalar(hemi.intensity * (1 + (settings.groundGain - 1) * day));
+  _sky.copy(hemi.color).multiplyScalar(hemi.intensity * night);
+  const [r, g, b] = open.level;
+  const clear = whiten(new THREE.Color(r, g, b), settings.skyDesaturate);
+  const dusk = 1 - smooth(-0.06, 0.05, open.sunMu ?? 1);
+  // Clouds that catch the last sun from below light the land with its red.
+  const cover = clamp01(frame.deckCover ?? 0), thin = 0.6 * clamp01(frame.deckVeil ?? 0) * (1 - cover);
+  if (cover > 0) clear.add(_lit.fromArray(open.lowDeck).multiplyScalar(cover));
+  if (thin > 0) clear.add(_lit.fromArray(open.highDeck).multiplyScalar(thin));
+  _sky.add(clear.multiplyScalar(settings.skyGain * (1 + (settings.duskGain - 1) * dusk)));
+  projectSky(hemi, frame, open, settings);
   const peak = Math.max(_sky.r, _sky.g, _sky.b, 1e-6);
   hemi.intensity = peak;
   hemi.color.copy(_sky).multiplyScalar(1 / peak);
   hemi.groundColor.copy(_ground).multiplyScalar(1 / peak);
 }
 
-const smooth = (a, b, x) => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
+const inAir = (frame) => smooth(0.95, 0.995, frame.proximity ?? 0) * clamp01((frame.atmosphere ?? 0) * 1.6);
 
 /** Exposure multiplier on a planet surface in air (WebGPU look). */
 export function outdoorExposureGain(frame, mode, settings = DAYLIGHT_FILL) {
-  if (!frame || mode !== 'planet' || !OUTDOOR_LOOK) return 1;
-  const ground = smooth(0.95, 0.995, frame.proximity ?? 0)
-    * Math.min(1, Math.max(0, (frame.atmosphere ?? 0) * 1.6));
-  if (ground <= 0.001) return 1;
-  const day = Math.min(1, Math.max(0, frame.day * (1 - frame.night)));
-  const sunset = Math.min(1, Math.max(0, frame.sunset || 0));
-  const twilight = Math.min(1, Math.max(0, frame.twilight || 0)) * (1 - sunset);
-  const lift = (settings.dayExposure - 1) * day * (1 - sunset)
-    + (settings.sunsetExposure - 1) * sunset
-    + (settings.twilightExposure - 1) * twilight;
-  return 1 + lift * ground;
+  const open = frame?.openSky;
+  if (!open || mode !== 'planet' || !OUTDOOR_LOOK) return 1;
+  // Only below the clouds: above them there is more light than anywhere.
+  const deck = clamp01((frame.overcast ?? 0) / 0.42) * (1 - smooth(1500, 3500, open.altitude ?? 0));
+  const seen = open.glow / open.turned ** settings.turning * (1 - settings.underCloud * deck)
+    + settings.moonlight * (frame.moonIntensity ?? 0) + settings.starlight;
+  const sun = open.sunMu ?? 1, after = smooth(-0.25, -0.13, sun) * (1 - smooth(-0.11, -0.01, sun));
+  const dusk = settings.duskSky * (1 + (settings.afterglow - 1) * after) * open.noon / seen;
+  const day = settings.dayExposure * (1 + settings.cloudyDay * deck);
+  return 1 + (Math.cbrt(day ** 3 + dusk ** 3) - 1) * inAir(frame);
+}
+
+/** How much chroma the film keeps: more while the highest sun stands low. */
+export function outdoorChroma(frame, settings = DAYLIGHT_FILL) {
+  const sun = frame?.openSky?.sunMu;
+  if (sun == null || !OUTDOOR_LOOK) return 1;
+  const low = smooth(-0.2, -0.1, sun) * (1 - smooth(0.05, 0.22, sun));
+  return 1 + (settings.duskChroma - 1) * low * inAir(frame);
 }

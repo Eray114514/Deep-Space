@@ -22,6 +22,9 @@ struct VsOut {
 }
 `;
 
+// How far the sea is drawn above where it lies, as a share of its distance.
+export const SEA_LIFT = 0.0015;
+
 export const depthHelpersWGSL = /* wgsl */`
 override USE_LOG_DEPTH: bool = false;
 
@@ -55,6 +58,21 @@ fn decodeLinearDepth(d: f32, invProj: mat4x4f, cameraFar: f32) -> f32 {
   }
   let v = invProj * vec4f(0.0, 0.0, d, 1.0);
   return -v.z / v.w;
+}
+
+// Far off the sea is drawn above where it lies, SEA_LIFT of its distance, to
+// cover land too coarse to know its own shore (ocean-wgsl.js). High up that is
+// above the clouds. Gives back how far along a unit ray the water really is.
+// From farther still all land counts as low: clouds ride over high ground, and
+// their height out there is too coarse to be told from its own.
+fn unliftedDistance(origin: vec3f, direction: vec3f, distance: f32, groundR: f32) -> f32 {
+  let lift = ${SEA_LIFT} * max(distance - 700.0, 0.0);
+  if (lift < 20.0) { return distance; }
+  let height = length(origin + direction * distance) - groundR;
+  let b = dot(origin, direction);
+  let r = length(origin);
+  let sea = -b - sqrt(max(0.0, b * b - (r - groundR) * (r + groundR)));
+  return mix(max(distance, sea), distance, smoothstep(1.1, 1.4, height / lift) * (1.0 - smoothstep(5e5, 1.5e6, distance)));
 }
 
 // Encode forward view-space depth (-view.z > 0) back into depth buffer value.

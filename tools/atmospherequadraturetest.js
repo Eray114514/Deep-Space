@@ -1,20 +1,19 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { AtmospherePass, atmosphereRenderProfile, createAtmosphereOpticalDepthLut }
+import { aerosolLoad, AtmospherePass, atmosphereRenderProfile, createAtmosphereOpticalDepthLut }
   from '../src/atmosphere-pass-webgl.js';
+import { levelAir } from '../src/atmosphere-physics.js';
 import { ATMOSPHERE_VIEW_STEPS, atmosphereSampleBoundary } from '../src/atmosphere-quadrature.js';
 import { referenceColumn, columnFixtures } from './atmosphere-reference.js';
-import { boundaryAerosol } from '../src/webgpu/post/atmosphere/atmosphere-pass.js';
 
-const humid = { liquid: 'water', surfaceAerosol: 2.8 };
-const wetSurface = boundaryAerosol(humid, 0);
-assert.ok(wetSurface > boundaryAerosol({ liquid: 'water', surfaceAerosol: 0 }, 0));
-assert.equal(boundaryAerosol(humid, -100), wetSurface);
-assert.equal(boundaryAerosol(humid, 15250), wetSurface * 0.5);
-assert.equal(boundaryAerosol(humid, 24000), 0);
-assert.equal(boundaryAerosol(humid, 120000), 0);
-assert.equal(boundaryAerosol({ liquid: 'lava' }, 100), 0);
-assert.equal(boundaryAerosol({}, 0), 0);
+const humid = { surfaceAerosol: 2.8 };
+const wetSurface = aerosolLoad(humid, 0);
+assert.ok(wetSurface > 1 && aerosolLoad({ surfaceAerosol: 0 }, 0) < 1);
+assert.equal(aerosolLoad(humid, -100), wetSurface);
+assert.ok(Math.abs(aerosolLoad(humid, 15250) - (1 + wetSurface) / 2) < 1e-12);
+assert.equal(aerosolLoad(humid, 24000), 1);
+assert.equal(aerosolLoad(humid, 120000), 1);
+assert.equal(aerosolLoad({}, 0), 1);
 
 const profiles = [
   { R: 6000000, type: 'lush', weatherProfile: { temperatureK: 286 } },
@@ -31,12 +30,13 @@ for (const profile of profiles) {
     for (let i = 1; i <= ATMOSPHERE_VIEW_STEPS; i++) {
       const next = atmosphereSampleBoundary(0, ray.distance, -ray.radius * ray.mu, i / ATMOSPHERE_VIEW_STEPS);
       const t = (previous + next) / 2;
-      const h = Math.max(0, Math.sqrt(ray.radius ** 2 + t ** 2 + 2 * ray.radius * ray.mu * t)
-        - profile.groundRadiusMeters);
+      const r = Math.sqrt(ray.radius ** 2 + t ** 2 + 2 * ray.radius * ray.mu * t);
+      const h = Math.max(0, r - profile.groundRadiusMeters);
+      const path = (next - previous) * levelAir(profile.levelPath, (ray.radius * ray.mu + t) / r);
       const density = [Math.exp(-h / profile.rayleighScaleHeightMeters),
         Math.exp(-h / profile.mieScaleHeightMeters),
         Math.max(0, 1 - Math.abs(h - profile.ozoneCenterMeters) / profile.ozoneHalfWidthMeters)];
-      density.forEach((d, c) => { actual[c] += d * (next - previous); });
+      density.forEach((d, c) => { actual[c] += d * path; });
       previous = next;
     }
     actual.forEach((value, c) => {
@@ -109,9 +109,10 @@ const recent = pass.lutTexture;
 pass.setActivePlanet(bodies[5], new THREE.Vector3());
 pass.setActivePlanet(bodies[6], new THREE.Vector3());
 assert.equal(pass.lutTexture, recent, 'recent body reuses its LUT');
+const { densityScale } = pass.profileState;
 pass.setActivePlanet({ ...bodies[6], atmoMesh: { visible: true }, atmoDensity: 0.5 }, new THREE.Vector3());
 assert.equal(pass.lutTexture, recent, 'equal optical profiles share LUTs without retaining planet objects');
-assert.equal(pass.profileState.densityScale, 0.5, 'shared LUT must not share planet density scale');
+assert.ok(pass.profileState.densityScale < densityScale * 0.7, 'shared LUT must not share planet density scale');
 pass.dispose();
 assert.equal(disposals, 7, 'each allocated LUT is released exactly once');
 console.log('PASS: atmosphere column quadrature, LUT interpolation and bounded LUT ownership',

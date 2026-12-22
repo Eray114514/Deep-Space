@@ -11,6 +11,8 @@ export function createGradeUniforms({ realistic = false } = {}) {
     uContrast: { value: realistic ? 0.075 : 0.0 },
     uVibrance: { value: realistic ? 0.10 : 0.0 },
     uDaylight: { value: 0 },
+    uOrbit: { value: 0 },          // above the air, over a sunlit world
+    uNight: { value: 0 },
     uPhotoTemperature: { value: 0 },
     uPhotoTint: { value: 0 },
     uPhotoSaturation: { value: 0 },

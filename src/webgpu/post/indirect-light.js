@@ -37,7 +37,7 @@ export class IndirectLight {
     const proximity = this.lightingFrame?.proximity ?? 0;
     const t = Math.min(1,Math.max(0,(proximity-0.90)/0.08));
     const cabin = cameraMode?.startsWith('shipwalk/');
-    const indoor = cabin || (cameraMode?.endsWith('/cockpit')
+    const indoor = this.indoor = cabin || (cameraMode?.endsWith('/cockpit')
       && !cameraMode.startsWith('walk/') && !cameraMode.startsWith('skydive/'));
     const target = suspended ? 0 : indoor ? 1 : t*t*(3-2*t);
     const now = performance.now();

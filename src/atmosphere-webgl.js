@@ -3,6 +3,27 @@ import { resolveAtmosphereModel } from './atmosphere-chemistry.js';
 import { atmosphereQuadratureGLSL } from './atmosphere-quadrature.js';
 import { webgpuPort } from './webgpu/registry.js';
 
+// Fill a finished shell with another air. The mesh keeps its geometry.
+export function setShellRecipe(mesh, { profile, densityScale }) {
+  const u = mesh.material.uniforms, grow = profile.topRadiusMeters / u.uTopR.value;
+  mesh.scale.multiplyScalar(grow);
+  u.uShellScale.value *= grow;
+  u.uGroundR.value = profile.groundRadiusMeters;
+  u.uAtmoR.value = u.uTopR.value = profile.topRadiusMeters;
+  u.uTopAltitude.value = profile.topAltitudeMeters;
+  u.uRayleighScaleHeight.value = profile.rayleighScaleHeightMeters;
+  u.uMieScaleHeight.value = profile.mieScaleHeightMeters;
+  u.uOzoneCenter.value = profile.ozoneCenterMeters;
+  u.uOzoneHalfWidth.value = profile.ozoneHalfWidthMeters;
+  u.uBetaRayleigh.value.fromArray(profile.rayleigh);
+  u.uBetaMieScatter.value.fromArray(profile.mie.scattering);
+  u.uBetaMieExtinction.value.fromArray(profile.mie.extinction);
+  u.uBetaOzone.value.fromArray(profile.ozoneAbsorption);
+  u.uMieAsymmetry.value = profile.mie.asymmetry ?? 0.8;
+  u.uDensityScale.value = densityScale;
+  u.uLevelPath.value = profile.levelPath;
+}
+
 export function makeAtmosphereMaterialWebGL(color, density, groundR, atmoR, profileState = null) {
   const resolved = profileState || resolveAtmosphereModel({
     R: groundR,
@@ -46,6 +67,7 @@ export function makeAtmosphereMaterialWebGL(color, density, groundR, atmoR, prof
       uBetaOzone: { value: new THREE.Vector3().fromArray(profile.ozoneAbsorption) },
       uMieAsymmetry: { value: profile.mie.asymmetry ?? 0.8 },
       uDensityScale: { value: densityScale },
+      uLevelPath: { value: profile.levelPath },
       uRadianceScale: { value: 3.2 },
       tSceneDepth: { value: null },
       uDepthReady: { value: 0 },
@@ -74,7 +96,7 @@ export function makeAtmosphereMaterialWebGL(color, density, groundR, atmoR, prof
       uniform float uRayleighScaleHeight, uMieScaleHeight;
       uniform float uOzoneCenter, uOzoneHalfWidth;
       uniform vec3 uBetaRayleigh, uBetaMieScatter, uBetaMieExtinction, uBetaOzone;
-      uniform float uMieAsymmetry, uDensityScale, uRadianceScale;
+      uniform float uMieAsymmetry, uDensityScale, uRadianceScale, uLevelPath;
       uniform sampler2D tSceneDepth;
       uniform float uDepthReady, uCameraFar;
       uniform vec2 uVolumeSize;
@@ -95,6 +117,11 @@ export function makeAtmosphereMaterialWebGL(color, density, groundR, atmoR, prof
         if (disc < 0.0) return vec2(-1.0);
         float s = sqrt(disc);
         return vec2(-b - s, -b + s);
+      }
+
+      // levelAir() of atmosphere-physics.js.
+      float levelAir(float radialCosine) {
+        return 1.0 + (uLevelPath - 1.0) / (1.0 + 25.0 * radialCosine * radialCosine);
       }
 
       float ozoneDensity(float altitude) {
@@ -153,15 +180,15 @@ export function makeAtmosphereMaterialWebGL(color, density, groundR, atmoR, prof
         float visibility = smoothstep(horizonMu - 0.018, horizonMu + 0.022, sunMu);
 
         vec3 direct = vec3(0.0);
+        float eclipse = eclipseVisibility(position, lightDir);
         if (visibility > 0.0) {
-          float eclipse = eclipseVisibility(position, lightDir);
           if (eclipse > 0.0) {
             float colR = exponentialSunColumn(clampedR, altitude, sunMu, uRayleighScaleHeight) * effDensity;
             float colM = exponentialSunColumn(clampedR, altitude, sunMu, uMieScaleHeight) * effDensity;
             float ozoneWeight = ozoneDensity(altitude);
             float colO = uOzoneHalfWidth * chapmanPositive(clampedR / max(uRayleighScaleHeight, 1.0), max(sunMu, 0.02))
               * mix(0.45, 1.0, ozoneWeight) * effDensity;
-            vec3 sunTau = uBetaRayleigh * colR + uBetaMieExtinction * colM + uBetaOzone * colO;
+            vec3 sunTau = (uBetaRayleigh * colR + uBetaMieExtinction * colM + uBetaOzone * colO) * levelAir(max(sunMu, 0.0));
             vec3 sunTrans = exp(-min(sunTau, vec3(45.0)));
 
             float mu = dot(viewDirection, lightDir);
@@ -182,7 +209,7 @@ export function makeAtmosphereMaterialWebGL(color, density, groundR, atmoR, prof
         vec3 indirect = (uBetaRayleigh * rhoR + uBetaMieScatter * rhoM)
           * (0.045 * wrap * msTint);
 
-        return (direct + indirect) * lightColor * (energy * uRadianceScale);
+        return (direct + indirect * eclipse) * lightColor * (energy * uRadianceScale);
       }
 
       float sceneRayLimit() {
@@ -221,12 +248,13 @@ export function makeAtmosphereMaterialWebGL(color, density, groundR, atmoR, prof
           vec3 p = uCameraLocal + dir * ((previous + next) * 0.5);
           float r = length(p);
           float altitude = clamp(r - uGroundR, 0.0, uTopAltitude);
-          float rhoR = exp(-altitude / max(uRayleighScaleHeight, 1.0)) * effDensity;
-          float rhoM = exp(-altitude / max(uMieScaleHeight, 1.0)) * effDensity;
+          vec3 radial = p / max(r, 1.0);
+          float density = effDensity * levelAir(dot(radial, dir));
+          float rhoR = exp(-altitude / max(uRayleighScaleHeight, 1.0)) * density;
+          float rhoM = exp(-altitude / max(uMieScaleHeight, 1.0)) * density;
           vec3 extinction = uBetaRayleigh * rhoR
             + uBetaMieExtinction * rhoM
-            + uBetaOzone * ozoneDensity(altitude) * effDensity;
-          vec3 radial = p / max(r, 1.0);
+            + uBetaOzone * ozoneDensity(altitude) * density;
           vec3 source = stellarScatter(p, dir, radial, r, altitude, rhoR, rhoM, effDensity,
             uStellarDirections0, uStellarRadiance0, uStarIrradiance0);
           source += stellarScatter(p, dir, radial, r, altitude, rhoR, rhoM, effDensity,
