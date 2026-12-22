@@ -29,6 +29,7 @@ parser.add_argument('--exposure', type=float, default=0.0)
 parser.add_argument('--nodebug', action='store_true', help='omit the backface overlay in previews')
 parser.add_argument('--samples', type=int, default=64)
 parser.add_argument('--skip', default='', help='comma list of bake stages to leave out: probes, probe-cockpit, probe-cabin, occlusion, cockpit')
+parser.add_argument('--hull-only', action='store_true', help='outer hull and its moving parts, for graft-hull.mjs')
 parser.add_argument('--probe-width', type=int, default=2048, help='reflection probe width in pixels')
 args = parser.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else [])
 if not (args.export or args.preview):
@@ -60,6 +61,28 @@ for m,name in [(hull.ivory,'hull'),(hull.pale,'panelWhite'),(hull.grey,'metal'),
     m.name=name
     palette[name]=m
 surfacing.retarget_hull(scene, palette)
+def mirror(data, transform):
+    """Reflect a mesh with its shading. Authored normals are stored relative to
+    the winding round each vertex, so they do not survive a reflection."""
+    def corners():
+        vertex=np.empty(len(data.loops),dtype=np.int64)
+        data.loops.foreach_get('vertex_index',vertex)
+        face=np.repeat(np.arange(len(data.polygons)),[len(p.vertices) for p in data.polygons])
+        return np.lexsort((vertex,face))
+    authored=data.has_custom_normals
+    if authored:
+        normal=np.empty(len(data.loops)*3,dtype=np.float32)
+        data.corner_normals.foreach_get('vector',normal)
+        normal=normal.reshape(-1,3) @ np.array(transform.to_3x3().inverted(),dtype=np.float32)
+        normal/=np.maximum(np.linalg.norm(normal,axis=1,keepdims=True),1e-9)
+        before=corners()
+    data.transform(transform)
+    data.flip_normals()
+    if authored:
+        placed=np.empty_like(normal)
+        placed[corners()]=normal[before]
+        data.normals_split_custom_set(placed)
+
 # Convert from design-space metres into Blender's glTF axis convention exactly once.
 to_game = Matrix.Translation((0,0,-1.68)) @ Matrix.Diagonal((1,-1,1,1))
 deps=bpy.context.evaluated_depsgraph_get()
@@ -70,10 +93,12 @@ for ob in list(scene.objects):
         continue
     g=ob.get('isobath') or ob.get('section')
     if not g: continue
+    if args.hull_only and not ob.get('isobath'):
+        bpy.data.objects.remove(ob,do_unlink=True)
+        continue
     data=bpy.data.meshes.new_from_object(ob.evaluated_get(deps),depsgraph=deps)
     transform=Matrix.Diagonal((1,-1,1,1)) if ob.get('isobath') else to_game
-    data.transform(transform @ ob.matrix_world)
-    data.flip_normals()
+    mirror(data,transform @ ob.matrix_world)
     if ob.type != 'MESH':
         name=ob.name
         bpy.data.objects.remove(ob,do_unlink=True)
@@ -109,41 +134,42 @@ def collect(kit,zone):
         pivots[name]=pivot
     kit.movers.clear()
 
-kit=Kit(palette,scene.collection)
-for fn in (cockpit_avionics.gauge_mount, glare_shield, cockpit_avionics.flight_deck, cockpit_liner, stair_landing, cockpit_shell.build):
-    fn(kit)
-    collect(kit,'cockpit')
-seat=Kit(palette,scene.collection)
-command_seat.build(seat)     # deck fittings + carriage in parts; `pilot-seat-swivel` and `stick` as movers
-offset=Vector((0,1.04,.68))
-for o in seat.parts:
-    o.data.transform(Matrix.Translation(G(*offset)))
-    groups['cockpit' if o.name.startswith('seat-rail') else 'pilot-seat'].append(o)
-for name,(parts,pivot) in seat.movers.items():
-    pivots[name]=Vector(pivot)+offset
-    for o in parts:
+if not args.hull_only:
+    kit=Kit(palette,scene.collection)
+    for fn in (cockpit_avionics.gauge_mount, glare_shield, cockpit_avionics.flight_deck, cockpit_liner, stair_landing, cockpit_shell.build):
+        fn(kit)
+        collect(kit,'cockpit')
+    seat=Kit(palette,scene.collection)
+    command_seat.build(seat)     # deck fittings + carriage in parts; `pilot-seat-swivel` and `stick` as movers
+    offset=Vector((0,1.04,.68))
+    for o in seat.parts:
         o.data.transform(Matrix.Translation(G(*offset)))
-    groups[name].extend(parts)
-living=Kit(palette,scene.collection)
-for fn in (cabin, fitted_cabin, galley_and_stowage, field_equipment, surfacing.build):
-    fn(living)
-    collect(living,'interior')
+        groups['cockpit' if o.name.startswith('seat-rail') else 'pilot-seat'].append(o)
+    for name,(parts,pivot) in seat.movers.items():
+        pivots[name]=Vector(pivot)+offset
+        for o in parts:
+            o.data.transform(Matrix.Translation(G(*offset)))
+        groups[name].extend(parts)
+    living=Kit(palette,scene.collection)
+    for fn in (cabin, fitted_cabin, galley_and_stowage, field_equipment, surfacing.build):
+        fn(living)
+        collect(living,'interior')
 
-# Aft ramp bay: portal, liner and lock seats are fixed; the ramp's inner face
-# and the two actuators are their own nodes (ramp-liner, ramp-strut-*, ramp-rod-*).
-bay=Kit(palette,scene.collection)
-ramp_bay.build(bay)
-collect(bay,'interior')
+    # Aft ramp bay: portal, liner and lock seats are fixed; the ramp's inner face
+    # and the two actuators are their own nodes (ramp-liner, ramp-strut-*, ramp-rod-*).
+    bay=Kit(palette,scene.collection)
+    ramp_bay.build(bay)
+    collect(bay,'interior')
 
-for x,y,z,energy,color in [
-        (0,3.21,-7.2,105,(.89,.94,1)),(0,2.8,-4.5,66,(1,.83,.60)),(0,3.88,-5.57,91,(.91,.90,.83)),
-        (0,2.68,8.7,135,(.76,.87,1))]:
-    bpy.ops.object.light_add(type='AREA',location=G(x,y,z))
-    ob=bpy.context.object
-    ob.data.energy=energy
-    ob.data.color=color
-    ob.data.size=1.7
-habitation.lights()      # the habitation deck is lit from its own fixtures
+    for x,y,z,energy,color in [
+            (0,3.21,-7.2,105,(.89,.94,1)),(0,2.8,-4.5,66,(1,.83,.60)),(0,3.88,-5.57,91,(.91,.90,.83)),
+            (0,2.68,8.7,135,(.76,.87,1))]:
+        bpy.ops.object.light_add(type='AREA',location=G(x,y,z))
+        ob=bpy.context.object
+        ob.data.energy=energy
+        ob.data.color=color
+        ob.data.size=1.7
+    habitation.lights()      # the habitation deck is lit from its own fixtures
 
 nodes={}
 for name,objs in groups.items():
@@ -173,7 +199,8 @@ for name,objs in groups.items():
         me.uv_layers.new(name='Metric')
     if name in ('exterior','interior','cockpit','ramp','ramp-liner','pilot-seat-swivel','flight-cassette','stick','throttle'):
         bake.bake_wear(ob)
-bake.canopy_clearance(nodes['exterior'], nodes['cockpit'])
+if not args.hull_only:
+    bake.canopy_clearance(nodes['exterior'], nodes['cockpit'])
 # The seat turns on its carriage: the swivel node rides the sliding one.
 if 'pilot-seat-swivel' in nodes:
     nodes['pilot-seat-swivel'].parent=nodes['pilot-seat']
@@ -196,16 +223,18 @@ if args.export and not args.nobake:
     bake.setup(scene,args.samples)
     skip=set(args.skip.split(','))
     probe.ZONES.update(cockpit=(0,2.54,-7.42),cabin=(.5,1.52,.25))
-    if 'probes' not in skip:
+    if 'probes' not in skip and not args.hull_only:
         probe.render(scene,str(out),width=args.probe_width,samples=args.samples,
                      zones=[z for z in probe.ZONES if 'probe-'+z not in skip])
     flight=('cockpit','pilot-seat','pilot-seat-swivel','flight-cassette','stick','throttle')
     interior=[ob for n,ob in nodes.items() if n in ('interior',*flight,'light-switch') or n.startswith(('locker-', 'door-', 'bunk-lamp-', 'ramp-'))]
     if 'cockpit' in skip:
         interior=[ob for ob in interior if ob.name not in flight]
-    bake.bake_irradiance(scene,interior,args.samples)
+    if interior:
+        bake.bake_irradiance(scene,interior,args.samples)
     if 'occlusion' not in skip:
         bake.bake_occlusion(scene,[nodes[n] for n in ('exterior','ramp','wing-port','wing-stbd')],min(48,args.samples),distance=2.2)
+        bake.bake_soot(nodes['exterior'],ventral.exhaust_stains(),.42)
 if args.export:
     isobath.far_shell()
     export.write(str(out/'halcyon.raw.glb'))

@@ -28,7 +28,7 @@ export function finishDetail(spec, wgsl) {
   const sample = wgsl ? 'textureSample(finishTex, finishSampler, st)' : 'texture2D(uFinishGrain, st)';
   const contact = {
     // Narrow lips of access covers, seam shoulders and exposed bevels.
-    skin: 'max(proud, min(1.0, shipPanelSeam * 1.8))',
+    skin: 'proud',
     alloy: '0.17 + 0.75 * proud',
     // Tops of console arm rests, instrument surrounds and cabinet pulls.
     console: `max(proud, max(0.52 * topFace * (1.0 - smoothstep(1.3, 1.9, abs(vShipPos.x))),

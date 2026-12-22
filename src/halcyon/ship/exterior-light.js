@@ -88,7 +88,13 @@ export function exteriorFinish(wgsl, coat) {
   {
     // Occlusion belongs on the indirect lobes too. Without it even a seam
     // deep in the gear bay reflects the entire sky at a grazing angle.
-    float visibleSky = (1.0 - 0.77 * vShipPaint.b) * (1.0 - 0.64 * shipPanelSeam);
+    // The shadow map cannot resolve a door gap or a louvre. Where the bake
+    // says a pocket is closed the sun does not reach either.
+    float pocket = 1.0 - smoothstep(0.66, 0.94, vShipPaint.b);
+    float visibleSky = (1.0 - 0.77 * vShipPaint.b) * (0.28 + 0.72 * pocket);
+    reflectedLight.directDiffuse *= pocket;
+    reflectedLight.directSpecular *= pocket;
+    ${coat ? 'clearcoatSpecularDirect *= pocket;' : ''}
     // The probe averages a planet over the lower hemisphere. In low orbit
     // resolve its finite disc on metal, including the sunward limb. The
     // intersection is in units of distance from the ship to the centre.
@@ -117,13 +123,20 @@ export function exteriorFinish(wgsl, coat) {
     if (uBerthLight.x > 0.0) {
       vec3 p = uBerthOrigin + berthLocal(${world});
       vec3 r = inverseTransformDirection(reflect(-geometryViewDir, normal), ${view});
-      float up = dot(inverseTransformDirection(normal, ${view}), uBerthUp);
+      vec3 facet = berthLocal(inverseTransformDirection(normal, ${view}));
+      float up = facet.y;
       vec3 bounce = mix(vec3(0.168, 0.20, 0.216), vec3(0.24, 0.273, 0.31), 0.5 + 0.5 * up);
       // The belly faces a deck that stands in the ship's own shadow.
       vec2 beneath = (p.xz - vec2(0.0, uBerthPad.x)) / vec2(10.2, 18.0);
       float lee = smoothstep(0.10, 0.80, -up) * exp(-dot(beneath, beneath) - uBerthPad.y * 0.13);
+      // The lit apron on either side rakes in low under the hull. It models
+      // the pods and the keel, and fades towards the middle of the belly.
+      vec2 off = (vec2(10.2, 10.2) + vec2(-p.x, p.x)) * 0.11;
+      vec2 near = vec2(1.0, 1.0) / (vec2(1.0, 1.0) + off * off);
+      vec2 rake = max(vec2(0.0, 0.0), vec2(facet.x, -facet.x) * 0.94 - vec2(facet.y, facet.y) * 0.34);
+      vec3 side = vec3(0.36, 0.46, 0.51) * (dot(near, rake) * (1.0 - smoothstep(-0.30, 0.10, facet.y)));
       reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse,
-        material.diffuseContribution * bounce * (1.0 - 0.48 * lee) * uBerthLight.y, uBerthLight.x);
+        material.diffuseContribution * (bounce * (1.0 - 0.48 * lee) + side) * uBerthLight.y, uBerthLight.x);
       vec3 spec = berthRadiance(p, r, material.roughness) * EnvironmentBRDF(normal, geometryViewDir,
         material.specularColorBlended, material.specularF90, material.roughness);
       reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, spec * uBerthLight.z, uBerthLight.x);
@@ -137,7 +150,7 @@ export function exteriorFinish(wgsl, coat) {
         geometryViewDir, vec3(0.04), 1.0, ${rough});
       clearcoatSpecularIndirect = mix(clearcoatSpecularIndirect, varnish * uBerthLight.z, uBerthLight.x);` : ''}
     }
-    reflectedLight.indirectDiffuse *= 1.0 - vShipPaint.b * 0.40;
+    reflectedLight.indirectDiffuse *= (1.0 - vShipPaint.b * 0.40) * (0.28 + 0.72 * pocket);
     reflectedLight.indirectSpecular *= visibleSky;
     ${coat ? 'clearcoatSpecularIndirect *= visibleSky;' : ''}
   }`, wgsl);

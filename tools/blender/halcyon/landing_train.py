@@ -158,26 +158,28 @@ def build(name,x,y):
         def flap(name,w,l,cut,z,d,m,dy=0):
             h.skin(name,[(cx+dx,cy+dy+b,cz+z) for dx,b in clipped(w,l,cut)],
                    m,(0,0,-1),d,.014)
-        flap('Door return',.80,2.85,.103,-.026,.061,h.graph)
-        flap('Rebate',.74,2.778,.106,-.034,.022,h.carbon)
-        flap('Leading door plate',.686,1.904,.112,-.057,.042,h.ablator,-.399)
-        flap('Latch cover',.686,.723,.106,-.057,.042,h.ablator,.982)
+        # Flush with the skin in ventral.py. The pair closes a pointed opening,
+        # and the joint between the two plates runs parallel to its ends.
+        def leaf(name,u0,u1,fore,aft,z,d,m,bev=.011):
+            ob = h.skin(name,[(x+side*u,cy+v-.355*u*(1 if v>0 else -1),cz+z)
+                              for u,v in ((u0,fore),(u1,fore),(u1,aft),(u0,aft))],
+                        m,(0,0,-1),d,bev)
+            paint=ob.data.color_attributes.new('Color','FLOAT_COLOR','CORNER')
+            for c in paint.data:
+                c.color=(.47+.05*side,0,0,1)
+        plate=h.ablator
+        leaf('Door return',.02,.885,-1.76,1.76,-.018,.055,h.carbon)
+        leaf('Door plate',.007,.905,-1.784,.71,-.063,.05,plate)
+        leaf('Latch plate',.007,.905,.722,1.784,-.063,.05,plate)
         for dy,length in ((-.759,1.063),(.31,.889),(1.034,.423)):
             flap('Inside door gasket',.586,length,.053,.054,.03,h.carbon,dy)
             flap('Embossed door rib',.482,length-.097,.068,.059,.022,h.ablator,dy)
-        h.box('Door cap rail',(cx+side*.214,cy-.409,cz-.061),(.07,1.67,.031),h.graph,.012)
-        # A recessed quick release on the short leaf, and an inspection
-        # strip on the long leaf. Both stay within the cap rail's sweep.
-        flap('Release housing',.433,.344,.064,-.064,.017,h.carbon,.965)
-        flap('Door release',.349,.239,.038,-.071,.013,h.gunmetal,.965)
-        for dx in (-.123,.123):
-            cylinder('Door release bolt',(cx+dx,cy+.965,cz-.070),(cx+dx,cy+.965,cz-.075),.027,h.ti,8)
-        for dy in (-1.179,.386):
-            for dx in (-.223,.116):
-                cylinder('Door keeper',(cx+dx*side,cy+dy,cz-.055),(cx+dx*side,cy+dy,cz-.066),.025,h.gunmetal,10)
-        for i in range(3):
-            h.box('Trip indicator',(cx-side*.169,cy-.995+.061*i,cz-.058),(.176,.03,.008),h.ochre,.003)
+        # Quarter turns and one release flap, all level with the plate.
+        for dy in (-1.2,-.61,-.02,.51,.93,1.21):
+            for u in ((.09,.82) if abs(dy)<1.15 else (.09,)):
+                cylinder('Door keeper',(x+side*u,cy+dy,cz-.06),(x+side*u,cy+dy,cz-.0645),.019,h.ti,10)
+        flap('Door release',.21,.13,.035,-.0645,.012,h.gunmetal,1.07)
         for dy in (-1.02,.067,1.026):
             a=(pivot[0],cy+dy-.104,cz)
-            cylinder('Door hinge',a,(a[0],a[1]+.208,cz),.063,h.graph)
+            cylinder('Door hinge',a,(a[0],a[1]+.208,cz),.049,h.graph)
             cylinder('Door pin',(a[0],a[1]-.014,cz),(a[0],a[1]+.222,cz),.037,h.ti)

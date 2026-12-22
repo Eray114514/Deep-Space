@@ -17,40 +17,42 @@ import { berthUniforms, berthGLSL, berthFunctions, exteriorFinish } from './exte
 /* tint: panel-to-panel albedo spread.  rough: panel-to-panel gloss spread.
    grime: streaking and blotch depth.  noise: sub-panel gloss breakup.
    tile: thermal-tile grid pitch in metres (0 = none).
-   panels / plates: strength of the lap joints and of the tilt between plates.
-   tiles: insulation tiles wherever the skin faces the entry flow (see skin.js).
+   entry: heat and ash on whatever faces the entry flow.  lean: how far each
+   modelled plate sits out of line (both in skin.js).  Panel joints are never
+   drawn here: they are cut into the mesh.
    relief: the micro-surface a hand would feel (see RELIEF).
    wear: how readily the finish chips on proud edges (paint attribute A is
    baked convexity); bare / bareMetal: what shows through when it does. */
 const PRIMER = [0.30, 0.31, 0.32], ALLOY = [0.56, 0.58, 0.62];
 const FINISH = {
   'spine-cooler': { planetDiffuse: true, tint: 0.025, rough: 0.07, grime: 0.045, noise: 0.05, environment: 0.76 },
-  'basalt-lacquer': { environment: 0.46, diffuseEnvironment: 0.060, coated: true, side: THREE.DoubleSide, tint: 0.10, rough: 0.12, grime: 0.07, noise: 0.06, coat: 0.86, coatRough: 0.155, relief: 'airframe', roughOverride: 0.36, metalOverride: 0.80, wear: 0.12, bare: PRIMER, panels: 0.53, plates: 0.8, colorBoost: 4.6 },
-  'graphite-satin': { environment: 0.32, diffuseEnvironment: 0.08, coated: true, side: THREE.DoubleSide, tint: 0.17, rough: 0.12, grime: 0.09, noise: 0.07, coat: 0.47, coatRough: 0.215, roughOverride: 0.37, metalOverride: 0.86, wear: 0.14, bare: ALLOY, bareMetal: 0.85, panels: 0.42, plates: 1, relief: 'airframe', colorBoost: 5.5 },
+  'basalt-lacquer': { environment: 0.46, diffuseEnvironment: 0.060, coated: true, side: THREE.DoubleSide, tint: 0.10, rough: 0.12, grime: 0.07, noise: 0.06, coat: 0.86, coatRough: 0.155, relief: 'airframe', roughOverride: 0.36, metalOverride: 0.80, wear: 0.12, bare: PRIMER, lean: 1.2, colorBoost: 4.6 },
+  'graphite-satin': { environment: 0.32, diffuseEnvironment: 0.08, coated: true, side: THREE.DoubleSide, tint: 0.17, rough: 0.12, grime: 0.09, noise: 0.07, coat: 0.47, coatRough: 0.215, roughOverride: 0.37, metalOverride: 0.86, wear: 0.14, bare: ALLOY, bareMetal: 0.85, lean: 1.2, relief: 'airframe', colorBoost: 5.5 },
   'carbon-laminate': { environment: 0.42, diffuseEnvironment: 0.055, coated: true, side: THREE.DoubleSide, tint: 0.04, rough: 0.06, grime: 0.05, noise: 0.04, coat: 0.8, coatRough: 0.14, roughOverride: 0.50, metalOverride: 0.015, relief: 'weave', colorBoost: 1.6 },
-  'hot-ceramic': { planetDiffuse: true, tint: 0.14, rough: 0.14, grime: 0.22, noise: 0.14, environment: 0.29, roughOverride: 0.465, metalOverride: 0.14, relief: 'anodized', panels: 0.52, plates: 0.7, tiles: true, colorBoost: 0.62 },
+  'hot-ceramic': { planetDiffuse: true, tint: 0.14, rough: 0.14, grime: 0.22, noise: 0.14, environment: 0.29, roughOverride: 0.465, metalOverride: 0.14, relief: 'anodized', entry: true, lean: true, colorBoost: 0.62 },
   'blasted-titanium': { tint: 0.04, rough: 0.09, grime: 0.09, noise: 0.06, environment: 0.92, relief: 'brushed', wear: 0.18, metalOverride: 0.91, roughOverride: 0.30 },
   'machined-nickel': { planetDiffuse: true, tint: 0.035, rough: 0.09, grime: 0.04, noise: 0.05, environment: 1.05, relief: 'brushed', wear: 0.11, temper: 0.12, metalOverride: 0.94, roughOverride: 0.235 },
   'heat-shield': { planetDiffuse: true, coat: 0.055, coatRough: 0.39, tint: 0.08, rough: 0.12, grime: 0.09, noise: 0.09, environment: 0.69, relief: 'anodized', wear: 0.14, metalOverride: 0.88, roughOverride: 0.32, colorBoost: 1.7 },
   'thermal-bronze': { planetDiffuse: true, tint: 0.07, rough: 0.12, grime: 0.13, noise: 0.07, environment: 0.82, relief: 'brushed', wear: 0.12, temper: 0.17, metalOverride: 0.88, roughOverride: 0.34 },
-  'entry-ablator': { coated: true, coat: 0.12, coatRough: 0.39, diffuseEnvironment: 0.08, tint: 0.48, rough: 0.21, grime: 0.24, noise: 0.14, environment: 0.38, relief: 'airframe', panels: 0.46, plates: 0.6, tiles: true, wear: 0.11, bare: PRIMER },
+  'entry-ablator': { coated: true, coat: 0.46, coatRough: 0.33, diffuseEnvironment: 0.08, tint: 0.86, rough: 0.16, grime: 0.14, noise: 0.12, environment: 0.38, relief: 'airframe', entry: true, lean: true, wear: 0.11, bare: PRIMER },
   'survey-optic': { planetDiffuse: true, tint: 0.02, rough: 0.03, grime: 0.03, noise: 0.02, coat: 0.95, coatRough: 0.065, colorBoost: 1.24, environment: 0.87 },
   'service-graphite': { tint: 0.04, rough: 0.05, grime: 0.06, noise: 0.04, environment: 0.74 },
+  'mineral-transfer': { planetDiffuse: true, tint: 0, rough: 0.03, grime: 0.12, noise: 0.03, colorBoost: 0.85 },
   'service-ink': { tint: 0.02, rough: 0.03, grime: 0.07, noise: 0.02, side: THREE.DoubleSide },
   'safety-ochre': { tint: 0.03, rough: 0.04, grime: 0.09, noise: 0.03, side: THREE.DoubleSide },
 
-  hull:        { tint: 0.14, rough: 0.16, grime: 0.20, noise: 0.11, coat: 0.68, coatRough: 0.14, relief: 'sheet', wear: 0.48, bare: ALLOY, bareMetal: 0.85, panels: 0.95, metalOverride: 0.24, roughOverride: 0.32 },
-  hullGrey:    { tint: 0.14, rough: 0.14, grime: 0.18, noise: 0.11, coat: 0.55, coatRough: 0.16, relief: 'sheet', wear: 0.75, bare: ALLOY, bareMetal: 0.90, panels: 0.90, metalOverride: 0.42, roughOverride: 0.34 },
+  hull:        { tint: 0.14, rough: 0.16, grime: 0.20, noise: 0.11, coat: 0.68, coatRough: 0.14, relief: 'sheet', wear: 0.48, bare: ALLOY, bareMetal: 0.85, metalOverride: 0.24, roughOverride: 0.32 },
+  hullGrey:    { tint: 0.14, rough: 0.14, grime: 0.18, noise: 0.11, coat: 0.55, coatRough: 0.16, relief: 'sheet', wear: 0.75, bare: ALLOY, bareMetal: 0.90, metalOverride: 0.42, roughOverride: 0.34 },
   hullDark:    { tint: 0.30, rough: 0.16, grime: 0.14, noise: 0.08, tile: 0.16, wear: 0.5, bare: [0.15, 0.15, 0.16], bareMetal: 0 },
-  accent:      { tint: 0.12, rough: 0.13, grime: 0.22, noise: 0.11, coat: 0.84, coatRough: 0.11, relief: 'sheet', wear: 0.86, bare: ALLOY, bareMetal: 0.92, panels: 0.88, metalOverride: 0.76, roughOverride: 0.26, colorBoost: 1.18 },
+  accent:      { tint: 0.12, rough: 0.13, grime: 0.22, noise: 0.11, coat: 0.84, coatRough: 0.11, relief: 'sheet', wear: 0.86, bare: ALLOY, bareMetal: 0.92, metalOverride: 0.76, roughOverride: 0.26, colorBoost: 1.18 },
   trim:        { tint: 0.10, rough: 0.10, grime: 0.08, noise: 0.09, relief: 'brushed', wear: 0.82, bare: ALLOY, bareMetal: 0.95, metalOverride: 0.90, roughOverride: 0.26, colorBoost: 1.55 },
   trimTwoSided: { tint: 0.0, rough: 0.0, grime: 0.0, noise: 0.06, side: THREE.DoubleSide },
   decal:       { tint: 0.0, rough: 0.0, grime: 0.20, noise: 0.08, offset: true, side: THREE.DoubleSide },
   decalLight:  { tint: 0.0, rough: 0.0, grime: 0.30, noise: 0.08, offset: true, side: THREE.DoubleSide },
   cap:         { tint: 0.0, rough: 0.0, grime: 0.12, noise: 0.10, relief: 'anodized', metalOverride: 0.78, roughOverride: 0.36, colorBoost: 1.35 },
-  metal:       { tint: 0.11, rough: 0.14, grime: 0.12, noise: 0.15, relief: 'brushed', wear: 0.52, bare: [0.68, 0.70, 0.74], bareMetal: 1, panels: 0.65, metalOverride: 0.94, roughOverride: 0.27, colorBoost: 1.24 },
-  metalDark:   { tint: 0.14, rough: 0.14, grime: 0.14, noise: 0.15, relief: 'brushed', interiorRelief: 'anodized', wear: 0.92, bare: [0.58, 0.60, 0.65], bareMetal: 1, panels: 0.55, metalOverride: 0.90, roughOverride: 0.30, colorBoost: 1.85 },
-  heat:        { tint: 0.28, rough: 0.15, grime: 0.20, noise: 0.16, relief: 'brushed', wear: 0.45, bare: [0.62, 0.54, 0.46], bareMetal: 1, temper: 0.36, panels: 0.45, metalOverride: 0.96, roughOverride: 0.24, colorBoost: 1.15 },
+  metal:       { tint: 0.11, rough: 0.14, grime: 0.12, noise: 0.15, relief: 'brushed', wear: 0.52, bare: [0.68, 0.70, 0.74], bareMetal: 1, metalOverride: 0.94, roughOverride: 0.27, colorBoost: 1.24 },
+  metalDark:   { tint: 0.14, rough: 0.14, grime: 0.14, noise: 0.15, relief: 'brushed', interiorRelief: 'anodized', wear: 0.92, bare: [0.58, 0.60, 0.65], bareMetal: 1, metalOverride: 0.90, roughOverride: 0.30, colorBoost: 1.85 },
+  heat:        { tint: 0.28, rough: 0.15, grime: 0.20, noise: 0.16, relief: 'brushed', wear: 0.45, bare: [0.62, 0.54, 0.46], bareMetal: 1, temper: 0.36, metalOverride: 0.96, roughOverride: 0.24, colorBoost: 1.15 },
   chrome:      { tint: 0.0, rough: 0.0, grime: 0.03, noise: 0.04, metalOverride: 1.0, roughOverride: 0.10 },
   rubber:      { tint: 0.0, rough: 0.0, grime: 0.08, noise: 0.06, relief: 'ribs' },
   // interior & cockpit aerospace hardware
@@ -266,41 +268,6 @@ vec3 shipBump(vec3 pos, vec3 n, float h) {
   vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
   return normalize(abs(det) * n - grad);
 }
-/* Object-space staggered aerospace fuselage skin plates, sub-panels & flush micro-rivets.
-   All height outputs are C0/C1 continuous across cell edges so dFdx/dFdy bumps never spike. */
-void shipHullPanels(vec3 P, vec3 N, float footprint, out float seam, out float rivet, out float tone, out float bumpH) {
-  vec3 an = abs(N);
-  vec2 p = an.y > max(an.x, an.z) ? vec2(P.x, P.z)
-         : (an.x > an.z ? vec2(P.y, P.z) : vec2(P.x, P.y));
-  vec2 pitch = vec2(0.84, 1.54);
-  float colId = floor(p.x / pitch.x);
-  float stagger = fract(sin(colId * 127.1 + 311.7) * 43758.5453) * 0.62;
-  vec2 cellPos = vec2(p.x / pitch.x, p.y / pitch.y + stagger);
-  vec2 cellId = floor(cellPos);
-  vec2 f = fract(cellPos);
-  float h0 = shipHash(vec3(cellId, 1.37));
-  float split = step(0.42, h0);
-  float subY = mix(pitch.y, pitch.y * 0.5, split);
-  float fy = mix(f.y, fract(f.y * 2.0), split);
-  vec2 finalId = cellId + vec2(0.0, split * step(0.5, f.y) * 0.5);
-  float h1 = shipHash(vec3(finalId, 5.91));
-  float dx = min(f.x, 1.0 - f.x) * pitch.x;
-  float dy = min(fy, 1.0 - fy) * subY;
-  float dSeam = min(dx, dy);
-  float fade = 1.0 - smoothstep(0.075, 0.28, footprint);
-  float cov = min(1.0, 0.014 / max(footprint, 0.0025));
-  seam = (1.0 - smoothstep(0.0025, 0.0075 + footprint * 0.60, dSeam)) * fade * cov;
-  float bevelGroove = (1.0 - smoothstep(0.002, 0.018 + footprint * 0.50, dSeam)) * fade;
-  /* Countersunk micro-rivet lines inset 3.6 cm from seams, spaced 18 cm, strictly faded before aliasing */
-  float rivetFade = 1.0 - smoothstep(0.006, 0.022, footprint);
-  float rPitch = 0.18;
-  vec2 rCellX = vec2(dx - 0.036, (fract(p.y / rPitch) - 0.5) * rPitch);
-  vec2 rCellY = vec2((fract(p.x / rPitch) - 0.5) * rPitch, dy - 0.036);
-  float dRivet = min(length(rCellX), length(rCellY));
-  rivet = (1.0 - smoothstep(0.004, 0.0095, dRivet)) * smoothstep(0.012, 0.024, dSeam) * rivetFade;
-  tone = (h1 - 0.5) * fade;
-  bumpH = -bevelGroove * 0.0018 - rivet * 0.00055;
-}
 /* Compact GGX specular microfacet lobe for live exterior window/planetshine
    metallic reflections without relying on internal Three.js BSDF signatures. */
 vec3 shipSpecGGX(vec3 N, vec3 V, vec3 L, float rough, vec3 F0) {
@@ -335,7 +302,6 @@ function install(material, spec, name) {
   const contact = contactZones[name.replace(/-foil$/, '')];
   if (contact) spec = { ...spec, contact };
   const tile = spec.tile ? 2 / spec.tile : 0;   // uv is metres / 2
-  const panels = !spec.interior && spec.panels ? spec.panels : 0;
   const reliefKey = (spec.interior && spec.interiorRelief) ? spec.interiorRelief : spec.relief;
   const relief = RELIEF[reliefKey];
   const wear = (spec.wear || 0) * (spec.interior ? 0.44 : 0.62);
@@ -394,8 +360,6 @@ float shipBreakup;
 float shipChip;
 float shipFootprint;
 float shipGroove;
-float shipPanelSeam;
-float shipPanelTone;
 float shipPanelBump;
 vec3 shipSlope;
 ${spec.contact ? 'uniform sampler2D uFinishGrain;' : ''}
@@ -410,8 +374,6 @@ ${spec.interior ? '' : skinFunctions(false)}`)
     float footprint = length(fwidth(vShipPos));
     shipFootprint = footprint;
     finishRough = 0.0;
-    shipPanelSeam = 0.0;
-    shipPanelTone = 0.0;
     shipPanelBump = 0.0;
     shipSlope = vec3(0.0);
     // The cut between plates is 10 mm wide. Limit the contrast of a hit
@@ -462,16 +424,6 @@ ${spec.interior ? '' : skinFunctions(false)}`)
       c *= mix(vec3(1.0), vec3(0.85, 0.78, 0.71), film);
       shipBreakup += (streak - 0.5) * 0.42 + film * 0.33;
     }` : ''}
-    ${panels ? `{
-      float pSeam, pRivet, pTone, pBump;
-      shipHullPanels(vShipPos, normalize(vShipNrm), footprint, pSeam, pRivet, pTone, pBump);
-      float pStr = ${glsl(panels)};
-      shipPanelSeam = pSeam * pStr;
-      shipPanelTone = pTone * pStr;
-      shipPanelBump = pBump * pStr;
-      c *= 1.0 + shipPanelTone * 0.12;
-      c *= 1.0 - shipPanelSeam * 0.44 - pRivet * pStr * 0.24;
-    }` : ''}
     ${tile ? `{
       vec2 cell = vShipUv * ${glsl(tile)};
       vec2 g = fract(cell);
@@ -513,7 +465,7 @@ ${spec.interior ? '' : skinFunctions(false)}`)
     ${relief?.smudge ? `{ vec3 P = vShipPos; microRough += ${relief.smudge}; }` : ''}
     roughnessFactor = clamp(roughnessFactor + finishRough + (vShipPaint.r - 0.5) * ${glsl(spec.rough)}
       + (shipBreakup - 0.5) * ${glsl(spec.noise * 2)} + microRough + shipGroove * 0.30
-      + shipPanelSeam * 0.24 + shipPanelTone * 0.09 + vShipPaint.b * 0.22, 0.055, 0.96);
+      + vShipPaint.b * 0.22, 0.055, 0.96);
     roughnessFactor = mix(roughnessFactor, 0.24, shipChip * ${glsl(spec.bareMetal || 0)});
   }`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
@@ -525,7 +477,7 @@ ${spec.interior ? '' : skinFunctions(false)}`)
   normal = normalize(mix(normal, facet * inversesqrt(max(dot(facet, facet), 1e-20)), shipGroove));
   nonPerturbedNormal = normal;` : `#include <normal_fragment_begin>
   ${skinNormal(spec)}`)
-      .replace('#include <normal_fragment_maps>', (relief || panels || spec.contact) ? `#include <normal_fragment_maps>
+      .replace('#include <normal_fragment_maps>', (relief || spec.contact) ? `#include <normal_fragment_maps>
   {
     vec3 an = abs(vShipNrm);
     vec2 p = an.x > an.y && an.x > an.z ? vShipPos.zy : (an.y > an.z ? vShipPos.xz : vShipPos.xy);
@@ -560,8 +512,8 @@ ${spec.interior ? '' : skinFunctions(false)}`)
     material.specularColor = vec3(0.004);
     material.specularF90 = 0.08;
     material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
-    material.clearcoatRoughness += 0.09 * (vShipPaint.r - 0.5) + 0.045 * shipPanelTone
-      + 0.28 * shipChip + 0.55 * finishRough + ${reliefKey === 'airframe' ? '0.16' : '0.08'} * (shipBreakup - 0.5);` : spec.tiles ? `
+    material.clearcoatRoughness += 0.09 * (vShipPaint.r - 0.5)
+      + 0.28 * shipChip + 0.55 * finishRough + ${reliefKey === 'airframe' ? '0.16' : '0.08'} * (shipBreakup - 0.5);` : spec.entry ? `
     // Porous silica: half the mirror strength of a solid glaze.
     material.specularColor = vec3(0.020);
     material.specularF90 = 0.62;
@@ -667,7 +619,7 @@ ${spec.interior ? '' : skinFunctions(false)}`)
   #include <aomap_fragment>`);
     }
   };
-  material.customProgramCacheKey = () => `halcyon-surface-22|${name}|${JSON.stringify(spec)}`;
+  material.customProgramCacheKey = () => `halcyon-surface-28|${name}|${JSON.stringify(spec)}`;
   /* three's Material.clone() does not carry onBeforeCompile, and the ship's
      radiance zones clone every interior material — keep the finish on the copy */
   const baseClone = Object.getPrototypeOf(material).clone;
