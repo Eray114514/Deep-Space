@@ -487,6 +487,8 @@ export class SurfaceCells {
   // ...and room for no more of them than there are in the first `cells`. Which
   // individual a tree is was drawn by lot: four deviations over an even share.
   treeRoom(pick, density, cells = this.cells.length) {
+    // (a world just come to over its sea has no cell yet, and nothing to count)
+    if (!cells) return 16;
     this.countTrees(density);
     const at = (pick & 63) * 3, slots = this.firstTree.length, individuals = pick >> 13 || 1; let sum = 0;
     for (let ring = Math.min(RINGS - 1, ringOf(cells - 1)); ring >= 0; ring--) for (let s = 0; s < 3; s++) if (pick & (64 << s)) sum += this.mostTrees[ring * slots + at + s];
@@ -597,6 +599,7 @@ export class SurfaceCells {
     const laneCount=stride*stride;
     const point=position.clone().sub(this.origin);
     const upper=this.prefix(radius+2*this.size,position);
+    if (!upper) return result;
     const words=this.words?.buffer===this.data.buffer ? this.words : this.words=new Uint32Array(this.data.buffer);
     for (let c=0;c<upper;c++) {
       const base=c*CELL_FLOATS, d=this.data;
