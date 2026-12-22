@@ -205,7 +205,26 @@ export function buildHeightGrid(node, { step = GRID_STEP, localToNode = false, r
     }
   }
 
+  bridgeGrooves(minY, nx, nz, Math.ceil(2 * PLAYER_RADIUS / step));
+
   return { minX, minZ, maxX, maxZ, step, invStep, nx, nz, minY, maxY };
+}
+
+// Nobody fits into a groove narrower than their body, yet a crouching walker
+// whose head just clears it slips in and sticks between its sides. Level such
+// grooves in the underside with the higher side. `span` is in cells.
+function bridgeGrooves(minY, nx, nz, span) {
+  const low = minY.slice();
+  const lowest = (k, d, n) => { let y = Infinity; for (let i = 1; i <= n; i++) y = Math.min(y, low[k + d * i]); return y; };
+  for (let iz = span; iz < nz - span; iz++) {
+    for (let ix = span; ix < nx - span; ix++) {
+      const k = iz * nx + ix;
+      if (low[k] === Infinity) continue;
+      for (const d of [1, nx]) {
+        for (let i = 1; i < span; i++) minY[k] = Math.min(minY[k], Math.max(lowest(k, -d, i), lowest(k, d, span - i)));
+      }
+    }
+  }
 }
 
 function buildGearColliders(ext) {
