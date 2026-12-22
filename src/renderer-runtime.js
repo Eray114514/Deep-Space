@@ -57,6 +57,8 @@ async function createWebGPUGameRenderer(policy, options) {
       renderer.dispose();
       return null;
     }
+    const { leaseShaders } = await import('./webgpu/shader-lease.js');
+    leaseShaders(renderer.backend.device);
     // WebGPU-only modules register their ports (src/webgpu/registry.js).
     await import('./webgpu/world/index.js');
   } catch (error) {
