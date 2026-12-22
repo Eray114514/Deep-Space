@@ -15,8 +15,10 @@
 //   aside     how far from the bole the largest stands, as a share of the crown's radius
 //   drop      metres from the top of the crown to the heads at its rim
 //   stagger   metres they stand higher and lower than that
+//   roof      metres that one may still stand over the top of the crown for all that
 //   under     how far down a head bears leaves: 0 only its upper half, 1 all round
 //   loose     share of its clumps that have come away from it
+//   arms      ([least, most]) limbs that leave the bole, where several heads share one
 import { GOLDEN_ANGLE } from './vec3.js';
 
 // A tree half grown has begun to part into heads, no more: they stand close,
@@ -32,7 +34,7 @@ function headsOf(habit) {
 
 /** The heads: how far from the bole's line (x, z), how high (y), how large (r). The largest come first. */
 export function setHeads(habit, rng, fate) {
-  const { count, size, rare, flat, gap, nest, aside, drop, stagger } = headsOf(habit);
+  const { count, size, rare, flat, gap, nest, aside, drop, stagger, roof = Infinity } = headsOf(habit);
   const R = habit.width / 2, top = habit.height * 1.03 * fate.tall;
   const n = Math.max(3, Math.round(count[0] + (count[1] - count[0]) * rng()));
   const radii = Array.from({ length: n }, (_, i) => R * (size[0] + (size[1] - size[0]) * (i ? rng() ** rare : 0.9 + 0.1 * rng()))).sort((a, b) => b - a);
@@ -42,7 +44,7 @@ export function setHeads(habit, rng, fate) {
     let best = null, least = Infinity;
     for (let k = 0; k < 110; k++) {
       const a = rng() * Math.PI * 2, d = Math.max(0, R * fate.reach(a) - r * 0.92) * Math.sqrt(rng()), x = Math.cos(a) * d, z = Math.sin(a) * d;
-      const y = top - r * flat - drop * (d / R) ** 2 + stagger * (2 * rng() - 1) * (heads.length ? 1 : 0.4);
+      const y = Math.min(top - r * flat + roof, top - r * flat - drop * (d / R) ** 2 + stagger * (2 * rng() - 1) * (heads.length ? 1 : 0.4));
       // it would sooner stand near the bole; it must stand clear of the rest
       let cost = heads.length ? 0.35 * d / R : Math.abs(d / R - aside);
       if (d > 0.3 * R && fate.lost(a)) cost += 9;

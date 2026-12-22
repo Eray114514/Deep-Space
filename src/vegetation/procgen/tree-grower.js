@@ -1,6 +1,7 @@
 // Grows a plant from a habit (./species.js). Broad crowns are ./crown-grower.js,
-// crowns in storeys ./tier-grower.js, a clump of canes ./cane-grower.js; here are
-// the plants built in orders of side shoots. ./tree-mesh.js meshes both.
+// crowns in storeys ./tier-grower.js, crowns on one leader ./spire-grower.js, a
+// clump of canes ./cane-grower.js, leaves in tufts on bare wood ./tuft-grower.js, dead
+// trees ./snag-grower.js; here are the plants built in orders of side shoots. ./tree-mesh.js meshes both.
 //
 // The habit model follows the beech of akella's codevember 2026 #24
 // (https://akella.github.io/codevember-2026/24/notes.html):
@@ -27,8 +28,11 @@ import { crownProfile } from './species.js';
 import { makeRng } from '../../rng.js';
 import { growCanes } from './cane-grower.js';
 import { growCrown } from './crown-grower.js';
+import { growSnag } from './snag-grower.js';
+import { growSpire } from './spire-grower.js';
 import { Stem, pipeRadii, taperBole } from './stem.js';
 import { growTiers } from './tier-grower.js';
+import { growTufts } from './tuft-grower.js';
 import { layoutBoughs, layoutCards } from './tree-mesh.js';
 import { GOLDEN_ANGLE, UP, add, cross, madd, norm, perpendicular, rotate, scale, sub } from './vec3.js';
 
@@ -93,7 +97,7 @@ function trainLeader(points, habit, form) {
 // on slopes; `density` multiplies how closely side shoots are set; `variant`
 // numbers the individuals of a kind that a world grows (./fate.js).
 // Returns { stems, cards } and what each way of growing adds to them.
-const CROWNS = { tiers: growTiers, canes: growCanes };
+const CROWNS = { tiers: growTiers, canes: growCanes, spire: growSpire, snag: growSnag, tufts: growTufts };
 export function growPlant(habit, rng, { sink = 0.45, density = 1, seed = 0, variant } = {}) {
   if (habit.crown) return (CROWNS[habit.crown.form] ?? growCrown)(habit, rng, { sink, seed, variant });
   const range = (a, b) => a + (b - a) * rng();

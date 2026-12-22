@@ -3,7 +3,7 @@ import * as THREE from '../../vendor/three.core.js';
 import { bakePictures, pictureFrame, pictureSheet } from './tree-picture.js';
 import { dropTexture, sendTexture } from './texture-feed.js';
 
-export const STANDS = 8;               // trees a species may have, all stages together
+export const STANDS = 12;              // trees a species may have, all stages together (one that serves three stages counts as three)
 // Pictures are taken of the middle mesh. Its leaves, brought to the mean the
 // far mesh shows, or a tree would brighten as it turns into its picture.
 const PICTURED = 'mid', PICTURED_LIGHT = 0.91;

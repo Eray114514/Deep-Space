@@ -118,7 +118,7 @@ export const generatePlant = /* wgsl */`
     species=treeKind(vec3u(cell.tint.yzw),own,lane,stride,grove,seed);
     if (species!=(u.config.w&63u)) { return; }
     stage=treeStage(species,own,lane,stride,crowd,seed);
-    if (!treePicked(u.config.w,stage,seed)) { return; }
+    if (!treePicked(u.config.w,stage,crowd,seed)) { return; }
   }
   let s=(f32(lane%stride)+randomLane(seed,1u))/f32(stride);
   let t=(f32(lane/stride)+randomLane(seed,2u))/f32(stride);

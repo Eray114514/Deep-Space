@@ -9,7 +9,7 @@
 import { LANE, SOW_HEAD, f, showPass, sowPasses } from './distant-plants-wgsl.js';
 import { GROVE_COVER, GROVE_EDGE, OPEN_LEAST, OUTLOOK, RAIN_STAND_M, RAIN_STEPS, TREE_LANES, WOOD } from '../../vegetation/cell-sampling.js';
 import { KINDS as KIND_NAMES, TREE_COUNTRY_WGSL, WOOD_KINDS } from '../../vegetation/tree-country.js';
-import { GROVE_SPREAD, TREE_LANES_WGSL } from '../../vegetation/tree-lanes.js';
+import { GROVE_SPREAD, INDIVIDUAL_WGSL, TREE_LANES_WGSL } from '../../vegetation/tree-lanes.js';
 import { TREE_FORM_WGSL } from '../../vegetation/tree-form.js';
 
 // Cells of the trees' lattice to a side of a page, kinds of tree, and the parts of
@@ -105,10 +105,10 @@ fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
 }
 `);
 
-export const SHOW_PASS = showPass(DISTANT, /* wgsl */`${TREE_FORM_WGSL}
+export const SHOW_PASS = showPass(DISTANT, /* wgsl */`${TREE_FORM_WGSL}${INDIVIDUAL_WGSL}
 fn sizeOf(what: u32, seed: u32, wider: f32) -> Size {
   let stage = (what >> 7u) & 3u; let crowd = f32(what >> 16u) / 255.0; let form = treeForm(seed, (what & 127u) >> 2u, crowd);
   let width = form.x * select(1.0, select(u.stage.x, u.stage.y, stage == 2u), stage > 0u) * wider;
   let height = form.y * select(1.0, select(u.stage.z, u.stage.w, stage == 2u), stage > 0u) * mix(1.0, ${f(DISTANT.tall)}, saturate(wider - 1.0));
-  return Size(width, height, ${f(1 + GROVE_SPREAD)}, form.x, f32(stage), crowd, woodRoof(crowd, 1.0, 1.0));
+  return Size(width, height, ${f(1 + GROVE_SPREAD)}, form.x, f32(stage) + min(individualRoll((what & 127u) >> 2u, crowd, seed), 0.99999), crowd, woodRoof(crowd, 1.0, 1.0));
 }`, true);

@@ -10,6 +10,9 @@
 const LIVES = ['whole', 'leaning', 'gapped', 'spread', 'broken'];
 const COMMON = [0, 0, 0, 1, 1, 2, 2, 3, 3, 4];
 
+/** Whether the individual `variant` of a kind has grown with room all round it. */
+export const grownOpen = (variant) => variant !== undefined && LIVES[variant % LIVES.length] === 'spread';
+
 /** `variant` numbers the individuals of a kind that are grown together: each gets a life the others have not. */
 export function fateOf(rng, variant) {
   const life = LIVES[variant === undefined ? COMMON[Math.floor(rng() * COMMON.length)] : variant % LIVES.length];

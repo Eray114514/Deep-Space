@@ -125,7 +125,7 @@ fn cleared(root: vec3f, padding: f32) -> bool {
   return false;
 }
 // how wide and high it is over its mesh, how far it reaches past its own width, what room it keeps, and which it is of its kind
-struct Size { width: f32, height: f32, spread: f32, room: f32, stage: f32, crowd: f32, roof: f32 }
+struct Size { width: f32, height: f32, spread: f32, room: f32, kin: f32, crowd: f32, roof: f32 }
 ${size}
 @compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) k: u32) {
   if ((group.x >> 2u) >= u.runs.y) { return; }
@@ -144,7 +144,7 @@ ${size}
   // from here on as plantTransform in vegetation-placement-wgsl.js
   let up = normalize(u.origin.xyz + root); let pole = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(up.y) > 0.93); let tangent = normalize(cross(pole, up)); let bitangent = cross(tangent, up);
   let angle = randomLane(seed, 6u) * 6.28318530718; let axis = tangent * cos(angle) + bitangent * sin(angle); let side = cross(axis, up);
-  let struck = ${struck ? 'select(0u, struckBy(seed), u.viewport.w > 0.5)' : 'min(strikes[0].x, 0u)'}; let kin = it.stage + min(randomLane(seed, 11u), 0.99999); let row = 2.0 * f32(struck & 2047u) - 1.0;
+  let struck = ${struck ? 'select(0u, struckBy(seed), u.viewport.w > 0.5)' : 'min(strikes[0].x, 0u)'}; let kin = it.kin; let row = 2.0 * f32(struck & 2047u) - 1.0;
   let m = mat4x4f(vec4f(axis * it.width, randomLane(seed, 3u)), vec4f(up * it.height, -100.0 - (it.crowd + 2.0 * round((1.0 - presence) * 31.0))), vec4f(side * it.width, it.roof),
     vec4f(root, select(kin, -4.0 * (row + select(0.0, 1.0, (struck & 2048u) != 0u)) - kin, struck != 0u)));
   var old = m; old[3] = vec4f(root + u.moved.xyz, m[3].w); prior[slot] = old;

@@ -18,7 +18,8 @@
 // the sprigs hang), `fill` (boughs to a clump), `along` (metres of limb to
 // each bough on it), `top` (metres the topmost clump is raised) and `weep`
 // ({ reach, max }: its sprigs hang in withes, chains of them up to `max` metres
-// long let down from the branchlets to about `reach` above the ground); `rare`
+// long let down from the branchlets to about `reach` above the ground, `uneven`
+// from one head to another, the share `dry` of them dead); `rare`
 // (how much rarer its large clumps are than the small) and `heads` (the crown is
 // not one mass but a few: ./crown-heads.js). No two trees of a kind have had the
 // same life: ./fate.js.
@@ -98,6 +99,17 @@ function setClumps(habit, rng, axisAt, base, seed, fate) {
   return clumps;
 }
 
+// Which heads have a limb of the bole to themselves, and which share one: with
+// `heads.arms` ([least, most]) only so many limbs leave the bole, as far round it from
+// each other as may be, and fork further out.
+function shareLimbs(heads, arms, range) {
+  if (!arms || !heads) return [heads, []];
+  const wanted = Math.min(heads.length, Math.round(range(arms[0], arms[1]))), mains = [heads[0]];
+  const apart = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+  while (mains.length < wanted) mains.push(heads.filter((h) => !mains.includes(h)).sort((a, b) => Math.min(...mains.map((m) => apart(m, b))) - Math.min(...mains.map((m) => apart(m, a))))[0]);
+  return [mains, heads.filter((h) => !mains.includes(h))];
+}
+
 export function growCrown(habit, rng, { sink = 0.45, seed = 0, variant } = {}) {
   const range = (a, b) => a + (b - a) * rng();
   const signed = () => rng() * 2 - 1;
@@ -121,9 +133,9 @@ export function growCrown(habit, rng, { sink = 0.45, seed = 0, variant } = {}) {
   // a limb to a head: the low and the outlying ones leave the bole first, and the
   // one that stands over it is where the bole itself goes on to
   // (of a tree that lost its top none does: the bole ends in a stump)
-  const stump = heads && fate.life === 'broken' ? 0.8 : 1;
-  heads?.map((h) => [h, h.y - 0.3 * h.d]).sort((a, b) => a[1] - b[1]).forEach(([head], j) => {
-    const k = heads.length > 1 ? j / (heads.length - 1) : 1;
+  const stump = heads && fate.life === 'broken' ? 0.8 : 1, [mains, others] = shareLimbs(heads, C.heads?.arms, range);
+  mains?.map((h) => [h, h.y - 0.3 * h.d]).sort((a, b) => a[1] - b[1]).forEach(([head], j) => {
+    const k = mains.length > 1 ? j / (mains.length - 1) : 1;
     sites.push({ y: first + (top - first) * stump * (k < 1 ? 0.94 * Math.pow(k, 0.8) : 1), k, spin: head.spin, pull: 0.12 * range(0.6, 1.3), head });
   });
   let spin = range(0, Math.PI * 2);
@@ -145,7 +157,7 @@ export function growCrown(habit, rng, { sink = 0.45, seed = 0, variant } = {}) {
 
   // ---- limbs: nodes that grow toward the clumps ----
   const step = Math.min(0.42, Math.max(0.14, R / 20));
-  const P = [], D = [], up = [], kids = [], roots = [];
+  const P = [], D = [], up = [], kids = [], roots = [], forked = new Map();
   const node = (p, d, parent) => { P.push(p); D.push(d); up.push(parent); kids.push([]); if (parent >= 0) kids[parent].push(P.length - 1); return P.length - 1; };
   const start = (arc, direction, reach) => {
     const at = trunk.at(arc / trunk.length);
@@ -161,31 +173,49 @@ export function growCrown(habit, rng, { sink = 0.45, seed = 0, variant } = {}) {
   };
   // a limb that knows where it is going: it leaves as steeply as its kind does,
   // and comes up into its head from below
-  const lead = (arc, head, k) => {
-    const at = trunk.at(arc / trunk.length), axis = axisAt(head.y);
+  const lead = (at, head, k, arc, fork = -1) => {
+    const axis = axisAt(head.y);
     const goal = [axis[0] + head.x, head.y - head.r * C.heads.flat * 0.5, axis[2] + head.z], away = across([Math.cos(head.spin), 0, Math.sin(head.spin)], at.direction);
     // (never much flatter than the way there, or it would have to climb back up)
     const there = Math.atan2(Math.hypot(goal[0] - at.point[0], goal[2] - at.point[2]), goal[1] - at.point[1]);
     const angle = Math.min(there + 0.42, (L.angle[0] + (L.angle[1] - L.angle[0]) * k + signed() * 8) * Math.PI / 180);
     const far = len(sub(goal, at.point)), a = madd(at.point, add(scale(at.direction, Math.cos(angle)), scale(away, Math.sin(angle))), far * 0.45);
     const b = madd(goal, norm([away[0], 0.55 + (L.upturn || 0), away[2]]), -far * 0.3), n = Math.max(2, Math.round(far * 1.06 / step)), bow = signed() * 0.09 * far, wave = rng() * 9;
-    let p = at.point, parent = -1;
+    const path = [];
+    let p = at.point, parent = fork;
     for (let i = 1; i <= n; i++) {
       const t = i / n, u = 1 - t, swing = (bow * Math.sin(Math.PI * t) + (C.crook ?? 0.25) * 0.5 * Math.sin(wave + 5.2 * t) * t * u * Math.min(3, far * 0.4)), rise = (C.crook ?? 0.25) * 0.45 * Math.sin(1.7 * wave + 6.1 * t) * t * u * Math.min(3, far * 0.4);
       const q = [0, 1, 2].map((c) => u * u * u * at.point[c] + 3 * u * u * t * a[c] + 3 * u * t * t * b[c] + t * t * t * goal[c]);
       q[0] -= away[2] * swing; q[1] += rise; q[2] += away[0] * swing;
       const id = node(q, norm(sub(q, p)), parent);
       if (parent < 0) roots.push({ id, arc, head: heads.indexOf(head) });
+      else if (parent === fork) forked.set(id, heads.indexOf(head));
       parent = id; p = q;
+      path.push(id);
     }
+    return path;
   };
+  const crook = C.crook ?? 0.25, rise = C.rise ?? 0.12, acute = C.acute ?? 0.8;
+  const cost = (n, target) => {
+    const p = P[n], d = D[n];
+    const x = target[0] - p[0], y = target[1] - p[1], z = target[2] - p[2], l = Math.hypot(x, y, z);
+    return l * (1 + acute * (1 - (x * d[0] + y * d[1] + z * d[2]) / Math.max(1e-6, l)));
+  };
+  const arms = [];
   for (const s of sites) {
     // from a point of the trunk's own line, where its thickness counts this limb
     const arc = s.y >= top ? trunk.length : trunk.arc.findLast((a) => a <= s.y + sink), at = trunk.at(arc / trunk.length);
-    if (s.head) { lead(arc, s.head, s.k); continue; }
+    if (s.head) { arms.push(lead(at, s.head, s.k, arc)); continue; }
     const side = across([Math.cos(s.spin), 0, Math.sin(s.spin)], at.direction);
     const angle = (L.angle[0] + (L.angle[1] - L.angle[0]) * s.k + signed() * 8) * Math.PI / 180;
     start(arc, add(scale(at.direction, Math.cos(angle)), scale(side, Math.sin(angle))), step * 2 + at.radius + R * 0.06);
+  }
+  // the other heads share those limbs: each leaves the one it can with the least detour
+  for (const head of others) {
+    const axis = axisAt(head.y), goal = [axis[0] + head.x, head.y, axis[2] + head.z];
+    let from = 0, least = Infinity;
+    for (const path of arms) for (let i = Math.floor(path.length * 0.3); i < path.length * 0.72; i++) { const c = cost(path[i], goal); if (c < least) { least = c; from = path[i]; } }
+    lead({ point: P[from], direction: D[from] }, head, 0.5, 0, from);
   }
   // the top of the bole parts into leaders of unequal weight; a tree that keeps its leader just goes on
   const leaders = heads ? 0 : forks ? 2 + (rng() < 0.4 ? 1 : 0) : 1;
@@ -196,12 +226,6 @@ export function growCrown(habit, rng, { sink = 0.45, seed = 0, variant } = {}) {
     start(trunk.length, add(scale(at.direction, Math.cos(angle)), scale(side, Math.sin(angle))), step * 2);
   }
 
-  const crook = C.crook ?? 0.25, rise = C.rise ?? 0.12, acute = C.acute ?? 0.8;
-  const cost = (n, target) => {
-    const p = P[n], d = D[n];
-    const x = target[0] - p[0], y = target[1] - p[1], z = target[2] - p[2], l = Math.hypot(x, y, z);
-    return l * (1 + acute * (1 - (x * d[0] + y * d[1] + z * d[2]) / Math.max(1e-6, l)));
-  };
   const near = clumps.map(({ centre }) => {
     let best = Infinity, id = 0;
     for (let n = 0; n < P.length; n++) { const c = cost(n, centre); if (c < best) { best = c; id = n; } }
@@ -268,7 +292,7 @@ export function growCrown(habit, rng, { sink = 0.45, seed = 0, variant } = {}) {
     chain.forEach((n, i) => {
       home[n] = stem; homeArc[n] = stems[stem].arc[i + 1];
       for (const side of kids[n].slice(1)) {
-        if (feed[side] > 0) queue.push({ id: side, order: q.order + 1, parent: stem, arc: homeArc[n], from: P[n], limb: q.limb, head: q.head });
+        if (feed[side] > 0) queue.push({ id: side, order: q.order + 1, parent: stem, arc: homeArc[n], from: P[n], limb: q.limb, head: forked.get(side) ?? q.head });
       }
     });
   }
@@ -334,18 +358,20 @@ export function growCrown(habit, rng, { sink = 0.45, seed = 0, variant } = {}) {
     return variant;
   };
   const hang = C.hang ?? 0;
+  const short = C.weep?.uneven ? clumps.map(() => rng()) : null;
   const withe = (t, spin, first) => {
     const stem = stems[t.stem], own = 1 - stem.arc[stem.ownFrom ?? 0] / stem.length;
     let at = stem.at(1 - (first ? 0 : 0.9 * own * rng())).point;
-    const length = Math.min(C.weep.max * range(0.5, 1.05), at[1] - C.weep.reach * range(0.6, 2.4));
+    const long = C.weep.uneven ? 1 - C.weep.uneven * short[t.clump] : 1, dry = C.weep.dry && rng() < C.weep.dry ? range(0.55, 1) : 0;
+    const length = Math.min(C.weep.max * range(0.5, 1.05) * long * (dry ? 1.15 : 1), at[1] - C.weep.reach * range(0.6, 2.4));
     const n = Math.max(1, Math.round(length / (leaves.size * 0.86)));
     let d = norm([t.dir[0] * 0.7 + Math.cos(spin) * 0.8, 0.5 * rng(), t.dir[2] * 0.7 + Math.sin(spin) * 0.8]);
     for (let k = 0; k < n; k++) {
       d = norm([d[0] * 0.5 + signed() * 0.07, d[1] - 0.72, d[2] * 0.5 + signed() * 0.07]);
-      const size = leaves.size * range(0.9, 1.12), out = [at[0], 0.2, at[2]];
+      const size = leaves.size * range(0.9, 1.12) * (dry ? 0.86 : 1), out = [at[0], 0.2, at[2]];
       cards.push({
         base: at, axis: d, face: rotate(across(out, d), d, signed() * leaves.roll), length: size, width: size * leaves.width, fold: leaves.fold,
-        variant: tone(), cell: Math.floor(rng() * 4), flip: rng() < 0.5, centre: madd(at, d, size * 0.5), limb: t.clump, stem: t.stem,
+        variant: tone(), cell: Math.floor(rng() * 4), flip: rng() < 0.5, centre: madd(at, d, size * 0.5), limb: t.clump, stem: t.stem, ...(dry ? { dry } : {}),
       });
       at = madd(at, d, size * 0.88);
     }
