@@ -548,7 +548,7 @@ fn terrainScarClear(relCam: vec3f) -> f32 {
 }
 
 struct VOut {
-  @builtin(position) position: vec4f,
+  @invariant @builtin(position) position: vec4f,
   @location(0) vViewPosition: vec3f,
   @location(1) vNormal: vec3f,
   @location(2) vFogDepth: f32,
@@ -619,6 +619,8 @@ ${GRID_MORPH}
   out.vFogDepth = -mvPosition.z;
   return out;
 }
+
+@fragment fn groundDepth() {}
 
 // customDepthMaterial (terrainDepthMaterial): MeshDepthMaterial + LOD morph.
 @vertex fn vs_shadow(@location(0) position: vec3f, @location(2) aLocal: vec3f, @location(6) aPositionDelta: vec3f, @location(10) gridBand: f32) -> @builtin(position) vec4f {
@@ -2651,6 +2653,7 @@ export function portTerrainMaterial(material, planet) {
       }
     },
     terrainCaster: true,
+    depthFirst: 'groundDepth',
     gridShadowViewOnly: true,
     cascadeInvariant: true,
     code: !land ? terrainWGSL : planet.pal.mineral ? mineralWGSL : landWGSL,

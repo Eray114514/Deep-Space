@@ -87,6 +87,8 @@
 //   pendingCode  cheap colour shader with the same bindings and vertex ABI
 //               while asynchronous compilation is still in flight.
 //   chunkBundles  cache colour draw commands for indexed quadtree chunks.
+//   depthFirst    empty fragment entry point of ground that plants cover: its
+//                 depth is drawn first and its colours after them.
 //   temporalWater  use the reprojected surface for opaque water and raise
 //                  the composition mask over partially transparent shallows.
 //   castShadow  false keeps a castShadow mesh out of the sun shadow map. By
@@ -968,13 +970,18 @@ export class WgslWorldRenderer {
     // with no prepass, including standalone captures and grouped meshes.
     const covered = prepass && { ...descriptor, label: descriptor.label + ':covered',
       depthStencil: { ...descriptor.depthStencil, depthCompare: 'equal', depthWriteEnabled: false } };
-    if (prepass) this.depthVariants ??= new WeakMap();
+    // Ground is shaded after the plants on it, against its own depth.
+    const ahead = desc.depthFirst && temporal ? { ...descriptor, label: descriptor.label + ':depth',
+      fragment: { module, entryPoint: desc.depthFirst,
+        targets: descriptor.fragment.targets.map(({ format }) => ({ format, writeMask: 0 })) } } : null;
+    if (prepass || ahead) this.depthVariants ??= new WeakMap();
     if (required) {
       entry.pipeline = this.device.createRenderPipeline(descriptor);
       if (prepass) this.depthVariants.set(entry.pipeline, {
         depth: this.device.createRenderPipeline(prepass),
         shade: this.device.createRenderPipeline(covered),
       });
+      else if (ahead) this.depthVariants.set(entry.pipeline, { depth: this.device.createRenderPipeline(ahead) });
       return entry.pipeline;
     }
     const compile = this.device.createRenderPipelineAsync(descriptor);
@@ -982,6 +989,10 @@ export class WgslWorldRenderer {
       ? Promise.all([compile, this.device.createRenderPipelineAsync(prepass),
           this.device.createRenderPipelineAsync(covered)]).then(([pipeline, depth, shade]) => {
           this.depthVariants.set(pipeline, { depth, shade });
+          return pipeline;
+        })
+      : ahead ? Promise.all([compile, this.device.createRenderPipelineAsync(ahead)]).then(([pipeline, depth]) => {
+          this.depthVariants.set(pipeline, { depth });
           return pipeline;
         })
       : compile).then(pipeline => entry.pipeline ??= pipeline);
@@ -1661,13 +1672,14 @@ export class WgslWorldRenderer {
       }
       if (plants.length || lists.rigid) {
         items.length = kept;
-        const ground = temporal && !clipDepth && camera.reversedDepth
-          ? takeCoveredGround(items, plants, camera) : null;
+        const ground = this.groundLast !== false && temporal && !clipDepth && camera.reversedDepth ? takeCoveredGround(items, plants) : null;
+        if (ground) this.#drawItems(ground,scene,camera,target,phase,clipDepth,temporal,{ ahead: true });
         if (items.length) this.#drawItems(items,scene,camera,target,phase,clipDepth,temporal,{ clusters: lists.rigid });
         // Only use depth produced by this camera in this frame, before
         // foliage/transparent passes. Hidden clusters reappear on the same frame.
-        if (deferred?.length) this.#drawItems(deferred,scene,camera,target,phase,clipDepth,temporal,{ clusters: true, occlusion: items.length > 0 });
-        if (plants.length) this.#drawItems(plants,scene,camera,target,phase,clipDepth,temporal,{ plants: true, ground });
+        if (deferred?.length) this.#drawItems(deferred,scene,camera,target,phase,clipDepth,temporal,{ clusters: true, occlusion: items.length > 0 || Boolean(ground) });
+        if (plants.length) this.#drawItems(plants,scene,camera,target,phase,clipDepth,temporal,{ plants: true });
+        if (ground) this.#drawItems(ground,scene,camera,target,phase,clipDepth,temporal,{ label: 'ground' });
         return count;
       }
     }
@@ -1760,7 +1772,7 @@ export class WgslWorldRenderer {
   }
 
   #drawItems(items, scene, camera, target, phase, clipDepth, temporal,
-    { plants, presorted, clusters, occlusion, ground } = {}) {
+    { plants, presorted, clusters, occlusion, ahead, label } = {}) {
     if (phase === 'transparent') {
       if (!presorted) this.#sortTransparent(items, camera);
     } else if (plants) items.sort(plantOrder);
@@ -1781,14 +1793,8 @@ export class WgslWorldRenderer {
     const rigid = clusters ? this.rigid.prepare(this, encoder, items, camera, target, occlusion ? depthTexture : null) : null;
     if (plants) this.vegetation.prepare(this,encoder,items,camera,camera.projectionMatrix,
       [target.width,target.height],depthTexture,temporal,false);
-    // Append after GPU instance preparation. All draws still own a unique
-    // object slot and share the same HDR, depth and motion attachments.
-    if (ground) {
-      orderTerrain(ground, camera, this.terrainRun ??= []);
-      for (const tile of ground) items.push(tile);
-    }
     const pass = encoder.beginRenderPass({
-      label: plants ? 'wgsl-world:vegetation' : 'wgsl-world:' + phase,
+      label: 'wgsl-world:' + (plants ? 'vegetation' : ahead ? 'ground depth' : label || phase),
       colorAttachments: [{ view: this.#attachmentView(msaa || colorTexture),
         resolveTarget: msaa ? this.#attachmentView(colorTexture) : undefined, loadOp: 'load', storeOp: 'store' },
         ...(temporal ? temporal.attachments() : [])],
@@ -1807,7 +1813,7 @@ export class WgslWorldRenderer {
     // variant for this pass. Keep per-chunk vertex bindings and history.
     let gridDraw = null;
     const slots = phase === 'opaque' && !plants
-      && chunkSlots(temporal ? (this.temporalSlots ??= {}) : this, objects, items);
+      && chunkSlots(ahead ? (this.aheadSlots ??= {}) : temporal ? (this.temporalSlots ??= {}) : this, objects, items);
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       const slot = slots ? slots[i] : objects.count;
@@ -1835,10 +1841,11 @@ export class WgslWorldRenderer {
       const layout = this.vertexLayout(state, geometry, instanced, colorInstances, !!mesh.isPoints);
       const entry = this.drawState(mesh, state, desc, group, temporal, camera);
       const frontFace = phase === 'transparent' && mesh.matrixWorld.determinant() < 0 ? 'cw' : 'ccw';
-      const first = shared && gridDraw.key === layout.key ? gridDraw.pipeline
+      const own = shared && gridDraw.key === layout.key ? gridDraw.pipeline
         : this.pipeline(material, state, kind, colorTexture.format, depthTexture.format,
           instanced, layout, depthTexture.sampleCount, clipDepth, split ? DOUBLE_DRAW[0] : undefined, frontFace);
-      if (grid && !shared && first) gridDraw = { material, state, kind, key: layout.key, pipeline: first };
+      if (grid && !shared && own) gridDraw = { material, state, kind, key: layout.key, pipeline: own };
+      const first = ahead ? this.depthVariants?.get(own)?.depth : own;
       const second = split ? this.pipeline(material, state, kind, colorTexture.format, depthTexture.format,
         instanced, layout, depthTexture.sampleCount, clipDepth, DOUBLE_DRAW[1], frontFace) : null;
       const objectGroup = streamMask
@@ -1849,7 +1856,7 @@ export class WgslWorldRenderer {
           && !geometry.isInstancedBufferGeometry && !state.deformationLayout && (!split || second)
           && mesh.onBeforeRender === THREE.Object3D.prototype.onBeforeRender
           && mesh.onAfterRender === THREE.Object3D.prototype.onAfterRender) {
-        const bundle = chunkBundle(this, entry, geometry, layout, objects, first, second, colorTexture, depthTexture, temporal?.formats, objectGroup, slot);
+        const bundle = chunkBundle(this, entry, geometry, layout, objects, first, second, colorTexture, depthTexture, temporal?.formats, objectGroup, slot, null, ahead);
         if (bundle) {
           this.#bindObject(null, objects, mesh, camera.matrixWorldInverse, temporal, camera, slot);
           bundles.push(bundle);

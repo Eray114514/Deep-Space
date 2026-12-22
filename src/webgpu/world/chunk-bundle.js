@@ -30,7 +30,7 @@ export function chunkSlots(owner, batch, items) {
 // Reuse the recorded vertex/index bindings of an indexed terrain or water
 // chunk. Its LOD morph can still upload into the same buffer on every frame.
 // The caller stages object uniforms before executing the bundles in draw order.
-export function chunkBundle(world, entry, geometry, layout, objects, first, second, color, depth, formats = null, objectGroup = objects.group, slot = objects.count, shadow = null) {
+export function chunkBundle(world, entry, geometry, layout, objects, first, second, color, depth, formats = null, objectGroup = objects.group, slot = objects.count, shadow = null, ahead = false) {
   const index = geometry.index;
   if (!index || !first || layout.constants || layout.updates.length || layout.sources.includes(null)) return null;
   const format = index.array instanceof Uint32Array ? 'uint32' : 'uint16';
@@ -51,8 +51,9 @@ export function chunkBundle(world, entry, geometry, layout, objects, first, seco
     if (!cache) commands.set(entry, cache = { vertices: [] });
   } else if (formats) {
     // The main temporal pass and auxiliary views use different pipelines
-    // and object buffers. A reflection must not evict the main recording.
-    cache = entry.temporalChunkCommands ??= { vertices: [] };
+    // and object buffers. A reflection must not evict the main recording,
+    // nor must the depth that is laid ahead of the colours.
+    cache = entry[ahead ? 'aheadChunkCommands' : 'temporalChunkCommands'] ??= { vertices: [] };
   } else cache = entry.chunkCommands ??= { vertices: [] };
   let changed = cache.layout !== layout || cache.slot !== slot || cache.first !== first || cache.second !== second
     || cache.frame !== frame || cache.objects !== objectGroup || cache.material !== entry.materialGroup
