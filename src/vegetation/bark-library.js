@@ -1,5 +1,5 @@
 // Loads the scanned bark (./bark-catalog.js) into two texture arrays for the
-// tree materials, one layer to a bark:
+// tree materials, one layer to a bark and a last one of earth:
 //
 //   color    rgb = albedo (sRGB), a = height
 //   detail   rg = tangent normal (OpenGL), b = roughness, a = ambient occlusion
@@ -10,7 +10,7 @@
 // into the layers instead, a layer at a time between frames: it then has bark
 // without relief, until the files do arrive.
 import * as THREE from 'three';
-import { BARKS, BARK_SIZE, BARK_LOCAL, BARK_PUBLISHED } from './bark-catalog.js';
+import { BARKS, BARK_SIZE, BARK_LOCAL, BARK_OPEN, BARK_PUBLISHED, EARTH_SCAN } from './bark-catalog.js';
 import { paintBark } from './tree-atlas.js';
 
 const NEUTRAL = 124;                       // sRGB byte of the placeholder albedo
@@ -18,9 +18,10 @@ const toLinear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
 const NEUTRAL_LINEAR = toLinear(NEUTRAL / 255);
 const FALLBACK = [256, 512];               // texels around and along of a painted layer
 const PATIENCE_MS = 12000;                 // how long trees wait in plain colour for the scans
+const LAYERS = BARKS.length + 1;
 
 function arrayTexture(data, width, height, colorSpace, anisotropy = 1) {
-  const texture = new THREE.DataArrayTexture(data, width, height, BARKS.length);
+  const texture = new THREE.DataArrayTexture(data, width, height, LAYERS);
   texture.colorSpace = colorSpace;
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   if (width > 1) {
@@ -33,8 +34,8 @@ function arrayTexture(data, width, height, colorSpace, anisotropy = 1) {
   return texture;
 }
 function placeholder(texel, colorSpace) {
-  const data = new Uint8Array(BARKS.length * 4);
-  for (let i = 0; i < BARKS.length; i++) data.set(texel, i * 4);
+  const data = new Uint8Array(LAYERS * 4);
+  for (let i = 0; i < LAYERS; i++) data.set(texel, i * 4);
   return arrayTexture(data, 1, 1, colorSpace);
 }
 
@@ -50,13 +51,43 @@ export const barkLibrary = {
   status: { state: 'idle', source: null, scanned: [], painted: [], errors: [] },
 };
 
-async function decoded(blob, size) {
+async function decoded(blob, width, height = width) {
   const bitmap = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-  const canvas = new OffscreenCanvas(size, size);
+  const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext('2d', { willReadFrequently: true });
-  context.drawImage(bitmap, 0, 0, size, size);
+  context.drawImage(bitmap, 0, 0, width, height);
   bitmap.close();
-  return context.getImageData(0, 0, size, size).data;
+  return context.getImageData(0, 0, width, height).data;
+}
+
+// albedo, normal and height with occlusion, each RGBA, as one layer of the arrays
+function lay(color, detail, layer, [albedo, normal, relief], roughness) {
+  const base = layer * albedo.length;
+  for (let i = 0; i < albedo.length; i += 4) {
+    color[base + i] = albedo[i]; color[base + i + 1] = albedo[i + 1]; color[base + i + 2] = albedo[i + 2];
+    color[base + i + 3] = relief[i];
+    detail[base + i] = normal[i]; detail[base + i + 1] = normal[i + 1]; detail[base + i + 2] = roughness ?? normal[i + 2];
+    detail[base + i + 3] = relief[i + 1];
+  }
+}
+// a layer that did not arrive keeps the plain colour of the placeholder
+function layPlain(color, detail, layer, bytes) {
+  for (let i = layer * bytes, end = i + bytes; i < end; i += 4) {
+    color[i] = color[i + 1] = color[i + 2] = NEUTRAL; color[i + 3] = 128;
+    detail[i] = detail[i + 1] = 128; detail[i + 2] = 235; detail[i + 3] = 255;
+  }
+}
+async function layEarth(color, detail, width, height) {
+  try {
+    lay(color, detail, EARTH_SCAN.layer, await Promise.all(['color', 'nrm', 'hao'].map(async (map) => {
+      const response = await fetch(`${EARTH_SCAN.scan}_${map}.webp`);
+      if (!response.ok) throw new Error(`${response.url}: ${response.status}`);
+      return decoded(await response.blob(), width, height);
+    })), 245);
+  } catch (error) {
+    barkLibrary.status.errors.push(String(error?.message || error));
+    layPlain(color, detail, EARTH_SCAN.layer, width * height * 4);
+  }
 }
 
 // A bundle: 'DSB1', the byte lengths of three WebP images, then the images.
@@ -83,36 +114,33 @@ function publish(color, detail, width, height, anisotropy) {
   barkLibrary.ready.value = 1;
 }
 
-async function loadScans(directory, manifest, anisotropy) {
+// What a directory of bundles lists: id -> { url, mean }.
+async function listed(directory) {
+  const response = await fetch(`${directory}manifest.json`, { cache: 'no-cache' });
+  const { barks = {} } = response.ok ? await response.json() : {};
+  return Object.fromEntries(Object.entries(barks).map(([id, { file, mean }]) => [id, { url: directory + file, mean }]));
+}
+
+async function loadScans(entries, anisotropy) {
   const status = barkLibrary.status;
   const layerBytes = BARK_SIZE * BARK_SIZE * 4;
-  const color = new Uint8Array(layerBytes * BARKS.length), detail = new Uint8Array(layerBytes * BARKS.length);
+  const color = new Uint8Array(layerBytes * LAYERS), detail = new Uint8Array(layerBytes * LAYERS);
   const loaded = [];
-  await Promise.all(BARKS.map(async (bark, layer) => {
-    const base = layer * layerBytes;
+  await Promise.all([layEarth(color, detail, BARK_SIZE, BARK_SIZE), ...BARKS.map(async (bark, layer) => {
     try {
-      const entry = manifest[bark.id];
-      if (!entry?.file) throw new Error(`${bark.id}: not published`);
-      const [albedo, normal, relief] = await bundle(directory + entry.file);
-      for (let i = 0; i < layerBytes; i += 4) {
-        color[base + i] = albedo[i]; color[base + i + 1] = albedo[i + 1]; color[base + i + 2] = albedo[i + 2];
-        color[base + i + 3] = relief[i];
-        detail[base + i] = normal[i]; detail[base + i + 1] = normal[i + 1]; detail[base + i + 2] = normal[i + 2];
-        detail[base + i + 3] = relief[i + 1];
-      }
+      const entry = entries[bark.id];
+      if (!entry) throw new Error(`${bark.id}: not published`);
+      lay(color, detail, layer, await bundle(entry.url));
       loaded.push([layer, entry.mean, bark.relief]);
       status.scanned.push(bark.id);
     } catch (error) {
       status.errors.push(String(error?.message || error));
-      // a layer that did not arrive keeps the plain colour of the placeholder
-      for (let i = 0; i < layerBytes; i += 4) {
-        color[base + i] = color[base + i + 1] = color[base + i + 2] = NEUTRAL; color[base + i + 3] = 128;
-        detail[base + i] = detail[base + i + 1] = 128; detail[base + i + 2] = 235; detail[base + i + 3] = 255;
-      }
+      layPlain(color, detail, layer, layerBytes);
       loaded.push([layer, [NEUTRAL_LINEAR, NEUTRAL_LINEAR, NEUTRAL_LINEAR], 0]);
     }
-  }));
-  if (!status.scanned.length) return false;
+  })]);
+  // the few that ship with the game do not make a wood: without the others, paint them all
+  if (BARKS.every((bark) => bark.cc0 || !status.scanned.includes(bark.id))) { status.scanned.length = 0; return false; }
   publish(color, detail, BARK_SIZE, BARK_SIZE, anisotropy);
   for (const [layer, mean, relief] of loaded) {
     barkLibrary.mean.value[layer].fromArray(mean);
@@ -126,7 +154,7 @@ async function paintLayers(anisotropy) {
   const status = barkLibrary.status;
   const [width, height] = FALLBACK;
   const layerBytes = width * height * 4;
-  const color = new Uint8Array(layerBytes * BARKS.length), detail = new Uint8Array(layerBytes * BARKS.length);
+  const color = new Uint8Array(layerBytes * LAYERS), detail = new Uint8Array(layerBytes * LAYERS);
   for (let i = 0; i < detail.length; i += 4) { detail[i] = detail[i + 1] = 128; detail[i + 2] = 235; detail[i + 3] = 255; }
   const pause = () => new Promise((resolve) => (globalThis.requestIdleCallback
     ? requestIdleCallback(resolve, { timeout: 400 }) : setTimeout(resolve, 30)));
@@ -138,6 +166,7 @@ async function paintLayers(anisotropy) {
     color.set(data, layer * layerBytes);
     means.push(mean);
   }
+  await layEarth(color, detail, width, height);
   if (status.state === 'scanned') return;
   publish(color, detail, width, height, anisotropy);
   means.forEach((mean, layer) => barkLibrary.mean.value[layer].fromArray(mean));
@@ -172,9 +201,8 @@ export function configureBark(renderer) {
   // No deadline on the requests themselves: a slow line still ends in scanned
   // bark. Trees that have waited long enough get the painted bark meanwhile.
   const patience = setTimeout(paint, PATIENCE_MS);
-  fetch(`${directory}manifest.json`, { cache: 'no-cache' })
-    .then((response) => (response.ok ? response.json() : null))
-    .then((manifest) => (manifest?.barks ? loadScans(directory, manifest.barks, anisotropy) : false))
+  Promise.all([listed(BARK_OPEN).catch(() => ({})), listed(directory)])
+    .then(([open, scans]) => loadScans({ ...open, ...scans }, anisotropy))
     .catch((error) => { status.errors.push(String(error?.message || error)); return false; })
     .then((scanned) => {
       clearTimeout(patience);

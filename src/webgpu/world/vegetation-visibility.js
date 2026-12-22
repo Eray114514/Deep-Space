@@ -3,10 +3,11 @@ import { previousValues } from './temporal-inputs.js';
 import { OcclusionDepth } from './occlusion-depth.js';
 import { vegetationCull, buildVegetationCull } from './vegetation-cull-wgsl.js';
 import { TREE_LOD, treeCylinder } from '../../vegetation/tree-lod.js';
-import { SCAR_CAP } from '../../vegetation/disturbance.js';
+import { vegetationDisturbance } from '../../vegetation/disturbance.js';
 import { GRASS_LOD } from '../../vegetation/grass-lod.js';
 import { coverPhase, meadowTurns } from '../../terrain-detail-frame.js';
 import { SHELTER_SIZE } from '../../vegetation/scrub-contact.js';
+import { WOOD_CHART_LAYOUT, woodCharts } from '../../vegetation/understorey-light.js';
 
 const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), eye = new THREE.Vector3();
 const limits = { near: [0,85], mid: [85,230], far: [230,850], horizon: [850,4400] };
@@ -15,21 +16,10 @@ const cover = new THREE.Vector4();
 
 // The placement pass reuses the grass-only coverPhase slot for trees.
 function standingBounds(mesh, uniforms, out) {
-  // Keep the pivot sphere within reach of a landing, not for the entire
-  // forest. Three affected regions fit in the remaining uniform slot.
-  // More simultaneous landings or active downwash use the old bounds.
-  const data = uniforms.uDistData.value;
-  if (data[SCAR_CAP].y > 1e-4) return;
-  let slot = 52;
-  for (let i = 0, n = uniforms.uScarCount.value; i < n; i++) {
-    if (data[i].x <= 1e-4 && data[i].y <= 1e-4 && data[i].z <= 1e-4) continue;
-    const p = uniforms.uDistPos.value[i];
-    const reach = p.w + 46; // maxCheck in the tree fall shader
-    if (slot === out.length) return;
-    p.toArray(out, slot);
-    out[slot + 3] = reach * reach;
-    slot += 4;
-  }
+  const { trees, downwash } = vegetationDisturbance;
+  out[52] = trees.count;
+  // crowns stream aside under a hull that hovers: use the sphere about the foot
+  if (downwash.push > 1e-4) return;
   const wind = uniforms.uTreeWind.value, size = uniforms.uTreeSize.value;
   const { center, half, radius } = treeCylinder(mesh.geometry);
   // Conservative envelope of treeWind: trunk, swinging limbs and flutter.
@@ -55,10 +45,15 @@ export class VegetationVisibility {
     this.empty = device.createBuffer({size:64,usage:GPUBufferUsage.STORAGE});
     this.shelter = device.createBuffer({label:'grass shelter', size:32 + 2 * SHELTER_SIZE ** 2,
       usage:GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
+    this.wood = device.createBuffer({label:'wood charts', size:16 * WOOD_CHART_LAYOUT.length,
+      usage:GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
+    this.woodAxes = new Float32Array(4 * WOOD_CHART_LAYOUT.length);
     this.axes = new Float32Array(8);
     this.axisU = new THREE.Vector4();
     this.axisV = new THREE.Vector4();
     this.shelterEye = new THREE.Vector3();
+    this.strikes = device.createBuffer({label:'struck trees', size:vegetationDisturbance.trees.table.byteLength,
+      usage:GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
     this.emptyDepth = device.createTexture({size:[1,1],format:'r32float',usage:GPUTextureUsage.TEXTURE_BINDING});
     this.emptyView = this.emptyDepth.createView();
     this.depth = new OcclusionDepth(device, 'vegetation');
@@ -91,6 +86,25 @@ export class VegetationVisibility {
       this.shelterVersion = map.version;
     }
     this.shelterEye.copy(field.camera);
+  }
+
+  // Where the charts of the canopy lie about the eye. Every field asks from the
+  // eye, so one block serves all their floating origins.
+  syncWood(world) {
+    const u = woodCharts.uniforms;
+    WOOD_CHART_LAYOUT.forEach(([name], i) => u[name].value.toArray(this.woodAxes, 4 * i));
+    this.device.queue.writeBuffer(this.wood, 0, this.woodAxes);
+    this.woodStand = world.gpuTexture(u.woodStand.value, true);
+    this.woodBed = world.gpuTexture(u.woodBed.value, true);
+    this.woodSampler = world.sampler(u.woodStand.value);
+  }
+
+  // Which trees have been struck. It changes with every one of them, not every frame.
+  syncStrikes() {
+    const { trees } = vegetationDisturbance;
+    if (this.strikesRevision === trees.tableRevision) return;
+    this.strikesRevision = trees.tableRevision;
+    this.device.queue.writeBuffer(this.strikes, 0, trees.table);
   }
 
   placement() {
@@ -159,7 +173,7 @@ export class VegetationVisibility {
   }
 
   prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow) {
-    let pass, pyramid, activePipeline;
+    let pass, pyramid, activePipeline, wooded = false;
     const reads = [];
     for (const item of items) {
       const mesh=item.mesh||item;
@@ -182,6 +196,7 @@ export class VegetationVisibility {
         pass = encoder.beginComputePass({label:shadow ? 'plant shadow visibility' : 'plant camera visibility'});
       }
       const pipeline = source ? this.placement() : this.pipeline;
+      if (source && !wooded) { this.syncWood(world); this.syncStrikes(); wooded = true; }
       // Scans are consecutive in the field. Only a switch between
       // procedural placement and uploaded instances changes this pipeline.
       if (pipeline !== activePipeline) pass.setPipeline(activePipeline = pipeline);
@@ -192,13 +207,19 @@ export class VegetationVisibility {
       const born = field?.soil ?? (tree ? vertex(mesh.geometry.attributes.aBorn) : this.empty);
       const z = pyramid || this.emptyView;
       let binding = record.groups.get(z);
-      if (!binding || binding.matrix !== matrix || binding.aux !== aux || binding.born !== born) {
+      if (!binding || binding.matrix !== matrix || binding.aux !== aux || binding.born !== born
+        || (source && (binding.woodStand !== this.woodStand || binding.woodBed !== this.woodBed))) {
         const {page,slot}=record.uniform;
         const buffers = [page.buffer,matrix,aux,born,record.matrix,record.aux,source ? this.shelter : record.born,record.args,record.prior];
         const entries = buffers.flatMap((buffer,binding)=>buffer ? [{binding,resource:{buffer}}] : []);
         entries[0].resource={buffer:page.buffer,offset:slot*page.stride,size:scratch.byteLength};
         entries.push({binding:9,resource:z});
-        binding = { matrix, aux, born, group:this.device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries}) };
+        const {woodStand,woodBed} = this;
+        if (source) entries.push({binding:10,resource:{buffer:this.wood}}, {binding:11,resource:woodStand.createView()},
+          {binding:12,resource:this.woodSampler}, {binding:13,resource:woodBed.createView()},
+          {binding:14,resource:{buffer:this.strikes}});
+        binding = { matrix, aux, born, woodStand, woodBed,
+          group:this.device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries}) };
         if (record.groups.size >= 3) record.groups.clear();
         record.groups.set(z,binding);
       }
@@ -232,7 +253,8 @@ export class VegetationVisibility {
           scratch[24]*=shadow ? TREE_LOD.shadow : TREE_LOD.band;
           if (shadow) scratch[25]*=TREE_LOD.shadow;
         }
-        if (!tree) {
+        if (source.kind===2) { [scratch[24],scratch[25]]=mesh.userData.lodRange||[0,1e15]; }
+        else if (!tree) {
           scratch[24]=kind==='grassMid' ? GRASS_LOD.near : kind==='grassFar' ? GRASS_LOD.mid : 0;
           scratch[25]=kind==='grassNear' ? GRASS_LOD.near : kind==='grassMid' ? GRASS_LOD.mid : 1e15;
         }
@@ -336,6 +358,8 @@ export class VegetationVisibility {
     this.pages.length=0;
     this.depth.dispose();
     this.shelter.destroy();
+    this.wood.destroy();
+    this.strikes.destroy();
     this.empty.destroy(); this.emptyDepth.destroy(); this.panel?.remove();
   }
 }

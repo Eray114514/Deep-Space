@@ -9,15 +9,16 @@
 //
 //   near      trunk, limbs and shoots as tubes; every sprig card, folded
 //   mid       trunk, limbs and the thickest shoots; a spatially stratified
-//             33% of the cards, each 1.62x the size
-//   far       trunk and limbs; a nested 11% of the cards, each 2.6x the size
+//             quarter of the cards, each twice the size and wearing the
+//             picture of a whole bough, so its leaves stay the size they were
+//   far       trunk and limbs; a nested thirteenth of them, larger again
 //   horizon   crossed dome-lit silhouettes and an overhead crown projection
 //             (one for all the trees of a species; the WebGL renderer's
 //             furthest level. The GPU-planted field draws pictures of the
 //             far mesh instead: ./tree-impostor.js)
 //
 // Every level is one indexed geometry (wood has u < 0 and wears the tiling
-// bark of ./bark-library.js, foliage has u >= 0.5 in the atlas; vertex colours
+// bark of ./bark-library.js, foliage has its uv in the atlas; vertex colours
 // carry the species tint) so the tree field instances it in one draw.
 //
 // buildTreeSpecies grows what every renderer needs at once: the first mature
@@ -30,15 +31,17 @@
 import * as THREE from 'three';
 import { makeRng } from '../rng.js';
 import {
-  BARK_TILE_ALONG, BARK_TILE_AROUND, CELL_SHRUB, IMPOSTORS,
-  barkRect, cellRect, createTreeAtlas, crownTopRect, impostorRect, paintImpostors, paintSprig, sprigWings,
+  BARK_RECT, BARK_TILE_ALONG, BARK_TILE_AROUND, IMPOSTORS, SLOT_SHRUB,
+  boughCells, createTreeAtlas, crownTopRect, impostorRect, paintImpostors, releaseTreeAtlas, sprigCells,
 } from './tree-atlas.js';
 import { BARKS, barkLayer } from './bark-catalog.js';
 import { disposeTreeImpostors } from './tree-impostor.js';
-import { CROWN_DEPTH } from './stand-tone.js';
+import { disposeCanopy } from './canopy-texture.js';
+import { CROWN_DEPTH, LEVEL_LIGHT } from './stand-tone.js';
 import { speciesByName } from './procgen/species.js';
 import { crownExposure } from './procgen/crown-light.js';
-import { growPlant, layoutCards, MeshBuilder, meshCards, meshWood } from './procgen/tree-grower.js';
+import { growPlant } from './procgen/tree-grower.js';
+import { MeshBuilder, meshCards, meshWood } from './procgen/tree-mesh.js';
 
 // The species a world of each type grows, commonest first: the first of
 // `pick` not already taken. `share` is how much of the trees it is in the
@@ -126,10 +129,11 @@ const ROSTER = {
 // Mean reflectance of each bark style, and how far it takes the planet's own
 // trunk colour (a birch stays pale whatever the rock it grows on).
 const BARK_TONE = {
-  oak: [0.088, 1], ash: [0.092, 1], willow: [0.1, 1], pine: [0.08, 1], birch: [0.24, 0.35], beech: [0.122, 0.8],
-  fir: [0.105, 0.8], ringed: [0.15, 1],
-  // a kapok's bole is pale grey whatever it stands on
-  smooth: [0.2, 0.4],
+  oak: [0.118, 1], ash: [0.12, 1], willow: [0.125, 1], pine: [0.108, 1], birch: [0.25, 0.35], beech: [0.148, 0.8],
+  fir: [0.125, 0.8], ringed: [0.15, 1], palm: [0.19, 0.7],
+  // a kapok's bole is pale grey whatever it stands on (but no paler than this: in the
+  // shade of a wood the feet of a whole stand of them looked sawn off under the leaves)
+  smooth: [0.152, 0.4],
 };
 // What the old painted atlas and its gain made of a bark tint: the shrub's
 // stems still go that way (BARK_TONE above is for bark in the bark arrays).
@@ -145,29 +149,29 @@ const SHRUB_TONE = 0.13;
 // the rest of that is CROWN_DEPTH in stand-tone.js).
 const LEAF_TONE = {
   oak: [0, -0.012, -0.26, 0.126], ash: [1, -0.006, -0.26, 0.132], beech: [0.35, -0.02, -0.23, 0.142],
-  birch: [0.8, -0.04, -0.22, 0.162], aspen: [1, -0.028, -0.22, 0.154], pine: [0.2, 0.016, -0.3, 0.088],
-  willow: [0.7, -0.032, -0.26, 0.146], frond: [0, 0, 0, 0.17], veil: [0, 0, 0, 0.16], chalice: [0, 0, 0, 0.16],
+  birch: [0.8, -0.04, -0.22, 0.162], aspen: [1, -0.028, -0.22, 0.154], pine: [0.2, 0.016, -0.3, 0.076],
+  willow: [0.7, -0.032, -0.26, 0.146], frond: [0, 0, 0, 0.144], veil: [0, 0, 0, 0.16], chalice: [0, 0, 0, 0.16],
   // A rainforest is a deeper, more saturated green than a temperate wood, and
   // darker: its canopy most of all, the emergents over it a little lighter,
   // its palms a yellower green.
-  kapok: [0.5, -0.016, -0.14, 0.138], fig: [0.15, 0.008, -0.1, 0.104], palm: [0.5, -0.026, -0.12, 0.136],
+  kapok: [0.5, -0.016, -0.14, 0.138], fig: [0.15, 0.008, -0.1, 0.104], palm: [0.5, -0.026, -0.12, 0.112],
 };
 
-// Solstice's leaf colour variants (linear albedo), deep green to the first
-// autumn yellow, used here as multipliers about their weighted mean so the
+// Leaf colour variants (linear albedo) after Solstice's, from the deep green of
+// the shade to the yellow green of young growth, used here as multipliers about their weighted mean so the
 // planet palette stays the anchor.
-const BROAD = [[0.040, 0.085, 0.016], [0.060, 0.110, 0.020], [0.095, 0.135, 0.025], [0.200, 0.150, 0.030]];
-const ROUND = [[0.070, 0.120, 0.020], [0.095, 0.145, 0.022], [0.120, 0.160, 0.030], [0.300, 0.220, 0.030]];
+const BROAD = [[0.040, 0.085, 0.016], [0.056, 0.106, 0.020], [0.080, 0.130, 0.024], [0.122, 0.158, 0.029]];
+const ROUND = [[0.070, 0.120, 0.020], [0.091, 0.142, 0.022], [0.116, 0.162, 0.028], [0.172, 0.200, 0.030]];
+const LANCE = [[0.062, 0.115, 0.024], [0.083, 0.138, 0.028], [0.110, 0.164, 0.034], [0.158, 0.194, 0.042]];
 const VARIANTS = {
-  broadleaf: BROAD, ash: BROAD, oak: BROAD, round: ROUND, aspen: ROUND, birch: ROUND,
-  needle: [[0.022, 0.050, 0.020], [0.030, 0.062, 0.030], [0.040, 0.075, 0.045], [0.060, 0.085, 0.030]],
-  frond: [[0.062, 0.115, 0.024], [0.085, 0.140, 0.028], [0.115, 0.165, 0.036], [0.230, 0.205, 0.045]],
+  beech: BROAD, ash: BROAD, oak: BROAD, aspen: ROUND, birch: ROUND, willow: LANCE, palm: LANCE,
+  spruce: [[0.022, 0.050, 0.020], [0.030, 0.062, 0.030], [0.040, 0.075, 0.045], [0.060, 0.085, 0.030]],
   // evergreen: deep greens and the paler green of a new flush, no autumn in it
-  tropical: [[0.034, 0.080, 0.018], [0.048, 0.100, 0.021], [0.066, 0.122, 0.025], [0.110, 0.160, 0.034]],
-  palmate: [[0.045, 0.092, 0.019], [0.062, 0.114, 0.022], [0.084, 0.136, 0.027], [0.130, 0.170, 0.036]],
+  fig: [[0.034, 0.080, 0.018], [0.048, 0.100, 0.021], [0.066, 0.122, 0.025], [0.110, 0.160, 0.034]],
+  kapok: [[0.045, 0.092, 0.019], [0.062, 0.114, 0.022], [0.084, 0.136, 0.027], [0.130, 0.170, 0.036]],
 };
 function variantMultipliers(kind, weights) {
-  const set = VARIANTS[kind] || VARIANTS.broadleaf;
+  const set = VARIANTS[kind];
   const total = weights.reduce((a, b) => a + b, 0);
   const mean = [0, 1, 2].map((c) => set.reduce((s, v, i) => s + v[c] * weights[i], 0) / total);
   // keep two thirds of the spread: a palette should vary, not turn to autumn
@@ -175,34 +179,46 @@ function variantMultipliers(kind, weights) {
 }
 
 // Wood is budgeted against the cards a level draws: `wood` is its share of
-// that level's triangles, spent on the thickest stems first. Stems thinner
-// than `minRadius` are left to the cards.
+// that level's triangles, spent on the thickest stems first (the near level's
+// bole comes on top). Stems thinner than `minRadius` are left to the cards.
 const LOD = {
   near: {
-    sides: (r, trunk) => Math.max(trunk ? 12 : 3, Math.min(trunk ? 24 : 12, Math.round(2 * Math.PI * r / 0.085))),
-    step: (r, trunk) => trunk ? Math.min(1.2, Math.max(0.7, r * 3.5)) : Math.min(0.8, Math.max(0.3, r * 8)),
-    rootStep: 0.2, minRadius: 0, wood: 0.42, lumps: true, keep: 1, grow: 1, folded: true,
+    sides: (r, trunk) => Math.max(trunk ? 12 : 3, Math.min(trunk ? 24 : 13, Math.round(2 * Math.PI * r / 0.07))),
+    step: (r, trunk) => trunk ? Math.min(1.2, Math.max(0.7, r * 3.5)) : r < 0.03 ? 0.75 : 0.6,
+    minRadius: 0.004, fine: true, folded: true,
   },
   mid: {
     sides: (r, trunk) => Math.max(trunk ? 8 : 3, Math.min(trunk ? 12 : 8, Math.round(2 * Math.PI * r / 0.2))),
     step: (r) => Math.min(2.5, Math.max(0.6, r * 16)),
-    rootStep: 0.6, minRadius: 0.012, wood: 0.36, lumps: false, keep: 0.33, grow: 1.62, folded: false, grid: 10, upright: 0.3,
+    rootStep: 0.6, minRadius: 0.012, wood: 0.36, folded: false, upright: 0.3,
   },
   far: {
     sides: (r, trunk) => Math.max(trunk ? 5 : 3, Math.min(5, Math.round(2 * Math.PI * r / 0.4))),
     step: (r) => Math.min(5, Math.max(1.5, r * 30)),
-    minRadius: 0.05, wood: 0.25, lumps: false, keep: 0.11, grow: 2.6, folded: false, grid: 7, upright: 0.55, flare: 0.3,
+    minRadius: 0.05, wood: 0.25, folded: false, upright: 0.55, flare: 0.3,
   },
   bush: {
     sides: (r) => Math.max(3, Math.min(5, Math.round(2 * Math.PI * r / 0.04))),
     step: (r) => Math.min(0.8, Math.max(0.25, r * 10)),
-    minRadius: 0, wood: 0.28, lumps: false, keep: 1, grow: 1, folded: true,
+    minRadius: 0, wood: 0.28, keep: 1, grow: 1, folded: true,
   },
   bushFar: {
     sides: () => 3,
     step: (r) => Math.min(1.5, Math.max(0.6, r * 20)),
-    minRadius: 0.012, wood: 0.14, lumps: false, keep: 0.21, grow: 2, folded: false, grid: 6, upright: 0.4,
+    minRadius: 0.012, wood: 0.14, keep: 0.21, grow: 2, folded: false, upright: 0.4,
   },
+};
+// What each level keeps of a crown and how much larger it draws it (keep *
+// grow² stays close to the leaf there was), by how the habit thins out
+// (`thin`): a crown closed by leaves, the small one of a younger tree, withes
+// and fronds, which are too thin to be grown far past the rim, and sprays at
+// the ends of open forks, where wood is most of what there is to see.
+const THINNING = {
+  crown: { near: { wood: 0.45 }, mid: { keep: 0.232, grow: 2.05 }, far: { keep: 0.077, grow: 3.3 } },
+  small: { near: { wood: 0.265 }, mid: { keep: 0.19, grow: 2.2 }, far: { keep: 0.063, grow: 3.6 } },
+  withes: { near: { wood: 0.5 }, mid: { keep: 0.32, grow: 1.7 }, far: { keep: 0.11, grow: 2.6 } },
+  filaments: { near: { wood: 0.52 }, mid: { keep: 0.4, grow: 1.5 }, far: { keep: 0.17, grow: 2.15 } },
+  forks: { near: { wood: 0.46 }, mid: { keep: 0.36, grow: 1.58, wood: 0.48 }, far: { keep: 0.2, grow: 1.95, wood: 0.32 } },
 };
 const woodBudget = (lod, cards) => Math.round(cards * (lod.folded ? 4 : 2) * lod.wood / (1 - lod.wood));
 
@@ -225,16 +241,17 @@ function stratifiedOrder(cards, gridRes, center, seed) {
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
   for (const c of cards) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], c.centre[k]); max[k] = Math.max(max[k], c.centre[k]); }
   const buckets = new Map();
+  // a spire is cut into more storeys than it is wide, or a short prefix leaves some of them bare
+  const storeys = Math.min(8, Math.max(3, Math.round(6 * (max[1] - min[1]) / Math.max(1e-3, max[0] - min[0] + max[2] - min[2]))));
+  const cell = (c, k, n) => Math.min(n - 1, Math.max(0, Math.floor((c.centre[k] - min[k]) / Math.max(1e-3, max[k] - min[k]) * n)));
   cards.forEach((c, i) => {
-    const g = [0, 1, 2].map((k) => Math.min(gridRes - 1, Math.max(0,
-      Math.floor(((c.centre[k] - min[k]) / Math.max(1e-3, max[k] - min[k])) * gridRes))));
-    const key = (g[0] * gridRes + g[1]) * gridRes + g[2];
-    const coarse = g.reduce((k, v) => k * 3 + Math.floor(v * 3 / gridRes), 0);
+    const key = (cell(c, 0, gridRes) * gridRes + cell(c, 1, gridRes)) * gridRes + cell(c, 2, gridRes);
+    const coarse = (cell(c, 1, storeys) * 3 + cell(c, 0, 3)) * 3 + cell(c, 2, 3);
     if (!buckets.has(key)) buckets.set(key, []);
     const d = (c.centre[0] - center[0]) ** 2 + ((c.centre[1] - center[1]) * 0.85) ** 2 + (c.centre[2] - center[2]) ** 2;
     buckets.get(key).push({ i, d, h: leafHash(seed, i, 71), coarse });
   });
-  // the first pick of every fine bucket is spread over the coarse 3x3x3 grid, outer
+  // the first pick of every fine bucket is spread over the coarse grid, outer
   // ones first inside each coarse cell, so a short prefix still spans the whole crown
   const spread = (list) => {
     const groups = new Map();
@@ -331,15 +348,19 @@ function varyHabit(h, rng) {
     s.gnarl = Math.max(0, s.gnarl + (rng() - 0.5) * 0.1);
     s.droop = Math.max(0, vary(s.droop, 0.4));
   }
+  if (h.crown) {
+    h.crown.clumps = vary(h.crown.clumps, 0.2);
+    h.crown.crook = vary(h.crown.crook, 0.4);
+    h.crown.flat = Math.min(1, vary(h.crown.flat, 0.16));
+  }
   h.leaves.size = vary(h.leaves.size, 0.14);
   return h;
 }
 
 // What the crown is from straight overhead, for whoever paints woodland on the
-// ground or far away: how wide, how much of its disc is leaf, and the mean
-// vertex tint of the leaves the sky can see. buildTreeSpecies multiplies the
-// tint by the sprig cell's own mean colour and stores the albedo as `color`.
-function measureCrown(cards, subset, grow, tone, base, height) {
+// ground or far away: how wide, how much of its disc is leaf, and how much of
+// each card the sky can see (`seen`, by card).
+function measureCrown(cards, subset, grow, base) {
   const CELL_M = 0.25, COVER = 0.5;
   let reach = 0;
   for (const ci of subset) reach = Math.max(reach, Math.hypot(cards[ci].centre[0], cards[ci].centre[2]) + cards[ci].length * 0.5 * grow);
@@ -351,16 +372,15 @@ function measureCrown(cards, subset, grow, tone, base, height) {
     const z0 = Math.max(0, Math.floor((c.centre[2] - half + reach) / CELL_M)), z1 = Math.min(n - 1, Math.floor((c.centre[2] + half + reach) / CELL_M));
     for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) cells[z * n + x].push(ci);
   }
-  const sum = [0, 0, 0];
-  let seen = 0, covered = 0;
+  const seen = new Float64Array(cards.length);
+  let covered = 0;
   const rim = new Float64Array(16);
   cells.forEach((list, k) => {
     if (!list.length) return;
     list.sort((a, b) => cards[b].centre[1] - cards[a].centre[1]);
     let through = 1;
     for (const ci of list) {
-      const w = through * COVER, t = tone(cards[ci], ci);
-      sum[0] += t[0] * w; sum[1] += t[1] * w; sum[2] += t[2] * w; seen += w;
+      seen[ci] += through * COVER;
       through *= 1 - COVER;
       if (through < 0.02) break;
     }
@@ -371,19 +391,29 @@ function measureCrown(cards, subset, grow, tone, base, height) {
   });
   const radius = rim.reduce((a, b) => a + b, 0) / 16;
   return {
-    height: +height.toFixed(2), base: +base.toFixed(2),
+    base: +base.toFixed(2),
     // mean reach of the leaves over sixteen compass sectors, and the furthest leaf
     radius: +radius.toFixed(2), reach: +reach.toFixed(2),
     // share of the disc of that radius that is leaf from above
     cover: +Math.min(1, covered * CELL_M * CELL_M / Math.max(1e-6, Math.PI * radius * radius)).toFixed(3),
-    tint: sum.map((v) => v / Math.max(1e-6, seen)),
+    seen,
   };
 }
 
-// Grow one tree. `cell` is its sprig's cell in the atlas; `impostor` its slot
+// Mean of `value(card index)` over the leaves the sky can see.
+function overheadMean(seen, value) {
+  let sum = 0, total = 0;
+  for (let i = 0; i < seen.length; i++) if (seen[i]) { sum += seen[i] * value(i); total += seen[i]; }
+  return sum / Math.max(1e-6, total);
+}
+// The mean light of those leaves, where the leaf reflectances were calibrated:
+// a crown keeps its brightness from the air however dark it is inside.
+const OVERHEAD_LIGHT = 1.575;
+
+// Grow one tree. `slot` is its leaves' row in the atlas; `impostor` its slot
 // among the whole-tree impostors, or -1 for an individual that shares the
 // horizon level of another.
-function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
+function growSpecies(name, stage, rng, colors, slot, impostor = -1) {
   const bush = name === 'bush';
   const habit = varyHabit(speciesByName(name, stage), rng);
   const seed = Math.floor(rng() * 1e9);
@@ -392,21 +422,18 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
   // The trunk and limbs are drawn before any shoot, so both passes share them.
   const grow = (density) => {
     const growRng = makeRng('tree-grow-v3:' + name + ':' + stage + ':' + seed);
-    const plant = growPlant(habit, growRng, { sink: bush ? 0.14 : 0.45, density, seed });
-    return { plant, cards: layoutCards(plant, habit, growRng) };
+    return growPlant(habit, growRng, { sink: bush ? 0.14 : 0.45, density, seed });
   };
   let grown = grow(1);
   if (habit.shoots.length) {
-    const ratio = habit.cards / Math.max(1, grown.cards.length);
+    const ratio = habit.cards / Math.max(1, grown.cards.filter((c) => !c.bough).length);
     if (ratio < 0.93 || ratio > 1.07) {
       const whorled = habit.limbs.whorl > 0 && habit.shoots.length === 1;
       grown = grow(Math.min(3.5, Math.max(0.3, Math.pow(ratio, whorled ? 1 : 1 / Math.min(2, habit.shoots.length)))));
     }
   }
-  const { plant, cards } = grown;
+  const plant = grown, { cards } = grown;
   const kind = habit.leaves.card;
-  const rect = cellRect(cell);
-  const wings = sprigWings(kind);
   const layer = barkLayer(habit.bark);
 
   // crown bounds from the cards
@@ -417,12 +444,12 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
   const crownCenter = { x: (lo[0] + hi[0]) / 2, y: (lo[1] + hi[1]) / 2, z: (lo[2] + hi[2]) / 2 };
   crownCenter.radius = Math.max(0.5, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 0.5);
   const centreArr = [crownCenter.x, crownCenter.y, crownCenter.z];
-  const leafSpanY = Math.max(0.5, hi[1] - lo[1]);
   const exposure = crownExposure(cards, lo, hi);
 
-  // Every limb ends in its own cloud of leaves. A card is shaded by where it
-  // sits in its cloud (the outside and the top are in the light) and where the
-  // cloud sits in the crown, and its normal leans out of both.
+  // Leaves stand in clouds, one to a clump or a limb. A card is shaded by the
+  // leaf between it and the sky (exposure) and by where it sits in its cloud:
+  // the outside and the top are lit, the underside and the middle of the crown
+  // are dark. Its normal leans out of both.
   const clouds = new Map();
   for (const c of cards) {
     const cloud = clouds.get(c.limb) || { sum: [0, 0, 0], n: 0, r2: 0 };
@@ -435,9 +462,9 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
     const cloud = clouds.get(c.limb);
     cloud.r2 += (c.centre[0] - cloud.centre[0]) ** 2 + (c.centre[1] - cloud.centre[1]) ** 2 + (c.centre[2] - cloud.centre[2]) ** 2;
   }
-  let lightSum = 0;
-  for (let i = 0; i < cards.length; i++) {
-    const c = cards[i], cloud = clouds.get(c.limb);
+  const deep = habit.leaves.deep ?? 0.24;
+  for (const [i, c] of cards.entries()) {
+    const cloud = clouds.get(c.limb);
     // a cloud of a few cards (a palm frond) is shaded as part of the crown
     const own = cloud.n >= 6;
     const centre = own ? cloud.centre : centreArr;
@@ -445,15 +472,10 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
     const d = [c.centre[0] - centre[0], c.centre[1] - centre[1], c.centre[2] - centre[2]];
     const outer = Math.min(1, Math.hypot(d[0], d[1], d[2]) / radius);
     const top = Math.min(1, Math.max(0, 0.5 + 0.5 * d[1] / radius));
-    const radial = Math.min(1, Math.hypot(c.centre[0] - crownCenter.x, (c.centre[1] - crownCenter.y) * 1.1, c.centre[2] - crownCenter.z) / crownCenter.radius);
-    const heightK = Math.min(1, Math.max(0, (c.centre[1] - lo[1]) / leafSpanY));
     c.shade = { centre, crown: centreArr };
-    const form = 0.34 + 0.24 * Math.pow(outer, 1.2) + 0.2 * top + 0.12 * Math.pow(radial, 0.8) + 0.14 * heightK;
-    c.light = form * (0.66 + 0.48 * exposure[i]);
-    lightSum += c.light;
+    c.light = (deep + (1 - deep) * exposure[i]) * (0.56 + 0.22 * outer * outer + 0.22 * top);
+    cloud.light = (cloud.light || 0) + c.light / cloud.n;
   }
-  // the mean stays where the leaf reflectance was calibrated, whatever the habit
-  const lightGain = 0.79 * cards.length / Math.max(1e-6, lightSum);
 
   // Bark colour. The bark arrays hold each bark at a luminance of one and in
   // its own hue: the vertex colour is the reflectance of the species, turned
@@ -464,37 +486,24 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
     // a bush's stems sit in their own shade: the baked gain stops short of the trees'
     ? colors.bark.clone().multiplyScalar(SHRUB_TONE / lum * SHRUB_BARK_GAIN * 0.6)
     : new THREE.Color(1, 1, 1).lerp(colors.bark.clone().multiplyScalar(1 / lum), colors.barkTint * take).multiplyScalar(target);
-  const shadeFrom = lo[1], shadeSpan = Math.max(1, leafSpanY * 0.35);
   const woodColor = (p, stem) => {
     const ground = 0.56 + 0.44 * Math.min(1, Math.max(0, (p[1] + 0.35) / 2.8));
-    // wood inside the crown stands in the shade of the leaves over it
-    const under = stem.order === 0 ? 0 : Math.min(1, Math.max(0, (p[1] - shadeFrom) / shadeSpan));
-    const k = ground * (1 - 0.3 * under) * (stem.order >= 2 ? 0.9 : 1);
+    // Wood inside the crown stands in the shade of the leaves over it, and so
+    // does the bole below, the more the nearer it comes to them: pale right up
+    // to the first leaves it looked sawn off there.
+    const reach = Math.max(1, (hi[0] - lo[0]) * 0.5), above = THREE.MathUtils.smoothstep(p[1], lo[1] - 0.6 * reach, lo[1] + 0.18 * (hi[1] - lo[1]));
+    const out = Math.min(1, Math.hypot(p[0] - crownCenter.x, p[2] - crownCenter.z) / reach);
+    const k = ground * (1 - above * (0.62 - 0.36 * out)) * (stem.order >= 2 ? 0.9 : 1);
     return [barkColor.r * k, barkColor.g * k, barkColor.b * k];
-  };
-
-  const mults = variantMultipliers(kind, habit.leaves.variants);
-  const leafColor = colors.leaf;
-  const cardTone = (card, ci) => {
-    const m = mults[card.variant];
-    const k = (0.86 + leafHash(seed, ci, 13) * 0.26) * card.light * lightGain;
-    // New growth reads in coherent sprays, even on the reduced silhouettes.
-    const hue = (leafHash(seed, ci, 37) - 0.5) * 0.09 + (leafHash(seed, card.limb, 59) - 0.5) * 0.24
-      + (exposure[ci] - 0.5) * 0.18;
-    return [leafColor.r * m[0] * k * (1 + hue), leafColor.g * m[1] * k, leafColor.b * m[2] * k * (1 - hue)];
-  };
-  const cardColor = (card, ci, along) => {
-    // the sprig's base is deeper in than its tip
-    const k = 0.84 + 0.18 * along;
-    const c = cardTone(card, ci);
-    return [c[0] * k, c[1] * k, c[2] * k];
   };
 
   // card subsets per level, nested; a habit that grew past its budget keeps an
   // even subset, enlarged
-  const order = stratifiedOrder(cards, bush ? 8 : 10, centreArr, seed);
-  const nearCount = Math.min(cards.length, Math.round(habit.cards * 1.05));
-  const nearGrow = Math.sqrt(cards.length / nearCount);
+  const sprigs = [], boughs = [];
+  cards.forEach((c, i) => (c.bough ? boughs : sprigs).push(i));
+  const order = stratifiedOrder(sprigs.map((i) => cards[i]), bush ? 8 : 10, centreArr, seed).map((k) => sprigs[k]);
+  const nearCount = Math.min(sprigs.length, Math.round(habit.cards * 1.05));
+  const nearGrow = Math.sqrt(sprigs.length / nearCount);
   // Drawn from the outside of the crown inwards: the leaves in front of an
   // inner card are then mostly down before it, and the depth test spares its
   // hidden texels the lighting.
@@ -502,56 +511,88 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
     const c = cards[ci].centre;
     return (c[0] - crownCenter.x) ** 2 + ((c[1] - crownCenter.y) * 1.1) ** 2 + (c[2] - crownCenter.z) ** 2;
   };
-  const subset = (keep) => order.slice(0, Math.max(8, Math.round(nearCount * keep))).sort((a, b) => depthIn(b) - depthIn(a) || a - b);
+  const inward = (list) => list.sort((a, b) => depthIn(b) - depthIn(a) || a - b);
+  const subset = (keep) => inward(order.slice(0, Math.max(8, Math.round(nearCount * keep))));
+  // the boughs in the shade are for the near level: from further away the
+  // outer leaves, each a whole bough by then, close over them
+  const nearSubset = inward([...order.slice(0, nearCount), ...boughs]);
+
+  const { seen, ...crown } = measureCrown(cards, nearSubset, nearGrow, lo[1]);
+  const lightGain = OVERHEAD_LIGHT / overheadMean(seen, (ci) => cards[ci].light);
+  const mults = variantMultipliers(kind, habit.leaves.variants);
+  const leafColor = colors.leaf;
+  // A card of a distant level stands for the `grow` squared of them it took the
+  // place of, and is as far from the mean of its cloud as the mean of those: at
+  // the full spread its crown was cut out of paper in a dozen greens.
+  const usual = mults.reduce((sum, m, i) => sum.map((v, k) => v + m[k] * habit.leaves.variants[i]), [0, 0, 0])
+    .map((v) => v / habit.leaves.variants.reduce((a, b) => a + b, 0));
+  const cardTone = (card, ci, grow = 1) => {
+    const own = 1 / grow, m = mults[card.variant].map((v, k) => usual[k] + (v - usual[k]) * own);
+    const cloud = clouds.get(card.limb), light = cloud.light + (card.light - cloud.light) * (0.4 + 0.6 * own);
+    const k = (0.99 + (leafHash(seed, ci, 13) - 0.5) * 0.26 * own) * light * lightGain;
+    // New growth reads in coherent sprays, even on the reduced silhouettes.
+    const hue = (leafHash(seed, ci, 37) - 0.5) * 0.09 * own + (leafHash(seed, card.limb, 59) - 0.5) * 0.24
+      + (exposure[ci] - 0.5) * 0.18;
+    return [leafColor.r * m[0] * k * (1 + hue), leafColor.g * m[1] * k, leafColor.b * m[2] * k * (1 - hue)];
+  };
+  crown.tint = [0, 1, 2].map((k) => overheadMean(seen, (ci) => cardTone(cards[ci], ci)[k]));
+  const cardColor = (light, grow) => (card, ci, along) => {
+    // the sprig's base is deeper in than its tip
+    const k = light * (0.78 + 0.26 * along);
+    const c = cardTone(card, ci, grow);
+    return [c[0] * k, c[1] * k, c[2] * k];
+  };
 
   let collar;
-  const build = (lod, keepSubset) => {
+  // what a tree brings up with it when it is blown over: a mesh of its own, for
+  // the few that are (a younger or a slighter one bends flat under the ship)
+  const plate = !bush && habit.trunk.radius > 0.14 && hi[1] > 8 ? new MeshBuilder() : null;
+  const build = (lod, keepSubset, light = 1) => {
     const b = new MeshBuilder();
     meshWood(b, plant, habit, {
-      sides: lod.sides, step: lod.step, rootStep: lod.rootStep, minRadius: lod.minRadius, lumps: lod.lumps, flare: lod.flare,
+      sides: lod.sides, step: lod.step, rootStep: lod.rootStep, minRadius: lod.minRadius, fine: lod.fine, flare: lod.flare,
+      plate: lod.fine ? plate : null,
       budget: woodBudget(lod, keepSubset.length), color: woodColor,
-      ...(bush ? { barkRect: barkRect(), tileAround: BARK_TILE_AROUND, tileAlong: BARK_TILE_ALONG }
+      ...(bush ? { barkRect: BARK_RECT, tileAround: BARK_TILE_AROUND, tileAlong: BARK_TILE_ALONG }
         : { bark: BARKS[layer] }),
     }, seed);
-    if (lod === LOD.near) collar = b.collar;
+    if (lod.fine) collar = b.collar;
     meshCards(b, cards, {
-      rect, folded: lod.folded, grow: lod.grow * nearGrow, normals: habit.leaves.normals, color: cardColor,
-      upright: lod.upright || 0, wings,
+      cells: lod.folded ? sprigCells(slot, kind) : boughCells(slot, kind), boughs: boughCells(slot, kind), folded: lod.folded, grow: lod.grow * nearGrow,
+      normals: 1 - (1 - habit.leaves.normals) / lod.grow, color: cardColor(light, lod.grow), upright: lod.upright || 0,
     }, keepSubset);
     return toGeometry(b);
   };
 
-  // The terminal sprays on exposed forks are thin compared to a single
-  // sprig. Keep more of them instead of growing each one past the rim.
-  // keep * grow² stays close to the ordinary leaf coverage at both tiers.
-  const mid = name === 'chalice' ? { ...LOD.mid, keep: .47, grow: 1.36 }
-    : name === 'veil' ? { ...LOD.mid, keep: .4, grow: 1.48 } : LOD.mid;
-  const distant = name === 'chalice' ? { ...LOD.far, keep: .248, grow: 1.73 }
-    : name === 'veil' ? { ...LOD.far, keep: .17, grow: 2.1 } : LOD.far;
+  const thin = THINNING[habit.thin ?? (stage === 'tall' ? 'crown' : 'small')];
+  const near = { ...LOD.near, ...thin.near, grow: 1 }, mid = { ...LOD.mid, ...thin.mid }, distant = { ...LOD.far, ...thin.far };
   const geometries = {};
   let midSubset;
-  const nearSubset = subset(1);
   if (bush) {
     geometries.near = build(LOD.bush, nearSubset);
     geometries.mid = geometries.near;
     midSubset = subset(LOD.bushFar.keep);
     geometries.far = build(LOD.bushFar, midSubset);
   } else {
-    geometries.near = build(LOD.near, nearSubset);
+    geometries.near = build(near, nearSubset, LEVEL_LIGHT.near);
     midSubset = subset(mid.keep);
-    geometries.mid = build(mid, midSubset);
-    geometries.far = build(distant, subset(distant.keep));
+    geometries.mid = build(mid, midSubset, LEVEL_LIGHT.mid);
+    geometries.far = build(distant, subset(distant.keep), LEVEL_LIGHT.far);
   }
+
+  if (plate?.count) geometries.plate = toGeometry(plate);
 
   geometries.near.computeBoundingBox();
   const box = geometries.near.boundingBox;
   const height = box.max.y;
+  crown.height = +height.toFixed(2);
   const width = 2.2 * Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z);
 
   const entry = {
-    name, stage, cell, height, width, geometries, card: kind, bark: habit.bark, barkLayer: layer, leafColor, cards: nearCount,
+    name, stage, slot, height, width, geometries, card: kind, bark: habit.bark, barkLayer: layer, barkColor, leafColor, cards: nearCount,
     trunkRadius: habit.trunk.radius, collar,
-    crown: measureCrown(cards, nearSubset, nearGrow, cardTone, lo[1], height),
+    leafOpen: 1 / (lightGain * (0.2126 * leafColor.r + 0.7152 * leafColor.g + 0.0722 * leafColor.b)),
+    crown,
   };
   if (impostor < 0) return entry;
 
@@ -592,7 +633,7 @@ function growSpecies(name, stage, rng, colors, cell, impostor = -1) {
   }
   // Dome-lit crossed cards shade darker than flat up-lit cards; 0.66 matches far crowns.
   geometries.horizon = horizonCard(width, height, impostor,
-    leafColor.clone().multiplyScalar(0.66), wideN ? wideY / wideN : crownCenter.y, footprint);
+    leafColor.clone().multiplyScalar(0.66 * (bush ? 1 : LEVEL_LIGHT.far)), wideN ? wideY / wideN : crownCenter.y, footprint);
   return entry;
 }
 
@@ -607,7 +648,7 @@ const LEAF_LIFT = [0.13, 0.13];
 // What is left of a leaf's colour in a crown seen from overhead, after the
 // sprig's own picture and the shade inside the crown (measureCrown over the
 // species of a dozen worlds; they agree to a tenth).
-const CROWN_OF_LEAF = [0.45, 0.46, 0.24].map((v) => v * CROWN_DEPTH);
+const CROWN_OF_LEAF = [0.45, 0.46, 0.24].map((v) => v * CROWN_DEPTH * LEVEL_LIGHT.far);
 
 // The colour of a wood from above before its trees are grown, for the ground
 // that is painted as canopy where trees are too far to draw. buildFlora
@@ -648,14 +689,16 @@ function entryOf(trees, kind, group, stage, variant) {
     // one horizon level a species, drawn for every tree of it (treeEntries)
     const impostor = variant === 0 && group === 0 ? kind.index * 3 : -1;
     let colors = kind.colors;
+    // a young tree stands in the shade of the wood: thin leaves of a deeper green
+    if (stage === 'young') colors = { ...colors, leaf: colors.leaf.clone().offsetHSL(0.02, 0, 0).multiplyScalar(0.86) };
     if (kind.rain && variant > 0) {
       const tone = RAIN_VARIANT_TONE[(variant - 1) % RAIN_VARIANT_TONE.length];
       colors = { ...colors, leaf: colors.leaf.clone().offsetHSL(...tone) };
     }
     const entry = growSpecies(kind.name, stage, rng, colors, kind.index, impostor);
     Object.assign(entry, { kind: kind.index, variant, atlas: trees.atlas });
-    const mean = trees.atlas.userData.cellMean[entry.cell];
-    entry.crown.color = entry.crown.tint.map((v, k) => +(v * mean[k] * CROWN_DEPTH).toFixed(4));
+    const mean = trees.atlas.userData.cellMean[entry.slot];
+    entry.crown.color = entry.crown.tint.map((v, k) => +(v * mean[k] * CROWN_DEPTH * LEVEL_LIGHT.far).toFixed(4));
     if (entry.impostor && entry.impostor.index < IMPOSTORS) paintImpostors(trees.atlas, entry.impostor.index, entry);
     trees.grown.set(key, entry);
   }
@@ -686,18 +729,19 @@ export function buildTreeSpecies(planet, palette, { names: wanted = null } = {})
       colors: { bark: palette.trunk.clone(), barkTint: 0.3, leaf: leafColorOf(name, k, palette, false) },
     };
   });
-  const atlas = createTreeAtlas(planet.intSeed | 0);
-  for (const kind of kinds) if (kind) paintSprig(atlas, kind.index, speciesByName(kind.name).leaves.card);
-  paintSprig(atlas, CELL_SHRUB, speciesByName('bush').leaves.card);
+  const styles = kinds.map((kind) => kind && speciesByName(kind.name).leaves.card);
+  styles[SLOT_SHRUB] = speciesByName('bush').leaves.card;
+  // (every world has shrubs, and theirs is one small sheet)
+  const atlas = createTreeAtlas(planet.intSeed | 0, styles, styles.map((_, slot) => (kinds[slot] ? Math.max(...kinds[slot].share) * (kinds[slot].rain ? 0.4 : 1) : 1)));
   const trees = { seed: planet.seed, kinds, atlas, grown: new Map(), entries: null,
     // the colour of the rainforest from above, for the ground painted as its canopy
     rain: rain ? { canopy: palette.crownRain } : null };
   // the first mature tree of the two commonest species
   trees.species = kinds.slice(0, 2).map((kind) => entryOf(trees, kind, 0, 'tall', 0));
   trees.shrub = growSpecies('bush', 'tall', makeRng(planet.seed + ':tree-v3:bush'), {
-    bark: palette.trunk.clone(), barkTint: 1, leaf: lift(palette.canopy.clone().lerp(palette.canopy2, 0.35), 0.16),
-  }, CELL_SHRUB);
-  const mean = atlas.userData.cellMean[CELL_SHRUB];
+    bark: palette.trunk.clone(), barkTint: 1, leaf: lift(palette.canopy.clone().lerp(palette.canopy2, 0.45).offsetHSL(-0.01, -0.05, 0), 0.125),
+  }, SLOT_SHRUB);
+  const mean = atlas.userData.cellMean[SLOT_SHRUB];
   trees.shrub.crown.color = trees.shrub.crown.tint.map((v, k) => +(v * mean[k]).toFixed(4));
   return trees;
 }
@@ -766,5 +810,6 @@ export function disposeTreeSpecies(trees) {
     }
   }
   disposeTreeImpostors(trees);
-  trees.atlas.dispose();
+  disposeCanopy(trees);
+  releaseTreeAtlas(trees.atlas);
 }

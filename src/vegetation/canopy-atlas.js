@@ -19,6 +19,7 @@ export class CanopyAtlas {
     this.u = new THREE.Vector4();
     this.v = new THREE.Vector4();
     this.range = new THREE.Vector4(0,0,0,0);
+    this.standing = 0;
   }
 
   clear() {
@@ -29,7 +30,7 @@ export class CanopyAtlas {
     this.map?.dispose();
     this.map = null;
     this.range.set(0,0,0,0);
-    this.next = 0;
+    this.next = this.standing = 0;
   }
 
   update(f,density,now = performance.now()) {
@@ -39,6 +40,11 @@ export class CanopyAtlas {
     if (!desc || !entries?.length || (p.type !== 'lush' && p.type !== 'ocean') || this.failed) return;
     if (this.centre && this.centre.distanceToSquared(f.ground) > (f.radius*1.6)**2) this.clear();
     this.range.x = this.map ? Math.min(1,(now-this.started)/600) : 0;
+    // Ground is the floor of a wood only where its trees stand by now, and its
+    // canopy elsewhere: on a fast way down it would lie black and bare till then.
+    desc.woods = this;
+    this.standing = Math.min(f.standing,this.standing+4*Math.min(100,now-(this.seen ?? now)));
+    this.seen = now;
     if (this.pending || f.initial || !f.cells.length || !f.publishedAnchor || this.next > now) return;
     if (f.publishedAnchor.distanceToSquared(f.ground) > (f.radius*0.55)**2) return;
     if (this.centre && this.centre.distanceToSquared(f.publishedAnchor) < 510**2 &&

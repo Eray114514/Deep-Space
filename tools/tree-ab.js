@@ -28,11 +28,10 @@ const ROUNDS = Number(option('rounds', 2));
 const ONLY = option('only', '');
 const site = JSON.parse(await readFile(option('site-report', ''), 'utf8')).site;
 
-const TREE_FILES = [
-  'src/vegetation/procgen/species.js', 'src/vegetation/procgen/tree-grower.js',
-  'src/vegetation/tree-species.js', 'src/vegetation/tree-atlas.js', 'src/vegetation/field-species.js',
-];
-const committed = new Map(TREE_FILES.map((file) => [file, execFileSync('git', ['show', `HEAD:${file}`], { maxBuffer: 1 << 26 })]));
+const TREE_FILES = /^src\/vegetation\/(procgen\/[\w-]+|tree-species|tree-atlas|field-species|leaf-\w+)\.js$|^assets\/surfaces\/leaf\/.+\.webp$/;
+const git = (...list) => execFileSync('git', list, { maxBuffer: 1 << 26 });
+const committed = new Map(git('ls-tree', '-r', '--name-only', 'HEAD', 'src/vegetation', 'assets/surfaces').toString().split('\n')
+  .filter((file) => TREE_FILES.test(file)).map((file) => [file, git('show', `HEAD:${file}`)]));
 
 const flight = (metres, pitch) => {
   const altFactor = (site.terrainRadius - site.R + metres) / site.R;
@@ -60,7 +59,7 @@ async function run(variant, round) {
   page.on('pageerror', (error) => { errors.push(String(error)); console.error('PAGEERROR:', String(error).split('\n')[0]); });
   if (variant === 'old') {
     for (const [file, body] of committed) {
-      await page.route(`**/${file}*`, (route) => route.fulfill({ body, contentType: 'text/javascript; charset=utf-8' }));
+      await page.route(`**/${file}*`, (route) => route.fulfill({ body, contentType: file.endsWith('.webp') ? 'image/webp' : 'text/javascript; charset=utf-8' }));
     }
   }
   if (flag('true-width')) {

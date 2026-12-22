@@ -1,0 +1,29 @@
+# Leaf sources
+
+Scanned leaves, all CC0, from ambientCG and Poly Haven, downloaded as 2K
+JPEG. `tools/bake-leaf-sprigs.mjs <directory of scans>` cuts the single leaves
+out, sets them on twigs grown the way each species sets them and draws the
+result: six pictures to a file, four of a sprig and two of a whole bough. The
+scans themselves are not shipped; they are kept in `assets-src/leaf/`, outside git.
+
+| Shipped file | Scan | Author | Use |
+| --- | --- | --- | --- |
+| `oak.webp` | [LeafSet016](https://ambientcg.com/view?id=LeafSet016) | ambientCG (Lennart Demes) | oak |
+| `ash.webp` | [LeafSet001](https://ambientcg.com/view?id=LeafSet001) | ambientCG | leaflets of ash |
+| `beech.webp` | [LeafSet024](https://ambientcg.com/view?id=LeafSet024) | ambientCG | beech, shrubs |
+| `birch.webp` | [LeafSet014](https://ambientcg.com/view?id=LeafSet014) | ambientCG | birch |
+| `aspen.webp` | [LeafSet004](https://ambientcg.com/view?id=LeafSet004) | ambientCG | aspen |
+| `spruce.webp` | [Fir Tree 01](https://polyhaven.com/a/fir_tree_01), its twig | Rob Tuytel, Rico Cilliers | conifers |
+| `willow.webp`, `palm.webp` | [LeafSet013](https://ambientcg.com/view?id=LeafSet013) | ambientCG | willow, veil; fronds |
+| `fig.webp` | [LeafSet022](https://ambientcg.com/view?id=LeafSet022), [Island Tree 02](https://polyhaven.com/a/island_tree_02) | ambientCG; Rob Tuytel, Rico Cilliers | rainforest canopy |
+| `kapok.webp` | [Pachira Aquatica 01](https://polyhaven.com/a/pachira_aquatica_01) | Rob Tuytel, Rico Cilliers | kapok, chalice |
+| `fallen.webp` | LeafSet016, LeafSet024, LeafSet014, LeafSet022 | ambientCG | single fallen leaves on the woodland floor (`tools/bake-fallen-leaves.mjs`): colour with cover in its alpha |
+
+A file has four rows, each picture 512 px a side with the stalk at the top:
+
+1. colour (sRGB, near white; the tree's own tint makes the colour)
+2. cover
+3. normal across the card (x in red, y in green), light let through in blue
+4. occlusion in red, roughness in green
+
+License: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).

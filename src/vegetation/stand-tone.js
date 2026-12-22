@@ -6,38 +6,64 @@
 //
 // Multiplies leaf albedo. `high` is how near the tree line the place is
 // (0..1), `k` how much of it a world takes: alien foliage keeps its own hues.
+// The stands are as far apart as conifers and broad leaves are: with less, a
+// forest seen from the air is one flat sheet, like water.
+//
+// Within a stand no two trees are the same green (treeTone): one is darker
+// than the next, one yellower. A few have turned, or stand dead.
+const SHADE = 0.42, WARMTH = [0.34, 0.08, -0.36], TURNED = [1.62, 0.84, 0.70], DEAD = [1.38, 0.84, 1.25], FEW = 0.01;
+// Its waves run three ways at each size, and each size is bent by the one above
+// it, or the stands line up in rows. [metres, share, directions]
+const WAVES = [
+  [3100, 0.127, [[0.62, 0.55, -0.56], [-0.71, 0.33, 0.62], [0.21, -0.87, 0.44]]],
+  [1450, 0.167, [[-0.32, 0.81, 0.49], [0.88, 0.12, 0.46], [0.35, 0.53, -0.77]]],
+  [640, 0.139, [[0.74, -0.41, 0.53], [0.17, 0.69, 0.70], [-0.61, -0.68, 0.40]]],
+  [290, 0.110, [[0.49, 0.27, 0.83], [-0.83, 0.52, 0.19], [0.33, 0.86, -0.39]]],
+  [131, 0.069, [[-0.55, 0.64, -0.53], [0.42, 0.88, 0.21], [0.80, -0.18, 0.57]]],
+];
+const wavesOf = ([metres, , ways]) => ways.flatMap((way, i) => way.map((v) => (v * 2 * Math.PI / metres * [1, 1.27, 0.79][i] / Math.hypot(...way)).toPrecision(6)));
 export const STAND_TONE_WGSL = /* wgsl */`
 fn standTone(p: vec3f, high: f32, k: f32) -> vec3f {
   if (k <= 0.0) { return vec3f(1.0); }
-  // country about a kilometre across, then the stands in it
-  let a = p * 0.0067;
-  let fold = sin(a + a.yzx * 0.64 + sin(a.zxy * 1.83));
-  let b = p * 0.029;
-  let grain = sin(b + b.zxy * 0.71 + fold * 1.4);
-  let dry = dot(fold, vec3f(0.30, 0.25, 0.20)) + dot(grain, vec3f(0.13, 0.15, 0.10));
-  var tone = mix(vec3f(1.0), vec3f(0.66, 0.79, 0.90), smoothstep(0.02, 0.52, -dry));
-  tone = mix(tone, vec3f(1.21, 1.05, 0.84), smoothstep(0.06, 0.62, dry));
+  var wave = vec3f(0.0);
+  var dry = 0.0;${WAVES.map((size, i) => `
+  wave = sin(p * mat3x3f(${wavesOf(size).join(', ')}) + 1.7 * wave.yzx + ${(1.3 * i).toFixed(1)});
+  dry += ${size[1]} * (wave.x + wave.y + wave.z);`).join('')}
+  var tone = mix(vec3f(1.0), vec3f(0.57, 0.70, 0.78), smoothstep(0.0, 0.52, -dry));
+  tone = mix(tone, vec3f(1.40, 1.21, 0.92), smoothstep(0.0, 0.52, dry));
   tone = mix(tone, vec3f(1.02, 0.84, 1.36), high * 0.75);
   return mix(vec3f(1.0), tone, k);
 }
-// A few trees of any wood have turned, or stand dead.
 fn treeTone(rand: f32, k: f32) -> vec3f {
   let lot = fract(rand * 61.7);
-  let turned = select(vec3f(1.0), vec3f(1.62, 0.84, 0.70), lot < 0.010);
-  return mix(vec3f(1.0), select(turned, vec3f(1.38, 0.84, 1.25), lot > 0.990), k);
+  let own = vec3f(1.0 + ${SHADE} * (fract(rand * 23.9) - 0.5)) + vec3f(${WARMTH.join(', ')}) * (fract(rand * 8.31) - 0.5);
+  let turned = select(own, vec3f(${TURNED.join(', ')}), lot < ${FEW});
+  return mix(vec3f(1.0), select(turned, vec3f(${DEAD.join(', ')}), lot > 1.0 - ${FEW}), k);
 }
 `;
+// The same for whoever paints trees rather than draws them (canopy-tile.js).
+export function treeTone(rng) {
+  const lot = rng(), shade = rng() - 0.5, warmth = rng() - 0.5;
+  return lot < FEW ? TURNED : lot > 1 - FEW ? DEAD : WARMTH.map((v) => 1 + SHADE * shade + v * warmth);
+}
 
-// What a crown keeps of its leaves' brightness once they can no longer be told
-// apart. Leaves stand in each other's shade; close to, the shadows show it,
-// and from across a valley neither the pictures nor the shadow maps do.
-export const CROWN_DEPTH = 0.64;
-export const CROWN_NEAR = 40, CROWN_FAR = 420;   // metres over which that comes in
+// What a crown seen whole keeps of its leaves' brightness, which stand in each
+// other's shade: for the canopy painted on the ground, that starts from the mean
+// colour of a crown, and for WebGL. Under WebGPU a tree's own light has that shade.
+export const CROWN_DEPTH = 0.67;
+// A tree must be as bright at one level of detail as at the next. A crown of
+// fewer, larger cards is made of its outer leaves and closes over the dark
+// between them: left alone, every level comes out brighter than the one before.
+export const LEVEL_LIGHT = { near: 1.2, mid: 0.93, far: 0.8 };
+export const CROWN_NEAR = 40, CROWN_FAR = 420;   // metres over which leaves run together into a crown
 
-// The heights between which a world's woods turn grey, from its own height
-// scale: where landT passes the two values the ground's canopy uses.
+// The heights between which a world's woods turn grey: where the height scale
+// of the ground's canopy passes these two values. On a solved landform that
+// scale is 0.71 at the snow line, on the others it is landT.
 export const STAND_HIGH = [0.27, 0.47];
 export function standHeights(planet) {
+  const snow = planet.landform ? planet.pal?.snowLine : Infinity;
+  if (snow < 1e8) return STAND_HIGH.map((t) => (planet.seaLevel || 0) + t / 0.71 * snow);
   const at = (t) => {
     let lo = -2000, hi = 20000;
     for (let i = 0; i < 40; i++) {
