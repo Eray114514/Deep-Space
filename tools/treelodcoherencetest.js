@@ -114,6 +114,18 @@ for (const name of ['oak', 'ash', 'birch', 'willow', 'veil', 'fig', 'kapok', 'pi
   assert.ok(Math.abs(exposure([cards[0]])[0] - 1) < 1e-6);
 }
 
+// A world just come to, over its sea: no cell of its woods has been laid out, and
+// every frame asks for its trees all the same.
+{
+  const field = new SurfaceCells(true, 700), eye = new THREE.Vector3(0, 1200300, 0);
+  field.planet = { R: 1200000 }; field.anchor.set(0, 1200000, 0);
+  assert.equal(field.prefix(900, eye), 0);
+  assert.equal(field.hasTreeGroup(treePick(0, 7), 0, 1), false);
+  assert.ok(field.treeRoom(treePick(0, 7), 1, 0) > 0, 'room for none at all');
+  assert.deepEqual(field.nearby(eye, 40, 1, 1), []);
+  assert.equal(field.shadowPrefix(eye, 1500), 0);
+}
+
 // An empty inner cell and an outer one with only the first species.
 // The filter must distinguish prefix, camera travel and soil correction.
 {
