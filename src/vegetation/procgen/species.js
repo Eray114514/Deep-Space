@@ -48,6 +48,8 @@
 // The shoots follow the beech of akella's codevember 2026 #24
 // (https://akella.github.io/codevember-2026/24/notes.html).
 
+import { HABITS } from './habits.js';
+
 const BEND = { upturn: 0, droop: 0, gnarl: 0.25 };
 const DEFAULT_LEAVES = {
   card: 'beech', size: 0.55, width: 0.94, fold: 0.45, cover: 1, normals: 0.5, limbTips: 0, roll: 0.6,
@@ -178,41 +180,8 @@ export const SPECIES = {
     shoots: [],
     leaves: { card: 'palm', size: 1.1, width: 1.3, fold: 0.42, cover: 0.97, normals: 0.4, roll: 0.25, variants: [0.35, 0.3, 0.25, 0.1] },
   },
-  // The emergent of a rainforest (a kapok): a pale column of a bole, clear of
-  // limbs to above the canopy round it and standing on buttresses taller than
-  // a man, and at its top a wide shallow umbrella of a few great level limbs.
-  kapok: {
-    height: 35, width: 25.5, bark: 'smooth', cards: 4100, dead: 1,
-    trunk: { radius: 0.78, flare: 2.3, gnarl: 0.012, lean: 0.015, taper: 0.1, roots: { height: 5.5, swell: 0.07, sharp: 2.6, sides: 36 } },
-    bole: 0.66, trunkTop: 0.76,
-    profile: [0.84, 1, 1, 0.93, 0.78, 0.54, 0.28],
-    limbs: { count: [7, 9], angle: [80, 44], upturn: 0.12 },
-    crown: { clumps: 130, size: [1.3, 2.4], inner: 0.18, flat: 0.55, tufts: 6, crook: 0.42, rise: 0.05, acute: 0.7, lift: 0.1, along: 1.3 },
-    leaves: { card: 'kapok', size: 1.08, width: 0.96, fold: -0.3, normals: 0.68, roll: 0.5, variants: [0.3, 0.4, 0.24, 0.06] },
-  },
-  // The tree that makes a rainforest's canopy (a fig): a smooth fluted bole,
-  // limbs leaving it high, and a deep round crown of big dark leaves so dense
-  // that little light comes through it.
-  fig: {
-    height: 22, width: 17.6, bark: 'beech', cards: 4500,
-    trunk: { radius: 0.5, flare: 1.15, gnarl: 0.04, lean: 0.09, sway: 0.4, taper: 0.2, roots: { height: 2.8, swell: 0.12, sharp: 1.7 } },
-    bole: 0.42, trunkTop: 0.6,
-    profile: [0.72, 0.96, 1, 0.97, 0.88, 0.7, 0.42],
-    limbs: { count: [8, 10], angle: [68, 28], upturn: 0.2 },
-    crown: { clumps: 136, size: [0.95, 1.8], inner: 0.28, flat: 0.8, tufts: 6, crook: 0.42, rise: 0.14, acute: 0.8, lift: 0.02, along: 1.1 },
-    leaves: { card: 'fig', size: 0.88, width: 0.96, fold: -0.32, normals: 0.68, roll: 0.5, deep: 0.38, variants: [0.4, 0.34, 0.2, 0.06] },
-  },
-  // The palm of a rainforest's gaps and edges, and of the shade under its
-  // canopy: the alien palm's habit, a little taller and fuller.
-  palm: {
-    height: 11.5, width: 8.4, bark: 'palm', cards: 170, thin: 'withes',
-    trunk: { radius: 0.19, flare: 0.4, gnarl: 0.09, lean: 0.12 },
-    bole: 0.975, trunkTop: 1,
-    profile: [1],
-    limbs: { count: [25, 29], angle: [130, 10], bare: 0, length: 4.7, upturn: 0.22, droop: 0.95, gnarl: 0.05 },
-    shoots: [],
-    leaves: { card: 'palm', size: 1.15, width: 1.3, fold: 0.42, cover: 0.97, normals: 0.4, roll: 0.25, variants: [0.4, 0.32, 0.22, 0.06] },
-  },
+  // the rainforest, the cold and the dry country, and stranger ones
+  ...HABITS,
   // A hazel, the shrub under the trees: a sheaf of rods from the ground, open
   // at the foot, leaf on leaf above.
   bush: {
