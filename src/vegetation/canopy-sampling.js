@@ -1,6 +1,7 @@
 import { Vector3 } from '../../vendor/three.core.js';
 import { CELL_FLOATS, TREE_LANES, groveBit, plantSeed, randomLane } from './cell-sampling.js';
-import { GROVE_GROWTH, GROVE_SPREAD, RAIN_KIND, RAIN_TREES, entryFor, familyRoll, treeKind, treeStage } from './tree-lanes.js';
+import { GROVE_SPREAD, RAIN_KIND, entryFor, familyRoll, treeKind, treeStage } from './tree-lanes.js';
+import { treeForm } from './tree-form.js';
 import { excludedRoot } from './plant-footprints.js';
 
 // Project the published planting lanes into a fixed tangent grid. Work in
@@ -31,16 +32,14 @@ export function aggregateCanopy({ cells, entries, density, u, v, size, pitch, bo
       }
       const crowd = grove ? d[b+19] : 0;
       const kind = treeKind(d,b,id,lane,TREE_LANES,grove,randomLane(seed,4));
-      const rain = kind >= RAIN_KIND, variation = randomLane(seed,3);
-      const [lo,hi] = RAIN_TREES.scale;
-      const scale = (rain ? lo+(hi-lo)*variation : 0.74+0.46*variation) * (1+GROVE_GROWTH*crowd);
-      if (count && excludedRoot(boxes,count,root,scale)) continue;
+      const rain = kind >= RAIN_KIND, form = treeForm(kind,crowd,(k) => randomLane(seed,k));
+      if (count && excludedRoot(boxes,count,root,form.width)) continue;
       const stage = treeStage(rain ? randomLane(seed,8) : familyRoll(id,lane,TREE_LANES,randomLane(seed,8),true),crowd);
       const e = entries[entryFor(trees,kind,stage,randomLane(seed,11))];
-      const height = e.height * scale * (0.92+0.2*randomLane(seed,5));
+      const height = e.height * form.height;
       // The billboard bounds include the tips of the longest branches.
       // Count the occupied ellipse inside them, not the whole square.
-      const radius = e.width * scale * (1+GROVE_SPREAD*crowd) * 0.38;
+      const radius = e.width * form.width * (1+GROVE_SPREAD*crowd) * 0.38;
       const area = Math.PI * radius * radius / (pitch*pitch);
       const x = root.x*u[0] + root.y*u[1] + root.z*u[2] + u[3] - 0.5;
       const y = root.x*v[0] + root.y*v[1] + root.z*v[2] + v[3] - 0.5;

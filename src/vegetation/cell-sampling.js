@@ -4,6 +4,7 @@ import * as THREE from '../../vendor/three.core.js';
 import { direction, mixBits } from './cell-grid.js';
 import { riverBank } from './river-bank.js';
 import { blowdown } from './woodland-pattern.js';
+import { SCRUB_DENSITY, SCRUB_MOST, growsScrub, scrubChance } from './scrub-country.js';
 
 const dir = new THREE.Vector3(), centre = new THREE.Vector3();
 const corners = Array.from({length:4},()=>new THREE.Vector3());
@@ -132,7 +133,26 @@ export function cellPoint(cell,s,t) {
   return soilPoint;
 }
 
+// The scrub of a cell by the rule of scrub-country.js: which of its places hold a
+// shrub is found out here, with the height of each, and the others are struck out.
+function scrubRoots(p,cell,stride,density) {
+  const contact=new Float32Array(stride*stride).fill(DROWNED), k=density/SCRUB_DENSITY, freq=p.fullMaxFreq;
+  let climate;
+  for (let lane=0;lane<contact.length;lane++) {
+    const seed=plantSeed(cell.seed,lane,2), roll=randomLane(seed,0);
+    if (roll>=k*SCRUB_MOST) continue;
+    cellPoint(cell,(lane%stride+randomLane(seed,1))/stride,(Math.floor(lane/stride)+randomLane(seed,2))/stride);
+    const r=soilPoint.length(), h=p.height(soilDirection.copy(soilPoint).multiplyScalar(1/r),freq);
+    if (h<p.seaLevel+1) continue;
+    const moist=p.solvedMoisture(soilDirection,freq,climate??=p.broadMoisture(soilDirection,freq));
+    const cover=p.woodlandCover(soilDirection,p.landT(h),moist,freq);
+    if (roll<k*scrubChance(p,soilDirection,p.groundAt(soilDirection,freq),moist,cover,cell.steep)) contact[lane]=p.R+h-r;
+  }
+  return contact;
+}
+
 export function contactSamples(planet,cell,wood,stride,shrub,shrubDensity,treeDensity) {
+  if (cell.steep!==undefined) return scrubRoots(planet,cell,stride,shrubDensity ?? SCRUB_DENSITY);
   const exact=wood || shrub;
   const n=exact ? stride : GRASS_GRID+1;
   const contact=new Float32Array(n*n);
@@ -210,12 +230,36 @@ function cornerHeight(field,p,face,x,y,n,out) {
   return h;
 }
 
+// A cell of scrub-country.js says only how it lies: what grows on it goes by the
+// ground under each root (scrubRoots).
+function describeScrub(p,cell,field) {
+  const {face,x,y,n}=cell;
+  let highest=-Infinity;
+  for (let j=0;j<4;j++) {
+    const height=cornerHeight(field,p,face,x+(j&1),y+(j>>1),n,corners[j]);
+    corners[j].multiplyScalar(p.R+height); highest=Math.max(highest,height);
+  }
+  if (highest<p.seaLevel+1) return null;
+  const origin=corners[0].clone(), dx=corners[1].sub(origin), dy=corners[2].sub(origin);
+  direction(face,x+0.5,y+0.5,n,centre);
+  const steep=1-Math.abs(dir.crossVectors(dx,dy).normalize().dot(centre));
+  if (steep>=0.34) return null;
+  const seed=mixBits(p.intSeed ^ Math.imul(face+1,0x4ded731) ^ Math.imul(x,0x13c6ef37) ^ Math.imul(y,0x7c15d93b));
+  const data=new Float32Array(CELL_FLOATS);
+  new Uint32Array(data.buffer)[3]=seed;
+  dx.toArray(data,4); dy.toArray(data,8);
+  corners[3].sub(origin).sub(dx).sub(dy).toArray(data,12);
+  data[11]=1; centre.toArray(data,16);
+  return {origin,data,seed,steep};
+}
+
 export function describe(p,cell,field) {
   const {wood,shrub,size}=field;
   const {face,x,y,n}=cell;
   // A blade of grass does not care how high the middle of its 9 m cell is to
   // the centimetre; its corners, shared with its neighbours, say enough.
   let h=0;
+  if (shrub && growsScrub(p)) return describeScrub(p,cell,field);
   if (!wood && !shrub) for (let j=0;j<4;j++) h+=cornerHeight(field,p,face,x+(j&1),y+(j>>1),n,corners[j])/4;
   direction(face,x+0.5,y+0.5,n,centre);
   if (wood || shrub) h=p.height(centre,p.fullMaxFreq);

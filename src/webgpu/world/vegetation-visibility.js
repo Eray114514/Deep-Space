@@ -8,12 +8,15 @@ import { GRASS_LOD } from '../../vegetation/grass-lod.js';
 import { coverPhase, meadowTurns } from '../../terrain-detail-frame.js';
 import { SHELTER_SIZE } from '../../vegetation/scrub-contact.js';
 import { WOOD_CHART_LAYOUT, woodCharts } from '../../vegetation/understorey-light.js';
-import { SHOW_BYTES } from './distant-trees-wgsl.js';
+import { SHOW_BYTES } from './distant-plants-wgsl.js';
+import { standHeights, standStrength } from '../../vegetation/stand-tone.js';
 
 const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), eye = new THREE.Vector3();
 const limits = { near: [0,85], mid: [85,230], far: [230,850], horizon: [850,4400] };
 const scratch = new Float32Array(64), config = new Uint32Array(scratch.buffer,144,4);
 const cover = new THREE.Vector4();
+const tones = new WeakMap();      // how a planet's woods differ in colour (stand-tone.js)
+const toneOf = (planet) => { let tone = tones.get(planet); if (!tone) tones.set(planet, tone = [standStrength(planet), ...standHeights(planet)]); return tone; };
 
 // The placement pass reuses the grass-only coverPhase slot for trees.
 function standingBounds(mesh, uniforms, out) {
@@ -173,8 +176,8 @@ export class VegetationVisibility {
     record.groups?.clear();
   }
 
-  // The trees that the card has sown out to the horizon (distant-trees.js), every
-  // kind of them for one camera.
+  // The plants that the card has sown out to the horizon (distant-plants.js), every
+  // kind of one sort of them for one camera.
   showDistant(world, pass, meshes, camera, projection, viewport, pyramid, temporal) {
     const trees = meshes[0].userData.distant, { field, kit } = trees; if (!trees.device || !field) return;
     viewLocal.multiplyMatrices(camera.matrixWorldInverse, meshes[0].matrixWorld); clip.multiplyMatrices(projection, viewLocal);
@@ -221,7 +224,7 @@ export class VegetationVisibility {
       const kind = mesh.userData.vegetationKind;
       if (!kind || !mesh.count) continue;
       const record = world.vegetation.meshes.get(mesh);
-      if (mesh.userData.distant) { if (!shadow) (distant ??= []).push(mesh); continue; }
+      if (mesh.userData.distant) { if (!shadow) { distant ??= new Map(); const { distant: plants } = mesh.userData; if (distant.has(plants)) distant.get(plants).push(mesh); else distant.set(plants, [mesh]); } continue; }
       const tree = Boolean(mesh.geometry.attributes.aRand);
       const source = mesh.plantField;
       const count = (shadow ? source?.shadowCount : undefined) ?? source?.count ?? mesh.count;
@@ -302,7 +305,8 @@ export class VegetationVisibility {
         scratch[41]=(tree ? source.field.treeFocalScale : source.field.grassScale)||1;
         scratch[42]=source.field.radius;
         // the furthest trees thin out toward the edge of the field (not in a shadow map, which ends short of it)
-        scratch[43]=!tree || shadow ? 0 : source.field.handed ? -source.field.handed : kind==='horizon' ? TREE_LOD.thin : 0;
+        scratch[43]=!tree ? (source.kind===2 && source.field.handed ? -source.field.handed : 0)
+          : shadow ? 0 : source.field.handed ? -source.field.handed : kind==='horizon' ? TREE_LOD.thin : 0;
         if (source.kind===0) {
           this.syncShelter(source.field);
           const wind = record.wind ??= { values: new Float32Array(7) };
@@ -327,6 +331,7 @@ export class VegetationVisibility {
         } else {
           scratch.set(mesh.userData.stageScale||[1,1,1,1],44);
           if (tree && kind !== 'horizon') standingBounds(mesh, uniforms, scratch);
+          if (source.kind===2 && source.field.planet) { const [k,lo,hi]=toneOf(source.field.planet); mesh.position.toArray(scratch,48); scratch.set([k,source.field.planet.R,lo,hi],51); }
         }
       }
       scratch.fill(0,32,36);
@@ -358,11 +363,11 @@ export class VegetationVisibility {
     if (distant) {
       if (!pass) {
         pyramid = depth && camera.reversedDepth ? this.depth.build(encoder,depth) : null;
-        pass = encoder.beginComputePass({label:'distant trees shown'});
+        pass = encoder.beginComputePass({label:'distant plants shown'});
       }
       this.syncStrikes();
-      this.showDistant(world,pass,distant,camera,projection,viewport,pyramid,temporal);
-      for (const mesh of distant) if (mesh.sampleVegetation && !world.vegetation.meshes.get(mesh).reading) {
+      for (const meshes of distant.values()) this.showDistant(world,pass,meshes,camera,projection,viewport,pyramid,temporal);
+      for (const mesh of [...distant.values()].flat()) if (mesh.sampleVegetation && !world.vegetation.meshes.get(mesh).reading) {
         mesh.sampleVegetation=false; reads.push({mesh,record:world.vegetation.meshes.get(mesh),count:0});
       }
     }

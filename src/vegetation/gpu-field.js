@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import { Scatter } from '../scatter.js';
 import { FarFlora } from '../farflora.js';
 import { GROW } from '../shaders.js';
-import { GROVE_GROWTH, SurfaceCells } from './surface-cells.js';
+import { SurfaceCells } from './surface-cells.js';
+import { tallestForm } from './tree-form.js';
 import { fieldFootprints } from './plant-footprints.js';
 import { cellCountry } from './cell-sampling.js';
 import { vegetationDisturbance } from './disturbance.js';
 import { fieldSpecies } from './field-species.js';
-import { RAIN_KIND, RAIN_TREES } from './tree-species.js';
+import { RAIN_KIND } from './tree-species.js';
 import { VegetationFrame } from '../vegetation-frame.js';
 import { makeRng } from '../rng.js';
 import { buildMeadowPatch, matchMeadowColor, meadowBreed, SWARDS } from './procgen/meadow.js';
@@ -19,6 +20,8 @@ import { forestFields } from './grove.js';
 import { SNAP, UPROOT, strikeLane } from './tree-strikes.js';
 import { ScrubContact } from './scrub-contact.js';
 import { DistantTrees } from '../webgpu/world/distant-trees.js';
+import { DistantScrub } from '../webgpu/world/distant-scrub.js';
+import { growsScrub } from './scrub-country.js';
 
 const delta=new THREE.Vector3();
 const _walkUp=new THREE.Vector3();
@@ -29,6 +32,9 @@ const _plateUp=new THREE.Vector3(), _plateSide=new THREE.Vector3(), _plateAxis=n
 const easeScale=(value,target)=>value==null ? target : value+Math.max(-0.006,Math.min(0.006,target-value));
 // Shrubs hand over to their coarse mesh between these many metres (times the lens).
 const SHRUB_HANDOVER=[38,52];
+// Where the card has sown the scrub to the horizon (distant-scrub.js), the metres
+// out to which the field plants any, and to which its own are drawn.
+const NEAR_SCRUB=[140,260], HANDED_SCRUB=150;
 const reach={horizon:Infinity,
   grassNear:grassReach(GRASS_LOD.near),grassMid:grassReach(GRASS_LOD.mid),grassFar:Infinity,grassWide:Infinity,grassCrest:Infinity,shrub:SHRUB_HANDOVER[1]*2.2,shrubFar:Infinity};
 const white=new THREE.Color(1,1,1);
@@ -43,7 +49,7 @@ function publish(field,mesh,camera,kind,density,index=0) {
     // this species and stage, using the same lens as the GPU. Keep the
     // full jitter, terrain margin and the cell padding in field.prefix.
     // A shadow cascade never needs a longer range than the camera.
-    const height = (rain ? RAIN_TREES.scale[1] : 1.2) * (1 + GROVE_GROWTH) * 1.12;
+    const height = tallestForm(index & 15);
     const scale = THREE.MathUtils.clamp(mesh.userData.treeHeight * height * (field.treeFocalScale || 1) / TREE_LOD.ref,
       TREE_LOD.min,TREE_LOD.max);
     const lod = field.treeLodScale || field.lodScale || 1;
@@ -122,6 +128,7 @@ export class GpuScatter extends Scatter {
   setPlanet(planet) {
     super.setPlanet(planet);
     if (!planet) return;
+    this.shrubField.radius=growsScrub(planet) ? THREE.MathUtils.clamp(this.profile.shrubReach*0.5,...NEAR_SCRUB) : this.profile.shrubReach;
     // Let the terrain take over the broad crowns at this preset's reach.
     const terrain=planet.terrainMaterial?.userData.wgslWorld;
     if (terrain) terrain.meadowReach=this.wideField.radius;
@@ -156,6 +163,9 @@ export class GpuScatter extends Scatter {
   update(planet,camera,alt,budget=this.streamBudgetMs) {
     if (planet!==this.planet) this.setPlanet(alt<8000 ? planet : null);
     if (!this.planet) return;
+    // which of the two draws a shrub, as with the trees (GpuFarFlora.update)
+    const beyond=forestFields.get(planet)?.scrub;
+    if (beyond) beyond.cut=0;
     const deadline=performance.now()+budget;
     const ascending=alt>this.previousAltitude;
     this.previousAltitude=alt;
@@ -205,6 +215,8 @@ export class GpuScatter extends Scatter {
     const s=this.shrubField;
     s.lodScale=f.lodScale; s.focalScale=f.focalScale;
     s.update(planet,camera,slice(0.40,0.12));
+    if (beyond) beyond.cut=THREE.MathUtils.clamp(s.standing-20,0,HANDED_SCRUB);
+    s.handed=beyond?.standing>s.radius+60 ? beyond.cut : 0;
     fieldFootprints(s);
     if (!this.shrubFrame.origin.equals(s.origin)) this.shrubFrame.setOrigin(s.origin);
     this.shrubFrame.syncInteractions(planet.bodyId||planet.seed);
@@ -260,6 +272,7 @@ export class GpuFarFlora extends FarFlora {
   constructor(options) {
     super(options);
     this.stands = new CanopyAtlas();
+    this.profile=options.profile;
     this.treeReach=options.profile.treeReach;
     this.field=new SurfaceCells(true,this.treeReach);
     this.field.lodScale=options.profile.lodScale;
@@ -287,7 +300,12 @@ export class GpuFarFlora extends FarFlora {
     return beyond;
   }
 
-  pending() { return Number(Boolean(this.planet && !this.suspended && (this.field.job || this.distant?.pending))); }
+  sowScrub(planet) {
+    const {shrub,shrubReach}=this.profile;
+    return DistantScrub.suits(planet) ? new DistantScrub(planet,{density:shrub,scale:shrubReach/520}) : null;
+  }
+
+  pending() { return Number(Boolean(this.planet && !this.suspended && (this.field.job || this.distant?.pending || this.scrub?.pending))); }
 
   update(planet,camera,alt,budget=this.streamBudgetMs) {
     if (planet!==this.planet) this.setPlanet(alt<26000 ? planet : null);
@@ -328,17 +346,19 @@ export class GpuFarFlora extends FarFlora {
     f.pictureShadowCells=f.shadowPrefix(camera,TREE_LOD.shadowReach);
     // Which of the two draws a tree goes by one line about the eye. The field
     // leaves those past it to the card only when it has every one of them.
-    const {distant}=this;
+    const {distant,scrub}=this, ground=planet.terrainMaterial?.userData.wgslWorld?.ground;
+    if (scrub) { scrub.update(ground,camera); scrub.field=f; }
     if (distant) {
-      distant.update(planet.terrainMaterial?.userData.wgslWorld?.ground,camera);
+      distant.update(ground,camera);
       distant.field=f; distant.cut=THREE.MathUtils.clamp(f.standing-40,0,HANDED);
       f.handed=distant.standing>f.radius+200 ? distant.cut : 0;
       this.stands.beyond=distant.standing;
     }
     for (const {tier,meshes} of this.tiers) for (const m of meshes) {
-      if (m.userData.distant) {
-        m.userData.treeLod.set(1,1e9,lens,planet.flora?.trees?.kinds[m.userData.treePick&15]?.storey || 1);
-        m.visible=distant.standing>0; m.count=1; m.position.copy(f.origin);
+      const beyond=m.userData.distant;
+      if (beyond) {
+        m.userData.treeLod.set(1,1e9,lens,beyond===distant && planet.flora?.trees?.kinds[m.userData.treePick&15]?.storey || 1);
+        m.visible=beyond.standing>0; m.count=1; m.position.copy(f.origin);
         continue;
       }
       // the level's reach and the lens, for the material's hand-over (vegetation-visibility.js has the same)

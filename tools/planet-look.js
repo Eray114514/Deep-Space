@@ -12,7 +12,8 @@
 //       "eval": "js", "sun": 20, "edits": [["shader text", "in its place"]] }
 //     `reload` takes the surface shaders from disk again without a new start;
 //     `profile` prints where the main thread spent its time during the job, and
-//     `memory` what the page holds in its own memory afterwards, by who holds it.
+//     `memory` what the page holds afterwards, on the graphics card and in its own
+//     memory, by who holds it.
 //     `routes`: { "name": { "body": 0, "keys": [{ "at": 0, "dir": [..], "alt": 9e6, "pitch": -1.4 }, ...], "frames": 900 } }
 //     flies them frame by frame and reports where the picture jumps (look-route.js).
 // Prints the console and shader errors it met and exits 1 when there were any.
@@ -43,6 +44,22 @@ const note = (text) => { if (errors.length < 12 && !errors.includes(text)) { err
 page.on('pageerror', (error) => note(String(error).split('\n')[0].slice(0, 300)));
 page.on('console', (m) => {
   if (/validation error|invalid shader|parsing WGSL|compilation failure|error while parsing/i.test(m.text())) note(m.text().slice(0, 600));
+});
+await page.addInitScript(() => {
+  // What is on the graphics card: every buffer and texture that was made and not yet let go of.
+  const held = new Map(), gone = new FinalizationRegistry((id) => held.delete(id)); let count = 0;
+  const BYTES = [[/^bc[147]|^eac-r11|^etc2-rgb8(un|a1)/, 0.5], [/^bc|^astc|^e/, 1], [/^r8|^stencil8/, 1], [/^(r16|rg8|depth16)/, 2], [/^(rgba16|rg32|depth32float-)/, 8], [/^rgba32/, 16]];
+  const bytes = (d) => {
+    const [w, h = 1, layers = 1] = Symbol.iterator in d.size ? [...d.size] : [d.size.width, d.size.height, d.size.depthOrArrayLayers], solid = d.dimension === '3d'; let sum = 0;
+    for (let m = 0; m < (d.mipLevelCount || 1); m++) sum += Math.max(1, w >> m) * Math.max(1, h >> m) * (solid ? Math.max(1, layers >> m) : layers);
+    return sum * (d.sampleCount || 1) * (/^bc[23567]/.test(d.format) ? 1 : BYTES.find(([like]) => like.test(d.format))?.[1] ?? 4);
+  };
+  const keep = (made, size, what) => { const id = ++count; held.set(id, [size, what]); gone.register(made, id); made.inventory = id; return made; };
+  const { createBuffer, createTexture } = GPUDevice.prototype;
+  GPUDevice.prototype.createBuffer = function (d) { return keep(createBuffer.call(this, d), d.size, 'buffer ' + (d.label || 'of ' + (d.size / 1048576).toFixed(1) + ' MB')); };
+  GPUDevice.prototype.createTexture = function (d) { const [w, h = 1, n = 1] = Symbol.iterator in d.size ? [...d.size] : [d.size.width, d.size.height, d.size.depthOrArrayLayers]; return keep(createTexture.call(this, d), bytes(d), `texture ${d.label || ''} ${w}x${h}${n > 1 ? 'x' + n : ''} ${d.format}`); };
+  for (const type of [GPUBuffer, GPUTexture]) { const { destroy } = type.prototype; type.prototype.destroy = function () { held.delete(this.inventory); return destroy.call(this); }; }
+  window.onTheCard = () => { const sums = new Map(); let all = 0; for (const [size, what] of held.values()) { const s = sums.get(what) ?? [0, 0]; s[0] += size; s[1]++; sums.set(what, s); all += size; } return { all, count: held.size, list: [...sums].map(([k, v]) => [k, ...v]).sort((a, b) => b[1] - a[1]).slice(0, 70) }; };
 });
 if (gpu) await page.addInitScript(() => {
   // Times every pass of some frames on the GPU: the quickest of them, for others may be at work on it too.
@@ -344,6 +361,9 @@ if (arg('live', '')) {
 }
 // Every array buffer and picture that is alive in the page, by owner, in megabytes.
 async function holdings() {
+  const card = await page.evaluate(() => window.onTheCard()), size = (n) => (n / 1048576).toFixed(0);
+  console.log(`on the card: ${size(card.all)} MB in ${card.count}`);
+  for (const [k, n, count] of card.list) console.log(`  ${size(n).padStart(6)} MB  ${String(count).padStart(5)}  ${k}`);
   const cdp = await page.context().newCDPSession(page), of = async (expression) => {
     const { result } = await cdp.send('Runtime.evaluate', { expression }); return (await cdp.send('Runtime.queryObjects', { prototypeObjectId: result.objectId })).objects.objectId;
   };

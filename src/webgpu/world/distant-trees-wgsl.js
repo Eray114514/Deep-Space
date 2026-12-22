@@ -6,68 +6,31 @@
 // is wooded comes from the landform both are evaluated from. So the one the CPU
 // plants near the eye and the one sown here are the same tree in the same
 // place, and handing it over from the one to the other shows nothing.
-import { GROUND_PASSES, FIELD, RIM } from './ground-pages-wgsl.js';
-import { behindDepthWGSL } from './occlusion-depth.js';
-import { WOOD_LIGHT_WGSL } from '../../vegetation/understorey-light.js';
+import { LANE, SOW_HEAD, f, showPass, sowPasses } from './distant-plants-wgsl.js';
 import { GROVE_COVER, GROVE_EDGE, OPEN_LEAST, OUTLOOK, RAIN_STAND_M, RAIN_STEPS, STAND_GAIN, STAND_M, TREE_LANES, UPLAND, WOOD } from '../../vegetation/cell-sampling.js';
-import { GROVE_GROWTH, GROVE_SPREAD, RAIN_KIND, RAIN_TREES, STAGE_SHARE } from '../../vegetation/tree-lanes.js';
-import { STRIKE_PROBES, STRIKE_SLOTS } from '../../vegetation/tree-strikes.js';
+import { GROVE_SPREAD, RAIN_KIND, RAIN_TREES, STAGE_SHARE } from '../../vegetation/tree-lanes.js';
+import { TREE_FORM_WGSL } from '../../vegetation/tree-form.js';
 
-// Cells of the trees' lattice to a side of a page, kinds of tree, the parts of a
-// kind that are sorted by how early in thinning out they go, and the words that a
-// tree takes, and what is told of a page
-export const TILE = 10, KINDS = RAIN_KIND + RAIN_TREES.names.length, PARTS = 4, WORDS = 5, ROW = 32;
+// Cells of the trees' lattice to a side of a page, kinds of tree, and the parts of
+// a kind that are sorted by how early in thinning out they go
+export const TILE = 10, KINDS = RAIN_KIND + RAIN_TREES.names.length, PARTS = 4;
 export const HOLD = Math.ceil((TILE * TREE_LANES) ** 2 / 64) * 64;   // no page has more places than this
 // Every tree stands out to `full` metres. Past it fewer and fewer do, each grown
 // wider for those that went, and at `end` the last is less than two pixels tall.
 export const DISTANT = { full: 4000, end: 17000, power: 2.6, fade: 0.72, widest: 2.3, tall: 1.12, band: 0.16 };
-// Words of the ground's field to a texel
-const LANE = GROUND_PASSES.includes('field[o + 2u]') ? 3 : 2;
-const f = (x) => { const s = String(+x); return /[.e]/.test(s) ? s : s + '.0'; };
 
-const LOTS = /* wgsl */`
-fn mixBits(input: u32) -> u32 { var x = (input ^ (input >> 16u)) * 0x7feb352du; x = (x ^ (x >> 15u)) * 0x846ca68bu; return x ^ (x >> 16u); }
-fn randomLane(seed: u32, lane: u32) -> f32 { return f32(mixBits(seed + lane * 0x9e3779b9u) >> 8u) / 16777216.0; }
-`;
-
-// What a page has to know beyond its ground: where the cells of the lattice lie
-// on it, and the species and the climate their trees go by.
-export const SOW_STRUCT = /* wgsl */`
-struct Sow {
-  base: vec2f, alongX: vec2f, alongY: vec2f, most: f32, density: f32,   // texel of the first cell's corner, texels to a cell; the share of all trees it holds
-  first: vec2i, cells: vec2i, face: i32, seed: u32, start: u32, slot: u32,
+export const SOW_PASSES = sowPasses(KINDS * PARTS, /* wgsl */`
+struct Sow {${SOW_HEAD}
   land: vec4f,                    // the datum, the span and the bend of the height that species go by; the sea
   slope: vec4f,                   // where steep ground lets go of its trees; whether rainforest grows here; metres to a cell
   waves: array<vec4f, 5>,         // of bays and of old windthrow, by the metre from the page's middle; w the phase there
   kinds: array<vec4f, ${RAIN_KIND}>,           // the share of each species inside a wood, at its edge and on high ground; whether there is one
-  hold: vec4u,                    // the most trees it may keep
-}`;
-export const SOW_BYTES = 64 + 32 + 80 + 16 * RAIN_KIND + 16;
-
-export const SOW_PASSES = /* wgsl */`
-${GROUND_PASSES}
-${LOTS}
-${SOW_STRUCT}
-@group(1) @binding(0) var<uniform> sow: Sow;
-@group(1) @binding(1) var<storage, read_write> found: array<u32>;             // the trees of this page as they turn up
-@group(1) @binding(2) var<storage, read_write> tally: array<atomic<u32>>;    // how many; then by kind and part; then where the next of each goes
-@group(1) @binding(3) var<storage, read_write> pool: array<u32>;
-@group(1) @binding(4) var<storage, read_write> rows: array<u32>;            // what the processor asks of each page: how many of each kind and part, the lowest root and the highest
-const GROUPS: u32 = ${KINDS * PARTS}u;
+}
 const LANES: i32 = ${TREE_LANES};
 const PLACES: i32 = ${TREE_LANES ** 2};
 
-struct Soil { h: f32, river: f32, moist: f32, cover: f32 }
-fn soilAt(texel: vec2f) -> Soil {
-  let q = clamp(texel + ${RIM + 1}.0, vec2f(0.0), vec2f(${FIELD - 1}.0 - 0.001)); let i = vec2u(q); let k = fract(q); let o = (i.y * ${FIELD}u + i.x) * ${LANE}u; let r = ${FIELD * LANE}u;
-  let a = mix(mix(field[o], field[o + ${LANE}u], k.x), mix(field[o + r], field[o + r + ${LANE}u], k.x), k.y);
-  let b = mix(mix(field[o + 1u], field[o + ${LANE + 1}u], k.x), mix(field[o + r + 1u], field[o + r + ${LANE + 1}u], k.x), k.y);
-  return Soil(a.x, a.w, b.x, b.y);
-}
-fn ramp(a: f32, b: f32, x: f32) -> f32 { let t = saturate((x - a) / (b - a)); return t * t * (3.0 - 2.0 * t); }
 fn landOf(h: f32) -> f32 { return pow(saturate((h - sow.land.x) / sow.land.y), sow.land.z); }
 fn swell(i: u32, p: vec3f) -> f32 { let turns = (dot(sow.waves[i].xyz, p) + sow.waves[i].w) / TAU; return sin(TAU * fract(turns)); }
-fn texelOf(cell: vec2f) -> vec2f { return sow.base + cell.x * sow.alongX + cell.y * sow.alongY; }
 
 // how much of a cell's wood is rainforest (rainShare in cell-sampling.js, rainforestAt in terrain-height-field.js)
 fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
@@ -81,12 +44,10 @@ fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
   return ramp(0.3, 0.7, rain + 2.4 * stand * rain * (1.0 - rain));
 }
 
-@compute @workgroup_size(64) fn fresh(@builtin(local_invocation_index) i: u32) { atomicStore(&tally[i], select(0u, 0xffffffffu, i == 2u * GROUPS + 1u)); }
-
 @compute @workgroup_size(16) fn plant(@builtin(global_invocation_id) id: vec3u) {
   let k = i32(id.x); if (k >= sow.cells.x * sow.cells.y) { return; }
   let ij = vec2i(k % sow.cells.x, k / sow.cells.x); let at = sow.first + ij; let corner = vec2f(ij);
-  let own = mixBits(sow.seed ^ (u32(sow.face + 1) * 0x4ded731u) ^ (u32(at.x) * 0x13c6ef37u) ^ (u32(at.y) * 0x7c15d93bu));
+  let own = cellSeed(at);
   let middle = texelOf(corner + 0.5); let centre = normalize(page.centre.xyz + placeOf(middle)); let here = soilAt(middle); let land = landOf(here.h);
   let jungle = rainShare(centre, here.h, here.moist); let steps = round(${f(RAIN_STEPS)} * jungle);
   // the lie of the cell, by its corners
@@ -139,7 +100,7 @@ fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
     let seed = mixBits(own ^ (u32(lane + 1) * 0x85ebca6bu) ^ 0xc2b2ae35u); let rank = randomLane(seed, 9u); if (rank >= sow.most) { continue; }
     let grove = ((select(groves.x >> u32(lane & 31), groves.y >> u32(lane & 31), lane >= 32)) & 1u) == 1u; let crowd = select(0.0, cover, grove);
     if (randomLane(seed, 0u) >= select(open, closed, grove) * rooted * area * sow.density) { continue; }
-    let t = roots[lane]; let soil = soilAt(t); if (soil.river < 1.4 || soil.h - sow.land.w < 0.9) { continue; }
+    let t = roots[lane]; let soil = soilAt(t); if (${LANE > 2 ? 'soil.river < 0.5 || soil.rel < 0.8' : 'soil.river < 1.4'} || soil.h - sow.land.w < 0.9) { continue; }
     // from here on as in vegetation-placement-wgsl.js
     let family = u32(((lane % LANES) >> 1u) + ((lane / LANES) >> 1u) * 4); let kin = mixBits(own ^ ((family + 1u) * 0x7f4a7c15u)); let related = (kin & 7u) <= 2u;
     let lot = randomLane(seed, 4u); let sort = select(lot, f32(kin >> 8u) / 16777216.0, related); var kind = u32(sort >= bounds[0]) + u32(sort >= bounds[1]) + u32(sort >= bounds[2]); var rain = false;
@@ -148,94 +109,16 @@ fn rainShare(d: vec3f, h: f32, moist: f32) -> f32 {
     }
     var age = randomLane(seed, 8u); if (!rain && related && (((lane % LANES) | (lane / LANES)) & 1) != 0) { age = select(0.62 * age, 0.65 + 0.35 * age, (kin & 8u) != 0u); }
     let grown = mix(${f(STAGE_SHARE.open[0])}, ${f(STAGE_SHARE.wood[0])}, crowd); let half_ = grown + mix(${f(STAGE_SHARE.open[1])}, ${f(STAGE_SHARE.wood[1])}, crowd); let stage = u32(age >= grown) + u32(age >= half_);
-    let part = min(u32(rank / sow.most * ${f(PARTS)}), ${PARTS - 1}u); let n = atomicAdd(&tally[0], 1u); if (n >= sow.hold.x) { return; }
-    let group = kind * ${PARTS}u + part; atomicAdd(&tally[1u + group], 1u); let high_ = u32(clamp(soil.h + 20000.0, 0.0, 1e5) * 4.0); atomicMin(&tally[2u * GROUPS + 1u], high_); atomicMax(&tally[2u * GROUPS + 2u], high_);
-    let p = placeOf(t); let root = p * world.R + (page.centre.xyz + p) * (soil.h - 0.25); let o = n * ${WORDS}u;
-    found[o] = bitcast<u32>(root.x); found[o + 1u] = bitcast<u32>(root.y); found[o + 2u] = bitcast<u32>(root.z); found[o + 3u] = seed;
-    found[o + 4u] = group | (stage << 6u) | (u32(rain) << 8u) | (u32(round(crowd * 255.0)) << 16u);
+    let part = min(u32(rank / sow.most * ${f(PARTS)}), ${PARTS - 1}u);
+    putDown(seed, kind * ${PARTS}u + part, t, soil.h, 0.25, (stage << 6u) | (u32(rain) << 8u) | (u32(round(crowd * 255.0)) << 16u));
   }
 }
+`);
 
-// where each kind and part begins
-@compute @workgroup_size(1) fn order() {
-  var sum = 0u; let o = sow.slot * ${ROW}u;
-  for (var g = 0u; g < GROUPS; g++) { let n = atomicLoad(&tally[1u + g]); atomicStore(&tally[1u + GROUPS + g], sum); rows[o + g] = n; sum += n; }
-  rows[o + GROUPS] = atomicLoad(&tally[2u * GROUPS + 1u]); rows[o + GROUPS + 1u] = atomicLoad(&tally[2u * GROUPS + 2u]); rows[o + GROUPS + 2u] = atomicLoad(&tally[0]);
-}
-@compute @workgroup_size(64) fn sort(@builtin(global_invocation_id) id: vec3u) {
-  let i = id.x; if (i >= min(atomicLoad(&tally[0]), sow.hold.x)) { return; }
-  let o = i * ${WORDS}u; let to = (sow.start + atomicAdd(&tally[1u + GROUPS + (found[o + 4u] & 63u)], 1u)) * ${WORDS}u;
-  for (var w = 0u; w < ${WORDS}u; w++) { pool[to + w] = found[o + w]; }
-}
-`;
-export const SOW_STEPS = ['fresh', 'plant', 'order', 'sort'];
-
-// Trees shown to one camera, a kind at a time. A run is a stretch of the pool
-// that belongs to one page; a group of 64 takes a quarter of one.
-export const RUN = 256, SHOW_BYTES = 192;
-export const SHOW_PASS = /* wgsl */`
-struct Show {
-  clip: mat4x4f, rowLengths: vec4f,
-  eye: vec4f,                     // w: how far past its foot the tallest tree reaches, over its size
-  origin: vec4f,                  // of the mesh, from the middle of the world; w: where the trees the CPU plants end
-  moved: vec4f,                   // of that since the last picture; w: the instances there is room for
-  stage: vec4f, viewport: vec4f,  // z: whether there is a depth pyramid, w: whether any tree was struck
-  runs: vec4u,                    // the first run, how many; the places that are kept clear
-  thin: vec4f,                    // from where the trees thin out and how fast; from where the last of them go, and where none is left
-}
-struct Box { centre: vec4f, x: vec4f, z: vec4f }
-@group(0) @binding(0) var<uniform> u: Show;
-@group(0) @binding(1) var<storage, read> pool: array<u32>;
-@group(0) @binding(2) var<storage, read> runs: array<vec4u>;      // first tree, how many, whose page
-@group(0) @binding(3) var<storage, read> places: array<vec4f>;    // of the pages, from the mesh's origin; w: the share of all trees a page has, and in 64ths above two how far it has come in
-@group(0) @binding(4) var<storage, read_write> visible: array<mat4x4f>;
-@group(0) @binding(5) var<storage, read_write> prior: array<mat4x4f>;
-@group(0) @binding(6) var<storage, read_write> args: array<atomic<u32>>;
-@group(0) @binding(7) var pyramid: texture_2d<f32>;
-@group(0) @binding(8) var<uniform> strikes: array<vec4u, ${STRIKE_SLOTS / 2}>;
-@group(0) @binding(9) var<storage, read> boxes: array<Box>;
-${LOTS}
-${WOOD_LIGHT_WGSL}
-${behindDepthWGSL}
-fn struckBy(seed: u32) -> u32 {
-  var slot = seed & ${STRIKE_SLOTS - 1}u;
-  for (var k = 0u; k < ${STRIKE_PROBES}u; k++) {
-    let pair = strikes[slot >> 1u]; let entry = select(pair.xy, pair.zw, (slot & 1u) == 1u);
-    if (entry.y == 0u) { return 0u; } if (entry.x == seed) { return entry.y; } slot = (slot + 1u) & ${STRIKE_SLOTS - 1}u;
-  }
-  return 0u;
-}
-fn cleared(root: vec3f, padding: f32) -> bool {
-  for (var k = 0u; k < u.runs.z; k++) {
-    let b = boxes[k]; let d = root - b.centre.xyz;
-    if (dot(d, d) <= b.centre.w * b.centre.w && abs(dot(d, b.x.xyz)) <= b.x.w + padding && abs(dot(d, b.z.xyz)) <= b.z.w + padding) { return true; }
-  }
-  return false;
-}
-@compute @workgroup_size(64) fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) k: u32) {
-  if ((group.x >> 2u) >= u.runs.y) { return; }
-  let run = runs[u.runs.x + (group.x >> 2u)]; let i = (group.x & 3u) * 64u + k; if (i >= run.y) { return; }
-  let o = (run.x + i) * ${WORDS}u; let place = places[run.z]; let root = place.xyz + vec3f(bitcast<f32>(pool[o]), bitcast<f32>(pool[o + 1u]), bitcast<f32>(pool[o + 2u]));
-  let seed = pool[o + 3u]; let rank = randomLane(seed, 9u); let far = distance(root, u.eye.xyz);
-  if (far < u.origin.w * (0.94 + 0.12 * rank)) { return; }
-  // those that are left stand for those that went
-  let come = floor(place.w * 0.5); let gone = 1.0 - smoothstep(u.thin.z, u.thin.w, far); let share = min(pow(u.thin.x / max(far, u.thin.x), u.thin.y), place.w - 2.0 * come); let keep = share * gone * come / 64.0;
-  let presence = saturate((keep * ${f(1 + DISTANT.band)} - rank) / (keep * ${f(DISTANT.band)} + 1e-6)); if (presence <= 0.0) { return; }
-  let wider = clamp(pow(share, -0.4), 1.0, ${f(DISTANT.widest)});
-  let what = pool[o + 4u]; let stage = (what >> 6u) & 3u; let rain = ((what >> 8u) & 1u) == 1u; let crowd = f32(what >> 16u) / 255.0; let variation = randomLane(seed, 3u);
-  let scale = mix(select(0.74, ${f(RAIN_TREES.scale[0])}, rain), select(1.2, ${f(RAIN_TREES.scale[1])}, rain), variation) * (1.0 + ${f(GROVE_GROWTH)} * crowd);
-  let width = scale * select(1.0, select(u.stage.x, u.stage.y, stage == 2u), stage > 0u) * wider;
-  let height = scale * (0.92 + 0.2 * randomLane(seed, 5u)) * select(1.0, select(u.stage.z, u.stage.w, stage == 2u), stage > 0u) * mix(1.0, ${f(DISTANT.tall)}, saturate(wider - 1.0));
-  let c = u.clip * vec4f(root, 1.0); let e = u.rowLengths * (u.eye.w * max(width * ${f(1 + GROVE_SPREAD)}, height) + 0.2);
-  if (any(abs(c.xy) > vec2f(c.w + e.w) + e.xy) || c.z < -e.z || c.z - e.z > c.w + e.w || behind(c, e)) { return; }
-  if (cleared(root, scale)) { return; }
-  let slot = atomicAdd(&args[1], 1u); let room = u32(u.moved.w); if (slot >= room) { atomicMin(&args[1], room); return; }
-  // from here on as plantTransform in vegetation-placement-wgsl.js
-  let up = normalize(u.origin.xyz + root); let pole = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(up.y) > 0.93); let tangent = normalize(cross(pole, up)); let bitangent = cross(tangent, up);
-  let angle = randomLane(seed, 6u) * 6.28318530718; let axis = tangent * cos(angle) + bitangent * sin(angle); let side = cross(axis, up);
-  let struck = select(0u, struckBy(seed), u.viewport.w > 0.5); let kin = f32(stage) + min(randomLane(seed, 11u), 0.99999); let row = 2.0 * f32(struck & 2047u) - 1.0;
-  let m = mat4x4f(vec4f(axis * width, variation), vec4f(up * height, -100.0 - (crowd + 2.0 * round((1.0 - presence) * 31.0))), vec4f(side * width, woodRoof(crowd, 1.0, 1.0)),
-    vec4f(root, select(kin, -4.0 * (row + select(0.0, 1.0, (struck & 2048u) != 0u)) - kin, struck != 0u)));
-  visible[slot] = m; var old = m; old[3] = vec4f(root + u.moved.xyz, m[3].w); prior[slot] = old;
-}
-`;
+export const SHOW_PASS = showPass(DISTANT, /* wgsl */`${TREE_FORM_WGSL}
+fn sizeOf(what: u32, seed: u32, wider: f32) -> Size {
+  let stage = (what >> 6u) & 3u; let crowd = f32(what >> 16u) / 255.0; let form = treeForm(seed, (what & 63u) >> 2u, crowd);
+  let width = form.x * select(1.0, select(u.stage.x, u.stage.y, stage == 2u), stage > 0u) * wider;
+  let height = form.y * select(1.0, select(u.stage.z, u.stage.w, stage == 2u), stage > 0u) * mix(1.0, ${f(DISTANT.tall)}, saturate(wider - 1.0));
+  return Size(width, height, ${f(1 + GROVE_SPREAD)}, form.x, f32(stage), crowd, woodRoof(crowd, 1.0, 1.0));
+}`, true);

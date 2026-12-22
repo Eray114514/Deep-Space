@@ -15,9 +15,6 @@ export const RAIN_TREES = {
     const [first, second] = Object.values(RAIN_SHARE).map((share) => share[where]);
     return [first, first + second];
   }),
-  // A rainforest tree varies less in size than a temperate one: the canopy is
-  // one storey and the emergents another, not every height between.
-  scale: [0.86, 1.14],
   // How far up each the canopy round it stands, as a share of its own height:
   // an emergent's crown is clear of it in the sun, a palm is wholly under it.
   storey: { kapok: 0.6, palm: 2.2 },
