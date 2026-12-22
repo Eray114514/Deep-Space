@@ -1,0 +1,391 @@
+// The ground of worlds without rivers (src/landform/bare.js). From afar its
+// colour, slopes and shadows come from pages worked out to the pixel; within a
+// stone's throw scanned rock, rubble, sand and snow lie on them in the colours
+// of the world. Light, air and shadow maps are those of every other ground.
+import * as THREE from 'three/webgpu';
+import { terrainFieldShader } from '../../../regolith-shader.js';
+import { NEAR_SCANS } from '../../../terrain-scan-manifest.js';
+import { PAGE } from '../../../landform/bare-page.js';
+import { BARE_LAYOUT, BARE_LOOKUP } from '../bare-lookup-wgsl.js';
+import { BarePages } from '../bare-pages.js';
+import { GRID_MORPH } from '../grid-morph.js';
+import { runOnBeforeCompile } from '../patch-uniforms.js';
+import { THREE_LIGHTING_WGSL } from '../three-chunks-wgsl.js';
+import { SURFACE_ATMOSPHERE_WGSL, SURFACE_LAYOUT, SURFACE_LIGHTING_WGSL, surfaceLutUniforms } from './surface-atmosphere-wgsl.js';
+
+const LAYERS = NEAR_SCANS.length, layerOf = (id) => NEAR_SCANS.findIndex((scan) => scan.id === id);
+const LAYOUT = [
+  ['diffuse', 'vec3f'], ['fog', 'f32'], ['uLandingPad', 'vec4f'], ['uLandingRadius', 'f32'], ['uNearReady', 'f32'],
+  ['uTerrainViewToLocal', 'mat3x3f'], ['uTerrainDomains', 'array<vec4f, 14>'],
+  ['uScanFrame', 'mat3x3f'], ['uScanPhase', 'array<vec4f, 4>'], ['uScanTile', 'array<vec4f, 4>'],
+  ['uNearMean', `array<vec3f, ${LAYERS}>`], ['uNearLay', `array<vec4f, ${LAYERS}>`],
+  // ground, rock, first and second material; then dust (0), ice (1), lava (2), desert (3) or beds of rock (4), and the scans that stand for loose ground, rubble and rock
+  ['uBareColour', 'array<vec3f, 4>'], ['uBareMake', 'vec4f'],
+  ...BARE_LAYOUT, ...SURFACE_LAYOUT,
+];
+const TEXTURES = [
+  ['uNearColor', 3, 'array'], ['uNearDetail', 5, 'array'], ['uBareSlope', 7], ['uBareTone', 9, 'array'],
+  ['air_tOpticalDepth', 15], ['air_tMultipleScattering', 17],
+];
+const MACRO = 19, TABLE = 11;
+
+const declarations = 'struct BareUniforms {\n' + LAYOUT.map(([name, type]) => `  ${name}: ${type},`).join('\n') + '\n}\n@group(2) @binding(0) var<uniform> U: BareUniforms;\n'
+  + TEXTURES.map(([name, binding, kind]) => `@group(2) @binding(${binding}) var ${name}: texture_2d${kind === 'array' ? '_array' : ''}<f32>;\n@group(2) @binding(${binding + 1}) var ${name}Sampler: sampler;`).join('\n')
+  + `\n@group(2) @binding(${MACRO}) var uMacroTerrainMap: texture_2d<f32>;\n@group(2) @binding(${TABLE}) var uBareTable: texture_2d<u32>;\n`;
+
+export const bareGroundWGSL = THREE_LIGHTING_WGSL + declarations + BARE_LOOKUP + SURFACE_ATMOSPHERE_WGSL + GRID_MORPH + /* wgsl */`
+fn terrainHash(pIn: vec3f) -> f32 {
+  var p = fract(pIn * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+${terrainFieldShader(true)}
+// The ship stands on the ground as it is drawn, whatever its mesh leaves out.
+fn landingOffset(local: vec3f) -> vec3f {
+  if (U.uLandingPad.w == 0.0) { return vec3f(0.0); }
+  let weight = 1.0 - smoothstep(U.uLandingRadius, 2.0 * U.uLandingRadius, distance(local, U.uLandingPad.xyz));
+  return normalize(U.uLandingPad.xyz) * (U.uLandingPad.w * weight);
+}
+
+struct VOut {
+  @builtin(position) position: vec4f,
+  @location(0) vViewPosition: vec3f,
+  @location(1) vFogDepth: f32,
+  @location(2) vLocalPos: vec3f,
+  @location(3) vDirectionalShadowCoord0: vec4f,
+  @location(4) vLocalNrm: vec3f,
+  @location(5) vExtra: vec4f,
+}
+@vertex fn vs(
+  @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) aLocal: vec3f,
+  @location(3) aMat: vec3f, @location(4) aSurfaceHeight: vec2f, @location(5) aExtra: vec4f,
+  @location(6) aPositionDelta: vec3f, @location(7) aNormalDelta: vec3f, @location(8) aMatDelta: vec3f,
+  @location(9) aExtraDelta: vec4f, @location(10) gridBand: f32,
+) -> VOut {
+  let morph = gridMorphValue(gridBand); var out: VOut;
+  out.vLocalNrm = normalize(normal + aNormalDelta * morph); out.vLocalPos = aLocal + aPositionDelta * morph; out.vExtra = aExtra + aExtraDelta * morph;
+  let transformed = position + aPositionDelta * morph + landingOffset(out.vLocalPos); let view = object.modelViewMatrix * vec4f(transformed, 1.0);
+  out.position = frame.projectionMatrix * view; out.vViewPosition = -view.xyz; out.vFogDepth = -view.z;
+  if (lights.numDirectionalShadows > 0u) {
+    let facing = transformNormalByInverseViewMatrix(normalize(object.normalMatrix * out.vLocalNrm), frame.viewMatrix);
+    out.vDirectionalShadowCoord0 = lights.directionalShadowMatrix[0] * (object.modelMatrix * vec4f(transformed, 1.0) + vec4f(facing * lights.directionalLightShadows[0].shadowNormalBias, 0.0));
+  }
+  return out;
+}
+@vertex fn vs_shadow(@location(0) position: vec3f, @location(2) aLocal: vec3f, @location(6) aPositionDelta: vec3f, @location(10) gridBand: f32) -> @builtin(position) vec4f {
+  let morph = gridMorphValue(gridBand);
+  return frame.projectionMatrix * object.modelViewMatrix * vec4f(position + aPositionDelta * morph + landingOffset(aLocal + aPositionDelta * morph), 1.0);
+}
+
+const LUMA: vec3f = vec3f(0.2126, 0.7152, 0.0722);
+struct Scan { shade: vec3f, height: f32, slope: vec2f, rough: f32, open: f32 }
+
+// A scan without its repeat: each cell of a hexagonal grid takes it from its
+// own place, and the nearest three are blended by what stands proud in them.
+fn scanHash(p: vec2f) -> vec2f {
+  let q = fract(vec3f(p.xyx) * vec3f(0.1031, 0.1030, 0.0973)); let r = q + dot(q, q.yzx + 33.33); return fract((r.xx + r.yz) * r.zy);
+}
+fn scanLaid(layer: i32, uv: vec2f, tile: vec2f, dx: vec2f, dy: vec2f, lit: bool) -> Scan {
+  let skewed = mat2x2f(1.0, 0.0, -0.57735027, 1.15470054) * ((uv + tile) * 1.3); let cell = floor(skewed); let f = fract(skewed); let z = 1.0 - f.x - f.y; let s = step(0.0, -z); let s2 = 2.0 * s - 1.0;
+  var k = vec3f(-z * s2, s - f.y * s2, s - f.x * s2); k = k * k * k; k /= k.x + k.y + k.z;
+  var out = Scan(vec3f(0.0), 0.0, vec2f(0.0), 0.0, 0.0); let mean = max(U.uNearMean[layer], vec3f(0.02));
+  for (var i = 0; i < 3; i++) {
+    let w = k[i]; if (w < 0.02) { continue; }
+    let id = cell + select(select(vec2f(1.0 - s, s), vec2f(s, 1.0 - s), i == 1), vec2f(s, s), i == 0); let at = uv + scanHash(id);
+    let c = textureSampleGrad(uNearColor, uNearColorSampler, at, layer, dx, dy); out.shade += c.rgb / mean * w; out.height += c.a * w;
+    if (lit) { let n = textureSampleGrad(uNearDetail, uNearDetailSampler, at, layer, dx, dy); let t = n.rg * 2.0 - 1.0; out.slope += t / sqrt(max(1.0 - dot(t, t), 0.06)) * w; out.rough += n.b * w; out.open += n.a * w; }
+  }
+  if (!lit) { out.rough = 0.9; out.open = 1.0; }
+  out.slope = vec2f(out.slope.x, -out.slope.y) * U.uNearLay[layer].z; return out;
+}
+
+// Worn pits in cells of 2^k texels, as they lie all over ground nothing renews:
+// how they slope, and in w how deep this point lies in one.
+fn pits(g: BareGround, k: u32, share: f32) -> vec4f {
+  let c = g.whole >> vec2u(k); let f = (vec2f(g.whole - (c << vec2u(k))) + g.rest) / f32(1u << k); let corner = vec2i(floor(f - 0.5)); var out = vec4f(0.0);
+  for (var i = 0; i < 4; i++) {
+    let at = corner + vec2i(i & 1, i >> 1u); let h = bareHash(c + at, g.face * 32 + i32(k)); if (h.x > share) { continue; }
+    let e = f - vec2f(at) - 0.22 - 0.56 * h.yz; let o = e.x * g.du + e.y * g.dv; let r = length(o) / (0.12 + 0.28 * h.w * h.w); if (r >= 1.5) { continue; }
+    let depth = (0.25 + 0.75 * fract(h.x * 97.0)) * (1.0 - smoothstep(0.56, 0.71, max(abs(e.x), abs(e.y))));
+    let slope = 1.2 * r * (1.0 - smoothstep(0.62, 1.12, r)) - 0.3 * smoothstep(0.8, 1.1, r) * (1.0 - smoothstep(1.1, 1.5, r));
+    out += vec4f(o / max(length(o), 1e-4) * slope, max(0.0, 1.0 - r)) * depth;
+  }
+  return out;
+}
+
+// The place in cells of 2^k texels, counted from the page's own grid: nothing
+// repeats, and nothing moves with the eye. The shift is in texels.
+struct Spot { cell: vec2i, at: vec2f }
+fn spot(g: BareGround, k: vec2i, shift: vec2f) -> Spot {
+  let p = g.rest + shift; let n = floor(p); let w = g.whole + vec2i(n); let big = vec2u(max(k, vec2i(0))); let small = vec2u(max(-k, vec2i(0))); let c = w >> big;
+  let s = (vec2f(w - (c << big)) + p - n) / vec2f(vec2i(1) << big) * vec2f(vec2i(1) << small); let m = floor(s); return Spot((c << small) + vec2i(m), s - m);
+}
+// Smooth noise over those cells, 0 to 1, and in yz how it rises from cell to cell.
+fn grain(s: Spot, key: i32) -> vec3f {
+  let f = s.at; let w = f * f * (3.0 - 2.0 * f); let d = 6.0 * f * (1.0 - f);
+  let a = bareHash(s.cell, key).x; let b = bareHash(s.cell + vec2i(1, 0), key).x; let c = bareHash(s.cell + vec2i(0, 1), key).x; let e = bareHash(s.cell + vec2i(1, 1), key).x;
+  return vec3f(mix(mix(a, b, w.x), mix(c, e, w.x), w.y), mix(b - a, e - c, w.y) * d.x, mix(c - a, e - b, w.x) * d.y);
+}
+// Frost splits hard ice into blocks: the way to the nearest seam between two
+// of them, in cells, and how far off it is in widths of that seam.
+fn seam(s: Spot, key: i32, width: f32) -> vec3f {
+  var points: array<vec3f, 9>; var own = vec3f(0.0); var best = 1e9;
+  for (var i = 0; i < 9; i++) {
+    let at = vec2i(i % 3 - 1, i / 3 - 1); let h = bareHash(s.cell + at, key); let p = vec2f(at) + 0.1 + 0.8 * h.xy - s.at; points[i] = vec3f(p, h.z); let d = dot(p, p); if (d < best) { best = d; own = points[i]; }
+  }
+  var out = vec3f(0.0, 0.0, 1e9);
+  for (var i = 0; i < 9; i++) {
+    let b = points[i].xy - own.xy; let l = length(b); if (l < 1e-4) { continue; }
+    let r = dot(points[i].xy + own.xy, b) / (2.0 * l * width * (0.25 + 1.5 * fract((points[i].z + own.z) * 7.7))); if (r < out.z) { out = vec3f(b / l, r); }
+  }
+  return out;
+}
+
+// Lava that welled up in lobes and toes, each over the ones before it. A place
+// on one: where from its middle, its own numbers and how far to its rim, in
+// cells, with a number the two on either side of that share; how it slopes to
+// its neighbours, and how they shut out the sky. The
+// round shoulder and the gap reach that far in from the rim, and are so steep
+// and dark first toward those it lies over and then toward those over it.
+struct Toe { at: vec2f, own: vec4f, edge: f32, pair: f32, slope: vec2f, shut: f32 }
+fn toeAt(s: Spot, key: i32, shoulder: f32, gap: f32, steep: vec2f, dark: vec2f) -> Toe {
+  var points: array<vec3f, 9>; var out = Toe(vec2f(0.0), vec4f(0.0), 1e9, 0.0, vec2f(0.0), 0.0); var best = 1e9;
+  for (var i = 0; i < 9; i++) {
+    let at = vec2i(i % 3 - 1, i / 3 - 1); let h = bareHash(s.cell + at, key); let p = vec2f(at) + 0.08 + 0.84 * h.xy - s.at; points[i] = vec3f(p, h.w); let d = dot(p, p); if (d < best) { best = d; out.at = -p; out.own = h; }
+  }
+  for (var i = 0; i < 9; i++) {
+    let b = points[i].xy + out.at; let l = length(b); if (l < 1e-4) { continue; }
+    let r = dot(points[i].xy - out.at, b) / (2.0 * l); if (r < out.edge) { out.edge = r; out.pair = fract((points[i].z + out.own.w) * 7.7); } let over = out.own.w > points[i].z; let round_ = 1.0 - smoothstep(0.0, shoulder, r);
+    out.slope -= b / l * (select(steep.y, steep.x, over) * round_ * round_); out.shut = max(out.shut, select(dark.y, dark.x, over) * (1.0 - smoothstep(0.0, gap, r)));
+  }
+  return out;
+}
+// Light in a gap gape cells wide to either side, where a pixel spans fine
+// texels: its walls dull red up to a ragged lip, and bright in the depth only
+// where it stands wide open, between rafts of skin.
+fn gapLight(edge: f32, gape: f32, fine: f32, skin: f32) -> f32 {
+  let drawn = max(gape, 0.16 * fine); let x = edge / drawn * (1.7 - 1.4 * skin); let wide = smoothstep(0.008, 0.035, gape) * (0.35 + 0.65 * smoothstep(0.30, 0.55, skin));
+  return (0.10 * skin * (1.0 - smoothstep(0.9, 1.9, x)) + 0.52 * (1.0 - smoothstep(0.45, 1.05, x)) + 1.0 * wide * (1.0 - smoothstep(0.15, 0.9, x))) * pow(gape / drawn, 0.6);
+}
+struct Crust { slope: vec2f, shade: f32, open: f32, crack: f32 }
+// fine is what a pixel spans in texels and texel that in metres; aa how
+// far the crust is broken to clinker, and heat how much of it still glows.
+fn lavaCrust(g: BareGround, key: i32, fine: f32, texel: f32, aa: f32, heat: f32) -> Crust {
+  var out = Crust(vec2f(0.0), 1.0, 1.0, 0.0); let whole = 1.0 - aa; let far = 1.0 - smoothstep(0.9, 3.2, fine); if (far <= 0.0) { return out; }
+  let big = grain(spot(g, vec2i(2), vec2f(0.0)), key + 20); let bend = vec2f(big.x, grain(spot(g, vec2i(2), vec2f(17.3, 5.9)), key + 21).x) - 0.5;
+  let mid = grain(spot(g, vec2i(0), vec2f(0.0)), key + 23); let small = grain(spot(g, vec2i(-2), vec2f(0.0)), key + 24); let crook = vec2f(mid.x, grain(spot(g, vec2i(0), vec2f(3.7, 9.1)), key + 25).x) - 0.5;
+  // lobes a few paces wide, tilted where the melt drained from under them
+  let t = toeAt(spot(g, vec2i(2), bend * 2.4 + crook * 0.6), key + 22, 0.17, 0.07, vec2f(1.0, 0.0), vec2f(0.0, 0.62)); let k = far * mix(1.0, 0.3, aa);
+  out.slope += ((t.own.zw - 0.5) * 0.30 + t.slope) * k; out.shade *= mix(1.0, 0.82 + 0.36 * fract(t.own.x * 13.7), k); out.open *= 1.0 - t.shut * k;
+  // each gap has a width of its own, pinched and gaping along the way, and closed for a stretch here and there
+  var skin = small.x; if (fine < 0.3) { skin = mix(skin, grain(spot(g, vec2i(-4), vec2f(0.0)), key + 27).x, 0.55 * (1.0 - smoothstep(0.12, 0.3, fine))); }
+  let run = 0.2 * big.x + 0.45 * mid.x + 0.35 * small.x; let pinch = smoothstep(0.30, 0.74, run); let ajar = 0.0016 + 0.05 * heat * pinch * pinch;
+  out.crack = gapLight(t.edge, ajar * (0.2 + 1.2 * t.pair * t.pair), fine, skin) * smoothstep(0.32, 0.44, run + 0.24 * (t.pair - 0.5) + 0.10 * heat) * far;
+  let close_ = (1.0 - smoothstep(0.10, 0.42, fine)) * whole; if (close_ <= 0.0) { return out; }
+  // some of them budded into toes at the front
+  let budding = smoothstep(0.50, 0.58, fract(t.own.y * 7.7) + 0.35 * crook.x);
+  if (budding > 0.01) {
+    let u = toeAt(spot(g, vec2i(0), crook * 0.45 + (vec2f(small.x, small.y * 0.5) - 0.5) * 0.09), key + 26, 0.30, 0.09, vec2f(1.15, 0.35), vec2f(0.25, 0.75)); let q = budding * close_;
+    out.slope += u.slope * q; out.shade *= mix(1.0, 0.80 + 0.40 * u.own.z, q); out.open *= 1.0 - u.shut * q;
+    out.crack = max(out.crack, gapLight(u.edge, 1.4 * ajar * (0.15 + 1.2 * u.pair * u.pair), 4.0 * fine, skin) * smoothstep(0.38, 0.50, run + 0.3 * (u.pair - 0.5)) * q * smoothstep(0.25, 0.7, heat));
+  }
+  // on others the skin was pushed up into folds, tight at the front and none behind,
+  // some 10 cm from crest to crest, no two alike; gone where three pixels span one
+  let cell = 4.0 * texel; let turn = 6.2831853 * (big.x * 1.4 + 0.22 * (t.own.z - 0.5)); let ran = vec2f(cos(turn), sin(turn)); let ahead = dot(t.at, ran);
+  let from_ = t.at + ran * (0.26 + 0.5 * t.own.x) + crook * 0.10; let r = max(length(from_), 1e-3); let out_ = from_ / r; let fold = (0.075 + 0.055 * t.own.w) / cell;
+  let ropes = (1.0 - budding) * smoothstep(-0.06, 0.16, ahead + 0.5 * crook.y - 0.05) * smoothstep(0.34, 0.60, fract(t.own.x * 5.3) + 0.5 * mid.x - 0.1) * whole * (1.0 - smoothstep(0.12, 0.32, 1.6 * fine * texel / (fold * cell) * (1.0 + 0.5 * max(ahead, 0.0) + 0.5 * r)));
+  if (ropes > 0.01) {
+    let even = r / fold * (1.0 + 0.5 * ahead) + 2.6 * mid.x + 0.9 * small.x; let p = even + 0.34 * sin(1.7 * even + 6.3 * t.own.y) + 0.30 * sin(0.61 * even + 17.0 * t.own.w); let row = floor(p); let f = fract(p) - 0.5; let deep = 4.0 * f * f;
+    let tall = fract(sin(row * 12.9 + t.own.y * 41.0) * 437.5); let keep = ropes * smoothstep(0.12, 0.5, tall + 0.8 * small.x - 0.1) * (0.35 + 0.75 * fract(tall * 7.3));
+    out.slope -= (out_ + small.yz * 0.22) * (2.0 * f * (1.0 - 0.35 * deep) * keep); out.shade *= 1.0 + (0.22 - 0.62 * deep * deep) * keep; out.open *= 1.0 - 0.5 * deep * deep * keep;
+  }
+  // and a skin as thin as that never lies flat
+  out.slope += (mid.yz * 0.10 + small.yz * 0.07) * close_; return out;
+}
+
+// Wind lays sand in ripples, long to windward and short to lee, one behind
+// another the whole country over: turns counts them along the axes of the page
+// and must be a whole number in 1024 texels. In xy the slope, in z the crest.
+fn ripples(g: BareGround, turns: vec2f, steep: f32, wander: f32) -> vec3f {
+  let f = round(turns * 1024.0) / 1024.0; let t = fract(fract(dot(vec2f(g.whole & vec2i(1023)), f)) + dot(g.rest, f) + wander);
+  let rise = mix(1.0, -2.1, smoothstep(0.60, 0.74, t)) * (1.0 - smoothstep(0.95, 1.0, t) * 0.6); return vec3f(normalize(turns) * (rise * steep), smoothstep(0.35, 0.66, t) * (1.0 - smoothstep(0.66, 0.86, t)));
+}
+
+@diagnostic(off, derivative_uniformity)
+@fragment fn fs(in: VOut, @builtin(front_facing) frontFacing: bool) -> @location(0) vec4f {
+  vViewPosition = in.vViewPosition; vLocalPos = in.vLocalPos;
+  if (U.uSurfaceDepthOnly > 0.5) { return vec4f(0.0); }
+  if (lights.cascadeCount > 0u && lights.cascadeDebug > 0u) { return vec4f(cascadeDebugColor(in.vDirectionalShadowCoord0), 1.0); }
+  initializeSurfaceCloudLighting(vLocalPos);
+  let viewDist = length(vViewPosition); let offset = U.uTerrainViewToLocal * -vViewPosition; let px = dpdx(offset); let py = dpdy(offset); let footprint = max(length(px), length(py));
+  let up = normalize(vLocalPos); let ground = bareGround(offset, vLocalPos, px, py);
+  let meshN = normalize(in.vLocalNrm); var slope = mix(up - meshN / max(dot(meshN, up), 0.2), ground.slope, ground.weight);
+  let tone = mix(vec4f(in.vExtra.z * 2.0, in.vExtra.w, in.vExtra.x, in.vExtra.y), ground.tone, ground.weight); let steep = length(slope); let ice = select(0.0, 1.0, U.uBareMake.x == 1.0); let hot = select(0.0, tone.w, U.uBareMake.x == 2.0);
+
+  // ---- what lies here
+  var rock = saturate(tone.y + smoothstep(0.62, 0.95, steep) * 0.7 * (1.0 - ice)); let light = tone.x;
+  var base = mix(mix(U.uBareColour[0], U.uBareColour[2], tone.z), U.uBareColour[3], tone.w - hot) * light; var roughness = mix(select(0.92, 0.7, U.uBareMake.x == 2.0), mix(0.72, 0.42, tone.w), ice);
+  var open = 1.0;
+
+  // ---- close by: pits too small for a page, and the scans
+  let near = (1.0 - smoothstep(70.0, 240.0, viewDist)) * U.uNearReady; let phase = offset * U.uTerrainDomains[13].w + U.uTerrainDomains[13].xyz; var loose = vec3f(0.0); var hard = 0.0;
+  let texel = 1.5707963 * U.uBarePage.y / (${PAGE}.0 * f32(1u << u32(U.uBarePage.x - 1.0))); let seenAs = sqrt(length(px) * length(py)) / texel; let key = ground.face * 64;
+  if (ice > 0.5 && ground.weight > 0.0 && seenAs < 24.0) {
+    // frost drifts over hard blue ice, which the cold has split
+    let here = ground.weight * (1.0 - smoothstep(8.0, 24.0, seenAs)); let mid = 1.0 - smoothstep(2.0, 6.0, seenAs); let fine = 1.0 - smoothstep(0.5, 1.6, seenAs);
+    let a = grain(spot(ground, vec2i(6), vec2f(0.0)), key + 1) - vec3f(0.5, 0.0, 0.0); let b = (grain(spot(ground, vec2i(4), a.yz * 9.0), key + 2) - vec3f(0.5, 0.0, 0.0)) * mid; let c = (grain(spot(ground, vec2i(3, 1), b.yz * 3.0), key + 3) - vec3f(0.5, 0.0, 0.0)) * fine;
+    let d = (grain(spot(ground, vec2i(1, -1), c.yz * 2.0), key + 12) - vec3f(0.5, 0.0, 0.0)) * fine;
+    let bar = 0.05 + 0.35 * tone.z - 0.28 * tone.w - 0.3 * smoothstep(0.1, 0.7, steep) + 0.5 * rock; let t = saturate((0.5 * a.x + 0.34 * b.x + 0.2 * c.x + 0.1 * d.x - bar) / 0.05); hard = t * t * (3.0 - 2.0 * t) * here;
+    let lean = 0.5 * a.yz / 64.0 + 0.34 * b.yz / 16.0 + 0.2 * c.yz / vec2f(8.0, 2.0) + 0.1 * d.yz / vec2f(2.0, 0.5); loose -= (ground.du * lean.x + ground.dv * lean.y) * (6.0 * t * (1.0 - t) / 0.05 * 0.11 / texel * here);
+    // no seam runs ruler-straight
+    let wander = (vec2f(grain(spot(ground, vec2i(1), vec2f(0.0)), key + 4).x, grain(spot(ground, vec2i(1), vec2f(0.0)), key + 7).x) - 0.5) * (0.9 * fine); var open_ = 0.0; var vein = 0.0;
+    for (var i = 0; i < 2; i++) {
+      let k = 5 - 2 * i; let show = here * select(fine, mid, i == 0); if (show < 0.02) { continue; }
+      let s = seam(spot(ground, vec2i(k), b.yz * 2.0 + wander), key + 8 + i, select(0.02, 0.026, i == 0)); let r = s.z;
+      let fall = 0.25 * smoothstep(0.9, 1.5, r) * (1.0 - smoothstep(1.5, 3.2, r)) - 1.2 * smoothstep(0.3, 0.6, r) * (1.0 - smoothstep(0.7, 1.1, r));
+      let held = show * mix(0.25, 1.0, hard) * smoothstep(-0.2, 0.14, a.x + 0.3 * b.x); loose += (ground.du * s.x + ground.dv * s.y) * fall * held; open_ = max(open_, (1.0 - smoothstep(0.5, 1.0, r)) * held);
+    }
+    var cloudy = 1.0; let close_ = 1.0 - smoothstep(0.03, 0.16, seenAs);
+    if (hard > 0.02 && fine > 0.02) {
+      // healed cracks show white in it, and it is milky in places
+      let s = seam(spot(ground, vec2i(2), wander * 1.3), key + 10, 0.0045); vein = (1.0 - smoothstep(0.5, 1.5, s.z)) * 0.34;
+      if (close_ > 0.02) { let u = seam(spot(ground, vec2i(-1), wander * 0.5), key + 11, 0.012); vein = max(vein, (1.0 - smoothstep(0.3, 1.6, u.z)) * 0.16 * close_); }
+      vein *= hard * fine; cloudy = mix(1.0, 0.8 + 0.45 * grain(spot(ground, vec2i(-1, 0), b.yz * 3.0), key + 13).x, fine);
+    }
+    let clean = U.uBareColour[3] * light * cloudy; base = mix(mix(base, vec3f(0.60, 0.62, 0.64) * light, 0.3 * here * (1.0 - rock) * (1.0 - 0.8 * tone.z)), clean * 0.62, 0.72 * hard * (1.0 - rock));
+    base = mix(mix(base, vec3f(0.7), vein), clean * vec3f(0.22, 0.31, 0.38), open_ * 0.75); roughness = mix(roughness, 0.24, hard * (1.0 - open_)); open -= 0.5 * open_;
+  }
+  // ---- lava: ropy where it ran freely, clinker where it was torn, and light in its cracks
+  var glow = hot; var skin = 0.0; let flowed = select(0.0, 1.0, U.uBareMake.x == 2.0);
+  if (flowed > 0.5) {
+    let aa = smoothstep(0.24, 0.46, tone.y); rock = saturate(smoothstep(0.62, 0.95, steep) * 0.7);
+    base *= mix(vec3f(1.0), mix(vec3f(1.05, 1.06, 1.10), vec3f(0.66, 0.60, 0.57), aa), 1.0 - smoothstep(2000.0, 9000.0, viewDist));
+    if (ground.weight > 0.0 && seenAs < 4.0) {
+      let crust = lavaCrust(ground, key, seenAs, texel, aa, hot); let here = ground.weight * (1.0 - rock); skin = here * (1.0 - aa) * (1.0 - smoothstep(0.22, 0.8, seenAs));
+      loose += (ground.du * crust.slope.x + ground.dv * crust.slope.y) * here; base *= mix(1.0, crust.shade, here); open *= mix(1.0, crust.open, here);
+      // what the page knows as a warm patch is a cold crust with its light in the cracks
+      glow = mix(1.1 * smoothstep(0.04, 0.5, hot), max(crust.crack * smoothstep(0.02, 0.35, hot) * (0.55 + 0.45 * hot), 0.42 * smoothstep(0.6, 1.0, hot) * crust.shade), here * (1.0 - smoothstep(0.8, 2.6, seenAs)));
+    }
+    roughness = mix(roughness, 0.5, skin);
+  }
+  // ---- desert: ripples on the sand, and stones where there is none
+  var sand = 0.0; var stones = 0.0;
+  if (U.uBareMake.x == 3.0) {
+    sand = saturate(tone.z * 1.15) * (1.0 - rock); let metres = max(footprint, 1e-4);
+    if (ground.weight > 0.0 && seenAs < 8.0) {
+      let wide = grain(spot(ground, vec2i(5), vec2f(0.0)), key + 30); let mid = grain(spot(ground, vec2i(2), vec2f(0.0)), key + 31); let small = grain(spot(ground, vec2i(-1), vec2f(0.0)), key + 32);
+      stones = (1.0 - sand) * smoothstep(0.30, 0.62, 0.6 * wide.x + 0.4 * mid.x + 0.12); let lies = sand * ground.weight * (1.0 - smoothstep(0.34, 0.58, steep));
+      let great = (1.0 - smoothstep(0.16, 0.5, metres)) * smoothstep(0.46, 0.60, wide.x) * lies; let fine = (1.0 - smoothstep(0.022, 0.06, metres)) * lies * smoothstep(0.22, 0.42, 0.5 * wide.x + 0.5 * mid.x);
+      if (great > 0.01) { let r = ripples(ground, vec2f(0.83, 0.55) * (texel / 1.15), 0.10, 2.2 * mid.x + 0.4 * small.x); loose += (ground.du * r.x + ground.dv * r.y) * great; base *= 1.0 - 0.10 * r.z * great; }
+      if (fine > 0.01) { let r = ripples(ground, vec2f(0.83, 0.55) * (texel / 0.125), 0.13, 7.0 * mid.x + 1.1 * small.x); loose += (ground.du * r.x + ground.dv * r.y) * fine; base *= 1.0 + 0.07 * (r.z - 0.4) * fine; }
+    }
+  }
+  if (U.uBareMake.x == 0.0 && ground.weight > 0.0 && rock < 0.9) {
+    let old = (1.0 - rock) * ground.weight;
+    for (var k = 0u; k < 7u; k += 2u) {
+      let cell = texel * f32(1u << k); let seen = 1.0 - smoothstep(0.1, 0.3, footprint / cell); if (seen <= 0.0) { continue; }
+      // the small ones are the most worn, and lie thicker in one place than in the next
+      let p = pits(ground, k, 0.62); let kept = 0.35 + 1.1 * smoothstep(0.3, 0.7, grain(spot(ground, vec2i(i32(k) + 3), vec2f(0.0)), key + 40 + i32(k)).x);
+      loose += p.xyz * (seen * old * kept * select(0.17, 0.13, k == 0u)); open -= p.w * seen * old * kept * 0.1;
+    }
+    // stones lie about where something struck not long ago
+    if (viewDist < 240.0) { stones = 0.55 * old * smoothstep(0.56, 0.74, 0.65 * grain(spot(ground, vec2i(4), vec2f(0.0)), key + 48).x + 0.35 * grain(spot(ground, vec2i(1), vec2f(0.0)), key + 49).x); }
+  }
+  if (viewDist < 900.0) {
+    let patchy = grain(spot(ground, vec2i(2), vec2f(0.0)), key + 5).x * 0.6 + grain(spot(ground, vec2i(0), vec2f(0.0)), key + 6).x * 0.4;
+    rock = saturate(rock + (patchy - 0.62) * 0.9 * smoothstep(0.08, 0.35, steep + rock));
+  }
+  if (near > 0.001) {
+    let chart = offset * U.uScanFrame; let cx = px * U.uScanFrame; let cy = py * U.uScanFrame; let scale = U.uScanPhase[0].w; let wideScale = U.uScanPhase[1].w; let wideK = smoothstep(7.0, 34.0, viewDist);
+    let q = chart * scale + U.uScanPhase[0].xyz; let w = chart * wideScale + U.uScanPhase[1].xyz; let lit = viewDist < 90.0;
+    let axes = abs(meshN * U.uScanFrame); let side = smoothstep(0.55, 1.1, steep); let flank = axes.x > axes.y;
+    let rubble = saturate(max(smoothstep(0.12, 0.5, tone.y + 0.5 * steep) * 1.2 * (1.0 - sand), stones) - rock); let share = vec3f(max(0.0, 1.0 - rock - rubble), rubble, rock); let layers = vec3i(U.uBareMake.yzw);
+    var shade = vec3f(0.0); var tilt = vec2f(0.0); var total = 0.0; var rough = 0.0; var hollow = 0.0; var stand = 0.0;
+    for (var i = 0; i < 3; i++) {
+      if (share[i] < 0.02) { continue; }
+      var one: Scan; let layer = layers[i]; let turned = i == 2 && side > 0.5;
+      let uv = select(q.xy, select(q.xz, q.yz, flank), turned); let gx = select(cx.xy, select(cx.xz, cx.yz, flank), turned) * scale; let gy = select(cy.xy, select(cy.xz, cy.yz, flank), turned) * scale;
+      one = scanLaid(layer, uv, select(U.uScanTile[0].xy, select(U.uScanTile[0].xz, U.uScanTile[0].yz, flank), turned), gx, gy, lit);
+      if (wideK > 0.02) {
+        let wuv = select(w.yx, select(w.xz, w.yz, flank), turned); let wx = select(cx.yx, select(cx.xz, cx.yz, flank), turned) * wideScale; let wy = select(cy.yx, select(cy.xz, cy.yz, flank), turned) * wideScale;
+        let far = scanLaid(layer, wuv, select(U.uScanTile[1].yx, select(U.uScanTile[1].xz, U.uScanTile[1].yz, flank), turned), wx, wy, false);
+        one.shade = mix(one.shade, far.shade, wideK); one.height = mix(one.height, far.height, wideK); one.slope *= 1.0 - wideK;
+      }
+      let k = share[i] * (0.4 + one.height) * (0.4 + one.height); total += k; shade += one.shade * k; tilt += one.slope * k * select(1.0, 0.0, turned); rough += one.rough * k; hollow += one.open * k; stand += one.height * k;
+    }
+    shade /= max(total, 1e-4); tilt /= max(total, 1e-4); rough /= max(total, 1e-4); hollow /= max(total, 1e-4); stand /= max(total, 1e-4);
+    // dust has one colour whatever it lies on: take the scan's shade and little of its hue
+    let grey = vec3f(dot(shade, LUMA)); let taken = clamp(mix(grey, shade, 0.25), vec3f(0.3), vec3f(2.2)); let hand = (1.0 - smoothstep(12.0, 45.0, viewDist)) * (1.0 - 0.6 * hard);
+    base *= mix(vec3f(1.0), taken * mix(1.0, mix(0.72, 1.1, smoothstep(0.15, 0.75, stand)) * mix(1.0, hollow, 0.6), hand), near * mix(0.75, 1.0, rock) * (1.0 - 0.4 * skin)); roughness = mix(roughness, clamp(rough + 0.12, 0.3, 1.0), near * 0.6 * (1.0 - hard) * (1.0 - 0.7 * skin));
+    tilt *= min(1.0, 2.4 / max(length(tilt), 1e-4)); let depth = mix(0.62 + 0.3 * max(ice, flowed), 1.0, rock) * near * (1.0 - 0.75 * hard) * (1.0 - 0.5 * skin);
+    loose -= (U.uScanFrame[0] * tilt.x + U.uScanFrame[1] * tilt.y) * depth;
+  }
+  base = mix(base, U.uBareColour[1] * mix(light, 1.0, 0.6) * mix(1.0, dot(base, LUMA) / max(dot(U.uBareColour[0], LUMA) * light, 0.01), near * 0.8), rock);
+  slope += loose; let localN = normalize(up - slope);
+
+  // ---- light
+  var diffuseColor = vec4f(base * U.diffuse, 1.0); var reflectedLight = ReflectedLight(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0)); var totalEmissiveRadiance = vec3f(0.0); var cold = 1.0;
+  if (hot > 0.0) {
+    // yellow where it is freshest, cherry red as the crust closes over it. The film
+    // turns bright red to pink: so no brighter than it can hold, no blue at all, and
+    // none of the daylight that falls on it
+    // and it shines through the hollows of the crust before its bumps
+    let rind = clamp(dot(base, LUMA) / max(dot(U.uBareColour[0], LUMA) * light, 0.004), 0.4, 1.7);
+    let heat = min(1.1, glow * mix(0.6 + 0.8 * terrainField(phase * 640.0), 1.0, smoothstep(40.0, 400.0, viewDist)) * mix(1.0, 1.7 - 0.7 * rind, near * (1.0 - smoothstep(0.4, 0.9, glow)))); let h3 = heat * heat * heat;
+    totalEmissiveRadiance = vec3f(1.0, 0.045 + 0.20 * heat * heat, 0.0) * (0.30 * heat + 0.40 * h3); cold = 1.0 - smoothstep(mix(0.10, 0.02, near), mix(0.55, 0.24, near), glow);
+  }
+  initializeSurfaceMedium(vLocalPos);
+  // a page holds high horizons more coarsely than low ones: under a high sun
+  // their steps would comb the edge of every shadow, so it widens with them
+  let soft = 0.011 * (0.8 + 1.7 * sqrt(clamp(vec2f(dot(up, gStarDir0), dot(up, gStarDir1)), vec2f(0.0), vec2f(1.0))));
+  if (ground.weight > 0.0) {
+    if (U.uOwnSun > 0.5) {
+      gStarTrans0 *= mix(1.0, bareSun(ground, up, gStarDir0, soft.x), ground.weight);
+      if (U.uLocalStarCount > 1) { gStarTrans1 *= mix(1.0, bareSun(ground, up, gStarDir1, soft.y), ground.weight); }
+    } else { gSunContact = mix(1.0, bareSun(ground, up, gStarDir0, soft.x), ground.weight); }
+  }
+  let normal = normalize(localN * U.uTerrainViewToLocal);
+  var material: PhysicalMaterial; material.diffuseColor = diffuseColor.rgb; material.diffuseContribution = diffuseColor.rgb; material.metalness = 0.0;
+  let dn = max(abs(dpdx(normal)), abs(dpdy(normal))); material.roughness = min(max(roughness, 0.2) + max(max(dn.x, dn.y), dn.z), 1.0);
+  material.specularColor = vec3f(0.04); material.specularColorBlended = vec3f(0.04); material.specularF90 = 1.0;
+${SURFACE_LIGHTING_WGSL}
+  // Shut-in ground sees less of the sky, and in its place the sunlit slopes across from it.
+  let sky = mix(1.0, ground.sky, ground.weight) * open; let day = smoothstep(-0.02, 0.25, dot(up, gStarDir0));
+  let across = diffuseColor.rgb * diffuseColor.rgb * U.uOwnStar0 * (0.3183 * gStarVis0 * day * (0.03 + 0.7 * (1.0 - sky)) * max(dot(up, gStarDir0), 0.1));
+  var color = (reflectedLight.indirectDiffuse * sky + reflectedLight.directDiffuse + reflectedLight.indirectSpecular * sky + reflectedLight.directSpecular + across) * cold + totalEmissiveRadiance;
+  if (U.fog > 0.5) { color = applyFog(color, in.vFogDepth); }
+  return vec4f(color, 1.0);
+}
+`;
+
+const CULL = { [THREE.FrontSide]: 'back', [THREE.BackSide]: 'front', [THREE.DoubleSide]: 'none' };
+const DUST = ['coast_sand_03', 'rocks_ground_02', 'rock_face_03'], MAKES = { ice: [1, ['snow_02', 'alpine_rock', 'rock_face_03']], lava: [2, ['alpine_rock', 'rocks_ground_02', 'rock_face_03']], desert: [3, DUST], strata: [4, DUST] };
+
+/** Draw planet.terrainMaterial of a world with a `bare` landform. Uniforms are those of its own patch, as in terrain-wgsl.js. */
+export function portBareGround(material, planet) {
+  const pages = new BarePages(planet), landingPad = new THREE.Vector4(0, 0, 0, 0), landingRadius = { value: 0 }, { look, spec } = planet.bare;
+  const colours = ['ground', 'rock', 'first', 'second'].map((name) => { const c = new THREE.Color(look[name]); return new THREE.Vector3(c.r, c.g, c.b); });
+  const [kind, scans] = MAKES[spec.form] ?? [0, DUST], make = new THREE.Vector4(kind, ...scans.map(layerOf));
+  const desc = {
+    ground: pages, landingPad, landingRadius, terrainCaster: true, gridShadowViewOnly: true, cascadeInvariant: true,
+    code: bareGroundWGSL, layout: LAYOUT, bindingScope: 'pass', uniforms: {},
+    attributes: [['position'], ['normal'], ['aLocal'], ['aMat'], ['aSurfaceHeight'], ['aExtra'], ['aPositionDelta'], ['aNormalDelta'], ['aMatDelta'], ['aExtraDelta'], ['aLodMorph']],
+    textures: [
+      ...TEXTURES.map(([uniform, binding, kind = '2d']) => ({ binding, uniform, kind, sampler: { binding: binding + 1 } })),
+      { binding: MACRO, uniform: 'uMacroTerrainMap', kind: '2d' }, { binding: TABLE, uniform: 'uBareTable', kind: '2d', sampleType: 'uint' },
+    ],
+    firstDrawRequired: true, chunkBundles: true, phase: 'opaque', state: { cullMode: CULL[material.side] ?? 'back' }, shadowVertex: 'vs_shadow', shadowLocations: [0, 2, 6, 10],
+    onCompile(mat, renderer) {
+      const shader = runOnBeforeCompile(mat, renderer); pages.attach(renderer.backend.device);
+      desc.uniforms = {
+        ...shader.uniforms, ...surfaceLutUniforms(shader.uniforms),
+        uLandingPad: { value: landingPad }, uLandingRadius: landingRadius, uBareColour: { value: colours }, uBareMake: { value: make },
+        uBarePage: { value: pages.params }, uBareEye: { value: pages.eye }, uBareEyeCell: { value: pages.eyeCell },
+        uBareSlope: { get value() { return pages.atlas.slope; } }, uBareTone: { get value() { return pages.atlas.tone; } }, uBareTable: { get value() { return pages.tableMap; } },
+        diffuse: { get value() { return mat.color; } }, fog: { get value() { return mat.fog ? 1 : 0; } },
+      };
+    },
+    version: 1,
+  };
+  material.userData.wgslWorld = desc; return material;
+}

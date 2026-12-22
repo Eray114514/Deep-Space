@@ -84,7 +84,11 @@ void surface(vec3 d, out vec3 albedo, out float relief, out float water, out vec
     albedo = mix(vec3(0.029,0.021,0.025),lava ? vec3(0.25,0.14,0.09) : vec3(0.35,0.14,0.48),light);
     emission = (lava ? vec3(2.4,0.31,0.019) : vec3(0.5,0.13,0.75)) * vents;
   } else if (uKind == 6.0) {
-    albedo = mix(vec3(0.05,0.08,0.027),vec3(0.54,0.5,0.12),light);
+    // Pale clay, basalt and rust, and salt where water has dried up.
+    albedo = mix(vec3(0.15,0.11,0.09), vec3(0.36,0.28,0.20), light);
+    vec3 iron = mix(vec3(0.046,0.042,0.041), vec3(0.29,0.13,0.05), light);
+    albedo = mix(albedo, iron, smoothstep(-0.04, 0.24, land.z + 0.45*folds.y));
+    albedo = mix(albedo, vec3(0.60,0.57,0.50), 0.85*smoothstep(0.16, 0.40, 0.35*land.y - level + 0.2*grit));
   } else {
     vec3 basalt = mix(vec3(0.038,0.043,0.047), vec3(0.21,0.114,0.072),fract(uSeed));
     albedo = mix(basalt,vec3(0.55,0.48,0.41),light*light);
@@ -99,7 +103,7 @@ void surface(vec3 d, out vec3 albedo, out float relief, out float water, out vec
     float mass = wind.x + eddies.x*0.54 + cirrus*0.33;
     float cloud = smoothstep(-0.12,0.42,mass + (uKind == 6.0 ? 0.26 : 0.0));
     cloud *= uKind == 3.0 ? 0.21 : 0.91;
-    vec3 vapor = uKind == 6.0 ? vec3(0.77,0.72,0.39) : vec3(0.76,0.81,0.88);
+    vec3 vapor = uKind == 6.0 ? vec3(0.80,0.76,0.63) : vec3(0.76,0.81,0.88);
     albedo = mix(albedo * (1.0 - 0.19*smoothstep(-0.14,0.06,mass)), vapor*(0.89+0.29*cirrus), cloud);
     water *= 1.0 - cloud;
     relief += cloud * 0.042;
