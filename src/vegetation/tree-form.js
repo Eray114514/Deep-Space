@@ -23,7 +23,8 @@ const FORM_OF = {
   acacia: [0.62, 1.40, 1.2, 0.60, 0.16, 0.08, 0.4], holm: [0.62, 1.40, 1.2, 0.60, 0.16, 0.08, 0.4], stonepine: [0.70, 1.34, 1.1, 0.70, 0.14, 0.07, 0.5],
   snag: [0.60, 1.40, 1.3, 1.00, 0.10, 0.16, 0.6],
   kapok: EMERGENT, hopea: EMERGENT, fig: CANOPY, tier: CANOPY, lobed: CANOPY,
-  palm: SLENDER, treefern: [0.70, 1.30, 1.0, 0.90, 0.12, 0.12, 0.6], bamboo: [0.72, 1.30, 1.0, 0.70, 0.14, 0.08, 0.6],
+  // (a palm is anywhere between the fern under the canopy and the canopy)
+  palm: [0.50, 1.16, 1.0, 1.00, 0.10, 0.08, 0.5], treefern: [0.70, 1.30, 1.0, 0.90, 0.12, 0.12, 0.6], bamboo: [0.72, 1.30, 1.0, 0.70, 0.14, 0.08, 0.6],
 };
 const FORMS = KINDS.map((name) => FORM_OF[name] ?? BROAD);
 

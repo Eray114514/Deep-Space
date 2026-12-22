@@ -11,7 +11,7 @@
 //
 // Within a stand no two trees are the same green (treeTone): one is darker
 // than the next, one yellower. A few have turned, or stand dead.
-const SHADE = 0.42, WARMTH = [0.34, 0.08, -0.36], TURNED = [1.62, 0.84, 0.70], DEAD = [1.38, 0.84, 1.25], FEW = 0.01;
+const SHADE = 0.42, WARMTH = [0.34, 0.08, -0.36], TURNED = [1.62, 0.84, 0.70], DEAD = [1.38, 0.84, 1.25], FEW = 0.016;
 // Its waves run three ways at each size, and each size is bent by the one above
 // it, or the stands line up in rows. [metres, share, directions]
 const WAVES = [

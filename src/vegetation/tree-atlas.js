@@ -6,8 +6,8 @@
 //   u 0–1/16               a strip of plain bark for the shrub's stems, tiling along v
 //   u 1/8–1/2, 3×11 cells  whole boughs, two to a kind of leaf, for the cards of
 //                          the distant levels
-//   under them             6×4 small cells: 0–11 hold two side views of a tree
-//                          each, 12–23 the view from overhead
+//   under them             6×8 small cells: 0–23 hold two side views of a tree
+//                          each, 24–47 the view from overhead
 //   u 1/2–1, 4×16 cells    sprigs, a row of four to a kind of leaf; alpha-tested
 //
 // Leaves are near-white patterns of brightness. Vertex colours carry the
@@ -35,7 +35,7 @@ export const STAND_IN_LEVEL = Math.log2(LEAF_BLOCK);   // the level whose texels
 
 export const LEAF_SLOTS = ATLAS_TALL / CELL;   // kinds of leaf an atlas holds
 export const SLOT_SHRUB = LEAF_SLOTS - 1;
-export const IMPOSTORS = 12;          // whole-tree silhouettes in the atlas
+export const IMPOSTORS = 24;          // whole-tree silhouettes in the atlas
 
 // metres of stem the shrub's strip covers around and along
 export const BARK_TILE_AROUND = 0.5;

@@ -1,5 +1,6 @@
-// Grows a plant from a habit (./species.js). Broad crowns are ./crown-grower.js;
-// here are the plants built in orders of side shoots. ./tree-mesh.js meshes both.
+// Grows a plant from a habit (./species.js). Broad crowns are ./crown-grower.js,
+// crowns in storeys ./tier-grower.js, a clump of canes ./cane-grower.js; here are
+// the plants built in orders of side shoots. ./tree-mesh.js meshes both.
 //
 // The habit model follows the beech of akella's codevember 2026 #24
 // (https://akella.github.io/codevember-2026/24/notes.html):
@@ -24,8 +25,10 @@
 import { fbm3, smoothstep } from './noise.js';
 import { crownProfile } from './species.js';
 import { makeRng } from '../../rng.js';
+import { growCanes } from './cane-grower.js';
 import { growCrown } from './crown-grower.js';
 import { Stem, pipeRadii, taperBole } from './stem.js';
+import { growTiers } from './tier-grower.js';
 import { layoutBoughs, layoutCards } from './tree-mesh.js';
 import { GOLDEN_ANGLE, UP, add, cross, madd, norm, perpendicular, rotate, scale, sub } from './vec3.js';
 
@@ -87,10 +90,12 @@ function trainLeader(points, habit, form) {
 }
 
 // Grow the skeleton. `sink` starts the trunk below ground so it stays seated
-// on slopes; `density` multiplies how closely side shoots are set.
+// on slopes; `density` multiplies how closely side shoots are set; `variant`
+// numbers the individuals of a kind that a world grows (./fate.js).
 // Returns { stems, cards } and what each way of growing adds to them.
-export function growPlant(habit, rng, { sink = 0.45, density = 1, seed = 0 } = {}) {
-  if (habit.crown) return growCrown(habit, rng, { sink, seed });
+const CROWNS = { tiers: growTiers, canes: growCanes };
+export function growPlant(habit, rng, { sink = 0.45, density = 1, seed = 0, variant } = {}) {
+  if (habit.crown) return (CROWNS[habit.crown.form] ?? growCrown)(habit, rng, { sink, seed, variant });
   const range = (a, b) => a + (b - a) * rng();
   const signed = () => rng() * 2 - 1;
   const H = habit.height, R = habit.width / 2;

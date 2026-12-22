@@ -45,13 +45,13 @@ export const SNAG = 'snag', SNAGS = 0.013;
 // lives under it and in its gaps. `share` is of its trees, inside a wood and
 // outside one; the kinds of a storey with how common they are.
 export const STOREYS = [
-  { share: [0.055, 0], kinds: { kapok: 1, hopea: 1 } },
-  { share: [0.785, 0.4], kinds: { fig: 1.5, tier: 0.8, lobed: 1 } },
+  { share: [0.032, 0], kinds: { kapok: 1, hopea: 1 } },
+  { share: [0.808, 0.4], kinds: { fig: 1.5, tier: 0.8, lobed: 1 } },
   { share: [0.16, 0.6], kinds: { palm: 1, treefern: 0.7, bamboo: 0.35 } },
 ];
 // How far up each the canopy round it stands, as a share of its own height: an
 // emergent's crown is clear of it in the sun, a palm is wholly under it.
-export const STOREY = { kapok: 0.6, hopea: 0.6, palm: 2.2, treefern: 4, bamboo: 1.4 };
+export const STOREY = { kapok: 0.6, hopea: 0.6, palm: 1.3, treefern: 5, bamboo: 1.5 };
 
 const WOODS = [...Object.keys(COUNTRY), SNAG];
 export const WOOD_KINDS = WOODS.length;

@@ -101,8 +101,10 @@ const ROSTER = {
   full: {
     common: [['tall', 1, 2], ['mid', 2, 1], ['young', 4, 1]],
     oak: [['tall', 1, 3], ['mid', 2, 2], ['young', 4, 1]],
-    kapok: [['tall', 1, 2], ['mid', 6, 1]],
-    palm: [['tall', 3, 1], ['young', 4, 1]],
+    // (what stands over a rainforest is seen from all round, one by one; and its canopy is most of what is seen from the air)
+    kapok: [['tall', 1, 3], ['mid', 6, 1]], hopea: [['tall', 1, 3], ['mid', 6, 1]],
+    fig: [['tall', 1, 3], ['mid', 2, 1], ['young', 4, 1]], lobed: [['tall', 1, 3], ['mid', 2, 1], ['young', 4, 1]], tier: [['tall', 1, 3], ['mid', 2, 1], ['young', 4, 1]],
+    treefern: [['tall', 3, 2], ['young', 4, 1]], bamboo: [['tall', 1, 2], ['mid', 6, 1]],
   },
   lean: {
     common: [['tall', 7, 1]],
@@ -137,9 +139,11 @@ const LEAF_TONE = {
   birch: [0.8, -0.04, -0.22, 0.162], aspen: [1, -0.028, -0.22, 0.154], spruce: [0.2, 0.016, -0.3, 0.076],
   willow: [0.7, -0.032, -0.26, 0.146], frond: [0, 0, 0, 0.144], veil: [0, 0, 0, 0.16], chalice: [0, 0, 0, 0.16],
   // A rainforest is a deeper, more saturated green than a temperate wood, and
-  // darker: its canopy most of all, the emergents over it a little lighter,
-  // its palms a yellower green.
-  kapok: [0.5, -0.016, -0.14, 0.138], fig: [0.15, 0.008, -0.1, 0.104], palm: [0.5, -0.026, -0.12, 0.112],
+  // no two of its kinds are the same: figs near black, dipterocarps toward blue,
+  // the storeyed ones and what stands under them a light yellow green.
+  kapok: [0.4, -0.014, -0.14, 0.150], hopea: [0.3, 0.030, -0.30, 0.122], fig: [0.15, 0.010, -0.08, 0.090],
+  tier: [0.5, -0.022, -0.10, 0.158], lobed: [0.4, -0.004, -0.32, 0.112],
+  palm: [0.5, -0.030, -0.10, 0.155], treefern: [0.5, -0.030, -0.04, 0.165], bamboo: [0.7, -0.040, -0.16, 0.178],
 };
 
 // Leaf colour variants (linear albedo) after Solstice's, from the deep green of
@@ -156,7 +160,7 @@ const VARIANTS = {
   kapok: [[0.045, 0.092, 0.019], [0.062, 0.114, 0.022], [0.084, 0.136, 0.027], [0.130, 0.170, 0.036]],
 };
 function variantMultipliers(kind, weights) {
-  const set = VARIANTS[kind];
+  const set = VARIANTS[kind] ?? BROAD;
   const total = weights.reduce((a, b) => a + b, 0);
   const mean = [0, 1, 2].map((c) => set.reduce((s, v, i) => s + v[c] * weights[i], 0) / total);
   // keep two thirds of the spread: a palette should vary, not turn to autumn
@@ -199,10 +203,14 @@ const LOD = {
 // and fronds, which are too thin to be grown far past the rim, and sprays at
 // the ends of open forks, where wood is most of what there is to see.
 const THINNING = {
-  crown: { near: { wood: 0.45 }, mid: { keep: 0.232, grow: 2.05 }, far: { keep: 0.077, grow: 3.3 } },
+  crown: { near: { wood: 0.45 }, mid: { keep: 0.232, grow: 2.05 }, far: { keep: 0.077, grow: 3.1 } },
   small: { near: { wood: 0.265 }, mid: { keep: 0.19, grow: 2.2 }, far: { keep: 0.063, grow: 3.6 } },
   withes: { near: { wood: 0.5 }, mid: { keep: 0.32, grow: 1.7 }, far: { keep: 0.11, grow: 2.6 } },
   filaments: { near: { wood: 0.52 }, mid: { keep: 0.4, grow: 1.5 }, far: { keep: 0.17, grow: 2.15 } },
+  // heads with sky between them, and storeys: drawn much larger their leaves would close over it
+  heads: { near: { wood: 0.45 }, mid: { keep: 0.3, grow: 1.8 }, far: { keep: 0.1, grow: 2.6 } },
+  // a few whole fronds or canes: there is nothing to save on them
+  fronds: { near: { wood: 0.5 }, mid: { keep: 1, grow: 1.05 }, far: { keep: 0.75, grow: 1.2 } },
   forks: { near: { wood: 0.46 }, mid: { keep: 0.36, grow: 1.58, wood: 0.48 }, far: { keep: 0.2, grow: 1.95, wood: 0.32 } },
 };
 const woodBudget = (lod, cards) => Math.round(cards * (lod.folded ? 4 : 2) * lod.wood / (1 - lod.wood));
@@ -398,7 +406,7 @@ const OVERHEAD_LIGHT = 1.575;
 // Grow one tree. `slot` is its leaves' row in the atlas; `impostor` its slot
 // among the whole-tree impostors, or -1 for an individual that shares the
 // horizon level of another.
-function growSpecies(name, stage, rng, colors, slot, impostor = -1) {
+function growSpecies(name, stage, rng, colors, slot, impostor = -1, variant = undefined) {
   const bush = name === 'bush';
   const habit = varyHabit(speciesByName(HABITS[name] ?? name, stage), rng);
   const seed = Math.floor(rng() * 1e9);
@@ -407,7 +415,7 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1) {
   // The trunk and limbs are drawn before any shoot, so both passes share them.
   const grow = (density) => {
     const growRng = makeRng('tree-grow-v3:' + name + ':' + stage + ':' + seed);
-    return growPlant(habit, growRng, { sink: bush ? 0.14 : 0.45, density, seed });
+    return growPlant(habit, growRng, { sink: bush ? 0.14 : 0.45, density, seed, variant });
   };
   let grown = grow(1);
   if (habit.shoots.length) {
@@ -435,29 +443,34 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1) {
   // leaf between it and the sky (exposure) and by where it sits in its cloud:
   // the outside and the top are lit, the underside and the middle of the crown
   // are dark. Its normal leans out of both.
-  const clouds = new Map();
+  const clouds = new Map(), cloudOf = (card) => card.head ?? card.limb;
   for (const c of cards) {
-    const cloud = clouds.get(c.limb) || { sum: [0, 0, 0], n: 0, r2: 0 };
+    const cloud = clouds.get(cloudOf(c)) || { sum: [0, 0, 0], n: 0, r2: 0 };
     for (let k = 0; k < 3; k++) cloud.sum[k] += c.centre[k];
     cloud.n++;
-    clouds.set(c.limb, cloud);
+    clouds.set(cloudOf(c), cloud);
   }
   for (const cloud of clouds.values()) cloud.centre = cloud.sum.map((v) => v / cloud.n);
   for (const c of cards) {
-    const cloud = clouds.get(c.limb);
+    const cloud = clouds.get(cloudOf(c));
     cloud.r2 += (c.centre[0] - cloud.centre[0]) ** 2 + (c.centre[1] - cloud.centre[1]) ** 2 + (c.centre[2] - cloud.centre[2]) ** 2;
+    cloud.y2 = (cloud.y2 || 0) + (c.centre[1] - cloud.centre[1]) ** 2;
   }
   const deep = habit.leaves.deep ?? 0.24;
   for (const [i, c] of cards.entries()) {
-    const cloud = clouds.get(c.limb);
+    const cloud = clouds.get(cloudOf(c));
     // a cloud of a few cards (a palm frond) is shaded as part of the crown
     const own = cloud.n >= 6;
     const centre = own ? cloud.centre : centreArr;
     const radius = own ? Math.max(0.4, Math.sqrt(cloud.r2 / cloud.n) * 1.6) : crownCenter.radius;
-    const d = [c.centre[0] - centre[0], c.centre[1] - centre[1], c.centre[2] - centre[2]];
-    const outer = Math.min(1, Math.hypot(d[0], d[1], d[2]) / radius);
+    // (the clouds of a flat crown are flat themselves: the way out of one is that of
+    // an ellipsoid, or the top of an umbrella would be lit as the side of a ball)
+    const wide = own ? Math.min(2.6, Math.max(1, Math.sqrt((cloud.r2 - cloud.y2) / 2 / Math.max(1e-6, cloud.y2)))) : 1;
+    const d = [c.centre[0] - centre[0], (c.centre[1] - centre[1]) * wide, c.centre[2] - centre[2]], far = Math.hypot(d[0], d[1], d[2]);
+    const outer = Math.min(1, far / radius);
     const top = Math.min(1, Math.max(0, 0.5 + 0.5 * d[1] / radius));
-    c.shade = { centre, crown: centreArr };
+    const turn = far / Math.max(1e-6, Math.hypot(d[0], d[1] * wide, d[2]));
+    c.shade = { centre: wide > 1 ? [c.centre[0] - d[0] * turn, c.centre[1] - d[1] * wide * turn, c.centre[2] - d[2] * turn] : centre, crown: centreArr };
     c.light = (deep + (1 - deep) * exposure[i]) * (0.56 + 0.22 * outer * outer + 0.22 * top);
     cloud.light = (cloud.light || 0) + c.light / cloud.n;
   }
@@ -513,10 +526,10 @@ function growSpecies(name, stage, rng, colors, slot, impostor = -1) {
     .map((v) => v / habit.leaves.variants.reduce((a, b) => a + b, 0));
   const cardTone = (card, ci, grow = 1) => {
     const own = 1 / grow, m = mults[card.variant].map((v, k) => usual[k] + (v - usual[k]) * own);
-    const cloud = clouds.get(card.limb), light = cloud.light + (card.light - cloud.light) * (0.4 + 0.6 * own);
+    const cloud = clouds.get(cloudOf(card)), light = cloud.light + (card.light - cloud.light) * (0.4 + 0.6 * own);
     const k = (0.99 + (leafHash(seed, ci, 13) - 0.5) * 0.26 * own) * light * lightGain;
     // New growth reads in coherent sprays, even on the reduced silhouettes.
-    const hue = (leafHash(seed, ci, 37) - 0.5) * 0.09 * own + (leafHash(seed, card.limb, 59) - 0.5) * 0.24
+    const hue = (leafHash(seed, ci, 37) - 0.5) * 0.09 * own + (leafHash(seed, cloudOf(card), 59) - 0.5) * 0.24
       + (exposure[ci] - 0.5) * 0.18;
     return [leafColor.r * m[0] * k * (1 + hue), leafColor.g * m[1] * k, leafColor.b * m[2] * k * (1 - hue)];
   };
@@ -698,12 +711,12 @@ function orderOf(plan, kind, group, stage, variant) {
   // a young tree stands in the shade of the wood: thin leaves of a deeper green
   if (stage === 'young') leaf = leaf.clone().offsetHSL(0.02, 0, 0).multiplyScalar(0.86);
   if (kind.rain && variant > 0) leaf = leaf.clone().offsetHSL(...RAIN_VARIANT_TONE[(variant - 1) % RAIN_VARIANT_TONE.length]);
-  return { key: `${kind.index}:${stage}:${variant}`, name: kind.name, stage, seed: `${plan.seed}:tree-v3:${kind.name}:${stage}:${variant}`, slot: kind.slot,
+  return { key: `${kind.index}:${stage}:${variant}`, name: kind.name, stage, variant, seed: `${plan.seed}:tree-v3:${kind.name}:${stage}:${variant}`, slot: kind.slot,
     // one horizon level a species, drawn for every tree of it (treeEntries)
     impostor: variant === 0 && group === 0 ? kind.nth : -1, bark: kind.colors.bark.toArray(), barkTint: kind.colors.barkTint, leaf: leaf.toArray() };
 }
-export const growOrder = ({ name, stage, seed, slot, impostor, bark, barkTint, leaf }) =>
-  growSpecies(name, stage, makeRng(seed), { bark: new THREE.Color(...bark), barkTint, leaf: new THREE.Color(...leaf) }, slot, impostor);
+export const growOrder = ({ name, stage, variant, seed, slot, impostor, bark, barkTint, leaf }) =>
+  growSpecies(name, stage, makeRng(seed), { bark: new THREE.Color(...bark), barkTint, leaf: new THREE.Color(...leaf) }, slot, impostor, variant);
 
 // A tree as plain data, to be sent from the thread that grew it; and back.
 export function packTree(entry) {

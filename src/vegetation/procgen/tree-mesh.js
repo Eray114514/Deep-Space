@@ -535,7 +535,15 @@ export function layoutBoughs(limbs, habit, rng) {
 // leaves and of the whole crown. Normals lean away from both, so a cloud is
 // lit as one rounded mass. `upright` turns flat cards from facing the sky
 // towards facing out of the crown, so the few big cards of a distant level are
-// not seen edge-on from the side.
+// not seen edge-on from the side. Those of a crown made of clumps (`lay`) are
+// laid along the outside of their clump instead, which from above is its top:
+// stood up like the others they were a comb of slivers there, with holes in it.
+/** The way out of a card's bough, and a little out of the crown, from a place on it. */
+export function cardOutward(card, at = card.centre, otherwise = card.face) {
+  const own = norm(sub(at, card.shade.centre), otherwise), whole = norm(sub(at, card.shade.crown), otherwise);
+  return norm(add(scale(own, 0.66), scale(whole, 0.34)), otherwise);
+}
+
 export function meshCards(builder, cards, opts, subset = null) {
   const list = subset || cards.map((_, i) => i);
   for (const ci of list) {
@@ -543,9 +551,15 @@ export function meshCards(builder, cards, opts, subset = null) {
     const cells = card.bough ? opts.boughs : opts.cells, { rect, wings } = cells[card.cell % cells.length];
     const grow = opts.grow || 1;
     const length = card.length * grow, half = card.width * 0.5 * grow;
-    const base = madd(card.centre, card.axis, -length * 0.5);
-    let face = card.face;
-    if (opts.upright) {
+    let { axis, face } = card;
+    if (opts.upright && card.lay) {
+      const out = cardOutward(card);
+      axis = norm(sub(axis, scale(out, dot(axis, out) * Math.min(1, 2.4 * opts.upright))), axis);
+      face = add(scale(face, 1 - opts.upright), scale(out, 2.4 * opts.upright));
+      face = norm(sub(face, scale(axis, dot(face, axis))), card.face);
+    }
+    const base = madd(card.centre, axis, -length * 0.5);
+    if (opts.upright && !card.lay) {
       const out = sub(card.centre, card.shade.crown);
       out[1] = 0;
       const across = sub(out, scale(card.axis, dot(out, card.axis)));
@@ -554,12 +568,8 @@ export function meshCards(builder, cards, opts, subset = null) {
         face = norm(add(scale(face, 1 - opts.upright), scale(dot(o, face) < 0 ? scale(o, -1) : o, opts.upright)), face);
       }
     }
-    const side = norm(cross(card.axis, face));
-    const lit = (n, at) => {
-      const own = norm(sub(at, card.shade.centre), n), whole = norm(sub(at, card.shade.crown), n);
-      const out = norm(add(scale(own, 0.66), scale(whole, 0.34)), n);
-      return norm(add(add(scale(n, 1 - opts.normals), scale(out, opts.normals)), [0, 0.12, 0]));
-    };
+    const side = norm(cross(axis, face));
+    const lit = (n, at) => norm(add(add(scale(n, 1 - opts.normals), scale(cardOutward(card, at, n), opts.normals)), [0, 0.12, 0]));
     const u0 = rect.u0, u1 = rect.u1, v0 = rect.v0, v1 = rect.v1;
     const uOf = (x) => u0 + (card.flip ? 1 - x : x) * (u1 - u0);
     const first = builder.count;
@@ -573,13 +583,13 @@ export function meshCards(builder, cards, opts, subset = null) {
       const u = 0.5 + 0.5 * sign * fit.width;
       const angle = card.fold * (tip ? 0.47 : 1.17) + sign * twist * (tip ? 1 : -0.5);
       const s = Math.sin(angle), c = Math.cos(angle);
-      const p = madd(madd(madd(base, card.axis, length * t), side, sign * c * half * fit.width),
+      const p = madd(madd(madd(base, axis, length * t), side, sign * c * half * fit.width),
         face, s * half * fit.width);
       const n = madd(scale(face, c), side, -sign * s);
       builder.vertex(p, lit(n, p), uOf(u), v0 + t * (v1 - v0), opts.color(card, ci, t, u));
     };
     for (const r of [0, 1]) {
-      const along = madd(base, card.axis, length * r);
+      const along = madd(base, axis, length * r);
       const vv = v0 + r * (v1 - v0);
       if (opts.folded) {
         wing(left, -1, r);
