@@ -196,7 +196,7 @@ export function* buildVertices(p, node, N, parent, grid, boundaries) {
     ? parent?.attributes?.aExtra : null;
   const parentDepthAttribute = hasMorph
     ? parent?.attributes?.aDepth : null;
-  const sharedDepth = p.levelIndependentDepth && parentDepthAttribute && parentN === N && N >= 2 && !(N & (N - 1));
+  const sharedDepth = p.levelIndependentDepth && p.sharesDepth?.(node.level) !== false && parentDepthAttribute && parentN === N && N >= 2 && !(N & (N - 1));
   const depthStart = sharedDepth ? (node.childY * parentWidth + node.childX) * (N / 2) - parentStart : 0;
   const parentSurfaceHeightAttribute = hasMorph
     ? parent?.attributes?.aSurfaceHeight : null;
@@ -601,6 +601,7 @@ export function vertexRequest(node) {
     options: { noSkirt: p.noSkirt, faceBoundarySkirts: p.faceBoundarySkirts, skirtDrop: p.skirtDrop },
     slopeLo: p.pal?.slopeLo, slopeHi: p.pal?.slopeHi,
     water: water ? { R: p.R, hAmp: p.hAmp } : null,
+    shared: water && p.sharesDepth?.(level) !== false,
   };
 }
 
@@ -624,7 +625,7 @@ export function prepareVertices(field, request, grid) {
   // Sea vertices lie on the water sphere, not the terrain field. Only
   // signed depth varies, including dry samples on crossing triangles.
   const body = request.depth
-    ? { ...request.vertices.water, ...options, levelIndependentDepth: true,
+    ? { ...request.vertices.water, ...options, levelIndependentDepth: request.vertices.shared,
       height: () => 0, freqAtLevel: () => frequency, bakeDepth: dir => field.seaLevel - field.height(dir, frequency) }
     : Object.assign(Object.create(field), options,
       { pal: { slopeLo, slopeHi }, freqAtLevel: () => frequency });

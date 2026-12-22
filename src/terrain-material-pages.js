@@ -91,7 +91,7 @@ export class MaterialBaker {
     const field = this.field;
     const n = this.elevation(face, i, j);
     const h = n.h;
-    const water = field.drainage && field.hasLiquid ? channelAt(field, n) : null;
+    const water = field.landform ? field.valleyAt(n) : field.drainage && field.hasLiquid ? channelAt(field, n) : null;
     const moisture = field.landMoisture(n);
     const cover = field.pal.forest
       ? field.treeCoverAt(n, h, field.landT(h), moisture, field.snowWeightAt(n, h), field.fullMaxFreq) : 0;

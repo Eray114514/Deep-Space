@@ -58,7 +58,7 @@ export function sampleGrid(field, { face, u0, v0, u1, v1, cells, frequency, dept
   } };
   // Dyadic sea grids share every even/even sample with the parent.
   // Its packed quadrant begins exactly at the child's first vertex.
-  const parent = depth && vertices?.water && vertices.parent.cells === cells && cells >= 2
+  const parent = depth && vertices?.water && vertices.shared && vertices.parent.cells === cells && cells >= 2
     && !(cells & (cells - 1)) ? vertices.parent : null;
   const heights = new Float64Array((cells + 1) ** 2);
   const lowland = field.lowlandAmp && !depth ? new Float32Array(heights.length) : null;

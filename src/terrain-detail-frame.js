@@ -85,6 +85,13 @@ export function terrainScanChart(origin, frame, phases, tiles) {
   }
 }
 
+// The eye as a multiple of 4096 m, exact in 32 bits, and the rest. A chart laid
+// out in the shader stays put to the centimetre around it.
+export function splitEye(origin, far, near) {
+  far.set(...[origin.x, origin.y, origin.z].map((v) => Math.round(v / 4096) * 4096));
+  return near.copy(origin).sub(far);
+}
+
 export function terrainDetailPhase(domain, anchor, target = [0, 0, 0]) {
   const x = anchor.x * domain.scale + domain.shift;
   const y = anchor.y * domain.scale + domain.shift;
@@ -113,6 +120,7 @@ export function bindTerrainDetailFrame(material, planet, domains) {
     uScanFrame: { value: new THREE.Matrix3() },
     uScanPhase: { value: SCAN_SCALES.map(() => new THREE.Vector4()) },
     uScanTile: { value: SCAN_SCALES.map(() => new THREE.Vector4()) },
+    uEyeFar: { value: new THREE.Vector3() }, uEyeNear: { value: new THREE.Vector3() },
   };
   const phase = [0, 0, 0];
   const previous = material.onBeforeRender;
@@ -130,6 +138,7 @@ export function bindTerrainDetailFrame(material, planet, domains) {
       uniforms.uTerrainDomains.value[index].set(...phase, domain.scale);
     }
     terrainScanChart(frame.origin, uniforms.uScanFrame.value, uniforms.uScanPhase.value, uniforms.uScanTile.value);
+    splitEye(frame.origin, uniforms.uEyeFar.value, uniforms.uEyeNear.value);
   };
   material.userData.terrainDetailUniforms = uniforms;
   return uniforms;

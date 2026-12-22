@@ -55,8 +55,8 @@ export function prepareScans(owner, set, manifest, ids, load) {
   load(queue.lib, queue.ids.shift());
 }
 
-// The cache can still accept a late download. The current landing commits
-// to one representation and is never repopulated by the timed-out promise.
+// The cache can still accept a late download: what then becomes of what has
+// stood in for it is the caller's business.
 export function withinLanding(promise, ms) {
   return new Promise(resolve => {
     const timer = setTimeout(() => resolve(null), ms);
