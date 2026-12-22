@@ -23,6 +23,7 @@ import { makeRng, strHash32 } from './rng.js';
 import { adaptedStellarRgb } from './stellar-radiometry.js';
 import { webgpuPort } from './webgpu/registry.js';
 import { STAR_RADIANCE, starRadianceScale } from './star-look.js';
+import { seenStarRadius } from './astronomy.js';
 
 const NOISE_GLSL = /* glsl */`
 vec3 starHash33(vec3 p) {
@@ -701,6 +702,14 @@ export function createStarVisual({ spec, referenceK, positionUniv, seed = '' }) 
 
       const dist = group.position.length();
       const ratio = dist / Math.max(R, 1);
+      // (a disc drawn in shines the harder: the glare around it stays)
+      const seen = seenStarRadius(spec, dist), drawn = seen / R;
+      mesh.scale.setScalar(drawn);
+      prominences.scale.setScalar(drawn);
+      for (const { uniforms } of [photosphereMat, promMat, coronaMat]) {
+        uniforms.uRadius.value = seen;
+        uniforms.uRadiance.value = radiance / drawn ** 1.4;
+      }
       // Close-up factor calms the wide corona and streak when skimming.
       const closeFactor = 1 - THREE.MathUtils.smoothstep(ratio, 1.8, 7.5);
       // Far away the disc shrinks to a few pixels; widen and lift the halo
@@ -713,7 +722,7 @@ export function createStarVisual({ spec, referenceK, positionUniv, seed = '' }) 
       coronaMat.uniforms.uFar.value = farFactor;
       coronaMat.uniforms.uOpacity.value = systemFade;
       coronaMat.uniforms.uEclipse.value = eclipseVisibility;
-      glow.scale.setScalar(R * extent);
+      glow.scale.setScalar(seen * extent);
       promMat.uniforms.uOpacity.value = systemFade;
       this.eclipseVis = eclipseVisibility;
     },

@@ -140,6 +140,7 @@ import { previousValues } from './temporal-inputs.js';
 import { TexelData } from './texel-data.js';
 import { LIGHTS_WGSL, LIGHTS_BYTES, WorldLights } from './lights.js';
 import { WorldShadow, SHADOW_FORMAT, shadowCullMode } from './world-shadow.js';
+import { groundView } from './ground-pages.js';
 import { VegetationDraws } from './vegetation-draws.js';
 import { clusterInputs, clusterMode, clusterOcclusion, clusterSources, fixedSources } from '../../geometry-clusters.js';
 import { RigidClusters } from './rigid-clusters.js';
@@ -1381,7 +1382,11 @@ export class WgslWorldRenderer {
       background: [], opaque: [], transparent: [], lights: [], shadowCandidates: [], materialObjects };
     scene.traverseVisible(object => {
       if (object.material) materialObjects[materialCount++] = object;
-      if (!object.layers.test(camera.layers)) return;
+      if (!object.layers.test(camera.layers)) {
+        // The ship coming down is drawn over the clouds, and still has its shadow on the ground.
+        if (object.castShadow && object.isMesh && scene.userData.shadowLayers?.test(object.layers)) lists.shadowCandidates.push(object);
+        return;
+      }
       if (object.isLight) lists.lights.push(object);
       if (object.material && !object.material.userData?.wgslWorld) lists.threeDraw = true;
       if (!(object.isMesh || object.isPoints || object.isSprite)) return;
@@ -1627,6 +1632,8 @@ export class WgslWorldRenderer {
   /** Draw every visible world mesh of `phase` into target (colour + depth texture). */
   draw(scene, camera, target, phase, { clipDepth = false, temporal = null } = {}) {
     if (!this.frameGroup) this.beginFrame(scene, camera);
+    // only the eye's own pass resolves motion: probes and shadows do not
+    if (temporal && phase === 'opaque') groundView.focal = 0.5 * target.height * camera.projectionMatrix.elements[5];
     // Production calls background, opaque and transparent in order. A draw
     // issued on its own still sees current visibility and camera matrices.
     let lists = this.colorLists;

@@ -409,6 +409,21 @@ export class WebGPUFramePipeline {
     return this.post?.glare?.adapt(dt, options) ?? 1;
   }
 
+  /** From the seat the world beyond the glass has an exposure of its own; null anywhere else. */
+  windowExposure(dt, options) {
+    const { window: pane, glare } = this.post ?? {};
+    if (!pane) return;
+    if (!options === !pane.active) { if (options) pane.follow(dt, options); return; }
+    if (options) {
+      pane.stops = glare.sceneStops;
+      glare.sceneStops = 0;
+      pane.follow(dt, options);
+    } else {
+      glare.sceneStops = pane.stops;
+      pane.rest();
+    }
+  }
+
   /* ---- world binding */
   setActiveAtmosphere(planet, nav) {
     this.activePlanet = planet || null;
@@ -644,6 +659,17 @@ export class WebGPUFramePipeline {
             state.current.jitterPixels.y / target.height) : null;
         const resolve = lighting && this.indirectLight.debug ? () => this.indirectLight.presentDebug()
           : temporal ? read => this.resolveFsr(read) : null;
+        if (present) {
+          // full dark, out on a planet: neither dusk nor a cabin's lamps
+          const { lightingFrame: sky, indoor } = this.indirectLight;
+          // (colours begin to go some minutes after the last sun is down)
+          const fading = 0.9 * THREE.MathUtils.smoothstep(-(sky?.openSky?.sunMu ?? 1), 0.03, 0.15);
+          const dark = !sky ? 0 : Math.max(THREE.MathUtils.clamp(sky.night * 2.2 - 1.2, 0, 1), fading)
+            * THREE.MathUtils.clamp((sky.proximity - 0.95) * 40, 0, 1);
+          this.grade.uniforms.uNight.value = indoor ? 0 : dark;
+          if (this.post.window) this.post.window.night = dark; // (from the seat, beyond the glass alone)
+        }
+        this.post.atmosphere.sunMaps = this.world?.shadow ?? null;
         const hdr = this.post.run(this.scene, target, drawForeground, present, resolve, temporal ? state.current : null);
         // PortalView samples this stable texture after the far world restores
         // the scene. The main view performs the display transform after compositing.

@@ -550,6 +550,15 @@ export function stellarIrradiance(stars, bodyPosition) {
   return total;
 }
 
+// The stars are built as giants, for whoever flies up to one. Seen from the
+// distance of its planets a star would fill seven degrees of their sky; there
+// its disc, and all that depends on the size of the disc, is drawn in to under
+// half of that.
+export function seenStarRadius(spec, distance) {
+  const radius = spec.radiusRender;
+  return radius * (1 - 0.6 * smoothstep(Math.log(5), Math.log(15), Math.log(Math.max(1, distance / radius))));
+}
+
 const _eclipseToLight = new THREE.Vector3();
 const _eclipseToBlocker = new THREE.Vector3();
 
