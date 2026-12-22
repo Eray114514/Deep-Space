@@ -34,6 +34,7 @@ export async function installRoute(page) {
       const { nav, renderer } = NMS._internals, p = L.planets()[body];
       const small = new OffscreenCanvas(W, H), sc = small.getContext('2d', { willReadFrequently: true });
       const mid = new OffscreenCanvas(640, 360), mc = mid.getContext('2d');
+      sc.globalCompositeOperation = mc.globalCompositeOperation = 'copy';   // (an empty picture replaces the last one, and is seen to be empty)
       const dirs = (keys || []).map((k) => new V(...k.dir).normalize());
       const ease = (t) => t * t * (3 - 2 * t), mix = (a, b, t) => a + (b - a) * t;
       const where = (s) => {
