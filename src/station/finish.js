@@ -47,13 +47,12 @@ const shading = /* glsl */`
   vec2 pane = uv/vec2(4.2,4.8);
   vec2 footprintGlass = max(fwidth(pane),vec2(.001));
   vec2 offsetGlass = vec2(dot(v,tangentU),dot(v,cross(n,tangentU)))*(.056/max(.31,facing));
-  float glazing = floorPlan((pane-offsetGlass)/64.0).a;
   vec2 officePlan = floorPlan(uv/vec2(12288.0,6144.0)).rg;
   float fresnel = pow(1.0-facing,4.0);
   vec3 h = normalize(v+sun);
   vec3 albedo = coat.rgb;
   vec3 glow = vec3(0.0);
-  float buildup = clamp((patina.r-.5)*.24+(oxide.r-.5)*.31+(scuff.r-.5)*.33, -0.29,0.23);
+  float buildup = clamp((patina.r-.5)*.1+(oxide.r-.5)*.17+(scuff.r-.5)*.33, -0.29,0.23);
   float skin = shellPaint;
   float orbital = smoothstep(1.0,12.0,max(footprintGlass.x,footprintGlass.y));
   // Estimate the footprint in metres along the face. The narrow returns
@@ -104,6 +103,15 @@ const shading = /* glsl */`
     gloss = (.05+.44*polishCoat*polishCoat+.33*turned+.21*scoured)*(1.0-.75*seam);
     burnish = polishCoat;
   } else if (coat.w<1.5) {
+    // Rooms merge into suites and suites into districts as they recede. A
+    // lit cell stays about three pixels wide, so the city keeps its grain
+    // at any range and does not shimmer.
+    float extent = 3.0*max(footprintGlass.x,footprintGlass.y);
+    float merge = max(0.0,log2(extent));
+    float group = exp2(floor(merge));
+    vec2 suite = (pane-offsetGlass)/(64.0*group);
+    float mipGlass = max(0.0,log2(5.333*extent/group));
+    float glazing = mix(roomsAt(suite,mipGlass),roomsAt(suite*.5,max(0.0,mipGlass-1.0)),smoothstep(.15,.85,fract(merge)));
     vec2 insetGlass = abs(fract(pane)-vec2(.5));
     vec2 revealGlass = vec2(1.0)-smoothstep(vec2(.417,.364)-footprintGlass*.5,vec2(.455,.4)+footprintGlass*.5,insetGlass);
     float transom = (1.0-revealGlass.x*revealGlass.y)*(1.0-smoothstep(.047,.45,max(footprintGlass.x,footprintGlass.y)));
@@ -123,14 +131,12 @@ const shading = /* glsl */`
     // subpixel. Vary district occupancy at a much coarser scale, without
     // drawing the grid of individual mullions a second time at distance.
     float rooms = smoothstep(.49,.85,officePlan.r+.17*(patina.r-.5));
-    float exposure = mix(1.0-.76*distant,1.16+distant*(.95+rooms*.77),eclipse);
-    glow = light*glazing*(.29+1.38*office)*(1.0-transom)*exposure*(1.0-.96*header);
-    // At orbit the glazing mip already integrates the lit fraction of
-    // dozens of rooms. Keep a low contrast band behind the actual glass.
-    float windows = smoothstep(.45,3.8,min(footprintGlass.x,footprintGlass.y));
-    vec3 interior = mix(vec3(.87,.95,1.0),vec3(1.0,.95,.85),warm);
-    float transmission = (.19+.81*facing)*(.4+.6*eclipse);
-    glow = mix(glow,interior*glazing*(.55+1.85*officePlan.g)*transmission,windows);
+    // Sealed domes give way to sunlight at a distance. The open decks
+    // between the armoured shells are lit as public space and hold up.
+    float city = step(1.2,coat.w);
+    float exposure = mix(1.0-.76*distant*(1.0-city),1.16+distant*(.95+rooms*.77),eclipse);
+    glow = light*(glazing*(.29+1.38*office)*exposure*(1.0+1.6*city)+city*(.012+.05*officePlan.g))
+      *(1.0-transom)*(1.0-.96*header);
     albedo = mix(vec3(.007,.017,.024),vec3(.047,.06,.073)*wear,transom);
     albedo = mix(albedo,vec3(.065,.081,.099)*wear,header);
     gloss = (.29+.24*fresnel-.23*transom)*(1.0-.79*header);
@@ -496,6 +502,7 @@ fn filterSun(lightPos: vec3f,lightNorm: vec3f,level: f32,softness: f32) -> f32 {
   ${mathWGSL(sampleTile)}
 }
 fn floorPlan(uv: vec2f) -> vec4f { return textureSample(hull,hullSampler,uv); }
+fn roomsAt(uv:vec2f,lod:f32) -> f32 { return textureSampleLevel(hull,hullSampler,uv,lod).a; }
 fn lettering(uv: vec2f) -> vec4f { return textureSample(signs,signsSampler,uv); }
 struct Out {
   @builtin(position) position: vec4f,
@@ -509,6 +516,7 @@ struct Out {
   @location(7) localPos: vec3f,
   @location(8) @interpolate(flat) coverage: f32,
   @location(9) panel: vec3f,
+  @location(10) @interpolate(flat) kind: f32,
 }
 fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec4f) -> Out {
   var out: Out;
@@ -519,6 +527,7 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec4f) -> Out {
   out.localPos = pos;
   out.coverage = U.layerCoverage;
   out.coat = coat;
+  out.kind = coat.w;
   out.lightPos = (U.lightView * object.modelMatrix * vec4f(pos,1.0)).xyz;
   out.lightNorm = (U.lightView * vec4f(out.norm,0.0)).xyz;
   out.tangentU = (object.modelMatrix*vec4f(tangent.xyz,0.0)).xyz;
@@ -535,9 +544,16 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec4f) -> Out {
                     @location(3) coat: vec4f, @location(4) tangent: vec4f,
                     @location(5) mx:vec4f,@location(6) my:vec4f,@location(7) mz:vec4f,@location(8) mt:vec4f) -> Out {
   let m=mat3x3f(mx.xyz,my.xyz,mz.xyz);
-  let factors=vec3f(dot(mx,mx),dot(my,my),dot(mz,mz));
-  let st=select(uv*vec2f(length(m*tangent.xyz),length(m*cross(n,tangent.xyz)))+mt.xz,uv,coat.w>3.5);
-  var out = placed(m*pos+mt.xyz,normalize(m*(n/factors)),st,coat,vec4f(normalize(m*tangent.xyz),tangent.w));
+  let factors=vec3f(dot(mx.xyz,mx.xyz),dot(my.xyz,my.xyz),dot(mz.xyz,mz.xyz));
+  // Charts start on a whole pane, so floors keep their windows.
+  let shift=select(floor(mt.xz/vec2f(4.2,4.8)),floor(my.w*vec2f(977.0,353.0)),my.w>0.0)*vec2f(4.2,4.8);
+  let st=select(uv*vec2f(length(m*tangent.xyz),length(m*cross(n,tangent.xyz)))+shift,uv,coat.w>3.5);
+  var paint=coat;
+  if (coat.w<-21.5 || abs(coat.w)<.5) {
+    let warm=.13*smoothstep(.4,.9,mx.w);
+    paint=vec4f(coat.rgb*(1.0+mx.w)*vec3f(1.0+warm,1.0,1.0-warm),coat.w-select(0.0,mz.w,coat.w<-21.5));
+  }
+  var out = placed(m*pos+mt.xyz,normalize(m*(n/factors)),st,paint,vec4f(normalize(m*tangent.xyz),tangent.w));
   out.coverage *= mt.w;
   return out;
 }
@@ -545,7 +561,9 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec4f) -> Out {
   let eye = i.eye;
   let norm = i.norm;
   let uv = i.uv;
-  let coat = i.coat;
+  // Work light is stored below the material number. A sample past the edge of
+  // a sheet must not extrapolate it into some other material.
+  let coat = vec4f(i.coat.rgb,select(i.coat.w,clamp(i.coat.w,-28.0,-22.0),i.kind < -21.5));
   let sun = U.sun;
   let flux = U.flux;
   let phase = U.phase;
@@ -571,7 +589,7 @@ fn placed(pos:vec3f,n:vec3f,uv:vec2f,coat:vec4f,tangent:vec4f) -> Out {
   return vec4f(radiance,i.coverage);
 }`;
 
-const vary = 'varying vec3 eye, norm, lightPos, lightNorm, tangentU, localPos, panel; varying vec2 st; varying vec4 coat;';
+const vary = 'varying vec3 eye, norm, lightPos, lightNorm, tangentU, localPos, panel; varying vec2 st; varying vec4 vCoat; flat varying float kind;';
 const port = worldMaterialPort((material) => {
   material.userData.wgslWorld = {
     code: wgsl, layout, uniforms: material.uniforms, instanceVertex:'district',
@@ -651,6 +669,7 @@ export function stationFinish(plan,images) {
         st=uv;
         localPos=position;
         coverage=layerCoverage;
+        vec4 coat=aCoat;
         #ifdef USE_INSTANCING
           coverage*=instanceMatrix[3].w;
           mat3 m=mat3(instanceMatrix);
@@ -658,14 +677,22 @@ export function stationFinish(plan,images) {
           localPos=p;
           n=normalize(m*(normal/vec3(dot(m[0],m[0]),dot(m[1],m[1]),dot(m[2],m[2]))));
           t=normalize(m*aAxis.xyz);
-          if (aCoat.w<3.5) st=uv*vec2(length(m*aAxis.xyz),length(m*cross(normal,aAxis.xyz)))+instanceMatrix[3].xz;
+          float ident=instanceMatrix[1].w, shade=instanceMatrix[0].w;
+          vec2 shift=(ident>0.0 ? floor(ident*vec2(977.0,353.0)) : floor(instanceMatrix[3].xz/vec2(4.2,4.8)))*vec2(4.2,4.8);
+          if (aCoat.w<3.5) st=uv*vec2(length(m*aAxis.xyz),length(m*cross(normal,aAxis.xyz)))+shift;
+          if (aCoat.w<-21.5 || abs(aCoat.w)<.5) {
+            float warm=.13*smoothstep(.4,.9,shade);
+            coat.rgb*=(1.0+shade)*vec3(1.0+warm,1.0,1.0-warm);
+            if (aCoat.w<-21.5) coat.w-=instanceMatrix[2].w;
+          }
         #endif
+        vCoat=coat;
+        kind=coat.w;
         eye = cameraPosition - (modelMatrix*vec4(p,1.0)).xyz;
         norm = mat3(modelMatrix)*n;
         lightPos = (lightView*modelMatrix*vec4(p,1.0)).xyz;
         lightNorm = mat3(lightView)*norm;
         tangentU = mat3(modelMatrix)*t;
-        coat = aCoat;
         gl_Position = projectionMatrix*(modelViewMatrix*vec4(p,1.0));
         #include <logdepthbuf_vertex>
       }`,
@@ -686,6 +713,7 @@ export function stationFinish(plan,images) {
       varying float coverage;
       ${vary}
       vec4 floorPlan(vec2 p) { return texture2D(hull,p); }
+      float roomsAt(vec2 p,float lod) { return textureLod(hull,p,lod).a; }
       vec4 lettering(vec2 p) { return texture2D(signs,p); }
       float sunlight(vec2 p,float edge,float res,float z) {
         return step(z,edge<0.5 ? texture2D(nearSun,p).r : edge<1.5 ? texture2D(midSun,p).r : texture2D(farSun,p).r);
@@ -696,6 +724,7 @@ export function stationFinish(plan,images) {
       void main() {
         #include <logdepthbuf_fragment>
         vec2 uv = st;
+        vec4 coat = vec4(vCoat.rgb,kind<-21.5 ? clamp(vCoat.w,-28.0,-22.0) : vCoat.w);
         ${shadowFilter}
         ${shading}
         gl_FragColor = vec4(radiance,coverage);

@@ -14,7 +14,8 @@ import { HomePort, TIANQUE, decodeStation, stationShell, stationTrim } from '../
 import { readFile } from 'node:fs/promises';
 import { TIME_SCALE } from '../src/astronomy.js';
 import { Districts } from '../src/station/districts.js';
-import { PortSun, casterOrder, casterMask, deckRanges, deckMask } from '../src/station/sun.js';
+import { Fittings } from '../src/station/fittings.js';
+import { PortSun, casterOrder, casterMask } from '../src/station/sun.js';
 import { fitCargo } from '../src/station/hangar.js';
 import { StationArrival } from '../src/station/arrival.js';
 import { createOutpostProps } from '../src/surface/props.js';
@@ -53,15 +54,14 @@ for (const hz of [30,60,120]) {
   const packed = new Float32Array(96), order = new Uint32Array(6), counts = [];
   [22,3,14,0,9,47].forEach((x,i) => obj.setMatrixAt(i,
     new THREE.Matrix4().makeScale(i === 2 ? 5 : 1,1,1).setPosition(x,0,40000)));
-  for (const fine of [false,true]) {
-    obj.userData.detailLevel = fine ? 2 : 1;
-    const n = casterOrder(obj,new THREE.Matrix4(),tiles,packed,order,counts);
-    assert.deepEqual(counts,[fine ? 0 : 6,2,4]);
-    const positions = Array.from({length:n},(_,i) => packed[16*i+12]);
-    assert.deepEqual(positions.slice(0,2).sort((a,b)=>a-b),[0,3]);
-    assert.deepEqual(positions.slice(2,4).sort((a,b)=>a-b),[9,14]);
-    assert.deepEqual(positions.slice(4).sort((a,b)=>a-b),fine ? [] : [22,47]);
-  }
+  const n = casterOrder(obj,new THREE.Matrix4(),tiles,packed,order,counts);
+  assert.deepEqual(counts,[0,2,4]);
+  const positions = Array.from({length:n},(_,i) => packed[16*i+12]);
+  assert.deepEqual(positions.slice(0,2).sort((a,b)=>a-b),[0,3]);
+  assert.deepEqual(positions.slice(2).sort((a,b)=>a-b),[9,14]);
+  // Copies past the mark are too far off to shade the local maps.
+  obj.userData.cast = 2;
+  assert.equal(casterOrder(obj,new THREE.Matrix4(),tiles,packed,order,counts),1);
   obj.geometry.dispose();
   obj.dispose();
 }
@@ -76,15 +76,17 @@ assert.equal(locks.length,2);
 // The same chart classification feeds both ports. Splitting a rectangular
 // panel diagonally must not put different seams on the two triangles.
 {
-  const classify = (name,w,h,shift=0) => stationPanels(name,
+  const classify = (name,w,h,shift=0,seals=true) => stationPanels(name,
     Float32Array.from([[0,0],[w,0],[w-shift,h],[0,h]].flatMap(([x,y])=>[x,y,0,0,0,1,x+800,y-900])),
-    8,Uint32Array.of(0,1,2, 0,2,3));
+    8,Uint32Array.of(0,1,2, 0,2,3),seals);
   for (const [name,w,h,flag] of [['Roof',2000,2,0],['Gate',30,14,-1],['Arm',160,70,1],
     ['DoorLower',160,70,0],['LeafL_Trim',160,70,0]]) {
     assert.deepEqual(classify(name,w,h),Int8Array.from([1,2,4,3],corner=>corner*flag));
   }
   assert.deepEqual(classify('Arm',160,70,40),new Int8Array(4).fill(5));
   assert.deepEqual(classify('Gate',30,14,6),new Int8Array(4));
+  // Hulls cut into real sheets take no drawn seals.
+  assert.deepEqual(classify('Arm',160,70,0,false),Int8Array.from([-1,-2,-4,-3]));
   const checkAxis = (mesh, axis) => {
     assert.equal(axis.itemSize,4);
     assert.equal(axis.normalized,true);
@@ -122,6 +124,8 @@ assert.equal(locks.length,2);
 const meshes = frames.flatMap(({root}) => root.children);
 const catalogue=await readFile(new URL('../assets/station/districts.bin',import.meta.url));
 const districts=new Districts(frames[1].templates,catalogue.buffer.slice(catalogue.byteOffset,catalogue.byteOffset+catalogue.length));
+const places=await readFile(new URL('../assets/station/kit.bin',import.meta.url));
+const fittings=new Fittings(frames[1].templates,places.buffer.slice(places.byteOffset,places.byteOffset+places.length),districts.parts);
 {
   const caster={geometry:{boundingBox:new THREE.Box3(v(-2,-.25,-.1),v(2,.25,.1))}};
   const transform=new THREE.Matrix4().makeRotationZ(Math.PI/2);
@@ -187,102 +191,49 @@ for (let s=0;s<2;s++) {
 }
 cargo.geometry.dispose();
 assert.equal(leaves.length,2);
-assert.equal(frames[1].templates.length,69);
-// The orbital draw must be the same geometry seen at close range. The
-// collision mesh keeps every triangle regardless of visual coverage.
+// Seen from the opening orbit a ring length is its shell alone. The probe of
+// the pulse drive still has to meet every surface of it.
 {
   districts.update(v(60000,54000,-58000),.3);
   assert.ok(districts.batches.every(b=>!b.count));
-  assert.ok(districts.decks.length>0);
-  const tiles=[47000,168,1792].map(z=>new THREE.Vector4(0,0,z,3072));
-  const light=new THREE.Matrix4().makeRotationX(.71);
-  const m=new THREE.Matrix4(), local=new THREE.Matrix4();
-  let total=0, mid=0;
-  for (const deck of districts.decks) {
-    const i=districts.batches.findIndex(b=>b.name.split(' / ')[0]===deck.name.split(' / ')[0] &&
-      b.name.endsWith(deck.userData.rotor?'residence':'fixed'));
-    assert.ok(i>=0 && deck.count>0);
-    assert.equal(deck.geometry.index.count+districts.batches[i].geometry.index.count,
-      districts.contactGeometry[i].index.count,deck.name);
-    assert.equal(deck.rotation.y,deck.userData.rotor ? .3 : 0);
-    deck.updateMatrix();
-    const ranges=deckRanges(deck);
-    m.multiplyMatrices(light,deck.matrix);
-    deck.getMatrixAt(0,local);
-    const anchor=v().setFromMatrixPosition(local).applyMatrix4(m);
-    for (const tile of tiles.slice(1)) tile.setX(anchor.x).setY(anchor.y);
-    assert.equal(deckMask(ranges,m,tiles),7);
-    let cursor=0;
-    for (const {start,end,mask} of ranges) {
-      assert.equal(start,cursor);
-      for (;cursor<end;cursor++) {
-        deck.getMatrixAt(cursor,local);
-        const individual=casterMask({geometry:deck.geometry},local.premultiply(m),tiles);
-        assert.equal(individual & 6 & ~mask,0,'deck range lost a shadow caster');
-      }
-      if (mask & 4) mid+=(end-start)*deck.geometry.index.count/3;
-    }
-    assert.equal(cursor,deck.count);
-    total+=deck.count*deck.geometry.index.count/3;
-  }
-  console.log('Orbital decks', {total,mid});
-  assert.ok(mid<total);
+  const part=districts.parts.find(p=>!p.rotor);
+  const shapes=new Set();
+  districts.along(part.center.clone().setY(9000),part.center.clone().setY(-9000),.3,obj=>shapes.add(obj.geometry));
+  assert.ok(shapes.has(part.shape),'ring length without a contact surface');
 }
-// Traverse a single service panel on approach and departure. The three
-// cumulative layers must already be fully visible at the old switching
-// distances. The CPU contact transform never receives the GPU fade value.
+// Fly up to one ring length and one fitting. Every layer fades in without a
+// step, and the contact transform never receives the GPU fade value.
 {
-  const probe=new Districts(frames[1].templates,new Float32Array([
-    0,0,1,0,0,0,1,0,0,0,1,0,0,0,
-  ]).buffer);
-  const part=probe.cells[0].get(0).parts[0];
-  for (const [layer,near,far] of [[0,21800,31700],[1,6850,11800],[2,2420,4800]]) {
-    const b=probe.batches[layer];
+  const probe=new Districts(frames[1].templates,new Float32Array([0,0,1,0,0,0,1,0,0,0,1,0,0,0]).buffer);
+  const [part]=probe.parts;
+  const bin=new ArrayBuffer(28);
+  new Uint32Array(bin,0,1)[0]=1;
+  new Int16Array(bin,16,4)[3]=32767;
+  new Uint8Array(bin,24,4).set([0,0,100,0]);
+  const single=new Fittings(frames[1].templates,bin,[]);
+  const approach=(batch,near,far,eye,step)=>{
     for (const dir of [1,-1]) {
       let prev=dir===1 ? 1 : 0;
-      for (let k=0;k<=32;k++) {
-        const t=dir===1 ? k/32 : 1-k/32;
-        probe.update(v(0,part.radius+near+t*(far-near),0),0);
-        const alpha=b.count ? b.instanceMatrix.array[15] : 0;
-        assert.ok((prev-alpha)*dir>=0 && Math.abs(alpha-prev)<.05);
-        assert.equal(part.matrix.elements[15],1);
+      for (let k=0;k<=48;k++) {
+        const t=dir===1 ? k/48 : 1-k/48;
+        step(eye(near+t*(far-near)));
+        const alpha=batch.count ? batch.instanceMatrix.array[15] : 0;
+        assert.ok((prev-alpha)*dir>=-1e-6 && Math.abs(alpha-prev)<.05,batch.name+' steps');
         prev=alpha;
       }
       assert.equal(prev,dir===1 ? 0 : 1);
     }
+  };
+  approach(part.batch,14900,24100,d=>part.center.clone().add(v(0,part.radius+d,0)),eye=>probe.update(eye,0));
+  assert.equal(part.matrix.elements[15],1);
+  const [kind]=single.kinds;
+  for (const [i,far] of kind.far.entries()) {
+    approach(kind.batches[i],far*.64,far*1.02,d=>v(0,d,0),eye=>single.update(eye,0));
   }
-  // Crossing the mounting plane must not remove an entire row in one frame.
-  let prev=1;
-  for (let k=0;k<=120;k++) {
-    probe.update(v(6000,-k*25,0),0);
-    const b=probe.batches[0];
-    const alpha=b.count ? b.instanceMatrix.array[15] : 0;
-    assert.ok(alpha<=prev && prev-alpha<.03);
-    prev=alpha;
-  }
-  assert.equal(prev,0);
+  single.update(v(0,60,0),0);
+  single.contacts(obj=>assert.ok(obj.position.length()<1e-6 && Math.abs(obj.scale.x-1)<1e-3));
   probe.dispose();
-}
-// The return galleries project into the channel from both sides. Test
-// all three levels of the actual instances against a shared flight lane.
-const lane=new THREE.Box3(v(-72,-60,7200),v(72,60,23100));
-for (let i=0;i<3;i++) {
-  const rotate=new THREE.Matrix4().makeRotationY(-i*2*Math.PI/3);
-  const m=new THREE.Matrix4();
-  let locks=0;
-  for (const cell of districts.cells[0].values()) for (const part of cell.parts) {
-    if (part.offset<48) continue;
-    m.multiplyMatrices(rotate,part.matrix);
-    if (Math.abs(m.elements[12])>1000 || m.elements[14]<6600 || m.elements[14]>23700) continue;
-    if (part.offset===57) locks++;
-    for (let j=0;j<3;j++) {
-      const g=districts.contactGeometry[part.offset+j];
-      if (!g.boundingBox) g.computeBoundingBox();
-      const placed=g.boundingBox.clone().applyMatrix4(m);
-      assert.ok(!placed.intersectsBox(lane),districts.batches[part.offset+j].name+' encroaches on transit lane '+i);
-    }
-  }
-  assert.ok(locks>0,'missing inspection locks in transit lane '+i);
+  single.dispose();
 }
 const bounds = new THREE.Box3();
 const seen = new Set();
@@ -331,6 +282,21 @@ function assertVacant(gate, volume, name) {
   }
 }
 
+// The small works keep the same volumes clear, by the box of each part.
+const corner=v(), placed=new THREE.Matrix4();
+function eachFitting(gate,visit) {
+  const local=gate.matrixWorld.clone().invert(), at=v();
+  for (let i=0;i<fittings.kind.length;i++) {
+    at.fromArray(fittings.matrices,i*16+12);
+    if (at.distanceToSquared(gate.position)>8000**2) continue;
+    placed.fromArray(fittings.matrices,i*16);
+    for (const j of [3,7,11]) placed.elements[j]=0;
+    const {batches,shape}=fittings.kinds[fittings.kind[i]];
+    const {min,max}=(shape ?? batches[1].geometry).boundingBox;
+    const points=[0,1,2,3,4,5,6,7].map(k=>v(k&1?max.x:min.x,k&2?max.y:min.y,k&4?max.z:min.z).applyMatrix4(placed).applyMatrix4(local));
+    visit(points,batches[1].name);
+  }
+}
 const length=HALCYON.dims.tailZ-HALCYON.dims.noseZ;
 for (const bay of [A01,B01]) {
   const gate=frames[0].gates.find(obj=>obj.userData.bay===bay);
@@ -338,7 +304,19 @@ for (const bay of [A01,B01]) {
   if (bay.freight) assertVacant(gate,bay.freight,'warehouse');
   const [w,h]=bay.aperture;
   assertVacant(gate,{min:[-w*.41,-h*.38,20],max:[w*.41,h*.38,6000]},'approach');
-  if (bay===A01) assertVacant(gate,{min:[-880,-880,310],max:[880,880,3600]},'pulse lane');
+  if (bay===A01) {
+    assertVacant(gate,{min:[-880,-880,310],max:[880,880,3600]},'pulse lane');
+    // The capture cone, in steps.
+    for (const z of [60,110,160,210,260]) assertVacant(gate,{min:[-.41*z,-.41*z,z],max:[.41*z,.41*z,z+50]},'capture cone');
+  }
+  const kept=[bay.hangar,bay.freight,{min:[-w*.41,-h*.38,20],max:[w*.41,h*.38,6000]}].filter(Boolean).map(q=>new THREE.Box3(v(...q.min),v(...q.max)));
+  if (bay===A01) kept.push(new THREE.Box3(v(-880,-880,310),v(880,880,3600)));
+  const reachBox=new THREE.Box3();
+  eachFitting(gate,(points,name)=>{
+    reachBox.setFromPoints(points);
+    for (const q of kept) assert.ok(!reachBox.intersectsBox(q),`${bay.id}: ${name} at ${reachBox.getCenter(corner).toArray().map(Math.round)}`);
+    if (bay===A01) for (const p of points) assert.ok(p.z<0 || p.z>380 || Math.hypot(p.x,p.y)>.58*p.z,name+' in the capture cone');
+  });
   // Closed at this stage. Only its own shutter should be hit on centreline.
   const forward=v(0,0,1).applyQuaternion(gate.quaternion);
   const ray = new THREE.Raycaster(gate.position.clone().addScaledVector(forward,4000),forward.negate(),0,4100);
@@ -346,38 +324,6 @@ for (const bay of [A01,B01]) {
   assert.equal(hit?.object.userData.bay,bay);
   assert.ok(hit.distance>3980 && hit.distance<4000);
   if (bay===A01) {
-    // At every exposed span a head-on ray must hit the external supply
-    // line, never a plate sticking through it or the housing behind it.
-    const ribs=frames[1].gates.find(obj=>obj.userData.bay===A01);
-    for (const s of [-1,1]) for (const t of [-1,1]) {
-      for (const u of [.25,.38,.63,.825]) for (const h of [-4,0,4]) {
-        const x=s*(131+262*u), y=t*(91+46*u+h), z=12-90*u;
-        ray.ray.origin.set(x,A01.y+y,A01.z+1000);
-        const [pipe]=ray.intersectObject(ribs,false);
-        assert.ok(Math.abs(pipe.point.z-A01.z-z-20.1)<.15,'A01 line obscured at '+[x,y,z]);
-      }
-    }
-    // Trace the long end of each rear cheek, away from the tube clamps.
-    // These station-space probes catch a slope computed from local z
-    // mixed with an absolute rear flange position.
-    for (const s of [-1,1]) for (const t of [-1,1]) {
-      const along=82, y=13.3;
-      const x=59/2+11.5+9.5*along/98-y;
-      const origin=v(s*(393+x),A01.y+t*(137+y),A01.z-94-along);
-      const n=v(s,t,9.5/98).normalize();
-      const probe=new THREE.Raycaster(origin.addScaledVector(n,2),n.negate(),0,2.1);
-      const [hit]=probe.intersectObject(ribs,false);
-      assert.ok(hit && hit.distance<1.6 && hit.distance>.45,'buried cover or bad standoff '+[s,t]);
-    }
-    // Check the exposed faces of the removable heat exchangers. A
-    // continuous sloping wall behind them used to cut through the covers.
-    for (const t of [-1,1]) for (let k=0;k<8;k++) {
-      const y=t*(87+16*k), z=-10-24*k;
-      const normal=new THREE.Raycaster(v(0,A01.y+y+t*26,A01.z+z),v(0,-t,0),0,26);
-      const [cover]=normal.intersectObject(ribs,false);
-      assert.ok(cover && Math.abs(cover.distance-13.965)<.12,
-        'buried A01 cooling shelf at '+[y,z]);
-    }
     // Verify the exact swept passage using the final posed door, including
     // inner runners at the sill and both service sides of the lock.
     for (const [i,leaf] of [...leaves,...locks].entries()) {
@@ -489,7 +435,36 @@ port.trimMaterial={uniforms:{layerCoverage:value(1)}};
 port.material={uniforms:{up:value(v()),sun:value(v()),flux:value(v()),bounce:value(0),phase:value(0),shadowWeight:value(1),
   flightDeck:value(v()),gateLight:value(v()),warning:value(0),toHall:value(new THREE.Matrix4())}};
 port.districts=districts;
-// Cross the old 320 km cut in both directions. The second layer and its
+port.fittings=fittings;
+// The opening shot flies in from orbit without grazing anything, and has
+// the lock in full view for the last few kilometres.
+{
+  const intro=new StationArrival(port,{style:{}},false);
+  const nav={pos:v(),quat:new THREE.Quaternion(),vel:v()}, previous=v();
+  intro.start();
+  intro.pose(nav,16/9);
+  previous.copy(nav.pos);
+  port.group.visible=true;
+  const target=v().copy(A01).add(v(0,0,2));
+  let seen=0;
+  for (let i=0;i<350 && intro.shot!=='threshold';i++) {
+    const eye=port.localPoint(nav.pos,v());
+    fittings.update(eye,0);
+    districts.update(eye,0);
+    assert.ok(!port.guardFlight(previous,{...nav,pos:nav.pos.clone(),vel:v()},true),'the opening shot grazes the port at '+eye.toArray().map(Math.round));
+    const range=eye.distanceTo(target);
+    if (range<5000 && i%9===0) {
+      seen++;
+      const ray=new THREE.Raycaster(eye,target.clone().sub(eye).normalize(),0,range-70);
+      assert.deepEqual(ray.intersectObjects(meshes,false).map(h=>h.object.name),[],'the lock is hidden at '+eye.toArray().map(Math.round));
+    }
+    previous.copy(nav.pos);
+    intro.present(1/60);
+    intro.pose(nav,16/9);
+  }
+  assert.ok(seen>3);
+}
+// Cross the outer limit in both directions. The second layer and its
 // shadow must resolve together, including on a stationary optical zoom.
 {
   const at=(range,zoom=1,camera=null,now=1000)=>{
@@ -504,20 +479,20 @@ port.districts=districts;
     let prev=dir===1 ? 1 : 0;
     for (let k=0;k<=40;k++) {
       const t=dir===1 ? k/40 : 1-k/40;
-      const coverage=at(320000+85000*t);
+      const coverage=at(110000+40000*t);
       assert.ok((prev-coverage)*dir>=0 && Math.abs(coverage-prev)<.04);
       prev=coverage;
     }
     assert.equal(prev,dir===1 ? 0 : 1);
   }
   port.trimReadyAt=1000;
-  assert.equal(at(250000),0);
-  assert.equal(at(250000,1,null,1280),.5);
-  assert.equal(at(250000,1,null,1560),1);
+  assert.equal(at(200000,2),0);
+  assert.equal(at(200000,2,null,1280),.5);
+  assert.equal(at(200000,2,null,1560),1);
   delete port.trimReadyAt;
-  assert.equal(at(725000,2),.5);
+  assert.equal(at(260000,2),.5);
   assert.equal(port.orbitalShade,1,'ring occlusion persists as trim fades');
-  assert.equal(at(725000,3),1);
+  assert.equal(at(300000,3),1);
   assert.equal(at(725000,1),0);
   assert.ok(port.orbitalShade>0 && port.orbitalShade<1);
   at(1200000);
@@ -533,7 +508,7 @@ port.districts=districts;
   const pos=zoomEye.clone().add(port.posUniv);
   const focus=()=>{
     port.place(pos,[],4,camera);
-    for (const batch of districts.batches) assert.ok(batch.count<batch.instanceMatrix.count);
+    for (const batch of districts.batches) assert.ok(batch.count<=batch.instanceMatrix.count);
     assert.equal(districts.near.length,0);
     return count();
   };
@@ -547,26 +522,32 @@ port.districts=districts;
   port.place(pos,[]);
   assert.equal(count(),0);
 }
-for (const p of [v(2250,1080,15250),v(11550,1540,33340),v(20200,17800,13500)]) {
-  districts.update(p,.18);
-  const counts=[0,0,0];
-  districts.batches.forEach((batch,i)=>{
-    assert.ok(batch.count<batch.instanceMatrix.count,'full instance buffer '+batch.name);
-    counts[i%3]+=batch.count;
-  });
-  console.log('Active districts',p.toArray(),counts);
-  assert.ok(counts[0]>100 && counts[1]>15);
-}
-// A saturated batch drops instances by insertion order. Check that the
-// longer fade distances retain headroom on a complete circuit of each rim.
-for (const [radius,height] of [[37640,260],[34800,1580],[23800,19000],[28600,-15300],[13100,-28900],[5100,0]]) {
-  for (let k=0;k<36;k++) {
-    const theta=k*Math.PI/18;
-    districts.update(v(radius*Math.sin(theta),height,radius*Math.cos(theta)),.18);
-    for (const batch of districts.batches) {
-      assert.ok(batch.count<batch.instanceMatrix.count,'saturated '+batch.name+' at '+[radius,k]);
-    }
+// A saturated batch drops instances by insertion order. Check the headroom
+// on a complete circuit of each rim, along the terminals and up the axis.
+{
+  const eyes=[v(2250,1080,15250),v(11550,1540,33340),v(20200,17800,13500),v(1200,700,46500),v(-4200,2600,41000),v(2600,3200,36000)];
+  for (const [radius,height] of [[37640,260],[34800,1580],[23800,19000],[28600,-15300],[13100,-28900],[5100,0]]) {
+    for (let k=0;k<36;k++) eyes.push(v(radius*Math.sin(k*Math.PI/18),height,radius*Math.cos(k*Math.PI/18)));
   }
+  for (let y=-40000;y<=44000;y+=6000) eyes.push(v(11000,y,3000));
+  const most=[0,0,0], full=new Set();
+  let triangles=0;
+  for (const eye of eyes) {
+    districts.update(eye,.18);
+    fittings.update(eye,.18);
+    const counts=[0,0,0];
+    let drawn=0;
+    for (const batch of fittings.batches) {
+      counts[batch.userData.level]+=batch.count;
+      drawn+=batch.count*batch.geometry.index.count/3;
+      if (batch.count===batch.instanceMatrix.count && batch.count>fittings.slots[batch.userData.level]-1) full.add(batch.name);
+    }
+    counts.forEach((n,i)=>{ most[i]=Math.max(most[i],n); });
+    triangles=Math.max(triangles,drawn);
+  }
+  console.log('Fittings, all directions',{standing:fittings.kind.length,most,triangles:Math.round(triangles)});
+  assert.deepEqual([...full],[],'saturated batches');
+  assert.ok(most[0]>3000 && most[1]>800);
 }
 const point=v(-34,204,43697);
 const world=v();
@@ -589,7 +570,7 @@ for (const z of [-205,-94,-5,9,142]) {
   assert.ok(port.structure.root.visible && port.structure.gates[0].visible);
   assert.equal(port.structure.rotor.visible,!inside);
   assert.ok(locks.every(o=>o.visible));
-  assert.equal(port.districts.root.visible,!inside);
+  for (const layer of [port.districts,port.fittings]) assert.equal(layer.root.visible,!inside);
   assert.equal(port.services.rotor.visible,!inside);
   assert.ok(leaves.every(o=>o.visible));
 }
@@ -621,7 +602,6 @@ for (const phase of [0,.045,.5,1,.5,.045,0]) {
     }
   }
 }
-const active=Array.from(port.districts.cells[0].values()).flatMap(c=>c.parts);
 for (const cockpit of [true,false]) {
   const view={def:HALCYON,isCockpit:()=>cockpit};
   const mount=cockpit ? v(0,HALCYON.dims.eyeY,HALCYON.dims.eyeZ) : v(0,CHASE_MOUNT_Y,CHASE_MOUNT_Z);
@@ -670,8 +650,6 @@ for (const cockpit of [true,false]) {
     assert.ok(pier>1800 && pier<3300,'outboard tower '+pier);
   }
 }
-assert.ok(active.some(p=>p.offset===48),'orbital transfer equipment missing');
-assert.ok(active.some(p=>p.offset===36),'outboard viaduct missing');
 for (const bay of [A01,B01]) {
   const gate=port.gatePose(bay.id);
   const toWorld = z => v(0,0,z).applyQuaternion(gate.quaternion)

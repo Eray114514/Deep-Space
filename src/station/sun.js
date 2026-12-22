@@ -12,10 +12,14 @@ const axis = new THREE.Vector3();
 const focus = new THREE.Vector3();
 const projection = new THREE.Matrix4();
 
-// Draw a nested prefix of the same instance buffer in each shadow pass.
+// Draw a nested prefix of the same instance buffer in each local pass.
+// Instances are relief on a permanent shell, below the 23 m texel of the
+// silhouette map, and so are other meshes marked as minor.
 // Test the actual scaled bounds in the light's XY plane, never cull by Z:
 // distant ring segments can still cast a shadow across the entire pier.
 const half = new THREE.Vector3(), middle = new THREE.Vector3();
+// A batch may list the copies that can matter to the local maps first.
+const casting = obj => obj.userData.cast ?? obj.count;
 export function casterOrder(obj,light,tiles,packed,order,counts) {
   const g=obj.geometry;
   if (!g.boundingBox) g.computeBoundingBox();
@@ -23,9 +27,8 @@ export function casterOrder(obj,light,tiles,packed,order,counts) {
   g.boundingBox.getCenter(middle);
   const m=light.elements, a=obj.instanceMatrix.array;
   const near=tiles[1], mid=tiles[2];
-  const hardware=obj.userData.detailLevel===2;
-  let tight=0,local=0,all=0;
-  for (let j=0;j<obj.count;j++) {
+  let tight=0,local=0;
+  for (let j=0;j<casting(obj);j++) {
     const t=j*16;
     const xx=m[0]*a[t]+m[4]*a[t+1]+m[8]*a[t+2];
     const xy=m[0]*a[t+4]+m[4]*a[t+5]+m[8]*a[t+6];
@@ -45,24 +48,22 @@ export function casterOrder(obj,light,tiles,packed,order,counts) {
         band=Math.abs(x-near.x)<=near.z+rx && Math.abs(y-near.y)<=near.z+ry ? 2 : 1;
       }
     }
-    // Fine hardware is smaller than the 23 m silhouette texel.
-    if (hardware && !band) continue;
-    if (band) {
-      order[all++]=order[local];
-      if (band===2) {
-        order[local++]=order[tight];
-        order[tight++]=t;
-      } else order[local++]=t;
-    } else order[all++]=t;
+    if (!band) continue;
+    order[local]=t;
+    if (band===2) {
+      order[local]=order[tight];
+      order[tight++]=t;
+    }
+    local++;
   }
-  counts[0]=hardware ? 0 : all;
+  counts[0]=0;
   counts[1]=tight;
   counts[2]=local;
-  for (let j=0;j<all;j++) {
+  for (let j=0;j<local;j++) {
     const src=order[j];
     for (let i=0;i<16;i++) packed[j*16+i]=a[src+i];
   }
-  return all;
+  return local;
 }
 
 // A large static assembly can be kilometres outside both local maps.
@@ -71,15 +72,11 @@ export function casterOrder(obj,light,tiles,packed,order,counts) {
 // no receiver of this caster can sample its shadow from the outer one.
 // Keep a generous border for normal offset and the PCF footprint.
 export function casterMask(obj,lightModel,tiles) {
-  if (obj.isInstancedMesh) return 7;
+  if (obj.isInstancedMesh) return 6;
   const g=obj.geometry;
   if (!g.boundingBox) g.computeBoundingBox();
-  return boxMask(g.boundingBox,lightModel,tiles);
-}
-
-function boxMask(box,lightModel,tiles) {
-  box.getCenter(middle).applyMatrix4(lightModel);
-  box.getSize(half).multiplyScalar(.5);
+  g.boundingBox.getCenter(middle).applyMatrix4(lightModel);
+  g.boundingBox.getSize(half).multiplyScalar(.5);
   const a=lightModel.elements;
   const rx=Math.abs(a[0])*half.x+Math.abs(a[4])*half.y+Math.abs(a[8])*half.z;
   const ry=Math.abs(a[1])*half.x+Math.abs(a[5])*half.y+Math.abs(a[9])*half.z;
@@ -93,37 +90,7 @@ function boxMask(box,lightModel,tiles) {
     if (x+rx<inner && y+ry<inner) mask=0;
     mask|=1<<i;
   }
-  return mask;
-}
-
-// Keep the full silhouette draw contiguous. The two high resolution
-// cascades cover only a small fraction of a ring, even on a grazing pass.
-// Group consecutive mounts in local space once, including on the rotor.
-export function deckRanges(obj) {
-  const g=obj.geometry;
-  if (!g.boundingBox) g.computeBoundingBox();
-  const matrix=new THREE.Matrix4(), placed=new THREE.Box3();
-  const ranges=[];
-  for (let start=0;start<obj.count;start+=64) {
-    const box=new THREE.Box3();
-    const end=Math.min(start+64,obj.count);
-    for (let i=start;i<end;i++) {
-      obj.getMatrixAt(i,matrix);
-      box.union(placed.copy(g.boundingBox).applyMatrix4(matrix));
-    }
-    box.expandByScalar(.25);
-    ranges.push({start,end,box,mask:0});
-  }
-  return ranges;
-}
-
-export function deckMask(ranges,lightModel,tiles) {
-  let mask=1;
-  for (const range of ranges) {
-    range.mask=boxMask(range.box,lightModel,tiles);
-    mask|=range.mask;
-  }
-  return mask;
+  return obj.userData?.minor ? mask & 6 : mask;
 }
 
 function clip(light, tile, gpu, extent) {
@@ -191,17 +158,11 @@ class NativeDepth {
         format:'float32x4',offset:16*i,shaderLocation:i+2,
       }))},
     ]};
-    // Permanent decks have no per-instance fade. Their orbital shadows
-    // can use the depth-only path even during the global light blend.
-    this.deckPipeline=objects.some(o=>o.isInstancedMesh && o.userData.detailLevel==null) && d.createRenderPipeline({
-      label:'Tianque / deck depth',layout,depthStencil,vertex:instances,
-    });
-    this.pipeline=objects.some(o=>o.isInstancedMesh && o.userData.detailLevel!=null) && d.createRenderPipeline({
+    this.pipeline=objects.some(o=>o.isInstancedMesh) && d.createRenderPipeline({
       label:'Tianque / district depth',layout,depthStencil,vertex:instances,
       fragment:{module,entryPoint:'fs',targets:[]},
     });
-    // Share local transforms between cascades. The permanent orbital decks
-    // need a single upload even when the entire residence ring rotates.
+    // Share local transforms between cascades.
     const capacity=objects.reduce((sum,o)=>sum+(o.instanceMatrix?.count||1),0);
     const ids=new Uint32Array(capacity), local=new Float32Array(capacity*16);
     let start=0;
@@ -215,11 +176,10 @@ class NativeDepth {
     });
     this.ids=upload(ids,GPUBufferUsage.VERTEX);
     this.local=upload(local,GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST);
-    const n=Math.max(...objects.map(o=>o.userData.detailLevel!=null ? o.instanceMatrix.count : 0));
+    const n=Math.max(...objects.map(o=>o.instanceMatrix?.count ?? 0));
     this.order=new Uint32Array(n);
     this.packed=new Float32Array(n*16);
-    this.counts=objects.map(o=>o.userData.detailLevel!=null ? new Uint32Array(3) : null);
-    this.decks=objects.map(o=>o.isInstancedMesh && o.userData.detailLevel==null ? deckRanges(o) : null);
+    this.counts=objects.map(o=>o.isInstancedMesh ? new Uint32Array(3) : null);
     this.transforms=new Float32Array(objects.length*16);
     this.matrix=new THREE.Matrix4();
     this.maps=textures.map(tex=>{
@@ -238,15 +198,14 @@ class NativeDepth {
       const obj=this.objects[i], counts=this.counts[i];
       if (!obj.visible || !obj.parent.visible) continue;
       this.matrix.multiplyMatrices(light,obj.matrixWorld);
-      this.mask[i]=tiles.length===1 ? 1 :
-        this.decks[i] ? deckMask(this.decks[i],this.matrix,tiles) : casterMask(obj,this.matrix,tiles);
+      this.mask[i]=tiles.length===1 ? 1 : casterMask(obj,this.matrix,tiles);
       if (!counts) {
         activeTiles|=this.mask[i];
         continue;
       }
       const active=casterOrder(obj,this.matrix,
         tiles,this.packed,this.order,counts);
-      this.mask[i]=(counts[0]?1:0) | (counts[1]?2:0) | (counts[2]?4:0);
+      this.mask[i]=(counts[1]?2:0) | (counts[2]?4:0);
       activeTiles|=this.mask[i];
       if (active) this.device.queue.writeBuffer(this.local,this.starts[i]*64,this.packed,0,active*16);
     }
@@ -270,9 +229,9 @@ class NativeDepth {
       for (let i=0;i<this.objects.length;i++) {
         const obj=this.objects[i];
         if (!obj.visible || !obj.parent.visible || !(this.mask[i] & (1<<k))) continue;
-        const count=this.counts[i]?.[k] ?? (obj.isInstancedMesh ? obj.count : 1);
+        const count=this.counts[i]?.[k] ?? 1;
         if (!count) continue;
-        const pipeline=this.decks[i] ? this.deckPipeline : obj.isInstancedMesh ? this.pipeline : this.solid;
+        const pipeline=obj.isInstancedMesh ? this.pipeline : this.solid;
         if (pipeline!==activePipeline) {
           pass.setPipeline(pipeline);
           activePipeline=pipeline;
@@ -295,16 +254,7 @@ class NativeDepth {
           pass.setVertexBuffer(0,g.position);
           pass.setIndexBuffer(g.index,g.format);
         }
-        const ranges=k>0 && this.decks[i];
-        if (ranges) {
-          // Merge contiguous visible blocks without repacking any matrices.
-          for (let j=0;j<ranges.length;j++) {
-            if (!(ranges[j].mask & (1<<k))) continue;
-            const start=ranges[j].start;
-            while (j+1<ranges.length && (ranges[j+1].mask & (1<<k))) j++;
-            pass.drawIndexed(obj.geometry.index.count,ranges[j].end-start,0,0,this.starts[i]+start);
-          }
-        } else pass.drawIndexed(obj.geometry.index.count,count,0,0,this.starts[i]);
+        pass.drawIndexed(obj.geometry.index.count,count,0,0,this.starts[i]);
       }
       pass.end();
       this.device.queue.writeBuffer(buffer,0,this.transforms);
@@ -336,7 +286,7 @@ class GlDepth {
       void main(){
         vec4 p=vec4(position,1.0);
         #ifdef USE_INSTANCING
-          p=instanceMatrix*p;
+          p=vec4((instanceMatrix*p).xyz,instanceMatrix[3].w);
         #endif
         coverage=p.w;
         gl_Position=projectionMatrix*modelViewMatrix*vec4(p.xyz,1.0);
@@ -368,7 +318,7 @@ class GlDepth {
         const mesh=this.scene.children[i];
         this.mask[i]=tiles.length===1 ? 1 :
           casterMask(this.objects[i],this.matrix.multiplyMatrices(light,this.objects[i].matrixWorld),tiles);
-        if (mesh.isInstancedMesh) mesh.count=this.objects[i].count;
+        if (mesh.isInstancedMesh) mesh.count=casting(this.objects[i]);
         mesh.matrix.copy(this.objects[i].matrixWorld);
         mesh.matrixWorldNeedsUpdate=true;
       }
@@ -439,7 +389,7 @@ export class PortSun {
     // The outer map spans the whole silhouette: 47 km for Tianque.
     this.tiles[0].set(0,0,port.shadowExtent ?? 47000,mapSize[0]);
     const meshes=[...port.structure.root.children,...port.services.root.children,
-      ...(port.districts?.batches ?? []),...(port.districts?.decks ?? [])];
+      ...(port.districts?.batches ?? []),...(port.fittings?.batches ?? []).filter(b=>b.userData.level<2)];
     const Backend=renderer.isWebGPURenderer ? NativeDepth : GlDepth;
     // Depth only needs position and topology. Keep one stable stream for
     // both backends, following the original moving leaf's live matrix.

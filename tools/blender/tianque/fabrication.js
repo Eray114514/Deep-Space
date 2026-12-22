@@ -98,26 +98,6 @@ export class Fabricator {
       .map(([a,b]) => vertical ? this.point(a,z,-b) : this.point(a,b,z))), coat, cap);
   }
 
-  // Axial spindle, tapered collars, and the turned pressure vessels attached
-  // to the docks. Separate cap disks also work for a multi-step concave neck.
-  lathe(x,z,rows,coat,steps=24) {
-    const loops = rows.map(([y,r])=>Array.from({length:steps},(_,i)=>
-      this.point(x+Math.sin(i*tau/steps)*r,y,z+Math.cos(i*tau/steps)*r)));
-    this.face(loops[0].slice().reverse(),coat);
-    for (let i=1;i<loops.length;i++) this.join(loops[i-1],loops[i],rows[i][2] || coat);
-    this.face(loops.at(-1),coat);
-  }
-
-  // A ribbon extruded along a meridian. The coating transitions happen at
-  // actual rebates in the shell, so edge highlights move with the sun.
-  rail(rows, coat, vertical=false) {
-    const rings=rows.map(([z,x,y,w,h,r])=>octagon(x,y,w,h,r)
-      .map(([a,b])=>vertical ? this.point(a,z,-b) : this.point(a,b,z)));
-    this.face(rings[0].slice().reverse(),coat);
-    for (let i=1;i<rings.length;i++) this.join(rings[i-1],rings[i],rows[i][6] || coat);
-    this.face(rings.at(-1),coat);
-  }
-
   box(x, y, z, w, h, depth, coat, cut = 0) {
     this.hull([[z-depth/2,x,y,w,h,cut], [z+depth/2,x,y,w,h,cut]], coat);
   }
@@ -131,26 +111,6 @@ export class Fabricator {
       return p.clone().addScaledVector(side, width*k*Math.cos(t)).addScaledVector(up, depth*k*Math.sin(t));
     });
     this.loft([edge(lo), edge(hi)], coat);
-  }
-
-  // Closed radial section in the (radius, elevation) plane. Decreasing
-  // longitude keeps the cross section right handed. No coplanar caps on loops.
-  revolve(profile, coat, start = 0, end = tau, steps = 64) {
-    const slice = (a) => profile.map(([r,y]) => this.point(r*Math.sin(a), y, r*Math.cos(a)));
-    let last = slice(end);
-    const closed = Math.abs(end - start - tau) < 1e-5;
-    const cap = Array.isArray(coat[0]) ? coat[0] : coat;
-    if (!closed) this.face(last.slice().reverse(), cap);
-    for (let i = 1; i <= steps; i++) {
-      const next = slice(end + (start - end) * i / steps);
-      this.join(last, next, coat);
-      last = next;
-    }
-    if (!closed) this.face(last, cap);
-  }
-
-  ring(r, y, w, h, coat, cut = 0, start, end, steps) {
-    this.revolve(octagon(r, y, w, h, cut), coat, start, end, steps);
   }
 
   label(x, y, z, w, h, row) {
