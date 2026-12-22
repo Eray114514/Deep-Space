@@ -6,14 +6,9 @@ export const GROUND_COVER_WGSL = /* wgsl */`
 fn coverAngles(p: vec3f, phase: vec4f) -> vec4f {
   return phase + vec4f(${COVER_WAVES.map(v => 'dot(p, vec3f(' + v.join(', ') + '))').join(',\n    ')});
 }
-fn groundWear(p: vec3f, phase: vec4f) -> f32 {
-  let wave = sin(coverAngles(p, phase));
-  return 0.5 + dot(wave, vec4f(0.19, 0.135, 0.105, 0.07)) + 0.08 * wave.x * wave.w;
-}
 
-// Interpolate the eight corners of a periodic 3D lattice. The four
-// coordinates come from the same projections as groundWear, but groups
-// of plants pick independent corners rather than following parallel waves.
+// Interpolate the eight corners of a periodic 3D lattice. Groups of plants
+// pick independent corners rather than following parallel waves.
 fn meadowHash(key: vec4u) -> vec4f {
   var h = (key ^ (key >> vec4u(16))) * 0x7feb352du;
   h = (h ^ (h >> vec4u(15))) * 0x846ca68bu;
@@ -33,6 +28,13 @@ fn meadowNoise(p: vec3f, size: vec3u) -> f32 {
 fn meadowCoords(p: vec3f, phase: vec4f, turns: f32) -> vec4f {
   let cycles = (vec4u(u32(turns)) >> vec4u(0, 6, 12, 18)) & vec4u(63);
   return (coverAngles(p, phase) * 0.15915494309 + vec4f(cycles)) / 64.0;
+}
+// Patches of a few metres, of one or two, and of a stride. (Sines of these
+// projections did it once, and laid the bare places of dry country in rows.)
+fn groundWear(p: vec3f, phase: vec4f, turns: f32) -> f32 {
+  let q = meadowCoords(p, phase, turns);
+  return 0.5 + 0.68 * meadowNoise(q.xyz, vec3u(32, 32, 16)) + 0.66 * meadowNoise(q.yzx, vec3u(64, 64, 64))
+    + 0.36 * meadowNoise(q.zwy, vec3u(128, 128, 128));
 }
 // Broad fronts move through the planted field and the terrain canopy at
 // the same speed. Integer harmonics keep both independent origins seamless.

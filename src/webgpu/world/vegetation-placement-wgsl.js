@@ -207,7 +207,7 @@ export const generatePlant = /* wgsl */`
     // Poor ground is never covered: the plants stand apart round the same
     // bare places the soil shows (groundWear in the terrain's shader).
     let poor=max(0.62*country.x*(1.0-country.y),0.80*country.z);
-    if (poor>0.01 && groundWear(root,u.coverPhase)+0.22*(randomLane(seed,22u)-0.5)>1.02-0.62*poor) { return; }
+    if (poor>0.01 && groundWear(root,u.coverPhase,u.lod.w)+0.22*(randomLane(seed,22u)-0.5)>1.02-0.62*poor) { return; }
     let depth=clamp(bank+(randomLane(seed,10u)-0.5)*0.16,0.0,1.0);
     let tall=max(depth-0.5,0.0);
     height*=select(1.0+2.9*tall,0.42+1.16*depth,depth<0.5);
