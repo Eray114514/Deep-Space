@@ -67,6 +67,11 @@ def roof():
                        (b[0],z+side*(b[2]*.5-.024),b[1]),.722,D)
                 f.link((a[0],z+side*(a[2]*.5+.246),a[1]+.302),
                        (b[0],z+side*(b[2]*.5+.246),b[1]+.302),.148,M,6)
+        # A light line in each web draws the vault from one end to the other.
+        for side in (-1,1):
+            for a,b in zip(profile,profile[1:]):
+                quad=[f.p(q[0],z+side*(q[2]*.5+.03),q[1]+q[3]*.3+t) for q,t in ((a,-.17),(b,-.17),(b,.17),(a,.17))]
+                poly(quad[::-1] if side>0 else quad,ICE)
         for side in (-1,1):
             for x in (-19,-8,8,19):
                 if side==1:
@@ -110,26 +115,16 @@ def hoist():
         # Curved girder flanges straddle the movable carriage.
         for y,c in ((40.21,S),(44.23,A)):
             f.wafer(0,y,104.04,.66,1.58,3.16,c,.21)
-        panel(f,0,42.22,.73,102.89,3.48,O,1.46,.63)
-        for i in range(16):
-            x=(i-7.5)*6.12
-            f.wafer(x,42.22,5.92,2.91,.824,.21,Y if i%7 else I,.18)
-            if i in (7,8):
-                f.fill(x,42.22,5.76,2.64,.847,D)
-                f.print(x,42.22,.85,'TQ' if i==7 else 'H4',4.26,1.88,I)
-            elif i in (0,1,14,15):
-                f.tape(x,42.24,.848,4.91,2.59,3,D)
-            else:
-                f.wafer(x,42.22,5.62,2.44,.891,.14,O,.41)
-                f.fill(x,42.22,4.22,.23,.917,S)
-                a=1 if i%2 else -1
-                for t in (-1,1):
-                    f.link((x+t*2.32,42.22-a*1.26,1.022),(x,42.22+a*1.26,1.022),.164,S)
-                    f.link((x+t*2.32,42.22-a*1.26,1.141),(x,42.22+a*1.26,1.141),.086,A)
-                for t in (-1,1):
-                    lathe(f,x+t*2.68,42.283,[(.187,.859),(.187,1.083,IRON),(.141,1.133,STEEL)],6)
-            for k in (-1,1):
-                f.wafer(x+k*2.92,42.19,.1,3.23,1.42,.84,S)
+        panel(f,0,42.22,.73,102.89,3.48,S,1.46,.63)
+        for i in range(8):
+            x=(i-3.5)*12.4
+            for t in (-1,1):
+                f.slab([(x+t*3.1-2.9,40.95),(x+t*3.1+2.9,40.95),(x+t*3.1+2.9,43.1),(x+t*3.1+2.3,43.6),
+                        (x+t*3.1-2.9,43.6)],.95,.4,T if (i+t)%3 else A,.12,D)
+            f.wafer(x+6.2,42.22,.62,3.23,1.3,.84,D,.16)
+            f.fill(x,41.35,11.2,.1,.965,ICE)
+            if i in (1,6):
+                f.print(x-3.1,42.5,.965,'H4',2.1,1,I)
         rails(f,0,44.55,1.34,97)
         for s in (-1,1):
             x=s*50.91

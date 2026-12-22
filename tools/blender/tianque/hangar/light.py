@@ -17,6 +17,9 @@ def irradiance(pos,nrm):
     up=np.maximum(ny,0)
     light=rgb(.058+.031*down+.052*up,(.69,.783,.94))
     light+=rgb(.39*gain(x/32,y/47,(z+94)/46),(.82,1.,1.02))
+    # The pale deck throws the floods back up into the vault.
+    vault=np.clip((y-24)/16,0,1)
+    light+=rgb(vault*(.2+.3*down)*(.55+.45*gain(x/52,0,(z+94)/80)),(.74,.9,1.))
     # Rows of large softboxes above the departure lanes.
     axial=np.maximum(.17,.61*ny+.39)
     for s in (-1,1):
@@ -64,6 +67,10 @@ def irradiance(pos,nrm):
     direction=nx*(-x/66)+ny*.74+nz*((-92-z)/114)
     light*=np.clip(.46+.39*direction,.215,.88)[:,None]
     light*=np.where((y<.045)&(np.abs(x)<44),.615,1.)[:,None]
+    for i in range(8):
+        # Strips in the rib webs graze the panels on both sides.
+        near=np.maximum(0,np.abs(z+10.82+i*24.16)-1.6)/5.2
+        light+=rgb(.62*vault/(1+near**2)**2,(.62,.86,1.))
     for s in (-1,1):
         light+=rgb(.92*gain((x-s*2.88)/.78,y/.61,(z+159)/28),(.16,.53,.44))
         for i in range(7):
@@ -122,7 +129,6 @@ def finish(p,n,store):
         lum*=np.where((y<.031)&(np.abs(x)<4.191),.77,1)
     else:
         lum=.64+.266*np.exp(-((y-1.42)/3.2)**2)
-        lum*=np.where(y>25,.67,1.)
         lum*=np.where((y<.032)&(np.abs(x)<32),.91,1.)
     return np.column_stack([lum*wear*(1-residue*.5)*1.028,lum*wear*(1-residue*.81),
                             lum*wear*(1-residue)*.914])

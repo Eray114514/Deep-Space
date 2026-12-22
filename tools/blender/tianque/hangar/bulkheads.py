@@ -1,5 +1,6 @@
 """Portal collar, aft pressure wall and components shared with the gallery frames."""
 from loft import *
+from fittings import IRON, STEEL
 
 def panel(f,x,y,z,w,h,c=A,d=.27,k=.22):
     f.wafer(x,y,w,h,z,d,c,k,min(d*.21,k*.36))
@@ -73,7 +74,7 @@ def frontwall():
         if abs(j-6)==1:
             lamp(f,x,54.46,10.71,2.41,.12,TEAL)
     f.wafer(0,50.57,22.58,5.11,10.63,.45,B,.197)
-    f.print(0,50.01,10.65,'A  /  01',15.8,3.41,W)
+    f.print(0,50.3,10.65,'A01',7.6,2.5,W)
     for s in (-1,1):
         for j in range(8):
             x=s*(4.41+j*5.61)
@@ -122,29 +123,84 @@ def frontwall():
             x=s*(3.46+k*5.24)
             f.wafer(x,47.89,4.6,.24,9.62,1.2,D)
 
+def buttress(f,x,section,trim):
+    # Section rows are height, depth of the face, width and thickness.
+    loft([[f.p(a,y,-b) for a,b in rect(x,d*.5-z,w,d,w*.2)] for y,z,w,d in section],S,trim)
+
+def mirrored(points,s,x):
+    """Outline given for the starboard half, always counter-clockwise."""
+    out=[(x+s*a,b) for a,b in points]
+    return out if s>0 else out[::-1]
+
 def aftwall():
     area('04 • Inbound pressure transfer')
     f=back
     f.fill(0,32.5,134,51,0,D)
     for s in (-1,1):
         f.fill(s*36,3.5,62,7,0,S)
-        for i in range(6):
-            x=s*(10.44+i*9.53)
-            f.wafer(x,29,9.54,56.63,1.17,1.3,D,.7)
-            for j in range(3):
-                y=7.5+17.6*j
-                panel(f,x,y+1.17,1.49,8.89,16.9,S if j==2 or i==1 else T,.91,.42)
-                f.wafer(x,y+1.2,8.12,15.75,1.62,.26,A if j!=2 else S,.28)
-                f.fill(x,y+4.5,8.02,.091,1.645,D)
-                f.fill(x,y-2.44,8.02,.091,1.645,D)
-                if i%2==0:
-                    filterbank(f,x,y-4.19,1.79,6.81,2.41,6)
-            if i>=1:
-                f.wafer(x-s*4.8,27,1.51,53.01,2.32,2.71,S,.34)
-                f.wafer(x-s*4.8,24,.53,42.01,2.64,.55,M)
-            if i in (1,4):
+        # Hull frames carry the bulkhead. Armour lies in sheets between them,
+        # and the crew gallery crosses in front at the second level.
+        for j in range(4):
+            x=s*(10.6+13.8*j)
+            buttress(f,x,[(0,5.1,3.3,5.1),(2.4,4.9,3.3,4.9),(7.6,3.1,2.4,3.1),(15.4,2.9,2.4,2.9),
+                          (20.9,3.3,2.4,3.3),(24.2,5.5,2.9,5.5),(27.4,5.5,2.9,5.5),(35.6,3.4,2.3,3.4),
+                          (40.4,6.1,2.7,6.1),(51.4,8.4,3.4,8.4)],[A,S,D,D,D,D,D,S])
+            f.fill(x,11.3,.34,6.7,3.05,B)
+            f.fill(x,11.3,.11,6.5,3.07,ICE)
+            f.wafer(x,25.8,1.7,2.3,5.62,.3,D,.3)
+            f.fill(x,25.8,1.1,.16,5.64,LED)
+            f.wafer(x,1.2,2.5,1.5,5.24,.4,S,.34)
+        for j in range(4):
+            x=s*(17.5+13.8*j)
+            w=5.42
+            # Plant level, behind the lockers and the two personnel locks.
+            f.wafer(x,3.6,2*w,7,.7,.7,B,.2)
+            if j==1:
                 access(f,x,2.63,S,'AIR   /   01')
-            lamp(f,x,15.66,2.11,4.73,.26,LED)
+                for k in (-1,1):
+                    f.slab(mirrored([(2.1,.3),(w,.3),(w,6.9),(3.1,6.9),(2.1,5.9)],s*k,x),2.3,1.7,T,.13,S)
+                    filterbank(f,x+s*k*3.8,4.4,2.36,2.3,2.6,8)
+                f.slab(mirrored([(-2.7,4.15),(2.7,4.15),(1.7,6.9),(-1.7,6.9)],s,x),1.9,1.3,S,.13)
+            else:
+                for k in range(4):
+                    a=x+(k-1.5)*2.7
+                    f.slab([(a-1.27,.35),(a+1.27,.35),(a+1.27,5.3),(a+.8,5.9),(a+.8,6.9),(a-1.27,6.9)],
+                           2.1+.3*((k+j)%2),1.6,T if (k+j)%3 else A,.1,S)
+                    f.wafer(a-.1,2.4,1.5,2.5,2.46,.3,D,.16)
+                    slotted=(k*2+j)%3
+                    for q in range(5 if slotted else 2):
+                        f.wafer(a-.1,1.6+q*.4,1.2,.17,2.52,.1,S,.03)
+                    f.fill(a-.75,5.1,.12,1.5,2.42,TEAL if slotted else FIRE)
+            lamp(f,x,7.55,2.5,6.6,.16,LED)
+            # The armour belt. Each sheet keys into its neighbour with a step.
+            f.slab(mirrored([(-w,8.2),(1.1,8.2),(2.5,9.6),(2.5,14.9),(-w,14.9)],s,x),2.5,2,S,.2,T)
+            f.slab(mirrored([(1.42,8.2),(w,8.2),(w,14.9),(2.82,14.9),(2.82,9.46)],s,x),2.1,1.6,T,.17,S)
+            if j%2:
+                f.wafer(x-s*2.1,9.35,5.2,.9,2.56,.2,D,.2)
+                for q in range(3):
+                    f.wafer(x-s*2.1,9.09+q*.26,4.8,.12,2.61,.1,S,.03)
+            else:
+                f.wafer(x-s*4.2,11.6,.7,4.6,2.56,.2,D,.2)
+                f.fill(x-s*4.2,11.6,.1,4,2.57,ICE)
+            f.fill(x+s*4.1,13.9,1.7,.09,2.13,LIGHT)
+            # Above the gallery the sheets stand proud in two depths.
+            f.wafer(x,30.4,2*w,15.4,1.2,1.1,B,.3)
+            f.slab(mirrored([(-w,23.1),(w,23.1),(w,27.2),(3.3,29.3),(-2.6,29.3),(-w,27)],s,x),3.7,2.9,S,.28,D)
+            f.slab(mirrored([(-w,27.5),(-2.75,29.62),(-.2,29.62),(-.2,37.9),(-3.9,37.9),(-w,36.4)],s,x),2.9,2.1,T,.2,S)
+            f.slab(mirrored([(.14,29.62),(3.42,29.62),(w,27.6),(w,36.4),(3.9,37.9),(.14,37.9)],s,x),2.6,1.8,S,.2,T)
+            # Hoist track across the sheet, with a parked trolley.
+            f.wafer(x,24.3,9.7,.5,3.78,.4,B,.1)
+            for q in (-1,1):
+                f.wafer(x,24.3+q*.31,9.7,.12,3.9,.3,A,.04)
+            f.wafer(x+s*(j*2.3-3.4),24.3,1.5,1,4.15,.5,T,.16)
+            if j%2:
+                f.wafer(x+s*2,27.3,3.4,1.5,3.76,.3,D,.3)
+                for q in range(5):
+                    f.wafer(x+s*2,26.78+q*.26,3,.12,3.82,.12,S,.03)
+            f.wafer(x-s*2.8,33.6,3.1,5.1,3.02,.4,D,.35)
+            for q in range(8):
+                f.wafer(x-s*2.8,31.6+q*.57,2.7,.27,3.1,.14,S,.05)
+            f.fill(x+s*2.9,36.3,3.2,.13,2.63,ICE)
         x=s*6.86
         panel(f,x,4.1,3.62,3.47,8.2,S,3.85,.42)
         panel(f,x,4.01,3.89,2.81,7.74,A,.52,.39)
@@ -155,26 +211,43 @@ def aftwall():
             f.fill(x,2+j*1.24,1.36,.083,3.935,I)
         for j in range(7):
             x=s*(12.42+7.82*j)
-            f.wafer(x,18.79,7.3,4.54,3.44,4.8,S,.48)
+            f.wafer(x,18.79,7.3,4.54,3.44,3.4,S,.48)
             f.wafer(x,18.79,7.21,3.6,3.56,.36,B,.24)
             for k in range(5):
                 c=G if j%3 or k<2 else (.074,.15,.21,1)
                 f.fill(x+1.384*(k-2),18.74,1.325,2.94,3.581,c)
                 f.fill(x+1.384*(k-2),19.71,1.225,.083,3.595,LED)
+                f.wafer(x+1.384*(k-1.5),18.74,.12,3.1,3.7,.24,S)
         f.wafer(s*33.9,16.39,53,1.18,5.04,5.32,A,.19)
+        f.fill(s*33.9,16.2,52,.14,5.06,ICE)
         rails(f,s*33.9,16.98,4.83,52.74)
     f.wafer(0,8.21,16.89,2.42,4.37,4.56,D,.31)
-    f.print(0,8.27,4.398,'FREIGHT    /    01',13.9,1.06,W)
+    f.print(0,8.27,4.398,'FREIGHT  01',5.6,.74,W)
     lamp(f,0,9.43,4.67,11.71,.19,LED)
     for i in range(4):
         f.wafer(0,7.17,10.18,.33,.16+i*1.23,.27,A)
-    panel(f,0,23.93,4.411,15.2,29.03,S,4.67,.831)
-    f.wafer(0,24,13.42,26.89,4.53,.24,D,.88)
-    f.fill(0,32.96,9.89,4.07,4.554,O)
-    f.print(0,32.93,4.571,'A    /    BERTH',8.01,1.53,W)
-    f.print(0,23.98,4.612,'01',11.861,10.81,I)
-    f.print(0,15.98,4.62,'T I A N Q U E',10.23,1.21,I)
-    f.tape(0,12.76,4.56,10.23,1.518,13)
+    # The keel post over the freight lock: two cheeks around a deep channel
+    # that holds the door counterweights.
+    f.slab([(-6.3,10),(6.3,10),(8.9,13.4),(8.9,37),(6.4,39.6),(-6.4,39.6),(-8.9,37),(-8.9,13.4)],4.1,4.1,D,.34,S)
+    for s in (-1,1):
+        f.slab(mirrored([(2.7,10.6),(5.9,10.6),(8.3,13.8),(8.3,22.9),(6.6,24.9),(2.7,24.9)],s,0),5.2,1.2,A,.24,S)
+        f.slab(mirrored([(2.7,25.25),(6.75,25.25),(8.3,23.4),(8.3,36.6),(6,38.9),(2.7,38.9)],s,0),5,1,S,.24,T)
+        f.fill(s*2.36,24.7,.13,27.4,4.12,ICE)
+        for k in range(5):
+            f.wafer(s*5.5,28+k*.62,3.4,.3,5.08,.16,D,.06)
+        f.wafer(s*5.3,35,2.9,3.1,5.12,.2,T,.4)
+        f.wafer(s*7.1,15.6,.5,4.4,5.32,.24,D,.15)
+        f.fill(s*7.1,15.6,.14,4,5.34,TEAL)
+        f.link((s*1.72,10.4,4.5),(s*1.72,39.2,4.5),.3,STEEL,10)
+        f.link((s*.62,10.4,4.4),(s*.62,39.2,4.4),.12,IRON,8)
+    # Weights hang at different heights on the two cables between the guides.
+    for y,h,c in ((13.4,5.4,S),(20.1,2.2,T),(28.7,7.6,S),(36.6,3.2,A)):
+        f.slab(rect(0,y,2.9,h,.3),4.86,.8,c,.12,D)
+        for q in range(int(h/.62)):
+            f.wafer(0,y-h*.5+.42+q*.62,2.3,.09,4.89,.06,D)
+        for s in (-1,1):
+            f.wafer(s*1.62,y,.5,min(1.4,h*.6),5.02,.7,IRON,.08)
+    f.print(5.3,20.8,5.215,'A01',4.2,1.7,I)
     for j in range(3):
         q=6.13+1.05*j
         f.wafer(0,40.31+1.59*j,118,1.31,q,q+.31,S)

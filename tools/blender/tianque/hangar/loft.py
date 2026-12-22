@@ -3,6 +3,7 @@ import bpy
 import math
 from math import sin, cos, pi, tau
 from mathutils import Vector
+import os
 import random
 
 rng=random.Random('tianque / flight deck 01')
@@ -15,7 +16,7 @@ T=(.19,.25,.25)
 I=(.43,.455,.45)
 Y=(.75,.39,.042)
 O=(.56,.127,.032)
-M=(.276,.116,.048)
+M=(.142,.108,.083)
 G=(.033,.135,.17)
 ICE=(.58,.84,1.,1)
 LED=(.88,.96,1.,1)
@@ -23,6 +24,7 @@ FIRE=(1.,.36,.055,1)
 RED=(1.,.046,.009,1)
 TEAL=(.11,.81,.65,1)
 LIGHT=(1.,.76,.46,1)
+FONT=os.path.join(bpy.utils.resource_path('LOCAL'),'datafiles','fonts','Inter.woff2')
 parts={}
 key='Shell'
 deck=False
@@ -64,15 +66,43 @@ def rect(x,y,w,h,t=0):
     k=min(t,w*.485,h*.485)
     return [(a+k,d),(b-k,d),(b,d+k),(b,e-k),(b-k,e),(a+k,e),(a,e-k),(a,d+k)]
 
+def inset(points,d):
+    """Mitred offset towards the inside of a counter-clockwise outline."""
+    out=[]
+    for i,(x,y) in enumerate(points):
+        (a,b),(c,e)=points[i-1],points[(i+1)%len(points)]
+        ux,uy=x-a,y-b
+        vx,vy=c-x,e-y
+        m,n=math.hypot(ux,uy),math.hypot(vx,vy)
+        ux,uy,vx,vy=ux/m,uy/m,vx/n,vy/n
+        k=d/max(.3,1+ux*vx+uy*vy)
+        out.append((x-(uy+vy)*k,y+(ux+vx)*k))
+    return out
+
+def halfplane(points,axis,value,sign):
+    """Sutherland-Hodgman against one grid line."""
+    out=[]
+    for i,q in enumerate(points):
+        p=points[i-1]
+        a,b=(p[axis]-value)*sign,(q[axis]-value)*sign
+        if a*b<0:
+            t=a/(a-b)
+            r=[p[j]+(q[j]-p[j])*t for j in (0,1)]
+            r[axis]=value
+            out.append(tuple(r))
+        if b>=0:out.append(q)
+    return out
+
 fontcache={}
-def glyphs(label):
-    if label in fontcache:return fontcache[label]
+def glyphs(label,steps=3):
+    if (label,steps) in fontcache:return fontcache[label,steps]
     font=bpy.data.curves.new('Stencil',type='FONT')
+    font.font=bpy.data.fonts.load(FONT,check_existing=True)
     font.body=label
     font.align_x='CENTER'
     font.align_y='CENTER'
     font.space_character=1.09
-    font.resolution_u=3
+    font.resolution_u=steps
     ob=bpy.data.objects.new('Letter',font)
     bpy.context.scene.collection.objects.link(ob)
     dg=bpy.context.evaluated_depsgraph_get()
@@ -87,8 +117,8 @@ def glyphs(label):
     cx=(min(x)+max(x))/2
     cy=(min(y)+max(y))/2
     result=[[(u-cx,v-cy) for u,v in f] for f in faces]
-    fontcache[label]=(result,max(x)-min(x),max(y)-min(y))
-    return fontcache[label]
+    fontcache[label,steps]=(result,max(x)-min(x),max(y)-min(y))
+    return fontcache[label,steps]
 
 class Plane:
     def __init__(self,pos=(0,0,0),u=(1,0,0),v=(0,1,0)):
@@ -103,7 +133,8 @@ class Plane:
     def fill(self,x,y,w,h,z,c,k=0):
         self.face(rect(x,y,w,h,k),z,c)
     def print(self,x,y,z,label,w,h,c=W):
-        tris,fw,fh=glyphs(label)
+        # Letters painted across the deck are read from a few metres away.
+        tris,fw,fh=glyphs(label,3 if h<.7 else 6 if h<1.6 else 14)
         sx=min(w/fw,h/fh*1.35)
         sy=min(h/fh,w/fw*1.28)
         for tri in tris:
@@ -113,6 +144,34 @@ class Plane:
     def wafer(self,x,y,w,h,z,d,c,k=0,b=0):
         rows=[(0,z-d),(0,z-b),(b,z)] if b else [(0,z-d),(0,z)]
         loft([[self.p(u,v,q) for u,v in rect(x,y,w-2*r,h-2*r,k)] for r,q in rows],c)
+    def slab(self,points,z,d,c,b=.16,edge=None,mesh=3.4):
+        """One cut sheet of armour with a rolled lip. The face is divided on
+        a grid, so that it takes the falloff of nearby lamps."""
+        rim=inset(points,b)
+        lo=[min(p[i] for p in rim) for i in (0,1)]
+        hi=[max(p[i] for p in rim) for i in (0,1)]
+        lines=[]
+        for i in (0,1):
+            n=max(1,math.ceil((hi[i]-lo[i])/mesh))
+            lines.append([lo[i]+(hi[i]-lo[i])*k/n for k in range(n+1)])
+        low,top=[],[]
+        for i,p in enumerate(rim):
+            j=(i+1)%len(rim)
+            q=rim[j]
+            cuts={0.}
+            for axis in (0,1):
+                span=q[axis]-p[axis]
+                if abs(span)>1e-6:
+                    cuts.update(t for t in ((v-p[axis])/span for v in lines[axis]) if 1e-4<t<.9999)
+            for t in sorted(cuts):
+                top.append(tuple(p[a]+(q[a]-p[a])*t for a in (0,1)))
+                low.append(tuple(points[i][a]+(points[j][a]-points[i][a])*t for a in (0,1)))
+        loft([[self.p(x,y,h) for x,y in row] for row,h in ((low,z-d),(low,z-b),(top,z))],edge or c,caps=False)
+        for x0,x1 in zip(lines[0],lines[0][1:]):
+            column=halfplane(halfplane(rim,0,x0,1),0,x1,-1)
+            for y0,y1 in zip(lines[1],lines[1][1:]):
+                cell=halfplane(halfplane(column,1,y0,1),1,y1,-1) if len(column)>2 else []
+                if len(cell)>2:self.face(cell,z,c)
     def ring(self,x,y,z,w,h,d,c,k=0):
         p=rect(x,y,w,h,k)
         q=rect(x,y,w-2*d,h-2*d,max(k-d*.5,.0003) if k else 0)
