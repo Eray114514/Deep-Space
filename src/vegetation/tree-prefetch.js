@@ -26,7 +26,7 @@ export class TreePrefetch {
         worker.onmessageerror = () => this.stop();
         worker.onmessage = ({ data }) => this.receive(lane, data);
         worker.postMessage({ snapshot, size: field.size, shrub: field.shrub, stride: field.stride, trees: {
-          kinds: kinds?.map(kind => kind && { share: kind.share }), rain: !!rain,
+          kinds: kinds?.map(kind => kind && { share: kind.share, rain: kind.rain }), rain: !!rain,
         } });
       }
     } catch { this.stop(); }

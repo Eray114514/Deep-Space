@@ -6,7 +6,8 @@ import * as THREE from 'three';
 import { excludedRoot } from './plant-footprints.js';
 import { TreePrefetch } from './tree-prefetch.js';
 import { SCRUB_CELL, SCRUB_LANES, growsScrub } from './scrub-country.js';
-import { entryFor, familyRoll, GROVE_GROWTH, GROVE_SPREAD, RAIN_KIND, RAIN_TREES, treeKind, treeStage } from './tree-lanes.js';
+import { entryFor, GROVE_GROWTH, GROVE_SPREAD, treeAge, treeKind, treeSorts, treeStage } from './tree-lanes.js';
+import { KINDS } from './tree-country.js';
 import { treeForm } from './tree-form.js';
 export { GROVE_GROWTH, GROVE_SPREAD, treeStage };
 import {
@@ -23,6 +24,8 @@ const soilDirection=new THREE.Vector3();
 // A tree stands on its own ground this far out, and only beyond on the plane
 // of its cell, which can pass tens of metres over the flank of a ridge.
 export const TREE_CONTACT_FULL=1500, TREE_CONTACT_END=1900;
+// Trees are counted by rings of cells, nearest first, each ring twice the last.
+const RINGS=13, ringOf=(cell)=>Math.min(RINGS-1,32-Math.clz32(cell));
 // Collision samples are the fallback while the display mesh streams in.
 const GRASS_CONTACT=90;
 // Full contact past the largest blade radius (120 m). Fade only the outer
@@ -344,7 +347,7 @@ export class SurfaceCells {
     for (let i=0;i<count;i++) {
       const v=this.cells[i];
       if (this.wood) {
-        const steps=Math.floor(v.data[21]/2);
+        const steps=v.data[23]&63;
         if (steps>0 && i<this.rainFirst) this.rainFirst=i;
         if (steps<RAIN_STEPS && i<this.temperateFirst) this.temperateFirst=i;
       }
@@ -432,54 +435,63 @@ export class SurfaceCells {
     if (changed) this.soilRevision++;
   }
 
-  // Open country may contain a few widely spaced trees. Avoid encoding a
-  // visibility pass and a draw for every absent species and age in every
-  // cascade. Only prove absence inside a bounded prefix. Outside it the GPU
-  // always decides. Ignore exclusions, variant and view direction here.
+  // The trees of the field by kind and age: in which cell stands the first of
+  // each, how near it can be to the origin (for those within a bounded prefix),
+  // and how many there are. Exclusions, variant and view direction are ignored.
+  countTrees(density) {
+    if (this.treeRevision === this.revision && this.treeDensity === density) return;
+    this.treeRevision = this.revision;
+    this.treeDensity = density;
+    const count = this.cells.length, limit = this.treeLimit = Math.min(192, count);
+    const first = this.firstTree ??= new Uint16Array(KINDS.length * 3);
+    const nearest = this.nearestTree ??= new Float64Array(first.length);
+    const most = this.mostTrees ??= new Uint32Array(first.length * RINGS);
+    first.fill(count); nearest.fill(Infinity); most.fill(0);
+    const d = this.data, stride = this.stride, rate = Math.fround(density);
+    const words = new Uint32Array(d.buffer, d.byteOffset, d.length);
+    for (let c = 0; c < count; c++) {
+      const base = c * CELL_FLOATS, cell = this.cells[c], id = cell.seed;
+      const sorts = cell.sorts ??= treeSorts(d,base,id,stride);
+      const woods = Math.fround(d[base+15] * rate), open = Math.fround(d[base+20] * rate);
+      for (let lane = 0; lane < stride * stride; lane++) {
+        const seed = plantSeed(id,lane,1);
+        if (randomLane(seed,0) >= (groveBit(words,base,lane) ? woods : open)) continue;
+        const slot = (sorts[lane] & 63) * 3 + (sorts[lane] >> 6);
+        most[ringOf(c) * first.length + slot]++;
+        if (first[slot] > c) first[slot] = c;
+        if (c >= limit) continue;
+        // Lower bound from the fixed field origin. Allow the full terrain
+        // correction even where it tapers away, plus a metre for rounding.
+        const s = (lane % stride + randomLane(seed,1)) / stride;
+        const t = (Math.floor(lane / stride) + randomLane(seed,2)) / stride;
+        const offset = c < this.contact[0] ? this.contact[1 + c * stride * stride + lane] : 0;
+        nearest[slot] = Math.min(nearest[slot], cellPoint(cell,s,t).distanceTo(this.origin) - Math.abs(offset) - 1);
+      }
+    }
+  }
+
+  // Open country may contain a few widely spaced trees, and no wood has every
+  // kind there is. Avoid encoding a visibility pass and a draw for each absent
+  // species and age in every cascade.
   hasTreeGroup(pick, cells, density, reach = Infinity) {
     if (!cells) return false;
-    const limit = Math.min(192, this.cells.length);
-    if (cells > limit) return true;
-    if (this.treeRevision !== this.revision || this.treeDensity !== density) {
-      const first = this.firstTree ??= new Uint16Array((RAIN_KIND + RAIN_TREES.names.length) * 3);
-      const nearest = this.nearestTree ??= new Float64Array(first.length);
-      first.fill(limit);
-      nearest.fill(Infinity);
-      const d = this.data, stride = this.stride;
-      const words = new Uint32Array(d.buffer, d.byteOffset, d.length);
-      const rate = Math.fround(density);
-      for (let c = 0; c < limit; c++) {
-        const base = c * CELL_FLOATS, id = this.cells[c].seed;
-        for (let lane = 0; lane < stride * stride; lane++) {
-          const seed = plantSeed(id,lane,1);
-          const grove = groveBit(words,base,lane);
-          if (randomLane(seed,0) >= Math.fround(d[base + (grove ? 15 : 20)] * rate)) continue;
-          const kind = treeKind(d,base,id,lane,stride,grove,randomLane(seed,4));
-          const age = kind >= RAIN_KIND ? randomLane(seed,8) : familyRoll(id,lane,stride,randomLane(seed,8),true);
-          const crowd = grove ? d[base+19] : 0;
-          // Lower bound from the fixed field origin. Allow the full terrain
-          // correction even where it tapers away, plus a metre for rounding.
-          const s = (lane % stride + randomLane(seed,1)) / stride;
-          const t = (Math.floor(lane / stride) + randomLane(seed,2)) / stride;
-          const offset = c < this.contact[0] ? this.contact[1 + c * stride * stride + lane] : 0;
-          const distance = cellPoint(this.cells[c],s,t).distanceTo(this.origin) - Math.abs(offset) - 1;
-          // WGSL mix can round either way at an age threshold.
-          const last = treeStage(age + 1e-6, crowd);
-          for (let stage = treeStage(age - 1e-6, crowd); stage <= last; stage++) {
-            const slot = kind * 3 + stage;
-            if (first[slot] > c) first[slot] = c;
-            nearest[slot] = Math.min(nearest[slot], distance);
-          }
-        }
-      }
-      this.treeRevision = this.revision;
-      this.treeDensity = density;
-    }
-    const at = (pick & 15) * 3;
+    this.countTrees(density);
+    const at = (pick & 63) * 3;
     for (let s = 0; s < 3; s++) {
-      if ((pick & (16 << s)) && this.firstTree[at + s] < cells && this.nearestTree[at + s] <= reach) return true;
+      if (!(pick & (64 << s)) || this.firstTree[at + s] >= cells) continue;
+      if (cells > this.treeLimit || this.nearestTree[at + s] <= reach) return true;
     }
     return false;
+  }
+
+  // ...and room for no more of them than there are in the first `cells`. Which
+  // individual a tree is was drawn by lot: four deviations over an even share.
+  treeRoom(pick, density, cells = this.cells.length) {
+    this.countTrees(density);
+    const at = (pick & 63) * 3, slots = this.firstTree.length, individuals = pick >> 13 || 1; let sum = 0;
+    for (let ring = Math.min(RINGS - 1, ringOf(cells - 1)); ring >= 0; ring--) for (let s = 0; s < 3; s++) if (pick & (64 << s)) sum += this.mostTrees[ring * slots + at + s];
+    const share = sum / individuals;
+    return Math.min(sum, Math.ceil(share + 4 * Math.sqrt(share))) + 16;
   }
 
   // prefix() measures travel along the planet. A camera kilometres above
@@ -610,8 +622,7 @@ export class SurfaceCells {
         }
         if (root.distanceToSquared(point)>radius*radius) continue;
         const variation=sample(3);
-        const sort=kind===1 ? treeKind(d,base,this.cells[c].seed,lane,stride,grove,sample(4)) : 0;
-        const jungle=sort>=RAIN_KIND;
+        const sort=kind===1 ? treeKind(d,base,this.cells[c].seed,lane,stride,grove,seed) : 0;
         const form=kind===1 ? treeForm(sort,grove ? d[base+19] : 0,sample) : null;
         const scale=form ? form.width : kind===2 ? 0.45+0.7*variation : 0.78+0.14*variation;
         // no grass stands in running water
@@ -620,8 +631,7 @@ export class SurfaceCells {
         const width=kind===0 ? scale*sward.width : scale;
         if (excludedRoot(this.boxData,this.boxCount,root,kind===1 ? scale : width*(kind===2 ? 1.1 : 0.75))) continue;
         const id=this.cells[c].seed.toString(16)+'/'+kind+'/'+lane;
-        const age = kind===1 && !jungle ? familyRoll(this.cells[c].seed,lane,stride,sample(8),true) : sample(8);
-        const species=kind===1 ? entryFor(this.planet.flora?.trees,sort,treeStage(age,grove ? d[base+19] : 0),sample(11)) : 0;
+        const species=kind===1 ? entryFor(this.planet.flora?.trees,sort,treeStage(treeAge(sort,this.cells[c].seed,lane,stride,seed),grove ? d[base+19] : 0),sample(11)) : 0;
         const height=form ? form.height : kind===2 ? width : scale*(0.97+0.16*sample(5))*sward.height;
         result.push({id,species,root:root.add(this.origin),up,
           width,height,yaw:sample(6)*2*Math.PI,variation});

@@ -27,10 +27,12 @@ import { buildFlora } from './flora.js';
 import { TIME, WIND, WIND_AXIS } from './shaders.js';
 import { DISTURBANCE_GLSL, disturbanceUniforms, vegetationDisturbance } from './vegetation/disturbance.js';
 import { BARKS } from './vegetation/bark-catalog.js';
+import { treesGrown } from './vegetation/tree-nursery.js';
 import { barkLibrary, configureBark } from './vegetation/bark-library.js';
 import { STANDS, disposeTreeImpostors, treeImpostors } from './vegetation/tree-impostor.js';
 import { growCanopy } from './vegetation/canopy-texture.js';
 import { TREE_LOD } from './vegetation/tree-lod.js';
+import { treePick } from './vegetation/tree-lanes.js';
 import { CROWN_DEPTH, CROWN_FAR, CROWN_NEAR, LEVEL_LIGHT, standHeights, standStrength } from './vegetation/stand-tone.js';
 import { webgpuPort } from './webgpu/registry.js';
 
@@ -366,6 +368,17 @@ function applyTreeField(material, uniforms, tier, depthOnly = false) {
   return material;
 }
 
+// The planet owns the meshes of its trees: a tier borrows one and has the attributes
+// of its own instances beside.
+function borrowed(geometry) {
+  const own = new THREE.BufferGeometry();
+  for (const [name, attribute] of Object.entries(geometry.attributes)) own.setAttribute(name, attribute);
+  own.setIndex(geometry.index);
+  own.boundingSphere = geometry.boundingSphere?.clone() ?? null;
+  own.boundingBox = geometry.boundingBox?.clone() ?? null;
+  return own;
+}
+
 export class FarFlora {
   constructor({ streamBudgetMs = STREAM_BUDGET_MS, repackIntervalMs = REPACK_INTERVAL_MS,
     density = 1, cascadeShadows = false } = {}) {
@@ -480,9 +493,7 @@ export class FarFlora {
         : species.geometries[tier.geometry])).map((species,index) => {
         const horizon = tier.geometry === 'horizon', distant = tier === DISTANT_TIER ? this.distant : tier === SCRUB_TIER ? this.scrub : null;
         const picture = pictures && horizon ? pictures.kinds.get(species) : null;
-        // the planet owns the species geometry; the per-instance attributes
-        // live on this field's own shallow copy
-        const geometry = picture ? cardGeometry(picture) : species.geometries[tier.geometry].clone();
+        const geometry = picture ? cardGeometry(picture) : borrowed(species.geometries[tier.geometry]);
         const capacity=this.field ? 1 : tier.cap;
         // this tree's own bark and build, beside what the whole field shares
         const layer = species.barkLayer ?? 0;
@@ -526,16 +537,12 @@ export class FarFlora {
         im.userData.plantCapacity=tier.cap;
         im.name = 'trees:' + tier.name + ':' + species.name;
         if (this.field) {
-          // Which of the field's trees this mesh draws (vegetation-placement-wgsl.js),
-          // and room for the most of them a view can hold: its share of a wood.
+          // which of the field's trees this mesh draws (vegetation-placement-wgsl.js)
           im.userData.treeHeight=species.height;
           im.userData.lodRange=[tier.lo,tier.hi];
           im.userData.treeLod=uniforms.uTreeLod.value;
-          im.userData.treePick=horizon ? species.kind | 7<<4
-            : species.kind | species.stages<<4 | species.variant<<8 | species.variants<<12;
+          im.userData.treePick=horizon ? treePick(species.kind,7) : treePick(species.kind,species.stages,species.variant,species.variants);
           im.userData.stageScale=horizon ? species.stageScale : null;
-          // (the horizon holds at most some 125,000 trees of one species in view)
-          im.userData.plantCapacity=Math.ceil(tier.cap*(horizon ? 0.56 : Math.min(1,species.share/species.variants*0.75+0.04)));
           im.name+=':'+(horizon ? 'all' : species.stage+species.variant);
         } else if (index>=2) im.name+=':'+index;
         im.userData.vegetationKind = tier.name;
@@ -568,7 +575,7 @@ export class FarFlora {
   // The roots of trees that were blown over: a mesh beside the tree's own, told
   // which they are on the CPU (GpuFarFlora.raisePlates), and drawn at any distance.
   addPlate(species, index, foliage, uniforms, tier) {
-    const geometry = species.geometries.plate.clone(), own = { ...uniforms, uTreeLod: { value: new THREE.Vector4(0, 1e9, 1 / TREE_LOD.ref, 0) } };
+    const geometry = borrowed(species.geometries.plate), own = { ...uniforms, uTreeLod: { value: new THREE.Vector4(0, 1e9, 1 / TREE_LOD.ref, 0) } };
     for (const [name, value] of [['aRand', 0.5], ['aBorn', -100]]) geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(UPROOTED).fill(value), 1));
     const material = applyTreeField(new THREE.MeshLambertMaterial(foliage), own, tier);
     webgpuPort('farflora')?.(material, { ...tier, gpuOwner: true }, own);
@@ -645,7 +652,7 @@ export class FarFlora {
   }
 
   update(planet, camLocal, alt, budgetMs = this.streamBudgetMs) {
-    if (planet !== this.planet) this.setPlanet(alt < PREWARM_BELOW ? planet : null);
+    if (planet !== this.planet) this.setPlanet(alt < PREWARM_BELOW && treesGrown(planet) ? planet : null);
     if (!this.planet) return;
     if (alt > PREWARM_BELOW) {
       for (const mesh of this.meshes) mesh.visible = false;

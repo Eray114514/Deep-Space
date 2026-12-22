@@ -7,9 +7,11 @@ import { behindDepthWGSL } from './occlusion-depth.js';
 import { WOOD_LIGHT_WGSL } from '../../vegetation/understorey-light.js';
 import { STRIKE_PROBES, STRIKE_SLOTS } from '../../vegetation/tree-strikes.js';
 
-// The words that a plant takes, and what is told of a page; the first words of
-// what a page is told, which every rule's own struct begins with
-export const WORDS = 5, ROW = 32, SOW_BYTES = 256;
+// The words that a plant takes, what is told of a page, and the words that the
+// card tells of one with so many groups
+export const WORDS = 5, SOW_BYTES = 512;
+export const rowOf = (groups) => 8 * Math.ceil((groups + 3) / 8);
+export const tallyOf = (groups) => 2 * groups + 3;
 // Words of the ground's field to a texel
 export const LANE = GROUND_PASSES.includes('field[o + 2u]') ? 3 : 2;
 export const f = (x) => { const s = String(+x); return /[.e]/.test(s) ? s : s + '.0'; };
@@ -27,7 +29,7 @@ export const SOW_HEAD = /* wgsl */`
 export const SOW_HEAD_WORDS = 20;
 
 /**
- * @param groups  kinds by the parts that each is sorted into
+ * @param groups  kinds by the parts that each is sorted into, 128 at most
  * @param rule    WGSL of a struct Sow that opens with SOW_HEAD, and of the pass `plant`
  */
 export const sowPasses = (groups, rule) => /* wgsl */`
@@ -59,17 +61,17 @@ fn putDown(seed: u32, group: u32, t: vec2f, h: f32, sink: f32, more: u32) {
   found[o] = bitcast<u32>(root.x); found[o + 1u] = bitcast<u32>(root.y); found[o + 2u] = bitcast<u32>(root.z); found[o + 3u] = seed; found[o + 4u] = group | more;
 }
 ${rule}
-@compute @workgroup_size(64) fn fresh(@builtin(local_invocation_index) i: u32) { atomicStore(&tally[i], select(0u, 0xffffffffu, i == 2u * GROUPS + 1u)); }
+@compute @workgroup_size(64) fn fresh(@builtin(global_invocation_id) id: vec3u) { if (id.x < arrayLength(&tally)) { atomicStore(&tally[id.x], select(0u, 0xffffffffu, id.x == 2u * GROUPS + 1u)); } }
 
 // where each kind and part begins
 @compute @workgroup_size(1) fn order() {
-  var sum = 0u; let o = sow.slot * ${ROW}u;
+  var sum = 0u; let o = sow.slot * ${rowOf(groups)}u;
   for (var g = 0u; g < GROUPS; g++) { let n = atomicLoad(&tally[1u + g]); atomicStore(&tally[1u + GROUPS + g], sum); rows[o + g] = n; sum += n; }
   rows[o + GROUPS] = atomicLoad(&tally[2u * GROUPS + 1u]); rows[o + GROUPS + 1u] = atomicLoad(&tally[2u * GROUPS + 2u]); rows[o + GROUPS + 2u] = atomicLoad(&tally[0]);
 }
 @compute @workgroup_size(64) fn sort(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x; if (i >= min(atomicLoad(&tally[0]), sow.hold.x)) { return; }
-  let o = i * ${WORDS}u; let to = (sow.start + atomicAdd(&tally[1u + GROUPS + (found[o + 4u] & 63u)], 1u)) * ${WORDS}u;
+  let o = i * ${WORDS}u; let to = (sow.start + atomicAdd(&tally[1u + GROUPS + (found[o + 4u] & 127u)], 1u)) * ${WORDS}u;
   for (var w = 0u; w < ${WORDS}u; w++) { pool[to + w] = found[o + w]; }
 }
 `;

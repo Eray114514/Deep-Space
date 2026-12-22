@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { webgpuPort } from '../webgpu/registry.js';
 import { randomLane } from './cell-sampling.js';
+import { SNAG_KIND } from './tree-country.js';
 import { FOLIAGE_DAY, WIND, WIND_AXIS } from '../shaders.js';
 import { weatherFilm } from '../weather/precipitation.js';
 import { localAir } from './woodland-view.js';
@@ -210,7 +211,7 @@ const freshWood = new C(.22,.118,.049);
 // Low bilberry clumps occupy a few damp, partly lit crown margins. Stems
 // share a stool. Their broad leaves shade the fruit below the new shoots.
 function berries(shell,grove,t,origin) {
-  if (t.variation < .33 || t.entry.kind >= 4) return;
+  if (t.variation < .33 || t.entry.kind >= SNAG_KIND) return;
   const up = t.up;
   const axis = new V(Math.abs(up.y)>.93 ? 1 : 0,Math.abs(up.y)>.93 ? 0 : 1,0);
   axis.cross(up).normalize().applyAxisAngle(up,t.yaw);

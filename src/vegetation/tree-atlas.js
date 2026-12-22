@@ -4,11 +4,11 @@
 // that stands in where the scanned bark (./bark-library.js) cannot be fetched.
 //
 //   u 0–1/16               a strip of plain bark for the shrub's stems, tiling along v
-//   u 1/8–1/2, v 0–3/4     3×6 cells: whole boughs, two to a kind of leaf, for the
-//                          cards of the distant levels
-//   u 1/8–1/2, v 3/4–1     6×4 small cells: 0–11 hold two side views of a tree
+//   u 1/8–1/2, 3×11 cells  whole boughs, two to a kind of leaf, for the cards of
+//                          the distant levels
+//   under them             6×4 small cells: 0–11 hold two side views of a tree
 //                          each, 12–23 the view from overhead
-//   u 1/2–1, 4×8 cells     sprigs, a row of four to a kind of leaf; alpha-tested
+//   u 1/2–1, 4×16 cells    sprigs, a row of four to a kind of leaf; alpha-tested
 //
 // Leaves are near-white patterns of brightness. Vertex colours carry the
 // species' actual colours, so one picture serves every tint. Each cell brings
@@ -26,14 +26,14 @@ import { LEAVES, LEAF_BLOCK, LEAF_BOUGHS, LEAF_CELL, LEAF_INSET, LEAF_SPRIGS } f
 import { leafPictures } from './leaf-library.js';
 import { dropTexture, sendTexture, texturesFed } from './texture-feed.js';
 
-export const ATLAS_SIZE = 4096;
+export const ATLAS_SIZE = 4096, ATLAS_TALL = 8192;   // texels across and down
 const CELL = LEAF_CELL;               // 512 px sprig and bough cells
 const SMALL = ATLAS_SIZE / 16;        // 256 px silhouette cells
 const STRIP = ATLAS_SIZE / 16;        // the shrub's bark
 const LEVELS = 7;                     // mips, down to eight texels a sprig
 export const STAND_IN_LEVEL = Math.log2(LEAF_BLOCK);   // the level whose texels are the blocks of a stand-in
 
-export const LEAF_SLOTS = ATLAS_SIZE / CELL;   // kinds of leaf an atlas holds
+export const LEAF_SLOTS = ATLAS_TALL / CELL;   // kinds of leaf an atlas holds
 export const SLOT_SHRUB = LEAF_SLOTS - 1;
 export const IMPOSTORS = 12;          // whole-tree silhouettes in the atlas
 
@@ -44,10 +44,10 @@ export const BARK_TILE_ALONG = 2.0;
 // corners of the cells, in texels
 const sprigCorner = (slot, k) => [ATLAS_SIZE / 2 + k * CELL, slot * CELL];
 const boughCorner = (slot, k) => { const cell = slot * LEAF_BOUGHS + k; return [CELL + (cell % 3) * CELL, Math.floor(cell / 3) * CELL]; };
-const smallCorner = (cell) => [CELL + (cell % 6) * SMALL, 6 * CELL + Math.floor(cell / 6) * SMALL];
+const smallCorner = (cell) => [CELL + (cell % 6) * SMALL, Math.ceil(LEAF_SLOTS * LEAF_BOUGHS / 3) * CELL + Math.floor(cell / 6) * SMALL];
 const rectOf = ([x, y], size, inset) => ({
   u0: (x + inset) / ATLAS_SIZE, u1: (x + size - inset) / ATLAS_SIZE,
-  v0: (y + inset) / ATLAS_SIZE, v1: (y + size - inset) / ATLAS_SIZE,
+  v0: (y + inset) / ATLAS_TALL, v1: (y + size - inset) / ATLAS_TALL,
 });
 // uv rectangle of a tree's two side views (each takes half its width)
 export const impostorRect = (index) => rectOf(smallCorner(index % IMPOSTORS), SMALL, 3);
@@ -264,13 +264,13 @@ export function paintBark(style, seed, width, height) {
 // The shrub's stems are a finger thick: its strip is smooth bark, painted
 // small and repeated down the atlas.
 function paintShrubBark(atlas, seed) {
-  const height = ATLAS_SIZE / 16, data = atlas.mipmaps[0].data;
+  const height = ATLAS_TALL / 16, data = atlas.mipmaps[0].data;
   const tile = paintBark('beech', seed, STRIP, height).data;
   for (let i = 3; i < tile.length; i += 4) tile[i] = 255;
-  for (let y = 0; y < ATLAS_SIZE; y++) {
+  for (let y = 0; y < ATLAS_TALL; y++) {
     data.set(tile.subarray((y % height) * STRIP * 4, (y % height + 1) * STRIP * 4), y * ATLAS_SIZE * 4);
   }
-  shrink(atlas, 0, 0, STRIP, ATLAS_SIZE);
+  shrink(atlas, 0, 0, STRIP, ATLAS_TALL);
 }
 
 // ---- silhouettes ----
@@ -422,10 +422,10 @@ export function createTreeAtlas(seed, styles, weights = []) {
   while (parked.length > 1) parked.shift().dispose();
   if (kept) return kept;
   const mipmaps = Array.from({ length: LEVELS }, (_, level) => {
-    const size = ATLAS_SIZE >> level;
-    return { data: new Uint8Array(size * size * 4), width: size, height: size };
+    const width = ATLAS_SIZE >> level, height = ATLAS_TALL >> level;
+    return { data: new Uint8Array(width * height * 4), width, height };
   });
-  const atlas = new THREE.DataTexture(mipmaps[0].data, ATLAS_SIZE, ATLAS_SIZE, THREE.RGBAFormat);
+  const atlas = new THREE.DataTexture(mipmaps[0].data, ATLAS_SIZE, ATLAS_TALL, THREE.RGBAFormat);
   atlas.mipmaps = mipmaps;
   atlas.generateMipmaps = false;
   atlas.colorSpace = THREE.SRGBColorSpace;
@@ -443,8 +443,8 @@ export function createTreeAtlas(seed, styles, weights = []) {
   sendTexture(detail, { keep: true });
   let disposed = false;
   atlas.addEventListener('dispose', () => { disposed = true; dropTexture(atlas); dropTexture(detail); detail.dispose(); });
-  const n = ATLAS_SIZE / LEAF_BLOCK, small = new Float32Array(n * n * 4);
-  Object.assign(atlas.userData, { key, seed, leafDetail: detail, cellMean: [], waiting: [], small: { data: small, n } });
+  const n = ATLAS_SIZE / LEAF_BLOCK, m = ATLAS_TALL / LEAF_BLOCK, small = new Float32Array(n * m * 4);
+  Object.assign(atlas.userData, { key, seed, leafDetail: detail, cellMean: [], waiting: [], small: { data: small, n, m } });
 
   paintShrubBark(atlas, seed);
   const corners = (slot) => LEAVES[styles[slot]].cells.map((_, k) => (k < LEAF_SPRIGS ? sprigCorner(slot, k) : boughCorner(slot, k - LEAF_SPRIGS)));
@@ -464,7 +464,7 @@ export function createTreeAtlas(seed, styles, weights = []) {
   }
   if (texturesFed()) {
     sendTexture(atlas, { keep: true, from: STAND_IN_LEVEL });
-    sendTexture(atlas, { keep: true, parts: [[0, 0, STRIP, ATLAS_SIZE]] });
+    sendTexture(atlas, { keep: true, parts: [[0, 0, STRIP, ATLAS_TALL]] });
   } else sendTexture(atlas);
 
   // Each kind goes up as it comes, where that can be done; elsewhere all go

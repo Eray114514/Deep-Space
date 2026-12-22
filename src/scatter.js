@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { hash3i, hashFloat } from './rng.js';
 import { applyWindSway, GROW } from './shaders.js';
 import { buildFlora } from './flora.js';
+import { treesGrown } from './vegetation/tree-nursery.js';
 import { VegetationFrame } from './vegetation-frame.js';
 import { webgpuPort } from './webgpu/registry.js';
 
@@ -250,7 +251,7 @@ export class Scatter {
 
   // camLocal: camera in planet-local coords; alt: metres above terrain
   update(planet, camLocal, alt, budgetMs=this.streamBudgetMs) {
-    if (planet !== this.planet) this.setPlanet(alt < PREWARM_BELOW_ALT ? planet : null);
+    if (planet !== this.planet) this.setPlanet(alt < PREWARM_BELOW_ALT && treesGrown(planet) ? planet : null);
     if (!this.planet) return;
     // climbing away: props shrink to nothing across a 200 m band instead of
     // blinking out (all at once!) the moment an altitude line is crossed

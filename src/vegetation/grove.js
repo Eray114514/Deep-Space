@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { hollow } from './woodland-pattern.js';
 import { vegetationDisturbance } from './disturbance.js';
 import { UPROOT } from './tree-strikes.js';
+import { isConifer } from './tree-country.js';
 
 export const SIDE = 256, WIDTH = SIDE * 2, START = WIDTH * WIDTH * 2;
 export const forestFields = new WeakMap();
@@ -316,7 +317,7 @@ export class Grove {
       }
       t.entry = sp;
       this.trees.push(t);
-      const evergreen = sp.kind === 3;
+      const evergreen = isConifer(sp.kind);
       const reach = Math.min(11.5, sp.width * t.width * 0.54);
       const k = smooth(2, 19, h);
       this.stamp(3, x, y, reach + 2.5, 0.35 + k*0.68, true);

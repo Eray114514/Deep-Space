@@ -29,6 +29,7 @@ import { PULSE_TIMING, emptyTransitChannels, pulseChannels, pulseChargeFromHold,
 import { setStarflowViewport, starflowUniforms } from './starflow.js';
 import { Scatter } from './scatter.js';
 import { FarFlora } from './farflora.js';
+import { raiseTrees } from './vegetation/tree-nursery.js';
 import { RockField } from './rock-field.js';
 import { PlantField } from './plant-field.js';
 import { GpuScatter, GpuFarFlora } from './vegetation/gpu-field.js';
@@ -1543,6 +1544,8 @@ const farFlora = new (gpuVegetation ? GpuFarFlora : FarFlora)({
   density: QUALITY_PROFILE.treeDensity,
   streamBudgetMs: QUALITY_LOW ? 0.85 : 1.25,
 });
+// (threads grow the trees of the first planet while the rest is being set up)
+const homeTrees = !universe.system.planets[0] || universe.system.planets[0].isGasGiant ? null : raiseTrees(universe.system.planets[0]);
 // scanned stones, boulders and crags (?rocks=0 leaves the ground bare)
 const rockField = new RockField({ reach: QUALITY_PROFILE.rockReach, streamBudgetMs: QUALITY_LOW ? 0.6 : 1 });
 // scanned ferns, flowers and tussocks (?plants=0 leaves the ground to the grass)
@@ -10224,6 +10227,7 @@ if (bootstrapSurfacePlanet && universe.system?._specs?.length > universe.system.
 }
 if (bootstrapSurfacePlanet && !bootstrapSurfacePlanet.isGasGiant) {
   nodePipeline.setActiveAtmosphere(bootstrapSurfacePlanet, nav.pos);
+  await homeTrees;
   scatter.setPlanet(bootstrapSurfacePlanet);
   for (const mesh of Object.values(scatter.meshes)) mesh.visible = false;
   if (FARFLORA) farFlora.setPlanet(bootstrapSurfacePlanet);

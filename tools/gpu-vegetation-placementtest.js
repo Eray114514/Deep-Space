@@ -21,7 +21,10 @@ try {
       {kind:0,stages:6,variant:0,variants:1},{kind:1,stages:7,variant:0,variants:1}];
     field.planet={R:100,flora:{trees:{entries:roster}}}; field.origin.set(0,100,0); field.anchor.copy(field.origin);
     field.cells=[{seed:34572311}]; field.distances=[0];
-    field.data=new Float32Array([-6,0,-6,0, 12,0,0,0.68, 0,0,12,0.9, 0,0,0,0.83, 0,1,0,0.7, 1,0.57,1,1]);
+    field.data=new Float32Array([-6,0,-6,0, 12,0,0,0.68, 0,0,12,0.9, 0,0,0,0.83, 0,1,0,0.7, 1,0,0,0]);
+    // (of the two in turn: 57 in a hundred are of the first)
+    const packed=(ends,which)=>[ends[0]+256*ends[1]+65536*ends[2],which.reduce((sum,k,i)=>sum+k*64**i,0)];
+    field.data.set([...packed([145,255,255],[0,1,0,0]),0],21);
     field.cells[0].origin=new T.Vector3(-6,100,-6);
     field.cells[0].data=field.data;
     new Uint32Array(field.data.buffer)[3]=field.cells[0].seed;
@@ -115,7 +118,7 @@ try {
     const horizonScale=[0.8,0.5,0.7,0.4];
     const stageOf=plant=>roster[plant.species].stages===1 ? 0 : treeStage(plant);
     const {mixBits,treeStage:stageFor}=await import('/src/vegetation/surface-cells.js');
-    const {familyRoll}=await import('/src/vegetation/tree-lanes.js');
+    const {familyRoll,treePick}=await import('/src/vegetation/tree-lanes.js'), {KINDS}=await import('/src/vegetation/tree-country.js');
     const crowdAt=lane=>{
       const bits=new Uint32Array(field.data.buffer);
       const grove=(lane<32 ? bits[7]>>>lane : bits[11]>>>lane-32)&1;
@@ -132,8 +135,8 @@ try {
       field.boxCount=boxes;
       const cpu=field.nearby(field.origin,20,1,1);
       let total=0;
-      const owners=horizon ? [0,1].map(kind=>({pick:kind|7<<4,mine:v=>roster[v.species].kind===kind}))
-        : roster.map((e,index)=>({pick:e.kind|e.stages<<4|e.variant<<8|e.variants<<12,mine:v=>v.species===index}));
+      const owners=horizon ? [0,1].map(kind=>({pick:treePick(kind,7),mine:v=>roster[v.species].kind===kind}))
+        : roster.map((e,index)=>({pick:treePick(e.kind,e.stages,e.variant,e.variants),mine:v=>v.species===index}));
       for (const {pick,mine} of owners) {
         const expected=cpu.filter(mine);
         for (const [lo,hi] of split ? [[0,4],[4,1e6]] : [[0,1e6]]) {
@@ -168,7 +171,7 @@ try {
     // reject the whole tree even though its old root sphere intersects.
     p[24]=0; p[25]=1e6; p[31]=0; p[23]=24;
     p.set([1,1,1,1],44);
-    new Uint32Array(p.buffer,144,4).set([lanes,1,1,7<<4]);
+    new Uint32Array(p.buffer,144,4).set([lanes,1,1,treePick(0,7)]);
     const all=(await readMatrices()).length;
     p.set([10,10,3,1],48);
     p[13]=-1.18;
@@ -190,16 +193,17 @@ try {
     // wood, a small density and republishing the same cells with new data.
     const saved=field.data.slice();
     p[24]=0; p[25]=1e6; p[31]=0;
-    for (const rain of [0,16,32]) {
-      field.data[21]=saved[21]+2*rain;
+    for (const [rain,which,more] of [[0,[0,1,5,9],64],[16,[3,14,2,1],3<<7|5<<10|11<<14|3<<18|5<<21],[32,[0,1,2,3],64|7<<7|15<<10|15<<14|7<<18|7<<21]]) {
+      field.data.set([...packed([90,150,220],which),rain+more],21); field.cells[0].sorts=null;
       device.queue.writeBuffer(buffers[1],0,field.data);
       field.revision++;
       for (const density of [0,0.12,1]) {
         p[26]=density;
-        for (let kind=0;kind<7;kind++) for (let stage=0;stage<3;stage++) {
-          const pick=kind|(16<<stage);
+        for (let kind=0;kind<KINDS.length;kind++) for (let stage=0;stage<3;stage++) {
+          const pick=treePick(kind,1<<stage);
           new Uint32Array(p.buffer,144,4).set([lanes,1,1,pick]);
           const matrix=await readMatrices(), drawn=matrix.length>0;
+          if (matrix.length/16>field.treeRoom(pick,density,1)) throw Error('No room for a tree');
           if (drawn!==field.hasTreeGroup(pick,1,density)) throw Error('Wrong tree mask '+[rain,density,kind,stage]);
           for (let j=0;j<matrix.length;j+=16) {
             const root=new T.Vector3().fromArray(matrix,j+12);
@@ -208,7 +212,8 @@ try {
         }
       }
     }
-    field.data.set(saved); device.queue.writeBuffer(buffers[1],0,field.data);
+    // (from here on it is a cell of grass, and has a tint there)
+    field.data.set(saved); field.data.set([0.57,1,1],21); field.cells[0].sorts=null; device.queue.writeBuffer(buffers[1],0,field.data);
     field.revision++;
     // Grass owns each root exactly once, even mid-morph and at minimum
     // adaptive quality. Check the packed morph against the actual eye distance.

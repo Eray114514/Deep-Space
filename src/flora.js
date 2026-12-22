@@ -50,7 +50,9 @@ export function buildFlora(planet) {
   // Trees and shrubs: grown by src/vegetation/tree-species.js, drawn by the
   // tree field (farflora.js) and near scatter (scatter.js). `dispose` lets
   // the planet's generic flora teardown release the species geometry and atlas.
-  const trees = buildTreeSpecies(planet, pal);
+  // (its threads have grown them by now, where there are any: src/vegetation/tree-nursery.js)
+  const trees = buildTreeSpecies(planet, pal, { nursery: planet.nursery });
+  planet.nursery = null;
   trees.dispose = () => disposeTreeSpecies(trees);
   // the far canopy takes the colour of the trees that were actually grown
   if (pal.crown) {

@@ -5,6 +5,7 @@ import { direction, mixBits } from './cell-grid.js';
 import { riverBank } from './river-bank.js';
 import { blowdown } from './woodland-pattern.js';
 import { SCRUB_DENSITY, SCRUB_MOST, growsScrub, scrubChance } from './scrub-country.js';
+import { coldAt, treeCountry, wetAt } from './tree-country.js';
 
 const dir = new THREE.Vector3(), centre = new THREE.Vector3();
 const corners = Array.from({length:4},()=>new THREE.Vector3());
@@ -26,43 +27,31 @@ export const WOOD=0.92;
 // Below this open country has a few cells with that much, not all of them with less.
 export const OPEN_LEAST=0.045;
 const trees = { forest:WOOD, grass:0.02, dryland:0.007, slime:0.09, weird:0.11 };
-// Every species has country of its own, a few hundred metres across, where it
-// crowds the others out: a wood is a patchwork of stands, not one even mixture.
-export const STAND_M=420, STAND_GAIN=2.0;
 // Where in the wooded belt of planet.landT the upland mixture takes over.
 export const UPLAND=[0.22,0.38];
-const shares=[0,0,0,0];
 const ramp=(a,b,x)=>{ const t=Math.min(1,Math.max(0,(x-a)/(b-a))); return t*t*(3-2*t); };
 
-// Which species a tree is: three thresholds on one roll (data[21..23]), from
-// the shares each species holds inside a wood, at its edge and in open
-// country, and on high ground (tree-species.js).
-function speciesThresholds(p,centre,cover,land,data) {
+// Which kinds of tree a cell has (tree-country.js), in data[21..23].
+const place={cold:undefined,wet:0,inside:0,high:0,river:0,sea:0};
+function woodOf(p,centre,h,cover,jungle,data) {
   const kinds=p.flora?.trees?.kinds;
-  if (!kinds?.length) { data[21]=data[23]; data[22]=1; data[23]=1; return; }
-  const inside=ramp(0.3,0.75,cover), high=ramp(UPLAND[0],UPLAND[1],land);
-  const f=p.R/STAND_M;
-  let total=0;
-  for (let k=0;k<4;k++) {
-    const kind=kinds[k];
-    shares[k]=0;
-    if (!kind) continue;
-    const [interior,edge,upland]=kind.share;
-    const stand=p.nC.noise(centre.x*f+17.3*k+5,centre.y*f-9.1*k,centre.z*f+3.7*k);
-    shares[k]=((edge+(interior-edge)*inside)*(1-high)+upland*high)*Math.exp(STAND_GAIN*stand);
-    total+=shares[k];
+  if (!kinds?.length) { data[21]=0xffffff; data[22]=data[23]=0; return; }
+  const land=p.landT(h), temperate=p.type==='lush' || p.type==='ocean', lat=Math.abs(centre.y);
+  place.inside=ramp(0.3,0.75,cover); place.high=ramp(UPLAND[0],UPLAND[1],land);
+  place.cold=temperate ? coldAt(h/p.snowLineAt(lat),lat) : undefined;
+  if (temperate) {
+    place.wet=wetAt(p.landMoisture(centre));
+    place.river=p.landform ? p.groundAt(centre).river : 1e5; place.sea=p.hasLiquid ? h-p.seaLevel : 1e5;
   }
-  let run=0;
-  for (let k=0;k<3;k++) { run+=shares[k]/(total||1); data[21+k]=kinds[k+1] ? run : 1; }
+  treeCountry(p,kinds,centre,place,Math.round(RAIN_STEPS*jungle),data,21);
 }
 
 // A rainforest and a temperate wood do not meet at a line. A tree cell says
-// how much of its wood is rainforest in RAIN_STEPS steps (added to data[21] two
-// a step, above the threshold kept there): from planet.rainforestAt, and from
-// stands a few hundred metres and a few kilometres across that take one side
-// or the other where the two are in balance. Inside a cell the trees go over
-// to rainforest in clumps of four places (rainClump). The same arithmetic runs
-// in vegetation-placement-wgsl.js.
+// how much of its wood is rainforest in RAIN_STEPS steps (treeCountry keeps it
+// with its kinds): from planet.rainforestAt, and from stands a few hundred metres
+// and a few kilometres across that take one side or the other where the two are
+// in balance. Inside a cell the trees go over to rainforest in clumps of four
+// places (rainClump in tree-lanes.js).
 export const RAIN_STEPS=32;
 export const RAIN_STAND_M=[380,2600];
 function rainShare(p,centre,h,moisture) {
@@ -417,8 +406,7 @@ export function describe(p,cell,field) {
   if (wood) {
     // Keep tree count and placement stable. The relative abundance of
     // each growth habit follows the same exposed salts as the ground.
-    speciesThresholds(p,centre,mineral ?? cover,p.landT(h),data);
-    data[21]+=2*Math.round(RAIN_STEPS*jungle);
+    woodOf(p,centre,h,mineral ?? cover,jungle,data);
   }
   // A grass cell has no shrubs, trees or species split: those four slots
   // hold the depth of the sward (planet.swardDepth) at its corners, where

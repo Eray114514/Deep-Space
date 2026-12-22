@@ -8,7 +8,8 @@ import { fieldFootprints } from './plant-footprints.js';
 import { cellCountry } from './cell-sampling.js';
 import { vegetationDisturbance } from './disturbance.js';
 import { fieldSpecies } from './field-species.js';
-import { RAIN_KIND } from './tree-species.js';
+import { nursery, treesGrown } from './tree-nursery.js';
+import { RAIN_KIND, pickedKind } from './tree-lanes.js';
 import { VegetationFrame } from '../vegetation-frame.js';
 import { makeRng } from '../rng.js';
 import { buildMeadowPatch, matchMeadowColor, meadowBreed, SWARDS } from './procgen/meadow.js';
@@ -42,14 +43,14 @@ const white=new THREE.Color(1,1,1);
 function publish(field,mesh,camera,kind,density,index=0) {
   const tier=mesh.userData.vegetationKind;
   const stride=kind===2 && !field.shrub ? 1 : field.stride;
-  const rain = (index & 15) >= RAIN_KIND;
+  const rain = pickedKind(index) >= RAIN_KIND;
   let range = reach[tier];
   if (kind === 1 && tier !== 'horizon') {
     // Bound the *dispatch* with the tallest possible individual of
     // this species and stage, using the same lens as the GPU. Keep the
     // full jitter, terrain margin and the cell padding in field.prefix.
     // A shadow cascade never needs a longer range than the camera.
-    const height = tallestForm(index & 15);
+    const height = tallestForm(pickedKind(index));
     const scale = THREE.MathUtils.clamp(mesh.userData.treeHeight * height * (field.treeFocalScale || 1) / TREE_LOD.ref,
       TREE_LOD.min,TREE_LOD.max);
     const lod = field.treeLodScale || field.lodScale || 1;
@@ -61,6 +62,7 @@ function publish(field,mesh,camera,kind,density,index=0) {
   // a mesh of rainforest trees has nothing to draw where no cell this near has
   // rainforest in it, nor a temperate one in the heart of a rainforest
   if (kind===1) {
+    source.room=field.treeRoom(index,density,cells);
     if ((rain ? field.rainFirst : field.temperateFirst) >= cells) source.count=0;
     else if (tier === 'horizon') {
       // The picture shadow vertex shader rejects every root beyond
@@ -161,7 +163,7 @@ export class GpuScatter extends Scatter {
   }
 
   update(planet,camera,alt,budget=this.streamBudgetMs) {
-    if (planet!==this.planet) this.setPlanet(alt<8000 ? planet : null);
+    if (planet!==this.planet) this.setPlanet(alt<8000 && treesGrown(planet) ? planet : null);
     if (!this.planet) return;
     // which of the two draws a shrub, as with the trees (GpuFarFlora.update)
     const beyond=forestFields.get(planet)?.scrub;
@@ -277,6 +279,7 @@ export class GpuFarFlora extends FarFlora {
     this.field=new SurfaceCells(true,this.treeReach);
     this.field.lodScale=options.profile.lodScale;
     this.field.variants=options.profile.variants;
+    nursery.detail=this.field.variants>2 ? 'full' : 'lean';
     this.density*=options.profile.tree;
     // The governor changes LOD scale only. This is the upper bound used
     // by both the GPU placement pass and CPU trunk queries.
@@ -308,7 +311,7 @@ export class GpuFarFlora extends FarFlora {
   pending() { return Number(Boolean(this.planet && !this.suspended && (this.field.job || this.distant?.pending || this.scrub?.pending))); }
 
   update(planet,camera,alt,budget=this.streamBudgetMs) {
-    if (planet!==this.planet) this.setPlanet(alt<26000 ? planet : null);
+    if (planet!==this.planet) this.setPlanet(alt<26000 && treesGrown(planet) ? planet : null);
     if (!this.planet) return;
     this.suspended=alt>16000;
     if (this.suspended) { for (const m of [...this.meshes,...this.plates.values()]) m.visible=false; return; }
@@ -357,14 +360,14 @@ export class GpuFarFlora extends FarFlora {
     for (const {tier,meshes} of this.tiers) for (const m of meshes) {
       const beyond=m.userData.distant;
       if (beyond) {
-        m.userData.treeLod.set(1,1e9,lens,beyond===distant && planet.flora?.trees?.kinds[m.userData.treePick&15]?.storey || 1);
+        m.userData.treeLod.set(1,1e9,lens,beyond===distant && planet.flora?.trees?.kinds[pickedKind(m.userData.treePick)]?.storey || 1);
         m.visible=beyond.standing>0; m.count=1; m.position.copy(f.origin);
         continue;
       }
       // the level's reach and the lens, for the material's hand-over (vegetation-visibility.js has the same)
       // ...and how far up its trees the canopy round them stands (an emergent's crown is clear of it)
       m.userData.treeLod.set(tier.lo*lodScale,Number.isFinite(tier.hi) ? tier.hi*lodScale : 1e9,lens,
-        planet.flora?.trees?.kinds[m.userData.treePick&15]?.storey || 1);
+        planet.flora?.trees?.kinds[pickedKind(m.userData.treePick)]?.storey || 1);
       publish(f,m,camera,1,this.density,m.userData.treePick);
     }
     this.raisePlates(camera);
@@ -422,7 +425,7 @@ export class GpuFarFlora extends FarFlora {
       if (tier.staged[i] === 2) continue;
       const mesh = tier.meshes[i], pick = mesh.userData.treePick;
       if (mesh.visible) { tier.staged[i] = 2; continue; }
-      const first = (pick & 15) >= RAIN_KIND ? f.rainFirst : f.temperateFirst;
+      const first = pickedKind(pick) >= RAIN_KIND ? f.rainFirst : f.temperateFirst;
       // Outside the exact 192-cell occupancy prefix the culler accepts a
       // whole biome. Use the same conservative bound for an empty summit
       // above a wooded valley, or the first view still uploads every age.

@@ -9,6 +9,7 @@ import { coverPhase, meadowTurns } from '../../terrain-detail-frame.js';
 import { SHELTER_SIZE } from '../../vegetation/scrub-contact.js';
 import { WOOD_CHART_LAYOUT, woodCharts } from '../../vegetation/understorey-light.js';
 import { SHOW_BYTES } from './distant-plants-wgsl.js';
+import { pickedKind } from '../../vegetation/tree-lanes.js';
 import { standHeights, standStrength } from '../../vegetation/stand-tone.js';
 
 const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), eye = new THREE.Vector3();
@@ -192,7 +193,7 @@ export class VegetationVisibility {
     if (!trees.listed) return;
     pass.setPipeline(kit.show);
     for (const mesh of meshes) {
-      const span = spans[mesh.userData.treePick & 15], record = world.vegetation.meshes.get(mesh); if (!span?.runs) continue;
+      const span = spans[pickedKind(mesh.userData.treePick)], record = world.vegetation.meshes.get(mesh); if (!span?.runs) continue;
       this.allocate(record, mesh, Math.min(span.trees, 131072), true);
       record.show ??= this.device.createBuffer({ label: mesh.name + ' view', size: SHOW_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
@@ -231,7 +232,7 @@ export class VegetationVisibility {
       if (!count) continue;
       // Shadow and colour share these buffers. Allocate once for the larger
       // colour pass even when the shorter shadow prefix draws first.
-      this.allocate(record,mesh,source ? Math.min(source.count,mesh.userData.plantCapacity*2) : count,tree);
+      this.allocate(record,mesh,source ? Math.min(source.count,source.room ?? mesh.userData.plantCapacity*2) : count,tree);
       if (!pass) {
         pyramid = depth && camera.reversedDepth ? this.depth.build(encoder,depth) : null;
         pass = encoder.beginComputePass({label:shadow ? 'plant shadow visibility' : 'plant camera visibility'});
