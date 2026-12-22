@@ -10,9 +10,13 @@
 
 import * as THREE from 'three';
 import { CHASE_MOUNT_Y, CHASE_MOUNT_Z } from './ship-view.js';
+import {
+  X, Y, Z, YAW, PITCH, ROLL, LEAN, STRUT, LIFT, DRIVE, STRIDE, STEP,
+  flyDescent, flyLiftoff, flyAway, clearGround, calmTrack, noseDownAt, stiffenLegs, paceTrack, sampleTrack, stoppingDistance,
+} from './landing-dynamics.js';
+import { LandingCamera, chooseObserver, handheld, takes } from './landing-camera.js';
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
-const Z_AXIS = new THREE.Vector3(0, 0, 1);
 
 export const GEAR_GROUND_Y = -2.26;
 export const MAX_LANDING_SLOPE_DEG = 15.5;
@@ -64,17 +68,17 @@ function smoothstep(x, e0, e1) {
   return t * t * (3 - 2 * t);
 }
 
+// High up the hull is drawn over the clouds, in its own light. Down in its dust
+// it belongs to the landscape, and has taken on the light there beforehand.
+function belong(height, out) {
+  out.worldShare = Math.max(out.worldShare, smootherstep01((9 - height) / 5.5));
+  out.inWorld ||= height < 2.8;
+  return out;
+}
+
 function smootherstep01(t) {
   const x = clamp(t, 0, 1);
   return x * x * x * (x * (x * 6 - 15) + 10);
-}
-
-function cubicBezier1D(p0, p1, p2, p3, t) {
-  const u = 1 - t;
-  return u * u * u * p0
-    + 3 * u * u * t * p1
-    + 3 * u * t * t * p2
-    + t * t * t * p3;
 }
 
 function tangentBasis(up, e1, e2) {
@@ -228,6 +232,8 @@ export function findLandingSite(planet, shipStartLocal, shipStartLocalQuat, {
   allowSubmerged = false,
   forceFallback = false,
   clearPad,
+  // Planet-local. A moving ship lands where it can stop, not under itself.
+  velocity = null,
   // (dir, fwd) => a float pad on open water (ship-float.js) or null. Tried
   // wherever the tripod finds no ground, so one search covers shore and sea.
   floatPad = null,
@@ -242,8 +248,16 @@ export function findLandingSite(planet, shipStartLocal, shipStartLocalQuat, {
   if (forwardH.lengthSq() < 1e-4) tangentBasis(startDir, forwardH, _v1);
   else forwardH.normalize();
 
-  const leadMeters = clamp(startAlt * 0.22, 4, 34);
-  const aimDir = startDir.clone().addScaledVector(forwardH, leadMeters / planet.R).normalize();
+  let leadMeters = clamp(startAlt * 0.16, 4, 20);
+  const heading = forwardH.clone();
+  if (velocity) {
+    const drift = velocity.clone().addScaledVector(startDir, -velocity.dot(startDir)), speed = drift.length();
+    if (speed > 4) {
+      heading.lerp(drift.multiplyScalar(1 / speed), smoothstep(speed, 4, 16)).normalize();
+      leadMeters = Math.max(leadMeters, Math.min(stoppingDistance(speed), 1600));
+    }
+  }
+  const aimDir = startDir.clone().addScaledVector(heading, leadMeters / planet.R).normalize();
   const e1 = new THREE.Vector3();
   const e2 = new THREE.Vector3();
   tangentBasis(aimDir, e1, e2);
@@ -331,37 +345,116 @@ export function findLandingSite(planet, shipStartLocal, shipStartLocalQuat, {
   };
 }
 
-/**
- * Pick whichever flank (+1 starboard, -1 port) gives the cinematic landing
- * camera lower obstructing terrain and better key-light modelling on the hull.
- */
-function pickCinematicFlank(planet, padLocal, parkedLocalQuat) {
-  const up = padLocal.clone().normalize();
-  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(parkedLocalQuat).normalize();
-  const aft = new THREE.Vector3(0, 0, 1).applyQuaternion(parkedLocalQuat).normalize();
-  const sun = planet.sunDirLocal || up;
-  const padR = padLocal.length();
-  let bestSide = 1;
-  let bestScore = -Infinity;
-  for (const side of [1, -1]) {
-    const sample = padLocal.clone()
-      .addScaledVector(right, side * 19)
-      .addScaledVector(aft, 12);
-    const dir = sample.clone().normalize();
-    const groundClearance = (padR + 4.4) - planet.surfaceRadius(dir);
-    const sunScore = right.dot(sun) * side * 2.4;
-    const score = groundClearance + sunScore;
-    if (score > bestScore) {
-      bestScore = score;
-      bestSide = side;
-    }
-  }
-  return bestSide;
+/** Below this height the jets reach the ground: dust, grass, trees. */
+export const WASH_HEIGHT = 34;
+// Seconds on all three legs before the player has the ship back. It goes on
+// working on them for a while after that, and nobody has to wait for it.
+const HANDOVER = 0.8;
+// How long the camera outside stays where it watched the touchdown from.
+const WATCH = 2.2;
+// How much of the hull's nodding and rolling is left for the seat.
+const SEATED = 0.3;
+// The legs slide this far either way out of their castings.
+const STRUT_MIN = -0.52, STRUT_MAX = 0.32;
+// Where the hull and the shoes come lowest, for keeping the approach off hills.
+const HULL_POINTS = [[0, -1.7, -17.7], [0, -1.1, 15.2], [7, -0.9, 18.1], [-7, -0.9, 18.1], [11.9, 0.3, 10.1], [-11.9, 0.3, 10.1]];
+const LOW_POINTS = [...HULL_POINTS, ...GEAR_PADS.map(([x, z]) => [x, GEAR_GROUND_Y, z])];
+
+/** What stops the ship from the air: ground, or the sea where that is higher. */
+function surfaceBelow(planet, dir) {
+  const r = planet.surfaceRadius(dir);
+  return planet.hasLiquid && Number.isFinite(planet.seaRadius) ? Math.max(r, planet.seaRadius) : r;
 }
 
 /**
- * Build a zero-cut landing sequence from the exact live flight frame into the
- * parked pilot's seat.
+ * Level frame of a pad, carried along the curve of the planet: x starboard, y
+ * up, z aft of the parked heading, metres over the ground. `pad` stays live, a
+ * float pad rides the swell while the ship comes down on it.
+ */
+function padFrame(planet, pad, parkedLocalQuat) {
+  const up = pad.clone().normalize();
+  const aft = new THREE.Vector3(0, 0, 1).applyQuaternion(parkedLocalQuat);
+  aft.addScaledVector(up, -aft.dot(up)).normalize();
+  const right = new THREE.Vector3().crossVectors(up, aft);
+  const level = new THREE.Quaternion().setFromRotationMatrix(_m1.makeBasis(right, up, aft));
+  const tilt = level.clone().invert().multiply(parkedLocalQuat).normalize();
+  const flat = new THREE.Quaternion(), d = new THREE.Vector3(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  const place = (x, y, z, outPos, outLevel = null) => {
+    const far = Math.hypot(x, z), R = pad.length(), a = far / R;
+    d.copy(up);
+    if (far > 1e-6) {
+      d.multiplyScalar(Math.cos(a)).addScaledVector(right, Math.sin(a) * x / far).addScaledVector(aft, Math.sin(a) * z / far);
+    }
+    outLevel?.setFromUnitVectors(up, d).multiply(level);
+    return outPos.copy(d).multiplyScalar(R + y);
+  };
+  const locate = (local) => {
+    const R = pad.length(), r = local.length(), c = local.dot(up) / r, x = local.dot(right) / r, z = local.dot(aft) / r;
+    const s = Math.hypot(x, z), a = Math.atan2(s, c) * R;
+    return { x: s > 1e-12 ? x / s * a : 0, y: r - R, z: s > 1e-12 ? z / s * a : 0 };
+  };
+  const floor = (x, z) => {
+    place(x, 0, z, d);
+    const R = d.length();
+    return surfaceBelow(planet, d.multiplyScalar(1 / R)) - R;
+  };
+  return {
+    up, right, aft, level, tilt, place, locate, floor,
+    /** Pose of the hull for one sample of a track. */
+    pose(o, outPos, outQuat) {
+      place(o[X], o[Y], o[Z], outPos, outQuat);
+      if (o[LEAN] > 0) outQuat.multiply(q.copy(flat).slerp(tilt, o[LEAN]));
+      return outQuat.multiply(q.setFromEuler(e.set(o[PITCH], o[YAW], o[ROLL], 'YXZ'))).normalize();
+    },
+    /** Start conditions for a track, from the hull's planet-local pose and velocity. */
+    entry(local, quat, velocity) {
+      const p = locate(local);
+      place(p.x, p.y, p.z, d, q);
+      q.invert();
+      const v = _v1.copy(velocity).applyQuaternion(q);
+      const euler = e.setFromQuaternion(q.multiply(quat), 'YXZ');
+      return { ...p, vx: v.x, vy: v.y, vz: v.z, yaw: euler.y, pitch: euler.x, roll: euler.z };
+    },
+    slope() {
+      e.setFromQuaternion(tilt, 'YXZ');
+      return [e.x, e.z];
+    },
+  };
+}
+
+// Any two landings wander differently, the same landing never does.
+function flightSeed(local) {
+  const s = Math.sin(local.x * 0.113 + local.y * 0.271 + local.z * 0.419) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+/** The planet-local pose and velocity the ship has at this moment. */
+function liveFlight(planet, ship, nav, camera, wasCockpit) {
+  const invFrame = planet.frameOrientation.clone().invert();
+  const local = planet.worldPositionToLocal(nav.pos.clone().add(ship.group.position), new THREE.Vector3());
+  return {
+    local,
+    quat: invFrame.clone().multiply(ship.group.quaternion).normalize(),
+    velocity: nav.vel.clone().applyQuaternion(invFrame),
+    cam: planet.worldPositionToLocal(nav.pos.clone().add(camera.position), new THREE.Vector3()),
+    camQuat: invFrame.clone().multiply(wasCockpit ? nav.quat : camera.quaternion).normalize(),
+  };
+}
+
+// Doors, then legs: `down` seconds before the ground the gear is out and locked.
+const gearAt = (t, touchdown, down = 2.6, takes = 3.1) => clamp(0.30 + 0.60 * (t - (touchdown - down - takes)) / takes, 0, 0.94);
+
+/** The seated view rides the hull; only the frame's tremor is added to it. */
+function seatShake(t, load, out) {
+  const a = 0.0016 * load;
+  return out.set(Math.sin(t * 41) * a, Math.sin(t * 53 + 1) * a + Math.sin(t * 9.1) * a * 0.6, 0);
+}
+
+/**
+ * Landing from the live flight frame: the hull flies a track integrated from
+ * its own speed, the view stays the player's. From outside, the camera stops
+ * in the field and watches (landing-camera.js); from the seat the same track
+ * runs at a brisker pace.
  */
 export function createLandingSequence({
   planet,
@@ -371,269 +464,165 @@ export function createLandingSequence({
   camera,
   landing,
   allowSubmerged = false,
+  trees = null,
+  clearPad = null,
   onTouchdown = null,
-  onCockpitReached = null,
+  onNoseDown = null,
 }) {
   const wasCockpit = shipView.isCockpit();
   const D = ship.def.dims;
-  const invFrame = planet.frameOrientation.clone().invert();
-
-  const shipStartWorld = nav.pos.clone().add(ship.group.position);
-  const shipStartLocal = planet.worldPositionToLocal(shipStartWorld, new THREE.Vector3());
-  const shipStartLocalQuat = invFrame.clone().multiply(ship.group.quaternion).normalize();
-  const invShipStart = shipStartLocalQuat.clone().invert();
-
-  // Never start a surface landing with the hull buried beneath the ground:
-  // in 3rd-person low flight the formation offset (-6.5 m Y, +30 m forward)
-  // could dip below terrain if ground-effect hadn't settled yet.
-  const rawStartR = shipStartLocal.length();
-  const startDir0 = shipStartLocal.clone().multiplyScalar(1 / Math.max(rawStartR, 1));
-  const startGroundR0 = planet.surfaceRadius(startDir0);
+  const from = liveFlight(planet, ship, nav, camera, wasCockpit);
+  const frame = padFrame(planet, landing.padLocal, landing.parkedLocalQuat);
+  const afloat = Boolean(landing.afloat);
   if (!allowSubmerged) {
-    const minSafeStartR = startGroundR0 - GEAR_GROUND_Y + 0.45;
-    if (rawStartR < minSafeStartR) {
-      shipStartLocal.copy(startDir0).multiplyScalar(minSafeStartR);
-    }
+    // Skimming a rise it may start with the belly in the grass.
+    const dir = _v2.copy(from.local).normalize();
+    const least = surfaceBelow(planet, dir) - (afloat ? 0 : GEAR_GROUND_Y) + 0.45;
+    if (from.local.length() < least) from.local.copy(dir).multiplyScalar(least);
   }
-  const startClearance = Math.max(0, shipStartLocal.length() - startGroundR0 + GEAR_GROUND_Y);
+  const start = frame.entry(from.local, from.quat, from.velocity);
+  const wood = trees?.(landing.padLocal, 60) || [];
+  const track = flyDescent({
+    start, slope: frame.slope(), gravity: planet.gravity, afloat, seed: flightSeed(landing.padLocal), over: afloat ? 0 : treeTops(frame, wood, start.x, start.z),
+    settle: afloat ? 4.2 : wasCockpit ? 2.1 : 2.5,
+  });
+  if (wasCockpit) calmTrack(track, SEATED);
+  const floor = allowSubmerged ? (x, z) => frame.floor(x, z) - 1e4 : frame.floor;
+  clearGround(track, floor, LOW_POINTS);
+  if (!afloat) stiffenLegs(track, floor, HULL_POINTS);
+  const pace = paceTrack(track, wasCockpit ? 2.6 : 1, { last: wasCockpit ? 1.6 : 1 });
+  const noseAt = noseDownAt(track), standing = pace.wallOf(afloat ? track.touchdown + 0.9 : noseAt);
+  const duration = Math.min(pace.duration, standing + HANDOVER);
 
-  const camStartWorld = nav.pos.clone().add(camera.position);
-  const camStartLocal = planet.worldPositionToLocal(camStartWorld, new THREE.Vector3());
-  const camStartLocalQuat = invFrame.clone()
-    .multiply(wasCockpit ? nav.quat : camera.quaternion).normalize();
-  const camStartShipOffset = camStartLocal.clone().sub(shipStartLocal).applyQuaternion(invShipStart);
-  const camStartShipQuat = invShipStart.clone().multiply(camStartLocalQuat).normalize();
+  const rest = landing.gearOffsets || [0, 0, 0];
+  ship.gearOffsets = [...rest];
+  let lowAt = 0;
+  for (let i = 0; i < track.count; i++) if (track.data[i * STRIDE + Y] < WASH_HEIGHT * 0.8) { lowAt = i * STEP; break; }
 
-  const upLocal = landing.padLocal.clone().normalize();
-  const strutAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(landing.parkedLocalQuat);
-  const restingOffsets = landing.gearOffsets || [0, 0, 0];
-  ship.gearOffsets = [...restingOffsets];
-  const deltaStart = shipStartLocal.clone().sub(landing.padLocal);
-  const startVert = deltaStart.dot(upLocal);
-  const horizStart = deltaStart.clone().addScaledVector(upLocal, -startVert);
-  const effectiveDist = Math.hypot(horizStart.length(), Math.max(0, startVert));
-
-  const duration = wasCockpit
-    ? clamp(1.95 + Math.sqrt(effectiveDist) * 0.11, 2.1, 3.8)
-    : clamp(2.85 + Math.sqrt(effectiveDist) * 0.11, 3.0, 4.7);
-  const touchdownK = wasCockpit ? 0.90 : 0.64;
-  const side = wasCockpit ? 1 : pickCinematicFlank(planet, landing.padLocal, landing.parkedLocalQuat);
-
-  // Match the live planet-local horizontal velocity at k = 0 via a cubic Hermite
-  // curve so neither a hover nor a forward cruise snaps horizontally on frame 1.
-  const descentDuration = touchdownK * duration;
-  const horizTangent0 = new THREE.Vector3();
-  if (nav.vel && nav.vel.lengthSq() > 1e-4) {
-    horizTangent0.copy(nav.vel).applyQuaternion(invFrame);
-    horizTangent0.addScaledVector(upLocal, -horizTangent0.dot(upLocal));
-    horizTangent0.multiplyScalar(descentDuration);
-    const maxTangent = Math.min(Math.max(horizStart.length() * 1.4, 8), 55 * descentDuration);
-    const tLen = horizTangent0.length();
-    if (tLen > maxTangent) horizTangent0.multiplyScalar(maxTangent / tLen);
-  }
+  const now = new Float32Array(STRIDE), seen = new Float32Array(STRIDE);
+  const shipLocal = new THREE.Vector3(), shipWorld = new THREE.Vector3();
+  const shipLocalQuat = new THREE.Quaternion(), shipWorldQuat = new THREE.Quaternion();
+  const camLocal = new THREE.Vector3(), camLocalQuat = new THREE.Quaternion();
+  let view = null;
   if (!wasCockpit) {
-    shipView.suppressCockpitSway = true;
-    shipView.landingFovBlend = 0;
+    const inPad = (local) => frame.locate(local), stems = wood.map(({ root, height, crown }) => ({ ...inPad(root), height, crown }));
+    const sun = planet.sunDirLocal ? _v3.copy(planet.sunDirLocal) : null;
+    const post = chooseObserver({
+      floor: frame.floor,
+      from: inPad(from.cam),
+      sun: sun ? { x: sun.dot(frame.right), y: sun.dot(frame.up), z: sun.dot(frame.aft) } : null,
+      trees: stems,
+      blocked: clearPad ? (x, z) => !clearPad(frame.place(x, frame.floor(x, z), z, _v4)) : null,
+    });
+    view = new LandingCamera({
+      post,
+      start: { pos: from.cam, quat: from.camQuat },
+      place: frame.place,
+      touchdown: track.touchdown,
+      hull(t, outPos, outLevel) {
+        sampleTrack(track, t, seen);
+        frame.place(seen[X], seen[Y], seen[Z], outPos, outLevel || _q2);
+        outLevel?.multiply(_q1.setFromAxisAngle(_v1.set(0, 1, 0), seen[YAW]));
+      },
+      // Never into the ground, and no kink where it would have touched it.
+      floor(p, least) {
+        const r = p.length(), over = r - surfaceBelow(planet, _v1.copy(p).multiplyScalar(1 / r)) - least;
+        if (over < 2) p.multiplyScalar((r + 0.25 * (2 - Math.max(over, -2)) ** 2 / 2 - Math.min(0, over + 2)) / r);
+      },
+    });
   }
 
-  const eyeLocalP = new THREE.Vector3(0, D.eyeY, D.eyeZ);
-  const eyeLocalQ = new THREE.Quaternion();
-  const heroShipOffset = new THREE.Vector3(side * 24.8, 7.4, 16.5);
+  const eye = new THREE.Vector3(0, D.eyeY, D.eyeZ);
+  _q1.copy(from.quat).invert();
+  const seatFrom = from.cam.clone().sub(from.local).applyQuaternion(_q1);
+  const seatLook = _q1.clone().multiply(from.camQuat).normalize();
+  const layer = { inWorld: false, worldShare: 0 };
+  let touched = false, noseDown = false, descent = 0, rode = 1, clock = duration;
 
-  const shipLocal = new THREE.Vector3();
-  const shipWorld = new THREE.Vector3();
-  const shipLocalQuat = new THREE.Quaternion();
-  const shipWorldQuat = new THREE.Quaternion();
-  const camLocal = new THREE.Vector3();
-  const camLocalQuat = new THREE.Quaternion();
-  const glideFromP = new THREE.Vector3();
-  const glideFromQ = new THREE.Quaternion();
-  let glideCaptured = false;
-  let touchdownCued = false;
-  let cockpitSignaled = wasCockpit;
-
-  function evalHull(k) {
-    const u = clamp(k / touchdownK, 0, 1);
-    const u2 = u * u;
-    const u3 = u2 * u;
-    const h00 = 2 * u3 - 3 * u2 + 1;
-    const h10 = u3 - 2 * u2 + u;
-    const us = smootherstep01(u);
-
-    let vert;
-    if (startVert >= 0) {
-      // Strictly monotonic descent (0 <= p2 <= p1 <= startVert) so a ship
-      // already hovering/skimming close to the ground never balloons upward!
-      const p1 = startVert * lerp(0.62, 0.42, smootherstep01((startVert - 8) / 82));
-      const p2 = p1 * 0.32;
-      vert = cubicBezier1D(startVert, p1, p2, 0, us);
-    } else {
-      // Pad ahead sits upslope of shipStartLocal: glide smoothly up the slope
-      // contour without dipping underground or popping high into the air.
-      const gentleLift = Math.min(2.0, Math.abs(startVert) * 0.16 + 0.5);
-      vert = cubicBezier1D(startVert, startVert * 0.48 + gentleLift * 0.5, gentleLift * 0.42, 0, us);
-    }
-
-    shipLocal.copy(landing.padLocal)
-      .addScaledVector(horizStart, h00)
-      .addScaledVector(horizTangent0, h10)
-      .addScaledVector(upLocal, vert);
-
-    // Continuous terrain-contour clearance guard across approach: prevent the
-    // belly or unfolding gear from clipping any intermediate hillock or slope.
-    let checkShoes = false;
-    if (!allowSubmerged && k <= touchdownK) {
-      const curR = shipLocal.length();
-      _v2.copy(shipLocal).multiplyScalar(1 / Math.max(curR, 1));
-      const localGroundR = planet.surfaceRadius(_v2);
-      checkShoes = curR - localGroundR < 14;
-      const approachMargin = 0.45 * (1 - smootherstep01((u - 0.52) / 0.48));
-      const minClearR = localGroundR - GEAR_GROUND_Y + approachMargin;
-      if (curR < minClearR) {
-        shipLocal.copy(_v2).multiplyScalar(minClearR);
-      }
-    }
-
-    if (k > touchdownK) {
-      const settle = (k - touchdownK) / Math.max(1e-4, 1 - touchdownK);
-      const compression = 0.055 * Math.sin(Math.PI * Math.min(1, settle * 1.45)) * Math.exp(-2.6 * settle);
-      // The oleos shorten under load. The pressure hull settles along their
-      // common axis while the three shoes remain planted on their own contours.
-      shipLocal.addScaledVector(strutAxis, -compression);
-      for (let i = 0; i < restingOffsets.length; i++) {
-        ship.gearOffsets[i] = restingOffsets[i] + compression;
-      }
-    }
-
-    const uRot = smootherstep01(Math.min(1, u * 1.06));
-    const flareScale = clamp(startClearance / 18, 0.12, 1);
-    const flarePitch = 0.082 * flareScale * Math.sin(Math.PI * Math.pow(u, 0.82)) * (1 - us);
-    shipLocalQuat.copy(shipStartLocalQuat).slerp(landing.parkedLocalQuat, uRot);
-    if (Math.abs(flarePitch) > 1e-5) {
-      shipLocalQuat.multiply(_q1.setFromAxisAngle(X_AXIS, flarePitch)).normalize();
-    }
-
-    if (checkShoes) {
-      // While the hull levels, the outboard shoe sweeps a different contour
-      // from the belly. Probe each deployed footprint at its current attitude.
-      let lift = 0;
-      for (const [i, [x, z]] of GEAR_PADS.entries()) {
-        const y = GEAR_GROUND_Y + (landing.gearOffsets?.[i] ?? 0);
-        _v1.set(x, y, z).applyQuaternion(shipLocalQuat).add(shipLocal);
-        const r = _v1.length();
-        const ground = planet.surfaceRadius(_v1.multiplyScalar(1 / r));
-        lift = Math.max(lift, ground - r);
-      }
-      shipLocal.addScaledVector(upLocal, lift);
-    }
-
+  function hullAt(t) {
+    sampleTrack(track, t, now);
+    frame.pose(now, shipLocal, shipLocalQuat);
     planet.localPositionToWorld(shipLocal, shipWorld);
     shipWorldQuat.copy(planet.frameOrientation).multiply(shipLocalQuat).normalize();
-    const gearProgress = clamp(0.22 + u * 0.92, 0, 1);
-    return { u, gearProgress };
+    for (let i = 0; i < 3; i++) ship.gearOffsets[i] = clamp(rest[i] + now[STRUT + i], STRUT_MIN, STRUT_MAX);
+  }
+  function watch(t, buffet) {
+    const since = t - track.touchdown;
+    const thump = since > 0 ? Math.exp(-since * 5) + (t > noseAt ? 0.7 * Math.exp(-(t - noseAt) * 5) : 0) : 0;
+    return view.at(t, { buffet, thump }, camLocal, camLocalQuat);
   }
 
   function step(k) {
-    const { u, gearProgress } = evalHull(k);
-    ship.setLandingPose(shipWorld, shipWorldQuat, gearProgress);
+    const wall = clamp(k, 0, 1) * duration, t = pace.at(wall);
+    hullAt(t);
+    ship.setLandingPose(shipWorld, shipWorldQuat, t >= track.touchdown ? 0.96 : gearAt(t, track.touchdown));
 
-    if (!touchdownCued && k >= touchdownK) {
-      touchdownCued = true;
-      onTouchdown?.();
-    }
-
-    if (wasCockpit) {
-      const settleIn = smootherstep01(k / 0.16);
-      _v1.lerpVectors(camStartShipOffset, eyeLocalP, settleIn);
-      const vib = (1 - u) * 0.0014;
-      _v1.x += Math.sin(k * 95) * vib;
-      _v1.y += Math.cos(k * 113) * vib;
-      let nodPitch = 0;
-      if (k > touchdownK) {
-        const s = (k - touchdownK) / Math.max(1e-4, 1 - touchdownK);
-        const bump = Math.sin(Math.PI * Math.min(1, s * 1.4)) * Math.exp(-2.4 * s);
-        _v1.y -= 0.028 * bump;
-        nodPitch = -0.015 * bump;
-      }
-      camLocal.copy(shipLocal).add(_v1.applyQuaternion(shipLocalQuat));
-      _q2.copy(camStartShipQuat).slerp(eyeLocalQ, settleIn);
-      if (Math.abs(nodPitch) > 1e-5) {
-        _q2.multiply(_q1.setFromAxisAngle(X_AXIS, nodPitch));
-      }
-      camLocalQuat.copy(shipLocalQuat).multiply(_q2).normalize();
-    } else if (k <= touchdownK) {
-      shipView.landingFovBlend = 0;
-      const w = smootherstep01(k / touchdownK);
-      _v1.lerpVectors(camStartShipOffset, heroShipOffset, w);
-      _v1.x += side * 4.6 * Math.sin(Math.PI * w);
-      _v1.y += 2.2 * Math.sin(Math.PI * w);
-      camLocal.copy(shipLocal).add(_v1.applyQuaternion(shipLocalQuat));
-
-      const camR = camLocal.length();
-      _v2.copy(camLocal).multiplyScalar(1 / Math.max(camR, 1));
-      const minCamR = planet.surfaceRadius(_v2) + 2.4;
-      if (camR < minCamR) camLocal.copy(_v2).multiplyScalar(minCamR);
-
-      _v3.set(0, 0.85, -4.4).applyQuaternion(shipLocalQuat).add(shipLocal);
-      _m1.lookAt(camLocal, _v3, upLocal);
-      _q1.setFromRotationMatrix(_m1);
-      const trackBlend = smootherstep01(k / 0.34);
-      camLocalQuat.copy(camStartLocalQuat).slerp(_q1, trackBlend).normalize();
+    if (!touched && t >= track.touchdown) { touched = true; onTouchdown?.(); }
+    if (!noseDown && t >= noseAt) { noseDown = true; if (!afloat) onNoseDown?.(); }
+    const load = clamp(now[LIFT], 0, 1.6), near = Math.exp(-Math.max(0, now[Y]) / 13);
+    if (view) {
+      shipView.landingLens = watch(t, load * near);
     } else {
-      if (!glideCaptured) {
-        glideCaptured = true;
-        // Start from the exact camera pose achieved at touchdown so any
-        // terrain clearance clamp or shoe lift never causes a seam at k=touchdownK.
-        _q1.copy(shipLocalQuat).invert();
-        glideFromP.copy(camLocal).sub(shipLocal).applyQuaternion(_q1);
-        glideFromQ.copy(_q1).multiply(camLocalQuat).normalize();
-      }
-      const rawG = clamp((k - touchdownK) / Math.max(1e-4, 1 - touchdownK), 0, 1);
-      const g = smootherstep01(rawG);
-      shipView.landingFovBlend = g;
-      // Single continuous cubic Bezier arc from the exterior hero flank, cleanly
-      // clearing the wing and dorsal spine before descending through the canopy
-      // glazing into the pilot's seat.
-      const p1x = glideFromP.x * 0.42;
-      const p1y = Math.max(glideFromP.y + 0.6, 8.0);
-      const p1z = lerp(glideFromP.z, eyeLocalP.z, 0.32);
-      const p2x = 0;
-      const p2y = eyeLocalP.y + 3.0;
-      const p2z = eyeLocalP.z - 0.25;
-      _v1.set(
-        cubicBezier1D(glideFromP.x, p1x, p2x, eyeLocalP.x, g),
-        cubicBezier1D(glideFromP.y, p1y, p2y, eyeLocalP.y, g),
-        cubicBezier1D(glideFromP.z, p1z, p2z, eyeLocalP.z, g),
-      );
-      _q2.copy(glideFromQ).slerp(eyeLocalQ, g);
-
-      if (!cockpitSignaled && rawG >= 0.72) {
-        cockpitSignaled = true;
-        shipView.viewMode = 'cockpit';
-        shipView.viewBlend = 1;
-        shipView.parkedCamBlend = 1;
-        shipView.freeYaw = 0;
-        shipView.freePitch = 0;
-        shipView.resetLookSway(nav.quat);
-        onCockpitReached?.();
-      }
-
-      camLocal.copy(shipLocal).add(_v1.applyQuaternion(shipLocalQuat));
-      camLocalQuat.copy(shipLocalQuat).multiply(_q2).normalize();
+      const settle = smootherstep01(wall / 0.6);
+      _v1.lerpVectors(seatFrom, eye, settle).add(seatShake(wall, load * (0.45 + 0.55 * near), _v2));
+      camLocal.copy(_v1).applyQuaternion(shipLocalQuat).add(shipLocal);
+      camLocalQuat.copy(shipLocalQuat).multiply(_q2.identity().slerp(seatLook, 1 - settle)).normalize();
     }
-
     planet.localPositionToWorld(camLocal, nav.pos);
     nav.quat.copy(planet.frameOrientation).multiply(camLocalQuat).normalize();
-    return { descent: u, gearProgress, shipLocal, shipWorld };
+    descent = Math.max(descent, touched ? 1 : clamp(1 - (now[Y] - 1) / (WASH_HEIGHT - 1), 0, 1));
+    if (view) belong(now[Y], layer);
+    return { descent, touched, noseDown, ...layer, lift: load, drive: now[DRIVE], height: now[Y], strut: now[STRUT + 1], pitch: now[PITCH], shipLocal, shipWorld };
   }
 
-  return { duration, wasCockpit, step };
+  /**
+   * The rest of it, once the player has the ship: the hull settles on its legs
+   * under whoever is aboard, the camera outside stays where it stood and then
+   * walks back. False when there is nothing left to do.
+   */
+  function after(dt) {
+    if (ship.parkedLocal !== landing.padLocal) return false; // it is somewhere else by now
+    clock += dt;
+    const t = pace.at(clock), settled = clock >= pace.duration;
+    if (settled) {
+      if (ship.landingPose) { hullAt(track.duration); ship.finishLanding(); }
+    } else {
+      hullAt(t);
+      ship.setLandingPose(shipWorld, shipWorldQuat, 1);
+      // Seen from inside the anchor is the live hull, from outside its resting place.
+      const inside = shipView.isCockpit() || shipView.shipwalk;
+      rode += ((inside ? 1 : 0) - rode) * (view && rode === 1 && !inside ? 1 : Math.min(1, dt * 8));
+      if (rode > 0.001) { ship.parkedPosUniv.lerp(shipWorld, rode); ship.parkedQuat.slerp(shipWorldQuat, rode); }
+    }
+    const returning = Boolean(view) && shipView.returnLens !== null && !shipView.returnHeld;
+    if (returning && Number.isFinite(clock)) {
+      watch(t + Math.max(0, clock - pace.duration), 0);
+      planet.localPositionToWorld(camLocal, _v1);
+      _q1.copy(landing.parkedLocalQuat).invert();
+      shipView.parkedCamFrom.p.copy(camLocal).sub(landing.padLocal).applyQuaternion(_q1);
+      shipView.parkedCamFrom.q.copy(_q1).multiply(camLocalQuat).normalize();
+      if (clock < pace.touchdown + WATCH) shipView.parkedCamBlend = 0;
+    }
+    return !settled || returning;
+  }
+
+  return {
+    duration,
+    after,
+    touchdownTime: pace.touchdown,
+    // When the jets reach the ground, for whatever has to start then.
+    washTime: pace.wallOf(lowAt),
+    wasCockpit,
+    observer: view?.post || null,
+    track,
+    step,
+  };
 }
 
 /**
- * Zero-cut transition from flight into stationary level atmospheric hover
- * (`hoverMode = 'high'`) when terrain below is too rugged/steep to land, or
- * when engaging high-altitude HALO skydiving.
+ * Out of flight into a stationary hover, over ground too rough to land on or
+ * for a jump. The ship brakes as hard as in a landing; from outside the camera
+ * then goes round over the fin into the seat, where a jump starts.
  */
 export function createHoverEntrySequence({
   planet,
@@ -647,52 +636,48 @@ export function createHoverEntrySequence({
 }) {
   const wasCockpit = shipView.isCockpit();
   const D = ship.def.dims;
-  const invFrame = planet.frameOrientation.clone().invert();
-
-  const shipStartWorld = nav.pos.clone().add(ship.group.position);
-  const shipStartLocal = planet.worldPositionToLocal(shipStartWorld, new THREE.Vector3());
-  const shipStartLocalQuat = invFrame.clone().multiply(ship.group.quaternion).normalize();
-  const invShipStart = shipStartLocalQuat.clone().invert();
-
-  const camStartWorld = nav.pos.clone().add(camera.position);
-  const camStartLocal = planet.worldPositionToLocal(camStartWorld, new THREE.Vector3());
-  const camStartLocalQuat = invFrame.clone()
-    .multiply(wasCockpit ? nav.quat : camera.quaternion).normalize();
-  const camStartShipOffset = camStartLocal.clone().sub(shipStartLocal).applyQuaternion(invShipStart);
-  const camStartShipQuat = invShipStart.clone().multiply(camStartLocalQuat).normalize();
-
-  const startR = shipStartLocal.length();
-  const startDir = shipStartLocal.clone().multiplyScalar(1 / Math.max(startR, 1));
-  const fwdH = new THREE.Vector3(0, 0, -1).applyQuaternion(shipStartLocalQuat);
+  const from = liveFlight(planet, ship, nav, camera, wasCockpit);
+  const startR = from.local.length(), startDir = from.local.clone().multiplyScalar(1 / Math.max(startR, 1));
+  const drift = from.velocity.clone().addScaledVector(startDir, -from.velocity.dot(startDir));
+  const speed = drift.length();
+  const fwdH = new THREE.Vector3(0, 0, -1).applyQuaternion(from.quat);
   fwdH.addScaledVector(startDir, -fwdH.dot(startDir));
   if (fwdH.lengthSq() < 1e-4) tangentBasis(startDir, fwdH, _v1);
   else fwdH.normalize();
+  if (speed < 6) drift.copy(fwdH); else drift.multiplyScalar(1 / speed);
 
-  // Brake slightly forward while levelling off at safe skydive clearance.
-  const hoverDir = startDir.clone().addScaledVector(fwdH, 16 / planet.R).normalize();
-  const groundR = planet.hasLiquid && Number.isFinite(planet.seaRadius)
-    ? Math.max(planet.surfaceRadius(hoverDir), planet.seaRadius)
-    : planet.surfaceRadius(hoverDir);
-  const targetR = Math.max(startR, groundR + minClearance);
+  const ahead = Math.max(10, Math.min(stoppingDistance(speed), 1600));
+  const hoverDir = startDir.clone().addScaledVector(drift, ahead / startR).normalize();
+  const targetR = Math.max(startR, surfaceBelow(planet, hoverDir) + minClearance);
   const hoverLocal = hoverDir.clone().multiplyScalar(targetR);
   const hoverLocalQuat = horizonQuat(hoverDir, fwdH, new THREE.Quaternion());
   const hoverUniv = planet.localPositionToWorld(hoverLocal, new THREE.Vector3());
   const hoverWorldQuat = planet.frameOrientation.clone().multiply(hoverLocalQuat);
 
+  const frame = padFrame(planet, hoverLocal, hoverLocalQuat);
+  const track = flyDescent({
+    start: frame.entry(from.local, from.quat, from.velocity), gravity: planet.gravity, hover: true,
+    seed: flightSeed(hoverLocal), settle: 0.8,
+  });
+  if (wasCockpit) calmTrack(track, SEATED);
+  clearGround(track, frame.floor, LOW_POINTS.slice(0, 4), 12);
+  const pace = paceTrack(track, wasCockpit ? 2.1 : 1.8, { last: 1.6 });
+
   const eyeLocalP = new THREE.Vector3(0, D.eyeY, D.eyeZ);
   const eyeLocalQ = new THREE.Quaternion();
-  const shipLocal = new THREE.Vector3();
-  const shipWorld = new THREE.Vector3();
-  const shipLocalQuat = new THREE.Quaternion();
-  const shipWorldQuat = new THREE.Quaternion();
-  const camLocal = new THREE.Vector3();
-  const camLocalQuat = new THREE.Quaternion();
+  const now = new Float32Array(STRIDE);
+  const shipLocal = new THREE.Vector3(), shipWorld = new THREE.Vector3();
+  const shipLocalQuat = new THREE.Quaternion(), shipWorldQuat = new THREE.Quaternion();
+  const camLocal = new THREE.Vector3(), camLocalQuat = new THREE.Quaternion();
+  _q1.copy(from.quat).invert();
+  const camFrom = from.cam.clone().sub(from.local).applyQuaternion(_q1);
+  const lookFrom = _q1.clone().multiply(from.camQuat).normalize();
 
-  const duration = wasCockpit ? 0.55 : 1.25;
-  // Clear HALCYON's dorsal fin, then reach the overhead pane above
-  // the pilot before dropping to eye height. A straight push cuts through
-  // the fin and enters the hull behind the cockpit liner.
-  const flyoverY = Math.max(camStartShipOffset.y, 8.1);
+  // The move into the seat takes the last seconds. It clears the fin, reaches
+  // the pane over the pilot and only then drops to eye height: a straight push
+  // cuts through the fin and enters the hull behind the cockpit liner.
+  const boarding = Math.min(1.6, pace.duration * 0.6);
+  const flyoverY = Math.max(camFrom.y, 8.1);
   let cockpitSignaled = wasCockpit;
   if (!wasCockpit) {
     shipView.suppressCockpitSway = true;
@@ -700,31 +685,26 @@ export function createHoverEntrySequence({
   }
 
   function step(k) {
-    const e = smootherstep01(k);
-    const brakeFlare = 0.095 * Math.sin(Math.PI * Math.pow(k, 0.78));
-    shipLocal.lerpVectors(shipStartLocal, hoverLocal, 1 - Math.pow(1 - k, 2.6));
-    shipLocalQuat.copy(shipStartLocalQuat).slerp(hoverLocalQuat, e)
-      .multiply(_q1.setFromAxisAngle(X_AXIS, brakeFlare)).normalize();
-
+    const wall = clamp(k, 0, 1) * pace.duration;
+    sampleTrack(track, pace.at(wall), now);
+    frame.pose(now, shipLocal, shipLocalQuat);
     planet.localPositionToWorld(shipLocal, shipWorld);
     shipWorldQuat.copy(planet.frameOrientation).multiply(shipLocalQuat).normalize();
     ship.setLandingPose(shipWorld, shipWorldQuat, 0);
 
     if (wasCockpit) {
-      const settle = smootherstep01(k / 0.25);
-      _v1.lerpVectors(camStartShipOffset, eyeLocalP, settle);
-      _q2.copy(camStartShipQuat).slerp(eyeLocalQ, settle);
+      const settle = smootherstep01(wall / 0.5);
+      _v1.lerpVectors(camFrom, eyeLocalP, settle);
+      _q2.copy(lookFrom).slerp(eyeLocalQ, settle);
     } else {
+      const u = clamp((wall - (pace.duration - boarding)) / boarding, 0, 1), e = smootherstep01(u);
       shipView.landingFovBlend = e;
-      const push = smootherstep01(k / 0.82);
-      const lift = smootherstep01(k / 0.38);
-      const drop = smootherstep01((k - 0.44) / 0.56);
-      _v1.lerpVectors(camStartShipOffset, eyeLocalP, push);
-      _v1.y = lerp(lerp(camStartShipOffset.y, flyoverY, lift), eyeLocalP.y, drop);
-      _q2.copy(camStartShipQuat).slerp(eyeLocalQ, e);
-      const flyoverPitch = -0.19 * Math.sin(Math.PI * k) ** 2;
-      _q2.multiply(_q1.setFromAxisAngle(X_AXIS, flyoverPitch));
-      if (!cockpitSignaled && k >= 0.96) {
+      const push = smootherstep01(u / 0.82), lift = smootherstep01(u / 0.38), drop = smootherstep01((u - 0.44) / 0.56);
+      _v1.lerpVectors(camFrom, eyeLocalP, push);
+      _v1.y = lerp(lerp(camFrom.y, flyoverY, lift), eyeLocalP.y, drop);
+      _q2.copy(lookFrom).slerp(eyeLocalQ, e);
+      _q2.multiply(_q1.setFromAxisAngle(X_AXIS, -0.19 * Math.sin(Math.PI * u) ** 2));
+      if (!cockpitSignaled && u >= 0.96) {
         cockpitSignaled = true;
         shipView.viewMode = 'cockpit';
         shipView.viewBlend = 1;
@@ -740,11 +720,11 @@ export function createHoverEntrySequence({
     camLocalQuat.copy(shipLocalQuat).multiply(_q2).normalize();
     planet.localPositionToWorld(camLocal, nav.pos);
     nav.quat.copy(planet.frameOrientation).multiply(camLocalQuat).normalize();
-    return { k };
+    return { k, lift: clamp(now[LIFT], 0, 1.6), height: 1e3 };
   }
 
   return {
-    duration,
+    duration: pace.duration,
     hoverLocal,
     hoverUniv,
     hoverLocalQuat,
@@ -753,12 +733,64 @@ export function createHoverEntrySequence({
   };
 }
 
+/** How many trees a hull coming down there takes with it. */
+function treesUnder(trees, pad, quat) {
+  let n = 0;
+  _q2.copy(quat).invert();
+  for (const tree of trees) {
+    _v1.copy(tree.root).sub(pad).applyQuaternion(_q2);
+    if (takes(_v1.x, _v1.z, tree.crown)) n++;
+  }
+  return n;
+}
+
+/** How much stands between `eye` and a pad: stems, and small trees leafy to the ground. */
+function screenOf(trees, eye, pad, up) {
+  let n = 0;
+  _v2.copy(pad).sub(eye).addScaledVector(up, -_v2.dot(up));
+  const far = _v2.length();
+  _v2.divideScalar(Math.max(far, 1));
+  for (const tree of trees) {
+    _v1.copy(tree.root).sub(eye).addScaledVector(up, -_v1.dot(up));
+    const along = _v1.dot(_v2);
+    if (along < 2 || along > far - 17) continue;
+    const aside = Math.sqrt(Math.max(0, _v1.lengthSq() - along * along));
+    if (aside < 3 + 9 * along / far) n += tree.height < 14 ? 1 : 0.4;
+  }
+  return n;
+}
+
+/** Height above the pad that clears the trees along the way in from (x, z). */
+function treeTops(frame, trees, x, z) {
+  const far = Math.hypot(x, z);
+  let top = 0;
+  if (far > 12) for (const tree of trees) {
+    const at = frame.locate(tree.root), along = (at.x * x + at.z * z) / far, aside = Math.abs(at.x * z - at.z * x) / far;
+    // (those round the pad itself are for the hull to push over)
+    if (along > 17 && along < Math.min(far, 90) && aside < 17 + 0.5 * tree.crown) top = Math.max(top, at.y + tree.height + 4);
+  }
+  return Math.min(top, 60);
+}
+
+/** Share of a ship coming down on a pad that a rise hides from `eye`. */
+function behindRise(planet, eye, pad) {
+  const r = eye.length();
+  let least = -Infinity;
+  for (let k = 1; k < 8; k++) {
+    _v1.lerpVectors(eye, pad, k / 8).normalize();
+    least = Math.max(least, (planet.surfaceRadius(_v1) + 0.5 - r) * 8 / k);
+  }
+  const at = pad.length() - r;
+  return (at - 0.6 < least ? 0.25 : 0) + (at + 3 < least ? 0.45 : 0) + (at + 14 < least ? 0.3 : 0);
+}
+
 /**
  * Find the best recall arrival pose for a player on foot (`playerPosLocal`,
  * facing `playerLookFwd`):
  *   1. Prioritize flat landable spots in front of the player's gaze (`18..36 m`),
  *      then around the player (`20..42 m`), with the ship's rear cargo ramp (+Z)
- *      pointing straight toward the player (`mode: 'landed'`).
+ *      pointing straight toward the player (`mode: 'landed'`). Up to 60 m off
+ *      if that spares the trees, or keeps the ship out from behind a rise.
  *   2. When surrounded by steep cliffs/slopes with no landable ground, solve a
  *      low-altitude **Hot Extraction Hover** (`mode: 'hover-extract'`) that
  *      extends the hull out over downhill/open air while positioning the open
@@ -771,6 +803,8 @@ export function findRecallSite(planet, playerPosLocal, playerLookFwd, {
   // (dir, fwd) => a float pad on open water or null: given for a swimmer, who
   // cannot climb to a hovering ramp but can swim onto one lying in the water.
   floatPad = null,
+  // standing around the player: [{ root, height, crown }], planet-local
+  trees = [],
 }) {
   const playerR = playerPosLocal.length();
   const playerDir = playerPosLocal.clone().multiplyScalar(1 / Math.max(playerR, 1));
@@ -783,23 +817,33 @@ export function findRecallSite(planet, playerPosLocal, playerLookFwd, {
 
   const cand = new THREE.Vector3();
   const shipFwd = new THREE.Vector3();
+  const eye = playerDir.clone().multiplyScalar(planet.R + playerGroundH + 1.7);
 
   // Pass 1: Gaze-prioritized tripod landing search.
   let bestLand = null;
   let bestScore = Infinity;
-  for (const rad of [21, 27, 33, 40]) {
-    for (let k = 0; k < 16; k++) {
+  for (const rad of [21, 27, 33, 40, 50, 60]) {
+    const turns = rad > 36 ? 24 : 16;
+    for (let k = 0; k < turns; k++) {
       // Sample outward from gaze center (angle 0 = dead ahead of player)
-      const relAngle = ((k % 2 === 0 ? k / 2 : -((k + 1) / 2)) / 8) * Math.PI;
+      const relAngle = ((k % 2 === 0 ? k / 2 : -((k + 1) / 2)) / turns) * 2 * Math.PI;
       cand.copy(playerDir)
         .addScaledVector(lookH, (Math.cos(relAngle) * rad) / planet.R)
         .addScaledVector(lookRight, (Math.sin(relAngle) * rad) / planet.R)
         .normalize();
 
       // Tail (+Z) faces the player => nose (-Z, shipFwd) points away from player!
-      shipFwd.copy(cand).sub(playerDir).projectOnPlane(cand);
+      shipFwd.copy(cand).sub(playerDir).multiplyScalar(planet.R).projectOnPlane(cand);
       if (shipFwd.lengthSq() < 1e-5) shipFwd.copy(lookH);
       else shipFwd.normalize();
+
+      // A gap in the wood is worth a turn of the head and some steps more.
+      let score = (1 - Math.cos(relAngle)) * 2.2 + rad * 0.025;
+      if (trees.length && score < bestScore) {
+        _v4.copy(cand).multiplyScalar(playerR);
+        score += 10 * (1 - Math.exp(-treesUnder(trees, _v4, horizonQuat(cand, shipFwd, _q1)) / 5)) + Math.min(3, 0.35 * screenOf(trees, eye, _v4, playerDir));
+      }
+      if (score >= bestScore) continue;
 
       const evalRes = evaluateTripodPad(planet, cand, shipFwd, { horizonQuat });
       if (!evalRes) continue;
@@ -807,8 +851,8 @@ export function findRecallSite(planet, playerPosLocal, playerLookFwd, {
       const elevDiff = Math.abs(candH - playerGroundH);
       if (elevDiff > 16) continue;
 
-      const gazePenalty = (1 - Math.cos(relAngle)) * 2.2;
-      const score = gazePenalty + evalRes.slopeDeg * 0.14 + rad * 0.025 + elevDiff * 0.15;
+      score += evalRes.slopeDeg * 0.14 + elevDiff * 0.15;
+      if (score < bestScore) score += 5 * behindRise(planet, eye, evalRes.padLocal);
       if (score < bestScore) {
         bestScore = score;
         bestLand = evalRes;
@@ -834,7 +878,7 @@ export function findRecallSite(planet, playerPosLocal, playerLookFwd, {
           .addScaledVector(lookH, (Math.cos(relAngle) * rad) / planet.R)
           .addScaledVector(lookRight, (Math.sin(relAngle) * rad) / planet.R)
           .normalize();
-        shipFwd.copy(cand).sub(playerDir).projectOnPlane(cand);
+        shipFwd.copy(cand).sub(playerDir).multiplyScalar(planet.R).projectOnPlane(cand);
         if (shipFwd.lengthSq() < 1e-5) shipFwd.copy(lookH);
         else shipFwd.normalize();
         const pad = floatPad(cand, shipFwd);
@@ -910,10 +954,9 @@ export function findRecallSite(planet, playerPosLocal, playerLookFwd, {
 }
 
 /**
- * Out-of-sight cinematic fly-in recall sequence: relocates the ship outside the
- * player's view frustum (~340 m away, ~125 m up on the rear flank) and sweeps it
- * in with a banked braking flare, yawing tail-first toward the player while
- * opening the cargo ramp so they can run straight aboard.
+ * Recall: the ship is heard first, then comes in from outside the player's
+ * view, brakes nose-high, turns its stern to the player, hangs a moment and
+ * sets down. The ramp opens over the last metres.
  */
 export function createRecallFlyInSequence({
   planet,
@@ -922,132 +965,163 @@ export function createRecallFlyInSequence({
   playerPosLocal,
   playerLookFwd,
   target,
+  trees = [],
+  onTouchdown = null,
+  onNoseDown = null,
 }) {
   // A float pad keeps moving with the sea while the ship flies in: aim at it
   // live so the hull arrives where the water is.
   const endLocal = target.afloat ? target.padLocal : target.padLocal.clone();
-  const endQuat = target.parkedLocalQuat.clone();
-  const upLocal = endLocal.clone().normalize();
+  const frame = padFrame(planet, endLocal, target.parkedLocalQuat);
+  const onGround = target.mode === 'landed', afloat = Boolean(target.afloat);
 
-  const lookH = playerLookFwd.clone().addScaledVector(upLocal, -playerLookFwd.dot(upLocal));
-  if (lookH.lengthSq() < 1e-4) tangentBasis(upLocal, lookH, _v1);
-  else lookH.normalize();
-  const lookRight = new THREE.Vector3().crossVectors(lookH, upLocal).normalize();
+  const look = playerLookFwd.clone().addScaledVector(frame.up, -playerLookFwd.dot(frame.up));
+  if (look.lengthSq() < 1e-4) tangentBasis(frame.up, look, _v1);
+  else look.normalize();
+  const gaze = Math.atan2(look.dot(frame.right), look.dot(frame.aft));
+  // From behind a shoulder, over whichever side has the lower ground.
+  const speed = 58, far = stoppingDistance(speed) + 34, high = 74;
+  let bearing = 0, least = Infinity;
+  for (const side of [1, -1]) for (const off of [112, 128, 98]) {
+    const a = gaze + side * off * Math.PI / 180;
+    let worst = -Infinity;
+    for (const r of [0.35, 0.7, 1]) worst = Math.max(worst, frame.floor(Math.sin(a) * far * r, Math.cos(a) * far * r) - high * r);
+    const cost = worst + Math.abs(off - 112) * 0.2;
+    if (cost < least) { least = cost; bearing = a; }
+  }
+  const x = Math.sin(bearing) * far, z = Math.cos(bearing) * far;
+  // The nose points down the line it flies.
+  const yaw = Math.atan2(x, z);
+  const y = Math.max(high, frame.floor(x, z) + 48);
+  const track = flyDescent({
+    start: { x, y, z, vx: -x / far * speed, vy: -4, vz: -z / far * speed, yaw, pitch: -0.03, roll: 0 },
+    slope: frame.slope(), gravity: planet.gravity, afloat, hover: !onGround, seed: flightSeed(endLocal), over: onGround ? treeTops(frame, trees, x, z) : 0,
+    settle: afloat ? 4.2 : onGround ? 2.4 : 1.2,
+  });
+  clearGround(track, frame.floor, LOW_POINTS);
+  if (onGround && !afloat) stiffenLegs(track, frame.floor, HULL_POINTS);
+  // Nobody waits with the ship already in sight: it may come a little faster than it lands.
+  const pace = paceTrack(track, 1.18, { easeIn: 0, last: 1.05 });
+  const deployGear = onGround && !afloat, rest = target.gearOffsets || [0, 0, 0];
+  const noseAt = noseDownAt(track);
+  const duration = onGround ? Math.min(pace.duration, pace.wallOf(afloat ? track.touchdown + 0.9 : noseAt) + HANDOVER) : pace.duration;
 
-  // Spawn behind-and-beside the player's camera frustum (~115° off gaze) so it
-  // roars in from out of sight rather than popping in front of the player.
-  const startLocal = endLocal.clone()
-    .addScaledVector(lookH, -145)
-    .addScaledVector(lookRight, 285)
-    .addScaledVector(upLocal, 132);
-  // Ensure approach start is well above any nearby mountain peak.
-  const startR = startLocal.length();
-  _v1.copy(startLocal).multiplyScalar(1 / Math.max(startR, 1));
-  const minStartR = planet.surfaceRadius(_v1) + 75;
-  if (startR < minStartR) startLocal.copy(_v1).multiplyScalar(minStartR);
-
-  // Midpoint control curves wide into the player's forward view before braking.
-  const midLocal = endLocal.clone()
-    .addScaledVector(lookH, 42)
-    .addScaledVector(lookRight, 68)
-    .addScaledVector(upLocal, 34);
-
-  const approachFwd = endLocal.clone().sub(startLocal).projectOnPlane(upLocal).normalize();
-  tangentBasis(upLocal, _v2, _v3);
-  const startRight = new THREE.Vector3().crossVectors(approachFwd, upLocal).normalize();
-  const startBack = approachFwd.clone().negate();
-  _m1.makeBasis(startRight, upLocal, startBack);
-  const startQuat = new THREE.Quaternion().setFromRotationMatrix(_m1);
-
-  const shipLocal = new THREE.Vector3();
-  const shipWorld = new THREE.Vector3();
-  const shipLocalQuat = new THREE.Quaternion();
-  const shipWorldQuat = new THREE.Quaternion();
-  const duration = 3.65;
-  const deployGear = target.mode === 'landed' && !target.afloat;
+  const now = new Float32Array(STRIDE);
+  const shipLocal = new THREE.Vector3(), shipWorld = new THREE.Vector3();
+  const shipLocalQuat = new THREE.Quaternion(), shipWorldQuat = new THREE.Quaternion();
+  const layer = { inWorld: false, worldShare: 0 };
+  let touched = false, noseDown = false, descent = 0, clock = duration;
 
   ship.orbitalStandby = false;
   ship.group.visible = true;
+  ship.gearOffsets = [...rest];
   shipView.closeRamp();
   shipView.rampT = 0;
 
-  function step(k) {
-    const u = 1 - Math.pow(1 - clamp(k, 0, 1), 2.55);
-    const omt = 1 - u;
-    shipLocal.set(
-      omt * omt * startLocal.x + 2 * omt * u * midLocal.x + u * u * endLocal.x,
-      omt * omt * startLocal.y + 2 * omt * u * midLocal.y + u * u * endLocal.y,
-      omt * omt * startLocal.z + 2 * omt * u * midLocal.z + u * u * endLocal.z,
-    );
-
-    const rotK = smootherstep01(clamp((k - 0.08) / 0.84, 0, 1));
-    const bankAngle = -0.44 * Math.sin(Math.PI * clamp(k / 0.78, 0, 1));
-    const flarePitch = 0.16 * Math.sin(Math.PI * smoothstep(k, 0.28, 0.96));
-    shipLocalQuat.copy(startQuat).slerp(endQuat, rotK)
-      .multiply(_q1.setFromAxisAngle(Z_AXIS, bankAngle))
-      .multiply(_q2.setFromAxisAngle(X_AXIS, flarePitch))
-      .normalize();
-
+  function hullAt(t) {
+    sampleTrack(track, t, now);
+    frame.pose(now, shipLocal, shipLocalQuat);
     planet.localPositionToWorld(shipLocal, shipWorld);
     shipWorldQuat.copy(planet.frameOrientation).multiply(shipLocalQuat).normalize();
-
-    const gearProgress = deployGear ? smoothstep(k, 0.36, 0.90) : 0;
-    ship.setLandingPose(shipWorld, shipWorldQuat, gearProgress);
-
-    // Open the hydraulic cargo ramp automatically during the final flare!
-    if (k >= 0.44) {
-      shipView.openRamp();
-      const rampK = smoothstep(k, 0.44, 0.98);
-      shipView.rampT = Math.max(shipView.rampT, rampK * (target.rampOpenSwing ?? 1));
-    }
-
-    return { k, shipLocal, shipWorld };
+    if (deployGear) for (let i = 0; i < 3; i++) ship.gearOffsets[i] = clamp(rest[i] + now[STRUT + i], STRUT_MIN, STRUT_MAX);
   }
 
-  return { duration, step };
+  function step(k) {
+    const t = pace.at(clamp(k, 0, 1) * duration);
+    hullAt(t);
+    ship.setLandingPose(shipWorld, shipWorldQuat, !deployGear ? 0 : t >= track.touchdown ? 0.96 : gearAt(t, track.touchdown));
+
+    if (!touched && t >= track.touchdown) { touched = true; onTouchdown?.(); }
+    if (!noseDown && t >= noseAt) { noseDown = true; if (deployGear) onNoseDown?.(); }
+    // The ramp comes down with the ship and is open when it stands still.
+    const ramp = clamp((t - (track.touchdown - 2.2)) / (track.duration - track.touchdown + 2.0), 0, 1);
+    if (ramp > 0) {
+      shipView.openRamp();
+      shipView.rampT = Math.max(shipView.rampT, ramp * (target.rampOpenSwing ?? 1) * Math.min(1, shipView.rampMax ?? 1));
+    }
+    descent = Math.max(descent, touched ? 1 : clamp(1 - (now[Y] - 1) / (WASH_HEIGHT - 1), 0, 1));
+    return {
+      k, descent, touched, noseDown, ...(onGround ? belong(now[Y], layer) : layer), lift: clamp(now[LIFT], 0, 1.6), drive: now[DRIVE], height: now[Y] + (onGround ? 0 : 2.4),
+      strut: now[STRUT + 1], pitch: now[PITCH], shipLocal, shipWorld,
+    };
+  }
+
+  // As in a landing: it can be boarded while it still settles.
+  function after(dt) {
+    if (ship.parkedLocal !== target.padLocal) return false;
+    clock += dt;
+    if (clock >= pace.duration) { hullAt(track.duration); ship.finishLanding(); return false; }
+    hullAt(pace.at(clock));
+    ship.setLandingPose(shipWorld, shipWorldQuat, 1);
+    return true;
+  }
+
+  return { duration, after, touchdownTime: pace.touchdown, track, step };
 }
 
 /**
- * Unmanned auto-departure after the pilot skydives out of a high-hovering ship:
- * seals the cargo ramp and climbs steeply into high-altitude orbital standby.
+ * Unmanned departure after the pilot has jumped: seals the ramp, eases off the
+ * hover and climbs away until it is a speck.
  */
 export function createAutoDepartSequence({
   planet,
   ship,
   shipView,
 }) {
-  const startLocal = ship.parkedLocal.clone();
-  const startQuat = ship.parkedLocalQuat.clone();
-  const upLocal = startLocal.clone().normalize();
-  const fwdLocal = new THREE.Vector3(0, 0, -1).applyQuaternion(startQuat).normalize();
-  const shipLocal = new THREE.Vector3();
-  const shipWorld = new THREE.Vector3();
-  const shipLocalQuat = new THREE.Quaternion();
-  const shipWorldQuat = new THREE.Quaternion();
-  const duration = 3.4;
+  const frame = padFrame(planet, ship.parkedLocal.clone(), ship.parkedLocalQuat);
+  const track = flyAway();
+  const now = new Float32Array(STRIDE);
+  const shipLocal = new THREE.Vector3(), shipWorld = new THREE.Vector3();
+  const shipLocalQuat = new THREE.Quaternion(), shipWorldQuat = new THREE.Quaternion();
 
   shipView.closeRamp();
 
   function step(k) {
-    const accel = Math.pow(clamp(k, 0, 1), 2.3);
-    const pitchUp = 0.46 * smoothstep(k, 0.05, 0.65);
-    shipLocal.copy(startLocal)
-      .addScaledVector(upLocal, 620 * accel)
-      .addScaledVector(fwdLocal, 480 * accel);
-    shipLocalQuat.copy(startQuat)
-      .multiply(_q1.setFromAxisAngle(X_AXIS, pitchUp)).normalize();
-
+    sampleTrack(track, clamp(k, 0, 1) * track.duration, now);
+    frame.pose(now, shipLocal, shipLocalQuat);
     planet.localPositionToWorld(shipLocal, shipWorld);
     shipWorldQuat.copy(planet.frameOrientation).multiply(shipLocalQuat).normalize();
     ship.setLandingPose(shipWorld, shipWorldQuat, 0);
+    return { lift: now[LIFT], drive: now[DRIVE], height: 1e3 };
   }
 
-  return { duration, step };
+  return { duration: track.duration, step };
 }
 
 /**
- * Build a zero-cut liftoff sequence from a parked or hovering seat (works in
- * both 1st-person cockpit and 3rd-person chase, and supports toggling V mid-climb).
+ * Leaving a slope, the hull may level only as fast as it rises: the wing on the
+ * uphill side has to come round over the ground. Puts the levelling off until it does.
+ */
+function levelOff(track, frame, planet) {
+  const o = new Float32Array(STRIDE), at = new THREE.Vector3(), q = new THREE.Quaternion();
+  const lean = (t, late) => 1 - smootherstep01((t - 0.9 - late) / (1.4 + 0.3 * late));
+  const room = (t, late) => {
+    let least = Infinity;
+    sampleTrack(track, t, o);
+    o[LEAN] = lean(t, late);
+    frame.pose(o, at, q);
+    for (const [x, y, z] of HULL_POINTS) {
+      _v1.set(x, y, z).applyQuaternion(q).add(at);
+      const r = _v1.length();
+      least = Math.min(least, r - surfaceBelow(planet, _v1.multiplyScalar(1 / r)));
+    }
+    return least;
+  };
+  const stands = Math.min(0.2, room(0, 0) - 0.03);
+  let late = 0;
+  for (; late < 1.5; late += 0.15) {
+    let clear = true;
+    for (let t = 1; clear && t < 2.6 + 1.3 * late; t += 0.1) clear = room(t, late) > stands;
+    if (clear) break;
+  }
+  for (let i = 0; i < track.count; i++) track.data[i * STRIDE + LEAN] = lean(i * STEP, late);
+}
+
+/**
+ * Take-off from the ground, the water or a hover, from the seat or from
+ * outside, with V free to change between them on the way. The legs unload, the
+ * hull rises, steadies, puts its nose up and goes; from outside the camera lets
+ * it climb out of the picture first and catches up by the time flight takes over.
  */
 export function createTakeoffSequence({
   planet,
@@ -1056,78 +1130,77 @@ export function createTakeoffSequence({
   nav,
 }) {
   const D = ship.def.dims;
-  const shipStartLocal = ship.parkedLocal.clone();
-  const shipStartLocalQuat = ship.parkedLocalQuat.clone();
-  const upLocal = shipStartLocal.clone().normalize();
-  const forwardLocal = new THREE.Vector3(0, 0, -1)
-    .applyQuaternion(shipStartLocalQuat).normalize();
-
   const wasHover = Boolean(ship.hoverMode);
+  const startLocal = ship.parkedLocal.clone();
+  const frame = padFrame(planet, startLocal, ship.parkedLocalQuat);
   const startView = shipView.viewMode;
-  const camStartShip = shipView.captureShipLocalCamera();
-  const duration = wasHover ? 0.85 : 2.55;
-  const maxLift = wasHover ? 0 : 96;
-  const maxSurge = wasHover ? 0 : 148;
-  const surgeStart = 0.15;
+  const camStart = shipView.captureShipLocalCamera();
+  const rest = [...(ship.gearOffsets || [0, 0, 0])];
 
-  const shipLocal = new THREE.Vector3();
-  const shipWorld = new THREE.Vector3();
-  const shipLocalQuat = new THREE.Quaternion();
-  const shipWorldQuat = new THREE.Quaternion();
-  const releaseVelocity = upLocal.clone().multiplyScalar(maxLift * 2.4 / duration)
-    .addScaledVector(forwardLocal, maxSurge * 2.4 / (duration * (1 - surgeStart)));
+  // Uphill it has to climb harder than the usual departure does.
+  let climb = 0;
+  if (!wasHover) {
+    for (const d of [25, 50, 80, 120, 180, 260]) climb = Math.max(climb, (frame.floor(0, -d) + 7) / d - 0.2);
+  }
+  const track = wasHover ? null : flyLiftoff({
+    gravity: planet.gravity, afloat: ship.afloat, seed: flightSeed(startLocal), climb: clamp(climb, 0, 0.9),
+  });
+  if (track && !ship.afloat) levelOff(track, frame, planet);
+  const duration = wasHover ? 0.85 : track.duration;
 
-  // Both axes start at rest and have a continuous velocity at flight release.
-  const travel = (u) => u * u * (0.6 + 0.4 * u);
+  const now = new Float32Array(STRIDE);
+  if (wasHover) now[LEAN] = 1;
+  const shipLocal = new THREE.Vector3(), shipWorld = new THREE.Vector3();
+  const shipLocalQuat = new THREE.Quaternion(), shipWorldQuat = new THREE.Quaternion();
+  const camLocal = new THREE.Vector3(), camLocalQuat = new THREE.Quaternion();
+  const standP = new THREE.Vector3(), standQ = new THREE.Quaternion();
+  let stood = false;
+
   function step(k) {
-    const liftK = travel(k);
-    const surgeK = travel(Math.max(0, (k - surgeStart) / (1 - surgeStart)));
-    const pitchAngle = wasHover ? 0 : 0.20 * smoothstep(k, 0.06, 0.56);
-
-    shipLocal.copy(shipStartLocal)
-      .addScaledVector(upLocal, maxLift * liftK)
-      .addScaledVector(forwardLocal, maxSurge * surgeK);
-
-    shipLocalQuat.copy(shipStartLocalQuat)
-      .multiply(_q1.setFromAxisAngle(X_AXIS, pitchAngle)).normalize();
+    const t = clamp(k, 0, 1) * duration;
+    if (track) sampleTrack(track, t, now);
+    frame.pose(now, shipLocal, shipLocalQuat);
+    if (!stood) {
+      stood = true;
+      standP.copy(camStart.p).applyQuaternion(shipLocalQuat).add(shipLocal);
+      standQ.copy(shipLocalQuat).multiply(camStart.q);
+    }
     planet.localPositionToWorld(shipLocal, shipWorld);
     shipWorldQuat.copy(planet.frameOrientation).multiply(shipLocalQuat).normalize();
+    if (track) for (let i = 0; i < 3; i++) ship.gearOffsets[i] = clamp(rest[i] + now[STRUT + i], STRUT_MIN, STRUT_MAX);
+    const gear = wasHover ? 0 : clamp(0.94 - 0.64 * (t - track.touchdown - 0.55) / 2.2, 0, 0.94);
+    ship.setLandingPose(shipWorld, shipWorldQuat, gear);
 
-    const gearProgress = wasHover ? 0 : (1 - smoothstep(k, 0.14, 0.78));
-    ship.setLandingPose(shipWorld, shipWorldQuat, gearProgress);
-
-    const settleStart = smootherstep01(k / (wasHover ? 1 : 0.65));
+    const load = clamp(now[LIFT], 0, 1.6), near = Math.exp(-Math.max(0, now[Y]) / 13);
     if (shipView.isCockpit()) {
-      const gPush = Math.sin(Math.PI * k) * 0.042;
-      _v1.set(0, D.eyeY, D.eyeZ + gPush);
+      const settle = shipView.viewMode === startView ? smootherstep01(k / (wasHover ? 1 : 0.2)) : 1;
+      _v1.set(0, D.eyeY, D.eyeZ + 0.035 * now[DRIVE] * (1 - smootherstep01((k - 0.8) / 0.2)));
+      _v1.lerp(camStart.p, 1 - settle).add(seatShake(t, load * (0.4 + 0.6 * near) * (1 - k), _v2));
+      camLocal.copy(_v1).applyQuaternion(shipLocalQuat).add(shipLocal);
+      camLocalQuat.copy(shipLocalQuat).multiply(_q2.identity().slerp(camStart.q, 1 - settle)).normalize();
     } else {
-      const lunge = wasHover ? 0 : Math.sin(Math.PI * smoothstep(k, 0.08, 0.98));
-      _v1.set(0, CHASE_MOUNT_Y - lunge * 0.32, CHASE_MOUNT_Z + lunge * 2.8)
-        .multiplyScalar(shipView.chaseZoom);
+      _v1.set(0, CHASE_MOUNT_Y, CHASE_MOUNT_Z).multiplyScalar(shipView.chaseZoom);
+      camLocal.copy(_v1).applyQuaternion(shipLocalQuat).add(shipLocal);
+      camLocalQuat.copy(shipLocalQuat);
+      // Changing to the outside on the way goes straight to the chase position.
+      const w = shipView.viewMode !== startView ? 1 : wasHover ? smootherstep01(k) : smootherstep01((t - 1.9) / (duration - 1.9));
+      camLocal.lerp(standP, 1 - w);
+      camLocalQuat.slerp(standQ, 1 - w);
+      if (track) camLocalQuat.multiply(handheld(t, load * near, 0, _q2).slerp(_q1.identity(), smootherstep01((k - 0.55) / 0.45)));
+      const r = camLocal.length(), least = planet.surfaceRadius(_v2.copy(camLocal).multiplyScalar(1 / Math.max(r, 1))) + 2.2;
+      if (r < least) camLocal.copy(_v2).multiplyScalar(least);
     }
-    _q2.identity();
-    if (shipView.viewMode === startView && settleStart < 1) {
-      _v1.lerpVectors(camStartShip.p, _v1, settleStart);
-      _q2.slerp(camStartShip.q, 1 - settleStart);
-    }
-
-    _v4.copy(_v1).applyQuaternion(shipLocalQuat).add(shipLocal);
-    if (!shipView.isCockpit()) {
-      const camR = _v4.length();
-      _v2.copy(_v4).multiplyScalar(1 / Math.max(camR, 1));
-      const minCamR = planet.surfaceRadius(_v2) + 2.2;
-      if (camR < minCamR) _v4.copy(_v2).multiplyScalar(minCamR);
-    }
-
-    planet.localPositionToWorld(_v4, nav.pos);
-    nav.quat.copy(shipWorldQuat).multiply(_q2).normalize();
-    return { k, gearProgress };
+    planet.localPositionToWorld(camLocal, nav.pos);
+    nav.quat.copy(planet.frameOrientation).multiply(camLocalQuat).normalize();
+    return { k, lift: load, drive: now[DRIVE], height: now[Y], airborne: !track || t > track.touchdown, inWorld: Boolean(track) && now[Y] < 3, worldShare: track ? 1 - smootherstep01((now[Y] - 3) / 8) : 0, shipLocal, shipWorld };
   }
 
   function finish() {
     shipView.parkedCamBlend = 1;
     shipView.parkedOrbitYaw = 0;
     shipView.parkedOrbitPitch = 0;
+    shipView.parkedReach = 1;
+    shipView.parkedHome = null;
     if (shipView.isCockpit()) {
       _v1.set(0, D.eyeY, D.eyeZ).applyQuaternion(shipWorldQuat).add(shipWorld);
     } else {
@@ -1138,8 +1211,10 @@ export function createTakeoffSequence({
     nav.pos.copy(_v1);
     nav.quat.copy(shipWorldQuat);
 
-    planet.localOffsetToWorld(releaseVelocity, nav.vel);
+    const v = track ? track.release : [0, 0, 0];
+    frame.place(now[X], now[Y], now[Z], _v2, _q1);
+    planet.localOffsetToWorld(_v2.set(v[0], v[1], v[2]).applyQuaternion(_q1), nav.vel);
   }
 
-  return { duration, step, finish };
+  return { duration, liftoffTime: track?.touchdown ?? 0, track, step, finish };
 }

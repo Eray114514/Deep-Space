@@ -517,7 +517,8 @@ export class Ship {
     // the ship's own footprint. Keep the existing floor on dark sites.
     const reflectedDay = THREE.MathUtils.smoothstep(lightingFrame?.surfaceAlbedoLuma ?? 0, 0.09, 0.62)
       * (lightingFrame?.day ?? 0);
-    const parkedScale = this.foregroundOnly ? 1.0 : 0.28 + 0.45 * reflectedDay;
+    const grounded = 0.28 + 0.45 * reflectedDay;
+    const parkedScale = this.foregroundOnly ? THREE.MathUtils.lerp(1, (grounded + 0.4) * (this.cloudShade ?? 1), this.worldShare ?? 0) : grounded;
     // Direction from ship toward the nearest planet (-up), used for both orbital
     // planetshine reflection and live cockpit window illumination.
     if (up) shipAmbient.uShipPlanetDirWorld.value.copy(up).negate();
@@ -541,6 +542,8 @@ export class Ship {
       winSky.r += lightingFrame.skyHorizonSun.r * 0.22 * air + lightingFrame.nightSkyZenith.r * 0.42 * air + 0.010 * (1 - air);
       winSky.g += lightingFrame.skyHorizonSun.g * 0.22 * air + lightingFrame.nightSkyZenith.g * 0.42 * air + 0.014 * (1 - air);
       winSky.b += lightingFrame.skyHorizonSun.b * 0.22 * air + lightingFrame.nightSkyZenith.b * 0.42 * air + 0.020 * (1 - air);
+      // what the canopy mirrors is the same overcast that lights the hull
+      if (this.foregroundOnly) winSky.multiplyScalar(THREE.MathUtils.lerp(1, this.cloudShade ?? 1, this.worldShare ?? 0));
       // Phase-lit planetshine (strong over sunlit planet in orbit, blends into ground bounce in air)
       planetCol.copy(lightingFrame.planetShine).multiplyScalar(1.35 * (1 - air * 0.55));
       planetCol.r += lightingFrame.groundBounce.r * 0.45 * air;
@@ -600,11 +603,11 @@ export class Ship {
         // silhouette (the old 0.5-0.7 scale was set for an ivory hull).
         const spaceScale = 1.6;
         intensity = radiance?.components?.direct === false ? 0
-          : lf.keyIntensity * spaceScale;
+          : lf.keyIntensity * THREE.MathUtils.lerp(spaceScale, this.cloudShade ?? 1, this.worldShare ?? 0);
         light.color.copy(lf.keyColor);
         light.position.copy(origin).addScaledVector(lf.keyDirectionWorld, 80);
       } else if (source) {
-        intensity = (i === 0 ? 1.50 : 0.95) * source.irradiance * (radiance.directScale ?? 1);
+        intensity = (i === 0 ? 1.50 : 0.95 * (1 - (this.worldShare ?? 0))) * source.irradiance * (radiance.directScale ?? 1);
         if (source.color) light.color.copy(source.color);
         if (source.direction) light.position.copy(origin).addScaledVector(source.direction, 80);
       }
@@ -664,7 +667,7 @@ export class Ship {
     }
     const envScale = THREE.MathUtils.clamp(
       (radiance?.environmentIntensity ?? 0.45) * 1.38, 0.38, 1.38,
-    );
+    ) * (this.foregroundOnly ? THREE.MathUtils.lerp(1, this.cloudShade ?? 1, this.worldShare ?? 0) : 1);
     for (const material of this.exteriorMaterials) {
       setMaterialEnvironmentIntensity(material,
         radiance?.components?.reflections === false ? 0 : envScale);
@@ -774,7 +777,7 @@ export class Ship {
     if (!this.ext) return;
     // The flight deck already owns a scripted pose while the ship is
     // stationary and the ramp is still retracting.
-    const parked = this.parkAmt > .98 && !this.hoverMode && (!this.landingPose || this.onFlightDeck);
+    const parked = this.parkAmt > .98 && !this.hoverMode && (!this.landingPose || this.onFlightDeck || this.scriptIdle < 0);
     // Cruise inertia, strafing and reversing must not light the aft drive.
     const burn = this.ext.jets?.forward ?? Math.max(0, this.lastInput?.throttle || 0);
     // Keep hot idle at the calibrated 10% for instruments and audio.
@@ -1130,7 +1133,9 @@ export class Ship {
       || (this.hoverMode === 'high' && ['landing', 'landed', 'shipwalk'].includes(state))
       || (state === 'shipwalk' && !this.parkedPosUniv)
       || scriptedHull;
-    this.setForegroundOnly(foregroundOnly);
+    // Watched from the ground it is part of the world: under its hills and
+    // clouds, and with its own shadow beneath it.
+    this.setForegroundOnly(foregroundOnly && !(scriptedHull && this.inWorld));
 
     // Use one body-rate response. Positive mouse X/Y means right/down,
     // both negative rotations in ship space. Only deliberate translation
@@ -1209,7 +1214,7 @@ export class Ship {
     this.lastInput = flightInput;
     this.ext?.jets?.update(dt, flightInput,
       state === 'space' && !flightInput?.folding && !scriptedHull && !this.hoverMode);
-    const effectiveBoost = this.hoverMode || (scriptedHull && !this.onFlightDeck) ? Math.max(boost, 0.34) : boost;
+    const effectiveBoost = this.hoverMode || (scriptedHull && !this.onFlightDeck) ? Math.max(boost, this.scriptIdle ?? 0.34) : boost;
     this.updateEngineFx(dt, warp, Number.isFinite(flightInput?.berthSpeed) ? (flightInput.berthBoost || 0) : effectiveBoost);
     this.updateGear(dt);
     this.updateMotion(dt, state, state === 'warp' || warp > 0.05 || boost > 0.6);

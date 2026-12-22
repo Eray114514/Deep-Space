@@ -21,6 +21,31 @@ const inFlight = () => NMS.state === 'space';
 const inParkedChase = () => NMS.state === 'landed' && NMS.shipViewState().viewMode === 'chase';
 const distance = (a, b) => Math.hypot(...a.map((value, i) => value - b[i]));
 
+// A landing seen from outside: the hull is braked and set down, not dropped, no
+// part of it goes underground, and the camera never cuts or sinks into the soil.
+function checkDescent(frames) {
+  const descent = frames.filter(f => f.state === 'landing');
+  assert.ok(descent.length > 60, 'the descent was sampled');
+  assert.ok(descent.every(f => f.view === 'chase'), 'the view stays outside the ship');
+  const last = descent.at(-1), first = descent[0], took = last.time - first.time;
+  assert.ok(took > 5 && took < 40, `the ship takes its time to come down (${took.toFixed(1)} s)`);
+  assert.ok(Math.min(...descent.map(f => f.clearance)) > -0.05, 'no part of the hull goes through the ground');
+  assert.ok(Math.min(...descent.map(f => f.cameraHeight)) > 1, 'the camera stays above the ground');
+  // vertical speed over a quarter of a second, close to the ground and at the end
+  const sink = (i) => {
+    let j = i; while (j > 0 && descent[i].time - descent[j].time < 0.25) j--;
+    return (descent[j].height - descent[i].height) / Math.max(0.05, descent[i].time - descent[j].time);
+  };
+  // The legs hang at full length until the ground takes them.
+  const hang = Math.min(...descent.map(f => f.strut[1]));
+  let touch = descent.length - 1; while (touch > 0 && descent[touch].strut[1] > hang + 0.03) touch--;
+  assert.ok(touch > 0 && touch < descent.length - 1, 'the legs take the weight');
+  assert.ok(sink(touch) < 1.8, `it is set down at walking speed (${sink(touch).toFixed(2)} m/s)`);
+  assert.ok(Math.max(...descent.map(f => f.strut[1])) - Math.min(...descent.map(f => f.strut[1])) > 0.15, 'the struts travel under the load');
+  assert.ok(Math.max(...descent.map(f => f.nose)) > 4, 'it noses up to brake');
+  return { seconds: took, touchdownSink: sink(touch), maxNose: Math.max(...descent.map(f => f.nose)) };
+}
+
 function launchBoundary(frames, after = 0) {
   const start = frames.findIndex((f, index) => index > after && f.state === 'takeoff');
   const end = frames.findIndex((f, index) => index > start && f.state === 'space');
@@ -61,14 +86,21 @@ try {
     const { nav, camera, ship, shipView } = NMS._internals;
     const planet = NMS._planet(0);
     const frames = window.shipTransitionFrames = [];
+    const V = NMS._THREE.Vector3, above = (p) => p.length() - Math.max(planet.surfaceRadius(p.clone().normalize()), planet.hasLiquid ? planet.seaRadius : 0);
     function record() {
       const pose = shipView.captureShipLocalCamera();
       const pos = planet.worldPositionToLocal(nav.pos.clone().add(camera.position));
+      const hull = planet.worldPositionToLocal(nav.pos.clone().add(ship.group.position));
+      const turn = planet.frameOrientation.clone().invert().multiply(ship.group.quaternion);
+      const corners = [[0, -1.66, -17.7], [0, -1.33, 12.2], [7, -0.9, 18.1], [-7, -0.9, 18.1], [11.9, 0.3, 10.1], [-11.9, 0.3, 10.1]];
       frames.push({
         state: NMS.state, view: shipView.viewMode, zoom: shipView.chaseZoom,
         foreground: ship.foregroundOnly, sun: ship.sun.visible,
         lightError: ship.sun.target.position.distanceTo(ship.group.position),
         camera: pose.p.toArray(), facing: pose.q.toArray(), pos: pos.toArray(),
+        time: performance.now() / 1000, height: above(hull), cameraHeight: above(pos), strut: [...(ship.gearOffsets || [0, 0, 0])],
+        clearance: Math.min(...corners.map(c => above(new V(...c).applyQuaternion(turn).add(hull)))),
+        nose: Math.asin(new V(0, 0, -1).applyQuaternion(turn).dot(hull.clone().normalize())) * 180 / Math.PI,
       });
       requestAnimationFrame(record);
     }
@@ -81,8 +113,10 @@ try {
   await page.screenshot({ path: join(out, `${label}-02-descent.png`) });
   await page.waitForFunction(() => NMS.state === 'landed');
   assert.equal(await page.evaluate(() => NMS._internals.ship.hoverMode), null, 'the fixture must touch down');
-  await page.keyboard.press('KeyV');
-  await page.waitForFunction(inParkedChase);
+  assert.ok(await page.evaluate(inParkedChase), 'a landing watched from outside ends outside');
+  // the camera walks back from where it stood
+  await page.waitForFunction(() => NMS._internals.shipView.parkedCamBlend >= 1);
+  await page.screenshot({ path: join(out, `${label}-02b-landed.png`) });
   await page.keyboard.press('Space');
   await page.waitForFunction(inTakeoff);
   await page.waitForFunction(() => NMS.state === 'takeoff' && NMS._internals.ship.parkAmt < 0.2);
@@ -119,15 +153,20 @@ try {
   const frames = await page.evaluate(() => window.shipTransitionFrames);
   const approachFrames = frames.slice(0, groundFrames).filter(f => f.state === 'landing' && f.view === 'chase');
   const report = {
+    descent: checkDescent(frames.slice(0, groundFrames)),
     approachFrames: approachFrames.length,
-    worldLitApproachFrames: approachFrames.filter(f => !f.foreground || !f.sun).length,
+    unlitFrames: approachFrames.filter(f => f.foreground !== f.sun).length,
+    lightSwitches: approachFrames.filter((f, i) => i && f.foreground !== approachFrames[i - 1].foreground).map(f => f.height),
     maxLightError: Math.max(...approachFrames.filter(f => f.foreground).map(f => f.lightError)),
     groundLaunch: launchBoundary(frames),
     hoverRelease: launchBoundary(frames, groundFrames),
   };
   console.log(JSON.stringify(report, null, 2));
   assert.ok(report.approachFrames > 12, 'the exterior approach was sampled');
-  assert.equal(report.worldLitApproachFrames, 0, 'dedicated ship lighting stays active throughout the exterior approach');
+  assert.equal(report.unlitFrames, 0, 'the ship always has a light of its own or the world\'s');
+  // One change, low over the pad: by then its own lamp has faded to the light of
+  // the place, so the hull does not turn dark as it touches down.
+  assert.ok(report.lightSwitches.length <= 1 && report.lightSwitches.every(h => h < 8), `the world's light takes over once and close to the ground (${report.lightSwitches})`);
   assert.ok(report.maxLightError < 1e-4, 'ship light and its shadow map follow the current hull pose');
   for (const launch of [report.groundLaunch, report.hoverRelease]) {
     assert.ok(launch.start.framingStep < 0.75 && launch.start.angleStep < 0.035, 'launch starts at the parked chase pose');
