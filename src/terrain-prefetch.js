@@ -13,7 +13,7 @@ function gridKey(node, u0 = node.u0, v0 = node.v0) {
   const { face, level } = node;
   const p = node.lod.planet;
   return [face, level, u0, v0, p.gridCellsAtLevel(level),
-    p.depthField ? p.depthField.fullMaxFreq : p.freqAtLevel(level)].join('/');
+    p.depthField ? p.depthFreqAtLevel(level) : p.freqAtLevel(level)].join('/');
 }
 
 // Same-face neighbours at the same frequency share all boundary
@@ -169,8 +169,8 @@ export class TerrainPrefetch {
       this.timeout = null;
     }
     try {
-      // Worker results can wait a full frame for the main thread. During
-      // fast flight keep one successor in the FIFO of each land lane,
+      // Worker results can wait a full frame for the main thread. While the
+      // queue is long keep one successor in the FIFO of each land lane,
       // leaving lane zero free to pivot to urgent splits or water.
       const ahead = queue.length >= 24 && lanes >= 4 && this.jobs.size < capacity - lanes;
       for (let k = 0; k < (ahead ? 2*lanes-1 : lanes); k++) {
@@ -180,7 +180,7 @@ export class TerrainPrefetch {
         if (second) {
           const lod = slot?.busy?.node.lod;
           if (!lod || slot.next || slot.slow || lod.startupPriority || lod.planet.depthField
-            || !rapidApproach(lod.motion) || this.jobs.size >= capacity-lanes) continue;
+            || this.jobs.size >= capacity-lanes) continue;
         } else if (slot?.busy) continue;
         // The foreground builder prioritizes land. Let reserved lanes work
         // ahead on signed water depth even while the land ladder refines.
@@ -317,7 +317,7 @@ export class TerrainPrefetch {
         const measure = !!lod.gridProfile;
         if (measure) job.edges = edges?.filter(Boolean).length ?? 0;
         slot.worker.postMessage({ snapshot, level, samples, edges, measure, vertices, cells, face, u0, v0, u1, v1, depth,
-          frequency: depth ? field.fullMaxFreq : p.freqAtLevel(level) }, transfer);
+          frequency: depth ? p.depthFreqAtLevel(level) : p.freqAtLevel(level) }, transfer);
       }
     } catch { this.stop(true); }
   }

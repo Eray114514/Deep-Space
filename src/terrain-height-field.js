@@ -11,6 +11,8 @@ import { deform } from './crust.js';
 import { carveCoastalDrainage } from './coastal-drainage.js';
 import { erodedFlank, regionalHeight } from './regional-relief.js';
 import { carveDrainage, channelAt } from './terrain-drainage.js';
+import { Bare } from './landform/bare.js';
+import { Landform } from './landform/landform.js';
 
 // terrainField of the terrain shader (terrain-wgsl.js), in single precision as
 // the GPU works it, for the few things the CPU must place where the shader
@@ -60,6 +62,63 @@ export class TerrainHeightField {
     this._craterField = new TerrainCraterField();
     this._channel = {};
     this._deformation = {};
+    this._ground = { x: 9, y: 9, z: 9, see: 0 };
+  }
+
+  // Stand this world on a landform map: its rivers and divides decide every
+  // height from here on, measured from the level of its sea.
+  attachLandform(map) {
+    this.landform = new Landform(map);
+    this._ground.x = 9;
+  }
+
+  // Or on one of the landforms of worlds that have no rivers.
+  attachBare(spec) {
+    this.bare = new Bare(spec);
+    this._soil = { x: 9, y: 9, z: 9, see: 0, h: 0, light: 1, rock: 0, first: 0, second: 0 };
+  }
+
+  // Its ground at a direction; the last answer is kept, as below.
+  soilAt(dir, maxFreq) {
+    const g = this._soil;
+    if (g.x !== dir.x || g.y !== dir.y || g.z !== dir.z || g.see !== maxFreq) {
+      g.x = dir.x; g.y = dir.y; g.z = dir.z; g.see = maxFreq;
+      g.h = this.bare.sample(dir.x, dir.y, dir.z, maxFreq, g);
+    }
+    return g;
+  }
+
+  // The ground at a direction. The last answer is kept, because height,
+  // moisture and cover are asked for in turn at one place.
+  groundAt(dir, maxFreq = this.fullMaxFreq) {
+    const g = this._ground;
+    if (g.x !== dir.x || g.y !== dir.y || g.z !== dir.z || g.see !== maxFreq) {
+      g.x = dir.x; g.y = dir.y; g.z = dir.z; g.see = maxFreq;
+      this.landform.sample(dir.x, dir.y, dir.z, maxFreq, g);
+    }
+    return g;
+  }
+
+  // How fine the sea bed is read under a water mesh with cells of this size.
+  // From far off the great valleys are enough to draw a shore by.
+  depthFrequency(cell) {
+    if (!this.landform) return this.fullMaxFreq;
+    return cell > 2600 ? 1.2 * this.landform.n : Math.min(this.fullMaxFreq, this.R / 240);
+  }
+
+  // Valley floors, and the fans of rubble where steep ground runs out on
+  // them, each from 0 to 1.
+  valleyAt(dir, maxFreq = this.fullMaxFreq) {
+    const g = this.groundAt(dir, maxFreq), v = this._valley ??= {};
+    v.valley = (1 - smoothstep(15, 190, g.floor)) * (1 - g.wet);
+    v.fan = smoothstep(30, 90, g.floor) * (1 - smoothstep(120, 210, g.floor)) * smoothstep(0.10, 0.30, g.steep) * (1 - g.rock) * (1 - g.wet);
+    return v;
+  }
+
+  // Signed lie of open ground: damp hollows and river flats below zero,
+  // ribs and spurs above.
+  static lie(g) {
+    return clamp(0.55 * g.crease, -0.8, 0.8) - 0.7 * (1 - smoothstep(15, 190, g.floor)) * (1 - g.wet);
   }
 
   // Where a land elevation falls on the palette, 0..1. Land is compressed
@@ -84,7 +143,7 @@ export class TerrainHeightField {
     // Not carried: the shader thins snow on steep faces, and frays the polar
     // cap with a texture where this uses the planet's own noise.
     const lat = Math.abs(dir.y) + this.nD.noise(dir.x * 2, dir.y * 2, dir.z * 2) * 0.06;
-    const sl = this.pal.snowLine * (1 - 0.65 * smoothstep(0.45, 0.95, lat));
+    const sl = this.snowLineAt(lat);
     const band = this.hAmp * 0.1, r = this.R + h;
     // Both fields interpolate unit hashes, so snowH differs from h by at
     // most (2.6 + 1.1) / 2 bands. Allow .55 for the ramp and .001 for
@@ -98,7 +157,11 @@ export class TerrainHeightField {
     return Math.max(smoothstep(sl, sl + band * 0.55, snowH), polar);
   }
 
-  landMoisture(dir, maxFreq = 64) {
+  // The smooth field that the ground shaders colour by (terrainField there).
+  fieldAt(x, y, z) { return shaderField(x, y, z); }
+
+  landMoisture(dir, maxFreq = this.landform ? this.fullMaxFreq : 64) {
+    if (this.landform) return this.solvedMoisture(dir, maxFreq);
     let climate = this.nC.fbm(dir.x + 11.3, dir.y - 4.1, dir.z + 7.7, 2.4, 3, 0.5, 2.15, maxFreq);
     const g = this.crust;
     if (g?.living) {
@@ -116,6 +179,19 @@ export class TerrainHeightField {
     return climate + (0.28*flow.valley + 0.09*flow.fan) * (1-climate);
   }
 
+  // The rain the winds bring, frayed below the size the climate was solved
+  // at. Valley floors hold water, and slopes that face the pole keep theirs.
+  solvedMoisture(dir, maxFreq) {
+    const { x, y, z } = dir, f = this.R / 150000, g = this.groundAt(dir, maxFreq);
+    const climate = this.landform.moisture(x, y, z)
+      + 0.46 * this.nC.fbm(x + 11.3, y - 4.1, z + 7.7, f, 7, 0.72, 2.15, maxFreq);
+    const shade = clamp(-g.gy * Math.sign(y) * Math.sqrt(Math.max(0, 1 - y * y)) * smoothstep(0.1, 0.5, Math.abs(y)), -0.6, 0.6);
+    // a quarter of any country lies low enough to be damp: from too far off to tell which, all of it is a little
+    const told = frequencyBlend(this.R / 6000, maxFreq);
+    const low = (0.34 * lerp(0.25, 1 - smoothstep(20, 200, g.floor), told) - 0.05 * told * clamp(g.crease, -1, 1)) * (1 - g.wet);
+    return climate + 0.22 * shade + low * (1 - climate);
+  }
+
   // Match the canopy channel painted by Planet.extrasAt without sampling
   // unrelated grass and rock fields in the understory placement worker.
   treeCoverAt(dir, h, tl, moist, snow, maxFreq) {
@@ -123,8 +199,19 @@ export class TerrainHeightField {
     return this.woodlandCover(dir, tl, moist, maxFreq);
   }
 
+  // Height of the snow line here, and of the last trees below it. On a solved
+  // landform it comes down to the sea around the poles.
+  snowLineAt(y) { return this.pal.snowLine * (1 - 0.65 * smoothstep(0.45, 0.95, y) - (this.landform ? 0.33 * smoothstep(0.88, 0.99, y) : 0)); }
+
   woodlandCover(dir, landT, moisture, maxFreq) {
-    const margin = Math.min((landT - 0.05) / 0.03, (0.45 - landT) / 0.045, (moisture - 0.14) / 0.075);
+    if (this.type === 'toxic') return 0;   // ground of bare minerals
+    // On a solved landform trees keep off bare rock, crags and tide flats,
+    // and climb to a line set by the cold rather than by the palette.
+    const g = this.landform ? this.groundAt(dir, maxFreq) : null;
+    // whether a valley, a bank or a beach can be told from the land beside it
+    const told = g ? frequencyBlend(this.R / 6000, maxFreq) : 1;
+    const margin = g ? Math.min(lerp(1, (g.h - 6) / 9, told), (0.66 * this.snowLineAt(Math.abs(dir.y)) - g.h) / 300, (moisture - 0.09) / 0.24)
+      : Math.min((landT - 0.05) / 0.03, (0.45 - landT) / 0.045, (moisture - 0.14) / 0.075);
     const broad = this.R / 1300, fine = this.R / 240;
     const broadWeight = frequencyBlend(broad, maxFreq), fineWeight = frequencyBlend(fine, maxFreq);
     // One octave of blobs makes groves of one size at one spacing. A slower
@@ -147,21 +234,38 @@ export class TerrainHeightField {
     // The forest belt ends at a line the districts and groves bend, not in a
     // wide belt of half-stocked ground: trees thinning evenly over kilometres
     // are an orchard.
-    const forest = smoothstep(-0.30, 0.22, margin + district * 2.4 + patch * 0.8);
+    // its very edge is frayed, tree by tree and clump by clump
+    const clumps = this.R / 85, trees = this.R / 36, clumpsWeight = g ? frequencyBlend(clumps, maxFreq) : 0, treesWeight = g ? frequencyBlend(trees, maxFreq) : 0;
+    const fray = (clumpsWeight ? 0.36 * clumpsWeight * this.nD.noise(dir.y * clumps + 7, dir.z * clumps, dir.x * clumps - 3) : 0)
+      + (treesWeight ? 0.20 * treesWeight * this.nC.noise(dir.x * trees, dir.y * trees + 15, dir.z * trees) : 0);
+    const forest = smoothstep(-0.30, 0.22, margin + district * 2.4 + patch * 0.8 + fray);
     const pocket = smoothstep(-0.16, 0.40, patch);
     // Outside the belt trees stand in groves with open grass between, never
-    // as an even sprinkle: a thin scatter of single crowns over a plain reads
-    // as dots from any height. Dry country has fewer groves, not thinner ones.
+    // as an even sprinkle. Dry country has fewer groves, not thinner ones, and
+    // single trees strewn over some of its grass and not over the rest.
     const gather = smoothstep(-0.18, 0.30, district) * (0.45 + 0.55 * smoothstep(-0.60, 0.0, moisture));
     const edge = lerp(0.66, 0.02, gather);
-    const grove = smoothstep(edge, edge + 0.16, patch);
+    const grove = smoothstep(edge, edge + 0.16, patch + 0.45 * fray);
     const outliers = 0.05 * smoothstep(edge - 0.10, edge, patch);
+    const strewn = g ? 0.085 * smoothstep(-0.70, -0.42, moisture) * (1 - smoothstep(0.0, 0.26, moisture)) * smoothstep(-0.30, 0.45, patch + district * 0.6) : 0;
     // A level of detail too coarse to carry the groves carries their share of
     // the ground instead, so the country keeps its tone as it recedes.
     const share = 1 / (1 + Math.exp((edge + 0.08) / 0.16));
     const stands = lerp(share, Math.max(grove, outliers), broadWeight);
-    const meadow = (0.004 + 0.76 * stands) * smoothstep(-0.85, -0.45, moisture);
+    const meadow = (0.004 + Math.max(strewn, 0.76 * stands)) * smoothstep(-0.85, -0.45, moisture);
     let cover = lerp(meadow, 0.77 + 0.23 * pocket, forest);
+    if (g) {
+      // broken belts of trees along the rivers of dry country
+      const belt = smoothstep(18, 60, g.floor) * (1 - smoothstep(90, 200, g.floor + 90 * fray)) * smoothstep(-0.02, 0.29, patch + district * 0.22 + 0.45 * fray);
+      // (they cover a twentieth of the land, which is all of them a coarse level can carry)
+      cover = lerp(cover, Math.max(cover, 0.76 * lerp(1, belt, told) * smoothstep(-0.62, -0.2, moisture)), lerp(0.055, 1, told));
+      // Roots hold wet ground to half a right angle. Towards the last trees
+      // frost and slides take the steep and the rocky from them sooner.
+      const pitch = Math.sqrt(g.gx * g.gx + g.gy * g.gy + g.gz * g.gz), upper = smoothstep(0.34, 0.62, g.h / this.snowLineAt(Math.abs(dir.y)));
+      const holds = lerp(0.98, 0.72, upper);
+      return cover * lerp(smoothstep(-20, 14, g.h), smoothstep(3, 14, g.h) * smoothstep(1, 9, g.river), told) * (1 - upper * smoothstep(0.45, 0.95, g.rock)) * (1 - smoothstep(holds - 0.10, holds + 0.34, pitch))
+        * (1 - smoothstep(-0.4, 0.4, (g.h - 0.70 * this.snowLineAt(Math.abs(dir.y))) / 300 - district));
+    }
     // Broken belts of trees follow the banks in otherwise open country.
     // Use the same signed relief as the meadow tint and the same patch
     // field as upland groves, leaving gaps along the wettest channel.
@@ -201,6 +305,12 @@ export class TerrainHeightField {
     if (this.liquid === 'lava') return this.activeMelt(dir, h) ? 'ember' : 'ash';
     if ((this.type === 'lush' || this.type === 'ocean') && this.snowWeightAt(dir, h) > 0.28) return 'snow';
     if (this.hasLiquid && h < this.seaLevel + 1.5) return 'shore';
+    if (this.landform && this.hasLiquid) {
+      // running water, and the gravel a river of some size leaves beside it
+      const g = this.groundAt(dir);
+      if (g.river < -1) return 'stream';
+      if (g.half > 3 && g.river < 2 + 0.3 * g.half) return 'shore';
+    }
     switch (this.type) {
       case 'lush': case 'ocean': {
         const tl = this.landT(h);
@@ -209,15 +319,16 @@ export class TerrainHeightField {
         if (tl > 0.45) return moist > 0.25 ? 'grass' : 'rock';
         // forests only where the palette actually darkens green
         if (moist > 0.14 && tl > 0.05) return 'forest';
+        if (this.landform && moist < -0.52) return 'sand';   // where the soil lies bare
         return moist > -0.12 ? 'grass' : 'dryland';  // tan zones get dry tufts
       }
       case 'desert': {
         const tl = h + this.contAmp * 0.85;
         return tl > this.hAmp * 1.1 ? 'rock' : 'sand';
       }
-      case 'ice': return this.iceFraction < .58 && h > -.025 * this.hAmp ? 'rock' : 'ice';
+      case 'ice': return this.soilAt(dir, this.fullMaxFreq).rock > 0.4 ? 'rock' : 'ice';
       case 'barren': return 'regolith';
-      case 'toxic': return 'slime';
+      case 'toxic': return this.groundAt(dir).steep > 0.12 ? 'rock' : 'regolith';
       case 'exotic': return 'weird';
     }
     return 'rock';
@@ -228,6 +339,7 @@ export class TerrainHeightField {
   }
 
   meltAt(dir, h) {
+    if (this.bare) return this.soilAt(dir, this.fullMaxFreq).second;
     const coast = 1 - smoothstep(this.seaLevel + 2, this.seaLevel + this.hAmp*.19, h);
     if (!this.crust) return coast*coast;
     const { x, y, z } = dir;
@@ -284,6 +396,10 @@ export class TerrainHeightField {
   // occupancy on living worlds or ember/crevasse/strata on other worlds.
   extrasAt(dir, h, maxFreq, out, material = null) {
     out.set(0, 0, 0, 0);
+    if (this.bare) {
+      const g = this.soilAt(dir, maxFreq);
+      return out.set(g.first, g.second, 0.5 * g.light, g.rock);
+    }
     if (this.type === 'barren') {
       // Only borders recovered from a height-only cache need a second visit.
       if (!material) {
@@ -379,6 +495,8 @@ export class TerrainHeightField {
 
   createTerrainSnapshot() {
     return { version: 1,
+      landform: this.landform?.map ?? null,
+      bare: this.bare?.spec ?? null,
       drainage: this.drainage ? structuredClone(this.drainage) : null,
       coastalDrainage: this.coastalDrainage ? structuredClone(this.coastalDrainage) : null,
       reliefChart: this.reliefChart ? structuredClone(this.reliefChart) : null,
@@ -443,6 +561,8 @@ export class TerrainHeightField {
     if (snapshot.version !== 1) throw new Error('Unsupported terrain snapshot');
     const field = new TerrainHeightField();
     if (snapshot.material) Object.assign(field, structuredClone(snapshot.material));
+    if (snapshot.landform) field.attachLandform(snapshot.landform);
+    if (snapshot.bare) field.attachBare(snapshot.bare);
     if (snapshot.drainage) field.drainage = structuredClone(snapshot.drainage);
     if (snapshot.coastalDrainage) field.coastalDrainage = structuredClone(snapshot.coastalDrainage);
     if (snapshot.reliefChart) field.reliefChart = structuredClone(snapshot.reliefChart);
@@ -484,6 +604,17 @@ export class TerrainHeightField {
   // Every octave fades in through frequencyBlend, so a coarse LOD is the same
   // world with the short wavelengths missing.
   height(dir, maxFreq = 1e9, material = null) {
+    if (this.bare) {
+      const g = this.soilAt(dir, maxFreq);
+      // stones lie about where the ground was broken lately
+      if (material) { material.lowland = material.floor = 0; material.ejecta = g.second; }
+      return g.h;
+    }
+    if (this.landform) {
+      const g = this.groundAt(dir, maxFreq);
+      if (material) material.lowland = TerrainHeightField.lie(g);
+      return g.h;
+    }
     let frame = this.surveyFrame;
     if (frame) {
       let up = this.reliefChart.up;
@@ -797,6 +928,7 @@ export class TerrainHeightField {
   // would turn every zero crossing into a closed ditch seen from orbit.
   // Reserve the deep, damp troughs for actual converging flow paths.
   lowlandShape(dir, maxFreq) {
+    if (this.landform) return TerrainHeightField.lie(this.groundAt(dir, maxFreq));
     const f = this.hillFreq * 0.79;
     const coarse = frequencyBlend(f * 1.65, maxFreq);
     if (!coarse) return 0;

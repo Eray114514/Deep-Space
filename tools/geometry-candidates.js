@@ -51,7 +51,7 @@ const loader = new GLTFLoader().register(parser => ({
   },
 }));
 for (const name of await readdir(dir).catch(() => [])) {
-  if (!/^(coastal_cliff|volcanic_rock_ledge|tundra_boulder|sandstone_cliff|coastal_crag)\..*glb$/.test(name)) continue;
+  if (!/^(coastal_wall|volcanic_rock_ledge|tundra_boulder|sandstone_wall|coastal_crag)\..*glb$/.test(name)) continue;
   const bytes = await readFile(new URL(name,dir));
   const { scene } = await loader.parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset+bytes.length), '');
   const meshes = [];

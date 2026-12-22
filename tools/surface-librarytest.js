@@ -13,7 +13,7 @@ const planet = new Planet({ ...spec, posUniv: new THREE.Vector3(), tuning, strea
 planet.group = new THREE.Group();
 const rocks = new RockField();
 const set = { stone: ['granite_rock', 'sharp_granite'], boulder: ['icelandic_boulder'], ledge: ['desert_ledge'],
-  cliff: ['coastal_cliff'], log: ['mossy_log'], kin: 0, tint: .58 };
+  log: ['mossy_log'] };
 let previous;
 for (let visit = 0; visit < 2; visit++) {
   rocks.set = set;
@@ -21,7 +21,7 @@ for (let visit = 0; visit < 2; visit++) {
   await rocks.beginScans({ rocks: {} }, () => { throw Error('missing library'); });
   assert.equal(rocks.roles.log.length, 0);
   assert.equal(rocks.roles.stone.length, 2);
-  assert.equal(rocks.pendingScans, 5);
+  assert.equal(rocks.pendingScans, 4);
   while (rocks.decoded.length) rocks.publishRock(rocks.decoded.shift());
   const points = [];
   let disposed = 0;
@@ -41,13 +41,13 @@ for (let visit = 0; visit < 2; visit++) {
   if (previous) assert.deepEqual(previous, points);
   previous = points;
   rocks.clear();
-  assert.equal(disposed, 20);
+  assert.equal(disposed, 16);
 }
 
 let release;
 const delayed = new Promise(resolve => { release = resolve; });
 rocks.planet = planet;
-rocks.set = { stone: ['granite_rock'], tint: .5, kin: .1 };
+rocks.set = { stone: ['granite_rock'] };
 await rocks.beginScans({ rocks: { granite_rock: { size: [1, 1, 1], mean: [.3, .24, .17], role: 'stone' } } },
   () => withinLanding(delayed, 2));
 await new Promise(resolve => setTimeout(resolve, 12));

@@ -1,0 +1,74 @@
+// Which worlds stand on a landform map, what theirs is made from, and the
+// maps themselves. A map takes seconds to solve, so it is asked for ahead of
+// time on a thread of its own; a body built sooner solves it on the spot.
+import { clamp } from '../noise.js';
+import { makeRng } from '../rng.js';
+import { buildLandform } from './build.js';
+
+const KEEP = 8, THREADS = 2, maps = new Map(), pending = new Map();
+let crew = null, serial = 0;
+
+export function landformSpec({ seed, R, type, formation, tuning }) {
+  // acid stands in the lowest basins only, and what holds a slope is the rock
+  if (type === 'toxic') return { seed, R, water: true, land: 0.85 + 0.08 * makeRng(seed + ':minerals')(), islands: 0.3,
+    activity: clamp((formation?.tectonicActivity ?? 0.75) * 0.8, 0.45, 0.9), relief: 1, snow: 2400, rain: 0.34 };
+  if (type !== 'lush' && type !== 'ocean') return null;
+  const wet = type === 'ocean' ? 0.17 : 0.78 * (1 - (formation?.climate?.sea?.coverage ?? 0.54));
+  return { seed, R, water: true, land: tuning?.landShare ?? clamp(wet, 0.05, 0.7), islands: type === 'ocean' ? 0.95 : 0.5,
+    activity: clamp((formation?.tectonicActivity ?? 0.75) * 0.8, 0.2, 0.9), relief: 1,
+    // the height of the snow line on the equator, as Planet's palette has it
+    snow: Math.round(clamp(((formation?.climate?.meanK ?? 288) - 261) / 0.0061 * 0.78, 900, 4600)),
+    rain: clamp(formation?.climate?.rain ?? 0.5, 0, 1) };
+}
+
+const keyOf = (spec) => JSON.stringify(spec);
+
+export function storeLandform(spec, map) {
+  const key = keyOf(spec); maps.delete(key); maps.set(key, map);
+  if (maps.size > KEEP) maps.delete(maps.keys().next().value);
+  return map;
+}
+
+// Whether a world could be built now without stopping to solve its land.
+// Where it could not, its map is on order.
+export function landformReady(spec) {
+  if (!spec || maps.has(keyOf(spec))) return true;
+  requestLandform(spec);
+  return !crew;
+}
+
+// Ask for a map ahead of time. Resolves once it is kept, or once it is clear
+// that no thread will make it.
+export function requestLandform(spec) {
+  const key = keyOf(spec);
+  if (maps.has(key)) return Promise.resolve();
+  if (pending.has(key)) return pending.get(key).promise;
+  if (typeof Worker === 'undefined' || crew === false) return Promise.resolve();
+  try { crew ??= Array.from({ length: THREADS }, hire); } catch { dismiss(); return Promise.resolve(); }
+  const job = { id: ++serial, spec }; job.promise = new Promise((done) => { job.done = done; });
+  pending.set(key, job);
+  const worker = crew.reduce((a, b) => b.jobs < a.jobs ? b : a);
+  worker.jobs++; worker.postMessage({ id: job.id, spec });
+  return job.promise;
+}
+
+function hire() {
+  const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  worker.jobs = 0;
+  worker.onmessage = ({ data }) => {
+    worker.jobs--;
+    for (const [key, job] of pending) if (job.id === data.id) { pending.delete(key); storeLandform(job.spec, data.map); job.done(); }
+  };
+  worker.onerror = dismiss;
+  return worker;
+}
+
+// No thread will come: whoever waits is let go, and solves its own land.
+function dismiss() {
+  for (const worker of crew || []) worker.terminate();
+  crew = false;
+  for (const job of pending.values()) job.done();
+  pending.clear();
+}
+
+export function landformMap(spec) { return maps.get(keyOf(spec)) ?? storeLandform(spec, buildLandform(spec)); }

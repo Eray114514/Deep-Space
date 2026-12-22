@@ -33,6 +33,7 @@ export const NEAR_SCANS = [
   { id: 'shingle', fallback: 'rocks_ground_02', use: 'pebbles: storm berm and stony shore', tile: 1, relief: 0.07, bump: 1.3 },
   { id: 'alpine_rock', fallback: 'rock_face_03', use: 'bare ground of the high country', tile: 1, relief: 0.12, bump: 1.3 },
   { id: 'snow_patches', fallback: 'snow_02', use: 'thawing snow with grass showing through', tile: 1, relief: 0.05, bump: 1.2 },
+  { id: 'crag', fallback: 'rock_face_03', use: 'the broken faces of crags, laid tens and hundreds of metres across', tile: 1, relief: 0.14, bump: 1.3 },
 ];
 
 export const AERIAL_SCANS = [

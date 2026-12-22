@@ -91,6 +91,19 @@ export function hash3(a, b, c) {
 }
 
 export const JITTER = 0.36;
+
+// Cubic B-spline through a field of n x n cells a face, at (x, y) in cells
+export function spline4(field, n, f, x, y) {
+  x -= 0.5; y -= 0.5; const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, inside = i > 0 && j > 0 && i < n - 2 && j < n - 2; let sum = 0, all = 0;
+  const a = knot(0, u), b = knot(1, u), c = knot(2, u), d = knot(3, u);
+  for (let q = 0; q < 4; q++) {
+    const w = knot(q, v);
+    if (inside) { const k = (f * n + j - 1 + q) * n + i - 1; sum += w * (a * field[k] + b * field[k + 1] + c * field[k + 2] + d * field[k + 3]); all += w; continue; }
+    for (let p = 0; p < 4; p++) { const k = cellIndex(n, f, i - 1 + p, j - 1 + q), s = w * (p === 0 ? a : p === 1 ? b : p === 2 ? c : d); if (k >= 0) { sum += s * field[k]; all += s; } }
+  }
+  return sum / all;
+}
+const knot = (i, t) => i === 0 ? (1 - t) ** 3 / 6 : i === 1 ? (3 * t ** 3 - 6 * t * t + 4) / 6 : i === 2 ? (-3 * t ** 3 + 3 * t * t + 3 * t + 1) / 6 : t ** 3 / 6;
 // Every cell owns one point, displaced from the middle by its own hash.
 export function nodePosition(n, index, seed, out, jitter = JITTER) {
   const f = Math.floor(index / (n * n)), rest = index - f * n * n, j = Math.floor(rest / n), i = rest - j * n;
