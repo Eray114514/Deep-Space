@@ -33,8 +33,6 @@ export const PLANTS = [
   { id: 'white_windflower', source: 'white_windflower_sktln', variants: 4, near: 1100, texture: 1024,
     name: 'White Windflower', url: 'https://www.fab.com/listings/c424145b-871b-4053-8fc2-d8e635f8a6a4' },
   // broad leaves of the wet tropics, for the rainforest floor
-  { id: 'canna_lily', source: 'canna_lily_ud0mcinia', variants: 6, pick: 'ABCDFG', near: 1200, mid: 180, texture: 2048,
-    name: 'Canna Lily', url: 'https://www.fab.com/listings/1d434ef3-776d-4b85-9582-ea5f44888454' },
   { id: 'money_plant', source: 'money_plant_uchmfdyia', variants: 4, near: 200, texture: 1024,
     name: 'Money Plant', url: 'https://www.fab.com/listings/ace17ad9-84af-4eea-ba72-c207ab1746d7' },
   { id: 'xanadu', source: 'xanadu_siroz', variants: 6, pick: 'ABCDEF', near: 800, mid: 150, texture: 2048,

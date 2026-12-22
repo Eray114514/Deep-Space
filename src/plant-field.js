@@ -2,7 +2,7 @@
 // weeds under its trees, flowers in drifts across its meadows, tussocks in the
 // grass and on the high ground. In the wet lowlands of its tropics the same
 // ground is rainforest floor: a carpet of heart-shaped leaves, ferns to the
-// waist, clumps of philodendron, and cannas and great fronds overhead.
+// waist, clumps of philodendron, and great fronds overhead.
 //
 // Where a plant stands is a pure function of the planet and a cell of its
 // surface, so a fern is where it was when you come back. Each kind grows where
@@ -61,7 +61,6 @@ const DRAWN = [
   { id: 'white_windflower', near: 8, far: 100, sway: 0.07, shade: 0, gain: 2.0 },
   { id: 'money_plant', near: 8, far: 40, sway: 0.02, shade: 0, tone: 0.74 },
   { id: 'xanadu', near: 12, mid: 30, far: 90, sway: 0.03, shade: 1, tone: 0.72 },
-  { id: 'canna_lily', near: 15, mid: 40, far: 110, sway: 0.05, shade: 1, tone: 0.8 },
 ];
 
 const STEP = 1.5;            // the walker goes this far before the plants are handed out again

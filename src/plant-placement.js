@@ -84,11 +84,9 @@ const GROWN = [
     suit: (e) => jungle(e) * under(e) },
   { name: 'rain:philodendron', plant: 'xanadu', size: [1.3, 2.6], peak: 0.34, drift: [11, 0.32, 0.52], stray: 0.12, vary: 0.5, light: 0.4,
     suit: (e) => jungle(e) * under(e) * (1 + 0.5 * e.bank) },
-  // to the chest and over the head: in the gaps, and along the water
+  // to the chest and over the head, in the gaps
   { name: 'rain:frond', plant: 'bracken_fern', size: [1.6, 2.5], peak: 0.22, drift: [26, 0.38, 0.56], stray: 0.06, vary: 0.4,
     suit: (e) => jungle(e) * (0.45 + 0.55 * gap(e)) },
-  { name: 'rain:canna', plant: 'canna_lily', size: [0.8, 1.25], peak: 0.34, drift: [24, 0.3, 0.5], fine: [4.2, 0.44, 0.62], stray: 0.015, vary: 0.5,
-    suit: (e) => jungle(e) * (0.5 + 0.5 * gap(e) + 0.9 * e.bank) },
 ];
 export const SETS = { lush: GROWN, ocean: GROWN };
 
