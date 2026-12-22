@@ -20,6 +20,7 @@ export class CanopyAtlas {
     this.v = new THREE.Vector4();
     this.range = new THREE.Vector4(0,0,0,0);
     this.standing = 0;
+    this.beyond = 0;   // how far off the trees stand that the card has sown (GpuFarFlora)
   }
 
   clear() {
@@ -30,7 +31,7 @@ export class CanopyAtlas {
     this.map?.dispose();
     this.map = null;
     this.range.set(0,0,0,0);
-    this.next = this.standing = 0;
+    this.next = this.standing = this.beyond = 0;
   }
 
   update(f,density,now = performance.now()) {

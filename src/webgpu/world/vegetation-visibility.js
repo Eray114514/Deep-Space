@@ -8,6 +8,7 @@ import { GRASS_LOD } from '../../vegetation/grass-lod.js';
 import { coverPhase, meadowTurns } from '../../terrain-detail-frame.js';
 import { SHELTER_SIZE } from '../../vegetation/scrub-contact.js';
 import { WOOD_CHART_LAYOUT, woodCharts } from '../../vegetation/understorey-light.js';
+import { SHOW_BYTES } from './distant-trees-wgsl.js';
 
 const viewLocal = new THREE.Matrix4(), clip = new THREE.Matrix4(), eye = new THREE.Vector3();
 const limits = { near: [0,85], mid: [85,230], far: [230,850], horizon: [850,4400] };
@@ -153,27 +154,63 @@ export class VegetationVisibility {
     if (record.capacity >= n) return;
     this.release(record);
     const d = this.device;
-    const cap = record.capacity = 2 ** Math.ceil(Math.log2(Math.max(n,64)));
+    const cap = record.capacity = 2 ** Math.ceil(Math.log2(Math.max(n,64))), placed = mesh.plantField || mesh.userData.distant;
     const vertex = (label,size) => d.createBuffer({label:mesh.name+' '+label,size,
       usage:GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC});
     record.matrix = vertex('visible',cap*64);
     record.prior = vertex('previous',cap*64);
     const colorBytes = mesh.plantField?.kind === 0 ? 16 : 12;
-    record.aux = vertex('attributes',tree ? (mesh.plantField ? 4 : cap*4) : cap*colorBytes);
-    record.born = mesh.plantField ? null : vertex('reveal',tree ? cap*4 : 4);
-    record.uniform=this.claimUniform();
+    record.aux = vertex('attributes',tree ? (placed ? 4 : cap*4) : cap*colorBytes);
+    record.born = placed ? null : vertex('reveal',tree ? cap*4 : 4);
+    record.uniform = mesh.userData.distant ? null : this.claimUniform();
     record.groups = new Map();
   }
 
   release(record) {
-    for (const key of ['matrix','prior','aux','born']) record[key]?.destroy();
+    for (const key of ['matrix','prior','aux','born','show']) { record[key]?.destroy(); record[key] = null; }
     if (record.uniform) record.uniform.page.free.push(record.uniform.slot);
     record.uniform=null;
     record.groups?.clear();
   }
 
+  // The trees that the card has sown out to the horizon (distant-trees.js), every
+  // kind of them for one camera.
+  showDistant(world, pass, meshes, camera, projection, viewport, pyramid, temporal) {
+    const trees = meshes[0].userData.distant, { field, kit } = trees; if (!trees.device || !field) return;
+    viewLocal.multiplyMatrices(camera.matrixWorldInverse, meshes[0].matrixWorld); clip.multiplyMatrices(projection, viewLocal);
+    const { uniforms } = meshes[0].material.userData.wgslWorld, out = new Float32Array(SHOW_BYTES / 4), words = new Uint32Array(out.buffer), c = clip.elements;
+    out.set(c); for (let r = 0; r < 4; r++) out[16 + r] = Math.hypot(c[r], c[r + 4], c[r + 8]);
+    uniforms.uCamL.value.toArray(out, 20); meshes[0].position.toArray(out, 24); out[27] = trees.cut;
+    const origin = trees.placedAt ??= new Float64Array(3); meshes[0].position.toArray(origin);
+    if (temporal) { const old = previousValues(trees, camera, temporal.frame, origin); for (let i = 0; i < 3; i++) out[28 + i] = origin[i] - old[i]; }
+    out.set([viewport[0], viewport[1], Number(Boolean(pyramid)), Number(vegetationDisturbance.trees.count > 0)], 36);
+    out.set([trees.full, trees.power, trees.fade, trees.end], 44); words[42] = field.data && field.boxCount || 0;
+    const spans = trees.gather(c, out.subarray(16, 20), origin, out.subarray(20, 23), trees.cut), boxes = field.data && field.boxData ? this.fieldBuffers(field).boxes : this.empty;
+    if (!trees.listed) return;
+    pass.setPipeline(kit.show);
+    for (const mesh of meshes) {
+      const span = spans[mesh.userData.treePick & 15], record = world.vegetation.meshes.get(mesh); if (!span?.runs) continue;
+      this.allocate(record, mesh, Math.min(span.trees, 131072), true);
+      record.show ??= this.device.createBuffer({ label: mesh.name + ' view', size: SHOW_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+      const sphere = mesh.geometry.boundingSphere, geo = mesh.geometry, len = geo.index?.count ?? geo.attributes.position.count;
+      out[23] = sphere.center.length() + sphere.radius + 1; out[31] = record.capacity; out.set(mesh.userData.stageScale, 32); words[40] = span.first; words[41] = span.runs;
+      this.device.queue.writeBuffer(record.show, 0, out);
+      if (record.words[0] !== len) { record.words.set([len, 0, 0]); this.device.queue.writeBuffer(record.args, 0, record.words); }
+      const z = pyramid || this.emptyView; let binding = record.groups.get(z);
+      if (!binding || binding.listed !== trees.listed || binding.boxes !== boxes || binding.matrix !== record.matrix) {
+        const buffers = [record.show, trees.pool, trees.listed, trees.placed, record.matrix, record.prior, record.args, null, this.strikes, boxes];
+        binding = { listed: trees.listed, boxes, matrix: record.matrix, group: this.device.createBindGroup({ layout: kit.show.getBindGroupLayout(0),
+          entries: buffers.map((buffer, binding) => ({ binding, resource: buffer ? { buffer } : z })) }) };
+        if (record.groups.size >= 3) record.groups.clear();
+        record.groups.set(z, binding);
+      }
+      pass.setBindGroup(0, binding.group); pass.dispatchWorkgroups(4 * span.runs);
+    }
+  }
+
   prepare(world,encoder,items,camera,projection,viewport,depth,temporal,shadow) {
-    let pass, pyramid, activePipeline, wooded = false;
+    let pass, pyramid, activePipeline, wooded = false, distant = null;
     const reads = [];
     for (const item of items) {
       const mesh=item.mesh||item;
@@ -184,6 +221,7 @@ export class VegetationVisibility {
       const kind = mesh.userData.vegetationKind;
       if (!kind || !mesh.count) continue;
       const record = world.vegetation.meshes.get(mesh);
+      if (mesh.userData.distant) { if (!shadow) (distant ??= []).push(mesh); continue; }
       const tree = Boolean(mesh.geometry.attributes.aRand);
       const source = mesh.plantField;
       const count = (shadow ? source?.shadowCount : undefined) ?? source?.count ?? mesh.count;
@@ -264,7 +302,7 @@ export class VegetationVisibility {
         scratch[41]=(tree ? source.field.treeFocalScale : source.field.grassScale)||1;
         scratch[42]=source.field.radius;
         // the furthest trees thin out toward the edge of the field (not in a shadow map, which ends short of it)
-        scratch[43]=tree && kind==='horizon' && !shadow ? TREE_LOD.thin : 0;
+        scratch[43]=!tree || shadow ? 0 : source.field.handed ? -source.field.handed : kind==='horizon' ? TREE_LOD.thin : 0;
         if (source.kind===0) {
           this.syncShelter(source.field);
           const wind = record.wind ??= { values: new Float32Array(7) };
@@ -315,6 +353,17 @@ export class VegetationVisibility {
         mesh.sampleVegetation=false;
         record.nextRead = performance.now()+400;
         reads.push({mesh,record,count});
+      }
+    }
+    if (distant) {
+      if (!pass) {
+        pyramid = depth && camera.reversedDepth ? this.depth.build(encoder,depth) : null;
+        pass = encoder.beginComputePass({label:'distant trees shown'});
+      }
+      this.syncStrikes();
+      this.showDistant(world,pass,distant,camera,projection,viewport,pyramid,temporal);
+      for (const mesh of distant) if (mesh.sampleVegetation && !world.vegetation.meshes.get(mesh).reading) {
+        mesh.sampleVegetation=false; reads.push({mesh,record:world.vegetation.meshes.get(mesh),count:0});
       }
     }
     pass?.end();

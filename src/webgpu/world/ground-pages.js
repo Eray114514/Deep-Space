@@ -9,11 +9,12 @@ import { AXES, FINER, JOINTS, LATE } from '../../landform/landform.js';
 import { GULLIES, LIST, MOST, NODE, REACH } from '../../landform/landform-wgsl.js';
 import { FIELD, GROUND_PASSES, MARKS, PAGE, RIM, RING, SLOT, TILES } from './ground-pages-wgsl.js';
 
-const HALF_PI = Math.PI / 2, PAGE_BYTES = 1024, BATCH = 24;
+const HALF_PI = Math.PI / 2;
+export const PAGE_BYTES = 1024, BATCH = 24;
 const PASSES = ['rivers', 'springs', 'tributaries', 'heads', 'ravines', 'points', 'gather', 'lands', 'finish'];
 // Pixels to a texel at which a level gives way to the next coarser one
 const HANDOVER = 2 ** 0.3;
-const axes = [
+export const axes = [
   [[0, 0, -1], [0, 1, 0], [1, 0, 0]], [[0, 0, 1], [0, 1, 0], [-1, 0, 0]], [[1, 0, 0], [0, 0, -1], [0, 1, 0]],
   [[1, 0, 0], [0, 0, 1], [0, -1, 0]], [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 1, 0], [0, 0, -1]],
 ];
@@ -178,9 +179,25 @@ export class GroundPages {
     pass.end(); device.queue.submit([encoder.finish()]);
   }
 
+  // Pages that are not to be shown but read, `n` of them to a side of a face, which
+  // need be no whole number. The land of each lies in the atlas's field when
+  // `read` is called, until the next one's. Leaves the pass to be sent off.
+  survey(pages, n, read) {
+    const { atlas, device } = this; atlas.ints.fill(0);
+    const jobs = pages.map((p, i) => this.lay({ ...p, n }, 0, i));
+    device.queue.writeBuffer(atlas.pages, 0, atlas.scratch, 0, jobs.length * PAGE_BYTES);
+    const encoder = device.createCommandEncoder({ label: 'ground survey' }), pass = encoder.beginComputePass({ label: 'ground survey' });
+    jobs.forEach((job, i) => {
+      pass.setBindGroup(0, this.group, [i * PAGE_BYTES]);
+      for (const name of PASSES) if (name !== 'finish' && job[name]) { pass.setPipeline(atlas.pipelines[name]); pass.dispatchWorkgroups(...job[name]); }
+      read(pass, i);
+    });
+    pass.end(); return encoder;
+  }
+
   // Everything one page needs to know, and how much work each pass has.
-  lay({ level, face, x, y }, slot, index) {
-    const { atlas, land, R } = this, F = atlas.floats, I = atlas.ints, o = index * PAGE_BYTES / 4, n = 2 ** level, size = PAGE * n, step = HALF_PI / size, s = (x + 0.5) / n, t = (y + 0.5) / n;
+  lay({ level, face, x, y, n = 2 ** level }, slot, index) {
+    const { atlas, land, R } = this, F = atlas.floats, I = atlas.ints, o = index * PAGE_BYTES / 4, size = PAGE * n, step = HALF_PI / size, s = (x + 0.5) / n, t = (y + 0.5) / n;
     const T = Math.tan((s - 0.5) * HALF_PI), U = Math.tan((t - 0.5) * HALF_PI), L = Math.sqrt(1 + T * T + U * U), [a, b, c] = axes[face], metres = HALF_PI * R / size, see = 0.4 * R / metres;
     for (let k = 0; k < 3; k++) { F[o + k] = (c[k] + T * a[k] + U * b[k]) / L; F[o + 4 + k] = a[k]; F[o + 8 + k] = b[k]; F[o + 12 + k] = c[k]; }
     F[o + 3] = L; F[o + 7] = T; F[o + 11] = U; F[o + 15] = metres;

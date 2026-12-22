@@ -13,20 +13,23 @@ const soilDirection=new THREE.Vector3();
 export const GRASS_GRID=6;
 // A grove thins out through its edge: each tree needs a cover of its own to
 // stand in it, the same spread the ground shader gives its painted crowns.
-const GROVE_COVER=0.22, GROVE_EDGE=0.36;
+// (what is exported from here is also sown by on the GPU: webgpu/world/distant-trees-wgsl.js)
+export const GROVE_COVER=0.22, GROVE_EDGE=0.36;
 const grass = { grass:360, forest:250, dryland:150, slime:135, weird:90 };
 const shrubs = { grass:0.06, forest:0.22, dryland:0.06, slime:.145, weird:.094 };
 // Chance that one of a tree cell's 49 places holds a tree. A wood stands a
 // tree to every 14 m or so, close enough for crowns grown to their true
 // width to meet; open country keeps its scattered few.
 export const TREE_LANES=7;
-const WOOD=0.92;
+export const WOOD=0.92;
+// Below this open country has a few cells with that much, not all of them with less.
+export const OPEN_LEAST=0.045;
 const trees = { forest:WOOD, grass:0.02, dryland:0.007, slime:0.09, weird:0.11 };
 // Every species has country of its own, a few hundred metres across, where it
 // crowds the others out: a wood is a patchwork of stands, not one even mixture.
-const STAND_M=420, STAND_GAIN=2.0;
+export const STAND_M=420, STAND_GAIN=2.0;
 // Where in the wooded belt of planet.landT the upland mixture takes over.
-const UPLAND=[0.22,0.38];
+export const UPLAND=[0.22,0.38];
 const shares=[0,0,0,0];
 const ramp=(a,b,x)=>{ const t=Math.min(1,Math.max(0,(x-a)/(b-a))); return t*t*(3-2*t); };
 
@@ -60,7 +63,7 @@ function speciesThresholds(p,centre,cover,land,data) {
 // to rainforest in clumps of four places (rainClump). The same arithmetic runs
 // in vegetation-placement-wgsl.js.
 export const RAIN_STEPS=32;
-const RAIN_STAND_M=[380,2600];
+export const RAIN_STAND_M=[380,2600];
 function rainShare(p,centre,h,moisture) {
   if (!p.flora?.trees?.rain) return 0;
   const rain=p.rainforestAt(centre,h,moisture);
@@ -178,6 +181,25 @@ export function vistaAxis(p, up, h, seed) {
   return { along, across:north.crossVectors(up,along) };
 }
 
+// The same on a solved landform, by the lie of the cell itself: the GPU sows
+// the trees far off by this rule, with only a page of ground to go by. An
+// opening looks down a slope that falls at least so many metres over 64.
+export const OUTLOOK={reach:24,least:0.09,fore:64,fall:3.2};
+export function outlook(p,up,h,seed) {
+  if ((seed&7)!==1) return null;
+  const east=new THREE.Vector3(-up.z,0,up.x);
+  if (east.lengthSq()<1e-8) east.set(1,0,0);
+  east.normalize();
+  const north=new THREE.Vector3().crossVectors(up,east), probe=new THREE.Vector3();
+  const sample=(axis,r)=>p.height(probe.copy(up).addScaledVector(axis,r/p.R).normalize(),p.fullMaxFreq);
+  const {reach,least,fore,fall}=OUTLOOK;
+  const dx=sample(east,-reach)-sample(east,reach), dy=sample(north,-reach)-sample(north,reach);
+  if (dx*dx+dy*dy<least) return null;
+  const along=east.multiplyScalar(dx).addScaledVector(north,dy).normalize();
+  if (sample(along,fore)>=h-fall) return null;
+  return {along,across:north.crossVectors(up,along)};
+}
+
 // Neighbouring cells meet at their corners: each corner's height is asked of
 // the terrain once, however many cells stand on it.
 function cornerHeight(field,p,face,x,y,n,out) {
@@ -201,14 +223,17 @@ export function describe(p,cell,field) {
   // On a solved landform grass goes by the soil, not by the plants' own
   // elevation bands: it thins out up a mountain instead of stopping at a line.
   const solved=!wood && !shrub && Boolean(p.landform) && (p.type==='lush' || p.type==='ocean');
-  if ((!grass[biome] && !trees[biome] && !(solved && biome!=='snow' && biome!=='stream')) || (p.hasLiquid && h < p.seaLevel+0.6)) return null;
+  // Its trees go by the cover under each root, whatever the middle of their cell
+  // is: a brook through it does not clear ninety metres of wood.
+  const sown=wood && Boolean(p.landform) && (p.type==='lush' || p.type==='ocean');
+  if (!sown && ((!grass[biome] && !trees[biome] && !(solved && biome!=='snow' && biome!=='stream')) || (p.hasLiquid && h < p.seaLevel+0.6))) return null;
   if (shrub && !shrubs[biome]) return null;
   let cover=biome === 'forest' ? 1 : 0;
   const temperate=p.type==='lush' || p.type==='ocean';
   const mineral=wood && (biome==='slime' || biome==='weird') ? p.mineralBloom(centre,h,p.fullMaxFreq) : null;
   const seed=mixBits(p.intSeed ^ Math.imul(face+1,0x4ded731) ^ Math.imul(x,0x13c6ef37) ^ Math.imul(y,0x7c15d93b));
   let treeDensity=trees[biome]||0, openDensity=0, groveLow=0xffffffff, groveHigh=0xffffffff, jungle=0;
-  if (wood && !treeDensity) return null;
+  if (wood && !treeDensity && !sown) return null;
   if (wood && temperate) {
     // A grove's edge is far finer than a cell. Each tree asks whether its
     // own root is inside one, so groves keep their shape instead of filling
@@ -217,9 +242,11 @@ export function describe(p,cell,field) {
     jungle=rainShare(p,centre,h,moisture);
     // Let the natural rise from water to high ground select viewpoints.
     // Shoreline coves and ridgelines open more often than broad flats.
-    const bank = p.shelteredBank?.(centre,land,p.fullMaxFreq) ?? 0;
+    const bank = sown ? 0 : p.shelteredBank?.(centre,land,p.fullMaxFreq) ?? 0;
     const prospect = Math.max(bank,1-ramp(14,86,h-p.seaLevel),ramp(.28,.42,land));
-    const vista = prospect > .06 && jungle < .55 ? vistaAxis(p,centre,h,seed) : null;
+    const vista = prospect > .06 && jungle < .55 ? (sown ? outlook : vistaAxis)(p,centre,h,seed) : null;
+    // (the rain is the cell's; how the ground under a root holds it is its own)
+    const climate = sown ? p.broadMoisture(centre,p.fullMaxFreq) : 0;
     let inside=0, groveCover=0, openCover=0;
     groveLow=0; groveHigh=0;
     const places=TREE_LANES*TREE_LANES;
@@ -227,7 +254,7 @@ export function describe(p,cell,field) {
       const laneSeed=plantSeed(seed,lane,1);
       direction(face,x+(lane%TREE_LANES+randomLane(laneSeed,1))/TREE_LANES,
         y+(Math.floor(lane/TREE_LANES)+randomLane(laneSeed,2))/TREE_LANES,n,dir);
-      let c=p.woodlandCover(dir,land,moisture,p.fullMaxFreq);
+      let c=p.woodlandCover(dir,land,sown ? p.solvedMoisture(dir,p.fullMaxFreq,climate) : moisture,p.fullMaxFreq);
       if (c > 0.1) {
         const x = dir.x*p.R, y = dir.y*p.R, z = dir.z*p.R;
         const bay = Math.sin(.075*x+.11*y-.063*z) * Math.sin(.12*z-.094*y);
@@ -261,7 +288,7 @@ export function describe(p,cell,field) {
   } else if (wood) openDensity=treeDensity;
   // Open country carries isolated trees. Sample their occurrence before
   // requesting four terrain heights, preserving expected coverage.
-  if (wood && openDensity<0.045) openDensity=mixBits(seed^0x9a42d4c3)/4294967296<openDensity/0.045 ? 0.045 : 0;
+  if (wood && openDensity<OPEN_LEAST) openDensity=mixBits(seed^0x9a42d4c3)/4294967296<openDensity/OPEN_LEAST ? OPEN_LEAST : 0;
   if (wood && !(temperate ? groveLow || groveHigh || openDensity : openDensity)) return null;
   if (wood && !temperate) treeDensity=openDensity;
   if (!wood && temperate) treeDensity=0.62*cover;

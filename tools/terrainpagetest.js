@@ -37,23 +37,21 @@ import { canonicalHomeBody } from './canonical-planet-fixture.js';
   assert.equal(scratch.length,0);
 }
 
-// In a rebased view only nearby opaque ground moves after plant depth.
+// Only ground with a depth of its own is shaded after the plants on it.
 {
-  const grid = x => ({ geometry: { isStreamedGrid: true }, matrixWorld: new Matrix4().makeTranslation(x,0,0),
-    material: { userData: { wgslWorld: { terrainCaster: true } } } });
-  const eye = { matrixWorld: new Matrix4().makeTranslation(1000,0,0) };
-  const a = grid(10), b = grid(1100), c = grid(1020), d = grid(1030);
+  const grid = () => ({ geometry: { isStreamedGrid: true }, material: { userData: { wgslWorld: { depthFirst: 'depth' } } } });
+  const a = grid(), b = grid(), c = grid(), d = grid();
   c.renderOrder = 1;
-  d.material.userData.wgslWorld.terrainCaster = false;
+  d.material.userData.wgslWorld.depthFirst = undefined;
   const items = [a,b,c,d];
-  const plants = [{ userData: { vegetationKind: 'grassNear' }, material: { userData: { wgslWorld: {} } } }];
-  assert.equal(takeCoveredGround(items, [], eye), null);
+  const plants = [{ userData: { vegetationKind: 'far' }, material: { userData: { wgslWorld: {} } } }];
+  assert.equal(takeCoveredGround(items, []), null);
   d.material.userData.wgslWorld.state = { blend: 'alpha' };
-  assert.equal(takeCoveredGround(items, plants, eye), null);
+  assert.equal(takeCoveredGround(items, plants), null);
   assert.deepEqual(items,[a,b,c,d]);
   d.material.userData.wgslWorld.state = { blend: 'none' };
-  assert.deepEqual(takeCoveredGround(items, plants, eye),[b]);
-  assert.deepEqual(items,[a,c,d]);
+  assert.deepEqual(takeCoveredGround(items, plants),[a,b]);
+  assert.deepEqual(items,[c,d]);
 }
 
 const { spec, tuning } = canonicalHomeBody();

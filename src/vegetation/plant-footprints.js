@@ -63,7 +63,7 @@ export function fieldFootprints(field) {
   const camp=campSites.get(field.planet)||empty, site=siteBoxes(field.planet);
   if (field.coverRevision===field.revision && field.camp===camp && field.site===site) return;
   field.coverRevision=field.revision; field.camp=camp; field.site=site;
-  const boxes=[...camp,...site].filter(b=>b.centre.distanceTo(field.origin)<field.radius+600+b.hw+b.hd);
+  const boxes=[...camp,...site].filter(b=>b.centre.distanceTo(field.origin)<Math.max(field.radius,field.outlook||0)+600+b.hw+b.hd);
   const data=new Float32Array(Math.max(boxes.length,1)*12);
   for (let i=0;i<boxes.length;i++) {
     const b=boxes[i], off=i*12;

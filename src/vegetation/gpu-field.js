@@ -18,6 +18,7 @@ import { WoodlandFloor } from './woodland-floor.js';
 import { forestFields } from './grove.js';
 import { SNAP, UPROOT, strikeLane } from './tree-strikes.js';
 import { ScrubContact } from './scrub-contact.js';
+import { DistantTrees } from '../webgpu/world/distant-trees.js';
 
 const delta=new THREE.Vector3();
 const _walkUp=new THREE.Vector3();
@@ -250,11 +251,17 @@ export class GpuScatter extends Scatter {
   }
 }
 
+// Where the card has sown the woods to the horizon, the field plants only the
+// trees that need more than a picture, or to cast a shadow or be walked into:
+// metres out to which it does, and to which its own are drawn.
+const NEARBY=1800, HANDED=1480;
+
 export class GpuFarFlora extends FarFlora {
   constructor(options) {
     super(options);
     this.stands = new CanopyAtlas();
-    this.field=new SurfaceCells(true,options.profile.treeReach);
+    this.treeReach=options.profile.treeReach;
+    this.field=new SurfaceCells(true,this.treeReach);
     this.field.lodScale=options.profile.lodScale;
     this.field.variants=options.profile.variants;
     this.density*=options.profile.tree;
@@ -273,7 +280,14 @@ export class GpuFarFlora extends FarFlora {
 
   speciesForField(planet) { return fieldSpecies(planet,this.field.variants); }
 
-  pending() { return Number(Boolean(this.planet && !this.suspended && this.field.job)); }
+  sowBeyond(planet) {
+    const beyond=DistantTrees.suits(planet) ? new DistantTrees(planet,{density:this.density,scale:this.treeReach/4400}) : null;
+    this.field.radius=beyond ? Math.min(NEARBY,this.treeReach) : this.treeReach;
+    this.field.outlook=beyond ? beyond.end : 0;
+    return beyond;
+  }
+
+  pending() { return Number(Boolean(this.planet && !this.suspended && (this.field.job || this.distant?.pending))); }
 
   update(planet,camera,alt,budget=this.streamBudgetMs) {
     if (planet!==this.planet) this.setPlanet(alt<26000 ? planet : null);
@@ -312,7 +326,21 @@ export class GpuFarFlora extends FarFlora {
     this.uniforms.uTreeOrigin.value.set(f.origin.x,f.origin.y,f.origin.z,planet.R);
     const lodScale=f.treeLodScale, lens=f.treeFocalScale/TREE_LOD.ref;
     f.pictureShadowCells=f.shadowPrefix(camera,TREE_LOD.shadowReach);
+    // Which of the two draws a tree goes by one line about the eye. The field
+    // leaves those past it to the card only when it has every one of them.
+    const {distant}=this;
+    if (distant) {
+      distant.update(planet.terrainMaterial?.userData.wgslWorld?.ground,camera);
+      distant.field=f; distant.cut=THREE.MathUtils.clamp(f.standing-40,0,HANDED);
+      f.handed=distant.standing>f.radius+200 ? distant.cut : 0;
+      this.stands.beyond=distant.standing;
+    }
     for (const {tier,meshes} of this.tiers) for (const m of meshes) {
+      if (m.userData.distant) {
+        m.userData.treeLod.set(1,1e9,lens,planet.flora?.trees?.kinds[m.userData.treePick&15]?.storey || 1);
+        m.visible=distant.standing>0; m.count=1; m.position.copy(f.origin);
+        continue;
+      }
       // the level's reach and the lens, for the material's hand-over (vegetation-visibility.js has the same)
       // ...and how far up its trees the canopy round them stands (an emergent's crown is clear of it)
       m.userData.treeLod.set(tier.lo*lodScale,Number.isFinite(tier.hi) ? tier.hi*lodScale : 1e9,lens,

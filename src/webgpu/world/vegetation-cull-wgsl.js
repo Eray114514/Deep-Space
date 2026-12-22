@@ -94,7 +94,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let keep=1.0-smoothstep(u.lod.w,0.97,rim);
         presence=clamp((keep*${1 + TREE_LOD.thinBand}-rank)/${TREE_LOD.thinBand},0.0,1.0);
         if (presence<=0.0) { return; }
-      }
+      } else if (u.lod.w<0.0 && distanceToEye >= -u.lod.w*(0.94+0.12*rank)) { return; }   // the card's own woods begin (distant-trees-wgsl.js)
     } else if (shrub) {
       if (rank>=1.0-smoothstep(0.62,1.0,rim)) { return; }
     } else {

@@ -200,7 +200,7 @@ const SINGLE_DRAW = [undefined];
 const DOUBLE_DRAW = ['front', 'back']; // WebGLRenderer.renderObject: back faces first
 // Populate near crown depth before shading the understory behind the
 // trunks. The actual crown colour still waits for the grass depth.
-const TREE_ORDER = { near: 0, mid: 1, far: 3, horizon: 4 };
+const TREE_ORDER = { near: 0, mid: 1, far: 3, horizon: 4, distant: 5 };
 const plantRank = item => TREE_ORDER[(item.mesh || item).userData.vegetationKind] ?? 2;
 const plantOrder = (a, b) => a.renderOrder - b.renderOrder || plantRank(a) - plantRank(b);
 const FRAME_BYTES = 176;
