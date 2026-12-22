@@ -6,7 +6,7 @@ import { stationFinish, trimFinish } from './finish.js';
 import { loadEnvelope } from './envelope.js';
 import { geometryAsset, geometryPages } from '../geometry-pages.js';
 import { registerRigidMesh } from '../geometry-clusters.js';
-import { binaryAsset } from '../binary-asset.js';
+import { binaryAsset, releaseTable } from '../binary-asset.js';
 import { A01, B01, OrbitalPort } from './port.js';
 import { PortSun, ShellSun } from './sun.js';
 import { guardExterior } from './contact.js';
@@ -158,7 +158,7 @@ export class HomePort extends OrbitalPort {
     this.surfaceImage ??= Promise.all([images.loadAsync('/assets/station/halcyon-plan.png'), loadEnvelope(images)]);
     const names=trim ? [...packages,'districts.bin','kit.bin'] : packages;
     const [[plan,finishImages],...files] = await Promise.all([this.surfaceImage,...names.map(name =>
-      name.endsWith('.bin') ? binaryAsset('/assets/station/'+name) : geometryAsset('/assets/station/'+name+'.glb'))]);
+      name.endsWith('.bin') ? releaseTable('/assets/station/'+name) : geometryAsset('/assets/station/'+name+'.glb'))]);
     if (this.disposed) return;
     const finish = this.finish ??= stationFinish(plan,finishImages);
     const [mounts,places]=trim ? files.splice(-2) : [];
@@ -205,7 +205,7 @@ export class HomePort extends OrbitalPort {
   async loadHall() {
     const [,freight,...rooms] = await Promise.all([
       this.prepareExterior(),
-      binaryAsset('/assets/station/freight.bin'),
+      releaseTable('/assets/station/freight.bin'),
       binaryAsset('/assets/station/hangar.glb'),
       binaryAsset('/assets/station/hangar-store.glb'),
     ]);
