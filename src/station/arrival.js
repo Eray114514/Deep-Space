@@ -9,7 +9,7 @@ const pitch = new THREE.Vector3(1, 0, 0);
 // takes over behind the closed lock before the first warehouse frame.
 const orbitTime = 3.35;
 const approachTime = 5.65;
-export const TITLE_HOURS = 2.67;
+export const TITLE_HOURS = 1.3;
 
 export class StationArrival {
   constructor(port, cover, reduced) {
