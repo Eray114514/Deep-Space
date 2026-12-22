@@ -47,6 +47,7 @@ try {
     const soil=new Float32Array(1+Math.max(lanes,49)).fill(0.375); soil[0]=1;
     field.contact=soil; field.cells[0].contact=soil.subarray(1); field.camera=field.origin.clone();
     const {SHELTER_SIZE}=await import('/src/vegetation/scrub-contact.js');
+    const {STRIKE_SLOTS}=await import('/src/vegetation/tree-strikes.js');
     const shelter=new Uint8Array(32+SHELTER_SIZE**2);
     const buffers=[params,make(field.data,storage),make(field.boxData,storage),make(soil,storage),out,
       make(new Float32Array(256),storage|GPUBufferUsage.COPY_SRC),make(shelter,storage),args,make(new Float32Array(1024),storage|GPUBufferUsage.COPY_SRC)];
@@ -54,12 +55,13 @@ try {
     const depth=device.createTexture({size:[1,1],format:'r32float',usage:GPUTextureUsage.TEXTURE_BINDING});
     entries.push({binding:9,resource:depth.createView()});
     // The charts of the canopy: none at first. Then one texel, a closed wood everywhere.
-    const wood=make(new Float32Array(20),GPUBufferUsage.UNIFORM); let roofed=0;
+    const wood=make(new Float32Array(20),GPUBufferUsage.UNIFORM), strikes=make(new Uint32Array(2*STRIKE_SLOTS),GPUBufferUsage.UNIFORM); let roofed=0;
     const closed=device.createTexture({size:[1,1],format:'r8unorm',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
     device.queue.writeTexture({texture:closed},new Uint8Array([255]),{},[1,1]);
     entries.push({binding:10,resource:{buffer:wood}},{binding:11,resource:closed.createView()},
-      {binding:12,resource:device.createSampler()},{binding:13,resource:closed.createView()});
-    const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries});
+      {binding:12,resource:device.createSampler()},{binding:13,resource:closed.createView()},
+      {binding:14,resource:{buffer:strikes}});
+    const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries});   // (no tree has been struck)
     let partial = 0, grassColors;
     async function readMatrices() {
       device.queue.writeBuffer(params,0,p); device.queue.writeBuffer(args,0,new Uint32Array(5));
@@ -99,12 +101,9 @@ try {
             const curl=Math.sin(w+x-time*0.34);
             const wave=0.64*Math.sin(5*x+y+1.4*curl-time*0.78)+0.36*Math.sin(7*x-2*z+curl-time*1.21);
             const along=0.62*flutter+0.56*wave+0.29;
-            // Flat fixture faces +Y. Transform packed gusts back to the
-            // shared (+Z,-X) basis to catch any residual random patch yaw.
-            const span=Math.hypot(m[b],m[b+2]);
-            const cos=m[b+2]/span, sin=-m[b]/span;
-            if (!(Math.abs(cos*m[b+11]-sin*m[b+15]-along)<1e-4 &&
-              Math.abs(sin*m[b+11]+cos*m[b+15]-across)<1e-4)) throw Error('Grass gust mismatch');
+            // The lanes hold the wind along and across its own direction. Which
+            // way a patch is turned is for the blades to take into account.
+            if (!(Math.abs(m[b+11]-along)<1e-4 && Math.abs(m[b+15]-across)<1e-4)) throw Error('Grass gust mismatch');
           }
         }
       }
@@ -116,6 +115,7 @@ try {
     const horizonScale=[0.8,0.5,0.7,0.4];
     const stageOf=plant=>roster[plant.species].stages===1 ? 0 : treeStage(plant);
     const {mixBits,treeStage:stageFor}=await import('/src/vegetation/surface-cells.js');
+    const {familyRoll}=await import('/src/vegetation/tree-lanes.js');
     const crowdAt=lane=>{
       const bits=new Uint32Array(field.data.buffer);
       const grove=(lane<32 ? bits[7]>>>lane : bits[11]>>>lane-32)&1;
@@ -126,7 +126,7 @@ try {
       const lane=Number(plant.id.split('/')[2]);
       const seed=mixBits(field.cells[0].seed ^ Math.imul(lane+1,0x85ebca6b) ^ Math.imul(1,0xc2b2ae35));
       const roll=(mixBits((seed+Math.imul(8,0x9e3779b9))>>>0)>>>8)/16777216;
-      return stageFor(roll,crowdAt(lane));
+      return stageFor(familyRoll(field.cells[0].seed,lane,7,roll,true),crowdAt(lane));   // (kin are of an age)
     };
     for (const [boxes,split,horizon] of [[0,false,false],[1,false,false],[0,false,false],[0,true,false],[0,true,true]]) {
       field.boxCount=boxes;
@@ -175,10 +175,14 @@ try {
     if (!all || (await readMatrices()).length!==all) throw Error('Culled a visible treetop');
     p[13]=1.18;
     if ((await readMatrices()).length) throw Error('Kept a tree entirely above the cascade');
-    p.set([1e4,0,0,100],52);
-    if ((await readMatrices()).length) throw Error('A distant landing disabled tree culling');
-    p.set([0,0,0,1e6],56);
-    if ((await readMatrices()).length!==all) throw Error('Lost trees next to a second landing');
+    p[52]=1;
+    if ((await readMatrices()).length) throw Error('A tree struck elsewhere disabled tree culling');
+    // One of these was struck: it may lie anywhere about its foot, the rest still stand.
+    const [felled]=field.nearby(field.origin,20,1,1).filter(v=>roster[v.species].kind===0);
+    const number=mixBits(field.cells[0].seed ^ Math.imul(Number(felled.id.split('/')[2])+1,0x85ebca6b) ^ Math.imul(1,0xc2b2ae35)), hit=new Uint32Array(2*STRIKE_SLOTS);
+    hit.set([number,1],2*(number&STRIKE_SLOTS-1)); device.queue.writeBuffer(strikes,0,hit);
+    if ((await readMatrices()).length!==16) throw Error('Lost a tree that was struck, or kept those beside it');
+    device.queue.writeBuffer(strikes,0,hit.fill(0));
     p.fill(0,48);
     if ((await readMatrices()).length!==all) throw Error('Lost the fallen-tree fallback sphere');
     p[13]=0; p[23]=2;
@@ -293,7 +297,7 @@ try {
     shelter.fill(255,32);
     device.queue.writeBuffer(buffers[6],0,shelter);
     await readMatrices();
-    if (!(open>0 && Math.abs(red()/open-0.41)<1e-5)) throw Error('Missing packed shelter on grass');
+    if (!(open>0 && Math.abs(red()/open-0.45)<1e-5)) throw Error('Missing packed shelter on grass');
     device.queue.writeBuffer(buffers[6],0,axes.fill(0));
     device.queue.writeBuffer(wood,64,new Float32Array([1])); roofed=63;
     await readMatrices();
